@@ -14,7 +14,9 @@ import (
 	"github.com/yaklang/yaklang/common/consts"
 	"github.com/yaklang/yaklang/common/schema"
 	"github.com/yaklang/yaklang/common/syntaxflow/sfvm"
+	"github.com/yaklang/yaklang/common/utils/filesys"
 	"github.com/yaklang/yaklang/common/yak/ssa"
+	"github.com/yaklang/yaklang/common/yak/ssa/ssadb"
 	"github.com/yaklang/yaklang/common/yak/ssaapi"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
@@ -242,6 +244,77 @@ alert $hit`
 	child.finalizeRulePreparation()
 	require.NotEqual(t, []uint64{uint64(rule.ID)}, child.GetRuleFilter().GetIds(),
 		"the stage selection is fixed after the options are applied")
+}
+
+// A loaded program must be pruned against its own generation. After a same-name
+// recompile publishes a newer generation, resolving names through the catalog
+// answers for the new program; a call that exists only in the loaded one then
+// reads as absent. ScanProject must keep the rule and report the same finding.
+func TestScanProjectPrunesAgainstPinnedGeneration(t *testing.T) {
+	t.Setenv("YAK_SSA_SINGLE_DB", "")
+	dir := t.TempDir()
+	catalog, err := consts.CreateSSAProjectDatabaseRaw(filepath.Join(dir, "catalog.db"))
+	require.NoError(t, err)
+	previous := ssadb.GetDB()
+	ssadb.SetDB(catalog)
+	t.Cleanup(func() {
+		ssadb.SetDB(previous)
+		require.NoError(t, catalog.Close())
+	})
+
+	const programName = "pinned-generation"
+	t.Cleanup(func() {
+		ssaapi.ProgramCache.Remove(programName)
+		require.NoError(t, ssadb.DeleteProgramChecked(catalog, programName))
+	})
+	compile := func(call string) {
+		t.Helper()
+		fs := filesys.NewVirtualFs()
+		fs.AddFile("/src/Fixture.java", fmt.Sprintf(`class Fixture { void run() { %s("value"); } }`, call))
+		programs, err := ssaapi.ParseProjectWithFS(fs, ssaapi.WithLanguage(ssaconfig.JAVA), ssaapi.WithSetProgramName(programName))
+		require.NoError(t, err)
+		require.Len(t, programs, 1)
+		require.NoError(t, programs[0].Close())
+		ssaapi.ProgramCache.Remove(programName)
+	}
+
+	compile("onlyInA")
+	loaded, err := ssaapi.FromDatabase(programName)
+	require.NoError(t, err)
+	defer loaded.Close()
+	require.Equal(t, ssa.ProgramCacheDBRead, loaded.Program.DatabaseKind)
+	// Keep A cached as it would be after another process published B.
+	ssaapi.SetProgramCache(loaded)
+	compile("onlyInB")
+
+	content := `desc(language: java)
+*?{opcode:undefined}?{have:/s/} as $source
+onlyInA(* as $arg)
+$arg?{opcode:const} as $hit
+alert $hit`
+	compiled, err := sfvm.CompileRule(content)
+	require.NoError(t, err)
+	profile := consts.GetGormProfileDatabase()
+	rule := newStructRuleFilterTestRule(t.Name(), schema.SFR_MODE_SSA, content)
+	rule.Language = ssaconfig.JAVA
+	rule.OpCodes = compiled.GetRule().OpCodes
+	require.NoError(t, profile.Create(rule).Error)
+	t.Cleanup(func() { profile.Unscoped().Delete(rule) })
+
+	var alerts int
+	result, err := ScanProject(context.Background(),
+		WithPrograms(loaded),
+		WithMode(SSAMode),
+		ssaconfig.WithRuleFilter(&ypb.SyntaxFlowRuleFilter{Ids: []uint64{uint64(rule.ID)}}),
+		WithScanResultCallback(func(scan *ScanResult) {
+			if scan != nil && scan.Result != nil {
+				alerts += len(scan.Result.GetAlertVariables())
+			}
+		}),
+	)
+	require.NoError(t, err)
+	require.True(t, result.Succeeded)
+	require.Greater(t, alerts, 0, "a name from the pinned generation must not prune the rule")
 }
 
 func TestScanProjectSkipsKotlinOnlyWithoutApplicableRules(t *testing.T) {

@@ -161,9 +161,19 @@ func (p *rulePreparation) selectStageRules(c *Config) {
 				found, _, err := prog.ExactMatch(c.GetContext(), ssadb.NameMatch|ssadb.KeyMatch, name)
 				missing[name] = !found && err == nil && c.GetContext().Err() == nil
 			case ssa.ProgramCacheDBRead:
-				// Both the variable and field index resolve names through this pool.
+				// Resolve names in the program's pinned generation. Both the
+				// variable and field index read this pool. ssadb.GetDBInProgram
+				// re-resolves the catalog by name, so after a same-name recompile
+				// it answers for the newer generation; a name that exists only in
+				// the loaded program then reads as sql.ErrNoRows and would prune a
+				// rule that still matches.
+				db := prog.Program.Cache.DB()
+				if db == nil {
+					missing[name] = false
+					return false
+				}
 				var id int64
-				err := ssadb.GetDBInProgram(prog.GetProgramName()).Model(&ssadb.IrNamePool{}).Where("name = ?", name).Select("name_id").Limit(1).Row().Scan(&id)
+				err := db.Model(&ssadb.IrNamePool{}).Where("name = ?", name).Select("name_id").Limit(1).Row().Scan(&id)
 				missing[name] = errors.Is(err, sql.ErrNoRows)
 			}
 			return missing[name]
