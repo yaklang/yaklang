@@ -1066,7 +1066,7 @@ func patchIrTypeIndexes(db *gorm.DB) error {
 		return nil
 	}
 	if err := ensureIrTypeIndexes(db); err != nil {
-		return fmt.Errorf("%w: %v", schema.ErrRequiredSchemaPatch, err)
+		return fmt.Errorf("%w: %w", schema.ErrRequiredSchemaPatch, err)
 	}
 	return nil
 }

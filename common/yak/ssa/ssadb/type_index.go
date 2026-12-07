@@ -25,10 +25,16 @@ const irTypeUniqueIndex = "ux_ir_types_v2_program_type"
 // catalog checks below prove that by columns, not by index name.
 const irTypeLegacyUniqueIndex = "ux_ir_types_program_type"
 
-// irTypeIndexCreateHook lets tests fail the CREATE INDEX step after duplicate
-// rows were merged, so transaction rollback can be asserted. It is nil in
+// irTypeIndexCreateHook lets tests fail the CREATE INDEX step. It is nil in
 // production.
 var irTypeIndexCreateHook func() error
+
+// ErrIrTypeUniqueKeyManualMigration marks a MySQL store whose ir_types_v2 rows
+// still contain duplicate (program_name, type_id) keys. MySQL commits CREATE
+// INDEX implicitly, so the rows are not deduplicated automatically: the
+// operator must resolve the duplicates first. An error wrapping this sentinel
+// guarantees that no row and no index was removed.
+var ErrIrTypeUniqueKeyManualMigration = errors.New("manual migration required for the ir_types_v2 unique key (program_name, type_id)")
 
 // ensureIrTypeIndexes installs the type conflict target on a bare schema.
 func ensureIrTypeIndexes(db *gorm.DB) error {
@@ -43,7 +49,8 @@ func EnsureIrTypeIndexesForTest(db *gorm.DB) error {
 }
 
 // ensureIrTypeIndexesMerged makes sure TableIrTypes carries a usable unique key
-// on (program_name, type_id). It reports how many duplicate rows it merged.
+// on (program_name, type_id). It reports how many duplicate rows it merged;
+// MySQL never merges, so it always reports 0 there.
 //
 // Existence is judged from the catalog of the target table, not from an index
 // name: an index with the expected name can belong to the legacy ir_types table
@@ -76,9 +83,8 @@ func ensureIrTypeIndexesMerged(db *gorm.DB) (int64, error) {
 
 // installIrTypeConflictTarget adds the missing unique key. SQLite and
 // PostgreSQL do the merge and the CREATE INDEX in one transaction, so a failed
-// index creation restores every merged row. MySQL commits DDL implicitly; its
-// merge runs in a transaction of its own, and a later DDL failure is reported
-// with the merged count instead of being hidden.
+// index creation restores every merged row. MySQL commits DDL implicitly, so it
+// never deletes anything: see installMySQLIrTypeConflictTarget.
 func installIrTypeConflictTarget(db *gorm.DB) (int64, error) {
 	if dialectOf(db) == sqlDialectMySQL {
 		return installMySQLIrTypeConflictTarget(db)
@@ -137,41 +143,91 @@ func installIrTypeConflictTarget(db *gorm.DB) (int64, error) {
 }
 
 func installMySQLIrTypeConflictTarget(db *gorm.DB) (int64, error) {
-	// DROP INDEX and ALTER TABLE cannot join the merge transaction on MySQL:
-	// both commit implicitly. Run them outside, after the merge committed.
-	if hasNamedIndex(db, TableIrTypes, irTypeUniqueIndex) {
-		if err := dropIrTypeIndex(db); err != nil {
-			return 0, fmt.Errorf("drop unqualified index %s: %w", irTypeUniqueIndex, err)
-		}
-	}
-	var merged int64
-	if err := db.Transaction(func(tx *gorm.DB) error {
-		var err error
-		merged, err = mergeDuplicateIrTypeRows(tx)
-		return err
-	}); err != nil {
-		return merged, fmt.Errorf("merge duplicate rows: %w", err)
+	// MySQL 8.4 implicitly commits CREATE INDEX, DROP INDEX and ALTER TABLE
+	// (manual 15.3.3), so a merge that is committed before the key is built
+	// cannot be undone when the build fails. This path therefore changes no
+	// row and no old index: it only adds the unique key. Rows that are not
+	// unique yet stay exactly as they are and the open fails with a
+	// manual-migration error; a same-named index that is not usable is kept
+	// and the key is added under another name.
+	if name, err := irTypeConflictIndexName(db); err != nil {
+		return 0, fmt.Errorf("read index catalog: %w", err)
+	} else if name != "" {
+		// Another opener installed the key after the caller's check.
+		return 0, nil
 	}
 	if irTypeIndexCreateHook != nil {
 		if err := irTypeIndexCreateHook(); err != nil {
-			return merged, err
+			return 0, mysqlIrTypeBuildError(db, fmt.Errorf("index build failed: %w", err))
 		}
 	}
-	if err := createIrTypeUniqueIndex(db); err != nil {
+	indexName, err := mysqlIrTypeCreateIndexName(db)
+	if err != nil {
+		return 0, err
+	}
+	if err := createIrTypeUniqueIndexNamed(db, indexName); err != nil {
 		if name, checkErr := irTypeConflictIndexName(db); checkErr == nil && name != "" {
-			return merged, nil
+			// A concurrent opener won the race between our catalog read and
+			// CREATE INDEX. The statement did not remove anything.
+			return 0, nil
 		}
-		return merged, err
+		return 0, mysqlIrTypeBuildError(db, err)
 	}
 	name, err := irTypeConflictIndexName(db)
 	if err != nil {
-		return merged, fmt.Errorf("re-read index catalog: %w", err)
+		return 0, fmt.Errorf("index %s was created but the unique key could not be re-read: %v; migration status is uncertain, every row and the legacy index are preserved", indexName, err)
 	}
 	if name == "" {
-		return merged, fmt.Errorf("index %s is absent after ALTER TABLE", irTypeUniqueIndex)
+		return 0, fmt.Errorf("index %s is absent after CREATE INDEX; migration status is uncertain, every row and the legacy index are preserved", indexName)
 	}
-	logIrTypeIndexMerge(merged)
-	return merged, nil
+	return 0, nil
+}
+
+// mysqlIrTypeCreateIndexName picks a name for the new key without touching the
+// index that may already own the canonical name. MySQL index names are scoped
+// to the table, and an older build may have left a non-unique index under
+// irTypeUniqueIndex; legacy readers can still use it, so it is kept and the key
+// is added under a deterministic suffix.
+func mysqlIrTypeCreateIndexName(db *gorm.DB) (string, error) {
+	for i := 1; i <= 8; i++ {
+		candidate := irTypeUniqueIndex
+		if i > 1 {
+			candidate = fmt.Sprintf("%s_%d", irTypeUniqueIndex, i)
+		}
+		if !hasNamedIndex(db, TableIrTypes, candidate) {
+			return candidate, nil
+		}
+	}
+	return "", fmt.Errorf("%w: every candidate index name on %s is taken", ErrIrTypeUniqueKeyManualMigration, TableIrTypes)
+}
+
+// mysqlIrTypeBuildError reports a failed ADD without claiming that any data
+// changed. Duplicate counts are read best-effort: when they are zero, the same
+// error is a transient build failure that a retry can clear; when they are not,
+// the operator has to decide which type body to keep.
+func mysqlIrTypeBuildError(db *gorm.DB, cause error) error {
+	groups, redundant, statErr := mysqlIrTypeDuplicateStats(db)
+	if statErr != nil {
+		return fmt.Errorf("create the unique key on %s (program_name, type_id) failed: %w; no row and no index was removed (duplicate count unavailable: %v)", TableIrTypes, cause, statErr)
+	}
+	if redundant == 0 {
+		return fmt.Errorf("create the unique key on %s (program_name, type_id) failed: %w; no row and no index was removed", TableIrTypes, cause)
+	}
+	return fmt.Errorf("%w: duplicate_groups=%d redundant_rows=%d on %s: %w; no row and no index was removed",
+		ErrIrTypeUniqueKeyManualMigration, groups, redundant, TableIrTypes, cause)
+}
+
+func mysqlIrTypeDuplicateStats(db *gorm.DB) (groups, redundant int64, err error) {
+	row := nativeQueryRowContext(db, nil,
+		`SELECT COUNT(*), COALESCE(SUM(c - 1), 0) FROM (SELECT COUNT(*) AS c FROM `+QuoteIdent(db, TableIrTypes)+
+			` GROUP BY program_name, type_id HAVING COUNT(*) > 1) dup`)
+	if row == nil {
+		return 0, 0, sql.ErrConnDone
+	}
+	if err := row.Scan(&groups, &redundant); err != nil {
+		return 0, 0, err
+	}
+	return groups, redundant, nil
 }
 
 func logIrTypeIndexMerge(merged int64) {
@@ -184,6 +240,10 @@ func logIrTypeIndexMerge(merged int64) {
 // for duplicated (program_name, type_id) keys. The newest row is the last body
 // a flush wrote; before the unique key existed, repeated flushes appended a new
 // row instead of updating the existing one.
+//
+// The caller must run this inside a transaction together with CREATE INDEX, as
+// SQLite and PostgreSQL do. MySQL never calls it: its DDL commits implicitly,
+// so a failed index build would leave the deleted rows deleted.
 func mergeDuplicateIrTypeRows(db *gorm.DB) (int64, error) {
 	table := QuoteIdent(db, TableIrTypes)
 	row := nativeQueryRowContext(db, nil,
@@ -199,15 +259,11 @@ func mergeDuplicateIrTypeRows(db *gorm.DB) (int64, error) {
 	if merged == 0 {
 		return 0, nil
 	}
-	var query string
 	if dialectOf(db) == sqlDialectMySQL {
-		query = `DELETE t FROM ` + table + ` t JOIN (SELECT program_name, type_id, MAX(id) AS keep_id FROM ` +
-			table + ` GROUP BY program_name, type_id) k ON t.program_name = k.program_name AND t.type_id = k.type_id` +
-			` WHERE t.id < k.keep_id`
-	} else {
-		query = `DELETE FROM ` + table + ` WHERE id NOT IN (SELECT MAX(id) FROM ` + table +
-			` GROUP BY program_name, type_id)`
+		return 0, fmt.Errorf("merge duplicate rows: MySQL DDL cannot roll back; never called on this dialect")
 	}
+	query := `DELETE FROM ` + table + ` WHERE id NOT IN (SELECT MAX(id) FROM ` + table +
+		` GROUP BY program_name, type_id)`
 	if err := nativeExec(db, query); err != nil {
 		return 0, err
 	}
@@ -215,8 +271,12 @@ func mergeDuplicateIrTypeRows(db *gorm.DB) (int64, error) {
 }
 
 func createIrTypeUniqueIndex(db *gorm.DB) error {
+	return createIrTypeUniqueIndexNamed(db, irTypeUniqueIndex)
+}
+
+func createIrTypeUniqueIndexNamed(db *gorm.DB, name string) error {
 	ddl, err := (IndexSpec{
-		Name:    irTypeUniqueIndex,
+		Name:    name,
 		Table:   TableIrTypes,
 		Columns: []string{"program_name", "type_id"},
 		Unique:  true,
@@ -225,15 +285,16 @@ func createIrTypeUniqueIndex(db *gorm.DB) error {
 		return err
 	}
 	if err := nativeExec(db, ddl); err != nil {
-		return fmt.Errorf("create unique index %s on %s: %w", irTypeUniqueIndex, TableIrTypes, err)
+		return fmt.Errorf("create unique index %s on %s: %w", name, TableIrTypes, err)
 	}
 	return nil
 }
 
+// dropIrTypeIndex removes the non-qualifying index that occupies the canonical
+// name on SQLite and PostgreSQL, where DDL rolls back with the transaction that
+// wraps the merge. MySQL never calls it: it keeps the old index and adds the
+// key under another name.
 func dropIrTypeIndex(db *gorm.DB) error {
-	if dialectOf(db) == sqlDialectMySQL {
-		return nativeExec(db, `DROP INDEX `+QuoteIdent(db, irTypeUniqueIndex)+` ON `+QuoteIdent(db, TableIrTypes))
-	}
 	return nativeExec(db, `DROP INDEX IF EXISTS `+QuoteIdent(db, irTypeUniqueIndex))
 }
 
