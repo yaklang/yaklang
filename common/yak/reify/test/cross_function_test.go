@@ -234,3 +234,30 @@ func TestAllocationSizeCompletesLayout(t *testing.T) {
 		t.Fatalf("fields changed: %s", describeLayouts(layouts))
 	}
 }
+
+// TestFocusedFunctionExpandsGlobalCallees checks that focusing on main still
+// merges a global object whose fields are written by callees. The callees take
+// no frame pointer, so only absolute-address and constant-argument evidence can
+// include them.
+func TestFocusedFunctionExpandsGlobalCallees(t *testing.T) {
+	binary := buildCrossFunction(t, "global_cross", `
+static unsigned char g[64];
+void init_a(void) { *(int *)(g + 0) = 1; *(int *)(g + 4) = 2; }
+void use_b(void) { *(long *)(g + 8) = 3; }
+int read_c(void) { return *(int *)(g + 16); }
+int main(void) { init_a(); use_b(); return read_c(); }
+`)
+	result, err := reify.Lift(context.Background(), binary,
+		reify.WithMode(reify.ModeSSAIR), reify.WithFunction("main"), reify.WithCallees(true))
+	if err != nil {
+		t.Fatalf("lift: %v", err)
+	}
+	defer func() { _ = result.Close() }()
+	layouts := recoverFromResult(t, result)
+	if len(layouts) != 1 {
+		t.Fatalf("got %d layouts, want 1: %s", len(layouts), describeLayouts(layouts))
+	}
+	if layouts[0].Size != 20 || !hasFieldShape(layouts[0], [][2]int64{{0, 4}, {4, 4}, {8, 8}, {16, 4}}) {
+		t.Fatalf("focused layout is incomplete: %s", describeLayouts(layouts))
+	}
+}

@@ -40,7 +40,7 @@ gcc -O0 -fno-pie -no-pie -o "$RUN/linked_list" linked_list.c
 gcc -O0 -fno-pie -no-pie -o "$RUN/pointer_table" pointer_table.c
 gcc -m32 -O0 -fno-pie -no-pie -fno-stack-protector -o "$RUN/pair32" pair32.c
 
-reify structs --json "$RUN/pointer_table"
+reify lift --mode ssair --json "$RUN/pointer_table"
 reify lift --mode source --raw "$RUN/pair32" > "$RUN/pair32.c"
 clang -m32 -O0 -fno-pie -no-pie -o "$RUN/pair32-recovered" "$RUN/pair32.c"
 ```
