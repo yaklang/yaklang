@@ -461,14 +461,14 @@ alert $hit`
 	dir := t.TempDir()
 	for _, tc := range []struct {
 		name         string
-		allLanguages bool
+		allLanguages ssaapi.LanguageKind
 		custom       bool
 		want         []ssaconfig.Language
 	}{
 		{name: "builtin single language"},
 		{name: "custom single language", custom: true},
-		{name: "builtin all languages", allLanguages: true, want: []ssaconfig.Language{ssaconfig.JAVA}},
-		{name: "custom all languages", allLanguages: true, custom: true},
+		{name: "builtin all languages", allLanguages: ssaapi.LanguageKindSource, want: []ssaconfig.Language{ssaconfig.JAVA}},
+		{name: "custom all languages", allLanguages: ssaapi.LanguageKindSource, custom: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			var compiled []ssaconfig.Language
@@ -480,7 +480,7 @@ alert $hit`
 				WithMode(SSAMode), WithAllLanguages(tc.allLanguages),
 				ssaconfig.WithCodeSourceKind(ssaconfig.CodeSourceLocal), ssaconfig.WithCodeSourceLocalFile(dir),
 			}
-			if !tc.allLanguages {
+			if tc.allLanguages == "" {
 				opts = append(opts, ssaconfig.WithProjectLanguage(ssaconfig.KOTLIN))
 			}
 			if tc.custom {
@@ -489,16 +489,16 @@ alert $hit`
 				opts = append(opts, ssaconfig.WithRuleFilter(&ypb.SyntaxFlowRuleFilter{Ids: []uint64{uint64(rule.ID)}}))
 			}
 			want := tc.want
-			if tc.allLanguages && tc.custom {
-				for language := range ssaapi.LanguageBuilderCreater {
-					want = append(want, language)
+			if tc.allLanguages != "" && tc.custom {
+				for _, frontend := range ssaapi.LanguageFrontends(ssaapi.LanguageKindSource) {
+					want = append(want, frontend.Language)
 				}
 			}
 			_, err := ScanProject(context.Background(), opts...)
 			if len(want) == 0 {
 				require.NoError(t, err)
 			} else {
-				require.ErrorContains(t, err, "no language compiled successfully")
+				require.ErrorContains(t, err, "no frontend compiled successfully")
 			}
 			require.ElementsMatch(t, want, compiled)
 		})
