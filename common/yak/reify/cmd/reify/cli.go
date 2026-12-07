@@ -100,6 +100,7 @@ func newCLIApp(env *commandEnv) *cli.App {
 				cli.IntFlag{Name: "workers", Usage: "Parallel worker count for batch lifting (0 picks adaptive default)"},
 				cli.BoolFlag{Name: "fast", Usage: "Skip whole-program inter-procedural pre-pass for faster streaming"},
 				cli.BoolFlag{Name: "callees", Usage: "Append direct callees of --func to the program"},
+				cli.BoolFlag{Name: "class-scope", Usage: "Append every method of --func's C++ class"},
 				cli.BoolFlag{Name: "no-structs", Usage: "Skip aggregate recovery and keep the streaming path"},
 				cli.BoolFlag{Name: "c", Usage: "Print only recovered C declarations"},
 				cli.IntFlag{Name: "min-fields", Value: 2, Usage: "Smallest recovered field count"},
@@ -468,6 +469,9 @@ func liftOptions(c *cli.Context, mode reify.Mode) ([]reify.Option, error) {
 	programMode := mode == reify.ModeSSAIR || mode == reify.ModeSource || mode == reify.ModeAll
 	if c.Bool("callees") || (function != "" && programMode && !c.Bool("no-structs")) {
 		options = append(options, reify.WithCallees(true))
+	}
+	if c.Bool("class-scope") {
+		options = append(options, reify.WithClassScope(true))
 	}
 	if c.IsSet("format") {
 		options = append(options, reify.WithFormat(c.String("format")))

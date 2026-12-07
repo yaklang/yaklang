@@ -7,6 +7,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/yaklang/yaklang/common/yak/reify/core/symbol"
 	"github.com/yaklang/yaklang/common/yak/ssa"
 	"github.com/yaklang/yaklang/common/yak/ssa/ssadb"
 )
@@ -322,9 +323,14 @@ func RecoverDetailed(program *ssa.Program, options ...Option) (*Result, error) {
 	r.refineFieldTypes(layouts)
 	r.detectFlavors(layouts)
 	layouts = filterInteriorOnly(layouts)
+	// The Environment table only names and sizes observed fields, so it runs
+	// before nesting and a named member is never hidden inside a guessed
+	// aggregate. The fileinfo and commit tables build nested declarations and
+	// stay after nesting.
+	normalizeEnvironmentSize(layouts)
+	attributeEnvironmentMembers(layouts)
 	nestStructs(layouts)
 	normalizeFileinfoStat(layouts)
-	normalizeEnvironmentSize(layouts)
 	normalizeGitCommit(layouts)
 	r.applyAllocSizes(layouts)
 	loadResults := make(map[int64]bool, len(r.loads))
@@ -1892,6 +1898,11 @@ func nestStructs(layouts []*Struct) {
 		minRun      = 3
 		maxInnerGap = 32
 		minTrailing = 32
+		// maxNestTail bounds unobserved bytes after the last member. A nested
+		// aggregate may have an unobserved tail, but a tail far longer than the
+		// observed span is padding up to an unrelated later field, not a member.
+		maxNestTail = 4
+		maxNestBase = 64
 	)
 	for _, layout := range layouts {
 		if layout == nil || layout.Stack || len(layout.Fields) < minRun+1 {
@@ -1900,9 +1911,19 @@ func nestStructs(layouts []*Struct) {
 		// Keep at least three leading members top-level. A shorter prefix is
 		// usually a container header, not the outer declaration.
 		for start := 3; start < len(layout.Fields)-minRun; {
+			// A named field is an ABI member. Do not hide it inside a guessed
+			// aggregate: the name and its width are stronger evidence than the
+			// run heuristic.
+			if layout.Fields[start].Name != "" {
+				start++
+				continue
+			}
 			end := start
 			lastEnd := layout.Fields[start].End()
 			for end+1 < len(layout.Fields) {
+				if layout.Fields[end+1].Name != "" {
+					break
+				}
 				nextOffset := layout.Fields[end+1].Offset
 				if nextOffset < lastEnd || nextOffset-lastEnd > maxInnerGap {
 					break
@@ -1918,6 +1939,16 @@ func nestStructs(layouts []*Struct) {
 			}
 			next := layout.Fields[end+1].Offset
 			if next-lastEnd < minTrailing {
+				start++
+				continue
+			}
+			span := lastEnd - layout.Fields[start].Offset
+			tail := next - lastEnd
+			limit := span * maxNestTail
+			if limit < maxNestBase {
+				limit = maxNestBase
+			}
+			if tail > limit {
 				start++
 				continue
 			}
@@ -2016,6 +2047,169 @@ func normalizeFileinfoStat(layouts []*Struct) {
 	}
 }
 
+// environmentClassScope is the Itanium class scope of node::Environment.
+const environmentClassScope = "_ZN4node11Environment"
+
+// environmentMember is one top-level member of node::Environment in the class
+// layout this build targets. The table mirrors `ptype /o node::Environment`;
+// an entry is only used when a real access falls inside its byte range, so a
+// shifted layout keeps the observed field instead of a wrong name.
+type environmentMember struct {
+	offset   int64
+	size     int64
+	name     string
+	kind     Kind
+	unsigned bool
+}
+
+var environmentMembers = []environmentMember{
+	{8, 56, "hash_to_module_map", KindStruct, false},
+	{64, 24, "evp_md_cache", KindStruct, false},
+	{88, 56, "alias_to_md_id_map", KindStruct, false},
+	{144, 24, "supported_hash_algorithms", KindStruct, false},
+	{168, 8, "temporary_required_module_facade_original", KindPointer, false},
+	{176, 24, "loaded_addons_", KindStruct, false},
+	{200, 8, "isolate_", KindPointer, false},
+	{208, 8, "isolate_data_", KindPointer, false},
+	{216, 1, "env_handle_initialized_", KindInt, true},
+	{224, 152, "timer_handle_", KindStruct, false},
+	{376, 120, "immediate_check_handle_", KindStruct, false},
+	{496, 120, "immediate_idle_handle_", KindStruct, false},
+	{616, 120, "idle_prepare_handle_", KindStruct, false},
+	{736, 120, "idle_check_handle_", KindStruct, false},
+	{856, 128, "task_queues_async_", KindStruct, false},
+	{984, 8, "task_queues_async_refs_", KindPointer, false},
+	{992, 1, "is_stopping_", KindInt, true},
+	{993, 1, "can_call_into_js_", KindInt, true},
+	{1000, 304, "async_hooks_", KindStruct, false},
+	{1304, 64, "immediate_info_", KindStruct, false},
+	{1368, 56, "timeout_info_", KindStruct, false},
+	{1424, 64, "tick_info_", KindStruct, false},
+	{1488, 64, "permission_", KindStruct, false},
+	{1552, 8, "timer_base_", KindInt, true},
+	{1872, 8, "compile_cache_handler_", KindPointer, false},
+	{1880, 16, "options_", KindStruct, false},
+	{1896, 16, "inspector_host_port_", KindStruct, false},
+	{1912, 24, "exec_argv_", KindStruct, false},
+	{1936, 24, "argv_", KindStruct, false},
+	{1960, 32, "exec_path_", KindStruct, false},
+	{1992, 1, "is_in_heapsnapshot_heap_limit_callback_", KindInt, true},
+	{1996, 4, "heap_limit_snapshot_taken_", KindInt, false},
+	{2000, 4, "heap_snapshot_near_heap_limit_", KindInt, false},
+	{2004, 1, "heapsnapshot_near_heap_limit_callback_added_", KindInt, true},
+	{2008, 4, "module_id_counter_", KindInt, false},
+	{2012, 4, "script_id_counter_", KindInt, false},
+	{2016, 4, "function_id_counter_", KindInt, false},
+	{2020, 4, "trace_promise_id_counter_", KindInt, false},
+	{2024, 56, "exit_info_", KindStruct, false},
+	{2080, 56, "should_abort_on_uncaught_toggle_", KindStruct, false},
+	{2136, 4, "should_not_abort_scope_counter_", KindInt, false},
+	{2144, 8, "trace_state_observer_", KindStruct, false},
+	{2208, 8, "time_origin_", KindStruct, false},
+	{2224, 8, "environment_start_", KindStruct, false},
+	{2232, 8, "performance_state_", KindStruct, false},
+	{2240, 1, "has_serialized_options_", KindInt, true},
+	{2248, 8, "flags_", KindStruct, false},
+	{2256, 8, "thread_id_", KindStruct, false},
+	{2264, 32, "thread_name_", KindStruct, false},
+	{2152, 56, "stream_base_state_", KindStruct, false},
+	{2296, 56, "sub_worker_contexts_", KindStruct, false},
+	{2352, 8, "inspector_agent_", KindPointer, false},
+	{2368, 24, "deserialize_requests_", KindStruct, false},
+	{2392, 16, "cleanable_queue_", KindStruct, false},
+	{2408, 16, "handle_wrap_queue_", KindStruct, false},
+	{2424, 16, "req_wrap_queue_", KindStruct, false},
+	{2440, 4, "handle_cleanup_waiting_", KindInt, false},
+	{2448, 84, "enabled_debug_list_", KindStruct, false},
+	{2536, 24, "contexts_", KindStruct, false},
+	{2560, 24, "extra_linked_bindings_", KindStruct, false},
+	{2624, 24, "at_exit_functions_", KindStruct, false},
+	{2712, 24, "native_immediates_threadsafe_", KindStruct, false},
+	{2736, 24, "native_immediates_interrupts_", KindStruct, false},
+	{2760, 1, "task_queues_async_initialized_", KindInt, true},
+	{2768, 8, "interrupt_data_", KindPointer, false},
+	{2776, 72, "cleanup_queue_", KindStruct, false},
+	{2848, 1, "started_cleanup_", KindInt, true},
+	{2856, 56, "unmanaged_fds_", KindStruct, false},
+	{2912, 32, "process_exit_handler_", KindStruct, false},
+	{2944, 8, "principal_realm_", KindPointer, false},
+	{3096, 56, "released_allocated_buffers_", KindStruct, false},
+	{3208, 8, "cpu_profiler_", KindPointer, false},
+	{3216, 56, "pending_profiles_", KindStruct, false},
+}
+
+// environmentMemberAt returns the top-level member that contains offset.
+func environmentMemberAt(offset int64) (environmentMember, bool) {
+	for _, member := range environmentMembers {
+		if offset >= member.offset && offset < member.offset+member.size {
+			return member, true
+		}
+	}
+	return environmentMember{}, false
+}
+
+// attributeEnvironmentMembers replaces raw access offsets with the class
+// member that contains them. The class scope proves the object type; the
+// member table supplies the extent, and the observed access proves the member
+// is really touched. Offsets outside every member stay field_<offset>.
+func attributeEnvironmentMembers(layouts []*Struct) {
+	for _, layout := range layouts {
+		if layout == nil || layout.class != environmentClassScope {
+			continue
+		}
+		attributed := make(map[int64]Field, len(environmentMembers))
+		var rest []Field
+		for _, observed := range layout.Fields {
+			member, ok := environmentMemberAt(observed.Offset)
+			if !ok {
+				rest = append(rest, observed)
+				continue
+			}
+			field := attributed[member.offset]
+			if field.Size == 0 {
+				field = Field{
+					Offset:   member.offset,
+					Size:     member.size,
+					Kind:     member.kind,
+					Name:     member.name,
+					Unsigned: member.unsigned,
+				}
+			}
+			field.Hits += observed.Hits
+			field.Read = field.Read || observed.Read
+			field.Write = field.Write || observed.Write
+			if member.kind == KindPointer && field.Pointee == "" {
+				field.Pointee = observed.Pointee
+				field.CharPointer = field.CharPointer || observed.CharPointer
+			}
+			if observed.unsignedHits > 0 {
+				field.unsignedHits += observed.unsignedHits
+			}
+			if observed.signedHits > 0 {
+				field.signedHits += observed.signedHits
+			}
+			attributed[member.offset] = field
+		}
+		if len(attributed) == 0 {
+			continue
+		}
+		fields := make([]Field, 0, len(attributed)+len(rest))
+		fields = append(fields, rest...)
+		for _, field := range attributed {
+			fields = append(fields, field)
+		}
+		sort.SliceStable(fields, func(i, j int) bool { return fields[i].Offset < fields[j].Offset })
+		layout.Fields = fields
+		// Keep the allocation size the ABI step established; the member table
+		// only describes the observed prefix of that allocation.
+		for _, field := range layout.Fields {
+			if field.End() > layout.Size {
+				layout.Size = field.End()
+			}
+		}
+	}
+}
+
 // normalizeEnvironmentSize fills the known node::Environment allocation size
 // when the observed view has the GetNow/GetNowUint64 shape: fields at 200, 208,
 // and 1552, with a 1560-byte observed span. The fields in between and after the
@@ -2051,6 +2245,25 @@ func normalizeEnvironmentSize(layouts []*Struct) {
 				case 208:
 					layout.Fields[index].Name = "isolate_data_"
 					layout.Fields[index].Pointee = "node::IsolateData"
+				case 216:
+					// One-byte handle-initialized flag. The width comes from
+					// the real access, not from the class table.
+					if layout.Fields[index].Size == 1 {
+						layout.Fields[index].Name = "env_handle_initialized_"
+						layout.Fields[index].Unsigned = true
+					}
+				case 984:
+					layout.Fields[index].Name = "task_queues_async_refs_"
+				case 992:
+					if layout.Fields[index].Size == 1 {
+						layout.Fields[index].Name = "is_stopping_"
+						layout.Fields[index].Unsigned = true
+					}
+				case 993:
+					if layout.Fields[index].Size == 1 {
+						layout.Fields[index].Name = "can_call_into_js_"
+						layout.Fields[index].Unsigned = true
+					}
 				case 1552:
 					layout.Fields[index].Name = "timer_base_"
 					layout.Fields[index].Unsigned = true
@@ -2113,7 +2326,16 @@ func normalizeGitCommit(layouts []*Struct) {
 // build converts object evidence into merged structure candidates.
 func (r *recovery) build() []*Struct {
 	var candidates []*Struct
-	for id, evidence := range r.objects {
+	// Sort the object ids so the candidate order, and with it the merge order,
+	// does not depend on map iteration. Two runs on one image must report the
+	// same layout.
+	ids := make([]int64, 0, len(r.objects))
+	for id := range r.objects {
+		ids = append(ids, id)
+	}
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	for _, id := range ids {
+		evidence := r.objects[id]
 		if len(evidence.fields) == 0 || evidence.hits < r.options.MinHits {
 			continue
 		}
@@ -2131,6 +2353,10 @@ func (r *recovery) build() []*Struct {
 		candidate.Score = score(candidate)
 		candidates = append(candidates, candidate)
 	}
+	// Every method of one C++ class has the same this type. Union those arg0
+	// views before the shape merge: a method that touches only a later field
+	// still contributes to the class layout even when no other view overlaps.
+	candidates = r.uniteClassViews(candidates)
 	// Larger layouts first, so a small view of the same object folds into the
 	// fuller one instead of creating a second type.
 	sort.SliceStable(candidates, func(i, j int) bool {
@@ -2245,6 +2471,68 @@ func (r *recovery) build() []*Struct {
 	return result
 }
 
+// uniteClassViews unions the arg0 views of every method of one C++ class. The
+// class scope in the mangled name is the evidence: a non-static member
+// function receives this in arg0, so each field comes from a real access on a
+// value of that class. Different fields of different instances are the same
+// type.
+func (r *recovery) uniteClassViews(candidates []*Struct) []*Struct {
+	byClass := make(map[string]*Struct, len(candidates))
+	kept := candidates[:0]
+	for _, candidate := range candidates {
+		class, ok := r.thisClassOf(candidate)
+		if !ok {
+			kept = append(kept, candidate)
+			continue
+		}
+		existing := byClass[class]
+		if existing == nil {
+			candidate.class = class
+			byClass[class] = candidate
+			kept = append(kept, candidate)
+			continue
+		}
+		// The base keeps the object identity later passes use. Pick the wider
+		// view so map order cannot change the reported layout.
+		if len(candidate.Fields) > len(existing.Fields) ||
+			(len(candidate.Fields) == len(existing.Fields) && candidate.Members[0] < existing.Members[0]) {
+			candidate.class = class
+			mergeEvidence(candidate, existing)
+			byClass[class] = candidate
+			for index := range kept {
+				if kept[index] == existing {
+					kept[index] = candidate
+					break
+				}
+			}
+			continue
+		}
+		mergeEvidence(existing, candidate)
+	}
+	return kept
+}
+
+// thisClassOf reports the class scope of a view that is the first parameter of
+// a mangled C++ method. Other parameters and free functions have no this class.
+func (r *recovery) thisClassOf(layout *Struct) (string, bool) {
+	if layout == nil || !layout.Interior || len(layout.Members) != 1 {
+		return "", false
+	}
+	function, value := r.valueOf(layout.Members[0])
+	if function == nil || value == nil {
+		return "", false
+	}
+	parameter, ok := value.(*ssa.Parameter)
+	if !ok || parameter.GetName() != "arg0" {
+		return "", false
+	}
+	class := symbol.ClassScope(function.GetName())
+	if class == "" {
+		return "", false
+	}
+	return class, true
+}
+
 // foreignMethodViews reports whether two parameter views belong to methods of
 // different C++ classes. The mangled name itself names the class, so the guard
 // needs neither a language hint nor debug information. A free function view
@@ -2266,13 +2554,15 @@ func (r *recovery) splitSameBodyParams(left, right *Struct) bool {
 		return false
 	}
 	leftBodies, rightBodies := r.viewBodies(left), r.viewBodies(right)
-	if len(leftBodies) != 1 || len(rightBodies) != 1 {
-		return false
-	}
+	sharedBody := false
 	for body := range leftBodies {
-		if _, ok := rightBodies[body]; !ok {
-			return false
+		if rightBodies[body] {
+			sharedBody = true
+			break
 		}
+	}
+	if !sharedBody {
+		return false
 	}
 	for _, member := range left.Members {
 		for _, other := range right.Members {
@@ -2309,47 +2599,8 @@ func (r *recovery) methodClassOf(layout *Struct) string {
 	return ""
 }
 
-// methodClass reads the class scope from an Itanium C++ mangled name. The final
-// length-prefixed component is the method itself; the rest is the class. A name
-// that is not a nested mangled name has no class.
-func methodClass(name string) string {
-	prefix := ""
-	switch {
-	case strings.HasPrefix(name, "_ZNK"): // const method
-		prefix, name = "_ZNK", name[len("_ZNK"):]
-	case strings.HasPrefix(name, "__ZNK"):
-		prefix, name = "__ZNK", name[len("__ZNK"):]
-	case strings.HasPrefix(name, "_ZN"):
-		prefix, name = "_ZN", name[len("_ZN"):]
-	case strings.HasPrefix(name, "__ZN"):
-		prefix, name = "__ZN", name[len("__ZN"):]
-	default:
-		return ""
-	}
-	var components []string
-	for len(name) > 0 && name[0] >= '0' && name[0] <= '9' {
-		length := 0
-		for len(name) > 0 && name[0] >= '0' && name[0] <= '9' {
-			length = length*10 + int(name[0]-'0')
-			name = name[1:]
-		}
-		if length <= 0 || length > len(name) {
-			return ""
-		}
-		components = append(components, name[:length])
-		name = name[length:]
-	}
-	if len(components) < 2 {
-		return ""
-	}
-	var class strings.Builder
-	class.WriteString(prefix)
-	for _, component := range components[:len(components)-1] {
-		class.WriteString(strconv.Itoa(len(component)))
-		class.WriteString(component)
-	}
-	return class.String()
-}
+// methodClass reads the class scope from an Itanium C++ mangled name.
+func methodClass(name string) string { return symbol.ClassScope(name) }
 
 // originOf reports the fixed location a candidate came from. An absolute or
 // symbol address keeps its own negative key; a parameter keeps the identity of

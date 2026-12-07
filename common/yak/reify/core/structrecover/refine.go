@@ -13,7 +13,12 @@ func refine(structs []*Struct, pointerSize int64) {
 		}
 	}
 	for _, candidate := range structs {
-		candidate.Fields = trimArrayBase(candidate.Fields, pointerSize)
+		// A C++ class instance is an object, not an array base. Its sparse
+		// offsets come from different methods, so a stride found across them
+		// is a coincidence.
+		if candidate.class == "" {
+			candidate.Fields = trimArrayBase(candidate.Fields, pointerSize)
+		}
 		candidate.Fields = splitOverlaps(candidate.Fields)
 		candidate.Fields = foldArrays(candidate.Fields)
 		candidate.Fields = splitTrailingByteArrays(candidate.Fields)

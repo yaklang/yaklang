@@ -3,6 +3,7 @@
 package symbol
 
 import (
+	"strconv"
 	"strings"
 
 	"github.com/ianlancetaylor/demangle"
@@ -166,4 +167,46 @@ func nameKey(name string) string {
 // demangling every symbol of a large image.
 func looksEncoded(name string) bool {
 	return strings.HasPrefix(name, "_Z") || strings.HasPrefix(name, "__Z") || strings.HasPrefix(name, "_R")
+}
+
+// ClassScope returns the class scope of an Itanium C++ mangled method name.
+// The final length-prefixed component is the method; the rest is the class.
+// A name that is not a nested mangled name has no class scope.
+func ClassScope(name string) string {
+	prefix := ""
+	switch {
+	case strings.HasPrefix(name, "_ZNK"): // const method
+		prefix, name = "_ZNK", name[len("_ZNK"):]
+	case strings.HasPrefix(name, "__ZNK"):
+		prefix, name = "__ZNK", name[len("__ZNK"):]
+	case strings.HasPrefix(name, "_ZN"):
+		prefix, name = "_ZN", name[len("_ZN"):]
+	case strings.HasPrefix(name, "__ZN"):
+		prefix, name = "__ZN", name[len("__ZN"):]
+	default:
+		return ""
+	}
+	var components []string
+	for len(name) > 0 && name[0] >= '0' && name[0] <= '9' {
+		length := 0
+		for len(name) > 0 && name[0] >= '0' && name[0] <= '9' {
+			length = length*10 + int(name[0]-'0')
+			name = name[1:]
+		}
+		if length <= 0 || length > len(name) {
+			return ""
+		}
+		components = append(components, name[:length])
+		name = name[length:]
+	}
+	if len(components) < 2 {
+		return ""
+	}
+	var class strings.Builder
+	class.WriteString(prefix)
+	for _, component := range components[:len(components)-1] {
+		class.WriteString(strconv.Itoa(len(component)))
+		class.WriteString(component)
+	}
+	return class.String()
 }

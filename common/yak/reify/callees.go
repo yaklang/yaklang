@@ -7,6 +7,7 @@ import (
 
 	"github.com/yaklang/yaklang/common/yak/reify/core"
 	"github.com/yaklang/yaklang/common/yak/reify/core/asm2lowir"
+	"github.com/yaklang/yaklang/common/yak/reify/core/symbol"
 )
 
 // maxCalleeFunctions bounds the one-level call expansion so a recursive or
@@ -18,6 +19,57 @@ const maxCalleeFunctions = 64
 // cover the common factory and helper chains; deeper expansion adds parse cost
 // and unrelated heap types without a focused benefit.
 const maxCalleeDepth = 4
+
+// maxClassFunctions bounds the class-scope expansion. A whole class usually
+// has fewer methods; the cap keeps a pathological image bounded.
+const maxClassFunctions = 160
+
+// expandClassScope appends every method of the focused function's C++ class.
+// The mangled class scope is the evidence: each method's arg0 is a this value
+// of that class, so its body observes the class layout from a different angle
+// than the focused method. A free function or a method of another class is not
+// added.
+func expandClassScope(ctx context.Context, artifact *core.Artifact, focus string, parsed *asm2lowir.Result) error {
+	if parsed == nil || parsed.IR == nil || artifact == nil || artifact.Image == nil {
+		return nil
+	}
+	class := symbol.ClassScope(focus)
+	if class == "" {
+		return nil
+	}
+	seen := make(map[string]bool, len(parsed.IR.Functions))
+	for _, function := range parsed.IR.Functions {
+		seen[function.Name] = true
+	}
+	added := 0
+	for _, entry := range artifact.Image.Symbols {
+		if added >= maxClassFunctions {
+			break
+		}
+		name := entry.Mangled
+		if name == "" {
+			name = entry.Name
+		}
+		if name == "" || entry.Address == 0 || seen[name] {
+			continue
+		}
+		if entry.Kind != "" && entry.Kind != symbol.SymbolFunction {
+			continue
+		}
+		if symbol.ClassScope(name) != class {
+			continue
+		}
+		callee, err := asm2lowir.Parse(ctx, artifact, asm2lowir.WithFunction(name))
+		if err != nil || callee == nil || callee.IR == nil {
+			seen[name] = true
+			continue
+		}
+		mergeLowIR(parsed.IR, callee.IR)
+		seen[name] = true
+		added++
+	}
+	return nil
+}
 
 // expandCallees appends the bodies of direct callees to a function-scoped
 // LowIR. Struct recovery needs a callee body to see a parameter that points at
