@@ -56,6 +56,28 @@ observe(v)`, `"right"`},
 	}
 }
 
+func TestPythonStringZeroShortCircuit(t *testing.T) {
+	program, err := ssaapi.Parse(`def test():
+    data = source()
+    text = "0" or dead(data)
+    operand(text)
+    branch("live" if text and not "" else dead(data))
+`, ssaapi.WithLanguage(ssaconfig.PYTHON), ssaapi.WithMemory())
+	require.NoError(t, err)
+	result, err := program.SyntaxFlowWithError(`
+dead() as $dead
+operand(* as $operand)
+branch(* as $branch)
+`)
+	require.NoError(t, err)
+	require.Empty(t, result.GetValues("dead"), "neither the right operand of or nor the else arm is evaluated")
+	for symbol, want := range map[string]string{"operand": "0", "branch": "live"} {
+		values := result.GetValues(symbol)
+		require.Len(t, values, 1, symbol)
+		require.Equal(t, want, values[0].GetConstValue(), symbol)
+	}
+}
+
 func TestPythonUnmodeledMutationsInvalidateListFacts(t *testing.T) {
 	for _, tc := range []struct {
 		name, mutation string

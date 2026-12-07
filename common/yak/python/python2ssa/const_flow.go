@@ -14,18 +14,18 @@ func (b *singleFileBuilder) pythonCondition(value ssa.Value) ssa.Value {
 	if !known {
 		return value
 	}
-	if _, isBool := constant.GetRawValue().(bool); isBool {
+	// Use the literal's type: the string "0" is truthy, unlike numeric zero.
+	switch literal := constant.GetRawValue().(type) {
+	case bool:
 		return value
-	}
-	switch {
-	case constant.GetRawValue() == nil:
+	case nil:
 		return b.EmitConstInst(false)
-	case constant.IsNumber():
-		return b.EmitConstInst(constant.Number() != 0)
-	case constant.IsFloat():
+	case string:
+		return b.EmitConstInst(literal != "")
+	case float32, float64:
 		return b.EmitConstInst(constant.Float() != 0)
-	case constant.IsString():
-		return b.EmitConstInst(constant.VarString() != "")
+	case int, int8, int16, int32, int64, uint, uint8, uint16, uint32, uint64:
+		return b.EmitConstInst(constant.Number() != 0)
 	default:
 		return value
 	}
