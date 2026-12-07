@@ -32,7 +32,7 @@ func TestShardPublishReadReplaceAndDelete(t *testing.T) {
 		defer b.Close()
 		var tableCount int
 		require.NoError(t, b.writer.DB().QueryRow("SELECT count(*) FROM sqlite_master WHERE type='table' AND name LIKE 'ir_%'").Scan(&tableCount))
-		require.Equal(t, 7, tableCount)
+		require.Equal(t, 10, tableCount)
 		require.NoError(t, b.writer.Create(&IrCode{ProgramName: name, CodeID: 1, Name: text}).Error)
 		editor := memedit.NewMemEditor(text)
 		editor.SetProgramName(name)

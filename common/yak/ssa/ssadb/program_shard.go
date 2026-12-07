@@ -184,7 +184,8 @@ func BeginProgramShard(db *gorm.DB, name string) (*ProgramShard, error) {
 	if err = db.Exec("PRAGMA page_size=4096").Error; err != nil {
 		return nil, err
 	}
-	if err = db.AutoMigrate(&IrCode{}, &IrType{}, &IrConst{}, &IrNamePool{}, &IrSource{}, &IrIndex{}, &IrOffset{}).Error; err != nil {
+	if err = db.AutoMigrate(&IrCode{}, &IrType{}, &IrConst{}, &IrNamePool{}, &IrSource{}, &IrIndex{}, &IrOffset{},
+		&IrMemObject{}, &IrMemOp{}, &IrAliasEdge{}).Error; err != nil {
 		return nil, err
 	}
 	if err = db.Exec("CREATE VIEW ssa_shard_identity AS SELECT " + sqlString(name) + " AS program_name").Error; err != nil {

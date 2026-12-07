@@ -372,6 +372,9 @@ func (c *ProgramCache) SaveToDatabase(cb ...func(int)) error {
 	}
 	err := c.diagnosticsTrackErr("ssa.ProgramCache.SaveToDatabase", steps...)
 	if err == nil && c.memFacts != nil {
+		if ir := c.program.GetIrProgram(); ir != nil {
+			ir.MemFactsVersion = ssadb.MemFactsSchemaVersion
+		}
 		if markErr := ssadb.MarkProgramMemoryFactsVersion(c.db, progName); markErr != nil {
 			// A missing marker is safe: the program is reported as uncovered and
 			// the user is asked to recompile. Do not turn a successful IR save
