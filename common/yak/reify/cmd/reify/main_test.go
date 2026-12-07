@@ -740,11 +740,11 @@ func TestCLIStructsFunctionIncludesFrameCallee(t *testing.T) {
 	if output, err := exec.Command("gcc", "-O0", "-fno-pie", "-no-pie", "-o", binary, source).CombinedOutput(); err != nil {
 		t.Skipf("cannot build example: %v\n%s", err, output)
 	}
-	status, out, errOut := runCLI("structs", "--func", "main", "--json", binary)
+	status, out, errOut := runCLI("lift", "--mode", "ssair", "--func", "main", "--json", binary)
 	if status != 0 || errOut != "" {
-		t.Fatalf("structs: %d %s", status, errOut)
+		t.Fatalf("lift: %d %s", status, errOut)
 	}
-	var report structsReport
+	var report liftReport
 	if err := json.Unmarshal([]byte(out), &report); err != nil {
 		t.Fatal(err)
 	}
@@ -776,18 +776,62 @@ func TestCLIRecoversStructs(t *testing.T) {
 	if output, err := exec.Command("gcc", "-O0", "-fno-pie", "-no-pie", "-o", binary, source).CombinedOutput(); err != nil {
 		t.Skipf("cannot build example: %v\n%s", err, output)
 	}
-	status, out, errOut := runCLI("structs", "--json", binary)
+	status, out, errOut := runCLI("lift", "--mode", "ssair", "--json", binary)
 	if status != 0 || errOut != "" {
-		t.Fatalf("structs: %d %s", status, errOut)
+		t.Fatalf("lift: %d %s", status, errOut)
 	}
-	var report structsReport
+	var report liftReport
 	if err := json.Unmarshal([]byte(out), &report); err != nil {
 		t.Fatal(err)
 	}
 	if len(report.Structs) == 0 {
 		t.Fatalf("no structures recovered:\n%s", out)
 	}
-	if !strings.Contains(report.CSource, "struct struct_") {
-		t.Fatalf("C declarations are missing:\n%s", report.CSource)
+	if !strings.Contains(report.StructCSource, "struct struct_") {
+		t.Fatalf("C declarations are missing:\n%s", report.StructCSource)
+	}
+}
+
+// TestCLILiftIncludesStructures checks that one lift call carries the recovered
+// layouts in both text and JSON, and that --c prints only the declarations.
+func TestCLILiftIncludesStructures(t *testing.T) {
+	if _, err := exec.LookPath("gcc"); err != nil {
+		t.Skip("gcc is not installed")
+	}
+	directory := t.TempDir()
+	source := filepath.Join(directory, "pair.c")
+	code := "struct pair { int first; int second; };\n" +
+		"int sum(struct pair *p) { p->first = 1; p->second = 2; return p->first + p->second; }\n" +
+		"int main(void) { struct pair p = {1, 2}; return sum(&p); }\n"
+	if err := os.WriteFile(source, []byte(code), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	binary := filepath.Join(directory, "pair")
+	if output, err := exec.Command("gcc", "-O0", "-fno-pie", "-no-pie", "-o", binary, source).CombinedOutput(); err != nil {
+		t.Skipf("cannot build example: %v\n%s", err, output)
+	}
+	status, out, errOut := runCLI("lift", "--mode", "ssair", binary)
+	if status != 0 || errOut != "" {
+		t.Fatalf("lift: %d %s", status, errOut)
+	}
+	if !strings.Contains(out, "Structures:") || !strings.Contains(out, "CONFIDENCE") {
+		t.Fatalf("text output lacks the structure table:\n%s", out)
+	}
+	status, out, errOut = runCLI("lift", "--c", binary)
+	if status != 0 || errOut != "" {
+		t.Fatalf("lift --c: %d %s", status, errOut)
+	}
+	if !strings.Contains(out, "struct struct_") || strings.Contains(out, "Scope:") {
+		t.Fatalf("--c output is not a declaration list:\n%s", out)
+	}
+	status, out, errOut = runCLI("lift", "--mode", "ssair", "--no-structs", binary)
+	if status != 0 || errOut != "" {
+		t.Fatalf("lift --no-structs: %d %s", status, errOut)
+	}
+	if strings.Contains(out, "Structures:") {
+		t.Fatalf("--no-structs still printed a table:\n%s", out)
+	}
+	if status, _, _ := runCLI("structs", binary); status != 2 {
+		t.Fatalf("structs command still exists: %d", status)
 	}
 }
