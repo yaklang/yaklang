@@ -399,6 +399,59 @@ func TestStaticGlobalStructRecovery(t *testing.T) {
 	t.Fatalf("static global pair layout missing: %+v", recovered.Structs)
 }
 
+// TestStaticGlobalStructRecoveryWithoutSymbol strips the object symbol and
+// checks the address-adjacency fallback. The function symbols stay so the
+// focused lift can select main.
+func TestStaticGlobalStructRecoveryWithoutSymbol(t *testing.T) {
+	gcc, err := exec.LookPath("gcc")
+	if err != nil {
+		t.Skip("gcc is not installed")
+	}
+	objcopy, err := exec.LookPath("objcopy")
+	if err != nil {
+		t.Skip("objcopy is not installed")
+	}
+	directory := t.TempDir()
+	source := filepath.Join(directory, "global.c")
+	code := "struct pair { int first; int second; };\n" +
+		"static struct pair global_pair;\n" +
+		"__attribute__((noinline)) struct pair *make(void) { global_pair.first = 1; global_pair.second = 2; return &global_pair; }\n" +
+		"int main(void) { struct pair *p = make(); return p->first + p->second; }\n"
+	if err := os.WriteFile(source, []byte(code), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	binary := filepath.Join(directory, "global")
+	build := exec.Command(gcc, "-O0", "-fno-pie", "-no-pie", "-fno-inline", "-o", binary, source)
+	if output, err := build.CombinedOutput(); err != nil {
+		t.Skipf("gcc failed: %v\n%s", err, output)
+	}
+	stripped := filepath.Join(directory, "global-nosym")
+	if output, err := exec.Command(objcopy, "--strip-symbol=global_pair", binary, stripped).CombinedOutput(); err != nil {
+		t.Skipf("objcopy failed: %v\n%s", err, output)
+	}
+	result, err := reify.Lift(context.Background(), stripped,
+		reify.WithMode(reify.ModeAll),
+		reify.WithFunction("main"),
+		reify.WithCallees(true),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = result.Close() }()
+	recovered, err := structrecover.RecoverDetailed(result.Program, structrecover.WithPointerSize(8))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, candidate := range recovered.Structs {
+		if len(candidate.Fields) == 2 &&
+			candidate.Fields[0].Offset == 0 && candidate.Fields[0].Size == 4 &&
+			candidate.Fields[1].Offset == 4 && candidate.Fields[1].Size == 4 {
+			return
+		}
+	}
+	t.Fatalf("stripped static pair layout missing: %+v", recovered.Structs)
+}
+
 // TestFileinfoNestedLayout checks the real coreutils fileinfo layout when
 // REIFY_LS_BINARY points at an unstripped ls. The embedded stat begins at 24
 // and must remain a nested 144-byte aggregate, not a flat field run.
@@ -581,4 +634,54 @@ func TestMuxtermThemeRecovery(t *testing.T) {
 		return
 	}
 	t.Fatalf("no ClientTheme layout in %+v", recovered.Structs)
+}
+
+// TestStaticGlobalStructRecoveryFullyStripped removes the entire symbol table.
+// Function selection is impossible, so the whole program is lifted and the
+// address-adjacency fallback must still keep the pair fields relative to the
+// pair object instead of merging a preceding 8-byte store.
+func TestStaticGlobalStructRecoveryFullyStripped(t *testing.T) {
+	gcc, err := exec.LookPath("gcc")
+	if err != nil {
+		t.Skip("gcc is not installed")
+	}
+	objcopy, err := exec.LookPath("objcopy")
+	if err != nil {
+		t.Skip("objcopy is not installed")
+	}
+	directory := t.TempDir()
+	source := filepath.Join(directory, "global.c")
+	code := "struct pair { int first; int second; };\n" +
+		"static struct pair global_pair;\n" +
+		"__attribute__((noinline)) struct pair *make(void) { global_pair.first = 1; global_pair.second = 2; return &global_pair; }\n" +
+		"int main(void) { struct pair *p = make(); return p->first + p->second; }\n"
+	if err := os.WriteFile(source, []byte(code), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	binary := filepath.Join(directory, "global")
+	build := exec.Command(gcc, "-O0", "-fno-pie", "-no-pie", "-fno-inline", "-o", binary, source)
+	if output, err := build.CombinedOutput(); err != nil {
+		t.Skipf("gcc failed: %v\n%s", err, output)
+	}
+	stripped := filepath.Join(directory, "global-stripped")
+	if output, err := exec.Command(objcopy, "--strip-all", binary, stripped).CombinedOutput(); err != nil {
+		t.Skipf("objcopy failed: %v\n%s", err, output)
+	}
+	result, err := reify.Lift(context.Background(), stripped, reify.WithMode(reify.ModeAll))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = result.Close() }()
+	recovered, err := structrecover.RecoverDetailed(result.Program, structrecover.WithPointerSize(8))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, candidate := range recovered.Structs {
+		if len(candidate.Fields) == 2 &&
+			candidate.Fields[0].Offset == 0 && candidate.Fields[0].Size == 4 &&
+			candidate.Fields[1].Offset == 4 && candidate.Fields[1].Size == 4 {
+			return
+		}
+	}
+	t.Fatalf("fully stripped global pair layout missing: %+v", recovered.Structs)
 }

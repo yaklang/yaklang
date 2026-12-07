@@ -179,6 +179,8 @@ type recovery struct {
 	paramArgs      map[int64][]int64
 	callReturns    map[int64][]int64
 	aliasStores    map[slotKey][]int64
+	absoluteBases  map[uint64]int64
+	absoluteStart  map[int64]uint64
 	frames         map[int64]bool
 	params         map[int64]bool
 	stack          map[stackKey]*objectEvidence
@@ -246,6 +248,8 @@ func RecoverDetailed(program *ssa.Program, options ...Option) (*Result, error) {
 		paramArgs:      make(map[int64][]int64),
 		callReturns:    make(map[int64][]int64),
 		aliasStores:    make(map[slotKey][]int64),
+		absoluteBases:  make(map[uint64]int64),
+		absoluteStart:  make(map[int64]uint64),
 		frames:         make(map[int64]bool),
 		params:         make(map[int64]bool),
 		stack:          make(map[stackKey]*objectEvidence),
@@ -280,6 +284,7 @@ func RecoverDetailed(program *ssa.Program, options ...Option) (*Result, error) {
 // index records the fact rows recovery needs by id.
 func (r *recovery) index() {
 	r.ops = r.program.MemFacts().AllOps()
+	r.indexAbsoluteAddresses()
 	for _, op := range r.ops {
 		if op == nil {
 			continue
@@ -306,6 +311,141 @@ func (r *recovery) index() {
 			return stores[i].InstOrder < stores[j].InstOrder
 		})
 	}
+}
+
+// indexAbsoluteAddresses groups raw absolute stores into inferred objects when
+// the image has no symbol table. Two addresses belong together when their
+// observed widths and the gap between them form a compact field run. A symbol
+// resolver still wins when it has an answer; this fallback is only for stripped
+// images.
+func (r *recovery) indexAbsoluteAddresses() {
+	type sample struct {
+		address uint64
+		width   int64
+	}
+	var samples []sample
+	for _, op := range r.ops {
+		if op == nil || op.Flags&int64(ssadb.MemOpFlagRawAddress) == 0 || op.OpKind != int64(ssadb.MemOpStore) {
+			continue
+		}
+		address, ok := r.constantAddress(op.TargetID)
+		if !ok {
+			continue
+		}
+		width := op.ByteWidth
+		if width <= 0 {
+			width = 1
+		}
+		if width > 64 {
+			width = 64
+		}
+		samples = append(samples, sample{address: address, width: width})
+	}
+	if len(samples) == 0 {
+		return
+	}
+	sort.Slice(samples, func(i, j int) bool { return samples[i].address < samples[j].address })
+	const maxGap = 32
+	clusterStart := samples[0].address
+	clusterEnd := samples[0].address + uint64(samples[0].width)
+	for _, item := range samples[1:] {
+		if item.address > clusterEnd+maxGap {
+			key := -int64(clusterStart) - 1
+			r.absoluteStart[key] = clusterStart
+			for _, member := range samples {
+				if member.address >= clusterStart && member.address < clusterEnd+maxGap {
+					if _, exists := r.absoluteBases[member.address]; !exists {
+						r.absoluteBases[member.address] = key
+					}
+				}
+			}
+			clusterStart = item.address
+			clusterEnd = item.address + uint64(item.width)
+			continue
+		}
+		if end := item.address + uint64(item.width); end > clusterEnd {
+			clusterEnd = end
+		}
+	}
+	key := -int64(clusterStart) - 1
+	r.absoluteStart[key] = clusterStart
+	for _, member := range samples {
+		if member.address >= clusterStart && member.address < clusterEnd+maxGap {
+			if _, exists := r.absoluteBases[member.address]; !exists {
+				r.absoluteBases[member.address] = key
+			}
+		}
+	}
+	r.splitAlignedRuns()
+}
+
+// splitAlignedRuns separates a wide leading store from a following aligned run
+// of narrow stores. Without symbols, a pointer initialized immediately before
+// a global object and the object's own fields are adjacent, so a plain gap
+// cluster merges both. An 8-byte aligned narrow run is a strong object boundary
+// and keeps the pair fields relative to the pair, not to the preceding pointer.
+func (r *recovery) splitAlignedRuns() {
+	for key := range r.absoluteStart {
+		var members []uint64
+		for address, memberKey := range r.absoluteBases {
+			if memberKey == key {
+				members = append(members, address)
+			}
+		}
+		if len(members) < 3 {
+			continue
+		}
+		sort.Slice(members, func(i, j int) bool { return members[i] < members[j] })
+		for index := 1; index+1 < len(members); index++ {
+			previous, current := members[index-1], members[index]
+			if previous >= current || current%8 != 0 {
+				continue
+			}
+			prevWidth := r.absoluteWidth(previous)
+			curWidth := r.absoluteWidth(current)
+			if prevWidth != 8 || curWidth > 4 || current-previous != 8 {
+				continue
+			}
+			newKey := -int64(current) - 1
+			r.absoluteStart[newKey] = current
+			for _, address := range members[index:] {
+				r.absoluteBases[address] = newKey
+			}
+			break
+		}
+	}
+}
+
+func (r *recovery) absoluteWidth(address uint64) int64 {
+	for _, op := range r.ops {
+		if op == nil || op.Flags&int64(ssadb.MemOpFlagRawAddress) == 0 || op.OpKind != int64(ssadb.MemOpStore) {
+			continue
+		}
+		candidate, ok := r.constantAddress(op.TargetID)
+		if !ok || candidate != address {
+			continue
+		}
+		if op.ByteWidth > 0 {
+			return op.ByteWidth
+		}
+	}
+	return 0
+}
+
+func (r *recovery) constantAddress(id int64) (uint64, bool) {
+	_, value := r.valueOf(id)
+	if value == nil {
+		return 0, false
+	}
+	constant, ok := ssa.ToConstInst(value)
+	if !ok {
+		return 0, false
+	}
+	literal, ok := constInt(constant)
+	if !ok || literal <= 0 {
+		return 0, false
+	}
+	return uint64(literal), true
 }
 
 // indexCalls records which argument each callee parameter receives, so a
@@ -649,22 +789,17 @@ func (r *recovery) collectAccess(op *ssadb.IrMemOp, kind ssadb.MemOpKind) {
 }
 
 func (r *recovery) rawAddressResolved(id int64) bool {
-	if r.options.AddressBase == nil || id <= 0 {
-		return false
-	}
-	_, value := r.valueOf(id)
-	if value == nil {
-		return false
-	}
-	constant, ok := ssa.ToConstInst(value)
+	address, ok := r.constantAddress(id)
 	if !ok {
 		return false
 	}
-	literal, ok := constInt(constant)
-	if !ok || literal <= 0 {
+	if _, ok := r.absoluteBases[address]; ok {
+		return true
+	}
+	if r.options.AddressBase == nil {
 		return false
 	}
-	_, _, ok = r.options.AddressBase(uint64(literal))
+	_, _, ok = r.options.AddressBase(address)
 	return ok
 }
 
@@ -801,15 +936,22 @@ func (r *recovery) resolveID(id int64, depth int) (address, bool) {
 	if constant, ok := ssa.ToConstInst(value); ok {
 		if literal, ok := constInt(constant); ok && literal == 0 {
 			return address{base: id, offset: 0, ok: true}, true
-		} else if ok && literal > 0 && r.options.AddressBase != nil {
-			if base, _, found := r.options.AddressBase(uint64(literal)); found {
-				// Use a negative synthetic key so an image address cannot
-				// collide with an SSA value id. The member offset is relative
-				// to the symbol base, not to the absolute constant id.
-				key := -int64(base) - 1
-				offset := literal - int64(base)
+		} else if ok && literal > 0 {
+			if r.options.AddressBase != nil {
+				if base, _, found := r.options.AddressBase(uint64(literal)); found {
+					// Use a negative synthetic key so an image address cannot
+					// collide with an SSA value id. The member offset is relative
+					// to the symbol base, not to the absolute constant id.
+					key := -int64(base) - 1
+					offset := literal - int64(base)
+					r.baseOf[id] = key
+					return address{base: key, offset: offset, ok: true}, true
+				}
+			}
+			if key, found := r.absoluteBases[uint64(literal)]; found {
+				start := int64(r.absoluteStart[key])
 				r.baseOf[id] = key
-				return address{base: key, offset: offset, ok: true}, true
+				return address{base: key, offset: literal - start, ok: true}, true
 			}
 		}
 		// A non-zero constant is an absolute address, such as a global. It is
