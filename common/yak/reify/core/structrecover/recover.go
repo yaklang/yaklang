@@ -222,6 +222,10 @@ type recovery struct {
 	// before its callee leaves an extern stub under the same display name, so
 	// the name alone does not pick the body.
 	bodies map[string]*ssa.Function
+	// heapSizes records the constant byte capacity of an allocation site. A
+	// layout that touches fewer bytes than the allocation still occupies the
+	// whole object.
+	heapSizes map[int64]int64
 }
 
 type slotKey struct {
@@ -300,6 +304,7 @@ func RecoverDetailed(program *ssa.Program, options ...Option) (*Result, error) {
 		pointerTarget:  make(map[fieldRef]int64),
 		visiting:       make(map[int64]bool),
 		bodies:         make(map[string]*ssa.Function),
+		heapSizes:      make(map[int64]int64),
 	}
 	r.index()
 	r.collect()
@@ -312,6 +317,7 @@ func RecoverDetailed(program *ssa.Program, options ...Option) (*Result, error) {
 	normalizeFileinfoStat(layouts)
 	normalizeEnvironmentSize(layouts)
 	normalizeGitCommit(layouts)
+	r.applyAllocSizes(layouts)
 	loadResults := make(map[int64]bool, len(r.loads))
 	for id := range r.loads {
 		loadResults[id] = true
@@ -325,9 +331,30 @@ func RecoverDetailed(program *ssa.Program, options ...Option) (*Result, error) {
 	}, nil
 }
 
+// applyAllocSizes completes a layout with the allocation capacity it came
+// from. The observed fields may stop early; the object still occupies the whole
+// allocation. The size only grows, so a recognized ABI size stays intact.
+func (r *recovery) applyAllocSizes(layouts []*Struct) {
+	for _, layout := range layouts {
+		if layout == nil || layout.Stack {
+			continue
+		}
+		size := int64(0)
+		for _, member := range layout.Members {
+			if candidate := r.heapSizes[member]; candidate > size {
+				size = candidate
+			}
+		}
+		if size > layout.Size {
+			layout.Size = size
+		}
+	}
+}
+
 // index records the fact rows recovery needs by id.
 func (r *recovery) index() {
 	r.ops = r.program.MemFacts().AllOps()
+	r.indexHeapSizes()
 	// Build the body index before any ForEach over the function set. A nested
 	// ForEach on the ordered map would stop at the caller's current position and
 	// miss the bodies that follow.
@@ -765,6 +792,25 @@ func (r *recovery) parameterAddress(function *ssa.Function, id int64, depth int)
 	return false
 }
 
+// maxAllocSize bounds the allocation size used to complete a layout. A bogus
+// or extremely large malloc argument must not turn into a huge declaration.
+const maxAllocSize = int64(1) << 20
+
+// indexHeapSizes records allocation capacities. The converter marks malloc,
+// calloc, realloc and operator new calls, so a heap view can report the real
+// object size instead of only the highest accessed offset.
+func (r *recovery) indexHeapSizes() {
+	for _, object := range r.program.MemFacts().AllObjects() {
+		if object == nil || ssadb.MemObjectKind(object.Kind) != ssadb.MemObjectHeap {
+			continue
+		}
+		if object.ConstSize <= 0 || object.ConstSize > maxAllocSize {
+			continue
+		}
+		r.heapSizes[object.ObjectID] = object.ConstSize
+	}
+}
+
 // indexBodies records the converted function that carries each source name.
 // The extern stub and the later body can share a display name, so the body is
 // the entry that has parameters. One walk fills the whole index.
@@ -989,6 +1035,12 @@ func (r *recovery) unify() {
 		root := r.uf.find(id)
 		if current, ok := r.origins[root]; !ok || origin < current {
 			r.origins[root] = origin
+		}
+	}
+	for id, size := range r.heapSizes {
+		root := r.uf.find(id)
+		if current, ok := r.heapSizes[root]; !ok || current < size {
+			r.heapSizes[root] = size
 		}
 	}
 	for site, ref := range r.siteField {

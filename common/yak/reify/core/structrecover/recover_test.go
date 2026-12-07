@@ -40,6 +40,7 @@ type fixtureExpect struct {
 }
 
 type fixtureStruct struct {
+	Size         int64          `json:"size"`
 	Fields       []fixtureField `json:"fields"`
 	Members      int            `json:"members"`
 	Union        bool           `json:"union"`
@@ -181,6 +182,9 @@ func assertLayouts(t *testing.T, testCase fixture, structs []*Struct) {
 		}
 		used[index] = true
 		got := structs[index]
+		if want.Size > 0 && got.Size != want.Size {
+			t.Fatalf("%s: size %d, want %d: %s", testCase.Name, got.Size, want.Size, describe(structs))
+		}
 		if want.Members > 0 && len(got.Members) != want.Members {
 			t.Fatalf("%s: %d members, want %d", testCase.Name, len(got.Members), want.Members)
 		}
