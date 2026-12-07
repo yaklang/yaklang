@@ -1084,12 +1084,8 @@ func (r *recovery) collect() {
 	r.collectSignedness()
 }
 
-// collectSignedness marks a field unsigned or signed from the uses of the value
-// loaded from it. The machine carries the operation, not the C type, so the
-// evidence is the operation: an unsigned comparison, division, modulo or
-// logical shift, a zero extension, or a low-bit mask is unsigned; a sign
-// extension, an arithmetic shift or a signed division is signed. A field with
-// no such use stays an int, because the machine cannot tell.
+// collectSignedness attributes typed uses to the loaded field. A neutral
+// register copy, a mask or a widening alone does not establish signedness.
 func (r *recovery) collectSignedness() {
 	for site, ref := range r.siteField {
 		_, value := r.valueOf(site)
@@ -1110,65 +1106,62 @@ func (r *recovery) collectSignedness() {
 	}
 }
 
-// signednessEvidence counts the users that prove one signedness for a loaded
-// value.
+// Follow integer casts while they retain all of the original bits. A chain of
+// eax/ecx copies can alternate between i32 and i64 any number of times. Only
+// a use at the field's own width is evidence; a wide comparison is not.
 func signednessEvidence(value ssa.Value, bits int64) (unsigned, signed int) {
+	if value == nil || bits <= 0 || widthOfTypeName(ssaTypeName(value.GetType())) != bits {
+		return 0, 0
+	}
 	seen := make(map[int64]bool)
-	var walk func(current ssa.Value, depth int)
-	walk = func(current ssa.Value, depth int) {
-		if current == nil || depth > 4 || seen[current.GetId()] {
-			return
+	work := []ssa.Value{value}
+	for len(work) > 0 {
+		last := len(work) - 1
+		current := work[last]
+		work = work[:last]
+		id := current.GetId()
+		if seen[id] {
+			continue
 		}
-		seen[current.GetId()] = true
+		seen[id] = true
+		typ := ssaTypeName(current.GetType())
+		if !isUnsignedIntegerName(typ) && !isSignedIntegerName(typ) {
+			continue
+		}
 		for _, user := range current.GetUsers() {
-			switch instruction := user.(type) {
+			switch inst := user.(type) {
 			case *ssa.TypeCast:
-				if instruction.Value != current.GetId() {
+				name := ssaTypeName(inst.GetType())
+				width := widthOfTypeName(name)
+				if inst.Value != id || width < bits || (!isUnsignedIntegerName(name) && !isSignedIntegerName(name)) {
 					continue
 				}
-				name := ssaTypeName(instruction.GetType())
-				source := widthOfTypeName(ssaTypeName(current.GetType()))
-				target := widthOfTypeName(name)
-				if isSignedIntegerName(name) && (source == 0 || target == 0 || target >= source) {
-					// The converter inserts an intN cast when it treats the
-					// value as signed. A zero extension to iN is only the
-					// register model, so it is not evidence.
+				if width == bits && isSignedIntegerName(name) {
 					signed++
 				}
-				walk(instruction, depth+1)
+				work = append(work, inst)
 			case *ssa.BinOp:
-				if instruction.X != current.GetId() && instruction.Y != current.GetId() {
+				if widthOfTypeName(typ) != bits || (inst.X != id && inst.Y != id) {
 					continue
 				}
-				operandType := ssaTypeName(current.GetType())
-				if widthOfTypeName(operandType) != bits {
-					// The operation runs at another width after a widening;
-					// only the field's own width describes the field.
-					continue
-				}
-				switch instruction.Op {
-				case ssa.OpDiv, ssa.OpMod, ssa.OpShr:
-					switch {
-					case isSignedIntegerName(operandType):
-						signed++
-					case isUnsignedIntegerName(operandType):
-						unsigned++
+				switch inst.Op {
+				case ssa.OpShr:
+					if inst.X != id { // The shift count does not determine the interpretation of the shifted value.
+						continue
 					}
-				case ssa.OpLt, ssa.OpLtEq, ssa.OpGt, ssa.OpGtEq:
-					// A signed ordering compare normalizes its operand to intN,
-					// so a direct use is the unsigned form.
+				case ssa.OpDiv, ssa.OpMod, ssa.OpLt, ssa.OpLtEq, ssa.OpGt, ssa.OpGtEq:
+				default:
+					continue
+				}
+				if isSignedIntegerName(typ) {
+					signed++
+				} else {
 					unsigned++
 				}
 			}
 		}
 	}
-	walk(value, 0)
-	if signed > 0 {
-		// A signed use rules out the field: a bit pattern can be read both
-		// ways, and only the signed read is definite.
-		return 0, signed
-	}
-	return unsigned, 0
+	return unsigned, signed
 }
 
 // fieldBits returns the width of the value a field holds.
@@ -2411,7 +2404,7 @@ func mergeEvidence(into, from *Struct) {
 		field.Hits += other.Hits
 		field.unsignedHits += other.unsignedHits
 		field.signedHits += other.signedHits
-		field.Unsigned = field.unsignedHits > field.signedHits
+		field.Unsigned = field.unsignedHits > 0 && field.signedHits == 0
 		switch {
 		case other.Kind == KindPointer:
 			field.Kind = KindPointer
@@ -2500,18 +2493,18 @@ func (evidence *objectEvidence) structOf(pointerSize int64, targets map[fieldRef
 			unionMembers = append(unionMembers, narrow)
 		}
 		field := Field{
-			Offset:     offset,
-			Size:       entry.size,
-			Kind:       kind,
-			Stride:     arrayStride(evidence.arrays[offset]),
-			Count:      count,
-			Read:       entry.read,
-			Write:      entry.write,
-			Hits:       entry.hits,
-			Confidence: confidence(entry.hits, 0),
-			// Only a use that proves one signedness names it. A field with
-			// equal or zero evidence stays a plain int.
-			Unsigned: entry.unsignedHits > entry.signedHits,
+			Offset:       offset,
+			Size:         entry.size,
+			Kind:         kind,
+			Stride:       arrayStride(evidence.arrays[offset]),
+			Count:        count,
+			Read:         entry.read,
+			Write:        entry.write,
+			Hits:         entry.hits,
+			Confidence:   confidence(entry.hits, 0),
+			unsignedHits: entry.unsignedHits,
+			signedHits:   entry.signedHits,
+			Unsigned:     entry.unsignedHits > 0 && entry.signedHits == 0,
 		}
 		if target, ok := targets[fieldRef{base: evidence.object, offset: offset}]; ok {
 			field.PointerTo = target
