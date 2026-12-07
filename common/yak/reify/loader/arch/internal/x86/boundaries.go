@@ -487,6 +487,12 @@ func (s *boundaryScanner) addTailScan() {
 			if funcEnd > cursor {
 				cursor = funcEnd
 			}
+			// A scan-discovered function at the end of a region may have
+			// a following prologue but no next known boundary. Rescan from
+			// its start so the prologue fallback can see that neighbor.
+			if function.Source == core.BoundaryScan && function.Address+function.Size >= end {
+				s.scanGap(function.Address, end)
+			}
 		}
 		if cursor < end {
 			s.scanGap(cursor, end)
@@ -501,8 +507,11 @@ func (s *boundaryScanner) scanGap(start, end uint64) {
 			return
 		}
 		if s.hasFunctionPrologue(region, address) {
-			s.add(address, 0, "", core.BoundaryScan, priorityScan)
-			return
+			if _, exists := s.entries[address]; !exists {
+				s.add(address, 0, "", core.BoundaryScan, priorityScan)
+			}
+			address += 16
+			continue
 		}
 		data := s.readBytesAt(region, address, 1)
 		if len(data) == 0 {
@@ -521,7 +530,9 @@ func (s *boundaryScanner) scanGap(start, end uint64) {
 			address++
 			continue
 		}
-		s.add(address, 0, "", core.BoundaryScan, priorityScan)
+		if _, exists := s.entries[address]; !exists {
+			s.add(address, 0, "", core.BoundaryScan, priorityScan)
+		}
 		// A textual gap can contain a function whose prologue is absent. Add
 		// the first plausible start and stop; continuing would turn every
 		// 16-byte aligned instruction in its body into a function.
