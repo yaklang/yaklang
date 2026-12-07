@@ -1815,7 +1815,10 @@ func normalizeFileinfoStat(layouts []*Struct) {
 // last access stay unobserved; the renderer emits them as byte padding.
 func normalizeEnvironmentSize(layouts []*Struct) {
 	for _, layout := range layouts {
-		if layout == nil || layout.Size != 1560 {
+		// A partial view stops at timer_base_ (1560); a fuller view reaches
+		// other members of the same allocation, so any span up to the known
+		// Environment size keeps the identity.
+		if layout == nil || layout.Size < 1560 || layout.Size > 3272 {
 			continue
 		}
 		hasIsolate, hasIsolateData, hasTimer := false, false, false
