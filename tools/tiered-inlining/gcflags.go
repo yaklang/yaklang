@@ -8,6 +8,12 @@
 //     (ANTLR generated parsers, language *2ssa frontends, gRPC/AI/WSM/RPA/
 //     heavy 3rd-party libs) to cut __text, __gopclntab (inltree/pctab), and
 //     __rodata with ~0% runtime overhead.
+//
+// Besides printing flags, the tool exposes a verification gate that keeps the
+// profile honest:
+//
+//	--check-profiles   verifies every profile pattern actually matches packages
+//	                   linked into the target binary (catches dead/inert rules).
 package main
 
 import (
@@ -89,36 +95,69 @@ var Profiles = map[string][]string{
 	},
 }
 
-// GCFlags returns the `-gcflags=<pattern>=-l` arguments for the requested profile.
-func GCFlags(profile string) ([]string, error) {
+// ProfilePatterns returns the ordered package patterns that receive `-l` for the
+// requested profile. `off`/`default`/empty return nil.
+func ProfilePatterns(profile string) ([]string, error) {
 	p := strings.TrimSpace(profile)
 	if p == "" || p == "off" || p == "default" {
 		return nil, nil
 	}
 	if p == "all" {
-		return []string{"-gcflags=all=-l"}, nil
+		return []string{"all"}, nil
 	}
 	pkgs, ok := Profiles[p]
 	if !ok {
 		return nil, fmt.Errorf("unknown tiered-inlining profile %q (supported: off, tierA, tierB, all)", profile)
 	}
-	out := make([]string, 0, len(pkgs))
-	for _, pkg := range pkgs {
+	out := make([]string, len(pkgs))
+	copy(out, pkgs)
+	return out, nil
+}
+
+// GCFlags returns the `-gcflags=<pattern>=-l` arguments for the requested profile.
+func GCFlags(profile string) ([]string, error) {
+	patterns, err := ProfilePatterns(profile)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]string, 0, len(patterns))
+	for _, pkg := range patterns {
 		out = append(out, fmt.Sprintf("-gcflags=%s=-l", pkg))
 	}
 	return out, nil
 }
 
+// SplitTags splits a comma-separated build tag list, trimming whitespace and
+// dropping empty entries.
+func SplitTags(raw string) []string {
+	var tags []string
+	for _, tag := range strings.Split(raw, ",") {
+		tag = strings.TrimSpace(tag)
+		if tag != "" {
+			tags = append(tags, tag)
+		}
+	}
+	return tags
+}
+
 func main() {
 	profile := flag.String("profile", "tierB", "profile name: off, tierA, tierB, all")
+	checkProfiles := flag.Bool("check-profiles", false, "verify every profile pattern matches packages linked into the target binary")
+	tags := flag.String("tags", "", "build tags for --check-profiles, e.g. gzip_embed or gzip_embed,irify_exclude")
+	target := flag.String("target", "./common/yak/cmd", "target package for --check-profiles")
 	flag.Parse()
 
-	flags, err := GCFlags(*profile)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "tiered-inlining: %v\n", err)
-		os.Exit(1)
-	}
-	for _, f := range flags {
-		fmt.Println(f)
+	switch {
+	case *checkProfiles:
+		os.Exit(runCheckProfiles(os.Stdout, *profile, SplitTags(*tags), *target))
+	default:
+		flags, err := GCFlags(*profile)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "tiered-inlining: %v\n", err)
+			os.Exit(1)
+		}
+		for _, f := range flags {
+			fmt.Println(f)
+		}
 	}
 }

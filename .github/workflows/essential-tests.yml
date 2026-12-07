@@ -12,6 +12,7 @@ on:
     types: [opened, synchronize, reopened, labeled, unlabeled]
     paths:
       - "common/**"
+      - "tools/**"
       - "internal/trafficfixture/**"
       - "embed/**"
       # The reflect-prune release linker and its anchors live in tools/; a change
@@ -438,6 +439,36 @@ jobs:
           GOCACHE: ${{ env.GOCACHE }}
           GOMODCACHE: ${{ env.GOMODCACHE }}
         run: ./scripts/ci/test-reflect-prune.sh --mode anchors
+
+  # Anchors for the tiered-inlining (-gcflags="<pkg>=-l") release profile.
+  # Every step here is a hard, blocking gate: the unit tests prove inlining is
+  # really suppressed (compiler -m), that log/stack caller attribution is
+  # unchanged under -l, and that the -X build stamp works; --check-profiles
+  # fails the job as soon as a profile pattern matches no linked package.
+  tiered-inlining-anchors:
+    timeout-minutes: 20
+    needs: [check-wip]
+    if: needs.check-wip.outputs.should_run_tests == 'true'
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Check out the selected revision
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ needs.check-wip.outputs.fork_repo || github.repository }}
+          ref: ${{ needs.check-wip.outputs.target_ref || github.sha }}
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Tiered-inlining anchor unit tests (must stay green)
+        run: go test -v -count=1 ./tools/tiered-inlining/... ./common/sarif
+
+      - name: Profile coverage gate (fails on inert/dead tierB patterns)
+        run: go run ./tools/tiered-inlining --check-profiles --profile=tierB --tags=gzip_embed
 
   prepare-yakgrpc:
     timeout-minutes: 25
@@ -1253,6 +1284,7 @@ jobs:
       - check-wip
       - slim-gate
       - reflect-prune-anchors
+      - tiered-inlining-anchors
       - embedded-resources
       - ipc-smoke
       - prepared-startup
@@ -1270,6 +1302,7 @@ jobs:
           SHOULD_RUN_TESTS: ${{ needs.check-wip.outputs.should_run_tests }}
           SLIM_RESULT: ${{ needs.slim-gate.result }}
           REFLECT_PRUNE_RESULT: ${{ needs.reflect-prune-anchors.result }}
+          TIERED_INLINING_RESULT: ${{ needs.tiered-inlining-anchors.result }}
           RESOURCES_RESULT: ${{ needs.embedded-resources.result }}
           IPC_RESULT: ${{ needs.ipc-smoke.result }}
           STARTUP_RESULT: ${{ needs.prepared-startup.result }}
@@ -1282,7 +1315,7 @@ jobs:
             exit 0
           fi
 
-          for result in "$RESOURCES_RESULT" "$SLIM_RESULT" "$REFLECT_PRUNE_RESULT" "$IPC_RESULT" "$STARTUP_RESULT" "$LOCAL_RESULT" "$YAKGRPC_RESULT" "$COREPLUGIN_RESULT"; do
+          for result in "$RESOURCES_RESULT" "$SLIM_RESULT" "$REFLECT_PRUNE_RESULT" "$TIERED_INLINING_RESULT" "$IPC_RESULT" "$STARTUP_RESULT" "$LOCAL_RESULT" "$YAKGRPC_RESULT" "$COREPLUGIN_RESULT"; do
             if [ "$result" != "success" ]; then
               echo "Full test scope did not pass: $result" >&2
               exit 1

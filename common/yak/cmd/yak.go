@@ -95,6 +95,11 @@ var (
 	gitHash    string
 	buildTime  string
 	goVersion  string
+	// inliningProfile records the tiered-inlining profile used to build this
+	// binary, stamped via `-ldflags "-X main.inliningProfile=tierB"`.
+	// `go version -m` cannot be used for this: repeated -gcflags arguments are
+	// truncated to the last one, so `yak version` self-reports the profile.
+	inliningProfile = "default"
 )
 
 const grpcReadyMarkerPrefix = "yak grpc ready "
@@ -276,6 +281,10 @@ func init() {
 
 	if goVersion == "" {
 		goVersion = runtime.Version()
+	}
+
+	if inliningProfile == "" {
+		inliningProfile = "default"
 	}
 
 	/* 初始化数据库: 在 grpc 模式下，数据库应该不在 init 中使用 */
@@ -1903,7 +1912,7 @@ func main() {
 			},
 			Usage: "Show Version Info",
 			Action: func(c *cli.Context) {
-				infoMap := map[string]string{"Version": yakVersion, "GoVersion": goVersion, "BuildTime": buildTime}
+				infoMap := map[string]string{"Version": yakVersion, "GoVersion": goVersion, "BuildTime": buildTime, "InliningProfile": inliningProfile}
 				if gitHash != "" {
 					infoMap["GitHash"] = gitHash
 				}

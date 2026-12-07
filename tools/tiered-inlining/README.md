@@ -72,12 +72,58 @@
 ## 4. 本地一键复现
 
 ```bash
-# 校验热路径保护单测
-go test -v ./tools/tiered-inlining/...
+# 校验热路径保护 / 编译器 -m / 日志调用栈 / workflow anchor 单测（必须 GREEN）
+go test -v -count=1 ./tools/tiered-inlining/... ./common/sarif
 
 # 查看 tierB 生成的 -gcflags 列表
 go run ./tools/tiered-inlining --profile=tierB
+```
 
+### 4.1 死规则门禁：`--check-profiles`（持续 CI 阻断门禁）
+
+```bash
+# Full 构建：当前 tierB 必须 RED（2 条 inert：antlr4JS/parser、vulinbox/...）
+go run ./tools/tiered-inlining --check-profiles --profile=tierB --tags=gzip_embed
+
+# Slim 构建：当前 tierB 必须 RED（14 条 inert；java/... 仍链接 templateconst，因此不算 inert）
+go run ./tools/tiered-inlining --check-profiles --profile=tierB --tags=gzip_embed,irify_exclude
+```
+
+该模式用 `go list -e -deps [-tags ...] <target>` 求出目标二进制真实的链接依赖宇宙，再与每条 pattern 的 `go list` 结果求交；任何 pattern 的 `linked_dep_matches == 0` 都会让退出码非 0。`go list -e -deps` 只读取构建元数据，**不需要** `*.tar.gz` embed 资产存在。
+
+在 `.github/workflows/essential-tests.yml` 的 `tiered-inlining-anchors` job 中，该命令**没有** `continue-on-error`：一旦出现死规则，Essential Tests 会真正失败。
+
+### 4.2 持续 CI 锚点（必须 GREEN）
+
+`.github/workflows/essential-tests.yml` 的 `tiered-inlining-anchors` job 在 `paths` 命中 `tools/**` 时运行：
+
+```bash
+go test -v -count=1 ./tools/tiered-inlining/... ./common/sarif
+```
+
+对应的永久断言（全部为 `tools/tiered-inlining/` 下的单测）：
+
+| 文件 | 锚点内容 |
+| :--- | :--- |
+| `gcflags_test.go` | 热路径（YakVM / SSA / sfvm / yaklib / utils / `pcapx`）永不被 `-l` 覆盖；`ProfilePatterns` 返回隔离副本 |
+| `anchor_test.go` | 编译器 `-m` 级证明（`-l` 真的取消内联、tierB 下 yakvm 仍内联）；`--check-profiles` 纯逻辑单测；日志调用栈 `-l` 前后逐字节一致；`-X` build stamp + `go version -m` 截断 caveat |
+| `workflow_test.go` | `essential-tests.yml` 保持 `tools/**` 触发、`go test` 锚点、无 `continue-on-error` 的 `--check-profiles`，并接入 `essential-tests-gate` |
+| `../sarif/log_caller_inlining_test.go` | `log.*` / `utils.ErrorStack` 的 file:line 归因在默认与 `-l` 构建下完全一致 |
+
+### 4.3 二进制自报 profile（`-X` build stamp）
+
+```bash
+go build -ldflags "-X main.inliningProfile=tierB" -o yak-tierB ./common/yak/cmd
+yak-tierB version   # 输出 InliningProfile: tierB
+```
+
+注意 `go version -m` **不可靠**：重复传入多个 `-gcflags` 时构建信息只保留**最后一条**，因此二进制必须通过 `-X` 自报 profile（`tools/tiered-inlining/anchor_test.go` 对此有永久断言）。
+
+### 4.4 本地基准复现（非 CI 门禁）
+
+`bench.sh` 与 `bench_test.go` 仅用于本地复跑上文的 4 策略体积 / 性能对比，**不进入持续 CI**：
+
+```bash
 # 复跑完整的 4 策略体积 + 性能基准对比
 bash ./tools/tiered-inlining/bench.sh
 ```
@@ -86,7 +132,7 @@ bash ./tools/tiered-inlining/bench.sh
 
 ## 5. 团队评审讨论点
 
-本 PR **尚未修改任何 CI 发布脚本**，仅包含工具代码、热路径保护单测、复现基准脚本与本报告，供大家评审后决定：
+本 PR **仅新增持续 CI 门禁与永久锚点**（死规则 `--check-profiles`、编译器 `-m` / 日志调用栈 / `-X` build stamp 单测），**尚未修改任何 CI 发布脚本**，也未合入易在共享 runner 上抖动的基准/语义脚本。是否采纳 `tierB` 接入发布构建，供大家评审后决定：
 
 1. **是否采纳 `tierB` 接入发布构建（`reuse-build.yml` / `exp-cross-build.yml` / `build-linux-manylinux.sh`）？**
    - 零工具链 Patch、零反射风险、跨 Windows/macOS/Linux 原生支持（标准 Go `-gcflags`）。
