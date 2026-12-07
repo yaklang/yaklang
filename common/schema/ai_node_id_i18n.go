@@ -628,6 +628,10 @@ var nodeIdMapper = map[string]*I18n{
 		Zh: "AI 响应",
 		En: "AI Response",
 	},
+	"file_edit": {
+		Zh: "文件改动",
+		En: "File Edit",
+	},
 	"http-flow-analysis-evidence": {
 		Zh: "HTTP 流量分析证据",
 		En: "HTTP Flow Analysis Evidence",
