@@ -1,30 +1,87 @@
-# 图片 token 估算与图片入口压缩任务清单
+# 图片 token 实测数据与目标分析
 
-## 背景
+本文是当前图片 token 估算、图片入口压缩相关工作的单一记录文件，包含：
 
-当前工作分支：`feat/aicache-image-projection`
+- 当前数据库主模型的真实测试数据
+- 控制变量说明
+- 与当前 `conservative` 算法的对比
+- 目标设计
+- 实施步骤和待确认项
 
-已有 PR：<https://github.com/yaklang/yaklang/pull/5629>
+## 当前背景
 
-本地已完成但尚未推送：
+- 分支：`feat/aicache-image-projection`
+- PR：<https://github.com/yaklang/yaklang/pull/5629>
+- 本地已提交、尚未推送：
+  - `63a9b9578 docs(ai): record image token measurements and estimator tasks`
+  - `e13b26f29 fix(ai): dedupe repeated timeline image markers`
 
-```text
-e13b26f29 fix(ai): dedupe repeated timeline image markers
-```
+`e13b26f29` 修复了 review 指出的问题：同一张图片被多个 Timeline item 引用时，预算按一张图计算，但 projection 实际发送多张图。
 
-该提交修复 review 指出的“同一张图被多个 Timeline item 引用时，预算按一张图计算，但 projection 实际发送多张图”的问题。
-
-本轮任务不是 prompt/context 压缩，而是：
+当前要做的是两件不同的事：
 
 1. 更准确地估算图片 token；
-2. 图片进入系统时统一做图片本身的缩放/压缩；
-3. 图片压缩和后续上下文压缩明确分层。
+2. 图片进入系统时统一做图片本身的缩放/压缩。
 
-## 当前已确认的实测结论
+注意：第 2 件不是 prompt/timeline 上下文压缩。
 
-使用当前数据库中的三个主模型，真实请求 aibalance，测得的图片相关 token 增量如下。
+## 测试方法
 
-单图增量 / 第二张边际：
+### 配置来源
+
+```text
+~/yakit-projects/yakit-profile-plugin.db
+  general_storages -> AI_GLOBAL_CONFIG
+```
+
+### 当前数据库主模型
+
+```text
+glm-5.3-flash
+memfit-minimax-m3
+kimi-k2.7-code
+```
+
+### 请求方式
+
+- 服务：`https://aibalance.yaklang.com/v1/chat/completions`
+- 同一段文本：
+  - string baseline：`Reply with OK.`
+  - array baseline：`[{"type":"text","text":"Reply with OK."}]`
+- 图片请求：
+  - one image：array baseline + 一张图
+  - two images：array baseline + 两张不同图
+- 图片尺寸：512、768、1024、1536 的正方形 PNG
+- `max_tokens=4`，`stream=false`
+
+### 控制变量
+
+严格图片 token 不应只拿“纯文本字符串”和“带图 content array”直接相减，因为消息结构不同。
+
+本次使用：
+
+```text
+单图增量     = one_image_prompt_tokens - array_baseline_prompt_tokens
+第二张边际   = two_image_prompt_tokens - one_image_prompt_tokens
+```
+
+第二张边际可以抵消请求级固定开销，是更接近“每多一张图”的成本。
+
+API 只返回 `prompt_tokens`，无法完全拆出“视觉 embedding token”和“每张图特殊 token”。因此下面的值是**图片相关 token 增量**，不是绝对纯视觉 embedding 数。
+
+### MiniMax 特殊点
+
+`memfit-minimax-m3` 直连需要：
+
+```http
+X-Memfit-OTP-Auth: base64(totp_code)
+```
+
+应用内由 aibalance gateway 自动生成；手工测试才需要自己算 TOTP。
+
+## 当前模型实测数据
+
+### 单图增量 / 第二张边际
 
 | 模型 | 512 | 768 | 1024 | 1536 |
 |---|---:|---:|---:|---:|
@@ -32,24 +89,61 @@ e13b26f29 fix(ai): dedupe repeated timeline image markers
 | memfit-minimax-m3 | 326 / 396 | 787 / 785 | 1,372 / 1,370 | 3,027 / 3,028 |
 | kimi-k2.7-code | 359 / 371 | 782 / 794 | 1,367 / 1,382 | 3,031 / 3,021 |
 
-当前三个模型的 `ImageTokenEstimator` 都为空，因此全部走 `conservative`：
+### 纯文本 baseline
 
-| 尺寸 | 当前 conservative |
-|---|---:|
-| 512 | 1,280 |
-| 768 | 2,560 |
-| 1024 | 4,352 |
-| 1536 | 9,472 |
+| 模型 | string baseline | array baseline |
+|---|---:|---:|
+| glm-5.3-flash | 16 | 16 |
+| memfit-minimax-m3 | 180 | 180 |
+| kimi-k2.7-code | 5 | 11 |
 
-结论：
+Kimi 的 array 比 string 多 6 tokens，说明旧版只用 string baseline 会低估图片相关开销；本次已改用 array baseline。
 
-- glm-5.3-flash 精确接近 28×28 网格：`ceil(side/28)^2 + 2`
-- memfit-minimax-m3 也接近 28×28 网格；512 的两张图平均为 361，其余尺寸约 `ceil(side/28)^2 + 2`
-- kimi-k2.7-code 同样接近 28×28 网格
-- 当前 conservative 对这三个模型高估约 3.1–3.6 倍，会导致 1536 图片第 3 张就触发上下文压缩
-- MiniMax 直连需要 `X-Memfit-OTP-Auth`；应用内由 aibalance gateway 自动生成
+### 实测规律
 
-### 与当前 conservative 的差距
+- `glm-5.3-flash`：精确接近 28×28 网格
+  ```text
+  ceil(side/28)^2 + 2
+  ```
+- `memfit-minimax-m3`：同样接近 28×28 网格；512 的单图/边际有固定开销分配差异，两张平均为 361，其余尺寸约 `ceil(side/28)^2 + 2`
+- `kimi-k2.7-code`：同样接近 28×28 网格
+
+验证：
+
+| 尺寸 | ceil(side/28)^2 + 2 | GLM 实测 | MiniMax 两张平均 | Kimi 实测范围 |
+|---|---:|---:|---:|---:|
+| 512 | 363 | 363 | 361 | 359–371 |
+| 768 | 786 | 786 | 786 | 782–794 |
+| 1024 | 1,371 | 1,371 | 1,371 | 1,367–1,382 |
+| 1536 | 3,027 | 3,027 | 3,027.5 | 3,021–3,031 |
+
+结论：当前三个主模型都可以用 `grid28`，不需要为每家实现复杂视觉 tokenizer。
+
+## 历史参考数据
+
+数据库之前配置过、当前不在主模型列表中的模型：
+
+| 模型 | 512 | 768 | 1024 | 1536 |
+|---|---:|---:|---:|---:|
+| deepseek-v4.1-flash | 184 / 185 | 382 / 383 | 652 / 653 | 994 / 995 |
+| qwen4-max | 258 / 258 | 578 / 578 | 1,026 / 1,026 | 2,306 / 2,306 |
+
+规律：
+
+- `qwen4-max`：精确 32×32 网格
+  ```text
+  (side/32)^2 + 2
+  ```
+- `deepseek-v4.1-flash`：不是简单 28/32 网格，需要单独校准；暂时可用 `patch32` 作为偏安全上限
+- 这两条数据用于未来 profile 保留，不改变当前三个主模型的 `grid28` 结论
+
+## 与当前 conservative 的对比
+
+当前三个模型的 `ImageTokenEstimator` 都为空，因此全部使用：
+
+```text
+conservative = max(256 + 4*patches, 85 + 170*tiles)
+```
 
 | 尺寸 | 当前 conservative | GLM 实际 | 高估 | MiniMax 实际 | 高估 |
 |---|---:|---:|---:|---:|---:|
@@ -58,7 +152,7 @@ e13b26f29 fix(ai): dedupe repeated timeline image markers
 | 1024 | 4,352 | 1,371 | 3.17× | 1,371 | 3.17× |
 | 1536 | 9,472 | 3,027 | 3.13× | 3,028 | 3.13× |
 
-`VisualTokenLimit=24,000` 下，最多可容纳的图片数：
+`VisualTokenLimit = 24,000` 下，最多可容纳的同尺寸图片数：
 
 | 尺寸 | 当前 conservative | GLM | MiniMax |
 |---|---:|---:|---:|
@@ -67,19 +161,21 @@ e13b26f29 fix(ai): dedupe repeated timeline image markers
 | 1024 | 5 | 17 | 17 |
 | 1536 | 2 | 7 | 7 |
 
-## 任务 1：模型级图片 token 估算
+当前算法在 1536 图片第 3 张就触发上下文压缩；实际 GLM/MiniMax 大约第 8 张才需要压缩。
+
+## 目标 1：模型级图片 token 估算
 
 ### 目标
 
 用简单、稳定的几何估算替代“所有模型统一 conservative”，不实现完整视觉 tokenizer。
 
-### 设计
+### estimator
 
-在 `aimedia.EstimateImageTokens` 增加：
+新增：
 
 ```text
-grid32 = ceil(width/32) * ceil(height/32) + 2
 grid28 = ceil(width/28) * ceil(height/28) + 2
+grid32 = ceil(width/32) * ceil(height/32) + 2
 ```
 
 保留：
@@ -90,25 +186,26 @@ tile512
 conservative
 ```
 
-模型策略：
+### 模型策略
 
 | 模型 | estimator |
 |---|---|
 | glm-5.3-flash | grid28 |
 | memfit-minimax-m3 | grid28 |
 | kimi-k2.7-code | grid28 |
+| qwen4-max | grid32 |
+| deepseek-v4.1-flash | 单独校准，暂时 patch32 上限 |
 | 未知模型 | conservative |
 
-### 需要处理
+### 要求
 
-- [ ] 新增 `grid28` / `grid32` estimator
 - [ ] 同一 `image_id` 只计一次，不按 Timeline 引用次数重复计费
 - [ ] `prepareImages` 和 `DescribeImage` 使用同一套 estimator 解析逻辑
-- [ ] 空 estimator 时的已知模型 profile
+- [ ] 空 estimator 时有已知模型 profile 兜底
 - [ ] 未知模型继续 conservative
 - [ ] 单元测试覆盖 512 / 768 / 1024 / 1536
 
-### 注意
+### 当前不一致点
 
 `DescribeImage` 当前写死：
 
@@ -118,7 +215,7 @@ EstimateImageTokens(..., "conservative")
 
 需要和主循环图片估算收敛，否则 native 和 vision 两条路线口径不一致。
 
-## 任务 2：图片入口统一处理与图片压缩
+## 目标 2：图片入口统一处理与图片压缩
 
 ### 目标
 
@@ -144,7 +241,7 @@ EstimateImageTokens(..., "conservative")
 
 ### 设计
 
-新增统一的图片归一化：
+新增：
 
 ```go
 type NormalizeOptions struct {
@@ -188,15 +285,15 @@ model view -> Timeline / 主模型 / 缓存
 
 ### 阈值
 
-优先复用已有配置：
+优先复用：
 
 - `AIImageInputConfig.MaxLongEdge`
 - 可选新增单图 `MaxImageBytes`
-- 视觉 token 用任务 1 的 estimator 辅助
+- 视觉 token 用目标 1 的 estimator 辅助
 
-暂不把 `MaxRequestBytes` 当作单图上限；它是整个请求的上限。
+`MaxRequestBytes` 是整个请求的上限，不应直接当作单图上限。
 
-### 分层
+## 目标 3：分层
 
 ```text
 图片进入
@@ -207,20 +304,9 @@ model view -> Timeline / 主模型 / 缓存
        才触发现有 prompt/context 压缩
 ```
 
-不要在图片入口直接触发 prompt 压缩。
+不要在图片入口直接触发 prompt 压缩，也不要用 `VisualTokenLimit` 代替图片尺寸阈值。
 
-## 任务 3：统一图片预算状态
-
-### 需要
-
-- [ ] 按唯一图片统计 token/bytes
-- [ ] 同一张图多个 Timeline 引用只算一次、只发一次
-- [ ] 图片压缩后更新预算
-- [ ] 图片压缩和上下文压缩不要互相误触发
-- [ ] 压缩请求自身不能再触发图片 ingress 压缩
-- [ ] 避免每轮重复压缩抖动
-
-## 任务 4：测试
+## 测试清单
 
 - [ ] estimator：512 / 768 / 1024 / 1536
 - [ ] 同一图片多 Timeline 引用只展开一次
@@ -230,10 +316,11 @@ model view -> Timeline / 主模型 / 缓存
 - [ ] model view 用于 Timeline/prompt
 - [ ] 图片总量超阈值后仍能进入上下文压缩
 - [ ] 图片压缩不会触发 prompt 压缩
+- [ ] native / describe / auto 三条路线
 
 ## 实施顺序
 
-1. 推送 `e13b26f29`，回复 PR review
+1. 推送 `e13b26f29` 和文档提交，回复 PR review
 2. 完成任务 1：estimator + profile + 测试
 3. 完成任务 2：`aimedia.NormalizeImage` + `Config.IngestImage`
 4. 接入 tool / attachment / inspect_image / MCP 入口
@@ -250,13 +337,30 @@ model view -> Timeline / 主模型 / 缓存
    - 还是同时加 `MaxImageBytes`
    - 是否再加单图 `MaxVisualTokens`
 
-3. GLM / MiniMax / Kimi 的 estimator 是写入数据库模型配置，还是代码内置已知模型 profile？
-   建议两者都支持：模型配置优先，空值时有已知模型兜底。
+3. estimator 配置方式：
+   - 数据库模型配置优先
+   - 空值时用已知模型 profile 兜底
 
-## 完成标准
+## 产物
 
-- 三个主模型的图片 token 估算与实际数量同量级
-- 大图进入系统后只保留一份可发送的 model view，不再反复派生
-- 原图仍可查看/裁剪
-- 图片过大只压缩图片，不误触发 prompt 压缩
-- 相关测试通过，PR 更新
+实测原始数据：
+
+```text
+/tmp/model_image_token_glm_minimax_totp.json
+/tmp/model_image_token_glm_minimax_totp.log
+/tmp/model_image_token_controlled.json
+/tmp/model_image_token_controlled.log
+```
+
+历史模型数据：
+
+```text
+/tmp/model_image_token_results_curl.json
+/tmp/model_image_token_missing.json
+```
+
+任务清单和设计记录：
+
+```text
+docs/exec-plans/image-token-and-image-compression.md
+```
