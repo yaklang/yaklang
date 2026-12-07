@@ -247,11 +247,13 @@ func discoverBinaryInputs(ctx context.Context, cfg *ssaconfig.Config, target str
 // for every (frontend, input) pair. The display label is only for logs; it
 // keeps the historical shape base-binary-<path without extension>.
 //
-// The persisted name appends the frontend type and a digest of the full
-// target-relative path including its extension. That digest separates inputs
-// the display label normalizes together, such as the executable app and the
-// archive app.jar, and it is reserved before the label is truncated, so
-// truncation can never merge two inputs.
+// The persisted name appends the frontend type and a digest over the frontend,
+// the full untruncated program base and the full target-relative path including
+// its extension, separated by NUL bytes. The base participates in the digest
+// because two bases may share the whole truncated prefix; the path's extension
+// participates because the display label drops it, so app and app.jar would
+// otherwise normalize together. The digest is reserved before the label is
+// truncated, so truncation can never merge two inputs.
 func binaryProgramName(base, target, input, kind string, used map[string]struct{}) (name, display string) {
 	rel := input
 	if trimmed, ok := strings.CutPrefix(input, target+string(filepath.Separator)); ok {
@@ -261,7 +263,7 @@ func binaryProgramName(base, target, input, kind string, used map[string]struct{
 		rel = filepath.Base(target)
 	}
 	relWithExt := filepath.ToSlash(rel)
-	digest := sha256.Sum256([]byte(kind + "\x00" + relWithExt))
+	digest := sha256.Sum256([]byte(kind + "\x00" + base + "\x00" + relWithExt))
 	hash := hex.EncodeToString(digest[:])[:binaryProgramHashLen]
 
 	displayRel := strings.TrimSuffix(relWithExt, path.Ext(relWithExt))
