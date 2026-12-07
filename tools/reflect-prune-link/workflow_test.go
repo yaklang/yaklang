@@ -77,3 +77,137 @@ func TestReleaseWorkflowPruneProfile(t *testing.T) {
 		})
 	}
 }
+
+type workflowStep struct {
+	Name string `yaml:"name"`
+	Run  string `yaml:"run"`
+}
+
+type workflowDoc struct {
+	Jobs map[string]struct {
+		Steps []workflowStep `yaml:"steps"`
+	} `yaml:"jobs"`
+}
+
+func loadWorkflowDoc(t *testing.T, path string) (workflowDoc, string) {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc workflowDoc
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		t.Fatalf("parse %s: %v", path, err)
+	}
+	return doc, string(data)
+}
+
+func workflowRuns(doc workflowDoc) []string {
+	var runs []string
+	for _, job := range doc.Jobs {
+		for _, step := range job.Steps {
+			if strings.TrimSpace(step.Run) != "" {
+				runs = append(runs, step.Run)
+			}
+		}
+	}
+	return runs
+}
+
+// TestEssentialTestsWorkflowReflectPruneAnchors anchors the CI reflection gate.
+// Without these steps a release linker could prune script-reflected methods and
+// nothing in PR CI would notice; without the tools/** path trigger the gate
+// itself would never run for linker changes.
+func TestEssentialTestsWorkflowReflectPruneAnchors(t *testing.T) {
+	const path = "../../.github/workflows/essential-tests.yml"
+	doc, raw := loadWorkflowDoc(t, path)
+
+	var wf struct {
+		On struct {
+			PullRequest struct {
+				Paths []string `yaml:"paths"`
+			} `yaml:"pull_request"`
+		} `yaml:"on"`
+	}
+	if err := yaml.Unmarshal([]byte(raw), &wf); err != nil {
+		t.Fatalf("parse pull_request.paths: %v", err)
+	}
+	paths := wf.On.PullRequest.Paths
+	if len(paths) == 0 {
+		t.Fatalf("could not read pull_request.paths from %s", path)
+	}
+	for _, want := range []string{"tools/**", ".github/scripts/**"} {
+		found := false
+		for _, got := range paths {
+			if strings.TrimSpace(got) == want {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("%s paths must include %q so reflect-prune changes run the gate (got %v)", path, want, paths)
+		}
+	}
+
+	var (
+		stockGoldenRun  bool
+		tier2AnchorRun  bool
+		offControlRun   bool
+		pruneReportSeen bool
+	)
+	for _, run := range workflowRuns(doc) {
+		if !strings.Contains(run, "TestReflectPruneScriptClosureAnchor") {
+			continue
+		}
+		if strings.Contains(run, "YAK_REFLECT_GOLDEN_OUT") {
+			stockGoldenRun = true
+		}
+		if strings.Contains(run, "-toolexec=") &&
+			strings.Contains(run, "TestReflectPruneNativeMethodFieldAccessAnchor") &&
+			strings.Contains(run, "TestEngineToDocumentHelperWithVerboseInfo") &&
+			strings.Contains(run, "YAK_REFLECT_GOLDEN_COMPARE") {
+			tier2AnchorRun = true
+			if strings.Contains(run, "YAK_REFLECT_PRUNE_REPORT") {
+				pruneReportSeen = true
+			}
+		}
+		if strings.Contains(run, "--profile off") &&
+			strings.Contains(run, "TestReflectPruneNativeMethodFieldAccessAnchor") &&
+			strings.Contains(run, "TestEngineToDocumentHelperWithVerboseInfo") {
+			offControlRun = true
+		}
+	}
+	if !stockGoldenRun {
+		t.Errorf("%s must record a stock golden with YAK_REFLECT_GOLDEN_OUT and TestReflectPruneScriptClosureAnchor", path)
+	}
+	if !tier2AnchorRun {
+		t.Errorf("%s must run the closure/native/document anchors under -toolexec with YAK_REFLECT_GOLDEN_COMPARE", path)
+	}
+	if !pruneReportSeen {
+		t.Errorf("%s must set YAK_REFLECT_PRUNE_REPORT for the pruned anchor run", path)
+	}
+	if !offControlRun {
+		t.Errorf("%s must run the anchors with --profile off as a green control", path)
+	}
+}
+
+// TestReleaseWorkflowsRunReflectPruneLinkTests anchors that release pipelines
+// test the linker's anchor-drift and profile rules before preparing it.
+func TestReleaseWorkflowsRunReflectPruneLinkTests(t *testing.T) {
+	const want = "go test -count=1 ./tools/reflect-prune-link/..."
+	for _, path := range []string{
+		"../../.github/workflows/reuse-build.yml",
+		"../../.github/workflows/exp-cross-build.yml",
+	} {
+		doc, _ := loadWorkflowDoc(t, path)
+		found := 0
+		for _, run := range workflowRuns(doc) {
+			if strings.Contains(run, want) {
+				found++
+			}
+		}
+		if found == 0 {
+			t.Errorf("%s must run %q before preparing the reflect-prune linker", path, want)
+		}
+	}
+}

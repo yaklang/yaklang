@@ -66,6 +66,10 @@ func usage() {
 	fmt.Fprintln(os.Stderr, "  reflect-prune-link exec --link <patched-link-path> [--profile tier2] [--verbose] -- <tool> <args...>")
 	fmt.Fprintln(os.Stderr, "  reflect-prune-link patterns [--profile tier2]")
 	fmt.Fprintln(os.Stderr, "  reflect-prune-link profiles")
+	fmt.Fprintln(os.Stderr, "env:")
+	fmt.Fprintln(os.Stderr, "  YAK_REFLECT_PRUNE_EXCLUDE / YAK_REFLECT_PRUNE_EXCLUDE_FILE  explicit prune patterns (overrides --profile)")
+	fmt.Fprintln(os.Stderr, "  YAK_REFLECT_PRUNE_VERBOSE=1                                  print per-package pruned method counts to stderr")
+	fmt.Fprintln(os.Stderr, "  YAK_REFLECT_PRUNE_REPORT=<path>                              write pruned_by_package JSON summary")
 }
 
 func runPatterns(args []string) error {

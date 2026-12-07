@@ -13,15 +13,17 @@ const (
 
 const deadcodeHelperBlock = `
 type yakReflectPruneFilter struct {
-	all      bool
-	excludes []string
-	allows   []string
-	verbose  bool
+	all        bool
+	excludes   []string
+	allows     []string
+	verbose    bool
+	reportPath string
 }
 
 func loadYakReflectPruneFilter() *yakReflectPruneFilter {
 	f := &yakReflectPruneFilter{
-		verbose: os.Getenv("YAK_REFLECT_PRUNE_VERBOSE") == "1",
+		verbose:    os.Getenv("YAK_REFLECT_PRUNE_VERBOSE") == "1",
+		reportPath: strings.TrimSpace(os.Getenv("YAK_REFLECT_PRUNE_REPORT")),
 	}
 	var rawParts []string
 	if v := strings.TrimSpace(os.Getenv("YAK_REFLECT_PRUNE_EXCLUDE")); v != "" {
@@ -82,6 +84,70 @@ func (f *yakReflectPruneFilter) match(ldr *loader.Loader, src loader.Sym) bool {
 	}
 	return false
 }
+
+// packageName resolves the owning package of a linker symbol so pruned methods
+// can be reported per package (auditable: e.g. common/yak/ssa: 886).
+func (f *yakReflectPruneFilter) packageName(ldr *loader.Loader, src loader.Sym) string {
+	if pkg := ldr.SymPkg(src); pkg != "" {
+		return pkg
+	}
+	name := ldr.SymName(src)
+	if idx := strings.LastIndex(name, "."); idx > 0 {
+		return name[:idx]
+	}
+	return "<unknown>"
+}
+
+// report emits a deterministic per-package prune summary. It writes the
+// optional YAK_REFLECT_PRUNE_REPORT JSON document and, in verbose mode, the
+// top packages to stderr. It never changes what is pruned.
+func (f *yakReflectPruneFilter) report(pruned int, byPackage map[string]int) {
+	if f == nil {
+		return
+	}
+	pkgs := make([]string, 0, len(byPackage))
+	for pkg := range byPackage {
+		pkgs = append(pkgs, pkg)
+	}
+	sort.Strings(pkgs)
+
+	if f.verbose {
+		fmt.Fprintf(os.Stderr, "[reflect-prune] pruned %d reflect-only exported methods (all=%v excludes=%d allows=%d)\n", pruned, f.all, len(f.excludes), len(f.allows))
+		for _, pkg := range pkgs {
+			fmt.Fprintf(os.Stderr, "[reflect-prune]   %6d  %s\n", byPackage[pkg], pkg)
+		}
+	}
+
+	if f.reportPath == "" {
+		return
+	}
+
+	var b strings.Builder
+	b.WriteString("{\n")
+	fmt.Fprintf(&b, "  \"all\": %v,\n", f.all)
+	fmt.Fprintf(&b, "  \"exclude_patterns\": %d,\n", len(f.excludes))
+	fmt.Fprintf(&b, "  \"allow_patterns\": %d,\n", len(f.allows))
+	fmt.Fprintf(&b, "  \"total_pruned\": %d,\n", pruned)
+	b.WriteString("  \"pruned_by_package\": {")
+	for i, pkg := range pkgs {
+		if i > 0 {
+			b.WriteString(",")
+		}
+		fmt.Fprintf(&b, "\n    %q: %d", pkg, byPackage[pkg])
+	}
+	if len(pkgs) > 0 {
+		b.WriteString("\n  ")
+	}
+	b.WriteString("}\n}\n")
+
+	if err := os.WriteFile(f.reportPath, []byte(b.String()), 0o644); err != nil {
+		fmt.Fprintf(os.Stderr, "[reflect-prune] failed to write per-package prune report %s: %v\n", f.reportPath, err)
+		return
+	}
+	if f.verbose {
+		fmt.Fprintf(os.Stderr, "[reflect-prune] wrote per-package prune report to %s (%d packages)\n", f.reportPath, len(pkgs))
+	}
+}
 `
 
 // PatchDeadcodeSource injects selective reflectSeen method-pruning support
@@ -103,12 +169,19 @@ func PatchDeadcodeSource(orig []byte) ([]byte, error) {
 		return nil, fmt.Errorf("deadcode.go post-loop anchor not found (Go toolchain version may have changed)")
 	}
 
-	// Ensure "os" is imported.
+	// Ensure "os" and "sort" are imported (used by the prune filter/report).
+	extraImports := ""
 	if !strings.Contains(src, "\"os\"") {
+		extraImports += "\t\"os\"\n"
+	}
+	if !strings.Contains(src, "\"sort\"") {
+		extraImports += "\t\"sort\"\n"
+	}
+	if extraImports != "" {
 		if !strings.Contains(src, deadcodeImportAnchor) {
 			return nil, fmt.Errorf("deadcode.go import anchor not found")
 		}
-		src = strings.Replace(src, deadcodeImportAnchor, "\t\"os\"\n"+deadcodeImportAnchor, 1)
+		src = strings.Replace(src, deadcodeImportAnchor, extraImports+deadcodeImportAnchor, 1)
 	}
 
 	// Initialize filter right before the method-marking loop.
@@ -128,16 +201,19 @@ func PatchDeadcodeSource(orig []byte) ([]byte, error) {
 	patchedCond := "\t\t\tif (d.reflectSeen && (m.isExported() || d.dynlink) && !yakReflectFilter.match(d.ldr, m.src)) || d.ifaceMethod[m.m] || d.genericIfaceMethod[m.m.name] {"
 	src = strings.Replace(src, deadcodeLoopAnchor, patchedCond, 1)
 
-	// Optional verbose diagnostic after the loop finishes.
+	// Optional verbose / machine-readable per-package report after the loop finishes.
+	// Purely diagnostic: pruning decisions are untouched.
 	const verboseReport = "\t\td.flood()\n\t}\n" +
-		"\tif yakReflectFilter != nil && yakReflectFilter.verbose && d.reflectSeen {\n" +
-		"\t\tpruned := 0\n" +
+		"\tif yakReflectFilter != nil && d.reflectSeen && (yakReflectFilter.verbose || yakReflectFilter.reportPath != \"\") {\n" +
+		"\t\tprunedCount := 0\n" +
+		"\t\tprunedByPackage := make(map[string]int)\n" +
 		"\t\tfor _, m := range d.markableMethods {\n" +
 		"\t\t\tif (m.isExported() || d.dynlink) && yakReflectFilter.match(d.ldr, m.src) {\n" +
-		"\t\t\t\tpruned++\n" +
+		"\t\t\t\tprunedCount++\n" +
+		"\t\t\t\tprunedByPackage[yakReflectFilter.packageName(d.ldr, m.src)]++\n" +
 		"\t\t\t}\n" +
 		"\t\t}\n" +
-		"\t\tfmt.Fprintf(os.Stderr, \"[reflect-prune] pruned %d reflect-only exported methods (all=%v excludes=%d allows=%d)\\n\", pruned, yakReflectFilter.all, len(yakReflectFilter.excludes), len(yakReflectFilter.allows))\n" +
+		"\t\tyakReflectFilter.report(prunedCount, prunedByPackage)\n" +
 		"\t}\n"
 	src = strings.Replace(src, deadcodeAfterLoop, verboseReport, 1)
 
