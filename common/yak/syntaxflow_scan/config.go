@@ -271,6 +271,7 @@ func NewConfig(opts ...ssaconfig.Option) (*Config, error) {
 	}
 
 	ssaconfig.ApplyExtraOptions(cfg, cfg.Config)
+	cfg.finalizeRulePreparation()
 	return cfg, nil
 }
 

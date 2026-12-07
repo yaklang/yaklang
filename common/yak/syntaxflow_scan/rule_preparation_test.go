@@ -202,6 +202,48 @@ alert $hit`, symbol)})
 	}
 }
 
+func TestRulePreparationDefersPruningUntilOptionsApplied(t *testing.T) {
+	// Rule selection reads the rule filter, the language and the targets. The
+	// extra-option map installs those in an unspecified order, so pruning inside
+	// the withRulePreparation callback could read a half-built config.
+	prog, err := ssaapi.Parse(`class Fixture { void run() { present("value"); } }`,
+		ssaapi.WithLanguage(ssaconfig.JAVA), ssaapi.WithMemory())
+	require.NoError(t, err)
+	projectConfig, err := ssaconfig.New(ssaconfig.ModeAll, ssaconfig.WithProjectLanguage(ssaconfig.JAVA))
+	require.NoError(t, err)
+	project := &Config{Config: projectConfig, ScanTaskCallback: &ScanTaskCallback{Programs: []*ssaapi.Program{prog}}}
+	preparation := project.rulePreparationState()
+
+	// The program does not define this plain call name, so the stage prune drops it.
+	content := `desc(language: java)
+*?{opcode:undefined}?{have:/s/} as $source
+absent(* as $arg)
+$arg?{opcode:const} as $hit
+alert $hit`
+	compiled, err := sfvm.CompileRule(content)
+	require.NoError(t, err)
+	profile := consts.GetGormProfileDatabase()
+	rule := newStructRuleFilterTestRule(t.Name(), schema.SFR_MODE_SSA, content)
+	rule.Language = ssaconfig.JAVA
+	rule.OpCodes = compiled.GetRule().OpCodes
+	require.NoError(t, profile.Create(rule).Error)
+	t.Cleanup(func() { profile.Unscoped().Delete(rule) })
+
+	childConfig, err := ssaconfig.New(ssaconfig.ModeAll)
+	require.NoError(t, err)
+	child := &Config{Config: childConfig, ScanTaskCallback: &ScanTaskCallback{}}
+	child.SetRuleFilter(&ypb.SyntaxFlowRuleFilter{Ids: []uint64{uint64(rule.ID)}})
+	require.NoError(t, withRulePreparation(preparation)(child.Config))
+	require.NoError(t, ssaconfig.WithRuleFilterMode(SSAMode)(child.Config))
+	ssaconfig.ApplyExtraOptions(child, child.Config)
+	require.Equal(t, []uint64{uint64(rule.ID)}, child.GetRuleFilter().GetIds(),
+		"withRulePreparation must not prune before every option is applied")
+
+	child.finalizeRulePreparation()
+	require.NotEqual(t, []uint64{uint64(rule.ID)}, child.GetRuleFilter().GetIds(),
+		"the stage selection is fixed after the options are applied")
+}
+
 func TestScanProjectSkipsKotlinOnlyWithoutApplicableRules(t *testing.T) {
 	db := consts.GetGormProfileDatabase()
 	newRule := func(name string, mode schema.SyntaxFlowRuleModeType, language ssaconfig.Language) uint64 {
