@@ -240,6 +240,10 @@ type ReExportInfo struct {
 type Program struct {
 	mapsOnce             sync.Once
 	variableRanges       *utils.SafeMapWithKey[*memedit.MemEditor, *utils.SafeMapWithKey[variableRangePosition, *memedit.Range]]
+	// keyConsts shares one detached constant per key text across every resident
+	// ObjectType; see Program.DetachObjectTypeKeys.
+	keyConsts  map[any]*ConstInst
+	keyConstMu sync.Mutex
 	compileDiagnosticsMu sync.Mutex
 	compileDiagnostics   CompileDiagnostics
 	// project

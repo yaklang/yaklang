@@ -120,6 +120,15 @@ func (task compileBatchCleanup) run() error {
 		// entries are the single largest aux structure left after the flush
 		// (465 MB at 3.8M offsets on a yaklang scan), so drop them here.
 		task.program.ResetOffsetDedupSet()
+		// ObjectType.Keys holds live *ConstInst keys that pin a finished batch's
+		// blocks, variables and ranges, and the type store keeps every type for
+		// the whole compile. Replace them with shared detached constants.
+		task.program.DetachObjectTypeKeys()
+		// Index dedup keys whose value has left the instruction store are dead
+		// weight: the rows are already written and the value cannot be indexed
+		// again. Resident values keep their keys so a cross-unit re-resolution
+		// does not append a duplicate ir_indices_v1 row.
+		task.program.TrimIndexDedupSet()
 		// Interned variable ranges key on *MemEditor: keeping them pins every
 		// parsed file's editor and one range clone per variable reference. They
 		// are only shared while a unit is built, so the barrier drops them.
