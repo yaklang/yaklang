@@ -6,8 +6,10 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"strings"
 	"time"
 
+	"github.com/yaklang/yaklang/common/ai/aid/interaction"
 	"github.com/yaklang/yaklang/common/mcp/mcp-go/client"
 	"github.com/yaklang/yaklang/common/mcp/mcp-go/mcp"
 	"github.com/yaklang/yaklang/common/schema"
@@ -16,6 +18,28 @@ import (
 var ytrayPromptReference = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
 const legacyYTrayHandoffTimeout = 5*time.Minute + 15*time.Second
+
+func (runtime *ToolRuntimeConfig) requestMCPForm(ctx context.Context, serverName string, request mcp.FormElicitationRequest) (mcp.FormElicitationResult, error) {
+	message := strings.TrimSpace(request.Message)
+	title := []rune(serverName + " · " + message)
+	question := interaction.QuestionRequest{}
+	if serverName == "ytray-browser" {
+		details, _ := request.Meta[mcp.YTrayBrowserHandoffMetadata].(map[string]any)
+		if id, ok := details["id"].(string); ok && ytrayPromptReference.MatchString(id) {
+			question.YTrayHandoffID = id
+			title = []rune(message)
+		}
+	}
+	if len(title) > 256 {
+		title = title[:256]
+	}
+	question.Form = &interaction.QuestionForm{Title: string(title), Schema: request.RequestedSchema}
+	answer, err := runtime.RequestQuestion(ctx, question)
+	if err != nil || answer == nil {
+		return mcp.FormElicitationResult{Action: "cancel"}, err
+	}
+	return mcp.FormElicitationResult{Action: "accept", Content: answer.Values}, nil
+}
 
 func (runtime *ToolRuntimeConfig) callWithDeferredYTrayHandoff(
 	ctx context.Context, transport *client.StreamableHTTPMCPClient, request mcp.CallToolRequest, serverName string,
@@ -53,7 +77,7 @@ func (runtime *ToolRuntimeConfig) callWithDeferredYTrayHandoff(
 
 	// The browser request is finished. The question now follows the task's
 	// lifetime so cancelling the task still dismisses the pending question.
-	answer, askErr := runtime.RequestMCPForm(ctx, serverName, question.Form)
+	answer, askErr := runtime.requestMCPForm(ctx, serverName, question.Form)
 	if askErr != nil || ctx.Err() != nil || answer.Action != "accept" {
 		// Release the prompt even if the task context has been cancelled.
 		cleanupCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second)
@@ -95,11 +119,11 @@ func acceptsLocalYTrayHandoff(server *schema.MCPServer, tool *mcp.Tool, transpor
 }
 
 func (runtime *ToolRuntimeConfig) ytrayFormContext(ctx context.Context, serverName string) context.Context {
-	if runtime == nil || !runtime.YTrayHandoff || runtime.RequestMCPForm == nil || serverName != "ytray-browser" {
+	if runtime == nil || !runtime.YTrayHandoff || runtime.RequestQuestion == nil || serverName != "ytray-browser" {
 		return ctx
 	}
 	return client.WithFormElicitation(ctx, func(ctx context.Context, request mcp.FormElicitationRequest) (mcp.FormElicitationResult, error) {
-		return runtime.RequestMCPForm(ctx, serverName, request)
+		return runtime.requestMCPForm(ctx, serverName, request)
 	})
 }
 

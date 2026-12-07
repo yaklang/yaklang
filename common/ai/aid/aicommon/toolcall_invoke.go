@@ -16,7 +16,7 @@ import (
 
 	"github.com/yaklang/yaklang/common/ai/aid/aiddb"
 	"github.com/yaklang/yaklang/common/ai/aid/aitool"
-	"github.com/yaklang/yaklang/common/mcp/mcp-go/mcp"
+	"github.com/yaklang/yaklang/common/ai/aid/interaction"
 	"github.com/yaklang/yaklang/common/schema"
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/yak/yaklib"
@@ -555,8 +555,8 @@ func (a *ToolCaller) invoke(
 		if runtimeCfg.YTrayHandoff {
 			var browserHandoffAnswered, browserHandoffPaused atomic.Bool
 			if config, ok := c.(*Config); ok && config.UIQuestionsEnabled() {
-				runtimeCfg.RequestMCPForm = func(ctx context.Context, serverName string, request mcp.FormElicitationRequest) (mcp.FormElicitationResult, error) {
-					answer, err := config.requestMCPForm(ctx, statefulTask.GetId(), serverName, request)
+				runtimeCfg.RequestQuestion = func(ctx context.Context, request interaction.QuestionRequest) (*interaction.Submission, error) {
+					answer, err := config.requestToolQuestion(ctx, statefulTask.GetId(), request)
 					if err == nil {
 						browserHandoffAnswered.Store(true)
 					}

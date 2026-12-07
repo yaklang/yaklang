@@ -24,14 +24,21 @@ type UIClientCapabilities struct {
 }
 
 type uiQuestion struct {
-	Request interaction.QuestionRequest
-	origin  *Config
-	ctx     context.Context
-	done    chan struct{}
-	timer   *time.Timer
-	answer  string
-	mcpForm bool
-	values  map[string]any
+	Request     interaction.QuestionRequest
+	origin      *Config
+	ctx         context.Context
+	done        chan struct{}
+	timer       *time.Timer
+	answer      string
+	replyToTool bool
+	submission  *interaction.Submission
+}
+
+type clarificationResult struct {
+	requestID  string
+	state      string
+	answer     string
+	submission *interaction.Submission
 }
 
 type UIUserMessage struct {
@@ -179,46 +186,66 @@ func (c *Config) RequestQuestions(ctx context.Context, taskID string, questions 
 }
 
 func (c *Config) RequestClarification(ctx context.Context, taskID string, questions []interaction.Question, form *interaction.QuestionForm, blocking bool, timeoutSeconds int) (any, error) {
-	return c.requestClarification(ctx, taskID, questions, form, blocking, timeoutSeconds, false, "")
+	result, err := c.requestClarification(ctx, taskID, interaction.QuestionRequest{Questions: questions, Form: form}, blocking, timeoutSeconds, false)
+	if err != nil {
+		return nil, err
+	}
+	if !blocking {
+		return map[string]any{"status": "accepted", "requestId": result.requestID,
+			"instruction": "This call does not wait for an answer. Continue independent work now. An answer may arrive later as an ordinary user message. Do not poll, repeat the question, or idle waiting."}, nil
+	}
+	return map[string]any{"status": result.state, "answer": result.answer}, nil
 }
 
-func (c *Config) requestClarification(ctx context.Context, taskID string, questions []interaction.Question, form *interaction.QuestionForm, blocking bool, timeoutSeconds int, mcpForm bool, ytrayHandoffID string) (any, error) {
-	// An external tool may need a human response after the model has already
+// requestToolQuestion returns the validated submission to the invoking tool.
+// A dismissed question has no submission.
+func (c *Config) requestToolQuestion(ctx context.Context, taskID string, request interaction.QuestionRequest) (*interaction.Submission, error) {
+	result, err := c.requestClarification(ctx, taskID, request, true, 0, true)
+	return result.submission, err
+}
+
+func (c *Config) requestClarification(ctx context.Context, taskID string, request interaction.QuestionRequest, blocking bool, timeoutSeconds int, replyToTool bool) (clarificationResult, error) {
+	// A tool may need a human response after the model has already
 	// spent its clarification budget. Keep both budgets bounded independently.
-	budget := clarificationBudget{taskID: taskID, mcpForm: mcpForm}
+	budget := clarificationBudget{taskID: taskID, replyToTool: replyToTool}
 	if err := c.checkClarificationAllowed(budget, blocking); err != nil {
-		return nil, err
+		return clarificationResult{}, err
 	}
 	if ctx == nil {
 		ctx = c.GetContext()
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return clarificationResult{}, err
 	}
 	if !c.UIQuestionsEnabled() {
-		return nil, fmt.Errorf("client does not support structured questions")
+		return clarificationResult{}, fmt.Errorf("client does not support structured questions")
 	}
 	if err := c.RestoreUIInteractions(); err != nil {
-		return nil, err
+		return clarificationResult{}, err
 	}
 	mode := "async"
 	if blocking {
 		mode = "blocking"
 	}
-	request := interaction.QuestionRequest{ID: uuid.NewString(), TaskID: taskID, Mode: mode, Questions: questions, Form: form, State: "pending", YTrayHandoffID: ytrayHandoffID}
+	request.ID = uuid.NewString()
+	request.TaskID = taskID
+	request.Mode = mode
+	request.State = "pending"
+	request.Touched = false
+	request.Deadline = 0
 	if err := request.Validate(); err != nil {
-		return nil, err
+		return clarificationResult{}, err
 	}
 	if timeoutSeconds < 0 || timeoutSeconds > 86400 {
-		return nil, fmt.Errorf("timeoutSeconds must be between 0 and 86400")
+		return clarificationResult{}, fmt.Errorf("timeoutSeconds must be between 0 and 86400")
 	}
 	if !blocking && timeoutSeconds > 0 {
 		request.Deadline = time.Now().Add(time.Duration(timeoutSeconds) * time.Second).UnixMilli()
 	}
 	done := make(chan struct{})
-	q := &uiQuestion{Request: request, origin: c, ctx: ctx, done: done, mcpForm: mcpForm}
+	q := &uiQuestion{Request: request, origin: c, ctx: ctx, done: done, replyToTool: replyToTool}
 	if err := c.acquireClarification(budget, blocking); err != nil {
-		return nil, err
+		return clarificationResult{}, err
 	}
 	s := c.UISession()
 	s.mu.Lock()
@@ -226,7 +253,7 @@ func (c *Config) requestClarification(ctx context.Context, taskID string, questi
 	if !c.GetAllowUserInteraction() {
 		s.mu.Unlock()
 		c.releaseClarification(budget)
-		return nil, fmt.Errorf("user clarification is disabled for this session")
+		return clarificationResult{}, fmt.Errorf("user clarification is disabled for this session")
 	}
 	pending := 0
 	for _, old := range s.questions {
@@ -237,14 +264,14 @@ func (c *Config) requestClarification(ctx context.Context, taskID string, questi
 	if pending >= 3 {
 		s.mu.Unlock()
 		c.releaseClarification(budget)
-		return nil, fmt.Errorf("three questions are already pending; continue independent work instead of asking again")
+		return clarificationResult{}, fmt.Errorf("three questions are already pending; continue independent work instead of asking again")
 	}
 	s.questions[request.ID] = q
 	if err := c.emitQuestion(q); err != nil {
 		delete(s.questions, request.ID)
 		c.releaseClarification(budget)
 		s.mu.Unlock()
-		return nil, err
+		return clarificationResult{}, err
 	}
 	if request.Deadline > 0 {
 		q.timer = time.AfterFunc(time.Until(time.UnixMilli(request.Deadline)), func() {
@@ -255,21 +282,16 @@ func (c *Config) requestClarification(ctx context.Context, taskID string, questi
 	}
 	s.mu.Unlock()
 	if !blocking {
-		return map[string]any{"status": "accepted", "requestId": request.ID,
-			"instruction": "This call does not wait for an answer. Continue independent work now. An answer may arrive later as an ordinary user message. Do not poll, repeat the question, or idle waiting."}, nil
+		return clarificationResult{requestID: request.ID}, nil
 	}
 	select {
 	case <-ctx.Done():
 		_ = c.UpdateQuestion(request.ID, "cancel")
-		return nil, ctx.Err()
+		return clarificationResult{}, ctx.Err()
 	case <-done:
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		result := map[string]any{"status": q.Request.State, "answer": q.answer}
-		if q.mcpForm {
-			result["values"] = q.values
-		}
-		return result, nil
+		return clarificationResult{state: q.Request.State, answer: q.answer, submission: q.submission}, nil
 	}
 }
 
@@ -433,11 +455,11 @@ func (c *Config) AcceptQuestionAnswer(event *ypb.AIInputEvent, deliver func(stri
 	if err != nil {
 		return err
 	}
-	// MCP form values go back to the requesting server through the tool call.
-	if q.mcpForm {
+	// The tool receives its own answer through the waiting invocation.
+	if q.replyToTool && (q.Request.Form != nil || text != "") {
 		s.receipts[receipt.ID] = UIUserMessage{ID: receipt.ID, Metadata: receipt}
 		q.Request.State = "submitted"
-		q.values = receipt.Values
+		q.submission = &receipt
 	} else if text != "" {
 		origin := q.origin
 		if q.ctx == nil || q.ctx.Err() != nil {

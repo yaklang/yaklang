@@ -3,8 +3,8 @@ package aicommon
 import "fmt"
 
 type clarificationBudget struct {
-	taskID  string
-	mcpForm bool
+	taskID      string
+	replyToTool bool
 }
 
 // SetClarificationPolicy scopes questions to a runtime role/phase. It is not

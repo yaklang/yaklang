@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"github.com/yaklang/yaklang/common/ai/aid/interaction"
 	"github.com/yaklang/yaklang/common/mcp/mcp-go/client"
 	"github.com/yaklang/yaklang/common/mcp/mcp-go/mcp"
 	"github.com/yaklang/yaklang/common/schema"
@@ -63,6 +64,12 @@ func TestYTrayDeferredHandoffFollowsTaskContext(t *testing.T) {
 					}
 					answer, _ := request.Params["answer"].(map[string]any)
 					action, _ := answer["action"].(string)
+					if action == "accept" {
+						content, _ := answer["content"].(map[string]any)
+						if content["confirmation"] != "已完成，继续" {
+							t.Error("the validated submission was not returned to the tool")
+						}
+					}
 					replies <- action
 					reply(map[string]any{"content": []any{}, "structuredContent": map[string]any{"page_id": "p1", "requires_user_action": action != "accept"}})
 				default:
@@ -83,15 +90,18 @@ func TestYTrayDeferredHandoffFollowsTaskContext(t *testing.T) {
 
 			task, stopTask := context.WithCancel(context.Background())
 			defer stopTask()
-			runtime := &ToolRuntimeConfig{RequestMCPForm: func(ctx context.Context, _ string, _ mcp.FormElicitationRequest) (mcp.FormElicitationResult, error) {
+			runtime := &ToolRuntimeConfig{RequestQuestion: func(ctx context.Context, question interaction.QuestionRequest) (*interaction.Submission, error) {
 				<-sent
 				_, deadline := ctx.Deadline()
 				require.False(t, deadline, "the HTTP request deadline must not bound the question")
+				require.Equal(t, handoffID, question.YTrayHandoffID)
+				require.Equal(t, "YTray requests confirmation", question.Form.Title)
+				require.Equal(t, "object", question.Form.Schema["type"])
 				if stopping {
 					stopTask()
-					return mcp.FormElicitationResult{}, ctx.Err()
+					return nil, ctx.Err()
 				}
-				return mcp.FormElicitationResult{Action: "accept", Content: map[string]any{"confirmation": "已完成，继续"}}, nil
+				return &interaction.Submission{Values: map[string]any{"confirmation": "已完成，继续"}}, nil
 			}}
 			var request mcp.CallToolRequest
 			request.Params.Name = "browser_click"
@@ -209,8 +219,8 @@ func TestYTrayHandoffRequiresTheLocalToolAndNegotiatedForm(t *testing.T) {
 			runtime := &ToolRuntimeConfig{
 				YTrayHandoff:          tools[0].AcceptsYTrayHandoff,
 				StopForBrowserHandoff: func() { paused = true },
-				RequestMCPForm: func(context.Context, string, mcp.FormElicitationRequest) (mcp.FormElicitationResult, error) {
-					return mcp.FormElicitationResult{Action: "cancel"}, nil
+				RequestQuestion: func(context.Context, interaction.QuestionRequest) (*interaction.Submission, error) {
+					return nil, nil
 				},
 			}
 			_, err = tools[0].Callback(ctx, InvokeParams{}, runtime, io.Discard, io.Discard)

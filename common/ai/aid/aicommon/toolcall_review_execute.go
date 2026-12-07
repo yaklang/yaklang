@@ -125,7 +125,7 @@ func (t *ToolCaller) ReviewToolCall(tool *aitool.Tool, invokeParams aitool.Invok
 		cfg, configured := t.config.(*Config)
 		task, active := t.task.(AIStatefulTask)
 		ytrayQuestion = configured && active && !task.IsAsyncMode() && cfg.UIQuestionsEnabled() &&
-			cfg.checkClarificationAllowed(clarificationBudget{taskID: task.GetId(), mcpForm: true}, true) == nil
+			cfg.checkClarificationAllowed(clarificationBudget{taskID: task.GetId(), replyToTool: true}, true) == nil
 	}
 	if (tool.NoNeedUserReview || ytrayQuestion) && securityReview == securityReviewNone {
 		if ytrayQuestion {

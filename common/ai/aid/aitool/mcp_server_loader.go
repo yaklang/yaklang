@@ -478,7 +478,7 @@ func createToolCallback(mcpClient client.MCPClient, toolName string, serverName 
 		var result *mcp.CallToolResult
 		var err error
 		httpClient := streamableHTTPTransport(mcpClient)
-		if httpClient != nil && deferredHandoff && runtimeConfig != nil && runtimeConfig.YTrayHandoff && runtimeConfig.RequestMCPForm != nil {
+		if httpClient != nil && deferredHandoff && runtimeConfig != nil && runtimeConfig.YTrayHandoff && runtimeConfig.RequestQuestion != nil {
 			result, err = runtimeConfig.callWithDeferredYTrayHandoff(ctx, httpClient, callRequest, serverName)
 		} else {
 			ctx = runtimeConfig.ytrayFormContext(ctx, serverName)
