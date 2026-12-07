@@ -24,7 +24,11 @@ const (
 // Some repositories contain truncated multibyte sequences or non-UTF-8 bytes;
 // PostgreSQL rejects those values and dbcache stops persisting later batches.
 func sanitizeAuditNodeString(value string) string {
-	return strings.ToValidUTF8(value, "�")
+	value = strings.ToValidUTF8(value, "�")
+	// NUL is valid UTF-8, so ToValidUTF8 keeps it. PostgreSQL rejects any
+	// text containing 0x00 at the wire-protocol level, which aborts the whole
+	// audit-node batch. Drop it so both dialects persist the same text.
+	return strings.ReplaceAll(value, "\x00", "")
 }
 
 type Dtype int
