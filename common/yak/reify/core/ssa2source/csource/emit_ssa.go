@@ -1398,11 +1398,29 @@ func (e *ssaEmitter) cType(typ ssa.Type) *CType {
 			return &CType{Kind: TypeFloat, Bits: int64(bits), Size: int64(bits / 8)}
 		}
 		bits := typeBits(name, 64)
+		if isUnsignedSpelling(name) {
+			// lowir2ssa spells an unsigned integer iN and a signed one intN.
+			// Keeping the distinction here keeps the rendered C unsigned.
+			return unsignedType(int64(bits))
+		}
 		return signedType(int64(bits))
 	case ssa.AnyTypeKind, ssa.UndefinedTypeKind, ssa.NullTypeKind:
 		return unsignedType(int64(e.p.pointerSize * 8))
 	}
 	return unsignedType(int64(e.p.pointerSize * 8))
+}
+
+// isUnsignedSpelling reports the iN integer spelling used for unsigned values.
+func isUnsignedSpelling(name string) bool {
+	if len(name) < 2 || name[0] != 'i' {
+		return false
+	}
+	for _, char := range name[1:] {
+		if char < '0' || char > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 func typeBits(name string, fallback int) int {
