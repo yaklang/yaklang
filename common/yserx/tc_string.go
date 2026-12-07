@@ -1,6 +1,11 @@
 package yserx
 
-import "github.com/yaklang/yaklang/common/utils"
+import (
+	"unicode/utf8"
+
+	cp "github.com/yaklang/javajive/classparser"
+	"github.com/yaklang/yaklang/common/utils"
+)
 
 type JavaString struct {
 	Type        byte   `json:"type"`
@@ -20,7 +25,22 @@ func (s *JavaString) Marshal(cfg *MarshalContext) []byte {
 		return raw
 	}
 	raw := []byte{TC_STRING}
-	byts := utils.Utf8EncodeBySpecificLength(s.Raw, cfg.StringCharLength)
+	var byts []byte
+	if cfg.StringCharLength == 1 {
+		// Java serialization uses modified UTF-8: NUL is C0 80 and astral
+		// characters use a surrogate pair. The legacy encoder emitted raw
+		// UTF-8 (and therefore a bare 00 for NUL), so keep it only for the
+		// explicit non-default StringCharLength compatibility modes.
+		// Parsed TC_STRING values may already contain CESU-8 surrogate bytes;
+		// they are not valid Go UTF-8, so preserve them as already encoded.
+		if utf8.Valid(s.Raw) {
+			byts = cp.NewUtf8FromString(string(s.Raw)).Raw
+		} else {
+			byts = s.Raw
+		}
+	} else {
+		byts = utils.Utf8EncodeBySpecificLength(s.Raw, cfg.StringCharLength)
+	}
 	raw = append(raw, IntTo2Bytes(len(byts))...)
 	raw = append(raw, byts...)
 	return raw
