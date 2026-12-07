@@ -40,36 +40,51 @@ Go 链接器在跳过未达方法时，不会改写 `.rodata` 中类型描述符
 
 ### 反射裁剪的可审计报告与回归锚点
 
-为了避免“只知道裁了 38099 个方法，却不知道哪些包真的失去了方法”，链接器补丁内置了**逐包统计**（不改变任何裁剪判定逻辑）：
+为了避免“只知道裁了 N 个方法，却不知道哪些包真的失去了方法”，链接器补丁内置了**逐包统计**（不改变任何裁剪判定逻辑）：
 
-- `YAK_REFLECT_PRUNE_VERBOSE=1`：`stderr` 输出 `pruned N reflect-only exported methods` 以及每个包被裁掉的方法数（如 `common/yak/ssa: 2628`）。
+- `YAK_REFLECT_PRUNE_VERBOSE=1`：`stderr` 输出 `pruned N reflect-only exported methods` 以及每个包被裁掉的方法数（如 `common/yak/php/parser: 2440`）。
 - `YAK_REFLECT_PRUNE_REPORT=<path>`：写出确定性的 JSON 报告：
 
 ```json
 {
   "all": false,
-  "exclude_patterns": 9,
-  "allow_patterns": 6,
-  "total_pruned": 47672,
+  "exclude_patterns": 4,
+  "allow_patterns": 16,
+  "total_pruned": 29181,
   "pruned_by_package": {
-    "github.com/yaklang/yaklang/common/yak/ssa": 2628,
-    "github.com/yaklang/yaklang/common/yak": 1005
+    "github.com/yaklang/yaklang/common/yak/csharp/parser": 4174,
+    "github.com/yaklang/yaklang/common/yak/typescript/frontend/ast": 3300
   }
 }
 ```
+
+匹配语义（`patch.go` 的 `yakReflectPruneFilter.match`）：
+
+1. **先剥离泛型实参**：`stripGenericArgs` 去掉符号名中 `[...]` 内的实参（支持嵌套），因此
+   `.../utils/omap.(*OrderedMap[string,*common/yak/ssa.Function]).Get` 不会再被 `common/yak/ssa.`
+   或 `/parser.` 误命中（这是修复前 `utils/omap` 82 个 panic、`utils` 44 个 panic 的根因）。
+2. **白名单优先**：`!pattern` 同时匹配 `ldr.SymPkg(src)`（补尾 `.` 后）与剥离泛型后的符号名，
+   因此被保护包（如 `!common/yak/ssaapi.`）**绝不会**因为符号名里出现被排除包的字符串而被裁剪。
+3. **黑名单**：`pattern` 同时匹配剥离泛型后的符号名与 owning package，保证只裁剪真正属于目标包的类型。
 
 可执行的回归锚点（`go test`）：
 
 - `common/yak/reflect_prune_anchor_test.go`：
   - `TestReflectPruneScriptClosureAnchor`：从真实 Yak 脚本引擎全局表（`engine.GetFntable()`）出发遍历**可达反射类型闭包**（导出字段、指针/切片/数组/map/chan 元素、函数签名，且对每个命名类型同时探测 `T` 与 `*T`），对每个类型逐个调用 `NumMethod()/Method(i)`；支持 `YAK_REFLECT_GOLDEN_OUT` 生成 golden NDJSON 与 `YAK_REFLECT_GOLDEN_COMPARE` 做 golden diff。股票构建（无裁剪）必须 0 panic。
   - `TestReflectPruneNativeMethodFieldAccessAnchor`：执行 `ssa.Parse` + `prog.Program.Funcs` 的最小脚本，覆盖 `native_method.go` 反射路径。
-- `tools/reflect-prune-link/*_test.go`：补丁锚点漂移、profile 白名单、逐包报告、端到端裁剪、以及 `.github/workflows` 门禁脚本的回归校验。
+  - `TestEngineToDocumentHelperWithVerboseInfo`：文档生成路径会对闭包内每个类型调用 `reflect.Type.Method(i)`（含未导出字段/方法签名遍历），是最严格的门禁。
+- `tools/reflect-prune-link/*_test.go`：补丁锚点漂移、泛型实参剥离与白名单语义（直接编译注入的 matcher 源码）、profile 白名单、逐包报告、端到端裁剪、以及 `.github/workflows` 门禁脚本的回归校验。
 
 ---
 
 ## 2. 当前方案（`tier2`）实测收益
 
-### 2.1 全平台 13 个 CI 产物对比（`v1.4.9-beta8` vs PR #5488 `tier2`）
+> **重要更新（修复后）**：下列 2.1 / 3.x 表格中的 `tier2` 行是**修复前**（matcher 未剥离泛型实参、黑名单包含脚本可达包）的实测值，仅作为历史对照保留。
+> 修复后 `tier2` 只裁剪生成的 ANTLR/AST parser、`syntaxflow/sf`、`typescript/frontend/ast` 与 `suricata/parser`，
+> 并把 SSA/suricata runtime/omap/dbcache/bin-parser/go-rod/antlr 运行时全部显式白名单保护（它们在文档生成与 yak2ssa 反射路径上真实可达）。
+> 最新本地实测见 2.2。
+
+### 2.1 全平台 13 个 CI 产物对比（`v1.4.9-beta8` vs PR #5488 `tier2`，修复前）
 
 CI Run: https://github.com/yaklang/yaklang/actions/runs/44754788571 （7 Full + 6 Slim 全部构建通过，仅单独 PR #5488，**未叠加 PR #5487**）：
 
@@ -90,6 +105,45 @@ CI Run: https://github.com/yaklang/yaklang/actions/runs/44754788571 （7 Full + 
 | `yak-slim_windows_arm64.exe` | 170M | **166M** | **-4M (-2.4%)** | 67.90 MiB | **67.12 MiB** | -0.78 MiB (-1.15%) |
 
 > 注：叠加 PR #5487（代码与内联/泛型瘦身：Full -9.03 MiB / Slim -5.23 MiB）后，Full 预计降至 **~204–214M（总省 ~22–24M）**，Slim 预计降至 **~161–170M（总省 ~9–10M）**。
+
+### 2.2 修复后 `tier2` 本地实测（`linux/amd64`，`gzip_embed`，`-trimpath -ldflags "-s -w"`）
+
+同一提交、同一构建环境，修复前后对比（`CGO_ENABLED=1`，完整 release 资源 tar.gz）：
+
+| 构建 | 裁剪方法数 | 原始体积 (B) | 原始体积 (MiB) | 原始减少 | `gzip -9` (B) | `gzip -9` 减少 |
+| :--- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `off`（基线） | 0 | 245,268,880 | 233.91 | — | 88,116,740 | — |
+| `tier2` 修复前（过于激进） | 38,099 | 230,898,384 | 220.20 | **-13.70 MiB (-5.86%)** | 86,013,096 | -2.01 MiB |
+| **`tier2` 修复后（当前）** | **29,181** | **234,242,160** | **223.39** | **-10.52 MiB (-4.50%)** | **86,599,475** | **-1.45 MiB** |
+
+修复后仍保留约 **42,000 级别（测试二进制）/ 29,181（release）** 的方法裁剪，但不再裁剪以下在 CI 反射锚点上真实可达（修复前共造成 455 个 closure panic + `native_method.go` / `document.go:447` 崩溃）的包：
+
+| 被保护包 | 修复前误裁方法数 | 保护后大小代价（本地实测） |
+| :--- | ---: | ---: |
+| `common/yak/ssa` | 2,628 | ~1.00 MiB |
+| `github.com/go-rod/rod` | 2,695 | ~0.96 MiB |
+| `github.com/yaklang/antlr/v4` | 253（+ 各 parser 实例化） | ~0.70 MiB |
+| `common/suricata/{config,engine,match,pcre}`（含其他子包共 185） | 107 | ~0.09 MiB |
+| `common/bin-parser` | 245 | ~0.08 MiB |
+| `common/utils/dbcache` / `common/utils` / `common/utils/omap` | 2 + 44 + 82 | 可忽略 |
+
+因此修复后的 `tier2` 是**可验证安全的上限**：再扩大任何以上包都会重新触发 `TestReflectPruneScriptClosureAnchor` / `TestEngineToDocumentHelperWithVerboseInfo` / `TestReflectPruneNativeMethodFieldAccessAnchor`。
+
+本地验证命令（全部 GREEN）：
+
+```bash
+# 链接器/锚点/工作流单测
+go test -v -count=1 ./tools/reflect-prune-link/...
+
+# 股票 golden + 修复后 tier2 三锚点 + golden diff
+YAK_REFLECT_GOLDEN_OUT=/tmp/golden.ndjson go test -v -count=1 -run '^TestReflectPruneScriptClosureAnchor$' ./common/yak
+YAK_REFLECT_PRUNE_REPORT=/tmp/prune-report.json YAK_REFLECT_GOLDEN_COMPARE=/tmp/golden.ndjson \
+  go test -v -count=1 \
+  -toolexec="$PRUNE_DIR/reflect-prune-link exec --link $PRUNE_DIR/yak-link --profile tier2 --verbose --" \
+  -run '^(TestReflectPruneScriptClosureAnchor|TestReflectPruneNativeMethodFieldAccessAnchor|TestEngineToDocumentHelperWithVerboseInfo)$' \
+  ./common/yak
+# 期望：reachable 4731 types / 10512 methods → 0 panicking entries，golden diff OK
+```
 
 ---
 
