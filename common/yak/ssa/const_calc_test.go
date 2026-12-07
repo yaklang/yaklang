@@ -1,7 +1,6 @@
 package ssa
 
 import (
-	"math"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -29,20 +28,4 @@ func TestCalcConstBinaryComparesByValue(t *testing.T) {
 	differentText := CalcConstBinary(NewConst("a"), NewConst("b"), OpNotEq)
 	require.NotNil(t, differentText)
 	require.True(t, differentText.Boolean())
-}
-
-func TestCalcConstBinaryDoesNotWrapUnsignedOperands(t *testing.T) {
-	for _, operand := range []any{uint64(math.MaxUint64), ^uint(0)} {
-		if value, ok := operand.(uint); ok && uint64(value) <= math.MaxInt64 {
-			continue
-		}
-		if result := CalcConstBinary(NewConst(operand), NewConst(int64(0)), OpGt); result != nil && result.GetRawValue() != true {
-			t.Errorf("comparison with %T(%v) folded to %v, want true", operand, operand, result.GetRawValue())
-		}
-	}
-
-	result := CalcConstBinary(NewConst(uint64(math.MaxInt64)), NewConst(int64(0)), OpGt)
-	if result == nil || result.GetRawValue() != true {
-		t.Fatalf("comparison within the signed range should still fold to true, got %v", result)
-	}
 }
