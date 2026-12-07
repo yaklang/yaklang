@@ -37,6 +37,52 @@ type passiveVictim[K comparable, T any] struct {
 	generation uint64
 }
 
+// evictionWorkerCount bounds how many goroutines run eviction work at once.
+// Four is enough to keep the save queue fed while holding the residency lock
+// for a negligible share of the wall clock.
+const evictionWorkerCount = 4
+
+// evictionQueueDepth absorbs a burst before the dispatcher falls back to
+// running the hint inline.
+const evictionQueueDepth = 8192
+
+// evictionTasks is a process-wide pool for TTL-cache eviction hints.
+//
+// ttlcache spawns one goroutine per eviction, and each of those used to call
+// handleEviction inline: on a compile that pushes millions of instructions,
+// thousands of goroutines queued on the residency lock for a few map fields.
+// The contention, not the work, dominated the profile (the mutex profile
+// attributed 94% of contended unlock time to handleEviction holding mu).
+//
+// The pool is shared on purpose. A per-cache pool would hold the cache alive
+// through its worker goroutines, so a dropped cache could never be finalized
+// (TestDroppedResidencyCacheStopsEvictionWorkers guards that). Idle workers
+// here reference no cache; a queued closure references one only until it runs.
+var evictionTasks = struct {
+	once  sync.Once
+	queue chan func()
+}{
+	queue: make(chan func(), evictionQueueDepth),
+}
+
+func dispatchEvictionWork(work func()) {
+	evictionTasks.once.Do(func() {
+		for i := 0; i < evictionWorkerCount; i++ {
+			go func() {
+				for task := range evictionTasks.queue {
+					task()
+				}
+			}()
+		}
+	})
+	select {
+	case evictionTasks.queue <- work:
+	default:
+		// Saturated: run it on the caller. Slower, never lost.
+		work()
+	}
+}
+
 type PersistRequest[K comparable] struct {
 	Key        K
 	Generation uint64
@@ -57,7 +103,6 @@ type ResidencyCacheWithKey[K comparable, T any] struct {
 
 type residencyCacheCore[K comparable, T any] struct {
 	mu sync.RWMutex
-
 	evictionCache   *utils.CacheExWithKey[K, struct{}]
 	passiveTracking bool
 	ttl             time.Duration
@@ -76,6 +121,7 @@ type residencyCacheCore[K comparable, T any] struct {
 	pendingCount atomic.Int64
 	closed       atomic.Bool
 	saveDisabled atomic.Bool
+
 }
 
 func NewResidencyCacheWithKey[K comparable, T any](
@@ -110,7 +156,7 @@ func NewResidencyCacheWithKey[K comparable, T any](
 
 	cache := utils.NewCacheExWithTTLAndCapacity[K, struct{}](ttl, maxEntries)
 	cache.SetExpirationCallback(func(key K, _ struct{}, reason utils.EvictionReason) {
-		core.handleEviction(key, reason)
+		core.dispatchEviction(key, reason)
 	})
 	core.evictionCache = cache
 	runtime.SetFinalizer(ret, (*ResidencyCacheWithKey[K, T]).finalize)
@@ -1624,6 +1670,15 @@ func (c *residencyCacheCore[K, T]) restoreEvictionTracking() {
 		}
 		c.trackKey(snap.key, 0)
 	}
+}
+
+// dispatchEviction hands one eviction hint to the shared pool and returns, so
+// the ttlcache eviction goroutine does not block on the residency lock.
+func (c *residencyCacheCore[K, T]) dispatchEviction(key K, reason utils.EvictionReason) {
+	if c == nil || !c.hasEvictionTracking() {
+		return
+	}
+	dispatchEvictionWork(func() { c.handleEviction(key, reason) })
 }
 
 func (c *residencyCacheCore[K, T]) handleEviction(key K, reason utils.EvictionReason) {
