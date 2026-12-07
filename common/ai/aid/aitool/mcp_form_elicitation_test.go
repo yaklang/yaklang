@@ -1,0 +1,167 @@
+package aitool
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/stretchr/testify/require"
+	"github.com/yaklang/yaklang/common/mcp/mcp-go/client"
+	"github.com/yaklang/yaklang/common/mcp/mcp-go/mcp"
+	"github.com/yaklang/yaklang/common/schema"
+)
+
+func TestYTrayDeferredHandoffFollowsTaskContext(t *testing.T) {
+	const handoffID = "00000000000000000000000000000001"
+	const promptID = "00000000000000000000000000000002"
+	for _, stopping := range []bool{false, true} {
+		t.Run(fmt.Sprint("stopping=", stopping), func(t *testing.T) {
+			sent := make(chan struct{})
+			replies := make(chan string, 1)
+			fixture := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				var request struct {
+					ID     json.RawMessage `json:"id"`
+					Method string          `json:"method"`
+					Params map[string]any  `json:"params"`
+				}
+				_ = json.NewDecoder(r.Body).Decode(&request)
+				w.Header().Set("Content-Type", "application/json")
+				reply := func(result any) {
+					_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": request.ID, "result": result})
+				}
+				switch request.Method {
+				case "initialize":
+					w.Header().Set(mcp.HeaderSessionID, "fixture")
+					reply(map[string]any{"protocolVersion": mcp.LATEST_PROTOCOL_VERSION, "capabilities": map[string]any{}})
+				case "notifications/initialized":
+					w.WriteHeader(http.StatusAccepted)
+				case "tools/call":
+					meta, _ := request.Params["_meta"].(map[string]any)
+					if meta[mcp.YTrayDeferredHandoffMetadata] != true {
+						t.Error("missing deferred handoff opt-in")
+					}
+					defer close(sent)
+					reply(map[string]any{
+						"content": []any{}, "structuredContent": map[string]any{"handoff_id": handoffID, "page_id": "p1", "requires_user_action": true},
+						"_meta": map[string]any{mcp.YTrayDeferredHandoffMetadata: map[string]any{
+							"prompt_id": promptID,
+							"form": mcp.FormElicitationRequest{
+								Message: "YTray requests confirmation", RequestedSchema: map[string]any{"type": "object"},
+								Meta: map[string]any{mcp.YTrayBrowserHandoffMetadata: map[string]any{"id": handoffID}},
+							},
+						}},
+					})
+				case mcp.MethodYTrayHandoffComplete:
+					if request.Params["prompt_id"] != promptID || r.Header.Get(mcp.HeaderSessionID) != "fixture" {
+						t.Error("answer was not scoped to the original handoff and session")
+					}
+					answer, _ := request.Params["answer"].(map[string]any)
+					action, _ := answer["action"].(string)
+					replies <- action
+					reply(map[string]any{"content": []any{}, "structuredContent": map[string]any{"page_id": "p1", "requires_user_action": action != "accept"}})
+				default:
+					w.WriteHeader(http.StatusMethodNotAllowed)
+				}
+			}))
+			defer fixture.Close()
+			transport, err := client.NewStreamableHTTPMCPClient(fixture.URL)
+			require.NoError(t, err)
+			defer transport.Close()
+			var initialize mcp.InitializeRequest
+			initialize.Params.ProtocolVersion = mcp.LATEST_PROTOCOL_VERSION
+			initialize.Params.Capabilities.Elicitation = &mcp.ElicitationCapabilities{Form: &struct{}{}}
+			initCtx, finishInit := context.WithTimeout(context.Background(), time.Second)
+			_, err = transport.Initialize(initCtx, initialize)
+			finishInit()
+			require.NoError(t, err)
+
+			task, stopTask := context.WithCancel(context.Background())
+			defer stopTask()
+			runtime := &ToolRuntimeConfig{RequestMCPForm: func(ctx context.Context, _ string, _ mcp.FormElicitationRequest) (mcp.FormElicitationResult, error) {
+				<-sent
+				_, deadline := ctx.Deadline()
+				require.False(t, deadline, "the HTTP request deadline must not bound the question")
+				if stopping {
+					stopTask()
+					return mcp.FormElicitationResult{}, ctx.Err()
+				}
+				return mcp.FormElicitationResult{Action: "accept", Content: map[string]any{"confirmation": "已完成，继续"}}, nil
+			}}
+			var request mcp.CallToolRequest
+			request.Params.Name = "browser_click"
+			result, err := runtime.callWithDeferredYTrayHandoff(task, transport, request, "ytray-browser")
+			wantAnswer := "accept"
+			if stopping {
+				wantAnswer = "cancel"
+				require.ErrorIs(t, err, context.Canceled)
+			} else {
+				require.NoError(t, err)
+			}
+			require.Equal(t, wantAnswer, <-replies)
+			require.NotContains(t, result.Meta, mcp.YTrayDeferredHandoffMetadata)
+			require.True(t, strings.Contains(string(result.StructuredContent), `"page_id":"p1"`))
+		})
+	}
+}
+
+func TestYTrayHandoffRequiresTheLocalToolAndNegotiatedForm(t *testing.T) {
+	testServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		var request struct {
+			ID     json.RawMessage `json:"id"`
+			Method string          `json:"method"`
+		}
+		if err := json.NewDecoder(r.Body).Decode(&request); err != nil || request.Method != "initialize" {
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
+		w.Header().Set(mcp.HeaderSessionID, "fixture")
+		w.Header().Set("Content-Type", "application/json")
+		fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"2025-11-25","serverInfo":{"name":"ytray-browser","version":"test"},"capabilities":{}}}`, request.ID)
+	}))
+	defer testServer.Close()
+	endpoint := testServer.URL + "/browser/mcp"
+	transport, err := client.NewStreamableHTTPMCPClient(endpoint)
+	require.NoError(t, err)
+	defer transport.Close()
+	tool := &mcp.Tool{Name: "browser_request_handoff", Meta: map[string]any{mcp.YTrayBrowserHandoffMetadata: true}}
+	server := &schema.MCPServer{Name: "ytray-browser", Type: "streamable_http", URL: endpoint}
+	require.False(t, acceptsLocalYTrayHandoff(server, tool, transport))
+
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	var request mcp.InitializeRequest
+	request.Params.ProtocolVersion = mcp.LATEST_PROTOCOL_VERSION
+	request.Params.Capabilities.Elicitation = &mcp.ElicitationCapabilities{Form: &struct{}{}}
+	_, err = transport.Initialize(ctx, request)
+	require.NoError(t, err)
+	require.True(t, acceptsLocalYTrayHandoff(server, tool, transport))
+	converted, err := convertMCPToolToAITool(tool, server, transport)
+	require.NoError(t, err)
+	require.True(t, converted.YTrayHandoff)
+	require.True(t, converted.AcceptsYTrayHandoff)
+	require.True(t, converted.RequireForeground)
+	require.Equal(t, "browser_request_handoff", tool.Name)
+
+	server.URL = "http://example.test/browser/mcp"
+	require.False(t, acceptsLocalYTrayHandoff(server, tool, transport))
+	server.URL = endpoint
+	tool.Name = "browser_click"
+	converted, err = convertMCPToolToAITool(tool, server, transport)
+	require.NoError(t, err)
+	require.True(t, converted.AcceptsYTrayHandoff)
+	require.False(t, converted.YTrayHandoff, "being able to prompt must not bypass ordinary action review")
+	tool.Name = "browser_list_instances"
+	require.False(t, acceptsLocalYTrayHandoff(server, tool, transport))
+	tool.Name = "browser_request_handoff"
+	tool.Meta = nil
+	require.False(t, acceptsLocalYTrayHandoff(server, tool, transport))
+}

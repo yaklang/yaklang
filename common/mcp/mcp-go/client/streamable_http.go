@@ -27,6 +27,7 @@ type StreamableHTTPMCPClient struct {
 	requestID       atomic.Int64
 	initialized     bool
 	protocolVersion string
+	formElicitation bool
 	sessionID       string
 	stateMu         sync.RWMutex
 
@@ -94,6 +95,7 @@ func (c *StreamableHTTPMCPClient) applyHeaders(req *http.Request) {
 type streamableHTTPClientState struct {
 	initialized     bool
 	protocolVersion string
+	formElicitation bool
 	sessionID       string
 }
 
@@ -104,6 +106,7 @@ func (c *StreamableHTTPMCPClient) snapshotState() streamableHTTPClientState {
 	return streamableHTTPClientState{
 		initialized:     c.initialized,
 		protocolVersion: c.protocolVersion,
+		formElicitation: c.formElicitation,
 		sessionID:       c.sessionID,
 	}
 }
@@ -125,6 +128,8 @@ func (c *StreamableHTTPMCPClient) sendRequest(
 		return nil, fmt.Errorf("client not initialized")
 	}
 
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
 	id := c.requestID.Add(1)
 	request := mcp.JSONRPCRequest{
 		JSONRPC: mcp.JSONRPC_VERSION,
@@ -177,7 +182,7 @@ func (c *StreamableHTTPMCPClient) sendRequest(
 
 	contentType := resp.Header.Get("Content-Type")
 	if strings.Contains(contentType, "text/event-stream") {
-		return c.readResponseFromSSE(resp.Body, id)
+		return c.readResponseFromSSE(ctx, cancel, resp.Body, id)
 	}
 
 	return decodeJSONRPCResponseBody(resp.Body)
@@ -268,6 +273,10 @@ func (c *StreamableHTTPMCPClient) Initialize(
 	}
 
 	c.markInitialized(result.ProtocolVersion)
+	c.stateMu.Lock()
+	c.formElicitation = request.Params.Capabilities.Elicitation != nil &&
+		request.Params.Capabilities.Elicitation.Form != nil && result.ProtocolVersion == mcp.ProtocolVersion2025_11_25
+	c.stateMu.Unlock()
 
 	if err := c.sendNotification(ctx, "notifications/initialized", nil); err != nil {
 		return nil, fmt.Errorf("failed to send initialized notification: %w", err)
@@ -402,7 +411,11 @@ func (c *StreamableHTTPMCPClient) CallTool(
 	ctx context.Context,
 	request mcp.CallToolRequest,
 ) (*mcp.CallToolResult, error) {
-	response, err := c.sendRequest(ctx, "tools/call", request.Params)
+	return c.requestToolResult(ctx, "tools/call", request.Params)
+}
+
+func (c *StreamableHTTPMCPClient) requestToolResult(ctx context.Context, method string, params any) (*mcp.CallToolResult, error) {
+	response, err := c.sendRequest(ctx, method, params)
 	if err != nil {
 		return nil, err
 	}
@@ -533,15 +546,19 @@ func (c *StreamableHTTPMCPClient) readEventStream(ctx context.Context) {
 }
 
 func (c *StreamableHTTPMCPClient) readResponseFromSSE(
+	ctx context.Context,
+	cancel context.CancelCauseFunc,
 	reader io.Reader,
 	expectedID int64,
 ) (*json.RawMessage, error) {
 	var result *json.RawMessage
+	forms := make(map[string]struct{})
 
 	err := consumeSSE(reader, func(payload json.RawMessage) (bool, error) {
 		var base struct {
-			ID     *int64          `json:"id,omitempty"`
+			ID     json.RawMessage `json:"id,omitempty"`
 			Method string          `json:"method,omitempty"`
+			Params json.RawMessage `json:"params,omitempty"`
 			Result json.RawMessage `json:"result,omitempty"`
 			Error  *struct {
 				Message string `json:"message"`
@@ -556,7 +573,23 @@ func (c *StreamableHTTPMCPClient) readResponseFromSSE(
 			return false, nil
 		}
 
-		if *base.ID != expectedID {
+		if base.Method != "" {
+			if base.Method == mcp.MethodElicitationCreate && c.snapshotState().formElicitation && validServerRequestID(base.ID) {
+				key := string(base.ID)
+				if _, duplicate := forms[key]; !duplicate {
+					forms[key] = struct{}{}
+					go func() {
+						if err := c.replyToForm(ctx, base.ID, base.Params); err != nil && ctx.Err() == nil {
+							cancel(err)
+						}
+					}()
+				}
+			}
+			return false, nil
+		}
+
+		var id int64
+		if err := json.Unmarshal(base.ID, &id); err != nil || id != expectedID {
 			return false, nil
 		}
 
@@ -567,6 +600,9 @@ func (c *StreamableHTTPMCPClient) readResponseFromSSE(
 		result = &base.Result
 		return true, nil
 	})
+	if cause := context.Cause(ctx); cause != nil {
+		return nil, cause
+	}
 	if err != nil {
 		return nil, err
 	}

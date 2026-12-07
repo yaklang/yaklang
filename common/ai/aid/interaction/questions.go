@@ -26,14 +26,15 @@ type Question struct {
 }
 
 type QuestionRequest struct {
-	ID        string        `json:"id"`
-	TaskID    string        `json:"taskId"`
-	Mode      string        `json:"mode"`
-	Questions []Question    `json:"questions,omitempty"`
-	Form      *QuestionForm `json:"form,omitempty"`
-	Deadline  int64         `json:"deadline,omitempty"` // Unix milliseconds; absent means no timeout.
-	State     string        `json:"state"`
-	Touched   bool          `json:"touched"`
+	ID             string        `json:"id"`
+	TaskID         string        `json:"taskId"`
+	Mode           string        `json:"mode"`
+	Questions      []Question    `json:"questions,omitempty"`
+	Form           *QuestionForm `json:"form,omitempty"`
+	YTrayHandoffID string        `json:"ytrayHandoffId,omitempty"`
+	Deadline       int64         `json:"deadline,omitempty"` // Unix milliseconds; absent means no timeout.
+	State          string        `json:"state"`
+	Touched        bool          `json:"touched"`
 }
 
 type Answer struct {

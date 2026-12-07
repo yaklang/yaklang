@@ -2,6 +2,11 @@ package aicommon
 
 import "fmt"
 
+type clarificationBudget struct {
+	taskID  string
+	mcpForm bool
+}
+
 // SetClarificationPolicy scopes questions to a runtime role/phase. It is not
 // inherited by child runtimes; workers explicitly disable user interaction.
 func (c *Config) SetClarificationPolicy(policy func() (allowed, blocking bool, limit int64)) {
@@ -38,51 +43,63 @@ func (c *Config) ClarificationUsage(taskID string) (count, limit int64) {
 	_, _, limit = c.clarificationPolicyValues()
 	c.clarificationMu.Lock()
 	defer c.clarificationMu.Unlock()
-	return c.clarificationCounts[taskID], limit
+	return c.clarificationCounts[clarificationBudget{taskID: taskID}], limit
 }
 
-func (c *Config) checkClarificationLocked(taskID string, blocking, allowed, canBlock bool, limit int64) error {
+func (c *Config) checkClarificationLocked(budget clarificationBudget, blocking, allowed, canBlock bool, limit int64) error {
 	if !allowed {
 		return fmt.Errorf("user clarification is disabled for this runtime or planning phase; report missing information to the parent if this is a worker")
 	}
 	if blocking && !canBlock {
 		return fmt.Errorf("blocking clarification is disabled here; use ask_for_clarification_async and continue independent work")
 	}
-	if c.clarificationCounts[taskID] >= limit {
+	if c.clarificationCounts[budget] >= limit {
 		return fmt.Errorf("user clarification limit (%d calls per task, shared by synchronous and asynchronous questions) reached", limit)
 	}
 	return nil
 }
 
 func (c *Config) CheckClarificationAllowed(taskID string, blocking bool) error {
+	return c.checkClarificationAllowed(clarificationBudget{taskID: taskID}, blocking)
+}
+
+func (c *Config) checkClarificationAllowed(budget clarificationBudget, blocking bool) error {
 	allowed, canBlock, limit := c.clarificationPolicyValues()
 	c.clarificationMu.Lock()
 	defer c.clarificationMu.Unlock()
-	return c.checkClarificationLocked(taskID, blocking, allowed, canBlock, limit)
+	return c.checkClarificationLocked(budget, blocking, allowed, canBlock, limit)
 }
 
 // AcquireClarification consumes one call (a batch of up to three questions).
 // Admission is atomic, so parallel callers cannot bypass the shared task budget.
 func (c *Config) AcquireClarification(taskID string, blocking bool) error {
+	return c.acquireClarification(clarificationBudget{taskID: taskID}, blocking)
+}
+
+func (c *Config) acquireClarification(budget clarificationBudget, blocking bool) error {
 	allowed, canBlock, limit := c.clarificationPolicyValues()
 	c.clarificationMu.Lock()
 	defer c.clarificationMu.Unlock()
-	if err := c.checkClarificationLocked(taskID, blocking, allowed, canBlock, limit); err != nil {
+	if err := c.checkClarificationLocked(budget, blocking, allowed, canBlock, limit); err != nil {
 		return err
 	}
 	if c.clarificationCounts == nil {
-		c.clarificationCounts = make(map[string]int64)
+		c.clarificationCounts = make(map[clarificationBudget]int64)
 	}
-	c.clarificationCounts[taskID]++
+	c.clarificationCounts[budget]++
 	return nil
 }
 
 // ReleaseClarification refunds a request that failed before it was emitted.
 func (c *Config) ReleaseClarification(taskID string) {
+	c.releaseClarification(clarificationBudget{taskID: taskID})
+}
+
+func (c *Config) releaseClarification(budget clarificationBudget) {
 	c.clarificationMu.Lock()
 	defer c.clarificationMu.Unlock()
-	if c.clarificationCounts[taskID] > 0 {
-		c.clarificationCounts[taskID]--
+	if c.clarificationCounts[budget] > 0 {
+		c.clarificationCounts[budget]--
 	}
 }
 

@@ -52,7 +52,7 @@ func TestMCPImagesSurviveToolInvocationWithoutBecomingText(t *testing.T) {
 				require.NoError(t, json.Unmarshal(wire, remote))
 			}
 			var stdout bytes.Buffer
-			tool, err := New("screenshot", WithCallback(createToolCallback(&imageMCPClient{result: remote}, "screenshot", "screen-server")))
+			tool, err := New("screenshot", WithCallback(createToolCallback(&imageMCPClient{result: remote}, "screenshot", "screen-server", false)))
 			require.NoError(t, err)
 			result, err := tool.InvokeWithParams(map[string]any{}, WithStdout(&stdout),
 				WithRuntimeConfig(&ToolRuntimeConfig{RuntimeID: "capture-1"}),
@@ -286,7 +286,7 @@ func TestMCPInvalidRecoveryImagePreservesFailureData(t *testing.T) {
 			mcp.NewTextContent("resume_from 23"),
 		},
 	}
-	tool, err := New("recover", WithCallback(createToolCallback(&imageMCPClient{result: remote}, "recover", "fixture")))
+	tool, err := New("recover", WithCallback(createToolCallback(&imageMCPClient{result: remote}, "recover", "fixture", false)))
 	require.NoError(t, err)
 	result, err := tool.InvokeWithParams(nil)
 	require.ErrorContains(t, err, "Popup closed")
@@ -381,7 +381,7 @@ func (c *mcpDeadlineFixture) ReadResource(ctx context.Context, _ mcp.ReadResourc
 
 func TestMCPResourceReadsShareToolInvocationDeadline(t *testing.T) {
 	fixture := &mcpDeadlineFixture{}
-	callback := createToolCallback(fixture, "capture", "fixture")
+	callback := createToolCallback(fixture, "capture", "fixture", false)
 	value, err := callback(context.Background(), nil, nil, io.Discard, io.Discard)
 	require.NotZero(t, fixture.callDeadline)
 	require.Equal(t, fixture.callDeadline, fixture.readDeadline)

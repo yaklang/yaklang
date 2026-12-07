@@ -433,7 +433,7 @@ type Config struct {
 	PerTaskUserInteractiveLimitedTimes int64
 	userInteractLimitExplicit          bool
 	clarificationPolicy                func() (allowed, blocking bool, limit int64)
-	clarificationCounts                map[string]int64
+	clarificationCounts                map[clarificationBudget]int64
 	clarificationMu                    sync.Mutex
 	disableBlockingClarification       bool
 
