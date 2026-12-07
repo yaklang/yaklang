@@ -277,6 +277,10 @@ func runSSAConformance(t *testing.T, db *gorm.DB, backend string) {
 	require.NoError(t, err)
 	require.Empty(t, nativeOffsets)
 
+	if backend == "mysql" {
+		exerciseMySQLOffsetsIndexUpgrade(t, db)
+	}
+
 	// Types: upsert on (program_name, type_id).
 	require.NoError(t, SaveIrTypeBatch(db, []*IrType{{ProgramName: program, TypeId: 1, String: "first"}}))
 	require.NoError(t, SaveIrTypeBatch(db, []*IrType{{ProgramName: program, TypeId: 1, String: "second"}}))
@@ -580,4 +584,47 @@ func exerciseAuditNativeReads(t *testing.T, db *gorm.DB, program string) {
 	require.Equal(t, targetID, edges[0].ToNode)
 	require.Equal(t, int64(3), edges[0].AnalysisStep)
 	require.Equal(t, "calllabel", edges[0].AnalysisLabel)
+}
+
+// exerciseMySQLOffsetsIndexUpgrade reproduces a database created before the
+// COALESCE expression index. The legacy index is unique on the plain column,
+// so MySQL allows repeated NULL variable_name values. namedIndexDefinition must
+// read STATISTICS.EXPRESSION, drop the legacy index through ALTER TABLE, and
+// recreate the COALESCE form.
+func exerciseMySQLOffsetsIndexUpgrade(t *testing.T, db *gorm.DB) {
+	t.Helper()
+	const indexName = "ux_ir_offsets_program_value_file_range"
+	if hasNamedIndex(db, TableIrOffsets, indexName) {
+		require.NoError(t, dropIndex(db, TableIrOffsets, indexName))
+	}
+	legacy := "CREATE UNIQUE INDEX " + QuoteIdent(db, indexName) + " ON " + QuoteIdent(db, TableIrOffsets) +
+		" (program_name(191), value_id, file_hash(64), start_offset, end_offset, variable_name(191))"
+	require.NoError(t, nativeExec(db, legacy))
+
+	definition, ok := namedIndexDefinition(db, TableIrOffsets, indexName)
+	require.True(t, ok, "mysql: STATISTICS.EXPRESSION must expose the legacy index")
+	require.NotContains(t, strings.ToUpper(definition), "COALESCE")
+
+	ensureUniqueIrOffsetsIndex(db)
+	definition, ok = namedIndexDefinition(db, TableIrOffsets, indexName)
+	require.True(t, ok)
+	require.Contains(t, strings.ToUpper(definition), "COALESCE")
+
+	program := "mysql-index-upgrade-" + uuid.NewString()
+	deleteRows := func() {
+		_ = nativeExec(db, "DELETE FROM "+QuoteIdent(db, TableIrOffsets)+" WHERE program_name=?", program)
+	}
+	t.Cleanup(deleteRows)
+	deleteRows()
+	// All key columns except the NULL variable_name stay identical, so only
+	// COALESCE(variable_name, '') decides the conflict.
+	insert := func() error {
+		return nativeExec(db, "INSERT INTO "+QuoteIdent(db, TableIrOffsets)+
+			" (created_at,updated_at,deleted_at,program_name,file_hash,start_offset,end_offset,variable_name,value_id)"+
+			" VALUES (NOW(),NOW(),NULL,?,?,?,?,NULL,?)",
+			program, "hash", 1, 2, 1)
+	}
+	require.NoError(t, insert())
+	require.Error(t, insert(), "NULL variable_name must collide with its COALESCE form")
+	deleteRows()
 }
