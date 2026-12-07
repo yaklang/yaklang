@@ -3,6 +3,7 @@ package ssa
 import (
 	"github.com/yaklang/gorm"
 
+	"strings"
 	"sync"
 
 	"github.com/yaklang/yaklang/common/utils"
@@ -252,6 +253,28 @@ func (s *indexStore) ReleaseSettled(programName string) int {
 	// indexSaved, and scanning 7M keys per batch to keep the guard is worse.
 	clear(s.residentKeys)
 	return released
+}
+
+// ResetOffsetDedupSet drops the offset dedup entries for the batch that just
+// finished. The set only has to catch repeats inside one batch; keeping it for
+// the whole program let it hold one entry (about 100 bytes) per saved offset,
+// which on a yaklang scan was 465 MB at 3.8M offsets. SQLite can afford the
+// reset because SaveIrOffsetBatch inserts with OR IGNORE against
+// ux_ir_offsets_program_value_file_range, so a cross-batch repeat is skipped by
+// the database and the row count stays the same. Other dialects keep the
+// full-lifetime set: their insert path has no duplicate-tolerant form.
+func (prog *Program) ResetOffsetDedupSet() {
+	if prog == nil || prog.Cache == nil || prog.Cache.indexes == nil {
+		return
+	}
+	store := prog.Cache.indexes
+	if store.mode != ProgramCacheDBWrite || store.db == nil || store.offsetSaved == nil {
+		return
+	}
+	if !strings.EqualFold(store.db.Dialect().GetName(), "sqlite3") {
+		return
+	}
+	store.offsetSaved.Clear()
 }
 
 // ReleaseSettledIndexes is the batch barrier hook. It releases the resident
