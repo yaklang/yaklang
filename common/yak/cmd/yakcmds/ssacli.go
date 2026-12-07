@@ -23,6 +23,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1758,7 +1759,7 @@ Exports structured report (sarif/irify).`,
 						// traces the live instruction graph during parallel analysis.
 						limit := min(int64(2624<<20), debug.SetMemoryLimit(-1))
 						previousLimit := debug.SetMemoryLimit(limit)
-						previousGC := debug.SetGCPercent(100)
+						previousGC := debug.SetGCPercent(150)
 						restoreAnalyzeGC = func() {
 							debug.SetGCPercent(previousGC)
 							debug.SetMemoryLimit(previousLimit)
@@ -1910,13 +1911,27 @@ func applyCodeScanGCPolicy() (restore func(), applied bool) {
 	if limit < 6<<30 {
 		return nil, false
 	}
-	previousGC := debug.SetGCPercent(100)
+	// SSA compile units cap the whole process at 2.25GiB while a unit runs
+	// (limitLocalSQLiteCompileHeap). A scan keeps a multi-GB IR heap alive, so
+	// that cap drops the GC goal to the live heap and the collector then runs
+	// back-to-back: a 1.9GB Java tree measured 90% of 20 cores in gcDrain and
+	// stalled review at 63%. This env marks the compile limits as
+	// caller-provided, which leaves the scan-wide limit above in charge.
+	_, hadCompileLimit := os.LookupEnv("YAK_SSA_COMPILE_MEM_LIMIT")
+	if !hadCompileLimit {
+		_ = os.Setenv("YAK_SSA_COMPILE_MEM_LIMIT", strconv.FormatInt(limit, 10))
+	}
+
+	previousGC := debug.SetGCPercent(150)
 	previousLimit := debug.SetMemoryLimit(limit)
-	log.Infof("[code-scan] gc policy: GOGC=100 GOMEMLIMIT=%dMiB (usable=%dMiB available=%dMiB previous-googc=%d)",
+	log.Infof("[code-scan] gc policy: GOGC=150 GOMEMLIMIT=%dMiB (usable=%dMiB available=%dMiB previous-googc=%d)",
 		limit>>20, usable>>20, headroom>>20, previousGC)
 	return func() {
 		debug.SetGCPercent(previousGC)
 		debug.SetMemoryLimit(previousLimit)
+		if !hadCompileLimit {
+			_ = os.Unsetenv("YAK_SSA_COMPILE_MEM_LIMIT")
+		}
 	}, true
 }
 
