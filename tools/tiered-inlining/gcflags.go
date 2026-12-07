@@ -26,6 +26,8 @@ import (
 // Profiles maps tiered-inlining profile names to package patterns that receive `-l`.
 var Profiles = map[string][]string{
 	// tierA: Ultra-conservative — only generated ANTLR parsers + 7 heavy cold 3rd-party libs.
+	// Inert rules are removed: every pattern must match at least one linked package
+	// (enforced by --check-profiles in continuous CI).
 	"tierA": {
 		"github.com/yaklang/yaklang/common/yak/csharp/parser",
 		"github.com/yaklang/yaklang/common/yak/rust/parser",
@@ -37,7 +39,6 @@ var Profiles = map[string][]string{
 		"github.com/yaklang/yaklang/common/yak/python/parser",
 		"github.com/yaklang/yaklang/common/yak/antlr4go/parser",
 		"github.com/yaklang/yaklang/common/yak/antlr4c/parser",
-		"github.com/yaklang/yaklang/common/yak/antlr4JS/parser",
 		"github.com/yaklang/yaklang/common/yak/antlr4yak/parser",
 		"github.com/yaklang/yaklang/common/yak/antlr4nasl/parser",
 		"github.com/yaklang/yaklang/common/yak/antlr4Lua/parser",
@@ -54,8 +55,11 @@ var Profiles = map[string][]string{
 	},
 
 	// tierB: Recommended — tierA + cold language frontends (*2ssa) and peripheral
-	// feature packages (gRPC, AI orchestration, WSM, vulinbox, RPA, crawler, etc.).
-	// Hot paths (std, yakvm, ssa, sfvm, yaklib, antlr/v4, lowhttp, utils) stay at default inlining.
+	// feature packages (gRPC, WSM, RPA, crawler, openapi, etc.).
+	// Hot paths (std, yakvm, ssa, ssaapi, sfvm, yaklib, antlr/v4, lowhttp, utils,
+	// bin-parser, ai/ytoken, ai/rag/hnsw, pcapx) stay at default inlining.
+	// Empirically regressing packages (bin-parser, ai/..., sarif/...) and inert
+	// rules (antlr4JS/parser, vulinbox/...) are deliberately NOT listed.
 	"tierB": {
 		// tierA
 		"github.com/yaklang/yaklang/common/yak/csharp/...",
@@ -68,7 +72,6 @@ var Profiles = map[string][]string{
 		"github.com/yaklang/yaklang/common/yak/python/...",
 		"github.com/yaklang/yaklang/common/yak/antlr4go/parser",
 		"github.com/yaklang/yaklang/common/yak/antlr4c/parser",
-		"github.com/yaklang/yaklang/common/yak/antlr4JS/parser",
 		"github.com/yaklang/yaklang/common/yak/antlr4yak/parser",
 		"github.com/yaklang/yaklang/common/yak/antlr4nasl/parser",
 		"github.com/yaklang/yaklang/common/yak/antlr4Lua/parser",
@@ -84,13 +87,9 @@ var Profiles = map[string][]string{
 		"github.com/gopacket/gopacket/...",
 		// peripheral / cold business packages
 		"github.com/yaklang/yaklang/common/yakgrpc/...",
-		"github.com/yaklang/yaklang/common/ai/...",
 		"github.com/yaklang/yaklang/common/wsm/...",
-		"github.com/yaklang/yaklang/common/vulinbox/...",
 		"github.com/yaklang/yaklang/common/rpa/...",
 		"github.com/yaklang/yaklang/common/crawlerx/...",
-		"github.com/yaklang/yaklang/common/bin-parser/...",
-		"github.com/yaklang/yaklang/common/sarif/...",
 		"github.com/yaklang/yaklang/common/openapi/...",
 	},
 }

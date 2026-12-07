@@ -13,9 +13,15 @@ import (
 )
 
 const (
-	sarifImportPath = "github.com/yaklang/yaklang/common/sarif"
-	yakvmImportPath = "github.com/yaklang/yaklang/common/yak/antlr4yak/yakvm"
+	sarifImportPath   = "github.com/yaklang/yaklang/common/sarif"
+	openapiImportPath = "github.com/yaklang/yaklang/common/openapi"
+	yakvmImportPath   = "github.com/yaklang/yaklang/common/yak/antlr4yak/yakvm"
 )
+
+// tierBSampleImportPath is a cold package that IS included in tierB. It is used
+// to prove at the compiler level that `-l` really suppresses inlining for a
+// tierB target.
+const tierBSampleImportPath = openapiImportPath
 
 // moduleRoot returns the repository root by walking up from this test file.
 func moduleRoot(t *testing.T) string {
@@ -57,21 +63,21 @@ func countInliningCalls(output string) int {
 func TestCompilerInliningSuppressionAndHotPathPreservation(t *testing.T) {
 	root := moduleRoot(t)
 
-	defaultOut, err := runGo(t, root, "build", "-gcflags="+sarifImportPath+"=-m", "./common/sarif")
+	defaultOut, err := runGo(t, root, "build", "-gcflags="+tierBSampleImportPath+"=-m", "./common/openapi")
 	if err != nil {
 		t.Fatalf("default go build -m failed: %v\n%s", err, defaultOut)
 	}
 	defaultInlining := countInliningCalls(defaultOut)
 	if defaultInlining == 0 {
-		t.Fatalf("expected `inlining call to` > 0 under default inlining for %s, got 0", sarifImportPath)
+		t.Fatalf("expected `inlining call to` > 0 under default inlining for %s, got 0", tierBSampleImportPath)
 	}
 
-	noinlineOut, err := runGo(t, root, "build", "-gcflags="+sarifImportPath+"=-l -m", "./common/sarif")
+	noinlineOut, err := runGo(t, root, "build", "-gcflags="+tierBSampleImportPath+"=-l -m", "./common/openapi")
 	if err != nil {
 		t.Fatalf("noinline go build -m failed: %v\n%s", err, noinlineOut)
 	}
 	if got := countInliningCalls(noinlineOut); got != 0 {
-		t.Fatalf("expected `inlining call to` == 0 under -l for %s, got %d", sarifImportPath, got)
+		t.Fatalf("expected `inlining call to` == 0 under -l for %s, got %d", tierBSampleImportPath, got)
 	}
 
 	tierBFlags, err := GCFlags("tierB")
@@ -80,6 +86,17 @@ func TestCompilerInliningSuppressionAndHotPathPreservation(t *testing.T) {
 	}
 	if len(tierBFlags) == 0 {
 		t.Fatal("tierB produced no gcflags")
+	}
+	covered := false
+	for _, f := range tierBFlags {
+		pattern := strings.TrimSuffix(strings.TrimPrefix(f, "-gcflags="), "=-l")
+		if PatternCovers(pattern, tierBSampleImportPath) {
+			covered = true
+			break
+		}
+	}
+	if !covered {
+		t.Fatalf("tierB sample package %s is not covered by any tierB pattern", tierBSampleImportPath)
 	}
 	args := append([]string{"build"}, tierBFlags...)
 	args = append(args, "-gcflags="+yakvmImportPath+"=-m", "./common/yak/antlr4yak/yakvm")
@@ -90,7 +107,7 @@ func TestCompilerInliningSuppressionAndHotPathPreservation(t *testing.T) {
 	if got := countInliningCalls(hotOut); got == 0 {
 		t.Fatalf("tierB disabled inlining on hot path %s (`inlining call to` == 0)", yakvmImportPath)
 	}
-	t.Logf("default sarif inlining calls=%d, -l=%d, yakvm under tierB=%d", defaultInlining, 0, countInliningCalls(hotOut))
+	t.Logf("default openapi inlining calls=%d, -l=%d, yakvm under tierB=%d", defaultInlining, 0, countInliningCalls(hotOut))
 }
 
 func TestCheckProfilesLogic(t *testing.T) {
