@@ -190,6 +190,7 @@ reify lift --mode ssair ./a.out            # SSAIR + 表格：结构、字段、
 reify lift --mode ssair --json ./a.out     # JSON，含 structs/stack/struct_c_source
 reify lift --c ./a.out                     # 只打印 C 声明；--c 隐含 ssair
 reify lift --mode ssair --func walk ./a.out
+reify lift --mode ssair --func _ZN4node11Environment6GetNowEv --class-scope ./node
 reify lift --mode ssair --language cpp ./a.out   # 指定语言提示（c/cpp/golang/rust）
 reify lift --mode ssair --no-structs ./a.out     # 不恢复，只输出转换结果
 ```
@@ -253,7 +254,11 @@ demangle 后按忽略空白的形式比较；未知名字仍报 `symbol ... does
 `Heap::RecordStats` 观察同一批偏移中的 208，仍保持两个类型；去掉按类拒绝
 合并的规则后，用例合成 1 个类型并失败）、`cpp-param-views.json`
 （`RecordStats` 的 `this` 与 `HeapStats*` 参数偏移重叠，仍保持两个类型；
-去掉同函数参数规则后合成 1 个类型并失败）。
+去掉同函数参数规则后合成 1 个类型并失败）、`same-argument-two-params.json`
+（调用点把同一个实参位置传给两个参数，两个参数合并成 1 个 16 字节布局）。
+类成员表用例：`TestAttributeEnvironmentMembers` 验证成员区间替换、宽度、
+未观测偏移保留和“非类布局不改动”；`TestNestStructsRejectsFarTail` 验证
+224 后面的 1784 不会被当作嵌套。
 
 跨函数汇合用例：`global-cross-functions.json`（三个函数写同一全局的不同字段）、
 `param-cross-functions.json` 和 `param-cross-spill.json`（一个局部对象经参数
@@ -426,6 +431,44 @@ duplicates:1`。残留差异是 `sub_0x4010c0` 的 size 为 64，未 stripped �
 对象。GOT 槽来自 `Hints.GOTRelocs`，与 `.rela.plt` 共用同一套
 `RelocationHint`。
 
+### C++ 类布局
+
+C++ 修改名给出类作用域（`_ZN4node11Environment6GetNowEv` 的类是
+`_ZN4node11Environment`）。非静态成员函数的第一个参数是 `this`，所以同一
+类的每个方法都从不同角度观察同一个类型。
+
+- `--class-scope` 追加聚焦函数所属类的全部方法（上限 160 个）。类作用域来自
+  修改名，不是猜测；自由函数和其它类的方法不加入。
+- 恢复器把同一类的 `arg0` 视图取并集。字段只来自真实访问，不同实例的字段
+  属于同一个类型，所以并集是类布局。
+- 已知类成员表（`node::Environment`，来自 `ptype /o`）把观测偏移换成包含它的
+  顶层成员，只在“访问落在成员字节范围内”且“类作用域精确匹配”时使用；不在
+  表内的偏移保持 `field_<offset>`。成员表的宽度是类布局的宽度，不是单次访问
+  的宽度。
+- 不同类的视图不合并；同一偏移在两类都有真实访问时各自保留（`Environment`
+  的 208 是 `isolate_data_`，Heap 的 208 保持 `field_208`）。
+- 同一函数的两个参数默认分开。调用点把同一个实参位置传给两个参数时，
+  参数来源标识在更早的步骤已经合并：`same-argument-two-params.json` 里
+  `set_both(&r, &r)` 得到 1 个 16 字节布局、两个成员。
+
+2026-12-08 的实测（`node-unstripped`，`GetNow` 加类作用域）：
+
+| 指标 | 修改前（仅调用图） | 修改后（类作用域） |
+| --- | ---: | ---: |
+| 恢复字段 | 3 | 63 |
+| 命名成员 | 3 | 62 |
+| 顶层成员覆盖 | 3/103（2.9%） | 62/103（60.2%） |
+| 严格精度（偏移+宽度） | 3/3（100%） | 63/63（100%） |
+
+其它真实 C++ 产物：
+
+- `classes`（`g++ -O0`，两个无继承关系的类）：`Alpha` 视图是
+  16:8/24:4/40:8/48:8，`Beta` 视图是 24:8 加 56 起的三元素数组。
+  偏移 24 在 `Alpha` 是 4 字节 `a1`，在 `Beta` 是 8 字节 `b0`，两个视图
+  各自保留自己的宽度。
+- `inherit`（基类加派生类）：`Base::setx/sety` 的类视图是 16:8/24:8；
+  `Derived::setz` 只观察到 32:8，被“单字段内部视图”规则丢弃（已知边界）。
+
 ### 语义质量抽样
 
 `TestSemanticQualitySamples` 对每个对象分别报告形状、名称、类型、指针和
@@ -436,15 +479,18 @@ duplicates:1`。残留差异是 `sub_0x4010c0` 的 size 为 64，未 stripped �
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
 | `ls` `fileinfo` 208 | 28 | 28 | 28/28 | 100% | 100% | 100% | 3/3 |
 | `git` `commit` 80 | 9 | 9 | 9/9 | 100% | 100% | 100% | 2/2 |
-| `node` `Environment` | 3 | 3 | 3/147 | 100% | 100% | 100% | 2/2 |
-| 合计 | 40 | 40 | 40/184 | 100% | 100% | 100% | 7/7 |
+| `node` `Environment` | 63 | 62 | 62/147 | 98.4% | 100% | 100% | 10/10 |
+| 合计 | 100 | 99 | 99/184 | 99.0% | 100% | 100% | 14/14 |
 
 覆盖率的分母是该类型的 DWARF 字段总数；`node` 的 147 是
-`ptype /o node::Environment` 的字段数（含内部成员）。形状/名称/类型/指针
-是“已恢复字段中正确的比例”，不是召回率。`node` 是 `partial` 样本：用例只
-核对 3 个已命名偏移，视图正好是这 3 个，所以形状是 3/3。名称和类型的 100%
-依赖已识别的 ABI 归一化（`fileinfo`、`commit`、`Environment`）和 load-to-call
-指针证据；对未知类型仍输出 `field_<offset>` 和保守类型。提升手段按收益排序：
+`ptype /o node::Environment` 的字段数（含内部成员），顶层成员是 103 个。
+形状/名称/类型/指针是“已恢复字段中正确的比例”，不是召回率。`node` 用例
+先按类作用域展开全部 `node::Environment` 方法，再取并集：63 个字段全部落在
+DWARF 顶层成员的偏移与宽度上，其中 62 个有名字，剩下的偏移 0 是基类子对象
+`node::MemoryRetainer`，保持 `field_0`。对 103 个顶层成员的覆盖率是 62/103
+（60.2%），对 147 个 ptype 条目是 42.2%。名称和类型的 100% 依赖类布局表
+（`Environment`）与 ABI 归一化（`fileinfo`、`commit`）；对未知类型仍输出
+`field_<offset>` 和保守类型。提升手段按收益排序：
 
 1. 用 load 结果的调用实参、跨过程返回指针和出参别名提升指针字段。
 2. 对可识别 ABI 补全名称/宽度/有无符号；其余字段保留 `field_N`，不伪造
@@ -458,21 +504,19 @@ duplicates:1`。残留差异是 `sub_0x4010c0` 的 size 为 64，未 stripped �
    都传 32、分别传 32 和 64、以及经函数指针间接调用。写入跨度稳定或调用点
    常量一致都不改变这个结论，因为未抬起的调用者和间接目标仍然未知。
 4. 同一类型多个分配点容量不一致时不补全，避免把过大的分配当成类型大小。
-5. `node` 的 3272 视图只含 `GetNow` 观察到的 200、208、1552：`isolate_`、
-   `isolate_data_`、`timer_base_`。`RecordStats` 的 `this` 视图是另一个类型，
-   2608 字节，含 24、208、216、224（1560 字节嵌套跨度）、1784、2592、2600，
-   按 Heap 类保留 `field_<offset>`。`RecordStats` 的第二个参数是
-   `HeapStats*`，与 `this` 属于同一函数，按同函数参数规则保持独立（248 字节）。
-   两个类视图在 208 都有真实访问，各自保留自己的字段：`Environment` 视图
-   命名为 `isolate_data_`，Heap 视图保持 `field_208`。
+5. `node` 的 `RecordStats` `this` 视图是 2608 字节，含 24、208、216、224、
+   240、248、272、1784、2592、2600。偏移 224 是 **8 字节**，对应
+   `v8::internal::Heap::code_space_`；旧实现的 1560 字节嵌套跨度是
+   `nestStructs` 把 224..272 之后的下一个观测点 1784 当成嵌套边界造成的。
+   现在嵌套跨度有上限：未观测尾部超过观测跨度的 4 倍（且至少 64 字节）时
+   不建立嵌套，224 保持 `field_224`。`RecordStats` 的第二个参数是
+   `HeapStats*`，与 `this` 属于同一函数，按同函数参数规则保持独立。
 6. 1784 在两张类布局里都存在：`node::Environment` 是
    `cpu_prof_interval_`（`uint64_t`），`v8::internal::Heap` 是
    `memory_allocator_`（`unique_ptr`）。这次调用图在 1784 只有 `RecordStats`
    的访问，所以按归属规则不写进 `Environment` 视图，也不给它命名。
-   `Environment` 的 216 是 1 字节 `env_handle_initialized_`
-   （`InitializeLibuv` 写 `[rdi+0xd8]` 一字节），本调用图没有观察它。
-   给入口参数分配独立身份仍会拆散同类布局（实测 3272 → 3272 + 2608），
-   所以入口参数仍按形状合并，只按类作用域拒绝跨类合并。
+   `Environment` 的 216 是 1 字节 `env_handle_initialized_`，由
+   `InitializeLibuv` 的真实一字节写证实。
 
 ```sh
 REIFY_LS_BINARY=/mnt/work/cache/ls-unstripped \
