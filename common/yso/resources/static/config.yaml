@@ -290,11 +290,12 @@ Gadgets:
   Jython:
     desc: 通过 Jython PyFunction 触发 Python 代码执行
     raw-template: true
+    # 只有 code 参数；name 是 GWT 专用（Jython 模板没有 name 标记，传入 name 会报错）。
   GWT:
     desc: 通过 GWT-RPC + TemplatesImpl 触发命令执行
     raw-template: true
     # TemplatesImpl._name 对利用本身无意义，固定值会变成静态特征。
-    # 生成时替换为等长随机字母；也可用 name 参数指定固定值。
+    # 生成时替换为等长随机字母；也可用 name 参数指定固定值（必须是合法的 JVM 内部类名）。
     randomize-name: Evil
 ReflectChainFunction:
   python_code:
