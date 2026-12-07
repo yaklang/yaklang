@@ -1652,6 +1652,14 @@ Exports structured report (sarif/irify).`,
 		}
 		// Ensure the file is closed after we're done
 		defer config.DeferFunc()
+		// The CLI's process-wide GOGC=8 (cmd/yak.go) keeps startup cheap but turns
+		// a multi-GB IR heap into near-continuous marking: profiling showed 93-97%
+		// of review-stage CPU inside gcDrain. Raise it for the whole scan when the
+		// machine has headroom, and cap the heap so the extra room stays bounded.
+		restoreScanGC, scanGCPolicyApplied := applyCodeScanGCPolicy()
+		if restoreScanGC != nil {
+			defer restoreScanGC()
+		}
 		logCompileStageMessage("code-scan", config)
 		log.Infof("[code-scan] scan stage: config-mode=%v report-format=%v output=%q",
 			useConfigMode, config.Format, config.GetOutputFile(),
@@ -1719,7 +1727,10 @@ Exports structured report (sarif/irify).`,
 		}()
 		memoryScan := config.GetCompileMemory() && config.GetSyntaxFlowMemory()
 		databaseScan := !config.GetCompileMemory() && !config.GetSyntaxFlowMemory()
-		tuneAnalyzeGC := (memoryScan || databaseScan) &&
+		// The analyze-stage tuning lowers GOMEMLIMIT to 2.6GiB. Skip it when the
+		// scan-wide policy already set a larger, machine-sized cap: lowering the
+		// limit mid-scan would bring the continuous marking right back.
+		tuneAnalyzeGC := (memoryScan || databaseScan) && !scanGCPolicyApplied &&
 			strings.TrimSpace(os.Getenv("GOGC")) == "" && strings.TrimSpace(os.Getenv("GOMEMLIMIT")) == ""
 		scanOpt = append(scanOpt,
 			syntaxflow_scan.WithReporter(reportInstance),
@@ -1874,6 +1885,39 @@ Exports structured report (sarif/irify).`,
 		}
 		return nil
 	},
+}
+
+// applyCodeScanGCPolicy raises the process-wide GOGC for one code-scan run and
+// caps the heap with a soft memory limit. The yak CLI installs GOGC=8 in init
+// for fast startup (common/yak/cmd/yak.go); that policy is pathological once a
+// scan holds a multi-GB IR heap, because every 8% of growth re-marks the whole
+// live set. Profiling a 1.9GB Java tree measured 93-97% of review-stage CPU in
+// gcDrain.
+//
+// The cap is deliberately soft: the runtime treats GOMEMLIMIT as a pacing hint
+// and GCs harder instead of failing, so a busy machine slows down rather than
+// getting OOM-killed. Callers keep their GOGC/GOMEMLIMIT env overrides.
+func applyCodeScanGCPolicy() (restore func(), applied bool) {
+	if strings.TrimSpace(os.Getenv("GOGC")) != "" || strings.TrimSpace(os.Getenv("GOMEMLIMIT")) != "" {
+		return nil, false
+	}
+	usable := memorybudget.Usable()
+	headroom := usable
+	if available := memorybudget.Available(); available > 0 && available < headroom {
+		headroom = available
+	}
+	limit := int64(float64(headroom) * 0.75)
+	if limit < 6<<30 {
+		return nil, false
+	}
+	previousGC := debug.SetGCPercent(100)
+	previousLimit := debug.SetMemoryLimit(limit)
+	log.Infof("[code-scan] gc policy: GOGC=100 GOMEMLIMIT=%dMiB (usable=%dMiB available=%dMiB previous-googc=%d)",
+		limit>>20, usable>>20, headroom>>20, previousGC)
+	return func() {
+		debug.SetGCPercent(previousGC)
+		debug.SetMemoryLimit(previousLimit)
+	}, true
 }
 
 func formatDuration(d time.Duration) string {
