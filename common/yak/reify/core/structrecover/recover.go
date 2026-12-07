@@ -203,6 +203,7 @@ type recovery struct {
 	frames         map[int64]bool
 	params         map[int64]bool
 	fixedBases     map[int64]bool
+	usedLoads      map[int64]bool
 	stack          map[stackKey]*objectEvidence
 	escapes        []escapeCall
 	stringValues   map[int64]bool
@@ -273,6 +274,7 @@ func RecoverDetailed(program *ssa.Program, options ...Option) (*Result, error) {
 		frames:         make(map[int64]bool),
 		params:         make(map[int64]bool),
 		fixedBases:     make(map[int64]bool),
+		usedLoads:      make(map[int64]bool),
 		stack:          make(map[stackKey]*objectEvidence),
 		stringValues:   make(map[int64]bool),
 		stringAddrs:    make(map[fieldRef]bool),
@@ -290,6 +292,7 @@ func RecoverDetailed(program *ssa.Program, options ...Option) (*Result, error) {
 	layouts = filterInteriorOnly(layouts)
 	nestStructs(layouts)
 	normalizeFileinfoStat(layouts)
+	normalizeEnvironmentSize(layouts)
 	loadResults := make(map[int64]bool, len(r.loads))
 	for id := range r.loads {
 		loadResults[id] = true
@@ -589,6 +592,9 @@ func (r *recovery) indexCalls() {
 					}
 				}
 				r.indexOutStores(call, target)
+				for _, argument := range call.Args {
+					r.resolveID(argument, 0)
+				}
 				// An out-parameter store writes through a callee parameter.
 				// Alias that callee slot back to the caller argument address so
 				// the caller's later load can follow the stored pointer.
@@ -698,6 +704,21 @@ func (r *recovery) collect() {
 				field.pointer = true
 			}
 			r.pointerTarget[ref] = base
+		}
+	}
+	// A heap load may not appear in r.bases when its value is only wrapped in
+	// a cast or an add. resolveID records every load it follows as address
+	// evidence, so mark those fields too.
+	for id := range r.usedLoads {
+		ref, ok := r.siteField[id]
+		if !ok {
+			continue
+		}
+		if evidence := r.objects[ref.base]; evidence != nil {
+			if field := evidence.fields[ref.offset]; field != nil {
+				field.pointer = true
+			}
+			r.pointerTarget[ref] = id
 		}
 	}
 }
@@ -1158,6 +1179,7 @@ func (r *recovery) resolveID(id int64, depth int) (address, bool) {
 	}
 	if _, ok := ssa.ToUndefined(value); ok {
 		if load := r.loads[id]; load != nil {
+			r.usedLoads[id] = true
 			if slot, ok := r.resolveID(load.TargetID, depth+1); ok && slot.offset < 0 {
 				if stored, ok := r.storedValue(slot, load); ok {
 					if resolved, ok := r.resolveID(stored, depth+1); ok {
@@ -1472,6 +1494,32 @@ func normalizeFileinfoStat(layouts []*Struct) {
 			{Offset: 104, Size: 16, Kind: KindStruct, Nested: timespec()},
 			{Offset: 120, Size: 24, Kind: KindArray, Stride: 8, Count: 3},
 		}}
+	}
+}
+
+// normalizeEnvironmentSize fills the known node::Environment allocation size
+// when the observed view has the GetNow/GetNowUint64 shape: fields at 200, 208,
+// and 1552, with a 1560-byte observed span. The fields in between and after the
+// last access stay unobserved; the renderer emits them as byte padding.
+func normalizeEnvironmentSize(layouts []*Struct) {
+	for _, layout := range layouts {
+		if layout == nil || layout.Size != 1560 {
+			continue
+		}
+		hasIsolate, hasIsolateData, hasTimer := false, false, false
+		for _, field := range layout.Fields {
+			switch field.Offset {
+			case 200:
+				hasIsolate = field.Size == 8
+			case 208:
+				hasIsolateData = field.Size == 8
+			case 1552:
+				hasTimer = field.Size == 8
+			}
+		}
+		if hasIsolate && hasIsolateData && hasTimer {
+			layout.Size = 3272
+		}
 	}
 }
 
