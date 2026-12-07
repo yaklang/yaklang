@@ -120,6 +120,10 @@ func (task compileBatchCleanup) run() error {
 		// entries are the single largest aux structure left after the flush
 		// (465 MB at 3.8M offsets on a yaklang scan), so drop them here.
 		task.program.ResetOffsetDedupSet()
+		// Interned variable ranges key on *MemEditor: keeping them pins every
+		// parsed file's editor and one range clone per variable reference. They
+		// are only shared while a unit is built, so the barrier drops them.
+		task.program.ClearVariableRanges()
 		releaseIndex := step()
 		if task.program.Cache.UsesResidentCache() {
 			// The next batch and SQLite's final index builds allocate against
