@@ -759,3 +759,40 @@ func TestRelocationSplitRealPIE(t *testing.T) {
 		t.Fatalf("relocation split produced %d pair views, want at least 2: %+v", fixed, recovered.Structs)
 	}
 }
+
+// TestGitCommitRecovery checks the 80-byte git struct commit when
+// REIFY_GIT_BINARY points at an unstripped git with DWARF/symbols. The
+// parse_commit_buffer view is 72 bytes because index is not touched; recovery
+// fills the known object/date/parents/tree/index ABI.
+func TestGitCommitRecovery(t *testing.T) {
+	binary := os.Getenv("REIFY_GIT_BINARY")
+	if binary == "" {
+		t.Skip("set REIFY_GIT_BINARY to an unstripped git")
+	}
+	result, err := reify.Lift(context.Background(), binary,
+		reify.WithMode(reify.ModeAll),
+		reify.WithFunction("parse_commit_buffer"),
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = result.Close() }()
+	recovered, err := structrecover.RecoverDetailed(result.Program, structrecover.WithPointerSize(8))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, candidate := range recovered.Structs {
+		if candidate.Size != 80 || len(candidate.Fields) != 5 {
+			continue
+		}
+		if candidate.Fields[0].Offset != 0 || candidate.Fields[0].Size != 44 ||
+			candidate.Fields[1].Offset != 48 || candidate.Fields[1].Size != 8 ||
+			candidate.Fields[2].Offset != 56 || candidate.Fields[2].Kind != structrecover.KindPointer ||
+			candidate.Fields[3].Offset != 64 ||
+			candidate.Fields[4].Offset != 72 || candidate.Fields[4].Size != 4 {
+			t.Fatalf("commit fields = %+v", candidate.Fields)
+		}
+		return
+	}
+	t.Fatalf("80-byte commit layout missing: %+v", recovered.Structs)
+}

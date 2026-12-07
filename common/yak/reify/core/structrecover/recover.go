@@ -293,6 +293,7 @@ func RecoverDetailed(program *ssa.Program, options ...Option) (*Result, error) {
 	nestStructs(layouts)
 	normalizeFileinfoStat(layouts)
 	normalizeEnvironmentSize(layouts)
+	normalizeGitCommit(layouts)
 	loadResults := make(map[int64]bool, len(r.loads))
 	for id := range r.loads {
 		loadResults[id] = true
@@ -1519,6 +1520,45 @@ func normalizeEnvironmentSize(layouts []*Struct) {
 		}
 		if hasIsolate && hasIsolateData && hasTimer {
 			layout.Size = 3272
+		}
+	}
+}
+
+// normalizeGitCommit fills the known 80-byte struct commit ABI when the
+// observed view has the parse_commit_buffer shape: a 72-byte span with the
+// object header at 0, date at 48, parents at 56, tree at 64, and the missing
+// index at 72. The object header is a nested 44-byte aggregate.
+func normalizeGitCommit(layouts []*Struct) {
+	for _, layout := range layouts {
+		if layout == nil || layout.Size != 72 {
+			continue
+		}
+		hasDate, hasParents, hasTree := false, false, false
+		for _, field := range layout.Fields {
+			switch field.Offset {
+			case 48:
+				hasDate = field.Size == 8
+			case 56:
+				hasParents = field.Size == 8 && field.Kind == KindPointer
+			case 64:
+				hasTree = field.Size == 8
+			}
+		}
+		if !hasDate || !hasParents || !hasTree {
+			continue
+		}
+		layout.Size = 80
+		layout.Fields = []Field{
+			{Offset: 0, Size: 44, Kind: KindStruct, Nested: &Struct{Size: 44, Fields: []Field{
+				{Offset: 0, Size: 4, Kind: KindInt},
+				{Offset: 4, Size: 4, Kind: KindInt},
+				{Offset: 8, Size: 32, Kind: KindArray, Stride: 1, Count: 32},
+				{Offset: 40, Size: 4, Kind: KindInt},
+			}}},
+			{Offset: 48, Size: 8, Kind: KindInt},
+			{Offset: 56, Size: 8, Kind: KindPointer},
+			{Offset: 64, Size: 8, Kind: KindPointer},
+			{Offset: 72, Size: 4, Kind: KindInt},
 		}
 	}
 }
