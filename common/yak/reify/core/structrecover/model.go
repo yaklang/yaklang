@@ -109,6 +109,10 @@ type Struct struct {
 	// FixedBase marks an object whose base comes from a relocation or GOT hint.
 	// Two different fixed bases must not merge by field shape alone.
 	FixedBase bool `json:"fixed_base,omitempty"`
+	// Fragment marks a partial view of an object that starts before the first
+	// observed field. The offsets are real accesses, but the view proves no
+	// complete type: fields keep field_<offset> names.
+	Fragment bool `json:"fragment,omitempty"`
 	// Flavor names a recognizable standard-library layout when the language
 	// hint identifies it (go-slice, go-string, rust-vec, cpp-object).
 	Flavor string `json:"flavor,omitempty"`
@@ -116,6 +120,10 @@ type Struct struct {
 	// a fixed relocation base or one argument location. It is internal state
 	// for the merge pass; a zero value means an object with no fixed identity.
 	origin int64
+	// methodClass is the class scope of the first method that observed the
+	// view. A fragment uses it as partial-type evidence. It is internal state
+	// and is never serialized.
+	methodClass string
 	// class is the Itanium class scope of the C++ methods whose arg0 this view
 	// came from. It is internal state and is never serialized.
 	class string

@@ -16,14 +16,18 @@ func refine(structs []*Struct, pointerSize int64) {
 		// A C++ class instance is an object, not an array base. Its sparse
 		// offsets come from different methods, so a stride found across them
 		// is a coincidence.
-		if candidate.class == "" {
+		// An interior-only view observed in a method body is a partial object:
+		// keep its observed offsets instead of trimming them into an array base.
+		partial := candidate.methodClass != "" && !candidate.Interior && len(candidate.Fields) > 0 && candidate.Fields[0].Offset > 0
+		if candidate.class == "" && !candidate.Fragment && !partial {
 			candidate.Fields = trimArrayBase(candidate.Fields, pointerSize)
 		}
 		candidate.Fields = splitOverlaps(candidate.Fields)
 		// Folding a run into an array hides the member boundaries a class
 		// layout proves: three members of one width are three members, not an
-		// array, even when their offsets are adjacent.
-		if candidate.class == "" {
+		// array, even when their offsets are adjacent. A fragment keeps its
+		// observed offsets for the same reason.
+		if candidate.class == "" && !candidate.Fragment && !partial {
 			candidate.Fields = foldArrays(candidate.Fields)
 		}
 		candidate.Fields = splitTrailingByteArrays(candidate.Fields)

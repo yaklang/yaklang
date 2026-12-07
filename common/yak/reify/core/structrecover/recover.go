@@ -233,6 +233,9 @@ type recovery struct {
 	// classBaseCache memoizes the RTTI base-class lookup. The resolver reads
 	// image bytes, so the recovery does not call it once per candidate.
 	classBaseCache map[string][]ClassBase
+	// phiMergedBases marks an object whose base is a phi of different values.
+	// Such an object is not any one of them: its view stays a fragment.
+	phiMergedBases map[int64]bool
 	// siteField maps a load result to the field that produced it, so a value
 	// used as an address marks its source field as a pointer.
 	siteField map[int64]fieldRef
@@ -321,6 +324,7 @@ func RecoverDetailed(program *ssa.Program, options ...Option) (*Result, error) {
 		params:         make(map[int64]bool),
 		fixedBases:     make(map[int64]bool),
 		classBaseCache: make(map[string][]ClassBase),
+		phiMergedBases: make(map[int64]bool),
 		usedLoads:      make(map[int64]bool),
 		stack:          make(map[stackKey]*objectEvidence),
 		stringValues:   make(map[int64]bool),
@@ -1694,6 +1698,11 @@ func (r *recovery) resolveID(id int64, depth int) (address, bool) {
 			r.baseOf[id] = first.base
 			return first, true
 		}
+		if len(phi.Edge) > 1 {
+			// A phi of different objects is not any one of them. Keep its view
+			// separate; the offsets are real but prove no complete type.
+			r.phiMergedBases[id] = true
+		}
 	}
 	if _, ok := ssa.ToParameter(value); ok {
 		r.bases[id] = true
@@ -1875,6 +1884,14 @@ func filterInteriorOnly(layouts []*Struct) []*Struct {
 				}
 			}
 			if !hasZero {
+				// A method's view of an object whose start it cannot name (a
+				// spilled this whose address merges different bases) is still
+				// a partial object. Keep the observed offsets as a fragment;
+				// the view never claims a class member name.
+				if layout.methodClass != "" {
+					layout.Fragment = true
+					result = append(result, layout)
+				}
 				continue
 			}
 			hasArray := false
@@ -2436,6 +2453,11 @@ func (r *recovery) build() []*Struct {
 		candidate.Members = []int64{id}
 		candidate.origin = r.originOf(id)
 		candidate.Interior = r.params[id]
+		candidate.methodClass = r.methodClassOf(candidate)
+		// Only a view that starts after offset 0 is a fragment: its base names
+		// no complete object. A view with a field at offset 0 covers the object
+		// start and can join the shape merge as usual.
+		candidate.Fragment = (r.phiMergedBases[id] || r.inconsistentPhi(id)) && len(candidate.Fields) > 0 && candidate.Fields[0].Offset > 0
 		candidate.FixedBase = r.fixedBases[id]
 		candidate.Hits = evidence.hits
 		candidate.Conflicts = evidence.conflicts
@@ -2521,6 +2543,11 @@ func (r *recovery) build() []*Struct {
 			// local object in Environment::EnableCompileCache shares offsets
 			// with the v8::internal::Heap this view.
 			if (existing.class != "") != (candidate.class != "") {
+				continue
+			}
+			// A view whose base merges different values is not any one of them;
+			// joining it by shape would attribute another object's offsets.
+			if existing.Fragment || candidate.Fragment {
 				continue
 			}
 			// A method's this and its argument are different objects even when
@@ -2721,6 +2748,23 @@ func (r *recovery) classOffsets(derived, base string) []int64 {
 func containsOffset(offsets []int64, want int64) bool {
 	for _, offset := range offsets {
 		if offset == want {
+			return true
+		}
+	}
+	return false
+}
+
+// inconsistentPhi reports whether the object is a phi of different union
+// components. Its view is a partial object, not any one of the inputs.
+func (r *recovery) inconsistentPhi(id int64) bool {
+	_, value := r.valueOf(id)
+	phi, ok := value.(*ssa.Phi)
+	if !ok || len(phi.Edge) < 2 {
+		return false
+	}
+	first := r.uf.find(phi.Edge[0])
+	for _, edge := range phi.Edge[1:] {
+		if r.uf.find(edge) != first {
 			return true
 		}
 	}
