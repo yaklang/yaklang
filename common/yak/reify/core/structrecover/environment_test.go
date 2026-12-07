@@ -46,3 +46,21 @@ func TestEnvironmentUint64SizeAndNames(t *testing.T) {
 		t.Fatalf("timer_base_ = %+v", layout.Fields[1])
 	}
 }
+
+func TestEnvironmentCpuProfInterval(t *testing.T) {
+	layout := &Struct{Size: 3272, Fields: []Field{
+		{Offset: 200, Size: 8, Kind: KindPointer},
+		{Offset: 208, Size: 8, Kind: KindPointer},
+		{Offset: 1552, Size: 8, Kind: KindInt},
+		{Offset: 1784, Size: 8, Kind: KindPointer},
+	}}
+	normalizeEnvironmentSize([]*Struct{layout})
+	field := layout.Fields[3]
+	if field.Name != "cpu_prof_interval_" || field.Kind != KindInt || !field.Unsigned || field.Pointee != "" {
+		t.Fatalf("cpu_prof_interval_ = %+v", field)
+	}
+	source := RenderC([]*Struct{layout})
+	if !strings.Contains(source, "uint64_t cpu_prof_interval_;") {
+		t.Fatalf("Environment C lacks the interval field:\n%s", source)
+	}
+}

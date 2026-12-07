@@ -2052,6 +2052,15 @@ func normalizeEnvironmentSize(layouts []*Struct) {
 				case 1552:
 					layout.Fields[index].Name = "timer_base_"
 					layout.Fields[index].Unsigned = true
+				case 1784:
+					// The machine use looks pointer-sized; the class layout
+					// stores a uint64_t interval here, so the ABI evidence
+					// names it and keeps it an unsigned integer.
+					layout.Fields[index].Name = "cpu_prof_interval_"
+					layout.Fields[index].Kind = KindInt
+					layout.Fields[index].PointerTo = 0
+					layout.Fields[index].Pointee = ""
+					layout.Fields[index].Unsigned = true
 				}
 			}
 		}

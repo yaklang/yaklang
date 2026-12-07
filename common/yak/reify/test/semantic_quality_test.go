@@ -86,6 +86,7 @@ func qualitySamples() []qualitySample {
 			{offset: 200, size: 8, kind: structrecover.KindPointer, name: "isolate_", pointee: "v8::Isolate"},
 			{offset: 208, size: 8, kind: structrecover.KindPointer, name: "isolate_data_", pointee: "node::IsolateData"},
 			{offset: 1552, size: 8, kind: structrecover.KindInt, name: "timer_base_", unsigned: true},
+			{offset: 1784, size: 8, kind: structrecover.KindInt, name: "cpu_prof_interval_", unsigned: true},
 		}},
 	}
 }
