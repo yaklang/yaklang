@@ -213,7 +213,11 @@ func (b *FunctionBuilder) createDefaultMember(res checkMemberResult, object, key
 	}
 	config := b.prog.config
 	if member, ok := ToParameterMember(object); ok {
-		if !wantFunction || config.isSupportConstMethod {
+		// Stop at the depth/quota cap instead of feeding the self-recursion loop
+		// that created millions of members in one Walk function.
+		if (!wantFunction || config.isSupportConstMethod) &&
+			member.depth < maxParameterMemberDepth &&
+			(b.Function == nil || len(b.Function.ParameterMembers) < maxFunctionParameterMembers) {
 			parameterMember := b.NewMoreParameterMember(name, member, key)
 			memberHandler(parameterMember)
 			return parameterMember

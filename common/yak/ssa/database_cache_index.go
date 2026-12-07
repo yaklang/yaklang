@@ -205,7 +205,7 @@ func (s *indexStore) saveIndexDedup(index *ssadb.IrIndex) {
 		return
 	}
 	fresh := false
-	s.indexSaved.Update(indexRelationship(index), func(_ struct{}, exists bool) (struct{}, bool) {
+	s.indexSaved.Update(s.indexRelationship(index), func(_ struct{}, exists bool) (struct{}, bool) {
 		fresh = !exists
 		return struct{}{}, true
 	})
@@ -269,14 +269,17 @@ func (prog *Program) ReleaseSettledIndexes() int {
 
 // A key owns scalar IDs, never pointers into the GORM row that the saver edits.
 // The presence bits distinguish SQL NULL from an explicit zero in every ID.
+// The store belongs to one program, so the key drops the program name and keeps
+// the scope as an interned id: 88 bytes with two pointers became 56 bytes with
+// none, which takes the whole dedup table out of the collector's pointer graph.
 type indexRelationshipKey struct {
-	program, scope                                string
+	scopeID                                       int64
 	value, variable, class, field, owner, version int64
 	present                                       uint8
 }
 
-func indexRelationship(row *ssadb.IrIndex) indexRelationshipKey {
-	k := indexRelationshipKey{program: row.ProgramName, scope: row.ScopeName, value: row.ValueID, version: row.VersionID}
+func (s *indexStore) indexRelationship(row *ssadb.IrIndex) indexRelationshipKey {
+	k := indexRelationshipKey{scopeID: s.internNameID(row.ScopeName), value: row.ValueID, version: row.VersionID}
 	for i, id := range []*int64{row.VariableID, row.ClassID, row.FieldID, row.OwnerValueID} {
 		if id != nil {
 			k.present |= 1 << i
@@ -465,7 +468,9 @@ func (s *indexStore) saveOffsetDedup(offset *ssadb.IrOffset) {
 		offset.FileHash = s.program.NameCache.Intern(offset.FileHash)
 		offset.VariableName = s.program.NameCache.Intern(offset.VariableName)
 	}
-	key := offsetDedupKey(offset.ValueID, offset.FileHash, offset.StartOffset, offset.EndOffset, offset.VariableName)
+	key := offsetDedupKey(offset.ValueID,
+		s.internNameID(offset.FileHash), s.internNameID(offset.VariableName),
+		offset.StartOffset, offset.EndOffset)
 	fresh := false
 	s.offsetSaved.Update(key, func(_ struct{}, exists bool) (struct{}, bool) {
 		fresh = !exists
@@ -476,19 +481,27 @@ func (s *indexStore) saveOffsetDedup(offset *ssadb.IrOffset) {
 	}
 }
 
+// offsetLocationKey mirrors the DB unique key with interned name ids instead of
+// strings: 40 bytes and no pointers, so a table with millions of entries adds no
+// pointer-scan work to the collector.
 type offsetLocationKey struct {
-	value, start, end int64
-	file, variable    string
+	value, fileID, varID, start, end int64
 }
 
-// Match the existing DB unique key, including the variable name. IDs are
-// scalars so the common duplicate lookup allocates no formatted strings.
-func offsetDedupKey(valueID int64, fileHash string, start, end int64, variable ...string) offsetLocationKey {
-	k := offsetLocationKey{value: valueID, file: fileHash, start: start, end: end}
-	if len(variable) != 0 {
-		k.variable = variable[0]
+func offsetDedupKey(valueID, fileID, varID, start, end int64) offsetLocationKey {
+	return offsetLocationKey{value: valueID, fileID: fileID, varID: varID, start: start, end: end}
+}
+
+// internNameID maps a name to its NameCache id. The cache interns the same
+// string once, so the id is stable for the lifetime of the compile.
+func (s *indexStore) internNameID(name string) int64 {
+	if name == "" {
+		return 0
 	}
-	return k
+	if s != nil && s.program != nil && s.program.NameCache != nil {
+		return s.program.NameCache.GetID(name)
+	}
+	return 0
 }
 
 func appendResidentIndex(index *utils.SafeMapWithKey[string, []int64], key string, id int64) {
