@@ -17,6 +17,7 @@ const (
 	KindPointer
 	KindArray
 	KindFloat
+	KindStruct
 )
 
 // String returns the C spelling of the kind.
@@ -30,6 +31,8 @@ func (k Kind) String() string {
 		return "pointer"
 	case KindArray:
 		return "array"
+	case KindStruct:
+		return "struct"
 	case KindFloat:
 		return "float"
 	default:
@@ -53,11 +56,14 @@ type Field struct {
 	// PointerDepth is 1 for T*, 2 for T**, and so on.
 	PointerDepth int `json:"pointer_depth,omitempty"`
 	// FunctionPointer marks a pointer used as an indirect call target.
-	FunctionPointer bool    `json:"function_pointer,omitempty"`
-	Read            bool    `json:"read,omitempty"`
-	Write           bool    `json:"write,omitempty"`
-	Hits            int     `json:"hits"`
-	Confidence      float64 `json:"confidence"`
+	FunctionPointer bool `json:"function_pointer,omitempty"`
+	// Nested holds the members of an embedded aggregate. Its offsets are
+	// relative to this field.
+	Nested     *Struct `json:"nested,omitempty"`
+	Read       bool    `json:"read,omitempty"`
+	Write      bool    `json:"write,omitempty"`
+	Hits       int     `json:"hits"`
+	Confidence float64 `json:"confidence"`
 }
 
 // End returns the first byte after the field. An array field stores the
