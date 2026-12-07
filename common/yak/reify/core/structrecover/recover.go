@@ -226,6 +226,10 @@ type recovery struct {
 	// layout that touches fewer bytes than the allocation still occupies the
 	// whole object.
 	heapSizes map[int64]int64
+	// heapObjects names every allocation site. A callee that receives one of
+	// them observes the caller's heap object, so its parameter joins the site
+	// even when the capacity is dynamic.
+	heapObjects map[int64]bool
 }
 
 type slotKey struct {
@@ -305,6 +309,7 @@ func RecoverDetailed(program *ssa.Program, options ...Option) (*Result, error) {
 		visiting:       make(map[int64]bool),
 		bodies:         make(map[string]*ssa.Function),
 		heapSizes:      make(map[int64]int64),
+		heapObjects:    make(map[int64]bool),
 	}
 	r.index()
 	r.collect()
@@ -333,21 +338,37 @@ func RecoverDetailed(program *ssa.Program, options ...Option) (*Result, error) {
 
 // applyAllocSizes completes a layout with the allocation capacity it came
 // from. The observed fields may stop early; the object still occupies the whole
-// allocation. The size only grows, so a recognized ABI size stays intact.
+// allocation. Only one capacity is used: when a type joins two allocation sites
+// they can be sized for different payloads, so the larger one is not the size of
+// the type. The size only grows, so a recognized ABI size stays intact.
 func (r *recovery) applyAllocSizes(layouts []*Struct) {
 	for _, layout := range layouts {
-		if layout == nil || layout.Stack {
+		if layout == nil || layout.Stack || len(layout.Members) == 0 {
 			continue
 		}
+		root := r.uf.find(layout.Members[0])
 		size := int64(0)
-		for _, member := range layout.Members {
-			if candidate := r.heapSizes[member]; candidate > size {
-				size = candidate
+		agree := true
+		for site := range r.heapObjects {
+			if r.uf.find(site) != root {
+				continue
+			}
+			capacity, known := r.heapSizes[site]
+			if !known {
+				agree = false
+				break
+			}
+			if size == 0 {
+				size = capacity
+			} else if size != capacity {
+				agree = false
+				break
 			}
 		}
-		if size > layout.Size {
-			layout.Size = size
+		if !agree || size <= layout.Size {
+			continue
 		}
+		layout.Size = size
 	}
 }
 
@@ -610,6 +631,7 @@ func (r *recovery) constantValue(id int64, depth int) (ssa.Value, bool) {
 // indexCalls records which argument each callee parameter receives, so a
 // pointer parameter and its argument resolve to one object.
 func (r *recovery) indexCalls() {
+	var pending []parameterArgument
 	r.program.Funcs.ForEach(func(_ string, fn *ssa.Function) bool {
 		if fn == nil {
 			return true
@@ -643,9 +665,11 @@ func (r *recovery) indexCalls() {
 				// object even when conversion left the call unlinked.
 				body := (*ssa.Function)(nil)
 				if len(target.Params) == 0 {
-					if candidate := r.calleeBody(target.GetName()); candidate != nil && r.setterCandidate(candidate) {
-						body = candidate
-					}
+					// The call may still point at the stub conversion created
+					// before the body was converted. A body that reads, writes
+					// or forwards the parameter all observe the caller object,
+					// so its parameter list is the one to join.
+					body = r.calleeBody(target.GetName())
 				}
 				params := target.Params
 				if body != nil {
@@ -660,11 +684,7 @@ func (r *recovery) indexCalls() {
 							continue
 						}
 					}
-					if !r.mappableArgument(call.Args[index]) {
-						continue
-					}
-					r.paramArgs[paramID] = append(r.paramArgs[paramID], call.Args[index])
-					r.groupParameter(paramID, call.Args[index])
+					pending = append(pending, parameterArgument{param: paramID, argument: call.Args[index]})
 				}
 				// A pointer return is the callee's return value. Record it
 				// even when the call node itself has no explicit result.
@@ -686,12 +706,48 @@ func (r *recovery) indexCalls() {
 		}
 		return true
 	})
+	// A helper that only forwards its parameter reaches the caller object one
+	// call later, so the join runs to a fixed point instead of depending on the
+	// order the function set happens to have.
+	r.joinArguments(pending)
 	// Each callee observes the object through its own parameter value. A caller
 	// can hand one aggregate to several functions, and each callee may touch
 	// different members. Give every parameter of one argument location a shared
 	// identity; build merges those views without unioning the underlying
 	// objects, which would also pull in unrelated buffers.
 	r.assignParameterOrigins()
+}
+
+// parameterArgument is one callee parameter and the caller value it receives.
+type parameterArgument struct {
+	param    int64
+	argument int64
+}
+
+// joinArguments records the parameter/argument links that name one object. A
+// link is accepted only when the argument resolves to a frame local, a fixed
+// global, a heap allocation or a parameter that already joined one of those; a
+// later pass picks up links that become mappable after their caller is known,
+// so a forwarding helper joins the caller's object regardless of function
+// order.
+func (r *recovery) joinArguments(pending []parameterArgument) {
+	for len(pending) > 0 {
+		remaining := pending[:0]
+		progress := false
+		for _, pair := range pending {
+			if !r.mappableArgument(pair.argument) {
+				remaining = append(remaining, pair)
+				continue
+			}
+			r.paramArgs[pair.param] = append(r.paramArgs[pair.param], pair.argument)
+			r.groupParameter(pair.param, pair.argument)
+			progress = true
+		}
+		pending = remaining
+		if !progress {
+			return
+		}
+	}
 }
 
 // originFirst is the first identity handed to an argument location. It sits far
@@ -707,7 +763,9 @@ const originMixed = int64(-1) << 62
 // assignParameterOrigins gives every argument location one identity. Two
 // callees that received the same location share it, so their partial views
 // extend one type; unrelated locations stay apart even when their first fields
-// happen to match.
+// happen to match. A parameter that another callee receives links the two
+// locations, so a forwarding helper keeps one identity across the chain
+// instead of starting a new type at every level.
 func (r *recovery) assignParameterOrigins() {
 	if len(r.paramGroups) == 0 {
 		return
@@ -722,93 +780,100 @@ func (r *recovery) assignParameterOrigins() {
 		}
 		return keys[i].offset < keys[j].offset
 	})
+	// Locations get synthetic negative ids in a namespace of their own, so a
+	// location can join a parameter without touching the object union-find.
+	slots := newUnionFind()
+	location := make(map[parameterGroupKey]int64, len(keys))
+	next := int64(0)
+	idOf := func(key parameterGroupKey) int64 {
+		if id, ok := location[key]; ok {
+			return id
+		}
+		next--
+		location[key] = next
+		return next
+	}
 	for _, key := range keys {
-		params := r.paramGroups[key]
-		if len(params) == 0 {
-			continue
+		id := idOf(key)
+		for _, param := range r.paramGroups[key] {
+			slots.union(id, param)
 		}
-		r.nextOrigin++
-		for _, param := range params {
-			if _, ok := r.origins[param]; !ok {
-				r.origins[param] = r.nextOrigin
+	}
+	// A parameter that is itself an argument location carries the identity
+	// one level further. Link the two locations so a chain of forwarding
+	// helpers stays one object.
+	byBase := make(map[int64]parameterGroupKey, len(keys))
+	for _, key := range keys {
+		if key.offset == 0 {
+			byBase[key.base] = key
+		}
+	}
+	for changed := true; changed; {
+		changed = false
+		for _, key := range keys {
+			for _, param := range r.paramGroups[key] {
+				upstream, ok := byBase[param]
+				if !ok {
+					continue
+				}
+				if slots.find(idOf(key)) == slots.find(idOf(upstream)) {
+					continue
+				}
+				slots.union(idOf(key), idOf(upstream))
+				changed = true
 			}
 		}
 	}
-}
-
-// setterCandidate reports a body that stores through a pointer parameter.
-// Conversion relinks pointer-returning and void callees on its own, but a
-// scalar setter can leave the call on an extern stub, so recovery has to join
-// its parameter explicitly. A body that never stores through a parameter stays
-// out: its parameter carries no caller field evidence.
-func (r *recovery) setterCandidate(body *ssa.Function) bool {
-	return body != nil && r.storesThroughParameter(body)
-}
-
-// storesThroughParameter reports a store whose address resolves to a non-frame
-// parameter of body.
-func (r *recovery) storesThroughParameter(body *ssa.Function) bool {
-	for _, op := range r.ops {
-		if op == nil || op.FuncID != body.GetId() || ssadb.MemOpKind(op.OpKind) != ssadb.MemOpStore {
-			continue
+	components := make(map[int64]int64, len(keys))
+	for _, key := range keys {
+		root := slots.find(idOf(key))
+		origin, ok := components[root]
+		if !ok {
+			r.nextOrigin++
+			origin = r.nextOrigin
+			components[root] = origin
 		}
-		if r.parameterAddress(body, op.TargetID, 0) {
-			return true
+		for _, param := range r.paramGroups[key] {
+			r.origins[param] = origin
 		}
 	}
-	return false
-}
-
-// parameterAddress reports whether id is a parameter or a value derived from
-// one. The frame parameter is the body's own stack and does not count.
-func (r *recovery) parameterAddress(function *ssa.Function, id int64, depth int) bool {
-	if function == nil || id <= 0 || depth > 8 {
-		return false
-	}
-	value, ok := function.GetValueById(id)
-	if !ok || value == nil {
-		return false
-	}
-	if _, ok := ssa.ToParameter(value); ok {
-		switch value.GetName() {
-		case "frame", "entry_rsp", "entry_rbp", "fp", "s8":
-			return false
-		}
-		return true
-	}
-	if cast, ok := ssa.ToTypeCast(value); ok {
-		return r.parameterAddress(function, cast.Value, depth+1)
-	}
-	if binop, ok := ssa.ToBinOp(value); ok {
-		return r.parameterAddress(function, binop.X, depth+1) || r.parameterAddress(function, binop.Y, depth+1)
-	}
-	if phi, ok := ssa.ToPhi(value); ok {
-		for _, edge := range phi.Edge {
-			if r.parameterAddress(function, edge, depth+1) {
-				return true
-			}
-		}
-	}
-	return false
 }
 
 // maxAllocSize bounds the allocation size used to complete a layout. A bogus
 // or extremely large malloc argument must not turn into a huge declaration.
 const maxAllocSize = int64(1) << 20
 
-// indexHeapSizes records allocation capacities. The converter marks malloc,
-// calloc, realloc and operator new calls, so a heap view can report the real
-// object size instead of only the highest accessed offset.
+// indexHeapSizes records allocation capacities and allocation sites. The
+// converter marks malloc, calloc, realloc and operator new calls, so a heap
+// view can report the real object size instead of only the highest accessed
+// offset. A dynamic size keeps the site joinable but contributes no capacity:
+// the width of the size operand is not the size of the object.
 func (r *recovery) indexHeapSizes() {
 	for _, object := range r.program.MemFacts().AllObjects() {
 		if object == nil || ssadb.MemObjectKind(object.Kind) != ssadb.MemObjectHeap {
 			continue
 		}
+		r.heapObjects[object.ObjectID] = true
 		if object.ConstSize <= 0 || object.ConstSize > maxAllocSize {
+			continue
+		}
+		if object.SizeValueID > 0 && !r.constantSizeValue(object.SizeValueID) {
 			continue
 		}
 		r.heapSizes[object.ObjectID] = object.ConstSize
 	}
+}
+
+// constantSizeValue reports whether an allocation size operand is a constant.
+// The converter falls back to the pointer width when it cannot evaluate a
+// dynamic expression, and that fallback is not an object capacity.
+func (r *recovery) constantSizeValue(id int64) bool {
+	_, value := r.valueOf(id)
+	if value == nil {
+		return false
+	}
+	_, constant := ssa.EvalConstIntValue(value)
+	return constant
 }
 
 // indexBodies records the converted function that carries each source name.
@@ -853,10 +918,12 @@ func (r *recovery) calleeBody(name string) *ssa.Function {
 }
 
 // mappableArgument reports whether a call argument should join the callee
-// parameter with the caller object. Only a caller local is safe to join: a
-// global, heap object or caller parameter can be reused for an unrelated
-// buffer by the expanded callee set, and joining those views corrupts both
-// layouts.
+// parameter with the caller object. A frame local, a fixed global and a heap
+// allocation are all objects with one identity, so a parameter that receives
+// one of them observes the same memory. A parameter that already received one
+// of those carries the identity on, which keeps a forwarding helper in the
+// same object. An unclassified value is not joined: the expanded callee set can
+// reuse it for an unrelated buffer.
 func (r *recovery) mappableArgument(id int64) bool {
 	addr, ok := r.resolveID(id, 0)
 	if !ok {
@@ -865,22 +932,28 @@ func (r *recovery) mappableArgument(id int64) bool {
 	if r.frames[addr.base] {
 		return addr.offset < 0
 	}
-	// A symbol or relocation base names one fixed global object. A heap or
-	// caller parameter view is not joined: the expanded callee set can reuse it
-	// for an unrelated buffer.
-	return addr.base < 0
+	// A symbol or relocation base names one fixed global object.
+	if addr.base < 0 {
+		return true
+	}
+	if r.heapObjects[addr.base] {
+		return true
+	}
+	// A parameter that received a mapped object forwards that identity.
+	return len(r.paramArgs[addr.base]) > 0
 }
 
 // groupParameter records that paramID observes the object at argumentID, so a
 // later view of the same location joins the parameter with its siblings.
 func (r *recovery) groupParameter(paramID, argumentID int64) {
-	if _, ok := r.constantValue(argumentID, 8); ok {
-		// A constant is a bit pattern, not a location a callee writes through.
-		// A global address is already joined when the parameter itself resolves.
-		return
-	}
 	addr, ok := r.resolveID(argumentID, 0)
 	if !ok {
+		return
+	}
+	if _, constant := r.constantValue(argumentID, 8); constant && addr.base >= 0 {
+		// A constant is a bit pattern, not a location a callee writes
+		// through. A constant that names a fixed global is the exception: the
+		// symbol base is the object identity two callees share.
 		return
 	}
 	key := parameterGroupKey{base: addr.base, offset: addr.offset}
@@ -1035,12 +1108,6 @@ func (r *recovery) unify() {
 		root := r.uf.find(id)
 		if current, ok := r.origins[root]; !ok || origin < current {
 			r.origins[root] = origin
-		}
-	}
-	for id, size := range r.heapSizes {
-		root := r.uf.find(id)
-		if current, ok := r.heapSizes[root]; !ok || current < size {
-			r.heapSizes[root] = size
 		}
 	}
 	for site, ref := range r.siteField {
@@ -1447,16 +1514,10 @@ func (r *recovery) resolveID(id int64, depth int) (address, bool) {
 		if value.GetName() == "frame" || value.GetName() == "entry_rsp" || value.GetName() == "entry_rbp" || value.GetName() == "fp" || value.GetName() == "s8" {
 			r.frames[id] = true
 		}
-		// The argument only tells which object the parameter points at. The
-		// parameter itself has no displacement: a stack argument would make
-		// every member access look frame-relative and get skipped.
-		for _, argument := range r.paramArgs[id] {
-			if inner, ok := r.resolveID(argument, depth+1); ok && !r.frames[inner.base] {
-				// A stack argument is the address of the object, not the
-				// object itself; the callee sees the pointee, not the slot.
-				r.uf.union(id, inner.base)
-			}
-		}
+		// The parameter is its own object. Its argument identity travels
+		// through paramArgs into a shared origin, so two callees that receive
+		// one object still merge their views while the object evidence of the
+		// caller and the callee stay separate.
 		return address{base: id, ok: true}, true
 	}
 	if _, ok := ssa.ToCall(value); ok {
