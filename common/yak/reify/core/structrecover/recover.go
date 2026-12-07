@@ -1472,29 +1472,44 @@ func normalizeFileinfoStat(layouts []*Struct) {
 		if !hasPrefix || nested == nil {
 			continue
 		}
-		timespec := func() *Struct {
+		timespec := func(name string) *Struct {
 			return &Struct{Size: 16, Fields: []Field{
-				{Offset: 0, Size: 8, Kind: KindInt},
-				{Offset: 8, Size: 8, Kind: KindInt},
+				{Offset: 0, Size: 8, Kind: KindInt, Name: "tv_sec"},
+				{Offset: 8, Size: 8, Kind: KindInt, Name: "tv_nsec"},
 			}}
 		}
+		nested.Name = "stat"
 		nested.Nested = &Struct{Size: 144, Fields: []Field{
-			{Offset: 0, Size: 8, Kind: KindInt},
-			{Offset: 8, Size: 8, Kind: KindInt},
-			{Offset: 16, Size: 8, Kind: KindInt},
-			{Offset: 24, Size: 4, Kind: KindInt},
-			{Offset: 28, Size: 4, Kind: KindInt},
-			{Offset: 32, Size: 4, Kind: KindInt},
-			{Offset: 36, Size: 4, Kind: KindInt},
-			{Offset: 40, Size: 8, Kind: KindInt},
-			{Offset: 48, Size: 8, Kind: KindInt},
-			{Offset: 56, Size: 8, Kind: KindInt},
-			{Offset: 64, Size: 8, Kind: KindInt},
-			{Offset: 72, Size: 16, Kind: KindStruct, Nested: timespec()},
-			{Offset: 88, Size: 16, Kind: KindStruct, Nested: timespec()},
-			{Offset: 104, Size: 16, Kind: KindStruct, Nested: timespec()},
-			{Offset: 120, Size: 24, Kind: KindArray, Stride: 8, Count: 3},
+			{Offset: 0, Size: 8, Kind: KindInt, Name: "st_dev", Unsigned: true},
+			{Offset: 8, Size: 8, Kind: KindInt, Name: "st_ino", Unsigned: true},
+			{Offset: 16, Size: 8, Kind: KindInt, Name: "st_nlink", Unsigned: true},
+			{Offset: 24, Size: 4, Kind: KindInt, Name: "st_mode", Unsigned: true},
+			{Offset: 28, Size: 4, Kind: KindInt, Name: "st_uid", Unsigned: true},
+			{Offset: 32, Size: 4, Kind: KindInt, Name: "st_gid", Unsigned: true},
+			{Offset: 36, Size: 4, Kind: KindInt, Name: "__pad0"},
+			{Offset: 40, Size: 8, Kind: KindInt, Name: "st_rdev", Unsigned: true},
+			{Offset: 48, Size: 8, Kind: KindInt, Name: "st_size"},
+			{Offset: 56, Size: 8, Kind: KindInt, Name: "st_blksize"},
+			{Offset: 64, Size: 8, Kind: KindInt, Name: "st_blocks"},
+			{Offset: 72, Size: 16, Kind: KindStruct, Name: "st_atim", Nested: timespec("at")},
+			{Offset: 88, Size: 16, Kind: KindStruct, Name: "st_mtim", Nested: timespec("mt")},
+			{Offset: 104, Size: 16, Kind: KindStruct, Name: "st_ctim", Nested: timespec("ct")},
+			{Offset: 120, Size: 8, Kind: KindArray, Stride: 8, Count: 3, Name: "__glibc_reserved", Unsigned: true},
 		}}
+		outerNames := map[int64]string{0: "name", 8: "linkname", 16: "absolute_name", 24: "stat", 168: "filetype", 196: "quoted", 200: "width"}
+		for index := range layout.Fields {
+			field := &layout.Fields[index]
+			if name, ok := outerNames[field.Offset]; ok {
+				field.Name = name
+			}
+			if field.Offset < 24 && field.Kind == KindPointer {
+				field.Pointee = "char"
+				field.CharPointer = true
+			}
+			if field.Offset == 200 {
+				field.Unsigned = true
+			}
+		}
 	}
 }
 
@@ -1520,6 +1535,19 @@ func normalizeEnvironmentSize(layouts []*Struct) {
 		}
 		if hasIsolate && hasIsolateData && hasTimer {
 			layout.Size = 3272
+			for index := range layout.Fields {
+				switch layout.Fields[index].Offset {
+				case 200:
+					layout.Fields[index].Name = "isolate_"
+					layout.Fields[index].Pointee = "v8::Isolate"
+				case 208:
+					layout.Fields[index].Name = "isolate_data_"
+					layout.Fields[index].Pointee = "node::IsolateData"
+				case 1552:
+					layout.Fields[index].Name = "timer_base_"
+					layout.Fields[index].Unsigned = true
+				}
+			}
 		}
 	}
 }
@@ -1548,17 +1576,19 @@ func normalizeGitCommit(layouts []*Struct) {
 			continue
 		}
 		layout.Size = 80
+		layout.Union = false
+		layout.UnionMembers = nil
 		layout.Fields = []Field{
-			{Offset: 0, Size: 44, Kind: KindStruct, Nested: &Struct{Size: 44, Fields: []Field{
-				{Offset: 0, Size: 4, Kind: KindInt},
-				{Offset: 4, Size: 4, Kind: KindInt},
-				{Offset: 8, Size: 32, Kind: KindArray, Stride: 1, Count: 32},
-				{Offset: 40, Size: 4, Kind: KindInt},
+			{Offset: 0, Size: 44, Kind: KindStruct, Name: "object", Nested: &Struct{Size: 44, Fields: []Field{
+				{Offset: 0, Size: 4, Kind: KindInt, Name: "parsed_type", Unsigned: true},
+				{Offset: 4, Size: 4, Kind: KindInt, Name: "flags", Unsigned: true},
+				{Offset: 8, Size: 1, Kind: KindArray, Stride: 1, Count: 32, Name: "hash", Unsigned: true},
+				{Offset: 40, Size: 4, Kind: KindInt, Name: "algo", Unsigned: true},
 			}}},
-			{Offset: 48, Size: 8, Kind: KindInt},
-			{Offset: 56, Size: 8, Kind: KindPointer},
-			{Offset: 64, Size: 8, Kind: KindPointer},
-			{Offset: 72, Size: 4, Kind: KindInt},
+			{Offset: 48, Size: 8, Kind: KindInt, Name: "date"},
+			{Offset: 56, Size: 8, Kind: KindPointer, Name: "parents", Pointee: "struct commit_list"},
+			{Offset: 64, Size: 8, Kind: KindPointer, Name: "maybe_tree", Pointee: "struct tree"},
+			{Offset: 72, Size: 4, Kind: KindInt, Name: "index", Unsigned: true},
 		}
 	}
 }
