@@ -89,12 +89,12 @@
           {
             "offset": 200,
             "size": 8,
-            "kind": "int"
+            "kind": "pointer"
           },
           {
             "offset": 208,
             "size": 8,
-            "kind": "int"
+            "kind": "pointer"
           },
           {
             "offset": 1552,

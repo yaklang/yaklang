@@ -111,6 +111,9 @@ type Config struct {
 	Function    string
 	// Callees appends the direct callees of Function to the lifted program.
 	Callees bool
+	// ClassScope appends every method of Function's C++ class so the class
+	// layout collects accesses from the whole class, not one call graph.
+	ClassScope bool
 	// ProgramName names the generated YakSSA program.
 	ProgramName string
 	// CacheKind selects the program cache. The default keeps the SSA in memory;
@@ -182,6 +185,11 @@ func WithFunction(name string) Option { return func(config *Config) { config.Fun
 // WithCallees appends the direct callees of WithFunction to the program. The
 // flag is ignored without a function selection.
 func WithCallees(enabled bool) Option { return func(config *Config) { config.Callees = enabled } }
+
+// WithClassScope appends every method of the focused function's C++ class.
+// The mangled class scope proves each method's arg0 is a this value of that
+// class, so the extra bodies observe the same layout.
+func WithClassScope(enabled bool) Option { return func(config *Config) { config.ClassScope = enabled } }
 
 // WithFormat forces one loader by format name. It is needed only for a format
 // that carries no magic, such as a COM image.
@@ -343,6 +351,11 @@ func Lift(ctx context.Context, path string, options ...Option) (*Result, error) 
 	}
 	if settings.Callees && settings.Function != "" {
 		if err := expandCallees(ctx, artifact, parsed); err != nil {
+			return nil, err
+		}
+	}
+	if settings.ClassScope && settings.Function != "" {
+		if err := expandClassScope(ctx, artifact, settings.Function, parsed); err != nil {
 			return nil, err
 		}
 	}

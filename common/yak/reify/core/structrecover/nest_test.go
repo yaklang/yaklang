@@ -48,3 +48,31 @@ func TestNestStatLayout(t *testing.T) {
 		t.Fatalf("nested C rendering missing:\n%s", source)
 	}
 }
+
+func TestNestStructsRejectsFarTail(t *testing.T) {
+	// The Heap view: a run at 224..272 followed by the next observed field at
+	// 1784. The tail is far longer than the run, so it is padding, not a
+	// nested member.
+	layout := &Struct{Size: 2608, Interior: true, Fields: []Field{
+		{Offset: 24, Size: 8, Kind: KindPointer},
+		{Offset: 208, Size: 8, Kind: KindPointer},
+		{Offset: 216, Size: 8, Kind: KindPointer},
+		{Offset: 224, Size: 8, Kind: KindPointer},
+		{Offset: 240, Size: 8, Kind: KindPointer},
+		{Offset: 248, Size: 8, Kind: KindPointer},
+		{Offset: 272, Size: 8, Kind: KindPointer},
+		{Offset: 1784, Size: 8, Kind: KindPointer},
+		{Offset: 2592, Size: 1, Kind: KindInt},
+		{Offset: 2600, Size: 8, Kind: KindPointer},
+	}}
+	nestStructs([]*Struct{layout})
+	for _, field := range layout.Fields {
+		if field.Offset == 224 {
+			if field.Size != 8 || field.Kind != KindPointer {
+				t.Fatalf("offset 224 = %+v, want an 8-byte field", field)
+			}
+			return
+		}
+	}
+	t.Fatalf("offset 224 disappeared: %+v", layout.Fields)
+}
