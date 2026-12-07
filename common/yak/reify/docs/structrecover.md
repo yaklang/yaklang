@@ -113,12 +113,15 @@ reify structs --language cpp ./a.out   # 指定语言提示（c/cpp/golang/rust�
 
 - 接收帧地址的函数体。被调函数通过参数写回调用者栈聚合时，字段 0、4 等偏移
   仍能进入同一程序。
-- 通过返回值或出参发布指针的函数体。前者看返回寄存器/返回指令是否带指针类型，
-  后者看被调函数是否通过参数保存指针；标量被调函数不加入，避免无关布局污染。
+- 通过返回值、出参或全局存储发布指针的函数体。返回值看指针类型，出参看参数
+  保存，全局存储看绝对地址写；标量被调函数不加入，避免无关布局污染。
+- 递归跟随被调函数的直接调用，最多 4 层；避免无界展开。
 
 返回值与出参的指针会通过 `(调用点, 返回/出参槽)` 记录回调用者。调用点在转换
 时先遇到被调函数名，后续函数体带后缀；转换结束后只对指针返回、指针出参和
-空返回带参数的调用做一次重连，不需要完整调用图。
+空返回带参数的调用做一次重连，不需要完整调用图。绝对全局地址另用符号表
+基准折叠：同一个全局对象的 `+0`、`+4` 字段进入同一个布局。没有符号表时
+原始绝对存储只保留为恢复事实，不参与源码渲染。
 
 ## 测试
 
@@ -156,34 +159,37 @@ reify structs --language cpp ./a.out   # 指定语言提示（c/cpp/golang/rust�
   例外是重复的“2 字节 + 1 字节”三字节步长序列（打包 RGB），会按字节拆开。
 - 指定 `--func` 时加入接收帧地址、返回指针或通过出参写指针的直接被调函数；
   跨过程多层指针仍依赖直接可解析的调用链。
-- 绝对地址视图和全字段位于零偏移之后的视图会被丢弃；64 KiB 以上的稀疏视图
-  只有在数组覆盖大部分跨度时保留。没有 DWARF 时，地址相近的全局变量仍可能
-  被拆成多个对象。
+- 绝对地址视图和全字段位于零偏移之后的视图会被丢弃。256 字节以上且字段
+  不超过 3 个的稀疏视图，只有数组区间覆盖至少四分之一跨度时保留；多个小
+  数组不能用首尾字段掩盖中间空隙。没有符号表时，绝对全局地址仍会拆成多个
+  对象；有符号表时按符号基准折叠。
 
 ## 真实二进制抽样
 
 2026-12-06 对 stripped 系统二进制做了一次抽样。用 debuginfod 取回
 `.gnu_debuglink` 对应的调试文件，再用 `eu-unstrip` 合并出带符号的副本；
 `pahole` 提供 DWARF 结构体布局作为对照。过滤前的输出包含多兆字节的绝对地址
-视图和 100 KiB 级稀疏视图；加入“全字段都从零偏移之后开始则丢弃、64 KiB 以上
-稀疏视图必须由数组覆盖大部分跨度”的门槛后，结果如下：
+视图和 100 KiB 级稀疏视图；加入“全字段都从零偏移之后开始则丢弃、256 字节
+以上稀疏视图必须由数组区间覆盖足够跨度”的门槛后，结果如下：
 
 | 二进制 | 函数 | 恢复布局 | 与 DWARF 形状完全一致 | 语义目标 |
 | --- | --- | ---: | ---: | --- |
-| /bin/ls | main | 5 | 4 | `fileinfo` 208 字节未整体恢复 |
-| /bin/ls | gobble_file.constprop.0 | 6 | 4 | 只恢复 `fileinfo` 的子视图 |
-| /bin/ls | print_dir | 7 | 5 | 少量 `stat`/目录项子视图 |
-| /usr/bin/git | main | 11 | 7 | 小工具结构为主，`commit` 80 字节未恢复 |
+| /bin/ls | main | 6 | 2 | `fileinfo` 208 字节未完整恢复 |
+| /bin/ls | gobble_file.constprop.0 | 8 | 4 | 只恢复 `fileinfo` 的子视图 |
+| /bin/ls | print_dir | 7 | 4 | 208 字节视图存在，嵌套 `stat` 仍被展平 |
+| /usr/bin/git | main | 10 | 5 | 小工具结构为主，`commit` 80 字节未恢复 |
 | /usr/bin/git | lookup_commit | 1 | 1 | 32 字节形状与 `alloc_state` 一致，非语义命中 |
-| /usr/bin/git | cmd_cat_file | 13 | 4 | 多个 100–464 字节视图未匹配 |
+| /usr/bin/git | cmd_cat_file | 9 | 3 | 多个 100–208 字节视图未匹配 |
 | /usr/bin/node | main | 4 | 2 | 无完整调试信息，仅记录输出 |
 
 “完全一致”只比较字段偏移和宽度，不比较语义名；16 字节 `timespec` 这类常见
-形状会带来巧合命中，因此上表不能当成精确率。抽样命令：
+形状会带来巧合命中，因此上表不能当成精确率。抽样前先用 `eu-unstrip` 合并
+调试文件，否则 stripped 二进制没有函数符号：
 
 ```sh
-reify structs --func gobble_file.constprop.0 --json /bin/ls
-reify structs --func lookup_commit --json /usr/bin/git
+eu-unstrip /bin/ls ls.debug -o ls-unstripped
+reify structs --func gobble_file.constprop.0 --json ls-unstripped
+reify structs --func lookup_commit --json git-unstripped
 reify structs --func main --json /usr/bin/node
 ```
 
@@ -214,6 +220,8 @@ reify structs --func main --json /usr/bin/node
   `TestMIPSFrameCalleeStruct` 只接受 8 字节 pair。
 - 交叉编译的 amd64、arm64、armv7、riscv64、mips、ppc64、s390x、loong64
   栈聚合由 `TestCrossArchStackLayouts` 检查。
+- `TestStaticGlobalStructRecovery` 检查静态全局 pair 通过符号基准折叠。
+- `TestMultiLevelHeapPointer` 检查堆指针跨两层被调函数仍能恢复 pair。
 
 ## 参考
 
