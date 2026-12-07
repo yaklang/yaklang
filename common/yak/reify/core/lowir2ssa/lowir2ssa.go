@@ -1687,6 +1687,28 @@ func (c *converter) opaqueValue(name string, instruction core.Instruction) ssa.V
 	return marker
 }
 
+// constThroughCasts strips the width cast a call argument carries, so the
+// heap size evaluator sees the constant literal. The caller widens an int
+// argument to size_t before the call; without this step malloc(64) records the
+// pointer width as its capacity.
+func constThroughCasts(value ssa.Value) ssa.Value {
+	for depth := 0; depth < 8 && value != nil; depth++ {
+		if _, ok := ssa.ToConstInst(value); ok {
+			return value
+		}
+		cast, ok := ssa.ToTypeCast(value)
+		if !ok {
+			return value
+		}
+		inner, ok := cast.GetValueById(cast.Value)
+		if !ok || inner == nil {
+			return value
+		}
+		value = inner
+	}
+	return value
+}
+
 func (c *converter) markCallMemory(target, call ssa.Value, args []ssa.Value) {
 	prog := c.builder.GetProgram()
 	if prog == nil || call == nil {
@@ -1697,28 +1719,29 @@ func (c *converter) markCallMemory(target, call ssa.Value, args []ssa.Value) {
 		name = strings.ToLower(target.GetName())
 	}
 	switch {
-	case strings.Contains(name, "malloc"):
+	case strings.Contains(name, "malloc"), strings.Contains(name, "operator new"),
+		strings.HasPrefix(name, "_znwm"), strings.HasPrefix(name, "_znwj"):
 		var sizeExpr ssa.Value
 		if len(args) > 0 {
 			sizeExpr = args[0]
 		}
-		ssa.MarkHeapAllocWithSize(call, sizeExpr, 1, false)
+		ssa.MarkHeapAllocWithSize(call, constThroughCasts(sizeExpr), 1, false)
 	case strings.Contains(name, "calloc"):
 		var sizeExpr ssa.Value
 		elemSize := int64(0)
 		if len(args) >= 2 {
 			sizeExpr = args[0]
-			if n, ok := ssa.EvalConstIntValue(args[1]); ok && n > 0 {
+			if n, ok := ssa.EvalConstIntValue(constThroughCasts(args[1])); ok && n > 0 {
 				elemSize = n
 			}
 		}
-		ssa.MarkHeapAllocWithSize(call, sizeExpr, elemSize, true)
+		ssa.MarkHeapAllocWithSize(call, constThroughCasts(sizeExpr), elemSize, true)
 	case strings.Contains(name, "realloc"):
 		var sizeExpr ssa.Value
 		if len(args) >= 2 {
 			sizeExpr = args[1]
 		}
-		ssa.MarkHeapAllocWithSize(call, sizeExpr, 1, false)
+		ssa.MarkHeapAllocWithSize(call, constThroughCasts(sizeExpr), 1, false)
 		if len(args) > 0 {
 			ssa.MarkFree(call, args[0])
 		}

@@ -45,6 +45,12 @@ func recoverWholeProgram(t *testing.T, binary string) []*structrecover.Struct {
 		t.Fatalf("lift: %v", err)
 	}
 	defer func() { _ = result.Close() }()
+	return recoverFromResult(t, result)
+}
+
+// recoverFromResult recovers the layouts of an already lifted program.
+func recoverFromResult(t *testing.T, result *reify.Result) []*structrecover.Struct {
+	t.Helper()
 	if result.Program == nil {
 		t.Fatal("lift produced no SSA program")
 	}
@@ -203,5 +209,28 @@ func TestCrossFunctionGlobalParameterLayout(t *testing.T) {
 	}
 	if !one || !two {
 		t.Fatalf("a global view is missing: %s", describeLayouts(layouts))
+	}
+}
+
+// TestAllocationSizeCompletesLayout checks that the constant size of a heap
+// allocation completes the object when only its first fields are accessed.
+func TestAllocationSizeCompletesLayout(t *testing.T) {
+	binary := buildCrossFunction(t, "heap_size",
+		"#include <stdlib.h>\n"+
+			"int main(void) {\n"+
+			"    unsigned char *p = malloc(64);\n"+
+			"    *(int *)(p + 0) = 1;\n"+
+			"    *(int *)(p + 4) = 2;\n"+
+			"    return *(int *)p;\n"+
+			"}\n")
+	layouts := recoverWholeProgram(t, binary)
+	if len(layouts) != 1 {
+		t.Fatalf("got %d layouts, want 1: %s", len(layouts), describeLayouts(layouts))
+	}
+	if layouts[0].Size != 64 {
+		t.Fatalf("size %d, want 64: %s", layouts[0].Size, describeLayouts(layouts))
+	}
+	if !hasFieldShape(layouts[0], [][2]int64{{0, 4}, {4, 4}}) {
+		t.Fatalf("fields changed: %s", describeLayouts(layouts))
 	}
 }
