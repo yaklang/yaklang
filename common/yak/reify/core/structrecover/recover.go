@@ -816,10 +816,13 @@ func (r *recovery) mappableArgument(id int64) bool {
 	if !ok {
 		return false
 	}
-	// Only a caller local is safe to join. A global, heap object or caller
-	// parameter can be reused for an unrelated buffer by the expanded callee
-	// set, and joining those views corrupts both layouts.
-	return r.frames[addr.base] && addr.offset < 0
+	if r.frames[addr.base] {
+		return addr.offset < 0
+	}
+	// A symbol or relocation base names one fixed global object. A heap or
+	// caller parameter view is not joined: the expanded callee set can reuse it
+	// for an unrelated buffer.
+	return addr.base < 0
 }
 
 // groupParameter records that paramID observes the object at argumentID, so a

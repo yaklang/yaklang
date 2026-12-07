@@ -171,3 +171,37 @@ func TestCrossFunctionSeparateObjects(t *testing.T) {
 		t.Fatalf("missing one separate layout: %s", describeLayouts(layouts))
 	}
 }
+
+// TestCrossFunctionGlobalParameterLayout passes one global object to two
+// setters that touch different fields, and a second global to a third setter.
+// The argument location joins the first pair; the distinct symbol base keeps
+// the second object separate.
+func TestCrossFunctionGlobalParameterLayout(t *testing.T) {
+	binary := buildCrossFunction(t, "global_param",
+		"#include <stdint.h>\n"+
+			"static unsigned char g_one[32];\n"+
+			"static unsigned char g_two[32];\n"+
+			"void set_a(unsigned char *p) { *(uint32_t *)(p + 0) = 1; }\n"+
+			"void set_b(unsigned char *p) { *(uint32_t *)(p + 4) = 2; *(uint64_t *)(p + 8) = 3; }\n"+
+			"void set_c(unsigned char *p) { *(uint32_t *)(p + 0) = 4; *(uint64_t *)(p + 8) = 5; }\n"+
+			"int main(void) { set_a(g_one); set_b(g_one); set_c(g_two); return 0; }\n")
+	layouts := recoverWholeProgram(t, binary)
+	if len(layouts) != 2 {
+		t.Fatalf("got %d layouts, want 2: %s", len(layouts), describeLayouts(layouts))
+	}
+	one, two := false, false
+	for _, candidate := range layouts {
+		if hasFieldShape(candidate, [][2]int64{{0, 4}, {4, 4}, {8, 8}}) {
+			one = true
+			continue
+		}
+		if hasFieldShape(candidate, [][2]int64{{0, 4}, {8, 8}}) {
+			two = true
+			continue
+		}
+		t.Fatalf("unexpected layout: %s", describeLayouts(layouts))
+	}
+	if !one || !two {
+		t.Fatalf("a global view is missing: %s", describeLayouts(layouts))
+	}
+}
