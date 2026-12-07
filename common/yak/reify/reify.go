@@ -111,6 +111,10 @@ type Config struct {
 	Function    string
 	// Callees appends the direct callees of Function to the lifted program.
 	Callees bool
+	// Callers appends the functions that directly call Function. A caller
+	// holds the object whose class the constructors established, so a base
+	// subobject address at the call site becomes evidence.
+	Callers bool
 	// ClassScope appends every method of Function's C++ class so the class
 	// layout collects accesses from the whole class, not one call graph.
 	ClassScope bool
@@ -188,6 +192,9 @@ func WithFunction(name string) Option { return func(config *Config) { config.Fun
 // WithCallees appends the direct callees of WithFunction to the program. The
 // flag is ignored without a function selection.
 func WithCallees(enabled bool) Option { return func(config *Config) { config.Callees = enabled } }
+
+// WithCallers appends the direct callers of WithFunction.
+func WithCallers(enabled bool) Option { return func(config *Config) { config.Callers = enabled } }
 
 // WithClassScope appends every method of the focused function's C++ class.
 // The mangled class scope proves each method's arg0 is a this value of that
@@ -360,6 +367,11 @@ func Lift(ctx context.Context, path string, options ...Option) (*Result, error) 
 	parsed, err := asm2lowir.Parse(ctx, artifact, asmOptions...)
 	if err != nil {
 		return nil, err
+	}
+	if settings.Callers && settings.Function != "" {
+		if err := expandCallers(ctx, artifact, settings.Function, parsed); err != nil {
+			return nil, err
+		}
 	}
 	if settings.Callees && settings.Function != "" {
 		if err := expandCallees(ctx, artifact, parsed); err != nil {

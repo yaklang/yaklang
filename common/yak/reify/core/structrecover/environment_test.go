@@ -77,7 +77,7 @@ func TestAttributeEnvironmentMembers(t *testing.T) {
 		// member of the class.
 		{Offset: 7000, Size: 8, Kind: KindInt},
 	}}
-	attributeEnvironmentMembers([]*Struct{layout})
+	attributeEnvironmentMembers([]*Struct{layout}, nil)
 	want := []struct {
 		offset int64
 		size   int64
@@ -105,7 +105,7 @@ func TestAttributeEnvironmentMembers(t *testing.T) {
 
 	// A layout without class evidence keeps the raw access offsets.
 	plain := &Struct{Size: 3272, Fields: []Field{{Offset: 24, Size: 8, Kind: KindInt}}}
-	attributeEnvironmentMembers([]*Struct{plain})
+	attributeEnvironmentMembers([]*Struct{plain}, nil)
 	if plain.Fields[0].Offset != 24 || plain.Fields[0].Size != 8 || plain.Fields[0].Name != "" {
 		t.Fatalf("non-class layout changed: %+v", plain.Fields[0])
 	}

@@ -1429,12 +1429,17 @@ type flagInfo struct {
 }
 
 func (c *converter) emitIntrinsic(instruction core.Instruction) {
-	if len(instruction.Results) == 0 {
-		return
-	}
 	name := "intrinsic"
 	if len(instruction.Operands) > 0 && instruction.Operands[0].Kind == core.OperandSymbol {
 		name = instruction.Operands[0].Name
+	}
+	// A SIMD move to memory is a store: the generic lifter keeps it as an
+	// intrinsic with no result, so without this the written field is invisible.
+	if width, ok := simdStoreWidth(name); ok && c.emitSIMDStore(instruction, width) {
+		return
+	}
+	if len(instruction.Results) == 0 {
+		return
 	}
 	if flags, ok := flagSymbolName(name); ok {
 		info := flagInfo{name: flags}
