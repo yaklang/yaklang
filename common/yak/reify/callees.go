@@ -7,6 +7,7 @@ import (
 
 	"github.com/yaklang/yaklang/common/yak/reify/core"
 	"github.com/yaklang/yaklang/common/yak/reify/core/asm2lowir"
+	"github.com/yaklang/yaklang/common/yak/reify/core/structrecover"
 	"github.com/yaklang/yaklang/common/yak/reify/core/symbol"
 )
 
@@ -22,14 +23,18 @@ const maxCalleeDepth = 4
 
 // maxClassFunctions bounds the class-scope expansion. A whole class usually
 // has fewer methods; the cap keeps a pathological image bounded.
-const maxClassFunctions = 160
+const maxClassFunctions = 512
 
-// expandClassScope appends every method of the focused function's C++ class.
-// The mangled class scope is the evidence: each method's arg0 is a this value
-// of that class, so its body observes the class layout from a different angle
-// than the focused method. A free function or a method of another class is not
-// added.
-func expandClassScope(ctx context.Context, artifact *core.Artifact, focus string, parsed *asm2lowir.Result) error {
+// maxClassDepth bounds the base-class walk. A hierarchy deeper than this is not
+// a common layout, and the bound keeps the expansion finite.
+const maxClassDepth = 8
+
+// expandClassScope appends every method of the focused function's C++ class and
+// of its base classes. The mangled class scope is the evidence: each method's
+// arg0 is a this value of that class or of a base subobject, so its body
+// observes the class layout from a different angle than the focused method. A
+// free function or a method of an unrelated class is not added.
+func expandClassScope(ctx context.Context, artifact *core.Artifact, focus string, limit int, parsed *asm2lowir.Result) error {
 	if parsed == nil || parsed.IR == nil || artifact == nil || artifact.Image == nil {
 		return nil
 	}
@@ -37,13 +42,33 @@ func expandClassScope(ctx context.Context, artifact *core.Artifact, focus string
 	if class == "" {
 		return nil
 	}
+	if limit <= 0 {
+		limit = maxClassFunctions
+	}
+	// RTTI names the direct bases. A binary built with -fno-rtti records no
+	// typeinfo, so the class keeps its own methods only.
+	wanted := map[string]bool{class: true}
+	frontier := []string{class}
+	for depth := 0; depth < maxClassDepth && len(frontier) > 0; depth++ {
+		var next []string
+		for _, current := range frontier {
+			for _, base := range structrecover.ClassBases(artifact, current) {
+				if base.Offset != 0 || wanted[base.Class] {
+					continue
+				}
+				wanted[base.Class] = true
+				next = append(next, base.Class)
+			}
+		}
+		frontier = next
+	}
 	seen := make(map[string]bool, len(parsed.IR.Functions))
 	for _, function := range parsed.IR.Functions {
 		seen[function.Name] = true
 	}
 	added := 0
 	for _, entry := range artifact.Image.Symbols {
-		if added >= maxClassFunctions {
+		if added >= limit {
 			break
 		}
 		name := entry.Mangled
@@ -56,7 +81,7 @@ func expandClassScope(ctx context.Context, artifact *core.Artifact, focus string
 		if entry.Kind != "" && entry.Kind != symbol.SymbolFunction {
 			continue
 		}
-		if symbol.ClassScope(name) != class {
+		if !wanted[symbol.ClassScope(name)] {
 			continue
 		}
 		callee, err := asm2lowir.Parse(ctx, artifact, asm2lowir.WithFunction(name))

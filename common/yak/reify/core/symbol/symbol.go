@@ -171,14 +171,16 @@ func looksEncoded(name string) bool {
 
 // ClassScope returns the class scope of an Itanium C++ mangled method name.
 // The final length-prefixed component is the method; the rest is the class.
-// A name that is not a nested mangled name has no class scope.
+// A const method and a non-const method of one class return the same scope:
+// constness qualifies the member function, not the class. A name that is not a
+// nested mangled name has no class scope.
 func ClassScope(name string) string {
 	prefix := ""
 	switch {
 	case strings.HasPrefix(name, "_ZNK"): // const method
-		prefix, name = "_ZNK", name[len("_ZNK"):]
+		prefix, name = "_ZN", name[len("_ZNK"):]
 	case strings.HasPrefix(name, "__ZNK"):
-		prefix, name = "__ZNK", name[len("__ZNK"):]
+		prefix, name = "__ZN", name[len("__ZNK"):]
 	case strings.HasPrefix(name, "_ZN"):
 		prefix, name = "_ZN", name[len("_ZN"):]
 	case strings.HasPrefix(name, "__ZN"):
@@ -199,14 +201,39 @@ func ClassScope(name string) string {
 		components = append(components, name[:length])
 		name = name[length:]
 	}
-	if len(components) < 2 {
+	// Constructors and destructors have no name component of their own: the
+	// encoding appends C1/C2/C3 or D0/D1/D2 directly after the class. Every
+	// parsed component therefore belongs to the class.
+	if ctorOrDtor(name) {
+		if len(components) == 0 {
+			return ""
+		}
+	} else if len(components) < 2 {
 		return ""
+	} else {
+		components = components[:len(components)-1]
 	}
 	var class strings.Builder
 	class.WriteString(prefix)
-	for _, component := range components[:len(components)-1] {
+	for _, component := range components {
 		class.WriteString(strconv.Itoa(len(component)))
 		class.WriteString(component)
 	}
 	return class.String()
+}
+
+// ctorOrDtor reports whether an encoding remainder starts with a constructor
+// or destructor marker. A method name is length-prefixed, so the marker can
+// only appear at this position.
+func ctorOrDtor(rest string) bool {
+	if len(rest) < 2 {
+		return false
+	}
+	switch rest[0] {
+	case 'C':
+		return rest[1] >= '1' && rest[1] <= '3'
+	case 'D':
+		return rest[1] >= '0' && rest[1] <= '2'
+	}
+	return false
 }

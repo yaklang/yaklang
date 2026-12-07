@@ -20,7 +20,12 @@ func refine(structs []*Struct, pointerSize int64) {
 			candidate.Fields = trimArrayBase(candidate.Fields, pointerSize)
 		}
 		candidate.Fields = splitOverlaps(candidate.Fields)
-		candidate.Fields = foldArrays(candidate.Fields)
+		// Folding a run into an array hides the member boundaries a class
+		// layout proves: three members of one width are three members, not an
+		// array, even when their offsets are adjacent.
+		if candidate.class == "" {
+			candidate.Fields = foldArrays(candidate.Fields)
+		}
 		candidate.Fields = splitTrailingByteArrays(candidate.Fields)
 		candidate.Fields = splitByteRuns(candidate.Fields)
 		candidate.Union = candidate.Union || overlapping(candidate.Fields) || len(candidate.UnionMembers) > 0

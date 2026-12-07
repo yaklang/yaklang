@@ -58,6 +58,9 @@ func recoverLiftLayouts(ctx context.Context, result *reify.Result, language stri
 			}
 		}
 		options = append(options, structrecover.WithRelocationHints(hints))
+		options = append(options, structrecover.WithClassBases(func(class string) []structrecover.ClassBase {
+			return structrecover.ClassBases(result.Artifact, class)
+		}))
 	}
 	recovered, err := structrecover.RecoverDetailed(result.Program, options...)
 	if err != nil {

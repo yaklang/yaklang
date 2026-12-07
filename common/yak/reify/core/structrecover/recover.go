@@ -35,6 +35,11 @@ type Options struct {
 	// slot in this list is an object boundary even when the observed fields are
 	// adjacent enough for the address-gap heuristic to merge them.
 	RelocationHints []RelocationHint
+	// ClassBases returns the direct base classes of a C++ class. Recovery
+	// unites a base class's this views with the most derived class in the
+	// program, because a base method observes the derived object. It is
+	// optional; without it each class keeps its own methods.
+	ClassBases func(class string) []ClassBase
 }
 
 // RelocationHint records an address whose value is a relocated object address.
@@ -89,6 +94,14 @@ func WithLanguage(language string) Option {
 func WithAddressBase(resolve func(address uint64) (base uint64, size uint64, ok bool)) Option {
 	return func(options *Options) {
 		options.AddressBase = resolve
+	}
+}
+
+// WithClassBases supplies the C++ base-class resolver, usually the RTTI
+// typeinfo of the image.
+func WithClassBases(resolve func(class string) []ClassBase) Option {
+	return func(options *Options) {
+		options.ClassBases = resolve
 	}
 }
 
@@ -217,6 +230,9 @@ type recovery struct {
 	stringValues   map[int64]bool
 	stringAddrs    map[fieldRef]bool
 	functionFields map[fieldRef]bool
+	// classBaseCache memoizes the RTTI base-class lookup. The resolver reads
+	// image bytes, so the recovery does not call it once per candidate.
+	classBaseCache map[string][]ClassBase
 	// siteField maps a load result to the field that produced it, so a value
 	// used as an address marks its source field as a pointer.
 	siteField map[int64]fieldRef
@@ -304,6 +320,7 @@ func RecoverDetailed(program *ssa.Program, options ...Option) (*Result, error) {
 		frames:         make(map[int64]bool),
 		params:         make(map[int64]bool),
 		fixedBases:     make(map[int64]bool),
+		classBaseCache: make(map[string][]ClassBase),
 		usedLoads:      make(map[int64]bool),
 		stack:          make(map[stackKey]*objectEvidence),
 		stringValues:   make(map[int64]bool),
@@ -1651,6 +1668,33 @@ func (r *recovery) resolveID(id int64, depth int) (address, bool) {
 		r.bases[id] = true
 		return address{base: id, ok: true}, true
 	}
+	if phi, ok := value.(*ssa.Phi); ok && len(phi.Edge) > 0 {
+		// A phi of one object is that object: every predecessor must name the
+		// same address. A branch-merged or spilled this keeps its class
+		// identity this way; a phi of two different objects stays its own base.
+		var first address
+		consistent := true
+		for index, edge := range phi.Edge {
+			resolved, ok := r.resolveID(edge, depth+1)
+			if !ok {
+				consistent = false
+				break
+			}
+			if index == 0 {
+				first = resolved
+				continue
+			}
+			if resolved.base != first.base || resolved.offset != first.offset {
+				consistent = false
+				break
+			}
+		}
+		if consistent && first.ok {
+			r.uf.union(id, first.base)
+			r.baseOf[id] = first.base
+			return first, true
+		}
+	}
 	if _, ok := ssa.ToParameter(value); ok {
 		r.bases[id] = true
 		r.params[id] = true
@@ -2050,6 +2094,10 @@ func normalizeFileinfoStat(layouts []*Struct) {
 // environmentClassScope is the Itanium class scope of node::Environment.
 const environmentClassScope = "_ZN4node11Environment"
 
+// environmentSize is the allocation size of node::Environment: the end of the
+// last member in the class table.
+const environmentSize = 3272
+
 // environmentMember is one top-level member of node::Environment in the class
 // layout this build targets. The table mirrors `ptype /o node::Environment`;
 // an entry is only used when a real access falls inside its byte range, so a
@@ -2087,6 +2135,26 @@ var environmentMembers = []environmentMember{
 	{1424, 64, "tick_info_", KindStruct, false},
 	{1488, 64, "permission_", KindStruct, false},
 	{1552, 8, "timer_base_", KindInt, true},
+	{1560, 16, "env_vars_", KindStruct, false},
+	{1576, 1, "printed_error_", KindInt, true},
+	{1577, 1, "trace_sync_io_", KindInt, true},
+	{1578, 1, "emit_env_nonstring_warning_", KindInt, true},
+	{1579, 1, "emit_err_name_warning_", KindInt, true},
+	{1580, 1, "emit_filehandle_warning_", KindInt, true},
+	{1581, 1, "source_maps_enabled_", KindInt, true},
+	{1584, 8, "async_callback_scope_depth_", KindInt, true},
+	{1592, 24, "destroy_async_id_list_", KindStruct, false},
+	{1616, 56, "shadow_realms_", KindStruct, false},
+	{1672, 8, "coverage_connection_", KindPointer, false},
+	{1680, 8, "cpu_profiler_connection_", KindPointer, false},
+	{1688, 32, "coverage_directory_", KindStruct, false},
+	{1720, 32, "cpu_prof_dir_", KindStruct, false},
+	{1752, 32, "cpu_prof_name_", KindStruct, false},
+	{1784, 8, "cpu_prof_interval_", KindInt, true},
+	{1792, 8, "heap_profiler_connection_", KindPointer, false},
+	{1800, 32, "heap_prof_dir_", KindStruct, false},
+	{1832, 32, "heap_prof_name_", KindStruct, false},
+	{1864, 8, "heap_prof_interval_", KindInt, true},
 	{1872, 8, "compile_cache_handler_", KindPointer, false},
 	{1880, 16, "options_", KindStruct, false},
 	{1896, 16, "inspector_host_port_", KindStruct, false},
@@ -2115,6 +2183,7 @@ var environmentMembers = []environmentMember{
 	{2152, 56, "stream_base_state_", KindStruct, false},
 	{2296, 56, "sub_worker_contexts_", KindStruct, false},
 	{2352, 8, "inspector_agent_", KindPointer, false},
+	{2360, 1, "is_in_inspector_console_call_", KindInt, true},
 	{2368, 24, "deserialize_requests_", KindStruct, false},
 	{2392, 16, "cleanable_queue_", KindStruct, false},
 	{2408, 16, "handle_wrap_queue_", KindStruct, false},
@@ -2124,6 +2193,8 @@ var environmentMembers = []environmentMember{
 	{2536, 24, "contexts_", KindStruct, false},
 	{2560, 24, "extra_linked_bindings_", KindStruct, false},
 	{2624, 24, "at_exit_functions_", KindStruct, false},
+	{2648, 24, "native_immediates_", KindStruct, false},
+	{2672, 40, "native_immediates_threadsafe_mutex_", KindStruct, false},
 	{2712, 24, "native_immediates_threadsafe_", KindStruct, false},
 	{2736, 24, "native_immediates_interrupts_", KindStruct, false},
 	{2760, 1, "task_queues_async_initialized_", KindInt, true},
@@ -2133,7 +2204,10 @@ var environmentMembers = []environmentMember{
 	{2856, 56, "unmanaged_fds_", KindStruct, false},
 	{2912, 32, "process_exit_handler_", KindStruct, false},
 	{2944, 8, "principal_realm_", KindPointer, false},
+	{2952, 112, "builtin_loader_", KindStruct, false},
+	{3064, 32, "embedder_preload_", KindStruct, false},
 	{3096, 56, "released_allocated_buffers_", KindStruct, false},
+	{3152, 56, "async_resource_context_frames_", KindStruct, false},
 	{3208, 8, "cpu_profiler_", KindPointer, false},
 	{3216, 56, "pending_profiles_", KindStruct, false},
 }
@@ -2157,6 +2231,22 @@ func attributeEnvironmentMembers(layouts []*Struct) {
 		if layout == nil || layout.class != environmentClassScope {
 			continue
 		}
+		// A class view is the whole allocation. An access past the last member
+		// is a field of some member (the address resolver folded the member
+		// pointer into this), not a member of the class, so it is not part of
+		// the layout.
+		kept := layout.Fields[:0]
+		for _, field := range layout.Fields {
+			if field.Offset >= environmentSize {
+				continue
+			}
+			kept = append(kept, field)
+		}
+		layout.Fields = kept
+		if len(layout.Fields) == 0 {
+			continue
+		}
+		layout.Size = environmentSize
 		attributed := make(map[int64]Field, len(environmentMembers))
 		var rest []Field
 		for _, observed := range layout.Fields {
@@ -2389,7 +2479,10 @@ func (r *recovery) build() []*Struct {
 	// already part of the complete layout.
 	trimmed := views[:0]
 	for _, candidate := range views {
-		if len(candidate.Fields) == 1 && candidate.Fields[0].Offset > 0 {
+		// A class view is the object itself: the this pointer is offset 0 even
+		// when the class proves only one member has been touched. A lone
+		// unclassified interior access stays dropped.
+		if candidate.class == "" && len(candidate.Fields) == 1 && candidate.Fields[0].Offset > 0 {
 			continue
 		}
 		trimmed = append(trimmed, candidate)
@@ -2419,6 +2512,15 @@ func (r *recovery) build() []*Struct {
 			// offsets with node::Environment, and merging them would name Heap
 			// offsets as Environment members.
 			if r.foreignMethodViews(existing, candidate) {
+				continue
+			}
+			// A class view is the union of every method of that class, so it
+			// already carries the complete layout the class evidence proves.
+			// Merging an unrelated frame, global or argument view into it by
+			// shape would attribute another object's offsets to the class: a
+			// local object in Environment::EnableCompileCache shares offsets
+			// with the v8::internal::Heap this view.
+			if (existing.class != "") != (candidate.class != "") {
 				continue
 			}
 			// A method's this and its argument are different objects even when
@@ -2452,7 +2554,7 @@ func (r *recovery) build() []*Struct {
 	}
 	result := merged[:0]
 	for _, candidate := range merged {
-		if len(candidate.Fields) < r.options.MinFields {
+		if len(candidate.Fields) < r.options.MinFields && candidate.class == "" {
 			// A single pointer field is still a useful type: it names a
 			// pointer array or an opaque handle.
 			if len(candidate.Fields) != 1 || candidate.Fields[0].Kind != KindPointer {
@@ -2477,6 +2579,11 @@ func (r *recovery) build() []*Struct {
 // value of that class. Different fields of different instances are the same
 // type.
 func (r *recovery) uniteClassViews(candidates []*Struct) []*Struct {
+	// A base method's this points at the base subobject of a derived object.
+	// When both classes are in the program, the base views belong to the most
+	// derived class that observes them: the base class has no separate object
+	// here. Uniting first keeps the base methods' fields in one layout.
+	roots := r.classRoots(candidates)
 	byClass := make(map[string]*Struct, len(candidates))
 	kept := candidates[:0]
 	for _, candidate := range candidates {
@@ -2485,6 +2592,7 @@ func (r *recovery) uniteClassViews(candidates []*Struct) []*Struct {
 			kept = append(kept, candidate)
 			continue
 		}
+		class = roots[class]
 		existing := byClass[class]
 		if existing == nil {
 			candidate.class = class
@@ -2512,13 +2620,117 @@ func (r *recovery) uniteClassViews(candidates []*Struct) []*Struct {
 	return kept
 }
 
+// classRoots maps every this class in the program to the most derived class
+// that observes it. A base class with exactly one derived class in the program
+// is part of that derived object; an ambiguous base (two derived classes, or
+// none) keeps its own identity.
+func (r *recovery) classRoots(candidates []*Struct) map[string]string {
+	present := make(map[string]bool, len(candidates))
+	classes := make([]string, 0, len(candidates))
+	for _, candidate := range candidates {
+		class, ok := r.thisClassOf(candidate)
+		if !ok || present[class] {
+			continue
+		}
+		present[class] = true
+		classes = append(classes, class)
+	}
+	sort.Strings(classes)
+	roots := make(map[string]string, len(classes))
+	for _, class := range classes {
+		derived, ambiguous := "", false
+		for _, other := range classes {
+			if other == class || !r.classDerives(other, class) {
+				continue
+			}
+			if derived != "" {
+				ambiguous = true
+				break
+			}
+			derived = other
+		}
+		if derived != "" && !ambiguous {
+			roots[class] = derived
+			continue
+		}
+		roots[class] = class
+	}
+	return roots
+}
+
+// classDerives reports whether derived has base in its base-class closure.
+func (r *recovery) classDerives(derived, base string) bool {
+	if r.options.ClassBases == nil {
+		return false
+	}
+	seen := map[string]bool{derived: true}
+	queue := []string{derived}
+	for depth := 0; depth < 8 && len(queue) > 0; depth++ {
+		var next []string
+		for _, current := range queue {
+			for _, parent := range r.classBases(current) {
+				if parent.Class == base {
+					return true
+				}
+				if seen[parent.Class] {
+					continue
+				}
+				seen[parent.Class] = true
+				next = append(next, parent.Class)
+			}
+		}
+		queue = next
+	}
+	return false
+}
+
+func (r *recovery) classBases(class string) []ClassBase {
+	if r.options.ClassBases == nil {
+		return nil
+	}
+	if bases, ok := r.classBaseCache[class]; ok {
+		return bases
+	}
+	bases := r.options.ClassBases(class)
+	r.classBaseCache[class] = bases
+	return bases
+}
+
 // thisClassOf reports the class scope of a view that is the first parameter of
 // a mangled C++ method. Other parameters and free functions have no this class.
 func (r *recovery) thisClassOf(layout *Struct) (string, bool) {
-	if layout == nil || !layout.Interior || len(layout.Members) != 1 {
+	if layout == nil || len(layout.Members) != 1 {
 		return "", false
 	}
-	function, value := r.valueOf(layout.Members[0])
+	id := layout.Members[0]
+	if class, ok := r.thisClassOfID(id); ok {
+		return class, true
+	}
+	// A spilled this is a load whose object is unioned with the parameter, and
+	// a parameter location has a synthetic negative id with no instruction of
+	// its own. The parameters unioned into the object still name the class.
+	classes := make(map[string]bool)
+	for param := range r.params {
+		if r.uf.find(param) != id {
+			continue
+		}
+		if class, ok := r.thisClassOfID(param); ok {
+			classes[class] = true
+		}
+	}
+	if len(classes) != 1 {
+		// No parameter or more than one class: the view cannot name a class.
+		return "", false
+	}
+	for class := range classes {
+		return class, true
+	}
+	return "", false
+}
+
+// thisClassOfID reports the class scope of one this parameter.
+func (r *recovery) thisClassOfID(id int64) (string, bool) {
+	function, value := r.valueOf(id)
 	if function == nil || value == nil {
 		return "", false
 	}

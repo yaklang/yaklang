@@ -73,6 +73,8 @@ func TestAttributeEnvironmentMembers(t *testing.T) {
 		{Offset: 224, Size: 8, Kind: KindPointer},
 		{Offset: 1872, Size: 8, Kind: KindPointer},
 		{Offset: 1992, Size: 1, Kind: KindInt},
+		// An access past the last member is a field of some member, not a
+		// member of the class.
 		{Offset: 7000, Size: 8, Kind: KindInt},
 	}}
 	attributeEnvironmentMembers([]*Struct{layout})
@@ -87,7 +89,6 @@ func TestAttributeEnvironmentMembers(t *testing.T) {
 		{224, 152, "timer_handle_"},
 		{1872, 8, "compile_cache_handler_"},
 		{1992, 1, "is_in_heapsnapshot_heap_limit_callback_"},
-		{7000, 8, ""},
 	}
 	if len(layout.Fields) != len(want) {
 		t.Fatalf("fields = %d, want %d: %+v", len(layout.Fields), len(want), layout.Fields)

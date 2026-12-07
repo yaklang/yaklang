@@ -1,0 +1,121 @@
+{
+  "name": "derived-class-views",
+  "language": "cpp",
+  "pointer_size": 8,
+  "class_bases": {
+    "_ZN7Derived": [
+      {
+        "class": "_ZN4Base",
+        "offset": 0
+      }
+    ]
+  },
+  "lowir": [
+    "target: unknown/amd64 (64-bit, little-endian)",
+    "frame: sp=rsp fp=rbp flags=rflags saved=rbp,rbx,r12,r13,r14,r15 growth=-1",
+    "registers: naming=x86 width=64 flags=rflags flags_width=64 args=rdi,rsi,rdx,rcx,r8,r9 return=rax",
+    "function _ZN7DerivedC1Ev @ 0x401000",
+    "block b1 @ 0x401000",
+    "  0x401000  v1:ptr64 = read_register %rdi [read_register]",
+    "  0x401000  v2:i64 = constant 0x0",
+    "  0x401000  v3:ptr64 = add v1, v2",
+    "  0x401000  v4:i64 = constant 0x0",
+    "  0x401000  store v3, v4 [write_memory]",
+    "  0x401000  return [may_trap, unknown]",
+    "function _ZN4Base4setxEm @ 0x401100",
+    "block b1 @ 0x401100",
+    "  0x401100  v1:ptr64 = read_register %rdi [read_register]",
+    "  0x401100  v2:i64 = constant 0x10",
+    "  0x401100  v3:ptr64 = add v1, v2",
+    "  0x401100  v4:i64 = constant 0x1",
+    "  0x401100  store v3, v4 [write_memory]",
+    "  0x401100  return [may_trap, unknown]",
+    "function _ZN4Base4setyEm @ 0x401200",
+    "block b1 @ 0x401200",
+    "  0x401200  v1:ptr64 = read_register %rdi [read_register]",
+    "  0x401200  v2:i64 = constant 0x18",
+    "  0x401200  v3:ptr64 = add v1, v2",
+    "  0x401200  v4:i64 = constant 0x2",
+    "  0x401200  store v3, v4 [write_memory]",
+    "  0x401200  return [may_trap, unknown]",
+    "function _ZN7Derived4setzEm @ 0x401300",
+    "block b1 @ 0x401300",
+    "  0x401300  v1:ptr64 = read_register %rdi [read_register]",
+    "  0x401300  v2:i64 = constant 0x20",
+    "  0x401300  v3:ptr64 = add v1, v2",
+    "  0x401300  v4:i64 = constant 0x3",
+    "  0x401300  store v3, v4 [write_memory]",
+    "  0x401300  return [may_trap, unknown]"
+  ],
+  "ssair": [
+    "_ZN7DerivedC1Ev <ptr64> (1) arg0",
+    "type: () -> any",
+    "entry_0: (<nil condition>)",
+    "\t<i64> t2    = <i64> 0",
+    "\t<ptr64> t3  = <ptr64> arg0 add <i64> 0",
+    "\t<i64> t4    = <i64> 0",
+    "\t<number> t5 = <number> 0",
+    "\tret <any> t6",
+    "_ZN4Base4setxEm <ptr64> (1) arg0",
+    "type: () -> any",
+    "entry_0: (<nil condition>)",
+    "\t<i64> t2    = <i64> 16",
+    "\t<ptr64> t3  = <ptr64> arg0 add <i64> 16",
+    "\t<i64> t4    = <i64> 1",
+    "\t<number> t5 = <number> 0",
+    "\tret <any> t6",
+    "_ZN4Base4setyEm <ptr64> (1) arg0",
+    "type: () -> any",
+    "entry_0: (<nil condition>)",
+    "\t<i64> t2    = <i64> 24",
+    "\t<ptr64> t3  = <ptr64> arg0 add <i64> 24",
+    "\t<i64> t4    = <i64> 2",
+    "\t<number> t5 = <number> 0",
+    "\tret <any> t6",
+    "_ZN7Derived4setzEm <ptr64> (1) arg0",
+    "type: () -> any",
+    "entry_0: (<nil condition>)",
+    "\t<i64> t2    = <i64> 32",
+    "\t<ptr64> t3  = <ptr64> arg0 add <i64> 32",
+    "\t<i64> t4    = <i64> 3",
+    "\t<number> t5 = <number> 0",
+    "\tret <any> t6"
+  ],
+  "source": [
+    "struct Base { virtual ~Base(); uint64_t x, y; };",
+    "struct Derived : Base { uint64_t z; };",
+    "void setx(uint64_t v) { x = v; }",
+    "void sety(uint64_t v) { y = v; }",
+    "void setz(uint64_t v) { z = v; }"
+  ],
+  "expected": {
+    "structs": [
+      {
+        "size": 40,
+        "members": 4,
+        "fields": [
+          {
+            "offset": 0,
+            "size": 8,
+            "kind": "int"
+          },
+          {
+            "offset": 16,
+            "size": 8,
+            "kind": "int"
+          },
+          {
+            "offset": 24,
+            "size": 8,
+            "kind": "int"
+          },
+          {
+            "offset": 32,
+            "size": 8,
+            "kind": "int"
+          }
+        ]
+      }
+    ]
+  }
+}
