@@ -527,11 +527,7 @@ func (r *recovery) absoluteWidth(address uint64) int64 {
 }
 
 func (r *recovery) constantAddress(id int64) (uint64, bool) {
-	_, value := r.valueOf(id)
-	if value == nil {
-		return 0, false
-	}
-	constant, ok := ssa.ToConstInst(value)
+	constant, ok := r.constantValue(id, 8)
 	if !ok {
 		return 0, false
 	}
@@ -540,6 +536,26 @@ func (r *recovery) constantAddress(id int64) (uint64, bool) {
 		return 0, false
 	}
 	return uint64(literal), true
+}
+
+// constantValue follows type casts to the constant they widen. A store through
+// a register reads as a cast of the loaded address, and skipping the cast would
+// hide the absolute slot the store writes.
+func (r *recovery) constantValue(id int64, depth int) (ssa.Value, bool) {
+	if id <= 0 || depth <= 0 {
+		return nil, false
+	}
+	_, value := r.valueOf(id)
+	if value == nil {
+		return nil, false
+	}
+	if constant, ok := ssa.ToConstInst(value); ok {
+		return constant, true
+	}
+	if cast, ok := ssa.ToTypeCast(value); ok {
+		return r.constantValue(cast.Value, depth-1)
+	}
+	return nil, false
 }
 
 // indexCalls records which argument each callee parameter receives, so a
