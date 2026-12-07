@@ -1030,10 +1030,9 @@ func constInt(value ssa.Value) (int64, bool) {
 // C cannot express a member that starts before offset zero. A layout with an
 // offset-zero member is kept, even when it also has a conflicting union member.
 //
-// A sparse layout that spans more than one MiB without an array is an absolute
-// address view, not a declaration. The cap is deliberately far above any
-// ordinary aggregate; it removes the multi-megabyte noise seen on stripped
-// system binaries without hiding a real large array.
+// A sparse layout above 256 bytes is an absolute-address or string/table view
+// unless array intervals cover a quarter of its span. The array coverage check
+// removes multi-megabyte and 100 KiB noise without hiding a real large array.
 func filterInteriorOnly(layouts []*Struct) []*Struct {
 	const maxSparseSpan = 1 << 8
 	result := layouts[:0]
