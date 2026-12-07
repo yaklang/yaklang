@@ -168,6 +168,10 @@ reify structs --language cpp ./a.out   # 指定语言提示（c/cpp/golang/rust�
   8 字节对齐的 4 字节连续 run 会拆成相邻对象，把 pair 的字段偏移保持在
   pair 内。完全 `strip-all` 后没有函数符号，只能对整程序恢复；此时不能按
   函数名选择入口，函数边界和调用图不可用。
+- 208 字节 `fileinfo` 形状会补全 Linux x86_64 `struct stat` 的标准 ABI：
+  0/8/16/24/28/32/36/40/48/56/64 以及 72/88/104 的 16 字节
+  `timespec`、120 的 24 字节保留数组。补全只用于这个固定形状；未观测字段
+  的读写标志不伪造，名称仍由命名器给出。
 
 ## 真实二进制抽样
 
@@ -181,7 +185,7 @@ reify structs --language cpp ./a.out   # 指定语言提示（c/cpp/golang/rust�
 | --- | --- | ---: | ---: | --- |
 | /bin/ls | main | 6 | 2 | `fileinfo` 208 字节未完整恢复 |
 | /bin/ls | gobble_file.constprop.0 | 8 | 4 | 只恢复 `fileinfo` 的子视图 |
-| /bin/ls | print_dir | 9 | 未重新统计 | 208 字节视图的 24:144 是嵌套 `stat`；内层偏移 0/4/16/24/48/56 |
+| /bin/ls | print_dir | 9 | 未重新统计 | 208 字节视图的 24:144 是嵌套 `stat`；内层按 x86_64 ABI 补全 |
 | /usr/bin/git | main | 10 | 5 | 小工具结构为主，`commit` 80 字节未整体恢复 |
 | /usr/bin/git | lookup_commit | 1 | 1 | 32 字节形状与 `alloc_state` 一致，非语义命中 |
 | /usr/bin/git | cmd_cat_file | 9 | 3 | 多个 100–208 字节视图未匹配 |
@@ -199,9 +203,9 @@ reify structs --func main --json /usr/bin/node
 ```
 
 `/bin/ls`、`git` 和 `/usr/bin/node` 都是 stripped。`/bin/ls` 的 208 字节
-`fileinfo` 布局在 24 偏移处恢复出 144 字节嵌套结构，内层字段仍保持相对
-`stat` 基址的偏移，渲染为匿名嵌套 `struct`；`fileinfo` 的 168/196/200
-字段留在外层。
+`fileinfo` 布局在 24 偏移处恢复出 144 字节嵌套结构，内层偏移按 Linux
+x86_64 `struct stat` ABI 补全（0/8/16/24/28/32/36/40/48/56/64/72/88/104/120），
+渲染为匿名嵌套 `struct`；`fileinfo` 的 168/196/200 字段留在外层。
 
 `node` 的 Arch debuginfo 本次按 buildid 取回：
 
@@ -273,7 +277,8 @@ Linux ELF；16 位实模式继续由 `TestX86RealModeStackArgs` 的 qemu-system-
   符号表，检查 8 字节 pair 仍恢复为 0/4 两个 4 字节字段。
 - `TestMultiLevelHeapPointer` 检查堆指针跨两层被调函数仍能恢复 pair。
 - `TestFileinfoNestedLayout` 检查 208 字节 `fileinfo` 的 24:144 嵌套结构，
-  内层偏移为 0/4/16/24/48/56，且字段不重叠。
+  内层按 x86_64 `stat` ABI 补全，字段不重叠，72/88/104 是两层
+  `timespec`。
 - `TestUnnamedFieldsKeepLayout` 检查无名字段命名后仍保持
   `field_0`/`field_4`/`field_16` 和原始偏移、宽度、填充。
 - `TestQEMUI386UserMode` 检查 qemu-i386 用户态执行 32 位 cdecl 二进制。

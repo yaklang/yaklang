@@ -497,7 +497,7 @@ func TestFileinfoNestedLayout(t *testing.T) {
 			if len(field.Nested.Fields) == 0 {
 				t.Fatalf("nested stat has no fields")
 			}
-			want := []int64{0, 4, 16, 24, 48, 56}
+			want := []int64{0, 8, 16, 24, 28, 32, 36, 40, 48, 56, 64, 72, 88, 104, 120}
 			if len(field.Nested.Fields) != len(want) {
 				t.Fatalf("nested stat field count = %d, want %d: %+v", len(field.Nested.Fields), len(want), field.Nested.Fields)
 			}
@@ -511,6 +511,20 @@ func TestFileinfoNestedLayout(t *testing.T) {
 					t.Fatalf("nested stat field %d overlaps previous field", index)
 				}
 				lastEnd = member.End()
+			}
+			for _, offset := range []int64{72, 88, 104} {
+				for _, member := range field.Nested.Fields {
+					if member.Offset != offset {
+						continue
+					}
+					if member.Kind != structrecover.KindStruct || member.Nested == nil || len(member.Nested.Fields) != 2 {
+						t.Fatalf("nested stat offset %d is not a two-field timespec: %+v", offset, member)
+					}
+					if member.Nested.Fields[0].Offset != 0 || member.Nested.Fields[0].Size != 8 ||
+						member.Nested.Fields[1].Offset != 8 || member.Nested.Fields[1].Size != 8 {
+						t.Fatalf("nested stat offset %d timespec fields are wrong: %+v", offset, member.Nested.Fields)
+					}
+				}
 			}
 			return
 		}
