@@ -239,7 +239,7 @@ curl -L -o qemu-user.pkg.tar.zst \
   https://geo.mirror.pkgbuild.com/extra/os/x86_64/qemu-user-11.1.4-1-x86_64.pkg.tar.zst
 bsdtar -xf qemu-user.pkg.tar.zst -C qemu-user-root
 PATH=$PWD/qemu-user-root/usr/bin:$PATH \
-  go test ./common/yak/reify/test -run TestQEMUI386UserMode
+  ./scripts/ssa-test.sh -count=1 -run TestQEMUI386UserMode ./common/yak/reify/test
 ```
 
 `TestQEMUI386UserMode` 用 `gcc -m32` 编译动态链接 ELF，在 qemu-i386 用户态
