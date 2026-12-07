@@ -183,7 +183,7 @@ func CalcConstBinarySide(c *ConstInst, v Value, op BinaryOpcode) Value {
 			}
 		}
 	case OpMul:
-		if c.IsNumber() && c.Number() == 1 {
+		if value, ok := c.Int64(); ok && value == 1 {
 			// A * 1 => A
 			return v
 		}
@@ -237,109 +237,122 @@ func foldableShift(count int64) bool {
 }
 
 func CalcConstBinary(x, y *ConstInst, op BinaryOpcode) *ConstInst {
+	if x == nil || y == nil {
+		return nil
+	}
+	left, leftInt := x.Int64()
+	right, rightInt := y.Int64()
 	switch op {
 	case OpShl:
-		if x.IsNumber() && y.IsNumber() {
+		if leftInt && rightInt {
 			// A shift count outside [0, 63] cannot be folded: Go panics on a
 			// negative count and the machine masks it. Leave the operation in
 			// place instead of guessing a value.
-			if !foldableShift(y.Number()) {
+			if !foldableShift(right) {
 				return nil
 			}
-			return NewConst(x.Number() << y.Number())
+			return NewConst(left << right)
 		}
 	case OpPow:
-		if x.IsNumber() && y.IsNumber() {
-			return NewConst(math.Pow(float64(x.Number()), float64(y.Number())))
+		if leftInt && rightInt {
+			return NewConst(math.Pow(float64(left), float64(right)))
 		}
 	case OpShr:
-		if x.IsNumber() && y.IsNumber() {
-			if !foldableShift(y.Number()) {
+		if leftInt && rightInt {
+			if !foldableShift(right) {
 				return nil
 			}
-			return NewConst(x.Number() >> y.Number())
+			return NewConst(left >> right)
 		}
 	case OpAnd, OpLogicAnd:
-		if x.IsNumber() && y.IsNumber() {
-			return NewConst(x.Number() & y.Number())
+		if leftInt && rightInt {
+			return NewConst(left & right)
 		} else if x.IsBoolean() && y.IsBoolean() {
 			return NewConst(x.Boolean() && y.Boolean())
-		} else if x.IsBoolean() && y.IsNumber() {
-			return NewConst(x.Boolean() && y.Number() != 0)
-		} else if x.IsNumber() && y.IsBoolean() {
-			return NewConst(x.Number() != 0 && y.Boolean())
+		} else if x.IsBoolean() && rightInt {
+			return NewConst(x.Boolean() && right != 0)
+		} else if leftInt && y.IsBoolean() {
+			return NewConst(left != 0 && y.Boolean())
 		}
 	case OpAndNot:
 
 	case OpOr, OpLogicOr:
-		if x.IsNumber() && y.IsNumber() {
-			return NewConst(x.Number() | y.Number())
+		if leftInt && rightInt {
+			return NewConst(left | right)
 		} else if x.IsBoolean() && y.IsBoolean() {
 			return NewConst(x.Boolean() || y.Boolean())
 		}
 	case OpXor:
-		if x.IsNumber() && y.IsNumber() {
-			return NewConst(x.Number() ^ y.Number())
+		if leftInt && rightInt {
+			return NewConst(left ^ right)
 		}
 	case OpAdd:
 		if x.IsFloat() && y.IsFloat() {
-			return NewConst(x.Float() + y.Float())
+			xf, _ := x.Float64()
+			yf, _ := y.Float64()
+			return NewConst(xf + yf)
 		}
-		if x.IsNumber() && y.IsNumber() {
-			return NewConst(x.Number() + y.Number())
+		if leftInt && rightInt {
+			return NewConst(left + right)
 		}
 		if x.IsString() && y.IsString() {
 			return NewConst(x.VarString() + y.VarString())
 		}
 	case OpSub:
 		if x.IsFloat() && y.IsFloat() {
-			return NewConst(x.Float() - y.Float())
+			xf, _ := x.Float64()
+			yf, _ := y.Float64()
+			return NewConst(xf - yf)
 		}
-		if x.IsNumber() && y.IsNumber() {
-			return NewConst(x.Number() - y.Number())
+		if leftInt && rightInt {
+			return NewConst(left - right)
 		}
 	case OpMul:
 		if x.IsFloat() && y.IsFloat() {
-			return NewConst(x.Float() * y.Float())
+			xf, _ := x.Float64()
+			yf, _ := y.Float64()
+			return NewConst(xf * yf)
 		}
-		if x.IsNumber() && y.IsNumber() {
-			return NewConst(x.Number() * y.Number())
+		if leftInt && rightInt {
+			return NewConst(left * right)
 		}
 	case OpDiv:
 		if x.IsFloat() && y.IsFloat() {
-			if y.Float() == 0 {
+			xf, _ := x.Float64()
+			yf, _ := y.Float64()
+			if yf == 0 {
 				return nil
 			}
-			return NewConst(x.Float() / y.Float())
+			return NewConst(xf / yf)
 		}
-		if x.IsNumber() && y.IsNumber() {
-			if y.Number() == 0 {
+		if leftInt && rightInt {
+			if right == 0 {
 				return nil
 			}
-			return NewConst(x.Number() / y.Number())
+			return NewConst(left / right)
 		}
 	case OpMod:
-		if x.IsNumber() && y.IsNumber() {
-			if y.Number() == 0 {
+		if leftInt && rightInt {
+			if right == 0 {
 				return nil
 			}
-			return NewConst(x.Number() % y.Number())
+			return NewConst(left % right)
 		}
 	case OpGt:
-		if x.IsNumber() && y.IsNumber() {
-			return NewConst(x.Number() > y.Number())
+		if order, ok := x.CompareInt(y.Const); ok {
+			return NewConst(order > 0)
 		}
 	case OpLt:
-		if x.IsNumber() && y.IsNumber() {
-			return NewConst(x.Number() < y.Number())
+		if order, ok := x.CompareInt(y.Const); ok {
+			return NewConst(order < 0)
 		}
 	case OpGtEq:
-		if x.IsNumber() && y.IsNumber() {
-			return NewConst(x.Number() >= y.Number())
+		if order, ok := x.CompareInt(y.Const); ok {
+			return NewConst(order >= 0)
 		}
 	case OpLtEq:
-		if x.IsNumber() && y.IsNumber() {
-			return NewConst(x.Number() <= y.Number())
+		if order, ok := x.CompareInt(y.Const); ok {
+			return NewConst(order <= 0)
 		}
 	case OpEq:
 		if equal, ok := constValuesEqual(x, y); ok {
@@ -362,11 +375,13 @@ func constValuesEqual(x, y *ConstInst) (equal bool, ok bool) {
 	if x == nil || y == nil {
 		return false, false
 	}
-	if x.IsNumber() && y.IsNumber() {
-		return x.Number() == y.Number(), true
+	if order, ok := x.CompareInt(y.Const); ok {
+		return order == 0, true
 	}
 	if x.IsFloat() && y.IsFloat() {
-		return x.Float() == y.Float(), true
+		xf, _ := x.Float64()
+		yf, _ := y.Float64()
+		return xf == yf, true
 	}
 	if x.IsString() && y.IsString() {
 		return x.VarString() == y.VarString(), true
@@ -386,24 +401,28 @@ func constValuesEqual(x, y *ConstInst) (equal bool, ok bool) {
 // OpNeg              // -
 // OpChan             // ->
 func CalcConstUnary(x *ConstInst, op UnaryOpcode) *ConstInst {
+	if x == nil {
+		return nil
+	}
+	value, isInt := x.Int64()
 	switch op {
 	case OpNone:
 		return x
 	case OpBitwiseNot:
-		if x.IsNumber() {
-			return NewConst(^x.Number())
+		if isInt {
+			return NewConst(^value)
 		}
 	case OpNot:
 		if x.IsBoolean() {
 			return NewConst(!x.Boolean())
 		}
 	case OpPlus:
-		if x.IsNumber() {
-			return NewConst(+x.Number())
+		if isInt {
+			return NewConst(+value)
 		}
 	case OpNeg:
-		if x.IsNumber() {
-			return NewConst(-(x.Number()))
+		if isInt {
+			return NewConst(-(value))
 		}
 	case OpChan:
 	}

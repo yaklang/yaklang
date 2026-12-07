@@ -519,22 +519,11 @@ func (c *Call) handleCalleeFunction() {
 			// for `fn(a, ...vals)` and `vals[0]`, map directly to the first variadic
 			// call argument when key is a constant index.
 			if funcTyp.IsVariadic && p.MemberCallKind == ParameterMemberCall {
-				memberOffset := -1
-				if keyConst, ok := ToConstInst(actualKey); ok {
-					if keyConst.IsNumber() {
-						memberOffset = int(keyConst.Number())
-					} else if parsed, err := strconv.Atoi(strings.TrimSpace(keyConst.String())); err == nil {
-						memberOffset = parsed
-					}
-				}
-				if memberOffset >= 0 {
-					argIndex := p.MemberCallObjectIndex + memberOffset
-					if argIndex < len(c.Args) {
-						if variadicArg, ok := c.GetValueById(c.Args[argIndex]); ok && !utils.IsNil(variadicArg) {
-							variadicArg.AddUser(c)
-							c.ArgMember = append(c.ArgMember, variadicArg.GetId())
-							continue
-						}
+				if argIndex, ok := variadicArgumentIndex(actualKey, p.MemberCallObjectIndex, len(c.Args)); ok {
+					if variadicArg, ok := c.GetValueById(c.Args[argIndex]); ok && !utils.IsNil(variadicArg) {
+						variadicArg.AddUser(c)
+						c.ArgMember = append(c.ArgMember, variadicArg.GetId())
+						continue
 					}
 				}
 			}
@@ -620,6 +609,26 @@ func (c *Call) handleCalleeFunction() {
 		// error
 		return
 	}
+}
+
+func variadicArgumentIndex(key Value, start, count int) (int, bool) {
+	constant, ok := ToConstInst(key)
+	if !ok || start < 0 || start >= count {
+		return 0, false
+	}
+	remaining := count - start
+	if offset, ok := constant.Index(remaining); ok {
+		return start + offset, true
+	}
+	text, ok := constant.GetRawValue().(string)
+	if !ok {
+		return 0, false
+	}
+	parsed, err := strconv.ParseInt(strings.TrimSpace(text), 10, 64)
+	if err != nil || parsed < 0 || parsed >= int64(remaining) {
+		return 0, false
+	}
+	return start + int(parsed), true
 }
 
 func (c *Call) HandleFreeValue(fvs []*Parameter) {
