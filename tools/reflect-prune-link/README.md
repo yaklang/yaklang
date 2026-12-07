@@ -147,9 +147,43 @@ YAK_REFLECT_PRUNE_REPORT=/tmp/prune-report.json YAK_REFLECT_GOLDEN_COMPARE=/tmp/
 
 ---
 
-## 2.3 `allowlist` 模式：默认全裁剪 + 固定 Keep 白名单
+## 2.3 `allowlist` 模式：默认全裁剪 + 生成式 Keep 白名单
 
-`tier2` 是黑名单模式（只裁剪列出的包）。`allowlist` 模式反过来：**默认裁剪所有仅在反射中可见的导出方法（`reflectSeen`），只保留固定 Keep 白名单中的接收者类型/包**。
+`tier2` 是黑名单模式（只裁剪列出的包）。`allowlist` 模式反过来：**默认裁剪所有仅在反射中可见的导出方法（`reflectSeen`），只保留 Keep 白名单中的接收者类型/包**。
+
+`tools/reflect-prune-link/keep_allowlist.txt` 由 **`tools/reflect-prune-allowlist-gen`** 生成，**只依赖本仓库**（不读取任何外部语料）：
+
+| 来源 | 内容 |
+| :--- | :--- |
+| Source 1 | `yaklang.New().GetFntable()` 的实时脚本 API 签名闭包：全局函数返回值、回调参数、方法返回值（`-depth` 限制跳数，**不爬取结构体字段**），并把脚本可见接口解析到仓库内具体实现（`types.Implements`） |
+| Source 2 | 源码指令：`//yak:reflect-keep`（显式保留，可越过内部实现边界墙）与 `//yak:reflect-deny`（显式禁止） |
+| Source 3 | GORM 模型 Hook 扫描（`BeforeSave`/`BeforeCreate`/`AfterSave`/`TableName`…，防止 `unreachable method called` 崩溃）+ 极小的引擎/框架反射护栏 |
+
+内部实现边界墙（`/parser`、`/internal/`、`common/yak/ssa`、`ypb`、`go-rod/rod`、`gvisor`、`gopacket`、`antlr/v4`、`antlr4yak`、`javajive` 等）确保 Source 1 不会自动把实现内部类型拉进白名单。
+
+```bash
+# Pass 1：生成候选白名单
+go run ./tools/reflect-prune-allowlist-gen -out /tmp/keep-pass1.txt -verbose
+
+# 用候选白名单构建 Full + Slim 并输出 YAK_REFLECT_PRUNE_REPORT
+YAK_REFLECT_PRUNE_KEEP_FILE=/tmp/keep-pass1.txt YAK_REFLECT_PRUNE_REPORT=/tmp/pass1-full.json \
+  go build -trimpath -tags gzip_embed -ldflags "-s -w" \
+  -toolexec="/tmp/reflect-prune-link exec --link /tmp/yak-link --profile allowlist --strict-keep --" \
+  -o /tmp/yak-full common/yak/cmd/yak.go
+# （Slim 用 -tags "gzip_embed,irify_exclude"，同理产出 /tmp/pass1-slim.json）
+
+# Pass 2：删除在任一构建中 0 命中的规则（保留注释与分组）
+go run ./tools/reflect-prune-allowlist-gen \
+  -prune-with-report /tmp/pass1-full.json -prune-with-report /tmp/pass1-slim.json \
+  -out tools/reflect-prune-link/keep_allowlist.txt
+
+# 用最终白名单重新链接：Full 与 Slim 都必须 unreachable_keep_rules: []
+go build -trimpath -tags gzip_embed -ldflags "-s -w" \
+  -toolexec="/tmp/reflect-prune-link exec --link /tmp/yak-link --profile allowlist --strict-keep --" \
+  -o /tmp/yak-allowlist common/yak/cmd/yak.go
+```
+
+Pass 2 取**多个报告的命中数最小值**：同一份白名单同时嵌入 Full 与 Slim 时，规则必须在两个构建中都可达，否则 `--strict-keep` 会在其中一个构建失败。
 
 ```bash
 # 1) 构建打过补丁的 linker（一次）
@@ -185,9 +219,9 @@ reflect-prune-link allowlist --keep-file F   # 外部文件
 ```json
 {
   "mode": "allowlist",
-  "keep_rules": 23,
+  "keep_rules": 506,
   "strict_keep": true,
-  "total_pruned": 58809,
+  "total_pruned": 67310,
   "kept_by_rule": { "pkg:github.com/yaklang/yaklang/common/yak/yaklib/...": 554, "type:...": 1 },
   "unreachable_keep_rules": [],
   "pruned_by_package": { "...": 7119 }
@@ -222,12 +256,14 @@ FilterReachableKeepRules(rules []KeepRule, keptByRule map[string]int) (reachable
 | :--- | ---: | ---: | ---: | ---: | ---: |
 | `yak-stock`（不裁剪） | 0 | 245,272,976 | 233.91 | 88,113,428 | 84.03 |
 | `yak-tier2` | 29,181 | 234,250,352 | 223.40 | 86,597,090 | 82.59 |
-| **`yak-allowlist`（23 条 Keep，`--strict-keep`）** | **58,809** | **217,210,192** | **207.15** | **82,045,907** | **78.25** |
+| **`yak-allowlist`（506 条生成式 Keep，`--strict-keep`）** | **67,310** | **214,880,720** | **204.93** | **82,083,340** | **78.28** |
 | `yak-stock-slim` | 0 | 185,768,880 | 177.16 | 75,341,276 | 71.85 |
 | `yak-tier2-slim` | 2,780 | 184,784,208 | 176.22 | 75,192,895 | 71.71 |
-| **`yak-allowlist-slim`（`--strict-keep`）** | **30,840** | **168,230,800** | **160.44** | **70,718,771** | **67.44** |
+| **`yak-allowlist-slim`（`--strict-keep`）** | **36,403** | **168,075,632** | **160.29** | **71,066,223** | **67.77** |
 
-相对 `stock`：Full **-26.76 MiB (-11.4%)**，Slim **-16.72 MiB (-9.4%)**；相对 `tier2`：Full **-16.25 MiB**。两次 release 链接的 `unreachable_keep_rules` 均为 `[]`。
+相对 `stock`：Full **-28.98 MiB (-12.4%)**，Slim **-17.62 MiB (-9.9%)**；相对 `tier2`：Full **-18.93 MiB**，Slim **-16.49 MiB**。两次 release 链接的 `unreachable_keep_rules` 均为 `[]`。
+
+> 生成式白名单修复了旧 23 条包级白名单的“保实现、丢脚本 API”问题：117/117 `MustPass` 脚本通过（旧白名单 87/117），117 个官方脚本 + 1,068 个社区插件语料中的方法调用对白名单 100% 可达（仅剩 VM 内建/未导出/接口静态类型等非 Go 方法误报）。
 
 ### 运行时优雅降级（`common/utils/reflect_safe.go`）
 

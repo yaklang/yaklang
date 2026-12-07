@@ -14,6 +14,8 @@ import (
 )
 
 // HTTPPacketFile 描述 ExportPackets 导出的原始报文文件，Part 为 request/response，Path 为绝对路径，Bytes 为实际原文字节数。
+//
+//yak:reflect-keep: public Yak script surface: HTTPHistoryItem.ExportPackets returns []*HTTPPacketFile and scripts call Dump(); exported struct fields are not crawled by the signature generator.
 type HTTPPacketFile struct {
 	Part, Path string
 	Bytes      int64

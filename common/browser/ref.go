@@ -17,6 +17,9 @@ type RefEntry struct {
 	CoordY        float64
 }
 
+// RefMap maps snapshot ref ids to the DOM entries of one page snapshot.
+//
+//yak:reflect-keep: public Yak script surface: scripts read SnapshotResult.RefMap and call Count()/Get(); exported struct fields are not crawled by the signature generator.
 type RefMap struct {
 	mu      sync.RWMutex
 	refs    map[string]*RefEntry
