@@ -46,10 +46,9 @@ func TestExecuteCompileUnitBatchReportsProgressDuringBuild(t *testing.T) {
 }
 
 func TestExecuteCompileUnitBatchEmitsHeartbeatDuringSlowSCC(t *testing.T) {
-	prevInterval := compileUnitPipelineHeartbeatInterval
-	compileUnitPipelineHeartbeatInterval = 20 * time.Millisecond
+	prevInterval := setCompileUnitPipelineHeartbeatInterval(20 * time.Millisecond)
 	t.Cleanup(func() {
-		compileUnitPipelineHeartbeatInterval = prevInterval
+		setCompileUnitPipelineHeartbeatInterval(prevInterval)
 	})
 
 	prog := newPipelineTestProgram(t, "slow")

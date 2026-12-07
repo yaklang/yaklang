@@ -91,7 +91,19 @@ type unitBuildResult struct {
 //
 // The returned duration covers only the pipeline build so callers can keep
 // their existing pre-handler accounting unchanged.
-var compileUnitPipelineHeartbeatInterval = 30 * time.Second
+var compileUnitPipelineHeartbeatIntervalNanos atomic.Int64
+
+func init() {
+	compileUnitPipelineHeartbeatIntervalNanos.Store(int64(30 * time.Second))
+}
+
+func getCompileUnitPipelineHeartbeatInterval() time.Duration {
+	return time.Duration(compileUnitPipelineHeartbeatIntervalNanos.Load())
+}
+
+func setCompileUnitPipelineHeartbeatInterval(d time.Duration) time.Duration {
+	return time.Duration(compileUnitPipelineHeartbeatIntervalNanos.Swap(int64(d)))
+}
 
 func executeCompileUnitBatch(
 	ctx context.Context,
@@ -180,8 +192,8 @@ func buildCompileUnitPipelineWithCallbacks(
 	lastReport := start
 	reportStep := max(1, len(nodes)/20)
 	var heartbeatC <-chan time.Time
-	if onProgress != nil && compileUnitPipelineHeartbeatInterval > 0 {
-		ticker := time.NewTicker(compileUnitPipelineHeartbeatInterval)
+	if heartbeatInterval := getCompileUnitPipelineHeartbeatInterval(); onProgress != nil && heartbeatInterval > 0 {
+		ticker := time.NewTicker(heartbeatInterval)
 		defer ticker.Stop()
 		heartbeatC = ticker.C
 	}
