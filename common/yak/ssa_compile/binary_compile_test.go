@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/binary"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -12,6 +14,7 @@ import (
 	"github.com/yaklang/yaklang/common/yak/ssa/ssadb"
 	"github.com/yaklang/yaklang/common/yak/ssaapi"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
+	"github.com/yaklang/yaklang/common/yak/syntaxflow_scan"
 )
 
 const testJarPath = "../ssaapi/test/ssatest/testfile/test.jar"
@@ -177,17 +180,163 @@ func TestBinaryProgramNameIsUniqueAndSanitized(t *testing.T) {
 	require.NoError(t, os.MkdirAll(target, 0o755))
 
 	used := map[string]struct{}{}
-	first := binaryProgramName("base", target, filepath.Join(target, "a", "app"), used)
-	second := binaryProgramName("base", target, filepath.Join(target, "b", "app"), used)
-	require.Equal(t, "base-binary-a.app", first)
-	require.Equal(t, "base-binary-b.app", second)
+	first, firstDisplay := binaryProgramName("base", target, filepath.Join(target, "a", "app"), binaryKindNative, used)
+	second, secondDisplay := binaryProgramName("base", target, filepath.Join(target, "b", "app"), binaryKindNative, used)
+	require.Equal(t, "base-binary-a.app", firstDisplay)
+	require.Equal(t, "base-binary-b.app", secondDisplay)
 	require.NotEqual(t, first, second)
+	require.Regexp(t, `-native-[0-9a-f]{10}$`, first)
 
-	// A file target uses the file name, not its absolute path.
+	// A file target uses its base name for the display label and the digest.
 	file := filepath.Join(dir, "tool")
 	require.NoError(t, os.WriteFile(file, []byte("x"), 0o644))
 	used = map[string]struct{}{}
-	require.Equal(t, "base-binary-tool", binaryProgramName("base", file, file, used))
+	name, display := binaryProgramName("base", file, file, binaryKindNative, used)
+	require.Equal(t, "base-binary-tool", display)
+	require.Regexp(t, `-native-[0-9a-f]{10}$`, name)
+}
+
+// The display label drops the extension, so an executable and an archive with
+// the same stem share it. The persisted key appends the frontend type and a
+// digest of the full relative path, so the two rows never merge.
+func TestBinaryProgramNameDistinguishesFrontendsAndTruncation(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "tree")
+	require.NoError(t, os.MkdirAll(target, 0o755))
+
+	used := map[string]struct{}{}
+	native, nativeDisplay := binaryProgramName("base", target, filepath.Join(target, "app"), binaryKindNative, used)
+	archive, archiveDisplay := binaryProgramName("base", target, filepath.Join(target, "app.jar"), binaryKindJar, used)
+	require.Equal(t, "base-binary-app", nativeDisplay)
+	require.Equal(t, "base-binary-app", archiveDisplay,
+		"the display label stays human-readable and may collide")
+	require.NotEqual(t, native, archive, "persisted names must not collide")
+	require.Regexp(t, `-native-[0-9a-f]{10}$`, native)
+	require.Regexp(t, `-jar-[0-9a-f]{10}$`, archive)
+
+	// The same path built by different frontends also stays distinct.
+	used = map[string]struct{}{}
+	samePathNative, _ := binaryProgramName("base", target, filepath.Join(target, "same"), binaryKindNative, used)
+	samePathArchive, _ := binaryProgramName("base", target, filepath.Join(target, "same"), binaryKindJar, used)
+	require.NotEqual(t, samePathNative, samePathArchive)
+
+	// A path long enough to truncate the human label keeps the digest. The two
+	// inputs remain distinguishable after truncation.
+	longRel := strings.Repeat("deep-segment-", 20)
+	used = map[string]struct{}{}
+	longNative, _ := binaryProgramName("base", target, filepath.Join(target, longRel, "app"), binaryKindNative, used)
+	longArchive, _ := binaryProgramName("base", target, filepath.Join(target, longRel, "app.jar"), binaryKindJar, used)
+	require.LessOrEqual(t, len(longNative), maxBinaryProgramNameLen)
+	require.LessOrEqual(t, len(longArchive), maxBinaryProgramNameLen)
+	require.NotEqual(t, longNative, longArchive)
+	require.Regexp(t, `-native-[0-9a-f]{10}$`, longNative)
+	require.Regexp(t, `-jar-[0-9a-f]{10}$`, longArchive)
+}
+
+// A long base name must not push the unique suffix out of the bounded name.
+func TestBinaryProgramNameKeepsDigestWhenBaseIsLong(t *testing.T) {
+	target := t.TempDir()
+	base := strings.Repeat("very-long-project-", 20)
+	used := map[string]struct{}{}
+	native, _ := binaryProgramName(base, target, filepath.Join(target, "app"), binaryKindNative, used)
+	archive, _ := binaryProgramName(base, target, filepath.Join(target, "app.jar"), binaryKindJar, used)
+	require.LessOrEqual(t, len(native), maxBinaryProgramNameLen)
+	require.LessOrEqual(t, len(archive), maxBinaryProgramNameLen)
+	require.NotEqual(t, native, archive)
+	require.Regexp(t, `-native-[0-9a-f]{10}$`, native)
+	require.Regexp(t, `-jar-[0-9a-f]{10}$`, archive)
+}
+
+// The regression requested on PR #5549: an executable app and an archive
+// app.jar in one directory must persist under different names and be readable
+// one by one after the in-memory programs are gone.
+func TestSameStemNativeAndArchivePersistAndReloadSeparately(t *testing.T) {
+	defer isolatedSSADB(t)()
+
+	dir := t.TempDir()
+	buildNativeFixture(t, filepath.Join(dir, "app"))
+	require.NoError(t, copyFile(testJarPath, filepath.Join(dir, "app.jar")))
+
+	cfg, err := ssaconfig.NewCLIScanConfig(
+		ssaconfig.WithCodeSourceLocalFile(dir),
+		ssaconfig.WithSetProgramName("same-stem"),
+	)
+	require.NoError(t, err)
+
+	nativePrograms, _, err := compileNativeBinaries(context.Background(), cfg, dir)
+	require.NoError(t, err)
+	require.Len(t, nativePrograms, 1)
+	archivePrograms, _, err := compileJavaArchives(context.Background(), cfg, dir)
+	require.NoError(t, err)
+	require.Len(t, archivePrograms, 1)
+
+	nativeName := nativePrograms[0].GetProgramName()
+	archiveName := archivePrograms[0].GetProgramName()
+	require.NotEqual(t, nativeName, archiveName,
+		"the same stem must not merge the native and archive programs")
+	require.Regexp(t, `-native-[0-9a-f]{10}$`, nativeName)
+	require.Regexp(t, `-jar-[0-9a-f]{10}$`, archiveName)
+
+	// A later process starts with an empty program cache; the names are the
+	// only handle it has.
+	ssaapi.ProgramCache.Remove(nativeName)
+	ssaapi.ProgramCache.Remove(archiveName)
+
+	nativeReloaded, err := ssaapi.FromDatabase(nativeName)
+	require.NoError(t, err)
+	require.Equal(t, nativeName, nativeReloaded.GetProgramName())
+	require.NotEmpty(t, nativeReloaded.Program.Funcs, "native content must survive the reload")
+
+	archiveReloaded, err := ssaapi.FromDatabase(archiveName)
+	require.NoError(t, err)
+	require.Equal(t, archiveName, archiveReloaded.GetProgramName())
+	require.Equal(t, ssaconfig.JAVA, archiveReloaded.GetLanguage())
+
+	// --program loads through ScanProject, which is the CLI path. Each name is
+	// a separate reload, as a user would run it.
+	for _, name := range []string{nativeName, archiveName} {
+		result, err := syntaxflow_scan.ScanProject(context.Background(),
+			syntaxflow_scan.WithMode(syntaxflow_scan.SSAMode),
+			ssaconfig.WithProgramNames(name),
+			ssaconfig.WithRuleInputRaw("desc(mode: ssa) * as $hit"),
+		)
+		require.NoError(t, err, "reload %s", name)
+		require.True(t, result.Succeeded, "reload %s", name)
+	}
+}
+
+// Legacy rows keep their old names: the loader is name-based, so a row written
+// before the naming change still loads under the name it was saved with.
+func TestLegacyBinaryProgramNameStillLoads(t *testing.T) {
+	defer isolatedSSADB(t)()
+
+	legacyName := "legacy-binary-app"
+	cfg, err := ssaconfig.NewCLIScanConfig(ssaconfig.WithCodeSourceLocalFile(testJarPath))
+	require.NoError(t, err)
+	prog, _, err := buildJavaArchiveProgram(context.Background(), cfg, testJarPath, legacyName)
+	require.NoError(t, err)
+	require.NotNil(t, prog)
+
+	ssaapi.ProgramCache.Remove(legacyName)
+	reloaded, err := ssaapi.FromDatabase(legacyName)
+	require.NoError(t, err)
+	require.Equal(t, legacyName, reloaded.GetProgramName())
+}
+
+// buildNativeFixture compiles the small Go example the reify tests use, so the
+// lift reads a real executable on every supported host.
+func buildNativeFixture(t *testing.T, output string) {
+	t.Helper()
+	goTool, err := exec.LookPath("go")
+	if err != nil {
+		t.Skip("go toolchain is not installed")
+	}
+	source := filepath.Join("..", "reify", "test", "examples", "go_hello.go")
+	cmd := exec.Command(goTool, "build", "-gcflags=-N -l", "-o", output, source)
+	cmd.Env = append(os.Environ(), "CGO_ENABLED=0")
+	if out, buildErr := cmd.CombinedOutput(); buildErr != nil {
+		t.Fatalf("build native fixture: %v\n%s", buildErr, out)
+	}
 }
 
 func TestBuildJavaArchiveProgramEndToEnd(t *testing.T) {

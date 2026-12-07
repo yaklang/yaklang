@@ -3,8 +3,11 @@ package ssa_compile
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"io"
 	"os"
+	"path"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -40,14 +43,29 @@ func init() {
 	})
 }
 
+// The persisted program-name suffix names the frontend that built the
+// program. The database key is (base, frontend, input), so the same stem never
+// merges a native executable with an archive.
+const (
+	binaryKindNative = "native"
+	binaryKindJar    = "jar"
+
+	// maxBinaryProgramNameLen bounds the persisted program name. The unique
+	// suffix is reserved before the human label is truncated.
+	maxBinaryProgramNameLen = 160
+	// binaryProgramHashLen is short enough for a log line and wide enough that
+	// two inputs of one project practically never collide.
+	binaryProgramHashLen = 10
+)
+
 // compileNativeBinaries builds one program per native executable under target.
 func compileNativeBinaries(ctx context.Context, cfg *ssaconfig.Config, target string, extra ...ssaconfig.Option) ([]*ssaapi.Program, []ssaconfig.InputCoverage, error) {
-	return compileBinaryInputs(ctx, cfg, target, matchNativeBinary, buildNativeBinaryProgram, extra...)
+	return compileBinaryInputs(ctx, cfg, target, binaryKindNative, matchNativeBinary, buildNativeBinaryProgram, extra...)
 }
 
 // compileJavaArchives builds one program per jar/war/ear archive under target.
 func compileJavaArchives(ctx context.Context, cfg *ssaconfig.Config, target string, extra ...ssaconfig.Option) ([]*ssaapi.Program, []ssaconfig.InputCoverage, error) {
-	return compileBinaryInputs(ctx, cfg, target, matchJavaArchive, buildJavaArchiveProgram, extra...)
+	return compileBinaryInputs(ctx, cfg, target, binaryKindJar, matchJavaArchive, buildJavaArchiveProgram, extra...)
 }
 
 // matchJavaArchive claims jar/war/ear inputs. The suffix decides cheaply and
@@ -103,6 +121,7 @@ func compileBinaryInputs(
 	ctx context.Context,
 	cfg *ssaconfig.Config,
 	target string,
+	kind string,
 	match func(ctx context.Context, path string) (bool, error),
 	build func(ctx context.Context, cfg *ssaconfig.Config, path, programName string, extra ...ssaconfig.Option) (*ssaapi.Program, *ssaconfig.InputCoverage, error),
 	extra ...ssaconfig.Option,
@@ -142,7 +161,8 @@ func compileBinaryInputs(
 			errs = utils.JoinErrors(errs, ctxErr)
 			break
 		}
-		name := binaryProgramName(baseName, target, input, usedNames)
+		name, display := binaryProgramName(baseName, target, input, kind, usedNames)
+		log.Infof("[binary-kind] %s input %s program=%s display=%s", kind, input, name, display)
 		prog, coverage, buildErr := build(ctx, cfg, input, name, extra...)
 		if coverage != nil {
 			// Record the input's coverage before handling the error: a failed
@@ -219,10 +239,20 @@ func discoverBinaryInputs(ctx context.Context, cfg *ssaconfig.Config, target str
 	return inputs, nil
 }
 
-// binaryProgramName keeps the input name visible while guaranteeing a unique
-// program row: the target-relative path is sanitized, and a collision gets a
-// numeric suffix.
-func binaryProgramName(base, target, input string, used map[string]struct{}) string {
+// binaryProgramName builds the persisted name and the display label of one
+// binary input.
+//
+// The name is the database key: ir_programs.program_name is unique and a later
+// --program scan reloads a program by this exact string, so it must stay unique
+// for every (frontend, input) pair. The display label is only for logs; it
+// keeps the historical shape base-binary-<path without extension>.
+//
+// The persisted name appends the frontend type and a digest of the full
+// target-relative path including its extension. That digest separates inputs
+// the display label normalizes together, such as the executable app and the
+// archive app.jar, and it is reserved before the label is truncated, so
+// truncation can never merge two inputs.
+func binaryProgramName(base, target, input, kind string, used map[string]struct{}) (name, display string) {
 	rel := input
 	if trimmed, ok := strings.CutPrefix(input, target+string(filepath.Separator)); ok {
 		rel = trimmed
@@ -230,7 +260,11 @@ func binaryProgramName(base, target, input string, used map[string]struct{}) str
 	if info, err := os.Stat(target); err == nil && !info.IsDir() {
 		rel = filepath.Base(target)
 	}
-	rel = strings.TrimSuffix(filepath.ToSlash(rel), filepath.Ext(rel))
+	relWithExt := filepath.ToSlash(rel)
+	digest := sha256.Sum256([]byte(kind + "\x00" + relWithExt))
+	hash := hex.EncodeToString(digest[:])[:binaryProgramHashLen]
+
+	displayRel := strings.TrimSuffix(relWithExt, path.Ext(relWithExt))
 	cleaned := strings.Map(func(r rune) rune {
 		switch {
 		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '.', r == '-', r == '_':
@@ -238,24 +272,39 @@ func binaryProgramName(base, target, input string, used map[string]struct{}) str
 		default:
 			return '.'
 		}
-	}, rel)
+	}, displayRel)
 	cleaned = strings.Trim(cleaned, ".")
 	if cleaned == "" {
 		cleaned = "input"
 	}
-	candidate := base + "-binary-" + cleaned
-	if len(candidate) > 160 {
-		candidate = candidate[:160]
+	display = base + "-binary-" + cleaned
+
+	// Reserve the unique suffix first; the human label may shrink, the key
+	// cannot.
+	suffix := "-" + kind + "-" + hash
+	budget := maxBinaryProgramNameLen - len(suffix)
+	if budget < 1 {
+		budget = 1
 	}
-	if _, ok := used[candidate]; !ok {
-		used[candidate] = struct{}{}
-		return candidate
+	if len(display) > budget {
+		display = strings.TrimRight(display[:budget], "-.")
+	}
+	if display == "" {
+		display = "binary"
+	}
+	name = display + suffix
+
+	// A filter over one target cannot produce the same (kind, path) twice. The
+	// guard only covers a true digest collision or a caller reusing the map.
+	if _, ok := used[name]; !ok {
+		used[name] = struct{}{}
+		return name, display
 	}
 	for i := 2; ; i++ {
-		next := candidate + "-" + strconv.Itoa(i)
+		next := name + "-" + strconv.Itoa(i)
 		if _, ok := used[next]; !ok {
 			used[next] = struct{}{}
-			return next
+			return next, display
 		}
 	}
 }
