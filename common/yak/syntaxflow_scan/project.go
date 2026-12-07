@@ -75,6 +75,7 @@ func ScanProject(ctx context.Context, opts ...ssaconfig.Option) (result ProjectR
 	}
 	defer cfg.Cleanup()
 	ssaconfig.ApplyExtraOptions(cfg, cfg.Config)
+	cfg.finalizeRulePreparation()
 	if cfg.allLanguages {
 		if cfg.GetLanguage() != "" {
 			return ProjectResult{}, utils.Error("--all-language and --language/-l are mutually exclusive (including the config language)")

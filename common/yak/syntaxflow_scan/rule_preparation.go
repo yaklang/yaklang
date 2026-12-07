@@ -80,11 +80,22 @@ func (c *Config) preparedRuleInputs() ([]*schema.SyntaxFlowRule, map[string]*sch
 
 func withRulePreparation(p *rulePreparation) ssaconfig.Option {
 	return ssaconfig.SetOption("syntaxflow-scan/rulePreparation", func(c *Config, value *rulePreparation) {
+		// Extra options run in map order, so the rule filter, language and
+		// targets this decision reads may not be installed yet. Record the
+		// preparation here and prune in finalizeRulePreparation once every
+		// option has been applied.
 		c.rulePreparation = value
-		if value != nil {
-			value.selectStageRules(c)
-		}
 	})(p)
+}
+
+// finalizeRulePreparation fixes the stage rule set after all extra options have
+// been applied. Pruning reads the rule filter, the language and the query
+// targets, which the option map installs in an unspecified order.
+func (c *Config) finalizeRulePreparation() {
+	if c == nil || c.rulePreparation == nil {
+		return
+	}
+	c.rulePreparation.selectStageRules(c)
 }
 
 // A product stage fixes its rule set before task indices and resume counts are
