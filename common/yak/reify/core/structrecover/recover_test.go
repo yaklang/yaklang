@@ -20,10 +20,13 @@ type fixture struct {
 	Language    string          `json:"language"`
 	PointerSize int64           `json:"pointer_size"`
 	Symbols     []fixtureSymbol `json:"symbols"`
-	LowIR       []string        `json:"lowir"`
-	SSAIR       []string        `json:"ssair"`
-	Source      []string        `json:"source"`
-	Expect      fixtureExpect   `json:"expected"`
+	// ClassBases supplies the RTTI base-class evidence a fixture cannot read
+	// from an image, keyed by the derived class scope.
+	ClassBases map[string][]fixtureClassBase `json:"class_bases"`
+	LowIR      []string                      `json:"lowir"`
+	SSAIR      []string                      `json:"ssair"`
+	Source     []string                      `json:"source"`
+	Expect     fixtureExpect                 `json:"expected"`
 }
 
 // fixtureSymbol names one global object the way the image symbol table does.
@@ -32,6 +35,11 @@ type fixture struct {
 type fixtureSymbol struct {
 	Address int64 `json:"address"`
 	Size    int64 `json:"size"`
+}
+
+type fixtureClassBase struct {
+	Class  string `json:"class"`
+	Offset int64  `json:"offset"`
 }
 
 type fixtureExpect struct {
@@ -122,6 +130,16 @@ func recoverFixture(t *testing.T, testCase fixture) ([]*Struct, []*StackVar) {
 	}
 	if len(testCase.Symbols) > 0 {
 		options = append(options, WithAddressBase(fixtureAddressBase(testCase.Symbols)))
+	}
+	if len(testCase.ClassBases) > 0 {
+		options = append(options, WithClassBases(func(class string) []ClassBase {
+			entries := testCase.ClassBases[class]
+			bases := make([]ClassBase, 0, len(entries))
+			for _, entry := range entries {
+				bases = append(bases, ClassBase{Class: entry.Class, Offset: entry.Offset})
+			}
+			return bases
+		}))
 	}
 	result, err := RecoverDetailed(converted.Program, options...)
 	if err != nil {
@@ -288,7 +306,7 @@ func TestMethodClass(t *testing.T) {
 	for _, testCase := range []struct{ name, want string }{
 		{"_ZN4node11Environment6GetNowEv", "_ZN4node11Environment"},
 		{"_ZN2v88internal4Heap11RecordStatsEPNS0_9HeapStatsEb", "_ZN2v88internal4Heap"},
-		{"_ZNK4demo4Pair5valueEi", "_ZNK4demo4Pair"},
+		{"_ZNK4demo4Pair5valueEi", "_ZN4demo4Pair"},
 		{"__ZN4node11Environment6GetNowEv", "__ZN4node11Environment"},
 		{"_Z8V8_FatalPKcz", ""},
 		{"main", ""},

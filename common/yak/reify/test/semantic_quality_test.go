@@ -89,8 +89,14 @@ func qualitySamples() []qualitySample {
 		// The class-scope expansion lifts every node::Environment method and
 		// unions their this views. Every field below is a top-level member of the
 		// class layout, and the observed access proves the member is touched.
-		{name: "node-environment", binaryEnv: "REIFY_NODE_BINARY", function: "_ZN4node11Environment6GetNowEv", size: 3272, expectedTotal: 147, partial: true, classScope: true, maxRecovered: 64, fields: []expectedField{
+		// The class-scope expansion lifts every node::Environment method,
+		// including constructors, destructors and const methods, and follows
+		// RTTI to the base classes. The this views union into one layout: every
+		// field below is a top-level member of the class, and the observed
+		// access proves the member is touched.
+		{name: "node-environment", binaryEnv: "REIFY_NODE_BINARY", function: "_ZN4node11Environment6GetNowEv", size: 3272, expectedTotal: 103, partial: true, classScope: true, maxRecovered: 100, fields: []expectedField{
 			{offset: 8, size: 56, kind: structrecover.KindStruct, name: "hash_to_module_map"},
+			{offset: 64, size: 24, kind: structrecover.KindStruct, name: "evp_md_cache"},
 			{offset: 88, size: 56, kind: structrecover.KindStruct, name: "alias_to_md_id_map"},
 			{offset: 144, size: 24, kind: structrecover.KindStruct, name: "supported_hash_algorithms"},
 			{offset: 168, size: 8, kind: structrecover.KindPointer, name: "temporary_required_module_facade_original"},
@@ -111,26 +117,48 @@ func qualitySamples() []qualitySample {
 			{offset: 1304, size: 64, kind: structrecover.KindStruct, name: "immediate_info_"},
 			{offset: 1368, size: 56, kind: structrecover.KindStruct, name: "timeout_info_"},
 			{offset: 1424, size: 64, kind: structrecover.KindStruct, name: "tick_info_"},
+			{offset: 1488, size: 64, kind: structrecover.KindStruct, name: "permission_"},
 			{offset: 1552, size: 8, kind: structrecover.KindInt, unsigned: true, name: "timer_base_"},
+			{offset: 1560, size: 16, kind: structrecover.KindStruct, name: "env_vars_"},
+			{offset: 1576, size: 1, kind: structrecover.KindInt, unsigned: true, name: "printed_error_"},
+			{offset: 1577, size: 1, kind: structrecover.KindInt, unsigned: true, name: "trace_sync_io_"},
+			{offset: 1578, size: 1, kind: structrecover.KindInt, unsigned: true, name: "emit_env_nonstring_warning_"},
+			{offset: 1579, size: 1, kind: structrecover.KindInt, unsigned: true, name: "emit_err_name_warning_"},
+			{offset: 1580, size: 1, kind: structrecover.KindInt, unsigned: true, name: "emit_filehandle_warning_"},
+			{offset: 1584, size: 8, kind: structrecover.KindInt, unsigned: true, name: "async_callback_scope_depth_"},
+			{offset: 1592, size: 24, kind: structrecover.KindStruct, name: "destroy_async_id_list_"},
+			{offset: 1616, size: 56, kind: structrecover.KindStruct, name: "shadow_realms_"},
+			{offset: 1672, size: 8, kind: structrecover.KindPointer, name: "coverage_connection_"},
+			{offset: 1680, size: 8, kind: structrecover.KindPointer, name: "cpu_profiler_connection_"},
+			{offset: 1688, size: 32, kind: structrecover.KindStruct, name: "coverage_directory_"},
+			{offset: 1720, size: 32, kind: structrecover.KindStruct, name: "cpu_prof_dir_"},
+			{offset: 1752, size: 32, kind: structrecover.KindStruct, name: "cpu_prof_name_"},
+			{offset: 1792, size: 8, kind: structrecover.KindPointer, name: "heap_profiler_connection_"},
+			{offset: 1800, size: 32, kind: structrecover.KindStruct, name: "heap_prof_dir_"},
+			{offset: 1832, size: 32, kind: structrecover.KindStruct, name: "heap_prof_name_"},
 			{offset: 1872, size: 8, kind: structrecover.KindPointer, name: "compile_cache_handler_"},
 			{offset: 1880, size: 16, kind: structrecover.KindStruct, name: "options_"},
 			{offset: 1896, size: 16, kind: structrecover.KindStruct, name: "inspector_host_port_"},
+			{offset: 1912, size: 24, kind: structrecover.KindStruct, name: "exec_argv_"},
 			{offset: 1936, size: 24, kind: structrecover.KindStruct, name: "argv_"},
 			{offset: 1992, size: 1, kind: structrecover.KindInt, unsigned: true, name: "is_in_heapsnapshot_heap_limit_callback_"},
 			{offset: 1996, size: 4, kind: structrecover.KindInt, name: "heap_limit_snapshot_taken_"},
 			{offset: 2000, size: 4, kind: structrecover.KindInt, name: "heap_snapshot_near_heap_limit_"},
 			{offset: 2004, size: 1, kind: structrecover.KindInt, unsigned: true, name: "heapsnapshot_near_heap_limit_callback_added_"},
-			{offset: 2020, size: 4, kind: structrecover.KindInt, name: "trace_promise_id_counter_"},
 			{offset: 2024, size: 56, kind: structrecover.KindStruct, name: "exit_info_"},
 			{offset: 2080, size: 56, kind: structrecover.KindStruct, name: "should_abort_on_uncaught_toggle_"},
+			{offset: 2136, size: 4, kind: structrecover.KindInt, name: "should_not_abort_scope_counter_"},
+			{offset: 2144, size: 8, kind: structrecover.KindStruct, name: "trace_state_observer_"},
 			{offset: 2152, size: 56, kind: structrecover.KindStruct, name: "stream_base_state_"},
 			{offset: 2208, size: 8, kind: structrecover.KindStruct, name: "time_origin_"},
 			{offset: 2224, size: 8, kind: structrecover.KindStruct, name: "environment_start_"},
 			{offset: 2232, size: 8, kind: structrecover.KindStruct, name: "performance_state_"},
+			{offset: 2240, size: 1, kind: structrecover.KindInt, unsigned: true, name: "has_serialized_options_"},
 			{offset: 2248, size: 8, kind: structrecover.KindStruct, name: "flags_"},
 			{offset: 2256, size: 8, kind: structrecover.KindStruct, name: "thread_id_"},
 			{offset: 2296, size: 56, kind: structrecover.KindStruct, name: "sub_worker_contexts_"},
 			{offset: 2352, size: 8, kind: structrecover.KindPointer, name: "inspector_agent_"},
+			{offset: 2360, size: 1, kind: structrecover.KindInt, unsigned: true, name: "is_in_inspector_console_call_"},
 			{offset: 2368, size: 24, kind: structrecover.KindStruct, name: "deserialize_requests_"},
 			{offset: 2392, size: 16, kind: structrecover.KindStruct, name: "cleanable_queue_"},
 			{offset: 2408, size: 16, kind: structrecover.KindStruct, name: "handle_wrap_queue_"},
@@ -140,6 +168,7 @@ func qualitySamples() []qualitySample {
 			{offset: 2536, size: 24, kind: structrecover.KindStruct, name: "contexts_"},
 			{offset: 2560, size: 24, kind: structrecover.KindStruct, name: "extra_linked_bindings_"},
 			{offset: 2624, size: 24, kind: structrecover.KindStruct, name: "at_exit_functions_"},
+			{offset: 2648, size: 24, kind: structrecover.KindStruct, name: "native_immediates_"},
 			{offset: 2712, size: 24, kind: structrecover.KindStruct, name: "native_immediates_threadsafe_"},
 			{offset: 2736, size: 24, kind: structrecover.KindStruct, name: "native_immediates_interrupts_"},
 			{offset: 2760, size: 1, kind: structrecover.KindInt, unsigned: true, name: "task_queues_async_initialized_"},
@@ -149,7 +178,10 @@ func qualitySamples() []qualitySample {
 			{offset: 2856, size: 56, kind: structrecover.KindStruct, name: "unmanaged_fds_"},
 			{offset: 2912, size: 32, kind: structrecover.KindStruct, name: "process_exit_handler_"},
 			{offset: 2944, size: 8, kind: structrecover.KindPointer, name: "principal_realm_"},
+			{offset: 2952, size: 112, kind: structrecover.KindStruct, name: "builtin_loader_"},
+			{offset: 3064, size: 32, kind: structrecover.KindStruct, name: "embedder_preload_"},
 			{offset: 3096, size: 56, kind: structrecover.KindStruct, name: "released_allocated_buffers_"},
+			{offset: 3152, size: 56, kind: structrecover.KindStruct, name: "async_resource_context_frames_"},
 			{offset: 3208, size: 8, kind: structrecover.KindPointer, name: "cpu_profiler_"},
 			{offset: 3216, size: 56, kind: structrecover.KindStruct, name: "pending_profiles_"},
 		}},
@@ -249,7 +281,12 @@ func TestSemanticQualitySamples(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: lift: %v", sample.name, err)
 		}
-		recovered, err := structrecover.RecoverDetailed(result.Program, structrecover.WithPointerSize(8))
+		recovered, err := structrecover.RecoverDetailed(result.Program,
+			structrecover.WithPointerSize(8),
+			structrecover.WithClassBases(func(class string) []structrecover.ClassBase {
+				return structrecover.ClassBases(result.Artifact, class)
+			}),
+		)
 		_ = result.Close()
 		if err != nil {
 			t.Fatalf("%s: recover: %v", sample.name, err)

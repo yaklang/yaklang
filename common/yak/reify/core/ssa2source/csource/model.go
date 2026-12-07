@@ -185,6 +185,9 @@ func (m *Model) loadRecovered(artifact *core.Artifact, program *ssa.Program, p *
 			}
 		}
 		options = append(options, structrecover.WithRelocationHints(hints))
+		options = append(options, structrecover.WithClassBases(func(class string) []structrecover.ClassBase {
+			return structrecover.ClassBases(artifact, class)
+		}))
 	}
 	result, err := structrecover.RecoverDetailed(program, options...)
 	if err != nil || result == nil || len(result.Structs) == 0 {

@@ -1,0 +1,181 @@
+package structrecover
+
+import (
+	"encoding/binary"
+	"strings"
+
+	"github.com/yaklang/yaklang/common/yak/reify/core"
+)
+
+// ClassBase is one direct base class of a C++ class.
+type ClassBase struct {
+	// Class is the Itanium class scope, such as _ZN4node11Environment.
+	Class string
+	// Offset is the byte offset of the base subobject inside the derived
+	// object. A virtual base records the offset the vtable uses.
+	Offset int64
+}
+
+// ClassBases returns the direct base classes of a C++ class from the RTTI
+// typeinfo the compiler emits for it. The typeinfo vtable names the RTTI kind,
+// so the parser never guesses between single and multiple inheritance. A binary
+// built with -fno-rtti carries no typeinfo, and the result is empty: the class
+// then keeps its own methods only.
+func ClassBases(artifact *core.Artifact, class string) []ClassBase {
+	if artifact == nil || artifact.Image == nil || artifact.Reader == nil {
+		return nil
+	}
+	suffix, ok := classMangledSuffix(class)
+	if !ok {
+		return nil
+	}
+	image := artifact.Image
+	info, ok := image.SymbolByName("_ZTI" + suffix)
+	if !ok || info.Address == 0 {
+		return nil
+	}
+	vtable, ok := readPointer(artifact, info.Address)
+	if !ok {
+		return nil
+	}
+	kind, ok := image.SymbolAt(vtable)
+	if !ok {
+		return nil
+	}
+	kindName := kind.Mangled
+	if kindName == "" {
+		kindName = kind.Name
+	}
+	switch {
+	case strings.Contains(kindName, "__vmi_class_type_info"):
+		return classBasesMultiple(artifact, info.Address)
+	case strings.Contains(kindName, "__si_class_type_info"):
+		base, ok := readPointer(artifact, info.Address+16)
+		if !ok {
+			return nil
+		}
+		if class, ok := classFromTypeInfo(image, base); ok {
+			return []ClassBase{{Class: class}}
+		}
+	}
+	// __class_type_info: the class has no base.
+	return nil
+}
+
+// classBasesMultiple decodes the base array of a __vmi_class_type_info.
+func classBasesMultiple(artifact *core.Artifact, info uint64) []ClassBase {
+	count, ok := readUint32(artifact, info+20)
+	if !ok {
+		return nil
+	}
+	var bases []ClassBase
+	for index := uint64(0); index < uint64(count) && index < 64; index++ {
+		entry := info + 24 + index*16
+		base, ok := readPointer(artifact, entry)
+		if !ok {
+			continue
+		}
+		offsetFlags, ok := readPointer(artifact, entry+8)
+		if !ok {
+			continue
+		}
+		class, ok := classFromTypeInfo(artifact.Image, base)
+		if !ok {
+			continue
+		}
+		bases = append(bases, ClassBase{Class: class, Offset: int64(offsetFlags) >> 8})
+	}
+	return bases
+}
+
+// classFromTypeInfo names the class a base-class pointer refers to.
+func classFromTypeInfo(image *core.Image, address uint64) (string, bool) {
+	entry, ok := image.SymbolAt(address)
+	if !ok {
+		return "", false
+	}
+	for _, name := range []string{entry.Mangled, entry.Name} {
+		if class, ok := classFromTypeInfoName(name); ok {
+			return class, true
+		}
+	}
+	return "", false
+}
+
+// classFromTypeInfoName converts a _ZTI symbol name to a class scope.
+func classFromTypeInfoName(name string) (string, bool) {
+	prefix := "_ZN"
+	switch {
+	case strings.HasPrefix(name, "__ZTI"):
+		name, prefix = name[len("__ZTI"):], "__ZN"
+	case strings.HasPrefix(name, "_ZTI"):
+		name = name[len("_ZTI"):]
+	default:
+		return "", false
+	}
+	if name == "" {
+		return "", false
+	}
+	return prefix + name, true
+}
+
+// classMangledSuffix strips the nested-name prefix from a class scope. The
+// typeinfo symbol appends the same length-prefixed components after _ZTI.
+func classMangledSuffix(class string) (string, bool) {
+	for _, prefix := range []string{"_ZNK", "__ZNK", "_ZN", "__ZN"} {
+		if !strings.HasPrefix(class, prefix) {
+			continue
+		}
+		suffix := class[len(prefix):]
+		if suffix == "" {
+			return "", false
+		}
+		return suffix, true
+	}
+	return "", false
+}
+
+// readPointer reads one 8-byte pointer from the image. A position-independent
+// image leaves zero in the file and records the target in a relocation, so the
+// relocation value wins.
+func readPointer(artifact *core.Artifact, address uint64) (uint64, bool) {
+	if relocation, ok := artifact.Image.RelocationAt(address); ok && relocation.Value != 0 {
+		return relocation.Value, true
+	}
+	data, ok := readImageBytes(artifact, address, 8)
+	if !ok {
+		return 0, false
+	}
+	if artifact.Target.ByteOrder == core.BigEndian {
+		return binary.BigEndian.Uint64(data), true
+	}
+	return binary.LittleEndian.Uint64(data), true
+}
+
+func readUint32(artifact *core.Artifact, address uint64) (uint32, bool) {
+	data, ok := readImageBytes(artifact, address, 4)
+	if !ok {
+		return 0, false
+	}
+	if artifact.Target.ByteOrder == core.BigEndian {
+		return binary.BigEndian.Uint32(data), true
+	}
+	return binary.LittleEndian.Uint32(data), true
+}
+
+func readImageBytes(artifact *core.Artifact, address, size uint64) ([]byte, bool) {
+	section, ok := artifact.Image.SectionAt(address)
+	if !ok || section.VirtualAddress == 0 {
+		return nil, false
+	}
+	delta := address - section.VirtualAddress
+	if delta+size > section.FileSize {
+		return nil, false
+	}
+	data := make([]byte, size)
+	n, err := artifact.Reader.ReadAt(data, int64(section.FileOffset+delta))
+	if err != nil || n != int(size) {
+		return nil, false
+	}
+	return data, true
+}
