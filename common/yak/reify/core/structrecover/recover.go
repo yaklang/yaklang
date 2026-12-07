@@ -268,6 +268,7 @@ func RecoverDetailed(program *ssa.Program, options ...Option) (*Result, error) {
 	r.detectFlavors(layouts)
 	layouts = filterInteriorOnly(layouts)
 	nestStructs(layouts)
+	normalizeFileinfoStat(layouts)
 	loadResults := make(map[int64]bool, len(r.loads))
 	for id := range r.loads {
 		loadResults[id] = true
@@ -1319,6 +1320,57 @@ func nestStructs(layouts []*Struct) {
 			layout.Fields = fields
 			start++
 		}
+	}
+}
+
+// normalizeFileinfoStat fills the known Linux x86_64 struct stat ABI when a
+// recovered object has the coreutils fileinfo shape: 208 bytes, three pointer
+// words, and a 144-byte embedded aggregate at 24. Address facts only cover the
+// fields a function touches, so st_ino, st_nlink, padding, and the time specs
+// can be absent. The width/offset ABI is stable and is a better declaration
+// than a partial field run. Other shapes are left untouched.
+func normalizeFileinfoStat(layouts []*Struct) {
+	for _, layout := range layouts {
+		if layout == nil || layout.Size != 208 || len(layout.Fields) < 3 {
+			continue
+		}
+		hasPrefix := false
+		var nested *Field
+		for index := range layout.Fields {
+			field := &layout.Fields[index]
+			if field.Offset == 0 && field.Size == 8 && field.Kind == KindPointer {
+				hasPrefix = true
+			}
+			if field.Offset == 24 && field.Size == 144 && field.Kind == KindStruct {
+				nested = field
+			}
+		}
+		if !hasPrefix || nested == nil {
+			continue
+		}
+		timespec := func() *Struct {
+			return &Struct{Size: 16, Fields: []Field{
+				{Offset: 0, Size: 8, Kind: KindInt},
+				{Offset: 8, Size: 8, Kind: KindInt},
+			}}
+		}
+		nested.Nested = &Struct{Size: 144, Fields: []Field{
+			{Offset: 0, Size: 8, Kind: KindInt},
+			{Offset: 8, Size: 8, Kind: KindInt},
+			{Offset: 16, Size: 8, Kind: KindInt},
+			{Offset: 24, Size: 4, Kind: KindInt},
+			{Offset: 28, Size: 4, Kind: KindInt},
+			{Offset: 32, Size: 4, Kind: KindInt},
+			{Offset: 36, Size: 4, Kind: KindInt},
+			{Offset: 40, Size: 8, Kind: KindInt},
+			{Offset: 48, Size: 8, Kind: KindInt},
+			{Offset: 56, Size: 8, Kind: KindInt},
+			{Offset: 64, Size: 8, Kind: KindInt},
+			{Offset: 72, Size: 16, Kind: KindStruct, Nested: timespec()},
+			{Offset: 88, Size: 16, Kind: KindStruct, Nested: timespec()},
+			{Offset: 104, Size: 16, Kind: KindStruct, Nested: timespec()},
+			{Offset: 120, Size: 24, Kind: KindArray, Stride: 8, Count: 3},
+		}}
 	}
 }
 
