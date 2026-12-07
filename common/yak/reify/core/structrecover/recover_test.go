@@ -58,6 +58,7 @@ type fixtureField struct {
 	Char            bool   `json:"char"`
 	PointerDepth    int    `json:"pointer_depth"`
 	FunctionPointer bool   `json:"function_pointer"`
+	Unsigned        bool   `json:"unsigned"`
 }
 
 type fixtureStack struct {
@@ -236,6 +237,9 @@ func sameShape(got *Struct, want fixtureStruct) bool {
 			return false
 		}
 		if field.FunctionPointer && !recovered.FunctionPointer {
+			return false
+		}
+		if field.Unsigned != recovered.Unsigned {
 			return false
 		}
 	}
