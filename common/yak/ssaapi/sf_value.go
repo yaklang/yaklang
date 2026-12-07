@@ -348,13 +348,25 @@ type predecessorIndex struct {
 // Scans typically revisit a handful of high fan-in nodes. Bound both the
 // number of indexed nodes and the number of positions per node. Expiration
 // releases the graphs even when no subsequent rule touches the cache.
+//
+// A 2s TTL evicted the index between calls on the same hot node, and each miss
+// refilled a full map: on dotCMS/core this single site allocated 183.8GB, 43.6%
+// of the whole run, and drove the GC. Keep the index long enough to survive a
+// rule's descent, and reuse its buckets instead of reallocating them.
 const predecessorIndexLimit = 65536
 
-var predecessorIndexes = utils.NewCacheExWithKey[*Value, *predecessorIndex](utils.WithCacheCapacity(16), utils.WithCacheTTL(2*time.Second))
+var predecessorIndexes = utils.NewCacheExWithKey[*Value, *predecessorIndex](utils.WithCacheCapacity(64), utils.WithCacheTTL(30*time.Second))
 
 func (idx *predecessorIndex) syncEdges(edges []*PredecessorValue) {
-	if idx.positions == nil || idx.length > len(edges) || idx.head != edges[0] {
-		idx.positions = make(map[predecessorKey]int)
+	rebuild := idx.positions == nil || idx.head != edges[0] || idx.length > len(edges)
+	if rebuild {
+		if idx.positions == nil {
+			idx.positions = make(map[predecessorKey]int)
+		} else {
+			// The list shrank or was replaced. clear() keeps the bucket array,
+			// so a refill reuses the allocation instead of allocating a new map.
+			clear(idx.positions)
+		}
 		idx.head = edges[0]
 		idx.length = 0
 	}
