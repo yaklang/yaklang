@@ -87,7 +87,7 @@ var loopActionDirectlyAnswerHTTPFuzztest = &reactloops.LoopAction{
 		markLoopHTTPFuzzDirectlyAnswered(loop)
 		persistLoopHTTPFuzzSessionContext(loop, "directly_answer")
 		invoker.EmitFileArtifactWithExt("directly_answer", ".md", payload)
-		invoker.EmitResultAfterStream(payload)
+		reactloops.EmitDirectlyAnswerResult(loop, payload)
 
 		var timeline strings.Builder
 		timeline.WriteString("user input:\n")

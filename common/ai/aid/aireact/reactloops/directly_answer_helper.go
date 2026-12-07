@@ -35,6 +35,7 @@ const (
 	TimelineEntryAssistantOutputNote = "assistant_output_note"
 	TimelineAssistantOutputLabel     = "assistant output:"
 	loopIntentHintSimpleQuery        = "simple_query"
+	directlyAnswerStreamNode         = "re-act-loop-answer-payload"
 
 	loopVarDirectlyAnswerDeliveredWithoutTodoDelta = "directly_answer_delivered_without_todo_delta"
 	loopVarNativeTodoBatchAdjusted                 = "native_todo_batch_adjusted"
@@ -69,12 +70,26 @@ func directlyAnswerDeliveredWithoutTodoDelta(loop *ReActLoop) bool {
 	return value
 }
 
+func (loop *ReActLoop) deferDirectlyAnswerPreview() bool {
+	return directlyAnswerDeliveredWithoutTodoDelta(loop) && loop.subAgentModelSeen <= loop.subAgentAnswerSeen
+}
+
+// EmitDirectlyAnswerResult delivers a verified follow-up answer whose preview
+// was withheld. The first answer normally already has a visible stream.
+func EmitDirectlyAnswerResult(loop *ReActLoop, payload string) {
+	if loop.deferDirectlyAnswerPreview() {
+		loop.GetInvoker().EmitResult(payload)
+		return
+	}
+	loop.GetInvoker().EmitResultAfterStream(payload)
+}
+
 // RejectDuplicateDirectlyAnswerWithoutTodoDelta blocks a second user-visible
 // answer in the same CURRENT-TASK when the first answer did not schedule any
 // state change. A directly_answer with an effective todo_delta remains valid:
 // it is a progress handoff rather than an accidental replay.
 func RejectDuplicateDirectlyAnswerWithoutTodoDelta(loop *ReActLoop, action *aicommon.Action) error {
-	if loop == nil || action == nil || directlyAnswerHasTodoDelta(loop, action) || !directlyAnswerDeliveredWithoutTodoDelta(loop) || loop.subAgentModelSeen > loop.subAgentAnswerSeen {
+	if action == nil || !loop.deferDirectlyAnswerPreview() || directlyAnswerHasTodoDelta(loop, action) {
 		return nil
 	}
 	return utils.Error(errDuplicateDirectlyAnswerWithoutTodoDelta)

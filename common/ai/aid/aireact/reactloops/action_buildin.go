@@ -155,14 +155,14 @@ var loopAction_DirectlyAnswer = &LoopAction{
 		{
 			TagName:      "FINAL_ANSWER",
 			VariableName: "tag_final_answer",
-			AINodeId:     "re-act-loop-answer-payload",
+			AINodeId:     directlyAnswerStreamNode,
 			ContentType:  aicommon.TypeTextMarkdown,
 		},
 	},
 	StreamFields: []*LoopStreamField{
 		{
 			FieldName:   "answer_payload",
-			AINodeId:    "re-act-loop-answer-payload",
+			AINodeId:    directlyAnswerStreamNode,
 			ContentType: aicommon.TypeTextMarkdown,
 		},
 	},
@@ -207,7 +207,7 @@ var loopAction_DirectlyAnswer = &LoopAction{
 		// 答复交付后由共享收口决定续跑、simple_query 自动结束，
 		// 或提醒下一轮通过 todo_delta / finish 收敛，避免重复回答。
 		invoker.EmitFileArtifactWithExt("directly_answer", ".md", payload)
-		invoker.EmitResultAfterStream(payload)
+		EmitDirectlyAnswerResult(loop, payload)
 		invoker.AddToTimeline(TimelineEntryAssistantOutput, fmt.Sprintf("user input: \n"+
 			"%s\n"+
 			"%s\n"+
