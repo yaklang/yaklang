@@ -3,6 +3,7 @@ package ssadb
 import (
 	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
@@ -187,12 +188,16 @@ func exerciseMySQLIrTypeBuildFailure(t *testing.T, db *gorm.DB, program, dsn str
 	t.Helper()
 	legacy := irTypeUniqueIndex
 	require.NoError(t, nativeExec(db, "CREATE INDEX "+QuoteIdent(db, legacy)+" ON ir_types_v2 (program_name,type_id)"))
-	created := ""
 	t.Cleanup(func() {
 		require.NoError(t, nativeExec(db, "DELETE FROM ir_types_v2 WHERE program_name=?", program))
-		for _, name := range []string{legacy, created} {
-			if name != "" && hasNamedIndex(db, TableIrTypes, name) {
-				require.NoError(t, dropNamedIrTypeIndexForTest(db, name))
+		// Drop every index this fixture can create, including the suffixed name
+		// a previous interrupted run left behind. Leaving one in place makes the
+		// next run start with a usable key and fail its precondition.
+		probes, err := probeTableIndexes(db, TableIrTypes)
+		require.NoError(t, err)
+		for _, probe := range probes {
+			if probe.Name == legacy || strings.HasPrefix(probe.Name, irTypeUniqueIndex) {
+				require.NoError(t, dropNamedIrTypeIndexForTest(db, probe.Name))
 			}
 		}
 		require.NoError(t, ensureIrTypeIndexes(db))
@@ -260,7 +265,6 @@ func exerciseMySQLIrTypeBuildFailure(t *testing.T, db *gorm.DB, program, dsn str
 		name, err := irTypeConflictIndexName(db)
 		require.NoError(t, err)
 		require.NotEmpty(t, name)
-		created = name
 		require.NotEqual(t, legacy, name, "the occupied canonical name must not be reused")
 		require.True(t, hasNamedIndex(db, TableIrTypes, legacy), "the old index must be kept")
 		require.Equal(t, 2, countIrTypes(t, db, program))
