@@ -9,6 +9,7 @@ import (
 
 	"github.com/yaklang/yaklang/common/yak/reify"
 	"github.com/yaklang/yaklang/common/yak/reify/core/structrecover"
+	"github.com/yaklang/yaklang/common/yak/reify/core/symbol"
 	"github.com/yaklang/yaklang/common/yak/ssa"
 )
 
@@ -32,6 +33,10 @@ func liftClassLayoutsWith(t *testing.T, binary, function string, callers bool) [
 		t.Fatalf("lift %s: %v", function, err)
 	}
 	defer func() { _ = result.Close() }()
+	knownClasses := map[string]bool(nil)
+	if result.Artifact != nil && result.Artifact.Image != nil {
+		knownClasses = symbol.KnownClassScopes(result.Artifact.Image.Symbols)
+	}
 	recovered, err := structrecover.RecoverDetailed(result.Program,
 		structrecover.WithPointerSize(8),
 		structrecover.WithClassBases(func(class string) []structrecover.ClassBase {
@@ -39,6 +44,9 @@ func liftClassLayoutsWith(t *testing.T, binary, function string, callers bool) [
 				return bases
 			}
 			return structrecover.ClassBasesFromIR(result.IR, class)
+		}),
+		structrecover.WithKnownClass(func(scope string) bool {
+			return knownClasses[scope]
 		}),
 	)
 	if err != nil {
@@ -401,6 +409,39 @@ func TestFreeFunctionObjectPointerJoinsClass(t *testing.T) {
 		if size := fieldSize(object, offset); size != 8 {
 			t.Fatalf("Obj offset %d = %d bytes, want 8: %s", offset, size, describeLayouts(layouts))
 		}
+	}
+}
+
+// CE-5: neither POD has RTTI, a constructor or a destructor symbol. Other::use
+// receives two live integer arguments: its this and the explicit Target*.
+func TestCE5ForeignThisDoesNotJoinTarget(t *testing.T) {
+	gxx, err := exec.LookPath("g++")
+	if err != nil {
+		t.Skip("g++ is not installed")
+	}
+	dir := t.TempDir()
+	src, binary := filepath.Join(dir, "foreign.cpp"), filepath.Join(dir, "foreign")
+	const code = `
+struct Target { unsigned long long a, b; void f() { a = 1; b = 2; } };
+struct Other { unsigned long long x, y, z, w; void use(Target *t) { w = t->a; } };
+int main() { Target t; Other o; t.f(); o.use(&t); return int(o.w); }`
+	if err := os.WriteFile(src, []byte(code), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command(gxx, "-O0", "-fno-rtti", "-no-pie", "-o", binary, src).CombinedOutput(); err != nil {
+		t.Fatalf("g++: %v\n%s", err, out)
+	}
+	layouts := liftClassLayouts(t, binary, "_ZN6Target1fEv")
+	target := layoutOfSize(layouts, 16)
+	if target == nil || len(target.Fields) != 2 || fieldSize(target, 0) != 8 || fieldSize(target, 8) != 8 {
+		t.Fatalf("want Target {0:8, 8:8}, got %s", describeLayouts(layouts))
+	}
+	// The same lift receives Other::use because its signature names Target*.
+	// Its arg0 is Other's this, so the write at 24 stays in Other's own view
+	// and must not widen Target.
+	other := layoutOfSize(layouts, 32)
+	if other == nil || len(other.Fields) != 1 || fieldSize(other, 24) != 8 {
+		t.Fatalf("want Other {24:8}, got %s", describeLayouts(layouts))
 	}
 }
 

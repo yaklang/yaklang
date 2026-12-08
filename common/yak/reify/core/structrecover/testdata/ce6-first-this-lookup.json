@@ -1,0 +1,43 @@
+{
+  "name": "ce6-first-this-lookup",
+  "language": "cpp",
+  "lowir": [
+    "target: unknown/amd64 (64-bit, little-endian)",
+    "registers: naming=x86 width=64 args=rdi,rsi,rdx,rcx,r8,r9 return=rax",
+    "function _ZN5Alpha1mEP4Beta @ 0x401000",
+    "block b1 @ 0x401000",
+    "  0x401000  v1:ptr64 = read_register %rdi [read_register]",
+    "  0x401000  v2:i64 = constant 0x18",
+    "  0x401000  v3:ptr64 = add v1, v2",
+    "  0x401000  v4:i64 = constant 0x1",
+    "  0x401000  store v3, v4 [write_memory]",
+    "  0x401000  return [may_trap, unknown]",
+    "function _ZN4Beta1gEv @ 0x401100",
+    "block b1 @ 0x401100",
+    "  0x401100  v1:ptr64 = read_register %rdi [read_register]",
+    "  0x401100  v2:i64 = constant 0x2",
+    "  0x401100  store v1, v2 [write_memory]",
+    "  0x401100  return [may_trap, unknown]",
+    "function _ZN5AlphaC1EP4Beta @ 0x401200",
+    "block b1 @ 0x401200",
+    "  0x401200  v1:ptr64 = read_register %rdi [read_register]",
+    "  0x401200  v2:i64 = constant 0x8",
+    "  0x401200  v3:ptr64 = add v1, v2",
+    "  0x401200  v4:i64 = constant 0x3",
+    "  0x401200  store v3, v4 [write_memory]",
+    "  0x401200  return [may_trap, unknown]"
+  ],
+  "ssair": [
+    "Alpha::m(Beta*): store(arg0 + 24, 1)",
+    "Beta::g(): store(arg0, 2)",
+    "Alpha::Alpha(Beta*): store(arg0 + 8, 3)"
+  ],
+  "source": [
+    "struct Beta { long v; void g() { v = 2; } };",
+    "struct Alpha { long pad, x, y, z; Alpha(Beta*) : x(3) {} void m(Beta*) { z = 1; } };"
+  ],
+  "expected": {"structs": [
+    {"size": 32, "members": 2, "fields": [{"offset": 8, "size": 8, "kind": "int"}, {"offset": 24, "size": 8, "kind": "int"}]},
+    {"size": 8, "members": 1, "fields": [{"offset": 0, "size": 8, "kind": "int"}]}
+  ]}
+}

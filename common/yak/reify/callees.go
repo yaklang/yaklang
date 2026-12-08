@@ -81,6 +81,7 @@ func expandClassScope(ctx context.Context, artifact *core.Artifact, focus string
 		seen[function.Name] = true
 	}
 	added := 0
+	knownClasses := symbol.KnownClassScopes(artifact.Image.Symbols)
 	for _, entry := range artifact.Image.Symbols {
 		if added >= limit {
 			break
@@ -95,7 +96,7 @@ func expandClassScope(ctx context.Context, artifact *core.Artifact, focus string
 		if entry.Kind != "" && entry.Kind != symbol.SymbolFunction {
 			continue
 		}
-		if !wanted[symbol.ClassScope(name)] && !takesClassPointer(name, wanted) {
+		if !wanted[symbol.ClassScope(name)] && !takesClassPointer(name, wanted, knownClasses) {
 			continue
 		}
 		callee, err := asm2lowir.Parse(ctx, artifact, asm2lowir.WithFunction(name))
@@ -112,8 +113,15 @@ func expandClassScope(ctx context.Context, artifact *core.Artifact, focus string
 
 // takesClassPointer reports whether a free function takes one class of the
 // scope as an object pointer. Such a function observes the same object as a
-// method this, so the class scope includes it even though it has no this.
-func takesClassPointer(name string, classes map[string]bool) bool {
+// method this, so the class scope includes it even though it has no this. A
+// method, constructor or destructor of another known class never qualifies:
+// its arg0 is that class's this, not an object pointer the signature spells.
+func takesClassPointer(name string, classes map[string]bool, knownClasses map[string]bool) bool {
+	if scope := symbol.ClassScope(name); scope != "" {
+		if symbol.IsCtorOrDtor(name) || symbol.IsConstOrRefQualifiedMethod(name) || knownClasses[scope] {
+			return false
+		}
+	}
 	for arg := 0; arg < 8; arg++ {
 		spelling, ok := symbol.PointerParameter(name, fmt.Sprintf("arg%d", arg))
 		if !ok {
