@@ -3121,21 +3121,24 @@ func (r *recovery) thisClassOfID(id int64) (string, bool) {
 		return "", false
 	}
 	parameter, ok := value.(*ssa.Parameter)
-	if !ok || parameter.GetName() != "arg0" {
+	if !ok {
 		return "", false
 	}
 	name := function.GetName()
 	class := symbol.ClassScope(name)
-	// A namespace-qualified free function also has a scope, but its first
-	// parameter is an explicit object pointer. A method's arg0 is the implicit
-	// this instead, so the parameter type only applies when the LowIR
-	// parameter count equals the explicit parameter count.
-	if spelling, ok := symbol.PointerParameter(name, "arg0"); ok &&
+	// A namespace-qualified free function also has a scope, but every explicit
+	// parameter is an object pointer. A method's arg0 is the implicit this
+	// instead, so the parameter type only applies when the LowIR parameter
+	// count equals the explicit parameter count.
+	if spelling, ok := symbol.PointerParameter(name, parameter.GetName()); ok &&
 		symbol.ParameterCount(name) == len(function.Params) {
 		if scope := r.classScopeOfSpelling(spelling); scope != "" && scope != class {
 			return scope, true
 		}
 		return spelling, true
+	}
+	if parameter.GetName() != "arg0" {
+		return "", false
 	}
 	// The IR may carry the demangled display name. The class prefix before the
 	// method name is the same identity the mangled methods use here.
