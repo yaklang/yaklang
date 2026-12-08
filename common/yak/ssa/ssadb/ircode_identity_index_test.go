@@ -16,7 +16,7 @@ func setupIdentityDB(t *testing.T) *gorm.DB {
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
 	require.NoError(t, db.AutoMigrate(&IrCode{}).Error)
-	patchIrCodeIndex(db)
+	ensureIRIndexesForTest(t, db)
 	return db
 }
 

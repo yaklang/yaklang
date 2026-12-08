@@ -2,11 +2,15 @@ package ssadb
 
 import (
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"github.com/yaklang/gorm"
+	_ "github.com/yaklang/gorm/dialects/sqlite"
 	"github.com/yaklang/yaklang/common/consts"
+	"github.com/yaklang/yaklang/common/schema"
 )
 
 // A fresh SSA database must hold every table this build registers.
@@ -69,4 +73,59 @@ func TestDeleteProgramDoesNotPayBackoffForMissingTables(t *testing.T) {
 
 	require.Less(t, elapsed, 50*time.Millisecond,
 		"deleting an absent program took %v; a missing optional table must not be retried", elapsed)
+}
+
+// A store already at the current schema version must open without running a
+// single DDL statement. Every AutoMigrate call, index check and column-type
+// probe is a catalog round trip, and a remote database pays all of them on
+// every open. The gate is one version read; this test proves the rest of the
+// migration is gone by breaking the store in ways a migrating open would
+// notice, and then removing the version row to prove the migration still
+// fails fast when it does run.
+func TestOpenAtCurrentSchemaVersionSkipsEveryDDL(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "quiet.db")
+
+	db, err := consts.CreateSSAProjectDatabaseRaw(path)
+	require.NoError(t, err)
+	var version schema.ProjectGeneralStorage
+	require.NoError(t, db.Where(schema.ProjectGeneralStorage{Key: irSchemaVersionKey}).First(&version).Error)
+	require.Equal(t, strconv.Itoa(currentIRSchemaVersion), version.Value,
+		"the first open must record the schema version")
+	require.NoError(t, db.Close())
+
+	// Break the store the way a partial migration would: a missing
+	// non-required index and a required key blocked by duplicate rows.
+	broken, err := consts.CreateSSAProjectDatabaseRaw(path)
+	require.NoError(t, err)
+	require.NoError(t, nativeExec(broken, "DROP INDEX IF EXISTS "+QuoteIdent(broken, irCodesProgramOpcodeIndex)))
+	require.NoError(t, nativeExec(broken, "DROP INDEX IF EXISTS "+QuoteIdent(broken, irTypeUniqueIndex)))
+	for i := 0; i < 2; i++ {
+		require.NoError(t, broken.Create(&IrType{ProgramName: "gate", TypeId: 1, String: "dup"}).Error)
+	}
+	require.NoError(t, broken.Close())
+
+	// At the current version the open repairs nothing and refuses nothing: the
+	// indexes stay missing, which is the observable difference between the gate
+	// and a migrating open.
+	quiet, err := consts.CreateSSAProjectDatabaseRaw(path)
+	require.NoError(t, err)
+	require.False(t, hasNamedIndex(quiet, TableIrCodes, irCodesProgramOpcodeIndex),
+		"a store at the current version must not rebuild a missing index")
+	require.False(t, hasNamedIndex(quiet, TableIrTypes, irTypeUniqueIndex))
+	require.NoError(t, quiet.Delete(&schema.ProjectGeneralStorage{}, "key = ?", irSchemaVersionKey).Error)
+	require.NoError(t, quiet.Close())
+
+	// Without the version row the next open migrates. The blocked key must fail
+	// the open with the table and the key named, instead of deleting the rows.
+	_, err = consts.CreateSSAProjectDatabaseRaw(path)
+	require.Error(t, err)
+	require.ErrorIs(t, err, schema.ErrRequiredSchemaPatch)
+	require.Contains(t, err.Error(), irTypeUniqueIndex)
+
+	raw, err := gorm.Open("sqlite3", path)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = raw.Close() })
+	var count int64
+	require.NoError(t, raw.Model(&IrType{}).Where("program_name = ?", "gate").Count(&count).Error)
+	require.EqualValues(t, 2, count, "a blocked key must not delete the duplicate rows")
 }

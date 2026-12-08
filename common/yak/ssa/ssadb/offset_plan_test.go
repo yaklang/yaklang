@@ -13,7 +13,7 @@ import (
 func TestOffsetVariableLookupKeepsFilteredIDOrder(t *testing.T) {
 	db := setupA2LoaderDB(t)
 	require.NoError(t, db.AutoMigrate(&IrOffset{}).Error)
-	ensureUniqueIrOffsetsIndex(db)
+	ensureIRIndexesForTest(t, db)
 
 	prog := "offset-plan"
 	rows := []*IrOffset{
@@ -42,7 +42,7 @@ func TestOffsetVariableLookupKeepsFilteredIDOrder(t *testing.T) {
 	// prefix drives the lookup.
 	plan := sqliteQueryPlan(t, db, query, args...)
 	t.Logf("sqlite %s\nno-order:\n%s", sqliteVersion(t, db), plan)
-	require.Contains(t, plan, "ux_ir_offsets_program_value_file_range")
+	require.Contains(t, plan, irOffsetsUniqueIndex)
 	require.NotContains(t, plan, "idx_ir_offsets_variable_name")
 	require.NotContains(t, plan, "SCAN "+TableIrOffsets)
 
@@ -61,10 +61,10 @@ func TestOffsetVariableLookupKeepsFilteredIDOrder(t *testing.T) {
 func TestOffsetVariableLookupKeepsValueIndexAfterIndexRecreation(t *testing.T) {
 	db := setupA2LoaderDB(t)
 	require.NoError(t, db.AutoMigrate(&IrOffset{}).Error)
-	ensureUniqueIrOffsetsIndex(db)
+	ensureIRIndexesForTest(t, db)
 	// The model no longer declares this index; create it to replay the legacy
 	// schema that the redundant-index prune removes on open.
-	require.NoError(t, db.Exec(`CREATE INDEX idx_ir_offsets_variable_name ON ir_offsets(variable_name)`).Error)
+	require.NoError(t, db.Exec(`CREATE INDEX idx_ir_offsets_variable_name ON `+TableIrOffsets+` (variable_name)`).Error)
 
 	rows := make([]*IrOffset, 4096)
 	for i := range rows {
@@ -78,7 +78,7 @@ func TestOffsetVariableLookupKeepsValueIndexAfterIndexRecreation(t *testing.T) {
 	query, args := offsetVariableQuery("this", 2048, t.Name())
 	plan := sqliteQueryPlan(t, db, query, args...)
 	t.Logf("sqlite %s, offset lookup plan: %s", sqliteVersion(t, db), plan)
-	require.Contains(t, plan, "ux_ir_offsets_program_value_file_range")
+	require.Contains(t, plan, irOffsetsUniqueIndex)
 	require.Contains(t, plan, "program_name=? AND value_id=?")
 	require.NotContains(t, plan, "idx_ir_offsets_variable_name")
 
@@ -111,7 +111,7 @@ func TestOffsetVariableQueryUnaryPlusIsSQLiteOnly(t *testing.T) {
 func TestOffsetVariableLookupKeepsExactTextName(t *testing.T) {
 	db := setupA2LoaderDB(t)
 	require.NoError(t, db.AutoMigrate(&IrOffset{}).Error)
-	ensureUniqueIrOffsetsIndex(db)
+	ensureIRIndexesForTest(t, db)
 
 	prog := "offset-name-text"
 	one := &IrOffset{ProgramName: prog, ValueID: 11, VariableName: "1", FileHash: "f1", StartOffset: 1, EndOffset: 2}

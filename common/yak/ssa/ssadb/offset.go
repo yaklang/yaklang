@@ -49,14 +49,11 @@ func SaveIrOffset(db *gorm.DB, idx *IrOffset) {
 }
 
 // SaveIrOffsetBatch issues chunked batched INSERTs for a batch of offsets.
-// A UNIQUE INDEX (ux_ir_offsets_program_value_file_range) prevents duplicate
-// rows. The in-memory offsetSaved dedup set covers the current compile batch;
-// clearing it per batch keeps that set bounded instead of letting it grow with
-// every saved instruction. Because the set no longer spans the whole program, a
-// cross-batch repeat can reach the UNIQUE index, so the SQLite path inserts with
-// OR IGNORE and the row is skipped by the database. The resulting row count is
-// the same as a full-lifetime dedup set produces, and the UNIQUE index still
-// rejects anything the skip logic misses.
+// A UNIQUE INDEX (ux_ir_offsets_v2_program_value_file_range) prevents duplicate
+// rows. The in-memory offsetSaved dedup map should prevent duplicates from
+// reaching this point; if one slips through, the DB UNIQUE constraint returns
+// an error that propagates to Barrier/SaveToDatabase. We do NOT use
+// INSERT OR IGNORE — silent swallowing of duplicates masks bugs.
 // Recompile deletes the program's rows first (ssadb.DeleteProgramIrCode).
 func SaveIrOffsetBatch(db *gorm.DB, items []*IrOffset) error {
 	if db == nil || len(items) == 0 {
@@ -69,7 +66,7 @@ func SaveIrOffsetBatch(db *gorm.DB, items []*IrOffset) error {
 			item.FileHash = sanitizePersistedString(item.FileHash)
 			item.VariableName = sanitizePersistedString(item.VariableName)
 			return append(args, item.ProgramName, item.FileHash, item.StartOffset, item.EndOffset, item.VariableName, item.ValueID)
-		}, true)
+		})
 	if err != nil {
 		return err
 	}

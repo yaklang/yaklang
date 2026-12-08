@@ -18,7 +18,7 @@ func setupSuspendedIdentityDB(b *testing.B, rows int, program string) (*gorm.DB,
 	require.NoError(b, err)
 	b.Cleanup(func() { _ = db.Close() })
 	require.NoError(b, db.AutoMigrate(&IrCode{}).Error)
-	patchIrCodeIndex(db)
+	ensureIRIndexesForTest(b, db)
 
 	items := make([]*IrCode, 0, rows)
 	for i := 1; i <= rows; i++ {

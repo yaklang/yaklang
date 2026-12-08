@@ -27,7 +27,7 @@ func TestNewIRDatabaseOmitsRedundantIndexes(t *testing.T) {
 		{TableIrConstPool, irConstPoolProgramIDIndex},
 		{TableIrCodes, irCodeConstIDIndex},
 		{TableIrTypes, irTypeUniqueIndex},
-		{TableIrOffsets, "ux_ir_offsets_program_value_file_range"},
+		{TableIrOffsets, irOffsetsUniqueIndex},
 		{TableIrIndices, "idx_ir_indices_program_value"},
 		{TableIrNamePool, "idx_ir_name_pool_program_name_name"},
 	} {
@@ -95,14 +95,14 @@ func TestIRQueryPlansUseRetainedIndexes(t *testing.T) {
 			index: []string{irTypeUniqueIndex},
 		},
 		{
-			name:  "ir_offsets by program and value id",
-			query: `SELECT * FROM "ir_offsets" WHERE program_name = 'p0' AND value_id IN (1,2,3) AND deleted_at IS NULL`,
-			index: []string{"ux_ir_offsets_program_value_file_range"},
+			name:  "ir_offsets_v2 by program and value id",
+			query: `SELECT * FROM "` + TableIrOffsets + `" WHERE program_name = 'p0' AND value_id IN (1,2,3) AND deleted_at IS NULL`,
+			index: []string{irOffsetsUniqueIndex},
 		},
 		{
-			name:  "ir_offsets by variable and value",
-			query: `SELECT * FROM "ir_offsets" WHERE variable_name = 'x7' AND value_id = 7 AND program_name = 'p0' AND deleted_at IS NULL`,
-			index: []string{"idx_ir_offsets_variable_name", "ux_ir_offsets_program_value_file_range"},
+			name:  "ir_offsets_v2 by variable and value",
+			query: `SELECT * FROM "` + TableIrOffsets + `" WHERE variable_name = 'x7' AND value_id = 7 AND program_name = 'p0' AND deleted_at IS NULL`,
+			index: []string{"idx_ir_offsets_variable_name", irOffsetsUniqueIndex},
 		},
 		{
 			name:  "ir_indices by program and value id",
