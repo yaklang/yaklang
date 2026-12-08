@@ -180,6 +180,19 @@ func (b *FunctionBuilder) readValueEx(
 	if val != nil {
 		return val
 	}
+	if b.GetLanguage() == ssaconfig.GO {
+		// A package global is not a closure variable.  Resolve it directly from
+		// the blueprint instead of wrapping it in FreeValue, and only touch the
+		// names this function actually reads.
+		if program := b.GetProgram(); program != nil && program.GlobalVariablesBlueprint != nil {
+			if gv := program.GlobalVariablesBlueprint.GetStaticMember(name); gv != nil {
+				if b.CurrentRange != nil {
+					program.SetOffsetValue(gv, b.CurrentRange)
+				}
+				return gv
+			}
+		}
+	}
 	isClosure := func() bool {
 		if enableClosureFreeValue {
 			return true
