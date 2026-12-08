@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"runtime"
 	"slices"
+	"strings"
 	"sync"
 	"time"
 
@@ -118,6 +119,21 @@ type instructionStore struct {
 	progressFn func(int)
 
 	compileUnitSplit bool
+
+	// finishedFunctions queues declarations that finished since the last
+	// compile-unit boundary. A boundary checkpoint writes their rows right
+	// away, so an interrupted compile still exposes the functions built so
+	// far instead of losing every Function row to the final close.
+	finishedFunctionsMu sync.Mutex
+	finishedFunctions   map[int64]*Function
+	// checkpointedFunctions remembers every declaration a boundary checkpoint
+	// covered. The final close upserts them again: later units can still
+	// attach callers and side effects after the first snapshot.
+	checkpointedFunctionsMu sync.Mutex
+	checkpointedFunctions   map[int64]struct{}
+	// checkpointMu serializes boundary checkpoints. Two checkpoints must not
+	// interleave their insert-or-skip scans with a saver or with each other.
+	checkpointMu sync.Mutex
 }
 
 // instructionPersistRecord is the persisted form of a single instruction save
@@ -451,6 +467,143 @@ func (s *instructionStore) TrackFunctionFinish(function *Function) {
 		}
 	} else {
 		s.writer.Track(ids)
+		s.queueFinishedFunction(function)
+	}
+}
+
+// queueFinishedFunction records a declaration for the next compile-unit
+// boundary checkpoint. The writer cache keeps the object resident, so the
+// checkpoint can serialize its current state without a map copy.
+func (s *instructionStore) queueFinishedFunction(function *Function) {
+	if s == nil || function == nil || !function.IsFinished() {
+		return
+	}
+	id := function.GetId()
+	if id <= 0 {
+		return
+	}
+	s.finishedFunctionsMu.Lock()
+	if s.finishedFunctions == nil {
+		s.finishedFunctions = make(map[int64]*Function)
+	}
+	s.finishedFunctions[id] = function
+	s.finishedFunctionsMu.Unlock()
+}
+
+// checkpointFinishedFunctions writes the declaration skeleton of every function
+// that finished since the previous boundary. Persisting a declaration and the
+// rows it points at (parameters, free values, CFG blocks, side-effect keys)
+// keeps a killed compile readable, and it deliberately leaves every object in
+// the writer cache: a later unit still resolves calls through the live function.
+//
+// Only the final pass re-reads declarations that were checkpointed earlier,
+// because later units can attach callers and side effects to them.
+func (s *instructionStore) checkpointFinishedFunctions(final bool) error {
+	if s == nil || s.writer == nil || s.residentCache != nil {
+		return nil
+	}
+	// A save can commit a declaration row and only then publish its persisted
+	// bit. A checkpoint that scans in that window re-inserts the same
+	// (program_name, code_id), and the UNIQUE violation rolls back every row in
+	// the checkpoint batch: that is how an interrupted compile kept 272,580
+	// ir_codes rows and zero Function rows. Settle the pending saver first so
+	// the scan observes the committed rows, then keep checkpoints serialized.
+	s.checkpointMu.Lock()
+	defer s.checkpointMu.Unlock()
+	if err := s.writer.Barrier(); err != nil {
+		return err
+	}
+
+	s.finishedFunctionsMu.Lock()
+	pending := s.finishedFunctions
+	s.finishedFunctions = nil
+	s.finishedFunctionsMu.Unlock()
+	if final {
+		s.checkpointedFunctionsMu.Lock()
+		checkpointed := make([]int64, 0, len(s.checkpointedFunctions))
+		for id := range s.checkpointedFunctions {
+			checkpointed = append(checkpointed, id)
+		}
+		s.checkpointedFunctionsMu.Unlock()
+		for _, id := range checkpointed {
+			inst, ok := s.writer.GetResident(id)
+			if !ok || utils.IsNil(inst) {
+				continue
+			}
+			if function := cachedFinishedFunction(inst); function != nil {
+				if pending == nil {
+					pending = make(map[int64]*Function)
+				}
+				pending[id] = function
+			}
+		}
+	}
+	if len(pending) == 0 {
+		return nil
+	}
+	pendingIDs := make([]int64, 0, len(pending))
+	for id := range pending {
+		pendingIDs = append(pendingIDs, id)
+	}
+
+	started := time.Now()
+	records := make([]*instructionPersistRecord, 0, len(pending)*6)
+	// Register the declarations before marshaling: if one snapshot fails, the
+	// compile continues and the final close still upserts every function.
+	s.markFunctionsCheckpointed(pendingIDs)
+	for _, function := range pending {
+		for _, id := range collectFinishedFunctionSkeletonIDs(function) {
+			// A non-final checkpoint only writes rows that are still new. The
+			// final pass upserts the last state of everything it wrote before.
+			if !final && s.isPersisted(id) {
+				continue
+			}
+			inst, ok := s.writer.GetResident(id)
+			if !ok || utils.IsNil(inst) {
+				continue
+			}
+			record, err := s.marshalInstructionRecord(inst, utils.EvictionReasonCapacityReached)
+			if err != nil {
+				releaseInstructionRecords(records)
+				return err
+			}
+			if record == nil {
+				continue
+			}
+			records = append(records, record)
+		}
+	}
+	if len(records) == 0 {
+		return nil
+	}
+	// Relation expansion would serialize the whole function body: every body
+	// instruction is still resident at this point. The skeleton roots are the
+	// only rows a declaration references on its own.
+	if err := s.saveInstructionPersistRecordsWithOptions(records, false); err != nil {
+		return err
+	}
+	progName := ""
+	if s.program != nil {
+		progName = s.program.GetProgramName()
+	}
+	log.Infof("[ssa-instruction-checkpoint] program=%s functions=%d rows=%d final=%v cost=%v",
+		progName, len(pending), len(records), final, time.Since(started))
+	return nil
+}
+
+// markFunctionsCheckpointed records declarations whose last state the final
+// close must upsert, including ones another saver already wrote as a relation.
+func (s *instructionStore) markFunctionsCheckpointed(ids []int64) {
+	if s == nil || len(ids) == 0 {
+		return
+	}
+	s.checkpointedFunctionsMu.Lock()
+	defer s.checkpointedFunctionsMu.Unlock()
+	if s.checkpointedFunctions == nil {
+		s.checkpointedFunctions = make(map[int64]struct{}, len(ids))
+	}
+	for _, id := range ids {
+		s.checkpointedFunctions[id] = struct{}{}
 	}
 }
 
@@ -516,6 +669,12 @@ func (s *instructionStore) FlushSaver() {
 func (s *instructionStore) flushCompileUnitWriter(onComplete func()) {
 	if s == nil || s.writer == nil {
 		return
+	}
+	// Declarations are the rows a killed compile must not lose. Write the ones
+	// that finished during this unit before the ordinary spill touches the
+	// cache; the objects stay resident for cross-unit resolution.
+	if err := s.checkpointFinishedFunctions(false); err != nil {
+		log.Errorf("checkpoint finished functions before unit flush: %v", err)
 	}
 	// Incremental iteration via ForEach — no full map copy (GetAll).
 	// On Hadoop with 5M instructions, GetAll allocates a 5M-entry map;
@@ -844,6 +1003,13 @@ func (s *instructionStore) Close(progress func(int)) error {
 		// respected the limit; only the final drain is exempt.
 		s.writer.BeginFinalDrain()
 
+		// Declarations checkpointed at a boundary were written before their
+		// last relations arrived. Upsert their final state before the drain
+		// deletes the resident objects.
+		if err := s.checkpointFinishedFunctions(true); err != nil {
+			log.Errorf("[ssa-instruction-checkpoint] program=%s final checkpoint failed: %v", progName, err)
+		}
+
 		// Bounded loop: continue flushing until no dirty items remain,
 		// a hard error occurs, or maxPasses is exhausted. This replaces
 		// the old fixed-two-pass approach that could not handle large
@@ -1118,6 +1284,14 @@ func (s *instructionStore) walkInstructionRecords(
 	roots []*instructionPersistRecord,
 	write func([]*instructionPersistRecord) error,
 ) error {
+	return s.walkInstructionRecordsWithOptions(roots, true, write)
+}
+
+func (s *instructionStore) walkInstructionRecordsWithOptions(
+	roots []*instructionPersistRecord,
+	expandRelations bool,
+	write func([]*instructionPersistRecord) error,
+) error {
 	type relation struct {
 		id     int64
 		reason utils.EvictionReason
@@ -1166,7 +1340,7 @@ func (s *instructionStore) walkInstructionRecords(
 		if related {
 			owned = append(owned, record.IrCode)
 		}
-		if s.writer != nil {
+		if s.writer != nil && expandRelations {
 			for _, id := range relationInstructionIDs(record.IrCode) {
 				// A queued neighbor will publish its own snapshot. Expanding
 				// it here would serialize it twice while draining a compile unit.
@@ -1244,6 +1418,14 @@ func instructionRecordBytes(rec *instructionPersistRecord) int {
 }
 
 func (s *instructionStore) saveInstructionPersistRecords(records []*instructionPersistRecord) error {
+	return s.saveInstructionPersistRecordsWithOptions(records, true)
+}
+
+// saveInstructionPersistRecordsWithOptions writes persist records.
+// expandRelations snapshots resident neighbors through the relation graph; a
+// boundary checkpoint disables it because every body instruction is still
+// resident and must not be serialized with the declaration.
+func (s *instructionStore) saveInstructionPersistRecordsWithOptions(records []*instructionPersistRecord, expandRelations bool) error {
 	// Explicit roots win over relation-only snapshots. For duplicates within
 	// the input, prefer the explicit update over the insert snapshot.
 	roots := make([]*instructionPersistRecord, 0, len(records))
@@ -1267,25 +1449,38 @@ func (s *instructionStore) saveInstructionPersistRecords(records []*instructionP
 	}
 
 	committed := make([]int64, 0, len(roots))
+	writeBatch := func(batch []*instructionPersistRecord, upsertAll bool) error {
+		return ssadb.WithIrCodeTransaction(s.db, func(tx *gorm.DB) error {
+			inserts := make([]*ssadb.IrCode, 0, len(batch))
+			var updates []*ssadb.IrCode
+			for _, record := range batch {
+				_, retry := s.incompleteWriteIDs[record.CodeID]
+				if upsertAll || record.UpdateExisting || retry {
+					updates = append(updates, record.IrCode)
+				} else {
+					inserts = append(inserts, record.IrCode)
+				}
+			}
+			if err := ssadb.SaveIrCodeBatch(tx, updates); err != nil {
+				return err
+			}
+			return ssadb.InsertIrCodes(tx, inserts, saveIrCodeInsertBatchSize)
+		})
+	}
 	saveStep := func() error {
-		return s.walkInstructionRecords(roots, func(batch []*instructionPersistRecord) error {
+		return s.walkInstructionRecordsWithOptions(roots, expandRelations, func(batch []*instructionPersistRecord) error {
 			start := time.Now()
-			err := ssadb.WithIrCodeTransaction(s.db, func(tx *gorm.DB) error {
-				inserts := make([]*ssadb.IrCode, 0, len(batch))
-				var updates []*ssadb.IrCode
-				for _, record := range batch {
-					_, retry := s.incompleteWriteIDs[record.CodeID]
-					if record.UpdateExisting || retry {
-						updates = append(updates, record.IrCode)
-					} else {
-						inserts = append(inserts, record.IrCode)
-					}
-				}
-				if err := ssadb.SaveIrCodeBatch(tx, updates); err != nil {
-					return err
-				}
-				return ssadb.InsertIrCodes(tx, inserts, saveIrCodeInsertBatchSize)
-			})
+			err := writeBatch(batch, false)
+			if err != nil && isIrCodeDuplicateKeyError(err) {
+				// Another writer published one of these rows between the
+				// marshal-time existence check and the INSERT: a relation
+				// expansion or a boundary checkpoint. INSERT cannot express
+				// "already there", so replay the batch as upserts instead of
+				// losing the whole compile to the UNIQUE index.
+				log.Warnf("[ssa-instruction-save] duplicate IR row for program=%s records=%d, retrying as upsert: %v",
+					applicationProgramName(s.program), len(batch), err)
+				err = writeBatch(batch, true)
+			}
 			if err != nil {
 				return err
 			}
@@ -1362,6 +1557,20 @@ func (s *instructionStore) logInstructionBatch(records []*instructionPersistReco
 				action, programName, record.CodeID, record.Opcode.String(), evictionReasonName(record.Reason), cost/time.Duration(len(records)))
 		}
 	}
+}
+
+// isIrCodeDuplicateKeyError reports a duplicate (program_name, code_id) write.
+// The existence check happens when the record is marshaled; between that check
+// and the INSERT, a relation expansion or a boundary checkpoint can publish the
+// same row. The batch then has to be replayed as upserts.
+func isIrCodeDuplicateKeyError(err error) bool {
+	if err == nil {
+		return false
+	}
+	text := strings.ToLower(err.Error())
+	return strings.Contains(text, "unique constraint failed") ||
+		strings.Contains(text, "duplicate entry") ||
+		strings.Contains(text, "duplicate key value violates unique constraint")
 }
 
 func releaseInstructionRecords(records []*instructionPersistRecord) {
