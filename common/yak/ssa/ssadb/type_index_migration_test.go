@@ -195,9 +195,9 @@ func exerciseMySQLIrTypeBuildFailure(t *testing.T, db *gorm.DB, program, dsn str
 		// next run start with a usable key and fail its precondition.
 		probes, err := probeTableIndexes(db, TableIrTypes)
 		require.NoError(t, err)
-		for _, probe := range probes {
-			if probe.Name == legacy || strings.HasPrefix(probe.Name, irTypeUniqueIndex) {
-				require.NoError(t, dropNamedIrTypeIndexForTest(db, probe.Name))
+		for name := range probes {
+			if name == legacy || strings.HasPrefix(name, irTypeUniqueIndex) {
+				require.NoError(t, dropNamedIrTypeIndexForTest(db, name))
 			}
 		}
 		require.NoError(t, ensureIrTypeIndexes(db))

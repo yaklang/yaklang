@@ -518,9 +518,7 @@ func exerciseOffsetsIndexUpgrade(t *testing.T, db *gorm.DB) {
 		Unique:  true,
 	}))
 
-	ddl, ok := namedIndexDefinition(db, TableIrOffsets, indexName)
-	require.True(t, ok)
-	require.NotContains(t, strings.ToUpper(ddl), "COALESCE")
+	require.False(t, offsetIndexSatisfies(t, db), "the test must start from the legacy key")
 
 	// The legacy unique index lets NULL and empty variable names coexist under
 	// an otherwise identical key; the COALESCE key rejects both.
@@ -545,9 +543,7 @@ func exerciseOffsetsIndexUpgrade(t *testing.T, db *gorm.DB) {
 			" WHERE program_name=? AND start_offset=1 AND (variable_name IS NULL OR variable_name='')", program).Scan(&keepID))
 
 	require.NoError(t, ensureUniqueIrOffsetsIndex(db))
-	ddl, ok = namedIndexDefinition(db, TableIrOffsets, indexName)
-	require.True(t, ok)
-	require.Contains(t, strings.ToUpper(ddl), "COALESCE")
+	require.True(t, offsetIndexSatisfies(t, db))
 
 	var count int64
 	require.NoError(t, db.Model(&IrOffset{}).Where("program_name = ?", program).Count(&count).Error)
@@ -559,6 +555,17 @@ func exerciseOffsetsIndexUpgrade(t *testing.T, db *gorm.DB) {
 	require.Equal(t, keepID, keptID, "the smallest id of the duplicate group must survive")
 	require.Error(t, insert(nil, 1), "the new index must reject a NULL duplicate")
 	require.NoError(t, insert(nil, 3), "distinct offsets must still be accepted")
+}
+
+// offsetIndexSatisfies reports whether the stored offsets index carries the
+// COALESCE key, read through the same probe the migration uses.
+func offsetIndexSatisfies(t *testing.T, db *gorm.DB) bool {
+	t.Helper()
+	probes, err := probeTableIndexes(db, TableIrOffsets)
+	require.NoError(t, err)
+	probe, ok := probes[irOffsetsUniqueIndex]
+	require.True(t, ok, "the offsets index is missing")
+	return irOffsetsUniqueIndexSpec(db).satisfiedByProbe(probe)
 }
 
 // exerciseRedundantIndexPrune installs one index the maintenance pass considers
@@ -693,9 +700,7 @@ func exerciseMySQLOffsetsIndexUpgrade(t *testing.T, db *gorm.DB) {
 	require.NoError(t, nativeExec(db, "ALTER TABLE "+QuoteIdent(db, TableIrOffsets)+" AUTO_INCREMENT = 1000000"))
 
 	require.NoError(t, ensureUniqueIrOffsetsIndex(db))
-	definition, ok := namedIndexDefinition(db, TableIrOffsets, indexName)
-	require.True(t, ok, "mysql: STATISTICS.EXPRESSION must expose the upgraded index")
-	require.Contains(t, strings.ToUpper(definition), "COALESCE")
+	require.True(t, offsetIndexSatisfies(t, db), "mysql: STATISTICS.EXPRESSION must expose the upgraded index")
 	require.Equal(t, int64(3), countProgram(), "two duplicate rows must be merged")
 	require.Equal(t, globalBefore-2, countAll(), "no unrelated row may be lost by the swap")
 	var keptID int64
@@ -722,17 +727,13 @@ func exerciseMySQLOffsetsIndexUpgrade(t *testing.T, db *gorm.DB) {
 	err := ensureUniqueIrOffsetsIndex(db)
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "trigger")
-	definition, ok = namedIndexDefinition(db, TableIrOffsets, indexName)
-	require.True(t, ok)
-	require.NotContains(t, strings.ToUpper(definition), "COALESCE", "a failed upgrade must keep the legacy index")
+	require.False(t, offsetIndexSatisfies(t, db), "a failed upgrade must keep the legacy index")
 	require.Equal(t, beforeFailure, countAll(), "a failed upgrade must keep every row")
 	require.NoError(t, nativeExec(db, "DROP TRIGGER IF EXISTS pr5647_offsets_guard"))
 
 	// With the trigger gone the same rows upgrade cleanly.
 	require.NoError(t, ensureUniqueIrOffsetsIndex(db))
-	definition, ok = namedIndexDefinition(db, TableIrOffsets, indexName)
-	require.True(t, ok)
-	require.Contains(t, strings.ToUpper(definition), "COALESCE")
+	require.True(t, offsetIndexSatisfies(t, db))
 	require.Equal(t, beforeFailure-1, countAll())
 
 	// Atomic single-ALTER path: a legacy index with no duplicates is replaced
@@ -742,9 +743,7 @@ func exerciseMySQLOffsetsIndexUpgrade(t *testing.T, db *gorm.DB) {
 	require.NoError(t, insert(nil, 2))
 	require.NoError(t, insert("named", 1))
 	require.NoError(t, ensureUniqueIrOffsetsIndex(db))
-	definition, ok = namedIndexDefinition(db, TableIrOffsets, indexName)
-	require.True(t, ok)
-	require.Contains(t, strings.ToUpper(definition), "COALESCE")
+	require.True(t, offsetIndexSatisfies(t, db))
 	require.Equal(t, int64(3), countProgram())
 
 	for _, name := range []string{irOffsetsUpgradeStage, irOffsetsUpgradeBackup} {
@@ -761,26 +760,24 @@ func exerciseMySQLOffsetsIndexUpgrade(t *testing.T, db *gorm.DB) {
 	require.NoError(t, insert(nil, 1))
 	require.NoError(t, insert(nil, 1))
 	require.NoError(t, insert(nil, 2))
-	originalCheck := irOffsetsPublishedIndexCheck
-	irOffsetsPublishedIndexCheck = func(*gorm.DB, string, string) (string, bool, error) {
-		return "", false, fmt.Errorf("simulated catalog outage after publish")
+	originalProbe := publishedIndexProbe
+	publishedIndexProbe = func(*gorm.DB, string) (map[string]indexProbe, error) {
+		return nil, fmt.Errorf("simulated catalog outage after publish")
 	}
 	t.Cleanup(func() {
-		irOffsetsPublishedIndexCheck = originalCheck
+		publishedIndexProbe = originalProbe
 		dropScratch()
 		_ = nativeExec(db, "DELETE FROM "+QuoteIdent(db, TableIrOffsets)+" WHERE program_name=?", program)
 	})
 	err = ensureUniqueIrOffsetsIndex(db)
-	irOffsetsPublishedIndexCheck = originalCheck
+	publishedIndexProbe = originalProbe
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "live")
 	require.Contains(t, err.Error(), "could not be re-read")
 
 	// The swap completed: the new table carries the COALESCE index and the
 	// merged rows, and a new write is immediately readable from it.
-	definition, ok = namedIndexDefinition(db, TableIrOffsets, indexName)
-	require.True(t, ok)
-	require.Contains(t, strings.ToUpper(definition), "COALESCE")
+	require.True(t, offsetIndexSatisfies(t, db))
 	require.Equal(t, int64(2), countProgram())
 	require.NoError(t, insert(nil, 3))
 	var liveRows int64
