@@ -354,7 +354,13 @@ func (b *astbuilder) buildCompositeLit(exp *gol.CompositeLitContext) ssa.Value {
 				partInit()
 			}
 		case ssa.InterfaceTypeKind:
-			// TODO
+			// An interface-typed composite literal element still carries the
+			// concrete expression: `map[string]interface{}{"f": Round}` must keep
+			// the Round function value, otherwise every yaklib export table
+			// loses the mapping between the exported name and the Go function.
+			if kvs[0].value != nil {
+				return kvs[0].value
+			}
 			obj = getUndefinedObj()
 		case ssa.AliasTypeKind:
 			alias := typ.(*ssa.AliasType)
