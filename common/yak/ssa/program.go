@@ -493,6 +493,14 @@ func (prog *Program) BuildInitFunctionsDeterministic() {
 		})
 	}
 	walk(prog)
+	if prog.GlobalVariablesBlueprint != nil {
+		prog.GlobalVariablesBlueprint.Build()
+	}
+	for p := range seen {
+		if p.GlobalVariablesBlueprint != nil {
+			p.GlobalVariablesBlueprint.Build()
+		}
+	}
 	sort.SliceStable(funcs, func(i, j int) bool {
 		ai, aj := funcs[i], funcs[j]
 		an, bn := "", ""
