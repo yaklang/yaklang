@@ -290,23 +290,11 @@ func ensureUniqueIrCodesProgramCodeIndex(db *gorm.DB) {
 	}
 }
 
-// ensureUniqueIrOffsetsIndex creates a UNIQUE INDEX for ir_offsets that treats
-// NULL variable names as empty strings, so duplicate offset INSERTs collide.
-//
-// The upgrade never leaves the table without a uniqueness guarantee:
-//
-//   - SQLite and PostgreSQL merge the rows the new key would reject and rebuild
-//     the index in one transaction, so a failure restores rows and index
-//     together.
-//   - MySQL commits DDL implicitly. With no duplicate rows it replaces the
-//     index in one atomic ALTER TABLE; with duplicates it copies the kept rows
-//     into a shadow table that already carries the new index and swaps it in by
-//     RENAME TABLE. The original table is dropped only after the new index is
-//     verified in the catalog.
-//   - A database with duplicate rows but no legacy index keeps every row: the
-//     CREATE INDEX error is returned instead of merging.
-//
-// DM keeps its dialect-specific installer, which owns this key.
+// ensureUniqueIrOffsetsIndex creates the UNIQUE INDEX for ir_offsets that treats
+// NULL variable names as empty strings, so duplicate offset INSERTs collide. The
+// upgrade never leaves the table without a uniqueness guarantee; see
+// index_strategy.go for SQLite/PostgreSQL, index_mysql.go for MySQL. DM keeps its
+// own installer.
 func ensureUniqueIrOffsetsIndex(db *gorm.DB) error {
 	if db == nil {
 		return fmt.Errorf("ensure %s: nil database", irOffsetsUniqueIndex)
@@ -321,14 +309,8 @@ const (
 	irOffsetsUpgradeBackup = "ir_offsets__coalesce_backup"
 )
 
-// irOffsetsPublishedIndexCheck re-reads the index after RENAME publishes the
-// new table. Tests replace it to simulate a catalog failure at that boundary;
-// production code leaves it at lookupNamedIndexDefinition.
-var irOffsetsPublishedIndexCheck = lookupNamedIndexDefinition
-
-// irOffsetsUniqueIndexSpec is the whole difference between this invariant and
-// the type one: the COALESCE key part, the merge that keeps the smallest id of
-// a duplicate group, and the MySQL shadow-copy table names.
+// irOffsetsUniqueIndexSpec keeps the smallest id of a duplicate group and names
+// the MySQL shadow-copy tables.
 func irOffsetsUniqueIndexSpec(db *gorm.DB) UniqueIndexSpec {
 	return UniqueIndexSpec{
 		IndexSpec: IndexSpec{
@@ -342,26 +324,12 @@ func irOffsetsUniqueIndexSpec(db *gorm.DB) UniqueIndexSpec {
 			// InnoDB key limit.
 			Prefixes: map[string]int{"program_name": 191, "file_hash": 64},
 		},
-		Expected: []KeyPart{
-			{Column: "program_name"},
-			{Column: "value_id"},
-			{Column: "file_hash"},
-			{Column: "start_offset"},
-			{Column: "end_offset"},
-			// Each dialect renders the literal differently (''::text on
-			// PostgreSQL, _utf8mb4'' on MySQL), so the expression part is
-			// matched by its function call.
-			{Contains: "coalesce("},
-		},
 		Duplicates: DuplicatesMergeOldest,
 		// Only a NULL or empty variable name can collide under the new key: the
 		// legacy index already rejected every other duplicate.
 		MergeFilter: "variable_name IS NULL OR variable_name = ''",
 		Stage:       irOffsetsUpgradeStage,
 		Backup:      irOffsetsUpgradeBackup,
-		VerifyPublished: func(db *gorm.DB, table, index string) (string, bool, error) {
-			return irOffsetsPublishedIndexCheck(db, table, index)
-		},
 	}
 }
 
