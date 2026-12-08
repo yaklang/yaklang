@@ -1,6 +1,8 @@
 package ssautil
 
 import (
+	"sort"
+
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/utils/omap"
 )
@@ -190,7 +192,13 @@ func (condition *ScopedVersionedTable[T]) Spin(
 			return true
 		}
 		res := handler(name, ver.GetValue(), origin, last)
-		for name, value := range res {
+		names := make([]string, 0, len(res))
+		for name := range res {
+			names = append(names, name)
+		}
+		sort.Strings(names)
+		for _, name := range names {
+			value := res[name]
 			if !utils.IsNil(condition.spinReplaceFilter) && condition.spinReplaceFilter(value) {
 				continue
 			}
