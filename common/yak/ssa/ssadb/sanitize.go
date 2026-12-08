@@ -8,8 +8,16 @@ import (
 	"github.com/yaklang/gorm"
 )
 
-// sanitizeStringForPG removes bytes that PostgreSQL rejects at the
-// wire-protocol level from a string. Two classes of bytes are stripped:
+// Package-wide rule: there is exactly one text-sanitizing policy for every
+// value this store persists. A caller must not sanitize a string before it
+// hands a row to GORM; sanitizePersistedStrings is the single entry point, and
+// every write path reaches it through a BeforeSave hook (or calls it directly
+// where the native insert paths bypass GORM).
+
+// sanitizePersistedString removes bytes that a database would reject from one
+// string. PostgreSQL refuses them at the wire-protocol level, MySQL and SQLite
+// store them, and the unified policy keeps the same text on every backend. Two
+// classes of bytes are stripped:
 //
 //  1. NUL bytes (\x00) — PG aborts with
 //     `pq: invalid byte sequence for encoding "UTF8": 0x00`.
@@ -24,17 +32,19 @@ import (
 // fails the scan at the compile phase with `resident items were not persisted
 // on close`.
 //
-// MySQL (utf8mb4) and SQLite tolerate these bytes, so this is a
-// PostgreSQL-only concern. SSA string constants derived from source code
-// (e.g. binary resource files parsed as constants, non-UTF-8 source files)
-// can carry these bytes; stripping them is lossless from the perspective of
-// vulnerability detection — invalid bytes are never part of valid source
-// identifiers, type names, or instruction strings, and valid multi-byte UTF-8
-// content (CJK, emoji) is preserved by strings.ToValidUTF8.
+// SSA string constants derived from source code (e.g. binary resource files
+// parsed as constants, non-UTF-8 source files) can carry these bytes; stripping
+// them is lossless from the perspective of vulnerability detection — invalid
+// bytes are never part of valid source identifiers, type names, or instruction
+// strings, and valid multi-byte UTF-8 content (CJK, emoji) is preserved by
+// strings.ToValidUTF8.
 //
-// Invalid bytes are dropped (replaced with the empty string, not U+FFFD) to
-// keep IR string equality stable across re-compiles.
-func sanitizeStringForPG(s string) string {
+// Invalid bytes are dropped (replaced with the empty string, not U+FFFD) for
+// every model, audit rows included. Dropping keeps the stored text identical to
+// the policy the IR tables already use, so a constant and the audit TmpValue
+// rendered from it persist as the same string, and no identifier gains a
+// character it never contained.
+func sanitizePersistedString(s string) string {
 	if !strings.ContainsRune(s, 0) && utf8.ValidString(s) {
 		return s
 	}
@@ -48,16 +58,19 @@ func sanitizeStringForPG(s string) string {
 	return cleaned
 }
 
-// needsSanitize reports whether a string contains bytes PG would reject
+// needsSanitize reports whether a string contains bytes the store must strip
 // (NUL or invalid UTF-8). Used as a fast path so clean strings — the common
 // case — are not copied.
 func needsSanitize(s string) bool {
 	return strings.ContainsRune(s, 0) || !utf8.ValidString(s)
 }
 
-// sanitizeStructStringsForPG uses reflection to strip PG-rejected bytes from
-// every string field (and every element of []string fields) on a struct. This
-// automatically covers newly added string fields without manual maintenance.
+// sanitizePersistedStrings strips rejected bytes from every string field (and
+// every element of []string fields) on a struct. This automatically covers
+// newly added string fields without manual maintenance, and it is the single
+// entry point for audit rows as well: AuditNode, AuditEdge, AuditResult and
+// IrIndex install BeforeSave hooks that call it, so callers never sanitize
+// before a write.
 //
 // It handles:
 //   - Top-level string fields
@@ -66,8 +79,9 @@ func needsSanitize(s string) bool {
 //     fields, so it is a no-op there)
 //   - Custom types whose underlying type is []string (e.g. StringSlice)
 //
-// It is called from BeforeSave GORM hooks on each SSA DB model.
-func sanitizeStructStringsForPG(v any) {
+// It is called from BeforeSave GORM hooks on each SSA DB model, and directly by
+// the native insert paths that bypass GORM.
+func sanitizePersistedStrings(v any) {
 	rv := reflect.ValueOf(v)
 	if rv.Kind() != reflect.Ptr {
 		return
@@ -76,11 +90,11 @@ func sanitizeStructStringsForPG(v any) {
 	if rv.Kind() != reflect.Struct {
 		return
 	}
-	sanitizeStructFieldsForPG(rv)
+	sanitizePersistedFields(rv)
 }
 
-// sanitizeStructFieldsForPG walks the struct's fields recursively.
-func sanitizeStructFieldsForPG(rv reflect.Value) {
+// sanitizePersistedFields walks the struct's fields recursively.
+func sanitizePersistedFields(rv reflect.Value) {
 	t := rv.Type()
 	for i := 0; i < rv.NumField(); i++ {
 		field := rv.Field(i)
@@ -91,30 +105,30 @@ func sanitizeStructFieldsForPG(rv reflect.Value) {
 		case reflect.String:
 			s := field.String()
 			if needsSanitize(s) {
-				field.SetString(sanitizeStringForPG(s))
+				field.SetString(sanitizePersistedString(s))
 			}
 		case reflect.Slice:
 			// Handle []string (including StringSlice which is []string)
 			if field.Type().Elem().Kind() == reflect.String {
-				sanitizeStringSliceForPG(field)
+				sanitizePersistedSlice(field)
 			}
 		case reflect.Struct:
 			// Recurse into embedded/anonymous structs only (avoid touching
 			// non-embedded value structs that we don't own).
 			if t.Field(i).Anonymous {
-				sanitizeStructFieldsForPG(field)
+				sanitizePersistedFields(field)
 			}
 		case reflect.Ptr:
 			if !field.IsNil() && field.Elem().Kind() == reflect.Struct {
-				sanitizeStructFieldsForPG(field.Elem())
+				sanitizePersistedFields(field.Elem())
 			}
 		}
 	}
 }
 
-// sanitizeStringSliceForPG strips PG-rejected bytes from every element of a
+// sanitizePersistedSlice strips PG-rejected bytes from every element of a
 // []string slice (including the StringSlice custom type).
-func sanitizeStringSliceForPG(field reflect.Value) {
+func sanitizePersistedSlice(field reflect.Value) {
 	if field.Type().Elem().Kind() != reflect.String {
 		return
 	}
@@ -123,7 +137,7 @@ func sanitizeStringSliceForPG(field reflect.Value) {
 		elem := field.Index(i)
 		s := elem.String()
 		if needsSanitize(s) {
-			elem.SetString(sanitizeStringForPG(s))
+			elem.SetString(sanitizePersistedString(s))
 		}
 	}
 }
@@ -136,27 +150,27 @@ func sanitizeStringSliceForPG(field reflect.Value) {
 // reject at the protocol level.
 
 func (r *IrCode) BeforeSave(tx *gorm.DB) error {
-	sanitizeStructStringsForPG(r)
+	sanitizePersistedStrings(r)
 	return nil
 }
 
 func (t *IrType) BeforeSave(tx *gorm.DB) error {
-	sanitizeStructStringsForPG(t)
+	sanitizePersistedStrings(t)
 	return nil
 }
 
 func (i *IrNamePool) BeforeSave(tx *gorm.DB) error {
-	sanitizeStructStringsForPG(i)
+	sanitizePersistedStrings(i)
 	return nil
 }
 
 func (c *IrConst) BeforeSave(tx *gorm.DB) error {
-	sanitizeStructStringsForPG(c)
+	sanitizePersistedStrings(c)
 	return nil
 }
 
 func (r *IrOffset) BeforeSave(tx *gorm.DB) error {
-	sanitizeStructStringsForPG(r)
+	sanitizePersistedStrings(r)
 	return nil
 }
 
@@ -164,23 +178,23 @@ func (r *IrOffset) BeforeSave(tx *gorm.DB) error {
 // rendered values, and rule text can contain invalid bytes. They are written
 // through GORM, so the hook is the only place that covers every caller.
 func (n *AuditNode) BeforeSave(tx *gorm.DB) error {
-	sanitizeStructStringsForPG(n)
+	sanitizePersistedStrings(n)
 	return nil
 }
 
 func (e *AuditEdge) BeforeSave(tx *gorm.DB) error {
-	sanitizeStructStringsForPG(e)
+	sanitizePersistedStrings(e)
 	return nil
 }
 
 func (r *AuditResult) BeforeSave(tx *gorm.DB) error {
-	sanitizeStructStringsForPG(r)
+	sanitizePersistedStrings(r)
 	return nil
 }
 
 // IrIndex.ScopeName is a rendered variable/class name. Identifiers normally
 // cannot carry NUL or invalid UTF-8, but a legacy or synthesized row can.
 func (i *IrIndex) BeforeSave(tx *gorm.DB) error {
-	sanitizeStructStringsForPG(i)
+	sanitizePersistedStrings(i)
 	return nil
 }
