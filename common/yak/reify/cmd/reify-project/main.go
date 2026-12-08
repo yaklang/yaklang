@@ -2,8 +2,9 @@
 // symbols, functions, and lazily materialised layers from the command line.
 //
 //	reify-project import /path/to/binary
-//	reify-project symbols <project-id> --contains main
-//	reify-project show <project-id> main
+//	reify-project index <project-id>
+//	reify-project show <project-id> <unit-id|name|address>
+//	reify-project lift <project-id> <unit-id|name|address> --mode lowir [--wait]
 //	reify-project stats <project-id>
 package main
 
@@ -43,6 +44,14 @@ func main() {
 		err = runFunctions(args)
 	case "show":
 		err = runShow(args)
+	case "index":
+		err = runIndex(args)
+	case "lift":
+		err = runLift(args)
+	case "job":
+		err = runJobCommand(args)
+	case "worker":
+		err = runWorkerCommand(args)
 	case "source":
 		err = runSource(args)
 	case "ssair":
@@ -73,7 +82,12 @@ usage:
   reify-project sections <project-id> [--json]
   reify-project symbols <project-id> [--name N|--contains S] [--kind K] [--imported|--local] [--limit N] [--cursor C] [--json]
   reify-project functions <project-id> [--name N|--contains S] [--limit N] [--cursor C] [--json]
-  reify-project show <project-id> <name|address> [--json]
+  reify-project index <project-id> [--name N|--contains S] [--offset N|--cursor C] [--limit N] [--json]
+  reify-project show <project-id> <unit-id|name|address> [--include layout,xrefs] [--json]
+  reify-project lift <project-id> <unit-id|name|address> --mode asm|lowir|source|ssair|all [--wait] [--json]
+  reify-project lift --job <job-id> [--wait] [--json]
+  reify-project job status|wait|result|cancel|list <project-id> [<job-id>] [--json]
+  reify-project worker run|start|status|stop --store DIR [--project ID] [--once]
   reify-project source <project-id> <name|address> [--refresh] [--json]
   reify-project ssair <project-id> <name|address> [--json]
   reify-project address <project-id> <address> [--json]
@@ -364,62 +378,6 @@ func runFunctions(args []string) error {
 	}
 	if page.NextCursor != "" {
 		fmt.Println("next_cursor:", page.NextCursor)
-	}
-	return nil
-}
-
-func runShow(args []string) error {
-	flags, common, err := parseCommon("show", args)
-	if err != nil {
-		return err
-	}
-	handle, rest, err := withProject(common, flags.Args(), true)
-	if err != nil {
-		return err
-	}
-	defer handle.Close()
-	if len(rest) != 1 {
-		return errors.New("show needs a project id and a function name or address")
-	}
-	started := time.Now()
-	view, err := handle.FunctionDetail(context.Background(), rest[0])
-	if err != nil {
-		return err
-	}
-	elapsed := time.Since(started)
-	if common.json {
-		payload := map[string]any{
-			"view":        view,
-			"elapsed_ms":  elapsed.Milliseconds(),
-			"peak_rss_kb": peakRSSKB(),
-		}
-		return printJSON(payload)
-	}
-	fmt.Printf("function:  %s @ 0x%x (size %d, boundary %s)\n", view.Function.Name, view.Function.Address,
-		view.Function.Size, view.Function.Boundary)
-	fmt.Printf("assembly:  %d instructions, %d bytes decoded, %d bytes text (parse %d ms)\n", view.Assembly.InstructionCount,
-		view.Assembly.ByteCount, view.Assembly.TextSize, view.Assembly.ParseMillis)
-	fmt.Printf("lowir:     %d blocks, %d instructions, %d values (parse %d ms)\n", view.LowIR.BlockCount,
-		view.LowIR.InstructionCount, view.LowIR.ValueCount, view.LowIR.ParseMillis)
-	fmt.Printf("query:     %d ms, cache_hit=%v\n", elapsed.Milliseconds(), view.CacheHit)
-	if rss := peakRSSKB(); rss > 0 {
-		fmt.Printf("peak rss:  %s\n", humanBytes(rss*1024))
-	}
-	fmt.Println("\n--- assembly ---")
-	fmt.Print(view.Assembly.Text)
-	fmt.Println("\n--- lowir ---")
-	for _, instruction := range view.LowIR.Instructions {
-		fmt.Printf("  b%-3d 0x%-10x %s\n", instruction.BlockID, instruction.Address, instruction.Text)
-	}
-	if len(view.LowIR.Calls) > 0 {
-		fmt.Println("\n--- calls ---")
-		for _, call := range view.LowIR.Calls {
-			fmt.Printf("  0x%-10x -> %s", call.InstructionSequence, call.Target)
-			if call.TargetAddress != 0 {
-				fmt.Printf(" (0x%x)", call.TargetAddress)
-			}
-			fmt.Println()
-		}
 	}
 	return nil
 }

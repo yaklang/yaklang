@@ -17,6 +17,12 @@ var (
 	ErrUnsupportedSchema = errors.New("reify project: unsupported schema version")
 	// ErrInvalidProjectID reports an id that is not a sha256 hex digest.
 	ErrInvalidProjectID = errors.New("reify project: invalid project id")
+	// ErrReadOnly reports a write request on a read-only project handle.
+	ErrReadOnly = errors.New("reify project: project is read-only")
+	// ErrJobNotFound reports an unknown background parse handle.
+	ErrJobNotFound = errors.New("reify project: parse job not found")
+	// ErrJobConflict reports an active parse claim for the same function.
+	ErrJobConflict = errors.New("reify project: parse job already active")
 )
 
 // QueryError reports a rejected query argument. It is separate from a missing

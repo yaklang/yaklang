@@ -52,7 +52,7 @@ func (p *Project) Source(ctx context.Context, ref string, opts ...ViewOption) (*
 	if err := p.ensure(ctx, fn, LayerSource); err != nil {
 		return nil, err
 	}
-	text, _, parseMillis, err := readDerivedView(ctx, p.read, fn.ID, p.options.analyzerVersion, "source", "default")
+	text, _, parseMillis, err := readDerivedView(ctx, p.read, fn.ID, p.options.analyzerVersion, p.options.loaderVersion, "source", "default")
 	if err != nil {
 		return nil, err
 	}
@@ -80,6 +80,9 @@ func (p *Project) SSAIR(ctx context.Context, ref string) (*TextView, error) {
 }
 
 func (p *Project) deleteView(ctx context.Context, functionID int64, view, optionsKey string) error {
+	if p.write == nil {
+		return ErrReadOnly
+	}
 	p.writeMu.Lock()
 	defer p.writeMu.Unlock()
 	if _, err := p.write.ExecContext(ctx, `DELETE FROM derived_views WHERE function_id = ? AND view = ? AND options_key = ?`,

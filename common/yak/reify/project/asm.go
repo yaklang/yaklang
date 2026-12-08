@@ -113,12 +113,17 @@ func hexByteCount(field string) (int, bool) {
 }
 
 func writeASMArtifact(ctx context.Context, tx *sql.Tx, binaryID, functionID int64, analyzerVersion, loaderVersion string, result *AnalyzeResult, elapsedMillis int64) error {
-	var exists int
-	err := tx.QueryRowContext(ctx, `SELECT 1 FROM asm_artifacts WHERE function_id = ?`, functionID).Scan(&exists)
+	var existingAnalyzer, existingLoader string
+	err := tx.QueryRowContext(ctx, `SELECT analyzer_version, loader_version FROM asm_artifacts WHERE function_id = ?`, functionID).
+		Scan(&existingAnalyzer, &existingLoader)
 	if err == nil {
-		return nil
-	}
-	if !errors.Is(err, sql.ErrNoRows) {
+		if existingAnalyzer == analyzerVersion && existingLoader == loaderVersion {
+			return nil
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM asm_artifacts WHERE function_id = ?`, functionID); err != nil {
+			return fmt.Errorf("reify project: replace stale assembly artifact: %w", err)
+		}
+	} else if !errors.Is(err, sql.ErrNoRows) {
 		return fmt.Errorf("reify project: read assembly state: %w", err)
 	}
 
@@ -164,7 +169,7 @@ func writeASMArtifact(ctx context.Context, tx *sql.Tx, binaryID, functionID int6
 	return nil
 }
 
-func readASM(ctx context.Context, db *sql.DB, fn Function) (*ASMView, error) {
+func readASM(ctx context.Context, db *sql.DB, fn Function, analyzerVersion, loaderVersion string) (*ASMView, error) {
 	var (
 		artifactID       int64
 		instructionCount int
@@ -174,7 +179,8 @@ func readASM(ctx context.Context, db *sql.DB, fn Function) (*ASMView, error) {
 		parseMillis      int64
 	)
 	err := db.QueryRowContext(ctx, `SELECT a.id, a.instruction_count, a.byte_count, a.text_size, a.text_sha256, a.parse_millis
-		FROM asm_artifacts a WHERE a.function_id = ?`, fn.ID).
+		FROM asm_artifacts a WHERE a.function_id = ? AND a.analyzer_version = ? AND a.loader_version = ?`,
+		fn.ID, analyzerVersion, loaderVersion).
 		Scan(&artifactID, &instructionCount, &byteCount, &textSize, &digest, &parseMillis)
 	if err != nil {
 		return nil, fmt.Errorf("reify project: read assembly artifact: %w", err)

@@ -274,6 +274,11 @@ func writeBaseMetadata(ctx context.Context, db *sql.DB, meta *metadata, path str
 	if _, err := tx.ExecContext(ctx, `DELETE FROM binaries`); err != nil {
 		return fmt.Errorf("reify project: clear base layer: %w", err)
 	}
+	// Bulk-load the base tables first and build the lookup indexes once. On a
+	// 143k-symbol binary the per-row index maintenance is several seconds.
+	if err := setBaseIndexes(ctx, tx, false); err != nil {
+		return err
+	}
 
 	now := nowMillis()
 	var entry any
@@ -348,10 +353,60 @@ func writeBaseMetadata(ctx context.Context, db *sql.DB, meta *metadata, path str
 		}
 	}
 
+	if err := setBaseIndexes(ctx, tx, true); err != nil {
+		return err
+	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("reify project: commit import: %w", err)
 	}
 	return nil
+}
+
+func setBaseIndexes(ctx context.Context, tx *sql.Tx, create bool) error {
+	statements := []string{
+		`idx_symbols_name`, `idx_symbols_mangled`, `idx_symbols_address`, `idx_symbols_kind`,
+		`idx_symbols_name_order`, `idx_symbols_mangled_order`,
+		`idx_functions_address`, `idx_functions_name`, `idx_functions_mangled`,
+	}
+	for _, name := range statements {
+		statement := `DROP INDEX IF EXISTS ` + name
+		if create {
+			statement = indexDefinition(name)
+			if statement == "" {
+				continue
+			}
+			statement = `CREATE INDEX IF NOT EXISTS ` + statement
+		}
+		if _, err := tx.ExecContext(ctx, statement); err != nil {
+			return fmt.Errorf("reify project: rebuild base index %s: %w", name, err)
+		}
+	}
+	return nil
+}
+
+func indexDefinition(name string) string {
+	switch name {
+	case "idx_symbols_name":
+		return `idx_symbols_name ON symbols(binary_id, name)`
+	case "idx_symbols_mangled":
+		return `idx_symbols_mangled ON symbols(binary_id, mangled)`
+	case "idx_symbols_address":
+		return `idx_symbols_address ON symbols(binary_id, address)`
+	case "idx_symbols_kind":
+		return `idx_symbols_kind ON symbols(binary_id, kind, imported)`
+	case "idx_symbols_name_order":
+		return `idx_symbols_name_order ON symbols(binary_id, name, imported, id)`
+	case "idx_symbols_mangled_order":
+		return `idx_symbols_mangled_order ON symbols(binary_id, mangled, imported, id)`
+	case "idx_functions_address":
+		return `idx_functions_address ON functions(binary_id, address)`
+	case "idx_functions_name":
+		return `idx_functions_name ON functions(binary_id, name)`
+	case "idx_functions_mangled":
+		return `idx_functions_mangled ON functions(binary_id, mangled)`
+	default:
+		return ""
+	}
 }
 
 func boolToInt(value bool) int {

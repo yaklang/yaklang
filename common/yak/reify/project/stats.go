@@ -3,6 +3,7 @@ package project
 import (
 	"context"
 	"fmt"
+	"strings"
 )
 
 // Stats reports counts and logical layer volumes.
@@ -25,18 +26,22 @@ func (p *Project) Stats(ctx context.Context) (*Stats, error) {
 		{`SELECT COUNT(*) FROM symbols WHERE binary_id = ?`, &stats.Symbols},
 		{`SELECT COUNT(*) FROM functions WHERE binary_id = ?`, &stats.Functions},
 		{`SELECT COUNT(*) FROM relocations WHERE binary_id = ?`, &stats.Relocations},
-		{`SELECT COUNT(*) FROM asm_artifacts WHERE binary_id = ?`, &stats.AssemblyArtifacts},
-		{`SELECT COUNT(*) FROM lowir_artifacts WHERE binary_id = ?`, &stats.LowIRArtifacts},
-		{`SELECT COUNT(*) FROM lowir_blocks b JOIN lowir_artifacts a ON a.id = b.artifact_id WHERE a.binary_id = ?`, &stats.LowIRBlocks},
-		{`SELECT COUNT(*) FROM lowir_instructions i JOIN lowir_artifacts a ON a.id = i.artifact_id WHERE a.binary_id = ?`, &stats.LowIRInstructions},
-		{`SELECT COUNT(*) FROM lowir_memory_accesses m JOIN lowir_artifacts a ON a.id = m.artifact_id WHERE a.binary_id = ?`, &stats.MemoryAccesses},
-		{`SELECT COUNT(*) FROM lowir_calls c JOIN lowir_artifacts a ON a.id = c.artifact_id WHERE a.binary_id = ?`, &stats.Calls},
-		{`SELECT COUNT(*) FROM derived_views WHERE binary_id = ? AND view = 'source'`, &stats.SourceViews},
+		{`SELECT COUNT(*) FROM asm_artifacts WHERE binary_id = ? AND analyzer_version = ? AND loader_version = ?`, &stats.AssemblyArtifacts},
+		{`SELECT COUNT(*) FROM lowir_artifacts WHERE binary_id = ? AND analyzer_version = ? AND loader_version = ?`, &stats.LowIRArtifacts},
+		{`SELECT COUNT(*) FROM lowir_blocks b JOIN lowir_artifacts a ON a.id = b.artifact_id WHERE a.binary_id = ? AND a.analyzer_version = ? AND a.loader_version = ?`, &stats.LowIRBlocks},
+		{`SELECT COUNT(*) FROM lowir_instructions i JOIN lowir_artifacts a ON a.id = i.artifact_id WHERE a.binary_id = ? AND a.analyzer_version = ? AND a.loader_version = ?`, &stats.LowIRInstructions},
+		{`SELECT COUNT(*) FROM lowir_memory_accesses m JOIN lowir_artifacts a ON a.id = m.artifact_id WHERE a.binary_id = ? AND a.analyzer_version = ? AND a.loader_version = ?`, &stats.MemoryAccesses},
+		{`SELECT COUNT(*) FROM lowir_calls c JOIN lowir_artifacts a ON a.id = c.artifact_id WHERE a.binary_id = ? AND a.analyzer_version = ? AND a.loader_version = ?`, &stats.Calls},
+		{`SELECT COUNT(*) FROM derived_views WHERE binary_id = ? AND view = 'source' AND analyzer_version = ? AND loader_version = ?`, &stats.SourceViews},
 		{`SELECT COUNT(*) FROM payload_blobs`, &stats.PayloadBlobs},
 		{`SELECT COUNT(*) FROM payload_chunks`, &stats.PayloadChunks},
 	}
 	for _, count := range counts {
-		if err := p.read.QueryRowContext(ctx, count.query, p.binary.ID).Scan(count.dest); err != nil {
+		args := []any{p.binary.ID}
+		if strings.Contains(count.query, "analyzer_version = ?") {
+			args = append(args, p.options.analyzerVersion, p.options.loaderVersion)
+		}
+		if err := p.read.QueryRowContext(ctx, count.query, args...).Scan(count.dest); err != nil {
 			return nil, fmt.Errorf("reify project: count layer rows: %w", err)
 		}
 	}

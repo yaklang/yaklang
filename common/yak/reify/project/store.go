@@ -15,6 +15,9 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/yaklang/yaklang/common/yak/reify/core"
+	"github.com/yaklang/yaklang/common/yak/reify/loader"
 )
 
 // Store is a directory of project databases, one file per binary sha256.
@@ -177,7 +180,15 @@ func (s *Store) OpenID(ctx context.Context, projectID string, opts ...Option) (*
 		}
 		return nil, fmt.Errorf("reify project: stat project: %w", err)
 	}
-	return s.openProject(ctx, dbPath, matched, newOptions(opts...))
+	cfg := newOptions(opts...)
+	if cfg.readOnly {
+		// A read-only screen must not take the writer lock. Upgrade an old
+		// database once, then reopen without a writer.
+		if err := ensureSchema(dbPath); err != nil {
+			return nil, err
+		}
+	}
+	return s.openProject(ctx, dbPath, matched, cfg)
 }
 
 // Reimport refreshes base metadata from the stored source path or the given
@@ -270,11 +281,63 @@ func validateProjectID(id string) (string, error) {
 }
 
 func (s *Store) openProject(ctx context.Context, dbPath, projectID string, cfg options) (*Project, error) {
+	if cfg.readOnly {
+		return s.openProjectReadOnly(ctx, dbPath, projectID, cfg)
+	}
 	writer, err := openWriter(dbPath)
 	if err != nil {
 		return nil, err
 	}
 	return s.openProjectWithWriter(ctx, writer, dbPath, projectID, cfg)
+}
+
+// ensureSchema upgrades an old database before a read-only open. A v2 database
+// costs one reader open plus a PRAGMA read; only an old database takes the
+// writer lock for the migration.
+func ensureSchema(dbPath string) error {
+	reader, err := openReader(dbPath)
+	if err != nil {
+		return err
+	}
+	version, versionErr := userVersion(reader)
+	reader.Close()
+	if versionErr != nil {
+		return versionErr
+	}
+	if version == SchemaVersion {
+		return nil
+	}
+	writer, err := openWriter(dbPath)
+	if err != nil {
+		return err
+	}
+	defer writer.Close()
+	return migrate(writer)
+}
+
+func (s *Store) openProjectReadOnly(ctx context.Context, dbPath, projectID string, cfg options) (*Project, error) {
+	reader, err := openReader(dbPath)
+	if err != nil {
+		return nil, err
+	}
+	p := &Project{
+		store:     s,
+		dbPath:    dbPath,
+		projectID: projectID,
+		read:      reader,
+		options:   cfg,
+		flights:   make(map[flightKey]*flight),
+		readOnly:  true,
+	}
+	if err := p.load(ctx); err != nil {
+		p.Close()
+		return nil, err
+	}
+	if err := p.alignVersions(ctx); err != nil {
+		p.Close()
+		return nil, err
+	}
+	return p, nil
 }
 
 func (s *Store) openProjectWithWriter(ctx context.Context, writer *sql.DB, dbPath, projectID string, cfg options) (*Project, error) {
@@ -355,14 +418,25 @@ func upsertProjectInfo(ctx context.Context, db *sql.DB, digest string, cfg optio
 	return nil
 }
 
-// alignVersions invalidates every derived layer when the analyzer or loader
-// version recorded in the database differs from the requested one.
+// alignVersions reconciles the stored cache version with the requested one.
+// Analyzer upgrades no longer delete every derived row: reads carry the current
+// analyzer version, so only the functions touched after the upgrade rebuild.
+// A loader upgrade changes the base metadata itself and requires Reimport.
 func (p *Project) alignVersions(ctx context.Context) error {
-	if p.info.AnalyzerVersion == p.options.analyzerVersion && p.info.LoaderVersion == p.options.loaderVersion {
+	if p.info.LoaderVersion != p.options.loaderVersion {
+		if p.readOnly {
+			p.cacheStale = true
+			return nil
+		}
+		return fmt.Errorf("%w: base metadata was built by loader %s, this build uses %s; call Reimport",
+			ErrSourceUnavailable, p.info.LoaderVersion, p.options.loaderVersion)
+	}
+	if p.info.AnalyzerVersion == p.options.analyzerVersion {
 		return nil
 	}
-	if err := clearDerived(ctx, p.write); err != nil {
-		return err
+	if p.readOnly {
+		p.cacheStale = true
+		return nil
 	}
 	if err := upsertProjectInfo(ctx, p.write, p.projectID, p.options); err != nil {
 		return err
@@ -372,6 +446,7 @@ func (p *Project) alignVersions(ctx context.Context) error {
 		return err
 	}
 	p.info = info
+	p.cacheStale = true
 	return nil
 }
 
@@ -398,15 +473,23 @@ func clearDerived(ctx context.Context, db *sql.DB) error {
 	return nil
 }
 
+func (p *Project) metadataDB() *sql.DB {
+	if p.write != nil {
+		return p.write
+	}
+	return p.read
+}
+
 func (p *Project) load(ctx context.Context) error {
-	version, err := userVersion(p.write)
+	db := p.metadataDB()
+	version, err := userVersion(db)
 	if err != nil {
 		return err
 	}
 	if version != SchemaVersion {
 		return fmt.Errorf("%w: database has v%d, this build reads v%d", ErrUnsupportedSchema, version, SchemaVersion)
 	}
-	info, err := readProjectInfo(ctx, p.write)
+	info, err := readProjectInfo(ctx, db)
 	if err != nil {
 		return fmt.Errorf("reify project: read project info: %w", err)
 	}
@@ -416,7 +499,7 @@ func (p *Project) load(ctx context.Context) error {
 	if info.ProjectID != p.projectID {
 		return fmt.Errorf("reify project: database %s identifies project %s, want %s", p.dbPath, info.ProjectID, p.projectID)
 	}
-	binary, err := readBinary(ctx, p.write, p.projectID)
+	binary, err := readBinary(ctx, db, p.projectID)
 	if err != nil {
 		return fmt.Errorf("reify project: read binary metadata: %w", err)
 	}
@@ -449,14 +532,26 @@ type Project struct {
 	write     *sql.DB
 	read      *sql.DB
 
-	options options
-	info    ProjectInfo
-	binary  BinaryInfo
+	options    options
+	info       ProjectInfo
+	binary     BinaryInfo
+	readOnly   bool
+	cacheStale bool
 
 	writeMu sync.Mutex
 	mu      sync.Mutex
 	flights map[flightKey]*flight
 	closed  bool
+
+	artifactMu    sync.Mutex
+	artifactUse   sync.Mutex
+	artifact      *core.Artifact
+	artifactStamp sourceStamp
+}
+
+type sourceStamp struct {
+	size    int64
+	modTime int64
 }
 
 // ID reports the project id, the binary sha256.
@@ -467,6 +562,13 @@ func (p *Project) Info() ProjectInfo { return p.info }
 
 // Binary reports the imported binary metadata.
 func (p *Project) Binary() BinaryInfo { return p.binary }
+
+// CacheStale reports whether the stored analyzer version differs from this
+// handle. Reads still miss per layer; the flag lets a caller show why.
+func (p *Project) CacheStale() bool { return p.cacheStale }
+
+// ReadOnly reports whether this handle has a writer.
+func (p *Project) ReadOnly() bool { return p.readOnly }
 
 // DatabasePath reports the project database file path.
 func (p *Project) DatabasePath() string { return p.dbPath }
@@ -484,8 +586,17 @@ func (p *Project) Close() error {
 	p.closed = true
 	p.mu.Unlock()
 	var first error
+	p.artifactMu.Lock()
+	artifact := p.artifact
+	p.artifact = nil
+	p.artifactMu.Unlock()
+	if artifact != nil {
+		if err := artifact.Close(); err != nil {
+			first = err
+		}
+	}
 	if p.read != nil {
-		if err := p.read.Close(); err != nil {
+		if err := p.read.Close(); err != nil && first == nil {
 			first = err
 		}
 	}
@@ -495,4 +606,41 @@ func (p *Project) Close() error {
 		}
 	}
 	return first
+}
+
+// sourceArtifact returns one immutable image for this project. The artifact is
+// reused across function parses; the stamp check rejects a replaced source
+// instead of silently decoding different bytes.
+func (p *Project) sourceArtifact(ctx context.Context) (*core.Artifact, error) {
+	info, err := os.Stat(p.binary.SourcePath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, fmt.Errorf("%w: %s", ErrSourceUnavailable, p.binary.SourcePath)
+		}
+		return nil, fmt.Errorf("reify project: stat source: %w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("%w: %s is not a regular file", ErrSourceUnavailable, p.binary.SourcePath)
+	}
+	if p.binary.SourceSize > 0 && info.Size() != p.binary.SourceSize {
+		return nil, fmt.Errorf("%w: %s changed size (%d != %d); call Reimport",
+			ErrSourceUnavailable, p.binary.SourcePath, info.Size(), p.binary.SourceSize)
+	}
+	stamp := sourceStamp{size: info.Size(), modTime: info.ModTime().UnixNano()}
+	p.artifactMu.Lock()
+	defer p.artifactMu.Unlock()
+	if p.artifact != nil && p.artifactStamp == stamp {
+		return p.artifact, nil
+	}
+	if p.artifact != nil {
+		_ = p.artifact.Close()
+		p.artifact = nil
+	}
+	artifact, err := loader.Default.OpenFile(ctx, p.binary.SourcePath)
+	if err != nil {
+		return nil, fmt.Errorf("reify project: open binary for parse: %w", err)
+	}
+	p.artifact = artifact
+	p.artifactStamp = stamp
+	return artifact, nil
 }

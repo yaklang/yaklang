@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 )
 
@@ -12,6 +13,16 @@ import (
 // for a shallower layer that arrives while a deeper parse runs waits for that
 // parse instead of starting a second one.
 func (p *Project) ensure(ctx context.Context, fn *Function, layer Layer) error {
+	if p.write == nil {
+		has, err := p.hasLayer(ctx, fn.ID, layer)
+		if err != nil {
+			return err
+		}
+		if has {
+			return nil
+		}
+		return ErrReadOnly
+	}
 	group := "code"
 	if layer == LayerSource {
 		group = "source"
@@ -72,12 +83,23 @@ func (p *Project) runFlight(ctx context.Context, fn *Function, f *flight, key fl
 	p.mu.Unlock()
 
 	started := time.Now()
-	result, err := p.options.analyzer.Analyze(ctx, AnalyzeRequest{
+	request := AnalyzeRequest{
 		BinaryPath: p.binary.SourcePath,
 		SourceSize: p.binary.SourceSize,
 		Function:   *fn,
 		Layer:      target,
-	})
+	}
+	if target != LayerSource {
+		artifact, err := p.sourceArtifact(ctx)
+		if err != nil {
+			p.finishFlight(f, key, err)
+			return err
+		}
+		request.Artifact = artifact
+		p.artifactUse.Lock()
+		defer p.artifactUse.Unlock()
+	}
+	result, err := p.options.analyzer.Analyze(ctx, request)
 	if err == nil {
 		elapsed := time.Since(started).Milliseconds()
 		err = p.persistAnalysis(ctx, fn, result, elapsed)
@@ -101,19 +123,19 @@ func (p *Project) hasLayer(ctx context.Context, functionID int64, layer Layer) (
 	)
 	switch layer {
 	case LayerAssembly:
-		query = `SELECT 1 FROM asm_artifacts WHERE function_id = ? AND analyzer_version = ?`
+		query = `SELECT 1 FROM asm_artifacts WHERE function_id = ? AND analyzer_version = ? AND loader_version = ?`
 		arg = p.options.analyzerVersion
 	case LayerLowIR:
-		query = `SELECT 1 FROM lowir_artifacts WHERE function_id = ? AND analyzer_version = ?`
+		query = `SELECT 1 FROM lowir_artifacts WHERE function_id = ? AND analyzer_version = ? AND loader_version = ?`
 		arg = p.options.analyzerVersion
 	case LayerSource:
-		query = `SELECT 1 FROM derived_views WHERE function_id = ? AND view = 'source' AND options_key = 'default' AND analyzer_version = ?`
+		query = `SELECT 1 FROM derived_views WHERE function_id = ? AND view = 'source' AND options_key = 'default' AND analyzer_version = ? AND loader_version = ?`
 		arg = p.options.analyzerVersion
 	default:
 		return false, fmt.Errorf("reify project: unknown layer %d", layer)
 	}
 	var exists int
-	err := p.read.QueryRowContext(ctx, query, functionID, arg).Scan(&exists)
+	err := p.read.QueryRowContext(ctx, query, functionID, arg, p.options.loaderVersion).Scan(&exists)
 	if err == nil {
 		return true, nil
 	}
@@ -156,19 +178,59 @@ func (p *Project) persistAnalysis(ctx context.Context, fn *Function, result *Ana
 	return nil
 }
 
-// resolveSymbolAddress looks up a call target in the base symbol table.
-func resolveSymbolAddress(tx *sql.Tx, binaryID int64, name string) (uint64, error) {
-	if name == "" {
-		return 0, nil
+// resolveSymbolAddresses resolves the distinct call targets of one function in
+// a few batched queries. The old per-call query scanned every symbol in the
+// binary when SQLite chose the address index, which made a 1646-call function
+// take hundreds of seconds before the first row was committed.
+func resolveSymbolAddresses(ctx context.Context, tx *sql.Tx, binaryID int64, targets map[string]struct{}) (map[string]uint64, error) {
+	addresses := make(map[string]uint64, len(targets))
+	if len(targets) == 0 {
+		return addresses, nil
 	}
-	var address uint64
-	err := tx.QueryRow(`SELECT address FROM symbols WHERE binary_id = ? AND (name = ? OR mangled = ?) AND address != 0
-		ORDER BY imported ASC, id ASC LIMIT 1`, binaryID, name, name).Scan(&address)
-	if errors.Is(err, sql.ErrNoRows) {
-		return 0, nil
+	names := make([]string, 0, len(targets))
+	for name := range targets {
+		if name != "" {
+			names = append(names, name)
+		}
 	}
-	if err != nil {
-		return 0, fmt.Errorf("reify project: resolve call target %s: %w", name, err)
+	const chunkSize = 400
+	for start := 0; start < len(names); start += chunkSize {
+		end := start + chunkSize
+		if end > len(names) {
+			end = len(names)
+		}
+		chunk := names[start:end]
+		placeholders := strings.Repeat("?,", len(chunk))
+		placeholders = placeholders[:len(placeholders)-1]
+		args := make([]any, 0, len(chunk)+1)
+		args = append(args, binaryID)
+		for _, name := range chunk {
+			args = append(args, name)
+		}
+		for _, column := range []string{"name", "mangled"} {
+			query := fmt.Sprintf(`SELECT %s, address FROM symbols WHERE binary_id = ? AND %s IN (%s) AND address != 0
+				ORDER BY imported ASC, id ASC`, column, column, placeholders)
+			rows, err := tx.QueryContext(ctx, query, args...)
+			if err != nil {
+				return nil, fmt.Errorf("reify project: resolve call targets: %w", err)
+			}
+			for rows.Next() {
+				var name string
+				var address uint64
+				if err := rows.Scan(&name, &address); err != nil {
+					rows.Close()
+					return nil, fmt.Errorf("reify project: scan call target: %w", err)
+				}
+				if _, exists := addresses[name]; !exists {
+					addresses[name] = address
+				}
+			}
+			if err := rows.Err(); err != nil {
+				rows.Close()
+				return nil, fmt.Errorf("reify project: resolve call targets: %w", err)
+			}
+			rows.Close()
+		}
 	}
-	return address, nil
+	return addresses, nil
 }

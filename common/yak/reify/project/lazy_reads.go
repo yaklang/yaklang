@@ -26,7 +26,7 @@ func (p *Project) Assembly(ctx context.Context, ref string) (*ASMView, error) {
 	if err := p.ensure(ctx, fn, LayerAssembly); err != nil {
 		return nil, err
 	}
-	view, err := readASM(ctx, p.read, *fn)
+	view, err := readASM(ctx, p.read, *fn, p.options.analyzerVersion, p.options.loaderVersion)
 	if err != nil {
 		return nil, err
 	}
@@ -49,7 +49,7 @@ func (p *Project) LowIR(ctx context.Context, ref string) (*LowIRView, error) {
 	if err := p.ensure(ctx, fn, LayerLowIR); err != nil {
 		return nil, err
 	}
-	view, err := readLowIR(ctx, p.read, *fn)
+	view, err := readLowIR(ctx, p.read, *fn, p.options.analyzerVersion, p.options.loaderVersion)
 	if err != nil {
 		return nil, err
 	}
@@ -71,11 +71,11 @@ func (p *Project) FunctionDetail(ctx context.Context, ref string) (*FunctionView
 	if err := p.ensure(ctx, fn, LayerLowIR); err != nil {
 		return nil, err
 	}
-	assembly, err := readASM(ctx, p.read, *fn)
+	assembly, err := readASM(ctx, p.read, *fn, p.options.analyzerVersion, p.options.loaderVersion)
 	if err != nil {
 		return nil, err
 	}
-	lowIR, err := readLowIR(ctx, p.read, *fn)
+	lowIR, err := readLowIR(ctx, p.read, *fn, p.options.analyzerVersion, p.options.loaderVersion)
 	if err != nil {
 		return nil, err
 	}

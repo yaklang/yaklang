@@ -17,6 +17,9 @@ type AnalyzeRequest struct {
 	SourceSize int64
 	Function   Function
 	Layer      Layer
+	// Artifact is an optional already-open image. A worker holds one artifact
+	// per project so a 100MB+ binary is not re-parsed for every function.
+	Artifact *core.Artifact
 }
 
 // AnalyzeResult is the parsed payload. AssemblyText is filled for the assembly
@@ -45,11 +48,15 @@ func (defaultAnalyzer) Analyze(ctx context.Context, req AnalyzeRequest) (*Analyz
 	if req.Layer == LayerSource {
 		return analyzeSource(ctx, req)
 	}
-	artifact, err := loader.Default.OpenFile(ctx, req.BinaryPath)
-	if err != nil {
-		return nil, fmt.Errorf("reify project: open binary for parse: %w", err)
+	artifact := req.Artifact
+	if artifact == nil {
+		opened, err := loader.Default.OpenFile(ctx, req.BinaryPath)
+		if err != nil {
+			return nil, fmt.Errorf("reify project: open binary for parse: %w", err)
+		}
+		defer opened.Close()
+		artifact = opened
 	}
-	defer artifact.Close()
 
 	region, err := artifact.RegionAt(req.Function.Address, req.Function.Size)
 	if err != nil {
