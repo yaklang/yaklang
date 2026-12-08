@@ -94,7 +94,7 @@ func qualitySamples() []qualitySample {
 		// RTTI to the base classes. The this views union into one layout: every
 		// field below is a top-level member of the class, and the observed
 		// access proves the member is touched.
-		{name: "node-environment", binaryEnv: "REIFY_NODE_BINARY", function: "_ZN4node11Environment6GetNowEv", size: 3272, expectedTotal: 103, partial: true, classScope: true, maxRecovered: 100, fields: []expectedField{
+		{name: "node-environment", binaryEnv: "REIFY_NODE_BINARY", function: "_ZN4node11Environment6GetNowEv", size: 3272, expectedTotal: 103, partial: true, classScope: true, maxRecovered: 102, fields: []expectedField{
 			{offset: 8, size: 56, kind: structrecover.KindStruct, name: "hash_to_module_map"},
 			{offset: 64, size: 24, kind: structrecover.KindStruct, name: "evp_md_cache"},
 			{offset: 88, size: 56, kind: structrecover.KindStruct, name: "alias_to_md_id_map"},
@@ -134,6 +134,7 @@ func qualitySamples() []qualitySample {
 			{offset: 1688, size: 32, kind: structrecover.KindStruct, name: "coverage_directory_"},
 			{offset: 1720, size: 32, kind: structrecover.KindStruct, name: "cpu_prof_dir_"},
 			{offset: 1752, size: 32, kind: structrecover.KindStruct, name: "cpu_prof_name_"},
+			{offset: 1784, size: 8, kind: structrecover.KindInt, unsigned: true, name: "cpu_prof_interval_"},
 			{offset: 1792, size: 8, kind: structrecover.KindPointer, name: "heap_profiler_connection_"},
 			{offset: 1800, size: 32, kind: structrecover.KindStruct, name: "heap_prof_dir_"},
 			{offset: 1832, size: 32, kind: structrecover.KindStruct, name: "heap_prof_name_"},
@@ -172,9 +173,11 @@ func qualitySamples() []qualitySample {
 			{offset: 2408, size: 16, kind: structrecover.KindStruct, name: "handle_wrap_queue_"},
 			{offset: 2424, size: 16, kind: structrecover.KindStruct, name: "req_wrap_queue_"},
 			{offset: 2440, size: 4, kind: structrecover.KindInt, name: "handle_cleanup_waiting_"},
+			{offset: 2444, size: 4, kind: structrecover.KindInt, name: "request_waiting_"},
 			{offset: 2448, size: 84, kind: structrecover.KindStruct, name: "enabled_debug_list_"},
 			{offset: 2536, size: 24, kind: structrecover.KindStruct, name: "contexts_"},
 			{offset: 2560, size: 24, kind: structrecover.KindStruct, name: "extra_linked_bindings_"},
+			{offset: 2584, size: 40, kind: structrecover.KindStruct, name: "extra_linked_bindings_mutex_"},
 			{offset: 2624, size: 24, kind: structrecover.KindStruct, name: "at_exit_functions_"},
 			{offset: 2648, size: 24, kind: structrecover.KindStruct, name: "native_immediates_"},
 			{offset: 2672, size: 40, kind: structrecover.KindStruct, name: "native_immediates_threadsafe_mutex_"},
