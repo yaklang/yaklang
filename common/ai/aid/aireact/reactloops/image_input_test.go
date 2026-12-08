@@ -8,6 +8,7 @@ import (
 	"image/color"
 	"image/png"
 	"io"
+	"math/rand"
 	"os"
 	"path/filepath"
 	"strings"
@@ -21,6 +22,7 @@ import (
 	"github.com/yaklang/yaklang/common/ai/aid/aiprojection"
 	"github.com/yaklang/yaklang/common/ai/aid/aitool"
 	"github.com/yaklang/yaklang/common/ai/aispec"
+	"github.com/yaklang/yaklang/common/schema"
 	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
 	"google.golang.org/protobuf/proto"
 )
@@ -249,6 +251,9 @@ func TestDuplicateTimelineImageIsChargedAndExpandedOnce(t *testing.T) {
 	require.NotNil(t, snapshot)
 	require.Len(t, snapshot.inputs, 1, "the same derived image is sent once")
 	require.Len(t, snapshot.references, 2, "both Timeline references remain observable")
+	require.Equal(t, 1, strings.Count(snapshot.caption, "Attached image 1:"), "the first reference must be attached with its number")
+	require.NotContains(t, snapshot.caption, "Attached image 0:")
+	require.Contains(t, snapshot.caption, fmt.Sprintf("Image 1 is also referenced at timeline_item=%d", view.Images[1].TimelineItemID))
 
 	projectedPrompt := aiprojection.DedupeImageMarkers(aiprojection.PruneImageMarkers(view.PromptText(), snapshot.selectedImageIDs))
 	require.Equal(t, 1, strings.Count(projectedPrompt, marker))
@@ -519,4 +524,91 @@ func TestSubAgentImageCatalogAfterSessionRestore(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "parent-session", reopened.Owner())
 	require.Len(t, reopened.Snapshot(), 1)
+}
+
+func TestPrepareImagesUsesResolvedEstimatorAndReportsUsage(t *testing.T) {
+	var usageEvents []*schema.AiOutputEvent
+	loop, cfg := imageTestLoop(t, &ypb.AIImageInputConfig{Mode: "native"},
+		aicommon.WithEventHandler(func(event *schema.AiOutputEvent) {
+			if event.Type == schema.EVENT_TYPE_STRUCTURED && event.NodeId == "image_context" &&
+				bytes.Contains(event.Content, []byte(`"state":"usage"`)) {
+				usageEvents = append(usageEvents, event)
+			}
+		}))
+	loop.requestModelConfig = &ypb.AIModelConfig{
+		ModelName: "org/GLM-5.3-Flash",
+		Provider:  &ypb.ThirdPartyApplicationConfig{Type: "openai"},
+	}
+	img := imageFixture(t, 1)
+	cfg.Timeline.PushTextWithImages(cfg.AcquireId(), "[screenshot]: current dialog", img)
+	view := aicommon.RenderTimelineFrozenOpenWithOptions(cfg.Timeline, aicommon.TimelinePromptOptions{ImageMarkers: true})
+
+	snapshot, err := loop.prepareImages(context.Background(), view.Images, view.PromptText(), nil)
+	require.NoError(t, err)
+	require.NotNil(t, snapshot)
+	require.Equal(t, aimedia.EstimatorGrid28, snapshot.estimator)
+	require.Equal(t, "profile", snapshot.estimatorSource)
+	require.Equal(t, "zhipu", snapshot.estimatorVendor)
+	require.EqualValues(t, 705, snapshot.imageTokens, "1024x512 on the measured grid28 profile")
+
+	loop.imagePrompt = snapshot
+	resp := aicommon.NewAIResponse(nil)
+	defer resp.Close()
+	loop.recordImageUsage(resp)
+	resp.SetUsageInfo(&aispec.ChatUsage{PromptTokens: 900})
+	require.Len(t, usageEvents, 1)
+	require.Equal(t, "grid28", usageEvents[0].GetContentJSONPath("$.image_token_estimator"))
+	require.Equal(t, "profile", usageEvents[0].GetContentJSONPath("$.estimator_source"))
+	require.Equal(t, "zhipu", usageEvents[0].GetContentJSONPath("$.estimator_vendor"))
+	require.Equal(t, "705", usageEvents[0].GetContentJSONPath("$.image_tokens_estimated"))
+	require.Equal(t, "900", usageEvents[0].GetContentJSONPath("$.actual_input_tokens"))
+	require.Equal(t, "1", usageEvents[0].GetContentJSONPath("$.attached_images"))
+}
+
+func imageNoiseFixture(t *testing.T, width, height int) *aimedia.Image {
+	t.Helper()
+	pixels := image.NewRGBA(image.Rect(0, 0, width, height))
+	rng := rand.New(rand.NewSource(int64(width*1000 + height)))
+	_, err := rng.Read(pixels.Pix)
+	require.NoError(t, err)
+	var raw bytes.Buffer
+	require.NoError(t, png.Encode(&raw, pixels))
+	img, err := aimedia.FromBytes(context.Background(), raw.Bytes(), "image/png")
+	require.NoError(t, err)
+	return img
+}
+
+func TestPrepareImagesDerivesSmallerViewAndRetainsOriginal(t *testing.T) {
+	ctx := context.Background()
+	loop, cfg := imageTestLoop(t, &ypb.AIImageInputConfig{Mode: "native"})
+	catalog, err := cfg.GetImageCatalog()
+	require.NoError(t, err)
+	original, err := catalog.Register(ctx, "large-capture", imageNoiseFixture(t, 1600, 1200))
+	require.NoError(t, err)
+	originalRaw, err := original.Image.Bytes(ctx)
+	require.NoError(t, err)
+	cfg.Timeline.PushTextWithImages(cfg.AcquireId(), "[screenshot]: large capture", original.Image)
+	view := aicommon.RenderTimelineFrozenOpenWithOptions(cfg.Timeline, aicommon.TimelinePromptOptions{ImageMarkers: true})
+
+	snapshot, err := loop.prepareImages(ctx, view.Images, view.PromptText(), nil)
+	require.NoError(t, err)
+	require.NotNil(t, snapshot)
+	require.Len(t, snapshot.inputs, 1)
+	require.Less(t, snapshot.imageBytes, int64(4*((len(originalRaw)+2)/3)), "the delivered image must be smaller than the original")
+	require.LessOrEqual(t, snapshot.imageBytes, int64(4*((aimedia.DefaultDeliveryMaxBytes+2)/3))+1024)
+
+	decoded, _, err := image.Decode(bytes.NewReader(snapshot.inputs[0].Data))
+	require.NoError(t, err)
+	require.LessOrEqual(t, max(decoded.Bounds().Dx(), decoded.Bounds().Dy()), 1536)
+	require.Equal(t, 1600, catalog.Snapshot()[0].Image.Width)
+	require.Equal(t, 1200, catalog.Snapshot()[0].Image.Height)
+	retained, err := catalog.Snapshot()[0].Image.Bytes(ctx)
+	require.NoError(t, err)
+	require.Equal(t, originalRaw, retained, "prepareImages must never mutate the retained original")
+
+	loop.actions.Set(aicommon.ContextCompressionAction, loopAction_CompressContext)
+	result := buildImagePrompt(t, loop)
+	require.Equal(t, aicommon.LoopPromptModeNormal, result.Mode, "image-level compression must not trigger prompt/Timeline compression")
+	require.NotNil(t, loop.imagePrompt)
+	require.Len(t, loop.imagePrompt.inputs, 1)
 }
