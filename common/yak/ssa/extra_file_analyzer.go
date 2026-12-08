@@ -243,6 +243,13 @@ func (*PreHandlerBase) CompileUnitDependencies(fs fi.FileSystem, units []*Compil
 	return nil
 }
 
+// CompileUnitDependencyGraphComplete defaults to false: frontends without a
+// complete static import graph must not have compilation pruned to entry
+// reachability. Languages with import scanners override this to true.
+func (*PreHandlerBase) CompileUnitDependencyGraphComplete() bool {
+	return false
+}
+
 func NewPreHandlerBase(fs ...initHanlderFunc) *PreHandlerBase {
 	builder := &PreHandlerBase{
 		InitHandlerOnce: sync.Once{},

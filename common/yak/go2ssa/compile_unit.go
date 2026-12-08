@@ -129,6 +129,10 @@ func scanGoPackageName(src string) string {
 	return match[1]
 }
 
+// CompileUnitDependencyGraphComplete reports a complete static graph: directory
+// imports resolve through go.mod module paths.
+func (*SSABuilder) CompileUnitDependencyGraphComplete() bool { return true }
+
 // CompileUnitDependencies extracts Go import edges by resolving each import path
 // against a module-rooted path index built from go.mod files.
 func (*SSABuilder) CompileUnitDependencies(fs filesys_interface.FileSystem, units []*ssa.CompileUnit) []ssa.UnitRef {

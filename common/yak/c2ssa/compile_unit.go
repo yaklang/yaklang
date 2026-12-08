@@ -13,6 +13,10 @@ import (
 // extension (e.g. `#include "util"`).
 var cIncludeExtCandidates = []string{".h", ".hpp", ".hxx", ".c", ".cc", ".cpp", ".cxx"}
 
+// CompileUnitDependencyGraphComplete reports a complete static graph: every
+// #include resolves to the unit that owns the included file.
+func (*SSABuilder) CompileUnitDependencyGraphComplete() bool { return true }
+
 // CompileUnitDependencies extracts C/C++ #include edges by resolving include
 // paths against a file/path index. An include resolves to the unit that owns
 // the referenced file; quoted includes are also tried relative to the
