@@ -11,7 +11,7 @@ import (
 	_ "github.com/yaklang/gorm/dialects/sqlite"
 )
 
-func TestSanitizeStringForPG(t *testing.T) {
+func TestSanitizePersistedString(t *testing.T) {
 	tests := []struct {
 		name     string
 		input    string
@@ -56,7 +56,7 @@ func TestSanitizeStringForPG(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result := sanitizeStringForPG(tt.input)
+			result := sanitizePersistedString(tt.input)
 			assert.Equal(t, tt.expected, result)
 			assert.False(t, strings.ContainsRune(result, 0), "result must not contain NUL byte")
 			assert.True(t, utf8.ValidString(result), "result must be valid UTF-8")
@@ -65,11 +65,11 @@ func TestSanitizeStringForPG(t *testing.T) {
 
 	// Fast path: clean strings should be returned as-is (same pointer)
 	clean := "no nulls here"
-	result := sanitizeStringForPG(clean)
+	result := sanitizePersistedString(clean)
 	assert.Equal(t, clean, result)
 }
 
-func TestSanitizeStructStringsForPG_IrCode(t *testing.T) {
+func TestSanitizePersistedStrings_IrCode(t *testing.T) {
 	ir := &IrCode{
 		ProgramName:        "test\x00program",
 		Name:               "func\x00name",
@@ -83,7 +83,7 @@ func TestSanitizeStructStringsForPG_IrCode(t *testing.T) {
 		Variable:           StringSlice{"var\x001", "var2", "var\x003"},
 	}
 
-	sanitizeStructStringsForPG(ir)
+	sanitizePersistedStrings(ir)
 
 	assert.NotContains(t, ir.ProgramName, "\x00")
 	assert.Equal(t, "testprogram", ir.ProgramName)
@@ -100,33 +100,33 @@ func TestSanitizeStructStringsForPG_IrCode(t *testing.T) {
 	assert.Equal(t, StringSlice{"var1", "var2", "var3"}, ir.Variable)
 }
 
-func TestSanitizeStructStringsForPG_IrType(t *testing.T) {
+func TestSanitizePersistedStrings_IrType(t *testing.T) {
 	ir := &IrType{
 		ProgramName: "test\x00prog",
 		String:      "type\x00name",
 	}
-	sanitizeStructStringsForPG(ir)
+	sanitizePersistedStrings(ir)
 	assert.Equal(t, "testprog", ir.ProgramName)
 	assert.Equal(t, "typename", ir.String)
 }
 
-func TestSanitizeStructStringsForPG_IrNamePool(t *testing.T) {
+func TestSanitizePersistedStrings_IrNamePool(t *testing.T) {
 	pool := &IrNamePool{
 		ProgramName: "prog\x00name",
 		Name:        "var\x00iable",
 	}
-	sanitizeStructStringsForPG(pool)
+	sanitizePersistedStrings(pool)
 	assert.Equal(t, "progname", pool.ProgramName)
 	assert.Equal(t, "variable", pool.Name)
 }
 
-func TestSanitizeStructStringsForPG_IrOffset(t *testing.T) {
+func TestSanitizePersistedStrings_IrOffset(t *testing.T) {
 	offset := &IrOffset{
 		ProgramName:  "test\x00prog",
 		VariableName: "var\x00name",
 		FileHash:     "hash\x00123",
 	}
-	sanitizeStructStringsForPG(offset)
+	sanitizePersistedStrings(offset)
 	assert.Equal(t, "testprog", offset.ProgramName)
 	assert.Equal(t, "varname", offset.VariableName)
 	assert.Equal(t, "hash123", offset.FileHash)
@@ -207,7 +207,7 @@ func TestBeforeSaveHookStripsNUL_UpsertIrCode(t *testing.T) {
 // UTF-8 byte sequences (the 0xa0 / 0xe8 0x07 0x10 patterns observed in real
 // scans) are stripped from every string field on IrCode, while valid multi-byte
 // UTF-8 (CJK, emoji) is preserved.
-func TestSanitizeStructStringsForPG_InvalidUTF8_IrCode(t *testing.T) {
+func TestSanitizePersistedStrings_InvalidUTF8_IrCode(t *testing.T) {
 	ir := &IrCode{
 		ProgramName:        "test\xa0program",
 		Name:               "func\xe8\x07\x10name",
@@ -221,7 +221,7 @@ func TestSanitizeStructStringsForPG_InvalidUTF8_IrCode(t *testing.T) {
 		Variable:           StringSlice{"var\xa01", "var2", "var\xe8\x07\x103"},
 	}
 
-	sanitizeStructStringsForPG(ir)
+	sanitizePersistedStrings(ir)
 
 	// 0xa0 is a lone continuation byte → stripped entirely.
 	// 0xe8 0x07 0x10 → 0xe8 is the invalid 3-byte leader, stripped; 0x07 0x10
@@ -245,7 +245,7 @@ func TestSanitizeStructStringsForPG_InvalidUTF8_IrCode(t *testing.T) {
 // TestSanitizeStringForPG_PreservesValidUTF8 is a focused regression guard:
 // the sanitizer must only strip *invalid* bytes, never legitimate multi-byte
 // UTF-8 content that source code legitimately contains.
-func TestSanitizeStringForPG_PreservesValidUTF8(t *testing.T) {
+func TestSanitizePersistedString_PreservesValidUTF8(t *testing.T) {
 	cases := []string{
 		"你好世界",                         // 4 CJK chars
 		"hello \xf0\x9f\x98\x80 world", // emoji
@@ -254,7 +254,7 @@ func TestSanitizeStringForPG_PreservesValidUTF8(t *testing.T) {
 		"\xe4\xb8\xad\xe6\x96\x87",     // 中文
 	}
 	for _, s := range cases {
-		result := sanitizeStringForPG(s)
+		result := sanitizePersistedString(s)
 		assert.Equal(t, s, result, "valid UTF-8 must be preserved: %q", s)
 		assert.True(t, utf8.ValidString(result))
 	}

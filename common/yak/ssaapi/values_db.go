@@ -2,7 +2,6 @@ package ssaapi
 
 import (
 	"context"
-	"strings"
 	"sync"
 	"time"
 
@@ -19,17 +18,6 @@ const (
 	MAXTime         = time.Millisecond * 500
 	MaxPathElements = 10
 )
-
-// sanitizeAuditNodeString makes source-derived text safe for UTF-8 databases.
-// Some repositories contain truncated multibyte sequences or non-UTF-8 bytes;
-// PostgreSQL rejects those values and dbcache stops persisting later batches.
-func sanitizeAuditNodeString(value string) string {
-	value = strings.ToValidUTF8(value, "�")
-	// NUL is valid UTF-8, so ToValidUTF8 keeps it. PostgreSQL rejects any
-	// text containing 0x00 at the wire-protocol level, which aborts the whole
-	// audit-node batch. Drop it so both dialects persist the same text.
-	return strings.ReplaceAll(value, "\x00", "")
-}
 
 type Dtype int
 
@@ -194,7 +182,7 @@ func (g *DBGraph) getOrCreateNode(value *Value, isEntry ...bool) (*ssadb.AuditNo
 
 	setTmpValue := func(an *ssadb.AuditNode, v *Value) {
 		R := value.GetRange()
-		an.TmpValue = sanitizeAuditNodeString(yakunquote.TryUnquote(value.String()))
+		an.TmpValue = yakunquote.TryUnquote(value.String())
 		if R != nil {
 			editor := R.GetEditor()
 			if editor == nil {
