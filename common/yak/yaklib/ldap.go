@@ -4,9 +4,8 @@ import (
 	"github.com/yaklang/yaklang/common/utils/bruteutils"
 )
 
-// ldap structs returned to scripts by ldap.Login and the returned *ldap.Conn:
-// Conn.Add, Conn.Modify and Conn.Search.
-//yak:reflect-keep type:github.com/go-ldap/ldap.Conn
+// ldap request/result structs reached from *ldap.Conn methods
+// (Conn.Add/Conn.Modify/Conn.Search).
 //yak:reflect-keep type:github.com/go-ldap/ldap.AddRequest
 //yak:reflect-keep type:github.com/go-ldap/ldap.ModifyRequest
 //yak:reflect-keep type:github.com/go-ldap/ldap.SearchResult

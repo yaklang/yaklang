@@ -1,5 +1,30 @@
 package yakgit
 
+// Second-hop go-git values: these are returned by methods of the first-hand
+// object model (Commit/Tree/Change/Patch) instead of the export table itself.
+//yak:reflect-keep type:github.com/go-git/go-git/v5/plumbing.Hash
+//yak:reflect-keep type:github.com/go-git/go-git/v5/plumbing.ObjectType
+
+// go-git object-model iterators/collections returned by Commit.Tree, Tree.Diff,
+// File.Contents and FileStat lookups.
+//yak:reflect-keep type:github.com/go-git/go-git/v5/plumbing/object.Tree
+//yak:reflect-keep type:github.com/go-git/go-git/v5/plumbing/object.File
+//yak:reflect-keep type:github.com/go-git/go-git/v5/plumbing/object.FileIter
+//yak:reflect-keep type:github.com/go-git/go-git/v5/plumbing/object.FileStat
+//yak:reflect-keep type:github.com/go-git/go-git/v5/plumbing/object.FileStats
+//yak:reflect-keep type:github.com/go-git/go-git/v5/plumbing/object.Changes
+
+// merkletrie diff actions returned by Change.Action.
+//yak:reflect-keep type:github.com/go-git/go-git/v5/utils/merkletrie.Action
+
+// openpgp entities and packets reachable from Commit.Verify.
+//yak:reflect-keep type:github.com/ProtonMail/go-crypto/openpgp.Entity
+//yak:reflect-keep type:github.com/ProtonMail/go-crypto/openpgp.Identity
+//yak:reflect-keep type:github.com/ProtonMail/go-crypto/openpgp.Key
+//yak:reflect-keep type:github.com/ProtonMail/go-crypto/openpgp.Subkey
+//yak:reflect-keep type:github.com/ProtonMail/go-crypto/openpgp/packet.Config
+//yak:reflect-keep type:github.com/ProtonMail/go-crypto/openpgp/packet.Signature
+
 var Exports = map[string]any{
 	"SetProxy": SetProxy,
 

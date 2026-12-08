@@ -422,10 +422,6 @@ func execWatchStderr(i string, timeout float64, f func(raw []byte) bool) error {
 	return nil
 }
 
-// os.ProcessState is exposed through *exec.Cmd.ProcessState, an exported struct
-// field scripts read; they call ExitCode()/Success() on it.
-//yak:reflect-keep type:os.ProcessState
-
 // 系统命令执行导出接口
 var ExecExports = map[string]interface{}{
 	// 创建命令

@@ -155,18 +155,33 @@ YAK_REFLECT_PRUNE_REPORT=/tmp/prune-report.json YAK_REFLECT_GOLDEN_COMPARE=/tmp/
 
 | 来源 | 内容 |
 | :--- | :--- |
-| Source 1 | `yaklang.New().GetFntable()` 的实时脚本 API 签名闭包：全局函数返回值、回调参数、方法返回值（`-depth` 限制跳数，**不爬取结构体字段**），并把脚本可见接口解析到仓库内具体实现（`types.Implements`） |
+| Source 1 | `yaklang.New().GetFntable()` 的实时脚本 API 签名闭包（**四层有界自动发现**，见下节），并把脚本可见接口解析到仓库内具体实现（`types.Implements`） |
 | Source 2 | 与代码同址（co-located）的源码指令：`//yak:reflect-keep`、`//yak:reflect-keep <rule>`、`//yak:reflect-deny`、`//yak:reflect-deny-pkg [subtree]` |
 | Source 3 | GORM 模型 Hook 扫描（`BeforeSave`/`BeforeCreate`/`AfterSave`/`TableName`…，防止 `unreachable method called` 崩溃） |
 
 **`tools/` 中零业务/三方硬编码**：生成器不出现任何 yak 业务包名或第三方模块名。Source 1 的边界墙完全由通用规则 + 仓库内自声明构成：
 
-| 边界墙规则 | 匹配 |
-| :--- | :--- |
-| 生成产物 | `*/parser`、`*/parser/*` |
-| Go internal 包 | `*/internal`、`*/internal/*` |
-| 第三方模块 | 首段含 `.` 且不属于本仓库 `go.mod` 模块的外部导入路径（`go-rod`、`gopacket`、`antlr/v4`、`grpc`、`javajive`、`excelize`… 自动拦截，无需点名）；Go 标准库首段无 `.`，因此 `time`/`net/http` 等仍自动派生 |
-| 仓库内自声明 | 包内 `//yak:reflect-deny-pkg`（精确包）或 `//yak:reflect-deny-pkg subtree`（含子包） |
+| 规则 | 匹配 | 行为 |
+| :--- | :--- | :--- |
+| 生成产物（硬阻断） | `*/parser`、`*/parser/*` | 永远阻断，第一手签名也不放行 |
+| Go internal 包（硬阻断） | `*/internal`、`*/internal/*` | 永远阻断 |
+| 仓库内自声明（硬阻断） | 包内 `//yak:reflect-deny-pkg`（精确包）/`//yak:reflect-deny-pkg subtree`（含子包） | 永远阻断；显式 `//yak:reflect-keep` 可覆盖 |
+| 第三方模块（软边界） | 首段含 `.` 且不属于本仓库 `go.mod` 模块的外部导入路径（Go 标准库首段无 `.`，`time`/`net/http` 等始终自动派生） | **第一手签名点名** → 保留类型本身、停止展开；**从外部类型内部或结构体字段到达**（`fromExternal`/`fromStructField`）→ 阻断，除非该类型有显式 `//yak:reflect-keep` |
+| 外部结构体字段 | 外部 struct 的导出字段 | 永不爬取，避免 `*rod.Page`、`*grpc.ClientConn` 等三方句柄仅因字段出现而进入白名单 |
+
+#### Source 1 四层自动发现策略（Go 公共契约自动派生）
+
+生成器从全局表出发，按四层**有界**闭包自动发现脚本可见的 Go 公共契约，因此绝大多数「脚本会读到/调用」的类型不再需要手写 `//yak:reflect-keep`：
+
+| 层 | 规则 | 典型例子 |
+| :--- | :--- | :--- |
+| ① 函数签名 | 全局函数**没有 receiver**，`In(0)` 是真实参数（回调参数同样展开）；只有具体类型的方法值 `T.Method(i).Type` 才把 `In(0)` 当 receiver 跳过。返回值/参数按 `-depth` 限制跳数 | `func(cb func(*T))` 里的 `T` |
+| ② 接口契约 | `reflect` 报告的接口方法类型**没有 receiver**，`In(0)` 是真实参数；非平凡接口再解析仓库内具体实现（经结构体字段到达的接口只保留接口契约，不解析实现） | `http.RoundTripper.RoundTrip(*http.Request)` |
+| ③ 导出结构体字段 | 闭包内（配置深度 `-depth` 内）**仓库内/Go 标准库** struct 的导出字段，字段类型深度 +1 并标记 `fromStructField`；字段层是有界的一跳读取（字段类型在配置深度之外即为终点） | `exec.Cmd.ProcessState` → `os.ProcessState`、`LowhttpResponse.TraceInfo`、`SnapshotResult.RefMap`、`RAGSystem.VectorStore` → `SQLiteVectorStoreHNSW` |
+| ④ 第一手三方签名 | 当**仓库内/标准库**的函数或方法签名**直接点名**第三方类型时，保留该类型本身，但**在外部边界停止展开**；外部类型的方法/字段不会把更深层的三方类型拖进白名单 | `html.Node`、`ldap.Conn`、`excelize.File`、`process.Process`、`object.Commit` |
+
+因此「第二跳」三方类型（如 `regexp2.Match` 来自 `regexp2.Regexp.FindNextMatch`、`excelize.Cols` 来自 `*excelize.File` 的方法、`protoreflect.Value` 来自 `ProtoReflect()`）仍需在「暴露它的仓库包装层」显式声明。
+
 
 ### 与代码同址的指令（co-located declarations）
 
@@ -183,7 +198,17 @@ YAK_REFLECT_PRUNE_REPORT=/tmp/prune-report.json YAK_REFLECT_GOLDEN_COMPARE=/tmp/
 
 指令行出现内联原因（`# ...`、`-- ...`、`: ...`）、多余 token 或非法规则时，生成器会直接报 `file:line` 错误。
 
-显式 `//yak:reflect-keep` **始终优先于**边界墙与 `//yak:reflect-deny-pkg`。因此第三方类型只能由“把它暴露给脚本”的 `common/` 包装层显式声明，例如 `common/yak/yaklib/js.go`（`goja`）、`common/schema/reflect_keep.go`（`gorm`）、`common/utils/fileparser/excelparser/reflect_keep.go`（`excelize`）、`common/utils/yakgit/reflect_keep.go`（`go-git`）、`common/geo/mmdb.go`（`maxminddb`）等；规则较多的包装层（`yakgit`、`sysproc`、`excelparser`、`schema`、`cybertunnel/tpb`）使用零代码 `reflect_keep.go`；引擎内部包则在自身目录（`common/yak/ssa/doc.go`、`common/syntaxflow/sf/doc.go`、`common/yakgrpc/ypb/doc.go`、`common/yak/antlr4yak/doc.go`、`common/lowtun/netstack/gvisor/doc.go`、`common/yak/typescript/frontend/ast/doc.go`）声明 `//yak:reflect-deny-pkg`。
+显式 `//yak:reflect-keep` **始终优先于**边界墙与 `//yak:reflect-deny-pkg`。三层自动发现之后仍然需要的「第二跳」三方类型/包规则，只能由“把它暴露给脚本”的 `common/` 包装层显式声明，例如 `common/yak/yaklib/js.go`（`goja`）、`common/schema/reflect_keep.go`（`gorm`）、`common/geo/mmdb.go`（`maxminddb` 的 `Networks`）等。
+
+#### 指令放置规则（export map 优先）
+
+指令必须与该暴露**同址**，并遵循固定的放置顺序（`grep -rn 'yak:reflect-' common/` 是唯一出处）：
+
+1. **包内已有 export map**（`var Exports` / `var ExcelExports` / `var LdapExports` …）→ 把指令放在**该 export map 的正上方**：人类可读的原因用普通 `//` 注释写在上方，纯指令行紧贴 export map 声明，**不要再新建 `reflect_keep.go`**（例如 `common/utils/yakgit/exports.go`、`common/utils/fileparser/excelparser/exports.go`）；
+2. **包内没有 export map**（纯模型/工具包，如 `common/utils/sysproc`、`common/schema`、`common/cybertunnel/tpb`）→ 使用零代码 `reflect_keep.go` 集中声明；
+3. 只保留**类型声明本身**（会随类型走）→ 直接写在 `type Foo` 声明上方（本 PR 后这类指令已全部由四层自动发现取代）。
+
+引擎内部包则在自身目录（`common/yak/ssa/doc.go`、`common/syntaxflow/sf/doc.go`、`common/yakgrpc/ypb/doc.go`、`common/yak/antlr4yak/doc.go`、`common/lowtun/netstack/gvisor/doc.go`、`common/yak/typescript/frontend/ast/doc.go`）声明 `//yak:reflect-deny-pkg`。
 
 ```bash
 grep -rn 'yak:reflect-' common/ | wc -l   # 所有保留/拒绝决策的唯一出处
@@ -288,6 +313,8 @@ FilterReachableKeepRules(rules []KeepRule, keptByRule map[string]int) (reachable
 | `yak-stock-slim` | 0 | 185,768,880 | 177.16 | 75,341,276 | 71.85 |
 | `yak-tier2-slim` | 2,780 | 184,784,208 | 176.22 | 75,192,895 | 71.71 |
 | **`yak-allowlist-slim`（`--strict-keep`）** | **36,403** | **168,075,632** | **160.29** | **71,066,223** | **67.77** |
+
+> 本工作区（无 `gzip_embed` 资源包，`-trimpath -ldflags "-s -w"`）用 718 条四层自动发现 Keep 复测：Full **223,384,144 B（213.03 MiB，较 506 条基线 +962,720 B / +0.43%，裁剪 65,143 个方法）**，Slim **172,057,008 B（164.08 MiB，较基线 +966,816 B / +0.56%，裁剪 34,190 个方法）**；两次 `--strict-keep` 均为 `unreachable_keep_rules: []`，且 506 条既有规则 100% 仍被覆盖（仅 `archive/zip.Reader` 从「自动派生」改为「显式第二跳指令」）。
 
 相对 `stock`：Full **-28.98 MiB (-12.4%)**，Slim **-17.62 MiB (-9.9%)**；相对 `tier2`：Full **-18.93 MiB**，Slim **-16.49 MiB**。两次 release 链接的 `unreachable_keep_rules` 均为 `[]`。
 

@@ -244,8 +244,7 @@ func (e UnknownDatabaseTypeError) Error() string {
 		e.DatabaseType)
 }
 
-// maxminddb structs returned to scripts by mmdb.Open and Reader.Networks.
-//yak:reflect-keep type:github.com/oschwald/maxminddb-golang.Reader
+// maxminddb Networks is returned from the Reader.Networks method.
 //yak:reflect-keep type:github.com/oschwald/maxminddb-golang.Networks
 
 // Open takes a string path to a file and returns a Reader struct or an error.

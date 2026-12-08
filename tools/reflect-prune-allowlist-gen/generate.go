@@ -103,7 +103,12 @@ type Stats struct {
 	SeenTypes       int
 	InterfaceImpls  int
 	Interfaces      int
-	Notes           []string
+	// ExternalFirstHand counts third-party types kept because an in-repo/stdlib
+	// function or method signature names them directly (expansion stops there).
+	ExternalFirstHand int
+	// StructFields counts exported struct fields expanded on in-repo/stdlib types.
+	StructFields int
+	Notes        []string
 }
 
 // RuleCount returns the number of rules in the document.
@@ -397,9 +402,14 @@ func buildSections(rules []Rule) []*Section {
 			Source: SourceSignature,
 			Title:  "Source 1: script-engine API signature closure",
 			Comment: []string{
-				"Derived from yaklang.New().GetFntable(): global functions plus their return",
-				"value, callback parameter and (bounded) method-return types. Struct fields",
-				"are intentionally NOT crawled, so implementation internals cannot leak in.",
+				"Derived from yaklang.New().GetFntable() with four bounded layers:",
+				"  1) global functions, callback parameters and (bounded) method-return types;",
+				"  2) imported interfaces (method signatures, no receiver at In(0));",
+				"  3) exported struct fields of in-repo/stdlib structs (script-visible field reads);",
+				"  4) FIRST-HAND third-party types named directly by an in-repo/stdlib",
+				"     signature. Expansion stops at the external boundary: a third-party",
+				"     method return / struct field never pulls in a second-hop module type",
+				"     (those stay explicit //yak:reflect-keep directives).",
 			},
 		},
 	}
@@ -474,7 +484,10 @@ func (a *Allowlist) Render() string {
 	b.WriteString("# fails the link listing any unreachable/dead entry, so dead rules never ship.\n")
 	b.WriteString("#\n")
 	b.WriteString("# Sources (all of them live in this repository, no external corpus):\n")
-	b.WriteString("#   Source 1: script-engine API signature closure (GetFntable, bounded method returns)\n")
+	b.WriteString("#   Source 1: script-engine API signature closure (GetFntable), four bounded layers:\n")
+	b.WriteString("#             global signatures -> interface contracts -> exported struct fields of\n")
+	b.WriteString("#             in-repo/stdlib structs -> FIRST-HAND third-party signatures (expansion\n")
+	b.WriteString("#             stops at the external boundary)\n")
 	b.WriteString("#   Source 2: //yak:reflect-keep / //yak:reflect-deny / //yak:reflect-deny-pkg directives\n")
 	b.WriteString("#   Source 3: GORM model hook scanner\n")
 	b.WriteString("#\n")
@@ -545,6 +558,8 @@ func (a *Allowlist) PrintVerbose(w io.Writer) {
 	}
 	fmt.Fprintf(w, "  reflection closure: %d types, %d interfaces, %d interface impls, %d trivial interfaces skipped\n",
 		a.Stats.SeenTypes, a.Stats.Interfaces, a.Stats.InterfaceImpls, a.Stats.SkippedTrivial)
+	fmt.Fprintf(w, "  discovery layers: %d exported struct fields expanded, %d first-hand third-party types\n",
+		a.Stats.StructFields, a.Stats.ExternalFirstHand)
 
 	if len(a.Stats.BlockedTypes) > 0 {
 		type pkgCount struct {

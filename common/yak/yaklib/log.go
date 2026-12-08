@@ -52,12 +52,6 @@ func _fixYakModName(name string) string {
 	}
 }
 
-// golog/pio types a script receives through YakLogger (exposed as log.Logger):
-// YakLogger.AddOutput/SetLevel, YakLogger.Handle and YakLogger.Hijack.
-//yak:reflect-keep type:github.com/kataras/golog.Logger
-//yak:reflect-keep type:github.com/kataras/golog.Log
-//yak:reflect-keep type:github.com/kataras/pio.Ctx
-
 // YakLogger is the logger a script receives as log.Logger.
 type YakLogger struct {
 	*log.Logger

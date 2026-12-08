@@ -6,17 +6,24 @@
 // derives every keep rule from three in-repo sources:
 //
 //  1. the live script-engine API surface (`yaklang.New().GetFntable()`),
-//     walked with a bounded method-return closure (no struct-field crawling);
+//     walked with a bounded four-layer closure:
+//     (a) global functions, callback parameters and method returns;
+//     (b) imported interfaces (interface method types have no receiver);
+//     (c) exported struct fields of in-repo/stdlib structs in the closure;
+//     (d) FIRST-HAND third-party types named directly by an in-repo/stdlib
+//     signature (expansion stops at the external boundary);
 //  2. co-located source directives (`//yak:reflect-keep`, `//yak:reflect-deny`,
 //     `//yak:reflect-deny-pkg [subtree]`);
 //  3. the GORM model hook scanner.
 //
 // The tool names no business package and no third-party dependency: the
 // boundary wall is derived from go.mod, generic package structure
-// (`*/parser`, `*/internal/*`, external modules) and the in-repo
-// `//yak:reflect-deny-pkg` declarations. A third-party type reaches scripts
-// only because the in-repo wrapper that exposes it declares it with
-// `//yak:reflect-keep <rule>`.
+// (`*/parser`, `*/internal/*`), the in-repo `//yak:reflect-deny-pkg`
+// declarations and the external-module rule (Go stdlib paths have no dot in
+// their first segment). A third-party type is discovered when a first-hand
+// in-repo/stdlib signature names it; deeper third-party types reached from
+// inside an external type or through a struct field still require an explicit
+// `//yak:reflect-keep <rule>` next to the code that exposes them.
 //
 // The tool never reads or executes community scripts. A separate read-only
 // audit can use the produced allowlist as a ruler, but the allowlist itself

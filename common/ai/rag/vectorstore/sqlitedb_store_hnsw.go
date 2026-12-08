@@ -24,11 +24,6 @@ import (
 )
 
 // SQLiteVectorStore 是一个基于 SQLite 的向量存储实现
-//
-// public Yak script surface: scripts read rag.RAGSystem.VectorStore and call
-// collection methods; exported struct fields are not crawled by the signature
-// generator.
-//yak:reflect-keep
 type SQLiteVectorStoreHNSW struct {
 	// config and meta information
 	config     *CollectionConfig

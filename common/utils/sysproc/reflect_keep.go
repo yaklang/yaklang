@@ -1,8 +1,7 @@
 package sysproc
 
-// gopsutil process structs returned to scripts: a *process.Process comes from
-// ProcessesWatcher.GetAllProcesses and its methods return the rest.
-//yak:reflect-keep type:github.com/shirou/gopsutil/v4/process.Process
+// gopsutil process structs returned by *process.Process methods (Process is
+// discovered first-hand from ProcessesWatcher.GetAllProcesses).
 //yak:reflect-keep type:github.com/shirou/gopsutil/v4/process.IOCountersStat
 //yak:reflect-keep type:github.com/shirou/gopsutil/v4/process.MemoryInfoStat
 //yak:reflect-keep type:github.com/shirou/gopsutil/v4/process.MemoryInfoExStat
@@ -11,7 +10,5 @@ package sysproc
 //yak:reflect-keep type:github.com/shirou/gopsutil/v4/process.OpenFilesStat
 //yak:reflect-keep type:github.com/shirou/gopsutil/v4/process.RlimitStat
 
-// gopsutil cpu/net structs returned by process.Process.Threads and
-// ProcessesWatcher.DetectProcessConnections.
+// gopsutil cpu struct returned by process.Process.Threads.
 //yak:reflect-keep type:github.com/shirou/gopsutil/v4/cpu.TimesStat
-//yak:reflect-keep type:github.com/shirou/gopsutil/v4/net.ConnectionStat

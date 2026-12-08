@@ -1,9 +1,5 @@
 package yso
 
-// yso.Generate*ClassObject returns javajive's ClassObject to scripts; the
-// third-party package cannot carry an in-repo directive.
-//yak:reflect-keep type:github.com/yaklang/javajive/classparser.ClassObject
-
 var Exports = map[string]interface{}{
 	// 生成链
 	"ToBytes": ToBytes,

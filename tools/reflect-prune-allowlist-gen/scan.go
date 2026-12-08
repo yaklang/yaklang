@@ -819,14 +819,23 @@ func NewBoundaryWall(modulePath string, denies ...PackageDeny) *BoundaryWall {
 	}
 }
 
-// Blocks reports whether the boundary wall rejects the package.
+// Blocks reports whether the boundary wall rejects the package. It combines
+// the hard blocks (structural + self-declared) with the external third-party
+// module boundary.
 func (w *BoundaryWall) Blocks(pkgPath string) bool {
 	return w.BlockReason(pkgPath) != ""
 }
 
-// BlockReason returns a short, auditable explanation of why a package is
-// blocked, or "" when Source 1 may derive it automatically.
-func (w *BoundaryWall) BlockReason(pkgPath string) string {
+// HardBlocks reports a structural or self-declared block. These always stop
+// derivation, even when the type is named directly by an in-repo/stdlib
+// signature: generated parsers, Go internal packages and //yak:reflect-deny-pkg
+// domains must never leak their implementation types.
+func (w *BoundaryWall) HardBlocks(pkgPath string) bool {
+	return w.HardBlockReason(pkgPath) != ""
+}
+
+// HardBlockReason returns the structural/self-declared block reason, or "".
+func (w *BoundaryWall) HardBlockReason(pkgPath string) string {
 	pkgPath = strings.TrimSpace(pkgPath)
 	if pkgPath == "" {
 		return ""
@@ -837,9 +846,6 @@ func (w *BoundaryWall) BlockReason(pkgPath string) string {
 	if w == nil {
 		return ""
 	}
-	if w.isExternalModule(pkgPath) {
-		return "external third-party module"
-	}
 	for _, deny := range w.denies {
 		if pkgPath == deny.Package {
 			return deny.Describe()
@@ -847,6 +853,25 @@ func (w *BoundaryWall) BlockReason(pkgPath string) string {
 		if deny.Subtree && strings.HasPrefix(pkgPath, deny.Package+"/") {
 			return deny.Describe()
 		}
+	}
+	return ""
+}
+
+// IsExternal reports whether the package belongs to a third-party module. The
+// generator allows only FIRST-HAND external types (named directly by an
+// in-repo/stdlib signature) and never expands them further.
+func (w *BoundaryWall) IsExternal(pkgPath string) bool {
+	return w.isExternalModule(strings.TrimSpace(pkgPath))
+}
+
+// BlockReason returns a short, auditable explanation of why a package is
+// blocked, or "" when Source 1 may derive it automatically.
+func (w *BoundaryWall) BlockReason(pkgPath string) string {
+	if reason := w.HardBlockReason(pkgPath); reason != "" {
+		return reason
+	}
+	if w != nil && w.isExternalModule(strings.TrimSpace(pkgPath)) {
+		return "external third-party module"
 	}
 	return ""
 }

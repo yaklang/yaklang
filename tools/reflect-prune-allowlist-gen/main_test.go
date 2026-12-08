@@ -1,11 +1,14 @@
 package main
 
 import (
+	"net/http"
 	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+
+	"golang.org/x/net/html"
 
 	"github.com/yaklang/yaklang/tools/reflect-prune-link/linkfilter"
 )
@@ -480,6 +483,26 @@ func TestBoundaryWallIsGeneric(t *testing.T) {
 		}
 	}
 
+	// HardBlocks is the structural/self-declared block: it always stops
+	// derivation. The external third-party boundary is a separate, softer rule:
+	// a first-hand signature may still keep the external type itself.
+	for _, pkg := range []string{"github.com/third-party/lib", "golang.org/x/text/encoding", "gopkg.in/yaml.v3"} {
+		if wall.HardBlocks(pkg) {
+			t.Errorf("external module %q must not be a hard block", pkg)
+		}
+		if !wall.IsExternal(pkg) {
+			t.Errorf("expected %q to be an external module", pkg)
+		}
+	}
+	for _, pkg := range []string{module + "/common/engine", module + "/common/yak/antlr4go/parser", module + "/common/utils/internal"} {
+		if !wall.HardBlocks(pkg) {
+			t.Errorf("expected %q to be a hard block", pkg)
+		}
+		if wall.IsExternal(pkg) {
+			t.Errorf("in-repo package %q must not be external", pkg)
+		}
+	}
+
 	// A `//yak:reflect-keep <rule>` declaration overrides every wall entry,
 	// including a self-declared deny and an external third-party module.
 	directives := DirectiveSet{explicit: map[string]*ExplicitKeep{
@@ -502,8 +525,8 @@ func TestBoundaryWallIsGeneric(t *testing.T) {
 }
 
 // Synthetic type graph: Root -> (method) -> Hop1 -> (method) -> Hop2 -> (method) -> Hop3.
-// Root also has an exported struct field of type FieldOnly, which must never
-// be emitted (the generator must not crawl struct fields).
+// Root also has an exported struct field of type FieldOnly (an in-repo type
+// with methods), which the exported-struct-field layer discovers.
 type genDepth3 struct{}
 
 func (*genDepth3) Hop3() {}
@@ -541,7 +564,40 @@ type genDenied struct{}
 
 func (*genDenied) Denied() {}
 
-func TestRuntimeDepthLimitAndNoStructFieldCrawling(t *testing.T) {
+// newTestCollector builds a runtimeCollector rooted at this repository so the
+// boundary wall treats stdlib types as allowed and third-party modules as
+// external.
+func newTestCollector(opts RuntimeOptions) *runtimeCollector {
+	if opts.Wall == nil {
+		opts.Wall = NewBoundaryWall("github.com/yaklang/yaklang")
+	}
+	return &runtimeCollector{
+		opts:       opts,
+		seen:       make(map[reflect.Type]reachFlags),
+		depth:      make(map[reflect.Type]int),
+		rules:      make(map[string]Rule),
+		ifaces:     make(map[reflect.Type]struct{}),
+		candidates: make(map[reflect.Type]struct{}),
+		ifaceDepth: make(map[reflect.Type]int),
+		ifaceFlags: make(map[reflect.Type]reachFlags),
+		astImpls:   make(map[reflect.Type]map[string]struct{}),
+		stats:      Stats{BlockedTypes: make(map[string]int)},
+	}
+}
+
+func expectRule(t *testing.T, collector *runtimeCollector, typ reflect.Type, want bool) {
+	t.Helper()
+	pkg, name, ok := typeRuleIdentity(typ)
+	if !ok {
+		t.Fatalf("type identity for %v", typ)
+	}
+	_, got := collector.rules[typeRuleKey(pkg, name)]
+	if got != want {
+		t.Errorf("rule for %s.%s = %v, want %v", pkg, name, got, want)
+	}
+}
+
+func TestRuntimeDepthLimitAndCallbackParams(t *testing.T) {
 	directives := DirectiveSet{byKey: map[string]*Directive{
 		"type:" + reflect.TypeOf(genDenied{}).PkgPath() + ".genDenied": {
 			TypeKey: "type:" + reflect.TypeOf(genDenied{}).PkgPath() + ".genDenied",
@@ -549,21 +605,10 @@ func TestRuntimeDepthLimitAndNoStructFieldCrawling(t *testing.T) {
 			Reason:  "test deny",
 		},
 	}}
-	collector := &runtimeCollector{
-		opts: RuntimeOptions{
-			Depth:      1,
-			Wall:       NewBoundaryWall("github.com/yaklang/yaklang"),
-			Directives: directives,
-		},
-		seen:       make(map[reflect.Type]struct{}),
-		depth:      make(map[reflect.Type]int),
-		rules:      make(map[string]Rule),
-		ifaces:     make(map[reflect.Type]struct{}),
-		candidates: make(map[reflect.Type]struct{}),
-		ifaceDepth: make(map[reflect.Type]int),
-		astImpls:   make(map[reflect.Type]map[string]struct{}),
-		stats:      Stats{BlockedTypes: make(map[string]int)},
-	}
+	collector := newTestCollector(RuntimeOptions{
+		Depth:      1,
+		Directives: directives,
+	})
 
 	collector.enqueue(reflect.TypeOf(&genDepth0{}), 0, "test root")
 	callback := reflect.FuncOf(
@@ -573,35 +618,146 @@ func TestRuntimeDepthLimitAndNoStructFieldCrawling(t *testing.T) {
 	)
 	collector.enqueueFunc(
 		reflect.FuncOf([]reflect.Type{callback}, nil, false),
-		0, "test func", false,
+		0, "test func", false, reachFlags{},
 	)
 	collector.enqueue(reflect.TypeOf(&genDenied{}), 0, "test denied")
 	collector.drain()
 
-	expectRule := func(typ reflect.Type, want bool) {
-		t.Helper()
-		pkg, name, ok := typeRuleIdentity(typ)
-		if !ok {
-			t.Fatalf("type identity for %v", typ)
-		}
-		_, got := collector.rules[typeRuleKey(pkg, name)]
-		if got != want {
-			t.Errorf("rule for %s.%s = %v, want %v", pkg, name, got, want)
-		}
-	}
 	// Depth 0 root and depth 1 method-return hop are emitted.
-	expectRule(reflect.TypeOf(genDepth0{}), true)
-	expectRule(reflect.TypeOf(genDepth1{}), true)
+	expectRule(t, collector, reflect.TypeOf(genDepth0{}), true)
+	expectRule(t, collector, reflect.TypeOf(genDepth1{}), true)
 	// Depth 2 is beyond -depth 1 and must be pruned from the rule set.
-	expectRule(reflect.TypeOf(genDepth2{}), false)
-	expectRule(reflect.TypeOf(genDepth3{}), false)
-	// Struct fields are never crawled.
-	expectRule(reflect.TypeOf(genFieldOnly{}), false)
+	expectRule(t, collector, reflect.TypeOf(genDepth2{}), false)
+	expectRule(t, collector, reflect.TypeOf(genDepth3{}), false)
+	// The exported struct field of the (in-repo) root is discovered: scripts
+	// read exported fields as part of the public contract.
+	expectRule(t, collector, reflect.TypeOf(genFieldOnly{}), true)
 	// Callback parameter types are part of the API surface; callback returns are not.
-	expectRule(reflect.TypeOf(genCallbackArg{}), true)
-	expectRule(reflect.TypeOf(genCallbackReturn{}), false)
+	expectRule(t, collector, reflect.TypeOf(genCallbackArg{}), true)
+	expectRule(t, collector, reflect.TypeOf(genCallbackReturn{}), false)
 	// //yak:reflect-deny suppresses the type rule.
-	expectRule(reflect.TypeOf(genDenied{}), false)
+	expectRule(t, collector, reflect.TypeOf(genDenied{}), false)
+}
+
+// TestGlobalFunctionParametersAreEnqueued covers the global-function receiver
+// bug: a global function value has NO receiver, so In(0) is a real parameter and
+// a callback argument must be discovered.
+func TestGlobalFunctionParametersAreEnqueued(t *testing.T) {
+	collector := newTestCollector(RuntimeOptions{Depth: 1})
+	collector.walkGlobal("g", reflect.ValueOf(func(cb func(*genCallbackArg)) {}), 0)
+	collector.drain()
+	expectRule(t, collector, reflect.TypeOf(genCallbackArg{}), true)
+}
+
+// TestInterfaceMethodParametersAreEnqueued covers the interface receiver bug:
+// reflect reports interface method types WITHOUT a receiver, so In(0) is a real
+// parameter. http.RoundTripper.RoundTrip(*http.Request) must discover
+// net/http.Request instead of dropping it.
+func TestInterfaceMethodParametersAreEnqueued(t *testing.T) {
+	collector := newTestCollector(RuntimeOptions{Depth: 1})
+	collector.enqueueInterface(reflect.TypeOf((*http.RoundTripper)(nil)).Elem(), 0, "test iface", reachFlags{})
+	collector.drain()
+	expectRule(t, collector, reflect.TypeOf(http.Request{}), true)
+}
+
+// genExternalFieldHolder has an exported field of a third-party type
+// (golang.org/x/net/html.Node) and must not pull it into the allowlist.
+type genExternalFieldHolder struct {
+	Node *html.Node
+}
+
+func (*genExternalFieldHolder) Holder() {}
+
+// genStdlibFieldHolder has an exported field of a stdlib type with methods.
+type genStdlibFieldHolder struct {
+	State *os.ProcessState
+}
+
+// genFieldChild / genFieldGrand form a two-hop struct-field chain used to verify
+// the field layer is bounded.
+type genFieldChild struct {
+	Grand genFieldGrand
+}
+
+func (*genFieldChild) Child() {}
+
+type genFieldGrand struct{}
+
+func (*genFieldGrand) Grand() {}
+
+type genFieldParent struct {
+	Child genFieldChild
+}
+
+func (*genFieldParent) Parent() {}
+
+func TestExportedStructFieldDiscovery(t *testing.T) {
+	t.Run("in-repo and stdlib fields are discovered", func(t *testing.T) {
+		collector := newTestCollector(RuntimeOptions{Depth: 1})
+		collector.enqueue(reflect.TypeOf(&genFieldParent{}), 0, "test root")
+		collector.enqueue(reflect.TypeOf(&genStdlibFieldHolder{}), 0, "test stdlib field")
+		collector.drain()
+		expectRule(t, collector, reflect.TypeOf(genFieldParent{}), true)
+		expectRule(t, collector, reflect.TypeOf(genFieldChild{}), true)
+		expectRule(t, collector, reflect.TypeOf(os.ProcessState{}), true)
+	})
+
+	t.Run("external field types are never pulled", func(t *testing.T) {
+		collector := newTestCollector(RuntimeOptions{Depth: 1})
+		collector.enqueue(reflect.TypeOf(&genExternalFieldHolder{}), 0, "test external field")
+		collector.drain()
+		expectRule(t, collector, reflect.TypeOf(genExternalFieldHolder{}), true)
+		expectRule(t, collector, reflect.TypeOf(html.Node{}), false)
+	})
+
+	t.Run("field layer is bounded by depth", func(t *testing.T) {
+		// Depth 0: only the root and its direct exported fields are discovered;
+		// a field of a field is beyond the frontier.
+		collector := newTestCollector(RuntimeOptions{Depth: 0})
+		collector.enqueue(reflect.TypeOf(&genFieldParent{}), 0, "test root")
+		collector.drain()
+		expectRule(t, collector, reflect.TypeOf(genFieldParent{}), true)
+		expectRule(t, collector, reflect.TypeOf(genFieldChild{}), true)
+		expectRule(t, collector, reflect.TypeOf(genFieldGrand{}), false)
+	})
+}
+
+// TestFirstHandExternalSignatureDiscovery covers third-party types named
+// directly by an in-repo/stdlib signature: the type itself is kept, but the
+// external module boundary stops expansion so second-hop third-party types stay
+// out unless a //yak:reflect-keep directive names them explicitly.
+func TestFirstHandExternalSignatureDiscovery(t *testing.T) {
+	t.Run("type itself is kept, second hop is not", func(t *testing.T) {
+		collector := newTestCollector(RuntimeOptions{Depth: 2})
+		collector.walkGlobal("newTokenizer", reflect.ValueOf(func() *html.Tokenizer { return nil }), 0)
+		collector.drain()
+		expectRule(t, collector, reflect.TypeOf(html.Tokenizer{}), true)
+		// html.Token is only reachable as Tokenizer.Token(); expanding the
+		// external type would pull it in.
+		expectRule(t, collector, reflect.TypeOf(html.Token{}), false)
+	})
+
+	t.Run("explicit keep expands and allows the second hop", func(t *testing.T) {
+		tokenizerRule := linkfilter.KeepRule{
+			Kind: linkfilter.KeepRuleType, Package: "golang.org/x/net/html", Type: "Tokenizer",
+		}
+		tokenRule := linkfilter.KeepRule{
+			Kind: linkfilter.KeepRuleType, Package: "golang.org/x/net/html", Type: "Token",
+		}
+		// A first-hand external type is a stop point unless it is explicitly
+		// kept; a kept type expands, and a kept second-hop type is allowed.
+		collector := newTestCollector(RuntimeOptions{
+			Depth: 2,
+			Directives: DirectiveSet{explicit: map[string]*ExplicitKeep{
+				tokenizerRule.String(): {Rule: tokenizerRule, File: "test.go", Line: 1},
+				tokenRule.String():     {Rule: tokenRule, File: "test.go", Line: 2},
+			}},
+		})
+		collector.walkGlobal("newTokenizer", reflect.ValueOf(func() *html.Tokenizer { return nil }), 0)
+		collector.drain()
+		expectRule(t, collector, reflect.TypeOf(html.Tokenizer{}), true)
+		expectRule(t, collector, reflect.TypeOf(html.Token{}), true)
+	})
 }
 
 func TestPruneByReports(t *testing.T) {

@@ -18,11 +18,6 @@ func (*httpHistoryRecord) TableName() string { return "http_flows" }
 
 // HTTPHistoryItem 是 HTTP 流量历史条目，嵌入 HTTPFlow 并补充展示预算、省略标记与文件导出能力。
 // 分页查询只读取展示预算内的报文及选定元信息；Dump 输出解码后的原文，完整字段查询用 QueryHTTPFlowByID。
-//
-// public Yak script surface: scripts iterate HTTPHistoryPage.Items (exported
-// struct field) and call Dump/ExportPackets; exported struct fields are not
-// crawled by the signature generator.
-//yak:reflect-keep
 type HTTPHistoryItem struct {
 	*schema.HTTPFlow
 	DatabaseID                      string
