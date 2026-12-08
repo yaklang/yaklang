@@ -2,6 +2,7 @@ package reify
 
 import (
 	"encoding/binary"
+	"sort"
 
 	"github.com/yaklang/yaklang/common/yak/reify/core"
 	"github.com/yaklang/yaklang/common/yak/reify/core/symbol"
@@ -31,8 +32,11 @@ func ctorSubobjects(artifact *core.Artifact, function *core.Function) []core.Cla
 	values := make(map[core.ValueID]value)
 	slots := make(map[int64]value)
 	registers := make(map[string]value)
+	// offsetsByClass records every offset one callee class is constructed at.
+	// C++ cannot inherit one direct base twice, so two distinct offsets prove
+	// the class is a repeated member, not a base.
+	offsetsByClass := make(map[string]map[int64]bool)
 	var bases []core.ClassBase
-	seen := make(map[string]bool)
 	width := int64(artifact.Target.Bits) / 8
 	if width == 0 {
 		return nil
@@ -140,14 +144,27 @@ func ctorSubobjects(artifact *core.Artifact, function *core.Function) []core.Cla
 				if calleeClass == "" || calleeClass == class || !symbol.IsCtorOrDtor(callee) {
 					break
 				}
-				if seen[calleeClass] {
-					break
+				if offsetsByClass[calleeClass] == nil {
+					offsetsByClass[calleeClass] = make(map[int64]bool)
 				}
-				seen[calleeClass] = true
-				bases = append(bases, core.ClassBase{Class: calleeClass, Offset: rdi.offset})
+				offsetsByClass[calleeClass][rdi.offset] = true
 			}
 		}
 	}
+	for calleeClass, offsets := range offsetsByClass {
+		if len(offsets) != 1 {
+			continue
+		}
+		for offset := range offsets {
+			bases = append(bases, core.ClassBase{Class: calleeClass, Offset: offset})
+		}
+	}
+	sort.Slice(bases, func(i, j int) bool {
+		if bases[i].Offset != bases[j].Offset {
+			return bases[i].Offset < bases[j].Offset
+		}
+		return bases[i].Class < bases[j].Class
+	})
 	return bases
 }
 

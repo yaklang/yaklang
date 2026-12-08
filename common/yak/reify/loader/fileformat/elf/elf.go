@@ -807,15 +807,28 @@ func elfRelocationTargets(file *elf.File) map[uint64]uint64 {
 
 // relativeRelocations lists the value the dynamic linker writes at an address. A
 // relative relocation carries no symbol: the addend is the address to write. A
+// symbolic relocation writes symbol+addend; the symbol may be defined in this
+// image (a vtable, a typeinfo record) or imported (the typeinfo kind vtable), so
+// the name is kept even when the address is only known at load time. A
 // position-independent image leaves zero in the file, so a reader that ignores
 // these entries sees an empty slot where a pointer is.
 func relativeRelocations(file *elf.File) []core.Relocation {
 	var result []core.Relocation
+	dynamicSymbols, _ := file.DynamicSymbols()
 	for _, relocation := range elfRelocations(file, ".rela.dyn", ".rel.dyn") {
-		if relocation.symIndex != 0 {
-			continue
+		entry := core.Relocation{Address: relocation.offset, Value: relocation.addend}
+		if relocation.symIndex != 0 && int(relocation.symIndex) <= len(dynamicSymbols) {
+			symbol := dynamicSymbols[relocation.symIndex-1]
+			entry.Symbol = symbol.Name
+			if symbol.Section == elf.SHN_UNDEF {
+				// The loader resolves an imported symbol; its addend is not
+				// an address this image can name.
+				entry.Value = 0
+			} else {
+				entry.Value += symbol.Value
+			}
 		}
-		result = append(result, core.Relocation{Address: relocation.offset, Value: relocation.addend})
+		result = append(result, entry)
 	}
 	return result
 }
