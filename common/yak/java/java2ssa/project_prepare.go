@@ -246,27 +246,23 @@ func (p *preparedSources) prepare(base fi.FileSystem, opts ssa.ProjectPrepareOpt
 		opts.Progress(float64(n)/float64(total), fmt.Sprintf("%s (%d/%d)", label, n, total))
 	}
 
-	// Classes inside one archive are consecutive after the walk. A worker window
-	// then sits inside a single archive; round-robin puts several in flight.
-	sources = stripeByArchive(sources)
-	var prep sync.WaitGroup
+	// Source prefetch releases archive caches after every window. No other
+	// reader may overlap that phase-boundary release, so templates run after
+	// the prefetch instead of concurrently with it.
 	var archiveSeconds float64
 	var prefetchErrors int64
 	var templateSeconds, templateTranslation, templateJava float64
 	var templateErrors int64
 	if len(sources) > 0 {
-		prep.Add(1)
-		go func() {
-			defer prep.Done()
-			archiveStarted := time.Now()
-			if err := p.cache.Prefetch(ctx, base, sources, workers, func(_, _ int) {
+		archiveStarted := time.Now()
+		if err := p.cache.PrefetchByArchive(ctx, base, sources, workers,
+			filesys.ArchiveWindow(), filesys.ArchiveGroupKey, func(_, _ int) {
 				report("[f0_prepare] decompile sources")
 			}); err != nil {
-				prefetchErrors++
-				log.Warnf("[ssa-compile] java source prepare prefetch: %v", err)
-			}
-			archiveSeconds = time.Since(archiveStarted).Seconds()
-		}()
+			prefetchErrors++
+			log.Warnf("[ssa-compile] java source prepare prefetch: %v", err)
+		}
+		archiveSeconds = time.Since(archiveStarted).Seconds()
 	}
 	templateWorkers := workers / 4
 	if templateWorkers < 1 {
@@ -276,15 +272,10 @@ func (p *preparedSources) prepare(base fi.FileSystem, opts ssa.ProjectPrepareOpt
 		templateWorkers = 8
 	}
 	if len(templates) > 0 {
-		prep.Add(1)
-		go func() {
-			defer prep.Done()
-			templatesStarted := time.Now()
-			templateTranslation, templateJava, templateErrors = p.prepareTemplates(ctx, base, templates, templateWorkers, report)
-			templateSeconds = time.Since(templatesStarted).Seconds()
-		}()
+		templatesStarted := time.Now()
+		templateTranslation, templateJava, templateErrors = p.prepareTemplates(ctx, base, templates, templateWorkers, report)
+		templateSeconds = time.Since(templatesStarted).Seconds()
 	}
-	prep.Wait()
 	timings.ArchivePrepareSeconds = archiveSeconds
 	timings.WalkErrors += prefetchErrors
 	timings.TemplatePrepareSeconds = templateSeconds
@@ -544,60 +535,6 @@ func prepareWorkers(compileConcurrency int) int {
 		workers = 1
 	}
 	return workers
-}
-
-// archiveGroupKey is the archive that owns path. Nested archives use the
-// innermost jar/war/ear/zip. A loose class or page is its own group.
-func archiveGroupKey(path string) string {
-	normalized := strings.ToLower(strings.ReplaceAll(path, "\\", "/"))
-	best := -1
-	extLen := 0
-	for _, ext := range []string{".jar/", ".war/", ".ear/", ".par/", ".zip/"} {
-		if i := strings.LastIndex(normalized, ext); i > best {
-			best = i
-			extLen = len(ext) - 1
-		}
-	}
-	if best < 0 {
-		return path
-	}
-	return normalized[:best+extLen]
-}
-
-// stripeByArchive round-robins paths across archives.
-func stripeByArchive(paths []string) []string {
-	if len(paths) < 2 {
-		return paths
-	}
-	groups := make(map[string][]string)
-	order := make([]string, 0)
-	for _, path := range paths {
-		key := archiveGroupKey(path)
-		if _, ok := groups[key]; !ok {
-			order = append(order, key)
-		}
-		groups[key] = append(groups[key], path)
-	}
-	if len(order) < 2 {
-		return paths
-	}
-	out := make([]string, 0, len(paths))
-	for {
-		advanced := false
-		for _, key := range order {
-			group := groups[key]
-			if len(group) == 0 {
-				continue
-			}
-			out = append(out, group[0])
-			groups[key] = group[1:]
-			advanced = true
-		}
-		if !advanced {
-			break
-		}
-	}
-	return out
 }
 
 // jspJavaForSSAWithTiming translates a page and proves the result parses as
