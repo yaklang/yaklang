@@ -2,6 +2,7 @@ package ssa
 
 import (
 	"github.com/yaklang/yaklang/common/utils"
+	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 )
 
 func memberKeyNameForGlobal(key Value) string {
@@ -100,6 +101,14 @@ func (b *FunctionBuilder) LoadGlobalVariable() {
 	prog := b.GetProgram()
 
 	if utils.IsNil(prog) || utils.IsNil(prog.GlobalVariablesBlueprint) {
+		return
+	}
+
+	if b.GetLanguage() == ssaconfig.GO {
+		// Go globals are resolved on demand from StaticMember in readValueEx.
+		// Copying every package global into every function made each closure
+		// capture hundreds of FreeValues and merge them into Phi/SideEffect
+		// rows at every branch.
 		return
 	}
 
