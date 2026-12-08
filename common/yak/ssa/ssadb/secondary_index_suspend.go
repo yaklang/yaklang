@@ -80,6 +80,14 @@ func SuspendSecondaryIndexes(db *gorm.DB) ([]string, error) {
 		if strings.Contains(strings.ToUpper(item.sql), "UNIQUE") {
 			continue
 		}
+		// Source hashes are read back while the batch is still being written
+		// (variable frames and lazy body reloads). Without this index each
+		// unresolved hash scans ir_sources, so keep the one lookup index.
+		if item.name == "idx_ir_sources_source_code_hash" ||
+			(strings.Contains(strings.ToLower(item.sql), "ir_sources") &&
+				strings.Contains(strings.ToLower(item.sql), "source_code_hash")) {
+			continue
+		}
 		indexes = append(indexes, item)
 	}
 	if err := rows.Err(); err != nil {

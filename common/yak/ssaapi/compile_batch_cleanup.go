@@ -19,6 +19,7 @@ type compileBatchCleanup struct {
 	batch          compileUnitExecutionBatch
 	unitKeys       []string
 	structScan     bool
+	holdSCCIR      bool
 	incremental    bool
 	batchIndex     int
 	batchCount     int
@@ -30,9 +31,8 @@ type compileBatchCleanup struct {
 // releaseBuiltBodies spills finished function bodies while the pipeline
 // is between waves. The batch barrier still runs the full cleanup.
 func (task compileBatchCleanup) releaseBuiltBodies() {
-	// Structural queries read the live IR for every unit at the batch barrier.
-	// Keep completed bodies available until their structural rules have run.
-	if task.structScan || task.incremental || task.program == nil || task.program.Cache == nil {
+	// Both structural scans and an explicit hold require the whole batch.
+	if task.holdSCCIR || task.incremental || task.program == nil || task.program.Cache == nil {
 		return
 	}
 	task.program.DetachFinishedFunctionBodyScopes()
@@ -69,7 +69,8 @@ func (task compileBatchCleanup) run() error {
 	// The cache owns database selection. A batch may hand off persistence only
 	// after its unit bodies have finished building.
 	if task.program.Cache != nil {
-		if task.structScan && task.incremental {
+		task.program.Cache.HoldCompileUnitSideEffects(false)
+		if task.holdSCCIR && task.incremental {
 			task.program.Cache.EnableInstructionSpill()
 		}
 		// One barrier line per batch. Without it a slow scan cannot be
@@ -146,7 +147,7 @@ func (task compileBatchCleanup) run() error {
 				debug.FreeOSMemory()
 			}
 		}
-		if task.structScan && !task.incremental {
+		if task.holdSCCIR && !task.incremental {
 			// Restoring capacity and TTL tracking on the entire package
 			// would enqueue evictions ahead of the bounded explicit flush.
 			task.program.Cache.EnableInstructionSpill()

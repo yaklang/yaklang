@@ -61,3 +61,25 @@ func TestSQLTextDoesNotReachInfoLog(t *testing.T) {
 	require.Contains(t, process.String(), "GORM operation failed: database is locked")
 	require.NotContains(t, process.String(), "SELECT")
 }
+
+// db.log is a diagnostic, not a data store. A query storm must not turn it into
+// a multi-gigabyte file; past the limit the file records one note and stops.
+func TestSQLFileLogStopsAtByteLimit(t *testing.T) {
+	previousLimit := sqlLogLimitBytes
+	sqlLogLimitBytes = 256
+	t.Cleanup(func() { sqlLogLimitBytes = previousLimit })
+
+	dir := t.TempDir()
+	stop, err := StartSQLFileLog(dir)
+	require.NoError(t, err)
+	for i := 0; i < 200; i++ {
+		require.True(t, writeSQLLogLine("SELECT a_column_from_a_long_statement FROM some_table WHERE id = 1234567890"))
+	}
+	stop()
+
+	raw, err := os.ReadFile(filepath.Join(dir, "db.log"))
+	require.NoError(t, err)
+	require.Less(t, int64(len(raw)), 4*sqlLogLimitBytes, "detail lines must stop once the limit is reached")
+	require.Contains(t, string(raw), "limit")
+	require.Contains(t, string(raw), "dropped")
+}
