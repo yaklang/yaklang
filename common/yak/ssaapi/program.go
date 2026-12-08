@@ -2,7 +2,10 @@ package ssaapi
 
 import (
 	"context"
+	"os"
 	"sort"
+	"strconv"
+	"strings"
 	"sync"
 	goatomic "sync/atomic"
 	"time"
@@ -78,6 +81,15 @@ const resetInterRuleStateCacheThreshold = 50000
 // Below 24 GiB available the threshold drops in steps; above it the calibrated
 // 50k value stays, because there a reset costs more DB re-reads than it saves.
 func resetInterRuleStateCacheThresholdForMemory() int64 {
+	// An explicit operator override wins over the memory-derived steps. A
+	// lower value bounds the Value graph on a machine that cannot give the
+	// scan its usual headroom; the only cost is DB re-reads at rule
+	// boundaries.
+	if raw := strings.TrimSpace(os.Getenv("YAK_SSA_INTER_RULE_CACHE_ENTRIES")); raw != "" {
+		if n, err := strconv.ParseInt(raw, 10, 64); err == nil && n > 0 {
+			return n
+		}
+	}
 	// Use installed memory, not MemAvailable: the threshold decides when the
 	// analysis drops cached Values, so deriving it from a value that moves with
 	// whatever else the machine runs makes two scans of the same project reset at
