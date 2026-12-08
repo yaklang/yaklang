@@ -2,12 +2,28 @@ package sessionruntime
 
 import (
 	"context"
+	"testing"
 
 	"github.com/stretchr/testify/require"
+	"google.golang.org/protobuf/proto"
+
 	"github.com/yaklang/yaklang/common/ai/aid/aicommon"
 	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
-	"testing"
 )
+
+func TestStartParamsSyntaxFlowRuleSwitches(t *testing.T) {
+	params := &ypb.AIStartParams{
+		DisableCommandSecurityRules:   proto.Bool(false),
+		DisableBuiltinSyntaxFlowRules: proto.Bool(true),
+	}
+	c := aicommon.NewConfig(context.Background(), ConvertStartParamsToReActConfig(params)...)
+	require.False(t, c.GetDisableCommandSecurityRules())
+	require.True(t, c.GetDisableBuiltinSyntaxFlowRules())
+
+	copy := aicommon.NewConfig(context.Background(), aicommon.ConvertConfigToOptions(c)...)
+	require.False(t, copy.GetDisableCommandSecurityRules())
+	require.True(t, copy.GetDisableBuiltinSyntaxFlowRules())
+}
 
 func TestStartParamsClarificationSettings(t *testing.T) {
 	params := &ypb.AIStartParams{AllowPlanUserInteract: true, PlanUserInteractMaxCount: 4, UserInteractLimit: 2}
