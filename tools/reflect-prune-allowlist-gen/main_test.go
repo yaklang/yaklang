@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"golang.org/x/net/html"
+	"golang.org/x/net/http2"
 
 	"github.com/yaklang/yaklang/tools/reflect-prune-link/linkfilter"
 )
@@ -723,29 +724,45 @@ func TestExportedStructFieldDiscovery(t *testing.T) {
 }
 
 // TestFirstHandExternalSignatureDiscovery covers third-party types named
-// directly by an in-repo/stdlib signature: the type itself is kept, but the
-// external module boundary stops expansion so second-hop third-party types stay
-// out unless a //yak:reflect-keep directive names them explicitly.
+// directly by an in-repo/stdlib signature. The type itself is kept and its OWN
+// method signatures expand within the normal -depth budget (so a second-hop
+// third-party type is discovered too); external struct fields are never crawled.
 func TestFirstHandExternalSignatureDiscovery(t *testing.T) {
-	t.Run("type itself is kept, second hop is not", func(t *testing.T) {
+	t.Run("external concrete second hop expands within depth", func(t *testing.T) {
 		collector := newTestCollector(RuntimeOptions{Depth: 2})
 		collector.walkGlobal("newTokenizer", reflect.ValueOf(func() *html.Tokenizer { return nil }), 0)
 		collector.drain()
 		expectRule(t, collector, reflect.TypeOf(html.Tokenizer{}), true)
-		// html.Token is only reachable as Tokenizer.Token(); expanding the
-		// external type would pull it in.
+		// html.Token is only reachable as Tokenizer.Token(): expanding the
+		// external type's own method signatures discovers it.
+		expectRule(t, collector, reflect.TypeOf(html.Token{}), true)
+	})
+
+	t.Run("external second hop stops at depth 0", func(t *testing.T) {
+		collector := newTestCollector(RuntimeOptions{Depth: 0})
+		collector.walkGlobal("newTokenizer", reflect.ValueOf(func() *html.Tokenizer { return nil }), 0)
+		collector.drain()
+		// The first-hand type is named by the signature itself and is kept at
+		// depth 0; its method returns are one hop beyond the frontier.
+		expectRule(t, collector, reflect.TypeOf(html.Tokenizer{}), true)
 		expectRule(t, collector, reflect.TypeOf(html.Token{}), false)
 	})
 
-	t.Run("explicit keep expands and allows the second hop", func(t *testing.T) {
+	t.Run("external second hop expands at depth 1", func(t *testing.T) {
+		collector := newTestCollector(RuntimeOptions{Depth: 1})
+		collector.walkGlobal("newTokenizer", reflect.ValueOf(func() *html.Tokenizer { return nil }), 0)
+		collector.drain()
+		expectRule(t, collector, reflect.TypeOf(html.Tokenizer{}), true)
+		expectRule(t, collector, reflect.TypeOf(html.Token{}), true)
+	})
+
+	t.Run("explicit keep still applies", func(t *testing.T) {
 		tokenizerRule := linkfilter.KeepRule{
 			Kind: linkfilter.KeepRuleType, Package: "golang.org/x/net/html", Type: "Tokenizer",
 		}
 		tokenRule := linkfilter.KeepRule{
 			Kind: linkfilter.KeepRuleType, Package: "golang.org/x/net/html", Type: "Token",
 		}
-		// A first-hand external type is a stop point unless it is explicitly
-		// kept; a kept type expands, and a kept second-hop type is allowed.
 		collector := newTestCollector(RuntimeOptions{
 			Depth: 2,
 			Directives: DirectiveSet{explicit: map[string]*ExplicitKeep{
@@ -757,6 +774,65 @@ func TestFirstHandExternalSignatureDiscovery(t *testing.T) {
 		collector.drain()
 		expectRule(t, collector, reflect.TypeOf(html.Tokenizer{}), true)
 		expectRule(t, collector, reflect.TypeOf(html.Token{}), true)
+	})
+}
+
+// genExternalIfaceFieldHolder exposes a third-party interface through an
+// exported struct field. Struct-field reaches never add the external interface.
+type genExternalIfaceFieldHolder struct {
+	Pool http2.ClientConnPool
+}
+
+func (*genExternalIfaceFieldHolder) Holder() {}
+
+// countingResolver counts interface implementation lookups so a test can assert
+// that external interfaces are never resolved.
+type countingResolver struct {
+	calls int
+}
+
+func (r *countingResolver) Implementations(string, string) []string {
+	r.calls++
+	return nil
+}
+
+func TestExternalInterfaceMethodSignatureExpansion(t *testing.T) {
+	iface := reflect.TypeOf((*http2.ClientConnPool)(nil)).Elem()
+
+	t.Run("signature reach expands interface method returns", func(t *testing.T) {
+		resolver := &countingResolver{}
+		collector := newTestCollector(RuntimeOptions{Depth: 1, Resolver: resolver})
+		collector.enqueueInterface(iface, 0, "test external iface", reachFlags{})
+		collector.drain()
+		// ClientConnPool.GetClientConn returns *http2.ClientConn: expanding the
+		// external interface contract discovers it within the depth budget.
+		expectRule(t, collector, reflect.TypeOf(http2.ClientConn{}), true)
+		// Implementations of an external interface are never resolved (that
+		// would crawl the third-party module).
+		if resolver.calls != 0 {
+			t.Errorf("external interface resolved %d implementations, want 0", resolver.calls)
+		}
+	})
+
+	t.Run("depth 0 does not expand the contract", func(t *testing.T) {
+		collector := newTestCollector(RuntimeOptions{Depth: 0})
+		collector.enqueueInterface(iface, 0, "test external iface", reachFlags{})
+		collector.drain()
+		expectRule(t, collector, reflect.TypeOf(http2.ClientConn{}), false)
+	})
+
+	t.Run("struct-field reach stays blocked", func(t *testing.T) {
+		resolver := &countingResolver{}
+		collector := newTestCollector(RuntimeOptions{Depth: 2, Resolver: resolver})
+		collector.enqueue(reflect.TypeOf(&genExternalIfaceFieldHolder{}), 0, "test holder")
+		collector.drain()
+		expectRule(t, collector, reflect.TypeOf(genExternalIfaceFieldHolder{}), true)
+		if _, ok := collector.ifaces[iface]; ok {
+			t.Errorf("external interface reached through a struct field must stay blocked")
+		}
+		if resolver.calls != 0 {
+			t.Errorf("external interface resolved %d implementations, want 0", resolver.calls)
+		}
 	})
 }
 

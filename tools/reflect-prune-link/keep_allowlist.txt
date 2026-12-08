@@ -19,8 +19,10 @@
 # Sources (all of them live in this repository, no external corpus):
 #   Source 1: script-engine API signature closure (GetFntable), four bounded layers:
 #             global signatures -> interface contracts -> exported struct fields of
-#             in-repo/stdlib structs -> FIRST-HAND third-party signatures (expansion
-#             stops at the external boundary)
+#             in-repo/stdlib structs -> third-party types named by an in-repo/stdlib
+#             signature (their own method signatures expand within the depth
+#             budget; external struct fields are never crawled and external
+#             interfaces never resolve implementations)
 #   Source 2: //yak:reflect-keep / //yak:reflect-deny / //yak:reflect-deny-pkg directives
 #   Source 3: GORM model hook scanner
 #
@@ -28,13 +30,13 @@
 # entry above is either derived structurally or declared next to the code it
 # protects (grep for 'yak:reflect-' in the owning package).
 #
-# generation: depth=2 rules=718
+# generation: depth=2 rules=727
 # module github.com/yaklang/yaklang
-# scanned 6792 Go files, 16649 type declarations, 81 GORM hook models, 6 package deny declarations
-# source directives: 39 keep rules (39 file-level //yak:reflect-keep <rule>), 6 package deny declarations
+# scanned 6790 Go files, 16649 type declarations, 81 GORM hook models, 6 package deny declarations
+# source directives: 3 keep rules (3 file-level //yak:reflect-keep <rule>), 6 package deny declarations
 # collapsed 39 type rules covered by explicit pkg: rules
 # pass 2: removed 25 rules that kept 0 reachable methods in at least one build (2 reports)
-# by source: directive 39, gorm-hook 69, interface-impl 69, signature 541
+# by source: directive 3, gorm-hook 69, interface-impl 67, signature 588
 # pass 2 removed 25 unreachable rules (kept_by_rule == 0)
 #
 # NOTE: keep this list tight. A broader entry directly costs binary size.
@@ -47,45 +49,9 @@
 #   //yak:reflect-keep <rule>     keep any rule (type:/pkg:) from this file
 # These entries override the boundary wall and //yak:reflect-deny-pkg.
 
-type:archive/zip.Reader	# //yak:reflect-keep at common/utils/fileparser/excelparser/exports.go:12: archive/zip.Reader is the second-hop stdlib parameter of excelize.File.ReadZipReader (an external signature never expands further).
-type:github.com/ProtonMail/go-crypto/openpgp.Entity	# //yak:reflect-keep at common/utils/yakgit/exports.go:21: openpgp entities and packets reachable from Commit.Verify.
-type:github.com/ProtonMail/go-crypto/openpgp.Identity	# //yak:reflect-keep at common/utils/yakgit/exports.go:22: openpgp entities and packets reachable from Commit.Verify.
-type:github.com/ProtonMail/go-crypto/openpgp.Key	# //yak:reflect-keep at common/utils/yakgit/exports.go:23: openpgp entities and packets reachable from Commit.Verify.
-type:github.com/ProtonMail/go-crypto/openpgp.Subkey	# //yak:reflect-keep at common/utils/yakgit/exports.go:24: openpgp entities and packets reachable from Commit.Verify.
-type:github.com/ProtonMail/go-crypto/openpgp/packet.Config	# //yak:reflect-keep at common/utils/yakgit/exports.go:25: openpgp entities and packets reachable from Commit.Verify.
-type:github.com/ProtonMail/go-crypto/openpgp/packet.Signature	# //yak:reflect-keep at common/utils/yakgit/exports.go:26: openpgp entities and packets reachable from Commit.Verify.
-type:github.com/VillanCh/go-pcre2-lite/regexp2.Group	# //yak:reflect-keep at common/yak/yaklib/regexp2.go:384: regexp2 match/group structs returned from re2.Compile matchers (Regexp.FindNextMatch returns *Match, Match.GroupByName returns *Group).
-type:github.com/VillanCh/go-pcre2-lite/regexp2.Match	# //yak:reflect-keep at common/yak/yaklib/regexp2.go:383: regexp2 match/group structs returned from re2.Compile matchers (Regexp.FindNextMatch returns *Match, Match.GroupByName returns *Group).; method fp.FingerprintInfo.FromRegexp2Match
-type:github.com/go-git/go-git/v5/plumbing.Hash	# //yak:reflect-keep at common/utils/yakgit/exports.go:5: Second-hop go-git values: these are returned by methods of the first-hand object model (Commit/Tree/Change/Patch) instead of the export table itself.
-type:github.com/go-git/go-git/v5/plumbing.ObjectType	# //yak:reflect-keep at common/utils/yakgit/exports.go:6: Second-hop go-git values: these are returned by methods of the first-hand object model (Commit/Tree/Change/Patch) instead of the export table itself.
-type:github.com/go-git/go-git/v5/plumbing/object.Changes	# //yak:reflect-keep at common/utils/yakgit/exports.go:15: go-git object-model iterators/collections returned by Commit.Tree, Tree.Diff, File.Contents and FileStat lookups.
-type:github.com/go-git/go-git/v5/plumbing/object.File	# //yak:reflect-keep at common/utils/yakgit/exports.go:11: go-git object-model iterators/collections returned by Commit.Tree, Tree.Diff, File.Contents and FileStat lookups.
-type:github.com/go-git/go-git/v5/plumbing/object.FileIter	# //yak:reflect-keep at common/utils/yakgit/exports.go:12: go-git object-model iterators/collections returned by Commit.Tree, Tree.Diff, File.Contents and FileStat lookups.
-type:github.com/go-git/go-git/v5/plumbing/object.FileStat	# //yak:reflect-keep at common/utils/yakgit/exports.go:13: go-git object-model iterators/collections returned by Commit.Tree, Tree.Diff, File.Contents and FileStat lookups.
-type:github.com/go-git/go-git/v5/plumbing/object.FileStats	# //yak:reflect-keep at common/utils/yakgit/exports.go:14: go-git object-model iterators/collections returned by Commit.Tree, Tree.Diff, File.Contents and FileStat lookups.
-type:github.com/go-git/go-git/v5/plumbing/object.Tree	# //yak:reflect-keep at common/utils/yakgit/exports.go:10: go-git object-model iterators/collections returned by Commit.Tree, Tree.Diff, File.Contents and FileStat lookups.
-type:github.com/go-git/go-git/v5/utils/merkletrie.Action	# //yak:reflect-keep at common/utils/yakgit/exports.go:18: merkletrie diff actions returned by Change.Action.
-type:github.com/go-ldap/ldap.AddRequest	# //yak:reflect-keep at common/yak/yaklib/ldap.go:9: ldap request/result structs reached from *ldap.Conn methods (Conn.Add/Conn.Modify/Conn.Search).
-type:github.com/go-ldap/ldap.ModifyRequest	# //yak:reflect-keep at common/yak/yaklib/ldap.go:10: ldap request/result structs reached from *ldap.Conn methods (Conn.Add/Conn.Modify/Conn.Search).
-type:github.com/go-ldap/ldap.SearchResult	# //yak:reflect-keep at common/yak/yaklib/ldap.go:11: ldap request/result structs reached from *ldap.Conn methods (Conn.Add/Conn.Modify/Conn.Search).
-type:github.com/oschwald/maxminddb-golang.Networks	# //yak:reflect-keep at common/geo/mmdb.go:248: maxminddb Networks is returned from the Reader.Networks method.
-type:github.com/shirou/gopsutil/v4/cpu.TimesStat	# //yak:reflect-keep at common/utils/sysproc/reflect_keep.go:14: gopsutil cpu struct returned by process.Process.Threads.
-type:github.com/shirou/gopsutil/v4/process.IOCountersStat	# //yak:reflect-keep at common/utils/sysproc/reflect_keep.go:5: gopsutil process structs returned by *process.Process methods (Process is discovered first-hand from ProcessesWatcher.GetAllProcesses).
-type:github.com/shirou/gopsutil/v4/process.MemoryInfoExStat	# //yak:reflect-keep at common/utils/sysproc/reflect_keep.go:7: gopsutil process structs returned by *process.Process methods (Process is discovered first-hand from ProcessesWatcher.GetAllProcesses).
-type:github.com/shirou/gopsutil/v4/process.MemoryInfoStat	# //yak:reflect-keep at common/utils/sysproc/reflect_keep.go:6: gopsutil process structs returned by *process.Process methods (Process is discovered first-hand from ProcessesWatcher.GetAllProcesses).
-type:github.com/shirou/gopsutil/v4/process.MemoryMapsStat	# //yak:reflect-keep at common/utils/sysproc/reflect_keep.go:8: gopsutil process structs returned by *process.Process methods (Process is discovered first-hand from ProcessesWatcher.GetAllProcesses).
-type:github.com/shirou/gopsutil/v4/process.NumCtxSwitchesStat	# //yak:reflect-keep at common/utils/sysproc/reflect_keep.go:9: gopsutil process structs returned by *process.Process methods (Process is discovered first-hand from ProcessesWatcher.GetAllProcesses).
-type:github.com/shirou/gopsutil/v4/process.OpenFilesStat	# //yak:reflect-keep at common/utils/sysproc/reflect_keep.go:10: gopsutil process structs returned by *process.Process methods (Process is discovered first-hand from ProcessesWatcher.GetAllProcesses).
-type:github.com/shirou/gopsutil/v4/process.RlimitStat	# //yak:reflect-keep at common/utils/sysproc/reflect_keep.go:11: gopsutil process structs returned by *process.Process methods (Process is discovered first-hand from ProcessesWatcher.GetAllProcesses).
-type:github.com/xuri/excelize/v2.Cols	# //yak:reflect-keep at common/utils/fileparser/excelparser/exports.go:5: excelize Cols/Rows/StreamWriter/DataValidation structs reached from *File methods (File itself is discovered first-hand from NewFile).
-type:github.com/xuri/excelize/v2.DataValidation	# //yak:reflect-keep at common/utils/fileparser/excelparser/exports.go:8: excelize Cols/Rows/StreamWriter/DataValidation structs reached from *File methods (File itself is discovered first-hand from NewFile).
-type:github.com/xuri/excelize/v2.Rows	# //yak:reflect-keep at common/utils/fileparser/excelparser/exports.go:6: excelize Cols/Rows/StreamWriter/DataValidation structs reached from *File methods (File itself is discovered first-hand from NewFile).
-type:github.com/xuri/excelize/v2.StreamWriter	# //yak:reflect-keep at common/utils/fileparser/excelparser/exports.go:7: excelize Cols/Rows/StreamWriter/DataValidation structs reached from *File methods (File itself is discovered first-hand from NewFile).
 pkg:github.com/yaklang/goja/...	# //yak:reflect-keep at common/yak/yaklib/js.go:28: goja bridges JavaScript values to Go host objects through raw reflection: js.New hands *goja.Runtime to scripts and jsObject wraps goja.Object.
 pkg:github.com/yaklang/gorm/...	# //yak:reflect-keep at common/schema/reflect_keep.go:5: gorm resolves model hooks and its own association/statement helpers through raw reflection; every generated schema model is a gorm model.
 pkg:github.com/yaklang/yaklang/common/pcapx/pcapdb	# //yak:reflect-keep at common/pcapx/pcapdb/exports.go:134: ExportsWithManager hands out *DatabaseHandle leases through an alternate export table (MustPass harness and embedders); one package rule covers every lease/query model in this package.
-type:google.golang.org/protobuf/reflect/protoreflect.RawFields	# //yak:reflect-keep at common/cybertunnel/tpb/reflect_keep.go:8: Go's protobuf runtime exposes the reflection view of the generated messages through (*T).ProtoReflect() (protoreflect.Message.Get / GetUnknown), so these protobuf reflection value types are part of the script-visible surface. The third-party module cannot carry an in-repo directive.
-type:google.golang.org/protobuf/reflect/protoreflect.Value	# //yak:reflect-keep at common/cybertunnel/tpb/reflect_keep.go:7: Go's protobuf runtime exposes the reflection view of the generated messages through (*T).ProtoReflect() (protoreflect.Message.Get / GetUnknown), so these protobuf reflection value types are part of the script-visible surface. The third-party module cannot carry an in-repo directive.
 
 # ----------------------------------------------------------------------------
 # Source 3: GORM model hooks (zero-maintenance crash prevention)
@@ -173,8 +139,6 @@ type:github.com/yaklang/yaklang/common/yak/yaklib.httpHistoryRecord	# gorm hook:
 # resolve native methods on the value a script actually receives.
 
 type:crypto/tls.Conn	# field http.Transport.TLSNextProto; implements io.WriteCloser; implements net.Conn
-type:database/sql.DB	# implements gorm.SQLCommon; method gorm.DB.DB
-type:database/sql.Tx	# implements gorm.SQLCommon; method sql.DB.Begin
 type:github.com/yaklang/yaklang/common/ai/aid/aicommon.AIStatefulTaskBase	# implements github.com/yaklang/yaklang/common/ai/aid/aicommon.AIStatefulTask; implements github.com/yaklang/yaklang/common/ai/aid/aicommon.AITask
 type:github.com/yaklang/yaklang/common/ai/aid/aicommon.Config	# implements aicommon.AICallerConfigIf; implements github.com/yaklang/yaklang/common/ai/aid/aicommon.AICaller; implements github.com/yaklang/yaklang/common/ai/aid/aicommon.AICallerConfigIf; interface aicommon.AICallerConfigIf.OriginOptions
 type:github.com/yaklang/yaklang/common/ai/aid/aicommon.PromotableTimelineItem	# field aicommon.TimelineFreezeResult.Promotions; implements aicommon.TimelineItemValue; implements github.com/yaklang/yaklang/common/ai/aid/aicommon.TimelineItemValue
@@ -249,11 +213,14 @@ type:net.UDPConn	# field yaklib.udpConnection.UDPConn; implements io.WriteCloser
 #   1) global functions, callback parameters and (bounded) method-return types;
 #   2) imported interfaces (method signatures, no receiver at In(0));
 #   3) exported struct fields of in-repo/stdlib structs (script-visible field reads);
-#   4) FIRST-HAND third-party types named directly by an in-repo/stdlib
-#      signature. Expansion stops at the external boundary: a third-party
-#      method return / struct field never pulls in a second-hop module type
-#      (those stay explicit //yak:reflect-keep directives).
+#   4) third-party types named by an in-repo/stdlib function or method
+#      signature, expanding their OWN method signatures within the depth
+#      budget. External struct fields are never crawled, and external
+#      interfaces never resolve their implementations (no module crawl).
 
+type:archive/zip.File	# field zip.Reader.File
+type:archive/zip.FileHeader	# field zip.File.FileHeader
+type:archive/zip.Reader	# method excelize.File.ReadZipReader
 type:bufio.ReadWriter	# global bufio.NewReadWriter
 type:bufio.Reader	# global bufio.NewReader
 type:bufio.Scanner	# global bufio.NewScanner
@@ -278,19 +245,47 @@ type:crypto/x509.SignatureAlgorithm	# field x509.Certificate.SignatureAlgorithm
 type:crypto/x509/pkix.Name	# field x509.Certificate.Issuer
 type:database/sql.ColumnType	# method sql.Rows.ColumnTypes
 type:database/sql.Conn	# method sql.DB.Conn
+type:database/sql.DB	# method gorm.DB.DB
 type:database/sql.IsolationLevel	# field sql.TxOptions.Isolation
 type:database/sql.NullString	# field schema.HTTPFlow.HtmlTitle
 type:database/sql.Row	# method gorm.DB.Row
 type:database/sql.Rows	# method gorm.DB.Rows
 type:database/sql.Stmt	# method sql.DB.Prepare
+type:database/sql.Tx	# method sql.DB.Begin
 type:encoding/json.RawMessage	# field mcp.CallToolResult.StructuredContent
 type:errors.errorString	# global io.EOF
+type:github.com/ProtonMail/go-crypto/openpgp.Entity	# method object.Commit.Verify
+type:github.com/ProtonMail/go-crypto/openpgp.Identity	# method openpgp.Entity.PrimaryIdentity
+type:github.com/ProtonMail/go-crypto/openpgp.Key	# method openpgp.Entity.CertificationKey
+type:github.com/ProtonMail/go-crypto/openpgp.Subkey	# method openpgp.Entity.RevokeSubkey
+type:github.com/ProtonMail/go-crypto/openpgp/packet.Config	# method openpgp.Entity.AddEncryptionSubkey
+type:github.com/ProtonMail/go-crypto/openpgp/packet.Signature	# method openpgp.Entity.PrimarySelfSignature
+type:github.com/VillanCh/go-pcre2-lite/regexp2.Group	# method regexp2.Match.GroupByName
+type:github.com/VillanCh/go-pcre2-lite/regexp2.Match	# method regexp2.Regexp.FindNextMatch
 type:github.com/VillanCh/go-pcre2-lite/regexp2.Regexp	# global re2.Compile
+type:github.com/go-git/go-git/v5/plumbing.Hash	# interface plumbing.EncodedObject.Hash; method object.Commit.ID
+type:github.com/go-git/go-git/v5/plumbing.ObjectType	# interface plumbing.EncodedObject.SetType; method object.Commit.Type
 type:github.com/go-git/go-git/v5/plumbing.Reference	# global git.filterReference
+type:github.com/go-git/go-git/v5/plumbing.ReferenceName	# method plumbing.Reference.Name
+type:github.com/go-git/go-git/v5/plumbing.ReferenceType	# method plumbing.Reference.Type
 type:github.com/go-git/go-git/v5/plumbing/object.Change	# global diff.Diff
+type:github.com/go-git/go-git/v5/plumbing/object.Changes	# method object.Tree.Diff
 type:github.com/go-git/go-git/v5/plumbing/object.Commit	# global diff.Diff
+type:github.com/go-git/go-git/v5/plumbing/object.File	# method object.Commit.File
+type:github.com/go-git/go-git/v5/plumbing/object.FileIter	# method object.Commit.Files
+type:github.com/go-git/go-git/v5/plumbing/object.FileStat	# method object.Commit.Stats
+type:github.com/go-git/go-git/v5/plumbing/object.FileStats	# method object.Commit.Stats
 type:github.com/go-git/go-git/v5/plumbing/object.Patch	# global diff.Diff
+type:github.com/go-git/go-git/v5/plumbing/object.Tree	# method object.Commit.Tree
+type:github.com/go-git/go-git/v5/utils/merkletrie.Action	# method object.Change.Action
+type:github.com/go-ldap/ldap.AddRequest	# method ldap.Conn.Add
 type:github.com/go-ldap/ldap.Conn	# global ldap.Login
+type:github.com/go-ldap/ldap.ModifyRequest	# method ldap.Conn.Modify
+type:github.com/go-ldap/ldap.SearchResult	# method ldap.Conn.Search
+type:github.com/gopacket/gopacket.Endpoint	# method gopacket.Flow.Dst
+type:github.com/gopacket/gopacket.EndpointType	# method gopacket.Flow.EndpointType
+type:github.com/gopacket/gopacket.Flow	# interface gopacket.LinkLayer.LinkFlow; method layers.Ethernet.LinkFlow
+type:github.com/gopacket/gopacket.LayerType	# interface gopacket.ApplicationLayer.LayerType; interface gopacket.Packet.Layer
 type:github.com/gopacket/gopacket/layers.ARP	# global pcapx.arp_reply
 type:github.com/gopacket/gopacket/layers.Ethernet	# global pcapx.ethernet_dstMac
 type:github.com/gopacket/gopacket/layers.ICMPv4	# global pcapx.icmp_id
@@ -301,11 +296,25 @@ type:github.com/gopacket/gopacket/layers.UDP	# global pcapx.udp_dstPort
 type:github.com/kataras/golog.Log	# method yaklib.YakLogger.Handle
 type:github.com/kataras/golog.Logger	# method yaklib.YakLogger.AddOutput
 type:github.com/kataras/pio.Ctx	# method yaklib.YakLogger.Hijack
+type:github.com/oschwald/maxminddb-golang.Networks	# method maxminddb.Reader.Networks
 type:github.com/oschwald/maxminddb-golang.Reader	# global mmdb.Open
+type:github.com/shirou/gopsutil/v4/cpu.TimesStat	# method process.Process.Threads
 type:github.com/shirou/gopsutil/v4/net.ConnectionStat	# method sysproc.ProcessesWatcher.DetectProcessConnections
+type:github.com/shirou/gopsutil/v4/process.IOCountersStat	# method process.Process.IOCounters
+type:github.com/shirou/gopsutil/v4/process.MemoryInfoExStat	# method process.Process.MemoryInfoEx
+type:github.com/shirou/gopsutil/v4/process.MemoryInfoStat	# method process.Process.MemoryInfo
+type:github.com/shirou/gopsutil/v4/process.MemoryMapsStat	# method process.Process.MemoryMaps
+type:github.com/shirou/gopsutil/v4/process.NumCtxSwitchesStat	# method process.Process.NumCtxSwitches
+type:github.com/shirou/gopsutil/v4/process.OpenFilesStat	# method process.Process.OpenFiles
 type:github.com/shirou/gopsutil/v4/process.Process	# method sysproc.ProcessesWatcher.GetAllProcesses
+type:github.com/shirou/gopsutil/v4/process.RlimitStat	# method process.Process.Rlimit
+type:github.com/xuri/excelize/v2.Cols	# method excelize.File.Cols
+type:github.com/xuri/excelize/v2.DataValidation	# method excelize.File.AddDataValidation
 type:github.com/xuri/excelize/v2.File	# global excel.CreateStyle
+type:github.com/xuri/excelize/v2.Rows	# method excelize.File.Rows
+type:github.com/xuri/excelize/v2.StreamWriter	# method excelize.File.NewStreamWriter
 type:github.com/yaklang/javajive/classparser.ClassObject	# global yso.GenerateClass
+type:github.com/yaklang/javajive/classparser.ConstantUtf8Info	# method javaclassparser.ClassObject.FindConstStringFromPool
 type:github.com/yaklang/yaklang/common/ai/aid/aicommon.AICallbacks	# method aicommon.Config.GetRawAICallbacks
 type:github.com/yaklang/yaklang/common/ai/aid/aicommon.AIInputEventProcessor	# field aicommon.Config.InputEventManager
 type:github.com/yaklang/yaklang/common/ai/aid/aicommon.AIRequest	# global ai.MockAIService; interface aicommon.AICallerConfigIf.CallAI
@@ -568,15 +577,15 @@ type:github.com/yaklang/yaklang/common/tcpmitm.Protocol	# method tcpmitm.Frame.G
 type:github.com/yaklang/yaklang/common/tcpmitm.TCPMitm	# global tcpmitm.Start
 type:github.com/yaklang/yaklang/common/third_party/utls.ClientHelloID	# field tls.UConn.ClientHelloID
 type:github.com/yaklang/yaklang/common/third_party/utls.ClientHelloSpec	# global ja3.GetTransportByClientHelloSpec
-type:github.com/yaklang/yaklang/common/third_party/utls.ClientSessionState	# method tls.UConn.SetSessionState
+type:github.com/yaklang/yaklang/common/third_party/utls.ClientSessionState	# interface tls.ClientSessionCache.Get; method tls.UConn.SetSessionState
 type:github.com/yaklang/yaklang/common/third_party/utls.ConnectionState	# method tls.Conn.ConnectionState
-type:github.com/yaklang/yaklang/common/third_party/utls.CurveID	# field tls.PubServerHelloMsg.SelectedGroup
+type:github.com/yaklang/yaklang/common/third_party/utls.CurveID	# field tls.PubClientHelloMsg.SupportedCurves
 type:github.com/yaklang/yaklang/common/third_party/utls.ECHConfigContents	# field tls.ECHConfig.Contents
 type:github.com/yaklang/yaklang/common/third_party/utls.KemPrivateKey	# field tls.TLS13OnlyState.KEMKey
 type:github.com/yaklang/yaklang/common/third_party/utls.KeySharesParameters	# field tls.TLS13OnlyState.KeySharesParams
-type:github.com/yaklang/yaklang/common/third_party/utls.PubClientHelloMsg	# field tls.PubClientHandshakeState.Hello
+type:github.com/yaklang/yaklang/common/third_party/utls.PubClientHelloMsg	# interface tls.PreSharedKeyExtension.PatchBuiltHello
 type:github.com/yaklang/yaklang/common/third_party/utls.QUICEncryptionLevel	# method tls.UConn.QUICSetReadSecret
-type:github.com/yaklang/yaklang/common/third_party/utls.SessionState	# field tls.PubClientHandshakeState.Session; method tls.ClientSessionState.ResumptionState
+type:github.com/yaklang/yaklang/common/third_party/utls.SessionState	# interface tls.PreSharedKeyExtension.InitializeByUtls
 type:github.com/yaklang/yaklang/common/third_party/utls.SignatureScheme	# field tls.PubClientHelloMsg.SupportedSignatureAlgorithms
 type:github.com/yaklang/yaklang/common/utils.AtomicInt64IDProvider	# field aicommon.Config.SeqIdProvider
 type:github.com/yaklang/yaklang/common/utils.BitVector	# interface sfvm.ValueOperator.GetAnchorBitVector; method ssaapi.Program.GetAnchorBitVector
@@ -736,6 +745,8 @@ type:github.com/yaklang/yaklang/common/yso.ClassGenConfig	# global yso.GenerateC
 type:github.com/yaklang/yaklang/common/yso.GadgetInfo	# method yso.JavaObject.Verbose
 type:github.com/yaklang/yaklang/common/yso.JavaObject	# global yso.GetAllRuntimeExecGadget
 type:golang.org/x/net/html.Node	# global xhtml.GenerateXPath
+type:google.golang.org/protobuf/reflect/protoreflect.RawFields	# interface protoreflect.Message.GetUnknown
+type:google.golang.org/protobuf/reflect/protoreflect.Value	# interface protoreflect.Message.Get
 type:hash/maphash.Hash	# interface goja.Value.hash
 type:internal/abi.Type	# interface reflect.Type.common
 type:internal/abi.UncommonType	# interface reflect.Type.uncommon
@@ -748,9 +759,9 @@ type:mime/multipart.Part	# method multipart.Reader.NextPart
 type:mime/multipart.Reader	# method http.Request.MultipartReader
 type:net.Flags	# field net.Interface.Flags
 type:net.HardwareAddr	# field synscanx.SynxConfig.SourceMac
-type:net.IP	# method pcaputil.TrafficConnection.LocalIP
+type:net.IP	# method maxminddb.Reader.Lookup; method pcaputil.TrafficConnection.LocalIP
 type:net.IPMask	# method net.IP.DefaultMask
-type:net.IPNet	# field x509.Certificate.PermittedIPRanges
+type:net.IPNet	# method maxminddb.Reader.LookupNetwork
 type:net.Interface	# field synscanx.SynxConfig.Iface
 type:net.TCPAddr	# field netx.dialXConfig.TCPLocalAddr
 type:net.UDPAddr	# method yaklib.udpConnection.ReadFromUDP

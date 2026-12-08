@@ -858,8 +858,10 @@ func (w *BoundaryWall) HardBlockReason(pkgPath string) string {
 }
 
 // IsExternal reports whether the package belongs to a third-party module. The
-// generator allows only FIRST-HAND external types (named directly by an
-// in-repo/stdlib signature) and never expands them further.
+// generator keeps external types named by an in-repo/stdlib signature (directly
+// or through another external type's method signature) and expands their own
+// method signatures within the depth budget, but never crawls their exported
+// struct fields or resolves their interface implementations.
 func (w *BoundaryWall) IsExternal(pkgPath string) bool {
 	return w.isExternalModule(strings.TrimSpace(pkgPath))
 }
@@ -891,9 +893,11 @@ func structuralBlockReason(pkgPath string) string {
 // isExternalModule reports whether the package comes from a third-party module.
 // Go standard library import paths never contain a dot in their first path
 // segment (time, os, net/http, regexp, bytes, ...), while module paths always do
-// (github.com/..., golang.org/x/..., gopkg.in/...). External modules are blocked
-// from automatic derivation: a third-party type reaches scripts only when the
-// in-repo wrapper that exposes it declares `//yak:reflect-keep`.
+// (github.com/..., golang.org/x/..., gopkg.in/...). The external module is a
+// SOFT boundary: a type named by an in-repo/stdlib signature (or by another
+// external type's method signature) is kept and expands its own method
+// signatures, but its exported struct fields are never crawled and its
+// interfaces never resolve implementations.
 func (w *BoundaryWall) isExternalModule(pkgPath string) bool {
 	if w != nil && w.module != "" {
 		if pkgPath == w.module || strings.HasPrefix(pkgPath, w.module+"/") {

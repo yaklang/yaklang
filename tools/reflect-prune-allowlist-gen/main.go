@@ -10,8 +10,10 @@
 //     (a) global functions, callback parameters and method returns;
 //     (b) imported interfaces (interface method types have no receiver);
 //     (c) exported struct fields of in-repo/stdlib structs in the closure;
-//     (d) FIRST-HAND third-party types named directly by an in-repo/stdlib
-//     signature (expansion stops at the external boundary);
+//     (d) third-party types named by an in-repo/stdlib function or method
+//     signature, which expand their OWN method signatures within the same
+//     depth budget (external struct fields are never crawled, and external
+//     interfaces never resolve their implementations);
 //  2. co-located source directives (`//yak:reflect-keep`, `//yak:reflect-deny`,
 //     `//yak:reflect-deny-pkg [subtree]`);
 //  3. the GORM model hook scanner.
@@ -20,10 +22,11 @@
 // boundary wall is derived from go.mod, generic package structure
 // (`*/parser`, `*/internal/*`), the in-repo `//yak:reflect-deny-pkg`
 // declarations and the external-module rule (Go stdlib paths have no dot in
-// their first segment). A third-party type is discovered when a first-hand
-// in-repo/stdlib signature names it; deeper third-party types reached from
-// inside an external type or through a struct field still require an explicit
-// `//yak:reflect-keep <rule>` next to the code that exposes them.
+// their first segment). A third-party type enters the surface when an
+// in-repo/stdlib signature names it (directly or through another external
+// type's method signature); it then expands its own method signatures within
+// the depth budget, but its exported struct fields are never crawled and its
+// interfaces never resolve implementations.
 //
 // The tool never reads or executes community scripts. A separate read-only
 // audit can use the produced allowlist as a ruler, but the allowlist itself

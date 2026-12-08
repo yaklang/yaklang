@@ -244,9 +244,6 @@ func (e UnknownDatabaseTypeError) Error() string {
 		e.DatabaseType)
 }
 
-// maxminddb Networks is returned from the Reader.Networks method.
-//yak:reflect-keep type:github.com/oschwald/maxminddb-golang.Networks
-
 // Open takes a string path to a file and returns a Reader struct or an error.
 // The database file is opened using a memory map. Use the Close method on the
 // Reader object to return the resources to the system.

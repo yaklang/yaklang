@@ -44,10 +44,11 @@ type queuedType struct {
 	flags  reachFlags
 }
 
-// reachFlags records HOW a type was reached. It decides whether a third-party
-// type may enter the allowlist (first-hand signature) or must stop at the
-// external boundary (second hop inside an external type / struct field), and it
-// is propagated through method/callback/field expansion.
+// reachFlags records HOW a type was reached. A third-party type reached through
+// an in-repo/stdlib signature (fromStructField == false) enters the allowlist and
+// expands its own method signatures, while a third-party type reached only
+// through an exported struct field stays blocked. The flags are propagated
+// through method/callback/field expansion.
 type reachFlags struct {
 	// fromExternal is set when the type is reached from inside a third-party
 	// type (a method signature of an external concrete type or interface).
@@ -222,6 +223,12 @@ func (c *runtimeCollector) drain() {
 			if f, ok := c.ifaceFlags[iface]; ok && f.fromStructField {
 				continue
 			}
+			// An external interface never resolves implementations: that would
+			// crawl the third-party module (and reclassify the closure as
+			// interface implementations).
+			if pkgPath, _, ok := typeRuleIdentity(iface); ok && c.opts.Wall.IsExternal(pkgPath) {
+				continue
+			}
 			if c.resolveInterface(iface) {
 				progress = true
 			}
@@ -337,18 +344,28 @@ func (c *runtimeCollector) visit(item queuedType) {
 	}
 
 	if external && !kept {
-		// Third-party module. Only a FIRST-HAND signature (an in-repo/stdlib
-		// function or method directly naming the type) puts it on the script API
-		// surface; the type itself is kept but expansion stops at the external
-		// boundary so unrelated third-party handles (and their second-hop types)
-		// never bloat the allowlist.
-		if item.flags.fromExternal || item.flags.fromStructField {
+		// Third-party module. A type reached only through an exported struct
+		// field is a random third-party handle (*rod.Page, *grpc.ClientConn):
+		// it never enters the allowlist unless explicitly kept. A type named by
+		// an in-repo/stdlib function or method signature (directly, or through
+		// another external type's method signature) is part of the script API
+		// surface: keep it and expand its OWN method signatures within the same
+		// depth budget. External struct fields are never crawled, so expansion
+		// cannot pull arbitrary module internals in through exported fields.
+		if item.flags.fromStructField {
 			c.stats.BlockedTypes[pkgPath]++
 			return
 		}
-		c.stats.ExternalFirstHand++
+		if item.flags.fromExternal {
+			c.stats.ExternalSecondHop++
+		} else {
+			c.stats.ExternalFirstHand++
+		}
 		if numMethods(typ) > 0 {
 			c.addRule(typ, item.origin)
+			if item.depth < c.opts.Depth {
+				c.expandMethods(typ, item.depth, item.origin, item.flags)
+			}
 		}
 		return
 	}
@@ -394,6 +411,26 @@ func (c *runtimeCollector) expandStructFields(typ reflect.Type, depth int, origi
 }
 
 func (c *runtimeCollector) enqueueInterface(iface reflect.Type, depth int, origin string, flags reachFlags) {
+	// A walled domain never leaks its contract either: method signatures of an
+	// interface declared in a blocked package are part of that domain (e.g. a
+	// generated protobuf reflection interface). Explicit keeps still override.
+	// An external third-party interface reached only through a struct field is a
+	// random handle and stays blocked; one reached through an in-repo/stdlib
+	// signature contributes its method contract (interfaces are never pruned) but
+	// never resolves implementations inside the external module.
+	external := false
+	if pkgPath, name, ok := typeRuleIdentity(iface); ok {
+		kept := c.opts.Directives.Kept(pkgPath, name)
+		if c.opts.Wall.HardBlocks(pkgPath) && !kept {
+			c.stats.BlockedTypes[pkgPath]++
+			return
+		}
+		external = c.opts.Wall.IsExternal(pkgPath)
+		if external && !kept && flags.fromStructField {
+			c.stats.BlockedTypes[pkgPath]++
+			return
+		}
+	}
 	if _, ok := c.ifaces[iface]; ok {
 		return
 	}
@@ -404,26 +441,6 @@ func (c *runtimeCollector) enqueueInterface(iface reflect.Type, depth int, origi
 	if _, ok := c.ifaceFlags[iface]; !ok {
 		c.ifaceFlags[iface] = flags
 	}
-	// A walled domain never leaks its contract either: method signatures of an
-	// interface declared in a blocked package are part of that domain (e.g. a
-	// generated protobuf reflection interface). Explicit keeps still override.
-	// An external third-party interface is not a keep target (interfaces are
-	// never pruned) and its method signatures live inside the external module,
-	// so expansion stops at the external boundary exactly like for external
-	// concrete types.
-	external := false
-	if pkgPath, name, ok := typeRuleIdentity(iface); ok {
-		kept := c.opts.Directives.Kept(pkgPath, name)
-		if c.opts.Wall.HardBlocks(pkgPath) && !kept {
-			c.stats.BlockedTypes[pkgPath]++
-			return
-		}
-		external = c.opts.Wall.IsExternal(pkgPath)
-		if external && !kept {
-			c.stats.BlockedTypes[pkgPath]++
-			return
-		}
-	}
 	trivial := iface.NumMethod() == 0 || isTrivialInterface(iface)
 	if trivial {
 		c.stats.SkippedTrivial++
@@ -431,7 +448,9 @@ func (c *runtimeCollector) enqueueInterface(iface reflect.Type, depth int, origi
 	// Method signatures of EVERY interface are script-visible: a script calls
 	// methods on the concrete value it receives, so the return types of the
 	// interface contract are part of the API surface (e.g. reflect.Type.Kind()).
-	// Implementation resolution is only meaningful for non-trivial interfaces.
+	// Implementation resolution is only meaningful for non-trivial interfaces and
+	// only inside this repository: an external interface never resolves its
+	// implementations (that would crawl the third-party module).
 	if depth < c.opts.Depth {
 		methodFlags := flags
 		if external {
@@ -447,8 +466,9 @@ func (c *runtimeCollector) enqueueInterface(iface reflect.Type, depth int, origi
 	// A struct field of interface type exposes the interface contract (interface
 	// methods are never pruned), but it does not make every in-repo type that
 	// implements it a script-received value. Only interfaces reached through a
-	// signature resolve their concrete implementations.
-	if !trivial && !flags.fromStructField {
+	// signature resolve their concrete implementations, and an external interface
+	// is never resolved at all.
+	if !trivial && !flags.fromStructField && !external {
 		c.resolveInterface(iface)
 	}
 }
@@ -610,8 +630,8 @@ func (c *runtimeCollector) addRule(typ reflect.Type, origin string) {
 
 func (c *runtimeCollector) addNamedRule(pkgPath, name string, source Source, origin string) {
 	// Only a structural/self-declared block suppresses the rule here: the
-	// external third-party boundary is decided in visit (a first-hand external
-	// signature is allowed, a second-hop one never reaches this point).
+	// external third-party boundary is decided in visit (a signature reach is
+	// allowed and expands further, a struct-field reach never reaches this point).
 	if c.opts.Wall.HardBlocks(pkgPath) && !c.opts.Directives.Kept(pkgPath, name) {
 		c.stats.BlockedTypes[pkgPath]++
 		return

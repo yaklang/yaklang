@@ -166,8 +166,9 @@ YAK_REFLECT_PRUNE_REPORT=/tmp/prune-report.json YAK_REFLECT_GOLDEN_COMPARE=/tmp/
 | 生成产物（硬阻断） | `*/parser`、`*/parser/*` | 永远阻断，第一手签名也不放行 |
 | Go internal 包（硬阻断） | `*/internal`、`*/internal/*` | 永远阻断 |
 | 仓库内自声明（硬阻断） | 包内 `//yak:reflect-deny-pkg`（精确包）/`//yak:reflect-deny-pkg subtree`（含子包） | 永远阻断；显式 `//yak:reflect-keep` 可覆盖 |
-| 第三方模块（软边界） | 首段含 `.` 且不属于本仓库 `go.mod` 模块的外部导入路径（Go 标准库首段无 `.`，`time`/`net/http` 等始终自动派生） | **第一手签名点名** → 保留类型本身、停止展开；**从外部类型内部或结构体字段到达**（`fromExternal`/`fromStructField`）→ 阻断，除非该类型有显式 `//yak:reflect-keep` |
+| 第三方模块（软边界） | 首段含 `.` 且不属于本仓库 `go.mod` 模块的外部导入路径（Go 标准库首段无 `.`，`time`/`net/http` 等始终自动派生） | **签名可达**（`fromStructField == false`：仓库内/标准库签名直接点名，或另一三方类型的方法签名返回）→ 保留类型，并在同一 `-depth` 预算内展开其**自身方法签名**；**仅经结构体字段到达**（`fromStructField`）→ 阻断，除非该类型有显式 `//yak:reflect-keep` |
 | 外部结构体字段 | 外部 struct 的导出字段 | 永不爬取，避免 `*rod.Page`、`*grpc.ClientConn` 等三方句柄仅因字段出现而进入白名单 |
+| 外部接口实现 | 外部接口的具体实现 | 只展开接口契约的方法签名；**永不调用 `resolveInterface`**，绝不遍历第三方模块的实现 |
 
 #### Source 1 四层自动发现策略（Go 公共契约自动派生）
 
@@ -176,11 +177,11 @@ YAK_REFLECT_PRUNE_REPORT=/tmp/prune-report.json YAK_REFLECT_GOLDEN_COMPARE=/tmp/
 | 层 | 规则 | 典型例子 |
 | :--- | :--- | :--- |
 | ① 函数签名 | 全局函数**没有 receiver**，`In(0)` 是真实参数（回调参数同样展开）；只有具体类型的方法值 `T.Method(i).Type` 才把 `In(0)` 当 receiver 跳过。返回值/参数按 `-depth` 限制跳数 | `func(cb func(*T))` 里的 `T` |
-| ② 接口契约 | `reflect` 报告的接口方法类型**没有 receiver**，`In(0)` 是真实参数；非平凡接口再解析仓库内具体实现（经结构体字段到达的接口只保留接口契约，不解析实现） | `http.RoundTripper.RoundTrip(*http.Request)` |
+| ② 接口契约 | `reflect` 报告的接口方法类型**没有 receiver**，`In(0)` 是真实参数；非平凡**仓库内**接口再解析具体实现（经结构体字段到达的接口只保留契约；**外部接口只展开契约方法签名，永不解析实现**） | `http.RoundTripper.RoundTrip(*http.Request)` |
 | ③ 导出结构体字段 | 闭包内（配置深度 `-depth` 内）**仓库内/Go 标准库** struct 的导出字段，字段类型深度 +1 并标记 `fromStructField`；字段层是有界的一跳读取（字段类型在配置深度之外即为终点） | `exec.Cmd.ProcessState` → `os.ProcessState`、`LowhttpResponse.TraceInfo`、`SnapshotResult.RefMap`、`RAGSystem.VectorStore` → `SQLiteVectorStoreHNSW` |
-| ④ 第一手三方签名 | 当**仓库内/标准库**的函数或方法签名**直接点名**第三方类型时，保留该类型本身，但**在外部边界停止展开**；外部类型的方法/字段不会把更深层的三方类型拖进白名单 | `html.Node`、`ldap.Conn`、`excelize.File`、`process.Process`、`object.Commit` |
+| ④ 三方类型自身方法签名 | 当**仓库内/标准库**签名或另一三方类型的方法签名到达第三方类型时，保留该类型并在同一 `-depth` 预算内展开其**自身方法签名**（含外部接口契约）；外部 struct 的导出字段永不爬取 | `html.Node`、`ldap.Conn`、`excelize.File` → `excelize.Cols`、`regexp2.Regexp` → `regexp2.Match`、`ProtoReflect()` → `protoreflect.Value` |
 
-因此「第二跳」三方类型（如 `regexp2.Match` 来自 `regexp2.Regexp.FindNextMatch`、`excelize.Cols` 来自 `*excelize.File` 的方法、`protoreflect.Value` 来自 `ProtoReflect()`）仍需在「暴露它的仓库包装层」显式声明。
+因此「第二跳」三方类型（如 `regexp2.Match` 来自 `regexp2.Regexp.FindNextMatch`、`excelize.Cols` 来自 `*excelize.File` 的方法、`protoreflect.Value` 来自 `ProtoReflect()`）现在会随其第一手类型的**自身方法签名**自动发现，无需再手写指令；剩余的手写指令只用于**包级反射桥**（`goja`、`gorm`、`pcapdb`）等无法由签名闭包表达的规则。
 
 
 ### 与代码同址的指令（co-located declarations）
@@ -198,7 +199,7 @@ YAK_REFLECT_PRUNE_REPORT=/tmp/prune-report.json YAK_REFLECT_GOLDEN_COMPARE=/tmp/
 
 指令行出现内联原因（`# ...`、`-- ...`、`: ...`）、多余 token 或非法规则时，生成器会直接报 `file:line` 错误。
 
-显式 `//yak:reflect-keep` **始终优先于**边界墙与 `//yak:reflect-deny-pkg`。三层自动发现之后仍然需要的「第二跳」三方类型/包规则，只能由“把它暴露给脚本”的 `common/` 包装层显式声明，例如 `common/yak/yaklib/js.go`（`goja`）、`common/schema/reflect_keep.go`（`gorm`）、`common/geo/mmdb.go`（`maxminddb` 的 `Networks`）等。
+显式 `//yak:reflect-keep` **始终优先于**边界墙与 `//yak:reflect-deny-pkg`。四层自动发现之后仍需要手写指令的只剩**包级反射桥**（`common/yak/yaklib/js.go` 的 `goja`、`common/schema/reflect_keep.go` 的 `gorm`、`common/pcapx/pcapdb/exports.go` 的 `pcapdb`）等无法由签名闭包表达的规则；第二跳三方类型不再需要逐条声明（全仓显式 `//yak:reflect-keep` 已由 39 条降至 3 条）。
 
 #### 指令放置规则（export map 优先）
 
@@ -314,7 +315,7 @@ FilterReachableKeepRules(rules []KeepRule, keptByRule map[string]int) (reachable
 | `yak-tier2-slim` | 2,780 | 184,784,208 | 176.22 | 75,192,895 | 71.71 |
 | **`yak-allowlist-slim`（`--strict-keep`）** | **36,403** | **168,075,632** | **160.29** | **71,066,223** | **67.77** |
 
-> 本工作区（无 `gzip_embed` 资源包，`-trimpath -ldflags "-s -w"`）用 718 条四层自动发现 Keep 复测：Full **223,384,144 B（213.03 MiB，较 506 条基线 +962,720 B / +0.43%，裁剪 65,143 个方法）**，Slim **172,057,008 B（164.08 MiB，较基线 +966,816 B / +0.56%，裁剪 34,190 个方法）**；两次 `--strict-keep` 均为 `unreachable_keep_rules: []`，且 506 条既有规则 100% 仍被覆盖（仅 `archive/zip.Reader` 从「自动派生」改为「显式第二跳指令」）。
+> 本工作区（无 `gzip_embed` 资源包，`-trimpath -ldflags "-s -w"`）用 **727 条 Keep（外部方法签名展开策略）**复测：Full **223,400,528 B（213.04 MiB，裁剪 65,095 个方法）**，Slim **172,073,424 B（164.08 MiB，裁剪 34,142 个方法）**；相对 718 条基线（本环境复现 Full 223,384,144 B / Slim 172,057,040 B）分别仅 **+16,384 B（+0.02 MiB）**，两次 `--strict-keep` 均为 `unreachable_keep_rules: []`，且 506/506 与 718/718 既有规则 100% 仍被覆盖。相比 718 条只新增 9 条第二跳三方/跨模块类型（`archive/zip.File`/`FileHeader`、`go-git plumbing.ReferenceName`/`ReferenceType`、`gopacket.Endpoint`/`EndpointType`/`Flow`/`LayerType`、`javajive/classparser.ConstantUtf8Info`）。全仓 `//yak:reflect-keep` 显式指令由 39 条降至 3 条（仅保留 `goja`/`gorm`/`pcapdb` 包级桥）。
 
 相对 `stock`：Full **-28.98 MiB (-12.4%)**，Slim **-17.62 MiB (-9.9%)**；相对 `tier2`：Full **-18.93 MiB**，Slim **-16.49 MiB**。两次 release 链接的 `unreachable_keep_rules` 均为 `[]`。
 

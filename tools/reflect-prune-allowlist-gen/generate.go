@@ -104,8 +104,13 @@ type Stats struct {
 	InterfaceImpls  int
 	Interfaces      int
 	// ExternalFirstHand counts third-party types kept because an in-repo/stdlib
-	// function or method signature names them directly (expansion stops there).
+	// function or method signature names them directly.
 	ExternalFirstHand int
+	// ExternalSecondHop counts third-party types kept because they are returned
+	// by / passed to a method of another third-party type that is itself on the
+	// script API surface. Their own method signatures expand within the depth
+	// budget; external struct fields are never crawled.
+	ExternalSecondHop int
 	// StructFields counts exported struct fields expanded on in-repo/stdlib types.
 	StructFields int
 	Notes        []string
@@ -406,10 +411,10 @@ func buildSections(rules []Rule) []*Section {
 				"  1) global functions, callback parameters and (bounded) method-return types;",
 				"  2) imported interfaces (method signatures, no receiver at In(0));",
 				"  3) exported struct fields of in-repo/stdlib structs (script-visible field reads);",
-				"  4) FIRST-HAND third-party types named directly by an in-repo/stdlib",
-				"     signature. Expansion stops at the external boundary: a third-party",
-				"     method return / struct field never pulls in a second-hop module type",
-				"     (those stay explicit //yak:reflect-keep directives).",
+				"  4) third-party types named by an in-repo/stdlib function or method",
+				"     signature, expanding their OWN method signatures within the depth",
+				"     budget. External struct fields are never crawled, and external",
+				"     interfaces never resolve their implementations (no module crawl).",
 			},
 		},
 	}
@@ -486,8 +491,10 @@ func (a *Allowlist) Render() string {
 	b.WriteString("# Sources (all of them live in this repository, no external corpus):\n")
 	b.WriteString("#   Source 1: script-engine API signature closure (GetFntable), four bounded layers:\n")
 	b.WriteString("#             global signatures -> interface contracts -> exported struct fields of\n")
-	b.WriteString("#             in-repo/stdlib structs -> FIRST-HAND third-party signatures (expansion\n")
-	b.WriteString("#             stops at the external boundary)\n")
+	b.WriteString("#             in-repo/stdlib structs -> third-party types named by an in-repo/stdlib\n")
+	b.WriteString("#             signature (their own method signatures expand within the depth\n")
+	b.WriteString("#             budget; external struct fields are never crawled and external\n")
+	b.WriteString("#             interfaces never resolve implementations)\n")
 	b.WriteString("#   Source 2: //yak:reflect-keep / //yak:reflect-deny / //yak:reflect-deny-pkg directives\n")
 	b.WriteString("#   Source 3: GORM model hook scanner\n")
 	b.WriteString("#\n")
@@ -558,8 +565,8 @@ func (a *Allowlist) PrintVerbose(w io.Writer) {
 	}
 	fmt.Fprintf(w, "  reflection closure: %d types, %d interfaces, %d interface impls, %d trivial interfaces skipped\n",
 		a.Stats.SeenTypes, a.Stats.Interfaces, a.Stats.InterfaceImpls, a.Stats.SkippedTrivial)
-	fmt.Fprintf(w, "  discovery layers: %d exported struct fields expanded, %d first-hand third-party types\n",
-		a.Stats.StructFields, a.Stats.ExternalFirstHand)
+	fmt.Fprintf(w, "  discovery layers: %d exported struct fields expanded, %d first-hand third-party types, %d second-hop third-party types\n",
+		a.Stats.StructFields, a.Stats.ExternalFirstHand, a.Stats.ExternalSecondHop)
 
 	if len(a.Stats.BlockedTypes) > 0 {
 		type pkgCount struct {
