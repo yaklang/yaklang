@@ -174,6 +174,11 @@ func parseSFScanConfigFromCli(c *cli.Context) (res *ssaCliConfig, err error) {
 		opts = append(opts, ssaconfig.WithCompileExcludeFiles(excludeFileStr))
 	}
 
+	// Compile entry: only entry-reachable compile units are built.
+	if entry := c.String("entry"); entry != "" {
+		opts = append(opts, ssaconfig.WithCompileEntryFiles(entry))
+	}
+
 	// with-file-content
 	if c.Bool("with-file-content") {
 		opts = append(opts, ssaconfig.WithOutputFileContent(true))

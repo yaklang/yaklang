@@ -22,6 +22,10 @@ var jsModuleExtensions = []string{".ts", ".tsx", ".js", ".jsx", ".mts", ".cts", 
 // specifiers are ignored (no reliable on-disk target).
 func (*SSABuilder) SupportsConcurrentUnitBuild() bool { return true }
 
+// CompileUnitDependencyGraphComplete reports a complete static graph: relative
+// imports, require calls and literal dynamic imports resolve to their unit.
+func (*SSABuilder) CompileUnitDependencyGraphComplete() bool { return true }
+
 func (*SSABuilder) CompileUnitDependencies(fs filesys_interface.FileSystem, units []*ssa.CompileUnit) []ssa.UnitRef {
 	pathToKey := ssa.UnitPathIndex(units)
 	fileToKey := ssa.UnitFileIndex(fs, units)

@@ -13,9 +13,18 @@ import (
 )
 
 var (
-	javaPackageRe = regexp.MustCompile(`(?m)^\s*package\s+([A-Za-z_][A-Za-z0-9_.]*)\s*;`)
-	javaImportRe  = regexp.MustCompile(`(?m)^\s*import\s+(?:static\s+)?([A-Za-z_][A-Za-z0-9_.]*)(?:\.\*)?\s*;`)
-	javaStringRe  = regexp.MustCompile(`"((?:\\.|[^"\\])*)"`)
+	javaPackageRe      = regexp.MustCompile(`(?m)^\s*package\s+([A-Za-z_][A-Za-z0-9_.]*)\s*;`)
+	javaImportRe       = regexp.MustCompile(`(?m)^\s*import\s+(?:static\s+)?([A-Za-z_][A-Za-z0-9_.]*)(?:\.\*)?\s*;`)
+	javaStringRe       = regexp.MustCompile(`"((?:\\.|[^"\\])*)"`)
+	javaClassForNameRe = regexp.MustCompile(`\bClass\s*\.\s*forName\s*\(\s*"([^"]+)"`)
+
+	// Spring scans packages at startup. The convention is static, so the graph
+	// must encode it: an application class otherwise looks reachable only from
+	// itself and entry pruning would compile a single file.
+	javaSpringBootAppRe  = regexp.MustCompile(`@SpringBootApplication\b`)
+	javaSpringBootArgsRe = regexp.MustCompile(`(?s)@SpringBootApplication\s*\(([^)]*)\)`)
+	javaComponentScanRe  = regexp.MustCompile(`(?s)@ComponentScan\s*\(([^)]*)\)`)
+	javaQuotedLiteralRe  = regexp.MustCompile(`"([^"]*)"`)
 )
 
 var javaTemplateExtensions = []string{".jsp", ".jspx", ".ftl", ".ftlh", ".ftlx", ".vm", ".vtl", ".html", ".htm"}
@@ -99,6 +108,11 @@ func isShardableUnitKey(key string) bool {
 	return strings.HasPrefix(key, "dir:") || strings.HasPrefix(key, "unit:")
 }
 
+// CompileUnitDependencyGraphComplete reports a complete static graph: package
+// imports, fully-qualified references, template links and literal Class.forName
+// targets all become edges.
+func (*SSABuilder) CompileUnitDependencyGraphComplete() bool { return true }
+
 // CompileUnitDependencies extracts Java import edges plus template-resource
 // edges (template files referenced from .java string literals).
 func (*SSABuilder) CompileUnitDependencies(fs filesys_interface.FileSystem, units []*ssa.CompileUnit) []ssa.UnitRef {
@@ -130,6 +144,27 @@ func (*SSABuilder) CompileUnitDependencies(fs filesys_interface.FileSystem, unit
 					edges = append(edges, ssa.UnitRef{From: unit.Key, To: to, Kind: "qualified", Raw: raw})
 				}
 			}
+			// A literal Class.forName target is a static class reference even
+			// though the compiler does not emit an import for it. Keep the
+			// target package reachable from its caller.
+			for _, match := range javaClassForNameRe.FindAllStringSubmatch(src, -1) {
+				raw := strings.TrimSpace(match[1])
+				if to := resolveJavaImport(packageToKey, raw); to != "" && to != unit.Key {
+					edges = append(edges, ssa.UnitRef{From: unit.Key, To: to, Kind: "forName", Raw: raw})
+				}
+			}
+			for _, base := range javaComponentScanPackages(src, javaPackageOf(src)) {
+				basePath := ssa.PackagePath(base)
+				for _, other := range units {
+					if other == nil || other.Key == unit.Key || !strings.HasPrefix(other.Key, "java:") {
+						continue
+					}
+					otherPath := ssa.NormalizeUnitPath(fs, other.Path)
+					if otherPath == basePath || strings.HasPrefix(otherPath, basePath+"/") {
+						edges = append(edges, ssa.UnitRef{From: unit.Key, To: other.Key, Kind: "component-scan", Raw: base})
+					}
+				}
+			}
 			for _, match := range javaStringRe.FindAllStringSubmatch(src, -1) {
 				raw := javaUnquoteLight(match[1])
 				if to := resolveJavaTemplateResource(fs, templateFileToKey, templateBaseToKey, raw); to != "" && to != unit.Key {
@@ -145,12 +180,41 @@ func (*SSABuilder) CompileUnitDependencies(fs filesys_interface.FileSystem, unit
 }
 
 func scanJavaPackage(fs filesys_interface.FileSystem, file string) string {
-	src := ssa.ReadUnitSource(fs, file)
+	return javaPackageOf(ssa.ReadUnitSource(fs, file))
+}
+
+func javaPackageOf(src string) string {
 	match := javaPackageRe.FindStringSubmatch(src)
 	if len(match) < 2 {
 		return ""
 	}
 	return match[1]
+}
+
+// javaComponentScanPackages returns the packages a Spring application scans at
+// startup. @SpringBootApplication defaults to the declaring class's package;
+// an explicit scanBasePackages or @ComponentScan basePackages overrides it.
+func javaComponentScanPackages(src, declaredPackage string) []string {
+	var packages []string
+	explicit := false
+	collect := func(arguments string) {
+		for _, literal := range javaQuotedLiteralRe.FindAllStringSubmatch(arguments, -1) {
+			if pkg := strings.TrimSpace(literal[1]); pkg != "" {
+				packages = append(packages, pkg)
+				explicit = true
+			}
+		}
+	}
+	if match := javaSpringBootArgsRe.FindStringSubmatch(src); match != nil {
+		collect(match[1])
+	}
+	for _, match := range javaComponentScanRe.FindAllStringSubmatch(src, -1) {
+		collect(match[1])
+	}
+	if !explicit && declaredPackage != "" && javaSpringBootAppRe.MatchString(src) {
+		packages = append(packages, declaredPackage)
+	}
+	return packages
 }
 
 func resolveJavaImport(packageToKey map[string]string, raw string) string {
