@@ -644,8 +644,6 @@ type UniqueIndexSpec struct {
 	// Stage and Backup name the MySQL shadow-copy tables. The shadow strategy
 	// is available only when both are set.
 	Stage, Backup string
-	// Label names the invariant in log lines.
-	Label string
 	// ManualSentinel wraps every error that needs an operator decision.
 	ManualSentinel error
 	// BeforeCreate fails the build on purpose. Tests use it; production leaves
@@ -1052,7 +1050,7 @@ func (s UniqueIndexSpec) copyKeptRowsSQL(db *gorm.DB, stage string) string {
 		" WHERE " + table + ".id NOT IN (" +
 		"SELECT id FROM (SELECT source.id AS id, ROW_NUMBER() OVER (PARTITION BY " +
 		s.prefixedGroupBySQL(db, "source.") + " ORDER BY source.id) AS rn FROM " + table +
-		" AS source" + s.sourceWhereClause() + ") AS ranked WHERE ranked.rn > 1)"
+		" AS source" + s.whereClause() + ") AS ranked WHERE ranked.rn > 1)"
 }
 
 // countDuplicates reports how many rows the new key would reject.
@@ -1241,15 +1239,6 @@ func (s UniqueIndexSpec) quoteTable(db *gorm.DB) string {
 
 // whereClause limits the rows the normalized key can newly reject.
 func (s UniqueIndexSpec) whereClause() string {
-	if filter := strings.TrimSpace(s.MergeFilter); filter != "" {
-		return " WHERE (" + filter + ")"
-	}
-	return ""
-}
-
-// sourceWhereClause applies the same filter to the shadow-copy subquery, where
-// the source table is aliased.
-func (s UniqueIndexSpec) sourceWhereClause() string {
 	if filter := strings.TrimSpace(s.MergeFilter); filter != "" {
 		return " WHERE (" + filter + ")"
 	}
