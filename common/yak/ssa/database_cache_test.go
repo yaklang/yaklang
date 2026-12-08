@@ -2,6 +2,8 @@ package ssa
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -1525,4 +1527,115 @@ func TestIndexStore_FlushPropagatesSaverError(t *testing.T) {
 	require.Error(t, err)
 	require.ErrorIs(t, err, wantErr)
 	_ = store.Close()
+}
+
+// A batch may finish one function before its callers in the same batch. Its
+// side effects stay live inputs for those callers, so automatic spill must not
+// evict them under the large-project TTL while the batch is open. This is the
+// ssa-compile default: no struct scan, spill=auto.
+func TestHoldCompileUnitSideEffectsKeepsFinishedEffectResident(t *testing.T) {
+	programName := uuid.NewString()
+	ttl := 20 * time.Millisecond
+	defer ssadb.DeleteProgram(ssadb.GetDB(), programName)
+
+	prog := newProgramWithTTL(programName, ttl, ProgramCacheDBWrite, filesys.NewVirtualFs())
+	defer prog.Cache.CloseWithoutSave()
+	builder := prog.GetAndCreateFunctionBuilder("", string(MainFunctionName))
+
+	value := builder.EmitUndefined("batch_effect_value")
+	call := NewCall(value, nil, nil, builder.CurrentBlock)
+	builder.EmitCall(call)
+	effect := builder.EmitSideEffect("batch_effect", call, value)
+	require.NotNil(t, effect)
+	effectID := effect.GetId()
+	require.Greater(t, effectID, int64(0))
+
+	prog.Cache.HoldCompileUnitSideEffects(true)
+	builder.Finish()
+
+	time.Sleep(ttl * 4)
+	require.Nil(t, ssadb.GetIrCodeItemById(ssadb.GetDB(), programName, effectID),
+		"a side effect held for the batch must not spill under TTL")
+	resident := prog.Cache.GetInstruction(effectID)
+	require.NotNil(t, resident, "the same object must still answer within the batch")
+	require.Equal(t, SSAOpcodeSideEffect, resident.GetOpcode())
+
+	prog.Cache.HoldCompileUnitSideEffects(false)
+	require.Eventually(t, func() bool {
+		return ssadb.GetIrCodeItemById(ssadb.GetDB(), programName, effectID) != nil
+	}, 3*time.Second, ttl, "releasing the batch hold must restore TTL eviction")
+}
+
+// Write-mode compiles reload instructions while their sources are still only in
+// memory. Restoring a variable's use ranges must use that resident editor, not
+// query ir_sources (which is not flushed until the batch barrier).
+func TestWriteModeVariableRangesUseResidentEditor(t *testing.T) {
+	programName := uuid.NewString()
+	defer ssadb.DeleteProgram(ssadb.GetDB(), programName)
+
+	prog := newProgramWithTTL(programName, 0, ProgramCacheDBWrite, filesys.NewVirtualFs())
+	defer prog.Cache.CloseWithoutSave()
+
+	const src = "package demo\n\nvar payload = 1\n"
+	editor := memedit.NewMemEditor(src)
+	editor.SetProgramName(programName)
+	editor.SetFileName("demo.go")
+	prog.Cache.sources.RegisterEditor(editor)
+	hash := editor.GetIrSourceHash()
+	require.NotEmpty(t, hash)
+
+	builder := prog.GetAndCreateFunctionBuilder("", string(MainFunctionName))
+	left := builder.EmitConstInst(1)
+	right := builder.EmitConstInst(2)
+	inst := builder.EmitBinOp(OpAdd, left, right)
+	instID := inst.GetId()
+	require.Greater(t, instID, int64(0))
+
+	variable := builder.CreateVariable("payload")
+	require.NotNil(t, variable)
+	require.NoError(t, variable.Assign(inst))
+	useRange := memedit.NewRangeFromOffsets(editor, 0, len("package"))
+	require.NotNil(t, useRange)
+	variable.AddRange(useRange, true)
+
+	// Offsets reach the database continuously; ir_sources waits for the batch
+	// barrier. Recreate that state directly so the test does not flush sources.
+	require.NoError(t, ssadb.SaveIrOffsetBatch(ssadb.GetDB(), []*ssadb.IrOffset{{
+		ProgramName:  programName,
+		FileHash:     hash,
+		StartOffset:  0,
+		EndOffset:    int64(len("package")),
+		VariableName: "payload",
+		ValueID:      instID,
+	}}))
+
+	prog.Cache.instructions.Flush()
+	prog.Cache.FlushInstructionSaver()
+	require.Eventually(t, func() bool {
+		return ssadb.GetIrCodeItemById(ssadb.GetDB(), programName, instID) != nil
+	}, 2*time.Second, 20*time.Millisecond, "the instruction must reach the database before reload")
+	prog.Cache.DeleteInstruction(inst)
+
+	debugDir := t.TempDir()
+	stopLog, err := ssadb.StartSQLFileLog(debugDir)
+	require.NoError(t, err)
+	ssadb.EnsureDBOpCallbacks(ssadb.GetDB())
+
+	loaded := prog.Cache.GetInstruction(instID)
+	require.NotNil(t, loaded)
+	getter, ok := loaded.(interface{ GetVariable(string) *Variable })
+	require.True(t, ok, "the reloaded instruction must expose its variable bindings")
+	restored := getter.GetVariable("payload")
+	require.NotNil(t, restored)
+	var ranges []*memedit.Range
+	restored.ForEachUseRange(func(r *memedit.Range) { ranges = append(ranges, r) })
+	stopLog()
+
+	require.Len(t, ranges, 1)
+	require.Equal(t, 0, ranges[0].GetStartOffset())
+	require.Equal(t, len("package"), ranges[0].GetEndOffset())
+	raw, readErr := os.ReadFile(filepath.Join(debugDir, "db.log"))
+	require.NoError(t, readErr)
+	require.NotContains(t, string(raw), "ir_sources",
+		"a resident editor must answer source lookups without an ir_sources query")
 }

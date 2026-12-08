@@ -15,9 +15,17 @@ import (
 
 const nativeSQLLogMin = 100 * time.Millisecond
 
+// sqlLogLimitBytes bounds db.log. SQL text is diagnostic: once the file is
+// large enough to be hard to open, recording more misses has no value. The
+// limit is a variable so tests can exercise the cap without writing 64 MiB.
+var sqlLogLimitBytes int64 = 64 << 20
+
 var (
-	sqlLogMu   sync.Mutex
-	sqlLogFile *os.File
+	sqlLogMu      sync.Mutex
+	sqlLogFile    *os.File
+	sqlLogBytes   int64
+	sqlLogDropped int64
+	sqlLogCapped  bool
 )
 
 // StartSQLFileLog appends GORM SQL (and slow/failed native reads) to
@@ -39,6 +47,12 @@ func StartSQLFileLog(debugDir string) (func(), error) {
 	sqlLogMu.Lock()
 	prev := sqlLogFile
 	sqlLogFile = f
+	sqlLogBytes = 0
+	sqlLogDropped = 0
+	sqlLogCapped = false
+	if stat, statErr := f.Stat(); statErr == nil {
+		sqlLogBytes = stat.Size()
+	}
 	sqlLogMu.Unlock()
 	if prev != nil && prev != f {
 		_ = prev.Close()
@@ -49,6 +63,9 @@ func StartSQLFileLog(debugDir string) (func(), error) {
 	return func() {
 		sqlLogMu.Lock()
 		if sqlLogFile == f {
+			if sqlLogDropped > 0 {
+				_, _ = f.WriteString(fmt.Sprintf("# ssadb SQL log capped at %d bytes; %d later lines were dropped\n", sqlLogLimitBytes, sqlLogDropped))
+			}
 			sqlLogFile = nil
 		}
 		sqlLogMu.Unlock()
@@ -138,7 +155,19 @@ func writeSQLLogLine(line string) bool {
 	if f == nil {
 		return false
 	}
-	_, _ = f.WriteString(line + "\n")
+	if sqlLogCapped {
+		sqlLogDropped++
+		return true
+	}
+	n, err := f.WriteString(line + "\n")
+	if err != nil {
+		return false
+	}
+	sqlLogBytes += int64(n)
+	if sqlLogBytes >= sqlLogLimitBytes {
+		sqlLogCapped = true
+		_, _ = f.WriteString(fmt.Sprintf("# ssadb SQL log reached its %d byte limit; later lines are counted and dropped\n", sqlLogLimitBytes))
+	}
 	return true
 }
 

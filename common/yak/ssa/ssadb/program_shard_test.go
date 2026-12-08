@@ -272,3 +272,39 @@ func TestRenamedShardLookupQueryPlans(t *testing.T) {
 	require.NoError(t, reader.Where("folder_path = ? AND file_name = ?", "/"+name+"/nested/", "main.yak").First(&fileRow).Error)
 	require.Equal(t, source.SourceCodeHash, fileRow.SourceCodeHash)
 }
+
+// A single-database compile has no shard rows. An unresolved source hash must
+// remember that fact instead of issuing ir_programs and pragma lookups on every
+// reload. Publishing a shard invalidates the memory so the next lookup sees it.
+func TestShardForSourceCachesShardlessCatalog(t *testing.T) {
+	db, err := gorm.Open("sqlite3", filepath.Join(t.TempDir(), "catalog.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	require.NoError(t, db.AutoMigrate(&IrProgram{}).Error)
+
+	dir := t.TempDir()
+	stop, err := StartSQLFileLog(dir)
+	require.NoError(t, err)
+	attachSQLLogger(db)
+	logPath := filepath.Join(dir, "db.log")
+	countProgramsQueries := func() int {
+		raw, readErr := os.ReadFile(logPath)
+		require.NoError(t, readErr)
+		return strings.Count(string(raw), "ir_programs")
+	}
+
+	_, err = shardForSource(db, "missing-hash", "")
+	require.ErrorIs(t, err, gorm.ErrRecordNotFound)
+	first := countProgramsQueries()
+	require.Positive(t, first)
+
+	_, err = shardForSource(db, "missing-hash", "")
+	require.ErrorIs(t, err, gorm.ErrRecordNotFound)
+	require.Equal(t, first, countProgramsQueries(), "a shardless catalog must not be queried twice")
+
+	invalidateSourceDirectory()
+	_, err = shardForSource(db, "missing-hash", "")
+	require.ErrorIs(t, err, gorm.ErrRecordNotFound)
+	require.Greater(t, countProgramsQueries(), first, "invalidation must let a published shard be discovered")
+	stop()
+}
