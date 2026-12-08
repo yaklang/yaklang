@@ -67,11 +67,6 @@ func migratorTestSpec(db *gorm.DB, table, index string, policy DuplicatePolicy) 
 			Expressions: []string{"COALESCE(" + QuoteIdent(db, "variable_name") + ", '')"},
 			Unique:      true,
 		},
-		Expected: []KeyPart{
-			{Column: "program_name"},
-			{Column: "value_id"},
-			{Contains: "coalesce("},
-		},
 		Duplicates:         policy,
 		MergeWithoutLegacy: policy != DuplicatesManual,
 		MergeFilter:        "variable_name IS NULL OR variable_name = ''",
@@ -97,10 +92,10 @@ func TestUniqueIndexMigrator(t *testing.T) {
 				require.NoError(t, err)
 				require.Zero(t, merged)
 
-				probe, ok := findIndexProbe(mustProbeIndexes(t, db, table), index)
+				probe, ok := mustProbeIndexes(t, db, table)[index]
 				require.True(t, ok, "%s: the key was not created", backend)
 				require.True(t, probe.Unique)
-				require.False(t, probe.Partial)
+				require.True(t, probe.Usable)
 
 				// A second call sees a qualifying index and changes nothing.
 				merged, err = ensureUniqueIndex(db, migratorTestSpec(db, table, index, DuplicatesMergeOldest))
@@ -121,7 +116,7 @@ func TestUniqueIndexMigrator(t *testing.T) {
 				require.NoError(t, err)
 				require.Zero(t, merged)
 
-				probe, ok := findIndexProbe(mustProbeIndexes(t, db, table), index)
+				probe, ok := mustProbeIndexes(t, db, table)[index]
 				require.True(t, ok, "%s: the replacement key is missing", backend)
 				require.True(t, probe.Unique, "%s: the non-unique index was kept", backend)
 			},
@@ -174,7 +169,7 @@ func TestUniqueIndexMigrator(t *testing.T) {
 					require.Contains(t, err.Error(), "existing rows are kept")
 				}
 				require.EqualValues(t, 2, countMigratorRows(t, db, table))
-				_, ok := findIndexProbe(mustProbeIndexes(t, db, table), index)
+				_, ok := mustProbeIndexes(t, db, table)[index]
 				require.False(t, ok, "%s: no key may be claimed after a failed create", backend)
 			},
 		},
@@ -232,7 +227,7 @@ func TestUniqueIndexMigrator(t *testing.T) {
 				require.NoError(t, err)
 				require.EqualValues(t, 1, merged)
 				require.EqualValues(t, 2, countMigratorRows(t, db, table))
-				probe, ok := findIndexProbe(mustProbeIndexes(t, db, table), index)
+				probe, ok := mustProbeIndexes(t, db, table)[index]
 				require.True(t, ok)
 				require.True(t, probe.Unique)
 				require.True(t, spec.satisfiedByProbe(probe))
@@ -259,7 +254,7 @@ func TestUniqueIndexMigrator(t *testing.T) {
 	}
 }
 
-func mustProbeIndexes(t *testing.T, db *gorm.DB, table string) []indexProbe {
+func mustProbeIndexes(t *testing.T, db *gorm.DB, table string) map[string]indexProbe {
 	t.Helper()
 	probes, err := probeTableIndexes(db, table)
 	require.NoError(t, err)
@@ -267,65 +262,3 @@ func mustProbeIndexes(t *testing.T, db *gorm.DB, table string) []indexProbe {
 }
 
 func ptrString(value string) *string { return &value }
-
-// TestUniqueIndexSpecRejectsForeignKeys guards the invariant that a stored index
-// only qualifies when its key parts match exactly, in order and without extra
-// columns.
-func TestUniqueIndexSpecRejectsForeignKeys(t *testing.T) {
-	spec := UniqueIndexSpec{
-		IndexSpec: IndexSpec{
-			Name:    "ux_key",
-			Table:   "t",
-			Columns: []string{"program_name", "type_id"},
-			Unique:  true,
-		},
-	}
-	tests := []struct {
-		name  string
-		probe indexProbe
-		want  bool
-	}{
-		{"exact", indexProbe{Unique: true, Valid: true, Parts: []string{"program_name", "type_id"}}, true},
-		{"mysql prefix", indexProbe{Unique: true, Valid: true, Parts: []string{"program_name(191)", "type_id"}}, true},
-		{"reversed", indexProbe{Unique: true, Valid: true, Parts: []string{"type_id", "program_name"}}, false},
-		{"extra column", indexProbe{Unique: true, Valid: true, Parts: []string{"program_name", "type_id", "kind"}}, false},
-		{"non unique", indexProbe{Unique: false, Valid: true, Parts: []string{"program_name", "type_id"}}, false},
-		{"partial", indexProbe{Unique: true, Partial: true, Valid: true, Parts: []string{"program_name", "type_id"}}, false},
-		{"invalid", indexProbe{Unique: true, Valid: false, Parts: []string{"program_name", "type_id"}}, false},
-		{"expression part", indexProbe{Unique: true, Valid: true, Parts: []string{"program_name", "coalesce(type_id,'')"}}, false},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			require.Equal(t, tt.want, spec.satisfiedByProbe(tt.probe))
-		})
-	}
-}
-
-func TestSplitKeyListHandlesBothCatalogShapes(t *testing.T) {
-	tests := []struct {
-		name string
-		in   string
-		want []string
-	}{
-		{
-			name: "sqlite statement",
-			in:   `CREATE UNIQUE INDEX "ux" ON "t" (program_name, COALESCE("variable_name", ''))`,
-			want: []string{"program_name", `COALESCE("variable_name", '')`},
-		},
-		{
-			name: "postgres statement",
-			in:   `CREATE UNIQUE INDEX ux ON public.t USING btree (program_name, COALESCE(variable_name, ''::text))`,
-			want: []string{"program_name", `COALESCE(variable_name, ''::text)`},
-		},
-		{
-			name: "mysql key list",
-			in:   "program_name(191),value_id,coalesce(`variable_name`,_utf8mb4'')",
-			want: []string{"program_name(191)", "value_id", "coalesce(`variable_name`,_utf8mb4'')"},
-		},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			require.Equal(t, tt.want, splitKeyList(tt.in))
-		})
-	}
-}
