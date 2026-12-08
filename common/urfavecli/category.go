@@ -4,6 +4,11 @@ package cli
 type CommandCategories []*CommandCategory
 
 // CommandCategory is a category containing commands.
+//
+// The built-in help templates render every category through text/template and
+// resolve VisibleCommands by name via reflection.
+//
+//yak:reflect-keep
 type CommandCategory struct {
 	Name     string
 	Commands Commands

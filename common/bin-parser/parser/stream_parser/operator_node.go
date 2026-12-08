@@ -10,6 +10,12 @@ import (
 // operatorNode binds a node once. Prepared operators resolve Go methods on
 // demand, instead of allocating every YakNode function field on every visit.
 // General/custom Yak operators retain the public YakNode representation.
+//
+// The value is injected into the embedded dissector scripts as `this`, so every
+// exported method (ProcessSubNode, ProcessByType, HasMaxLength, ...) is called
+// through the Yak VM's native-struct reflection.
+//
+//yak:reflect-keep
 type operatorNode struct {
 	origin               *base.Node
 	operator             func(*base.Node) (func(bool), error)

@@ -170,6 +170,12 @@ func GetCodecLibsDocMethodNames() []string {
 	return codecLibsDocMethodNames
 }
 
+// CodecExecFlow accumulates the working buffer and the ordered codec steps.
+// CodecFlowExec resolves every step by name with
+// utils.SafeReflectMethodByName, so the exported codec methods must stay
+// reflectable in a pruned release binary.
+//
+//yak:reflect-keep
 type CodecExecFlow struct {
 	Text []byte
 	Flow []*ypb.CodecWork

@@ -30,13 +30,13 @@
 # entry above is either derived structurally or declared next to the code it
 # protects (grep for 'yak:reflect-' in the owning package).
 #
-# generation: depth=2 rules=727
+# generation: depth=2 rules=739
 # module github.com/yaklang/yaklang
 # scanned 6790 Go files, 16649 type declarations, 81 GORM hook models, 6 package deny declarations
-# source directives: 3 keep rules (3 file-level //yak:reflect-keep <rule>), 6 package deny declarations
+# source directives: 15 keep rules (3 file-level //yak:reflect-keep <rule>), 6 package deny declarations
 # collapsed 39 type rules covered by explicit pkg: rules
 # pass 2: removed 25 rules that kept 0 reachable methods in at least one build (2 reports)
-# by source: directive 3, gorm-hook 69, interface-impl 67, signature 588
+# by source: directive 15, gorm-hook 69, interface-impl 67, signature 588
 # pass 2 removed 25 unreachable rules (kept_by_rule == 0)
 #
 # NOTE: keep this list tight. A broader entry directly costs binary size.
@@ -51,7 +51,19 @@
 
 pkg:github.com/yaklang/goja/...	# //yak:reflect-keep at common/yak/yaklib/js.go:28: goja bridges JavaScript values to Go host objects through raw reflection: js.New hands *goja.Runtime to scripts and jsObject wraps goja.Object.
 pkg:github.com/yaklang/gorm/...	# //yak:reflect-keep at common/schema/reflect_keep.go:5: gorm resolves model hooks and its own association/statement helpers through raw reflection; every generated schema model is a gorm model.
+type:github.com/yaklang/yaklang/common/ai/aid/aireact/reactloops.ReActLoop	# //yak:reflect-keep at common/ai/aid/aireact/reactloops/reactloop.go:70
+type:github.com/yaklang/yaklang/common/bin-parser/parser/base.BaseKV	# //yak:reflect-keep at common/bin-parser/parser/base/node.go:80; field base.Config.BaseKV
+type:github.com/yaklang/yaklang/common/bin-parser/parser/base.Config	# //yak:reflect-keep at common/bin-parser/parser/base/node.go:148; field base.Node.Cfg
+type:github.com/yaklang/yaklang/common/bin-parser/parser/base.Node	# //yak:reflect-keep at common/bin-parser/parser/base/node.go:198; method tcpmitm.Frame.GetBinParserNode
+type:github.com/yaklang/yaklang/common/bin-parser/parser/base.NodeContext	# //yak:reflect-keep at common/bin-parser/parser/base/node.go:190; field base.Node.Ctx
+type:github.com/yaklang/yaklang/common/bin-parser/parser/base.NodeValue	# //yak:reflect-keep at common/bin-parser/parser/base/node.go:41; method base.Node.Result
+type:github.com/yaklang/yaklang/common/bin-parser/parser/stream_parser.operatorNode	# //yak:reflect-keep at common/bin-parser/parser/stream_parser/operator_node.go:19
 pkg:github.com/yaklang/yaklang/common/pcapx/pcapdb	# //yak:reflect-keep at common/pcapx/pcapdb/exports.go:134: ExportsWithManager hands out *DatabaseHandle leases through an alternate export table (MustPass harness and embedders); one package rule covers every lease/query model in this package.
+type:github.com/yaklang/yaklang/common/urfavecli.App	# //yak:reflect-keep at common/urfavecli/app.go:34
+type:github.com/yaklang/yaklang/common/urfavecli.Command	# //yak:reflect-keep at common/urfavecli/command.go:16
+type:github.com/yaklang/yaklang/common/urfavecli.CommandCategory	# //yak:reflect-keep at common/urfavecli/category.go:12
+type:github.com/yaklang/yaklang/common/utils/cli.CliApp	# //yak:reflect-keep at common/utils/cli/cli.go:29
+type:github.com/yaklang/yaklang/common/yak/yaklib/codec/codegrpc.CodecExecFlow	# //yak:reflect-keep at common/yak/yaklib/codec/codegrpc/codec_grpc_methods.go:179
 
 # ----------------------------------------------------------------------------
 # Source 3: GORM model hooks (zero-maintenance crash prevention)
