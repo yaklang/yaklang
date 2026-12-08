@@ -294,10 +294,15 @@ func TestSemanticQualitySamples(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: lift: %v", sample.name, err)
 		}
+		typeInfo := structrecover.TypeInfoScopes(result.Artifact)
 		recovered, err := structrecover.RecoverDetailed(result.Program,
 			structrecover.WithPointerSize(8),
 			structrecover.WithClassBases(func(class string) []structrecover.ClassBase {
 				return structrecover.ClassBases(result.Artifact, class)
+			}),
+			structrecover.WithHasTypeInfo(func(class string) bool { return typeInfo[class] }),
+			structrecover.WithVTableInfo(func(class string) structrecover.VTableInfo {
+				return structrecover.VTableInfoOf(result.Artifact, class)
 			}),
 		)
 		_ = result.Close()

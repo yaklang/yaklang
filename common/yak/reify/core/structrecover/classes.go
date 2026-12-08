@@ -2,9 +2,11 @@ package structrecover
 
 import (
 	"encoding/binary"
+	"strconv"
 	"strings"
 
 	"github.com/yaklang/yaklang/common/yak/reify/core"
+	"github.com/yaklang/yaklang/common/yak/reify/core/symbol"
 )
 
 // ClassBase is one direct base class of a C++ class.
@@ -25,7 +27,7 @@ func ClassBases(artifact *core.Artifact, class string) []ClassBase {
 	if artifact == nil || artifact.Image == nil || artifact.Reader == nil {
 		return nil
 	}
-	suffix, ok := classMangledSuffix(class)
+	suffix, ok := classTypeSuffix(class)
 	if !ok {
 		return nil
 	}
@@ -38,14 +40,7 @@ func ClassBases(artifact *core.Artifact, class string) []ClassBase {
 	if !ok {
 		return nil
 	}
-	kind, ok := image.SymbolAt(vtable)
-	if !ok {
-		return nil
-	}
-	kindName := kind.Mangled
-	if kindName == "" {
-		kindName = kind.Name
-	}
+	kindName := typeInfoKindName(artifact, info.Address, vtable)
 	switch {
 	case strings.Contains(kindName, "__vmi_class_type_info"):
 		return classBasesMultiple(artifact, info.Address, class)
@@ -60,6 +55,26 @@ func ClassBases(artifact *core.Artifact, class string) []ClassBase {
 	}
 	// __class_type_info: the class has no base.
 	return nil
+}
+
+// typeInfoKindName names the RTTI record kind. The kind vtable may live in
+// libstdc++, where the word is only a relocation target; the relocation symbol
+// then carries the name.
+func typeInfoKindName(artifact *core.Artifact, info, vtable uint64) string {
+	if relocation, ok := artifact.Image.RelocationAt(info); ok && relocation.Symbol != "" {
+		return relocation.Symbol
+	}
+	if vtable == 0 {
+		return ""
+	}
+	entry, ok := artifact.Image.SymbolAt(vtable)
+	if !ok {
+		return ""
+	}
+	if entry.Mangled != "" {
+		return entry.Mangled
+	}
+	return entry.Name
 }
 
 // classBasesMultiple decodes the base array of a __vmi_class_type_info. A
@@ -105,7 +120,7 @@ func classBasesMultiple(artifact *core.Artifact, info uint64, class string) []Cl
 // virtualBaseOffset reads the virtual base offset a vtable header names. The
 // address point is two words into _ZTV; the entry is at a negative index.
 func virtualBaseOffset(artifact *core.Artifact, info uint64, derived string, vtableOffset int64) (int64, bool) {
-	suffix, ok := classMangledSuffix(derived)
+	suffix, ok := classTypeSuffix(derived)
 	if !ok {
 		return 0, false
 	}
@@ -191,12 +206,14 @@ func classFromTypeInfo(image *core.Image, address uint64) (string, bool) {
 	return "", false
 }
 
-// classFromTypeInfoName converts a _ZTI symbol name to a class scope.
+// classFromTypeInfoName converts a _ZTI symbol name to a class scope. A global
+// class appends one component (5Outer); a namespaced class appends a nested
+// name (N2ns3FooE), whose trailing E the scope replaces with its own form.
 func classFromTypeInfoName(name string) (string, bool) {
-	prefix := "_ZN"
+	scope := "_Z"
 	switch {
 	case strings.HasPrefix(name, "__ZTI"):
-		name, prefix = name[len("__ZTI"):], "__ZN"
+		name, scope = name[len("__ZTI"):], "__Z"
 	case strings.HasPrefix(name, "_ZTI"):
 		name = name[len("_ZTI"):]
 	default:
@@ -205,23 +222,56 @@ func classFromTypeInfoName(name string) (string, bool) {
 	if name == "" {
 		return "", false
 	}
-	return prefix + name, true
+	if strings.HasPrefix(name, "N") && strings.HasSuffix(name, "E") {
+		return scope + name[:len(name)-1], true
+	}
+	return scope + "N" + name, true
 }
 
-// classMangledSuffix strips the nested-name prefix from a class scope. The
-// typeinfo symbol appends the same length-prefixed components after _ZTI.
-func classMangledSuffix(class string) (string, bool) {
-	for _, prefix := range []string{"_ZNK", "__ZNK", "_ZN", "__ZN"} {
-		if !strings.HasPrefix(class, prefix) {
-			continue
+// classBody strips the nested-name prefix from a class scope and returns the
+// length-prefixed components: "4node11Environment" for _ZN4node11Environment.
+func classBody(class string) (string, bool) {
+	for _, prefix := range []string{"__ZN", "_ZN"} {
+		if strings.HasPrefix(class, prefix) {
+			body := class[len(prefix):]
+			return body, body != ""
 		}
-		suffix := class[len(prefix):]
-		if suffix == "" {
-			return "", false
-		}
-		return suffix, true
 	}
 	return "", false
+}
+
+// classTypeSuffix encodes a class scope the way a type symbol does. A class in
+// the global namespace appends its single component ("5Outer"); a namespaced
+// or nested class appends a nested name ("N4node11EnvironmentE").
+func classTypeSuffix(class string) (string, bool) {
+	body, ok := classBody(class)
+	if !ok {
+		return "", false
+	}
+	if nestedNameComponents(body) < 2 {
+		return body, true
+	}
+	return "N" + body + "E", true
+}
+
+// nestedNameComponents counts the length-prefixed components of a body. A body
+// that does not parse counts as one component, so a malformed name keeps the
+// single-component form.
+func nestedNameComponents(body string) int {
+	count := 0
+	for len(body) > 0 && body[0] >= '0' && body[0] <= '9' {
+		length := 0
+		for len(body) > 0 && body[0] >= '0' && body[0] <= '9' {
+			length = length*10 + int(body[0]-'0')
+			body = body[1:]
+		}
+		if length <= 0 || length > len(body) {
+			return count
+		}
+		body = body[length:]
+		count++
+	}
+	return count
 }
 
 // readPointer reads one 8-byte pointer from the image. A position-independent
@@ -294,15 +344,202 @@ func HasTypeInfo(artifact *core.Artifact, class string) bool {
 	if artifact == nil || artifact.Image == nil {
 		return false
 	}
-	suffix, ok := classMangledSuffix(class)
+	for index := range artifact.Image.Symbols {
+		entry := &artifact.Image.Symbols[index]
+		for _, name := range []string{entry.Name, entry.Mangled} {
+			if scope, ok := typeInfoScope(name); ok && scope == class {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// TypeInfoScopes returns every class the image defines RTTI typeinfo for. It
+// scans the symbol table once, so a caller can answer HasTypeInfo for many
+// classes without a linear scan each time.
+func TypeInfoScopes(artifact *core.Artifact) map[string]bool {
+	scopes := make(map[string]bool)
+	if artifact == nil || artifact.Image == nil {
+		return scopes
+	}
+	for index := range artifact.Image.Symbols {
+		entry := &artifact.Image.Symbols[index]
+		for _, name := range []string{entry.Name, entry.Mangled} {
+			if scope, ok := typeInfoScope(name); ok {
+				scopes[scope] = true
+			}
+		}
+	}
+	return scopes
+}
+
+// typeInfoScope converts a _ZTI/<suffix> typeinfo symbol to the class scope
+// the method names use: _ZTI5Outer becomes _ZN5Outer and
+// _ZTIN2ns3FooE becomes _ZN2ns3Foo.
+func typeInfoScope(name string) (string, bool) {
+	return classFromTypeInfoName(name)
+}
+
+// VTableInfo is the vtable evidence of one class.
+type VTableInfo struct {
+	// HasVTable is true when the image defines _ZTV for the class.
+	HasVTable bool
+	// Polymorphic is true when any vtable symbol names the class: _ZTV, _ZTC,
+	// _ZTT or a _ZThn thunk. A class used only as a base has no _ZTV of its
+	// own but is still polymorphic.
+	Polymorphic bool
+	// BaseOffsets are the subobject offsets the class's secondary vtables,
+	// construction vtables and non-virtual thunks carry.
+	BaseOffsets map[int64]bool
+}
+
+// VTableInfoOf decodes the vtable evidence of a class. A secondary vtable
+// header starts with the negated offset-to-top word and then the typeinfo
+// pointer, or zero when the image has no RTTI. A construction vtable name
+// _ZTC<derived><offset>_<base> names the virtual base offset directly. The
+// evidence is available with -fno-rtti, where the typeinfo list is empty.
+func VTableInfoOf(artifact *core.Artifact, class string) VTableInfo {
+	info := VTableInfo{}
+	if artifact == nil || artifact.Image == nil {
+		return info
+	}
+	suffix, ok := classTypeSuffix(class)
+	if !ok {
+		return info
+	}
+	body, _ := classBody(class)
+	var vtable symbol.Symbol
+	for _, prefix := range []string{"_ZTV", "__ZTV"} {
+		if entry, ok := artifact.Image.SymbolByName(prefix + suffix); ok && entry.Address != 0 {
+			vtable = entry
+			break
+		}
+	}
+	if vtable.Address != 0 {
+		info.HasVTable = true
+		info.Polymorphic = true
+	}
+	info.BaseOffsets = vtableBaseOffsets(artifact, vtable)
+	// A construction vtable names a virtual base and its offset, and a VTT
+	// exists only for a class with virtual bases. Both prove the class is
+	// polymorphic even when no _ZTV of its own exists.
+	for index := range artifact.Image.Symbols {
+		entry := &artifact.Image.Symbols[index]
+		name := entry.Mangled
+		if name == "" {
+			name = entry.Name
+		}
+		for _, prefix := range []string{"_ZTC", "__ZTC"} {
+			if strings.HasPrefix(name, prefix+suffix) {
+				info.Polymorphic = true
+				if offset, ok := constructionVTableOffset(name[len(prefix)+len(suffix):]); ok {
+					info.BaseOffsets[offset] = true
+				}
+				continue
+			}
+			// A construction vtable of another class names this one as its
+			// base. The base has virtual methods but no _ZTV of its own, so
+			// only this suffix proves it is polymorphic.
+			if strings.HasSuffix(name, "_"+suffix) {
+				info.Polymorphic = true
+			}
+		}
+		for _, prefix := range []string{"_ZTT", "__ZTT"} {
+			if strings.HasPrefix(name, prefix+suffix) {
+				info.Polymorphic = true
+			}
+		}
+		if offset, ok := thunkOffset(name, body); ok {
+			info.Polymorphic = true
+			info.BaseOffsets[offset] = true
+		}
+	}
+	return info
+}
+
+// vtableBaseOffsets scans a vtable for secondary tables and returns the
+// subobject offsets their offset-to-top words name.
+func vtableBaseOffsets(artifact *core.Artifact, vtable symbol.Symbol) map[int64]bool {
+	offsets := make(map[int64]bool)
+	if vtable.Address == 0 {
+		return offsets
+	}
+	// The symbol size bounds the table when the format records it. A stripped
+	// size falls back to a fixed window; a word outside the table fails the
+	// typeinfo test below.
+	size := uint64(1 << 12)
+	if vtable.Size > 0 && vtable.Size <= 1<<16 {
+		size = vtable.Size
+	}
+	for index := uint64(0); index+16 <= size; index += 8 {
+		word, ok := readPointer(artifact, vtable.Address+index)
+		if !ok {
+			continue
+		}
+		offset := -int64(word)
+		if offset <= 0 || offset >= 1<<20 || offset%8 != 0 {
+			continue
+		}
+		next, ok := readPointer(artifact, vtable.Address+index+8)
+		if !ok {
+			continue
+		}
+		if next == 0 || isTypeInfoPointer(artifact.Image, next) {
+			offsets[offset] = true
+		}
+	}
+	return offsets
+}
+
+// constructionVTableOffset parses the offset of a _ZTC<derived><offset>_
+// symbol after the derived suffix was stripped.
+func constructionVTableOffset(rest string) (int64, bool) {
+	underscore := strings.IndexByte(rest, '_')
+	if underscore <= 0 {
+		return 0, false
+	}
+	offset, err := strconv.ParseInt(rest[:underscore], 10, 64)
+	if err != nil || offset <= 0 {
+		return 0, false
+	}
+	return offset, true
+}
+
+// isTypeInfoPointer reports whether an address points at a _ZTI symbol.
+func isTypeInfoPointer(image *core.Image, address uint64) bool {
+	entry, ok := image.SymbolAt(address)
 	if !ok {
 		return false
 	}
-	want := map[string]bool{"_ZTI" + suffix: true, "__ZTI" + suffix: true}
-	for _, entry := range artifact.Image.Symbols {
-		if want[entry.Name] || want[entry.Mangled] {
+	for _, name := range []string{entry.Mangled, entry.Name} {
+		if strings.HasPrefix(name, "_ZTI") || strings.HasPrefix(name, "__ZTI") {
 			return true
 		}
 	}
 	return false
+}
+
+// thunkOffset parses a _ZThn<offset>_ non-virtual thunk of the queried class.
+// body is the length-prefixed class body the thunk's nested name starts with.
+func thunkOffset(name, body string) (int64, bool) {
+	for _, prefix := range []string{"_ZThn", "__ZThn"} {
+		if !strings.HasPrefix(name, prefix) {
+			continue
+		}
+		rest := name[len(prefix):]
+		underscore := strings.IndexByte(rest, '_')
+		if underscore <= 0 {
+			return 0, false
+		}
+		offset, err := strconv.ParseInt(rest[:underscore], 10, 64)
+		if err != nil || offset <= 0 {
+			return 0, false
+		}
+		if !strings.HasPrefix(rest[underscore+1:], "N"+body) {
+			return 0, false
+		}
+		return offset, true
+	}
+	return 0, false
 }

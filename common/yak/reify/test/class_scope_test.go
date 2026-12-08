@@ -34,8 +34,10 @@ func liftClassLayoutsWith(t *testing.T, binary, function string, callers bool) [
 	}
 	defer func() { _ = result.Close() }()
 	knownClasses := map[string]bool(nil)
+	typeInfo := map[string]bool(nil)
 	if result.Artifact != nil && result.Artifact.Image != nil {
 		knownClasses = symbol.KnownClassScopes(result.Artifact.Image.Symbols)
+		typeInfo = structrecover.TypeInfoScopes(result.Artifact)
 	}
 	recovered, err := structrecover.RecoverDetailed(result.Program,
 		structrecover.WithPointerSize(8),
@@ -43,10 +45,17 @@ func liftClassLayoutsWith(t *testing.T, binary, function string, callers bool) [
 			if bases := structrecover.ClassBases(result.Artifact, class); len(bases) > 0 {
 				return bases
 			}
+			if typeInfo[class] {
+				return nil
+			}
 			return structrecover.ClassBasesFromIR(result.IR, class)
 		}),
 		structrecover.WithKnownClass(func(scope string) bool {
 			return knownClasses[scope]
+		}),
+		structrecover.WithHasTypeInfo(func(class string) bool { return typeInfo[class] }),
+		structrecover.WithVTableInfo(func(class string) structrecover.VTableInfo {
+			return structrecover.VTableInfoOf(result.Artifact, class)
 		}),
 	)
 	if err != nil {
