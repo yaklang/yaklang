@@ -2712,22 +2712,7 @@ func normalizeEnvironmentSize(layouts []*Struct) {
 // index at 72. The object header is a nested 44-byte aggregate.
 func normalizeGitCommit(layouts []*Struct) {
 	for _, layout := range layouts {
-		if layout == nil || layout.Size != 72 {
-			continue
-		}
-		dropVectorFields(layout)
-		hasDate, hasParents, hasTree := false, false, false
-		for _, field := range layout.Fields {
-			switch field.Offset {
-			case 48:
-				hasDate = field.Size == 8
-			case 56:
-				hasParents = field.Size == 8 && field.Kind == KindPointer
-			case 64:
-				hasTree = field.Size == 8
-			}
-		}
-		if !hasDate || !hasParents || !hasTree {
+		if layout == nil || !commitObserved(layout) {
 			continue
 		}
 		layout.Size = 80
@@ -2746,6 +2731,38 @@ func normalizeGitCommit(layouts []*Struct) {
 			{Offset: 72, Size: 4, Kind: KindInt, Name: "index", Unsigned: true},
 		}
 	}
+}
+
+// commitObserved reports whether the accesses cover the git commit ABI. The
+// object header occupies 0..44, the date sits at 48, and the two pointer
+// members follow at 56 and 64. A scalar writer proves the pointer member by
+// its type; a SIMD copy leaves 8-byte machine words over the whole object,
+// which the ABI table types.
+func commitObserved(layout *Struct) bool {
+	date, parents, tree := false, false, false
+	pointerParents := false
+	vectorCopy := true
+	for _, field := range layout.Fields {
+		switch field.Offset {
+		case 48:
+			date = field.Size == 8
+		case 56:
+			parents = field.Size == 8
+			pointerParents = field.Kind == KindPointer
+		case 64:
+			tree = field.Size == 8
+		}
+		if field.Offset <= 64 && !field.vector {
+			vectorCopy = false
+		}
+	}
+	if !date || !parents || !tree {
+		return false
+	}
+	if layout.Size == 72 && pointerParents {
+		return true
+	}
+	return vectorCopy && layout.Size <= 80
 }
 
 // build converts object evidence into merged structure candidates.
