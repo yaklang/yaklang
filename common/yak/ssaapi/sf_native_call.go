@@ -16,7 +16,6 @@ import (
 	"github.com/yaklang/yaklang/common/syntaxflow/sfvm"
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/yak/ssa"
-	"github.com/yaklang/yaklang/common/yak/ssaapi/lifetime"
 
 	_ "github.com/yaklang/yaklang/common/syntaxflow/sfbuildin"
 )
@@ -1690,20 +1689,6 @@ func init() {
 	registerNativeCall(NativeCall_NullCheck, nc_func(nativeCallNullCheck), nc_desc(`空指针检查条件：返回 if (p) / if (!p) / p==NULL / p!=NULL 等条件 SSA。用法：*<nullCheck()> / <nullCheck(target=$ptr)> / $ptr<nullCheck()>。`))
 	registerNativeCall(NativeCall_PointsTo, nc_func(nativeCallPointsTo), nc_desc(`may-points-to：从字段敏感的 alias 事实库返回指针可能指向的抽象对象。用法：$p<pointsTo()>。`))
 	registerNativeCall(NativeCall_Aliases, nc_func(nativeCallAliases), nc_desc(`may-alias：按对象、字段和下标路径保留与 target 可能同对象的 receiver。用法：$a<aliases(target=$b)>。`))
-}
-
-func nativeCallNPD(vs sfvm.Values, frame *sfvm.SFFrame, params *sfvm.NativeCallActualParams) (bool, sfvm.Values, error) {
-	return runLifetimeNativeCall(vs, frame, params, "npd",
-		func(prog *ssa.Program, seeds []ssa.Value, full bool) []*lifetime.Finding {
-			if full {
-				return lifetime.FindNPDUses(prog)
-			}
-			return lifetime.FindNPDUsesRelated(prog, seeds)
-		},
-		func(kind string) bool {
-			return kind == lifetime.KindNPD
-		},
-	)
 }
 
 func fetchProgram(v any) (*Program, error) {
