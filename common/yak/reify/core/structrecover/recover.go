@@ -46,6 +46,16 @@ type Options struct {
 	// for none of the class markers, so this test keeps those functions from
 	// donating their object pointer as a this.
 	KnownClass func(scope string) bool
+	// HasTypeInfo reports whether the image defines RTTI typeinfo for a class.
+	// Typeinfo is authoritative: a class with it keeps exactly the bases it
+	// names, and a leaf class keeps none even when a call site passes the
+	// address of a member.
+	HasTypeInfo func(class string) bool
+	// VTableInfo reports the vtable evidence of a class. A non-polymorphic
+	// class cannot inherit a polymorphic one, and a polymorphic member at a
+	// nonzero offset leaves no secondary or construction vtable, so the layout
+	// rejects the base edge.
+	VTableInfo func(class string) VTableInfo
 }
 
 // RelocationHint records an address whose value is a relocated object address.
@@ -117,6 +127,22 @@ func WithClassBases(resolve func(class string) []ClassBase) Option {
 func WithKnownClass(resolve func(scope string) bool) Option {
 	return func(options *Options) {
 		options.KnownClass = resolve
+	}
+}
+
+// WithHasTypeInfo supplies the RTTI class set. Recovery trusts a class's
+// typeinfo over every lower-tier observation.
+func WithHasTypeInfo(resolve func(class string) bool) Option {
+	return func(options *Options) {
+		options.HasTypeInfo = resolve
+	}
+}
+
+// WithVTableInfo supplies the vtable layout checker, usually decoded from the
+// _ZTV, _ZTC, _ZTT and _ZThn symbols of the image.
+func WithVTableInfo(resolve func(class string) VTableInfo) Option {
+	return func(options *Options) {
+		options.VTableInfo = resolve
 	}
 }
 
@@ -273,10 +299,16 @@ type recovery struct {
 	// argument than the explicit signature proves the callee is not a free
 	// function in a namespace.
 	callArity map[string]int
-	// callSiteBases records a base class and its offset proven by a call
-	// argument: a callee's this parameter receives `&object + offset`, and the
-	// object itself (offset 0) is a known class.
-	callSiteBases map[string]map[string]int64
+	// typeInfoCache memoizes the RTTI class test. classRoots asks it for every
+	// pair of classes, so a linear symbol scan per call would dominate.
+	typeInfoCache map[string]bool
+	// vtableCache memoizes the vtable layout of a class.
+	vtableCache map[string]VTableInfo
+	// callSiteBases records every offset a call argument proved for a base
+	// class: a callee's this parameter receives `&object + offset`, and the
+	// object itself (offset 0) is a known class. Two offsets for one pair, or
+	// edges in both directions, cannot be an inheritance relation.
+	callSiteBases map[string]map[string]map[int64]bool
 	// siteField maps a load result to the field that produced it, so a value
 	// used as an address marks its source field as a pointer.
 	siteField map[int64]fieldRef
@@ -372,8 +404,10 @@ func RecoverDetailed(program *ssa.Program, options ...Option) (*Result, error) {
 		params:         make(map[int64]bool),
 		fixedBases:     make(map[int64]bool),
 		classBaseCache: make(map[string][]ClassBase),
-		callSiteBases:  make(map[string]map[string]int64),
+		callSiteBases:  make(map[string]map[string]map[int64]bool),
 		callArity:      make(map[string]int),
+		typeInfoCache:  make(map[string]bool),
+		vtableCache:    make(map[string]VTableInfo),
 		phiMergedBases: make(map[int64]bool),
 		usedLoads:      make(map[int64]bool),
 		stack:          make(map[stackKey]*objectEvidence),
@@ -842,6 +876,13 @@ func (r *recovery) indexCallSiteBases() {
 				if offset <= 0 || offset%8 != 0 {
 					continue
 				}
+				// Only a stack frame can name a subobject at a nonzero local
+				// offset. A parameter, a heap object or a global starts at
+				// zero, so two of its nonzero members are siblings, not a
+				// base and its derived object.
+				if !r.frames[keys[inner].base] && keys[inner].offset != 0 {
+					continue
+				}
 				// The inner location must be the complete object the outer
 				// argument is derived from. Two arguments that resolve into
 				// one frame but come from unrelated expressions are different
@@ -855,23 +896,45 @@ func (r *recovery) indexCallSiteBases() {
 						if derived == base {
 							continue
 						}
-						r.callSiteBases[derived] = addClassBase(r.callSiteBases[derived], base, offset)
+						if r.callSiteBases[derived] == nil {
+							r.callSiteBases[derived] = make(map[string]map[int64]bool)
+						}
+						if r.callSiteBases[derived][base] == nil {
+							r.callSiteBases[derived][base] = make(map[int64]bool)
+						}
+						r.callSiteBases[derived][base][offset] = true
 					}
 				}
 			}
 		}
 	}
+	r.pruneCallSiteBases()
 }
 
-// addClassBase keeps the first offset a call site proves for one base.
-func addClassBase(bases map[string]int64, class string, offset int64) map[string]int64 {
-	if bases == nil {
-		bases = make(map[string]int64)
+// pruneCallSiteBases drops a call-site pair that observed more than one offset
+// for the same base, or that runs in both directions. A class cannot inherit a
+// base twice, and a hierarchy is acyclic; a repeated member and a mutual pair
+// of observations are not inheritance.
+func (r *recovery) pruneCallSiteBases() {
+	type edge struct{ derived, base string }
+	var edges []edge
+	for derived, bases := range r.callSiteBases {
+		for base := range bases {
+			edges = append(edges, edge{derived: derived, base: base})
+		}
 	}
-	if _, ok := bases[class]; !ok {
-		bases[class] = offset
+	mutual := make(map[edge]bool, len(edges))
+	for _, e := range edges {
+		if r.callSiteBases[e.base][e.derived] != nil {
+			mutual[e] = true
+			mutual[edge{derived: e.base, base: e.derived}] = true
+		}
 	}
-	return bases
+	for _, e := range edges {
+		if len(r.callSiteBases[e.derived][e.base]) != 1 || mutual[e] {
+			delete(r.callSiteBases[e.derived], e.base)
+		}
+	}
 }
 
 // parameterArgument is one callee parameter and the caller value it receives.
@@ -1093,6 +1156,11 @@ func (r *recovery) mappableArgument(id int64) bool {
 		return true
 	}
 	if r.heapObjects[addr.base] {
+		return true
+	}
+	// An argument parameter is an incoming object even when this function is
+	// the root of the lifted set: `f(T* p) { g(p); }` hands g the same object.
+	if r.params[addr.base] {
 		return true
 	}
 	// A parameter that received a mapped object forwards that identity.
@@ -3012,6 +3080,7 @@ type classRoot struct {
 func (r *recovery) classRoots(candidates []*Struct) map[string]classRoot {
 	present := make(map[string]bool, len(candidates))
 	sizes := make(map[string]int64, len(candidates))
+	views := make(map[string]*Struct, len(candidates))
 	classes := make([]string, 0, len(candidates))
 	for _, candidate := range candidates {
 		class, ok := r.thisClassOf(candidate)
@@ -3020,6 +3089,7 @@ func (r *recovery) classRoots(candidates []*Struct) map[string]classRoot {
 		}
 		if candidate.Size > sizes[class] {
 			sizes[class] = candidate.Size
+			views[class] = candidate
 		}
 		if present[class] {
 			continue
@@ -3045,12 +3115,24 @@ func (r *recovery) classRoots(candidates []*Struct) map[string]classRoot {
 				ambiguous = true
 				break
 			}
+			// A hierarchy is acyclic: an edge in the reverse direction means
+			// the observations name each other, not a base and a derived.
+			if len(r.classOffsets(class, other)) > 0 {
+				ambiguous = true
+				break
+			}
+			if sizes[other] <= offsets[0] {
+				// The subobject does not fit the observed layout: the
+				// call-site pair names another object in the same frame.
+				continue
+			}
+			// The derived layout must contain the whole base subobject. RTTI
+			// proves the edge already, so an under-observed derived class does
+			// not invalidate it; without typeinfo the observed sizes decide.
+			if !r.baseFits(other, class, offsets[0], sizes, views) {
+				continue
+			}
 			if derived == "" {
-				if sizes[other] <= offsets[0] {
-					// The subobject does not fit the observed layout: the
-					// call-site pair names another object in the same frame.
-					continue
-				}
 				derived, offset = other, offsets[0]
 				continue
 			}
@@ -3086,6 +3168,43 @@ func (r *recovery) classRoots(candidates []*Struct) map[string]classRoot {
 	return roots
 }
 
+// baseFits reports whether the observed derived layout can hold the base
+// subobject at offset. Typeinfo proves the edge already. Without it, the
+// derived view may stop before the base's tail; the fields it does observe must
+// then agree with the shifted base fields. A field that starts inside the base
+// at a different offset or width is another object, not the base.
+func (r *recovery) baseFits(derived, base string, offset int64, sizes map[string]int64, views map[string]*Struct) bool {
+	if r.hasTypeInfo(derived) {
+		return true
+	}
+	derivedSize, baseSize := sizes[derived], sizes[base]
+	if derivedSize <= offset {
+		return false
+	}
+	if derivedSize >= offset+baseSize {
+		return true
+	}
+	derivedView, baseView := views[derived], views[base]
+	if derivedView == nil || baseView == nil {
+		return true
+	}
+	for _, field := range derivedView.Fields {
+		if field.Offset < offset {
+			continue
+		}
+		for _, member := range baseView.Fields {
+			start := offset + member.Offset
+			if field.Offset >= start+member.Size || field.End() <= start {
+				continue
+			}
+			if field.Offset != start || field.Size != member.Size {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // classOffsets returns the byte offset of base inside derived for every
 // inheritance path. More than one offset means the hierarchy is ambiguous.
 func (r *recovery) classOffsets(derived, base string) []int64 {
@@ -3115,11 +3234,17 @@ func (r *recovery) classOffsets(derived, base string) []int64 {
 		}
 		frontier = next
 	}
-	for baseClass, offset := range r.callSiteBases[derived] {
-		if baseClass != base {
-			continue
+	// Typeinfo is authoritative. A leaf class named by RTTI has no bases,
+	// even when a call site passes the address of one of its members.
+	if !r.hasTypeInfo(derived) {
+		for baseClass, offsets := range r.callSiteBases[derived] {
+			if baseClass != base || len(offsets) != 1 {
+				continue
+			}
+			for offset := range offsets {
+				found[offset] = true
+			}
 		}
-		found[offset] = true
 	}
 	result := make([]int64, 0, len(found))
 	for offset := range found {
@@ -3172,8 +3297,75 @@ func (r *recovery) classBases(class string) []ClassBase {
 		return bases
 	}
 	bases := r.options.ClassBases(class)
+	// RTTI is authoritative: a class with typeinfo keeps exactly the bases the
+	// typeinfo names. Without typeinfo the resolver falls back to constructor
+	// evidence, which the vtable layout must accept: a non-polymorphic class
+	// cannot inherit a polymorphic one, and a secondary or construction vtable
+	// must exist at the offset a polymorphic base claims.
+	if !r.hasTypeInfo(class) && r.options.VTableInfo != nil {
+		filtered := make([]ClassBase, 0, len(bases))
+		for _, base := range bases {
+			if base.Class == "" || base.Class == class {
+				continue
+			}
+			if !r.vtableAccepts(class, base.Class, base.Offset) {
+				continue
+			}
+			filtered = append(filtered, base)
+		}
+		bases = filtered
+	}
 	r.classBaseCache[class] = bases
 	return bases
+}
+
+// hasTypeInfo reports whether the image defines RTTI for a class.
+func (r *recovery) hasTypeInfo(class string) bool {
+	if class == "" || r.options.HasTypeInfo == nil {
+		return false
+	}
+	if value, ok := r.typeInfoCache[class]; ok {
+		return value
+	}
+	value := r.options.HasTypeInfo(class)
+	r.typeInfoCache[class] = value
+	return value
+}
+
+// vtable returns the decoded vtable layout of a class.
+func (r *recovery) vtable(class string) VTableInfo {
+	if r.options.VTableInfo == nil {
+		return VTableInfo{}
+	}
+	if info, ok := r.vtableCache[class]; ok {
+		return info
+	}
+	info := r.options.VTableInfo(class)
+	r.vtableCache[class] = info
+	return info
+}
+
+// vtableAccepts reports whether derived can inherit base at offset according to
+// the vtable layout. A non-polymorphic class cannot inherit a polymorphic base:
+// the base would put a vtable pointer in the derived object. A polymorphic base
+// at a nonzero offset needs a secondary or construction vtable at that offset;
+// a member object of the same type leaves none. A class used only as a base has
+// no vtable of its own, so the offset check waits for a vtable to inspect.
+func (r *recovery) vtableAccepts(derived, base string, offset int64) bool {
+	if r.options.VTableInfo == nil {
+		return true
+	}
+	if !r.vtable(base).HasVTable {
+		return true
+	}
+	info := r.vtable(derived)
+	if !info.Polymorphic {
+		return false
+	}
+	if offset <= 0 || !info.HasVTable {
+		return true
+	}
+	return info.BaseOffsets[offset]
 }
 
 // thisClassOf reports the class scope of a view that is the first parameter of

@@ -185,11 +185,23 @@ func (m *Model) loadRecovered(artifact *core.Artifact, ir *core.LowIR, program *
 			}
 		}
 		options = append(options, structrecover.WithRelocationHints(hints))
+		typeInfo := structrecover.TypeInfoScopes(artifact)
 		options = append(options, structrecover.WithClassBases(func(class string) []structrecover.ClassBase {
 			if bases := structrecover.ClassBases(artifact, class); len(bases) > 0 {
 				return bases
 			}
+			// RTTI is authoritative: a class with typeinfo keeps exactly the
+			// bases the typeinfo names, and a leaf keeps none.
+			if typeInfo[class] {
+				return nil
+			}
 			return structrecover.ClassBasesFromIR(ir, class)
+		}))
+		options = append(options, structrecover.WithHasTypeInfo(func(class string) bool {
+			return typeInfo[class]
+		}))
+		options = append(options, structrecover.WithVTableInfo(func(class string) structrecover.VTableInfo {
+			return structrecover.VTableInfoOf(artifact, class)
 		}))
 		knownClasses := symbol.KnownClassScopes(image.Symbols)
 		options = append(options, structrecover.WithKnownClass(func(scope string) bool {
