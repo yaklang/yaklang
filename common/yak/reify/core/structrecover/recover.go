@@ -275,6 +275,12 @@ type recovery struct {
 	// them observes the caller's heap object, so its parameter joins the site
 	// even when the capacity is dynamic.
 	heapObjects map[int64]bool
+	// paramChains maps an argument location to every offset its expression is
+	// built from. `&object + 16` contributes both 16 and the object offset, so
+	// the complete object is part of the subobject address. Two unrelated
+	// locals in one frame do not share an expression, which keeps them from
+	// naming a base subobject.
+	paramChains map[parameterGroupKey]map[int64]bool
 }
 
 type slotKey struct {
@@ -335,6 +341,7 @@ func RecoverDetailed(program *ssa.Program, options ...Option) (*Result, error) {
 		uf:             newUnionFind(),
 		paramArgs:      make(map[int64][]int64),
 		paramGroups:    make(map[parameterGroupKey][]int64),
+		paramChains:    make(map[parameterGroupKey]map[int64]bool),
 		origins:        make(map[int64]int64),
 		nextOrigin:     originFirst,
 		callReturns:    make(map[int64][]int64),
@@ -807,6 +814,14 @@ func (r *recovery) indexCallSiteBases() {
 				if offset <= 0 || offset%8 != 0 {
 					continue
 				}
+				// The inner location must be the complete object the outer
+				// argument is derived from. Two arguments that resolve into
+				// one frame but come from unrelated expressions are different
+				// objects: a member construction or a sibling local is not a
+				// base subobject.
+				if !r.paramChains[keys[outer]][keys[inner].offset] {
+					continue
+				}
 				for _, derived := range innerClasses {
 					for _, base := range outerClasses {
 						if derived == base {
@@ -1071,6 +1086,58 @@ func (r *recovery) groupParameter(paramID, argumentID int64) {
 	}
 	key := parameterGroupKey{base: addr.base, offset: addr.offset}
 	r.paramGroups[key] = append(r.paramGroups[key], paramID)
+	if r.paramChains[key] == nil {
+		r.paramChains[key] = make(map[int64]bool)
+	}
+	for offset := range r.addressChain(argumentID, addr.base, 0) {
+		r.paramChains[key][offset] = true
+	}
+}
+
+// addressChain lists the offsets in base the argument expression is built
+// from, including the argument itself. A cast forwards the chain; an add or
+// sub forwards both operands, so `&object + 16` contributes 16 and the object
+// offset. A value that resolves into another base contributes nothing: it is a
+// different object, not a subobject.
+func (r *recovery) addressChain(id int64, base int64, depth int) map[int64]bool {
+	chain := make(map[int64]bool)
+	if depth > 8 || id <= 0 {
+		return chain
+	}
+	_, value := r.valueOf(id)
+	if value == nil {
+		return chain
+	}
+	if _, isConstant := ssa.ToConstInst(value); isConstant {
+		// A constant is a bit pattern, not a location: resolving it would mark
+		// the literal as an object of its own.
+		return chain
+	}
+	addr, ok := r.resolveID(id, 0)
+	if !ok || addr.base != base {
+		return chain
+	}
+	if r.frames[addr.base] && addr.offset == 0 {
+		// The frame pointer is not an object a callee can name.
+		return chain
+	}
+	chain[addr.offset] = true
+	if cast, ok := ssa.ToTypeCast(value); ok {
+		for offset := range r.addressChain(cast.Value, base, depth+1) {
+			chain[offset] = true
+		}
+		return chain
+	}
+	binop, ok := ssa.ToBinOp(value)
+	if !ok || (binop.Op != ssa.OpAdd && binop.Op != ssa.OpSub) {
+		return chain
+	}
+	for _, operand := range []int64{binop.X, binop.Y} {
+		for offset := range r.addressChain(operand, base, depth+1) {
+			chain[offset] = true
+		}
+	}
+	return chain
 }
 
 // indexOutStores maps stores through a callee parameter to the caller's
