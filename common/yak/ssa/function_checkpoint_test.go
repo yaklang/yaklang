@@ -241,3 +241,41 @@ func TestSaveInstructionPersistRecordsRetriesDuplicateInsertAsUpsert(t *testing.
 	require.Equal(t, int64(1), countIrCodes(t, programName, builder.Function.GetId()),
 		"the retry must update the existing row, not insert a duplicate")
 }
+
+// A record is marshaled as INSERT when the row is absent. If another writer
+// commits that row first, the stale INSERT is dropped: the row is already
+// durable and must not reach the UNIQUE index. The fallback counter proves the
+// conflict was prevented rather than recovered.
+func TestSaveInstructionPersistRecordsSkipsAlreadyPersistedRecord(t *testing.T) {
+	programName := uuid.NewString()
+	require.NoError(t, ssadb.EnsureProgramCompiling(programName, Application))
+	t.Cleanup(func() { ssadb.DeleteProgram(ssadb.GetDB(), programName) })
+
+	cfg, err := ssaconfig.New(ssaconfig.ModeSSACompile, ssaconfig.WithSetProgramName(programName))
+	require.NoError(t, err)
+	cfg.SetCompileUnitSplit(true)
+
+	prog := NewProgram(cfg, ProgramCacheDBWrite, Application, nil, "", 1)
+	t.Cleanup(prog.Cache.CloseWithoutSave)
+	builder := prog.GetAndCreateFunctionBuilder("", "staleInsert")
+	builder.NewParam("arg")
+	builder.EmitUndefined("body")
+	builder.Finish()
+
+	store := prog.Cache.instructions
+	record, err := store.marshalInstructionRecord(builder.Function, utils.EvictionReasonCapacityReached)
+	require.NoError(t, err)
+	require.NotNil(t, record)
+	require.False(t, record.UpdateExisting, "the row must look absent when the record is marshaled")
+
+	// Another writer commits the row and publishes the persisted bit before
+	// this batch acquires the write lock.
+	require.NoError(t, store.db.Create(record.IrCode).Error)
+	require.True(t, store.markPersisted(builder.Function.GetId()))
+
+	before := store.duplicateInsertRetries.Load()
+	require.NoError(t, store.saveInstructionPersistRecordsWithOptions([]*instructionPersistRecord{record}, false))
+	require.Equal(t, before, store.duplicateInsertRetries.Load(),
+		"a committed row must be skipped, not rejected by the UNIQUE index")
+	require.Equal(t, int64(1), countIrCodes(t, programName, builder.Function.GetId()))
+}

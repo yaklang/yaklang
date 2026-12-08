@@ -134,6 +134,15 @@ type instructionStore struct {
 	// checkpointMu serializes boundary checkpoints. Two checkpoints must not
 	// interleave their insert-or-skip scans with a saver or with each other.
 	checkpointMu sync.Mutex
+	// persistWriteMu serializes every instruction DB write. UpdateExisting is
+	// fixed when a record is marshaled; between marshal and write a checkpoint
+	// or another spill can publish the same row. Without this lock both writers
+	// INSERT the row and the unique index rejects one batch.
+	persistWriteMu sync.Mutex
+	// duplicateInsertRetries counts the fallback upsert replays. It must stay 0
+	// on a healthy compile; tests use it to prove stale inserts are prevented,
+	// not just recovered.
+	duplicateInsertRetries atomic.Int64
 }
 
 // instructionPersistRecord is the persisted form of a single instruction save
@@ -1426,6 +1435,13 @@ func (s *instructionStore) saveInstructionPersistRecords(records []*instructionP
 // boundary checkpoint disables it because every body instruction is still
 // resident and must not be serialized with the declaration.
 func (s *instructionStore) saveInstructionPersistRecordsWithOptions(records []*instructionPersistRecord, expandRelations bool) error {
+	// Every writer (async saver, boundary checkpoint, close drain) goes through
+	// this function. Holding the lock across the check/write/markPersisted
+	// sequence makes a record's INSERT-or-upsert decision consistent with the
+	// rows another writer already committed.
+	s.persistWriteMu.Lock()
+	defer s.persistWriteMu.Unlock()
+
 	// Explicit roots win over relation-only snapshots. For duplicates within
 	// the input, prefer the explicit update over the insert snapshot.
 	roots := make([]*instructionPersistRecord, 0, len(records))
@@ -1454,6 +1470,9 @@ func (s *instructionStore) saveInstructionPersistRecordsWithOptions(records []*i
 			inserts := make([]*ssadb.IrCode, 0, len(batch))
 			var updates []*ssadb.IrCode
 			for _, record := range batch {
+				if record == nil || record.IrCode == nil {
+					continue
+				}
 				_, retry := s.incompleteWriteIDs[record.CodeID]
 				if upsertAll || record.UpdateExisting || retry {
 					updates = append(updates, record.IrCode)
@@ -1477,6 +1496,7 @@ func (s *instructionStore) saveInstructionPersistRecordsWithOptions(records []*i
 				// expansion or a boundary checkpoint. INSERT cannot express
 				// "already there", so replay the batch as upserts instead of
 				// losing the whole compile to the UNIQUE index.
+				s.duplicateInsertRetries.Inc()
 				log.Warnf("[ssa-instruction-save] duplicate IR row for program=%s records=%d, retrying as upsert: %v",
 					applicationProgramName(s.program), len(batch), err)
 				err = writeBatch(batch, true)
