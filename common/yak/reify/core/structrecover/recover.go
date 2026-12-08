@@ -2233,7 +2233,13 @@ func normalizeFileinfoStat(layouts []*Struct) {
 			if field.Offset == 0 && field.Size == 8 && field.Kind == KindPointer {
 				hasPrefix = true
 			}
-			if field.Offset == 24 && field.Size == 144 && field.Kind == KindStruct {
+			// The struct is embedded at 24 and is 144 bytes in the ABI. A
+			// caller that never reads every member (the file times, the
+			// reserved tail) observes a shorter run, and the nesting pass
+			// then sizes the aggregate by the next field. The declared width
+			// is still the ABI width, so the observed run is completed, not
+			// trusted as the whole declaration.
+			if field.Offset == 24 && field.Kind == KindStruct && field.Size > 0 && field.Size <= 144 {
 				nested = field
 			}
 		}
@@ -2247,6 +2253,7 @@ func normalizeFileinfoStat(layouts []*Struct) {
 			}}
 		}
 		nested.Name = "stat"
+		nested.Size = 144
 		nested.Nested = &Struct{Size: 144, Fields: []Field{
 			{Offset: 0, Size: 8, Kind: KindInt, Name: "st_dev", Unsigned: true},
 			{Offset: 8, Size: 8, Kind: KindInt, Name: "st_ino", Unsigned: true},
