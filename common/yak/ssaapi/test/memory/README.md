@@ -24,17 +24,19 @@ Counts:
 
 ## Rule tests
 
-Every language with a frontend has one rule test. The rule must report the
-error samples and stay clean on the normal samples.
+Every language has one `memory_test.go` with a rule table. Each rule must
+report its error samples and stay clean on the matching normal samples. The same
+file also declares every file under `samples/` as either covered by a rule or a
+documented gap, so a new sample cannot land untested.
 
-| Language | Rule | Error samples | Normal samples |
+| Language | Rules | Error samples | Normal samples |
 | --- | --- | --- | --- |
-| C | `*<uaf()>`, `*<oob()>` | UAF, free-through-alias, double-free, release-after-return, out-of-bounds read/write | matching normal samples |
-| Go | `*<oob()>` | out-of-bounds read/write | matching normal samples |
-| Java | `*<uninitializedRead()>`, `*<oob()>` | uninitialized read, out-of-bounds read | matching normal samples |
-| LowIR | `*<memLeak()>`, `*<oob()>` | heap leak, heap out-of-bounds read | matching normal samples |
-| C++ | `*<uaf()>` | use-after-free, double delete | all normal C++ samples |
-| Rust | `*<uaf()>` | use-after-drop, use-after-move | all normal Rust samples |
+| C | `uaf()`, `doubleFree()`, `oob()`, `uninitializedRead()` | UAF, free-through-alias, double-free, release-after-return, out-of-bounds read/write, guarded and symbolic OOB, uninitialized field and variable | matching normal samples |
+| C++ | `uaf()`, `doubleFree()`, `memLeak()` | use-after-free, double delete, new/delete leak | all normal C++ samples |
+| Go | `oob()` | out-of-bounds read/write | all normal Go samples |
+| Java | `uninitializedRead()`, `oob()` | uninitialized read, out-of-bounds read | all normal Java samples |
+| LowIR | `memLeak()`, `oob()`, `uaf()`, `doubleFree()` | heap leak, array OOB read/write, use-after-free, double free | matching normal samples |
+| Rust | `uaf()` | use-after-drop, use-after-move | all normal Rust samples |
 
 ## Sample matrix
 
@@ -68,13 +70,14 @@ Each `.lowir` file starts with `#` metadata lines. The loader strips them before
 
 ## Layout
 
-- `c/`: C samples and one lifetime rule test.
-- `cpp/`: C++ samples and one UAF rule test.
-- `golang/`: Go samples and one bounds rule test.
-- `java/`: Java samples and uninitialized-read and bounds rule tests.
-- `rust/`: Rust samples and one UAF rule test.
-- `lowir/`: LowIR samples and leak and bounds rule tests.
-- `parse_helper.go`: sample loader, parser, and rule runner. Package name is `memtest`.
+- `c/`: C samples, `memory_test.go` (lifetime rules, field places, coverage).
+- `cpp/`: C++ samples, `memory_test.go` (lifetime rules, coverage).
+- `golang/`: Go samples, `memory_test.go` (bounds rule, coverage).
+- `java/`: Java samples, `memory_test.go` (uninitialized and bounds rules, coverage).
+- `rust/`: Rust samples, `memory_test.go` (UAF rule, coverage).
+- `lowir/`: LowIR samples, `memory_test.go` (lifetime rules, place offsets, forward edges, coverage).
+- `facts_test.go`: cross-language memory fact checks (deref facts for Java, Go and Python).
+- `parse_helper.go`: sample loader, parser, rule runner and the sample-coverage guard. Package name is `memtest`.
 
 Store and byte-layout unit tests live in
 `common/yak/ssa/mem_fact_store_test.go`. The memory rules run against the
@@ -83,6 +86,14 @@ relational facts in `ir_mem_objects_v1`, `ir_mem_ops_v1` and
 
 ## Known gaps
 
+- `memLeak` is not asserted for C or C++ normal samples: on
+  `normal-memory-leak.c` and `normal-two-allocations.c` the finding's use is the
+  stored constant, not the leaking pointer.
+- LowIR `error-heap-use-after-free.lowir` and `error-uninit-read.lowir` are not
+  reported; both are recorded as gaps in the LowIR coverage table.
+- Java has no leak or resource rule; `error-resource-leak.java` only produces
+  heap-allocation facts.
+- Reference counting is not modeled in C or Java (`error-refcount.*`).
 - Database reload reads the relational memory tables. Old databases without
   those tables only recover `__HeapAlloc__` markers.
 - Field offsets come from type or class member order; binary-recovered offsets
