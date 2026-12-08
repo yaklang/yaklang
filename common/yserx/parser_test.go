@@ -70,7 +70,6 @@ func verify(i []byte, index int, t *testing.T) {
 		raw2Elements, err := ParseJavaSerialized(raw)
 		if err != nil {
 			panic(err)
-			return
 		}
 		raw2 := MarshalJavaObjects(raw2Elements...)
 		println(codec.EncodeToHex(i))
@@ -85,7 +84,6 @@ func verify(i []byte, index int, t *testing.T) {
 			raw, err := ToJson(i)
 			if err != nil {
 				panic(err)
-				return
 			}
 
 			obj, _ := FromJson(raw)
@@ -178,7 +176,6 @@ func TestParseJavaSerialized(t *testing.T) {
 	if err != nil {
 		log.Errorf(err.Error())
 		panic(1)
-		return
 	}
 	_ = res
 
