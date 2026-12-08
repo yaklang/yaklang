@@ -13,7 +13,7 @@ import (
 
 func newReadImageTool() (*aitool.Tool, error) {
 	return aitool.New("read_image",
-		aitool.WithDescription("Read one local image file for visual inspection. Use find_file to locate image files in a directory, then call read_image for the files relevant to the user's request."),
+		aitool.WithDescription("Read one local image file for visual inspection. To scan a directory, call find_file with type=f, pattern=* and include-ext, paginate via offset/next_offset, then call read_image for relevant files; in the answer state what was actually inspected plus failed or unchecked items."),
 		aitool.WithVerboseName("Read Image"),
 		aitool.WithVerboseNameZh("读取图片"),
 		aitool.WithKeywords([]string{"image", "picture", "screenshot", "vision", "OCR", "PNG", "JPEG", "WebP", "图片", "识图", "截图"}),
