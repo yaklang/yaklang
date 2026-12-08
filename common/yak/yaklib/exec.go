@@ -32,7 +32,6 @@ import (
 // println(string(output))   // OUT: ctx
 // assert str.Contains(string(output), "ctx"), "CommandContext output should contain the echoed text"
 // ```
-//yak:reflect-keep type:os.ProcessState -- os/exec.Cmd.ProcessState is an exported struct field scripts read; they call ExitCode()/Success() on it
 func commandContext(ctx context.Context, s string) (*exec.Cmd, error) {
 	cmds, err := shlex.Split(s)
 	if err != nil {
@@ -422,6 +421,10 @@ func execWatchStderr(i string, timeout float64, f func(raw []byte) bool) error {
 	}
 	return nil
 }
+
+// os.ProcessState is exposed through *exec.Cmd.ProcessState, an exported struct
+// field scripts read; they call ExitCode()/Success() on it.
+//yak:reflect-keep type:os.ProcessState
 
 // 系统命令执行导出接口
 var ExecExports = map[string]interface{}{

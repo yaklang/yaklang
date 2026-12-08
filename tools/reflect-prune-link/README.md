@@ -170,17 +170,20 @@ YAK_REFLECT_PRUNE_REPORT=/tmp/prune-report.json YAK_REFLECT_GOLDEN_COMPARE=/tmp/
 
 ### 与代码同址的指令（co-located declarations）
 
-所有业务/三方暴露都写在“拥有该暴露”的源码文件里（注释级，零运行时代码），改代码的人一眼就能看到：
+所有业务/三方暴露都写在“拥有该暴露”的源码文件里（注释级，零运行时代码），改代码的人一眼就能看到。指令行是**纯机器语法**（类似 `//go:embed`），只允许下表列出的精确形式；人类可读的原因写在指令正上方的普通 `//` 注释里（中间不要插入空的 `//` 行）：
 
 | 指令 | 位置 | 含义 |
 | :--- | :--- | :--- |
 | `//yak:reflect-keep` | `type Foo` 声明上方 | 保留 `type:<当前包>.Foo` |
-| `//yak:reflect-keep <rule>` | 文件级 / 包注释 / 声明上方 | 保留任意合法 linkfilter 规则（`type:`/`pkg:`），支持 `# 原因` 或 `-- 原因`；解析复用 `linkfilter.ParseKeepRule`，与 `keep_allowlist.txt` 语法 100% 一致，记录 `file:line` |
+| `//yak:reflect-keep type:<pkg>.<Type>` | 文件级 / 包注释 / 声明上方 | 保留一个精确的 linkfilter 规则；解析复用 `linkfilter.ParseKeepRule`，与 `keep_allowlist.txt` 语法 100% 一致，记录 `file:line` |
+| `//yak:reflect-keep pkg:<pkg>[/...]` | 文件级 / 包注释 / 声明上方 | 保留一个包（或子树）规则，语法同 `keep_allowlist.txt` |
 | `//yak:reflect-deny` | `type Foo` 声明上方 | 显式禁止该类型 |
-| `//yak:reflect-deny-pkg` | 包内任意 `.go` 文件（推荐稳定 `doc.go`） | 精确禁止本包被自动派生 |
+| `//yak:reflect-deny-pkg` | 包内任意 `.go` 文件（推荐稳定 `doc.go`，规则多时用零代码 `reflect_keep.go`） | 精确禁止本包被自动派生 |
 | `//yak:reflect-deny-pkg subtree` | 同上 | 禁止本包及所有子包被自动派生 |
 
-显式 `//yak:reflect-keep` **始终优先于**边界墙与 `//yak:reflect-deny-pkg`。因此第三方类型只能由“把它暴露给脚本”的 `common/` 包装层显式声明，例如 `common/yak/yaklib/js.go`（`goja`）、`common/schema/database_schema.go`（`gorm`）、`common/utils/fileparser/excelparser/exports.go`（`excelize`）、`common/utils/yakgit/exports.go`（`go-git`）、`common/geo/mmdb.go`（`maxminddb`）等；引擎内部包则在自身目录（`common/yak/ssa/doc.go`、`common/syntaxflow/sf/doc.go`、`common/yakgrpc/ypb/doc.go`、`common/yak/antlr4yak/doc.go`、`common/lowtun/netstack/gvisor/doc.go`、`common/yak/typescript/frontend/ast/doc.go`）声明 `//yak:reflect-deny-pkg`。
+指令行出现内联原因（`# ...`、`-- ...`、`: ...`）、多余 token 或非法规则时，生成器会直接报 `file:line` 错误。
+
+显式 `//yak:reflect-keep` **始终优先于**边界墙与 `//yak:reflect-deny-pkg`。因此第三方类型只能由“把它暴露给脚本”的 `common/` 包装层显式声明，例如 `common/yak/yaklib/js.go`（`goja`）、`common/schema/reflect_keep.go`（`gorm`）、`common/utils/fileparser/excelparser/reflect_keep.go`（`excelize`）、`common/utils/yakgit/reflect_keep.go`（`go-git`）、`common/geo/mmdb.go`（`maxminddb`）等；规则较多的包装层（`yakgit`、`sysproc`、`excelparser`、`schema`、`cybertunnel/tpb`）使用零代码 `reflect_keep.go`；引擎内部包则在自身目录（`common/yak/ssa/doc.go`、`common/syntaxflow/sf/doc.go`、`common/yakgrpc/ypb/doc.go`、`common/yak/antlr4yak/doc.go`、`common/lowtun/netstack/gvisor/doc.go`、`common/yak/typescript/frontend/ast/doc.go`）声明 `//yak:reflect-deny-pkg`。
 
 ```bash
 grep -rn 'yak:reflect-' common/ | wc -l   # 所有保留/拒绝决策的唯一出处

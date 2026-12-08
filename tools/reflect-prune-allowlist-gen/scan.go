@@ -47,7 +47,10 @@ type TypeDecl struct {
 	// generated allowlist can cite the owning source line.
 	File string
 	Line int
-	// KeepReason / DenyReason are non-empty when a directive applies.
+	// Keep / Deny record whether a directive applies, even when the human reason
+	// is empty. KeepReason / DenyReason carry the preceding prose.
+	Keep       bool
+	Deny       bool
 	KeepReason string
 	DenyReason string
 	// Hooks are the GORM hook method names declared on the same receiver.
@@ -160,6 +163,9 @@ func ScanRepository(repo, module string) (*ScanResult, error) {
 			// A single unparsable generated file must not abort generation.
 			return nil
 		}
+		if err := validateFileDirectives(file, relFile, fset); err != nil {
+			return err
+		}
 		collectFileDirectives(result, pkgPath, relFile, fset, file)
 		collectTypeDecls(result, pkgPath, relFile, fset, file)
 		collectGormHooks(result, pkgPath, file)
@@ -171,10 +177,10 @@ func ScanRepository(repo, module string) (*ScanResult, error) {
 	}
 
 	for key, decl := range result.Types {
-		if decl.KeepReason != "" {
+		if decl.Keep {
 			result.Directives.byKey[key] = &Directive{TypeKey: key, Keep: true, Reason: decl.KeepReason, File: decl.File, Line: decl.Line}
 		}
-		if decl.DenyReason != "" {
+		if decl.Deny {
 			result.Directives.byKey[key] = &Directive{TypeKey: key, Deny: true, Reason: decl.DenyReason, File: decl.File, Line: decl.Line}
 		}
 	}
@@ -244,11 +250,13 @@ func collectTypeDecls(result *ScanResult, pkgPath, relFile string, fset *token.F
 				result.TypeNamesByPackage[pkgPath] = append(result.TypeNamesByPackage[pkgPath], name)
 			}
 			if keep {
+				existing.Keep = true
 				existing.KeepReason = keepReason
 				existing.File = relFile
 				existing.Line = line
 			}
 			if deny {
+				existing.Deny = true
 				existing.DenyReason = denyReason
 				existing.File = relFile
 				existing.Line = line
@@ -258,38 +266,119 @@ func collectTypeDecls(result *ScanResult, pkgPath, relFile string, fset *token.F
 }
 
 // collectFileDirectives records the file/package-scoped directives:
-// `//yak:reflect-keep <rule>` (explicit keep rule, optionally with a
-// `# reason` / `-- reason` suffix) and `//yak:reflect-deny-pkg [subtree]`.
-// Both are read from every comment group in the file, so package-doc, free
-// standing and declaration-level comments all work.
+// `//yak:reflect-keep <rule>` (explicit keep rule) and
+// `//yak:reflect-deny-pkg [subtree]`. Both are read from every comment group in
+// the file, so package-doc and free-standing comments all work. The human reason
+// is the ordinary `//` prose immediately above the directive (see
+// precedingReason).
 func collectFileDirectives(result *ScanResult, pkgPath, relFile string, fset *token.FileSet, file *ast.File) {
 	for _, group := range file.Comments {
-		for _, comment := range group.List {
+		for i, comment := range group.List {
 			body := commentBody(comment)
 			if body == "" {
 				continue
 			}
 			line := fset.Position(comment.Pos()).Line
-			if rest, ok := directiveRest(body, directiveKeep); ok {
-				if rule, reason, isRule := parseKeepDirectiveRule(rest); isRule {
-					result.Directives.addExplicit(rule, relFile, line, reason)
+			if rest, ok := matchDirective(body, directiveKeep); ok {
+				if rest == "" {
+					// Type-declaration keeps are owned by collectTypeDecls.
+					continue
 				}
+				rule, err := linkfilter.ParseKeepRule(rest)
+				if err != nil {
+					// validateFileDirectives already rejected malformed rules.
+					continue
+				}
+				result.Directives.addExplicit(rule, relFile, line, precedingReason(group.List, i))
 			}
-			if rest, ok := directiveRest(body, directiveDenyPkg); ok {
-				subtree, reason := parseDenyPackageDirective(rest)
+			if rest, ok := matchDirective(body, directiveDenyPkg); ok {
 				result.DenyPackages = append(result.DenyPackages, PackageDeny{
 					Package: pkgPath,
-					Subtree: subtree,
+					Subtree: rest == "subtree",
 					File:    relFile,
 					Line:    line,
-					Reason:  reason,
+					Reason:  precedingReason(group.List, i),
 				})
 			}
 		}
 	}
 }
 
-// commentBody strips the leading `//` marker and surrounding whitespace.
+// validateFileDirectives enforces the pure machine syntax of every directive
+// line. A directive is a single, argument-free or single-rule-token line; human
+// explanations belong in ordinary `//` comment lines above it. Any malformed
+// directive aborts the scan with a file:line error.
+func validateFileDirectives(file *ast.File, relFile string, fset *token.FileSet) error {
+	typeGroups := typeDeclCommentGroups(file)
+	for _, group := range file.Comments {
+		for _, comment := range group.List {
+			body := commentBody(comment)
+			if body == "" {
+				continue
+			}
+			where := fmt.Sprintf("%s:%d", relFile, fset.Position(comment.Pos()).Line)
+			// Deny-pkg must be checked before deny: `yak:reflect-deny-pkg` also
+			// starts with `yak:reflect-deny` at a word boundary (`-`).
+			if rest, ok := directiveCandidate(body, directiveKeep); ok {
+				if err := validateKeepDirective(rest, typeGroups[group], where); err != nil {
+					return err
+				}
+				continue
+			}
+			if rest, ok := directiveCandidate(body, directiveDenyPkg); ok {
+				if err := validateDenyPackageDirective(rest, where); err != nil {
+					return err
+				}
+				continue
+			}
+			if rest, ok := directiveCandidate(body, directiveDeny); ok {
+				if err := validateDenyDirective(rest, typeGroups[group], where); err != nil {
+					return err
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func validateKeepDirective(rest string, attached bool, where string) error {
+	if rest == "" {
+		if !attached {
+			return fmt.Errorf("%s: bare //%s is only valid directly above a type declaration; add a type:/pkg: rule or move it next to the type, and put human explanations in ordinary // comment lines above the directive", where, directiveKeep)
+		}
+		return nil
+	}
+	if strings.ContainsAny(rest, " \t\r\n") {
+		return fmt.Errorf("%s: //%s takes a single rule token with no inline reason (%q); put human explanations in ordinary // comment lines above the directive", where, directiveKeep, rest)
+	}
+	if !strings.HasPrefix(rest, "type:") && !strings.HasPrefix(rest, "pkg:") {
+		return fmt.Errorf("%s: //%s expects %q or %q, got %q; put human explanations in ordinary // comment lines above the directive", where, directiveKeep, "type:<pkg>.<Type>", "pkg:<pkg>[/...]", rest)
+	}
+	if _, err := linkfilter.ParseKeepRule(rest); err != nil {
+		return fmt.Errorf("%s: //%s has an invalid keep rule %q: %v; put human explanations in ordinary // comment lines above the directive", where, directiveKeep, rest, err)
+	}
+	return nil
+}
+
+func validateDenyDirective(rest string, attached bool, where string) error {
+	if rest == "" {
+		if !attached {
+			return fmt.Errorf("%s: bare //%s is only valid directly above a type declaration; put human explanations in ordinary // comment lines above the directive", where, directiveDeny)
+		}
+		return nil
+	}
+	return fmt.Errorf("%s: //%s takes no arguments (got %q); put human explanations in ordinary // comment lines above the directive", where, directiveDeny, rest)
+}
+
+func validateDenyPackageDirective(rest, where string) error {
+	if rest == "" || rest == "subtree" {
+		return nil
+	}
+	return fmt.Errorf("%s: //%s accepts only the optional %q token (got %q); put human explanations in ordinary // comment lines above the directive", where, directiveDenyPkg, "subtree", rest)
+}
+
+// commentBody strips the leading `//` marker and surrounding whitespace. Block
+// comments yield "" so they act as a hard boundary for reason extraction.
 func commentBody(comment *ast.Comment) string {
 	if comment == nil {
 		return ""
@@ -301,10 +390,11 @@ func commentBody(comment *ast.Comment) string {
 	return strings.TrimSpace(strings.TrimPrefix(text, "//"))
 }
 
-// directiveRest returns the text that follows the directive in a comment body.
-// A word boundary is required so `yak:reflect-deny` does not match
-// `yak:reflect-deny-pkg`.
-func directiveRest(body, directive string) (string, bool) {
+// matchDirective returns the text that follows a directive when the directive is
+// followed by whitespace (or nothing). A colon or any other punctuation directly
+// after the directive name is not a valid separator; validation treats such a
+// line as malformed so inline `: reason` text cannot slip through.
+func matchDirective(body, directive string) (string, bool) {
 	if !strings.HasPrefix(body, directive) {
 		return "", false
 	}
@@ -312,15 +402,100 @@ func directiveRest(body, directive string) (string, bool) {
 	if rest == "" {
 		return "", true
 	}
-	switch rest[0] {
-	case ':', ' ', '\t':
-		return strings.TrimSpace(strings.TrimPrefix(rest, ":")), true
+	if rest[0] != ' ' && rest[0] != '\t' {
+		return "", false
 	}
-	return "", false
+	return strings.TrimSpace(rest), true
+}
+
+// directiveCandidate reports whether body starts with directive at a word
+// boundary (any non-identifier character). Unlike matchDirective it also accepts
+// `:` and other punctuation so validation can reject inline-reason forms instead
+// of silently ignoring them.
+func directiveCandidate(body, directive string) (string, bool) {
+	if !strings.HasPrefix(body, directive) {
+		return "", false
+	}
+	rest := body[len(directive):]
+	if rest == "" {
+		return "", true
+	}
+	if isIdentifierByte(rest[0]) {
+		return "", false
+	}
+	return strings.TrimSpace(rest), true
+}
+
+func isIdentifierByte(b byte) bool {
+	return b == '_' || (b >= '0' && b <= '9') || (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z')
+}
+
+// isDirectiveComment reports whether body is a directive line. It is used to
+// skip sibling directives while walking upward for the reason of a grouped
+// directive block.
+func isDirectiveComment(body string) bool {
+	for _, directive := range []string{directiveKeep, directiveDenyPkg, directiveDeny} {
+		if _, ok := directiveCandidate(body, directive); ok {
+			return true
+		}
+	}
+	return false
+}
+
+// precedingReason extracts the human reason for the directive at list[index]
+// from the immediately preceding contiguous ordinary `//` comment lines in the
+// same comment group. Sibling directive lines are skipped so every directive in
+// a grouped block inherits the shared explanation. A blank `//` line or any
+// non-line comment stops the walk, keeping type/func doc comments separate.
+func precedingReason(list []*ast.Comment, index int) string {
+	lines := make([]string, 0, index)
+	for i := index - 1; i >= 0; i-- {
+		body := commentBody(list[i])
+		if body == "" {
+			break
+		}
+		if isDirectiveComment(body) {
+			continue
+		}
+		lines = append(lines, body)
+	}
+	for i, j := 0, len(lines)-1; i < j; i, j = i+1, j-1 {
+		lines[i], lines[j] = lines[j], lines[i]
+	}
+	return strings.TrimSpace(strings.Join(lines, " "))
+}
+
+// typeDeclCommentGroups returns every comment group attached to a type
+// declaration. A bare `//yak:reflect-keep` / `//yak:reflect-deny` is only
+// meaningful there.
+func typeDeclCommentGroups(file *ast.File) map[*ast.CommentGroup]bool {
+	groups := make(map[*ast.CommentGroup]bool)
+	for _, decl := range file.Decls {
+		gen, ok := decl.(*ast.GenDecl)
+		if !ok || gen.Tok != token.TYPE {
+			continue
+		}
+		if gen.Doc != nil {
+			groups[gen.Doc] = true
+		}
+		for _, spec := range gen.Specs {
+			typeSpec, ok := spec.(*ast.TypeSpec)
+			if !ok {
+				continue
+			}
+			if typeSpec.Doc != nil {
+				groups[typeSpec.Doc] = true
+			}
+			if typeSpec.Comment != nil {
+				groups[typeSpec.Comment] = true
+			}
+		}
+	}
+	return groups
 }
 
 // detectTypeDirective reports whether a type declaration carries the directive
-// and returns the explanatory text that follows it. A `//yak:reflect-keep`
+// and returns the human reason from the prose above it. A `//yak:reflect-keep`
 // comment that names an explicit rule is handled by collectFileDirectives
 // instead, so it never keeps the annotated type implicitly.
 func detectTypeDirective(directive string, groups ...*ast.CommentGroup) (bool, string) {
@@ -328,62 +503,18 @@ func detectTypeDirective(directive string, groups ...*ast.CommentGroup) (bool, s
 		if group == nil {
 			continue
 		}
-		for _, comment := range group.List {
-			rest, ok := directiveRest(commentBody(comment), directive)
+		for i, comment := range group.List {
+			rest, ok := matchDirective(commentBody(comment), directive)
 			if !ok {
 				continue
 			}
-			if _, _, isRule := parseKeepDirectiveRule(rest); isRule {
+			if directive == directiveKeep && rest != "" {
 				continue
 			}
-			return true, rest
+			return true, precedingReason(group.List, i)
 		}
 	}
 	return false, ""
-}
-
-// parseKeepDirectiveRule extracts an explicit linkfilter keep rule from the
-// text following `//yak:reflect-keep`. The rule is the first whitespace-
-// delimited token, must start with `type:` or `pkg:` and must parse through
-// linkfilter.ParseKeepRule so directive syntax is identical to
-// keep_allowlist.txt. The remainder (`# ...` or `-- ...`) is the reason.
-func parseKeepDirectiveRule(rest string) (linkfilter.KeepRule, string, bool) {
-	rest = strings.TrimSpace(rest)
-	if rest == "" {
-		return linkfilter.KeepRule{}, "", false
-	}
-	ruleText, reason := rest, ""
-	if idx := strings.IndexAny(rest, " \t"); idx > 0 {
-		ruleText = rest[:idx]
-		reason = strings.TrimSpace(rest[idx:])
-	}
-	lower := strings.ToLower(ruleText)
-	if !strings.HasPrefix(lower, "type:") && !strings.HasPrefix(lower, "pkg:") {
-		return linkfilter.KeepRule{}, "", false
-	}
-	rule, err := linkfilter.ParseKeepRule(ruleText)
-	if err != nil {
-		return linkfilter.KeepRule{}, "", false
-	}
-	reason = strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(reason, "#"), "--"))
-	return rule, strings.TrimSpace(reason), true
-}
-
-// parseDenyPackageDirective parses the text after `//yak:reflect-deny-pkg`:
-// an optional `subtree` keyword followed by an optional reason.
-func parseDenyPackageDirective(rest string) (subtree bool, reason string) {
-	rest = strings.TrimSpace(rest)
-	if rest == "" {
-		return false, ""
-	}
-	first, remainder := rest, ""
-	if idx := strings.IndexAny(rest, " \t"); idx > 0 {
-		first, remainder = rest[:idx], strings.TrimSpace(rest[idx:])
-	}
-	if strings.EqualFold(first, "subtree") {
-		return true, strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(remainder, "#"), "--"))
-	}
-	return false, strings.TrimSpace(strings.TrimPrefix(strings.TrimPrefix(rest, "#"), "--"))
 }
 
 // dedupePackageDenies merges repeated declarations of the same package so the

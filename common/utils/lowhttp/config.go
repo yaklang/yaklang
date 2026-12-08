@@ -365,7 +365,10 @@ func (r *LowhttpResponse) GetDurationFloat() float64 {
 
 // LowhttpTraceInfo carries the lowhttp timing/trace data of one request.
 //
-//yak:reflect-keep: public Yak script surface: scripts read LowhttpResponse.TraceInfo and call GetServerDurationMS(); exported struct fields are not crawled by the signature generator.
+// public Yak script surface: scripts read LowhttpResponse.TraceInfo and call
+// GetServerDurationMS(); exported struct fields are not crawled by the signature
+// generator.
+//yak:reflect-keep
 type LowhttpTraceInfo struct {
 	AvailableDNSServers []string
 	// DNS 完整请求时间

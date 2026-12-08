@@ -13,44 +13,62 @@ import (
 func TestScanRepositoryDirectivesAndGormHooks(t *testing.T) {
 	repo := t.TempDir()
 	writeFile(t, repo, "go.mod", "module example.com/testmod\n\ngo 1.22\n")
-	writeFile(t, repo, "pkg/a.go", `// Package pkg exercises the co-located directives.
-//
-//yak:reflect-keep pkg:github.com/acme/widget/... # raw reflection bridge
-package pkg
+	writeFile(t, repo, "pkg/a.go", `package pkg
 
-//yak:reflect-keep: public script API crossing an any boundary
+// Public script API crossing an any boundary.
+//yak:reflect-keep
 type Kept struct{}
 
-//yak:reflect-keep type:os.ProcessState -- process state exposed by exec.Cmd
+// os.ProcessState is read from exec.Cmd.ProcessState by scripts.
+//yak:reflect-keep type:os.ProcessState
 type KeptRule struct{}
 
-//yak:reflect-deny: engine internals must never leak
+// Engine internals must never leak.
+//yak:reflect-deny
 type Denied struct{}
+
+// This type doc stays separate from the directive.
+//
+//yak:reflect-keep
+type DocSeparated struct{}
 
 type Model struct{}
 
-func (Model) BeforeSave() error                     { return nil }
-func (*Model) TableName() string                    { return "models" }
-func (Model) NotAHook()                             {}
-func (m *Model) AfterCreate() error                  { return nil }
-func (m *Model) beforeSaveUnexported()               {}
+func (Model) BeforeSave() error        { return nil }
+func (*Model) TableName() string       { return "models" }
+func (Model) NotAHook()                {}
+func (m *Model) AfterCreate() error    { return nil }
+func (m *Model) beforeSaveUnexported() {}
 `)
-	writeFile(t, repo, "engine/engine.go", `//yak:reflect-deny-pkg subtree # raw bytecode engine
+	writeFile(t, repo, "pkg/rules.go", `package pkg
+
+// go-git object structs are returned to scripts by the git export table.
+//yak:reflect-keep type:github.com/go-git/go-git/v5/plumbing/object.Tree
+//yak:reflect-keep type:github.com/go-git/go-git/v5/plumbing/object.File
+
+// A package-wide reflection bridge for the widget host.
+//yak:reflect-keep pkg:github.com/acme/widget/...
+`)
+	writeFile(t, repo, "engine/engine.go", `// Raw bytecode engine internals.
+//yak:reflect-deny-pkg subtree
 package engine
 `)
 	writeFile(t, repo, "engine/isolated/doc.go", `package isolated
 
+// Engine node hidden from the script surface.
 //yak:reflect-deny-pkg
 type node struct{}
 `)
 	writeFile(t, repo, "pkg/skip_test.go", `package pkg
 
-//yak:reflect-keep: test files are skipped
+// test files are skipped
+//yak:reflect-keep
 type TestOnly struct{}
 `)
 	writeFile(t, repo, "tools/skip.go", `package tools
 
-//yak:reflect-keep: tools are skipped
+// tools are skipped
+//yak:reflect-keep
 type ToolType struct{}
 `)
 
@@ -62,8 +80,8 @@ type ToolType struct{}
 	if _, ok := scan.Types["type:example.com/testmod/pkg.Kept"]; !ok {
 		t.Fatalf("Kept type declaration not indexed: %#v", scan.Types)
 	}
-	if len(scan.Types) != 5 {
-		t.Fatalf("expected 5 type declarations (Kept, KeptRule, Denied, Model, node), got %d: %#v", len(scan.Types), scan.Types)
+	if len(scan.Types) != 6 {
+		t.Fatalf("expected 6 type declarations (Kept, KeptRule, Denied, DocSeparated, Model, node), got %d: %#v", len(scan.Types), scan.Types)
 	}
 	if _, ok := scan.Types["type:example.com/testmod/pkg.TestOnly"]; ok {
 		t.Errorf("test files must be skipped")
@@ -76,8 +94,8 @@ type ToolType struct{}
 		t.Errorf("//yak:reflect-keep not detected")
 	}
 	dir, ok := scan.Directives.Lookup("example.com/testmod/pkg", "Kept")
-	if !ok || !strings.Contains(dir.Reason, "public script API") {
-		t.Errorf("directive reason not captured: %#v", dir)
+	if !ok || dir.Reason != "Public script API crossing an any boundary." {
+		t.Errorf("directive reason not captured from preceding prose: %#v", dir)
 	}
 	// A `//yak:reflect-keep <rule>` comment keeps the rule, never the annotated
 	// type implicitly.
@@ -86,6 +104,17 @@ type ToolType struct{}
 	}
 	if !scan.Directives.Denied("example.com/testmod/pkg", "Denied") {
 		t.Errorf("//yak:reflect-deny not detected")
+	}
+	if dir, ok := scan.Directives.Lookup("example.com/testmod/pkg", "Denied"); !ok || dir.Reason != "Engine internals must never leak." {
+		t.Errorf("deny reason not captured: %#v", dir)
+	}
+	// A blank `//` line stops reason extraction, so the type doc comment above
+	// the directive is not dragged into Reason.
+	if !scan.Directives.Kept("example.com/testmod/pkg", "DocSeparated") {
+		t.Errorf("bare keep on a type declaration must be detected")
+	}
+	if dir, _ := scan.Directives.Lookup("example.com/testmod/pkg", "DocSeparated"); dir.Reason != "" {
+		t.Errorf("reason extraction must stop at a blank // line, got %q", dir.Reason)
 	}
 
 	keepRules := scan.Directives.KeepRules()
@@ -96,31 +125,42 @@ type ToolType struct{}
 	for _, want := range []string{
 		"type:example.com/testmod/pkg.Kept",
 		"type:os.ProcessState",
+		"type:github.com/go-git/go-git/v5/plumbing/object.Tree",
+		"type:github.com/go-git/go-git/v5/plumbing/object.File",
 		"pkg:github.com/acme/widget/...",
 	} {
 		rule, ok := byKey[want]
 		if !ok {
 			t.Fatalf("missing keep rule %q in %#v", want, byKey)
 		}
-		if len(rule.Details) == 0 || !strings.Contains(rule.Details[0], "pkg/") && want == "type:example.com/testmod/pkg.Kept" {
-			t.Errorf("rule %q missing source location: %#v", want, rule.Details)
+		if len(rule.Details) == 0 {
+			t.Errorf("rule %q missing source detail", want)
 		}
 		if rule.Source != SourceDirective {
 			t.Errorf("rule %q source = %s", want, rule.Source)
 		}
 	}
-	if len(keepRules) != 3 {
-		t.Fatalf("keep rules = %d, want 3: %#v", len(keepRules), byKey)
+	if len(keepRules) != 6 {
+		t.Fatalf("keep rules = %d, want 6: %#v", len(keepRules), byKey)
 	}
-	// The `--`/`#` suffix is the human reason and the file:line is recorded.
+	// The preceding prose becomes the reason and the file:line is recorded.
 	processState := byKey["type:os.ProcessState"]
 	detail := strings.Join(processState.Details, "; ")
-	if !strings.Contains(detail, "process state exposed by exec.Cmd") || !strings.Contains(detail, "pkg/a.go:") {
+	if !strings.Contains(detail, "os.ProcessState is read from exec.Cmd.ProcessState by scripts.") || !strings.Contains(detail, "pkg/a.go:") {
 		t.Errorf("rule detail = %q, want reason + file:line", detail)
 	}
+	// Grouped rules share the explanation directly above the block.
+	for _, key := range []string{
+		"type:github.com/go-git/go-git/v5/plumbing/object.Tree",
+		"type:github.com/go-git/go-git/v5/plumbing/object.File",
+	} {
+		if detail := strings.Join(byKey[key].Details, "; "); !strings.Contains(detail, "go-git object structs are returned to scripts by the git export table.") {
+			t.Errorf("grouped rule %q detail = %q, want the shared preceding prose", key, detail)
+		}
+	}
 	widget := byKey["pkg:github.com/acme/widget/..."]
-	if detail := strings.Join(widget.Details, "; "); !strings.Contains(detail, "raw reflection bridge") {
-		t.Errorf("package rule detail = %q, want the # reason", detail)
+	if detail := strings.Join(widget.Details, "; "); !strings.Contains(detail, "A package-wide reflection bridge for the widget host.") {
+		t.Errorf("package rule detail = %q, want the preceding prose", detail)
 	}
 
 	// //yak:reflect-deny-pkg [subtree] declarations are indexed per package.
@@ -133,11 +173,13 @@ type ToolType struct{}
 	}
 	if deny, ok := denies["example.com/testmod/engine"]; !ok || !deny.Subtree {
 		t.Errorf("subtree deny not detected: %#v", scan.DenyPackages)
-	} else if !strings.Contains(deny.Describe(), "subtree") || !strings.Contains(deny.Describe(), "raw bytecode engine") {
+	} else if !strings.Contains(deny.Describe(), "subtree") || !strings.Contains(deny.Describe(), "Raw bytecode engine internals.") {
 		t.Errorf("deny describe = %q", deny.Describe())
 	}
 	if deny, ok := denies["example.com/testmod/engine/isolated"]; !ok || deny.Subtree {
 		t.Errorf("exact deny not detected: %#v", scan.DenyPackages)
+	} else if !strings.Contains(deny.Describe(), "Engine node hidden from the script surface.") {
+		t.Errorf("exact deny reason = %q", deny.Describe())
 	}
 
 	// Explicit keeps override the self-declared deny.
@@ -170,6 +212,223 @@ type ToolType struct{}
 	rules := scan.GormHookRules()
 	if len(rules) != 1 || rules[0].Key() != "type:example.com/testmod/pkg.Model" {
 		t.Fatalf("gorm rules = %#v", rules)
+	}
+}
+
+func TestScanRepositoryRejectsMalformedDirectives(t *testing.T) {
+	cases := []struct {
+		name    string
+		file    string
+		content string
+	}{
+		{
+			name: "keep inline hash reason",
+			file: "pkg/a.go",
+			content: `package pkg
+
+//yak:reflect-keep type:os.ProcessState # inline reason
+type A struct{}
+`,
+		},
+		{
+			name: "keep inline dash reason",
+			file: "pkg/a.go",
+			content: `package pkg
+
+//yak:reflect-keep type:os.ProcessState -- inline reason
+type A struct{}
+`,
+		},
+		{
+			name: "keep inline colon reason",
+			file: "pkg/a.go",
+			content: `package pkg
+
+//yak:reflect-keep: inline reason
+type A struct{}
+`,
+		},
+		{
+			name: "keep extra token",
+			file: "pkg/a.go",
+			content: `package pkg
+
+//yak:reflect-keep type:os.ProcessState extra
+type A struct{}
+`,
+		},
+		{
+			name: "keep invalid rule",
+			file: "pkg/a.go",
+			content: `package pkg
+
+//yak:reflect-keep type:no-dot
+var Exports = map[string]any{}
+`,
+		},
+		{
+			name: "keep non rule prefix",
+			file: "pkg/a.go",
+			content: `package pkg
+
+//yak:reflect-keep example.com/x.Thing
+var Exports = map[string]any{}
+`,
+		},
+		{
+			name: "bare keep not on type",
+			file: "pkg/a.go",
+			content: `package pkg
+
+//yak:reflect-keep
+var Exports = map[string]any{}
+`,
+		},
+		{
+			name: "deny inline colon reason",
+			file: "pkg/a.go",
+			content: `package pkg
+
+//yak:reflect-deny: internals
+type A struct{}
+`,
+		},
+		{
+			name: "deny extra token",
+			file: "pkg/a.go",
+			content: `package pkg
+
+//yak:reflect-deny internals
+type A struct{}
+`,
+		},
+		{
+			name: "bare deny not on type",
+			file: "pkg/a.go",
+			content: `package pkg
+
+//yak:reflect-deny
+var Exports = map[string]any{}
+`,
+		},
+		{
+			name: "deny-pkg inline colon reason",
+			file: "pkg/a.go",
+			content: `//yak:reflect-deny-pkg: internals
+package pkg
+`,
+		},
+		{
+			name: "deny-pkg extra token",
+			file: "pkg/a.go",
+			content: `//yak:reflect-deny-pkg subtree extra
+package pkg
+`,
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := t.TempDir()
+			writeFile(t, repo, "go.mod", "module example.com/testmod\n\ngo 1.22\n")
+			writeFile(t, repo, tc.file, tc.content)
+			_, err := ScanRepository(repo, "example.com/testmod")
+			if err == nil {
+				t.Fatalf("expected ScanRepository to reject %s", tc.name)
+			}
+			if !strings.Contains(err.Error(), tc.file+":") {
+				t.Errorf("error %q must cite file:line", err)
+			}
+			if !strings.Contains(err.Error(), "ordinary // comment") {
+				t.Errorf("error %q must explain where the human reason belongs", err)
+			}
+		})
+	}
+}
+
+func TestPrecedingReasonExtraction(t *testing.T) {
+	cases := []struct {
+		name    string
+		content string
+		want    string
+	}{
+		{
+			name: "prose directly above a single rule",
+			content: `package pkg
+
+// A single reason line.
+//yak:reflect-keep type:os.ProcessState
+`,
+			want: "A single reason line.",
+		},
+		{
+			name: "multi-line prose is joined",
+			content: `package pkg
+
+// First reason line.
+// Second reason line.
+//yak:reflect-keep type:os.ProcessState
+`,
+			want: "First reason line. Second reason line.",
+		},
+		{
+			name: "grouped rules share the prose above the block",
+			content: `package pkg
+
+// Shared grouped reason.
+//yak:reflect-keep type:os.ProcessState
+//yak:reflect-keep type:os.FileMode
+`,
+			want: "Shared grouped reason.",
+		},
+		{
+			name: "blank comment line stops extraction",
+			content: `package pkg
+
+// Type documentation that must not leak.
+//
+//yak:reflect-keep type:os.ProcessState
+`,
+			want: "",
+		},
+		{
+			name: "no prose yields empty reason",
+			content: `package pkg
+
+//yak:reflect-keep type:os.ProcessState
+`,
+			want: "",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			repo := t.TempDir()
+			writeFile(t, repo, "go.mod", "module example.com/testmod\n\ngo 1.22\n")
+			writeFile(t, repo, "pkg/a.go", tc.content)
+			scan, err := ScanRepository(repo, "example.com/testmod")
+			if err != nil {
+				t.Fatalf("ScanRepository: %v", err)
+			}
+			var found bool
+			for _, rule := range scan.Directives.KeepRules() {
+				if rule.Key() != "type:os.ProcessState" {
+					continue
+				}
+				found = true
+				detail := strings.Join(rule.Details, "; ")
+				if tc.want == "" {
+					if strings.Contains(detail, "Type documentation that must not leak.") {
+						t.Errorf("detail leaked the separated doc comment: %q", detail)
+					}
+					continue
+				}
+				if !strings.Contains(detail, tc.want) {
+					t.Errorf("detail = %q, want reason %q", detail, tc.want)
+				}
+			}
+			if !found {
+				t.Fatalf("expected type:os.ProcessState keep rule, got %#v", scan.Directives.KeepRules())
+			}
+		})
 	}
 }
 

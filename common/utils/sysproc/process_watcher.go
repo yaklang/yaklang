@@ -11,21 +11,6 @@ import (
 	"time"
 )
 
-// gopsutil structs this watcher hands to scripts. A script gets a *process.Process
-// from ProcessesWatcher.GetAllProcesses and then calls IOCounters/MemoryInfo/...
-// which return the following third-party structs, so this wrapper owns the
-// reflection-keep declaration for them.
-//
-//yak:reflect-keep type:github.com/shirou/gopsutil/v4/process.Process # returned by ProcessesWatcher.GetAllProcesses
-//yak:reflect-keep type:github.com/shirou/gopsutil/v4/process.IOCountersStat # process.Process.IOCounters
-//yak:reflect-keep type:github.com/shirou/gopsutil/v4/process.MemoryInfoStat # process.Process.MemoryInfo
-//yak:reflect-keep type:github.com/shirou/gopsutil/v4/process.MemoryInfoExStat # process.Process.MemoryInfoEx
-//yak:reflect-keep type:github.com/shirou/gopsutil/v4/process.MemoryMapsStat # process.Process.MemoryMaps
-//yak:reflect-keep type:github.com/shirou/gopsutil/v4/process.NumCtxSwitchesStat # process.Process.NumCtxSwitches
-//yak:reflect-keep type:github.com/shirou/gopsutil/v4/process.OpenFilesStat # process.Process.OpenFiles
-//yak:reflect-keep type:github.com/shirou/gopsutil/v4/process.RlimitStat # process.Process.Rlimit
-//yak:reflect-keep type:github.com/shirou/gopsutil/v4/cpu.TimesStat # process.Process.Threads
-//yak:reflect-keep type:github.com/shirou/gopsutil/v4/net.ConnectionStat # ProcessesWatcher.DetectProcessConnections
 type ProcessBasicInfo struct {
 	Pid     int32
 	Exe     string
