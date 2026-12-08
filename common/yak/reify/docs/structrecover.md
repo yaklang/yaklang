@@ -525,8 +525,9 @@ C++ 修改名给出类作用域（`_ZN4node11Environment6GetNowEv` 的类是
 - `--callers` 也解析间接和虚调用：目标地址出现在 `_ZTV`/`_ZTC` 表里时，
   它的槽偏移就是调用点的 `call *disp(%reg)` 位移；寄存器调用
   （`call *%rax`）要求前一条 `mov (%object), %reg` 加载 vtable 指针，
-  避免把 `_start` 的 `__libc_start_main` 间接调用当成虚调用。仍然只
-  展开一层。槽偏移会被无关 vtable 复用，结果是证据不是证明。
+  避免把 `_start` 的 `__libc_start_main` 间接调用当成虚调用。PIE 镜像的
+  vtable 槽是重定位，按 `RelocationAt` 的加载值比较。仍然只展开一层。
+  槽偏移会被无关 vtable 复用，结果是证据不是证明。
 - C 结构体赋值会编译成 `movups`。SIMD store 现在对 C 也记录，按 8 字节
   机器字拆开；`memOpFlagVector` 标记这些字段，`splitOverlaps`/
   `foldArrays`/字节拆分都跳过它们，`struct stat` 归一化先丢掉 vector
