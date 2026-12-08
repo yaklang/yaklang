@@ -310,6 +310,19 @@ func reviewStringsIn(v yserx.JavaSerializable) []*yserx.JavaString {
 	return out
 }
 
+// reviewC3P0Layout returns the descriptor rule loaded from the XOR-encoded
+// resources/static/template_layouts.json. The test derives the class name,
+// serialVersionUID and field definitions from that data file instead of
+// duplicating the static Java descriptors in Go source.
+func reviewC3P0Layout(t *testing.T) *templateLayoutRule {
+	t.Helper()
+	rules := loadTemplateLayouts()
+	if len(rules) == 0 {
+		t.Fatal("template_layouts.json loaded no layout rules")
+	}
+	return rules[0]
+}
+
 // reviewPatchRawTemplate builds the expected legacy output by scanning whole
 // TC_STRING frames. It is a test oracle only; production generation never scans
 // raw bytes anymore.
@@ -385,7 +398,7 @@ func TestReviewAllC3P0TemplatesParse(t *testing.T) {
 					t.Fatal("template parse/roundtrip mismatch")
 				}
 
-				base := reviewClassDataSlot(t, root, c3p0PoolBackedDataSourceBase)
+				base := reviewClassDataSlot(t, root, reviewC3P0Layout(t).ClassName)
 				if len(base.Fields) != 0 {
 					t.Fatalf("PoolBackedDataSourceBase default fields = %d, want 0", len(base.Fields))
 				}
@@ -480,7 +493,7 @@ func TestReviewC3P0GeneratedPayloads(t *testing.T) {
 				if !ok {
 					t.Fatalf("generated payload root is %T, want *yserx.JavaObject", objs[0])
 				}
-				base := reviewClassDataSlot(t, root, c3p0PoolBackedDataSourceBase)
+				base := reviewClassDataSlot(t, root, reviewC3P0Layout(t).ClassName)
 				if len(base.Fields) != 0 {
 					t.Fatalf("PoolBackedDataSourceBase default fields = %d", len(base.Fields))
 				}
@@ -505,19 +518,21 @@ func TestReviewC3P0GeneratedPayloads(t *testing.T) {
 	}
 }
 
-// TestReviewKnownTemplatePolicy guards the single descriptor that may select
-// AnnotationOnly, and proves generic parsing does not apply that heuristic.
+// TestReviewKnownTemplatePolicy guards the descriptor rules loaded from
+// template_layouts.json (only those may select AnnotationOnly), and proves
+// generic parsing does not apply that heuristic.
 func TestReviewKnownTemplatePolicy(t *testing.T) {
+	rule := reviewC3P0Layout(t)
 	fields := func() *yserx.JavaClassFields {
 		var out []*yserx.JavaClassField
-		for _, f := range c3p0PoolBackedDataSourceBaseFields {
-			out = append(out, yserx.NewJavaClassField(f.name, f.typ, nil))
+		for i, f := range rule.Fields {
+			out = append(out, yserx.NewJavaClassField(f.Name, rule.fieldTypes[i], nil))
 		}
 		return yserx.NewJavaClassFields(out...)
 	}
-	uid := func() []byte { return append([]byte(nil), c3p0PoolBackedDataSourceBaseUID...) }
+	uid := func() []byte { return append([]byte(nil), rule.serialVersion...) }
 	exact := &yserx.JavaClassDetails{
-		ClassName:     c3p0PoolBackedDataSourceBase,
+		ClassName:     rule.ClassName,
 		SerialVersion: uid(),
 		Fields:        fields(),
 	}
@@ -528,8 +543,8 @@ func TestReviewKnownTemplatePolicy(t *testing.T) {
 
 	variants := map[string]*yserx.JavaClassDetails{
 		"other class":   {ClassName: "com.example.Other", SerialVersion: uid(), Fields: fields()},
-		"other uid":     {ClassName: c3p0PoolBackedDataSourceBase, SerialVersion: make([]byte, 8), Fields: fields()},
-		"no fields":     {ClassName: c3p0PoolBackedDataSourceBase, SerialVersion: uid()},
+		"other uid":     {ClassName: rule.ClassName, SerialVersion: make([]byte, 8), Fields: fields()},
+		"no fields":     {ClassName: rule.ClassName, SerialVersion: uid()},
 		"nil":           nil,
 		"empty details": {},
 	}
@@ -550,7 +565,7 @@ func TestReviewKnownTemplatePolicy(t *testing.T) {
 		},
 	} {
 		d := &yserx.JavaClassDetails{
-			ClassName:     c3p0PoolBackedDataSourceBase,
+			ClassName:     rule.ClassName,
 			SerialVersion: uid(),
 			Fields:        fields(),
 		}
@@ -584,7 +599,7 @@ func TestReviewLengthBounds(t *testing.T) {
 						reviewObjects(t, raw)
 					default:
 						objs := reviewObjects(t, raw)
-						base := reviewClassDataSlot(t, objs[0].(*yserx.JavaObject), c3p0PoolBackedDataSourceBase)
+						base := reviewClassDataSlot(t, objs[0].(*yserx.JavaObject), reviewC3P0Layout(t).ClassName)
 						found := false
 						for _, s := range reviewStringsIn(base) {
 							if s.Value == p[key] {
@@ -654,7 +669,7 @@ func TestReviewModifiedUTF8(t *testing.T) {
 
 			c3p0 := reviewGenerate(t, "C3P0", "raw_cmd", map[string]string{"cmd": v.in})
 			objs := reviewObjects(t, c3p0)
-			base := reviewClassDataSlot(t, objs[0].(*yserx.JavaObject), c3p0PoolBackedDataSourceBase)
+			base := reviewClassDataSlot(t, objs[0].(*yserx.JavaObject), reviewC3P0Layout(t).ClassName)
 			found = false
 			for _, s := range reviewStringsIn(base) {
 				if s.Value == v.in && bytes.Equal(s.Raw, v.want) {
