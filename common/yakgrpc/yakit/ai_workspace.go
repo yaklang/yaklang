@@ -229,6 +229,54 @@ func GetAIWorkSpaceByID(db *gorm.DB, id int64) (*schema.AIWorkSpace, error) {
 	return &workspace, nil
 }
 
+// CreateAISessionWorkSpace creates a dedicated workspace for an unbound/default
+// session. Ordinary start/attach requests still cannot replace an existing
+// binding. The compare-and-swap prevents concurrent requests from moving the
+// same session twice. Profile and project data live in separate databases, so
+// a failed bind compensates by deleting only the newly created workspace row.
+func CreateAISessionWorkSpace(projectDB, profileDB *gorm.DB, sessionID string, expectedID int64, workspace *schema.AIWorkSpace) error {
+	if projectDB == nil || profileDB == nil {
+		return utils.Error("session and workspace databases are required")
+	}
+	if workspace != nil && strings.TrimSpace(workspace.Name) == DefaultAIWorkSpaceName {
+		return utils.Error("the default workspace name is reserved; choose a dedicated workspace name")
+	}
+	meta, err := GetAISessionMetaBySessionID(projectDB, sessionID)
+	if err != nil {
+		return err
+	}
+	if meta.WorkSpaceID != expectedID {
+		return utils.Error("session workspace binding changed; reload before creating a workspace")
+	}
+	if expectedID > 0 {
+		current, err := GetAIWorkSpaceByID(profileDB, expectedID)
+		if err != nil {
+			return err
+		}
+		if current.Name != DefaultAIWorkSpaceName {
+			return utils.Error("session already has a dedicated workspace; update it instead")
+		}
+	}
+	if err := CreateAIWorkSpace(profileDB, workspace); err != nil {
+		return err
+	}
+	result := projectDB.Model(&schema.AISession{}).
+		Where("session_id = ? AND COALESCE(work_space_id, 0) = ?", strings.TrimSpace(sessionID), expectedID).
+		UpdateColumn("work_space_id", int64(workspace.ID))
+	if result.Error == nil && result.RowsAffected == 1 {
+		schema.NotifyAIWorkSpaceBindingChanged()
+		return nil
+	}
+	bindErr := result.Error
+	if bindErr == nil {
+		bindErr = utils.Error("session workspace binding changed while creating workspace")
+	}
+	if err := profileDB.Unscoped().Delete(workspace).Error; err != nil {
+		return utils.Errorf("bind workspace failed: %v; cleanup workspace %d failed: %v", bindErr, workspace.ID, err)
+	}
+	return utils.Errorf("bind workspace failed: %w", bindErr)
+}
+
 const (
 	// DefaultAIWorkSpaceName is reserved for the session-wide fallback workspace.
 	DefaultAIWorkSpaceName = "default"

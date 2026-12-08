@@ -77,6 +77,27 @@ func TestAIWorkSpaceTimelineInitialDeltaAndFreezeCompaction(t *testing.T) {
 	require.Equal(t, []string{"/b", "/c"}, restored.CurrentAIWorkSpaceSnapshot().Directories)
 }
 
+func TestAIWorkSpaceTimelinePreservesPrimaryDirectory(t *testing.T) {
+	tl := NewTimeline(nil, nil)
+	initial := newAIWorkSpaceTestSnapshot(7, "workspace", " /z-primary ", "/a-other", "/z-primary", " ")
+	require.Equal(t, []string{"/z-primary", "/a-other"}, initial.Directories)
+	require.True(t, tl.ApplyAIWorkSpaceSnapshot(1, initial))
+	require.Contains(t, RenderTimelineFrozenOpen(tl).Open, "primary directory: /z-primary")
+	tl.FreezeAll()
+	require.Contains(t, RenderTimelineFrozenOpen(tl).AIWorkSpaceContext, "primary directory: /z-primary")
+
+	// Changing only the order must still change the primary directory.
+	require.True(t, tl.ApplyAIWorkSpaceSnapshot(2, newAIWorkSpaceTestSnapshot(7, "workspace", "/a-other", "/z-primary")))
+	require.Contains(t, RenderTimelineFrozenOpen(tl).Open, "primary directory: /a-other")
+	tl.FreezeAll()
+	raw, err := MarshalTimeline(tl)
+	require.NoError(t, err)
+	restored, err := UnmarshalTimeline(raw)
+	require.NoError(t, err)
+	require.Equal(t, []string{"/a-other", "/z-primary"}, restored.CurrentAIWorkSpaceSnapshot().Directories)
+	require.Contains(t, RenderTimelineFrozenOpen(restored).AIWorkSpaceContext, "primary directory: /a-other")
+}
+
 func TestAIWorkSpaceTimelineRenameAndIdentityIsImmutable(t *testing.T) {
 	tl := NewTimeline(nil, nil)
 	require.True(t, tl.ApplyAIWorkSpaceSnapshot(1, newAIWorkSpaceTestSnapshot(1, "old-name", "/a")))

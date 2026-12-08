@@ -153,6 +153,47 @@ func TestReActSessionRuntimeBindsDefaultWorkSpaceOnStart(t *testing.T) {
 	require.Equal(t, yakit.DefaultAIWorkSpaceName, workspace.Name)
 }
 
+func TestReActSessionRuntimeCreatesDedicatedWorkSpaceAndReconnects(t *testing.T) {
+	projectDB, err := consts.CreateProjectDatabase(filepath.Join(t.TempDir(), "workspace-create-project.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = projectDB.Close() })
+	profileDB, err := gorm.Open("sqlite3", filepath.Join(t.TempDir(), "workspace-create-profile.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = profileDB.Close() })
+	require.NoError(t, profileDB.AutoMigrate(&schema.AIWorkSpace{}).Error)
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+	runtime := New(func() *gorm.DB { return projectDB }, WithProfileDatabase(func() *gorm.DB { return profileDB })).(*reActSessionRuntime)
+	sessionID := "runtime-create-workspace-" + uuid.NewString()
+	request := ConnectRequest{StartParams: &ypb.AIStartParams{TimelineSessionID: sessionID, DisableAISearchForge: true}}
+	connection, err := runtime.connectWithOptions(ctx, request, nil, false, aiWorkSpaceTestReActOptions()...)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = connection.Close() })
+	cfg := connection.(*reActConnection).react.GetConfig().(*aicommon.Config)
+	defaultID := cfg.GetAIWorkSpaceID()
+	primary := filepath.Join(t.TempDir(), "z-primary")
+	created, err := cfg.ManageAIWorkSpace("create", "dedicated", primary, []string{filepath.Join(t.TempDir(), "a-other")})
+	require.NoError(t, err)
+	require.NotEqual(t, defaultID, created.ID)
+	meta, err := yakit.GetAISessionMetaBySessionID(projectDB, sessionID)
+	require.NoError(t, err)
+	require.Equal(t, created.ID, meta.WorkSpaceID)
+	require.NoError(t, connection.Close())
+	// A new runtime must restore the dedicated binding even if the client still
+	// sends its old default workspace ID.
+	request.StartParams.WorkSpaceId = defaultID
+	reconnected, err := runtime.connectWithOptions(ctx, request, nil, false, aiWorkSpaceTestReActOptions()...)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = reconnected.Close() })
+	restored := reconnected.(*reActConnection).react.GetConfig().(*aicommon.Config)
+	require.NotSame(t, cfg, restored)
+	require.Equal(t, created.ID, restored.GetAIWorkSpaceID())
+	require.Equal(t, created, restored.Timeline.CurrentAIWorkSpaceSnapshot())
+	updated, err := restored.ManageAIWorkSpace("update", "", primary, nil)
+	require.NoError(t, err)
+	require.Equal(t, []string{primary}, updated.Directories)
+}
+
 // TestReActSessionRuntimeIgnoresStartParamsForExistingSession verifies the
 // session field rule: an existing session row without a binding (e.g. created
 // before workspace support) binds the default workspace at next start instead

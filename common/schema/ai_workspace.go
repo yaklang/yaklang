@@ -16,7 +16,8 @@ type AIWorkSpace struct {
 
 	Name string `json:"name" gorm:"unique_index;not null"`
 	// Directories is a JSON-encoded []string. Keeping it as text avoids an
-	// additional join table while the workspace is only an agent hint.
+	// additional join table while the workspace is only an agent hint. The first
+	// directory is the primary directory; callers must preserve this order.
 	Directories string `json:"directories" gorm:"type:text;not null"`
 }
 

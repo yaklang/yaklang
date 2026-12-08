@@ -25,7 +25,8 @@ type AIWorkSpaceSnapshot struct {
 }
 
 // NormalizeAIWorkSpaceSnapshot trims and de-duplicates a snapshot and returns
-// directories in stable order. The workspace itself is only a prompt hint, so
+// directories in caller order: the first directory is the primary directory.
+// The workspace itself is only a prompt hint, so
 // paths are not required to exist.
 func NormalizeAIWorkSpaceSnapshot(in *AIWorkSpaceSnapshot) *AIWorkSpaceSnapshot {
 	if in == nil || in.ID <= 0 {
@@ -48,7 +49,6 @@ func NormalizeAIWorkSpaceSnapshot(in *AIWorkSpaceSnapshot) *AIWorkSpaceSnapshot 
 		seen[directory] = struct{}{}
 		out.Directories = append(out.Directories, directory)
 	}
-	sort.Strings(out.Directories)
 	if out.Name == "" || len(out.Directories) == 0 {
 		return nil
 	}
@@ -172,8 +172,8 @@ func (m *Timeline) ApplyAIWorkSpaceSnapshot(timelineID int64, snapshot *AIWorkSp
 
 	current := m.CurrentAIWorkSpaceSnapshot()
 	if current != nil && current.ID != snapshot.ID {
-		// A session is bound to one workspace for its entire lifetime. Never
-		// silently switch identity through an update notification.
+		// Never silently switch identity through an update notification.
+		// Explicit creation clears the old default state before applying this.
 		return false
 	}
 	if aiWorkSpaceSnapshotEqual(current, snapshot) {
@@ -250,7 +250,7 @@ func timelineAIWorkSpaceOpenPrompt(op *PromotableTimelineItem) string {
 	}
 	nonce := StablePromptNonce("ai-workspace-open", fmt.Sprint(op.ID))
 	if op.Operation == TimelinePromotedOperationDelete {
-		return fmt.Sprintf("<|AI_WORKSPACE_DELTA_%s|>\n[workspace_delta]\nworkspace: %s\n[TOMBSTONE] 该工作区已删除；本会话不会切换到其他工作区。\n<|AI_WORKSPACE_DELTA_END_%s|>",
+		return fmt.Sprintf("<|AI_WORKSPACE_DELTA_%s|>\n[workspace_delta]\nworkspace: %s\n[TOMBSTONE] 该工作区已从本会话上下文移除；本会话不会切换到其他工作区，除非显式创建并绑定新工作区。\n<|AI_WORKSPACE_DELTA_END_%s|>",
 			nonce, op.Key, nonce)
 	}
 	payload, ok := decodeAIWorkSpaceTimelinePayload(op)

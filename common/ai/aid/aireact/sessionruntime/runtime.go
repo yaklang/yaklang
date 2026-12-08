@@ -618,6 +618,7 @@ func (r *reActSessionRuntime) createRuntime(
 	}
 
 	configOptions := []aicommon.ConfigOption{
+		aicommon.WithAIWorkSpaceSessionDB(r.projectDatabase),
 		aicommon.WithEventHandler(delivery.deliver),
 		aicommon.WithEventInputChanx(inputEvent),
 		aicommon.WithContext(start.ctx),

@@ -57,3 +57,9 @@ func SubscribeAIWorkSpaceChanges() (<-chan struct{}, func()) {
 func notifyAIWorkSpaceChanged() {
 	aiWorkSpaceChanges.publish()
 }
+
+// NotifyAIWorkSpaceBindingChanged wakes monitors after a session acquires its
+// dedicated workspace. The workspace create hook ran before the binding write.
+func NotifyAIWorkSpaceBindingChanged() {
+	aiWorkSpaceChanges.publish()
+}
