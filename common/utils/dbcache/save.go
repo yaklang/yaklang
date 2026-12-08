@@ -478,3 +478,18 @@ func (s *Save[T]) recordedErr() error {
 	}
 	return nil
 }
+
+// Failed reports whether the first save callback already failed. Once set, the
+// saver settles new requests without re-entering the callback, so a barrier
+// that keeps waiting for pending work after a failure can never make progress.
+func (s *Save[T]) Failed() bool {
+	return s != nil && s.failed.Load()
+}
+
+// Err returns the first save error, or nil.
+func (s *Save[T]) Err() error {
+	if s == nil {
+		return nil
+	}
+	return s.recordedErr()
+}
