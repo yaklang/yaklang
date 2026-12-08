@@ -290,8 +290,14 @@ func virtualCallers(artifact *core.Artifact, target uint64) []string {
 			continue
 		}
 		for offset := 0; offset+8 <= len(data); offset += 8 {
-			if binary.LittleEndian.Uint64(data[offset:]) != target {
-				continue
+			word := binary.LittleEndian.Uint64(data[offset:])
+			if word != target {
+				// A position-independent image stores a relocation instead of
+				// the final address; the loader writes the addend.
+				relocation, ok := artifact.Image.RelocationAt(entry.Address + uint64(offset))
+				if !ok || relocation.Value != target {
+					continue
+				}
 			}
 			// The address point is the first virtual function slot; the two
 			// leading words are the offset-to-top and the typeinfo pointer.
