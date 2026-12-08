@@ -3127,9 +3127,11 @@ func (r *recovery) thisClassOfID(id int64) (string, bool) {
 	name := function.GetName()
 	class := symbol.ClassScope(name)
 	// A namespace-qualified free function also has a scope, but its first
-	// parameter is an explicit object pointer. When that pointer names another
-	// class, the parameter type is the real object: the scope is a namespace.
-	if spelling, ok := symbol.PointerParameter(name, "arg0"); ok {
+	// parameter is an explicit object pointer. A method's arg0 is the implicit
+	// this instead, so the parameter type only applies when the LowIR
+	// parameter count equals the explicit parameter count.
+	if spelling, ok := symbol.PointerParameter(name, "arg0"); ok &&
+		symbol.ParameterCount(name) == len(function.Params) {
 		if scope := r.classScopeOfSpelling(spelling); scope != "" && scope != class {
 			return scope, true
 		}

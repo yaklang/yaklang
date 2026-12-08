@@ -250,7 +250,45 @@ func PointerParameter(name, paramName string) (string, bool) {
 	}
 	param = strings.TrimSuffix(param, "*")
 	param = strings.TrimPrefix(param, "const")
-	return param, param != ""
+	if !classSpelling(param) {
+		return "", false
+	}
+	return param, true
+}
+
+// classSpelling reports whether a demangled type names a C++ class. A builtin
+// pointer (void*, int*) and a function or lambda type (parentheses, braces,
+// templates) are not objects a class layout can name.
+func classSpelling(name string) bool {
+	if name == "" || strings.ContainsAny(name, "*(){}[]<>&, ") {
+		return false
+	}
+	if strings.Contains(name, "::") {
+		return true
+	}
+	first := name[0]
+	return first >= 'A' && first <= 'Z'
+}
+
+// ParameterCount returns the number of explicit parameters in a demangled
+// signature. A method's implicit this is not in the list, so a LowIR parameter
+// count equal to this value means the function is free: arg0 is the first
+// explicit parameter, not a this. A count one higher means arg0 is this.
+func ParameterCount(name string) int {
+	if name == "" || !looksEncoded(name) {
+		return 0
+	}
+	decoded := demangle.Filter(name)
+	open := strings.Index(decoded, "(")
+	close := strings.LastIndex(decoded, ")")
+	if open < 0 || close <= open {
+		return 0
+	}
+	list := strings.TrimSpace(decoded[open+1 : close])
+	if list == "" || list == "void" {
+		return 0
+	}
+	return len(splitParameters(list))
 }
 
 // splitParameters splits a demangled parameter list on the commas that are not

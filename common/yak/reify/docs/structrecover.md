@@ -518,7 +518,10 @@ C++ 修改名给出类作用域（`_ZN4node11Environment6GetNowEv` 的类是
   `node::Environment *`。类作用域把它收进来，参数视图按同一个类合并，
   它的字段访问就是类的真实成员访问。`Obj::init` 调用
   `initObj(Obj*)` 的样本从 1 个字段（24 字节只有 `field_0`）变成
-  0/8/16 三个 8 字节成员。引用参数（`T&`）不当作对象指针。
+  0/8/16 三个 8 字节成员。引用参数（`T&`）和 builtin 指针（`void*`/`int*`）
+  不当作对象指针。方法的 `arg0` 是隐式 `this`，所以只有当 LowIR 参数个数
+  等于 demangled 显式参数个数（自由函数）时才用参数类型；方法多一个 `this`，
+  不能用第一个显式参数替换 `this` 的类。
 - `--callers` 也解析间接和虚调用：目标地址出现在 `_ZTV`/`_ZTC` 表里时，
   它的槽偏移就是调用点的 `call *disp(%reg)` 位移；寄存器调用
   （`call *%rax`）要求前一条 `mov (%object), %reg` 加载 vtable 指针，
