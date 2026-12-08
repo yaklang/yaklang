@@ -201,6 +201,14 @@ func fixHTTPResponse(raw []byte, cloneBody bool) (rsp []byte, body []byte, _ err
 	return fixHTTPResponseWithBorrow(raw, cloneBody, false)
 }
 
+// isSniffedImageMIMEType reports whether magic-byte sniffing found an image.
+// A response declared as HTML can legitimately embed an image (for example an
+// image included by a server-side script), so the sniffed image type must not
+// replace the type chosen by the origin server.
+func isSniffedImageMIMEType(mimeResult *codec.MIMEResult) bool {
+	return mimeResult != nil && strings.HasPrefix(strings.ToLower(mimeResult.MIMEType), "image/")
+}
+
 // shouldNotSniff keeps compatibility exceptions narrow. Explicit download types
 // can intentionally request downloading even when the body has a known MIME.
 // Compare the parsed type without changing the original header or its parameters.
@@ -309,7 +317,7 @@ RetryContentType:
 	case IsHtmlOrXmlMIMEType(contentType):
 		// body is not text, but content-type is ...
 		// fix content-type header
-		if !IsHtmlOrXmlMIMEType(mimeResult.MIMEType) && !IsTextPlainMIMEType(mimeResult.MIMEType) && !mimeResult.IsText && mimeResult.MIMEType != "application/octet-stream" {
+		if !IsHtmlOrXmlMIMEType(mimeResult.MIMEType) && !IsTextPlainMIMEType(mimeResult.MIMEType) && !mimeResult.IsText && mimeResult.MIMEType != "application/octet-stream" && !isSniffedImageMIMEType(mimeResult) {
 			log.Warnf("origin content-type: %v(%v), fix new content-type: %v, reason: the actually body is not text...", contentType, originContentType, mimeResult.MIMEType)
 			contentType = mimeResult.MIMEType
 			goto RetryContentType
