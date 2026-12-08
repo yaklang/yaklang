@@ -259,6 +259,63 @@ func resolveInstructionCacheSettings(cfg *ssaconfig.Config) (time.Duration, int)
 	return ttl, maxEntries
 }
 
+// collectFinishedFunctionSkeletonIDs returns the declaration rows a Function
+// row references by itself: the function, its parameters, free values,
+// parameter members, side-effect keys and CFG blocks. Body instructions are
+// left to the ordinary spill, so a boundary checkpoint never serializes a whole
+// function body.
+func collectFinishedFunctionSkeletonIDs(function *Function) []int64 {
+	if function == nil {
+		return nil
+	}
+	ids := make([]int64, 0, 8+len(function.Params)+len(function.FreeValues)+len(function.Blocks))
+	seen := make(map[int64]struct{}, cap(ids))
+	addID := func(id int64) {
+		if id <= 0 {
+			return
+		}
+		if _, ok := seen[id]; ok {
+			return
+		}
+		seen[id] = struct{}{}
+		ids = append(ids, id)
+	}
+
+	addID(function.GetId())
+	for _, id := range function.Params {
+		addID(id)
+	}
+	for _, id := range function.FreeValues {
+		addID(id)
+	}
+	for _, id := range function.ParameterMembers {
+		addID(id)
+	}
+	addID(function.EnterBlock)
+	addID(function.ExitBlock)
+	addID(function.DeferBlock)
+	for _, sideEffect := range function.SideEffects {
+		if sideEffect == nil {
+			continue
+		}
+		addID(sideEffect.Modify)
+		addID(sideEffect.MemberCallKey)
+	}
+	for _, sideEffects := range function.SideEffectsReturn {
+		for _, sideEffect := range sideEffects {
+			if sideEffect == nil {
+				continue
+			}
+			addID(sideEffect.Modify)
+			addID(sideEffect.MemberCallKey)
+		}
+	}
+	for _, id := range function.Blocks {
+		addID(id)
+	}
+	return ids
+}
+
 func collectFinishedFunctionInstructionIDs(function *Function) []int64 {
 	if function == nil {
 		return nil

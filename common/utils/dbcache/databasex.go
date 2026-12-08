@@ -1218,6 +1218,16 @@ func (c *Cache[T, D]) Barrier() error {
 				}
 				return err
 			}
+			// A failed saver settles every later request without running the
+			// callback. Pending items that failed are re-tracked for eviction,
+			// so waiting for PendingCount to reach zero spins forever. Report
+			// the write failure instead of hanging the compile.
+			if c.saver.Failed() {
+				if firstErr != nil {
+					return firstErr
+				}
+				return c.saver.Err()
+			}
 			if err := c.saver.FlushWithDone(c.ctxDone()); err != nil && firstErr == nil {
 				firstErr = err
 			}
