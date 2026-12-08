@@ -382,3 +382,152 @@ func TestServer_Project_DefaultProject(t *testing.T) {
 	})
 
 }
+
+func writeSaveAsMarker(dbPath, value string) error {
+	db, err := consts.CreateProjectDatabase(dbPath)
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+	if err := db.Exec("CREATE TABLE IF NOT EXISTS save_as_marker (value TEXT)").Error; err != nil {
+		return err
+	}
+	return db.Exec("INSERT INTO save_as_marker(value) VALUES (?)", value).Error
+}
+
+func readSaveAsMarker(dbPath string) (string, error) {
+	db, err := consts.CreateProjectDatabase(dbPath)
+	if err != nil {
+		return "", err
+	}
+	defer db.Close()
+	var value string
+	err = db.Raw("SELECT value FROM save_as_marker LIMIT 1").Row().Scan(&value)
+	return value, err
+}
+
+func TestServer_SaveTemporaryProjectAsProject(t *testing.T) {
+	t.Setenv("YAKIT_HOME", t.TempDir())
+	client, err := NewLocalClientWithTempDatabase(t)
+	require.NoError(t, err)
+	ctx := context.Background()
+
+	_, err = client.NewProject(ctx, &ypb.NewProjectRequest{
+		ProjectName: yakit.TEMPORARY_PROJECT_NAME,
+		Description: "temporary project",
+		Type:        yakit.TypeProject,
+	})
+	require.NoError(t, err)
+
+	temp, err := client.GetTemporaryProjectEx(ctx, &ypb.GetTemporaryProjectExRequest{Type: yakit.TypeProject})
+	require.NoError(t, err)
+	require.Equal(t, yakit.TEMPORARY_PROJECT_NAME, temp.GetProjectName())
+
+	// 往临时项目库写一条标记数据，验证另存为确实复制了数据库内容
+	require.NoError(t, writeSaveAsMarker(temp.GetDatabasePath(), "copied"))
+
+	// 保留名与 Id 校验
+	for _, reserved := range []string{yakit.TEMPORARY_PROJECT_NAME, yakit.INIT_DATABASE_RECORD_NAME} {
+		_, err = client.SaveTemporaryProjectAsProject(ctx, &ypb.SaveTemporaryProjectAsProjectRequest{
+			Type:        yakit.TypeProject,
+			ProjectName: reserved,
+		})
+		require.Error(t, err)
+		require.Contains(t, err.Error(), "builtin name")
+	}
+	_, err = client.SaveTemporaryProjectAsProject(ctx, &ypb.SaveTemporaryProjectAsProjectRequest{
+		Type:        yakit.TypeProject,
+		Id:          temp.GetId() + 1,
+		ProjectName: "saved-" + uuid.NewString(),
+	})
+	require.Error(t, err)
+
+	newName := "saved-" + uuid.NewString()
+	saved, err := client.SaveTemporaryProjectAsProject(ctx, &ypb.SaveTemporaryProjectAsProjectRequest{
+		Type:        yakit.TypeProject,
+		Id:          temp.GetId(),
+		ProjectName: newName,
+		Description: "saved from temporary",
+	})
+	require.NoError(t, err)
+	defer func() {
+		_, _ = client.DeleteProject(ctx, &ypb.DeleteProjectRequest{
+			Id:            saved.GetId(),
+			IsDeleteLocal: true,
+			Type:          yakit.TypeProject,
+		})
+	}()
+
+	// 新项目是独立的记录和数据库文件
+	require.NotEqual(t, temp.GetId(), saved.GetId())
+	require.NotEqual(t, temp.GetDatabasePath(), saved.GetDatabasePath())
+	require.Equal(t, newName, saved.GetProjectName())
+	require.Equal(t, "saved from temporary", saved.GetDescription())
+	require.True(t, utils.FileExists(saved.GetDatabasePath()))
+
+	// 临时项目本身保持不变
+	stillTemporary, err := client.GetTemporaryProjectEx(ctx, &ypb.GetTemporaryProjectExRequest{Type: yakit.TypeProject})
+	require.NoError(t, err)
+	require.Equal(t, temp.GetId(), stillTemporary.GetId())
+	require.Equal(t, temp.GetDatabasePath(), stillTemporary.GetDatabasePath())
+
+	// 数据库内容已被复制
+	marker, err := readSaveAsMarker(saved.GetDatabasePath())
+	require.NoError(t, err)
+	require.Equal(t, "copied", marker)
+
+	// 模拟旧版桌面退出时的临时项目清理：按缓存的临时项目 ID 调通用删除。
+	// 它只能删除临时项目，不能误删刚另存出来的正式项目。
+	_, err = client.DeleteProject(ctx, &ypb.DeleteProjectRequest{
+		Id:            temp.GetId(),
+		IsDeleteLocal: true,
+		Type:          yakit.TypeProject,
+	})
+	require.NoError(t, err)
+
+	_, err = client.GetTemporaryProjectEx(ctx, &ypb.GetTemporaryProjectExRequest{Type: yakit.TypeProject})
+	require.Error(t, err)
+
+	detail, err := client.QueryProjectDetail(ctx, &ypb.QueryProjectDetailRequest{Id: saved.GetId()})
+	require.NoError(t, err)
+	require.Equal(t, newName, detail.GetProjectName())
+	require.True(t, utils.FileExists(saved.GetDatabasePath()))
+}
+
+func TestServer_SaveTemporaryProjectAsProject_DuplicateName(t *testing.T) {
+	t.Setenv("YAKIT_HOME", t.TempDir())
+	client, err := NewLocalClientWithTempDatabase(t)
+	require.NoError(t, err)
+	ctx := context.Background()
+
+	_, err = client.NewProject(ctx, &ypb.NewProjectRequest{
+		ProjectName: yakit.TEMPORARY_PROJECT_NAME,
+		Type:        yakit.TypeProject,
+	})
+	require.NoError(t, err)
+
+	targetName := "dup-" + uuid.NewString()
+	dup, err := client.NewProject(ctx, &ypb.NewProjectRequest{
+		ProjectName: targetName,
+		Type:        yakit.TypeProject,
+	})
+	require.NoError(t, err)
+	defer func() {
+		_, _ = client.DeleteProject(ctx, &ypb.DeleteProjectRequest{
+			Id:            dup.GetId(),
+			IsDeleteLocal: true,
+			Type:          yakit.TypeProject,
+		})
+	}()
+
+	_, err = client.SaveTemporaryProjectAsProject(ctx, &ypb.SaveTemporaryProjectAsProjectRequest{
+		Type:        yakit.TypeProject,
+		ProjectName: targetName,
+	})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "duplicated")
+
+	// 失败后临时项目仍然可用
+	_, err = client.GetTemporaryProjectEx(ctx, &ypb.GetTemporaryProjectExRequest{Type: yakit.TypeProject})
+	require.NoError(t, err)
+}

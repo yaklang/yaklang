@@ -2,7 +2,9 @@ package yakit
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -152,11 +154,38 @@ func closeCreatedProjectDB(db *gorm.DB) {
 	_ = db.Close()
 }
 
-func CreateProjectFile(name, Type string) (string, error) {
+// projectDatabasePath 生成项目数据库文件路径，但不会创建文件。
+func projectDatabasePath(name, Type string) (string, error) {
+	var dir, prefix string
 	switch Type {
 	case TypeProject:
-		databaseName := fmt.Sprintf("yakit-project-%v-%v.sqlite3.db", projectNameToFileName(name), time.Now().Unix())
-		pathName := filepath.Join(consts.GetDefaultYakitProjectsDir(), databaseName)
+		dir, prefix = consts.GetDefaultYakitProjectsDir(), "yakit-project"
+	case TypeSSAProject:
+		dir, prefix = consts.GetDefaultSSAProjectDir(), "ssa-project"
+	case TypeFile:
+		return "", nil
+	default:
+		return "", utils.Errorf("BUG: unknown project type: %v", Type)
+	}
+
+	ts := time.Now().Unix()
+	base := fmt.Sprintf("%s-%v-%v", prefix, projectNameToFileName(name), ts)
+	path := filepath.Join(dir, base+".sqlite3.db")
+	// 同一秒内同名创建时避免堆叠/复用已有文件。
+	for i := 1; utils.FileExists(path); i++ {
+		path = filepath.Join(dir, fmt.Sprintf("%s-%d.sqlite3.db", base, i))
+	}
+	return path, nil
+}
+
+func CreateProjectFile(name, Type string) (string, error) {
+	pathName, err := projectDatabasePath(name, Type)
+	if err != nil {
+		return "", err
+	}
+
+	switch Type {
+	case TypeProject:
 		projectDatabase, err := consts.CreateProjectDatabase(pathName)
 		if err != nil {
 			return "", utils.Errorf("create project database failed: %s", err)
@@ -165,8 +194,6 @@ func CreateProjectFile(name, Type string) (string, error) {
 
 		return pathName, nil
 	case TypeSSAProject:
-		databaseName := fmt.Sprintf("ssa-project-%v-%v.sqlite3.db", projectNameToFileName(name), time.Now().Unix())
-		pathName := filepath.Join(consts.GetDefaultSSAProjectDir(), databaseName)
 		ssaProjectDatabase, err := consts.CreateSSAProjectDatabase(consts.SSA_PROJECT_DB_DIALECT, pathName)
 		if err != nil {
 			return "", utils.Errorf("create ssa project database failed: %s", err)
@@ -529,6 +556,94 @@ func repairProjectDatabasePaths(profileDB *gorm.DB) {
 		// 尝试按文件名在预期目录中查找并修复
 		RepairProjectDatabasePath(profileDB, proj)
 	}
+}
+
+// SaveTemporaryProjectAsProject 把临时项目另存为一个新项目：复制其 SQLite 数据库，
+// 临时项目本身保持不变（ID、名称、数据库文件都不动）。
+//
+// 复制使用 VACUUM INTO 生成一致性快照，即使临时项目正好是当前项目，
+// 也可以在不关闭活跃连接的情况下安全执行。
+func SaveTemporaryProjectAsProject(profileDB *gorm.DB, tempID int64, projectName, description string, folderID, childFolderID int64, typ string) (*schema.Project, error) {
+	if tempID <= 0 {
+		return nil, utils.Error("invalid temporary project id")
+	}
+	if typ == "" {
+		typ = TypeProject
+	}
+
+	var temp schema.Project
+	if db := profileDB.Model(&schema.Project{}).
+		Where("id = ? AND project_name = ?", tempID, TEMPORARY_PROJECT_NAME).
+		First(&temp); db.Error != nil {
+		return nil, utils.Errorf("get temporary Project failed: %s", db.Error)
+	}
+	if temp.Type != "" && temp.Type != typ {
+		return nil, utils.Errorf("temporary project type mismatch: %s vs want[%s]", temp.Type, typ)
+	}
+
+	srcPath := temp.DatabasePath
+	if srcPath == "" {
+		return nil, utils.Error("temporary project has no database file")
+	}
+	if typ == TypeSSAProject && strings.Contains(srcPath, "://") {
+		return nil, utils.Errorf("cannot copy non-file ssa project database: %s", srcPath)
+	}
+	if !utils.FileExists(srcPath) {
+		if repaired, ok := RepairProjectDatabasePath(profileDB, &temp); ok {
+			srcPath = repaired
+		} else {
+			return nil, utils.Errorf("temporary project database file not found: %s", srcPath)
+		}
+	}
+
+	dstPath, err := projectDatabasePath(projectName, typ)
+	if err != nil {
+		return nil, err
+	}
+	if dstPath == "" {
+		return nil, utils.Errorf("cannot save project with type: %s", typ)
+	}
+
+	if err := copySQLiteDatabase(srcPath, dstPath); err != nil {
+		_ = os.Remove(dstPath)
+		return nil, utils.Errorf("copy project database failed: %s", err)
+	}
+
+	proj := &schema.Project{
+		ProjectName:   projectName,
+		Description:   description,
+		DatabasePath:  dstPath,
+		Type:          typ,
+		FolderID:      folderID,
+		ChildFolderID: childFolderID,
+	}
+	if db := profileDB.Create(proj); db.Error != nil {
+		_ = os.Remove(dstPath)
+		return nil, utils.Errorf("create project failed: %s", db.Error)
+	}
+	return proj, nil
+}
+
+// copySQLiteDatabase 用 VACUUM INTO 生成 SQLite 一致性快照。
+// VACUUM INTO 只读取源库，会把 WAL 中已提交的数据一并写入新库，
+// 因此无需关闭源库连接，也不会中断正在使用临时项目的任务。
+func copySQLiteDatabase(srcPath, dstPath string) error {
+	dsn := srcPath
+	if strings.Contains(dsn, "?") {
+		dsn += "&_busy_timeout=10000"
+	} else {
+		dsn += "?_busy_timeout=10000"
+	}
+	srcDB, err := sql.Open("sqlite3", dsn)
+	if err != nil {
+		return err
+	}
+	defer srcDB.Close()
+
+	if _, err := srcDB.Exec("VACUUM INTO ?", dstPath); err != nil {
+		return err
+	}
+	return nil
 }
 
 func GetTemporaryProject(db *gorm.DB, Type string) (*schema.Project, error) {

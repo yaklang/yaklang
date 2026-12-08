@@ -366,6 +366,7 @@ const (
 	Yak_QueryProjectDetail_FullMethodName                         = "/ypb.Yak/QueryProjectDetail"
 	Yak_GetTemporaryProject_FullMethodName                        = "/ypb.Yak/GetTemporaryProject"
 	Yak_GetTemporaryProjectEx_FullMethodName                      = "/ypb.Yak/GetTemporaryProjectEx"
+	Yak_SaveTemporaryProjectAsProject_FullMethodName              = "/ypb.Yak/SaveTemporaryProjectAsProject"
 	Yak_ExportProject_FullMethodName                              = "/ypb.Yak/ExportProject"
 	Yak_ImportProject_FullMethodName                              = "/ypb.Yak/ImportProject"
 	Yak_MigrateLegacyDatabase_FullMethodName                      = "/ypb.Yak/MigrateLegacyDatabase"
@@ -1153,6 +1154,8 @@ type YakClient interface {
 	QueryProjectDetail(ctx context.Context, in *QueryProjectDetailRequest, opts ...grpc.CallOption) (*ProjectDescription, error)
 	GetTemporaryProject(ctx context.Context, in *Empty, opts ...grpc.CallOption) (*ProjectDescription, error)
 	GetTemporaryProjectEx(ctx context.Context, in *GetTemporaryProjectExRequest, opts ...grpc.CallOption) (*ProjectDescription, error)
+	// 将临时项目另存为一个新项目（复制数据库，临时项目保持不变）
+	SaveTemporaryProjectAsProject(ctx context.Context, in *SaveTemporaryProjectAsProjectRequest, opts ...grpc.CallOption) (*ProjectDescription, error)
 	// 导入导出项目，带密码，带进度
 	ExportProject(ctx context.Context, in *ExportProjectRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ProjectIOProgress], error)
 	ImportProject(ctx context.Context, in *ImportProjectRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ProjectIOProgress], error)
@@ -5530,6 +5533,16 @@ func (c *yakClient) GetTemporaryProjectEx(ctx context.Context, in *GetTemporaryP
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ProjectDescription)
 	err := c.cc.Invoke(ctx, Yak_GetTemporaryProjectEx_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *yakClient) SaveTemporaryProjectAsProject(ctx context.Context, in *SaveTemporaryProjectAsProjectRequest, opts ...grpc.CallOption) (*ProjectDescription, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ProjectDescription)
+	err := c.cc.Invoke(ctx, Yak_SaveTemporaryProjectAsProject_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -9930,6 +9943,8 @@ type YakServer interface {
 	QueryProjectDetail(context.Context, *QueryProjectDetailRequest) (*ProjectDescription, error)
 	GetTemporaryProject(context.Context, *Empty) (*ProjectDescription, error)
 	GetTemporaryProjectEx(context.Context, *GetTemporaryProjectExRequest) (*ProjectDescription, error)
+	// 将临时项目另存为一个新项目（复制数据库，临时项目保持不变）
+	SaveTemporaryProjectAsProject(context.Context, *SaveTemporaryProjectAsProjectRequest) (*ProjectDescription, error)
 	// 导入导出项目，带密码，带进度
 	ExportProject(*ExportProjectRequest, grpc.ServerStreamingServer[ProjectIOProgress]) error
 	ImportProject(*ImportProjectRequest, grpc.ServerStreamingServer[ProjectIOProgress]) error
@@ -11424,6 +11439,9 @@ func (UnimplementedYakServer) GetTemporaryProject(context.Context, *Empty) (*Pro
 }
 func (UnimplementedYakServer) GetTemporaryProjectEx(context.Context, *GetTemporaryProjectExRequest) (*ProjectDescription, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method GetTemporaryProjectEx not implemented")
+}
+func (UnimplementedYakServer) SaveTemporaryProjectAsProject(context.Context, *SaveTemporaryProjectAsProjectRequest) (*ProjectDescription, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method SaveTemporaryProjectAsProject not implemented")
 }
 func (UnimplementedYakServer) ExportProject(*ExportProjectRequest, grpc.ServerStreamingServer[ProjectIOProgress]) error {
 	return status.Errorf(codes.Unimplemented, "method ExportProject not implemented")
@@ -18274,6 +18292,24 @@ func _Yak_GetTemporaryProjectEx_Handler(srv interface{}, ctx context.Context, de
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Yak_SaveTemporaryProjectAsProject_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SaveTemporaryProjectAsProjectRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(YakServer).SaveTemporaryProjectAsProject(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Yak_SaveTemporaryProjectAsProject_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(YakServer).SaveTemporaryProjectAsProject(ctx, req.(*SaveTemporaryProjectAsProjectRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _Yak_ExportProject_Handler(srv interface{}, stream grpc.ServerStream) error {
 	m := new(ExportProjectRequest)
 	if err := stream.RecvMsg(m); err != nil {
@@ -25030,6 +25066,10 @@ var Yak_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetTemporaryProjectEx",
 			Handler:    _Yak_GetTemporaryProjectEx_Handler,
+		},
+		{
+			MethodName: "SaveTemporaryProjectAsProject",
+			Handler:    _Yak_SaveTemporaryProjectAsProject_Handler,
 		},
 		{
 			MethodName: "MigrateLegacyDatabase",
