@@ -1217,7 +1217,12 @@ func (r *recovery) collect() {
 		// to one object. Without that link every constant is its own base and
 		// the result is address noise, not a structure.
 		if op.Flags&int64(ssadb.MemOpFlagRawAddress) != 0 && !r.rawAddressResolved(op.TargetID) {
-			continue
+			// A store that now resolves to a recovered object is an ordinary
+			// member write. A SIMD word copy stays a raw address: keeping its
+			// machine words would invent fields in a known layout.
+			if op.Flags&int64(ssadb.MemOpFlagVector) != 0 || !r.resolvedObject(op.TargetID) {
+				continue
+			}
 		}
 		switch kind {
 		case ssadb.MemOpIndexAddr:
@@ -1582,6 +1587,22 @@ func (r *recovery) collectAccess(op *ssadb.IrMemOp, kind ssadb.MemOpKind) {
 	}
 }
 
+// resolvedObject reports whether an access target resolves to a recovered
+// memory object. The raw-address flag is set at conversion time, before the
+// resolver follows spills, loop phis and casts; a store that now names a
+// parameter, a frame or a heap allocation is an ordinary member write, not an
+// unindexed address.
+func (r *recovery) resolvedObject(id int64) bool {
+	addr, ok := r.resolveID(id, 0)
+	if !ok {
+		return false
+	}
+	if addr.base < 0 {
+		return true
+	}
+	return r.frames[addr.base] || r.params[addr.base] || r.heapObjects[addr.base]
+}
+
 func (r *recovery) rawAddressResolved(id int64) bool {
 	address, ok := r.constantAddress(id)
 	if !ok {
@@ -1804,53 +1825,34 @@ func (r *recovery) resolveID(id int64, depth int) (address, bool) {
 		return address{}, false
 	}
 	if phi, ok := ssa.ToPhi(value); ok {
-		var first address
-		for index, edge := range phi.Edge {
-			inner, ok := r.resolveID(edge, depth+1)
-			if !ok {
-				r.bases[id] = true
-				return address{base: id, ok: true}, true
-			}
-			// Every selected pointer is a member of the same object, even when
-			// the edges name different bases.
-			r.uf.union(id, inner.base)
-			if index == 0 {
-				first = inner
-				continue
-			}
-			if inner.base != first.base || inner.offset != first.offset {
-				return address{base: id, ok: true}, true
-			}
-		}
-		if first.ok {
-			r.baseOf[id] = first.base
-			return first, true
-		}
-		r.bases[id] = true
-		return address{base: id, ok: true}, true
-	}
-	if phi, ok := value.(*ssa.Phi); ok && len(phi.Edge) > 0 {
 		// A phi of one object is that object: every predecessor must name the
 		// same address. A branch-merged or spilled this keeps its class
 		// identity this way; a phi of two different objects stays its own base.
 		var first address
+		firstSet := false
 		consistent := true
-		for index, edge := range phi.Edge {
-			resolved, ok := r.resolveID(edge, depth+1)
+		for _, edge := range phi.Edge {
+			if r.phiEdgeWithoutObject(id, edge) {
+				continue
+			}
+			inner, ok := r.resolveID(edge, depth+1)
 			if !ok {
 				consistent = false
 				break
 			}
-			if index == 0 {
-				first = resolved
+			if !firstSet {
+				first = inner
+				firstSet = true
 				continue
 			}
-			if resolved.base != first.base || resolved.offset != first.offset {
+			if inner.base != first.base || inner.offset != first.offset {
 				consistent = false
 				break
 			}
 		}
-		if consistent && first.ok {
+		// Union only a consistent merge: an inconsistent one must not pull
+		// unrelated parameters into one origin.
+		if consistent && firstSet {
 			r.uf.union(id, first.base)
 			r.baseOf[id] = first.base
 			return first, true
@@ -1860,6 +1862,8 @@ func (r *recovery) resolveID(id int64, depth int) (address, bool) {
 			// separate; the offsets are real but prove no complete type.
 			r.phiMergedBases[id] = true
 		}
+		r.bases[id] = true
+		return address{base: id, ok: true}, true
 	}
 	if _, ok := ssa.ToParameter(value); ok {
 		r.bases[id] = true
@@ -1909,6 +1913,33 @@ func (r *recovery) resolveID(id int64, depth int) (address, bool) {
 	}
 	r.bases[id] = true
 	return address{base: id, ok: true}, true
+}
+
+// phiEdgeWithoutObject reports whether one phi operand names no object a
+// merge can disagree about. A loop phi names itself on the back edge, and a
+// loop-carried pointer commonly merges with an index or length constant; both
+// add no object, so they must not make the merge look inconsistent. An operand
+// already on the resolve stack is a cycle back into the same merge.
+func (r *recovery) phiEdgeWithoutObject(id int64, edge int64) bool {
+	if edge == id || r.visiting[edge] {
+		return true
+	}
+	// A register read is a cast of the loaded address, so the constant has to
+	// be followed through the cast.
+	value, ok := r.constantValue(edge, 8)
+	if !ok {
+		return false
+	}
+	literal, ok := constInt(value)
+	if !ok {
+		return false
+	}
+	// Null, an index or a length is not an address. A large constant is an
+	// address even when no symbol indexes it, so the merge must keep it apart.
+	if literal <= -0x1000 || literal >= 0x1000 {
+		return false
+	}
+	return !r.rawAddressResolved(edge)
 }
 
 // storedValue finds the store that produced the value read from a slot.

@@ -94,7 +94,7 @@ func qualitySamples() []qualitySample {
 		// RTTI to the base classes. The this views union into one layout: every
 		// field below is a top-level member of the class, and the observed
 		// access proves the member is touched.
-		{name: "node-environment", binaryEnv: "REIFY_NODE_BINARY", function: "_ZN4node11Environment6GetNowEv", size: 3272, expectedTotal: 103, partial: true, classScope: true, maxRecovered: 102, fields: []expectedField{
+		{name: "node-environment", binaryEnv: "REIFY_NODE_BINARY", function: "_ZN4node11Environment6GetNowEv", size: 3272, expectedTotal: 103, partial: true, classScope: true, maxRecovered: 103, fields: []expectedField{
 			{offset: 8, size: 56, kind: structrecover.KindStruct, name: "hash_to_module_map"},
 			{offset: 64, size: 24, kind: structrecover.KindStruct, name: "evp_md_cache"},
 			{offset: 88, size: 56, kind: structrecover.KindStruct, name: "alias_to_md_id_map"},
@@ -138,6 +138,7 @@ func qualitySamples() []qualitySample {
 			{offset: 1792, size: 8, kind: structrecover.KindPointer, name: "heap_profiler_connection_"},
 			{offset: 1800, size: 32, kind: structrecover.KindStruct, name: "heap_prof_dir_"},
 			{offset: 1832, size: 32, kind: structrecover.KindStruct, name: "heap_prof_name_"},
+			{offset: 1864, size: 8, kind: structrecover.KindInt, unsigned: true, name: "heap_prof_interval_"},
 			{offset: 1872, size: 8, kind: structrecover.KindPointer, name: "compile_cache_handler_"},
 			{offset: 1880, size: 16, kind: structrecover.KindStruct, name: "options_"},
 			{offset: 1896, size: 16, kind: structrecover.KindStruct, name: "inspector_host_port_"},
