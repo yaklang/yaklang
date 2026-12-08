@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/yaklang/yaklang/common/utils/filesys"
 	fi "github.com/yaklang/yaklang/common/utils/filesys/filesys_interface"
 	"github.com/yaklang/yaklang/common/yak/ssa"
 )
@@ -155,8 +156,10 @@ func (c *Config) prefetchCompileSources(
 	}
 	if prefetcher, ok := sources.(interface {
 		Prefetch(ctx context.Context, base fi.FileSystem, paths []string, workers int, onProgress func(done, total int)) error
+		PrefetchByArchive(ctx context.Context, base fi.FileSystem, paths []string, workers, window int, keyOf func(string) string, onProgress func(done, total int)) error
 	}); ok {
-		if err := prefetcher.Prefetch(c.GetContext(), filesystem, files, workers, report); err != nil {
+		if err := prefetcher.PrefetchByArchive(c.GetContext(), filesystem, files, workers,
+			filesys.ArchiveWindow(), filesys.ArchiveGroupKey, report); err != nil {
 			log.Warnf("[ssa-compile] source prefetch interrupted: %v", err)
 		}
 	}
