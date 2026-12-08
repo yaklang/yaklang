@@ -248,6 +248,11 @@ type recovery struct {
 	// the identity the method views use.
 	classScopes  map[string]string
 	classScanned bool
+	// ctorScopes marks the mangled scopes that own a constructor or
+	// destructor. Such a scope is a class, so its arg0 is this; a scope
+	// without one is a namespace whose free function takes the object
+	// pointer as an explicit parameter.
+	ctorScopes map[string]bool
 	// callSiteBases records a base class and its offset proven by a call
 	// argument: a callee's this parameter receives `&object + offset`, and the
 	// object itself (offset 0) is a known class.
@@ -3128,10 +3133,10 @@ func (r *recovery) thisClassOfID(id int64) (string, bool) {
 	class := symbol.ClassScope(name)
 	// A namespace-qualified free function also has a scope, but every explicit
 	// parameter is an object pointer. A method's arg0 is the implicit this
-	// instead, so the parameter type only applies when the LowIR parameter
-	// count equals the explicit parameter count.
+	// instead: a scope with a constructor or destructor is a class, so the
+	// parameter type describes arg1 and must not replace this.
 	if spelling, ok := symbol.PointerParameter(name, parameter.GetName()); ok &&
-		symbol.ParameterCount(name) == len(function.Params) {
+		!r.ctorScopes[class] {
 		if scope := r.classScopeOfSpelling(spelling); scope != "" && scope != class {
 			return scope, true
 		}
@@ -3171,6 +3176,9 @@ func (r *recovery) classScopeOfSpelling(spelling string) string {
 		if r.classScopes == nil {
 			r.classScopes = make(map[string]string)
 		}
+		if r.ctorScopes == nil {
+			r.ctorScopes = make(map[string]bool)
+		}
 		r.program.Funcs.ForEach(func(_ string, function *ssa.Function) bool {
 			if function == nil {
 				return true
@@ -3181,6 +3189,9 @@ func (r *recovery) classScopeOfSpelling(spelling string) string {
 			}
 			if spelled := symbol.ClassSpelling(scope); spelled != "" {
 				r.classScopes[spelled] = scope
+			}
+			if symbol.IsCtorOrDtor(function.GetName()) {
+				r.ctorScopes[scope] = true
 			}
 			return true
 		})

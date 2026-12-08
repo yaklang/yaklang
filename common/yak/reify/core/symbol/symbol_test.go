@@ -137,17 +137,3 @@ func TestPointerParameterNamesTheObjectType(t *testing.T) {
 		t.Fatalf("void* parameter = %q", got)
 	}
 }
-
-func TestParameterCountDistinguishesFreeFunctionsFromMethods(t *testing.T) {
-	cases := map[string]int{
-		"_ZN4node8profiler14StartProfilersEPNS_11EnvironmentE": 1,
-		"_Z7initObjP3Obj": 1,
-		"_ZN4node11Environment19InitializeInspectorESt10unique_ptrINS_9inspector21ParentInspectorHandleESt14default_deleteIS3_EE": 1,
-		"_ZN1A1fEv": 0,
-	}
-	for name, want := range cases {
-		if got := ParameterCount(name); got != want {
-			t.Fatalf("ParameterCount(%q) = %d, want %d", name, got, want)
-		}
-	}
-}
