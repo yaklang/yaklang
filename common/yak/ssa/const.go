@@ -98,12 +98,21 @@ func NewConst(i any, isPlaceHolder ...bool) *ConstInst {
 	return ci
 }
 
+// maxInternedConstStringLen keeps large strings out of the process-wide table.
+// The table is keyed by value, so a 384 KB generated fragment would be retained
+// for the life of the process; strings past this size are still shared per
+// program through the instruction itself.
+const maxInternedConstStringLen = 256
+
 func newConstCreate(i any) *Const {
 	// The formatted text is computed by String when something reads it.
 	// Keeping it here retained a copy of every distinct literal for the
 	// whole process. One yaklang batch held 1.3GiB of these strings.
 	c := &Const{
 		value: i,
+	}
+	if s, ok := i.(string); ok && len(s) > maxInternedConstStringLen {
+		return c
 	}
 	ConstMapMutex.Lock()
 	if len(ConstMap) >= constMapLimit {
@@ -116,6 +125,9 @@ func newConstCreate(i any) *Const {
 }
 
 func newConstByMap(i any) *Const {
+	if s, ok := i.(string); ok && len(s) > maxInternedConstStringLen {
+		return nil
+	}
 	// after update i
 	ConstMapMutex.RLock()
 	defer ConstMapMutex.RUnlock()

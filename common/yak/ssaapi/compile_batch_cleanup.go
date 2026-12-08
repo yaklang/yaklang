@@ -120,6 +120,9 @@ func (task compileBatchCleanup) run() error {
 		// entries are the single largest aux structure left after the flush
 		// (465 MB at 3.8M offsets on a yaklang scan), so drop them here.
 		task.program.ResetOffsetDedupSet()
+		// Offset items whose value and variable were both released keep only
+		// their offset key: drop the map entries and rebuild the sorted slice.
+		task.program.TrimPersistedOffsetMap()
 		// ObjectType.Keys holds live *ConstInst keys that pin a finished batch's
 		// blocks, variables and ranges, and the type store keeps every type for
 		// the whole compile. Replace them with shared detached constants.

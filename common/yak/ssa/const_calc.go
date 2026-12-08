@@ -160,6 +160,11 @@ func CalcBinary(b *BinOp) Value {
 	return b
 }
 
+// maxFoldedConstStringLen bounds constant folding of string concatenation. It is
+// far above any hand-written literal and far below the 100-384 KB generated
+// sources whose prefixes dominated the live heap.
+const maxFoldedConstStringLen = 8192
+
 func CalcConstBinarySide(c *ConstInst, v Value, op BinaryOpcode) Value {
 	switch op {
 	case OpLogicAnd:
@@ -296,7 +301,16 @@ func CalcConstBinary(x, y *ConstInst, op BinaryOpcode) *ConstInst {
 			return NewConst(left + right)
 		}
 		if x.IsString() && y.IsString() {
-			return NewConst(x.VarString() + y.VarString())
+			// Folding builds a new string per concatenation. A yaklang scan folds
+			// generated sources that concatenate hundreds of 1 KB fragments, so the
+			// left-associative chain kept ~4000 prefixes of up to 384 KB: 1.45 GiB of
+			// live heap, 13.5% of the whole scan. Bail out past the cap and the caller
+			// keeps the BinOp instruction, which is what the IR needs anyway.
+			xs, ys := x.VarString(), y.VarString()
+			if len(xs)+len(ys) > maxFoldedConstStringLen {
+				return nil
+			}
+			return NewConst(xs + ys)
 		}
 	case OpSub:
 		if x.IsFloat() && y.IsFloat() {
