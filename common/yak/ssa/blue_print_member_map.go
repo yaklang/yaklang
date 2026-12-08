@@ -1,6 +1,7 @@
 package ssa
 
 import (
+	"sort"
 	"sync"
 
 	"github.com/yaklang/yaklang/common/utils"
@@ -50,6 +51,7 @@ func (m *blueprintMemberMap) Keys() []string {
 	for name := range m.fields {
 		keys = append(keys, name)
 	}
+	sort.Strings(keys)
 	return keys
 }
 
@@ -66,8 +68,13 @@ func (m *blueprintMemberMap) ForEach(fn func(string, []Value) bool) {
 		values = append(values, history)
 	}
 	m.mu.RUnlock()
-	for i, name := range names {
-		if !fn(name, values[i]) {
+	order := make([]int, len(names))
+	for i := range order {
+		order[i] = i
+	}
+	sort.Slice(order, func(a, b int) bool { return names[order[a]] < names[order[b]] })
+	for _, i := range order {
+		if !fn(names[i], values[i]) {
 			break
 		}
 	}
