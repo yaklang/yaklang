@@ -289,6 +289,10 @@ var globalMaliciousPatterns = []maliciousPattern{
 		regexp.MustCompile(`"org\.mozilla\.javascript\.DefiningClassLoader"`),
 		"Java 反序列化 gadget 类名: DefiningClassLoader",
 	},
+	{
+		regexp.MustCompile(`"com\.mchange\.v2\.c3p0\.impl\.PoolBackedDataSourceBase"`),
+		"Java 反序列化 gadget 类名: PoolBackedDataSourceBase",
+	},
 
 	// --- 恶意文件特征库中的正则模式（硬编码 Pattern: `...` 形式）---
 	{

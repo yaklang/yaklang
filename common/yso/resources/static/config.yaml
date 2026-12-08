@@ -164,8 +164,12 @@ Gadgets:
   # 由 config 加载器自动汇总，无需 template/ref-fun 字段。
   C3P0:
     desc: 通过C3P0 ReferenceableUtils 触发 JNDI/类加载
+    raw-template: true
+    # PoolBackedDataSourceBase 的 writeObject 不调用 defaultWriteObject，
+    # 描述符布局规则见 resources/static/template_layouts.json。
   C3P0_LowVer:
     desc: C3P0 低版本变体
+    raw-template: true
   Clojure:
     desc: 通过Clojure gen-class 触发类加载
   Hibernate2:

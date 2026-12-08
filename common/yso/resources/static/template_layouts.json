@@ -1,0 +1,19 @@
+{
+  "layouts": [
+    {
+      "class_name": "com.mchange.v2.c3p0.impl.PoolBackedDataSourceBase",
+      "serial_version_uid": 1,
+      "write_object_layout": "annotation_only",
+      "fields": [
+        { "name": "numHelperThreads", "type": "I" },
+        { "name": "connectionPoolDataSource", "type": "L" },
+        { "name": "dataSourceName", "type": "L" },
+        { "name": "extensions", "type": "L" },
+        { "name": "factoryClassLocation", "type": "L" },
+        { "name": "identityToken", "type": "L" },
+        { "name": "pcs", "type": "L" },
+        { "name": "vcs", "type": "L" }
+      ]
+    }
+  ]
+}
