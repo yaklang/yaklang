@@ -191,6 +191,10 @@ func (m *Model) loadRecovered(artifact *core.Artifact, ir *core.LowIR, program *
 			}
 			return structrecover.ClassBasesFromIR(ir, class)
 		}))
+		knownClasses := symbol.KnownClassScopes(image.Symbols)
+		options = append(options, structrecover.WithKnownClass(func(scope string) bool {
+			return knownClasses[scope]
+		}))
 	}
 	result, err := structrecover.RecoverDetailed(program, options...)
 	if err != nil || result == nil || len(result.Structs) == 0 {
