@@ -159,34 +159,64 @@ func CreateSSAProjectDatabase(dialect, path string) (*gorm.DB, error) {
 	// SSA-IR DB may be accessed with a read-only credential (scan-only nodes).
 	// In that case, AutoMigrate would fail even if the schema already exists.
 	if !utils.InterfaceToBoolean(os.Getenv(ENV_SSA_DB_SKIP_MIGRATE)) {
-		// A failed table creation must not be silent: a database opened without
-		// ir_codes or the const pool used to report success and then fail
-		// inside unrelated queries. It must not stop the process either -- a
-		// read-only or partially migrated database is still usable for the
-		// tables that do exist.
-		if err := schema.AutoMigrateChecked(db, schema.KEY_SCHEMA_SSA_DATABASE); err != nil {
-			log.Errorf("migrate SSA database %q failed, continuing with the tables that exist: %v", path, err)
+		// A store already at the current schema version needs no migration at
+		// all: one version read and the handle is ready. Every DDL step below
+		// (AutoMigrate, index checks, column-type probes) is a catalog round
+		// trip, and a remote database pays it on every open.
+		satisfied, versionErr := schema.SchemaVersionSatisfied(db, schema.KEY_SCHEMA_SSA_DATABASE)
+		if versionErr != nil {
+			log.Warnf("read SSA schema version of %q failed, migrating: %v", path, versionErr)
 		}
-		// Patch failures are reported, not swallowed. A failed optional index
-		// upgrade keeps its previous index and rows, so the database stays open
-		// for reads. A required patch (the type upsert conflict target) is
-		// different: without it every type write fails, so refuse to hand out
-		// the handle instead of letting a compile fail late.
-		if err := schema.ApplyPatchesChecked(db, schema.KEY_SCHEMA_SSA_DATABASE); err != nil {
-			log.Errorf("patch SSA database %q incomplete: %v", path, err)
-			if errors.Is(err, schema.ErrRequiredSchemaPatch) {
+		if !satisfied {
+			fatal, clean := migrateSSADatabase(db, path)
+			if fatal != nil {
 				if closeErr := db.Close(); closeErr != nil {
 					log.Warnf("close SSA database %q after a required patch failed: %v", path, closeErr)
 				}
-				return nil, fmt.Errorf("SSA database %q cannot serve writes: %w (set %s=1 only for read-only access)", path, err, ENV_SSA_DB_SKIP_MIGRATE)
+				return nil, fatal
 			}
-		}
-		if db.Error != nil {
-			log.Errorf("patch SSA database %q failed, continuing: %v", path, db.Error)
+			// Only a clean run records the version. A logged-and-skipped failure
+			// must be retried on the next open instead of being frozen in place.
+			if clean {
+				if err := schema.MarkSchemaVersion(db, schema.KEY_SCHEMA_SSA_DATABASE); err != nil {
+					log.Warnf("record SSA schema version of %q failed: %v", path, err)
+				}
+			}
 		}
 	}
 	configureAndOptimizeDBWithOptions(dialect, db, options)
 	return db, nil
+}
+
+// migrateSSADatabase creates the registered tables and runs the patches. It
+// returns fatal when the store cannot serve writes, and clean when every step
+// succeeded and the schema version may be recorded.
+func migrateSSADatabase(db *gorm.DB, path string) (fatal error, clean bool) {
+	// A failed table creation must not be silent: a database opened without
+	// ir_codes or the const pool used to report success and then fail inside
+	// unrelated queries. It must not stop the process either -- a read-only or
+	// partially migrated database is still usable for the tables that do exist.
+	if err := schema.AutoMigrateChecked(db, schema.KEY_SCHEMA_SSA_DATABASE); err != nil {
+		log.Errorf("migrate SSA database %q failed, continuing with the tables that exist: %v", path, err)
+		return nil, false
+	}
+	// Patch failures are reported, not swallowed. A failed optional index
+	// upgrade keeps its previous index and rows, so the database stays open for
+	// reads. A required patch (the type upsert conflict target) is different:
+	// without it every type write fails, so refuse to hand out the handle
+	// instead of letting a compile fail late.
+	if err := schema.ApplyPatchesChecked(db, schema.KEY_SCHEMA_SSA_DATABASE); err != nil {
+		log.Errorf("patch SSA database %q incomplete: %v", path, err)
+		if errors.Is(err, schema.ErrRequiredSchemaPatch) {
+			return fmt.Errorf("SSA database %q cannot serve writes: %w (set %s=1 only for read-only access)", path, err, ENV_SSA_DB_SKIP_MIGRATE), false
+		}
+		return nil, false
+	}
+	if db.Error != nil {
+		log.Errorf("patch SSA database %q failed, continuing: %v", path, db.Error)
+		return nil, false
+	}
+	return nil, true
 }
 
 func ssaDatabaseOpenOptions() databaseOpenOptions {

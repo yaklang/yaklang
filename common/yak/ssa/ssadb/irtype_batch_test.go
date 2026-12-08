@@ -14,7 +14,7 @@ func setupIrTypeTestDB(t *testing.T) *gorm.DB {
 	db, err := gorm.Open("sqlite3", ":memory:")
 	require.NoError(t, err)
 	require.NoError(t, db.AutoMigrate(&IrType{}).Error)
-	require.NoError(t, ensureIrTypeIndexes(db))
+	ensureIRIndexesForTest(t, db)
 	t.Cleanup(func() { require.NoError(t, db.Close()) })
 	return db
 }

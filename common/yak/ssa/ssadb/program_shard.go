@@ -185,15 +185,24 @@ func BeginProgramShard(db *gorm.DB, name string) (*ProgramShard, error) {
 	if err = db.Exec("PRAGMA page_size=4096").Error; err != nil {
 		return nil, err
 	}
-	if err = db.AutoMigrate(&IrCode{}, &IrType{}, &IrConst{}, &IrNamePool{}, &IrSource{}, &IrIndex{}, &IrOffset{},
-		&IrMemObject{}, &IrMemOp{}, &IrAliasEdge{}).Error; err != nil {
-		return nil, err
+	// A shard is a fresh SQLite file, so the gate normally misses; it keeps a
+	// reopened shard from re-running DDL it already has.
+	if version, versionErr := readShardSchemaVersion(db); versionErr != nil {
+		return nil, versionErr
+	} else if version != currentIRSchemaVersion {
+		if err = db.AutoMigrate(&IrCode{}, &IrType{}, &IrConst{}, &IrNamePool{}, &IrSource{}, &IrIndex{}, &IrOffset{},
+			&IrMemObject{}, &IrMemOp{}, &IrAliasEdge{}).Error; err != nil {
+			return nil, err
+		}
+		if err = writeShardSchemaVersion(db, currentIRSchemaVersion); err != nil {
+			return nil, err
+		}
+	}
 	}
 	if err = db.Exec("CREATE VIEW ssa_shard_identity AS SELECT " + sqlString(name) + " AS program_name").Error; err != nil {
 		return nil, err
 	}
-	patchIrCodeIndex(db)
-	if err := patchIrTypeIndexes(db); err != nil {
+	if err := ensureIRIndexes(db); err != nil {
 		return nil, err
 	}
 	if db.Error != nil {

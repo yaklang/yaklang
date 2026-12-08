@@ -65,10 +65,6 @@ func RegexpPredicate(db *gorm.DB, column string) string {
 	return column + " " + RegexpOperator(db) + " ?"
 }
 
-func supportsIfNotExists(d sqlDialect) bool {
-	return d == sqlDialectSQLite || d == sqlDialectPostgres
-}
-
 func supportsPartialIndex(d sqlDialect) bool {
 	return d == sqlDialectSQLite || d == sqlDialectPostgres
 }

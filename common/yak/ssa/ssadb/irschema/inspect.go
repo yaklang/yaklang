@@ -167,7 +167,7 @@ var (
 // scope, not a claim that the observed tables satisfy those models.
 var registeredTables = [...]string{
 	"audit_edges", "audit_nodes", "audit_results", "ir_codes", "ir_const_pool_v1",
-	"ir_indices_v1", "ir_name_pool_v1", "ir_offsets", "ir_programs", "ir_sources",
+	"ir_indices_v1", "ir_name_pool_v1", "ir_offsets_v2", "ir_programs", "ir_sources",
 	"ir_types_v2", "project_general_storages", "report_records", "ssa_diff_results",
 	"ssa_report_record_files", "ssa_report_records", "ssa_risk_disposals", "ssa_risks",
 	"syntax_flow_scan_tasks",

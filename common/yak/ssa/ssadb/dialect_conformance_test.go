@@ -2,7 +2,6 @@ package ssadb
 
 import (
 	"context"
-	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -84,15 +83,14 @@ func runSSAConformance(t *testing.T, db *gorm.DB, backend string) {
 
 	// The schema patches run on open; call them again to prove index
 	// maintenance is idempotent on every dialect.
-	patchIrCodeIndex(db)
-	require.NoError(t, patchIrTypeIndexes(db))
+	ensureIRIndexesForTest(t, db)
 	require.NoError(t, db.Error)
 	indexSpecs := []IndexSpec{
-		{Name: "idx_ir_codes_program_opcode", Table: TableIrCodes},
-		{Name: "idx_ir_indices_program_value", Table: TableIrIndices},
-		{Name: "idx_ir_name_pool_program_name_name", Table: TableIrNamePool},
-		{Name: "ux_ir_codes_program_code", Table: TableIrCodes},
-		{Name: "ux_ir_offsets_program_value_file_range", Table: TableIrOffsets},
+		{Name: irCodesProgramOpcodeIndex, Table: TableIrCodes},
+		{Name: irIndicesProgramValueIndex, Table: TableIrIndices},
+		{Name: irNamePoolProgramNameIndex, Table: TableIrNamePool},
+		{Name: irCodesUniqueIndex, Table: TableIrCodes},
+		{Name: irOffsetsUniqueIndex, Table: TableIrOffsets},
 	}
 	if backend != "dm" {
 		// installDMIRIndexes deliberately does not manage the const-pool
@@ -108,16 +106,8 @@ func runSSAConformance(t *testing.T, db *gorm.DB, backend string) {
 		require.True(t, hasNamedIndex(db, spec.Table, spec.Name),
 			"%s: index %s on %s was not created", backend, spec.Name, spec.Table)
 	}
-	// The type key is checked by columns, not by name: on SQLite its name is
-	// database-wide and a legacy ir_types index may already own it.
-	if backend == "dm" {
-		require.True(t, hasNamedIndex(db, TableIrTypes, irTypeUniqueIndex),
-			"dm: index %s on %s was not created", irTypeUniqueIndex, TableIrTypes)
-	} else {
-		found, err := irTypeConflictTargetExists(db)
-		require.NoError(t, err)
-		require.True(t, found, "%s: %s has no usable unique key (program_name, type_id)", backend, TableIrTypes)
-	}
+	require.True(t, hasNamedIndex(db, TableIrTypes, irTypeUniqueIndex),
+		"%s: index %s on %s was not created", backend, irTypeUniqueIndex, TableIrTypes)
 
 	// Every dialect resolves column types through tableColumnType; a direct
 	// information_schema query here would let the catalog helper drift.
@@ -146,7 +136,6 @@ func runSSAConformance(t *testing.T, db *gorm.DB, backend string) {
 	}
 
 	if backend == "sqlite" || backend == "postgres" {
-		exerciseOffsetsIndexUpgrade(t, db)
 		exerciseRedundantIndexPrune(t, db)
 	}
 
@@ -286,10 +275,6 @@ func runSSAConformance(t *testing.T, db *gorm.DB, backend string) {
 	nativeOffsets, err = nativeGetOffsetsByVariable(db, offsetName, 3, "")
 	require.NoError(t, err)
 	require.Empty(t, nativeOffsets)
-
-	if backend == "mysql" {
-		exerciseMySQLOffsetsIndexUpgrade(t, db)
-	}
 
 	// Types: upsert on (program_name, type_id).
 	require.NoError(t, SaveIrTypeBatch(db, []*IrType{{ProgramName: program, TypeId: 1, String: "first"}}))
@@ -504,70 +489,6 @@ func exerciseLegacyConstPath(t *testing.T, db *gorm.DB, program string) {
 	require.Equal(t, []int64{77}, ids)
 }
 
-// exerciseOffsetsIndexUpgrade starts from the pre-COALESCE index definition,
-// seeds the NULL/empty-name duplicates only a legacy index allowed, and proves
-// SQLite and PostgreSQL merge them and replace the index in one transaction.
-func exerciseOffsetsIndexUpgrade(t *testing.T, db *gorm.DB) {
-	t.Helper()
-	indexName := irOffsetsUniqueIndex
-	require.NoError(t, db.Exec("DROP INDEX IF EXISTS "+QuoteIdent(db, indexName)).Error)
-	require.NoError(t, EnsureIndex(db, IndexSpec{
-		Name:    indexName,
-		Table:   TableIrOffsets,
-		Columns: []string{"program_name", "value_id", "file_hash", "start_offset", "end_offset", "variable_name"},
-		Unique:  true,
-	}))
-
-	require.False(t, offsetIndexSatisfies(t, db), "the test must start from the legacy key")
-
-	// The legacy unique index lets NULL and empty variable names coexist under
-	// an otherwise identical key; the COALESCE key rejects both.
-	program := "offset-upgrade-" + uuid.NewString()
-	t.Cleanup(func() {
-		_ = nativeExec(db, "DELETE FROM "+QuoteIdent(db, TableIrOffsets)+" WHERE program_name=?", program)
-	})
-	insert := func(name any, start int64) error {
-		return nativeExec(db, "INSERT INTO "+QuoteIdent(db, TableIrOffsets)+
-			" (created_at,updated_at,deleted_at,program_name,file_hash,start_offset,end_offset,variable_name,value_id)"+
-			" VALUES (CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,NULL,?,?,?,?,?,?)", program, "hash", start, start+1, name, 1)
-	}
-	require.NoError(t, insert(nil, 1))
-	require.NoError(t, insert(nil, 1))
-	require.NoError(t, insert("", 1))
-	require.NoError(t, insert(nil, 2))
-	require.NoError(t, insert("named", 1))
-
-	var keepID int64
-	require.NoError(t, nativeQueryRowContext(db, nil,
-		"SELECT COALESCE(MIN(id),0) FROM "+QuoteIdent(db, TableIrOffsets)+
-			" WHERE program_name=? AND start_offset=1 AND (variable_name IS NULL OR variable_name='')", program).Scan(&keepID))
-
-	require.NoError(t, ensureUniqueIrOffsetsIndex(db))
-	require.True(t, offsetIndexSatisfies(t, db))
-
-	var count int64
-	require.NoError(t, db.Model(&IrOffset{}).Where("program_name = ?", program).Count(&count).Error)
-	require.Equal(t, int64(3), count, "two duplicate rows must be merged")
-	var keptID int64
-	require.NoError(t, nativeQueryRowContext(db, nil,
-		"SELECT id FROM "+QuoteIdent(db, TableIrOffsets)+
-			" WHERE program_name=? AND start_offset=1 AND (variable_name IS NULL OR variable_name='')", program).Scan(&keptID))
-	require.Equal(t, keepID, keptID, "the smallest id of the duplicate group must survive")
-	require.Error(t, insert(nil, 1), "the new index must reject a NULL duplicate")
-	require.NoError(t, insert(nil, 3), "distinct offsets must still be accepted")
-}
-
-// offsetIndexSatisfies reports whether the stored offsets index carries the
-// COALESCE key, read through the same probe the migration uses.
-func offsetIndexSatisfies(t *testing.T, db *gorm.DB) bool {
-	t.Helper()
-	probes, err := probeTableIndexes(db, TableIrOffsets)
-	require.NoError(t, err)
-	probe, ok := probes[irOffsetsUniqueIndex]
-	require.True(t, ok, "the offsets index is missing")
-	return irOffsetsUniqueIndexSpec(db).satisfiedByProbe(probe)
-}
-
 // exerciseRedundantIndexPrune installs one index the maintenance pass considers
 // redundant and verifies it is actually dropped, not only skipped by HasIndex.
 func exerciseRedundantIndexPrune(t *testing.T, db *gorm.DB) {
@@ -580,7 +501,7 @@ func exerciseRedundantIndexPrune(t *testing.T, db *gorm.DB) {
 	}))
 	require.True(t, hasNamedIndex(db, TableIrCodes, indexName))
 
-	patchIrCodeIndex(db)
+	ensureIRIndexesForTest(t, db)
 	require.False(t, hasNamedIndex(db, TableIrCodes, indexName))
 }
 
@@ -635,160 +556,4 @@ func exerciseAuditNativeReads(t *testing.T, db *gorm.DB, program string) {
 	require.Equal(t, targetID, edges[0].ToNode)
 	require.Equal(t, int64(3), edges[0].AnalysisStep)
 	require.Equal(t, "calllabel", edges[0].AnalysisLabel)
-}
-
-// exerciseMySQLOffsetsIndexUpgrade reproduces a database created before the
-// COALESCE expression index. The legacy index is unique on the plain column,
-// so MySQL allows repeated NULL variable_name values; the new key merges them.
-// The failure path installs a trigger, which the shadow copy cannot preserve,
-// and asserts that the legacy index and every row survive untouched.
-func exerciseMySQLOffsetsIndexUpgrade(t *testing.T, db *gorm.DB) {
-	t.Helper()
-	indexName := irOffsetsUniqueIndex
-	program := "mysql-index-upgrade-" + uuid.NewString()
-	legacy := "CREATE UNIQUE INDEX " + QuoteIdent(db, indexName) + " ON " + QuoteIdent(db, TableIrOffsets) +
-		" (program_name(191), value_id, file_hash(64), start_offset, end_offset, variable_name(191))"
-
-	dropScratch := func() {
-		for _, name := range []string{irOffsetsUpgradeStage, irOffsetsUpgradeBackup} {
-			_, err := nativeExecContextDB(db, nil, "DROP TABLE IF EXISTS "+QuoteIdent(db, name))
-			require.NoError(t, err)
-		}
-	}
-	resetLegacy := func() {
-		dropScratch()
-		require.NoError(t, nativeExec(db, "DELETE FROM "+QuoteIdent(db, TableIrOffsets)+" WHERE program_name=?", program))
-		if hasNamedIndex(db, TableIrOffsets, indexName) {
-			require.NoError(t, dropIndex(db, TableIrOffsets, indexName))
-		}
-		require.NoError(t, nativeExec(db, legacy))
-	}
-	insert := func(name any, start int64) error {
-		return nativeExec(db, "INSERT INTO "+QuoteIdent(db, TableIrOffsets)+
-			" (created_at,updated_at,deleted_at,program_name,file_hash,start_offset,end_offset,variable_name,value_id)"+
-			" VALUES (CURRENT_TIMESTAMP,CURRENT_TIMESTAMP,NULL,?,?,?,?,?,?)", program, "hash", start, start+1, name, 9)
-	}
-	countProgram := func() int64 {
-		var count int64
-		require.NoError(t, db.Model(&IrOffset{}).Where("program_name = ?", program).Count(&count).Error)
-		return count
-	}
-	countAll := func() int64 {
-		var count int64
-		require.NoError(t, db.Model(&IrOffset{}).Count(&count).Error)
-		return count
-	}
-
-	t.Cleanup(func() {
-		_ = nativeExec(db, "DROP TRIGGER IF EXISTS pr5647_offsets_guard")
-		dropScratch()
-		_ = nativeExec(db, "DELETE FROM "+QuoteIdent(db, TableIrOffsets)+" WHERE program_name=?", program)
-	})
-
-	// Upgrade with duplicates: 5 rows become 3, and the smallest id survives.
-	resetLegacy()
-	require.NoError(t, insert(nil, 1))
-	require.NoError(t, insert(nil, 1))
-	require.NoError(t, insert("", 1))
-	require.NoError(t, insert(nil, 2))
-	require.NoError(t, insert("named", 1))
-	globalBefore := countAll()
-	var keepID int64
-	require.NoError(t, nativeQueryRowContext(db, nil,
-		"SELECT COALESCE(MIN(id),0) FROM "+QuoteIdent(db, TableIrOffsets)+
-			" WHERE program_name=? AND start_offset=1 AND (variable_name IS NULL OR variable_name='')", program).Scan(&keepID))
-	require.NoError(t, nativeExec(db, "ALTER TABLE "+QuoteIdent(db, TableIrOffsets)+" AUTO_INCREMENT = 1000000"))
-
-	require.NoError(t, ensureUniqueIrOffsetsIndex(db))
-	require.True(t, offsetIndexSatisfies(t, db), "mysql: STATISTICS.EXPRESSION must expose the upgraded index")
-	require.Equal(t, int64(3), countProgram(), "two duplicate rows must be merged")
-	require.Equal(t, globalBefore-2, countAll(), "no unrelated row may be lost by the swap")
-	var keptID int64
-	require.NoError(t, nativeQueryRowContext(db, nil,
-		"SELECT id FROM "+QuoteIdent(db, TableIrOffsets)+
-			" WHERE program_name=? AND start_offset=1 AND (variable_name IS NULL OR variable_name='')", program).Scan(&keptID))
-	require.Equal(t, keepID, keptID, "the smallest id of the duplicate group must survive")
-	require.Error(t, insert(nil, 1), "NULL variable_name must collide with its COALESCE form")
-	require.Equal(t, int64(3), countProgram())
-	require.NoError(t, insert(nil, 5), "distinct offsets must still be accepted")
-	var newID int64
-	require.NoError(t, nativeQueryRowContext(db, nil,
-		"SELECT MAX(id) FROM "+QuoteIdent(db, TableIrOffsets)+" WHERE program_name=? AND start_offset=5", program).Scan(&newID))
-	require.GreaterOrEqual(t, newID, int64(1000000), "the swap must preserve the auto_increment counter")
-
-	// Failure path: a trigger would be lost by CREATE TABLE ... LIKE, so the
-	// upgrade must refuse before changing rows or the index.
-	resetLegacy()
-	require.NoError(t, insert(nil, 1))
-	require.NoError(t, insert(nil, 1))
-	require.NoError(t, insert(nil, 2))
-	require.NoError(t, nativeExec(db, "CREATE TRIGGER pr5647_offsets_guard BEFORE INSERT ON "+QuoteIdent(db, TableIrOffsets)+" FOR EACH ROW SET @pr5647_guard = 1"))
-	beforeFailure := countAll()
-	err := ensureUniqueIrOffsetsIndex(db)
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "trigger")
-	require.False(t, offsetIndexSatisfies(t, db), "a failed upgrade must keep the legacy index")
-	require.Equal(t, beforeFailure, countAll(), "a failed upgrade must keep every row")
-	require.NoError(t, nativeExec(db, "DROP TRIGGER IF EXISTS pr5647_offsets_guard"))
-
-	// With the trigger gone the same rows upgrade cleanly.
-	require.NoError(t, ensureUniqueIrOffsetsIndex(db))
-	require.True(t, offsetIndexSatisfies(t, db))
-	require.Equal(t, beforeFailure-1, countAll())
-
-	// Atomic single-ALTER path: a legacy index with no duplicates is replaced
-	// without copying rows.
-	resetLegacy()
-	require.NoError(t, insert(nil, 1))
-	require.NoError(t, insert(nil, 2))
-	require.NoError(t, insert("named", 1))
-	require.NoError(t, ensureUniqueIrOffsetsIndex(db))
-	require.True(t, offsetIndexSatisfies(t, db))
-	require.Equal(t, int64(3), countProgram())
-
-	for _, name := range []string{irOffsetsUpgradeStage, irOffsetsUpgradeBackup} {
-		var exists int64
-		require.NoError(t, nativeQueryRowContext(db, nil,
-			"SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?", name).Scan(&exists))
-		require.Zero(t, exists, "scratch table %s must not survive a successful upgrade", name)
-	}
-
-	// Post-publish boundary: RENAME makes the new table visible to writers. A
-	// catalog failure here must keep the new table and the backup, never swap
-	// the old table back over writes that already succeeded.
-	resetLegacy()
-	require.NoError(t, insert(nil, 1))
-	require.NoError(t, insert(nil, 1))
-	require.NoError(t, insert(nil, 2))
-	originalProbe := publishedIndexProbe
-	publishedIndexProbe = func(*gorm.DB, string) (map[string]indexProbe, error) {
-		return nil, fmt.Errorf("simulated catalog outage after publish")
-	}
-	t.Cleanup(func() {
-		publishedIndexProbe = originalProbe
-		dropScratch()
-		_ = nativeExec(db, "DELETE FROM "+QuoteIdent(db, TableIrOffsets)+" WHERE program_name=?", program)
-	})
-	err = ensureUniqueIrOffsetsIndex(db)
-	publishedIndexProbe = originalProbe
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "live")
-	require.Contains(t, err.Error(), "could not be re-read")
-
-	// The swap completed: the new table carries the COALESCE index and the
-	// merged rows, and a new write is immediately readable from it.
-	require.True(t, offsetIndexSatisfies(t, db))
-	require.Equal(t, int64(2), countProgram())
-	require.NoError(t, insert(nil, 3))
-	var liveRows int64
-	require.NoError(t, nativeQueryRowContext(db, nil,
-		"SELECT COUNT(*) FROM "+QuoteIdent(db, TableIrOffsets)+" WHERE program_name=? AND start_offset=3", program).Scan(&liveRows))
-	require.Equal(t, int64(1), liveRows)
-
-	// The old table stays as a backup for inspection; it is not swapped back
-	// and not dropped.
-	var backups int64
-	require.NoError(t, nativeQueryRowContext(db, nil,
-		"SELECT COUNT(*) FROM information_schema.TABLES WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME = ?", irOffsetsUpgradeBackup).Scan(&backups))
-	require.Equal(t, int64(1), backups, "a post-publish check failure must retain the backup")
 }

@@ -109,7 +109,7 @@ func offsetVariableQueryWithUnaryPlus(name string, valueID int64, programName st
 // offsetBatchQuery builds one read-mode batch statement. program_name must be
 // the first equality. Putting value_id IN first, or adding ORDER BY id, makes
 // SQLite scan idx_ir_offsets_program_name instead of
-// ux_ir_offsets_program_value_file_range; callers sort by id in memory.
+// ux_ir_offsets_v2_program_value_file_range; callers sort by id in memory.
 func offsetBatchQuery(programName string, valueIDs []int64) (string, []any) {
 	query := nativeOffsetSelect + ` WHERE deleted_at IS NULL`
 	args := make([]any, 0, len(valueIDs)+1)

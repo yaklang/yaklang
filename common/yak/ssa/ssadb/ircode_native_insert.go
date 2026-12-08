@@ -120,7 +120,7 @@ func writeNativeIrCodes(db *gorm.DB, items []*IrCode, batchSize int, sqlite, ups
 				continue
 			}
 			// Match the GORM BeforeSave sanitization on all dialects.
-			sanitizePersistedStrings(item)
+			sanitizeIrCodeRow(item)
 			args = appendModelTimes(args, &item.Model, now, sqlite, upsert)
 			args = appendIrCodeInsertArgs(args, item, sqlite)
 		}

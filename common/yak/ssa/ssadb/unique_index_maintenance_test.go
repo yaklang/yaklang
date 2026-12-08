@@ -51,7 +51,7 @@ func TestUniqueIndexPatch_KeepsDuplicateRows(t *testing.T) {
 		}).Error)
 	}
 
-	require.Error(t, patchIrCodeIndex(db),
+	require.Error(t, ensureIRIndexes(db),
 		"duplicate rows must fail the unique-index migration loudly, not silently")
 
 	var codeCount int64
@@ -64,6 +64,6 @@ func TestUniqueIndexPatch_KeepsDuplicateRows(t *testing.T) {
 
 	require.False(t, uniqueIndexExists(t, db, "ir_codes", "ux_ir_codes_program_code"),
 		"the unique index cannot be created while duplicate rows exist")
-	require.False(t, uniqueIndexExists(t, db, "ir_offsets", "ux_ir_offsets_program_value_file_range"),
+	require.False(t, uniqueIndexExists(t, db, TableIrOffsets, irOffsetsUniqueIndex),
 		"the unique offsets index cannot be created while duplicate rows exist")
 }

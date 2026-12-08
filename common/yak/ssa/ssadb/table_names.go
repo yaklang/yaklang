@@ -13,8 +13,10 @@ const (
 	TableIrNamePool  = "ir_name_pool_v1"
 	TableIrSources   = "ir_sources"
 	TableIrPrograms  = "ir_programs"
-	TableIrOffsets   = "ir_offsets"
-	TableIrTypes     = "ir_types_v2"
+	// TableIrOffsets is the v2 table: versioned table names let a new key shape
+	// ship without an in-place upgrade of an existing store.
+	TableIrOffsets = "ir_offsets_v2"
+	TableIrTypes   = "ir_types_v2"
 
 	TableIrMemObjects = "ir_mem_objects_v1"
 	TableIrMemOps     = "ir_mem_ops_v1"

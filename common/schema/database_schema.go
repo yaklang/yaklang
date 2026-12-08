@@ -246,6 +246,58 @@ func ApplyPatchesChecked(db *gorm.DB, key uint8) error {
 	return errors.Join(errs...)
 }
 
+// DatabaseSchemaVersion gates a schema's migration on a stored integer. A store
+// whose version already equals Current needs no AutoMigrate and no patch: the
+// tables, indexes and column types are exactly what this build writes. Any
+// change to a registered model or patch therefore has to bump Current, or an
+// existing store never receives it.
+type DatabaseSchemaVersion struct {
+	Current int
+	// Read returns the stored version. A store with no version yet returns 0.
+	Read func(db *gorm.DB) (int, error)
+	// Write stores version after a clean migration.
+	Write func(db *gorm.DB, version int) error
+}
+
+var databaseSchemaVersions = map[uint8]*DatabaseSchemaVersion{}
+
+// RegisterDatabaseSchemaVersion installs the version gate for one schema key.
+// Without a gate every open migrates, which is the historical behavior.
+func RegisterDatabaseSchemaVersion(key uint8, version DatabaseSchemaVersion) {
+	if _, ok := databaseSchemas[key]; !ok {
+		panic("Database schema key invalid")
+	}
+	if version.Read == nil || version.Write == nil {
+		return
+	}
+	copy := version
+	databaseSchemaVersions[key] = &copy
+}
+
+// SchemaVersionSatisfied reports whether the store already holds the current
+// schema version. A key without a gate is never satisfied, so its store keeps
+// migrating on every open.
+func SchemaVersionSatisfied(db *gorm.DB, key uint8) (bool, error) {
+	version, ok := databaseSchemaVersions[key]
+	if !ok || db == nil {
+		return false, nil
+	}
+	stored, err := version.Read(db)
+	if err != nil {
+		return false, err
+	}
+	return stored == version.Current, nil
+}
+
+// MarkSchemaVersion records a completed migration for the schema key.
+func MarkSchemaVersion(db *gorm.DB, key uint8) error {
+	version, ok := databaseSchemaVersions[key]
+	if !ok || db == nil {
+		return nil
+	}
+	return version.Write(db, version.Current)
+}
+
 // set from consts package
 func SetGormProjectDatabase(d *gorm.DB) {
 	projectDataBase = d

@@ -67,8 +67,8 @@ func TestOffsetNativeFailureStillReadsLegacySchema(t *testing.T) {
 	SetDB(db)
 	t.Cleanup(func() { SetDB(oldDB); require.NoError(t, db.Close()) })
 	// The old/minimal table lacks timestamps needed by the native reader.
-	require.NoError(t, db.Exec(`CREATE TABLE ir_offsets (id INTEGER PRIMARY KEY, program_name TEXT, value_id INTEGER, variable_name TEXT, file_hash TEXT, start_offset INTEGER, end_offset INTEGER, deleted_at DATETIME)`).Error)
-	require.NoError(t, db.Exec(`INSERT INTO ir_offsets(id,program_name,value_id,variable_name,file_hash,start_offset,end_offset) VALUES(1,?,7,'x','a',10,20)`, t.Name()).Error)
+	require.NoError(t, db.Exec(`CREATE TABLE `+TableIrOffsets+` (id INTEGER PRIMARY KEY, program_name TEXT, value_id INTEGER, variable_name TEXT, file_hash TEXT, start_offset INTEGER, end_offset INTEGER, deleted_at DATETIME)`).Error)
+	require.NoError(t, db.Exec(`INSERT INTO `+TableIrOffsets+`(id,program_name,value_id,variable_name,file_hash,start_offset,end_offset) VALUES(1,?,7,'x','a',10,20)`, t.Name()).Error)
 	count := countGORMReadQueries(db)
 	rows := GetOffsetByVariable("x", 7, t.Name())
 	require.Len(t, rows, 1)
