@@ -198,7 +198,7 @@ func (v *Variable) ForEachUseRange(fn func(*memedit.Range)) {
 	if offsets := v.dbOffsets; offsets != nil {
 		offsets.mu.Lock()
 		if !offsets.hydrated {
-			offsets.hydrated = v.walkDatabaseOffsets(offsets.db, offsets.id, offsets.program, func(r *memedit.Range) {
+			offsets.hydrated = offsets.walkDatabaseOffsets(v.GetName(), func(r *memedit.Range) {
 				v.recordUseRange(r)
 			})
 		}

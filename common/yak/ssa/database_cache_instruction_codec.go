@@ -456,28 +456,13 @@ func (c *ProgramCache) valueFromIrCode(cache *ProgramCache, inst Instruction, ir
 	} else if ir.ObjectParent > 0 && ir.ObjectKey > 0 {
 		anValue.appendOwnerPairIDs(ir.ObjectParent, ir.ObjectKey)
 	}
-	readOnly := cache != nil && cache.program != nil && cache.program.DatabaseKind == ProgramCacheDBRead
-
 	// variable
 	progName := ""
 	if cache != nil && cache.program != nil {
 		progName = applicationProgramName(cache.program)
 	}
 	for _, name := range ir.Variable {
-		var variable *Variable
-		if readOnly {
-			// Dataflow needs the binding, while only source-range queries need
-			// the use locations. Defer the offsets until a caller asks for them.
-			variable = NewVariable(0, name, false, nil).(*Variable)
-			variable.skipPersistOffsets = true
-			variable.dbOffsets = &variableDatabaseOffsets{db: cache.db, id: ir.CodeID, program: progName}
-		} else {
-			if cache != nil && cache.db != nil {
-				variable = getVariableFromDBIn(cache.db, ir.GetIdInt64(), name, progName)
-			} else {
-				variable = GetVariableFromDB(ir.GetIdInt64(), name, progName)
-			}
-		}
+		variable := newDatabaseVariable(cache, ir.CodeID, name, progName)
 		// skipPersistOffsets is true during Assign (suppresses persistAllOffsets
 		// re-persistence). RestoreVariableFinish clears it AFTER Assign so
 		// subsequent AddRange/Assign calls persist offsets normally.

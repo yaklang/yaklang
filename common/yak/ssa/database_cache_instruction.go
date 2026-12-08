@@ -143,6 +143,10 @@ type instructionStore struct {
 	// on a healthy compile; tests use it to prove stale inserts are prevented,
 	// not just recovered.
 	duplicateInsertRetries atomic.Int64
+
+	// A finished callee's side effects remain inputs to callers in the same
+	// batch. Both the TTL worker and explicit mid-build flushes consult this.
+	holdUnitSideEffects atomic.Bool
 }
 
 // instructionPersistRecord is the persisted form of a single instruction save
@@ -245,7 +249,7 @@ func newInstructionStore(
 			dbcache.WithSaveTimeout(saveTime),
 			dbcache.WithName("Instruction"),
 			dbcache.WithSkipEviction(func(inst Instruction) bool {
-				return skipInstructionEviction(inst, store.compileUnitSplit)
+				return store.keepsUnitSideEffect(inst) || skipInstructionEviction(inst, store.compileUnitSplit)
 			}),
 		)
 		// Register settlement callback: unreserveID on ALL terminal paths
@@ -675,6 +679,10 @@ func (s *instructionStore) FlushSaver() {
 	}
 }
 
+func (s *instructionStore) keepsUnitSideEffect(inst Instruction) bool {
+	return s.holdUnitSideEffects.Load() && inst != nil && inst.GetOpcode() == SSAOpcodeSideEffect
+}
+
 func (s *instructionStore) flushCompileUnitWriter(onComplete func()) {
 	if s == nil || s.writer == nil {
 		return
@@ -693,7 +701,7 @@ func (s *instructionStore) flushCompileUnitWriter(onComplete func()) {
 	s.writer.ForEach(func(id int64, inst Instruction) bool {
 		// Body blocks spill only after their scopes were detached. The
 		// flag is set by DetachFinishedFunctionBodyScopes before this flush.
-		if shouldKeepCompileUnitBoundaryResident(inst) && !canSpillFinishedPrivateBlock(inst) && !canSpillFinishedFunctionMember(inst) {
+		if s.keepsUnitSideEffect(inst) || (shouldKeepCompileUnitBoundaryResident(inst) && !canSpillFinishedPrivateBlock(inst) && !canSpillFinishedFunctionMember(inst)) {
 			return true // continue
 		}
 		// A later unit may reload a persisted instruction. It no longer needs

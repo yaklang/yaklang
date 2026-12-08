@@ -532,13 +532,11 @@ func unmarshalExtraInformation(cache *ProgramCache, inst Instruction, ir *ssadb.
 			ret.FreeValues = make(map[*Variable]int64)
 		}
 		progName := ""
-		var prog *Program
 		if cache != nil && cache.program != nil {
-			prog = cache.program
-			progName = prog.GetProgramName()
+			progName = cache.program.GetProgramName()
 		}
 		for k, v := range free_values {
-			variable := getVariableFromDBIn(prog.databaseDB(), v, k, progName)
+			variable := newDatabaseVariable(cache, v, k, progName)
 			RestoreVariableFinish(variable)
 			ret.FreeValues[variable] = v
 		}

@@ -160,13 +160,21 @@ func (r *IrOffset) GetStartAndEndPositions() (*memedit.MemEditor, *memedit.Posit
 	return r.GetStartAndEndPositionsInDB(GetDB())
 }
 func (r *IrOffset) GetStartAndEndPositionsInDB(db *gorm.DB) (*memedit.MemEditor, *memedit.Position, *memedit.Position, error) {
+	return r.ResolvePositions(db, nil)
+}
+
+// ResolvePositions uses the supplied editor for FileHash even if the batch
+// has not written its source row yet. Both paths validate offsets identically.
+func (r *IrOffset) ResolvePositions(db *gorm.DB, editor *memedit.MemEditor) (*memedit.MemEditor, *memedit.Position, *memedit.Position, error) {
 	if r == nil || strings.TrimSpace(r.FileHash) == "" {
 		return nil, nil, nil, ErrSourceRangeAbsent
 	}
-
-	editor, err := GetEditorByHashInDB(db.New(), r.FileHash)
-	if err != nil {
-		return nil, nil, nil, utils.Errorf("GetStartAndEndPositions failed: %v", err)
+	if editor == nil {
+		var err error
+		editor, err = GetEditorByHashInDB(db.New(), r.FileHash)
+		if err != nil {
+			return nil, nil, nil, utils.Errorf("GetStartAndEndPositions failed: %v", err)
+		}
 	}
 	start, startErr := editor.GetSourceBoundaryPosition(int(r.StartOffset))
 	if startErr != nil {
