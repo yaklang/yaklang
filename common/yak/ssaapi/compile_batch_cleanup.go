@@ -35,7 +35,9 @@ func (task compileBatchCleanup) releaseBuiltBodies() {
 	if task.holdSCCIR || task.incremental || task.program == nil || task.program.Cache == nil {
 		return
 	}
-	task.program.DetachFinishedFunctionBodyScopes()
+	// Keep finished body scopes until the batch barrier.  Detaching here made
+	// the surviving scope set depend on goroutine timing; the barrier below
+	// still releases them before the flush.
 	task.program.Cache.FlushCompileUnit("scc")
 	task.program.Cache.FlushInstructionSaver()
 	task.program.ReleasePersistedOrdinaryValues()
