@@ -9,6 +9,7 @@ import (
 	"unicode"
 
 	"github.com/yaklang/yaklang/common/go-funk"
+	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/yak/antlr4yak/yakvm"
 )
 
@@ -642,7 +643,10 @@ func init() {
 				}
 				// method
 				for i := 0; i < typB.NumMethod(); i++ {
-					method := typB.Method(i)
+					method, ok := utils.SafeReflectMethod(typB, i)
+					if !ok {
+						continue
+					}
 					if method.Name == a1 {
 						result = true
 						goto END
@@ -664,7 +668,10 @@ func init() {
 				}
 				// method
 				for i := 0; i < typB.NumMethod(); i++ {
-					method := typB.Method(i)
+					method, ok := utils.SafeReflectMethod(typB, i)
+					if !ok {
+						continue
+					}
 					if method.Name == a1 {
 						result = true
 						goto END

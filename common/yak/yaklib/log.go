@@ -52,6 +52,7 @@ func _fixYakModName(name string) string {
 	}
 }
 
+// YakLogger is the logger a script receives as log.Logger.
 type YakLogger struct {
 	*log.Logger
 	SetLevel func(string) *golog.Logger

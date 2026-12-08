@@ -519,7 +519,13 @@ func (prog *Program) handlerType(typ reflect.Type, level int) Type {
 		methods := make(map[string]*Function, typ.NumMethod()+pTyp.NumMethod())
 		handlerMethod := func(typ reflect.Type) {
 			for i := 0; i < typ.NumMethod(); i++ {
-				method := typ.Method(i)
+				// Reflect-pruned builds keep the method count but drop the type
+				// metadata of non-allowlisted methods: skip them instead of
+				// panicking while building the extern type method table.
+				method, ok := utils.SafeReflectMethod(typ, i)
+				if !ok {
+					continue
+				}
 				funTyp := prog.CoverReflectFunctionType(method.Type, level)
 				if isInterface {
 					funTyp.Parameter = utils.InsertSliceItem(funTyp.Parameter, ret, 0)
