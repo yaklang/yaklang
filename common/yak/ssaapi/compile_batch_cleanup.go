@@ -49,6 +49,13 @@ func (task compileBatchCleanup) releaseBuiltBodies() {
 
 func (task compileBatchCleanup) run() error {
 	if task.structScan {
+		// Finish entry functions only after every unit body of this batch has
+		// been built.  The old path finished before executeCompileUnitBatch
+		// when len(batches)==1, which made ssa-compile and code-scan build in
+		// different orders.
+		if task.batchCount == 1 {
+			task.program.Finish()
+		}
 		index := &structResidentOpcodeIndex{prog: task.program}
 		for _, unit := range task.batch.units {
 			if unit != nil {

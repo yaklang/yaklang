@@ -634,12 +634,6 @@ func (c *Config) parseProjectWithFSUnits(
 		if c.isStop() {
 			return nil, ErrContextCancel
 		}
-		// A single-batch project has no future declarations to add to the
-		// application entry functions. Finish their lazy top-level work before
-		// the struct scan observes resident instructions.
-		if structScanOn && len(batches) == 1 {
-			prog.Finish()
-		}
 		if structScanOn && structProgAPI == nil {
 			structProgAPI = NewProgram(prog, c)
 		}

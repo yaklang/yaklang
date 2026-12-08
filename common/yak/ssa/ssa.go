@@ -242,14 +242,14 @@ type ReExportInfo struct {
 
 // both instruction and value
 type Program struct {
-	mapsOnce             sync.Once
-	memFactOnce          sync.Once
-	fallbackMemFacts     *MemFactStore
-	variableRanges       *utils.SafeMapWithKey[*memedit.MemEditor, *utils.SafeMapWithKey[variableRangePosition, *memedit.Range]]
+	mapsOnce         sync.Once
+	memFactOnce      sync.Once
+	fallbackMemFacts *MemFactStore
+	variableRanges   *utils.SafeMapWithKey[*memedit.MemEditor, *utils.SafeMapWithKey[variableRangePosition, *memedit.Range]]
 	// keyConsts shares one detached constant per key text across every resident
 	// ObjectType; see Program.DetachObjectTypeKeys.
-	keyConsts  map[any]*ConstInst
-	keyConstMu sync.Mutex
+	keyConsts            map[any]*ConstInst
+	keyConstMu           sync.Mutex
 	compileDiagnosticsMu sync.Mutex
 	compileDiagnostics   CompileDiagnostics
 	// project
@@ -295,6 +295,12 @@ type Program struct {
 	// import-cycle guards, include ATN pools) so all caches are reclaimed
 	// when the Program is garbage collected.
 	AnalysisCache sync.Map
+
+	// placeholderConstants interns range-less placeholder constants across all
+	// builders of this program.  Builder-local pools lost the key constants
+	// whenever a long-lived function's builder was recreated, which persisted
+	// duplicate Const rows for the same imported export name.
+	placeholderConstants atomic.Pointer[utils.SafeMapWithKey[placeholderConstantKey, placeholderConstant]]
 
 	// TODO: this four map should need????!
 	editorStackMu sync.RWMutex

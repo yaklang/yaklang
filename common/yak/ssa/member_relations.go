@@ -228,8 +228,21 @@ func BindMemberRelation(object, member Value, key Value) {
 	if utils.IsNil(object) || utils.IsNil(member) || utils.IsNil(key) {
 		return
 	}
-	if bound, ok := GetLatestMemberByKeyString(object, GetKeyString(key)); ok && !utils.IsNil(bound) && bound.GetId() == member.GetId() {
+	want := GetKeyString(key)
+	if bound, ok := GetLatestMemberByKeyString(object, want); ok && !utils.IsNil(bound) && bound.GetId() == member.GetId() {
 		return
+	}
+	// Reuse the key constant already attached to this object.  A fresh
+	// placeholder for every binding produced duplicate Const rows whenever a
+	// function builder was recreated after eviction; held mode reused one
+	// builder and did not.
+	if want != "" {
+		for _, pair := range object.GetMemberPairs() {
+			if !utils.IsNil(pair.Key) && GetKeyString(pair.Key) == want {
+				key = pair.Key
+				break
+			}
+		}
 	}
 	object.AddMember(key, member)
 	member.AddObjectKeyPair(object, key)

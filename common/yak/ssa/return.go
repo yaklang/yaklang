@@ -154,7 +154,9 @@ func (b *FunctionBuilder) fixupParameterWithThis() {
 
 // Finish current function builder
 func (b *FunctionBuilder) Finish() {
-	defer b.placeholderConstants.Store(nil)
+	if b.Function == nil || b.Function.GetName() != string(VirtualFunctionName) {
+		defer b.placeholderConstants.Store(nil)
+	}
 	b.fixupParameterWithThis()
 
 	for _, fun := range b.MarkedFunctions {

@@ -191,6 +191,12 @@ func (prog *Program) detachFinishedBodyScopes() {
 			if isLiveContainerFunction(fn) {
 				return
 			}
+			if fn.GetName() == string(VirtualFunctionName) {
+				// @virtual owns the shared placeholder constants used to bind
+				// imported exports.  Detaching it lets the next unit recreate
+				// the builder and emit duplicate Const rows for the same key.
+				return
+			}
 			clearFunctionBodyScopes(p, fn)
 			fn.bodyScopesDetached = true
 			fn.builder = nil
@@ -224,6 +230,13 @@ func releaseProgramOrdinaryValues(prog *Program, bodyBlocks map[*instructionStor
 	visitedScopes := map[*ScopeInstance]struct{}{}
 	prog.forEachFunction(func(fn *Function) {
 		if fn == nil || fn.IsExtern() {
+			return
+		}
+		if fn.GetName() == string(VirtualFunctionName) {
+			// Keep the @virtual builder and its placeholder pool for the whole
+			// compile.  Recreating them made later batches emit duplicate Const
+			// rows for the same imported export key.
+			released += releaseFunctionScopeOrdinaryValues(prog, fn, visitedScopes, reload)
 			return
 		}
 		// A Go package function stays unfinished until the program closes, because
