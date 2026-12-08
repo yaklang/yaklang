@@ -415,7 +415,15 @@ func (c *ProgramCache) SaveToDatabase(cb ...func(int)) error {
 	if err == nil && c.program != nil && c.program.compileConfig != nil {
 		ctx := c.program.compileConfig.GetContext()
 		if shard := ssadb.ProgramShardFromContext(ctx, progName); shard != nil {
+			// Publish seals the shard and flips the program row to finished in
+			// the same transaction that exposes the new generation.
 			err = shard.Publish(ctx, c.program.GetIrProgram())
+		} else if progName != "" {
+			// Without a shard the row is the only generation marker. Flip it
+			// last: an interrupted compile must stay identifiable as compiling.
+			if stateErr := ssadb.UpdateProgramCompileState(progName, ssadb.CompileStateFinished); stateErr != nil {
+				log.Errorf("[ssa-ir-cache-save] program=%s mark compile finished failed: %v", progName, stateErr)
+			}
 		}
 	}
 	log.Infof("[ssa-ir-cache-save] program=%s SaveToDatabase finished, err=%v", progName, err)

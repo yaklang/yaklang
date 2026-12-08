@@ -280,6 +280,10 @@ func (s *ProgramShard) Publish(ctx context.Context, row *IrProgram) error {
 			row.Model = old.Model
 		}
 		row.IrDBPath = s.relative
+		// The new generation replaces the old one in the same transaction.
+		// Only after the shard file is sealed and linked may a reader treat
+		// the program as complete.
+		row.CompileState = string(CompileStateFinished)
 		if err := ctx.Err(); err != nil {
 			return err
 		}
