@@ -373,13 +373,16 @@ func Lift(ctx context.Context, path string, options ...Option) (*Result, error) 
 			return nil, err
 		}
 	}
-	if settings.Callees && settings.Function != "" {
-		if err := expandCallees(ctx, artifact, parsed); err != nil {
+	// Expand the class scope before the callees: the class methods pulled in
+	// here call helpers that observe the same object (profiler start-up, key
+	// detail), and those helpers only join when their caller is present.
+	if settings.ClassScope && settings.Function != "" {
+		if err := expandClassScope(ctx, artifact, settings.Function, settings.ClassScopeLimit, parsed); err != nil {
 			return nil, err
 		}
 	}
-	if settings.ClassScope && settings.Function != "" {
-		if err := expandClassScope(ctx, artifact, settings.Function, settings.ClassScopeLimit, parsed); err != nil {
+	if settings.Callees && settings.Function != "" {
+		if err := expandCallees(ctx, artifact, parsed); err != nil {
 			return nil, err
 		}
 	}

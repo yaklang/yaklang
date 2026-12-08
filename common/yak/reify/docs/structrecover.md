@@ -513,6 +513,22 @@ C++ 修改名给出类作用域（`_ZN4node11Environment6GetNowEv` 的类是
   时使用；不在表内的偏移保持 `field_<offset>`。成员表的宽度是类布局的
   宽度，不是单次访问的宽度。超过 3272 字节的访问是通过成员指针折进来的
   嵌套访问，不是成员，直接丢弃。
+- 自由函数把类当作对象指针接收时，参数类型在 mangled 名字里：
+  `_ZN4node8profiler14StartProfilersEPNS_11EnvironmentE` 的 `arg0` 是
+  `node::Environment *`。类作用域把它收进来，参数视图按同一个类合并，
+  它的字段访问就是类的真实成员访问。`Obj::init` 调用
+  `initObj(Obj*)` 的样本从 1 个字段（24 字节只有 `field_0`）变成
+  0/8/16 三个 8 字节成员。引用参数（`T&`）不当作对象指针。
+- `--callers` 也解析间接和虚调用：目标地址出现在 `_ZTV`/`_ZTC` 表里时，
+  它的槽偏移就是调用点的 `call *disp(%reg)` 位移；寄存器调用
+  （`call *%rax`）要求前一条 `mov (%object), %reg` 加载 vtable 指针，
+  避免把 `_start` 的 `__libc_start_main` 间接调用当成虚调用。仍然只
+  展开一层。槽偏移会被无关 vtable 复用，结果是证据不是证明。
+- C 结构体赋值会编译成 `movups`。SIMD store 现在对 C 也记录，按 8 字节
+  机器字拆开；`memOpFlagVector` 标记这些字段，`splitOverlaps`/
+  `foldArrays`/字节拆分都跳过它们，`struct stat` 归一化先丢掉 vector
+  字段再匹配。`Pair` 拷贝（`gcc -O2`，4 条 `movups`）得到 32 字节
+  0/8/16/24 四个 8 字节成员，208 字节 `struct stat` 布局不变。
 - 不同类的视图不合并；同一偏移在两类都有真实访问时各自保留（`Environment`
   的 208 是 `isolate_data_`，Heap 的 208 保持 `field_208`）。
 - 类视图不按形状并入其它视图（帧本地、全局、参数）。否则
@@ -537,10 +553,14 @@ C++ 修改名给出类作用域（`_ZN4node11Environment6GetNowEv` 的类是
 构造函数和常量成员函数是最大的一步：构造函数写 `hash_to_module_map`、
 `evp_md_cache`、`env_vars_` 等初始化字段；常量方法（如
 `CheckUnsettledTopLevelAwait`）观察 `principal_realm_` 等成员。SIMD 零填充
-补上 2008–2023 的四个计数器，参数地址补上 1960/2264/2584/2672。剩下 4 个
-顶层成员没有证据：`1784`、`1864`（只在 `StartProfilers`/`GetEcKeyDetail`
-里访问，当前函数集合没有它们）、`2444`（反汇编里没有 Environment 方法
-访问）、`2584`（析构函数把地址存进另一个栈槽后再用，参数解析没有连到）。
+补上 2008–2023 的四个计数器，参数地址补上 1960/2264/2672。`2444`
+（`request_waiting_`）和 `2584`（`extra_linked_bindings_mutex_`）原先只是
+成员表缺项，补表后由真实访问命名；`2584` 不是“地址先存栈槽”问题，析构
+函数里 `lea 0xa18(%rbx)` 的地址取用已经连上。`1784`/`1864`
+（`cpu_prof_interval_`/`heap_prof_interval_`）只在 `StartProfilers`
+（自由函数，`Environment*` 参数）和 `GetEcKeyDetail` 里访问；类作用域现在
+按参数类型把 `StartProfilers` 收进来，node 复验待跑（本轮受内存约束）。
+当前一次 node 运行是 101 字段/100 命名（新增 2444、2584）。
 偏移 0 是 `node::MemoryRetainer` 基类子对象，保持 `field_0`。偏移 2020 现在
 同时出现在类布局（`trace_promise_id_counter_`）和一个 2648 字节 `fragment`
 里；fragment 保留不同取值 `this` 的其它观测偏移。

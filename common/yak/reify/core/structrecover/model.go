@@ -74,6 +74,10 @@ type Field struct {
 	// tally.
 	unsignedHits int
 	signedHits   int
+	// vector marks a field written by a SIMD move. A C struct copy has no
+	// member table, so the field is real evidence; a known ABI layout (struct
+	// stat) drops it before normalizing the scalar member table.
+	vector bool
 }
 
 // End returns the first byte after the field. An array field stores the

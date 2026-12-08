@@ -19,19 +19,34 @@ func refine(structs []*Struct, pointerSize int64) {
 		// An interior-only view observed in a method body is a partial object:
 		// keep its observed offsets instead of trimming them into an array base.
 		partial := candidate.methodClass != "" && !candidate.Interior && len(candidate.Fields) > 0 && candidate.Fields[0].Offset > 0
-		if candidate.class == "" && !candidate.Fragment && !partial {
+		// A C struct copy is a run of machine words with no member table. Keep
+		// the words separate: folding them into an array hides the members a
+		// known ABI layout (struct stat) declares, and the normalization drops
+		// the vector words before it matches.
+		hasVector := false
+		for _, field := range candidate.Fields {
+			if field.vector {
+				hasVector = true
+				break
+			}
+		}
+		if candidate.class == "" && !candidate.Fragment && !partial && !hasVector {
 			candidate.Fields = trimArrayBase(candidate.Fields, pointerSize)
 		}
-		candidate.Fields = splitOverlaps(candidate.Fields)
+		if !hasVector {
+			candidate.Fields = splitOverlaps(candidate.Fields)
+		}
 		// Folding a run into an array hides the member boundaries a class
 		// layout proves: three members of one width are three members, not an
 		// array, even when their offsets are adjacent. A fragment keeps its
 		// observed offsets for the same reason.
-		if candidate.class == "" && !candidate.Fragment && !partial {
+		if candidate.class == "" && !candidate.Fragment && !partial && !hasVector {
 			candidate.Fields = foldArrays(candidate.Fields)
 		}
-		candidate.Fields = splitTrailingByteArrays(candidate.Fields)
-		candidate.Fields = splitByteRuns(candidate.Fields)
+		if !hasVector {
+			candidate.Fields = splitTrailingByteArrays(candidate.Fields)
+			candidate.Fields = splitByteRuns(candidate.Fields)
+		}
 		candidate.Union = candidate.Union || overlapping(candidate.Fields) || len(candidate.UnionMembers) > 0
 		for index := range candidate.Fields {
 			field := &candidate.Fields[index]
