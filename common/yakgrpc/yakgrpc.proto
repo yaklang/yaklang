@@ -644,6 +644,8 @@ service Yak {
   rpc QueryProjectDetail(QueryProjectDetailRequest) returns (ProjectDescription);
   rpc GetTemporaryProject(Empty) returns (ProjectDescription); // deprecated 
   rpc GetTemporaryProjectEx(GetTemporaryProjectExRequest) returns (ProjectDescription);
+  // 将临时项目另存为一个新项目（复制数据库，临时项目保持不变）
+  rpc SaveTemporaryProjectAsProject(SaveTemporaryProjectAsProjectRequest) returns (ProjectDescription);
 
   // 导入导出项目，带密码，带进度
   rpc ExportProject(ExportProjectRequest) returns (stream ProjectIOProgress);
@@ -11129,4 +11131,13 @@ message DeleteAIWorkSpaceRequest {
   // KeepAISessions keeps the AI sessions bound to the removed workspaces.
   // Defaults to false: those sessions are deleted together with the workspace.
   bool KeepAISessions = 2;
+}
+
+message SaveTemporaryProjectAsProjectRequest {
+  string Type = 1;          // "project"(yakit) | "ssa_project"(irify)，默认 project
+  int64 Id = 2;             // 可选；非 0 时必须指向该 Type 下的临时项目
+  string ProjectName = 3;   // 新项目名，必填
+  string Description = 4;
+  int64 FolderId = 5;
+  int64 ChildFolderId = 6;
 }
