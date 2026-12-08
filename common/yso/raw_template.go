@@ -1,7 +1,6 @@
 package yso
 
 import (
-	"bytes"
 	crand "crypto/rand"
 	"encoding/binary"
 	"fmt"
@@ -12,13 +11,6 @@ import (
 	"github.com/yaklang/javajive/classparser/classfilebuilder"
 	"github.com/yaklang/yaklang/common/yserx"
 )
-
-var javaSerialMagic = []byte{0xac, 0xed, 0x00, 0x05}
-
-// rawJavaObject is used only for templates that yserx cannot parse (C3P0).
-type rawJavaObject struct{ stream []byte }
-
-func (r *rawJavaObject) Marshal(*yserx.MarshalContext) []byte { return r.stream }
 
 // modifiedString reuses javajive's public modified-UTF-8 codec. Validate first:
 // converting an invalid Go string to UTF-16 would otherwise silently lose data.
@@ -78,79 +70,9 @@ func replaceTemplateValues(s string, replacements []templateReplacement) (string
 	return replaced, names, nil
 }
 
-func replaceTemplateString(s string, replacements []templateReplacement) ([]byte, bool, error) {
-	replaced, names, err := replaceTemplateValues(s, replacements)
-	if err != nil || len(names) == 0 {
-		return nil, false, err
-	}
-	b, err := modifiedString(replaced, strings.Join(names, ","))
-	if err != nil {
-		return nil, true, err
-	}
-	return b, true, nil
-}
-
-// patchTaggedStrings is a constrained fallback for the shipped C3P0 templates,
-// not a general serialization parser. Consume whole TC_STRING frames from left
-// to right, so tag-like bytes inside their content are never treated as tags.
-// Class-file constants are deliberately handled by the class parser instead.
-func patchTaggedStrings(tpl []byte, replacements []templateReplacement) ([]byte, error) {
-	var out bytes.Buffer
-	found := make(map[string]bool)
-	for i := 0; i < len(tpl); {
-		if tpl[i] != yserx.TC_STRING || i+3 > len(tpl) {
-			out.WriteByte(tpl[i])
-			i++
-			continue
-		}
-		n := int(binary.BigEndian.Uint16(tpl[i+1 : i+3]))
-		end := i + 3 + n
-		if end > len(tpl) {
-			out.WriteByte(tpl[i])
-			i++
-			continue
-		}
-		s := string(tpl[i+3 : end])
-		b, changed, e := replaceTemplateString(s, replacements)
-		if e != nil {
-			return nil, e
-		}
-		if changed {
-			for _, r := range replacements {
-				if strings.Contains(s, r.marker) {
-					found[r.marker] = true
-				}
-			}
-			out.WriteByte(yserx.TC_STRING)
-			out.Write(yserx.IntTo2Bytes(len(b)))
-			out.Write(b)
-		} else {
-			out.Write(tpl[i:end])
-		}
-		i = end
-	}
-	for _, r := range replacements {
-		if !found[r.marker] {
-			return nil, fmt.Errorf("parameter %s: placeholder %s not found", r.parameter, r.marker)
-		}
-	}
-	return out.Bytes(), nil
-}
-
-func patchTCStringPlaceholder(tpl []byte, placeholder string, value []byte) ([]byte, error) {
-	return patchTaggedStrings(tpl, []templateReplacement{{placeholder, string(value), placeholder}})
-}
-
-func patchTemplateRaw(tpl []byte, params map[string]string, args []*ParamConfig, defaultParam string) ([]byte, error) {
-	r, e := templateReplacements(params, args, defaultParam)
-	if e != nil {
-		return nil, e
-	}
-	return patchTaggedStrings(tpl, r)
-}
-
-// generateRawTemplateGadget retains the config entry point, but prefers parsed
-// objects. Only unparseable templates use the constrained raw fallback.
+// generateRawTemplateGadget produces a gadget through structured objects. Every
+// shipped template must parse with the known layout policy; a parse failure is
+// reported instead of falling back to byte scanning.
 func generateRawTemplateGadget(gadgetName string, cfg *GadgetConfig, template []byte, params map[string]string, args []*ParamConfig, defaultParam string) (*JavaObject, error) {
 	if gadgetName == "Jython" {
 		if _, ok := params["name"]; ok {
@@ -175,19 +97,9 @@ func generateRawTemplateGadget(gadgetName string, cfg *GadgetConfig, template []
 			return nil, e
 		}
 	}
-	objs, parseErr := yserx.ParseJavaSerialized(template)
+	objs, parseErr := parseKnownTemplate(template)
 	if parseErr != nil {
-		if name != "" {
-			return nil, fmt.Errorf("randomize-name requires a parseable template: %w", parseErr)
-		}
-		patched, e := patchTaggedStrings(template, replacements)
-		if e != nil {
-			return nil, e
-		}
-		if !bytes.HasPrefix(patched, javaSerialMagic) {
-			return nil, fmt.Errorf("invalid raw template for %s", gadgetName)
-		}
-		return verboseWrapper(&rawJavaObject{stream: patched[4:]}, AllGadgets[GadgetType(gadgetName)]), nil
+		return nil, parseErr
 	}
 	if len(objs) == 0 {
 		return nil, fmt.Errorf("empty template")

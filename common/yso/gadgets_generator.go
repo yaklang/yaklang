@@ -1,7 +1,6 @@
 package yso
 
 import (
-	"bytes"
 	"encoding/base64"
 	"errors"
 	"fmt"
@@ -230,21 +229,12 @@ func GenerateGadget(name string, opts ...any) (*JavaObject, error) {
 		if !ok {
 			return nil, utils.Errorf("not found transform chain function: `%s`", funName)
 		}
-		if cfg.RawTemplate {
+		if useKnownTemplateGenerator(gadgetName, cfg) {
 			return generateRawTemplateGadget(gadgetName, cfg, template, params, funMap.Args, defaultParam)
 		}
-		objs, err := yserx.ParseJavaSerialized(template)
+		objs, err := parseKnownTemplate(template)
 		if err != nil {
-			// 一些链（典型如 C3P0）的 writeObject 数据里带 TC_BLOCKDATA，yserx 暂不支持，
-			// 但模板本身是合法序列化流且占位符位于 TC_STRING 内，可退回字节级替换。
-			patched, patchErr := patchTemplateRaw(template, params, funMap.Args, defaultParam)
-			if patchErr != nil {
-				return nil, utils.Errorf("parse gadget failed: %v; raw patch failed: %v", err, patchErr)
-			}
-			if len(patched) <= len(javaSerialMagic) || !bytes.Equal(patched[:len(javaSerialMagic)], javaSerialMagic) {
-				return nil, utils.Errorf("invalid raw template for %s", gadgetName)
-			}
-			return verboseWrapper(&rawJavaObject{stream: patched[len(javaSerialMagic):]}, AllGadgets[GadgetType(gadgetName)]), nil
+			return nil, err
 		}
 		if len(objs) <= 0 {
 			return nil, utils.Error("parse gadget error")
@@ -286,7 +276,7 @@ func GenerateGadget(name string, opts ...any) (*JavaObject, error) {
 	} else {
 		template := cfg.Template
 		if cfg.ReferenceFun == "" {
-			objs, err := yserx.ParseJavaSerialized(template)
+			objs, err := parseKnownTemplate(template)
 			if err != nil {
 				return nil, err
 			}
@@ -300,21 +290,12 @@ func GenerateGadget(name string, opts ...any) (*JavaObject, error) {
 		if !ok {
 			return nil, utils.Errorf("config.yaml has error, not found transform chain function: `%s`", cfg.ReferenceFun)
 		}
-		if cfg.RawTemplate {
+		if useKnownTemplateGenerator(gadgetName, cfg) {
 			return generateRawTemplateGadget(gadgetName, cfg, template, params, funMap.Args, defaultParam)
 		}
-		objs, err := yserx.ParseJavaSerialized(template)
+		objs, err := parseKnownTemplate(template)
 		if err != nil {
-			// 一些链（典型如 C3P0）的 writeObject 数据里带 TC_BLOCKDATA，yserx 暂不支持，
-			// 但模板本身是合法序列化流且占位符位于 TC_STRING 内，可退回字节级替换。
-			patched, patchErr := patchTemplateRaw(template, params, funMap.Args, defaultParam)
-			if patchErr != nil {
-				return nil, utils.Errorf("parse gadget failed: %v; raw patch failed: %v", err, patchErr)
-			}
-			if len(patched) <= len(javaSerialMagic) || !bytes.Equal(patched[:len(javaSerialMagic)], javaSerialMagic) {
-				return nil, utils.Errorf("invalid raw template for %s", gadgetName)
-			}
-			return verboseWrapper(&rawJavaObject{stream: patched[len(javaSerialMagic):]}, AllGadgets[GadgetType(gadgetName)]), nil
+			return nil, err
 		}
 		if len(objs) <= 0 {
 			return nil, utils.Error("parse gadget error")
@@ -374,7 +355,7 @@ func GenerateTemplateImplGadget(name string, opts ...GenClassOptionFun) (*JavaOb
 	//if err != nil {
 	//	return nil, err
 	//}
-	objs, err := yserx.ParseJavaSerialized(cfg.Template)
+	objs, err := parseKnownTemplate(cfg.Template)
 	if err != nil {
 		return nil, err
 	}
