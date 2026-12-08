@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"go/ast"
 	"go/token"
+	"os"
 	"reflect"
 	"runtime"
 	"sort"
@@ -18,6 +19,7 @@ import (
 	"github.com/yaklang/yaklang/common/yak/antlr4yak"
 	"github.com/yaklang/yaklang/common/yak/yakdoc"
 	"github.com/yaklang/yaklang/common/yakdocument"
+	"github.com/yaklang/yaklang/tools/reflect-prune-link/linkfilter"
 )
 
 var globalBanner = "__GLOBAL__"
@@ -180,11 +182,96 @@ func GetMethodFuncDeclFromAST(pkg *ast.Package, libName, structName, methodName,
 	return funcDecl
 }
 
+// ReflectAllowlistEnvVar names the environment variable that enables
+// same-source keep-allowlist filtering of the generated documentation.
+//
+// It points at a `tools/reflect-prune-link/keep_allowlist.txt`-formatted file.
+// The default release pipeline (`REFLECT_PRUNE_PROFILE=tier2`) leaves it unset,
+// so stock documentation stays byte-for-byte identical.
+const ReflectAllowlistEnvVar = "YAK_DOC_REFLECT_ALLOWLIST"
+
+// DocumentHelperOptions configures documentation generation.
+type DocumentHelperOptions struct {
+	// ReflectAllowlist filters the reflected method surface so the generated
+	// documentation (doc.gob.zst, Web docs, IDE autocomplete, AI library
+	// selection) matches the shipped reflect-pruned binary exactly.
+	//
+	// A nil allowlist means "no filtering": the stock, unpruned behaviour.
+	ReflectAllowlist *linkfilter.ReflectAllowlist
+}
+
+// DefaultReflectAllowlist loads the keep allowlist referenced by
+// ReflectAllowlistEnvVar. An unset/empty variable (or an unreadable file)
+// disables filtering, so the default toolchain behaviour is never changed by
+// accident.
+func DefaultReflectAllowlist() *linkfilter.ReflectAllowlist {
+	path := strings.TrimSpace(os.Getenv(ReflectAllowlistEnvVar))
+	if path == "" {
+		return nil
+	}
+	allowlist, err := linkfilter.LoadReflectAllowlist(path)
+	if err != nil {
+		log.Warnf("failed to load %s=%q; documentation will not be reflect-filtered: %v", ReflectAllowlistEnvVar, path, err)
+		return nil
+	}
+	return allowlist
+}
+
+// DefaultDocumentHelperOptions returns the options implied by the environment.
+func DefaultDocumentHelperOptions() DocumentHelperOptions {
+	return DocumentHelperOptions{ReflectAllowlist: DefaultReflectAllowlist()}
+}
+
+// EngineToDocumentHelperWithVerboseInfo documents every registered script
+// global of engine. It honours ReflectAllowlistEnvVar when set.
 func EngineToDocumentHelperWithVerboseInfo(engine *antlr4yak.Engine) *yakdoc.DocumentHelper {
 	return DocumentHelperWithVerboseInfo(engine.GetFntable())
 }
 
+// EngineToDocumentHelperWithOptions documents engine's script globals with
+// explicit options (e.g. a keep allowlist loaded from a specific file).
+func EngineToDocumentHelperWithOptions(engine *antlr4yak.Engine, opts DocumentHelperOptions) *yakdoc.DocumentHelper {
+	return DocumentHelperWithOptions(engine.GetFntable(), opts)
+}
+
+// EngineToDocumentHelperWithAllowlist documents engine's script globals with
+// the given keep rules, keeping doc.gob.zst aligned with an
+// `-profile allowlist` release binary.
+func EngineToDocumentHelperWithAllowlist(engine *antlr4yak.Engine, rules []linkfilter.KeepRule) *yakdoc.DocumentHelper {
+	return EngineToDocumentHelperWithOptions(engine, DocumentHelperOptions{
+		ReflectAllowlist: linkfilter.NewReflectAllowlist(rules),
+	})
+}
+
+// DocumentHelperWithVerboseInfo documents funcMap. It honours
+// ReflectAllowlistEnvVar when set.
 func DocumentHelperWithVerboseInfo(funcMap map[string]any) *yakdoc.DocumentHelper {
+	return DocumentHelperWithOptions(funcMap, DefaultDocumentHelperOptions())
+}
+
+// DocumentHelperWithAllowlist documents funcMap with the given keep rules.
+func DocumentHelperWithAllowlist(funcMap map[string]any, rules []linkfilter.KeepRule) *yakdoc.DocumentHelper {
+	return DocumentHelperWithOptions(funcMap, DocumentHelperOptions{
+		ReflectAllowlist: linkfilter.NewReflectAllowlist(rules),
+	})
+}
+
+// DocumentHelperWithOptions documents funcMap, optionally filtered by a
+// reflect-prune keep allowlist.
+//
+// When a filter is active, the documented surface mirrors the shipped
+// `-profile allowlist` binary:
+//
+//   - every exported struct field is still documented (field access works in
+//     an allowlist-pruned binary);
+//   - methods of allowlisted types are documented normally;
+//   - methods of non-allowlisted concrete types are skipped entirely, and their
+//     signatures are NOT traversed (which would pull in more internal types);
+//   - interface methods are always documented (Go's linker never prunes them);
+//   - package-level library functions (str.ToUpper, http.Get, ssa.Parse, ...)
+//     are always documented (they are direct func values, never pruned).
+func DocumentHelperWithOptions(funcMap map[string]any, opts DocumentHelperOptions) *yakdoc.DocumentHelper {
+	reflectAllowlist := opts.ReflectAllowlist
 	helper := &yakdoc.DocumentHelper{
 		Libs:          make(map[string]*yakdoc.ScriptLib),
 		Functions:     make(map[string]*yakdoc.FuncDecl),
@@ -443,8 +530,27 @@ func DocumentHelperWithVerboseInfo(funcMap map[string]any) *yakdoc.DocumentHelpe
 		}
 
 		// 获取方法与文档
+		//
+		// Same-source allowlist filtering: a non-allowlisted concrete type has its
+		// reflect-only methods pruned by the release linker, so documenting them
+		// (and recursing into their signatures) would advertise methods that fail
+		// at runtime with "no such field or method". Exported fields still work in
+		// an allowlist-pruned binary, so they keep being documented above.
+		if reflectAllowlist != nil && !reflectAllowlist.AllowsReflectType(typ) {
+			if len(lib.Instances) > 0 || len(lib.Functions) > 0 {
+				helper.StructMethods[pkgPathName] = lib
+			}
+			continue
+		}
 		for i := 0; i < typ.NumMethod(); i++ {
-			method := typ.Method(i)
+			// Release binaries may be linked with reflect-pruning: non-allowlisted
+			// methods keep their NumMethod slot but lose their type metadata, so
+			// typ.Method(i) can panic. Skip such methods instead of aborting the
+			// whole documentation dump.
+			method, available := utils.SafeReflectMethod(typ, i)
+			if !available {
+				continue
+			}
 			methodName := method.Name
 			// 对于方法中的参数和返回值，需要递归再获取类型
 			for _, newTyp := range getTypeFromReflectFunctionType(method.Type, 0) {
@@ -543,10 +649,10 @@ func DocumentHelperWithVerboseInfo(funcMap map[string]any) *yakdoc.DocumentHelpe
 								if !field.Anonymous {
 									continue
 								}
-								m, ok := fieldTyp.MethodByName(methodName)
+								m, ok := utils.SafeReflectTypeMethodByName(fieldTyp, methodName)
 								if !ok {
 									ptrFieldTyp := reflect.PointerTo(fieldTyp)
-									m, ok = ptrFieldTyp.MethodByName(methodName)
+									m, ok = utils.SafeReflectTypeMethodByName(ptrFieldTyp, methodName)
 									if !ok {
 										continue
 									} else {

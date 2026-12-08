@@ -4,6 +4,8 @@ import (
 	"reflect"
 	"sync"
 	"sync/atomic"
+
+	"github.com/yaklang/yaklang/common/utils"
 )
 
 const nativeMethodTypeLimit = 256
@@ -25,7 +27,10 @@ func nativeMethodByName(receiver reflect.Value, name string) reflect.Value {
 		for {
 			n := nativeMethodTypeCount.Load()
 			if n >= nativeMethodTypeLimit {
-				return receiver.MethodByName(name)
+				// MethodByName panics for reflect-pruned methods, so use the
+				// recover-guarded helper and degrade to "method unavailable".
+				mv, _ := utils.SafeReflectMethodByName(receiver, name)
+				return mv
 			}
 			if nativeMethodTypeCount.CompareAndSwap(n, n+1) {
 				break
@@ -33,7 +38,13 @@ func nativeMethodByName(receiver reflect.Value, name string) reflect.Value {
 		}
 		methods := make(map[string]int, typ.NumMethod())
 		for i := 0; i < typ.NumMethod(); i++ {
-			method := typ.Method(i)
+			// A release binary linked with reflect-pruning retains the method
+			// count but removes non-allowlisted method bodies. Skip those
+			// gracefully: struct fields and retained methods keep working.
+			method, ok := utils.SafeReflectMethod(typ, i)
+			if !ok {
+				continue
+			}
 			methods[method.Name] = method.Index
 		}
 		var loaded bool

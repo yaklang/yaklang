@@ -17,6 +17,7 @@ type RefEntry struct {
 	CoordY        float64
 }
 
+// RefMap maps snapshot ref ids to the DOM entries of one page snapshot.
 type RefMap struct {
 	mu      sync.RWMutex
 	refs    map[string]*RefEntry

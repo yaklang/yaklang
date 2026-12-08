@@ -33,6 +33,7 @@ import (
 	"fmt"
 	"os"
 	"reflect"
+	"runtime"
 	"runtime/debug"
 	"sort"
 	"strings"
@@ -40,6 +41,7 @@ import (
 
 	"github.com/yaklang/goja"
 	"github.com/yaklang/yaklang/common/pcapx"
+	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/yak/antlr4yak/yakvm"
 	"github.com/yaklang/yaklang/common/yak/ssa"
 	"github.com/yaklang/yaklang/common/yak/ssaapi"
@@ -606,4 +608,340 @@ assert fns != nil
 	if engine.GetVM() == nil {
 		t.Fatalf("yak VM is nil after executing the yak2ssa field-access script")
 	}
+}
+
+// ---------------------------------------------------------------------------
+// Allowlist-mode anchor (default-prune-all + fixed keep allowlist).
+// ---------------------------------------------------------------------------
+
+// reflectKeepRule is the minimal allowlist model needed by the anchor. It
+// mirrors tools/reflect-prune-link/keep_allowlist.txt:
+//
+//	type:<import/path>.<TypeName>   exact receiver type
+//	pkg:<import/path>               exact package
+//	pkg:<import/path>/...           package subtree
+type reflectKeepRule struct {
+	kind string // "type", "pkg", "tree"
+	pkg  string
+	typ  string
+}
+
+func parseReflectKeepRules(t *testing.T, path string) []reflectKeepRule {
+	t.Helper()
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("read keep allowlist %s: %v", path, err)
+	}
+	var rules []reflectKeepRule
+	for _, line := range strings.Split(string(data), "\n") {
+		if idx := strings.IndexByte(line, '#'); idx >= 0 {
+			line = line[:idx]
+		}
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		switch {
+		case strings.HasPrefix(line, "type:"):
+			body := strings.TrimPrefix(line, "type:")
+			if idx := strings.LastIndexByte(body, '.'); idx > 0 {
+				rules = append(rules, reflectKeepRule{kind: "type", pkg: body[:idx], typ: body[idx+1:]})
+				continue
+			}
+			t.Fatalf("invalid type keep rule %q", line)
+		case strings.HasPrefix(line, "pkg:"):
+			body := strings.TrimPrefix(line, "pkg:")
+			if strings.HasSuffix(body, "/...") {
+				rules = append(rules, reflectKeepRule{kind: "tree", pkg: strings.TrimSuffix(body, "/...")})
+				continue
+			}
+			rules = append(rules, reflectKeepRule{kind: "pkg", pkg: body})
+		default:
+			t.Fatalf("unsupported keep rule %q", line)
+		}
+	}
+	return rules
+}
+
+func (r reflectKeepRule) matches(pkg, name string) bool {
+	switch r.kind {
+	case "type":
+		return pkg == r.pkg && name == r.typ
+	case "tree":
+		return pkg == r.pkg || strings.HasPrefix(pkg, r.pkg+"/")
+	default:
+		return pkg == r.pkg
+	}
+}
+
+func allowlistMatches(rules []reflectKeepRule, pkg, name string) bool {
+	for _, rule := range rules {
+		if rule.matches(pkg, name) {
+			return true
+		}
+	}
+	return false
+}
+
+// reflectAllowlistTypeIdentity peels pointers and returns the named type's
+// package + name. Composite/anonymous types return an empty name and are not
+// subject to type-level parity assertions.
+func reflectAllowlistTypeIdentity(typ reflect.Type) (pkg, name string) {
+	for typ != nil && typ.Kind() == reflect.Pointer {
+		typ = typ.Elem()
+	}
+	if typ == nil || typ.Name() == "" {
+		return "", ""
+	}
+	return typ.PkgPath(), typ.Name()
+}
+
+// TestReflectPruneAllowlistModeAnchor is the allowlist-mode counterpart of
+// TestReflectPruneScriptClosureAnchor. It only runs when the test binary was
+// linked with `reflect-prune-link --profile allowlist` (signalled by
+// YAK_REFLECT_KEEP_FILE pointing at the keep allowlist, and/or
+// YAK_REFLECT_ALLOWLIST_CHECK=1).
+//
+// Under allowlist mode it asserts:
+//
+//  1. common/utils.SafeReflectMethod never propagates a panic over the whole
+//     script-engine closure, and the documentation helper completes with 0
+//     panics;
+//  2. every allowlisted type keeps 100% of its methods (0 pruned) and, when a
+//     stock golden is supplied, has 100% golden parity;
+//  3. non-allowlisted types degrade gracefully: *ssa.Program has pruned methods
+//     yet `prog.Program.Funcs` still works with 0 panics.
+func TestReflectPruneAllowlistModeAnchor(t *testing.T) {
+	keepFile := strings.TrimSpace(os.Getenv("YAK_REFLECT_KEEP_FILE"))
+	if keepFile == "" && os.Getenv("YAK_REFLECT_ALLOWLIST_CHECK") != "1" {
+		t.Skip("allowlist anchor requires YAK_REFLECT_KEEP_FILE or YAK_REFLECT_ALLOWLIST_CHECK=1")
+	}
+	var rules []reflectKeepRule
+	if keepFile != "" {
+		rules = parseReflectKeepRules(t, keepFile)
+	}
+	if len(rules) == 0 {
+		t.Fatalf("allowlist anchor has no keep rules (YAK_REFLECT_KEEP_FILE=%q)", keepFile)
+	}
+
+	// The graceful-degradation proof deliberately keeps common/yak/ssa OUT of
+	// the allowlist; a future broadening would silently disable it.
+	if allowlistMatches(rules, "github.com/yaklang/yaklang/common/yak/ssa", "Program") {
+		t.Fatalf("keep allowlist must NOT protect common/yak/ssa.Program: the field-access anchor proves graceful degradation on non-allowlisted types")
+	}
+
+	roots := reflectPruneRootTypes(t)
+	types := collectReflectClosure(roots)
+	if len(types) == 0 {
+		t.Fatal("reflection closure is empty")
+	}
+
+	// 1. SafeReflectMethod must never leak a panic, and allowlisted types must
+	//    keep every method (0 pruned) while non-allowlisted types are actually
+	//    pruned (otherwise this anchor would pass on a stock binary).
+	var (
+		allowlistedTypes   int
+		allowlistedMethods int
+		prunedMethods      int
+		prunedTypes        int
+	)
+	panicked := false
+	func() {
+		defer func() {
+			if r := recover(); r != nil {
+				panicked = true
+				t.Fatalf("SafeReflectMethod leaked a panic over the reflection closure: %v", r)
+			}
+		}()
+		for _, typ := range types {
+			pkg, name := reflectAllowlistTypeIdentity(typ)
+			allowlisted := name != "" && allowlistMatches(rules, pkg, name)
+			if allowlisted {
+				allowlistedTypes++
+			}
+			n, ok := utils.SafeReflectNumMethod(typ)
+			if !ok {
+				continue
+			}
+			typePruned := 0
+			for i := 0; i < n; i++ {
+				method, available := utils.SafeReflectMethod(typ, i)
+				if !available {
+					typePruned++
+					if allowlisted {
+						t.Errorf("allowlisted type %s.%s lost method #%d (NumMethod=%d): allowlisted types must keep 100%% of their methods", pkg, name, i, n)
+					}
+					continue
+				}
+				if allowlisted {
+					allowlistedMethods++
+					if method.Type == nil || method.Name == "" {
+						t.Errorf("allowlisted type %s.%s method #%d has invalid metadata", pkg, name, i)
+					}
+				}
+			}
+			if typePruned > 0 {
+				prunedTypes++
+				prunedMethods += typePruned
+			}
+		}
+	}()
+	if panicked {
+		return
+	}
+	t.Logf("allowlist probe: types=%d allowlisted_types=%d allowlisted_methods=%d pruned_types=%d pruned_methods=%d",
+		len(types), allowlistedTypes, allowlistedMethods, prunedTypes, prunedMethods)
+	if allowlistedTypes == 0 {
+		t.Errorf("no allowlisted types were found in the reflection closure; the keep allowlist does not match the linked binary")
+	}
+	if prunedMethods == 0 {
+		t.Errorf("no methods were pruned in the reflection closure; this anchor requires an allowlist-mode build (default-prune-all)")
+	}
+
+	// 2. Golden parity for allowlisted types only.
+	if comparePath := strings.TrimSpace(os.Getenv(reflectGoldenCompareEnv)); comparePath != "" {
+		golden := readReflectGoldenNDJSON(t, comparePath)
+		current := make(map[string]reflectPruneGoldenEntry)
+		for _, typ := range types {
+			pkg, name := reflectAllowlistTypeIdentity(typ)
+			if name == "" || !allowlistMatches(rules, pkg, name) {
+				continue
+			}
+			typeName := reflectPruneTypeName(typ)
+			n, ok := utils.SafeReflectNumMethod(typ)
+			if !ok {
+				continue
+			}
+			for i := 0; i < n; i++ {
+				method, available := utils.SafeReflectMethod(typ, i)
+				entry := reflectPruneGoldenEntry{Type: typeName, NumMethod: n, Index: i}
+				if !available {
+					entry.Panic = "method metadata pruned"
+				} else {
+					entry.MethodName = method.Name
+					entry.MethodType = method.Type.String()
+				}
+				current[fmt.Sprintf("%s#%d", typeName, i)] = entry
+			}
+		}
+		var missing, changed int
+		var examples []string
+		for key, want := range golden {
+			pkg := reflectPackageOfTypeName(want.Type)
+			name := want.Type
+			if idx := strings.LastIndexByte(name, '.'); idx >= 0 {
+				name = name[idx+1:]
+			}
+			if !allowlistMatches(rules, pkg, name) {
+				continue
+			}
+			got, ok := current[key]
+			if !ok {
+				missing++
+				if len(examples) < reflectPruneTopPanicGroups {
+					examples = append(examples, "missing "+key)
+				}
+				continue
+			}
+			if got.MethodName != want.MethodName || got.MethodType != want.MethodType || got.Panic != want.Panic {
+				changed++
+				if len(examples) < reflectPruneTopPanicGroups {
+					examples = append(examples, fmt.Sprintf("changed %s: golden(%s %s) current(%s %s panic=%q)", key, want.MethodName, want.MethodType, got.MethodName, got.MethodType, got.Panic))
+				}
+			}
+		}
+		if missing != 0 || changed != 0 {
+			t.Errorf("allowlisted golden parity FAILED: %d missing, %d changed entries", missing, changed)
+			for _, example := range examples {
+				t.Errorf("  %s", example)
+			}
+		} else {
+			t.Logf("allowlisted golden parity OK against %s", comparePath)
+		}
+	}
+
+	// 3. Documentation helper must complete with 0 panics.
+	func() {
+		defer func() {
+			if r := recover(); r != nil {
+				t.Fatalf("documentation helper panicked on pruned method metadata under allowlist mode: %v\n%s", r, debug.Stack())
+			}
+		}()
+		engine := yaklang.New()
+		if docs := EngineToDocumentHelperWithVerboseInfo(engine); docs == nil {
+			t.Errorf("documentation helper returned nil")
+		}
+	}()
+
+	// 4. Non-allowlisted *ssa.Program must actually be pruned, yet struct field
+	//    access through yakvm must keep working with 0 panics.
+	ssaProgramPtr := reflect.TypeOf((*ssa.Program)(nil))
+	if pruned, total := reflectPrunedCount(ssaProgramPtr); total == 0 || pruned == 0 {
+		t.Errorf("*ssa.Program must have pruned methods under allowlist mode (total=%d pruned=%d); the anchor would otherwise be vacuous", total, pruned)
+	} else {
+		t.Logf("*ssa.Program: %d/%d methods pruned (non-allowlisted type)", pruned, total)
+	}
+
+	// 5. Linker-poisoned methods: the linker rewrites pruned method bodies to
+	//    runtime.unreachableMethod while keeping the metadata. SafeReflectMethod
+	//    must reject them; returning one and calling it aborts the process with
+	//    the unrecoverable "unreachable method called" error.
+	poisoned := 0
+	for _, typ := range []reflect.Type{
+		reflect.TypeOf((*ssa.Program)(nil)),
+		reflect.TypeOf((*ssaapi.Program)(nil)),
+	} {
+		n, ok := utils.SafeReflectNumMethod(typ)
+		if !ok {
+			continue
+		}
+		for i := 0; i < n; i++ {
+			m, panicErr := safeMethod(typ, i)
+			if panicErr != nil || !m.Func.IsValid() {
+				continue
+			}
+			fn := runtime.FuncForPC(m.Func.Pointer())
+			if fn == nil || fn.Name() != "runtime.unreachableMethod" {
+				continue
+			}
+			poisoned++
+			if got, available := utils.SafeReflectMethod(typ, i); available {
+				t.Errorf("SafeReflectMethod returned linker-poisoned method %s (%s); calling it would abort the process", reflectPruneTypeName(typ), got.Name)
+			}
+		}
+	}
+	t.Logf("detected %d linker-poisoned (runtime.unreachableMethod) methods; all rejected by SafeReflectMethod", poisoned)
+
+	t.Setenv("YAKIT_HOME", t.TempDir())
+	engine := yaklang.New()
+	script := "prog, err = ssa.Parse(`<?php $a = 1; echo $a;`, ssa.withLanguage(\"php\"))\n" +
+		"assert err == nil\n" +
+		"ir = prog.Program\n" +
+		"fns = ir.Funcs\n" +
+		"assert fns != nil\n"
+	func() {
+		defer func() {
+			if r := recover(); r != nil {
+				t.Fatalf("yak script panicked on pruned *ssa.Program field access: %v\n%s", r, debug.Stack())
+			}
+		}()
+		if err := engine.SafeEval(context.Background(), script); err != nil {
+			t.Fatalf("ssa.Parse/prog.Program.Funcs failed under allowlist mode: %v", err)
+		}
+	}()
+}
+
+// reflectPrunedCount reports how many methods of typ are unavailable
+// (pruned) versus NumMethod.
+func reflectPrunedCount(typ reflect.Type) (pruned, total int) {
+	n, ok := utils.SafeReflectNumMethod(typ)
+	if !ok {
+		return 0, 0
+	}
+	for i := 0; i < n; i++ {
+		if _, available := utils.SafeReflectMethod(typ, i); !available {
+			pruned++
+		}
+	}
+	return pruned, n
 }

@@ -363,6 +363,7 @@ func (r *LowhttpResponse) GetDurationFloat() float64 {
 	return float64(r.TraceInfo.GetServerDurationMS()) / float64(1000)
 }
 
+// LowhttpTraceInfo carries the lowhttp timing/trace data of one request.
 type LowhttpTraceInfo struct {
 	AvailableDNSServers []string
 	// DNS 完整请求时间
