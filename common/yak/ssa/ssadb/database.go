@@ -100,11 +100,12 @@ func patchIrSourceQuotedCode(db *gorm.DB) {
 }
 
 // patchMySQLIRTextColumns lifts the 64 KiB TEXT limit on columns that hold
-// source-derived text. GORM maps `type:text` to MySQL TEXT, and MySQL rejects
-// a larger value with `Error 1406 (22001): Data too long for column 'string'`
-// in strict mode. A single string constant above 64 KiB aborts the whole
-// instruction flush, and the compile fails at persist. SQLite and PostgreSQL
-// TEXT are unbounded, so this migration is MySQL-only.
+// compiler-rendered text. GORM turns a `type:text` tag into MySQL TEXT
+// (65,535 bytes, dialect_mysql.go DataTypeOf), and MySQL in strict mode
+// rejects a longer value with `Error 1406 (22001): Data too long for column
+// 'string' at row N`. One rejected row aborts the whole instruction flush, and
+// the compile fails at persist. SQLite and PostgreSQL TEXT are unbounded, so
+// this migration is MySQL-only.
 //
 // The column type is probed before ALTER so an already-migrated database pays
 // one information_schema query per column instead of a table rebuild.
@@ -112,13 +113,32 @@ func patchMySQLIRTextColumns(db *gorm.DB) {
 	if dialectOf(db) != sqlDialectMySQL {
 		return
 	}
-	columns := []struct{ table, column string }{
-		{TableIrCodes, "string"},
-		{TableIrCodes, "readable_name"},
-		{TableIrCodes, "extra_information"},
-		{TableIrConstPool, "string"},
-		{TableIrTypes, "string"},
-		{TableIrTypes, "extra_information"},
+	// Widening is cheap in InnoDB (a short value still fits in the row and is
+	// stored inline), while a single overflow aborts the persist batch, so the
+	// list errs on the side of LONGTEXT. Each entry names the writer that can
+	// put a long value into the column.
+	columns := []struct{ table, column, source string }{
+		// Legacy inline const text. New rows cap the inline copy at
+		// IrCodeInlineConstStringLimit (512 B, code.go) and intern the full
+		// text into ir_const_pool_v1, but rows written by older binaries carry
+		// the whole literal here.
+		{TableIrCodes, "string", "legacy inline const text"},
+		// Rendered disassembly. The codec no longer writes it
+		// (database_cache_instruction_codec.go keeps the assignment commented
+		// out), but legacy rows carry it and native reads still load it.
+		{TableIrCodes, "readable_name", "legacy rendered disassembly"},
+		// Per-instruction JSON: function free values, side-effect names,
+		// member-call metadata (database_marshal.go marshalExtraInformation).
+		{TableIrCodes, "extra_information", "per-instruction JSON"},
+		// A constant's full text, interned without a length cap
+		// (const_table.go InternIrConst). A source literal or an embedded
+		// resource can exceed 64 KiB; the dialect conformance test writes one.
+		{TableIrConstPool, "string", "const text"},
+		// Rendered type text (type_persistence_snapshot.go sets it from
+		// typ.String(), which expands parameter and member types).
+		{TableIrTypes, "string", "rendered type text"},
+		// Type metadata JSON: name, kind, parents, interfaces, container.
+		{TableIrTypes, "extra_information", "type metadata JSON"},
 	}
 	for _, item := range columns {
 		if !db.HasTable(item.table) {
@@ -133,7 +153,7 @@ func patchMySQLIRTextColumns(db *gorm.DB) {
 			log.Warnf("failed to widen %s.%s to LONGTEXT for MySQL: %v", item.table, item.column, err)
 			continue
 		}
-		log.Infof("MySQL: %s.%s column type changed to LONGTEXT", item.table, item.column)
+		log.Infof("MySQL: %s.%s column type changed to LONGTEXT (%s)", item.table, item.column, item.source)
 	}
 }
 
