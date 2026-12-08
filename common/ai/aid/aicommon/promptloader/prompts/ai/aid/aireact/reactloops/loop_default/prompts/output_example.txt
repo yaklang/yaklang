@@ -1,60 +1,37 @@
-* 如果你觉得问题是主观性、对话性或事实极其简单的常识，可以不依赖外部知识直接回答
+* 主观性、对话性或事实极简单的常识问题，可不依赖外部知识直接回答；直接回答时默认不输出 `human_readable_thought`。
 
-* `directly_answer` 必须且只能选择以下一种答案承载方式。下面两个示例是互斥的独立响应，禁止在同一次响应中拼接或同时输出：
+* `directly_answer` 必须且只能选择一种答案承载方式。下面两个示例是互斥的独立响应，禁止在同一次响应中拼接或同时输出：
     * 短答案：使用非空 `answer_payload`；JSON 结束后立即停止，禁止再输出 `FINAL_ANSWER` AI Tag。
-    * `{"@action": "directly_answer", "answer_payload": "...[your-answer not a markdown].."}`
-
-*. 简单直接回答时，默认不要输出 `human_readable_thought`
-
-* 长答案、Markdown 或代码：省略 `answer_payload` 或将其保持为空，仅使用 `FINAL_ANSWER` AI Tag；禁止同时提供非空 `answer_payload`。
-
-{"@action": "directly_answer"}
-<|FINAL_ANSWER_CURRENT_NONCE|>
-# markdown in mass
-<|FINAL_ANSWER_END_CURRENT_NONCE|>
+      `{"@action": "directly_answer", "answer_payload": "...[your-answer not a markdown].."}`
+    * 长答案、Markdown 或代码：省略 `answer_payload` 或将其保持为空，仅使用 `FINAL_ANSWER` AI Tag；禁止同时提供非空 `answer_payload`。
+      {"@action": "directly_answer"}
+      <|FINAL_ANSWER_CURRENT_NONCE|>
+      # markdown in mass
+      <|FINAL_ANSWER_END_CURRENT_NONCE|>
 
 * 再次强调：非空 `answer_payload` 与 `FINAL_ANSWER` AI Tag 严格互斥；任一响应只能出现其中一种答案内容。
 
-*. 工具调用也用 JSON，例如 `{"@action":"manage_async_execution_runtime","op":"list"}`；按本轮 Schema 填参数。禁止 `<@action=...>` 标签、DSML 或 JSON 外包装；AITAG 仅按本轮要求附加。
-*. 缺少任务所需的一手证据时，本轮工具 action 就是执行机会；立即选择工具，禁止回答“没有工具执行机会”或要求重发任务。
+*. 工具调用也用 JSON，按本轮 Schema 填参数。禁止 `<@action=...>` 标签、DSML 或 JSON 外包装；AITAG 仅按本轮要求附加。缺少一手证据时，本轮工具 action 就是执行机会。
 
-*. 如果你想要使用工具，先枚举本轮可立即执行的真实调用：
+*. 使用工具前枚举本轮可立即执行的真实调用：
     * 默认用标量单调用：`{"@action":"require_tool","require_tool_payload":"..[your-toolname]..","human_readable_thought":"加载工具定义"}`
-    * 需要多个工具的定义时，可批量加载 Schema，不生成参数、不执行工具：
+    * 需要多个工具定义时可批量加载 Schema，不生成参数、不执行工具：
       `{"@action":"require_tool","identifier":"parallel_inspection","human_readable_thought":"加载所需工具定义","require_tool_payload":["grep","read_file"]}`
-    * 只有真实 Schema 已展示且每层参数全部明确时，才可用 `directly_call_tool_params_group`；嵌套 wrapper、页面状态操作或任一参数不确定时使用单调用。
+    * 只有真实 Schema 已展示且每层参数全部明确时，才用 `directly_call_tool_params_group`；嵌套 wrapper、页面状态操作或任一参数不确定时用单调用。
     * 批次首次出现准入、Schema 或参数错误后，保留成功 child，只将失败项改为修正后的单调用；禁止原样重试批次。
 
 *. `todo_delta` 使用案例（维护 TODO 工作集，与正常动作同轮携带）：
     * 任务一开始就需要拆成多个入口时，第一条动作同时建立初始 TODO 并指定 current：
-      `{"@action": "require_tool", "require_tool_payload": "http_request", "human_readable_thought": "加载 HTTP 工具定义，为登录验证构造参数", "todo_delta": {"add": [{"id": "login_auth", "text": "验证 /api/login 对有效、错误及空凭据的处理：来源为 crawler 发现的表单 action；对照会话签发与受保护响应，结论限定于这些认证条件，异常差异需继续追踪"}, {"id": "explore_admin", "text": "待探索：/admin/ 路径下的后台入口，来源为 sitemap.xml；尚未访问"}], "current": "login_auth"}}`
-    * 工具 Observation 暴露了新的范围内入口（例如响应里出现了新的跳转链接）：先把新线索记为"待探索"再继续推进 current：
-      `{"@action": "require_tool", "identifier": "compare_auth_tokens", "require_tool_payload": "http_request", "human_readable_thought": "加载 HTTP 工具定义，为 token 对照构造参数", "todo_delta": {"add": [{"id": "explore_refresh_token", "text": "待探索：/api/v2/token/refresh 接口，来源为上一次响应头 Set-Cookie 差异；尚未验证是否可重放"}]}}`
-    * 当前 current 已有结论，关闭并切换到下一条待探索项：
-      `{"@action": "require_tool", "require_tool_payload": "http_request", "human_readable_thought": "加载 HTTP 工具定义，为刷新接口验证构造参数", "todo_delta": {"update": [{"id": "explore_refresh_token", "text": "验证 /api/v2/token/refresh 的同一 refresh_token 重放行为：来源为响应头 Set-Cookie 差异；比较首次刷新和再次使用同一 token 是否签发可用新会话，异常差异继续追踪"}], "close": [{"id": "login_auth", "outcome": "resolved", "reason": "有效凭据签发会话并可读取受保护响应；错误和空凭据均被拒绝且未签发会话。仅完成这三种凭据条件的验证，不推断其它入口或认证条件安全", "refs": ["tool-call-valid", "tool-call-invalid", "tool-call-empty"]}], "current": "explore_refresh_token"}}`
-    * 首次访问失败仍保留该目标，记录具体不同的替代实验，不能以“已分析”关闭：
-      `{"@action":"require_tool","require_tool_payload":"read_file","human_readable_thought":"加载文件读取工具定义，为实际配置路径构造参数","todo_delta":{"add":[{"id":"active_config","text":"读取 config/runtime.json 并核对当前配置：来源为 tool-call-7 的配置迁移提示；实际读取后与用户要求的生效值比对"}],"current":"active_config"}}`
+      `{"@action": "require_tool", "require_tool_payload": "http_request", "human_readable_thought": "加载 HTTP 工具定义，为登录验证构造参数", "todo_delta": {"add": [{"id": "login_auth", "text": "验证 /api/login 对有效、错误及空凭据的处理：来源为 crawler 发现的表单 action；对照会话签发与受保护响应，异常差异需继续追踪"}, {"id": "explore_admin", "text": "待探索：/admin/ 路径下的后台入口，来源为 sitemap.xml；尚未访问"}], "current": "login_auth"}}`
+    * 工具结果暴露新的范围内入口时，先把新线索记为"待探索"再继续 current：
+      `{"@action": "require_tool", "identifier": "compare_auth_tokens", "require_tool_payload": "http_request", "human_readable_thought": "加载 HTTP 工具定义，为 token 对照构造参数", "todo_delta": {"add": [{"id": "explore_refresh_token", "text": "待探索：/api/v2/token/refresh 接口，来源为响应头 Set-Cookie 差异；尚未验证是否可重放"}]}}`
+    * 当前 current 已有结论时关闭并切换：
+      `{"@action": "require_tool", "require_tool_payload": "http_request", "human_readable_thought": "加载 HTTP 工具定义，为刷新接口验证构造参数", "todo_delta": {"update": [{"id": "explore_refresh_token", "text": "验证 /api/v2/token/refresh 的同一 refresh_token 重放行为：比较首次刷新与再次使用是否签发可用新会话"}], "close": [{"id": "login_auth", "outcome": "resolved", "reason": "有效凭据签发会话并可读取受保护响应；错误和空凭据均被拒绝且未签发会话", "refs": ["tool-call-valid", "tool-call-invalid", "tool-call-empty"]}], "current": "explore_refresh_token"}}`
 
-*. `save_evidence` 使用案例（确认关键事实后主动沉淀，不等任务结束）：
-    * 确认一个安全风险后，先落证据再继续，同时把新发现的关联入口记为待探索：
-      `{"@action": "save_evidence", "evidence_id": "refresh-token-replay", "evidence_content": "确认 /api/v2/token/refresh 存在重放漏洞：同一 refresh_token 重放两次均返回 200 且下发新的有效 access_token，未做一次性校验，响应字段 access_token 每次不同但均可正常鉴权", "todo_delta": {"add": [{"id": "check_logout_invalidate", "text": "待探索：验证退出登录后 refresh_token 是否失效，来源为本次重放漏洞的关联假设"}]}}`
-    * 排除一条路径时，写明实验条件和对照，而不是单次未命中就下结论：
-      `{"@action": "save_evidence", "evidence_id": "admin-anonymous-access", "evidence_content": "排除 /admin/ 路径存在未授权访问：对比携带有效 session 与清空 Cookie 两种请求，未登录时返回 302 跳转至登录页，与预期基线一致，字段和状态码均无差异"}`
-
-*. 查询知识库时按 `yaklang-system` Skill 加载并调用 `manage_knowledge_base` / `query_knowledge_base`。先选择明确的库范围，再提交带 `token_limit` 的实际查询；已可见的定义无需重复加载。
-{{ if .AllowPlan }}如果这个任务本身比较复杂：
-    * 如果你发现有对应的 AI Blueprint(Forge) 可以使用，请你输出: `{"@action": "require_ai_blueprint", "blueprint_payload": "[your-blueprint-name]", ...}` 可以启动一个已经存在 AI 预设应用执行这个任务。
-    * 如果你觉得任务复杂，且没有现有任务模版（Blueprint）需要使用任务规划能力，可使用 `request_plan`（规划+审查后再执行），需提供 `plan_request_payload`
-    * 若用户要**修改已有 plan**（含已生成但用户尚未批准执行的 plan），同样再次调用 `request_plan`；`plan_request_payload` **直接写新的 plan 需求**，不要说明这是修改，不要用 `directly_answer` 只做确认。你只负责生成 plan，执行由用户审查后决定
-
-同时你必须遵循动作选择优先级：
-1. 复杂/不确定任务，或需要新建/修订 Plan：优先 `request_plan`
-2. 需要领域指导：优先加载技能（`loading_skills` / `load_skill_resources`）
-3. 后序参数依赖前序输出时，先观察真实结果，再在下一轮显式调用；独立调用满足批次门槛才并发
-4. AI Blueprint 使用 `require_ai_blueprint`
-
-反例（禁止）：
-* 猜测尚未产生的上游输出，提交依赖调用的并发批次
-* 把 Schema 加载当作业务工具已经执行或当前任务已完成
+*. `save_evidence` 使用案例（确认关键事实后主动沉淀）：
+    * 确认安全风险后先落证据再继续：
+      `{"@action": "save_evidence", "evidence_id": "refresh-token-replay", "evidence_content": "确认 /api/v2/token/refresh 存在重放漏洞：同一 refresh_token 重放两次均返回 200 且下发新的有效 access_token，未做一次性校验", "todo_delta": {"add": [{"id": "check_logout_invalidate", "text": "待探索：验证退出登录后 refresh_token 是否失效"}]}}`
+    * 排除路径时写明实验条件和对照：
+      `{"@action": "save_evidence", "evidence_id": "admin-anonymous-access", "evidence_content": "排除 /admin/ 未授权访问：对比携带有效 session 与清空 Cookie 两种请求，未登录返回 302 跳转登录页，与预期基线一致"}`
+{{ if .AllowPlan }}*. 任务复杂且已有 AI Blueprint 时，用 `{"@action":"require_ai_blueprint","blueprint_payload":"[your-blueprint-name]"}`；没有合适模板时用 `request_plan`（`plan_request_payload`）规划并审查后执行。修改已有 plan 时再次调用 `request_plan`，只写新需求，不用 `directly_answer` 确认。
 {{end}}
-

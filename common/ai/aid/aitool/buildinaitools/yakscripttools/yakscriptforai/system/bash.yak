@@ -11,6 +11,7 @@ __USAGE__ = <<<USAGE_BLOCK
 可选 `timeout`：执行上限，单位为秒，默认 60；按任务耗时设置，避免无限运行的命令。
 可选 `shell`：bash、cmd 或 powershell；默认自动选择。bash 以登录 shell 运行，不自动启用 `set -e` 或 `pipefail`；需要让前序命令或管道失败终止脚本时，请自行启用。
 执行原则：较长脚本在关键步骤适量用 `echo`/`printf`（Python 脚本用 `print`）输出阶段、处理对象和必要的中间结果，便于根据输出快速定位并修改问题；不要打印脚本全文、敏感值或大量重复日志。
+**Shell Safety Rules**：禁止 `find /`、`ls -R /` 等根目录递归扫描；禁止访问 `/etc/shadow`、`/etc/sudoers`、`/root/.ssh/*`；禁止 `sudo`、`su`、`chmod 777`、`chown root`、`rm -rf /`、`dd if=/dev/zero`；`find` 必须指定明确目录并带 `-maxdepth`；优先小范围、快速返回的命令。
 判断执行结果请查看 `RESULT.timed_out`、`process_completed`、`exit_code_available`、`exit_code_accepted` 和 `termination_reason`。工具调用成功不等于命令成功；超时可能没有可用退出码。
 执行完整脚本时，推荐从工作区提示读取 `AI Artifacts dir` 的实际绝对路径，先写入该目录，再 `chmod +x` 并执行；简单固定文本可用 `echo`，多行或含转义的脚本用 `printf '%s\n'`，并正确引用路径。工具内部自动生成的临时包装脚本会在调用结束时删除，不作为交付物。
 
