@@ -55,10 +55,17 @@ func reusablePlaceholder(entry placeholderConstant, key placeholderConstantKey) 
 
 func (b *FunctionBuilder) emitSharedPlaceholder(value any) *ConstInst {
 	key := placeholderKey(b, value)
-	pool := b.placeholderConstants.Load()
+	poolPtr := &b.placeholderConstants
+	if b.CurrentRange == nil {
+		if prog := b.GetProgram(); prog != nil {
+			key = placeholderConstantKey{value: value}
+			poolPtr = &prog.placeholderConstants
+		}
+	}
+	pool := poolPtr.Load()
 	if pool == nil {
 		pool = utils.NewSafeMapWithKey[placeholderConstantKey, placeholderConstant]()
-		b.placeholderConstants.CompareAndSwap(nil, pool)
+		poolPtr.CompareAndSwap(nil, pool)
 	}
 	if c, exists := pool.Get(key); exists && reusablePlaceholder(c, key) {
 		return c.value

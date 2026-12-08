@@ -205,6 +205,11 @@ func (s *indexStore) saveIndexDedup(index *ssadb.IrIndex) {
 	if s == nil || s.indexSaver == nil || index == nil {
 		return
 	}
+	// An unversioned reload reports -1 while the resident value reports 0.
+	// They describe the same member index; persist one canonical version.
+	if index.VersionID < 0 {
+		index.VersionID = 0
+	}
 	fresh := false
 	s.indexSaved.Update(s.indexRelationship(index), func(_ struct{}, exists bool) (struct{}, bool) {
 		fresh = !exists
