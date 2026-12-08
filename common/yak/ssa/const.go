@@ -40,15 +40,24 @@ var (
 	ConstMapMutex = &sync.RWMutex{}
 )
 
-func init() {
-	// ConstMapMutex.Lock()
-	// defer ConstMapMutex.Unlock()
+// constMapLimit bounds the process-wide constant table. Interning only saves a
+// duplicate Const object; nothing depends on the same literal returning the same
+// pointer. A yaklang scan folds millions of distinct constants through
+// CalcConstBinary, and the table never released one of them: 1.5 GiB of the
+// live heap at review 87% sat in allocations reached from this map. Past the
+// limit the table restarts, so hot constants (0, 1, "", true, field names) are
+// interned again after a few instructions and the table stays a few MB.
+const constMapLimit = 1 << 16
 
-	ConstMap[nil] = &Const{
-		value: nil,
-		// typ:   CreateNullType(),
-		str: "nil",
-	}
+// nilConst is the shared "nil" constant. It is re-seeded whenever the table is
+// reset, so NewConst(nil) always returns the same object with its "nil" text.
+var nilConst = &Const{
+	value: nil,
+	str:   "nil",
+}
+
+func init() {
+	ConstMap[nil] = nilConst
 }
 
 func NewNil() *ConstInst {
@@ -97,6 +106,10 @@ func newConstCreate(i any) *Const {
 		value: i,
 	}
 	ConstMapMutex.Lock()
+	if len(ConstMap) >= constMapLimit {
+		ConstMap = make(map[any]*Const, constMapLimit/8)
+		ConstMap[nil] = nilConst
+	}
 	ConstMap[i] = c
 	ConstMapMutex.Unlock()
 	return c
