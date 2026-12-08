@@ -32,10 +32,11 @@ func TestRepeatedParameterMemberReadsStayLinear(t *testing.T) {
 			name:      "go",
 			repeats:   24,
 			maxMember: 12,
-			source: `package demo
+			source: `package main
 type node struct{ left, right *node; name string }
 func walk(n *node) {
 ` + repeatLines(24, "\tn.left;\n\tn.left.right;\n\tn.name;\n") + `}
+func main() { walk(nil) }
 `,
 		},
 		{
