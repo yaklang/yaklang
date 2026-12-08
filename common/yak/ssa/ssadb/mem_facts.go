@@ -80,6 +80,11 @@ const (
 	// ResolvePlaces entry. The operation is kept for aggregate recovery, but
 	// source rendering must not turn it into a memory effect.
 	MemOpFlagRawAddress
+	// MemOpFlagVector marks a store produced by a SIMD move. The converter
+	// splits the vector into machine words, and a C struct copy has no member
+	// table: the recovery drops these fields only when a known layout (struct
+	// stat) is normalized, so a plain copy still reports its bytes.
+	MemOpFlagVector
 )
 
 // AliasEdgeKind classifies a supplementary memory/pointer edge not already

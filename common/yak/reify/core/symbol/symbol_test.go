@@ -96,3 +96,40 @@ func TestIsCtorOrDtor(t *testing.T) {
 		}
 	}
 }
+
+func TestClassSpellingRestoresTheCPPName(t *testing.T) {
+	cases := map[string]string{
+		"_ZN4node11Environment": "node::Environment",
+		"_ZN4node10AsyncHooks":  "node::AsyncHooks",
+		"_ZN4node8profiler":     "node::profiler",
+	}
+	for scope, want := range cases {
+		if got := ClassSpelling(scope); got != want {
+			t.Fatalf("ClassSpelling(%q) = %q, want %q", scope, got, want)
+		}
+	}
+	if got := ClassSpelling(""); got != "" {
+		t.Fatalf("empty scope = %q", got)
+	}
+	if got := ClassSpelling("main"); got != "" {
+		t.Fatalf("plain C name = %q", got)
+	}
+}
+
+func TestPointerParameterNamesTheObjectType(t *testing.T) {
+	const name = "_ZN4node8profiler14StartProfilersEPNS_11EnvironmentE"
+	if got, ok := PointerParameter(name, "arg0"); !ok || got != "node::Environment" {
+		t.Fatalf("arg0 = %q %v", got, ok)
+	}
+	if _, ok := PointerParameter(name, "arg1"); ok {
+		t.Fatal("missing parameter matched")
+	}
+	// A reference parameter cannot be rebound to a subobject.
+	const reference = "_ZN4node6crypto14GetEcKeyDetailEPNS_11EnvironmentERKNS0_13ObjectDataE"
+	if got, ok := PointerParameter(reference, "arg1"); ok {
+		t.Fatalf("reference parameter = %q", got)
+	}
+	if _, ok := PointerParameter("main", "arg0"); ok {
+		t.Fatal("plain C name matched")
+	}
+}

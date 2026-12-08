@@ -3,6 +3,7 @@ package reify
 import (
 	"context"
 	"encoding/binary"
+	"fmt"
 	"strconv"
 	"strings"
 
@@ -94,7 +95,7 @@ func expandClassScope(ctx context.Context, artifact *core.Artifact, focus string
 		if entry.Kind != "" && entry.Kind != symbol.SymbolFunction {
 			continue
 		}
-		if !wanted[symbol.ClassScope(name)] {
+		if !wanted[symbol.ClassScope(name)] && !takesClassPointer(name, wanted) {
 			continue
 		}
 		callee, err := asm2lowir.Parse(ctx, artifact, asm2lowir.WithFunction(name))
@@ -107,6 +108,24 @@ func expandClassScope(ctx context.Context, artifact *core.Artifact, focus string
 		added++
 	}
 	return nil
+}
+
+// takesClassPointer reports whether a free function takes one class of the
+// scope as an object pointer. Such a function observes the same object as a
+// method this, so the class scope includes it even though it has no this.
+func takesClassPointer(name string, classes map[string]bool) bool {
+	for arg := 0; arg < 8; arg++ {
+		spelling, ok := symbol.PointerParameter(name, fmt.Sprintf("arg%d", arg))
+		if !ok {
+			continue
+		}
+		for class := range classes {
+			if symbol.ClassSpelling(class) == spelling {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // ctorClassBases discovers the subobjects a class's constructors build. The
@@ -208,6 +227,17 @@ func expandCallers(ctx context.Context, artifact *core.Artifact, focus string, p
 			callers = append(callers, name)
 		}
 	}
+	// A virtual call is `call *disp(%reg)`: the displacement is the vtable
+	// slot of the target. The vtable tables name the exact slot, so an
+	// indirect call site with the same displacement is a caller even though no
+	// E8 relative call exists. Only one level is expanded.
+	for _, name := range virtualCallers(artifact, target) {
+		if seen[name] {
+			continue
+		}
+		seen[name] = true
+		callers = append(callers, name)
+	}
 	for index, name := range callers {
 		if index >= 16 {
 			break
@@ -219,6 +249,157 @@ func expandCallers(ctx context.Context, artifact *core.Artifact, focus string, p
 		mergeLowIR(parsed.IR, caller.IR)
 	}
 	return nil
+}
+
+// virtualCallers finds functions that call the target through a vtable slot.
+// The target address is located in a _ZTV/_ZTC table, and a `call *disp(%reg)`
+// with the same displacement is the virtual dispatch site. A slot collision
+// with an unrelated vtable cannot be excluded without the object type, so the
+// result is evidence, not proof: the caller is added as one level of context.
+func virtualCallers(artifact *core.Artifact, target uint64) []string {
+	if artifact == nil || artifact.Image == nil || artifact.Reader == nil || target == 0 {
+		return nil
+	}
+	slots := make(map[int32]bool)
+	source := artifact.Reader.Source()
+	for _, entry := range artifact.Image.Symbols {
+		name := entry.Mangled
+		if name == "" {
+			name = entry.Name
+		}
+		if !strings.HasPrefix(name, "_ZTV") && !strings.HasPrefix(name, "_ZTC") {
+			continue
+		}
+		size := entry.Size
+		if size == 0 || size > 1<<16 {
+			continue
+		}
+		section, ok := artifact.Image.SectionAt(entry.Address)
+		if !ok || entry.Address < section.VirtualAddress {
+			continue
+		}
+		offset := entry.Address - section.VirtualAddress
+		if offset >= section.FileSize {
+			continue
+		}
+		if size > section.FileSize-offset {
+			size = section.FileSize - offset
+		}
+		data := make([]byte, size)
+		if _, err := source.ReadAt(data, int64(section.FileOffset+offset)); err != nil {
+			continue
+		}
+		for offset := 0; offset+8 <= len(data); offset += 8 {
+			if binary.LittleEndian.Uint64(data[offset:]) != target {
+				continue
+			}
+			// The address point is the first virtual function slot; the two
+			// leading words are the offset-to-top and the typeinfo pointer.
+			if offset >= 16 {
+				slots[int32(offset-16)] = true
+			}
+		}
+	}
+	if len(slots) == 0 {
+		return nil
+	}
+	var callers []string
+	seen := make(map[string]bool)
+	for _, section := range artifact.Image.Sections {
+		if section.FileSize == 0 {
+			continue
+		}
+		data := make([]byte, section.FileSize)
+		if _, err := source.ReadAt(data, int64(section.FileOffset)); err != nil {
+			continue
+		}
+		for index := 0; index+2 < len(data); index++ {
+			if data[index] != 0xFF {
+				continue
+			}
+			modrm := data[index+1]
+			if (modrm>>3)&7 != 2 {
+				continue
+			}
+			mod := modrm >> 6
+			rm := modrm & 7
+			if mod != 3 && rm == 4 {
+				continue // SIB: stack or indexed base, not a vtable register.
+			}
+			var displacement int32
+			switch mod {
+			case 0:
+				displacement = 0
+			case 3:
+				// `call *%reg`: the vtable load already named the slot, and
+				// the first virtual function sits at offset 0.
+				displacement = 0
+			case 1:
+				if index+3 > len(data) {
+					continue
+				}
+				displacement = int32(int8(data[index+2]))
+			case 2:
+				if index+6 > len(data) {
+					continue
+				}
+				displacement = int32(binary.LittleEndian.Uint32(data[index+2:]))
+			default:
+				continue
+			}
+			if !slots[displacement] {
+				continue
+			}
+			// The dispatch loads the vtable pointer from the object first:
+			// `mov (%object), %reg; call *disp(%reg)`. A direct register call
+			// (`_start` calls __libc_start_main through %rax) has the same
+			// opcode but no vtable load.
+			if !loadsVTablePointer(data, index, rm) {
+				continue
+			}
+			site := section.VirtualAddress + uint64(index)
+			symbol, ok := artifact.Image.SymbolAt(site)
+			if !ok || symbol.Address == 0 {
+				continue
+			}
+			name := symbol.Mangled
+			if name == "" {
+				name = symbol.Name
+			}
+			if name == "" || seen[name] {
+				continue
+			}
+			seen[name] = true
+			callers = append(callers, name)
+		}
+	}
+	return callers
+}
+
+// loadsVTablePointer reports whether a `mov (%reg), %base` immediately
+// precedes an indirect call. The load is the vtable pointer read; a call
+// through a register loaded from an immediate or a direct address is not a
+// virtual dispatch.
+func loadsVTablePointer(data []byte, callIndex int, base byte) bool {
+	for back := 2; back <= 24 && callIndex-back >= 1; back++ {
+		index := callIndex - back
+		rex := data[index]
+		if rex < 0x48 || rex > 0x4F || data[index+1] != 0x8B {
+			continue
+		}
+		modrm := data[index+2]
+		if modrm>>6 != 0 {
+			continue
+		}
+		if rm := modrm & 7; rm == 4 || rm == 5 {
+			continue // SIB or RIP-relative: not an object vtable.
+		}
+		destination := ((modrm >> 3) & 7) | ((rex & 1) << 2)
+		if byte(destination) == base {
+			return true
+		}
+	}
+	return false
 }
 
 // expandCallees appends the bodies of direct callees to a function-scoped

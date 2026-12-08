@@ -200,6 +200,82 @@ func ClassScope(name string) string {
 	return class.String()
 }
 
+// ClassSpelling returns the C++ spelling of a mangled class scope, such as
+// "_ZN4node11Environment" to "node::Environment". A scope that does not
+// demangle keeps an empty spelling.
+func ClassSpelling(scope string) string {
+	if scope == "" || !looksEncoded(scope) {
+		return ""
+	}
+	const probe = "reifySpellingProbe"
+	decoded := demangle.Filter(scope + strconv.Itoa(len(probe)) + probe + "Ev")
+	if decoded == "" {
+		return ""
+	}
+	const marker = "::reifySpellingProbe()"
+	index := strings.Index(decoded, marker)
+	if index <= 0 {
+		return ""
+	}
+	return nameKey(decoded[:index])
+}
+
+// PointerParameter reports the C++ type of one parameter when the parameter is
+// a pointer to an object, such as "node::Environment" for a
+// "node::Environment *" argument. A free function that takes the object as a
+// pointer observes the same class as a method this, and the mangled parameter
+// type is the evidence that names it. A reference parameter is not an object
+// pointer: the callee cannot rebind it to a subobject.
+func PointerParameter(name, paramName string) (string, bool) {
+	if name == "" || !strings.HasPrefix(paramName, "arg") || !looksEncoded(name) {
+		return "", false
+	}
+	index, err := strconv.Atoi(strings.TrimPrefix(paramName, "arg"))
+	if err != nil || index < 0 {
+		return "", false
+	}
+	decoded := demangle.Filter(name)
+	open := strings.Index(decoded, "(")
+	close := strings.LastIndex(decoded, ")")
+	if open < 0 || close <= open {
+		return "", false
+	}
+	params := splitParameters(decoded[open+1 : close])
+	if index >= len(params) {
+		return "", false
+	}
+	param := nameKey(params[index])
+	if !strings.HasSuffix(param, "*") {
+		return "", false
+	}
+	param = strings.TrimSuffix(param, "*")
+	param = strings.TrimPrefix(param, "const")
+	return param, param != ""
+}
+
+// splitParameters splits a demangled parameter list on the commas that are not
+// nested inside template arguments or parentheses.
+func splitParameters(list string) []string {
+	var params []string
+	depth := 0
+	start := 0
+	for index, r := range list {
+		switch r {
+		case '<', '(', '[':
+			depth++
+		case '>', ')', ']':
+			depth--
+		case ',':
+			if depth == 0 {
+				params = append(params, list[start:index])
+				start = index + 1
+			}
+		}
+	}
+	params = append(params, list[start:])
+	return params
+}
+
 // IsCtorOrDtor reports whether a mangled name is a constructor or destructor.
 // The encoding marks them with C1/C2/C3 or D0/D1/D2 where a method name would
 // be length-prefixed.

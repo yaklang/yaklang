@@ -4,7 +4,6 @@ import (
 	"strings"
 
 	"github.com/yaklang/yaklang/common/yak/reify/core"
-	"github.com/yaklang/yaklang/common/yak/reify/core/symbol"
 	"github.com/yaklang/yaklang/common/yak/ssa"
 	"github.com/yaklang/yaklang/common/yak/ssa/ssadb"
 )
@@ -26,13 +25,6 @@ func simdStoreWidth(name string) (int64, bool) {
 // emitSIMDStore records the memory writes of a SIMD move. It returns false when
 // the instruction is a load (the memory operand is not first).
 func (c *converter) emitSIMDStore(instruction core.Instruction, width int64) bool {
-	// The vector store is member evidence only inside a C++ method, where the
-	// receiver names the class. A C struct is recovered from its scalar field
-	// accesses, and a vector copy there (a memcpy of struct stat) would add
-	// fields the ABI normalization does not expect.
-	if c.function == nil || symbol.ClassScope(c.function.GetName()) == "" {
-		return false
-	}
 	if len(instruction.Operands) < 3 ||
 		instruction.Operands[1].Kind != core.OperandValue ||
 		instruction.Operands[2].Kind != core.OperandRegister {
@@ -79,7 +71,7 @@ func (c *converter) recordSIMDStore(target ssa.Value, width int64) {
 		OpKind:    int64(ssadb.MemOpStore),
 		TargetID:  target.GetId(),
 		ByteWidth: width,
-		Flags:     int64(ssadb.MemOpFlagIsWrite),
+		Flags:     int64(ssadb.MemOpFlagIsWrite | ssadb.MemOpFlagVector),
 	})
 }
 
