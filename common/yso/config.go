@@ -28,8 +28,10 @@ type ClassConfig struct {
 type GadgetConfig struct {
 	Name           string
 	IsTemplateImpl bool
-	// RawTemplate 为 true 时跳过 yserx 对象级解析，直接按字节替换 {{paramN}}，
-	// 用于占位符位于 TC_BLOCKDATA 等 yserx 暂不支持片段内的模板。
+	// RawTemplate 为 true 时使用 raw_template.go 的结构化模板生成流程
+	// （parseKnownTemplate、对象树值遍历替换、UTF-8 与 u2 编码长度校验），
+	// 而不是通用 ParseJavaSerialized 加 ReplaceStringInJavaSerilizable 路径。
+	// 字段保留用于 config.yaml 兼容；当前 GWT / Jython 使用该路径。
 	RawTemplate bool
 	// RandomizeName 指定模板中一个「无意义但会出现在字节流里」的 TC_STRING 值，
 	// 生成时替换为等长随机字母（调用方传 name 参数时用指定值）。

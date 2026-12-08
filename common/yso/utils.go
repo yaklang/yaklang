@@ -975,7 +975,7 @@ func getStringTaskWithAllowEmpty(currentKey []string, srcMap any, key string, al
 			}
 			return utils.Errorf("config.yaml: %s is not found", strings.Join(append(currentKey, key), "."))
 		}
-		return utils.Errorf("config.yaml: %s is not map[string]any", strings.Join(append(currentKey), "."))
+		return utils.Errorf("config.yaml: %s is not map[string]any", strings.Join(currentKey, "."))
 	}
 }
 func getListTaskWithAllowEmpty(currentKey []string, srcMap any, key string, allow bool, cb func([]string, []any) error) func() error {
@@ -992,7 +992,7 @@ func getListTaskWithAllowEmpty(currentKey []string, srcMap any, key string, allo
 			}
 			return utils.Errorf("config.yaml: %s is not found", strings.Join(append(currentKey, key), "."))
 		}
-		return utils.Errorf("config.yaml: %s is not map[string]any", strings.Join(append(currentKey), "."))
+		return utils.Errorf("config.yaml: %s is not map[string]any", strings.Join(currentKey, "."))
 	}
 }
 func getMapTask(currentKey []string, srcMap any, key string, cb func([]string, map[string]any) error) func() error {

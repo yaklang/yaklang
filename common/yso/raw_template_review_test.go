@@ -10,6 +10,7 @@ import (
 
 	cp "github.com/yaklang/javajive/classparser"
 	"github.com/yaklang/yaklang/common/yserx"
+	"github.com/yaklang/yaklang/common/yso/resources"
 )
 
 func reviewTemplate(t *testing.T, name, fun string) []byte {
@@ -34,7 +35,7 @@ func reviewGenerate(t *testing.T, name, fun string, p map[string]string) []byte 
 }
 func reviewObjects(t *testing.T, b []byte) []yserx.JavaSerializable {
 	t.Helper()
-	o, e := yserx.ParseJavaSerialized(b)
+	o, e := parseKnownTemplate(b)
 	if e != nil {
 		t.Fatal(e)
 	}
@@ -188,72 +189,382 @@ func reviewTemplatesImplNames(t *testing.T, b []byte) []string {
 	}
 	return out
 }
-func TestReviewC3P0WholeStrings(t *testing.T) {
-	for _, s := range []string{"{{param0}}|{{param1}}", "//{{param0}}|{{param1}}", "{{param0}}{{param0}}", "pre{{param0}}post"} {
-		t.Run(fmt.Sprintf("%q", s), func(t *testing.T) {
-			b, e := patchTCStringPlaceholder(reviewString(s), "{{param0}}", []byte("value"))
-			if e != nil {
-				t.Fatal(e)
+
+func reviewReplacements(values ...string) []templateReplacement {
+	out := make([]templateReplacement, 0, len(values))
+	for i, v := range values {
+		out = append(out, templateReplacement{
+			marker:    fmt.Sprintf("{{param%d}}", i),
+			value:     v,
+			parameter: fmt.Sprintf("param%d", i),
+		})
+	}
+	return out
+}
+
+// TestReviewTemplateReplacementOnePass preserves the whole-string substitution
+// coverage that previously lived in patchTaggedStrings, without the byte scanner.
+func TestReviewTemplateReplacementOnePass(t *testing.T) {
+	cases := []struct {
+		name   string
+		input  string
+		values []string
+		want   string
+		names  string
+	}{
+		{"multi", "{{param0}}|{{param1}}", []string{"A", "B"}, "A|B", "param0,param1"},
+		{"prefixed", "//{{param0}}|{{param1}}", []string{"A", "B"}, "//A|B", "param0,param1"},
+		{"repeated", "{{param0}}{{param0}}", []string{"A"}, "AA", "param0"},
+		{"wrapped", "pre{{param0}}post", []string{"A"}, "preApost", "param0"},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got, names, err := replaceTemplateValues(c.input, reviewReplacements(c.values...))
+			if err != nil {
+				t.Fatal(err)
 			}
-			got := reviewTC(t, b)
-			want := strings.ReplaceAll(s, "{{param0}}", "value")
-			if len(got) != 1 || string(got[0]) != want {
-				t.Fatalf("got %q want %q", got, want)
+			if got != c.want {
+				t.Fatalf("got %q want %q", got, c.want)
+			}
+			if joined := strings.Join(names, ","); joined != c.names {
+				t.Fatalf("names %q want %q", joined, c.names)
+			}
+			if _, err := modifiedString(got, c.names); err != nil {
+				t.Fatal(err)
 			}
 		})
 	}
-	t.Run("fake tag inside string content", func(t *testing.T) {
-		inner := string(reviewString("other"))
-		s := "pre" + inner + "{{param0}}post"
-		b, e := patchTCStringPlaceholder(reviewString(s), "{{param0}}", []byte("value"))
-		if e != nil {
-			t.Fatal(e)
+
+	t.Run("inserted data is never reinterpreted", func(t *testing.T) {
+		got, names, err := replaceTemplateValues("{{param0}}", []templateReplacement{
+			{marker: "{{param0}}", value: "{{param1}}", parameter: "param0"},
+			{marker: "{{param1}}", value: "B", parameter: "param1"},
+		})
+		if err != nil {
+			t.Fatal(err)
 		}
-		got := reviewTC(t, b)
-		want := "pret\xc0\x80\x05othervaluepost"
-		if len(got) != 1 || string(got[0]) != want {
-			t.Fatalf("got %q want %q", got, want)
+		if got != "{{param1}}" {
+			t.Fatalf("inserted marker was re-expanded: %q", got)
+		}
+		if strings.Join(names, ",") != "param0" {
+			t.Fatalf("names %q", names)
 		}
 	})
+
+	t.Run("fake tag inside string content stays literal", func(t *testing.T) {
+		inner := string(reviewString("other"))
+		got, names, err := replaceTemplateValues("pre"+inner+"{{param0}}post", reviewReplacements("value"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got != "pre"+inner+"valuepost" {
+			t.Fatalf("got %q", got)
+		}
+		if strings.Join(names, ",") != "param0" {
+			t.Fatalf("names %q", names)
+		}
+		encoded, err := modifiedString(got, "param0")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.HasSuffix(string(encoded), "valuepost") {
+			t.Fatalf("encoding lost replacement suffix: %q", encoded)
+		}
+	})
+}
+
+func reviewClassDataSlot(t *testing.T, root *yserx.JavaObject, className string) *yserx.JavaClassData {
+	t.Helper()
+	desc, ok := root.Class.(*yserx.JavaClassDesc)
+	if !ok || desc.Detail == nil {
+		t.Fatalf("root class is %T", root.Class)
+	}
+	details := classDetailsChain(desc.Detail)
+	for i, d := range details {
+		if d.ClassName != className {
+			continue
+		}
+		// Class data is emitted deepest-superclass first, while the chain above
+		// is leaf first, so the leaf is always the last class-data slot.
+		slot := len(root.ClassData) - 1 - i
+		if slot < 0 || slot >= len(root.ClassData) {
+			t.Fatalf("class %q maps to slot %d of %d", className, slot, len(root.ClassData))
+		}
+		data, ok := root.ClassData[slot].(*yserx.JavaClassData)
+		if !ok {
+			t.Fatalf("class %q slot is %T", className, root.ClassData[slot])
+		}
+		return data
+	}
+	t.Fatalf("class %q not found in descriptor chain", className)
+	return nil
+}
+
+func reviewStringsIn(v yserx.JavaSerializable) []*yserx.JavaString {
+	var out []*yserx.JavaString
+	walkTemplateValues(v, func(v yserx.JavaSerializable) {
+		if s, ok := v.(*yserx.JavaString); ok {
+			out = append(out, s)
+		}
+	})
+	return out
+}
+
+// reviewPatchRawTemplate builds the expected legacy output by scanning whole
+// TC_STRING frames. It is a test oracle only; production generation never scans
+// raw bytes anymore.
+func reviewPatchRawTemplate(t *testing.T, tpl []byte, replacements []templateReplacement) []byte {
+	t.Helper()
+	var out bytes.Buffer
+	for i := 0; i < len(tpl); {
+		if tpl[i] == yserx.TC_STRING && i+3 <= len(tpl) {
+			n := int(binary.BigEndian.Uint16(tpl[i+1 : i+3]))
+			end := i + 3 + n
+			if end <= len(tpl) {
+				s := string(tpl[i+3 : end])
+				replaced, names, err := replaceTemplateValues(s, replacements)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(names) > 0 {
+					b, err := modifiedString(replaced, strings.Join(names, ","))
+					if err != nil {
+						t.Fatal(err)
+					}
+					out.WriteByte(yserx.TC_STRING)
+					out.Write(yserx.IntTo2Bytes(len(b)))
+					out.Write(b)
+				} else {
+					out.Write(tpl[i:end])
+				}
+				i = end
+				continue
+			}
+		}
+		out.WriteByte(tpl[i])
+		i++
+	}
+	return out.Bytes()
+}
+
+// TestReviewAllC3P0TemplatesParse verifies every shipped C3P0 / C3P0_LowVer
+// template becomes a real object tree. The PoolBackedDataSourceBase slot must
+// have no default fields and keep its custom writeObject payload in BlockData.
+func TestReviewAllC3P0TemplatesParse(t *testing.T) {
+	// The script chain has no ReflectChainFunction entry, so it is not registered
+	// in config.yaml, but its .ser files still ship and must parse as well.
+	funs := []string{"bcel", "bcel_with_args", "dnslog", "httplog", "jndi", "linux_cmd", "loadjar", "loadjar_with_args", "raw_cmd", "script", "win_cmd"}
+	count := 0
+	for _, name := range []string{"C3P0", "C3P0_LowVer"} {
+		cfg := YsoConfigInstance.Gadgets[GadgetType(name)]
+		if cfg == nil {
+			t.Fatalf("missing gadget %s", name)
+		}
+		for _, fun := range funs {
+			tpl, err := resources.YsoResourceFS.ReadFile("static/gadgets/transform_" + fun + "_" + name + ".ser")
+			if err != nil {
+				t.Fatalf("read %s/%s: %v", name, fun, err)
+			}
+			if registered, ok := cfg.ChainTemplate[fun]; ok && !bytes.Equal(registered, tpl) {
+				t.Fatalf("%s/%s registered template differs from shipped file", name, fun)
+			}
+			count++
+			t.Run(name+"/"+fun, func(t *testing.T) {
+				objs, err := parseKnownTemplate(tpl)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if len(objs) != 1 {
+					t.Fatalf("top-level objects = %d", len(objs))
+				}
+				root, ok := objs[0].(*yserx.JavaObject)
+				if !ok {
+					t.Fatalf("root is %T, want *yserx.JavaObject", objs[0])
+				}
+				if got := yserx.MarshalJavaObjects(objs...); !bytes.Equal(got, tpl) {
+					t.Fatal("template parse/roundtrip mismatch")
+				}
+
+				base := reviewClassDataSlot(t, root, c3p0PoolBackedDataSourceBase)
+				if len(base.Fields) != 0 {
+					t.Fatalf("PoolBackedDataSourceBase default fields = %d, want 0", len(base.Fields))
+				}
+				if len(base.BlockData) == 0 {
+					t.Fatal("PoolBackedDataSourceBase has no custom BlockData")
+				}
+
+				leaf := reviewClassDataSlot(t, root, "com.mchange.v2.c3p0.PoolBackedDataSource")
+				if len(leaf.Fields) != 0 || len(leaf.BlockData) != 0 {
+					t.Fatalf("leaf slot owns fields=%d block=%d", len(leaf.Fields), len(leaf.BlockData))
+				}
+				abstract := reviewClassDataSlot(t, root, "com.mchange.v2.c3p0.impl.AbstractPoolBackedDataSource")
+				if len(abstract.Fields) != 0 {
+					t.Fatalf("AbstractPoolBackedDataSource default fields = %d", len(abstract.Fields))
+				}
+			})
+		}
+	}
+	if count != 22 {
+		t.Fatalf("C3P0 templates checked = %d, want 22", count)
+	}
+}
+
+// TestReviewC3P0GeneratedPayloads checks the structured generation path: real
+// object trees, replaced JavaString values inside PoolBackedDataSourceBase
+// BlockData, byte-for-byte re-parse, and template immutability.
+func TestReviewC3P0GeneratedPayloads(t *testing.T) {
 	for _, name := range []string{"C3P0", "C3P0_LowVer"} {
 		for _, fun := range []string{"loadjar", "loadjar_with_args", "bcel_with_args"} {
 			t.Run(name+"/"+fun, func(t *testing.T) {
-				p := map[string]string{}
-				for _, a := range YsoConfigInstance.ReflectChainFunction[fun].Args {
-					p[string(a.Name)] = "value"
+				params := map[string]string{}
+				for i, arg := range YsoConfigInstance.ReflectChainFunction[fun].Args {
+					params[string(arg.Name)] = fmt.Sprintf("value%d", i)
 				}
+
 				tpl := reviewTemplate(t, name, fun)
-				raw := reviewGenerate(t, name, fun, p)
+				original := append([]byte(nil), tpl...)
+
+				gadget, err := GenerateGadget(name, fun, params)
+				if err != nil {
+					t.Fatal(err)
+				}
+				holders, ok := gadget.JavaSerializable.(*templateObjects)
+				if !ok {
+					t.Fatalf("generated holder is %T, want *templateObjects", gadget.JavaSerializable)
+				}
+				for _, o := range holders.objects {
+					if _, ok := o.(*yserx.JavaObject); !ok {
+						t.Fatalf("generated record is %T, want *yserx.JavaObject", o)
+					}
+				}
+
+				raw := reviewGenerate(t, name, fun, params)
 				if bytes.Contains(raw, []byte("{{param")) {
 					t.Fatal("unresolved placeholder left in C3P0 payload")
 				}
-				// Walk original TC_STRING frames and compare the entire output,
-				// including all unchanged bytes outside the replaced frames.
-				var want []byte
-				for i := 0; i < len(tpl); {
-					if tpl[i] == 0x74 && i+3 <= len(tpl) {
-						n := int(binary.BigEndian.Uint16(tpl[i+1 : i+3]))
-						end := i + 3 + n
-						if end <= len(tpl) {
-							s := string(tpl[i+3 : end])
-							for j := range YsoConfigInstance.ReflectChainFunction[fun].Args {
-								s = strings.ReplaceAll(s, fmt.Sprintf("{{param%d}}", j), "value")
-							}
-							want = append(want, reviewString(s)...)
-							i = end
-							continue
+				if !bytes.Equal(tpl, original) {
+					t.Fatal("embedded template mutated")
+				}
+
+				replacements, err := templateReplacements(params, YsoConfigInstance.ReflectChainFunction[fun].Args, "")
+				if err != nil {
+					t.Fatal(err)
+				}
+				if want := reviewPatchRawTemplate(t, tpl, replacements); !bytes.Equal(raw, want) {
+					t.Fatal("structured payload differs from whole-frame substitution")
+				}
+				expected := map[string]bool{}
+				tplObjs, err := parseKnownTemplate(tpl)
+				if err != nil {
+					t.Fatal(err)
+				}
+				walkTemplateValues(tplObjs[0], func(v yserx.JavaSerializable) {
+					s, ok := v.(*yserx.JavaString)
+					if !ok {
+						return
+					}
+					replaced, names, e := replaceTemplateValues(s.Value, replacements)
+					if e != nil {
+						t.Fatal(e)
+					}
+					if len(names) > 0 {
+						expected[replaced] = true
+					}
+				})
+				if len(expected) == 0 {
+					t.Fatal("template has no replaceable strings")
+				}
+
+				objs := reviewObjects(t, raw)
+				root, ok := objs[0].(*yserx.JavaObject)
+				if !ok {
+					t.Fatalf("generated payload root is %T, want *yserx.JavaObject", objs[0])
+				}
+				base := reviewClassDataSlot(t, root, c3p0PoolBackedDataSourceBase)
+				if len(base.Fields) != 0 {
+					t.Fatalf("PoolBackedDataSourceBase default fields = %d", len(base.Fields))
+				}
+				if len(base.BlockData) == 0 {
+					t.Fatal("PoolBackedDataSourceBase has no custom BlockData")
+				}
+				strs := reviewStringsIn(base)
+				for want := range expected {
+					found := false
+					for _, s := range strs {
+						if s.Value == want {
+							found = true
+							break
 						}
 					}
-					want = append(want, tpl[i])
-					i++
-				}
-				if !bytes.Equal(raw, want) {
-					t.Fatal("whole framed stream mismatch")
+					if !found {
+						t.Fatalf("replaced value %q missing from BlockData strings", want)
+					}
 				}
 			})
 		}
 	}
 }
+
+// TestReviewKnownTemplatePolicy guards the single descriptor that may select
+// AnnotationOnly, and proves generic parsing does not apply that heuristic.
+func TestReviewKnownTemplatePolicy(t *testing.T) {
+	fields := func() *yserx.JavaClassFields {
+		var out []*yserx.JavaClassField
+		for _, f := range c3p0PoolBackedDataSourceBaseFields {
+			out = append(out, yserx.NewJavaClassField(f.name, f.typ, nil))
+		}
+		return yserx.NewJavaClassFields(out...)
+	}
+	uid := func() []byte { return append([]byte(nil), c3p0PoolBackedDataSourceBaseUID...) }
+	exact := &yserx.JavaClassDetails{
+		ClassName:     c3p0PoolBackedDataSourceBase,
+		SerialVersion: uid(),
+		Fields:        fields(),
+	}
+	opts := knownTemplateParseOptions()
+	if got := opts.WriteObjectLayout(exact); got != yserx.AnnotationOnly {
+		t.Fatalf("exact descriptor layout = %v, want AnnotationOnly", got)
+	}
+
+	variants := map[string]*yserx.JavaClassDetails{
+		"other class":   {ClassName: "com.example.Other", SerialVersion: uid(), Fields: fields()},
+		"other uid":     {ClassName: c3p0PoolBackedDataSourceBase, SerialVersion: make([]byte, 8), Fields: fields()},
+		"no fields":     {ClassName: c3p0PoolBackedDataSourceBase, SerialVersion: uid()},
+		"nil":           nil,
+		"empty details": {},
+	}
+	for name, d := range variants {
+		if got := opts.WriteObjectLayout(d); got != yserx.DefaultFieldsThenAnnotation {
+			t.Fatalf("%s layout = %v, want DefaultFieldsThenAnnotation", name, got)
+		}
+	}
+	for name, mutate := range map[string]func(*yserx.JavaClassDetails){
+		"reordered fields": func(d *yserx.JavaClassDetails) {
+			d.Fields.Fields[0], d.Fields.Fields[1] = d.Fields.Fields[1], d.Fields.Fields[0]
+		},
+		"wrong field type": func(d *yserx.JavaClassDetails) {
+			d.Fields.Fields[0].FieldType = yserx.JT_OBJECT
+		},
+		"missing field": func(d *yserx.JavaClassDetails) {
+			d.Fields.Fields = d.Fields.Fields[:len(d.Fields.Fields)-1]
+		},
+	} {
+		d := &yserx.JavaClassDetails{
+			ClassName:     c3p0PoolBackedDataSourceBase,
+			SerialVersion: uid(),
+			Fields:        fields(),
+		}
+		mutate(d)
+		if got := opts.WriteObjectLayout(d); got != yserx.DefaultFieldsThenAnnotation {
+			t.Fatalf("%s layout = %v, want DefaultFieldsThenAnnotation", name, got)
+		}
+	}
+
+	if _, err := yserx.ParseJavaSerialized(reviewTemplate(t, "C3P0", "raw_cmd")); err == nil {
+		t.Fatal("generic parser silently accepted the C3P0 AnnotationOnly layout")
+	}
+}
+
 func TestReviewLengthBounds(t *testing.T) {
 	for _, name := range []string{"GWT", "C3P0", "Jython"} {
 		for _, n := range []int{65535, 65536} {
@@ -266,17 +577,25 @@ func TestReviewLengthBounds(t *testing.T) {
 				_, e := GenerateGadget(name, fun, p)
 				if n == 65535 && e == nil {
 					raw := reviewGenerate(t, name, fun, p)
-					if name == "GWT" {
+					switch name {
+					case "GWT":
 						reviewClass(t, raw)
-					} else if name == "Jython" {
+					case "Jython":
 						reviewObjects(t, raw)
-					} else {
-						tpl := reviewTemplate(t, name, fun)
-						pos := bytes.Index(tpl, []byte("{{param0}}"))
-						start := pos - 3
-						frame := raw[start : start+3+n]
-						if len(reviewTC(t, frame)[0]) != n {
-							t.Fatal("wrong u2")
+					default:
+						objs := reviewObjects(t, raw)
+						base := reviewClassDataSlot(t, objs[0].(*yserx.JavaObject), c3p0PoolBackedDataSourceBase)
+						found := false
+						for _, s := range reviewStringsIn(base) {
+							if s.Value == p[key] {
+								if len(s.Raw) != n {
+									t.Fatalf("encoded length = %d, want %d", len(s.Raw), n)
+								}
+								found = true
+							}
+						}
+						if !found {
+							t.Fatal("replaced value missing")
 						}
 					}
 				}
@@ -296,13 +615,24 @@ func TestReviewModifiedUTF8(t *testing.T) {
 		want []byte
 	}{{"😀", []byte{0xed, 0xa0, 0xbd, 0xed, 0xb8, 0x80}}, {"\x00", []byte{0xc0, 0x80}}, {"中文", []byte("中文")}} {
 		t.Run(fmt.Sprintf("%x", v.in), func(t *testing.T) {
-			b, e := patchTCStringPlaceholder(reviewString("{{param0}}"), "{{param0}}", []byte(v.in))
+			encoded, e := modifiedString(v.in, "value")
 			if e != nil {
 				t.Fatal(e)
 			}
-			if got := reviewTC(t, b)[0]; !bytes.Equal(got, v.want) {
-				t.Fatalf("got %x want %x", got, v.want)
+			if !bytes.Equal(encoded, v.want) {
+				t.Fatalf("got %x want %x", encoded, v.want)
 			}
+			replaced, names, e := replaceTemplateValues("{{param0}}", reviewReplacements(v.in))
+			if e != nil {
+				t.Fatal(e)
+			}
+			if replaced != v.in || strings.Join(names, ",") != "param0" {
+				t.Fatalf("replacement %q names %q", replaced, names)
+			}
+			if encoded, e = modifiedString(replaced, "param0"); e != nil || !bytes.Equal(encoded, v.want) {
+				t.Fatalf("got %x err %v want %x", encoded, e, v.want)
+			}
+
 			c := reviewClass(t, reviewGenerate(t, "GWT", "raw_cmd", map[string]string{"cmd": v.in, "name": "wxyz"}))
 			found := false
 			for _, v2 := range c.ConstantPool {
@@ -321,11 +651,27 @@ func TestReviewModifiedUTF8(t *testing.T) {
 				t.Fatalf("Jython got %x want %x", got, v.want)
 			}
 			reviewObjects(t, raw)
+
+			c3p0 := reviewGenerate(t, "C3P0", "raw_cmd", map[string]string{"cmd": v.in})
+			objs := reviewObjects(t, c3p0)
+			base := reviewClassDataSlot(t, objs[0].(*yserx.JavaObject), c3p0PoolBackedDataSourceBase)
+			found = false
+			for _, s := range reviewStringsIn(base) {
+				if s.Value == v.in && bytes.Equal(s.Raw, v.want) {
+					found = true
+				}
+			}
+			if !found {
+				t.Fatalf("C3P0 replacement %q with raw %x missing", v.in, v.want)
+			}
 		})
 	}
 	t.Run("invalid", func(t *testing.T) {
-		if _, e := patchTCStringPlaceholder(reviewString("{{param0}}"), "{{param0}}", []byte{0xff}); e == nil {
-			t.Fatal("raw patcher accepted invalid UTF-8")
+		if _, e := modifiedString(string([]byte{0xff}), "cmd"); e == nil {
+			t.Fatal("modifiedString accepted invalid UTF-8")
+		}
+		if _, _, e := replaceTemplateValues("{{param0}}", reviewReplacements(string([]byte{0xff}))); e == nil {
+			t.Fatal("replacement accepted invalid UTF-8")
 		}
 		for _, name := range []string{"GWT", "C3P0", "Jython"} {
 			fun, key := "raw_cmd", "cmd"
