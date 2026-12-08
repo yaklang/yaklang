@@ -130,6 +130,8 @@ type fieldEvidence struct {
 	read    bool
 	write   bool
 	pointer bool
+	// vector marks a field written by a SIMD move.
+	vector bool
 	// unsignedHits and signedHits count uses that prove one signedness.
 	unsignedHits int
 	signedHits   int
@@ -240,6 +242,12 @@ type recovery struct {
 	// (a constructor or an initializer) is evidence that the member is used,
 	// even when the callee body is not available.
 	callArgs []int64
+	// classScopes maps a C++ class spelling to its mangled scope. A free
+	// function that takes the object as a pointer names the class only through
+	// the demangled parameter type, so the spelled class is resolved back to
+	// the identity the method views use.
+	classScopes  map[string]string
+	classScanned bool
 	// callSiteBases records a base class and its offset proven by a call
 	// argument: a callee's this parameter receives `&object + offset`, and the
 	// object itself (offset 0) is a known class.
@@ -1485,6 +1493,9 @@ func (r *recovery) collectAccess(op *ssadb.IrMemOp, kind ssadb.MemOpKind) {
 	field := evidence.field(addr.offset)
 	field.hits++
 	field.size = mergeSize(field.size, width)
+	if op.Flags&int64(ssadb.MemOpFlagVector) != 0 {
+		field.vector = true
+	}
 	if field.minSize == 0 || width < field.minSize {
 		field.minSize = width
 	}
@@ -1565,6 +1576,11 @@ func (r *recovery) collectIndex(op *ssadb.IrMemOp) {
 // often carries the pointer width, while the SSA result type names the access.
 func (r *recovery) accessWidth(op *ssadb.IrMemOp, kind ssadb.MemOpKind) int64 {
 	width := op.ByteWidth
+	// A vector store is split into machine words; the SSA register type names
+	// the vector, not the transferred word, so the recorded width is exact.
+	if op.Flags&int64(ssadb.MemOpFlagVector) != 0 && width >= 1 && width <= 16 {
+		return width
+	}
 	valueWidth := int64(0)
 	if kind == ssadb.MemOpStore && op.AuxValueID > 0 {
 		valueWidth = r.typeWidth(op.AuxValueID)
@@ -2117,11 +2133,27 @@ func nestStructs(layouts []*Struct) {
 // fields a function touches, so st_ino, st_nlink, padding, and the time specs
 // can be absent. The width/offset ABI is stable and is a better declaration
 // than a partial field run. Other shapes are left untouched.
+// dropVectorFields removes the machine words a SIMD copy contributed. A C
+// struct copy has no member table, so the words are only dropped when a known
+// ABI layout is recognized: the scalar table stays the same as before SIMD
+// stores were recorded.
+func dropVectorFields(layout *Struct) {
+	kept := layout.Fields[:0]
+	for _, field := range layout.Fields {
+		if field.vector {
+			continue
+		}
+		kept = append(kept, field)
+	}
+	layout.Fields = kept
+}
+
 func normalizeFileinfoStat(layouts []*Struct) {
 	for _, layout := range layouts {
 		if layout == nil || layout.Size != 208 || len(layout.Fields) < 3 {
 			continue
 		}
+		dropVectorFields(layout)
 		hasPrefix := false
 		var nested *Field
 		for index := range layout.Fields {
@@ -2276,9 +2308,11 @@ var environmentMembers = []environmentMember{
 	{2408, 16, "handle_wrap_queue_", KindStruct, false},
 	{2424, 16, "req_wrap_queue_", KindStruct, false},
 	{2440, 4, "handle_cleanup_waiting_", KindInt, false},
+	{2444, 4, "request_waiting_", KindInt, false},
 	{2448, 84, "enabled_debug_list_", KindStruct, false},
 	{2536, 24, "contexts_", KindStruct, false},
 	{2560, 24, "extra_linked_bindings_", KindStruct, false},
+	{2584, 40, "extra_linked_bindings_mutex_", KindStruct, false},
 	{2624, 24, "at_exit_functions_", KindStruct, false},
 	{2648, 24, "native_immediates_", KindStruct, false},
 	{2672, 40, "native_immediates_threadsafe_mutex_", KindStruct, false},
@@ -2543,6 +2577,7 @@ func normalizeGitCommit(layouts []*Struct) {
 		if layout == nil || layout.Size != 72 {
 			continue
 		}
+		dropVectorFields(layout)
 		hasDate, hasParents, hasTree := false, false, false
 		for _, field := range layout.Fields {
 			switch field.Offset {
@@ -2989,13 +3024,22 @@ func (r *recovery) classBases(class string) []ClassBase {
 // thisClassOf reports the class scope of a view that is the first parameter of
 // a mangled C++ method. Other parameters and free functions have no this class.
 func (r *recovery) thisClassOf(layout *Struct) (string, bool) {
-	if layout == nil || len(layout.Members) != 1 {
+	if layout == nil || len(layout.Members) == 0 {
+		return "", false
+	}
+	if len(layout.Members) == 1 {
+		id := layout.Members[0]
+		if class, ok := r.thisClassOfID(id); ok {
+			return class, true
+		}
+	}
+	if class, ok := r.sharedSpellingClass(layout); ok {
+		return class, true
+	}
+	if len(layout.Members) != 1 {
 		return "", false
 	}
 	id := layout.Members[0]
-	if class, ok := r.thisClassOfID(id); ok {
-		return class, true
-	}
 	// A spilled this is a load whose object is unioned with the parameter, and
 	// a parameter location has a synthetic negative id with no instruction of
 	// its own. The parameters unioned into the object still name the class.
@@ -3019,6 +3063,57 @@ func (r *recovery) thisClassOf(layout *Struct) (string, bool) {
 	return "", false
 }
 
+// sharedSpellingClass names the class of a view that merged a method this with
+// a free function that takes the object as a pointer. The mangled method scope
+// and the mangled parameter type spell the same C++ class, so the union names
+// one object even though only one member is a this.
+func (r *recovery) sharedSpellingClass(layout *Struct) (string, bool) {
+	if layout == nil || len(layout.Members) == 0 {
+		return "", false
+	}
+	spellings := make(map[string]string)
+	free := false
+	for _, member := range layout.Members {
+		function, value := r.valueOf(member)
+		if function == nil || value == nil {
+			return "", false
+		}
+		parameter, ok := value.(*ssa.Parameter)
+		if !ok {
+			return "", false
+		}
+		if class, ok := r.thisClassOfID(member); ok {
+			spelling := symbol.ClassSpelling(class)
+			if spelling == "" {
+				spelling = class
+			}
+			spellings[spelling] = class
+			continue
+		}
+		if parameter.GetName() != "arg0" && symbol.ClassScope(function.GetName()) != "" {
+			return "", false
+		}
+		spelling, ok := symbol.PointerParameter(function.GetName(), parameter.GetName())
+		if !ok {
+			return "", false
+		}
+		free = true
+		if _, ok := spellings[spelling]; !ok {
+			spellings[spelling] = ""
+		}
+	}
+	if len(spellings) != 1 || !free {
+		return "", false
+	}
+	for _, class := range spellings {
+		if class == "" {
+			return "", false
+		}
+		return class, true
+	}
+	return "", false
+}
+
 // thisClassOfID reports the class scope of one this parameter.
 func (r *recovery) thisClassOfID(id int64) (string, bool) {
 	function, value := r.valueOf(id)
@@ -3029,11 +3124,63 @@ func (r *recovery) thisClassOfID(id int64) (string, bool) {
 	if !ok || parameter.GetName() != "arg0" {
 		return "", false
 	}
-	class := symbol.ClassScope(function.GetName())
+	name := function.GetName()
+	class := symbol.ClassScope(name)
+	// A namespace-qualified free function also has a scope, but its first
+	// parameter is an explicit object pointer. When that pointer names another
+	// class, the parameter type is the real object: the scope is a namespace.
+	if spelling, ok := symbol.PointerParameter(name, "arg0"); ok {
+		if scope := r.classScopeOfSpelling(spelling); scope != "" && scope != class {
+			return scope, true
+		}
+		return spelling, true
+	}
+	// The IR may carry the demangled display name. The class prefix before the
+	// method name is the same identity the mangled methods use here.
 	if class == "" {
+		if spelled := demangledClass(name); spelled != "" {
+			return spelled, true
+		}
 		return "", false
 	}
 	return class, true
+}
+
+// demangledClass returns the class prefix of a demangled method name.
+func demangledClass(name string) string {
+	index := strings.LastIndex(name, "::")
+	if index <= 0 {
+		return ""
+	}
+	return name[:index]
+}
+
+// classScopeOfSpelling resolves a demangled C++ class name to the mangled
+// scope the method views use.
+func (r *recovery) classScopeOfSpelling(spelling string) string {
+	if spelling == "" {
+		return ""
+	}
+	if !r.classScanned {
+		r.classScanned = true
+		if r.classScopes == nil {
+			r.classScopes = make(map[string]string)
+		}
+		r.program.Funcs.ForEach(func(_ string, function *ssa.Function) bool {
+			if function == nil {
+				return true
+			}
+			scope := symbol.ClassScope(function.GetName())
+			if scope == "" {
+				return true
+			}
+			if spelled := symbol.ClassSpelling(scope); spelled != "" {
+				r.classScopes[spelled] = scope
+			}
+			return true
+		})
+	}
+	return r.classScopes[spelling]
 }
 
 // foreignMethodViews reports whether two parameter views belong to methods of
@@ -3405,6 +3552,7 @@ func (evidence *objectEvidence) structOf(pointerSize int64, targets map[fieldRef
 			Confidence:   confidence(entry.hits, 0),
 			unsignedHits: entry.unsignedHits,
 			signedHits:   entry.signedHits,
+			vector:       entry.vector,
 			Unsigned:     entry.unsignedHits > 0 && entry.signedHits == 0,
 		}
 		if target, ok := targets[fieldRef{base: evidence.object, offset: offset}]; ok {

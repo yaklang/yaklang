@@ -208,9 +208,18 @@ func (r *recovery) detectFlavors(layouts []*Struct) {
 		if layout == nil || len(layout.Fields) < 2 {
 			continue
 		}
+		// A C struct copy has no member table: its machine words are not a PHP
+		// string header, even when the offsets line up.
+		vector := false
+		for _, field := range layout.Fields {
+			if field.vector {
+				vector = true
+				break
+			}
+		}
 		// A class view is a C++ object; its first four words are not a PHP
 		// string header, even when the offsets line up.
-		if layout.class == "" && normalizeZendString(layout, r.options.PointerSize) {
+		if layout.class == "" && !vector && normalizeZendString(layout, r.options.PointerSize) {
 			continue
 		}
 		words := layout.Fields
