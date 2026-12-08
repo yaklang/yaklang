@@ -78,7 +78,11 @@ const resetInterRuleStateCacheThreshold = 50000
 // Below 24 GiB available the threshold drops in steps; above it the calibrated
 // 50k value stays, because there a reset costs more DB re-reads than it saves.
 func resetInterRuleStateCacheThresholdForMemory() int64 {
-	avail := availableMemoryBytes()
+	// Use installed memory, not MemAvailable: the threshold decides when the
+	// analysis drops cached Values, so deriving it from a value that moves with
+	// whatever else the machine runs makes two scans of the same project reset at
+	// different points and disagree by one structural finding.
+	avail := totalMemoryBytes()
 	switch {
 	case avail <= 0 || avail >= 24<<30:
 		return resetInterRuleStateCacheThreshold
@@ -600,6 +604,15 @@ func (p *Program) NewValueFromAuditNode(db *gorm.DB, nodeID string) *Value {
 
 func (p *Program) HasSavedDB() bool {
 	return p.enableDatabase
+}
+
+// totalMemoryBytes reports installed memory, which is stable for the process.
+func totalMemoryBytes() uint64 {
+	vm, err := mem.VirtualMemory()
+	if err != nil || vm == nil {
+		return 0
+	}
+	return vm.Total
 }
 
 // availableMemoryBytes reports the memory the OS says is usable right now.

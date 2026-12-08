@@ -171,6 +171,18 @@ func (f *FunctionBuilder) NewParam(name string, pos ...CanStartStopToken) *Param
 
 func (f *FunctionBuilder) NewParameterMember(name string, obj *Parameter, key Value) *ParameterMember {
 	defer f.Function.markPersistenceDirty()
+	// A loop body or a recursive walk re-reads the same parameter member many
+	// times (n.left inside Walk's own recursive call). Each miss used to append
+	// another identical member, which is the per-pattern duplication that fed
+	// the exponential blow-up; reuse the member already bound to this name when
+	// it resolved the same key.
+	if f.Function != nil {
+		if existing := f.PeekValueInThisFunction(name); existing != nil {
+			if pm, ok := ToParameterMember(existing); ok && pm.MemberCallKey == key.GetId() {
+				return pm
+			}
+		}
+	}
 	paraMember := NewParamMember(name, f, obj, key)
 	f.ParameterMembers = append(f.ParameterMembers, paraMember.GetId())
 	paraMember.FormalParameterIndex = len(f.ParameterMembers) - 1
