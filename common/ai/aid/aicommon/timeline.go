@@ -504,6 +504,17 @@ func (m *Timeline) emitTimelineImagesAsync(item *TimelineItem) {
 	if payload == nil {
 		return
 	}
+	if tool, ok := item.value.(*aitool.ToolResult); ok {
+		if tool.ImageScope != "" {
+			payload["scope"] = tool.ImageScope
+		}
+		if callID := tool.ToolCallID; callID != "" {
+			emitter = emitter.PushEventProcesser(func(event *schema.AiOutputEvent) *schema.AiOutputEvent {
+				event.CallToolID = callID
+				return event
+			})
+		}
+	}
 	go func() {
 		defer func() {
 			if r := recover(); r != nil {

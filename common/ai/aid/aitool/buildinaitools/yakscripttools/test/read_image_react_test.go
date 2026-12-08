@@ -20,6 +20,7 @@ import (
 	"github.com/yaklang/yaklang/common/ai/aid/aireact/reactloops"
 	"github.com/yaklang/yaklang/common/ai/aid/aitool"
 	"github.com/yaklang/yaklang/common/ai/aispec"
+	"github.com/yaklang/yaklang/common/schema"
 )
 
 func TestReActReadsImagesFromDirectory(t *testing.T) {
@@ -42,6 +43,7 @@ func TestReActReadsImagesFromDirectory(t *testing.T) {
 				ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 				defer cancel()
 				var decisions, visionCalls atomic.Int32
+				var attachment atomic.Pointer[schema.AiOutputEvent]
 				main := func(config aicommon.AICallerConfigIf, req *aicommon.AIRequest) (*aicommon.AIResponse, error) {
 					resp := config.NewAIResponse()
 					defer resp.Close()
@@ -125,6 +127,11 @@ func TestReActReadsImagesFromDirectory(t *testing.T) {
 				react, err := aireact.NewTestReAct(aicommon.WithContext(ctx), aicommon.WithWorkdir(t.TempDir()),
 					aicommon.WithTools(getFindFileTool(t)), aicommon.WithEnableFunctionCallMode(functionCall),
 					aicommon.WithAICallback(main), aicommon.WithVisionPriorityAICallback(vision), aicommon.WithImageInputMode(mode),
+					aicommon.WithEventHandler(func(event *schema.AiOutputEvent) {
+						if event.NodeId == "image_context" && event.GetContentJSONPath("$.state") == "attached" {
+							attachment.Store(event)
+						}
+					}),
 					aicommon.WithAgreeYOLO(), aicommon.WithDisableToolCallerIntervalReview(true))
 				require.NoError(t, err)
 				config := react.GetConfig().(*aicommon.Config)
@@ -145,6 +152,13 @@ func TestReActReadsImagesFromDirectory(t *testing.T) {
 				require.Len(t, images, 1)
 				require.Equal(t, filepath.Base(filename), images[0].Image.Source.OriginalName)
 				require.Equal(t, "read_image", images[0].Image.Source.ToolName)
+				require.Eventually(t, func() bool { return attachment.Load() != nil }, 3*time.Second, 10*time.Millisecond)
+				attached := *attachment.Load()
+				attached.NormalizeRecoveryBlock()
+				require.Equal(t, config.ImageScope(), attached.GetContentJSONPath("$.scope"))
+				require.NotEmpty(t, images[0].Image.Source.ToolCallID)
+				require.Equal(t, images[0].Image.Source.ToolCallID, attached.RecoveryIndexID)
+				require.False(t, attached.IsRecoveryBlock)
 			})
 		}
 	}

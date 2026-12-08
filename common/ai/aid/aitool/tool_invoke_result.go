@@ -30,6 +30,7 @@ type ToolResult struct {
 	Error       string           `json:"error,omitempty"`
 	ToolCallID  string           `json:"call_tool_id,omitempty"` // 用于标识调用的工具ID，通常是一个唯一标识符
 	Images      []*aimedia.Image `json:"images,omitempty"`
+	ImageScope  string           `json:"image_scope,omitempty"` // Catalog that owns these images, including for sub-agent tools.
 
 	// shrink_similar_result 表示相似缩略信息，是相似度过高的工具调用引发的压缩。
 	ShrinkSimilarResult string `json:"shrink_similar_result,omitempty"`

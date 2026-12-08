@@ -27,6 +27,8 @@ func TestReadAIImageSessionIsolationRecoveryAndVariants(t *testing.T) {
 	for _, session := range []string{"session-a", "session-b"} {
 		require.NoError(t, db.Create(&schema.AIAgentRuntime{Uuid: session, PersistentSession: session, WorkDir: workdir}).Error)
 	}
+	require.NoError(t, db.Create(&schema.AIAgentRuntime{Uuid: "session-a-new-workdir", PersistentSession: "session-a", WorkDir: t.TempDir()}).Error)
+	require.NoError(t, db.Create(&schema.AIAgentRuntime{Uuid: "session-a-reconnected", PersistentSession: "session-a"}).Error)
 	store, err := aimedia.OpenCatalog(aicommon.ImageCatalogDirectory(workdir, "session-a"))
 	require.NoError(t, err)
 	require.NoError(t, store.BindOwner("session-a"))
