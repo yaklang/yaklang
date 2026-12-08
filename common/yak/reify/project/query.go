@@ -264,8 +264,11 @@ func (p *Project) ResolveSymbol(ctx context.Context, ref string) (*Symbol, error
 		}
 		return &symbol, nil
 	}
-	row := p.read.QueryRowContext(ctx, `SELECT `+symbolColumns+` FROM symbols
-		WHERE binary_id = ? AND (name = ? OR mangled = ?) ORDER BY imported ASC, id ASC LIMIT 1`, p.binary.ID, ref, ref)
+	row := p.read.QueryRowContext(ctx, `SELECT `+symbolColumns+` FROM (
+		SELECT `+symbolColumns+`, 0 AS rank FROM symbols WHERE binary_id = ? AND name = ?
+		UNION ALL
+		SELECT `+symbolColumns+`, 1 AS rank FROM symbols WHERE binary_id = ? AND mangled = ?
+		) ORDER BY imported ASC, rank ASC, id ASC LIMIT 1`, p.binary.ID, ref, p.binary.ID, ref)
 	symbol, err := scanSymbol(row)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, fmt.Errorf("reify project: symbol %q not found in %s (use Symbols with name_contains to search)",
@@ -310,7 +313,11 @@ func (p *Project) ResolveFunction(ctx context.Context, ref string) (*Function, e
 
 func (p *Project) functionByName(ctx context.Context, name string) (*Function, error) {
 	rows, err := p.read.QueryContext(ctx, `SELECT id, name, mangled, address, size, boundary, symbol_source, selected_by
-		FROM functions WHERE binary_id = ? AND (name = ? OR mangled = ?) ORDER BY address, id LIMIT 2`, p.binary.ID, name, name)
+		FROM functions WHERE binary_id = ? AND name = ?
+		UNION ALL
+		SELECT id, name, mangled, address, size, boundary, symbol_source, selected_by
+		FROM functions WHERE binary_id = ? AND mangled = ? AND mangled != name
+		ORDER BY address, id LIMIT 2`, p.binary.ID, name, p.binary.ID, name)
 	if err != nil {
 		return nil, fmt.Errorf("reify project: resolve function: %w", err)
 	}
@@ -333,13 +340,66 @@ func (p *Project) functionByName(ctx context.Context, name string) (*Function, e
 	return &found[0], nil
 }
 
-func (p *Project) functionAt(ctx context.Context, address uint64) (*Function, error) {
+func (p *Project) functionByID(ctx context.Context, id int64) (*Function, error) {
 	row := p.read.QueryRowContext(ctx, `SELECT id, name, mangled, address, size, boundary, symbol_source, selected_by
-		FROM functions WHERE binary_id = ? AND address <= ? AND address + size > ?
-		ORDER BY size ASC, id ASC LIMIT 1`, p.binary.ID, address, address)
+		FROM functions WHERE id = ? AND binary_id = ?`, id, p.binary.ID)
 	var function Function
 	err := row.Scan(&function.ID, &function.Name, &function.Mangled, &function.Address, &function.Size,
 		&function.Boundary, &function.SymbolSource, &function.SelectedBy)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, fmt.Errorf("%w: function id %d in %s", ErrNoFunction, id, p.binary.Filename)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("reify project: read function: %w", err)
+	}
+	if err := p.attachParsed(ctx, &function); err != nil {
+		return nil, err
+	}
+	return &function, nil
+}
+
+func (p *Project) functionAt(ctx context.Context, address uint64) (*Function, error) {
+	// Function boundaries are mostly contiguous, so the nearest preceding
+	// boundary is the usual answer. Check a few rows to tolerate gaps and
+	// overlapping regions without sorting the whole table.
+	rows, err := p.read.QueryContext(ctx, `SELECT id, name, mangled, address, size, boundary, symbol_source, selected_by
+		FROM functions WHERE binary_id = ? AND address <= ? ORDER BY address DESC, id DESC LIMIT 8`,
+		p.binary.ID, address)
+	if err != nil {
+		return nil, fmt.Errorf("reify project: resolve function: %w", err)
+	}
+	var candidates []Function
+	for rows.Next() {
+		var function Function
+		if err := rows.Scan(&function.ID, &function.Name, &function.Mangled, &function.Address, &function.Size,
+			&function.Boundary, &function.SymbolSource, &function.SelectedBy); err != nil {
+			rows.Close()
+			return nil, fmt.Errorf("reify project: resolve function: %w", err)
+		}
+		candidates = append(candidates, function)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return nil, fmt.Errorf("reify project: resolve function: %w", err)
+	}
+	rows.Close()
+	for index := range candidates {
+		function := &candidates[index]
+		if function.Address <= address && address < function.Address+function.Size {
+			if err := p.attachParsed(ctx, function); err != nil {
+				return nil, err
+			}
+			return function, nil
+		}
+	}
+	// A gap or an overlap can leave the nearest boundaries non-containing.
+	// Fall back to a filtered lookup; the address index bounds the range.
+	var function Function
+	err = p.read.QueryRowContext(ctx, `SELECT id, name, mangled, address, size, boundary, symbol_source, selected_by
+		FROM functions WHERE binary_id = ? AND address <= ? AND address + size > ?
+		ORDER BY address DESC, id DESC LIMIT 1`, p.binary.ID, address, address).
+		Scan(&function.ID, &function.Name, &function.Mangled, &function.Address, &function.Size,
+			&function.Boundary, &function.SymbolSource, &function.SelectedBy)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, fmt.Errorf("%w: no function contains 0x%x in %s", ErrNoFunction, address, p.binary.Filename)
 	}
@@ -355,10 +415,12 @@ func (p *Project) functionAt(ctx context.Context, address uint64) (*Function, er
 func (p *Project) attachParsed(ctx context.Context, function *Function) error {
 	var hasASM, hasLowIR, hasSource int
 	err := p.read.QueryRowContext(ctx, `SELECT
-		EXISTS(SELECT 1 FROM asm_artifacts a WHERE a.function_id = ? AND a.analyzer_version = ?),
-		EXISTS(SELECT 1 FROM lowir_artifacts l WHERE l.function_id = ? AND l.analyzer_version = ?),
-		EXISTS(SELECT 1 FROM derived_views v WHERE v.function_id = ? AND v.view = 'source' AND v.options_key = 'default' AND v.analyzer_version = ?)`,
-		function.ID, p.options.analyzerVersion, function.ID, p.options.analyzerVersion, function.ID, p.options.analyzerVersion).
+		EXISTS(SELECT 1 FROM asm_artifacts a WHERE a.function_id = ? AND a.analyzer_version = ? AND a.loader_version = ?),
+		EXISTS(SELECT 1 FROM lowir_artifacts l WHERE l.function_id = ? AND l.analyzer_version = ? AND l.loader_version = ?),
+		EXISTS(SELECT 1 FROM derived_views v WHERE v.function_id = ? AND v.view = 'source' AND v.options_key = 'default' AND v.analyzer_version = ? AND v.loader_version = ?)`,
+		function.ID, p.options.analyzerVersion, p.options.loaderVersion,
+		function.ID, p.options.analyzerVersion, p.options.loaderVersion,
+		function.ID, p.options.analyzerVersion, p.options.loaderVersion).
 		Scan(&hasASM, &hasLowIR, &hasSource)
 	if err != nil {
 		return fmt.Errorf("reify project: read function layer state: %w", err)

@@ -58,12 +58,17 @@ type CallSite struct {
 }
 
 func writeLowIRArtifact(ctx context.Context, tx *sql.Tx, binaryID, functionID int64, analyzerVersion, loaderVersion string, result *AnalyzeResult, elapsedMillis int64) error {
-	var exists int
-	err := tx.QueryRowContext(ctx, `SELECT 1 FROM lowir_artifacts WHERE function_id = ?`, functionID).Scan(&exists)
+	var existingAnalyzer, existingLoader string
+	err := tx.QueryRowContext(ctx, `SELECT analyzer_version, loader_version FROM lowir_artifacts WHERE function_id = ?`, functionID).
+		Scan(&existingAnalyzer, &existingLoader)
 	if err == nil {
-		return nil
-	}
-	if !errors.Is(err, sql.ErrNoRows) {
+		if existingAnalyzer == analyzerVersion && existingLoader == loaderVersion {
+			return nil
+		}
+		if _, err := tx.ExecContext(ctx, `DELETE FROM lowir_artifacts WHERE function_id = ?`, functionID); err != nil {
+			return fmt.Errorf("reify project: replace stale lowir artifact: %w", err)
+		}
+	} else if !errors.Is(err, sql.ErrNoRows) {
 		return fmt.Errorf("reify project: read lowir state: %w", err)
 	}
 	ir := result.LowIR
@@ -116,6 +121,22 @@ func writeLowIRArtifact(ctx context.Context, tx *sql.Tx, binaryID, functionID in
 	}
 	defer callStmt.Close()
 
+	callTargets := make(map[string]struct{})
+	for _, block := range function.Blocks {
+		for _, instruction := range block.Instructions {
+			if instruction.Kind != core.OpCall || len(instruction.Operands) == 0 {
+				continue
+			}
+			if instruction.Operands[0].Kind == core.OperandSymbol {
+				callTargets[instruction.Operands[0].Name] = struct{}{}
+			}
+		}
+	}
+	callAddresses, err := resolveSymbolAddresses(ctx, tx, binaryID, callTargets)
+	if err != nil {
+		return err
+	}
+
 	sequence := 0
 	for blockIndex, block := range function.Blocks {
 		blockInsert, err := blockStmt.ExecContext(ctx, artifactID, blockIndex, int64(block.ID), block.Address, len(block.Instructions))
@@ -148,10 +169,7 @@ func writeLowIRArtifact(ctx context.Context, tx *sql.Tx, binaryID, functionID in
 				target := lowirtext.OperandsText(instruction.Operands[:1])
 				address := uint64(0)
 				if instruction.Operands[0].Kind == core.OperandSymbol {
-					address, err = resolveSymbolAddress(tx, binaryID, instruction.Operands[0].Name)
-					if err != nil {
-						return err
-					}
+					address = callAddresses[instruction.Operands[0].Name]
 				}
 				if _, err := callStmt.ExecContext(ctx, artifactID, instructionRowID, target, address); err != nil {
 					return fmt.Errorf("reify project: insert call 0x%x: %w", instruction.Address, err)
@@ -239,7 +257,7 @@ func accessWidth(instruction core.Instruction, write bool) int {
 	return 0
 }
 
-func readLowIR(ctx context.Context, db *sql.DB, fn Function) (*LowIRView, error) {
+func readLowIR(ctx context.Context, db *sql.DB, fn Function, analyzerVersion, loaderVersion string) (*LowIRView, error) {
 	var (
 		artifactID       int64
 		blockCount       int
@@ -248,7 +266,8 @@ func readLowIR(ctx context.Context, db *sql.DB, fn Function) (*LowIRView, error)
 		parseMillis      int64
 	)
 	err := db.QueryRowContext(ctx, `SELECT id, block_count, instruction_count, value_count, parse_millis
-		FROM lowir_artifacts WHERE function_id = ?`, fn.ID).
+		FROM lowir_artifacts WHERE function_id = ? AND analyzer_version = ? AND loader_version = ?`,
+		fn.ID, analyzerVersion, loaderVersion).
 		Scan(&artifactID, &blockCount, &instructionCount, &valueCount, &parseMillis)
 	if err != nil {
 		return nil, fmt.Errorf("reify project: read lowir artifact: %w", err)

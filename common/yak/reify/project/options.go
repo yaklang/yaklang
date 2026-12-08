@@ -1,11 +1,16 @@
 package project
 
+import "time"
+
 // options are the version keys and the analyzer used by one open project.
 type options struct {
 	analyzerVersion string
 	loaderVersion   string
 	analyzer        Analyzer
 	sourcePath      string
+	readOnly        bool
+	jobTimeout      time.Duration
+	force           bool
 }
 
 // Option configures import and open. The defaults are the package version
@@ -31,6 +36,25 @@ func WithAnalyzer(analyzer Analyzer) Option {
 // WithSourcePath overrides the binary path used by Reimport.
 func WithSourcePath(path string) Option {
 	return func(o *options) { o.sourcePath = path }
+}
+
+// WithReadOnly opens the project without a writer. Metadata queries, show, and
+// job status use this path so a first screen never opens a write transaction,
+// takes the WAL writer lock, or migrates a database as a side effect.
+func WithReadOnly() Option {
+	return func(o *options) { o.readOnly = true }
+}
+
+// WithJobTimeout bounds one background parse job. A zero value uses the
+// per-mode default in DefaultJobTimeout.
+func WithJobTimeout(timeout time.Duration) Option {
+	return func(o *options) { o.jobTimeout = timeout }
+}
+
+// WithForce parses even when a cached artifact is valid. It is the Go-level
+// equivalent of the CLI --force flag.
+func WithForce() Option {
+	return func(o *options) { o.force = true }
 }
 
 func newOptions(opts ...Option) options {

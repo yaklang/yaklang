@@ -1,6 +1,10 @@
 # Reify 二进制项目库：分层存储与懒加载设计（v1）
 
-状态：已实现（2026-11-30），代码在 `common/yak/reify/project/`，CLI 在
+状态：v1 已实现（2026-11-30）。v2 的 `index/show/lift` 分层、后台 handle、
+按行版本失效与实测见 [`reify-binary-project-store-v2.md`](reify-binary-project-store-v2.md)；
+v2 已在 `feat/reify/lazy-binary-project-store` 工作区实现。
+
+v1 原文保留：代码在 `common/yak/reify/project/`，CLI 在
 `common/yak/reify/cmd/reify-project/`。
 
 ## 1. 目标

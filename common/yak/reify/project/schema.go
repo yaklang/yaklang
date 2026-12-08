@@ -7,7 +7,7 @@ import (
 
 // SchemaVersion is the on-disk schema of a project database. A reader rejects
 // a database with a newer version instead of guessing at its layout.
-const SchemaVersion = 1
+const SchemaVersion = 2
 
 // AnalyzerVersion keys derived layers (assembly, LowIR, rendered source). A
 // project invalidates those layers whenever this value or LoaderVersion
@@ -238,9 +238,68 @@ CREATE TABLE IF NOT EXISTS derived_views (
 CREATE INDEX IF NOT EXISTS idx_derived_views_function ON derived_views(function_id, view);
 `
 
-// migrate creates schema v1 on an empty database and validates the version of
-// an existing one. It runs on the writer pool, so a concurrent import cannot
-// observe a half-created schema.
+// schemaV2 adds lazily checked cache lookup indexes and the background parse
+// job tables. It is additive: v1 databases keep their rows.
+const schemaV2 = `
+CREATE INDEX IF NOT EXISTS idx_symbols_name_order    ON symbols(binary_id, name, imported, id);
+CREATE INDEX IF NOT EXISTS idx_symbols_mangled_order ON symbols(binary_id, mangled, imported, id);
+CREATE INDEX IF NOT EXISTS idx_functions_mangled     ON functions(binary_id, mangled);
+
+CREATE TABLE IF NOT EXISTS parse_jobs (
+    id               INTEGER PRIMARY KEY,
+    job_id           TEXT    NOT NULL UNIQUE,
+    project_id       TEXT    NOT NULL,
+    function_id      INTEGER NOT NULL,
+    unit_id          TEXT    NOT NULL DEFAULT '',
+    mode             TEXT    NOT NULL,
+    mode_group       TEXT    NOT NULL DEFAULT 'code',
+    options_key      TEXT    NOT NULL DEFAULT 'default',
+    analyzer_version TEXT    NOT NULL,
+    loader_version   TEXT    NOT NULL,
+    state            TEXT    NOT NULL,
+    phase            TEXT    NOT NULL DEFAULT 'queue',
+    progress_done    INTEGER NOT NULL DEFAULT 0,
+    progress_total   INTEGER NOT NULL DEFAULT 0,
+    indeterminate    INTEGER NOT NULL DEFAULT 0,
+    message          TEXT    NOT NULL DEFAULT '',
+    attempt          INTEGER NOT NULL DEFAULT 1,
+    cache_hit        INTEGER NOT NULL DEFAULT 0,
+    result_digest    TEXT    NOT NULL DEFAULT '',
+    result_size      INTEGER NOT NULL DEFAULT 0,
+    parse_millis     INTEGER NOT NULL DEFAULT 0,
+    persist_millis   INTEGER NOT NULL DEFAULT 0,
+    result_json      TEXT    NOT NULL DEFAULT '{}',
+    error_code       TEXT    NOT NULL DEFAULT '',
+    error_message    TEXT    NOT NULL DEFAULT '',
+    retryable        INTEGER NOT NULL DEFAULT 0,
+    worker_pid       INTEGER NOT NULL DEFAULT 0,
+    worker_host      TEXT    NOT NULL DEFAULT '',
+    heartbeat_at     INTEGER NOT NULL DEFAULT 0,
+    deadline_at      INTEGER NOT NULL DEFAULT 0,
+    cancel_requested INTEGER NOT NULL DEFAULT 0,
+    created_at       INTEGER NOT NULL,
+    started_at       INTEGER NOT NULL DEFAULT 0,
+    finished_at      INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_parse_jobs_state    ON parse_jobs(state, id);
+CREATE INDEX IF NOT EXISTS idx_parse_jobs_function ON parse_jobs(function_id, id);
+
+CREATE TABLE IF NOT EXISTS parse_claims (
+    function_id      INTEGER NOT NULL,
+    mode_group       TEXT    NOT NULL,
+    options_key      TEXT    NOT NULL,
+    analyzer_version TEXT    NOT NULL,
+    loader_version   TEXT    NOT NULL,
+    job_id           TEXT    NOT NULL,
+    lease_expires_at INTEGER NOT NULL,
+    PRIMARY KEY (function_id, mode_group, options_key, analyzer_version, loader_version)
+);
+CREATE INDEX IF NOT EXISTS idx_parse_claims_lease ON parse_claims(lease_expires_at);
+`
+
+// migrate creates the schema on an empty database and upgrades a v1 database
+// in place. It runs on the writer pool, so a concurrent import cannot observe a
+// half-created schema.
 func migrate(db *sql.DB) error {
 	version, err := userVersion(db)
 	if err != nil {
@@ -256,6 +315,9 @@ func migrate(db *sql.DB) error {
 		if _, err := tx.Exec(schemaV1); err != nil {
 			return fmt.Errorf("reify project: create schema: %w", err)
 		}
+		if _, err := tx.Exec(schemaV2); err != nil {
+			return fmt.Errorf("reify project: create schema v2: %w", err)
+		}
 		if _, err := tx.Exec(fmt.Sprintf("PRAGMA user_version = %d", SchemaVersion)); err != nil {
 			return fmt.Errorf("reify project: set schema version: %w", err)
 		}
@@ -263,10 +325,27 @@ func migrate(db *sql.DB) error {
 			return fmt.Errorf("reify project: commit schema: %w", err)
 		}
 		return nil
+	case version == 1:
+		tx, err := db.Begin()
+		if err != nil {
+			return fmt.Errorf("reify project: begin migration: %w", err)
+		}
+		defer tx.Rollback()
+		if _, err := tx.Exec(schemaV2); err != nil {
+			return fmt.Errorf("reify project: migrate schema v2: %w", err)
+		}
+		if _, err := tx.Exec(`UPDATE project_info SET schema_version = ? WHERE schema_version < ?`, SchemaVersion, SchemaVersion); err != nil {
+			return fmt.Errorf("reify project: migrate project info: %w", err)
+		}
+		if _, err := tx.Exec(fmt.Sprintf("PRAGMA user_version = %d", SchemaVersion)); err != nil {
+			return fmt.Errorf("reify project: set schema version: %w", err)
+		}
+		if err := tx.Commit(); err != nil {
+			return fmt.Errorf("reify project: commit migration: %w", err)
+		}
+		return nil
 	case version == SchemaVersion:
 		return nil
-	case version < SchemaVersion:
-		return fmt.Errorf("%w: database has v%d, this build reads v%d", ErrUnsupportedSchema, version, SchemaVersion)
 	default:
 		return fmt.Errorf("%w: database has v%d, this build reads v%d", ErrUnsupportedSchema, version, SchemaVersion)
 	}
