@@ -325,3 +325,25 @@ func TestReleasePreparationCachesPreservesCachedContent(t *testing.T) {
 	require.Equal(t, first, again)
 	require.Equal(t, 1, base.readCount("a/B.java"), "released scratch must not force sources to be produced twice")
 }
+
+// TestFileCachePrefetchPrepareTimeout verifies that YAK_SSA_PREPARE_TIMEOUT
+// stops the stage from taking new files and returns the deadline error. The
+// two in-flight reads are allowed to finish, so the worker pool is not
+// abandoned.
+func TestFileCachePrefetchPrepareTimeout(t *testing.T) {
+	t.Setenv("YAK_SSA_PREPARE_TIMEOUT", "60ms")
+	t.Setenv("YAK_SSA_PREFETCH_PATROL", "20ms")
+	t.Setenv("YAK_SSA_DECOMPILE_SLOW", "10ms")
+	t.Setenv("YAK_SSA_DECOMPILE_FILE_TIMEOUT", "15ms")
+
+	list := []string{"a/1.class", "a/2.class", "a/3.class", "a/4.class",
+		"a/5.class", "a/6.class", "a/7.class", "a/8.class"}
+	base := seedSourceFS(t, list...)
+	base.delay = 50 * time.Millisecond
+	s := NewFileCache()
+
+	err := s.Prefetch(context.Background(), base, list, 2, nil)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.Less(t, base.totalReads(), len(list),
+		"the deadline must stop new files from being dispatched")
+}
