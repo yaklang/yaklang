@@ -25,7 +25,7 @@ import (
 func TestPersistedIDsGuard_PreventsDuplicatePersist(t *testing.T) {
 	store := &instructionStore{
 		mode:         ProgramCacheDBWrite,
-		persistedIDs: make(map[int64]struct{}),
+		persistedIDs: nil,
 	}
 
 	// Simulate persisting ID 42
@@ -131,7 +131,7 @@ func TestPersistIntegrity_DBCountMatchesCompile(t *testing.T) {
 func TestPersistedIDs_CrossRequestDedup(t *testing.T) {
 	store := &instructionStore{
 		mode:         ProgramCacheDBWrite,
-		persistedIDs: make(map[int64]struct{}),
+		persistedIDs: nil,
 	}
 
 	// First request persists code_id=214770
