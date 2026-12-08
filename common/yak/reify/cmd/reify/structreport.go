@@ -64,6 +64,10 @@ func recoverLiftLayouts(ctx context.Context, result *reify.Result, language stri
 			}
 			return structrecover.ClassBasesFromIR(result.IR, class)
 		}))
+		knownClasses := symbol.KnownClassScopes(image.Symbols)
+		options = append(options, structrecover.WithKnownClass(func(scope string) bool {
+			return knownClasses[scope]
+		}))
 	}
 	recovered, err := structrecover.RecoverDetailed(result.Program, options...)
 	if err != nil {

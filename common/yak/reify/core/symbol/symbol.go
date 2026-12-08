@@ -170,25 +170,32 @@ func looksEncoded(name string) bool {
 }
 
 // ClassScope returns the class scope of an Itanium C++ mangled method name.
-// The final length-prefixed component is the method; the rest is the class.
-// A const method and a non-const method of one class return the same scope:
-// constness qualifies the member function, not the class. A name that is not a
-// nested mangled name has no class scope.
+// The final component is the method; the rest is the class. A const method and
+// a non-const method of one class return the same scope: constness qualifies
+// the member function, not the class. A name that is not a nested mangled name
+// has no class scope.
 func ClassScope(name string) string {
 	prefix, components, rest, ok := splitMangled(name)
-	if !ok {
+	if !ok || len(components) == 0 {
 		return ""
 	}
-	// Constructors and destructors have no name component of their own: the
-	// encoding appends C1/C2/C3 or D0/D1/D2 directly after the class. Every
-	// parsed component therefore belongs to the class.
-	if ctorOrDtor(rest) {
-		if len(components) == 0 {
-			return ""
-		}
-	} else if len(components) < 2 {
+	// Template arguments follow the last component and the method name comes
+	// after them, so the parsed prefix encloses the class. Reporting it would
+	// name the namespace the template lives in.
+	if strings.HasPrefix(rest, "I") {
 		return ""
-	} else {
+	}
+	switch {
+	case ctorOrDtor(rest):
+		// Constructors and destructors have no name component of their own:
+		// the encoding appends C1/C2/C3 or D0/D1/D2 right after the class, so
+		// every parsed component belongs to the class.
+	case operatorName(rest):
+		// An operator name is not length-prefixed; the parsed components end
+		// with the class the operator belongs to.
+	case len(components) < 2:
+		return ""
+	default:
 		components = components[:len(components)-1]
 	}
 	var class strings.Builder
@@ -198,6 +205,13 @@ func ClassScope(name string) string {
 		class.WriteString(component)
 	}
 	return class.String()
+}
+
+// operatorName reports whether an encoding remainder starts with an Itanium
+// operator name. Operator names are two lowercase letters, while a method name
+// is length-prefixed and a constructor or destructor starts with C or D.
+func operatorName(rest string) bool {
+	return len(rest) > 0 && rest[0] >= 'a' && rest[0] <= 'z'
 }
 
 // ClassSpelling returns the C++ spelling of a mangled class scope, such as
@@ -303,19 +317,31 @@ func IsCtorOrDtor(name string) bool {
 
 // splitMangled parses an Itanium nested name into its prefix, length-prefixed
 // components and the encoding remainder (a method name or a ctor/dtor marker).
+// A nested name may start with CV-qualifiers and a ref-qualifier; only a
+// non-static member function can carry them, so they are consumed here and the
+// remaining scope is the same one the unqualified methods use.
 func splitMangled(name string) (prefix string, components []string, rest string, ok bool) {
+	root := ""
 	switch {
-	case strings.HasPrefix(name, "_ZNK"): // const method
-		prefix, name = "_ZN", name[len("_ZNK"):]
-	case strings.HasPrefix(name, "__ZNK"):
-		prefix, name = "__ZN", name[len("__ZNK"):]
-	case strings.HasPrefix(name, "_ZN"):
-		prefix, name = "_ZN", name[len("_ZN"):]
-	case strings.HasPrefix(name, "__ZN"):
-		prefix, name = "__ZN", name[len("__ZN"):]
+	case strings.HasPrefix(name, "__Z"):
+		root, name = "__Z", name[len("__Z"):]
+	case strings.HasPrefix(name, "_Z"):
+		root, name = "_Z", name[len("_Z"):]
 	default:
 		return "", nil, "", false
 	}
+	if len(name) == 0 || name[0] != 'N' {
+		return "", nil, "", false
+	}
+	name = name[1:]
+	// CV-qualifiers mangle as [r] [V] [K]; a ref-qualifier follows as R or O.
+	for len(name) > 0 && strings.ContainsRune("rVK", rune(name[0])) {
+		name = name[1:]
+	}
+	for len(name) > 0 && (name[0] == 'R' || name[0] == 'O') {
+		name = name[1:]
+	}
+	prefix = root + "N"
 	for len(name) > 0 && name[0] >= '0' && name[0] <= '9' {
 		length := 0
 		for len(name) > 0 && name[0] >= '0' && name[0] <= '9' {
@@ -329,6 +355,138 @@ func splitMangled(name string) (prefix string, components []string, rest string,
 		name = name[length:]
 	}
 	return prefix, components, name, true
+}
+
+// IsConstOrRefQualifiedMethod reports whether a mangled name carries the
+// CV-qualifiers or ref-qualifier of a non-static member function. The Itanium
+// ABI writes them right after the nested-name marker, so a free function or a
+// static member function can never match. A hit proves the scope is a class.
+func IsConstOrRefQualifiedMethod(name string) bool {
+	if !looksEncoded(name) {
+		return false
+	}
+	body := strings.TrimPrefix(strings.TrimPrefix(name, "__Z"), "_Z")
+	if len(body) < 2 || body[0] != 'N' {
+		return false
+	}
+	return strings.ContainsRune("rVKRO", rune(body[1]))
+}
+
+// ExplicitParameterCount returns how many parameters the demangled signature
+// lists. simpleABI reports whether every parameter occupies exactly one
+// integer register: a pointer, a reference or a scalar. A by-value aggregate
+// takes two registers, and a floating-point value goes to a vector register,
+// so a caller's argument count cannot be compared with the signature.
+func ExplicitParameterCount(name string) (count int, simpleABI bool, ok bool) {
+	if !looksEncoded(name) {
+		return 0, false, false
+	}
+	decoded := demangle.Filter(name)
+	end := strings.LastIndex(decoded, ")")
+	if end < 0 {
+		return 0, false, false
+	}
+	start := strings.LastIndex(decoded[:end], "(")
+	if start < 0 {
+		return 0, false, false
+	}
+	simpleABI = true
+	for _, parameter := range splitParameters(decoded[start+1 : end]) {
+		spelled := strings.TrimSpace(parameter)
+		if spelled == "" || spelled == "void" {
+			continue
+		}
+		count++
+		if !scalarParameter(spelled) {
+			simpleABI = false
+		}
+	}
+	return count, simpleABI, true
+}
+
+// scalarParameter reports whether a demangled parameter takes one integer
+// register. Only builtin scalars and pointers or references qualify; an
+// aggregate or a floating-point value follows a different ABI.
+func scalarParameter(spelled string) bool {
+	if strings.HasSuffix(spelled, "*") || strings.HasSuffix(spelled, "&") {
+		return true
+	}
+	base := strings.TrimSuffix(spelled, " const")
+	base = strings.TrimPrefix(base, "const ")
+	switch base {
+	case "bool", "char", "signed char", "unsigned char", "short", "short int",
+		"unsigned short", "unsigned short int", "int", "unsigned int",
+		"long", "long int", "unsigned long", "unsigned long int",
+		"long long", "long long int", "unsigned long long",
+		"unsigned long long int", "__int128", "unsigned __int128",
+		"wchar_t", "char16_t", "char32_t", "char8_t", "std::nullptr_t":
+		return true
+	}
+	return false
+}
+
+// KnownClassScopes names every mangled scope the binary proves to be a C++
+// class. A scope is a class when it owns a constructor or destructor, a
+// CV/ref-qualified member function, or a vtable, typeinfo or typeinfo-name
+// symbol. A namespace qualifies for none of these, so node::profiler and
+// node::crypto stay namespaces even though their functions take class
+// pointers.
+func KnownClassScopes(symbols []Symbol) map[string]bool {
+	classes := make(map[string]bool)
+	for index := range symbols {
+		name := symbols[index].Mangled
+		if name == "" {
+			name = symbols[index].Name
+		}
+		if name == "" {
+			continue
+		}
+		if scope, ok := metadataScope(name); ok {
+			if scope != "" {
+				classes[scope] = true
+			}
+			continue
+		}
+		if !looksEncoded(name) {
+			continue
+		}
+		scope := ClassScope(name)
+		if scope == "" {
+			continue
+		}
+		if IsCtorOrDtor(name) || IsConstOrRefQualifiedMethod(name) {
+			classes[scope] = true
+		}
+	}
+	return classes
+}
+
+// metadataScope returns the class scope named by a vtable, typeinfo or
+// typeinfo-name symbol. The second result reports whether the name had a
+// metadata prefix at all.
+func metadataScope(name string) (string, bool) {
+	for _, prefix := range []string{"__ZTV", "_ZTV", "__ZTI", "_ZTI", "__ZTS", "_ZTS"} {
+		if !strings.HasPrefix(name, prefix) {
+			continue
+		}
+		body := name[len(prefix):]
+		if body == "" {
+			return "", true
+		}
+		if body[0] == 'N' && strings.HasSuffix(body, "E") {
+			scope := "_Z" + strings.TrimSuffix(body, "E")
+			if ClassSpelling(scope) != "" {
+				return scope, true
+			}
+			return "", true
+		}
+		scope := "_ZN" + body
+		if ClassSpelling(scope) != "" {
+			return scope, true
+		}
+		return "", true
+	}
+	return "", false
 }
 
 // ctorOrDtor reports whether an encoding remainder starts with a constructor

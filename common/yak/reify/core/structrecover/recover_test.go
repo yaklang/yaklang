@@ -302,6 +302,38 @@ func describe(structs []*Struct) string {
 	return result
 }
 
+// CE-6: start with Alpha::m, before any lookup has had a chance to see its
+// constructor. The first and subsequent answers must both name Alpha.
+func TestCE6FirstThisLookup(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("testdata", "ce6-first-this-lookup.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var f fixture
+	if err := json.Unmarshal(raw, &f); err != nil {
+		t.Fatal(err)
+	}
+	ir, err := lowirtext.Parse(joinLines(f.LowIR))
+	if err != nil {
+		t.Fatal(err)
+	}
+	converted, err := lowir2ssa.Convert(context.Background(), ir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	method, ok := converted.Program.Funcs.Get("_ZN5Alpha1mEP4Beta")
+	if !ok || len(method.Params) == 0 {
+		t.Fatal("missing Alpha::m this parameter")
+	}
+	r := &recovery{program: converted.Program}
+	view := &Struct{Members: []int64{method.Params[0]}}
+	for i := 0; i < 2; i++ {
+		if class, ok := r.thisClassOf(view); !ok || class != "_ZN5Alpha" {
+			t.Fatalf("lookup %d: Alpha::m this = %q, want _ZN5Alpha", i+1, class)
+		}
+	}
+}
+
 func TestMethodClass(t *testing.T) {
 	for _, testCase := range []struct{ name, want string }{
 		{"_ZN4node11Environment6GetNowEv", "_ZN4node11Environment"},

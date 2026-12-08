@@ -68,13 +68,16 @@ func TestClassScopeOfConstructorsAndDestructors(t *testing.T) {
 		"_ZN5AlphaC2Ev": "_ZN5Alpha",
 		"_ZN5AlphaD1Ev": "_ZN5Alpha",
 		"_ZN5AlphaD0Ev": "_ZN5Alpha",
-		"_ZN4node11EnvironmentC1EPNS_11IsolateDataE": "_ZN4node11Environment",
-		"_ZN4node11Environment5TimerC1Ev":            "_ZN4node11Environment5Timer",
-		"_ZN5Alpha4set0Em":                           "_ZN5Alpha",
-		"_ZNK5Alpha4get0Ev":                          "_ZN5Alpha",
-		"__ZNK5Alpha4get0Ev":                         "__ZN5Alpha",
-		"_Z3addii":                                   "",
-		"main":                                       "",
+		"_ZN4node11EnvironmentC1EPNS_11IsolateDataE":   "_ZN4node11Environment",
+		"_ZN4node11Environment5TimerC1Ev":              "_ZN4node11Environment5Timer",
+		"_ZN5Alpha4set0Em":                             "_ZN5Alpha",
+		"_ZNK5Alpha4get0Ev":                            "_ZN5Alpha",
+		"__ZNK5Alpha4get0Ev":                           "__ZN5Alpha",
+		"_Z3addii":                                     "",
+		"_ZNK4node15DeleteACHHandleclEPNS_9ACHHandleE": "_ZN4node15DeleteACHHandle",
+		"_ZNK4Pair3sumEv":                              "_ZN4Pair",
+		"_ZN3FooIiE3barEv":                             "",
+		"main":                                         "",
 	} {
 		if got := ClassScope(name); got != want {
 			t.Fatalf("ClassScope(%q) = %q, want %q", name, got, want)
@@ -135,5 +138,69 @@ func TestPointerParameterNamesTheObjectType(t *testing.T) {
 	// A builtin pointer is not an object type.
 	if got, ok := PointerParameter("_Z4fillPv", "arg0"); ok {
 		t.Fatalf("void* parameter = %q", got)
+	}
+}
+
+func TestIsConstOrRefQualifiedMethod(t *testing.T) {
+	for name, want := range map[string]bool{
+		"_ZNK4Pair3sumEv":  true,
+		"__ZNK4Pair3sumEv": true,
+		"_ZNR4Pair3sumEv":  true,
+		"_ZNKR4Pair3sumEv": true,
+		"_ZN4Pair3sumEv":   false,
+		"_ZN4node8profiler14StartProfilersEPNS_11EnvironmentE": false,
+		"_Z3addii": false,
+		"main":     false,
+	} {
+		if got := IsConstOrRefQualifiedMethod(name); got != want {
+			t.Errorf("IsConstOrRefQualifiedMethod(%q) = %v, want %v", name, got, want)
+		}
+	}
+}
+
+func TestExplicitParameterCount(t *testing.T) {
+	for _, testCase := range []struct {
+		name   string
+		count  int
+		simple bool
+	}{
+		{"_ZN4node8profiler14StartProfilersEPNS_11EnvironmentE", 1, true},
+		{"_ZN4node6crypto14GetEcKeyDetailEPNS_11EnvironmentERKNS0_13KeyObjectDataEN2v85LocalINS6_6ObjectEEE", 3, false},
+		{"_ZN4Pair3sumEv", 0, true},
+		{"_ZN4Pair3sumEi", 1, true},
+		{"_Z4fillPv", 1, true},
+		{"_Z7measuredd", 2, false},
+		{"_Z5applySt6vectorIiSaIiEE", 1, false},
+	} {
+		count, simple, ok := ExplicitParameterCount(testCase.name)
+		if !ok || count != testCase.count || simple != testCase.simple {
+			t.Errorf("ExplicitParameterCount(%q) = %d/%v/%v, want %d/%v/true", testCase.name, count, simple, ok, testCase.count, testCase.simple)
+		}
+	}
+	if _, _, ok := ExplicitParameterCount("main"); ok {
+		t.Fatal("plain C name parsed as a C++ signature")
+	}
+}
+
+func TestKnownClassScopesSeparatesClassesFromNamespaces(t *testing.T) {
+	symbols := []Symbol{
+		{Name: "_ZN5AlphaC1Ev", Mangled: "_ZN5AlphaC1Ev"},
+		{Name: "node::Environment::GetNow()", Mangled: "_ZN4node11Environment6GetNowEv"},
+		{Name: "_ZNK4Pair3sumEv", Mangled: "_ZNK4Pair3sumEv"},
+		{Name: "_ZTVN4node11EnvironmentE", Mangled: "_ZTVN4node11EnvironmentE"},
+		{Name: "_ZTI4Beta", Mangled: "_ZTI4Beta"},
+		{Name: "_ZN4node8profiler14StartProfilersEPNS_11EnvironmentE", Mangled: "_ZN4node8profiler14StartProfilersEPNS_11EnvironmentE"},
+		{Name: "main", Mangled: "main"},
+	}
+	known := KnownClassScopes(symbols)
+	for _, scope := range []string{"_ZN5Alpha", "_ZN4node11Environment", "_ZN4Pair", "_ZN4Beta"} {
+		if !known[scope] {
+			t.Errorf("%s not recognized as a class: %v", scope, known)
+		}
+	}
+	for _, scope := range []string{"_ZN4node8profiler", "_ZN4node6crypto"} {
+		if known[scope] {
+			t.Errorf("%s recognized as a class", scope)
+		}
 	}
 }

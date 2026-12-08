@@ -40,6 +40,12 @@ type Options struct {
 	// program, because a base method observes the derived object. It is
 	// optional; without it each class keeps its own methods.
 	ClassBases func(class string) []ClassBase
+	// KnownClass reports whether a mangled scope (for example
+	// _ZN4node11Environment) is a C++ class proven by the image symbol table.
+	// A namespace that holds free functions taking class pointers qualifies
+	// for none of the class markers, so this test keeps those functions from
+	// donating their object pointer as a this.
+	KnownClass func(scope string) bool
 }
 
 // RelocationHint records an address whose value is a relocated object address.
@@ -102,6 +108,15 @@ func WithAddressBase(resolve func(address uint64) (base uint64, size uint64, ok 
 func WithClassBases(resolve func(class string) []ClassBase) Option {
 	return func(options *Options) {
 		options.ClassBases = resolve
+	}
+}
+
+// WithKnownClass supplies the image symbol table as a class test. Recovery
+// uses it to tell a namespace free function from a POD method that has no
+// constructor, vtable or RTTI symbol.
+func WithKnownClass(resolve func(scope string) bool) Option {
+	return func(options *Options) {
+		options.KnownClass = resolve
 	}
 }
 
@@ -253,6 +268,11 @@ type recovery struct {
 	// without one is a namespace whose free function takes the object
 	// pointer as an explicit parameter.
 	ctorScopes map[string]bool
+	// callArity records the largest argument count observed at a call site
+	// for a callee name. A method receives its this first, so one more
+	// argument than the explicit signature proves the callee is not a free
+	// function in a namespace.
+	callArity map[string]int
 	// callSiteBases records a base class and its offset proven by a call
 	// argument: a callee's this parameter receives `&object + offset`, and the
 	// object itself (offset 0) is a known class.
@@ -353,6 +373,7 @@ func RecoverDetailed(program *ssa.Program, options ...Option) (*Result, error) {
 		fixedBases:     make(map[int64]bool),
 		classBaseCache: make(map[string][]ClassBase),
 		callSiteBases:  make(map[string]map[string]int64),
+		callArity:      make(map[string]int),
 		phiMergedBases: make(map[int64]bool),
 		usedLoads:      make(map[int64]bool),
 		stack:          make(map[stackKey]*objectEvidence),
@@ -440,6 +461,10 @@ func (r *recovery) index() {
 	// ForEach on the ordered map would stop at the caller's current position and
 	// miss the bodies that follow.
 	r.indexBodies()
+	// Scan the lifted functions for the scopes that prove themselves classes
+	// before any this lookup runs. A first lookup must see the same answer as
+	// every later one, so the scan cannot be lazy.
+	r.ensureClassScopes()
 	r.indexAbsoluteAddresses()
 	for _, op := range r.ops {
 		if op == nil {
@@ -757,6 +782,9 @@ func (r *recovery) indexCalls() {
 					}
 				}
 				r.indexOutStores(call, target)
+				if arity := len(call.Args); arity > r.callArity[target.GetName()] {
+					r.callArity[target.GetName()] = arity
+				}
 				for _, argument := range call.Args {
 					r.resolveID(argument, 0)
 				}
@@ -788,8 +816,8 @@ func (r *recovery) indexCallSiteBases() {
 		seen := make(map[string]bool)
 		var classes []string
 		for _, param := range r.paramGroups[key] {
-			class, ok := r.thisClassOfID(param)
-			if !ok || seen[class] {
+			class, isThis, ok := r.classifyParam(param)
+			if !ok || !isThis || seen[class] {
 				continue
 			}
 			seen[class] = true
@@ -3224,41 +3252,136 @@ func (r *recovery) sharedSpellingClass(layout *Struct) (string, bool) {
 	return "", false
 }
 
-// thisClassOfID reports the class scope of one this parameter.
+// thisClassOfID reports the class scope of one parameter view. A this and an
+// object pointer parameter both name the class the view observes.
 func (r *recovery) thisClassOfID(id int64) (string, bool) {
+	class, _, ok := r.classifyParam(id)
+	return class, ok
+}
+
+// classifyParam names the class of one parameter and reports whether the
+// parameter is the implicit this of a non-static member function. The Itanium
+// encoding decides first: a cv/ref-qualified method, a constructor or a
+// destructor always owns this, and the image symbol table proves the
+// remaining classes. A nested scope neither source classifies can be a
+// namespace or a POD class without constructor, vtable or RTTI, so the call
+// sites decide: a method receives one argument more than its explicit
+// parameter list.
+func (r *recovery) classifyParam(id int64) (class string, isThis bool, ok bool) {
 	function, value := r.valueOf(id)
 	if function == nil || value == nil {
-		return "", false
+		return "", false, false
 	}
 	parameter, ok := value.(*ssa.Parameter)
 	if !ok {
-		return "", false
+		return "", false, false
 	}
 	name := function.GetName()
-	class := symbol.ClassScope(name)
-	// A namespace-qualified free function also has a scope, but every explicit
-	// parameter is an object pointer. A method's arg0 is the implicit this
-	// instead: a scope with a constructor or destructor is a class, so the
-	// parameter type describes arg1 and must not replace this.
-	if spelling, ok := symbol.PointerParameter(name, parameter.GetName()); ok &&
-		!r.ctorScopes[class] {
-		if scope := r.classScopeOfSpelling(spelling); scope != "" && scope != class {
-			return scope, true
+	param := parameter.GetName()
+	scope := symbol.ClassScope(name)
+	if scope == "" {
+		if spelling, ok := symbol.PointerParameter(name, param); ok {
+			return r.resolveClassSpelling(spelling), false, true
 		}
-		return spelling, true
-	}
-	if parameter.GetName() != "arg0" {
-		return "", false
-	}
-	// The IR may carry the demangled display name. The class prefix before the
-	// method name is the same identity the mangled methods use here.
-	if class == "" {
-		if spelled := demangledClass(name); spelled != "" {
-			return spelled, true
+		if param == "arg0" {
+			if spelled := demangledClass(name); spelled != "" {
+				return spelled, true, true
+			}
 		}
-		return "", false
+		return "", false, false
 	}
-	return class, true
+	if param == "arg0" {
+		if r.thisConfirmed(name, scope) || r.calledWithThis(function) {
+			return scope, true, true
+		}
+	}
+	if spelling, ok := symbol.PointerParameter(name, param); ok {
+		return r.resolveClassSpelling(spelling), false, true
+	}
+	if param == "arg0" {
+		// A POD method with no observed call site keeps its scope: the IR only
+		// builds a view from arg0 when the body accesses through it.
+		return scope, true, true
+	}
+	return "", false, false
+}
+
+// thisConfirmed reports whether the encoding or the image proves that name is
+// a non-static member function of scope.
+func (r *recovery) thisConfirmed(name, scope string) bool {
+	if symbol.IsCtorOrDtor(name) || symbol.IsConstOrRefQualifiedMethod(name) {
+		return true
+	}
+	return r.isKnownClass(scope)
+}
+
+// calledWithThis reports whether the function receives one argument more than
+// its explicit signature lists. A namespace free function and a static member
+// function pass exactly the explicit parameters; a non-static member function
+// passes its this first. A lifted function can carry registers the body reads
+// for other reasons, so an observed call site wins; without one the leading
+// gap-free argument registers are the next best evidence.
+func (r *recovery) calledWithThis(function *ssa.Function) bool {
+	if function == nil {
+		return false
+	}
+	count, simpleABI, ok := symbol.ExplicitParameterCount(function.GetName())
+	if !ok || !simpleABI {
+		return false
+	}
+	if arity := r.callArity[function.GetName()]; arity > 0 {
+		return arity > count
+	}
+	return abiArgCount(function) > count
+}
+
+// abiArgCount returns how many argument registers the function uses without a
+// gap from arg0. The lifted parameter list can also carry registers the body
+// reads for unrelated reasons; those leave a gap, so the leading run is the
+// part that matches the ABI.
+func abiArgCount(function *ssa.Function) int {
+	if function == nil {
+		return 0
+	}
+	present := make(map[int]bool, len(function.Params))
+	for _, id := range function.Params {
+		value, ok := function.GetValueById(id)
+		if !ok || value == nil {
+			continue
+		}
+		index, ok := argOrdinal(value.GetName())
+		if !ok {
+			continue
+		}
+		present[index] = true
+	}
+	count := 0
+	for present[count] {
+		count++
+	}
+	return count
+}
+
+// argOrdinal parses the argument number of a parameter name.
+func argOrdinal(name string) (int, bool) {
+	if !strings.HasPrefix(name, "arg") {
+		return 0, false
+	}
+	index, err := strconv.Atoi(strings.TrimPrefix(name, "arg"))
+	if err != nil || index < 0 {
+		return 0, false
+	}
+	return index, true
+}
+
+// resolveClassSpelling maps a demangled class name to the mangled scope the
+// method views use, keeping the spelling when the program lifts no method of
+// that class.
+func (r *recovery) resolveClassSpelling(spelling string) string {
+	if scope := r.classScopeOfSpelling(spelling); scope != "" {
+		return scope
+	}
+	return spelling
 }
 
 // demangledClass returns the class prefix of a demangled method name.
@@ -3270,37 +3393,63 @@ func demangledClass(name string) string {
 	return name[:index]
 }
 
+// ensureClassScopes scans the lifted program once for the scopes that prove
+// themselves classes: constructors, destructors and cv/ref-qualified methods.
+// index calls it before any lookup, so the first lookup never depends on
+// whichever caller happened to fill the cache.
+func (r *recovery) ensureClassScopes() {
+	if r.classScanned {
+		return
+	}
+	r.classScanned = true
+	if r.classScopes == nil {
+		r.classScopes = make(map[string]string)
+	}
+	if r.ctorScopes == nil {
+		r.ctorScopes = make(map[string]bool)
+	}
+	if r.program == nil {
+		return
+	}
+	r.program.Funcs.ForEach(func(_ string, function *ssa.Function) bool {
+		if function == nil {
+			return true
+		}
+		name := function.GetName()
+		scope := symbol.ClassScope(name)
+		if scope == "" {
+			return true
+		}
+		if spelled := symbol.ClassSpelling(scope); spelled != "" {
+			r.classScopes[spelled] = scope
+		}
+		if symbol.IsCtorOrDtor(name) || symbol.IsConstOrRefQualifiedMethod(name) {
+			r.ctorScopes[scope] = true
+		}
+		return true
+	})
+}
+
+// isKnownClass reports whether scope is a class the image or the lifted
+// program proves.
+func (r *recovery) isKnownClass(scope string) bool {
+	if scope == "" {
+		return false
+	}
+	if r.options.KnownClass != nil && r.options.KnownClass(scope) {
+		return true
+	}
+	r.ensureClassScopes()
+	return r.ctorScopes[scope]
+}
+
 // classScopeOfSpelling resolves a demangled C++ class name to the mangled
 // scope the method views use.
 func (r *recovery) classScopeOfSpelling(spelling string) string {
 	if spelling == "" {
 		return ""
 	}
-	if !r.classScanned {
-		r.classScanned = true
-		if r.classScopes == nil {
-			r.classScopes = make(map[string]string)
-		}
-		if r.ctorScopes == nil {
-			r.ctorScopes = make(map[string]bool)
-		}
-		r.program.Funcs.ForEach(func(_ string, function *ssa.Function) bool {
-			if function == nil {
-				return true
-			}
-			scope := symbol.ClassScope(function.GetName())
-			if scope == "" {
-				return true
-			}
-			if spelled := symbol.ClassSpelling(scope); spelled != "" {
-				r.classScopes[spelled] = scope
-			}
-			if symbol.IsCtorOrDtor(function.GetName()) {
-				r.ctorScopes[scope] = true
-			}
-			return true
-		})
-	}
+	r.ensureClassScopes()
 	return r.classScopes[spelling]
 }
 
