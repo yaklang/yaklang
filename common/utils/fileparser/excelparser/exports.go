@@ -1,5 +1,14 @@
 package excelparser
 
+// excelize structs returned to scripts by this export table (excel.NewFile,
+// File.Rows/Cols/NewStreamWriter, ...).
+//
+//yak:reflect-keep type:github.com/xuri/excelize/v2.File # returned by excel.NewFile
+//yak:reflect-keep type:github.com/xuri/excelize/v2.Cols # File.Cols
+//yak:reflect-keep type:github.com/xuri/excelize/v2.Rows # File.Rows
+//yak:reflect-keep type:github.com/xuri/excelize/v2.StreamWriter # File.NewStreamWriter
+//yak:reflect-keep type:github.com/xuri/excelize/v2.DataValidation # File.AddDataValidation
+
 // ExcelExports 导出给yak脚本使用的Excel操作函数
 var ExcelExports = map[string]interface{}{
 	// 文件操作

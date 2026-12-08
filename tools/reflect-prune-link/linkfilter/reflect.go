@@ -84,6 +84,18 @@ func ReflectTypeKeepIdentity(typ reflect.Type) (pkg, name string, ok bool) {
 	return typ.PkgPath(), name, true
 }
 
+// MatchesReceiver reports whether the rule protects the receiver type described
+// by its owning import path and type name. It reuses the linker's own matcher so
+// generator-side exemptions (a `//yak:reflect-keep` directive that overrides the
+// boundary wall) can never disagree with what the linker actually keeps.
+func (r KeepRule) MatchesReceiver(pkgPath, typeName string) bool {
+	full := typeName
+	if pkgPath != "" {
+		full = pkgPath + "." + typeName
+	}
+	return yakReflectKeepRuleIndexForReceiver([]KeepRule{r}, pkgPath, typeName, full) >= 0
+}
+
 // AllowsReflectType reports whether the methods of typ survive the allowlist
 // pruning, i.e. whether documenting them is safe on a `-profile allowlist`
 // binary.

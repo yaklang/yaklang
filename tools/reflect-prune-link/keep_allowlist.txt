@@ -18,30 +18,90 @@
 #
 # Sources (all of them live in this repository, no external corpus):
 #   Source 1: script-engine API signature closure (GetFntable, bounded method returns)
-#   Source 2: //yak:reflect-keep / //yak:reflect-deny source directives
-#   Source 3: GORM model hook scanner + minimal runtime reflection guardrails
+#   Source 2: //yak:reflect-keep / //yak:reflect-deny / //yak:reflect-deny-pkg directives
+#   Source 3: GORM model hook scanner
+#
+# No business package and no third-party module is named in tools/; every
+# entry above is either derived structurally or declared next to the code it
+# protects (grep for 'yak:reflect-' in the owning package).
 #
 # generation: depth=2 rules=506
 # module github.com/yaklang/yaklang
-# scanned 6782 Go files, 16648 type declarations, 81 GORM hook models
-# pass 2: removed 19 rules that kept 0 reachable methods in at least one build (2 reports)
-# by source: directive 5, gorm-hook 69, runtime-minimum 5, interface-impl 61, signature 385
-# pass 2 removed 19 unreachable rules (kept_by_rule == 0)
+# scanned 6789 Go files, 16649 type declarations, 81 GORM hook models, 6 package deny declarations
+# source directives: 58 keep rules (53 file-level //yak:reflect-keep <rule>), 6 package deny declarations
+# collapsed 35 type rules covered by explicit pkg: rules
+# pass 2: removed 18 rules that kept 0 reachable methods in at least one build (2 reports)
+# by source: directive 58, gorm-hook 69, interface-impl 51, signature 328
+# pass 2 removed 18 unreachable rules (kept_by_rule == 0)
 #
 # NOTE: keep this list tight. A broader entry directly costs binary size.
 
 # ----------------------------------------------------------------------------
 # Source 2: explicit source directives (//yak:reflect-keep)
 # ----------------------------------------------------------------------------
-# Types annotated in-repo because they are public Yak script surface that
-# crosses an `any` / untyped boundary the signature walk cannot follow.
-# These entries override the internal implementation boundary wall.
+# Co-located declarations owned by the source file that exposes the type:
+#   //yak:reflect-keep            keep the annotated type declaration
+#   //yak:reflect-keep <rule>     keep any rule (type:/pkg:) from this file
+# These entries override the boundary wall and //yak:reflect-deny-pkg.
 
-type:github.com/yaklang/yaklang/common/ai/rag/vectorstore.SQLiteVectorStoreHNSW	# explicit //yak:reflect-keep: public Yak script surface: scripts read rag.RAGSystem.VectorStore and call collection methods; exported struct fields are not crawled by the signature generator.
-type:github.com/yaklang/yaklang/common/browser.RefMap	# explicit //yak:reflect-keep: public Yak script surface: scripts read SnapshotResult.RefMap and call Count()/Get(); exported struct fields are not crawled by the signature generator.
-type:github.com/yaklang/yaklang/common/utils/lowhttp.LowhttpTraceInfo	# explicit //yak:reflect-keep: public Yak script surface: scripts read LowhttpResponse.TraceInfo and call GetServerDurationMS(); exported struct fields are not crawled by the signature generator.
-type:github.com/yaklang/yaklang/common/yak/yaklib.HTTPHistoryItem	# explicit //yak:reflect-keep: public Yak script surface: scripts iterate HTTPHistoryPage.Items (exported struct field) and call Dump/ExportPackets; exported struct fields are not crawled by the signature generator.
-type:github.com/yaklang/yaklang/common/yak/yaklib.HTTPPacketFile	# explicit //yak:reflect-keep: public Yak script surface: HTTPHistoryItem.ExportPackets returns []*HTTPPacketFile and scripts call Dump(); exported struct fields are not crawled by the signature generator.
+type:github.com/ProtonMail/go-crypto/openpgp.Entity	# //yak:reflect-keep at common/utils/yakgit/exports.go:19: Commit.Verify; method object.Commit.Verify
+type:github.com/ProtonMail/go-crypto/openpgp.Identity	# //yak:reflect-keep at common/utils/yakgit/exports.go:20: Entity.PrimaryIdentity; method openpgp.Entity.PrimaryIdentity
+type:github.com/ProtonMail/go-crypto/openpgp.Key	# //yak:reflect-keep at common/utils/yakgit/exports.go:21: Entity.CertificationKey; method openpgp.Entity.CertificationKey
+type:github.com/ProtonMail/go-crypto/openpgp.Subkey	# //yak:reflect-keep at common/utils/yakgit/exports.go:22: Entity.RevokeSubkey; method openpgp.Entity.RevokeSubkey
+type:github.com/ProtonMail/go-crypto/openpgp/packet.Config	# //yak:reflect-keep at common/utils/yakgit/exports.go:23: Entity.AddEncryptionSubkey; method openpgp.Entity.AddEncryptionSubkey
+type:github.com/ProtonMail/go-crypto/openpgp/packet.Signature	# //yak:reflect-keep at common/utils/yakgit/exports.go:24: Entity.PrimarySelfSignature; method openpgp.Entity.PrimarySelfSignature
+type:github.com/VillanCh/go-pcre2-lite/regexp2.Group	# //yak:reflect-keep at common/yak/yaklib/regexp2.go:385: Match.GroupByName; method regexp2.Match.GroupByName
+type:github.com/VillanCh/go-pcre2-lite/regexp2.Match	# //yak:reflect-keep at common/yak/yaklib/regexp2.go:384: Regexp.FindNextMatch; method regexp2.Regexp.FindNextMatch
+type:github.com/VillanCh/go-pcre2-lite/regexp2.Regexp	# //yak:reflect-keep at common/yak/yaklib/regexp2.go:383: returned by re2.Compile; global re2.Compile
+type:github.com/go-git/go-git/v5/plumbing.Hash	# //yak:reflect-keep at common/utils/yakgit/exports.go:7: plumbing.EncodedObject.Hash; method object.Commit.ID
+type:github.com/go-git/go-git/v5/plumbing.ObjectType	# //yak:reflect-keep at common/utils/yakgit/exports.go:8: plumbing.EncodedObject.Type; method object.Commit.Type
+type:github.com/go-git/go-git/v5/plumbing/object.Change	# //yak:reflect-keep at common/utils/yakgit/exports.go:15: returned by diff.Diff; global diff.Diff
+type:github.com/go-git/go-git/v5/plumbing/object.Changes	# //yak:reflect-keep at common/utils/yakgit/exports.go:16: Tree.Diff; method object.Tree.Diff
+type:github.com/go-git/go-git/v5/plumbing/object.Commit	# //yak:reflect-keep at common/utils/yakgit/exports.go:9: returned by git.Glance/diff.Diff; global diff.Diff
+type:github.com/go-git/go-git/v5/plumbing/object.File	# //yak:reflect-keep at common/utils/yakgit/exports.go:11: Commit.File; method object.Commit.File
+type:github.com/go-git/go-git/v5/plumbing/object.FileIter	# //yak:reflect-keep at common/utils/yakgit/exports.go:12: Commit.Files; method object.Commit.Files
+type:github.com/go-git/go-git/v5/plumbing/object.FileStat	# //yak:reflect-keep at common/utils/yakgit/exports.go:13: Commit.Stats; method object.Commit.Stats
+type:github.com/go-git/go-git/v5/plumbing/object.FileStats	# //yak:reflect-keep at common/utils/yakgit/exports.go:14: Commit.Stats; method object.Commit.Stats
+type:github.com/go-git/go-git/v5/plumbing/object.Patch	# //yak:reflect-keep at common/utils/yakgit/exports.go:17: returned by diff.Diff; global diff.Diff
+type:github.com/go-git/go-git/v5/plumbing/object.Tree	# //yak:reflect-keep at common/utils/yakgit/exports.go:10: Commit.Tree; method object.Commit.Tree
+type:github.com/go-git/go-git/v5/utils/merkletrie.Action	# //yak:reflect-keep at common/utils/yakgit/exports.go:18: Change.Action; method object.Change.Action
+type:github.com/go-ldap/ldap.AddRequest	# //yak:reflect-keep at common/yak/yaklib/ldap.go:10: Conn.Add; method ldap.Conn.Add
+type:github.com/go-ldap/ldap.Conn	# //yak:reflect-keep at common/yak/yaklib/ldap.go:9: returned by ldap.Login; global ldap.Login
+type:github.com/go-ldap/ldap.ModifyRequest	# //yak:reflect-keep at common/yak/yaklib/ldap.go:11: Conn.Modify; method ldap.Conn.Modify
+type:github.com/go-ldap/ldap.SearchResult	# //yak:reflect-keep at common/yak/yaklib/ldap.go:12: Conn.Search; method ldap.Conn.Search
+type:github.com/kataras/golog.Log	# //yak:reflect-keep at common/yak/yaklib/log.go:58: YakLogger.Handle; method yaklib.YakLogger.Handle
+type:github.com/kataras/golog.Logger	# //yak:reflect-keep at common/yak/yaklib/log.go:57: YakLogger.AddOutput/SetLevel; method yaklib.YakLogger.AddOutput
+type:github.com/kataras/pio.Ctx	# //yak:reflect-keep at common/yak/yaklib/log.go:59: YakLogger.Hijack; method yaklib.YakLogger.Hijack
+type:github.com/oschwald/maxminddb-golang.Networks	# //yak:reflect-keep at common/geo/mmdb.go:253: Reader.Networks; method maxminddb.Reader.Networks
+type:github.com/oschwald/maxminddb-golang.Reader	# //yak:reflect-keep at common/geo/mmdb.go:252: returned by mmdb.Open; global mmdb.Open
+type:github.com/shirou/gopsutil/v4/cpu.TimesStat	# //yak:reflect-keep at common/utils/sysproc/process_watcher.go:27: process.Process.Threads; method process.Process.Threads
+type:github.com/shirou/gopsutil/v4/net.ConnectionStat	# //yak:reflect-keep at common/utils/sysproc/process_watcher.go:28: ProcessesWatcher.DetectProcessConnections; method sysproc.ProcessesWatcher.DetectProcessConnections
+type:github.com/shirou/gopsutil/v4/process.IOCountersStat	# //yak:reflect-keep at common/utils/sysproc/process_watcher.go:20: process.Process.IOCounters; method process.Process.IOCounters
+type:github.com/shirou/gopsutil/v4/process.MemoryInfoExStat	# //yak:reflect-keep at common/utils/sysproc/process_watcher.go:22: process.Process.MemoryInfoEx; method process.Process.MemoryInfoEx
+type:github.com/shirou/gopsutil/v4/process.MemoryInfoStat	# //yak:reflect-keep at common/utils/sysproc/process_watcher.go:21: process.Process.MemoryInfo; method process.Process.MemoryInfo
+type:github.com/shirou/gopsutil/v4/process.MemoryMapsStat	# //yak:reflect-keep at common/utils/sysproc/process_watcher.go:23: process.Process.MemoryMaps; method process.Process.MemoryMaps
+type:github.com/shirou/gopsutil/v4/process.NumCtxSwitchesStat	# //yak:reflect-keep at common/utils/sysproc/process_watcher.go:24: process.Process.NumCtxSwitches; method process.Process.NumCtxSwitches
+type:github.com/shirou/gopsutil/v4/process.OpenFilesStat	# //yak:reflect-keep at common/utils/sysproc/process_watcher.go:25: process.Process.OpenFiles; method process.Process.OpenFiles
+type:github.com/shirou/gopsutil/v4/process.Process	# //yak:reflect-keep at common/utils/sysproc/process_watcher.go:19: returned by ProcessesWatcher.GetAllProcesses; method sysproc.ProcessesWatcher.GetAllProcesses
+type:github.com/shirou/gopsutil/v4/process.RlimitStat	# //yak:reflect-keep at common/utils/sysproc/process_watcher.go:26: process.Process.Rlimit; method process.Process.Rlimit
+type:github.com/xuri/excelize/v2.Cols	# //yak:reflect-keep at common/utils/fileparser/excelparser/exports.go:7: File.Cols; method excelize.File.Cols
+type:github.com/xuri/excelize/v2.DataValidation	# //yak:reflect-keep at common/utils/fileparser/excelparser/exports.go:10: File.AddDataValidation; method excelize.File.AddDataValidation
+type:github.com/xuri/excelize/v2.File	# //yak:reflect-keep at common/utils/fileparser/excelparser/exports.go:6: returned by excel.NewFile; global excel.NewFile
+type:github.com/xuri/excelize/v2.Rows	# //yak:reflect-keep at common/utils/fileparser/excelparser/exports.go:8: File.Rows; method excelize.File.Rows
+type:github.com/xuri/excelize/v2.StreamWriter	# //yak:reflect-keep at common/utils/fileparser/excelparser/exports.go:9: File.NewStreamWriter; method excelize.File.NewStreamWriter
+pkg:github.com/yaklang/goja/...	# //yak:reflect-keep at common/yak/yaklib/js.go:26: goja bridges JavaScript values to Go host objects through raw reflection: js.New hands *goja.Runtime to scripts and jsObject wraps goja.Object
+pkg:github.com/yaklang/gorm/...	# //yak:reflect-keep at common/schema/database_schema.go:10: gorm resolves model hooks and its own association/statement helpers through raw reflection; every generated schema model is a gorm model
+type:github.com/yaklang/javajive/classparser.ClassObject	# //yak:reflect-keep at common/yso/exports.go:3: yso.Generate*ClassObject returns it to scripts; the third-party package cannot carry an in-repo directive; global yso.GenerateClass
+type:github.com/yaklang/yaklang/common/ai/rag/vectorstore.SQLiteVectorStoreHNSW	# //yak:reflect-keep at common/ai/rag/vectorstore/sqlitedb_store_hnsw.go:29: public Yak script surface: scripts read rag.RAGSystem.VectorStore and call collection methods; exported struct fields are not crawled by the signature generator.
+type:github.com/yaklang/yaklang/common/browser.RefMap	# //yak:reflect-keep at common/browser/ref.go:23: public Yak script surface: scripts read SnapshotResult.RefMap and call Count()/Get(); exported struct fields are not crawled by the signature generator.
+pkg:github.com/yaklang/yaklang/common/pcapx/pcapdb	# //yak:reflect-keep at common/pcapx/pcapdb/exports.go:131: ExportsWithManager hands out *DatabaseHandle leases through an alternate export table (MustPass harness and embedders); one package rule covers every lease/query model in this package
+type:github.com/yaklang/yaklang/common/utils/lowhttp.LowhttpTraceInfo	# //yak:reflect-keep at common/utils/lowhttp/config.go:369: public Yak script surface: scripts read LowhttpResponse.TraceInfo and call GetServerDurationMS(); exported struct fields are not crawled by the signature generator.
+type:github.com/yaklang/yaklang/common/yak/yaklib.HTTPHistoryItem	# //yak:reflect-keep at common/yak/yaklib/db_http_history.go:23: public Yak script surface: scripts iterate HTTPHistoryPage.Items (exported struct field) and call Dump/ExportPackets; exported struct fields are not crawled by the signature generator.
+type:github.com/yaklang/yaklang/common/yak/yaklib.HTTPPacketFile	# //yak:reflect-keep at common/yak/yaklib/db_http_packets.go:19: public Yak script surface: HTTPHistoryItem.ExportPackets returns []*HTTPPacketFile and scripts call Dump(); exported struct fields are not crawled by the signature generator.
+type:golang.org/x/net/html.Node	# //yak:reflect-keep at common/xhtml/walker.go:77: passed to the xhtml.Walker callback; global xhtml.Walker
+type:google.golang.org/protobuf/reflect/protoreflect.RawFields	# //yak:reflect-keep at common/cybertunnel/tpb/doc.go:12: protoreflect.Message.GetUnknown
+type:google.golang.org/protobuf/reflect/protoreflect.Value	# //yak:reflect-keep at common/cybertunnel/tpb/doc.go:11: protoreflect.Message.Get
+type:os.ProcessState	# //yak:reflect-keep at common/yak/yaklib/exec.go:35: os/exec.Cmd.ProcessState is an exported struct field scripts read; they call ExitCode()/Success() on it
 
 # ----------------------------------------------------------------------------
 # Source 3: GORM model hooks (zero-maintenance crash prevention)
@@ -120,19 +180,6 @@ type:github.com/yaklang/yaklang/common/yak/ssa/ssadb.IrProgram	# gorm hook: Tabl
 type:github.com/yaklang/yaklang/common/yak/ssa/ssadb.IrSource	# gorm hook: BeforeSave/TableName
 type:github.com/yaklang/yaklang/common/yak/ssa/ssadb.IrType	# gorm hook: BeforeSave/TableName
 type:github.com/yaklang/yaklang/common/yak/yaklib.httpHistoryRecord	# gorm hook: TableName
-
-# ----------------------------------------------------------------------------
-# Source 3: minimal engine/framework reflection guardrails
-# ----------------------------------------------------------------------------
-# Small, auditable list of engine/framework packages that reflect over host
-# objects with raw reflection (no SafeReflect* guard). Keep each entry only
-# while an empirical runtime test proves it is required.
-
-pkg:github.com/yaklang/goja/...	# goja bridges JavaScript values to Go host objects through raw reflection
-pkg:github.com/yaklang/gorm/...	# gorm resolves model hooks and its own association/statement helpers through raw reflection
-type:github.com/yaklang/javajive/classparser.ClassObject	# yso.* returns *javaclassparser.ClassObject to scripts; the third-party package cannot carry an in-repo //yak:reflect-keep directive
-pkg:github.com/yaklang/yaklang/common/pcapx/pcapdb	# pcapdb.ExportsWithManager hands out *DatabaseHandle leases through an alternate export table (MustPass harness and embedders); a package keep covers every lease/query type
-type:os.ProcessState	# os/exec.Cmd.Process and ProcessState are exported struct fields; scripts call ExitCode()/Success() on the process result
 
 # ----------------------------------------------------------------------------
 # Source 1: concrete implementations of script-visible interfaces
@@ -215,51 +262,6 @@ type:database/sql.DB	# method gorm.DB.DB
 type:database/sql.Row	# method gorm.DB.Row
 type:database/sql.Rows	# method gorm.DB.Rows
 type:errors.errorString	# global io.EOF
-type:github.com/ProtonMail/go-crypto/openpgp.Entity	# method object.Commit.Verify
-type:github.com/ProtonMail/go-crypto/openpgp.Identity	# method openpgp.Entity.PrimaryIdentity
-type:github.com/ProtonMail/go-crypto/openpgp.Key	# method openpgp.Entity.CertificationKey
-type:github.com/ProtonMail/go-crypto/openpgp.Subkey	# method openpgp.Entity.RevokeSubkey
-type:github.com/ProtonMail/go-crypto/openpgp/packet.Config	# method openpgp.Entity.AddEncryptionSubkey
-type:github.com/ProtonMail/go-crypto/openpgp/packet.Signature	# method openpgp.Entity.PrimarySelfSignature
-type:github.com/VillanCh/go-pcre2-lite/regexp2.Group	# method regexp2.Match.GroupByName
-type:github.com/VillanCh/go-pcre2-lite/regexp2.Match	# method regexp2.Regexp.FindNextMatch
-type:github.com/VillanCh/go-pcre2-lite/regexp2.Regexp	# global re2.Compile
-type:github.com/go-git/go-git/v5/plumbing.Hash	# interface plumbing.EncodedObject.Hash
-type:github.com/go-git/go-git/v5/plumbing.ObjectType	# interface plumbing.EncodedObject.Type
-type:github.com/go-git/go-git/v5/plumbing/object.Change	# global diff.Diff
-type:github.com/go-git/go-git/v5/plumbing/object.Changes	# method object.Tree.Diff
-type:github.com/go-git/go-git/v5/plumbing/object.Commit	# global diff.Diff
-type:github.com/go-git/go-git/v5/plumbing/object.File	# method object.Commit.File
-type:github.com/go-git/go-git/v5/plumbing/object.FileIter	# method object.Commit.Files
-type:github.com/go-git/go-git/v5/plumbing/object.FileStat	# method object.Commit.Stats
-type:github.com/go-git/go-git/v5/plumbing/object.FileStats	# method object.Commit.Stats
-type:github.com/go-git/go-git/v5/plumbing/object.Patch	# global diff.Diff
-type:github.com/go-git/go-git/v5/plumbing/object.Tree	# method object.Commit.Tree
-type:github.com/go-git/go-git/v5/utils/merkletrie.Action	# method object.Change.Action
-type:github.com/go-ldap/ldap.AddRequest	# method ldap.Conn.Add
-type:github.com/go-ldap/ldap.Conn	# global ldap.Login
-type:github.com/go-ldap/ldap.ModifyRequest	# method ldap.Conn.Modify
-type:github.com/go-ldap/ldap.SearchResult	# method ldap.Conn.Search
-type:github.com/kataras/golog.Log	# method yaklib.YakLogger.Handle
-type:github.com/kataras/golog.Logger	# method yaklib.YakLogger.AddOutput
-type:github.com/kataras/pio.Ctx	# method yaklib.YakLogger.Hijack
-type:github.com/oschwald/maxminddb-golang.Networks	# method maxminddb.Reader.Networks
-type:github.com/oschwald/maxminddb-golang.Reader	# global mmdb.Open
-type:github.com/shirou/gopsutil/v4/cpu.TimesStat	# method process.Process.Threads
-type:github.com/shirou/gopsutil/v4/net.ConnectionStat	# method sysproc.ProcessesWatcher.DetectProcessConnections
-type:github.com/shirou/gopsutil/v4/process.IOCountersStat	# method process.Process.IOCounters
-type:github.com/shirou/gopsutil/v4/process.MemoryInfoExStat	# method process.Process.MemoryInfoEx
-type:github.com/shirou/gopsutil/v4/process.MemoryInfoStat	# method process.Process.MemoryInfo
-type:github.com/shirou/gopsutil/v4/process.MemoryMapsStat	# method process.Process.MemoryMaps
-type:github.com/shirou/gopsutil/v4/process.NumCtxSwitchesStat	# method process.Process.NumCtxSwitches
-type:github.com/shirou/gopsutil/v4/process.OpenFilesStat	# method process.Process.OpenFiles
-type:github.com/shirou/gopsutil/v4/process.Process	# method sysproc.ProcessesWatcher.GetAllProcesses
-type:github.com/shirou/gopsutil/v4/process.RlimitStat	# method process.Process.Rlimit
-type:github.com/xuri/excelize/v2.Cols	# method excelize.File.Cols
-type:github.com/xuri/excelize/v2.DataValidation	# method excelize.File.AddDataValidation
-type:github.com/xuri/excelize/v2.File	# global excel.NewFile
-type:github.com/xuri/excelize/v2.Rows	# method excelize.File.Rows
-type:github.com/xuri/excelize/v2.StreamWriter	# method excelize.File.NewStreamWriter
 type:github.com/yaklang/yaklang/common/ai/aid/aicommon.AICallbacks	# method aicommon.Config.GetRawAICallbacks
 type:github.com/yaklang/yaklang/common/ai/aid/aicommon.AIRequest	# global ai.MockAIService
 type:github.com/yaklang/yaklang/common/ai/aid/aicommon.AIResponse	# interface aicommon.AICallerConfigIf.CallAI
@@ -532,9 +534,6 @@ type:github.com/yaklang/yaklang/common/yserx.MarshalContext	# global yso.ToBytes
 type:github.com/yaklang/yaklang/common/yso.ClassGenConfig	# global yso.GenerateClassObjectFromBytes
 type:github.com/yaklang/yaklang/common/yso.GadgetInfo	# method yso.JavaObject.Verbose
 type:github.com/yaklang/yaklang/common/yso.JavaObject	# global yso.GetAllRuntimeExecGadget
-type:golang.org/x/net/html.Node	# global xhtml.Walker
-type:google.golang.org/protobuf/reflect/protoreflect.RawFields	# interface protoreflect.Message.GetUnknown
-type:google.golang.org/protobuf/reflect/protoreflect.Value	# interface protoreflect.Message.Get
 type:internal/abi.Type	# interface reflect.Type.common
 type:internal/abi.UncommonType	# interface reflect.Type.uncommon
 type:io.discard	# global io.Discard

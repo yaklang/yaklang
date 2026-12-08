@@ -378,6 +378,11 @@ func re2QuoteMeta(input string) string {
 	return regexp2.Escape(input)
 }
 
+// regexp2 structs returned to scripts by re2.Compile and its matchers.
+//
+//yak:reflect-keep type:github.com/VillanCh/go-pcre2-lite/regexp2.Regexp # returned by re2.Compile
+//yak:reflect-keep type:github.com/VillanCh/go-pcre2-lite/regexp2.Match # Regexp.FindNextMatch
+//yak:reflect-keep type:github.com/VillanCh/go-pcre2-lite/regexp2.Group # Match.GroupByName
 var Regexp2Export = map[string]interface{}{
 	"QuoteMeta":                   re2QuoteMeta,
 	"Compile":                     re2Compile,

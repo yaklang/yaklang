@@ -156,10 +156,35 @@ YAK_REFLECT_PRUNE_REPORT=/tmp/prune-report.json YAK_REFLECT_GOLDEN_COMPARE=/tmp/
 | 来源 | 内容 |
 | :--- | :--- |
 | Source 1 | `yaklang.New().GetFntable()` 的实时脚本 API 签名闭包：全局函数返回值、回调参数、方法返回值（`-depth` 限制跳数，**不爬取结构体字段**），并把脚本可见接口解析到仓库内具体实现（`types.Implements`） |
-| Source 2 | 源码指令：`//yak:reflect-keep`（显式保留，可越过内部实现边界墙）与 `//yak:reflect-deny`（显式禁止） |
-| Source 3 | GORM 模型 Hook 扫描（`BeforeSave`/`BeforeCreate`/`AfterSave`/`TableName`…，防止 `unreachable method called` 崩溃）+ 极小的引擎/框架反射护栏 |
+| Source 2 | 与代码同址（co-located）的源码指令：`//yak:reflect-keep`、`//yak:reflect-keep <rule>`、`//yak:reflect-deny`、`//yak:reflect-deny-pkg [subtree]` |
+| Source 3 | GORM 模型 Hook 扫描（`BeforeSave`/`BeforeCreate`/`AfterSave`/`TableName`…，防止 `unreachable method called` 崩溃） |
 
-内部实现边界墙（`/parser`、`/internal/`、`common/yak/ssa`、`ypb`、`go-rod/rod`、`gvisor`、`gopacket`、`antlr/v4`、`antlr4yak`、`javajive` 等）确保 Source 1 不会自动把实现内部类型拉进白名单。
+**`tools/` 中零业务/三方硬编码**：生成器不出现任何 yak 业务包名或第三方模块名。Source 1 的边界墙完全由通用规则 + 仓库内自声明构成：
+
+| 边界墙规则 | 匹配 |
+| :--- | :--- |
+| 生成产物 | `*/parser`、`*/parser/*` |
+| Go internal 包 | `*/internal`、`*/internal/*` |
+| 第三方模块 | 首段含 `.` 且不属于本仓库 `go.mod` 模块的外部导入路径（`go-rod`、`gopacket`、`antlr/v4`、`grpc`、`javajive`、`excelize`… 自动拦截，无需点名）；Go 标准库首段无 `.`，因此 `time`/`net/http` 等仍自动派生 |
+| 仓库内自声明 | 包内 `//yak:reflect-deny-pkg`（精确包）或 `//yak:reflect-deny-pkg subtree`（含子包） |
+
+### 与代码同址的指令（co-located declarations）
+
+所有业务/三方暴露都写在“拥有该暴露”的源码文件里（注释级，零运行时代码），改代码的人一眼就能看到：
+
+| 指令 | 位置 | 含义 |
+| :--- | :--- | :--- |
+| `//yak:reflect-keep` | `type Foo` 声明上方 | 保留 `type:<当前包>.Foo` |
+| `//yak:reflect-keep <rule>` | 文件级 / 包注释 / 声明上方 | 保留任意合法 linkfilter 规则（`type:`/`pkg:`），支持 `# 原因` 或 `-- 原因`；解析复用 `linkfilter.ParseKeepRule`，与 `keep_allowlist.txt` 语法 100% 一致，记录 `file:line` |
+| `//yak:reflect-deny` | `type Foo` 声明上方 | 显式禁止该类型 |
+| `//yak:reflect-deny-pkg` | 包内任意 `.go` 文件（推荐稳定 `doc.go`） | 精确禁止本包被自动派生 |
+| `//yak:reflect-deny-pkg subtree` | 同上 | 禁止本包及所有子包被自动派生 |
+
+显式 `//yak:reflect-keep` **始终优先于**边界墙与 `//yak:reflect-deny-pkg`。因此第三方类型只能由“把它暴露给脚本”的 `common/` 包装层显式声明，例如 `common/yak/yaklib/js.go`（`goja`）、`common/schema/database_schema.go`（`gorm`）、`common/utils/fileparser/excelparser/exports.go`（`excelize`）、`common/utils/yakgit/exports.go`（`go-git`）、`common/geo/mmdb.go`（`maxminddb`）等；引擎内部包则在自身目录（`common/yak/ssa/doc.go`、`common/syntaxflow/sf/doc.go`、`common/yakgrpc/ypb/doc.go`、`common/yak/antlr4yak/doc.go`、`common/lowtun/netstack/gvisor/doc.go`、`common/yak/typescript/frontend/ast/doc.go`）声明 `//yak:reflect-deny-pkg`。
+
+```bash
+grep -rn 'yak:reflect-' common/ | wc -l   # 所有保留/拒绝决策的唯一出处
+```
 
 ```bash
 # Pass 1：生成候选白名单

@@ -279,6 +279,15 @@ func (c *runtimeCollector) enqueueInterface(iface reflect.Type, depth int, origi
 	if _, ok := c.ifaceDepth[iface]; !ok {
 		c.ifaceDepth[iface] = depth
 	}
+	// A walled domain never leaks its contract either: method signatures of an
+	// interface declared in a blocked package are part of that domain (e.g. a
+	// generated protobuf reflection interface). Explicit keeps still override.
+	if pkgPath, name, ok := typeRuleIdentity(iface); ok {
+		if c.opts.Wall.Blocks(pkgPath) && !c.opts.Directives.Kept(pkgPath, name) {
+			c.stats.BlockedTypes[pkgPath]++
+			return
+		}
+	}
 	trivial := iface.NumMethod() == 0 || isTrivialInterface(iface)
 	if trivial {
 		c.stats.SkippedTrivial++
@@ -611,48 +620,4 @@ func isTrivialInterface(iface reflect.Type) bool {
 		}
 	}
 	return false
-}
-
-// RuntimeMinimumRules is the explicit, small engine/framework guardrail list.
-//
-// Keep this list minimal: every entry must be justified by an empirical
-// runtime test, and Source 1 already covers the concrete script-facing types.
-func RuntimeMinimumRules() []Rule {
-	return []Rule{
-		{
-			Keep:   linkfilter.KeepRule{Kind: linkfilter.KeepRulePackageSubtree, Package: "github.com/yaklang/gorm"},
-			Source: SourceRuntimeMinimum,
-			Details: []string{
-				"gorm resolves model hooks and its own association/statement helpers through raw reflection",
-			},
-		},
-		{
-			Keep:   linkfilter.KeepRule{Kind: linkfilter.KeepRulePackageSubtree, Package: "github.com/yaklang/goja"},
-			Source: SourceRuntimeMinimum,
-			Details: []string{
-				"goja bridges JavaScript values to Go host objects through raw reflection",
-			},
-		},
-		{
-			Keep:   linkfilter.KeepRule{Kind: linkfilter.KeepRulePackage, Package: "github.com/yaklang/yaklang/common/pcapx/pcapdb"},
-			Source: SourceRuntimeMinimum,
-			Details: []string{
-				"pcapdb.ExportsWithManager hands out *DatabaseHandle leases through an alternate export table (MustPass harness and embedders); a package keep covers every lease/query type",
-			},
-		},
-		{
-			Keep:   linkfilter.KeepRule{Kind: linkfilter.KeepRuleType, Package: "os", Type: "ProcessState"},
-			Source: SourceRuntimeMinimum,
-			Details: []string{
-				"os/exec.Cmd.Process and ProcessState are exported struct fields; scripts call ExitCode()/Success() on the process result",
-			},
-		},
-		{
-			Keep:   linkfilter.KeepRule{Kind: linkfilter.KeepRuleType, Package: "github.com/yaklang/javajive/classparser", Type: "ClassObject"},
-			Source: SourceRuntimeMinimum,
-			Details: []string{
-				"yso.* returns *javaclassparser.ClassObject to scripts; the third-party package cannot carry an in-repo //yak:reflect-keep directive",
-			},
-		},
-	}
 }

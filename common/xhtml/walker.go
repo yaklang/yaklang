@@ -72,6 +72,9 @@ func _visitNode(node *html.Node, depth int, siblingIndex int, handler func(i *ht
 // // assert: 至少访问到若干节点
 // assert count > 0, "walker should visit nodes"
 // ```
+// html.Node is the node type xhtml.Walker hands to a script callback.
+//
+//yak:reflect-keep type:golang.org/x/net/html.Node # passed to the xhtml.Walker callback
 func Walker(h interface{}, handler func(node *html.Node)) error {
 	raw := utils.InterfaceToBytes(h)
 	node, err := html.Parse(bytes.NewBuffer(raw))

@@ -47,8 +47,6 @@ const (
 	SourceGormHook Source = "gorm-hook"
 	// SourceInterfaceImpl is a concrete implementation of a script-visible interface.
 	SourceInterfaceImpl Source = "interface-impl"
-	// SourceRuntimeMinimum is an explicit, auditable engine/framework guardrail.
-	SourceRuntimeMinimum Source = "runtime-minimum"
 	// SourceSignature is derived from the live script-engine API signature closure.
 	SourceSignature Source = "signature"
 )
@@ -56,7 +54,6 @@ const (
 var sourceOrder = []Source{
 	SourceDirective,
 	SourceGormHook,
-	SourceRuntimeMinimum,
 	SourceInterfaceImpl,
 	SourceSignature,
 }
@@ -138,10 +135,13 @@ func Generate(opts Options) (*Allowlist, error) {
 		return nil, err
 	}
 
-	wall := NewBoundaryWall()
+	wall := NewBoundaryWall(module, scan.DenyPackages...)
 	notes := []string{
 		fmt.Sprintf("module %s", module),
-		fmt.Sprintf("scanned %d Go files, %d type declarations, %d GORM hook models", scan.FilesScanned, len(scan.Types), len(scan.GormHookTypes)),
+		fmt.Sprintf("scanned %d Go files, %d type declarations, %d GORM hook models, %d package deny declarations",
+			scan.FilesScanned, len(scan.Types), len(scan.GormHookTypes), len(scan.DenyPackages)),
+		fmt.Sprintf("source directives: %d keep rules (%d file-level //yak:reflect-keep <rule>), %d package deny declarations",
+			len(scan.Directives.KeepRules()), scan.Directives.ExplicitCount(), len(scan.DenyPackages)),
 	}
 
 	// Source 1 + interface resolution.
@@ -155,17 +155,15 @@ func Generate(opts Options) (*Allowlist, error) {
 		return nil, err
 	}
 
-	// Source 2: explicit keep directives.
+	// Source 2: explicit keep directives (declaration- and file-level).
 	directiveRules := scan.Directives.KeepRules()
 
-	// Source 3: GORM hooks + minimal runtime guardrails.
+	// Source 3: GORM hooks.
 	gormRules := scan.GormHookRules()
-	minimumRules := RuntimeMinimumRules()
 
 	merged := newRuleMerger()
 	merged.addAll(SourceDirective, directiveRules)
 	merged.addAll(SourceGormHook, gormRules)
-	merged.addAll(SourceRuntimeMinimum, minimumRules)
 	merged.addAll(SourceInterfaceImpl, rt.InterfaceRules)
 	merged.addAll(SourceSignature, rt.SignatureRules)
 
@@ -173,15 +171,19 @@ func Generate(opts Options) (*Allowlist, error) {
 	if denied := scan.Directives.DeniedKeys(); len(denied) > 0 {
 		rules = removeDenied(rules, denied)
 	}
+
+	// Type rules fully covered by an explicit `pkg:`/`pkg:/...` keep rule are
+	// collapsed into it, so a package-level declaration is the single reviewable
+	// entry for that package. The pkg rule itself is pruned by pass 2 only when
+	// no build reaches any of its reflect-only methods, which is exactly when its
+	// covered type rules would be dead too.
+	before := len(rules)
 	rules = collapsePackageCoveredRules(rules)
+	if collapsed := before - len(rules); collapsed > 0 {
+		notes = append(notes, fmt.Sprintf("collapsed %d type rules covered by explicit pkg: rules", collapsed))
+	}
 
 	stats := rt.Stats
-	stats.DerivedBySource = map[Source]int{}
-	for _, r := range rules {
-		stats.DerivedBySource[r.Source]++
-	}
-	stats.Notes = append(stats.Notes, notes...)
-
 	reports := opts.PruneReports
 	if len(reports) == 0 && opts.PruneReport != "" {
 		reports = []string{opts.PruneReport}
@@ -197,9 +199,15 @@ func Generate(opts Options) (*Allowlist, error) {
 		}
 		rules, stats.PrunedRules, stats.PrunedRuleNames = pruneByReports(rules, loaded)
 		if stats.PrunedRules > 0 {
-			stats.Notes = append(stats.Notes, fmt.Sprintf("pass 2: removed %d rules that kept 0 reachable methods in at least one build (%d reports)", stats.PrunedRules, len(loaded)))
+			notes = append(notes, fmt.Sprintf("pass 2: removed %d rules that kept 0 reachable methods in at least one build (%d reports)", stats.PrunedRules, len(loaded)))
 		}
 	}
+
+	stats.DerivedBySource = make(map[Source]int)
+	for _, r := range rules {
+		stats.DerivedBySource[r.Source]++
+	}
+	stats.Notes = append(stats.Notes, notes...)
 
 	doc := &Allowlist{
 		Header: Header{
@@ -314,15 +322,13 @@ func removeDenied(rules []Rule, denied map[string]string) []Rule {
 }
 
 // collapsePackageCoveredRules removes type rules that are fully covered by an
-// explicit package/subtree rule. This keeps the allowlist minimal and makes the
-// package-level guardrails the single, reviewable entry for that package.
+// explicit package/subtree keep rule (`//yak:reflect-keep pkg:...`). This keeps
+// the allowlist minimal and makes the package-level declaration the single,
+// reviewable entry for that package.
 func collapsePackageCoveredRules(rules []Rule) []Rule {
 	var exact []string
 	var trees []string
 	for _, rule := range rules {
-		if rule.Source != SourceRuntimeMinimum {
-			continue
-		}
 		switch rule.Keep.Kind {
 		case linkfilter.KeepRulePackage:
 			exact = append(exact, rule.Keep.Package)
@@ -362,9 +368,10 @@ func buildSections(rules []Rule) []*Section {
 			Source: SourceDirective,
 			Title:  "Source 2: explicit source directives (//yak:reflect-keep)",
 			Comment: []string{
-				"Types annotated in-repo because they are public Yak script surface that",
-				"crosses an `any` / untyped boundary the signature walk cannot follow.",
-				"These entries override the internal implementation boundary wall.",
+				"Co-located declarations owned by the source file that exposes the type:",
+				"  //yak:reflect-keep            keep the annotated type declaration",
+				"  //yak:reflect-keep <rule>     keep any rule (type:/pkg:) from this file",
+				"These entries override the boundary wall and //yak:reflect-deny-pkg.",
 			},
 		},
 		{
@@ -375,15 +382,6 @@ func buildSections(rules []Rule) []*Section {
 				"through raw reflect.MethodByName and then CALLS the result. A pruned hook",
 				"aborts the process with the unrecoverable `unreachable method called`.",
 				"Every repository type declaring one of those methods is kept here.",
-			},
-		},
-		{
-			Source: SourceRuntimeMinimum,
-			Title:  "Source 3: minimal engine/framework reflection guardrails",
-			Comment: []string{
-				"Small, auditable list of engine/framework packages that reflect over host",
-				"objects with raw reflection (no SafeReflect* guard). Keep each entry only",
-				"while an empirical runtime test proves it is required.",
 			},
 		},
 		{
@@ -477,8 +475,12 @@ func (a *Allowlist) Render() string {
 	b.WriteString("#\n")
 	b.WriteString("# Sources (all of them live in this repository, no external corpus):\n")
 	b.WriteString("#   Source 1: script-engine API signature closure (GetFntable, bounded method returns)\n")
-	b.WriteString("#   Source 2: //yak:reflect-keep / //yak:reflect-deny source directives\n")
-	b.WriteString("#   Source 3: GORM model hook scanner + minimal runtime reflection guardrails\n")
+	b.WriteString("#   Source 2: //yak:reflect-keep / //yak:reflect-deny / //yak:reflect-deny-pkg directives\n")
+	b.WriteString("#   Source 3: GORM model hook scanner\n")
+	b.WriteString("#\n")
+	b.WriteString("# No business package and no third-party module is named in tools/; every\n")
+	b.WriteString("# entry above is either derived structurally or declared next to the code it\n")
+	b.WriteString("# protects (grep for 'yak:reflect-' in the owning package).\n")
 	b.WriteString("#\n")
 	fmt.Fprintf(&b, "# generation: depth=%d rules=%d\n", a.Header.Depth, a.RuleCount())
 	for _, note := range a.Stats.Notes {

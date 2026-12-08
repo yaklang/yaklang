@@ -7,9 +7,16 @@
 //
 //  1. the live script-engine API surface (`yaklang.New().GetFntable()`),
 //     walked with a bounded method-return closure (no struct-field crawling);
-//  2. source-code directives (`//yak:reflect-keep` / `//yak:reflect-deny`);
-//  3. framework safety scanners (GORM model hooks) plus a small, auditable
-//     set of runtime reflection guardrails.
+//  2. co-located source directives (`//yak:reflect-keep`, `//yak:reflect-deny`,
+//     `//yak:reflect-deny-pkg [subtree]`);
+//  3. the GORM model hook scanner.
+//
+// The tool names no business package and no third-party dependency: the
+// boundary wall is derived from go.mod, generic package structure
+// (`*/parser`, `*/internal/*`, external modules) and the in-repo
+// `//yak:reflect-deny-pkg` declarations. A third-party type reaches scripts
+// only because the in-repo wrapper that exposes it declares it with
+// `//yak:reflect-keep <rule>`.
 //
 // The tool never reads or executes community scripts. A separate read-only
 // audit can use the produced allowlist as a ruler, but the allowlist itself

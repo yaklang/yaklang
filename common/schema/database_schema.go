@@ -7,6 +7,7 @@ import (
 	"github.com/yaklang/yaklang/common/log"
 )
 
+//yak:reflect-keep pkg:github.com/yaklang/gorm/... # gorm resolves model hooks and its own association/statement helpers through raw reflection; every generated schema model is a gorm model
 var (
 	projectDataBase    *gorm.DB
 	profileDatabase    *gorm.DB

@@ -13,10 +13,16 @@ import (
 func TestScanRepositoryDirectivesAndGormHooks(t *testing.T) {
 	repo := t.TempDir()
 	writeFile(t, repo, "go.mod", "module example.com/testmod\n\ngo 1.22\n")
-	writeFile(t, repo, "pkg/a.go", `package pkg
+	writeFile(t, repo, "pkg/a.go", `// Package pkg exercises the co-located directives.
+//
+//yak:reflect-keep pkg:github.com/acme/widget/... # raw reflection bridge
+package pkg
 
 //yak:reflect-keep: public script API crossing an any boundary
 type Kept struct{}
+
+//yak:reflect-keep type:os.ProcessState -- process state exposed by exec.Cmd
+type KeptRule struct{}
 
 //yak:reflect-deny: engine internals must never leak
 type Denied struct{}
@@ -28,6 +34,14 @@ func (*Model) TableName() string                    { return "models" }
 func (Model) NotAHook()                             {}
 func (m *Model) AfterCreate() error                  { return nil }
 func (m *Model) beforeSaveUnexported()               {}
+`)
+	writeFile(t, repo, "engine/engine.go", `//yak:reflect-deny-pkg subtree # raw bytecode engine
+package engine
+`)
+	writeFile(t, repo, "engine/isolated/doc.go", `package isolated
+
+//yak:reflect-deny-pkg
+type node struct{}
 `)
 	writeFile(t, repo, "pkg/skip_test.go", `package pkg
 
@@ -48,8 +62,8 @@ type ToolType struct{}
 	if _, ok := scan.Types["type:example.com/testmod/pkg.Kept"]; !ok {
 		t.Fatalf("Kept type declaration not indexed: %#v", scan.Types)
 	}
-	if len(scan.Types) != 3 {
-		t.Fatalf("expected 3 type declarations (Kept, Denied, Model), got %d: %#v", len(scan.Types), scan.Types)
+	if len(scan.Types) != 5 {
+		t.Fatalf("expected 5 type declarations (Kept, KeptRule, Denied, Model, node), got %d: %#v", len(scan.Types), scan.Types)
 	}
 	if _, ok := scan.Types["type:example.com/testmod/pkg.TestOnly"]; ok {
 		t.Errorf("test files must be skipped")
@@ -65,12 +79,79 @@ type ToolType struct{}
 	if !ok || !strings.Contains(dir.Reason, "public script API") {
 		t.Errorf("directive reason not captured: %#v", dir)
 	}
+	// A `//yak:reflect-keep <rule>` comment keeps the rule, never the annotated
+	// type implicitly.
+	if scan.Directives.Kept("example.com/testmod/pkg", "KeptRule") {
+		t.Errorf("rule-form directive must not keep the annotated type")
+	}
 	if !scan.Directives.Denied("example.com/testmod/pkg", "Denied") {
 		t.Errorf("//yak:reflect-deny not detected")
 	}
+
 	keepRules := scan.Directives.KeepRules()
-	if len(keepRules) != 1 || keepRules[0].Key() != "type:example.com/testmod/pkg.Kept" {
-		t.Fatalf("keep rules = %#v", keepRules)
+	byKey := make(map[string]Rule, len(keepRules))
+	for _, rule := range keepRules {
+		byKey[rule.Key()] = rule
+	}
+	for _, want := range []string{
+		"type:example.com/testmod/pkg.Kept",
+		"type:os.ProcessState",
+		"pkg:github.com/acme/widget/...",
+	} {
+		rule, ok := byKey[want]
+		if !ok {
+			t.Fatalf("missing keep rule %q in %#v", want, byKey)
+		}
+		if len(rule.Details) == 0 || !strings.Contains(rule.Details[0], "pkg/") && want == "type:example.com/testmod/pkg.Kept" {
+			t.Errorf("rule %q missing source location: %#v", want, rule.Details)
+		}
+		if rule.Source != SourceDirective {
+			t.Errorf("rule %q source = %s", want, rule.Source)
+		}
+	}
+	if len(keepRules) != 3 {
+		t.Fatalf("keep rules = %d, want 3: %#v", len(keepRules), byKey)
+	}
+	// The `--`/`#` suffix is the human reason and the file:line is recorded.
+	processState := byKey["type:os.ProcessState"]
+	detail := strings.Join(processState.Details, "; ")
+	if !strings.Contains(detail, "process state exposed by exec.Cmd") || !strings.Contains(detail, "pkg/a.go:") {
+		t.Errorf("rule detail = %q, want reason + file:line", detail)
+	}
+	widget := byKey["pkg:github.com/acme/widget/..."]
+	if detail := strings.Join(widget.Details, "; "); !strings.Contains(detail, "raw reflection bridge") {
+		t.Errorf("package rule detail = %q, want the # reason", detail)
+	}
+
+	// //yak:reflect-deny-pkg [subtree] declarations are indexed per package.
+	if len(scan.DenyPackages) != 2 {
+		t.Fatalf("deny packages = %#v, want 2", scan.DenyPackages)
+	}
+	denies := make(map[string]PackageDeny, len(scan.DenyPackages))
+	for _, deny := range scan.DenyPackages {
+		denies[deny.Package] = deny
+	}
+	if deny, ok := denies["example.com/testmod/engine"]; !ok || !deny.Subtree {
+		t.Errorf("subtree deny not detected: %#v", scan.DenyPackages)
+	} else if !strings.Contains(deny.Describe(), "subtree") || !strings.Contains(deny.Describe(), "raw bytecode engine") {
+		t.Errorf("deny describe = %q", deny.Describe())
+	}
+	if deny, ok := denies["example.com/testmod/engine/isolated"]; !ok || deny.Subtree {
+		t.Errorf("exact deny not detected: %#v", scan.DenyPackages)
+	}
+
+	// Explicit keeps override the self-declared deny.
+	wall := NewBoundaryWall("example.com/testmod", scan.DenyPackages...)
+	if !wall.Blocks("example.com/testmod/engine/isolated") {
+		t.Errorf("self-declared deny must block the package")
+	}
+	override := DirectiveSet{explicit: map[string]*ExplicitKeep{
+		"type:example.com/testmod/engine/isolated.node": {
+			Rule: linkfilter.KeepRule{Kind: linkfilter.KeepRuleType, Package: "example.com/testmod/engine/isolated", Type: "node"},
+		},
+	}}
+	if !override.Kept("example.com/testmod/engine/isolated", "node") {
+		t.Fatalf("explicit keep must be reported as kept")
 	}
 
 	hooks := scan.GormHookTypes["type:example.com/testmod/pkg.Model"]
@@ -92,41 +173,72 @@ type ToolType struct{}
 	}
 }
 
-func TestBoundaryWall(t *testing.T) {
-	wall := NewBoundaryWall()
+func TestBoundaryWallIsGeneric(t *testing.T) {
+	module := "github.com/example/app"
+	wall := NewBoundaryWall(module,
+		PackageDeny{Package: module + "/common/engine", File: "common/engine/doc.go", Line: 3},
+		PackageDeny{Package: module + "/common/transport/proto", Subtree: true, File: "common/transport/proto/doc.go", Line: 2},
+	)
+
 	blocked := []string{
-		"github.com/yaklang/yaklang/common/yak/ssa",
-		"github.com/yaklang/yaklang/common/yak/antlr4yak/yakvm",
-		"github.com/yaklang/yaklang/common/yak/antlr4go/parser",
-		"github.com/yaklang/yaklang/common/syntaxflow/sf",
-		"github.com/yaklang/yaklang/common/syntaxflow/sf/internal",
-		"github.com/yaklang/yaklang/common/yak/typescript/frontend/ast",
-		"github.com/yaklang/yaklang/common/yakgrpc/ypb",
-		"github.com/go-rod/rod/lib/proto",
-		"github.com/yaklang/yaklang/common/lowtun/netstack/gvisor/tun",
-		"github.com/gopacket/gopacket/layers",
-		"github.com/yaklang/antlr/v4",
-		"github.com/yaklang/javajive/classparser",
+		module + "/common/engine",                         // self-declared exact
+		module + "/common/transport/proto",                // self-declared subtree root
+		module + "/common/transport/proto/nested/v1",      // subtree
+		module + "/common/yak/antlr4go/parser",            // structural: generated parser
+		module + "/common/yak/antlr4go/parser/internal/x", // structural
+		module + "/common/utils/internal",                 // structural: internal
+		module + "/common/utils/internal/deep",            // structural
+		"github.com/third-party/lib",                      // external module
+		"github.com/third-party/lib/sub",                  // external module
+		"golang.org/x/text/encoding",                      // external module
+		"gopkg.in/yaml.v3",                                // external module
+		"google.golang.org/protobuf/reflect/protoreflect", // external module
 	}
 	for _, pkg := range blocked {
 		if !wall.Blocks(pkg) {
 			t.Errorf("expected wall to block %q", pkg)
 		}
+		if reason := wall.BlockReason(pkg); reason == "" {
+			t.Errorf("expected a block reason for %q", pkg)
+		}
 	}
 	allowed := []string{
-		"github.com/yaklang/yaklang/common/yak/ssaapi",
-		"github.com/yaklang/yaklang/common/yak/ssa/ssadb",
-		"github.com/yaklang/yaklang/common/yak/ssaapi/sfreport",
-		"github.com/yaklang/yaklang/common/syntaxflow/sfvm",
-		"github.com/yaklang/yaklang/common/utils/fileparser",
-		"github.com/yaklang/yaklang/common/browser",
-		"github.com/yaklang/goja",
+		module,
+		module + "/common/utils",
+		module + "/common/engine/sub", // exact deny does not cover subpackages
+		module + "/common/yak/ssaapi",
 		"time",
+		"os",
+		"net/http",
+		"regexp",
+		"bytes",
+		"reflect",
+		"internal/abi",
 	}
 	for _, pkg := range allowed {
 		if wall.Blocks(pkg) {
-			t.Errorf("expected wall to allow %q", pkg)
+			t.Errorf("expected wall to allow %q (%s)", pkg, wall.BlockReason(pkg))
 		}
+	}
+
+	// A `//yak:reflect-keep <rule>` declaration overrides every wall entry,
+	// including a self-declared deny and an external third-party module.
+	directives := DirectiveSet{explicit: map[string]*ExplicitKeep{
+		"pkg:github.com/acme/widget/...": {
+			Rule: linkfilter.KeepRule{Kind: linkfilter.KeepRulePackageSubtree, Package: "github.com/acme/widget"},
+		},
+		"type:" + module + "/common/engine.Blocked": {
+			Rule: linkfilter.KeepRule{Kind: linkfilter.KeepRuleType, Package: module + "/common/engine", Type: "Blocked"},
+		},
+	}}
+	if !directives.Kept("github.com/acme/widget/sub", "Widget") {
+		t.Errorf("package keep must override an external-module block")
+	}
+	if !directives.Kept(module+"/common/engine", "Blocked") {
+		t.Errorf("type keep must override a self-declared deny")
+	}
+	if directives.Kept(module+"/common/engine", "Other") {
+		t.Errorf("type keep must not keep unrelated types")
 	}
 }
 
@@ -181,7 +293,7 @@ func TestRuntimeDepthLimitAndNoStructFieldCrawling(t *testing.T) {
 	collector := &runtimeCollector{
 		opts: RuntimeOptions{
 			Depth:      1,
-			Wall:       NewBoundaryWall(),
+			Wall:       NewBoundaryWall("github.com/yaklang/yaklang"),
 			Directives: directives,
 		},
 		seen:       make(map[reflect.Type]struct{}),
@@ -292,8 +404,8 @@ func TestRenderRoundTripPreservesGrouping(t *testing.T) {
 		},
 		{
 			Keep:    linkfilter.KeepRule{Kind: linkfilter.KeepRulePackageSubtree, Package: "github.com/yaklang/goja"},
-			Source:  SourceRuntimeMinimum,
-			Details: []string{"goja bridges JS values via reflection"},
+			Source:  SourceDirective,
+			Details: []string{"//yak:reflect-keep at common/yak/yaklib/js.go:12: goja bridges JS values via reflection"},
 		},
 		{
 			Keep:    linkfilter.KeepRule{Kind: linkfilter.KeepRuleType, Package: "example.com/api", Type: "Value"},
@@ -304,7 +416,7 @@ func TestRenderRoundTripPreservesGrouping(t *testing.T) {
 	doc := &Allowlist{
 		Header:   Header{Depth: 2},
 		Sections: buildSections(rules),
-		Stats:    Stats{DerivedBySource: map[Source]int{SourceDirective: 1, SourceGormHook: 1, SourceRuntimeMinimum: 1, SourceSignature: 1}},
+		Stats:    Stats{DerivedBySource: map[Source]int{SourceDirective: 2, SourceGormHook: 1, SourceSignature: 1}},
 	}
 	text := doc.Render()
 
@@ -318,8 +430,8 @@ func TestRenderRoundTripPreservesGrouping(t *testing.T) {
 	for _, want := range []string{
 		"# Source 2: explicit source directives",
 		"# Source 3: GORM model hooks",
-		"# Source 3: minimal engine/framework reflection guardrails",
 		"# Source 1: script-engine API signature closure",
+		"//yak:reflect-keep at common/yak/yaklib/js.go:12",
 		"gorm hook: BeforeSave",
 	} {
 		if !strings.Contains(text, want) {
