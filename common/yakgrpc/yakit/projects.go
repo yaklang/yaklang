@@ -2,7 +2,9 @@ package yakit
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
+	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -96,6 +98,44 @@ func init() {
 	RegisterPostInitDatabaseFunction(func() error {
 		return InitializingProjectDatabase()
 	}, "init-project-db")
+
+	schema.RegisterDatabasePatch(schema.KEY_SCHEMA_PROFILE_DATABASE, ensureProjectNameUniqueIndex)
+}
+
+// ensureProjectNameUniqueIndex 保证同目录、同 type 下项目名唯一。
+//
+// RPC 层的提前查重存在并发窗口，真正的互斥交给数据库唯一索引。
+// 历史 profile 库若已经存在重名记录，则跳过索引创建并告警，
+// 避免阻塞启动，也不擅自删除用户数据。
+func ensureProjectNameUniqueIndex(db *gorm.DB) {
+	if db == nil || !schema.IsSQLite(db) {
+		return
+	}
+	if !db.HasTable(&schema.Project{}) {
+		return
+	}
+
+	var duplicates int
+	if err := db.Raw(`
+SELECT COUNT(*) FROM (
+	SELECT 1 FROM projects
+	GROUP BY project_name, COALESCE(folder_id, 0), COALESCE(child_folder_id, 0), COALESCE(type, '')
+	HAVING COUNT(*) > 1
+) duplicated_projects`).Row().Scan(&duplicates); err != nil {
+		log.Warnf("check duplicated project names failed: %v", err)
+		return
+	}
+	if duplicates > 0 {
+		log.Warnf("skip project name unique index: %d duplicated project name group(s) found", duplicates)
+		return
+	}
+
+	if err := db.Exec(`
+CREATE UNIQUE INDEX IF NOT EXISTS uix_projects_name_folder_type
+ON projects (project_name, COALESCE(folder_id, 0), COALESCE(child_folder_id, 0), COALESCE(type, ''))
+`).Error; err != nil {
+		log.Warnf("create project name unique index failed: %v", err)
+	}
 }
 
 func filterType(db *gorm.DB, typ string) *gorm.DB {
@@ -152,30 +192,85 @@ func closeCreatedProjectDB(db *gorm.DB) {
 	_ = db.Close()
 }
 
-func CreateProjectFile(name, Type string) (string, error) {
+// projectDatabaseBasePath 生成项目数据库的基础文件路径（不含并发去重后缀）。
+func projectDatabaseBasePath(name, Type string) (string, error) {
+	var dir, prefix string
 	switch Type {
 	case TypeProject:
-		databaseName := fmt.Sprintf("yakit-project-%v-%v.sqlite3.db", projectNameToFileName(name), time.Now().Unix())
-		pathName := filepath.Join(consts.GetDefaultYakitProjectsDir(), databaseName)
+		dir, prefix = consts.GetDefaultYakitProjectsDir(), "yakit-project"
+	case TypeSSAProject:
+		dir, prefix = consts.GetDefaultSSAProjectDir(), "ssa-project"
+	case TypeFile:
+		return "", nil
+	default:
+		return "", utils.Errorf("BUG: unknown project type: %v", Type)
+	}
+
+	ts := time.Now().Unix()
+	return filepath.Join(dir, fmt.Sprintf("%s-%v-%v.sqlite3.db", prefix, projectNameToFileName(name), ts)), nil
+}
+
+// reserveProjectDatabasePath 以 O_EXCL 独占预留一个项目数据库文件路径。
+//
+// 调用方拥有返回的文件，任何失败都只允许清理自己预留的文件，
+// 不能删除并发请求创建的文件。快照写完后会原子 rename 覆盖这个空占位文件。
+func reserveProjectDatabasePath(name, Type string) (string, error) {
+	base, err := projectDatabaseBasePath(name, Type)
+	if err != nil {
+		return "", err
+	}
+	if base == "" {
+		return "", nil
+	}
+
+	stem := strings.TrimSuffix(base, ".sqlite3.db")
+	for i := 0; i < 100; i++ {
+		candidate := base
+		if i > 0 {
+			candidate = fmt.Sprintf("%s-%d.sqlite3.db", stem, i)
+		}
+		fp, createErr := os.OpenFile(candidate, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o600)
+		if createErr == nil {
+			_ = fp.Close()
+			return candidate, nil
+		}
+		if !os.IsExist(createErr) {
+			return "", utils.Errorf("reserve project database file failed: %s", createErr)
+		}
+	}
+	return "", utils.Errorf("cannot allocate project database path for %s", name)
+}
+
+func CreateProjectFile(name, Type string) (string, error) {
+	pathName, err := reserveProjectDatabasePath(name, Type)
+	if err != nil {
+		return "", err
+	}
+	if Type == TypeFile {
+		return "", nil
+	}
+
+	cleanup := func() { _ = os.Remove(pathName) }
+	switch Type {
+	case TypeProject:
 		projectDatabase, err := consts.CreateProjectDatabase(pathName)
 		if err != nil {
+			cleanup()
 			return "", utils.Errorf("create project database failed: %s", err)
 		}
 		closeCreatedProjectDB(projectDatabase)
 
 		return pathName, nil
 	case TypeSSAProject:
-		databaseName := fmt.Sprintf("ssa-project-%v-%v.sqlite3.db", projectNameToFileName(name), time.Now().Unix())
-		pathName := filepath.Join(consts.GetDefaultSSAProjectDir(), databaseName)
 		ssaProjectDatabase, err := consts.CreateSSAProjectDatabase(consts.SSA_PROJECT_DB_DIALECT, pathName)
 		if err != nil {
+			cleanup()
 			return "", utils.Errorf("create ssa project database failed: %s", err)
 		}
 		closeCreatedProjectDB(ssaProjectDatabase)
 		return pathName, nil
-	case TypeFile:
-		return "", nil
 	}
+	cleanup()
 	return "", utils.Errorf("BUG: unknown project type: %v", Type)
 }
 
@@ -529,6 +624,118 @@ func repairProjectDatabasePaths(profileDB *gorm.DB) {
 		// 尝试按文件名在预期目录中查找并修复
 		RepairProjectDatabasePath(profileDB, proj)
 	}
+}
+
+// SaveTemporaryProjectAsProject 把临时项目另存为一个新项目：复制其 SQLite 数据库，
+// 临时项目本身保持不变（ID、名称、数据库文件都不动）。
+//
+// 复制使用 VACUUM INTO 生成一致性快照，即使临时项目正好是当前项目，
+// 也可以在不关闭活跃连接的情况下安全执行。
+func SaveTemporaryProjectAsProject(profileDB *gorm.DB, tempID int64, projectName, description string, folderID, childFolderID int64, typ string) (*schema.Project, error) {
+	if tempID <= 0 {
+		return nil, utils.Error("invalid temporary project id")
+	}
+	if typ == "" {
+		typ = TypeProject
+	}
+
+	var temp schema.Project
+	if db := profileDB.Model(&schema.Project{}).
+		Where("id = ? AND project_name = ?", tempID, TEMPORARY_PROJECT_NAME).
+		First(&temp); db.Error != nil {
+		return nil, utils.Errorf("get temporary Project failed: %s", db.Error)
+	}
+	if temp.Type != "" && temp.Type != typ {
+		return nil, utils.Errorf("temporary project type mismatch: %s vs want[%s]", temp.Type, typ)
+	}
+
+	srcPath := temp.DatabasePath
+	if srcPath == "" {
+		return nil, utils.Error("temporary project has no database file")
+	}
+	if typ == TypeSSAProject && strings.Contains(srcPath, "://") {
+		return nil, utils.Errorf("cannot copy non-file ssa project database: %s", srcPath)
+	}
+	if !utils.FileExists(srcPath) {
+		if repaired, ok := RepairProjectDatabasePath(profileDB, &temp); ok {
+			srcPath = repaired
+		} else {
+			return nil, utils.Errorf("temporary project database file not found: %s", srcPath)
+		}
+	}
+
+	dstPath, err := reserveProjectDatabasePath(projectName, typ)
+	if err != nil {
+		return nil, err
+	}
+	if dstPath == "" {
+		return nil, utils.Errorf("cannot save project with type: %s", typ)
+	}
+	cleanup := func() { _ = os.Remove(dstPath) }
+
+	if err := writeSQLiteSnapshot(srcPath, dstPath); err != nil {
+		cleanup()
+		return nil, utils.Errorf("copy project database failed: %s", err)
+	}
+
+	proj := &schema.Project{
+		ProjectName:   projectName,
+		Description:   description,
+		DatabasePath:  dstPath,
+		Type:          typ,
+		FolderID:      folderID,
+		ChildFolderID: childFolderID,
+	}
+	if db := profileDB.Create(proj); db.Error != nil {
+		cleanup()
+		if isUniqueConstraintError(db.Error) {
+			return nil, utils.Error("Project or directory name can not be duplicated in the same directory")
+		}
+		return nil, utils.Errorf("create project failed: %s", db.Error)
+	}
+	return proj, nil
+}
+
+// writeSQLiteSnapshot 先把快照写入独占的临时文件，再原子替换目标占位文件。
+// 失败时只清理本次调用创建的文件，不会影响其它并发请求的快照。
+func writeSQLiteSnapshot(srcPath, dstPath string) error {
+	stagingPath := dstPath + ".tmp-" + utils.RandStringBytes(6)
+	defer func() { _ = os.Remove(stagingPath) }()
+
+	if err := copySQLiteDatabase(srcPath, stagingPath); err != nil {
+		return err
+	}
+	return os.Rename(stagingPath, dstPath)
+}
+
+func isUniqueConstraintError(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	return strings.Contains(msg, "unique constraint") || strings.Contains(msg, "duplicate entry")
+}
+
+// copySQLiteDatabase 用 VACUUM INTO 生成 SQLite 一致性快照。
+// VACUUM INTO 只读取源库，会把 WAL 中已提交的数据一并写入新库，
+// 因此无需关闭源库连接，也不会中断正在使用临时项目的任务。
+func copySQLiteDatabase(srcPath, dstPath string) error {
+	dsn := srcPath
+	if strings.Contains(dsn, "?") {
+		dsn += "&_busy_timeout=10000"
+	} else {
+		dsn += "?_busy_timeout=10000"
+	}
+	srcDB, err := sql.Open("sqlite3", dsn)
+	if err != nil {
+		return err
+	}
+	defer srcDB.Close()
+
+	if _, err := srcDB.Exec("VACUUM INTO ?", dstPath); err != nil {
+		return err
+	}
+	return nil
 }
 
 func GetTemporaryProject(db *gorm.DB, Type string) (*schema.Project, error) {
