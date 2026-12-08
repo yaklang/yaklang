@@ -345,6 +345,17 @@ func (c *Config) parseProject() (progs Programs, err error) {
 		return nil, err
 	}
 	defer release()
+	catalogIR := !memoryOnly && build == nil && !c.GetCompileAstOnly()
+	if catalogIR {
+		// A sharded build publishes atomically: the generation is invisible
+		// until Publish seals it, so there is no partial state to mark. Without
+		// a shard the IR rows land in the catalog the reader queries, and the
+		// row must say compiling until the metadata is durable. Ast-only
+		// compiles own no IR, so they keep whatever state the row had.
+		if stateErr := ssadb.EnsureProgramCompiling(programNameToDelete, ssadb.Application); stateErr != nil {
+			log.Warnf("ensure compiling state for program %s failed: %v", programNameToDelete, stateErr)
+		}
+	}
 	var suspendedIndexes []string
 	defer func() {
 		c.Cleanup()
@@ -392,6 +403,13 @@ func (c *Config) parseProject() (progs Programs, err error) {
 		err := c.cleanupProgramBeforeCompile(programName, c.GetCompileReCompile())
 		if err != nil {
 			return nil, err
+		}
+		if catalogIR {
+			// The old IR rows are gone, so an existing row must not keep
+			// claiming a complete program while the replacement is built.
+			if stateErr := ssadb.UpdateProgramCompileState(programName, ssadb.CompileStateCompiling); stateErr != nil {
+				log.Warnf("mark program %s compiling failed: %v", programName, stateErr)
+			}
 		}
 	}
 
@@ -1088,6 +1106,13 @@ func createDeleteOnlyProgram(ctx context.Context, programName string, projectID 
 		irProg = &ssadb.IrProgram{
 			ProgramName: programName,
 			ProgramKind: ssadb.Application,
+		}
+	}
+	// A delete-only program owns no IR, so it is complete as soon as it exists.
+	irProg.CompileState = string(ssadb.CompileStateFinished)
+	if irProg.ID > 0 {
+		if err := ssadb.UpdateProgramWithError(irProg); err != nil {
+			log.Errorf("mark delete-only program finished failed: name=%s err=%v", irProg.ProgramName, err)
 		}
 	}
 	if projectID > 0 {
