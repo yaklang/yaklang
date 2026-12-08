@@ -540,6 +540,301 @@ func TestWebFuzzerGroupColorOverviewUsesUnusedThenLeastUsedColor(t *testing.T) {
 	require.Equal(t, "blue", overview["recommendedGroupColor"])
 }
 
+func TestCreateWebFuzzerTabsReusesExistingGroup(t *testing.T) {
+	yakit.GuardConfigurationForTest(t)
+	yakit.CallPostInitDatabase()
+	srv, err := NewMCPServer(WithEnableAllToolSets())
+	require.NoError(t, err)
+	require.NoError(t, srv.BindLocalGRPCClient())
+
+	ctx := context.Background()
+	originalLiveCache, err := srv.grpcClient.GetProjectKey(ctx, &ypb.GetKeyRequest{Key: yakit.WebFuzzerCacheProjectKey})
+	require.NoError(t, err)
+	_, err = srv.grpcClient.SetProjectKey(ctx, &ypb.SetKeyRequest{Key: yakit.WebFuzzerCacheProjectKey, Value: "[]"})
+	require.NoError(t, err)
+
+	groupID := uuid.NewString() + "-group"
+	firstTabID := uuid.NewString()
+	secondTabID := uuid.NewString()
+	allIDs := []string{groupID, firstTabID, secondTabID}
+	defer func() {
+		_, _ = srv.grpcClient.DeleteFuzzerConfig(ctx, &ypb.DeleteFuzzerConfigRequest{PageId: allIDs})
+		_, _ = srv.grpcClient.SetProjectKey(ctx, &ypb.SetKeyRequest{
+			Key:   yakit.WebFuzzerCacheProjectKey,
+			Value: originalLiveCache.GetValue(),
+		})
+	}()
+
+	created := invokeWebFuzzerTool(t, ctx, srv, "create_web_fuzzer_tabs", map[string]any{
+		"groupName": "漏洞328复测",
+		"groupId":   groupID,
+		"openFlag":  false,
+		"tabs": []any{
+			map[string]any{
+				"pageId":  firstTabID,
+				"tabName": "328-对照",
+				"request": "GET /first HTTP/1.1\r\nHost: example.com\r\n\r\n",
+				"isHttps": false,
+			},
+		},
+	})
+	require.Equal(t, "created", created["operation"])
+	require.Equal(t, groupID, created["groupId"])
+	require.Equal(t, "漏洞328复测", created["groupName"])
+
+	// The second call reuses the group and must not overwrite its metadata.
+	reused := invokeWebFuzzerTool(t, ctx, srv, "create_web_fuzzer_tabs", map[string]any{
+		"groupName": "不应覆盖的名字",
+		"groupId":   groupID,
+		"openFlag":  false,
+		"tabs": []any{
+			map[string]any{
+				"pageId":  secondTabID,
+				"tabName": "328-回读",
+				"request": "GET /second HTTP/1.1\r\nHost: example.com\r\n\r\n",
+				"isHttps": false,
+			},
+		},
+	})
+	require.Equal(t, "created", reused["operation"])
+	require.Equal(t, groupID, reused["groupId"])
+	require.Equal(t, "漏洞328复测", reused["groupName"])
+
+	queried := invokeWebFuzzerTool(t, ctx, srv, "query_web_fuzzer_tabs", map[string]any{})
+	require.EqualValues(t, 1, queried["totalGroups"])
+	require.EqualValues(t, 2, queried["totalTabs"])
+	require.Equal(t, map[string]string{firstTabID: groupID, secondTabID: groupID}, webFuzzerTabMemberships(t, queried))
+
+	liveCache, err := srv.grpcClient.GetProjectKey(ctx, &ypb.GetKeyRequest{Key: yakit.WebFuzzerCacheProjectKey})
+	require.NoError(t, err)
+	var items []map[string]any
+	require.NoError(t, json.Unmarshal([]byte(liveCache.GetValue()), &items))
+	groupCount := 0
+	maxChildSort := int64(0)
+	for _, item := range items {
+		if id, _ := item["id"].(string); id == groupID {
+			groupCount++
+		}
+		if groupIDValue, _ := item["groupId"].(string); groupIDValue == groupID {
+			if sortField, ok := item["sortFieId"].(float64); ok && int64(sortField) > maxChildSort {
+				maxChildSort = int64(sortField)
+			}
+		}
+	}
+	require.Equal(t, 1, groupCount)
+	require.Equal(t, int64(2), maxChildSort)
+
+	response, err := srv.grpcClient.QueryFuzzerConfig(ctx, &ypb.QueryFuzzerConfigRequest{
+		PageId:     []string{groupID},
+		Pagination: &ypb.Paging{Limit: -1},
+	})
+	require.NoError(t, err)
+	require.Len(t, response.GetData(), 1)
+	groupItem, err := yakit.ParseWebFuzzerConfig(response.GetData()[0])
+	require.NoError(t, err)
+	require.Equal(t, "漏洞328复测", groupItem.Verbose)
+}
+
+func TestCreateWebFuzzerTabsReusesGroupFromDatabaseWhenCacheIsStale(t *testing.T) {
+	yakit.GuardConfigurationForTest(t)
+	yakit.CallPostInitDatabase()
+	srv, err := NewMCPServer(WithEnableAllToolSets())
+	require.NoError(t, err)
+	require.NoError(t, srv.BindLocalGRPCClient())
+
+	ctx := context.Background()
+	originalLiveCache, err := srv.grpcClient.GetProjectKey(ctx, &ypb.GetKeyRequest{Key: yakit.WebFuzzerCacheProjectKey})
+	require.NoError(t, err)
+	// Simulate a stale live-cache that does not contain the persisted group.
+	_, err = srv.grpcClient.SetProjectKey(ctx, &ypb.SetKeyRequest{Key: yakit.WebFuzzerCacheProjectKey, Value: "[]"})
+	require.NoError(t, err)
+
+	groupID := uuid.NewString() + "-group"
+	existingTabID := uuid.NewString()
+	newTabID := uuid.NewString()
+	allIDs := []string{groupID, existingTabID, newTabID}
+	defer func() {
+		_, _ = srv.grpcClient.DeleteFuzzerConfig(ctx, &ypb.DeleteFuzzerConfigRequest{PageId: allIDs})
+		_, _ = srv.grpcClient.SetProjectKey(ctx, &ypb.SetKeyRequest{
+			Key:   yakit.WebFuzzerCacheProjectKey,
+			Value: originalLiveCache.GetValue(),
+		})
+	}()
+
+	groupConfig, err := yakit.BuildWebFuzzerGroupConfig("DB 已有分组", func(options *yakit.WebFuzzerGroupBuildOptions) {
+		options.GroupID = groupID
+		options.SortField = 1
+	})
+	require.NoError(t, err)
+	existingTab, err := yakit.BuildWebFuzzerConfig(&ypb.FuzzerRequest{
+		Request: "GET /existing HTTP/1.1\r\nHost: example.com\r\n\r\n",
+	}, func(options *yakit.WebFuzzerPageBuildOptions) {
+		options.PageID = existingTabID
+		options.GroupID = groupID
+		options.SortField = 5
+		options.TabName = "existing member"
+	})
+	require.NoError(t, err)
+	_, err = srv.grpcClient.SaveFuzzerConfig(ctx, &ypb.SaveFuzzerConfigRequest{
+		Data: []*ypb.FuzzerConfig{groupConfig, existingTab},
+	})
+	require.NoError(t, err)
+
+	// Only groupId is supplied: the existing DB group must be reused, and the
+	// stale cache must be repaired with the group and its existing member.
+	created := invokeWebFuzzerTool(t, ctx, srv, "create_web_fuzzer_tabs", map[string]any{
+		"groupId":  groupID,
+		"openFlag": false,
+		"tabs": []any{
+			map[string]any{
+				"pageId":  newTabID,
+				"tabName": "new member",
+				"request": "GET /new HTTP/1.1\r\nHost: example.com\r\n\r\n",
+				"isHttps": false,
+			},
+		},
+	})
+	require.Equal(t, "created", created["operation"])
+	require.Equal(t, groupID, created["groupId"])
+	require.Equal(t, "DB 已有分组", created["groupName"])
+
+	queried := invokeWebFuzzerTool(t, ctx, srv, "query_web_fuzzer_tabs", map[string]any{})
+	require.EqualValues(t, 1, queried["totalGroups"])
+	require.EqualValues(t, 2, queried["totalTabs"])
+	require.Equal(t, map[string]string{existingTabID: groupID, newTabID: groupID}, webFuzzerTabMemberships(t, queried))
+
+	liveCache, err := srv.grpcClient.GetProjectKey(ctx, &ypb.GetKeyRequest{Key: yakit.WebFuzzerCacheProjectKey})
+	require.NoError(t, err)
+	var items []map[string]any
+	require.NoError(t, json.Unmarshal([]byte(liveCache.GetValue()), &items))
+	groupCount := 0
+	newTabSort := int64(0)
+	for _, item := range items {
+		if id, _ := item["id"].(string); id == groupID {
+			groupCount++
+		}
+		if id, _ := item["id"].(string); id == newTabID {
+			if sortField, ok := item["sortFieId"].(float64); ok {
+				newTabSort = int64(sortField)
+			}
+		}
+	}
+	require.Equal(t, 1, groupCount)
+	require.Equal(t, int64(6), newTabSort)
+
+	response, err := srv.grpcClient.QueryFuzzerConfig(ctx, &ypb.QueryFuzzerConfigRequest{
+		PageId:     []string{groupID},
+		Pagination: &ypb.Paging{Limit: -1},
+	})
+	require.NoError(t, err)
+	require.Len(t, response.GetData(), 1)
+	groupItem, err := yakit.ParseWebFuzzerConfig(response.GetData()[0])
+	require.NoError(t, err)
+	require.Equal(t, "DB 已有分组", groupItem.Verbose)
+}
+
+func TestManageWebFuzzerGroupRejectsDatabaseGroupWhenCacheIsStale(t *testing.T) {
+	yakit.GuardConfigurationForTest(t)
+	yakit.CallPostInitDatabase()
+	srv, err := NewMCPServer(WithEnableAllToolSets())
+	require.NoError(t, err)
+	require.NoError(t, srv.BindLocalGRPCClient())
+
+	ctx := context.Background()
+	originalLiveCache, err := srv.grpcClient.GetProjectKey(ctx, &ypb.GetKeyRequest{Key: yakit.WebFuzzerCacheProjectKey})
+	require.NoError(t, err)
+	_, err = srv.grpcClient.SetProjectKey(ctx, &ypb.SetKeyRequest{Key: yakit.WebFuzzerCacheProjectKey, Value: "[]"})
+	require.NoError(t, err)
+
+	groupID := uuid.NewString() + "-group"
+	tabID := uuid.NewString()
+	allIDs := []string{groupID, tabID}
+	defer func() {
+		_, _ = srv.grpcClient.DeleteFuzzerConfig(ctx, &ypb.DeleteFuzzerConfigRequest{PageId: allIDs})
+		_, _ = srv.grpcClient.SetProjectKey(ctx, &ypb.SetKeyRequest{
+			Key:   yakit.WebFuzzerCacheProjectKey,
+			Value: originalLiveCache.GetValue(),
+		})
+	}()
+
+	invokeWebFuzzerTool(t, ctx, srv, "create_web_fuzzer_tab", map[string]any{
+		"pageId":   tabID,
+		"tabName":  "loose tab",
+		"request":  "GET /loose HTTP/1.1\r\nHost: example.com\r\n\r\n",
+		"isHttps":  false,
+		"openFlag": false,
+	})
+	groupConfig, err := yakit.BuildWebFuzzerGroupConfig("DB 已有分组", func(options *yakit.WebFuzzerGroupBuildOptions) {
+		options.GroupID = groupID
+	})
+	require.NoError(t, err)
+	_, err = srv.grpcClient.SaveFuzzerConfig(ctx, &ypb.SaveFuzzerConfigRequest{
+		Data: []*ypb.FuzzerConfig{groupConfig},
+	})
+	require.NoError(t, err)
+
+	_, err = InvokeBuiltinTool(ctx, srv, "manage_web_fuzzer_tab_group", map[string]any{
+		"action":    "create",
+		"groupId":   groupID,
+		"groupName": "不应覆盖",
+		"tabIds":    []string{tabID},
+	})
+	require.ErrorContains(t, err, "already exists")
+
+	response, err := srv.grpcClient.QueryFuzzerConfig(ctx, &ypb.QueryFuzzerConfigRequest{
+		PageId:     []string{groupID},
+		Pagination: &ypb.Paging{Limit: -1},
+	})
+	require.NoError(t, err)
+	require.Len(t, response.GetData(), 1)
+	groupItem, err := yakit.ParseWebFuzzerConfig(response.GetData()[0])
+	require.NoError(t, err)
+	require.Equal(t, "DB 已有分组", groupItem.Verbose)
+}
+
+func TestQueryWebFuzzerTabsDedupesLegacyCache(t *testing.T) {
+	yakit.GuardConfigurationForTest(t)
+	yakit.CallPostInitDatabase()
+	srv, err := NewMCPServer(WithEnableAllToolSets())
+	require.NoError(t, err)
+	require.NoError(t, srv.BindLocalGRPCClient())
+
+	ctx := context.Background()
+	originalLiveCache, err := srv.grpcClient.GetProjectKey(ctx, &ypb.GetKeyRequest{Key: yakit.WebFuzzerCacheProjectKey})
+	require.NoError(t, err)
+	defer func() {
+		_, _ = srv.grpcClient.SetProjectKey(ctx, &ypb.SetKeyRequest{
+			Key:   yakit.WebFuzzerCacheProjectKey,
+			Value: originalLiveCache.GetValue(),
+		})
+	}()
+
+	groupID := uuid.NewString() + "-group"
+	staleGroup, err := yakit.BuildWebFuzzerGroupConfig("漏洞328复测", func(options *yakit.WebFuzzerGroupBuildOptions) {
+		options.GroupID = groupID
+		options.SortField = 1
+	})
+	require.NoError(t, err)
+	currentGroup, err := yakit.BuildWebFuzzerGroupConfig("未命名[恢复1]", func(options *yakit.WebFuzzerGroupBuildOptions) {
+		options.GroupID = groupID
+		options.SortField = 2
+	})
+	require.NoError(t, err)
+	duplicated := "[" + staleGroup.GetConfig() + "," + currentGroup.GetConfig() + "]"
+	// Bypass the RPC normalizer to exercise the loadWebFuzzerState fallback.
+	require.NoError(t, yakit.SetProjectKey(consts.GetGormProjectDatabase(), yakit.WebFuzzerCacheProjectKey, duplicated))
+
+	queried := invokeWebFuzzerTool(t, ctx, srv, "query_web_fuzzer_tabs", map[string]any{})
+	require.EqualValues(t, 1, queried["totalGroups"])
+	groups, ok := queried["groups"].([]any)
+	require.True(t, ok)
+	require.Len(t, groups, 1)
+	group, ok := groups[0].(map[string]any)
+	require.True(t, ok)
+	require.Equal(t, groupID, group["pageId"])
+	require.Equal(t, "未命名[恢复1]", group["name"])
+}
+
 func invokeWebFuzzerTool(t *testing.T, ctx context.Context, srv *MCPServer, name string, args map[string]any) map[string]any {
 	t.Helper()
 	result, err := InvokeBuiltinTool(ctx, srv, name, args)

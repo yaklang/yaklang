@@ -32,6 +32,9 @@ func init() {
 			SetProjectKey(consts.GetGormProjectDatabase(), `fuzzer-list-cache`, GetKey(consts.GetGormProfileDatabase(), "fuzzer-list-cache"))
 			DelKey(consts.GetGormProfileDatabase(), "fuzzer-list-cache")
 		}
+		if err := RepairWebFuzzerLiveCache(consts.GetGormProjectDatabase()); err != nil {
+			log.Errorf("repair web fuzzer live cache failed: %v", err)
+		}
 		return nil
 	}, "check-yakit-fuzzer-list-cache")
 }
