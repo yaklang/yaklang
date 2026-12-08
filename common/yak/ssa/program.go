@@ -460,6 +460,78 @@ func (prog *Program) EachFunction(handler func(*Function)) {
 	})
 }
 
+// BuildInitFunctionsDeterministic builds every init function registered by
+// the pre-handler exactly once, in (program, file, offset) order.  Go init
+// bodies populate package globals that other functions read, so they must run
+// after the whole pre-handler pass and before unit bodies.  Building them per
+// file during the pre-handler pass created duplicates and made the order
+// depend on parse completion.
+func (prog *Program) BuildInitFunctionsDeterministic() {
+	if prog == nil || utils.IsNil(prog) {
+		return
+	}
+	seen := make(map[*Program]struct{})
+	var funcs []*Function
+	var walk func(*Program)
+	walk = func(p *Program) {
+		if p == nil {
+			return
+		}
+		if _, ok := seen[p]; ok {
+			return
+		}
+		seen[p] = struct{}{}
+		p.Funcs.ForEach(func(_ string, f *Function) bool {
+			if f != nil && f.GetName() == "init" {
+				funcs = append(funcs, f)
+			}
+			return true
+		})
+		p.UpStream.ForEach(func(_ string, up *Program) bool {
+			walk(up)
+			return true
+		})
+	}
+	walk(prog)
+	sort.SliceStable(funcs, func(i, j int) bool {
+		ai, aj := funcs[i], funcs[j]
+		an, bn := "", ""
+		if p := ai.GetProgram(); p != nil {
+			an = p.Name
+		}
+		if p := aj.GetProgram(); p != nil {
+			bn = p.Name
+		}
+		if an != bn {
+			return an < bn
+		}
+		af, bf := "", ""
+		as, bs := 0, 0
+		if r := ai.GetRange(); r != nil {
+			if e := r.GetEditor(); e != nil {
+				af = e.GetUrl()
+			}
+			as = r.GetStartOffset()
+		}
+		if r := aj.GetRange(); r != nil {
+			if e := r.GetEditor(); e != nil {
+				bf = e.GetUrl()
+			}
+			bs = r.GetStartOffset()
+		}
+		if af != bf {
+			return af < bf
+		}
+		if as != bs {
+			return as < bs
+		}
+		return ai.GetName() < aj.GetName()
+	})
+	for _, f := range funcs {
+		f.Build()
+	}
+}
+
 func (prog *Program) Finish() {
 	if prog == nil || utils.IsNil(prog) {
 		return

@@ -49,6 +49,16 @@ func initHandler(fb *ssa.FunctionBuilder) {
 	}
 }
 
+// AfterPreHandlerProject runs once the whole project has been pre-handled.
+// Go init bodies must be built here, in file order, before any unit body: they
+// initialize package globals that other functions read.
+func (s *SSABuilder) AfterPreHandlerProject(builder *ssa.FunctionBuilder) {
+	s.PreHandlerBase.AfterPreHandlerProject(builder)
+	if prog := builder.GetProgram(); prog != nil {
+		prog.BuildInitFunctionsDeterministic()
+	}
+}
+
 func (*SSABuilder) FilterPreHandlerFile(path string) bool {
 	extension := filepath.Ext(path)
 	return extension == ".go" || extension == ".mod"
