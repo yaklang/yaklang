@@ -7,7 +7,7 @@ import (
 
 // SchemaVersion is the on-disk schema of a project database. A reader rejects
 // a database with a newer version instead of guessing at its layout.
-const SchemaVersion = 3
+const SchemaVersion = 4
 
 // AnalyzerVersion keys derived layers (assembly, LowIR, rendered source). A
 // project invalidates those layers whenever this value or LoaderVersion
@@ -219,7 +219,7 @@ CREATE TABLE IF NOT EXISTS lowir_calls (
 CREATE INDEX IF NOT EXISTS idx_lowir_calls_artifact ON lowir_calls(artifact_id, target);
 
 -- Optional rendered views (source today). This is the v1 extension point for
--- other derived text such as SSAIR; see docs/reify-project-store.md.
+-- other derived text such as SSAIR; see docs/reify-binary-project-store.md.
 CREATE TABLE IF NOT EXISTS derived_views (
     id               INTEGER PRIMARY KEY,
     function_id      INTEGER NOT NULL REFERENCES functions(id) ON DELETE CASCADE,
@@ -323,9 +323,25 @@ CREATE INDEX IF NOT EXISTS idx_lowir_calls_artifact ON lowir_calls(artifact_id, 
 CREATE INDEX IF NOT EXISTS idx_lowir_calls_sequence ON lowir_calls(artifact_id, instruction_sequence);
 `
 
-// migrate creates the schema on an empty database and upgrades a v1 database
-// in place. It runs on the writer pool, so a concurrent import cannot observe a
-// half-created schema.
+// schemaV4 records the bridge from a project unit to the SSAIR program stored
+// in ssadb. SSAIR itself is never duplicated in the project database.
+const schemaV4 = `
+CREATE TABLE IF NOT EXISTS ssadb_links (
+    id           INTEGER PRIMARY KEY,
+    target_id    TEXT    NOT NULL,
+    unit_id      TEXT    NOT NULL,
+    function_id  INTEGER REFERENCES functions(id) ON DELETE CASCADE,
+    program_name TEXT    NOT NULL,
+    mode         TEXT    NOT NULL DEFAULT '',
+    created_at   INTEGER NOT NULL,
+    UNIQUE(unit_id, program_name)
+);
+CREATE INDEX IF NOT EXISTS idx_ssadb_links_program ON ssadb_links(program_name);
+`
+
+// migrate creates the schema on an empty database and upgrades v1/v2/v3
+// databases in place. It runs on the writer pool, so a concurrent import cannot
+// observe a half-created schema.
 func migrate(db *sql.DB) error {
 	version, err := userVersion(db)
 	if err != nil {
@@ -357,6 +373,12 @@ func migrate(db *sql.DB) error {
 	if version == 2 {
 		if _, err := tx.Exec(schemaV3); err != nil {
 			return fmt.Errorf("reify project: migrate schema v3: %w", err)
+		}
+		version = 3
+	}
+	if version == 3 {
+		if _, err := tx.Exec(schemaV4); err != nil {
+			return fmt.Errorf("reify project: migrate schema v4: %w", err)
 		}
 	}
 	if _, err := tx.Exec(`UPDATE project_info SET schema_version = ? WHERE schema_version < ?`, SchemaVersion, SchemaVersion); err != nil {

@@ -13,6 +13,8 @@ import (
 // binary and never materialises assembly or LowIR.
 type UnitPage struct {
 	TargetID    string       `json:"target_id"`
+	Binary      BinaryInfo   `json:"binary"`
+	Sections    []Section    `json:"sections,omitempty"`
 	Units       []Unit       `json:"units"`
 	Page        UnitPageInfo `json:"page"`
 	Coverage    string       `json:"coverage"`
@@ -299,8 +301,14 @@ func (p *Project) Units(ctx context.Context, query UnitQuery) (*UnitPage, error)
 	for _, function := range functions {
 		units = append(units, p.unitFromFunction(function, states[function.ID]))
 	}
+	sections, err := p.Sections(ctx)
+	if err != nil {
+		return nil, err
+	}
 	page := UnitPage{
 		TargetID: TargetID(p.projectID),
+		Binary:   p.binary,
+		Sections: sections,
 		Units:    units,
 		Page: UnitPageInfo{
 			Offset:   query.Offset,
@@ -319,6 +327,12 @@ func (p *Project) Units(ctx context.Context, query UnitQuery) (*UnitPage, error)
 		page.Page.NextOffset = query.Offset + len(units)
 	}
 	return &page, nil
+}
+
+// Overview is the first screen: file metadata, section table, and one page of
+// function units. It never parses a function and never opens the binary.
+func (p *Project) Overview(ctx context.Context) (*UnitPage, error) {
+	return p.Units(ctx, UnitQuery{Limit: defaultUnitLimit})
 }
 
 // ShowUnit returns one unit's metadata, layout, cache state, and latest job.
@@ -374,6 +388,12 @@ func (p *Project) ShowUnit(ctx context.Context, ref string) (*UnitDetail, error)
 }
 
 // resolveUnit accepts a canonical unit id or the legacy name/address forms.
+// ResolveUnit resolves a unit id, name, mangled name, or address. It is the
+// public counterpart used by the two-stage show path.
+func (p *Project) ResolveUnit(ctx context.Context, ref string) (*Function, error) {
+	return p.resolveUnit(ctx, ref)
+}
+
 func (p *Project) resolveUnit(ctx context.Context, ref string) (*Function, error) {
 	if address, name, ok := ParseFunctionUnitID(ref); ok {
 		function, err := p.functionByName(ctx, name)

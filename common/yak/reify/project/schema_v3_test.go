@@ -51,6 +51,10 @@ func TestSchemaV3MigratesLegacyLowIRRows(t *testing.T) {
 			if version != SchemaVersion {
 				t.Fatalf("version = %d, want %d", version, SchemaVersion)
 			}
+			var linkTable string
+			if err := db.QueryRow(`SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'ssadb_links'`).Scan(&linkTable); err != nil {
+				t.Fatalf("ssadb_links table missing: %v", err)
+			}
 			view, err := readLowIR(context.Background(), db, Function{ID: 1}, "a", "l")
 			if err != nil {
 				t.Fatalf("read legacy lowir: %v", err)

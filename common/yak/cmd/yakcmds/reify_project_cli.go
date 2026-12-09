@@ -1,4 +1,4 @@
-package main
+package yakcmds
 
 import (
 	"context"
@@ -81,25 +81,92 @@ func runShow(args []string) error {
 	common := &commonFlags{store: project.DefaultStoreDir()}
 	flags.StringVar(&common.store, "store", common.store, "project store directory")
 	flags.BoolVar(&common.json, "json", false, "emit JSON")
+	meta := flags.Bool("meta", false, "show unit metadata without parsing")
 	include := flags.String("include", "layout,xrefs", "layout,xrefs,fields,strings (unsupported fields are explicit)")
 	if err := parseInterspersed(flags, args); err != nil {
 		return err
 	}
-	handle, rest, err := withProjectReadOnly(common, flags.Args())
+	if flags.NArg() == 0 {
+		return errors.New("show needs a project id")
+	}
+	projectID := flags.Arg(0)
+	if flags.NArg() == 1 {
+		handle, _, err := withProjectReadOnly(common, []string{projectID})
+		if err != nil {
+			return err
+		}
+		defer handle.Close()
+		page, err := handle.Overview(context.Background())
+		if err != nil {
+			return err
+		}
+		if common.json {
+			return printJSON(page)
+		}
+		printOverview(page)
+		return nil
+	}
+	if flags.NArg() != 2 {
+		return errors.New("show takes a project id and an optional unit id, name, or address")
+	}
+	ref := flags.Arg(1)
+	if *meta {
+		handle, _, err := withProjectReadOnly(common, []string{projectID})
+		if err != nil {
+			return err
+		}
+		defer handle.Close()
+		detail, err := handle.ShowUnit(context.Background(), ref)
+		if err != nil {
+			return err
+		}
+		if common.json {
+			return printJSON(detail)
+		}
+		printUnitDetail(detail, *include)
+		return nil
+	}
+	handle, _, err := withProject(common, []string{projectID}, true)
 	if err != nil {
 		return err
 	}
 	defer handle.Close()
-	if len(rest) != 1 {
-		return errors.New("show needs a project id and a unit id, name, or address")
-	}
-	detail, err := handle.ShowUnit(context.Background(), rest[0])
+	content, err := handle.FunctionContent(context.Background(), ref)
 	if err != nil {
 		return err
 	}
 	if common.json {
-		return printJSON(detail)
+		return printJSON(content)
 	}
+	printFunctionContent(content)
+	return nil
+}
+
+func printOverview(page *project.UnitPage) {
+	fmt.Printf("target:     %s\n", page.TargetID)
+	fmt.Printf("binary:     %s\n", page.Binary.Filename)
+	fmt.Printf("path:       %s\n", page.Binary.SourcePath)
+	fmt.Printf("hash:       %s (%d bytes)\n", page.Binary.SHA256, page.Binary.SourceSize)
+	fmt.Printf("format:     %s %s/%s, %d bit, %s\n", page.Binary.Format, page.Binary.OS,
+		page.Binary.Architecture, page.Binary.Bits, page.Binary.ByteOrder)
+	fmt.Printf("sections:   %d\n", len(page.Sections))
+	for _, section := range page.Sections {
+		fmt.Printf("  0x%-10x  %-10d  %-10d  %s\n", section.VirtualAddress, section.FileSize,
+			section.MemorySize, section.Name)
+	}
+	fmt.Println()
+	fmt.Printf("%-58s  %-10s  %-8s  %s\n", "UNIT", "ADDRESS", "SIZE", "NAME")
+	for _, unit := range page.Units {
+		fmt.Printf("%-58s  %-10s  %-8d  %s\n", unit.UnitID, unit.Address, unit.Size, unit.Name)
+	}
+	fmt.Printf("page: offset=%d limit=%d returned=%d has_more=%v total=%v\n", page.Page.Offset,
+		page.Page.Limit, page.Page.Returned, page.Page.HasMore, page.Page.Total)
+	if page.Page.NextCursor != "" {
+		fmt.Println("next_cursor:", page.Page.NextCursor)
+	}
+}
+
+func printUnitDetail(detail *project.UnitDetail, include string) {
 	unit := detail.Unit
 	fmt.Printf("unit:        %s\n", unit.UnitID)
 	fmt.Printf("target:      %s\n", unit.TargetID)
@@ -115,10 +182,26 @@ func runShow(args []string) error {
 	if detail.LatestJob != nil {
 		fmt.Printf("latest job:  %s %s %s\n", detail.LatestJob.JobID, detail.LatestJob.State, detail.LatestJob.Phase)
 	}
-	if *include != "" {
-		fmt.Println("include:    ", *include)
+	if include != "" {
+		fmt.Println("include:    ", include)
 	}
-	return nil
+}
+
+func printFunctionContent(view *project.FunctionView) {
+	fmt.Printf("unit:        %s\n", project.FunctionUnitID(view.Function))
+	fmt.Printf("function:    %s @ 0x%x (size %d)\n", view.Function.Name, view.Function.Address, view.Function.Size)
+	if view.Assembly != nil {
+		fmt.Printf("assembly:    %d instructions, %d bytes\n", view.Assembly.InstructionCount, view.Assembly.ByteCount)
+	}
+	if view.LowIR != nil {
+		fmt.Printf("lowir:       %d blocks, %d instructions, %d values\n", view.LowIR.BlockCount,
+			view.LowIR.InstructionCount, view.LowIR.ValueCount)
+	}
+	fmt.Printf("cache_hit:   %v\n", view.CacheHit)
+	if view.Assembly != nil && view.Assembly.Text != "" {
+		fmt.Println("\n--- assembly ---")
+		fmt.Print(view.Assembly.Text)
+	}
 }
 
 func runLift(args []string) error {

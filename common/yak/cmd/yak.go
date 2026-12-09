@@ -2019,6 +2019,7 @@ func main() {
 		&tunnelServerCommand,
 		&mirrorGRPCServerCommand,
 		&yakcmds.UpgradeCommand,
+		yakcmds.ReifyProjectCommand,
 	}
 
 	app.Commands = []cli.Command{}

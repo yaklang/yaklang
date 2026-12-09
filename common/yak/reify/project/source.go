@@ -60,7 +60,7 @@ func (p *Project) Source(ctx context.Context, ref string, opts ...ViewOption) (*
 }
 
 // SSAIR renders the SSA form for one function on demand. v1 does not persist
-// it: see docs/reify-project-store.md for why it is treated as a volatile view.
+// it: see docs/reify-binary-project-store.md for why it is treated as a volatile view.
 func (p *Project) SSAIR(ctx context.Context, ref string) (*TextView, error) {
 	fn, err := p.ResolveFunction(ctx, ref)
 	if err != nil {
