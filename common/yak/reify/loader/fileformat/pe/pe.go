@@ -548,7 +548,10 @@ func peArchitecture(machine uint16) core.Architecture {
 
 func peOS(subsystem uint16) core.OperatingSystem {
 	switch subsystem {
-	case pe.IMAGE_SUBSYSTEM_NATIVE, pe.IMAGE_SUBSYSTEM_WINDOWS_GUI,
+	// IMAGE_SUBSYSTEM_UNKNOWN (0) means the linker did not name an execution
+	// environment. The image is still a Windows PE container, so treat it as
+	// Windows instead of losing the only OS fact the loader has.
+	case 0, pe.IMAGE_SUBSYSTEM_NATIVE, pe.IMAGE_SUBSYSTEM_WINDOWS_GUI,
 		pe.IMAGE_SUBSYSTEM_WINDOWS_CUI, pe.IMAGE_SUBSYSTEM_NATIVE_WINDOWS,
 		pe.IMAGE_SUBSYSTEM_WINDOWS_CE_GUI, pe.IMAGE_SUBSYSTEM_WINDOWS_BOOT_APPLICATION:
 		return core.OSWindows

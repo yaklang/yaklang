@@ -6,6 +6,7 @@ import (
 	"debug/elf"
 	"encoding/binary"
 	"fmt"
+	"strings"
 
 	"github.com/yaklang/yaklang/common/yak/reify/core"
 	sym "github.com/yaklang/yaklang/common/yak/reify/core/symbol"
@@ -56,8 +57,14 @@ func inspectELF(reader *core.ByteReader) (*core.Image, core.Target, *core.Bounda
 	if file.Class == elf.ELFCLASS64 {
 		bits = 64
 	}
+	os := elfOS(file.OSABI)
+	if os == core.OSUnknown && file.OSABI == elf.ELFOSABI_NONE {
+		// Linux toolchains leave OSABI as ELFOSABI_NONE and record the target
+		// OS in a GNU note or in the program interpreter instead.
+		os = inferELFOS(file)
+	}
 	target := core.Target{
-		OS:           elfOS(file.OSABI),
+		OS:           os,
 		Architecture: elfArchitecture(file.Machine, bits),
 		Bits:         bits,
 		ByteOrder:    core.ByteOrderOf(file.ByteOrder),
@@ -692,6 +699,93 @@ func elfOS(abi elf.OSABI) core.OperatingSystem {
 		// System V, HP-UX, Standalone and unknown ABIs do not identify an OS.
 		return core.OSUnknown
 	}
+}
+
+// inferELFOS reads the OS markers Linux toolchains emit when OSABI stays
+// ELFOSABI_NONE. A GNU ABI-tag note names the OS outright. Otherwise an
+// executable or shared object with a program interpreter is a Linux user-space
+// image: the interpreter path is only present when the kernel is asked to load
+// a dynamic loader. Relocatable objects and core files have neither marker, so
+// they stay unknown rather than being assumed to target the host OS.
+func inferELFOS(file *elf.File) core.OperatingSystem {
+	for _, section := range file.Sections {
+		if section.Name != ".note.ABI-tag" {
+			continue
+		}
+		data, err := section.Data()
+		if err != nil {
+			continue
+		}
+		if os, ok := gnuABITagOS(data, file.ByteOrder); ok {
+			return os
+		}
+	}
+	if file.Type != elf.ET_EXEC && file.Type != elf.ET_DYN {
+		return core.OSUnknown
+	}
+	if elfInterpreter(file) != "" {
+		return core.OSLinux
+	}
+	return core.OSUnknown
+}
+
+// elfInterpreter returns the PT_INTERP string, falling back to the .interp
+// section when the program header table was stripped.
+func elfInterpreter(file *elf.File) string {
+	for _, prog := range file.Progs {
+		if prog.Type != elf.PT_INTERP || prog.Filesz == 0 {
+			continue
+		}
+		size := prog.Filesz
+		if size > 4096 {
+			size = 4096
+		}
+		data := make([]byte, size)
+		if _, err := prog.ReadAt(data, 0); err == nil {
+			return strings.TrimRight(string(data), "\x00")
+		}
+	}
+	if section := file.Section(".interp"); section != nil {
+		if data, err := section.Data(); err == nil {
+			return strings.TrimRight(string(data), "\x00")
+		}
+	}
+	return ""
+}
+
+// gnuABITagOS parses the notes in a .note.ABI-tag section and returns the OS
+// named by NT_GNU_ABI_TAG. A valid note with an OS this package cannot map
+// returns (OSUnknown, true): the note is authoritative, so the interpreter
+// must not override it. A malformed note returns ok=false so the caller can
+// try the next marker.
+func gnuABITagOS(data []byte, order binary.ByteOrder) (core.OperatingSystem, bool) {
+	const ntGNUABITag = 1
+	for len(data) >= 12 {
+		namesz := uint64(order.Uint32(data[0:4]))
+		descsz := uint64(order.Uint32(data[4:8]))
+		typ := order.Uint32(data[8:12])
+		nameEnd := (12 + namesz + 3) &^ 3
+		descStart := nameEnd
+		descEnd := (descStart + descsz + 3) &^ 3
+		if nameEnd > uint64(len(data)) || descEnd > uint64(len(data)) {
+			return core.OSUnknown, false
+		}
+		name := strings.TrimRight(string(data[12:nameEnd]), "\x00")
+		if typ == ntGNUABITag && name == "GNU" && descsz >= 16 {
+			switch order.Uint32(data[descStart : descStart+4]) {
+			case 0:
+				return core.OSLinux, true
+			case 2:
+				return core.OSSolaris, true
+			case 3:
+				return core.OSFreeBSD, true
+			default:
+				return core.OSUnknown, true
+			}
+		}
+		data = data[descEnd:]
+	}
+	return core.OSUnknown, false
 }
 
 // ELFArchitecture exposes the machine mapping for tests and callers.
