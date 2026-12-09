@@ -10,6 +10,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"runtime"
+	"sync"
 )
 
 const (
@@ -47,22 +49,87 @@ func putPayload(ctx context.Context, tx *sql.Tx, content []byte) (string, error)
 		VALUES (?, ?, ?, ?, ?)`, digest, len(content), PayloadChunkSize, chunkCount, nowMillis()); err != nil {
 		return "", fmt.Errorf("reify project: insert payload blob: %w", err)
 	}
-	for index := 0; index < chunkCount; index++ {
+	compressed, err := compressPayloadChunks(content, chunkCount)
+	if err != nil {
+		return "", err
+	}
+	for index, data := range compressed {
 		start := index * PayloadChunkSize
 		end := start + PayloadChunkSize
 		if end > len(content) {
 			end = len(content)
 		}
-		compressed, err := compressChunk(content[start:end])
-		if err != nil {
-			return "", err
-		}
 		if _, err := tx.ExecContext(ctx, `INSERT INTO payload_chunks (sha256, chunk_index, raw_offset, raw_size, data)
-			VALUES (?, ?, ?, ?, ?)`, digest, index, start, end-start, compressed); err != nil {
+			VALUES (?, ?, ?, ?, ?)`, digest, index, start, end-start, data); err != nil {
 			return "", fmt.Errorf("reify project: insert payload chunk %d: %w", index, err)
 		}
 	}
 	return digest, nil
+}
+
+// compressPayloadChunks compresses independent fixed-size chunks in parallel.
+// A 4-5 MiB function payload has ~18 chunks; serial zlib at BestSpeed was a
+// measurable part of the 64 KiB persist latency.
+func compressPayloadChunks(content []byte, chunkCount int) ([][]byte, error) {
+	out := make([][]byte, chunkCount)
+	if chunkCount < 4 {
+		for index := 0; index < chunkCount; index++ {
+			start := index * PayloadChunkSize
+			end := start + PayloadChunkSize
+			if end > len(content) {
+				end = len(content)
+			}
+			data, err := compressChunk(content[start:end])
+			if err != nil {
+				return nil, err
+			}
+			out[index] = data
+		}
+		return out, nil
+	}
+	workers := runtime.GOMAXPROCS(0)
+	if workers > 4 {
+		workers = 4
+	}
+	if workers > chunkCount {
+		workers = chunkCount
+	}
+	jobs := make(chan int)
+	errs := make(chan error, 1)
+	var wg sync.WaitGroup
+	for worker := 0; worker < workers; worker++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for index := range jobs {
+				start := index * PayloadChunkSize
+				end := start + PayloadChunkSize
+				if end > len(content) {
+					end = len(content)
+				}
+				data, err := compressChunk(content[start:end])
+				if err != nil {
+					select {
+					case errs <- err:
+					default:
+					}
+					continue
+				}
+				out[index] = data
+			}
+		}()
+	}
+	for index := 0; index < chunkCount; index++ {
+		jobs <- index
+	}
+	close(jobs)
+	wg.Wait()
+	select {
+	case err := <-errs:
+		return nil, err
+	default:
+	}
+	return out, nil
 }
 
 func compressChunk(raw []byte) ([]byte, error) {

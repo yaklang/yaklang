@@ -299,7 +299,7 @@ func (p *Project) recordCacheHit(ctx context.Context, fn *Function, mode LiftMod
 	// A cache hit must not write a WAL transaction: on a slow disk one fsync
 	// can cost more than the read itself. The handle is synthetic and can be
 	// re-created by any later lift of the same unit.
-	return &JobHandle{
+	handle := &JobHandle{
 		JobID:      fmt.Sprintf("cache:%d:%s:%s", fn.ID, mode, optionsKey),
 		ProjectID:  p.projectID,
 		TargetID:   TargetID(p.projectID),
@@ -310,7 +310,23 @@ func (p *Project) recordCacheHit(ctx context.Context, fn *Function, mode LiftMod
 		Phase:      "done",
 		CacheHit:   true,
 		functionID: fn.ID,
-	}, nil
+	}
+	switch mode {
+	case LiftASM:
+		handle.ResultDigest, handle.ResultSize, handle.ParseMillis = p.asmDigest(ctx, fn.ID)
+	case LiftLowIR:
+		handle.ResultDigest, handle.ResultSize, handle.ParseMillis = p.lowirDigest(ctx, fn.ID)
+	case LiftSource:
+		handle.ResultDigest, handle.ResultSize, handle.ParseMillis = p.sourceDigest(ctx, fn.ID, optionsKey)
+	case LiftAll:
+		asmDigest, asmSize, _ := p.asmDigest(ctx, fn.ID)
+		loDigest, loSize, loMillis := p.lowirDigest(ctx, fn.ID)
+		srcDigest, srcSize, _ := p.sourceDigest(ctx, fn.ID, optionsKey)
+		handle.ResultDigest = digestText("asm:" + asmDigest + "\nlowir:" + loDigest + "\nsource:" + srcDigest)
+		handle.ResultSize = asmSize + loSize + srcSize
+		handle.ParseMillis = loMillis
+	}
+	return handle, nil
 }
 
 func (p *Project) asmDigest(ctx context.Context, functionID int64) (string, int64, int64) {
@@ -327,9 +343,15 @@ func (p *Project) asmDigest(ctx context.Context, functionID int64) (string, int6
 
 func (p *Project) lowirDigest(ctx context.Context, functionID int64) (string, int64, int64) {
 	var millis int64
-	_ = p.read.QueryRowContext(ctx, `SELECT parse_millis FROM lowir_artifacts
+	var payloadDigest string
+	var payloadSize int64
+	_ = p.read.QueryRowContext(ctx, `SELECT parse_millis, payload_sha256, payload_size FROM lowir_artifacts
 		WHERE function_id = ? AND analyzer_version = ? AND loader_version = ?`,
-		functionID, p.options.analyzerVersion, p.options.loaderVersion).Scan(&millis)
+		functionID, p.options.analyzerVersion, p.options.loaderVersion).Scan(&millis, &payloadDigest, &payloadSize)
+	if payloadDigest != "" {
+		return "sha256:" + payloadDigest, payloadSize, millis
+	}
+	// Legacy v2 artifact: keep the old canonical JSON digest for compatibility.
 	view, err := readLowIR(ctx, p.read, Function{ID: functionID}, p.options.analyzerVersion, p.options.loaderVersion)
 	if err != nil {
 		return "", 0, millis

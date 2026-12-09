@@ -49,6 +49,16 @@ func (p *Project) instructionAt(ctx context.Context, function *Function, address
 	if !errors.Is(err, sql.ErrNoRows) {
 		return nil, nil, fmt.Errorf("reify project: resolve LowIR instruction: %w", err)
 	}
+	// v3 stores the function body as one payload, so the row probe above is
+	// empty for new artifacts. Decode the cached payload only when an address
+	// lookup actually needs it.
+	if view, viewErr := readLowIR(ctx, p.read, *function, p.options.analyzerVersion, p.options.loaderVersion); viewErr == nil {
+		for _, candidate := range view.Instructions {
+			if candidate.Address == address {
+				return &instruction, &candidate, nil
+			}
+		}
+	}
 	if instruction.Text == "" {
 		return nil, nil, nil
 	}

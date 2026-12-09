@@ -285,11 +285,17 @@ func writeBaseMetadata(ctx context.Context, db *sql.DB, meta *metadata, path str
 	if meta.binary.HasEntry {
 		entry = meta.binary.EntryAddress
 	}
+	mtimeNS, sample, err := sourceFingerprint(path, size)
+	if err != nil {
+		return err
+	}
 	result, err := tx.ExecContext(ctx, `INSERT INTO binaries
-		(sha256, filename, source_path, source_size, format, kind, architecture, os, bits, byte_order, object_type, image_base,
+		(sha256, filename, source_path, source_size, source_mtime_ns, source_sample_sha256,
+		 format, kind, architecture, os, bits, byte_order, object_type, image_base,
 		 entry_address, imported_at, import_millis, section_count, symbol_count, function_count, relocation_count)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		meta.binary.SHA256, filepath.Base(path), path, size, meta.binary.Format, meta.binary.Kind, meta.binary.Architecture,
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		meta.binary.SHA256, filepath.Base(path), path, size, mtimeNS, sample,
+		meta.binary.Format, meta.binary.Kind, meta.binary.Architecture,
 		meta.binary.OS, meta.binary.Bits, meta.binary.ByteOrder, meta.binary.ObjectType, meta.binary.ImageBase, entry, now, 0,
 		len(meta.sections), len(meta.symbols), len(meta.functions), len(meta.relocations))
 	if err != nil {
