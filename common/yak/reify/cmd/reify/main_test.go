@@ -962,3 +962,73 @@ func TestCLILiftCodeOnly(t *testing.T) {
 	require.Contains(t, out, "0x", "the default render still carries data bytes")
 	require.Greater(t, len(out), 0)
 }
+
+func buildSwitchFixture(t *testing.T, flags ...string) string {
+	t.Helper()
+	if _, err := exec.LookPath("gcc"); err != nil {
+		t.Skip("gcc is not installed")
+	}
+	dir := t.TempDir()
+	src := filepath.Join(dir, "switch.c")
+	err := os.WriteFile(src, []byte(`
+#include <stdio.h>
+__attribute__((noinline)) static int f0(int x){ return x*3; }
+__attribute__((noinline)) static int f1(int x){ return x+7; }
+__attribute__((noinline)) static int f2(int x){ return x-9; }
+__attribute__((noinline)) static int f3(int x){ return x^5; }
+__attribute__((noinline)) static int f4(int x){ return x*11; }
+__attribute__((noinline)) static int f5(int x){ return x/2; }
+int pick(int x) {
+    switch (x) {
+    case 0: return f0(x);
+    case 1: return f1(x);
+    case 2: return f2(x);
+    case 3: return f3(x);
+    case 4: return f4(x);
+    case 5: return f5(x);
+    default: return -1;
+    }
+}
+int main(int argc, char **argv) { printf("%d\n", pick(argc)); return 0; }
+`), 0o644)
+	require.NoError(t, err)
+	bin := filepath.Join(dir, "switch")
+	if runtime.GOOS == "windows" {
+		bin += ".exe"
+	}
+	args := append(append([]string{"-O2"}, flags...), "-o", bin, src)
+	if out, err := exec.Command("gcc", args...).CombinedOutput(); err != nil {
+		t.Skipf("cannot compile test binary: %v\n%s", err, out)
+	}
+	return bin
+}
+
+// TestCLITablesCommand checks the table command end to end: the JSON envelope
+// must carry the base and every target, not just a count.
+func TestCLITablesCommand(t *testing.T) {
+	bin := buildSwitchFixture(t, "-fno-pie", "-no-pie")
+	code, out, errOut := runCLI("tables", "--json", "--func", "pick", bin)
+	require.Equal(t, 0, code, errOut)
+	var report struct {
+		Scope  string `json:"scope"`
+		Tables []struct {
+			Site      uint64   `json:"site"`
+			Base      uint64   `json:"base"`
+			EntrySize int      `json:"entry_size"`
+			Relative  bool     `json:"relative"`
+			Entries   []uint64 `json:"entries"`
+		} `json:"tables"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(out), &report))
+	require.Equal(t, "tables", report.Scope)
+	require.Len(t, report.Tables, 1)
+	require.NotZero(t, report.Tables[0].Base)
+	require.Equal(t, 8, report.Tables[0].EntrySize)
+	require.False(t, report.Tables[0].Relative)
+	require.Len(t, report.Tables[0].Entries, 6)
+
+	code, out, errOut = runCLI("tables", "--json", bin)
+	require.Equal(t, 0, code, errOut)
+	require.NoError(t, json.Unmarshal([]byte(out), &report))
+	require.NotEmpty(t, report.Tables, "the whole-image scan finds the same table")
+}

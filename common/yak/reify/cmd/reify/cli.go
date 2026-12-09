@@ -92,6 +92,17 @@ func newCLIApp(env *commandEnv) *cli.App {
 			Action: env.calls,
 		},
 		{
+			Name:      "tables",
+			Usage:     "Recover switch dispatch tables, their base and their targets",
+			ArgsUsage: "<file>",
+			Flags: []cli.Flag{
+				jsonFlag(),
+				cli.StringFlag{Name: "func", Usage: "Scan one function by name, sub_0xADDR or @0xADDR"},
+				formatFlag(),
+			},
+			Action: env.tables,
+		},
+		{
 			Name:      "dynamic",
 			Usage:     "List imported libraries and symbols; --reachability joins them with the call graph",
 			ArgsUsage: "<file>",
@@ -964,6 +975,70 @@ func writeLiftText(w io.Writer, result *reify.Result, layouts *recoveredLayouts)
 
 // callsReport is the JSON body of the calls command. Edges is always a list, so
 // a function without calls serializes as [] rather than null.
+type tablesReport struct {
+	Scope  string            `json:"scope"`
+	File   string            `json:"file"`
+	Func   string            `json:"func,omitempty"`
+	Tables []reify.JumpTable `json:"tables"`
+}
+
+// tables recovers the switch dispatch tables. Without --func the whole image is
+// scanned, which is the "find the table base" mode; with --func only that
+// function is decoded.
+func (e *commandEnv) tables(c *cli.Context) error {
+	if c.NArg() != 1 {
+		return cli.NewExitError("tables requires exactly one file", 2)
+	}
+	var options []reify.Option
+	if c.IsSet("format") {
+		options = append(options, reify.WithFormat(c.String("format")))
+	}
+	artifact, _, err := reify.Inspect(e.ctx, c.Args().First(), options...)
+	if err != nil {
+		return cli.NewExitError(err, 1)
+	}
+	defer func() { _ = artifact.Close() }()
+	var names []string
+	if name := c.String("func"); name != "" {
+		names = append(names, name)
+	}
+	tables, err := reify.JumpTables(e.ctx, artifact, names...)
+	if err != nil {
+		return cli.NewExitError(err, 1)
+	}
+	if tables == nil {
+		tables = []reify.JumpTable{}
+	}
+	if c.Bool("json") {
+		return writeJSON(e.stdout, tablesReport{
+			Scope: "tables", File: artifact.Origin.Name, Func: c.String("func"), Tables: tables,
+		})
+	}
+	var text bytes.Buffer
+	fmt.Fprintf(&text, "Scope: %s dispatch tables"+"\n", artifact.Target.Architecture)
+	fmt.Fprintf(&text, "Tables: %d\n", len(tables))
+	w := tabwriter.NewWriter(&text, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(w, "SITE\tFUNCTION\tBASE\tENTRY\tFORM\tTARGETS")
+	for _, table := range tables {
+		form := "absolute"
+		if table.Relative {
+			form = "relative"
+		}
+		targets := make([]string, 0, len(table.Entries))
+		for _, target := range table.Entries {
+			targets = append(targets, fmt.Sprintf("0x%x", target))
+		}
+		fmt.Fprintf(w, "0x%x\t%s\t0x%x\t%d\t%s\t%s\n", table.Site,
+			functionLabel(table.Function, table.FunctionName), table.Base, table.EntrySize, form,
+			strings.Join(targets, " "))
+	}
+	if err := w.Flush(); err != nil {
+		return err
+	}
+	_, err = e.stdout.Write(text.Bytes())
+	return err
+}
+
 type callsReport struct {
 	Scope   string           `json:"scope"`
 	File    string           `json:"file"`
