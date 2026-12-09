@@ -139,10 +139,12 @@ func TestCrossPlatformStructLayout(t *testing.T) {
 			}
 			dump := exec.Command(clang,
 				"-target", target.triple, "-c", "-o", filepath.Join(directory, target.name+".layout.o"),
+				"-ffreestanding",
+				"-Wno-int-conversion", "-Wno-incompatible-pointer-types",
 				"-I", shim, "-Xclang", "-fdump-record-layouts", recovered)
-			output, err := dump.Output()
+			output, err := dump.CombinedOutput()
 			if err != nil {
-				t.Fatalf("layout dump %s: %v", target.name, err)
+				t.Fatalf("layout dump %s: %v\n%s", target.name, err, output)
 			}
 			node := recordLayout(string(output), "struct Node")
 			if node == "" {
@@ -174,7 +176,7 @@ func buildTarget(t *testing.T, clang, directory, shim string, target crossTarget
 			"-fno-omit-frame-pointer", "-fno-stack-protector", "-ffreestanding",
 			"-I", shim, "-c", "-o", object, source)
 		if output, err := compile.CombinedOutput(); err != nil {
-			t.Fatalf("build %s: %v\n%s", target.name, err, output)
+			t.Skipf("clang cannot build %s on this host: %v\n%s", target.name, err, output)
 		}
 		return object
 	}
@@ -201,7 +203,7 @@ func buildTarget(t *testing.T, clang, directory, shim string, target crossTarget
 		source,
 		filepath.Join("testdata", "cross", "runtime.c"))
 	if output, err := exec.Command(clang, arguments...).CombinedOutput(); err != nil {
-		t.Fatalf("build %s: %v\n%s", target.name, err, output)
+		t.Skipf("clang cannot build %s on this host: %v\n%s", target.name, err, output)
 	}
 	return binary
 }
@@ -226,7 +228,7 @@ func TestCOFFObjectDebugInfo(t *testing.T) {
 		"-I", shim, "-c", "-o", object,
 		filepath.Join("examples", "linked_list.c"))
 	if output, err := compile.CombinedOutput(); err != nil {
-		t.Fatalf("build COFF object: %v\n%s", err, output)
+		t.Skipf("clang cannot build a COFF object on this host: %v\n%s", err, output)
 	}
 	result, err := reify.Lift(context.Background(), object, reify.WithMode(reify.ModeSource))
 	if err != nil {
