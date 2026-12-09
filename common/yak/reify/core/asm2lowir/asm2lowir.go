@@ -18,6 +18,7 @@ type Result struct {
 	IR            *core.LowIR
 	Assembly      string
 	Diagnostics   []core.Diagnostic
+	Incomplete    []core.IncompleteFunction
 	Boundaries    []core.FunctionBoundary
 	BoundaryStats core.BoundaryStats
 }
@@ -31,6 +32,9 @@ type Config struct {
 	Exact        bool
 	WithAssembly bool
 	Syntax       core.AsmSyntax
+	// StrictBoundary keeps a hint boundary's discovered size instead of
+	// extending it to the next trusted boundary or executable section end.
+	StrictBoundary bool
 }
 
 // Option customizes Parse.
@@ -50,6 +54,13 @@ func WithAll() Option { return func(config *Config) { config.All = true } }
 
 // WithExact decodes one region as exactly one function.
 func WithExact() Option { return func(config *Config) { config.Exact = true } }
+
+// WithStrictBoundary keeps a heuristic boundary size. The default extends a
+// hint boundary to the next trusted start so a tail-scan hit does not cut a
+// function short.
+func WithStrictBoundary() Option {
+	return func(config *Config) { config.StrictBoundary = true }
+}
 
 // WithAssembly collects decoded assembly text in the same pass.
 func WithAssembly() Option { return func(config *Config) { config.WithAssembly = true } }
@@ -152,6 +163,9 @@ func parseRange(ctx context.Context, artifact *core.Artifact, config Config, bou
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
+		if boundary.Extended {
+			result.Diagnostics = append(result.Diagnostics, boundaryExtensionDiagnostic(boundary))
+		}
 		size := boundaryRange(artifact, boundaries, index)
 		if size == 0 {
 			result.Diagnostics = append(result.Diagnostics, core.Diagnostic{
@@ -188,6 +202,7 @@ func parseRange(ctx context.Context, artifact *core.Artifact, config Config, bou
 				Code:    "function-parse-error",
 				Message: fmt.Sprintf("function at 0x%x could not be decoded: %v", boundary.Address, err),
 			})
+			result.Incomplete = append(result.Incomplete, core.IncompleteFunction{Address: boundary.Address, Name: boundary.Name, Error: err.Error()})
 			continue
 		}
 		if parsed == nil || parsed.IR == nil {
@@ -195,6 +210,7 @@ func parseRange(ctx context.Context, artifact *core.Artifact, config Config, bou
 				Code:    "function-empty",
 				Message: fmt.Sprintf("parser %s returned no LowIR for 0x%x", artifact.Parser.Name(), boundary.Address),
 			})
+			result.Incomplete = append(result.Incomplete, core.IncompleteFunction{Address: boundary.Address, Name: boundary.Name, Error: "parser returned no LowIR"})
 			continue
 		}
 		if facts := languageFacts(artifact, boundary, parsed.IR); facts != nil {
@@ -318,6 +334,7 @@ func discover(artifact *core.Artifact, config Config) ([]core.FunctionBoundary, 
 		boundaries, stats := discoverWithParser(artifact, hints)
 		for _, boundary := range boundaries {
 			if boundary.Name == config.Function || boundaryNameMatches(boundary, config.Function) {
+				boundary = extendHintBoundary(artifact, boundaries, boundary, config.StrictBoundary)
 				return []core.FunctionBoundary{boundary}, stats, nil
 			}
 		}
@@ -335,6 +352,9 @@ func discover(artifact *core.Artifact, config Config) ([]core.FunctionBoundary, 
 				if existing.Size > 0 && (boundary.Size == 0 || explicitSize == 0) {
 					boundary.Size = existing.Size
 				}
+				boundary.Source = existing.Source
+				boundary.Confidence = existing.Confidence
+				boundary = extendHintBoundary(artifact, boundaries, boundary, config.StrictBoundary)
 				return []core.FunctionBoundary{boundary}, stats, nil
 			}
 		}
@@ -343,14 +363,14 @@ func discover(artifact *core.Artifact, config Config) ([]core.FunctionBoundary, 
 	if config.Region != nil {
 		region := *config.Region
 		if config.Exact {
-			return []core.FunctionBoundary{{Address: region.Address, Size: region.Size, Source: core.BoundaryScan}}, core.BoundaryStats{}, nil
+			return []core.FunctionBoundary{{Address: region.Address, Size: region.Size, Source: core.BoundaryScan, Confidence: core.BoundaryHint}}, core.BoundaryStats{}, nil
 		}
 		boundaries, stats := discoverWithParser(artifact, hints)
 		filtered := filterBoundaries(boundaries, region)
 		if len(filtered) > 0 {
 			return filtered, stats, nil
 		}
-		return []core.FunctionBoundary{{Address: region.Address, Size: region.Size, Source: core.BoundaryScan}}, stats, nil
+		return []core.FunctionBoundary{{Address: region.Address, Size: region.Size, Source: core.BoundaryScan, Confidence: core.BoundaryHint}}, stats, nil
 	}
 	if config.Section != "" {
 		region, err := sectionRegion(artifact, config.Section)
@@ -361,7 +381,7 @@ func discover(artifact *core.Artifact, config Config) ([]core.FunctionBoundary, 
 		if filtered := filterBoundaries(boundaries, region); len(filtered) > 0 {
 			return filtered, stats, nil
 		}
-		return []core.FunctionBoundary{{Address: region.Address, Size: region.Size, Source: core.BoundaryScan}}, stats, nil
+		return []core.FunctionBoundary{{Address: region.Address, Size: region.Size, Source: core.BoundaryScan, Confidence: core.BoundaryHint}}, stats, nil
 	}
 	if config.All {
 		boundaries, stats := discoverWithParser(artifact, hints)
@@ -389,13 +409,84 @@ func parseFunctionSafely(ctx context.Context, parser core.Parser, request core.P
 func discoverWithParser(artifact *core.Artifact, hints core.BoundaryHints) ([]core.FunctionBoundary, core.BoundaryStats) {
 	discoverer, ok := artifact.Parser.(core.BoundaryDiscoverer)
 	if !ok {
-		return symbolBoundaries(artifact), core.BoundaryStats{}
+		boundaries := symbolBoundaries(artifact)
+		annotateBoundaries(boundaries)
+		return boundaries, core.BoundaryStats{}
 	}
 	result, err := discoverer.DiscoverBoundaries(artifact.Reader, hints, artifact.Image)
 	if err != nil {
-		return symbolBoundaries(artifact), core.BoundaryStats{}
+		boundaries := symbolBoundaries(artifact)
+		annotateBoundaries(boundaries)
+		return boundaries, core.BoundaryStats{}
 	}
+	annotateBoundaries(result.Functions)
 	return result.Functions, result.Stats
+}
+
+// annotateBoundaries fills the confidence class from the discovery source. A
+// parser reports the source; the class is a core policy so every architecture
+// agrees on which starts are exact.
+func annotateBoundaries(boundaries []core.FunctionBoundary) {
+	for index := range boundaries {
+		boundaries[index].Confidence = core.ConfidenceForSource(boundaries[index].Source)
+	}
+}
+
+// extendHintBoundary grows a heuristic start to the next trusted start or the
+// executable section end. A tail-scan hit can name the middle of a function;
+// its scanned size is a lower bound, not the function size.
+// maxHintExtension bounds how far a heuristic start may grow when no trusted
+// end exists. A stripped image can have hundreds of megabytes between symbols;
+// claiming all of it would hide the real function in one giant body.
+const maxHintExtension = 0x1000
+
+func extendHintBoundary(artifact *core.Artifact, boundaries []core.FunctionBoundary, boundary core.FunctionBoundary, strict bool) core.FunctionBoundary {
+	if strict || boundary.Confidence != core.BoundaryHint {
+		return boundary
+	}
+	limit := executableEnd(artifact, boundary.Address)
+	if limit == 0 {
+		return boundary
+	}
+	end := limit
+	for _, other := range boundaries {
+		if other.Address <= boundary.Address {
+			continue
+		}
+		if other.Confidence != core.BoundaryTrusted {
+			continue
+		}
+		if other.Address < end {
+			end = other.Address
+		}
+		break
+	}
+	capped := false
+	if end > boundary.Address+maxHintExtension {
+		end = boundary.Address + maxHintExtension
+		capped = true
+	}
+	if end <= boundary.Address || end == boundary.Address+boundary.Size {
+		return boundary
+	}
+	boundary.OriginalSize = boundary.Size
+	boundary.Size = end - boundary.Address
+	boundary.Extended = true
+	boundary.ExtensionCapped = capped
+	return boundary
+}
+
+// executableEnd returns the end of the executable region that contains address.
+func executableEnd(artifact *core.Artifact, address uint64) uint64 {
+	if artifact == nil || artifact.Hints == nil {
+		return 0
+	}
+	for _, region := range artifact.Hints.ExecSections {
+		if address >= region.Address && address-region.Address < region.Size {
+			return region.Address + region.Size
+		}
+	}
+	return 0
 }
 
 func symbolBoundaries(artifact *core.Artifact) []core.FunctionBoundary {
@@ -413,11 +504,12 @@ func symbolBoundaries(artifact *core.Artifact) []core.FunctionBoundary {
 			size = inferredFunctionSize(artifact, symbol, address)
 		}
 		result = append(result, core.FunctionBoundary{
-			Address: address,
-			Size:    size,
-			Name:    symbol.Name,
-			Source:  core.BoundarySymbol,
-			Mode:    symbolMode(artifact.Target.Architecture, symbol.Address),
+			Address:    address,
+			Size:       size,
+			Name:       symbol.Name,
+			Source:     core.BoundarySymbol,
+			Confidence: core.BoundaryTrusted,
+			Mode:       symbolMode(artifact.Target.Architecture, symbol.Address),
 		})
 	}
 	return result
@@ -429,7 +521,7 @@ func execSectionBoundaries(artifact *core.Artifact) []core.FunctionBoundary {
 		return result
 	}
 	for _, region := range artifact.Hints.ExecSections {
-		result = append(result, core.FunctionBoundary{Address: region.Address, Size: region.Size, Source: core.BoundaryScan})
+		result = append(result, core.FunctionBoundary{Address: region.Address, Size: region.Size, Source: core.BoundaryScan, Confidence: core.BoundaryHint})
 	}
 	return result
 }
@@ -521,11 +613,12 @@ func functionBoundary(artifact *core.Artifact, name string) (core.FunctionBounda
 			size = inferredFunctionSize(artifact, symbol, address)
 		}
 		return core.FunctionBoundary{
-			Address: address,
-			Size:    size,
-			Name:    symbol.Name,
-			Source:  core.BoundarySymbol,
-			Mode:    symbolMode(artifact.Target.Architecture, symbol.Address),
+			Address:    address,
+			Size:       size,
+			Name:       symbol.Name,
+			Source:     core.BoundarySymbol,
+			Confidence: core.BoundaryTrusted,
+			Mode:       symbolMode(artifact.Target.Architecture, symbol.Address),
 		}, nil
 	}
 	if entry, ok := artifact.Image.SymbolByName(name); ok && entry.Kind == sym.SymbolFunction {
@@ -649,8 +742,12 @@ func disassembleRange(ctx context.Context, artifact *core.Artifact, disassembler
 	var text strings.Builder
 	total := 0
 	diagnostics := make([]core.Diagnostic, 0)
+	incomplete := make([]core.IncompleteFunction, 0)
 	for index := start; index < end; index++ {
 		boundary := boundaries[index]
+		if boundary.Extended {
+			diagnostics = append(diagnostics, boundaryExtensionDiagnostic(boundary))
+		}
 		size := boundaryRange(artifact, boundaries, index)
 		region, err := boundaryRegion(artifact, config.Region, boundary.Address, size)
 		if err != nil {
@@ -661,14 +758,21 @@ func disassembleRange(ctx context.Context, artifact *core.Artifact, disassembler
 		if err != nil {
 			return nil, err
 		}
-		result, err := disassembler.Disassemble(ctx, core.ParseRequest{
+		result, err := disassembleFunctionSafely(ctx, disassembler, core.ParseRequest{
 			Target:  targetForBoundary(artifact.Target, boundary),
 			Address: region.Address,
 			Reader:  reader,
 			Syntax:  config.Syntax,
 		})
 		if err != nil {
-			return nil, err
+			// A boundary can land on a literal pool or padding. Keep the rest of
+			// the image and report the one function that failed.
+			diagnostics = append(diagnostics, core.Diagnostic{
+				Code:    "function-parse-error",
+				Message: fmt.Sprintf("function at 0x%x could not be decoded: %v", boundary.Address, err),
+			})
+			incomplete = append(incomplete, core.IncompleteFunction{Address: boundary.Address, Name: boundary.Name, Error: err.Error()})
+			continue
 		}
 		if result == nil {
 			continue
@@ -677,7 +781,30 @@ func disassembleRange(ctx context.Context, artifact *core.Artifact, disassembler
 		total += result.Instructions
 		diagnostics = append(diagnostics, result.Diagnostics...)
 	}
-	return &core.Disassembly{Text: text.String(), Instructions: total, Diagnostics: diagnostics}, nil
+	return &core.Disassembly{Text: text.String(), Instructions: total, Diagnostics: diagnostics, Incomplete: incomplete}, nil
+}
+
+func boundaryExtensionDiagnostic(boundary core.FunctionBoundary) core.Diagnostic {
+	code := "boundary-extended"
+	if boundary.ExtensionCapped {
+		code = "boundary-extension-capped"
+	}
+	return core.Diagnostic{
+		Code: code,
+		Message: fmt.Sprintf("function at 0x%x extended from 0x%x to 0x%x bytes (source %s, capped=%v)",
+			boundary.Address, boundary.OriginalSize, boundary.Size, boundary.Source, boundary.ExtensionCapped),
+	}
+}
+
+// disassembleFunctionSafely turns a parser panic into a per-function error.
+func disassembleFunctionSafely(ctx context.Context, disassembler core.Disassembler, request core.ParseRequest) (result *core.Disassembly, err error) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			result = nil
+			err = fmt.Errorf("disassembler panicked: %v", recovered)
+		}
+	}()
+	return disassembler.Disassemble(ctx, request)
 }
 
 // A single ARM image can contain functions in both ARM and Thumb mode.

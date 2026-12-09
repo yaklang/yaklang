@@ -56,3 +56,8 @@ func Disassemble(ctx context.Context, profile Profile, request core.ParseRequest
 func DiscoverBoundaries(profile Profile, reader *core.ByteReader, hints core.BoundaryHints, image *core.Image) (core.BoundaryResult, error) {
 	return discoverBoundaries(profile, reader, hints, image)
 }
+
+// ExtractXrefs decodes direct references for one region.
+func ExtractXrefs(ctx context.Context, profile Profile, request core.XrefRequest) ([]core.Xref, error) {
+	return ScanXrefs(ctx, profile, request)
+}

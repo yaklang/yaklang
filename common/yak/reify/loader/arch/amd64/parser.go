@@ -14,6 +14,7 @@ type Parser struct{}
 var _ core.Parser = Parser{}
 var _ core.Disassembler = Parser{}
 var _ core.BoundaryDiscoverer = Parser{}
+var _ core.XrefScanner = Parser{}
 
 func profile() internal.Profile { return internal.Profile64() }
 
@@ -44,4 +45,8 @@ func (Parser) Disassemble(ctx context.Context, request core.ParseRequest) (*core
 
 func (Parser) DiscoverBoundaries(reader *core.ByteReader, hints core.BoundaryHints, image *core.Image) (core.BoundaryResult, error) {
 	return internal.DiscoverBoundaries(profile(), reader, hints, image)
+}
+
+func (Parser) ScanXrefs(ctx context.Context, request core.XrefRequest) ([]core.Xref, error) {
+	return internal.ExtractXrefs(ctx, profile(), request)
 }

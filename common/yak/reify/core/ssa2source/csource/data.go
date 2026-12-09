@@ -18,10 +18,11 @@ const maxDataBlob = 1 << 20
 // that array. Without this a call such as memcpy through a constant address
 // would read unmapped memory.
 type dataBlob struct {
-	name  string
-	base  uint64
-	size  uint64
-	bytes []byte
+	name    string
+	base    uint64
+	size    uint64
+	section string
+	bytes   []byte
 }
 
 // collectDataRefs registers every data address an operand names before the

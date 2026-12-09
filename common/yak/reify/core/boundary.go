@@ -14,6 +14,26 @@ const (
 	BoundaryScan          BoundarySource = "scan"
 )
 
+// BoundaryConfidence states how much a boundary can be trusted as a function
+// start. Metadata sources (symbol, .eh_frame, LC_FUNCTION_STARTS/PDATA) are
+// exact; a call target, PLT stub, init pointer or tail-scan hit is a hint.
+type BoundaryConfidence string
+
+const (
+	BoundaryTrusted BoundaryConfidence = "trusted"
+	BoundaryHint    BoundaryConfidence = "hint"
+)
+
+// ConfidenceForSource maps a discovery source to its confidence class.
+func ConfidenceForSource(source BoundarySource) BoundaryConfidence {
+	switch source {
+	case BoundarySymbol, BoundaryEHFrame, BoundaryFunctionStart:
+		return BoundaryTrusted
+	default:
+		return BoundaryHint
+	}
+}
+
 // FunctionBoundary is one recovered function range. Size is resolved after all
 // sources have been merged; a zero size means the range ends at the next
 // discovered boundary or the executable section end.
@@ -22,6 +42,16 @@ type FunctionBoundary struct {
 	Size    uint64         `json:"size,omitempty"`
 	Name    string         `json:"name,omitempty"`
 	Source  BoundarySource `json:"source"`
+	// Confidence separates a metadata-backed start from a heuristic hint.
+	Confidence BoundaryConfidence `json:"confidence,omitempty"`
+	// OriginalSize records the size before a hint boundary was extended to the
+	// next trusted boundary. Zero means the size was not extended.
+	OriginalSize uint64 `json:"original_size,omitempty"`
+	// Extended reports that the size was extended past the scanned hint.
+	Extended bool `json:"extended,omitempty"`
+	// ExtensionCapped reports that no trusted end existed within the maximum
+	// extension, so the size stopped at that maximum instead of the section end.
+	ExtensionCapped bool `json:"extension_capped,omitempty"`
 	// Mode names the instruction-set execution mode this function uses. ARM
 	// carries both the ARM and the Thumb encoding in one image, so the mode is
 	// a property of the function, not of the image.

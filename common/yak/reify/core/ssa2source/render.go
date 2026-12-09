@@ -15,3 +15,20 @@ import (
 func Render(ctx context.Context, program *ssa.Program, artifact *core.Artifact, machine *ssamachine.Machine) (string, error) {
 	return csource.RenderSSA(ctx, program, artifact, machine)
 }
+
+// RenderOptions controls optional source rendering behaviour.
+type RenderOptions struct {
+	// ExternalData writes data sections as extern declarations and returns
+	// their bytes so the caller can save them beside the source.
+	ExternalData bool
+}
+
+// RenderWithOptions emits source and, for external data, the blobs it refers
+// to.
+func RenderWithOptions(ctx context.Context, program *ssa.Program, artifact *core.Artifact, machine *ssamachine.Machine, options RenderOptions) (string, []csource.DataBlobOutput, error) {
+	rendered, err := csource.RenderSSAWithOptions(ctx, program, artifact, machine, csource.RenderOptions{ExternalData: options.ExternalData})
+	if err != nil {
+		return "", nil, err
+	}
+	return rendered.Text, rendered.Data, nil
+}

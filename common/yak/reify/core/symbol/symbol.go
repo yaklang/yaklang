@@ -76,6 +76,20 @@ type Symbol struct {
 	Identity   *Identity  `json:"identity,omitempty"`
 }
 
+// DemangledName returns the readable form of an encoded C++ symbol. ok is
+// false when the name is not an Itanium-encoded C++ name or demangling leaves
+// it unchanged, so a caller can keep the original as the display name.
+func DemangledName(name string) (string, bool) {
+	if name == "" || !cpp.Encoded(name) {
+		return "", false
+	}
+	text := cpp.Demangle(name)
+	if text == "" || text == name {
+		return "", false
+	}
+	return text, true
+}
+
 // At returns the symbol at address. An exact address match wins; a symbol with
 // a size also matches addresses inside its range.
 func At(symbols []Symbol, address uint64) (Symbol, bool) {

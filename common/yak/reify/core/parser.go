@@ -55,6 +55,9 @@ type ParseResult struct {
 	IR          *LowIR
 	Assembly    string
 	Diagnostics []Diagnostic
+	// Incomplete lists functions that could not be decoded in a multi-function
+	// request. One bad function must not discard the rest of the image.
+	Incomplete []IncompleteFunction
 }
 
 // Disassembly is the textual form of one decoded code region. Text contains
@@ -64,6 +67,8 @@ type Disassembly struct {
 	Text         string       `json:"text"`
 	Instructions int          `json:"instructions"`
 	Diagnostics  []Diagnostic `json:"diagnostics,omitempty"`
+	// Incomplete lists functions that could not be decoded.
+	Incomplete []IncompleteFunction `json:"incomplete,omitempty"`
 }
 
 // Disassembler is an optional Parser capability. Parsers without a textual
@@ -77,4 +82,47 @@ type ArchFactsProvider interface {
 
 type Disassembler interface {
 	Disassemble(context.Context, ParseRequest) (*Disassembly, error)
+}
+
+// IncompleteFunction records a function a batch request could not decode.
+type IncompleteFunction struct {
+	Address uint64 `json:"address"`
+	Name    string `json:"name,omitempty"`
+	Error   string `json:"error"`
+}
+
+// XrefKind classifies a reference one instruction makes to another address.
+type XrefKind string
+
+const (
+	XrefRIPRead  XrefKind = "rip_relative_read"
+	XrefRIPWrite XrefKind = "rip_relative_write"
+	XrefAbsolute XrefKind = "absolute"
+	XrefCall     XrefKind = "call"
+	XrefJump     XrefKind = "jump"
+)
+
+// Xref is one direct reference decoded from an instruction. A decoder reports
+// raw facts only; attribution to a function and confidence live in core/xref.
+type Xref struct {
+	From        uint64   `json:"from"`
+	To          uint64   `json:"to"`
+	Kind        XrefKind `json:"kind"`
+	Instruction string   `json:"instruction,omitempty"`
+	Size        int      `json:"size,omitempty"`
+}
+
+// XrefRequest describes one code region to scan. Address is the image address
+// of Reader offset zero, as in ParseRequest.
+type XrefRequest struct {
+	Target  Target
+	Address uint64
+	Reader  *ByteReader
+}
+
+// XrefScanner is an optional Parser capability. A parser that can extract
+// direct references implements it; core/xref scans each executable section
+// through this interface and never decodes instructions itself.
+type XrefScanner interface {
+	ScanXrefs(context.Context, XrefRequest) ([]Xref, error)
 }
