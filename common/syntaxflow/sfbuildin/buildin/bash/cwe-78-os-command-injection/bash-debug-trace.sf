@@ -25,22 +25,35 @@ REFERENCE
 	alert_min: 1
 	"file://pos.sh": <<<POS
 set -x
+set -ex
+set -eux
+set -x -e
 set -o xtrace
 bash -x deploy.sh
+bash -eux deploy.sh
+sh -ex deploy.sh
+bash -o xtrace deploy.sh
 POS
 	"safefile://neg.sh": <<<NEG
 set -e
+set -eu
 set -o pipefail
+set +x
+set +o xtrace
 bash deploy.sh
+bash -e deploy.sh
+bash -euo pipefail deploy.sh
 NEG
 )
 
 set(* as $setArgs) as $setCall
-$setCall?{any: /(^|[^A-Za-z0-9_])-x([^A-Za-z0-9_]|$)/, /xtrace/} as $setXtrace
+// 参数渲染为 "-eux" 这类带引号 token；x 可以出现在任意短选项组合中。
+// -o xtrace 渲染为 "-o","xtrace"；+o xtrace 不命中。
+$setCall?{any: /"-[A-Za-z]*x[A-Za-z]*"/, /"-o",\s*"xtrace"/} as $setXtrace
 
 /^(bash|sh|zsh|dash|ksh|ash)$/ as $shell
 $shell(* as $shellArgs) as $shellCall
-$shellCall?{any: /(^|[^A-Za-z0-9_])-x([^A-Za-z0-9_]|$)/, /xtrace/} as $shellXtrace
+$shellCall?{any: /"-[A-Za-z]*x[A-Za-z]*"/, /"-o",\s*"xtrace"/} as $shellXtrace
 
 alert $setXtrace for {
 	level: "low",

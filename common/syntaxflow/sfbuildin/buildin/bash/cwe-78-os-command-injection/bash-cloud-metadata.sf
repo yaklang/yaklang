@@ -26,15 +26,20 @@ REFERENCE
 curl http://169.254.169.254/latest/meta-data/iam/security-credentials/
 wget -qO- http://metadata.google.internal/computeMetadata/v1/instance/
 curl http://100.100.100.200/latest/meta-data/
+curl http://metadata.tencentyun.com/latest/meta-data/
+curl http://instance-data.ec2.internal/latest/meta-data/
+curl 'http://[fd00:ec2::254]/latest/meta-data/'
 POS
 	"safefile://neg.sh": <<<NEG
 curl https://example.com/health
 curl http://192.168.1.10:8080/status
 wget -qO- https://example.com/
+curl https://metadata.example.com/health
 NEG
 )
 
-*?{any: /169\.254\.169\.254/, /metadata\.google\.internal/, /100\.100\.100\.200/, /fd00:ec2::254/} as $metadataHit
+// 地址按完整 token 匹配，避免 169.254.169.2545 这类超长串；域名同样要求边界。
+*?{any: /(^|[^0-9.])169\.254\.169\.254([^0-9.]|$)/, /(^|[^A-Za-z0-9.-])metadata\.google\.internal([^A-Za-z0-9.-]|$)/, /(^|[^0-9.])100\.100\.100\.200([^0-9.]|$)/, /(^|[^0-9a-fA-F:])fd00:ec2::254([^0-9a-fA-F:]|$)/, /(^|[^A-Za-z0-9.-])metadata\.tencentyun\.com([^A-Za-z0-9.-]|$)/, /(^|[^A-Za-z0-9.-])instance-data\.ec2\.internal([^A-Za-z0-9.-]|$)/} as $metadataHit
 
 alert $metadataHit for {
 	level: "middle",

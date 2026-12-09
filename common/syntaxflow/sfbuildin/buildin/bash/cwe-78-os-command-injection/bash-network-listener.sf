@@ -25,22 +25,34 @@ REFERENCE
 	alert_min: 1
 	"file://pos.sh": <<<POS
 nc -lvnp 4444
+nc -nlvp 4444
+nc -lvp 4444
+nc --listen 4444
 ncat -l 8080
+ncat --listen 8080
 socat TCP-LISTEN:4444,reuseaddr,fork -
+socat TCP4-LISTEN:4444,reuseaddr -
+socat UDP6-LISTEN:5353 -
+socat OPENSSL-LISTEN:4443,cert=server.pem -
 POS
 	"safefile://neg.sh": <<<NEG
 nc -zv 127.0.0.1 80
+nc -w 3 127.0.0.1 80
 socat -v TCP:example.com:80
+socat - UDP:example.com:53
 ncat --send-only 127.0.0.1 9000
 NEG
 )
 
 /^(nc|ncat|netcat)$/ as $nc
 $nc(* as $ncArgs) as $ncCall
-$ncCall?{have: /(^|[^A-Za-z0-9_])-l[a-zA-Z]*([^A-Za-z0-9_]|$)/} as $ncListen
+// 参数渲染为 "-nlvp" 这类带引号的 token；-l 可以出现在短选项组合的任意位置，
+// 同时覆盖独立的 --listen。
+$ncCall?{have: /"-[A-Za-z]*l[A-Za-z]*"|"--listen"/} as $ncListen
 
 socat(* as $socatArgs) as $socatCall
-$socatCall?{have: /(?i)TCP-LISTEN:|UDP-LISTEN:/} as $socatListen
+// socat 的地址族可以带 4/6 后缀，OPENSSL-LISTEN 同样是监听。
+$socatCall?{have: /(?i)(TCP|UDP|SCTP)[46]?-LISTEN:|OPENSSL-LISTEN:/} as $socatListen
 
 alert $ncListen for {
 	level: "middle",

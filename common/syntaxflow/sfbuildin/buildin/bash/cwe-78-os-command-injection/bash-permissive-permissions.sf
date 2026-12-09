@@ -24,23 +24,37 @@ REFERENCE
 	alert_min: 1
 	"file://pos.sh": <<<POS
 chmod 777 /var/www/html/upload
+chmod 0777 /var/www/html/upload
 chmod -R 777 /var/www/html
+chmod 666 /tmp/session
 chmod o+w /tmp/run.sh
+chmod o+rwx /tmp/run.sh
+chmod a+w /tmp/run.sh
+chmod a+rwx /tmp/run.sh
+chmod ugo+rwx /tmp/run.sh
+chmod +w /tmp/run.sh
+umask 0
 umask 000
+umask 0000
 POS
 	"safefile://neg.sh": <<<NEG
 chmod 644 /var/www/html/index.html
 chmod 755 /usr/local/bin/deploy
 chmod +x deploy.sh
+chmod 4755 /usr/local/bin/passwd
 umask 022
+umask 077
 NEG
 )
 
 chmod(* as $chmodArgs) as $chmodCall
-$chmodCall?{any: /(^|[^0-9])777([^0-9]|$)/, /(^|[^0-9])666([^0-9]|$)/, /o\+w/, /a\+rwx/} as $chmodPermissive
+// 只匹配 chmod 的参数位（允许 -R/--recursive 等选项在前），模式参数必须整体
+// 是数字模式或符号模式，避免文件名里的 777、a+rw 造成误报。
+$chmodCall?{have: /"chmod",\s*("(-[A-Za-z]+|--[^"]+)",\s*)*"(0*[0-7]?(777|666)|(ugo|go|o|a)[+=][rwx]*w[rwx]*|\+[rwx]*w[rwx]*)"/} as $chmodPermissive
 
 umask(* as $umaskArgs) as $umaskCall
-$umaskCall?{have: /(^|[^0-9])0{3,4}([^0-9]|$)/} as $umaskPermissive
+// umask 0/00/000/0000 都等于不屏蔽任何权限位。
+$umaskCall?{have: /"umask",\s*"0{1,4}"/} as $umaskPermissive
 
 alert $chmodPermissive for {
 	level: "low",

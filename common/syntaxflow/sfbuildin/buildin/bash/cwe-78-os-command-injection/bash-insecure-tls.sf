@@ -26,31 +26,44 @@ REFERENCE
 	alert_min: 1
 	"file://pos.sh": <<<POS
 curl -k https://example.com/install.sh
+curl -sk https://example.com/install.sh
+curl -fsSLk https://example.com/install.sh
 curl --insecure https://example.com/install.sh
 wget --no-check-certificate https://example.com/install.sh
 ssh -o StrictHostKeyChecking=no deploy@example.com
+ssh -oStrictHostKeyChecking=no deploy@example.com
+ssh -o "StrictHostKeyChecking no" deploy@example.com
+ssh -o UserKnownHostsFile=/dev/null deploy@example.com
 git -c http.sslVerify=false clone https://example.com/repo.git
+git config --global http.sslVerify false
 POS
 	"safefile://neg.sh": <<<NEG
 curl -fsSL https://example.com/install.sh
+curl -sSLk https://example.com/install.sh
 wget -qO- https://example.com/install.sh
 ssh deploy@example.com
+ssh -o StrictHostKeyChecking=yes deploy@example.com
 git clone https://example.com/repo.git
+git -c http.sslVerify=true clone https://example.com/repo.git
 NEG
 )
 
 curl(* as $curlArgs) as $curlCall
-$curlCall?{any: /(^|[^A-Za-z0-9_])-k([^A-Za-z0-9_]|$)/, /--insecure/} as $curlInsecure
+// 过滤器匹配的是 Undefined-curl("curl","-sk",...) 这类带引号参数文本，因此用
+// 引号/逗号作为边界；-k 可以出现在任意短选项组合里，--keepalive 不会命中。
+$curlCall?{any: /"-[A-Za-z]*k[A-Za-z]*"/, /"--insecure"/} as $curlInsecure
 
 wget(* as $wgetArgs) as $wgetCall
-$wgetCall?{have: /--no-check-certificate/} as $wgetInsecure
+$wgetCall?{have: /"--no-check-certificate"/} as $wgetInsecure
 
 /^(ssh|scp|sftp)$/ as $sshCli
 $sshCli(* as $sshArgs) as $sshCall
-$sshCall?{any: /StrictHostKeyChecking=no/, /UserKnownHostsFile=\/dev\/null/} as $sshInsecure
+// 同时覆盖 -o Key=Value、-oKey=Value 以及 -o "Key Value" 三种写法。
+$sshCall?{any: /StrictHostKeyChecking[=,\s]+(no|off|false)/, /UserKnownHostsFile[=,\s]+\/dev\/null/} as $sshInsecure
 
 git(* as $gitArgs) as $gitCall
-$gitCall?{any: /http\.sslVerify=false/, /http\.sslverify=false/} as $gitInsecure
+// git config 把键和值拆成两个参数时，渲染文本是 "http.sslVerify","false"。
+$gitCall?{any: /http\.ssl[Vv]erify[=,"\s]+false/, /GIT_SSL_NO_VERIFY[=,"\s]+(true|1)/} as $gitInsecure
 
 alert $curlInsecure for {
 	level: "low",
