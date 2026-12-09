@@ -228,14 +228,13 @@ func (r BashGuardRegexRule) matches(text string) bool {
 }
 
 func (r BashGuardRegexRule) verdict() BashRuleVerdict {
-	name := strings.TrimSpace(r.Name)
-	if name == "" {
-		name = r.Pattern
-	}
+	// The matched expression is the rule name for custom rows. Built-in rules
+	// have their own names, so both sources use the same name field without
+	// extra unification logic.
 	return BashRuleVerdict{
 		Action:          r.action,
-		RuleName:        name,
-		RuleTitle:       name,
+		RuleName:        r.Pattern,
+		RuleTitle:       r.Pattern,
 		RuleDescription: r.Description,
 		RuleSource:      BashRuleSourceCustom,
 	}

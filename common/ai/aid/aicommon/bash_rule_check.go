@@ -35,6 +35,17 @@ type BashRuleVerdict struct {
 	RuleSource      string                  `json:"rule_source,omitempty"`
 }
 
+// DisplayName is the single rule label shared by built-in and custom rules:
+// the localized title when present, otherwise the rule name. Custom rules are
+// named after their matched expression, so the expression is shown directly
+// without a separate pattern field.
+func (v BashRuleVerdict) DisplayName() string {
+	if title := strings.TrimSpace(v.RuleTitle); title != "" {
+		return title
+	}
+	return strings.TrimSpace(v.RuleName)
+}
+
 // Blocked reports whether execution must stop.
 func (v BashRuleVerdict) Blocked() bool {
 	return v.Action == schema.SFR_ACTION_DENY
@@ -65,8 +76,7 @@ func (v BashRuleVerdict) ReasonText() string {
 func (v BashRuleVerdict) SecurityMap() map[string]any {
 	return map[string]any{
 		"action":      v.Action.String(),
-		"rule":        v.RuleName,
-		"title":       v.RuleTitle,
+		"name":        v.DisplayName(),
 		"description": v.RuleDescription,
 		"source":      v.RuleSource,
 	}

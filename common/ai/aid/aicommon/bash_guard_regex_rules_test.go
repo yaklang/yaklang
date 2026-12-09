@@ -83,6 +83,40 @@ func TestCompileBashGuardRegexRules(t *testing.T) {
 	require.False(t, suffix.matches("ls fake-ak-guard-canary"))
 }
 
+func TestBashGuardRegexRuleVerdictUsesPatternAsName(t *testing.T) {
+	enabled := false
+	compiled := compileBashGuardRegexRules([]BashGuardRegexRule{{
+		Name:     "block-rm-root",
+		Pattern:  `rm\s+-rf\s+/`,
+		Action:   "deny",
+		Match:    "regex",
+		Disabled: &enabled,
+	}})
+	require.Len(t, compiled, 1)
+
+	verdict := compiled[0].verdict()
+	require.Equal(t, schema.SFR_ACTION_DENY, verdict.Action)
+	require.Equal(t, `rm\s+-rf\s+/`, verdict.RuleName)
+	require.Equal(t, `rm\s+-rf\s+/`, verdict.RuleTitle)
+
+	security := verdict.SecurityMap()
+	require.Equal(t, `rm\s+-rf\s+/`, security["name"])
+	require.NotContains(t, security, "pattern")
+	require.NotContains(t, security, "match")
+
+	// The user-authored label never overrides the expression: custom rows are
+	// named by what actually matched, so built-in and custom verdicts share the
+	// same name field.
+	named := compileBashGuardRegexRules([]BashGuardRegexRule{{
+		Name:    "用户命名",
+		Pattern: "curl-metadata",
+		Action:  "warn",
+		Match:   "exact",
+	}})
+	require.Len(t, named, 1)
+	require.Equal(t, "curl-metadata", named[0].verdict().RuleName)
+}
+
 func TestBashGuardRegexActionAndMatchDefaults(t *testing.T) {
 	action, ok := bashGuardRegexAction("")
 	require.True(t, ok)

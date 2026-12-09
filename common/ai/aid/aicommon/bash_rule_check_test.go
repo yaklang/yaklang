@@ -27,7 +27,7 @@ func TestCheckBashCommand(t *testing.T) {
 		security, ok := blocked["security"].(map[string]any)
 		require.True(t, ok)
 		require.Equal(t, "deny", security["action"])
-		require.NotEmpty(t, security["rule"])
+		require.NotEmpty(t, security["name"])
 		require.NotContains(t, blocked, "check")
 	})
 
@@ -57,9 +57,12 @@ func TestBashRuleVerdictAttachSecurity(t *testing.T) {
 	security, ok := resultMap["security"].(map[string]any)
 	require.True(t, ok)
 	require.Equal(t, "warn", security["action"])
-	require.Equal(t, "bash-cloud-metadata", security["rule"])
-	require.Equal(t, "云元数据访问", security["title"])
+	require.Equal(t, "云元数据访问", security["name"])
 	require.Equal(t, "检测访问云元数据地址", security["description"])
+	require.NotContains(t, security, "rule")
+	require.NotContains(t, security, "title")
+	require.NotContains(t, security, "pattern")
+	require.NotContains(t, security, "match")
 }
 
 func TestBashRuleVerdictEventPayloadKeepsNormalizedText(t *testing.T) {
@@ -79,5 +82,5 @@ func TestBashRuleVerdictEventPayloadKeepsNormalizedText(t *testing.T) {
 	security, ok := result["security"].(map[string]any)
 	require.True(t, ok)
 	require.Equal(t, "warn", security["action"])
-	require.Equal(t, "bash-cloud-metadata", security["rule"])
+	require.Equal(t, "云元数据访问", security["name"])
 }
