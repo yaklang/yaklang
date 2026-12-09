@@ -133,6 +133,28 @@ type ChatUsage struct {
 	// callbacks so a debug dump can be joined with provider token usage.
 	// It is not sent to the provider.
 	MirrorCorrelationID string `json:"mirror_correlation_id,omitempty"`
+
+	promptTokensReported bool
+}
+
+func (u *ChatUsage) UnmarshalJSON(data []byte) error {
+	type plainUsage ChatUsage
+	fields := struct {
+		*plainUsage
+		PromptTokens *int `json:"prompt_tokens"`
+	}{plainUsage: (*plainUsage)(u)}
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return err
+	}
+	if fields.PromptTokens != nil {
+		u.PromptTokens, u.promptTokensReported = *fields.PromptTokens, true
+	}
+	return nil
+}
+
+// HasPromptTokens distinguishes an omitted usage field from an explicit zero.
+func (u *ChatUsage) HasPromptTokens() bool {
+	return u != nil && (u.promptTokensReported || u.PromptTokens != 0)
 }
 
 // PromptTokensDetails 多模态输入 token 拆分（仅 dashscope omni / openai 多模态返回）。
@@ -156,6 +178,38 @@ type PromptTokensDetails struct {
 	// 仅作可观测性记录，对成本核算不参与计算。
 	// 关键词: cache_type, ephemeral
 	CacheType string `json:"cache_type,omitempty"`
+
+	imageTokensReported  bool
+	cachedTokensReported bool
+}
+
+func (d *PromptTokensDetails) UnmarshalJSON(data []byte) error {
+	type plainDetails PromptTokensDetails
+	fields := struct {
+		*plainDetails
+		ImageTokens  *int `json:"image_tokens"`
+		CachedTokens *int `json:"cached_tokens"`
+	}{plainDetails: (*plainDetails)(d)}
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return err
+	}
+	if fields.ImageTokens != nil {
+		d.ImageTokens, d.imageTokensReported = *fields.ImageTokens, true
+	}
+	if fields.CachedTokens != nil {
+		d.CachedTokens, d.cachedTokensReported = *fields.CachedTokens, true
+	}
+	return nil
+}
+
+// HasImageTokens distinguishes an omitted usage field from an explicit zero.
+func (d *PromptTokensDetails) HasImageTokens() bool {
+	return d != nil && (d.imageTokensReported || d.ImageTokens != 0)
+}
+
+// HasCachedTokens distinguishes an omitted usage field from an explicit zero.
+func (d *PromptTokensDetails) HasCachedTokens() bool {
+	return d != nil && (d.cachedTokensReported || d.CachedTokens != 0)
 }
 
 type ToolCall struct {
