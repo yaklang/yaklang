@@ -32,14 +32,10 @@ func TestPatchDeadcodeAgainstHostGOROOT(t *testing.T) {
 	}
 	s := string(patched)
 	for _, want := range []string{
-		"!YakReflectPruneMatchTracked(yakReflectFilter, d.ldr, m.src)",
+		"!YakReflectPruneMatch(yakReflectFilter, d.ldr, m.src)",
 		"LoadYakReflectPruneFilter()",
 		"YAK_REFLECT_PRUNE_REPORT",
-		"YAK_REFLECT_PRUNE_KEEP_RULES",
-		"YAK_REFLECT_PRUNE_STRICT_KEEP",
 		"pruned_by_package",
-		"kept_by_rule",
-		"unreachable_keep_rules",
 		"func YakReflectPruneMatch[",
 	} {
 		if !strings.Contains(s, want) {
@@ -72,8 +68,7 @@ func TestDeadcodeHelperBlockIsInjected(t *testing.T) {
 		t.Fatalf("injected helper must not carry the package clause")
 	}
 	for _, want := range []string{
-		"type KeepRule struct",
-		"func ParseKeepAllowlist(",
+		"func LoadYakReflectPruneFilter()",
 		"func YakReflectPruneMatch[",
 		"func (f *YakReflectPruneFilter) finish(",
 	} {
@@ -296,7 +291,6 @@ import (
 	"os"
 	"sort"
 	"strings"
-	"unicode"
 )
 
 `+helper+`
@@ -361,41 +355,6 @@ func main() {
 		}
 	}
 
-	// The keep allowlist (allowlist mode) must keep exactly the listed receiver
-	// types, including pointer and generic instantiations.
-	os.Setenv("YAK_REFLECT_PRUNE_EXCLUDE", "")
-	os.Setenv("YAK_REFLECT_PRUNE_KEEP_RULES", "type:github.com/yaklang/yaklang/common/yak/ssaapi.Program\npkg:github.com/yaklang/yaklang/common/yak/yaklib")
-	kf := LoadYakReflectPruneFilter()
-	if kf == nil {
-		fmt.Println("keep allowlist filter unexpectedly nil")
-		os.Exit(1)
-	}
-	keepCases := []struct {
-		sym  uint32
-		want bool
-		why  string
-	}{
-		{1, true, "type not in allowlist must be pruned"},
-		{2, true, "parser type not in allowlist must be pruned"},
-		{3, false, "allowlisted pointer receiver type must be kept"},
-		{4, true, "ssa type not in allowlist must be pruned"},
-		{5, true, "suricata matcher package not in allowlist must be pruned"},
-		{6, true, "suricata parser package not in allowlist must be pruned"},
-		{7, false, "allowlisted package must be kept"},
-	}
-	for _, c := range keepCases {
-		if got := YakReflectPruneMatch(kf, ldr, c.sym); got != c.want {
-			fmt.Printf("allowlist match(%q, pkg=%q) = %v, want %v (%s)\n", ldr.SymName(c.sym), ldr.SymPkg(c.sym), got, c.want, c.why)
-			os.Exit(1)
-		}
-	}
-	// Tracked matching must count one hit for the kept type rule and report an
-	// unreachable rule for the ones that matched nothing.
-	if kf.finish(0, map[string]int{}) == nil {
-		fmt.Println("finish did not report unreachable rules")
-		os.Exit(1)
-	}
-
 	fmt.Println("MATCHER_OK")
 }
 `)
@@ -433,10 +392,9 @@ func buildReflectPruneToolchain(t *testing.T) (wrapperBin, patchedLink string) {
 	return wrapperBin, patchedLink
 }
 
-// TestLinkFilterCacheIdentity verifies that changing the legacy pattern, the
-// keep-file contents or the canonical keep rules changes the linker's -V=full
-// identity, so Go's build cache can never reuse a binary pruned with a
-// different allowlist.
+// TestLinkFilterCacheIdentity verifies that changing the exclude patterns or
+// exclude file contents changes the linker's -V=full identity, so Go's build
+// cache can never reuse a binary pruned with a different filter.
 func TestLinkFilterCacheIdentity(t *testing.T) {
 	wrapperBin, patchedLink := buildReflectPruneToolchain(t)
 	suffix := exeSuffix()
@@ -455,12 +413,12 @@ func TestLinkFilterCacheIdentity(t *testing.T) {
 		return string(out)
 	}
 
-	keepA := filepath.Join(t.TempDir(), "keep-a.txt")
-	keepB := filepath.Join(t.TempDir(), "keep-b.txt")
-	if err := os.WriteFile(keepA, []byte("pkg:example.com/a\n"), 0o600); err != nil {
+	excludeA := filepath.Join(t.TempDir(), "exclude-a.txt")
+	excludeB := filepath.Join(t.TempDir(), "exclude-b.txt")
+	if err := os.WriteFile(excludeA, []byte("example.com/a.\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(keepB, []byte("pkg:example.com/b\n"), 0o600); err != nil {
+	if err := os.WriteFile(excludeB, []byte("example.com/b.\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
 
@@ -473,26 +431,24 @@ func TestLinkFilterCacheIdentity(t *testing.T) {
 		t.Skipf("stock go linker not found: %v", err)
 	}
 
-	probe := func(extra ...string) string {
-		args := []string{"exec", "--link", patchedLink}
-		args = append(args, extra...)
-		args = append(args, "--", stockLink, "-V=full")
-		return version(args)
+	probe := func(env ...string) string {
+		args := []string{"exec", "--link", patchedLink, "--profile", "on", "--", stockLink, "-V=full"}
+		return version(args, env...)
 	}
 
-	base := probe("--keep-file", keepA)
-	if base != probe("--keep-file", keepA) {
-		t.Fatal("identical keep-file settings returned different versions")
-	}
-	if base == probe("--keep-file", keepB) {
-		t.Fatal("different keep-file contents produced the same link cache identity")
-	}
-	onVersion := probe("--profile", "on")
-	if onVersion != probe("--profile", "on") {
+	onVersion := probe()
+	if onVersion != probe() {
 		t.Fatal("identical profile settings returned different versions")
 	}
-	if onVersion == base {
-		t.Fatal("the on profile must keep a distinct link cache identity from keep-allowlist mode")
+	fileA := probe("YAK_REFLECT_PRUNE_EXCLUDE_FILE=" + excludeA)
+	if fileA != probe("YAK_REFLECT_PRUNE_EXCLUDE_FILE="+excludeA) {
+		t.Fatal("identical exclude-file settings returned different versions")
+	}
+	if fileA == probe("YAK_REFLECT_PRUNE_EXCLUDE_FILE="+excludeB) {
+		t.Fatal("different exclude-file contents produced the same link cache identity")
+	}
+	if onVersion == fileA {
+		t.Fatal("the on profile must keep a distinct link cache identity from explicit exclude files")
 	}
 }
 
@@ -706,220 +662,6 @@ func main() {
 	nmOut, err = exec.Command("go", "tool", "nm", sampleBin).CombinedOutput()
 	if err != nil || !strings.Contains(string(nmOut), "UnusedExported") {
 		t.Fatalf("the rebuilt binary still uses the previous pruning filter: %v", err)
-	}
-}
-
-// TestEndToEndReflectPruneKeepFile is the end-to-end proof for the
-// keep-allowlist architecture (`--keep-file`, i.e. default-prune-all + keep
-// rules), which is the shared foundation the generated allowlist plugs into:
-//
-//   - a keep-listed type's method survives reflect.MethodByName AND Method(i);
-//   - a non-listed type in the SAME package has its reflect-only method pruned
-//     (MethodByName panics, exactly the degradation common/utils.SafeReflect*
-//     recovers from);
-//   - the JSON report lists kept_by_rule hits and no unreachable rules;
-//   - an unreachable keep entry fails the link under --strict-keep.
-func TestEndToEndReflectPruneKeepFile(t *testing.T) {
-	wrapperBin, patchedLink := buildReflectPruneToolchain(t)
-	tmp := t.TempDir()
-	suffix := exeSuffix()
-
-	modDir := filepath.Join(tmp, "allowmod")
-	if err := os.MkdirAll(filepath.Join(modDir, "allowpkg"), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	write := func(rel, content string) {
-		t.Helper()
-		if err := os.WriteFile(filepath.Join(modDir, rel), []byte(content), 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-	write("go.mod", "module example.com/allowmod\n\ngo 1.22\n")
-	write("allowpkg/p.go", `package allowpkg
-
-type KeepType struct{ V int }
-
-//go:noinline
-func (k *KeepType) KeepMethod() int { return k.V + 1 }
-
-type OtherType struct{ V int }
-
-// OtherMethod shares KeepMethod's signature: its func-type descriptor survives
-// (another kept method references it) but the method BODY is pruned. The linker
-// then redirects it to runtime.unreachableMethod, which is the fatal (not
-// recoverable) failure mode SafeReflectMethod must detect.
-//go:noinline
-func (o *OtherType) OtherMethod() int { return o.V + 2 }
-
-type UniqueType struct{ V int }
-
-// UniqueMethod has a unique signature, so pruning removes its method type
-// descriptor too and reflect.Type.Method(i) panics with a nil *abi.FuncType.
-//go:noinline
-func (u *UniqueType) UniqueMethod(x *UniqueType) *UniqueType { return x }
-`)
-	write("main.go", `package main
-
-import (
-	"fmt"
-	"os"
-	"reflect"
-	"runtime"
-
-	"example.com/allowmod/allowpkg"
-)
-
-// methodName resolves method names at runtime: a constant string argument to
-// MethodByName makes the compiler emit R_USENAMEDMETHOD, which would keep the
-// method alive regardless of the keep allowlist.
-func methodName(fallback string) string {
-	if v := os.Getenv("YAK_SAMPLE_METHOD"); v != "" {
-		return v
-	}
-	return fallback
-}
-
-func panics(fn func()) (panicked bool) {
-	defer func() {
-		if recover() != nil {
-			panicked = true
-		}
-	}()
-	fn()
-	return false
-}
-
-func rawMethod(typ reflect.Type, i int) (m reflect.Method, panicked bool) {
-	defer func() {
-		if recover() != nil {
-			panicked = true
-		}
-	}()
-	return typ.Method(i), false
-}
-
-func main() {
-	k := &allowpkg.KeepType{V: 1}
-	km := reflect.ValueOf(k).MethodByName(methodName("KeepMethod"))
-	if !km.IsValid() || km.Call(nil)[0].Int() != 2 {
-		fmt.Println("keep method unavailable")
-		return
-	}
-	kt := reflect.TypeOf(k)
-	foundByIndex := false
-	for i := 0; i < kt.NumMethod(); i++ {
-		if kt.Method(i).Name == "KeepMethod" {
-			foundByIndex = true
-		}
-	}
-	if !foundByIndex {
-		fmt.Println("keep method unavailable via Method(i)")
-		return
-	}
-
-	// Sentinel case: metadata survives, body is runtime.unreachableMethod.
-	ot := reflect.TypeOf(&allowpkg.OtherType{V: 1})
-	om, panicked := rawMethod(ot, 0)
-	if panicked || !om.Func.IsValid() {
-		fmt.Println("expected OtherMethod metadata to survive (sentinel case)")
-		return
-	}
-	fn := runtime.FuncForPC(om.Func.Pointer())
-	if fn == nil || fn.Name() != "runtime.unreachableMethod" {
-		fmt.Println("expected OtherMethod body to be replaced by runtime.unreachableMethod")
-		return
-	}
-	// Note: calling OtherMethod here would throw the unrecoverable
-	// "unreachable method called" error, which is exactly why
-	// common/utils.SafeReflectMethod detects the sentinel before returning.
-
-	// Nil-mtype case: Method(i) panics.
-	ut := reflect.TypeOf(&allowpkg.UniqueType{V: 1})
-	if !panics(func() { ut.Method(0) }) {
-		fmt.Println("expected UniqueMethod metadata to be pruned (Method(i) panic)")
-		return
-	}
-	fmt.Println("OK")
-}
-`)
-
-	keepFile := filepath.Join(tmp, "keep.txt")
-	if err := os.WriteFile(keepFile, []byte("# keep exactly one receiver type\n"+
-		"type:example.com/allowmod/allowpkg.KeepType\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-
-	reportPath := filepath.Join(tmp, "allowlist-report.json")
-	toolexec := wrapperBin + " exec --link " + patchedLink + " --keep-file " + keepFile + " --strict-keep --verbose --"
-	sampleBin := filepath.Join(tmp, "allow-sample"+suffix)
-	buildSample := exec.Command("go", "build", "-toolexec="+toolexec, "-o", sampleBin, ".")
-	buildSample.Dir = modDir
-	buildSample.Env = append(os.Environ(),
-		"YAK_REFLECT_PRUNE_KEEP_FILE="+keepFile,
-		"YAK_REFLECT_PRUNE_REPORT="+reportPath,
-	)
-	out, err := buildSample.CombinedOutput()
-	if err != nil {
-		t.Fatalf("build allowlist sample: %v\n%s", err, out)
-	}
-	if !strings.Contains(string(out), "kept") {
-		t.Fatalf("expected per-rule keep summary, got:\n%s", out)
-	}
-
-	reportBytes, err := os.ReadFile(reportPath)
-	if err != nil {
-		t.Fatalf("read allowlist report: %v", err)
-	}
-	var report struct {
-		Mode                 string         `json:"mode"`
-		TotalPruned          int            `json:"total_pruned"`
-		KeptByRule           map[string]int `json:"kept_by_rule"`
-		UnreachableKeepRules []string       `json:"unreachable_keep_rules"`
-	}
-	if err := json.Unmarshal(reportBytes, &report); err != nil {
-		t.Fatalf("parse allowlist report %q: %v", reportBytes, err)
-	}
-	if report.Mode != "allowlist" {
-		t.Fatalf("report mode = %q, want allowlist (%s)", report.Mode, reportBytes)
-	}
-	if report.KeptByRule["type:example.com/allowmod/allowpkg.KeepType"] < 1 {
-		t.Fatalf("expected the keep rule to protect a reachable method, got %s", reportBytes)
-	}
-	if len(report.UnreachableKeepRules) != 0 {
-		t.Fatalf("expected no unreachable keep rules, got %s", reportBytes)
-	}
-	if report.TotalPruned < 1 {
-		t.Fatalf("expected at least OtherMethod to be pruned, got %s", reportBytes)
-	}
-
-	runOut, err := exec.Command(sampleBin).CombinedOutput()
-	if err != nil {
-		t.Fatalf("run allowlist sample: %v\n%s", err, runOut)
-	}
-	if strings.TrimSpace(string(runOut)) != "OK" {
-		t.Fatalf("unexpected allowlist sample output: %q", runOut)
-	}
-
-	// An allowlist entry that matches nothing must fail the link loudly.
-	deadKeepFile := filepath.Join(tmp, "dead-keep.txt")
-	if err := os.WriteFile(deadKeepFile, []byte("type:example.com/allowmod/allowpkg.KeepType\n"+
-		"pkg:example.com/allowmod/neverimported\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	strictBin := filepath.Join(tmp, "strict-sample"+suffix)
-	strictBuild := exec.Command("go", "build", "-toolexec="+toolexec, "-o", strictBin, ".")
-	strictBuild.Dir = modDir
-	strictBuild.Env = append(os.Environ(),
-		"YAK_REFLECT_PRUNE_KEEP_FILE="+deadKeepFile,
-		"YAK_REFLECT_PRUNE_REPORT="+filepath.Join(tmp, "strict-report.json"),
-	)
-	out, err = strictBuild.CombinedOutput()
-	if err == nil {
-		t.Fatalf("expected --strict-keep to reject an unreachable keep rule; build succeeded:\n%s", out)
-	}
-	if !strings.Contains(string(out), "unreachable keep rule") ||
-		!strings.Contains(string(out), "pkg:example.com/allowmod/neverimported") {
-		t.Fatalf("expected a loud unreachable keep rule failure, got:\n%s", out)
 	}
 }
 

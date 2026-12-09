@@ -27,8 +27,6 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
-
-	"github.com/yaklang/yaklang/tools/reflect-prune-link/linkfilter"
 )
 
 //go:embed cacheid.go
@@ -50,11 +48,6 @@ func main() {
 	case "patterns":
 		if err := runPatterns(os.Args[2:]); err != nil {
 			fmt.Fprintf(os.Stderr, "reflect-prune-link patterns: %v\n", err)
-			os.Exit(1)
-		}
-	case "allowlist":
-		if err := runAllowlist(os.Args[2:]); err != nil {
-			fmt.Fprintf(os.Stderr, "reflect-prune-link allowlist: %v\n", err)
 			os.Exit(1)
 		}
 	case "check-report":
@@ -87,18 +80,14 @@ func main() {
 func usage() {
 	fmt.Fprintln(os.Stderr, "usage:")
 	fmt.Fprintln(os.Stderr, "  reflect-prune-link prepare -o <patched-link-path>")
-	fmt.Fprintln(os.Stderr, "  reflect-prune-link exec --link <patched-link-path> [--profile on|off] [--keep-file <keep-allowlist>] [--strict-keep] [--verbose] -- <tool> <args...>")
+	fmt.Fprintln(os.Stderr, "  reflect-prune-link exec --link <patched-link-path> [--profile on|off] [--verbose] -- <tool> <args...>")
 	fmt.Fprintln(os.Stderr, "  reflect-prune-link patterns [--profile on|off]")
-	fmt.Fprintln(os.Stderr, "  reflect-prune-link allowlist --keep-file <keep-allowlist>   print canonical keep rules")
 	fmt.Fprintln(os.Stderr, "  reflect-prune-link check-report [--min-pruned 1] [--top 10] <report.json>")
 	fmt.Fprintln(os.Stderr, "  reflect-prune-link profiles")
 	fmt.Fprintln(os.Stderr, "env:")
 	fmt.Fprintln(os.Stderr, "  YAK_REFLECT_PRUNE_EXCLUDE / YAK_REFLECT_PRUNE_EXCLUDE_FILE  explicit prune patterns (overrides --profile)")
-	fmt.Fprintln(os.Stderr, "  YAK_REFLECT_PRUNE_KEEP_RULES / YAK_REFLECT_PRUNE_KEEP_FILE    keep allowlist rules (enables keep-allowlist mode)")
-	fmt.Fprintln(os.Stderr, "  YAK_REFLECT_PRUNE_STRICT_KEEP=1                              fail the link if a keep rule matches 0 reachable methods")
-	fmt.Fprintln(os.Stderr, "  YAK_REFLECT_PRUNE_VERBOSE=1                                  print per-package/per-rule pruned method counts to stderr")
-	fmt.Fprintln(os.Stderr, "  YAK_REFLECT_PRUNE_REPORT=<path>                              write pruned_by_package + kept_by_rule JSON summary")
-	fmt.Fprintln(os.Stderr, "  YAK_REFLECT_PRUNE_DEBUG_SYMBOLS=1                            print every candidate receiver symbol (diagnostics)")
+	fmt.Fprintln(os.Stderr, "  YAK_REFLECT_PRUNE_VERBOSE=1                                  print per-package pruned method counts to stderr")
+	fmt.Fprintln(os.Stderr, "  YAK_REFLECT_PRUNE_REPORT=<path>                              write pruned_by_package JSON summary")
 }
 
 func runPatterns(args []string) error {
@@ -112,25 +101,6 @@ func runPatterns(args []string) error {
 		return err
 	}
 	fmt.Println(patterns)
-	return nil
-}
-
-// runAllowlist prints the canonical keep rules of an external --keep-file so
-// allowlist generators and CI can inspect exactly what the linker will keep.
-func runAllowlist(args []string) error {
-	fs := flag.NewFlagSet("allowlist", flag.ContinueOnError)
-	keepFile := fs.String("keep-file", "", "keep allowlist file to canonicalise (required)")
-	if err := fs.Parse(args); err != nil {
-		return err
-	}
-	if strings.TrimSpace(*keepFile) == "" {
-		return errors.New("--keep-file <keep-allowlist> is required")
-	}
-	rules, err := linkfilter.LoadKeepAllowlist(*keepFile)
-	if err != nil {
-		return err
-	}
-	fmt.Print(linkfilter.FormatKeepAllowlist(rules))
 	return nil
 }
 
@@ -297,61 +267,24 @@ func runPrepare(args []string) error {
 // linkFilterSettings is the fully resolved filter passed to the patched linker
 // and folded into its build-cache identity.
 type linkFilterSettings struct {
-	patterns   string // legacy comma-separated exclude patterns
-	filterFile string // legacy exclude file
-	keepRules  string // canonical line-based keep allowlist
-	keepFile   string // keep allowlist source file (identity/diagnostics)
-	allowlist  bool   // true when keep rules drive the filter
+	patterns   string // comma-separated exclude / !guard patterns
+	filterFile string // optional file containing prune patterns
 }
 
 func (s linkFilterSettings) active() bool {
-	return s.allowlist || strings.TrimSpace(s.patterns) != "" || strings.TrimSpace(s.filterFile) != ""
+	return strings.TrimSpace(s.patterns) != "" || strings.TrimSpace(s.filterFile) != ""
 }
 
-// resolveLinkFilter resolves the effective filter with the following
-// precedence (explicit environment always wins over the profile):
+// resolveLinkFilter resolves the effective filter with explicit environment
+// taking precedence over --profile:
 //
-//  1. YAK_REFLECT_PRUNE_KEEP_RULES / YAK_REFLECT_PRUNE_KEEP_FILE (keep allowlist)
-//  2. --keep-file <path> (keep allowlist, used when the environment is unset;
-//     validated and canonicalised here)
-//  3. YAK_REFLECT_PRUNE_EXCLUDE / _FILE (explicit prune patterns)
-//  4. --profile <on|off> (built-in prune patterns)
-func resolveLinkFilter(profile, keepFileFlag string) (linkFilterSettings, error) {
-	var s linkFilterSettings
-	s.patterns = strings.TrimSpace(os.Getenv("YAK_REFLECT_PRUNE_EXCLUDE"))
-	s.filterFile = strings.TrimSpace(os.Getenv("YAK_REFLECT_PRUNE_EXCLUDE_FILE"))
-	s.keepRules = strings.TrimSpace(os.Getenv("YAK_REFLECT_PRUNE_KEEP_RULES"))
-	s.keepFile = strings.TrimSpace(os.Getenv("YAK_REFLECT_PRUNE_KEEP_FILE"))
-
-	if keepFileFlag != "" && s.keepFile == "" {
-		s.keepFile = strings.TrimSpace(keepFileFlag)
+//  1. YAK_REFLECT_PRUNE_EXCLUDE / YAK_REFLECT_PRUNE_EXCLUDE_FILE
+//  2. --profile <on|off> (built-in prune patterns)
+func resolveLinkFilter(profile string) (linkFilterSettings, error) {
+	s := linkFilterSettings{
+		patterns:   strings.TrimSpace(os.Getenv("YAK_REFLECT_PRUNE_EXCLUDE")),
+		filterFile: strings.TrimSpace(os.Getenv("YAK_REFLECT_PRUNE_EXCLUDE_FILE")),
 	}
-	// Canonicalise any keep file into rules so the patched linker never has to
-	// resolve a relative path from Go's package working directory, and so
-	// invalid keep allowlists fail before the build starts.
-	if s.keepFile != "" {
-		abs, err := filepath.Abs(s.keepFile)
-		if err != nil {
-			return s, fmt.Errorf("resolve keep file %s: %w", s.keepFile, err)
-		}
-		rules, err := linkfilter.LoadKeepAllowlist(abs)
-		if err != nil {
-			return s, err
-		}
-		s.keepFile = abs
-		s.keepRules = linkfilter.FormatKeepAllowlist(rules)
-		s.allowlist = true
-	}
-	if s.keepRules != "" {
-		rules, err := linkfilter.ParseKeepAllowlist(s.keepRules)
-		if err != nil {
-			return s, err
-		}
-		s.keepRules = linkfilter.FormatKeepAllowlist(rules)
-		s.allowlist = true
-		return s, nil
-	}
-
 	if s.patterns != "" || s.filterFile != "" {
 		return s, nil
 	}
@@ -368,8 +301,6 @@ func runExec(args []string) int {
 	fs := flag.NewFlagSet("exec", flag.ContinueOnError)
 	linkPath := fs.String("link", "", "path to the patched Go linker binary")
 	profile := fs.String("profile", "on", "built-in reflect-prune profile (on, off)")
-	keepFile := fs.String("keep-file", "", "keep allowlist file (enables keep-allowlist mode; overrides --profile)")
-	strictKeep := fs.Bool("strict-keep", false, "fail the link if any keep allowlist rule matches 0 reachable methods")
 	verbose := fs.Bool("verbose", false, "print pruned method summary to stderr")
 	if err := fs.Parse(args); err != nil {
 		fmt.Fprintf(os.Stderr, "reflect-prune-link exec: %v\n", err)
@@ -381,7 +312,7 @@ func runExec(args []string) int {
 		return 2
 	}
 
-	settings, err := resolveLinkFilter(*profile, *keepFile)
+	settings, err := resolveLinkFilter(*profile)
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "reflect-prune-link exec: %v\n", err)
 		return 2
@@ -399,12 +330,7 @@ func runExec(args []string) int {
 		env = append(env,
 			"YAK_REFLECT_PRUNE_EXCLUDE="+settings.patterns,
 			"YAK_REFLECT_PRUNE_EXCLUDE_FILE="+settings.filterFile,
-			"YAK_REFLECT_PRUNE_KEEP_RULES="+settings.keepRules,
-			"YAK_REFLECT_PRUNE_KEEP_FILE="+settings.keepFile,
 		)
-		if *strictKeep || strings.TrimSpace(os.Getenv("YAK_REFLECT_PRUNE_STRICT_KEEP")) == "1" {
-			env = append(env, "YAK_REFLECT_PRUNE_STRICT_KEEP=1")
-		}
 		if isVersionProbe(toolArgs) {
 			if err := printPrunedLinkVersion(tool, toolArgs, *linkPath, settings); err != nil {
 				fmt.Fprintf(os.Stderr, "reflect-prune-link version: %v\n", err)
@@ -440,7 +366,7 @@ func printPrunedLinkVersion(tool string, args []string, linker string, settings 
 	if err != nil {
 		return err
 	}
-	return printLinkFilterVersion(string(version), linker, settings.patterns, settings.filterFile, settings.keepRules, settings.keepFile)
+	return printLinkFilterVersion(string(version), linker, settings.patterns, settings.filterFile)
 }
 
 func isVersionProbe(args []string) bool {

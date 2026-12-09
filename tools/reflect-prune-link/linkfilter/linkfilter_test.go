@@ -4,7 +4,6 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
-	"sort"
 	"testing"
 )
 
@@ -22,288 +21,125 @@ func (s stubLoader) add(sym uint32, name, pkg string) {
 	s[sym] = stubSym{name: name, pkg: pkg}
 }
 
-func mustRules(t *testing.T, raw string) []KeepRule {
-	t.Helper()
-	rules, err := ParseKeepAllowlist(raw)
-	if err != nil {
-		t.Fatalf("ParseKeepAllowlist(%q): %v", raw, err)
+func TestStripGenericArgs(t *testing.T) {
+	cases := []struct {
+		in   string
+		want string
+	}{
+		{
+			in:   "type:github.com/yaklang/yaklang/common/utils/omap.OrderedMap[go.shape.string,*github.com/yaklang/yaklang/common/yak/ssa.Function]",
+			want: "type:github.com/yaklang/yaklang/common/utils/omap.OrderedMap",
+		},
+		{
+			in:   "a.(*B[c,d[E[F]]]).G",
+			want: "a.(*B).G",
+		},
+		{
+			in:   "plain.Type",
+			want: "plain.Type",
+		},
 	}
-	return rules
-}
-
-func TestParseKeepAllowlist(t *testing.T) {
-	rules := mustRules(t, `
-# comment line
-type:example.com/mod/pkg.KeepType
-example.com/mod/plain.PlainType
-pkg:example.com/mod/exact
-example.com/mod/dotstar.*
-pkg:example.com/mod/tree/...
-example.com/mod/plaintree/...
-!type:example.com/mod/legacy.Guarded
-type:example.com/mod/generic.Box[go.shape.int]
-
-# duplicate entries must be deduplicated
-type:example.com/mod/pkg.KeepType
-example.com/mod/pkg.KeepType
-`)
-
-	want := []string{
-		"type:example.com/mod/pkg.KeepType",
-		"type:example.com/mod/plain.PlainType",
-		"pkg:example.com/mod/exact",
-		"pkg:example.com/mod/dotstar",
-		"pkg:example.com/mod/tree/...",
-		"pkg:example.com/mod/plaintree/...",
-		"type:example.com/mod/legacy.Guarded",
-		"type:example.com/mod/generic.Box",
-	}
-	var got []string
-	for _, rule := range rules {
-		got = append(got, rule.String())
-	}
-	if len(got) != len(want) {
-		t.Fatalf("parsed %d rules, want %d: %v", len(got), len(want), got)
-	}
-	for i := range want {
-		if got[i] != want[i] {
-			t.Errorf("rule %d = %q, want %q", i, got[i], want[i])
-		}
-	}
-
-	// Round-trip through the canonical format.
-	again := mustRules(t, FormatKeepAllowlist(rules))
-	if len(again) != len(rules) {
-		t.Fatalf("format round-trip lost rules: %d != %d", len(again), len(rules))
-	}
-	for i := range rules {
-		if again[i].String() != rules[i].String() {
-			t.Errorf("round-trip rule %d = %q, want %q", i, again[i].String(), rules[i].String())
-		}
-	}
-
-	// A bare package path (no type-like trailing element) stays a package rule.
-	if r, err := ParseKeepRule("github.com/yaklang/yaklang/common/yak/yaklib"); err != nil || r.Kind != KeepRulePackage {
-		t.Errorf("bare package path parsed as %v/%v, want package rule", r, err)
-	}
-	if r, err := ParseKeepRule("fmt"); err != nil || r.Kind != KeepRulePackage || r.Package != "fmt" {
-		t.Errorf("stdlib package parsed as %v/%v, want pkg:fmt", r, err)
-	}
-}
-
-func TestParseKeepAllowlistRejectsInvalidRules(t *testing.T) {
-	for _, raw := range []string{
-		"type:example.com/mod",          // missing type name
-		"type:.NoPackage",               // missing package
-		"pkg:",                          // empty package
-		"pkg:has space/x",               // invalid package
-		"pkg:*",                         // wildcard package
-		"type:example.com/mod.Bad/Type", // slash in type name
-		"type:example.com/mod.*",        // wildcard type name
-		"pkg:example.com/mod/*",         // wildcard in the middle
-	} {
-		if _, err := ParseKeepAllowlist(raw); err == nil {
-			t.Errorf("expected %q to be rejected", raw)
+	for _, tc := range cases {
+		if got := stripGenericArgs(tc.in); got != tc.want {
+			t.Errorf("stripGenericArgs(%q) = %q, want %q", tc.in, got, tc.want)
 		}
 	}
 }
 
-func TestKeepRuleMatcher(t *testing.T) {
+func TestYakReflectPruneMatch(t *testing.T) {
 	ldr := stubLoader{}
-	ldr.add(1, "type:example.com/mod/pkg.KeepType", "example.com/mod/pkg")
-	ldr.add(2, "type:*example.com/mod/pkg.KeepType", "example.com/mod/pkg")
-	ldr.add(3, "type:example.com/mod/pkg.KeepType[go.shape.int]", "example.com/mod/pkg")
-	ldr.add(4, "type:*example.com/mod/pkg.OtherType", "example.com/mod/pkg")
-	ldr.add(5, "type:example.com/mod/pkg/sub.SubType", "example.com/mod/pkg/sub")
-	ldr.add(6, "type:example.com/mod/exact.ExactOnly", "example.com/mod/exact")
-	ldr.add(7, "type:example.com/mod/tree.Needle", "example.com/mod/tree")
-	ldr.add(8, "type:example.com/mod/tree/sub.Deep", "example.com/mod/tree/sub")
-	ldr.add(9, "type:example.com/mod/treehouse.NotUnder", "example.com/mod/treehouse")
+	ldr.add(1, "type:github.com/yaklang/yaklang/common/utils/omap.OrderedMap[go.shape.string,*github.com/yaklang/yaklang/common/yak/ssa.Function]", "github.com/yaklang/yaklang/common/utils/omap")
+	ldr.add(2, "type:*github.com/yaklang/yaklang/common/yak/php/parser.Foo", "github.com/yaklang/yaklang/common/yak/php/parser")
+	ldr.add(3, "type:*github.com/yaklang/yaklang/common/yak/ssaapi.Program", "github.com/yaklang/yaklang/common/yak/ssaapi")
+	ldr.add(4, "type:*github.com/yaklang/yaklang/common/yak/ssa.Function", "github.com/yaklang/yaklang/common/yak/ssa")
+	ldr.add(5, "type:github.com/yaklang/yaklang/common/yak/yaklib.Kept", "github.com/yaklang/yaklang/common/yak/yaklib")
 
-	t.Run("exact type rule keeps T, *T and generics but not siblings", func(t *testing.T) {
-		f := newTestFilter("type:example.com/mod/pkg.KeepType")
-		for _, sym := range []uint32{1, 2, 3} {
-			if YakReflectPruneMatch(f, ldr, sym) {
-				t.Errorf("%q: exact type rule did not keep the receiver type", ldr.SymName(sym))
-			}
-		}
-		if !YakReflectPruneMatch(f, ldr, 4) {
-			t.Errorf("%q: sibling type in the same package must be pruned", ldr.SymName(4))
-		}
-	})
-
-	t.Run("exact package rule does not leak into subpackages", func(t *testing.T) {
-		f := newTestFilter("pkg:example.com/mod/pkg")
-		if YakReflectPruneMatch(f, ldr, 1) {
-			t.Errorf("exact package rule pruned a kept package symbol")
-		}
-		if !YakReflectPruneMatch(f, ldr, 5) {
-			t.Errorf("exact package rule must not keep subpackage symbols")
-		}
-	})
-
-	t.Run("package subtree rule covers subpackages", func(t *testing.T) {
-		f := newTestFilter("pkg:example.com/mod/tree/...")
-		for _, sym := range []uint32{7, 8} {
-			if YakReflectPruneMatch(f, ldr, sym) {
-				t.Errorf("%q: subtree rule did not keep the package", ldr.SymName(sym))
-			}
-		}
-		if !YakReflectPruneMatch(f, ldr, 9) {
-			t.Errorf("subtree rule leaked to a prefix-similar package %q", ldr.SymName(9))
-		}
-	})
-
-	t.Run("all methods prune by default", func(t *testing.T) {
-		f := newTestFilter("")
+	t.Run("exclude patterns and keep guards", func(t *testing.T) {
+		t.Setenv("YAK_REFLECT_PRUNE_EXCLUDE", "/parser.,common/yak/ssa.,!common/yak/ssaapi.")
+		t.Setenv("YAK_REFLECT_PRUNE_EXCLUDE_FILE", "")
+		f := LoadYakReflectPruneFilter()
 		if f == nil {
 			t.Fatal("filter is nil")
 		}
-		for i := uint32(1); i <= 9; i++ {
-			if !YakReflectPruneMatch(f, ldr, i) {
-				t.Errorf("%q: unlisted symbol must be pruned in allowlist mode", ldr.SymName(i))
-			}
+		if YakReflectPruneMatch(f, ldr, 1) {
+			t.Error("generic type args referencing an excluded package must not trigger pruning")
+		}
+		if !YakReflectPruneMatch(f, ldr, 2) {
+			t.Error("parser symbol must be pruned")
+		}
+		if YakReflectPruneMatch(f, ldr, 3) {
+			t.Error("keep guard (!common/yak/ssaapi.) must protect ssaapi")
+		}
+		if !YakReflectPruneMatch(f, ldr, 4) {
+			t.Error("excluded ssa package must be pruned")
+		}
+		if YakReflectPruneMatch(f, ldr, 5) {
+			t.Error("unrelated package must not be pruned")
 		}
 	})
 
-	t.Run("legacy exclude patterns still work", func(t *testing.T) {
-		t.Setenv("YAK_REFLECT_PRUNE_EXCLUDE", "/parser.,!example.com/mod/pkg.")
+	t.Run("ALL mode prunes everything except explicit guards", func(t *testing.T) {
+		t.Setenv("YAK_REFLECT_PRUNE_EXCLUDE", "ALL,!common/yak/ssaapi.")
+		t.Setenv("YAK_REFLECT_PRUNE_EXCLUDE_FILE", "")
 		f := LoadYakReflectPruneFilter()
 		if f == nil {
-			t.Fatal("legacy exclude filter is nil")
+			t.Fatal("filter is nil")
 		}
-		parser := stubLoader{}
-		parser.add(1, "example.com/mod/parser.(*Rule).Parse", "example.com/mod/parser")
-		if !YakReflectPruneMatch(f, parser, 1) {
-			t.Error("legacy exclude pattern did not prune the parser symbol")
+		if !YakReflectPruneMatch(f, ldr, 1) || !YakReflectPruneMatch(f, ldr, 5) {
+			t.Error("ALL mode must prune unguarded symbols")
 		}
-		if YakReflectPruneMatch(f, ldr, 4) {
-			t.Error("legacy allow override was ignored")
+		if YakReflectPruneMatch(f, ldr, 3) {
+			t.Error("ALL mode must still honor '!' keep guards")
+		}
+	})
+
+	t.Run("empty env disables pruning", func(t *testing.T) {
+		t.Setenv("YAK_REFLECT_PRUNE_EXCLUDE", "")
+		t.Setenv("YAK_REFLECT_PRUNE_EXCLUDE_FILE", "")
+		if f := LoadYakReflectPruneFilter(); f != nil {
+			t.Fatalf("expected nil filter, got %+v", f)
 		}
 	})
 }
 
-func TestStrictKeepReportsUnreachableRules(t *testing.T) {
-	ldr := stubLoader{}
-	ldr.add(1, "type:example.com/mod/pkg.KeepType", "example.com/mod/pkg")
-
-	tmp := t.TempDir()
-	reportPath := filepath.Join(tmp, "report.json")
-	t.Setenv("YAK_REFLECT_PRUNE_KEEP_RULES", FormatKeepAllowlist(mustRules(t, `
-type:example.com/mod/pkg.KeepType
-pkg:example.com/mod/unreachable
-pkg:example.com/mod/dead/...
-`)))
+func TestLoadExcludeFileAndFinishReport(t *testing.T) {
+	dir := t.TempDir()
+	excludeFile := filepath.Join(dir, "exclude.txt")
+	if err := os.WriteFile(excludeFile, []byte("# comment\n/parser.\n!common/bin-parser\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	reportPath := filepath.Join(dir, "report.json")
+	t.Setenv("YAK_REFLECT_PRUNE_EXCLUDE", "")
+	t.Setenv("YAK_REFLECT_PRUNE_EXCLUDE_FILE", excludeFile)
 	t.Setenv("YAK_REFLECT_PRUNE_REPORT", reportPath)
-	t.Setenv("YAK_REFLECT_PRUNE_STRICT_KEEP", "1")
 
 	f := LoadYakReflectPruneFilter()
 	if f == nil {
-		t.Fatal("allowlist filter is nil")
+		t.Fatal("filter from exclude file is nil")
 	}
-	if !f.all {
-		t.Fatal("allowlist mode must imply prune-all")
-	}
-	if YakReflectPruneMatchTracked(f, ldr, 1) {
-		t.Fatal("keep rule did not keep the reachable type")
-	}
+	f.finish(3, map[string]int{
+		"example.com/b": 1,
+		"example.com/a": 2,
+	})
 
-	unreachable := f.finish(0, map[string]int{"example.com/mod/pkg": 0})
-	if len(unreachable) != 2 {
-		t.Fatalf("unreachable = %v, want 2 entries", unreachable)
-	}
-	if unreachable[0] != "pkg:example.com/mod/dead/..." || unreachable[1] != "pkg:example.com/mod/unreachable" {
-		t.Fatalf("unreachable = %v", unreachable)
-	}
-
-	data, err := os.ReadFile(reportPath)
+	raw, err := os.ReadFile(reportPath)
 	if err != nil {
 		t.Fatalf("read report: %v", err)
 	}
 	var report struct {
-		Mode                 string         `json:"mode"`
-		KeepRules            int            `json:"keep_rules"`
-		KeptByRule           map[string]int `json:"kept_by_rule"`
-		UnreachableKeepRules []string       `json:"unreachable_keep_rules"`
-		StrictKeep           bool           `json:"strict_keep"`
+		Mode            string         `json:"mode"`
+		ExcludePatterns int            `json:"exclude_patterns"`
+		AllowPatterns   int            `json:"allow_patterns"`
+		TotalPruned     int            `json:"total_pruned"`
+		PrunedByPackage map[string]int `json:"pruned_by_package"`
 	}
-	if err := json.Unmarshal(data, &report); err != nil {
-		t.Fatalf("parse report %q: %v", data, err)
+	if err := json.Unmarshal(raw, &report); err != nil {
+		t.Fatalf("unmarshal report %q: %v", raw, err)
 	}
-	if report.Mode != "allowlist" || report.KeepRules != 3 || !report.StrictKeep {
-		t.Fatalf("unexpected report header: %+v", report)
+	if report.Mode != "exclude" || report.ExcludePatterns != 1 || report.AllowPatterns != 1 || report.TotalPruned != 3 {
+		t.Fatalf("unexpected report: %+v", report)
 	}
-	if report.KeptByRule["type:example.com/mod/pkg.KeepType"] != 1 {
-		t.Errorf("kept_by_rule = %v, want 1 hit for the reachable rule", report.KeptByRule)
+	if report.PrunedByPackage["example.com/a"] != 2 || report.PrunedByPackage["example.com/b"] != 1 {
+		t.Fatalf("unexpected pruned_by_package: %+v", report.PrunedByPackage)
 	}
-	if report.KeptByRule["pkg:example.com/mod/unreachable"] != 0 {
-		t.Errorf("kept_by_rule = %v, want 0 hits for the unreachable rule", report.KeptByRule)
-	}
-	if len(report.UnreachableKeepRules) != 2 {
-		t.Errorf("unreachable_keep_rules = %v", report.UnreachableKeepRules)
-	}
-
-	// FilterReachableKeepRules exposes the same validation to allowlist
-	// generators without running the linker.
-	reachable, dead := FilterReachableKeepRules(f.keepRules, report.KeptByRule)
-	if len(reachable) != 1 || reachable[0].String() != "type:example.com/mod/pkg.KeepType" {
-		t.Errorf("reachable = %v", reachable)
-	}
-	if len(dead) != 2 {
-		t.Errorf("dead = %v", dead)
-	}
-}
-
-func TestLoadYakReflectPruneFilterKeepFile(t *testing.T) {
-	dir := t.TempDir()
-	keepFile := filepath.Join(dir, "keep.txt")
-	if err := os.WriteFile(keepFile, []byte("pkg:example.com/mod/pkg\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	t.Setenv("YAK_REFLECT_PRUNE_KEEP_FILE", keepFile)
-	f := LoadYakReflectPruneFilter()
-	if f == nil || len(f.keepRules) != 1 || f.keepRules[0].String() != "pkg:example.com/mod/pkg" {
-		t.Fatalf("keep file rules not loaded: %+v", f)
-	}
-	if !f.all {
-		t.Fatal("keep-file mode must imply prune-all")
-	}
-}
-
-func TestFilterReachableKeepRulesOrdering(t *testing.T) {
-	rules := mustRules(t, "pkg:a.example/x\npkg:b.example/y\n")
-	reachable, unreachable := FilterReachableKeepRules(rules, map[string]int{"pkg:b.example/y": 3})
-	var got []string
-	for _, r := range reachable {
-		got = append(got, r.String())
-	}
-	sort.Strings(got)
-	if len(got) != 1 || got[0] != "pkg:b.example/y" {
-		t.Fatalf("reachable = %v", got)
-	}
-	if len(unreachable) != 1 || unreachable[0].String() != "pkg:a.example/x" {
-		t.Fatalf("unreachable = %v", unreachable)
-	}
-}
-
-func newTestFilter(rawRules ...string) *YakReflectPruneFilter {
-	rules, err := ParseKeepAllowlist(joinLines(rawRules))
-	if err != nil || len(rules) == 0 {
-		// An empty rule list still means "prune all" in allowlist mode, which is
-		// what these sub-tests exercise for the default-prune-all case.
-		rules = nil
-	}
-	return &YakReflectPruneFilter{
-		all:       true,
-		keepRules: rules,
-		ruleHits:  make([]int, len(rules)),
-	}
-}
-
-func joinLines(lines []string) string {
-	out := ""
-	for _, line := range lines {
-		out += line + "\n"
-	}
-	return out
 }

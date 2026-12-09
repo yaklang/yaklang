@@ -69,9 +69,8 @@ YAK_REFLECT_PRUNE_REPORT=/tmp/prune-report.json \
 
 支持子命令：
 - `prepare -o <path>`：用 `-overlay` 编译带补丁的 `cmd/link`。
-- `exec --link <path> [--profile on|off] [--keep-file <path>] [--strict-keep] [--verbose] -- <tool> <args...>`：`-toolexec` 包装器，同时将过滤器内容写入 `-V=full` 缓存标识防止 Go build cache 串味。
+- `exec --link <path> [--profile on|off] [--verbose] -- <tool> <args...>`：`-toolexec` 包装器，同时将过滤器内容写入 `-V=full` 缓存标识防止 Go build cache 串味。
 - `patterns [--profile on|off]` / `profiles`：打印内置档位规则。
-- `allowlist --keep-file <path>`：规范化并打印外部 keep allowlist 规则。
 - `check-report [--min-pruned 1] [--top 10] <report.json>`：校验并打印 `YAK_REFLECT_PRUNE_REPORT` 逐包统计。
 
 ## 5. CI 门禁与本地复现
