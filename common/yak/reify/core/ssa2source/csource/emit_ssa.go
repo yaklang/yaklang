@@ -145,6 +145,7 @@ type ssaEmitter struct {
 	pointerAlias  map[int64]*ssaLocal
 	effects       map[int64][]*ssamachine.Effect
 	startEffect   []*ssamachine.Effect
+	startEmitted  bool
 	blocks        map[int64]*ssa.BasicBlock
 	predIndex     map[int64]map[int64]int
 	names         map[string]int
@@ -608,6 +609,7 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 	e.names = make(map[string]int)
 	e.effects = make(map[int64][]*ssamachine.Effect)
 	e.startEffect = nil
+	e.startEmitted = false
 	e.blocks = make(map[int64]*ssa.BasicBlock)
 	e.predIndex = make(map[int64]map[int64]int)
 	e.locals = nil
@@ -1096,8 +1098,15 @@ func (e *ssaEmitter) uniqueLocal(name string) string {
 
 func (e *ssaEmitter) block(block *ssa.BasicBlock) {
 	fmt.Fprintf(&e.out, "L_%s: ;\n", sanitize(block.GetName()))
-	for _, effect := range e.startEffect {
-		e.effect(effect)
+	// An effect anchored at the entry has no preceding value; it belongs to
+	// the function prologue, not to every block. Repeating it at each label
+	// emits the same load hundreds of times and lets a later block overwrite
+	// the value an earlier block already used.
+	if !e.startEmitted {
+		for _, effect := range e.startEffect {
+			e.effect(effect)
+		}
+		e.startEmitted = true
 	}
 	for _, id := range block.Insts {
 		instruction, ok := e.fn.GetInstructionById(id)
