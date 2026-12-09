@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"fmt"
 	"github.com/yaklang/yaklang/common/log"
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/utils/bufpipe"
@@ -16,6 +15,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -29,6 +29,7 @@ type h2RequestState struct {
 	bodyReader     *bufpipe.PipeReader
 	bodyBuf        *bufpipe.PipeWriter
 	headerEnd      bool
+	onDone         func()
 }
 
 func (w *h2RequestState) headerDone(req *http.Request, pairs []*ypb.KVPair) error {
@@ -36,11 +37,12 @@ func (w *h2RequestState) headerDone(req *http.Request, pairs []*ypb.KVPair) erro
 		return nil
 	}
 	w.headerEnd = true
-	w.config.wg.Add(1)
 	go func() {
 		defer func() {
-			time.Sleep(time.Second)
-			w.config.wg.Done()
+			_ = w.Close()
+			if w.onDone != nil {
+				w.onDone()
+			}
 			if err := recover(); err != nil {
 				log.Errorf("emitRequest panic, h2 stream(%v) header done failed: %s", w.streamId, err)
 			}
@@ -103,7 +105,13 @@ func (w *h2RequestState) emitRequestHeader(req *http.Request, pairs []*ypb.KVPai
 	buf.WriteString("\r\n\r\n")
 	err := w.config.handleRequest(w, buf.Bytes(), w.bodyReader)
 	if err != nil && err != io.EOF {
-		if w.ctx.Err() != nil || errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+		if w.ctx.Err() != nil {
+			return nil
+		}
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			w.config.frWriteMutex.Lock()
+			_ = w.config.frame.WriteRSTStream(uint32(w.streamId), http2.ErrCodeCancel)
+			w.config.frWriteMutex.Unlock()
 			return nil
 		}
 		log.Errorf("emitRequestHeader failed: %v", err)
@@ -119,7 +127,6 @@ func serveH2(r io.Reader, conn net.Conn, opt ...h2Option) error {
 		handler: func(context.Context, []byte, io.ReadCloser) ([]byte, io.ReadCloser, error) {
 			return nil, nil, utils.Errorf("h2 config is nil")
 		},
-		wg: new(sync.WaitGroup),
 	}
 	for _, o := range opt {
 		o(config)
@@ -128,7 +135,13 @@ func serveH2(r io.Reader, conn net.Conn, opt ...h2Option) error {
 	// handshake
 	// 1. read preface
 	var preface = make([]byte, len(http2.ClientPreface))
+	if config.timeouts.Preface > 0 {
+		_ = conn.SetReadDeadline(time.Now().Add(config.timeouts.Preface))
+	}
 	n, err := io.ReadAtLeast(r, preface, len(preface))
+	if config.timeouts.Preface > 0 {
+		_ = conn.SetReadDeadline(time.Time{})
+	}
 	if err != nil {
 		return utils.Errorf("h2 server read preface error: %v", err)
 	}
@@ -149,7 +162,7 @@ func serveH2(r io.Reader, conn net.Conn, opt ...h2Option) error {
 		{SettingInitialWindowSize, uint32(sc.srv.initialStreamRecvWindowSize())},
 	*/
 	// init window
-	config.connWindowControl = newControl(defaultStreamReceiveWindowSize)
+	config.connWindowControl = newControl(65535)
 	config.peerInitialWindowSize = 65535
 
 	frWriteMutex.Lock()
@@ -187,6 +200,8 @@ func serveH2(r io.Reader, conn net.Conn, opt ...h2Option) error {
 
 	// read settings
 	streamToBuf := new(sync.Map)
+	var activeStreams atomic.Int32
+	var draining atomic.Bool
 	defer streamToBuf.Range(func(_, value any) bool {
 		if req, ok := value.(*h2RequestState); ok {
 			_ = req.Close()
@@ -199,6 +214,17 @@ func serveH2(r io.Reader, conn net.Conn, opt ...h2Option) error {
 		raw, ok := streamToBuf.Load(streamId)
 		if !ok {
 			req = newH2RequestState(streamId, config)
+			req.onDone = func() {
+				if !streamToBuf.CompareAndDelete(streamId, req) {
+					return
+				}
+				config.removeStreamWindow(streamIdU21)
+				if activeStreams.Add(-1) == 0 && draining.Load() {
+					_ = conn.Close()
+				}
+			}
+			activeStreams.Add(1)
+			config.getStreamWindow(streamIdU21)
 			streamToBuf.Store(streamId, req)
 			return req
 		} else {
@@ -243,6 +269,10 @@ func serveH2(r io.Reader, conn net.Conn, opt ...h2Option) error {
 	for {
 		rawFrame, err := frame.ReadFrame()
 		if err != nil {
+			if draining.Load() {
+				_ = conn.Close()
+				return nil
+			}
 			return utils.Errorf("h2 server read frame error: %v", err)
 		}
 		//log.Infof("h2 server read frame: %v", rawFrame)
@@ -257,15 +287,7 @@ func serveH2(r io.Reader, conn net.Conn, opt ...h2Option) error {
 				switch setting.ID {
 				case http2.SettingInitialWindowSize:
 					if setting.Val <= 1<<31-1 {
-						oldVal := config.peerInitialWindowSize
-						config.peerInitialWindowSize = setting.Val
-						delta := int64(setting.Val) - int64(oldVal)
-						config.streamWindows.Range(func(key, value any) bool {
-							if wc, ok := value.(*windowSizeControl); ok {
-								wc.adjustWindowSize(delta)
-							}
-							return true
-						})
+						config.setPeerInitialWindowSize(setting.Val)
 					}
 				}
 				return nil
@@ -280,9 +302,8 @@ func serveH2(r io.Reader, conn net.Conn, opt ...h2Option) error {
 		case *http2.WindowUpdateFrame:
 			if ret.StreamID == 0 {
 				config.connWindowControl.increaseWindowSize(int64(ret.Increment))
-			} else {
-				sw := config.getStreamWindow(ret.StreamID)
-				sw.increaseWindowSize(int64(ret.Increment))
+			} else if sw, ok := config.streamWindows.Load(ret.StreamID); ok {
+				sw.(*windowSizeControl).increaseWindowSize(int64(ret.Increment))
 			}
 		case *http2.HeadersFrame:
 			// build request
@@ -343,7 +364,11 @@ func serveH2(r io.Reader, conn net.Conn, opt ...h2Option) error {
 					return utils.Errorf("h2 server write window update error: %v", err)
 				}
 			}
-			req := getReq(ret.StreamID)
+			raw, ok := streamToBuf.Load(int(ret.StreamID))
+			if !ok {
+				continue
+			}
+			req := raw.(*h2RequestState)
 			if len(ret.Data()) > 0 {
 				req.bodyBuf.Write(ret.Data())
 			}
@@ -361,19 +386,24 @@ func serveH2(r io.Reader, conn net.Conn, opt ...h2Option) error {
 			// close stream
 			log.Infof("h2 stream-id closed: %v reason: %v", ret.StreamID, ret.ErrCode.String())
 			if raw, ok := streamToBuf.Load(int(ret.StreamID)); ok {
-				_ = raw.(*h2RequestState).Close()
+				req := raw.(*h2RequestState)
+				_ = req.Close()
+				req.onDone()
 			}
-			streamToBuf.Delete(int(ret.StreamID))
-			streamToBuf.Delete(ret.StreamID)
 		case *http2.GoAwayFrame:
-			flow := fmt.Sprintf("%v->%v", conn.LocalAddr(), conn.RemoteAddr())
-			log.Infof("connection: %s is going away, start to waitgroup and return", flow)
-			config.wg.Wait()
-			log.Infof("connection: %s is start to closing", flow)
-			time.AfterFunc(time.Millisecond*800, func() {
-				conn.Close()
-			})
-			return nil
+			if draining.CompareAndSwap(false, true) {
+				if activeStreams.Load() == 0 {
+					_ = conn.Close()
+					return nil
+				}
+				// Keep receiving data and window updates for active streams.
+				// A peer that leaves them incomplete must not block shutdown.
+				drainTimeout := config.timeouts.FlowControl
+				if drainTimeout <= 0 {
+					drainTimeout = 30 * time.Second
+				}
+				_ = conn.SetReadDeadline(time.Now().Add(drainTimeout))
+			}
 		case *http2.PriorityFrame:
 			// PRIORITY frames (RFC 7540 Section 6.3) are advisory hints from the browser
 			// about stream scheduling preference. Safe to ignore — HTTP/3 has already
@@ -389,9 +419,18 @@ func ServeHTTP2Connection(conn net.Conn, handler func(header []byte, body io.Rea
 	return serveH2(conn, conn, withH2Handler(handler))
 }
 
+// HTTP2ServerTimeouts bounds connection startup and stalled response writers.
+type HTTP2ServerTimeouts struct {
+	Preface     time.Duration
+	FlowControl time.Duration
+}
+
 // ServeHTTP2ConnectionWithContext gives each downstream HTTP/2 stream its own
-// context. Receiving RST_STREAM cancels only that stream and leaves the shared
-// client connection available for other requests.
-func ServeHTTP2ConnectionWithContext(conn net.Conn, handler func(context.Context, []byte, io.ReadCloser) ([]byte, io.ReadCloser, error)) error {
-	return serveH2(conn, conn, withH2ContextHandler(handler))
+// context. Receiving RST_STREAM cancels only that stream.
+func ServeHTTP2ConnectionWithContext(conn net.Conn, handler func(context.Context, []byte, io.ReadCloser) ([]byte, io.ReadCloser, error), timeouts ...HTTP2ServerTimeouts) error {
+	return serveH2(conn, conn, withH2ContextHandler(handler), func(config *http2ConnectionConfig) {
+		if len(timeouts) != 0 {
+			config.timeouts = timeouts[0]
+		}
+	})
 }

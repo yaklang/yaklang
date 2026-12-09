@@ -2,6 +2,7 @@ package minimartian
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"crypto/tls"
 	"encoding/base64"
@@ -13,99 +14,100 @@ import (
 	"net/url"
 	"strings"
 	"sync"
-	"sync/atomic"
+	"syscall"
 	"time"
 
 	"github.com/yaklang/yaklang/common/consts"
 	"github.com/yaklang/yaklang/common/utils/lowhttp"
 
-	"github.com/segmentio/ksuid"
 	"github.com/yaklang/yaklang/common/gmsm/gmtls"
 	"github.com/yaklang/yaklang/common/log"
 	"github.com/yaklang/yaklang/common/minimartian/nosigpipe"
 	"github.com/yaklang/yaklang/common/minimartian/proxyutil"
+	"github.com/yaklang/yaklang/common/netx"
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/utils/lowhttp/httpctx"
 )
 
 var IsDroppedError = utils.Error("dropped")
 
-func (p *Proxy) startConnLog(statusContext context.Context) (func(string, net.Conn), func(string, net.Conn)) {
-	var currentConnCount int64 = 0
-	// 设置缓存并清除
-	connsCached := new(sync.Map)
-	cacheConns := func(uid string, c net.Conn) {
-		connsCached.Store(uid, c)
-		count := atomic.AddInt64(&currentConnCount, 1)
-		log.Debugf("record connection from cache: %v=>%v, current count: %v", c.LocalAddr(), c.RemoteAddr(), count)
-	}
-	removeConns := func(uid string, c net.Conn) {
-		connsCached.Delete(uid)
-		count := atomic.AddInt64(&currentConnCount, -1)
-		if c != nil {
-			log.Debugf("remove connection table from cache: %v=>%v, current count: %v", c.LocalAddr(), c.RemoteAddr(), count)
+// AcceptConnections transfers accepted sockets to handle. It retries temporary
+// errors with a cancellable backoff and closes the listener on shutdown.
+func AcceptConnections(ctx context.Context, listener net.Listener, handle func(net.Conn)) error {
+	stop := context.AfterFunc(ctx, func() { _ = listener.Close() })
+	defer stop()
+	defer listener.Close()
+	var delay time.Duration
+	var reportedFDExhaustion bool
+	for ctx.Err() == nil {
+		conn, err := listener.Accept()
+		if ctx.Err() != nil {
+			if conn != nil {
+				_ = conn.Close()
+			}
+			return nil
+		}
+		if err == nil {
+			delay = 0
+			reportedFDExhaustion = false
+			handle(conn)
+			continue
+		}
+		if errors.Is(err, net.ErrClosed) {
+			return nil
+		}
+		fdExhausted := errors.Is(err, syscall.EMFILE) || errors.Is(err, syscall.ENFILE)
+		var netErr net.Error
+		if !fdExhausted && !(errors.As(err, &netErr) && netErr.Temporary()) {
+			return fmt.Errorf("accept MITM connections: %w", err)
+		}
+		if fdExhausted && !reportedFDExhaustion {
+			log.Warnf("mitm: file descriptor limit on %v: %v", listener.Addr(), err)
+			reportedFDExhaustion = true
+		}
+		if delay == 0 {
+			delay = 5 * time.Millisecond
+		} else {
+			delay = min(2*delay, time.Second)
+		}
+		timer := time.NewTimer(delay)
+		select {
+		case <-timer.C:
+		case <-ctx.Done():
+			timer.Stop()
+			return nil
 		}
 	}
-
-	go func() {
-		var lastCurrentConnCount int64
-		for {
-			select {
-			case <-statusContext.Done():
-				return
-			default:
-				current := atomic.LoadInt64(&currentConnCount)
-				if current > 0 && lastCurrentConnCount != current {
-					log.Infof("mitm frontend active connections count: %v", current)
-					lastCurrentConnCount = current
-				}
-				time.Sleep(3 * time.Second)
-			}
-		}
-	}()
-
-	go func() {
-		defer func() {
-			count := 0
-			connsCached.Range(func(key, value interface{}) bool {
-				count++
-				connIns, ok := value.(net.Conn)
-				if ok && connIns != nil {
-					log.Infof("closing remote addr: %s", connIns.RemoteAddr())
-					connIns.Close()
-				}
-				return true
-			})
-			if count > 0 {
-				log.Debugf("CONNECTION UNBALANCED: %v", count)
-				log.Debugf("CONNECTION UNBALANCED: %v", count)
-				log.Debugf("CONNECTION UNBALANCED: %v", count)
-				log.Debugf("CONNECTION UNBALANCED: %v", count)
-			}
-		}()
-		for {
-			select {
-			case <-statusContext.Done():
-				log.Info("closing martian proxying...")
-				return
-			default:
-				if p.Closing() {
-					return
-				}
-				time.Sleep(500 * time.Millisecond)
-			}
-		}
-	}()
-	return cacheConns, removeConns
+	return nil
 }
 
-// Serve accepts connections from the listener and handles the requests.
+func logActiveClientConnections(ctx context.Context, clients chan struct{}) {
+	ticker := time.NewTicker(3 * time.Second)
+	defer ticker.Stop()
+	var last int
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			if current := len(clients); current != last {
+				log.Infof("mitm frontend active connections count: %d", current)
+				last = current
+			}
+		}
+	}
+}
+
+// Serve accepts connections from the listener and handles requests.
 func (p *Proxy) Serve(l net.Listener, baseCtx context.Context) error {
 	ctx, cancel := context.WithCancel(baseCtx)
 	defer cancel()
-
 	defer l.Close()
+	stopClosing := context.AfterFunc(p.closeCtx, cancel)
+	defer stopClosing()
 	s5config := NewSocks5Config()
+	s5config.HandshakeTimeout = p.limits.ClientHandshake
+	s5config.S5RequestTimeout = p.limits.ClientHandshake
 
 	host, port, err := utils.ParseStringToHostPort(l.Addr().String())
 	if err != nil {
@@ -126,229 +128,177 @@ func (p *Proxy) Serve(l net.Listener, baseCtx context.Context) error {
 		s5config.DownstreamHTTPProxy = urlIns.String()
 	}
 
-	statusContext, statusCancel := context.WithCancel(ctx)
-	defer statusCancel()
-	cacheConns, removeConns := p.startConnLog(statusContext)
-
-	var delay time.Duration
-
-	log.Infof("(mitm) ready for recv connection from: %v", l.Addr().String())
-
-	incomming := make(chan *WrapperedConn)
-	wg := new(sync.WaitGroup)
-	wg.Add(2)
-	// start listener to start accept connection
+	incoming := make(chan net.Conn)
+	acceptDone := make(chan error, 1)
 	go func() {
-		defer func() {
-			wg.Done()
-			cancel()
-		}()
-		for {
+		acceptDone <- AcceptConnections(ctx, l, func(conn net.Conn) {
 			select {
+			case incoming <- conn:
 			case <-ctx.Done():
-				return
-			default:
+				_ = conn.Close()
 			}
-			conn, err := l.Accept()
-			if err != nil {
-				if nerr, ok := err.(net.Error); ok && nerr.Temporary() {
-					if delay == 0 {
-						delay = 5 * time.Millisecond
-					} else {
-						delay *= 2
-					}
-					if max := time.Second; delay > max {
-						delay = max
-					}
-
-					log.Debugf("mitm: temporary error on accept: %v", err)
-					time.Sleep(delay)
-					continue
-				}
-				log.Errorf("mitm: failed to accept: %v", err)
-				return
-			}
-			// Wrap the accepted connection
-			wrapped := NewWrapperedConnEx(conn, false, nil, true)
-			select {
-			case incomming <- wrapped:
-			case <-ctx.Done():
-				conn.Close()
-				return
-			}
-		}
+		})
 	}()
-	go func() {
-		defer wg.Done()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case wrappedConn, ok := <-p.extraIncomingConnCh:
-				if !ok {
-					return
-				}
-				select {
-				case incomming <- wrappedConn:
-				case <-ctx.Done():
-					wrappedConn.Close()
-					return
-				}
-			}
-		}
-	}()
-	defer wg.Wait()
+	log.Infof("(mitm) ready for recv connection from: %v", l.Addr())
 
+	clients := make(chan struct{}, p.limits.MaxClients)
+	go logActiveClientConnections(ctx, clients)
+	extra := p.extraIncomingConnCh
 	for {
-		if p.Closing() {
-			l.Close()
-			return nil
-		}
-
-		var wrappedConn *WrapperedConn
+		var wrapped *WrapperedConn
 		select {
 		case <-ctx.Done():
-			log.Info("closing martian proxying...")
-			l.Close()
 			return nil
-		case rawConn, ok := <-incomming:
+		case err := <-acceptDone:
+			return err
+		case conn := <-incoming:
+			wrapped = NewWrapperedConnEx(conn, false, nil, true)
+		case conn, ok := <-extra:
 			if !ok {
-				return utils.Errorf("incomming channel closed")
+				extra = nil
+				continue
 			}
-			wrappedConn = rawConn
+			wrapped = conn
 		}
-
-		if wrappedConn == nil || wrappedConn.Conn == nil {
+		if wrapped == nil || wrapped.Conn == nil {
+			continue
+		}
+		select {
+		case clients <- struct{}{}:
+		default:
+			_ = wrapped.Close()
 			continue
 		}
 
-		conn := wrappedConn.Conn
-
-		// generate ksuid
-		uid := ksuid.New().String()
-
-		nosigpipe.IgnoreSIGPIPE(conn)
-		select {
-		case <-ctx.Done():
-			conn.Close()
-			log.Info("closing martian proxying...")
-			l.Close()
+		p.connsMu.Lock()
+		if p.Closing() || ctx.Err() != nil {
+			p.connsMu.Unlock()
+			_ = wrapped.Close()
+			<-clients
 			return nil
-		default:
-			cacheConns(uid, conn)
 		}
-		delay = 0
-
-		log.Debugf("mitm: accepted connection from %s", conn.RemoteAddr())
-		go func(uidStr string, originConn net.Conn, wrapped *WrapperedConn) {
-			subCtx, cancel := context.WithCancel(ctx)
-			defer cancel()
-			defer func() {
-				if err := recover(); err != nil {
-					log.Errorf("handle mitm proxy loop failed: %s", err)
-					utils.PrintCurrentGoroutineRuntimeStack()
-				}
-				if originConn != nil {
-					originConn.Close()
-				}
-			}()
-			defer removeConns(uidStr, originConn)
-
-			// Transparently injected connections (for example MITMv2's TUN
-			// input) already carry their original upstream target. They are not
-			// frontend proxy connections and must never be interpreted as a
-			// SOCKS5 greeting merely because their payload starts with 0x05.
-			originalDestination := ""
-			if wrapped != nil {
-				originalDestination = wrapped.GetOriginalDestination()
-			}
-			if originalDestination != "" {
-				targetHost, targetPort, err := utils.ParseStringToHostPort(originalDestination)
-				if err != nil {
-					log.Errorf("parse transparent connection target %q failed: %v", originalDestination, err)
-					return
-				}
-				if targetHost == "" || targetPort <= 0 {
-					log.Errorf("transparent connection target %q is invalid", originalDestination)
-					return
-				}
-
-				handledConnection, protocol, err := detectTunnelPayloadProtocol(originConn)
-				if err != nil {
-					log.Errorf("detect transparent connection protocol failed: %s", err)
-					return
-				}
-				if protocol == tunnelPayloadProtocolUnknown {
-					if err := p.handleRawTunnel(subCtx, handledConnection, targetHost, targetPort, wrapped.GetStrongHostLocalAddr()); err != nil {
-						log.Errorf("forward transparent raw tunnel failed: %s", err)
-					}
-					return
-				}
-
-				proxyContext, err := CreateProxyHandleContext(subCtx, handledConnection)
-				if err != nil {
-					log.Error(err)
-					return
-				}
-				defer releaseProxyHandleContext(proxyContext)
-				applyWrapperToSession(proxyContext.Session(), wrapped)
-				sessionBindConnectTo(proxyContext.Session(), PROTO_TUNNEL, targetHost, targetPort)
-				p.handleLoop(protocol == tunnelPayloadProtocolTLS, handledConnection, proxyContext)
-				return
-			}
-
-			handledConnection, isS5, firstByte, err := IsSocks5HandleShake(originConn)
-			if err != nil {
-				log.Errorf("check socks5 handle shake failed: %s", err)
-				return
-			}
-			isTls := firstByte == 0x16
-			proxyContext, err := CreateProxyHandleContext(subCtx, handledConnection)
-			if err != nil {
-				log.Error(err)
-				return
-			}
-			defer func() {
-				releaseProxyHandleContext(proxyContext)
-			}()
-
-			// Apply metaInfo and strongHostMode from wrapperedConn to session.
-			applyWrapperToSession(proxyContext.Session(), wrapped)
-
-			if isS5 {
-				dstHost, dstPort, err := s5config.ServerConnect(handledConnection)
-				if err != nil {
-					log.Errorf("server s5 connect failed: %s", err)
-					return
-				}
-				strongHostLocalAddr := strongHostLocalAddrFromCtx(proxyContext)
-				releaseProxyHandleContext(proxyContext)
-				proxyContext = nil
-				var protocol tunnelPayloadProtocol
-				handledConnection, protocol, err = detectTunnelPayloadProtocol(handledConnection)
-				if err != nil {
-					log.Errorf("detect socks5 tunnel protocol failed: %s", err)
-					return
-				}
-				if protocol == tunnelPayloadProtocolUnknown {
-					if err := p.handleRawTunnel(subCtx, handledConnection, dstHost, dstPort, strongHostLocalAddr); err != nil {
-						log.Errorf("forward socks5 raw tunnel failed: %s", err)
-					}
-					return
-				}
-				isTls = protocol == tunnelPayloadProtocolTLS
-				proxyContext, err = CreateProxyHandleContext(subCtx, handledConnection)
-				if err != nil {
-					log.Error(err)
-					return
-				}
-				// Re-apply metadata after recreating the SOCKS5 context.
-				applyWrapperToSession(proxyContext.Session(), wrapped)
-				sessionBindConnectTo(proxyContext.Session(), PROTO_S5, dstHost, dstPort)
-			}
-			p.handleLoop(isTls, handledConnection, proxyContext)
-		}(uid, conn, wrappedConn)
+		p.conns.Add(1)
+		p.connsMu.Unlock()
+		go func(conn *WrapperedConn) {
+			defer p.conns.Done()
+			defer func() { <-clients }()
+			p.serveClientConn(ctx, conn, s5config)
+		}(wrapped)
 	}
+}
+
+func (p *Proxy) serveClientConn(ctx context.Context, wrapped *WrapperedConn, s5config *S5Config) {
+	originConn := wrapped.Conn
+	connCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	defer originConn.Close()
+	stopClosing := context.AfterFunc(connCtx, func() { _ = originConn.Close() })
+	defer stopClosing()
+	defer func() {
+		if err := recover(); err != nil {
+			log.Errorf("handle mitm proxy loop failed: %v", err)
+			utils.PrintCurrentGoroutineRuntimeStack()
+		}
+	}()
+	nosigpipe.IgnoreSIGPIPE(originConn)
+
+	// Transparently injected connections (for example MITMv2's TUN
+	// input) already carry their original upstream target. They are not
+	// frontend proxy connections and must never be interpreted as a
+	// SOCKS5 greeting merely because their payload starts with 0x05.
+	originalDestination := ""
+	if wrapped != nil {
+		originalDestination = wrapped.GetOriginalDestination()
+	}
+	if originalDestination != "" {
+		targetHost, targetPort, err := utils.ParseStringToHostPort(originalDestination)
+		if err != nil {
+			log.Errorf("parse transparent connection target %q failed: %v", originalDestination, err)
+			return
+		}
+		if targetHost == "" || targetPort <= 0 {
+			log.Errorf("transparent connection target %q is invalid", originalDestination)
+			return
+		}
+
+		handledConnection, protocol, err := p.detectTunnelProtocol(originConn)
+		if err != nil {
+			log.Errorf("detect transparent connection protocol failed: %s", err)
+			return
+		}
+		if protocol == tunnelPayloadProtocolUnknown {
+			if err := p.handleRawTunnel(connCtx, handledConnection, targetHost, targetPort, wrapped.GetStrongHostLocalAddr()); err != nil {
+				log.Errorf("forward transparent raw tunnel failed: %s", err)
+			}
+			return
+		}
+
+		proxyContext, err := CreateProxyHandleContext(connCtx, handledConnection)
+		if err != nil {
+			log.Error(err)
+			return
+		}
+		defer releaseProxyHandleContext(proxyContext)
+		applyWrapperToSession(proxyContext.Session(), wrapped)
+		sessionBindConnectTo(proxyContext.Session(), PROTO_TUNNEL, targetHost, targetPort)
+		p.handleLoop(connCtx, protocol == tunnelPayloadProtocolTLS, handledConnection, proxyContext)
+		return
+	}
+
+	if err := originConn.SetReadDeadline(time.Now().Add(p.limits.ClientHandshake)); err != nil {
+		return
+	}
+	handledConnection, isS5, firstByte, err := IsSocks5HandleShake(originConn)
+	_ = originConn.SetReadDeadline(time.Time{})
+	if err != nil {
+		log.Debugf("mitm: initial client protocol check failed: %v", err)
+		return
+	}
+	isTls := firstByte == 0x16
+	proxyContext, err := CreateProxyHandleContext(connCtx, handledConnection)
+	if err != nil {
+		log.Error(err)
+		return
+	}
+	defer func() {
+		releaseProxyHandleContext(proxyContext)
+	}()
+
+	// Apply metaInfo and strongHostMode from wrapperedConn to session.
+	applyWrapperToSession(proxyContext.Session(), wrapped)
+
+	if isS5 {
+		dstHost, dstPort, err := s5config.ServerConnect(handledConnection)
+		if err != nil {
+			log.Errorf("server s5 connect failed: %s", err)
+			return
+		}
+		strongHostLocalAddr := strongHostLocalAddrFromCtx(proxyContext)
+		releaseProxyHandleContext(proxyContext)
+		proxyContext = nil
+		var protocol tunnelPayloadProtocol
+		handledConnection, protocol, err = p.detectTunnelProtocol(handledConnection)
+		if err != nil {
+			log.Errorf("detect socks5 tunnel protocol failed: %s", err)
+			return
+		}
+		if protocol == tunnelPayloadProtocolUnknown {
+			if err := p.handleRawTunnel(connCtx, handledConnection, dstHost, dstPort, strongHostLocalAddr); err != nil {
+				log.Errorf("forward socks5 raw tunnel failed: %s", err)
+			}
+			return
+		}
+		isTls = protocol == tunnelPayloadProtocolTLS
+		proxyContext, err = CreateProxyHandleContext(connCtx, handledConnection)
+		if err != nil {
+			log.Error(err)
+			return
+		}
+		// Re-apply metadata after recreating the SOCKS5 context.
+		applyWrapperToSession(proxyContext.Session(), wrapped)
+		sessionBindConnectTo(proxyContext.Session(), PROTO_S5, dstHost, dstPort)
+	}
+	p.handleLoop(connCtx, isTls, handledConnection, proxyContext)
 }
 
 func applyWrapperToSession(session *Session, wrapped *WrapperedConn) {
@@ -405,97 +355,39 @@ func GetDialDetectionAddr(ctx *Context, conn net.Conn) string {
 	return utils.HostPort(connectedHost, connectedPort)
 }
 
-func (p *Proxy) handleLoop(isTLSConn bool, conn net.Conn, ctx *Context) {
-	if conn == nil {
-		return
-	}
-
-	p.connsMu.Lock()
-	if p.Closing() { // protect closing,avoid add after close
-		return
-	}
-	p.conns.Add(1)
-	p.connsMu.Unlock()
-
-	defer p.conns.Done()
-	defer func() {
-		if conn != nil {
-			conn.Close()
-		}
-	}()
-
-	defer func() {
-		if err := recover(); err != nil {
-			log.Errorf("handle proxy loop failed: %s", err)
-			utils.PrintCurrentGoroutineRuntimeStack()
-		}
-	}()
-	s := ctx.Session()
-	brw := s.brw
-
-	/* TLS */
-	if isTLSConn { // for extra conn and socks5 connect tls
-		s.MarkSecure()
-		s.Set(httpctx.REQUEST_CONTEXT_ConnectToHTTPS, true)
-		var serverUseH2 bool
-		if p.http2 {
-			// Decide the client-facing ALPN without blocking on the origin:
-			// a slow/bot-mitigated origin must never stall the client's TLS
-			// handshake. The origin h2 probe runs in the background.
-			serverUseH2 = p.offerH2ToClient(GetDialDetectionAddr(ctx, conn), strongHostLocalAddrFromCtx(ctx))
-		}
-		tlsConn, useH2, err := p.TLSHandshake(utils.TimeoutContextSeconds(5), conn, serverUseH2, GetDialDetectionAddr(ctx, conn))
+func (p *Proxy) handleLoop(connCtx context.Context, isTLSConn bool, conn net.Conn, ctx *Context) {
+	session := ctx.Session()
+	brw := session.brw
+	if isTLSConn {
+		session.MarkSecure()
+		session.Set(httpctx.REQUEST_CONTEXT_ConnectToHTTPS, true)
+		serverUseH2 := p.offerH2ToClient(GetDialDetectionAddr(ctx, conn))
+		tlsConn, useH2, err := p.TLSHandshake(connCtx, conn, serverUseH2, GetDialDetectionAddr(ctx, conn))
 		if err != nil {
-			log.Errorf("tls handshake faile:%v", err)
+			log.Debugf("MITM client TLS handshake: %v", err)
 			return
 		}
 		if useH2 {
-			err := p.proxyH2(p.closing, tlsConn, nil, ctx)
-			if err != nil {
-				log.Errorf("mitm proxy h2 failed: %v", err)
+			if err := p.proxyH2(connCtx, tlsConn, nil, ctx); err != nil {
+				log.Debugf("mitm proxy h2: %v", err)
 			}
 			return
 		}
-		brw.Writer.Reset(tlsConn)
 		brw.Reader.Reset(tlsConn)
-		conn = tlsConn
+		session.setConn(tlsConn, brw)
 	}
+	brw.Writer.Reset(&utils.WriteTimeoutConn{Conn: session.conn, Timeout: p.limits.ClientRequestIO})
 
-	/* handle cleaning proxy! */
-
-	timerInterval := time.Second * 10
-	var timer *time.Timer
-	for {
-		conn.SetDeadline(time.Time{})
-		log.Debugf("waiting conn: %v", conn.RemoteAddr())
-		err := p.handle(ctx, timer, conn, brw, "")
-		// A hijacked connection is owned by the hijacker (for example the
-		// WebSocket frame tunnel). Do not start another HTTP request reader on
-		// the same bufio.Reader while that tunnel is still consuming frames.
-		if ctx.Session().Hijacked() {
+	for connCtx.Err() == nil {
+		err := p.handle(connCtx, ctx, session.conn, brw, "")
+		if session.Hijacked() || err != nil {
 			return
-		}
-		if timer == nil {
-			timer = time.AfterFunc(timerInterval, func() {
-				conn.Close()
-			})
-		} else {
-			timer.Reset(timerInterval)
-		}
-
-		if err != nil {
-			if isCloseable(err) {
-				log.Debugf("closing conn(%v): %v", err, conn.RemoteAddr())
-				return
-			} else {
-				log.Infof("continue read conn: %v with err: %v", conn.RemoteAddr(), err)
-			}
 		}
 	}
 }
 
 // handleConnectionTunnel handles a CONNECT request.
-func (p *Proxy) handleConnectionTunnel(req *http.Request, timer *time.Timer, conn net.Conn, ctx *Context, session *Session, brw *bufio.ReadWriter, connectedTo string) error {
+func (p *Proxy) handleConnectionTunnel(req *http.Request, conn net.Conn, ctx *Context, session *Session, brw *bufio.ReadWriter, connectedTo string) error {
 	var err error
 
 	httpctx.SetRequestViaCONNECT(req, true)
@@ -535,18 +427,22 @@ func (p *Proxy) handleConnectionTunnel(req *http.Request, timer *time.Timer, con
 		log.Debugf("mitm: connection hijacked by response modifier")
 		return nil
 	}
-	err = utils.WriteHTTPResponse(res, true, brw)
-	if err != nil {
-		log.Errorf("CONNECT Request: got error while writing response back to client: %v", err)
+	if err := utils.WriteHTTPResponse(res, true, brw); err != nil {
+		return err
 	}
 	if err := brw.Flush(); err != nil {
-		log.Errorf("CONNECT Request: got error while flushing response back to client: %v", err)
+		return err
 	}
 
-	log.Debugf("mitm: completed MITM for connection: %s", req.Host)
-
+	// The HTTP parser may have read ahead into the tunnel. Transfer those
+	// bytes before resetting the reader to the inner connection.
+	if buffered := brw.Reader.Buffered(); buffered > 0 {
+		prefix, _ := brw.Reader.Peek(buffered)
+		conn = utils.NewReplayNetConn(conn, bytes.Clone(prefix))
+		_, _ = brw.Reader.Discard(buffered)
+	}
 	var protocol tunnelPayloadProtocol
-	conn, protocol, err = detectTunnelPayloadProtocol(conn)
+	conn, protocol, err = p.detectTunnelProtocol(conn)
 	if err != nil {
 		return err
 	}
@@ -569,13 +465,7 @@ func (p *Proxy) handleConnectionTunnel(req *http.Request, timer *time.Timer, con
 	if isTLS {
 		session.MarkSecure()
 
-		var serverUseH2 bool
-		if p.http2 {
-			// Decide the client-facing ALPN without blocking on the origin:
-			// a slow/bot-mitigated origin must never stall the client's TLS
-			// handshake. The origin h2 probe runs in the background.
-			serverUseH2 = p.offerH2ToClient(GetDialDetectionAddr(ctx, conn), strongHostLocalAddrFromCtx(ctx))
-		}
+		serverUseH2 := p.offerH2ToClient(GetDialDetectionAddr(ctx, conn))
 
 		// The client-facing certificate must be minted for the CONNECT target:
 		// clients that CONNECT to an IP literal send no SNI (RFC 6066
@@ -590,68 +480,48 @@ func (p *Proxy) handleConnectionTunnel(req *http.Request, timer *time.Timer, con
 
 		// fallback: 最普通的情况，没有任何 http2 支持
 		// do as ordinary https server and use *tls.Conn
-		tlsConn, useH2, err := p.TLSHandshake(utils.TimeoutContextSeconds(5), conn, serverUseH2, certHost)
+		tlsConn, useH2, err := p.TLSHandshake(req.Context(), conn, serverUseH2, certHost)
 		if err != nil {
 			p.mitm.HandshakeErrorCallback(req, err)
 			return utils.Errorf("tls handshake faile:%v", err)
 		}
 		if useH2 {
-			return p.proxyH2(p.closing, tlsConn, nil, ctx)
+			return p.proxyH2(req.Context(), tlsConn, nil, ctx)
 		}
-		brw.Writer.Reset(tlsConn)
+		brw.Writer.Reset(&utils.WriteTimeoutConn{Conn: tlsConn, Timeout: p.limits.ClientRequestIO})
 		brw.Reader.Reset(tlsConn)
-		return p.handle(ctx, timer, tlsConn, brw, connectedTo)
+		session.setConn(tlsConn, brw)
+		return p.handle(req.Context(), ctx, tlsConn, brw, connectedTo)
 	}
 	// -> Client Connection <- is plain HTTP connection
 	// Prepend the previously read data to be read again.
 	brw.Reader.Reset(conn)
-	return p.handle(ctx, timer, conn, brw, connectedTo) // should read next request from client
+	session.setConn(conn, brw)
+	return p.handle(req.Context(), ctx, conn, brw, connectedTo)
 }
 
-func (p *Proxy) handle(ctx *Context, timer *time.Timer, conn net.Conn, brw *bufio.ReadWriter, connectedTo string) error {
-	log.Debugf("mitm: waiting for request: %v", conn.RemoteAddr())
-	defer func() {
-		if err := recover(); err != nil {
-			log.Errorf("handle proxy request panic: %v", err)
-			utils.PrintCurrentGoroutineRuntimeStack()
-		}
-	}()
-
-	var req *http.Request
-	reqc := make(chan *http.Request, 1)
-	errc := make(chan error, 1)
-	go func() {
-		r, err := utils.ReadHTTPRequestFromBufioReaderOnFirstLine(brw.Reader, func(s string) {
-			if timer != nil {
-				timer.Stop()
-			}
-		})
-		if err != nil {
-			errc <- err
-			return
-		}
-
-		if p.forceDisableKeepAlive && r != nil {
-			r.Close = true
-		}
-		if timer != nil {
-			timer.Stop()
-		}
-		reqc <- r
-	}()
-	select {
-	case err := <-errc:
-		if isCloseable(err) {
-			log.Debugf("mitm: connection closed prematurely: %v", err)
-			conn.Close()
-		} else {
-			log.Errorf("mitm: failed to read request: %v", err)
-		}
-		// TODO: TCPConn.WriteClose() to avoid sending an RST to the client.
+func (p *Proxy) handle(connCtx context.Context, ctx *Context, conn net.Conn, brw *bufio.ReadWriter, connectedTo string) error {
+	if err := conn.SetReadDeadline(time.Now().Add(p.limits.ClientRequestIO)); err != nil {
 		return errClose
-	case req = <-reqc:
-	case <-p.closing:
+	}
+	if _, err := brw.Reader.Peek(1); err != nil {
 		return errClose
+	}
+	requestDeadline := time.Now().Add(p.limits.ClientRequestIO)
+	if err := conn.SetReadDeadline(requestDeadline); err != nil {
+		return errClose
+	}
+	req, err := utils.ReadHTTPRequestFromBufioReader(brw.Reader)
+	_ = conn.SetReadDeadline(time.Time{})
+	// The packet parser also accepts some truncated input for offline use.
+	// A live read that expired must release the socket instead of forwarding it.
+	if err != nil || req == nil || connCtx.Err() != nil || !time.Now().Before(requestDeadline) {
+		return errClose
+	}
+	finishRequest := bindRequestLifetime(req, connCtx)
+	defer finishRequest()
+	if p.forceDisableKeepAlive {
+		req.Close = true
 	}
 	defer req.Body.Close()
 
@@ -664,7 +534,7 @@ func (p *Proxy) handle(ctx *Context, timer *time.Timer, conn net.Conn, brw *bufi
 			httpctx.SetProcessName(req, name)
 		}
 	}
-	ctx, err := withSession(session)
+	ctx, err = withSession(session)
 	if err != nil {
 		log.Errorf("mitm: failed to build new context: %v", err)
 		return err
@@ -725,11 +595,11 @@ func (p *Proxy) handle(ctx *Context, timer *time.Timer, conn net.Conn, brw *bufi
 		log.Debugf("mitm: set IsStrongHostMode in httpctx for request from extraIncomingConn: %v", req.URL)
 	}
 
-	return p.handleProxyAuth(conn, req, timer, ctx) // mitm mode should process proxy proto
+	return p.handleProxyAuth(conn, req, ctx) // mitm mode should process proxy proto
 }
 
 // handleProxyAuth handles proxy authentication.
-func (p *Proxy) handleProxyAuth(conn net.Conn, req *http.Request, timer *time.Timer, ctx *Context) error {
+func (p *Proxy) handleProxyAuth(conn net.Conn, req *http.Request, ctx *Context) error {
 	session := ctx.Session()
 	brw := session.brw
 	needAuth := (p.proxyUsername != "" || p.proxyPassword != "") && !ctx.GetSessionBoolValue(AUTH_FINISH)
@@ -853,7 +723,7 @@ func (p *Proxy) handleProxyAuth(conn net.Conn, req *http.Request, timer *time.Ti
 		return err
 	}
 	if req.Method == "CONNECT" { // handle connect request
-		return p.handleConnectionTunnel(req, timer, conn, ctx, session, brw, connectedTo)
+		return p.handleConnectionTunnel(req, conn, ctx, session, brw, connectedTo)
 	}
 	return p.handleRequest(conn, req, ctx)
 }
@@ -905,16 +775,18 @@ func (p *Proxy) handleRequest(conn net.Conn, req *http.Request, ctx *Context) er
 	defer stopWatchingDownstream()
 	res, err := p.doHTTPRequest(ctx, req)
 	if (err != nil && err != io.EOF) || res == nil {
-		if p.disableBuiltinPage {
+		if netx.IsTCPConnectionLimit(err) {
+			res = proxyutil.NewResponse(http.StatusServiceUnavailable, strings.NewReader(err.Error()), req)
+		} else if p.disableBuiltinPage {
 			res = proxyutil.NewResponse(502, nil, req)
 			res.Status = "502 Proxy Error"
-		} else if strings.Contains(err.Error(), "no such host") {
+		} else if err != nil && strings.Contains(err.Error(), "no such host") {
 			httpctx.SetContextValueInfoFromRequest(req, httpctx.RESPONSE_CONTEXT_NOLOG, true)
 			res = proxyutil.NewResponse(200, strings.NewReader(proxyutil.GetPrettyErrorRsp(fmt.Sprintf("Unknown host: %s", req.Host))), req)
 		} else {
 			log.Debugf("mitm: failed to round trip: %v", err)
 			friendlyErr := friendlyProxyError(err)
-			body := proxyutil.GetPrettyErrorRsp(fmt.Sprintf("Proxy Error: %s", friendlyErr.Error()))
+			body := proxyutil.GetPrettyErrorRsp(fmt.Sprintf("Proxy Error: %v", friendlyErr))
 			res = proxyutil.NewResponse(502, strings.NewReader(body), req)
 			res.Status = "502 Proxy Error"
 			proxyutil.Warning(res.Header, friendlyErr)
@@ -1143,6 +1015,14 @@ func watchHTTPDownstreamDisconnect(conn net.Conn, reader *bufio.Reader, cancelRe
 // (RFC 6066 section 3), so without the real target the generated certificate
 // can only be minted for a guessed host and the client rejects it.
 func (p *Proxy) TLSHandshake(ctx context.Context, conn net.Conn, serverUseH2 bool, upstreamHosts ...string) (net.Conn, bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, p.limits.ClientHandshake)
+	defer cancel()
+	deadline, _ := ctx.Deadline()
+	if err := conn.SetDeadline(deadline); err != nil {
+		return nil, false, err
+	}
+	defer conn.SetDeadline(time.Time{})
+
 	fallbackHost := ""
 	for _, candidate := range upstreamHosts {
 		if host := utils.ExtractHost(strings.TrimSpace(candidate)); host != "" {

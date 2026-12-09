@@ -8,9 +8,9 @@ import (
 	"strings"
 	"time"
 
-	utls "github.com/yaklang/yaklang/common/third_party/utls"
 	"github.com/yaklang/yaklang/common/gmsm/gmtls"
 	"github.com/yaklang/yaklang/common/log"
+	utls "github.com/yaklang/yaklang/common/third_party/utls"
 	"github.com/yaklang/yaklang/common/utils"
 )
 
@@ -184,13 +184,16 @@ func dialTLSWithRetry(
 	baseConfig.GMSupport = nil
 
 	startUpgrade := time.Now()
-	tlsConn, err := upgradeToTLSConnectionWithTimeout(baseConn, sni, baseConfig, tlsTimeout, clientHelloSpec, clientHelloProfile, config.TLSNextProto...)
+	tlsConn, err := upgradeToTLSConnectionWithTimeout(config.Context, baseConn, sni, baseConfig, tlsTimeout, clientHelloSpec, clientHelloProfile, config.TLSNextProto...)
 	handshakeDuration := time.Since(startUpgrade)
 	totalHandshakeDuration += handshakeDuration
 	if err == nil {
 		return tlsConn, totalHandshakeDuration, nil
 	}
 	_ = baseConn.Close()
+	if config.Context != nil && config.Context.Err() != nil {
+		return nil, totalHandshakeDuration, config.Context.Err()
+	}
 	kind, retryable, suggestion := classifyTLSError(err)
 	attempts = append(attempts, tlsRetryAttempt{
 		name:       fmt.Sprintf("%s-baseline", strategy),
@@ -222,6 +225,9 @@ func dialTLSWithRetry(
 
 		conn, err := dialPlainTCPConnWithRetry(target, config)
 		if err != nil {
+			if IsTCPConnectionLimit(err) || (config.Context != nil && config.Context.Err() != nil) {
+				return nil, totalHandshakeDuration, err
+			}
 			attempts = append(attempts, tlsRetryAttempt{
 				name:       candidate.name,
 				reason:     candidate.reason,
@@ -238,7 +244,7 @@ func dialTLSWithRetry(
 		}
 
 		startUpgrade := time.Now()
-		tlsConn, err = upgradeToTLSConnectionWithTimeout(conn, candidate.sni, tempTlsConfig, tlsTimeout, candidate.spec, candidate.profile, candidate.nextProtos...)
+		tlsConn, err = upgradeToTLSConnectionWithTimeout(config.Context, conn, candidate.sni, tempTlsConfig, tlsTimeout, candidate.spec, candidate.profile, candidate.nextProtos...)
 		handshakeDuration = time.Since(startUpgrade)
 		totalHandshakeDuration += handshakeDuration
 		attempt := tlsRetryAttempt{
@@ -254,6 +260,9 @@ func dialTLSWithRetry(
 			return tlsConn, totalHandshakeDuration, nil
 		}
 		_ = conn.Close()
+		if config.Context != nil && config.Context.Err() != nil {
+			return nil, totalHandshakeDuration, config.Context.Err()
+		}
 	}
 
 	return nil, totalHandshakeDuration, &tlsRetryError{target: target, kind: kind, attempts: attempts, suggestion: suggestion}

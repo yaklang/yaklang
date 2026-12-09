@@ -188,7 +188,8 @@ func (w *WebSocketModifier) ModifyRequest(req *http.Request) (retErr error) {
 		}
 	}()
 
-	ctx := minimartian.NewContext(req, w.ProxyGetter())
+	proxy := w.ProxyGetter()
+	ctx := minimartian.NewContext(req, proxy)
 	if ctx == nil {
 		return nil
 	}
@@ -204,6 +205,11 @@ func (w *WebSocketModifier) ModifyRequest(req *http.Request) (retErr error) {
 		return err
 	}
 	defer localConn.Close()
+	tunnelCtx, cancelTunnel := context.WithCancel(req.Context())
+	defer cancelTunnel()
+	*req = *req.WithContext(tunnelCtx)
+	stopWatchingDownstream := ctx.Session().WatchDownstreamDisconnect(cancelTunnel)
+	defer stopWatchingDownstream()
 
 	log.Infof("websocket tunnel id=%d starting target=%s downstream=%v", tunnelID, target, localConn.RemoteAddr())
 
@@ -370,6 +376,8 @@ func (w *WebSocketModifier) ModifyRequest(req *http.Request) (retErr error) {
 		lowhttp.WithWebsocketPort(port),
 		lowhttp.WithWebsocketProxy(w.ProxyStr...),
 		lowhttp.WithWebsocketTLS(isTLS),
+		lowhttp.WithWebsocketWithContext(tunnelCtx),
+		lowhttp.WithWebsocketDialer(proxy.DialWebSocket),
 		lowhttp.WithWebsocketStrictMode(true),
 		lowhttp.WithWebsocketDisableReassembly(!isHijack), // if transparent mode, disable reassembly
 		lowhttp.WithWebsocketHandshakeTimingsHandler(func(timings lowhttp.WebsocketHandshakeTimings) {
@@ -457,6 +465,10 @@ func (w *WebSocketModifier) ModifyRequest(req *http.Request) (retErr error) {
 		return nil
 	}
 	if err != nil {
+		if netx.IsTCPConnectionLimit(err) {
+			_, _ = brw.WriteString("HTTP/1.1 503 Service Unavailable\r\nConnection: close\r\nContent-Length: 0\r\n\r\n")
+			_ = brw.Flush()
+		}
 		return err
 	}
 	if downstreamUpgradeWriteErr != nil {
@@ -480,6 +492,7 @@ func (w *WebSocketModifier) ModifyRequest(req *http.Request) (retErr error) {
 		clientFrameReader,
 		clientFrameWriter,
 		toServer.Extensions,
+		lowhttp.WithWebsocketWithContext(tunnelCtx),
 		lowhttp.WithWebsocketServerMode(true),
 		lowhttp.WithWebsocketStrictMode(true),
 		lowhttp.WithWebsocketDisableReassembly(!isHijack),
@@ -487,6 +500,7 @@ func (w *WebSocketModifier) ModifyRequest(req *http.Request) (retErr error) {
 	)
 
 	observer.Phase(httpctx.WebsocketOnline)
+	stopWatchingDownstream()
 	toServer.Start()
 	toClient.Start()
 
@@ -504,6 +518,7 @@ func (w *WebSocketModifier) ModifyRequest(req *http.Request) (retErr error) {
 		terminalErr = downstreamTerminalErr
 	}
 	observer.Notify(httpctx.UpstreamEvent{Phase: httpctx.WebsocketClosed, Err: terminalErr})
+	cancelTunnel()
 	toServer.Close()
 	toClient.Close()
 

@@ -46,17 +46,81 @@ func candidateAddrs(ctx context.Context, host string, config *dialXConfig) []str
 }
 
 func dialOneTCP(ctx context.Context, dialTarget string, timeout time.Duration, config *dialXConfig, localAddr *net.TCPAddr) (net.Conn, error) {
-	if config.Dialer != nil {
-		return config.Dialer(timeout, dialTarget)
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
-	if localAddr != nil {
-		dialer := &net.Dialer{
-			Timeout:   timeout,
-			LocalAddr: localAddr,
+	var release func()
+	if config.tcpLimiter != nil {
+		var err error
+		release, err = config.tcpLimiter.reserveSocket(config.limitTarget)
+		if err != nil {
+			return nil, err
 		}
-		return dialer.DialContext(ctx, "tcp", dialTarget)
 	}
-	return (&net.Dialer{Timeout: timeout}).DialContext(ctx, "tcp", dialTarget)
+	dial := func() (net.Conn, error) {
+		var conn net.Conn
+		var err error
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			err = ctxErr
+		} else if config.Dialer != nil {
+			conn, err = config.Dialer(timeout, dialTarget)
+		} else {
+			dialer := net.Dialer{Timeout: timeout}
+			if localAddr != nil {
+				dialer.LocalAddr = localAddr
+			}
+			conn, err = dialer.DialContext(ctx, "tcp", dialTarget)
+		}
+		if err == nil && conn != nil {
+			if release != nil {
+				conn = &countedTCPConn{Conn: conn, release: release}
+			}
+			return conn, nil
+		}
+		if conn != nil {
+			_ = conn.Close()
+		}
+		if release != nil {
+			release()
+		}
+		if err == nil {
+			err = errors.New("dial returned a nil connection")
+		}
+		return nil, err
+	}
+	if config.Dialer == nil || ctx.Done() == nil {
+		return dial()
+	}
+
+	// Legacy callbacks cannot be interrupted. Keep their socket reservation
+	// owned by the callback until it returns, and close any late connection.
+	type result struct {
+		conn net.Conn
+		err  error
+	}
+	results := make(chan result)
+	go func() {
+		conn, err := dial()
+		select {
+		case results <- result{conn, err}:
+		case <-ctx.Done():
+			if conn != nil {
+				_ = conn.Close()
+			}
+		}
+	}()
+	select {
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	case res := <-results:
+		if err := ctx.Err(); err != nil {
+			if res.conn != nil {
+				_ = res.conn.Close()
+			}
+			return nil, err
+		}
+		return res.conn, res.err
+	}
 }
 
 // interleaveTCPAddrs preserves each family's order while giving the other
@@ -107,6 +171,28 @@ func dialTCPAddrs(ctx context.Context, ips []string, port string, config *dialXC
 	}
 	dialCtx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
+	addresses := interleaveTCPAddrs(ips)
+	if limit := config.tcpLimiter; limit != nil && (limit.total == 1 || limit.perTarget == 1) {
+		// With one available socket per dial, share the remaining deadline
+		// across sequential addresses so a slow address cannot hide another
+		// address that would have won the normal parallel dial.
+		deadline, _ := dialCtx.Deadline()
+		var errs error
+		for i, ip := range addresses {
+			attemptTimeout := time.Until(deadline) / time.Duration(len(addresses)-i)
+			attemptCtx, stopAttempt := context.WithTimeout(dialCtx, attemptTimeout)
+			conn, err := dialOneTCP(attemptCtx, utils.HostPort(ip, port), attemptTimeout, config, localAddr)
+			stopAttempt()
+			if conn != nil || IsTCPConnectionLimit(err) {
+				return conn, err
+			}
+			if err := dialCtx.Err(); err != nil {
+				return nil, err
+			}
+			errs = utils.JoinErrors(errs, err)
+		}
+		return nil, errs
+	}
 
 	type dialResult struct {
 		conn net.Conn
@@ -116,7 +202,7 @@ func dialTCPAddrs(ctx context.Context, ips []string, port string, config *dialXC
 	// receiver. Once it returns, cancellation makes every late dial close its
 	// own connection; the caller never waits for an uninterruptible dialer.
 	ch := make(chan dialResult)
-	for i, ip := range interleaveTCPAddrs(ips) {
+	for i, ip := range addresses {
 		delay := time.Duration(i) * 250 * time.Millisecond
 		go func(ip string) {
 			if delay > 0 {
@@ -129,13 +215,6 @@ func dialTCPAddrs(ctx context.Context, ips []string, port string, config *dialXC
 				}
 			}
 			conn, err := dialOneTCP(dialCtx, utils.HostPort(ip, port), timeout, config, localAddr)
-			if err == nil && conn == nil {
-				err = utils.Error("dial returned a nil connection")
-			}
-			if err != nil && conn != nil {
-				_ = conn.Close()
-				conn = nil
-			}
 			select {
 			case ch <- dialResult{conn: conn, err: err}:
 			case <-dialCtx.Done():
@@ -167,10 +246,6 @@ func dialPlainTCPConnWithRetry(target string, config *dialXConfig) (retConn net.
 	ctx := config.Context
 	if ctx == nil {
 		ctx = context.Background()
-	} else {
-		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeout(ctx, config.Timeout)
-		defer cancel()
 	}
 	waitRetry := func(delay time.Duration) error {
 		timer := time.NewTimer(delay)
@@ -200,41 +275,16 @@ func dialPlainTCPConnWithRetry(target string, config *dialXConfig) (retConn net.
 		retryMax = config.TimeoutRetryMax
 	}
 
-	// do first as zero
-	var timeoutRetryCount int64 = -1
-	addTimeoutRetry := func() {
-		atomic.AddInt64(&timeoutRetryCount, 1)
-	}
-
-	var refuseErrorRetryCount int64 = -1
-	addRefuseErrorRetry := func() {
-		atomic.AddInt64(&refuseErrorRetryCount, 1)
-	}
+	var timeoutRetries, refusedRetries int64
 
 	minWait, maxWait := config.TimeoutRetryMinWait, config.TimeoutRetryMaxWait
 	if minWait > maxWait {
 		minWait, maxWait = maxWait, minWait
 	}
 
-	var lastError error
 RETRY:
 	if err := ctx.Err(); err != nil {
 		return nil, err
-	}
-	if timeoutRetryCount > retryMax || refuseErrorRetryCount > retryMax {
-		if retryMax > 0 {
-			// 保留底层错误（connection refused / no route 等）：
-			// 上层（如爆破的目标不可达判定）依赖错误字符串分类，
-			// 丢弃 cause 会导致 refused 被误判为普通失败。
-			if lastError != nil {
-				return nil, fmt.Errorf("timeout retry(%v) or refuse retry(%v) > max(%v): %w", timeoutRetryCount, refuseErrorRetryCount, retryMax, lastError)
-			}
-			return nil, fmt.Errorf("timeout retry(%v) or refuse retry(%v) > max(%v)", timeoutRetryCount, refuseErrorRetryCount, retryMax)
-		}
-		if lastError != nil {
-			return nil, lastError
-		}
-		return nil, fmt.Errorf("i/o timeout for %v", target)
 	}
 
 	// handle plain
@@ -329,22 +379,23 @@ RETRY:
 				log.Infof("strong host mode dial failed target [%s] |strong host [%s] |failed reason [%s]", target, localAddr, err.Error())
 			}
 
-			lastError = err
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
 			var opError *net.OpError
-			switch {
-			case errors.As(err, &opError):
-				if opError.Timeout() && config.EnableTimeoutRetry {
-					if err := waitRetry(utils.JitterBackoff(minWait, maxWait, int(timeoutRetryCount+1))); err != nil {
+			if errors.As(err, &opError) {
+				if opError.Timeout() && config.EnableTimeoutRetry && timeoutRetries < retryMax {
+					if err := waitRetry(utils.JitterBackoff(minWait, maxWait, int(timeoutRetries))); err != nil {
 						return nil, err
 					}
-					addTimeoutRetry()
+					timeoutRetries++
 					goto RETRY
 				}
-				if strings.Contains(opError.Error(), "refused") {
-					if err := waitRetry(utils.JitterBackoff(minWait, maxWait, int(timeoutRetryCount+1))); err != nil {
+				if strings.Contains(opError.Error(), "refused") && refusedRetries < retryMax {
+					if err := waitRetry(utils.JitterBackoff(minWait, maxWait, int(refusedRetries))); err != nil {
 						return nil, err
 					}
-					addRefuseErrorRetry()
+					refusedRetries++
 					goto RETRY
 				}
 			}
@@ -377,24 +428,20 @@ RETRY:
 	for _, proxy := range config.Proxy {
 		conn, err := connectForceProxy(ctx, proxyTarget, proxy, config)
 		if err != nil {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+			if IsTCPConnectionLimit(err) {
+				return nil, err
+			}
 			log.Errorf("proxy conn failed: %s", err)
-			lastError = err
 			var opError *net.OpError
-			switch {
-			case errors.As(err, &opError):
-				if opError.Timeout() && config.EnableTimeoutRetry {
-					time.Sleep(utils.JitterBackoff(minWait, maxWait, int(timeoutRetryCount+1)))
-					addTimeoutRetry()
-					goto RETRY
+			if errors.As(err, &opError) && opError.Timeout() && config.EnableTimeoutRetry && timeoutRetries < retryMax {
+				if err := waitRetry(utils.JitterBackoff(minWait, maxWait, int(timeoutRetries))); err != nil {
+					return nil, err
 				}
-				// 代理 connection refused：该代理明确不可用，直接跳到
-				// 池中下一个代理。历史上此处 goto RETRY 从头重试同一
-				// 坏代理——仅因重试超限错误曾被包装成非 OpError 字符串
-				// 而碰巧落入 continue 分支；错误携带 cause 后该缺陷即
-				// 显现（MITM 下游代理池永远回退不到健康代理）。
-				if strings.Contains(opError.Error(), "refused") {
-					addRefuseErrorRetry()
-				}
+				timeoutRetries++
+				goto RETRY
 			}
 			errs = utils.JoinErrors(errs, err)
 			continue
@@ -431,6 +478,25 @@ func DialX(target string, opt ...DialXOption) (net.Conn, error) {
 	// user init
 	for _, o := range opt {
 		o(config)
+	}
+
+	if config.Context != nil {
+		if err := config.Context.Err(); err != nil {
+			return nil, err
+		}
+		if config.Timeout > 0 {
+			ctx, cancel := context.WithTimeout(config.Context, config.Timeout)
+			defer cancel()
+			config.Context = ctx
+		}
+	}
+	if config.tcpLimiter != nil && config.limitTarget == "" {
+		config.limitTarget = TCPConnectionTarget(target)
+		release, err := config.tcpLimiter.reserve(&config.tcpLimiter.dials, config.limitTarget)
+		if err != nil {
+			return nil, err
+		}
+		defer release()
 	}
 
 	startDialConn := time.Now() // dial all time
@@ -523,6 +589,12 @@ func DialX(target string, opt ...DialXOption) (net.Conn, error) {
 		}
 
 		if tlsErr != nil {
+			if config.Context != nil && config.Context.Err() != nil {
+				return nil, config.Context.Err()
+			}
+			if IsTCPConnectionLimit(tlsErr) {
+				return nil, tlsErr
+			}
 			errs = append(errs, tlsErr)
 			continue
 		}

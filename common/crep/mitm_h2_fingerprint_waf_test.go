@@ -59,9 +59,7 @@ func h2FingerprintWAF(t *testing.T) (addr string, h2Requests *int32) {
 					}
 				}
 
-				// h2: delay the connection preface a little, then send it, so a
-				// probe still concludes "h2 works" but finishes *after* a real
-				// request has already failed — the ordering seen in the field.
+				// Delay SETTINGS while still completing the HTTP/2 preface.
 				time.Sleep(300 * time.Millisecond)
 				fr := http2.NewFramer(conn, conn)
 				if err := fr.WriteSettings(); err != nil {
@@ -71,7 +69,6 @@ func h2FingerprintWAF(t *testing.T) (addr string, h2Requests *int32) {
 				// feeding it to the framer would look like a malformed frame.
 				preface := make([]byte, len(http2.ClientPreface))
 				if _, err := io.ReadFull(conn, preface); err != nil {
-					t.Logf("origin: reading client preface failed: %v", err)
 					return
 				}
 				// A real request (HEADERS) gets the connection dropped, the way
@@ -79,10 +76,8 @@ func h2FingerprintWAF(t *testing.T) (addr string, h2Requests *int32) {
 				for {
 					f, err := fr.ReadFrame()
 					if err != nil {
-						t.Logf("origin: ReadFrame ended: %v", err)
 						return
 					}
-					t.Logf("origin: got frame %T %v", f, f.Header())
 					if _, ok := f.(*http2.HeadersFrame); ok {
 						atomic.AddInt32(&h2ReqCount, 1)
 						return
@@ -94,80 +89,56 @@ func h2FingerprintWAF(t *testing.T) (addr string, h2Requests *int32) {
 	return lis.Addr().String(), &h2ReqCount
 }
 
-// TestMITMH2_FingerprintWAFDoesNotStallLaterRequests reproduces the reported
-// stall: the first request downgrades and succeeds, and every later request
-// must keep using HTTP/1.1 instead of re-attempting the h2 path that only
-// looks healthy to a probe.
+// A dropped HTTP/2 request teaches the proxy to use HTTP/1.1 for later
+// requests. Only the GET can be replayed after the first attempt.
 func TestMITMH2_FingerprintWAFDoesNotStallLaterRequests(t *testing.T) {
-	originAddr, h2Requests := h2FingerprintWAF(t)
+	for _, tc := range []struct {
+		method            string
+		firstStatus       int
+		maxInitialH2Tries int32
+	}{
+		{http.MethodGet, http.StatusOK, 4},
+		{http.MethodPost, http.StatusBadGateway, 1},
+	} {
+		t.Run(tc.method, func(t *testing.T) {
+			originAddr, h2Requests := h2FingerprintWAF(t)
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			addr := fmt.Sprintf("127.0.0.1:%d", utils.GetRandomAvailableTCPPort())
+			mServer, err := NewMITMServer(MITM_SetHTTP2(true), MITM_SetDisableSystemProxy(true))
+			require.NoError(t, err)
+			ready := make(chan struct{})
+			go func() {
+				_ = mServer.ServeWithListenedCallback(ctx, addr, func() { close(ready) })
+			}()
+			<-ready
 
-	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Second)
-	defer cancel()
-	port := utils.GetRandomAvailableTCPPort()
-	addr := fmt.Sprintf("127.0.0.1:%d", port)
-	mServer, err := NewMITMServer(MITM_SetHTTP2(true), MITM_SetDisableSystemProxy(true))
-	require.NoError(t, err)
-	ready := make(chan struct{})
-	go func() {
-		_ = mServer.ServeWithListenedCallback(ctx, addr, func() { close(ready) })
-	}()
-	<-ready
-	time.Sleep(100 * time.Millisecond)
-
-	target := "https://" + originAddr + "/bitbrowser/v1/apis/ipgeoMethod"
-	var elapsedPerRequest []time.Duration
-	var attemptsAfterFirst int32
-
-	for i := 1; i <= 4; i++ {
-		// Fresh HTTP/1.1 client each round, like a desktop client that opens a
-		// new connection per check.
-		client := h1ClientThroughProxy(t, addr, 120*time.Second)
-		start := time.Now()
-		done := make(chan error, 1)
-		go func() {
-			resp, err := client.Post(target, "application/json", nil)
-			if err != nil {
-				done <- err
-				return
+			roundTrip := func(wantStatus int) {
+				t.Helper()
+				client := h1ClientThroughProxy(t, addr, 5*time.Second)
+				defer client.CloseIdleConnections()
+				req, err := http.NewRequest(tc.method, "https://"+originAddr+"/", nil)
+				require.NoError(t, err)
+				resp, err := client.Do(req)
+				require.NoError(t, err)
+				defer resp.Body.Close()
+				body, err := io.ReadAll(resp.Body)
+				require.NoError(t, err)
+				require.Equal(t, wantStatus, resp.StatusCode)
+				if wantStatus == http.StatusOK {
+					require.Equal(t, "ok", string(body))
+				}
 			}
-			defer resp.Body.Close()
-			io.Copy(io.Discard, resp.Body)
-			done <- nil
-		}()
 
-		select {
-		case err := <-done:
-			elapsed := time.Since(start)
-			require.NoErrorf(t, err, "request %d failed after %v", i, elapsed)
-			t.Logf("request %d OK in %v (upstream h2 attempts so far: %d)",
-				i, elapsed, atomic.LoadInt32(h2Requests))
-			elapsedPerRequest = append(elapsedPerRequest, elapsed)
-			if i == 1 {
-				attemptsAfterFirst = atomic.LoadInt32(h2Requests)
+			roundTrip(tc.firstStatus)
+			attemptsAfterFirst := atomic.LoadInt32(h2Requests)
+			require.Positive(t, attemptsAfterFirst)
+			require.LessOrEqual(t, attemptsAfterFirst, tc.maxInitialH2Tries)
+			for i := 0; i < 3; i++ {
+				roundTrip(http.StatusOK)
+				require.Equal(t, attemptsAfterFirst, atomic.LoadInt32(h2Requests),
+					"later requests must use the remembered HTTP/1.1 route")
 			}
-		case <-time.After(20 * time.Second):
-			dumpGoroutines(t, fmt.Sprintf("request %d hung", i))
-			t.Fatalf("request %d hung — stall reproduced", i)
-		}
-		client.CloseIdleConnections()
+		})
 	}
-
-	// The first request pays for the h2 attempt (plus its bounded reconnects)
-	// before it learns better; every later one must go straight over HTTP/1.1.
-	for i, elapsed := range elapsedPerRequest {
-		if i == 0 {
-			continue
-		}
-		require.Lessf(t, elapsed, 5*time.Second,
-			"request %d took %v — it re-attempted the h2 path instead of remembering the downgrade", i+1, elapsed)
-	}
-
-	// The whole point: h2 attempts stop after the first request settles the
-	// origin. They must not keep growing with the number of requests, and the
-	// first request's own attempts must stay bounded by the reconnect cap.
-	require.Equalf(t, attemptsAfterFirst, atomic.LoadInt32(h2Requests),
-		"requests 2..n re-attempted h2: %d attempts after the first request, %d at the end",
-		attemptsAfterFirst, atomic.LoadInt32(h2Requests))
-	require.LessOrEqualf(t, attemptsAfterFirst, int32(4),
-		"the first request retried h2 %d times — the reconnect cap is not holding", attemptsAfterFirst)
 }

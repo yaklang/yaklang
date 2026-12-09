@@ -82,6 +82,8 @@ func (d *DialXTraceInfo) AddTLSRetryTip(tip string) {
 type dialXConfig struct {
 	Context           context.Context
 	Timeout           time.Duration
+	tcpLimiter        *TCPConnectionLimiter
+	limitTarget       string
 	ForceDisableProxy bool
 	// when empty proxy and EnableSystemProxyFromEnv(true),
 	// fetch via getProxyFromEnv()
@@ -142,10 +144,14 @@ type dialXConfig struct {
 	StrongLocalAddrIP string // The local IP address to bind to (must be an IP, not hostname)
 }
 
-// DialX_WithContext bounds DNS, direct TCP dialing and its retries by the
-// caller's lifetime. Custom dialers must additionally honor their own context.
+// DialX_WithContext binds connection establishment (DNS, TCP, proxies, and TLS)
+// to the caller's lifetime. It does not close a successfully returned connection.
 func DialX_WithContext(ctx context.Context) DialXOption {
 	return func(c *dialXConfig) { c.Context = ctx }
+}
+
+func DialX_WithTCPConnectionLimiter(limiter *TCPConnectionLimiter) DialXOption {
+	return func(c *dialXConfig) { c.tcpLimiter = limiter }
 }
 
 type DialXOption func(c *dialXConfig)

@@ -57,9 +57,8 @@ type transportRequest struct {
 	connectTimeout time.Duration     // dial timeout, also bounds waiting for an H1 slot
 }
 
-// downgradeToH1 prepares a fresh H1 attempt without changing the caller's
-// connection-pool option. An ALPN-negotiated H1 socket, if present, is handed
-// off once; the H2 pool keeps its original key for concurrent eviction.
+// downgradeToH1 prepares a direct H1 attempt. An ALPN-negotiated H1 socket,
+// if present, is handed off once. The H2 pool keeps its original key.
 func (tr *transportRequest) downgradeToH1(result *transportResult, dialOpts []netx.DialXOption) {
 	tr.usePool = false
 	if result != nil {
