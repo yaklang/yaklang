@@ -451,7 +451,8 @@ func expandCallees(ctx context.Context, artifact *core.Artifact, parsed *asm2low
 	}
 	retried := make(map[string]bool)
 	parsedCallees := make(map[string]*asm2lowir.Result)
-	for len(queue) > 0 && len(seen) < maxCalleeFunctions {
+	included := 0
+	for len(queue) > 0 && included < maxCalleeFunctions {
 		name := queue[0]
 		queue = queue[1:]
 		if name == "" || seen[name] {
@@ -475,6 +476,10 @@ func expandCallees(ctx context.Context, artifact *core.Artifact, parsed *asm2low
 		// deeper.
 		storesArgument := argumentUse(callee.IR)
 		received := owned[name]
+		if callee != nil && len(callee.IR.Functions) > 0 && callee.IR.Functions[0].Boundary == core.BoundaryPLT {
+			seen[name] = true
+			continue
+		}
 		include := frameTargets[name] || globalTargets[name] || returnsPointer(callee.IR) || writesGlobal(callee.IR) || (storesArgument && ownsAny(received))
 		if !include && ownsAny(received) {
 			include = forwardsToArgumentStore(ctx, artifact, callee.IR, received, parsedCallees)
@@ -490,6 +495,7 @@ func expandCallees(ctx context.Context, artifact *core.Artifact, parsed *asm2low
 			continue
 		}
 		seen[name] = true
+		included++
 		level := depth[name]
 		mergeLowIR(parsed.IR, callee.IR)
 		for target, positions := range ownedArgumentCalls(callee.IR, received) {
@@ -694,13 +700,14 @@ func callTargetNames(ir *core.LowIR) []string {
 	for _, function := range ir.Functions {
 		for _, block := range function.Blocks {
 			for _, instruction := range block.Instructions {
-				if instruction.Kind != core.OpCall {
+				if instruction.Kind != core.OpCall || len(instruction.Operands) == 0 {
 					continue
 				}
-				for _, operand := range instruction.Operands {
-					if operand.Kind == core.OperandSymbol && operand.Name != "" {
-						names = append(names, operand.Name)
-					}
+				// Only the first operand is the callee. A constant argument
+				// must never become a synthetic function target.
+				operand := instruction.Operands[0]
+				if operand.Kind == core.OperandSymbol && operand.Name != "" {
+					names = append(names, operand.Name)
 				}
 			}
 		}
