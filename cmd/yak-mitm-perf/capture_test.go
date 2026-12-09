@@ -3,8 +3,20 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
+
+func TestCaptureRejectsInvalidQueryFrequency(t *testing.T) {
+	for _, rate := range []string{"-1", "1000000001"} {
+		t.Run(rate, func(t *testing.T) {
+			err := runCapture([]string{"-query-hz", rate})
+			if err == nil || !strings.Contains(err.Error(), "-query-hz must be between") {
+				t.Fatalf("expected invalid query frequency %s to be rejected, got %v", rate, err)
+			}
+		})
+	}
+}
 
 func TestParseGoBenchmarkOutputUsesMedian(t *testing.T) {
 	output := `BenchmarkScanClean32K-4  10  100 ns/op  20 MB/s  8 B/op  1 allocs/op
