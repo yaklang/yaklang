@@ -7,7 +7,7 @@ import (
 
 // SchemaVersion is the on-disk schema of a project database. A reader rejects
 // a database with a newer version instead of guessing at its layout.
-const SchemaVersion = 2
+const SchemaVersion = 3
 
 // AnalyzerVersion keys derived layers (assembly, LowIR, rendered source). A
 // project invalidates those layers whenever this value or LoaderVersion
@@ -297,6 +297,32 @@ CREATE TABLE IF NOT EXISTS parse_claims (
 CREATE INDEX IF NOT EXISTS idx_parse_claims_lease ON parse_claims(lease_expires_at);
 `
 
+// schemaV3 moves LowIR from row-per-instruction storage to a content-addressed
+// chunked payload. Legacy rows are kept and read through the old path; new
+// writes store one JSON payload plus a sparse lowir_calls index.
+const schemaV3 = `
+ALTER TABLE binaries ADD COLUMN source_mtime_ns INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE binaries ADD COLUMN source_sample_sha256 TEXT NOT NULL DEFAULT '';
+ALTER TABLE lowir_artifacts ADD COLUMN payload_sha256 TEXT NOT NULL DEFAULT '';
+ALTER TABLE lowir_artifacts ADD COLUMN payload_size INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE lowir_artifacts ADD COLUMN payload_encoding TEXT NOT NULL DEFAULT '';
+ALTER TABLE lowir_artifacts ADD COLUMN legacy_rows INTEGER NOT NULL DEFAULT 1;
+CREATE TABLE lowir_calls_v3 (
+    id                   INTEGER PRIMARY KEY,
+    artifact_id          INTEGER NOT NULL REFERENCES lowir_artifacts(id) ON DELETE CASCADE,
+    instruction_id       INTEGER,
+    instruction_sequence INTEGER NOT NULL DEFAULT -1,
+    target               TEXT    NOT NULL DEFAULT '',
+    target_address       INTEGER NOT NULL DEFAULT 0
+);
+INSERT INTO lowir_calls_v3 (id, artifact_id, instruction_id, instruction_sequence, target, target_address)
+    SELECT id, artifact_id, instruction_id, -1, target, target_address FROM lowir_calls;
+DROP TABLE lowir_calls;
+ALTER TABLE lowir_calls_v3 RENAME TO lowir_calls;
+CREATE INDEX IF NOT EXISTS idx_lowir_calls_artifact ON lowir_calls(artifact_id, target);
+CREATE INDEX IF NOT EXISTS idx_lowir_calls_sequence ON lowir_calls(artifact_id, instruction_sequence);
+`
+
 // migrate creates the schema on an empty database and upgrades a v1 database
 // in place. It runs on the writer pool, so a concurrent import cannot observe a
 // half-created schema.
@@ -305,50 +331,44 @@ func migrate(db *sql.DB) error {
 	if err != nil {
 		return err
 	}
-	switch {
-	case version == 0:
-		tx, err := db.Begin()
-		if err != nil {
-			return fmt.Errorf("reify project: begin schema: %w", err)
-		}
-		defer tx.Rollback()
+	if version == SchemaVersion {
+		return nil
+	}
+	if version > SchemaVersion {
+		return fmt.Errorf("%w: database has v%d, this build reads v%d", ErrUnsupportedSchema, version, SchemaVersion)
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		return fmt.Errorf("reify project: begin migration: %w", err)
+	}
+	defer tx.Rollback()
+	if version == 0 {
 		if _, err := tx.Exec(schemaV1); err != nil {
 			return fmt.Errorf("reify project: create schema: %w", err)
 		}
-		if _, err := tx.Exec(schemaV2); err != nil {
-			return fmt.Errorf("reify project: create schema v2: %w", err)
-		}
-		if _, err := tx.Exec(fmt.Sprintf("PRAGMA user_version = %d", SchemaVersion)); err != nil {
-			return fmt.Errorf("reify project: set schema version: %w", err)
-		}
-		if err := tx.Commit(); err != nil {
-			return fmt.Errorf("reify project: commit schema: %w", err)
-		}
-		return nil
-	case version == 1:
-		tx, err := db.Begin()
-		if err != nil {
-			return fmt.Errorf("reify project: begin migration: %w", err)
-		}
-		defer tx.Rollback()
+		version = 1
+	}
+	if version == 1 {
 		if _, err := tx.Exec(schemaV2); err != nil {
 			return fmt.Errorf("reify project: migrate schema v2: %w", err)
 		}
-		if _, err := tx.Exec(`UPDATE project_info SET schema_version = ? WHERE schema_version < ?`, SchemaVersion, SchemaVersion); err != nil {
-			return fmt.Errorf("reify project: migrate project info: %w", err)
-		}
-		if _, err := tx.Exec(fmt.Sprintf("PRAGMA user_version = %d", SchemaVersion)); err != nil {
-			return fmt.Errorf("reify project: set schema version: %w", err)
-		}
-		if err := tx.Commit(); err != nil {
-			return fmt.Errorf("reify project: commit migration: %w", err)
-		}
-		return nil
-	case version == SchemaVersion:
-		return nil
-	default:
-		return fmt.Errorf("%w: database has v%d, this build reads v%d", ErrUnsupportedSchema, version, SchemaVersion)
+		version = 2
 	}
+	if version == 2 {
+		if _, err := tx.Exec(schemaV3); err != nil {
+			return fmt.Errorf("reify project: migrate schema v3: %w", err)
+		}
+	}
+	if _, err := tx.Exec(`UPDATE project_info SET schema_version = ? WHERE schema_version < ?`, SchemaVersion, SchemaVersion); err != nil {
+		return fmt.Errorf("reify project: migrate project info: %w", err)
+	}
+	if _, err := tx.Exec(fmt.Sprintf("PRAGMA user_version = %d", SchemaVersion)); err != nil {
+		return fmt.Errorf("reify project: set schema version: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("reify project: commit migration: %w", err)
+	}
+	return nil
 }
 
 func userVersion(db *sql.DB) (int, error) {

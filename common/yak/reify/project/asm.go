@@ -43,6 +43,11 @@ type asmLine struct {
 
 var asmFieldSplit = regexp.MustCompile(`\s{2,}`)
 
+// asmLinesIndexLimit bounds row-per-instruction indexing. Larger functions keep
+// the raw disassembly payload and rebuild the address map on read; this keeps
+// persistence bounded without changing the ASMView contract.
+const asmLinesIndexLimit = 2048
+
 // parseASMLines indexes the architecture-neutral disassembly rendering
 // "0x<addr>  <hex bytes>  <mnemonic>". A line that does not match that shape is
 // left out of the address index, but the full text is still stored.
@@ -127,7 +132,10 @@ func writeASMArtifact(ctx context.Context, tx *sql.Tx, binaryID, functionID int6
 		return fmt.Errorf("reify project: read assembly state: %w", err)
 	}
 
-	lines := parseASMLines(result.AssemblyText)
+	var lines []asmLine
+	if result.InstructionCount <= asmLinesIndexLimit {
+		lines = parseASMLines(result.AssemblyText)
+	}
 	decodedBytes := 0
 	for _, line := range lines {
 		decodedBytes += line.byteLength
@@ -155,15 +163,34 @@ func writeASMArtifact(ctx context.Context, tx *sql.Tx, binaryID, functionID int6
 	if err != nil {
 		return fmt.Errorf("reify project: assembly artifact id: %w", err)
 	}
-	stmt, err := tx.PrepareContext(ctx, `INSERT INTO asm_lines (artifact_id, address, byte_length, line_offset, line_length)
-		VALUES (?, ?, ?, ?, ?)`)
-	if err != nil {
-		return fmt.Errorf("reify project: prepare assembly lines: %w", err)
+	if len(lines) == 0 {
+		return nil
 	}
-	defer stmt.Close()
-	for _, line := range lines {
-		if _, err := stmt.ExecContext(ctx, artifactID, line.address, line.byteLength, line.lineOffset, line.lineLength); err != nil {
-			return fmt.Errorf("reify project: insert assembly line at 0x%x: %w", line.address, err)
+	return insertASMLines(ctx, tx, artifactID, lines)
+}
+
+// insertASMLines batches rows so a 30k-line function does not pay one cgo and
+// one virtual-machine step per instruction. SQLite's default variable limit is
+// 999; 200 rows times five columns stays well below it.
+func insertASMLines(ctx context.Context, tx *sql.Tx, artifactID int64, lines []asmLine) error {
+	const batchSize = 200
+	for start := 0; start < len(lines); start += batchSize {
+		end := start + batchSize
+		if end > len(lines) {
+			end = len(lines)
+		}
+		var query strings.Builder
+		query.WriteString(`INSERT INTO asm_lines (artifact_id, address, byte_length, line_offset, line_length) VALUES `)
+		args := make([]any, 0, (end-start)*5)
+		for index, line := range lines[start:end] {
+			if index > 0 {
+				query.WriteByte(',')
+			}
+			query.WriteString("(?,?,?,?,?)")
+			args = append(args, artifactID, line.address, line.byteLength, line.lineOffset, line.lineLength)
+		}
+		if _, err := tx.ExecContext(ctx, query.String(), args...); err != nil {
+			return fmt.Errorf("reify project: insert assembly lines: %w", err)
 		}
 	}
 	return nil
@@ -217,6 +244,19 @@ func readASM(ctx context.Context, db *sql.DB, fn Function, analyzerVersion, load
 	}
 	if err := rows.Err(); err != nil {
 		return nil, fmt.Errorf("reify project: read assembly lines: %w", err)
+	}
+	if len(instructions) == 0 && text != "" {
+		// Large functions intentionally have no asm_lines rows. Rebuild the
+		// address map from the stored text only when a caller asks for it.
+		for _, line := range parseASMLines(text) {
+			if line.lineOffset < 0 || line.lineLength < 0 || line.lineOffset+line.lineLength > len(text) {
+				continue
+			}
+			instructions = append(instructions, InstructionLine{
+				Address: line.address, ByteLength: line.byteLength,
+				Text: strings.TrimRight(text[line.lineOffset:line.lineOffset+line.lineLength], "\r\n"),
+			})
+		}
 	}
 	return &ASMView{
 		Function:         fn,

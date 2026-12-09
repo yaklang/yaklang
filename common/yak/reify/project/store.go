@@ -471,12 +471,13 @@ func readBinary(ctx context.Context, db *sql.DB, digest string) (BinaryInfo, err
 		entry      sql.NullInt64
 		importedAt int64
 	)
-	err := db.QueryRowContext(ctx, `SELECT id, sha256, filename, source_path, source_size, format, kind, architecture, os, bits, byte_order,
-		object_type, image_base, entry_address, imported_at, import_millis, section_count, symbol_count, function_count, relocation_count
+	err := db.QueryRowContext(ctx, `SELECT id, sha256, filename, source_path, source_size, source_mtime_ns, source_sample_sha256,
+		format, kind, architecture, os, bits, byte_order, object_type, image_base, entry_address, imported_at, import_millis,
+		section_count, symbol_count, function_count, relocation_count
 		FROM binaries WHERE sha256 = ?`, digest).
-		Scan(&info.ID, &info.SHA256, &info.Filename, &info.SourcePath, &info.SourceSize, &info.Format, &info.Kind, &info.Architecture,
-			&info.OS, &info.Bits, &info.ByteOrder, &info.ObjectType, &info.ImageBase, &entry, &importedAt, &info.ImportMillis,
-			&info.SectionCount, &info.SymbolCount, &info.FunctionCount, &info.RelocationCount)
+		Scan(&info.ID, &info.SHA256, &info.Filename, &info.SourcePath, &info.SourceSize, &info.SourceMTimeNS, &info.SourceSample,
+			&info.Format, &info.Kind, &info.Architecture, &info.OS, &info.Bits, &info.ByteOrder, &info.ObjectType, &info.ImageBase,
+			&entry, &importedAt, &info.ImportMillis, &info.SectionCount, &info.SymbolCount, &info.FunctionCount, &info.RelocationCount)
 	if err != nil {
 		return BinaryInfo{}, err
 	}
@@ -635,6 +636,7 @@ type Project struct {
 type sourceStamp struct {
 	size    int64
 	modTime int64
+	sample  string
 }
 
 // ID reports the project id, the binary sha256.
@@ -706,10 +708,18 @@ func (p *Project) sourceArtifact(ctx context.Context) (*core.Artifact, error) {
 		return nil, fmt.Errorf("%w: %s is not a regular file", ErrSourceUnavailable, p.binary.SourcePath)
 	}
 	if p.binary.SourceSize > 0 && info.Size() != p.binary.SourceSize {
-		return nil, fmt.Errorf("%w: %s changed size (%d != %d); call Reimport",
-			ErrSourceUnavailable, p.binary.SourcePath, info.Size(), p.binary.SourceSize)
+		return nil, fmt.Errorf("%w: %w: %s changed size (%d != %d); call Reimport",
+			ErrSourceUnavailable, ErrInputChanged, p.binary.SourcePath, info.Size(), p.binary.SourceSize)
 	}
-	stamp := sourceStamp{size: info.Size(), modTime: info.ModTime().UnixNano()}
+	sample, err := sourceSampleSHA256(p.binary.SourcePath, info.Size())
+	if err != nil {
+		return nil, err
+	}
+	if p.binary.SourceSample != "" && sample != p.binary.SourceSample {
+		return nil, fmt.Errorf("%w: %w: %s sample changed; call Reimport",
+			ErrSourceUnavailable, ErrInputChanged, p.binary.SourcePath)
+	}
+	stamp := sourceStamp{size: info.Size(), modTime: info.ModTime().UnixNano(), sample: sample}
 	p.artifactMu.Lock()
 	defer p.artifactMu.Unlock()
 	if p.artifact != nil && p.artifactStamp == stamp {

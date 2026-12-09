@@ -301,3 +301,35 @@ func TestWithSyncFullUsesFullSynchronous(t *testing.T) {
 		t.Fatalf("synchronous = %d, want 2 (FULL)", mode)
 	}
 }
+
+func TestSourceSampleDetectsSameSizeDrift(t *testing.T) {
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatalf("executable: %v", err)
+	}
+	source, err := os.ReadFile(executable)
+	if err != nil {
+		t.Fatalf("read executable: %v", err)
+	}
+	binaryPath := filepath.Join(t.TempDir(), "fixture.bin")
+	if err := os.WriteFile(binaryPath, source, 0o700); err != nil {
+		t.Fatalf("write fixture: %v", err)
+	}
+	store, err := OpenStore(t.TempDir())
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	project, err := store.Import(context.Background(), binaryPath)
+	if err != nil {
+		t.Fatalf("import: %v", err)
+	}
+	defer project.Close()
+	changed := append([]byte(nil), source...)
+	changed[len(changed)/2] ^= 0xff
+	if err := os.WriteFile(binaryPath, changed, 0o700); err != nil {
+		t.Fatalf("write changed fixture: %v", err)
+	}
+	if _, err := project.sourceArtifact(context.Background()); !errors.Is(err, ErrInputChanged) {
+		t.Fatalf("sourceArtifact error = %v, want ErrInputChanged", err)
+	}
+}

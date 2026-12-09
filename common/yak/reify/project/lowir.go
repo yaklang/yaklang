@@ -1,10 +1,14 @@
 package project
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
+	"encoding/gob"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/yaklang/yaklang/common/yak/reify/core"
 	"github.com/yaklang/yaklang/common/yak/reify/core/lowirtext"
@@ -57,6 +61,13 @@ type CallSite struct {
 	TargetAddress       uint64 `json:"target_address,omitempty"`
 }
 
+type lowirPayload struct {
+	Blocks         []LowIRBlock       `json:"blocks"`
+	Instructions   []LowIRInstruction `json:"instructions"`
+	MemoryAccesses []MemoryAccess     `json:"memory_accesses,omitempty"`
+	Calls          []CallSite         `json:"calls,omitempty"`
+}
+
 func writeLowIRArtifact(ctx context.Context, tx *sql.Tx, binaryID, functionID int64, analyzerVersion, loaderVersion string, result *AnalyzeResult, elapsedMillis int64) error {
 	var existingAnalyzer, existingLoader string
 	err := tx.QueryRowContext(ctx, `SELECT analyzer_version, loader_version FROM lowir_artifacts WHERE function_id = ?`, functionID).
@@ -75,59 +86,16 @@ func writeLowIRArtifact(ctx context.Context, tx *sql.Tx, binaryID, functionID in
 	if ir == nil || len(ir.Functions) == 0 {
 		return errors.New("reify project: analyzer returned LowIR without a function")
 	}
-
-	blocks, instructions, values := countIR(ir.Functions)
-	diagnostics, err := encodeDiagnostics(result.Diagnostics)
-	if err != nil {
-		return err
-	}
 	function := ir.Functions[0]
-	insert, err := tx.ExecContext(ctx, `INSERT INTO lowir_artifacts
-		(function_id, binary_id, analyzer_version, loader_version, function_name, function_address, function_size,
-		 block_count, instruction_count, value_count, memory_access_count, call_count, parse_millis, diagnostics, created_at)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		functionID, binaryID, analyzerVersion, loaderVersion, function.Name, function.Address, function.Size,
-		blocks, instructions, values, countMemoryAccesses(ir.Functions), countCalls(ir.Functions), elapsedMillis, diagnostics, nowMillis())
-	if err != nil {
-		return fmt.Errorf("reify project: insert lowir artifact: %w", err)
-	}
-	artifactID, err := insert.LastInsertId()
-	if err != nil {
-		return fmt.Errorf("reify project: lowir artifact id: %w", err)
-	}
 
-	blockStmt, err := tx.PrepareContext(ctx, `INSERT INTO lowir_blocks (artifact_id, sequence, block_id, address, instruction_count)
-		VALUES (?, ?, ?, ?, ?)`)
-	if err != nil {
-		return fmt.Errorf("reify project: prepare lowir blocks: %w", err)
-	}
-	defer blockStmt.Close()
-	instructionStmt, err := tx.PrepareContext(ctx, `INSERT INTO lowir_instructions
-		(artifact_id, block_id, sequence, address, kind, text, effects) VALUES (?, ?, ?, ?, ?, ?, ?)`)
-	if err != nil {
-		return fmt.Errorf("reify project: prepare lowir instructions: %w", err)
-	}
-	defer instructionStmt.Close()
-	memoryStmt, err := tx.PrepareContext(ctx, `INSERT INTO lowir_memory_accesses
-		(artifact_id, instruction_id, access, width, address_expr) VALUES (?, ?, ?, ?, ?)`)
-	if err != nil {
-		return fmt.Errorf("reify project: prepare lowir memory accesses: %w", err)
-	}
-	defer memoryStmt.Close()
-	callStmt, err := tx.PrepareContext(ctx, `INSERT INTO lowir_calls
-		(artifact_id, instruction_id, target, target_address) VALUES (?, ?, ?, ?)`)
-	if err != nil {
-		return fmt.Errorf("reify project: prepare lowir calls: %w", err)
-	}
-	defer callStmt.Close()
-
+	// Resolve call targets before encoding. The payload contains the same
+	// calls, and the lightweight index is a sparse copy for cross-function
+	// queries without decompressing the function body.
 	callTargets := make(map[string]struct{})
 	for _, block := range function.Blocks {
 		for _, instruction := range block.Instructions {
-			if instruction.Kind != core.OpCall || len(instruction.Operands) == 0 {
-				continue
-			}
-			if instruction.Operands[0].Kind == core.OperandSymbol {
+			if instruction.Kind == core.OpCall && len(instruction.Operands) > 0 &&
+				instruction.Operands[0].Kind == core.OperandSymbol {
 				callTargets[instruction.Operands[0].Name] = struct{}{}
 			}
 		}
@@ -137,33 +105,24 @@ func writeLowIRArtifact(ctx context.Context, tx *sql.Tx, binaryID, functionID in
 		return err
 	}
 
+	payload := lowirPayload{}
 	sequence := 0
 	for blockIndex, block := range function.Blocks {
-		blockInsert, err := blockStmt.ExecContext(ctx, artifactID, blockIndex, int64(block.ID), block.Address, len(block.Instructions))
-		if err != nil {
-			return fmt.Errorf("reify project: insert lowir block %d: %w", blockIndex, err)
-		}
-		blockRowID, err := blockInsert.LastInsertId()
-		if err != nil {
-			return fmt.Errorf("reify project: lowir block id: %w", err)
-		}
+		payload.Blocks = append(payload.Blocks, LowIRBlock{
+			Sequence: blockIndex, BlockID: int64(block.ID), Address: block.Address, InstructionCount: len(block.Instructions),
+		})
 		for _, instruction := range block.Instructions {
 			current := sequence
 			sequence++
-			row, err := instructionStmt.ExecContext(ctx, artifactID, blockRowID, current, instruction.Address,
-				string(instruction.Kind), lowirtext.InstructionText(instruction), int64(instruction.Effects))
-			if err != nil {
-				return fmt.Errorf("reify project: insert lowir instruction 0x%x: %w", instruction.Address, err)
-			}
-			instructionRowID, err := row.LastInsertId()
-			if err != nil {
-				return fmt.Errorf("reify project: lowir instruction id: %w", err)
-			}
+			payload.Instructions = append(payload.Instructions, LowIRInstruction{
+				Sequence: current, BlockID: int64(block.ID), Address: instruction.Address,
+				Kind: string(instruction.Kind), Text: lowirtext.InstructionText(instruction), Effects: uint32(instruction.Effects),
+			})
 			if access, ok := memoryAccessOf(instruction); ok {
-				if _, err := memoryStmt.ExecContext(ctx, artifactID, instructionRowID, access.access, access.width,
-					lowirtext.OperandsText(instruction.Operands)); err != nil {
-					return fmt.Errorf("reify project: insert memory access 0x%x: %w", instruction.Address, err)
-				}
+				payload.MemoryAccesses = append(payload.MemoryAccesses, MemoryAccess{
+					InstructionSequence: current, Access: access.access, Width: access.width,
+					AddressExpression: lowirtext.OperandsText(instruction.Operands),
+				})
 			}
 			if instruction.Kind == core.OpCall && len(instruction.Operands) > 0 {
 				target := lowirtext.OperandsText(instruction.Operands[:1])
@@ -171,13 +130,81 @@ func writeLowIRArtifact(ctx context.Context, tx *sql.Tx, binaryID, functionID in
 				if instruction.Operands[0].Kind == core.OperandSymbol {
 					address = callAddresses[instruction.Operands[0].Name]
 				}
-				if _, err := callStmt.ExecContext(ctx, artifactID, instructionRowID, target, address); err != nil {
-					return fmt.Errorf("reify project: insert call 0x%x: %w", instruction.Address, err)
-				}
+				payload.Calls = append(payload.Calls, CallSite{
+					InstructionSequence: current, Target: target, TargetAddress: address,
+				})
 			}
 		}
 	}
+
+	var encoded bytes.Buffer
+	if err := gob.NewEncoder(&encoded).Encode(payload); err != nil {
+		return fmt.Errorf("reify project: encode lowir payload: %w", err)
+	}
+	data := encoded.Bytes()
+	digest, err := putPayload(ctx, tx, data)
+	if err != nil {
+		return err
+	}
+	diagnostics, err := encodeDiagnostics(result.Diagnostics)
+	if err != nil {
+		return err
+	}
+	insert, err := tx.ExecContext(ctx, `INSERT INTO lowir_artifacts
+		(function_id, binary_id, analyzer_version, loader_version, function_name, function_address, function_size,
+		 block_count, instruction_count, value_count, memory_access_count, call_count, parse_millis, diagnostics,
+		 payload_sha256, payload_size, payload_encoding, legacy_rows, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0, ?)`,
+		functionID, binaryID, analyzerVersion, loaderVersion, function.Name, function.Address, function.Size,
+		len(payload.Blocks), len(payload.Instructions), countValues(function), len(payload.MemoryAccesses), len(payload.Calls),
+		elapsedMillis, diagnostics, digest, len(data), "gob", nowMillis())
+	if err != nil {
+		return fmt.Errorf("reify project: insert lowir artifact: %w", err)
+	}
+	artifactID, err := insert.LastInsertId()
+	if err != nil {
+		return fmt.Errorf("reify project: lowir artifact id: %w", err)
+	}
+	if err := insertLowIRCalls(ctx, tx, artifactID, payload.Calls); err != nil {
+		return err
+	}
 	return nil
+}
+
+// insertLowIRCalls batches the sparse call index. A 64 KiB function can have
+// more than 1,600 calls; one Exec per call dominated the compact write.
+func insertLowIRCalls(ctx context.Context, tx *sql.Tx, artifactID int64, calls []CallSite) error {
+	const batchSize = 200
+	for start := 0; start < len(calls); start += batchSize {
+		end := start + batchSize
+		if end > len(calls) {
+			end = len(calls)
+		}
+		var query strings.Builder
+		query.WriteString(`INSERT INTO lowir_calls (artifact_id, instruction_id, instruction_sequence, target, target_address) VALUES `)
+		args := make([]any, 0, (end-start)*4)
+		for index, call := range calls[start:end] {
+			if index > 0 {
+				query.WriteByte(',')
+			}
+			query.WriteString("(?,NULL,?,?,?)")
+			args = append(args, artifactID, call.InstructionSequence, call.Target, call.TargetAddress)
+		}
+		if _, err := tx.ExecContext(ctx, query.String(), args...); err != nil {
+			return fmt.Errorf("reify project: insert lowir calls: %w", err)
+		}
+	}
+	return nil
+}
+
+func countValues(function core.Function) int {
+	total := 0
+	for _, block := range function.Blocks {
+		for _, instruction := range block.Instructions {
+			total += len(instruction.Results)
+		}
+	}
+	return total
 }
 
 func countIR(functions []core.Function) (blocks, instructions, values int) {
@@ -264,15 +291,58 @@ func readLowIR(ctx context.Context, db *sql.DB, fn Function, analyzerVersion, lo
 		instructionCount int
 		valueCount       int
 		parseMillis      int64
+		payloadDigest    string
+		payloadSize      int64
+		payloadEncoding  string
+		legacyRows       int
 	)
-	err := db.QueryRowContext(ctx, `SELECT id, block_count, instruction_count, value_count, parse_millis
+	err := db.QueryRowContext(ctx, `SELECT id, block_count, instruction_count, value_count, parse_millis,
+		payload_sha256, payload_size, payload_encoding, legacy_rows
 		FROM lowir_artifacts WHERE function_id = ? AND analyzer_version = ? AND loader_version = ?`,
 		fn.ID, analyzerVersion, loaderVersion).
-		Scan(&artifactID, &blockCount, &instructionCount, &valueCount, &parseMillis)
+		Scan(&artifactID, &blockCount, &instructionCount, &valueCount, &parseMillis, &payloadDigest, &payloadSize, &payloadEncoding, &legacyRows)
 	if err != nil {
 		return nil, fmt.Errorf("reify project: read lowir artifact: %w", err)
 	}
 
+	if payloadDigest != "" && legacyRows == 0 {
+		if payloadSize > MaxByteReadLength {
+			return nil, queryError("payload", "lowir payload is %d bytes; maximum is %d", payloadSize, MaxByteReadLength)
+		}
+		var payload lowirPayload
+		if payloadSize > 0 {
+			data, _, _, err := readPayloadRange(ctx, db, payloadDigest, 0, payloadSize)
+			if err != nil {
+				return nil, err
+			}
+			switch payloadEncoding {
+			case "gob":
+				if err := gob.NewDecoder(bytes.NewReader(data)).Decode(&payload); err != nil {
+					return nil, fmt.Errorf("reify project: decode lowir payload: %w", err)
+				}
+			case "json", "":
+				if err := json.Unmarshal(data, &payload); err != nil {
+					return nil, fmt.Errorf("reify project: decode lowir payload: %w", err)
+				}
+			default:
+				return nil, fmt.Errorf("reify project: unknown lowir payload encoding %q", payloadEncoding)
+			}
+		}
+		return &LowIRView{
+			Function:         fn,
+			Blocks:           payload.Blocks,
+			Instructions:     payload.Instructions,
+			MemoryAccesses:   payload.MemoryAccesses,
+			Calls:            payload.Calls,
+			BlockCount:       blockCount,
+			InstructionCount: instructionCount,
+			ValueCount:       valueCount,
+			ParseMillis:      parseMillis,
+		}, nil
+	}
+
+	// Legacy v2 rows: read blocks, instructions, memory accesses and calls from
+	// the relational tables. New writes never take this path.
 	blockRows, err := db.QueryContext(ctx, `SELECT sequence, block_id, address, instruction_count FROM lowir_blocks
 		WHERE artifact_id = ? ORDER BY sequence`, artifactID)
 	if err != nil {

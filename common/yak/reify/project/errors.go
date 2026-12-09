@@ -11,6 +11,10 @@ var (
 	// ErrSourceUnavailable reports that the binary file is needed for lazy
 	// analysis but the stored source path no longer holds that file.
 	ErrSourceUnavailable = errors.New("reify project: binary source unavailable")
+	// ErrInputChanged reports a source binary that no longer matches the
+	// imported identity. Callers should Reimport instead of decoding new bytes
+	// against old symbol offsets.
+	ErrInputChanged = errors.New("reify project: input changed")
 	// ErrNoFunction reports an unknown function reference.
 	ErrNoFunction = errors.New("reify project: function not found")
 	// ErrUnsupportedSchema reports a database written by a newer schema.

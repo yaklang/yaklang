@@ -49,6 +49,8 @@ type BinaryInfo struct {
 	Filename        string    `json:"filename"`
 	SourcePath      string    `json:"source_path"`
 	SourceSize      int64     `json:"source_size"`
+	SourceMTimeNS   int64     `json:"source_mtime_ns"`
+	SourceSample    string    `json:"source_sample_sha256,omitempty"`
 	Format          string    `json:"format"`
 	Kind            string    `json:"kind"`
 	Architecture    string    `json:"architecture"`
