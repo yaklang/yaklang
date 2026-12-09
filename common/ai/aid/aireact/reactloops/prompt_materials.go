@@ -27,6 +27,7 @@ type LoopPromptBaseMaterials struct {
 	OSArch             string
 	WorkingDir         string
 	AIArtifactsDir     string
+	SessionWorkDir     string
 	AutoContext        string
 	UserHistory        string
 	ToolsCount         int

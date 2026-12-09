@@ -76,6 +76,7 @@ type PromptMaterials struct {
 	CurrentTime                string
 	OSArch                     string
 	AIArtifactsDir             string
+	SessionWorkDir             string
 
 	// PlanStatus is the read-only execution snapshot immediately before TODO.
 	PlanStatus string

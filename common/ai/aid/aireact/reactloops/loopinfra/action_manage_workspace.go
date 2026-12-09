@@ -26,7 +26,7 @@ func workspaceActionOptions(native bool) []aitool.ToolOption {
 
 var manageWorkspaceAction = &reactloops.LoopAction{
 	ActionType:    "manage_workspace",
-	Description:   "管理当前会话的 Workspace。get 查看最新目录，未绑定时返回 null；create 为未绑定会话创建并绑定 Workspace，name 必填；update 修改已绑定的 Workspace，影响所有绑定该工作区的会话，name 可省略。create/update 必须显式指定 directories，传完整且有序的目录列表：第一项为主目录；新增默认追加到末尾；设为主目录时将所选项移到首位，其余项保持顺序；移除目录后后续目录自动顺延。[] 清空目录引用但保留 Workspace 和会话归属，各会话使用自己的独立工作目录。先 get 获取最新目录，保留用户未要求移除的目录。只在用户要求管理工作区时调用；不创建、移动或删除磁盘文件。",
+	Description:   "管理当前会话的 Workspace。get 查看最新目录，未绑定时返回 null；create 为未绑定会话创建并绑定 Workspace，name 必填；update 修改已绑定的 Workspace，影响所有绑定该工作区的会话，name 可省略。create/update 必须显式指定 directories，传完整且有序的目录列表：第一项为主目录；新增默认追加到末尾；设为主目录时将所选项移到首位，其余项保持顺序；移除目录后后续目录自动顺延。[] 清空目录引用但保留 Workspace 和会话归属，各会话使用 Environment 中自己的 Session working dir，AI Artifacts dir 仍仅用于产物。先 get 获取最新目录，保留用户未要求移除的目录。只在用户要求管理工作区时调用；不创建、移动或删除磁盘文件。",
 	Options:       workspaceActionOptions(false),
 	NativeOptions: workspaceActionOptions(true),
 	ActionHandler: func(loop *reactloops.ReActLoop, action *aicommon.Action, op *reactloops.LoopActionHandlerOperator) {

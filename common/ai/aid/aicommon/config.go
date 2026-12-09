@@ -181,6 +181,8 @@ type Config struct {
 	// explicit workspace creation may replace an unbound session once.
 	AIWorkSpaceID      int64
 	aiWorkSpaceStateMu sync.Mutex
+	implicitWorkDirMu  sync.RWMutex
+	implicitWorkDir    string
 
 	// Session-owned workspace monitor. It listens to committed GORM writes on the
 	// profile database and never depends on CRUD/gRPC or the ReAct session runtime.
@@ -4560,6 +4562,9 @@ func convertConfigToOptions(i *Config, inheritHotPatch bool) []ConfigOption {
 	}
 	if i.aiWorkSpaceSessionDB != nil {
 		opts = append(opts, WithAIWorkSpaceSessionDB(i.aiWorkSpaceSessionDB))
+	}
+	if dir := i.GetImplicitWorkDir(); dir != "" {
+		opts = append(opts, withImplicitWorkDir(dir))
 	}
 
 	// Keep the policy with the shared manager: NewConfig applies this flag

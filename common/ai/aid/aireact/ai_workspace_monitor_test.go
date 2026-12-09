@@ -133,8 +133,16 @@ func TestAIWorkSpaceImplicitSessionWorkDirsSurviveReconnect(t *testing.T) {
 				return r, stop
 			}
 			first, stop := start(firstSession)
+			implicit := first.config.GetImplicitWorkDir()
+			require.DirExists(t, implicit)
+			require.Equal(t, filepath.Join(consts.GetDefaultYakitBaseDir(), "memfit-work-space", time.Now().Format("2006-01-02")), filepath.Dir(implicit))
+			require.NoError(t, os.WriteFile(filepath.Join(implicit, "source.txt"), []byte("source"), 0600))
 			first.ensureWorkDirectory("first")
 			dir := first.config.GetOrCreateWorkDir()
+			require.NotEqual(t, dir, implicit)
+			artifact := first.EmitFileArtifactWithExt("result", ".txt", "output")
+			require.Equal(t, dir, filepath.Dir(artifact), "artifact emitters must continue writing to aispace")
+			require.FileExists(t, artifact)
 			require.DirExists(t, dir)
 			require.Equal(t, time.Now().Format("2006-01-02"), filepath.Base(filepath.Dir(dir)))
 			require.NoError(t, os.WriteFile(filepath.Join(dir, "keep.txt"), []byte("keep"), 0600))
@@ -144,8 +152,11 @@ func TestAIWorkSpaceImplicitSessionWorkDirsSurviveReconnect(t *testing.T) {
 
 			second, _ := start(secondSession)
 			second.ensureWorkDirectory("second")
-			require.NotEqual(t, dir, second.config.GetOrCreateWorkDir(), "sessions must not share an implicit working directory")
+			require.NotEqual(t, dir, second.config.GetOrCreateWorkDir(), "sessions must not share artifacts")
+			require.NotEqual(t, implicit, second.config.GetImplicitWorkDir(), "sessions must not share an implicit working directory")
 			resumed, _ := start(firstSession)
+			require.Equal(t, implicit, resumed.config.GetImplicitWorkDir())
+			require.FileExists(t, filepath.Join(implicit, "source.txt"))
 			require.Equal(t, dir, resumed.config.GetConfiguredWorkDir())
 			resumed.ensureWorkDirectory("resumed")
 			require.Equal(t, dir, resumed.config.GetOrCreateWorkDir())
@@ -169,8 +180,9 @@ func TestAIWorkSpaceImplicitSessionWorkDirsSurviveReconnect(t *testing.T) {
 			materials, err := resumed.GetLoopPromptBaseMaterials(nil, "empty-workspace")
 			require.NoError(t, err)
 			require.Equal(t, dir, materials.AIArtifactsDir)
+			require.Equal(t, implicit, materials.SessionWorkDir)
 			if bound {
-				require.Contains(t, aicommon.RenderTimelineFrozenOpen(resumed.config.GetTimeline()).AIWorkSpaceContext, "AI Artifacts dir")
+				require.Contains(t, aicommon.RenderTimelineFrozenOpen(resumed.config.GetTimeline()).AIWorkSpaceContext, "Use the Session working dir from Environment")
 			} else {
 				require.Empty(t, aicommon.RenderTimelineFrozenOpen(resumed.config.GetTimeline()).AIWorkSpaceContext)
 			}

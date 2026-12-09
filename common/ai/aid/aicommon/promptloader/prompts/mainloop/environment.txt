@@ -1,5 +1,8 @@
 # Environment
 
 {{ if .OSArch }}OS/Arch: {{ .OSArch }}
+{{ end }}{{ if .SessionWorkDir }}Session working dir: {{ .SessionWorkDir }}
+会话独立的隐式工作目录。未绑定 Workspace 或目录为空时使用此路径；有目录时使用 Timeline 最新列表的首项。
 {{ end }}{{ if .AIArtifactsDir }}AI Artifacts dir: {{ .AIArtifactsDir }}
-该目录是系统管理的会话独立目录（产物垃圾桶）。工作区有目录时只保存会话产物；工作区目录为空或未绑定工作区时，它也是本会话的默认路径选择基准；工具进程的 cwd 不会自动切换，调用工具时仍需使用绝对路径或显式指定命令工作目录。{{ end }}
+独立产物目录，仅保存工具输出、执行记录和会话产物，不作为默认工作目录或默认读取来源。
+{{ end }}{{ if or .SessionWorkDir .AIArtifactsDir }}工具进程的 cwd 不会自动切换，使用绝对路径或显式指定命令工作目录。{{ end }}

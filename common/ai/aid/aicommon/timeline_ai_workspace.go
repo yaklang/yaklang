@@ -272,7 +272,7 @@ func timelineAIWorkSpaceOpenPrompt(op *PromotableTimelineItem) string {
 	if len(payload.Directories) > 0 {
 		fmt.Fprintf(&buf, "primary directory: %s\n", payload.Directories[0])
 	} else {
-		buf.WriteString("primary directory: none\ndirectories: []\nWorkspace remains bound. Use this session's AI Artifacts dir as the working directory; previous workspace paths no longer apply.\n")
+		buf.WriteString("primary directory: none\ndirectories: []\nWorkspace remains bound. Use the Session working dir from Environment as the default working path, not AI Artifacts dir; previous workspace paths no longer apply.\n")
 	}
 	if payload.RenamedFrom != "" {
 		fmt.Fprintf(&buf, "renamed_from: %s\n", payload.RenamedFrom)
@@ -325,7 +325,7 @@ func renderAIWorkSpaceCleanStatePayload(payload *aiWorkSpaceTimelinePayload, non
 		fmt.Fprintf(&buf, "primary directory: %s\n", payload.Directories[0])
 		buf.WriteString("directories:\n")
 	} else {
-		buf.WriteString("primary directory: none\ndirectories: []\nWorkspace remains bound. Use this session's AI Artifacts dir as the working directory; previous workspace paths no longer apply.\n")
+		buf.WriteString("primary directory: none\ndirectories: []\nWorkspace remains bound. Use the Session working dir from Environment as the default working path, not AI Artifacts dir; previous workspace paths no longer apply.\n")
 	}
 	for _, directory := range payload.Directories {
 		fmt.Fprintf(&buf, "- %s\n", directory)
