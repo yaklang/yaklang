@@ -784,12 +784,23 @@ func (e *ssaEmitter) castScalarPointer(base string, typ *CType) string {
 			continue
 		}
 		slot := local.Local.Type
-		if slot != nil && (slot.Kind == TypePointer || slot.Kind == TypeStruct) {
+		if slot != nil && slot.Kind == TypePointer {
 			return base
+		}
+		if slot != nil && slot.Kind == TypeStruct {
+			// The local holds the aggregate itself, so its address is the
+			// pointer the member access needs.
+			return "(&" + base + ")"
 		}
 		return fmt.Sprintf("((%s)(uintptr_t)(%s))", CTypeName(typ), base)
 	}
-	return base
+	if e.namedPointer(base) {
+		return base
+	}
+	// A generated value is declared from its SSA type, which is usually an
+	// integer. Cast it at the member access instead of changing a declaration
+	// other uses depend on.
+	return fmt.Sprintf("((%s)(uintptr_t)(%s))", CTypeName(typ), base)
 }
 
 func (e *ssaEmitter) localAt(offset int64) *ssaLocal {

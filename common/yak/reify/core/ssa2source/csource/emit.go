@@ -245,6 +245,7 @@ var headerExterns = map[string]bool{
 	"memcpy": true, "memmove": true, "memset": true,
 	"strcmp": true, "strncmp": true, "strncpy": true,
 	"strlen": true, "strcpy": true, "strcat": true,
+	"strerror": true, "strstr": true, "strchr": true, "strrchr": true, "strtok": true,
 	"abort": true, "exit": true, "_exit": true,
 	"perror": true, "srand": true, "syslog": true,
 	"__stack_chk_fail": true,
