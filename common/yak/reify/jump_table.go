@@ -95,7 +95,7 @@ func lowIRFunctions(ctx context.Context, artifact *core.Artifact, names []string
 
 // functionJumpTables resolves every indirect jump of one function.
 func functionJumpTables(artifact *core.Artifact, registers core.RegisterModel, function core.Function) []JumpTable {
-	index := indexLowIR(registers, function)
+	index := indexLowIRWithArtifact(artifact, registers, function)
 	var tables []JumpTable
 	for _, block := range function.Blocks {
 		for position, instruction := range block.Instructions {
@@ -110,7 +110,7 @@ func functionJumpTables(artifact *core.Artifact, registers core.RegisterModel, f
 			if !index.trace(target, position, &probe, 0) {
 				continue
 			}
-			if probe.base == 0 || probe.entryBits == 0 {
+			if probe.entryBits == 0 {
 				continue
 			}
 			table := JumpTable{
@@ -124,8 +124,16 @@ func functionJumpTables(artifact *core.Artifact, registers core.RegisterModel, f
 			if table.EntrySize <= 0 {
 				continue
 			}
-			limit := index.switchBound(probe.base)
-			table.Entries, table.Truncated = readJumpEntries(artifact, table, limit)
+			limit := index.switchBound(block.ID, position)
+			if table.Base == 0 {
+				entries, base, ok := index.chooseJumpTableBase(artifact, probe.baseRegister, table, limit)
+				if !ok {
+					continue
+				}
+				table.Base, table.Entries = base, entries
+			} else {
+				table.Entries, table.Truncated = readJumpEntries(artifact, table, limit)
+			}
 			if len(table.Entries) < 2 {
 				continue
 			}
@@ -174,7 +182,7 @@ func readJumpEntries(artifact *core.Artifact, table JumpTable, limit int) ([]uin
 		}
 		entries = append(entries, target)
 	}
-	return entries, true
+	return entries, false
 }
 
 // indexLowIR answers the two questions a table trace needs: which instruction
@@ -186,45 +194,12 @@ type lowIRIndex struct {
 	writers   map[core.BlockID]map[string][]int
 	blockPos  map[core.BlockID]int
 	preds     map[core.BlockID][]core.BlockID
+	flows     map[string]map[core.BlockID]definitionState
 }
 
 type valuePosition struct {
 	block    core.BlockID
 	position int
-}
-
-func indexLowIR(registers core.RegisterModel, function core.Function) *lowIRIndex {
-	index := &lowIRIndex{
-		function:  function,
-		registers: registers,
-		defs:      map[core.ValueID]valuePosition{},
-		writers:   map[core.BlockID]map[string][]int{},
-		blockPos:  map[core.BlockID]int{},
-		preds:     map[core.BlockID][]core.BlockID{},
-	}
-	for blockPosition, block := range function.Blocks {
-		index.blockPos[block.ID] = blockPosition
-		for position, instruction := range block.Instructions {
-			for _, result := range instruction.Results {
-				index.defs[result.ID] = valuePosition{block: block.ID, position: position}
-			}
-			for _, target := range instruction.Targets {
-				index.addPredecessor(target, block.ID)
-			}
-			if instruction.Kind == core.OpWriteRegister {
-				if name, ok := registerOperand(instruction); ok {
-					name = index.canonical(name)
-					registers := index.writers[block.ID]
-					if registers == nil {
-						registers = map[string][]int{}
-						index.writers[block.ID] = registers
-					}
-					registers[name] = append(registers[name], position)
-				}
-			}
-		}
-	}
-	return index
 }
 
 func (i *lowIRIndex) instruction(block core.BlockID, position int) (core.Instruction, bool) {
@@ -239,7 +214,6 @@ func (i *lowIRIndex) instruction(block core.BlockID, position int) (core.Instruc
 	return instructions[position], true
 }
 
-// writer returns the last write of a register before position in the block.
 // canonical folds a register alias (eax, edx, al) onto the 64-bit name the
 // argument list uses, so a write and a read of the same register meet.
 func (i *lowIRIndex) canonical(name string) string {
@@ -247,6 +221,252 @@ func (i *lowIRIndex) canonical(name string) string {
 		return alias.Name
 	}
 	return name
+}
+
+func indexLowIR(registers core.RegisterModel, function core.Function) *lowIRIndex {
+	return indexLowIRWithArtifact(nil, registers, function)
+}
+
+// indexLowIRWithArtifact also drops the successor edges of a block that holds a
+// call which never returns. Dead code after an error or fatal call otherwise
+// looks like a normal path and makes a must-reaching analysis report a conflict
+// for a register that is stable on every executable path.
+func indexLowIRWithArtifact(artifact *core.Artifact, registers core.RegisterModel, function core.Function) *lowIRIndex {
+	index := &lowIRIndex{
+		function:  function,
+		registers: registers,
+		defs:      map[core.ValueID]valuePosition{},
+		writers:   map[core.BlockID]map[string][]int{},
+		blockPos:  map[core.BlockID]int{},
+		preds:     map[core.BlockID][]core.BlockID{},
+		flows:     map[string]map[core.BlockID]definitionState{},
+	}
+	for blockPosition, block := range function.Blocks {
+		index.blockPos[block.ID] = blockPosition
+		noreturn := false
+		for position, instruction := range block.Instructions {
+			for _, result := range instruction.Results {
+				index.defs[result.ID] = valuePosition{block: block.ID, position: position}
+			}
+			if instruction.Kind == core.OpWriteRegister {
+				if name, ok := registerOperand(instruction); ok {
+					name = index.canonical(name)
+					written := index.writers[block.ID]
+					if written == nil {
+						written = map[string][]int{}
+						index.writers[block.ID] = written
+					}
+					written[name] = append(written[name], position)
+				}
+			}
+			if instruction.Kind == core.OpCall && index.noreturnCall(artifact, block.ID, position, instruction) {
+				noreturn = true
+			}
+		}
+		if noreturn {
+			continue
+		}
+		for _, instruction := range block.Instructions {
+			for _, target := range instruction.Targets {
+				index.addPredecessor(target, block.ID)
+			}
+		}
+	}
+	return index
+}
+
+// noreturnSymbols are libc and common project entry points that do not return.
+// A name is only evidence, not proof: the table read still validates any base
+// that this pruning makes reachable.
+var noreturnSymbols = map[string]bool{
+	"abort": true, "__assert_fail": true, "__fortify_fail": true,
+	"__stack_chk_fail": true, "exit": true, "_exit": true, "_Exit": true,
+	"err": true, "errx": true, "fatal": true, "fatalx": true, "die": true, "diex": true,
+}
+
+// noreturnCall reports whether one call ends the block. error() is conditional:
+// glibc exits when its status argument is non-zero.
+func (i *lowIRIndex) noreturnCall(artifact *core.Artifact, block core.BlockID, position int, instruction core.Instruction) bool {
+	if artifact == nil || len(instruction.Operands) == 0 {
+		return false
+	}
+	_, name, ok := directCallTarget(artifact, instruction)
+	if !ok {
+		return false
+	}
+	name = importName(name)
+	if noreturnSymbols[name] {
+		return true
+	}
+	if name != "error" {
+		return false
+	}
+	// The first argument is the exit status.
+	arguments := i.registers.Arguments
+	if len(arguments) == 0 {
+		arguments = defaultArgumentRegisters
+	}
+	best := -1
+	for _, candidate := range i.writers[block][i.canonical(arguments[0])] {
+		if candidate < position && candidate > best {
+			best = candidate
+		}
+	}
+	if best < 0 {
+		return false
+	}
+	writer, ok := i.instruction(block, best)
+	if !ok {
+		return false
+	}
+	value, ok := valueOperand(writer, 1)
+	if !ok {
+		return false
+	}
+	status, ok := i.blockConstant(value, 0)
+	return ok && status != 0
+}
+
+// blockConstant folds a value defined in the current block before the index has
+// built reaching definitions. It does not follow registers from other blocks.
+func (i *lowIRIndex) blockConstant(value core.ValueID, depth int) (uint64, bool) {
+	if depth > 8 {
+		return 0, false
+	}
+	position, ok := i.defs[value]
+	if !ok {
+		return 0, false
+	}
+	instruction, ok := i.instruction(position.block, position.position)
+	if !ok {
+		return 0, false
+	}
+	switch instruction.Kind {
+	case core.OpConstant:
+		return literalValue(instruction)
+	case core.OpCopy, core.OpSignExtend, core.OpZeroExtend, core.OpTruncate:
+		if operand, ok := valueOperand(instruction, 0); ok {
+			return i.blockConstant(operand, depth+1)
+		}
+	case core.OpAdd, core.OpSub:
+		left, leftOK := valueOperand(instruction, 0)
+		right, rightOK := valueOperand(instruction, 1)
+		if leftOK && rightOK {
+			leftValue, leftDone := i.blockConstant(left, depth+1)
+			rightValue, rightDone := i.blockConstant(right, depth+1)
+			if leftDone && rightDone {
+				if instruction.Kind == core.OpAdd {
+					return leftValue + rightValue, true
+				}
+				return leftValue - rightValue, true
+			}
+		}
+	}
+	return 0, false
+}
+
+// definitionState is the answer to "which write of a register reaches this
+// point" at a block boundary. definitionTop is the neutral element of the
+// meet. definitionConflict means the join has no single reaching write, so the
+// value is ambiguous.
+type definitionState struct {
+	kind uint8
+	def  valuePosition
+}
+
+const (
+	definitionTop uint8 = iota
+	definitionOne
+	definitionConflict
+)
+
+func meetDefinition(left, right definitionState) definitionState {
+	if left.kind == definitionTop {
+		return right
+	}
+	if right.kind == definitionTop {
+		return left
+	}
+	if left.kind == definitionConflict || right.kind == definitionConflict {
+		return definitionState{kind: definitionConflict}
+	}
+	if left.def == right.def {
+		return left
+	}
+	return definitionState{kind: definitionConflict}
+}
+
+// reachingWriter returns the write of a register that reaches one point. The
+// last local write wins; otherwise the must-reaching state of the block is
+// used. A conflict means a back edge can supply another value, and the caller
+// must leave the base unresolved.
+func (i *lowIRIndex) reachingWriter(block core.BlockID, position int, register string) (core.Instruction, bool) {
+	name := i.canonical(register)
+	best := -1
+	for _, candidate := range i.writers[block][name] {
+		if candidate < position && candidate > best {
+			best = candidate
+		}
+	}
+	if best >= 0 {
+		return i.instruction(block, best)
+	}
+	state := i.registerFlow(name)[block]
+	if state.kind != definitionOne {
+		return core.Instruction{}, false
+	}
+	return i.instruction(state.def.block, state.def.position)
+}
+
+// registerFlow runs a must-reaching-definition dataflow for one register. The
+// transfer keeps the last write of a block, or the incoming state when the
+// block does not write the register. Meet is intersection: one definition is
+// kept only when every predecessor agrees on it.
+func (i *lowIRIndex) registerFlow(register string) map[core.BlockID]definitionState {
+	if flow, ok := i.flows[register]; ok {
+		return flow
+	}
+	flow := make(map[core.BlockID]definitionState, len(i.function.Blocks))
+	for _, block := range i.function.Blocks {
+		flow[block.ID] = definitionState{kind: definitionTop}
+	}
+	if len(i.function.Blocks) > 0 {
+		flow[i.function.Blocks[0].ID] = definitionState{kind: definitionConflict}
+	}
+	for pass := 0; pass <= len(i.function.Blocks); pass++ {
+		changed := false
+		for _, block := range i.function.Blocks {
+			if block.ID == i.function.Blocks[0].ID {
+				continue
+			}
+			predecessors := i.preds[block.ID]
+			if len(predecessors) == 0 {
+				continue
+			}
+			state := definitionState{kind: definitionTop}
+			for _, predecessor := range predecessors {
+				state = meetDefinition(state, i.blockOut(predecessor, flow[predecessor], register))
+			}
+			if state.kind == definitionTop || state == flow[block.ID] {
+				continue
+			}
+			flow[block.ID] = state
+			changed = true
+		}
+		if !changed {
+			break
+		}
+	}
+	i.flows[register] = flow
+	return flow
+}
+
+func (i *lowIRIndex) blockOut(block core.BlockID, in definitionState, register string) definitionState {
+	positions := i.writers[block][register]
+	if len(positions) == 0 {
+		return in
+	}
+	return definitionState{kind: definitionOne, def: valuePosition{block: block, position: positions[len(positions)-1]}}
 }
 
 func (i *lowIRIndex) writer(block core.BlockID, register string, position int) (core.Instruction, bool) {
@@ -285,9 +505,24 @@ func (i *lowIRIndex) constant(value core.ValueID, depth int) (uint64, bool) {
 		if operand, ok := valueOperand(instruction, 0); ok {
 			return i.constant(operand, depth+1)
 		}
+	case core.OpAdd, core.OpSub:
+		left, leftOK := valueOperand(instruction, 0)
+		right, rightOK := valueOperand(instruction, 1)
+		if !leftOK || !rightOK {
+			return 0, false
+		}
+		leftValue, leftDone := i.constant(left, depth+1)
+		rightValue, rightDone := i.constant(right, depth+1)
+		if !leftDone || !rightDone {
+			return 0, false
+		}
+		if instruction.Kind == core.OpAdd {
+			return leftValue + rightValue, true
+		}
+		return leftValue - rightValue, true
 	case core.OpReadRegister:
 		if name, ok := registerOperand(instruction); ok {
-			writer, ok := i.writer(position.block, name, position.position)
+			writer, ok := i.reachingWriter(position.block, position.position, name)
 			if !ok {
 				return 0, false
 			}
@@ -319,6 +554,10 @@ type jumpTableProbe struct {
 	entryBits uint16
 	relative  bool
 	seenLoad  bool
+	// baseRegister records the base when its value is a register that the
+	// trace cannot fold. The caller then tries every constant write to it and
+	// keeps the one that forms a valid dispatch table.
+	baseRegister string
 }
 
 // trace walks from a jump operand to the table base. The path is short: a copy
@@ -327,6 +566,12 @@ type jumpTableProbe struct {
 func (i *lowIRIndex) trace(value core.ValueID, position int, probe *jumpTableProbe, depth int) bool {
 	if depth > 48 {
 		return false
+	}
+	// The base and the entry width are the only facts a table needs. Stop as
+	// soon as both are known so the index computation of the load address is
+	// not mistaken for a second, smaller base.
+	if probe.base != 0 && probe.entryBits != 0 {
+		return true
 	}
 	def, ok := i.defs[value]
 	if !ok {
@@ -348,12 +593,12 @@ func (i *lowIRIndex) trace(value core.ValueID, position int, probe *jumpTablePro
 		}
 	case core.OpReadRegister:
 		if name, ok := registerOperand(instruction); ok {
-			writer, ok := i.writer(def.block, name, def.position)
+			writer, ok := i.reachingWriter(def.block, def.position, name)
 			if !ok {
 				// The index is a parameter or a value from another block. The
 				// base and the entry width are already known, so the trace
 				// ends here instead of failing.
-				return probe.base != 0 && probe.entryBits != 0
+				return probe.entryBits != 0 && (probe.base != 0 || probe.baseRegister != "")
 			}
 			if written, ok := valueOperand(writer, 1); ok {
 				return i.trace(written, def.position, probe, depth+1)
@@ -396,17 +641,31 @@ func (i *lowIRIndex) trace(value core.ValueID, position int, probe *jumpTablePro
 					probe.base, probe.relative = value, true
 					return i.trace(rightValue, position, probe, depth+1)
 				}
+				// The base is a register whose value is not a constant here.
+				// Keep its name and let the caller try its definitions.
+				if i.reachesLoad(leftValue, 0) {
+					probe.baseRegister, probe.relative = i.registerName(rightValue), true
+					return i.trace(leftValue, position, probe, depth+1)
+				}
+				if i.reachesLoad(rightValue, 0) {
+					probe.baseRegister, probe.relative = i.registerName(leftValue), true
+					return i.trace(rightValue, position, probe, depth+1)
+				}
 			}
 		}
 		if value, ok := i.numeric(left); ok {
-			probe.base = value
+			if probe.base == 0 {
+				probe.base = value
+			}
 			if rightOK {
 				return i.trace(rightValue, position, probe, depth+1)
 			}
 			return true
 		}
 		if value, ok := i.numeric(right); ok {
-			probe.base = value
+			if probe.base == 0 {
+				probe.base = value
+			}
 			if leftOK {
 				return i.trace(leftValue, position, probe, depth+1)
 			}
@@ -416,7 +675,90 @@ func (i *lowIRIndex) trace(value core.ValueID, position int, probe *jumpTablePro
 			return i.trace(leftValue, position, probe, depth+1)
 		}
 	}
-	return probe.base != 0 && probe.entryBits != 0
+	return probe.entryBits != 0 && (probe.base != 0 || probe.baseRegister != "")
+}
+
+// registerName follows copies and extensions back to the register a value
+// reads. A base computed by other arithmetic stays unnamed.
+func (i *lowIRIndex) registerName(value core.ValueID) string {
+	for depth := 0; depth < 8; depth++ {
+		position, ok := i.defs[value]
+		if !ok {
+			return ""
+		}
+		instruction, ok := i.instruction(position.block, position.position)
+		if !ok {
+			return ""
+		}
+		switch instruction.Kind {
+		case core.OpReadRegister:
+			name, _ := registerOperand(instruction)
+			return name
+		case core.OpCopy, core.OpSignExtend, core.OpZeroExtend, core.OpTruncate:
+			operand, ok := valueOperand(instruction, 0)
+			if !ok {
+				return ""
+			}
+			value = operand
+		default:
+			return ""
+		}
+	}
+	return ""
+}
+
+// chooseJumpTableBase tries every constant write to the base register and
+// keeps the one whose bytes form a dispatch table. A register can carry many
+// unrelated constants in one function (an option table, the environment); the
+// stored entries distinguish the switch table. When the guard gives an entry
+// count, only a base that yields that many executable entries is accepted.
+// Candidates are tried in address order so the result is stable.
+func (i *lowIRIndex) chooseJumpTableBase(artifact *core.Artifact, register string, template JumpTable, limit int) ([]uint64, uint64, bool) {
+	if register == "" {
+		return nil, 0, false
+	}
+	name := i.canonical(register)
+	var candidates []uint64
+	seen := map[uint64]bool{}
+	for _, block := range i.function.Blocks {
+		for _, position := range i.writers[block.ID][name] {
+			instruction, ok := i.instruction(block.ID, position)
+			if !ok {
+				continue
+			}
+			value, ok := valueOperand(instruction, 1)
+			if !ok {
+				continue
+			}
+			constant, ok := i.constant(value, 0)
+			if !ok || constant == 0 || seen[constant] {
+				continue
+			}
+			seen[constant] = true
+			candidates = append(candidates, constant)
+		}
+	}
+	sort.Slice(candidates, func(a, b int) bool { return candidates[a] < candidates[b] })
+	var best []uint64
+	var bestBase uint64
+	for _, base := range candidates {
+		table := template
+		table.Base = base
+		entries, truncated := readJumpEntries(artifact, table, limit)
+		if limit > 0 {
+			if truncated || len(entries) != limit {
+				continue
+			}
+			return entries, base, true
+		}
+		if len(entries) > len(best) {
+			best, bestBase = entries, base
+		}
+	}
+	if len(best) < 2 {
+		return nil, 0, false
+	}
+	return best, bestBase, true
 }
 
 // reachesLoad reports whether a value is the loaded table entry, possibly
@@ -455,9 +797,30 @@ func (i *lowIRIndex) reachesLoad(value core.ValueID, depth int) bool {
 }
 
 // switchBound recovers the entry count from the compare that guards the jump:
-// cmp index, K followed by ja default means K+1 entries. Without a usable
-// compare the reader falls back to the executable-range stop.
-func (i *lowIRIndex) switchBound(base uint64) int {
+// cmp index, K followed by ja default means K+1 entries. The compare usually
+// sits at the end of the predecessor block, so the search starts in the jump
+// block and then follows a single-predecessor chain. Without a usable compare
+// the reader falls back to a function-wide compare and then to the
+// executable-range stop.
+func (i *lowIRIndex) switchBound(block core.BlockID, position int) int {
+	seen := map[core.BlockID]bool{}
+	current, currentPosition := block, position
+	for depth := 0; depth < 8; depth++ {
+		if count, ok := i.blockBound(current, currentPosition); ok {
+			return count
+		}
+		seen[current] = true
+		predecessors := i.preds[current]
+		if len(predecessors) != 1 || seen[predecessors[0]] {
+			break
+		}
+		current = predecessors[0]
+		blockPosition, ok := i.blockPos[current]
+		if !ok {
+			break
+		}
+		currentPosition = len(i.function.Blocks[blockPosition].Instructions)
+	}
 	best := 0
 	for _, block := range i.function.Blocks {
 		for _, instruction := range block.Instructions {
@@ -478,10 +841,42 @@ func (i *lowIRIndex) switchBound(base uint64) int {
 			}
 		}
 	}
-	if best < 2 || base == 0 {
+	if best < 2 {
 		return 0
 	}
 	return best
+}
+
+// blockBound scans one block backwards for a compare against an immediate.
+func (i *lowIRIndex) blockBound(block core.BlockID, position int) (int, bool) {
+	blockPosition, ok := i.blockPos[block]
+	if !ok {
+		return 0, false
+	}
+	instructions := i.function.Blocks[blockPosition].Instructions
+	if position > len(instructions) {
+		position = len(instructions)
+	}
+	for index := position - 1; index >= 0; index-- {
+		instruction := instructions[index]
+		if instruction.Kind != core.OpIntrinsic || len(instruction.Operands) < 2 {
+			continue
+		}
+		if !strings.Contains(instruction.Operands[0].Name, "cmp") {
+			continue
+		}
+		for operand := 1; operand < len(instruction.Operands); operand++ {
+			value, ok := i.operandConstant(instruction, operand)
+			if !ok {
+				continue
+			}
+			if value < 1 || value > 1<<20 {
+				continue
+			}
+			return int(value) + 1, true
+		}
+	}
+	return 0, false
 }
 
 func (i *lowIRIndex) operandConstant(instruction core.Instruction, index int) (uint64, bool) {
