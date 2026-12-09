@@ -1,0 +1,24 @@
+# Sunshine `main`：结构体在哪一步丢失？
+
+**结论：有些字段原本就恢复了。两个 72 字节的分配点则先被并入 280 字节的地址视图，随后被筛掉。** 这不是反汇编没读出宽度，也不是缺少 DWARF 就不能恢复成员。另一个 272 字节堆对象被大布局过滤器删除。下面区分机器指令、SSA 内存事实、候选布局和最终 C；它们不是同一层的证据。
+
+## 样本和对照
+
+- 基线：`282982f041`，2026-12-09 22:05–22:13 +08:00。`/usr/bin/sunshine`：23,669,320 字节，SHA-256 `23edad6bd0ecd352a2116e3bf5b19c9d5b306fbd2530b3321696d1ab8e6a9e7d`。
+- `reify.Lift(WithFunction("main"), WithMode(ModeSource))`：`0xd0b00 + 12376`，一个 LowIR 函数，`artifact.DWARF == nil`。只静态读取，不运行 Sunshine。下文不把认证函数或 opencode 的数据计入 `main`。
+- **ASM / C** 行号分别指原始 [`sunshine-main.asm`](file:///mnt/data/scan-outputs/reify-dogfood-20261209-212450/out/sunshine-main.asm) / [`sunshine-main.c`](file:///mnt/data/scan-outputs/reify-dogfood-20261209-212450/out/sunshine-main.c)。原 `REPORT.md` 位于其父目录，未见 `GAPS.md`。原导出工具与本分支不是同一提交，不以临时变量声明或总行数做 A/B。
+- **本分支证据**：[`main-before.lowir`](file:///mnt/data/scan-outputs/reify-struct-main-20261209-220546/main-before.lowir)、`main-before.ssa`、`main-before.{objects,ops,layouts}.json` 和 `main-before.c` 在同一目录。`probe.go` 调用仓库的 lift 和 recovery；`observe.py` 的 Go overlay 只在形状合并前、筛选前打印候选，不改算法。`observe.log` 保留两个时点的成员表。`vN` 和 JSON 中的 ID 对应同一转换；文本 SSA 的 `tN` 是另外的编号。
+
+## 5 个假设
+
+| 假设 / 判定 | 指令、伪 C 与 SSA 证据 | 影响和修法 |
+|---|---|---|
+| 1. 类型信息缺失：缺真实名字，不缺所有布局 | 段表有 `.dynsym`、`.gnu_debuglink`，没有 `.symtab`、`.debug_info`；`main` 是动态符号。ASM 44–46 对同一 `rbx` 写 `+24/8`、`+32/4`、`+0/8`（偏移/字节数）。SSA 对象 `1278` 是容量 40 的堆分配，候选字段恰为 `0:8,24:8,32:4`。C 99260、99263 已是 `v1278->field_24`、`v1278->field_32`。 | 不能把 `field_24` 命名成某个配置字段。保留偏移名；缺失字段的首选修复不依赖外部调试文件。 |
+| 2. LowIR 没有原生 aggregate：是表示方式，不是此例断点 | ASM `0xd16e3` 向 `[rax+0x20]` 写 4 字节；`0xd1711` 向 `[r15+0x28]` 写 8 字节，`0xd16ee` 已把原 `rax` 保存到 `r15`。LowIR 2100–2105、2132–2137 是 `add` + `store`；SSA `MemOpStore` 的 `(target, value, width)` 是 `(2752,2753,4)` 和 `(2776,2768,8)`，`BaseOf` 都是 2749。C 101093、101109 却仍是解引用。 | `collectAccess` 已得到正确的偏移和宽度。`LoadModel → loadRecovered → RecoverDetailed` 已经接通；不用再造一套 aggregate IR。要保住候选，渲染时只使用实际观测的字段。另有真丢失：ASM 385、387 将同一 `r11` 写到 `+8` 和 `+16`；C 99166、99170 两次都在，`1171` 的合并前候选却只有 `0:8,16:8`。`recordStoreFact` 以值 ID 作 SiteID，默认 ordinal 均为 0；`RecordOp` 以 `(site,kind,ordinal)` 去重。应给不同写入独立序号。 |
+| 3. 跨函数无类型：依赖函数体，不是所有调用都丢 | ASM 89、92、100 分别传完整堆指针、其 `+24` 内部地址并调用 `0xfe290`。LowIR 358 有 call；C 99364 是 `sub_0xfe290(&(v1381->field_24), v1381)`，但原型（C 92995）无参数表。本次 lift 不含该被调函数体。相反，已有 `param-cross-functions.json` 夹具同时含调用方和被调方；基线 C 42–44 的 3 个 `p0` 都是同一个 `struct recovered_1 *`，两个 setter 的 `+4/4`、`+8/8` 已能渲染。`cross-return.json` 的工厂自身返回已知堆对象，但生成的原型仍是 `void *`。 | `indexCalls`、`ssaParams` 已能传参数布局。只有明确函数体和一致返回证据才应提升工厂签名；不为外部调用捏造原型，不把内部地址当对象首地址。 |
+| 4. 别名不足：本例以**过度合并**为主 | ASM `0xd16dd`、`0xd1832` 各分配 `0x48`。C 101090、101383 是两个分配点。`MemObjectHeap` 记录 `2749:72`、`2975:72`。两者合并前各有 `32:4,40:8,56:8,64:8`；最后两项来自 SIMD 字拷贝，不能称为两个源语言成员。筛选前的成员列表却是 `[-23734201,2749,2975]`，含与静态地址视图合并而来的 `272:8`，跨度 280。另一个例子是 `v1171`：24 字节堆视图被并入含 `v2030` 的 48 字节混宽候选，`model.loadRecovered` 跳过整个 union。 | `compatibleLayouts` 允许部分相同偏移的布局合并；堆容量直到 `applyAllocSizes` 才参与。不能用相同偏移证明对象相同。把确知的容量用于合并门槛，让不能容纳全部访问的分配点保持独立。真实混宽保留原始访问。 |
+| 5. 只认栈：否；筛选条件过宽 | 堆字段见 C 99260；栈字段见 C 99257；参数见上面的 setter。另看 ASM 745–754：分配 `0x110`，对 `[rbx+0x38]` 写 8 字节。C 101625、101633 仍是裸指针。筛选前 `[3217,5317]` 有 `0:8,56:8,…,264:8`，跨度 272，未识别数组。 | `filterInteriorOnly` 把无零偏移的普通视图视为噪声，也删除跨度大于 256 且数组覆盖不足 1/4 的视图。它没有区分裸地址与容量已知的堆对象。保留容量内的多字段堆视图；首个字段前显式填充，不猜零偏移字段。未知地址、单槽、越界及宽度冲突不是放宽筛选的理由。 |
+
+## 验收口径
+
+优先对照相同的分配和指令，而不是计算全文出现多少个 `->`（取地址的 SSA 临时变量也会产生 `->`）。首个闭环检查 `0xd16e3` 与 `0xd1711` 的实际写入，以及第二个 72 字节分配点的同型写入。检查生成的声明中 `field_32` 为 4 字节、`field_40` 为 8 字节；不能出现捐赠自静态视图的 `field_272`。其次检查同一值写入两个位置时事实不丢，并让已有跨函数夹具同时验证签名、布局和访问形态。保留原始解引用不是失败：没有足够证据的地址不应添加类型。
