@@ -1,6 +1,6 @@
 # Reify 二进制项目库（最新实现）
 
-状态：`common/yak/reify/project` 当前实现；入口是 `yak reify-project` 子命令，
+状态：`common/yak/reify/project` 当前实现；入口是 `reify project` 子命令，
 不再提供独立 `reify-project` 可执行文件。
 
 ## 1. 两阶段读取
@@ -8,7 +8,7 @@
 第一次请求只看文件信息和函数列表，不解析函数：
 
 ```sh
-yak reify-project show <project-id>
+reify project show <project-id>
 ```
 
 返回：
@@ -21,7 +21,7 @@ yak reify-project show <project-id>
 第二次请求只解析指定的一个函数：
 
 ```sh
-yak reify-project show <project-id> <unit-id|name|address>
+reify project show <project-id> <unit-id|name|address>
 ```
 
 返回该函数的汇编和 LowIR。只解析这一个函数；尚未解析的其他函数保持
@@ -87,23 +87,42 @@ yak reify-project show <project-id> <unit-id|name|address>
 
 ## 7. CLI
 
-所有命令都在 `yak reify-project` 下（别名 `yak reify`）：
+所有项目库命令都在 `reify project` 下：
 
 ```sh
-yak reify-project import <binary> [--store DIR] [--ephemeral] [--json]
-yak reify-project show <project-id> [--json]
-yak reify-project show <project-id> <ref> [--meta] [--json]
-yak reify-project lift <project-id> <ref> --mode asm|lowir|source|ssair|all [--wait] [--json]
-yak reify-project save-ssa <project-id> --function <ref> [--staged NAME] [--json]
-yak reify-project save-ssa <project-id> --all [--staged NAME] [--json]
-yak reify-project stream <binary> --mode ... [--output FILE]
-yak reify-project reimport <project-id> [--source PATH]
-yak reify-project stats <project-id> [--json]
-yak reify-project job status|wait|result|cancel|list <project-id> [<job-id>]
+reify project import <binary> [--store DIR] [--ephemeral] [--json]
+reify project show <project-id> [--json]
+reify project show <project-id> <ref> [--meta] [--json]
+reify project lift <project-id> <ref> --mode asm|lowir|source|ssair|all [--wait] [--json]
+reify project save-ssa <project-id> --function <ref> [--staged NAME] [--json]
+reify project save-ssa <project-id> --all [--staged NAME] [--json]
+reify project stream <binary> --mode ... [--output FILE]
+reify project reimport <project-id> [--source PATH]
+reify project stats <project-id> [--json]
+reify project job status|wait|result|cancel|list <project-id> [<job-id>]
 ```
 
 `--ephemeral` 使用临时库，进程结束删除。`stream` 是零库流式导出；`save-ssa`
 写 ssadb，不写项目库。
+
+普通 `reify` 入口也可以用项目库，但需要显式 `--store`：
+
+```sh
+reify inspect --store DIR <binary>              # 文件信息 + 函数列表
+reify lift --store DIR --func REF --mode asm <binary>  # 单函数解析并缓存
+```
+
+不带 `--store` 时 `reify inspect/lift` 保持零库直解析路径；`reify save` 仍是
+ssadb 直存路径，函数级 SSAIR 保存使用 `reify project save-ssa`。项目库 API 在
+`common/yak/reify/project`：
+
+```go
+store, _ := project.OpenStore(dir)
+handle, _ := store.Import(ctx, binaryPath)
+page, _ := handle.Overview(ctx)          // 只读，函数列表
+content, _ := handle.FunctionContent(ctx, ref) // 只解析一个函数
+result, _ := handle.Lift(ctx, ref, project.LiftLowIR)
+```
 
 ## 8. 实测（node 123,655,872 B，2026-12-09）
 

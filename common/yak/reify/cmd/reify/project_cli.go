@@ -1,4 +1,4 @@
-package yakcmds
+package main
 
 import (
 	"context"
@@ -6,6 +6,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -372,25 +373,42 @@ func formatProgress(progress project.JobProgress) string {
 }
 
 func printLiftResult(result *project.LiftResult) {
-	fmt.Printf("unit:      %s\n", result.UnitID)
-	fmt.Printf("mode:      %s\n", result.Mode)
-	fmt.Printf("job:       %s\n", result.JobID)
-	fmt.Printf("cache:     %v (parse %d ms, persist %d ms)\n", result.CacheHit, result.Stats.ParseMillis, result.Stats.PersistMillis)
-	fmt.Printf("digest:    %s (%d bytes)\n", result.ResultDigest, result.ResultSize)
+	_ = writeLiftResult(os.Stdout, result)
+}
+
+func writeLiftResult(w io.Writer, result *project.LiftResult) error {
+	if _, err := fmt.Fprintf(w, "unit:      %s\nmode:      %s\njob:       %s\n", result.UnitID, result.Mode, result.JobID); err != nil {
+		return err
+	}
+	if _, err := fmt.Fprintf(w, "cache:     %v (parse %d ms, persist %d ms)\ndigest:    %s (%d bytes)\n",
+		result.CacheHit, result.Stats.ParseMillis, result.Stats.PersistMillis, result.ResultDigest, result.ResultSize); err != nil {
+		return err
+	}
 	if result.Page != nil && result.Page.Truncated {
-		fmt.Printf("page:      %d/%d bytes (truncated)\n", result.Page.Returned, result.Page.Total)
+		if _, err := fmt.Fprintf(w, "page:      %d/%d bytes (truncated)\n", result.Page.Returned, result.Page.Total); err != nil {
+			return err
+		}
 	}
 	if result.Text != "" {
-		fmt.Println("\n--- text ---")
-		fmt.Print(result.Text)
+		if _, err := fmt.Fprintln(w, "\n--- text ---"); err != nil {
+			return err
+		}
+		if _, err := fmt.Fprint(w, result.Text); err != nil {
+			return err
+		}
 		if !strings.HasSuffix(result.Text, "\n") {
-			fmt.Println()
+			if _, err := fmt.Fprintln(w); err != nil {
+				return err
+			}
 		}
 	}
 	if result.LowIR != nil {
-		fmt.Printf("\n--- lowir ---\n%d blocks, %d instructions, %d values\n", result.LowIR.BlockCount,
-			result.LowIR.InstructionCount, result.LowIR.ValueCount)
+		if _, err := fmt.Fprintf(w, "\n--- lowir ---\n%d blocks, %d instructions, %d values\n", result.LowIR.BlockCount,
+			result.LowIR.InstructionCount, result.LowIR.ValueCount); err != nil {
+			return err
+		}
 	}
+	return nil
 }
 
 func truncateLiftResult(result *project.LiftResult, limit int64) {
