@@ -1,6 +1,7 @@
 package reify_test
 
 import (
+	"bytes"
 	"context"
 	"os"
 	"os/exec"
@@ -54,6 +55,74 @@ func buildSwitchBinary(t *testing.T, flags ...string) string {
 		t.Skipf("cannot compile test binary: %v\n%s", err, out)
 	}
 	return bin
+}
+
+// TestJumpTablesResolveBaseThroughRegisterChain covers the form where the
+// table base is not part of the load itself: lea reg, [rip+table]; ...;
+// movsxd rax, [reg+index*4]; add rax, reg; jmp rax. The base register is set
+// several blocks earlier, often before a loop, so a same-block writer lookup
+// misses it. The dispatch bytes are checked first; a different build of the
+// same tool skips instead of asserting unrelated addresses.
+func TestJumpTablesResolveBaseThroughRegisterChain(t *testing.T) {
+	cases := []struct {
+		name       string
+		path       string
+		function   string
+		site, base uint64
+		dispatch   []byte
+		count      int
+		first      uint64
+		last       uint64
+	}{
+		{
+			name: "ls", path: "/bin/ls", function: "sub_0x3580",
+			site: 0x36b1, base: 0x1d174,
+			dispatch: []byte{0x48, 0x01, 0xd8, 0x3e, 0xff, 0xe0}, // add rbx, rax; notrack jmp rax
+			count:    277, first: 0x41de, last: 0x36b4,
+		},
+		{
+			name: "tmux", path: "/usr/bin/tmux", function: "sub_0x5190",
+			site: 0x552f, base: 0x129f80,
+			dispatch: []byte{0x4c, 0x01, 0xe8, 0x3e, 0xff, 0xe0}, // add r13, rax; notrack jmp rax
+			count:    69, first: 0x5cbf, last: 0x5b23,
+		},
+	}
+	for _, testCase := range cases {
+		t.Run(testCase.name, func(t *testing.T) {
+			if _, err := os.Stat(testCase.path); err != nil {
+				t.Skipf("%s is not installed", testCase.path)
+			}
+			ctx := context.Background()
+			artifact, _, err := reify.Inspect(ctx, testCase.path)
+			require.NoError(t, err)
+			defer artifact.Close()
+			region, err := artifact.RegionAt(testCase.site-3, uint64(len(testCase.dispatch)))
+			if err != nil {
+				t.Skipf("dispatch site 0x%x is not mapped: %v", testCase.site, err)
+			}
+			raw, err := artifact.Reader.Bytes(region.Offset, uint64(len(testCase.dispatch)))
+			if err != nil || !bytes.Equal(raw, testCase.dispatch) {
+				t.Skipf("binary changed: dispatch bytes at 0x%x are %x", testCase.site-3, raw)
+			}
+
+			tables, err := reify.JumpTables(ctx, artifact, testCase.function)
+			require.NoError(t, err)
+			require.Len(t, tables, 1, "%+v", tables)
+			table := tables[0]
+			require.Equal(t, testCase.site, table.Site)
+			require.Equal(t, testCase.base, table.Base)
+			require.Equal(t, 4, table.EntrySize)
+			require.True(t, table.Relative)
+			require.False(t, table.Truncated)
+			require.Len(t, table.Entries, testCase.count)
+			require.Equal(t, testCase.first, table.Entries[0])
+			require.Equal(t, testCase.last, table.Entries[testCase.count-1])
+			for index, target := range table.Entries {
+				_, err := artifact.ExecutableRegionAt(target, 1)
+				require.NoError(t, err, "entry %d points at 0x%x", index, target)
+			}
+		})
+	}
 }
 
 // TestJumpTablesResolveAbsoluteAndRelativeForms pins both x86-64 dispatch
