@@ -54,7 +54,6 @@ require (
 	github.com/gosnmp/gosnmp v1.35.0
 	github.com/h2non/filetype v1.1.3
 	github.com/hashicorp/go-version v1.6.0
-	github.com/ianlancetaylor/demangle v0.0.0-20240312041847-bd984b5ce465
 	github.com/hpcloud/tail v1.0.0
 	github.com/huin/asn1ber v0.0.0-20120622192748-af09f62e6358
 	github.com/icza/bitio v1.1.0
