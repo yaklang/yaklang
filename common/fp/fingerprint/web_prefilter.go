@@ -8,10 +8,10 @@ import (
 
 	"golang.org/x/sync/singleflight"
 
+	"github.com/yaklang/minirehs"
 	"github.com/yaklang/yaklang/common/fp/fingerprint/rule"
 	"github.com/yaklang/yaklang/common/fp/imagecache"
 	"github.com/yaklang/yaklang/common/log"
-	"github.com/yaklang/yaklang/common/minirehs"
 	regexp_utils "github.com/yaklang/yaklang/common/utils/regexp-utils"
 )
 

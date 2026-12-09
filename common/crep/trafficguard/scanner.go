@@ -8,8 +8,8 @@ import (
 	"unicode/utf8"
 
 	pcre2 "github.com/VillanCh/go-pcre2-lite"
+	"github.com/yaklang/minirehs"
 	"github.com/yaklang/yaklang/common/log"
-	"github.com/yaklang/yaklang/common/minirehs"
 )
 
 // Scanner 是 trafficguard 凭证规则组的编译产物, 采用两阶段架构以降低热路径开销:
