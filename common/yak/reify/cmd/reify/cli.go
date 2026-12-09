@@ -92,6 +92,17 @@ func newCLIApp(env *commandEnv) *cli.App {
 			Action: env.calls,
 		},
 		{
+			Name:      "formats",
+			Usage:     "Pair printf-family calls with their format string and argument values",
+			ArgsUsage: "<file>",
+			Flags: []cli.Flag{
+				jsonFlag(),
+				cli.StringFlag{Name: "func", Usage: "Scan one function by name, sub_0xADDR or @0xADDR"},
+				formatFlag(),
+			},
+			Action: env.formats,
+		},
+		{
 			Name:      "tables",
 			Usage:     "Recover switch dispatch tables, their base and their targets",
 			ArgsUsage: "<file>",
@@ -975,6 +986,62 @@ func writeLiftText(w io.Writer, result *reify.Result, layouts *recoveredLayouts)
 
 // callsReport is the JSON body of the calls command. Edges is always a list, so
 // a function without calls serializes as [] rather than null.
+type formatsReport struct {
+	Scope string             `json:"scope"`
+	File  string             `json:"file"`
+	Func  string             `json:"func,omitempty"`
+	Calls []reify.FormatCall `json:"calls"`
+}
+
+// formats resolves the printf-family calls. BuiltCommand carries the string a
+// buffer-writing call produces, which is what a command-construction review
+// needs.
+func (e *commandEnv) formats(c *cli.Context) error {
+	if c.NArg() != 1 {
+		return cli.NewExitError("formats requires exactly one file", 2)
+	}
+	var options []reify.Option
+	if c.IsSet("format") {
+		options = append(options, reify.WithFormat(c.String("format")))
+	}
+	artifact, _, err := reify.Inspect(e.ctx, c.Args().First(), options...)
+	if err != nil {
+		return cli.NewExitError(err, 1)
+	}
+	defer func() { _ = artifact.Close() }()
+	var names []string
+	if name := c.String("func"); name != "" {
+		names = append(names, name)
+	}
+	calls, err := reify.FormatCalls(e.ctx, artifact, names...)
+	if err != nil {
+		return cli.NewExitError(err, 1)
+	}
+	if calls == nil {
+		calls = []reify.FormatCall{}
+	}
+	if c.Bool("json") {
+		return writeJSON(e.stdout, formatsReport{
+			Scope: "formats", File: artifact.Origin.Name, Func: c.String("func"), Calls: calls,
+		})
+	}
+	var text bytes.Buffer
+	fmt.Fprintf(&text, "Scope: %s format calls\n", artifact.Target.Architecture)
+	fmt.Fprintf(&text, "Calls: %d\n", len(calls))
+	w := tabwriter.NewWriter(&text, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(w, "SITE\tFUNCTION\tCALLEE\tFORMAT\tEXPANSION")
+	for _, call := range calls {
+		fmt.Fprintf(w, "0x%x\t%s\t%s\t%s\t%s\n", call.Site,
+			functionLabel(call.Function, call.FunctionName), call.CalleeName,
+			strconv.Quote(call.Format), call.Expansion)
+	}
+	if err := w.Flush(); err != nil {
+		return err
+	}
+	_, err = e.stdout.Write(text.Bytes())
+	return err
+}
+
 type tablesReport struct {
 	Scope  string            `json:"scope"`
 	File   string            `json:"file"`

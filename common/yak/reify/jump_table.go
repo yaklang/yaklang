@@ -41,7 +41,7 @@ func JumpTables(ctx context.Context, artifact *core.Artifact, names ...string) (
 	if artifact.Parser == nil {
 		return nil, fmt.Errorf("jump tables: %w", core.ErrNoParser)
 	}
-	functions, err := jumpTableFunctions(ctx, artifact, names)
+	functions, registers, err := lowIRFunctions(ctx, artifact, names)
 	if err != nil {
 		return nil, err
 	}
@@ -50,31 +50,33 @@ func JumpTables(ctx context.Context, artifact *core.Artifact, names ...string) (
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
-		tables = append(tables, functionJumpTables(artifact, function)...)
+		tables = append(tables, functionJumpTables(artifact, registers, function)...)
 	}
 	sort.SliceStable(tables, func(i, j int) bool { return tables[i].Site < tables[j].Site })
 	return tables, nil
 }
 
-// jumpTableFunctions decodes the requested functions. The batch path keeps the
+// lowIRFunctions decodes the requested functions. It is the shared entry point
+// for the analyses that walk LowIR directly. The batch path keeps the
 // memory ceiling low when the caller asks for every function.
-func jumpTableFunctions(ctx context.Context, artifact *core.Artifact, names []string) ([]core.Function, error) {
+func lowIRFunctions(ctx context.Context, artifact *core.Artifact, names []string) ([]core.Function, core.RegisterModel, error) {
+	var functions []core.Function
+	registers := core.RegisterModel{}
 	if len(names) > 0 {
-		var functions []core.Function
 		for _, name := range names {
 			parsed, err := asm2lowir.Parse(ctx, artifact, asm2lowir.WithFunction(name))
 			if err != nil {
-				return nil, fmt.Errorf("jump tables: %s: %w", name, err)
+				return nil, registers, fmt.Errorf("lowir: %s: %w", name, err)
 			}
 			functions = append(functions, parsed.IR.Functions...)
+			registers = parsed.IR.Registers
 		}
-		return functions, nil
+		return functions, registers, nil
 	}
 	boundaries, _, err := asm2lowir.Discover(artifact, asm2lowir.WithAll())
 	if err != nil {
-		return nil, err
+		return nil, registers, err
 	}
-	var functions []core.Function
 	const batch = 64
 	for start := 0; start < len(boundaries); start += batch {
 		end := start + batch
@@ -83,16 +85,17 @@ func jumpTableFunctions(ctx context.Context, artifact *core.Artifact, names []st
 		}
 		parsed, err := asm2lowir.ParseBatch(ctx, artifact, boundaries, start, end, core.FunctionID(start+1))
 		if err != nil {
-			return nil, err
+			return nil, registers, err
 		}
 		functions = append(functions, parsed.IR.Functions...)
+		registers = parsed.IR.Registers
 	}
-	return functions, nil
+	return functions, registers, nil
 }
 
 // functionJumpTables resolves every indirect jump of one function.
-func functionJumpTables(artifact *core.Artifact, function core.Function) []JumpTable {
-	index := indexLowIR(function)
+func functionJumpTables(artifact *core.Artifact, registers core.RegisterModel, function core.Function) []JumpTable {
+	index := indexLowIR(registers, function)
 	var tables []JumpTable
 	for _, block := range function.Blocks {
 		for position, instruction := range block.Instructions {
@@ -177,10 +180,12 @@ func readJumpEntries(artifact *core.Artifact, table JumpTable, limit int) ([]uin
 // indexLowIR answers the two questions a table trace needs: which instruction
 // defines a value, and which instruction last wrote a register in a block.
 type lowIRIndex struct {
-	function core.Function
-	defs     map[core.ValueID]valuePosition
-	writers  map[core.BlockID]map[string][]int
-	blockPos map[core.BlockID]int
+	function  core.Function
+	registers core.RegisterModel
+	defs      map[core.ValueID]valuePosition
+	writers   map[core.BlockID]map[string][]int
+	blockPos  map[core.BlockID]int
+	preds     map[core.BlockID][]core.BlockID
 }
 
 type valuePosition struct {
@@ -188,12 +193,14 @@ type valuePosition struct {
 	position int
 }
 
-func indexLowIR(function core.Function) *lowIRIndex {
+func indexLowIR(registers core.RegisterModel, function core.Function) *lowIRIndex {
 	index := &lowIRIndex{
-		function: function,
-		defs:     map[core.ValueID]valuePosition{},
-		writers:  map[core.BlockID]map[string][]int{},
-		blockPos: map[core.BlockID]int{},
+		function:  function,
+		registers: registers,
+		defs:      map[core.ValueID]valuePosition{},
+		writers:   map[core.BlockID]map[string][]int{},
+		blockPos:  map[core.BlockID]int{},
+		preds:     map[core.BlockID][]core.BlockID{},
 	}
 	for blockPosition, block := range function.Blocks {
 		index.blockPos[block.ID] = blockPosition
@@ -201,8 +208,12 @@ func indexLowIR(function core.Function) *lowIRIndex {
 			for _, result := range instruction.Results {
 				index.defs[result.ID] = valuePosition{block: block.ID, position: position}
 			}
+			for _, target := range instruction.Targets {
+				index.addPredecessor(target, block.ID)
+			}
 			if instruction.Kind == core.OpWriteRegister {
 				if name, ok := registerOperand(instruction); ok {
+					name = index.canonical(name)
 					registers := index.writers[block.ID]
 					if registers == nil {
 						registers = map[string][]int{}
@@ -229,8 +240,17 @@ func (i *lowIRIndex) instruction(block core.BlockID, position int) (core.Instruc
 }
 
 // writer returns the last write of a register before position in the block.
+// canonical folds a register alias (eax, edx, al) onto the 64-bit name the
+// argument list uses, so a write and a read of the same register meet.
+func (i *lowIRIndex) canonical(name string) string {
+	if alias, ok := i.registers.AliasOf(name); ok {
+		return alias.Name
+	}
+	return name
+}
+
 func (i *lowIRIndex) writer(block core.BlockID, register string, position int) (core.Instruction, bool) {
-	positions := i.writers[block][register]
+	positions := i.writers[block][i.canonical(register)]
 	best := -1
 	for _, candidate := range positions {
 		if candidate < position && candidate > best {
@@ -518,4 +538,36 @@ func literalOperand(operand core.Operand) uint64 {
 		value = value<<8 | uint64(operand.Literal[shift])
 	}
 	return value
+}
+
+func (i *lowIRIndex) addPredecessor(block, predecessor core.BlockID) {
+	for _, existing := range i.preds[block] {
+		if existing == predecessor {
+			return
+		}
+	}
+	i.preds[block] = append(i.preds[block], predecessor)
+}
+
+// registerAt resolves the value a register holds at one point. Arguments are
+// often materialized in a predecessor block, so a miss in this block walks the
+// single predecessor; a block with several predecessors is left unresolved
+// because the value would depend on which edge was taken.
+func (i *lowIRIndex) registerAt(block core.BlockID, position int, register string, depth int) (core.ValueID, bool) {
+	if writer, ok := i.writer(block, register, position); ok {
+		return valueOperand(writer, 1)
+	}
+	if depth >= 4 {
+		return 0, false
+	}
+	predecessors := i.preds[block]
+	if len(predecessors) != 1 {
+		return 0, false
+	}
+	previous := predecessors[0]
+	blockPosition, ok := i.blockPos[previous]
+	if !ok {
+		return 0, false
+	}
+	return i.registerAt(previous, len(i.function.Blocks[blockPosition].Instructions), register, depth+1)
 }
