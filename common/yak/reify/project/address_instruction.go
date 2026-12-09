@@ -34,6 +34,15 @@ func (p *Project) instructionAt(ctx context.Context, function *Function, address
 		}
 	} else if !errors.Is(err, sql.ErrNoRows) {
 		return nil, nil, fmt.Errorf("reify project: resolve instruction: %w", err)
+	} else if view, viewErr := readASM(ctx, p.read, *function, p.options.analyzerVersion, p.options.loaderVersion); viewErr == nil {
+		// Large functions skip asm_lines; rebuild the address map from the
+		// stored text only for this lookup.
+		for _, line := range view.Instructions {
+			if line.Address <= address && address < line.Address+uint64(maxInt(line.ByteLength, 1)) {
+				instruction = InstructionLine{Address: line.Address, ByteLength: line.ByteLength, Text: line.Text}
+				break
+			}
+		}
 	}
 
 	var low LowIRInstruction

@@ -578,10 +578,11 @@ func (p *Project) analyzeFunction(ctx context.Context, fn *Function, layer Layer
 	}
 	started := time.Now()
 	request := AnalyzeRequest{
-		BinaryPath: p.binary.SourcePath,
-		SourceSize: p.binary.SourceSize,
-		Function:   *fn,
-		Layer:      layer,
+		BinaryPath:   p.binary.SourcePath,
+		SourceSize:   p.binary.SourceSize,
+		SourceSample: p.binary.SourceSample,
+		Function:     *fn,
+		Layer:        layer,
 	}
 	if layer != LayerSource {
 		artifact, err := p.sourceArtifact(ctx)

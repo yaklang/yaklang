@@ -113,24 +113,46 @@ func (s *Store) Import(ctx context.Context, binaryPath string, opts ...Option) (
 
 	s.removeStaleStaging(dbPath)
 	staging := stagingPath(dbPath)
+	// The staging lock lets a later import distinguish an active writer from
+	// an abandoned .building file left by SIGKILL. The kernel releases flock
+	// automatically when that process dies.
+	stagingLock, err := lockStaging(staging)
+	if err != nil {
+		return nil, err
+	}
+	cleanupStaging := func() {
+		removeDatabaseFiles(staging)
+		_ = os.Remove(staging + ".lock")
+	}
 	writer, err := createDatabase(staging, cfg.syncFull)
 	if err != nil {
+		unlockFile(stagingLock)
+		_ = stagingLock.Close()
+		cleanupStaging()
 		return nil, err
 	}
 	if err := s.importWithWriter(ctx, writer, abs, digest, size, cfg, false); err != nil {
 		writer.Close()
-		removeDatabaseFiles(staging)
+		unlockFile(stagingLock)
+		_ = stagingLock.Close()
+		cleanupStaging()
 		return nil, err
 	}
 	if err := checkpointAndClose(writer); err != nil {
-		removeDatabaseFiles(staging)
+		unlockFile(stagingLock)
+		_ = stagingLock.Close()
+		cleanupStaging()
 		return nil, err
 	}
 	if err := publishStaging(staging, dbPath); err != nil {
-		removeDatabaseFiles(staging)
+		unlockFile(stagingLock)
+		_ = stagingLock.Close()
+		cleanupStaging()
 		return nil, err
 	}
-	removeDatabaseFiles(staging)
+	unlockFile(stagingLock)
+	_ = stagingLock.Close()
+	cleanupStaging()
 	writer, err = openWriter(dbPath, cfg.syncFull)
 	if err != nil {
 		return nil, err
@@ -175,18 +197,44 @@ func removeDatabaseFiles(path string) {
 	}
 }
 
-// removeStaleStaging removes abandoned staging files older than one hour. A
-// concurrent import keeps its own unique staging path and is not touched.
+func lockStaging(staging string) (*os.File, error) {
+	file, err := os.OpenFile(staging+".lock", os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return nil, fmt.Errorf("reify project: create staging lock: %w", err)
+	}
+	if err := lockFile(file); err != nil {
+		file.Close()
+		_ = os.Remove(staging + ".lock")
+		return nil, err
+	}
+	return file, nil
+}
+
+// removeStaleStaging removes abandoned staging files. A concurrent import
+// holds the sibling .lock; if the lock is still held the file is live and is
+// left alone. A SIGKILL releases the kernel lock, so the next import cleans it.
 func (s *Store) removeStaleStaging(dbPath string) {
 	matches, err := filepath.Glob(dbPath + ".building.*")
 	if err != nil {
 		return
 	}
-	cutoff := time.Now().Add(-time.Hour)
 	for _, match := range matches {
-		if info, err := os.Stat(match); err == nil && info.ModTime().Before(cutoff) {
-			removeDatabaseFiles(match)
+		if strings.HasSuffix(match, ".lock") || strings.HasSuffix(match, "-wal") || strings.HasSuffix(match, "-shm") {
+			continue
 		}
+		lockPath := match + ".lock"
+		lock, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
+		if err != nil {
+			continue
+		}
+		if err := lockFile(lock); err != nil {
+			lock.Close()
+			continue
+		}
+		removeDatabaseFiles(match)
+		_ = os.Remove(lockPath)
+		unlockFile(lock)
+		_ = lock.Close()
 	}
 }
 
@@ -288,6 +336,9 @@ func (s *Store) Reimport(ctx context.Context, projectID string, opts ...Option) 
 		return nil, err
 	}
 	defer writer.Close()
+	if err := migrate(writer); err != nil {
+		return nil, err
+	}
 	binary, err := readBinary(ctx, writer, matched)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
@@ -328,7 +379,7 @@ func (s *Store) List(ctx context.Context) ([]ProjectSummary, error) {
 			continue
 		}
 		dbPath := filepath.Join(s.dir, entry.Name())
-		db, err := openReader(dbPath)
+		db, err := openReader(dbPath, true)
 		if err != nil {
 			return nil, err
 		}
@@ -371,6 +422,10 @@ func (s *Store) openProject(ctx context.Context, dbPath, projectID string, cfg o
 	if err != nil {
 		return nil, err
 	}
+	if err := migrate(writer); err != nil {
+		writer.Close()
+		return nil, err
+	}
 	return s.openProjectWithWriter(ctx, writer, dbPath, projectID, cfg)
 }
 
@@ -378,7 +433,7 @@ func (s *Store) openProject(ctx context.Context, dbPath, projectID string, cfg o
 // costs one reader open plus a PRAGMA read; only an old database takes the
 // writer lock for the migration.
 func ensureSchema(dbPath string) error {
-	reader, err := openReader(dbPath)
+	reader, err := openReader(dbPath, true)
 	if err != nil {
 		return err
 	}
@@ -399,7 +454,7 @@ func ensureSchema(dbPath string) error {
 }
 
 func (s *Store) openProjectReadOnly(ctx context.Context, dbPath, projectID string, cfg options) (*Project, error) {
-	reader, err := openReader(dbPath)
+	reader, err := openReader(dbPath, true)
 	if err != nil {
 		return nil, err
 	}
@@ -424,7 +479,7 @@ func (s *Store) openProjectReadOnly(ctx context.Context, dbPath, projectID strin
 }
 
 func (s *Store) openProjectWithWriter(ctx context.Context, writer *sql.DB, dbPath, projectID string, cfg options) (*Project, error) {
-	reader, err := openReader(dbPath)
+	reader, err := openReader(dbPath, false)
 	if err != nil {
 		writer.Close()
 		return nil, err
@@ -478,6 +533,18 @@ func readBinary(ctx context.Context, db *sql.DB, digest string) (BinaryInfo, err
 		Scan(&info.ID, &info.SHA256, &info.Filename, &info.SourcePath, &info.SourceSize, &info.SourceMTimeNS, &info.SourceSample,
 			&info.Format, &info.Kind, &info.Architecture, &info.OS, &info.Bits, &info.ByteOrder, &info.ObjectType, &info.ImageBase,
 			&entry, &importedAt, &info.ImportMillis, &info.SectionCount, &info.SymbolCount, &info.FunctionCount, &info.RelocationCount)
+	if err != nil && strings.Contains(err.Error(), "no such column") {
+		// Store.List opens old v1/v2 projects read-only. Keep the listing
+		// readable before an explicit OpenID/Stats migration adds v3 columns.
+		err = db.QueryRowContext(ctx, `SELECT id, sha256, filename, source_path, source_size,
+			format, kind, architecture, os, bits, byte_order, object_type, image_base, entry_address, imported_at,
+			import_millis, section_count, symbol_count, function_count, relocation_count
+			FROM binaries WHERE sha256 = ?`, digest).
+			Scan(&info.ID, &info.SHA256, &info.Filename, &info.SourcePath, &info.SourceSize,
+				&info.Format, &info.Kind, &info.Architecture, &info.OS, &info.Bits, &info.ByteOrder, &info.ObjectType,
+				&info.ImageBase, &entry, &importedAt, &info.ImportMillis, &info.SectionCount, &info.SymbolCount,
+				&info.FunctionCount, &info.RelocationCount)
+	}
 	if err != nil {
 		return BinaryInfo{}, err
 	}
@@ -631,6 +698,10 @@ type Project struct {
 	artifactUse   sync.Mutex
 	artifact      *core.Artifact
 	artifactStamp sourceStamp
+
+	temp     bool
+	tempDir  string
+	tempLock *os.File
 }
 
 type sourceStamp struct {
@@ -689,6 +760,11 @@ func (p *Project) Close() error {
 		if err := p.write.Close(); err != nil && first == nil {
 			first = err
 		}
+	}
+	if p.tempLock != nil {
+		unlockFile(p.tempLock)
+		_ = p.tempLock.Close()
+		p.tempLock = nil
 	}
 	return first
 }

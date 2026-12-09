@@ -66,7 +66,7 @@ func (p *Project) SSAIR(ctx context.Context, ref string) (*TextView, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err := checkSource(p.binary.SourcePath, p.binary.SourceSize); err != nil {
+	if err := checkSource(p.binary.SourcePath, p.binary.SourceSize, p.binary.SourceSample); err != nil {
 		return nil, err
 	}
 	result, err := reify.Lift(ctx, p.binary.SourcePath,

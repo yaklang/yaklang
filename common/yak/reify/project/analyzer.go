@@ -15,8 +15,11 @@ import (
 type AnalyzeRequest struct {
 	BinaryPath string
 	SourceSize int64
-	Function   Function
-	Layer      Layer
+	// SourceSample is the sample hash recorded at import. An empty value skips
+	// the drift check for legacy projects.
+	SourceSample string
+	Function     Function
+	Layer        Layer
 	// Artifact is an optional already-open image. A worker holds one artifact
 	// per project so a 100MB+ binary is not re-parsed for every function.
 	Artifact *core.Artifact
@@ -92,7 +95,7 @@ func (defaultAnalyzer) Analyze(ctx context.Context, req AnalyzeRequest) (*Analyz
 }
 
 func analyzeSource(ctx context.Context, req AnalyzeRequest) (*AnalyzeResult, error) {
-	if err := checkSource(req.BinaryPath, req.SourceSize); err != nil {
+	if err := checkSource(req.BinaryPath, req.SourceSize, req.SourceSample); err != nil {
 		return nil, err
 	}
 	result, err := reify.Lift(ctx, req.BinaryPath,
@@ -128,7 +131,7 @@ func disassemblyInstructionCount(parsed *asm2lowir.Result) int {
 // checkSource rejects a source file that no longer matches the imported
 // binary. Size equality is a cheap guard; a project is identified by the hash
 // captured at import time.
-func checkSource(path string, expected int64) error {
+func checkSource(path string, expected int64, expectedSample string) error {
 	info, err := os.Stat(path)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -140,7 +143,18 @@ func checkSource(path string, expected int64) error {
 		return fmt.Errorf("%w: %s is not a regular file", ErrSourceUnavailable, path)
 	}
 	if expected > 0 && info.Size() != expected {
-		return fmt.Errorf("%w: %s changed size (%d != %d); call Reimport", ErrSourceUnavailable, path, info.Size(), expected)
+		return fmt.Errorf("%w: %w: %s changed size (%d != %d); call Reimport",
+			ErrSourceUnavailable, ErrInputChanged, path, info.Size(), expected)
+	}
+	if expectedSample != "" {
+		sample, err := sourceSampleSHA256(path, info.Size())
+		if err != nil {
+			return err
+		}
+		if sample != expectedSample {
+			return fmt.Errorf("%w: %w: %s sample changed; call Reimport",
+				ErrSourceUnavailable, ErrInputChanged, path)
+		}
 	}
 	return nil
 }
