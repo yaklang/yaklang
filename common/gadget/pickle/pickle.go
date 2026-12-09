@@ -1,17 +1,20 @@
 // Package pickle generates Python pickle byte streams for exploiting
 // unauthenticated pickle.loads sinks.
 //
+// Portions are ported from vulncheck-oss/go-exploit (Apache-2.0); see
+// ../NOTICE.md for attribution.
+//
 // Two layers: low-level opcode emitters in opcodes.go (named after
 // CPython's Lib/pickle.py), and Fragment composition in fragments.go
 // where every primitive returns a Fragment that pushes one value onto
 // the unpickler stack. Dump wraps a top-level Fragment with PROTO +
 // STOP. Disassemble walks a stream back into named opcodes.
 //
-//		payload, ok := pickle.CreateOSSystem(cmd)
+//		payload, err := pickle.CreateOSSystem(cmd)
 //	 --- or ---
-//	 cmdStr, ok := pickle.Str(cmd)
+//	 arg, ok := pickle.Str(cmd)
 //	 if ok {
-//	   payload := pickle.Dump(pickle.Call("os", "system", cmdStr))
+//	   payload := pickle.Dump(pickle.Call("os", "system", arg))
 //	 }
 //
 // Dump and the Fragment composition API target protocol 2: universally

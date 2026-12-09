@@ -118,6 +118,7 @@ var argOps = map[byte]argSpec{
 	OpBinUnicode8:     {"BINUNICODE8", readStringArg(8)},
 	OpBinBytes:        {"BINBYTES", readBytesArg(4)},
 	OpShortBinBytes:   {"SHORT_BINBYTES", readBytesArg(1)},
+	OpBinBytes8:       {"BINBYTES8", readBytesArg(8)},
 }
 
 // decodeOp dispatches an opcode to its argument reader.
