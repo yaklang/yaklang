@@ -1,10 +1,9 @@
 package dotnet
 
 import (
+	"encoding/binary"
+	"fmt"
 	"strings"
-
-	"github.com/yaklang/yaklang/common/gadget/dotnet/internal/output"
-	"github.com/yaklang/yaklang/common/gadget/dotnet/internal/transform"
 )
 
 // Primitives are a data type that can be one of a few different types.
@@ -22,8 +21,24 @@ type (
 	PrimitiveByteString string
 )
 
+// packLittleInt16 packs an integer as a little-endian signed 16-bit value.
+func packLittleInt16(n int) string {
+	var buf [2]byte
+	binary.LittleEndian.PutUint16(buf[:], uint16(int16(n)))
+
+	return string(buf[:])
+}
+
+// packLittleInt32 packs an integer as a little-endian signed 32-bit value.
+func packLittleInt32(n int) string {
+	var buf [4]byte
+	binary.LittleEndian.PutUint32(buf[:], uint32(int32(n)))
+
+	return string(buf[:])
+}
+
 func (me PrimitiveInt16) PrimToString() string {
-	return transform.PackLittleInt16(int(me))
+	return packLittleInt16(int(me))
 }
 
 // A placeholder for lesser-used objects such as Single
@@ -34,7 +49,7 @@ func (me PrimitiveByteString) PrimToString() string {
 }
 
 func (me PrimitiveInt32) PrimToString() string {
-	return transform.PackLittleInt32(int(me))
+	return packLittleInt32(int(me))
 }
 
 func (me PrimitiveByte) PrimToString() string {
@@ -175,25 +190,19 @@ func needsAdditionalInfo(inType string) bool {
 // This is Basically a constructor to build MemberTypeInfo into a binary string as expected by the serialization format.
 // This uses a constructor because there is validation we want to perform such as length checking and ensuring the provided types are valid.
 // ref: https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-nrbf/aa509b5a-620a-4592-a5d8-7e9613e0a03e
-func getMemberTypeInfo(memberTypes []string, memberNames []string, additionalInfo []any) (MemberTypeInfo, bool) {
+func getMemberTypeInfo(memberTypes []string, memberNames []string, additionalInfo []any) (MemberTypeInfo, error) {
 	// NOTE: the members param is just being used here for length validation since it's a separate object from the corresponding ClassInfo
 	if len(memberNames) != len(memberTypes) {
-		output.PrintFrameworkError("Length mismatch between memberTypes and members in getMemberTypeInfo()")
-
-		return MemberTypeInfo{}, false
+		return MemberTypeInfo{}, fmt.Errorf("dotnet: length mismatch between memberTypes (%d) and members (%d)", len(memberTypes), len(memberNames))
 	}
 	addInfoIndex := 0
 	memberTypeInfo := MemberTypeInfo{}
-	var additionalInfos []any
-	memberTypeInfo.AdditionalInfos = additionalInfos
 
 	// build the binary array string of binarytypeenums, which will basically be of type []byte{type0,type1,typeN}
 	for _, memberType := range memberTypes {
 		val, ok := BinaryTypeEnumerationMap[memberType] // Ensuring that they're valid types
 		if !ok {
-			output.PrintfFrameworkError("Failed to build MemberTypeInfo string: Invalid member type provided: %s, names: %q , all types: %s", memberType, memberNames, memberTypes)
-
-			return MemberTypeInfo{}, false
+			return MemberTypeInfo{}, fmt.Errorf("dotnet: invalid member type %q (names: %q, all types: %v)", memberType, memberNames, memberTypes)
 		}
 
 		memberTypeInfo.BinaryTypes = append(memberTypeInfo.BinaryTypes, memberType)
@@ -201,9 +210,7 @@ func getMemberTypeInfo(memberTypes []string, memberNames []string, additionalInf
 
 		if needsAdditionalInfo(memberType) {
 			if len(additionalInfo) < addInfoIndex+1 {
-				output.PrintfFrameworkError("Failed to build MemberTypeInfo string: Not enough additionalInfo values provided: %s", memberType)
-
-				return MemberTypeInfo{}, false
+				return MemberTypeInfo{}, fmt.Errorf("dotnet: not enough additionalInfo values provided for member type %q (got %d)", memberType, len(additionalInfo))
 			}
 			addInfo := additionalInfo[addInfoIndex]
 			addInfoIndex++
@@ -211,12 +218,12 @@ func getMemberTypeInfo(memberTypes []string, memberNames []string, additionalInf
 		}
 	}
 
-	return memberTypeInfo, true
+	return memberTypeInfo, nil
 }
 
 // Gives us the expected expected binary string representation.
 // MemberTypeInfo output order: byteTypeEnums[]byte + []AdditionalInfo.
-func (memberTypeInfo MemberTypeInfo) ToBin() (string, bool) {
+func (memberTypeInfo MemberTypeInfo) ToBin() (string, error) {
 	// build the array of binarytypeenums
 	var binTypeEnumsBuilder strings.Builder
 	for _, v := range memberTypeInfo.BinaryTypeEnums {
@@ -227,9 +234,7 @@ func (memberTypeInfo MemberTypeInfo) ToBin() (string, bool) {
 	var dataSequenceSb201 strings.Builder
 	for _, addInfo := range memberTypeInfo.AdditionalInfos {
 		if addInfo == nil {
-			output.PrintFrameworkError("Nil additional info provided")
-
-			return "", false
+			return "", fmt.Errorf("dotnet: nil additional info provided")
 		}
 
 		typeInt, ok := addInfo.(int) // it seems these are primitive type enum values
@@ -250,17 +255,16 @@ func (memberTypeInfo MemberTypeInfo) ToBin() (string, bool) {
 		classTypeInfo, ok := addInfo.(ClassTypeInfo)
 		if ok {
 			dataSequenceSb201.WriteString(lengthPrefixedString(classTypeInfo.TypeName))
-			dataSequenceSb201.WriteString(transform.PackLittleInt32(classTypeInfo.LibraryID))
+			dataSequenceSb201.WriteString(packLittleInt32(classTypeInfo.LibraryID))
 
 			continue
 		}
-		output.PrintfFrameworkError("Unsupported additional info type provided %q", addInfo)
 
-		return "", false
+		return "", fmt.Errorf("dotnet: unsupported additional info type %T", addInfo)
 	}
 	dataSequence += dataSequenceSb201.String()
 
-	return dataSequence, true
+	return dataSequence, nil
 }
 
 // returns all but the last item in the class name
@@ -270,8 +274,6 @@ func (classInfo ClassInfo) GetLeadingClassName() string {
 	split := strings.Split(classInfo.Name, ".")
 	sLen := len(split)
 	if sLen < 2 {
-		output.PrintfFrameworkWarn("Class name does not contain '.' character, entire value returned for GetLeadingClassName(). Name=%s, len %d", classInfo.Name, sLen)
-
 		return classInfo.Name
 	}
 
@@ -285,8 +287,6 @@ func (classInfo ClassInfo) GetBaseClassName() string {
 	split := strings.Split(classInfo.Name, ".")
 	sLen := len(split)
 	if sLen == 0 {
-		output.PrintfFrameworkWarn("Class name does not contain '.' character, entire value returned for GetBaseClassName(). Name=%s, len %d", classInfo.Name, sLen)
-
 		return classInfo.Name
 	}
 
@@ -296,8 +296,8 @@ func (classInfo ClassInfo) GetBaseClassName() string {
 // Gives us the expected expected binary string representation.
 // ref: https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-nrbf/0a192be0-58a1-41d0-8a54-9c91db0ab7bf
 func (classInfo ClassInfo) ToBin() string {
-	objectIDString := transform.PackLittleInt32(classInfo.ObjectID)
-	memberCountString := transform.PackLittleInt32(len(classInfo.MemberNames))
+	objectIDString := packLittleInt32(classInfo.ObjectID)
+	memberCountString := packLittleInt32(len(classInfo.MemberNames))
 
 	var memberNamesStringBuilder strings.Builder
 	for _, memberName := range classInfo.MemberNames {

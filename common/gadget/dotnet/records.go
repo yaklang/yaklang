@@ -4,16 +4,13 @@ import (
 	"encoding/base64"
 	"fmt"
 	"strings"
-
-	"github.com/yaklang/yaklang/common/gadget/dotnet/internal/output"
-	"github.com/yaklang/yaklang/common/gadget/dotnet/internal/transform"
 )
 
 type Record interface {
 	GetRecordType() int
-	ToRecordBin() (string, bool)
+	ToRecordBin() (string, error)
 	// TOXML impls, exist to convert a given record into the expected SOAP XML element for the SOAP formatter. Not all records have been implemented.
-	ToXML(ClassInfo, MemberTypeInfo, BinaryLibraryRecord, int, string) (MemberNode, bool)
+	ToXML(ClassInfo, MemberTypeInfo, BinaryLibraryRecord, int, string) (MemberNode, error)
 }
 
 type MemberPrimitiveTypedRecord struct {
@@ -155,74 +152,57 @@ func (objectNullRecord ObjectNullRecord) GetRecordType() int {
 
 // This one is different from the other recordbecause it usually is not processed within the 'context' of the member values, and needs to be called with information that is not present.
 // These records are usually appended outside of the membervalues.
-func (arraySinglePrimitiveRecord ArraySinglePrimitiveRecord) ToXMLBespoke() (ClassDataNode, bool) {
+func (arraySinglePrimitiveRecord ArraySinglePrimitiveRecord) ToXMLBespoke() (ClassDataNode, error) {
 	classDataNode := ClassDataNode{}
 	classDataNode.XMLName.Local = "SOAP-ENC:Array"
 	classDataNode.ID = fmt.Sprintf("ref-%d", arraySinglePrimitiveRecord.ArrayInfo.ObjectID)
 	classDataNode.addAttribute("xsi:type", "SOAP-ENC:base64")
 
 	// encode to match xsi:type
-	b64Content := make([]byte, base64.StdEncoding.EncodedLen(len(arraySinglePrimitiveRecord.Members)))
-	base64.StdEncoding.Encode(b64Content, []byte(arraySinglePrimitiveRecord.Members))
-	b64MemberContent := string(b64Content)
-	classDataNode.Content = b64MemberContent
+	classDataNode.Content = base64.StdEncoding.EncodeToString([]byte(arraySinglePrimitiveRecord.Members))
 
-	return classDataNode, true
+	return classDataNode, nil
 }
 
-func (arraySinglePrimitiveRecord ArraySinglePrimitiveRecord) ToXML(_ ClassInfo, _ MemberTypeInfo, _ BinaryLibraryRecord, _ int, _ string) (MemberNode, bool) {
-	output.PrintFrameworkError("ToXML for ArraySingleStringRecord cannot be used, call <instance>.ToXMLBespoke() instead. Note: uses different parameters.")
-
-	return MemberNode{}, false
+func (arraySinglePrimitiveRecord ArraySinglePrimitiveRecord) ToXML(_ ClassInfo, _ MemberTypeInfo, _ BinaryLibraryRecord, _ int, _ string) (MemberNode, error) {
+	return MemberNode{}, fmt.Errorf("dotnet: ToXML for ArraySinglePrimitiveRecord cannot be used, call ToXMLBespoke() instead")
 }
 
-func (objectNullMultiple256Record ObjectNullMultiple256Record) ToXML(_ ClassInfo, _ MemberTypeInfo, _ BinaryLibraryRecord, _ int, _ string) (MemberNode, bool) {
-	output.PrintFrameworkError("ToXML for ObjectNullMultiple256Record not yet implemented")
-
-	return MemberNode{}, false
+func (objectNullMultiple256Record ObjectNullMultiple256Record) ToXML(_ ClassInfo, _ MemberTypeInfo, _ BinaryLibraryRecord, _ int, _ string) (MemberNode, error) {
+	return MemberNode{}, fmt.Errorf("dotnet: ToXML for ObjectNullMultiple256Record not implemented")
 }
 
-func (memberPrimitiveTypedRecord MemberPrimitiveTypedRecord) ToXML(_ ClassInfo, _ MemberTypeInfo, _ BinaryLibraryRecord, _ int, _ string) (MemberNode, bool) {
-	output.PrintFrameworkError("ToXML for MemberPrimitiveTypedRecord not yet implemented")
-
-	return MemberNode{}, false
+func (memberPrimitiveTypedRecord MemberPrimitiveTypedRecord) ToXML(_ ClassInfo, _ MemberTypeInfo, _ BinaryLibraryRecord, _ int, _ string) (MemberNode, error) {
+	return MemberNode{}, fmt.Errorf("dotnet: ToXML for MemberPrimitiveTypedRecord not implemented")
 }
 
-func (binaryArrayRecord BinaryArrayRecord) ToXML(_ ClassInfo, _ MemberTypeInfo, _ BinaryLibraryRecord, _ int, _ string) (MemberNode, bool) {
-	output.PrintFrameworkError("ToXML for BinaryArrayRecord not yet implemented")
-
-	return MemberNode{}, false
+func (binaryArrayRecord BinaryArrayRecord) ToXML(_ ClassInfo, _ MemberTypeInfo, _ BinaryLibraryRecord, _ int, _ string) (MemberNode, error) {
+	return MemberNode{}, fmt.Errorf("dotnet: ToXML for BinaryArrayRecord not implemented")
 }
 
-func (arraySingleObjectRecord ArraySingleObjectRecord) ToXML(_ ClassInfo, _ MemberTypeInfo, _ BinaryLibraryRecord, _ int, _ string) (MemberNode, bool) {
-	output.PrintFrameworkError("ToXML for ArraySingleObjectRecord not yet implemented")
-
-	return MemberNode{}, false
+func (arraySingleObjectRecord ArraySingleObjectRecord) ToXML(_ ClassInfo, _ MemberTypeInfo, _ BinaryLibraryRecord, _ int, _ string) (MemberNode, error) {
+	return MemberNode{}, fmt.Errorf("dotnet: ToXML for ArraySingleObjectRecord not implemented")
 }
 
-func (arraySingleStringRecord ArraySingleStringRecord) ToXML(_ ClassInfo, _ MemberTypeInfo, _ BinaryLibraryRecord, _ int, _ string) (MemberNode, bool) {
-	output.PrintFrameworkError("ToXML for ArraySingleStringRecord not yet implemented")
-
-	return MemberNode{}, false
+func (arraySingleStringRecord ArraySingleStringRecord) ToXML(_ ClassInfo, _ MemberTypeInfo, _ BinaryLibraryRecord, _ int, _ string) (MemberNode, error) {
+	return MemberNode{}, fmt.Errorf("dotnet: ToXML for ArraySingleStringRecord not implemented")
 }
 
-func (classWithIDRecord ClassWithIDRecord) ToXML(_ ClassInfo, _ MemberTypeInfo, _ BinaryLibraryRecord, _ int, _ string) (MemberNode, bool) {
-	output.PrintFrameworkError("ToXML for ClassWithIDRecord not yet implemented")
-
-	return MemberNode{}, false
+func (classWithIDRecord ClassWithIDRecord) ToXML(_ ClassInfo, _ MemberTypeInfo, _ BinaryLibraryRecord, _ int, _ string) (MemberNode, error) {
+	return MemberNode{}, fmt.Errorf("dotnet: ToXML for ClassWithIDRecord not implemented")
 }
 
-func (binaryObjectString BinaryObjectString) ToXML(classInfo ClassInfo, memberTypeInfo MemberTypeInfo, _ BinaryLibraryRecord, currentIndex int, _ string) (MemberNode, bool) {
+func (binaryObjectString BinaryObjectString) ToXML(classInfo ClassInfo, memberTypeInfo MemberTypeInfo, _ BinaryLibraryRecord, currentIndex int, _ string) (MemberNode, error) {
 	memberNode := MemberNode{}
 	memberNode.XMLName.Local = classInfo.MemberNames[currentIndex]
 	memberNode.ID = fmt.Sprintf("ref-%d", binaryObjectString.ObjectID)
 	memberNode.XsiType = "xsd:" + strings.ToLower(memberTypeInfo.BinaryTypes[currentIndex])
 	memberNode.Content = escapeTags(binaryObjectString.Value)
 
-	return memberNode, true
+	return memberNode, nil
 }
 
-func (classWithMembersAndTypesRecord ClassWithMembersAndTypesRecord) ToXML(classInfo ClassInfo, _ MemberTypeInfo, binaryLibraryRecord BinaryLibraryRecord, currentIndex int, ns string) (MemberNode, bool) {
+func (classWithMembersAndTypesRecord ClassWithMembersAndTypesRecord) ToXML(classInfo ClassInfo, _ MemberTypeInfo, binaryLibraryRecord BinaryLibraryRecord, currentIndex int, ns string) (MemberNode, error) {
 	memberNode := MemberNode{}
 	memberNode.XMLName.Local = classInfo.MemberNames[currentIndex]
 	memberNode.XsiType = "a1:" + classWithMembersAndTypesRecord.ClassInfo.GetBaseClassName()
@@ -230,57 +210,50 @@ func (classWithMembersAndTypesRecord ClassWithMembersAndTypesRecord) ToXML(class
 	memberNode.addAttribute("xmlns:"+ns, libURL)
 	memberNode.Content = "Binary" // NOT 100% sure this is always the case but it was for DataSet. Once we find out if/when/why this is the case we can implement that logic
 
-	return memberNode, true
+	return memberNode, nil
 }
 
-func (systemClassWithMembersAndTypesRecord SystemClassWithMembersAndTypesRecord) ToXML(_ ClassInfo, _ MemberTypeInfo, _ BinaryLibraryRecord, _ int, _ string) (MemberNode, bool) {
-	output.PrintFrameworkError("ToXML for SystemClassWithMembersAndTypesRecord not yet implemented")
-
-	return MemberNode{}, false
+func (systemClassWithMembersAndTypesRecord SystemClassWithMembersAndTypesRecord) ToXML(_ ClassInfo, _ MemberTypeInfo, _ BinaryLibraryRecord, _ int, _ string) (MemberNode, error) {
+	return MemberNode{}, fmt.Errorf("dotnet: ToXML for SystemClassWithMembersAndTypesRecord not implemented")
 }
 
-func (serializationHeaderRecord SerializationHeaderRecord) ToXML(_ ClassInfo, _ MemberTypeInfo, _ BinaryLibraryRecord, _ int, _ string) (MemberNode, bool) {
-	output.PrintFrameworkError("ToXML for SerializationHeaderRecord not yet implemented")
-
-	return MemberNode{}, false
+func (serializationHeaderRecord SerializationHeaderRecord) ToXML(_ ClassInfo, _ MemberTypeInfo, _ BinaryLibraryRecord, _ int, _ string) (MemberNode, error) {
+	return MemberNode{}, fmt.Errorf("dotnet: ToXML for SerializationHeaderRecord not implemented")
 }
 
-func (binaryLibraryRecord BinaryLibraryRecord) ToXML(_ ClassInfo, _ MemberTypeInfo, _ BinaryLibraryRecord, _ int, _ string) (MemberNode, bool) {
-	output.PrintFrameworkError("ToXML for BinaryLibraryRecord not yet implemented")
-
-	return MemberNode{}, false
+func (binaryLibraryRecord BinaryLibraryRecord) ToXML(_ ClassInfo, _ MemberTypeInfo, _ BinaryLibraryRecord, _ int, _ string) (MemberNode, error) {
+	return MemberNode{}, fmt.Errorf("dotnet: ToXML for BinaryLibraryRecord not implemented")
 }
 
-func (memberReferenceRecord MemberReferenceRecord) ToXML(classInfo ClassInfo, _ MemberTypeInfo, _ BinaryLibraryRecord, currentIndex int, _ string) (MemberNode, bool) {
+func (memberReferenceRecord MemberReferenceRecord) ToXML(classInfo ClassInfo, _ MemberTypeInfo, _ BinaryLibraryRecord, currentIndex int, _ string) (MemberNode, error) {
 	memberNode := MemberNode{}
 	memberNode.XMLName.Local = classInfo.MemberNames[currentIndex]
 	memberNode.HREF = fmt.Sprintf("#ref-%d", memberReferenceRecord.IDRef)
 
-	return memberNode, true
+	return memberNode, nil
 }
 
-func (objectNullRecord ObjectNullRecord) ToXML(classInfo ClassInfo, _ MemberTypeInfo, _ BinaryLibraryRecord, currentIndex int, _ string) (MemberNode, bool) {
+func (objectNullRecord ObjectNullRecord) ToXML(classInfo ClassInfo, _ MemberTypeInfo, _ BinaryLibraryRecord, currentIndex int, _ string) (MemberNode, error) {
 	memberNode := MemberNode{}
 	memberNode.XMLName.Local = classInfo.MemberNames[currentIndex]
 	memberNode.XsiType = "xsi:anyType"
 	memberNode.XsiNull = "1"
 
-	return memberNode, true
+	return memberNode, nil
 }
 
 // ToRecordBin impls these exist to convert the struct into the binary stream that is expected by the serialized object format.
-func (arraySingleStringRecord ArraySingleStringRecord) ToRecordBin() (string, bool) {
+func (arraySingleStringRecord ArraySingleStringRecord) ToRecordBin() (string, error) {
 	recordByteString := string(byte(arraySingleStringRecord.GetRecordType()))
-	objectIDString := transform.PackLittleInt32(arraySingleStringRecord.ArrayInfo.ObjectID)
-	memberCount := transform.PackLittleInt32(arraySingleStringRecord.ArrayInfo.MemberCount)
-	memberValuesString := ""
+	objectIDString := packLittleInt32(arraySingleStringRecord.ArrayInfo.ObjectID)
+	memberCount := packLittleInt32(arraySingleStringRecord.ArrayInfo.MemberCount)
 	var memberValuesStringSb277 strings.Builder
 	for _, member := range arraySingleStringRecord.Members {
 		memberRecord, ok := member.(Record)
 		if ok {
-			recordBinString, ok := memberRecord.ToRecordBin()
-			if !ok {
-				return "", false
+			recordBinString, err := memberRecord.ToRecordBin()
+			if err != nil {
+				return "", err
 			}
 			memberValuesStringSb277.WriteString(recordBinString)
 
@@ -293,39 +266,34 @@ func (arraySingleStringRecord ArraySingleStringRecord) ToRecordBin() (string, bo
 			continue
 		}
 	}
-	memberValuesString += memberValuesStringSb277.String()
 
-	return recordByteString + objectIDString + memberCount + memberValuesString, true
+	return recordByteString + objectIDString + memberCount + memberValuesStringSb277.String(), nil
 }
 
-func (binaryArrayRecord BinaryArrayRecord) ToRecordBin() (string, bool) {
+func (binaryArrayRecord BinaryArrayRecord) ToRecordBin() (string, error) {
 	recordByteString := string(byte(binaryArrayRecord.GetRecordType()))
-	objectIDString := transform.PackLittleInt32(binaryArrayRecord.ObjectID)
+	objectIDString := packLittleInt32(binaryArrayRecord.ObjectID)
 	binTypeEnumString := string(byte(binaryArrayRecord.BinaryArrayTypeEnum))
-	rankString := transform.PackLittleInt32(binaryArrayRecord.Rank)
-	var lengthsString string
+	rankString := packLittleInt32(binaryArrayRecord.Rank)
 	var lengthsStringSb305 strings.Builder
 	for _, length := range binaryArrayRecord.Lengths {
-		lengthsStringSb305.WriteString(transform.PackLittleInt32(length))
+		lengthsStringSb305.WriteString(packLittleInt32(length))
 	}
-	lengthsString += lengthsStringSb305.String()
+	lengthsString := lengthsStringSb305.String()
 
 	var lowerBoundsString string // only necessary for certain types
 	if binaryArrayRecord.BinaryArrayTypeEnum > 2 {
 		var lowerBoundsStringSb311 strings.Builder
 		for _, bound := range binaryArrayRecord.LowerBounds {
-			lowerBoundsStringSb311.WriteString(transform.PackLittleInt32(bound))
+			lowerBoundsStringSb311.WriteString(packLittleInt32(bound))
 		}
 		lowerBoundsString += lowerBoundsStringSb311.String()
 	}
 
-	var addInfoString string
 	var addInfoStringSb317 strings.Builder
 	for _, addInfo := range binaryArrayRecord.AdditionalTypeInfo {
 		if addInfo == nil {
-			output.PrintFrameworkError("Nil additional info provided")
-
-			return "", false
+			return "", fmt.Errorf("dotnet: nil additional info provided for BinaryArrayRecord")
 		}
 
 		typeInt, ok := addInfo.(int)
@@ -346,118 +314,110 @@ func (binaryArrayRecord BinaryArrayRecord) ToRecordBin() (string, bool) {
 		classTypeInfo, ok := addInfo.(ClassTypeInfo)
 		if ok {
 			addInfoStringSb317.WriteString(lengthPrefixedString(classTypeInfo.TypeName))
-			addInfoStringSb317.WriteString(transform.PackLittleInt32(classTypeInfo.LibraryID))
+			addInfoStringSb317.WriteString(packLittleInt32(classTypeInfo.LibraryID))
 
 			continue
 		}
-		output.PrintfFrameworkError("Unsupported additional info type provided %q", addInfo)
 
-		return "", false
+		return "", fmt.Errorf("dotnet: unsupported additional info type %T for BinaryArrayRecord", addInfo)
 	}
-	addInfoString += addInfoStringSb317.String()
+	addInfoString := addInfoStringSb317.String()
 
-	return recordByteString + objectIDString + binTypeEnumString + rankString + lengthsString + lowerBoundsString + string(byte(binaryArrayRecord.TypeEnum)) + addInfoString, true
+	return recordByteString + objectIDString + binTypeEnumString + rankString + lengthsString + lowerBoundsString + string(byte(binaryArrayRecord.TypeEnum)) + addInfoString, nil
 }
 
-func (arraySingleObjectRecord ArraySingleObjectRecord) ToRecordBin() (string, bool) {
+func (arraySingleObjectRecord ArraySingleObjectRecord) ToRecordBin() (string, error) {
 	recordByteString := string(byte(arraySingleObjectRecord.GetRecordType()))
-	objectIDString := transform.PackLittleInt32(arraySingleObjectRecord.ArrayInfo.ObjectID)
-	memberCount := transform.PackLittleInt32(arraySingleObjectRecord.ArrayInfo.MemberCount)
+	objectIDString := packLittleInt32(arraySingleObjectRecord.ArrayInfo.ObjectID)
+	memberCount := packLittleInt32(arraySingleObjectRecord.ArrayInfo.MemberCount)
 
 	// handle member values
-	memberValuesString := ""
 	var memberValuesStringSb361 strings.Builder
 	for _, member := range arraySingleObjectRecord.Members {
 		memberRecord, ok := member.(Record)
 		if ok {
-			recordBinString, ok := memberRecord.ToRecordBin()
-			if !ok {
-				return "", false
+			recordBinString, err := memberRecord.ToRecordBin()
+			if err != nil {
+				return "", err
 			}
 			memberValuesStringSb361.WriteString(recordBinString)
 
 			continue
 		}
 	}
-	memberValuesString += memberValuesStringSb361.String()
 
-	return recordByteString + objectIDString + memberCount + memberValuesString, true
+	return recordByteString + objectIDString + memberCount + memberValuesStringSb361.String(), nil
 }
 
-func (arraySinglePrimitiveRecord ArraySinglePrimitiveRecord) ToRecordBin() (string, bool) {
+func (arraySinglePrimitiveRecord ArraySinglePrimitiveRecord) ToRecordBin() (string, error) {
 	recordByteString := string(byte(arraySinglePrimitiveRecord.GetRecordType()))
-	objectIDString := transform.PackLittleInt32(arraySinglePrimitiveRecord.ArrayInfo.ObjectID)
-	memberCount := transform.PackLittleInt32(arraySinglePrimitiveRecord.ArrayInfo.MemberCount)
+	objectIDString := packLittleInt32(arraySinglePrimitiveRecord.ArrayInfo.ObjectID)
+	memberCount := packLittleInt32(arraySinglePrimitiveRecord.ArrayInfo.MemberCount)
 	primitiveTypeString := string(byte(arraySinglePrimitiveRecord.PrimitiveTypeEnum))
 
-	return recordByteString + objectIDString + memberCount + primitiveTypeString + arraySinglePrimitiveRecord.Members, true
+	return recordByteString + objectIDString + memberCount + primitiveTypeString + arraySinglePrimitiveRecord.Members, nil
 }
 
-func (objectNullMultiple256Record ObjectNullMultiple256Record) ToRecordBin() (string, bool) {
+func (objectNullMultiple256Record ObjectNullMultiple256Record) ToRecordBin() (string, error) {
+	if objectNullMultiple256Record.NullCount > 255 || objectNullMultiple256Record.NullCount < 0 {
+		return "", fmt.Errorf("dotnet: invalid ObjectNullMultiple256Record.NullCount %d, must be between 0-255 (inclusive)", objectNullMultiple256Record.NullCount)
+	}
 	recordByteString := string(byte(objectNullMultiple256Record.GetRecordType()))
 	nullCountString := string(byte(objectNullMultiple256Record.NullCount))
-	if objectNullMultiple256Record.NullCount > 255 || objectNullMultiple256Record.NullCount < 0 {
-		output.PrintFrameworkError("Invalid value for objectNullMultiple256Record.NullCount, MUST be between 0-255 (inclusive)")
 
-		return "", false
-	}
-
-	return recordByteString + nullCountString, true
+	return recordByteString + nullCountString, nil
 }
 
-func (memberPrimitiveTypedRecord MemberPrimitiveTypedRecord) ToRecordBin() (string, bool) {
+func (memberPrimitiveTypedRecord MemberPrimitiveTypedRecord) ToRecordBin() (string, error) {
 	recordByteString := string(byte(memberPrimitiveTypedRecord.GetRecordType()))
 	typeEnumString := string([]byte{byte(memberPrimitiveTypedRecord.PrimitiveTypeEnum)})
 	valueString := memberPrimitiveTypedRecord.Value.PrimToString()
 
-	return recordByteString + typeEnumString + valueString, true
+	return recordByteString + typeEnumString + valueString, nil
 }
 
-func (memberReferenceRecord MemberReferenceRecord) ToRecordBin() (string, bool) {
+func (memberReferenceRecord MemberReferenceRecord) ToRecordBin() (string, error) {
 	recordByteString := string(byte(memberReferenceRecord.GetRecordType()))
-	idRefString := transform.PackLittleInt32(memberReferenceRecord.IDRef)
+	idRefString := packLittleInt32(memberReferenceRecord.IDRef)
 
-	return recordByteString + idRefString, true
+	return recordByteString + idRefString, nil
 }
 
-func (objectNullRecord ObjectNullRecord) ToRecordBin() (string, bool) {
-	return string(byte(objectNullRecord.GetRecordType())), true
+func (objectNullRecord ObjectNullRecord) ToRecordBin() (string, error) {
+	return string(byte(objectNullRecord.GetRecordType())), nil
 }
 
 // https://docs.microsoft.com/en-us/openspecs/windows_protocols/ms-nrbf/a7e578d3-400a-4249-9424-7529d10d1b3c
-func (serializationHeaderRecord SerializationHeaderRecord) ToRecordBin() (string, bool) {
+func (serializationHeaderRecord SerializationHeaderRecord) ToRecordBin() (string, error) {
 	recordTypeEnumString := string(byte(serializationHeaderRecord.GetRecordType())) // 0
-	rootIDString := transform.PackLittleInt32(serializationHeaderRecord.RootID)
-	headerIDString := transform.PackLittleInt32(serializationHeaderRecord.HeaderID)
-	majorVersion := transform.PackLittleInt32(1) // MUST be 1
-	minorVersion := transform.PackLittleInt32(0) // MUST be 0
+	rootIDString := packLittleInt32(serializationHeaderRecord.RootID)
+	headerIDString := packLittleInt32(serializationHeaderRecord.HeaderID)
+	majorVersion := packLittleInt32(1) // MUST be 1
+	minorVersion := packLittleInt32(0) // MUST be 0
 
-	return recordTypeEnumString + rootIDString + headerIDString + majorVersion + minorVersion, true
+	return recordTypeEnumString + rootIDString + headerIDString + majorVersion + minorVersion, nil
 }
 
-func (binaryLibraryRecord BinaryLibraryRecord) ToRecordBin() (string, bool) {
+func (binaryLibraryRecord BinaryLibraryRecord) ToRecordBin() (string, error) {
 	recordTypeEnumString := string(byte(binaryLibraryRecord.GetRecordType()))
-	idLEBytes := transform.PackLittleInt32(binaryLibraryRecord.ID)
+	idLEBytes := packLittleInt32(binaryLibraryRecord.ID)
 	libName := lengthPrefixedString(binaryLibraryRecord.Library)
 
-	return recordTypeEnumString + idLEBytes + libName, true
+	return recordTypeEnumString + idLEBytes + libName, nil
 }
 
-func (classWithIDRecord ClassWithIDRecord) ToRecordBin() (string, bool) {
+func (classWithIDRecord ClassWithIDRecord) ToRecordBin() (string, error) {
 	recordTypeEnumString := string(byte(classWithIDRecord.GetRecordType()))
-	objectIDString := transform.PackLittleInt32(classWithIDRecord.ObjectID)
-	metadataIDString := transform.PackLittleInt32(classWithIDRecord.MetadataID)
-	memberValuesString := ""
+	objectIDString := packLittleInt32(classWithIDRecord.ObjectID)
+	metadataIDString := packLittleInt32(classWithIDRecord.MetadataID)
 	var memberValuesStringSb441 strings.Builder
 	for _, memberValue := range classWithIDRecord.MemberValues {
 		// handle record types
 		memberRecord, ok := memberValue.(Record)
 		if ok {
-			recordBin, ok := memberRecord.ToRecordBin()
-			if !ok {
-				output.PrintFrameworkError("Failed to convert member value into record")
-
-				return "", false
+			recordBin, err := memberRecord.ToRecordBin()
+			if err != nil {
+				return "", err
 			}
 			memberValuesStringSb441.WriteString(recordBin)
 
@@ -470,112 +430,95 @@ func (classWithIDRecord ClassWithIDRecord) ToRecordBin() (string, bool) {
 
 			continue
 		}
-		memberInt, ok := memberValue.(int) // Keeping these commented for now
+		memberInt, ok := memberValue.(int)
 		if ok {
-			memberValuesStringSb441.WriteString(transform.PackLittleInt32(memberInt))
+			memberValuesStringSb441.WriteString(packLittleInt32(memberInt))
 
 			continue
 		}
 	}
-	memberValuesString += memberValuesStringSb441.String()
 
-	return recordTypeEnumString + objectIDString + metadataIDString + memberValuesString, true
+	return recordTypeEnumString + objectIDString + metadataIDString + memberValuesStringSb441.String(), nil
 }
 
 // https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-nrbf/eb503ca5-e1f6-4271-a7ee-c4ca38d07996
-func (binaryObjectString BinaryObjectString) ToRecordBin() (string, bool) {
+func (binaryObjectString BinaryObjectString) ToRecordBin() (string, error) {
 	recordTypeEnumString := string(byte(binaryObjectString.GetRecordType()))
-	objectIDString := transform.PackLittleInt32(binaryObjectString.ObjectID)
+	objectIDString := packLittleInt32(binaryObjectString.ObjectID)
 	prefixedValue := lengthPrefixedString(binaryObjectString.Value)
 
-	return recordTypeEnumString + objectIDString + prefixedValue, true
+	return recordTypeEnumString + objectIDString + prefixedValue, nil
 }
 
-func (systemClassWithMembersAndTypesRecord SystemClassWithMembersAndTypesRecord) ToRecordBin() (string, bool) {
-	memberValuesString := ""
+func (systemClassWithMembersAndTypesRecord SystemClassWithMembersAndTypesRecord) ToRecordBin() (string, error) {
+	var memberValuesString strings.Builder
 
 	for _, memberValue := range systemClassWithMembersAndTypesRecord.MemberValues {
 		switch v := memberValue.(type) {
 		case Record:
-			recordBin, ok := v.ToRecordBin()
-			if !ok {
-				output.PrintFrameworkError("Failed to convert member value into record")
-
-				return "", false
+			recordBin, err := v.ToRecordBin()
+			if err != nil {
+				return "", err
 			}
-			memberValuesString += recordBin
+			memberValuesString.WriteString(recordBin)
 		case int:
-			memberValuesString += transform.PackLittleInt32(v)
+			memberValuesString.WriteString(packLittleInt32(v))
 		case Primitive:
-			memberValuesString += v.PrimToString()
+			memberValuesString.WriteString(v.PrimToString())
 		case bool:
-			switch v {
-			case true:
-				memberValuesString += "\x01"
-
-				continue
-
-			case false:
-				memberValuesString += "\x00"
-
-				continue
+			if v {
+				memberValuesString.WriteString("\x01")
+			} else {
+				memberValuesString.WriteString("\x00")
 			}
 		case string:
-			memberValuesString += v
+			memberValuesString.WriteString(v)
 		}
 	}
 
 	recordTypeEnumString := string(byte(systemClassWithMembersAndTypesRecord.GetRecordType()))
-	memberTypeInfoString, ok := systemClassWithMembersAndTypesRecord.MemberTypeInfo.ToBin()
-	if !ok {
-		return "", false
+	memberTypeInfoString, err := systemClassWithMembersAndTypesRecord.MemberTypeInfo.ToBin()
+	if err != nil {
+		return "", err
 	}
 
 	// objid, name, count, membernames//int8 type values+addInfo/the array of values
-	return recordTypeEnumString + systemClassWithMembersAndTypesRecord.ClassInfo.ToBin() + memberTypeInfoString + memberValuesString, true
+	return recordTypeEnumString + systemClassWithMembersAndTypesRecord.ClassInfo.ToBin() + memberTypeInfoString + memberValuesString.String(), nil
 }
 
 // ref: https://learn.microsoft.com/en-us/openspecs/windows_protocols/ms-nrbf/847b0b6a-86af-4203-8ed0-f84345f845b9
-func (classWithMembersAndTypesRecord ClassWithMembersAndTypesRecord) ToRecordBin() (string, bool) {
-	memberValuesString := ""
+func (classWithMembersAndTypesRecord ClassWithMembersAndTypesRecord) ToRecordBin() (string, error) {
+	var memberValuesString strings.Builder
 	for _, memberValue := range classWithMembersAndTypesRecord.MemberValues {
 		switch v := memberValue.(type) {
 		case Record:
-			recordBin, ok := v.ToRecordBin()
-			if !ok {
-				output.PrintFrameworkError("Failed to convert member value into record")
-
-				return "", false
+			recordBin, err := v.ToRecordBin()
+			if err != nil {
+				return "", err
 			}
-			memberValuesString += recordBin
+			memberValuesString.WriteString(recordBin)
 		case int:
-			memberValuesString += transform.PackLittleInt32(v)
+			memberValuesString.WriteString(packLittleInt32(v))
 		case Primitive:
-			memberValuesString += v.PrimToString()
+			memberValuesString.WriteString(v.PrimToString())
 		case bool:
-			switch v {
-			case true:
-				memberValuesString += "\x01"
-
-				continue
-
-			case false:
-				memberValuesString += "\x00"
-
-				continue
+			if v {
+				memberValuesString.WriteString("\x01")
+			} else {
+				memberValuesString.WriteString("\x00")
 			}
 		case string:
-			memberValuesString += v
+			memberValuesString.WriteString(v)
 		}
 	}
 
 	recordTypeEnumString := string(byte(classWithMembersAndTypesRecord.GetRecordType())) // 5
-	libraryIDString := transform.PackLittleInt32(classWithMembersAndTypesRecord.LibraryID)
-	memberTypeInfoString, ok := classWithMembersAndTypesRecord.MemberTypeInfo.ToBin()
-	if !ok {
-		return "", false
+	libraryIDString := packLittleInt32(classWithMembersAndTypesRecord.LibraryID)
+	memberTypeInfoString, err := classWithMembersAndTypesRecord.MemberTypeInfo.ToBin()
+	if err != nil {
+		return "", err
 	}
 
 	// id, name, count, membernames+addinfo	the int8 values for types, the int32 ID, the array of values
-	return recordTypeEnumString + classWithMembersAndTypesRecord.ClassInfo.ToBin() + memberTypeInfoString + libraryIDString + memberValuesString, true
+	return recordTypeEnumString + classWithMembersAndTypesRecord.ClassInfo.ToBin() + memberTypeInfoString + libraryIDString + memberValuesString.String(), nil
 }
