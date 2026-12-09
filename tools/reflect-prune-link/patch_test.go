@@ -922,3 +922,72 @@ func main() {
 		t.Fatalf("expected a loud unreachable keep rule failure, got:\n%s", out)
 	}
 }
+
+func TestCheckPruneReport(t *testing.T) {
+	tmp := t.TempDir()
+	writeReport := func(name, content string) string {
+		t.Helper()
+		p := filepath.Join(tmp, name)
+		if err := os.WriteFile(p, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return p
+	}
+
+	t.Run("valid report prints sorted top packages", func(t *testing.T) {
+		p := writeReport("valid.json", `{
+  "mode": "exclude",
+  "total_pruned": 35,
+  "pruned_by_package": {
+    "example.com/b": 10,
+    "example.com/a": 10,
+    "example.com/top": 15
+  }
+}`)
+		var buf strings.Builder
+		if err := checkPruneReport(p, 1, 2, &buf); err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		got := buf.String()
+		want := "total pruned: 35 (packages: 3)\n      15  example.com/top\n      10  example.com/a\n"
+		if got != want {
+			t.Fatalf("output mismatch:\ngot:\n%s\nwant:\n%s", got, want)
+		}
+	})
+
+	t.Run("zero pruned fails default threshold", func(t *testing.T) {
+		p := writeReport("zero.json", `{"mode":"exclude","total_pruned":0,"pruned_by_package":{}}`)
+		var buf strings.Builder
+		if err := checkPruneReport(p, 1, 10, &buf); err == nil {
+			t.Fatal("expected error for total_pruned=0")
+		}
+		if err := checkPruneReport(p, 0, 10, &buf); err != nil {
+			t.Fatalf("expected minPruned=0 to accept zero report, got: %v", err)
+		}
+	})
+
+	t.Run("empty pruned_by_package fails when minPruned > 0", func(t *testing.T) {
+		p := writeReport("empty-map.json", `{"mode":"exclude","total_pruned":5,"pruned_by_package":{}}`)
+		var buf strings.Builder
+		if err := checkPruneReport(p, 1, 10, &buf); err == nil {
+			t.Fatal("expected error when pruned_by_package is empty")
+		}
+	})
+
+	t.Run("invalid json and missing file fail", func(t *testing.T) {
+		p := writeReport("bad.json", `{not json`)
+		var buf strings.Builder
+		if err := checkPruneReport(p, 1, 10, &buf); err == nil {
+			t.Fatal("expected error for invalid JSON")
+		}
+		if err := checkPruneReport(filepath.Join(tmp, "missing.json"), 1, 10, &buf); err == nil {
+			t.Fatal("expected error for missing file")
+		}
+	})
+
+	t.Run("cli argument validation", func(t *testing.T) {
+		if err := runCheckReport(nil); err == nil {
+			t.Fatal("expected usage error when report path is omitted")
+		}
+	})
+}
