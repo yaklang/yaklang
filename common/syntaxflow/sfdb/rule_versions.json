@@ -5144,8 +5144,8 @@
   {
     "rule_id": "ssa-python-redirect-request",
     "rule_name": "数据流：Python redirect 使用请求数据",
-    "hash": "1813f62818ccb4d6fae8dd9825cdaaf9ccac7654b3665b193a71826593b18b74",
-    "version": "20261209.0001"
+    "hash": "dc8dbcf4cc071867e48310aa645587066f3039eefa58a6e22f6fa54723608c11",
+    "version": "20261209.0002"
   },
   {
     "rule_id": "ssa-python-response-header",
