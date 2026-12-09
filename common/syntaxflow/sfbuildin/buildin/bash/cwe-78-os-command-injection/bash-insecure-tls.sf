@@ -39,7 +39,7 @@ git config --global http.sslVerify false
 POS
 	"safefile://neg.sh": <<<NEG
 curl -fsSL https://example.com/install.sh
-curl -sSLk https://example.com/install.sh
+curl -sSL https://example.com/install.sh
 wget -qO- https://example.com/install.sh
 ssh deploy@example.com
 ssh -o StrictHostKeyChecking=yes deploy@example.com
