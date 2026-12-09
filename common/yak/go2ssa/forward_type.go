@@ -9,7 +9,9 @@ import (
 
 // forwardNamedType is a use of a named type whose declaration has not been
 // seen yet. It is replaced with that declaration before any function body
-// runs, so later files do not freeze the field as any or as number 0.
+// runs, so later files do not freeze the field as any or as number 0. lib is
+// the program that owns the declaration: a qualified use in an importer
+// resolves against the imported library, not the importer itself.
 type forwardNamedType struct {
 	ssa.Type
 	name string
@@ -73,11 +75,21 @@ func dropForwardStateIfIdle(lib *ssa.Program) {
 }
 
 func (b *astbuilder) forwardNamedType(name string) ssa.Type {
+	return b.forwardNamedTypeIn(b.GetProgram(), name)
+}
+
+// forwardNamedTypeIn records a forward use resolved against owner. The
+// deferred build is still registered on the program that is compiling, so an
+// importer's struct fields are repaired in the importer's binding pass.
+func (b *astbuilder) forwardNamedTypeIn(owner *ssa.Program, name string) ssa.Type {
 	lib := b.GetProgram()
 	if lib == nil || name == "" || !b.PreHandler() {
 		return ssa.CreateAnyType()
 	}
-	forward := &forwardNamedType{Type: ssa.CreateAnyType(), name: name, lib: lib}
+	if owner == nil {
+		owner = lib
+	}
+	forward := &forwardNamedType{Type: ssa.CreateAnyType(), name: name, lib: owner}
 	withForwardState(lib, func(state *forwardState) {
 		state.items = append(state.items, forward)
 		if !state.armed {
@@ -119,7 +131,11 @@ func resolveForwardTypes(lib *ssa.Program) {
 	}
 	repl := make(map[ssa.Type]ssa.Type, len(items))
 	for _, item := range items {
-		real, ok := lib.GetExportType(item.name)
+		owner := item.lib
+		if owner == nil {
+			owner = lib
+		}
+		real, ok := owner.GetExportType(item.name)
 		if !ok || utils.IsNil(real) {
 			real = ssa.CreateAnyType()
 		}

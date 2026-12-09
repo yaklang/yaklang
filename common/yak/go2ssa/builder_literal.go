@@ -755,6 +755,19 @@ func (b *astbuilder) buildStructTypeLiteral(stmt *gol.StructTypeContext) ssa.Typ
 	return structTyp
 }
 
+// embeddedTypeQualifier returns the package qualifier of an embedded type
+// name ("models" for models.Flow), or "" for an unqualified name.
+func embeddedTypeQualifier(tn gol.ITypeNameContext) string {
+	if tn == nil {
+		return ""
+	}
+	text := tn.GetText()
+	if dot := strings.IndexByte(text, '.'); dot > 0 {
+		return text[:dot]
+	}
+	return ""
+}
+
 func (b *astbuilder) buildFieldDecl(stmt *gol.FieldDeclContext, structTyp *ssa.ObjectType) {
 	recoverRange := b.SetRange(&stmt.BaseParserRuleContext)
 	defer recoverRange()
@@ -800,11 +813,32 @@ func (b *astbuilder) buildFieldDecl(stmt *gol.FieldDeclContext, structTyp *ssa.O
 			} else if fromAlias, ok := parent.(*ssa.AliasType); ok {
 				structTyp.AddField(b.EmitConstInst(name), fromAlias)
 			} else if fromLib, ok := parent.(*ssa.Blueprint); ok {
-				structTyp.AddField(b.EmitConstInst(name), fromLib)
+				// The imported package declared the type name but has not
+				// built the declaration yet, so the blueprint carries no
+				// fields. Keep the external-member fallback, and bind the
+				// field and the embedded object to the real type in this
+				// program's binding pass: the declaring unit runs first.
+				fieldType := ssa.Type(fromLib)
+				var forward *forwardNamedType
+				if qualifier := embeddedTypeQualifier(typ.TypeName()); qualifier != "" {
+					if importLib, _ := b.GetImportPackage(qualifier); importLib != nil {
+						if resolved, ok := b.forwardNamedTypeIn(importLib, name).(*forwardNamedType); ok {
+							forward = resolved
+							fieldType = resolved
+							if strings.HasPrefix(typ.GetText(), "*") {
+								fieldType = goPointerType(fieldType)
+							}
+						}
+					}
+				}
+				structTyp.AddField(b.EmitConstInst(name), fieldType)
 				unknown := ssa.NewObjectType()
 				unknown.SetName(name)
 				unknown.FieldType = fromLib
 				structTyp.AnonymousField[name] = unknown
+				if forward != nil {
+					b.noteEmbeddedForward(structTyp, name, forward)
+				}
 				for _, fn := range fromLib.GetFullTypeNames() {
 					structTyp.AddFullTypeName(fn)
 				}
