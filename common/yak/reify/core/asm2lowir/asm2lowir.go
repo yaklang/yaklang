@@ -336,7 +336,7 @@ func discover(artifact *core.Artifact, config Config) ([]core.FunctionBoundary, 
 		boundaries, stats := discoverWithParser(artifact, hints)
 		for _, boundary := range boundaries {
 			if boundary.Name == config.Function || boundaryNameMatches(boundary, config.Function) {
-				boundary = extendHintBoundary(artifact, boundaries, boundary, config.StrictBoundary)
+				boundary = resolveSelectedBoundary(artifact, boundaries, boundary, config.StrictBoundary)
 				return []core.FunctionBoundary{boundary}, stats, nil
 			}
 		}
@@ -344,13 +344,11 @@ func discover(artifact *core.Artifact, config Config) ([]core.FunctionBoundary, 
 		// sub_0x<addr> is what the LowIR uses, so resolve it against the
 		// boundaries the parser already discovered.
 		if address, ok := syntheticFunctionAddress(config.Function); ok {
-			for index, boundary := range boundaries {
+			for _, boundary := range boundaries {
 				if boundary.Address != address {
 					continue
 				}
-				if boundary.Size == 0 && index+1 < len(boundaries) {
-					boundary.Size = boundaries[index+1].Address - boundary.Address
-				}
+				boundary = resolveSelectedBoundary(artifact, boundaries, boundary, config.StrictBoundary)
 				return []core.FunctionBoundary{boundary}, stats, nil
 			}
 			return nil, stats, fmt.Errorf("function at 0x%x is not a recovered boundary", address)
@@ -366,12 +364,12 @@ func discover(artifact *core.Artifact, config Config) ([]core.FunctionBoundary, 
 				if existing.Mode != "" {
 					boundary.Mode = existing.Mode
 				}
-				if existing.Size > 0 && (boundary.Size == 0 || explicitSize == 0) {
+				if existing.Size > 0 && explicitSize == 0 {
 					boundary.Size = existing.Size
 				}
 				boundary.Source = existing.Source
 				boundary.Confidence = existing.Confidence
-				boundary = extendHintBoundary(artifact, boundaries, boundary, config.StrictBoundary)
+				boundary = resolveSelectedBoundary(artifact, boundaries, boundary, config.StrictBoundary)
 				return []core.FunctionBoundary{boundary}, stats, nil
 			}
 		}
@@ -447,6 +445,37 @@ func annotateBoundaries(boundaries []core.FunctionBoundary) {
 	for index := range boundaries {
 		boundaries[index].Confidence = core.ConfidenceForSource(boundaries[index].Source)
 	}
+}
+
+// resolveSelectedBoundary gives one selected boundary a concrete size. A size
+// the boundary scanner already measured is authoritative: growing it to the
+// next start appends a neighbour to the decoded body. A zero size falls back
+// to the next discovered start, then to the hint-extension rule.
+func resolveSelectedBoundary(artifact *core.Artifact, boundaries []core.FunctionBoundary, boundary core.FunctionBoundary, strict bool) core.FunctionBoundary {
+	if boundary.Size > 0 {
+		return boundary
+	}
+	if next, ok := nextBoundaryStart(boundaries, boundary.Address); ok {
+		boundary.Size = next - boundary.Address
+		return boundary
+	}
+	return extendHintBoundary(artifact, boundaries, boundary, strict)
+}
+
+// nextBoundaryStart returns the closest discovered start above address.
+func nextBoundaryStart(boundaries []core.FunctionBoundary, address uint64) (uint64, bool) {
+	var next uint64
+	found := false
+	for _, other := range boundaries {
+		if other.Address <= address {
+			continue
+		}
+		if !found || other.Address < next {
+			next = other.Address
+			found = true
+		}
+	}
+	return next, found
 }
 
 // extendHintBoundary grows a heuristic start to the next trusted start or the
