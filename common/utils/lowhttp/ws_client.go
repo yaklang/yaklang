@@ -220,7 +220,6 @@ func WithWebsocketStrictMode(b bool) WebsocketClientOpt {
 }
 
 type WebsocketClient struct {
-	readerDone                    chan struct{}
 	conn                          net.Conn
 	fr                            *FrameReader
 	fw                            *FrameWriter
@@ -282,14 +281,6 @@ func (c *WebsocketClient) WaitChannel() <-chan struct{} {
 	return c.Context.Done()
 }
 
-// WaitForReader waits until the frame reader has stopped using its buffers.
-// Call it after closing a started client before reusing those buffers.
-func (c *WebsocketClient) WaitForReader() {
-	if c.readerDone != nil {
-		<-c.readerDone
-	}
-}
-
 func (c *WebsocketClient) Stop() {
 	if c == nil {
 		return
@@ -310,12 +301,10 @@ func (c *WebsocketClient) Start() {
 	}
 
 	c.StartOnce.Do(func() {
-		c.readerDone = make(chan struct{})
 		fromServerHandler := c.FromServerHandler
 		fromServerHandlerEx := c.FromServerHandlerEx
 		allFrameHandler := c.AllFrameHandler
 		go func() {
-			defer close(c.readerDone)
 			stop := context.AfterFunc(c.Context, func() {
 				_ = c.conn.SetDeadline(time.Now())
 				_ = c.conn.Close()

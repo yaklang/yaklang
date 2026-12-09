@@ -122,6 +122,34 @@ func TestMITMCloseUnblocksFirstClientRead(t *testing.T) {
 	}
 }
 
+func TestMITMHTTPKeepAliveUsesRequestIOTimeout(t *testing.T) {
+	const handshake = 250 * time.Millisecond
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(upstream.Close)
+	proxyAddr, _ := startLifecycleProxy(t, ConnectionLimits{ClientHandshake: handshake, ClientRequestIO: 2 * time.Second}, nil)
+	conn := connectLifecycleClient(t, proxyAddr)
+	require.NoError(t, conn.SetDeadline(time.Now().Add(5*time.Second)))
+	reader := bufio.NewReader(conn)
+	roundTrip := func() {
+		t.Helper()
+		_, err := fmt.Fprintf(conn, "GET %s/ HTTP/1.1\r\nHost: %s\r\n\r\n", upstream.URL, upstream.Listener.Addr())
+		require.NoError(t, err)
+		rsp, err := http.ReadResponse(reader, &http.Request{Method: http.MethodGet})
+		require.NoError(t, err)
+		require.NoError(t, rsp.Body.Close())
+		require.Equal(t, http.StatusNoContent, rsp.StatusCode)
+		require.False(t, rsp.Close)
+	}
+
+	roundTrip()
+	time.Sleep(3 * handshake)
+	roundTrip()
+	_, err := reader.ReadByte()
+	require.ErrorIs(t, err, io.EOF, "an idle HTTP connection must still release its slot")
+}
+
 func TestMITMConnectPreservesBufferedRequest(t *testing.T) {
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_, _ = fmt.Fprint(w, "inner request reached upstream")

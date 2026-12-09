@@ -5,12 +5,16 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/gorilla/websocket"
 	"github.com/stretchr/testify/require"
+	"github.com/yaklang/yaklang/common/minimartian"
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/utils/lowhttp"
 	"github.com/yaklang/yaklang/common/utils/lowhttp/httpctx"
@@ -152,4 +156,67 @@ func TestMITMWebsocketHotPatchModifiesUpgradeRequest(t *testing.T) {
 	require.NoError(t, err)
 	defer client.Close()
 	require.True(t, sawMarker.Load(), "upstream websocket handshake should see hijacked header")
+}
+
+func TestMITMWebsocketDisconnectReleasesSlotWhileFrameHookIsPaused(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
+	defer cancel()
+	closeOrigin := make(chan struct{})
+	stopOrigin := sync.OnceFunc(func() { close(closeOrigin) })
+	upgrader := websocket.Upgrader{CheckOrigin: func(*http.Request) bool { return true }}
+	origin := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/ws" {
+			w.WriteHeader(http.StatusNoContent)
+			return
+		}
+		conn, err := upgrader.Upgrade(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.Close()
+		<-closeOrigin
+	}))
+	defer origin.Close()
+	defer stopOrigin()
+
+	enteredHook, releaseHook := make(chan struct{}), make(chan struct{})
+	defer close(releaseHook)
+	proxyAddr := startMITMProxyForWebsocketTest(t, ctx,
+		MITM_SetConnectionLimits(minimartian.ConnectionLimits{MaxClients: 1, MaxUpstream: 1}),
+		MITM_SetWebsocketHijackMode(true),
+		MITM_SetWebsocketRequestHijackRaw(func(frame []byte, _ *http.Request, _ *http.Response, _ int64) []byte {
+			close(enteredHook)
+			<-releaseHook
+			return frame
+		}),
+	)
+	ws, err := lowhttp.NewWebsocketClient(
+		websocketUpgradeTestPacket(origin.Listener.Addr().String(), "/ws"),
+		lowhttp.WithWebsocketProxy("http://"+proxyAddr),
+		lowhttp.WithWebsocketWithContext(ctx),
+	)
+	require.NoError(t, err)
+	defer ws.Close()
+	require.NoError(t, ws.WriteText([]byte("pause")))
+	select {
+	case <-enteredHook:
+	case <-ctx.Done():
+		t.Fatal("WebSocket frame hook did not start")
+	}
+	stopOrigin()
+
+	transport := &http.Transport{
+		Proxy:             http.ProxyURL(&url.URL{Scheme: "http", Host: proxyAddr}),
+		DisableKeepAlives: true,
+	}
+	defer transport.CloseIdleConnections()
+	client := &http.Client{Transport: transport, Timeout: 500 * time.Millisecond}
+	require.Eventually(t, func() bool {
+		rsp, err := client.Get(origin.URL + "/health")
+		if err != nil {
+			return false
+		}
+		defer rsp.Body.Close()
+		return rsp.StatusCode == http.StatusNoContent
+	}, 3*time.Second, 20*time.Millisecond, "the disconnected WebSocket is still holding connection capacity")
 }

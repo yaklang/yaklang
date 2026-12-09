@@ -306,23 +306,17 @@ func (p *Proxy) execLowhttp(ctx *Context, req *http.Request) (*http.Response, er
 	})
 
 	lowHttpResp, err := lowhttp.HTTPWithoutRedirect(opts...)
-	if err != nil && isH2 && req.Context().Err() == nil && lowHttpResp != nil && lowHttpResp.PortIsOpen && !netx.IsTCPConnectionLimit(err) && lowhttp.CanReplayRequestAfterUnknownOutcome(reqBytes) {
-		// The origin advertised h2 during detection, but the h2 upstream
-		// attempt failed at transport level. Some endpoints (WAF/bot
-		// mitigation, e.g. fingerprinting-protected APIs) kill non-browser
-		// h2 clients right after the preface. Downgrade: remember h1 for
-		// this origin and retry over HTTP/1.1 — the same behavior as Burp.
-		//
-		// The context check above matters: a request abandoned by the client
-		// also surfaces as an error here, but says nothing about the origin's
-		// h2 support. Downgrading on it would poison the cache for the whole
-		// origin and burn a second, equally doomed round trip.
-		log.Warnf("h2 upstream to %v failed: %v, downgrading to HTTP/1.1", cacheKey, err)
-		// Rewrite the version marker as well: leaving "HTTP/2" on the wire copy
-		// makes lowhttp force h2 again and the retry rebuilds the very
-		// connection that just failed.
-		opts = append(opts, lowhttp.WithHttp2(false), lowhttp.WithRequest(forceHTTP11FirstLine(reqBytes)))
-		lowHttpResp, err = lowhttp.HTTPWithoutRedirect(opts...)
+	if err != nil && isH2 && upstreamContext.Err() == nil && !netx.IsTCPConnectionLimit(err) &&
+		lowHttpResp != nil && lowHttpResp.Http2 && lowHttpResp.PortIsOpen && len(lowHttpResp.RawPacket) == 0 {
+		// Remember the failed protocol for later requests even when this
+		// request may already have been processed by the origin.
+		p.h2Cache.Store(cacheKey, false)
+		log.Warnf("h2 upstream to %v failed before a response: %v, switching to HTTP/1.1", cacheKey, err)
+		if lowhttp.CanReplayRequestAfterUnknownOutcome(reqBytes) {
+			// The version marker in the wire copy can otherwise force h2.
+			opts = append(opts, lowhttp.WithHttp2(false), lowhttp.WithRequest(forceHTTP11FirstLine(reqBytes)))
+			lowHttpResp, err = lowhttp.HTTPWithoutRedirect(opts...)
+		}
 	}
 	if err != nil {
 		req.RemoteAddr = ""

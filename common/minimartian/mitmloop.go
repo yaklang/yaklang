@@ -501,7 +501,7 @@ func (p *Proxy) handleConnectionTunnel(req *http.Request, conn net.Conn, ctx *Co
 }
 
 func (p *Proxy) handle(connCtx context.Context, ctx *Context, conn net.Conn, brw *bufio.ReadWriter, connectedTo string) error {
-	if err := conn.SetReadDeadline(time.Now().Add(p.limits.ClientHandshake)); err != nil {
+	if err := conn.SetReadDeadline(time.Now().Add(p.limits.ClientRequestIO)); err != nil {
 		return errClose
 	}
 	if _, err := brw.Reader.Peek(1); err != nil {
