@@ -1,0 +1,85 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1120" height="1010" viewBox="0 0 1120 1010" role="img" aria-label="free-user 额度用尽后自动切换为登录账号线上 Key 的调用链">
+  <defs>
+    <marker id="arrow" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M 0 0 L 10 5 L 0 10 z" fill="#57606a"/>
+    </marker>
+    <style>
+      .box { fill: #ffffff; stroke: #d0d7de; stroke-width: 1.5; rx: 10; }
+      .title { font: 600 16px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; fill: #1f2328; }
+      .sub { font: 13px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; fill: #57606a; }
+      .code { font: 13px ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace; fill: #1f2328; }
+      .note { font: 12px -apple-system, BlinkMacSystemFont, "Segoe UI", Helvetica, Arial, sans-serif; fill: #6e7781; }
+      .badge { font: 600 11px ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; fill: #ffffff; }
+      .edge { stroke: #57606a; stroke-width: 1.5; fill: none; }
+    </style>
+  </defs>
+
+  <rect width="1120" height="1010" fill="#ffffff"/>
+
+  <text x="140" y="42" class="title" font-size="18">free-user 额度用尽 → 自动切换为登录账号的线上 Key</text>
+  <text x="140" y="64" class="note">触发点在 ReAct 主循环；Config.wrapper 只负责把 429 变成 typed 错误，不参与换 Key</text>
+
+  <!-- 1. provider 429 -->
+  <rect class="box" x="140" y="90" width="600" height="62" stroke="#cf222e"/>
+  <text x="164" y="117" class="title">provider 返回 HTTP 429</text>
+  <text x="164" y="137" class="sub">内置 aibalance free-user 额度用尽</text>
+
+  <line class="edge" x1="440" y1="152" x2="440" y2="192" marker-end="url(#arrow)"/>
+
+  <!-- 2. wrapper typed error -->
+  <rect class="box" x="140" y="194" width="600" height="62"/>
+  <text x="164" y="221" class="title">Config.wrapper 返回 typed 错误</text>
+  <text x="164" y="241" class="code">*AIHTTPStatusError{StatusCode: 429}</text>
+  <text x="776" y="219" class="note">不解析错误文案，</text>
+  <text x="776" y="237" class="note">按 HTTP 状态码判定</text>
+
+  <line class="edge" x1="440" y1="256" x2="440" y2="296" marker-end="url(#arrow)"/>
+
+  <!-- 3. exec 主循环 -->
+  <rect class="box" x="140" y="298" width="600" height="62"/>
+  <text x="164" y="325" class="title">ReAct 主循环：transactionErr != nil</text>
+  <text x="164" y="345" class="code">exec.go → r.replaceBuiltinFreeUserKey(transactionErr, buildInput)</text>
+
+  <line class="edge" x1="440" y1="360" x2="440" y2="400" marker-end="url(#arrow)"/>
+
+  <!-- 4. 触发判定 -->
+  <rect class="box" x="140" y="402" width="600" height="132" stroke="#0969da"/>
+  <text x="164" y="429" class="title">触发判定（两个条件都满足才替换）</text>
+  <text x="164" y="456" class="code">① IsAIHTTPStatusCodeError(err, 429)</text>
+  <text x="164" y="480" class="code">② IsBuiltinFreeUserModel(buildInput.aiBinding.ModelConfig)</text>
+  <text x="164" y="504" class="sub">type == aibalance &amp;&amp; apiKey == free-user</text>
+  <rect x="164" y="514" width="78" height="19" rx="9.5" fill="#0969da"/>
+  <text x="175" y="528" class="badge">pin 的快照</text>
+  <text x="254" y="528" class="note">不用失败的响应头：429 响应上的 provider 名不可靠</text>
+
+  <line class="edge" x1="440" y1="534" x2="440" y2="562" marker-end="url(#arrow)"/>
+  <text x="452" y="554" class="note">条件不满足 → 保持原有 429 通知与等待</text>
+
+  <!-- 5. 替换 -->
+  <rect class="box" x="140" y="564" width="600" height="198" stroke="#8250df"/>
+  <text x="164" y="591" class="title">EnsureBuiltinFreeUserAPIKeyReplaced()</text>
+  <text x="164" y="619" class="code">• 读 profile KV：token-online（登录 token，不是 Key）</text>
+  <text x="164" y="643" class="code">• token → POST /api/apikey → {"ok":true,"apikey":"mf-..."}（10s 超时）</text>
+  <text x="164" y="667" class="code">• 只替换 type=aibalance 且 apiKey=free-user 的模型</text>
+  <text x="164" y="691" class="code">• SetAIGlobalConfig + ApplyAIGlobalConfig（刷新运行时 tier）</text>
+  <text x="164" y="715" class="code">• 发出 ai_api_key_replaced 事件（不含 token / Key）</text>
+  <rect x="164" y="730" width="150" height="19" rx="9.5" fill="#8250df"/>
+  <text x="175" y="744" class="badge">换 Key 失败冷却 30s</text>
+  <text x="324" y="744" class="note">主循环无限重试，不能每轮都打在线服务</text>
+
+  <line class="edge" x1="440" y1="762" x2="440" y2="802" marker-end="url(#arrow)"/>
+
+  <!-- 6. continue LOOP -->
+  <rect class="box" x="140" y="804" width="600" height="62"/>
+  <text x="164" y="831" class="title">recordRecoverableTurnError → continue LOOP</text>
+  <text x="164" y="851" class="sub">替换本身不重试，复用主循环原有的无限重试</text>
+  <text x="776" y="829" class="note">prompt 预算与路由</text>
+  <text x="776" y="847" class="note">身份仍然一致</text>
+
+  <line class="edge" x1="440" y1="866" x2="440" y2="906" marker-end="url(#arrow)"/>
+
+  <!-- 7. 成功 -->
+  <rect class="box" x="140" y="908" width="600" height="62" stroke="#1a7f37"/>
+  <text x="164" y="935" class="title">下一轮 SnapshotPrimaryModelConfig → 新 Key 重发</text>
+  <text x="164" y="955" class="sub">请求携带线上 Key 并返回 200；用户看到「已切换为当前登录账号的线上 Key」</text>
+</svg>

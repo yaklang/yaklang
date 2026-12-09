@@ -133,6 +133,11 @@ const (
 	EVENT_TYPE_AI_TOTAL_COST_MS      EventType = "ai_total_cost_ms"      // total cost
 	EVENT_TYPE_AI_CALL_SUMMARY       EventType = "ai_call_summary"       // per-call summary with model, token rate, latency, etc.
 
+	// EVENT_TYPE_AI_API_KEY_REPLACED 表示系统自动修改了 AI 全局配置里的 Key
+	// (内置 aibalance free-user -> 当前登录账号的线上 Key)，需要提示用户。
+	// 关键词: free-user 替换, 配置变更提示, ai_api_key_replaced
+	EVENT_TYPE_AI_API_KEY_REPLACED EventType = "ai_api_key_replaced"
+
 	// AI 请求用户交互
 	EVENT_TYPE_REQUIRE_USER_INTERACTIVE = "require_user_interactive"
 

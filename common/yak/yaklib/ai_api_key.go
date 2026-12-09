@@ -8,6 +8,7 @@ import (
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/utils/lowhttp"
 	"github.com/yaklang/yaklang/common/utils/lowhttp/poc"
+	"strings"
 )
 
 func (s *OnlineClient) GetAIApiKeyByOnline(ctx context.Context, token string) (string, error) {
@@ -21,10 +22,25 @@ func (s *OnlineClient) GetAIApiKeyByOnline(ctx context.Context, token string) (s
 		return "", utils.Wrapf(err, "GetAIApiKeyByOnline failed: http error")
 	}
 	rawResponse := lowhttp.GetHTTPPacketBody(rsp.RawPacket)
-	if rsp.GetStatusCode() != 200 {
-		var responseData map[string]interface{}
-		err = json.Unmarshal(rawResponse, &responseData)
-		return "", utils.Errorf("GetAIApiKeyByOnline failed: %s %s", utils.MapGetString(responseData, "reason"), utils.MapGetString(responseData, "message"))
+	// 线上约定返回 {"ok":true,"apikey":"mf-..."}，成功和失败都走同一个 JSON 信封。
+	var body struct {
+		OK      *bool  `json:"ok"`
+		APIKey  string `json:"apikey"`
+		Reason  string `json:"reason"`
+		Message string `json:"message"`
 	}
-	return string(rawResponse), nil
+	if err := json.Unmarshal(rawResponse, &body); err != nil {
+		if rsp.GetStatusCode() != 200 {
+			return "", utils.Errorf("GetAIApiKeyByOnline failed: HTTP %d", rsp.GetStatusCode())
+		}
+		return "", utils.Errorf("GetAIApiKeyByOnline failed: invalid response: %v", err)
+	}
+	if rsp.GetStatusCode() != 200 || (body.OK != nil && !*body.OK) {
+		return "", utils.Errorf("GetAIApiKeyByOnline failed: %s %s", body.Reason, body.Message)
+	}
+	apiKey := strings.TrimSpace(body.APIKey)
+	if apiKey == "" {
+		return "", utils.Error("GetAIApiKeyByOnline failed: response has no apikey")
+	}
+	return apiKey, nil
 }
