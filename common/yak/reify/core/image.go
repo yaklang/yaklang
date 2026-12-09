@@ -31,6 +31,7 @@ type Section struct {
 type Relocation struct {
 	Address uint64 `json:"address"`
 	Value   uint64 `json:"value"`
+	Type    string `json:"type,omitempty"`
 	Symbol  string `json:"symbol,omitempty"`
 }
 
@@ -44,6 +45,8 @@ type Image struct {
 	Sections    []Section       `json:"sections"`
 	Symbols     []symbol.Symbol `json:"symbols,omitempty"`
 	Relocations []Relocation    `json:"relocations,omitempty"`
+	// DynamicLibraries lists DT_NEEDED (or the platform equivalent) names.
+	DynamicLibraries []string `json:"dynamic_libraries,omitempty"`
 
 	// Compact lazy indexes storing int32 indices into Symbols/Relocations so the
 	// index never duplicates full symbol.Symbol or Relocation values in memory.

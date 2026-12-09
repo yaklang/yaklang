@@ -70,6 +70,7 @@ type Symbol struct {
 	Size       uint64     `json:"size,omitempty"`
 	Kind       SymbolKind `json:"kind"`
 	Imported   bool       `json:"imported,omitempty"`
+	Dynamic    bool       `json:"dynamic,omitempty"`
 	Library    string     `json:"library,omitempty"`
 	Source     string     `json:"source,omitempty"`
 	Convention Convention `json:"convention,omitempty"`

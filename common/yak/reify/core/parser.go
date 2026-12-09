@@ -95,11 +95,12 @@ type IncompleteFunction struct {
 type XrefKind string
 
 const (
-	XrefRIPRead  XrefKind = "rip_relative_read"
-	XrefRIPWrite XrefKind = "rip_relative_write"
-	XrefAbsolute XrefKind = "absolute"
-	XrefCall     XrefKind = "call"
-	XrefJump     XrefKind = "jump"
+	XrefRIPRead    XrefKind = "rip_relative_read"
+	XrefRIPWrite   XrefKind = "rip_relative_write"
+	XrefRIPAddress XrefKind = "rip_relative_address"
+	XrefAbsolute   XrefKind = "absolute"
+	XrefCall       XrefKind = "call"
+	XrefJump       XrefKind = "jump"
 )
 
 // Xref is one direct reference decoded from an instruction. A decoder reports
@@ -110,6 +111,9 @@ type Xref struct {
 	Kind        XrefKind `json:"kind"`
 	Instruction string   `json:"instruction,omitempty"`
 	Size        int      `json:"size,omitempty"`
+	// Raw is the encoded instruction bytes. A consumer that needs to show the
+	// machine code does not have to re-read the region.
+	Raw []byte `json:"-"`
 }
 
 // XrefRequest describes one code region to scan. Address is the image address
@@ -118,6 +122,10 @@ type XrefRequest struct {
 	Target  Target
 	Address uint64
 	Reader  *ByteReader
+	// Progress is optional. A scanner calls it with the bytes decoded so far
+	// and the region size; core/xref throttles the ticks before a caller sees
+	// them.
+	Progress func(done, total uint64)
 }
 
 // XrefScanner is an optional Parser capability. A parser that can extract
