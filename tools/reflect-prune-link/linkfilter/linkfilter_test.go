@@ -319,8 +319,8 @@ func joinLines(lines []string) string {
 //
 // These tests pin AllowsReflectType to the exact linker semantics: T and *T,
 // generic instantiations, exact package rules and package subtree rules. A
-// drift here would make doc.gob.zst advertise methods that the released
-// `-profile allowlist` binary prunes.
+// drift here would make doc.gob.zst advertise methods that a released
+// keep-allowlist binary prunes.
 // ---------------------------------------------------------------------------
 
 // KeepAllowlistBox is a generic test type so generic-argument stripping can be

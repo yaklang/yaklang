@@ -137,8 +137,8 @@ func DescPtrStruct(ret reflect.Type) (_ *StructHelper, fErr error) {
 		}
 		max := ret.NumMethod()
 		for i := 0; i < max; i++ {
-			// Pruned (reflect-only, non-allowlisted) methods keep their index
-			// slot but lose their type metadata: degrade gracefully.
+			// Pruned (reflect-only) methods keep their index slot but lose their
+			// type metadata: degrade gracefully.
 			method, ok := utils.SafeReflectMethod(ret, i)
 			if !ok {
 				continue

@@ -344,9 +344,6 @@ jobs:
 
       - name: Prepare Embed Docs (OSS or generate)
         shell: bash
-        env:
-          # Same-source allowlist alignment for the local fallback below.
-          REFLECT_PRUNE_PROFILE: ${{ inputs.reflect_prune_profile || 'tier2' }}
         run: |
           set -euo pipefail
           if [ -z "${YAK:-}" ] || [ ! -f "$YAK" ]; then
@@ -395,17 +392,7 @@ jobs:
 
           generate_local() {
             echo "::warning::OSS embed docs unavailable or hash mismatch; generating locally"
-            # Same-source allowlist alignment: an allowlist-pruned binary prunes
-            # reflect-only methods outside keep_allowlist.txt, so the embedded
-            # doc.gob.zst must be generated with the exact same allowlist or
-            # autocomplete/AI would advertise methods that fail at runtime.
-            ALLOWLIST_ARGS=()
-            if [[ -n "${YAK_REFLECT_PRUNE_KEEP_FILE:-}" ]]; then
-              ALLOWLIST_ARGS=(-reflect-allowlist "$YAK_REFLECT_PRUNE_KEEP_FILE")
-            elif [[ "${REFLECT_PRUNE_PROFILE:-}" == "allowlist" ]]; then
-              ALLOWLIST_ARGS=(-reflect-allowlist tools/reflect-prune-link/keep_allowlist.txt)
-            fi
-            go run -gcflags=all="-N -l" common/yak/yakdoc/generate_doc/generate_doc.go ${ALLOWLIST_ARGS[@]+"${ALLOWLIST_ARGS[@]}"} "$DOC_OUT"
+            go run -gcflags=all="-N -l" common/yak/yakdoc/generate_doc/generate_doc.go "$DOC_OUT"
             go run -gcflags=all="-N -l" common/yak/yaklib/codec/codegrpc/doc/codec_doc.go "$CODEC_OUT"
             echo "Embed docs generated locally"
           }

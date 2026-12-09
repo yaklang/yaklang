@@ -39,7 +39,7 @@ func nativeMethodByName(receiver reflect.Value, name string) reflect.Value {
 		methods := make(map[string]int, typ.NumMethod())
 		for i := 0; i < typ.NumMethod(); i++ {
 			// A release binary linked with reflect-pruning retains the method
-			// count but removes non-allowlisted method bodies. Skip those
+			// count but removes pruned method bodies. Skip those
 			// gracefully: struct fields and retained methods keep working.
 			method, ok := utils.SafeReflectMethod(typ, i)
 			if !ok {

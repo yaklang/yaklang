@@ -17,13 +17,19 @@ import (
 //     keeps matching receiver types reflectable. Allowlist entries match both
 //     the owning package (ldr.SymPkg) and the symbol name with generic type
 //     arguments stripped, so an allowlisted package can never be pruned.
+//   - Package entries end with "." (or are exact package paths) so a package
+//     NEVER accidentally covers its subpackages: "common/yak/ssa." matches the
+//     ssa package (SymPkg ".../ssa") but not ".../ssa/ssadb" or
+//     ".../ssaapi".
 //
 // Safety invariants:
 //   - NEVER include Yak script runtime / stdlib packages (yaklib, ssaapi,
-//     schema, ypb, goja.Runtime, net/http, etc.) in default profiles.
-//   - Only generated ANTLR/AST parser packages are pruned. Every runtime type
-//     the script engine (yak2ssa extern type inspection, yakvm native
-//     method/field access, documentation helper) reflects over is protected.
+//     schema, goja.Runtime, net/http, ...) that scripts reflect over.
+//   - Only generated parsers and internal/transport packages are pruned. Every
+//     runtime type the script engine (yak2ssa extern type inspection, yakvm
+//     native method/field access, documentation helper) enumerates through
+//     reflect.Type.Method(i) is either pruned only through the panic-free
+//     common/utils.SafeReflect* helpers, or guarded below.
 var DefaultProfiles = map[string][]string{
 	// tier1: generated ANTLR / AST parser packages. Their exported methods are
 	// only used by the generated grammars themselves.
@@ -33,60 +39,72 @@ var DefaultProfiles = map[string][]string{
 		"common/yak/typescript/frontend/ast.",
 	},
 
-	// tier2: tier1 + the generated suricata rule ANTLR parser.
+	// tier2 (Tier C): tier1 + generated/transport/internal packages that the
+	// Yak script runtime never reflects over, or is guaranteed to reach only
+	// through the panic-free SafeReflect* helpers.
 	//
-	// Every other heavy internal package (SSA IR, suricata runtime, omap,
-	// dbcache, bin-parser, go-rod, antlr runtime, ...) is script-reachable:
-	// the anchors in common/yak/reflect_prune_anchor_test.go panic on
-	// reflect.Type.Method(i) when they are pruned, so they are explicitly
-	// allowlisted below (both as documentation and as a guardrail against a
-	// future broad pattern re-introducing the regression).
+	// The full script-engine reflection closure is covered by
+	// common/yak/reflect_prune_anchor_test.go under the exact same profile, so
+	// every entry here is empirically verified to keep the closure panic-free.
 	"tier2": {
-		// tier1
+		// tier1: generated ANTLR / AST parsers
 		"/parser.",
 		"common/syntaxflow/sf.",
 		"common/yak/typescript/frontend/ast.",
 		// generated suricata rule grammar (the suricata runtime packages are
 		// script-reachable via the `suricata` yaklib and are guarded below)
 		"common/suricata/parser.",
-		// explicit safety guards (script-reflected types)
-		"!common/yak/ssa.",
+
+		// gRPC / protobuf transport & internals. yakgrpc/ypb is the generated
+		// protobuf model package: its Get*/ProtoReflect/Descriptor methods are
+		// never reached through reflect.Type.Method.
+		"common/yakgrpc/ypb",
+		"common/yakgrpc.",
+		"google.golang.org/grpc",
+		"google.golang.org/protobuf/internal",
+
+		// Browser CDP generated bindings.
+		"github.com/go-rod/rod",
+
+		// Vendored gVisor network stack.
+		"common/lowtun/netstack/gvisor",
+
+		// Heavy internal non-script packages.
+		"common/yak/ssa.",
+		"common/sarif.",
+		"common/cybertunnel.",
+		"github.com/yaklang/antlr/v4.",
+
+		// Explicit safety guards: script-reflected types that must stay
+		// reflectable regardless of any broader pattern above.
+		"!common/bin-parser",
 		"!common/yak/ssaapi.",
+		"!common/yak/ssa/ssadb",
+		"!common/cybertunnel/tpb",
 		"!github.com/yaklang/goja",
-		"!common/pcapx",
+		"!github.com/yaklang/gorm",
 		"!github.com/gopacket/gopacket",
-		"!common/lowtun/netstack/gvisor",
-		"!github.com/yaklang/javajive",
+		"!common/pcapx",
 		"!common/suricata/config.",
 		"!common/suricata/engine.",
 		"!common/suricata/match.",
 		"!common/suricata/pcre.",
 		"!common/utils/omap.",
 		"!common/utils/dbcache",
-		"!common/bin-parser",
-		"!github.com/go-rod/rod",
-		"!github.com/yaklang/antlr/v4.",
+		"!github.com/yaklang/javajive",
 	},
 }
 
 // ResolveProfilePatterns returns the comma-separated pattern string for a
 // named profile. "off" or "" returns empty string (no pruning).
-//
-// The "allowlist" profile is not pattern based: it prunes ALL reflect-only
-// exported methods except those registered in keep_allowlist.txt.
-// `reflect-prune-link exec --profile allowlist` and the `allowlist` subcommand
-// handle it directly.
 func ResolveProfilePatterns(profile string) (string, error) {
 	p := strings.TrimSpace(strings.ToLower(profile))
 	if p == "" || p == "off" || p == "none" {
 		return "", nil
 	}
-	if p == "allowlist" {
-		return "", fmt.Errorf("profile %q is allowlist-based, not pattern-based; use `exec --profile allowlist` or the `allowlist` subcommand", profile)
-	}
 	patterns, ok := DefaultProfiles[p]
 	if !ok {
-		return "", fmt.Errorf("unknown reflect-prune profile %q (supported: off, tier1, tier2, allowlist)", profile)
+		return "", fmt.Errorf("unknown reflect-prune profile %q (supported: off, tier1, tier2)", profile)
 	}
 	return strings.Join(patterns, ","), nil
 }
