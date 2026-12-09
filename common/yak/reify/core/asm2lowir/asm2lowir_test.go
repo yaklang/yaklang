@@ -412,3 +412,51 @@ func TestSelectedTrustedZeroSizeUsesNextDiscoveredStart(t *testing.T) {
 		t.Fatalf("decoded size = %#x, want 0x50 up to the next discovered start", parser.size)
 	}
 }
+
+// TestPLTStartsSplitAnEnclosingEHFrameRange is the regression for a linker CFI
+// record that covers a whole .plt section: the PLT stubs inside it are separate
+// functions, so the enclosing range must stop at the first stub.
+func TestPLTStartsSplitAnEnclosingEHFrameRange(t *testing.T) {
+	parser := &thumbSymbolParser{discovered: []core.FunctionBoundary{
+		{Address: 0x1000, Size: 0x100, Source: core.BoundaryEHFrame},
+		{Address: 0x1010, Size: 16, Name: "getenv", Source: core.BoundaryPLT},
+		{Address: 0x1020, Size: 16, Name: "strlen", Source: core.BoundaryPLT},
+	}}
+	artifact := sizedArtifact(t, parser, 0x2000)
+
+	result, err := Parse(context.Background(), artifact, WithAll())
+	if err != nil {
+		t.Fatal(err)
+	}
+	sizes := map[uint64]uint64{}
+	for _, boundary := range result.Boundaries {
+		sizes[boundary.Address] = boundary.Size
+	}
+	if sizes[0x1000] != 0x10 {
+		t.Fatalf("enclosing EH-frame range = %#x, want 0x10 before the first PLT stub", sizes[0x1000])
+	}
+	if sizes[0x1010] != 16 || sizes[0x1020] != 16 {
+		t.Fatalf("PLT stubs = %#x/%#x, want 16/16", sizes[0x1010], sizes[0x1020])
+	}
+}
+
+// TestCallTargetInsideAFunctionKeepsTheFunctionRange: only PLT stubs split an
+// enclosing range. A call target inside a body can be a local label, so it must
+// not truncate the function.
+func TestCallTargetInsideAFunctionKeepsTheFunctionRange(t *testing.T) {
+	parser := &thumbSymbolParser{discovered: []core.FunctionBoundary{
+		{Address: 0x1000, Size: 0x100, Source: core.BoundaryEHFrame},
+		{Address: 0x1050, Size: 8, Source: core.BoundaryCall},
+	}}
+	artifact := sizedArtifact(t, parser, 0x2000)
+
+	result, err := Parse(context.Background(), artifact, WithAll())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, boundary := range result.Boundaries {
+		if boundary.Address == 0x1000 && boundary.Size != 0x100 {
+			t.Fatalf("call target truncated the function to %#x", boundary.Size)
+		}
+	}
+}

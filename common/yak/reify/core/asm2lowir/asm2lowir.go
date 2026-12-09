@@ -425,17 +425,54 @@ func discoverWithParser(artifact *core.Artifact, hints core.BoundaryHints) ([]co
 	discoverer, ok := artifact.Parser.(core.BoundaryDiscoverer)
 	if !ok {
 		boundaries := symbolBoundaries(artifact)
+		clipPLTOverlaps(boundaries)
 		annotateBoundaries(boundaries)
 		return boundaries, core.BoundaryStats{}
 	}
 	result, err := discoverer.DiscoverBoundaries(artifact.Reader, hints, artifact.Image)
 	if err != nil {
 		boundaries := symbolBoundaries(artifact)
+		clipPLTOverlaps(boundaries)
 		annotateBoundaries(boundaries)
 		return boundaries, core.BoundaryStats{}
 	}
+	clipPLTOverlaps(result.Functions)
 	annotateBoundaries(result.Functions)
 	return result.Functions, result.Stats
+}
+
+// clipPLTOverlaps stops a range at the first PLT stub inside it. A linker can
+// emit one CFI record for a whole .plt section, but every stub is a separate
+// trampoline; reporting the enclosing range as one function hides the stubs
+// and makes the function table overlap.
+func clipPLTOverlaps(boundaries []core.FunctionBoundary) {
+	var starts []uint64
+	for _, boundary := range boundaries {
+		if boundary.Source == core.BoundaryPLT && boundary.Size > 0 {
+			starts = append(starts, boundary.Address)
+		}
+	}
+	if len(starts) == 0 {
+		return
+	}
+	sort.Slice(starts, func(i, j int) bool { return starts[i] < starts[j] })
+	for index := range boundaries {
+		boundary := &boundaries[index]
+		if boundary.Source == core.BoundaryPLT || boundary.Size == 0 {
+			continue
+		}
+		end := boundary.Address + boundary.Size
+		for _, start := range starts {
+			if start <= boundary.Address {
+				continue
+			}
+			if start >= end {
+				break
+			}
+			boundary.Size = start - boundary.Address
+			break
+		}
+	}
 }
 
 // annotateBoundaries fills the confidence class from the discovery source. A
