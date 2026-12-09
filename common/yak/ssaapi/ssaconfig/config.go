@@ -162,8 +162,12 @@ func defaultSyntaxFlowConfig() *SyntaxFlowConfig {
 func defaultSyntaxFlowScanConfig() *SyntaxFlowScanConfig {
 	return &SyntaxFlowScanConfig{
 		IgnoreLanguage: false,
-		Concurrency:    uint32(DefaultCPUConcurrency()),
-		RuleWorkLimit:  DefaultScanRuleWorkLimit,
+		// Leave concurrency at 0 so "unset" stays distinguishable from an
+		// explicit value. GetScanConcurrency still falls back to
+		// DefaultCPUConcurrency, but the scan may size its pool from memory
+		// when the caller never chose a worker count.
+		Concurrency:   0,
+		RuleWorkLimit: DefaultScanRuleWorkLimit,
 	}
 }
 
