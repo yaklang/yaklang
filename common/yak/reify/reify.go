@@ -93,6 +93,17 @@ type Result struct {
 	ProgramName string
 	// Data holds the data blobs an external-data source render left out.
 	Data []csource.DataBlobOutput
+	// Related lists callers, callees or class methods as metadata. A focused
+	// lift never parses these functions; the caller asks for one explicitly.
+	Related []RelatedFunction
+}
+
+// RelatedFunction is one caller, callee or class method of a focused lift.
+// Relation is caller, callee or class_method.
+type RelatedFunction struct {
+	Address  uint64 `json:"address"`
+	Name     string `json:"name"`
+	Relation string `json:"relation"`
 }
 
 // Close releases the input opened by Lift.
@@ -128,6 +139,10 @@ type Config struct {
 	// ClassScopeLimit bounds the methods a class-scope lift appends. Zero uses
 	// the default.
 	ClassScopeLimit int
+	// RelatedOnly reports callers, callees and class methods as metadata
+	// instead of parsing their bodies. The reify CLI sets it so --func stays a
+	// one-function parse.
+	RelatedOnly bool
 	// ProgramName names the generated YakSSA program.
 	ProgramName string
 	// CacheKind selects the program cache. The default keeps the SSA in memory;
@@ -213,6 +228,10 @@ func WithCallers(enabled bool) Option { return func(config *Config) { config.Cal
 // The mangled class scope proves each method's arg0 is a this value of that
 // class, so the extra bodies observe the same layout.
 func WithClassScope(enabled bool) Option { return func(config *Config) { config.ClassScope = enabled } }
+
+// WithRelatedOnly keeps --callees/--callers/--class-scope metadata-only. A
+// programmatic caller that wants the bodies appended leaves it false.
+func WithRelatedOnly() Option { return func(config *Config) { config.RelatedOnly = true } }
 
 // WithClassScopeLimit bounds the class-scope expansion.
 func WithClassScopeLimit(limit int) Option {
@@ -388,7 +407,9 @@ func Lift(ctx context.Context, path string, options ...Option) (*Result, error) 
 		return nil, err
 	}
 	if settings.Callers && settings.Function != "" {
-		if err := expandCallers(ctx, artifact, settings.Function, parsed); err != nil {
+		if settings.RelatedOnly {
+			result.Related = append(result.Related, collectCallers(artifact, settings.Function)...)
+		} else if err := expandCallers(ctx, artifact, settings.Function, parsed); err != nil {
 			return nil, err
 		}
 	}
@@ -396,12 +417,16 @@ func Lift(ctx context.Context, path string, options ...Option) (*Result, error) 
 	// here call helpers that observe the same object (profiler start-up, key
 	// detail), and those helpers only join when their caller is present.
 	if settings.ClassScope && settings.Function != "" {
-		if err := expandClassScope(ctx, artifact, settings.Function, settings.ClassScopeLimit, parsed); err != nil {
+		if settings.RelatedOnly {
+			result.Related = append(result.Related, collectClassScope(artifact, settings.Function, settings.ClassScopeLimit, parsed)...)
+		} else if err := expandClassScope(ctx, artifact, settings.Function, settings.ClassScopeLimit, parsed); err != nil {
 			return nil, err
 		}
 	}
 	if settings.Callees && settings.Function != "" {
-		if err := expandCallees(ctx, artifact, parsed); err != nil {
+		if settings.RelatedOnly {
+			result.Related = append(result.Related, collectCallees(artifact, parsed)...)
+		} else if err := expandCallees(ctx, artifact, parsed); err != nil {
 			return nil, err
 		}
 	}
