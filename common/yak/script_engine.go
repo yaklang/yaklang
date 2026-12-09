@@ -144,6 +144,7 @@ func initYaklangLib() {
 	importGlobal(GlobalEvalExports)
 	// yaklang.Import("", yaklib.GlobalExport)
 	yaklang.Import("yakit", yaklib.YakitExports)
+	yaklang.Import("reify", yaklib.ReifyExports)
 	// 基础库
 	yaklang.Import("str", yaklib.StringsExport)
 	yaklang.Import("math", yaklib.MathExport)
