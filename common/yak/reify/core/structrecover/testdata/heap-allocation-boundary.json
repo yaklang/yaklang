@@ -1,0 +1,97 @@
+{
+  "name": "heap-allocation-boundary",
+  "language": "c",
+  "pointer_size": 8,
+  "lowir": [
+    "target: linux/amd64 (64-bit, little-endian)",
+    "frame: sp=rsp fp=rbp flags=rflags saved=rbp,rbx,r12,r13,r14,r15 growth=-1",
+    "registers: naming=x86 width=64 flags=rflags flags_width=64 args=rdi,rsi,rdx,rcx,r8,r9 return=rax",
+    "function mixed @ 0x1000",
+    "block b1 @ 0x1000",
+    "  0x1000  v1:i64 = constant 0x48",
+    "  0x1001  write_register %rdi, v1 [write_register]",
+    "  0x1002  v2:ptr64 = call @malloc [call]",
+    "  0x1003  v3:i64 = constant 0x20",
+    "  0x1004  v4:ptr64 = add v2, v3",
+    "  0x1005  v5:i32 = constant 0x7",
+    "  0x1006  store v4, v5 [write_memory]",
+    "  0x1007  v6:i64 = constant 0x28",
+    "  0x1008  v7:ptr64 = add v2, v6",
+    "  0x1009  v8:i64 = constant 0x9",
+    "  0x100a  store v7, v8 [write_memory]",
+    "  0x100b  v9:i64 = constant 0x404000",
+    "  0x100c  write_register %rax, v9 [write_register]",
+    "  0x100d  v10:i64 = read_register %rax [read_register]",
+    "  0x100e  v11:ptr64 = copy v10",
+    "  0x100f  v12:i32 = constant 0x1",
+    "  0x1010  store v11, v12 [write_memory]",
+    "  0x1011  v13:i64 = constant 0x20",
+    "  0x1012  v14:ptr64 = add v11, v13",
+    "  0x1013  v15:i32 = constant 0x2",
+    "  0x1014  store v14, v15 [write_memory]",
+    "  0x1015  v16:i64 = constant 0x40",
+    "  0x1016  v17:ptr64 = add v11, v16",
+    "  0x1017  v18:i32 = constant 0x3",
+    "  0x1018  store v17, v18 [write_memory]",
+    "  0x1019  v19:i64 = constant 0x60",
+    "  0x101a  v20:ptr64 = add v11, v19",
+    "  0x101b  v21:i32 = constant 0x4",
+    "  0x101c  store v20, v21 [write_memory]",
+    "  0x101d  v22:i32 = load v4 [read_memory]",
+    "  0x101e  return v22"
+  ],
+  "ssair": [
+    "; malloc(0x48) fields at +32 and +40; a static table reaches +272"
+  ],
+  "source": [
+    "struct object { char pad[32]; int32_t c; uint64_t d; };",
+    "static int32_t table[25];",
+    "void mixed(void) { struct object *p = malloc(0x48); p->c = 7; p->d = 9; table[0] = 1; table[8] = 2; table[16] = 3; table[24] = 4; }"
+  ],
+  "expected": {
+    "structs": [
+      {
+        "size": 72,
+        "members": 1,
+        "fields": [
+          {
+            "offset": 32,
+            "size": 4,
+            "kind": "int"
+          },
+          {
+            "offset": 40,
+            "size": 8,
+            "kind": "int"
+          }
+        ]
+      },
+      {
+        "size": 100,
+        "members": 1,
+        "fields": [
+          {
+            "offset": 0,
+            "size": 4,
+            "kind": "int"
+          },
+          {
+            "offset": 32,
+            "size": 4,
+            "kind": "int"
+          },
+          {
+            "offset": 64,
+            "size": 4,
+            "kind": "int"
+          },
+          {
+            "offset": 96,
+            "size": 4,
+            "kind": "int"
+          }
+        ]
+      }
+    ]
+  }
+}

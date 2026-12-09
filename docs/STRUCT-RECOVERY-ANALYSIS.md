@@ -22,3 +22,55 @@
 ## 验收口径
 
 优先对照相同的分配和指令，而不是计算全文出现多少个 `->`（取地址的 SSA 临时变量也会产生 `->`）。首个闭环检查 `0xd16e3` 与 `0xd1711` 的实际写入，以及第二个 72 字节分配点的同型写入。检查生成的声明中 `field_32` 为 4 字节、`field_40` 为 8 字节；不能出现捐赠自静态视图的 `field_272`。其次检查同一值写入两个位置时事实不丢，并让已有跨函数夹具同时验证签名、布局和访问形态。保留原始解引用不是失败：没有足够证据的地址不应添加类型。
+
+## 第一次闭环结果
+
+三项改动，2026-12-09 22:18 +08:00 重新 lift 同一 `/usr/bin/sunshine`。改动后 `v2749` 与 `v2975` 共用 `struct recovered_11`；`v3217` 使用 272 字节的 `struct recovered_5`。
+
+1. **按分配容量阻止跨对象合并。** `build()` 的合并循环在 `compatibleLayouts` 之后检查两边成员已知的最小堆容量。并集末端超过任一容量就拒绝合并。`2749`/`2975` 不再吸收绝对地址视图。
+2. **筛选保留容量内的堆视图。** `filterInteriorOnly` 对已知容量且范围不超容量的布局，不再要求零偏移字段，也不再用 256 字节稀疏阈值和数组覆盖率删除它。声明用 `__pad` 补齐未观测前缀。没有容量的同类形状仍按原规则删除。
+3. **每个写入点独立编号。** `recordStoreFact` 用 `NextOpOrdinal` 给同一被存值的多次写入分配不同 `ArgOrdinal`。`(site, kind, ordinal)` 不再互相覆盖。
+
+### 改前 / 改后
+
+改前，`main-before.c` 101090–101109：
+
+```c
+v2749 = (uint64_t)(Znwm((uint64_t)(0x48ULL)));
+(*(int32_t *)(uintptr_t)((uint8_t *)(uintptr_t)(v2749) + 32)) = (int32_t)(0x2ULL);
+(*(int64_t *)(uintptr_t)((uint8_t *)(uintptr_t)(v2749) + 40)) = (int64_t)(v2768);
+```
+
+改后，`main-after.c` 101184–101203：
+
+```c
+v2749 = (struct recovered_11 *)(Znwm((uint64_t)(0x48ULL)));
+v2749->field_32 = (int32_t)(0x2ULL);
+v2749->field_40 = (int64_t)(v2768);
+```
+
+```c
+struct recovered_11 {
+    uint8_t __pad_0[32];
+    int32_t field_32;
+    uint8_t __pad_1[4];
+    int64_t field_40;
+    uint8_t __pad_2[8];
+    int64_t field_56;
+    int64_t field_64;
+};
+```
+
+第二个分配点同样改后，`main-after.c` 101479–101496：
+
+```c
+v2975->field_32 = (int32_t)(0xfULL);
+v2975->field_40 = (int64_t)(v2994);
+```
+
+### 回归测试
+
+- `heap-store-ordinals.json`：同一次 `malloc(0x48)`，同一被存值写 `+16` 和 `+24`。把序号改回固定 0 后只剩 `+24`，测试失败；修复后 `16:8,24:8,32:4,40:8` 同时存在。
+- `heap-allocation-boundary.json`：`malloc(0x48)` 的 `32:4,40:8` 与绝对地址视图的 `0:4,32:4,64:4,96:4`。删除容量检查后两者合并成 100 字节布局，测试失败；修复后堆对象保持 72 字节，静态视图保持独立。
+- `filter_test.go`：新增无零偏移堆视图、272 字节稀疏堆视图、同形状但无容量的反例。
+- 全量 `./common/yak/reify/...` 通过（17.4s 测试段）；`go build ./common/yak/cmd/yak.go` 通过。

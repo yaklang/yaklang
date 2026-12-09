@@ -427,7 +427,7 @@ func RecoverDetailed(program *ssa.Program, options ...Option) (*Result, error) {
 	layouts := r.build()
 	r.refineFieldTypes(layouts)
 	r.detectFlavors(layouts)
-	layouts = filterInteriorOnly(layouts)
+	layouts = r.filterInteriorOnly(layouts)
 	// The Environment table only names and sizes observed fields, so it runs
 	// before nesting and a named member is never hidden inside a guessed
 	// aggregate. The fileinfo and commit tables build nested declarations and
@@ -2145,15 +2145,58 @@ func constInt(value ssa.Value) (int64, bool) {
 	return raw, true
 }
 
+// heapCapacity returns the smallest known allocation capacity among the heap
+// instances in members. A layout that covers several allocations must fit all
+// of them, so the smallest capacity bounds its fields. A view with no known
+// heap instance reports zero.
+func (r *recovery) heapCapacity(members []int64) int64 {
+	capacity := int64(0)
+	for _, member := range members {
+		size, ok := r.heapSizes[member]
+		if !ok {
+			continue
+		}
+		if capacity == 0 || size < capacity {
+			capacity = size
+		}
+	}
+	return capacity
+}
+
+// mergeFitsAllocations reports whether folding two views keeps every observed
+// field inside the allocation capacity that either view proves. Shape overlap
+// alone does not prove two views describe one object; a field past the
+// allocator's size proves they do not.
+func (r *recovery) mergeFitsAllocations(left, right *Struct) bool {
+	end := int64(0)
+	for _, layout := range []*Struct{left, right} {
+		for _, field := range layout.Fields {
+			if field.End() > end {
+				end = field.End()
+			}
+		}
+	}
+	for _, layout := range []*Struct{left, right} {
+		if capacity := r.heapCapacity(layout.Members); capacity > 0 && end > capacity {
+			return false
+		}
+	}
+	return true
+}
+
 // filterInteriorOnly drops a layout whose fields all start after offset zero.
 // Such a view is a frame, argument or absolute-address slot, not a declaration:
 // C cannot express a member that starts before offset zero. A layout with an
 // offset-zero member is kept, even when it also has a conflicting union member.
+// A heap-bounded view is the exception: the allocation fixes offset zero even
+// when no access names it, so its observed offsets stay a real object view.
 //
 // A sparse layout above 256 bytes is an absolute-address or string/table view
 // unless array intervals cover a quarter of its span. The array coverage check
 // removes multi-megabyte and 100 KiB noise without hiding a real large array.
-func filterInteriorOnly(layouts []*Struct) []*Struct {
+// A heap-bounded layout is kept without the array check: the allocator, not an
+// inferred cluster, bounds its extent.
+func (r *recovery) filterInteriorOnly(layouts []*Struct) []*Struct {
 	const maxSparseSpan = 1 << 8
 	result := layouts[:0]
 	for _, layout := range layouts {
@@ -2161,6 +2204,12 @@ func filterInteriorOnly(layouts []*Struct) []*Struct {
 			continue
 		}
 		if !layout.Stack && !layout.Interior {
+			// The allocation capacity fixes the object start even when no
+			// access names offset zero, and it bounds how sparse the view may
+			// be. A view inside its allocation is a real object, not address
+			// noise; the declaration pads the unobserved prefix.
+			capacity := r.heapCapacity(layout.Members)
+			heapBounded := capacity > 0 && layout.Size <= capacity
 			hasZero := false
 			for _, field := range layout.Fields {
 				if field.Offset == 0 {
@@ -2175,6 +2224,8 @@ func filterInteriorOnly(layouts []*Struct) []*Struct {
 				if layout.methodClass != "" {
 					layout.Fragment = true
 					result = append(result, layout)
+				} else if heapBounded {
+					result = append(result, layout)
 				}
 				continue
 			}
@@ -2188,9 +2239,11 @@ func filterInteriorOnly(layouts []*Struct) []*Struct {
 			// A very sparse byte view is a string/table fragment, not a C
 			// aggregate. Keep large layouts that carry several real members.
 			if layout.Size > maxSparseSpan && len(layout.Fields) <= 3 && !hasArray {
-				continue
+				if !heapBounded {
+					continue
+				}
 			}
-			if layout.Size > maxSparseSpan {
+			if layout.Size > maxSparseSpan && !heapBounded {
 				// A real large aggregate is dominated by its array field. A
 				// small array followed by a far-away byte is an absolute-address
 				// view, not one declaration. Sum the array intervals so two tiny
@@ -2921,6 +2974,14 @@ func (r *recovery) build() []*Struct {
 				continue
 			}
 			if !compatibleLayouts(existing, candidate) {
+				continue
+			}
+			// A heap allocation has a fixed extent. Two views that share an
+			// offset are not one type when the union would place a field past
+			// the capacity of an allocation either view covers: the extra
+			// offset belongs to another object (for example a static table
+			// reached through an absolute address).
+			if !r.mergeFitsAllocations(existing, candidate) {
 				continue
 			}
 			// A partial view may extend a type only when the two views are not
