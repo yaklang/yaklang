@@ -33,12 +33,16 @@ type DynamicInfo struct {
 
 // StringInfo is one printable run.
 type StringInfo struct {
-	Address    uint64 `json:"address"`
-	FileOffset uint64 `json:"file_offset"`
-	Section    string `json:"section"`
-	Length     uint64 `json:"length"`
-	Encoding   string `json:"encoding"`
-	Value      string `json:"value"`
+	// Address is the virtual address. It is zero and Mapped is false for a run
+	// in a non-allocated section, which has no address.
+	Address       uint64 `json:"address"`
+	Mapped        bool   `json:"mapped"`
+	FileOffset    uint64 `json:"file_offset"`
+	Section       string `json:"section"`
+	SectionOffset uint64 `json:"section_offset"`
+	Length        uint64 `json:"length"`
+	Encoding      string `json:"encoding"`
+	Value         string `json:"value"`
 }
 
 // DumpLine is one 16-byte hex row.
@@ -83,7 +87,7 @@ func RelocationsFromArtifact(artifact *core.Artifact) []RelocationInfo {
 		}
 		result = append(result, info)
 	}
-	sort.Slice(result, func(i, j int) bool { return result[i].Address < result[j].Address })
+	sort.SliceStable(result, func(i, j int) bool { return result[i].FileOffset < result[j].FileOffset })
 	return result
 }
 
@@ -175,7 +179,7 @@ func StringsFromArtifact(artifact *core.Artifact, options StringOptions) []Strin
 			result = append(result, asciiStrings(section, data, encoding, minLen)...)
 		}
 	}
-	sort.Slice(result, func(i, j int) bool { return result[i].Address < result[j].Address })
+	sort.SliceStable(result, func(i, j int) bool { return result[i].FileOffset < result[j].FileOffset })
 	if options.Offset > 0 {
 		if options.Offset >= len(result) {
 			return nil
@@ -209,9 +213,10 @@ func asciiStrings(section *core.Section, data []byte, encoding string, minLen ui
 		if uint64(length) >= minLen {
 			value := string(data[start:end])
 			if encoding != "utf8" || utf8.ValidString(value) {
+				address, mapped := stringLocation(section, start)
 				result = append(result, StringInfo{
-					Address: section.VirtualAddress + uint64(start), FileOffset: section.FileOffset + uint64(start),
-					Section: section.Name, Length: uint64(length), Encoding: encoding, Value: value,
+					Address: address, Mapped: mapped, FileOffset: section.FileOffset + uint64(start),
+					Section: section.Name, SectionOffset: uint64(start), Length: uint64(length), Encoding: encoding, Value: value,
 				})
 			}
 		}
@@ -228,6 +233,16 @@ func asciiStrings(section *core.Section, data []byte, encoding string, minLen ui
 	}
 	flush(len(data))
 	return result
+}
+
+// stringLocation turns a section offset into a virtual address only when the
+// section is allocated. A non-allocated section has no address; adding its
+// offset to a zero base would invent one.
+func stringLocation(section *core.Section, offset int) (uint64, bool) {
+	if section == nil || !section.Alloc {
+		return 0, false
+	}
+	return section.VirtualAddress + uint64(offset), true
 }
 
 func utf16Strings(section *core.Section, data []byte, encoding string, minLen uint64) []StringInfo {
@@ -247,9 +262,10 @@ func utf16Strings(section *core.Section, data []byte, encoding string, minLen ui
 		}
 		text := string(utf16.Decode(units))
 		if uint64(len(text)) >= minLen {
+			address, mapped := stringLocation(section, start)
 			result = append(result, StringInfo{
-				Address: section.VirtualAddress + uint64(start), FileOffset: section.FileOffset + uint64(start),
-				Section: section.Name, Length: uint64(end - start), Encoding: encoding, Value: text,
+				Address: address, Mapped: mapped, FileOffset: section.FileOffset + uint64(start),
+				Section: section.Name, SectionOffset: uint64(start), Length: uint64(end - start), Encoding: encoding, Value: text,
 			})
 		}
 		start = -1

@@ -114,6 +114,7 @@ func inspectELF(reader *core.ByteReader) (*core.Image, core.Target, *core.Bounda
 			Link:           section.Link,
 			Info:           section.Info,
 			Writable:       section.Flags&elf.SHF_WRITE != 0,
+			Alloc:          section.Flags&elf.SHF_ALLOC != 0,
 		})
 	}
 	for _, program := range file.Progs {
