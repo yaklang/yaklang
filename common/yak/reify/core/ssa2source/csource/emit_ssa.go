@@ -463,6 +463,17 @@ func (e *ssaEmitter) modelExtern(name string) *Function {
 	return nil
 }
 
+// emittedName maps a symbol name to the identifier the generated C uses. Only
+// PE and COFF prefix a C symbol with an underscore; an ELF name such as _Znwm
+// or _start is the real symbol, so stripping the prefix would call a different
+// function and break demangling.
+func (e *ssaEmitter) emittedName(name string) string {
+	if e.artifact == nil || (e.artifact.Format != core.FormatPE && e.artifact.Format != core.FormatCOFF) {
+		return name
+	}
+	return debugName(name)
+}
+
 func (e *ssaEmitter) externPrototypes() {
 	seen := make(map[string]bool)
 	e.program.Funcs.ForEach(func(_ string, function *ssa.Function) bool {
@@ -487,7 +498,7 @@ func (e *ssaEmitter) externPrototypes() {
 				if !ok || callee == nil {
 					continue
 				}
-				name := debugName(callee.GetName())
+				name := e.emittedName(callee.GetName())
 				if name == "" || seen[name] || headerExterns[name] || e.selected[name] {
 					continue
 				}
@@ -1299,7 +1310,7 @@ func (e *ssaEmitter) call(call *ssa.Call) string {
 		}
 		return callText
 	}
-	name = debugName(name)
+	name = e.emittedName(name)
 	// A Go or Rust symbol contains dots, slashes and generic brackets. C only
 	// accepts identifier characters, so the call and its prototype share the
 	// sanitized spelling.
