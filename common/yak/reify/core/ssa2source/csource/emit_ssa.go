@@ -79,6 +79,7 @@ func RenderSSAWithOptions(ctx context.Context, program *ssa.Program, artifact *c
 		e.functionByName[function.GetName()] = function
 	}
 	e.assignCNames()
+	e.collectCallSignatures()
 	e.collectData()
 	e.header()
 	for _, function := range e.functions {
@@ -127,6 +128,7 @@ type ssaEmitter struct {
 	selected       map[string]bool
 	functionByName map[string]*ssa.Function
 	cNames         map[string]string
+	callParams     map[string][]*Local
 
 	fn            *ssa.Function
 	dfn           *Function
@@ -540,6 +542,88 @@ func (e *ssaEmitter) cFunctionName(name string) string {
 	return cFunctionName(name)
 }
 
+// collectCallSignatures records the argument count and types of every call to
+// a callee whose body the renderer does not select. The call site is the only
+// evidence left for that prototype; without it a helper is declared as an
+// empty uint64_t f(), which hides the values the caller passes.
+func (e *ssaEmitter) collectCallSignatures() {
+	e.callParams = make(map[string][]*Local)
+	e.program.Funcs.ForEach(func(_ string, function *ssa.Function) bool {
+		if function == nil || function.IsExtern() {
+			return true
+		}
+		for _, blockID := range function.Blocks {
+			block, ok := function.GetBasicBlockByID(blockID)
+			if !ok || block == nil {
+				continue
+			}
+			for _, id := range block.Insts {
+				value, ok := function.GetValueById(id)
+				if !ok || value == nil {
+					continue
+				}
+				call, ok := ssa.ToCall(value)
+				if !ok || call == nil || strings.Contains(call.GetVerboseName(), "variadic") {
+					continue
+				}
+				callee, ok := call.GetValueById(call.Method)
+				if !ok || callee == nil {
+					continue
+				}
+				name := callee.GetName()
+				if name == "" || e.selected[name] || e.knownExtern(name) {
+					continue
+				}
+				params := make([]*Local, 0, len(call.Args))
+				for _, argID := range call.Args {
+					arg, ok := call.GetValueById(argID)
+					if !ok || arg == nil {
+						continue
+					}
+					typ := e.cType(arg.GetType())
+					if typ == nil {
+						typ = unsignedType(8)
+					}
+					if typ.Kind == TypeArray {
+						typ = &CType{Kind: TypePointer, Elem: typ.Elem, Size: e.p.pointerSize}
+					}
+					params = append(params, &Local{Name: fmt.Sprintf("p%d", len(params)), Type: typ})
+				}
+				if existing, ok := e.callParams[name]; ok {
+					e.callParams[name] = mergeCallParams(existing, params)
+				} else {
+					e.callParams[name] = params
+				}
+			}
+		}
+		return true
+	})
+}
+
+// mergeCallParams joins two observations of one callee prototype. A differing
+// type at a position becomes an integer placeholder; the call site still casts
+// its argument, so the declaration stays valid C.
+func mergeCallParams(left, right []*Local) []*Local {
+	count := len(left)
+	if len(right) > count {
+		count = len(right)
+	}
+	result := make([]*Local, count)
+	for index := 0; index < count; index++ {
+		switch {
+		case index >= len(left):
+			result[index] = right[index]
+		case index >= len(right):
+			result[index] = left[index]
+		case CTypeName(left[index].Type) == CTypeName(right[index].Type):
+			result[index] = left[index]
+		default:
+			result[index] = &Local{Name: fmt.Sprintf("p%d", index), Type: unsignedType(8)}
+		}
+	}
+	return result
+}
+
 func (e *ssaEmitter) externPrototypes() {
 	seen := make(map[string]bool)
 	e.program.Funcs.ForEach(func(_ string, function *ssa.Function) bool {
@@ -575,6 +659,14 @@ func (e *ssaEmitter) externPrototypes() {
 					continue
 				}
 				seen[name] = true
+				if params, ok := e.callParams[callee.GetName()]; ok {
+					decls := e.paramDecls(params)
+					if decls == "" {
+						decls = "void"
+					}
+					fmt.Fprintf(&e.out, "uint64_t %s(%s);\n", name, decls)
+					continue
+				}
 				fmt.Fprintf(&e.out, "uint64_t %s();\n", name)
 			}
 		}
@@ -1373,6 +1465,7 @@ func (e *ssaEmitter) call(call *ssa.Call) string {
 		return "0"
 	}
 	name := callee.GetName()
+	rawName := name
 	args := make([]string, 0, len(call.Args))
 	for _, id := range call.Args {
 		value, ok := call.GetValueById(id)
@@ -1434,6 +1527,13 @@ func (e *ssaEmitter) call(call *ssa.Call) string {
 		for index := range args {
 			if index < len(description.Params) {
 				args[index] = fmt.Sprintf("(%s)(%s)", CTypeName(description.Params[index].Type), args[index])
+			}
+		}
+	} else if params, ok := e.callParams[rawName]; ok {
+		args = fitArguments(args, params, isVariadic(base))
+		for index := range args {
+			if index < len(params) {
+				args[index] = fmt.Sprintf("(%s)(%s)", CTypeName(params[index].Type), args[index])
 			}
 		}
 	}
