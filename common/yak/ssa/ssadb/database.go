@@ -149,7 +149,6 @@ func ensureMySQLLongTextColumns(db *gorm.DB) error {
 	}
 	return errors.Join(failures...)
 }
-}
 
 // irCodeConstLookupIndex is the legacy covering lookup for ConstType searches.
 // New databases write const text to ir_consts_v1 and never create this index;
@@ -442,8 +441,7 @@ func pruneRedundantIRIndexes(db *gorm.DB) {
 	if db == nil || db.Dialect() == nil {
 		return
 	}
-	dialect := db.Dialect().GetName()
-	if dialect != "sqlite3" && dialect != "sqlite" && dialect != "postgres" && dialect != "postgresql" {
+	if !indexDialectFor(db).SupportsIndexPruning() {
 		return
 	}
 	dropped := 0

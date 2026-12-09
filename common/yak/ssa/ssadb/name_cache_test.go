@@ -3,9 +3,9 @@ package ssadb
 import (
 	"testing"
 
+	"github.com/stretchr/testify/require"
 	"github.com/yaklang/gorm"
 	_ "github.com/yaklang/gorm/dialects/sqlite"
-	"github.com/stretchr/testify/require"
 )
 
 func setupNameCacheDB(t *testing.T) (*gorm.DB, func()) {

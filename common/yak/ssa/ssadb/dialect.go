@@ -64,11 +64,3 @@ func RegexpOperator(db *gorm.DB) string {
 func RegexpPredicate(db *gorm.DB, column string) string {
 	return column + " " + RegexpOperator(db) + " ?"
 }
-
-func supportsPartialIndex(d sqlDialect) bool {
-	return d == sqlDialectSQLite || d == sqlDialectPostgres
-}
-
-func supportsExpressionIndex(d sqlDialect) bool {
-	return d == sqlDialectSQLite || d == sqlDialectPostgres || d == sqlDialectMySQL
-}

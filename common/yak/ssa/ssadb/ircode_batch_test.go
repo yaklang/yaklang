@@ -245,8 +245,7 @@ func TestRemovedInstructionRowsAreScopedAndAtomic(t *testing.T) {
 func TestFoldedInstructionAuxiliaryReferences(t *testing.T) {
 	db := setupIrCodeTestDB(t)
 	require.NoError(t, db.AutoMigrate(&IrIndex{}, &IrOffset{}, &IrMemObject{}, &IrMemOp{}, &IrAliasEdge{}).Error)
-	ensureIrMemIndexes(db)
-	ensureUniqueIrOffsetsIndex(db)
+	ensureIRIndexesForTest(t, db)
 	const program = "folded"
 	// ID 1 was published, but ID 2 exists only in the auxiliary writers.
 	for _, id := range []int64{1, 3, 4, 5, 6} {

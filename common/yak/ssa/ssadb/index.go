@@ -123,7 +123,7 @@ func GetScope(programName, scopeName string, cache *NameCache) ([]IrVariable, er
 	}
 	var results []result
 
-	err := db.Raw(scopeLookupSQL(supportsPartialIndex(dialectOf(db))), programName, scopeName).Scan(&results).Error
+	err := db.Raw(scopeLookupSQL(indexDialectFor(db).SupportsPartialIndex()), programName, scopeName).Scan(&results).Error
 
 	if err != nil {
 		return nil, err
