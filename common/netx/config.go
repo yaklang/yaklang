@@ -338,15 +338,15 @@ func WithDNSOnFinished(cb func()) DNSOption {
 	}
 }
 
-func WithDNSDisabledDomain(domain ...string) DNSOption {
+func WithDNSDisabledDomain(domains ...string) DNSOption {
+	disabled := utils.StringArrayFilterEmpty(domains)
 	return func(config *ReliableDNSConfig) {
-		domain = utils.StringArrayFilterEmpty(domain)
-		if len(domain) <= 0 {
+		if len(disabled) == 0 {
 			return
 		}
 		if config.DisabledDomain == nil {
 			config.DisabledDomain = utils.NewGlobFilter('.')
 		}
-		config.DisabledDomain.Add(domain...)
+		config.DisabledDomain.Add(disabled...)
 	}
 }
