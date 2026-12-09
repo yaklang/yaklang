@@ -133,6 +133,7 @@ func newCLIApp(env *commandEnv) *cli.App {
 				cli.BoolFlag{Name: "fast", Usage: "Skip whole-program inter-procedural pre-pass for faster streaming"},
 				cli.BoolFlag{Name: "callees", Usage: "Append direct callees of --func to the program"},
 				cli.BoolFlag{Name: "callers", Usage: "Append direct callers of --func to the program"},
+				cli.BoolFlag{Name: "code-only", Usage: "Source: replace every data initializer with a one-line note"},
 				cli.BoolFlag{Name: "class-scope", Usage: "Append every method of --func's C++ class and of its base classes"},
 				cli.IntFlag{Name: "class-scope-limit", Usage: "Bound the number of class-scope methods"},
 				cli.BoolFlag{Name: "no-structs", Usage: "Skip aggregate recovery and keep the streaming path"},
@@ -511,6 +512,9 @@ func liftOptions(c *cli.Context, mode reify.Mode) ([]reify.Option, error) {
 	}
 	if c.Bool("callers") {
 		options = append(options, reify.WithCallers(true))
+	}
+	if c.Bool("code-only") {
+		options = append(options, reify.WithCodeOnly())
 	}
 	if c.Bool("class-scope") {
 		options = append(options, reify.WithClassScope(true))
