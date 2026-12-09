@@ -118,3 +118,35 @@ func TestTrimTrailingUnusedParams(t *testing.T) {
 		}
 	}
 }
+
+func TestSSADataCoalescesAdjacentWindows(t *testing.T) {
+	first := &dataBlob{name: "__reify_data_0", base: 0x1000, size: 0x2000, bytes: make([]byte, 0x2000)}
+	first.bytes[0x1fff] = 0xaa
+	second := &dataBlob{name: "__reify_data_1", base: 0x3000, size: 0x2000, bytes: make([]byte, 0x2000)}
+	second.bytes[0] = 0xbb
+	data := &ssaData{blobs: []*dataBlob{second, first}}
+	data.coalesce()
+	if len(data.blobs) != 1 {
+		t.Fatalf("coalesced blob count = %d, want 1", len(data.blobs))
+	}
+	blob := data.blobs[0]
+	if blob.base != 0x1000 || blob.size != 0x4000 {
+		t.Fatalf("coalesced range = %#x+%#x, want 0x1000+0x4000", blob.base, blob.size)
+	}
+	if blob.bytes[0x1fff] != 0xaa || blob.bytes[0x2000] != 0xbb {
+		t.Fatal("coalesced bytes do not preserve both windows")
+	}
+	if _, offset, ok := data.containing(0x3100); !ok || offset != 0x2100 {
+		t.Fatalf("containing offset = %#x, ok=%v, want 0x2100, true", offset, ok)
+	}
+}
+
+func TestSSADataKeepsDistantWindows(t *testing.T) {
+	first := &dataBlob{name: "__reify_data_0", base: 0x1000, size: 0x2000, bytes: make([]byte, 0x2000)}
+	second := &dataBlob{name: "__reify_data_1", base: 0x1000 + 0x2000 + dataMergeGap + 0x1000, size: 0x2000, bytes: make([]byte, 0x2000)}
+	data := &ssaData{blobs: []*dataBlob{first, second}}
+	data.coalesce()
+	if len(data.blobs) != 2 {
+		t.Fatalf("distant blob count = %d, want 2", len(data.blobs))
+	}
+}
