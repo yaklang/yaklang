@@ -1,6 +1,7 @@
 package ssadb
 
 import (
+	"context"
 	"errors"
 	"strings"
 
@@ -123,7 +124,8 @@ func (i *IrProgram) IsCompileComplete() bool {
 
 // EnsureProgramCompiling creates the program row as compiling when no row with
 // this name exists. An existing row keeps its state: the previous generation of
-// a recompile stays readable as finished until the new generation publishes.
+// a recompile stays readable as finished until ResetProgramForCompile commits
+// the boundary that replaces it.
 func EnsureProgramCompiling(name string, kind ProgramKind) error {
 	if strings.TrimSpace(name) == "" {
 		return utils.Errorf("program name is empty")
@@ -138,6 +140,63 @@ func EnsureProgramCompiling(name string, kind ProgramKind) error {
 		CompileState: string(CompileStateCompiling),
 	}
 	return db.OnConflictDoNothing("program_name").Create(row).Error
+}
+
+// ResetProgramForCompile removes what the previous generation of name wrote
+// and marks the row compiling in one transaction. A full rebuild under an
+// existing name must cross this boundary atomically: a reader either sees the
+// old IR with its finished state, or no IR with the row already compiling.
+// Splitting the two writes leaves a window where the IR is gone but the row
+// still claims a complete program, and a crash in that window is permanent.
+//
+// A shard generation is detached in the same transaction and its file is
+// retired after the commit.
+func ResetProgramForCompile(ctx context.Context, db *gorm.DB, name string, kind ProgramKind) error {
+	if err := validateProgramDeletion(db, name); err != nil {
+		return err
+	}
+	ref, err := programShardReference(db, name)
+	if err != nil {
+		return err
+	}
+	if ref != "" {
+		return resetShardedProgramForCompile(db, name, ref)
+	}
+	if !isSQLiteDB(db) {
+		return db.Transaction(func(tx *gorm.DB) error {
+			return resetCatalogProgram(tx, name, kind)
+		})
+	}
+	return WithSQLiteBulkDelete(ctx, db, func(tx *gorm.DB) error {
+		return resetCatalogProgram(tx, name, kind)
+	})
+}
+
+func resetCatalogProgram(tx *gorm.DB, name string, kind ProgramKind) error {
+	return errors.Join(
+		deleteProgramCodeOnly(tx, name),
+		deleteProgramAuditResult(tx, name),
+		markProgramCompiling(tx, name, kind),
+	)
+}
+
+// markProgramCompiling creates the row when the name is new and otherwise
+// flips its state. Both run in the caller's transaction.
+func markProgramCompiling(tx *gorm.DB, name string, kind ProgramKind) error {
+	result := tx.Model(&IrProgram{}).
+		Where("program_name = ?", name).
+		UpdateColumn("compile_state", string(CompileStateCompiling))
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected > 0 {
+		return nil
+	}
+	return tx.Create(&IrProgram{
+		ProgramName:  name,
+		ProgramKind:  kind,
+		CompileState: string(CompileStateCompiling),
+	}).Error
 }
 
 // UpdateProgramCompileState records the compile state of an existing program.
