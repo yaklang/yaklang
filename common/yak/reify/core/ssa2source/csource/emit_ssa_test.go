@@ -1,6 +1,7 @@
 package csource
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/yaklang/yaklang/common/yak/reify/core"
@@ -24,5 +25,26 @@ func TestEmittedNameKeepsELFUnderscore(t *testing.T) {
 		if got := emitter.emittedName(tc.name); got != tc.want {
 			t.Fatalf("emittedName(%s, %q) = %q, want %q", tc.format, tc.name, got, tc.want)
 		}
+	}
+}
+
+// TestCFunctionNameDemanglesCxx checks that an Itanium name becomes a readable
+// C identifier while a plain C name keeps its historical spelling.
+func TestCFunctionNameDemanglesCxx(t *testing.T) {
+	got := cFunctionName("_ZN2v815ArrayBufferView10ByteLengthEv")
+	if !strings.Contains(got, "ArrayBufferView") || !strings.Contains(got, "ByteLength") {
+		t.Fatalf("demangled name = %q, want ArrayBufferView and ByteLength", got)
+	}
+	if strings.Contains(got, "_ZN2v8") {
+		t.Fatalf("demangled name still contains the encoding: %q", got)
+	}
+	if strings.Contains(got, "__") {
+		t.Fatalf("demangled name contains a reserved double underscore: %q", got)
+	}
+	if got := cFunctionName("main"); got != "reify_main" {
+		t.Fatalf("plain main = %q, want reify_main", got)
+	}
+	if got := cFunctionName("sub_0xd0b00"); got != "reify_sub_0xd0b00" {
+		t.Fatalf("synthetic name = %q, want reify_sub_0xd0b00", got)
 	}
 }
