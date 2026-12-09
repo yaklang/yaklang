@@ -71,6 +71,7 @@ func runCapture(args []string) error {
 	bodyBytes := fs.Int("body-bytes", 0, "override mock response body size")
 	seedRows := fs.Int("seed-rows", -1, "override rows pre-seeded into the temporary project DB")
 	repetitions := fs.Int("repetitions", 0, "override integration scenario repetitions")
+	queryHz := fs.Int("query-hz", 0, "override realtime queries per second (0 uses the profile default)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -93,6 +94,13 @@ func runCapture(args []string) error {
 	}
 	if *repetitions > 0 {
 		profile.Repetitions = *repetitions
+	}
+	const maxQueryHz = int(time.Second / time.Nanosecond)
+	if *queryHz < 0 || *queryHz > maxQueryHz {
+		return fmt.Errorf("-query-hz must be between 0 and %d", maxQueryHz)
+	}
+	if *queryHz > 0 {
+		profile.QueryHz = *queryHz
 	}
 	if *gomaxprocs < 1 {
 		return fmt.Errorf("-gomaxprocs must be positive")
