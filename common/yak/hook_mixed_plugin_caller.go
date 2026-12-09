@@ -1339,6 +1339,9 @@ func (m *MixPluginCaller) HijackSaveHTTPFlow(flow *schema.HTTPFlow, reject func(
 func (m *MixPluginCaller) HijackSaveHTTPFlowEx(runtimeCtx context.Context, flow *schema.HTTPFlow, callback func(), reject func(httpFlow *schema.HTTPFlow), drop func()) {
 	if !m.IsPassed(flow.Url) {
 		log.Infof("call HijackSaveHTTPFlow error: url[%v] not passed", flow.Url)
+		if callback != nil {
+			callback()
+		}
 		return
 	}
 	if m.callers.ShouldCallByName(HOOK_hijackSaveHTTPFlow, callback) {
