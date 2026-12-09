@@ -54,6 +54,10 @@ def content_fingerprint(x):
 def hash_filelike(x):
     return hashlib.sha1(x).hexdigest()
 
+class Filter:
+    def get_cache_key(self, x):
+        return hashlib.sha1(x).hexdigest()
+
 NEG
 )
 

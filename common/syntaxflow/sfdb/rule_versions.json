@@ -4736,8 +4736,8 @@
   {
     "rule_id": "struct-python-hashlib-sha1",
     "rule_name": "结构匹配：Python hashlib.sha1",
-    "hash": "350494373bb452d866b07daa2844c71050b684366c0137b5dec6fe4feca9608e",
-    "version": "20261209.0001"
+    "hash": "ffc57e0c32a0a10e34ee6d7523e89add5fdb272838f763615169c80979ca8cc2",
+    "version": "20261209.0002"
   },
   {
     "rule_id": "struct-python-jinja2-from-string",
