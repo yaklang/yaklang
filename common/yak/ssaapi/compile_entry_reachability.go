@@ -26,10 +26,16 @@ type entryReachabilityCut struct {
 	PreHandlerFiles []string
 	Applied         bool
 	Seeds           int
+	Entries         int
 	UnitsBefore     int
 	UnitsAfter      int
 	FilesBefore     int
 	FilesAfter      int
+	// FallbackReason is non-empty when entry files are configured but the cut
+	// was skipped, so the run compiled every unit. It is recorded in the plan
+	// artifact and the log, so a full compile is never mistaken for a pruned
+	// one.
+	FallbackReason string
 }
 
 func entryReachabilityDisabled() bool {
@@ -63,16 +69,19 @@ func (c *Config) restrictToEntryReachability(
 	}
 	cut.FilesBefore = len(handlerFiles)
 	entries := c.GetCompileEntryFiles()
+	cut.Entries = len(entries)
 	if len(entries) == 0 || plan == nil || len(plan.Units) == 0 {
 		return cut, nil
 	}
 	if entryReachabilityDisabled() {
+		cut.FallbackReason = fmt.Sprintf("disabled by %s", compileEntryReachabilityEnv)
 		log.Infof("[ssa-compile] entry reachability disabled by %s; compiling every unit", compileEntryReachabilityEnv)
 		return cut, nil
 	}
 	partitioner, ok := c.LanguageBuilder.(ssa.UnitPartitioner)
 	if c.LanguageBuilder == nil || !ok || !partitioner.CompileUnitDependencyGraphComplete() {
-		log.Warnf("[ssa-compile] entry reachability skipped: language %q has no complete static dependency graph; compilation stays full", c.GetLanguage())
+		cut.FallbackReason = fmt.Sprintf("language %q has no complete static dependency graph; see its CompileUnitDependencyGraphComplete TODO", c.GetLanguage())
+		log.Warnf("[ssa-compile] entry reachability skipped: %s; compilation stays full", cut.FallbackReason)
 		return cut, nil
 	}
 

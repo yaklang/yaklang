@@ -388,6 +388,7 @@ func (c *Config) parseProjectWithFSUnits(
 			"resident-fast-path",
 			writerCacheRequested,
 			writerCacheEnabled,
+			cut,
 		)
 		if target, err := writeCompileUnitPlanLogFile(os.Getenv("YAK_SSA_COMPILE_UNIT_LOG_DIR"), payload); err != nil {
 			processCallback(0, "[f0_scan] compile unit legacy opt-out plan write failed: %v", err)
@@ -462,7 +463,7 @@ func (c *Config) parseProjectWithFSUnits(
 	}
 	prog.ProcessInfof("compile unit execution batches built batches=%d min_files=%d min_bytes=%d writer_requested=%v writer_enabled=%v cache=%s concurrency=%d memory_limit=%d",
 		len(batches), batchMinFiles, batchMinBytes, writerCacheRequested, writerCacheEnabled, cacheMode, c.GetCompileConcurrency(), c.GetCompileMemoryLimit())
-	logCompileUnitPlan(prog, fmt.Sprintf("%v", c.GetLanguage()), plan, batches, batchMinFiles, batchMinBytes, spillMode, cacheMode, writerCacheRequested, writerCacheEnabled)
+	logCompileUnitPlan(prog, fmt.Sprintf("%v", c.GetLanguage()), plan, batches, batchMinFiles, batchMinBytes, spillMode, cacheMode, writerCacheRequested, writerCacheEnabled, cut)
 
 	var astErr error
 	astParseErrLogged := 0

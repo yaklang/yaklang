@@ -46,6 +46,16 @@ func (s *SSABuilder) GetLanguage() ssaconfig.Language {
 	return ssaconfig.LUA
 }
 
+// CompileUnitDependencyGraphComplete reports false: Lua module resolution
+// depends on package.path at run time (`require("mod")`), which the scanned
+// tree does not describe.
+//
+// TODO(entry-reachability): resolve literal require("mod") against the file
+// path index and emit UnitRefKindDynamicAll for computed operands, then return
+// true. Until then the engine compiles every Lua unit even when entry files are
+// set.
+func (*SSABuilder) CompileUnitDependencyGraphComplete() bool { return false }
+
 func (*SSABuilder) GetRuleLanguages() []ssaconfig.Language {
 	return nil
 }
