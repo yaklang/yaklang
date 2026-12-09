@@ -567,6 +567,10 @@ func Lift(ctx context.Context, path string, options ...Option) (*Result, error) 
 	result.Diagnostics = append(result.Diagnostics, converted.Diagnostics...)
 	result.Program = converted.Program
 	result.ProgramName = converted.Program.GetProgramName()
+	if err := applySSAPasses(converted.Program, artifact, settings.SSAPasses); err != nil {
+		return nil, err
+	}
+	ssa2source.AnnotateArtifact(converted.Program, artifact)
 	if settings.Mode == ModeSource || settings.Mode == ModeAll {
 		renderOptions := ssa2source.RenderOptions{ExternalData: settings.ExternalData, CodeOnly: settings.CodeOnly}
 		if settings.Mode == ModeSource {
