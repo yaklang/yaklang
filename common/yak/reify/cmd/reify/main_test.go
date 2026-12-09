@@ -1179,3 +1179,64 @@ func TestCLIConfigStack(t *testing.T) {
 	require.Contains(t, out, "/etc/app.conf")
 	require.Contains(t, out, "APP_CONFIG_SYSTEM")
 }
+
+// TestCLICallsFocusByAddressMatchesDisasm pins round-5 G1: a focused query by
+// bare address must return the direct calls disasm prints, not an empty list.
+func TestCLICallsFocusByAddressMatchesDisasm(t *testing.T) {
+	if _, err := os.Stat("/usr/bin/git"); err != nil {
+		t.Skip("/usr/bin/git is not installed")
+	}
+	code, out, errOut := runCLI("calls", "--func", "0x1ceb30", "--json", "/usr/bin/git")
+	require.Equal(t, 0, code, errOut)
+	var report struct {
+		Edges []struct {
+			Caller uint64 `json:"caller"`
+			Site   uint64 `json:"site"`
+			Callee uint64 `json:"callee"`
+		} `json:"edges"`
+		Coverage struct {
+			Refs      int  `json:"refs"`
+			Functions int  `json:"functions"`
+			Edges     int  `json:"edges"`
+			Truncated bool `json:"truncated"`
+		} `json:"coverage"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(out), &report))
+	require.NotNil(t, report.Edges)
+	// disasm prints four direct calls and two calls through a GOT slot here.
+	require.Len(t, report.Edges, 6)
+	require.Greater(t, report.Coverage.Refs, 100000, "coverage must come from an uncapped scan")
+	require.False(t, report.Coverage.Truncated)
+	want := map[uint64]bool{0x1d6960: true, 0x1cea00: true, 0x1ce710: true, 0x399830: true}
+	indirect := 0
+	for _, edge := range report.Edges {
+		require.Equal(t, uint64(0x1ceb30), edge.Caller)
+		if edge.Callee == 0 {
+			indirect++
+			continue
+		}
+		require.True(t, want[edge.Callee], "unexpected callee 0x%x", edge.Callee)
+		delete(want, edge.Callee)
+	}
+	require.Equal(t, 2, indirect, "the two GOT calls must stay indirect")
+	require.Empty(t, want)
+}
+
+// TestCLICallsEmptyResultIsList checks that a function without direct calls
+// returns an empty list and still reports coverage.
+func TestCLICallsEmptyResultIsList(t *testing.T) {
+	bin := buildFormatFixture(t)
+	code, out, errOut := runCLI("calls", "--func", "main", "--json", bin)
+	require.Equal(t, 0, code, errOut)
+	var report struct {
+		Edges    []json.RawMessage `json:"edges"`
+		Coverage struct {
+			Refs      int  `json:"refs"`
+			Truncated bool `json:"truncated"`
+		} `json:"coverage"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(out), &report))
+	require.NotNil(t, report.Edges)
+	require.Greater(t, report.Coverage.Refs, 0)
+	require.False(t, report.Coverage.Truncated)
+}

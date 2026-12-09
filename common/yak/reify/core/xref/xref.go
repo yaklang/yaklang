@@ -14,6 +14,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"fmt"
+	"math"
 	"sort"
 	"time"
 
@@ -142,8 +143,13 @@ func Scan(ctx context.Context, artifact *core.Artifact, options Options) (*Resul
 		}
 	}
 	maxRefs := options.MaxRefs
-	if maxRefs <= 0 {
+	if maxRefs == 0 {
 		maxRefs = DefaultMaxRefsPerRun
+	}
+	if maxRefs < 0 {
+		// A negative cap asks for complete coverage: a caller that exports the
+		// whole reference table must not lose entries after the default cap.
+		maxRefs = math.MaxInt
 	}
 	interval := options.ProgressInterval
 	if interval <= 0 {
