@@ -9,7 +9,7 @@
 # (or pass a path as $2 / YAK_REFLECT_PRUNE_KEEP_FILE) to filter explicitly.
 #
 # Default (no allowlist active) keeps the stock, unfiltered behaviour so the
-# tier2/off pipelines stay byte-identical.
+# on/off pipelines stay byte-identical.
 set -e
 
 SHELL_FOLDER=$(dirname "$(readlink -f "$0")")

@@ -7,7 +7,7 @@ package yak
 //
 //   - PASS on a stock `go test` build (proving zero false positives), and
 //   - FAIL LOUDLY when the test binary is linked with an over-aggressive
-//     reflection-pruning profile (e.g. the current `tier2`), because the Yak
+//     reflection-pruning profile (i.e. `--profile on`), because the Yak
 //     script engine reflects over its exported globals and the reachable type
 //     closure (documentation helper, yak2ssa extern type inspection, yakvm
 //     native field/method access).
@@ -243,8 +243,8 @@ func safeMethod(typ reflect.Type, index int) (method reflect.Method, panicErr an
 	return typ.Method(index), nil
 }
 
-// tierCPrunePatterns mirrors the exclude entries of
-// tools/reflect-prune-link/profiles.go "tier2" (Tier C). The anchor applies the
+// onProfilePrunePatterns mirrors the exclude entries of
+// tools/reflect-prune-link/profiles.go "on" profile. The anchor applies the
 // exact same substring semantics as the patched linker:
 //
 //   - a pattern matches a receiver type when it is a substring of the
@@ -252,8 +252,8 @@ func safeMethod(typ reflect.Type, index int) (method reflect.Method, panicErr an
 //   - "!"-prefixed entries are keep guards and never prune anything.
 //
 // Keep this list in sync with profiles.go.
-var tierCPrunePatterns = []string{
-	// tier1: generated ANTLR / AST parsers.
+var onProfilePrunePatterns = []string{
+	// generated ANTLR / AST parsers.
 	"/parser.",
 	"common/syntaxflow/sf.",
 	"common/yak/typescript/frontend/ast.",
@@ -275,14 +275,14 @@ var tierCPrunePatterns = []string{
 	"github.com/yaklang/antlr/v4.",
 }
 
-// tierCPrunableTypeName reports whether a package-qualified type name is
-// intentionally reflect-pruned by Tier C.
-func tierCPrunableTypeName(name string) bool {
+// onProfilePrunableTypeName reports whether a package-qualified type name is
+// intentionally reflect-pruned by the `on` profile.
+func onProfilePrunableTypeName(name string) bool {
 	name = strings.TrimLeft(strings.TrimSpace(name), "*")
 	if name == "" {
 		return false
 	}
-	for _, pattern := range tierCPrunePatterns {
+	for _, pattern := range onProfilePrunePatterns {
 		if strings.Contains(name, pattern) {
 			return true
 		}
@@ -290,9 +290,9 @@ func tierCPrunableTypeName(name string) bool {
 	return false
 }
 
-// tierCPrunableType reports whether typ is intentionally reflect-pruned.
-func tierCPrunableType(typ reflect.Type) bool {
-	return tierCPrunableTypeName(reflectPruneTypeName(typ))
+// onProfilePrunableType reports whether typ is intentionally reflect-pruned.
+func onProfilePrunableType(typ reflect.Type) bool {
+	return onProfilePrunableTypeName(reflectPruneTypeName(typ))
 }
 
 // reflectSafeProbe walks the closure with the panic-free helpers the production
@@ -317,14 +317,14 @@ func reflectSafeProbe(t *testing.T, types []reflect.Type) (prunedTypes, prunedMe
 			if !ok {
 				continue
 			}
-			prunable := tierCPrunableType(typ)
+			prunable := onProfilePrunableType(typ)
 			typePruned := 0
 			for i := 0; i < n; i++ {
 				method, available := utils.SafeReflectMethod(typ, i)
 				if !available {
 					typePruned++
 					if !prunable {
-						t.Errorf("%s lost method #%d (NumMethod=%d) but matches no Tier C prune pattern: profile broadening would break script reflection", reflectPruneTypeName(typ), i, n)
+						t.Errorf("%s lost method #%d (NumMethod=%d) but matches no `on` profile prune pattern: profile broadening would break script reflection", reflectPruneTypeName(typ), i, n)
 					}
 					continue
 				}
@@ -611,7 +611,7 @@ func TestReflectPruneScriptClosureAnchor(t *testing.T) {
 	}
 
 	prunedTypes, prunedMethods := reflectSafeProbe(t, types)
-	t.Logf("panic-free SafeReflect* probe: %d types, %d types with pruned methods, %d pruned methods total (Tier C)",
+	t.Logf("panic-free SafeReflect* probe: %d types, %d types with pruned methods, %d pruned methods total (`on` profile)",
 		len(types), prunedTypes, prunedMethods)
 
 	entries, rawPanics := reflectPruneProbe(types)
@@ -623,20 +623,21 @@ func TestReflectPruneScriptClosureAnchor(t *testing.T) {
 		}
 	}
 
-	// Tier C intentionally prunes reflect-only methods of a small, reviewed set
-	// of packages. Raw reflect.Type.Method(i) therefore panics for those types on
-	// a pruned build; the production runtime never calls it directly (it uses
-	// common/utils.SafeReflect*). Every OTHER type must stay 100% intact.
+	// The `on` profile intentionally prunes reflect-only methods of a small,
+	// reviewed set of packages. Raw reflect.Type.Method(i) therefore panics for
+	// those types on a pruned build; the production runtime never calls it
+	// directly (it uses common/utils.SafeReflect*). Every OTHER type must stay
+	// 100% intact.
 	panics := make([]reflectPrunePanic, 0, len(rawPanics))
 	expectedPanics := 0
 	for _, p := range rawPanics {
-		if tierCPrunableTypeName(p.TypeName) {
+		if onProfilePrunableTypeName(p.TypeName) {
 			expectedPanics++
 			continue
 		}
 		panics = append(panics, p)
 	}
-	t.Logf("reflection probe checked %d methods on %d types, %d panicking entries (%d expected under Tier C)",
+	t.Logf("reflection probe checked %d methods on %d types, %d panicking entries (%d expected under `on` profile)",
 		totalMethods, len(types), len(rawPanics), expectedPanics)
 
 	outPath := strings.TrimSpace(os.Getenv(reflectGoldenOutEnv))
@@ -658,9 +659,9 @@ func TestReflectPruneScriptClosureAnchor(t *testing.T) {
 		var missing, changed []string
 		skipped := 0
 		for key, want := range golden {
-			// Tier C deliberately removes methods from prunable packages, so the
-			// stock golden cannot be compared for those types.
-			if tierCPrunableTypeName(want.Type) {
+			// The `on` profile deliberately removes methods from prunable
+			// packages, so the stock golden cannot be compared for those types.
+			if onProfilePrunableTypeName(want.Type) {
 				skipped++
 				continue
 			}
@@ -692,7 +693,7 @@ func TestReflectPruneScriptClosureAnchor(t *testing.T) {
 				t.Errorf("  changed: %s", item)
 			}
 		} else {
-			t.Logf("reflection golden diff OK against %s (%d entries, %d Tier C entries skipped)", comparePath, len(golden), skipped)
+			t.Logf("reflection golden diff OK against %s (%d entries, %d `on` profile entries skipped)", comparePath, len(golden), skipped)
 		}
 	}
 
@@ -708,7 +709,7 @@ func TestReflectPruneScriptClosureAnchor(t *testing.T) {
 // TestReflectPruneNativeMethodFieldAccessAnchor runs the minimal yak2ssa script
 // that the release smoke gate relies on: it touches ssaapi.Program.Program
 // (a *ssa.Program field) and then reads program.Funcs through yakvm native
-// field access. With `tier2` pruning this panics inside yakvm/native_method.go.
+// field access. With `--profile on` this panics inside yakvm/native_method.go.
 func TestReflectPruneNativeMethodFieldAccessAnchor(t *testing.T) {
 	t.Setenv("YAKIT_HOME", t.TempDir())
 

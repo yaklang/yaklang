@@ -214,7 +214,7 @@ jobs:
           GOMODCACHE: ${{ env.GOMODCACHE }}
         run: go test -v -count=1 ./tools/reflect-prune-link/...
 
-      - name: Build yak binary (with reflect-prune tier2)
+      - name: Build yak binary (with reflect-prune profile on)
         env:
           GOCACHE: ${{ env.GOCACHE }}
           GOMODCACHE: ${{ env.GOMODCACHE }}
@@ -225,7 +225,7 @@ jobs:
           CGO_ENABLED=0 go build -buildvcs=false -o "$PRUNE_DIR/reflect-prune-link" ./tools/reflect-prune-link
           "$PRUNE_DIR/reflect-prune-link" prepare -o "$PRUNE_DIR/yak-link"
           go build \
-            -toolexec="$PRUNE_DIR/reflect-prune-link exec --link $PRUNE_DIR/yak-link --profile tier2 --verbose --" \
+            -toolexec="$PRUNE_DIR/reflect-prune-link exec --link $PRUNE_DIR/yak-link --profile on --verbose --" \
             -o "$RUNNER_TEMP/yak" \
             common/yak/cmd/yak.go
           ls -lh "$RUNNER_TEMP/yak"
@@ -281,7 +281,7 @@ jobs:
           YAK_REFLECT_PRUNE_REPORT="$ANCHOR_DIR/prune-report.json" \
           YAK_REFLECT_GOLDEN_COMPARE="$ANCHOR_DIR/reflect-golden.ndjson" \
             go test -v -count=1 \
-            -toolexec="$PRUNE_DIR/reflect-prune-link exec --link $PRUNE_DIR/yak-link --profile tier2 --verbose --" \
+            -toolexec="$PRUNE_DIR/reflect-prune-link exec --link $PRUNE_DIR/yak-link --profile on --verbose --" \
             -run '^(TestReflectPruneScriptClosureAnchor|TestReflectPruneNativeMethodFieldAccessAnchor|TestEngineToDocumentHelperWithVerboseInfo)$' \
             ./common/yak || status=$?
           echo "--- per-package pruned method report ---"

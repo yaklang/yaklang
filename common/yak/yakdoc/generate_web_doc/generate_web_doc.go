@@ -25,7 +25,7 @@ import (
 var docHelperOptions yak.DocumentHelperOptions
 
 // resolveDocumentHelperOptions 在环境变量默认值之上应用显式 -reflect-allowlist。
-// 未指定时保持 stock/unpruned 行为(tier2/off 流水线字节不变)。
+// 未指定时保持 stock/unpruned 行为(on/off 流水线字节不变)。
 func resolveDocumentHelperOptions(reflectAllowlistPath string) yak.DocumentHelperOptions {
 	opts := yak.DefaultDocumentHelperOptions()
 	path := strings.TrimSpace(reflectAllowlistPath)

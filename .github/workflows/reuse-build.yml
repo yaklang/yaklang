@@ -36,15 +36,14 @@ on:
           - yakslim
         default: full
       reflect_prune_profile:
-        description: "Release linker reflect-pruning profile (tier2, tier1, allowlist, off)"
+        description: "Release linker reflect-pruning profile (on, off, allowlist)"
         required: false
         type: choice
         options:
-          - tier2
-          - tier1
-          - allowlist
+          - on
           - off
-        default: tier2
+          - allowlist
+        default: on
   
   workflow_call:
     inputs:
@@ -70,10 +69,10 @@ on:
         description: whether to sign windows executable
         default: false 
       reflect_prune_profile:
-        description: "Release linker reflect-pruning profile (tier2, tier1, allowlist, off)"
+        description: "Release linker reflect-pruning profile (on, off, allowlist)"
         required: false
         type: string
-        default: tier2
+        default: on
 
 jobs:
   build_and_upload_asset:
@@ -86,8 +85,8 @@ jobs:
         run: |
           shopt -s nocasematch
           profile=off
-          if [[ "$REQUESTED_PROFILE" =~ ^[[:space:]]*tier(1|2)[[:space:]]*$ ]]; then
-            profile="tier${BASH_REMATCH[1]}"
+          if [[ "$REQUESTED_PROFILE" =~ ^[[:space:]]*on[[:space:]]*$ ]]; then
+            profile=on
           elif [[ "$REQUESTED_PROFILE" =~ ^[[:space:]]*allowlist[[:space:]]*$ ]]; then
             # allowlist keeps every documented script API: the keep allowlist at
             # tools/reflect-prune-link/keep_allowlist.txt also filters the docs.

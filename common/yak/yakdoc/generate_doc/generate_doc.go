@@ -26,7 +26,7 @@ func main() {
 	// loop_yaklangcode library selection all read this file).
 	//
 	// Default comes from YAK_DOC_REFLECT_ALLOWLIST; unset means "no filtering"
-	// (stock toolchain), which keeps tier2/off pipelines byte-identical.
+	// (stock toolchain), which keeps on/off pipelines byte-identical.
 	reflectAllowlistPath := flag.String("reflect-allowlist", os.Getenv(yak.ReflectAllowlistEnvVar),
 		"keep allowlist file (in tools/reflect-prune-link/keep_allowlist.txt format); filters reflect-pruned methods out of the generated doc")
 	flag.Parse()

@@ -186,7 +186,7 @@ func GetMethodFuncDeclFromAST(pkg *ast.Package, libName, structName, methodName,
 // same-source keep-allowlist filtering of the generated documentation.
 //
 // It points at a `tools/reflect-prune-link/keep_allowlist.txt`-formatted file.
-// The default release pipeline (`REFLECT_PRUNE_PROFILE=tier2`) leaves it unset,
+// The default release pipeline (`REFLECT_PRUNE_PROFILE=on`) leaves it unset,
 // so stock documentation stays byte-for-byte identical.
 const ReflectAllowlistEnvVar = "YAK_DOC_REFLECT_ALLOWLIST"
 
