@@ -92,6 +92,17 @@ func newCLIApp(env *commandEnv) *cli.App {
 			Action: env.calls,
 		},
 		{
+			Name:      "config",
+			Usage:     "List the configuration files and the overrides the binary reads",
+			ArgsUsage: "<file>",
+			Flags: []cli.Flag{
+				jsonFlag(),
+				cli.BoolFlag{Name: "stack", Usage: "Report the configuration stack"},
+				formatFlag(),
+			},
+			Action: env.config,
+		},
+		{
 			Name:      "formats",
 			Usage:     "Pair printf-family calls with their format string and argument values",
 			ArgsUsage: "<file>",
@@ -986,6 +997,59 @@ func writeLiftText(w io.Writer, result *reify.Result, layouts *recoveredLayouts)
 
 // callsReport is the JSON body of the calls command. Edges is always a list, so
 // a function without calls serializes as [] rather than null.
+type configReport struct {
+	Scope   string             `json:"scope"`
+	File    string             `json:"file"`
+	Sources []reify.ConfigPath `json:"sources"`
+	Note    string             `json:"note"`
+}
+
+// config prints the configuration stack. Rank orders the first code reference,
+// which is what the binary shows; Env names the override the same function
+// reads, and that is the precedence evidence the report carries.
+func (e *commandEnv) config(c *cli.Context) error {
+	if c.NArg() != 1 {
+		return cli.NewExitError("config requires exactly one file", 2)
+	}
+	var options []reify.Option
+	if c.IsSet("format") {
+		options = append(options, reify.WithFormat(c.String("format")))
+	}
+	artifact, _, err := reify.Inspect(e.ctx, c.Args().First(), options...)
+	if err != nil {
+		return cli.NewExitError(err, 1)
+	}
+	defer func() { _ = artifact.Close() }()
+	sources, err := reify.ConfigPaths(e.ctx, artifact)
+	if err != nil {
+		return cli.NewExitError(err, 1)
+	}
+	if sources == nil {
+		sources = []reify.ConfigPath{}
+	}
+	note := "Rank is the first code reference; Env names the override the same function reads."
+	if c.Bool("json") {
+		return writeJSON(e.stdout, configReport{
+			Scope: "config", File: artifact.Origin.Name, Sources: sources, Note: note,
+		})
+	}
+	var text bytes.Buffer
+	fmt.Fprintf(&text, "Scope: %s configuration sources\n", artifact.Target.Architecture)
+	fmt.Fprintf(&text, "Sources: %d\n", len(sources))
+	w := tabwriter.NewWriter(&text, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(w, "RANK\tSCOPE\tPATH\tENV\tFUNCTION\tREFS")
+	for _, source := range sources {
+		fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%s\t%d\n", source.Rank, source.Scope, source.Path,
+			strings.Join(source.Env, ","), functionLabel(source.Function, source.FunctionName), source.References)
+	}
+	if err := w.Flush(); err != nil {
+		return err
+	}
+	fmt.Fprintf(&text, "Note: %s\n", note)
+	_, err = e.stdout.Write(text.Bytes())
+	return err
+}
+
 type formatsReport struct {
 	Scope string             `json:"scope"`
 	File  string             `json:"file"`

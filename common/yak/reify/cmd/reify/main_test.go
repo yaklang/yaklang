@@ -1105,3 +1105,77 @@ func TestCLIFormatsCommand(t *testing.T) {
 	require.Equal(t, 0, code, errOut)
 	require.Contains(t, out, "alpha=42")
 }
+
+func buildConfigFixture(t *testing.T) string {
+	t.Helper()
+	if _, err := exec.LookPath("gcc"); err != nil {
+		t.Skip("gcc is not installed")
+	}
+	dir := t.TempDir()
+	src := filepath.Join(dir, "config.c")
+	err := os.WriteFile(src, []byte(`
+#include <stdio.h>
+#include <stdlib.h>
+static int load_file(const char *path) {
+    FILE *fp = fopen(path, "r");
+    if (!fp) return -1;
+    fclose(fp);
+    return 0;
+}
+int config_system(void) {
+    const char *override = getenv("APP_CONFIG_SYSTEM");
+    if (override) return load_file(override);
+    return load_file("/etc/app.conf");
+}
+int config_global(void) {
+    const char *override = getenv("APP_CONFIG_GLOBAL");
+    if (override) return load_file(override);
+    return load_file("~/.apprc");
+}
+int main(void) { config_system(); config_global(); return 0; }
+`), 0o644)
+	require.NoError(t, err)
+	bin := filepath.Join(dir, "config")
+	if runtime.GOOS == "windows" {
+		bin += ".exe"
+	}
+	cmd := exec.Command("gcc", "-O0", "-fno-pie", "-no-pie", "-fno-stack-protector", "-o", bin, src)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Skipf("cannot compile test binary: %v\n%s", err, out)
+	}
+	return bin
+}
+
+// TestCLIConfigStack checks the configuration stack view: the file, the
+// function that reads it and the overriding variable all reach the output.
+func TestCLIConfigStack(t *testing.T) {
+	bin := buildConfigFixture(t)
+	code, out, errOut := runCLI("config", "--stack", "--json", bin)
+	require.Equal(t, 0, code, errOut)
+	var report struct {
+		Scope   string `json:"scope"`
+		Sources []struct {
+			Rank         int      `json:"rank"`
+			Path         string   `json:"path"`
+			Scope        string   `json:"scope"`
+			FunctionName string   `json:"function_name"`
+			Env          []string `json:"env"`
+		} `json:"sources"`
+		Note string `json:"note"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(out), &report))
+	require.Equal(t, "config", report.Scope)
+	require.Len(t, report.Sources, 2)
+	require.Equal(t, "/etc/app.conf", report.Sources[0].Path)
+	require.Equal(t, "system", report.Sources[0].Scope)
+	require.Equal(t, "config_system", report.Sources[0].FunctionName)
+	require.Equal(t, []string{"APP_CONFIG_SYSTEM"}, report.Sources[0].Env)
+	require.Equal(t, "~/.apprc", report.Sources[1].Path)
+	require.Equal(t, []string{"APP_CONFIG_GLOBAL"}, report.Sources[1].Env)
+	require.NotEmpty(t, report.Note)
+
+	code, out, errOut = runCLI("config", "--stack", bin)
+	require.Equal(t, 0, code, errOut)
+	require.Contains(t, out, "/etc/app.conf")
+	require.Contains(t, out, "APP_CONFIG_SYSTEM")
+}
