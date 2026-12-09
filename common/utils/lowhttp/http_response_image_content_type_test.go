@@ -71,3 +71,47 @@ func TestFixHTTPResponsePreservesDeclaredHTMLForImageMagic(t *testing.T) {
 		}
 	}
 }
+
+func TestFixHTTPResponseImageMagicBoundaries(t *testing.T) {
+	body := append(bytes.Clone([]byte("\x89PNG\r\n\x1A\n\x00\x00\x00\rIHDR")), []byte("<?php echo 'included image'; ?>")...)
+	fixers := map[string]func([]byte) ([]byte, error){
+		"response": func(raw []byte) ([]byte, error) {
+			fixed, _, err := FixHTTPResponse(raw)
+			return fixed, err
+		},
+		"packet":   FixHTTPResponsePacket,
+		"borrowed": FixHTTPResponsePacketBorrowed,
+	}
+	buildResponse := func(contentType string, body []byte) []byte {
+		return append([]byte(fmt.Sprintf("HTTP/1.1 200 OK\r\nContent-Type: %s\r\nContent-Length: %d\r\n\r\n", contentType, len(body))), body...)
+	}
+
+	// text/html 带 charset 参数时，解析后的 media type 仍是 text/html，图片魔数例外继续生效。
+	t.Run("text/html charset keeps declared type", func(t *testing.T) {
+		const contentType = "text/html; charset=utf-8"
+		for api, fix := range fixers {
+			t.Run(api, func(t *testing.T) {
+				fixed, err := fix(buildResponse(contentType, body))
+				require.NoError(t, err)
+				require.Equal(t, contentType, GetHTTPPacketHeader(fixed, "Content-Type"))
+				_, packetBody := SplitHTTPHeadersAndBodyFromPacketView(fixed)
+				require.Equal(t, body, packetBody)
+			})
+		}
+	})
+
+	// XML/XHTML 不在例外范围内，遇到图片魔数仍沿用原有嗅探结果。
+	for _, contentType := range []string{"application/xml", "text/xml", "application/xhtml+xml"} {
+		t.Run(contentType+" still sniffs image", func(t *testing.T) {
+			for api, fix := range fixers {
+				t.Run(api, func(t *testing.T) {
+					fixed, err := fix(buildResponse(contentType, body))
+					require.NoError(t, err)
+					require.Equal(t, "image/png", GetHTTPPacketHeader(fixed, "Content-Type"))
+					_, packetBody := SplitHTTPHeadersAndBodyFromPacketView(fixed)
+					require.Equal(t, body, packetBody)
+				})
+			}
+		})
+	}
+}
