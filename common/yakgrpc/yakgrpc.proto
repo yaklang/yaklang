@@ -4295,6 +4295,11 @@ message DeleteFuzzerLabelRequest {
 
 message SaveFuzzerConfigRequest {
   repeated FuzzerConfig Data = 1;
+  // Atomically update the current workspace with these configs. Legacy saves omit this.
+  bool UpdateLiveCache = 2;
+  string ExpectedCacheToken = 3;
+  string LiveCache = 4;
+  repeated string DeletedPageIds = 5;
 }
 
 message QueryFuzzerConfigRequest {
@@ -4770,14 +4775,20 @@ message SetKeyRequest {
   string Key = 1;
   string Value = 2;
   int64 TTL = 3;
+  // Optional compare-and-set token for fuzzer-list-cache, obtained from GetProjectKey.
+  string ExpectedValueHash = 4;
 }
 
 message GetKeyRequest {
   string Key = 1;
+  // For fuzzer-list-cache: if unchanged, return ValueHash with an empty Value.
+  string IfValueHash = 2;
 }
 
 message GetKeyResult {
   string Value = 1;
+  // Opaque project-scoped token. Empty means conditional saves are unsupported.
+  string ValueHash = 2;
 }
 
 message GeneralStorage {

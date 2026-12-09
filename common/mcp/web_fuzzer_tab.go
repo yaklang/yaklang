@@ -44,6 +44,8 @@ type webFuzzerState struct {
 	ByID          map[string]*webFuzzerStoredItem
 	Errors        []map[string]any
 	UsesLiveCache bool
+	CacheToken    string
+	tabsByGroup   map[string][]*webFuzzerStoredItem
 }
 
 func decodeWebFuzzerArguments(arguments map[string]any, target any) error {
@@ -61,6 +63,10 @@ func decodeWebFuzzerArguments(arguments map[string]any, target any) error {
 }
 
 func (input webFuzzerTabCreateInput) build(groupID string, sortField int64, fallbackName string) (*ypb.FuzzerConfig, error) {
+	pageID := strings.TrimSpace(input.PageID)
+	if pageID == "0" || yakit.WebFuzzerConfigTypeForID(pageID) == yakit.WebFuzzerConfigTypePageGroup {
+		return nil, utils.Error("tab pageId cannot be 0 or end in group; omit pageId to generate a valid ID")
+	}
 	if err := validateWebFuzzerDelay(input.MinDelaySeconds, input.MaxDelaySeconds); err != nil {
 		return nil, err
 	}
@@ -119,9 +125,6 @@ func handleCreateWebFuzzerTab(s *MCPServer) server.ToolHandlerFunc {
 		if _, exists := state.ByID[fuzzerConfig.GetPageId()]; exists {
 			return nil, utils.Errorf("web fuzzer page id %q already exists", fuzzerConfig.GetPageId())
 		}
-		if err := saveWebFuzzerConfigs(ctx, s, []*ypb.FuzzerConfig{fuzzerConfig}); err != nil {
-			return nil, err
-		}
 		if err := syncWebFuzzerLiveCache(ctx, s, state, []*ypb.FuzzerConfig{fuzzerConfig}, nil); err != nil {
 			return nil, err
 		}
@@ -130,6 +133,7 @@ func handleCreateWebFuzzerTab(s *MCPServer) server.ToolHandlerFunc {
 		yakit.BroadcastWebFuzzerTab(openFlag, fuzzerConfig)
 		result := webFuzzerMutationResult("created", openFlag, []*ypb.FuzzerConfig{fuzzerConfig}, nil)
 		result["pageId"] = fuzzerConfig.GetPageId()
+		result["tabId"] = fuzzerConfig.GetPageId()
 		result["type"] = fuzzerConfig.GetType()
 		result["config"] = fuzzerConfig.GetConfig()
 		return NewCommonCallToolResult(result)
@@ -292,11 +296,12 @@ func handleCreateWebFuzzerTabs(s *MCPServer) server.ToolHandlerFunc {
 			return nil, err
 		}
 		var args struct {
-			Tabs       []webFuzzerTabCreateInput `mapstructure:"tabs"`
-			GroupName  string                    `mapstructure:"groupName"`
-			GroupID    string                    `mapstructure:"groupId"`
-			GroupColor string                    `mapstructure:"groupColor"`
-			OpenFlag   *bool                     `mapstructure:"openFlag"`
+			Tabs          []webFuzzerTabCreateInput `mapstructure:"tabs"`
+			GroupName     string                    `mapstructure:"groupName"`
+			GroupID       string                    `mapstructure:"groupId"`
+			TargetGroupID string                    `mapstructure:"targetGroupId"`
+			GroupColor    string                    `mapstructure:"groupColor"`
+			OpenFlag      *bool                     `mapstructure:"openFlag"`
 		}
 		if err := decodeWebFuzzerArguments(request.Params.Arguments, &args); err != nil {
 			return nil, err
@@ -314,39 +319,35 @@ func handleCreateWebFuzzerTabs(s *MCPServer) server.ToolHandlerFunc {
 		groupID := "0"
 		reusedGroupName := ""
 		configs := make([]*ypb.FuzzerConfig, 0, len(args.Tabs)+1)
-		if requestedGroupID != "" {
-			existing, found, resolveErr := state.resolveGroup(ctx, s, requestedGroupID)
-			if resolveErr != nil {
-				return nil, resolveErr
+		if args.TargetGroupID != "" {
+			if requestedGroupID != "" && requestedGroupID != args.TargetGroupID {
+				return nil, utils.Error("supply only targetGroupId; groupId is a legacy alias")
 			}
-			if found {
-				// Reuse the existing group instead of writing another node with
-				// the same id. A duplicate group node makes the frontend attach
-				// the same child tabs multiple times, and the live-cache keeps
-				// growing on every load.
-				groupID = requestedGroupID
-				if existing.Item != nil {
-					reusedGroupName = existing.Item.Verbose
-				}
-			}
+			requestedGroupID = strings.TrimSpace(args.TargetGroupID)
 		}
-		if groupID == "0" {
-			if groupName == "" {
-				if requestedGroupID != "" {
-					return nil, utils.Errorf("web fuzzer group %q does not exist; groupName is required to create it", requestedGroupID)
-				}
-			} else {
-				groupConfig, buildErr := yakit.BuildWebFuzzerGroupConfig(groupName, func(opts *yakit.WebFuzzerGroupBuildOptions) {
-					opts.GroupID = requestedGroupID
-					opts.Color = args.GroupColor
-					opts.SortField = state.nextTopLevelSort()
-				})
-				if buildErr != nil {
-					return nil, buildErr
-				}
-				groupID = groupConfig.GetPageId()
-				configs = append(configs, groupConfig)
+		if requestedGroupID != "" {
+			if groupName != "" {
+				return nil, utils.Error("groupName creates a NEW group; omit it when appending to targetGroupId")
 			}
+			if args.GroupColor != "" {
+				return nil, utils.Error("groupColor applies only to a NEW group; use update_web_fuzzer_group to recolor an existing group")
+			}
+			existing, err := state.requireGroup(requestedGroupID)
+			if err != nil {
+				return nil, err
+			}
+			groupID = requestedGroupID
+			reusedGroupName = existing.Item.Verbose
+		} else if groupName != "" {
+			groupConfig, err := yakit.BuildWebFuzzerGroupConfig(groupName, func(opts *yakit.WebFuzzerGroupBuildOptions) {
+				opts.Color = args.GroupColor
+				opts.SortField = state.nextTopLevelSort()
+			})
+			if err != nil {
+				return nil, err
+			}
+			groupID = groupConfig.PageId
+			configs = append(configs, groupConfig)
 		}
 
 		nextTopSort := state.nextTopLevelSort()
@@ -380,17 +381,25 @@ func handleCreateWebFuzzerTabs(s *MCPServer) server.ToolHandlerFunc {
 			configs = append(configs, config)
 		}
 
-		if err := saveWebFuzzerConfigs(ctx, s, configs); err != nil {
-			return nil, err
-		}
 		if err := syncWebFuzzerLiveCache(ctx, s, state, configs, nil); err != nil {
 			return nil, err
 		}
 		openFlag := boolArgumentDefault(args.OpenFlag, true)
 		yakit.BroadcastWebFuzzerTab(openFlag, configs...)
 		result := webFuzzerMutationResult("created", openFlag, configs, nil)
+		tabIDs := []string{}
+		for _, config := range configs {
+			if config.Type == yakit.WebFuzzerConfigTypePage {
+				tabIDs = append(tabIDs, config.PageId)
+			}
+		}
+		result["tabIds"] = tabIDs
 		if groupID != "0" {
 			result["groupId"] = groupID
+			result["groupAction"] = "created"
+			if requestedGroupID != "" {
+				result["groupAction"] = "reused"
+			}
 			groupNameForResult := groupName
 			if reusedGroupName != "" {
 				groupNameForResult = reusedGroupName
@@ -542,14 +551,8 @@ func handleUpdateWebFuzzerTab(s *MCPServer) server.ToolHandlerFunc {
 		if err != nil {
 			return nil, err
 		}
-		if err := saveWebFuzzerConfigs(ctx, s, []*ypb.FuzzerConfig{updated}); err != nil {
-			return nil, err
-		}
 
 		deletedGroupIDs := state.emptyGroupsAfter(map[string]string{args.PageID: targetGroupID}, nil)
-		if err := deleteWebFuzzerConfigs(ctx, s, deletedGroupIDs); err != nil {
-			return nil, err
-		}
 		if err := syncWebFuzzerLiveCache(ctx, s, state, []*ypb.FuzzerConfig{updated}, deletedGroupIDs); err != nil {
 			return nil, err
 		}
@@ -592,17 +595,17 @@ func handleDeleteWebFuzzerTabs(s *MCPServer) server.ToolHandlerFunc {
 		}
 		emptyGroupIDs := state.emptyGroupsAfter(nil, deletedSet)
 		allDeleted := uniqueNonEmptyStrings(append(pageIDs, emptyGroupIDs...))
-		if err := deleteWebFuzzerConfigs(ctx, s, allDeleted); err != nil {
-			return nil, err
-		}
 		if err := syncWebFuzzerLiveCache(ctx, s, state, nil, allDeleted); err != nil {
 			return nil, err
 		}
 		yakit.BroadcastWebFuzzerTabChanged(yakit.WebFuzzerTabPushActionDelete, false, nil, allDeleted)
 		return NewCommonCallToolResult(map[string]any{
 			"status":             "ok",
+			"persisted":          true,
+			"uiSync":             "pending",
 			"deletedPageIds":     pageIDs,
 			"deletedEmptyGroups": emptyGroupIDs,
+			"deletedGroupIds":    emptyGroupIDs,
 		})
 	}
 }
@@ -709,12 +712,6 @@ func createWebFuzzerGroup(
 		membership[tabID] = groupID
 	}
 	emptyGroupIDs := state.emptyGroupsAfter(membership, nil)
-	if err := saveWebFuzzerConfigs(ctx, s, changed); err != nil {
-		return nil, err
-	}
-	if err := deleteWebFuzzerConfigs(ctx, s, emptyGroupIDs); err != nil {
-		return nil, err
-	}
 	if err := syncWebFuzzerLiveCache(ctx, s, state, changed, emptyGroupIDs); err != nil {
 		return nil, err
 	}
@@ -722,6 +719,7 @@ func createWebFuzzerGroup(
 	result := webFuzzerMutationResult("group-created", openFlag, changed, emptyGroupIDs)
 	result["groupId"] = groupID
 	result["groupName"] = groupName
+	result["tabIds"] = tabIDs
 	return NewCommonCallToolResult(result)
 }
 
@@ -854,13 +852,10 @@ func updateWebFuzzerGroup(
 	}
 
 	emptyGroupIDs := state.emptyGroupsAfter(membership, nil)
+	for _, id := range emptyGroupIDs {
+		delete(changedByID, id)
+	}
 	changed := sortedWebFuzzerConfigValues(changedByID)
-	if err := saveWebFuzzerConfigs(ctx, s, changed); err != nil {
-		return nil, err
-	}
-	if err := deleteWebFuzzerConfigs(ctx, s, emptyGroupIDs); err != nil {
-		return nil, err
-	}
 	if err := syncWebFuzzerLiveCache(ctx, s, state, changed, emptyGroupIDs); err != nil {
 		return nil, err
 	}
@@ -897,12 +892,6 @@ func deleteWebFuzzerGroup(
 			nextTopSort++
 			changed = append(changed, updated)
 		}
-		if err := saveWebFuzzerConfigs(ctx, s, changed); err != nil {
-			return nil, err
-		}
-	}
-	if err := deleteWebFuzzerConfigs(ctx, s, deletedIDs); err != nil {
-		return nil, err
 	}
 	if err := syncWebFuzzerLiveCache(ctx, s, state, changed, deletedIDs); err != nil {
 		return nil, err
@@ -913,6 +902,8 @@ func deleteWebFuzzerGroup(
 	yakit.BroadcastWebFuzzerTabChanged(yakit.WebFuzzerTabPushActionDelete, false, nil, deletedIDs)
 	return NewCommonCallToolResult(map[string]any{
 		"status":         "ok",
+		"persisted":      true,
+		"uiSync":         "pending",
 		"operation":      "group-deleted",
 		"groupId":        groupID,
 		"deletedPageIds": deletedIDs,
@@ -932,30 +923,30 @@ func loadWebFuzzerState(ctx context.Context, s *MCPServer) (*webFuzzerState, err
 	if err != nil {
 		return nil, utils.Wrap(err, "failed to query live web fuzzer cache")
 	}
-	if rawCache := strings.TrimSpace(liveCache.GetValue()); rawCache != "" {
-		configs, err = webFuzzerConfigsFromLiveCache(rawCache)
-		if err != nil {
-			return nil, err
-		}
-		state.UsesLiveCache = true
-	} else {
-		response, queryErr := s.grpcClient.QueryFuzzerConfig(ctx, &ypb.QueryFuzzerConfigRequest{
-			Pagination: &ypb.Paging{Limit: -1},
-		})
-		if queryErr != nil {
-			return nil, utils.Wrap(queryErr, "failed to query web fuzzer configs")
-		}
-		configs = response.GetData()
+	state.CacheToken = liveCache.GetValueHash()
+	state.UsesLiveCache = true
+	rawCache := strings.TrimSpace(liveCache.GetValue())
+	if rawCache == "" {
+		rawCache = "[]"
 	}
+	rawCache, _, err = yakit.NormalizeWebFuzzerLiveCache(rawCache)
+	if err != nil {
+		return nil, err
+	}
+	configs, err = webFuzzerConfigsFromLiveCache(rawCache)
+	if err != nil {
+		return nil, err
+	}
+
 	indexByID := make(map[string]int, len(configs))
 	for _, config := range configs {
 		record := &webFuzzerStoredItem{Config: config}
 		item, parseErr := yakit.ParseWebFuzzerConfig(config)
 		record.Item = item
 		record.ParseErr = parseErr
-		record.IsGroup = config.GetType() == yakit.WebFuzzerConfigTypePageGroup || strings.HasSuffix(config.GetPageId(), "group")
-		// The same pageId may appear multiple times in a legacy live-cache.
-		// Keep one entry and let the last payload win, matching ByID.
+		record.IsGroup = config.GetType() == yakit.WebFuzzerConfigTypePageGroup
+		// The cache is normalized above; keep the ordered list and ID index
+		// consistent when materializing the workspace.
 		if index, exists := indexByID[config.GetPageId()]; exists {
 			state.Items[index] = record
 		} else {
@@ -994,10 +985,7 @@ func webFuzzerConfigsFromLiveCache(rawCache string) ([]*ypb.FuzzerConfig, error)
 		if identity.ID == "" {
 			return nil, utils.Errorf("live web fuzzer cache item %d has no id", index)
 		}
-		configType := yakit.WebFuzzerConfigTypePage
-		if strings.HasSuffix(identity.ID, "group") {
-			configType = yakit.WebFuzzerConfigTypePageGroup
-		}
+		configType := yakit.WebFuzzerConfigTypeForID(identity.ID)
 		configs = append(configs, &ypb.FuzzerConfig{
 			PageId: identity.ID,
 			Type:   configType,
@@ -1029,82 +1017,17 @@ func (state *webFuzzerState) requireGroup(groupID string) (*webFuzzerStoredItem,
 	return record, nil
 }
 
-// resolveGroup checks the live cache first and then falls back to the project
-// database. The live cache can lag behind the database (for example after an
-// import or a crashed frontend), so using it as the only source of truth would
-// still allow a second group node with an existing id.
+// resolveGroup checks saved IDs only to reject creation collisions. Saved
+// records are not evidence that a group is open, and never rejoin the workspace.
 func (state *webFuzzerState) resolveGroup(ctx context.Context, s *MCPServer, groupID string) (*webFuzzerStoredItem, bool, error) {
-	groupID = strings.TrimSpace(groupID)
-	if groupID == "" {
-		return nil, false, nil
-	}
-	if record, exists := state.ByID[groupID]; exists {
-		if record.ParseErr != nil {
-			return nil, false, utils.Wrapf(record.ParseErr, "web fuzzer item %q is invalid", groupID)
-		}
-		if !record.IsGroup {
-			return nil, false, utils.Errorf("web fuzzer page id %q is not a group", groupID)
-		}
+	if record, ok := state.ByID[groupID]; ok {
 		return record, true, nil
 	}
-
-	response, err := s.grpcClient.QueryFuzzerConfig(ctx, &ypb.QueryFuzzerConfigRequest{
-		Pagination: &ypb.Paging{Limit: -1},
-	})
+	response, err := s.grpcClient.QueryFuzzerConfig(ctx, &ypb.QueryFuzzerConfigRequest{PageId: []string{groupID}, Pagination: &ypb.Paging{Limit: -1}})
 	if err != nil {
-		return nil, false, utils.Wrap(err, "query web fuzzer configs from database failed")
+		return nil, false, err
 	}
-	var groupRecord *webFuzzerStoredItem
-	members := make([]*webFuzzerStoredItem, 0)
-	for _, config := range response.GetData() {
-		item, parseErr := yakit.ParseWebFuzzerConfig(config)
-		if config.GetPageId() == groupID {
-			if parseErr != nil {
-				return nil, false, utils.Wrapf(parseErr, "parse existing web fuzzer group %q failed", groupID)
-			}
-			isGroup := config.GetType() == yakit.WebFuzzerConfigTypePageGroup || strings.HasSuffix(config.GetPageId(), "group")
-			if !isGroup {
-				return nil, false, utils.Errorf("web fuzzer page id %q exists but is not a group", groupID)
-			}
-			groupRecord = &webFuzzerStoredItem{Config: config, Item: item, IsGroup: true}
-			continue
-		}
-		if parseErr != nil {
-			continue
-		}
-		isGroup := config.GetType() == yakit.WebFuzzerConfigTypePageGroup || strings.HasSuffix(config.GetPageId(), "group")
-		if isGroup || item.GroupID != groupID {
-			continue
-		}
-		members = append(members, &webFuzzerStoredItem{Config: config, Item: item})
-	}
-	if groupRecord == nil {
-		return nil, false, nil
-	}
-
-	// Merge the database group and its members into the state. A later
-	// syncWebFuzzerLiveCache will then repair the stale cache as part of the
-	// same mutation.
-	state.mergeRecord(groupRecord)
-	sort.SliceStable(members, func(i, j int) bool {
-		return members[i].Item.SortField < members[j].Item.SortField
-	})
-	for _, member := range members {
-		state.mergeRecord(member)
-	}
-	return groupRecord, true, nil
-}
-
-func (state *webFuzzerState) mergeRecord(record *webFuzzerStoredItem) {
-	if record == nil || record.Config == nil || record.Config.GetPageId() == "" {
-		return
-	}
-	pageID := record.Config.GetPageId()
-	if _, exists := state.ByID[pageID]; exists {
-		return
-	}
-	state.ByID[pageID] = record
-	state.Items = append(state.Items, record)
+	return nil, len(response.Data) > 0, nil
 }
 
 func (state *webFuzzerState) require(pageID string) (*webFuzzerStoredItem, error) {
@@ -1143,16 +1066,18 @@ func (state *webFuzzerState) nextGroupSort(groupID string) int64 {
 }
 
 func (state *webFuzzerState) tabsInGroup(groupID string) []*webFuzzerStoredItem {
-	var result []*webFuzzerStoredItem
-	for _, record := range state.Items {
-		if record.ParseErr == nil && !record.IsGroup && record.Item.GroupID == groupID {
-			result = append(result, record)
+	if state.tabsByGroup == nil {
+		state.tabsByGroup = make(map[string][]*webFuzzerStoredItem)
+		for _, record := range state.Items {
+			if record.ParseErr == nil && !record.IsGroup {
+				state.tabsByGroup[record.Item.GroupID] = append(state.tabsByGroup[record.Item.GroupID], record)
+			}
+		}
+		for _, members := range state.tabsByGroup {
+			sort.SliceStable(members, func(i, j int) bool { return members[i].Item.SortField < members[j].Item.SortField })
 		}
 	}
-	sort.SliceStable(result, func(i, j int) bool {
-		return result[i].Item.SortField < result[j].Item.SortField
-	})
-	return result
+	return state.tabsByGroup[groupID]
 }
 
 // emptyGroupsAfter returns groups that have no members after applying the
@@ -1344,6 +1269,12 @@ func (state *webFuzzerState) groupColorOverview() map[string]any {
 
 func webFuzzerRecordSummary(record *webFuzzerStoredItem, includeRequest bool) map[string]any {
 	result := map[string]any{
+		"kind": func() string {
+			if record.IsGroup {
+				return "group"
+			}
+			return "tab"
+		}(),
 		"pageId":  record.Config.GetPageId(),
 		"type":    record.Config.GetType(),
 		"name":    record.Item.Verbose,
@@ -1417,27 +1348,6 @@ func ensureWebFuzzerPageParams(root map[string]any) map[string]any {
 	return params
 }
 
-func saveWebFuzzerConfigs(ctx context.Context, s *MCPServer, configs []*ypb.FuzzerConfig) error {
-	if len(configs) == 0 {
-		return nil
-	}
-	if _, err := s.grpcClient.SaveFuzzerConfig(ctx, &ypb.SaveFuzzerConfigRequest{Data: configs}); err != nil {
-		return utils.Wrap(err, "failed to save web fuzzer configs")
-	}
-	return nil
-}
-
-func deleteWebFuzzerConfigs(ctx context.Context, s *MCPServer, pageIDs []string) error {
-	pageIDs = uniqueNonEmptyStrings(pageIDs)
-	if len(pageIDs) == 0 {
-		return nil
-	}
-	if _, err := s.grpcClient.DeleteFuzzerConfig(ctx, &ypb.DeleteFuzzerConfigRequest{PageId: pageIDs}); err != nil {
-		return utils.Wrap(err, "failed to delete web fuzzer configs")
-	}
-	return nil
-}
-
 func syncWebFuzzerLiveCache(
 	ctx context.Context,
 	s *MCPServer,
@@ -1445,8 +1355,8 @@ func syncWebFuzzerLiveCache(
 	changed []*ypb.FuzzerConfig,
 	deletedIDs []string,
 ) error {
-	if state == nil || !state.UsesLiveCache {
-		return nil
+	if state == nil || state.CacheToken == "" {
+		return utils.Error("workspace conditional saves are unavailable; upgrade the engine")
 	}
 	deleted := make(map[string]struct{})
 	for _, pageID := range uniqueNonEmptyStrings(deletedIDs) {
@@ -1499,11 +1409,11 @@ func syncWebFuzzerLiveCache(
 	if err != nil {
 		return utils.Wrap(err, "marshal live web fuzzer cache failed")
 	}
-	if _, err := s.grpcClient.SetProjectKey(ctx, &ypb.SetKeyRequest{
-		Key:   yakit.WebFuzzerCacheProjectKey,
-		Value: string(rawCache),
+	if _, err := s.grpcClient.SaveFuzzerConfig(ctx, &ypb.SaveFuzzerConfigRequest{
+		Data: changed, DeletedPageIds: deletedIDs, UpdateLiveCache: true,
+		ExpectedCacheToken: state.CacheToken, LiveCache: string(rawCache),
 	}); err != nil {
-		return utils.Wrap(err, "failed to update live web fuzzer cache")
+		return utils.Wrap(err, "failed to commit web fuzzer workspace")
 	}
 	return nil
 }
@@ -1520,6 +1430,8 @@ func broadcastWebFuzzerGroupMutation(openFlag bool, changed []*ypb.FuzzerConfig,
 func webFuzzerMutationResult(operation string, openFlag bool, changed []*ypb.FuzzerConfig, deletedIDs []string) map[string]any {
 	return map[string]any{
 		"status":         "ok",
+		"persisted":      true,
+		"uiSync":         "pending",
 		"operation":      operation,
 		"openFlag":       openFlag,
 		"changedPageIds": webFuzzerConfigIDs(changed),

@@ -202,7 +202,7 @@ func TestNormalizeWebFuzzerLiveCache(t *testing.T) {
 		require.Equal(t, raw, normalized)
 	})
 
-	t.Run("duplicate id keeps last payload in first position", func(t *testing.T) {
+	t.Run("duplicate id keeps first payload and position", func(t *testing.T) {
 		raw := `[{"id":"group-1","verbose":"old"},{"id":"page-1","verbose":"page"},{"id":"group-1","verbose":"new"}]`
 		normalized, changed, err := NormalizeWebFuzzerLiveCache(raw)
 		require.NoError(t, err)
@@ -212,7 +212,7 @@ func TestNormalizeWebFuzzerLiveCache(t *testing.T) {
 		require.NoError(t, json.Unmarshal([]byte(normalized), &items))
 		require.Len(t, items, 2)
 		require.Equal(t, "group-1", items[0]["id"])
-		require.Equal(t, "new", items[0]["verbose"])
+		require.Equal(t, "old", items[0]["verbose"])
 		require.Equal(t, "page-1", items[1]["id"])
 	})
 
@@ -249,7 +249,7 @@ func TestRepairWebFuzzerLiveCache(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(normalized), &items))
 	require.Len(t, items, 2)
 	require.Equal(t, "group-1", items[0]["id"])
-	require.Equal(t, "new", items[0]["verbose"])
+	require.Equal(t, "old", items[0]["verbose"])
 
 	// Repair is idempotent.
 	require.NoError(t, RepairWebFuzzerLiveCache(db))

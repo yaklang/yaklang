@@ -148,12 +148,15 @@ func DeleteWebFuzzerConfig(db *gorm.DB, pageIds []string, deleteAll bool) (int64
 
 // NormalizeWebFuzzerLiveCache removes duplicate page/group nodes from the
 // frontend live cache. Cache entries are keyed by their JSON "id"; when the
-// same id appears more than once, the last payload wins while the first
-// position is kept. Keeping the last payload matches webFuzzerState.ByID,
-// where later records override earlier ones.
+// same id appears more than once, keep the first payload and position, except
+// that real group metadata replaces an orphan-recovery placeholder. This is
+// also the frontend's conflict policy. Repair retains the original JSON.
 func NormalizeWebFuzzerLiveCache(raw string) (string, bool, error) {
 	if strings.TrimSpace(raw) == "" {
 		return raw, false, nil
+	}
+	if strings.TrimSpace(raw) == "null" {
+		return "[]", true, nil
 	}
 
 	var items []json.RawMessage
@@ -176,9 +179,9 @@ func NormalizeWebFuzzerLiveCache(raw string) (string, bool, error) {
 			return raw, false, utils.Errorf("web fuzzer live cache item %d has no id", index)
 		}
 		if existing, ok := indexByID[id]; ok {
-			// Keep the first position for stable frontend ordering, but let the
-			// latest payload (name, sort, request, etc.) win.
-			normalized[existing] = item
+			if syntheticWebFuzzerGroup(normalized[existing]) && !syntheticWebFuzzerGroup(item) {
+				normalized[existing] = item
+			}
 			changed = true
 			continue
 		}
@@ -196,6 +199,13 @@ func NormalizeWebFuzzerLiveCache(raw string) (string, bool, error) {
 	return string(encoded), true, nil
 }
 
+var syntheticWebFuzzerGroupName = regexp.MustCompile(`^未命名\[恢复\d+\]$`)
+
+func syntheticWebFuzzerGroup(raw json.RawMessage) bool {
+	var node struct{ ID, Verbose string }
+	return json.Unmarshal(raw, &node) == nil && WebFuzzerConfigTypeForID(node.ID) == WebFuzzerConfigTypePageGroup && syntheticWebFuzzerGroupName.MatchString(node.Verbose)
+}
+
 // RepairWebFuzzerLiveCache normalizes an existing live cache in the given
 // project database. It is called when switching projects so legacy duplicated
 // entries are repaired before the frontend reads the cache.
@@ -211,10 +221,14 @@ func RepairWebFuzzerLiveCache(db *gorm.DB) error {
 	if err != nil {
 		return utils.Wrap(err, "normalize web fuzzer live cache failed")
 	}
-	if !changed {
+	withoutEmpty, _, err := removeEmptyWebFuzzerGroups(normalized)
+	if err != nil {
+		return err
+	}
+	if !changed && withoutEmpty == normalized {
 		return nil
 	}
-	if err := SetProjectKey(db, WebFuzzerCacheProjectKey, normalized); err != nil {
+	if err := CommitWebFuzzerWorkspace(db, webFuzzerCacheToken(db, raw), raw, nil, nil); err != nil {
 		return utils.Wrap(err, "persist normalized web fuzzer live cache failed")
 	}
 	return nil

@@ -1,0 +1,102 @@
+package mcp
+
+import (
+	"context"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+	"github.com/yaklang/yaklang/common/yakgrpc/yakit"
+	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
+)
+
+func TestWebFuzzerTabRejectsReservedIDs(t *testing.T) {
+	for _, id := range []string{"0", "looks-like-group"} {
+		_, err := (webFuzzerTabCreateInput{PageID: id, Request: "GET / HTTP/1.1\r\nHost: example.com\r\n\r\n"}).build("0", 1, "tab")
+		require.ErrorContains(t, err, "tab pageId cannot")
+	}
+}
+
+func TestWebFuzzerWorkspaceToolsLifecycle(t *testing.T) {
+	yakit.GuardConfigurationForTest(t)
+	yakit.CallPostInitDatabase()
+	srv, err := NewMCPServer(WithEnableAllToolSets())
+	require.NoError(t, err)
+	require.NoError(t, srv.BindLocalGRPCClient())
+	ctx := context.Background()
+	original, err := srv.grpcClient.GetProjectKey(ctx, &ypb.GetKeyRequest{Key: yakit.WebFuzzerCacheProjectKey})
+	require.NoError(t, err)
+	_, err = srv.grpcClient.SetProjectKey(ctx, &ypb.SetKeyRequest{Key: yakit.WebFuzzerCacheProjectKey, Value: "[]"})
+	require.NoError(t, err)
+	ids := []string{}
+	t.Cleanup(func() {
+		_, _ = srv.grpcClient.DeleteFuzzerConfig(ctx, &ypb.DeleteFuzzerConfigRequest{PageId: ids})
+		_, _ = srv.grpcClient.SetProjectKey(ctx, &ypb.SetKeyRequest{Key: yakit.WebFuzzerCacheProjectKey, Value: original.Value})
+	})
+	create := func(name string, count int) (string, []string) {
+		tabs := []any{}
+		for i := 0; i < count; i++ {
+			tabs = append(tabs, map[string]any{"request": "GET / HTTP/1.1\r\nHost: example.test\r\n\r\n", "isHttps": false})
+		}
+		result := invokeWebFuzzerTool(t, ctx, srv, "create_web_fuzzer_group", map[string]any{"groupName": name, "initialTabs": tabs, "openFlag": false})
+		groupID := result["groupId"].(string)
+		ids = append(ids, groupID)
+		members := invokeWebFuzzerTool(t, ctx, srv, "list_web_fuzzer_tabs", map[string]any{"scope": "group", "groupId": groupID})
+		tabIDs := []string{}
+		for _, item := range members["items"].([]any) {
+			tabID := item.(map[string]any)["pageId"].(string)
+			tabIDs = append(tabIDs, tabID)
+			ids = append(ids, tabID)
+		}
+		return groupID, tabIDs
+	}
+	first, tabs := create("同名分组", 2)
+	second, _ := create("同名分组", 1)
+	require.NotEqual(t, first, second)
+	groups := invokeWebFuzzerTool(t, ctx, srv, "list_web_fuzzer_groups", map[string]any{"nameContains": "同名"})
+	require.EqualValues(t, 2, groups["total"])
+	group := invokeWebFuzzerTool(t, ctx, srv, "get_web_fuzzer_group", map[string]any{"groupId": first})
+	require.Equal(t, "group", group["node"].(map[string]any)["kind"])
+	require.Equal(t, first, group["node"].(map[string]any)["groupId"])
+	require.EqualValues(t, 2, group["node"].(map[string]any)["tabCount"])
+	tab := invokeWebFuzzerTool(t, ctx, srv, "get_web_fuzzer_tab", map[string]any{"tabId": tabs[0]})
+	require.Equal(t, "tab", tab["node"].(map[string]any)["kind"])
+	require.Equal(t, tabs[0], tab["node"].(map[string]any)["tabId"])
+	require.Contains(t, tab["node"].(map[string]any), "request")
+	for _, depth := range []int{1, 2} {
+		workspace := invokeWebFuzzerTool(t, ctx, srv, "get_web_fuzzer_workspace", map[string]any{"depth": depth})
+		roots := workspace["nodes"].([]any)
+		require.Len(t, roots, 2)
+		_, expanded := roots[0].(map[string]any)["tabs"]
+		require.Equal(t, depth == 2, expanded)
+	}
+	page := invokeWebFuzzerTool(t, ctx, srv, "list_web_fuzzer_tabs", map[string]any{"limit": 1})
+	require.Len(t, page["items"].([]any), 1)
+	require.NotContains(t, page["items"].([]any)[0].(map[string]any), "request")
+	invokeWebFuzzerTool(t, ctx, srv, "update_web_fuzzer_group", map[string]any{"groupId": first, "groupName": "renamed"})
+	_, err = InvokeBuiltinTool(ctx, srv, "list_web_fuzzer_tabs", map[string]any{"limit": 1, "cursor": page["nextCursor"]})
+	require.ErrorContains(t, err, "restart pagination")
+	moved := invokeWebFuzzerTool(t, ctx, srv, "move_web_fuzzer_tabs", map[string]any{"tabIds": tabs, "targetGroupId": second})
+	require.Contains(t, moved["deletedGroupIds"].([]any), first)
+	_, err = InvokeBuiltinTool(ctx, srv, "get_web_fuzzer_group", map[string]any{"groupId": first})
+	require.ErrorContains(t, err, "does not exist")
+	_, err = InvokeBuiltinTool(ctx, srv, "create_web_fuzzer_tabs", map[string]any{"targetGroupId": first, "tabs": []any{map[string]any{"request": "GET / HTTP/1.1", "isHttps": false}}})
+	require.ErrorContains(t, err, "does not exist")
+	invokeWebFuzzerTool(t, ctx, srv, "delete_web_fuzzer_group", map[string]any{"groupId": second, "tabDisposition": "ungroup"})
+	ungrouped := invokeWebFuzzerTool(t, ctx, srv, "list_web_fuzzer_tabs", map[string]any{"scope": "ungrouped"})
+	require.EqualValues(t, 3, ungrouped["total"])
+}
+
+func TestWebFuzzerWorkspaceToolsRejectAmbiguousAndEmptyGroups(t *testing.T) {
+	srv, err := NewMCPServer(WithEnableAllToolSets())
+	require.NoError(t, err)
+	for _, args := range []map[string]any{
+		{"groupName": "empty"},
+		{"groupName": "ambiguous", "tabIds": []string{"a"}, "initialTabs": []any{}},
+		{"groupName": "empty", "initialTabs": []any{}},
+	} {
+		_, err := InvokeBuiltinTool(context.Background(), srv, "create_web_fuzzer_group", args)
+		require.Error(t, err)
+	}
+	_, err = InvokeBuiltinTool(context.Background(), srv, "delete_web_fuzzer_group", map[string]any{"groupId": "g-group"})
+	require.ErrorContains(t, err, "tabDisposition")
+}
