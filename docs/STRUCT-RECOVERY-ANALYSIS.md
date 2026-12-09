@@ -74,3 +74,43 @@ v2975->field_40 = (int64_t)(v2994);
 - `heap-allocation-boundary.json`：`malloc(0x48)` 的 `32:4,40:8` 与绝对地址视图的 `0:4,32:4,64:4,96:4`。删除容量检查后两者合并成 100 字节布局，测试失败；修复后堆对象保持 72 字节，静态视图保持独立。
 - `filter_test.go`：新增无零偏移堆视图、272 字节稀疏堆视图、同形状但无容量的反例。
 - 全量 `./common/yak/reify/...` 通过（17.4s 测试段）；`go build ./common/yak/cmd/yak.go` 通过。
+
+## 真实样本第二轮：opencode 与 sunshine 的可复现缺陷
+
+时间：2026-12-09 23:32 +08:00。样本为本机 `/usr/bin/opencode`（273,500,336 字节）与 `/usr/bin/sunshine`（23,669,320 字节，SHA-256 见上）。只做静态 lift，不运行样本。全部检查用同一分支的 `reify.Lift`：
+
+| 函数 | 区间 | 函数体指令 |
+| --- | --- | --- |
+| `sunshine main` | `0xd0b00 + 12376` | 9099 |
+| `opencode uv_version_string` | `0x2d71680 + 11` | 19 |
+| `opencode uv_timer_init` | `0x33eb870 + 162` | 195 |
+| `opencode napi_get_node_version` | `0x33e7de0 + 42` | 61 |
+| `opencode _ZN2v815ArrayBufferView10ByteLengthEv` | `0x2a02770 + 118` | 175 |
+
+### 缺陷与修法
+
+1. **只读大节区按节区起点生成数据数组。** `uv_version_string` 只有 11 字节，返回值指向 `.rodata` 中的 `"1.51.0"`，旧输出却生成 `__reify_data_0[1048576]`，C 文件 6,555,745 字节。现在无对象符号的只读大节区从引用所在 8 KiB 窗口读取；符号给出大小仍按符号范围，可写节区保留前缀数组。`uv_version_string.c` 降到 53,338 字节。提交 `1a9522d6a1`。
+2. **ELF 前导下划线被删除。** `debugName` 对所有目标去掉一个 `_`，`_Znwm` 变成 `Znwm`，原型和调用都指向不存在的符号；`_start` 会变成 `start`。改为只在 PE/COFF 去前缀。`sunshine main` 恢复 `uint64_t _Znwm();` 和 `_Znwm(0x18)` 等调用。提交 `3ac133b545`。
+3. **C++ 名称未 demangle。** `_ZN2v815ArrayBufferView10ByteLengthEv` 输出为 `reify__ZN...`。选中的函数建立稳定 C 名：Itanium demangle、清洗标点、`::` 折叠、重载冲突追加名称哈希；声明、定义和调用共用同一映射。现在输出 `reify_v8_ArrayBufferView_ByteLength_`。提交 `b515e01c97`。
+4. **外部调用未按原型截断参数。** `abort(v70)` 与 `void abort(void)` 冲突。为 `abort`、`__stack_chk_fail` 登记空参数表，调用参数按原型截断或补零，变参函数保持原样。`ByteLength` 输出 `abort()`。提交 `cf653eb467`。
+5. **成员访问与声明类型不一致。** `sunshine main` 有 42 处 `gcc -fsyntax-only` 错误：生成的 `uint64_t` 值直接用于 `->`，栈上的 `recovered_stack_N` 结构值被当指针，`strerror` 与 `<string.h>` 声明冲突。成员访问前对生成值补结构指针强制转换；结构值局部取地址后再用 `->`；把 `strerror`、`strstr`、`strchr` 等加入 `headerExterns`。错误数 42 → 0。提交 `cf1bb4a420`。
+
+### 结果
+
+| 指标 | 改前 | 改后 |
+| --- | --- | --- |
+| `sunshine main` C 字节 | 9,803,639 | 3,519,234 |
+| `sunshine main` gcc 错误 | 42 | 0 |
+| `uv_version_string` C 字节 | 6,555,745 | 53,338 |
+| `uv_version_string` 数据数组 | 1,048,576 | 8,192 |
+| `napi_get_node_version` C 字节 | 3,986 | 55,261 |
+| `ByteLength` C 字节 | 21,754 | 73,124 |
+| 5 个函数的 gcc 错误 | 42 | 0 |
+
+`napi_get_node_version` 与 `ByteLength` 变大是预期：0x10918c8 和 0x2deda9 以前是裸数字，现在带 8 KiB 窗口数据并有类型正确的访问表达式。`recovered_11` 仍在：`v3033 = (struct recovered_11 *)(_Znwm(0x48)); ((struct recovered_11 *)(uintptr_t)(v3033))->field_32 = 0xf;`，`field_40` 写 8 字节；`uv_timer_init` 的 `p1->field_8 … field_88` 保持。
+
+### 验证与遗留
+
+- `gcc -std=c11 -fsyntax-only`：5 个样本均 0 error，只有未使用标签/变量告警。
+- `./scripts/ssa-test.sh -count=1 ./common/yak/reify/...` 全通过；`go build -o $RUN/yak ./common/yak/cmd/yak.go` 通过（328,386,160 字节）。
+- 遗留：TLS 访问 `fs:[off]` 仍按绝对地址 `off` 渲染，能编译但不可运行；无函数体的内部调用仍是 `sub_0x...` 且无参数表；无 DWARF 函数保留 6 个 ABI 参数；8 KiB 窗口可能截断跨窗口的大表。这些没有足够证据在本轮自动修复。
