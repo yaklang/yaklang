@@ -25,11 +25,14 @@ func (s *Server) QueryAICommandRuleHit(ctx context.Context, req *ypb.QueryAIComm
 			continue
 		}
 		data = append(data, &ypb.AICommandRuleHit{
-			Id:              int64(hit.ID),
-			CreatedAt:       hit.CreatedAt.Unix(),
-			SessionID:       hit.SessionID,
-			ToolName:        hit.ToolName,
-			Command:         hit.Command,
+			Id:        int64(hit.ID),
+			CreatedAt: hit.CreatedAt.Unix(),
+			SessionID: hit.SessionID,
+			ToolName:  hit.ToolName,
+			// Audit responses never echo command text; only the rule verdict
+			// and session linkage are exposed. This also scrubs legacy rows
+			// written before raw-command persistence was removed.
+			Command:         "",
 			Action:          hit.Action,
 			EffectiveAction: hit.EffectiveAction,
 			RuleName:        hit.RuleName,

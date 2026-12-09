@@ -1,8 +1,6 @@
 package aicommon
 
 import (
-	"strings"
-
 	"github.com/yaklang/gorm"
 
 	"github.com/yaklang/yaklang/common/consts"
@@ -29,8 +27,6 @@ func ResolveCommandSecuritySwitches(params *ypb.AIStartParams, global *ypb.AIGlo
 	return
 }
 
-const maxAuditCommandRunes = 4096
-
 // recordCommandRuleHit stores one rule verdict for the audit page. It is
 // best-effort: an audit failure must never break the tool call.
 func recordCommandRuleHit(config AICallerConfigIf, toolName, command string, verdict BashRuleVerdict, effective schema.SyntaxFlowAction) {
@@ -46,6 +42,12 @@ func recordCommandRuleHit(config AICallerConfigIf, toolName, command string, ver
 
 // RecordCommandRuleHitToDB is the DB-level audit entry point used by the bash
 // tool preflight, which has no AICallerConfigIf.
+//
+// Audit rows persist the rule, action, session linkage and tool name only. The
+// command argument is intentionally accepted but never stored: bash commands
+// routinely carry credentials ("mysql -p...", "curl -u user:pass", exported
+// tokens) and a length cap is not redaction. Callers that need a command
+// summary must persist a redacted representation instead of the raw text.
 func RecordCommandRuleHitToDB(db *gorm.DB, sessionID, toolName, command string, verdict BashRuleVerdict, effective schema.SyntaxFlowAction) {
 	if verdict.Action == schema.SFR_ACTION_ALLOW && effective == schema.SFR_ACTION_ALLOW {
 		return
@@ -56,14 +58,10 @@ func RecordCommandRuleHitToDB(db *gorm.DB, sessionID, toolName, command string, 
 	if db == nil {
 		return
 	}
-	command = strings.TrimSpace(command)
-	if runes := []rune(command); len(runes) > maxAuditCommandRunes {
-		command = string(runes[:maxAuditCommandRunes])
-	}
+	_ = command
 	hit := &schema.AICommandRuleHit{
 		SessionID:       sessionID,
 		ToolName:        toolName,
-		Command:         command,
 		Action:          verdict.Action.String(),
 		EffectiveAction: effective.String(),
 		RuleName:        verdict.RuleName,

@@ -10,8 +10,11 @@ import (
 type AICommandRuleHit struct {
 	gorm.Model
 
-	SessionID       string `json:"session_id" gorm:"index;type:varchar(128)"`
-	ToolName        string `json:"tool_name" gorm:"type:varchar(64)"`
+	SessionID string `json:"session_id" gorm:"index;type:varchar(128)"`
+	ToolName  string `json:"tool_name" gorm:"type:varchar(64)"`
+	// Command is kept for schema compatibility and is always empty: audit rows
+	// must not persist raw command text because bash commands routinely carry
+	// credentials and truncation is not redaction.
 	Command         string `json:"command" gorm:"type:text"`
 	Action          string `json:"action" gorm:"type:varchar(16);index"`
 	EffectiveAction string `json:"effective_action" gorm:"type:varchar(16)"`

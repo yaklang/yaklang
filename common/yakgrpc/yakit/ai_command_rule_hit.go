@@ -23,10 +23,8 @@ func filterAICommandRuleHits(db *gorm.DB, filter *ypb.QueryAICommandRuleHitReque
 	db = bizhelper.ExactQueryStringArrayOr(db, "source", filter.GetSource())
 	if keyword := strings.TrimSpace(filter.GetKeyword()); keyword != "" {
 		like := "%" + keyword + "%"
-		db = db.Where(
-			"command LIKE ? OR rule_name LIKE ? OR rule_title LIKE ?",
-			like, like, like,
-		)
+		// Command text is not persisted or searchable; only rule metadata is.
+		db = db.Where("rule_name LIKE ? OR rule_title LIKE ?", like, like)
 	}
 	return db
 }
@@ -44,6 +42,11 @@ func QueryAICommandRuleHitPaging(db *gorm.DB, filter *ypb.QueryAICommandRuleHitR
 	pag, db := bizhelper.YakitPagingQuery(db, paging, &records)
 	if db.Error != nil {
 		return nil, nil, utils.Errorf("paging command rule hits failed: %s", db.Error)
+	}
+	for _, record := range records {
+		// Audit rows must never expose raw command text. Clearing here also
+		// scrubs legacy rows written before raw persistence was removed.
+		record.Command = ""
 	}
 	return pag, records, nil
 }
