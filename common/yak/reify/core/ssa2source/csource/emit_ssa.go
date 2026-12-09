@@ -14,16 +14,47 @@ import (
 	"github.com/yaklang/yaklang/common/yak/ssa/ssadb"
 )
 
+// RenderOptions controls data-section handling.
+type RenderOptions struct {
+	// ExternalData writes an extern declaration instead of a byte array. The
+	// bytes are returned in RenderedSource.Data so the caller can save them.
+	ExternalData bool
+}
+
+// DataBlobOutput is one data section the rendered source refers to.
+type DataBlobOutput struct {
+	Name    string
+	Base    uint64
+	Size    uint64
+	Section string
+	Bytes   []byte
+}
+
+// RenderedSource is one source render plus the data blobs it externalized.
+type RenderedSource struct {
+	Text string
+	Data []DataBlobOutput
+}
+
 // RenderSSA renders a YakSSA program as a compilable C translation unit. The
 // SSA carries the values and control flow; machine carries the memory effects
 // and frame layout the conversion folded away. Debug information supplies
 // structure layouts, local names and function signatures.
 func RenderSSA(ctx context.Context, program *ssa.Program, artifact *core.Artifact, machine *ssamachine.Machine) (string, error) {
+	rendered, err := RenderSSAWithOptions(ctx, program, artifact, machine, RenderOptions{})
+	if err != nil {
+		return "", err
+	}
+	return rendered.Text, nil
+}
+
+// RenderSSAWithOptions is RenderSSA with explicit data handling.
+func RenderSSAWithOptions(ctx context.Context, program *ssa.Program, artifact *core.Artifact, machine *ssamachine.Machine, options RenderOptions) (*RenderedSource, error) {
 	if program == nil {
-		return "", fmt.Errorf("csource: nil SSA program")
+		return nil, fmt.Errorf("csource: nil SSA program")
 	}
 	if machine == nil {
-		return "", fmt.Errorf("csource: nil machine model")
+		return nil, fmt.Errorf("csource: nil machine model")
 	}
 	ir := syntheticIR(machine)
 	p := newPlatform(artifact, ir)
@@ -35,7 +66,7 @@ func RenderSSA(ctx context.Context, program *ssa.Program, artifact *core.Artifac
 		machine:  machine,
 		p:        p,
 		model:    model,
-		data:     newSSAData(artifact),
+		data:     newSSAData(artifact, options.ExternalData),
 		names:    make(map[string]int),
 	}
 	e.functions = e.selectFunctions()
@@ -49,12 +80,20 @@ func RenderSSA(ctx context.Context, program *ssa.Program, artifact *core.Artifac
 	e.header()
 	for _, function := range e.functions {
 		if err := ctx.Err(); err != nil {
-			return "", err
+			return nil, err
 		}
 		e.function(function)
 	}
 	e.wrapper()
-	return e.out.String(), nil
+	rendered := &RenderedSource{Text: e.out.String()}
+	if options.ExternalData {
+		for _, blob := range e.data.blobs {
+			rendered.Data = append(rendered.Data, DataBlobOutput{
+				Name: blob.name, Base: blob.base, Size: blob.size, Section: blob.section, Bytes: blob.bytes,
+			})
+		}
+	}
+	return rendered, nil
 }
 
 func syntheticIR(machine *ssamachine.Machine) *core.LowIR {
@@ -1491,6 +1530,14 @@ func (e *ssaEmitter) constantExpression(constant *ssa.ConstInst) string {
 }
 
 func (e *ssaEmitter) integerExpression(value uint64, constant *ssa.ConstInst) string {
+	// A constant that points at a printable, NUL-terminated string is a string
+	// reference in the source, not an opaque data offset. Render the literal so
+	// a reader does not have to resolve __reify_data_N + offset by hand.
+	if e.artifact != nil {
+		if text, ok := e.artifact.StringAt(value, 256); ok && len(text) >= 2 {
+			return strconv.Quote(text)
+		}
+	}
 	if blob, offset, ok := e.data.ensure(value); ok {
 		return e.data.text(blob, offset)
 	}
@@ -2230,12 +2277,13 @@ func (e *ssaEmitter) resolveMemberType(typ *CType, relative int64) (*CType, bool
 
 type ssaData struct {
 	artifact *core.Artifact
+	external bool
 	blobs    []*dataBlob
 	index    map[uint64]int
 }
 
-func newSSAData(artifact *core.Artifact) *ssaData {
-	return &ssaData{artifact: artifact, index: make(map[uint64]int)}
+func newSSAData(artifact *core.Artifact, external bool) *ssaData {
+	return &ssaData{artifact: artifact, external: external, index: make(map[uint64]int)}
 }
 
 func (d *ssaData) ensure(address uint64) (*dataBlob, uint64, bool) {
@@ -2269,7 +2317,7 @@ func (d *ssaData) ensure(address uint64) (*dataBlob, uint64, bool) {
 	if existing, ok := d.index[base]; ok {
 		return d.blobs[existing], address - base, true
 	}
-	blob := &dataBlob{name: fmt.Sprintf("__reify_data_%d", len(d.blobs)), base: base, size: size}
+	blob := &dataBlob{name: fmt.Sprintf("__reify_data_%d", len(d.blobs)), base: base, size: size, section: section.Name}
 	blob.bytes = d.read(base, size)
 	d.index[base] = len(d.blobs)
 	d.blobs = append(d.blobs, blob)
@@ -2321,6 +2369,10 @@ func (d *ssaData) text(blob *dataBlob, offset uint64) string {
 }
 
 func (d *ssaData) definition(out *strings.Builder, blob *dataBlob) {
+	if d.external {
+		fmt.Fprintf(out, "extern uint8_t %s[]; /* base 0x%x size 0x%x section %s */\n", blob.name, blob.base, blob.size, blob.section)
+		return
+	}
 	nonzero := false
 	for _, value := range blob.bytes {
 		if value != 0 {

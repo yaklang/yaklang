@@ -56,6 +56,9 @@ var (
 	ErrNoParser       = errors.New("no parser for target architecture")
 	ErrNoDisassembler = errors.New("parser cannot render assembly")
 	ErrRegion         = errors.New("region is outside the artifact")
+	// ErrNotExecutable marks an address range that maps to a section without
+	// execute permission. The message names the section and its flags.
+	ErrNotExecutable = errors.New("region is not executable")
 )
 
 // Close releases the input source when it is owned by the artifact, as in
@@ -112,6 +115,81 @@ func (a *Artifact) EntryRegion(size uint64) (Region, error) {
 		return Region{}, fmt.Errorf("%w: image has no entry point", ErrRegion)
 	}
 	return a.RegionAt(entry, size)
+}
+
+// SectionInfo is one section with the two facts a consumer needs without
+// knowing the container format: whether it is executable and whether it has
+// file-backed bytes. Executable comes from BoundaryHints.ExecSections, so a
+// caller never has to interpret format-specific flags.
+type SectionInfo struct {
+	Name           string `json:"name"`
+	VirtualAddress uint64 `json:"virtual_address"`
+	FileOffset     uint64 `json:"file_offset"`
+	FileSize       uint64 `json:"file_size"`
+	MemorySize     uint64 `json:"memory_size"`
+	Flags          uint64 `json:"flags"`
+	Executable     bool   `json:"executable"`
+	Writable       bool   `json:"writable"`
+	FileBacked     bool   `json:"file_backed"`
+}
+
+// SectionInfos returns every section in image order.
+func (a *Artifact) SectionInfos() []SectionInfo {
+	if a == nil || a.Image == nil {
+		return nil
+	}
+	result := make([]SectionInfo, 0, len(a.Image.Sections))
+	for index := range a.Image.Sections {
+		section := &a.Image.Sections[index]
+		result = append(result, SectionInfo{
+			Name:           section.Name,
+			VirtualAddress: section.VirtualAddress,
+			FileOffset:     section.FileOffset,
+			FileSize:       section.FileSize,
+			MemorySize:     section.MemorySize,
+			Flags:          section.Flags,
+			Executable:     a.sectionExecutable(section),
+			Writable:       section.Writable,
+			FileBacked:     section.FileSize > 0,
+		})
+	}
+	return result
+}
+
+// sectionExecutable reports whether a loader marked the section executable. An
+// artifact without hints keeps the previous permissive behaviour, because a
+// hand-built test image may carry no hints at all.
+func (a *Artifact) sectionExecutable(section *Section) bool {
+	if section == nil {
+		return false
+	}
+	if a.Hints == nil || len(a.Hints.ExecSections) == 0 {
+		return true
+	}
+	for _, region := range a.Hints.ExecSections {
+		if section.VirtualAddress >= region.Address && section.VirtualAddress-region.Address < region.Size {
+			return true
+		}
+	}
+	return false
+}
+
+// ExecutableRegionAt maps an address range to file-backed bytes and rejects a
+// range that starts in a non-executable section. Callers that decode machine
+// code use it instead of RegionAt.
+func (a *Artifact) ExecutableRegionAt(address, size uint64) (Region, error) {
+	region, err := a.RegionAt(address, size)
+	if err != nil {
+		return Region{}, err
+	}
+	section, ok := a.Image.SectionAt(address)
+	if !ok {
+		return Region{}, fmt.Errorf("%w: address 0x%x is not in a section", ErrNotExecutable, address)
+	}
+	if !a.sectionExecutable(section) {
+		return Region{}, fmt.Errorf("%w: section %q at 0x%x flags=0x%x", ErrNotExecutable, section.Name, section.VirtualAddress, section.Flags)
+	}
+	return region, nil
 }
 
 // StringAt returns a NUL-terminated printable string that starts at an image

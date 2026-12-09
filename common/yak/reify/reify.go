@@ -15,6 +15,7 @@ import (
 	"github.com/yaklang/yaklang/common/yak/reify/core/lowir2ssa"
 	lowirpass "github.com/yaklang/yaklang/common/yak/reify/core/lowir2ssa/pass"
 	"github.com/yaklang/yaklang/common/yak/reify/core/ssa2source"
+	"github.com/yaklang/yaklang/common/yak/reify/core/ssa2source/csource"
 	ssapass "github.com/yaklang/yaklang/common/yak/reify/core/ssa2source/pass"
 	sym "github.com/yaklang/yaklang/common/yak/reify/core/symbol"
 	"github.com/yaklang/yaklang/common/yak/reify/loader"
@@ -79,6 +80,7 @@ type Result struct {
 	SSAIR         string
 	Source        string
 	Diagnostics   []core.Diagnostic
+	Incomplete    []core.IncompleteFunction
 	BoundaryStats *core.BoundaryStats
 	Functions     int
 	Blocks        int
@@ -89,6 +91,8 @@ type Result struct {
 	Program *ssa.Program
 	// ProgramName is the name given to the SSA program, when one was requested.
 	ProgramName string
+	// Data holds the data blobs an external-data source render left out.
+	Data []csource.DataBlobOutput
 }
 
 // Close releases the input opened by Lift.
@@ -109,6 +113,9 @@ type Config struct {
 	Address     string
 	Size        string
 	Function    string
+	// StrictBoundary keeps a heuristic boundary's scanned size instead of
+	// extending it to the next trusted start.
+	StrictBoundary bool
 	// Callees appends the direct callees of Function to the lifted program.
 	Callees bool
 	// Callers appends the functions that directly call Function. A caller
@@ -134,6 +141,9 @@ type Config struct {
 	DiscardIR bool
 	// SkipText skips SSAIR/Source text rendering when callers only query Program.
 	SkipText bool
+	// ExternalData renders data sections as extern declarations and returns
+	// their bytes in Result.Data instead of inlining them.
+	ExternalData bool
 	// Workers bounds parallel batch workers in LiftStream/Save (<=0 picks default).
 	Workers int
 	// BatchSize bounds functions decoded per streaming/save batch (<=0 picks default).
@@ -189,6 +199,9 @@ func WithAddress(address, size string) Option {
 // WithFunction limits decoding to one recovered function.
 func WithFunction(name string) Option { return func(config *Config) { config.Function = name } }
 
+// WithStrictBoundary disables extension of a heuristic function boundary.
+func WithStrictBoundary() Option { return func(config *Config) { config.StrictBoundary = true } }
+
 // WithCallees appends the direct callees of WithFunction to the program. The
 // flag is ignored without a function selection.
 func WithCallees(enabled bool) Option { return func(config *Config) { config.Callees = enabled } }
@@ -233,6 +246,11 @@ func WithDiscardIR() Option {
 // WithSkipText skips SSAIR and source text rendering in Lift.
 func WithSkipText() Option {
 	return func(config *Config) { config.SkipText = true }
+}
+
+// WithExternalData moves data-section bytes out of the rendered source.
+func WithExternalData() Option {
+	return func(config *Config) { config.ExternalData = true }
 }
 
 // WithWorkers sets the worker concurrency for LiftStream and Save.
@@ -359,6 +377,7 @@ func Lift(ctx context.Context, path string, options ...Option) (*Result, error) 
 		result.Assembly = disassembly.Text
 		result.Instructions = disassembly.Instructions
 		result.Diagnostics = disassembly.Diagnostics
+		result.Incomplete = disassembly.Incomplete
 		result.Region = displayRegion(artifact, settings)
 		ok = true
 		return result, nil
@@ -388,6 +407,7 @@ func Lift(ctx context.Context, path string, options ...Option) (*Result, error) 
 	}
 	result.IR = parsed.IR
 	result.Assembly = parsed.Assembly
+	result.Incomplete = parsed.Incomplete
 	result.BoundaryStats = &parsed.BoundaryStats
 	result.Region = boundariesRegion(parsed.Boundaries)
 	if result.Region.Size == 0 {
@@ -453,11 +473,12 @@ func Lift(ctx context.Context, path string, options ...Option) (*Result, error) 
 	}
 	ssa2source.AnnotateArtifact(converted.Program, artifact)
 	if settings.Mode == ModeSource || settings.Mode == ModeAll {
-		source, err := ssa2source.Render(ctx, converted.Program, artifact, converted.Machine)
+		source, data, err := ssa2source.RenderWithOptions(ctx, converted.Program, artifact, converted.Machine, ssa2source.RenderOptions{ExternalData: settings.ExternalData})
 		if err != nil {
 			return nil, err
 		}
 		result.Source = source
+		result.Data = data
 		result.Functions = sourceFunctions
 		if settings.Mode == ModeSource {
 			ok = true
@@ -489,6 +510,9 @@ func buildASMOptions(artifact *core.Artifact, settings Config) ([]asm2lowir.Opti
 	}
 	if settings.Mode == ModeAll {
 		asmOptions = append(asmOptions, asm2lowir.WithAssembly())
+	}
+	if settings.StrictBoundary {
+		asmOptions = append(asmOptions, asm2lowir.WithStrictBoundary())
 	}
 	return asmOptions, nil
 }
@@ -569,7 +593,7 @@ func addressRegion(artifact *core.Artifact, addressText, sizeText string) (core.
 		if err != nil {
 			return core.Region{}, fmt.Errorf("invalid --size %q", sizeText)
 		}
-		return artifact.RegionAt(address, size)
+		return artifact.ExecutableRegionAt(address, size)
 	}
 	name := strings.TrimPrefix(addressText, "0x")
 	if artifact.Image == nil {
@@ -605,7 +629,7 @@ func addressRegion(artifact *core.Artifact, addressText, sizeText string) (core.
 		if size == 0 {
 			return core.Region{}, fmt.Errorf("function %q has an empty range", name)
 		}
-		return artifact.RegionAt(address, size)
+		return artifact.ExecutableRegionAt(address, size)
 	}
 	return core.Region{}, fmt.Errorf("symbol %q does not exist", name)
 }
@@ -716,7 +740,7 @@ func sectionRegion(artifact *core.Artifact, section string) (core.Region, error)
 		if candidate.FileSize == 0 {
 			return core.Region{}, fmt.Errorf("lift: section %q has no file data", section)
 		}
-		return artifact.RegionAt(candidate.VirtualAddress, candidate.FileSize)
+		return artifact.ExecutableRegionAt(candidate.VirtualAddress, candidate.FileSize)
 	}
 	return core.Region{}, fmt.Errorf("lift: section %q not found", section)
 }
