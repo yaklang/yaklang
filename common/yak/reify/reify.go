@@ -448,6 +448,10 @@ func Lift(ctx context.Context, path string, options ...Option) (*Result, error) 
 	result.Diagnostics = append(result.Diagnostics, converted.Diagnostics...)
 	result.Program = converted.Program
 	result.ProgramName = converted.Program.GetProgramName()
+	if err := applySSAPasses(converted.Program, artifact, settings.SSAPasses); err != nil {
+		return nil, err
+	}
+	ssa2source.AnnotateArtifact(converted.Program, artifact)
 	if settings.Mode == ModeSource || settings.Mode == ModeAll {
 		source, err := ssa2source.Render(ctx, converted.Program, artifact, converted.Machine)
 		if err != nil {
@@ -460,10 +464,6 @@ func Lift(ctx context.Context, path string, options ...Option) (*Result, error) 
 			return result, nil
 		}
 	}
-	if err := applySSAPasses(converted.Program, artifact, settings.SSAPasses); err != nil {
-		return nil, err
-	}
-	ssa2source.AnnotateArtifact(converted.Program, artifact)
 	if !settings.SkipText && (settings.Mode == ModeSSAIR || settings.Mode == ModeAll) {
 		result.SSAIR = lowir2ssa.Text(converted.Program)
 	}

@@ -26,8 +26,11 @@ entry_0:
 	sixCall := findCall(t, program, "six")
 
 	TrimInternalCalls(program)
-	if len(zeroCall.Args) != 0 {
-		t.Fatalf("zero-parameter call args = %d", len(zeroCall.Args))
+	// The callee has no parameters to derive an arity from, so the call keeps
+	// the arguments it was lifted with. The emitter maps them onto the
+	// recovered signature and would otherwise pad them with zeros.
+	if len(zeroCall.Args) != 2 {
+		t.Fatalf("zero-parameter call args = %d, want 2", len(zeroCall.Args))
 	}
 	if len(sixCall.Args) != 6 {
 		t.Fatalf("six-parameter call args = %d", len(sixCall.Args))
