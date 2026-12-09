@@ -123,6 +123,22 @@ func (p *mitmGlobalHotPatchPipeline) CallAfterRequestWithCtx(runtimeCtx context.
 	return cur
 }
 
+func (p *mitmGlobalHotPatchPipeline) HasBeforeRequestHooks() bool {
+	p.ensureGlobalHotPatchLoaded()
+	if global := p.getGlobalCaller(); global != nil && global.HaveTheHookFunc(yak.HOOK_BeforeRequest) {
+		return true
+	}
+	return p.module != nil && p.module.HaveTheHookFunc(yak.HOOK_BeforeRequest)
+}
+
+func (p *mitmGlobalHotPatchPipeline) HasAfterRequestHooks() bool {
+	p.ensureGlobalHotPatchLoaded()
+	if global := p.getGlobalCaller(); global != nil && global.HaveTheHookFunc(yak.HOOK_AfterRequest) {
+		return true
+	}
+	return p.module != nil && p.module.HaveTheHookFunc(yak.HOOK_AfterRequest)
+}
+
 func (p *mitmGlobalHotPatchPipeline) CallHijackResponseExWithCtx(
 	runtimeCtx context.Context,
 	isHttps bool, u string,
