@@ -1175,13 +1175,14 @@ func (e *commandEnv) tables(c *cli.Context) error {
 }
 
 type callsReport struct {
-	Scope   string           `json:"scope"`
-	File    string           `json:"file"`
-	Focus   string           `json:"focus,omitempty"`
-	Address uint64           `json:"address,omitempty"`
-	Depth   int              `json:"depth,omitempty"`
-	Reverse bool             `json:"reverse,omitempty"`
-	Edges   []reify.CallEdge `json:"edges"`
+	Scope    string                   `json:"scope"`
+	File     string                   `json:"file"`
+	Focus    string                   `json:"focus,omitempty"`
+	Address  uint64                   `json:"address,omitempty"`
+	Depth    int                      `json:"depth,omitempty"`
+	Reverse  bool                     `json:"reverse,omitempty"`
+	Edges    []reify.CallEdge         `json:"edges"`
+	Coverage *reify.CallGraphCoverage `json:"coverage"`
 }
 
 func (e *commandEnv) calls(c *cli.Context) error {
@@ -1206,6 +1207,11 @@ func (e *commandEnv) calls(c *cli.Context) error {
 	if depth < 0 {
 		return cli.NewExitError("calls: --depth must not be negative", 2)
 	}
+	if !c.IsSet("depth") {
+		// Direct calls are the answer a caller expects; --depth 0 asks for
+		// every reachable hop explicitly.
+		depth = 1
+	}
 	var options []reify.Option
 	if c.IsSet("format") {
 		options = append(options, reify.WithFormat(c.String("format")))
@@ -1215,18 +1221,20 @@ func (e *commandEnv) calls(c *cli.Context) error {
 		return cli.NewExitError(err, 1)
 	}
 	defer func() { _ = artifact.Close() }()
-	edges, err := reify.CallGraph(e.ctx, artifact, reify.CallGraphOptions{
+	detailed, err := reify.CallGraphDetailed(e.ctx, artifact, reify.CallGraphOptions{
 		Focus: focus, Depth: depth, All: all, Reverse: c.Bool("reverse"),
 	})
 	if err != nil {
 		return cli.NewExitError(err, 1)
 	}
+	edges := detailed.Edges
 	if edges == nil {
 		edges = []reify.CallEdge{}
 	}
+	coverage := detailed.Coverage
 	report := callsReport{
 		Scope: "calls", File: artifact.Origin.Name, Focus: focus, Depth: depth,
-		Reverse: c.Bool("reverse"), Edges: edges,
+		Reverse: c.Bool("reverse"), Edges: edges, Coverage: &coverage,
 	}
 	if len(edges) > 0 {
 		report.Address = edges[0].Caller
@@ -1245,6 +1253,10 @@ func (e *commandEnv) calls(c *cli.Context) error {
 		fmt.Fprintf(&text, "Focus: %s\nDepth: %d\n", focus, depth)
 	}
 	fmt.Fprintf(&text, "Edges: %d\n", len(edges))
+	fmt.Fprintf(&text, "Coverage: functions=%d refs=%d truncated=%t\n", coverage.Functions, coverage.Refs, coverage.Truncated)
+	if len(edges) == 0 && coverage.Truncated {
+		fmt.Fprintln(&text, "Note: the reference scan was truncated; this empty result is not proof of no calls.")
+	}
 	w := tabwriter.NewWriter(&text, 0, 4, 2, ' ', 0)
 	fmt.Fprintln(w, "SITE\tCALLER\tCALLEE\tINSTRUCTION")
 	for _, edge := range edges {

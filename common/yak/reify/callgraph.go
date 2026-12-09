@@ -41,32 +41,72 @@ type CallGraphOptions struct {
 	MaxRefs int
 }
 
+// CallGraphCoverage reports how much of the image the edge list covers. A
+// truncated export must say so, otherwise an empty result looks like a function
+// without calls.
+type CallGraphCoverage struct {
+	Source    string `json:"source"`
+	Functions int    `json:"functions"`
+	Refs      int    `json:"refs"`
+	Edges     int    `json:"edges"`
+	Truncated bool   `json:"truncated"`
+}
+
+// CallGraphResult is an edge list with its coverage.
+type CallGraphResult struct {
+	Edges    []CallEdge        `json:"edges"`
+	Coverage CallGraphCoverage `json:"coverage"`
+}
+
 // CallGraph returns direct call edges in one decoder pass. The previous raw
 // 0xe8 scan assumed a five-byte call and therefore missed the address-size
 // prefixed form; the xref scanner decodes the instruction stream instead.
 func CallGraph(ctx context.Context, artifact *core.Artifact, options CallGraphOptions) ([]CallEdge, error) {
+	result, err := CallGraphDetailed(ctx, artifact, options)
+	if err != nil {
+		return nil, err
+	}
+	return result.Edges, nil
+}
+
+// CallGraphDetailed is CallGraph with coverage. The scan runs without a
+// reference cap: a focused query filters the same decoded table that disasm
+// prints, so a caller late in a large image must not look like a function
+// without calls.
+func CallGraphDetailed(ctx context.Context, artifact *core.Artifact, options CallGraphOptions) (*CallGraphResult, error) {
 	if artifact == nil {
 		return nil, fmt.Errorf("call graph: nil artifact")
 	}
+	limit := options.MaxRefs
+	if limit == 0 {
+		limit = -1
+	}
 	scan, err := xref.Scan(ctx, artifact, xref.Options{
 		Discover: true,
-		MaxRefs:  options.MaxRefs,
+		MaxRefs:  limit,
 	})
 	if err != nil {
 		return nil, err
 	}
 	edges := callEdges(artifact, scan)
+	coverage := CallGraphCoverage{
+		Source: "xref", Functions: len(scan.Boundaries), Refs: len(scan.Refs),
+		Edges: len(edges), Truncated: limit > 0 && len(scan.Refs) >= limit,
+	}
+	result := &CallGraphResult{Edges: edges, Coverage: coverage}
 	if options.All {
-		return edges, nil
+		return result, nil
 	}
 	focus, err := focusAddress(artifact, scan, options.Focus)
 	if err != nil {
 		return nil, err
 	}
 	if focus == 0 {
-		return []CallEdge{}, nil
+		result.Edges = []CallEdge{}
+		return result, nil
 	}
-	return walkCallEdges(edges, focus, options.Depth, options.Reverse), nil
+	result.Edges = walkCallEdges(edges, focus, options.Depth, options.Reverse)
+	return result, nil
 }
 
 // importName drops the version suffix an ELF relocation may carry, so
