@@ -20,6 +20,8 @@ weak-hash
 ### 检测方式
 结构扫描在编译单元内匹配真实调用，而不是注释或字符串字面量。
 显式使用 `usedforsecurity=False` 的非安全用途（缓存键、内部 ID）不告警。
+调用所在函数名带缓存、sprite、指纹、ETag 等语义（例如
+`get_icon_sprite_hash`、`cache_key`）时，也按非安全用途跳过。
 DESC
 	solution: <<<SOLUTION
 ### 修复建议
@@ -40,12 +42,26 @@ def d(x):
 def non_security(x):
     return hashlib.sha1(x, usedforsecurity=False).hexdigest()
 
+def cache_key(x):
+    return hashlib.sha1(x).hexdigest()[:8]
+
+def get_icon_sprite_hash(x):
+    return hashlib.sha1(x).hexdigest()
+
+def content_fingerprint(x):
+    return hashlib.sha1(x).hexdigest()
+
+def hash_filelike(x):
+    return hashlib.sha1(x).hexdigest()
+
 NEG
 )
 
 hashlib.sha1(* as $d) as $call
 // `usedforsecurity=False` 是 CPython 明确声明的非安全用途（缓存键/内部 ID），不告警
-$call?{!have: /,\s*false\s*[,)]/} as $hit
+$call?{!have: /,\s*false\s*[,)]/} as $filtered_call
+// struct IR 看不到行尾注释，只能按调用所属函数名识别缓存键/指纹等非安全用途。
+$filtered_call?{<getFunc><name>?{!have: /(?i)(cache|sprite|fingerprint|etag|file[_-]?digest|content[_-]?hash|hash[_-]?file)/}} as $hit
 alert $hit for {
 	level: "middle",
 	title: "Struct scan: Python hashlib.sha1",

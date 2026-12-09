@@ -33,6 +33,12 @@ fastapi.responses.RedirectResponse(* as $arg,) as $call;
 url_for() as $local;
 flask.url_for() as $local;
 $source + $local as $stop;
+// 同站校验：目标经过 url_has_allowed_host_and_scheme / is_safe_url 检查，或由
+// get_valid_next_url_from_request 这类内部已校验的 helper 返回时，不再视为可控。
+url_has_allowed_host_and_scheme(* as $checked_target,) as $checked_call;
+is_safe_url(* as $checked_target,) as $checked_call;
+get_valid_next_url_from_request(* as $helper_arg,) as $helper_call;
+$checked_target + $checked_call + $helper_call as $stop;
 // Recognize an allowlist that rejects both an unapproved authority and scheme.
 .urlparse()?{<getCallee><name>?{have: /(^|\.)urllib\.parse\.urlparse$/}} as $parsed;
 $parsed<sourceCode(context=6)>?{have: /\bif[ \t]+\w+\.netloc[ \t]+not[ \t]+in[ \t]+\[["'][a-zA-Z0-9.-]+["'](?:[ \t]*,[ \t]*["'][a-zA-Z0-9.-]+["'])*\][ \t]+or[ \t]+\w+\.scheme[ \t]*!=[ \t]*["']https["'][ \t]*:[^\r\n]*\r?\n(?:[^\r\n]*\r?\n){0,3}[ \t]+return\b/}<getPredecessors> as $allowlisted;
@@ -148,5 +154,15 @@ from django.shortcuts import redirect
 def go(request):
     request.GET.get("next")
     return redirect("/account/")
+NEG
+	"safefile://validated_redirect.py": <<<NEG
+from django.shortcuts import redirect
+from django.utils.http import url_has_allowed_host_and_scheme
+
+def go(request):
+    target = request.GET.get("next")
+    if url_has_allowed_host_and_scheme(target, allowed_hosts={request.get_host()}):
+        return redirect(target)
+    return redirect("/")
 NEG
 )
