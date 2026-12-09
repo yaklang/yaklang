@@ -950,3 +950,15 @@ func TestCLIDynamicReachability(t *testing.T) {
 	require.Equal(t, 0, code, errOut)
 	require.NotContains(t, out, "\"name\": \"printf\"", "printf is filtered out")
 }
+
+func TestCLILiftCodeOnly(t *testing.T) {
+	bin := buildCallsFixture(t)
+	code, out, errOut := runCLI("lift", "--raw", "--mode", "source", "--func", "main", "--code-only", bin)
+	require.Equal(t, 0, code, errOut)
+	require.Contains(t, out, "data omitted")
+	require.NotContains(t, out, ", 0x")
+	code, out, errOut = runCLI("lift", "--raw", "--mode", "source", "--func", "main", bin)
+	require.Equal(t, 0, code, errOut)
+	require.Contains(t, out, "0x", "the default render still carries data bytes")
+	require.Greater(t, len(out), 0)
+}
