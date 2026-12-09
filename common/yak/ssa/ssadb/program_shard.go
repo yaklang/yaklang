@@ -826,6 +826,40 @@ func deleteShardedProgram(db *gorm.DB, name string, removeRow bool) (bool, error
 	return true, retireShard(path)
 }
 
+// resetShardedProgramForCompile detaches the shard generation and marks the
+// row compiling in one transaction, then retires the file. The catalog row is
+// the only generation marker a reader can see, so it must never advertise a
+// finished program after the IR file was detached.
+func resetShardedProgramForCompile(db *gorm.DB, name, ref string) error {
+	path, err := managedShardPath(db, ref)
+	if err != nil {
+		return err
+	}
+	err = db.Transaction(func(tx *gorm.DB) error {
+		if err := deleteProgramAuditResult(tx, name); err != nil {
+			return err
+		}
+		result := tx.Model(&IrProgram{}).
+			Where("program_name=? AND ir_db_path=?", name, ref).
+			UpdateColumns(map[string]any{
+				"ir_db_path":    "",
+				"compile_state": string(CompileStateCompiling),
+			})
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return fmt.Errorf("shard generation changed while resetting %q", name)
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	forgetProgramCaches(name)
+	return retireShard(path)
+}
+
 type shardSourceLocation struct{ program, ref string }
 type sourceDirectory struct {
 	byHash, byName map[string]shardSourceLocation
