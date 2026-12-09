@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/yaklang/gorm"
 	"github.com/yaklang/yaklang/common/consts"
+	"github.com/yaklang/yaklang/common/schema"
 )
 
 // TestSSADialectConformance runs the SSA store's dialect-sensitive statements
@@ -37,6 +38,13 @@ func TestSSADialectConformance(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.backend, func(t *testing.T) {
 			dsn := conformanceDSN(t, tt.backend, tt.env)
+			if tt.backend == "postgres" {
+				// The gate must hold on a real server: the version read needs
+				// $1 placeholders there, and a second open must issue no DDL.
+				t.Run("schema_version_reopen", func(t *testing.T) {
+					exercisePostgresSchemaVersionGate(t, dsn)
+				})
+			}
 			db := openConformanceDB(t, dsn)
 			require.Equal(t, tt.dialect, dialectOf(db))
 			runSSAConformance(t, db, tt.backend)
@@ -72,8 +80,58 @@ func openConformanceDB(t *testing.T, dsn string) *gorm.DB {
 	return db
 }
 
+// exercisePostgresSchemaVersionGate proves the gate against a real PostgreSQL
+// server rather than a dialect stub: a fresh schema is migrated once and its
+// version recorded, then a second open reads the row with $1 placeholders and
+// runs no DDL. It works in its own schema, so the shared conformance database
+// keeps its state, and drops the schema afterwards.
+func exercisePostgresSchemaVersionGate(t *testing.T, dsn string) {
+	t.Helper()
+	admin, err := gorm.Open("postgres", dsn)
+	require.NoError(t, err)
+	schemaName := "ssa_reopen_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	quoted := QuoteIdent(admin, schemaName)
+	require.NoError(t, admin.Exec("CREATE SCHEMA "+quoted).Error)
+	t.Cleanup(func() {
+		_ = admin.Exec("DROP SCHEMA IF EXISTS " + quoted + " CASCADE").Error
+		_ = admin.Close()
+	})
+	scoped := dsn
+	if strings.Contains(scoped, "?") {
+		scoped += "&search_path=" + schemaName
+	} else {
+		scoped += "?search_path=" + schemaName
+	}
+
+	first, err := consts.CreateSSAProjectDatabaseRaw(scoped)
+	require.NoError(t, err, "the first open must migrate a fresh PostgreSQL schema")
+	satisfied, err := schema.SchemaVersionSatisfied(first, schema.KEY_SCHEMA_SSA_DATABASE)
+	require.NoError(t, err, "the version read must use the PostgreSQL placeholder form")
+	require.True(t, satisfied, "the first open must record the current version")
+	// A table this build creates is the observable part of AutoMigrate. The
+	// gate skips it, so a dropped table stays missing on the next open.
+	require.NoError(t, first.Exec("DROP TABLE "+QuoteIdent(first, TableIrNamePool)).Error)
+	require.NoError(t, first.Close())
+
+	second, err := consts.CreateSSAProjectDatabaseRaw(scoped)
+	require.NoError(t, err, "the second open must read the version row")
+	t.Cleanup(func() { _ = second.Close() })
+	require.False(t, second.HasTable(TableIrNamePool),
+		"a store at the current version must not run AutoMigrate")
+	satisfied, err = schema.SchemaVersionSatisfied(second, schema.KEY_SCHEMA_SSA_DATABASE)
+	require.NoError(t, err)
+	require.True(t, satisfied)
+}
+
 func runSSAConformance(t *testing.T, db *gorm.DB, backend string) {
 	t.Helper()
+	// The open migrated this store (or found it current) and had to record the
+	// version. A store whose version write failed keeps migrating on every open,
+	// so assert the row here instead of leaving that failure in a log line.
+	satisfied, err := schema.SchemaVersionSatisfied(db, schema.KEY_SCHEMA_SSA_DATABASE)
+	require.NoError(t, err, "%s: read the stored schema version", backend)
+	require.True(t, satisfied, "%s: the open must record the current schema version", backend)
+
 	program := "dialect-conformance-" + uuid.NewString()
 	t.Cleanup(func() {
 		if err := DeleteProgramChecked(db, program); err != nil {
@@ -100,8 +158,12 @@ func runSSAConformance(t *testing.T, db *gorm.DB, backend string) {
 			IndexSpec{Name: "idx_ir_codes_program_opcode_code", Table: TableIrCodes},
 			IndexSpec{Name: irConstPoolProgramIDIndex, Table: TableIrConstPool},
 			IndexSpec{Name: irConstPoolSizeIndex, Table: TableIrConstPool},
-			IndexSpec{Name: irCodeConstIDIndex, Table: TableIrCodes},
 		)
+		// The legacy const lookup is a partial index. MySQL and DM reject that
+		// DDL and ensureIrConstIndexes skips it there by design.
+		if indexDialectFor(db).SupportsPartialIndex() {
+			indexSpecs = append(indexSpecs, IndexSpec{Name: irCodeConstIDIndex, Table: TableIrCodes})
+		}
 	}
 	for _, spec := range append(indexSpecs, irSearchIndexes()...) {
 		require.True(t, hasNamedIndex(db, spec.Table, spec.Name),

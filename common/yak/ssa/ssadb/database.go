@@ -348,6 +348,8 @@ func isMissingTableError(err error) bool {
 		return true
 	case strings.Contains(message, "table") && strings.Contains(message, "doesn't exist"): // MySQL text form
 		return true
+	case strings.Contains(message, "error -2106"): // DM invalid table or view name
+		return true
 	default:
 		return false
 	}
