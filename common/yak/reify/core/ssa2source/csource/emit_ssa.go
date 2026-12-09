@@ -321,7 +321,12 @@ func (e *ssaEmitter) header() {
 	e.out.WriteString("long labs(long);\n")
 	e.out.WriteString("long long llabs(long long);\n")
 	e.out.WriteString("#include <string.h>\n")
-	e.out.WriteString("extern void __stack_chk_fail(void);\n\n")
+	e.out.WriteString("extern void __stack_chk_fail(void);\n")
+	// Segment-relative accesses read a thread or processor base this
+	// translation unit does not own. The arrays keep the displacement
+	// visible as an offset from a named base instead of an absolute address.
+	e.out.WriteString("static uint8_t __reify_tls[65536] __attribute__((unused));\n")
+	e.out.WriteString("static uint8_t __reify_gs[65536] __attribute__((unused));\n\n")
 	for _, name := range e.model.Order {
 		e.structDef(e.model.Structs[name])
 	}
@@ -1591,6 +1596,9 @@ func (e *ssaEmitter) constantExpression(constant *ssa.ConstInst) string {
 		}
 		return "0"
 	case string:
+		if expr, ok := tlsBaseExpression(value); ok {
+			return expr
+		}
 		if strings.HasPrefix(value, "load:") {
 			if effect := e.loadResultByMarker(constant.GetId()); effect != nil && effect.Result != nil {
 				return e.valueName(effect.Result.GetId())
@@ -1629,6 +1637,20 @@ func (e *ssaEmitter) constantExpression(constant *ssa.ConstInst) string {
 		return strconv.FormatFloat(value, 'g', -1, 64)
 	}
 	return "0"
+}
+
+// tlsBaseExpression names a segment base the lifter recorded. The generated
+// program has no thread pointer of its own, so the base is a zeroed array and
+// the lowir offset is the displacement into it.
+func tlsBaseExpression(name string) (string, bool) {
+	switch name {
+	case core.TLSBaseIntrinsic, "x86.segment.fs":
+		return "(uint64_t)(uintptr_t)__reify_tls", true
+	case "x86.segment.gs":
+		return "(uint64_t)(uintptr_t)__reify_gs", true
+	default:
+		return "", false
+	}
 }
 
 func (e *ssaEmitter) integerExpression(value uint64, constant *ssa.ConstInst) string {

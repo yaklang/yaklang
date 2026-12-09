@@ -1462,6 +1462,21 @@ func (c *converter) emitIntrinsic(instruction core.Instruction) {
 			return
 		}
 	}
+	// A segment base is not an integer. Keep its name as a symbolic marker and
+	// add the lowir offset, so the renderer can print the segment base instead
+	// of the string length an opaque string-to-number cast would produce.
+	if name == core.TLSBaseIntrinsic || strings.HasPrefix(name, "x86.segment.") {
+		var marker ssa.Value = c.newConstant(name, c.typeFor(instruction.Results[0].Type))
+		if len(instruction.Operands) >= 2 && instruction.Operands[1].Kind == core.OperandValue {
+			if offset := c.operandValue(instruction.Operands[1]); offset != nil {
+				if sum := c.builder.EmitBinOp(ssa.OpAdd, marker, offset); sum != nil {
+					marker = sum
+				}
+			}
+		}
+		c.setResult(instruction, marker)
+		return
+	}
 	if lowered, ok := c.lowerIntrinsic(name, instruction); ok {
 		keepType := lowered.GetType()
 		c.setResult(instruction, lowered)
