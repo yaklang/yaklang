@@ -33,7 +33,11 @@ func TrimInternalCalls(program *ssa.Program) int {
 			return
 		}
 		arity, ok := arities[name]
-		if !ok {
+		if !ok || arity <= 0 {
+			// A callee with no used prefix parameter has no reliable arity.
+			// The recovered C signature may still declare parameters and the
+			// emitter maps the observed arguments onto it; trimming them to
+			// zero would replace real arguments with padding.
 			return
 		}
 		limit := arity
