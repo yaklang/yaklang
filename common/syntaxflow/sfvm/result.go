@@ -118,6 +118,36 @@ func NewSFResult(rule *schema.SyntaxFlowRule, config *Config) *SFFrameResult {
 	}
 }
 
+// DetachedCopy returns a result that keeps only what a finished rule still has
+// to answer after its risks were streamed: the alert symbols under their own
+// names. It drops the query config, the rule, the full symbol table and the
+// unnamed values, so the copy no longer pins the frame, the program or the fed
+// values that produced them.
+func (s *SFFrameResult) DetachedCopy() *SFFrameResult {
+	if s == nil {
+		return nil
+	}
+	alerts := utils.NewSafeMap[Values]()
+	names := make(map[string]struct{})
+	if s.AlertSymbolTable != nil {
+		s.AlertSymbolTable.ForEach(func(name string, vs Values) bool {
+			alerts.Set(name, vs)
+			names[name] = struct{}{}
+			return true
+		})
+	}
+	symbols := omap.NewEmptyOrderedMap[string, Values]()
+	if s.SymbolTable != nil {
+		s.SymbolTable.ForEach(func(name string, vs Values) bool {
+			if _, ok := names[name]; ok {
+				symbols.Set(name, vs)
+			}
+			return true
+		})
+	}
+	return &SFFrameResult{SymbolTable: symbols, AlertSymbolTable: alerts}
+}
+
 // NewSFFrameResultAccumulator creates an independent merge target from seed.
 // Source-mode execution runs one rule in bounded hit batches against the same
 // frame; the frame flushes between batches, so the seed cannot be retained as

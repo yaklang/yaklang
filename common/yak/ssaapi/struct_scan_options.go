@@ -66,6 +66,17 @@ func WithStructRuleRaw(raw string) ssaconfig.Option {
 	})(raw)
 }
 
+// WithStructResultsRetained keeps the symbol table of every struct-scan result
+// this compile stores. A result callback that reads variables (not only their
+// counts) needs them; without this flag stored results are detached per unit so
+// a large project does not keep one execution graph per rule and unit alive
+// until the compile ends.
+func WithStructResultsRetained(retain bool) ssaconfig.Option {
+	return ssaconfig.SetOption("ssa_compile/struct_results_retained", func(c *Config, v bool) {
+		c.ensureStructScan().retainResults = v
+	})(retain)
+}
+
 func WithStructRuleCallback(cb func(*schema.SSARisk)) ssaconfig.Option {
 	return ssaconfig.SetOption("ssa_compile/struct_rule_callback", func(c *Config, v func(*schema.SSARisk)) {
 		c.ensureStructScan().riskCB = v
