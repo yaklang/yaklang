@@ -167,3 +167,42 @@ func TestManageAIWorkSpaceClearsRetiredDefaultContext(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, created.ID, stored.WorkSpaceID)
 }
+
+func TestManageAIWorkSpaceNotifiesClientAfterCommit(t *testing.T) {
+	db := newAIWorkSpaceMonitorTestDB(t)
+	require.NoError(t, db.AutoMigrate(&schema.AISession{}).Error)
+	require.NoError(t, db.Create(&schema.AISession{SessionID: "workspace-client"}).Error)
+	events := make(chan *schema.AiOutputEvent, 8)
+	cfg := NewTestConfig(context.Background(), WithPersistentSessionId("workspace-client"),
+		WithAIWorkSpaceMonitorDB(func() *gorm.DB { return db }),
+		WithAIWorkSpaceSessionDB(func() *gorm.DB { return db }),
+		WithEventHandler(func(event *schema.AiOutputEvent) {
+			if event.NodeId == "ai_workspace_changed" {
+				events <- event
+			}
+		}))
+	workspace, err := cfg.ManageAIWorkSpace("create", "client-workspace", []string{"/z", "/a"})
+	require.NoError(t, err)
+	assertEvent := func(want []string) {
+		t.Helper()
+		select {
+		case event := <-events:
+			require.JSONEq(t, `{"session_id":"workspace-client"}`, string(event.Content))
+			meta, err := yakit.GetAISessionMetaBySessionID(db, "workspace-client")
+			require.NoError(t, err)
+			require.Equal(t, workspace.ID, meta.WorkSpaceID)
+			stored, err := yakit.GetAIWorkSpaceByID(db, workspace.ID)
+			require.NoError(t, err)
+			require.Equal(t, want, stored.GetDirectories())
+		case <-time.After(2 * time.Second):
+			t.Fatal("workspace change notification missing")
+		}
+	}
+	assertEvent([]string{"/z", "/a"})
+	_, err = cfg.ManageAIWorkSpace("update", "", []string{})
+	require.NoError(t, err)
+	assertEvent([]string{})
+	_, err = cfg.ManageAIWorkSpace("update", "", []string{})
+	require.NoError(t, err)
+	require.Empty(t, events, "no-op updates should not notify")
+}

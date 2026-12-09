@@ -178,7 +178,15 @@ func (c *Config) refreshAIWorkSpaceFromDB(dbProvider func() *gorm.DB) {
 // session already has a durable runtime row. Before that row exists, normal
 // session initialization persists the current Timeline including the mutation.
 func (c *Config) saveAIWorkSpaceTimeline() {
-	if c == nil || c.Timeline == nil || c.PersistentSessionId == "" || c.DatabaseRecordID == 0 {
+	if c == nil || c.Timeline == nil || c.PersistentSessionId == "" {
+		return
+	}
+	// This is an invalidation hint, not another source of workspace state. The
+	// client reloads the committed session binding and ordered directory list.
+	if emitter := c.GetEmitter(); emitter != nil {
+		emitter.EmitStructured("ai_workspace_changed", map[string]any{"session_id": c.PersistentSessionId})
+	}
+	if c.DatabaseRecordID == 0 {
 		return
 	}
 	db := c.GetDB()
