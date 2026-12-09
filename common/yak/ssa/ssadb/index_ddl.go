@@ -102,6 +102,20 @@ func irIndexSpecs() []IndexSpec {
 	}
 }
 
+// EnsureIrTypeIndexesForTest installs the type conflict target on a bare test
+// database that migrated IrType directly. The ssa package's persistence tests
+// build that minimal schema instead of opening a full store, so the helper has
+// to stay exported; it installs only the key those writes upsert on.
+func EnsureIrTypeIndexesForTest(db *gorm.DB) error {
+	return EnsureIndex(db, IndexSpec{
+		Name:     irTypeUniqueIndex,
+		Table:    TableIrTypes,
+		Columns:  []string{"program_name", "type_id"},
+		Unique:   true,
+		Required: true,
+	})
+}
+
 // ensureIRIndexes installs every IR index. A missing required key is reported
 // through ErrRequiredSchemaPatch: the store cannot serve writes without it, so
 // the open fails instead of breaking late inside a compile. Duplicate rows that
