@@ -317,3 +317,11 @@ func TestCodeAddressOnlyMasksARM(t *testing.T) {
 		}
 	}
 }
+
+func TestAnnotateBranchOwners(t *testing.T) {
+	boundaries := []core.FunctionBoundary{{Address: 0x1000, Size: 0x100, Name: "sub_0x1000"}}
+	diagnostics := annotateBranchOwners([]core.Diagnostic{{Code: "branch-target-outside-region", Message: "control transfer at 0x100a targets 0x1040 outside the decoded region"}}, boundaries)
+	if len(diagnostics) != 1 || !strings.Contains(diagnostics[0].Message, "owner=sub_0x1000") {
+		t.Fatalf("diagnostics=%+v", diagnostics)
+	}
+}
