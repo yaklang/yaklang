@@ -40,9 +40,29 @@ import (
 // the rest belongs to planning and IR. Bytes over the limit go to the
 // preparation's private directory instead of failing the compile.
 func defaultPrepareMemoryLimit() int64 {
-	limit := memorybudget.Usable() / 2
+	limit := prepareSourceCacheLimit(memorybudget.Usable() / 2)
 	if limit < 256<<20 {
 		limit = 256 << 20
+	}
+	return limit
+}
+
+// prepareCacheMemoryLimitDefault caps the prepared-source cache. Preparation
+// peaks early and the cache is closed once compilation starts, so a cache sized
+// from the compile heap budget (half of usable RAM) only inflated the peak.
+// YAK_SSA_PREPARE_CACHE_LIMIT overrides the cap with a byte size.
+const prepareCacheMemoryLimitDefault = int64(512) << 20
+
+// prepareSourceCacheLimit bounds the bytes retained for prepared sources. The
+// compile memory limit is a heap budget, not a source-cache budget.
+func prepareSourceCacheLimit(limit int64) int64 {
+	if raw := strings.TrimSpace(os.Getenv("YAK_SSA_PREPARE_CACHE_LIMIT")); raw != "" {
+		if parsed, err := utils.ToBytes(raw); err == nil && parsed > 0 {
+			return int64(parsed)
+		}
+	}
+	if limit <= 0 || limit > prepareCacheMemoryLimitDefault {
+		return prepareCacheMemoryLimitDefault
 	}
 	return limit
 }
@@ -655,7 +675,7 @@ func (s *SSABuilder) PrepareProject(fsys fi.FileSystem, opts ssa.ProjectPrepareO
 	if fsys == nil {
 		return nil, utils.Errorf("prepare java project: nil filesystem")
 	}
-	sources := newPreparedSources(s, opts.MemoryLimit, "")
+	sources := newPreparedSources(s, prepareSourceCacheLimit(opts.MemoryLimit), "")
 	timings := sources.prepare(fsys, opts)
 	sources.mu.Lock()
 	sources.timings = timings
