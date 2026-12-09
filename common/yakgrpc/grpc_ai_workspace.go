@@ -13,6 +13,9 @@ import (
 const aiWorkSpaceTableName = "ai_workspaces_v1"
 
 func (s *Server) CreateAIWorkSpace(ctx context.Context, req *ypb.AIWorkSpace) (*ypb.DbOperateMessage, error) {
+	if err := yakit.MigrateAIWorkSpaceDefaults(s.GetProfileDatabase(), s.GetProjectDatabase()); err != nil {
+		return nil, err
+	}
 	workspace := schema.GRPC2AIWorkSpace(req)
 	if err := yakit.CreateAIWorkSpace(s.GetProfileDatabase(), workspace); err != nil {
 		return nil, err
@@ -26,6 +29,9 @@ func (s *Server) CreateAIWorkSpace(ctx context.Context, req *ypb.AIWorkSpace) (*
 }
 
 func (s *Server) UpdateAIWorkSpace(ctx context.Context, req *ypb.AIWorkSpace) (*ypb.DbOperateMessage, error) {
+	if err := yakit.MigrateAIWorkSpaceDefaults(s.GetProfileDatabase(), s.GetProjectDatabase()); err != nil {
+		return nil, err
+	}
 	if req.GetId() <= 0 {
 		return nil, utils.Error("AI workspace id is required")
 	}
@@ -45,6 +51,9 @@ func (s *Server) UpdateAIWorkSpace(ctx context.Context, req *ypb.AIWorkSpace) (*
 }
 
 func (s *Server) DeleteAIWorkSpace(ctx context.Context, req *ypb.DeleteAIWorkSpaceRequest) (*ypb.DbOperateMessage, error) {
+	if err := yakit.MigrateAIWorkSpaceDefaults(s.GetProfileDatabase(), s.GetProjectDatabase()); err != nil {
+		return nil, err
+	}
 	workspaceIDs, err := yakit.QueryAIWorkSpaceIDsForDelete(s.GetProfileDatabase(), req.GetFilter())
 	if err != nil {
 		return nil, err
@@ -61,6 +70,15 @@ func (s *Server) DeleteAIWorkSpace(ctx context.Context, req *ypb.DeleteAIWorkSpa
 		}
 	}
 
+	// Detach first: if the project write fails, keep the workspace so the
+	// original delete filter can be retried without leaving dangling bindings.
+	if req.GetKeepAISessions() && len(workspaceIDs) > 0 {
+		if err := s.GetProjectDatabase().Model(&schema.AISession{}).
+			Where("work_space_id IN (?)", workspaceIDs).UpdateColumn("work_space_id", 0).Error; err != nil {
+			return nil, err
+		}
+		schema.NotifyAIWorkSpaceBindingChanged()
+	}
 	count, err := yakit.DeleteAIWorkSpaceByIDs(s.GetProfileDatabase(), workspaceIDs)
 	if err != nil {
 		return nil, err
@@ -73,6 +91,9 @@ func (s *Server) DeleteAIWorkSpace(ctx context.Context, req *ypb.DeleteAIWorkSpa
 }
 
 func (s *Server) QueryAIWorkSpace(ctx context.Context, req *ypb.QueryAIWorkSpaceRequest) (*ypb.QueryAIWorkSpaceResponse, error) {
+	if err := yakit.MigrateAIWorkSpaceDefaults(s.GetProfileDatabase(), s.GetProjectDatabase()); err != nil {
+		return nil, err
+	}
 	paging, data, err := yakit.QueryAIWorkSpace(s.GetProfileDatabase(), req.GetFilter(), req.GetPagination())
 	if err != nil {
 		return nil, err

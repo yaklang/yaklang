@@ -5,8 +5,6 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/yaklang/yaklang/common/consts"
-
 	"github.com/yaklang/gorm"
 	"github.com/yaklang/yaklang/common/log"
 	"github.com/yaklang/yaklang/common/schema"
@@ -17,8 +15,7 @@ import (
 
 // normalizeAIWorkSpaceInput trims user input and normalizes every directory to
 // an absolute path. Directories are only agent hints, so they do not need to
-// exist yet, but at least one non-empty path is required and duplicates are
-// removed while preserving the caller's order.
+// exist yet. Empty lists are valid; duplicates are removed without reordering.
 func normalizeAIWorkSpaceInput(workspace *schema.AIWorkSpace) error {
 	if workspace == nil {
 		return utils.Error("AI workspace is nil")
@@ -49,8 +46,10 @@ func normalizeAIWorkSpaceInput(workspace *schema.AIWorkSpace) error {
 		seen[directory] = struct{}{}
 		directories = append(directories, directory)
 	}
-	if len(directories) == 0 {
-		return utils.Error("at least one AI workspace directory is required")
+	if len(directories) > 0 {
+		if info, err := os.Stat(directories[0]); err == nil && !info.IsDir() {
+			return utils.Error("the first AI workspace path must be a directory, not a file")
+		}
 	}
 	workspace.SetDirectories(directories)
 	return nil
@@ -133,8 +132,7 @@ func FilterAIWorkSpace(db *gorm.DB, filter *ypb.AIWorkSpaceFilter) *gorm.DB {
 	return db
 }
 
-// QueryAIWorkSpaceIDsForDelete resolves a delete filter to workspace ids and
-// rejects filters that match the reserved default workspace.
+// QueryAIWorkSpaceIDsForDelete resolves a delete filter to workspace ids.
 func QueryAIWorkSpaceIDsForDelete(db *gorm.DB, filter *ypb.AIWorkSpaceFilter) ([]int64, error) {
 	if db == nil {
 		return nil, utils.Error("database is nil")
@@ -147,32 +145,18 @@ func QueryAIWorkSpaceIDsForDelete(db *gorm.DB, filter *ypb.AIWorkSpaceFilter) ([
 
 	ids := make([]int64, 0, len(workspaces))
 	for _, workspace := range workspaces {
-		if workspace.Name == DefaultAIWorkSpaceName {
-			return nil, utils.Errorf("AI workspace %q is the default workspace and cannot be deleted", workspace.Name)
-		}
 		ids = append(ids, int64(workspace.ID))
 	}
 	return ids, nil
 }
 
-// DeleteAIWorkSpaceByIDs hard-deletes the given workspace rows. The default
-// workspace is always protected, even if the caller resolved ids earlier.
+// DeleteAIWorkSpaceByIDs hard-deletes the given workspace rows, never disk files.
 func DeleteAIWorkSpaceByIDs(db *gorm.DB, ids []int64) (int64, error) {
 	if db == nil {
 		return 0, utils.Error("database is nil")
 	}
 	if len(ids) == 0 {
 		return 0, nil
-	}
-
-	var defaultCount int64
-	if err := db.Model(&schema.AIWorkSpace{}).
-		Where("id IN (?) AND name = ?", ids, DefaultAIWorkSpaceName).
-		Count(&defaultCount).Error; err != nil {
-		return 0, utils.Errorf("validate AI workspace delete failed: %s", err)
-	}
-	if defaultCount > 0 {
-		return 0, utils.Errorf("AI workspace %q is the default workspace and cannot be deleted", DefaultAIWorkSpaceName)
 	}
 
 	result := db.Unscoped().Where("id IN (?)", ids).Delete(&schema.AIWorkSpace{})
@@ -229,7 +213,7 @@ func GetAIWorkSpaceByID(db *gorm.DB, id int64) (*schema.AIWorkSpace, error) {
 	return &workspace, nil
 }
 
-// CreateAISessionWorkSpace creates a dedicated workspace for an unbound/default
+// CreateAISessionWorkSpace creates a dedicated workspace for an unbound
 // session. Ordinary start/attach requests still cannot replace an existing
 // binding. The compare-and-swap prevents concurrent requests from moving the
 // same session twice. Profile and project data live in separate databases, so
@@ -237,9 +221,6 @@ func GetAIWorkSpaceByID(db *gorm.DB, id int64) (*schema.AIWorkSpace, error) {
 func CreateAISessionWorkSpace(projectDB, profileDB *gorm.DB, sessionID string, expectedID int64, workspace *schema.AIWorkSpace) error {
 	if projectDB == nil || profileDB == nil {
 		return utils.Error("session and workspace databases are required")
-	}
-	if workspace != nil && strings.TrimSpace(workspace.Name) == DefaultAIWorkSpaceName {
-		return utils.Error("the default workspace name is reserved; choose a dedicated workspace name")
 	}
 	meta, err := GetAISessionMetaBySessionID(projectDB, sessionID)
 	if err != nil {
@@ -249,13 +230,7 @@ func CreateAISessionWorkSpace(projectDB, profileDB *gorm.DB, sessionID string, e
 		return utils.Error("session workspace binding changed; reload before creating a workspace")
 	}
 	if expectedID > 0 {
-		current, err := GetAIWorkSpaceByID(profileDB, expectedID)
-		if err != nil {
-			return err
-		}
-		if current.Name != DefaultAIWorkSpaceName {
-			return utils.Error("session already has a dedicated workspace; update it instead")
-		}
+		return utils.Error("session already has a workspace; update it instead")
 	}
 	if err := CreateAIWorkSpace(profileDB, workspace); err != nil {
 		return err
@@ -277,100 +252,20 @@ func CreateAISessionWorkSpace(projectDB, profileDB *gorm.DB, sessionID string, e
 	return utils.Errorf("bind workspace failed: %w", bindErr)
 }
 
-const (
-	// DefaultAIWorkSpaceName is reserved for the session-wide fallback workspace.
-	DefaultAIWorkSpaceName = "default"
-	// DefaultAIWorkSpaceDirName is created below the Yak home directory.
-	DefaultAIWorkSpaceDirName = "memfit-work-space"
-)
-
-// EnsureDefaultAIWorkSpace creates the process default workspace on first use.
-// Existing rows are returned unchanged so user edits to the default workspace
-// survive future session starts.
-func EnsureDefaultAIWorkSpace(db *gorm.DB) (*schema.AIWorkSpace, error) {
-	directory := filepath.Join(consts.GetDefaultYakitBaseDir(), DefaultAIWorkSpaceDirName)
-	if err := os.MkdirAll(directory, 0o755); err != nil {
-		// The workspace is still a valid prompt hint even if directory creation
-		// fails; tools can report the real filesystem error later.
-		_ = err
-	}
-	return ensureAIWorkSpace(db, DefaultAIWorkSpaceName, []string{directory})
-}
-
-// ResolveAISessionWorkSpaceID returns the workspace a session must run in.
-// The workspace is a session field: an existing session always resolves from
-// its durable binding (or the default when the row predates the binding), and
-// only a brand-new session may use the requested id. Callers persist the result
-// with CreateOrUpdateAISessionMetaOnStart. A profile DB failure only logs; it
-// must never block a session from running.
-func ResolveAISessionWorkSpaceID(projectDB, profileDB *gorm.DB, sessionID string, requested int64) int64 {
+// ResolveAISessionWorkSpaceID preserves the durable binding, including zero.
+// Only new sessions accept a workspace from start params. Zero means unbound;
+// this resolver never creates workspace rows or directories.
+func ResolveAISessionWorkSpaceID(projectDB *gorm.DB, sessionID string, requested int64) int64 {
 	sessionID = strings.TrimSpace(sessionID)
 	if projectDB != nil && sessionID != "" {
 		meta, err := GetAISessionMetaBySessionID(projectDB, sessionID)
 		switch {
-		case err == nil && meta.WorkSpaceID > 0:
-			return meta.WorkSpaceID
 		case err == nil:
-			// The session already exists, so this is not a create: start params
-			// cannot pick a workspace anymore. Bind the default instead.
-			return ensureDefaultAIWorkSpaceID(profileDB)
+			return max(meta.WorkSpaceID, 0)
 		case !gorm.IsRecordNotFoundError(err):
 			log.Warnf("load AI session workspace binding failed for %s: %v", sessionID, err)
+			return 0
 		}
 	}
-	if requested > 0 {
-		return requested
-	}
-	return ensureDefaultAIWorkSpaceID(profileDB)
-}
-
-func ensureDefaultAIWorkSpaceID(profileDB *gorm.DB) int64 {
-	if profileDB == nil {
-		profileDB = consts.GetGormProfileDatabase()
-	}
-	if profileDB == nil {
-		return 0
-	}
-	workspace, err := EnsureDefaultAIWorkSpace(profileDB)
-	if err != nil {
-		log.Warnf("ensure default AI workspace failed: %v", err)
-		return 0
-	}
-	return int64(workspace.ID)
-}
-
-// ensureAIWorkSpace returns the named workspace, creating it with the supplied
-// directories when absent. Name uniqueness is enforced by both the DB index and
-// the retry path, so concurrent session starts converge on one row.
-func ensureAIWorkSpace(db *gorm.DB, name string, directories []string) (*schema.AIWorkSpace, error) {
-	if db == nil {
-		return nil, utils.Error("database is nil")
-	}
-	name = strings.TrimSpace(name)
-	if name == "" {
-		return nil, utils.Error("AI workspace name is required")
-	}
-	workspace := &schema.AIWorkSpace{Name: name}
-	workspace.SetDirectories(directories)
-	if err := normalizeAIWorkSpaceInput(workspace); err != nil {
-		return nil, err
-	}
-
-	var existing schema.AIWorkSpace
-	err := db.Where("name = ?", workspace.Name).First(&existing).Error
-	if err == nil {
-		return &existing, nil
-	}
-	if !gorm.IsRecordNotFoundError(err) {
-		return nil, utils.Errorf("get AI workspace by name failed: %w", err)
-	}
-	if err := db.Create(workspace).Error; err != nil {
-		// A concurrent session may have won the unique-name race.
-		var raced schema.AIWorkSpace
-		if retryErr := db.Where("name = ?", workspace.Name).First(&raced).Error; retryErr == nil {
-			return &raced, nil
-		}
-		return nil, utils.Errorf("create default AI workspace failed: %w", err)
-	}
-	return workspace, nil
+	return max(requested, 0)
 }

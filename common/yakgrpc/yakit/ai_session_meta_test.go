@@ -375,35 +375,28 @@ func TestResolveAISessionWorkSpaceID(t *testing.T) {
 	require.NoError(t, err)
 
 	// The durable binding always wins over a requested id.
-	require.EqualValues(t, 11, ResolveAISessionWorkSpaceID(db, nil, sessionID, 22))
+	require.EqualValues(t, 11, ResolveAISessionWorkSpaceID(db, sessionID, 22))
 
 	// A brand-new session (no row yet) may use the requested id.
 	fresh := "ws-resolve-fresh-" + uuid.NewString()
-	require.EqualValues(t, 22, ResolveAISessionWorkSpaceID(db, nil, fresh, 22))
+	require.EqualValues(t, 22, ResolveAISessionWorkSpaceID(db, fresh, 22))
 }
 
-func TestResolveAISessionWorkSpaceIDBindsDefaultForExistingSessions(t *testing.T) {
+func TestResolveAISessionWorkSpaceIDKeepsExistingSessionsUnbound(t *testing.T) {
 	db, err := utils.CreateTempTestDatabaseInMemory()
 	require.NoError(t, err)
 	require.NoError(t, db.AutoMigrate(&schema.AISession{}).Error)
 
-	profileDB, err := utils.CreateTempTestDatabaseInMemory()
-	require.NoError(t, err)
-	require.NoError(t, profileDB.AutoMigrate(&schema.AIWorkSpace{}).Error)
-	defaultWorkSpace, err := EnsureDefaultAIWorkSpace(profileDB)
-	require.NoError(t, err)
-
-	// Existing session rows without a binding (created before the session ran,
-	// or before workspace support existed) bind the default at next start. Start
-	// params only select a workspace for a session that does not exist yet.
+	// Start params cannot promote an existing session; explicit management must.
 	existing := "ws-resolve-existing-" + uuid.NewString()
 	_, err = CreateOrUpdateAISessionMetaOnStart(db, existing, &ypb.AIStartParams{}, time.Now())
 	require.NoError(t, err)
-	require.EqualValues(t, defaultWorkSpace.ID, ResolveAISessionWorkSpaceID(db, profileDB, existing, 22))
+	require.Zero(t, ResolveAISessionWorkSpaceID(db, existing, 22))
+	require.Zero(t, ResolveAISessionWorkSpaceID(db, "new-unbound", 0))
 
 	// A requested id still wins for a session that does not exist yet.
 	fresh := "ws-resolve-existing-fresh-" + uuid.NewString()
-	require.EqualValues(t, 22, ResolveAISessionWorkSpaceID(db, profileDB, fresh, 22))
+	require.EqualValues(t, 22, ResolveAISessionWorkSpaceID(db, fresh, 22))
 }
 
 func TestOverlayAISessionStartParams(t *testing.T) {

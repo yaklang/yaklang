@@ -25,6 +25,9 @@ func defaultAISessionPaging() *ypb.Paging {
 }
 
 func (s *Server) QueryAISession(ctx context.Context, req *ypb.QueryAISessionRequest) (*ypb.QueryAISessionResponse, error) {
+	if err := yakit.MigrateAIWorkSpaceDefaults(s.GetProfileDatabase(), s.GetProjectDatabase()); err != nil {
+		return nil, err
+	}
 	if req == nil {
 		req = &ypb.QueryAISessionRequest{}
 	}
@@ -195,6 +198,9 @@ func (s *Server) UpdateAISessionIMMeta(ctx context.Context, req *ypb.UpdateAISes
 func (s *Server) DeleteAISession(ctx context.Context, req *ypb.DeleteAISessionRequest) (*ypb.DbOperateMessage, error) {
 	if req == nil {
 		return nil, utils.Errorf("request is nil")
+	}
+	if err := yakit.MigrateAIWorkSpaceDefaults(s.GetProfileDatabase(), s.GetProjectDatabase()); err != nil {
+		return nil, err
 	}
 
 	filter := req.GetFilter()

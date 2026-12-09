@@ -10,6 +10,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/google/uuid"
 	"github.com/yaklang/yaklang/common/ai/aid/aimem"
 	"github.com/yaklang/yaklang/common/ai/aid/aitool"
 	"github.com/yaklang/yaklang/common/consts"
@@ -552,11 +553,7 @@ func (r *ReAct) ensureWorkDirectory(userInput string) {
 
 	trimmedInput := strings.TrimSpace(userInput)
 
-	shortUuid := cfg.GetRuntimeId()
-	if len(shortUuid) > 5 {
-		shortUuid = shortUuid[:5]
-	}
-	dateStr := time.Now().Format("20060102")
+	dateStr := time.Now().Format("2006-01-02")
 
 	var folderName string
 	var sessionTitle string
@@ -622,19 +619,19 @@ func (r *ReAct) ensureWorkDirectory(userInput string) {
 		}
 	}
 
-	// build the final directory name: {dbId}_{semanticOrSession}_{date}_{shortUuid}
+	// Each session gets its own directory beneath the date bucket. Existing
+	// sessions reuse their persisted path, including the older flat layout.
 	if folderName == "" {
 		folderName = "session"
 	}
-	dirName := fmt.Sprintf("%d_%s_%s_%s",
+	dirName := fmt.Sprintf("%d_%s_%s",
 		cfg.DatabaseRecordID,
 		folderName,
-		dateStr,
-		shortUuid,
+		uuid.NewString(),
 	)
 
 	// create the directory
-	dirPath := consts.TempAIDir(dirName)
+	dirPath := consts.TempAIDir(dateStr, dirName)
 	cfg.SetWorkDir(dirPath)
 	// Also set Workdir (capital W) so ConvertConfigToOptions can propagate it
 	// to child configs (Coordinator, P&E sub-invokers, forge executions).

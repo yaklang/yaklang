@@ -109,10 +109,9 @@ func TestReActSessionRuntimeProvidesProfileDBToWorkspaceMonitor(t *testing.T) {
 	})
 }
 
-// TestReActSessionRuntimeBindsDefaultWorkSpaceOnStart verifies that a session
-// started without a WorkSpaceId is bound to the default workspace immediately
-// and that the binding is stored in its own column.
-func TestReActSessionRuntimeBindsDefaultWorkSpaceOnStart(t *testing.T) {
+// TestReActSessionRuntimeKeepsWorkSpaceUnboundOnStart verifies that a session
+// started without a WorkSpaceId stays unbound without creating profile rows.
+func TestReActSessionRuntimeKeepsWorkSpaceUnboundOnStart(t *testing.T) {
 	projectDB, err := consts.CreateProjectDatabase(filepath.Join(t.TempDir(), "ws-default-project.db"))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = projectDB.Close() })
@@ -127,7 +126,7 @@ func TestReActSessionRuntimeBindsDefaultWorkSpaceOnStart(t *testing.T) {
 	runtime := New(func() *gorm.DB { return projectDB }, WithProfileDatabase(func() *gorm.DB { return profileDB })).(*reActSessionRuntime)
 	options := aiWorkSpaceTestReActOptions()
 
-	sessionID := "runtime-default-workspace-" + uuid.NewString()
+	sessionID := "runtime-unbound-workspace-" + uuid.NewString()
 	connection, err := runtime.connectWithOptions(ctx, ConnectRequest{StartParams: &ypb.AIStartParams{
 		TimelineSessionID:    sessionID,
 		DisableAISearchForge: true,
@@ -136,21 +135,22 @@ func TestReActSessionRuntimeBindsDefaultWorkSpaceOnStart(t *testing.T) {
 	t.Cleanup(func() { _ = connection.Close() })
 
 	cfg := connection.(*reActConnection).react.GetConfig().(*aicommon.Config)
-	defaultID := cfg.AIWorkSpaceID
-	require.Greater(t, defaultID, int64(0), "a session without a workspace must fall back to the default workspace")
+	workspaceID := cfg.GetAIWorkSpaceID()
+	require.Zero(t, workspaceID)
 
 	meta, err := yakit.GetAISessionMetaBySessionID(projectDB, sessionID)
 	require.NoError(t, err)
-	require.EqualValues(t, defaultID, meta.WorkSpaceID,
-		"the resolved default workspace must be persisted in the session column")
+	require.EqualValues(t, workspaceID, meta.WorkSpaceID,
+		"the unbound state must be persisted in the session column")
 
 	params, err := yakit.GetAISessionMetaStartParamsBySessionID(projectDB, sessionID)
 	require.NoError(t, err)
 	require.Zero(t, params.GetWorkSpaceId(), "start_params must not duplicate the workspace binding")
 
-	var workspace schema.AIWorkSpace
-	require.NoError(t, profileDB.Where("id = ?", defaultID).First(&workspace).Error)
-	require.Equal(t, yakit.DefaultAIWorkSpaceName, workspace.Name)
+	var count int64
+	require.NoError(t, profileDB.Model(&schema.AIWorkSpace{}).Count(&count).Error)
+	require.Zero(t, count)
+	require.Nil(t, cfg.Timeline.CurrentAIWorkSpaceSnapshot())
 }
 
 func TestReActSessionRuntimeCreatesDedicatedWorkSpaceAndReconnects(t *testing.T) {
@@ -170,18 +170,18 @@ func TestReActSessionRuntimeCreatesDedicatedWorkSpaceAndReconnects(t *testing.T)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = connection.Close() })
 	cfg := connection.(*reActConnection).react.GetConfig().(*aicommon.Config)
-	defaultID := cfg.GetAIWorkSpaceID()
+	require.Zero(t, cfg.GetAIWorkSpaceID())
 	primary := filepath.Join(t.TempDir(), "z-primary")
-	created, err := cfg.ManageAIWorkSpace("create", "dedicated", primary, []string{filepath.Join(t.TempDir(), "a-other")})
+	created, err := cfg.ManageAIWorkSpace("create", "dedicated", []string{primary, filepath.Join(t.TempDir(), "a-other")})
 	require.NoError(t, err)
-	require.NotEqual(t, defaultID, created.ID)
+	require.Greater(t, created.ID, int64(0))
 	meta, err := yakit.GetAISessionMetaBySessionID(projectDB, sessionID)
 	require.NoError(t, err)
 	require.Equal(t, created.ID, meta.WorkSpaceID)
 	require.NoError(t, connection.Close())
 	// A new runtime must restore the dedicated binding even if the client still
-	// sends its old default workspace ID.
-	request.StartParams.WorkSpaceId = defaultID
+	// sends an unrelated workspace ID.
+	request.StartParams.WorkSpaceId = 999
 	reconnected, err := runtime.connectWithOptions(ctx, request, nil, false, aiWorkSpaceTestReActOptions()...)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = reconnected.Close() })
@@ -189,16 +189,15 @@ func TestReActSessionRuntimeCreatesDedicatedWorkSpaceAndReconnects(t *testing.T)
 	require.NotSame(t, cfg, restored)
 	require.Equal(t, created.ID, restored.GetAIWorkSpaceID())
 	require.Equal(t, created, restored.Timeline.CurrentAIWorkSpaceSnapshot())
-	updated, err := restored.ManageAIWorkSpace("update", "", primary, nil)
+	updated, err := restored.ManageAIWorkSpace("update", "", []string{primary})
 	require.NoError(t, err)
 	require.Equal(t, []string{primary}, updated.Directories)
 }
 
 // TestReActSessionRuntimeIgnoresStartParamsForExistingSession verifies the
 // session field rule: an existing session row without a binding (e.g. created
-// before workspace support) binds the default workspace at next start instead
-// of accepting the requested id. Start params only select a workspace while
-// creating a brand-new session.
+// before workspace support) stays unbound instead of accepting the requested id.
+// Start params only select a workspace while creating a brand-new session.
 func TestReActSessionRuntimeIgnoresStartParamsForExistingSession(t *testing.T) {
 	projectDB, err := consts.CreateProjectDatabase(filepath.Join(t.TempDir(), "ws-existing-project.db"))
 	require.NoError(t, err)
@@ -226,17 +225,18 @@ func TestReActSessionRuntimeIgnoresStartParamsForExistingSession(t *testing.T) {
 	t.Cleanup(func() { _ = connection.Close() })
 
 	cfg := connection.(*reActConnection).react.GetConfig().(*aicommon.Config)
-	defaultID := cfg.AIWorkSpaceID
-	require.Greater(t, defaultID, int64(0), "an existing session must bind the default workspace")
-	require.NotEqualValues(t, 999, defaultID, "start params must not bind an existing session")
+	workspaceID := cfg.GetAIWorkSpaceID()
+	require.Zero(t, workspaceID)
+	require.NotEqualValues(t, 999, workspaceID, "start params must not bind an existing session")
 
 	meta, err := yakit.GetAISessionMetaBySessionID(projectDB, sessionID)
 	require.NoError(t, err)
-	require.EqualValues(t, defaultID, meta.WorkSpaceID)
+	require.EqualValues(t, workspaceID, meta.WorkSpaceID)
 
-	var workspace schema.AIWorkSpace
-	require.NoError(t, profileDB.Where("id = ?", defaultID).First(&workspace).Error)
-	require.Equal(t, yakit.DefaultAIWorkSpaceName, workspace.Name)
+	var count int64
+	require.NoError(t, profileDB.Model(&schema.AIWorkSpace{}).Count(&count).Error)
+	require.Zero(t, count)
+	require.Nil(t, cfg.Timeline.CurrentAIWorkSpaceSnapshot())
 }
 
 // aiWorkSpaceTestReActOptions keeps the runtime tests on the same lightweight

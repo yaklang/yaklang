@@ -1593,8 +1593,8 @@ type YakClient interface {
 	// AI workspace CRUD
 	CreateAIWorkSpace(ctx context.Context, in *AIWorkSpace, opts ...grpc.CallOption) (*DbOperateMessage, error)
 	UpdateAIWorkSpace(ctx context.Context, in *AIWorkSpace, opts ...grpc.CallOption) (*DbOperateMessage, error)
-	// Deleting the reserved "default" workspace is rejected. Sessions bound to
-	// the removed workspaces are deleted too unless KeepAISessions is true.
+	// Sessions bound to removed workspaces are deleted too unless KeepAISessions
+	// is true, in which case they become unbound.
 	DeleteAIWorkSpace(ctx context.Context, in *DeleteAIWorkSpaceRequest, opts ...grpc.CallOption) (*DbOperateMessage, error)
 	QueryAIWorkSpace(ctx context.Context, in *QueryAIWorkSpaceRequest, opts ...grpc.CallOption) (*QueryAIWorkSpaceResponse, error)
 }
@@ -10370,8 +10370,8 @@ type YakServer interface {
 	// AI workspace CRUD
 	CreateAIWorkSpace(context.Context, *AIWorkSpace) (*DbOperateMessage, error)
 	UpdateAIWorkSpace(context.Context, *AIWorkSpace) (*DbOperateMessage, error)
-	// Deleting the reserved "default" workspace is rejected. Sessions bound to
-	// the removed workspaces are deleted too unless KeepAISessions is true.
+	// Sessions bound to removed workspaces are deleted too unless KeepAISessions
+	// is true, in which case they become unbound.
 	DeleteAIWorkSpace(context.Context, *DeleteAIWorkSpaceRequest) (*DbOperateMessage, error)
 	QueryAIWorkSpace(context.Context, *QueryAIWorkSpaceRequest) (*QueryAIWorkSpaceResponse, error)
 	mustEmbedUnimplementedYakServer()

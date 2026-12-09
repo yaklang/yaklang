@@ -178,7 +178,7 @@ type Config struct {
 	SessionPromptState *SessionPromptState
 	ImageInput         *ypb.AIImageInputConfig
 	// AIWorkSpaceID is the session binding. Use GetAIWorkSpaceID at runtime;
-	// explicit workspace creation may replace an unbound/default binding once.
+	// explicit workspace creation may replace an unbound session once.
 	AIWorkSpaceID      int64
 	aiWorkSpaceStateMu sync.Mutex
 
@@ -4079,7 +4079,7 @@ func (c *Config) SetWorkDir(path string) {
 // Resolution order:
 //  1. workDir (lowercase, set by ensureWorkDirectory via SetWorkDir)
 //  2. Workdir (capital W, propagated from parent via ConvertConfigToOptions/WithWorkdir)
-//  3. Fallback: create {DatabaseRecordID}_session_{date}_{shortUuid(5)}
+//  3. Fallback: create aispace/YYYY-MM-DD/{DatabaseRecordID}_session_{uuid}
 //
 // Normal flow: ensureWorkDirectory(userInput) will preemptively set both workDir and Workdir.
 // In P&E mode, child configs receive Workdir from parent via ConvertConfigToOptions.
@@ -4101,16 +4101,11 @@ func (c *Config) GetOrCreateWorkDir() string {
 	}
 
 	c.workDirOnce.Do(func() {
-		shortUuid := c.Id
-		if len(shortUuid) > 5 {
-			shortUuid = shortUuid[:5]
-		}
-		folderName := fmt.Sprintf("%d_session_%s_%s",
+		folderName := fmt.Sprintf("%d_session_%s",
 			c.DatabaseRecordID,
-			time.Now().Format("20060102"),
-			shortUuid,
+			uuid.NewString(),
 		)
-		dirPath := consts.TempAIDir(folderName)
+		dirPath := consts.TempAIDir(time.Now().Format("2006-01-02"), folderName)
 		c.workDirMu.Lock()
 		if c.workDir == "" {
 			c.workDir = dirPath

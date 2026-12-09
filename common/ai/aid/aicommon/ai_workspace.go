@@ -72,24 +72,15 @@ func (c *Config) StartAIWorkSpaceMonitor() bool {
 	if dbProvider == nil {
 		dbProvider = consts.GetGormProfileDatabase
 	}
-	if c.GetAIWorkSpaceID() <= 0 {
-		// Sessions with a durable identity or an explicitly injected profile DB
-		// receive the default workspace. Pure ephemeral helper runtimes without
-		// either do not create profile-DB rows.
-		if strings.TrimSpace(c.PersistentSessionId) == "" && c.aiWorkSpaceMonitorDB == nil {
-			return false
-		}
-		workspaceID := yakit.ResolveAISessionWorkSpaceID(c.aiWorkSpaceBindingDatabase(), dbProvider(), c.PersistentSessionId, 0)
-		atomic.StoreInt64(&c.AIWorkSpaceID, workspaceID)
-		if workspaceID <= 0 {
-			return false
-		}
-		if db, sessionID := c.aiWorkSpaceBindingDatabase(), strings.TrimSpace(c.PersistentSessionId); db != nil && sessionID != "" {
-			if err := yakit.BindAISessionWorkSpace(db, sessionID, workspaceID); err != nil {
-				log.Warnf("persist AI session workspace binding failed: %v", err)
-			}
-		}
+	if c.GetAIWorkSpaceID() <= 0 && strings.TrimSpace(c.PersistentSessionId) == "" && c.aiWorkSpaceMonitorDB == nil {
+		return false
 	}
+	if err := yakit.MigrateAIWorkSpaceDefaults(dbProvider(), c.aiWorkSpaceBindingDatabase()); err != nil {
+		log.Warnf("migrate AI workspace defaults failed: %v", err)
+		return false
+	}
+	// Persistent unbound sessions must keep watching so explicit creation can
+	// attach a workspace later. Starting a monitor never creates or binds one.
 	c.aiWorkSpaceMonitorMu.Lock()
 	if c.aiWorkSpaceMonitorCancel != nil {
 		c.aiWorkSpaceMonitorMu.Unlock()

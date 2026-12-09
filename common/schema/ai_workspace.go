@@ -17,7 +17,8 @@ type AIWorkSpace struct {
 	Name string `json:"name" gorm:"unique_index;not null"`
 	// Directories is a JSON-encoded []string. Keeping it as text avoids an
 	// additional join table while the workspace is only an agent hint. The first
-	// directory is the primary directory; callers must preserve this order.
+	// directory is primary; an empty list leaves sessions using their own workdir.
+	// Callers must preserve the order.
 	Directories string `json:"directories" gorm:"type:text;not null"`
 }
 
@@ -55,6 +56,17 @@ func (a *AIWorkSpace) GetDirectories() []string {
 		return nil
 	}
 	return directories
+}
+
+// GetPrimaryDirectory exposes the primary directory without a second persisted
+// source of truth. Existing workspaces already store their primary path first.
+func (a *AIWorkSpace) GetPrimaryDirectory() string {
+	for _, directory := range a.GetDirectories() {
+		if directory = strings.TrimSpace(directory); directory != "" {
+			return directory
+		}
+	}
+	return ""
 }
 
 func (a *AIWorkSpace) SetDirectories(directories []string) {

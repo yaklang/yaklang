@@ -98,6 +98,38 @@ func TestAIWorkSpaceTimelinePreservesPrimaryDirectory(t *testing.T) {
 	require.Contains(t, RenderTimelineFrozenOpen(restored).AIWorkSpaceContext, "primary directory: /a-other")
 }
 
+func TestAIWorkSpaceTimelineEmptyDirectoriesRemainBound(t *testing.T) {
+	tl := NewTimeline(nil, nil)
+	empty := newAIWorkSpaceTestSnapshot(7, "empty-workspace")
+	require.NotNil(t, empty)
+	require.True(t, tl.ApplyAIWorkSpaceSnapshot(1, empty))
+	require.NotContains(t, RenderTimelineFrozenOpen(tl).Open, "[INVALID]")
+	require.Contains(t, RenderTimelineFrozenOpen(tl).Open, "AI Artifacts dir")
+	require.True(t, tl.ApplyAIWorkSpaceSnapshot(2, newAIWorkSpaceTestSnapshot(7, "empty-workspace", "/retired-root")))
+	tl.FreezeAll()
+	require.True(t, tl.ApplyAIWorkSpaceSnapshot(3, empty))
+	require.NotNil(t, tl.CurrentAIWorkSpaceSnapshot(), "empty directories must not unbind the session")
+	require.Empty(t, tl.CurrentAIWorkSpaceSnapshot().Directories)
+	require.Contains(t, RenderTimelineFrozenOpen(tl).Open, "primary directory: none")
+	tl.FreezeAll()
+	raw, err := MarshalTimeline(tl)
+	require.NoError(t, err)
+	restored, err := UnmarshalTimeline(raw)
+	require.NoError(t, err)
+	require.Equal(t, empty, restored.CurrentAIWorkSpaceSnapshot())
+	context := RenderTimelineFrozenOpen(restored).AIWorkSpaceContext
+	require.Contains(t, context, "empty-workspace")
+	require.Contains(t, context, "directories: []")
+	require.Contains(t, context, "AI Artifacts dir")
+	require.NotContains(t, context, "/retired-root")
+	snapshot, err := restored.captureCompressionSnapshot()
+	require.NoError(t, err)
+	require.Contains(t, snapshot.ExactText, "directories: []")
+	require.NotContains(t, snapshot.ExactText, "/retired-root")
+	require.True(t, restored.ApplyAIWorkSpaceSnapshot(4, newAIWorkSpaceTestSnapshot(7, "empty-workspace", "/new-root")))
+	require.Equal(t, []string{"/new-root"}, restored.CurrentAIWorkSpaceSnapshot().Directories)
+}
+
 func TestAIWorkSpaceTimelineRenameAndIdentityIsImmutable(t *testing.T) {
 	tl := NewTimeline(nil, nil)
 	require.True(t, tl.ApplyAIWorkSpaceSnapshot(1, newAIWorkSpaceTestSnapshot(1, "old-name", "/a")))

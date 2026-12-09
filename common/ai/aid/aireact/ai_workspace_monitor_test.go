@@ -2,11 +2,13 @@ package aireact
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	_ "github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/require"
 	"github.com/yaklang/gorm"
@@ -14,6 +16,7 @@ import (
 	"github.com/yaklang/yaklang/common/consts"
 	"github.com/yaklang/yaklang/common/schema"
 	"github.com/yaklang/yaklang/common/yakgrpc/yakit"
+	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
 )
 
 func TestNewReActStartsAIWorkSpaceMonitor(t *testing.T) {
@@ -68,7 +71,7 @@ func TestNewReActStartsAIWorkSpaceMonitor(t *testing.T) {
 	})
 }
 
-func TestNewReActBindsDefaultAIWorkSpace(t *testing.T) {
+func TestNewReActKeepsAIWorkSpaceUnbound(t *testing.T) {
 	db, err := gorm.Open("sqlite3", filepath.Join(t.TempDir(), "react-default-workspace.db"))
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = db.Close() })
@@ -93,19 +96,66 @@ func TestNewReActBindsDefaultAIWorkSpace(t *testing.T) {
 	})
 
 	cfg := react.GetConfig().(*aicommon.Config)
-	require.Greater(t, cfg.AIWorkSpaceID, int64(0))
-	workspace, err := yakit.GetAIWorkSpaceByID(db, cfg.AIWorkSpaceID)
-	require.NoError(t, err)
-	require.Equal(t, yakit.DefaultAIWorkSpaceName, workspace.Name)
-	expectedDir := filepath.Join(consts.GetDefaultYakitBaseDir(), yakit.DefaultAIWorkSpaceDirName)
-	require.Equal(t, []string{expectedDir}, workspace.GetDirectories())
+	require.Zero(t, cfg.GetAIWorkSpaceID())
+	require.Nil(t, cfg.Timeline.CurrentAIWorkSpaceSnapshot())
+	var count int64
+	require.NoError(t, db.Model(&schema.AIWorkSpace{}).Count(&count).Error)
+	require.Zero(t, count, "starting a session must not create a workspace")
+}
 
-	deadline := time.Now().Add(2 * time.Second)
-	for time.Now().Before(deadline) {
-		if strings.Contains(aicommon.RenderTimelineFrozenOpen(cfg.Timeline).Open, expectedDir) {
-			return
-		}
-		time.Sleep(10 * time.Millisecond)
+func TestAIWorkSpaceEmptySessionWorkDirsSurviveReconnect(t *testing.T) {
+	db, err := gorm.Open("sqlite3", filepath.Join(t.TempDir(), "empty-workspace.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	require.NoError(t, db.AutoMigrate(&schema.AIWorkSpace{}).Error)
+	workspace := &schema.AIWorkSpace{Name: "empty-workspace"}
+	workspace.SetDirectories(nil)
+	require.NoError(t, yakit.CreateAIWorkSpace(db, workspace))
+	project := consts.GetGormProjectDatabase()
+	firstSession, secondSession := uuid.NewString(), uuid.NewString()
+	for _, id := range []string{firstSession, secondSession} {
+		_, err := yakit.CreateOrUpdateAISessionMetaOnStart(project, id, &ypb.AIStartParams{WorkSpaceId: int64(workspace.ID)}, time.Now())
+		require.NoError(t, err)
 	}
-	t.Fatal("default workspace did not enter the session Timeline")
+	start := func(id string) (*ReAct, func()) {
+		ctx, cancel := context.WithCancel(context.Background())
+		r, err := NewTestReAct(aicommon.WithContext(ctx), aicommon.WithPersistentSessionId(id),
+			aicommon.WithAIWorkSpaceID(int64(workspace.ID)), aicommon.WithAIWorkSpaceMonitorDB(func() *gorm.DB { return db }),
+			aicommon.WithAIWorkSpaceSessionDB(func() *gorm.DB { return project }), aicommon.WithNoOpMemoryTriage(),
+			aicommon.WithDisableSessionTitleGeneration(true), aicommon.WithDisableAutoSkills(true), aicommon.WithDisallowMCPServers(true))
+		require.NoError(t, err)
+		stop := func() { cancel(); r.WaitLifecycleStopped() }
+		t.Cleanup(stop)
+		return r, stop
+	}
+	first, stop := start(firstSession)
+	first.ensureWorkDirectory("first")
+	dir := first.config.GetOrCreateWorkDir()
+	require.DirExists(t, dir)
+	require.Equal(t, time.Now().Format("2006-01-02"), filepath.Base(filepath.Dir(dir)))
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "keep.txt"), []byte("keep"), 0600))
+	first.config.GetTimeline().FreezeAll()
+	first.config.GetTimeline().Save(project, firstSession)
+	stop()
+
+	second, _ := start(secondSession)
+	second.ensureWorkDirectory("second")
+	require.NotEqual(t, dir, second.config.GetOrCreateWorkDir(), "sessions in an empty workspace must not share a working directory")
+	resumed, _ := start(firstSession)
+	require.Equal(t, dir, resumed.config.GetConfiguredWorkDir())
+	resumed.ensureWorkDirectory("resumed")
+	require.Equal(t, dir, resumed.config.GetOrCreateWorkDir())
+	require.FileExists(t, filepath.Join(dir, "keep.txt"))
+	snapshot := resumed.config.GetTimeline().CurrentAIWorkSpaceSnapshot()
+	require.NotNil(t, snapshot)
+	require.EqualValues(t, workspace.ID, snapshot.ID)
+	require.Empty(t, snapshot.Directories)
+	stored, err := yakit.GetAIWorkSpaceByID(db, int64(workspace.ID))
+	require.NoError(t, err)
+	require.Empty(t, stored.GetDirectories(), "the session workdir must not be inserted into the shared workspace")
+	resumed.config.GetTimeline().FreezeAll()
+	materials, err := resumed.GetLoopPromptBaseMaterials(nil, "empty-workspace")
+	require.NoError(t, err)
+	require.Equal(t, dir, materials.AIArtifactsDir)
+	require.Contains(t, aicommon.RenderTimelineFrozenOpen(resumed.config.GetTimeline()).AIWorkSpaceContext, "AI Artifacts dir")
 }

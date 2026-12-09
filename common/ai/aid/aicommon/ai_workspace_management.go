@@ -1,7 +1,6 @@
 package aicommon
 
 import (
-	"os"
 	"strings"
 	"sync/atomic"
 
@@ -30,18 +29,20 @@ func (c *Config) aiWorkSpaceBindingDatabase() *gorm.DB {
 }
 
 // Called under aiWorkSpaceStateMu. Configs forked before explicit creation and
-// restored timelines also follow the session column, never a stale default ID.
+// restored timelines also follow the session column, including an explicit unbind.
 func (c *Config) syncAIWorkSpaceBinding() {
 	db := c.aiWorkSpaceBindingDatabase()
 	if db == nil || strings.TrimSpace(c.PersistentSessionId) == "" {
 		return
 	}
 	meta, err := yakit.GetAISessionMetaBySessionID(db, c.PersistentSessionId)
-	if err != nil || meta.WorkSpaceID <= 0 {
+	if err != nil {
 		return
 	}
 	if current := c.Timeline.CurrentAIWorkSpaceSnapshot(); current != nil && current.ID != meta.WorkSpaceID {
-		c.Timeline.ClearAIWorkSpace(c.AcquireId(), current.ID)
+		if c.Timeline.ClearAIWorkSpace(c.AcquireId(), current.ID) {
+			c.saveAIWorkSpaceTimeline()
+		}
 	}
 	if c.GetAIWorkSpaceID() != meta.WorkSpaceID {
 		atomic.StoreInt64(&c.AIWorkSpaceID, meta.WorkSpaceID)
@@ -49,9 +50,10 @@ func (c *Config) syncAIWorkSpaceBinding() {
 }
 
 // ManageAIWorkSpace is the session-scoped natural-language action backend.
-// Directories is a complete replacement, with primary first. It edits only
+// Directories is a complete ordered replacement, with primary first. Empty
+// directories keep the workspace binding and fall back to the session workdir. It edits only
 // references, never creates, moves or removes the referenced disk content.
-func (c *Config) ManageAIWorkSpace(operation, name, primary string, directories []string) (*AIWorkSpaceSnapshot, error) {
+func (c *Config) ManageAIWorkSpace(operation, name string, directories []string) (*AIWorkSpaceSnapshot, error) {
 	if c == nil || c.Timeline == nil || strings.TrimSpace(c.PersistentSessionId) == "" {
 		return nil, utils.Error("workspace management requires a persistent session")
 	}
@@ -64,6 +66,9 @@ func (c *Config) ManageAIWorkSpace(operation, name, primary string, directories 
 	c.syncAIWorkSpaceBinding()
 	workspaceID := c.GetAIWorkSpaceID()
 	if operation == "get" {
+		if workspaceID <= 0 {
+			return nil, nil
+		}
 		workspace, err := yakit.GetAIWorkSpaceByID(db, workspaceID)
 		if err != nil {
 			return nil, err
@@ -73,23 +78,13 @@ func (c *Config) ManageAIWorkSpace(operation, name, primary string, directories 
 	if operation != "create" && operation != "update" {
 		return nil, utils.Error("workspace operation must be get, create or update")
 	}
-	primary = strings.TrimSpace(primary)
-	if primary == "" {
-		return nil, utils.Error("primary_directory is required; removing the primary directory requires a replacement")
-	}
-	// As with CRUD, a directory reference need not exist yet. An existing file
-	// cannot be the base for relative paths, however.
-	if info, err := os.Stat(primary); err == nil && !info.IsDir() {
-		return nil, utils.Error("primary_directory must be a directory, not a file")
-	}
 	workspace := &schema.AIWorkSpace{Name: strings.TrimSpace(name)}
-	workspace.SetDirectories(append([]string{primary}, directories...))
+	workspace.SetDirectories(directories)
 	if operation == "create" {
 		if err := yakit.CreateAISessionWorkSpace(c.aiWorkSpaceBindingDatabase(), db, c.PersistentSessionId, workspaceID, workspace); err != nil {
 			return nil, err
 		}
-		// Only explicit creation replaces a default binding. Clear its Timeline
-		// state before applying the new workspace's initial snapshot.
+		// Clear any restored stale context before applying the first binding.
 		if current := c.Timeline.CurrentAIWorkSpaceSnapshot(); current != nil && current.ID != int64(workspace.ID) {
 			c.Timeline.ClearAIWorkSpace(c.AcquireId(), current.ID)
 		}
@@ -98,9 +93,6 @@ func (c *Config) ManageAIWorkSpace(operation, name, primary string, directories 
 		current, err := yakit.GetAIWorkSpaceByID(db, workspaceID)
 		if err != nil {
 			return nil, err
-		}
-		if current.Name == yakit.DefaultAIWorkSpaceName {
-			return nil, utils.Error("create a dedicated workspace before editing directories; the default workspace is shared")
 		}
 		workspace.ID = current.ID
 		if workspace.Name == "" {
