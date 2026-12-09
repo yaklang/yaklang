@@ -1446,13 +1446,15 @@ func (e *ssaEmitter) expression(value ssa.Value) string {
 	if _, ok := value.(*ssa.Call); ok {
 		return e.valueName(value.GetId())
 	}
-	info := e.analyze(value, 0)
-	pointerLike := isPointerSSA(value.GetType()) || (!info.failed && info.base == "frame" && info.local != nil)
-	if pointerLike {
-		switch value.(type) {
-		case *ssa.Parameter, *ssa.Call, *ssa.Phi, *ssa.Undefined, *ssa.ConstInst:
-		default:
-			if text, ok := e.addressExpression(value); ok {
+	// A phi or parameter is emitted by name and a constant as a literal.
+	// Following their incoming SSA edges cannot affect that spelling, but for
+	// a loop phi it can traverse the same address graph at every use site.
+	switch value.(type) {
+	case *ssa.Parameter, *ssa.Phi, *ssa.Undefined, *ssa.ConstInst:
+	default:
+		info := e.analyze(value, 0)
+		if isPointerSSA(value.GetType()) || (!info.failed && info.base == "frame" && info.local != nil) {
+			if text, ok := e.addressExpression(value, info); ok {
 				return text
 			}
 		}
@@ -1562,7 +1564,7 @@ func (e *ssaEmitter) call(call *ssa.Call) string {
 		switch value.(type) {
 		case *ssa.Parameter, *ssa.Call, *ssa.Phi, *ssa.Undefined, *ssa.ConstInst:
 		default:
-			if address, ok := e.addressExpression(value); ok {
+			if address, ok := e.addressExpression(value, e.analyze(value, 0)); ok {
 				text = address
 			}
 		}
@@ -2988,8 +2990,7 @@ func isPointerSSA(typ ssa.Type) bool {
 	return strings.HasPrefix(typ.String(), "ptr") || typ.GetTypeKind() == ssa.PointerKind
 }
 
-func (e *ssaEmitter) addressExpression(value ssa.Value) (string, bool) {
-	info := e.analyze(value, 0)
+func (e *ssaEmitter) addressExpression(value ssa.Value, info addressInfo) (string, bool) {
 	if info.failed {
 		return "", false
 	}

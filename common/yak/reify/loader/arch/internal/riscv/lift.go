@@ -41,6 +41,7 @@ func liftFunction(profile Profile, body function, id core.FunctionID, blockIDs m
 		values:      make(map[core.ValueID]core.ValueType),
 	}
 	for index, current := range body.blocks {
+		result.MachineInstructions += len(current.instructions)
 		lifter.instructions = make([]core.Instruction, 0, len(current.instructions)*2)
 		for _, ins := range current.instructions {
 			lifter.lift(ins)

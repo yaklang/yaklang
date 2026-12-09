@@ -54,6 +54,7 @@ func liftFunction(profile Profile, target core.Target, functionBody function, id
 	for i := range blocks {
 		totalInsts += len(blocks[i].instructions)
 	}
+	function.MachineInstructions = totalInsts
 	valCap := totalInsts*3 + 1
 	if valCap < 16 {
 		valCap = 16

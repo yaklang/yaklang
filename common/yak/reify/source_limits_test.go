@@ -22,6 +22,30 @@ func TestCancelDuringSSAConstruction(t *testing.T) {
 	require.ErrorIs(t, err, context.Canceled)
 }
 
+// The focused C renderer must keep the program and its machine semantics;
+// the streaming inspection renderer emits pseudocode, not the source contract.
+func TestFocusedSourceKeepsSingleCompileUnit(t *testing.T) {
+	bin := buildMultiFunctionTestBinary(t)
+	ctx := context.Background()
+	options := []reify.Option{reify.WithMode(reify.ModeSource), reify.WithFunction("combine"), reify.WithProgramName("focused-source")}
+	full, err := reify.Lift(ctx, bin, options...)
+	require.NoError(t, err)
+	defer full.Close()
+	require.Equal(t, 1, full.Functions)
+	require.Len(t, full.IR.Functions, 1)
+	require.NotNil(t, full.Program.GetFunction("combine", ""))
+	require.Equal(t, "focused-source", full.ProgramName)
+	require.Contains(t, full.Source, "#include <stdint.h>")
+	require.Contains(t, full.Source, "leaf_mul(")
+
+	fast, err := reify.Lift(ctx, bin, append(options, reify.WithFast(), reify.WithDiscardIR())...)
+	require.NoError(t, err)
+	defer fast.Close()
+	require.Nil(t, fast.IR)
+	require.Equal(t, full.Source, fast.Source)
+	require.Equal(t, full.Diagnostics, fast.Diagnostics)
+}
+
 func TestSourceMachineInstructionBudget(t *testing.T) {
 	bin := buildMultiFunctionTestBinary(t)
 	ctx := context.Background()

@@ -35,13 +35,29 @@ func sourceBudget(ctx context.Context, result *Result, parsed *asm2lowir.Result,
 	if limit == 0 {
 		return false, nil
 	}
-	// Include functions added by caller/callee expansion as well as the original selection.
+	// Include bodies appended by caller/callee expansion, not just the original
+	// boundaries. Count machine instructions, not the operations they expanded to.
+	total := 0
+	for _, f := range parsed.IR.Functions {
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
+		if f.MachineInstructions == 0 {
+			return false, fmt.Errorf("count instructions: no decoded count for %s at %#x", f.Name, f.Address)
+		}
+		total += f.MachineInstructions
+	}
+	if total <= limit {
+		return false, nil
+	}
+	if !config.SourceSummary {
+		return false, &InstructionLimitError{Count: total, Limit: limit}
+	}
 	boundaries := make([]core.FunctionBoundary, 0, len(parsed.IR.Functions))
 	known := make(map[uint64]core.FunctionBoundary, len(parsed.Boundaries))
 	for _, b := range parsed.Boundaries {
 		known[b.Address] = b
 	}
-	total := 0
 	for _, f := range parsed.IR.Functions {
 		b, ok := known[f.Address]
 		if !ok {
@@ -49,20 +65,6 @@ func sourceBudget(ctx context.Context, result *Result, parsed *asm2lowir.Result,
 		}
 		b.Size = f.Size
 		boundaries = append(boundaries, b)
-		dis, err := asm2lowir.DisassembleBatch(ctx, result.Artifact, []core.FunctionBoundary{b}, 0, 1)
-		if err != nil {
-			return false, err
-		}
-		if len(dis.Incomplete) > 0 {
-			return false, fmt.Errorf("count instructions: %s", dis.Incomplete[0].Error)
-		}
-		total += dis.Instructions
-	}
-	if total <= limit {
-		return false, nil
-	}
-	if !config.SourceSummary {
-		return false, &InstructionLimitError{Count: total, Limit: limit}
 	}
 	result.Instructions = total
 	result.Functions = len(boundaries)

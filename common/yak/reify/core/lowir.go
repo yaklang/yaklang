@@ -42,6 +42,9 @@ type Function struct {
 	Address  uint64         `json:"address"`
 	Size     uint64         `json:"size,omitempty"`
 	Boundary BoundarySource `json:"boundary,omitempty"`
+	// MachineInstructions counts the decoded instructions before lifting. It
+	// stays with the body when caller/callee expansion merges separate parses.
+	MachineInstructions int `json:"machine_instructions,omitempty"`
 	// Facts overrides the architecture defaults for this function only. A
 	// compiler ABI must not change the conventions of foreign functions.
 	Facts        *ArchFacts `json:"facts,omitempty"`
