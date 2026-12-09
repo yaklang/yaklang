@@ -60,3 +60,22 @@ func TestFitArgumentsDropsArgumentsForZeroParameterExtern(t *testing.T) {
 		t.Fatalf("variadic call = %v, want both arguments", got)
 	}
 }
+
+func TestTLSBaseExpression(t *testing.T) {
+	cases := []struct {
+		name string
+		want string
+		ok   bool
+	}{
+		{"tls.base", "(uint64_t)(uintptr_t)__reify_tls", true},
+		{"x86.segment.fs", "(uint64_t)(uintptr_t)__reify_tls", true},
+		{"x86.segment.gs", "(uint64_t)(uintptr_t)__reify_gs", true},
+		{"x86.segment.ds", "", false},
+	}
+	for _, tc := range cases {
+		got, ok := tlsBaseExpression(tc.name)
+		if ok != tc.ok || got != tc.want {
+			t.Fatalf("tlsBaseExpression(%q) = %q, %t; want %q, %t", tc.name, got, ok, tc.want, tc.ok)
+		}
+	}
+}
