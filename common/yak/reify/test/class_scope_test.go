@@ -430,7 +430,9 @@ func TestVirtualCallerExpansion(t *testing.T) {
 		t.Fatal(err)
 	}
 	binary := filepath.Join(directory, "vcall")
-	build := exec.Command(gxx, "-O0", "-fno-rtti", "-no-pie", "-o", binary, source)
+	// The default build is position independent: the vtable slot holds a
+	// relocation, so the caller scan must read the loader value.
+	build := exec.Command(gxx, "-O0", "-fno-rtti", "-o", binary, source)
 	if output, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("g++: %v\n%s", err, output)
 	}
