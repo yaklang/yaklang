@@ -24,6 +24,8 @@ SHA1 的碰撞特性削弱依赖该算法的完整性保证。
 ### 检测方式
 源码正则匹配 `Hmac<Sha1>`、`Hmac::<Sha1>`、`Hmac<sha1::Sha1>` 以及常见的
 `HmacSha1` 别名。使用 `Hmac<Sha256>` 或更强度量时不会命中。
+仅出现在枚举变体类型声明中的 `Hmac<Sha1>`（例如 `HSha1(hmac::Hmac<sha1::Sha1>)`）
+不代表实际调用，不告警。
 DESC
 	solution: <<<SOLUTION
 ### 修复建议
@@ -59,10 +61,19 @@ fn tag(key: &[u8], message: &[u8]) -> Vec<u8> {
     mac.finalize().into_bytes().to_vec()
 }
 NEG
+	"safefile://hmac_enum.rs": <<<NEG
+enum Algorithm {
+    HSha1(hmac::Hmac<sha1::Sha1>),
+    HSha256(hmac::Hmac<sha2::Sha256>),
+}
+NEG
 )
 
 ${*.rs}.pattern_regex(/\bHmac(?:Sha1)?\s*(?:::\s*)?<\s*(?:sha1::)?Sha1\s*>|\bHmacSha1\b/) as $hit
-alert $hit for {
+// 只出现在枚举变体类型声明里的算法，类型本身不产生任何签名/校验行为。
+${*.rs}.pattern_regex(/(?m)^[ \t]*[A-Za-z_]\w*[ \t]*\([^()\r\n]*\bHmac(?:Sha1)?\s*(?:::\s*)?<\s*(?:sha1::)?Sha1\s*>[^()\r\n]*\)[ \t]*,?[ \t]*\r?$/) as $enum_variant_decl
+$hit not_inside $enum_variant_decl as $finding
+alert $finding for {
 	level: "middle",
 	title: "Rust: HMAC-SHA1",
 	title_zh: "Rust：HMAC-SHA1",

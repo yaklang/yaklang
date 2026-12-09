@@ -3,7 +3,7 @@ desc(
 	language: "general"
 	title: "源码匹配：检测到 npm 依赖使用变体版本"
 	title_zh: "检测到 npm 依赖使用变体版本",
-	type: vuln
+	type: audit
 	level: "low"
 	rule_id: "source-insecure-api-package-dependencies-check"
 	risk: "sca"
@@ -19,7 +19,9 @@ npm 依赖使用了变体版本范围，可能引入未经充分验证的版本�
 
 ### 检测方式
 源码模式正则匹配，检测 package.json 中的 ^/~/latest 等版本范围。
-版本范围是依赖卫生问题，不是已确认漏洞，因此按 low 报告；仓库应同时提供 lockfile。
+只检查生产依赖（`dependencies` / `optionalDependencies`）：`devDependencies` 和
+`peerDependencies` 不进入运行时依赖树，不再告警。
+版本范围是依赖卫生问题，不是已确认漏洞，因此按 audit/low 报告；仓库应同时提供 lockfile。
 
 ### 参考
 - CWE-427
@@ -44,13 +46,19 @@ POS
     "safe-dep": "1.2.3-beta.1"
   },
   "devDependencies": {
-    "build-dep": "2.0.0"
+    "build-dep": "2.0.0",
+    "cssnano": "^5.1.15"
+  },
+  "peerDependencies": {
+    "react": ">=18"
   }
 }
 NEG
 )
 
-${*package.json}.pattern_regex(/"(?:dependencies|devDependencies|optionalDependencies|peerDependencies)"\s*:\s*\{[\s\S]*?\n[\t ]*\}/) as $ctx
+// `devDependencies` / `peerDependencies` are not installed into the production
+// dependency tree, so a `^`/`~` range there is not a supply-chain finding.
+${*package.json}.pattern_regex(/"(?:dependencies|optionalDependencies)"\s*:\s*\{[\s\S]*?\n[\t ]*\}/) as $ctx
 ${*package.json}.pattern_regex(/"_shrinkwrap"\s*:\s*\{[\s\S]*?\n[\t ]*\}/) as $excluded
 ${*package.json}.pattern_regex(/"[\w\-.]*"\s*:\s*"latest"/) as $latest
 ${*package.json}.pattern_regex(/"[\w\-.]*"\s*:\s*"[^~\-\^><="x]*[~\-\^><=x]+.*"/) as $variant

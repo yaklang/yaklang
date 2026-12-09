@@ -3206,8 +3206,8 @@
   {
     "rule_id": "source-insecure-api-package-dependencies-check",
     "rule_name": "检测到 npm 依赖使用变体版本",
-    "hash": "ed04eec87fa73b7d4392cacf42a2c786e581b1ec84f50748deae3f8e17cd7846",
-    "version": "20261202.0001"
+    "hash": "5df4f3d5134be75c8ff6c27b9766065197c422c1730250d72e3e8bd54f65a82e",
+    "version": "20261209.0001"
   },
   {
     "rule_id": "source-insecure-api-playwright-exposed-chrome-devtools",
@@ -4736,8 +4736,8 @@
   {
     "rule_id": "struct-python-hashlib-sha1",
     "rule_name": "结构匹配：Python hashlib.sha1",
-    "hash": "4c15ced340b31cfec494a8ae232d825a808af9539249dbcdae885026957888d0",
-    "version": "20261202.0001"
+    "hash": "350494373bb452d866b07daa2844c71050b684366c0137b5dec6fe4feca9608e",
+    "version": "20261209.0001"
   },
   {
     "rule_id": "struct-python-jinja2-from-string",
@@ -5144,8 +5144,8 @@
   {
     "rule_id": "ssa-python-redirect-request",
     "rule_name": "数据流：Python redirect 使用请求数据",
-    "hash": "a1075ee1289bc571f6c9a49ca2ef3402447cc745b7578e219c37403dd33c1dab",
-    "version": "20261207.0001"
+    "hash": "1813f62818ccb4d6fae8dd9825cdaaf9ccac7654b3665b193a71826593b18b74",
+    "version": "20261209.0001"
   },
   {
     "rule_id": "ssa-python-response-header",
@@ -5972,8 +5972,8 @@
   {
     "rule_id": "source-unquoted-variable-expansion-in-command-regexp",
     "rule_name": "检测到命令中未加引号的变量展开",
-    "hash": "951a63735d70e328d8b9eca4d6f3d145781eecffc8787ea8ad0ae361f6e05c18",
-    "version": "20261201.0001"
+    "hash": "8edf8cc7458667c77720c15821565fa22c73d8b6af91fdd341116eb5f7936a24",
+    "version": "20261209.0001"
   },
   {
     "rule_id": "source-c-alloca-overflow",
@@ -6734,8 +6734,8 @@
   {
     "rule_id": "rust-hmac-sha1",
     "rule_name": "源码匹配：HMAC-SHA1",
-    "hash": "d9da756a2acb8f3a2bf117223d16dbaf9fc6ab036119d80cbf3ca82982767483",
-    "version": "20261203.0001"
+    "hash": "4c89e1ac57eaaf3c44ac6c631f0f650791f88161fb4b0062175c4810f7fe0c4f",
+    "version": "20261209.0001"
   },
   {
     "rule_id": "rust-hyper-build-http",

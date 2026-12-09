@@ -20,6 +20,7 @@ desc(
 ### 检测方式
 源码模式正则匹配，检测代码或配置中符合该风险模式的位置。
 `[[ ... ]]` 条件表达式、`(( ... ))` 算术表达式和 `case ... in` 的关键字都不做词分割，这些位置上的展开不告警；普通命令参数里的未加引号展开仍会命中。
+`${arr[@]+"${arr[@]}"}` 这类“数组非空时才展开、且内层已加引号”的惯用法不会发生词分割，也不告警。
 DESC
 	solution: <<<SOLUTION
 ### 修复建议
@@ -48,6 +49,8 @@ echo '$literal_dollar'
 case $action in
 release) make dist ;;
 esac
+exec ${args[@]+"${args[@]}"}
+exec ${args[*]+"${args[*]}"}
 NEG
 )
 
@@ -66,7 +69,10 @@ ${*.sh}.pattern_regex(/\(\([^\n]*\)\)/) as $carr_sh
 ${*.bash}.pattern_regex(/\(\([^\n]*\)\)/) as $carr_bash
 ${*.sh}.pattern_regex(/case[ \t]+[^\n;]*\bin\b/) as $case_sh
 ${*.bash}.pattern_regex(/case[ \t]+[^\n;]*\bin\b/) as $case_bash
-$dq_sh + $dq_bash + $sq_sh + $sq_bash + $cm_sh + $cm_bash + $test_sh + $test_bash + $carr_sh + $carr_bash + $case_sh + $case_bash as $quoted
+// `${arr[@]+"${arr[@]}"}`：只有数组非空时才展开，且内层已加引号，不会发生词分割。
+${*.sh}.pattern_regex(/\$\{[A-Za-z_]\w*\[[*@]\]\+"\$\{[A-Za-z_]\w*\[[*@]\]\}"\}/) as $safe_array_sh
+${*.bash}.pattern_regex(/\$\{[A-Za-z_]\w*\[[*@]\]\+"\$\{[A-Za-z_]\w*\[[*@]\]\}"\}/) as $safe_array_bash
+$dq_sh + $dq_bash + $sq_sh + $sq_bash + $cm_sh + $cm_bash + $test_sh + $test_bash + $carr_sh + $carr_bash + $case_sh + $case_bash + $safe_array_sh + $safe_array_bash as $quoted
 $expansions not_inside $quoted as $hit
 alert $hit for {
 	level: "middle",
