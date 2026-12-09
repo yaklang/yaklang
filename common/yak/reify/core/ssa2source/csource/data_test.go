@@ -37,7 +37,7 @@ func largeReadOnlyArtifact(t *testing.T, writable bool) (*core.Artifact, uint64,
 
 func TestSSADataAnchorsReadOnlySectionAtReference(t *testing.T) {
 	artifact, address, offset := largeReadOnlyArtifact(t, false)
-	data := newSSAData(artifact)
+	data := newSSAData(artifact, false)
 	blob, gotOffset, ok := data.ensure(address)
 	if !ok {
 		t.Fatal("ensure returned no blob for a reference inside a large read-only section")
@@ -62,7 +62,7 @@ func TestSSADataAnchorsReadOnlySectionAtReference(t *testing.T) {
 // relative to the section base.
 func TestSSADataKeepsWritableSectionPrefix(t *testing.T) {
 	artifact, address, offset := largeReadOnlyArtifact(t, true)
-	data := newSSAData(artifact)
+	data := newSSAData(artifact, false)
 	blob, gotOffset, ok := data.ensure(address)
 	if !ok {
 		t.Fatal("ensure returned no blob for a reference inside a large writable section")
