@@ -10838,6 +10838,8 @@ message AIGoalTimePatch {
 message ProbeModelVisionRequest {
   ThirdPartyApplicationConfig Config = 1;
   string Model = 2;
+  // Run up to eight additional synthetic requests to measure image token costs.
+  bool ProfileImageInput = 3;
 }
 
 message ProbeModelVisionResponse {
@@ -10845,6 +10847,9 @@ message ProbeModelVisionResponse {
   optional bool SupportsImageToolCalling = 2;
   string ImageInputStatus = 3;
   string ImageToolCallingStatus = 4;
+  ModelVisionProbeSample ImageInputSample = 5;
+  ModelVisionProbeSample ImageToolCallingSample = 6;
+  ModelVisionImageProfile ImageProfile = 7;
 }
 
 message GetAIModelContextRequest {
@@ -11073,4 +11078,34 @@ message DeletePCAPDatabaseResponse {
   bool Deleted = 2;
   bool CleanupPending = 3;
   string CleanupError = 4; // Deletion was committed but file cleanup needs retry.
+}
+
+message ModelVisionProbeSample {
+  // Dimensions and encoded bytes of the synthetic fixture. Zero for the text baseline.
+  int32 Width = 1;
+  int32 Height = 2;
+  string MIMEType = 3;
+  int64 ImageBytes = 4;
+  string Status = 5;
+  // Missing usage fields are left unset, even when another usage value is reported.
+  optional int64 InputTokens = 6;
+  optional int64 ImageTokens = 7;
+  optional int64 CachedInputTokens = 8;
+  // InputTokens above the matching text baseline, including any image framing overhead.
+  optional int64 ImageTokenDelta = 9;
+  // Model name as reported by the provider. A gateway may report its alias.
+  string ResponseModel = 10;
+  int32 HTTPStatusCode = 11;
+  string APIType = 12;
+  // Payload bytes before HTTP framing, including the base64 image.
+  int64 RequestBytes = 13;
+}
+
+message ModelVisionImageProfile {
+  // measured, partial, usage_unavailable, or the status that stopped the probe.
+  string Status = 1;
+  ModelVisionProbeSample TextBaseline = 2;
+  repeated ModelVisionProbeSample Samples = 3;
+  // Pixel step that fits the small-size measurements, when identifiable.
+  optional int32 GridSizeHint = 4;
 }
