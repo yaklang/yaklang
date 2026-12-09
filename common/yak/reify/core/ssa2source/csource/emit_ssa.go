@@ -284,6 +284,7 @@ func (e *ssaEmitter) collectData() {
 			collect(effect.Value)
 		}
 	}
+	e.data.coalesce()
 }
 
 func (e *ssaEmitter) header() {
@@ -2575,6 +2576,9 @@ func (d *ssaData) ensure(address uint64) (*dataBlob, uint64, bool) {
 	if d == nil || address == 0 || d.artifact == nil || d.artifact.Image == nil {
 		return nil, 0, false
 	}
+	if blob, offset, ok := d.containing(address); ok {
+		return blob, offset, true
+	}
 	if d.inExecutable(address) {
 		return nil, 0, false
 	}
@@ -2625,6 +2629,83 @@ func (d *ssaData) ensure(address uint64) (*dataBlob, uint64, bool) {
 	d.index[base] = len(d.blobs)
 	d.blobs = append(d.blobs, blob)
 	return blob, address - base, true
+}
+
+// containing returns the blob whose recovered bytes cover address. After
+// coalesce the covering blob can start before the aligned window of address, so
+// a lookup by window base is not enough.
+func (d *ssaData) containing(address uint64) (*dataBlob, uint64, bool) {
+	for _, blob := range d.blobs {
+		if address >= blob.base && address-blob.base < blob.size {
+			return blob, address - blob.base, true
+		}
+	}
+	return nil, 0, false
+}
+
+// coalesce joins windows that cover adjacent or nearby addresses of one data
+// section. Sparse references to a large table otherwise produce separate
+// arrays, and a base-plus-index access crosses from the first array into
+// memory that the C translation unit does not define.
+func (d *ssaData) coalesce() {
+	if len(d.blobs) < 2 {
+		d.reindex()
+		return
+	}
+	sort.Slice(d.blobs, func(i, j int) bool { return d.blobs[i].base < d.blobs[j].base })
+	merged := make([]*dataBlob, 0, len(d.blobs))
+	for _, blob := range d.blobs {
+		if len(merged) > 0 {
+			last := merged[len(merged)-1]
+			lastEnd := last.base + last.size
+			if d.sameSection(last, blob) && blob.base <= lastEnd+dataMergeGap {
+				end := lastEnd
+				if blob.base+blob.size > end {
+					end = blob.base + blob.size
+				}
+				if end-last.base <= maxDataBlob {
+					// Read the whole span so unreferenced entries in the gap
+					// keep their image bytes. Without an artifact (unit tests)
+					// the two windows are concatenated.
+					var combined []byte
+					if d.artifact != nil {
+						combined = d.read(last.base, end-last.base)
+					} else {
+						combined = make([]byte, end-last.base)
+						copy(combined, last.bytes)
+						copy(combined[blob.base-last.base:], blob.bytes)
+					}
+					last.size = end - last.base
+					last.bytes = combined
+					continue
+				}
+			}
+		}
+		merged = append(merged, blob)
+	}
+	d.blobs = merged
+	d.reindex()
+}
+
+// sameSection keeps a merge inside one section. The recovered bytes are read
+// through one section, so joining two sections would zero the second half.
+func (d *ssaData) sameSection(left, right *dataBlob) bool {
+	if d.artifact == nil || d.artifact.Image == nil {
+		return true
+	}
+	leftSection, leftOK := d.artifact.Image.SectionAt(left.base)
+	rightSection, rightOK := d.artifact.Image.SectionAt(right.base)
+	if !leftOK || !rightOK {
+		return false
+	}
+	return leftSection.VirtualAddress == rightSection.VirtualAddress
+}
+
+func (d *ssaData) reindex() {
+	d.index = make(map[uint64]int, len(d.blobs))
+	for index, blob := range d.blobs {
+		d.index[blob.base] = index
+	}
 }
 
 func (d *ssaData) read(base, size uint64) []byte {

@@ -18,6 +18,12 @@ const maxDataBlob = 1 << 20
 // of the section.
 const dataWindow = 1 << 13
 
+// dataMergeGap bounds the hole between two reference windows that still merge
+// into one contiguous object. A large table can be referenced in only a few
+// of its windows; keeping the windows separate would make a base-plus-index
+// read run off the end of the first array.
+const dataMergeGap = dataWindow
+
 // dataWindowRange returns the window that covers address inside one section.
 // The window is aligned down to a dataWindow boundary, clamped to the section
 // and bounded even when the section is much larger.
