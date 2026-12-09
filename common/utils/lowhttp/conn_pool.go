@@ -238,7 +238,7 @@ func (l *LowHttpConnPool) acquireH1Conn(ctx context.Context, key *connectKey, wa
 		if waitTimeout > 0 && cancelWait == nil {
 			waitCtx, cancelWait = context.WithTimeout(ctx, waitTimeout)
 		}
-		if l.evictOldestIdleConnLocked() {
+		if l.evictOldestIdleConnLocked("") {
 			l.idleConnMux.Unlock()
 			continue
 		}
@@ -315,12 +315,31 @@ func (l *LowHttpConnPool) getFromConnLocked(hash string) *persistConn {
 	return nil
 }
 
-func (l *LowHttpConnPool) evictOldestIdleConnLocked() bool {
+// EvictIdleConnection reclaims an idle socket under a shared upstream budget.
+// An empty target admits an idle connection from any destination.
+func (l *LowHttpConnPool) EvictIdleConnection(target string) bool {
+	if l == nil {
+		return false
+	}
+	l.idleConnMux.Lock()
+	evicted := l.evictOldestIdleConnLocked(target)
+	l.idleConnMux.Unlock()
+	return evicted || l.h2Pool.evictIdleConnection(target)
+}
+
+func (l *LowHttpConnPool) evictOldestIdleConnLocked(target string) bool {
 	var oldest *persistConn
 	for _, conns := range l.idleConnMap {
 		// Connections for a key are appended in order of when they go idle.
-		if len(conns) > 0 && (oldest == nil || conns[0].idleAt.Before(oldest.idleAt)) {
-			oldest = conns[0]
+		if len(conns) == 0 {
+			continue
+		}
+		candidate := conns[0]
+		if target != "" && netx.TCPConnectionTarget(candidate.cacheKey.addr) != target {
+			continue
+		}
+		if oldest == nil || candidate.idleAt.Before(oldest.idleAt) {
+			oldest = candidate
 		}
 	}
 	if oldest == nil {
@@ -543,48 +562,11 @@ func (es *bodyEOFSignal) condfn(err error) error {
 	return err
 }
 
-type dialXResult struct {
-	conn net.Conn
-	err  error
-}
-
-// dialXWithContext lets an individual request stop waiting for connection
-// establishment even though DialX's legacy dialer interface has no context
-// parameter. A connection that completes after cancellation is closed instead
-// of being returned to the pool.
 func dialXWithContext(ctx context.Context, target string, opt ...netx.DialXOption) (net.Conn, error) {
-	if ctx == nil || ctx.Done() == nil {
-		return netx.DialX(target, opt...)
+	if ctx != nil && ctx.Done() != nil {
+		opt = append(append([]netx.DialXOption(nil), opt...), netx.DialX_WithContext(ctx))
 	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-
-	resultCh := make(chan dialXResult)
-	go func() {
-		conn, err := netx.DialX(target, opt...)
-		result := dialXResult{conn: conn, err: err}
-		select {
-		case resultCh <- result:
-		case <-ctx.Done():
-			if conn != nil {
-				_ = conn.Close()
-			}
-		}
-	}()
-
-	select {
-	case result := <-resultCh:
-		if err := ctx.Err(); err != nil {
-			if result.conn != nil {
-				_ = result.conn.Close()
-			}
-			return nil, err
-		}
-		return result.conn, result.err
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
+	return netx.DialX(target, opt...)
 }
 
 func newPersistConn(requestCtx context.Context, key *connectKey, pool *LowHttpConnPool, opt ...netx.DialXOption) (*persistConn, error) {
@@ -719,6 +701,7 @@ func (pc *persistConn) readLoop() {
 		if rc.option != nil && rc.option.Ctx != nil && rc.option.Ctx.Done() != nil {
 			cancelDone = make(chan struct{})
 			stopCancel = context.AfterFunc(rc.option.Ctx, func() {
+				_ = pc.conn.SetWriteDeadline(time.Now())
 				_ = pc.conn.Close()
 				close(cancelDone)
 			})
@@ -974,6 +957,9 @@ func (pc *persistConn) writeLoop() {
 		case wr := <-pc.writeCh:
 			currentRPS.Add(1)
 			var err error
+			if wr.options != nil && wr.options.Timeout > 0 {
+				_ = pc.conn.SetWriteDeadline(time.Now().Add(wr.options.Timeout))
+			}
 			if wr.options != nil && wr.options.EnableRandomChunked {
 				// 随机分块写入
 				sender, err := wr.options.GetOrCreateChunkSender()
@@ -989,6 +975,7 @@ func (pc *persistConn) writeLoop() {
 
 			if err == nil {
 				err = pc.bw.Flush()
+				_ = pc.conn.SetWriteDeadline(time.Time{})
 				// Atomically store server start time
 				pc.serverStartTimeNs.Store(time.Now().UnixNano())
 				if err == nil {
@@ -1030,6 +1017,9 @@ func (pc *persistConn) closeNetConn() error {
 	if pc.cancel != nil {
 		pc.cancel()
 	}
+	// Pool eviction and cancellation must not wait for a TLS close alert
+	// to reach an unresponsive peer while the pool lock is held.
+	_ = pc.conn.SetWriteDeadline(time.Now())
 	err := pc.conn.Close()
 	pc.releaseConnSlot()
 	return err

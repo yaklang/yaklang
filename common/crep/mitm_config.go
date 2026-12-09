@@ -763,6 +763,15 @@ func MITM_SetMaxContentLength(m int64) MITMConfig {
 	}
 }
 
+// MITM_SetConnectionLimits sets per-session connection and I/O budgets.
+// Apply it before starting the listener. Zero values select the defaults.
+func MITM_SetConnectionLimits(limits minimartian.ConnectionLimits) MITMConfig {
+	return func(server *MITMServer) error {
+		server.connectionLimits = limits
+		return nil
+	}
+}
+
 func MITM_SetMaxReadWaitTime(m time.Duration) MITMConfig {
 	return func(server *MITMServer) error {
 		server.maxReadWaitTime = m

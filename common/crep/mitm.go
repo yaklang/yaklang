@@ -390,8 +390,7 @@ type MITMServer struct {
 	connPool           *lowhttp.LowHttpConnPool
 	strongHostConnPool *lowhttp.LowHttpConnPool
 
-	connPoolCtx    context.Context
-	connPoolCancel context.CancelFunc
+	connectionLimits minimartian.ConnectionLimits
 
 	// extra incoming connection channels
 	extraIncomingConnChans []chan *minimartian.WrapperedConn
@@ -546,12 +545,6 @@ func (m *MITMServer) ServeWithListenedCallback(ctx context.Context, addr string,
 	if callback != nil {
 		callback()
 	}
-	go func() {
-		select {
-		case <-ctx.Done():
-			_ = lis.Close()
-		}
-	}()
 
 	return m.ServerListener(ctx, lis)
 }
@@ -580,166 +573,81 @@ func (m *MITMServer) ServeWithMultipleAddresses(ctx context.Context, addrs []str
 		unique = append(unique, a)
 	}
 
-	primary := unique[0]
-	extras := unique[1:]
-
-	primaryLis, err := net.Listen("tcp", primary)
-	if err != nil {
-		return handleListenError(primary, err)
+	ctx, cancel := context.WithCancel(ctx)
+	listeners := make([]net.Listener, 0, len(unique))
+	var extraWorkers sync.WaitGroup
+	defer func() {
+		cancel()
+		for _, listener := range listeners {
+			_ = listener.Close()
+		}
+		extraWorkers.Wait()
+	}()
+	for _, addr := range unique {
+		listener, err := net.Listen("tcp", addr)
+		if err != nil {
+			return handleListenError(addr, err)
+		}
+		listeners = append(listeners, listener)
 	}
 
-	// extraListeners tracks all successfully bound extra listeners so we can
-	// close them all on a subsequent bind failure.
-	extraListeners := make([]net.Listener, 0, len(extras))
-
-	// closeAll closes every listener that was successfully opened so far.
-	// Called only on the error path before returning.
-	closeAll := func() {
-		_ = primaryLis.Close()
-		for _, l := range extraListeners {
-			_ = l.Close()
-		}
-	}
-
-	for _, addr := range extras {
-		addr := addr
-		extraLis, lisErr := net.Listen("tcp", addr)
-		if lisErr != nil {
-			closeAll()
-			return handleListenError(addr, lisErr)
-		}
-		extraListeners = append(extraListeners, extraLis)
-
-		// connCh bridges accepted net.Conn values into the proxy's extra
-		// incoming connection channel (which expects *WrapperedConn).
-		connCh := make(chan net.Conn, 16)
-		m.extraIncomingConnChans = append(m.extraIncomingConnChans,
-			convertNetConnChanToWrapperedConn(connCh))
-
-		// Accept loop mirrors the error-handling strategy of the primary
-		// listener in minimartian/mitmloop.go: back off on temporary errors,
-		// stop on permanent errors or context cancellation.
-		go func() {
-			defer extraLis.Close()
-			defer close(connCh)
-			var delay time.Duration
-			for {
-				conn, acceptErr := extraLis.Accept()
-				if acceptErr != nil {
-					// Check context first — a closed listener during shutdown
-					// is not a real error.
-					select {
-					case <-ctx.Done():
-						return
-					default:
-					}
-					if nerr, ok := acceptErr.(net.Error); ok && nerr.Temporary() {
-						if delay == 0 {
-							delay = 5 * time.Millisecond
-						} else {
-							delay *= 2
-						}
-						if delay > time.Second {
-							delay = time.Second
-						}
-						log.Debugf("mitm extra listener %s: temporary accept error: %v", addr, acceptErr)
-						time.Sleep(delay)
-						continue
-					}
-					// Permanent error (includes the "use of closed network
-					// connection" that fires when we close the listener on
-					// ctx.Done from the goroutine below).
-					log.Debugf("mitm extra listener %s: accept stopped: %v", addr, acceptErr)
-					return
-				}
-				delay = 0
+	incoming := append([]chan *minimartian.WrapperedConn(nil), m.extraIncomingConnChans...)
+	for _, listener := range listeners[1:] {
+		connections := make(chan *minimartian.WrapperedConn)
+		incoming = append(incoming, connections)
+		extraWorkers.Add(1)
+		go func(listener net.Listener) {
+			defer extraWorkers.Done()
+			defer close(connections)
+			err := minimartian.AcceptConnections(ctx, listener, func(conn net.Conn) {
 				select {
-				case connCh <- conn:
+				case connections <- minimartian.NewWrapperedConnEx(conn, false, nil, true):
 				case <-ctx.Done():
-					conn.Close()
-					return
+					_ = conn.Close()
 				}
+			})
+			if err != nil {
+				log.Errorf("MITM extra listener %v: %v", listener.Addr(), err)
 			}
-		}()
-
-		// Drive listener shutdown from context cancellation.
-		go func() {
-			<-ctx.Done()
-			_ = extraLis.Close()
-		}()
-
-		log.Infof("mitm: extra listener ready on %s", addr)
+		}(listener)
+		log.Infof("mitm: extra listener ready on %s", listener.Addr())
 	}
 
 	if callback != nil {
 		callback()
 	}
-
-	// Drive primary listener shutdown from context cancellation.
-	// ServerListener also does defer l.Close(), but we want the shutdown to
-	// happen as soon as ctx is cancelled rather than waiting for the next
-	// Accept / select iteration.
-	go func() {
-		<-ctx.Done()
-		_ = primaryLis.Close()
-	}()
-
-	return m.ServerListener(ctx, primaryLis)
+	return m.serverListener(ctx, listeners[0], incoming)
 }
 
-// convertNetConnChanToWrapperedConn bridges a net.Conn channel into the
-// *minimartian.WrapperedConn channel expected by extraIncomingConnChans.
-// The destination channel is closed when src is closed.
-func convertNetConnChanToWrapperedConn(src chan net.Conn) chan *minimartian.WrapperedConn {
-	dst := make(chan *minimartian.WrapperedConn, cap(src))
-	go func() {
-		for conn := range src {
-			dst <- minimartian.NewWrapperedConnEx(conn, false, nil, true)
-		}
-		close(dst)
-	}()
-	return dst
-}
 func (m *MITMServer) ServerListener(ctx context.Context, lis net.Listener) error {
+	return m.serverListener(ctx, lis, m.extraIncomingConnChans)
+}
+
+func (m *MITMServer) serverListener(ctx context.Context, lis net.Listener, incoming []chan *minimartian.WrapperedConn) error {
+	defer lis.Close()
 	if err := m.initConfig(); err != nil {
 		return err
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	defer cancel()
-
-	// Create connection pool with cancellable context
-	m.connPoolCtx, m.connPoolCancel = context.WithCancel(ctx)
-	m.connPool = lowhttp.NewHttpConnPool(m.connPoolCtx, 100, 2)
-	m.strongHostConnPool = lowhttp.NewHttpConnPool(m.connPoolCtx, 100, 2)
-	m.proxy.SetConnPool(m.connPool)
-	m.proxy.SetStrongHostConnPool(m.strongHostConnPool)
-
-	// Clean up connection pool when done
+	m.proxy.SetConnectionLimits(m.connectionLimits)
+	connPool := lowhttp.NewHttpConnPool(ctx, 100, 2)
+	strongHostConnPool := lowhttp.NewHttpConnPool(ctx, 100, 2)
+	m.connPool, m.strongHostConnPool = connPool, strongHostConnPool
+	m.proxy.SetConnPool(connPool)
+	m.proxy.SetStrongHostConnPool(strongHostConnPool)
 	defer func() {
-		if m.connPoolCancel != nil {
-			log.Infof("mitm: cancelling connection pool context")
-			m.connPoolCancel()
-		}
-		if m.connPool != nil {
-			log.Infof("mitm: clearing connection pool in ServerListener")
-			m.connPool.Clear()
-		}
-		if m.strongHostConnPool != nil {
-			log.Infof("mitm: clearing strong host connection pool in ServerListener")
-			m.strongHostConnPool.Clear()
-		}
+		cancel()
+		connPool.Clear()
+		strongHostConnPool.Clear()
 	}()
 
-	// Merge extra incoming connection channels (e.g., from TUN device)
-	for _, ch := range m.extraIncomingConnChans {
-		log.Infof("mitm: merging extra incoming connection channel")
+	for _, ch := range incoming {
 		m.proxy.MergeExtraIncomingConnectionChannel(ctx, ch)
 	}
 
 	m.setHijackHandler(ctx)
-	err := m.proxy.Serve(lis, ctx)
-	if err != nil {
-		return utils.Errorf("serve proxy server failed: %s", err)
+	if err := m.proxy.Serve(lis, ctx); err != nil {
+		return utils.Wrap(err, "serve proxy server failed")
 	}
 	return nil
 }

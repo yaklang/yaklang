@@ -81,6 +81,10 @@ func (c *ProxyCredential) dialProxyTCP(ctx context.Context, target string) (net.
 		DialX_WithTimeout(timeout),
 		DialX_WithContext(ctx),
 		DialX_WithDialer(c.dialCfg.Dialer),
+		func(proxyDial *dialXConfig) {
+			proxyDial.tcpLimiter = c.dialCfg.tcpLimiter
+			proxyDial.limitTarget = c.dialCfg.limitTarget
+		},
 	)
 }
 

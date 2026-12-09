@@ -61,7 +61,6 @@ type transportRequest struct {
 // connection-pool option. An ALPN-negotiated H1 socket, if present, is handed
 // off once; the H2 pool keeps its original key for concurrent eviction.
 func (tr *transportRequest) downgradeToH1(result *transportResult, dialOpts []netx.DialXOption) {
-	tr.usePool = false
 	if result != nil {
 		tr.h1Conn = result.h1Conn
 		result.h1Conn = nil

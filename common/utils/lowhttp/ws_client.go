@@ -35,6 +35,8 @@ const (
 type WebsocketClientConfig struct {
 	Proxy                         []string
 	TotalTimeout                  time.Duration
+	dial                          func(context.Context, string, bool) (net.Conn, error)
+	handshakeTimeout              time.Duration
 	TLS                           bool
 	FromServerHandler             func([]byte)
 	UpgradeResponseHandler        func(*http.Response, []byte, *WebsocketExtensions, error) []byte
@@ -186,6 +188,16 @@ func WithWebsocketWithContext(ctx context.Context) WebsocketClientOpt {
 	}
 }
 
+// WithWebsocketDialer uses the caller's transport for the opening connection.
+func WithWebsocketDialer(dial func(context.Context, string, bool) (net.Conn, error)) WebsocketClientOpt {
+	return func(config *WebsocketClientConfig) { config.dial = dial }
+}
+
+// WithWebsocketHandshakeTimeout bounds the network I/O before the upgrade.
+func WithWebsocketHandshakeTimeout(timeout time.Duration) WebsocketClientOpt {
+	return func(config *WebsocketClientConfig) { config.handshakeTimeout = timeout }
+}
+
 func WithWebsocketTotalTimeout(t float64) WebsocketClientOpt {
 	return func(config *WebsocketClientConfig) {
 		config.TotalTimeout = utils.FloatSecondDuration(t)
@@ -208,6 +220,7 @@ func WithWebsocketStrictMode(b bool) WebsocketClientOpt {
 }
 
 type WebsocketClient struct {
+	readerDone                    chan struct{}
 	conn                          net.Conn
 	fr                            *FrameReader
 	fw                            *FrameWriter
@@ -269,6 +282,14 @@ func (c *WebsocketClient) WaitChannel() <-chan struct{} {
 	return c.Context.Done()
 }
 
+// WaitForReader waits until the frame reader has stopped using its buffers.
+// Call it after closing a started client before reusing those buffers.
+func (c *WebsocketClient) WaitForReader() {
+	if c.readerDone != nil {
+		<-c.readerDone
+	}
+}
+
 func (c *WebsocketClient) Stop() {
 	if c == nil {
 		return
@@ -289,10 +310,16 @@ func (c *WebsocketClient) Start() {
 	}
 
 	c.StartOnce.Do(func() {
+		c.readerDone = make(chan struct{})
 		fromServerHandler := c.FromServerHandler
 		fromServerHandlerEx := c.FromServerHandlerEx
 		allFrameHandler := c.AllFrameHandler
 		go func() {
+			defer close(c.readerDone)
+			stop := context.AfterFunc(c.Context, func() {
+				_ = c.conn.SetDeadline(time.Now())
+				_ = c.conn.Close()
+			})
 			var (
 				plainTextBuffer             bytes.Buffer
 				remindBytesBuffer           bytes.Buffer // e.g. fragmented text message, utf8 remind buffer
@@ -300,8 +327,10 @@ func (c *WebsocketClient) Start() {
 				inFragment, inCompressState = false, false
 			)
 			defer func() {
+				stop()
 				c.cancel()
-				c.conn.Close()
+				_ = c.conn.SetWriteDeadline(time.Now())
+				_ = c.conn.Close()
 				c.fr.putFlateReader()
 				if c.fr.dict != nil {
 					c.fr.dict.close()
@@ -704,6 +733,22 @@ func NewWebsocketClientByUpgradeRequest(req *http.Request, opt ...WebsocketClien
 	for _, p := range opt {
 		p(config)
 	}
+	transferred := false
+	defer func() {
+		if !transferred && config.cancel != nil {
+			config.cancel()
+		}
+	}()
+	openingParent := req.Context()
+	if config.Context != nil {
+		openingParent = config.Context
+	}
+	handshakeTimeout := config.handshakeTimeout
+	if handshakeTimeout <= 0 {
+		handshakeTimeout = 30 * time.Second
+	}
+	openingCtx, cancelOpening := context.WithTimeout(openingParent, handshakeTimeout)
+	defer cancelOpening()
 	var handshakeTimings WebsocketHandshakeTimings
 	var reportHandshakeTimingsOnce sync.Once
 	reportHandshakeTimings := func() {
@@ -761,27 +806,32 @@ func NewWebsocketClientByUpgradeRequest(req *http.Request, opt ...WebsocketClien
 	addr := utils.HostPort(host, port)
 	var conn net.Conn
 	dialStartedAt := time.Now()
-	if config.TLS {
-		conn, err = netx.DialTLSTimeout(30*time.Second, addr, nil, config.Proxy...)
-		handshakeTimings.DialDuration = time.Since(dialStartedAt)
-		if err != nil {
-			reportHandshakeTimings()
-			return nil, fmt.Errorf("dial tls-conn failed: %w", err)
-		}
+	if config.dial != nil {
+		conn, err = config.dial(openingCtx, addr, config.TLS)
 	} else {
-		conn, err = netx.DialTCPTimeout(30*time.Second, addr, config.Proxy...)
-		handshakeTimings.DialDuration = time.Since(dialStartedAt)
-		if err != nil {
-			reportHandshakeTimings()
-			return nil, fmt.Errorf("dial conn failed: %w", err)
-		}
+		conn, err = netx.DialX(addr, netx.DialX_WithProxy(config.Proxy...), netx.DialX_WithTLS(config.TLS),
+			netx.DialX_WithContext(openingCtx), netx.DialX_WithTimeout(handshakeTimeout))
 	}
-	transferred := false
+	handshakeTimings.DialDuration = time.Since(dialStartedAt)
+	if err != nil {
+		reportHandshakeTimings()
+		return nil, fmt.Errorf("dial websocket upstream: %w", err)
+	}
 	defer func() {
 		if !transferred {
+			_ = conn.SetWriteDeadline(time.Now())
 			_ = conn.Close()
 		}
 	}()
+	stopParent := context.AfterFunc(openingParent, func() {
+		_ = conn.SetDeadline(time.Now())
+		_ = conn.Close()
+	})
+	defer stopParent()
+	openingDeadline, _ := openingCtx.Deadline()
+	if err := conn.SetDeadline(openingDeadline); err != nil {
+		return nil, err
+	}
 	if conn.LocalAddr() != nil {
 		handshakeTimings.LocalAddr = conn.LocalAddr().String()
 	}
@@ -821,6 +871,10 @@ func NewWebsocketClientByUpgradeRequest(req *http.Request, opt ...WebsocketClien
 		}
 	}
 	handshakeTimings.ResponseReadDuration = time.Since(responseReadStartedAt)
+	if openingErr := openingCtx.Err(); openingErr != nil {
+		err = openingErr
+	}
+	cancelOpening()
 	reportHandshakeTimings()
 	if err != nil {
 		if upgradeResponseHandler != nil {
@@ -828,6 +882,9 @@ func NewWebsocketClientByUpgradeRequest(req *http.Request, opt ...WebsocketClien
 		}
 		return nil, fmt.Errorf("read response failed: %w", err)
 	}
+	// Manual response handling and the established WebSocket have their
+	// own lifetimes. Clear the deadline once the wire handshake completes.
+	_ = conn.SetDeadline(time.Time{})
 	observer.Notify(httpctx.UpstreamEvent{Phase: httpctx.UpstreamRead, StatusCode: rsp.StatusCode})
 	bufferedAfterHandshake := bufioReader.Buffered()
 	responseRaw := bytes.Clone(responseBuffer.Bytes())
@@ -873,6 +930,9 @@ func NewWebsocketClientByUpgradeRequest(req *http.Request, opt ...WebsocketClien
 			return nil, err
 		}
 	}
+	if err := openingParent.Err(); err != nil {
+		return nil, err
+	}
 
 	var ctx context.Context
 	var cancel func()
@@ -886,7 +946,7 @@ func NewWebsocketClientByUpgradeRequest(req *http.Request, opt ...WebsocketClien
 		ctx, cancel = context.WithCancel(ctx)
 	}
 	fr := NewFrameReaderFromBufio(bufioReader, extensions.IsDeflate)
-	fw := NewFrameWriter(conn, extensions.IsDeflate)
+	fw := NewFrameWriter(&utils.WriteTimeoutConn{Conn: conn, Timeout: handshakeTimeout}, extensions.IsDeflate)
 
 	client := &WebsocketClient{
 		conn:                          conn,

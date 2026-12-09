@@ -3,13 +3,16 @@ package minimartian
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
 	"net"
+	"net/http"
 	"net/url"
 
 	"github.com/yaklang/yaklang/common/consts"
 	"github.com/yaklang/yaklang/common/log"
 	"github.com/yaklang/yaklang/common/minimartian/proxyutil"
+	"github.com/yaklang/yaklang/common/netx"
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/utils/lowhttp"
 	"github.com/yaklang/yaklang/common/utils/lowhttp/httpctx"
@@ -18,35 +21,33 @@ import (
 // proxyH2 proxies HTTP/2 traffic between a client connection, `cc`, and the HTTP/2 `url` assuming
 // h2 is being used. Since no browsers use h2c, it's safe to assume all traffic uses TLS.
 // Revision this func from martian h2 package since it was not compatible with martian modifier style
-func (p *Proxy) proxyH2(closing chan bool, cc net.Conn, url *url.URL, ctx *Context) error {
+func (p *Proxy) proxyH2(connCtx context.Context, cc net.Conn, url *url.URL, ctx *Context) error {
 	log.Debugf("Proxying %v with HTTP/2", url)
-	go func() {
-		select {
-		case <-closing:
-		}
-		cc.Close()
-	}()
-
-	return lowhttp.ServeHTTP2ConnectionWithContext(cc, func(streamCtx context.Context, header []byte, body io.ReadCloser) ([]byte, io.ReadCloser, error) {
+	conn := &utils.WriteTimeoutConn{Conn: cc, Timeout: p.limits.ClientRequestIO}
+	return lowhttp.ServeHTTP2ConnectionWithContext(conn, func(streamCtx context.Context, header []byte, body io.ReadCloser) ([]byte, io.ReadCloser, error) {
+		requestCtx, cancelRequest := context.WithCancel(connCtx)
+		stopStreamCancel := context.AfterFunc(streamCtx, cancelRequest)
+		defer cancelRequest()
+		defer stopStreamCancel()
 		reqBytes := bytes.NewBuffer(header)
-
-		if _, err := io.Copy(reqBytes, body); err != nil {
-			return nil, nil, err
+		readCtx, cancelRead := context.WithTimeout(requestCtx, p.limits.ClientRequestIO)
+		stopRead := context.AfterFunc(readCtx, func() { _ = body.Close() })
+		_, err := io.Copy(reqBytes, body)
+		stopRead()
+		readErr := readCtx.Err()
+		cancelRead()
+		if readErr != nil {
+			return nil, nil, readErr
 		}
-		if err := streamCtx.Err(); err != nil {
+		if err != nil {
 			return nil, nil, err
 		}
 		req, err := utils.ReadHTTPRequestFromBytes(reqBytes.Bytes())
 		if err != nil {
 			return nil, nil, err
 		}
-		requestCtx, cancelRequest := context.WithCancel(req.Context())
-		stopStreamCancel := context.AfterFunc(streamCtx, cancelRequest)
-		defer func() {
-			stopStreamCancel()
-			cancelRequest()
-		}()
-		*req = *req.WithContext(requestCtx)
+		finishRequest := bindRequestLifetime(req, requestCtx)
+		defer finishRequest()
 		inherit := func(i string) {
 			v := ctx.GetSessionValue(i)
 			httpctx.SetContextValueInfoFromRequest(req, i, v)
@@ -76,10 +77,19 @@ Content-Type: text/html
 			rsp, err := p.execLowhttp(ctx, req)
 			if err != nil {
 				httpctx.GetUpstreamObserver(req).Notify(httpctx.UpstreamEvent{Phase: httpctx.UpstreamFailed, Err: err})
-				log.Errorf("mitm: error requesting to remote server: %v", err)
-				return nil, nil, err
+				if requestCtx.Err() != nil {
+					return nil, nil, requestCtx.Err()
+				}
+				status := http.StatusBadGateway
+				if netx.IsTCPConnectionLimit(err) {
+					status = http.StatusServiceUnavailable
+				} else if errors.Is(err, context.DeadlineExceeded) {
+					status = http.StatusGatewayTimeout
+				}
+				rsp = proxyutil.NewResponse(status, http.NoBody, req)
+			} else {
+				httpctx.SetUpstreamRoundTripSucceeded(req, true)
 			}
-			httpctx.SetUpstreamRoundTripSucceeded(req, true)
 			defer func() {
 				if rsp != nil && rsp.Body != nil {
 					rsp.Body.Close()
@@ -99,5 +109,5 @@ Content-Type: text/html
 			header, body := lowhttp.SplitHTTPPacketFast(rspBytes)
 			return []byte(header), io.NopCloser(bytes.NewBuffer(body)), nil
 		}
-	})
+	}, lowhttp.HTTP2ServerTimeouts{Preface: p.limits.ClientHandshake, FlowControl: p.limits.ClientRequestIO})
 }

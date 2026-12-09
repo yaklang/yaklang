@@ -238,7 +238,7 @@ func (c *http2ClientConn) retire() {
 	c.streamsCond.Broadcast()
 	c.mu.Unlock()
 	if c.pc != nil {
-		c.pc.pool.removeEntry(c.pc)
+		c.pc.pool.retireEntry(c.pc)
 	}
 	if idle {
 		c.setClose()

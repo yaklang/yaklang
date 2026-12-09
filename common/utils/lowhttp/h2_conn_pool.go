@@ -36,7 +36,8 @@ type H2ConnPool struct {
 	maxIdleConn      int
 
 	mu           sync.Mutex
-	connMap      map[string]*h2ConnEntry // per-host cached H2 connection
+	connMap      map[string]*h2ConnEntry   // per-host cached H2 connection
+	owned        map[*h2ConnEntry]struct{} // includes connections draining after GOAWAY
 	idle         map[*h2ConnEntry]*list.Element
 	idleLRU      *list.List
 	dials        map[string]*h2DialCall
@@ -63,6 +64,7 @@ func NewH2ConnPool(ctx context.Context, maxIdleConn int, idleTimeout, keepAliveT
 		keepAliveTimeout: keepAliveTimeout,
 		maxIdleConn:      maxIdleConn,
 		connMap:          make(map[string]*h2ConnEntry),
+		owned:            make(map[*h2ConnEntry]struct{}),
 		tombstones:       newTombstoneQueue(defaultTombstoneQueueSize),
 	}
 }
@@ -92,10 +94,10 @@ func (p *H2ConnPool) connUsable(e *h2ConnEntry) bool {
 // GetOrCreate retrieves an existing usable H2 connection for the given key,
 // or dials a new one.  Concurrent dials for the same host are coalesced.
 func (p *H2ConnPool) GetOrCreate(ctx context.Context, key *connectKey, opts []netx.DialXOption) (*h2ConnEntry, error) {
-	return p.getOrCreateObserved(ctx, key, opts, nil)
+	return p.getOrCreateObserved(ctx, key, opts, nil, 0)
 }
 
-func (p *H2ConnPool) getOrCreateObserved(ctx context.Context, key *connectKey, opts []netx.DialXOption, observer httpctx.UpstreamObserver) (*h2ConnEntry, error) {
+func (p *H2ConnPool) getOrCreateObserved(ctx context.Context, key *connectKey, opts []netx.DialXOption, observer httpctx.UpstreamObserver, waitTimeout time.Duration) (result *h2ConnEntry, resultErr error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -103,6 +105,13 @@ func (p *H2ConnPool) getOrCreateObserved(ctx context.Context, key *connectKey, o
 		return nil, err
 	}
 	hash := key.hash()
+	waitCtx := ctx
+	var cancelWait context.CancelFunc
+	defer func() {
+		if cancelWait != nil {
+			cancelWait()
+		}
+	}()
 
 retryH2Dial:
 	if err := requestContextError(ctx); err != nil {
@@ -123,20 +132,25 @@ retryH2Dial:
 			return e, nil
 		}
 		// Existing connection is no longer usable; evict it.
-		delete(p.connMap, hash)
-		if elem := p.idle[e]; elem != nil {
-			p.idleLRU.Remove(elem)
-			delete(p.idle, e)
-		}
+		p.detachLocked(e)
 	}
 	if call := p.dials[hash]; call != nil {
 		p.mu.Unlock()
+		if cancelWait == nil && waitTimeout > 0 {
+			waitCtx, cancelWait = context.WithTimeout(ctx, waitTimeout)
+		}
 		observer.Phase(httpctx.UpstreamPoolWait)
 		select {
 		case <-call.done:
+			if call.err != nil && !call.ownerCanceled {
+				return nil, call.err
+			}
+			if err := waitCtx.Err(); err != nil {
+				return nil, err
+			}
 			goto retryH2Dial
-		case <-ctx.Done():
-			return nil, ctx.Err()
+		case <-waitCtx.Done():
+			return nil, waitCtx.Err()
 		case <-p.ctx.Done():
 			return nil, p.ctx.Err()
 		}
@@ -156,6 +170,12 @@ retryH2Dial:
 		cancelDial()
 		p.mu.Lock()
 		delete(p.dials, hash)
+		call.err = resultErr
+		call.ownerCanceled = ctx.Err() != nil
+		if result != nil && !result.IsH2() {
+			// Only the dial owner can take the already negotiated H1 socket.
+			call.err = ErrProtocolNotAvailable
+		}
 		close(call.done)
 		p.mu.Unlock()
 	}()
@@ -181,12 +201,18 @@ retryH2Dial:
 		return nil, err
 	}
 
-	// Downgrade: ALPN negotiation or preface failure changed key.scheme to H1.
-	// The caller (exec.go) detects the scheme change and switches to H1 path.
-	if key.scheme != H2 {
+	// Only the dial that received an H1 connection owns that socket.
+	if !entry.IsH2() {
 		if err := requestContextError(ctx); err != nil {
-			entry.conn.Close()
+			_ = entry.conn.Close()
 			return nil, err
+		}
+		p.mu.Lock()
+		closed := p.generation != generation || p.contextDone()
+		p.mu.Unlock()
+		if closed {
+			_ = entry.conn.Close()
+			return nil, errH2ConnClosed
 		}
 		return entry, nil
 	}
@@ -197,7 +223,7 @@ retryH2Dial:
 	if existing, ok := p.connMap[hash]; ok {
 		if p.connUsable(existing) {
 			p.mu.Unlock()
-			entry.conn.Close()
+			entry.alt.setClose()
 			if err := requestContextError(ctx); err != nil {
 				return nil, err
 			}
@@ -206,24 +232,26 @@ retryH2Dial:
 	}
 	if err := requestContextError(ctx); err != nil {
 		p.mu.Unlock()
-		entry.conn.Close()
+		entry.alt.setClose()
 		return nil, err
 	}
 	if p.generation != generation || p.contextDone() || entry.alt.isClosed() {
 		p.mu.Unlock()
-		entry.conn.Close()
+		entry.alt.setClose()
 		return nil, errH2ConnClosed
 	}
 	p.connMap[hash] = entry
+	p.owned[entry] = struct{}{}
 	p.mu.Unlock()
 	p.markIdle(entry)
 	return entry, nil
 }
 
 // dialH2Conn dials a new TCP/TLS connection and initializes the H2 state machine.
-// If ALPN fails to negotiate h2, key.scheme is changed to H1 and the entry is
-// returned without an alt (downgrade signal).
+// A socket that negotiates H1 is returned without an alt.
 func (p *H2ConnPool) dialH2Conn(ctx context.Context, key *connectKey, opts []netx.DialXOption) (*h2ConnEntry, error) {
+	entryKey := *key
+	key = &entryKey
 	needProxy := len(key.proxy) > 0
 	opts = append(opts, netx.DialX_WithKeepAlive(p.keepAliveTimeout))
 	newConn, err := dialXWithContext(ctx, key.addr, opts...)
@@ -404,28 +432,63 @@ func (p *H2ConnPool) markIdle(entry *h2ConnEntry) {
 	}
 }
 
-// removeEntry evicts an entry from the pool's maps. Called by http2ClientConn.setClose
-// via the pc back-reference when the connection transitions to closed.
-func (p *H2ConnPool) removeEntry(entry *h2ConnEntry) {
-	if entry == nil {
-		return
-	}
-	hash := entry.cacheKey.hash()
+func (p *H2ConnPool) evictIdleConnection(target string) bool {
 	p.mu.Lock()
+	if p.idleLRU == nil {
+		p.mu.Unlock()
+		return false
+	}
+	for item := p.idleLRU.Front(); item != nil; item = item.Next() {
+		entry := item.Value.(*h2ConnEntry)
+		if target != "" && netx.TCPConnectionTarget(entry.cacheKey.addr) != target {
+			continue
+		}
+		conn := entry.alt
+		conn.mu.Lock()
+		idle := conn.activeStreams == 0 && !conn.closed
+		if idle {
+			conn.closed = true
+		}
+		conn.mu.Unlock()
+		if idle {
+			p.mu.Unlock()
+			conn.setCloseReason("shared upstream TCP connection limit")
+			conn.setClose()
+			return true
+		}
+	}
+	p.mu.Unlock()
+	return false
+}
+
+// detachLocked prevents reuse while preserving ownership of a draining socket.
+func (p *H2ConnPool) detachLocked(entry *h2ConnEntry) {
+	hash := entry.cacheKey.hash()
 	if e := p.idle[entry]; e != nil {
 		p.idleLRU.Remove(e)
 		delete(p.idle, entry)
 	}
-	_, evicted := p.connMap[hash]
-	if evicted && p.connMap[hash] == entry {
+	if p.connMap[hash] == entry {
 		delete(p.connMap, hash)
-	} else {
-		evicted = false
 	}
+}
+
+func (p *H2ConnPool) retireEntry(entry *h2ConnEntry) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.detachLocked(entry)
+}
+
+// removeEntry is called once the underlying socket has closed.
+func (p *H2ConnPool) removeEntry(entry *h2ConnEntry) {
+	p.mu.Lock()
+	_, wasOwned := p.owned[entry]
+	delete(p.owned, entry)
+	p.detachLocked(entry)
 	p.mu.Unlock()
 
 	// Record tombstone only after the readLoop goroutine has fully exited.
-	if evicted && entry.alt != nil && atomic.LoadInt32(&p.debugEnabled) != 0 {
+	if wasOwned && entry.alt != nil && atomic.LoadInt32(&p.debugEnabled) != 0 {
 		alt := entry.alt
 		go func() {
 			<-alt.readLoopExited
@@ -456,8 +519,8 @@ func (p *H2ConnPool) recordTombstone(t h2ConnTombstone) {
 // Clear closes all H2 connections and resets the pool.
 func (p *H2ConnPool) Clear() {
 	p.mu.Lock()
-	entries := make([]*h2ConnEntry, 0, len(p.connMap))
-	for _, e := range p.connMap {
+	entries := make([]*h2ConnEntry, 0, len(p.owned))
+	for e := range p.owned {
 		entries = append(entries, e)
 	}
 	p.connMap = make(map[string]*h2ConnEntry)
@@ -521,6 +584,8 @@ func (e *h2ConnEntry) IsH2() bool {
 
 // h2DialCall coalesces concurrent dials for the same origin.
 type h2DialCall struct {
-	done   chan struct{}
-	cancel context.CancelFunc
+	done          chan struct{}
+	cancel        context.CancelFunc
+	err           error // published by closing done
+	ownerCanceled bool
 }
