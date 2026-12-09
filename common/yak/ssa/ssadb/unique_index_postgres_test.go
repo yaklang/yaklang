@@ -3,6 +3,7 @@ package ssadb
 import (
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -11,9 +12,39 @@ import (
 	_ "github.com/yaklang/gorm/dialects/postgres"
 )
 
+// statementRecorder captures the statements gorm prints in detailed log mode,
+// so a test can prove which maintenance statements were issued.
+type statementRecorder struct {
+	mu    sync.Mutex
+	lines []string
+}
+
+func (r *statementRecorder) Print(values ...interface{}) {
+	line := formatGormSQLLog(values...)
+	if line == "" {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.lines = append(r.lines, line)
+}
+
+func (r *statementRecorder) statements() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return append([]string(nil), r.lines...)
+}
+
+func installRecorder(db *gorm.DB) *statementRecorder {
+	recorder := &statementRecorder{}
+	db.SetLogger(recorder)
+	db.LogMode(true)
+	return recorder
+}
+
 // TestPostgresUniqueIndexMaintenance is the real-database counterpart of the
-// SQLite tests: the reported failure only happens on PostgreSQL, where the old
-// probe asked sqlite_master.
+// SQLite tests: the catalog a PostgreSQL store answers from is pg_indexes, not
+// sqlite_master, and an expression key must be accepted there.
 //
 // It is opt-in because it creates and drops tables. Point it at a scratch
 // database, never at a schema that holds real IR:
@@ -36,90 +67,81 @@ func TestPostgresUniqueIndexMaintenance(t *testing.T) {
 	insertPostgresIrCodes(t, db, rows)
 	insertPostgresIrOffsets(t, db, rows)
 
-	// 1. Both unique indexes exist: the maintenance path must issue no
-	//    statement at all. This is the exact field state that kept running the
-	//    whole-table dedup on every scan process start.
+	// 0. First pass installs the whole set on the scratch schema.
 	require.NoError(t, db.Exec(
 		`CREATE UNIQUE INDEX "ux_ir_codes_program_code" ON "ir_codes" ("program_name", "code_id")`,
 	).Error)
 	require.NoError(t, db.Exec(
-		`CREATE UNIQUE INDEX "ux_ir_offsets_program_value_file_range" ON "ir_offsets"
+		`CREATE UNIQUE INDEX "`+irOffsetsUniqueIndex+`" ON "`+TableIrOffsets+`"
 			("program_name", "value_id", "file_hash", "start_offset", "end_offset", COALESCE("variable_name", ''))`,
 	).Error)
+	require.NoError(t, ensureIRIndexes(db))
 
+	// 1. Every index exists: a second pass must issue no DDL at all. A store at
+	//    the current schema version never even reaches this code, so this pins
+	//    the path that runs after the version row is gone.
 	recorder := installRecorder(db)
 	start := time.Now()
-	ensureAllUniqueIndexes(db)
+	require.NoError(t, ensureIRIndexes(db))
 	elapsed := time.Since(start)
-	require.Empty(t, recorder.statements(), "an existing unique index must not trigger any statement")
-	t.Logf("index present: %d rows per table, %s, 0 statements issued", rows, elapsed.Round(time.Millisecond))
+	for _, statement := range recorder.statements() {
+		require.NotContains(t, strings.ToUpper(statement), "CREATE ", "an existing key must not be rebuilt")
+	}
+	t.Logf("index present: %d rows per table, %s, no DDL issued", rows, elapsed.Round(time.Millisecond))
 
-	// 2. Index missing but the table is clean: build the index, no dedup. This
-	//    is the state an interrupted legacy run leaves behind, and the old
-	//    order deduplicated the whole table again on every start.
+	// 2. Index missing but the table is clean: build it.
 	require.NoError(t, db.Exec(`DROP INDEX "ux_ir_codes_program_code"`).Error)
-	require.NoError(t, db.Exec(`DROP INDEX "ux_ir_offsets_program_value_file_range"`).Error)
+	require.NoError(t, db.Exec(`DROP INDEX "`+irOffsetsUniqueIndex+`"`).Error)
 
 	recorder = installRecorder(db)
 	start = time.Now()
-	ensureAllUniqueIndexes(db)
+	require.NoError(t, ensureIRIndexes(db))
 	elapsed = time.Since(start)
 	statements := recorder.statements()
 	require.NotEmpty(t, statements, "the CREATE statements must be visible")
 	for _, statement := range statements {
-		require.NotContains(t, statement, `DELETE FROM "ir_codes"`)
-		require.NotContains(t, statement, `DELETE FROM "ir_offsets"`)
+		require.NotContains(t, strings.ToUpper(statement), "DELETE FROM", "a clean table must never be repaired")
 	}
-	require.True(t, hasNamedIndex(db, TableIrCodes, "ux_ir_codes_program_code"))
+	require.True(t, hasNamedIndex(db, TableIrCodes, irCodesUniqueIndex))
 	require.True(t, hasNamedIndex(db, TableIrOffsets, irOffsetsUniqueIndex))
 	t.Logf("index missing, clean table: %d rows per table, %s, no dedup", rows, elapsed.Round(time.Millisecond))
 
-	// 3. Duplicate rows really do block the CREATE: the repair runs once, then
-	//    the index is created.
+	// 3. Duplicate rows block the key. The install reports it and leaves every
+	//    row in place: the duplicates are the operator's evidence, and no
+	//    migration may delete them.
 	require.NoError(t, db.Exec(`DROP INDEX "ux_ir_codes_program_code"`).Error)
 	require.NoError(t, db.Exec(
 		`INSERT INTO ir_codes (program_name, code_id) VALUES ('duplicate-prog', 1), ('duplicate-prog', 1)`,
 	).Error)
 
 	recorder = installRecorder(db)
-	start = time.Now()
-	ensureAllUniqueIndexes(db)
-	elapsed = time.Since(start)
-	statements = recorder.statements()
-	deduped := false
-	for _, statement := range statements {
-		if strings.Contains(statement, `DELETE FROM "ir_codes"`) {
-			deduped = true
-		}
+	err = ensureIRIndexes(db)
+	for _, statement := range recorder.statements() {
+		require.NotContains(t, strings.ToUpper(statement), "DELETE FROM", "the duplicate rows must survive")
 	}
-	require.True(t, deduped, "duplicate rows must trigger exactly the repair that was skipped on the fast path")
-	require.True(t, hasNamedIndex(db, TableIrCodes, "ux_ir_codes_program_code"))
+	require.Error(t, err)
+	require.ErrorContains(t, err, "ux_ir_codes_program_code")
+	require.False(t, hasNamedIndex(db, TableIrCodes, irCodesUniqueIndex))
 
 	var duplicateRows int64
 	require.NoError(t, db.Raw(
 		`SELECT COUNT(*) FROM ir_codes WHERE program_name = 'duplicate-prog' AND code_id = 1`,
 	).Row().Scan(&duplicateRows))
-	require.Equal(t, int64(1), duplicateRows)
-	t.Logf("duplicate rows: repaired and indexed in %s", elapsed.Round(time.Millisecond))
-}
-
-func installRecorder(db *gorm.DB) *statementRecorder {
-	recorder := &statementRecorder{}
-	db.SetLogger(recorder)
-	db.LogMode(true)
-	return recorder
+	require.Equal(t, int64(2), duplicateRows, "both duplicate rows must still be there")
+	t.Logf("duplicate rows: reported, both rows kept, index not created")
 }
 
 func resetPostgresIRTables(t *testing.T, db *gorm.DB) {
 	t.Helper()
 	require.NoError(t, db.Exec(`DROP TABLE IF EXISTS "ir_codes"`).Error)
-	require.NoError(t, db.Exec(`DROP TABLE IF EXISTS "ir_offsets"`).Error)
+	require.NoError(t, db.Exec(`DROP TABLE IF EXISTS "`+TableIrOffsets+`"`).Error)
 	require.NoError(t, db.Exec(`CREATE TABLE "ir_codes" (
 		id BIGSERIAL PRIMARY KEY,
 		program_name TEXT NOT NULL,
-		code_id BIGINT NOT NULL
+		code_id BIGINT NOT NULL,
+		opcode BIGINT NOT NULL DEFAULT 0
 	)`).Error)
-	require.NoError(t, db.Exec(`CREATE TABLE "ir_offsets" (
+	require.NoError(t, db.Exec(`CREATE TABLE "`+TableIrOffsets+`" (
 		id BIGSERIAL PRIMARY KEY,
 		program_name TEXT NOT NULL,
 		value_id BIGINT NOT NULL,
@@ -141,7 +163,7 @@ func insertPostgresIrCodes(t *testing.T, db *gorm.DB, rows int) {
 func insertPostgresIrOffsets(t *testing.T, db *gorm.DB, rows int) {
 	t.Helper()
 	require.NoError(t, db.Exec(
-		`INSERT INTO "ir_offsets" ("program_name", "value_id", "file_hash", "start_offset", "end_offset", "variable_name")
+		`INSERT INTO "`+TableIrOffsets+`" ("program_name", "value_id", "file_hash", "start_offset", "end_offset", "variable_name")
 		 SELECT 'prog', g, 'hash-' || (g % 3), g * 10, g * 10 + 5, ''
 		 FROM generate_series(1, ?) AS g`, rows,
 	).Error)

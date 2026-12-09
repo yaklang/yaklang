@@ -1,44 +1,46 @@
 package ssadb
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"github.com/yaklang/gorm"
+	_ "github.com/yaklang/gorm/dialects/sqlite"
 )
 
-func specByName(t *testing.T, name string) indexSpec {
+func specByName(t *testing.T, name string) IndexSpec {
 	t.Helper()
-	for _, spec := range irUniqueIndexes {
-		if spec.name == name {
+	for _, spec := range irIndexSpecs() {
+		if spec.Name == name {
 			return spec
 		}
 	}
 	t.Fatalf("index spec %s is not declared", name)
-	return indexSpec{}
+	return IndexSpec{}
 }
 
 // mysqlRenderForTest renders MySQL DDL with a fixed version capability. The
 // adapter itself probes the live server, so offline tests pick the branch
 // through the renderer instead of a struct field.
-func mysqlRenderForTest(functional bool) func(indexSpec) (string, bool) {
-	return func(spec indexSpec) (string, bool) { return mysqlCreateIndexSQL(functional, spec) }
+func mysqlRenderForTest(functional bool) func(IndexSpec) (string, bool) {
+	return func(spec IndexSpec) (string, bool) { return mysqlCreateIndexSQL(functional, spec) }
 }
 
 // TestCreateIndexSQLDoesNotRelyOnIfNotExists pins the portability rule that
 // made MySQL and DM unable to create any IR index: both reject
 // "CREATE INDEX IF NOT EXISTS". Existence is answered by the catalog instead.
 func TestCreateIndexSQLDoesNotRelyOnIfNotExists(t *testing.T) {
-	renderers := []func(indexSpec) (string, bool){
-		func(spec indexSpec) (string, bool) { return standardIndexDialect{}.CreateIndexSQL(nil, spec) },
+	renderers := []func(IndexSpec) (string, bool){
+		func(spec IndexSpec) (string, bool) { return standardIndexDialect{}.CreateIndexSQL(nil, spec) },
 		mysqlRenderForTest(true),
 	}
 	for _, render := range renderers {
-		for _, spec := range irUniqueIndexes {
+		for _, spec := range irIndexSpecs() {
 			ddl, ok := render(spec)
-			require.True(t, ok)
-			require.NotContains(t, ddl, "IF NOT EXISTS", spec.name)
-			require.True(t, strings.HasPrefix(ddl, "CREATE UNIQUE INDEX "), ddl)
+			require.True(t, ok, spec.Name)
+			require.NotContains(t, ddl, "IF NOT EXISTS", spec.Name)
 		}
 	}
 }
@@ -46,7 +48,7 @@ func TestCreateIndexSQLDoesNotRelyOnIfNotExists(t *testing.T) {
 // TestCreateIndexSQLQuotesPerDialect keeps identifier quoting with the adapter.
 // MySQL reads double quotes as string literals unless ANSI_QUOTES is set.
 func TestCreateIndexSQLQuotesPerDialect(t *testing.T) {
-	codes := specByName(t, "ux_ir_codes_program_code")
+	codes := specByName(t, irCodesUniqueIndex)
 
 	ddl, ok := standardIndexDialect{}.CreateIndexSQL(nil, codes)
 	require.True(t, ok)
@@ -65,7 +67,7 @@ func TestCreateIndexSQLQuotesPerDialect(t *testing.T) {
 // left in the key itself: MySQL functional key parts need their own
 // parentheses.
 func TestCreateIndexSQLWrapsMySQLExpressionKeys(t *testing.T) {
-	offsets := specByName(t, "ux_ir_offsets_program_value_file_range")
+	offsets := specByName(t, irOffsetsUniqueIndex)
 
 	ddl, ok := standardIndexDialect{}.CreateIndexSQL(nil, offsets)
 	require.True(t, ok)
@@ -75,59 +77,33 @@ func TestCreateIndexSQLWrapsMySQLExpressionKeys(t *testing.T) {
 	ddl, ok = mysqlCreateIndexSQL(true, offsets)
 	require.True(t, ok, "MySQL 8.0.13+ indexes the expression as a functional key part")
 	require.Contains(t, ddl, "(COALESCE(variable_name, ''))")
+	require.Contains(t, ddl, "(`program_name`(191)", "the prefix keeps the key inside InnoDB's limit")
 }
 
 // TestCreateIndexSQLSkipsUnsupportedExpressionKey proves an older MySQL server
 // is skipped explicitly instead of receiving a statement it rejects on every
 // open.
 func TestCreateIndexSQLSkipsUnsupportedExpressionKey(t *testing.T) {
-	offsets := specByName(t, "ux_ir_offsets_program_value_file_range")
+	offsets := specByName(t, irOffsetsUniqueIndex)
 	_, ok := mysqlCreateIndexSQL(false, offsets)
 	require.False(t, ok, "MySQL before 8.0.13 cannot index an expression")
 
 	// A key made only of columns is still creatable on that server.
-	codes := specByName(t, "ux_ir_codes_program_code")
+	codes := specByName(t, irCodesUniqueIndex)
 	_, ok = mysqlCreateIndexSQL(false, codes)
 	require.True(t, ok)
 }
 
 func TestCreateIndexSQLPartialPredicate(t *testing.T) {
-	spec := indexSpec{
-		table:   TableIrCodes,
-		name:    "idx_partial",
-		key:     []indexKeyPart{indexCol("program_name")},
-		partial: "const_id <> 0",
+	spec := IndexSpec{
+		Name:    "idx_partial",
+		Table:   TableIrCodes,
+		Columns: []string{"program_name"},
+		Where:   "const_id <> 0",
 	}
 	ddl, ok := standardIndexDialect{}.CreateIndexSQL(nil, spec)
 	require.True(t, ok)
 	require.True(t, strings.HasSuffix(ddl, "WHERE const_id <> 0"), ddl)
-}
-
-// TestDeleteDuplicatesSQLIsPortable pins the repair statement: an aggregate and
-// an anti-join instead of a window function, so MySQL 5.7 and DM run it too,
-// and a derived table so MySQL accepts reading the table it deletes from.
-func TestDeleteDuplicatesSQLIsPortable(t *testing.T) {
-	for _, adapter := range []indexDialect{standardIndexDialect{}, mysqlIndexDialect{}} {
-		for _, spec := range irUniqueIndexes {
-			sql := adapter.DeleteDuplicatesSQL(spec)
-			require.Contains(t, sql, "GROUP BY")
-			require.Contains(t, sql, "MIN(")
-			require.NotContains(t, sql, "ROW_NUMBER", spec.name)
-			require.NotContains(t, sql, "PARTITION BY", spec.name)
-		}
-	}
-
-	mysqlSQL := mysqlIndexDialect{}.DeleteDuplicatesSQL(specByName(t, "ux_ir_offsets_program_value_file_range"))
-	require.NotContains(t, mysqlSQL, `"`, "MySQL reads double quotes as string literals")
-	require.Contains(t, mysqlSQL, "`")
-	// The derived table is what keeps MySQL from rejecting the subquery on the
-	// table being deleted (error 1093).
-	require.Contains(t, mysqlSQL, "SELECT `keep_id` FROM (")
-	// GROUP BY takes the expression as written; only the index key needs the
-	// functional form.
-	require.Contains(t, mysqlSQL, "GROUP BY `program_name`, `value_id`")
-	require.Contains(t, mysqlSQL, "COALESCE(variable_name, '')")
-	require.NotContains(t, mysqlSQL, "(COALESCE(variable_name, ''))")
 }
 
 func TestDialectCapabilities(t *testing.T) {
@@ -141,7 +117,9 @@ func TestDialectCapabilities(t *testing.T) {
 }
 
 func TestIndexDialectForSQLiteUsesStandardAdapter(t *testing.T) {
-	db := openRepairTestDB(t)
+	db, err := gorm.Open("sqlite3", filepath.Join(t.TempDir(), "dialect.db"))
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
 	_, ok := indexDialectFor(db).(standardIndexDialect)
 	require.True(t, ok)
 }

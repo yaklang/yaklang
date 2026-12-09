@@ -8,7 +8,6 @@ import (
 
 	"github.com/yaklang/gorm"
 	"github.com/yaklang/yaklang/common/schema"
-	"github.com/yaklang/yaklang/common/utils/damenggorm"
 )
 
 // Index names. The table version is part of every unique-key name because
@@ -47,61 +46,6 @@ type IndexSpec struct {
 // and its CREATE INDEX, which both use bare identifiers.
 func (s IndexSpec) keyList() string {
 	return strings.Join(append(append([]string{}, s.Columns...), s.Expressions...), ",")
-}
-
-// DDL renders CREATE INDEX for the dialect.
-func (s IndexSpec) DDL(db *gorm.DB) string {
-	kind := dialectOf(db)
-	parts := make([]string, 0, len(s.Columns)+len(s.Expressions))
-	for _, column := range s.Columns {
-		part := QuoteIdent(db, column)
-		if kind == sqlDialectMySQL && s.Prefixes[column] > 0 {
-			part += fmt.Sprintf("(%d)", s.Prefixes[column])
-		}
-		parts = append(parts, part)
-	}
-	for _, expression := range s.Expressions {
-		if kind == sqlDialectMySQL {
-			// A MySQL functional key part carries one extra pair of parentheses.
-			expression = "(" + expression + ")"
-		}
-		parts = append(parts, expression)
-	}
-	unique := ""
-	if s.Unique {
-		unique = "UNIQUE "
-	}
-	ddl := "CREATE " + unique + "INDEX " + QuoteIdent(db, s.Name) + " ON " +
-		QuoteIdent(db, s.Table) + " (" + strings.Join(parts, ", ") + ")"
-	if s.Where != "" && supportsPartialIndex(kind) {
-		ddl += " WHERE " + s.Where
-	}
-	return ddl
-}
-
-// EnsureIndex creates spec when no index of that name exists. Losing the race
-// to a concurrent opener is not an error: the key exists either way.
-func EnsureIndex(db *gorm.DB, spec IndexSpec) error {
-	if db == nil || db.Dialect() == nil || !db.HasTable(spec.Table) || hasNamedIndex(db, spec.Table, spec.Name) {
-		return nil
-	}
-	if len(spec.Expressions) > 0 && !supportsExpressionIndex(dialectOf(db)) {
-		return fmt.Errorf("dialect %s does not support the expression index %s", dialectOf(db), spec.Name)
-	}
-	if err := nativeExec(db, spec.DDL(db)); err != nil {
-		if hasNamedIndex(db, spec.Table, spec.Name) {
-			return nil
-		}
-		return fmt.Errorf("create index %s on %s: %w", spec.Name, spec.Table, err)
-	}
-	return nil
-}
-
-func hasNamedIndex(db *gorm.DB, table, index string) bool {
-	if db == nil || db.Dialect() == nil || !db.HasTable(table) {
-		return false
-	}
-	return db.Dialect().HasIndex(table, index)
 }
 
 // irIndexSpecs is the only index list for the IR tables. The regular install
@@ -152,8 +96,10 @@ func ensureIRIndexes(db *gorm.DB) error {
 	if db == nil || db.Dialect() == nil {
 		return fmt.Errorf("ensure IR indexes: no database")
 	}
-	if damenggorm.IsDM(db) {
-		if err := installDMIRIndexes(db); err != nil {
+	// A backend with its own installer owns every index decision; the template
+	// below never asks which backend it is running on.
+	if installer, ok := indexDialectFor(db).(indexSetInstaller); ok {
+		if err := installer.InstallIndexSet(db); err != nil {
 			return fmt.Errorf("%w: install DM IR indexes: %v", schema.ErrRequiredSchemaPatch, err)
 		}
 		return nil

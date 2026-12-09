@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/yaklang/gorm"
+	"github.com/yaklang/yaklang/common/schema"
 )
 
 // irCodeInsertColumns is the physical column order of ir_codes without the
@@ -323,7 +324,7 @@ func insertSQLiteAuxRows[T any](db *gorm.DB, items []*T, chunkSize int, prefix s
 	ignoreDuplicates := len(orIgnore) > 0 && orIgnore[0]
 	_, hasModifier := db.Get("gorm:insert_modifier")
 	_, hasOption := db.Get("gorm:insert_option")
-	if !isSQLiteDB(db) || hasModifier || hasOption {
+	if !schema.IsSQLite(db) || hasModifier || hasOption {
 		return db.CreateInBatches(items, chunkSize).Error
 	}
 	for _, item := range items {

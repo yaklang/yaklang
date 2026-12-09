@@ -8,6 +8,7 @@ import (
 
 	"github.com/samber/lo"
 	"github.com/yaklang/gorm"
+	"github.com/yaklang/yaklang/common/schema"
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/utils/bizhelper"
 	"golang.org/x/sync/singleflight"
@@ -255,7 +256,7 @@ func GetIrCodeByIdFast(db *gorm.DB, progName string, id int64) *IrCode {
 // program. A function's operands and users commonly have nearby IDs. Fetching a
 // short run once avoids preparing a new SQL statement for each edge.
 func ReadIrCodeWithNeighbors(db *gorm.DB, program string, id int64) *IrCode {
-	if id <= 0 || !isSQLiteDB(db) {
+	if id <= 0 || !schema.IsSQLite(db) {
 		return GetIrCodeByIdFast(db, program, id)
 	}
 	db = programIRDB(db, program)
