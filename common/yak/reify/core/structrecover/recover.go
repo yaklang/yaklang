@@ -3576,11 +3576,11 @@ func argOrdinal(name string) (int, bool) {
 	if !strings.HasPrefix(name, "arg") {
 		return 0, false
 	}
-	index, err := strconv.Atoi(strings.TrimPrefix(name, "arg"))
-	if err != nil || index < 0 {
+	index, err := strconv.ParseUint(strings.TrimPrefix(name, "arg"), 10, 16)
+	if err != nil {
 		return 0, false
 	}
-	return index, true
+	return int(index), true
 }
 
 // resolveClassSpelling maps a demangled class name to the mangled scope the

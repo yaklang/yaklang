@@ -46,11 +46,11 @@ func Parse(text string) (*core.LowIR, error) {
 			continue
 		}
 		if match := targetLine.FindStringSubmatch(line); match != nil {
-			bits, _ := strconv.Atoi(match[3])
+			bits, _ := strconv.ParseUint(match[3], 10, 16)
 			ir.Target = core.Target{
 				OS:           core.OperatingSystem(match[1]),
 				Architecture: core.Architecture(match[2]),
-				Bits:         bits,
+				Bits:         int(bits),
 				ByteOrder:    core.ByteOrder(match[4]),
 			}
 			continue
@@ -84,7 +84,7 @@ func Parse(text string) (*core.LowIR, error) {
 			if function == nil {
 				return nil, fmt.Errorf("lowirtext: line %d: block before function", lineNumber+1)
 			}
-			id, _ := strconv.Atoi(match[1])
+			id, _ := strconv.ParseUint(match[1], 10, 64)
 			address, _ := strconv.ParseUint(match[2], 0, 64)
 			function.Blocks = append(function.Blocks, core.Block{ID: core.BlockID(id), Address: address})
 			block = &function.Blocks[len(function.Blocks)-1]
@@ -125,7 +125,7 @@ func parseInstruction(addressText, body string) (core.Instruction, error) {
 			if !strings.HasPrefix(target, "b") {
 				return core.Instruction{}, fmt.Errorf("bad target %q", target)
 			}
-			id, err := strconv.Atoi(strings.TrimPrefix(target, "b"))
+			id, err := strconv.ParseUint(strings.TrimPrefix(target, "b"), 10, 64)
 			if err != nil {
 				return core.Instruction{}, fmt.Errorf("bad target %q", target)
 			}
@@ -274,13 +274,13 @@ func parseOperand(text string) (core.Operand, error) {
 func parseValueType(text string) core.ValueType {
 	switch {
 	case strings.HasPrefix(text, "i"):
-		bits, _ := strconv.Atoi(strings.TrimPrefix(text, "i"))
+		bits, _ := strconv.ParseUint(strings.TrimPrefix(text, "i"), 10, 16)
 		return core.ValueType{Kind: core.TypeInteger, Bits: uint16(bits)}
 	case strings.HasPrefix(text, "ptr"):
-		bits, _ := strconv.Atoi(strings.TrimPrefix(text, "ptr"))
+		bits, _ := strconv.ParseUint(strings.TrimPrefix(text, "ptr"), 10, 16)
 		return core.ValueType{Kind: core.TypePointer, Bits: uint16(bits)}
 	case strings.HasPrefix(text, "f"):
-		bits, _ := strconv.Atoi(strings.TrimPrefix(text, "f"))
+		bits, _ := strconv.ParseUint(strings.TrimPrefix(text, "f"), 10, 16)
 		return core.ValueType{Kind: core.TypeFloat, Bits: uint16(bits)}
 	default:
 		return core.ValueType{Kind: core.TypeOpaque}
@@ -348,7 +348,7 @@ func parseFrame(text string) core.FrameModel {
 		case "saved":
 			frame.CalleeSaved = splitList(value)
 		case "growth":
-			growth, _ := strconv.Atoi(value)
+			growth, _ := strconv.ParseInt(value, 10, 8)
 			frame.StackGrowth = int8(growth)
 		}
 	}
@@ -363,12 +363,12 @@ func parseRegisters(text string) core.RegisterModel {
 		case "naming":
 			registers.Naming = value
 		case "width":
-			width, _ := strconv.Atoi(value)
+			width, _ := strconv.ParseUint(value, 10, 16)
 			registers.Width = uint16(width)
 		case "flags":
 			registers.Flags = value
 		case "flags_width":
-			width, _ := strconv.Atoi(value)
+			width, _ := strconv.ParseUint(value, 10, 16)
 			registers.FlagsWidth = uint16(width)
 		case "args":
 			registers.Arguments = splitList(value)

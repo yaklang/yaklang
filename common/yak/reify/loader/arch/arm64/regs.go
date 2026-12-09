@@ -85,12 +85,12 @@ func arrangementRegister(text string) (string, uint16, bool) {
 	}
 	switch head[0] {
 	case 'v', 'q':
-		if _, err := strconv.Atoi(head[1:]); err != nil {
+		if _, err := strconv.ParseUint(head[1:], 10, 8); err != nil {
 			return "", 0, false
 		}
 		return head, 128, true
 	case 'd', 's', 'h', 'b':
-		if _, err := strconv.Atoi(head[1:]); err != nil {
+		if _, err := strconv.ParseUint(head[1:], 10, 8); err != nil {
 			return "", 0, false
 		}
 		return head, map[byte]uint16{'b': 8, 'h': 16, 's': 32, 'd': 64}[head[0]], true
@@ -115,7 +115,7 @@ func registerNameText(text string) (string, uint16, bool) {
 	if !ok {
 		return "", 0, false
 	}
-	if _, err := strconv.Atoi(text[1:]); err != nil {
+	if _, err := strconv.ParseUint(text[1:], 10, 8); err != nil {
 		return "", 0, false
 	}
 	return text, bits, true
