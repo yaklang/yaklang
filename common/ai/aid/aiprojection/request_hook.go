@@ -90,6 +90,7 @@ func ProjectAndObserve(model, msg string) *aispec.ChatBaseHijackResult {
 			}
 		}
 	}
+	result.ImagesPlaced = result.IsHijacked && projection.Metadata.ImagesPlaced
 	if rep != nil && rep.SeqId > 0 {
 		result.CorrelationID = strconv.FormatInt(rep.SeqId, 10)
 	}

@@ -121,7 +121,7 @@ func projectTimelineItemsForPromptWithModelReplay(items []*TimelineItem, include
 // and stable nonces. Empty projected interval blocks remain present so noise
 // filtering cannot move the Frozen/Open boundary.
 func projectTimelineRenderableBlocksForPrompt(blocks TimelineRenderableBlocks) TimelineRenderableBlocks {
-	return projectTimelineRenderableBlocksForPromptWithModelReplay(blocks, false)
+	return projectTimelineRenderableBlocksForPromptWithOptions(blocks, false, false)
 }
 
 // projectTimelineRenderableBlocksForPromptWithLatestModelReplay preserves the
@@ -131,10 +131,14 @@ func projectTimelineRenderableBlocksForPrompt(blocks TimelineRenderableBlocks) T
 // historical facts. Literal tags remain data; only aiprojection's nonce-bearing
 // envelopes can change the outgoing message structure.
 func projectTimelineRenderableBlocksForPromptWithLatestModelReplay(blocks TimelineRenderableBlocks) TimelineRenderableBlocks {
-	return projectTimelineRenderableBlocksForPromptWithModelReplay(blocks, true)
+	return projectTimelineRenderableBlocksForPromptWithOptions(blocks, true, false)
 }
 
 func projectTimelineRenderableBlocksForPromptWithModelReplay(blocks TimelineRenderableBlocks, includeModelReplay bool) TimelineRenderableBlocks {
+	return projectTimelineRenderableBlocksForPromptWithOptions(blocks, includeModelReplay, false)
+}
+
+func projectTimelineRenderableBlocksForPromptWithOptions(blocks TimelineRenderableBlocks, includeModelReplay, imageMarkers bool) TimelineRenderableBlocks {
 	projected := make(TimelineRenderableBlocks, 0, len(blocks))
 	for _, block := range blocks {
 		switch typed := block.(type) {
@@ -145,6 +149,7 @@ func projectTimelineRenderableBlocksForPromptWithModelReplay(blocks TimelineRend
 			copyBlock := *typed
 			copyBlock.Items = projectTimelineItemsForPromptWithModelReplay(typed.Items, includeModelReplay)
 			copyBlock.promptProjection = true
+			copyBlock.imageMarkers = imageMarkers
 			projected = append(projected, &copyBlock)
 		case *TimelineCompressedHeadBlock:
 			if typed == nil {

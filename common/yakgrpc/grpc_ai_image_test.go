@@ -6,6 +6,7 @@ import (
 	"image"
 	"image/png"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -39,6 +40,8 @@ func TestReadAIImageSessionIsolationRecoveryAndVariants(t *testing.T) {
 	thumb, err := server.ReadAIImage(ctx, &ypb.AIImageRequest{SessionID: "session-a", ImageID: o.ID})
 	require.NoError(t, err)
 	require.Equal(t, int64(480), thumb.Width)
+	_, err = os.Stat(filepath.Join(store.Root(), "derived"))
+	require.NoError(t, err, "thumbnail delivery must use the content-addressed derived cache")
 	original, err := server.ReadAIImage(ctx, &ypb.AIImageRequest{SessionID: "session-a", ImageID: o.ID, Variant: "original"})
 	require.NoError(t, err)
 	require.Equal(t, raw.Bytes(), original.Data)
@@ -55,6 +58,8 @@ func TestReadAIImageSessionIsolationRecoveryAndVariants(t *testing.T) {
 	_, err = server.ReadAIImage(ctx, &ypb.AIImageRequest{SessionID: "session-a", Scope: "child-scope", ImageID: o.ID})
 	require.NoError(t, err)
 	require.NoError(t, os.Remove(o.Image.Path))
+	_, err = server.ReadAIImage(ctx, &ypb.AIImageRequest{SessionID: "session-a", ImageID: o.ID})
+	require.Error(t, err, "a cached thumbnail must not hide a missing original")
 	_, err = server.ReadAIImage(ctx, &ypb.AIImageRequest{SessionID: "session-a", ImageID: o.ID, Variant: "original"})
 	require.Error(t, err)
 }

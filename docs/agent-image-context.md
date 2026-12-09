@@ -45,6 +45,8 @@ aicommon.WithImageInput(&ypb.AIImageInputConfig{
 
 旧字段 `MaxActiveImages` 只为配置兼容保留，不再影响图片选择。Yakit 不再显示独立“活跃图片上限”。模型 YAML/JSON 的 `supports_image_input` 与 `image_token_estimator` 仍可使用；后者为估算策略，不是通用计费公式。
 
+当前实测：`glm-5.3-flash`、`memfit-minimax-m3` 和 `kimi-k2.7-code` 的正方形图片都接近 28×28 网格，建议使用 `grid28`；`qwen4-max` 接近 32×32 网格，建议使用 `grid32`。未配置 estimator 或未知模型继续使用 `conservative` 兜底。图片 token 是视觉网格成本，不能用 Qwen 文本 BPE 估算。
+
 `auto` 遇到明确的 HTTP 400/422 图片能力拒绝时，在请求失败边界调用 vision 并把结果写入 Timeline，再以文字上下文重试。认证、限流、网络和普通参数错误不触发转述。拒绝仅按本运行中的模型配置记录，不持久化到资源目录。
 
 ## 截图、重新查看与展示
