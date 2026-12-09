@@ -12,6 +12,34 @@ import (
 // into an initializer.
 const maxDataBlob = 1 << 20
 
+// dataWindow bounds the bytes recovered around a reference that lies past the
+// bounded prefix of a large section. Anchoring at the reference keeps the
+// emitted initializer proportional to what the code reads instead of the size
+// of the section.
+const dataWindow = 1 << 13
+
+// dataWindowRange returns the window that covers address inside one section.
+// The window is aligned down to a dataWindow boundary, clamped to the section
+// and bounded even when the section is much larger.
+func dataWindowRange(address, sectionBase, sectionSize uint64) (base, size uint64, ok bool) {
+	base = address &^ (dataWindow - 1)
+	if base < sectionBase {
+		base = sectionBase
+	}
+	end := sectionBase + sectionSize
+	if base >= end {
+		return 0, 0, false
+	}
+	size = dataWindow
+	if end-base < size {
+		size = end - base
+	}
+	if address < base || address-base >= size {
+		return 0, 0, false
+	}
+	return base, size, true
+}
+
 // dataBlob is one data section or object the recovered program reads through an
 // absolute address. The original address is not valid in the recovered process,
 // so the bytes are emitted as one array and every reference is printed against
@@ -68,20 +96,38 @@ func (e *emitter) ensureData(address uint64) (*dataBlob, uint64, bool) {
 	}
 	base := section.VirtualAddress
 	size := section.MemorySize
+	sized := false
 	if symbol, ok := e.artifact.Image.SymbolAt(address); ok {
 		if symbol.Kind == symbolKindObject && symbol.Size > 0 && symbol.Address != 0 {
 			base = symbol.Address
 			size = symbol.Size
+			sized = true
 		}
 	}
 	if size == 0 || address < base || address-base >= size {
 		return nil, 0, false
 	}
+	// A read-only section is usually a pool of unrelated objects. Recovering
+	// the section prefix would emit up to a megabyte for one string constant,
+	// so anchor the blob at the reference instead.
+	if !sized && !section.Writable && size > maxDataBlob {
+		var ok bool
+		base, size, ok = dataWindowRange(address, section.VirtualAddress, section.MemorySize)
+		if !ok {
+			return nil, 0, false
+		}
+	}
 	if size > maxDataBlob {
 		size = maxDataBlob
 	}
 	if address-base >= size {
-		return nil, 0, false
+		// A symbol-sized object or a writable section larger than the bound
+		// still has a reference past the recovered prefix.
+		var ok bool
+		base, size, ok = dataWindowRange(address, section.VirtualAddress, section.MemorySize)
+		if !ok {
+			return nil, 0, false
+		}
 	}
 	if existing, ok := e.dataIndex[base]; ok {
 		return e.dataBlobs[existing], address - base, true

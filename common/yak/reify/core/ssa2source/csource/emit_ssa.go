@@ -2299,20 +2299,38 @@ func (d *ssaData) ensure(address uint64) (*dataBlob, uint64, bool) {
 	}
 	base := section.VirtualAddress
 	size := section.MemorySize
+	sized := false
 	if symbol, ok := d.artifact.Image.SymbolAt(address); ok {
 		if symbol.Kind == symbolKindObject && symbol.Size > 0 && symbol.Address != 0 {
 			base = symbol.Address
 			size = symbol.Size
+			sized = true
 		}
 	}
 	if size == 0 || address < base || address-base >= size {
 		return nil, 0, false
 	}
+	// A read-only section is a pool of unrelated objects. Recovering its
+	// prefix would emit up to a megabyte for one string constant, so anchor the
+	// blob at the reference instead.
+	if !sized && !section.Writable && size > maxDataBlob {
+		var ok bool
+		base, size, ok = dataWindowRange(address, section.VirtualAddress, section.MemorySize)
+		if !ok {
+			return nil, 0, false
+		}
+	}
 	if size > maxDataBlob {
 		size = maxDataBlob
 	}
 	if address-base >= size {
-		return nil, 0, false
+		// A symbol-sized object or a writable section larger than the bound
+		// still has a reference past the recovered prefix.
+		var ok bool
+		base, size, ok = dataWindowRange(address, section.VirtualAddress, section.MemorySize)
+		if !ok {
+			return nil, 0, false
+		}
 	}
 	if existing, ok := d.index[base]; ok {
 		return d.blobs[existing], address - base, true
