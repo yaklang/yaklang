@@ -1,7 +1,10 @@
 package model
 
 import (
+	"encoding/base64"
+	"math/rand"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -9,6 +12,74 @@ import (
 	"github.com/yaklang/yaklang/common/consts"
 	"github.com/yaklang/yaklang/common/schema"
 )
+
+func TestDecodeHTTPFlowPacketMatchesStrconv(t *testing.T) {
+	allBytes := make([]byte, 256)
+	for i := range allBytes {
+		allBytes[i] = byte(i)
+	}
+	literals := []string{
+		"",
+		strconv.Quote("你好 🌏"),
+		strconv.Quote("HTTP/1.1 200 OK\r\n\r\n你好 🌏\x00"),
+		strconv.Quote(string(allBytes)),
+		"\"" + strings.Repeat("a", 128) + "\\u4e2d\\U0001f60a\\101\\xff\"",
+		"\"\\u4e2d\\U0001f60a\\101\\xff\"",
+		"'\\x41'",
+		string([]byte{96, 'a', '\r', '\n', 'b', 96}),
+		string([]byte{'"', 0xff, '"'}),
+		"\"not closed\\\"",
+		"\"closed\"trailing",
+		"\"unescaped\nnewline\"",
+		"\"\\xzz\"",
+	}
+	rng := rand.New(rand.NewSource(1))
+	for range 128 {
+		packet := make([]byte, rng.Intn(2048))
+		_, _ = rng.Read(packet)
+		literals = append(literals, strconv.Quote(string(packet)))
+	}
+
+	for _, literal := range literals {
+		want, wantErr := strconv.Unquote(literal)
+		got, gotErr := decodeHTTPFlowPacket(literal)
+		if wantErr != nil {
+			require.ErrorIs(t, gotErr, wantErr)
+			continue
+		}
+		require.NoError(t, gotErr)
+		require.Equal(t, want, string(got))
+	}
+}
+
+func TestHTTPFlowModelPreservesOwnedBinaryPackets(t *testing.T) {
+	body := []byte{'a', 0xff, 0, 'z'}
+	request := append([]byte("POST /upload HTTP/1.1\r\nHost: example.test\r\nContent-Length: 4\r\n\r\n"), body...)
+	response := append([]byte("HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\n"), body...)
+	f := &schema.HTTPFlow{
+		Url:      "http://example.test/upload",
+		Method:   "POST",
+		Request:  strconv.Quote(string(request)),
+		Response: strconv.Quote(string(response)),
+	}
+
+	flow, err := buildHTTPFlowGRPCModel(f, false, false, false, false)
+	require.NoError(t, err)
+	require.Equal(t, request, flow.GetRequest())
+	require.Equal(t, response, flow.GetResponse())
+	require.Equal(t, "/upload", flow.GetPath())
+	require.True(t, flow.GetInvalidForUTF8Request())
+	require.True(t, flow.GetInvalidForUTF8Response())
+	require.Equal(t, base64.StdEncoding.EncodeToString(body), flow.GetRawRequestBodyBase64())
+	require.Equal(t, base64.StdEncoding.EncodeToString(body), flow.GetRawResponseBodyBase64())
+	require.Len(t, flow.GetRequestHeader(), 2)
+	require.Len(t, flow.GetResponseHeader(), 1)
+
+	flow.Request[len(flow.Request)-1] = 'x'
+	flow.Response[len(flow.Response)-1] = 'y'
+	require.Equal(t, strconv.Quote(string(request)), f.Request)
+	require.Equal(t, strconv.Quote(string(response)), f.Response)
+}
 
 func TestHTTPFlowProjectionExcludesResponseWithoutMutatingCanonicalCache(t *testing.T) {
 	prev := consts.GetHTTPFlowListInlineMaxContentLength()
