@@ -696,6 +696,9 @@ func emitStructResults(cfg *Config, prog *ssaapi.Program) {
 		// Struct rules run inside compile. Their risks already went to the scan
 		// callback. This only keeps the stage metrics.
 		cfg.resultCallback(&ScanResult{Status: "executing", Result: res})
+		// The callback has consumed the result; release its execution graph
+		// before the next stage so the values do not outlive the scan.
+		res.DetachExecutionGraph()
 	}
 }
 
@@ -945,6 +948,9 @@ func structCompileOptions(cfg *Config) []ssaconfig.Option {
 	opts := []ssaconfig.Option{
 		ssaapi.WithStructRuleWorkLimit(cfg.GetScanRuleWorkLimit()),
 		ssaapi.WithStructIncludeWorkLimit(cfg.GetScanIncludeWorkLimit()),
+		// The scan's result callback reads variables from every struct result,
+		// so the compile must not detach them before the callback runs.
+		ssaapi.WithStructResultsRetained(cfg.resultCallback != nil),
 	}
 	// Compile-time struct rules hand each risk to the scan. The compile does
 	// not receive the runtime; the callback submits into its collect.

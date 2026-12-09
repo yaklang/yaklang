@@ -396,6 +396,59 @@ func (r *SyntaxFlowResult) GetRule() *schema.SyntaxFlowRule {
 	return r.rule
 }
 
+// DetachExecutionGraph releases the execution graph of a finished rule once its
+// risks have already been streamed to the scan through onRisk. It freezes the
+// summaries callers read after a scan (variable counts and alert names) and
+// then drops the frame, the cached value handles and the risk callback. Without
+// this, every result kept its frame, symbol table and fed values alive for the
+// rest of the compile: a large project retained about a million of them.
+//
+// It returns whether the result carries any risk. A risk-free result can be
+// dropped: the scan derives rule counts from its own bookkeeping, and the stage
+// metrics only sum RiskCount over the kept results.
+func (r *SyntaxFlowResult) DetachExecutionGraph() bool {
+	if r == nil {
+		return false
+	}
+	// Build the lazily derived summaries while the symbol table is still here.
+	if r.variable == nil {
+		r.GetAllVariable()
+	}
+	if r.alertVariable == nil {
+		r.GetAlertVariables()
+	}
+	// GetValueCount reports this map and GetValues answers from the detached
+	// symbol table, so both must describe the same names. Trim the counts to
+	// the alert variables: a caller never sees a count without values.
+	if r.variable != nil {
+		trimmed := orderedmap.New()
+		for _, name := range r.alertVariable {
+			if n, ok := r.variable.Get(name); ok {
+				trimmed.Set(name, n)
+			}
+		}
+		r.variable = trimmed
+	}
+
+	risks := len(r.riskMap)
+
+	// Keep a bare result that still answers GetValues for the alert names; the
+	// frame, the rule and the full symbol table are what pinned the memory.
+	r.memResult = r.memResult.DetachedCopy()
+	// GetValues writes through this cache, so it must stay a usable map.
+	r.symbol = make(map[string]Values)
+	r.unName = nil
+	r.onRisk = nil
+	r.auditHanded = nil
+	if len(r.riskCountMap) == 0 {
+		r.riskCountMap = nil
+	}
+	if len(r.riskPositions) == 0 {
+		r.riskPositions = nil
+	}
+	return risks > 0
+}
+
 func (r *SyntaxFlowResult) IsDatabase() bool {
 	if r != nil && r.dbResult != nil {
 		return true
