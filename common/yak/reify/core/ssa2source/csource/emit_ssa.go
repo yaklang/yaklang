@@ -58,6 +58,9 @@ func RenderSSAWithOptions(ctx context.Context, program *ssa.Program, artifact *c
 	if machine == nil {
 		return nil, fmt.Errorf("csource: nil machine model")
 	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	ir := syntheticIR(machine)
 	p := newPlatform(artifact, ir)
 	model := LoadModel(artifact, ir, p, program)
@@ -87,6 +90,9 @@ func RenderSSAWithOptions(ctx context.Context, program *ssa.Program, artifact *c
 			return nil, err
 		}
 		e.function(function)
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 	}
 	e.wrapper()
 	rendered := &RenderedSource{Text: e.out.String()}
@@ -128,6 +134,8 @@ type ssaEmitter struct {
 	selected       map[string]bool
 	functionByName map[string]*ssa.Function
 	cNames         map[string]string
+	recoveredCache map[recoveredLookup]int64
+	activePhi      map[int64]bool
 	callParams     map[string][]*Local
 
 	fn            *ssa.Function
@@ -754,6 +762,8 @@ func (e *ssaEmitter) wrapper() {
 
 func (e *ssaEmitter) function(function *ssa.Function) {
 	e.fn = function
+	e.recoveredCache = nil
+	e.activePhi = nil
 	e.dfn = e.modelFunction(function.GetName())
 	e.frame = e.machine.Frames[function]
 	e.frameID++
@@ -1268,6 +1278,9 @@ func (e *ssaEmitter) block(block *ssa.BasicBlock) {
 		e.startEmitted = true
 	}
 	for _, id := range block.Insts {
+		if e.ctx.Err() != nil {
+			return
+		}
 		instruction, ok := e.fn.GetInstructionById(id)
 		if !ok || instruction == nil {
 			continue
@@ -1930,18 +1943,32 @@ type addressInfo struct {
 	id int64
 }
 
+type recoveredLookup struct {
+	id    int64
+	depth int
+}
+
 // recoveredID finds the value behind a cast or constant offset whose recovered
 // type applies to the address. A call argument such as &head->name has no memory
 // op of its own, but the load of head does.
-func (e *ssaEmitter) recoveredID(value ssa.Value, depth int) int64 {
-	if value == nil || depth > 8 {
+func (e *ssaEmitter) recoveredID(value ssa.Value, depth int) (result int64) {
+	if value == nil || depth > 8 || e.model == nil || len(e.model.Recovered) == 0 || (e.ctx != nil && e.ctx.Err() != nil) {
 		return 0
 	}
-	if e.model != nil && e.model.Recovered != nil {
-		if _, ok := e.model.Recovered[value.GetId()]; ok {
-			return value.GetId()
-		}
+	id := value.GetId()
+	if _, ok := e.model.Recovered[id]; ok {
+		return id
 	}
+	// A phi may reference itself on many incoming edges. Depth alone bounds
+	// stack use, not work. Cache misses too, at the same remaining depth.
+	k := recoveredLookup{id, depth}
+	if hit, ok := e.recoveredCache[k]; ok {
+		return hit
+	}
+	if e.recoveredCache == nil {
+		e.recoveredCache = make(map[recoveredLookup]int64)
+	}
+	defer func() { e.recoveredCache[k] = result }()
 	if cast, ok := ssa.ToTypeCast(value); ok {
 		if inner, ok := e.fn.GetValueById(cast.Value); ok {
 			return e.recoveredID(inner, depth+1)
@@ -1995,7 +2022,7 @@ func (e *ssaEmitter) analyze(value ssa.Value, depth int) addressInfo {
 }
 
 func (e *ssaEmitter) analyzeRaw(value ssa.Value, depth int) addressInfo {
-	if value == nil || depth > 16 {
+	if value == nil || depth > 16 || (e.ctx != nil && e.ctx.Err() != nil) {
 		return addressInfo{failed: true}
 	}
 	if cast, ok := ssa.ToTypeCast(value); ok {
@@ -2019,6 +2046,15 @@ func (e *ssaEmitter) analyzeRaw(value ssa.Value, depth int) addressInfo {
 		return e.withRecoveredType(addressInfo{base: local.Name, baseType: local.Local.Type}, value.GetId())
 	}
 	if phi, ok := ssa.ToPhi(value); ok {
+		id := phi.GetId()
+		if e.activePhi[id] {
+			return addressInfo{failed: true}
+		}
+		if e.activePhi == nil {
+			e.activePhi = make(map[int64]bool)
+		}
+		e.activePhi[id] = true
+		defer delete(e.activePhi, id)
 		var first addressInfo
 		for index, edgeID := range phi.Edge {
 			edge, ok := phi.GetValueById(edgeID)

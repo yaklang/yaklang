@@ -196,6 +196,9 @@ func parseRange(ctx context.Context, artifact *core.Artifact, config Config, bou
 			WithAssembly: config.WithAssembly,
 			Relocations:  regionRelocations(artifact, region),
 		})
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if err != nil {
 			// One undecodable function must not discard the whole image. Real
 			// binaries interleave literal pools, jump tables and padding with
@@ -899,6 +902,9 @@ func disassembleRange(ctx context.Context, artifact *core.Artifact, disassembler
 			Reader:  reader,
 			Syntax:  config.Syntax,
 		})
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		if err != nil {
 			// A boundary can land on a literal pool or padding. Keep the rest of
 			// the image and report the one function that failed.

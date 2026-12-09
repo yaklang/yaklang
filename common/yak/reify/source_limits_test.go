@@ -1,0 +1,57 @@
+package reify_test
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+	"github.com/yaklang/yaklang/common/yak/reify"
+	"github.com/yaklang/yaklang/common/yak/reify/core"
+	lowpass "github.com/yaklang/yaklang/common/yak/reify/core/lowir2ssa/pass"
+)
+
+func TestCancelDuringSSAConstruction(t *testing.T) {
+	bin := buildMultiFunctionTestBinary(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	name := t.TempDir()
+	lowpass.Register(lowpass.Pass{Name: name, Apply: func(*core.Function, core.ArchFacts) error { cancel(); return nil }})
+	_, err := reify.Lift(ctx, bin, reify.WithFunction("combine"), reify.WithMode(reify.ModeSource), reify.WithLowIRPasses(name, "must-not-start"))
+	require.ErrorIs(t, err, context.Canceled)
+}
+
+func TestSourceMachineInstructionBudget(t *testing.T) {
+	bin := buildMultiFunctionTestBinary(t)
+	ctx := context.Background()
+	lift := func(mode reify.Mode, opts ...reify.Option) (*reify.Result, error) {
+		return reify.Lift(ctx, bin, append([]reify.Option{reify.WithMode(mode), reify.WithFunction("combine")}, opts...)...)
+	}
+	asm, err := lift(reify.ModeASM)
+	require.NoError(t, err)
+	defer asm.Close()
+	n := asm.Instructions
+	require.Greater(t, n, 1)
+	r, err := lift(reify.ModeSource, reify.WithMaxInstructions(n-1))
+	require.Nil(t, r)
+	var lim *reify.InstructionLimitError
+	require.True(t, errors.As(err, &lim))
+	require.Equal(t, n, lim.Count)
+	require.Equal(t, 6, lim.ExitCode())
+	require.Contains(t, err.Error(), "disasm")
+	r, err = lift(reify.ModeSource, reify.WithMaxInstructions(n-1), reify.WithSourceSummary(), reify.WithLowIRPasses("must-not-start"))
+	require.NoError(t, err)
+	defer r.Close()
+	require.Nil(t, r.Program)
+	require.Nil(t, r.IR)
+	require.Empty(t, r.Source)
+	require.Equal(t, n, r.Instructions)
+	require.Len(t, r.Summary.Boundaries, 1)
+	require.NotEmpty(t, r.Summary.Calls)
+	r, err = lift(reify.ModeSource, reify.WithMaxInstructions(n), reify.WithSourceSummary())
+	require.NoError(t, err)
+	defer r.Close()
+	require.Nil(t, r.Summary)
+	require.True(t, strings.Contains(r.Source, "combine"))
+}

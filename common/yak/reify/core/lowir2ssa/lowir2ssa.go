@@ -118,7 +118,10 @@ func Convert(ctx context.Context, ir *core.LowIR, options ...Option) (*Result, e
 	for _, option := range options {
 		option(&settings)
 	}
-	cfg, err := ssaconfig.New(ssaconfig.ModeSSACompile, ssaconfig.WithSetProgramName(settings.ProgramName))
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	cfg, err := ssaconfig.New(ssaconfig.ModeSSACompile, ssaconfig.WithSetProgramName(settings.ProgramName), ssaconfig.WithContext(ctx))
 	if err != nil {
 		return nil, fmt.Errorf("lowir2ssa: invalid program config: %w", err)
 	}
@@ -128,6 +131,9 @@ func Convert(ctx context.Context, ir *core.LowIR, options ...Option) (*Result, e
 	}
 	_, machine, diagnostics, err := convertInto(ctx, program, ir, settings)
 	if err != nil {
+		if program.Cache != nil {
+			program.Cache.CloseWithoutSave()
+		}
 		return nil, err
 	}
 	return &Result{Program: program, Machine: machine, Diagnostics: diagnostics}, nil
@@ -223,7 +229,7 @@ func convertInto(ctx context.Context, program *ssa.Program, ir *core.LowIR, sett
 		}
 		function := ir.Functions[index]
 		facts := ir.FactsFor(function)
-		if err := pass.Apply(&function, facts, names...); err != nil {
+		if err := pass.ApplyContext(ctx, &function, facts, names...); err != nil {
 			return nil, nil, nil, err
 		}
 		converter.facts = facts
@@ -530,6 +536,9 @@ func (c *converter) convertFunction(function core.Function) error {
 	c.resetFunctionState()
 
 	for index, block := range function.Blocks {
+		if err := c.ctx.Err(); err != nil {
+			return err
+		}
 		var ssaBlock *ssa.BasicBlock
 		if index == 0 {
 			ssaBlock = c.entry
@@ -568,6 +577,9 @@ func (c *converter) convertFunction(function core.Function) error {
 		c.convertedBlocks[block.ID] = true
 	}
 	c.fillMergePhis()
+	if err := c.ctx.Err(); err != nil {
+		return err
+	}
 	c.sortStackParams()
 	ssaFunction.Finish()
 	if c.machine != nil {
@@ -687,6 +699,9 @@ func (c *converter) collectLoopCarried(function core.Function) {
 		loaded := make(map[string]bool)
 		stored := make(map[string]bool)
 		for index := position; index <= last; index++ {
+			if c.ctx.Err() != nil {
+				return
+			}
 			for _, instruction := range function.Blocks[index].Instructions {
 				switch instruction.Kind {
 				case core.OpLoad:
