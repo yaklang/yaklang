@@ -101,3 +101,20 @@ func TestMergeCallParams(t *testing.T) {
 		t.Fatalf("conflicting parameter type = %q, want uint64_t", CTypeName(conflict[0].Type))
 	}
 }
+
+func TestTrimTrailingUnusedParams(t *testing.T) {
+	cases := []struct {
+		users []int
+		want  int
+	}{
+		{[]int{1, 2, 0, 0, 0, 0}, 2},
+		{[]int{0, 2, 0}, 2},
+		{[]int{0, 0}, 0},
+		{[]int{1, 0, 3}, 3},
+	}
+	for _, test := range cases {
+		if got := trimTrailingUnusedParams(test.users); got != test.want {
+			t.Fatalf("trimTrailingUnusedParams(%v) = %d, want %d", test.users, got, test.want)
+		}
+	}
+}
