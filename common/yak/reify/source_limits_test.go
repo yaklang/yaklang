@@ -72,6 +72,10 @@ func TestSourceCodeOnlyDropsInlineData(t *testing.T) {
 	defer code.Close()
 	require.Contains(t, code.Source, "data omitted")
 	require.NotContains(t, code.Source, ", 0x")
+	// Round-5 G8: the note replaces the declaration. A code-only unit must not
+	// carry the array, only a comment naming its address and size.
+	require.NotContains(t, code.Source, "static uint8_t __reify_data_")
+	require.NotContains(t, code.Source, "__reify_data_", "a code-only unit names no data symbol")
 	require.Contains(t, code.Source, "combine", "the code body is still rendered")
 	require.Less(t, len(code.Source), len(full.Source))
 }

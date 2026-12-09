@@ -2322,7 +2322,7 @@ func (e *ssaEmitter) valueLocal(value ssa.Value) *ssaLocal {
 func (e *ssaEmitter) lvalue(info addressInfo, fallback *CType) string {
 	if info.isAbsolute {
 		if blob, offset, ok := e.data.ensure(info.absolute); ok {
-			address := fmt.Sprintf("(%s + %d)", blob.name, offset)
+			address := e.data.pointerExpr(blob, offset)
 			return fmt.Sprintf("(*(%s *)(uintptr_t)%s)", CTypeName(fallback), address)
 		}
 		return fmt.Sprintf("(*(%s *)(uintptr_t)0x%xULL)", CTypeName(fallback), info.absolute)
@@ -2872,10 +2872,26 @@ func (d *ssaData) inExecutable(address uint64) bool {
 }
 
 func (d *ssaData) text(blob *dataBlob, offset uint64) string {
+	if d.codeOnly {
+		// No array is declared, so the address is the literal itself.
+		return fmt.Sprintf("(uint64_t)(uintptr_t)0x%xULL", blob.base+offset)
+	}
 	if offset == 0 {
 		return "(uint64_t)(uintptr_t)" + blob.name
 	}
 	return fmt.Sprintf("(uint64_t)(uintptr_t)(%s + %d)", blob.name, offset)
+}
+
+// pointerExpr renders a byte pointer into a blob for a cast or an address
+// arithmetic. A code-only unit has no declaration, so it prints the address.
+func (d *ssaData) pointerExpr(blob *dataBlob, offset uint64) string {
+	if d.codeOnly {
+		return fmt.Sprintf("0x%xULL", blob.base+offset)
+	}
+	if offset == 0 {
+		return blob.name
+	}
+	return fmt.Sprintf("(%s + %d)", blob.name, offset)
 }
 
 func (d *ssaData) definition(out *strings.Builder, blob *dataBlob) {
@@ -2884,7 +2900,10 @@ func (d *ssaData) definition(out *strings.Builder, blob *dataBlob) {
 		return
 	}
 	if d.codeOnly {
-		fmt.Fprintf(out, "static uint8_t %s[%d]; /* data omitted: 0x%x bytes at 0x%x */\n", blob.name, blob.size, blob.size, blob.base)
+		// Round-5 G8: a code-only unit carries no data symbol at all. The note
+		// keeps the address and the size, and every reference prints the
+		// address as a literal instead of the array name.
+		fmt.Fprintf(out, "/* data omitted: 0x%x bytes at 0x%x in %s */\n", blob.size, blob.base, blob.section)
 		return
 	}
 	nonzero := false
