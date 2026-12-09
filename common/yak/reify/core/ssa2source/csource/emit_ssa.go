@@ -1326,6 +1326,22 @@ func (e *ssaEmitter) expression(value ssa.Value) string {
 	return e.valueName(value.GetId())
 }
 
+// fitArguments makes a call match the prototype. A known function with zero
+// parameters still has a lifted call that names the registers, so those
+// arguments have to be dropped rather than printed.
+func fitArguments(args []string, params []*Local, variadic bool) []string {
+	if variadic {
+		return args
+	}
+	if len(args) > len(params) {
+		args = args[:len(params)]
+	}
+	for len(args) < len(params) {
+		args = append(args, "0")
+	}
+	return args
+}
+
 func (e *ssaEmitter) call(call *ssa.Call) string {
 	callee, ok := call.GetValueById(call.Method)
 	if !ok || callee == nil {
@@ -1388,13 +1404,8 @@ func (e *ssaEmitter) call(call *ssa.Call) string {
 	if isVariadic(base) && len(args) > 0 {
 		args[0] = fmt.Sprintf("(char *)(%s)", args[0])
 	}
-	if description != nil && len(description.Params) > 0 {
-		if !isVariadic(base) && len(args) > len(description.Params) {
-			args = args[:len(description.Params)]
-		}
-		for len(args) < len(description.Params) {
-			args = append(args, "0")
-		}
+	if description != nil {
+		args = fitArguments(args, description.Params, isVariadic(base))
 		for index := range args {
 			if index < len(description.Params) {
 				args[index] = fmt.Sprintf("(%s)(%s)", CTypeName(description.Params[index].Type), args[index])

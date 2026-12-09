@@ -48,3 +48,15 @@ func TestCFunctionNameDemanglesCxx(t *testing.T) {
 		t.Fatalf("synthetic name = %q, want reify_sub_0xd0b00", got)
 	}
 }
+
+func TestFitArgumentsDropsArgumentsForZeroParameterExtern(t *testing.T) {
+	if got := fitArguments([]string{"v70"}, nil, false); len(got) != 0 {
+		t.Fatalf("zero-parameter call kept arguments: %v", got)
+	}
+	if got := fitArguments([]string{"a", "b"}, []*Local{{Name: "x"}}, false); len(got) != 1 {
+		t.Fatalf("one-parameter call = %v, want one argument", got)
+	}
+	if got := fitArguments([]string{"a", "b"}, nil, true); len(got) != 2 {
+		t.Fatalf("variadic call = %v, want both arguments", got)
+	}
+}

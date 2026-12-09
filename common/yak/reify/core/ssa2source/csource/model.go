@@ -916,13 +916,17 @@ func (p *platform) fallbackExterns() map[string][]*Local {
 		"calloc":  {{Name: "count", Type: size()}, {Name: "size", Type: size()}},
 		"realloc": {{Name: "ptr", Type: voidPointer()}, {Name: "size", Type: size()}},
 		"free":    {{Name: "ptr", Type: voidPointer()}},
-		"printf":  {{Name: "format", Type: charPointer()}},
-		"puts":    {{Name: "text", Type: charPointer()}},
-		"strncmp": {{Name: "left", Type: charPointer()}, {Name: "right", Type: charPointer()}, {Name: "count", Type: size()}},
-		"strcmp":  {{Name: "left", Type: charPointer()}, {Name: "right", Type: charPointer()}},
-		"strncpy": {{Name: "dst", Type: charPointer()}, {Name: "src", Type: charPointer()}, {Name: "count", Type: size()}},
-		"memcpy":  {{Name: "dst", Type: voidPointer()}, {Name: "src", Type: voidPointer()}, {Name: "count", Type: size()}},
-		"memset":  {{Name: "dst", Type: voidPointer()}, {Name: "value", Type: unsignedType(4)}, {Name: "count", Type: size()}},
+		// A zero-parameter entry is not the same as an unknown function: the
+		// call has to drop the registers the lifted code still names.
+		"abort":            {},
+		"__stack_chk_fail": {},
+		"printf":           {{Name: "format", Type: charPointer()}},
+		"puts":             {{Name: "text", Type: charPointer()}},
+		"strncmp":          {{Name: "left", Type: charPointer()}, {Name: "right", Type: charPointer()}, {Name: "count", Type: size()}},
+		"strcmp":           {{Name: "left", Type: charPointer()}, {Name: "right", Type: charPointer()}},
+		"strncpy":          {{Name: "dst", Type: charPointer()}, {Name: "src", Type: charPointer()}, {Name: "count", Type: size()}},
+		"memcpy":           {{Name: "dst", Type: voidPointer()}, {Name: "src", Type: voidPointer()}, {Name: "count", Type: size()}},
+		"memset":           {{Name: "dst", Type: voidPointer()}, {Name: "value", Type: unsignedType(4)}, {Name: "count", Type: size()}},
 	}
 }
 
