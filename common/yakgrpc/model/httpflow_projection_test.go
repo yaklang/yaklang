@@ -13,7 +13,7 @@ import (
 	"github.com/yaklang/yaklang/common/schema"
 )
 
-func TestDecodeHTTPFlowPacketMatchesStrconv(t *testing.T) {
+func FuzzDecodeHTTPFlowPacketMatchesStrconv(f *testing.F) {
 	allBytes := make([]byte, 256)
 	for i := range allBytes {
 		allBytes[i] = byte(i)
@@ -43,15 +43,33 @@ func TestDecodeHTTPFlowPacketMatchesStrconv(t *testing.T) {
 	}
 
 	for _, literal := range literals {
+		f.Add(literal)
+	}
+	f.Fuzz(func(t *testing.T, literal string) {
 		want, wantErr := strconv.Unquote(literal)
 		got, gotErr := decodeHTTPFlowPacket(literal)
 		if wantErr != nil {
 			require.ErrorIs(t, gotErr, wantErr)
-			continue
+			return
 		}
 		require.NoError(t, gotErr)
 		require.Equal(t, want, string(got))
-	}
+	})
+}
+
+func TestDecodeHTTPFlowPacketAllocatesOneBufferForJSON(t *testing.T) {
+	body := strings.Repeat("{\"id\":1,\"message\":\"ordinary response body\"}\n", 1536)
+	packet := "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\n\r\n" + body
+	quoted := strconv.Quote(packet)
+
+	var decoded []byte
+	var err error
+	allocations := testing.AllocsPerRun(20, func() {
+		decoded, err = decodeHTTPFlowPacket(quoted)
+	})
+	require.NoError(t, err)
+	require.Equal(t, packet, string(decoded))
+	require.LessOrEqual(t, allocations, 1.0)
 }
 
 func TestHTTPFlowModelPreservesOwnedBinaryPackets(t *testing.T) {
