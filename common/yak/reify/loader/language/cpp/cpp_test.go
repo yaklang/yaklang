@@ -12,6 +12,16 @@ func TestDemangleMethod(t *testing.T) {
 	}
 }
 
+func TestDemangleMachOAndRust(t *testing.T) {
+	if got := Demangle("__Z3foov"); got != "foo()" {
+		t.Fatalf("Demangle(__Z3foov) = %q, want foo()", got)
+	}
+	const rustName = "_RNvCs15kBYyAo9fc_7mycrate3add"
+	if got := Demangle(rustName); got != rustName {
+		t.Fatalf("Demangle(v0) = %q, want the input unchanged", got)
+	}
+}
+
 func TestDemangleKeepsPlainName(t *testing.T) {
 	const name = "plain_c_function"
 	if got := Demangle(name); got != name {
