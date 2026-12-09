@@ -139,7 +139,18 @@ func (f *Function) buildOnLookup() {
 
 // ReadUnitSource reads a file's content via fs, returning "" on error.
 func ReadUnitSource(fs filesys_interface.FileSystem, file string) string {
+	if fs == nil {
+		return ""
+	}
 	data, err := fs.ReadFile(file)
+	if err != nil {
+		// Virtual and archive filesystems key their entries without the leading
+		// separator, while a scan can hand out "/a/b.c". Retry the normalized
+		// form so planning never silently misses a unit's source.
+		if normalized := NormalizeUnitPath(fs, file); normalized != file {
+			data, err = fs.ReadFile(normalized)
+		}
+	}
 	if err != nil {
 		return ""
 	}

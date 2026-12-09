@@ -63,6 +63,14 @@ func (s *SSABuilder) GetLanguage() ssaconfig.Language {
 	return ssaconfig.CPP
 }
 
+// CompileUnitDependencyGraphComplete reports false: cpp2ssa has no
+// CompileUnitDependencies yet, so a project-wide include graph does not exist.
+//
+// TODO(entry-reachability): reuse common/yak/cfamily/preprocess include scanning
+// (already used by c2ssa) for .cpp/.cc/.cxx plus header units, then return true.
+// Until then the engine compiles every C++ unit even when entry files are set.
+func (*SSABuilder) CompileUnitDependencyGraphComplete() bool { return false }
+
 // GetRuleLanguages also enables C rules on C++ programs.
 func (s *SSABuilder) GetRuleLanguages() []ssaconfig.Language {
 	return []ssaconfig.Language{ssaconfig.C}

@@ -85,6 +85,7 @@ type compileUnitPlanLog struct {
 	CacheMode     string                    `json:"cache_mode"`
 	WriterRequest bool                      `json:"writer_cache_requested"`
 	WriterEnabled bool                      `json:"writer_cache_enabled"`
+	EntryCut      *compileUnitEntryCutLog   `json:"entry_reachability,omitempty"`
 	Units         []compileUnitPlanUnitLog  `json:"units"`
 	Edges         []UnitRef                 `json:"edges"`
 	SCCOrder      [][]string                `json:"scc_order"`
@@ -95,6 +96,20 @@ type compileUnitPlanLog struct {
 	BatchCount    int                       `json:"batch_count"`
 	BatchMinFiles int                       `json:"batch_min_files"`
 	BatchMinBytes int64                     `json:"batch_min_bytes"`
+}
+
+// compileUnitEntryCutLog records the entry reachability decision in the plan
+// artifact. `applied=false` plus `fallback_reason` is how an operator tells a
+// pruned compile from a full one without reading the log level.
+type compileUnitEntryCutLog struct {
+	Entries        int    `json:"entries"`
+	Applied        bool   `json:"applied"`
+	Seeds          int    `json:"seeds"`
+	UnitsBefore    int    `json:"units_before"`
+	UnitsAfter     int    `json:"units_after"`
+	FilesBefore    int    `json:"files_before"`
+	FilesAfter     int    `json:"files_after"`
+	FallbackReason string `json:"fallback_reason,omitempty"`
 }
 
 type compileUnitPlanUnitLog struct {
@@ -127,6 +142,7 @@ func logCompileUnitPlan(
 	cacheMode string,
 	writerRequested bool,
 	writerEnabled bool,
+	entryCut *entryReachabilityCut,
 ) {
 	if prog == nil || plan == nil {
 		return
@@ -134,9 +150,15 @@ func logCompileUnitPlan(
 	if !compileUnitLogEnabled() && os.Getenv("YAK_SSA_COMPILE_UNIT_LOG_DIR") == "" {
 		return
 	}
-	payload := buildCompileUnitPlanLog(prog.Name, language, plan, batches, batchMinFiles, batchMinBytes, spillMode, cacheMode, writerRequested, writerEnabled)
+	payload := buildCompileUnitPlanLog(prog.Name, language, plan, batches, batchMinFiles, batchMinBytes, spillMode, cacheMode, writerRequested, writerEnabled, entryCut)
 	prog.ProcessInfof("[SSA/unit-plan] program=%s language=%s spill=%s cache=%s writer_requested=%v writer_enabled=%v units=%d edges=%d scc=%d batches=%d batch_min_files=%d batch_min_bytes=%d",
 		payload.Program, payload.Language, payload.SpillMode, payload.CacheMode, payload.WriterRequest, payload.WriterEnabled, payload.UnitCount, payload.EdgeCount, payload.SCCCount, payload.BatchCount, payload.BatchMinFiles, payload.BatchMinBytes)
+	if payload.EntryCut != nil {
+		prog.ProcessInfof("[SSA/unit-plan] entry-reachability applied=%v entries=%d seeds=%d units=%d->%d files=%d->%d fallback=%q",
+			payload.EntryCut.Applied, payload.EntryCut.Entries, payload.EntryCut.Seeds,
+			payload.EntryCut.UnitsBefore, payload.EntryCut.UnitsAfter,
+			payload.EntryCut.FilesBefore, payload.EntryCut.FilesAfter, payload.EntryCut.FallbackReason)
+	}
 	if compileUnitLogEnabled() {
 		for _, unit := range payload.Units {
 			firstFile, lastFile := "", ""
@@ -197,6 +219,7 @@ func buildCompileUnitPlanLog(
 	cacheMode string,
 	writerRequested bool,
 	writerEnabled bool,
+	entryCut *entryReachabilityCut,
 ) compileUnitPlanLog {
 	unitKeys := make([]string, 0, len(plan.Units))
 	for key := range plan.Units {
@@ -252,6 +275,7 @@ func buildCompileUnitPlanLog(
 		CacheMode:     cacheMode,
 		WriterRequest: writerRequested,
 		WriterEnabled: writerEnabled,
+		EntryCut:      buildCompileUnitEntryCutLog(entryCut),
 		Units:         units,
 		Edges:         append([]UnitRef(nil), plan.Edges...),
 		SCCOrder:      order,
@@ -262,6 +286,22 @@ func buildCompileUnitPlanLog(
 		BatchCount:    len(batchLogs),
 		BatchMinFiles: batchMinFiles,
 		BatchMinBytes: batchMinBytes,
+	}
+}
+
+func buildCompileUnitEntryCutLog(cut *entryReachabilityCut) *compileUnitEntryCutLog {
+	if cut == nil || cut.Entries == 0 {
+		return nil
+	}
+	return &compileUnitEntryCutLog{
+		Entries:        cut.Entries,
+		Applied:        cut.Applied,
+		Seeds:          cut.Seeds,
+		UnitsBefore:    cut.UnitsBefore,
+		UnitsAfter:     cut.UnitsAfter,
+		FilesBefore:    cut.FilesBefore,
+		FilesAfter:     cut.FilesAfter,
+		FallbackReason: cut.FallbackReason,
 	}
 }
 
