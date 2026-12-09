@@ -10,10 +10,9 @@ import (
 
 func TestEngineToDocumentHelperWithVerboseInfo(t *testing.T) {
 	// The documentation helper reflects over every registered script global and
-	// calls reflect.Type.Method(i) (document.go:447). A release build that
-	// prunes reflect-only exported methods makes that reflect metadata invalid
-	// and panics; recover here so the whole test binary (and the other
-	// reflection-pruning anchors) keeps running and reports the exact failure.
+	// enumerates methods via SafeReflectMethod (document.go). Recover here so
+	// any future regression back to raw reflect.Type.Method(i) on pruned types
+	// fails this test with a stack trace instead of aborting the test binary.
 	defer func() {
 		if r := recover(); r != nil {
 			t.Fatalf("EngineToDocumentHelperWithVerboseInfo panicked on reflection-pruned method metadata (see document.go:447): %v\n%s", r, debug.Stack())

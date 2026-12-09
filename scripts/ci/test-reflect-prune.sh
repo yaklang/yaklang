@@ -126,10 +126,11 @@ run_anchors() {
   echo "stock reflection golden entries: $(wc -l < "$ANCHOR_DIR/reflect-golden.ndjson")"
 
   echo "==> Verify reflect-pruned closure, golden diff and native reflection anchors (--profile on)"
-  ANCHOR_PATTERN='^(TestReflectPruneScriptClosureAnchor|TestReflectPruneNativeMethodFieldAccessAnchor|TestEngineToDocumentHelperWithVerboseInfo)$'
+  ANCHOR_PATTERN='^(TestReflectPruneScriptClosureAnchor|TestDiffReflectGoldenModes|TestReflectPruneNativeMethodFieldAccessAnchor|TestEngineToDocumentHelperWithVerboseInfo)$'
   status=0
   YAK_REFLECT_PRUNE_REPORT="$ANCHOR_DIR/prune-report.json" \
   YAK_REFLECT_GOLDEN_COMPARE="$ANCHOR_DIR/reflect-golden.ndjson" \
+  YAK_REFLECT_GOLDEN_PROFILE="on" \
     go test -v -count=1 \
     -toolexec="$PRUNE_DIR/reflect-prune-link exec --link $PRUNE_DIR/yak-link --profile on --verbose --" \
     -run "$ANCHOR_PATTERN" \
@@ -149,6 +150,7 @@ run_anchors() {
 
   echo "==> Verify reflection anchors with pruning disabled (--profile off control)"
   YAK_REFLECT_GOLDEN_COMPARE="$ANCHOR_DIR/reflect-golden.ndjson" \
+  YAK_REFLECT_GOLDEN_PROFILE="off" \
     go test -v -count=1 \
     -toolexec="$PRUNE_DIR/reflect-prune-link exec --link $PRUNE_DIR/yak-link --profile off --verbose --" \
     -run "$ANCHOR_PATTERN" \

@@ -68,17 +68,6 @@ type SymSource[T ~uint32] interface {
 	SymPkg(sym T) string
 }
 
-// KeepAllowlistProvider is the pluggable allowlist producer interface. The
-// linker only needs the rules; any future generator (querying a runtime
-// registry, a coverage profile, a golden reflection dump, ...) can implement
-// this interface and be plugged in without touching the linker.
-type KeepAllowlistProvider interface {
-	// Description names the producer for logs and reports.
-	Description() string
-	// KeepRules returns the allowlist rules to keep.
-	KeepRules() ([]KeepRule, error)
-}
-
 // stripGenericArgs removes bracketed type-argument lists from a linker symbol
 // name, handling nested brackets.
 //

@@ -5,12 +5,12 @@ package yak
 // These tests are the deterministic, CI-enforced safety net for the
 // `tools/reflect-prune-link` release linker (PR #5488). They are designed to:
 //
-//   - PASS on a stock `go test` build (proving zero false positives), and
-//   - FAIL LOUDLY when the test binary is linked with an over-aggressive
-//     reflection-pruning profile (i.e. `--profile on`), because the Yak
-//     script engine reflects over its exported globals and the reachable type
-//     closure (documentation helper, yak2ssa extern type inspection, yakvm
-//     native field/method access).
+//   - PASS on a stock `go test` build and on `--profile off` with zero skips,
+//     full bidirectional golden equality, and zero pruned methods;
+//   - PASS on `--profile on` only while pruned methods stay strictly inside the
+//     explicit `on` exclude set and `SafeReflect*` absorbs all pruned slots;
+//   - FAIL LOUDLY if a profile change accidentally prunes any script-reachable
+//     type outside that set or breaks `--profile off` rollback equivalence.
 //
 // The traversal below intentionally mirrors the real reflection surface of the
 // Yak script engine:
@@ -50,9 +50,77 @@ import (
 const (
 	reflectGoldenOutEnv     = "YAK_REFLECT_GOLDEN_OUT"
 	reflectGoldenCompareEnv = "YAK_REFLECT_GOLDEN_COMPARE"
+	reflectGoldenProfileEnv = "YAK_REFLECT_GOLDEN_PROFILE"
 
 	reflectPruneTopPanicGroups = 20
 )
+
+func parseReflectGoldenProfile(raw string) (string, error) {
+	switch p := strings.ToLower(strings.TrimSpace(raw)); p {
+	case "", "off", "none":
+		return "off", nil
+	case "on":
+		return "on", nil
+	default:
+		return "", fmt.Errorf("unsupported %s=%q (supported: on, off)", reflectGoldenProfileEnv, raw)
+	}
+}
+
+type reflectGoldenDiff struct {
+	missing []string
+	changed []string
+	extra   []string
+	skipped int
+}
+
+func (d reflectGoldenDiff) hasErrors() bool {
+	return len(d.missing) > 0 || len(d.changed) > 0 || len(d.extra) > 0
+}
+
+// diffReflectGolden compares a stock reflection golden against the current
+// binary's probe results.
+//
+//   - profile == "off": strict bidirectional equality with ZERO skips. Every
+//     missing, changed, or extra entry is an error, proving rollback
+//     equivalence with the stock Go linker.
+//   - profile == "on": entries belonging to onProfilePrunableTypeName are
+//     intentionally pruned and skipped; every other entry is checked
+//     bidirectionally for missing, changed, or extra entries.
+func diffReflectGolden(golden, current map[string]reflectPruneGoldenEntry, profile string) reflectGoldenDiff {
+	allowOnSkips := profile == "on"
+	var res reflectGoldenDiff
+
+	for key, want := range golden {
+		if allowOnSkips && onProfilePrunableTypeName(want.Type) {
+			res.skipped++
+			continue
+		}
+		got, ok := current[key]
+		if !ok {
+			res.missing = append(res.missing, fmt.Sprintf("%s (%s)", key, want.MethodName))
+			continue
+		}
+		if got.MethodName != want.MethodName || got.MethodType != want.MethodType || got.Panic != want.Panic {
+			res.changed = append(res.changed, fmt.Sprintf("%s: golden{%s %s panic=%q} != current{%s %s panic=%q}",
+				key, want.MethodName, want.MethodType, want.Panic, got.MethodName, got.MethodType, got.Panic))
+		}
+	}
+
+	for key, got := range current {
+		if _, ok := golden[key]; ok {
+			continue
+		}
+		if allowOnSkips && onProfilePrunableTypeName(got.Type) {
+			continue
+		}
+		res.extra = append(res.extra, fmt.Sprintf("%s (%s)", key, got.MethodName))
+	}
+
+	sort.Strings(res.missing)
+	sort.Strings(res.changed)
+	sort.Strings(res.extra)
+	return res
+}
 
 // reflectPruneGoldenEntry is one deterministic NDJSON line of the reflection
 // probe output. `Panic` is empty for healthy entries.
@@ -298,11 +366,12 @@ func onProfilePrunableType(typ reflect.Type) bool {
 // reflectSafeProbe walks the closure with the panic-free helpers the production
 // runtime uses (common/utils.SafeReflect*) and reports every pruned method.
 //
-// It is also the "no accidental pruning" assertion: a type that matches no Tier
-// C prune pattern must keep 100% of its methods, so a future profile broadening
-// can never silently drop a script-visible method.
-func reflectSafeProbe(t *testing.T, types []reflect.Type) (prunedTypes, prunedMethods int) {
+// It is also the "no accidental pruning" assertion: under `on`, a type that
+// matches no `on` profile prune pattern must keep 100% of its methods; under
+// `off`, ZERO methods across the entire closure may be pruned.
+func reflectSafeProbe(t *testing.T, types []reflect.Type, profile string) (prunedTypes, prunedMethods int) {
 	t.Helper()
+	allowOnPrune := profile == "on"
 
 	leaked := false
 	func() {
@@ -317,14 +386,14 @@ func reflectSafeProbe(t *testing.T, types []reflect.Type) (prunedTypes, prunedMe
 			if !ok {
 				continue
 			}
-			prunable := onProfilePrunableType(typ)
+			prunable := allowOnPrune && onProfilePrunableType(typ)
 			typePruned := 0
 			for i := 0; i < n; i++ {
 				method, available := utils.SafeReflectMethod(typ, i)
 				if !available {
 					typePruned++
 					if !prunable {
-						t.Errorf("%s lost method #%d (NumMethod=%d) but matches no `on` profile prune pattern: profile broadening would break script reflection", reflectPruneTypeName(typ), i, n)
+						t.Errorf("%s lost method #%d (NumMethod=%d) under profile=%q", reflectPruneTypeName(typ), i, n, profile)
 					}
 					continue
 				}
@@ -578,12 +647,17 @@ func reportReflectPanics(t *testing.T, totalTypes, totalMethods int, panics []re
 // With YAK_REFLECT_GOLDEN_OUT set it records a deterministic golden NDJSON file;
 // with YAK_REFLECT_GOLDEN_COMPARE set it diffs against the stock golden file.
 func TestReflectPruneScriptClosureAnchor(t *testing.T) {
+	profile, err := parseReflectGoldenProfile(os.Getenv(reflectGoldenProfileEnv))
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	roots := reflectPruneRootTypes(t)
 	types := collectReflectClosure(roots)
 	if len(types) == 0 {
 		t.Fatalf("reflection closure is empty; root collection failed")
 	}
-	t.Logf("reachable reflection closure: %d types, %d roots", len(types), len(roots))
+	t.Logf("reachable reflection closure: %d types, %d roots (profile=%s)", len(types), len(roots), profile)
 
 	// Sanity-check that the closure actually covers the script-engine,
 	// yak2ssa and documentation reflection surfaces. Without these, the probe
@@ -610,9 +684,12 @@ func TestReflectPruneScriptClosureAnchor(t *testing.T) {
 		}
 	}
 
-	prunedTypes, prunedMethods := reflectSafeProbe(t, types)
-	t.Logf("panic-free SafeReflect* probe: %d types, %d types with pruned methods, %d pruned methods total (`on` profile)",
-		len(types), prunedTypes, prunedMethods)
+	prunedTypes, prunedMethods := reflectSafeProbe(t, types, profile)
+	t.Logf("panic-free SafeReflect* probe: %d types, %d types with pruned methods, %d pruned methods total (profile=%s)",
+		len(types), prunedTypes, prunedMethods, profile)
+	if profile == "off" && (prunedTypes != 0 || prunedMethods != 0) {
+		t.Errorf("profile=off must prune 0 methods (rollback equivalence), got %d pruned methods across %d types", prunedMethods, prunedTypes)
+	}
 
 	entries, rawPanics := reflectPruneProbe(types)
 
@@ -623,22 +700,23 @@ func TestReflectPruneScriptClosureAnchor(t *testing.T) {
 		}
 	}
 
-	// The `on` profile intentionally prunes reflect-only methods of a small,
-	// reviewed set of packages. Raw reflect.Type.Method(i) therefore panics for
-	// those types on a pruned build; the production runtime never calls it
-	// directly (it uses common/utils.SafeReflect*). Every OTHER type must stay
-	// 100% intact.
+	// Under `on`, reflect-only methods of the explicit `on` prune set are
+	// intentionally pruned (production code reaches them only through
+	// common/utils.SafeReflect*). Under `off`, ZERO panics are permitted.
 	panics := make([]reflectPrunePanic, 0, len(rawPanics))
 	expectedPanics := 0
 	for _, p := range rawPanics {
-		if onProfilePrunableTypeName(p.TypeName) {
+		if profile == "on" && onProfilePrunableTypeName(p.TypeName) {
 			expectedPanics++
 			continue
 		}
 		panics = append(panics, p)
 	}
-	t.Logf("reflection probe checked %d methods on %d types, %d panicking entries (%d expected under `on` profile)",
-		totalMethods, len(types), len(rawPanics), expectedPanics)
+	t.Logf("reflection probe checked %d methods on %d types, %d panicking entries (%d expected under profile=%s)",
+		totalMethods, len(types), len(rawPanics), expectedPanics, profile)
+	if profile == "off" && len(rawPanics) != 0 {
+		t.Errorf("profile=off must produce 0 raw reflect panics, got %d", len(rawPanics))
+	}
 
 	outPath := strings.TrimSpace(os.Getenv(reflectGoldenOutEnv))
 	if outPath != "" {
@@ -656,44 +734,34 @@ func TestReflectPruneScriptClosureAnchor(t *testing.T) {
 			current[fmt.Sprintf("%s#%d", entry.Type, entry.Index)] = entry
 		}
 
-		var missing, changed []string
-		skipped := 0
-		for key, want := range golden {
-			// The `on` profile deliberately removes methods from prunable
-			// packages, so the stock golden cannot be compared for those types.
-			if onProfilePrunableTypeName(want.Type) {
-				skipped++
-				continue
-			}
-			got, ok := current[key]
-			if !ok {
-				missing = append(missing, fmt.Sprintf("%s (%s)", key, want.MethodName))
-				continue
-			}
-			if got.MethodName != want.MethodName || got.MethodType != want.MethodType || got.Panic != want.Panic {
-				changed = append(changed, fmt.Sprintf("%s: golden{%s %s panic=%q} != current{%s %s panic=%q}",
-					key, want.MethodName, want.MethodType, want.Panic, got.MethodName, got.MethodType, got.Panic))
-			}
+		diff := diffReflectGolden(golden, current, profile)
+		if profile == "off" && diff.skipped != 0 {
+			t.Errorf("profile=off must skip 0 golden entries, skipped %d", diff.skipped)
 		}
-		sort.Strings(missing)
-		sort.Strings(changed)
-
-		if len(missing) > 0 || len(changed) > 0 {
-			t.Errorf("reflection golden diff FAILED against %s: %d missing, %d changed entries", comparePath, len(missing), len(changed))
-			for i, item := range missing {
+		if diff.hasErrors() {
+			t.Errorf("reflection golden diff FAILED against %s (profile=%s): %d missing, %d changed, %d extra entries",
+				comparePath, profile, len(diff.missing), len(diff.changed), len(diff.extra))
+			for i, item := range diff.missing {
 				if i >= reflectPruneTopPanicGroups {
 					break
 				}
 				t.Errorf("  missing: %s", item)
 			}
-			for i, item := range changed {
+			for i, item := range diff.changed {
 				if i >= reflectPruneTopPanicGroups {
 					break
 				}
 				t.Errorf("  changed: %s", item)
 			}
+			for i, item := range diff.extra {
+				if i >= reflectPruneTopPanicGroups {
+					break
+				}
+				t.Errorf("  extra: %s", item)
+			}
 		} else {
-			t.Logf("reflection golden diff OK against %s (%d entries, %d `on` profile entries skipped)", comparePath, len(golden), skipped)
+			t.Logf("reflection golden diff OK against %s (profile=%s, golden=%d, current=%d, skipped=%d)",
+				comparePath, profile, len(golden), len(current), diff.skipped)
 		}
 	}
 
@@ -706,10 +774,81 @@ func TestReflectPruneScriptClosureAnchor(t *testing.T) {
 	}
 }
 
+// TestDiffReflectGoldenModes is the negative-control anchor proving that
+// profile=off enforces strict bidirectional equality with zero skips: mutating
+// an entry that profile=on intentionally skips MUST fail under profile=off, and
+// extra entries in current are caught.
+func TestDiffReflectGoldenModes(t *testing.T) {
+	if p, err := parseReflectGoldenProfile(""); err != nil || p != "off" {
+		t.Fatalf("empty profile = (%q, %v), want (off, nil)", p, err)
+	}
+	if p, err := parseReflectGoldenProfile("on"); err != nil || p != "on" {
+		t.Fatalf("on profile = (%q, %v), want (on, nil)", p, err)
+	}
+	if _, err := parseReflectGoldenProfile("invalid"); err == nil {
+		t.Fatal("expected error for unsupported profile")
+	}
+
+	prunableType := "*github.com/yaklang/yaklang/common/yakgrpc/ypb.SampleMessage"
+	if !onProfilePrunableTypeName(prunableType) {
+		t.Fatalf("test fixture %q must match onProfilePrunableTypeName", prunableType)
+	}
+	keptType := "*github.com/yaklang/yaklang/common/yak/ssaapi.Program"
+	if onProfilePrunableTypeName(keptType) {
+		t.Fatalf("test fixture %q must NOT match onProfilePrunableTypeName", keptType)
+	}
+
+	prunableKey := prunableType + "#0"
+	keptKey := keptType + "#0"
+	golden := map[string]reflectPruneGoldenEntry{
+		prunableKey: {Type: prunableType, NumMethod: 1, Index: 0, MethodName: "GetFoo", MethodType: "func() string"},
+		keptKey:     {Type: keptType, NumMethod: 1, Index: 0, MethodName: "SyntaxFlow", MethodType: "func(string) error"},
+	}
+
+	t.Run("mutating an on-prunable entry is skipped by on but fails off", func(t *testing.T) {
+		mutated := map[string]reflectPruneGoldenEntry{
+			prunableKey: {Type: prunableType, NumMethod: 1, Index: 0, Panic: "Method(0) panicked: nil mtype"},
+			keptKey:     golden[keptKey],
+		}
+
+		onDiff := diffReflectGolden(golden, mutated, "on")
+		if onDiff.hasErrors() || onDiff.skipped != 1 {
+			t.Fatalf("profile=on expected 0 errors and skipped=1, got %+v", onDiff)
+		}
+
+		offDiff := diffReflectGolden(golden, mutated, "off")
+		if offDiff.skipped != 0 || len(offDiff.changed) != 1 || len(offDiff.missing) != 0 || len(offDiff.extra) != 0 {
+			t.Fatalf("profile=off must reject mutated on-prunable entry with 0 skips, got %+v", offDiff)
+		}
+	})
+
+	t.Run("extra entries in current fail bidirectional check", func(t *testing.T) {
+		extraPrunableKey := prunableType + "#1"
+		extraKeptKey := keptType + "#1"
+		withExtra := map[string]reflectPruneGoldenEntry{
+			prunableKey:      golden[prunableKey],
+			keptKey:          golden[keptKey],
+			extraPrunableKey: {Type: prunableType, NumMethod: 2, Index: 1, MethodName: "GetBar", MethodType: "func() int"},
+			extraKeptKey:     {Type: keptType, NumMethod: 2, Index: 1, MethodName: "Extra", MethodType: "func()"},
+		}
+
+		offDiff := diffReflectGolden(golden, withExtra, "off")
+		if offDiff.skipped != 0 || len(offDiff.extra) != 2 {
+			t.Fatalf("profile=off must report both extra entries with 0 skips, got %+v", offDiff)
+		}
+
+		onDiff := diffReflectGolden(golden, withExtra, "on")
+		if len(onDiff.extra) != 1 || !strings.Contains(onDiff.extra[0], extraKeptKey) {
+			t.Fatalf("profile=on must report non-prunable extra entry, got %+v", onDiff)
+		}
+	})
+}
+
 // TestReflectPruneNativeMethodFieldAccessAnchor runs the minimal yak2ssa script
 // that the release smoke gate relies on: it touches ssaapi.Program.Program
 // (a *ssa.Program field) and then reads program.Funcs through yakvm native
-// field access. With `--profile on` this panics inside yakvm/native_method.go.
+// field access, guarding against regressions in yakvm/native_method.go under
+// `--profile on`.
 func TestReflectPruneNativeMethodFieldAccessAnchor(t *testing.T) {
 	t.Setenv("YAKIT_HOME", t.TempDir())
 
