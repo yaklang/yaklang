@@ -128,11 +128,6 @@ func ExportsWithContext(ctx context.Context) map[string]any {
 	return exportsWithFactory(ctx, DefaultManager)
 }
 
-// ExportsWithManager hands out *DatabaseHandle leases through an alternate
-// export table (MustPass harness and embedders); one package rule covers every
-// lease/query model in this package.
-//yak:reflect-keep pkg:github.com/yaklang/yaklang/common/pcapx/pcapdb
-
 // ExportsWithManager exposes identical per-task leases in an isolated library.
 // Closing a task's module releases its leases, never another task's manager.
 func ExportsWithManager(ctx context.Context, manager *InstanceManager) map[string]any {

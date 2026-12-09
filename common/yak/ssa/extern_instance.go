@@ -457,7 +457,7 @@ func (prog *Program) handlerType(typ reflect.Type, level int) Type {
 		handlerMethod := func(typ reflect.Type) {
 			for i := 0; i < typ.NumMethod(); i++ {
 				// Reflect-pruned builds keep the method count but drop the type
-				// metadata of non-allowlisted methods: skip them instead of
+				// metadata of pruned methods: skip them instead of
 				// panicking while building the extern type method table.
 				method, ok := utils.SafeReflectMethod(typ, i)
 				if !ok {

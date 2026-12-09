@@ -24,13 +24,7 @@ var (
 )
 
 // App is the main structure of a cli application. It is recommended that
-// an app be created with the cli.NewApp() function.
-//
-// The built-in help templates render an *App through text/template, which looks
-// up VisibleFlags/VisibleCommands/VisibleCategories/... with
-// reflect.Value.MethodByName; a pruned method is a nil-pointer panic.
-//
-//yak:reflect-keep
+// an app be created with the cli.NewApp() function
 type App struct {
 	// The name of the program. Defaults to path.Base(os.Args[0])
 	Name string

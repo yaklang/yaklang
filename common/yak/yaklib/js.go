@@ -23,10 +23,6 @@ import (
 
 type jsFunction func(v ...any) (goja.Value, error)
 
-// goja bridges JavaScript values to Go host objects through raw reflection:
-// js.New hands *goja.Runtime to scripts and jsObject wraps goja.Object.
-//yak:reflect-keep pkg:github.com/yaklang/goja/...
-
 var (
 	defaultJSRuntime = goja.New()
 	bigMaxIntMap     = map[reflect.Kind]*big.Int{

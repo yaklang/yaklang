@@ -84,16 +84,22 @@ func TestDeadcodeHelperBlockIsInjected(t *testing.T) {
 }
 
 func TestDefaultProfilesProtectScriptReflectedPackages(t *testing.T) {
+	// Packages that the Yak script runtime genuinely reflects over (yaklib
+	// exports, ssaapi/ssa extern type inspection, schema, goja.Runtime, pcapx,
+	// omap/dbcache, bin-parser, javajive, ...). No prune pattern may match them.
 	protected := []string{
 		"yaklib",
 		"ssaapi",
 		"schema",
-		"ypb",
 		"goja",
 		"pcapx",
 		"gopacket",
-		"gvisor",
 		"javajive",
+		"common/utils/omap",
+		"common/utils/dbcache",
+		"common/yak/ssa/ssadb",
+		"common/cybertunnel/tpb",
+		"common/bin-parser",
 	}
 	for name, patterns := range DefaultProfiles {
 		for _, pat := range patterns {
@@ -110,9 +116,9 @@ func TestDefaultProfilesProtectScriptReflectedPackages(t *testing.T) {
 }
 
 // TestTier2ProtectsScriptReachableReflectionPackages anchors the explicit
-// allowlist guards that keep the runtime types reflected by yak2ssa, yakvm and
-// the documentation helper reflectable. The corresponding excludes caused real
-// CI anchor panics (ssa/ssaapi/suricata/omap/antlr/go-rod).
+// keep guards that protect the runtime types reflected by yak2ssa, yakvm and
+// the documentation helper. The corresponding excludes caused real CI anchor
+// panics (ssaapi/ssadb/suricata/omap/antlr/goja/gopacket).
 func TestTier2ProtectsScriptReachableReflectionPackages(t *testing.T) {
 	patterns := DefaultProfiles["tier2"]
 	if len(patterns) == 0 {
@@ -120,14 +126,21 @@ func TestTier2ProtectsScriptReachableReflectionPackages(t *testing.T) {
 	}
 
 	guarded := []string{
-		"!common/yak/ssa.",
+		"!common/bin-parser",
 		"!common/yak/ssaapi.",
+		"!common/yak/ssa/ssadb",
+		"!common/cybertunnel/tpb",
+		"!github.com/yaklang/goja",
+		"!github.com/yaklang/gorm",
+		"!github.com/gopacket/gopacket",
+		"!common/pcapx",
 		"!common/suricata/config.",
 		"!common/suricata/engine.",
 		"!common/suricata/match.",
 		"!common/suricata/pcre.",
 		"!common/utils/omap.",
-		"!github.com/yaklang/antlr/v4.",
+		"!common/utils/dbcache",
+		"!github.com/yaklang/javajive",
 	}
 	for _, want := range guarded {
 		found := false
@@ -142,16 +155,42 @@ func TestTier2ProtectsScriptReachableReflectionPackages(t *testing.T) {
 		}
 	}
 
-	// Broad excludes that previously pruned script-reachable runtime types must
-	// not come back (only the generated suricata rule parser may be pruned).
-	banned := []string{
+	// Exact-package entries must never cover a script-reachable subpackage:
+	// "common/yak/ssa." must not match ssaapi/ssadb and "common/cybertunnel."
+	// must not swallow tpb, while "common/yakgrpc/ypb" is listed separately
+	// from "common/yakgrpc.".
+	exact := []string{
 		"common/yak/ssa.",
-		"common/suricata",
-		"common/utils/omap",
+		"common/cybertunnel.",
+		"common/yakgrpc/ypb",
+		"common/yakgrpc.",
+	}
+	for _, want := range exact {
+		found := false
+		for _, pat := range patterns {
+			if pat == want {
+				found = true
+				break
+			}
+		}
+		if !found {
+			t.Errorf("tier2 must list the exact package pattern %q, got %v", want, patterns)
+		}
+	}
+
+	// Broad excludes that would prune script-reachable runtime types must not
+	// come back, and only the generated suricata rule parser may be pruned.
+	banned := []string{
+		"common/yak/ssaapi.",
+		"common/yak/ssa/ssadb",
+		"common/cybertunnel/tpb",
+		"common/utils/omap.",
 		"common/utils/dbcache",
 		"common/bin-parser",
-		"github.com/go-rod/rod",
-		"github.com/yaklang/antlr/v4.",
+		"github.com/yaklang/goja",
+		"github.com/gopacket/gopacket",
+		"common/pcapx",
+		"github.com/yaklang/javajive",
 	}
 	for _, pat := range patterns {
 		if strings.HasPrefix(pat, "!") {
@@ -386,18 +425,18 @@ func TestLinkFilterCacheIdentity(t *testing.T) {
 		return version(args)
 	}
 
-	base := probe("--profile", "allowlist")
-	if base != probe("--profile", "allowlist") {
-		t.Fatal("identical allowlist settings returned different versions")
+	base := probe("--keep-file", keepA)
+	if base != probe("--keep-file", keepA) {
+		t.Fatal("identical keep-file settings returned different versions")
 	}
-	if base == probe("--profile", "allowlist", "--keep-file", keepA) {
-		t.Fatal("--keep-file did not change the link cache identity")
-	}
-	if probe("--profile", "allowlist", "--keep-file", keepA) == probe("--profile", "allowlist", "--keep-file", keepB) {
+	if base == probe("--keep-file", keepB) {
 		t.Fatal("different keep-file contents produced the same link cache identity")
 	}
 	if base == probe("--profile", "tier2") {
-		t.Fatal("legacy profiles must keep a distinct link cache identity")
+		t.Fatal("built-in profiles must keep a distinct link cache identity")
+	}
+	if probe("--profile", "tier2") == probe("--profile", "tier1") {
+		t.Fatal("tier1 and tier2 must not share a link cache identity")
 	}
 }
 
@@ -614,8 +653,9 @@ func main() {
 	}
 }
 
-// TestEndToEndReflectPruneAllowlist is the end-to-end proof for the
-// default-prune-all + fixed keep allowlist architecture:
+// TestEndToEndReflectPruneKeepFile is the end-to-end proof for the
+// keep-allowlist architecture (`--keep-file`, i.e. default-prune-all + keep
+// rules), which is the shared foundation the generated allowlist plugs into:
 //
 //   - a keep-listed type's method survives reflect.MethodByName AND Method(i);
 //   - a non-listed type in the SAME package has its reflect-only method pruned
@@ -623,7 +663,7 @@ func main() {
 //     recovers from);
 //   - the JSON report lists kept_by_rule hits and no unreachable rules;
 //   - an unreachable keep entry fails the link under --strict-keep.
-func TestEndToEndReflectPruneAllowlist(t *testing.T) {
+func TestEndToEndReflectPruneKeepFile(t *testing.T) {
 	wrapperBin, patchedLink := buildReflectPruneToolchain(t)
 	tmp := t.TempDir()
 	suffix := exeSuffix()
@@ -754,7 +794,7 @@ func main() {
 	}
 
 	reportPath := filepath.Join(tmp, "allowlist-report.json")
-	toolexec := wrapperBin + " exec --link " + patchedLink + " --profile allowlist --strict-keep --verbose --"
+	toolexec := wrapperBin + " exec --link " + patchedLink + " --keep-file " + keepFile + " --strict-keep --verbose --"
 	sampleBin := filepath.Join(tmp, "allow-sample"+suffix)
 	buildSample := exec.Command("go", "build", "-toolexec="+toolexec, "-o", sampleBin, ".")
 	buildSample.Dir = modDir

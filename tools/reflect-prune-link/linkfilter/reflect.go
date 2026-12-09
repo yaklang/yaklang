@@ -3,9 +3,9 @@ package linkfilter
 // This file is the reflection-time (documentation / IDE autocomplete / AI
 // library-selection) projection of the keep allowlist.
 //
-// The patched linker (`reflect-prune-link exec --profile allowlist`) prunes
-// every exported method that is only reachable through reflection unless a keep
-// rule protects its receiver type. Documentation generators run on a stock,
+// A keep-allowlist link (`reflect-prune-link exec --keep-file <allowlist>`)
+// prunes every exported method that is only reachable through reflection unless
+// a keep rule protects its receiver type. Documentation generators run on a stock,
 // unpruned toolchain and reflect over the same runtime types, so they MUST apply
 // the exact same matcher: otherwise `doc.gob.zst` advertises methods the shipped
 // binary prunes, and every documented call fails at runtime with
@@ -97,8 +97,7 @@ func (r KeepRule) MatchesReceiver(pkgPath, typeName string) bool {
 }
 
 // AllowsReflectType reports whether the methods of typ survive the allowlist
-// pruning, i.e. whether documenting them is safe on a `-profile allowlist`
-// binary.
+// pruning, i.e. whether documenting them is safe on a keep-allowlist binary.
 //
 // Semantics (identical to the linker):
 //   - interfaces are always kept: Go's linker never prunes interface methods;

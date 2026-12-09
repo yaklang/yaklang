@@ -33,7 +33,6 @@ import (
 	"fmt"
 	"os"
 	"reflect"
-	"runtime"
 	"runtime/debug"
 	"sort"
 	"strings"
@@ -242,6 +241,107 @@ func safeMethod(typ reflect.Type, index int) (method reflect.Method, panicErr an
 		}
 	}()
 	return typ.Method(index), nil
+}
+
+// tierCPrunePatterns mirrors the exclude entries of
+// tools/reflect-prune-link/profiles.go "tier2" (Tier C). The anchor applies the
+// exact same substring semantics as the patched linker:
+//
+//   - a pattern matches a receiver type when it is a substring of the
+//     package-qualified type name (generic type arguments already stripped);
+//   - "!"-prefixed entries are keep guards and never prune anything.
+//
+// Keep this list in sync with profiles.go.
+var tierCPrunePatterns = []string{
+	// tier1: generated ANTLR / AST parsers.
+	"/parser.",
+	"common/syntaxflow/sf.",
+	"common/yak/typescript/frontend/ast.",
+	// generated suricata rule grammar.
+	"common/suricata/parser.",
+	// gRPC / protobuf transport & internals.
+	"common/yakgrpc/ypb",
+	"common/yakgrpc.",
+	"google.golang.org/grpc",
+	"google.golang.org/protobuf/internal",
+	// Browser CDP generated bindings.
+	"github.com/go-rod/rod",
+	// Vendored gVisor network stack.
+	"common/lowtun/netstack/gvisor",
+	// Heavy internal non-script packages.
+	"common/yak/ssa.",
+	"common/sarif.",
+	"common/cybertunnel.",
+	"github.com/yaklang/antlr/v4.",
+}
+
+// tierCPrunableTypeName reports whether a package-qualified type name is
+// intentionally reflect-pruned by Tier C.
+func tierCPrunableTypeName(name string) bool {
+	name = strings.TrimLeft(strings.TrimSpace(name), "*")
+	if name == "" {
+		return false
+	}
+	for _, pattern := range tierCPrunePatterns {
+		if strings.Contains(name, pattern) {
+			return true
+		}
+	}
+	return false
+}
+
+// tierCPrunableType reports whether typ is intentionally reflect-pruned.
+func tierCPrunableType(typ reflect.Type) bool {
+	return tierCPrunableTypeName(reflectPruneTypeName(typ))
+}
+
+// reflectSafeProbe walks the closure with the panic-free helpers the production
+// runtime uses (common/utils.SafeReflect*) and reports every pruned method.
+//
+// It is also the "no accidental pruning" assertion: a type that matches no Tier
+// C prune pattern must keep 100% of its methods, so a future profile broadening
+// can never silently drop a script-visible method.
+func reflectSafeProbe(t *testing.T, types []reflect.Type) (prunedTypes, prunedMethods int) {
+	t.Helper()
+
+	leaked := false
+	func() {
+		defer func() {
+			if r := recover(); r != nil {
+				leaked = true
+				t.Fatalf("SafeReflectMethod leaked a panic over the reflection closure: %v", r)
+			}
+		}()
+		for _, typ := range types {
+			n, ok := utils.SafeReflectNumMethod(typ)
+			if !ok {
+				continue
+			}
+			prunable := tierCPrunableType(typ)
+			typePruned := 0
+			for i := 0; i < n; i++ {
+				method, available := utils.SafeReflectMethod(typ, i)
+				if !available {
+					typePruned++
+					if !prunable {
+						t.Errorf("%s lost method #%d (NumMethod=%d) but matches no Tier C prune pattern: profile broadening would break script reflection", reflectPruneTypeName(typ), i, n)
+					}
+					continue
+				}
+				if method.Name == "" || method.Type == nil {
+					t.Errorf("%s method #%d has invalid metadata", reflectPruneTypeName(typ), i)
+				}
+			}
+			if typePruned > 0 {
+				prunedTypes++
+				prunedMethods += typePruned
+			}
+		}
+	}()
+	if leaked {
+		return 0, 0
+	}
+	return prunedTypes, prunedMethods
 }
 
 // reflectPruneProbe walks the closure and returns deterministic golden entries
@@ -510,7 +610,11 @@ func TestReflectPruneScriptClosureAnchor(t *testing.T) {
 		}
 	}
 
-	entries, panics := reflectPruneProbe(types)
+	prunedTypes, prunedMethods := reflectSafeProbe(t, types)
+	t.Logf("panic-free SafeReflect* probe: %d types, %d types with pruned methods, %d pruned methods total (Tier C)",
+		len(types), prunedTypes, prunedMethods)
+
+	entries, rawPanics := reflectPruneProbe(types)
 
 	totalMethods := 0
 	for _, entry := range entries {
@@ -518,7 +622,22 @@ func TestReflectPruneScriptClosureAnchor(t *testing.T) {
 			totalMethods++
 		}
 	}
-	t.Logf("reflection probe checked %d methods on %d types, %d panicking entries", totalMethods, len(types), len(panics))
+
+	// Tier C intentionally prunes reflect-only methods of a small, reviewed set
+	// of packages. Raw reflect.Type.Method(i) therefore panics for those types on
+	// a pruned build; the production runtime never calls it directly (it uses
+	// common/utils.SafeReflect*). Every OTHER type must stay 100% intact.
+	panics := make([]reflectPrunePanic, 0, len(rawPanics))
+	expectedPanics := 0
+	for _, p := range rawPanics {
+		if tierCPrunableTypeName(p.TypeName) {
+			expectedPanics++
+			continue
+		}
+		panics = append(panics, p)
+	}
+	t.Logf("reflection probe checked %d methods on %d types, %d panicking entries (%d expected under Tier C)",
+		totalMethods, len(types), len(rawPanics), expectedPanics)
 
 	outPath := strings.TrimSpace(os.Getenv(reflectGoldenOutEnv))
 	if outPath != "" {
@@ -537,7 +656,14 @@ func TestReflectPruneScriptClosureAnchor(t *testing.T) {
 		}
 
 		var missing, changed []string
+		skipped := 0
 		for key, want := range golden {
+			// Tier C deliberately removes methods from prunable packages, so the
+			// stock golden cannot be compared for those types.
+			if tierCPrunableTypeName(want.Type) {
+				skipped++
+				continue
+			}
 			got, ok := current[key]
 			if !ok {
 				missing = append(missing, fmt.Sprintf("%s (%s)", key, want.MethodName))
@@ -566,7 +692,7 @@ func TestReflectPruneScriptClosureAnchor(t *testing.T) {
 				t.Errorf("  changed: %s", item)
 			}
 		} else {
-			t.Logf("reflection golden diff OK against %s (%d entries)", comparePath, len(golden))
+			t.Logf("reflection golden diff OK against %s (%d entries, %d Tier C entries skipped)", comparePath, len(golden), skipped)
 		}
 	}
 
@@ -608,340 +734,4 @@ assert fns != nil
 	if engine.GetVM() == nil {
 		t.Fatalf("yak VM is nil after executing the yak2ssa field-access script")
 	}
-}
-
-// ---------------------------------------------------------------------------
-// Allowlist-mode anchor (default-prune-all + fixed keep allowlist).
-// ---------------------------------------------------------------------------
-
-// reflectKeepRule is the minimal allowlist model needed by the anchor. It
-// mirrors tools/reflect-prune-link/keep_allowlist.txt:
-//
-//	type:<import/path>.<TypeName>   exact receiver type
-//	pkg:<import/path>               exact package
-//	pkg:<import/path>/...           package subtree
-type reflectKeepRule struct {
-	kind string // "type", "pkg", "tree"
-	pkg  string
-	typ  string
-}
-
-func parseReflectKeepRules(t *testing.T, path string) []reflectKeepRule {
-	t.Helper()
-	data, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatalf("read keep allowlist %s: %v", path, err)
-	}
-	var rules []reflectKeepRule
-	for _, line := range strings.Split(string(data), "\n") {
-		if idx := strings.IndexByte(line, '#'); idx >= 0 {
-			line = line[:idx]
-		}
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-		switch {
-		case strings.HasPrefix(line, "type:"):
-			body := strings.TrimPrefix(line, "type:")
-			if idx := strings.LastIndexByte(body, '.'); idx > 0 {
-				rules = append(rules, reflectKeepRule{kind: "type", pkg: body[:idx], typ: body[idx+1:]})
-				continue
-			}
-			t.Fatalf("invalid type keep rule %q", line)
-		case strings.HasPrefix(line, "pkg:"):
-			body := strings.TrimPrefix(line, "pkg:")
-			if strings.HasSuffix(body, "/...") {
-				rules = append(rules, reflectKeepRule{kind: "tree", pkg: strings.TrimSuffix(body, "/...")})
-				continue
-			}
-			rules = append(rules, reflectKeepRule{kind: "pkg", pkg: body})
-		default:
-			t.Fatalf("unsupported keep rule %q", line)
-		}
-	}
-	return rules
-}
-
-func (r reflectKeepRule) matches(pkg, name string) bool {
-	switch r.kind {
-	case "type":
-		return pkg == r.pkg && name == r.typ
-	case "tree":
-		return pkg == r.pkg || strings.HasPrefix(pkg, r.pkg+"/")
-	default:
-		return pkg == r.pkg
-	}
-}
-
-func allowlistMatches(rules []reflectKeepRule, pkg, name string) bool {
-	for _, rule := range rules {
-		if rule.matches(pkg, name) {
-			return true
-		}
-	}
-	return false
-}
-
-// reflectAllowlistTypeIdentity peels pointers and returns the named type's
-// package + name. Composite/anonymous types return an empty name and are not
-// subject to type-level parity assertions.
-func reflectAllowlistTypeIdentity(typ reflect.Type) (pkg, name string) {
-	for typ != nil && typ.Kind() == reflect.Pointer {
-		typ = typ.Elem()
-	}
-	if typ == nil || typ.Name() == "" {
-		return "", ""
-	}
-	return typ.PkgPath(), typ.Name()
-}
-
-// TestReflectPruneAllowlistModeAnchor is the allowlist-mode counterpart of
-// TestReflectPruneScriptClosureAnchor. It only runs when the test binary was
-// linked with `reflect-prune-link --profile allowlist` (signalled by
-// YAK_REFLECT_KEEP_FILE pointing at the keep allowlist, and/or
-// YAK_REFLECT_ALLOWLIST_CHECK=1).
-//
-// Under allowlist mode it asserts:
-//
-//  1. common/utils.SafeReflectMethod never propagates a panic over the whole
-//     script-engine closure, and the documentation helper completes with 0
-//     panics;
-//  2. every allowlisted type keeps 100% of its methods (0 pruned) and, when a
-//     stock golden is supplied, has 100% golden parity;
-//  3. non-allowlisted types degrade gracefully: *ssa.Program has pruned methods
-//     yet `prog.Program.Funcs` still works with 0 panics.
-func TestReflectPruneAllowlistModeAnchor(t *testing.T) {
-	keepFile := strings.TrimSpace(os.Getenv("YAK_REFLECT_KEEP_FILE"))
-	if keepFile == "" && os.Getenv("YAK_REFLECT_ALLOWLIST_CHECK") != "1" {
-		t.Skip("allowlist anchor requires YAK_REFLECT_KEEP_FILE or YAK_REFLECT_ALLOWLIST_CHECK=1")
-	}
-	var rules []reflectKeepRule
-	if keepFile != "" {
-		rules = parseReflectKeepRules(t, keepFile)
-	}
-	if len(rules) == 0 {
-		t.Fatalf("allowlist anchor has no keep rules (YAK_REFLECT_KEEP_FILE=%q)", keepFile)
-	}
-
-	// The graceful-degradation proof deliberately keeps common/yak/ssa OUT of
-	// the allowlist; a future broadening would silently disable it.
-	if allowlistMatches(rules, "github.com/yaklang/yaklang/common/yak/ssa", "Program") {
-		t.Fatalf("keep allowlist must NOT protect common/yak/ssa.Program: the field-access anchor proves graceful degradation on non-allowlisted types")
-	}
-
-	roots := reflectPruneRootTypes(t)
-	types := collectReflectClosure(roots)
-	if len(types) == 0 {
-		t.Fatal("reflection closure is empty")
-	}
-
-	// 1. SafeReflectMethod must never leak a panic, and allowlisted types must
-	//    keep every method (0 pruned) while non-allowlisted types are actually
-	//    pruned (otherwise this anchor would pass on a stock binary).
-	var (
-		allowlistedTypes   int
-		allowlistedMethods int
-		prunedMethods      int
-		prunedTypes        int
-	)
-	panicked := false
-	func() {
-		defer func() {
-			if r := recover(); r != nil {
-				panicked = true
-				t.Fatalf("SafeReflectMethod leaked a panic over the reflection closure: %v", r)
-			}
-		}()
-		for _, typ := range types {
-			pkg, name := reflectAllowlistTypeIdentity(typ)
-			allowlisted := name != "" && allowlistMatches(rules, pkg, name)
-			if allowlisted {
-				allowlistedTypes++
-			}
-			n, ok := utils.SafeReflectNumMethod(typ)
-			if !ok {
-				continue
-			}
-			typePruned := 0
-			for i := 0; i < n; i++ {
-				method, available := utils.SafeReflectMethod(typ, i)
-				if !available {
-					typePruned++
-					if allowlisted {
-						t.Errorf("allowlisted type %s.%s lost method #%d (NumMethod=%d): allowlisted types must keep 100%% of their methods", pkg, name, i, n)
-					}
-					continue
-				}
-				if allowlisted {
-					allowlistedMethods++
-					if method.Type == nil || method.Name == "" {
-						t.Errorf("allowlisted type %s.%s method #%d has invalid metadata", pkg, name, i)
-					}
-				}
-			}
-			if typePruned > 0 {
-				prunedTypes++
-				prunedMethods += typePruned
-			}
-		}
-	}()
-	if panicked {
-		return
-	}
-	t.Logf("allowlist probe: types=%d allowlisted_types=%d allowlisted_methods=%d pruned_types=%d pruned_methods=%d",
-		len(types), allowlistedTypes, allowlistedMethods, prunedTypes, prunedMethods)
-	if allowlistedTypes == 0 {
-		t.Errorf("no allowlisted types were found in the reflection closure; the keep allowlist does not match the linked binary")
-	}
-	if prunedMethods == 0 {
-		t.Errorf("no methods were pruned in the reflection closure; this anchor requires an allowlist-mode build (default-prune-all)")
-	}
-
-	// 2. Golden parity for allowlisted types only.
-	if comparePath := strings.TrimSpace(os.Getenv(reflectGoldenCompareEnv)); comparePath != "" {
-		golden := readReflectGoldenNDJSON(t, comparePath)
-		current := make(map[string]reflectPruneGoldenEntry)
-		for _, typ := range types {
-			pkg, name := reflectAllowlistTypeIdentity(typ)
-			if name == "" || !allowlistMatches(rules, pkg, name) {
-				continue
-			}
-			typeName := reflectPruneTypeName(typ)
-			n, ok := utils.SafeReflectNumMethod(typ)
-			if !ok {
-				continue
-			}
-			for i := 0; i < n; i++ {
-				method, available := utils.SafeReflectMethod(typ, i)
-				entry := reflectPruneGoldenEntry{Type: typeName, NumMethod: n, Index: i}
-				if !available {
-					entry.Panic = "method metadata pruned"
-				} else {
-					entry.MethodName = method.Name
-					entry.MethodType = method.Type.String()
-				}
-				current[fmt.Sprintf("%s#%d", typeName, i)] = entry
-			}
-		}
-		var missing, changed int
-		var examples []string
-		for key, want := range golden {
-			pkg := reflectPackageOfTypeName(want.Type)
-			name := want.Type
-			if idx := strings.LastIndexByte(name, '.'); idx >= 0 {
-				name = name[idx+1:]
-			}
-			if !allowlistMatches(rules, pkg, name) {
-				continue
-			}
-			got, ok := current[key]
-			if !ok {
-				missing++
-				if len(examples) < reflectPruneTopPanicGroups {
-					examples = append(examples, "missing "+key)
-				}
-				continue
-			}
-			if got.MethodName != want.MethodName || got.MethodType != want.MethodType || got.Panic != want.Panic {
-				changed++
-				if len(examples) < reflectPruneTopPanicGroups {
-					examples = append(examples, fmt.Sprintf("changed %s: golden(%s %s) current(%s %s panic=%q)", key, want.MethodName, want.MethodType, got.MethodName, got.MethodType, got.Panic))
-				}
-			}
-		}
-		if missing != 0 || changed != 0 {
-			t.Errorf("allowlisted golden parity FAILED: %d missing, %d changed entries", missing, changed)
-			for _, example := range examples {
-				t.Errorf("  %s", example)
-			}
-		} else {
-			t.Logf("allowlisted golden parity OK against %s", comparePath)
-		}
-	}
-
-	// 3. Documentation helper must complete with 0 panics.
-	func() {
-		defer func() {
-			if r := recover(); r != nil {
-				t.Fatalf("documentation helper panicked on pruned method metadata under allowlist mode: %v\n%s", r, debug.Stack())
-			}
-		}()
-		engine := yaklang.New()
-		if docs := EngineToDocumentHelperWithVerboseInfo(engine); docs == nil {
-			t.Errorf("documentation helper returned nil")
-		}
-	}()
-
-	// 4. Non-allowlisted *ssa.Program must actually be pruned, yet struct field
-	//    access through yakvm must keep working with 0 panics.
-	ssaProgramPtr := reflect.TypeOf((*ssa.Program)(nil))
-	if pruned, total := reflectPrunedCount(ssaProgramPtr); total == 0 || pruned == 0 {
-		t.Errorf("*ssa.Program must have pruned methods under allowlist mode (total=%d pruned=%d); the anchor would otherwise be vacuous", total, pruned)
-	} else {
-		t.Logf("*ssa.Program: %d/%d methods pruned (non-allowlisted type)", pruned, total)
-	}
-
-	// 5. Linker-poisoned methods: the linker rewrites pruned method bodies to
-	//    runtime.unreachableMethod while keeping the metadata. SafeReflectMethod
-	//    must reject them; returning one and calling it aborts the process with
-	//    the unrecoverable "unreachable method called" error.
-	poisoned := 0
-	for _, typ := range []reflect.Type{
-		reflect.TypeOf((*ssa.Program)(nil)),
-		reflect.TypeOf((*ssaapi.Program)(nil)),
-	} {
-		n, ok := utils.SafeReflectNumMethod(typ)
-		if !ok {
-			continue
-		}
-		for i := 0; i < n; i++ {
-			m, panicErr := safeMethod(typ, i)
-			if panicErr != nil || !m.Func.IsValid() {
-				continue
-			}
-			fn := runtime.FuncForPC(m.Func.Pointer())
-			if fn == nil || fn.Name() != "runtime.unreachableMethod" {
-				continue
-			}
-			poisoned++
-			if got, available := utils.SafeReflectMethod(typ, i); available {
-				t.Errorf("SafeReflectMethod returned linker-poisoned method %s (%s); calling it would abort the process", reflectPruneTypeName(typ), got.Name)
-			}
-		}
-	}
-	t.Logf("detected %d linker-poisoned (runtime.unreachableMethod) methods; all rejected by SafeReflectMethod", poisoned)
-
-	t.Setenv("YAKIT_HOME", t.TempDir())
-	engine := yaklang.New()
-	script := "prog, err = ssa.Parse(`<?php $a = 1; echo $a;`, ssa.withLanguage(\"php\"))\n" +
-		"assert err == nil\n" +
-		"ir = prog.Program\n" +
-		"fns = ir.Funcs\n" +
-		"assert fns != nil\n"
-	func() {
-		defer func() {
-			if r := recover(); r != nil {
-				t.Fatalf("yak script panicked on pruned *ssa.Program field access: %v\n%s", r, debug.Stack())
-			}
-		}()
-		if err := engine.SafeEval(context.Background(), script); err != nil {
-			t.Fatalf("ssa.Parse/prog.Program.Funcs failed under allowlist mode: %v", err)
-		}
-	}()
-}
-
-// reflectPrunedCount reports how many methods of typ are unavailable
-// (pruned) versus NumMethod.
-func reflectPrunedCount(typ reflect.Type) (pruned, total int) {
-	n, ok := utils.SafeReflectNumMethod(typ)
-	if !ok {
-		return 0, 0
-	}
-	for i := 0; i < n; i++ {
-		if _, available := utils.SafeReflectMethod(typ, i); !available {
-			pruned++
-		}
-	}
-	return pruned, n
 }

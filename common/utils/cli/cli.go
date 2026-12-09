@@ -20,12 +20,6 @@ import (
 	"github.com/yaklang/yaklang/common/utils"
 )
 
-// CliApp is the per-invocation command-line parameter registry. AI plugins and
-// codec flows build a fresh app from their invocation parameters and the Yak VM
-// resolves the `cli.*` namespace by reflecting over every method of this type
-// (GetCliExportMapByCliApp); a pruned method silently drops that parameter.
-//
-//yak:reflect-keep
 type CliApp struct {
 	appName      string
 	document     string
@@ -117,7 +111,7 @@ func GetCliExportMapByCliApp(app *CliApp) map[string]any {
 	refV := reflect.ValueOf(app)
 	for i := 0; i < refV.NumMethod(); i++ {
 		// A reflect-pruned binary keeps the method slot but removes the type
-		// metadata of non-allowlisted methods: skip those gracefully.
+		// metadata of pruned methods: skip those gracefully.
 		method, ok := utils.SafeReflectMethod(refV.Type(), i)
 		if !ok {
 			continue
@@ -1354,9 +1348,11 @@ func (c *CliApp) SetSelectOption(name, value string) SetCliExtraParam {
 // // 关键词: cli.setJsonSchema, 用 JSON Schema 在 Yakit 中渲染复杂表单
 // // 独立运行时仍按 JSON 解析; 这里用默认值演示解析过程(图形化中由 schema 驱动表单)
 // info = cli.Json("info",
-//     cli.setVerboseName("项目信息"),
-//     cli.setJsonSchema(`{"type":"object","properties":{"name":{"type":"string"}}}`),
-//     cli.setDefault(`{"name": "Chuck"}`),
+//
+//	cli.setVerboseName("项目信息"),
+//	cli.setJsonSchema(`{"type":"object","properties":{"name":{"type":"string"}}}`),
+//	cli.setDefault(`{"name": "Chuck"}`),
+//
 // )
 // println("name:", info["name"]) // 预期输出: name: Chuck
 // assert info["name"] == "Chuck", "json default should be parsed"

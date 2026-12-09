@@ -62,11 +62,6 @@ type ActionRecord struct {
 	ExecutedToolCallCount int `json:"executed_tool_call_count,omitempty"`
 }
 
-// ReActLoop is handed to every embedded .ai-focus.yak script as the `loop`
-// value; the script calls its exported methods (GetVariable, Get, Set, ...)
-// through the Yak VM's native-method reflection.
-//
-//yak:reflect-keep
 type ReActLoop struct {
 	actionRegistrationErr error
 
