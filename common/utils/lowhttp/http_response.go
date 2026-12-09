@@ -209,6 +209,17 @@ func isSniffedImageMIMEType(mimeResult *codec.MIMEResult) bool {
 	return mimeResult != nil && strings.HasPrefix(strings.ToLower(mimeResult.MIMEType), "image/")
 }
 
+// isDeclaredHTMLMIMEType 判断响应头解析后的 media type 是否恰好是 text/html。
+// 图片魔数兼容只适用于 text/html；application/xml、text/xml、XHTML 等仍保持
+// 原先的嗅探行为，避免把它们的类型改成 image/* 之外的差异。
+func isDeclaredHTMLMIMEType(contentType string) bool {
+	mediaType, _, err := mime.ParseMediaType(contentType)
+	if err != nil {
+		return false
+	}
+	return strings.EqualFold(mediaType, "text/html")
+}
+
 // shouldNotSniff keeps compatibility exceptions narrow. Explicit download types
 // can intentionally request downloading even when the body has a known MIME.
 // Compare the parsed type without changing the original header or its parameters.
@@ -317,7 +328,7 @@ RetryContentType:
 	case IsHtmlOrXmlMIMEType(contentType):
 		// body is not text, but content-type is ...
 		// fix content-type header
-		if !IsHtmlOrXmlMIMEType(mimeResult.MIMEType) && !IsTextPlainMIMEType(mimeResult.MIMEType) && !mimeResult.IsText && mimeResult.MIMEType != "application/octet-stream" && !isSniffedImageMIMEType(mimeResult) {
+		if !IsHtmlOrXmlMIMEType(mimeResult.MIMEType) && !IsTextPlainMIMEType(mimeResult.MIMEType) && !mimeResult.IsText && mimeResult.MIMEType != "application/octet-stream" && !(isDeclaredHTMLMIMEType(contentType) && isSniffedImageMIMEType(mimeResult)) {
 			log.Warnf("origin content-type: %v(%v), fix new content-type: %v, reason: the actually body is not text...", contentType, originContentType, mimeResult.MIMEType)
 			contentType = mimeResult.MIMEType
 			goto RetryContentType
