@@ -98,6 +98,10 @@ type Options struct {
 	// Discover controls function attribution. A caller that only needs the
 	// referring address can disable the boundary pass.
 	Discover bool
+	// SkipInstructions disables the executable-section scan. It is used by
+	// --sources when the caller wants only relocations, GOT slots or data
+	// pointers.
+	SkipInstructions bool
 	// IncludeRelocations reads .rela.dyn/.rela.plt entries whose value is a
 	// requested target. It only runs when Targets is non-empty.
 	IncludeRelocations bool
@@ -210,7 +214,13 @@ func Scan(ctx context.Context, artifact *core.Artifact, options Options) (*Resul
 		totalExec += region.Size
 	}
 	var scannedExec uint64
+	if options.SkipInstructions {
+		totalExec = 0
+	}
 	for _, region := range artifact.Hints.ExecSections {
+		if options.SkipInstructions {
+			break
+		}
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}

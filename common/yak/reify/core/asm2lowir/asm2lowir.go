@@ -6,7 +6,9 @@ package asm2lowir
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/yaklang/yaklang/common/yak/reify/core"
@@ -239,7 +241,7 @@ func parseRange(ctx context.Context, artifact *core.Artifact, config Config, bou
 		}
 		result.IR.Functions = append(result.IR.Functions, parsed.IR.Functions...)
 		assembly.WriteString(parsed.Assembly)
-		result.Diagnostics = append(result.Diagnostics, parsed.Diagnostics...)
+		result.Diagnostics = append(result.Diagnostics, annotateBranchOwners(parsed.Diagnostics, boundaries)...)
 	}
 	result.Assembly = assembly.String()
 	// The global pointer base is a symbol address, and only the artifact knows it.
@@ -651,6 +653,42 @@ func sectionRegion(artifact *core.Artifact, name string) (core.Region, error) {
 	return core.Region{}, fmt.Errorf("asm2lowir: section %q not found", name)
 }
 
+var branchTargetAddress = regexp.MustCompile(`targets (0x[0-9a-fA-F]+)`)
+
+// annotateBranchOwners adds the recovered function that contains an
+// out-of-region branch target. A target that is not inside a known boundary
+// keeps the original diagnostic unchanged.
+func annotateBranchOwners(diagnostics []core.Diagnostic, boundaries []core.FunctionBoundary) []core.Diagnostic {
+	if len(diagnostics) == 0 || len(boundaries) == 0 {
+		return diagnostics
+	}
+	result := make([]core.Diagnostic, 0, len(diagnostics))
+	for _, diagnostic := range diagnostics {
+		if diagnostic.Code != "branch-target-outside-region" {
+			result = append(result, diagnostic)
+			continue
+		}
+		match := branchTargetAddress.FindStringSubmatch(diagnostic.Message)
+		if len(match) != 2 {
+			result = append(result, diagnostic)
+			continue
+		}
+		target, err := strconv.ParseUint(match[1][2:], 16, 64)
+		if err != nil {
+			result = append(result, diagnostic)
+			continue
+		}
+		for _, boundary := range boundaries {
+			if target >= boundary.Address && target < boundary.Address+boundary.Size {
+				diagnostic.Message += fmt.Sprintf("; owner=%s (0x%x)", boundary.Name, boundary.Address)
+				break
+			}
+		}
+		result = append(result, diagnostic)
+	}
+	return result
+}
+
 func filterCrossFunctionDiagnostics(diagnostics []core.Diagnostic) []core.Diagnostic {
 	filtered := make([]core.Diagnostic, 0, len(diagnostics))
 	for _, diagnostic := range diagnostics {
@@ -779,7 +817,7 @@ func disassembleRange(ctx context.Context, artifact *core.Artifact, disassembler
 		}
 		text.WriteString(result.Text)
 		total += result.Instructions
-		diagnostics = append(diagnostics, result.Diagnostics...)
+		diagnostics = append(diagnostics, annotateBranchOwners(result.Diagnostics, boundaries)...)
 	}
 	return &core.Disassembly{Text: text.String(), Instructions: total, Diagnostics: diagnostics, Incomplete: incomplete}, nil
 }
