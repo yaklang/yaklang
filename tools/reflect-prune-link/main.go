@@ -25,9 +25,11 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 
 	"github.com/yaklang/yaklang/tools/reflect-prune-link/linkfilter"
@@ -57,6 +59,11 @@ func main() {
 	case "allowlist":
 		if err := runAllowlist(os.Args[2:]); err != nil {
 			fmt.Fprintf(os.Stderr, "reflect-prune-link allowlist: %v\n", err)
+			os.Exit(1)
+		}
+	case "check-report":
+		if err := runCheckReport(os.Args[2:]); err != nil {
+			fmt.Fprintf(os.Stderr, "reflect-prune-link check-report: %v\n", err)
 			os.Exit(1)
 		}
 	case "profiles":
@@ -96,6 +103,7 @@ func usage() {
 	fmt.Fprintln(os.Stderr, "  reflect-prune-link exec --link <patched-link-path> [--profile on|off|allowlist] [--keep-file <allowlist>] [--strict-keep] [--verbose] -- <tool> <args...>")
 	fmt.Fprintln(os.Stderr, "  reflect-prune-link patterns [--profile on|off]")
 	fmt.Fprintln(os.Stderr, "  reflect-prune-link allowlist [--keep-file <allowlist>]   print canonical keep rules (default: embedded keep_allowlist.txt)")
+	fmt.Fprintln(os.Stderr, "  reflect-prune-link check-report [--min-pruned 1] [--top 10] <report.json>")
 	fmt.Fprintln(os.Stderr, "  reflect-prune-link profiles")
 	fmt.Fprintln(os.Stderr, "env:")
 	fmt.Fprintln(os.Stderr, "  YAK_REFLECT_PRUNE_EXCLUDE / YAK_REFLECT_PRUNE_EXCLUDE_FILE  explicit prune patterns (overrides --profile)")
@@ -142,6 +150,67 @@ func runAllowlist(args []string) error {
 		return err
 	}
 	fmt.Print(FormatKeepAllowlist(rules))
+	return nil
+}
+
+type pruneReportSummary struct {
+	Mode            string         `json:"mode"`
+	TotalPruned     int            `json:"total_pruned"`
+	PrunedByPackage map[string]int `json:"pruned_by_package"`
+}
+
+func runCheckReport(args []string) error {
+	fs := flag.NewFlagSet("check-report", flag.ContinueOnError)
+	minPruned := fs.Int("min-pruned", 1, "minimum required total_pruned count")
+	top := fs.Int("top", 10, "maximum number of top pruned packages to display")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() != 1 {
+		return errors.New("usage: reflect-prune-link check-report [--min-pruned 1] [--top 10] <report.json>")
+	}
+	return checkPruneReport(fs.Arg(0), *minPruned, *top, os.Stdout)
+}
+
+func checkPruneReport(reportPath string, minPruned, top int, out io.Writer) error {
+	data, err := os.ReadFile(reportPath)
+	if err != nil {
+		return fmt.Errorf("read report %s: %w", reportPath, err)
+	}
+	var report pruneReportSummary
+	if err := json.Unmarshal(data, &report); err != nil {
+		return fmt.Errorf("parse report %s: %w", reportPath, err)
+	}
+	if report.TotalPruned < minPruned {
+		return fmt.Errorf("total_pruned=%d is below minimum %d (mode=%q)", report.TotalPruned, minPruned, report.Mode)
+	}
+	if minPruned > 0 && len(report.PrunedByPackage) == 0 {
+		return fmt.Errorf("pruned_by_package is empty despite total_pruned=%d", report.TotalPruned)
+	}
+
+	type pkgCount struct {
+		pkg   string
+		count int
+	}
+	entries := make([]pkgCount, 0, len(report.PrunedByPackage))
+	for pkg, count := range report.PrunedByPackage {
+		entries = append(entries, pkgCount{pkg: pkg, count: count})
+	}
+	sort.Slice(entries, func(i, j int) bool {
+		if entries[i].count != entries[j].count {
+			return entries[i].count > entries[j].count
+		}
+		return entries[i].pkg < entries[j].pkg
+	})
+
+	fmt.Fprintf(out, "total pruned: %d (packages: %d)\n", report.TotalPruned, len(entries))
+	limit := len(entries)
+	if top > 0 && top < limit {
+		limit = top
+	}
+	for _, entry := range entries[:limit] {
+		fmt.Fprintf(out, "%8d  %s\n", entry.count, entry.pkg)
+	}
 	return nil
 }
 

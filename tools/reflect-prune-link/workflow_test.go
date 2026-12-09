@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -120,11 +121,14 @@ func workflowRuns(doc workflowDoc) []string {
 }
 
 // TestEssentialTestsWorkflowReflectPruneAnchors anchors the CI reflection gate.
-// Without these steps a release linker could prune script-reflected methods and
-// nothing in PR CI would notice; without the tools/** path trigger the gate
-// itself would never run for linker changes.
+// Without these checks a release linker could prune script-reflected methods and
+// nothing in PR CI would notice; without the tools/** and scripts/ci/** path
+// triggers the gate itself would never run for linker or script changes.
 func TestEssentialTestsWorkflowReflectPruneAnchors(t *testing.T) {
-	const path = "../../.github/workflows/essential-tests.yml"
+	const (
+		path       = "../../.github/workflows/essential-tests.yml"
+		scriptPath = "../../scripts/ci/test-reflect-prune.sh"
+	)
 	doc, raw := loadWorkflowDoc(t, path)
 
 	var wf struct {
@@ -141,7 +145,7 @@ func TestEssentialTestsWorkflowReflectPruneAnchors(t *testing.T) {
 	if len(paths) == 0 {
 		t.Fatalf("could not read pull_request.paths from %s", path)
 	}
-	for _, want := range []string{"tools/**", ".github/scripts/**"} {
+	for _, want := range []string{"tools/**", ".github/scripts/**", "scripts/ci/**"} {
 		found := false
 		for _, got := range paths {
 			if strings.TrimSpace(got) == want {
@@ -154,45 +158,49 @@ func TestEssentialTestsWorkflowReflectPruneAnchors(t *testing.T) {
 		}
 	}
 
-	var (
-		stockGoldenRun  bool
-		onAnchorRun     bool
-		offControlRun   bool
-		pruneReportSeen bool
-	)
+	invokesScript := false
 	for _, run := range workflowRuns(doc) {
-		if !strings.Contains(run, "TestReflectPruneScriptClosureAnchor") {
-			continue
-		}
-		if strings.Contains(run, "YAK_REFLECT_GOLDEN_OUT") {
-			stockGoldenRun = true
-		}
-		if strings.Contains(run, "-toolexec=") &&
-			strings.Contains(run, "TestReflectPruneNativeMethodFieldAccessAnchor") &&
-			strings.Contains(run, "TestEngineToDocumentHelperWithVerboseInfo") &&
-			strings.Contains(run, "YAK_REFLECT_GOLDEN_COMPARE") {
-			onAnchorRun = true
-			if strings.Contains(run, "YAK_REFLECT_PRUNE_REPORT") {
-				pruneReportSeen = true
+		if strings.Contains(run, "./scripts/ci/test-reflect-prune.sh") {
+			invokesScript = true
+			if strings.Contains(run, "python") {
+				t.Errorf("%s reflect-prune step must not depend on python", path)
 			}
 		}
-		if strings.Contains(run, "--profile off") &&
-			strings.Contains(run, "TestReflectPruneNativeMethodFieldAccessAnchor") &&
-			strings.Contains(run, "TestEngineToDocumentHelperWithVerboseInfo") {
-			offControlRun = true
+	}
+	if !invokesScript {
+		t.Fatalf("%s must invoke ./scripts/ci/test-reflect-prune.sh", path)
+	}
+
+	info, err := os.Stat(scriptPath)
+	if err != nil {
+		t.Fatalf("stat %s: %v", scriptPath, err)
+	}
+	if runtime.GOOS != "windows" && info.Mode()&0o111 == 0 {
+		t.Errorf("%s must be executable (mode=%o)", scriptPath, info.Mode())
+	}
+	scriptBytes, err := os.ReadFile(scriptPath)
+	if err != nil {
+		t.Fatalf("read %s: %v", scriptPath, err)
+	}
+	script := string(scriptBytes)
+	if strings.Contains(script, "python3") || strings.Contains(script, "python ") {
+		t.Errorf("%s must not depend on python; use reflect-prune-link check-report instead", scriptPath)
+	}
+	for _, want := range []string{
+		"go test -v -count=1 ./tools/reflect-prune-link/...",
+		"YAK_REFLECT_GOLDEN_OUT=",
+		"YAK_REFLECT_GOLDEN_COMPARE=",
+		"YAK_REFLECT_PRUNE_REPORT=",
+		"check-report",
+		"--profile on",
+		"--profile off",
+		"TestReflectPruneScriptClosureAnchor",
+		"TestReflectPruneNativeMethodFieldAccessAnchor",
+		"TestEngineToDocumentHelperWithVerboseInfo",
+	} {
+		if !strings.Contains(script, want) {
+			t.Errorf("%s must contain %q", scriptPath, want)
 		}
-	}
-	if !stockGoldenRun {
-		t.Errorf("%s must record a stock golden with YAK_REFLECT_GOLDEN_OUT and TestReflectPruneScriptClosureAnchor", path)
-	}
-	if !onAnchorRun {
-		t.Errorf("%s must run the closure/native/document anchors under -toolexec with YAK_REFLECT_GOLDEN_COMPARE", path)
-	}
-	if !pruneReportSeen {
-		t.Errorf("%s must set YAK_REFLECT_PRUNE_REPORT for the pruned anchor run", path)
-	}
-	if !offControlRun {
-		t.Errorf("%s must run the anchors with --profile off as a green control", path)
 	}
 }
 
