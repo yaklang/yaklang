@@ -22,6 +22,11 @@ const (
 // Symbol source values record which structure supplied a name. An empty source
 // means the container's own symbol table.
 const (
+	SourceSymtab       = "symtab"
+	SourceDynsym       = "dynsym"
+	SourceRelocation   = "relocation"
+	SourcePLT          = "plt"
+	SourceDebuglink    = "debuglink"
 	SourcePCLNTab      = "pclntab"
 	SourceRustDemangle = "rust-demangle"
 )
