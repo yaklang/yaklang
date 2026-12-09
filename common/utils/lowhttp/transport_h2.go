@@ -123,7 +123,9 @@ RECONNECT:
 	observer.Phase(httpctx.UpstreamFirstByte)
 	timeout := tr.timeout
 	resp, responsePacket, responseStarted, err := h2Stream.waitResponse(ctx, timeout)
-	if resp.StatusCode != 0 {
+	// The packet dumper can synthesize a status line for an empty response.
+	// Keep the partial packet only if the peer actually sent headers.
+	if responseStarted && resp.StatusCode != 0 {
 		partial.firstResponse = &resp
 		partial.rawBytes = responsePacket
 	}

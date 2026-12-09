@@ -521,8 +521,6 @@ func (w *WebSocketModifier) ModifyRequest(req *http.Request) (retErr error) {
 	cancelTunnel()
 	toServer.Close()
 	toClient.Close()
-	toServer.WaitForReader()
-	toClient.WaitForReader()
 
 	logger.Infof("websocket tunnel id=%d target=%s closed-by=%s duration=%s upstream-error=%q downstream-error=%q upstream-frames=%d upstream-bytes=%d downstream-frames=%d downstream-bytes=%d", tunnelID, target, closedBy, time.Since(startedAt).Round(time.Millisecond), websocketTerminalError(upstreamTerminalErr), websocketTerminalError(downstreamTerminalErr), upstreamFrames.Load(), upstreamBytes.Load(), downstreamFrames.Load(), downstreamBytes.Load())
 	return nil

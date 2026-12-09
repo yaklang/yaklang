@@ -108,33 +108,34 @@ func TestEMudhraHTTPSProxy(t *testing.T) {
 			t.Error("MITM listener did not stop")
 		}
 	})
-	proxyURL, err := url.Parse("http://" + listener.Addr().String())
-	require.NoError(t, err)
 	_, rest := pem.Decode([]byte(emudhraCertificateChainPEM))
 	roots := x509.NewCertPool()
 	require.True(t, roots.AppendCertsFromPEM(rest))
 
-	for _, version := range []uint16{tls.VersionTLS12, tls.VersionTLS13} {
-		t.Run(tls.VersionName(version), func(t *testing.T) {
-			transport := &http.Transport{
-				Proxy: http.ProxyURL(proxyURL),
-				TLSClientConfig: &tls.Config{
-					RootCAs: roots, MinVersion: version, MaxVersion: version,
-				},
-				DisableKeepAlives: true,
-			}
-			defer transport.CloseIdleConnections()
-			client := &http.Client{Transport: transport, Timeout: 10 * time.Second}
-			resp, err := client.Get(upstream.URL)
-			require.NoError(t, err)
-			defer resp.Body.Close()
-			body, err := io.ReadAll(resp.Body)
-			require.NoError(t, err)
-			require.Equal(t, "emudhra-test", string(body))
-			require.Len(t, resp.TLS.PeerCertificates, 3)
-			require.Equal(t, "EM OV TLS CA - G3C", resp.TLS.PeerCertificates[0].Issuer.CommonName)
-			require.NotEmpty(t, resp.TLS.VerifiedChains)
-		})
+	for _, scheme := range []string{"http", "https"} {
+		proxyURL := &url.URL{Scheme: scheme, Host: listener.Addr().String()}
+		for _, version := range []uint16{tls.VersionTLS12, tls.VersionTLS13} {
+			t.Run(scheme+"/"+tls.VersionName(version), func(t *testing.T) {
+				transport := &http.Transport{
+					Proxy: http.ProxyURL(proxyURL),
+					TLSClientConfig: &tls.Config{
+						RootCAs: roots, MinVersion: version, MaxVersion: version,
+					},
+					DisableKeepAlives: true,
+				}
+				defer transport.CloseIdleConnections()
+				client := &http.Client{Transport: transport, Timeout: 10 * time.Second}
+				resp, err := client.Get(upstream.URL)
+				require.NoError(t, err)
+				defer resp.Body.Close()
+				body, err := io.ReadAll(resp.Body)
+				require.NoError(t, err)
+				require.Equal(t, "emudhra-test", string(body))
+				require.Len(t, resp.TLS.PeerCertificates, 3)
+				require.Equal(t, "EM OV TLS CA - G3C", resp.TLS.PeerCertificates[0].Issuer.CommonName)
+				require.NotEmpty(t, resp.TLS.VerifiedChains)
+			})
+		}
 	}
 }
 

@@ -221,7 +221,15 @@ func (s *Session) releaseProxyHandleBuffers() {
 	s.mu.Lock()
 	buffers := s.proxyHandleBuffers
 	s.proxyHandleBuffers = nil
+	hijacked := s.hijacked
 	s.mu.Unlock()
+	if hijacked && buffers != nil {
+		// A hijacker can still hold the stream buffers in a frame callback
+		// after the connection closes. Let those buffers be collected when
+		// the hijacker releases them.
+		buffers.contextIOBinding.stopAndWait()
+		return
+	}
 	releaseProxyHandleBuffers(buffers)
 }
 
