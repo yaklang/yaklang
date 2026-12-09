@@ -70,17 +70,20 @@ func ParseAsmSyntax(raw string) (core.AsmSyntax, error) {
 
 // Result is one completed lift.
 type Result struct {
-	Mode          Mode
-	Artifact      *core.Artifact
-	Parser        *core.ParserInfo
-	Region        core.Region
-	Summary       *SourceSummary
-	Assembly      string
-	Instructions  int
-	IR            *core.LowIR
-	SSAIR         string
-	Source        string
-	Diagnostics   []core.Diagnostic
+	Mode         Mode
+	Artifact     *core.Artifact
+	Parser       *core.ParserInfo
+	Region       core.Region
+	Summary      *SourceSummary
+	Assembly     string
+	Instructions int
+	IR           *core.LowIR
+	SSAIR        string
+	Source       string
+	Diagnostics  []core.Diagnostic
+	// Partial reports that the render resolved a value approximately, such as a
+	// member chain that closes into a cycle. The result is still usable.
+	Partial       bool
 	Incomplete    []core.IncompleteFunction
 	BoundaryStats *core.BoundaryStats
 	Functions     int
@@ -515,12 +518,14 @@ func Lift(ctx context.Context, path string, options ...Option) (*Result, error) 
 	}
 	ssa2source.AnnotateArtifact(converted.Program, artifact)
 	if settings.Mode == ModeSource || settings.Mode == ModeAll {
-		source, data, err := ssa2source.RenderWithOptions(ctx, converted.Program, artifact, converted.Machine, ssa2source.RenderOptions{ExternalData: settings.ExternalData, CodeOnly: settings.CodeOnly})
+		rendered, err := ssa2source.RenderDetailed(ctx, converted.Program, artifact, converted.Machine, ssa2source.RenderOptions{ExternalData: settings.ExternalData, CodeOnly: settings.CodeOnly})
 		if err != nil {
 			return nil, err
 		}
-		result.Source = source
-		result.Data = data
+		result.Source = rendered.Text
+		result.Data = rendered.Data
+		result.Diagnostics = append(result.Diagnostics, rendered.Diagnostics...)
+		result.Partial = result.Partial || rendered.Partial
 		result.Functions = sourceFunctions
 		if settings.Mode == ModeSource {
 			ok = true

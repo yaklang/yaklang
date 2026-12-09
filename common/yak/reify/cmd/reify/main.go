@@ -41,6 +41,7 @@ type liftReport struct {
 	SSAIR         string                    `json:"ssair,omitempty"`
 	Source        string                    `json:"source,omitempty"`
 	Diagnostics   []core.Diagnostic         `json:"diagnostics,omitempty"`
+	Partial       bool                      `json:"partial,omitempty"`
 	BoundaryStats *core.BoundaryStats       `json:"boundary_stats,omitempty"`
 	Structs       []*structrecover.Struct   `json:"structs,omitempty"`
 	Stack         []*structrecover.StackVar `json:"stack,omitempty"`
