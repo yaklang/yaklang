@@ -304,7 +304,7 @@ func x86RegisterParts(name string, bits uint16) (string, int, bool) {
 				suffix = 32
 			}
 		}
-		if _, err := strconv.Atoi(strings.TrimPrefix(base, "r")); err == nil {
+		if _, err := strconv.ParseUint(strings.TrimPrefix(base, "r"), 10, 8); err == nil {
 			if suffix == 0 {
 				suffix = 64
 			}
@@ -346,7 +346,7 @@ func aarch64RegisterParts(name string, bits uint16) (string, int, bool) {
 	}
 	if len(name) >= 2 {
 		digits := name[1:]
-		if _, err := strconv.Atoi(digits); err == nil {
+		if _, err := strconv.ParseUint(digits, 10, 8); err == nil {
 			switch name[0] {
 			case 'x':
 				return "x" + digits, 64, false
