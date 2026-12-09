@@ -278,3 +278,28 @@ func TestReadOnlyCacheHitDoesNotNeedWriter(t *testing.T) {
 		t.Fatalf("read-only result = %+v", result)
 	}
 }
+
+func TestOverviewThenFunctionContentParsesOne(t *testing.T) {
+	counter := &countingAnalyzer{}
+	project := newTestProject(t, WithAnalyzer(counter))
+	overview, err := project.Overview(context.Background())
+	if err != nil {
+		t.Fatalf("overview: %v", err)
+	}
+	if counter.Calls() != 0 {
+		t.Fatalf("overview parsed %d function(s)", counter.Calls())
+	}
+	if overview.Binary.SHA256 == "" || len(overview.Sections) == 0 || len(overview.Units) == 0 {
+		t.Fatalf("overview is incomplete: %+v", overview)
+	}
+	content, err := project.FunctionContent(context.Background(), overview.Units[0].UnitID)
+	if err != nil {
+		t.Fatalf("function content: %v", err)
+	}
+	if counter.Calls() != 1 {
+		t.Fatalf("function content parsed %d function(s), want 1", counter.Calls())
+	}
+	if content.Assembly == nil || content.LowIR == nil {
+		t.Fatalf("content is incomplete: %+v", content)
+	}
+}

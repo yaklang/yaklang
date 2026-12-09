@@ -15,7 +15,7 @@ type FunctionView struct {
 
 // Assembly returns the assembly layer of one function, parsing it on first use.
 func (p *Project) Assembly(ctx context.Context, ref string) (*ASMView, error) {
-	fn, err := p.ResolveFunction(ctx, ref)
+	fn, err := p.resolveUnit(ctx, ref)
 	if err != nil {
 		return nil, err
 	}
@@ -38,7 +38,7 @@ func (p *Project) Assembly(ctx context.Context, ref string) (*ASMView, error) {
 // same parse also stores the assembly layer, so a later Assembly call is a
 // cache hit.
 func (p *Project) LowIR(ctx context.Context, ref string) (*LowIRView, error) {
-	fn, err := p.ResolveFunction(ctx, ref)
+	fn, err := p.resolveUnit(ctx, ref)
 	if err != nil {
 		return nil, err
 	}
@@ -57,10 +57,17 @@ func (p *Project) LowIR(ctx context.Context, ref string) (*LowIRView, error) {
 	return view, nil
 }
 
+// FunctionContent is the second request: it resolves one function and lazily
+// materialises only that function's assembly and LowIR. The first request is
+// Overview (file metadata plus function list).
+func (p *Project) FunctionContent(ctx context.Context, ref string) (*FunctionView, error) {
+	return p.FunctionDetail(ctx, ref)
+}
+
 // FunctionDetail returns the boundary and both code layers in one call. It is
 // the page an AI or UI opens: symbols stay cheap until this call.
 func (p *Project) FunctionDetail(ctx context.Context, ref string) (*FunctionView, error) {
-	fn, err := p.ResolveFunction(ctx, ref)
+	fn, err := p.resolveUnit(ctx, ref)
 	if err != nil {
 		return nil, err
 	}

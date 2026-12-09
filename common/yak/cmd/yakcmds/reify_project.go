@@ -1,12 +1,12 @@
 // Command reify-project imports a binary into a project database and queries
 // symbols, functions, and lazily materialised layers from the command line.
 //
-//	reify-project import /path/to/binary
-//	reify-project index <project-id>
-//	reify-project show <project-id> <unit-id|name|address>
-//	reify-project lift <project-id> <unit-id|name|address> --mode lowir [--wait]
-//	reify-project stats <project-id>
-package main
+//	yak reify-project import /path/to/binary
+//	yak reify-project index <project-id>
+//	yak reify-project show <project-id> <unit-id|name|address>
+//	yak reify-project lift <project-id> <unit-id|name|address> --mode lowir [--wait]
+//	yak reify-project stats <project-id>
+package yakcmds
 
 import (
 	"context"
@@ -20,88 +20,100 @@ import (
 	"strings"
 	"time"
 
+	cli "github.com/yaklang/yaklang/common/urfavecli"
 	"github.com/yaklang/yaklang/common/yak/reify"
 	"github.com/yaklang/yaklang/common/yak/reify/project"
 )
 
-func main() {
-	if len(os.Args) < 2 {
-		usage()
-		os.Exit(2)
-	}
-	command := os.Args[1]
-	args := os.Args[2:]
-	var err error
+// ReifyProjectCommand is the `yak reify-project` subcommand. It reuses the
+// project store implementation and does not ship a standalone executable.
+var ReifyProjectCommand = &cli.Command{
+	Name:            "reify-project",
+	Aliases:         []string{"reify"},
+	Usage:           "import, inspect, and lazily lift a binary project",
+	SkipFlagParsing: true,
+	Action: func(c *cli.Context) error {
+		args := []string(c.Args())
+		if len(args) == 0 {
+			usage()
+			return nil
+		}
+		return dispatchReifyProject(args)
+	},
+}
+
+func dispatchReifyProject(args []string) error {
+	command := args[0]
+	rest := args[1:]
 	switch command {
 	case "import":
-		err = runImport(args)
+		return runImport(rest)
 	case "reimport":
-		err = runReimport(args)
+		return runReimport(rest)
 	case "stream":
-		err = runStream(args)
+		return runStream(rest)
 	case "save-ssa":
-		err = runSaveSSA(args)
+		return runSaveSSA(rest)
 	case "list":
-		err = runList(args)
+		return runList(rest)
 	case "sections":
-		err = runSections(args)
+		return runSections(rest)
 	case "symbols":
-		err = runSymbols(args)
+		return runSymbols(rest)
 	case "functions":
-		err = runFunctions(args)
+		return runFunctions(rest)
 	case "show":
-		err = runShow(args)
+		return runShow(rest)
 	case "index":
-		err = runIndex(args)
+		return runIndex(rest)
 	case "lift":
-		err = runLift(args)
+		return runLift(rest)
 	case "job":
-		err = runJobCommand(args)
+		return runJobCommand(rest)
 	case "worker":
-		err = runWorkerCommand(args)
+		return runWorkerCommand(rest)
 	case "source":
-		err = runSource(args)
+		return runSource(rest)
 	case "ssair":
-		err = runSSAIR(args)
+		return runSSAIR(rest)
 	case "address":
-		err = runAddress(args)
+		return runAddress(rest)
 	case "stats":
-		err = runStats(args)
+		return runStats(rest)
 	case "help", "-h", "--help":
 		usage()
+		return nil
 	case "version":
 		fmt.Println(project.AnalyzerVersion)
+		return nil
 	default:
-		err = fmt.Errorf("unknown command %q", command)
-	}
-	if err != nil {
-		fmt.Fprintln(os.Stderr, "error:", err)
-		os.Exit(1)
+		return fmt.Errorf("unknown command %q", command)
 	}
 }
 
 func usage() {
-	fmt.Fprint(os.Stderr, `reify-project - binary project metadata and lazy parse cache
+	fmt.Fprint(os.Stderr, `yak reify-project - binary project metadata and lazy parse cache
 
 usage:
-  reify-project import <binary> [--store DIR] [--ephemeral] [--json]
-  reify-project reimport <project-id> [--source PATH] [--store DIR] [--json]
-  reify-project stream <binary> --mode asm|lowir|ssair|source [--output FILE] [--json]
-  reify-project save-ssa <project-id> --staged NAME [--fast] [--workers N] [--batch N] [--json]
-  reify-project list [--store DIR] [--json]
-  reify-project sections <project-id> [--json]
-  reify-project symbols <project-id> [--name N|--contains S] [--kind K] [--imported|--local] [--limit N] [--cursor C] [--json]
-  reify-project functions <project-id> [--name N|--contains S] [--limit N] [--cursor C] [--json]
-  reify-project index <project-id> [--name N|--contains S] [--offset N|--cursor C] [--limit N] [--json]
-  reify-project show <project-id> <unit-id|name|address> [--include layout,xrefs] [--json]
-  reify-project lift <project-id> <unit-id|name|address> --mode asm|lowir|source|ssair|all [--wait] [--json]
-  reify-project lift --job <job-id> [--wait] [--json]
-  reify-project job status|wait|result|cancel|list <project-id> [<job-id>] [--json]
-  reify-project worker run|start|status|stop --store DIR [--project ID] [--once]
-  reify-project source <project-id> <name|address> [--refresh] [--json]
-  reify-project ssair <project-id> <name|address> [--json]
-  reify-project address <project-id> <address> [--json]
-  reify-project stats <project-id> [--json]
+  yak reify-project import <binary> [--store DIR] [--ephemeral] [--json]
+  yak reify-project reimport <project-id> [--source PATH] [--store DIR] [--json]
+  yak reify-project stream <binary> --mode asm|lowir|ssair|source [--output FILE] [--json]
+  yak reify-project save-ssa <project-id> (--function REF | --all) [--staged NAME] [--fast] [--json]
+  yak reify-project list [--store DIR] [--json]
+  yak reify-project sections <project-id> [--json]
+  yak reify-project symbols <project-id> [--name N|--contains S] [--kind K] [--imported|--local] [--limit N] [--cursor C] [--json]
+  yak reify-project functions <project-id> [--name N|--contains S] [--limit N] [--cursor C] [--json]
+  yak reify-project index <project-id> [--name N|--contains S] [--offset N|--cursor C] [--limit N] [--json]
+  yak reify-project show <project-id> [--json]                 # file info + function list
+  yak reify-project show <project-id> <unit-id|name|address> [--meta] [--json]  # one function content
+  yak reify-project lift <project-id> <unit-id|name|address> --mode asm|lowir|source|ssair|all [--wait] [--json]
+  yak reify-project lift --job <job-id> [--wait] [--json]
+  yak reify-project job status|wait|result|cancel|list <project-id> [<job-id>] [--json]
+  yak reify-project worker run|start|status|stop --store DIR [--project ID] [--once]
+  yak reify-project source <project-id> <name|address> [--refresh] [--json]
+  yak reify-project ssair <project-id> <name|address> [--json]
+  yak reify-project address <project-id> <address> [--json]
+  yak reify-project stats <project-id> [--json]
 
 The project id is the binary sha256 printed by import. --store defaults to
 $YAKIT_HOME/reify-projects or ~/yakit-projects/reify-projects.
@@ -327,7 +339,9 @@ func runSaveSSA(args []string) error {
 	common := &commonFlags{store: project.DefaultStoreDir()}
 	flags.StringVar(&common.store, "store", common.store, "project store directory")
 	flags.BoolVar(&common.json, "json", false, "emit JSON")
-	staged := flags.String("staged", "", "ssadb staged program name")
+	staged := flags.String("staged", "", "ssadb staged program name (default derived)")
+	function := flags.String("function", "", "unit id, name, or address (one function)")
+	all := flags.Bool("all", false, "save every function in the binary")
 	fast := flags.Bool("fast", false, "skip whole-program interprocedural pre-pass")
 	workers := flags.Int("workers", 0, "batch workers (0 picks default)")
 	batch := flags.Int("batch", 0, "functions per batch (0 picks default)")
@@ -337,8 +351,8 @@ func runSaveSSA(args []string) error {
 	if flags.NArg() != 1 {
 		return errors.New("save-ssa needs exactly one project id")
 	}
-	if strings.TrimSpace(*staged) == "" {
-		return errors.New("save-ssa needs --staged NAME")
+	if (*function == "") == !*all {
+		return errors.New("save-ssa needs exactly one of --function REF or --all")
 	}
 	handle, _, err := withProject(common, flags.Args(), true)
 	if err != nil {
@@ -355,8 +369,28 @@ func runSaveSSA(args []string) error {
 	if *batch > 0 {
 		options = append(options, reify.WithBatchSize(*batch))
 	}
+	name := strings.TrimSpace(*staged)
+	if name == "" {
+		if *all {
+			name = "reify-" + handle.ID()[:12] + "-all"
+		} else {
+			function, err := handle.ResolveUnit(context.Background(), *function)
+			if err != nil {
+				return err
+			}
+			name = fmt.Sprintf("reify-%s-fn-%x", handle.ID()[:12], function.Address)
+		}
+	}
 	started := time.Now()
-	result, err := project.SaveSSA(context.Background(), handle.Binary().SourcePath, *staged, options...)
+	var result *reify.SaveResult
+	if *all {
+		result, err = project.SaveSSA(context.Background(), handle.Binary().SourcePath, name, options...)
+		if err == nil {
+			err = handle.RecordSSADBLink(context.Background(), "unit:program", result.ProgramName, "ssair")
+		}
+	} else {
+		result, err = handle.SaveSSAForFunction(context.Background(), *function, name, options...)
+	}
 	if err != nil {
 		return err
 	}
@@ -364,6 +398,7 @@ func runSaveSSA(args []string) error {
 		return printJSON(map[string]any{
 			"program": result.ProgramName, "functions": result.Functions, "blocks": result.Blocks,
 			"instructions": result.Instructions, "values": result.Values,
+			"scope":      map[string]any{"function": *function, "all": *all},
 			"elapsed_ms": time.Since(started).Milliseconds(),
 		})
 	}
@@ -394,7 +429,7 @@ func runList(args []string) error {
 	}
 	fmt.Printf("%-64s  %-24s  %8s  %8s  %8s\n", "PROJECT", "BINARY", "SYMBOLS", "FUNCS", "DB")
 	for _, summary := range summaries {
-		fmt.Printf("%-64s  %-24s  %8d  %8d  %8s\n", summary.ProjectID, truncate(summary.Binary.Filename, 24),
+		fmt.Printf("%-64s  %-24s  %8d  %8d  %8s\n", summary.ProjectID, truncateReify(summary.Binary.Filename, 24),
 			summary.Binary.SymbolCount, summary.Binary.FunctionCount, humanBytes(summary.DatabaseBytes))
 	}
 	return nil
@@ -696,7 +731,7 @@ func parseAddress(value string) (uint64, error) {
 	return strconv.ParseUint(trimmed, 10, 64)
 }
 
-func truncate(value string, limit int) string {
+func truncateReify(value string, limit int) string {
 	if len(value) <= limit {
 		return value
 	}

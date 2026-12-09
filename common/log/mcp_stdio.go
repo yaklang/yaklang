@@ -47,8 +47,8 @@ func IsMCPStdioLogging() bool {
 // settings, so launchers can avoid initializing services in the supervisor.
 func IsMCPStdioCommand(args []string) bool { return isMCPStdioCommand(args) }
 
-// ConfigureSharkJSONLogging reserves stdout for shark JSON/JSONL output before
-// dependent package initializers can emit diagnostics.
+// ConfigureSharkJSONLogging reserves stdout for machine-readable JSON output
+// before dependent package initializers can emit diagnostics.
 func ConfigureSharkJSONLogging(args []string) bool {
 	if !isSharkJSONCommand(args) {
 		return false
@@ -58,12 +58,21 @@ func ConfigureSharkJSONLogging(args []string) bool {
 }
 
 func isSharkJSONCommand(args []string) bool {
-	if len(args) < 2 || args[1] != "shark" {
+	if len(args) < 2 {
 		return false
 	}
-	for _, arg := range args[2:] {
-		if arg == "--json" || arg == "--json-physical-only" || strings.HasPrefix(arg, "--json-file") {
-			return true
+	switch args[1] {
+	case "shark":
+		for _, arg := range args[2:] {
+			if arg == "--json" || arg == "--json-physical-only" || strings.HasPrefix(arg, "--json-file") {
+				return true
+			}
+		}
+	case "reify-project", "reify":
+		for _, arg := range args[2:] {
+			if arg == "--json" {
+				return true
+			}
 		}
 	}
 	return false
