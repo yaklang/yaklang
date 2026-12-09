@@ -393,7 +393,11 @@ func (e *ssaEmitter) signature(function *ssa.Function) (*CType, []*Local, string
 }
 
 func (e *ssaEmitter) ssaParams(function *ssa.Function) []*Local {
-	params := make([]*Local, 0, len(function.Params))
+	type keptParam struct {
+		local *Local
+		value ssa.Value
+	}
+	kept := make([]keptParam, 0, len(function.Params))
 	for _, id := range function.Params {
 		value, ok := function.GetValueById(id)
 		if !ok || value == nil {
@@ -406,9 +410,66 @@ func (e *ssaEmitter) ssaParams(function *ssa.Function) []*Local {
 		if recovered := e.model.Recovered[value.GetId()]; recovered != nil {
 			typ = recovered
 		}
-		params = append(params, &Local{Name: fmt.Sprintf("p%d", len(params)), Type: typ})
+		kept = append(kept, keptParam{
+			local: &Local{Name: fmt.Sprintf("p%d", len(kept)), Type: typ},
+			value: value,
+		})
+	}
+	// The LowIR materialises the full integer argument register file even
+	// when the function never reads the tail. Those parameters are invisible
+	// to the body and only make the prototype look like a six-argument
+	// function. Keep every parameter that has a user, plus any gap before a
+	// used one; do not shift later argument registers. A parameter with a
+	// concrete type stays even when the SSA value has no direct user: at -O0
+	// the body reads its stack slot, and only the unknown (any) tail is
+	// padding.
+	if !strings.Contains(function.GetVerboseName(), "boundary: plt") && !functionIsVariadic(function) {
+		used := make([]int, len(kept))
+		for index := range kept {
+			if !parameterIsUnused(kept[index].value) {
+				used[index] = 1
+			}
+		}
+		kept = kept[:trimTrailingUnusedParams(used)]
+	}
+	params := make([]*Local, 0, len(kept))
+	for _, param := range kept {
+		param.local.Name = fmt.Sprintf("p%d", len(params))
+		params = append(params, param.local)
 	}
 	return params
+}
+
+// parameterIsUnused reports whether the parameter is an argument-register
+// placeholder. A concrete type is evidence that the function reaches the
+// value through its stack slot even when the SSA parameter itself has no user.
+func parameterIsUnused(value ssa.Value) bool {
+	if value == nil || len(value.GetUsers()) != 0 {
+		return false
+	}
+	typ := value.GetType()
+	return typ == nil || typ.GetTypeKind() == ssa.AnyTypeKind
+}
+
+// trimTrailingUnusedParams returns the length of the prefix that ends at the
+// last used parameter. Interior unused parameters stay in place because they
+// still occupy their argument register.
+func trimTrailingUnusedParams(users []int) int {
+	count := len(users)
+	for count > 0 && users[count-1] == 0 {
+		count--
+	}
+	return count
+}
+
+func functionIsVariadic(function *ssa.Function) bool {
+	if function == nil {
+		return false
+	}
+	if typ, ok := function.GetType().(*ssa.FunctionType); ok && typ != nil {
+		return typ.IsVariadic
+	}
+	return false
 }
 
 func (e *ssaEmitter) ssaReturnType(function *ssa.Function) *CType {
