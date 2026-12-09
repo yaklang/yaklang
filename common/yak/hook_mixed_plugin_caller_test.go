@@ -21,6 +21,20 @@ import (
 	"github.com/yaklang/yaklang/common/yakgrpc/yakit"
 )
 
+func TestHijackSaveHTTPFlowExCompletesWhenPluginScopeExcludesURL(t *testing.T) {
+	caller := &MixPluginCaller{pluginScanFilter: &yakit.PluginScanFilter{
+		IncludePluginScanURIs: []string{"http://in-scope.example.test/"},
+	}}
+	flow := &schema.HTTPFlow{Url: "http://127.0.0.1/example"}
+	completed := 0
+
+	caller.HijackSaveHTTPFlowEx(context.Background(), flow, func() {
+		completed++
+	}, nil, nil)
+
+	require.Equal(t, 1, completed)
+}
+
 func TestMixCaller_load_Plugin_Timeout(t *testing.T) {
 	code := `
 	ch = make(chan var)
