@@ -149,16 +149,19 @@ func runLift(args []string) error {
 		return printLiftJob(context.Background(), handle, *jobID, *wait, *timeout, *maxBytes, common.json)
 	}
 
-	handle, rest, err := withProject(common, flags.Args(), true)
+	// Try the read-only handle first: a cache hit must not open a writer or
+	// write a job row. A miss returns ErrReadOnly and is retried with a writer.
+	handle, rest, err := withProjectReadOnly(common, flags.Args())
 	if err != nil {
 		return err
 	}
-	defer handle.Close()
 	if len(rest) != 1 {
+		handle.Close()
 		return errors.New("lift needs a project id and a unit id, name, or address")
 	}
 	normalized, err := normalizeCLIMode(*mode)
 	if err != nil {
+		handle.Close()
 		return err
 	}
 	var options []project.LiftOption
@@ -170,9 +173,23 @@ func runLift(args []string) error {
 	}
 	started := time.Now()
 	job, err := handle.StartLift(context.Background(), rest[0], normalized, options...)
+	if errors.Is(err, project.ErrReadOnly) {
+		handle.Close()
+		handle, rest, err = withProject(common, flags.Args(), true)
+		if err != nil {
+			return err
+		}
+		if len(rest) != 1 {
+			handle.Close()
+			return errors.New("lift needs a project id and a unit id, name, or address")
+		}
+		job, err = handle.StartLift(context.Background(), rest[0], normalized, options...)
+	}
 	if err != nil {
+		handle.Close()
 		return err
 	}
+	defer handle.Close()
 	if job.State == "succeeded" {
 		return printJobOrResult(context.Background(), handle, job, *maxBytes, common.json, time.Since(started))
 	}

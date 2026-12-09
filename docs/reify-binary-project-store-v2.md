@@ -3,6 +3,11 @@
 状态：已在 `feat/reify/lazy-binary-project-store` 工作区实现；本文描述
 `common/yak/reify/project` 与 `reify-project` CLI 的实际语义。
 
+> M1 已升级到 schema v3：LowIR 改为分块压缩 Blob，新增临时库、零库
+> `stream`、原子导入和 `save-ssa`。v3 文档见
+> [`reify-binary-project-store-v3.md`](reify-binary-project-store-v3.md)。
+> 本文保留 v2 的查询语义与后台任务契约描述。
+
 v1 文档见 [`reify-binary-project-store.md`](reify-binary-project-store.md)。
 v2 不改变“一个二进制一个 SQLite 项目库”的物理布局，只把查询面拆成
 `index / show / lift` 三层，并补上后台任务与按行版本失效。

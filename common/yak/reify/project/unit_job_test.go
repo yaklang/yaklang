@@ -258,3 +258,23 @@ type failingAnalyzer struct{ err error }
 func (f failingAnalyzer) Analyze(context.Context, AnalyzeRequest) (*AnalyzeResult, error) {
 	return nil, f.err
 }
+
+func TestReadOnlyCacheHitDoesNotNeedWriter(t *testing.T) {
+	dir, id := copyFixtureDatabase(t)
+	writer := openFixtureProject(t, dir, id)
+	fn := pickTestFunction(t, writer, "TestReadOnlyCacheHitDoesNotNeedWriter")
+	if _, err := writer.Lift(context.Background(), FunctionUnitID(fn), LiftLowIR); err != nil {
+		t.Fatalf("cold lift: %v", err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatalf("close writer: %v", err)
+	}
+	reader := openFixtureProject(t, dir, id, WithReadOnly())
+	result, err := reader.Lift(context.Background(), FunctionUnitID(fn), LiftLowIR)
+	if err != nil {
+		t.Fatalf("read-only cache hit: %v", err)
+	}
+	if !result.CacheHit || result.LowIR == nil {
+		t.Fatalf("read-only result = %+v", result)
+	}
+}

@@ -20,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/yaklang/yaklang/common/yak/reify"
 	"github.com/yaklang/yaklang/common/yak/reify/project"
 )
 
@@ -34,6 +35,12 @@ func main() {
 	switch command {
 	case "import":
 		err = runImport(args)
+	case "reimport":
+		err = runReimport(args)
+	case "stream":
+		err = runStream(args)
+	case "save-ssa":
+		err = runSaveSSA(args)
 	case "list":
 		err = runList(args)
 	case "sections":
@@ -77,7 +84,10 @@ func usage() {
 	fmt.Fprint(os.Stderr, `reify-project - binary project metadata and lazy parse cache
 
 usage:
-  reify-project import <binary> [--store DIR] [--json]
+  reify-project import <binary> [--store DIR] [--ephemeral] [--json]
+  reify-project reimport <project-id> [--source PATH] [--store DIR] [--json]
+  reify-project stream <binary> --mode asm|lowir|ssair|source [--output FILE] [--json]
+  reify-project save-ssa <project-id> --staged NAME [--fast] [--workers N] [--batch N] [--json]
   reify-project list [--store DIR] [--json]
   reify-project sections <project-id> [--json]
   reify-project symbols <project-id> [--name N|--contains S] [--kind K] [--imported|--local] [--limit N] [--cursor C] [--json]
@@ -99,8 +109,9 @@ $YAKIT_HOME/reify-projects or ~/yakit-projects/reify-projects.
 }
 
 type commonFlags struct {
-	store string
-	json  bool
+	store     string
+	json      bool
+	ephemeral bool
 }
 
 func parseCommon(name string, args []string) (*flag.FlagSet, *commonFlags, error) {
@@ -108,6 +119,7 @@ func parseCommon(name string, args []string) (*flag.FlagSet, *commonFlags, error
 	common := &commonFlags{store: project.DefaultStoreDir()}
 	flags.StringVar(&common.store, "store", common.store, "project store directory")
 	flags.BoolVar(&common.json, "json", false, "emit JSON")
+	flags.BoolVar(&common.ephemeral, "ephemeral", false, "use a disposable temp project")
 	if err := parseInterspersed(flags, args); err != nil {
 		return nil, nil, err
 	}
@@ -175,11 +187,20 @@ func runImport(args []string) error {
 		return err
 	}
 	started := time.Now()
-	handle, err := store.Import(context.Background(), path)
+	var handle *project.Project
+	if common.ephemeral {
+		handle, err = store.OpenTemp(context.Background(), path)
+	} else {
+		handle, err = store.Import(context.Background(), path)
+	}
 	if err != nil {
 		return err
 	}
-	defer handle.Close()
+	if common.ephemeral {
+		defer handle.CloseAndRemove()
+	} else {
+		defer handle.Close()
+	}
 	elapsed := time.Since(started)
 	stats, err := handle.Stats(context.Background())
 	if err != nil {
@@ -213,6 +234,141 @@ func runImport(args []string) error {
 		fmt.Printf("peak rss:   %s\n", humanBytes(rss*1024))
 	}
 	fmt.Println("\nnext: reify-project functions " + handle.ID())
+	return nil
+}
+
+func runReimport(args []string) error {
+	flags := flag.NewFlagSet("reimport", flag.ContinueOnError)
+	common := &commonFlags{store: project.DefaultStoreDir()}
+	flags.StringVar(&common.store, "store", common.store, "project store directory")
+	flags.BoolVar(&common.json, "json", false, "emit JSON")
+	source := flags.String("source", "", "replacement binary path")
+	if err := parseInterspersed(flags, args); err != nil {
+		return err
+	}
+	if flags.NArg() != 1 {
+		return errors.New("reimport needs exactly one project id")
+	}
+	store, err := openStore(common.store)
+	if err != nil {
+		return err
+	}
+	opts := []project.Option{}
+	if *source != "" {
+		opts = append(opts, project.WithSourcePath(*source))
+	}
+	handle, err := store.Reimport(context.Background(), flags.Arg(0), opts...)
+	if err != nil {
+		return err
+	}
+	defer handle.Close()
+	if common.json {
+		return printJSON(map[string]any{
+			"project_id": handle.ID(), "database_path": handle.DatabasePath(),
+			"source_path": handle.Binary().SourcePath, "source_bytes": handle.Binary().SourceSize,
+			"import_millis": handle.Binary().ImportMillis,
+		})
+	}
+	fmt.Printf("project: %s\ndatabase: %s\nsource: %s (%s)\nimport: %d ms\n",
+		handle.ID(), handle.DatabasePath(), handle.Binary().SourcePath,
+		humanBytes(handle.Binary().SourceSize), handle.Binary().ImportMillis)
+	return nil
+}
+
+func runStream(args []string) error {
+	flags := flag.NewFlagSet("stream", flag.ContinueOnError)
+	common := &commonFlags{store: project.DefaultStoreDir()}
+	flags.StringVar(&common.store, "store", common.store, "project store directory")
+	flags.BoolVar(&common.json, "json", false, "emit JSON")
+	modeName := flags.String("mode", "asm", "asm|lowir|ssair|source")
+	output := flags.String("output", "-", "output file, or - for stdout")
+	if err := parseInterspersed(flags, args); err != nil {
+		return err
+	}
+	if flags.NArg() != 1 {
+		return errors.New("stream needs exactly one binary path")
+	}
+	mode, err := reify.ParseMode(*modeName)
+	if err != nil {
+		return err
+	}
+	path, err := filepath.Abs(flags.Arg(0))
+	if err != nil {
+		return err
+	}
+	var writer *os.File
+	if *output == "-" {
+		writer = os.Stdout
+	} else {
+		writer, err = os.Create(*output)
+		if err != nil {
+			return err
+		}
+		defer writer.Close()
+	}
+	started := time.Now()
+	result, err := project.LiftStream(context.Background(), path, writer, reify.WithMode(mode))
+	if err != nil {
+		return err
+	}
+	if common.json {
+		return printJSON(map[string]any{
+			"mode": result.Mode, "functions": result.Functions, "blocks": result.Blocks,
+			"instructions": result.Instructions, "elapsed_ms": time.Since(started).Milliseconds(),
+		})
+	}
+	fmt.Fprintf(os.Stderr, "stream: %s functions=%d blocks=%d instructions=%d wall=%dms\n",
+		result.Mode, result.Functions, result.Blocks, result.Instructions, time.Since(started).Milliseconds())
+	return nil
+}
+
+func runSaveSSA(args []string) error {
+	flags := flag.NewFlagSet("save-ssa", flag.ContinueOnError)
+	common := &commonFlags{store: project.DefaultStoreDir()}
+	flags.StringVar(&common.store, "store", common.store, "project store directory")
+	flags.BoolVar(&common.json, "json", false, "emit JSON")
+	staged := flags.String("staged", "", "ssadb staged program name")
+	fast := flags.Bool("fast", false, "skip whole-program interprocedural pre-pass")
+	workers := flags.Int("workers", 0, "batch workers (0 picks default)")
+	batch := flags.Int("batch", 0, "functions per batch (0 picks default)")
+	if err := parseInterspersed(flags, args); err != nil {
+		return err
+	}
+	if flags.NArg() != 1 {
+		return errors.New("save-ssa needs exactly one project id")
+	}
+	if strings.TrimSpace(*staged) == "" {
+		return errors.New("save-ssa needs --staged NAME")
+	}
+	handle, _, err := withProject(common, flags.Args(), true)
+	if err != nil {
+		return err
+	}
+	defer handle.Close()
+	options := []reify.Option{reify.WithMode(reify.ModeLowIR)}
+	if *fast {
+		options = append(options, reify.WithFast())
+	}
+	if *workers > 0 {
+		options = append(options, reify.WithWorkers(*workers))
+	}
+	if *batch > 0 {
+		options = append(options, reify.WithBatchSize(*batch))
+	}
+	started := time.Now()
+	result, err := project.SaveSSA(context.Background(), handle.Binary().SourcePath, *staged, options...)
+	if err != nil {
+		return err
+	}
+	if common.json {
+		return printJSON(map[string]any{
+			"program": result.ProgramName, "functions": result.Functions, "blocks": result.Blocks,
+			"instructions": result.Instructions, "values": result.Values,
+			"elapsed_ms": time.Since(started).Milliseconds(),
+		})
+	}
+	fmt.Printf("program:     %s\nfunctions:   %d\nblocks:      %d\ninstructions:%d\nvalues:      %d\nwall:        %d ms\n",
+		result.ProgramName, result.Functions, result.Blocks, result.Instructions, result.Values, time.Since(started).Milliseconds())
 	return nil
 }
 
@@ -295,6 +451,7 @@ func runSymbols(args []string) error {
 	common := &commonFlags{store: project.DefaultStoreDir()}
 	flags.StringVar(&common.store, "store", common.store, "project store directory")
 	flags.BoolVar(&common.json, "json", false, "emit JSON")
+	flags.BoolVar(&common.ephemeral, "ephemeral", false, "use a disposable temp project")
 	name := flags.String("name", "", "exact name or mangled name")
 	contains := flags.String("contains", "", "substring of the name")
 	kind := flags.String("kind", "", "function | object | unknown")
@@ -347,6 +504,7 @@ func runFunctions(args []string) error {
 	common := &commonFlags{store: project.DefaultStoreDir()}
 	flags.StringVar(&common.store, "store", common.store, "project store directory")
 	flags.BoolVar(&common.json, "json", false, "emit JSON")
+	flags.BoolVar(&common.ephemeral, "ephemeral", false, "use a disposable temp project")
 	name := flags.String("name", "", "exact function name")
 	contains := flags.String("contains", "", "substring of the function name")
 	limit := flags.Int("limit", 100, "page size (max 1000)")
@@ -387,6 +545,7 @@ func runSource(args []string) error {
 	common := &commonFlags{store: project.DefaultStoreDir()}
 	flags.StringVar(&common.store, "store", common.store, "project store directory")
 	flags.BoolVar(&common.json, "json", false, "emit JSON")
+	flags.BoolVar(&common.ephemeral, "ephemeral", false, "use a disposable temp project")
 	refresh := flags.Bool("refresh", false, "render again even when a cached view exists")
 	if err := parseInterspersed(flags, args); err != nil {
 		return err

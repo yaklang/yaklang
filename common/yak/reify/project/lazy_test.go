@@ -257,7 +257,7 @@ func TestPayloadRangeReadsAcrossChunks(t *testing.T) {
 	if err := tx.Commit(); err != nil {
 		t.Fatalf("commit: %v", err)
 	}
-	reader, err := openReader(path)
+	reader, err := openReader(path, true)
 	if err != nil {
 		t.Fatalf("open reader: %v", err)
 	}

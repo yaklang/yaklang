@@ -180,9 +180,6 @@ func (p *Project) cachedMode(ctx context.Context, fn *Function, mode LiftMode) (
 // process can coalesce with it; the caller's context bounds the wait and the
 // job.
 func (p *Project) Lift(ctx context.Context, ref string, mode LiftMode, opts ...LiftOption) (*LiftResult, error) {
-	if p.readOnly {
-		return nil, ErrReadOnly
-	}
 	handle, err := p.StartLift(ctx, ref, mode, opts...)
 	if err != nil {
 		return nil, err
@@ -215,9 +212,6 @@ func (p *Project) Lift(ctx context.Context, ref string, mode LiftMode, opts ...L
 // StartLift enqueues a parse job and returns its handle immediately. It does
 // not parse in the caller's goroutine; a worker (or Lift) claims the job.
 func (p *Project) StartLift(ctx context.Context, ref string, mode LiftMode, opts ...LiftOption) (*JobHandle, error) {
-	if p.readOnly {
-		return nil, ErrReadOnly
-	}
 	normalized, err := normalizeLiftMode(string(mode))
 	if err != nil {
 		return nil, err
@@ -235,6 +229,9 @@ func (p *Project) StartLift(ctx context.Context, ref string, mode LiftMode, opts
 		if hit {
 			return p.recordCacheHit(ctx, function, normalized, cfg.optionsKey)
 		}
+	}
+	if p.readOnly {
+		return nil, ErrReadOnly
 	}
 	return p.enqueueJob(ctx, function, normalized, cfg)
 }
