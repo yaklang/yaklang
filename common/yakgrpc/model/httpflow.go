@@ -176,12 +176,17 @@ func toHTTPFlowGRPCModel(f *schema.HTTPFlow, full bool) (*ypb.HTTPFlow, error) {
 	return buildHTTPFlowGRPCModel(f, full, true, false, false)
 }
 
+var httpFlowShortEscapes = [256]byte{
+	'"': '"', '\\': '\\', 'a': '\a', 'b': '\b', 'f': '\f',
+	'n': '\n', 'r': '\r', 't': '\t', 'v': '\v',
+}
+
 // Decode the double-quoted TEXT used by HTTPFlow into the owned protobuf
 // buffer. Copy long literal spans together and use strconv for dense escapes
 // and legacy quoting forms.
 func decodeHTTPFlowPacket(quoted string) ([]byte, error) {
 	if len(quoted) < 2 || quoted[0] != '"' || quoted[len(quoted)-1] != '"' ||
-		strings.Count(quoted, "\\") > len(quoted)/16 || !utf8.ValidString(quoted) {
+		strings.Count(quoted, "\\") > len(quoted)/5 || !utf8.ValidString(quoted) {
 		decoded, err := strconv.Unquote(quoted)
 		return []byte(decoded), err
 	}
@@ -199,7 +204,15 @@ func decodeHTTPFlowPacket(quoted string) ([]byte, error) {
 		if !escaped {
 			break
 		}
-		value, multibyte, tail, err := strconv.UnquoteChar(text[len(literal):], '"')
+		text = text[len(literal):]
+		if len(text) > 1 {
+			if value := httpFlowShortEscapes[text[1]]; value != 0 {
+				packet = append(packet, value)
+				text = text[2:]
+				continue
+			}
+		}
+		value, multibyte, tail, err := strconv.UnquoteChar(text, '"')
 		if err != nil {
 			return nil, err
 		}

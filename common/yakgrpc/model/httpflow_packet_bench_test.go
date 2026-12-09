@@ -11,6 +11,8 @@ import (
 )
 
 func BenchmarkHTTPFlowGRPCModelInlinePackets(b *testing.B) {
+	jsonLine := []byte("{\"items\":[{\"id\":1,\"name\":\"widget\",\"price\":9.99}],\"message\":\"ordinary response body\"},")
+	jsonBody := bytes.Repeat(jsonLine, (64<<10)/len(jsonLine))
 	for _, tc := range []struct {
 		name      string
 		body      []byte
@@ -19,6 +21,7 @@ func BenchmarkHTTPFlowGRPCModelInlinePackets(b *testing.B) {
 		{name: "text-64KiB", body: bytes.Repeat([]byte("a"), 64<<10)},
 		{name: "text-256KiB", body: bytes.Repeat([]byte("a"), 256<<10)},
 		{name: "projected-text-64KiB", body: bytes.Repeat([]byte("a"), 64<<10), projected: true},
+		{name: "json-64KiB", body: jsonBody},
 		{name: "escaped-64KiB", body: bytes.Repeat([]byte{'"', 'a', '\\', 'b'}, 16<<10)},
 		{name: "binary-64KiB", body: bytes.Repeat([]byte{0, 255}, 32<<10)},
 	} {
