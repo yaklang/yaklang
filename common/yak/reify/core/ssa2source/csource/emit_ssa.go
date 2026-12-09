@@ -24,6 +24,9 @@ type RenderOptions struct {
 	// CodeOnly replaces every data initializer with a one-line note. The code
 	// stays complete; the bytes are not rendered.
 	CodeOnly bool
+	// InlineDataLimit switches the unit to external data when the combined
+	// initializer payload exceeds this many bytes. Zero keeps explicit modes.
+	InlineDataLimit uint64
 }
 
 // DataBlobOutput is one data section the rendered source refers to.
@@ -78,7 +81,7 @@ func RenderSSAWithOptions(ctx context.Context, program *ssa.Program, artifact *c
 		machine:  machine,
 		p:        p,
 		model:    model,
-		data:     newSSAData(artifact, options.ExternalData),
+		data:     newSSAData(artifact, options.ExternalData && !options.CodeOnly),
 		names:    make(map[string]int),
 	}
 	e.data.codeOnly = options.CodeOnly
@@ -92,6 +95,16 @@ func RenderSSAWithOptions(ctx context.Context, program *ssa.Program, artifact *c
 	e.assignCNames()
 	e.collectCallSignatures()
 	e.collectData()
+	// Decide after coalescing, before emitting any initializer text. A BSS
+	// declaration has no byte rows and does not consume the inline budget.
+	if limit := options.InlineDataLimit; limit > 0 && !e.data.external && !e.data.codeOnly {
+		if size := e.data.initializerBytes(); size > limit {
+			e.data.external = true
+			message := fmt.Sprintf("%d initializer bytes exceed the %d-byte inline limit; using external data. To save the blobs, use --data external --save PATH.", size, limit)
+			e.diags = append(e.diags, core.Diagnostic{Code: "source-data-external", Message: message})
+			fmt.Fprintf(&e.out, "/* reify: %s */\n", message)
+		}
+	}
 	e.header()
 	for _, function := range e.functions {
 		if err := ctx.Err(); err != nil {
@@ -104,7 +117,7 @@ func RenderSSAWithOptions(ctx context.Context, program *ssa.Program, artifact *c
 	}
 	e.wrapper()
 	rendered := &RenderedSource{Text: e.out.String(), Diagnostics: e.diags, Partial: e.partial}
-	if options.ExternalData {
+	if e.data.external {
 		for _, blob := range e.data.blobs {
 			rendered.Data = append(rendered.Data, DataBlobOutput{
 				Name: blob.name, Base: blob.base, Size: blob.size, Section: blob.section, Bytes: blob.bytes,
@@ -2896,6 +2909,25 @@ func (d *ssaData) pointerExpr(blob *dataBlob, offset uint64) string {
 	return fmt.Sprintf("(%s + %d)", blob.name, offset)
 }
 
+func hasInitializer(blob *dataBlob) bool {
+	for _, value := range blob.bytes {
+		if value != 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func (d *ssaData) initializerBytes() uint64 {
+	var total uint64
+	for _, blob := range d.blobs {
+		if hasInitializer(blob) {
+			total += uint64(len(blob.bytes))
+		}
+	}
+	return total
+}
+
 func (d *ssaData) definition(out *strings.Builder, blob *dataBlob) {
 	if d.external {
 		fmt.Fprintf(out, "extern uint8_t %s[]; /* base 0x%x size 0x%x section %s */\n", blob.name, blob.base, blob.size, blob.section)
@@ -2908,14 +2940,7 @@ func (d *ssaData) definition(out *strings.Builder, blob *dataBlob) {
 		fmt.Fprintf(out, "/* data omitted: 0x%x bytes at 0x%x in %s */\n", blob.size, blob.base, blob.section)
 		return
 	}
-	nonzero := false
-	for _, value := range blob.bytes {
-		if value != 0 {
-			nonzero = true
-			break
-		}
-	}
-	if !nonzero {
+	if !hasInitializer(blob) {
 		fmt.Fprintf(out, "static uint8_t %s[%d];\n", blob.name, blob.size)
 		return
 	}

@@ -166,6 +166,9 @@ type Config struct {
 	// ExternalData renders data sections as extern declarations and returns
 	// their bytes in Result.Data instead of inlining them.
 	ExternalData bool
+	// InlineDataLimit is the maximum total initialized data bytes to inline
+	// in ModeSource. Zero disables automatic externalization.
+	InlineDataLimit uint64
 	// Workers bounds parallel batch workers in LiftStream/Save (<=0 picks default).
 	Workers int
 	// BatchSize bounds functions decoded per streaming/save batch (<=0 picks default).
@@ -274,6 +277,14 @@ func WithSkipText() Option {
 	return func(config *Config) { config.SkipText = true }
 }
 
+// DefaultInlineDataLimit bounds raw initializer bytes, not the length of the C functions.
+const DefaultInlineDataLimit = 64 << 10
+
+// WithInlineData forces self-contained C, including data larger than the default limit.
+func WithInlineData() Option {
+	return func(config *Config) { config.ExternalData, config.InlineDataLimit = false, 0 }
+}
+
 // WithExternalData moves data-section bytes out of the rendered source.
 func WithExternalData() Option {
 	return func(config *Config) { config.ExternalData = true }
@@ -319,7 +330,7 @@ func resolveFormat(name string) (core.Format, error) {
 }
 
 func config(options []Option) Config {
-	result := Config{Mode: ModeASM, AsmSyntax: core.AsmSyntaxIntel}
+	result := Config{Mode: ModeASM, AsmSyntax: core.AsmSyntaxIntel, InlineDataLimit: DefaultInlineDataLimit}
 	for _, option := range options {
 		option(&result)
 	}
@@ -514,7 +525,11 @@ func Lift(ctx context.Context, path string, options ...Option) (*Result, error) 
 	result.Program = converted.Program
 	result.ProgramName = converted.Program.GetProgramName()
 	if settings.Mode == ModeSource || settings.Mode == ModeAll {
-		rendered, err := ssa2source.RenderDetailed(ctx, converted.Program, artifact, converted.Machine, ssa2source.RenderOptions{ExternalData: settings.ExternalData, CodeOnly: settings.CodeOnly})
+		renderOptions := ssa2source.RenderOptions{ExternalData: settings.ExternalData, CodeOnly: settings.CodeOnly}
+		if settings.Mode == ModeSource {
+			renderOptions.InlineDataLimit = settings.InlineDataLimit
+		}
+		rendered, err := ssa2source.RenderDetailed(ctx, converted.Program, artifact, converted.Machine, renderOptions)
 		if err != nil {
 			return nil, err
 		}

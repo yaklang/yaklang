@@ -36,6 +36,17 @@ func largeReadOnlyArtifact(t *testing.T, writable bool) (*core.Artifact, uint64,
 	return artifact, sectionBase + offset, offset
 }
 
+func TestInlineBudgetCountsOnlyInitializerRows(t *testing.T) {
+	data := ssaData{blobs: []*dataBlob{
+		{bytes: []byte{0, 1, 0}},
+		{bytes: make([]byte, 100000)}, // all zero: a declaration, not 100000 byte literals
+		{bytes: []byte{2, 0}},
+	}}
+	if got := data.initializerBytes(); got != 5 {
+		t.Fatalf("initializer bytes = %d, want 5 across two objects", got)
+	}
+}
+
 func TestSSADataAnchorsReadOnlySectionAtReference(t *testing.T) {
 	artifact, address, offset := largeReadOnlyArtifact(t, false)
 	data := newSSAData(artifact, false)
