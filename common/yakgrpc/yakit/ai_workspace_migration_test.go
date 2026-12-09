@@ -24,7 +24,14 @@ func TestAIWorkSpaceDefaultMigrationPreservesSessionsAndFiles(t *testing.T) {
 
 	// Profile migration may run before any project is opened. The recorded ID
 	// must also detach sessions in projects opened after the workspace is gone.
+	changes, unsubscribe := schema.SubscribeAIWorkSpaceChanges()
+	t.Cleanup(unsubscribe)
 	require.NoError(t, MigrateAIWorkSpaceDefaults(profile, nil))
+	select {
+	case <-changes:
+	default:
+		t.Fatal("retiring default must notify after the profile transaction commits")
+	}
 	require.Equal(t, strconv.Itoa(int(legacy.ID)), GetKey(profile, aiWorkSpaceDefaultMigrationKey))
 	_, err := GetAIWorkSpaceByID(profile, int64(legacy.ID))
 	require.ErrorIs(t, err, gorm.ErrRecordNotFound)
@@ -111,7 +118,14 @@ func TestAIWorkSpaceDefaultMigrationRollsBackProfileFailure(t *testing.T) {
 	profile.Callback().Delete().Before("gorm:delete").Register("test:fail_retire", func(scope *gorm.Scope) {
 		scope.Err(fmt.Errorf("delete unavailable"))
 	})
+	changes, unsubscribe := schema.SubscribeAIWorkSpaceChanges()
+	t.Cleanup(unsubscribe)
 	require.ErrorContains(t, MigrateAIWorkSpaceDefaults(profile, nil), "delete unavailable")
+	select {
+	case <-changes:
+		t.Fatal("failed migration must not publish a workspace deletion")
+	default:
+	}
 	_, err := GetKeyModel(profile, aiWorkSpaceDefaultMigrationKey)
 	require.True(t, gorm.IsRecordNotFoundError(err), "a failed profile transaction must not mark migration complete")
 	_, err = GetAIWorkSpaceByID(profile, int64(legacy.ID))

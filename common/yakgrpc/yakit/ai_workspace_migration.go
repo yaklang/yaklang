@@ -27,6 +27,7 @@ func MigrateAIWorkSpaceDefaults(profileDB, projectDB *gorm.DB) error {
 	aiWorkSpaceMigrationMu.Lock()
 	defer aiWorkSpaceMigrationMu.Unlock()
 	var retiredID int64
+	var retired bool
 	err := profileDB.Transaction(func(tx *gorm.DB) error {
 		marker, err := GetKeyModel(tx, aiWorkSpaceDefaultMigrationKey)
 		if err == nil {
@@ -49,10 +50,15 @@ func MigrateAIWorkSpaceDefaults(profileDB, projectDB *gorm.DB) error {
 			return err
 		}
 		if retiredID > 0 {
-			return tx.Unscoped().Delete(&legacy).Error
+			result := tx.Unscoped().Delete(&legacy)
+			retired = result.Error == nil && result.RowsAffected > 0
+			return result.Error
 		}
 		return nil
 	})
+	if err == nil && retired {
+		schema.NotifyAIWorkSpaceChanged()
+	}
 	if err != nil || retiredID <= 0 || projectDB == nil || !projectDB.HasTable(&schema.AISession{}) {
 		return err
 	}

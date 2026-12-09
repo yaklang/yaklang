@@ -126,6 +126,7 @@ func TestPromptEnvironmentConfiguredPathIsReadOnly(t *testing.T) {
 		require.Contains(t, text, "OS/Arch: darwin/arm64")
 		require.Contains(t, text, "AI Artifacts dir: "+path)
 		require.Contains(t, text, "产物垃圾桶")
+		require.Contains(t, text, "工具进程的 cwd 不会自动切换")
 		require.NotContains(t, text, "working dir")
 		require.NotContains(t, text, "# Workspace Context")
 		require.NotContains(t, text, "# Runtime")

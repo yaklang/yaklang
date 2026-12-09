@@ -54,7 +54,7 @@ func TestAIWorkSpaceTimelineInitialDeltaAndFreezeCompaction(t *testing.T) {
 	require.Contains(t, blocks.Open, "/c")
 	require.Contains(t, blocks.Open, "removed directories")
 	require.Contains(t, blocks.Open, "/a")
-	require.NotContains(t, blocks.Open, "/b\n- /c", "the full state belongs to the frozen clean block")
+	require.Contains(t, blocks.Open, "directories:\n- /b\n- /c", "each delta must convey the complete current order")
 
 	require.Equal(t, []string{"/b", "/c"}, tl.CurrentAIWorkSpaceSnapshot().Directories)
 
@@ -190,6 +190,9 @@ func TestHighStaticContainsAIWorkspaceReadWritePolicy(t *testing.T) {
 		require.Contains(t, text, "primary directory")
 		require.Contains(t, text, "产物垃圾桶")
 		require.Contains(t, text, "workspace_delta")
+		require.Contains(t, text, "不会自动切换工具进程的 cwd")
+		require.Contains(t, text, "相对路径转换为绝对路径")
+		require.Contains(t, text, "不删除磁盘文件或撤销访问权限")
 		require.NotContains(t, text, strings.Repeat("x", 32), "high-static must not embed workspace-specific data")
 	}
 }

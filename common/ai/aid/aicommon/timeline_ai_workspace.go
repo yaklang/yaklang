@@ -266,6 +266,7 @@ func timelineAIWorkSpaceOpenPrompt(op *PromotableTimelineItem) string {
 	} else {
 		fmt.Fprintf(&buf, "<|AI_WORKSPACE_DELTA_%s|>\n", nonce)
 		buf.WriteString("[workspace_delta]\n")
+		buf.WriteString("This snapshot replaces earlier workspace directory state, including the frozen base; use the latest snapshot.\n")
 	}
 	fmt.Fprintf(&buf, "workspace: %s (id: %d)\n", payload.Name, payload.WorkspaceID)
 	if len(payload.Directories) > 0 {
@@ -276,12 +277,13 @@ func timelineAIWorkSpaceOpenPrompt(op *PromotableTimelineItem) string {
 	if payload.RenamedFrom != "" {
 		fmt.Fprintf(&buf, "renamed_from: %s\n", payload.RenamedFrom)
 	}
-	if payload.Initial && len(payload.Directories) > 0 {
+	if len(payload.Directories) > 0 {
 		buf.WriteString("directories:\n")
 		for _, directory := range payload.Directories {
 			fmt.Fprintf(&buf, "- %s\n", directory)
 		}
-	} else if !payload.Initial {
+	}
+	if !payload.Initial {
 		if len(payload.Added) > 0 {
 			buf.WriteString("added directories:\n")
 			for _, directory := range payload.Added {
@@ -317,7 +319,7 @@ func renderAIWorkSpaceCleanStatePayload(payload *aiWorkSpaceTimelinePayload, non
 	var buf strings.Builder
 	fmt.Fprintf(&buf, "<|AI_WORKSPACE_CONTEXT_%s|>\n", nonce)
 	buf.WriteString("== Frozen AI Workspace State (from Timeline) ==\n")
-	buf.WriteString("If Timeline Open contains a newer workspace_delta, apply it to this base state.\n")
+	buf.WriteString("If Timeline Open contains a newer workspace_delta, use its complete directory state instead of this base state.\n")
 	fmt.Fprintf(&buf, "workspace: %s (id: %d)\n", payload.Name, payload.WorkspaceID)
 	if len(payload.Directories) > 0 {
 		fmt.Fprintf(&buf, "primary directory: %s\n", payload.Directories[0])
@@ -333,7 +335,7 @@ func renderAIWorkSpaceCleanStatePayload(payload *aiWorkSpaceTimelinePayload, non
 }
 
 // aiWorkSpaceCompressionText supplies compression with the current clean state,
-// not the small Open delta. A workspace change is state replacement, so old
+// not the Open change history. A workspace change is state replacement, so old
 // deltas must never be concatenated into compression input.
 func aiWorkSpaceCompressionText(op *PromotableTimelineItem) string {
 	payload, ok := decodeAIWorkSpaceTimelinePayload(op)
