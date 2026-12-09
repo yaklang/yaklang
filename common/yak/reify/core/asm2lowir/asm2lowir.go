@@ -340,6 +340,21 @@ func discover(artifact *core.Artifact, config Config) ([]core.FunctionBoundary, 
 				return []core.FunctionBoundary{boundary}, stats, nil
 			}
 		}
+		// A call to an unnamed function carries an address. The synthetic name
+		// sub_0x<addr> is what the LowIR uses, so resolve it against the
+		// boundaries the parser already discovered.
+		if address, ok := syntheticFunctionAddress(config.Function); ok {
+			for index, boundary := range boundaries {
+				if boundary.Address != address {
+					continue
+				}
+				if boundary.Size == 0 && index+1 < len(boundaries) {
+					boundary.Size = boundaries[index+1].Address - boundary.Address
+				}
+				return []core.FunctionBoundary{boundary}, stats, nil
+			}
+			return nil, stats, fmt.Errorf("function at 0x%x is not a recovered boundary", address)
+		}
 		boundary, err := functionBoundary(artifact, config.Function)
 		if err != nil {
 			return nil, core.BoundaryStats{}, err
@@ -700,6 +715,22 @@ func filterCrossFunctionDiagnostics(diagnostics []core.Diagnostic) []core.Diagno
 		}
 	}
 	return filtered
+}
+
+// syntheticFunctionAddress parses the name the LowIR gives an unnamed call
+// target. It accepts both sub_0x<addr> and a bare hexadecimal address.
+func syntheticFunctionAddress(name string) (uint64, bool) {
+	name = strings.TrimPrefix(name, "sub_")
+	base := 10
+	if strings.HasPrefix(name, "0x") || strings.HasPrefix(name, "0X") {
+		name = name[2:]
+		base = 16
+	}
+	address, err := strconv.ParseUint(name, base, 64)
+	if err != nil || address == 0 {
+		return 0, false
+	}
+	return address, true
 }
 
 func fillFunctionNames(ir *core.LowIR) {
