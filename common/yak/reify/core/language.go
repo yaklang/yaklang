@@ -11,10 +11,12 @@ package core
 type Language string
 
 const (
-	LanguageUnknown Language = "unknown"
-	LanguageC       Language = "c"
-	LanguageGo      Language = "go"
-	LanguageRust    Language = "rust"
+	LanguageUnknown    Language = "unknown"
+	LanguageC          Language = "c"
+	LanguageCpp        Language = "cpp"
+	LanguageGo         Language = "go"
+	LanguageRust       Language = "rust"
+	LanguageJavaScript Language = "javascript"
 )
 
 // Language confidence levels. Certain means a compiler-owned structure was

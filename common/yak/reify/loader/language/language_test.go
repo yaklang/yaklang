@@ -2,6 +2,7 @@ package language
 
 import (
 	"bytes"
+	"strings"
 	"testing"
 
 	"github.com/yaklang/yaklang/common/yak/reify/core"
@@ -87,11 +88,65 @@ func TestRustNamesKeepIdentityAndRebuildIndex(t *testing.T) {
 	}
 }
 
-func TestRustCommentWithoutSymbolsIsOnlyLikely(t *testing.T) {
+// TestRustCommentAloneDoesNotClaimRust is the regression for /usr/bin/git:
+// a package that links one Rust object records rustc in .comment, but the host
+// image is still C. A comment can add a note, never the primary language.
+func TestRustCommentAloneDoesNotClaimRust(t *testing.T) {
 	a := metadataArtifact(t, ".comment", []byte("GCC version\x00rustc version 1.97.1\x00"))
 	r := Inspect(a)
-	if r.Language != core.LanguageRust || r.Confidence != core.ConfidenceLikely || len(a.Image.Symbols) != 0 {
-		t.Fatalf("comment cannot recover stripped names: %+v", r)
+	if r.Language != core.LanguageC || r.Confidence != core.ConfidenceNone || len(a.Image.Symbols) != 0 {
+		t.Fatalf("comment alone must not select Rust: %+v", r)
+	}
+	if !strings.Contains(strings.Join(r.Notes, "\n"), "rustc version 1.97.1") {
+		t.Fatalf("linked Rust metadata was dropped: %+v", r.Notes)
+	}
+}
+
+// TestCppSymbolsSelectCppLayer covers a C++ image without a compiler section:
+// a defined Itanium name is the only evidence.
+func TestCppSymbolsSelectCppLayer(t *testing.T) {
+	a := metadataArtifact(t, ".text", nil)
+	a.Image.Symbols = []symbol.Symbol{{Name: "_ZN3dap6TypeOfINS_14ThreadsRequestEE4typeEv", Address: 0x1000, Size: 48, Kind: symbol.SymbolFunction}}
+	r := Inspect(a)
+	if r.Language != core.LanguageCpp || r.Confidence != core.ConfidenceCertain {
+		t.Fatalf("C++ symbol was not selected: %+v", r)
+	}
+	if len(r.EvidenceOf("symbol")) != 1 {
+		t.Fatalf("C++ evidence = %+v", r.Evidence)
+	}
+}
+
+// TestRustLegacySymbolStaysRust makes sure the C++ detector does not steal a
+// Rust legacy name: both use the _ZN prefix, only Rust carries the 17h hash.
+func TestRustLegacySymbolStaysRust(t *testing.T) {
+	a := metadataArtifact(t, ".text", nil)
+	a.Image.Symbols = []symbol.Symbol{{Name: "_ZN3foo3bar17h0123456789abcdefE", Address: 0x1000, Size: 16, Kind: symbol.SymbolFunction}}
+	r := Inspect(a)
+	if r.Language != core.LanguageRust || r.Confidence != core.ConfidenceCertain {
+		t.Fatalf("Rust legacy symbol was misclassified: %+v", r)
+	}
+}
+
+// TestEmbeddedJavaScriptRuntimeSelectsLanguage covers Bun, Node SEA and Deno:
+// a runtime section identifies the executable, even when its native host code
+// carries C++ or Rust evidence.
+func TestEmbeddedJavaScriptRuntimeSelectsLanguage(t *testing.T) {
+	for _, tc := range []struct{ section, runtime string }{
+		{".bun", "bun"},
+		{".sea", "node"},
+		{".node_sea", "node"},
+		{".deno", "deno"},
+	} {
+		t.Run(tc.section, func(t *testing.T) {
+			a := metadataArtifact(t, tc.section, []byte{0x90})
+			r := Inspect(a)
+			if r.Language != core.LanguageJavaScript || r.Runtime != tc.runtime {
+				t.Fatalf("language = %s runtime = %q, want javascript/%s", r.Language, r.Runtime, tc.runtime)
+			}
+			if len(r.EvidenceOf("section")) == 0 {
+				t.Fatalf("runtime section evidence = %+v", r.Evidence)
+			}
+		})
 	}
 }
 
@@ -161,7 +216,7 @@ func TestEveryLanguageHasOneLayer(t *testing.T) {
 		}
 		seen[layer.Kind()] = true
 	}
-	for _, want := range []core.Language{core.LanguageC, core.LanguageGo, core.LanguageRust} {
+	for _, want := range []core.Language{core.LanguageC, core.LanguageCpp, core.LanguageGo, core.LanguageRust, core.LanguageJavaScript} {
 		if !seen[want] {
 			t.Fatalf("no layer for %s", want)
 		}
