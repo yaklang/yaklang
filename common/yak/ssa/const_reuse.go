@@ -72,7 +72,7 @@ func (b *FunctionBuilder) emitSharedPlaceholder(value any) *ConstInst {
 	}
 	c := b.emitFreshConst(value, true)
 	if b.CurrentRange != nil {
-		c.SetRange(b.CurrentRange.Clone())
+		c.SetRange(b.CurrentRange.CloneOffsets())
 	}
 	// Emission can trigger reclamation of the active pool. This reference
 	// remains valid until the current emission completes.

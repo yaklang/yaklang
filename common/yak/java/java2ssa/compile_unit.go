@@ -131,7 +131,9 @@ func (*SSABuilder) CompileUnitDependencies(fs filesys_interface.FileSystem, unit
 			}
 			src := ssa.ReadUnitSource(fs, file)
 			for _, match := range javaImportRe.FindAllStringSubmatch(src, -1) {
-				raw := match[1]
+				// A substring of src shares its backing array, so keeping the
+				// import name in the edge cache pinned every unit's whole file.
+				raw := strings.Clone(match[1])
 				if to := resolveJavaImport(packageToKey, raw); to != "" && to != unit.Key {
 					edges = append(edges, ssa.UnitRef{From: unit.Key, To: to, Kind: "import", Raw: raw})
 				}

@@ -62,6 +62,18 @@ type Range struct {
 // Clone owns its positions and cached text, allowing the original range to
 // be edited after the clone is published to a shared source-position index.
 func (r *Range) Clone() *Range {
+	clone := r.CloneOffsets()
+	if clone != nil && clone.text == "" && clone.editor != nil {
+		clone.text = clone.editor.GetTextFromRange(clone)
+	}
+	return clone
+}
+
+// CloneOffsets copies the positions without reading the editor's text. The
+// clone keeps the editor pointer. Use it only while the source is immutable:
+// a range published to every IR of a file must not copy the file's text, or
+// each copy pins the whole source and the copies take O(N^2) memory.
+func (r *Range) CloneOffsets() *Range {
 	if r == nil {
 		return nil
 	}
@@ -73,9 +85,6 @@ func (r *Range) Clone() *Range {
 	if r.end != nil {
 		p := *r.end
 		clone.end = &p
-	}
-	if clone.text == "" && clone.editor != nil {
-		clone.text = clone.editor.GetTextFromRange(&clone)
 	}
 	return &clone
 }
