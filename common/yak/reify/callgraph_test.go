@@ -79,3 +79,5 @@ func TestCallGraphReverseAndDepth(t *testing.T) {
 	require.NoError(t, err)
 	require.Len(t, deep, 1, "a leaf callee has no further callers")
 }
+
+func amd64Parser() core.Parser { return amd64.Parser{} }
