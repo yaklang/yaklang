@@ -272,6 +272,12 @@ func (b *astbuilder) buildPrimaryExpression(exp *gol.PrimaryExprContext, IslValu
 		if ret := exp.Arguments(); ret != nil {
 			rv, _ := b.buildPrimaryExpression(exp.PrimaryExpr().(*gol.PrimaryExprContext), false, true)
 			args := b.buildArgumentsExpression(ret.(*gol.ArgumentsContext))
+			// Go's builtin delete(m, k) removes the entry. Model the removal on
+			// the map value so later reads and rules do not still see a key the
+			// program deleted.
+			if len(args) == 2 && rv.GetName() == "delete" && rv.GetOpcode() == ssa.SSAOpcodeUndefined && !utils.IsNil(args[0]) {
+				args[0].DeleteMember(args[1])
+			}
 			if rv.GetName() == "make" {
 				rightv = b.InterfaceAddFieldBuild(0, func(i int) ssa.Value {
 					return b.EmitConstInst(0)
