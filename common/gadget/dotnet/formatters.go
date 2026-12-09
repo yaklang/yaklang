@@ -8,17 +8,28 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/yaklang/yaklang/common/gadget/dotnet/internal/output"
+	"github.com/yaklang/yaklang/common/log"
 )
 
 //go:embed data/ReturnMessage.xml
 var returnMessageSnippet string
 
+// Serialization formatter names accepted by the Create* gadget functions.
 const (
-	LOSFormatter                = "LOSFormatter"
 	BinaryFormatter             = "BinaryFormatter"
+	LOSFormatter                = "LOSFormatter"
 	SOAPFormatter               = "SOAPFormatter"
 	SOAPFormatterWithExceptions = "SOAPFormatterWithExceptions"
+	JSONFormatter               = "JSONFormatter"
+)
+
+// Backwards-compatible aliases for the upstream go-exploit naming.
+const (
+	FormatterBinaryFormatter             = BinaryFormatter
+	FormatterLOSFormatter                = LOSFormatter
+	FormatterSOAPFormatter               = SOAPFormatter
+	FormatterSOAPFormatterWithExceptions = SOAPFormatterWithExceptions
+	FormatterJSONFormatter               = JSONFormatter
 )
 
 func FormatLOS(input string) string {
@@ -86,7 +97,7 @@ func escapeTags(input string) string {
 	return strings.ReplaceAll(escaped, ">", "&gt;")
 }
 
-func (body *Body) addClassWithMemberAndTypes(n int, record ClassWithMembersAndTypesRecord) bool {
+func (body *Body) addClassWithMemberAndTypes(n int, record ClassWithMembersAndTypesRecord) error {
 	baseClassName := record.ClassInfo.GetBaseClassName()
 
 	classData := ClassDataNode{}
@@ -98,19 +109,15 @@ func (body *Body) addClassWithMemberAndTypes(n int, record ClassWithMembersAndTy
 	// add members to the classData, makes a new element for each member
 	memberCount := record.ClassInfo.MemberCount
 	if memberCount != len(record.ClassInfo.MemberNames) || memberCount != len(record.MemberTypeInfo.BinaryTypes) {
-		output.PrintfFrameworkError("member count mismatch: memberNames %q , binaryTypes %q, memberCount %d", record.ClassInfo.MemberNames, record.MemberTypeInfo.BinaryTypes, memberCount)
-
-		return false
+		return fmt.Errorf("dotnet: SOAP member count mismatch: memberNames %q, binaryTypes %q, memberCount %d", record.ClassInfo.MemberNames, record.MemberTypeInfo.BinaryTypes, memberCount)
 	}
 
 	for memberN := range memberCount {
 		recordMember, ok := record.MemberValues[memberN].(Record)
 		if ok {
-			memberNode, ok := recordMember.ToXML(record.ClassInfo, record.MemberTypeInfo, record.BinaryLibrary, memberN, ns)
-			if !ok {
-				output.PrintFrameworkError("Failed to process record into XML")
-
-				return false
+			memberNode, err := recordMember.ToXML(record.ClassInfo, record.MemberTypeInfo, record.BinaryLibrary, memberN, ns)
+			if err != nil {
+				return fmt.Errorf("dotnet: failed to process record into XML: %w", err)
 			}
 			classData.MemberNodes = append(classData.MemberNodes, memberNode)
 
@@ -139,16 +146,16 @@ func (body *Body) addClassWithMemberAndTypes(n int, record ClassWithMembersAndTy
 			continue
 		}
 
-		output.PrintFrameworkError("Invalid or unsupported member value provided")
+		return fmt.Errorf("dotnet: invalid or unsupported SOAP member value for %q (index %d): %T", record.ClassInfo.MemberNames[memberN], memberN, record.MemberValues[memberN])
 	}
 
 	// wrapping it up
 	body.Classes = append(body.Classes, classData)
 
-	return true
+	return nil
 }
 
-func FormatSOAP(records []Record) (string, SOAPEnvelope, bool) {
+func FormatSOAP(records []Record) (string, SOAPEnvelope, error) {
 	envelope := SOAPEnvelope{
 		Xsi:           "http://www.w3.org/2001/XMLSchema-instance",
 		Xsd:           "http://www.w3.org/2001/XMLSchema",
@@ -163,13 +170,16 @@ func FormatSOAP(records []Record) (string, SOAPEnvelope, bool) {
 	for n, record := range records {
 		arraySingleStringRecord, ok := record.(ArraySinglePrimitiveRecord)
 		if ok {
-			arrayClassDataNode, _ := arraySingleStringRecord.ToXMLBespoke()
+			arrayClassDataNode, err := arraySingleStringRecord.ToXMLBespoke()
+			if err != nil {
+				return "", SOAPEnvelope{}, fmt.Errorf("dotnet: failed to convert primitive array to SOAP XML: %w", err)
+			}
 			body.Classes = append(body.Classes, arrayClassDataNode)
 		}
 		classWithMembersAndTypes, ok := record.(ClassWithMembersAndTypesRecord)
 		if ok {
-			if !body.addClassWithMemberAndTypes(n+1, classWithMembersAndTypes) {
-				return "", SOAPEnvelope{}, false
+			if err := body.addClassWithMemberAndTypes(n+1, classWithMembersAndTypes); err != nil {
+				return "", SOAPEnvelope{}, err
 			}
 		}
 		systemClassWithMembersAndTypes, ok := record.(SystemClassWithMembersAndTypesRecord)
@@ -183,8 +193,8 @@ func FormatSOAP(records []Record) (string, SOAPEnvelope, bool) {
 				MemberValues:   systemClassWithMembersAndTypes.MemberValues,
 				BinaryLibrary:  binLib,
 			}
-			if !body.addClassWithMemberAndTypes(n+1, tempClassRecord) {
-				return "", SOAPEnvelope{}, false
+			if err := body.addClassWithMemberAndTypes(n+1, tempClassRecord); err != nil {
+				return "", SOAPEnvelope{}, err
 			}
 		}
 	}
@@ -193,24 +203,22 @@ func FormatSOAP(records []Record) (string, SOAPEnvelope, bool) {
 
 	xmlData, err := xml.Marshal(envelope)
 	if err != nil {
-		output.PrintfFrameworkError("Error marshaling to XML: %s", err)
-
-		return "", SOAPEnvelope{}, false
+		return "", SOAPEnvelope{}, fmt.Errorf("dotnet: failed to marshal SOAP envelope: %w", err)
 	}
 
-	output.PrintfFrameworkDebug("Generated via SOAPFormatter: %s", string(xmlData))
+	log.Debugf("dotnet: generated via SOAPFormatter: %s", string(xmlData))
 
-	return string(xmlData), envelope, true
+	return string(xmlData), envelope, nil
 }
 
 // used for rogue reporting server SOAP messages.
-func FormatSOAPWithExceptions(records []Record) (string, bool) {
-	xmlData, _, ok := FormatSOAP(records)
-	if !ok {
-		return "", false
+func FormatSOAPWithExceptions(records []Record) (string, error) {
+	xmlData, _, err := FormatSOAP(records)
+	if err != nil {
+		return "", err
 	}
 	// quick and dirty replace but it's a static string, so should be fine. we're just adding them as a member of the body
 	xmlData = strings.ReplaceAll(xmlData, "<SOAP-ENV:Body>", "<SOAP-ENV:Body>"+returnMessageSnippet)
 
-	return xmlData, true
+	return xmlData, nil
 }
