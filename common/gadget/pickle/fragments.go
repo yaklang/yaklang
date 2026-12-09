@@ -1,5 +1,7 @@
 package pickle
 
+import "unicode/utf8"
+
 // Fragment is a pickle byte slice that pushes exactly one value onto
 // the unpickler stack. Primitives, composites and calls all return
 // Fragments, so they nest. Dump wraps a top-level Fragment with PROTO
@@ -31,8 +33,13 @@ func concatFragments(parts ...Fragment) Fragment {
 }
 
 // Str pushes the Python string s onto the stack. Returns ok=false if s
-// exceeds the 4-byte length cap baked into BINUNICODE.
+// is not valid UTF-8 or exceeds the 4-byte length cap baked into
+// BINUNICODE. The low-level BinUnicode emitter below intentionally does
+// not validate; Str is the checked composition primitive.
 func Str(s string) (Fragment, bool) {
+	if !utf8.ValidString(s) {
+		return nil, false
+	}
 	out, ok := BinUnicode(s)
 	if !ok {
 		return nil, false
