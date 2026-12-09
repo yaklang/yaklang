@@ -74,6 +74,7 @@ type Result struct {
 	Artifact      *core.Artifact
 	Parser        *core.ParserInfo
 	Region        core.Region
+	Summary       *SourceSummary
 	Assembly      string
 	Instructions  int
 	IR            *core.LowIR
@@ -126,7 +127,9 @@ type Config struct {
 	Function    string
 	// StrictBoundary keeps a heuristic boundary's scanned size instead of
 	// extending it to the next trusted start.
-	StrictBoundary bool
+	MaxInstructions int
+	SourceSummary   bool
+	StrictBoundary  bool
 	// Callees appends the direct callees of Function to the lifted program.
 	Callees bool
 	// Callers appends the functions that directly call Function. A caller
@@ -365,6 +368,9 @@ func ParserInfo(artifact *core.Artifact) *core.ParserInfo {
 // Lift loads path and runs the requested representation layers.
 func Lift(ctx context.Context, path string, options ...Option) (*Result, error) {
 	settings := config(options)
+	if settings.MaxInstructions < 0 {
+		return nil, fmt.Errorf("lift: max-insns must not be negative")
+	}
 	if settings.Size != "" && settings.Address == "" {
 		return nil, fmt.Errorf("lift: --size requires --address")
 	}
@@ -428,6 +434,16 @@ func Lift(ctx context.Context, path string, options ...Option) (*Result, error) 
 			result.Related = append(result.Related, collectCallees(artifact, parsed)...)
 		} else if err := expandCallees(ctx, artifact, parsed); err != nil {
 			return nil, err
+		}
+	}
+	if settings.Mode == ModeSource || settings.Mode == ModeAll || settings.Mode == ModeSSAIR {
+		summarized, err := sourceBudget(ctx, result, parsed, settings)
+		if err != nil {
+			return nil, err
+		}
+		if summarized {
+			ok = true
+			return result, nil
 		}
 	}
 	result.IR = parsed.IR

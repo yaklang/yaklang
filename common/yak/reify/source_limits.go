@@ -1,0 +1,73 @@
+package reify
+
+import (
+	"context"
+	"fmt"
+
+	"github.com/yaklang/yaklang/common/yak/reify/core"
+	"github.com/yaklang/yaklang/common/yak/reify/core/asm2lowir"
+)
+
+// InstructionLimitError is returned before constructing an SSA program. Count
+// counts decoded machine instructions, not register operations in LowIR.
+type InstructionLimitError struct{ Count, Limit int }
+
+func (e *InstructionLimitError) Error() string {
+	return fmt.Sprintf("source: %d machine instructions exceed the limit of %d; use disasm", e.Count, e.Limit)
+}
+func (*InstructionLimitError) ExitCode() int { return 6 }
+
+// SourceSummary is a bounded alternative to source rendering. Calls are the
+// distinct direct callees identifiable in the selected LowIR.
+type SourceSummary struct {
+	Boundaries []core.FunctionBoundary `json:"boundaries"`
+	Calls      []RelatedFunction       `json:"calls"`
+}
+
+func WithMaxInstructions(n int) Option { return func(c *Config) { c.MaxInstructions = n } }
+func WithSourceSummary() Option        { return func(c *Config) { c.SourceSummary = true } }
+
+func sourceBudget(ctx context.Context, result *Result, parsed *asm2lowir.Result, config Config) (bool, error) {
+	limit := config.MaxInstructions
+	if limit == 0 && config.SourceSummary {
+		limit = 1024
+	}
+	if limit == 0 {
+		return false, nil
+	}
+	// Include functions added by caller/callee expansion as well as the original selection.
+	boundaries := make([]core.FunctionBoundary, 0, len(parsed.IR.Functions))
+	known := make(map[uint64]core.FunctionBoundary, len(parsed.Boundaries))
+	for _, b := range parsed.Boundaries {
+		known[b.Address] = b
+	}
+	total := 0
+	for _, f := range parsed.IR.Functions {
+		b, ok := known[f.Address]
+		if !ok {
+			b = core.FunctionBoundary{Address: f.Address, Name: f.Name, Size: f.Size, Source: f.Boundary, Confidence: core.ConfidenceForSource(f.Boundary)}
+		}
+		b.Size = f.Size
+		boundaries = append(boundaries, b)
+		dis, err := asm2lowir.DisassembleBatch(ctx, result.Artifact, []core.FunctionBoundary{b}, 0, 1)
+		if err != nil {
+			return false, err
+		}
+		if len(dis.Incomplete) > 0 {
+			return false, fmt.Errorf("count instructions: %s", dis.Incomplete[0].Error)
+		}
+		total += dis.Instructions
+	}
+	if total <= limit {
+		return false, nil
+	}
+	if !config.SourceSummary {
+		return false, &InstructionLimitError{Count: total, Limit: limit}
+	}
+	result.Instructions = total
+	result.Functions = len(boundaries)
+	result.Region = boundariesRegion(boundaries)
+	result.BoundaryStats = &parsed.BoundaryStats
+	result.Summary = &SourceSummary{Boundaries: boundaries, Calls: append([]RelatedFunction{}, collectCallees(result.Artifact, parsed)...)}
+	return true, nil
+}
