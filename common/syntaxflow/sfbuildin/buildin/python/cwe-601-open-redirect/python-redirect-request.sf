@@ -38,11 +38,15 @@ $source + $local as $stop;
 url_has_allowed_host_and_scheme(* as $checked_target,) as $checked_call;
 is_safe_url(* as $checked_target,) as $checked_call;
 get_valid_next_url_from_request(* as $helper_arg,) as $helper_call;
-$checked_target + $checked_call + $helper_call as $stop;
+$helper_call as $stop;
 // Recognize an allowlist that rejects both an unapproved authority and scheme.
 .urlparse()?{<getCallee><name>?{have: /(^|\.)urllib\.parse\.urlparse$/}} as $parsed;
 $parsed<sourceCode(context=6)>?{have: /\bif[ \t]+\w+\.netloc[ \t]+not[ \t]+in[ \t]+\[["'][a-zA-Z0-9.-]+["'](?:[ \t]*,[ \t]*["'][a-zA-Z0-9.-]+["'])*\][ \t]+or[ \t]+\w+\.scheme[ \t]*!=[ \t]*["']https["'][ \t]*:[^\r\n]*\r?\n(?:[^\r\n]*\r?\n){0,3}[ \t]+return\b/}<getPredecessors> as $allowlisted;
 $arg?{<getUsers> & $allowlisted} as $validated;
+// 直接传给校验函数的目标值与 redirect 的首参是同一个 SSA 值；从候选集合里
+// 减掉它，而不是把它塞进 $stop —— 来源节点本身也在 $stop 里，停在来源上仍会命中。
+$arg & $checked_target as $checked;
+$validated + $checked as $validated;
 $arg - $validated as $candidate;
 $candidate?{!opcode: const}?{<self> #{depth_max: 14, until: `* & $stop`}-> & $source} as $tainted;
 $call?{<getActualParams><slice(index=0)> & $tainted} as $hit;
