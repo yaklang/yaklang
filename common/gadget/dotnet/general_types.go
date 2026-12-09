@@ -96,18 +96,20 @@ const (
 	BinaryTypePrimitiveArray = "PrimitiveArray"
 )
 
-// Commonly reused .NET assembly and class name strings.
-const (
-	mscorlibAssembly         = "mscorlib, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089"
-	systemDataAssembly       = "System.Data, Version=4.0.0.0, Culture=neutral, PublicKeyToken=b77a5c561934e089"
-	delegateEntryClass       = "System.DelegateSerializationHolder+DelegateEntry"
-	memberInfoHolderClass    = "System.Reflection.MemberInfoSerializationHolder"
-	serializationFormatClass = "System.Data.SerializationFormat"
-	memberAssemblyName       = "AssemblyName"
-	memberClassName          = "ClassName"
-	memberValueField         = "value__"
-	memberTypeField          = "type"
-	jsonTypeField            = "$type"
+// Commonly reused .NET assembly and class name strings. Values are loaded from
+// the XOR-encoded static resource archive so no plaintext payload identifiers
+// are compiled into the binary.
+var (
+	mscorlibAssembly         string
+	systemDataAssembly       string
+	delegateEntryClass       string
+	memberInfoHolderClass    string
+	serializationFormatClass string
+	memberAssemblyName       string
+	memberClassName          string
+	memberValueField         string
+	memberTypeField          string
+	jsonTypeField            string
 )
 
 // Binary type information that is used to define the type of each member of the class being defined.

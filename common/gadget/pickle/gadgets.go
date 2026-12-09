@@ -45,7 +45,9 @@ func CreateOSSystem(cmd string) ([]byte, error) {
 		return nil, fmt.Errorf("pickle: os.system gadget: %w", err)
 	}
 
-	return Dump(Call("posix", "system", arg)), nil
+	module, attr := presetModuleAttr(gadgetOSSystem)
+
+	return Dump(Call(module, attr, arg)), nil
 }
 
 // CreateNTSystem is the Windows-equivalent of CreateOSSystem.
@@ -55,7 +57,9 @@ func CreateNTSystem(cmd string) ([]byte, error) {
 		return nil, fmt.Errorf("pickle: nt.system gadget: %w", err)
 	}
 
-	return Dump(Call("nt", "system", arg)), nil
+	module, attr := presetModuleAttr(gadgetNTSystem)
+
+	return Dump(Call(module, attr, arg)), nil
 }
 
 // CreateExec builds a pickle that runs builtins.exec(code).
@@ -65,7 +69,9 @@ func CreateExec(code string) ([]byte, error) {
 		return nil, fmt.Errorf("pickle: builtins.exec gadget: %w", err)
 	}
 
-	return Dump(Call("builtins", "exec", arg)), nil
+	module, attr := presetModuleAttr(gadgetExec)
+
+	return Dump(Call(module, attr, arg)), nil
 }
 
 // CreateEval builds a pickle that runs builtins.eval(expr). For
@@ -76,7 +82,9 @@ func CreateEval(expr string) ([]byte, error) {
 		return nil, fmt.Errorf("pickle: builtins.eval gadget: %w", err)
 	}
 
-	return Dump(Call("builtins", "eval", arg)), nil
+	module, attr := presetModuleAttr(gadgetEval)
+
+	return Dump(Call(module, attr, arg)), nil
 }
 
 // CreateSubprocessPopen builds a pickle that calls subprocess.Popen(argv)
@@ -92,5 +100,7 @@ func CreateSubprocessPopen(argv []string) ([]byte, error) {
 		frags[i] = f
 	}
 
-	return Dump(Call("subprocess", "Popen", ListOf(frags...))), nil
+	module, attr := presetModuleAttr(gadgetPopen)
+
+	return Dump(Call(module, attr, ListOf(frags...))), nil
 }

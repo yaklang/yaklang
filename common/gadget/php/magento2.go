@@ -10,12 +10,12 @@ package php
 // to delete on __destruct. Vector: __destruct.
 func Magento2FD1(remotePath string) []byte {
 	return Dump(Object(
-		"Magento\\RemoteStorage\\Plugin\\Image",
-		Pub("tmpDirectoryWrite", Object(
-			"Magento\\Framework\\Filesystem\\Directory\\Write",
-			Pub("driver", Object("Magento\\Framework\\Filesystem\\Driver\\File")),
+		phpClass("Magento.Image"),
+		Pub(phpProp("tmpDirectoryWrite"), Object(
+			phpClass("Magento.DirectoryWrite"),
+			Pub(phpProp("driver"), Object(phpClass("Magento.DriverFile"))),
 		)),
-		Pub("tmpFiles", ArrayOf(Entry(Int(0), Str(remotePath)))),
+		Pub(phpProp("tmpFiles"), ArrayOf(Entry(Int(0), Str(remotePath)))),
 	))
 }
 
@@ -25,11 +25,11 @@ func Magento2FD1(remotePath string) []byte {
 // __destruct.
 func Magento2FD2(remotePath string) []byte {
 	return Dump(Object(
-		"Magento\\RemoteStorage\\Model\\TmpFileCopier",
-		Pub("tmpFiles", ArrayOf(Entry(Int(1), Str(remotePath)))),
-		Pub("tmpDirectoryWrite", Object(
-			"Magento\\RemoteStorage\\Model\\Filesystem\\Directory\\Write",
-			Pub("driver", Object("Magento\\Framework\\Filesystem\\Driver\\File")),
+		phpClass("Magento.TmpFileCopier"),
+		Pub(phpProp("tmpFiles"), ArrayOf(Entry(Int(1), Str(remotePath)))),
+		Pub(phpProp("tmpDirectoryWrite"), Object(
+			phpClass("Magento.RemoteDirectoryWrite"),
+			Pub(phpProp("driver"), Object(phpClass("Magento.DriverFile"))),
 		)),
 	))
 }

@@ -9,6 +9,7 @@
 package ci_antiviral_check
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -348,6 +349,85 @@ var globalMaliciousPatterns = []maliciousPattern{
 		regexp.MustCompile(`"[^"]*reverse shell templates[^"]*"`),
 		"明文 embed 错误信息: reverse shell templates",
 	},
+
+	// --- 外置静态资源后不得再出现在 Go 源码中的 PHP gadget 特征 ---
+	//
+	// Go 侧仍保留 phpClass("PhpOption.LazyOption") 这类符号 key，因此这里只匹配
+	// phpggc 的完整 FQCN（源码中的双反斜杠转义形式），不匹配单个点分隔的 key。
+	{
+		regexp.MustCompile(`Illuminate\\\\Broadcasting\\\\PendingBroadcast`),
+		"PHP POP 链 FQCN: Illuminate\\Broadcasting\\PendingBroadcast",
+	},
+	{
+		regexp.MustCompile(`Symfony\\\\Component\\\\`),
+		"PHP POP 链 FQCN: Symfony\\Component\\*",
+	},
+	{
+		regexp.MustCompile(`Monolog\\\\Handler\\\\`),
+		"PHP POP 链 FQCN: Monolog\\Handler\\*",
+	},
+	{
+		regexp.MustCompile(`GuzzleHttp\\\\`),
+		"PHP POP 链 FQCN: GuzzleHttp\\*",
+	},
+	{
+		regexp.MustCompile(`PhpOption\\\\LazyOption`),
+		"PHP POP 链 FQCN: PhpOption\\LazyOption",
+	},
+	{
+		regexp.MustCompile(`Mockery\\\\Generator\\\\`),
+		"PHP POP 链 FQCN: Mockery\\Generator\\*",
+	},
+	{
+		regexp.MustCompile(`Faker\\\\[A-Za-z]*Generator`),
+		"PHP POP 链 FQCN: Faker\\*Generator",
+	},
+	{
+		regexp.MustCompile(`"<\?php "\s*\+`),
+		"PHP 载荷包装明文: \"<?php \" + code",
+	},
+
+	// --- 外置静态资源后不得再出现在 Go 源码中的 .NET gadget 特征 ---
+	{
+		regexp.MustCompile(`System\.Data\.DataSet`),
+		".NET gadget 类名: System.Data.DataSet",
+	},
+	{
+		regexp.MustCompile(`System\.Windows\.Data\.ObjectDataProvider`),
+		".NET gadget 类名: System.Windows.Data.ObjectDataProvider",
+	},
+	{
+		regexp.MustCompile(`System\.Web\.UI\.LosFormatter`),
+		".NET gadget 类名: System.Web.UI.LosFormatter",
+	},
+	{
+		regexp.MustCompile(`System\.Runtime\.Remoting\.ObjRef`),
+		".NET gadget 类名: System.Runtime.Remoting.ObjRef",
+	},
+	{
+		regexp.MustCompile(`Veeam\.Backup\.Model\.`),
+		".NET gadget 类名: Veeam.Backup.Model.*",
+	},
+	{
+		regexp.MustCompile(`Microsoft\.PowerShell\.Editor`),
+		".NET gadget 类名: Microsoft.PowerShell.Editor",
+	},
+	{
+		regexp.MustCompile(`ExpandedWrapperOfLosFormatterObjectDataProvider`),
+		".NET gadget XML 元素: ExpandedWrapperOfLosFormatterObjectDataProvider",
+	},
+	{
+		regexp.MustCompile(`<ResourceDictionary`),
+		".NET XAML 模板: <ResourceDictionary",
+	},
+	{
+		regexp.MustCompile(`XmlDiffGram`),
+		".NET DataSet 成员名: XmlDiffGram",
+	},
+	{
+		regexp.MustCompile(`System\.Data\.Services\.Internal\.ExpandedWrapper`),
+		".NET gadget 类名: System.Data.Services.Internal.ExpandedWrapper",
+	},
 }
 
 // ---------------------------------------------------------------------------
@@ -409,5 +489,53 @@ func TestNoPlaintextMaliciousStrings(t *testing.T) {
 			t.Errorf("  - %s\n", v)
 		}
 		t.Errorf("\n请参考 common/utils/xorencoded/ 工具包将明文内容抽离为配置文件。\n已有示例：common/wsm/payloads/templates/embed.go")
+	}
+}
+
+// TestGadgetArchivesAreObfuscated 确认 common/gadget 下提交的 static.tar.gz
+// 已经过 XOR 混淆：既不能保留 gzip 头，也不能直接暴露 gadget 类名、模板或
+// 语言运行时标识符。static/ 目录是维护用明文源，不在此测试范围内。
+func TestGadgetArchivesAreObfuscated(t *testing.T) {
+	root := repoRoot(t)
+
+	archives := []string{
+		filepath.Join("common", "gadget", "dotnet", "static.tar.gz"),
+		filepath.Join("common", "gadget", "php", "static.tar.gz"),
+		filepath.Join("common", "gadget", "pickle", "static.tar.gz"),
+	}
+	markers := []string{
+		"System.Data.DataSet",
+		"System.Windows.Data.ObjectDataProvider",
+		"ExpandedWrapperOfLosFormatterObjectDataProvider",
+		"<ResourceDictionary",
+		"Illuminate",
+		"Symfony",
+		"Monolog",
+		"GuzzleHttp",
+		"subprocess",
+		"Popen",
+		"<?php",
+	}
+	gzipMagic := []byte{0x1f, 0x8b, 0x08}
+
+	for _, rel := range archives {
+		path := filepath.Join(root, rel)
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			t.Errorf("archive %s: read failed: %v", filepath.ToSlash(rel), err)
+			continue
+		}
+		if len(raw) == 0 {
+			t.Errorf("archive %s is empty", filepath.ToSlash(rel))
+			continue
+		}
+		if bytes.HasPrefix(raw, gzipMagic) {
+			t.Errorf("archive %s is not XOR-obfuscated: raw bytes start with gzip magic 1f 8b 08", filepath.ToSlash(rel))
+		}
+		for _, marker := range markers {
+			if bytes.Contains(raw, []byte(marker)) {
+				t.Errorf("archive %s raw bytes contain plaintext marker %q", filepath.ToSlash(rel), marker)
+			}
+		}
 	}
 }

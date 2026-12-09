@@ -16,73 +16,12 @@ const (
 	gadgetExec      = "exec"
 	gadgetEval      = "eval"
 	gadgetPopen     = "subprocess.popen"
+	gadgetMethod    = "method"
 	gadgetCustom    = "custom"
 	providerLang    = "python"
 	providerAlias   = "pickle"
 	customArgsField = "args"
 )
-
-// providerSpecs is the single source of truth for the registered
-// presets. Adding a preset here is enough to make it discoverable via
-// List/Get and the CLI; Generate below still has to implement it.
-var providerSpecs = []gadget.ChainSpec{
-	{
-		Name:    gadgetOSSystem,
-		Aliases: []string{"os.system", "os_system", "CreateOSSystem"},
-		Family:  "Command Execution",
-		Desc:    "posix.system(command) via GLOBAL + REDUCE",
-		Params: []gadget.ParamSpec{
-			{Name: "cmd", Desc: "OS command", Kind: gadget.ParamString, Required: true},
-		},
-	},
-	{
-		Name:    gadgetNTSystem,
-		Aliases: []string{"nt.system", "nt_system", "CreateNTSystem"},
-		Family:  "Command Execution",
-		Desc:    "nt.system(command) via GLOBAL + REDUCE",
-		Params: []gadget.ParamSpec{
-			{Name: "cmd", Desc: "OS command", Kind: gadget.ParamString, Required: true},
-		},
-	},
-	{
-		Name:    gadgetExec,
-		Aliases: []string{"builtins.exec", "CreateExec"},
-		Family:  "Code Execution",
-		Desc:    "builtins.exec(code)",
-		Params: []gadget.ParamSpec{
-			{Name: "code", Desc: "Python statements", Kind: gadget.ParamString, Required: true},
-		},
-	},
-	{
-		Name:    gadgetEval,
-		Aliases: []string{"builtins.eval", "CreateEval"},
-		Family:  "Code Execution",
-		Desc:    "builtins.eval(expression)",
-		Params: []gadget.ParamSpec{
-			{Name: "code", Desc: "Python expression", Kind: gadget.ParamString, Required: true},
-		},
-	},
-	{
-		Name:    gadgetPopen,
-		Aliases: []string{"subprocess.Popen", "subprocess_popen", "CreateSubprocessPopen"},
-		Family:  "Command Execution",
-		Desc:    "subprocess.Popen(argv) with argv as a list of strings",
-		Params: []gadget.ParamSpec{
-			{Name: "args", Desc: "Argument vector", Kind: gadget.ParamStrings, Required: true},
-		},
-	},
-	{
-		Name:    gadgetCustom,
-		Aliases: []string{"call", "customcall"},
-		Family:  "Custom Call",
-		Desc:    "Call(module, attr, args...) for arbitrary pickle globals",
-		Params: []gadget.ParamSpec{
-			{Name: "module", Desc: "Module name for GLOBAL", Kind: gadget.ParamString, Required: true},
-			{Name: "attr", Desc: "Attribute/callable name for GLOBAL", Kind: gadget.ParamString, Required: true},
-			{Name: customArgsField, Desc: "Call arguments (one per --arg / Request.Args entry)", Kind: gadget.ParamStrings, Required: false},
-		},
-	},
-}
 
 // provider implements both gadget.Provider and gadget.Disassembler.
 type provider struct {
@@ -95,13 +34,16 @@ var (
 	_ gadget.Disassembler = (*provider)(nil)
 )
 
-// NewProvider returns the Python/pickle gadget provider. The concrete
-// value also implements gadget.Disassembler, so callers that need
-// disassembly can type-assert the result.
+// NewProvider returns the Python/pickle gadget provider. Chain
+// metadata is loaded from static/chains.json; this function only maps
+// each loaded name/alias to a generator. The concrete value also
+// implements gadget.Disassembler, so callers that need disassembly can
+// type-assert the result.
 func NewProvider() gadget.Provider {
+	specs := loadChainSpecs()
 	p := &provider{
-		specs:  cloneSpecs(providerSpecs),
-		byName: make(map[string]int, len(providerSpecs)),
+		specs:  cloneSpecs(specs),
+		byName: make(map[string]int, len(specs)),
 	}
 	for i, spec := range p.specs {
 		names := append([]string{spec.Name}, spec.Aliases...)

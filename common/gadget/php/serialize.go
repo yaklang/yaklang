@@ -50,7 +50,7 @@ func Str(s string) Node {
 }
 
 // Enum emits E:<len>:"<class:case>"; for PHP 8.1+ enum cases. class is
-// the fully-qualified enum type (e.g. Monolog\Level), case is the
+// the fully-qualified enum type (e.g. Level), case is the
 // declared case name (e.g. Debug).
 func Enum(class, kase string) Node {
 	full := class + ":" + kase

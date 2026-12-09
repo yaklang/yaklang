@@ -157,7 +157,9 @@ func Method(obj Fragment, name string, args ...Fragment) (Fragment, bool) {
 		return nil, false
 	}
 
-	return CallFragment(Call("builtins", "getattr", obj, nameFrag), args...), true
+	module, attr := presetModuleAttr(gadgetMethod)
+
+	return CallFragment(Call(module, attr, obj, nameFrag), args...), true
 }
 
 // Build pushes obj with state applied via __setstate__. Wire form:

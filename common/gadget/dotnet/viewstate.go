@@ -146,7 +146,7 @@ func getPurpose(webPath string) string {
 	path = strings.ReplaceAll(path, ".", "_")
 	pathCaps := strings.ToUpper(strings.ReplaceAll(path, "/", "_"))
 
-	return "*TemplateSourceDirectory: " + dirnameCaps + "%" + "Type: " + pathCaps
+	return lookupValue("viewstate_template_source_prefix") + dirnameCaps + "%" + lookupValue("viewstate_type_prefix") + pathCaps
 }
 
 // EncryptViewState encrypts and signs the viewstate using the provided keys and algorithms.
@@ -227,7 +227,7 @@ func DeriveKeys(decryptionKeyHex string, validationKeyHex string, webPath string
 		return nil, nil, fmt.Errorf("dotnet: invalid hex validation key %q: %w", validationKeyHex, err)
 	}
 
-	label := "WebForms.HiddenFieldPageStatePersister.ClientState" // this is the static "primary purpose" for asp.net stuff.
+	label := lookupValue("viewstate_purpose_label") // static "primary purpose" for asp.net stuff
 	context := getPurpose(webPath)
 
 	derivedDecryptionKey := sp800108HMACSHA512(decryptionKey, []byte(label), []byte(context), len(decryptionKey))

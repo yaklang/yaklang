@@ -1,0 +1,9 @@
+{
+  "func3": "System.Func`3[[%s],[%s],[%s]]",
+  "comparison_comparer": "System.Collections.Generic.ComparisonComparer`1[[%s]]",
+  "sorted_set": "System.Collections.Generic.SortedSet`1[[%s]]",
+  "comparison": "System.Comparison`1[[%s]]",
+  "system_string_prefix": "System.String, ",
+  "process_prefix": "System.Diagnostics.Process, ",
+  "clr_nsassem": "http://schemas.microsoft.com/clr/nsassem/%s/%s"
+}
