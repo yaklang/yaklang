@@ -154,3 +154,26 @@ func TestExtractFromPathUsesInspect(t *testing.T) {
 	_, err := Extract(context.Background(), "/nonexistent/reify-extract", ExtractRequest{Address: 0, Kind: ExtractKindU8})
 	require.Error(t, err)
 }
+
+func TestExtractFileOffsetOutsideSectionsCoversRawHeader(t *testing.T) {
+	image := make([]byte, 0x40)
+	copy(image[0x18:], []byte{0x78, 0x56, 0x34, 0x12, 0x00, 0x00, 0x00, 0x00})
+	reader, err := core.NewByteReader("header", bytes.NewReader(image), int64(len(image)))
+	require.NoError(t, err)
+	reader, err = reader.WithOrder(core.LittleEndian)
+	require.NoError(t, err)
+	artifact := &core.Artifact{
+		Origin: core.Origin{Name: "header", Size: int64(len(image))},
+		Target: core.Target{Architecture: core.ArchAMD64, Bits: 64, ByteOrder: core.LittleEndian},
+		Image:  &core.Image{},
+		Reader: reader,
+		Hints:  &core.BoundaryHints{},
+	}
+	value := ExtractFromArtifact(artifact, ExtractRequest{Address: 0x18, FileOffset: true, Kind: ExtractKindU64})
+	require.Nil(t, value.Error)
+	require.NotNil(t, value.UintValue)
+	require.Equal(t, uint64(0x12345678), *value.UintValue)
+	require.Equal(t, "<file>", value.Section)
+	require.Equal(t, "file_header", value.Source)
+	require.Equal(t, uint64(0x18), value.FileOffset)
+}
