@@ -28,6 +28,10 @@ type Section struct {
 	// A loader sets it from its own section attributes, so a consumer never has to
 	// recognize section names.
 	Writable bool `json:"writable,omitempty"`
+	// Alloc reports whether the section occupies a virtual address at run time.
+	// A non-allocated section (a symbol table, a comment, a debug string) has no
+	// virtual address; its offset is a file offset, not an address.
+	Alloc bool `json:"alloc,omitempty"`
 }
 
 // Relocation states the value a loader writes at an address before the program

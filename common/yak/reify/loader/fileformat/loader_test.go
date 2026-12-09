@@ -199,6 +199,10 @@ func TestFormatLoaderEntryPointsAndZeroFill(t *testing.T) {
 	if entry, present := elfArtifact.Image.EntryPoint(); !present || entry != 0x400000 {
 		t.Fatal("ELF entry point lost")
 	}
+	if !elfArtifact.Image.Sections[0].Alloc || elfArtifact.Image.Sections[2].Alloc {
+		t.Fatalf("ELF allocation flags: .text alloc=%v .shstrtab alloc=%v",
+			elfArtifact.Image.Sections[0].Alloc, elfArtifact.Image.Sections[2].Alloc)
+	}
 	if section := elfArtifact.Image.Sections[1]; section.FileSize != 0 || section.MemorySize != 0x1000 {
 		t.Fatalf("ELF NOBITS treated as file data: %+v", section)
 	}

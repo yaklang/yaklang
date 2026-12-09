@@ -135,6 +135,7 @@ type SectionInfo struct {
 	Executable     bool   `json:"executable"`
 	Writable       bool   `json:"writable"`
 	FileBacked     bool   `json:"file_backed"`
+	Alloc          bool   `json:"alloc"`
 }
 
 // SectionInfos returns every section in image order.
@@ -159,6 +160,7 @@ func (a *Artifact) SectionInfos() []SectionInfo {
 			Executable:     a.sectionExecutable(section),
 			Writable:       section.Writable,
 			FileBacked:     section.FileSize > 0,
+			Alloc:          section.Alloc,
 		})
 	}
 	return result

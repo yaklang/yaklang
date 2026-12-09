@@ -160,6 +160,7 @@ func inspectMachO(reader *core.ByteReader) (*core.Image, core.Target, *core.Boun
 			MemorySize:     section.Size,
 			Flags:          uint64(section.Flags),
 			Writable:       strings.HasPrefix(section.Seg, "__DATA"),
+			Alloc:          section.Addr != 0,
 		})
 		if fileSize == 0 {
 			continue
