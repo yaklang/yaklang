@@ -89,6 +89,7 @@ type workflowStep struct {
 
 type workflowDoc struct {
 	Jobs map[string]struct {
+		Needs any            `yaml:"needs"`
 		Steps []workflowStep `yaml:"steps"`
 	} `yaml:"jobs"`
 }
@@ -156,17 +157,55 @@ func TestEssentialTestsWorkflowReflectPruneAnchors(t *testing.T) {
 		}
 	}
 
-	invokesScript := false
-	for _, run := range workflowRuns(doc) {
-		if strings.Contains(run, "./scripts/ci/test-reflect-prune.sh") {
-			invokesScript = true
-			if strings.Contains(run, "python") {
-				t.Errorf("%s reflect-prune step must not depend on python", path)
+	var (
+		hasBuildMode   bool
+		hasAnchorsMode bool
+	)
+	for _, step := range doc.Jobs["prepare-yak"].Steps {
+		if strings.Contains(step.Run, "./scripts/ci/test-reflect-prune.sh") {
+			if strings.Contains(step.Run, "--mode build") {
+				hasBuildMode = true
+			}
+			if strings.Contains(step.Run, "python") {
+				t.Errorf("%s prepare-yak reflect-prune step must not depend on python", path)
 			}
 		}
 	}
-	if !invokesScript {
-		t.Fatalf("%s must invoke ./scripts/ci/test-reflect-prune.sh", path)
+	if !hasBuildMode {
+		t.Errorf("%s prepare-yak must invoke ./scripts/ci/test-reflect-prune.sh --mode build", path)
+	}
+
+	anchorsJob, ok := doc.Jobs["reflect-prune-anchors"]
+	if !ok {
+		t.Fatalf("%s must define a parallel reflect-prune-anchors job", path)
+	}
+	for _, step := range anchorsJob.Steps {
+		if strings.Contains(step.Run, "./scripts/ci/test-reflect-prune.sh") {
+			if strings.Contains(step.Run, "--mode anchors") {
+				hasAnchorsMode = true
+			}
+			if strings.Contains(step.Run, "python") {
+				t.Errorf("%s reflect-prune-anchors step must not depend on python", path)
+			}
+		}
+	}
+	if !hasAnchorsMode {
+		t.Errorf("%s reflect-prune-anchors must invoke ./scripts/ci/test-reflect-prune.sh --mode anchors", path)
+	}
+
+	gateNeeds, ok := doc.Jobs["essential-tests-gate"].Needs.([]any)
+	if !ok {
+		t.Fatalf("%s essential-tests-gate must list needs as a sequence", path)
+	}
+	gateHasAnchors := false
+	for _, item := range gateNeeds {
+		if s, ok := item.(string); ok && s == "reflect-prune-anchors" {
+			gateHasAnchors = true
+			break
+		}
+	}
+	if !gateHasAnchors {
+		t.Errorf("%s essential-tests-gate must depend on reflect-prune-anchors", path)
 	}
 
 	info, err := os.Stat(scriptPath)
