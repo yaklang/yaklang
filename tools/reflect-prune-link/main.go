@@ -11,7 +11,7 @@
 //	reflect-prune-link prepare -o /tmp/yak-link
 //
 //	# 2. Pass as -toolexec to `go build`:
-//	go build -toolexec="/tmp/reflect-prune-link exec --link /tmp/yak-link --profile tier2 --" ...
+//	go build -toolexec="/tmp/reflect-prune-link exec --link /tmp/yak-link --profile on --" ...
 
 package main
 
@@ -56,9 +56,18 @@ func main() {
 			os.Exit(1)
 		}
 	case "profiles":
-		for _, name := range []string{"tier1", "tier2"} {
+		for _, name := range []string{"on", "off"} {
 			fmt.Printf("%s:\n", name)
-			for _, p := range DefaultProfiles[name] {
+			patterns, err := ResolveProfilePatterns(name)
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "reflect-prune-link profiles: %v\n", err)
+				os.Exit(1)
+			}
+			if strings.TrimSpace(patterns) == "" {
+				fmt.Printf("  (no pruning)\n")
+				continue
+			}
+			for _, p := range strings.Split(patterns, ",") {
 				fmt.Printf("  %s\n", p)
 			}
 		}
@@ -71,8 +80,8 @@ func main() {
 func usage() {
 	fmt.Fprintln(os.Stderr, "usage:")
 	fmt.Fprintln(os.Stderr, "  reflect-prune-link prepare -o <patched-link-path>")
-	fmt.Fprintln(os.Stderr, "  reflect-prune-link exec --link <patched-link-path> [--profile tier2] [--keep-file <keep-allowlist>] [--strict-keep] [--verbose] -- <tool> <args...>")
-	fmt.Fprintln(os.Stderr, "  reflect-prune-link patterns [--profile tier2]")
+	fmt.Fprintln(os.Stderr, "  reflect-prune-link exec --link <patched-link-path> [--profile on|off] [--keep-file <keep-allowlist>] [--strict-keep] [--verbose] -- <tool> <args...>")
+	fmt.Fprintln(os.Stderr, "  reflect-prune-link patterns [--profile on|off]")
 	fmt.Fprintln(os.Stderr, "  reflect-prune-link allowlist --keep-file <keep-allowlist>   print canonical keep rules")
 	fmt.Fprintln(os.Stderr, "  reflect-prune-link profiles")
 	fmt.Fprintln(os.Stderr, "env:")
@@ -86,7 +95,7 @@ func usage() {
 
 func runPatterns(args []string) error {
 	fs := flag.NewFlagSet("patterns", flag.ContinueOnError)
-	profile := fs.String("profile", "tier2", "built-in reflect-prune profile (off, tier1, tier2)")
+	profile := fs.String("profile", "on", "built-in reflect-prune profile (on, off)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -237,7 +246,7 @@ func (s linkFilterSettings) active() bool {
 //  2. --keep-file <path> (keep allowlist, used when the environment is unset;
 //     validated and canonicalised here)
 //  3. YAK_REFLECT_PRUNE_EXCLUDE / _FILE (explicit prune patterns)
-//  4. --profile <tier1|tier2|off> (built-in prune patterns)
+//  4. --profile <on|off> (built-in prune patterns)
 func resolveLinkFilter(profile, keepFileFlag string) (linkFilterSettings, error) {
 	var s linkFilterSettings
 	s.patterns = strings.TrimSpace(os.Getenv("YAK_REFLECT_PRUNE_EXCLUDE"))
@@ -289,7 +298,7 @@ func runExec(args []string) int {
 	// Parse wrapper flags up to "--" (or first non-flag argument).
 	fs := flag.NewFlagSet("exec", flag.ContinueOnError)
 	linkPath := fs.String("link", "", "path to the patched Go linker binary")
-	profile := fs.String("profile", "tier2", "built-in reflect-prune profile (off, tier1, tier2)")
+	profile := fs.String("profile", "on", "built-in reflect-prune profile (on, off)")
 	keepFile := fs.String("keep-file", "", "keep allowlist file (enables keep-allowlist mode; overrides --profile)")
 	strictKeep := fs.Bool("strict-keep", false, "fail the link if any keep allowlist rule matches 0 reachable methods")
 	verbose := fs.Bool("verbose", false, "print pruned method summary to stderr")

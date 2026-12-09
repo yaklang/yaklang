@@ -31,23 +31,15 @@ import (
 //     reflect.Type.Method(i) is either pruned only through the panic-free
 //     common/utils.SafeReflect* helpers, or guarded below.
 var DefaultProfiles = map[string][]string{
-	// tier1: generated ANTLR / AST parser packages. Their exported methods are
-	// only used by the generated grammars themselves.
-	"tier1": {
-		"/parser.",
-		"common/syntaxflow/sf.",
-		"common/yak/typescript/frontend/ast.",
-	},
-
-	// tier2 (Tier C): tier1 + generated/transport/internal packages that the
-	// Yak script runtime never reflects over, or is guaranteed to reach only
-	// through the panic-free SafeReflect* helpers.
+	// on: generated/transport/internal packages that the Yak script runtime
+	// never reflects over, or is guaranteed to reach only through the
+	// panic-free SafeReflect* helpers.
 	//
 	// The full script-engine reflection closure is covered by
 	// common/yak/reflect_prune_anchor_test.go under the exact same profile, so
 	// every entry here is empirically verified to keep the closure panic-free.
-	"tier2": {
-		// tier1: generated ANTLR / AST parsers
+	"on": {
+		// generated ANTLR / AST parsers
 		"/parser.",
 		"common/syntaxflow/sf.",
 		"common/yak/typescript/frontend/ast.",
@@ -96,7 +88,13 @@ var DefaultProfiles = map[string][]string{
 }
 
 // ResolveProfilePatterns returns the comma-separated pattern string for a
-// named profile. "off" or "" returns empty string (no pruning).
+// named profile.
+//
+//   - "on" returns the verified prune patterns;
+//   - "" / "off" / "none" return an empty string (no pruning at all).
+//
+// Any other value (including the removed historical tier labels) is rejected
+// with an explicit error.
 func ResolveProfilePatterns(profile string) (string, error) {
 	p := strings.TrimSpace(strings.ToLower(profile))
 	if p == "" || p == "off" || p == "none" {
@@ -104,7 +102,7 @@ func ResolveProfilePatterns(profile string) (string, error) {
 	}
 	patterns, ok := DefaultProfiles[p]
 	if !ok {
-		return "", fmt.Errorf("unknown reflect-prune profile %q (supported: off, tier1, tier2)", profile)
+		return "", fmt.Errorf("unknown reflect-prune profile %q (supported: on, off)", profile)
 	}
 	return strings.Join(patterns, ","), nil
 }
