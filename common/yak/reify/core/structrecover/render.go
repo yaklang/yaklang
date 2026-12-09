@@ -47,7 +47,15 @@ type fieldSpan struct {
 // because C cannot place two members at the same address without a union.
 func renderFields(out *strings.Builder, candidate *Struct, names map[int64]string) {
 	fields := append([]Field(nil), candidate.Fields...)
-	sort.SliceStable(fields, func(i, j int) bool { return fields[i].Offset < fields[j].Offset })
+	if candidate.Union {
+		fields = append(fields, candidate.UnionMembers...)
+	}
+	sort.SliceStable(fields, func(i, j int) bool {
+		if fields[i].Offset != fields[j].Offset {
+			return fields[i].Offset < fields[j].Offset
+		}
+		return fields[i].Size < fields[j].Size
+	})
 	position := int64(0)
 	for index := 0; index < len(fields); {
 		field := fields[index]

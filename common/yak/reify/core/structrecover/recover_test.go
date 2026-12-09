@@ -31,10 +31,11 @@ type fixtureExpect struct {
 }
 
 type fixtureStruct struct {
-	Fields  []fixtureField `json:"fields"`
-	Members int            `json:"members"`
-	Union   bool           `json:"union"`
-	Flavor  string         `json:"flavor"`
+	Fields       []fixtureField `json:"fields"`
+	Members      int            `json:"members"`
+	Union        bool           `json:"union"`
+	UnionMembers []fixtureField `json:"union_members"`
+	Flavor       string         `json:"flavor"`
 }
 
 type fixtureField struct {
@@ -151,6 +152,16 @@ func assertLayouts(t *testing.T, testCase fixture, structs []*Struct) {
 		}
 		if want.Union && !got.Union {
 			t.Fatalf("%s: overlapping layout not marked as union: %s", testCase.Name, describe(structs))
+		}
+		if len(want.UnionMembers) > 0 {
+			if len(got.UnionMembers) != len(want.UnionMembers) {
+				t.Fatalf("%s: %d union members, want %d: %s", testCase.Name, len(got.UnionMembers), len(want.UnionMembers), describe(structs))
+			}
+			for memberIndex, member := range want.UnionMembers {
+				if got.UnionMembers[memberIndex].Offset != member.Offset || got.UnionMembers[memberIndex].Size != member.Size {
+					t.Fatalf("%s: union member %d mismatch: %+v", testCase.Name, memberIndex, got.UnionMembers)
+				}
+			}
 		}
 		if want.Flavor != "" && got.Flavor != want.Flavor {
 			t.Fatalf("%s: flavor %q, want %q", testCase.Name, got.Flavor, want.Flavor)

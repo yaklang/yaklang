@@ -18,7 +18,7 @@ func refine(structs []*Struct, pointerSize int64) {
 		candidate.Fields = foldArrays(candidate.Fields)
 		candidate.Fields = splitTrailingByteArrays(candidate.Fields)
 		candidate.Fields = splitByteRuns(candidate.Fields)
-		candidate.Union = candidate.Union || overlapping(candidate.Fields)
+		candidate.Union = candidate.Union || overlapping(candidate.Fields) || len(candidate.UnionMembers) > 0
 		for index := range candidate.Fields {
 			field := &candidate.Fields[index]
 			if field.Kind != KindPointer || field.PointerTo == 0 {
