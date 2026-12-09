@@ -1032,3 +1032,76 @@ func TestCLITablesCommand(t *testing.T) {
 	require.NoError(t, json.Unmarshal([]byte(out), &report))
 	require.NotEmpty(t, report.Tables, "the whole-image scan finds the same table")
 }
+
+func buildFormatFixture(t *testing.T) string {
+	t.Helper()
+	if _, err := exec.LookPath("gcc"); err != nil {
+		t.Skip("gcc is not installed")
+	}
+	dir := t.TempDir()
+	src := filepath.Join(dir, "format.c")
+	err := os.WriteFile(src, []byte(`
+#include <stdio.h>
+int main(void) {
+    char buf[64];
+    snprintf(buf, sizeof buf, "%s=%d", "alpha", 42);
+    printf("hello %s\n", "alpha");
+    return 0;
+}
+`), 0o644)
+	require.NoError(t, err)
+	bin := filepath.Join(dir, "format")
+	if runtime.GOOS == "windows" {
+		bin += ".exe"
+	}
+	cmd := exec.Command("gcc", "-O0", "-fno-pie", "-no-pie", "-fno-stack-protector", "-o", bin, src)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Skipf("cannot compile test binary: %v\n%s", err, out)
+	}
+	return bin
+}
+
+// TestCLIFormatsCommand checks the format view end to end: the expansion and
+// the built command must reach the JSON envelope.
+func TestCLIFormatsCommand(t *testing.T) {
+	bin := buildFormatFixture(t)
+	code, out, errOut := runCLI("formats", "--json", "--func", "main", bin)
+	require.Equal(t, 0, code, errOut)
+	var report struct {
+		Scope string `json:"scope"`
+		Calls []struct {
+			CalleeName   string `json:"callee_name"`
+			Format       string `json:"format"`
+			Expansion    string `json:"format_expansion"`
+			BuiltCommand string `json:"built_command"`
+			Arguments    []struct {
+				Directive string `json:"directive"`
+				Text      string `json:"text"`
+				Value     uint64 `json:"value"`
+				Resolved  bool   `json:"resolved"`
+			} `json:"arguments"`
+		} `json:"calls"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(out), &report))
+	require.Equal(t, "formats", report.Scope)
+	require.Len(t, report.Calls, 2)
+	var snprintfCall int = -1
+	for index, call := range report.Calls {
+		if call.CalleeName == "snprintf" {
+			snprintfCall = index
+		}
+	}
+	require.GreaterOrEqual(t, snprintfCall, 0)
+	call := report.Calls[snprintfCall]
+	require.Equal(t, "%s=%d", call.Format)
+	require.Equal(t, "alpha=42", call.Expansion)
+	require.Equal(t, "alpha=42", call.BuiltCommand)
+	require.Len(t, call.Arguments, 2)
+	require.Equal(t, "alpha", call.Arguments[0].Text)
+	require.True(t, call.Arguments[0].Resolved)
+	require.Equal(t, uint64(42), call.Arguments[1].Value)
+
+	code, out, errOut = runCLI("formats", bin)
+	require.Equal(t, 0, code, errOut)
+	require.Contains(t, out, "alpha=42")
+}
