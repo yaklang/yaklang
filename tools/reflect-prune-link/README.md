@@ -167,6 +167,236 @@ YAK_REFLECT_PRUNE_REPORT=/tmp/prune-report.json YAK_REFLECT_GOLDEN_COMPARE=/tmp/
 
 ---
 
+## 2.3 `allowlist` 模式：默认全裁剪 + 生成式 Keep 白名单
+
+> **状态：实验性 profile（默认发布档位仍是 `tier2` / Tier C）。**
+> `allowlist` 是叠加在 Tier C 之上的独立实验分支，只增加一个新的 `--profile allowlist` 与 `keep_allowlist.txt`，
+> 不改动 `tier1`/`tier2` 的任何模式；发布流水线的 `reflect_prune_profile` 默认值保持 `tier2`（Tier C），
+> 需要瘦身实验时显式选择 `allowlist` 即可（`tier1`/`tier2`/`off` 行为与字节完全不变）。
+
+`tier2` 是黑名单模式（只裁剪列出的包）。`allowlist` 模式反过来：**默认裁剪所有仅在反射中可见的导出方法（`reflectSeen`），只保留 Keep 白名单中的接收者类型/包**。
+
+`tools/reflect-prune-link/keep_allowlist.txt` 由 **`tools/reflect-prune-allowlist-gen`** 生成，**只依赖本仓库**（不读取任何外部语料）。当前仓库内该文件共 **739 条 keep 规则**，与 `common/` 下 **15 条显式 `//yak:reflect-keep` + 6 条 `//yak:reflect-deny-pkg`** 指令一致（生成器会校验指令语法与唯一出处）：
+
+| 来源 | 内容 |
+| :--- | :--- |
+| Source 1 | `yaklang.New().GetFntable()` 的实时脚本 API 签名闭包（**四层有界自动发现**，见下节），并把脚本可见接口解析到仓库内具体实现（`types.Implements`） |
+| Source 2 | 与代码同址（co-located）的源码指令：`//yak:reflect-keep`、`//yak:reflect-keep <rule>`、`//yak:reflect-deny`、`//yak:reflect-deny-pkg [subtree]` |
+| Source 3 | GORM 模型 Hook 扫描（`BeforeSave`/`BeforeCreate`/`AfterSave`/`TableName`…，防止 `unreachable method called` 崩溃） |
+
+**`tools/` 中零业务/三方硬编码**：生成器不出现任何 yak 业务包名或第三方模块名。Source 1 的边界墙完全由通用规则 + 仓库内自声明构成：
+
+| 规则 | 匹配 | 行为 |
+| :--- | :--- | :--- |
+| 生成产物（硬阻断） | `*/parser`、`*/parser/*` | 永远阻断，第一手签名也不放行 |
+| Go internal 包（硬阻断） | `*/internal`、`*/internal/*` | 永远阻断 |
+| 仓库内自声明（硬阻断） | 包内 `//yak:reflect-deny-pkg`（精确包）/`//yak:reflect-deny-pkg subtree`（含子包） | 永远阻断；显式 `//yak:reflect-keep` 可覆盖 |
+| 第三方模块（软边界） | 首段含 `.` 且不属于本仓库 `go.mod` 模块的外部导入路径（Go 标准库首段无 `.`，`time`/`net/http` 等始终自动派生） | **签名可达**（`fromStructField == false`：仓库内/标准库签名直接点名，或另一三方类型的方法签名返回）→ 保留类型，并在同一 `-depth` 预算内展开其**自身方法签名**；**仅经结构体字段到达**（`fromStructField`）→ 阻断，除非该类型有显式 `//yak:reflect-keep` |
+| 外部结构体字段 | 外部 struct 的导出字段 | 永不爬取，避免 `*rod.Page`、`*grpc.ClientConn` 等三方句柄仅因字段出现而进入白名单 |
+| 外部接口实现 | 外部接口的具体实现 | 只展开接口契约的方法签名；**永不调用 `resolveInterface`**，绝不遍历第三方模块的实现 |
+
+#### Source 1 四层自动发现策略（Go 公共契约自动派生）
+
+生成器从全局表出发，按四层**有界**闭包自动发现脚本可见的 Go 公共契约，因此绝大多数「脚本会读到/调用」的类型不再需要手写 `//yak:reflect-keep`：
+
+| 层 | 规则 | 典型例子 |
+| :--- | :--- | :--- |
+| ① 函数签名 | 全局函数**没有 receiver**，`In(0)` 是真实参数（回调参数同样展开）；只有具体类型的方法值 `T.Method(i).Type` 才把 `In(0)` 当 receiver 跳过。返回值/参数按 `-depth` 限制跳数 | `func(cb func(*T))` 里的 `T` |
+| ② 接口契约 | `reflect` 报告的接口方法类型**没有 receiver**，`In(0)` 是真实参数；非平凡**仓库内**接口再解析具体实现（经结构体字段到达的接口只保留契约；**外部接口只展开契约方法签名，永不解析实现**） | `http.RoundTripper.RoundTrip(*http.Request)` |
+| ③ 导出结构体字段 | 闭包内（配置深度 `-depth` 内）**仓库内/Go 标准库** struct 的导出字段，字段类型深度 +1 并标记 `fromStructField`；字段层是有界的一跳读取（字段类型在配置深度之外即为终点） | `exec.Cmd.ProcessState` → `os.ProcessState`、`LowhttpResponse.TraceInfo`、`SnapshotResult.RefMap`、`RAGSystem.VectorStore` → `SQLiteVectorStoreHNSW` |
+| ④ 三方类型自身方法签名 | 当**仓库内/标准库**签名或另一三方类型的方法签名到达第三方类型时，保留该类型并在同一 `-depth` 预算内展开其**自身方法签名**（含外部接口契约）；外部 struct 的导出字段永不爬取 | `html.Node`、`ldap.Conn`、`excelize.File` → `excelize.Cols`、`regexp2.Regexp` → `regexp2.Match`、`ProtoReflect()` → `protoreflect.Value` |
+
+因此「第二跳」三方类型（如 `regexp2.Match` 来自 `regexp2.Regexp.FindNextMatch`、`excelize.Cols` 来自 `*excelize.File` 的方法、`protoreflect.Value` 来自 `ProtoReflect()`）现在会随其第一手类型的**自身方法签名**自动发现，无需再手写指令；剩余的手写指令只用于**包级反射桥**（`goja`、`gorm`、`pcapdb`）等无法由签名闭包表达的规则。
+
+
+### 与代码同址的指令（co-located declarations）
+
+所有业务/三方暴露都写在“拥有该暴露”的源码文件里（注释级，零运行时代码），改代码的人一眼就能看到。指令行是**纯机器语法**（类似 `//go:embed`），只允许下表列出的精确形式；人类可读的原因写在指令正上方的普通 `//` 注释里（中间不要插入空的 `//` 行）：
+
+| 指令 | 位置 | 含义 |
+| :--- | :--- | :--- |
+| `//yak:reflect-keep` | `type Foo` 声明上方 | 保留 `type:<当前包>.Foo` |
+| `//yak:reflect-keep type:<pkg>.<Type>` | 文件级 / 包注释 / 声明上方 | 保留一个精确的 linkfilter 规则；解析复用 `linkfilter.ParseKeepRule`，与 `keep_allowlist.txt` 语法 100% 一致，记录 `file:line` |
+| `//yak:reflect-keep pkg:<pkg>[/...]` | 文件级 / 包注释 / 声明上方 | 保留一个包（或子树）规则，语法同 `keep_allowlist.txt` |
+| `//yak:reflect-deny` | `type Foo` 声明上方 | 显式禁止该类型 |
+| `//yak:reflect-deny-pkg` | 包内任意 `.go` 文件（推荐稳定 `doc.go`，规则多时用零代码 `reflect_keep.go`） | 精确禁止本包被自动派生 |
+| `//yak:reflect-deny-pkg subtree` | 同上 | 禁止本包及所有子包被自动派生 |
+
+指令行出现内联原因（`# ...`、`-- ...`、`: ...`）、多余 token 或非法规则时，生成器会直接报 `file:line` 错误。
+
+显式 `//yak:reflect-keep` **始终优先于**边界墙与 `//yak:reflect-deny-pkg`。四层自动发现之后仍需要手写指令的只剩**包级反射桥**（`common/yak/yaklib/js.go` 的 `goja`、`common/schema/reflect_keep.go` 的 `gorm`、`common/pcapx/pcapdb/exports.go` 的 `pcapdb`）等无法由签名闭包表达的规则，以及少数**无法由签名到达的二次反射入口**（如 `common/bin-parser` 的 dissector `this`、`urfavecli` 的 help 模板、`reactloops`/`utils/cli`/`codecgrpc` 的按名反射）。当前全仓共 **15 条显式 `//yak:reflect-keep` + 6 条 `//yak:reflect-deny-pkg`**（`grep -rn 'yak:reflect-' common/ | wc -l # 21`）。
+
+#### 指令放置规则（export map 优先）
+
+指令必须与该暴露**同址**，并遵循固定的放置顺序（`grep -rn 'yak:reflect-' common/` 是唯一出处）：
+
+1. **包内已有 export map**（`var Exports` / `var ExcelExports` / `var LdapExports` …）→ 把指令放在**该 export map 的正上方**：人类可读的原因用普通 `//` 注释写在上方，纯指令行紧贴 export map 声明，**不要再新建 `reflect_keep.go`**（例如 `common/utils/yakgit/exports.go`、`common/utils/fileparser/excelparser/exports.go`）；
+2. **包内没有 export map**（纯模型/工具包，如 `common/utils/sysproc`、`common/schema`、`common/cybertunnel/tpb`）→ 使用零代码 `reflect_keep.go` 集中声明；
+3. 只保留**类型声明本身**（会随类型走）→ 直接写在 `type Foo` 声明上方（本 PR 后这类指令已全部由四层自动发现取代）。
+
+引擎内部包则在自身目录（`common/yak/ssa/doc.go`、`common/syntaxflow/sf/doc.go`、`common/yakgrpc/ypb/doc.go`、`common/yak/antlr4yak/doc.go`、`common/lowtun/netstack/gvisor/doc.go`、`common/yak/typescript/frontend/ast/doc.go`）声明 `//yak:reflect-deny-pkg`。
+
+```bash
+grep -rn 'yak:reflect-' common/ | wc -l   # 所有保留/拒绝决策的唯一出处
+```
+
+```bash
+# Pass 1：生成候选白名单
+go run ./tools/reflect-prune-allowlist-gen -out /tmp/keep-pass1.txt -verbose
+
+# 用候选白名单构建 Full + Slim 并输出 YAK_REFLECT_PRUNE_REPORT
+YAK_REFLECT_PRUNE_KEEP_FILE=/tmp/keep-pass1.txt YAK_REFLECT_PRUNE_REPORT=/tmp/pass1-full.json \
+  go build -trimpath -tags gzip_embed -ldflags "-s -w" \
+  -toolexec="/tmp/reflect-prune-link exec --link /tmp/yak-link --profile allowlist --strict-keep --" \
+  -o /tmp/yak-full common/yak/cmd/yak.go
+# （Slim 用 -tags "gzip_embed,irify_exclude"，同理产出 /tmp/pass1-slim.json）
+
+# Pass 2：删除在任一构建中 0 命中的规则（保留注释与分组）
+go run ./tools/reflect-prune-allowlist-gen \
+  -prune-with-report /tmp/pass1-full.json -prune-with-report /tmp/pass1-slim.json \
+  -out tools/reflect-prune-link/keep_allowlist.txt
+
+# 用最终白名单重新链接：Full 与 Slim 都必须 unreachable_keep_rules: []
+go build -trimpath -tags gzip_embed -ldflags "-s -w" \
+  -toolexec="/tmp/reflect-prune-link exec --link /tmp/yak-link --profile allowlist --strict-keep --" \
+  -o /tmp/yak-allowlist common/yak/cmd/yak.go
+```
+
+Pass 2 取**多个报告的命中数最小值**：同一份白名单同时嵌入 Full 与 Slim 时，规则必须在两个构建中都可达，否则 `--strict-keep` 会在其中一个构建失败。
+
+```bash
+# 1) 构建打过补丁的 linker（一次）
+reflect-prune-link prepare -o /tmp/yak-link
+
+# 2) 用内置固定白名单裁剪（零额外文件）
+go build -toolexec="/tmp/reflect-prune-link exec --link /tmp/yak-link --profile allowlist --strict-keep --" ...
+
+# 3) 换成任意生成器产出的白名单文件
+go build -toolexec="/tmp/reflect-prune-link exec --link /tmp/yak-link --profile allowlist --keep-file /path/to/generated-allowlist.txt --" ...
+
+# 查看/校验最终生效的白名单（规范化后的规则）
+reflect-prune-link allowlist                 # 内置 keep_allowlist.txt
+reflect-prune-link allowlist --keep-file F   # 外部文件
+```
+
+### 白名单文件格式（`keep_allowlist.txt`）
+
+按行解析，`#` 注释、空行忽略、自动 trim / 去重：
+
+| 规则 | 含义 |
+| :--- | :--- |
+| `type:<import/path>.<Type>` | 精确匹配接收者类型 `T` 与 `*T`（泛型实例 `T[...]` 也命中） |
+| `pkg:<import/path>` | 精确匹配该包（`ldr.SymPkg`） |
+| `pkg:<import/path>/...` | 匹配该包及其所有子包 |
+
+兼容写法：`<import/path>.<Type>`（首字母大写的 Type 视为类型规则）、`<pkg>.*`、`<pkg>/...`、以及用于显式保留的 `!` 前缀。
+
+### 可达性校验（`--strict-keep`）
+
+链接器在每个可达的「仅反射可见」方法上做一次 Keep 匹配，并在 `YAK_REFLECT_PRUNE_REPORT` 中输出：
+
+```json
+{
+  "mode": "allowlist",
+  "keep_rules": 506,
+  "strict_keep": true,
+  "total_pruned": 67310,
+  "kept_by_rule": { "pkg:github.com/yaklang/yaklang/common/yak/yaklib/...": 554, "type:...": 1 },
+  "unreachable_keep_rules": [],
+  "pruned_by_package": { "...": 7119 }
+}
+```
+
+规则命中数 `kept_by_rule[rule] == 0` 表示该条白名单**在本二进制中不可达或完全无用**（目标包/类型不可达，或它保护的方法本来就会被直接调用/接口调用保留）。`--strict-keep`（等价 `YAK_REFLECT_PRUNE_STRICT_KEEP=1`）会把任意一条 `0` 命中规则当作链接错误并逐条打印，因此白名单里永远不会存在“死条目”。
+
+> 注意：`--strict-keep` 以“本次链接的二进制”为准，因此给单个小包跑测试时大量白名单必然不可达；它只应用于 release 全量二进制。
+
+### 可插拔 Registry API
+
+白名单层是一组干净的 Go 类型/函数，方便替换任意生成器：
+
+```go
+type KeepRule struct { Kind KeepRuleKind; Package, Type string }
+type KeepRuleKind string // KeepRuleType / KeepRulePackage / KeepRulePackageSubtree
+
+ParseKeepAllowlist(raw string) ([]KeepRule, error)
+ParseKeepRule(entry string) (KeepRule, error)
+FormatKeepAllowlist(rules []KeepRule) string
+LoadKeepAllowlist(path string) ([]KeepRule, error)   // 外部生成器
+DefaultKeepAllowlist() ([]KeepRule, error)           // //go:embed keep_allowlist.txt
+FilterReachableKeepRules(rules []KeepRule, keptByRule map[string]int) (reachable, unreachable []KeepRule)
+```
+
+实现位于 `tools/reflect-prune-link/linkfilter`，同一份源码（`LINKER_INJECT_*` 标记区间）通过 `go:embed` 注入到 `cmd/link/internal/ld/deadcode.go`，并有单测保证 wrapper 与 linker 的解析/匹配/报告完全一致。缓存身份（`link -V=full`）同时 hash 白名单规则与文件内容，改动白名单一定会触发重新链接。
+
+### 本地实测（`linux/amd64`，`gzip_embed`，`-trimpath -ldflags "-s -w"`）
+
+| 构建 | 裁剪方法数 | 原始体积 (B) | 原始体积 (MiB) | `gzip -9` (B) | `gzip -9` (MiB) |
+| :--- | ---: | ---: | ---: | ---: | ---: |
+| `yak-stock`（不裁剪） | 0 | 245,272,976 | 233.91 | 88,113,428 | 84.03 |
+| `yak-tier2` | 29,181 | 234,250,352 | 223.40 | 86,597,090 | 82.59 |
+| **`yak-allowlist`（506 条生成式 Keep，`--strict-keep`）** | **67,310** | **214,880,720** | **204.93** | **82,083,340** | **78.28** |
+| `yak-stock-slim` | 0 | 185,768,880 | 177.16 | 75,341,276 | 71.85 |
+| `yak-tier2-slim` | 2,780 | 184,784,208 | 176.22 | 75,192,895 | 71.71 |
+| **`yak-allowlist-slim`（`--strict-keep`）** | **36,403** | **168,075,632** | **160.29** | **71,066,223** | **67.77** |
+
+> 本工作区（无 `gzip_embed` 资源包，`-trimpath -ldflags "-s -w"`）用 **727 条 Keep（外部方法签名展开策略）**复测：Full **223,400,528 B（213.04 MiB，裁剪 65,095 个方法）**，Slim **172,073,424 B（164.08 MiB，裁剪 34,142 个方法）**；相对 718 条基线（本环境复现 Full 223,384,144 B / Slim 172,057,040 B）分别仅 **+16,384 B（+0.02 MiB）**，两次 `--strict-keep` 均为 `unreachable_keep_rules: []`，且 506/506 与 718/718 既有规则 100% 仍被覆盖。相比 718 条只新增 9 条第二跳三方/跨模块类型（`archive/zip.File`/`FileHeader`、`go-git plumbing.ReferenceName`/`ReferenceType`、`gopacket.Endpoint`/`EndpointType`/`Flow`/`LayerType`、`javajive/classparser.ConstantUtf8Info`）。当前 `keep_allowlist.txt` 共 **739 条**（含 1ae9906 补入的二次反射入口与 15 条显式指令）。
+
+相对 `stock`：Full **-28.98 MiB (-12.4%)**，Slim **-17.62 MiB (-9.9%)**；相对 `tier2`：Full **-18.93 MiB**，Slim **-16.49 MiB**。两次 release 链接的 `unreachable_keep_rules` 均为 `[]`。
+
+> 生成式白名单修复了旧 23 条包级白名单的“保实现、丢脚本 API”问题：117/117 `MustPass` 脚本通过（旧白名单 87/117），117 个官方脚本 + 1,068 个社区插件语料中的方法调用对白名单 100% 可达（仅剩 VM 内建/未导出/接口静态类型等非 Go 方法误报）。
+
+### 运行时优雅降级（`common/utils/reflect_safe.go`）
+
+被裁掉的方法在运行时有两种失败形态，`SafeReflectMethod` 都做了无 panic 处理：
+
+1. 方法类型元数据（`Mtyp`）被删除：`reflect.Type.Method(i)` 在 `internal/abi.(*FuncType).NumIn` 空指针 panic —— recover 后返回 `(reflect.Method{}, false)`；
+2. 方法类型元数据仍在（签名与其他保留方法共享），但函数体被链接器重定向到 `runtime.unreachableMethod`：调用会触发**不可 recover** 的 `fatal error: unreachable method called` —— 通过 `runtime.FuncForPC(pc).Name() == "runtime.unreachableMethod"` 识别并返回 `false`。
+
+所有 `typ.Method(i)` / `MethodByName` 枚举点（`yakvm` 原生方法缓存、`document.go`、`yakdocument/dumper.go`、`ssa/extern_instance.go`、`antlr4yak`/`antlr4Lua` 运算符、`yaklib number`、`utils/cli`、`codecgrpc`）都改用该助手；字段访问、直接调用、接口分发保持原样。
+
+### 文档/补全同源白名单对齐（`doc.gob.zst`）
+
+`doc.gob.zst`（Yakit IDE 自动补全、`yakdoc` 帮助、AI `loop_yaklangcode` 库选择）由 stock 工具链生成，若不按同一份 `keep_allowlist.txt` 过滤，就会为被裁掉的内部类型（如 `*ssa.Program.GetFunction`、`rod` 内部实现）生成补全，运行时直接 `no such field or method`。
+
+对齐点（单一实现，零重复）：
+
+```go
+// tools/reflect-prune-link/linkfilter/reflect.go
+NewReflectAllowlist(rules []KeepRule) *ReflectAllowlist
+LoadReflectAllowlist(path string) (*ReflectAllowlist, error)
+(*ReflectAllowlist).AllowsReflectType(typ reflect.Type) bool   // T/*T/generic，与 linker 同语义
+(*ReflectAllowlist).AllowsPackage(pkgPath string) bool
+(*ReflectAllowlist).MatchedRule(typ reflect.Type) (KeepRule, bool)
+
+// common/yak/document.go
+DocumentHelperOptions{ReflectAllowlist *linkfilter.ReflectAllowlist}
+DocumentHelperWithOptions(funcMap, opts) / EngineToDocumentHelperWithOptions(engine, opts)
+DocumentHelperWithAllowlist(funcMap, rules) / EngineToDocumentHelperWithAllowlist(engine, rules)
+DocumentHelperWithVerboseInfo / EngineToDocumentHelperWithVerboseInfo  // 环境变量 YAK_DOC_REFLECT_ALLOWLIST 生效
+```
+
+过滤语义（与被裁二进制严格一致）：
+
+- 白名单内类型：方法、声明、文档、VSCode 片段 **100% 保留**；
+- 非白名单具体类型：**0 个方法**入库，且不再递归其方法签名（否则会把更多内部类型拉进来）；
+- 导出结构体字段：**全部保留**（`allowlist` 裁剪后字段访问仍可用）；
+- 接口方法：**永远保留**（Go linker 从不裁接口方法）；
+- 包级库函数（`ssa.Parse`、`str.ToUpper`、`http.Get`）：**永远保留**（直接 func 值，非反射可达）。
+
+生成入口：`generate_doc.go` / `generate_web_doc.go` 支持 `-reflect-allowlist <path>`（默认取 `YAK_DOC_REFLECT_ALLOWLIST`）；`generate_doc.sh` 与 `.github/workflows/{reuse-build,exp-cross-build}.yml` 在 `REFLECT_PRUNE_PROFILE=allowlist`（或 `YAK_REFLECT_PRUNE_KEEP_FILE` 已设置）时自动传入，`tier2`/`off` 流水线保持字节不变。
+
+实测（`linux/amd64`，同一 commit 生成两次）：
+
+| 产物 | `.gob.zst` | 解压 `.gob` | 结构体方法 |
+| :--- | ---: | ---: | ---: |
+| 不裁剪 | 1,487,016 B | 11,785,572 B | 21,425 |
+| `-reflect-allowlist keep_allowlist.txt` | **1,139,204 B (-23.39%)** | **9,033,249 B (-23.35%)** | **9,932 (-53.64%)** |
+
+其中 `*ssa.Program` 136 → 0、`*ssa.Function` 121 → 0、`*rod.Page` 149 → 0、`*yakvm.VirtualMachine` 30 → 0，而 `*ssaapi.Program` 75 → 75、`*mutate.FuzzHTTPRequest` 83 → 83、`*browser.BrowserInstance` 10 → 10、`time.Time` 45 → 45、库函数 3,095 → 3,095 全部保留。回归锚点：`common/yak/document_allowlist_test.go`、`tools/reflect-prune-link/linkfilter/linkfilter_test.go`。
+
+---
+
 ## 3. 方法级进一步缩减空间（同一 `main` 基线实测全景）
 
 > 本节表格是**历史档位**（`main` 提交、`darwin/arm64`、`gzip_embed`）的精确字节数，用于容量规划；

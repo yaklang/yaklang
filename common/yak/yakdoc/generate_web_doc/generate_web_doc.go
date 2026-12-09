@@ -16,7 +16,31 @@ import (
 	"github.com/yaklang/yaklang/common/yak/yakdoc/overviewutil"
 	"github.com/yaklang/yaklang/common/yak/yakdoc/webdoc"
 	"github.com/yaklang/yaklang/common/yak/yaklang"
+	"github.com/yaklang/yaklang/tools/reflect-prune-link/linkfilter"
 )
+
+// docHelperOptions 是本进程全局的文档生成选项。由 main 解析 -reflect-allowlist 后写入,
+// CheckDocCodeBlockMatched 与主流程共用, 保证同一次生成里过滤口径完全一致。
+// 关键词: reflect allowlist, 文档过滤口径一致
+var docHelperOptions yak.DocumentHelperOptions
+
+// resolveDocumentHelperOptions 在环境变量默认值之上应用显式 -reflect-allowlist。
+// 未指定时保持 stock/unpruned 行为(tier2/off 流水线字节不变)。
+func resolveDocumentHelperOptions(reflectAllowlistPath string) yak.DocumentHelperOptions {
+	opts := yak.DefaultDocumentHelperOptions()
+	path := strings.TrimSpace(reflectAllowlistPath)
+	if path == "" {
+		return opts
+	}
+	allowlist, err := linkfilter.LoadReflectAllowlist(path)
+	if err != nil {
+		log.Errorf("failed to load -reflect-allowlist %q: %v", path, err)
+		return opts
+	}
+	opts.ReflectAllowlist = allowlist
+	log.Infof("reflect allowlist active: %d keep rules from %s", allowlist.Len(), path)
+	return opts
+}
 
 // aiOverviewFallback 在未提供 overviews 目录或缺失 ai.md 时，作为 ai 库 MDX 的兜底描述。
 const aiOverviewFallback = "AI 模块提供了与多种大语言模型集成的能力，支持 OpenAI、ChatGLM、Moonshot 等主流 AI 服务。通过统一的接口调用不同的 AI 服务，支持对话、函数调用、流式输出等功能。"
@@ -35,7 +59,7 @@ func loadOverviews(dir string) map[string]string {
 
 // CheckDocCodeBlockMatched 校验所有导出注释里的 ``` 围栏成对，不成对则 panic(早失败)。
 func CheckDocCodeBlockMatched() {
-	helper := yak.EngineToDocumentHelperWithVerboseInfo(yaklang.New())
+	helper := yak.EngineToDocumentHelperWithOptions(yaklang.New(), docHelperOptions)
 	checkDocCodeBlockMatched(helper)
 }
 
@@ -111,7 +135,13 @@ func main() {
 	flag.BoolVar(&strict, "strict", false, "exit non-zero if any doc coverage gap is found (local use only, never enable in CI)")
 	flag.StringVar(&coverageReport, "coverage-report", "", "write a markdown coverage baseline to this path (must be outside docs/api so it is not synced)")
 	flag.StringVar(&overviewsDir, "overviews", defaultOverviews, "directory of per-library module overview markdown files (<lib>.md), injected after the H1")
+	reflectAllowlistPath := flag.String("reflect-allowlist", os.Getenv(yak.ReflectAllowlistEnvVar),
+		"keep allowlist file (tools/reflect-prune-link/keep_allowlist.txt format); filters reflect-pruned methods out of the generated Web docs")
 	flag.Parse()
+
+	// Same-source allowlist filtering: keeps Web docs aligned with the shipped
+	// `reflect-prune-link --profile allowlist` binary. Unset means no filtering.
+	docHelperOptions = resolveDocumentHelperOptions(*reflectAllowlistPath)
 
 	args := flag.Args()
 	if len(args) < 1 {
@@ -133,7 +163,7 @@ func main() {
 	// 需要生成 MDX 的库(含 Tabs)。其描述优先取自 overviews/<lib>.md，缺失则用兜底文案。
 	mdxLibs := map[string]bool{"ai": true}
 
-	helper := yak.EngineToDocumentHelperWithVerboseInfo(yaklang.New())
+	helper := yak.EngineToDocumentHelperWithOptions(yaklang.New(), docHelperOptions)
 	for _, lib := range helper.Libs {
 		if mdxLibs[lib.Name] {
 			// front matter description 只取首段短文案，避免整篇 overview 正文

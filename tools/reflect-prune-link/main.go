@@ -12,6 +12,9 @@
 //
 //	# 2. Pass as -toolexec to `go build`:
 //	go build -toolexec="/tmp/reflect-prune-link exec --link /tmp/yak-link --profile tier2 --" ...
+//
+//	# 3. Maximum-size-reduction mode (default-prune-all + fixed keep allowlist):
+//	go build -toolexec="/tmp/reflect-prune-link exec --link /tmp/yak-link --profile allowlist --strict-keep --" ...
 
 package main
 
@@ -62,6 +65,15 @@ func main() {
 				fmt.Printf("  %s\n", p)
 			}
 		}
+		rules, err := DefaultKeepAllowlist()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "reflect-prune-link profiles: %v\n", err)
+			os.Exit(1)
+		}
+		fmt.Printf("allowlist (%d keep rules):\n", len(rules))
+		for _, rule := range rules {
+			fmt.Printf("  %s\n", rule)
+		}
 	default:
 		usage()
 		os.Exit(2)
@@ -71,13 +83,13 @@ func main() {
 func usage() {
 	fmt.Fprintln(os.Stderr, "usage:")
 	fmt.Fprintln(os.Stderr, "  reflect-prune-link prepare -o <patched-link-path>")
-	fmt.Fprintln(os.Stderr, "  reflect-prune-link exec --link <patched-link-path> [--profile tier2] [--keep-file <keep-allowlist>] [--strict-keep] [--verbose] -- <tool> <args...>")
+	fmt.Fprintln(os.Stderr, "  reflect-prune-link exec --link <patched-link-path> [--profile tier2|allowlist] [--keep-file <allowlist>] [--strict-keep] [--verbose] -- <tool> <args...>")
 	fmt.Fprintln(os.Stderr, "  reflect-prune-link patterns [--profile tier2]")
-	fmt.Fprintln(os.Stderr, "  reflect-prune-link allowlist --keep-file <keep-allowlist>   print canonical keep rules")
+	fmt.Fprintln(os.Stderr, "  reflect-prune-link allowlist [--keep-file <allowlist>]   print canonical keep rules (default: embedded keep_allowlist.txt)")
 	fmt.Fprintln(os.Stderr, "  reflect-prune-link profiles")
 	fmt.Fprintln(os.Stderr, "env:")
 	fmt.Fprintln(os.Stderr, "  YAK_REFLECT_PRUNE_EXCLUDE / YAK_REFLECT_PRUNE_EXCLUDE_FILE  explicit prune patterns (overrides --profile)")
-	fmt.Fprintln(os.Stderr, "  YAK_REFLECT_PRUNE_KEEP_RULES / YAK_REFLECT_PRUNE_KEEP_FILE    keep allowlist rules (enables keep-allowlist mode)")
+	fmt.Fprintln(os.Stderr, "  YAK_REFLECT_PRUNE_KEEP_RULES / YAK_REFLECT_PRUNE_KEEP_FILE    keep allowlist rules (enables allowlist mode)")
 	fmt.Fprintln(os.Stderr, "  YAK_REFLECT_PRUNE_STRICT_KEEP=1                              fail the link if a keep rule matches 0 reachable methods")
 	fmt.Fprintln(os.Stderr, "  YAK_REFLECT_PRUNE_VERBOSE=1                                  print per-package/per-rule pruned method counts to stderr")
 	fmt.Fprintln(os.Stderr, "  YAK_REFLECT_PRUNE_REPORT=<path>                              write pruned_by_package + kept_by_rule JSON summary")
@@ -86,7 +98,7 @@ func usage() {
 
 func runPatterns(args []string) error {
 	fs := flag.NewFlagSet("patterns", flag.ContinueOnError)
-	profile := fs.String("profile", "tier2", "built-in reflect-prune profile (off, tier1, tier2)")
+	profile := fs.String("profile", "tier2", "built-in reflect-prune profile (off, tier1, tier2; allowlist is keep-rule based)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
@@ -98,22 +110,28 @@ func runPatterns(args []string) error {
 	return nil
 }
 
-// runAllowlist prints the canonical keep rules of an external --keep-file so
-// allowlist generators and CI can inspect exactly what the linker will keep.
+// runAllowlist prints the canonical keep rules of the embedded allowlist (or of
+// an external --keep-file), so generators and CI can inspect exactly what the
+// linker will keep.
 func runAllowlist(args []string) error {
 	fs := flag.NewFlagSet("allowlist", flag.ContinueOnError)
-	keepFile := fs.String("keep-file", "", "keep allowlist file to canonicalise (required)")
+	keepFile := fs.String("keep-file", "", "keep allowlist file (default: embedded keep_allowlist.txt)")
 	if err := fs.Parse(args); err != nil {
 		return err
 	}
-	if strings.TrimSpace(*keepFile) == "" {
-		return errors.New("--keep-file <keep-allowlist> is required")
+	var (
+		rules []KeepRule
+		err   error
+	)
+	if strings.TrimSpace(*keepFile) != "" {
+		rules, err = LoadKeepAllowlist(*keepFile)
+	} else {
+		rules, err = DefaultKeepAllowlist()
 	}
-	rules, err := linkfilter.LoadKeepAllowlist(*keepFile)
 	if err != nil {
 		return err
 	}
-	fmt.Print(linkfilter.FormatKeepAllowlist(rules))
+	fmt.Print(FormatKeepAllowlist(rules))
 	return nil
 }
 
@@ -236,8 +254,9 @@ func (s linkFilterSettings) active() bool {
 //  1. YAK_REFLECT_PRUNE_KEEP_RULES / YAK_REFLECT_PRUNE_KEEP_FILE (keep allowlist)
 //  2. --keep-file <path> (keep allowlist, used when the environment is unset;
 //     validated and canonicalised here)
-//  3. YAK_REFLECT_PRUNE_EXCLUDE / _FILE (explicit prune patterns)
-//  4. --profile <tier1|tier2|off> (built-in prune patterns)
+//  3. --profile allowlist (embedded keep_allowlist.txt)
+//  4. YAK_REFLECT_PRUNE_EXCLUDE / _FILE (explicit prune patterns)
+//  5. --profile <tier1|tier2|off> (built-in prune patterns)
 func resolveLinkFilter(profile, keepFileFlag string) (linkFilterSettings, error) {
 	var s linkFilterSettings
 	s.patterns = strings.TrimSpace(os.Getenv("YAK_REFLECT_PRUNE_EXCLUDE"))
@@ -274,6 +293,16 @@ func resolveLinkFilter(profile, keepFileFlag string) (linkFilterSettings, error)
 		return s, nil
 	}
 
+	if strings.EqualFold(strings.TrimSpace(profile), "allowlist") {
+		rules, err := DefaultKeepAllowlist()
+		if err != nil {
+			return s, err
+		}
+		s.keepRules = FormatKeepAllowlist(rules)
+		s.allowlist = true
+		return s, nil
+	}
+
 	if s.patterns != "" || s.filterFile != "" {
 		return s, nil
 	}
@@ -289,8 +318,8 @@ func runExec(args []string) int {
 	// Parse wrapper flags up to "--" (or first non-flag argument).
 	fs := flag.NewFlagSet("exec", flag.ContinueOnError)
 	linkPath := fs.String("link", "", "path to the patched Go linker binary")
-	profile := fs.String("profile", "tier2", "built-in reflect-prune profile (off, tier1, tier2)")
-	keepFile := fs.String("keep-file", "", "keep allowlist file (enables keep-allowlist mode; overrides --profile)")
+	profile := fs.String("profile", "tier2", "built-in reflect-prune profile (off, tier1, tier2, allowlist)")
+	keepFile := fs.String("keep-file", "", "keep allowlist file (enables allowlist mode; overrides --profile)")
 	strictKeep := fs.Bool("strict-keep", false, "fail the link if any keep allowlist rule matches 0 reachable methods")
 	verbose := fs.Bool("verbose", false, "print pruned method summary to stderr")
 	if err := fs.Parse(args); err != nil {

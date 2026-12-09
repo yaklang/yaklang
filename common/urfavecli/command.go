@@ -8,6 +8,11 @@ import (
 )
 
 // Command is a subcommand for a cli.App.
+//
+// The built-in help templates render a Command through text/template
+// (Names/VisibleFlags/...), which resolves the methods by name via reflection.
+//
+//yak:reflect-keep
 type Command struct {
 	// The name of the command
 	Name string

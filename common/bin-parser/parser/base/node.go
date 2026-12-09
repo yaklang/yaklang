@@ -33,6 +33,11 @@ const (
 	CtxInputConfig = "__bin_parser_input_config"
 )
 
+// NodeValue is the decoded value a dissector script receives from
+// ProcessSubNode/getNodeResult; scripts read Value and call Child/Children on
+// it through the Yak VM's native-struct reflection.
+//
+//yak:reflect-keep
 type NodeValue struct {
 	Origin    *Node
 	Name      string
@@ -67,6 +72,11 @@ func (n *NodeValue) Children() []*NodeValue {
 	return nil
 }
 
+// BaseKV is the key/value store embedded by Config and NodeContext. Scripts
+// reach it as `node.Cfg.GetItem(...)` from embedded dissector operators, so its
+// exported methods are reflectively dispatched by the Yak VM.
+//
+//yak:reflect-keep
 type BaseKV struct {
 	data *configStore
 }
@@ -131,6 +141,10 @@ func (c *BaseKV) GetBool(k string) bool {
 	return false
 }
 
+// Config is the per-node configuration handed to dissector operators and
+// exposed to scripts as `node.Cfg`; its method set is read reflectively.
+//
+//yak:reflect-keep
 type Config struct {
 	BaseKV
 }
@@ -169,10 +183,18 @@ func NewConfig(config *Config) *Config {
 	return NewConfigWithItems(config)
 }
 
+// NodeContext is the per-node context exposed to dissector scripts as
+// `node.Ctx`; its promoted key/value methods are resolved reflectively.
+//
+//yak:reflect-keep
 type NodeContext struct {
 	BaseKV
 }
 
+// Node is the parse-tree node behind operatorNode and the Origin of every
+// NodeValue, so dissector scripts reach its exported methods reflectively.
+//
+//yak:reflect-keep
 type Node struct {
 	Name     string
 	Origin   any

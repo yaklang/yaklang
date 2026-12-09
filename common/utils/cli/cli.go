@@ -20,6 +20,12 @@ import (
 	"github.com/yaklang/yaklang/common/utils"
 )
 
+// CliApp is the per-invocation command-line parameter registry. AI plugins and
+// codec flows build a fresh app from their invocation parameters and the Yak VM
+// resolves the `cli.*` namespace by reflecting over every method of this type
+// (GetCliExportMapByCliApp); a pruned method silently drops that parameter.
+//
+//yak:reflect-keep
 type CliApp struct {
 	appName      string
 	document     string

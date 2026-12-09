@@ -438,6 +438,76 @@ func TestLinkFilterCacheIdentity(t *testing.T) {
 	if probe("--profile", "tier2") == probe("--profile", "tier1") {
 		t.Fatal("tier1 and tier2 must not share a link cache identity")
 	}
+	if probe("--profile", "allowlist") == probe("--profile", "tier2") {
+		t.Fatal("the allowlist profile must not share the tier2 link cache identity")
+	}
+	if probe("--profile", "allowlist") == probe("--keep-file", keepA) {
+		t.Fatal("the allowlist profile must not share a cache identity with a bare --keep-file")
+	}
+}
+
+// TestAllowlistProfileUsesEmbeddedKeepAllowlist anchors the experimental
+// default-prune-all profile on top of Tier C: `--profile allowlist` must resolve
+// to the embedded keep_allowlist.txt rules (never to a pattern blacklist), while
+// the tier1/tier2 pattern profiles stay untouched.
+func TestAllowlistProfileUsesEmbeddedKeepAllowlist(t *testing.T) {
+	for _, key := range []string{
+		"YAK_REFLECT_PRUNE_KEEP_RULES",
+		"YAK_REFLECT_PRUNE_KEEP_FILE",
+		"YAK_REFLECT_PRUNE_EXCLUDE",
+		"YAK_REFLECT_PRUNE_EXCLUDE_FILE",
+	} {
+		t.Setenv(key, "")
+	}
+
+	rules, err := DefaultKeepAllowlist()
+	if err != nil {
+		t.Fatalf("embedded keep allowlist: %v", err)
+	}
+	if len(rules) == 0 {
+		t.Fatal("embedded keep_allowlist.txt contains no rules")
+	}
+	if got := FormatKeepAllowlist(rules); got != FormatKeepAllowlist(mustParseKeepAllowlist(t, got)) {
+		t.Fatal("embedded keep allowlist is not canonical")
+	}
+
+	s, err := resolveLinkFilter(" AllowList ", "")
+	if err != nil {
+		t.Fatalf("resolve allowlist profile: %v", err)
+	}
+	if !s.allowlist {
+		t.Fatal("--profile allowlist must enable default-prune-all + keep allowlist mode")
+	}
+	if s.patterns != "" || s.filterFile != "" {
+		t.Fatalf("--profile allowlist must not fall back to prune patterns, got %q", s.patterns)
+	}
+	if want := FormatKeepAllowlist(rules); s.keepRules != want {
+		t.Fatal("--profile allowlist must use the embedded keep_allowlist.txt rules")
+	}
+
+	// Tier C must not regress: tier1/tier2 stay pattern based, allowlist is not
+	// a pattern profile.
+	for _, profile := range []string{"tier1", "tier2"} {
+		ts, err := resolveLinkFilter(profile, "")
+		if err != nil {
+			t.Fatalf("resolve %s: %v", profile, err)
+		}
+		if ts.allowlist || ts.keepRules != "" || ts.patterns == "" {
+			t.Fatalf("%s must stay a pattern-based prune profile: %+v", profile, ts)
+		}
+	}
+	if _, err := ResolveProfilePatterns("allowlist"); err == nil {
+		t.Fatal("ResolveProfilePatterns must reject the allowlist profile: it is keep-rule based")
+	}
+}
+
+func mustParseKeepAllowlist(t *testing.T, raw string) []KeepRule {
+	t.Helper()
+	rules, err := ParseKeepAllowlist(raw)
+	if err != nil {
+		t.Fatalf("parse keep allowlist: %v", err)
+	}
+	return rules
 }
 
 func TestEndToEndReflectPrune(t *testing.T) {

@@ -22,6 +22,10 @@ import (
 //     ssa package (SymPkg ".../ssa") but not ".../ssa/ssadb" or
 //     ".../ssaapi".
 //
+// The experimental "allowlist" profile is the opposite of these blacklists: it
+// prunes every reflect-only exported method and keeps only the receiver types /
+// packages registered in keep_allowlist.txt (see allowlist.go).
+//
 // Safety invariants:
 //   - NEVER include Yak script runtime / stdlib packages (yaklib, ssaapi,
 //     schema, goja.Runtime, net/http, ...) that scripts reflect over.
@@ -97,14 +101,22 @@ var DefaultProfiles = map[string][]string{
 
 // ResolveProfilePatterns returns the comma-separated pattern string for a
 // named profile. "off" or "" returns empty string (no pruning).
+//
+// The "allowlist" profile is not pattern based: it prunes ALL reflect-only
+// exported methods except those registered in keep_allowlist.txt.
+// `reflect-prune-link exec --profile allowlist` and the `allowlist` subcommand
+// handle it directly.
 func ResolveProfilePatterns(profile string) (string, error) {
 	p := strings.TrimSpace(strings.ToLower(profile))
 	if p == "" || p == "off" || p == "none" {
 		return "", nil
 	}
+	if p == "allowlist" {
+		return "", fmt.Errorf("profile %q is allowlist-based, not pattern-based; use `exec --profile allowlist` or the `allowlist` subcommand", profile)
+	}
 	patterns, ok := DefaultProfiles[p]
 	if !ok {
-		return "", fmt.Errorf("unknown reflect-prune profile %q (supported: off, tier1, tier2)", profile)
+		return "", fmt.Errorf("unknown reflect-prune profile %q (supported: off, tier1, tier2, allowlist)", profile)
 	}
 	return strings.Join(patterns, ","), nil
 }
