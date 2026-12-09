@@ -138,3 +138,44 @@ func ValidateLanguage(language string) (Language, error) {
 	}
 	return "", errors.Errorf("unsupported language: %s", language)
 }
+
+// sourceOnlyRuleLanguages names the rule-metadata languages that have no SSA
+// frontend. A source-mode rule may declare one because that value only selects
+// the files to scan and never reaches a compile frontend. They stay outside
+// ValidateLanguage on purpose: a scan config or a non-source rule must not ask
+// the engine to compile them.
+var sourceOnlyRuleLanguages = map[Language]struct{}{
+	"dockerfile": {},
+	"kubernetes": {},
+	"ruby":       {},
+	"solidity":   {},
+	"swift":      {},
+	"terraform":  {},
+}
+
+// IsSourceOnlyLanguage reports whether the value is a source-only rule language
+// accepted on source-mode rules in addition to the compile languages.
+func IsSourceOnlyLanguage(language Language) bool {
+	normalized := Language(strings.TrimSpace(strings.ToLower(string(language))))
+	_, ok := sourceOnlyRuleLanguages[normalized]
+	return ok
+}
+
+// ValidateRuleLanguage resolves the language metadata of a rule. It is the
+// rule counterpart of ValidateLanguage: a source-mode rule may carry a
+// source-only language, while every other case keeps the compile-language
+// contract. Callers must pass whether the rule runs in source mode; the parsed
+// mode or the snapshot tag is the authority, not the language value itself.
+func ValidateRuleLanguage(language string, sourceMode bool) (Language, error) {
+	normalized := strings.TrimSpace(strings.ToLower(language))
+	if normalized == "" {
+		return "", nil
+	}
+	if validated, err := ValidateLanguage(normalized); err == nil {
+		return validated, nil
+	}
+	if sourceMode && IsSourceOnlyLanguage(Language(normalized)) {
+		return Language(normalized), nil
+	}
+	return "", errors.Errorf("unsupported language: %s", language)
+}
