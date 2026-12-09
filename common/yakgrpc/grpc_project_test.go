@@ -2,6 +2,7 @@ package yakgrpc
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"io"
 	"os"
@@ -442,6 +443,13 @@ func TestServer_SaveTemporaryProjectAsProject(t *testing.T) {
 		ProjectName: "saved-" + uuid.NewString(),
 	})
 	require.Error(t, err)
+	_, err = client.SaveTemporaryProjectAsProject(ctx, &ypb.SaveTemporaryProjectAsProjectRequest{
+		Type:        yakit.TypeProject,
+		Id:          -1,
+		ProjectName: "saved-" + uuid.NewString(),
+	})
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "temporary project")
 
 	newName := "saved-" + uuid.NewString()
 	saved, err := client.SaveTemporaryProjectAsProject(ctx, &ypb.SaveTemporaryProjectAsProjectRequest{
@@ -477,6 +485,50 @@ func TestServer_SaveTemporaryProjectAsProject(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, "copied", marker)
 
+	// 另存到子目录时，FolderID / ChildFolderID 必须落到新记录上
+	folder, err := client.NewProject(ctx, &ypb.NewProjectRequest{
+		ProjectName: "folder-" + uuid.NewString(),
+		Type:        yakit.TypeFile,
+	})
+	require.NoError(t, err)
+	childFolder, err := client.NewProject(ctx, &ypb.NewProjectRequest{
+		ProjectName:   "child-folder-" + uuid.NewString(),
+		Type:          yakit.TypeFile,
+		FolderId:      folder.GetId(),
+		ChildFolderId: 0,
+	})
+	require.NoError(t, err)
+
+	subName := "saved-sub-" + uuid.NewString()
+	subSaved, err := client.SaveTemporaryProjectAsProject(ctx, &ypb.SaveTemporaryProjectAsProjectRequest{
+		Type:          yakit.TypeProject,
+		Id:            temp.GetId(),
+		ProjectName:   subName,
+		Description:   "saved in sub folder",
+		FolderId:      folder.GetId(),
+		ChildFolderId: childFolder.GetId(),
+	})
+	require.NoError(t, err)
+	defer func() {
+		_, _ = client.DeleteProject(ctx, &ypb.DeleteProjectRequest{
+			Id:            subSaved.GetId(),
+			IsDeleteLocal: true,
+			Type:          yakit.TypeProject,
+		})
+	}()
+	require.Equal(t, folder.GetId(), subSaved.GetFolderId())
+	require.Equal(t, childFolder.GetId(), subSaved.GetChildFolderId())
+	subDetail, err := client.QueryProjectDetail(ctx, &ypb.QueryProjectDetailRequest{Id: subSaved.GetId()})
+	require.NoError(t, err)
+	require.Equal(t, subName, subDetail.GetProjectName())
+	require.Equal(t, folder.GetId(), subDetail.GetFolderId())
+	require.Equal(t, childFolder.GetId(), subDetail.GetChildFolderId())
+	require.Equal(t, folder.GetProjectName(), subDetail.GetFolderName())
+	require.Equal(t, childFolder.GetProjectName(), subDetail.GetChildFolderName())
+	subMarker, err := readSaveAsMarker(subSaved.GetDatabasePath())
+	require.NoError(t, err)
+	require.Equal(t, "copied", subMarker)
+
 	// 模拟旧版桌面退出时的临时项目清理：按缓存的临时项目 ID 调通用删除。
 	// 它只能删除临时项目，不能误删刚另存出来的正式项目。
 	_, err = client.DeleteProject(ctx, &ypb.DeleteProjectRequest{
@@ -493,6 +545,73 @@ func TestServer_SaveTemporaryProjectAsProject(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, newName, detail.GetProjectName())
 	require.True(t, utils.FileExists(saved.GetDatabasePath()))
+}
+
+func TestServer_SaveTemporaryProjectAsProject_ActiveWAL(t *testing.T) {
+	t.Setenv("YAKIT_HOME", t.TempDir())
+	client, err := NewLocalClientWithTempDatabase(t)
+	require.NoError(t, err)
+	ctx := context.Background()
+
+	_, err = client.NewProject(ctx, &ypb.NewProjectRequest{
+		ProjectName: yakit.TEMPORARY_PROJECT_NAME,
+		Type:        yakit.TypeProject,
+	})
+	require.NoError(t, err)
+	temp, err := client.GetTemporaryProjectEx(ctx, &ypb.GetTemporaryProjectExRequest{Type: yakit.TypeProject})
+	require.NoError(t, err)
+
+	tempPath := temp.GetDatabasePath()
+	require.True(t, utils.FileExists(tempPath))
+	srcDB, err := sql.Open(consts.SQLite, tempPath+"?_busy_timeout=10000")
+	require.NoError(t, err)
+	defer srcDB.Close()
+	srcDB.SetMaxOpenConns(1)
+
+	_, err = srcDB.Exec("PRAGMA journal_mode=WAL")
+	require.NoError(t, err)
+	_, err = srcDB.Exec("PRAGMA wal_autocheckpoint=0")
+	require.NoError(t, err)
+	_, err = srcDB.Exec("CREATE TABLE IF NOT EXISTS save_as_marker (value TEXT)")
+	require.NoError(t, err)
+	_, err = srcDB.Exec("INSERT INTO save_as_marker(value) VALUES (?)", "latest-wal")
+	require.NoError(t, err)
+	require.True(t, utils.FileExists(tempPath+"-wal"), "expected uncheckpointed WAL to exist")
+
+	newName := "saved-wal-" + uuid.NewString()
+	saved, err := client.SaveTemporaryProjectAsProject(ctx, &ypb.SaveTemporaryProjectAsProjectRequest{
+		Type:        yakit.TypeProject,
+		Id:          temp.GetId(),
+		ProjectName: newName,
+		Description: "saved while WAL is active",
+	})
+	require.NoError(t, err)
+	defer func() {
+		_, _ = client.DeleteProject(ctx, &ypb.DeleteProjectRequest{
+			Id:            saved.GetId(),
+			IsDeleteLocal: true,
+			Type:          yakit.TypeProject,
+		})
+	}()
+
+	// 未 checkpoint 的 WAL 数据也必须进入新快照。
+	marker, err := readSaveAsMarker(saved.GetDatabasePath())
+	require.NoError(t, err)
+	require.Equal(t, "latest-wal", marker)
+
+	// 原连接不能被关闭或破坏，仍可继续读写。
+	var value string
+	require.NoError(t, srcDB.QueryRow("SELECT value FROM save_as_marker LIMIT 1").Scan(&value))
+	require.Equal(t, "latest-wal", value)
+	_, err = srcDB.Exec("UPDATE save_as_marker SET value = ?", "still-active")
+	require.NoError(t, err)
+	require.NoError(t, srcDB.QueryRow("SELECT value FROM save_as_marker LIMIT 1").Scan(&value))
+	require.Equal(t, "still-active", value)
+
+	tempStillThere, err := client.GetTemporaryProjectEx(ctx, &ypb.GetTemporaryProjectExRequest{Type: yakit.TypeProject})
+	require.NoError(t, err)
+	require.Equal(t, temp.GetId(), tempStillThere.GetId())
+	require.Equal(t, tempPath, tempStillThere.GetDatabasePath())
 }
 
 func TestServer_SaveTemporaryProjectAsProject_DuplicateName(t *testing.T) {
@@ -584,16 +703,28 @@ func TestServer_SaveTemporaryProjectAsProject_Concurrent(t *testing.T) {
 	close(results)
 
 	succeeded := make(map[string]*ypb.ProjectDescription)
+	var failed []result
+	successCount := 0
 	for r := range results {
 		if r.err != nil {
+			failed = append(failed, r)
 			continue
 		}
 		require.NotNil(t, r.desc)
+		require.NotContains(t, succeeded, r.name, "project %s succeeded more than once", r.name)
 		succeeded[r.name] = r.desc
+		successCount++
 	}
 
 	// 每个项目名恰好成功一次；同名重复请求由唯一索引拒绝
+	require.Equal(t, len(names), successCount)
 	require.Len(t, succeeded, len(names))
+	require.Len(t, failed, len(names)*(perName-1))
+	for _, r := range failed {
+		require.Error(t, r.err)
+		require.Contains(t, r.err.Error(), "duplicated")
+	}
+
 	for name, desc := range succeeded {
 		// 失败请求的清理不能删掉成功请求的快照
 		require.True(t, utils.FileExists(desc.GetDatabasePath()), "project %s snapshot is missing", name)
