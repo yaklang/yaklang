@@ -6,8 +6,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/ianlancetaylor/demangle"
 	"github.com/yaklang/yaklang/common/yak/reify/core/symbol/funcdefs"
+	"github.com/yaklang/yaklang/common/yak/reify/loader/language/cpp"
 )
 
 // SymbolKind classifies a named address from a file-format symbol table.
@@ -143,13 +143,13 @@ func MatchesName(entry Symbol, name string) bool {
 	if nameKey(entry.Name) == wanted || (entry.Mangled != "" && nameKey(entry.Mangled) == wanted) {
 		return true
 	}
-	if entry.Name != "" && looksEncoded(entry.Name) {
-		if decoded := demangle.Filter(entry.Name); decoded != "" && nameKey(decoded) == wanted {
+	if entry.Name != "" && cpp.Encoded(entry.Name) {
+		if decoded := cpp.Demangle(entry.Name); decoded != "" && nameKey(decoded) == wanted {
 			return true
 		}
 	}
-	if entry.Mangled != "" && looksEncoded(entry.Mangled) {
-		if decoded := demangle.Filter(entry.Mangled); decoded != "" && nameKey(decoded) == wanted {
+	if entry.Mangled != "" && cpp.Encoded(entry.Mangled) {
+		if decoded := cpp.Demangle(entry.Mangled); decoded != "" && nameKey(decoded) == wanted {
 			return true
 		}
 	}
@@ -160,13 +160,6 @@ func MatchesName(entry Symbol, name string) bool {
 // typed signature and the decoded one compare equal.
 func nameKey(name string) string {
 	return strings.Join(strings.Fields(name), "")
-}
-
-// looksEncoded reports whether a name is a C++ or Rust encoding a demangler can
-// decode. A plain C name is left alone, so a focused scan does not pay for
-// demangling every symbol of a large image.
-func looksEncoded(name string) bool {
-	return strings.HasPrefix(name, "_Z") || strings.HasPrefix(name, "__Z") || strings.HasPrefix(name, "_R")
 }
 
 // ClassScope returns the class scope of an Itanium C++ mangled method name.
@@ -218,11 +211,11 @@ func operatorName(rest string) bool {
 // "_ZN4node11Environment" to "node::Environment". A scope that does not
 // demangle keeps an empty spelling.
 func ClassSpelling(scope string) string {
-	if scope == "" || !looksEncoded(scope) {
+	if scope == "" || !cpp.Encoded(scope) {
 		return ""
 	}
 	const probe = "reifySpellingProbe"
-	decoded := demangle.Filter(scope + strconv.Itoa(len(probe)) + probe + "Ev")
+	decoded := cpp.Demangle(scope + strconv.Itoa(len(probe)) + probe + "Ev")
 	if decoded == "" {
 		return ""
 	}
@@ -241,14 +234,15 @@ func ClassSpelling(scope string) string {
 // type is the evidence that names it. A reference parameter is not an object
 // pointer: the callee cannot rebind it to a subobject.
 func PointerParameter(name, paramName string) (string, bool) {
-	if name == "" || !strings.HasPrefix(paramName, "arg") || !looksEncoded(name) {
+	if name == "" || !strings.HasPrefix(paramName, "arg") || !cpp.Encoded(name) {
 		return "", false
 	}
-	index, err := strconv.Atoi(strings.TrimPrefix(paramName, "arg"))
-	if err != nil || index < 0 {
+	parsed, err := strconv.ParseUint(strings.TrimPrefix(paramName, "arg"), 10, 16)
+	if err != nil {
 		return "", false
 	}
-	decoded := demangle.Filter(name)
+	index := int(parsed)
+	decoded := cpp.Demangle(name)
 	open := strings.Index(decoded, "(")
 	close := strings.LastIndex(decoded, ")")
 	if open < 0 || close <= open {
@@ -362,7 +356,7 @@ func splitMangled(name string) (prefix string, components []string, rest string,
 // ABI writes them right after the nested-name marker, so a free function or a
 // static member function can never match. A hit proves the scope is a class.
 func IsConstOrRefQualifiedMethod(name string) bool {
-	if !looksEncoded(name) {
+	if !cpp.Encoded(name) {
 		return false
 	}
 	body := strings.TrimPrefix(strings.TrimPrefix(name, "__Z"), "_Z")
@@ -378,10 +372,10 @@ func IsConstOrRefQualifiedMethod(name string) bool {
 // takes two registers, and a floating-point value goes to a vector register,
 // so a caller's argument count cannot be compared with the signature.
 func ExplicitParameterCount(name string) (count int, simpleABI bool, ok bool) {
-	if !looksEncoded(name) {
+	if !cpp.Encoded(name) {
 		return 0, false, false
 	}
-	decoded := demangle.Filter(name)
+	decoded := cpp.Demangle(name)
 	end := strings.LastIndex(decoded, ")")
 	if end < 0 {
 		return 0, false, false
@@ -447,7 +441,7 @@ func KnownClassScopes(symbols []Symbol) map[string]bool {
 			}
 			continue
 		}
-		if !looksEncoded(name) {
+		if !cpp.Encoded(name) {
 			continue
 		}
 		scope := ClassScope(name)
