@@ -139,7 +139,8 @@ func resetPostgresIRTables(t *testing.T, db *gorm.DB) {
 		id BIGSERIAL PRIMARY KEY,
 		program_name TEXT NOT NULL,
 		code_id BIGINT NOT NULL,
-		opcode BIGINT NOT NULL DEFAULT 0
+		opcode BIGINT NOT NULL DEFAULT 0,
+		deleted_at TIMESTAMPTZ
 	)`).Error)
 	require.NoError(t, db.Exec(`CREATE TABLE "`+TableIrOffsets+`" (
 		id BIGSERIAL PRIMARY KEY,
