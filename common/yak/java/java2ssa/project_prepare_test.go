@@ -133,3 +133,16 @@ func TestPrepareMaterializeOutWritesUsableJava(t *testing.T) {
 	require.NoError(t, err)
 	require.NotContains(t, rel, "..", "treeRel must not escape the output root")
 }
+
+func TestPrepareSourceCacheLimitCapsCompileBudget(t *testing.T) {
+	require.Equal(t, prepareCacheMemoryLimitDefault, prepareSourceCacheLimit(int64(8)<<30),
+		"a heap-sized budget must not become the source-cache budget")
+	require.Equal(t, int64(64)<<20, prepareSourceCacheLimit(int64(64)<<20),
+		"a budget below the ceiling is respected")
+	require.Equal(t, prepareCacheMemoryLimitDefault, prepareSourceCacheLimit(0),
+		"no budget means the ceiling")
+
+	t.Setenv("YAK_SSA_PREPARE_CACHE_LIMIT", "2GiB")
+	require.Equal(t, int64(2)<<30, prepareSourceCacheLimit(int64(8)<<30),
+		"the env override wins over the ceiling")
+}
