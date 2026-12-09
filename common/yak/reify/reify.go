@@ -130,6 +130,7 @@ type Config struct {
 	MaxInstructions int
 	SourceSummary   bool
 	StrictBoundary  bool
+	CodeOnly        bool
 	// Callees appends the direct callees of Function to the lifted program.
 	Callees bool
 	// Callers appends the functions that directly call Function. A caller
@@ -414,7 +415,7 @@ func Lift(ctx context.Context, path string, options ...Option) (*Result, error) 
 	}
 	if settings.Callers && settings.Function != "" {
 		if settings.RelatedOnly {
-			result.Related = append(result.Related, collectCallers(artifact, settings.Function)...)
+			result.Related = append(result.Related, collectCallers(ctx, artifact, settings.Function)...)
 		} else if err := expandCallers(ctx, artifact, settings.Function, parsed); err != nil {
 			return nil, err
 		}
@@ -514,7 +515,7 @@ func Lift(ctx context.Context, path string, options ...Option) (*Result, error) 
 	}
 	ssa2source.AnnotateArtifact(converted.Program, artifact)
 	if settings.Mode == ModeSource || settings.Mode == ModeAll {
-		source, data, err := ssa2source.RenderWithOptions(ctx, converted.Program, artifact, converted.Machine, ssa2source.RenderOptions{ExternalData: settings.ExternalData})
+		source, data, err := ssa2source.RenderWithOptions(ctx, converted.Program, artifact, converted.Machine, ssa2source.RenderOptions{ExternalData: settings.ExternalData, CodeOnly: settings.CodeOnly})
 		if err != nil {
 			return nil, err
 		}

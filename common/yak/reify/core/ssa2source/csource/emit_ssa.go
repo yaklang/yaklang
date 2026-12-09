@@ -21,6 +21,9 @@ type RenderOptions struct {
 	// ExternalData writes an extern declaration instead of a byte array. The
 	// bytes are returned in RenderedSource.Data so the caller can save them.
 	ExternalData bool
+	// CodeOnly replaces every data initializer with a one-line note. The code
+	// stays complete; the bytes are not rendered.
+	CodeOnly bool
 }
 
 // DataBlobOutput is one data section the rendered source refers to.
@@ -74,6 +77,7 @@ func RenderSSAWithOptions(ctx context.Context, program *ssa.Program, artifact *c
 		data:     newSSAData(artifact, options.ExternalData),
 		names:    make(map[string]int),
 	}
+	e.data.codeOnly = options.CodeOnly
 	e.functions = e.selectFunctions()
 	e.selected = make(map[string]bool, len(e.functions))
 	e.functionByName = make(map[string]*ssa.Function, len(e.functions))
@@ -2600,6 +2604,9 @@ func (e *ssaEmitter) resolveMemberType(typ *CType, relative int64) (*CType, bool
 type ssaData struct {
 	artifact *core.Artifact
 	external bool
+	// codeOnly keeps the symbol names but omits the initializer bytes. The
+	// rendered unit documents the addresses without carrying the data.
+	codeOnly bool
 	blobs    []*dataBlob
 	index    map[uint64]int
 }
@@ -2661,7 +2668,9 @@ func (d *ssaData) ensure(address uint64) (*dataBlob, uint64, bool) {
 		return d.blobs[existing], address - base, true
 	}
 	blob := &dataBlob{name: fmt.Sprintf("__reify_data_%d", len(d.blobs)), base: base, size: size, section: section.Name}
-	blob.bytes = d.read(base, size)
+	if !d.codeOnly {
+		blob.bytes = d.read(base, size)
+	}
 	d.index[base] = len(d.blobs)
 	d.blobs = append(d.blobs, blob)
 	return blob, address - base, true
@@ -2791,6 +2800,10 @@ func (d *ssaData) text(blob *dataBlob, offset uint64) string {
 func (d *ssaData) definition(out *strings.Builder, blob *dataBlob) {
 	if d.external {
 		fmt.Fprintf(out, "extern uint8_t %s[]; /* base 0x%x size 0x%x section %s */\n", blob.name, blob.base, blob.size, blob.section)
+		return
+	}
+	if d.codeOnly {
+		fmt.Fprintf(out, "static uint8_t %s[%d]; /* data omitted: 0x%x bytes at 0x%x */\n", blob.name, blob.size, blob.size, blob.base)
 		return
 	}
 	nonzero := false

@@ -460,3 +460,23 @@ func TestCallTargetInsideAFunctionKeepsTheFunctionRange(t *testing.T) {
 		}
 	}
 }
+
+// TestFunctionSelectionAcceptsAtPrefixedAddress lets a caller name a function
+// by address without first listing functions: --func @0x1000. The @ prefix is
+// a display convention, not part of the name.
+func TestFunctionSelectionAcceptsAtPrefixedAddress(t *testing.T) {
+	parser := &thumbSymbolParser{discovered: []core.FunctionBoundary{
+		{Address: 0x1000, Size: 4, Name: "thumb_func", Source: core.BoundarySymbol, Mode: "thumb"},
+		{Address: 0x2000, Size: 4, Name: "other", Source: core.BoundaryCall},
+	}}
+	artifact := sizedArtifact(t, parser, 0x4000)
+	for _, name := range []string{"@0x1000", "@0X1000", "0x1000", "sub_0x1000"} {
+		result, err := Parse(context.Background(), artifact, WithFunction(name))
+		if err != nil {
+			t.Fatalf("Parse(%q): %v", name, err)
+		}
+		if len(result.Boundaries) != 1 || result.Boundaries[0].Address != 0x1000 {
+			t.Fatalf("Parse(%q) boundaries = %+v", name, result.Boundaries)
+		}
+	}
+}

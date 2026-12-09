@@ -2,6 +2,7 @@ package csource
 
 import (
 	"bytes"
+	"strings"
 	"testing"
 
 	"github.com/yaklang/yaklang/common/yak/reify/core"
@@ -75,5 +76,39 @@ func TestSSADataKeepsWritableSectionPrefix(t *testing.T) {
 	}
 	if gotOffset != uint64(offset) {
 		t.Fatalf("offset = %#x, want %#x", gotOffset, offset)
+	}
+}
+
+// TestDataDefinitionCodeOnlyDropsBytes keeps the symbol so references still
+// render, but replaces the initializer with one comment line. A 428 KB source
+// that is mostly data rows becomes readable code.
+func TestDataDefinitionCodeOnlyDropsBytes(t *testing.T) {
+	artifact, address, _ := largeReadOnlyArtifact(t, false)
+	data := newSSAData(artifact, false)
+	blob, _, ok := data.ensure(address)
+	if !ok {
+		t.Fatal("ensure returned no blob")
+	}
+	var inline strings.Builder
+	data.definition(&inline, blob)
+	if strings.Count(inline.String(), "0x") < 3 || strings.Count(inline.String(), "\n") < 3 {
+		t.Fatalf("inline definition should carry bytes: %q", inline.String())
+	}
+	compactData := newSSAData(artifact, false)
+	compactData.codeOnly = true
+	compactBlob, _, ok := compactData.ensure(address)
+	if !ok {
+		t.Fatal("ensure returned no blob in code-only mode")
+	}
+	var compact strings.Builder
+	compactData.definition(&compact, compactBlob)
+	if strings.Contains(compact.String(), "0x68") {
+		t.Fatalf("code-only definition still carries bytes: %q", compact.String())
+	}
+	if !strings.Contains(compact.String(), compactBlob.name) || !strings.Contains(compact.String(), "data omitted") {
+		t.Fatalf("code-only definition lost the symbol or the note: %q", compact.String())
+	}
+	if strings.Count(compact.String(), "\n") > 1 {
+		t.Fatalf("code-only definition should be one line: %q", compact.String())
 	}
 }

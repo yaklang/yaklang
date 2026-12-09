@@ -787,8 +787,10 @@ func filterCrossFunctionDiagnostics(diagnostics []core.Diagnostic) []core.Diagno
 }
 
 // syntheticFunctionAddress parses the name the LowIR gives an unnamed call
-// target. It accepts both sub_0x<addr> and a bare hexadecimal address.
+// target. It accepts both sub_0x<addr> and a bare hexadecimal address, with an
+// optional leading @ (the display form used by --func @0xADDR).
 func syntheticFunctionAddress(name string) (uint64, bool) {
+	name = strings.TrimPrefix(name, "@")
 	name = strings.TrimPrefix(name, "sub_")
 	base := 10
 	if strings.HasPrefix(name, "0x") || strings.HasPrefix(name, "0X") {

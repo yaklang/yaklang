@@ -71,3 +71,8 @@ func sourceBudget(ctx context.Context, result *Result, parsed *asm2lowir.Result,
 	result.Summary = &SourceSummary{Boundaries: boundaries, Calls: append([]RelatedFunction{}, collectCallees(result.Artifact, parsed)...)}
 	return true, nil
 }
+
+// WithCodeOnly drops the rendered data initializers. The C bodies and their
+// references stay; each data object becomes a one-line note with its address
+// and size. It takes precedence over WithExternalData.
+func WithCodeOnly() Option { return func(c *Config) { c.CodeOnly = true } }
