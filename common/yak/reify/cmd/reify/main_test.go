@@ -835,3 +835,118 @@ func TestCLILiftIncludesStructures(t *testing.T) {
 		t.Fatalf("structs command still exists: %d", status)
 	}
 }
+
+// buildCallsFixture compiles a small non-PIE binary with a known call chain:
+// main -> combine -> leaf_add/leaf_mul, which is enough to check one hop, two
+// hops and the reverse direction.
+func buildCallsFixture(t *testing.T) string {
+	t.Helper()
+	if _, err := exec.LookPath("gcc"); err != nil {
+		t.Skip("gcc is not installed")
+	}
+	dir := t.TempDir()
+	src := filepath.Join(dir, "calls.c")
+	err := os.WriteFile(src, []byte(`
+#include <stdio.h>
+int leaf_add(int a, int b) { return a + b; }
+int leaf_mul(int a, int b) { return a * b; }
+int combine(int x) { return leaf_add(leaf_mul(x, 2), 3); }
+int main(void) { printf("%d\n", combine(5)); return 0; }
+`), 0o644)
+	require.NoError(t, err)
+	bin := filepath.Join(dir, "calls")
+	if runtime.GOOS == "windows" {
+		bin += ".exe"
+	}
+	cmd := exec.Command("gcc", "-O0", "-fno-pie", "-no-pie", "-fno-stack-protector", "-o", bin, src)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Skipf("cannot compile test binary: %v\n%s", err, out)
+	}
+	return bin
+}
+
+type callsCLIReport struct {
+	Scope   string           `json:"scope"`
+	Focus   string           `json:"focus"`
+	Depth   int              `json:"depth"`
+	Reverse bool             `json:"reverse"`
+	Edges   []reify.CallEdge `json:"edges"`
+	Error   string           `json:"error"`
+}
+
+func decodeCalls(t *testing.T, out string) callsCLIReport {
+	t.Helper()
+	var report callsCLIReport
+	require.NoError(t, json.Unmarshal([]byte(out), &report), out)
+	return report
+}
+
+func calleeNames(edges []reify.CallEdge) []string {
+	names := make([]string, 0, len(edges))
+	for _, edge := range edges {
+		names = append(names, edge.CalleeName)
+	}
+	return names
+}
+
+func TestCLICallsGraphDepthAllAndReverse(t *testing.T) {
+	bin := buildCallsFixture(t)
+	code, out, errOut := runCLI("calls", "--json", "--func", "main", bin)
+	require.Equal(t, 0, code, errOut)
+	one := decodeCalls(t, out)
+	require.Equal(t, "calls", one.Scope)
+	require.Equal(t, "main", one.Focus)
+	require.Equal(t, 1, one.Depth)
+	require.Contains(t, calleeNames(one.Edges), "combine")
+	require.NotContains(t, calleeNames(one.Edges), "leaf_add", "one hop must not include grandchildren")
+
+	code, out, errOut = runCLI("calls", "--json", "--func", "main", "--depth", "2", bin)
+	require.Equal(t, 0, code, errOut)
+	two := decodeCalls(t, out)
+	require.Contains(t, calleeNames(two.Edges), "leaf_add")
+	require.Contains(t, calleeNames(two.Edges), "leaf_mul")
+
+	code, out, errOut = runCLI("calls", "--json", "--all", bin)
+	require.Equal(t, 0, code, errOut)
+	all := decodeCalls(t, out)
+	require.Greater(t, len(all.Edges), len(two.Edges))
+	require.Contains(t, calleeNames(all.Edges), "leaf_add")
+
+	code, out, errOut = runCLI("calls", "--json", "--func", "combine", "--reverse", bin)
+	require.Equal(t, 0, code, errOut)
+	reverse := decodeCalls(t, out)
+	require.True(t, reverse.Reverse)
+	require.Len(t, reverse.Edges, 1)
+	require.Equal(t, "main", reverse.Edges[0].CallerName)
+
+	// An empty result is a list, not null.
+	code, out, errOut = runCLI("calls", "--json", "--func", "leaf_add", bin)
+	require.Equal(t, 0, code, errOut)
+	require.Contains(t, out, "\"edges\": []")
+}
+
+func TestCLIDynamicReachability(t *testing.T) {
+	bin := buildCallsFixture(t)
+	code, out, errOut := runCLI("dynamic", "--json", "--reachability", bin)
+	require.Equal(t, 0, code, errOut)
+	var report struct {
+		Scope   string                     `json:"scope"`
+		Imports []reify.ImportReachability `json:"imports"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(out), &report), out)
+	require.Equal(t, "dynamic", report.Scope)
+	require.NotEmpty(t, report.Imports)
+	reached := ""
+	for _, entry := range report.Imports {
+		if entry.Name == "printf" {
+			require.True(t, entry.Reachable, "printf is called by the fixture")
+			require.NotZero(t, entry.PLT)
+			require.NotZero(t, entry.Caller)
+			reached = entry.CallerName
+		}
+	}
+	require.NotEmpty(t, reached, "printf must be in the import table")
+	code, out, errOut = runCLI("dynamic", "--json", "--reachability", "--unreachable", bin)
+	require.Equal(t, 0, code, errOut)
+	require.NotContains(t, out, "\"name\": \"printf\"", "printf is filtered out")
+}

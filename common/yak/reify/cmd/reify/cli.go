@@ -77,6 +77,33 @@ func newCLIApp(env *commandEnv) *cli.App {
 			Action:    env.check,
 		},
 		{
+			Name:      "calls",
+			Usage:     "List decoded direct call edges for one function or the whole image",
+			ArgsUsage: "<file>",
+			Flags: []cli.Flag{
+				jsonFlag(),
+				cli.StringFlag{Name: "func", Usage: "Select one function by name, sub_0xADDR or @0xADDR"},
+				cli.StringFlag{Name: "addr", Usage: "Select one function by address"},
+				cli.IntFlag{Name: "depth", Value: 1, Usage: "Hops from the focus; 0 walks every hop"},
+				cli.BoolFlag{Name: "reverse", Usage: "List callers instead of callees"},
+				cli.BoolFlag{Name: "all", Usage: "List every edge in one pass"},
+				formatFlag(),
+			},
+			Action: env.calls,
+		},
+		{
+			Name:      "dynamic",
+			Usage:     "List imported libraries and symbols; --reachability joins them with the call graph",
+			ArgsUsage: "<file>",
+			Flags: []cli.Flag{
+				jsonFlag(),
+				cli.BoolFlag{Name: "reachability", Usage: "Report which imported functions are called, and from where"},
+				cli.BoolFlag{Name: "unreachable", Usage: "With --reachability, list only imports without a call"},
+				formatFlag(),
+			},
+			Action: env.dynamic,
+		},
+		{
 			Name:      "strings",
 			Usage:     "Decode one string with the detected language model",
 			ArgsUsage: "<file>",
@@ -929,4 +956,173 @@ func writeLiftText(w io.Writer, result *reify.Result, layouts *recoveredLayouts)
 		fmt.Fprintf(w, "Note [%s]: %s\n", diagnostic.Code, diagnostic.Message)
 	}
 	return nil
+}
+
+// callsReport is the JSON body of the calls command. Edges is always a list, so
+// a function without calls serializes as [] rather than null.
+type callsReport struct {
+	Scope   string           `json:"scope"`
+	File    string           `json:"file"`
+	Focus   string           `json:"focus,omitempty"`
+	Address uint64           `json:"address,omitempty"`
+	Depth   int              `json:"depth,omitempty"`
+	Reverse bool             `json:"reverse,omitempty"`
+	Edges   []reify.CallEdge `json:"edges"`
+}
+
+func (e *commandEnv) calls(c *cli.Context) error {
+	if c.NArg() != 1 {
+		return cli.NewExitError("calls requires exactly one file", 2)
+	}
+	focus := strings.TrimSpace(c.String("func"))
+	if address := strings.TrimSpace(c.String("addr")); address != "" {
+		if focus != "" {
+			return cli.NewExitError("calls accepts --func or --addr, not both", 2)
+		}
+		focus = address
+	}
+	all := c.Bool("all")
+	if all && focus != "" {
+		return cli.NewExitError("calls accepts --all or a focus, not both", 2)
+	}
+	if !all && focus == "" {
+		return cli.NewExitError("calls requires --func, --addr or --all", 2)
+	}
+	depth := c.Int("depth")
+	if depth < 0 {
+		return cli.NewExitError("calls: --depth must not be negative", 2)
+	}
+	var options []reify.Option
+	if c.IsSet("format") {
+		options = append(options, reify.WithFormat(c.String("format")))
+	}
+	artifact, _, err := reify.Inspect(e.ctx, c.Args().First(), options...)
+	if err != nil {
+		return cli.NewExitError(err, 1)
+	}
+	defer func() { _ = artifact.Close() }()
+	edges, err := reify.CallGraph(e.ctx, artifact, reify.CallGraphOptions{
+		Focus: focus, Depth: depth, All: all, Reverse: c.Bool("reverse"),
+	})
+	if err != nil {
+		return cli.NewExitError(err, 1)
+	}
+	if edges == nil {
+		edges = []reify.CallEdge{}
+	}
+	report := callsReport{
+		Scope: "calls", File: artifact.Origin.Name, Focus: focus, Depth: depth,
+		Reverse: c.Bool("reverse"), Edges: edges,
+	}
+	if len(edges) > 0 {
+		report.Address = edges[0].Caller
+		if c.Bool("reverse") {
+			report.Address = edges[0].Callee
+		}
+	}
+	if c.Bool("json") {
+		return writeJSON(e.stdout, report)
+	}
+	var text bytes.Buffer
+	fmt.Fprintf(&text, "Scope: %s calls (%s)\n", artifact.Target.Architecture, directionName(c.Bool("reverse")))
+	if all {
+		fmt.Fprintln(&text, "Focus: every function")
+	} else {
+		fmt.Fprintf(&text, "Focus: %s\nDepth: %d\n", focus, depth)
+	}
+	fmt.Fprintf(&text, "Edges: %d\n", len(edges))
+	w := tabwriter.NewWriter(&text, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(w, "SITE\tCALLER\tCALLEE\tINSTRUCTION")
+	for _, edge := range edges {
+		fmt.Fprintf(w, "0x%x\t%s\t%s\t%s\n", edge.Site, functionLabel(edge.Caller, edge.CallerName), functionLabel(edge.Callee, edge.CalleeName), edge.Instruction)
+	}
+	if err := w.Flush(); err != nil {
+		return err
+	}
+	_, err = e.stdout.Write(text.Bytes())
+	return err
+}
+
+func directionName(reverse bool) string {
+	if reverse {
+		return "callers"
+	}
+	return "callees"
+}
+
+func functionLabel(address uint64, name string) string {
+	if name == "" {
+		return fmt.Sprintf("sub_0x%x", address)
+	}
+	return name
+}
+
+// dynamicReport inlines the metadata report so its fields stay at the top
+// level, next to the scope marker every command emits.
+type dynamicReport struct {
+	Scope string `json:"scope"`
+	reify.DynamicInfo
+}
+
+func (e *commandEnv) dynamic(c *cli.Context) error {
+	if c.NArg() != 1 {
+		return cli.NewExitError("dynamic requires exactly one file", 2)
+	}
+	if c.Bool("unreachable") && !c.Bool("reachability") {
+		return cli.NewExitError("dynamic: --unreachable requires --reachability", 2)
+	}
+	var options []reify.Option
+	if c.IsSet("format") {
+		options = append(options, reify.WithFormat(c.String("format")))
+	}
+	artifact, _, err := reify.Inspect(e.ctx, c.Args().First(), options...)
+	if err != nil {
+		return cli.NewExitError(err, 1)
+	}
+	defer func() { _ = artifact.Close() }()
+	info := reify.DynamicFromArtifact(artifact)
+	if !c.Bool("reachability") {
+		if c.Bool("json") {
+			return writeJSON(e.stdout, dynamicReport{Scope: "dynamic", DynamicInfo: info})
+		}
+		fmt.Fprintf(e.stdout, "Scope: dynamic (%s)\n", artifact.Target.Architecture)
+		fmt.Fprintf(e.stdout, "Libraries: %d\n", len(info.Libraries))
+		for _, library := range info.Libraries {
+			fmt.Fprintf(e.stdout, "  %s\n", library)
+		}
+		fmt.Fprintf(e.stdout, "Symbols: %d\n", len(info.Symbols))
+		return nil
+	}
+	entries, err := reify.DynamicReachability(e.ctx, artifact)
+	if err != nil {
+		return cli.NewExitError(err, 1)
+	}
+	if c.Bool("unreachable") {
+		filtered := make([]reify.ImportReachability, 0, len(entries))
+		for _, entry := range entries {
+			if !entry.Reachable {
+				filtered = append(filtered, entry)
+			}
+		}
+		entries = filtered
+	}
+	option := "all"
+	if c.Bool("unreachable") {
+		option = "unreachable"
+	}
+	if c.Bool("json") {
+		return writeJSON(e.stdout, struct {
+			Scope   string                     `json:"scope"`
+			Option  string                     `json:"option"`
+			Imports []reify.ImportReachability `json:"imports"`
+		}{Scope: "dynamic", Option: option, Imports: entries})
+	}
+	fmt.Fprintf(e.stdout, "Scope: dynamic reachability (%s) option=%s\n", artifact.Target.Architecture, option)
+	fmt.Fprintf(e.stdout, "Imports: %d\n", len(entries))
+	w := tabwriter.NewWriter(e.stdout, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(w, "REACHABLE\tNAME\tPLT\tCALLER\tSITES")
+	for _, entry := range entries {
+		fmt.Fprintf(w, "%t\t%s\t0x%x\t%s\t%d\n", entry.Reachable, entry.Name, entry.PLT, functionLabel(entry.Caller, entry.CallerName), entry.CallSites)
+	}
+	return w.Flush()
 }

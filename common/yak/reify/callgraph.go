@@ -21,7 +21,11 @@ type CallEdge struct {
 	Instruction string `json:"instruction,omitempty"`
 	Callee      uint64 `json:"callee"`
 	CalleeName  string `json:"callee_name,omitempty"`
-	Depth       int    `json:"depth,omitempty"`
+	// Indirect marks a call through a memory slot. Slot is the slot address; a
+	// relocation that names the slot supplies CalleeName.
+	Indirect bool   `json:"indirect,omitempty"`
+	Slot     uint64 `json:"slot,omitempty"`
+	Depth    int    `json:"depth,omitempty"`
 }
 
 // CallGraphOptions controls CallGraph. Focus selects one function by name, by
@@ -51,7 +55,7 @@ func CallGraph(ctx context.Context, artifact *core.Artifact, options CallGraphOp
 	if err != nil {
 		return nil, err
 	}
-	edges := callEdges(scan)
+	edges := callEdges(artifact, scan)
 	if options.All {
 		return edges, nil
 	}
@@ -65,7 +69,16 @@ func CallGraph(ctx context.Context, artifact *core.Artifact, options CallGraphOp
 	return walkCallEdges(edges, focus, options.Depth, options.Reverse), nil
 }
 
-func callEdges(scan *xref.Result) []CallEdge {
+// importName drops the version suffix an ELF relocation may carry, so
+// strrchr@GLIBC_2.2.5 joins the dynsym entry strrchr.
+func importName(name string) string {
+	if index := strings.Index(name, "@"); index > 0 {
+		return name[:index]
+	}
+	return name
+}
+
+func callEdges(artifact *core.Artifact, scan *xref.Result) []CallEdge {
 	edges := make([]CallEdge, 0, len(scan.Refs))
 	names := make(map[uint64]string, len(scan.Boundaries))
 	for _, boundary := range scan.Boundaries {
@@ -74,21 +87,41 @@ func callEdges(scan *xref.Result) []CallEdge {
 		}
 	}
 	for _, ref := range scan.Refs {
-		if string(ref.Kind) != string(core.XrefCall) {
+		if string(ref.Kind) == string(core.XrefCall) {
+			calleeName := names[ref.To]
+			if calleeName == "" {
+				calleeName = fmt.Sprintf("sub_0x%x", ref.To)
+			}
+			callerName := ref.FuncName
+			if callerName == "" {
+				callerName = names[ref.FuncAddress]
+			}
+			edges = append(edges, CallEdge{
+				Caller: ref.FuncAddress, CallerName: callerName, Site: ref.From,
+				Instruction: ref.Instruction, Callee: ref.To, CalleeName: calleeName,
+			})
 			continue
 		}
-		calleeName := names[ref.To]
-		if calleeName == "" {
-			calleeName = fmt.Sprintf("sub_0x%x", ref.To)
+		if !strings.HasPrefix(ref.Instruction, "call ") {
+			continue
 		}
-		callerName := ref.FuncName
-		if callerName == "" {
-			callerName = names[ref.FuncAddress]
+		// A call through a GOT slot has no relocation target of its own: the
+		// slot holds the import address at run time. The relocation that names
+		// the slot is the join between the call site and the import table.
+		edge := CallEdge{
+			Caller: ref.FuncAddress, CallerName: ref.FuncName, Site: ref.From,
+			Instruction: ref.Instruction, Slot: ref.To, Indirect: true,
 		}
-		edges = append(edges, CallEdge{
-			Caller: ref.FuncAddress, CallerName: callerName, Site: ref.From,
-			Instruction: ref.Instruction, Callee: ref.To, CalleeName: calleeName,
-		})
+		if edge.CallerName == "" {
+			edge.CallerName = names[ref.FuncAddress]
+		}
+		if artifact != nil && artifact.Image != nil {
+			if relocation, ok := artifact.Image.RelocationAt(ref.To); ok && relocation.Symbol != "" {
+				edge.CalleeName = importName(relocation.Symbol)
+				edge.Callee = relocation.Value
+			}
+		}
+		edges = append(edges, edge)
 	}
 	sort.SliceStable(edges, func(i, j int) bool { return edges[i].Site < edges[j].Site })
 	return edges
