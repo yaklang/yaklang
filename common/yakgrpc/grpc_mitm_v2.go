@@ -2199,6 +2199,7 @@ func (s *Server) MITMV2(stream ypb.Yak_MITMV2Server) error {
 		crep.MITM_EnableHostsMappingBeforeDownstreamProxy(enableHostsMappingBeforeDownstreamProxy),
 		crep.MITM_SetHTTPForceClose(forceDisableKeepAlive),
 		crep.MITM_SetMaxReadWaitTime(time.Duration(firstReq.GetMaxReadWaitTime())*time.Second),
+		mitmConnectionLimits(firstReq.GetConnectionLimits()),
 		crep.MITM_SetExtraIncomingConnectionChannel(wrapperConnChan),
 	)
 

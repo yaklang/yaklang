@@ -148,6 +148,9 @@ func (t *h1Transport) tryLegacyProxy(ctx context.Context, tr *transportRequest) 
 		if err == nil {
 			return conn, nil
 		}
+		if ctx.Err() != nil || netx.IsTCPConnectionLimit(err) {
+			return nil, err
+		}
 	}
 	return nil, utils.Error("no proxy available")
 }
@@ -261,6 +264,7 @@ func (t *h1Transport) roundTripDirect(ctx context.Context, tr *transportRequest,
 	currentRPS.Add(1)
 	tr.attempt.Phase(httpctx.UpstreamSend)
 
+	_ = conn.SetWriteDeadline(time.Now().Add(timeout))
 	if option.EnableRandomChunked {
 		chunkSender, err := option.GetOrCreateChunkSender()
 		if err != nil {
@@ -276,6 +280,7 @@ func (t *h1Transport) roundTripDirect(ctx context.Context, tr *transportRequest,
 			return nil, errorspkg.Wrap(err, "write request failed")
 		}
 	}
+	_ = conn.SetWriteDeadline(time.Time{})
 
 	if option.DefaultBufferSize <= 0 {
 		option.DefaultBufferSize = 4096

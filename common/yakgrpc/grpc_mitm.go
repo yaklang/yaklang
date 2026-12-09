@@ -1980,6 +1980,7 @@ func (s *Server) MITM(stream ypb.Yak_MITMServer) error {
 		crep.MITM_EnableHostsMappingBeforeDownstreamProxy(enableHostsMappingBeforeDownstreamProxy),
 		crep.MITM_SetHTTPForceClose(forceDisableKeepAlive),
 		crep.MITM_SetMaxReadWaitTime(time.Duration(firstReq.GetMaxReadWaitTime())*time.Second),
+		mitmConnectionLimits(firstReq.GetConnectionLimits()),
 	)
 
 	// 如果 mitm 启动时进行设置，优先使用mitm中的设置
@@ -2012,6 +2013,17 @@ func (s *Server) MITM(stream ypb.Yak_MITMServer) error {
 	}
 
 	return nil
+}
+
+func mitmConnectionLimits(limits *ypb.MITMConnectionLimits) crep.MITMConfig {
+	return crep.MITM_SetConnectionLimits(minimartian.ConnectionLimits{
+		MaxClients:           int(limits.GetMaxClientConnections()),
+		MaxUpstream:          int(limits.GetMaxUpstreamConnections()),
+		MaxUpstreamPerTarget: int(limits.GetMaxUpstreamConnectionsPerTarget()),
+		UpstreamDialTimeout:  time.Duration(limits.GetUpstreamDialTimeoutSeconds()) * time.Second,
+		ClientHandshake:      time.Duration(limits.GetClientHandshakeTimeoutSeconds()) * time.Second,
+		ClientRequestIO:      time.Duration(limits.GetClientRequestIOTimeoutSeconds()) * time.Second,
+	})
 }
 
 func (s *Server) DownloadMITMCert(ctx context.Context, _ *ypb.Empty) (*ypb.MITMCert, error) {

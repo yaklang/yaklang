@@ -9,11 +9,6 @@ import (
 	"github.com/yaklang/yaklang/common/utils/lowhttp"
 )
 
-type upstreamDialResult struct {
-	conn net.Conn
-	err  error
-}
-
 // upstreamTransportConfig applies the same transport-level lowhttp options as
 // ordinary MITM upstream requests. HTTP/TLS-only options may exist on the
 // returned config, but raw tunnels intentionally consume only TCP dial fields.
@@ -22,6 +17,7 @@ func (p *Proxy) upstreamTransportConfig() *lowhttp.LowhttpExecConfig {
 	if p == nil {
 		return config
 	}
+	config.ConnectTimeout = p.limits.UpstreamDialTimeout
 	for _, apply := range p.lowhttpConfig {
 		if apply != nil {
 			apply(config)
@@ -41,42 +37,16 @@ func (p *Proxy) upstreamTransportConfig() *lowhttp.LowhttpExecConfig {
 	return config
 }
 
-func dialUpstreamWithContext(ctx context.Context, target string, opts ...netx.DialXOption) (net.Conn, error) {
-	if ctx == nil || ctx.Done() == nil {
-		return netx.DialX(target, opts...)
-	}
-	if err := ctx.Err(); err != nil {
-		return nil, err
-	}
-
-	resultCh := make(chan upstreamDialResult)
-	go func() {
-		conn, err := netx.DialX(target, opts...)
-		result := upstreamDialResult{conn: conn, err: err}
-		select {
-		case resultCh <- result:
-		case <-ctx.Done():
-			if conn != nil {
-				_ = conn.Close()
-			}
-		}
-	}()
-
-	select {
-	case result := <-resultCh:
-		if err := ctx.Err(); err != nil {
-			if result.conn != nil {
-				_ = result.conn.Close()
-			}
-			return nil, err
-		}
-		return result.conn, result.err
-	case <-ctx.Done():
-		return nil, ctx.Err()
-	}
+func (p *Proxy) dialRawTunnel(ctx context.Context, target, host, strongHostLocalAddr string) (net.Conn, error) {
+	return p.dialTunnel(ctx, target, host, strongHostLocalAddr)
 }
 
-func (p *Proxy) dialRawTunnel(ctx context.Context, target, host, strongHostLocalAddr string) (net.Conn, error) {
+// DialWebSocket uses the same upstream budget and routing as other MITM traffic.
+func (p *Proxy) DialWebSocket(ctx context.Context, target string, tls bool) (net.Conn, error) {
+	return p.dialTunnel(ctx, target, utils.ExtractHost(target), "", netx.DialX_WithTLS(tls))
+}
+
+func (p *Proxy) dialTunnel(ctx context.Context, target, host, strongHostLocalAddr string, protocolOptions ...netx.DialXOption) (net.Conn, error) {
 	config := p.upstreamTransportConfig()
 	proxies := p.selectProxiesForHost(host)
 	bypassProxy := p.isDownstreamProxyBypassedForHost(host)
@@ -129,7 +99,9 @@ func (p *Proxy) dialRawTunnel(ctx context.Context, target, host, strongHostLocal
 	if len(config.ExtendDialOption) > 0 {
 		opts = append(opts, config.ExtendDialOption...)
 	}
-	return dialUpstreamWithContext(ctx, dialTarget, opts...)
+	opts = append(opts, protocolOptions...)
+	opts = append(opts, netx.DialX_WithContext(ctx), netx.DialX_WithTCPConnectionLimiter(p.upstreamLimiter))
+	return netx.DialX(dialTarget, opts...)
 }
 
 // handleRawTunnel applies tcpmitm's default behavior for an unknown protocol:
@@ -138,9 +110,13 @@ func (p *Proxy) handleRawTunnel(ctx context.Context, downstream net.Conn, host s
 	target := utils.HostPort(host, port)
 	upstream, err := p.dialRawTunnel(ctx, target, host, strongHostLocalAddr)
 	if err != nil {
-		return utils.Errorf("dial raw tunnel target %s failed: %s", target, err)
+		return utils.Wrapf(err, "dial raw tunnel target %s", target)
 	}
 	defer upstream.Close()
 
-	return connectionFallback(ctx, downstream, upstream, false)
+	return connectionFallback(ctx,
+		&utils.WriteTimeoutConn{Conn: downstream, Timeout: p.limits.ClientRequestIO},
+		&utils.WriteTimeoutConn{Conn: upstream, Timeout: p.limits.ClientRequestIO},
+		false,
+	)
 }

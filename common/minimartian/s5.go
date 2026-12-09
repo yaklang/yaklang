@@ -12,7 +12,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/yaklang/yaklang/common/cybertunnel/ctxio"
 	"github.com/yaklang/yaklang/common/log"
 	"github.com/yaklang/yaklang/common/netx"
 	"github.com/yaklang/yaklang/common/utils"
@@ -70,8 +69,8 @@ const (
 )
 
 func (c *S5Config) Handshake(conn net.Conn) error {
-	conn.SetReadDeadline(time.Now().Add(c.HandshakeTimeout))
-	defer conn.SetReadDeadline(time.Time{})
+	conn.SetDeadline(time.Now().Add(c.HandshakeTimeout))
+	defer conn.SetDeadline(time.Time{})
 
 	meta, err := utils.ReadN(conn, 2)
 	if err != nil || len(meta) < 2 {
@@ -642,51 +641,36 @@ func (c *S5Config) ConnectionFallback(src, proxiedConn net.Conn) error {
 	return connectionFallback(context.Background(), src, proxiedConn, c.Debug)
 }
 
-func connectionFallback(ctx context.Context, src, proxiedConn net.Conn, debug bool) error {
-	// fullback
-	wg := new(sync.WaitGroup)
-	wg.Add(2)
-	dst := proxiedConn
-	wCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	ctxSrc := ctxio.NewReaderWriter(wCtx, src)
-	ctxDst := ctxio.NewReaderWriter(wCtx, dst)
+func connectionFallback(ctx context.Context, src, dst net.Conn, debug bool) error {
+	var closeOnce sync.Once
+	closeBoth := func() {
+		closeOnce.Do(func() {
+			_ = src.SetDeadline(time.Now())
+			_ = dst.SetDeadline(time.Now())
+			_ = src.Close()
+			_ = dst.Close()
+		})
+	}
+	stop := context.AfterFunc(ctx, closeBoth)
+	defer stop()
 
-	// 从 src 读取数据，写入 dst
-	go func() {
-		defer func() {
-			cancel()
-			wg.Done()
-		}()
-		var err error
+	copyDirection := func(to, from net.Conn) {
+		var reader io.Reader = from
 		if debug {
-			_, err = io.Copy(ctxDst, io.TeeReader(ctxSrc, os.Stdout))
-		} else {
-			_, err = io.Copy(ctxDst, ctxSrc)
+			reader = io.TeeReader(from, os.Stdout)
 		}
-		if err != nil && debug && err != io.EOF {
-			log.Warnf("bridge %v -> %v failed: %s", src.RemoteAddr().String(), dst.RemoteAddr().String(), err)
+		if _, err := io.Copy(to, reader); debug && err != nil && err != io.EOF {
+			log.Warnf("bridge %v -> %v failed: %v", from.RemoteAddr(), to.RemoteAddr(), err)
 		}
-	}()
-
-	// 从 dst 读取数据，写入 src
+		closeBoth()
+	}
+	done := make(chan struct{})
 	go func() {
-		defer func() {
-			cancel()
-			wg.Done()
-		}()
-
-		var err error
-		if debug {
-			_, err = io.Copy(ctxSrc, io.TeeReader(ctxDst, os.Stdout))
-		} else {
-			_, err = io.Copy(ctxSrc, ctxDst)
-		}
-		if err != nil && debug && err != io.EOF {
-			log.Warnf("bridge %v -> %v failed: %s", src.RemoteAddr().String(), dst.RemoteAddr().String(), err)
-		}
+		defer close(done)
+		copyDirection(dst, src)
 	}()
-	wg.Wait()
+	copyDirection(src, dst)
+	<-done
 	return nil
 }
 
@@ -705,12 +689,14 @@ func (c *S5Config) ServerConnect(conn net.Conn) (string, int, error) {
 		return "", 0, err
 	}
 	if req.Cmd != commandConnect {
-		return "", 0, err
+		return "", 0, utils.Errorf("unsupported SOCKS5 command: %d", req.Cmd)
 	}
 	host, port, err := utils.ParseStringToHostPort(conn.LocalAddr().String())
 	if err != nil {
 		return "", 0, err
 	}
+	_ = conn.SetWriteDeadline(time.Now().Add(c.S5RequestTimeout))
+	defer conn.SetWriteDeadline(time.Time{})
 	_, err = conn.Write(NewReply(net.ParseIP(host), port))
 	if err != nil {
 		return "", 0, err

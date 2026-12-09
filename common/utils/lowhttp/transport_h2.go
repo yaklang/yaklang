@@ -57,7 +57,7 @@ func (t *h2Transport) RoundTrip(ctx context.Context, tr *transportRequest) (*tra
 
 RECONNECT:
 	observer := tr.observer.BeginAttempt("HTTP/2")
-	entry, err := h2Pool.getOrCreateObserved(ctx, tr.cacheKey, tr.dialOpts, observer)
+	entry, err := h2Pool.getOrCreateObserved(ctx, tr.cacheKey, tr.dialOpts, observer, tr.connectTimeout)
 	if err != nil {
 		return nil, err
 	}
@@ -85,6 +85,10 @@ RECONNECT:
 			if canReconnect(err) {
 				goto RECONNECT
 			}
+		} else if errors.Is(err, errH2ConnClosed) && ctx.Err() == nil && canReconnect(err) {
+			// Idle reclamation may win between pool lookup and stream admission.
+			// No request bytes have been written, so any method can retry here.
+			goto RECONNECT
 		}
 		return partial, err
 	}

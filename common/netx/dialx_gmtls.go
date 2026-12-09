@@ -86,13 +86,16 @@ func dialTLSWithGMTLSCipherFallback(
 		startUpgrade := time.Now()
 		// A Chrome/uTLS ClientHello is an ordinary TLS profile and cannot carry
 		// the TLCP/GMSSL cipher suites required by this strategy.
-		tlsConn, err := upgradeToTLSConnectionWithTimeout(conn, sni, tempTlsConfig, tlsTimeout, nil, nil, config.TLSNextProto...)
+		tlsConn, err := upgradeToTLSConnectionWithTimeout(config.Context, conn, sni, tempTlsConfig, tlsTimeout, nil, nil, config.TLSNextProto...)
 		handshakeDur := time.Since(startUpgrade)
 		if err == nil {
 			return tlsConn, handshakeDur, nil
 		}
 		lastErr = err
 		_ = conn.Close()
+		if config.Context != nil && config.Context.Err() != nil {
+			return nil, handshakeDur, config.Context.Err()
+		}
 
 		// 错误与套件无关（如连接被拒）时不必再换套件重连
 		if !shouldRetryGMTLSWithOtherCipherSuites(err) {

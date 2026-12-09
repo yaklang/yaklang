@@ -39,7 +39,7 @@ const maxReconnectTimes = 3
 // A missing H2 server preface leaves the outcome of an already sent request
 // unknown. Only methods whose semantics permit automatic replay may fall back
 // to H1 in that case. The prepared packet keeps the request body replayable.
-func canReplayAfterUnknownH2Outcome(packet []byte) bool {
+func CanReplayRequestAfterUnknownOutcome(packet []byte) bool {
 	// The on-wire method is authoritative. NativeHTTPRequestInstance may be
 	// supplied separately and need not describe the packet being sent.
 	method, _, _ := GetHTTPPacketFirstLine(packet)
@@ -941,7 +941,7 @@ RECONNECT:
 		if ctxErr := ctx.Err(); ctxErr != nil {
 			err = ctxErr
 		} else if activeTransport.ShouldDowngrade(err) && downgrades < maxDowngrades &&
-			(errors.Is(err, ErrProtocolNotAvailable) || canReplayAfterUnknownH2Outcome(requestPacket)) {
+			(errors.Is(err, ErrProtocolNotAvailable) || CanReplayRequestAfterUnknownOutcome(requestPacket)) {
 			// ALPN mismatch has not sent a request. A preface timeout may have
 			// sent one, so only automatically replay idempotent methods.
 			downgrades++
