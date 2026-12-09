@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"net/http"
 	"strings"
+	"sync"
+	"time"
 
 	"github.com/yaklang/yaklang/common/mcp/mcp-go/mcp"
 )
@@ -15,37 +17,83 @@ type FormElicitationHandler func(context.Context, mcp.FormElicitationRequest) (m
 
 type formElicitationKey struct{}
 
-// WithFormElicitation binds a handler to the originating tool call.
-func WithFormElicitation(ctx context.Context, handler FormElicitationHandler) context.Context {
-	return context.WithValue(ctx, formElicitationKey{}, handler)
+type formElicitation struct {
+	handler FormElicitationHandler
+	timeout time.Duration
 }
 
-func HasFormElicitation(ctx context.Context) bool {
-	handler, _ := ctx.Value(formElicitationKey{}).(FormElicitationHandler)
-	return handler != nil
+// CallToolWithElicitation bounds the active portions of the request. Waiting
+// for a user answer follows the originating task's context.
+func (c *StreamableHTTPMCPClient) CallToolWithElicitation(ctx context.Context, request mcp.CallToolRequest, timeout time.Duration, handler FormElicitationHandler) (*mcp.CallToolResult, error) {
+	if !c.SupportsFormElicitation() || handler == nil {
+		callCtx, cancel := context.WithTimeout(ctx, timeout)
+		defer cancel()
+		return c.CallTool(callCtx, request)
+	}
+	return c.CallTool(context.WithValue(ctx, formElicitationKey{}, formElicitation{handler: handler, timeout: timeout}), request)
 }
 
 func (c *StreamableHTTPMCPClient) SupportsFormElicitation() bool {
 	state := c.snapshotState()
-	return state.initialized && state.formElicitation && state.sessionID != ""
+	return state.initialized && state.formElicitation
 }
 
-// CallToolWithDeferredYTrayHandoff lets a supported browser tool return its
-// form metadata before the caller waits for the user.
-func (c *StreamableHTTPMCPClient) CallToolWithDeferredYTrayHandoff(ctx context.Context, request mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-	params := map[string]any{
-		"name":      request.Params.Name,
-		"arguments": request.Params.Arguments,
-		"_meta":     map[string]any{mcp.YTrayDeferredHandoffMetadata: true},
-	}
-	return c.requestToolResult(ctx, "tools/call", params)
+type toolCallTimeout struct {
+	mu       sync.Mutex
+	timer    *time.Timer
+	duration time.Duration
+	cancel   context.CancelCauseFunc
+	waiting  int
+	closed   bool
 }
 
-func (c *StreamableHTTPMCPClient) CompleteYTrayHandoff(ctx context.Context, promptID string, answer mcp.FormElicitationResult) (*mcp.CallToolResult, error) {
-	return c.requestToolResult(ctx, mcp.MethodYTrayHandoffComplete, map[string]any{
-		"prompt_id": promptID,
-		"answer":    answer,
+func newToolCallTimeout(duration time.Duration, cancel context.CancelCauseFunc) *toolCallTimeout {
+	t := &toolCallTimeout{duration: duration, cancel: cancel}
+	t.mu.Lock()
+	t.start()
+	t.mu.Unlock()
+	return t
+}
+
+func (t *toolCallTimeout) start() {
+	var timer *time.Timer
+	timer = time.AfterFunc(t.duration, func() {
+		t.mu.Lock()
+		defer t.mu.Unlock()
+		if t.timer == timer {
+			t.cancel(context.DeadlineExceeded)
+		}
 	})
+	t.timer = timer
+}
+
+func (t *toolCallTimeout) pause() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.waiting++
+	if t.timer != nil {
+		t.timer.Stop()
+		t.timer = nil
+	}
+}
+
+func (t *toolCallTimeout) resume() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.waiting--
+	if t.waiting == 0 && !t.closed {
+		t.start()
+	}
+}
+
+func (t *toolCallTimeout) stop() {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.closed = true
+	if t.timer != nil {
+		t.timer.Stop()
+		t.timer = nil
+	}
 }
 
 func validServerRequestID(id json.RawMessage) bool {
@@ -63,15 +111,15 @@ func validServerRequestID(id json.RawMessage) bool {
 func (c *StreamableHTTPMCPClient) replyToForm(ctx context.Context, id, params json.RawMessage) error {
 	response := map[string]any{"jsonrpc": mcp.JSONRPC_VERSION, "id": id}
 	var request mcp.FormElicitationRequest
-	handler, _ := ctx.Value(formElicitationKey{}).(FormElicitationHandler)
+	elicitation, _ := ctx.Value(formElicitationKey{}).(formElicitation)
 	switch {
 	case json.Unmarshal(params, &request) != nil || strings.TrimSpace(request.Message) == "" ||
 		(request.Mode != "" && request.Mode != "form") || request.RequestedSchema["type"] != "object":
 		response["error"] = map[string]any{"code": -32602, "message": "Invalid form elicitation"}
-	case handler == nil:
+	case elicitation.handler == nil:
 		response["result"] = mcp.FormElicitationResult{Action: "cancel"}
 	default:
-		result, err := handler(ctx, request)
+		result, err := elicitation.handler(ctx, request)
 		if err != nil || (result.Action != "accept" && result.Action != "decline" && result.Action != "cancel") {
 			result = mcp.FormElicitationResult{Action: "cancel"}
 		}
@@ -81,7 +129,9 @@ func (c *StreamableHTTPMCPClient) replyToForm(ctx context.Context, id, params js
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.endpoint.String(), bytes.NewReader(body))
+	replyCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(replyCtx, http.MethodPost, c.endpoint.String(), bytes.NewReader(body))
 	if err != nil {
 		return err
 	}

@@ -9,7 +9,6 @@ import (
 	"io"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"time"
 
 	"github.com/yaklang/yaklang/common/log"
@@ -488,7 +487,6 @@ func (a *ToolCaller) invoke(
 	}
 	runtimeCfg := &aitool.ToolRuntimeConfig{
 		RuntimeID:             a.callToolId,
-		YTrayHandoff:          tool.AcceptsYTrayHandoff,
 		ProjectDatabase:       a.config.GetDB(),
 		BrowserSessionTracker: browserTracker,
 		EmitUIEvent: func(eventType schema.EventType, nodeID string, payload any) error {
@@ -552,34 +550,10 @@ func (a *ToolCaller) invoke(
 	if statefulTask, ok := a.task.(AIStatefulTask); ok && statefulTask != nil {
 		runtimeCfg.CurrentTaskUserInput = statefulTask.GetOriginUserInput()
 		setRiskSelectionScope(statefulTask)
-		if runtimeCfg.YTrayHandoff {
-			var browserHandoffAnswered, browserHandoffPaused atomic.Bool
-			if config, ok := c.(*Config); ok && config.UIQuestionsEnabled() {
-				runtimeCfg.RequestQuestion = func(ctx context.Context, request interaction.QuestionRequest) (*interaction.Submission, error) {
-					answer, err := config.requestToolQuestion(ctx, statefulTask.GetId(), request)
-					if err == nil {
-						browserHandoffAnswered.Store(true)
-					}
-					return answer, err
-				}
+		if config, ok := c.(*Config); ok && config.UIQuestionsEnabled() {
+			runtimeCfg.RequestQuestion = func(ctx context.Context, request interaction.QuestionRequest) (*interaction.Submission, error) {
+				return config.requestToolQuestion(ctx, statefulTask.GetId(), request)
 			}
-			runtimeCfg.StopForBrowserHandoff = func() {
-				browserHandoffPaused.Store(true)
-			}
-			defer func() {
-				if !browserHandoffPaused.Load() {
-					return
-				}
-				// Deliver the tool receipt before cancelling the task's context.
-				answered := browserHandoffAnswered.Load()
-				if answered {
-					statefulTask.SetUserCancelled()
-				}
-				statefulTask.Cancel("YTray 浏览器停在人工接管，网页操作已暂停")
-				if answered {
-					statefulTask.SetStatus(AITaskState_Skipped)
-				}
-			}()
 		}
 	} else if a.invokeRuntime != nil {
 		if currentTask := a.invokeRuntime.GetCurrentTask(); currentTask != nil {

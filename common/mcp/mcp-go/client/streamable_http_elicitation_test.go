@@ -14,7 +14,7 @@ import (
 )
 
 func TestStreamableHTTPMCPFormElicitation(t *testing.T) {
-	for _, action := range []string{"accept", "cancel"} {
+	for _, action := range []string{"accept", "cancel", "task_cancelled", "tool_timeout", "response_timeout"} {
 		t.Run(action, func(t *testing.T) {
 			type message struct {
 				ID     json.RawMessage           `json:"id"`
@@ -25,6 +25,7 @@ func TestStreamableHTTPMCPFormElicitation(t *testing.T) {
 			initialized := make(chan mcp.InitializeRequest, 1)
 			replies := make(chan message, 1)
 			posted := make(chan message, 1)
+			disconnected := make(chan struct{}, 1)
 			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 				if r.Method == http.MethodDelete {
 					w.WriteHeader(http.StatusOK)
@@ -51,11 +52,20 @@ func TestStreamableHTTPMCPFormElicitation(t *testing.T) {
 					w.Header().Set("Content-Type", "application/json")
 					fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"2025-11-25","serverInfo":{"name":"fixture","version":"1"},"capabilities":{}}}`, incoming.ID)
 				case "tools/call":
+					defer func() { disconnected <- struct{}{} }()
+					if action == "tool_timeout" {
+						<-r.Context().Done()
+						return
+					}
 					w.Header().Set("Content-Type", "text/event-stream")
 					fmt.Fprint(w, "data: {\"jsonrpc\":\"2.0\",\"id\":\"form-1\",\"method\":\"elicitation/create\",\"params\":{\"message\":\"Complete the local check\",\"requestedSchema\":{\"type\":\"object\",\"properties\":{\"confirmed\":{\"type\":\"boolean\"}}}}}\n\n")
 					w.(http.Flusher).Flush()
 					select {
 					case reply := <-replies:
+						if action == "response_timeout" {
+							<-r.Context().Done()
+							return
+						}
 						fmt.Fprintf(w, "data: {\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"structuredContent\":{\"action\":%q},\"content\":[]}}\n\n", incoming.ID, reply.Result.Action)
 					case <-r.Context().Done():
 					}
@@ -78,6 +88,8 @@ func TestStreamableHTTPMCPFormElicitation(t *testing.T) {
 			client, err := NewStreamableHTTPMCPClient(server.URL)
 			require.NoError(t, err)
 			defer client.Close()
+			const activeTimeout = 150 * time.Millisecond
+			client.httpClient.Timeout = 2 * activeTimeout
 			var init mcp.InitializeRequest
 			init.Params.ProtocolVersion = mcp.LATEST_PROTOCOL_VERSION
 			init.Params.Capabilities.Elicitation = &mcp.ElicitationCapabilities{Form: &struct{}{}}
@@ -87,11 +99,16 @@ func TestStreamableHTTPMCPFormElicitation(t *testing.T) {
 
 			prompt := make(chan mcp.FormElicitationRequest, 1)
 			user := make(chan struct{})
-			callCtx := WithFormElicitation(ctx, func(ctx context.Context, request mcp.FormElicitationRequest) (mcp.FormElicitationResult, error) {
+			callCtx, stopTask := context.WithCancel(ctx)
+			defer stopTask()
+			handle := func(ctx context.Context, request mcp.FormElicitationRequest) (mcp.FormElicitationResult, error) {
 				prompt <- request
 				select {
 				case <-user:
 					answer := mcp.FormElicitationResult{Action: action}
+					if action == "response_timeout" {
+						answer.Action = "accept"
+					}
 					if action == "accept" {
 						answer.Content = map[string]any{"confirmed": true}
 					}
@@ -99,7 +116,7 @@ func TestStreamableHTTPMCPFormElicitation(t *testing.T) {
 				case <-ctx.Done():
 					return mcp.FormElicitationResult{}, ctx.Err()
 				}
-			})
+			}
 			type outcome struct {
 				result *mcp.CallToolResult
 				err    error
@@ -107,10 +124,15 @@ func TestStreamableHTTPMCPFormElicitation(t *testing.T) {
 			done := make(chan outcome, 1)
 			go func() {
 				var req mcp.CallToolRequest
-				req.Params.Name = "browser_request_handoff"
-				result, err := client.CallTool(callCtx, req)
+				req.Params.Name = "confirm_operation"
+				result, err := client.CallToolWithElicitation(callCtx, req, activeTimeout, handle)
 				done <- outcome{result, err}
 			}()
+			if action == "tool_timeout" {
+				require.ErrorIs(t, (<-done).err, context.DeadlineExceeded)
+				require.Empty(t, prompt)
+				return
+			}
 			select {
 			case req := <-prompt:
 				require.Equal(t, "Complete the local check", req.Message)
@@ -120,10 +142,26 @@ func TestStreamableHTTPMCPFormElicitation(t *testing.T) {
 			select {
 			case <-done:
 				t.Fatal("tool returned before the user's answer")
-			default:
+			case <-time.After(3 * activeTimeout):
+			}
+			if action == "task_cancelled" {
+				stopTask()
+				require.ErrorIs(t, (<-done).err, context.Canceled)
+				select {
+				case <-disconnected:
+				case <-ctx.Done():
+					t.Fatal("cancellation left the tool stream running")
+				}
+				require.Empty(t, posted)
+				return
 			}
 			close(user)
 			result := <-done
+			if action == "response_timeout" {
+				require.ErrorIs(t, result.err, context.DeadlineExceeded)
+				require.Equal(t, "accept", (<-posted).Result.Action)
+				return
+			}
 			require.NoError(t, result.err)
 			require.JSONEq(t, fmt.Sprintf(`{"action":%q}`, action), string(result.result.StructuredContent))
 			reply := <-posted

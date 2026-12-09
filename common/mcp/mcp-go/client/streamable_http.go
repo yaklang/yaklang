@@ -130,6 +130,17 @@ func (c *StreamableHTTPMCPClient) sendRequest(
 
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
+	httpClient := c.httpClient
+	var timeout *toolCallTimeout
+	if elicitation, ok := ctx.Value(formElicitationKey{}).(formElicitation); method == "tools/call" && ok {
+		timeout = newToolCallTimeout(elicitation.timeout, cancel)
+		defer timeout.stop()
+		// A fixed http.Client timeout would also expire while the user is
+		// answering. This invocation is bounded by its context and active timer.
+		unbounded := *httpClient
+		unbounded.Timeout = 0
+		httpClient = &unbounded
+	}
 	id := c.requestID.Add(1)
 	request := mcp.JSONRPCRequest{
 		JSONRPC: mcp.JSONRPC_VERSION,
@@ -159,8 +170,11 @@ func (c *StreamableHTTPMCPClient) sendRequest(
 	req.Header.Set("Content-Type", "application/json")
 	c.applyHeaders(req)
 
-	resp, err := c.httpClient.Do(req)
+	resp, err := httpClient.Do(req)
 	if err != nil {
+		if cause := context.Cause(ctx); cause != nil {
+			return nil, cause
+		}
 		return nil, fmt.Errorf("failed to send request: %w", err)
 	}
 	defer resp.Body.Close()
@@ -182,7 +196,7 @@ func (c *StreamableHTTPMCPClient) sendRequest(
 
 	contentType := resp.Header.Get("Content-Type")
 	if strings.Contains(contentType, "text/event-stream") {
-		return c.readResponseFromSSE(ctx, cancel, resp.Body, id)
+		return c.readResponseFromSSE(ctx, cancel, resp.Body, id, timeout)
 	}
 
 	return decodeJSONRPCResponseBody(resp.Body)
@@ -411,11 +425,7 @@ func (c *StreamableHTTPMCPClient) CallTool(
 	ctx context.Context,
 	request mcp.CallToolRequest,
 ) (*mcp.CallToolResult, error) {
-	return c.requestToolResult(ctx, "tools/call", request.Params)
-}
-
-func (c *StreamableHTTPMCPClient) requestToolResult(ctx context.Context, method string, params any) (*mcp.CallToolResult, error) {
-	response, err := c.sendRequest(ctx, method, params)
+	response, err := c.sendRequest(ctx, "tools/call", request.Params)
 	if err != nil {
 		return nil, err
 	}
@@ -550,6 +560,7 @@ func (c *StreamableHTTPMCPClient) readResponseFromSSE(
 	cancel context.CancelCauseFunc,
 	reader io.Reader,
 	expectedID int64,
+	timeout *toolCallTimeout,
 ) (*json.RawMessage, error) {
 	var result *json.RawMessage
 	forms := make(map[string]struct{})
@@ -578,7 +589,13 @@ func (c *StreamableHTTPMCPClient) readResponseFromSSE(
 				key := string(base.ID)
 				if _, duplicate := forms[key]; !duplicate {
 					forms[key] = struct{}{}
+					if timeout != nil {
+						timeout.pause()
+					}
 					go func() {
+						if timeout != nil {
+							defer timeout.resume()
+						}
 						if err := c.replyToForm(ctx, base.ID, base.Params); err != nil && ctx.Err() == nil {
 							cancel(err)
 						}

@@ -120,19 +120,8 @@ func (t *ToolCaller) ReviewToolCall(tool *aitool.Tool, invokeParams aitool.Invok
 		}
 	}
 
-	ytrayQuestion := false
-	if tool.YTrayHandoff {
-		cfg, configured := t.config.(*Config)
-		task, active := t.task.(AIStatefulTask)
-		ytrayQuestion = configured && active && !task.IsAsyncMode() && cfg.UIQuestionsEnabled() &&
-			cfg.checkClarificationAllowed(clarificationBudget{taskID: task.GetId(), replyToTool: true}, true) == nil
-	}
-	if (tool.NoNeedUserReview || ytrayQuestion) && securityReview == securityReviewNone {
-		if ytrayQuestion {
-			t.emitter.EmitInfo("tool[%v] pauses for the YTray handoff question", tool.Name)
-		} else {
-			t.emitter.EmitInfo("tool[%v] (internal helper tool) no need user review, skip review", tool.Name)
-		}
+	if tool.NoNeedUserReview && securityReview == securityReviewNone {
+		t.emitter.EmitInfo("tool[%v] (internal helper tool) no need user review, skip review", tool.Name)
 		return &ToolCallReviewResult{
 			Tool:                  tool,
 			Params:                cloneEndpointParams(invokeParams),

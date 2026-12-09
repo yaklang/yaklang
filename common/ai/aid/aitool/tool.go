@@ -58,9 +58,7 @@ type ToolRuntimeConfig struct {
 	// must never place binary or base64 content in this channel.
 	EmitUIEvent func(schema.EventType, string, any) error
 	// RequestQuestion waits for a validated submission. Dismissal returns nil.
-	RequestQuestion       func(context.Context, interaction.QuestionRequest) (*interaction.Submission, error)
-	StopForBrowserHandoff func()
-	YTrayHandoff          bool
+	RequestQuestion func(context.Context, interaction.QuestionRequest) (*interaction.Submission, error)
 	// BrowserSessionTracker is set for AI ReAct tool runs to hook browser.Open/Close ids.
 	BrowserSessionTracker interface {
 		TrackBrowserSession(id string)
@@ -92,10 +90,6 @@ type Tool struct {
 	DefaultAsync bool `json:"default_async,omitempty"`
 	// RequireForeground keeps a tool inside the calling task's execution and input scope.
 	RequireForeground bool `json:"-"`
-	// YTrayHandoff identifies the local Browser MCP tool that only pauses and asks.
-	YTrayHandoff bool `json:"-"`
-	// AcceptsYTrayHandoff lets a verified local browser operation request a user handoff.
-	AcceptsYTrayHandoff bool `json:"-"`
 	// RejectInterruptedReplay prevents automatic re-execution after an unknown outcome.
 	RejectInterruptedReplay bool `json:"-"`
 	// ExclusiveBatchGroup admits only one call from the named group per parallel batch.

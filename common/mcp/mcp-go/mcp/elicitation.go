@@ -1,9 +1,6 @@
 package mcp
 
 const MethodElicitationCreate = "elicitation/create"
-const YTrayBrowserHandoffMetadata = "com.yaklang/ytray-browser-handoff"
-const YTrayDeferredHandoffMetadata = "com.yaklang/ytray-deferred-handoff"
-const MethodYTrayHandoffComplete = "ytray/handoff/complete"
 
 type ElicitationCapabilities struct {
 	Form *struct{} `json:"form,omitempty"`
