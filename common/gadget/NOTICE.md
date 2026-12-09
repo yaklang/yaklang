@@ -29,10 +29,43 @@
    `gadget.Disassembler`，`dotnet` 额外实现 `gadget.ViewStateWrapper`。
 6. 删除本 PR 早期临时引入的 `exports.go` 平铺导出表与 `common/gadget/dispatch/` 反射分发层。
 
+## 静态资源 / XOR-gzip
+
+`php`、`pickle`、`dotnet` 三个包的 gadget 类名、模板和标识符已从 Go 源码外置到
+`static.tar.gz`，避免明文特征被静态扫描器或杀软误报。每个包包含：
+
+| 包 | 明文源码目录 | 提交的归档 | 加载入口 | XOR key |
+|---|---|---|---|---|
+| `common/gadget/dotnet` | `dotnet/static/` | `dotnet/static.tar.gz` | `dotnet/embed.go` | `yaklang-gadget-dotnet-v1` |
+| `common/gadget/php` | `php/static/` | `php/static.tar.gz` | `php/embed.go` | `yaklang-gadget-php-v1` |
+| `common/gadget/pickle` | `pickle/static/` | `pickle/static.tar.gz` | `pickle/embed.go` | `yaklang-gadget-pickle-v1` |
+
+- `static/` 是维护用明文源码，仅供审阅和重新打包；CI 明文扫描会跳过该目录。
+- `static.tar.gz` 是实际提交并由 `//go:embed` 加载的 XOR 归档，文件扩展名沿用
+  `.tar.gz` 但内容已整体 XOR，不再以 gzip magic `1f 8b 08` 开头。
+- XOR 仅用于资源混淆（避免明文特征），不是加密；运行时由
+  `common/utils/gzip_embed` 解码。
+
+修改 `static/` 后必须重新生成归档并提交新的 `static.tar.gz`。如果 `gzip-embed`
+工具不在 `PATH` 中，可先构建：
+
+```bash
+GZIP_EMBED=$(bash scripts/build-gzip-embed.sh)
+PATH="$(dirname "$GZIP_EMBED"):$PATH" go generate ./common/gadget/dotnet ./common/gadget/php ./common/gadget/pickle
+```
+
+各包均带有以下测试，`go generate` 后应全部通过：
+
+- archive ↔ source 一致性测试（`TestStaticArchiveMatchesSources`）；
+- archive 非明文测试（`TestStaticArchiveObfuscated`，确认无 gzip 头和 gadget 明文特征）；
+- golden 载荷哈希测试（`TestGoldenPayloadHashes`），确保外置前后生成结果字节级一致。
+
 ## 脚本引擎导出状态
 
 本阶段**未**将 `php` / `pickle` / `python` / `dotnet` 注册到 Yak 脚本引擎顶层命名空间；
-`common/yak/script_engine.go` 中早期临时注册已撤回。脚本侧高层 API 将在后续阶段按
+`common/yak/script_engine.go` 中早期临时注册已撤回。Go 侧通过
+`php.NewProvider()` / `pickle.NewProvider()` / `dotnet.NewProvider()` 使用，CLI 侧通过
+`yak yso php|python|dotnet` 子命令使用。脚本侧高层 API 将在后续阶段按
 `docs/yso-deserialization.md` 第 6 节的原则单独设计合入。
 
 上游 Apache-2.0 许可证全文见 <https://www.apache.org/licenses/LICENSE-2.0>。

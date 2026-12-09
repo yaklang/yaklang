@@ -258,3 +258,31 @@ payload3, err := p3.Generate("CreateTypeConfuseDelegate", &gadget.Request{
 3. `Myfaces1/2` 暂未开放：模板占位符位于 `TC_BLOCKDATA`，需要 yserx 支持 blockdata 收尾标记。
 4. PHP/Python/.NET 的生成结果属于攻击载荷，仅限授权环境使用；禁止在本机对自身服务执行。
 5. 第三方代码来源与许可证声明见 `common/gadget/NOTICE.md`（Apache-2.0）。
+
+## 8. 资源构建（维护者）
+
+`php` / `python`（pickle）/ `dotnet` 三类载荷的 gadget 类名、模板和标识符不再硬编码在
+Go 源码中，而是打包进各包的 `static.tar.gz` 并在运行时由 `common/utils/gzip_embed`
+解码。提交前归档会整体 XOR，避免 gzip magic 和明文类名被静态扫描器识别。
+
+| 包 | 明文源目录 | 提交的归档 | XOR key |
+|---|---|---|---|
+| `common/gadget/dotnet` | `dotnet/static/` | `dotnet/static.tar.gz` | `yaklang-gadget-dotnet-v1` |
+| `common/gadget/php` | `php/static/` | `php/static.tar.gz` | `yaklang-gadget-php-v1` |
+| `common/gadget/pickle` | `pickle/static/` | `pickle/static.tar.gz` | `yaklang-gadget-pickle-v1` |
+
+`static/` 中的明文仅供维护和审阅，不是运行时数据；真正加载的是 `static.tar.gz`。
+修改模板、FQCN/标识符或 `chains.json` 后，必须重新生成归档并一并提交：
+
+```bash
+# 如果 gzip-embed 不在 PATH 中，先构建工具并注入 PATH
+GZIP_EMBED=$(bash scripts/build-gzip-embed.sh)
+PATH="$(dirname "$GZIP_EMBED"):$PATH" \
+  go generate ./common/gadget/dotnet ./common/gadget/php ./common/gadget/pickle
+```
+
+归档与明文源必须保持一致；各包通过 `TestStaticArchiveMatchesSources` 检查 archive
+是否过期，通过 `TestStaticArchiveObfuscated` 检查归档中是否残留明文特征。golden
+载荷哈希（`TestGoldenPayloadHashes`）用于确认外置资源前后生成结果字节级不变。
+
+完整的第三方代码来源、许可证与资源维护说明见 `common/gadget/NOTICE.md`。

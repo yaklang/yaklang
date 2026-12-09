@@ -1,6 +1,7 @@
 package dotnet
 
 import (
+	"encoding/json"
 	"fmt"
 	"sort"
 	"strings"
@@ -8,136 +9,19 @@ import (
 	"github.com/yaklang/yaklang/common/gadget"
 )
 
-// chainSpecs describes every .NET gadget exposed by this package together with the
-// formatters each underlying constructor actually supports.
-var chainSpecs = []gadget.ChainSpec{
-	{
-		Name:    "TypeConfuseDelegate",
-		Aliases: []string{"TypeConfuseDelegateGadget", "TypeConfuse"},
-		Family:  "Command Execution",
-		Desc:    "SortedSet/ComparisonComparer delegate chain that invokes a process via Process.Start.",
-		Params: []gadget.ParamSpec{
-			{Name: "Program", Desc: "Executable to start", Kind: gadget.ParamString, Required: true},
-			{Name: "ProgramArg", Desc: "Argument passed to the executable", Kind: gadget.ParamString, Default: ""},
-		},
-		Formatters: []string{BinaryFormatter, LOSFormatter},
-	},
-	{
-		Name:    "TextFormattingRunProperties",
-		Aliases: []string{"TextFormatting", "TFRP"},
-		Family:  "Command Execution",
-		Desc:    "WPF ResourceDictionary/XAML ObjectDataProvider payload that starts a process.",
-		Params: []gadget.ParamSpec{
-			{Name: "Program", Desc: "Executable to start", Kind: gadget.ParamString, Required: true},
-			{Name: "ProgramArg", Desc: "Argument passed to the executable", Kind: gadget.ParamString, Default: ""},
-		},
-		Formatters: []string{BinaryFormatter, LOSFormatter, SOAPFormatter},
-	},
-	{
-		Name:    "WindowsIdentity",
-		Aliases: []string{"WindowsIdentityGadget"},
-		Family:  "Command Execution",
-		Desc:    "System.Security.Principal.WindowsIdentity wrapper around TypeConfuseDelegate.",
-		Params: []gadget.ParamSpec{
-			{Name: "Program", Desc: "Executable to start", Kind: gadget.ParamString, Required: true},
-			{Name: "ProgramArg", Desc: "Argument passed to the executable", Kind: gadget.ParamString, Default: ""},
-		},
-		Formatters: []string{BinaryFormatter, LOSFormatter, SOAPFormatter},
-	},
-	{
-		Name:    "ClaimsPrincipal",
-		Aliases: []string{"ClaimsPrincipalGadget"},
-		Family:  "Command Execution",
-		Desc:    "System.Security.Claims.ClaimsPrincipal wrapper around TypeConfuseDelegate.",
-		Params: []gadget.ParamSpec{
-			{Name: "Program", Desc: "Executable to start", Kind: gadget.ParamString, Required: true},
-			{Name: "ProgramArg", Desc: "Argument passed to the executable", Kind: gadget.ParamString, Default: ""},
-		},
-		Formatters: []string{BinaryFormatter, LOSFormatter, SOAPFormatter},
-	},
-	{
-		Name:    "ObjectDataProvider",
-		Aliases: []string{"ObjectDataProviderGadget", "ODP"},
-		Family:  "Command Execution",
-		Desc:    "JSON.NET ObjectDataProvider payload that starts a process.",
-		Params: []gadget.ParamSpec{
-			{Name: "Program", Desc: "Executable to start", Kind: gadget.ParamString, Required: true},
-			{Name: "ProgramArg", Desc: "Argument passed to the executable", Kind: gadget.ParamString, Default: ""},
-		},
-		Formatters: []string{JSONFormatter},
-	},
-	{
-		Name:    "DataSet",
-		Aliases: []string{"DataSetGadget"},
-		Family:  "DataSet",
-		Desc:    "System.Data.DataSet chain embedding TextFormattingRunProperties as a byte array.",
-		Params: []gadget.ParamSpec{
-			{Name: "Program", Desc: "Executable to start", Kind: gadget.ParamString, Required: true},
-			{Name: "ProgramArg", Desc: "Argument passed to the executable", Kind: gadget.ParamString, Default: ""},
-		},
-		Formatters: []string{BinaryFormatter, LOSFormatter, SOAPFormatter, SOAPFormatterWithExceptions},
-	},
-	{
-		Name:    "DataSetTypeSpoof",
-		Aliases: []string{"DataSetSpoof"},
-		Family:  "DataSet",
-		Desc:    "DataSet type-spoof variant embedding TextFormattingRunProperties as a byte array.",
-		Params: []gadget.ParamSpec{
-			{Name: "Program", Desc: "Executable to start", Kind: gadget.ParamString, Required: true},
-			{Name: "ProgramArg", Desc: "Argument passed to the executable", Kind: gadget.ParamString, Default: ""},
-		},
-		Formatters: []string{BinaryFormatter, LOSFormatter},
-	},
-	{
-		Name:    "DataSetXMLDiffGram",
-		Aliases: []string{"DataSetDiffGram", "XMLDiffGram"},
-		Family:  "DataSet",
-		Desc:    "DataSet XmlSchema/XmlDiffGram pair wrapping a base64-encoded inner payload.",
-		Params: []gadget.ParamSpec{
-			{Name: "Data", Desc: "Raw inner payload bytes to wrap", Kind: gadget.ParamBytes, Required: true},
-		},
-		Formatters: []string{BinaryFormatter},
-	},
-	{
-		Name:    "ObjectRef",
-		Aliases: []string{"ObjectRefGadget"},
-		Family:  "Remoting",
-		Desc:    "System.Runtime.Remoting.ObjRef chain that triggers a request to a remote URL.",
-		Params: []gadget.ParamSpec{
-			{Name: "URL", Desc: "Remote URL embedded in the ObjRef", Kind: gadget.ParamString, Required: true},
-		},
-		Formatters: []string{BinaryFormatter},
-	},
-	{
-		Name:    "VeeamCryptoKeyInfo",
-		Aliases: []string{"Veeam"},
-		Family:  "Remoting",
-		Desc:    "Veeam.Backup.Model.CDbCryptoKeyInfo chain wrapping an ObjectRef to a remote URL.",
-		Params: []gadget.ParamSpec{
-			{Name: "URL", Desc: "Remote URL embedded in the inner ObjRef", Kind: gadget.ParamString, Required: true},
-		},
-		Formatters: []string{BinaryFormatter},
-	},
-	{
-		Name:    "DLLReflection",
-		Aliases: []string{"DLL", "AssemblyLoad"},
-		Family:  "Assembly Loading",
-		Desc:    "Workflow/UnitySerializationHolder chain that loads an assembly from memory.",
-		Params: []gadget.ParamSpec{
-			{Name: "Data", Desc: "Raw .NET assembly/DLL bytes", Kind: gadget.ParamBytes, Required: true},
-		},
-		Formatters: []string{BinaryFormatter, LOSFormatter},
-	},
-	{
-		Name:    "AxHostStateDLL",
-		Aliases: []string{"AxHostState", "AxHost"},
-		Family:  "Assembly Loading",
-		Desc:    "System.Windows.Forms.AxHost+State wrapper around the DLLReflection chain.",
-		Params: []gadget.ParamSpec{
-			{Name: "Data", Desc: "Raw .NET assembly/DLL bytes", Kind: gadget.ParamBytes, Required: true},
-		},
-		Formatters: []string{BinaryFormatter, LOSFormatter},
-	},
+// chainSpecs loads chain metadata (names, aliases, descriptions, params and
+// formatters) from the XOR-encoded static resource archive. Only the chain
+// name -> generator mapping lives in Go.
+func chainSpecs() []gadget.ChainSpec {
+	raw, err := readResource("chains.json")
+	if err != nil {
+		panic(fmt.Sprintf("dotnet: read chains.json failed: %v", err))
+	}
+	var specs []gadget.ChainSpec
+	if err := json.Unmarshal(raw, &specs); err != nil {
+		panic(fmt.Sprintf("dotnet: parse chains.json failed: %v", err))
+	}
+	return specs
 }
 
 // provider implements gadget.Provider and gadget.ViewStateWrapper for the .NET package.
@@ -157,11 +41,12 @@ func NewProvider() gadget.Provider {
 }
 
 func newProvider() *provider {
+	rawSpecs := chainSpecs()
 	p := &provider{
-		specs:  make([]gadget.ChainSpec, len(chainSpecs)),
-		byName: make(map[string]int, len(chainSpecs)*3),
+		specs:  make([]gadget.ChainSpec, len(rawSpecs)),
+		byName: make(map[string]int, len(rawSpecs)*3),
 	}
-	for idx, raw := range chainSpecs {
+	for idx, raw := range rawSpecs {
 		// Deep-copy the spec and expose the optional formatter as a trailing
 		// positional parameter, so legacy calls such as
 		// `CreateDataSet cmd "/c calc" SOAPFormatter` keep working through

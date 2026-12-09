@@ -1,0 +1,100 @@
+{
+  "chains": [
+    {
+      "name": "ossystem",
+      "aliases": ["os.system", "os_system", "CreateOSSystem"],
+      "family": "Command Execution",
+      "desc": "posix.system(command) via GLOBAL + REDUCE",
+      "params": [
+        {
+          "name": "cmd",
+          "desc": "OS command",
+          "kind": "string",
+          "required": true
+        }
+      ]
+    },
+    {
+      "name": "ntsystem",
+      "aliases": ["nt.system", "nt_system", "CreateNTSystem"],
+      "family": "Command Execution",
+      "desc": "nt.system(command) via GLOBAL + REDUCE",
+      "params": [
+        {
+          "name": "cmd",
+          "desc": "OS command",
+          "kind": "string",
+          "required": true
+        }
+      ]
+    },
+    {
+      "name": "exec",
+      "aliases": ["builtins.exec", "CreateExec"],
+      "family": "Code Execution",
+      "desc": "builtins.exec(code)",
+      "params": [
+        {
+          "name": "code",
+          "desc": "Python statements",
+          "kind": "string",
+          "required": true
+        }
+      ]
+    },
+    {
+      "name": "eval",
+      "aliases": ["builtins.eval", "CreateEval"],
+      "family": "Code Execution",
+      "desc": "builtins.eval(expression)",
+      "params": [
+        {
+          "name": "code",
+          "desc": "Python expression",
+          "kind": "string",
+          "required": true
+        }
+      ]
+    },
+    {
+      "name": "subprocess.popen",
+      "aliases": ["subprocess.Popen", "subprocess_popen", "CreateSubprocessPopen"],
+      "family": "Command Execution",
+      "desc": "subprocess.Popen(argv) with argv as a list of strings",
+      "params": [
+        {
+          "name": "args",
+          "desc": "Argument vector",
+          "kind": "strings",
+          "required": true
+        }
+      ]
+    },
+    {
+      "name": "custom",
+      "aliases": ["call", "customcall"],
+      "family": "Custom Call",
+      "desc": "Call(module, attr, args...) for arbitrary pickle globals",
+      "params": [
+        {
+          "name": "module",
+          "desc": "Module name for GLOBAL",
+          "kind": "string",
+          "required": true
+        },
+        {
+          "name": "attr",
+          "desc": "Attribute/callable name for GLOBAL",
+          "kind": "string",
+          "required": true
+        },
+        {
+          "name": "args",
+          "desc": "Call arguments (one per --arg / Request.Args entry)",
+          "kind": "strings",
+          "required": false
+        }
+      ]
+    }
+  ]
+}

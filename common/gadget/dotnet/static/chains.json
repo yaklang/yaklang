@@ -1,0 +1,310 @@
+[
+  {
+    "Name": "TypeConfuseDelegate",
+    "Aliases": [
+      "TypeConfuseDelegateGadget",
+      "TypeConfuse"
+    ],
+    "Family": "Command Execution",
+    "Desc": "SortedSet/ComparisonComparer delegate chain that invokes a process via Process.Start.",
+    "Params": [
+      {
+        "Name": "Program",
+        "Desc": "Executable to start",
+        "Kind": "string",
+        "Required": true,
+        "Default": ""
+      },
+      {
+        "Name": "ProgramArg",
+        "Desc": "Argument passed to the executable",
+        "Kind": "string",
+        "Required": false,
+        "Default": ""
+      }
+    ],
+    "Formatters": [
+      "BinaryFormatter",
+      "LOSFormatter"
+    ]
+  },
+  {
+    "Name": "TextFormattingRunProperties",
+    "Aliases": [
+      "TextFormatting",
+      "TFRP"
+    ],
+    "Family": "Command Execution",
+    "Desc": "WPF ResourceDictionary/XAML ObjectDataProvider payload that starts a process.",
+    "Params": [
+      {
+        "Name": "Program",
+        "Desc": "Executable to start",
+        "Kind": "string",
+        "Required": true,
+        "Default": ""
+      },
+      {
+        "Name": "ProgramArg",
+        "Desc": "Argument passed to the executable",
+        "Kind": "string",
+        "Required": false,
+        "Default": ""
+      }
+    ],
+    "Formatters": [
+      "BinaryFormatter",
+      "LOSFormatter",
+      "SOAPFormatter"
+    ]
+  },
+  {
+    "Name": "WindowsIdentity",
+    "Aliases": [
+      "WindowsIdentityGadget"
+    ],
+    "Family": "Command Execution",
+    "Desc": "System.Security.Principal.WindowsIdentity wrapper around TypeConfuseDelegate.",
+    "Params": [
+      {
+        "Name": "Program",
+        "Desc": "Executable to start",
+        "Kind": "string",
+        "Required": true,
+        "Default": ""
+      },
+      {
+        "Name": "ProgramArg",
+        "Desc": "Argument passed to the executable",
+        "Kind": "string",
+        "Required": false,
+        "Default": ""
+      }
+    ],
+    "Formatters": [
+      "BinaryFormatter",
+      "LOSFormatter",
+      "SOAPFormatter"
+    ]
+  },
+  {
+    "Name": "ClaimsPrincipal",
+    "Aliases": [
+      "ClaimsPrincipalGadget"
+    ],
+    "Family": "Command Execution",
+    "Desc": "System.Security.Claims.ClaimsPrincipal wrapper around TypeConfuseDelegate.",
+    "Params": [
+      {
+        "Name": "Program",
+        "Desc": "Executable to start",
+        "Kind": "string",
+        "Required": true,
+        "Default": ""
+      },
+      {
+        "Name": "ProgramArg",
+        "Desc": "Argument passed to the executable",
+        "Kind": "string",
+        "Required": false,
+        "Default": ""
+      }
+    ],
+    "Formatters": [
+      "BinaryFormatter",
+      "LOSFormatter",
+      "SOAPFormatter"
+    ]
+  },
+  {
+    "Name": "ObjectDataProvider",
+    "Aliases": [
+      "ObjectDataProviderGadget",
+      "ODP"
+    ],
+    "Family": "Command Execution",
+    "Desc": "JSON.NET ObjectDataProvider payload that starts a process.",
+    "Params": [
+      {
+        "Name": "Program",
+        "Desc": "Executable to start",
+        "Kind": "string",
+        "Required": true,
+        "Default": ""
+      },
+      {
+        "Name": "ProgramArg",
+        "Desc": "Argument passed to the executable",
+        "Kind": "string",
+        "Required": false,
+        "Default": ""
+      }
+    ],
+    "Formatters": [
+      "JSONFormatter"
+    ]
+  },
+  {
+    "Name": "DataSet",
+    "Aliases": [
+      "DataSetGadget"
+    ],
+    "Family": "DataSet",
+    "Desc": "System.Data.DataSet chain embedding TextFormattingRunProperties as a byte array.",
+    "Params": [
+      {
+        "Name": "Program",
+        "Desc": "Executable to start",
+        "Kind": "string",
+        "Required": true,
+        "Default": ""
+      },
+      {
+        "Name": "ProgramArg",
+        "Desc": "Argument passed to the executable",
+        "Kind": "string",
+        "Required": false,
+        "Default": ""
+      }
+    ],
+    "Formatters": [
+      "BinaryFormatter",
+      "LOSFormatter",
+      "SOAPFormatter",
+      "SOAPFormatterWithExceptions"
+    ]
+  },
+  {
+    "Name": "DataSetTypeSpoof",
+    "Aliases": [
+      "DataSetSpoof"
+    ],
+    "Family": "DataSet",
+    "Desc": "DataSet type-spoof variant embedding TextFormattingRunProperties as a byte array.",
+    "Params": [
+      {
+        "Name": "Program",
+        "Desc": "Executable to start",
+        "Kind": "string",
+        "Required": true,
+        "Default": ""
+      },
+      {
+        "Name": "ProgramArg",
+        "Desc": "Argument passed to the executable",
+        "Kind": "string",
+        "Required": false,
+        "Default": ""
+      }
+    ],
+    "Formatters": [
+      "BinaryFormatter",
+      "LOSFormatter"
+    ]
+  },
+  {
+    "Name": "DataSetXMLDiffGram",
+    "Aliases": [
+      "DataSetDiffGram",
+      "XMLDiffGram"
+    ],
+    "Family": "DataSet",
+    "Desc": "DataSet XmlSchema/XmlDiffGram pair wrapping a base64-encoded inner payload.",
+    "Params": [
+      {
+        "Name": "Data",
+        "Desc": "Raw inner payload bytes to wrap",
+        "Kind": "bytes",
+        "Required": true,
+        "Default": ""
+      }
+    ],
+    "Formatters": [
+      "BinaryFormatter"
+    ]
+  },
+  {
+    "Name": "ObjectRef",
+    "Aliases": [
+      "ObjectRefGadget"
+    ],
+    "Family": "Remoting",
+    "Desc": "System.Runtime.Remoting.ObjRef chain that triggers a request to a remote URL.",
+    "Params": [
+      {
+        "Name": "URL",
+        "Desc": "Remote URL embedded in the ObjRef",
+        "Kind": "string",
+        "Required": true,
+        "Default": ""
+      }
+    ],
+    "Formatters": [
+      "BinaryFormatter"
+    ]
+  },
+  {
+    "Name": "VeeamCryptoKeyInfo",
+    "Aliases": [
+      "Veeam"
+    ],
+    "Family": "Remoting",
+    "Desc": "Veeam.Backup.Model.CDbCryptoKeyInfo chain wrapping an ObjectRef to a remote URL.",
+    "Params": [
+      {
+        "Name": "URL",
+        "Desc": "Remote URL embedded in the inner ObjRef",
+        "Kind": "string",
+        "Required": true,
+        "Default": ""
+      }
+    ],
+    "Formatters": [
+      "BinaryFormatter"
+    ]
+  },
+  {
+    "Name": "DLLReflection",
+    "Aliases": [
+      "DLL",
+      "AssemblyLoad"
+    ],
+    "Family": "Assembly Loading",
+    "Desc": "Workflow/UnitySerializationHolder chain that loads an assembly from memory.",
+    "Params": [
+      {
+        "Name": "Data",
+        "Desc": "Raw .NET assembly/DLL bytes",
+        "Kind": "bytes",
+        "Required": true,
+        "Default": ""
+      }
+    ],
+    "Formatters": [
+      "BinaryFormatter",
+      "LOSFormatter"
+    ]
+  },
+  {
+    "Name": "AxHostStateDLL",
+    "Aliases": [
+      "AxHostState",
+      "AxHost"
+    ],
+    "Family": "Assembly Loading",
+    "Desc": "System.Windows.Forms.AxHost+State wrapper around the DLLReflection chain.",
+    "Params": [
+      {
+        "Name": "Data",
+        "Desc": "Raw .NET assembly/DLL bytes",
+        "Kind": "bytes",
+        "Required": true,
+        "Default": ""
+      }
+    ],
+    "Formatters": [
+      "BinaryFormatter",
+      "LOSFormatter"
+    ]
+  }
+]

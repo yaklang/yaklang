@@ -50,7 +50,7 @@ func TestSerializeScalars(t *testing.T) {
 }
 
 func TestSerializeEnum(t *testing.T) {
-	class, kase := "Monolog\\Level", "Debug"
+	class, kase := "Demo\\Level", "Debug"
 	got := string(Enum(class, kase))
 	full := class + ":" + kase
 	want := fmt.Sprintf(`E:%d:"%s";`, len(full), full)

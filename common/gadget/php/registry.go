@@ -1,9 +1,11 @@
 package php
 
 import (
+	"encoding/json"
 	"fmt"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/yaklang/yaklang/common/gadget"
@@ -19,27 +21,6 @@ const (
 	paramRemotePath = "remote-path"
 	paramData       = "data"
 	paramTimestamp  = "timestamp"
-)
-
-var (
-	paramsFuncParam = []gadget.ParamSpec{
-		{Name: paramFunction, Desc: "PHP callback function name", Kind: gadget.ParamString, Required: true},
-		{Name: paramParameter, Desc: "Argument passed to the callback", Kind: gadget.ParamString, Required: true},
-	}
-	paramsCommand = []gadget.ParamSpec{
-		{Name: paramCommand, Desc: "Shell command to execute", Kind: gadget.ParamString, Required: true},
-	}
-	paramsCode = []gadget.ParamSpec{
-		{Name: paramCode, Desc: "Raw PHP code to evaluate", Kind: gadget.ParamString, Required: true},
-	}
-	paramsRemotePath = []gadget.ParamSpec{
-		{Name: paramRemotePath, Desc: "Remote file path", Kind: gadget.ParamString, Required: true},
-	}
-	paramsFW1 = []gadget.ParamSpec{
-		{Name: paramRemotePath, Desc: "Remote file path to write", Kind: gadget.ParamString, Required: true},
-		{Name: paramData, Desc: "Bytes to write to the remote file", Kind: gadget.ParamBytes, Required: true},
-		{Name: paramTimestamp, Desc: "Unix timestamp for the log record (0 => now)", Kind: gadget.ParamInt64},
-	}
 )
 
 // chainGenerator renders one chain after Generate has resolved and
@@ -93,104 +74,134 @@ func genFW1(fn func(remotePath, data string, when time.Time) []byte) chainGenera
 	}
 }
 
-func withTimestamp(params []gadget.ParamSpec) []gadget.ParamSpec {
-	out := append([]gadget.ParamSpec(nil), params...)
-	return append(out, gadget.ParamSpec{
-		Name: paramTimestamp,
-		Desc: "Unix timestamp for the generated record (0 => now)",
-		Kind: gadget.ParamInt64,
-	})
+type chainParamMetadata struct {
+	Name     string `json:"name"`
+	Desc     string `json:"desc"`
+	Kind     string `json:"kind"`
+	Required bool   `json:"required"`
+	Default  string `json:"default,omitempty"`
 }
 
-func newGadget(name, family, desc string, params []gadget.ParamSpec, gen chainGenerator) *gadgetEntry {
-	return &gadgetEntry{
-		spec: gadget.ChainSpec{
-			Name:    name,
-			Aliases: []string{family + "/" + strings.TrimPrefix(name, family)},
-			Family:  family,
-			Desc:    desc,
-			Params:  append([]gadget.ParamSpec(nil), params...),
-		},
-		gen: gen,
-	}
+type chainMetadata struct {
+	Name    string               `json:"name"`
+	Aliases []string             `json:"aliases"`
+	Family  string               `json:"family"`
+	Desc    string               `json:"desc"`
+	Params  []chainParamMetadata `json:"params"`
+}
+
+var (
+	chainMetadataOnce  sync.Once
+	chainMetadataCache []chainMetadata
+)
+
+func loadChainMetadata() []chainMetadata {
+	chainMetadataOnce.Do(func() {
+		if err := json.Unmarshal([]byte(mustResource("chains.json")), &chainMetadataCache); err != nil {
+			panic(fmt.Sprintf("parse php chain metadata failed: %v", err))
+		}
+		if len(chainMetadataCache) == 0 {
+			panic("php chain metadata is empty")
+		}
+	})
+	return chainMetadataCache
+}
+
+// chainGenerators maps each public chain name to its renderer. Names,
+// aliases and parameter metadata live in static/chains.json; only the
+// code pointer stays in Go.
+var chainGenerators = map[string]chainGenerator{
+	"LaravelRCE1":   genFuncParam(LaravelRCE1),
+	"LaravelRCE2":   genFuncParam(LaravelRCE2),
+	"LaravelRCE3":   genFuncParam(LaravelRCE3),
+	"LaravelRCE4":   genFuncParam(LaravelRCE4),
+	"LaravelRCE5":   genCode(LaravelRCE5),
+	"LaravelRCE6":   genCode(LaravelRCE6),
+	"LaravelRCE7":   genFuncParam(LaravelRCE7),
+	"LaravelRCE8":   genFuncParam(LaravelRCE8),
+	"LaravelRCE9":   genFuncParam(LaravelRCE9),
+	"LaravelRCE10":  genFuncParam(LaravelRCE10),
+	"LaravelRCE11":  genFuncParam(LaravelRCE11),
+	"LaravelRCE12":  genFuncParam(LaravelRCE12),
+	"LaravelRCE13":  genFuncParam(LaravelRCE13),
+	"LaravelRCE14":  genFuncParam(LaravelRCE14),
+	"LaravelRCE15":  genFuncParam(LaravelRCE15),
+	"LaravelRCE16":  genFuncParam(LaravelRCE16),
+	"LaravelRCE17":  genFuncParam(LaravelRCE17),
+	"LaravelRCE18":  genCode(LaravelRCE18),
+	"LaravelRCE19":  genCommand(LaravelRCE19),
+	"LaravelRCE20":  genFuncParam(LaravelRCE20),
+	"LaravelRCE21":  genFuncParam(LaravelRCE21),
+	"LaravelRCE22":  genFuncParam(LaravelRCE22),
+	"SymfonyRCE1":   genCommand(SymfonyRCE1),
+	"SymfonyRCE2":   genCode(SymfonyRCE2),
+	"SymfonyRCE3":   genCode(SymfonyRCE3),
+	"SymfonyRCE4":   genFuncParam(SymfonyRCE4),
+	"SymfonyRCE5":   genFuncParam(SymfonyRCE5),
+	"SymfonyRCE6":   genCommand(SymfonyRCE6),
+	"SymfonyRCE7":   genFuncParam(SymfonyRCE7),
+	"SymfonyRCE8":   genFuncParam(SymfonyRCE8),
+	"SymfonyRCE9":   genFuncParam(SymfonyRCE9),
+	"SymfonyRCE10":  genFuncParam(SymfonyRCE10),
+	"SymfonyRCE11":  genFuncParam(SymfonyRCE11),
+	"SymfonyRCE12":  genFuncParam(SymfonyRCE12),
+	"SymfonyRCE13":  genFuncParam(SymfonyRCE13),
+	"SymfonyRCE14":  genFuncParamTime(SymfonyRCE14),
+	"SymfonyRCE15":  genFuncParam(SymfonyRCE15),
+	"SymfonyRCE16":  genFuncParam(SymfonyRCE16),
+	"MonologRCE1":   genFuncParam(MonologRCE1),
+	"MonologRCE2":   genFuncParam(MonologRCE2),
+	"MonologRCE3":   genFuncParam(MonologRCE3),
+	"MonologRCE4":   genCommand(MonologRCE4),
+	"MonologRCE5":   genFuncParam(MonologRCE5),
+	"MonologRCE6":   genFuncParam(MonologRCE6),
+	"MonologRCE7":   genFuncParam(MonologRCE7),
+	"MonologRCE8":   genFuncParam(MonologRCE8),
+	"MonologRCE9":   genFuncParam(MonologRCE9),
+	"MonologFW1":    genFW1(MonologFW1),
+	"WordPressRCE1": genFuncParam(WordPressRCE1),
+	"WordPressRCE2": genFuncParam(WordPressRCE2),
+	"Magento2FD1":   genRemotePath(Magento2FD1),
+	"Magento2FD2":   genRemotePath(Magento2FD2),
+	"DoctrineRCE1":  genCode(DoctrineRCE1),
+	"DoctrineRCE2":  genFuncParam(DoctrineRCE2),
+	"GuzzleRCE1":    genFuncParam(GuzzleRCE1),
+	"GuzzleINFO1":   genNoParams(GuzzleINFO1),
 }
 
 // registryAll returns the authoritative list of every chain exposed by
-// the PHP provider. Registration order follows the upstream phpggc
-// family layout (Laravel, Symfony, Monolog, WordPress, Magento2,
-// Doctrine, Guzzle).
+// the PHP provider. Registration order follows static/chains.json, which
+// mirrors the upstream phpggc family layout.
 func registryAll() []*gadgetEntry {
-	return []*gadgetEntry{
-		// Laravel: 22 chains.
-		newGadget("LaravelRCE1", "Laravel", "Laravel 5.4.27 PendingBroadcast -> Faker\\Generator (__destruct)", paramsFuncParam, genFuncParam(LaravelRCE1)),
-		newGadget("LaravelRCE2", "Laravel", "Laravel 5.4.0-8.6.9 PendingBroadcast -> Events\\Dispatcher (__destruct)", paramsFuncParam, genFuncParam(LaravelRCE2)),
-		newGadget("LaravelRCE3", "Laravel", "Laravel 5.5.0-5.8.35 PendingBroadcast -> Notifications\\ChannelManager (__destruct)", paramsFuncParam, genFuncParam(LaravelRCE3)),
-		newGadget("LaravelRCE4", "Laravel", "Laravel 5.4.0-8.6.9 PendingBroadcast -> Validation\\Validator extensions (__destruct)", paramsFuncParam, genFuncParam(LaravelRCE4)),
-		newGadget("LaravelRCE5", "Laravel", "Laravel 5.8.30 PendingBroadcast -> Mockery EvalLoader PHPCode (__destruct)", paramsCode, genCode(LaravelRCE5)),
-		newGadget("LaravelRCE6", "Laravel", "Laravel 5.5-5.8.35 MessageBag -> PendingBroadcast PHPCode (__destruct)", paramsCode, genCode(LaravelRCE6)),
-		newGadget("LaravelRCE7", "Laravel", "Laravel <=8.16.1 PendingBroadcast -> Bus\\Dispatcher queueResolver (__destruct)", paramsFuncParam, genFuncParam(LaravelRCE7)),
-		newGadget("LaravelRCE8", "Laravel", "Laravel 7.0.0-8.6.9 FileCookieJar -> RequiredIf -> LazyOption (__destruct)", paramsFuncParam, genFuncParam(LaravelRCE8)),
-		newGadget("LaravelRCE9", "Laravel", "Laravel 5.4.0-9.1.8 PendingBroadcast -> Bus\\Dispatcher BroadcastEvent (__destruct)", paramsFuncParam, genFuncParam(LaravelRCE9)),
-		newGadget("LaravelRCE10", "Laravel", "Laravel 5.6.0-9.1.8 RequiredIf -> Auth\\RequestGuard (__toString)", paramsFuncParam, genFuncParam(LaravelRCE10)),
-		newGadget("LaravelRCE11", "Laravel", "Laravel 5.4.0-9.1.8 SMimePart -> PendingBroadcast with reference binding (__destruct)", paramsFuncParam, genFuncParam(LaravelRCE11)),
-		newGadget("LaravelRCE12", "Laravel", "Laravel 5.8.35/7.0.0/9.3.10 RollbarHandler -> LazyOption (__destruct)", paramsFuncParam, genFuncParam(LaravelRCE12)),
-		newGadget("LaravelRCE13", "Laravel", "Laravel 5.3.0-9.5.1 DatabaseManager extensions (__destruct)", paramsFuncParam, genFuncParam(LaravelRCE13)),
-		newGadget("LaravelRCE14", "Laravel", "Laravel 5.3.0-9.5.1 Faker\\ValidGenerator (__destruct)", paramsFuncParam, genFuncParam(LaravelRCE14)),
-		newGadget("LaravelRCE15", "Laravel", "Laravel 5.5.0-9.5.1 QueueManager connectors -> RequestGuard (__destruct)", paramsFuncParam, genFuncParam(LaravelRCE15)),
-		newGadget("LaravelRCE16", "Laravel", "Laravel 5.6.0-9.5.1 RotatingFileHandler -> RequiredIf -> RequestGuard (__destruct)", paramsFuncParam, genFuncParam(LaravelRCE16)),
-		newGadget("LaravelRCE17", "Laravel", "Laravel 10.31.0 PendingSingletonResourceRegistration -> DatabaseManager (__destruct)", paramsFuncParam, genFuncParam(LaravelRCE17)),
-		newGadget("LaravelRCE18", "Laravel", "Laravel 10.31.0 FileCookieJar -> PHPUnit MockTrait PHPCode (__destruct)", paramsCode, genCode(LaravelRCE18)),
-		newGadget("LaravelRCE19", "Laravel", "Laravel 10.34 Sleep -> Prompts\\Terminal command injection (__destruct)", paramsCommand, genCommand(LaravelRCE19)),
-		newGadget("LaravelRCE20", "Laravel", "Laravel 5.6-10.x PendingResourceRegistration -> RequiredIf -> RequestGuard (__destruct)", paramsFuncParam, genFuncParam(LaravelRCE20)),
-		newGadget("LaravelRCE21", "Laravel", "Laravel 5.1 Swift DiskKeyCache -> Faker\\ValidGenerator (__destruct)", paramsFuncParam, genFuncParam(LaravelRCE21)),
-		newGadget("LaravelRCE22", "Laravel", "Laravel 10.0.0-11.34.2 PendingBroadcast -> CommonMark Environment (__destruct)", paramsFuncParam, genFuncParam(LaravelRCE22)),
-
-		// Symfony: 16 chains.
-		newGadget("SymfonyRCE1", "Symfony", "Symfony 3.1.0-3.4.34 ApcuAdapter proc_open (__destruct)", paramsCommand, genCommand(SymfonyRCE1)),
-		newGadget("SymfonyRCE2", "Symfony", "Symfony 2.3.42-2.6 ProcessPipes -> PhpEngine PHPCode (__destruct)", paramsCode, genCode(SymfonyRCE2)),
-		newGadget("SymfonyRCE3", "Symfony", "Symfony 2.6-2.8.32 WindowsPipes -> PhpEngine PHPCode (__destruct)", paramsCode, genCode(SymfonyRCE3)),
-		newGadget("SymfonyRCE4", "Symfony", "Symfony 3.4/4.2/4.3 TagAwareAdapter -> ProxyAdapter (__destruct)", paramsFuncParam, genFuncParam(SymfonyRCE4)),
-		newGadget("SymfonyRCE5", "Symfony", "Symfony 5.2 DumpDataCollector -> NullAdapter (__destruct)", paramsFuncParam, genFuncParam(SymfonyRCE5)),
-		newGadget("SymfonyRCE6", "Symfony", "Symfony 3.4/4.0-4.1.13 ImportConfigurator -> PhpArrayAdapter proc_open (__destruct)", paramsCommand, genCommand(SymfonyRCE6)),
-		newGadget("SymfonyRCE7", "Symfony", "Symfony 3.2-4.3 TagAwareAdapter getTagsByKey (__destruct)", paramsFuncParam, genFuncParam(SymfonyRCE7)),
-		newGadget("SymfonyRCE8", "Symfony", "Symfony 3.4-5.2.1 AliasConfigurator -> Router CustomFilterIterator (__destruct)", paramsFuncParam, genFuncParam(SymfonyRCE8)),
-		newGadget("SymfonyRCE9", "Symfony", "Symfony 2.6-4.4.18 WindowsPipes -> SortableIterator -> ArrayObject (__destruct)", paramsFuncParam, genFuncParam(SymfonyRCE9)),
-		newGadget("SymfonyRCE10", "Symfony", "Symfony 2.0.4-5.4.24 BrowserKit Response -> SortableIterator (__toString)", paramsFuncParam, genFuncParam(SymfonyRCE10)),
-		newGadget("SymfonyRCE11", "Symfony", "Symfony 2.0.4-5.4.24 AnonymousToken -> ConstraintViolationList -> SortableIterator (__destruct)", paramsFuncParam, genFuncParam(SymfonyRCE11)),
-		newGadget("SymfonyRCE12", "Symfony", "Symfony 1.3-1.5 DiskKeyCache -> sfOutputEscaperArrayDecorator (__destruct)", paramsFuncParam, genFuncParam(SymfonyRCE12)),
-		newGadget("SymfonyRCE13", "Symfony", "Symfony 1.2 sfDoctrinePager -> sfOutputEscaperArrayDecorator (Serializable)", paramsFuncParam, genFuncParam(SymfonyRCE13)),
-		newGadget("SymfonyRCE14", "Symfony", "Symfony 1.2 PropelDateTime -> sfOutputEscaperObjectDecorator (__wakeup)", withTimestamp(paramsFuncParam), genFuncParamTime(SymfonyRCE14)),
-		newGadget("SymfonyRCE15", "Symfony", "Symfony 1.0-1.1.9 MySQLiTableInfo -> sfOutputEscaperArrayDecorator (__wakeup)", paramsFuncParam, genFuncParam(SymfonyRCE15)),
-		newGadget("SymfonyRCE16", "Symfony", "Symfony 1.1-1.5.18 sfNamespacedParameterHolder -> sfOutputEscaperArrayDecorator (Serializable)", paramsFuncParam, genFuncParam(SymfonyRCE16)),
-
-		// Monolog: 9 RCE chains + FW1 file write.
-		newGadget("MonologRCE1", "Monolog", "Monolog 1.4.1-2.7.0 SyslogUdpHandler -> BufferHandler protected socket (__destruct)", paramsFuncParam, genFuncParam(MonologRCE1)),
-		newGadget("MonologRCE2", "Monolog", "Monolog 1.4.1-2.7.0 SyslogUdpHandler -> BufferHandler public socket (__destruct)", paramsFuncParam, genFuncParam(MonologRCE2)),
-		newGadget("MonologRCE3", "Monolog", "Monolog 1.1.0-1.10.0 BufferHandler -> NativeMailerHandler (__destruct)", paramsFuncParam, genFuncParam(MonologRCE3)),
-		newGadget("MonologRCE4", "Monolog", "Monolog <=2.4.4 NativeMailerHandler exim4 command injection (__destruct)", paramsCommand, genCommand(MonologRCE4)),
-		newGadget("MonologRCE5", "Monolog", "Monolog 1.25-2.7.0 FingersCrossedHandler -> GroupHandler (__destruct)", paramsFuncParam, genFuncParam(MonologRCE5)),
-		newGadget("MonologRCE6", "Monolog", "Monolog 1.10.0-2.7.0 FingersCrossedHandler -> BufferHandler (__destruct)", paramsFuncParam, genFuncParam(MonologRCE6)),
-		newGadget("MonologRCE7", "Monolog", "Monolog 1.10.0-2.7.0 self-referencing FingersCrossedHandler (__destruct)", paramsFuncParam, genFuncParam(MonologRCE7)),
-		newGadget("MonologRCE8", "Monolog", "Monolog 3.0.0-3.1.0 GroupHandler -> BufferHandler -> LogRecord enum (__destruct)", paramsFuncParam, genFuncParam(MonologRCE8)),
-		newGadget("MonologRCE9", "Monolog", "Monolog 3.0.0-3.1.0 FingersCrossedHandler -> LogRecord enum (__destruct)", paramsFuncParam, genFuncParam(MonologRCE9)),
-		newGadget("MonologFW1", "Monolog", "Monolog 3.0.0-3.1.0 GroupHandler -> DeduplicationHandler file write (__destruct)", paramsFW1, genFW1(MonologFW1)),
-
-		// WordPress: 2 chains.
-		newGadget("WordPressRCE1", "WordPress", "WordPress <=6.3.1 WP_Theme -> WP_Block_List -> WpOrg\\Requests (__toString)", paramsFuncParam, genFuncParam(WordPressRCE1)),
-		newGadget("WordPressRCE2", "WordPress", "WordPress 6.4.0-6.4.1 WP_HTML_Token on_destroy callback (__destruct)", paramsFuncParam, genFuncParam(WordPressRCE2)),
-
-		// Magento2: 2 chains.
-		newGadget("Magento2FD1", "Magento2", "Magento2 all versions RemoteStorage Image file delete (__destruct)", paramsRemotePath, genRemotePath(Magento2FD1)),
-		newGadget("Magento2FD2", "Magento2", "Magento2 all versions RemoteStorage TmpFileCopier file delete (__destruct)", paramsRemotePath, genRemotePath(Magento2FD2)),
-
-		// Doctrine: 2 chains.
-		newGadget("DoctrineRCE1", "Doctrine", "Doctrine 1.5.1-2.7.2 CacheAdapter + MockFileSessionStorage PHPCode (__destruct)", paramsCode, genCode(DoctrineRCE1)),
-		newGadget("DoctrineRCE2", "Doctrine", "Doctrine 1.11.0-2.3.2 CacheAdapter -> RedisProxy -> SchemaAssetsFilterManager (__destruct)", paramsFuncParam, genFuncParam(DoctrineRCE2)),
-
-		// Guzzle: 2 chains.
-		newGadget("GuzzleRCE1", "Guzzle", "Guzzle 6.0.0-6.3.2 FnStream -> HandlerStack resolve (__destruct)", paramsFuncParam, genFuncParam(GuzzleRCE1)),
-		newGadget("GuzzleINFO1", "Guzzle", "Guzzle 6.0.0-6.3.2 FnStream phpinfo (__destruct)", nil, genNoParams(GuzzleINFO1)),
+	metas := loadChainMetadata()
+	entries := make([]*gadgetEntry, 0, len(metas))
+	for _, meta := range metas {
+		gen, ok := chainGenerators[meta.Name]
+		if !ok {
+			panic(fmt.Sprintf("php chain %q has metadata but no generator", meta.Name))
+		}
+		params := make([]gadget.ParamSpec, 0, len(meta.Params))
+		for _, p := range meta.Params {
+			params = append(params, gadget.ParamSpec{
+				Name:     p.Name,
+				Desc:     p.Desc,
+				Kind:     gadget.ParamKind(p.Kind),
+				Required: p.Required,
+				Default:  p.Default,
+			})
+		}
+		entries = append(entries, &gadgetEntry{
+			spec: gadget.ChainSpec{
+				Name:    meta.Name,
+				Aliases: append([]string(nil), meta.Aliases...),
+				Family:  meta.Family,
+				Desc:    meta.Desc,
+				Params:  params,
+			},
+			gen: gen,
+		})
 	}
+	return entries
 }
 
 type provider struct {

@@ -2,7 +2,6 @@
 package dotnet
 
 import (
-	_ "embed"
 	"encoding/xml"
 	"fmt"
 	"strconv"
@@ -10,9 +9,6 @@ import (
 
 	"github.com/yaklang/yaklang/common/log"
 )
-
-//go:embed data/ReturnMessage.xml
-var returnMessageSnippet string
 
 // Serialization formatter names accepted by the Create* gadget functions.
 const (
@@ -103,9 +99,9 @@ func (body *Body) addClassWithMemberAndTypes(n int, record ClassWithMembersAndTy
 	classData := ClassDataNode{}
 	ns := fmt.Sprintf("a%d", n)
 	classData.XMLName.Local = fmt.Sprintf("%s:%s", ns, baseClassName)
-	classData.ID = fmt.Sprintf("ref-%d", record.ClassInfo.ObjectID)                                                                               // id attr set
-	libURL := fmt.Sprintf("http://schemas.microsoft.com/clr/nsassem/%s/%s", record.ClassInfo.GetLeadingClassName(), record.BinaryLibrary.Library) // xmlns:aN attr value
-	classData.addAttribute("xmlns:"+ns, libURL)                                                                                                   //xmlns:aN attr set
+	classData.ID = fmt.Sprintf("ref-%d", record.ClassInfo.ObjectID)                                                              // id attr set
+	libURL := fmt.Sprintf(lookupTypeFormat("clr_nsassem"), record.ClassInfo.GetLeadingClassName(), record.BinaryLibrary.Library) // xmlns:aN attr value
+	classData.addAttribute("xmlns:"+ns, libURL)                                                                                  //xmlns:aN attr set
 	// add members to the classData, makes a new element for each member
 	memberCount := record.ClassInfo.MemberCount
 	if memberCount != len(record.ClassInfo.MemberNames) || memberCount != len(record.MemberTypeInfo.BinaryTypes) {
@@ -218,7 +214,7 @@ func FormatSOAPWithExceptions(records []Record) (string, error) {
 		return "", err
 	}
 	// quick and dirty replace but it's a static string, so should be fine. we're just adding them as a member of the body
-	xmlData = strings.ReplaceAll(xmlData, "<SOAP-ENV:Body>", "<SOAP-ENV:Body>"+returnMessageSnippet)
+	xmlData = strings.ReplaceAll(xmlData, "<SOAP-ENV:Body>", "<SOAP-ENV:Body>"+lookupTemplate("return_message.xml"))
 
 	return xmlData, nil
 }

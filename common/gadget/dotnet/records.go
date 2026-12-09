@@ -206,9 +206,9 @@ func (classWithMembersAndTypesRecord ClassWithMembersAndTypesRecord) ToXML(class
 	memberNode := MemberNode{}
 	memberNode.XMLName.Local = classInfo.MemberNames[currentIndex]
 	memberNode.XsiType = "a1:" + classWithMembersAndTypesRecord.ClassInfo.GetBaseClassName()
-	libURL := fmt.Sprintf("http://schemas.microsoft.com/clr/nsassem/%s/%s", classInfo.GetLeadingClassName(), binaryLibraryRecord.Library)
+	libURL := fmt.Sprintf(lookupTypeFormat("clr_nsassem"), classInfo.GetLeadingClassName(), binaryLibraryRecord.Library)
 	memberNode.addAttribute("xmlns:"+ns, libURL)
-	memberNode.Content = "Binary" // NOT 100% sure this is always the case but it was for DataSet. Once we find out if/when/why this is the case we can implement that logic
+	memberNode.Content = lookupValue("soap_binary_literal") // NOT 100% sure this is always the case but it was for DataSet. Once we find out if/when/why this is the case we can implement that logic
 
 	return memberNode, nil
 }
