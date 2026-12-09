@@ -18,6 +18,12 @@ type Section struct {
 	VirtualAddress uint64 `json:"virtual_address"`
 	MemorySize     uint64 `json:"memory_size"`
 	Flags          uint64 `json:"flags"`
+	// Type, EntSize, Link and Info are the raw ELF section-header fields.
+	// Non-ELF loaders leave them zero.
+	Type    uint32 `json:"type,omitempty"`
+	EntSize uint64 `json:"entsize,omitempty"`
+	Link    uint32 `json:"link,omitempty"`
+	Info    uint32 `json:"info,omitempty"`
 	// Writable reports whether the section can change while the program runs.
 	// A loader sets it from its own section attributes, so a consumer never has to
 	// recognize section names.
@@ -35,16 +41,30 @@ type Relocation struct {
 	Symbol  string `json:"symbol,omitempty"`
 }
 
+// ProgramHeader is one ELF program-header entry. Non-ELF loaders leave the
+// slice empty.
+type ProgramHeader struct {
+	Type     uint32 `json:"type"`
+	Flags    uint32 `json:"flags"`
+	Offset   uint64 `json:"offset"`
+	Vaddr    uint64 `json:"vaddr"`
+	Paddr    uint64 `json:"paddr"`
+	FileSize uint64 `json:"file_size"`
+	MemSize  uint64 `json:"mem_size"`
+	Align    uint64 `json:"align"`
+}
+
 // Image is a concrete, format-neutral address-space view. Loaders fill it from
 // their format headers; consumers do not need a format-specific image type.
 // EntryPoint reports whether a header-derived entry address is available.
 type Image struct {
-	ObjectType  string          `json:"object_type"`
-	Base        uint64          `json:"image_base,omitempty"`
-	Entry       *uint64         `json:"entry_point,omitempty"`
-	Sections    []Section       `json:"sections"`
-	Symbols     []symbol.Symbol `json:"symbols,omitempty"`
-	Relocations []Relocation    `json:"relocations,omitempty"`
+	ObjectType     string          `json:"object_type"`
+	Base           uint64          `json:"image_base,omitempty"`
+	Entry          *uint64         `json:"entry_point,omitempty"`
+	Sections       []Section       `json:"sections"`
+	ProgramHeaders []ProgramHeader `json:"program_headers,omitempty"`
+	Symbols        []symbol.Symbol `json:"symbols,omitempty"`
+	Relocations    []Relocation    `json:"relocations,omitempty"`
 	// DynamicLibraries lists DT_NEEDED (or the platform equivalent) names.
 	DynamicLibraries []string `json:"dynamic_libraries,omitempty"`
 

@@ -128,6 +128,10 @@ type SectionInfo struct {
 	FileSize       uint64 `json:"file_size"`
 	MemorySize     uint64 `json:"memory_size"`
 	Flags          uint64 `json:"flags"`
+	Type           uint32 `json:"type,omitempty"`
+	EntSize        uint64 `json:"entsize,omitempty"`
+	Link           uint32 `json:"link,omitempty"`
+	Info           uint32 `json:"info,omitempty"`
 	Executable     bool   `json:"executable"`
 	Writable       bool   `json:"writable"`
 	FileBacked     bool   `json:"file_backed"`
@@ -148,6 +152,10 @@ func (a *Artifact) SectionInfos() []SectionInfo {
 			FileSize:       section.FileSize,
 			MemorySize:     section.MemorySize,
 			Flags:          section.Flags,
+			Type:           section.Type,
+			EntSize:        section.EntSize,
+			Link:           section.Link,
+			Info:           section.Info,
 			Executable:     a.sectionExecutable(section),
 			Writable:       section.Writable,
 			FileBacked:     section.FileSize > 0,
