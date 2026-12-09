@@ -105,8 +105,16 @@ func TestDataDefinitionCodeOnlyDropsBytes(t *testing.T) {
 	if strings.Contains(compact.String(), "0x68") {
 		t.Fatalf("code-only definition still carries bytes: %q", compact.String())
 	}
-	if !strings.Contains(compact.String(), compactBlob.name) || !strings.Contains(compact.String(), "data omitted") {
-		t.Fatalf("code-only definition lost the symbol or the note: %q", compact.String())
+	// Round-5 G8: the note replaces the declaration, so the symbol name must
+	// not survive and no array is declared.
+	if strings.Contains(compact.String(), compactBlob.name) {
+		t.Fatalf("code-only definition still names the data symbol: %q", compact.String())
+	}
+	if strings.Contains(compact.String(), "static uint8_t") {
+		t.Fatalf("code-only definition still declares an array: %q", compact.String())
+	}
+	if !strings.Contains(compact.String(), "data omitted") {
+		t.Fatalf("code-only definition lost the note: %q", compact.String())
 	}
 	if strings.Count(compact.String(), "\n") > 1 {
 		t.Fatalf("code-only definition should be one line: %q", compact.String())
