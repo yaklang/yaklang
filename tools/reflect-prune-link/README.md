@@ -82,18 +82,18 @@ Go 链接器在跳过未达方法时，不会改写 `.rodata` 中类型描述符
 
 ---
 
-## 2. 当前方案（`tier2` = Tier C）实测收益
+## 2. 当前方案（`--profile on`）实测收益
 
-> **重要更新**：2.1 / 3.x 表格中的 `tier2` 行是**历史档位**（不同提交、不同黑名单内容）的实测值，仅作为容量规划对照保留。
-> 本 PR 当前实现的 `tier2`（内部称 **Tier C**）已改为「生成解析器 + 生成/传输/内部包」的精确黑名单（14 条 exclude + 15 条 `!` 保护），
+> **重要更新**：profile 开关已统一简化为干净的 **`on` / `off`**（默认 `on`）；2.1 / 3.x 表格中的历史档位行只作为容量规划对照保留。
+> 当前 `on` 档（默认）是「生成解析器 + 生成/传输/内部包」的精确黑名单（14 条 exclude + 15 条 `!` 保护），
 > 并在**同一份 profile** 下用 `common/yak` 反射闭包锚点（4731 类型 / 10512 方法）验证 0 意外裁剪。
 > 最终实测见 2.2。
 
-### 2.1 全平台 13 个 CI 产物对比（`v1.4.9-beta8` vs PR #5488 `tier2`，修复前）
+### 2.1 全平台 13 个 CI 产物对比（`v1.4.9-beta8` vs PR #5488 `--profile on`，修复前）
 
 CI Run: https://github.com/yaklang/yaklang/actions/runs/44754788571 （7 Full + 6 Slim 全部构建通过，仅单独 PR #5488，**未叠加 PR #5487**）：
 
-| 产物 | 基线原始体积 | `tier2` 原始体积 | 原始体积减少 | 基线 Zip | `tier2` Zip | Zip 减少 |
+| 产物 | 基线原始体积 | `on` 原始体积 | 原始体积减少 | 基线 Zip | `on` Zip | Zip 减少 |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
 | `yak_darwin_amd64` | 235M | **221M** | **-14M (-6.0%)** | 85.84 MiB | **83.73 MiB** | -2.11 MiB (-2.46%) |
 | `yak_darwin_arm64` | 229M | **214M** | **-15M (-6.6%)** | 82.65 MiB | **80.32 MiB** | -2.33 MiB (-2.82%) |
@@ -111,18 +111,18 @@ CI Run: https://github.com/yaklang/yaklang/actions/runs/44754788571 （7 Full + 
 
 > 注：叠加 PR #5487（代码与内联/泛型瘦身：Full -9.03 MiB / Slim -5.23 MiB）后，Full 预计降至 **~204–214M（总省 ~22–24M）**，Slim 预计降至 **~161–170M（总省 ~9–10M）**。
 
-### 2.2 最终 Tier C（`tier2`）本地实测（`linux/amd64`，无 `gzip_embed` 资源包，`-trimpath -ldflags "-s -w"`）
+### 2.2 最终 `--profile on` 本地实测（`linux/amd64`，无 `gzip_embed` 资源包，`-trimpath -ldflags "-s -w"`）
 
-同一提交、同一构建环境，`off`（stock）vs `tier2`（Tier C）对比：
+同一提交、同一构建环境，`off`（stock）vs `on` 对比：
 
 | 构建 | 裁剪方法数 | 原始体积 (B) | 原始体积 (MiB) | 原始减少 | `gzip -6` (B) | `gzip -6` 减少 |
 | :--- | ---: | ---: | ---: | ---: | ---: | ---: |
 | Full `off`（基线） | 0 | 252,842,352 | 241.13 | — | 88,824,335 | — |
-| **Full `tier2`（Tier C）** | **48,401** | **234,923,728** | **224.04** | **-17,918,624 B (-17.09 MiB, -7.09%)** | **86,230,550** | **-2,593,785 B (-2.47 MiB, -2.92%)** |
+| **Full `on`** | **48,401** | **234,923,728** | **224.04** | **-17,918,624 B (-17.09 MiB, -7.09%)** | **86,230,550** | **-2,593,785 B (-2.47 MiB, -2.92%)** |
 | Slim `off`（基线） | 0 | 188,812,112 | 180.07 | — | 75,820,962 | — |
-| **Slim `tier2`（Tier C）** | **20,460** | **181,290,992** | **172.89** | **-7,521,120 B (-7.17 MiB, -3.98%)** | **74,551,861** | **-1,269,101 B (-1.21 MiB, -1.67%)** |
+| **Slim `on`** | **20,460** | **181,290,992** | **172.89** | **-7,521,120 B (-7.17 MiB, -3.98%)** | **74,551,861** | **-1,269,101 B (-1.21 MiB, -1.67%)** |
 
-Tier C 的 14 条 exclude（`tools/reflect-prune-link/profiles.go` 的 `tier2`，其余为 `!` 保护）：
+`on` 档的 14 条 exclude（`tools/reflect-prune-link/profiles.go` 的 `"on"`，其余为 `!` 保护）：
 
 ```
 /parser.                              generated ANTLR/AST parsers（21 个包）
@@ -144,9 +144,9 @@ github.com/go-rod/rod                  browser CDP generated bindings
 安全保护（`!`）：`bin-parser`、`ssaapi`、`ssa/ssadb`、`cybertunnel/tpb`、`goja`、`gorm`、`gopacket`、`pcapx`、
 `suricata/{config,engine,match,pcre}`、`utils/omap`、`utils/dbcache`、`javajive`。
 
-> 说明：`common/yak/antlr4yak.` / `common/yak/antlr4yak/yakvm.` 曾被评估纳入 Tier C，但其包内测试（`TestMemberMethodBinding`、
+> 说明：`common/yak/antlr4yak.` / `common/yak/antlr4yak/yakvm.` 曾被评估纳入 `on` 档，但其包内测试（`TestMemberMethodBinding`、
 > `TestNativeMethodCache`）与 yakvm 原生方法反射真实使用这些类型的方法，裁剪后出现 `no such field or method`，因此**未纳入**。
-> 同理 `common/sarif` 的测试与 `common/cybertunnel` 的运行时代码经实测均正常，予以保留在 Tier C 中。
+> 同理 `common/sarif` 的测试与 `common/cybertunnel` 的运行时代码经实测均正常，予以保留在 `on` 档中。
 
 本地验证命令（全部 GREEN）：
 
@@ -154,15 +154,15 @@ github.com/go-rod/rod                  browser CDP generated bindings
 # 链接器/锚点/工作流单测
 go test -v -count=1 ./tools/reflect-prune-link/...
 
-# 股票 golden + Tier C 三锚点 + golden diff
+# 股票 golden + `on` 档三锚点 + golden diff
 YAK_REFLECT_GOLDEN_OUT=/tmp/golden.ndjson go test -v -count=1 -run '^TestReflectPruneScriptClosureAnchor$' ./common/yak
 YAK_REFLECT_PRUNE_REPORT=/tmp/prune-report.json YAK_REFLECT_GOLDEN_COMPARE=/tmp/golden.ndjson \
   go test -v -count=1 \
-  -toolexec="$PRUNE_DIR/reflect-prune-link exec --link $PRUNE_DIR/yak-link --profile tier2 --verbose --" \
+  -toolexec="$PRUNE_DIR/reflect-prune-link exec --link $PRUNE_DIR/yak-link --profile on --verbose --" \
   -run '^(TestReflectPruneScriptClosureAnchor|TestReflectPruneNativeMethodFieldAccessAnchor|TestEngineToDocumentHelperWithVerboseInfo)$' \
   ./common/yak
 # 期望：reachable 4731 types / 10512 methods
-#       stock: 0 pruned / 0 panic；Tier C: 793 pruned methods（全部命中 tier2 模式）、0 意外 panic，golden diff OK
+#       stock: 0 pruned / 0 panic；on: 793 pruned methods（全部命中 on 档模式）、0 意外 panic，golden diff OK
 ```
 
 ---
@@ -170,7 +170,7 @@ YAK_REFLECT_PRUNE_REPORT=/tmp/prune-report.json YAK_REFLECT_GOLDEN_COMPARE=/tmp/
 ## 3. 方法级进一步缩减空间（同一 `main` 基线实测全景）
 
 > 本节表格是**历史档位**（`main` 提交、`darwin/arm64`、`gzip_embed`）的精确字节数，用于容量规划；
-> 其中的 `tier2` 行**不是**本 PR 当前的 Tier C，最终 Tier C 实测见 2.2。
+> 其中的历史档位行**不是**本 PR 当前的 `on` 档，最终 `on` 档实测见 2.2。
 
 以下为同一 `main` 提交在 `darwin/arm64`（`-trimpath -ldflags "-s -w"`）下，不同裁剪档位的精确字节数对比：
 
@@ -179,9 +179,9 @@ YAK_REFLECT_PRUNE_REPORT=/tmp/prune-report.json YAK_REFLECT_GOLDEN_COMPARE=/tmp/
 | 档位 | 规则规模 | 裁剪方法数 | 原始体积 | 相对 `main` 减少 | 叠加 PR #5487 预计 |
 | :--- | :--- | ---: | ---: | ---: | ---: |
 | `off` (`main` 基线) | 0 | 0 | 228.10 MiB (`239,184,210` B) | — | ~219.1 MiB |
-| `tier1`（纯 ANTLR/AST） | 4 条 | 31,791 | 216.33 MiB (`226,839,234` B) | **-11.77 MiB (-5.16%)** | ~207.3 MiB |
-| **`tier2`（当前 PR 默认，已验证）** | **9 条 + 6 白名单** | **38,099** | **213.90 MiB (`224,286,402` B)** | **-14.21 MiB (-6.23%)** | **~204.9 MiB** |
-| 方案 A（`tier3` 扩展黑名单候选） | 25 条 + 8 白名单 | 47,008 | 207.64 MiB (`217,730,530` B) | **-20.46 MiB (-8.97%)** | **~198.6 MiB** |
+| 历史窄档（纯 ANTLR/AST） | 4 条 | 31,791 | 216.33 MiB (`226,839,234` B) | **-11.77 MiB (-5.16%)** | ~207.3 MiB |
+| **历史宽档（已验证）** | **9 条 + 6 白名单** | **38,099** | **213.90 MiB (`224,286,402` B)** | **-14.21 MiB (-6.23%)** | **~204.9 MiB** |
+| 方案 A（下一阶段扩展黑名单候选） | 25 条 + 8 白名单 | 47,008 | 207.64 MiB (`217,730,530` B) | **-20.46 MiB (-8.97%)** | **~198.6 MiB** |
 | 方案 B（反向白名单，预估） | `ALL` + `!yaklib` | ~65,000+ | ~198–202 MiB | **~-26 ～ -30 MiB** | **~189–193 MiB** |
 | `ALL`（理论极限，不可直接运行脚本） | 全部 | 78,069 | 191.36 MiB (`200,651,970` B) | **-36.75 MiB (-16.11%)** | ~182.3 MiB |
 
@@ -190,21 +190,21 @@ YAK_REFLECT_PRUNE_REPORT=/tmp/prune-report.json YAK_REFLECT_GOLDEN_COMPARE=/tmp/
 | 档位 | 规则规模 | 裁剪方法数 | 原始体积 | 相对 `main` 减少 | 叠加 PR #5487 预计 |
 | :--- | :--- | ---: | ---: | ---: | ---: |
 | `off` (`main` 基线) | 0 | 0 | 171.27 MiB (`179,590,114` B) | — | ~166.0 MiB |
-| `tier1`（纯 ANTLR/AST） | 4 条 | 4,477 | 169.82 MiB (`178,065,074` B) | **-1.45 MiB (-0.85%)** | ~164.6 MiB |
-| **`tier2`（当前 PR 默认，已验证）** | **9 条 + 6 白名单** | **11,333** | **167.22 MiB (`175,346,658` B)** | **-4.05 MiB (-2.36%)** | **~162.0 MiB** |
-| 方案 A（`tier3` 扩展黑名单候选） | 25 条 + 8 白名单 | 19,003 | 161.38 MiB (`169,222,098` B) | **-9.89 MiB (-5.77%)** | **~156.2 MiB** |
+| 历史窄档（纯 ANTLR/AST） | 4 条 | 4,477 | 169.82 MiB (`178,065,074` B) | **-1.45 MiB (-0.85%)** | ~164.6 MiB |
+| **历史宽档（已验证）** | **9 条 + 6 白名单** | **11,333** | **167.22 MiB (`175,346,658` B)** | **-4.05 MiB (-2.36%)** | **~162.0 MiB** |
+| 方案 A（下一阶段扩展黑名单候选） | 25 条 + 8 白名单 | 19,003 | 161.38 MiB (`169,222,098` B) | **-9.89 MiB (-5.77%)** | **~156.2 MiB** |
 | 方案 B（反向白名单，预估） | `ALL` + `!yaklib` | ~33,000+ | ~153–157 MiB | **~-14 ～ -18 MiB** | **~148–152 MiB** |
 | `ALL`（理论极限，不可直接运行脚本） | 全部 | 47,394 | 147.16 MiB (`154,311,570` B) | **-24.11 MiB (-14.08%)** | ~141.9 MiB |
 
 ---
 
-## 4. 修复后旧 `tier2` 之后的剩余可裁剪分布（`go tool nm -size` 实测）
+## 4. 历史宽档之后剩余的可裁剪分布（`go tool nm -size` 实测）
 
-> 本节统计基于**修复后的旧 `tier2`**（不含 Tier C 新增包）。Tier C 已把 `common/yakgrpc/ypb`、`common/yak/ssa`、
+> 本节统计基于**历史宽档**（不含当前 `on` 档新增包）。当前 `on` 档已把 `common/yakgrpc/ypb`、`common/yak/ssa`、
 > `common/sarif`、`common/cybertunnel`、`google.golang.org/{grpc,protobuf/internal}`、`go-rod/rod`、`gvisor`
 > 纳入裁剪，因此下表中对应行（尤其 `ypb` 6,075 / `common/yakgrpc` 1,222 / `common/sarif` 737）已不再计入剩余量。
 
-`tier2` → `ALL` 之间剩余 **37,393 个反射保活方法（分布在 1,390 个包）**，仅 `.text` 代码段占 **8.55 MiB**（叠加 `.rodata`/类型表/`pclntab` 后约 **22.5 MiB Full / 20.1 MiB Slim**）。Top 包级分布及 `yaklib` 暴露审计如下：
+历史宽档 → `ALL` 之间剩余 **37,393 个反射保活方法（分布在 1,390 个包）**，仅 `.text` 代码段占 **8.55 MiB**（叠加 `.rodata`/类型表/`pclntab` 后约 **22.5 MiB Full / 20.1 MiB Slim**）。Top 包级分布及 `yaklib` 暴露审计如下：
 
 | 剩余 `.text` (KiB) | 剩余方法数 | 包路径 | `yaklib` 引用 | 评估备注 |
 | ---: | ---: | :--- | :---: | :--- |
@@ -234,14 +234,14 @@ YAK_REFLECT_PRUNE_REPORT=/tmp/prune-report.json YAK_REFLECT_GOLDEN_COMPARE=/tmp/
 
 ## 5. 三种后续演进方案对比（供团队评审）
 
-### 方案 A：扩充黑名单（已在本 PR 以 Tier C 落地）
-- **状态**：本 PR 的 `tier2`（Tier C）即方案 A 的第一批实现：生成解析器 + `ypb`/`yakgrpc`/`grpc`/`protobuf internal`/
+### 方案 A：扩充黑名单（已在本 PR 以 `on` 档落地）
+- **状态**：本 PR 的 `on` 档即方案 A 的第一批实现：生成解析器 + `ypb`/`yakgrpc`/`grpc`/`protobuf internal`/
   `rod`/`gvisor`/`ssa`/`sarif`/`cybertunnel`/`antlr runtime`，Full **-17.09 MiB（-7.09%）**、Slim **-7.17 MiB（-3.98%）**（见 2.2）。
 - **后续可继续扩充的做法**：
   1. 补上 `*2ssa`（如 `csharp2ssa.`/`rust2ssa.`/`php2ssa.`/`java2ssa.`/`cpp2ssa.`/`scala2ssa.`/`kotlin2ssa.`/`go2ssa.`/`py2ssa.`/`ts2ssa.`/`js2ssa.`）以切断 `BaseVisitor` 传递保活链；
   2. 纳入 `excelize/v2`、`common/ai/aid/`、`common/ai/aiforge`、`common/sarif`、`common/openapi/`、`ProtonMail/go-crypto`、`blackfriday/v2`、`debug/dwarf`、`go/parser`、`x/image/`、`pprof/profile`、`common/netstackvm` 等已验证非脚本反射的大包（注意避开实测被内置 AI 工具触发的 `common/browser` 与 `ssa_compile`）。
-- **剩余收益（历史档位 `tier3` 候选估算）**：再 Full **-20.5 MiB（总降 ~9%）**，Slim **-9.9 MiB（总降 ~5.8%）**。
-- **风险与成本**：**低**。不改工具架构，仅增补 `profiles.go` 列表；每新增一条都必须在 `--profile tier2` 下跑通
+- **剩余收益（下一阶段扩展候选估算）**：再 Full **-20.5 MiB（总降 ~9%）**，Slim **-9.9 MiB（总降 ~5.8%）**。
+- **风险与成本**：**低**。不改工具架构，仅增补 `profiles.go` 列表；每新增一条都必须在 `--profile on` 下跑通
   `common/yak` 反射闭包锚点（0 意外裁剪）+ 全量测试，并配合全新 `YAKIT_HOME`（77 AI 工具 + 49 核心插件）冒烟。
 
 ### 方案 B：反向白名单模式（`ALL` + 自动生成 `yaklib` 可达包白名单）
@@ -253,7 +253,7 @@ YAK_REFLECT_PRUNE_REPORT=/tmp/prune-report.json YAK_REFLECT_GOLDEN_COMPARE=/tmp/
 
 ### 方案 C：Linker 方法表压缩 + 方法名级细粒度裁剪
 - **做法**：
-  - Tier C 已经把 `common/yakgrpc/ypb`（6,075 个 `Get*`/`ProtoReflect`/`Descriptor` 方法）整体裁剪；
+  - `on` 档已经把 `common/yakgrpc/ypb`（6,075 个 `Get*`/`ProtoReflect`/`Descriptor` 方法）整体裁剪；
     方案 C 针对的是**剩余包内仍被脚本反射的少量方法**（如 `common/yak/ssaapi`、`common/utils`），在 `deadcode.go`
     裁剪未达方法的同时同步压缩 `uncommonType.methods` 并更新 `Mcount`（避免 `reflect.Type.Method(i)` 遇到空 `Mtyp` panic），
     从而支持**方法名级**白名单。
@@ -264,10 +264,10 @@ YAK_REFLECT_PRUNE_REPORT=/tmp/prune-report.json YAK_REFLECT_GOLDEN_COMPARE=/tmp/
 
 ## 6. 团队评审建议 Checklist
 
-1. **当前 PR #5488（`tier2`）是否先合入？**
+1. **当前 PR #5488（`--profile on`）是否先合入？**
    - 已有全平台 13 产物 CI 实测（Full -13~15M / Slim -4~5M），77 AI 工具 + 49 核心插件全绿，且保留 `reflect_prune_profile=off` 一键回退开关。
 2. **下一阶段优先选 方案 A 还是 方案 B？**
-   - 追求最稳最省心：先推 **方案 A（`tier3`）**，把 Full 压到 **< 200M**、Slim 压到 **~156M**。
+   - 追求最稳最省心：先推 **方案 A（扩展黑名单）**，把 Full 压到 **< 200M**、Slim 压到 **~156M**。
    - 追求 Slim 极致瘦身（< 150M）：投入一次自动化 AST 白名单扫描，直接上 **方案 B**。
 3. **是否需要在 CI 中增加一条“使用裁剪后产物跑 `YAKIT_HOME` 初始化 + 关键 Yak 脚本冒烟”的门禁步骤？**（强烈建议，可提前拦截类似 `pcapx` / `browser` / `javajive` 被误裁的问题。）
 
@@ -275,22 +275,22 @@ YAK_REFLECT_PRUNE_REPORT=/tmp/prune-report.json YAK_REFLECT_GOLDEN_COMPARE=/tmp/
 
 ## 7. Linker 扩展研究（非反射）：`__gopclntab` 前缀折叠 & `pcline` 行号表裁剪实测
 
-除 `deadcode.go` 反射裁剪外，对 `tier2` 产物的段级剖析发现 `__gopclntab` 占整个二进制近 **30%**（Full `59.81 MiB` / Slim `44.60 MiB`，其中 `pcln/functab/inltree` `22.00 MiB`、`funcnametab` `20.36 MiB`、`pctab` `16.38 MiB`；泛型仅占 `funcnametab` 的 `9.9%` / `2.01 MiB`）。
+除 `deadcode.go` 反射裁剪外，对 `on` 档产物的段级剖析发现 `__gopclntab` 占整个二进制近 **30%**（Full `59.81 MiB` / Slim `44.60 MiB`，其中 `pcln/functab/inltree` `22.00 MiB`、`funcnametab` `20.36 MiB`、`pctab` `16.38 MiB`；泛型仅占 `funcnametab` 的 `9.9%` / `2.01 MiB`）。
 
-我们基于同一 `-overlay` 通道对 `cmd/link/internal/ld/pcln.go` 做了两项非反射 Linker 实验并本地实测（`darwin/arm64`，`-trimpath -ldflags "-s -w"`，**叠加在 `tier2` 之上**）：
+我们基于同一 `-overlay` 通道对 `cmd/link/internal/ld/pcln.go` 做了两项非反射 Linker 实验并本地实测（`darwin/arm64`，`-trimpath -ldflags "-s -w"`，**叠加在 `on` 档之上**）：
 
 1. **`funcnametab` 路径前缀折叠**：在 `generateFuncnametab` 中将重复前缀 `github.com/yaklang/yaklang/common/` → `y/`、`github.com/yaklang/yaklang/` → `yk/`、`github.com/` → `gh/`（不影响反射与运行逻辑，仅缩短堆栈显示名）。
 2. **`pctab` 行号表（`pcline`）裁剪**：在 `generatePctab` / `writeFuncs` 中跳过目标函数的 `pcline` 表并置偏移为 `0`（Go runtime 原生支持 `pcline == 0` 返回未知行号 `:0`；**`pcsp` 栈回溯与 `pcdata` GC 栈图 100% 保留**）。分为两档：
    - `cold`：仅裁剪三方库 + 生成的 ANTLR parser / `*2ssa`，**保留全部 Yaklang 业务代码行号**；
    - `ALL`：裁剪全部函数行号表（测理论上限）。
 
-### 7.1 实测收益（原始二进制体积 & Zip 压缩体积，叠加在 `tier2` 之上）
+### 7.1 实测收益（原始二进制体积 & Zip 压缩体积，叠加在 `on` 档之上）
 
 #### Full (`gzip_embed`)
 
-| 实验项（叠加在 `tier2` 之上） | 原始体积增量 | Zip 体积增量 | 相对 `main` 累计原始减少（不含 #5487） | 叠加 #5487 后预计 Full |
+| 实验项（叠加在 `on` 档之上） | 原始体积增量 | Zip 体积增量 | 相对 `main` 累计原始减少（不含 #5487） | 叠加 #5487 后预计 Full |
 | :--- | ---: | ---: | ---: | ---: |
-| `tier2` 基线 | +0.00 MiB | +0.00 MiB | -14.21 MiB | ~204.9 MiB |
+| `on` 档基线 | +0.00 MiB | +0.00 MiB | -14.21 MiB | ~204.9 MiB |
 | `+ fold (yaklang/common -> y/)` | **-5.94 MiB** | -0.13 MiB | -20.15 MiB | ~199.0 MiB |
 | `+ fold (yaklang + github.com -> gh/)` | **-6.25 MiB** | -0.14 MiB | -20.46 MiB | ~198.6 MiB |
 | `+ strip pcline (cold: 三方库 + parser)` | **-4.08 MiB** | **-2.56 MiB** | -18.29 MiB | ~200.8 MiB |
@@ -300,9 +300,9 @@ YAK_REFLECT_PRUNE_REPORT=/tmp/prune-report.json YAK_REFLECT_GOLDEN_COMPARE=/tmp/
 
 #### Slim (`gzip_embed,irify_exclude`)
 
-| 实验项（叠加在 `tier2` 之上） | 原始体积增量 | Zip 体积增量 | 相对 `main` 累计原始减少（不含 #5487） | 叠加 #5487 后预计 Slim |
+| 实验项（叠加在 `on` 档之上） | 原始体积增量 | Zip 体积增量 | 相对 `main` 累计原始减少（不含 #5487） | 叠加 #5487 后预计 Slim |
 | :--- | ---: | ---: | ---: | ---: |
-| `tier2` 基线 | +0.00 MiB | +0.00 MiB | -4.05 MiB | ~162.0 MiB |
+| `on` 档基线 | +0.00 MiB | +0.00 MiB | -4.05 MiB | ~162.0 MiB |
 | `+ fold (yaklang/common -> y/)` | **-3.43 MiB** | -0.09 MiB | -7.48 MiB | ~158.6 MiB |
 | `+ fold (yaklang + github.com -> gh/)` | **-3.75 MiB** | -0.10 MiB | -7.80 MiB | ~158.3 MiB |
 | `+ strip pcline (cold: 三方库 + parser)` | **-2.61 MiB** | **-1.71 MiB** | -6.66 MiB | ~159.4 MiB |

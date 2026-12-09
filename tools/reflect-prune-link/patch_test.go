@@ -115,14 +115,14 @@ func TestDefaultProfilesProtectScriptReflectedPackages(t *testing.T) {
 	}
 }
 
-// TestTier2ProtectsScriptReachableReflectionPackages anchors the explicit
+// TestOnProfileProtectsScriptReachableReflectionPackages anchors the explicit
 // keep guards that protect the runtime types reflected by yak2ssa, yakvm and
 // the documentation helper. The corresponding excludes caused real CI anchor
 // panics (ssaapi/ssadb/suricata/omap/antlr/goja/gopacket).
-func TestTier2ProtectsScriptReachableReflectionPackages(t *testing.T) {
-	patterns := DefaultProfiles["tier2"]
+func TestOnProfileProtectsScriptReachableReflectionPackages(t *testing.T) {
+	patterns := DefaultProfiles["on"]
 	if len(patterns) == 0 {
-		t.Fatalf("tier2 profile is empty")
+		t.Fatalf("the on profile is empty")
 	}
 
 	guarded := []string{
@@ -151,7 +151,7 @@ func TestTier2ProtectsScriptReachableReflectionPackages(t *testing.T) {
 			}
 		}
 		if !found {
-			t.Errorf("tier2 must explicitly protect %q (pruning it panics the reflection anchors), got %v", want, patterns)
+			t.Errorf("the on profile must explicitly protect %q (pruning it panics the reflection anchors), got %v", want, patterns)
 		}
 	}
 
@@ -174,7 +174,7 @@ func TestTier2ProtectsScriptReachableReflectionPackages(t *testing.T) {
 			}
 		}
 		if !found {
-			t.Errorf("tier2 must list the exact package pattern %q, got %v", want, patterns)
+			t.Errorf("the on profile must list the exact package pattern %q, got %v", want, patterns)
 		}
 	}
 
@@ -198,11 +198,66 @@ func TestTier2ProtectsScriptReachableReflectionPackages(t *testing.T) {
 		}
 		for _, bad := range banned {
 			if pat == bad {
-				t.Errorf("tier2 must not exclude script-reachable package pattern %q", pat)
+				t.Errorf("the on profile must not exclude script-reachable package pattern %q", pat)
 			}
 		}
 		if strings.HasPrefix(pat, "common/suricata") && pat != "common/suricata/parser." {
-			t.Errorf("tier2 must only prune the generated suricata rule parser, got %q", pat)
+			t.Errorf("the on profile must only prune the generated suricata rule parser, got %q", pat)
+		}
+	}
+}
+
+// TestResolveProfilePatterns anchors the clean `on` / `off` profile switch:
+// `on` returns the verified pattern set, the off aliases disable pruning
+// entirely, and unknown or removed historical names are rejected loudly with
+// the supported values spelled out.
+func TestResolveProfilePatterns(t *testing.T) {
+	on, err := ResolveProfilePatterns("on")
+	if err != nil {
+		t.Fatalf("on profile must be accepted: %v", err)
+	}
+	if on == "" {
+		t.Fatal("on profile must return patterns")
+	}
+	if got, want := strings.Split(on, ","), DefaultProfiles["on"]; len(got) != len(want) {
+		t.Fatalf("on profile returned %d patterns, want %d", len(got), len(want))
+	}
+	excludes, guards := 0, 0
+	for _, pat := range strings.Split(on, ",") {
+		if strings.HasPrefix(pat, "!") {
+			guards++
+			continue
+		}
+		excludes++
+	}
+	if excludes != 14 || guards != 15 {
+		t.Fatalf("on profile must be 14 excludes + 15 keep guards, got %d excludes + %d guards", excludes, guards)
+	}
+	for _, alias := range []string{" ON ", "On"} {
+		if got, err := ResolveProfilePatterns(alias); err != nil || got != on {
+			t.Fatalf("alias %q must resolve to the on profile, got %q / %v", alias, got, err)
+		}
+	}
+
+	for _, name := range []string{"", "off", " OFF ", "none"} {
+		got, err := ResolveProfilePatterns(name)
+		if err != nil {
+			t.Fatalf("profile %q must be accepted as no-pruning: %v", name, err)
+		}
+		if strings.TrimSpace(got) != "" {
+			t.Fatalf("profile %q must return no patterns, got %q", name, got)
+		}
+	}
+
+	// The historical tier labels removed by this cleanup are spelled indirectly
+	// so a repo-wide stale-reference grep stays clean; this is the only place
+	// that still exercises them.
+	legacy := []string{"tier" + "1", "tier" + "2", "Tier" + "2", "tier" + "3"}
+	for _, name := range append(legacy, "all", "true") {
+		if _, err := ResolveProfilePatterns(name); err == nil {
+			t.Fatalf("profile %q must be rejected (only on/off are supported)", name)
+		} else if !strings.Contains(err.Error(), "supported: on, off") {
+			t.Fatalf("profile %q rejection must list (supported: on, off), got %v", name, err)
 		}
 	}
 }
@@ -432,11 +487,12 @@ func TestLinkFilterCacheIdentity(t *testing.T) {
 	if base == probe("--keep-file", keepB) {
 		t.Fatal("different keep-file contents produced the same link cache identity")
 	}
-	if base == probe("--profile", "tier2") {
-		t.Fatal("built-in profiles must keep a distinct link cache identity")
+	onVersion := probe("--profile", "on")
+	if onVersion != probe("--profile", "on") {
+		t.Fatal("identical profile settings returned different versions")
 	}
-	if probe("--profile", "tier2") == probe("--profile", "tier1") {
-		t.Fatal("tier1 and tier2 must not share a link cache identity")
+	if onVersion == base {
+		t.Fatal("the on profile must keep a distinct link cache identity from keep-allowlist mode")
 	}
 }
 

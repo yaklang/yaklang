@@ -24,14 +24,13 @@ on:
         required: false
         type: string
       reflect_prune_profile:
-        description: "Release linker reflect-pruning profile (tier2, tier1, off)"
+        description: "Release linker reflect-pruning profile (on, off)"
         required: false
         type: choice
         options:
-          - tier2
-          - tier1
+          - on
           - off
-        default: tier2
+        default: on
   push:
     tags:
       - "v*"
@@ -457,7 +456,7 @@ jobs:
           Write-Host "Runner: $env:PROCESSOR_ARCHITECTURE GOOS=$env:GOOS GOARCH=$env:GOARCH CGO_ENABLED=$env:CGO_ENABLED"
           Write-Host "Building ${{ env.OUTPUT_BINARY }} with tags: $env:BUILD_TAGS"
 
-          $pruneProfile = "${{ inputs.reflect_prune_profile || 'tier2' }}"
+          $pruneProfile = "${{ inputs.reflect_prune_profile || 'on' }}"
           $linkSwapped = $false
           $stockLink = ""
           $backupLink = ""
@@ -535,7 +534,7 @@ jobs:
             exit 1
           fi
 
-          export REFLECT_PRUNE_PROFILE="${{ inputs.reflect_prune_profile || 'tier2' }}"
+          export REFLECT_PRUNE_PROFILE="${{ inputs.reflect_prune_profile || 'on' }}"
 
           if [[ "${{ matrix.os }}" == linux-* ]]; then
             bash .github/scripts/build-linux-manylinux.sh \
@@ -715,7 +714,7 @@ jobs:
       # 2048-bit key and enterprise licenses cannot be shared across engines.
       ee: true
       sign: ${{ matrix.os == 'windows' || matrix.os == 'windows-arm64' }}
-      reflect_prune_profile: ${{ inputs.reflect_prune_profile || 'tier2' }}
+      reflect_prune_profile: ${{ inputs.reflect_prune_profile || 'on' }}
     secrets: inherit
 
   upload_slim_binaries_to_oss:

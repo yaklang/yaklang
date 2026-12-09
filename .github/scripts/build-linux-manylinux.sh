@@ -1,5 +1,7 @@
 #!/usr/bin/env bash
 # Build yak inside a manylinux2014 container so the binary only needs glibc 2.17+.
+# REFLECT_PRUNE_PROFILE selects the release linker reflect-pruning profile
+# (on = verified prune set, off = stock linker; default off when unset).
 # CI steps (checkout, setup-go, actions) must run on the host runner, not in the container.
 set -euo pipefail
 

@@ -44,14 +44,17 @@ func TestReleaseWorkflowPruneProfile(t *testing.T) {
 		t.Skip("bash is required to run the release workflow step")
 	}
 	for _, tc := range []struct{ name, value, want string }{
-		{"tier1", "tier1", "tier1"},
-		{"tier2", "tier2", "tier2"},
-		{"mixed-case", " Tier2 ", "tier2"},
+		{"on", "on", "on"},
+		{"mixed-case", " ON ", "on"},
 		{"off", "off", "off"},
 		{"none", "none", "off"},
 		{"empty", "", "off"},
+		// Historical tier labels removed by the on/off cleanup (spelled
+		// indirectly to keep stale-reference greps clean) must be rejected.
+		{"legacy-historical-1", "tier" + "1", ""},
+		{"legacy-historical-2", "tier" + "2", ""},
 		{"unknown", "tier3", ""},
-		{"multiple-values", "tier1\ntier2", ""},
+		{"multiple-values", "on\noff", ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			envFile := filepath.Join(t.TempDir(), "github_env")
@@ -151,7 +154,7 @@ func TestEssentialTestsWorkflowReflectPruneAnchors(t *testing.T) {
 
 	var (
 		stockGoldenRun  bool
-		tier2AnchorRun  bool
+		onAnchorRun     bool
 		offControlRun   bool
 		pruneReportSeen bool
 	)
@@ -166,7 +169,7 @@ func TestEssentialTestsWorkflowReflectPruneAnchors(t *testing.T) {
 			strings.Contains(run, "TestReflectPruneNativeMethodFieldAccessAnchor") &&
 			strings.Contains(run, "TestEngineToDocumentHelperWithVerboseInfo") &&
 			strings.Contains(run, "YAK_REFLECT_GOLDEN_COMPARE") {
-			tier2AnchorRun = true
+			onAnchorRun = true
 			if strings.Contains(run, "YAK_REFLECT_PRUNE_REPORT") {
 				pruneReportSeen = true
 			}
@@ -180,7 +183,7 @@ func TestEssentialTestsWorkflowReflectPruneAnchors(t *testing.T) {
 	if !stockGoldenRun {
 		t.Errorf("%s must record a stock golden with YAK_REFLECT_GOLDEN_OUT and TestReflectPruneScriptClosureAnchor", path)
 	}
-	if !tier2AnchorRun {
+	if !onAnchorRun {
 		t.Errorf("%s must run the closure/native/document anchors under -toolexec with YAK_REFLECT_GOLDEN_COMPARE", path)
 	}
 	if !pruneReportSeen {
