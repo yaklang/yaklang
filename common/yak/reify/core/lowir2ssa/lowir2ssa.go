@@ -1956,12 +1956,17 @@ func (c *converter) recordStoreFact(operand core.Operand, value ssa.Value, ancho
 	if rawAddress {
 		flags |= int64(ssadb.MemOpFlagRawAddress)
 	}
-	c.program.MemFacts().RecordOp(ssadb.IrMemOp{
-		SiteID:     value.GetId(),
-		FuncID:     funcID,
-		BlockID:    blockID,
-		InstOrder:  instOrder,
-		OpKind:     int64(ssadb.MemOpStore),
+	facts := c.program.MemFacts()
+	facts.RecordOp(ssadb.IrMemOp{
+		SiteID:    value.GetId(),
+		FuncID:    funcID,
+		BlockID:   blockID,
+		InstOrder: instOrder,
+		OpKind:    int64(ssadb.MemOpStore),
+		// One store value can be written to several offsets (a register
+		// reused for two members). The op key is (site, kind, ordinal), so
+		// the ordinal must name the store site, not the stored value.
+		ArgOrdinal: facts.NextOpOrdinal(value.GetId(), ssadb.MemOpStore),
 		TargetID:   address.GetId(),
 		AuxValueID: value.GetId(),
 		ByteWidth:  width,
