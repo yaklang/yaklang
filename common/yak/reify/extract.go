@@ -372,6 +372,14 @@ func locateExtract(artifact *core.Artifact, request ExtractRequest) (*core.Secti
 			delta := request.Address - section.FileOffset
 			return section, section.VirtualAddress + delta, delta, section.FileSize - delta, nil
 		}
+		// The ELF/PE/Mach-O header is not a section. A file-offset read of
+		// the header (e.g. e_entry at 0x18) must still work, so fall back to
+		// the raw file as a synthetic section when the offset is in range.
+		if artifact.Origin.Size > 0 && request.Address < uint64(artifact.Origin.Size) {
+			fileSize := uint64(artifact.Origin.Size)
+			section := &core.Section{Name: "<file>", FileOffset: 0, FileSize: fileSize, VirtualAddress: 0}
+			return section, request.Address, request.Address, fileSize - request.Address, nil
+		}
 		return nil, 0, 0, 0, &ExtractedData{
 			Address: request.Address, FileOffset: request.Address, Kind: request.Kind.String(),
 			Error: &ExtractError{Code: ExtractErrAddrOutOfRange, Message: fmt.Sprintf("file offset 0x%x is not in a file-backed section", request.Address)},
@@ -507,6 +515,8 @@ func extractSource(name string, executable bool) string {
 	}
 	lower := strings.ToLower(name)
 	switch {
+	case lower == "<file>":
+		return "file_header"
 	case strings.Contains(lower, "rodata"), strings.Contains(lower, "rdata"):
 		return "rodata"
 	case strings.Contains(lower, "data"), strings.Contains(lower, "bss"), strings.Contains(lower, "got"):
