@@ -86,8 +86,8 @@ func (m *scanManager) StartQuerySF(startIndex ...int64) (retErr error) {
 	// anchors, and the marginal cost of one more lane is measurable, so the
 	// budget decides how many lanes fit next to the live IR graph.
 	var concurrency int
-	if configured := int(m.Config.GetScanConcurrency()); configured > 0 {
-		concurrency = configured
+	if m.Config.HasScanConcurrency() {
+		concurrency = int(m.Config.GetScanConcurrency())
 	} else {
 		concurrency = adaptiveScanConcurrency()
 	}

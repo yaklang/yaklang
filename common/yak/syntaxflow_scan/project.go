@@ -1177,7 +1177,9 @@ func sharedScanCallbackOptions(cfg *Config) []ssaconfig.Option {
 	opts = append(opts, copySyntaxFlowRuleOptions(cfg)...)
 	opts = append(opts, ssaconfig.WithSyntaxFlowMemory(cfg.GetSyntaxFlowMemory()),
 		ssaconfig.WithSyntaxFlowResultKind(cfg.GetSyntaxFlowResultKind()))
-	if cfg.GetScanConcurrency() > 0 {
+	if cfg.HasScanConcurrency() {
+		// Copying the fallback (CPU count) here would turn an unset concurrency
+		// into an explicit one and defeat the memory-budget sizing downstream.
 		opts = append(opts, ssaconfig.WithScanConcurrency(cfg.GetScanConcurrency()))
 	}
 	// Nested stages rebuild their config, including the rule and library budget policy.

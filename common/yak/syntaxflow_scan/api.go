@@ -54,11 +54,9 @@ import (
 // )
 // ```
 func StartScan(ctx context.Context, opts ...ssaconfig.Option) error {
-	opts = append(opts,
-		ssaconfig.WithScanControlMode(ssaconfig.ControlModeStart),
-		// Don't override caller-provided concurrency.
-		ssaconfig.WithScanConcurrencyDefault(5),
-	)
+	// Leave concurrency unset when the caller did not choose one: the scan sizes
+	// its rule pool from the memory budget instead of a fixed worker count.
+	opts = append(opts, ssaconfig.WithScanControlMode(ssaconfig.ControlModeStart))
 	return Scan(ctx, opts...)
 }
 
