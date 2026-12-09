@@ -3,6 +3,7 @@ package csource
 import (
 	"context"
 	"fmt"
+	"hash/fnv"
 	"math/big"
 	"sort"
 	"strconv"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/yaklang/yaklang/common/yak/reify/core"
 	"github.com/yaklang/yaklang/common/yak/reify/core/ssamachine"
+	"github.com/yaklang/yaklang/common/yak/reify/loader/language/cpp"
 	"github.com/yaklang/yaklang/common/yak/ssa"
 	"github.com/yaklang/yaklang/common/yak/ssa/ssadb"
 )
@@ -76,6 +78,7 @@ func RenderSSAWithOptions(ctx context.Context, program *ssa.Program, artifact *c
 		e.selected[function.GetName()] = true
 		e.functionByName[function.GetName()] = function
 	}
+	e.assignCNames()
 	e.collectData()
 	e.header()
 	for _, function := range e.functions {
@@ -123,6 +126,7 @@ type ssaEmitter struct {
 	functions      []*ssa.Function
 	selected       map[string]bool
 	functionByName map[string]*ssa.Function
+	cNames         map[string]string
 
 	fn            *ssa.Function
 	dfn           *Function
@@ -361,7 +365,7 @@ func (e *ssaEmitter) structDef(def *StructDef) {
 }
 
 func (e *ssaEmitter) signature(function *ssa.Function) (*CType, []*Local, string) {
-	name := "reify_" + sanitize(function.GetName())
+	name := e.cFunctionName(function.GetName())
 	description := e.modelFunction(function.GetName())
 	goABI := e.artifact != nil && e.artifact.Language != nil && e.artifact.Language.Language == core.LanguageGo
 	if description == nil || !e.model.HasDWARF || goABI {
@@ -472,6 +476,62 @@ func (e *ssaEmitter) emittedName(name string) string {
 		return name
 	}
 	return debugName(name)
+}
+
+// assignCNames gives every selected function one stable C spelling. The
+// mangled name is demangled once, so a C++ method reads as its source name
+// instead of reify__ZN...; a collision gets a short name hash.
+func (e *ssaEmitter) assignCNames() {
+	e.cNames = make(map[string]string, len(e.functions))
+	used := make(map[string]bool, len(e.functions))
+	for _, function := range e.functions {
+		if function == nil {
+			continue
+		}
+		name := function.GetName()
+		cname := cFunctionName(name)
+		if used[cname] {
+			hash := fnv.New32a()
+			_, _ = hash.Write([]byte(name))
+			cname = fmt.Sprintf("%s_%08x", cname, hash.Sum32())
+		}
+		for used[cname] {
+			cname += "_"
+		}
+		used[cname] = true
+		e.cNames[name] = cname
+	}
+}
+
+// cFunctionName spells a function as a C identifier. It demangles when the
+// name is an Itanium encoding, then sanitizes punctuation that C rejects.
+func cFunctionName(name string) string {
+	display := name
+	demangled := false
+	if decoded := cpp.Demangle(name); decoded != "" && decoded != name {
+		// Demangling spells scope separators as ::, and sanitize turns each
+		// colon into an underscore. Collapsing the run keeps the identifier
+		// out of the double-underscore namespace C reserves.
+		display = strings.ReplaceAll(decoded, "::", "_")
+		demangled = true
+	}
+	result := "reify_" + sanitize(display)
+	if demangled {
+		for strings.Contains(result, "__") {
+			result = strings.ReplaceAll(result, "__", "_")
+		}
+	}
+	return result
+}
+
+// cFunctionName returns the name the emitter assigned to a selected function.
+// A function outside the selection falls back to the same spelling rule, so a
+// call and its declaration cannot disagree.
+func (e *ssaEmitter) cFunctionName(name string) string {
+	if cname := e.cNames[name]; cname != "" {
+		return cname
+	}
+	return cFunctionName(name)
 }
 
 func (e *ssaEmitter) externPrototypes() {
@@ -1304,7 +1364,7 @@ func (e *ssaEmitter) call(call *ssa.Call) string {
 				args[index] = fmt.Sprintf("(%s)(%s)", CTypeName(params[index].Type), args[index])
 			}
 		}
-		callText := fmt.Sprintf("reify_%s(%s)", sanitize(function.GetName()), strings.Join(args, ", "))
+		callText := fmt.Sprintf("%s(%s)", e.cFunctionName(function.GetName()), strings.Join(args, ", "))
 		if ret.Kind == TypeVoid {
 			return fmt.Sprintf("((void)(%s), 0)", callText)
 		}
