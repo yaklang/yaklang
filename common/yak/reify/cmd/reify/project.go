@@ -1,12 +1,12 @@
-// Command reify-project imports a binary into a project database and queries
+// Command project imports a binary into a project database and queries
 // symbols, functions, and lazily materialised layers from the command line.
 //
-//	yak reify-project import /path/to/binary
-//	yak reify-project index <project-id>
-//	yak reify-project show <project-id> <unit-id|name|address>
-//	yak reify-project lift <project-id> <unit-id|name|address> --mode lowir [--wait]
-//	yak reify-project stats <project-id>
-package yakcmds
+//	reify project import /path/to/binary
+//	reify project index <project-id>
+//	reify project show <project-id> <unit-id|name|address>
+//	reify project lift <project-id> <unit-id|name|address> --mode lowir [--wait]
+//	reify project stats <project-id>
+package main
 
 import (
 	"context"
@@ -25,12 +25,12 @@ import (
 	"github.com/yaklang/yaklang/common/yak/reify/project"
 )
 
-// ReifyProjectCommand is the `yak reify-project` subcommand. It reuses the
-// project store implementation and does not ship a standalone executable.
-var ReifyProjectCommand = &cli.Command{
-	Name:            "reify-project",
-	Aliases:         []string{"reify"},
+// projectCommand is the `reify project` command group. It reuses the project
+// store implementation; the binary remains a single `reify` executable.
+var projectCommand = cli.Command{
+	Name:            "project",
 	Usage:           "import, inspect, and lazily lift a binary project",
+	ArgsUsage:       "<command> ...",
 	SkipFlagParsing: true,
 	Action: func(c *cli.Context) error {
 		args := []string(c.Args())
@@ -38,11 +38,11 @@ var ReifyProjectCommand = &cli.Command{
 			usage()
 			return nil
 		}
-		return dispatchReifyProject(args)
+		return dispatchProject(args)
 	},
 }
 
-func dispatchReifyProject(args []string) error {
+func dispatchProject(args []string) error {
 	command := args[0]
 	rest := args[1:]
 	switch command {
@@ -92,28 +92,28 @@ func dispatchReifyProject(args []string) error {
 }
 
 func usage() {
-	fmt.Fprint(os.Stderr, `yak reify-project - binary project metadata and lazy parse cache
+	fmt.Fprint(os.Stderr, `reify project - binary project metadata and lazy parse cache
 
 usage:
-  yak reify-project import <binary> [--store DIR] [--ephemeral] [--json]
-  yak reify-project reimport <project-id> [--source PATH] [--store DIR] [--json]
-  yak reify-project stream <binary> --mode asm|lowir|ssair|source [--output FILE] [--json]
-  yak reify-project save-ssa <project-id> (--function REF | --all) [--staged NAME] [--fast] [--json]
-  yak reify-project list [--store DIR] [--json]
-  yak reify-project sections <project-id> [--json]
-  yak reify-project symbols <project-id> [--name N|--contains S] [--kind K] [--imported|--local] [--limit N] [--cursor C] [--json]
-  yak reify-project functions <project-id> [--name N|--contains S] [--limit N] [--cursor C] [--json]
-  yak reify-project index <project-id> [--name N|--contains S] [--offset N|--cursor C] [--limit N] [--json]
-  yak reify-project show <project-id> [--json]                 # file info + function list
-  yak reify-project show <project-id> <unit-id|name|address> [--meta] [--json]  # one function content
-  yak reify-project lift <project-id> <unit-id|name|address> --mode asm|lowir|source|ssair|all [--wait] [--json]
-  yak reify-project lift --job <job-id> [--wait] [--json]
-  yak reify-project job status|wait|result|cancel|list <project-id> [<job-id>] [--json]
-  yak reify-project worker run|start|status|stop --store DIR [--project ID] [--once]
-  yak reify-project source <project-id> <name|address> [--refresh] [--json]
-  yak reify-project ssair <project-id> <name|address> [--json]
-  yak reify-project address <project-id> <address> [--json]
-  yak reify-project stats <project-id> [--json]
+  reify project import <binary> [--store DIR] [--ephemeral] [--json]
+  reify project reimport <project-id> [--source PATH] [--store DIR] [--json]
+  reify project stream <binary> --mode asm|lowir|ssair|source [--output FILE] [--json]
+  reify project save-ssa <project-id> (--function REF | --all) [--staged NAME] [--fast] [--json]
+  reify project list [--store DIR] [--json]
+  reify project sections <project-id> [--json]
+  reify project symbols <project-id> [--name N|--contains S] [--kind K] [--imported|--local] [--limit N] [--cursor C] [--json]
+  reify project functions <project-id> [--name N|--contains S] [--limit N] [--cursor C] [--json]
+  reify project index <project-id> [--name N|--contains S] [--offset N|--cursor C] [--limit N] [--json]
+  reify project show <project-id> [--json]                 # file info + function list
+  reify project show <project-id> <unit-id|name|address> [--meta] [--json]  # one function content
+  reify project lift <project-id> <unit-id|name|address> --mode asm|lowir|source|ssair|all [--wait] [--json]
+  reify project lift --job <job-id> [--wait] [--json]
+  reify project job status|wait|result|cancel|list <project-id> [<job-id>] [--json]
+  reify project worker run|start|status|stop --store DIR [--project ID] [--once]
+  reify project source <project-id> <name|address> [--refresh] [--json]
+  reify project ssair <project-id> <name|address> [--json]
+  reify project address <project-id> <address> [--json]
+  reify project stats <project-id> [--json]
 
 The project id is the binary sha256 printed by import. --store defaults to
 $YAKIT_HOME/reify-projects or ~/yakit-projects/reify-projects.
@@ -654,7 +654,7 @@ func runAddress(args []string) error {
 	if len(rest) != 1 {
 		return errors.New("address needs a project id and an address")
 	}
-	address, err := parseAddress(rest[0])
+	address, err := parseProjectAddress(rest[0])
 	if err != nil {
 		return err
 	}
@@ -723,7 +723,7 @@ func runStats(args []string) error {
 	return nil
 }
 
-func parseAddress(value string) (uint64, error) {
+func parseProjectAddress(value string) (uint64, error) {
 	trimmed := strings.TrimSpace(value)
 	if strings.HasPrefix(trimmed, "0x") || strings.HasPrefix(trimmed, "0X") {
 		return strconv.ParseUint(trimmed[2:], 16, 64)

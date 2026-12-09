@@ -21,6 +21,7 @@ import (
 	"github.com/yaklang/yaklang/common/yak/reify"
 	"github.com/yaklang/yaklang/common/yak/reify/core"
 	"github.com/yaklang/yaklang/common/yak/reify/core/lowirtext"
+	"github.com/yaklang/yaklang/common/yak/reify/project"
 	"github.com/yaklang/yaklang/common/yak/ssa"
 	"github.com/yaklang/yaklang/common/yak/ssa/ssadb"
 	"github.com/yaklang/yaklang/common/yak/ssaapi"
@@ -61,8 +62,12 @@ func newCLIApp(env *commandEnv) *cli.App {
 			Name:      "inspect",
 			Usage:     "Load headers and display the artifact, target and sections",
 			ArgsUsage: "<file>",
-			Flags:     outputFlags(),
-			Action:    env.inspect,
+			Flags: []cli.Flag{
+				jsonFlag(),
+				formatFlag(),
+				cli.StringFlag{Name: "store", Usage: "Use a persistent project store; print file info and the first function page"},
+			},
+			Action: env.inspect,
 		},
 		{
 			Name:      "check",
@@ -108,6 +113,7 @@ func newCLIApp(env *commandEnv) *cli.App {
 				cli.IntFlag{Name: "min-fields", Value: 2, Usage: "Smallest recovered field count"},
 				cli.StringFlag{Name: "language", Usage: "Source language hint: c, cpp, golang or rust"},
 				formatFlag(),
+				cli.StringFlag{Name: "store", Usage: "Use a persistent project store; lift one function and cache its layers"},
 			},
 			Action: env.lift,
 		},
@@ -151,6 +157,7 @@ func newCLIApp(env *commandEnv) *cli.App {
 			},
 			Action: env.audit,
 		},
+		projectCommand,
 	}
 	for index := range app.Commands {
 		app.Commands[index].OnUsageError = usageErrorHandler
@@ -225,6 +232,9 @@ func (e *commandEnv) parsers(c *cli.Context) error {
 func (e *commandEnv) inspect(c *cli.Context) error {
 	if c.NArg() != 1 {
 		return cli.NewExitError("inspect requires exactly one file", 2)
+	}
+	if strings.TrimSpace(c.String("store")) != "" {
+		return e.inspectProject(c)
 	}
 	var options []reify.Option
 	if c.IsSet("format") {
@@ -596,6 +606,9 @@ func (e *commandEnv) lift(c *cli.Context) error {
 	if err != nil {
 		return cli.NewExitError(err, 2)
 	}
+	if strings.TrimSpace(c.String("store")) != "" {
+		return e.liftProject(c, mode)
+	}
 	hasProgram := mode == reify.ModeSSAIR || mode == reify.ModeSource || mode == reify.ModeAll
 	if c.Bool("c") && !hasProgram {
 		// Declarations need the SSA program; the default asm mode has none.
@@ -714,6 +727,70 @@ func (e *commandEnv) lift(c *cli.Context) error {
 		return err
 	}
 	return bw.Flush()
+}
+
+func (e *commandEnv) inspectProject(c *cli.Context) error {
+	store, err := project.OpenStore(c.String("store"))
+	if err != nil {
+		return err
+	}
+	handle, err := store.Import(e.ctx, c.Args().First())
+	if err != nil {
+		return err
+	}
+	defer handle.Close()
+	page, err := handle.Overview(e.ctx)
+	if err != nil {
+		return err
+	}
+	if c.Bool("json") {
+		return writeJSON(e.stdout, page)
+	}
+	fmt.Fprintf(e.stdout, "Project: %s\n", page.TargetID)
+	fmt.Fprintf(e.stdout, "Binary:  %s (%d bytes)\n", page.Binary.SourcePath, page.Binary.SourceSize)
+	fmt.Fprintf(e.stdout, "Format:  %s %s/%s %d-bit %s\n", page.Binary.Format, page.Binary.OS,
+		page.Binary.Architecture, page.Binary.Bits, page.Binary.ByteOrder)
+	fmt.Fprintf(e.stdout, "Sections: %d\n", len(page.Sections))
+	fmt.Fprintln(e.stdout, "Functions:")
+	for _, unit := range page.Units {
+		fmt.Fprintf(e.stdout, "  %s  %s  %d bytes\n", unit.UnitID, unit.Name, unit.Size)
+	}
+	fmt.Fprintf(e.stdout, "Page: offset=%d limit=%d returned=%d has_more=%v\n", page.Page.Offset,
+		page.Page.Limit, page.Page.Returned, page.Page.HasMore)
+	return nil
+}
+
+func (e *commandEnv) liftProject(c *cli.Context, mode reify.Mode) error {
+	ref := strings.TrimSpace(c.String("func"))
+	if ref == "" {
+		ref = strings.TrimSpace(c.String("address"))
+	}
+	if ref == "" {
+		return cli.NewExitError("--store needs --func or --address to select one function", 2)
+	}
+	if c.String("func") != "" && c.String("address") != "" {
+		return cli.NewExitError("--func cannot be combined with --address", 2)
+	}
+	if strings.TrimSpace(c.String("size")) != "" || c.IsSet("section") {
+		return cli.NewExitError("--store supports one function, not --size or --section", 2)
+	}
+	store, err := project.OpenStore(c.String("store"))
+	if err != nil {
+		return err
+	}
+	handle, err := store.Import(e.ctx, c.Args().First())
+	if err != nil {
+		return err
+	}
+	defer handle.Close()
+	result, err := handle.Lift(e.ctx, ref, project.LiftMode(mode))
+	if err != nil {
+		return err
+	}
+	if c.Bool("json") {
+		return writeJSON(e.stdout, result)
+	}
+	return writeLiftResult(e.stdout, result)
 }
 
 func ttyProgress(w io.Writer) (reify.Option, func()) {
