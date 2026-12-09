@@ -19,6 +19,9 @@ func TestIsMissingTableError(t *testing.T) {
 		{"postgres code", errors.New(`ERROR: relation "ir_consts_v1" does not exist (SQLSTATE 42P01)`), true},
 		{"mysql code", errors.New(`Error 1146 (42S02): Table 'ssa.ir_consts_v1' doesn't exist`), true},
 		{"mysql text", errors.New("table ssa.ir_consts_v1 doesn't exist"), true},
+		// DM localizes the text but keeps the -2106 error code.
+		{"dm code", errors.New("Error -2106: 无效的表或视图名"), true},
+		{"dm code english", errors.New("Error -2106: invalid table or view name"), true},
 		// A missing column is a schema bug, not an optional table. It must stay
 		// visible instead of being swallowed by the optional-table path.
 		{"missing column", errors.New(`pq: column "ir_db_path" does not exist`), false},

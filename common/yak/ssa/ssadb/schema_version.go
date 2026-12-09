@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/yaklang/gorm"
 	"github.com/yaklang/yaklang/common/schema"
@@ -24,6 +25,12 @@ const currentIRSchemaVersion = 2
 // The table is already registered for the SSA store, so no new table is needed.
 const irSchemaVersionKey = "ssa_ir_schema_version"
 
+// irSchemaVersionExpiry keeps the version row from ever expiring. The column is
+// a non-pointer time.Time, so leaving it at the zero value writes
+// '0000-00-00' and MySQL in strict mode rejects the insert with Error 1292.
+// The write would then fail on every open and the store would keep migrating.
+var irSchemaVersionExpiry = time.Date(9999, 12, 31, 0, 0, 0, 0, time.UTC)
+
 // readIRSchemaVersion returns the stored version. A store without the storage
 // table or without the row is version 0, which runs the migration. The read is
 // one raw SELECT: a GORM First would log a red "no such table" on the first
@@ -32,11 +39,13 @@ func readIRSchemaVersion(db *gorm.DB) (int, error) {
 	if db == nil || db.Dialect() == nil {
 		return 0, nil
 	}
-	row := db.CommonDB().QueryRow(
+	// The placeholders are written for SQLite/MySQL/DM and bound for
+	// PostgreSQL: its wire protocol rejects "?" and requires "$1".
+	query := bindSQLPlaceholdersDB(db,
 		"SELECT "+QuoteIdent(db, "value")+
 			" FROM "+QuoteIdent(db, "project_general_storages")+
-			" WHERE "+QuoteIdent(db, "key")+" = ? AND "+QuoteIdent(db, "deleted_at")+" IS NULL",
-		irSchemaVersionKey)
+			" WHERE "+QuoteIdent(db, "key")+" = ? AND "+QuoteIdent(db, "deleted_at")+" IS NULL")
+	row := db.CommonDB().QueryRow(query, irSchemaVersionKey)
 	var value string
 	if err := row.Scan(&value); err != nil {
 		if errors.Is(err, sql.ErrNoRows) || isMissingTableError(err) {
@@ -68,7 +77,7 @@ func writeIRSchemaVersion(db *gorm.DB, version int) error {
 			Where(schema.ProjectGeneralStorage{Key: irSchemaVersionKey}).
 			Update("value", value).Error
 	}
-	row := schema.ProjectGeneralStorage{Key: irSchemaVersionKey, Value: value}
+	row := schema.ProjectGeneralStorage{Key: irSchemaVersionKey, Value: value, ExpiredAt: irSchemaVersionExpiry}
 	if err := db.Create(&row).Error; err != nil {
 		// A concurrent opener inserted the row first; its value is the same.
 		return db.Model(&schema.ProjectGeneralStorage{}).

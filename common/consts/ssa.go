@@ -206,7 +206,14 @@ func CreateSSAProjectDatabase(dialect, path string) (*gorm.DB, error) {
 		// trip, and a remote database pays it on every open.
 		satisfied, versionErr := schema.SchemaVersionSatisfied(db, schema.KEY_SCHEMA_SSA_DATABASE)
 		if versionErr != nil {
-			log.Warnf("read SSA schema version of %q failed, migrating: %v", path, versionErr)
+			// Only "no version row yet" means migrate. A failed read is not a
+			// fresh store: running AutoMigrate and the patches would repeat the
+			// DDL the gate exists to skip and hide the real failure, so refuse
+			// the handle instead of guessing.
+			if closeErr := db.Close(); closeErr != nil {
+				log.Warnf("close SSA database %q after its version read failed: %v", path, closeErr)
+			}
+			return nil, fmt.Errorf("read SSA schema version of %q: %w", path, versionErr)
 		}
 		if !satisfied {
 			fatal, clean := migrateSSADatabase(db, path)
