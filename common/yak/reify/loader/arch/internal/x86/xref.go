@@ -34,6 +34,9 @@ func ScanXrefs(ctx context.Context, profile Profile, request core.XrefRequest) (
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
+			if request.Progress != nil {
+				request.Progress(uint64(offset), uint64(len(data)))
+			}
 		}
 		available := len(data) - offset
 		if available > 15 {
@@ -47,6 +50,7 @@ func ScanXrefs(ctx context.Context, profile Profile, request core.XrefRequest) (
 		}
 		next := address + uint64(size)
 		text := item.text(profile, core.AsmSyntaxIntel)
+		raw := append([]byte(nil), data[offset:offset+size]...)
 		for argIndex, arg := range item.inst.Args {
 			switch value := arg.(type) {
 			case x86asm.Mem:
@@ -59,25 +63,25 @@ func ScanXrefs(ctx context.Context, profile Profile, request core.XrefRequest) (
 				case value.Base != x86asm.RIP:
 					kind = core.XrefAbsolute
 				case item.inst.Op == x86asm.LEA:
-					kind = core.XrefAbsolute
+					kind = core.XrefRIPAddress
 				case argIndex == 0 && memoryWrite(item.inst):
 					kind = core.XrefRIPWrite
 				}
-				result = append(result, core.Xref{From: address, To: target, Kind: kind, Instruction: text, Size: size})
+				result = append(result, core.Xref{From: address, To: target, Kind: kind, Instruction: text, Size: size, Raw: raw})
 			case x86asm.Rel:
 				kind := core.XrefJump
 				if item.inst.Op == x86asm.CALL {
 					kind = core.XrefCall
 				}
 				target := uint64(int64(next) + int64(value))
-				result = append(result, core.Xref{From: address, To: target, Kind: kind, Instruction: text, Size: size})
+				result = append(result, core.Xref{From: address, To: target, Kind: kind, Instruction: text, Size: size, Raw: raw})
 			case x86asm.Imm:
 				if value <= 0 {
 					continue
 				}
 				// An immediate is only a candidate: the caller filters it to a
 				// mapped address, and it is always heuristic.
-				result = append(result, core.Xref{From: address, To: uint64(value), Kind: core.XrefAbsolute, Instruction: text, Size: size})
+				result = append(result, core.Xref{From: address, To: uint64(value), Kind: core.XrefAbsolute, Instruction: text, Size: size, Raw: raw})
 			}
 		}
 		offset += size

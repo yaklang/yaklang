@@ -2,8 +2,10 @@ package xref
 
 import (
 	"context"
+	"encoding/binary"
 	"io"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 
@@ -70,4 +72,77 @@ func (r sliceReaderAt) ReadAt(p []byte, off int64) (int, error) {
 		return n, io.EOF
 	}
 	return n, nil
+}
+
+func TestScanUsesRelocationGOTAndDataPointerSources(t *testing.T) {
+	image := make([]byte, 0x400)
+	binary.LittleEndian.PutUint64(image[0x100:], 0x2000)
+	binary.LittleEndian.PutUint64(image[0x200:], 0x2000)
+	reader, err := core.NewByteReader("fixture", bytesReaderAt(image), int64(len(image)))
+	require.NoError(t, err)
+	artifact := &core.Artifact{
+		Target: core.Target{Architecture: core.ArchAMD64, Bits: 64, ByteOrder: core.LittleEndian},
+		Image: &core.Image{
+			Sections: []core.Section{
+				{Name: ".text", VirtualAddress: 0x1000, FileOffset: 0, FileSize: 0x100, MemorySize: 0x100},
+				{Name: ".data", VirtualAddress: 0x1100, FileOffset: 0x100, FileSize: 0x100, MemorySize: 0x100, Writable: true},
+				{Name: ".got", VirtualAddress: 0x1200, FileOffset: 0x200, FileSize: 0x100, MemorySize: 0x100, Writable: true},
+			},
+			Relocations: []core.Relocation{{Address: 0x1180, Value: 0x2000}},
+		},
+		Hints: &core.BoundaryHints{
+			ExecSections: []core.Region{{Address: 0x1000, Offset: 0, Size: 0x100}},
+			GOTRelocs:    map[uint64]uint64{0x1280: 0x2000},
+		},
+		Reader: reader,
+		Parser: fakeParser{},
+	}
+	result, err := Scan(context.Background(), artifact, Options{
+		Targets:             []uint64{0x2000},
+		IncludeRelocations:  true,
+		IncludeGOT:          true,
+		IncludeDataPointers: true,
+	})
+	require.NoError(t, err)
+	require.Len(t, result.Refs, 4)
+	byType := map[RefType]Ref{}
+	for _, ref := range result.Refs {
+		byType[ref.RefType] = ref
+	}
+	require.Equal(t, uint64(0x1180), byType[RefTypeReloc].From)
+	require.Equal(t, uint64(0x1280), byType[RefTypeGOTPLT].From)
+	require.Equal(t, ".got", byType[RefTypeGOTPLT].Section)
+	dataSections := map[string]bool{}
+	for _, ref := range result.Refs {
+		if ref.RefType == RefTypeDataPointer {
+			dataSections[ref.Section] = true
+		}
+	}
+	require.True(t, dataSections[".data"])
+	require.True(t, dataSections[".got"])
+	require.Equal(t, ConfidenceExact, byType[RefTypeReloc].Confidence)
+}
+
+func TestScanReportsProgress(t *testing.T) {
+	code := make([]byte, 0x10000)
+	reader, err := core.NewByteReader("fixture", bytesReaderAt(code), int64(len(code)))
+	require.NoError(t, err)
+	refs := []core.Xref{{From: 0x10, To: 0x2000, Kind: core.XrefRIPRead}}
+	artifact := &core.Artifact{
+		Target: core.Target{Architecture: core.ArchAMD64, Bits: 64, ByteOrder: core.LittleEndian},
+		Image:  &core.Image{Sections: []core.Section{{Name: ".text", VirtualAddress: 0x1000, FileSize: 0x10000}}},
+		Hints:  &core.BoundaryHints{ExecSections: []core.Region{{Address: 0x1000, Size: 0x10000}}},
+		Reader: reader,
+		Parser: fakeParser{refs: refs},
+	}
+	var phases []string
+	result, err := Scan(context.Background(), artifact, Options{
+		Targets:          []uint64{0x2000},
+		Progress:         func(p Progress) { phases = append(phases, p.Phase) },
+		ProgressInterval: time.Nanosecond,
+	})
+	require.NoError(t, err)
+	require.Len(t, result.Refs, 1)
+	require.Contains(t, phases, "exec")
+	require.Equal(t, "done", phases[len(phases)-1])
 }
