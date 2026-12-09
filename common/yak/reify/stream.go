@@ -589,6 +589,25 @@ func streamLowIR(ctx context.Context, w io.Writer, emitHeader func() error, arti
 	return nil
 }
 
+// compileSingleBatch converts an already-decoded unit and runs its SSA passes
+// once. Lift (including focused C source) and the single-batch stream use this
+// path without a whole-image summary. Rendering stays with the caller: stream
+// pseudocode and C source have different contracts.
+func compileSingleBatch(ctx context.Context, artifact *core.Artifact, ir *core.LowIR, passes []string, options []lowir2ssa.Option) (*lowir2ssa.Result, error) {
+	conv, err := lowir2ssa.Convert(ctx, ir, options...)
+	if err != nil {
+		return nil, err
+	}
+	if err := applySSAPasses(conv.Program, artifact, passes); err != nil {
+		if cache := conv.Program.Cache; cache != nil && !cache.IsClosed() {
+			cache.CloseWithoutSave()
+		}
+		return nil, err
+	}
+	ssa2source.AnnotateArtifact(conv.Program, artifact)
+	return conv, nil
+}
+
 func streamSSAOrSource(ctx context.Context, w io.Writer, emitHeader func() error, artifact *core.Artifact, boundaries []core.FunctionBoundary, asmOptions []asm2lowir.Option, settings Config, workers int, res *StreamResult) error {
 	batches := buildBatches(boundaries, settings.BatchSize, defaultSSABatchSize, defaultSSABatchMaxBytes)
 	totalBatches := len(batches)
@@ -614,16 +633,11 @@ func streamSSAOrSource(ctx context.Context, w io.Writer, emitHeader func() error
 		} else {
 			res.Functions = len(parsed.IR.Functions)
 		}
-		conv, err := lowir2ssa.Convert(ctx, parsed.IR, baseConvertOpts...)
-		parsed = nil
+		conv, err := compileSingleBatch(ctx, artifact, parsed.IR, settings.SSAPasses, baseConvertOpts)
 		if err != nil {
 			return err
 		}
 		res.Diagnostics = append(res.Diagnostics, conv.Diagnostics...)
-		if err := applySSAPasses(conv.Program, artifact, settings.SSAPasses); err != nil {
-			return err
-		}
-		ssa2source.AnnotateArtifact(conv.Program, artifact)
 		if err := emitHeader(); err != nil {
 			return err
 		}

@@ -494,7 +494,7 @@ func Lift(ctx context.Context, path string, options ...Option) (*Result, error) 
 	if settings.CacheKind != 0 {
 		convertOptions = append(convertOptions, lowir2ssa.WithProgramCache(settings.CacheKind))
 	}
-	converted, err := lowir2ssa.Convert(ctx, parsed.IR, convertOptions...)
+	converted, err := compileSingleBatch(ctx, artifact, parsed.IR, settings.SSAPasses, convertOptions)
 	if err != nil {
 		return nil, err
 	}
@@ -513,10 +513,6 @@ func Lift(ctx context.Context, path string, options ...Option) (*Result, error) 
 	result.Diagnostics = append(result.Diagnostics, converted.Diagnostics...)
 	result.Program = converted.Program
 	result.ProgramName = converted.Program.GetProgramName()
-	if err := applySSAPasses(converted.Program, artifact, settings.SSAPasses); err != nil {
-		return nil, err
-	}
-	ssa2source.AnnotateArtifact(converted.Program, artifact)
 	if settings.Mode == ModeSource || settings.Mode == ModeAll {
 		rendered, err := ssa2source.RenderDetailed(ctx, converted.Program, artifact, converted.Machine, ssa2source.RenderOptions{ExternalData: settings.ExternalData, CodeOnly: settings.CodeOnly})
 		if err != nil {
