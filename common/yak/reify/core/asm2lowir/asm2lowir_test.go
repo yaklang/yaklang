@@ -325,3 +325,90 @@ func TestAnnotateBranchOwners(t *testing.T) {
 		t.Fatalf("diagnostics=%+v", diagnostics)
 	}
 }
+
+// sizedArtifact builds an artifact big enough to hold several boundaries.
+func sizedArtifact(t *testing.T, parser core.Parser, size int64) *core.Artifact {
+	t.Helper()
+	reader, err := core.NewByteReader("fixture", strings.NewReader(strings.Repeat("A", int(size))), size)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &core.Artifact{
+		Origin: core.Origin{Name: "fixture", Size: size},
+		Kind:   core.KindNative,
+		Format: core.FormatELF,
+		Target: core.Target{OS: core.OSLinux, Architecture: core.ArchAMD64, Bits: 64, ByteOrder: core.LittleEndian},
+		Image: &core.Image{
+			Sections: []core.Section{{Name: ".text", FileOffset: 0, FileSize: uint64(size), VirtualAddress: 0x1000, MemorySize: uint64(size)}},
+		},
+		Hints:  &core.BoundaryHints{ExecSections: []core.Region{{Address: 0x1000, Offset: 0, Size: uint64(size)}}},
+		Reader: reader,
+		Parser: parser,
+	}
+}
+
+// TestSelectedFunctionKeepsDiscoveredSize is the regression for a selected
+// function whose boundary scanner already measured the body. The selector path
+// used to extend a heuristic boundary to the next trusted start, so a 41-byte
+// call-target function was decoded up to the next EH-frame entry.
+func TestSelectedFunctionKeepsDiscoveredSize(t *testing.T) {
+	parser := &thumbSymbolParser{discovered: []core.FunctionBoundary{
+		{Address: 0x1000, Size: 41, Name: "sub_0x1000", Source: core.BoundaryCall},
+		{Address: 0x10f0, Size: 47, Name: "sub_0x10f0", Source: core.BoundaryEHFrame},
+	}}
+	artifact := sizedArtifact(t, parser, 0x2000)
+
+	result, err := Parse(context.Background(), artifact, WithFunction("sub_0x1000"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if parser.size != 41 {
+		t.Fatalf("decoded size = %d, want the discovered 41 bytes", parser.size)
+	}
+	if len(result.Boundaries) != 1 || result.Boundaries[0].Size != 41 || result.Boundaries[0].Extended {
+		t.Fatalf("boundary = %+v, want 41 bytes and no extension", result.Boundaries)
+	}
+	if functions := result.IR.Functions; len(functions) != 1 || functions[0].Size != 41 {
+		t.Fatalf("functions = %+v, want one 41-byte function", functions)
+	}
+	for _, diagnostic := range result.Diagnostics {
+		if diagnostic.Code == "boundary-extended" || diagnostic.Code == "boundary-extension-capped" {
+			t.Fatalf("unexpected extension diagnostic: %+v", diagnostic)
+		}
+	}
+}
+
+// TestSelectedZeroSizeHintBoundaryUsesNextTrustedStart keeps the fallback for a
+// heuristic start with no measured size: it may grow to the next trusted start.
+func TestSelectedZeroSizeHintBoundaryUsesNextTrustedStart(t *testing.T) {
+	parser := &thumbSymbolParser{discovered: []core.FunctionBoundary{
+		{Address: 0x1000, Size: 0, Name: "sub_0x1000", Source: core.BoundaryCall},
+		{Address: 0x1200, Size: 0x10, Name: "sub_0x1200", Source: core.BoundaryEHFrame},
+	}}
+	artifact := sizedArtifact(t, parser, 0x2000)
+
+	if _, err := Parse(context.Background(), artifact, WithFunction("sub_0x1000")); err != nil {
+		t.Fatal(err)
+	}
+	if parser.size != 0x200 {
+		t.Fatalf("decoded size = %#x, want 0x200 up to the next trusted start", parser.size)
+	}
+}
+
+// TestSelectedTrustedZeroSizeUsesNextDiscoveredStart covers a trusted boundary
+// without a measured size. Its single-element selection must still stop at the
+// next discovered start, not decode the rest of the section.
+func TestSelectedTrustedZeroSizeUsesNextDiscoveredStart(t *testing.T) {
+	parser := &thumbSymbolParser{discovered: []core.FunctionBoundary{
+		{Address: 0x1000, Size: 0, Name: "sub_0x1000", Source: core.BoundaryEHFrame},
+		{Address: 0x1050, Size: 0x20, Name: "sub_0x1050", Source: core.BoundaryCall},
+	}}
+	artifact := sizedArtifact(t, parser, 0x2000)
+
+	if _, err := Parse(context.Background(), artifact, WithFunction("sub_0x1000")); err != nil {
+		t.Fatal(err)
+	}
+	if parser.size != 0x50 {
+		t.Fatalf("decoded size = %#x, want 0x50 up to the next discovered start", parser.size)
+	}
+}
