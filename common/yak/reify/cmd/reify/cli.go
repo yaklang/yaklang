@@ -759,6 +759,7 @@ func (e *commandEnv) lift(c *cli.Context) error {
 		SSAIR:         result.SSAIR,
 		Source:        result.Source,
 		Diagnostics:   result.Diagnostics,
+		Partial:       result.Partial,
 		BoundaryStats: result.BoundaryStats,
 	}
 	var layouts *recoveredLayouts
@@ -949,6 +950,9 @@ func writeLiftText(w io.Writer, result *reify.Result, layouts *recoveredLayouts)
 		fmt.Fprintf(w, "Region: address=0x%x size=%d\n", result.Region.Address, result.Region.Size)
 		fmt.Fprintf(w, "Functions: %d\n", result.Functions)
 		fmt.Fprintf(w, "Diagnostics: %d\n", len(result.Diagnostics))
+		if result.Partial {
+			fmt.Fprintf(w, "Status: partial\n")
+		}
 		reify.WriteBoundaryStats(w, result.BoundaryStats)
 		body := result.Source
 		if result.Mode == reify.ModeSSAIR {

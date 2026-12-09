@@ -36,9 +36,13 @@ type DataBlobOutput struct {
 }
 
 // RenderedSource is one source render plus the data blobs it externalized.
+// Partial reports that a value could not be resolved exactly, such as a member
+// chain that closes into a cycle; Diagnostics names each such place.
 type RenderedSource struct {
-	Text string
-	Data []DataBlobOutput
+	Text        string
+	Data        []DataBlobOutput
+	Diagnostics []core.Diagnostic
+	Partial     bool
 }
 
 // RenderSSA renders a YakSSA program as a compilable C translation unit. The
@@ -99,7 +103,7 @@ func RenderSSAWithOptions(ctx context.Context, program *ssa.Program, artifact *c
 		}
 	}
 	e.wrapper()
-	rendered := &RenderedSource{Text: e.out.String()}
+	rendered := &RenderedSource{Text: e.out.String(), Diagnostics: e.diags, Partial: e.partial}
 	if options.ExternalData {
 		for _, blob := range e.data.blobs {
 			rendered.Data = append(rendered.Data, DataBlobOutput{
@@ -141,6 +145,9 @@ type ssaEmitter struct {
 	recoveredCache map[recoveredLookup]int64
 	activePhi      map[int64]bool
 	callParams     map[string][]*Local
+
+	partial     bool
+	memberDiags map[string]bool
 
 	fn            *ssa.Function
 	dfn           *Function
@@ -2524,13 +2531,41 @@ func elemType(typ *CType) *CType {
 	return typ
 }
 
+// maxMemberDepth bounds a member chain. A recovered type graph can nest a
+// pointer, an array and a structure arbitrarily, so the depth is capped next to
+// the cycle check.
+const maxMemberDepth = 32
+
+// memberStep is one (type, offset) pair on the member path. A repeat means the
+// type graph closes into a cycle and the walk must stop.
+type memberStep struct {
+	typ      *CType
+	relative int64
+}
+
 // resolveMember renders a struct field or an array element at a byte offset.
 func (e *ssaEmitter) resolveMember(typ *CType, relative int64) (string, *CType, bool) {
+	return e.resolveMemberFrom(typ, relative, nil)
+}
+
+func (e *ssaEmitter) resolveMemberFrom(typ *CType, relative int64, path []memberStep) (string, *CType, bool) {
 	if typ == nil {
 		return "", nil, false
 	}
+	for _, step := range path {
+		if step.typ == typ && step.relative == relative {
+			e.memberDiagnostic("member_cycle", typ, relative)
+			return "", typ, true
+		}
+	}
+	if len(path) >= maxMemberDepth {
+		e.memberDiagnostic("member_depth", typ, relative)
+		return "", typ, true
+	}
+	// Full slice expression: a sibling branch must not overwrite the path.
+	path = append(path[:len(path):len(path)], memberStep{typ: typ, relative: relative})
 	if typ.Kind == TypePointer || typ.Kind == TypeArray {
-		return e.resolveMember(typ.Elem, relative)
+		return e.resolveMemberFrom(typ.Elem, relative, path)
 	}
 	if typ.Kind != TypeStruct {
 		if relative == 0 {
@@ -2557,18 +2592,64 @@ func (e *ssaEmitter) resolveMember(typ *CType, relative int64) (string, *CType, 
 				index := inside / size
 				rest := inside % size
 				suffix := fmt.Sprintf(".%s[%d]", name, index)
-				if nested, resolved, ok := e.resolveMember(element, rest); ok {
+				if nested, resolved, ok := e.resolveMemberFrom(element, rest, path); ok {
 					return suffix + nested, resolved, true
 				}
 				return suffix, element, true
 			}
 		}
-		if nested, resolved, ok := e.resolveMember(field.Type, inside); ok {
+		if nested, resolved, ok := e.resolveMemberFrom(field.Type, inside, path); ok {
 			return "." + name + nested, resolved, true
 		}
 		return "." + name, field.Type, true
 	}
 	return "", nil, false
+}
+
+// memberTypeLabel names a type for a diagnostic. The element walk stops at
+// depth 2: a cyclic type must not make the message recurse.
+func memberTypeLabel(typ *CType, depth int) string {
+	if typ == nil {
+		return "type"
+	}
+	if typ.Name != "" || depth >= 2 {
+		if typ.Name != "" {
+			return typ.Name
+		}
+		return "nested"
+	}
+	switch typ.Kind {
+	case TypePointer:
+		return "pointer(" + memberTypeLabel(typ.Elem, depth+1) + ")"
+	case TypeArray:
+		return "array(" + memberTypeLabel(typ.Elem, depth+1) + ")"
+	case TypeStruct:
+		return "struct"
+	}
+	return fmt.Sprintf("kind_%d", typ.Kind)
+}
+
+// memberDiagnostic records one unresolved member chain. The message is recorded
+// once per (type, offset) so a repeated access cannot flood the report.
+func (e *ssaEmitter) memberDiagnostic(code string, typ *CType, relative int64) {
+	e.partial = true
+	if e.memberDiags == nil {
+		e.memberDiags = make(map[string]bool)
+	}
+	label := memberTypeLabel(typ, 0)
+	reason := "the recovered type graph closes into a cycle"
+	if code == "member_depth" {
+		reason = fmt.Sprintf("the member chain exceeds %d steps", maxMemberDepth)
+	}
+	key := fmt.Sprintf("%s:%s:%x", code, label, relative)
+	if e.memberDiags[key] {
+		return
+	}
+	e.memberDiags[key] = true
+	e.diags = append(e.diags, core.Diagnostic{
+		Code:    code,
+		Message: fmt.Sprintf("member chain stopped at %s offset %#x: %s", label, relative, reason),
+	})
 }
 
 func (e *ssaEmitter) isParamName(name string) bool {
