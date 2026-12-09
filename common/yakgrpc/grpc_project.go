@@ -194,12 +194,14 @@ func (s *Server) NewProject(ctx context.Context, req *ypb.NewProjectRequest) (*y
 
 	// create project database
 	databasePath := req.GetDatabase()
+	createdDatabaseFile := false
 	if databasePath == "" {
 		var err error
 		databasePath, err = yakit.CreateProjectFile(name, req.GetType())
 		if err != nil {
 			return nil, utils.Errorf("create project file failed: %v", err)
 		}
+		createdDatabaseFile = true
 	}
 	// create project in profile database
 	projectData := &schema.Project{
@@ -222,6 +224,14 @@ func (s *Server) NewProject(ctx context.Context, req *ypb.NewProjectRequest) (*y
 	// insert database row
 	db := s.GetProfileDatabase()
 	if db = db.Create(&projectData); db.Error != nil {
+		if createdDatabaseFile && databasePath != "" {
+			if cleanupErr := consts.DeleteDatabaseFile(databasePath); cleanupErr != nil {
+				log.Errorf("delete local database error: %v", cleanupErr)
+			}
+		}
+		if yakit.IsUniqueConstraintError(db.Error) {
+			return nil, utils.Error("Project or directory name can not be duplicated in the same directory")
+		}
 		return nil, db.Error
 	}
 
@@ -760,7 +770,7 @@ func (s *Server) SaveTemporaryProjectAsProject(ctx context.Context, req *ypb.Sav
 	if err != nil {
 		return nil, utils.Errorf("cannot fetch temporary project: %s", err)
 	}
-	if req.GetId() > 0 && int64(temp.ID) != req.GetId() {
+	if req.GetId() != 0 && int64(temp.ID) != req.GetId() {
 		return nil, utils.Errorf("id %d is not the temporary project (expect %d)", req.GetId(), temp.ID)
 	}
 
@@ -769,7 +779,7 @@ func (s *Server) SaveTemporaryProjectAsProject(ctx context.Context, req *ypb.Sav
 		return nil, utils.Error("Project or directory name can not be duplicated in the same directory")
 	}
 
-	proj, err := yakit.SaveTemporaryProjectAsProject(db, int64(temp.ID), name, req.GetDescription(), req.GetFolderId(), req.GetChildFolderId(), typ)
+	proj, err := yakit.SaveTemporaryProjectAsProject(ctx, db, int64(temp.ID), name, req.GetDescription(), req.GetFolderId(), req.GetChildFolderId(), typ)
 	if err != nil {
 		return nil, err
 	}

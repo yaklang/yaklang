@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -119,7 +120,8 @@ func ensureProjectNameUniqueIndex(db *gorm.DB) {
 	if err := db.Raw(`
 SELECT COUNT(*) FROM (
 	SELECT 1 FROM projects
-	GROUP BY project_name, COALESCE(folder_id, 0), COALESCE(child_folder_id, 0), COALESCE(type, '')
+	WHERE deleted_at IS NULL OR deleted_at = ''
+	GROUP BY project_name, COALESCE(folder_id, 0), COALESCE(child_folder_id, 0), COALESCE(NULLIF(type, ''), 'project')
 	HAVING COUNT(*) > 1
 ) duplicated_projects`).Row().Scan(&duplicates); err != nil {
 		log.Warnf("check duplicated project names failed: %v", err)
@@ -132,7 +134,8 @@ SELECT COUNT(*) FROM (
 
 	if err := db.Exec(`
 CREATE UNIQUE INDEX IF NOT EXISTS uix_projects_name_folder_type
-ON projects (project_name, COALESCE(folder_id, 0), COALESCE(child_folder_id, 0), COALESCE(type, ''))
+ON projects (project_name, COALESCE(folder_id, 0), COALESCE(child_folder_id, 0), COALESCE(NULLIF(type, ''), 'project'))
+WHERE deleted_at IS NULL OR deleted_at = ''
 `).Error; err != nil {
 		log.Warnf("create project name unique index failed: %v", err)
 	}
@@ -250,7 +253,7 @@ func CreateProjectFile(name, Type string) (string, error) {
 		return "", nil
 	}
 
-	cleanup := func() { _ = os.Remove(pathName) }
+	cleanup := func() { _ = consts.DeleteDatabaseFile(pathName) }
 	switch Type {
 	case TypeProject:
 		projectDatabase, err := consts.CreateProjectDatabase(pathName)
@@ -631,7 +634,7 @@ func repairProjectDatabasePaths(profileDB *gorm.DB) {
 //
 // 复制使用 VACUUM INTO 生成一致性快照，即使临时项目正好是当前项目，
 // 也可以在不关闭活跃连接的情况下安全执行。
-func SaveTemporaryProjectAsProject(profileDB *gorm.DB, tempID int64, projectName, description string, folderID, childFolderID int64, typ string) (*schema.Project, error) {
+func SaveTemporaryProjectAsProject(ctx context.Context, profileDB *gorm.DB, tempID int64, projectName, description string, folderID, childFolderID int64, typ string) (*schema.Project, error) {
 	if tempID <= 0 {
 		return nil, utils.Error("invalid temporary project id")
 	}
@@ -645,7 +648,11 @@ func SaveTemporaryProjectAsProject(profileDB *gorm.DB, tempID int64, projectName
 		First(&temp); db.Error != nil {
 		return nil, utils.Errorf("get temporary Project failed: %s", db.Error)
 	}
-	if temp.Type != "" && temp.Type != typ {
+	tempType := temp.Type
+	if tempType == "" {
+		tempType = TypeProject
+	}
+	if tempType != typ {
 		return nil, utils.Errorf("temporary project type mismatch: %s vs want[%s]", temp.Type, typ)
 	}
 
@@ -671,9 +678,12 @@ func SaveTemporaryProjectAsProject(profileDB *gorm.DB, tempID int64, projectName
 	if dstPath == "" {
 		return nil, utils.Errorf("cannot save project with type: %s", typ)
 	}
-	cleanup := func() { _ = os.Remove(dstPath) }
+	cleanup := func() {
+		_ = consts.DeleteDatabaseFile(dstPath)
+		_ = os.Remove(dstPath + "-journal")
+	}
 
-	if err := writeSQLiteSnapshot(srcPath, dstPath); err != nil {
+	if err := writeSQLiteSnapshot(ctx, srcPath, dstPath); err != nil {
 		cleanup()
 		return nil, utils.Errorf("copy project database failed: %s", err)
 	}
@@ -688,7 +698,7 @@ func SaveTemporaryProjectAsProject(profileDB *gorm.DB, tempID int64, projectName
 	}
 	if db := profileDB.Create(proj); db.Error != nil {
 		cleanup()
-		if isUniqueConstraintError(db.Error) {
+		if IsUniqueConstraintError(db.Error) {
 			return nil, utils.Error("Project or directory name can not be duplicated in the same directory")
 		}
 		return nil, utils.Errorf("create project failed: %s", db.Error)
@@ -698,17 +708,21 @@ func SaveTemporaryProjectAsProject(profileDB *gorm.DB, tempID int64, projectName
 
 // writeSQLiteSnapshot 先把快照写入独占的临时文件，再原子替换目标占位文件。
 // 失败时只清理本次调用创建的文件，不会影响其它并发请求的快照。
-func writeSQLiteSnapshot(srcPath, dstPath string) error {
+func writeSQLiteSnapshot(ctx context.Context, srcPath, dstPath string) error {
 	stagingPath := dstPath + ".tmp-" + utils.RandStringBytes(6)
-	defer func() { _ = os.Remove(stagingPath) }()
+	defer func() {
+		_ = consts.DeleteDatabaseFile(stagingPath)
+		_ = os.Remove(stagingPath + "-journal")
+	}()
 
-	if err := copySQLiteDatabase(srcPath, stagingPath); err != nil {
+	if err := copySQLiteDatabase(ctx, srcPath, stagingPath); err != nil {
 		return err
 	}
 	return os.Rename(stagingPath, dstPath)
 }
 
-func isUniqueConstraintError(err error) bool {
+// IsUniqueConstraintError 判断错误是否由数据库唯一约束冲突导致。
+func IsUniqueConstraintError(err error) bool {
 	if err == nil {
 		return false
 	}
@@ -719,23 +733,54 @@ func isUniqueConstraintError(err error) bool {
 // copySQLiteDatabase 用 VACUUM INTO 生成 SQLite 一致性快照。
 // VACUUM INTO 只读取源库，会把 WAL 中已提交的数据一并写入新库，
 // 因此无需关闭源库连接，也不会中断正在使用临时项目的任务。
-func copySQLiteDatabase(srcPath, dstPath string) error {
-	dsn := srcPath
-	if strings.Contains(dsn, "?") {
-		dsn += "&_busy_timeout=10000"
-	} else {
-		dsn += "?_busy_timeout=10000"
-	}
-	srcDB, err := sql.Open("sqlite3", dsn)
+func copySQLiteDatabase(ctx context.Context, srcPath, dstPath string) error {
+	srcDB, err := sql.Open("sqlite3", sqliteSourceDSN(srcPath))
 	if err != nil {
 		return err
 	}
 	defer srcDB.Close()
 
-	if _, err := srcDB.Exec("VACUUM INTO ?", dstPath); err != nil {
+	if _, err := srcDB.ExecContext(ctx, "VACUUM INTO ?", dstPath); err != nil {
 		return err
 	}
 	return nil
+}
+
+// sqliteSourceDSN 使用 file URI 打开源库。mattn/go-sqlite3 只有在 file URI
+// 下才解析 mode 参数，否则会默认带上 SQLITE_OPEN_CREATE。
+// mode=rw 防止源库在 FileExists 与 sql.Open 之间被删除时，
+// SQLite 静默新建空库并复制出空快照。
+func sqliteSourceDSN(srcPath string) string {
+	if strings.HasPrefix(srcPath, "file:") {
+		if u, err := url.Parse(srcPath); err == nil {
+			query := u.Query()
+			query.Set("mode", "rw")
+			query.Set("_busy_timeout", "10000")
+			u.RawQuery = query.Encode()
+			return u.String()
+		}
+		sep := "?"
+		if strings.Contains(srcPath, "?") {
+			sep = "&"
+		}
+		return srcPath + sep + "mode=rw&_busy_timeout=10000"
+	}
+
+	absPath, err := filepath.Abs(srcPath)
+	if err != nil {
+		absPath = srcPath
+	}
+	uriPath := filepath.ToSlash(absPath)
+	// Windows drive letters need a leading slash in a file URI (file:///C:/...).
+	if len(uriPath) >= 2 && uriPath[1] == ':' && uriPath[0] != '/' {
+		uriPath = "/" + uriPath
+	}
+	u := &url.URL{Scheme: "file", Path: uriPath}
+	query := u.Query()
+	query.Set("mode", "rw")
+	query.Set("_busy_timeout", "10000")
+	u.RawQuery = query.Encode()
+	return u.String()
 }
 
 func GetTemporaryProject(db *gorm.DB, Type string) (*schema.Project, error) {
