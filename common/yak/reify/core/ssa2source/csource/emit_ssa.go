@@ -1882,6 +1882,40 @@ func expressionText(value ssa.Value) string {
 	return value.GetName()
 }
 
+// declaredType reports the C type a rendered name was declared with. A name
+// that is not a parameter or a known local has no declaration.
+func (e *ssaEmitter) declaredType(name string) *CType {
+	for _, local := range e.locals {
+		if local.Name == name || local.Local.Name == name {
+			return local.Local.Type
+		}
+	}
+	for _, param := range e.params {
+		if param.Name == name {
+			return param.Type
+		}
+	}
+	for id, rendered := range e.valueNames {
+		if rendered == name {
+			return e.valueTypes[id]
+		}
+	}
+	return nil
+}
+
+// indexText renders an array index. Type inference can mark a loop counter as
+// a pointer when the same value is also compared with a pointer-like constant;
+// a C array subscript still has to be an integer.
+func (e *ssaEmitter) indexText(index string) string {
+	if index == "" {
+		return index
+	}
+	if typ := e.declaredType(index); typ != nil && (typ.Kind == TypePointer || typ.Kind == TypeArray || typ.Kind == TypeVoid) {
+		return fmt.Sprintf("((uint64_t)(uintptr_t)(%s))", index)
+	}
+	return index
+}
+
 func (e *ssaEmitter) valueLocal(value ssa.Value) *ssaLocal {
 	if value == nil {
 		return nil
@@ -1938,7 +1972,7 @@ func (e *ssaEmitter) lvalue(info addressInfo, fallback *CType) string {
 				elemSize = 1
 			}
 			if info.index != "" {
-				text = fmt.Sprintf("%s[%s]", text, info.index)
+				text = fmt.Sprintf("%s[%s]", text, e.indexText(info.index))
 			} else {
 				text = fmt.Sprintf("%s[%d]", text, relative/elemSize)
 				relative %= elemSize
@@ -1973,9 +2007,9 @@ func (e *ssaEmitter) lvalue(info addressInfo, fallback *CType) string {
 	}
 	if info.index != "" {
 		if typ == nil || (typ.Kind != TypePointer && typ.Kind != TypeArray) {
-			scaled := info.index
+			scaled := e.indexText(info.index)
 			if info.stride > 1 {
-				scaled = fmt.Sprintf("((%s) * %d)", info.index, info.stride)
+				scaled = fmt.Sprintf("((%s) * %d)", e.indexText(info.index), info.stride)
 			}
 			address := fmt.Sprintf("(%s + (%s))", base, scaled)
 			if info.disp != 0 {
@@ -1994,7 +2028,7 @@ func (e *ssaEmitter) lvalue(info addressInfo, fallback *CType) string {
 			}
 			indexedBase = fmt.Sprintf("((%s)(uintptr_t)(%s))", cast, base)
 		}
-		text := fmt.Sprintf("%s[%s]", indexedBase, info.index)
+		text := fmt.Sprintf("%s[%s]", indexedBase, e.indexText(info.index))
 		elem := elemType(typ)
 		if suffix, resolved, ok := e.resolveMember(elem, info.disp); ok {
 			text += suffix
@@ -2014,6 +2048,14 @@ func (e *ssaEmitter) lvalue(info addressInfo, fallback *CType) string {
 				return fmt.Sprintf("(*(%s *)(uintptr_t)(%s))", CTypeName(fallback), base)
 			}
 			if typ.Kind == TypePointer {
+				// The declaration of the base may be less specific than the type
+				// the member was resolved on, for example a parameter that the
+				// signature declares void * while the layout is a recovered
+				// struct. Cast only when the declaration differs, so named
+				// pointers keep their readable form.
+				if declared := e.declaredType(base); declared == nil || CTypeName(declared) != CTypeName(typ) {
+					return fmt.Sprintf("((%s)(uintptr_t)(%s))->%s", CTypeName(typ), base, strings.TrimPrefix(suffix, "."))
+				}
 				return base + "->" + strings.TrimPrefix(suffix, ".")
 			}
 			if strings.HasPrefix(suffix, "[") {
