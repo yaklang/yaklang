@@ -12,6 +12,7 @@ import (
 	"github.com/yaklang/yaklang/common/yak/reify/core/symbol"
 	"github.com/yaklang/yaklang/common/yak/reify/loader/language/c"
 	"github.com/yaklang/yaklang/common/yak/reify/loader/language/golang"
+	"github.com/yaklang/yaklang/common/yak/reify/loader/language/javascript"
 	"github.com/yaklang/yaklang/common/yak/reify/loader/language/rust"
 )
 
@@ -42,7 +43,10 @@ type recoveryEvidence interface {
 
 // languages lists every registered layer. The C layer is first and always
 // detects with the lowest confidence, so Inspect always has a result.
-var languages = []Language{c.C{}, golang.Golang{}, rust.Rust{}}
+// javascript runs before rust and cpp: a runtime-owned section identifies the
+// executable even when one dependency leaves Rust or C++ names behind. Rust runs
+// before cpp because a Rust legacy name also parses as an Itanium encoding.
+var languages = []Language{c.C{}, javascript.JavaScript{}, golang.Golang{}, rust.Rust{}, cppLayer{}}
 
 // languageFor returns the layer for a kind. An unknown kind resolves to the
 // default C layer: a native artifact always has a language.
@@ -123,6 +127,11 @@ func Inspect(a *core.Artifact) *core.LanguageReport {
 		}
 	}
 	disambiguateRustSymbols(a)
+	if report.Language != core.LanguageRust {
+		if version, ok := rust.CompilerVersion(a); ok {
+			report.Notes = append(report.Notes, fmt.Sprintf("image links Rust code (%s) but has no Rust symbol evidence", version))
+		}
+	}
 	if failed := undecodedRustSymbols(a); failed > 0 {
 		report.Notes = append(report.Notes, fmt.Sprintf("%d Rust symbols retained their encoded name because demangling failed", failed))
 	}

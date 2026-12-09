@@ -31,19 +31,23 @@ func (Rust) Detect(a *core.Artifact) *core.LanguageReport {
 			break
 		}
 	}
-	if a.Reader != nil {
-		report.Runtime, report.Evidence = appendRustcVersion(a, report.Evidence)
-	}
+	// A .comment line proves that a Rust object was linked, not that the host
+	// image is Rust: git and Bun both record rustc for one dependency. Only a
+	// decoded Rust symbol selects this layer.
 	if len(report.Evidence) == 0 {
 		return nil
 	}
+	report.Runtime, _ = CompilerVersion(a)
 	return report
 }
 
-// appendRustcVersion reads the compiler version from .comment. The section is
-// plain text, so a missing or oversized one is not an error.
-func appendRustcVersion(a *core.Artifact, evidence []core.LanguageEvidence) (string, []core.LanguageEvidence) {
-	version := ""
+// CompilerVersion reads the rustc version from .comment. It is available even
+// when no Rust symbol survives, so the caller can record linked Rust code
+// without promoting it to the primary language.
+func CompilerVersion(a *core.Artifact) (string, bool) {
+	if a == nil || a.Image == nil || a.Reader == nil {
+		return "", false
+	}
 	for _, section := range a.Image.Sections {
 		if section.Name != ".comment" || section.FileSize == 0 || section.FileSize > 64<<10 {
 			continue
@@ -54,12 +58,11 @@ func appendRustcVersion(a *core.Artifact, evidence []core.LanguageEvidence) (str
 		}
 		for _, line := range bytes.Split(data, []byte{0}) {
 			if bytes.HasPrefix(line, []byte("rustc version ")) {
-				version = string(line)
-				evidence = append(evidence, core.LanguageEvidence{Source: "comment", Detail: version})
+				return string(line), true
 			}
 		}
 	}
-	return version, evidence
+	return "", false
 }
 
 // Recover turns the container's encoded Rust names into display names. It adds
