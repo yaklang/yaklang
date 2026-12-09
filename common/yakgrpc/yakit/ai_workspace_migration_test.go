@@ -10,6 +10,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/yaklang/gorm"
 	"github.com/yaklang/yaklang/common/schema"
+	"github.com/yaklang/yaklang/common/utils/configtest"
 )
 
 func TestAIWorkSpaceDefaultMigrationPreservesSessionsAndFiles(t *testing.T) {
@@ -80,6 +81,7 @@ func TestAIWorkSpaceDefaultMigrationFreshDatabase(t *testing.T) {
 	require.NoError(t, profile.AutoMigrate(&schema.GeneralStorage{}).Error)
 	require.NoError(t, MigrateAIWorkSpaceDefaults(profile, nil))
 	require.Equal(t, "0", GetKey(profile, aiWorkSpaceDefaultMigrationKey))
+	require.NoError(t, configtest.Check(profile, nil), "fresh workspace migration must keep configuration fixtures pristine")
 	ordinary := newAIWorkSpace("default", t.TempDir())
 	require.NoError(t, CreateAIWorkSpace(profile, ordinary))
 	require.NoError(t, MigrateAIWorkSpaceDefaults(profile, nil))
