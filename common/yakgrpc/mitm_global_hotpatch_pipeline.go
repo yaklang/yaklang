@@ -123,6 +123,84 @@ func (p *mitmGlobalHotPatchPipeline) CallAfterRequestWithCtx(runtimeCtx context.
 	return cur
 }
 
+func memoizeLazyBytes(get func() []byte) func() []byte {
+	if get == nil {
+		return func() []byte { return nil }
+	}
+	var (
+		once  sync.Once
+		value []byte
+	)
+	return func() []byte {
+		once.Do(func() { value = get() })
+		return value
+	}
+}
+
+func (p *mitmGlobalHotPatchPipeline) CallBeforeRequestWithLazyCtx(
+	runtimeCtx context.Context,
+	isHttps bool, u string,
+	originReq, req func() []byte,
+) []byte {
+	p.ensureGlobalHotPatchLoaded()
+	if !p.HasBeforeRequestHooks() {
+		return nil
+	}
+
+	originReq = memoizeLazyBytes(originReq)
+	req = memoizeLazyBytes(req)
+
+	cur := req()
+	if global := p.getGlobalCaller(); global != nil {
+		if out := global.CallBeforeRequestWithCtx(runtimeCtx, isHttps, u, originReq(), cur); len(out) > 0 {
+			cur = out
+		}
+	}
+	if p.module != nil {
+		if out := p.module.CallBeforeRequestWithCtx(runtimeCtx, isHttps, u, originReq(), cur); len(out) > 0 {
+			cur = out
+		}
+	}
+
+	if bytes.Equal(cur, req()) {
+		return nil
+	}
+	return cur
+}
+
+func (p *mitmGlobalHotPatchPipeline) CallAfterRequestWithLazyCtx(
+	runtimeCtx context.Context,
+	isHttps bool, u string,
+	originReq, req, originRsp, rsp func() []byte,
+) []byte {
+	p.ensureGlobalHotPatchLoaded()
+	if !p.HasAfterRequestHooks() {
+		return nil
+	}
+
+	originReq = memoizeLazyBytes(originReq)
+	req = memoizeLazyBytes(req)
+	originRsp = memoizeLazyBytes(originRsp)
+	rsp = memoizeLazyBytes(rsp)
+
+	cur := rsp()
+	if global := p.getGlobalCaller(); global != nil {
+		if out := global.CallAfterRequestWithCtx(runtimeCtx, isHttps, u, originReq(), req(), originRsp(), cur); len(out) > 0 {
+			cur = out
+		}
+	}
+	if p.module != nil {
+		if out := p.module.CallAfterRequestWithCtx(runtimeCtx, isHttps, u, originReq(), req(), originRsp(), cur); len(out) > 0 {
+			cur = out
+		}
+	}
+
+	if bytes.Equal(cur, rsp()) {
+		return nil
+	}
+	return cur
+}
+
 func (p *mitmGlobalHotPatchPipeline) HasBeforeRequestHooks() bool {
 	p.ensureGlobalHotPatchLoaded()
 	if global := p.getGlobalCaller(); global != nil && global.HaveTheHookFunc(yak.HOOK_BeforeRequest) {

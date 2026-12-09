@@ -982,40 +982,49 @@ func (s *Server) MITMV2(stream ypb.Yak_MITMV2Server) error {
 				utils.PrintCurrentGoroutineRuntimeStack()
 			}
 
-			// hijackRsp is still the raw wire packet when no hook rewrote the
-			// response, so afterRequest must decode it just like
-			// hijackHTTPResponseEx does; otherwise gzip/chunked responses are
-			// exposed to hot-patch plugins as binary bytes. originRsp must also be
-			// decoded, but it always represents the unmodified response, so it is
-			// decoded from the bare packet instead of the plain cache (which can be
-			// overwritten by hook modifications). The request arguments follow the
-			// same rule: originReq is the decoded original bare request and req is
-			// the decoded current request. Keep nil/empty responses unchanged so a
-			// dropped response stays dropped.
-			originReq := httpctx.GetBareRequestBytes(req)
-			afterRequestReq := httpctx.GetRequestBytes(req)
-			originRsp := httpctx.GetBareResponseBytes(req)
-			afterRequestRsp := hijackRsp
-			if hotPatchPipeline.HasAfterRequestHooks() {
-				if plainOriginReq := getMITMPlainOriginRequestBytes(req); len(plainOriginReq) > 0 {
-					originReq = plainOriginReq
-				}
-				if plainReq := lowhttp.DeletePacketEncoding(afterRequestReq); len(plainReq) > 0 {
-					afterRequestReq = plainReq
-				}
-				if httpctx.GetResponseIsModified(req) {
-					if plainOrigin := getMITMPlainOriginResponseBytes(req); len(plainOrigin) > 0 {
-						originRsp = plainOrigin
+			// Arguments are built lazily inside the hot-patch pipeline and only
+			// materialized when an afterRequest hook is actually going to run.
+			// origin* values always come from the unmodified bare packet; current
+			// values may still be wire-encoded (manual hijack auto-zip) or already
+			// plaintext, so they are decoded too. Keep nil/hijackRsp untouched to
+			// preserve dropped responses.
+			newHijackRsp := hotPatchPipeline.CallAfterRequestWithLazyCtx(
+				pluginCtx, isHttps, urlStr,
+				func() []byte {
+					if plainOrigin := getMITMPlainOriginRequestBytes(req); len(plainOrigin) > 0 {
+						return plainOrigin
 					}
-				} else if plainResponse := loadPlainResponse(); len(plainResponse) > 0 {
-					originRsp = plainResponse
-					if len(hijackRsp) > 0 {
-						afterRequestRsp = plainResponse
+					return httpctx.GetBareRequestBytes(req)
+				},
+				func() []byte {
+					current := httpctx.GetRequestBytes(req)
+					if plainReq := lowhttp.DeletePacketEncoding(current); len(plainReq) > 0 {
+						return plainReq
 					}
-				}
-			}
-
-			newHijackRsp := hotPatchPipeline.CallAfterRequestWithCtx(pluginCtx, isHttps, urlStr, originReq, afterRequestReq, originRsp, afterRequestRsp)
+					return current
+				},
+				func() []byte {
+					if httpctx.GetResponseIsModified(req) {
+						if plainOrigin := getMITMPlainOriginResponseBytes(req); len(plainOrigin) > 0 {
+							return plainOrigin
+						}
+						return httpctx.GetBareResponseBytes(req)
+					}
+					return loadPlainResponse()
+				},
+				func() []byte {
+					if len(hijackRsp) == 0 {
+						return nil
+					}
+					if httpctx.GetResponseIsModified(req) {
+						if plainRsp := lowhttp.DeletePacketEncoding(hijackRsp); len(plainRsp) > 0 {
+							return plainRsp
+						}
+						return hijackRsp
+					}
+					return loadPlainResponse()
+				},
+			)
 			if len(newHijackRsp) > 0 {
 				httpctx.SetResponseModified(req, "yaklang.hook(ex) afterRequest")
 				httpctx.SetHijackedResponseBytes(req, newHijackRsp)
@@ -1420,26 +1429,30 @@ func (s *Server) MITMV2(stream ypb.Yak_MITMV2Server) error {
 		pluginCtx := httpctx.GetPluginContext(originReqIns)
 
 		defer func() {
-			// beforeRequest hooks operate on decoded packets. originReq is always
-			// the unmodified bare request decoded from the wire; hijackReq may be
-			// wire-encoded (untouched or manual-hijack auto-zip) or already
-			// plaintext, so decode it as well. Keep nil/empty requests unchanged
-			// so a dropped request stays dropped.
-			originReq := httpctx.GetBareRequestBytes(originReqIns)
-			beforeRequestReq := hijackReq
-			if hotPatchPipeline.HasBeforeRequestHooks() {
-				if plainOrigin := getMITMPlainOriginRequestBytes(originReqIns); len(plainOrigin) > 0 {
-					originReq = plainOrigin
-				}
-				if len(hijackReq) > 0 {
-					if plainReq := lowhttp.DeletePacketEncoding(hijackReq); len(plainReq) > 0 {
-						beforeRequestReq = plainReq
+			// Arguments are built lazily inside the hot-patch pipeline and only
+			// materialized when a beforeRequest hook is actually going to run.
+			// originReq always comes from the unmodified bare request; hijackReq
+			// may still be wire-encoded (untouched or manual-hijack auto-zip) or
+			// already plaintext, so it is decoded too.
+			newHijackReq := hotPatchPipeline.CallBeforeRequestWithLazyCtx(
+				pluginCtx, isHttps, urlStr,
+				func() []byte {
+					if plainOrigin := getMITMPlainOriginRequestBytes(originReqIns); len(plainOrigin) > 0 {
+						return plainOrigin
 					}
-				}
-			}
-
-			newHijackReq := hotPatchPipeline.CallBeforeRequestWithCtx(pluginCtx, isHttps, urlStr, originReq, beforeRequestReq)
-			if len(newHijackReq) > 0 && packetModified(beforeRequestReq, newHijackReq) {
+					return httpctx.GetBareRequestBytes(originReqIns)
+				},
+				func() []byte {
+					if len(hijackReq) == 0 {
+						return nil
+					}
+					if plainReq := lowhttp.DeletePacketEncoding(hijackReq); len(plainReq) > 0 {
+						return plainReq
+					}
+					return hijackReq
+				},
+			)
+			if len(newHijackReq) > 0 {
 				hijackReq = newHijackReq
 				setModifiedRequest("yaklang.hook beforeRequest", hijackReq)
 			}
