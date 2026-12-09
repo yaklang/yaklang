@@ -195,45 +195,19 @@ func expandCallers(ctx context.Context, artifact *core.Artifact, focus string, p
 	if artifact == nil || artifact.Image == nil || artifact.Reader == nil || parsed == nil || parsed.IR == nil || focus == "" {
 		return nil
 	}
-	entry, ok := artifact.Image.SymbolByName(focus)
-	if !ok || entry.Address == 0 {
-		return nil
-	}
-	target := entry.Address
-	source := artifact.Reader.Source()
 	var callers []string
 	seen := make(map[string]bool)
-	for _, section := range artifact.Image.Sections {
-		if section.FileSize == 0 {
+	target := uint64(0)
+	if entry, ok := artifact.Image.SymbolByName(focus); ok {
+		target = entry.Address
+	}
+	for _, edge := range callerEdges(ctx, artifact, focus) {
+		name := edge.CallerName
+		if name == "" || seen[name] {
 			continue
 		}
-		data := make([]byte, section.FileSize)
-		if _, err := source.ReadAt(data, int64(section.FileOffset)); err != nil {
-			continue
-		}
-		for index := 0; index+5 <= len(data); index++ {
-			if data[index] != 0xE8 {
-				continue
-			}
-			relative := int64(int32(binary.LittleEndian.Uint32(data[index+1:])))
-			site := section.VirtualAddress + uint64(index)
-			if int64(site)+5+relative != int64(target) {
-				continue
-			}
-			symbol, ok := artifact.Image.SymbolAt(site)
-			if !ok || symbol.Address == 0 {
-				continue
-			}
-			name := symbol.Mangled
-			if name == "" {
-				name = symbol.Name
-			}
-			if name == "" || seen[name] {
-				continue
-			}
-			seen[name] = true
-			callers = append(callers, name)
-		}
+		seen[name] = true
+		callers = append(callers, name)
 	}
 	// A virtual call is `call *disp(%reg)`: the displacement is the vtable
 	// slot of the target. The vtable tables name the exact slot, so an
@@ -1344,56 +1318,31 @@ func literalInt64(literal []byte) int64 {
 
 // collectCallers lists direct call sites without decoding the caller bodies.
 // A focused lift must stay one function; a caller is metadata, not a second
-// parse.
-func collectCallers(artifact *core.Artifact, focus string) []RelatedFunction {
-	if artifact == nil || artifact.Image == nil || artifact.Reader == nil || focus == "" {
-		return nil
-	}
-	entry, ok := artifact.Image.SymbolByName(focus)
-	if !ok || entry.Address == 0 {
-		return nil
-	}
-	target := entry.Address
-	source := artifact.Reader.Source()
+// parse. The call sites come from the decoder, not from a raw byte scan: an
+// address-size prefixed call (67 e8) is still a call.
+func collectCallers(ctx context.Context, artifact *core.Artifact, focus string) []RelatedFunction {
 	var result []RelatedFunction
 	seen := make(map[string]bool)
-	for _, section := range artifact.Image.Sections {
-		if section.FileSize == 0 {
+	for _, edge := range callerEdges(ctx, artifact, focus) {
+		name := edge.CallerName
+		if name == "" || seen[name] {
 			continue
 		}
-		data := make([]byte, section.FileSize)
-		if _, err := source.ReadAt(data, int64(section.FileOffset)); err != nil {
-			continue
-		}
-		for index := 0; index+5 <= len(data); index++ {
-			if data[index] != 0xE8 {
-				continue
-			}
-			relative := int64(int32(binary.LittleEndian.Uint32(data[index+1:])))
-			site := section.VirtualAddress + uint64(index)
-			if int64(site)+5+relative != int64(target) {
-				continue
-			}
-			item, ok := relatedAtSite(artifact, site, "caller")
-			if !ok || seen[item.Name] {
-				continue
-			}
-			seen[item.Name] = true
-			result = append(result, item)
-		}
-	}
-	for _, name := range virtualCallers(artifact, target) {
-		if seen[name] {
-			continue
-		}
-		item, ok := relatedByName(artifact, name, "caller")
-		if !ok {
-			continue
-		}
-		seen[item.Name] = true
-		result = append(result, item)
+		seen[name] = true
+		result = append(result, RelatedFunction{Address: edge.Caller, Name: name, Relation: "caller"})
 	}
 	return result
+}
+
+// callerEdges returns the decoded call sites that target focus. A parser that
+// cannot scan references yields no edges; the caller treats callers as
+// metadata, so a missing scan is not a lift failure.
+func callerEdges(ctx context.Context, artifact *core.Artifact, focus string) []CallEdge {
+	edges, err := CallGraph(ctx, artifact, CallGraphOptions{Focus: focus, Depth: 1, Reverse: true})
+	if err != nil {
+		return nil
+	}
+	return edges
 }
 
 // collectCallees lists the direct callees already named by the parsed body.

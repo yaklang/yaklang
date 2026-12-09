@@ -1,0 +1,167 @@
+package reify
+
+import (
+	"context"
+	"fmt"
+	"sort"
+	"strconv"
+	"strings"
+
+	"github.com/yaklang/yaklang/common/yak/reify/core"
+	"github.com/yaklang/yaklang/common/yak/reify/core/xref"
+)
+
+// CallEdge is one decoded direct call. Caller is the function that contains the
+// call site, not the previous instruction of a linear sweep. An indirect call
+// through a register or a memory slot has no callee address and is not listed.
+type CallEdge struct {
+	Caller      uint64 `json:"caller"`
+	CallerName  string `json:"caller_name,omitempty"`
+	Site        uint64 `json:"site"`
+	Instruction string `json:"instruction,omitempty"`
+	Callee      uint64 `json:"callee"`
+	CalleeName  string `json:"callee_name,omitempty"`
+	Depth       int    `json:"depth,omitempty"`
+}
+
+// CallGraphOptions controls CallGraph. Focus selects one function by name, by
+// sub_0xADDR or by 0xADDR. Depth counts hops from the focus: 1 is one hop and
+// 0 means every reachable hop. All ignores Focus and returns the whole graph,
+// which is what a one-pass export needs. Reverse walks callers instead of
+// callees.
+type CallGraphOptions struct {
+	Focus   string
+	Depth   int
+	All     bool
+	Reverse bool
+	MaxRefs int
+}
+
+// CallGraph returns direct call edges in one decoder pass. The previous raw
+// 0xe8 scan assumed a five-byte call and therefore missed the address-size
+// prefixed form; the xref scanner decodes the instruction stream instead.
+func CallGraph(ctx context.Context, artifact *core.Artifact, options CallGraphOptions) ([]CallEdge, error) {
+	if artifact == nil {
+		return nil, fmt.Errorf("call graph: nil artifact")
+	}
+	scan, err := xref.Scan(ctx, artifact, xref.Options{
+		Discover: true,
+		MaxRefs:  options.MaxRefs,
+	})
+	if err != nil {
+		return nil, err
+	}
+	edges := callEdges(scan)
+	if options.All {
+		return edges, nil
+	}
+	focus, err := focusAddress(artifact, scan, options.Focus)
+	if err != nil {
+		return nil, err
+	}
+	if focus == 0 {
+		return []CallEdge{}, nil
+	}
+	return walkCallEdges(edges, focus, options.Depth, options.Reverse), nil
+}
+
+func callEdges(scan *xref.Result) []CallEdge {
+	edges := make([]CallEdge, 0, len(scan.Refs))
+	names := make(map[uint64]string, len(scan.Boundaries))
+	for _, boundary := range scan.Boundaries {
+		if boundary.Name != "" {
+			names[boundary.Address] = boundary.Name
+		}
+	}
+	for _, ref := range scan.Refs {
+		if string(ref.Kind) != string(core.XrefCall) {
+			continue
+		}
+		calleeName := names[ref.To]
+		if calleeName == "" {
+			calleeName = fmt.Sprintf("sub_0x%x", ref.To)
+		}
+		callerName := ref.FuncName
+		if callerName == "" {
+			callerName = names[ref.FuncAddress]
+		}
+		edges = append(edges, CallEdge{
+			Caller: ref.FuncAddress, CallerName: callerName, Site: ref.From,
+			Instruction: ref.Instruction, Callee: ref.To, CalleeName: calleeName,
+		})
+	}
+	sort.SliceStable(edges, func(i, j int) bool { return edges[i].Site < edges[j].Site })
+	return edges
+}
+
+// focusAddress accepts a symbol name, sub_0xADDR or 0xADDR. A name that is not
+// a known function is an error, not an empty result: a typo must not look like
+// a function without calls.
+func focusAddress(artifact *core.Artifact, scan *xref.Result, focus string) (uint64, error) {
+	focus = strings.TrimSpace(focus)
+	if focus == "" {
+		return 0, fmt.Errorf("call graph: focus is empty")
+	}
+	raw := strings.TrimPrefix(focus, "sub_")
+	if value, err := strconv.ParseUint(raw, 0, 64); err == nil {
+		return value, nil
+	}
+	if artifact != nil && artifact.Image != nil {
+		if entry, ok := artifact.Image.SymbolByName(focus); ok && entry.Address != 0 {
+			return entry.Address, nil
+		}
+	}
+	for _, boundary := range scan.Boundaries {
+		if boundary.Name == focus {
+			return boundary.Address, nil
+		}
+	}
+	return 0, fmt.Errorf("call graph: function %q not found", focus)
+}
+
+// walkCallEdges returns the edges of every hop up to depth. An edge joins the
+// result when its caller is the focus or a node reached on an earlier hop.
+func walkCallEdges(edges []CallEdge, focus uint64, depth int, reverse bool) []CallEdge {
+	key := func(edge CallEdge) (uint64, uint64) {
+		if reverse {
+			return edge.Callee, edge.Caller
+		}
+		return edge.Caller, edge.Callee
+	}
+	bySource := make(map[uint64][]int, len(edges))
+	for index, edge := range edges {
+		source, _ := key(edge)
+		bySource[source] = append(bySource[source], index)
+	}
+	visited := map[uint64]bool{focus: true}
+	frontier := []uint64{focus}
+	result := make([]CallEdge, 0)
+	seen := make(map[int]bool)
+	for hop := 1; len(frontier) > 0 && (depth <= 0 || hop <= depth); hop++ {
+		var next []uint64
+		for _, node := range frontier {
+			for _, index := range bySource[node] {
+				if seen[index] {
+					continue
+				}
+				seen[index] = true
+				edge := edges[index]
+				edge.Depth = hop
+				result = append(result, edge)
+				_, target := key(edge)
+				if !visited[target] {
+					visited[target] = true
+					next = append(next, target)
+				}
+			}
+		}
+		frontier = next
+	}
+	sort.SliceStable(result, func(i, j int) bool {
+		if result[i].Depth != result[j].Depth {
+			return result[i].Depth < result[j].Depth
+		}
+		return result[i].Site < result[j].Site
+	})
+	return result
+}

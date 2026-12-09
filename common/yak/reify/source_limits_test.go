@@ -55,3 +55,23 @@ func TestSourceMachineInstructionBudget(t *testing.T) {
 	require.Nil(t, r.Summary)
 	require.True(t, strings.Contains(r.Source, "combine"))
 }
+
+// TestSourceCodeOnlyDropsInlineData keeps the recovered C but replaces every
+// data initializer with a one-line note. Inline data dominates the output of a
+// large function and hides the code a reader wants.
+func TestSourceCodeOnlyDropsInlineData(t *testing.T) {
+	bin := buildMultiFunctionTestBinary(t)
+	ctx := context.Background()
+	full, err := reify.Lift(ctx, bin, reify.WithMode(reify.ModeSource), reify.WithFunction("combine"))
+	require.NoError(t, err)
+	defer full.Close()
+	require.Contains(t, full.Source, "__reify_data_")
+	require.Contains(t, full.Source, "0x", "the inline form carries byte rows")
+	code, err := reify.Lift(ctx, bin, reify.WithMode(reify.ModeSource), reify.WithFunction("combine"), reify.WithCodeOnly())
+	require.NoError(t, err)
+	defer code.Close()
+	require.Contains(t, code.Source, "data omitted")
+	require.NotContains(t, code.Source, ", 0x")
+	require.Contains(t, code.Source, "combine", "the code body is still rendered")
+	require.Less(t, len(code.Source), len(full.Source))
+}
