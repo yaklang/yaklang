@@ -236,7 +236,7 @@ func TestParseASMLinesAcrossRenderings(t *testing.T) {
 func TestPayloadRangeReadsAcrossChunks(t *testing.T) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "payload.sqlite")
-	writer, err := createDatabase(path)
+	writer, err := createDatabase(path, false)
 	if err != nil {
 		t.Fatalf("create database: %v", err)
 	}

@@ -94,17 +94,100 @@ func (s *Store) Import(ctx context.Context, binaryPath string, opts ...Option) (
 	}
 	dbPath := databasePath(s.dir, digest)
 
-	writer, err := createDatabase(dbPath)
+	// An existing project is updated in place. A new project is built in a
+	// staging file and published only after the base transaction is complete,
+	// so an interrupted import never leaves a half-populated .sqlite behind.
+	if _, err := os.Stat(dbPath); err == nil {
+		writer, err := openWriter(dbPath, cfg.syncFull)
+		if err != nil {
+			return nil, err
+		}
+		if err := s.importWithWriter(ctx, writer, abs, digest, size, cfg, false); err != nil {
+			writer.Close()
+			return nil, err
+		}
+		return s.openProjectWithWriter(ctx, writer, dbPath, digest, cfg)
+	} else if !os.IsNotExist(err) {
+		return nil, fmt.Errorf("reify project: stat project: %w", err)
+	}
+
+	s.removeStaleStaging(dbPath)
+	staging := stagingPath(dbPath)
+	writer, err := createDatabase(staging, cfg.syncFull)
 	if err != nil {
 		return nil, err
 	}
 	if err := s.importWithWriter(ctx, writer, abs, digest, size, cfg, false); err != nil {
 		writer.Close()
+		removeDatabaseFiles(staging)
 		return nil, err
 	}
-	// Reuse the writer that just committed the import. Closing and reopening
-	// here would force a WAL checkpoint for no benefit.
+	if err := checkpointAndClose(writer); err != nil {
+		removeDatabaseFiles(staging)
+		return nil, err
+	}
+	if err := publishStaging(staging, dbPath); err != nil {
+		removeDatabaseFiles(staging)
+		return nil, err
+	}
+	removeDatabaseFiles(staging)
+	writer, err = openWriter(dbPath, cfg.syncFull)
+	if err != nil {
+		return nil, err
+	}
 	return s.openProjectWithWriter(ctx, writer, dbPath, digest, cfg)
+}
+
+// stagingPath returns a unique sibling of the final database. The suffix is
+// never a valid project path, so a crash leaves no file that OpenID can pick
+// up as a usable project.
+func stagingPath(dbPath string) string {
+	return fmt.Sprintf("%s.building.%d.%d", dbPath, os.Getpid(), time.Now().UnixNano())
+}
+
+// publishStaging atomically publishes a complete database. Link fails when a
+// concurrent import already published the same sha256; that is success, not an
+// error, and the caller can open the winner.
+func publishStaging(staging, final string) error {
+	if err := os.Link(staging, final); err != nil {
+		if _, statErr := os.Stat(final); statErr == nil {
+			return nil
+		}
+		return fmt.Errorf("reify project: publish imported database: %w", err)
+	}
+	return nil
+}
+
+func checkpointAndClose(db *sql.DB) error {
+	if _, err := db.Exec(`PRAGMA wal_checkpoint(TRUNCATE)`); err != nil {
+		db.Close()
+		return fmt.Errorf("reify project: checkpoint staged database: %w", err)
+	}
+	if err := db.Close(); err != nil {
+		return fmt.Errorf("reify project: close staged database: %w", err)
+	}
+	return nil
+}
+
+func removeDatabaseFiles(path string) {
+	for _, suffix := range []string{"", "-wal", "-shm"} {
+		_ = os.Remove(path + suffix)
+	}
+}
+
+// removeStaleStaging removes abandoned staging files older than one hour. A
+// concurrent import keeps its own unique staging path and is not touched.
+func (s *Store) removeStaleStaging(dbPath string) {
+	matches, err := filepath.Glob(dbPath + ".building.*")
+	if err != nil {
+		return
+	}
+	cutoff := time.Now().Add(-time.Hour)
+	for _, match := range matches {
+		if info, err := os.Stat(match); err == nil && info.ModTime().Before(cutoff) {
+			removeDatabaseFiles(match)
+		}
+	}
 }
 
 func (s *Store) importWithWriter(ctx context.Context, writer *sql.DB, path, digest string, size int64, cfg options, force bool) error {
@@ -200,7 +283,7 @@ func (s *Store) Reimport(ctx context.Context, projectID string, opts ...Option) 
 		return nil, err
 	}
 	dbPath := databasePath(s.dir, matched)
-	writer, err := openWriter(dbPath)
+	writer, err := openWriter(dbPath, cfg.syncFull)
 	if err != nil {
 		return nil, err
 	}
@@ -284,7 +367,7 @@ func (s *Store) openProject(ctx context.Context, dbPath, projectID string, cfg o
 	if cfg.readOnly {
 		return s.openProjectReadOnly(ctx, dbPath, projectID, cfg)
 	}
-	writer, err := openWriter(dbPath)
+	writer, err := openWriter(dbPath, cfg.syncFull)
 	if err != nil {
 		return nil, err
 	}
@@ -307,7 +390,7 @@ func ensureSchema(dbPath string) error {
 	if version == SchemaVersion {
 		return nil
 	}
-	writer, err := openWriter(dbPath)
+	writer, err := openWriter(dbPath, false)
 	if err != nil {
 		return err
 	}

@@ -162,7 +162,7 @@ func TestSchemaVersionRejected(t *testing.T) {
 	if err := project.Close(); err != nil {
 		t.Fatalf("close: %v", err)
 	}
-	writer, err := openWriter(path)
+	writer, err := openWriter(path, false)
 	if err != nil {
 		t.Fatalf("open writer: %v", err)
 	}
@@ -248,5 +248,56 @@ func TestSymbolsAndFunctionsFiltering(t *testing.T) {
 		if !symbol.Imported {
 			t.Fatalf("imported filter returned %+v", symbol)
 		}
+	}
+}
+
+func TestImportLeavesNoStagingDatabase(t *testing.T) {
+	dir := t.TempDir()
+	store, err := OpenStore(dir)
+	if err != nil {
+		t.Fatalf("open store: %v", err)
+	}
+	executable, err := os.Executable()
+	if err != nil {
+		t.Fatalf("executable: %v", err)
+	}
+	project, err := store.Import(context.Background(), executable)
+	if err != nil {
+		t.Fatalf("import: %v", err)
+	}
+	dbPath := project.DatabasePath()
+	if err := project.Close(); err != nil {
+		t.Fatalf("close: %v", err)
+	}
+	if _, err := os.Stat(dbPath); err != nil {
+		t.Fatalf("published database missing: %v", err)
+	}
+	matches, err := filepath.Glob(dbPath + ".building.*")
+	if err != nil {
+		t.Fatalf("glob staging: %v", err)
+	}
+	if len(matches) != 0 {
+		t.Fatalf("staging files left behind: %v", matches)
+	}
+	reopened, err := store.OpenID(context.Background(), project.ID())
+	if err != nil {
+		t.Fatalf("reopen published database: %v", err)
+	}
+	_ = reopened.Close()
+}
+
+func TestWithSyncFullUsesFullSynchronous(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "sync.sqlite")
+	db, err := createDatabase(path, true)
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	defer db.Close()
+	var mode int
+	if err := db.QueryRow(`PRAGMA synchronous`).Scan(&mode); err != nil {
+		t.Fatalf("read synchronous: %v", err)
+	}
+	if mode != 2 { // 0=OFF, 1=NORMAL, 2=FULL, 3=EXTRA
+		t.Fatalf("synchronous = %d, want 2 (FULL)", mode)
 	}
 }

@@ -11,6 +11,7 @@ type options struct {
 	readOnly        bool
 	jobTimeout      time.Duration
 	force           bool
+	syncFull        bool
 }
 
 // Option configures import and open. The defaults are the package version
@@ -55,6 +56,13 @@ func WithJobTimeout(timeout time.Duration) Option {
 // equivalent of the CLI --force flag.
 func WithForce() Option {
 	return func(o *options) { o.force = true }
+}
+
+// WithSyncFull makes the persistent writer use synchronous=FULL. The default is
+// NORMAL: a committed project survives a process crash without an fsync per
+// page; FULL is for callers that need power-loss durability.
+func WithSyncFull() Option {
+	return func(o *options) { o.syncFull = true }
 }
 
 func newOptions(opts ...Option) options {

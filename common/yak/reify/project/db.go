@@ -12,9 +12,12 @@ import (
 )
 
 // writerDSN keeps one connection so writes serialise inside SQLite without
-// SQLITE_BUSY recycling. WAL plus synchronous=FULL mirrors the PCAP catalog:
-// a committed project survives a crash, and readers do not block the writer.
-const writerDSN = "_busy_timeout=10000&_foreign_keys=on&_journal_mode=WAL&_synchronous=FULL&_cache_size=-16000"
+// SQLITE_BUSY recycling. WAL plus synchronous=NORMAL is the persistent default:
+// a committed transaction survives a process crash without an fsync per write.
+// WithSyncFull opts back into FULL for callers that need power-loss durability.
+// _txlock=immediate makes a read-then-write transaction queue on the write lock
+// instead of failing with SQLITE_BUSY outside busy_timeout.
+const writerDSN = "_busy_timeout=10000&_foreign_keys=on&_journal_mode=WAL&_txlock=immediate&_cache_size=-16000"
 
 const readerDSN = "_busy_timeout=10000&_foreign_keys=on&_journal_mode=WAL&_cache_size=-4000&_query_only=true"
 
@@ -22,8 +25,13 @@ func sqliteURI(path string) string {
 	return (&url.URL{Scheme: "file", Path: path}).String()
 }
 
-func openWriter(path string) (*sql.DB, error) {
-	db, err := sql.Open("sqlite3", sqliteURI(path)+"?"+writerDSN+"&mode=rwc")
+func openWriter(path string, syncFull bool) (*sql.DB, error) {
+	synchronous := "NORMAL"
+	if syncFull {
+		synchronous = "FULL"
+	}
+	dsn := writerDSN + "&_synchronous=" + synchronous
+	db, err := sql.Open("sqlite3", sqliteURI(path)+"?"+dsn+"&mode=rwc")
 	if err != nil {
 		return nil, fmt.Errorf("reify project: open database: %w", err)
 	}
@@ -53,8 +61,8 @@ func openReader(path string) (*sql.DB, error) {
 
 // createDatabase opens a new database exclusively enough to run the schema
 // migration. The file is owner-only because a project stores binary metadata.
-func createDatabase(path string) (*sql.DB, error) {
-	db, err := openWriter(path)
+func createDatabase(path string, syncFull bool) (*sql.DB, error) {
+	db, err := openWriter(path, syncFull)
 	if err != nil {
 		return nil, err
 	}

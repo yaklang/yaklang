@@ -318,9 +318,7 @@ func (p *Project) runJob(ctx context.Context, jobID string) error {
 				return
 			case <-ticker.C:
 				var cancelRequested int
-				now := nowMillis()
-				_, _ = p.write.Exec(`UPDATE parse_jobs SET heartbeat_at = ? WHERE job_id = ?`, now, jobID)
-				_, _ = p.write.Exec(`UPDATE parse_claims SET lease_expires_at = ? WHERE job_id = ?`, now+30_000, jobID)
+				p.renewJobLease(jobID)
 				_ = p.read.QueryRow(`SELECT cancel_requested FROM parse_jobs WHERE job_id = ?`, jobID).Scan(&cancelRequested)
 				if cancelRequested != 0 {
 					cancel()
@@ -346,6 +344,17 @@ func (p *Project) runJob(ctx context.Context, jobID string) error {
 		p.failJob(stateCtx, jobID, runErr)
 	}
 	return runErr
+}
+
+// renewJobLease updates both lease rows through the single writer connection.
+// The heartbeat goroutine must take writeMu; p.write has MaxOpenConns(1), so a
+// bare Exec can otherwise race a transaction and block the worker.
+func (p *Project) renewJobLease(jobID string) {
+	p.writeMu.Lock()
+	defer p.writeMu.Unlock()
+	now := nowMillis()
+	_, _ = p.write.Exec(`UPDATE parse_jobs SET heartbeat_at = ? WHERE job_id = ?`, now, jobID)
+	_, _ = p.write.Exec(`UPDATE parse_claims SET lease_expires_at = ? WHERE job_id = ?`, now+30_000, jobID)
 }
 
 type jobOutcome struct {
