@@ -79,3 +79,25 @@ func TestTLSBaseExpression(t *testing.T) {
 		}
 	}
 }
+
+func TestMergeCallParams(t *testing.T) {
+	u64 := unsignedType(8)
+	ptr := &CType{Kind: TypePointer, Elem: &CType{Kind: TypeVoid}, Size: 8}
+	got := mergeCallParams(
+		[]*Local{{Name: "p0", Type: u64}},
+		[]*Local{{Name: "p0", Type: u64}, {Name: "p1", Type: ptr}},
+	)
+	if len(got) != 2 {
+		t.Fatalf("merged parameter count = %d, want 2", len(got))
+	}
+	if CTypeName(got[1].Type) != "void *" {
+		t.Fatalf("second parameter type = %q, want void *", CTypeName(got[1].Type))
+	}
+	conflict := mergeCallParams(
+		[]*Local{{Name: "p0", Type: ptr}},
+		[]*Local{{Name: "p0", Type: u64}},
+	)
+	if CTypeName(conflict[0].Type) != "uint64_t" {
+		t.Fatalf("conflicting parameter type = %q, want uint64_t", CTypeName(conflict[0].Type))
+	}
+}
