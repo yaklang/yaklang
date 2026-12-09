@@ -166,6 +166,7 @@ func newCLIApp(env *commandEnv) *cli.App {
 				cli.BoolFlag{Name: "fast", Usage: "Skip whole-program inter-procedural pre-pass for faster streaming"},
 				cli.BoolFlag{Name: "callees", Usage: "Append direct callees of --func to the program"},
 				cli.BoolFlag{Name: "callers", Usage: "Append direct callers of --func to the program"},
+				cli.StringFlag{Name: "data", Value: "auto", Usage: "Source data: auto (external above 64 KiB of initializer bytes), inline or external"},
 				cli.BoolFlag{Name: "code-only", Usage: "Source: replace every data initializer with a one-line note"},
 				cli.BoolFlag{Name: "class-scope", Usage: "Append every method of --func's C++ class and of its base classes"},
 				cli.IntFlag{Name: "class-scope-limit", Usage: "Bound the number of class-scope methods"},
@@ -689,6 +690,15 @@ func (e *commandEnv) lift(c *cli.Context) error {
 	options, err := liftOptions(c, mode)
 	if err != nil {
 		return err
+	}
+	switch c.String("data") {
+	case "auto":
+	case "inline":
+		options = append(options, reify.WithInlineData())
+	case "external":
+		options = append(options, reify.WithExternalData())
+	default:
+		return cli.NewExitError("--data must be auto, inline or external", 2)
 	}
 	// The source renderer and aggregate recovery need the whole program, and
 	// callee expansion happens after the full LowIR parse, so none can stream.

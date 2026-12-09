@@ -951,6 +951,17 @@ func TestCLIDynamicReachability(t *testing.T) {
 	require.NotContains(t, out, "\"name\": \"printf\"", "printf is filtered out")
 }
 
+func TestCLILiftSourceDataMode(t *testing.T) {
+	bin := buildCallsFixture(t)
+	for _, tc := range []struct{ mode, decl string }{{"auto", "static"}, {"inline", "static"}, {"external", "extern"}} {
+		code, out, errOut := runCLI("lift", "--raw", "--mode", "source", "--func", "main", "--data", tc.mode, bin)
+		require.Equal(t, 0, code, errOut)
+		require.Contains(t, out, tc.decl+" uint8_t __reify_data_")
+	}
+	code, _, _ := runCLI("lift", "--mode", "source", "--data", "invalid", bin)
+	require.Equal(t, 2, code)
+}
+
 func TestCLILiftCodeOnly(t *testing.T) {
 	bin := buildCallsFixture(t)
 	code, out, errOut := runCLI("lift", "--raw", "--mode", "source", "--func", "main", "--code-only", bin)

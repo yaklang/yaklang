@@ -17,14 +17,7 @@ func Render(ctx context.Context, program *ssa.Program, artifact *core.Artifact, 
 }
 
 // RenderOptions controls optional source rendering behaviour.
-type RenderOptions struct {
-	// ExternalData writes data sections as extern declarations and returns
-	// their bytes so the caller can save them beside the source.
-	ExternalData bool
-	// CodeOnly replaces every data initializer with a one-line note so the
-	// rendered source stays code.
-	CodeOnly bool
-}
+type RenderOptions = csource.RenderOptions
 
 // RenderResult is one source render with the data blobs it externalized and
 // the places the renderer could not resolve exactly. Partial is true when a
@@ -40,7 +33,7 @@ type RenderResult struct {
 // RenderDetailed is RenderWithOptions with the diagnostics and the partial
 // flag kept.
 func RenderDetailed(ctx context.Context, program *ssa.Program, artifact *core.Artifact, machine *ssamachine.Machine, options RenderOptions) (*RenderResult, error) {
-	rendered, err := csource.RenderSSAWithOptions(ctx, program, artifact, machine, csource.RenderOptions{ExternalData: options.ExternalData, CodeOnly: options.CodeOnly})
+	rendered, err := csource.RenderSSAWithOptions(ctx, program, artifact, machine, options)
 	if err != nil {
 		return nil, err
 	}
