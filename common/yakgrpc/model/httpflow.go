@@ -176,60 +176,6 @@ func toHTTPFlowGRPCModel(f *schema.HTTPFlow, full bool) (*ypb.HTTPFlow, error) {
 	return buildHTTPFlowGRPCModel(f, full, true, false, false)
 }
 
-var httpFlowShortEscapes = [256]byte{
-	'"': '"', '\\': '\\', 'a': '\a', 'b': '\b', 'f': '\f',
-	'n': '\n', 'r': '\r', 't': '\t', 'v': '\v',
-}
-
-// Decode the double-quoted TEXT used by HTTPFlow into the owned protobuf
-// buffer. Copy long literal spans together and use strconv for dense escapes
-// and legacy quoting forms.
-func decodeHTTPFlowPacket(quoted string) ([]byte, error) {
-	if len(quoted) < 2 || quoted[0] != '"' || quoted[len(quoted)-1] != '"' ||
-		strings.Count(quoted, "\\") > len(quoted)/5 || !utf8.ValidString(quoted) {
-		decoded, err := strconv.Unquote(quoted)
-		return []byte(decoded), err
-	}
-	text := quoted[1 : len(quoted)-1]
-	if strings.IndexByte(text, '\n') >= 0 {
-		return nil, strconv.ErrSyntax
-	}
-	packet := make([]byte, 0, len(text))
-	for {
-		literal, _, escaped := strings.Cut(text, "\\")
-		if strings.IndexByte(literal, '"') >= 0 {
-			return nil, strconv.ErrSyntax
-		}
-		packet = append(packet, literal...)
-		if !escaped {
-			break
-		}
-		text = text[len(literal):]
-		if len(text) > 1 {
-			if value := httpFlowShortEscapes[text[1]]; value != 0 {
-				packet = append(packet, value)
-				text = text[2:]
-				continue
-			}
-		}
-		value, multibyte, tail, err := strconv.UnquoteChar(text, '"')
-		if err != nil {
-			return nil, err
-		}
-		if multibyte {
-			packet = utf8.AppendRune(packet, value)
-		} else {
-			packet = append(packet, byte(value))
-		}
-		text = tail
-	}
-	// An unusually long escape can still leave excess capacity in the buffer.
-	if len(packet) < cap(packet)/2 {
-		return bytes.Clone(packet), nil
-	}
-	return packet, nil
-}
-
 func buildHTTPFlowGRPCModel(f *schema.HTTPFlow, full, useCache, excludeRequestRaw, excludeResponseRaw bool) (*ypb.HTTPFlow, error) {
 	if useCache {
 		if flow := getCacheHTTPFlowGRPCModel(f, full); flow != nil {
@@ -294,20 +240,23 @@ func buildHTTPFlowGRPCModel(f *schema.HTTPFlow, full, useCache, excludeRequestRa
 		flow.MultipartFiles = mpFiles
 	}
 	// 设置 title
-	unquotedResponse, unquotedRequest := []byte{}, []byte{}
-	var err error
+	var (
+		unquotedResponse string
+		unquotedRequest  string
+		err              error
+	)
 	if f.Response != "" {
-		unquotedResponse, err = decodeHTTPFlowPacket(f.Response)
+		unquotedResponse, err = strconv.Unquote(f.Response)
 		if err != nil {
 			log.Errorf("unquoted response failed: %s", err)
 			fmt.Println(f.Response)
-			unquotedResponse = []byte(f.Response)
+			unquotedResponse = f.Response
 		}
 	}
 	if f.HtmlTitle.Valid {
 		flow.HtmlTitle = utf8safe(f.HtmlTitle.String)
 	} else {
-		flow.HtmlTitle = utf8safe(schema.ExtractHTTPFlowHTMLTitleBytes(unquotedResponse))
+		flow.HtmlTitle = utf8safe(schema.ExtractHTTPFlowHTMLTitle(unquotedResponse))
 	}
 
 	if f.UpdatedAt.IsZero() {
@@ -328,16 +277,16 @@ func buildHTTPFlowGRPCModel(f *schema.HTTPFlow, full, useCache, excludeRequestRa
 	flow.BodySizeVerbose = utf8safe(utils.ByteSize(uint64(flow.BodyLength)))
 
 	if f.Request != "" {
-		unquotedRequest, err = decodeHTTPFlowPacket(f.Request)
+		unquotedRequest, err = strconv.Unquote(f.Request)
 		if err != nil {
-			unquotedRequest = []byte(f.Request)
+			unquotedRequest = f.Request
 			log.Errorf("unquoted request failed: %s\n%s", err, f.Request)
 		}
 	}
 
 	// 只有在 RequestLength 为 0 且能获取到 request 内容时才重新计算
 	// 如果只选择了 request_length 字段而没有选择 request 字段，应该使用数据库中的值
-	if flow.RequestLength == 0 && len(unquotedRequest) > 0 {
+	if flow.RequestLength == 0 && unquotedRequest != "" {
 		flow.RequestLength = int64(len(unquotedRequest))
 	}
 	// RequestSizeVerbose 使用 RequestLength 计算，与 BodySizeVerbose 风格统一
@@ -346,29 +295,31 @@ func buildHTTPFlowGRPCModel(f *schema.HTTPFlow, full, useCache, excludeRequestRa
 	requireRequest := !excludeRequestRaw && (full || (!f.IsRequestOversize && !f.IsTooLargeRequest))
 	requireResponse := !excludeResponseRaw && (full || !f.IsResponseOversize)
 	inlineMax := consts.GetHTTPFlowListInlineMaxContentLength()
-	inlineRequest := excludeRequestRaw && len(unquotedRequest) > 0 && uint64(len(unquotedRequest)) <= inlineMax
-	inlineResponse := excludeResponseRaw && len(unquotedResponse) > 0 && uint64(len(unquotedResponse)) <= inlineMax
+	inlineRequest := excludeRequestRaw && inlineMax > 0 && unquotedRequest != "" && uint64(len(unquotedRequest)) <= inlineMax
+	inlineResponse := excludeResponseRaw && inlineMax > 0 && unquotedResponse != "" && uint64(len(unquotedResponse)) <= inlineMax
 	isStandardRequest := !flow.NoFixContentLength
 
+	haveRequest := lo.IsNotEmpty(unquotedRequest)
 	var requestBody []byte
 	if requireRequest {
 		// return request:
 		// 1. request is not required (!full)
 		// 2. not a large request
 		// 3. request is not oversize
-		flow.Request = unquotedRequest
-		if isStandardRequest && len(flow.Request) > 0 {
+		flow.Request = []byte(unquotedRequest)
+		if isStandardRequest && haveRequest {
 			// unfix request:
 			var requestURI string
-			_, requestBody = lowhttp.SplitHTTPHeadersAndBodyFromPacketViewEx(flow.Request, func(method string, requestUri string, proto string) error {
+			_, requestBody = lowhttp.SplitHTTPPacket(flow.Request, func(method string, requestUri string, proto string) error {
 				requestURI = requestUri
 				return nil
-			}, func(line string) {
+			}, nil, func(line string) string {
 				k, v := lowhttp.SplitHTTPHeader(line)
 				flow.RequestHeader = append(flow.RequestHeader, &ypb.HTTPHeader{
 					Header: utf8safe(utils.ParseStringToVisible(k)),
 					Value:  utf8safe(utils.ParseStringToVisible(v)),
 				})
+				return line
 			})
 			if flow.Path == "" {
 				flow.Path = utf8safe(requestURI)
@@ -424,29 +375,31 @@ func buildHTTPFlowGRPCModel(f *schema.HTTPFlow, full, useCache, excludeRequestRa
 			}
 		}
 	} else if inlineRequest {
-		flow.Request = unquotedRequest
+		flow.Request = []byte(unquotedRequest)
 	}
 
+	haveResponse := lo.IsNotEmpty(unquotedResponse)
 	var responseBody []byte
 	if requireResponse {
-		flow.Response = unquotedResponse
+		flow.Response = []byte(unquotedResponse)
 		flow.DisableRenderStyles = len(flow.Response) > 2*1000*1000
-		if isStandardRequest && len(flow.Response) > 0 {
-			_, responseBody = lowhttp.SplitHTTPHeadersAndBodyFromPacketView(flow.Response, func(line string) {
+		if isStandardRequest && haveResponse {
+			_, responseBody = lowhttp.SplitHTTPPacket(flow.Response, nil, nil, func(line string) string {
 				k, v := lowhttp.SplitHTTPHeader(line)
 				flow.ResponseHeader = append(flow.ResponseHeader, &ypb.HTTPHeader{
 					Header: utf8safe(utils.ParseStringToVisible(k)),
 					Value:  utf8safe(utils.ParseStringToVisible(v)),
 				})
+				return line
 			})
 		}
 	} else if inlineResponse {
-		flow.Response = unquotedResponse
+		flow.Response = []byte(unquotedResponse)
 	}
 
 	// 这里用来标记一下，UTF8 支持情况，要根据情况提供给用户合理 body 建议处理方案
 	if requireRequest {
-		flow.InvalidForUTF8Request = !utf8.Valid(unquotedRequest)
+		flow.InvalidForUTF8Request = !utf8.ValidString(unquotedRequest)
 		if flow.InvalidForUTF8Request {
 			flow.RawRequestBodyBase64 = codec.EncodeBase64(requestBody)
 			// 这里需要修复请求，这是为了解决Content-Type与body中boundary不一致的问题
@@ -460,7 +413,7 @@ func buildHTTPFlowGRPCModel(f *schema.HTTPFlow, full, useCache, excludeRequestRa
 	}
 
 	if requireResponse {
-		flow.InvalidForUTF8Response = !utf8.Valid(unquotedResponse)
+		flow.InvalidForUTF8Response = !utf8.ValidString(unquotedResponse)
 		if flow.InvalidForUTF8Response {
 			flow.RawResponseBodyBase64 = codec.EncodeBase64(responseBody)
 		}
