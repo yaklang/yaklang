@@ -239,6 +239,12 @@ func Scan(ctx context.Context, artifact *core.Artifact, options Options) (*Resul
 		return true
 	}
 
+	// An empty target list keeps the old "report every reference" behavior;
+	// only a real target query enables the scanner-side filter.
+	var targetFilter map[uint64]bool
+	if len(targets) > 0 {
+		targetFilter = targets
+	}
 	var totalExec uint64
 	for _, region := range artifact.Hints.ExecSections {
 		totalExec += region.Size
@@ -287,6 +293,7 @@ regionLoop:
 				Target:  artifact.Target,
 				Address: window.Address,
 				Reader:  reader,
+				Targets: targetFilter,
 				Progress: func(done, total uint64) {
 					emit("exec", before+done, totalExec, len(result.Refs), false)
 				},
