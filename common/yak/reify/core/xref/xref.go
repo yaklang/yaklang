@@ -86,7 +86,17 @@ type Result struct {
 	Refs        []Ref                   `json:"refs"`
 	Boundaries  []core.FunctionBoundary `json:"-"`
 	Diagnostics []core.Diagnostic       `json:"diagnostics,omitempty"`
+	Truncated   bool                    `json:"truncated,omitempty"`
 	Stats       Stats                   `json:"stats"`
+}
+
+// AddressRange restricts the executable scan to [Start, End). Name attributes
+// every hit inside the range to that function, so a caller that already knows
+// the function boundaries does not have to run the boundary pass.
+type AddressRange struct {
+	Start uint64
+	End   uint64
+	Name  string
 }
 
 // Options controls Scan.
@@ -118,6 +128,12 @@ type Options struct {
 	Progress func(Progress)
 	// ProgressInterval defaults to 2 seconds.
 	ProgressInterval time.Duration
+	// Ranges limits the executable scan to these address windows. An empty
+	// list scans every executable section.
+	Ranges []AddressRange
+	// MaxScanBytes caps the executable bytes decoded per run. Zero means no
+	// cap. Reaching the cap sets Result.Truncated.
+	MaxScanBytes uint64
 }
 
 // Scan finds direct references to the requested addresses.
@@ -223,6 +239,7 @@ func Scan(ctx context.Context, artifact *core.Artifact, options Options) (*Resul
 	if options.SkipInstructions {
 		totalExec = 0
 	}
+regionLoop:
 	for _, region := range artifact.Hints.ExecSections {
 		if options.SkipInstructions {
 			break
@@ -233,62 +250,84 @@ func Scan(ctx context.Context, artifact *core.Artifact, options Options) (*Resul
 		if region.Size == 0 {
 			continue
 		}
-		reader, err := artifact.RegionReader(region)
-		if err != nil {
-			result.Diagnostics = append(result.Diagnostics, core.Diagnostic{
-				Code:    "xref-region",
-				Message: fmt.Sprintf("cannot read executable region 0x%x: %v", region.Address, err),
-			})
-			continue
-		}
-		result.Stats.ScannedSections++
-		result.Stats.ScannedBytes += region.Size
-		before := scannedExec
-		refs, err := scanRegionSafely(ctx, scanner, core.XrefRequest{
-			Target:  artifact.Target,
-			Address: region.Address,
-			Reader:  reader,
-			Progress: func(done, total uint64) {
-				emit("exec", before+done, totalExec, len(result.Refs), false)
-			},
-		})
-		scannedExec += region.Size
-		emit("exec", scannedExec, totalExec, len(result.Refs), false)
-		if err != nil {
-			result.Diagnostics = append(result.Diagnostics, core.Diagnostic{
-				Code:    "xref-scan",
-				Message: fmt.Sprintf("region 0x%x: %v", region.Address, err),
-			})
-			continue
-		}
-		for _, ref := range refs {
-			entry := Ref{
-				From:        ref.From,
-				To:          ref.To,
-				Kind:        ref.Kind,
-				RefType:     refTypeFor(ref.Kind),
-				Instruction: ref.Instruction,
-				Bytes:       hex.EncodeToString(ref.Raw),
-				Size:        ref.Size,
-				Confidence:  confidenceFor(ref.Kind),
+		for _, window := range scanWindows(region, options.Ranges) {
+			if result.Truncated {
+				break regionLoop
 			}
-			if boundary, ok := boundaryAt(boundaries, ref.From); ok {
-				entry.FuncAddress = boundary.Address
-				entry.FuncName = boundary.Name
-				entry.BoundarySource = boundary.Source
-				if demangled, ok := sym.DemangledName(entry.FuncName); ok {
-					entry.FuncName = demangled
+			if options.MaxScanBytes > 0 {
+				if result.Stats.ScannedBytes >= options.MaxScanBytes {
+					result.Truncated = true
+					break regionLoop
+				}
+				if window.Size > options.MaxScanBytes-result.Stats.ScannedBytes {
+					window.Size = options.MaxScanBytes - result.Stats.ScannedBytes
+					result.Truncated = true
+				}
+			}
+			reader, err := artifact.RegionReader(window)
+			if err != nil {
+				result.Diagnostics = append(result.Diagnostics, core.Diagnostic{
+					Code:    "xref-region",
+					Message: fmt.Sprintf("cannot read executable region 0x%x: %v", window.Address, err),
+				})
+				continue
+			}
+			result.Stats.ScannedSections++
+			result.Stats.ScannedBytes += window.Size
+			before := scannedExec
+			refs, err := scanRegionSafely(ctx, scanner, core.XrefRequest{
+				Target:  artifact.Target,
+				Address: window.Address,
+				Reader:  reader,
+				Progress: func(done, total uint64) {
+					emit("exec", before+done, totalExec, len(result.Refs), false)
+				},
+			})
+			scannedExec += window.Size
+			emit("exec", scannedExec, totalExec, len(result.Refs), false)
+			if err != nil {
+				result.Diagnostics = append(result.Diagnostics, core.Diagnostic{
+					Code:    "xref-scan",
+					Message: fmt.Sprintf("region 0x%x: %v", window.Address, err),
+				})
+				continue
+			}
+			for _, ref := range refs {
+				entry := Ref{
+					From:        ref.From,
+					To:          ref.To,
+					Kind:        ref.Kind,
+					RefType:     refTypeFor(ref.Kind),
+					Instruction: ref.Instruction,
+					Bytes:       hex.EncodeToString(ref.Raw),
+					Size:        ref.Size,
+					Confidence:  confidenceFor(ref.Kind),
+				}
+				if boundary, ok := boundaryAt(boundaries, ref.From); ok {
+					entry.FuncAddress = boundary.Address
+					entry.FuncName = boundary.Name
+					entry.BoundarySource = boundary.Source
+					if demangled, ok := sym.DemangledName(entry.FuncName); ok {
+						entry.FuncName = demangled
+					}
+					if entry.FuncName == "" {
+						entry.FuncName = fmt.Sprintf("sub_0x%x", boundary.Address)
+					}
 				}
 				if entry.FuncName == "" {
-					entry.FuncName = fmt.Sprintf("sub_0x%x", boundary.Address)
+					if window, ok := rangeAt(options.Ranges, ref.From); ok {
+						entry.FuncAddress = window.Start
+						entry.FuncName = window.Name
+						entry.BoundarySource = core.BoundarySymbol
+					}
+				}
+				if !add(entry) {
+					break
 				}
 			}
-			if !add(entry) {
-				break
+			if len(result.Refs) >= maxRefs {
+				break regionLoop
 			}
-		}
-		if len(result.Refs) >= maxRefs {
-			break
 		}
 	}
 
@@ -301,6 +340,11 @@ func Scan(ctx context.Context, artifact *core.Artifact, options Options) (*Resul
 			}
 			if relocation.Value == 0 || !targets[relocation.Value] {
 				continue
+			}
+			if len(options.Ranges) > 0 {
+				if _, ok := rangeAt(options.Ranges, relocation.Address); !ok {
+					continue
+				}
 			}
 			entry := Ref{
 				From:        relocation.Address,
@@ -558,4 +602,42 @@ func boundaryAt(boundaries []core.FunctionBoundary, address uint64) (core.Functi
 		return boundary, true
 	}
 	return core.FunctionBoundary{}, false
+}
+
+// scanWindows intersects one executable region with the requested ranges. An
+// empty range list keeps the whole region.
+func scanWindows(region core.Region, ranges []AddressRange) []core.Region {
+	if len(ranges) == 0 {
+		return []core.Region{region}
+	}
+	windows := make([]core.Region, 0, len(ranges))
+	regionEnd := region.Address + region.Size
+	for _, item := range ranges {
+		start := item.Start
+		if start < region.Address {
+			start = region.Address
+		}
+		end := item.End
+		if end > regionEnd {
+			end = regionEnd
+		}
+		if start >= end {
+			continue
+		}
+		windows = append(windows, core.Region{
+			Address: start,
+			Offset:  region.Offset + (start - region.Address),
+			Size:    end - start,
+		})
+	}
+	return windows
+}
+
+func rangeAt(ranges []AddressRange, address uint64) (AddressRange, bool) {
+	for _, item := range ranges {
+		if address >= item.Start && address < item.End {
+			return item, true
+		}
+	}
+	return AddressRange{}, false
 }

@@ -146,3 +146,38 @@ func TestScanReportsProgress(t *testing.T) {
 	require.Contains(t, phases, "exec")
 	require.Equal(t, "done", phases[len(phases)-1])
 }
+
+func TestScanRangesAndByteBudget(t *testing.T) {
+	code := make([]byte, 0x300)
+	reader, err := core.NewByteReader("fixture", bytesReaderAt(code), int64(len(code)))
+	require.NoError(t, err)
+	parser := fakeParser{refs: []core.Xref{
+		{From: 0x1010, To: 0x2000, Kind: core.XrefRIPRead},
+		{From: 0x1110, To: 0x2000, Kind: core.XrefRIPRead},
+		{From: 0x1210, To: 0x2000, Kind: core.XrefRIPRead},
+	}}
+	artifact := &core.Artifact{
+		Target: core.Target{Architecture: core.ArchAMD64, Bits: 64, ByteOrder: core.LittleEndian},
+		Hints:  &core.BoundaryHints{ExecSections: []core.Region{{Address: 0x1000, Offset: 0, Size: 0x300}}},
+		Reader: reader,
+		Parser: parser,
+	}
+	result, err := Scan(context.Background(), artifact, Options{
+		Targets:      []uint64{0x2000},
+		Ranges:       []AddressRange{{Start: 0x1100, End: 0x1200, Name: "second"}},
+		MaxScanBytes: 0x80,
+	})
+	require.NoError(t, err)
+	require.True(t, result.Truncated)
+	require.Equal(t, uint64(0x80), result.Stats.ScannedBytes)
+	require.Equal(t, 1, result.Stats.ScannedSections)
+	byFrom := map[uint64]Ref{}
+	for _, ref := range result.Refs {
+		byFrom[ref.From] = ref
+	}
+	require.Equal(t, "second", byFrom[0x1110].FuncName)
+	require.Equal(t, uint64(0x1100), byFrom[0x1110].FuncAddress)
+	require.Equal(t, core.BoundarySymbol, byFrom[0x1110].BoundarySource)
+	require.Empty(t, byFrom[0x1010].FuncName)
+	require.Empty(t, byFrom[0x1210].FuncName)
+}
