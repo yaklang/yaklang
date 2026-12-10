@@ -23,55 +23,14 @@ const (
 	paramTimestamp  = "timestamp"
 )
 
-// chainGenerator renders one chain after Generate has resolved and
-// validated its parameters.
-type chainGenerator func(req *gadget.Request, when time.Time) ([]byte, error)
-
+// gadgetEntry ties the public chain metadata to the opaque plan that renders
+// it. Both the metadata and the plan live in the XOR-encoded static archive;
+// no chain-shape knowledge remains in Go.
 type gadgetEntry struct {
-	spec gadget.ChainSpec
-	gen  chainGenerator
-}
-
-func genFuncParam(fn func(function, parameter string) []byte) chainGenerator {
-	return func(req *gadget.Request, _ time.Time) ([]byte, error) {
-		return fn(req.Func, req.Param), nil
-	}
-}
-
-func genCommand(fn func(command string) []byte) chainGenerator {
-	return func(req *gadget.Request, _ time.Time) ([]byte, error) {
-		return fn(req.Cmd), nil
-	}
-}
-
-func genCode(fn func(code string) []byte) chainGenerator {
-	return func(req *gadget.Request, _ time.Time) ([]byte, error) {
-		return fn(req.Code), nil
-	}
-}
-
-func genRemotePath(fn func(remotePath string) []byte) chainGenerator {
-	return func(req *gadget.Request, _ time.Time) ([]byte, error) {
-		return fn(req.RemotePath), nil
-	}
-}
-
-func genNoParams(fn func() []byte) chainGenerator {
-	return func(_ *gadget.Request, _ time.Time) ([]byte, error) {
-		return fn(), nil
-	}
-}
-
-func genFuncParamTime(fn func(function, parameter string, when time.Time) []byte) chainGenerator {
-	return func(req *gadget.Request, when time.Time) ([]byte, error) {
-		return fn(req.Func, req.Param, when), nil
-	}
-}
-
-func genFW1(fn func(remotePath, data string, when time.Time) []byte) chainGenerator {
-	return func(req *gadget.Request, when time.Time) ([]byte, error) {
-		return fn(req.RemotePath, string(req.Data), when), nil
-	}
+	spec     gadget.ChainSpec
+	planID   string
+	plan     *planNode
+	goParams []string
 }
 
 type chainParamMetadata struct {
@@ -83,12 +42,13 @@ type chainParamMetadata struct {
 }
 
 type chainMetadata struct {
-	Name      string               `json:"name"`
-	Generator int                  `json:"generator"`
-	Aliases   []string             `json:"aliases"`
-	Family    string               `json:"family"`
-	Desc      string               `json:"desc"`
-	Params    []chainParamMetadata `json:"params"`
+	Name     string               `json:"name"`
+	Plan     string               `json:"plan"`
+	Aliases  []string             `json:"aliases"`
+	Family   string               `json:"family"`
+	Desc     string               `json:"desc"`
+	Params   []chainParamMetadata `json:"params"`
+	GoParams []string             `json:"go_params"`
 }
 
 var (
@@ -108,82 +68,27 @@ func loadChainMetadata() []chainMetadata {
 	return chainMetadataCache
 }
 
-// chainGenerators maps each public chain name to its renderer. Names,
-// aliases and parameter metadata live in static/chains.json; only the
-// code pointer stays in Go.
-// chainGenerators is indexed by the generator ID stored in static/chains.json.
-// Chain names, aliases and parameter metadata live in the XOR-encoded archive;
-// no public chain-name literal is compiled into Go.
-var chainGenerators = []chainGenerator{
-	genFuncParam(LaravelRCE1),
-	genFuncParam(LaravelRCE2),
-	genFuncParam(LaravelRCE3),
-	genFuncParam(LaravelRCE4),
-	genCode(LaravelRCE5),
-	genCode(LaravelRCE6),
-	genFuncParam(LaravelRCE7),
-	genFuncParam(LaravelRCE8),
-	genFuncParam(LaravelRCE9),
-	genFuncParam(LaravelRCE10),
-	genFuncParam(LaravelRCE11),
-	genFuncParam(LaravelRCE12),
-	genFuncParam(LaravelRCE13),
-	genFuncParam(LaravelRCE14),
-	genFuncParam(LaravelRCE15),
-	genFuncParam(LaravelRCE16),
-	genFuncParam(LaravelRCE17),
-	genCode(LaravelRCE18),
-	genCommand(LaravelRCE19),
-	genFuncParam(LaravelRCE20),
-	genFuncParam(LaravelRCE21),
-	genFuncParam(LaravelRCE22),
-	genCommand(SymfonyRCE1),
-	genCode(SymfonyRCE2),
-	genCode(SymfonyRCE3),
-	genFuncParam(SymfonyRCE4),
-	genFuncParam(SymfonyRCE5),
-	genCommand(SymfonyRCE6),
-	genFuncParam(SymfonyRCE7),
-	genFuncParam(SymfonyRCE8),
-	genFuncParam(SymfonyRCE9),
-	genFuncParam(SymfonyRCE10),
-	genFuncParam(SymfonyRCE11),
-	genFuncParam(SymfonyRCE12),
-	genFuncParam(SymfonyRCE13),
-	genFuncParamTime(SymfonyRCE14),
-	genFuncParam(SymfonyRCE15),
-	genFuncParam(SymfonyRCE16),
-	genFuncParam(MonologRCE1),
-	genFuncParam(MonologRCE2),
-	genFuncParam(MonologRCE3),
-	genCommand(MonologRCE4),
-	genFuncParam(MonologRCE5),
-	genFuncParam(MonologRCE6),
-	genFuncParam(MonologRCE7),
-	genFuncParam(MonologRCE8),
-	genFuncParam(MonologRCE9),
-	genFW1(MonologFW1),
-	genFuncParam(WordPressRCE1),
-	genFuncParam(WordPressRCE2),
-	genRemotePath(Magento2FD1),
-	genRemotePath(Magento2FD2),
-	genCode(DoctrineRCE1),
-	genFuncParam(DoctrineRCE2),
-	genFuncParam(GuzzleRCE1),
-	genNoParams(GuzzleINFO1),
-}
-
-// registryAll returns the authoritative list of every chain exposed by
-// the PHP provider. Registration order follows static/chains.json, which
-// mirrors the upstream phpggc family layout.
+// registryAll returns the authoritative list of every chain exposed by the
+// PHP provider. Registration order follows static/chains.json, which mirrors
+// the upstream phpggc family layout. Each chain resolves to an opaque plan ID
+// and then to the plan tree stored in static/plans.json.
 func registryAll() []*gadgetEntry {
 	metas := loadChainMetadata()
+	plans := loadPlans()
 	entries := make([]*gadgetEntry, 0, len(metas))
+	seenPlans := make(map[string]string, len(metas))
 	for _, meta := range metas {
-		if meta.Generator < 0 || meta.Generator >= len(chainGenerators) {
-			panic(fmt.Sprintf("php chain %q has invalid generator id %d", meta.Name, meta.Generator))
+		if meta.Plan == "" {
+			panic(fmt.Sprintf("php chain %q has no plan id", meta.Name))
 		}
-		gen := chainGenerators[meta.Generator]
+		root, ok := plans[meta.Plan]
+		if !ok {
+			panic(fmt.Sprintf("php chain %q references missing plan %q", meta.Name, meta.Plan))
+		}
+		if other, dup := seenPlans[meta.Plan]; dup {
+			panic(fmt.Sprintf("php chains %q and %q share plan %q", other, meta.Name, meta.Plan))
+		}
+		seenPlans[meta.Plan] = meta.Name
 		params := make([]gadget.ParamSpec, 0, len(meta.Params))
 		for _, p := range meta.Params {
 			params = append(params, gadget.ParamSpec{
@@ -202,7 +107,9 @@ func registryAll() []*gadgetEntry {
 				Desc:    meta.Desc,
 				Params:  params,
 			},
-			gen: gen,
+			planID:   meta.Plan,
+			plan:     root,
+			goParams: append([]string(nil), meta.GoParams...),
 		})
 	}
 	return entries
@@ -267,7 +174,7 @@ func (p *provider) Get(name string) (gadget.ChainSpec, bool) {
 
 // Generate resolves name (canonical or alias), fills any omitted named
 // fields from req.Args in Param declaration order, validates required
-// parameters and renders the chain.
+// parameters and executes the chain's declarative plan.
 func (p *provider) Generate(name string, req *gadget.Request) ([]byte, error) {
 	e, ok := p.byName[gadget.NormalizeName(name)]
 	if !ok {
@@ -293,7 +200,11 @@ func (p *provider) Generate(name string, req *gadget.Request) ([]byte, error) {
 	if filled.Timestamp != 0 {
 		when = time.Unix(filled.Timestamp, 0)
 	}
-	return e.gen(&filled, when)
+	data, err := executePlan(e.plan, &filled, when)
+	if err != nil {
+		return nil, fmt.Errorf("php: chain %s: %w", e.spec.Name, err)
+	}
+	return data, nil
 }
 
 // fillFromArgs maps positional arguments onto the chain's declared

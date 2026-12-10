@@ -1,6 +1,7 @@
 [
   {
     "name": "LaravelRCE1",
+    "plan": "pl-0001",
     "aliases": [
       "Laravel/RCE1"
     ],
@@ -20,10 +21,14 @@
         "required": true
       }
     ],
-    "generator": 0
+    "go_params": [
+      "function",
+      "parameter"
+    ]
   },
   {
     "name": "LaravelRCE2",
+    "plan": "pl-0002",
     "aliases": [
       "Laravel/RCE2"
     ],
@@ -43,10 +48,14 @@
         "required": true
       }
     ],
-    "generator": 1
+    "go_params": [
+      "function",
+      "parameter"
+    ]
   },
   {
     "name": "LaravelRCE3",
+    "plan": "pl-0003",
     "aliases": [
       "Laravel/RCE3"
     ],
@@ -66,10 +75,14 @@
         "required": true
       }
     ],
-    "generator": 2
+    "go_params": [
+      "function",
+      "parameter"
+    ]
   },
   {
     "name": "LaravelRCE4",
+    "plan": "pl-0004",
     "aliases": [
       "Laravel/RCE4"
     ],
@@ -89,10 +102,14 @@
         "required": true
       }
     ],
-    "generator": 3
+    "go_params": [
+      "function",
+      "parameter"
+    ]
   },
   {
     "name": "LaravelRCE5",
+    "plan": "pl-0005",
     "aliases": [
       "Laravel/RCE5"
     ],
@@ -106,10 +123,13 @@
         "required": true
       }
     ],
-    "generator": 4
+    "go_params": [
+      "code"
+    ]
   },
   {
     "name": "LaravelRCE6",
+    "plan": "pl-0006",
     "aliases": [
       "Laravel/RCE6"
     ],
@@ -123,10 +143,13 @@
         "required": true
       }
     ],
-    "generator": 5
+    "go_params": [
+      "code"
+    ]
   },
   {
     "name": "LaravelRCE7",
+    "plan": "pl-0007",
     "aliases": [
       "Laravel/RCE7"
     ],
@@ -146,10 +169,14 @@
         "required": true
       }
     ],
-    "generator": 6
+    "go_params": [
+      "function",
+      "parameter"
+    ]
   },
   {
     "name": "LaravelRCE8",
+    "plan": "pl-0008",
     "aliases": [
       "Laravel/RCE8"
     ],
@@ -169,10 +196,14 @@
         "required": true
       }
     ],
-    "generator": 7
+    "go_params": [
+      "function",
+      "parameter"
+    ]
   },
   {
     "name": "LaravelRCE9",
+    "plan": "pl-0009",
     "aliases": [
       "Laravel/RCE9"
     ],
@@ -192,10 +223,14 @@
         "required": true
       }
     ],
-    "generator": 8
+    "go_params": [
+      "function",
+      "parameter"
+    ]
   },
   {
     "name": "LaravelRCE10",
+    "plan": "pl-0010",
     "aliases": [
       "Laravel/RCE10"
     ],
@@ -215,10 +250,14 @@
         "required": true
       }
     ],
-    "generator": 9
+    "go_params": [
+      "function",
+      "parameter"
+    ]
   },
   {
     "name": "LaravelRCE11",
+    "plan": "pl-0011",
     "aliases": [
       "Laravel/RCE11"
     ],
@@ -238,10 +277,14 @@
         "required": true
       }
     ],
-    "generator": 10
+    "go_params": [
+      "function",
+      "parameter"
+    ]
   },
   {
     "name": "LaravelRCE12",
+    "plan": "pl-0012",
     "aliases": [
       "Laravel/RCE12"
     ],
@@ -261,10 +304,14 @@
         "required": true
       }
     ],
-    "generator": 11
+    "go_params": [
+      "function",
+      "parameter"
+    ]
   },
   {
     "name": "LaravelRCE13",
+    "plan": "pl-0013",
     "aliases": [
       "Laravel/RCE13"
     ],
@@ -284,10 +331,14 @@
         "required": true
       }
     ],
-    "generator": 12
+    "go_params": [
+      "function",
+      "parameter"
+    ]
   },
   {
     "name": "LaravelRCE14",
+    "plan": "pl-0014",
     "aliases": [
       "Laravel/RCE14"
     ],
@@ -307,10 +358,14 @@
         "required": true
       }
     ],
-    "generator": 13
+    "go_params": [
+      "function",
+      "parameter"
+    ]
   },
   {
     "name": "LaravelRCE15",
+    "plan": "pl-0015",
     "aliases": [
       "Laravel/RCE15"
     ],
@@ -330,10 +385,14 @@
         "required": true
       }
     ],
-    "generator": 14
+    "go_params": [
+      "function",
+      "parameter"
+    ]
   },
   {
     "name": "LaravelRCE16",
+    "plan": "pl-0016",
     "aliases": [
       "Laravel/RCE16"
     ],
@@ -353,10 +412,14 @@
         "required": true
       }
     ],
-    "generator": 15
+    "go_params": [
+      "function",
+      "parameter"
+    ]
   },
   {
     "name": "LaravelRCE17",
+    "plan": "pl-0017",
     "aliases": [
       "Laravel/RCE17"
     ],
@@ -376,10 +439,14 @@
         "required": true
       }
     ],
-    "generator": 16
+    "go_params": [
+      "function",
+      "parameter"
+    ]
   },
   {
     "name": "LaravelRCE18",
+    "plan": "pl-0018",
     "aliases": [
       "Laravel/RCE18"
     ],
@@ -393,10 +460,13 @@
         "required": true
       }
     ],
-    "generator": 17
+    "go_params": [
+      "code"
+    ]
   },
   {
     "name": "LaravelRCE19",
+    "plan": "pl-0019",
     "aliases": [
       "Laravel/RCE19"
     ],
@@ -410,10 +480,13 @@
         "required": true
       }
     ],
-    "generator": 18
+    "go_params": [
+      "command"
+    ]
   },
   {
     "name": "LaravelRCE20",
+    "plan": "pl-0020",
     "aliases": [
       "Laravel/RCE20"
     ],
@@ -433,10 +506,14 @@
         "required": true
       }
     ],
-    "generator": 19
+    "go_params": [
+      "function",
+      "parameter"
+    ]
   },
   {
     "name": "LaravelRCE21",
+    "plan": "pl-0021",
     "aliases": [
       "Laravel/RCE21"
     ],
@@ -456,10 +533,14 @@
         "required": true
       }
     ],
-    "generator": 20
+    "go_params": [
+      "function",
+      "parameter"
+    ]
   },
   {
     "name": "LaravelRCE22",
+    "plan": "pl-0022",
     "aliases": [
       "Laravel/RCE22"
     ],
@@ -479,10 +560,14 @@
         "required": true
       }
     ],
-    "generator": 21
+    "go_params": [
+      "function",
+      "parameter"
+    ]
   },
   {
     "name": "SymfonyRCE1",
+    "plan": "pl-0023",
     "aliases": [
       "Symfony/RCE1"
     ],
@@ -496,10 +581,13 @@
         "required": true
       }
     ],
-    "generator": 22
+    "go_params": [
+      "command"
+    ]
   },
   {
     "name": "SymfonyRCE2",
+    "plan": "pl-0024",
     "aliases": [
       "Symfony/RCE2"
     ],
@@ -513,10 +601,13 @@
         "required": true
       }
     ],
-    "generator": 23
+    "go_params": [
+      "code"
+    ]
   },
   {
     "name": "SymfonyRCE3",
+    "plan": "pl-0025",
     "aliases": [
       "Symfony/RCE3"
     ],
@@ -530,10 +621,13 @@
         "required": true
       }
     ],
-    "generator": 24
+    "go_params": [
+      "code"
+    ]
   },
   {
     "name": "SymfonyRCE4",
+    "plan": "pl-0026",
     "aliases": [
       "Symfony/RCE4"
     ],
@@ -553,10 +647,14 @@
         "required": true
       }
     ],
-    "generator": 25
+    "go_params": [
+      "function",
+      "parameter"
+    ]
   },
   {
     "name": "SymfonyRCE5",
+    "plan": "pl-0027",
     "aliases": [
       "Symfony/RCE5"
     ],
@@ -576,10 +674,14 @@
         "required": true
       }
     ],
-    "generator": 26
+    "go_params": [
+      "function",
+      "parameter"
+    ]
   },
   {
     "name": "SymfonyRCE6",
+    "plan": "pl-0028",
     "aliases": [
       "Symfony/RCE6"
     ],
@@ -593,10 +695,13 @@
         "required": true
       }
     ],
-    "generator": 27
+    "go_params": [
+      "command"
+    ]
   },
   {
     "name": "SymfonyRCE7",
+    "plan": "pl-0029",
     "aliases": [
       "Symfony/RCE7"
     ],
@@ -616,10 +721,14 @@
         "required": true
       }
     ],
-    "generator": 28
+    "go_params": [
+      "function",
+      "parameter"
+    ]
   },
   {
     "name": "SymfonyRCE8",
+    "plan": "pl-0030",
     "aliases": [
       "Symfony/RCE8"
     ],
@@ -639,10 +748,14 @@
         "required": true
       }
     ],
-    "generator": 29
+    "go_params": [
+      "function",
+      "parameter"
+    ]
   },
   {
     "name": "SymfonyRCE9",
+    "plan": "pl-0031",
     "aliases": [
       "Symfony/RCE9"
     ],
@@ -662,10 +775,14 @@
         "required": true
       }
     ],
-    "generator": 30
+    "go_params": [
+      "function",
+      "parameter"
+    ]
   },
   {
     "name": "SymfonyRCE10",
+    "plan": "pl-0032",
     "aliases": [
       "Symfony/RCE10"
     ],
@@ -685,10 +802,14 @@
         "required": true
       }
     ],
-    "generator": 31
+    "go_params": [
+      "function",
+      "parameter"
+    ]
   },
   {
     "name": "SymfonyRCE11",
+    "plan": "pl-0033",
     "aliases": [
       "Symfony/RCE11"
     ],
@@ -708,10 +829,14 @@
         "required": true
       }
     ],
-    "generator": 32
+    "go_params": [
+      "function",
+      "parameter"
+    ]
   },
   {
     "name": "SymfonyRCE12",
+    "plan": "pl-0034",
     "aliases": [
       "Symfony/RCE12"
     ],
@@ -731,10 +856,14 @@
         "required": true
       }
     ],
-    "generator": 33
+    "go_params": [
+      "function",
+      "parameter"
+    ]
   },
   {
     "name": "SymfonyRCE13",
+    "plan": "pl-0035",
     "aliases": [
       "Symfony/RCE13"
     ],
@@ -754,10 +883,14 @@
         "required": true
       }
     ],
-    "generator": 34
+    "go_params": [
+      "function",
+      "parameter"
+    ]
   },
   {
     "name": "SymfonyRCE14",
+    "plan": "pl-0036",
     "aliases": [
       "Symfony/RCE14"
     ],
@@ -783,10 +916,15 @@
         "required": false
       }
     ],
-    "generator": 35
+    "go_params": [
+      "function",
+      "parameter",
+      "when"
+    ]
   },
   {
     "name": "SymfonyRCE15",
+    "plan": "pl-0037",
     "aliases": [
       "Symfony/RCE15"
     ],
@@ -806,10 +944,14 @@
         "required": true
       }
     ],
-    "generator": 36
+    "go_params": [
+      "function",
+      "parameter"
+    ]
   },
   {
     "name": "SymfonyRCE16",
+    "plan": "pl-0038",
     "aliases": [
       "Symfony/RCE16"
     ],
@@ -829,10 +971,14 @@
         "required": true
       }
     ],
-    "generator": 37
+    "go_params": [
+      "function",
+      "parameter"
+    ]
   },
   {
     "name": "MonologRCE1",
+    "plan": "pl-0039",
     "aliases": [
       "Monolog/RCE1"
     ],
@@ -852,10 +998,14 @@
         "required": true
       }
     ],
-    "generator": 38
+    "go_params": [
+      "function",
+      "parameter"
+    ]
   },
   {
     "name": "MonologRCE2",
+    "plan": "pl-0040",
     "aliases": [
       "Monolog/RCE2"
     ],
@@ -875,10 +1025,14 @@
         "required": true
       }
     ],
-    "generator": 39
+    "go_params": [
+      "function",
+      "parameter"
+    ]
   },
   {
     "name": "MonologRCE3",
+    "plan": "pl-0041",
     "aliases": [
       "Monolog/RCE3"
     ],
@@ -898,10 +1052,14 @@
         "required": true
       }
     ],
-    "generator": 40
+    "go_params": [
+      "function",
+      "parameter"
+    ]
   },
   {
     "name": "MonologRCE4",
+    "plan": "pl-0042",
     "aliases": [
       "Monolog/RCE4"
     ],
@@ -915,10 +1073,13 @@
         "required": true
       }
     ],
-    "generator": 41
+    "go_params": [
+      "command"
+    ]
   },
   {
     "name": "MonologRCE5",
+    "plan": "pl-0043",
     "aliases": [
       "Monolog/RCE5"
     ],
@@ -938,10 +1099,14 @@
         "required": true
       }
     ],
-    "generator": 42
+    "go_params": [
+      "function",
+      "parameter"
+    ]
   },
   {
     "name": "MonologRCE6",
+    "plan": "pl-0044",
     "aliases": [
       "Monolog/RCE6"
     ],
@@ -961,10 +1126,14 @@
         "required": true
       }
     ],
-    "generator": 43
+    "go_params": [
+      "function",
+      "parameter"
+    ]
   },
   {
     "name": "MonologRCE7",
+    "plan": "pl-0045",
     "aliases": [
       "Monolog/RCE7"
     ],
@@ -984,10 +1153,14 @@
         "required": true
       }
     ],
-    "generator": 44
+    "go_params": [
+      "function",
+      "parameter"
+    ]
   },
   {
     "name": "MonologRCE8",
+    "plan": "pl-0046",
     "aliases": [
       "Monolog/RCE8"
     ],
@@ -1007,10 +1180,14 @@
         "required": true
       }
     ],
-    "generator": 45
+    "go_params": [
+      "function",
+      "parameter"
+    ]
   },
   {
     "name": "MonologRCE9",
+    "plan": "pl-0047",
     "aliases": [
       "Monolog/RCE9"
     ],
@@ -1030,10 +1207,14 @@
         "required": true
       }
     ],
-    "generator": 46
+    "go_params": [
+      "function",
+      "parameter"
+    ]
   },
   {
     "name": "MonologFW1",
+    "plan": "pl-0048",
     "aliases": [
       "Monolog/FW1"
     ],
@@ -1059,10 +1240,15 @@
         "required": false
       }
     ],
-    "generator": 47
+    "go_params": [
+      "remotePath",
+      "data",
+      "when"
+    ]
   },
   {
     "name": "WordPressRCE1",
+    "plan": "pl-0049",
     "aliases": [
       "WordPress/RCE1"
     ],
@@ -1082,10 +1268,14 @@
         "required": true
       }
     ],
-    "generator": 48
+    "go_params": [
+      "function",
+      "parameter"
+    ]
   },
   {
     "name": "WordPressRCE2",
+    "plan": "pl-0050",
     "aliases": [
       "WordPress/RCE2"
     ],
@@ -1105,10 +1295,14 @@
         "required": true
       }
     ],
-    "generator": 49
+    "go_params": [
+      "function",
+      "parameter"
+    ]
   },
   {
     "name": "Magento2FD1",
+    "plan": "pl-0051",
     "aliases": [
       "Magento2/FD1"
     ],
@@ -1122,10 +1316,13 @@
         "required": true
       }
     ],
-    "generator": 50
+    "go_params": [
+      "remotePath"
+    ]
   },
   {
     "name": "Magento2FD2",
+    "plan": "pl-0052",
     "aliases": [
       "Magento2/FD2"
     ],
@@ -1139,10 +1336,13 @@
         "required": true
       }
     ],
-    "generator": 51
+    "go_params": [
+      "remotePath"
+    ]
   },
   {
     "name": "DoctrineRCE1",
+    "plan": "pl-0053",
     "aliases": [
       "Doctrine/RCE1"
     ],
@@ -1156,10 +1356,13 @@
         "required": true
       }
     ],
-    "generator": 52
+    "go_params": [
+      "code"
+    ]
   },
   {
     "name": "DoctrineRCE2",
+    "plan": "pl-0054",
     "aliases": [
       "Doctrine/RCE2"
     ],
@@ -1179,10 +1382,14 @@
         "required": true
       }
     ],
-    "generator": 53
+    "go_params": [
+      "function",
+      "parameter"
+    ]
   },
   {
     "name": "GuzzleRCE1",
+    "plan": "pl-0055",
     "aliases": [
       "Guzzle/RCE1"
     ],
@@ -1202,16 +1409,20 @@
         "required": true
       }
     ],
-    "generator": 54
+    "go_params": [
+      "function",
+      "parameter"
+    ]
   },
   {
     "name": "GuzzleINFO1",
+    "plan": "pl-0056",
     "aliases": [
       "Guzzle/INFO1"
     ],
     "family": "Guzzle",
     "desc": "Guzzle 6.0.0-6.3.2 FnStream phpinfo (__destruct)",
     "params": null,
-    "generator": 55
+    "go_params": []
   }
 ]

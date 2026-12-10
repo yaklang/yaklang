@@ -58,43 +58,15 @@ func ensureIdentifiers() {
 	})
 }
 
-func lookupIdentifier(table map[string]string, kind, key string) string {
-	value, ok := table[key]
-	if !ok {
-		panic(fmt.Sprintf("php %s identifier %q is missing from static resources", kind, key))
-	}
-	return value
-}
-
-// phpClass resolves a semantic class key to the fully-qualified class name
-// written into the serialized payload.
-func phpClass(key string) string {
-	ensureIdentifiers()
-	return lookupIdentifier(classIDs, "class", key)
-}
-
-// phpProp resolves a semantic property or string-key identifier.
-func phpProp(key string) string {
-	ensureIdentifiers()
-	return lookupIdentifier(propertyIDs, "property", key)
-}
-
-// phpFunc resolves a hardcoded callback, method or function name.
-func phpFunc(key string) string {
-	ensureIdentifiers()
-	return lookupIdentifier(functionIDs, "function", key)
-}
-
-// phpLiteral resolves any other fixed payload literal (paths, addresses,
-// enum cases, sentinel values).
-func phpLiteral(key string) string {
-	ensureIdentifiers()
-	return lookupIdentifier(literalIDs, "literal", key)
-}
+// Identifier tables are resolved by the generic assembler through
+// resolvePlanIdentifier (see assemble.go); no chain code indexes them directly.
 
 // renderTemplate expands a PHP/code wrapper template without adding any
 // escaping or trailing bytes, preserving phpggc-identical output.
-func renderTemplate(name, value string) string {
-	raw := mustResource(path.Join("templates", name+".tmpl"))
-	return strings.NewReplacer("{{code}}", value).Replace(raw)
+func renderTemplate(name, value string) (string, error) {
+	raw, err := resourceFS.ReadFile(path.Join("templates", name+".tmpl"))
+	if err != nil {
+		return "", fmt.Errorf("php: read template %q failed: %w", name, err)
+	}
+	return strings.NewReplacer("{{code}}", value).Replace(string(raw)), nil
 }
