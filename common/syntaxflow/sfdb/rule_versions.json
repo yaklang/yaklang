@@ -446,8 +446,8 @@
   {
     "rule_id": "155bfb0e-379f-485a-a10c-cfec1109de1e",
     "rule_name": "数据流：检测到Golang反射型XSS漏洞",
-    "hash": "eb01559b0ebcdb5d5c3461ea29bf0faf17d552949d455dc5a5c825b419586b9f",
-    "version": "20261203.0001"
+    "hash": "c76161f89eebf443bd406eb549074a1386a45aad95900a0de5e1555d6cada9c6",
+    "version": "20261210.0001"
   },
   {
     "rule_id": "4cd207df-132f-483f-ac89-328d466a5d3e",
@@ -956,8 +956,8 @@
   {
     "rule_id": "b717bf17-1dee-4b38-b048-61aaaf1957a1",
     "rule_name": "数据流：检测Java密码管理中使用空密码",
-    "hash": "238c57af51ffa221e820f6f3960d2072144fec5929594dff72672b4050eaa65d",
-    "version": "20261203.0001"
+    "hash": "c18eaa31d677710c4ab8fc0e14755ec055b5bd0c8eb3ca3dd3b7f92af327f9b1",
+    "version": "20261210.0001"
   },
   {
     "rule_id": "1220e13b-8030-4ee5-8886-32ecbff51dbc",
@@ -1076,8 +1076,8 @@
   {
     "rule_id": "ed4ad93d-071c-467f-b688-259938c261d9",
     "rule_name": "数据流：审计Java中Class.forName的不安全反射调用",
-    "hash": "06aeaf1f5e3a55a4f6fe77dc6d5f678469181b4e4b46397252d86e1da4033aba",
-    "version": "20261204.0001"
+    "hash": "257b24d8dc574993ac71c696d8684def8d1ead79ddc22fda4f3ce3d726059efd",
+    "version": "20261210.0001"
   },
   {
     "rule_id": "faa71bd7-8156-4997-b0c3-aa53f6b71d5a",
@@ -2480,8 +2480,8 @@
   {
     "rule_id": "source-secrets-detected-jwt-token",
     "rule_name": "检测到 JWT 凭据",
-    "hash": "a8e141bb750a28e09da3a3df54941156751f8bbdb45e3ef875813ba120f8370a",
-    "version": "20261112.0003"
+    "hash": "cd432cd4864312aef4f9c5d56b0cce91a9e0409e6661c17cca3d2778fca6b974",
+    "version": "20261210.0002"
   },
   {
     "rule_id": "source-secrets-detected-kolide-api-key",
@@ -5114,8 +5114,8 @@
   {
     "rule_id": "ssa-java-system-set-property",
     "rule_name": "数据流：Java System.setProperty 接受外部值",
-    "hash": "130c06b0ba4281ebe63b8cb67ae03a45378209a48e42529890a5e042a6732a17",
-    "version": "20261204.0001"
+    "hash": "4a47c6a8f040d01df67c39a0ef3e5bb95ce80a5125ca1c02fa974ea41049dc2b",
+    "version": "20261210.0001"
   },
   {
     "rule_id": "ssa-js-regexp-from-input",
@@ -5366,8 +5366,8 @@
   {
     "rule_id": "java-privilege-escalation",
     "rule_name": "权限提升：角色/权限由客户端可控输入赋值",
-    "hash": "6810c286c4b34bbbb782a40154ed30f72f15a39cc82eacad5e9578c60b157218",
-    "version": "20261112.0001"
+    "hash": "f0dc2ac0dff9b8bf724eb5c188692e865d6344d65549fcad910aed951c02dd81",
+    "version": "20261210.0001"
   },
   {
     "rule_id": "java-rsa-decrypt-as-auth",
@@ -5966,8 +5966,8 @@
   {
     "rule_id": "source-unquoted-command-substitution-in-command-regexp",
     "rule_name": "检测到命令中未加引号的命令替换",
-    "hash": "9c51b68a0ae29206f2a110105e50e269a007f0011a1267b4ca0a453544fc07d7",
-    "version": "20261201.0001"
+    "hash": "89f45e22080a0baf3b91b0d68f247ec53a8ec67112daca53a35f9f2a307e014b",
+    "version": "20261210.0001"
   },
   {
     "rule_id": "source-unquoted-variable-expansion-in-command-regexp",

@@ -50,10 +50,20 @@ class Ok {
   static String buildValue() { return "y"; }
 }
 
+class Cli {
+  String opt(String key, String def) { return def; }
+  void c(Cli cli) { System.setProperty("zookeeper.jaas", cli.opt("j", "jaas")); }
+}
+
 NEG
 )
+// 只有请求参数这类外部输入流入 setProperty 才报；运维 CLI 参数、配置对象
+// getter 返回值和普通内部调用不报。
+<include('java-servlet-param')> as $source;
+<include('java-spring-mvc-param')> as $source;
 System.setProperty?{<typeName>?{have:'java.lang'}}(*?{opcode: call} as $dyn) as $call
-alert $dyn for {
+$dyn?{<self> #{until: `* & $source`}-> & $source} as $hit
+alert $hit for {
 	level: "low",
 	title: "数据流：Java System.setProperty 接受外部值",
 	title_zh: "数据流：Java System.setProperty 接受外部值",

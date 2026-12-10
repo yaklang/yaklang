@@ -46,6 +46,8 @@ local elapsed=$(( $(date +%s) - start_time ))
 case $(uname -s) in
 Linux) make dist ;;
 esac
+repo_root="$(cd "$(dirname "$0")/../.." && pwd)"
+uat_script="$(dirname "${repo_root}")/run.sh"
 NEG
 )
 
@@ -66,7 +68,11 @@ ${*.sh}.pattern_regex(/\(\([^\n]*\)\)/) as $carr_sh
 ${*.bash}.pattern_regex(/\(\([^\n]*\)\)/) as $carr_bash
 ${*.sh}.pattern_regex(/case[ \t]+[^\n;]*\bin\b/) as $case_sh
 ${*.bash}.pattern_regex(/case[ \t]+[^\n;]*\bin\b/) as $case_bash
-$q_sh + $q_bash + $sq_sh + $sq_bash + $cm_sh + $cm_bash + $arith_sh + $arith_bash + $test_sh + $test_bash + $carr_sh + $carr_bash + $case_sh + $case_bash as $excluded
+// `name="$(...)"`：整行是双引号包裹的命令替换赋值。内层嵌套的 $()/反引号
+// 仍位于外层双引号内，不会发生词分割，因此整行按已加引号处理。
+${*.sh}.pattern_regex(/(?m)^[ \t]*(?:export[ \t]+)?[A-Za-z_]\w*="\$\([^\r\n]*\)"[ \t]*;?[ \t]*\r?$/) as $qassign_sh
+${*.bash}.pattern_regex(/(?m)^[ \t]*(?:export[ \t]+)?[A-Za-z_]\w*="\$\([^\r\n]*\)"[ \t]*;?[ \t]*\r?$/) as $qassign_bash
+$q_sh + $q_bash + $sq_sh + $sq_bash + $cm_sh + $cm_bash + $arith_sh + $arith_bash + $test_sh + $test_bash + $carr_sh + $carr_bash + $case_sh + $case_bash + $qassign_sh + $qassign_bash as $excluded
 $t not_inside $excluded as $hit
 alert $hit for {
 	level: "middle",

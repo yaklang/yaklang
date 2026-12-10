@@ -30,15 +30,25 @@ public class SafeRole {
     }
 }
 NEG
+	"safefile://FilePermission.java": <<<NEG
+import java.io.File;
+import java.util.Set;
+
+public class FilePermission {
+    // 文件系统权限不是用户角色/权限，setPermission 属于 POSIX/HDFS 权限位。
+    void restore(File file, Set<Object> mode) {
+        file.setPermission(mode);
+    }
+}
+NEG
 )
 
-// 定位角色/权限赋值，追踪来源
-.setRole(* as $role) as $sink;
-.setPermission(* as $perm) as $sink;
-.setAdmin(* as $admin) as $sink;
+// 定位角色/权限赋值。文件系统权限（setPermission、POSIX mode、cgroup 设备权限）
+// 不是用户角色，不在此规则建模范围内；常量角色值也不报。
+.setRole(*?{!opcode: const} as $role) as $sink;
+.setAdmin(*?{!opcode: const} as $admin) as $sink;
 
 $role #-> as $source;
-$perm #-> as $source;
 
 check $sink then "privilege set" else "no privilege set";
 

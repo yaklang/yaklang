@@ -74,8 +74,10 @@ REFERENCE
 
 Class.forName(*?{<name>?{!have: Class}} as $resource);
 check $resource;
+// 只把“能回溯到函数形参”的类名视为待审计输入。由常量或字段 toString/append
+// 拼出来的类名（枚举查表、固定包名前缀等）不告警。
 $resource #{
-    hook: `*?{opcode: param || have: '.append(' || have: 'add('} as $calc`
+    hook: `*?{opcode: param} as $calc`
 }->
 check $calc;
 alert $calc for {
