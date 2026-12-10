@@ -27,6 +27,9 @@ type RenderOptions struct {
 	// InlineDataLimit switches the unit to external data when the combined
 	// initializer payload exceeds this many bytes. Zero keeps explicit modes.
 	InlineDataLimit uint64
+	// LineAddresses appends the first machine address of each emitted line as a
+	// C comment. It is off by default so the source stays compilable and stable.
+	LineAddresses bool
 }
 
 // DataBlobOutput is one data section the rendered source refers to.
@@ -120,7 +123,11 @@ func RenderSSAWithOptions(ctx context.Context, program *ssa.Program, artifact *c
 	}
 	e.wrapper()
 	text := e.out.String()
-	rendered := &RenderedSource{Text: text, Diagnostics: e.diags, Partial: e.partial, SourceMap: buildSourceMap(text, e.sourceRanges)}
+	sourceMap := buildSourceMap(text, e.sourceRanges)
+	if options.LineAddresses {
+		text, sourceMap = annotateSourceLineAddresses(text, sourceMap)
+	}
+	rendered := &RenderedSource{Text: text, Diagnostics: e.diags, Partial: e.partial, SourceMap: sourceMap}
 	if e.data.external {
 		for _, blob := range e.data.blobs {
 			rendered.Data = append(rendered.Data, DataBlobOutput{
@@ -384,6 +391,7 @@ func (e *ssaEmitter) header() {
 	}
 	for _, function := range e.functions {
 		ret, params, name := e.signature(function)
+		fmt.Fprintf(&e.out, "/* ABI %s */\n", e.abiComment(ret, params))
 		fmt.Fprintf(&e.out, "static %s %s(%s);\n", CTypeName(ret), name, e.paramDecls(params))
 	}
 	e.externPrototypes()
@@ -406,7 +414,7 @@ func (e *ssaEmitter) structDef(def *StructDef) {
 		}
 		name := field.Name
 		if name == "" {
-			name = fmt.Sprintf("field_%d", index)
+			name = fmt.Sprintf("field_0x%x_%s", field.Offset, fieldTypeSuffix(field.Type))
 		}
 		fmt.Fprintf(&e.out, "    %s;\n", Declare(field.Type, name))
 		if field.Offset >= cursor {
@@ -417,6 +425,39 @@ func (e *ssaEmitter) structDef(def *StructDef) {
 		fmt.Fprintf(&e.out, "    uint8_t __tail[%d];\n", def.Size-cursor)
 	}
 	fmt.Fprintf(&e.out, "};\n\n")
+}
+
+// abiComment names the calling convention, each argument's register or stack
+// slot and width, and the return register. The analyses need the register map
+// to tell a call with rcx/rdx/r8 from a no-argument call.
+func (e *ssaEmitter) abiComment(ret *CType, params []*Local) string {
+	arguments := make([]string, 0, len(params))
+	stack := e.p.pointerSize
+	for index, param := range params {
+		kind := fieldTypeSuffix(param.Type)
+		if index < len(e.p.arguments) {
+			arguments = append(arguments, fmt.Sprintf("%s(%s)", e.p.arguments[index], kind))
+			continue
+		}
+		arguments = append(arguments, fmt.Sprintf("stack+0x%x(%s)", stack, kind))
+		size := param.Type.SizeBytes()
+		if size < e.p.pointerSize {
+			size = e.p.pointerSize
+		}
+		stack += size
+	}
+	if len(arguments) == 0 {
+		arguments = []string{"none"}
+	}
+	register, kind := "none", "void"
+	if ret != nil && ret.Kind != TypeVoid {
+		register = e.p.returnRegister
+		if register == "" {
+			register = "ret"
+		}
+		kind = fieldTypeSuffix(ret)
+	}
+	return fmt.Sprintf("%s: args %s; return %s(%s)", e.p.abiLabel(), strings.Join(arguments, ", "), register, kind)
 }
 
 func (e *ssaEmitter) signature(function *ssa.Function) (*CType, []*Local, string) {
@@ -830,6 +871,7 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 	e.collectValues()
 	e.frameSize = e.frameBytes()
 
+	fmt.Fprintf(&e.out, "/* ABI %s */\n", e.abiComment(ret, params))
 	fmt.Fprintf(&e.out, "static %s %s(%s) {\n", CTypeName(ret), name, e.paramDecls(params))
 	if e.frameSize > 0 {
 		fmt.Fprintf(&e.out, "    uint8_t __reify_frame_%d[%d] = {0};\n", e.frameID, e.frameSize)
@@ -2613,7 +2655,7 @@ func (e *ssaEmitter) resolveMemberFrom(typ *CType, relative int64, path []member
 		inside := relative - field.Offset
 		name := field.Name
 		if name == "" {
-			name = fmt.Sprintf("field_%x", field.Offset)
+			name = fmt.Sprintf("field_0x%x_%s", field.Offset, fieldTypeSuffix(field.Type))
 		}
 		if inside == 0 {
 			return "." + name, field.Type, true
@@ -3067,6 +3109,35 @@ func (e *ssaEmitter) markSource(start, end int, id int64) {
 		return
 	}
 	e.sourceRanges = append(e.sourceRanges, sourceRange{start: start, end: end, origin: origin})
+}
+
+// annotateSourceLineAddresses appends the first machine address of a rendered
+// line as a C comment. Every line keeps its number, so the source map still
+// answers trace --line.
+func annotateSourceLineAddresses(text string, sourceMap []core.SourceMapLine) (string, []core.SourceMapLine) {
+	if len(sourceMap) == 0 {
+		return text, sourceMap
+	}
+	lines := make([]string, len(sourceMap))
+	for index := range sourceMap {
+		line := &sourceMap[index]
+		lines[index] = line.Text
+		if len(line.Instructions) == 0 {
+			continue
+		}
+		address := line.Instructions[0].Address
+		if address == 0 {
+			continue
+		}
+		suffix := fmt.Sprintf("  // 0x%x", address)
+		lines[index] += suffix
+		line.Text += suffix
+	}
+	annotated := strings.Join(lines, "\n")
+	if strings.HasSuffix(text, "\n") {
+		annotated += "\n"
+	}
+	return annotated, sourceMap
 }
 
 // buildSourceMap resolves byte ranges to rendered line numbers. Every line is

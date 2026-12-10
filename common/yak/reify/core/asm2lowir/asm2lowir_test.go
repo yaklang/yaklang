@@ -2,6 +2,7 @@ package asm2lowir
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -344,6 +345,93 @@ func sizedArtifact(t *testing.T, parser core.Parser, size int64) *core.Artifact 
 		Hints:  &core.BoundaryHints{ExecSections: []core.Region{{Address: 0x1000, Offset: 0, Size: uint64(size)}}},
 		Reader: reader,
 		Parser: parser,
+	}
+}
+
+// truncatingParser reports an outward branch while the requested reader is
+// shorter than the branch target. It simulates a symbol (or scan) size that
+// stops at the first block of a real function.
+type truncatingParser struct {
+	thumbSymbolParser
+	sizes   []int64
+	outward uint64
+}
+
+func (p *truncatingParser) Parse(ctx context.Context, request core.ParseRequest) (*core.ParseResult, error) {
+	p.sizes = append(p.sizes, request.Reader.Size())
+	result, err := p.thumbSymbolParser.Parse(ctx, request)
+	if err == nil && result != nil && p.outward > request.Address+uint64(request.Reader.Size()) {
+		result.Diagnostics = append(result.Diagnostics, core.Diagnostic{
+			Code:    "block-falls-off-region",
+			Message: fmt.Sprintf("block 0 branch targets 0x%x falls outside the region", p.outward),
+		})
+	}
+	return result, err
+}
+
+// TestSelectedFunctionRepairsAnOutwardBranch covers a declared extent that ends
+// before a block the body branches to. The decode must extend to the target and
+// report the repair, not return a silent prefix.
+func TestSelectedFunctionRepairsAnOutwardBranch(t *testing.T) {
+	parser := &truncatingParser{
+		thumbSymbolParser: thumbSymbolParser{discovered: []core.FunctionBoundary{
+			{Address: 0x1000, Size: 0x50, Name: "sub_0x1000", Source: core.BoundaryCall},
+			{Address: 0x1300, Size: 0x20, Name: "sub_0x1300", Source: core.BoundaryEHFrame},
+		}},
+		outward: 0x1200,
+	}
+	artifact := sizedArtifact(t, parser, 0x2000)
+
+	result, err := Parse(context.Background(), artifact, WithFunction("sub_0x1000"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(parser.sizes) != 2 || parser.sizes[0] != 0x50 || parser.sizes[1] != 0x210 {
+		t.Fatalf("parse sizes = %v, want [0x50 0x210]", parser.sizes)
+	}
+	if len(result.Boundaries) != 1 {
+		t.Fatalf("boundaries = %+v", result.Boundaries)
+	}
+	boundary := result.Boundaries[0]
+	if boundary.Size != 0x210 || !boundary.Extended || boundary.OriginalSize != 0x50 {
+		t.Fatalf("boundary = %+v, want 0x210 from 0x50", boundary)
+	}
+	if len(result.IR.Functions) != 1 || result.IR.Functions[0].Size != 0x210 {
+		t.Fatalf("function = %+v, want size 0x210", result.IR.Functions)
+	}
+	repaired := false
+	for _, diagnostic := range result.Diagnostics {
+		if diagnostic.Code == "boundary-extent-repaired" && strings.Contains(diagnostic.Message, "0x1200") {
+			repaired = true
+		}
+	}
+	if !repaired {
+		t.Fatalf("no boundary-extent-repaired diagnostic: %+v", result.Diagnostics)
+	}
+}
+
+// TestSelectedFunctionDoesNotFollowATailCall keeps a direct jump to another
+// recovered function out of the current body.
+func TestSelectedFunctionDoesNotFollowATailCall(t *testing.T) {
+	parser := &truncatingParser{
+		thumbSymbolParser: thumbSymbolParser{discovered: []core.FunctionBoundary{
+			{Address: 0x1000, Size: 0x50, Name: "sub_0x1000", Source: core.BoundaryCall},
+			{Address: 0x1300, Size: 0x20, Name: "sub_0x1300", Source: core.BoundaryEHFrame},
+		}},
+		outward: 0x1300,
+	}
+	artifact := sizedArtifact(t, parser, 0x2000)
+	artifact.Hints.FunctionStarts = []uint64{0x1300}
+
+	result, err := Parse(context.Background(), artifact, WithFunction("sub_0x1000"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(parser.sizes) != 1 || parser.sizes[0] != 0x50 {
+		t.Fatalf("parse sizes = %v, want one 0x50 parse", parser.sizes)
+	}
+	if result.Boundaries[0].Size != 0x50 || result.Boundaries[0].Extended {
+		t.Fatalf("boundary = %+v, want the unchanged 0x50 extent", result.Boundaries[0])
 	}
 }
 

@@ -16,6 +16,8 @@ import (
 // hand-built LowIR that carries no facts.
 type platform struct {
 	arch           core.Architecture
+	os             core.OperatingSystem
+	abi            string
 	bits           int
 	pointerSize    int64
 	naming         string
@@ -34,6 +36,44 @@ type platform struct {
 	// widths records the widest view of each field, so a partial write on one
 	// architecture does not narrow the variable on another.
 	widths map[string]int
+}
+
+// normalizeABILabel keeps only a calling-convention name. Target.ABI also
+// carries the ELF OSABI (ELFOSABI_NONE), which says nothing about arguments.
+func normalizeABILabel(abi string) string {
+	switch strings.ToLower(strings.TrimSpace(abi)) {
+	case "sysv", "systemv", "sysv64", "systemv64":
+		return "sysv64"
+	case "win64", "ms_abi", "msabi", "microsoft":
+		return "win64"
+	case "aapcs", "aapcs64", "aarch64":
+		return "aapcs64"
+	}
+	return ""
+}
+
+// abiLabel names the calling convention in the generated comment. The loader's
+// ABI string wins; otherwise the architecture and OS select the name every
+// reverse engineer expects.
+func (p *platform) abiLabel() string {
+	if p.abi != "" {
+		return p.abi
+	}
+	if p.os == core.OSWindows && p.arch == core.ArchAMD64 {
+		return "win64"
+	}
+	switch p.arch {
+	case core.ArchAMD64:
+		return "sysv64"
+	case core.ArchARM64:
+		return "aarch64"
+	case core.ArchARM:
+		return "arm32"
+	}
+	if p.arch == "" {
+		return "unknown"
+	}
+	return string(p.arch)
 }
 
 // registerField is one field of the emulated register file.
@@ -63,6 +103,8 @@ func newPlatform(artifact *core.Artifact, ir *core.LowIR) *platform {
 		if artifact.Target.Bits != 0 {
 			p.bits = artifact.Target.Bits
 		}
+		p.os = artifact.Target.OS
+		p.abi = normalizeABILabel(artifact.Target.ABI)
 	}
 	if p.arch == "" {
 		p.arch = core.ArchAMD64
