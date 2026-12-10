@@ -10,7 +10,7 @@ import (
 	"github.com/yaklang/yaklang/common/gadget"
 )
 
-// TestStaticArchiveMatchesSources guarantees that static.tar.gz never
+// TestStaticArchiveMatchesSources guarantees that static.xor never
 // goes stale: every file under ./static must exist in the embedded
 // archive with byte-for-byte identical contents. Regenerate with:
 //
@@ -68,35 +68,35 @@ func TestStaticArchiveMatchesSources(t *testing.T) {
 	for name, want := range diskFiles {
 		got, ok := embeddedFiles[name]
 		if !ok {
-			t.Errorf("static.tar.gz is stale: %s is missing from the archive", name)
+			t.Errorf("static.xor is stale: %s is missing from the archive", name)
 			continue
 		}
 		if !bytes.Equal(got, want) {
-			t.Errorf("static.tar.gz is stale: %s differs (embedded %d bytes, disk %d bytes)", name, len(got), len(want))
+			t.Errorf("static.xor is stale: %s differs (embedded %d bytes, disk %d bytes)", name, len(got), len(want))
 		}
 		delete(embeddedFiles, name)
 	}
 	for name := range embeddedFiles {
-		t.Errorf("static.tar.gz is stale: %s exists only in the archive", name)
+		t.Errorf("static.xor is stale: %s exists only in the archive", name)
 	}
 }
 
 // TestStaticArchiveObfuscated asserts that the raw archive bytes do not
 // expose the preset module names or callables.
 func TestStaticArchiveObfuscated(t *testing.T) {
-	raw, err := os.ReadFile("static.tar.gz")
+	raw, err := os.ReadFile("static.xor")
 	if err != nil {
-		t.Fatalf("read static.tar.gz failed: %v", err)
+		t.Fatalf("read static.xor failed: %v", err)
 	}
 	if len(raw) == 0 {
-		t.Fatal("static.tar.gz is empty")
+		t.Fatal("static.xor is empty")
 	}
 	if bytes.HasPrefix(raw, []byte{0x1f, 0x8b, 0x08}) {
-		t.Error("static.tar.gz is not XOR-encoded (starts with gzip magic 1f 8b 08)")
+		t.Error("static.xor is not XOR-encoded (starts with gzip magic 1f 8b 08)")
 	}
 	for _, marker := range []string{"subprocess", "Popen", "builtins", "posix"} {
 		if bytes.Contains(raw, []byte(marker)) {
-			t.Errorf("static.tar.gz raw bytes contain plaintext marker %q", marker)
+			t.Errorf("static.xor raw bytes contain plaintext marker %q", marker)
 		}
 	}
 }

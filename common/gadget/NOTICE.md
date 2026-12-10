@@ -32,21 +32,21 @@
 ## 静态资源 / XOR-gzip
 
 `php`、`pickle`、`dotnet` 三个包的 gadget 类名、模板和标识符已从 Go 源码外置到
-`static.tar.gz`，避免明文特征被静态扫描器或杀软误报。每个包包含：
+`static.xor`，避免明文特征被静态扫描器或杀软误报。每个包包含：
 
 | 包 | 明文源码目录 | 提交的归档 | 加载入口 | XOR key |
 |---|---|---|---|---|
-| `common/gadget/dotnet` | `dotnet/static/` | `dotnet/static.tar.gz` | `dotnet/embed.go` | `yaklang-gadget-dotnet-v1` |
-| `common/gadget/php` | `php/static/` | `php/static.tar.gz` | `php/embed.go` | `yaklang-gadget-php-v1` |
-| `common/gadget/pickle` | `pickle/static/` | `pickle/static.tar.gz` | `pickle/embed.go` | `yaklang-gadget-pickle-v1` |
+| `common/gadget/dotnet` | `dotnet/static/` | `dotnet/static.xor` | `dotnet/embed.go` | `yaklang-gadget-dotnet-v1` |
+| `common/gadget/php` | `php/static/` | `php/static.xor` | `php/embed.go` | `yaklang-gadget-php-v1` |
+| `common/gadget/pickle` | `pickle/static/` | `pickle/static.xor` | `pickle/embed.go` | `yaklang-gadget-pickle-v1` |
 
 - `static/` 是维护用明文源码，仅供审阅和重新打包；CI 明文扫描会跳过该目录。
-- `static.tar.gz` 是实际提交并由 `//go:embed` 加载的 XOR 归档，文件扩展名沿用
-  `.tar.gz` 但内容已整体 XOR，不再以 gzip magic `1f 8b 08` 开头。
+- `static.xor` 是实际提交并由 `//go:embed` 加载的归档，文件扩展名为 `.xor`；
+  内容为 gzip-tar 整体 XOR 后的字节，不再以 gzip magic `1f 8b 08` 开头。
 - XOR 仅用于资源混淆（避免明文特征），不是加密；运行时由
   `common/utils/gzip_embed` 解码。
 
-修改 `static/` 后必须重新生成归档并提交新的 `static.tar.gz`。如果 `gzip-embed`
+修改 `static/` 后必须重新生成归档并提交新的 `static.xor`。如果 `gzip-embed`
 工具不在 `PATH` 中，可先构建：
 
 ```bash

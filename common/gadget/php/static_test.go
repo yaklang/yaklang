@@ -9,7 +9,7 @@ import (
 	"testing"
 )
 
-// TestStaticArchiveMatchesSources guarantees that static.tar.gz never goes
+// TestStaticArchiveMatchesSources guarantees that static.xor never goes
 // stale: every file under ./static must exist in the embedded file system with
 // byte-for-byte identical contents. Regenerate with:
 //
@@ -61,16 +61,16 @@ func TestStaticArchiveMatchesSources(t *testing.T) {
 	for name, want := range diskFiles {
 		got, ok := embeddedFiles[name]
 		if !ok {
-			t.Errorf("static.tar.gz is stale: %s is missing from the archive (run go generate)", name)
+			t.Errorf("static.xor is stale: %s is missing from the archive (run go generate)", name)
 			continue
 		}
 		if !bytes.Equal(got, want) {
-			t.Errorf("static.tar.gz is stale: %s differs (embedded %d bytes, disk %d bytes)", name, len(got), len(want))
+			t.Errorf("static.xor is stale: %s differs (embedded %d bytes, disk %d bytes)", name, len(got), len(want))
 		}
 		delete(embeddedFiles, name)
 	}
 	for name := range embeddedFiles {
-		t.Errorf("static.tar.gz is stale: %s exists only in the archive (run go generate)", name)
+		t.Errorf("static.xor is stale: %s exists only in the archive (run go generate)", name)
 	}
 }
 
@@ -79,15 +79,15 @@ func TestStaticArchiveMatchesSources(t *testing.T) {
 // before being embedded, so neither gzip magic nor gadget identifiers should be
 // visible to a scanner reading the file directly.
 func TestStaticArchiveObfuscated(t *testing.T) {
-	raw, err := os.ReadFile("static.tar.gz")
+	raw, err := os.ReadFile("static.xor")
 	if err != nil {
-		t.Fatalf("read static.tar.gz failed: %v", err)
+		t.Fatalf("read static.xor failed: %v", err)
 	}
 	if len(raw) == 0 {
-		t.Fatal("static.tar.gz is empty")
+		t.Fatal("static.xor is empty")
 	}
 	if bytes.HasPrefix(raw, []byte{0x1f, 0x8b, 0x08}) {
-		t.Error("static.tar.gz is not XOR-encoded (starts with gzip magic 1f 8b 08)")
+		t.Error("static.xor is not XOR-encoded (starts with gzip magic 1f 8b 08)")
 	}
 
 	sep := "\\"
@@ -102,7 +102,7 @@ func TestStaticArchiveObfuscated(t *testing.T) {
 	}
 	for _, marker := range markers {
 		if bytes.Contains(raw, marker) {
-			t.Errorf("static.tar.gz raw bytes contain plaintext marker %q", marker)
+			t.Errorf("static.xor raw bytes contain plaintext marker %q", marker)
 		}
 	}
 }

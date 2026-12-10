@@ -1,4 +1,4 @@
-//go:generate gzip-embed -cache --source ./static --gz static.tar.gz --xor-key yaklang-gadget-pickle-v1 --no-embed
+//go:generate gzip-embed -cache --source ./static --gz static.xor --xor-key yaklang-gadget-pickle-v1 --no-embed
 package pickle
 
 import (
@@ -14,11 +14,11 @@ import (
 
 const resourceXorKey = "yaklang-gadget-pickle-v1"
 
-//go:embed static.tar.gz
+//go:embed static.xor
 var resourceArchive embed.FS
 
 var resourceFS = func() *gzip_embed.PreprocessingEmbed {
-	ins, err := gzip_embed.NewPreprocessingEmbedWithXORKey(&resourceArchive, "static.tar.gz", true, []byte(resourceXorKey))
+	ins, err := gzip_embed.NewPreprocessingEmbedWithXORKey(&resourceArchive, "static.xor", true, []byte(resourceXorKey))
 	if err != nil {
 		panic(fmt.Sprintf("init pickle resources failed: %v", err))
 	}

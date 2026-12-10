@@ -492,16 +492,16 @@ func TestNoPlaintextMaliciousStrings(t *testing.T) {
 	}
 }
 
-// TestGadgetArchivesAreObfuscated 确认 common/gadget 下提交的 static.tar.gz
+// TestGadgetArchivesAreObfuscated 确认 common/gadget 下提交的 static.xor
 // 已经过 XOR 混淆：既不能保留 gzip 头，也不能直接暴露 gadget 类名、模板或
 // 语言运行时标识符。static/ 目录是维护用明文源，不在此测试范围内。
 func TestGadgetArchivesAreObfuscated(t *testing.T) {
 	root := repoRoot(t)
 
 	archives := []string{
-		filepath.Join("common", "gadget", "dotnet", "static.tar.gz"),
-		filepath.Join("common", "gadget", "php", "static.tar.gz"),
-		filepath.Join("common", "gadget", "pickle", "static.tar.gz"),
+		filepath.Join("common", "gadget", "dotnet", "static.xor"),
+		filepath.Join("common", "gadget", "php", "static.xor"),
+		filepath.Join("common", "gadget", "pickle", "static.xor"),
 	}
 	markers := []string{
 		"System.Data.DataSet",

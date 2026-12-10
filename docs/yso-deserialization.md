@@ -280,16 +280,16 @@ payload3, err := p3.Generate("CreateTypeConfuseDelegate", &gadget.Request{
 ## 8. 资源构建（维护者）
 
 `php` / `python`（pickle）/ `dotnet` 三类载荷的 gadget 类名、模板和标识符不再硬编码在
-Go 源码中，而是打包进各包的 `static.tar.gz` 并在运行时由 `common/utils/gzip_embed`
+Go 源码中，而是打包进各包的 `static.xor` 并在运行时由 `common/utils/gzip_embed`
 解码。提交前归档会整体 XOR，避免 gzip magic 和明文类名被静态扫描器识别。
 
 | 包 | 明文源目录 | 提交的归档 | XOR key |
 |---|---|---|---|
-| `common/gadget/dotnet` | `dotnet/static/` | `dotnet/static.tar.gz` | `yaklang-gadget-dotnet-v1` |
-| `common/gadget/php` | `php/static/` | `php/static.tar.gz` | `yaklang-gadget-php-v1` |
-| `common/gadget/pickle` | `pickle/static/` | `pickle/static.tar.gz` | `yaklang-gadget-pickle-v1` |
+| `common/gadget/dotnet` | `dotnet/static/` | `dotnet/static.xor` | `yaklang-gadget-dotnet-v1` |
+| `common/gadget/php` | `php/static/` | `php/static.xor` | `yaklang-gadget-php-v1` |
+| `common/gadget/pickle` | `pickle/static/` | `pickle/static.xor` | `yaklang-gadget-pickle-v1` |
 
-`static/` 中的明文仅供维护和审阅，不是运行时数据；真正加载的是 `static.tar.gz`。
+`static/` 中的明文仅供维护和审阅，不是运行时数据；真正加载的是 `static.xor`。
 修改模板、FQCN/标识符或 `chains.json` 后，必须重新生成归档并一并提交：
 
 ```bash
