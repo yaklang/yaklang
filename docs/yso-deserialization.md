@@ -226,14 +226,32 @@ ViewState 的 `WrapViewState` 返回值本身就是 base64 文本，因此：
 - `--format hex` 输出该 base64 文本的 hex 表示；
 - `-o` 写入的也是最终表示。
 
-## 6. Yak 脚本 API（下阶段）
+## 6. Yak 脚本 API
 
-本阶段已从 `common/yak/script_engine.go` 撤回临时的 `php` / `pickle` / `python` / `dotnet`
-顶层命名空间注册，避免抢占通用语言名并控制符号规模。下阶段会按以下原则单独设计接入：
+非 Java 载荷已合并进现有 `yso` 库，函数名直接说明反序列化类型，不再注册
+`php` / `python` / `dotnet` 顶层命名空间：
 
-1. 命名空间克制，不抢占 `php` / `python` / `dotnet` 等通用名称，也不注册重复别名；
-2. 以数据驱动的高层入口替代平铺几十个函数；
-3. 必填参数按位置传入，可选修饰项用小驼峰 Option，统一返回 `([]byte, error)`。
+```yak
+// PHP serialize
+b, err = yso.php("LaravelRCE1", "system", "id")
+
+// Python pickle
+b, err = yso.pickle("CreateOSSystem", "id")
+
+// .NET（formatter 是可选位置参数，默认 BinaryFormatter）
+b, err = yso.dotnet("CreateTypeConfuseDelegate", "cmd", "/c calc")
+b, err = yso.dotnet("CreateDataSet", "cmd", "/c calc", "SOAPFormatter")
+
+// PHP 可选 timestamp（0/省略表示当前时间）
+b, err = yso.php("MonologFW1", "/tmp/x", "hello", 1700000000)
+
+// 查询
+names, err = yso.payloadList("php")
+help, err = yso.payloadHelp("php", "MonologFW1")
+```
+
+参数顺序与 `ChainSpec.Params` 一致，由 `payloadList` / `payloadHelp` 展示；
+`yso.php` / `yso.pickle` / `yso.dotnet` 均返回 `([]byte, error)`。
 
 Go 侧当前可直接使用：
 

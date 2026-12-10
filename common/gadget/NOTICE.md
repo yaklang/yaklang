@@ -62,11 +62,17 @@ PATH="$(dirname "$GZIP_EMBED"):$PATH" go generate ./common/gadget/dotnet ./commo
 
 ## 脚本引擎导出状态
 
-本阶段**未**将 `php` / `pickle` / `python` / `dotnet` 注册到 Yak 脚本引擎顶层命名空间；
-`common/yak/script_engine.go` 中早期临时注册已撤回。Go 侧通过
-`php.NewProvider()` / `pickle.NewProvider()` / `dotnet.NewProvider()` 使用，CLI 侧通过
-`yak yso php|python|dotnet` 子命令使用。脚本侧高层 API 将在后续阶段按
-`docs/yso-deserialization.md` 第 6 节的原则单独设计合入。
+非 Java 载荷通过现有 `yso` 库暴露，不占用 `php` / `pickle` / `python` / `dotnet`
+顶层命名空间：
+
+- `yso.php(chain, ...args)`
+- `yso.pickle(chain, ...args)`
+- `yso.dotnet(chain, ...args)`
+- `yso.payloadList(lang)` / `yso.payloadHelp(lang, chain)`
+
+`common/yak/script_engine.go` 使用 `gadget/exports` 把这些入口合并进已有的
+`yso` 导出表。Go 侧仍通过 `php.NewProvider()` / `pickle.NewProvider()` /
+`dotnet.NewProvider()` 使用，CLI 侧通过 `yak yso php|python|dotnet` 子命令使用。
 
 上游 Apache-2.0 许可证全文见 <https://www.apache.org/licenses/LICENSE-2.0>。
 分发本仓库时请保留本声明及上游版权信息。
