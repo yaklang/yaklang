@@ -158,17 +158,19 @@ func syntheticIR(machine *ssamachine.Machine) *core.LowIR {
 }
 
 type ssaEmitter struct {
-	ctx         context.Context
-	program     *ssa.Program
-	artifact    *core.Artifact
-	machine     *ssamachine.Machine
-	p           *platform
-	model       *Model
-	data        *ssaData
-	out         strings.Builder
-	diags       []core.Diagnostic
-	lineNotes   []string
-	importNames map[uint64]string
+	ctx             context.Context
+	program         *ssa.Program
+	artifact        *core.Artifact
+	machine         *ssamachine.Machine
+	p               *platform
+	model           *Model
+	data            *ssaData
+	out             strings.Builder
+	diags           []core.Diagnostic
+	lineNotes       []string
+	importNames     map[uint64]string
+	importKinds     map[string]string
+	declaredExterns map[string]bool
 
 	functions      []*ssa.Function
 	selected       map[string]bool
@@ -831,6 +833,14 @@ func mergeCallParams(left, right []*Local) []*Local {
 
 func (e *ssaEmitter) externPrototypes() {
 	seen := make(map[string]bool)
+	defer func() { e.declaredExterns = seen }()
+	for _, name := range e.importedSlotNames() {
+		if name == "" || seen[name] || e.selected[name] {
+			continue
+		}
+		seen[name] = true
+		fmt.Fprintf(&e.out, "uint64_t %s();\n", name)
+	}
 	e.program.Funcs.ForEach(func(_ string, function *ssa.Function) bool {
 		if function == nil {
 			return true
@@ -2009,12 +2019,16 @@ func (e *ssaEmitter) importNameAt(address uint64) string {
 	}
 	if e.importNames == nil {
 		e.importNames = make(map[uint64]string)
+		e.importKinds = make(map[string]string)
 		for slot, name := range e.artifact.Image.IATSlots {
 			if slot != 0 && name != "" {
 				e.importNames[slot] = name
 			}
 		}
 		for _, symbol := range e.artifact.Image.Symbols {
+			if symbol.Imported && symbol.Name != "" {
+				e.importKinds[symbol.Name] = string(symbol.Kind)
+			}
 			if symbol.Imported && symbol.Address != 0 && symbol.Name != "" {
 				e.importNames[symbol.Address] = symbol.Name
 			}
@@ -2026,6 +2040,83 @@ func (e *ssaEmitter) importNameAt(address uint64) string {
 		}
 	}
 	return e.importNames[address]
+}
+
+// importedSlotNames lists imported functions the program loads as data: a
+// GOT/IAT slot read into a register. The prototype has to exist before the
+// body names the symbol, and a call-only scan misses an indirect call whose
+// target is resolved at render time.
+func (e *ssaEmitter) importedSlotNames() []string {
+	if e.machine == nil || e.artifact == nil || e.artifact.Image == nil {
+		return nil
+	}
+	names := make(map[string]bool)
+	for _, effects := range e.machine.Effects {
+		for _, effect := range effects {
+			if effect.Kind != ssamachine.Load || effect.Address == nil {
+				continue
+			}
+			address, ok := constantLoadAddress(effect.Address)
+			if !ok {
+				continue
+			}
+			name := e.importNameAt(address)
+			if name == "" || e.importKinds[name] != "function" {
+				continue
+			}
+			if cname := e.emittedName(name); cname != "" && !headerExterns[cname] {
+				names[cname] = true
+			}
+		}
+	}
+	list := make([]string, 0, len(names))
+	for name := range names {
+		list = append(list, name)
+	}
+	sort.Strings(list)
+	return list
+}
+
+// constantLoadAddress unwraps casts around a constant load address.
+func constantLoadAddress(value ssa.Value) (uint64, bool) {
+	for depth := 0; depth < 8 && value != nil; depth++ {
+		if constant, ok := ssa.ToConstInst(value); ok {
+			return constAddress(constant)
+		}
+		cast, ok := ssa.ToTypeCast(value)
+		if !ok {
+			return 0, false
+		}
+		fn := value.GetFunc()
+		if fn == nil {
+			return 0, false
+		}
+		inner, ok := fn.GetValueById(cast.Value)
+		if !ok || inner == nil {
+			return 0, false
+		}
+		value = inner
+	}
+	return 0, false
+}
+
+// importSlotValue renders a load from a GOT/IAT slot as the imported
+// function, not the slot's file bytes. A position-independent image leaves
+// zero in the slot; the dynamic loader writes the resolved address, so
+// "*(int64_t*)0x4ac898" states neither the symbol nor its address. The
+// replacement is only safe when the name is a function and its prototype is
+// already in the unit; otherwise the literal stays.
+func (e *ssaEmitter) importSlotValue(address uint64) (string, bool) {
+	name := e.importNameAt(address)
+	if name == "" || e.importKinds[name] != "function" {
+		return "", false
+	}
+	cname := e.emittedName(name)
+	if !e.declaredExterns[cname] && !headerExterns[cname] {
+		// <string.h> and the fixed prelude already declare these names.
+		return "", false
+	}
+	return fmt.Sprintf("(uint64_t)(uintptr_t)%s", cname), true
 }
 
 func (e *ssaEmitter) effect(effect *ssamachine.Effect) {
@@ -2056,6 +2147,11 @@ func (e *ssaEmitter) effect(effect *ssamachine.Effect) {
 		}
 		value := e.lvalue(info, typ)
 		targetType := e.lvalueType(info, typ)
+		if info.isAbsolute && (targetType == nil || (targetType.Kind != TypeStruct && targetType.Kind != TypeArray)) {
+			if imported, ok := e.importSlotValue(info.absolute); ok {
+				value = imported
+			}
+		}
 		if targetType != nil && (targetType.Kind == TypeStruct || targetType.Kind == TypeArray) {
 			value = fmt.Sprintf("(*(%s *)(&(%s)))", CTypeName(typ), value)
 		}
