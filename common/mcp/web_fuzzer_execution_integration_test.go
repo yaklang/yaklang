@@ -38,15 +38,16 @@ func TestExecuteWebFuzzerTabWaitsForThePushedExecution(t *testing.T) {
 			require.NotNil(t, db)
 
 			pageID := "mcp-execute-" + uuid.NewString()
-			_, err = mcp.InvokeBuiltinTool(context.Background(), srv, "create_web_fuzzer_tab", map[string]any{
-				"pageId":          pageID,
+			_, err = mcp.InvokeBuiltinTool(context.Background(), srv, "create_web_fuzzer_tabs", map[string]any{"tabs": []any{map[string]any{
+				"tabId":           pageID,
+				"isHttps":         false,
 				"request":         "GET / HTTP/1.1\r\nHost: example.test\r\n\r\n",
 				"minDelaySeconds": 0.25,
 				"maxDelaySeconds": 0.75,
-			})
+			}}, "openFlag": true})
 			require.NoError(t, err)
 			t.Cleanup(func() {
-				_, _ = mcp.InvokeBuiltinTool(context.Background(), srv, "delete_web_fuzzer_tabs", map[string]any{"pageIds": []string{pageID}})
+				_, _ = mcp.InvokeBuiltinTool(context.Background(), srv, "close_web_fuzzer_tabs", map[string]any{"tabIds": []string{pageID}})
 			})
 
 			ctx, cancel := context.WithCancel(context.Background())
@@ -74,7 +75,7 @@ func TestExecuteWebFuzzerTabWaitsForThePushedExecution(t *testing.T) {
 				err    error
 			}
 			completed := make(chan executionResult, 1)
-			args := map[string]any{"pageId": pageID}
+			args := map[string]any{"tabId": pageID}
 			if tc.min != nil {
 				args["minDelaySeconds"] = *tc.min
 				args["maxDelaySeconds"] = *tc.max

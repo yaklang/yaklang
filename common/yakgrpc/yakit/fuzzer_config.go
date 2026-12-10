@@ -35,7 +35,7 @@ type WebFuzzerParamItem struct {
 // WebFuzzerPageParams mirrors pageParams in WebFuzzerConfig.Config JSON.
 // Schema source: yakit getFuzzerProcessedCacheData() + per-tab fields restored via fetchFuzzerList().
 //
-// MCP create_web_fuzzer_tab maps request, isHttps, actualAddr->actualHost,
+// MCP create_web_fuzzer_tabs maps request, isHttps, actualAddr->actualHost,
 // proxy, concurrent, hotPatchCode, minDelaySeconds, and maxDelaySeconds.
 type WebFuzzerPageParams struct {
 	ActualHost      string               `json:"actualHost,omitempty"`

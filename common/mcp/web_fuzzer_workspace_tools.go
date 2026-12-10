@@ -14,80 +14,6 @@ import (
 	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
 )
 
-func webFuzzerWorkspaceTools() ToolSetOption {
-	return func(set *ToolSet) {
-		for _, name := range []string{"get_web_fuzzer_tab", "get_web_fuzzer_group", "list_web_fuzzer_tabs", "list_web_fuzzer_groups", "get_web_fuzzer_workspace"} {
-			options := []mcp.ToolOption{mcp.WithDescription("Read the persisted CURRENT Web Fuzzer workspace, not saved configurations or execution history. Query existing items before updating, deleting, moving or regrouping them so operations use current stable IDs and fit the existing organization. Results include explicit kind and stable IDs; local unsaved editor drafts may differ.")}
-			switch name {
-			case "get_web_fuzzer_tab":
-				options = append(options, mcp.WithString("tabId", mcp.Required()), mcp.WithBool("includeRequest", mcp.Default(true)))
-			case "get_web_fuzzer_group":
-				options = append(options, mcp.WithString("groupId", mcp.Required()))
-			case "get_web_fuzzer_workspace":
-				options = append(options, mcp.WithNumber("depth", mcp.Description("1: root tabs and group summaries; 2: also include each group's tabs. Groups cannot contain groups. Requests are omitted."), mcp.Default(2), mcp.Min(1), mcp.Max(2)))
-			default:
-				options = append(options, mcp.WithString("nameContains"), mcp.WithNumber("limit", mcp.Default(100), mcp.Min(1), mcp.Max(500)), mcp.WithString("cursor", mcp.Description("nextCursor from the previous page; keep filters unchanged. Restart pagination after modifying the workspace.")))
-				if name == "list_web_fuzzer_tabs" {
-					options = append(options, mcp.WithString("scope", mcp.Enum("all", "ungrouped", "group"), mcp.Default("all")), mcp.WithString("groupId", mcp.Description("Required only for scope=group. Lists every member through pagination.")))
-				}
-			}
-			WithTool(mcp.NewTool(name, options...), handleReadWebFuzzerWorkspace(name))(set)
-		}
-		WithTool(mcp.NewTool("create_web_fuzzer_group",
-			mcp.WithDescription("Create a NEW non-empty group. Prefer grouped tabs to present multi-step vulnerability reproduction or exploit details for interactive review and reruns, with one clearly named tab per meaningful HTTP step. "+
-				"Before creating a group, call query_web_fuzzer_tabs with kind=group to inspect current groups and usedGroupColors, then choose a short purpose-oriented name and a distinct color. "+
-				"Supply either existing tabIds (moves those tabs) OR initialTabs (creates requests), never both. Example: {groupName:'Login',tabIds:['tab-id']}. "+
-				"To append new requests to an EXISTING group, use create_web_fuzzer_tabs with targetGroupId. Names need not be unique; group IDs identify groups. Moving the last tab automatically removes its former group."),
-			mcp.WithString("groupName", mcp.Description("Short purpose-oriented group label; prefer 2-12 characters and never use a sentence, e.g. 'Login flow'"), mcp.Required(), mcp.MaxLength(yakit.WebFuzzerGroupNameMaxLength)),
-			mcp.WithString("color", mcp.Description("Recommended: inspect query_web_fuzzer_tabs usedGroupColors and availableGroupColors, then independently choose an unused preset or a distinct custom #RRGGBB color that fits the request context. Omitted uses the default"), mcp.Pattern(yakit.WebFuzzerGroupColorPattern())),
-			mcp.WithStringArray("tabIds", mcp.Description("Non-empty existing tab IDs; mutually exclusive with initialTabs")),
-			mcp.WithStructArray("initialTabs", []mcp.PropertyOption{mcp.Description("Non-empty new requests; mutually exclusive with tabIds")},
-				mcp.WithString("request", mcp.Required()), mcp.WithBool("isHttps", mcp.Required()),
-				mcp.WithString("tabName", mcp.Description("Short display name describing the HTTP step's purpose; for multi-step flows use ordered names such as '01 Login' and '02 Fetch profile'"))),
-			mcp.WithBool("openFlag", mcp.Default(true)),
-			func(tool *mcp.Tool) {
-				tool.InputSchema.AllOf = []any{map[string]any{"oneOf": []any{
-					map[string]any{"required": []string{"tabIds"}, "not": map[string]any{"required": []string{"initialTabs"}}, "properties": map[string]any{"tabIds": map[string]any{"minItems": 1}}},
-					map[string]any{"required": []string{"initialTabs"}, "not": map[string]any{"required": []string{"tabIds"}}, "properties": map[string]any{"initialTabs": map[string]any{"minItems": 1}}},
-				}}}
-			},
-		), handleCreateWebFuzzerGroup)(set)
-		WithTool(mcp.NewTool("update_web_fuzzer_group",
-			mcp.WithDescription("Rename or recolor an existing group. Does not change membership; use move_web_fuzzer_tabs for that."),
-			mcp.WithString("groupId", mcp.Required()),
-			mcp.WithString("groupName", mcp.Description("New short purpose-oriented group label; prefer 2-12 characters and never use a sentence"), mcp.MaxLength(yakit.WebFuzzerGroupNameMaxLength)),
-			mcp.WithString("color", mcp.Description("Inspect query_web_fuzzer_tabs usedGroupColors and availableGroupColors before recoloring; choose an unused preset or a distinct custom #RRGGBB color that fits the request context. Omit to preserve the current color"), mcp.Pattern(yakit.WebFuzzerGroupColorPattern())),
-			mcp.WithBool("expand"),
-		), handleWebFuzzerGroupAlias("update"))(set)
-		WithTool(mcp.NewTool("delete_web_fuzzer_group",
-			mcp.WithDescription("Remove a group. tabDisposition is mandatory: ungroup keeps its tabs at the root; close closes them too. Execution history is not deleted."),
-			mcp.WithString("groupId", mcp.Required()), mcp.WithString("tabDisposition", mcp.Required(), mcp.Enum("ungroup", "close")),
-		), handleWebFuzzerGroupAlias("delete"))(set)
-		WithTool(mcp.NewTool("move_web_fuzzer_tabs",
-			mcp.WithDescription("Move EXISTING tabs without copying requests or changing IDs. targetGroupId must exist; use '0' for the root. Automatically removes source groups left empty. A missing target never creates a group."),
-			mcp.WithStringArray("tabIds", mcp.Required()), mcp.WithString("targetGroupId", mcp.Required()),
-		), handleMoveWebFuzzerTabs)(set)
-		WithTool(mcp.NewTool("close_web_fuzzer_tabs",
-			mcp.WithDescription("Close existing workspace tabs; automatically remove groups left empty. Does not delete execution history."),
-			mcp.WithStringArray("tabIds", mcp.Required()),
-		), func(s *MCPServer) server.ToolHandlerFunc {
-			return func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-				req.Params.Arguments = map[string]any{"pageIds": req.Params.Arguments["tabIds"]}
-				return handleDeleteWebFuzzerTabs(s)(ctx, req)
-			}
-		})(set)
-		for _, name := range []string{
-			"create_web_fuzzer_tab", "create_web_fuzzer_tabs", "update_web_fuzzer_tab", "delete_web_fuzzer_tabs",
-			"manage_web_fuzzer_tab_group", "execute_web_fuzzer_tab", "create_web_fuzzer_group",
-			"update_web_fuzzer_group", "delete_web_fuzzer_group", "move_web_fuzzer_tabs", "close_web_fuzzer_tabs",
-		} {
-			if tool := set.Tools[name]; tool != nil {
-				tool.tool.Description += " Use during MCP-controlled automation; do not modify Web Fuzzer while the user is testing manually. Concurrent manual and MCP edits are not merged."
-			}
-		}
-	}
-}
-
 func handleReadWebFuzzerWorkspace(name string) ToolHandlerWrapperFunc {
 	return func(s *MCPServer) server.ToolHandlerFunc {
 		return func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
@@ -98,15 +24,20 @@ func handleReadWebFuzzerWorkspace(name string) ToolHandlerWrapperFunc {
 				TabID, GroupID, Scope, NameContains, Cursor string
 				Limit, Depth                                int
 				IncludeRequest                              *bool
+				TabIDs, GroupIDs                            []string
 			}
 			if err := decodeWebFuzzerArguments(req.Params.Arguments, &args); err != nil {
 				return nil, err
 			}
+			args.GroupID = strings.TrimSpace(args.GroupID)
 			state, err := loadWebFuzzerState(ctx, s)
 			if err != nil {
 				return nil, err
 			}
 			result := map[string]any{"source": "live-cache", "invalidItems": state.Errors}
+			if name == "list_web_fuzzer_groups" || name == "get_web_fuzzer_workspace" {
+				result["colorOverview"] = state.groupColorOverview()
+			}
 			if name == "get_web_fuzzer_tab" || name == "get_web_fuzzer_group" {
 				var record *webFuzzerStoredItem
 				if name == "get_web_fuzzer_tab" {
@@ -117,7 +48,7 @@ func handleReadWebFuzzerWorkspace(name string) ToolHandlerWrapperFunc {
 				if err != nil {
 					return nil, err
 				}
-				node := webFuzzerPublicSummary(webFuzzerRecordSummary(record, boolArgumentDefault(args.IncludeRequest, true)))
+				node := webFuzzerRecordSummary(record, boolArgumentDefault(args.IncludeRequest, true))
 				if record.IsGroup {
 					node["tabCount"] = len(state.tabsInGroup(record.Config.PageId))
 				}
@@ -139,14 +70,14 @@ func handleReadWebFuzzerWorkspace(name string) ToolHandlerWrapperFunc {
 					if item.ParseErr != nil || item.Item.GroupID != "0" {
 						continue
 					}
-					node := webFuzzerPublicSummary(webFuzzerRecordSummary(item, false))
+					node := webFuzzerRecordSummary(item, false)
 					if item.IsGroup {
 						members := state.tabsInGroup(item.Config.PageId)
 						node["tabCount"] = len(members)
 						if args.Depth == 2 {
 							children := []map[string]any{}
 							for _, tab := range members {
-								children = append(children, webFuzzerPublicSummary(webFuzzerRecordSummary(tab, false)))
+								children = append(children, webFuzzerRecordSummary(tab, false))
 							}
 							node["tabs"] = children
 						}
@@ -189,28 +120,69 @@ func handleReadWebFuzzerWorkspace(name string) ToolHandlerWrapperFunc {
 				Filter string
 				Offset int
 			}
-			filter := name + "\x00" + args.GroupID + "\x00" + args.NameContains
+			ids := args.GroupIDs
+			if kind == "tab" {
+				ids = args.TabIDs
+			}
+			ids = uniqueNonEmptyStrings(ids)
+			sort.Strings(ids)
+			args.NameContains = strings.ToLower(strings.TrimSpace(args.NameContains))
+			filterBytes, _ := json.Marshal([]any{name, args.GroupID, args.NameContains, ids, boolArgumentDefault(args.IncludeRequest, false)})
+			filter := string(filterBytes)
 			if args.Cursor != "" {
 				data, err := base64.RawURLEncoding.DecodeString(args.Cursor)
 				if err != nil || json.Unmarshal(data, &cursor) != nil || cursor.Offset < 0 || cursor.Filter != filter {
 					return nil, utils.Error("invalid cursor or changed filters")
 				}
 			}
-			query := state.queryResult(nil, kind, args.NameContains, args.GroupID, false)
-			key := "groups"
-			if kind == "tab" {
-				key = "tabs"
+			idSet := make(map[string]bool, len(ids))
+			for _, id := range ids {
+				idSet[id] = true
 			}
-			nodes := query[key].([]map[string]any)
-			for _, node := range nodes {
-				webFuzzerPublicSummary(node)
-			}
-			if kind == "group" {
-				for _, node := range nodes {
-					node["tabCount"] = len(node["tabIds"].([]string))
-					delete(node, "tabIds")
+			nodes := []map[string]any{}
+			for _, item := range state.Items {
+				if item.ParseErr != nil || item.IsGroup != (kind == "group") {
+					continue
 				}
+				if len(idSet) > 0 && !idSet[item.Config.PageId] {
+					continue
+				}
+				if args.NameContains != "" && !strings.Contains(strings.ToLower(item.Item.Verbose), args.NameContains) {
+					continue
+				}
+				if kind == "tab" && args.GroupID != "" && item.Item.GroupID != args.GroupID {
+					continue
+				}
+				node := webFuzzerRecordSummary(item, boolArgumentDefault(args.IncludeRequest, false))
+				if item.IsGroup {
+					node["tabCount"] = len(state.tabsInGroup(item.Config.PageId))
+				}
+				nodes = append(nodes, node)
 			}
+			positions := make(map[string]int, len(state.Items))
+			for index, item := range state.Items {
+				positions[item.Config.PageId] = index
+			}
+			parent := func(node map[string]any) *webFuzzerStoredItem {
+				tab := state.ByID[node["tabId"].(string)]
+				if group := state.ByID[tab.Item.GroupID]; group != nil && group.IsGroup {
+					return group
+				}
+				return tab
+			}
+			// Preserve root display order, with each group's members kept together.
+			sort.SliceStable(nodes, func(i, j int) bool {
+				if kind == "tab" {
+					left, right := parent(nodes[i]), parent(nodes[j])
+					if left.Item.SortField != right.Item.SortField {
+						return left.Item.SortField < right.Item.SortField
+					}
+					if left.Config.PageId != right.Config.PageId {
+						return positions[left.Config.PageId] < positions[right.Config.PageId]
+					}
+				}
+				return numericMapValue(nodes[i], "sort") < numericMapValue(nodes[j], "sort")
+			})
 			if cursor.Offset > len(nodes) {
 				return nil, utils.Error("invalid cursor offset")
 			}
@@ -226,59 +198,138 @@ func handleReadWebFuzzerWorkspace(name string) ToolHandlerWrapperFunc {
 	}
 }
 
-// Resource IDs are explicit in the new tools. pageId remains a legacy alias
-// for execute/update tools; groupId on a group must not mean its root parent.
-func webFuzzerPublicSummary(node map[string]any) map[string]any {
-	if node["kind"] == "group" {
-		node["groupId"] = node["pageId"]
-	} else {
-		node["tabId"] = node["pageId"]
-	}
-	return node
-}
-
 func handleCreateWebFuzzerGroup(s *MCPServer) server.ToolHandlerFunc {
 	return func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		args := req.Params.Arguments
-		name, _ := args["groupName"].(string)
-		if strings.TrimSpace(name) == "" {
-			return nil, utils.Error("groupName is required")
+		if err := s.ensureLocalClient(); err != nil {
+			return nil, err
 		}
-		_, hasTabs := args["tabIds"]
-		_, hasInitial := args["initialTabs"]
-		if hasTabs == hasInitial {
+		var args struct {
+			GroupID, GroupName, Color string
+			TabIDs                    []string
+			InitialTabs               []webFuzzerTabCreateInput
+			Expand, OpenFlag          *bool
+		}
+		if err := decodeWebFuzzerArguments(req.Params.Arguments, &args); err != nil {
+			return nil, err
+		}
+		_, hasTabs := req.Params.Arguments["tabIds"]
+		_, hasInitial := req.Params.Arguments["initialTabs"]
+		if hasTabs == hasInitial || (hasTabs && len(args.TabIDs) == 0) || (hasInitial && len(args.InitialTabs) == 0) {
 			return nil, utils.Error("provide exactly one non-empty tabIds or initialTabs list")
 		}
-		if hasInitial {
-			req.Params.Arguments = map[string]any{"tabs": args["initialTabs"], "groupName": args["groupName"], "groupColor": args["color"], "openFlag": args["openFlag"]}
-			return handleCreateWebFuzzerTabs(s)(ctx, req)
+		state, err := loadWebFuzzerState(ctx, s)
+		if err != nil {
+			return nil, err
 		}
-		req.Params.Arguments = map[string]any{"action": "create", "groupName": args["groupName"], "tabIds": args["tabIds"], "color": args["color"], "openFlag": args["openFlag"]}
-		return handleManageWebFuzzerTabGroup(s)(ctx, req)
+		if hasTabs {
+			ids, err := validateWebFuzzerTabIDs(args.TabIDs)
+			if err != nil {
+				return nil, err
+			}
+			return createWebFuzzerGroup(ctx, s, state, strings.TrimSpace(args.GroupID), strings.TrimSpace(args.GroupName), args.Color,
+				boolArgumentDefault(args.Expand, true), ids, boolArgumentDefault(args.OpenFlag, true))
+		}
+		group, err := yakit.BuildWebFuzzerGroupConfig(args.GroupName, func(options *yakit.WebFuzzerGroupBuildOptions) {
+			options.GroupID = strings.TrimSpace(args.GroupID)
+			options.Color = args.Color
+			options.SortField = state.nextTopLevelSort()
+			options.Expand = boolArgumentDefault(args.Expand, true)
+		})
+		if err != nil {
+			return nil, err
+		}
+		if state.ByID[group.PageId] != nil {
+			return nil, utils.Errorf("web fuzzer group id %q already exists", group.PageId)
+		}
+		return createWebFuzzerTabs(ctx, s, state, args.InitialTabs, group.PageId, group, boolArgumentDefault(args.OpenFlag, true))
 	}
 }
 
-func handleWebFuzzerGroupAlias(action string) ToolHandlerWrapperFunc {
-	return func(s *MCPServer) server.ToolHandlerFunc {
-		return func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-			args := map[string]any{"action": action, "groupId": req.Params.Arguments["groupId"]}
-			if action == "delete" {
-				disposition := utils.InterfaceToString(req.Params.Arguments["tabDisposition"])
-				if disposition != "ungroup" && disposition != "close" {
-					return nil, utils.Error("tabDisposition must be ungroup or close")
-				}
-				args["deleteTabs"] = disposition == "close"
-			} else {
-				for _, key := range []string{"groupName", "color", "expand"} {
-					if value, ok := req.Params.Arguments[key]; ok {
-						args[key] = value
-					}
-				}
-			}
-			req.Params.Arguments = args
-			return handleManageWebFuzzerTabGroup(s)(ctx, req)
+func handleUpdateWebFuzzerGroup(s *MCPServer) server.ToolHandlerFunc {
+	return func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		if err := s.ensureLocalClient(); err != nil {
+			return nil, err
 		}
+		var args struct {
+			GroupID, GroupName, Color string
+			Expand                    bool
+			OpenFlag                  *bool
+		}
+		if err := decodeWebFuzzerArguments(req.Params.Arguments, &args); err != nil {
+			return nil, err
+		}
+		state, err := loadWebFuzzerState(ctx, s)
+		if err != nil {
+			return nil, err
+		}
+		return updateWebFuzzerGroup(ctx, s, state, args.GroupID, args.GroupName, args.Color, args.Expand, nil, req.Params.Arguments, boolArgumentDefault(args.OpenFlag, false))
 	}
+}
+
+func handleSetWebFuzzerGroupTabs(s *MCPServer) server.ToolHandlerFunc {
+	return func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		if err := s.ensureLocalClient(); err != nil {
+			return nil, err
+		}
+		var args struct {
+			GroupID  string
+			TabIDs   []string
+			OpenFlag *bool
+		}
+		if err := decodeWebFuzzerArguments(req.Params.Arguments, &args); err != nil {
+			return nil, err
+		}
+		ids, err := validateWebFuzzerTabIDs(args.TabIDs)
+		if err != nil {
+			return nil, err
+		}
+		state, err := loadWebFuzzerState(ctx, s)
+		if err != nil {
+			return nil, err
+		}
+		return updateWebFuzzerGroup(ctx, s, state, args.GroupID, "", "", false, ids, req.Params.Arguments, boolArgumentDefault(args.OpenFlag, false))
+	}
+}
+
+func handleDeleteWebFuzzerGroup(s *MCPServer) server.ToolHandlerFunc {
+	return func(ctx context.Context, req mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		if err := s.ensureLocalClient(); err != nil {
+			return nil, err
+		}
+		var args struct {
+			GroupID, TabDisposition string
+			OpenFlag                *bool
+		}
+		if err := decodeWebFuzzerArguments(req.Params.Arguments, &args); err != nil {
+			return nil, err
+		}
+		if args.TabDisposition != "ungroup" && args.TabDisposition != "close" {
+			return nil, utils.Error("tabDisposition must be ungroup or close")
+		}
+		state, err := loadWebFuzzerState(ctx, s)
+		if err != nil {
+			return nil, err
+		}
+		return deleteWebFuzzerGroup(ctx, s, state, args.GroupID, args.TabDisposition == "close", boolArgumentDefault(args.OpenFlag, false))
+	}
+}
+
+// Reject malformed member lists rather than silently dropping IDs or changing order.
+func validateWebFuzzerTabIDs(ids []string) ([]string, error) {
+	if len(ids) == 0 {
+		return nil, utils.Error("tabIds is required and must not be empty")
+	}
+	result := make([]string, 0, len(ids))
+	seen := map[string]bool{}
+	for _, id := range ids {
+		id = strings.TrimSpace(id)
+		if id == "" || seen[id] {
+			return nil, utils.Error("tabIds must contain unique, non-empty IDs")
+		}
+		seen[id] = true
+		result = append(result, id)
+	}
+	return result, nil
 }
 
 func handleMoveWebFuzzerTabs(s *MCPServer) server.ToolHandlerFunc {
@@ -289,11 +340,17 @@ func handleMoveWebFuzzerTabs(s *MCPServer) server.ToolHandlerFunc {
 		var args struct {
 			TabIDs        []string
 			TargetGroupID string
+			OpenFlag      *bool
 		}
 		if err := decodeWebFuzzerArguments(req.Params.Arguments, &args); err != nil {
 			return nil, err
 		}
-		args.TabIDs = uniqueNonEmptyStrings(args.TabIDs)
+		var err error
+		args.TabIDs, err = validateWebFuzzerTabIDs(args.TabIDs)
+		if err != nil {
+			return nil, err
+		}
+		args.TargetGroupID = strings.TrimSpace(args.TargetGroupID)
 		if len(args.TabIDs) == 0 || args.TargetGroupID == "" {
 			return nil, utils.Error("non-empty tabIds and targetGroupId are required; use 0 for the root")
 		}
@@ -332,8 +389,8 @@ func handleMoveWebFuzzerTabs(s *MCPServer) server.ToolHandlerFunc {
 		if err := saveWebFuzzerState(ctx, s, state, changed, deleted); err != nil {
 			return nil, err
 		}
-		broadcastWebFuzzerGroupMutation(false, changed, deleted)
-		result := webFuzzerMutationResult("tabs-moved", false, changed, deleted)
+		broadcastWebFuzzerGroupMutation(boolArgumentDefault(args.OpenFlag, false), changed, deleted)
+		result := webFuzzerMutationResult("tabs-moved", boolArgumentDefault(args.OpenFlag, false), changed, deleted)
 		result["targetGroupId"], result["deletedGroupIds"] = args.TargetGroupID, deleted
 		return NewCommonCallToolResult(result)
 	}

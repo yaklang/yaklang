@@ -12,8 +12,8 @@ import (
 
 func TestWebFuzzerTabRejectsReservedIDs(t *testing.T) {
 	for _, id := range []string{"0", "looks-like-group"} {
-		_, err := (webFuzzerTabCreateInput{PageID: id, Request: "GET / HTTP/1.1\r\nHost: example.com\r\n\r\n"}).build("0", 1, "tab")
-		require.ErrorContains(t, err, "tab pageId cannot")
+		_, err := (webFuzzerTabCreateInput{TabID: id, Request: "GET / HTTP/1.1\r\nHost: example.com\r\n\r\n"}).build("0", 1, "tab")
+		require.ErrorContains(t, err, "tabId cannot")
 	}
 }
 
@@ -44,7 +44,7 @@ func TestWebFuzzerWorkspaceToolsLifecycle(t *testing.T) {
 		members := invokeWebFuzzerTool(t, ctx, srv, "list_web_fuzzer_tabs", map[string]any{"scope": "group", "groupId": groupID})
 		tabIDs := []string{}
 		for _, item := range members["items"].([]any) {
-			tabID := item.(map[string]any)["pageId"].(string)
+			tabID := item.(map[string]any)["tabId"].(string)
 			tabIDs = append(tabIDs, tabID)
 			ids = append(ids, tabID)
 		}
@@ -125,9 +125,9 @@ func TestCreateWebFuzzerTabRejectsSavedOnlyID(t *testing.T) {
 	require.NoError(t, err)
 	_, err = srv.grpcClient.SaveFuzzerConfig(ctx, &ypb.SaveFuzzerConfigRequest{Data: []*ypb.FuzzerConfig{config}})
 	require.NoError(t, err)
-	_, err = InvokeBuiltinTool(ctx, srv, "create_web_fuzzer_tab", map[string]any{
-		"pageId": id, "request": "GET /replacement HTTP/1.1\r\nHost: example.test\r\n\r\n", "isHttps": false,
-	})
+	_, err = InvokeBuiltinTool(ctx, srv, "create_web_fuzzer_tabs", map[string]any{"tabs": []any{map[string]any{
+		"tabId": id, "request": "GET /replacement HTTP/1.1\r\nHost: example.test\r\n\r\n", "isHttps": false,
+	}}, "openFlag": true})
 	require.ErrorContains(t, err, "already exists in saved configurations")
 	saved, err := srv.grpcClient.QueryFuzzerConfig(ctx, &ypb.QueryFuzzerConfigRequest{PageId: []string{id}, Pagination: &ypb.Paging{Limit: -1}})
 	require.NoError(t, err)
