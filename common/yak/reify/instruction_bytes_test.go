@@ -124,17 +124,31 @@ func TestTraceAddressAndLine(t *testing.T) {
 	asm, err := reify.Lift(context.Background(), bin, reify.WithMode(reify.ModeASM), reify.WithFunction("combine"))
 	require.NoError(t, err)
 	defer asm.Close()
-	require.Greater(t, len(asm.Lines), 3)
-	line := asm.Lines[3]
+	var line core.DisassemblyLine
+	for _, candidate := range asm.Lines {
+		if candidate.Size > 1 {
+			line = candidate
+			break
+		}
+	}
+	require.NotZero(t, line.Address)
 
 	trace, err := reify.TraceAddress(context.Background(), bin, line.Address)
 	require.NoError(t, err)
 	require.Equal(t, line.Address, trace.Address)
 	require.Equal(t, line.Bytes, trace.Bytes)
 	require.Equal(t, line.FileOffset, trace.FileOffset)
+	require.NotEmpty(t, trace.Text)
 	require.NotNil(t, trace.Section)
 	require.NotNil(t, trace.Function)
 	require.Equal(t, image[trace.FileOffset:trace.FileOffset+uint64(trace.Size)], trace.Bytes)
+
+	// An address inside the instruction resolves to the whole instruction, not
+	// to a misaligned decode that starts at the byte.
+	middle, err := reify.TraceAddress(context.Background(), bin, line.Address+1)
+	require.NoError(t, err)
+	require.Equal(t, line.Address, middle.Address)
+	require.Equal(t, line.Bytes, middle.Bytes)
 
 	source, err := reify.Lift(context.Background(), bin, reify.WithMode(reify.ModeSource), reify.WithFunction("combine"))
 	require.NoError(t, err)
