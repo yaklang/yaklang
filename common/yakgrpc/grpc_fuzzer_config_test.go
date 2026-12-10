@@ -265,40 +265,18 @@ func TestGRPCMUSTPASS_FuzzerLiveCacheDedup(t *testing.T) {
 	assertDeduped(yakit.GetProjectKey(server.GetProjectDatabase(), cacheKey))
 }
 
-func TestGRPCMUSTPASS_FuzzerWorkspaceConditionalCommit(t *testing.T) {
+func TestGRPCMUSTPASS_FuzzerLiveCacheSnapshotSave(t *testing.T) {
 	client, _, err := NewLocalClientAndServerWithTempDatabase(t)
 	require.NoError(t, err)
 	ctx := context.Background()
-	initial, err := client.GetProjectKey(ctx, &ypb.GetKeyRequest{Key: yakit.WebFuzzerCacheProjectKey})
-	require.NoError(t, err)
-	require.NotEmpty(t, initial.ValueHash)
-	config, err := yakit.BuildWebFuzzerConfig(&ypb.FuzzerRequest{Request: "GET / HTTP/1.1\r\nHost: example.test\r\n\r\n"})
-	require.NoError(t, err)
-	_, err = client.SaveFuzzerConfig(ctx, &ypb.SaveFuzzerConfigRequest{
-		Data: []*ypb.FuzzerConfig{config}, UpdateLiveCache: true,
-		ExpectedCacheToken: initial.ValueHash, LiveCache: "[" + config.Config + "]",
-	})
-	require.NoError(t, err)
-	_, err = client.SetProjectKey(ctx, &ypb.SetKeyRequest{Key: yakit.WebFuzzerCacheProjectKey, Value: "[]", ExpectedValueHash: initial.ValueHash})
-	require.ErrorContains(t, err, "WEB_FUZZER_WORKSPACE_CONFLICT")
-	current, err := client.GetProjectKey(ctx, &ypb.GetKeyRequest{Key: yakit.WebFuzzerCacheProjectKey})
-	require.NoError(t, err)
-	require.Contains(t, current.Value, config.PageId)
-	require.NotEqual(t, initial.ValueHash, current.ValueHash)
-	unchanged, err := client.GetProjectKey(ctx, &ypb.GetKeyRequest{Key: yakit.WebFuzzerCacheProjectKey, IfValueHash: current.ValueHash})
-	require.NoError(t, err)
-	require.Empty(t, unchanged.Value)
-	require.Equal(t, current.ValueHash, unchanged.ValueHash)
-	_, err = client.SetProjectKey(ctx, &ypb.SetKeyRequest{Key: yakit.WebFuzzerCacheProjectKey, Value: "[]", ExpectedValueHash: current.ValueHash})
-	require.NoError(t, err)
-	closed, err := client.GetProjectKey(ctx, &ypb.GetKeyRequest{Key: yakit.WebFuzzerCacheProjectKey})
-	require.NoError(t, err)
-	_, err = client.SaveFuzzerConfig(ctx, &ypb.SaveFuzzerConfigRequest{
-		Data: []*ypb.FuzzerConfig{config}, UpdateLiveCache: true,
-		ExpectedCacheToken: closed.ValueHash, LiveCache: "[" + config.Config + "]",
-	})
-	require.ErrorContains(t, err, "already exists in saved configurations")
-	current, err = client.GetProjectKey(ctx, &ypb.GetKeyRequest{Key: yakit.WebFuzzerCacheProjectKey})
-	require.NoError(t, err)
-	require.Equal(t, "[]", current.Value)
+	for _, snapshot := range []string{
+		`[{"id":"a","groupId":"0"},{"id":"b","groupId":"0"}]`,
+		`[{"id":"a","groupId":"0"}]`,
+	} {
+		_, err := client.SetProjectKey(ctx, &ypb.SetKeyRequest{Key: yakit.WebFuzzerCacheProjectKey, Value: snapshot})
+		require.NoError(t, err)
+		saved, err := client.GetProjectKey(ctx, &ypb.GetKeyRequest{Key: yakit.WebFuzzerCacheProjectKey})
+		require.NoError(t, err)
+		require.JSONEq(t, snapshot, saved.Value)
+	}
 }

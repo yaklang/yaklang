@@ -2,7 +2,6 @@ package yakgrpc
 
 import (
 	"context"
-	"errors"
 	"strconv"
 	"sync"
 
@@ -11,8 +10,6 @@ import (
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/yakgrpc/yakit"
 	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
-	"google.golang.org/grpc/codes"
-	grpcstatus "google.golang.org/grpc/status"
 )
 
 func (s *Server) UpdateFromYakitResource(ctx context.Context, req *ypb.UpdateFromYakitResourceRequest) (*ypb.Empty, error) {
@@ -129,52 +126,27 @@ func (s *Server) DelKey(ctx context.Context, req *ypb.GetKeyRequest) (*ypb.Empty
 }
 
 func (s *Server) GetProjectKey(ctx context.Context, req *ypb.GetKeyRequest) (*ypb.GetKeyResult, error) {
-	db := s.GetProjectDatabase()
-	result := ""
-	token := ""
+	result := yakit.GetProjectKey(s.GetProjectDatabase(), req.GetKey())
 	if req.GetKey() == yakit.WebFuzzerCacheProjectKey {
-		// Normalize on read without writing back here: a concurrent frontend
-		// write must not be overwritten by this read-modify-write. Persistent
-		// repair happens on project switch and on the SetProjectKey path.
-		normalized, valueHash, normalizeErr := yakit.ReadWebFuzzerWorkspace(db, req.GetIfValueHash())
-		token = valueHash
-		result = normalized
+		normalized, _, normalizeErr := yakit.NormalizeWebFuzzerLiveCache(result)
 		if normalizeErr != nil {
-			if token == "" {
-				return nil, normalizeErr
-			}
 			log.Warnf("normalize web fuzzer live cache failed: %v", normalizeErr)
+		} else {
+			result = normalized
 		}
-	} else {
-		result = yakit.GetProjectKey(db, req.GetKey())
 	}
-	return &ypb.GetKeyResult{
-		Value:     utils.EscapeInvalidUTF8Byte([]byte(result)),
-		ValueHash: token,
-	}, nil
+	return &ypb.GetKeyResult{Value: utils.EscapeInvalidUTF8Byte([]byte(result))}, nil
 }
 
 func (s *Server) SetProjectKey(ctx context.Context, req *ypb.SetKeyRequest) (*ypb.Empty, error) {
 	value := req.GetValue()
-	if req.GetKey() == "fuzzer_sequence_cache" {
-		if err := yakit.SaveWebFuzzerSequence(s.GetProjectDatabase(), value); err != nil {
-			return nil, err
-		}
-		return &ypb.Empty{}, nil
-	}
 	if req.GetKey() == yakit.WebFuzzerCacheProjectKey {
-		if req.GetTTL() > 0 {
-			return nil, grpcstatus.Error(codes.InvalidArgument, "Web Fuzzer workspace cannot expire")
-		}
-		if err := yakit.CommitWebFuzzerWorkspace(s.GetProjectDatabase(), req.GetExpectedValueHash(), value, nil, nil); err != nil {
-			if errors.Is(err, yakit.ErrWebFuzzerWorkspaceConflict) {
-				return nil, grpcstatus.Error(codes.Aborted, err.Error())
-			}
+		if err := yakit.SaveWebFuzzerLiveCache(s.GetProjectDatabase(), value); err != nil {
 			return nil, err
 		}
-		yakit.BroadcastData(yakit.ServerPushType_WebFuzzerTab, &yakit.WebFuzzerTabPush{Action: yakit.WebFuzzerTabPushActionSync})
 		return &ypb.Empty{}, nil
 	}
+
 	if req.GetTTL() > 0 {
 		err := yakit.SetProjectKeyWithTTL(s.GetProjectDatabase(), req.GetKey(), value, int(req.GetTTL()))
 		if err != nil {

@@ -26874,15 +26874,10 @@ func (x *DeleteFuzzerLabelRequest) GetHash() string {
 }
 
 type SaveFuzzerConfigRequest struct {
-	state protoimpl.MessageState `protogen:"open.v1"`
-	Data  []*FuzzerConfig        `protobuf:"bytes,1,rep,name=Data,proto3" json:"Data,omitempty"`
-	// Atomically update the current workspace with these configs. Legacy saves omit this.
-	UpdateLiveCache    bool     `protobuf:"varint,2,opt,name=UpdateLiveCache,proto3" json:"UpdateLiveCache,omitempty"`
-	ExpectedCacheToken string   `protobuf:"bytes,3,opt,name=ExpectedCacheToken,proto3" json:"ExpectedCacheToken,omitempty"`
-	LiveCache          string   `protobuf:"bytes,4,opt,name=LiveCache,proto3" json:"LiveCache,omitempty"`
-	DeletedPageIds     []string `protobuf:"bytes,5,rep,name=DeletedPageIds,proto3" json:"DeletedPageIds,omitempty"`
-	unknownFields      protoimpl.UnknownFields
-	sizeCache          protoimpl.SizeCache
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Data          []*FuzzerConfig        `protobuf:"bytes,1,rep,name=Data,proto3" json:"Data,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *SaveFuzzerConfigRequest) Reset() {
@@ -26918,34 +26913,6 @@ func (*SaveFuzzerConfigRequest) Descriptor() ([]byte, []int) {
 func (x *SaveFuzzerConfigRequest) GetData() []*FuzzerConfig {
 	if x != nil {
 		return x.Data
-	}
-	return nil
-}
-
-func (x *SaveFuzzerConfigRequest) GetUpdateLiveCache() bool {
-	if x != nil {
-		return x.UpdateLiveCache
-	}
-	return false
-}
-
-func (x *SaveFuzzerConfigRequest) GetExpectedCacheToken() string {
-	if x != nil {
-		return x.ExpectedCacheToken
-	}
-	return ""
-}
-
-func (x *SaveFuzzerConfigRequest) GetLiveCache() string {
-	if x != nil {
-		return x.LiveCache
-	}
-	return ""
-}
-
-func (x *SaveFuzzerConfigRequest) GetDeletedPageIds() []string {
-	if x != nil {
-		return x.DeletedPageIds
 	}
 	return nil
 }
@@ -30797,14 +30764,12 @@ func (x *OnlineProfile) GetIsCompany() bool {
 }
 
 type SetKeyRequest struct {
-	state protoimpl.MessageState `protogen:"open.v1"`
-	Key   string                 `protobuf:"bytes,1,opt,name=Key,proto3" json:"Key,omitempty"`
-	Value string                 `protobuf:"bytes,2,opt,name=Value,proto3" json:"Value,omitempty"`
-	TTL   int64                  `protobuf:"varint,3,opt,name=TTL,proto3" json:"TTL,omitempty"`
-	// Optional compare-and-set token for fuzzer-list-cache, obtained from GetProjectKey.
-	ExpectedValueHash string `protobuf:"bytes,4,opt,name=ExpectedValueHash,proto3" json:"ExpectedValueHash,omitempty"`
-	unknownFields     protoimpl.UnknownFields
-	sizeCache         protoimpl.SizeCache
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Key           string                 `protobuf:"bytes,1,opt,name=Key,proto3" json:"Key,omitempty"`
+	Value         string                 `protobuf:"bytes,2,opt,name=Value,proto3" json:"Value,omitempty"`
+	TTL           int64                  `protobuf:"varint,3,opt,name=TTL,proto3" json:"TTL,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *SetKeyRequest) Reset() {
@@ -30858,18 +30823,9 @@ func (x *SetKeyRequest) GetTTL() int64 {
 	return 0
 }
 
-func (x *SetKeyRequest) GetExpectedValueHash() string {
-	if x != nil {
-		return x.ExpectedValueHash
-	}
-	return ""
-}
-
 type GetKeyRequest struct {
-	state protoimpl.MessageState `protogen:"open.v1"`
-	Key   string                 `protobuf:"bytes,1,opt,name=Key,proto3" json:"Key,omitempty"`
-	// For fuzzer-list-cache: if unchanged, return ValueHash with an empty Value.
-	IfValueHash   string `protobuf:"bytes,2,opt,name=IfValueHash,proto3" json:"IfValueHash,omitempty"`
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Key           string                 `protobuf:"bytes,1,opt,name=Key,proto3" json:"Key,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -30911,18 +30867,9 @@ func (x *GetKeyRequest) GetKey() string {
 	return ""
 }
 
-func (x *GetKeyRequest) GetIfValueHash() string {
-	if x != nil {
-		return x.IfValueHash
-	}
-	return ""
-}
-
 type GetKeyResult struct {
-	state protoimpl.MessageState `protogen:"open.v1"`
-	Value string                 `protobuf:"bytes,1,opt,name=Value,proto3" json:"Value,omitempty"`
-	// Opaque project-scoped token. Empty means conditional saves are unsupported.
-	ValueHash     string `protobuf:"bytes,2,opt,name=ValueHash,proto3" json:"ValueHash,omitempty"`
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Value         string                 `protobuf:"bytes,1,opt,name=Value,proto3" json:"Value,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -30960,13 +30907,6 @@ func (*GetKeyResult) Descriptor() ([]byte, []int) {
 func (x *GetKeyResult) GetValue() string {
 	if x != nil {
 		return x.Value
-	}
-	return ""
-}
-
-func (x *GetKeyResult) GetValueHash() string {
-	if x != nil {
-		return x.ValueHash
 	}
 	return ""
 }
@@ -39862,13 +39802,13 @@ type StartBruteParams struct {
 	Concurrent int64 `protobuf:"varint,8,opt,name=Concurrent,proto3" json:"Concurrent,omitempty"`
 	Retry      int64 `protobuf:"varint,9,opt,name=Retry,proto3" json:"Retry,omitempty"`
 	// 目标任务内并发
-	TargetTaskConcurrent int64 `protobuf:"varint,10,opt,name=TargetTaskConcurrent,proto3" json:"TargetTaskConcurrent,omitempty"`
-	OkToStop         bool   `protobuf:"varint,11,opt,name=OkToStop,proto3" json:"OkToStop,omitempty"`
-	DelayMin         int64  `protobuf:"varint,12,opt,name=DelayMin,proto3" json:"DelayMin,omitempty"`
-	DelayMax         int64  `protobuf:"varint,13,opt,name=DelayMax,proto3" json:"DelayMax,omitempty"`
-	PluginScriptName string `protobuf:"bytes,14,opt,name=PluginScriptName,proto3" json:"PluginScriptName,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	TargetTaskConcurrent int64  `protobuf:"varint,10,opt,name=TargetTaskConcurrent,proto3" json:"TargetTaskConcurrent,omitempty"`
+	OkToStop             bool   `protobuf:"varint,11,opt,name=OkToStop,proto3" json:"OkToStop,omitempty"`
+	DelayMin             int64  `protobuf:"varint,12,opt,name=DelayMin,proto3" json:"DelayMin,omitempty"`
+	DelayMax             int64  `protobuf:"varint,13,opt,name=DelayMax,proto3" json:"DelayMax,omitempty"`
+	PluginScriptName     string `protobuf:"bytes,14,opt,name=PluginScriptName,proto3" json:"PluginScriptName,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
 }
 
 func (x *StartBruteParams) Reset() {
@@ -49502,8 +49442,8 @@ type ExecHistoryRecord struct {
 	// Uid
 	Id string `protobuf:"bytes,9,opt,name=Id,proto3" json:"Id,omitempty"`
 	// 展示界面内容
-	Stdout []byte `protobuf:"bytes,10,opt,name=Stdout,proto3" json:"Stdout,omitempty"`
-	Stderr []byte `protobuf:"bytes,11,opt,name=Stderr,proto3" json:"Stderr,omitempty"`
+	Stdout        []byte `protobuf:"bytes,10,opt,name=Stdout,proto3" json:"Stdout,omitempty"`
+	Stderr        []byte `protobuf:"bytes,11,opt,name=Stderr,proto3" json:"Stderr,omitempty"`
 	RuntimeId     string `protobuf:"bytes,12,opt,name=RuntimeId,proto3" json:"RuntimeId,omitempty"`
 	FromYakModule string `protobuf:"bytes,13,opt,name=FromYakModule,proto3" json:"FromYakModule,omitempty"`
 	StdoutLen     int64  `protobuf:"varint,14,opt,name=StdoutLen,proto3" json:"StdoutLen,omitempty"`
@@ -86058,13 +85998,9 @@ const file_yakgrpc_proto_rawDesc = "" +
 	"\x12DefaultDescription\x18\x04 \x01(\tR\x12DefaultDescription\x12\x12\n" +
 	"\x04Hash\x18\x05 \x01(\tR\x04Hash\".\n" +
 	"\x18DeleteFuzzerLabelRequest\x12\x12\n" +
-	"\x04Hash\x18\x01 \x01(\tR\x04Hash\"\xe0\x01\n" +
+	"\x04Hash\x18\x01 \x01(\tR\x04Hash\"@\n" +
 	"\x17SaveFuzzerConfigRequest\x12%\n" +
-	"\x04Data\x18\x01 \x03(\v2\x11.ypb.FuzzerConfigR\x04Data\x12(\n" +
-	"\x0fUpdateLiveCache\x18\x02 \x01(\bR\x0fUpdateLiveCache\x12.\n" +
-	"\x12ExpectedCacheToken\x18\x03 \x01(\tR\x12ExpectedCacheToken\x12\x1c\n" +
-	"\tLiveCache\x18\x04 \x01(\tR\tLiveCache\x12&\n" +
-	"\x0eDeletedPageIds\x18\x05 \x03(\tR\x0eDeletedPageIds\"_\n" +
+	"\x04Data\x18\x01 \x03(\v2\x11.ypb.FuzzerConfigR\x04Data\"_\n" +
 	"\x18QueryFuzzerConfigRequest\x12+\n" +
 	"\n" +
 	"Pagination\x18\x01 \x01(\v2\v.ypb.PagingR\n" +
@@ -86405,18 +86341,15 @@ const file_yakgrpc_proto_rawDesc = "" +
 	"\aBaseUrl\x18\x01 \x01(\tR\aBaseUrl\x12\x1a\n" +
 	"\bPassword\x18\x02 \x01(\tR\bPassword\x12\x14\n" +
 	"\x05Proxy\x18\x03 \x01(\tR\x05Proxy\x12\x1c\n" +
-	"\tIsCompany\x18\x04 \x01(\bR\tIsCompany\"w\n" +
+	"\tIsCompany\x18\x04 \x01(\bR\tIsCompany\"I\n" +
 	"\rSetKeyRequest\x12\x10\n" +
 	"\x03Key\x18\x01 \x01(\tR\x03Key\x12\x14\n" +
 	"\x05Value\x18\x02 \x01(\tR\x05Value\x12\x10\n" +
-	"\x03TTL\x18\x03 \x01(\x03R\x03TTL\x12,\n" +
-	"\x11ExpectedValueHash\x18\x04 \x01(\tR\x11ExpectedValueHash\"C\n" +
+	"\x03TTL\x18\x03 \x01(\x03R\x03TTL\"!\n" +
 	"\rGetKeyRequest\x12\x10\n" +
-	"\x03Key\x18\x01 \x01(\tR\x03Key\x12 \n" +
-	"\vIfValueHash\x18\x02 \x01(\tR\vIfValueHash\"B\n" +
+	"\x03Key\x18\x01 \x01(\tR\x03Key\"$\n" +
 	"\fGetKeyResult\x12\x14\n" +
-	"\x05Value\x18\x01 \x01(\tR\x05Value\x12\x1c\n" +
-	"\tValueHash\x18\x02 \x01(\tR\tValueHash\"\xa6\x01\n" +
+	"\x05Value\x18\x01 \x01(\tR\x05Value\"\xa6\x01\n" +
 	"\x0eGeneralStorage\x12\x10\n" +
 	"\x03Key\x18\x01 \x01(\tR\x03Key\x12\x14\n" +
 	"\x05Value\x18\x02 \x01(\tR\x05Value\x12\x1c\n" +

@@ -150,7 +150,7 @@ func DeleteWebFuzzerConfig(db *gorm.DB, pageIds []string, deleteAll bool) (int64
 // frontend live cache. Cache entries are keyed by their JSON "id"; when the
 // same id appears more than once, keep the first payload and position, except
 // that real group metadata replaces an orphan-recovery placeholder. This is
-// also the frontend's conflict policy. Repair retains the original JSON.
+// also the frontend's duplicate-node policy. Repair retains the original JSON.
 func NormalizeWebFuzzerLiveCache(raw string) (string, bool, error) {
 	if strings.TrimSpace(raw) == "" {
 		return raw, false, nil
@@ -228,7 +228,7 @@ func RepairWebFuzzerLiveCache(db *gorm.DB) error {
 	if !changed && withoutEmpty == normalized {
 		return nil
 	}
-	if err := CommitWebFuzzerWorkspace(db, webFuzzerCacheToken(db, raw), raw, nil, nil); err != nil {
+	if err := SaveWebFuzzerLiveCache(db, raw); err != nil {
 		return utils.Wrap(err, "persist normalized web fuzzer live cache failed")
 	}
 	return nil

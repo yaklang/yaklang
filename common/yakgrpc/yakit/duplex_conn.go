@@ -274,8 +274,6 @@ const (
 	WebFuzzerTabPushActionCreate = "create"
 	WebFuzzerTabPushActionUpdate = "update"
 	WebFuzzerTabPushActionDelete = "delete"
-	// Sync invalidates the persisted workspace; clients fetch using their token.
-	WebFuzzerTabPushActionSync = "sync"
 )
 
 type WebFuzzerTabPush struct {

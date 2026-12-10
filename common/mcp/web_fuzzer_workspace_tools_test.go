@@ -4,6 +4,7 @@ import (
 	"context"
 	"testing"
 
+	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
 	"github.com/yaklang/yaklang/common/yakgrpc/yakit"
 	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
@@ -73,8 +74,11 @@ func TestWebFuzzerWorkspaceToolsLifecycle(t *testing.T) {
 	require.Len(t, page["items"].([]any), 1)
 	require.NotContains(t, page["items"].([]any)[0].(map[string]any), "request")
 	invokeWebFuzzerTool(t, ctx, srv, "update_web_fuzzer_group", map[string]any{"groupId": first, "groupName": "renamed"})
-	_, err = InvokeBuiltinTool(ctx, srv, "list_web_fuzzer_tabs", map[string]any{"limit": 1, "cursor": page["nextCursor"]})
-	require.ErrorContains(t, err, "restart pagination")
+	next := invokeWebFuzzerTool(t, ctx, srv, "list_web_fuzzer_tabs", map[string]any{"limit": 1, "cursor": page["nextCursor"]})
+	require.Len(t, next["items"].([]any), 1)
+	require.NotEqual(t, page["items"].([]any)[0].(map[string]any)["tabId"], next["items"].([]any)[0].(map[string]any)["tabId"])
+	_, err = InvokeBuiltinTool(ctx, srv, "list_web_fuzzer_tabs", map[string]any{"nameContains": "changed", "cursor": page["nextCursor"]})
+	require.ErrorContains(t, err, "changed filters")
 	moved := invokeWebFuzzerTool(t, ctx, srv, "move_web_fuzzer_tabs", map[string]any{"tabIds": tabs, "targetGroupId": second})
 	require.Contains(t, moved["deletedGroupIds"].([]any), first)
 	_, err = InvokeBuiltinTool(ctx, srv, "get_web_fuzzer_group", map[string]any{"groupId": first})
@@ -99,4 +103,37 @@ func TestWebFuzzerWorkspaceToolsRejectAmbiguousAndEmptyGroups(t *testing.T) {
 	}
 	_, err = InvokeBuiltinTool(context.Background(), srv, "delete_web_fuzzer_group", map[string]any{"groupId": "g-group"})
 	require.ErrorContains(t, err, "tabDisposition")
+}
+
+func TestCreateWebFuzzerTabRejectsSavedOnlyID(t *testing.T) {
+	yakit.GuardConfigurationForTest(t)
+	yakit.CallPostInitDatabase()
+	srv, err := NewMCPServer(WithEnableAllToolSets())
+	require.NoError(t, err)
+	require.NoError(t, srv.BindLocalGRPCClient())
+	ctx := context.Background()
+	original, err := srv.grpcClient.GetProjectKey(ctx, &ypb.GetKeyRequest{Key: yakit.WebFuzzerCacheProjectKey})
+	require.NoError(t, err)
+	id := uuid.NewString()
+	config, err := yakit.BuildWebFuzzerConfig(&ypb.FuzzerRequest{Request: "GET /saved HTTP/1.1\r\nHost: example.test\r\n\r\n"}, func(opts *yakit.WebFuzzerPageBuildOptions) { opts.PageID = id })
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_, _ = srv.grpcClient.DeleteFuzzerConfig(ctx, &ypb.DeleteFuzzerConfigRequest{PageId: []string{id}})
+		_, _ = srv.grpcClient.SetProjectKey(ctx, &ypb.SetKeyRequest{Key: yakit.WebFuzzerCacheProjectKey, Value: original.Value})
+	})
+	_, err = srv.grpcClient.SetProjectKey(ctx, &ypb.SetKeyRequest{Key: yakit.WebFuzzerCacheProjectKey, Value: "[]"})
+	require.NoError(t, err)
+	_, err = srv.grpcClient.SaveFuzzerConfig(ctx, &ypb.SaveFuzzerConfigRequest{Data: []*ypb.FuzzerConfig{config}})
+	require.NoError(t, err)
+	_, err = InvokeBuiltinTool(ctx, srv, "create_web_fuzzer_tab", map[string]any{
+		"pageId": id, "request": "GET /replacement HTTP/1.1\r\nHost: example.test\r\n\r\n", "isHttps": false,
+	})
+	require.ErrorContains(t, err, "already exists in saved configurations")
+	saved, err := srv.grpcClient.QueryFuzzerConfig(ctx, &ypb.QueryFuzzerConfigRequest{PageId: []string{id}, Pagination: &ypb.Paging{Limit: -1}})
+	require.NoError(t, err)
+	require.Len(t, saved.Data, 1)
+	require.Equal(t, config.Config, saved.Data[0].Config)
+	current, err := srv.grpcClient.GetProjectKey(ctx, &ypb.GetKeyRequest{Key: yakit.WebFuzzerCacheProjectKey})
+	require.NoError(t, err)
+	require.JSONEq(t, "[]", current.Value)
 }

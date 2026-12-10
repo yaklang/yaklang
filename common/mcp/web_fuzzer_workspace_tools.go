@@ -26,7 +26,7 @@ func webFuzzerWorkspaceTools() ToolSetOption {
 			case "get_web_fuzzer_workspace":
 				options = append(options, mcp.WithNumber("depth", mcp.Description("1: root tabs and group summaries; 2: also include each group's tabs. Groups cannot contain groups. Requests are omitted."), mcp.Default(2), mcp.Min(1), mcp.Max(2)))
 			default:
-				options = append(options, mcp.WithString("nameContains"), mcp.WithNumber("limit", mcp.Default(100), mcp.Min(1), mcp.Max(500)), mcp.WithString("cursor", mcp.Description("nextCursor from the previous page; keep filters unchanged. A changed workspace requires restarting pagination.")))
+				options = append(options, mcp.WithString("nameContains"), mcp.WithNumber("limit", mcp.Default(100), mcp.Min(1), mcp.Max(500)), mcp.WithString("cursor", mcp.Description("nextCursor from the previous page; keep filters unchanged. Restart pagination after modifying the workspace.")))
 				if name == "list_web_fuzzer_tabs" {
 					options = append(options, mcp.WithString("scope", mcp.Enum("all", "ungrouped", "group"), mcp.Default("all")), mcp.WithString("groupId", mcp.Description("Required only for scope=group. Lists every member through pagination.")))
 				}
@@ -70,6 +70,15 @@ func webFuzzerWorkspaceTools() ToolSetOption {
 				return handleDeleteWebFuzzerTabs(s)(ctx, req)
 			}
 		})(set)
+		for _, name := range []string{
+			"create_web_fuzzer_tab", "create_web_fuzzer_tabs", "update_web_fuzzer_tab", "delete_web_fuzzer_tabs",
+			"manage_web_fuzzer_tab_group", "execute_web_fuzzer_tab", "create_web_fuzzer_group",
+			"update_web_fuzzer_group", "delete_web_fuzzer_group", "move_web_fuzzer_tabs", "close_web_fuzzer_tabs",
+		} {
+			if tool := set.Tools[name]; tool != nil {
+				tool.tool.Description += " Use during MCP-controlled automation; do not modify Web Fuzzer while the user is testing manually. Concurrent manual and MCP edits are not merged."
+			}
+		}
 	}
 }
 
@@ -91,7 +100,7 @@ func handleReadWebFuzzerWorkspace(name string) ToolHandlerWrapperFunc {
 			if err != nil {
 				return nil, err
 			}
-			result := map[string]any{"source": "live-cache", "snapshotToken": state.CacheToken, "invalidItems": state.Errors}
+			result := map[string]any{"source": "live-cache", "invalidItems": state.Errors}
 			if name == "get_web_fuzzer_tab" || name == "get_web_fuzzer_group" {
 				var record *webFuzzerStoredItem
 				if name == "get_web_fuzzer_tab" {
@@ -171,17 +180,14 @@ func handleReadWebFuzzerWorkspace(name string) ToolHandlerWrapperFunc {
 				return nil, utils.Error("limit must be between 1 and 500")
 			}
 			var cursor struct {
-				Token, Filter string
-				Offset        int
+				Filter string
+				Offset int
 			}
 			filter := name + "\x00" + args.GroupID + "\x00" + args.NameContains
 			if args.Cursor != "" {
 				data, err := base64.RawURLEncoding.DecodeString(args.Cursor)
 				if err != nil || json.Unmarshal(data, &cursor) != nil || cursor.Offset < 0 || cursor.Filter != filter {
 					return nil, utils.Error("invalid cursor or changed filters")
-				}
-				if cursor.Token != state.CacheToken {
-					return nil, utils.Error("workspace changed; restart pagination without a cursor")
 				}
 			}
 			query := state.queryResult(nil, kind, args.NameContains, args.GroupID, false)
@@ -205,7 +211,7 @@ func handleReadWebFuzzerWorkspace(name string) ToolHandlerWrapperFunc {
 			end := min(cursor.Offset+args.Limit, len(nodes))
 			result["items"], result["total"] = nodes[cursor.Offset:end], len(nodes)
 			if end < len(nodes) {
-				cursor.Token, cursor.Filter, cursor.Offset = state.CacheToken, filter, end
+				cursor.Filter, cursor.Offset = filter, end
 				data, _ := json.Marshal(cursor)
 				result["nextCursor"] = base64.RawURLEncoding.EncodeToString(data)
 			}
@@ -317,7 +323,7 @@ func handleMoveWebFuzzerTabs(s *MCPServer) server.ToolHandlerFunc {
 			position++
 		}
 		deleted := state.emptyGroupsAfter(membership, nil)
-		if err := syncWebFuzzerLiveCache(ctx, s, state, changed, deleted); err != nil {
+		if err := saveWebFuzzerState(ctx, s, state, changed, deleted); err != nil {
 			return nil, err
 		}
 		broadcastWebFuzzerGroupMutation(false, changed, deleted)
