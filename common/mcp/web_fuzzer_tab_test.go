@@ -72,7 +72,8 @@ func TestWebFuzzerTabDelayValidation(t *testing.T) {
 		{"infinite", 0, math.Inf(1), false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			input := webFuzzerTabCreateInput{Request: "GET / HTTP/1.1\r\nHost: example.test\r\n\r\n", MinDelaySeconds: tc.min, MaxDelaySeconds: tc.max}
+			isHTTPS := false
+			input := webFuzzerTabCreateInput{Request: "GET / HTTP/1.1\r\nHost: example.test\r\n\r\n", IsHTTPS: &isHTTPS, MinDelaySeconds: tc.min, MaxDelaySeconds: tc.max}
 			config, err := input.build("0", 1, "delay")
 			if !tc.valid {
 				require.ErrorContains(t, err, "random delay")

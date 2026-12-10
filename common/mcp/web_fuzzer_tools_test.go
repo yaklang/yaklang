@@ -151,3 +151,42 @@ func TestWebFuzzerToolsRejectAmbiguousInputsBeforeWriting(t *testing.T) {
 		require.Equal(t, before.Value, after.Value)
 	}
 }
+
+func TestWebFuzzerCreationValidatesEveryTabBeforeWriting(t *testing.T) {
+	srv, ctx := newWebFuzzerToolTestServer(t)
+	for _, tool := range []string{"create_web_fuzzer_tabs", "create_web_fuzzer_group"} {
+		for _, tc := range []struct {
+			name    string
+			fields  map[string]any
+			message string
+		}{
+			{"missing-https", map[string]any{}, "isHttps is required"},
+			{"null-https", map[string]any{"isHttps": nil}, "isHttps is required"},
+			{"zero-concurrency", map[string]any{"isHttps": false, "concurrent": 0}, "concurrent must be a positive integer"},
+			{"negative-concurrency", map[string]any{"isHttps": false, "concurrent": -1}, "concurrent must be a positive integer"},
+		} {
+			t.Run(tool+"/"+tc.name, func(t *testing.T) {
+				firstID, secondID, groupID := uuid.NewString(), uuid.NewString(), uuid.NewString()+"-group"
+				valid := map[string]any{"tabId": firstID, "request": "GET / HTTP/1.1\r\nHost: example.test\r\n\r\n", "isHttps": false}
+				invalid := map[string]any{"tabId": secondID, "request": valid["request"]}
+				for key, value := range tc.fields {
+					invalid[key] = value
+				}
+				args := map[string]any{"tabs": []any{valid, invalid}, "openFlag": false}
+				if tool == "create_web_fuzzer_group" {
+					args = map[string]any{"groupId": groupID, "groupName": "validation", "initialTabs": []any{valid, invalid}, "openFlag": false}
+				}
+				before, err := srv.grpcClient.GetProjectKey(ctx, &ypb.GetKeyRequest{Key: yakit.WebFuzzerCacheProjectKey})
+				require.NoError(t, err)
+				_, err = InvokeBuiltinTool(ctx, srv, tool, args)
+				require.ErrorContains(t, err, tc.message)
+				after, err := srv.grpcClient.GetProjectKey(ctx, &ypb.GetKeyRequest{Key: yakit.WebFuzzerCacheProjectKey})
+				require.NoError(t, err)
+				require.Equal(t, before.Value, after.Value)
+				configs, err := srv.grpcClient.QueryFuzzerConfig(ctx, &ypb.QueryFuzzerConfigRequest{PageId: []string{firstID, secondID, groupID}, Pagination: &ypb.Paging{Limit: -1}})
+				require.NoError(t, err)
+				require.Empty(t, configs.GetData(), "a valid earlier entry must not be partially persisted")
+			})
+		}
+	}
+}

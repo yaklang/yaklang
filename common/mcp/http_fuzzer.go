@@ -82,7 +82,7 @@ func init() {
 				mcp.WithString("value", mcp.Description("IP address to use for this hostname, e.g. 127.0.0.1")),
 			),
 			mcp.WithNumber("repeatTimes",
-				mcp.Description("Number of times to repeat the request"),
+				mcp.Description("Total repetitions per generated request; omitted or 1 sends each request once. Values greater than 1 require fuzzTagMode=standard. close preserves the literal request and only supports a single send."),
 				mcp.Default(1),
 				mcp.Min(1),
 			),
@@ -116,6 +116,14 @@ func handleHTTPFuzzer(s *MCPServer) server.ToolHandlerFunc {
 		err = decoder.Decode(request.Params.Arguments)
 		if err != nil {
 			return nil, utils.Wrap(err, "invalid argument")
+		}
+		// The gRPC fuzzer implements repetition by prepending a fuzztag. Do not
+		// let that internal tag become part of a literal HTTP request's method.
+		if req.FuzzTagMode == "close" {
+			if req.RepeatTimes > 1 {
+				return nil, utils.Error("repeatTimes greater than 1 requires fuzzTagMode=standard; close only supports a single send")
+			}
+			req.RepeatTimes = 0
 		}
 		var progressToken mcp.ProgressToken
 		meta := request.Params.Meta

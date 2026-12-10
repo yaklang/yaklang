@@ -21,11 +21,11 @@ import (
 
 type webFuzzerTabCreateInput struct {
 	Request         string  `mapstructure:"request"`
-	IsHTTPS         bool    `mapstructure:"isHttps"`
+	IsHTTPS         *bool   `mapstructure:"isHttps"`
 	TabName         string  `mapstructure:"tabName"`
 	TabID           string  `mapstructure:"tabId"`
 	Proxy           string  `mapstructure:"proxy"`
-	Concurrent      int64   `mapstructure:"concurrent"`
+	Concurrent      *int64  `mapstructure:"concurrent"`
 	MinDelaySeconds float64 `mapstructure:"minDelaySeconds"`
 	MaxDelaySeconds float64 `mapstructure:"maxDelaySeconds"`
 	HotPatchCode    string  `mapstructure:"hotPatchCode"`
@@ -69,15 +69,23 @@ func (input webFuzzerTabCreateInput) build(groupID string, sortField int64, fall
 	if err := validateWebFuzzerDelay(input.MinDelaySeconds, input.MaxDelaySeconds); err != nil {
 		return nil, err
 	}
+	if input.IsHTTPS == nil {
+		return nil, utils.Error("isHttps is required for each new tab; use false for HTTP or true for HTTPS")
+	}
+	if input.Concurrent != nil && *input.Concurrent < 1 {
+		return nil, utils.Error("concurrent must be a positive integer")
+	}
 	req := &ypb.FuzzerRequest{
 		Request:         input.Request,
-		IsHTTPS:         input.IsHTTPS,
+		IsHTTPS:         *input.IsHTTPS,
 		Proxy:           input.Proxy,
-		Concurrent:      input.Concurrent,
 		DelayMinSeconds: input.MinDelaySeconds,
 		DelayMaxSeconds: input.MaxDelaySeconds,
 		HotPatchCode:    input.HotPatchCode,
 		ActualAddr:      input.ActualAddr,
+	}
+	if input.Concurrent != nil {
+		req.Concurrent = *input.Concurrent
 	}
 	return yakit.BuildWebFuzzerConfig(req, func(opts *yakit.WebFuzzerPageBuildOptions) {
 		if pageID := strings.TrimSpace(input.TabID); pageID != "" {
