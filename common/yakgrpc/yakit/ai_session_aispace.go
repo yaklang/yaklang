@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/samber/lo"
 	"github.com/yaklang/gorm"
@@ -111,22 +112,38 @@ func CleanupOrphanAISpaceWorkDirs(db *gorm.DB) (int, error) {
 	if err != nil {
 		return 0, err
 	}
+	orphanDirs, err := collectOrphanAISpaceWorkDirs(consts.GetDefaultAISpaceDir(), referencedDirs)
+	if err != nil {
+		return 0, err
+	}
+	return RemoveAISpaceWorkDirs(orphanDirs), nil
+}
+
+// Collect session directories, not date buckets. A reference to a child (for
+// example a sub-forge workdir) also protects its enclosing session directory.
+func collectOrphanAISpaceWorkDirs(baseDir string, referencedDirs []string) ([]string, error) {
 	referenced := make(map[string]struct{}, len(referencedDirs))
 	for _, dir := range referencedDirs {
-		dir = filepath.Clean(strings.TrimSpace(dir))
-		if dir == "" {
+		if strings.TrimSpace(dir) == "" {
 			continue
 		}
-		referenced[dir] = struct{}{}
+		referenced[filepath.Clean(strings.TrimSpace(dir))] = struct{}{}
 	}
-
-	baseDir := filepath.Clean(consts.GetDefaultAISpaceDir())
+	hasReference := func(path string) bool {
+		for ref := range referenced {
+			if ref == path || strings.HasPrefix(ref, path+string(filepath.Separator)) || strings.HasPrefix(path, ref+string(filepath.Separator)) {
+				return true
+			}
+		}
+		return false
+	}
+	baseDir = filepath.Clean(baseDir)
 	entries, err := os.ReadDir(baseDir)
 	if err != nil {
 		if os.IsNotExist(err) {
-			return 0, nil
+			return nil, nil
 		}
-		return 0, err
+		return nil, err
 	}
 
 	orphanDirs := make([]string, 0)
@@ -135,13 +152,23 @@ func CleanupOrphanAISpaceWorkDirs(db *gorm.DB) (int, error) {
 			continue
 		}
 		dirPath := filepath.Join(baseDir, entry.Name())
-		if !isDeletableAISpaceWorkDir(dirPath) {
+		if _, ok := referenced[dirPath]; ok {
 			continue
 		}
-		if _, ok := referenced[filepath.Clean(dirPath)]; ok {
-			continue
+		if _, err := time.Parse("2006-01-02", entry.Name()); err == nil {
+			children, err := os.ReadDir(dirPath)
+			if err != nil {
+				return nil, err
+			}
+			for _, child := range children {
+				childPath := filepath.Join(dirPath, child.Name())
+				if child.IsDir() && !hasReference(childPath) {
+					orphanDirs = append(orphanDirs, childPath)
+				}
+			}
+		} else if !hasReference(dirPath) {
+			orphanDirs = append(orphanDirs, dirPath)
 		}
-		orphanDirs = append(orphanDirs, dirPath)
 	}
-	return RemoveAISpaceWorkDirs(orphanDirs), nil
+	return orphanDirs, nil
 }
