@@ -128,6 +128,7 @@ func (Loader) Load(ctx context.Context, reader *core.ByteReader) (*core.Artifact
 
 	image := &core.Image{ObjectType: "COFF"}
 	hints := &core.BoundaryHints{}
+	debugSections := make(map[string][]byte)
 	tableOffset := fileHeaderSize + optionalSize
 	// The string table sits after the symbol table and holds the section names
 	// longer than eight bytes.
@@ -172,6 +173,11 @@ func (Loader) Load(ctx context.Context, reader *core.ByteReader) (*core.Artifact
 			Flags:          uint64(characteristics),
 			Writable:       characteristics&sectionWrite != 0,
 		})
+		if raw, err := reader.Bytes(fileOffset, size); err == nil {
+			if key, ok := debugSectionKey(name); ok && len(raw) > 0 {
+				debugSections[key] = raw
+			}
+		}
 		if characteristics&(sectionCode|sectionExecute) != 0 {
 			hints.ExecSections = append(hints.ExecSections, core.Region{
 				Address: address,
@@ -188,13 +194,27 @@ func (Loader) Load(ctx context.Context, reader *core.ByteReader) (*core.Artifact
 	if len(image.Sections) == 0 {
 		return nil, fmt.Errorf("coff: object has no section with a payload")
 	}
-	return &core.Artifact{
+	artifact := &core.Artifact{
 		Kind:   core.KindNative,
 		Format: core.FormatCOFF,
 		Image:  image,
 		Target: target,
 		Hints:  hints,
-	}, nil
+	}
+	if debug, err := core.DwarfFromSections(debugSections); err == nil {
+		artifact.DWARF = debug
+	}
+	return artifact, nil
+}
+
+// debugSectionKey maps a section name to the canonical DWARF suffix. A COFF
+// object stores the same .debug_* sections an ELF object does.
+func debugSectionKey(name string) (string, bool) {
+	const prefix = ".debug_"
+	if !strings.HasPrefix(name, prefix) {
+		return "", false
+	}
+	return strings.TrimPrefix(name, prefix), true
 }
 
 // readStringTable reads the string table that follows the symbol table. Its

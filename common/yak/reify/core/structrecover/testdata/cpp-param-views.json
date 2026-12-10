@@ -1,0 +1,107 @@
+{
+  "name": "cpp-param-views",
+  "language": "cpp",
+  "pointer_size": 8,
+  "lowir": [
+    "target: unknown/amd64 (64-bit, little-endian)",
+    "frame: sp=rsp fp=rbp flags=rflags saved=rbp,rbx,r12,r13,r14,r15 growth=-1",
+    "registers: naming=x86 width=64 flags=rflags flags_width=64 args=rdi,rsi,rdx,rcx,r8,r9 return=rax",
+    "function _ZN2v88internal4Heap11RecordStatsEPNS0_9HeapStatsEb @ 0x401000",
+    "block b1 @ 0x401000",
+    "  0x401000  v1:ptr64 = read_register %rdi [read_register]",
+    "  0x401000  v2:ptr64 = read_register %rsi [read_register]",
+    "  0x401000  v3:i64 = constant 0xd0",
+    "  0x401000  v4:ptr64 = add v1, v3",
+    "  0x401000  v5:i64 = load v4 [read_memory]",
+    "  0x401000  write_register %rax, v5 [write_register]",
+    "  0x401000  v6:i64 = constant 0xd8",
+    "  0x401000  v7:ptr64 = add v1, v6",
+    "  0x401000  v8:i64 = load v7 [read_memory]",
+    "  0x401000  write_register %rax, v8 [write_register]",
+    "  0x401000  v9:i64 = constant 0xe8",
+    "  0x401000  v10:ptr64 = add v1, v9",
+    "  0x401000  v11:i64 = load v10 [read_memory]",
+    "  0x401000  write_register %rax, v11 [write_register]",
+    "  0x401000  v12:i64 = constant 0xd0",
+    "  0x401000  v13:ptr64 = add v2, v12",
+    "  0x401000  v14:i64 = load v13 [read_memory]",
+    "  0x401000  write_register %rax, v14 [write_register]",
+    "  0x401000  v15:i64 = constant 0xd8",
+    "  0x401000  v16:ptr64 = add v2, v15",
+    "  0x401000  v17:i64 = load v16 [read_memory]",
+    "  0x401000  write_register %rax, v17 [write_register]",
+    "  0x401000  v18:i64 = constant 0xf0",
+    "  0x401000  v19:ptr64 = add v2, v18",
+    "  0x401000  v20:i64 = load v19 [read_memory]",
+    "  0x401000  write_register %rax, v20 [write_register]",
+    "  0x401000  return [may_trap, unknown]"
+  ],
+  "ssair": [
+    "_ZN2v88internal4Heap11RecordStatsEPNS0_9HeapStatsEb <ptr64> (1) arg0, <ptr64> (2) arg1",
+    "type: () -> i64",
+    "entry_0: (<nil condition>)",
+    "\t<i64> t3   = <i64> 208",
+    "\t<ptr64> t4 = <ptr64> arg0 add <i64> 208",
+    "\t<i64> t5   = <i64> 216",
+    "\t<ptr64> t6 = <ptr64> arg0 add <i64> 216",
+    "\t<i64> t7   = <i64> 232",
+    "\t<ptr64> t8 = <ptr64> arg0 add <i64> 232",
+    "\t<i64> t9   = <i64> 208",
+    "\t<ptr64> t10 = <ptr64> arg1 add <i64> 208",
+    "\t<i64> t11   = <i64> 216",
+    "\t<ptr64> t12 = <ptr64> arg1 add <i64> 216",
+    "\t<i64> t13   = <i64> 240",
+    "\t<ptr64> t14 = <ptr64> arg1 add <i64> 240",
+    "\tret <i64> t15"
+  ],
+  "source": [
+    "struct this_view { ... };   /* offsets 208, 216, 232 */",
+    "struct arg_view  { ... };   /* offsets 208, 216, 240 */"
+  ],
+  "expected": {
+    "structs": [
+      {
+        "size": 240,
+        "members": 1,
+        "fields": [
+          {
+            "offset": 208,
+            "size": 8,
+            "kind": "int"
+          },
+          {
+            "offset": 216,
+            "size": 8,
+            "kind": "int"
+          },
+          {
+            "offset": 232,
+            "size": 8,
+            "kind": "int"
+          }
+        ]
+      },
+      {
+        "size": 248,
+        "members": 1,
+        "fields": [
+          {
+            "offset": 208,
+            "size": 8,
+            "kind": "int"
+          },
+          {
+            "offset": 216,
+            "size": 8,
+            "kind": "int"
+          },
+          {
+            "offset": 240,
+            "size": 8,
+            "kind": "int"
+          }
+        ]
+      }
+    ]
+  }
+}

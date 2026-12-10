@@ -334,7 +334,7 @@ func checkSource(t *testing.T, testCase Fixture, result *asm2lowir.Result, artif
 	stringAt := func(address uint64) (string, bool) { return artifact.StringAt(address, 128) }
 	ssapass.ApplyDefault(converted.Program, stringAt)
 	ssa2source.AnnotateArtifact(converted.Program, artifact)
-	source, err := ssa2source.Render(context.Background(), converted.Program)
+	source, err := ssa2source.RenderText(context.Background(), converted.Program)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -25,7 +25,12 @@ func MatchInstructionByOpcodesWithFileFilter(
 ) []Instruction {
 	var insts []Instruction
 	_ = diagnostics.TrackLow("ssa.MatchInstructionByOpcodes", func() error {
-		insts = matchInstructionByOpcodes(ctx, prog, opcodes...)
+		insts = matchInstructionByOpcodes(ctx, prog, includeFiles, excludeFiles, opcodes...)
+		// SQL already dropped rows whose ir_sources hash the filter rejects, but
+		// a row without a source hash (or without an ir_sources row) has no file
+		// path in the database. Those are kept by the SQL pass and resolved
+		// through the instruction's own editor here, exactly like the previous
+		// in-memory-only path.
 		if len(includeFiles) > 0 || len(excludeFiles) > 0 {
 			insts = filterInstructionsByFiles(prog, insts, includeFiles, excludeFiles)
 		}
@@ -74,7 +79,7 @@ func InstructionFilePath(inst Instruction) string {
 	return getInstructionFilePath(inst)
 }
 
-func matchInstructionByOpcodes(ctx context.Context, prog *Program, opcodes ...Opcode) []Instruction {
+func matchInstructionByOpcodes(ctx context.Context, prog *Program, includeFiles, excludeFiles []string, opcodes ...Opcode) []Instruction {
 	var insts []Instruction
 	switch prog.DatabaseKind {
 	case ProgramCacheMemory:
@@ -89,9 +94,15 @@ func matchInstructionByOpcodes(ctx context.Context, prog *Program, opcodes ...Op
 				insts = append(insts, store.opcodeIndex[op]...)
 			}
 		}
+		// Resident instructions carry their editor, so the filter runs in
+		// memory; there is no SQL pass to push it into.
+		insts = filterInstructionsByFiles(prog, insts, includeFiles, excludeFiles)
 	case ProgramCacheDBRead, ProgramCacheDBWrite:
-		ch := ssadb.SearchIrCodeByOpcodes(prog.Cache.db.New(), ctx,
+		// The database applies include/exclude while plucking ids, so excluded
+		// files are never read and no LazyInstruction is built for them.
+		ch := ssadb.SearchIrCodeByOpcodesWithFileFilter(prog.Cache.db.New(), ctx,
 			prog.Name,
+			includeFiles, excludeFiles,
 			lo.Map(opcodes, func(opcode Opcode, index int) int {
 				return int(opcode)
 			})...,
@@ -116,8 +127,12 @@ func filterInstructionsByFiles(prog *Program, insts []Instruction, includeFiles,
 	if prog != nil {
 		progName = prog.Name
 	}
-	includeSet := ssadb.BuildFilePathSet(includeFiles, progName)
-	excludeSet := ssadb.BuildFilePathSet(excludeFiles, progName)
+	include := ssadb.NewFilePathMatcher(includeFiles, ssadb.FileFilterInclude, progName)
+	exclude := ssadb.NewFilePathMatcher(excludeFiles, ssadb.FileFilterExclude, progName)
+	// A lazy instruction carries its source hash and path in the IR row, so the
+	// filter resolves the path without materializing the instruction. One
+	// lookup per hash serves every instruction of that file; an unresolved hash
+	// falls back to the range editor.
 	type sourcePath struct {
 		path     string
 		resolved bool
@@ -126,6 +141,7 @@ func filterInstructionsByFiles(prog *Program, insts []Instruction, includeFiles,
 	out := make([]Instruction, 0, len(insts))
 	for _, inst := range insts {
 		filePath := ""
+		resolved := false
 		if lazy, ok := inst.(interface {
 			GetSourceFileHash() string
 			GetSourceFilePath() (string, bool)
@@ -137,21 +153,16 @@ func filterInstructionsByFiles(prog *Program, insts []Instruction, includeFiles,
 					cached.path, cached.resolved = lazy.GetSourceFilePath()
 					pathCache[hash] = cached
 				}
-				if cached.resolved {
-					filePath = cached.path
-				} else {
-					filePath = getInstructionFilePath(inst)
-				}
-			} else {
-				filePath = getInstructionFilePath(inst)
+				filePath, resolved = cached.path, cached.resolved
 			}
-		} else {
+		}
+		if !resolved {
 			filePath = getInstructionFilePath(inst)
 		}
-		if len(includeSet) > 0 && !ssadb.PathPassesFileFilter(filePath, includeSet, ssadb.FileFilterInclude, progName) {
+		if !include.Allow(filePath) {
 			continue
 		}
-		if !ssadb.PathPassesFileFilter(filePath, excludeSet, ssadb.FileFilterExclude, progName) {
+		if !exclude.Allow(filePath) {
 			continue
 		}
 		out = append(out, inst)

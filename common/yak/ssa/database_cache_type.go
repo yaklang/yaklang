@@ -3,6 +3,7 @@ package ssa
 import (
 	"crypto/sha256"
 	"encoding/json"
+	"os"
 	"sync"
 	"time"
 
@@ -545,11 +546,23 @@ func typeFromIrType(store *typeStore, irType *ssadb.IrType) Type {
 			typ.stringCache.Store(&str)
 		}
 		return store.remember(typ)
-	case ObjectTypeKind, SliceTypeKind, MapTypeKind, TupleTypeKind, StructTypeKind:
+	case ObjectTypeKind, SliceTypeKind, MapTypeKind, TupleTypeKind, StructTypeKind, PointerKind:
 		typ := NewObjectType()
 		typ.Name = getParamStr("name")
 		typ.SetFullTypeNames(utils.InterfaceToStringSlice(params["fullTypeName"]))
 		typ.Kind = TypeKind(kind)
+		if rawLayout, ok := params["byteLayout"]; ok && rawLayout != nil {
+			if rawBytes, err := json.Marshal(rawLayout); err == nil {
+				var layout TypeByteLayout
+				if json.Unmarshal(rawBytes, &layout) == nil {
+					typ.byteLayout = &layout
+					typ.IsUnion = layout.IsUnion
+					if layout.ElemCount > 0 {
+						typ.Len = int(layout.ElemCount)
+					}
+				}
+			}
+		}
 		typ.SetId(int64(irType.TypeId))
 		return store.remember(typ)
 	case NumberTypeKind, StringTypeKind, ByteTypeKind, BytesTypeKind, BooleanTypeKind,
@@ -596,4 +609,77 @@ func typeFromIrType(store *typeStore, irType *ssadb.IrType) Type {
 	default:
 		return nil
 	}
+}
+
+// DetachObjectTypeKeys replaces the constant keys that resident object types
+// hold with program-shared detached constants.
+//
+// ObjectType.Keys is never persisted (see the snapshot builder), but the type
+// store keeps every type resident for the whole compile. Each key is a live
+// *ConstInst, and that instruction pins its block, function, range variables and
+// value graph, so a finished batch could never be collected: NewConst alone was
+// 534 MB and ObjectType.AddField 198 MB in the allocation profile, plus the
+// blocks and variables reachable through them.
+//
+// The detached constant carries the same Const (same value and type), so every
+// reader that compares or prints the key text behaves the same, and one constant
+// per distinct key text is shared across all types.
+func (p *Program) DetachObjectTypeKeys() int {
+	if p == nil || p.Cache == nil || p.Cache.types == nil {
+		return 0
+	}
+	// Diagnostic switch: attribution runs need this release on and off without
+	// a rebuild. It costs one environment read per batch barrier.
+	if os.Getenv("YAK_SSA_KEEP_OBJECT_TYPE_KEYS") != "" {
+		return 0
+	}
+	store := p.Cache.types
+	detached := 0
+	store.resident.ForEach(func(_ int64, typ Type) bool {
+		obj, ok := typ.(*ObjectType)
+		if !ok || obj == nil {
+			return true
+		}
+		for i, key := range obj.Keys {
+			ci, ok := key.(*ConstInst)
+			if !ok || ci == nil || ci.Const == nil {
+				continue
+			}
+			if !hasInstructionContext(ci) {
+				continue
+			}
+			obj.Keys[i] = p.staticKeyConst(ci.Const.value)
+			detached++
+		}
+		return true
+	})
+	return detached
+}
+
+// hasInstructionContext reports whether an instruction still belongs to a
+// function or block. A detached key has neither, so re-running the barrier is
+// free.
+func hasInstructionContext(inst Instruction) bool {
+	if inst == nil {
+		return false
+	}
+	if u := inst.GetFunc(); u != nil {
+		return true
+	}
+	return inst.GetBlock() != nil
+}
+
+// staticKeyConst returns the shared detached constant for a key value.
+func (p *Program) staticKeyConst(value any) *ConstInst {
+	p.keyConstMu.Lock()
+	defer p.keyConstMu.Unlock()
+	if p.keyConsts == nil {
+		p.keyConsts = make(map[any]*ConstInst)
+	}
+	if c, ok := p.keyConsts[value]; ok {
+		return c
+	}
+	c := NewConst(value)
+	p.keyConsts[value] = c
+	return c
 }

@@ -45,6 +45,15 @@ func (s *SSABuilder) GetLanguage() ssaconfig.Language {
 	return ssaconfig.KOTLIN
 }
 
+// CompileUnitDependencyGraphComplete reports false: kotlin2ssa has no
+// package/import graph, and a JVM classpath is resolved outside the scanned
+// tree, so reachability cannot be computed without guessing.
+//
+// TODO(entry-reachability): derive package units and import edges the way
+// java2ssa does, then return true. Until then the engine compiles every Kotlin
+// unit even when entry files are set.
+func (*SSABuilder) CompileUnitDependencyGraphComplete() bool { return false }
+
 func (*SSABuilder) GetRuleLanguages() []ssaconfig.Language {
 	return nil
 }

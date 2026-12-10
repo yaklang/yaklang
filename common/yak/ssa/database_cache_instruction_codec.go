@@ -430,6 +430,9 @@ func (c *ProgramCache) valueFromIrCode(cache *ProgramCache, inst Instruction, ir
 
 	//  user
 	anValue.userList = ir.Users
+	// The loaded list replaces any in-memory state; drop the mirror index so the
+	// next AddUser rebuilds it from this authoritative slice.
+	anValue.userSet = nil
 
 	//  occulatation
 	anValue.occultation = ir.Occulatation

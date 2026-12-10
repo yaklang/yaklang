@@ -8,8 +8,8 @@ import (
 	"strings"
 
 	"github.com/gobwas/glob"
+	"github.com/yaklang/minirehs"
 	"github.com/yaklang/yaklang/common/log"
-	"github.com/yaklang/yaklang/common/minirehs"
 )
 
 // pathWhere says which string a converted path regexp is allowed to match.

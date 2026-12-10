@@ -2,6 +2,7 @@ package core
 
 import (
 	"bytes"
+	"debug/dwarf"
 	"errors"
 	"fmt"
 	"math"
@@ -37,6 +38,14 @@ type Artifact struct {
 	// for a container the layer does not inspect, such as a relocatable object
 	// that carries no complete image.
 	Language *LanguageReport `json:"language,omitempty"`
+
+	// DWARF holds debug type and variable information when the input carries
+	// it. The container loader parses the debug sections exactly once and
+	// stores the result here; consumers share this value and never rebuild it.
+	// core.DwarfFromSections is the one assembly helper for PE, COFF and
+	// Mach-O; ELF uses the standard library's elf.File.DWARF. It is nil for a
+	// stripped image or a format without DWARF support.
+	DWARF *dwarf.Data `json:"-"`
 
 	Reader *ByteReader `json:"-"`
 	Loader Loader      `json:"-"`

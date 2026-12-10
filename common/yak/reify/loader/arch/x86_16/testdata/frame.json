@@ -12,6 +12,18 @@
       "c3 // ret"
     ],
     "frame_removed": 9,
-    "params": 0
+    "params": 1
+  },
+  {
+    "name": "call frame with third argument",
+    "address": "0x1000",
+    "code": [
+      "55 // push bp",
+      "89 e5 // mov bp, sp",
+      "8b 46 08 // mov ax, [bp+8]",
+      "5d // pop bp",
+      "c3 // ret"
+    ],
+    "params": 3
   }
 ]

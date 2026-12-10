@@ -171,6 +171,14 @@ func (f *FunctionBuilder) NewParam(name string, pos ...CanStartStopToken) *Param
 
 func (f *FunctionBuilder) NewParameterMember(name string, obj *Parameter, key Value) *ParameterMember {
 	defer f.Function.markPersistenceDirty()
+	// A loop body or a recursive walk re-reads the same parameter member many
+	// times (n.left inside Walk's own recursive call). Each miss used to append
+	// another identical member, which is the per-pattern duplication that fed
+	// the exponential blow-up; reuse the member already bound to this name when
+	// it resolved the same key.
+	if pm := f.reusableParameterMember(name, obj, key); pm != nil {
+		return pm
+	}
 	paraMember := NewParamMember(name, f, obj, key)
 	f.ParameterMembers = append(f.ParameterMembers, paraMember.GetId())
 	paraMember.FormalParameterIndex = len(f.ParameterMembers) - 1
@@ -186,6 +194,12 @@ func (f *FunctionBuilder) NewParameterMember(name string, obj *Parameter, key Va
 }
 func (f *FunctionBuilder) NewMoreParameterMember(name string, member *ParameterMember, key Value) *ParameterMember {
 	defer f.Function.markPersistenceDirty()
+	// The same member path is read repeatedly (a loop body re-visits n.left),
+	// and each miss used to append another identical member to the function.
+	// Reuse the one already in scope when the key matches.
+	if pm := f.reusableMoreParameterMember(name, member, key); pm != nil {
+		return pm
+	}
 	paraMember := NewMoreParamMember(name, f, member, key)
 	variable := f.CreateVariable(name)
 	f.AssignVariable(variable, paraMember)
@@ -193,6 +207,70 @@ func (f *FunctionBuilder) NewMoreParameterMember(name string, member *ParameterM
 	paraMember.FormalParameterIndex = len(f.ParameterMembers) - 1
 	paraMember.markPersistenceDirty()
 	return paraMember
+}
+
+// reusableParameterMember returns the first-hop member already bound to name
+// when it was built from the same parameter and the same key. Reuse must not
+// cross functions (a nested function sees its own scope) and must not fire on a
+// free value that merely shares the name with a parameter, so the check also
+// compares the function pointer and the member kind.
+func (f *FunctionBuilder) reusableParameterMember(name string, obj *Parameter, key Value) *ParameterMember {
+	if f.Function == nil || utils.IsNil(key) || utils.IsNil(obj) {
+		return nil
+	}
+	existing := f.PeekValueInThisFunction(name)
+	if existing == nil {
+		return nil
+	}
+	pm, ok := ToParameterMember(existing)
+	if !ok || pm.MemberCallKey != key.GetId() {
+		return nil
+	}
+	if pm.GetFunc() != f.Function || pm.depth != 1 || pm.ObjectName != obj.GetName() {
+		return nil
+	}
+	if obj.IsFreeValue {
+		return pmIfKind(pm, FreeValueMemberCall)
+	}
+	if pm.MemberCallKind != ParameterMemberCall || pm.MemberCallObjectIndex != obj.FormalParameterIndex {
+		return nil
+	}
+	return pm
+}
+
+// reusableMoreParameterMember is the same reuse for members built on top of an
+// existing member: the parent must be the same member at the same index and the
+// result must sit exactly one hop deeper.
+func (f *FunctionBuilder) reusableMoreParameterMember(name string, member *ParameterMember, key Value) *ParameterMember {
+	if f.Function == nil || utils.IsNil(key) || utils.IsNil(member) {
+		return nil
+	}
+	existing := f.PeekValueInThisFunction(name)
+	if existing == nil {
+		return nil
+	}
+	pm, ok := ToParameterMember(existing)
+	if !ok || pm.MemberCallKey != key.GetId() {
+		return nil
+	}
+	if pm.GetFunc() != f.Function || pm.MemberCallKind != MoreParameterMember {
+		return nil
+	}
+	if pm.MemberCallObjectName != member.GetName() || pm.MemberCallObjectIndex != member.FormalParameterIndex {
+		return nil
+	}
+	if pm.depth != member.depth+1 {
+		return nil
+	}
+	return pm
+}
+
+// pmIfKind keeps the free-value branch of reusableParameterMember readable.
+func pmIfKind(pm *ParameterMember, kind ParameterMemberCallKind) *ParameterMember {
+	if pm.MemberCallKind != kind {
+		return nil
+	}
+	return pm
 }
 
 func (f *FunctionBuilder) appendParam(p *Parameter, token ...CanStartStopToken) {

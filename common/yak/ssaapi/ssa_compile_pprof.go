@@ -2,13 +2,16 @@ package ssaapi
 
 import (
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"runtime/debug"
 	"runtime/pprof"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/utils/memorybudget"
@@ -83,6 +86,51 @@ func (c *Config) constrainCompileUnits(batches []compileUnitExecutionBatch) func
 	}
 }
 
+// MemoryLimitFloor raises a heap cap so the collector keeps room above the live
+// heap. A cap at or below live makes the runtime mark the whole heap
+// back-to-back (goal/live ~1.0, roughly one core per live GiB): a 1.9GB Java
+// tree measured 93% of 20 cores in gcDrain and review stalled at 63%. A cap
+// above that floor is returned unchanged, as is an unset limit.
+func MemoryLimitFloor(capBytes int64) int64 {
+	if capBytes <= 0 || capBytes == math.MaxInt64 {
+		return capBytes
+	}
+	var stats runtime.MemStats
+	runtime.ReadMemStats(&stats)
+	if floor := int64(stats.HeapAlloc) * 2; floor > capBytes {
+		return floor
+	}
+	return capBytes
+}
+
+// largeProjectHeapLimit records the budget the large-project path resolved for
+// this process. limitLocalSQLiteCompileHeap registers its 2304MiB SQLite budget
+// while the heap is still ~34MiB, and updateCompileUnitMemoryLimit keeps the
+// smallest active budget: the large-project limit then never applied, next_gc
+// stayed equal to heap_alloc for all 22 batches and gcDrain took 94% of CPU.
+// Recording the large-project budget here lets the refresh below promote it.
+var largeProjectHeapLimit atomic.Int64
+
+// setLargeProjectHeapLimit records the unified large-project budget and applies
+// it through the ordinary compile-unit path, so the process keeps one limit
+// source (compile_memory_limit) and one place that logs it.
+func setLargeProjectHeapLimit(limit int64) {
+	if limit <= 0 {
+		return
+	}
+	largeProjectHeapLimit.Store(limit)
+	updateCompileUnitMemoryLimit()
+}
+
+// refreshCompileUnitMemoryLimit re-applies the limit between batches. The live
+// heap grows across batches, and MemoryLimitFloor must see the new size so the
+// budget never sits on top of it.
+func refreshCompileUnitMemoryLimit() {
+	if largeProjectHeapLimit.Load() > 0 {
+		updateCompileUnitMemoryLimit()
+	}
+}
+
 func updateCompileUnitMemoryLimit() {
 	var largest int64
 	for budget := range compileUnitMemoryLimits.active {
@@ -100,7 +148,14 @@ func updateCompileUnitMemoryLimit() {
 		// needs room for SQLite's page caches even at the peak of IR encoding.
 		limit = min(limit, smallTypeScriptHeapBudget)
 	}
-	debug.SetMemoryLimit(limit)
+	if large := largeProjectHeapLimit.Load(); large > 0 && limit < large {
+		// The large-project budget outranks the per-unit SQLite budget.
+		limit = large
+	}
+	// A scan holds a multi-GB live IR heap while a compile unit runs, so a
+	// fixed budget would pin the GC goal to that live set. Keep the budget as
+	// a floor and let the live heap raise it.
+	debug.SetMemoryLimit(MemoryLimitFloor(limit))
 }
 
 // Automatic large-project tuning must not replace an explicit environment or

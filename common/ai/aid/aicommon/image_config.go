@@ -69,6 +69,23 @@ func WithImageInput(config *ypb.AIImageInputConfig) ConfigOption {
 	}
 }
 
+// ModelDeliverySpec derives the per-image delivery contract from the request
+// policy. MaxBytes intentionally stays independent from request-level limits.
+func ModelDeliverySpec(policy *ypb.AIImageInputConfig) aimedia.DeliverySpec {
+	if policy == nil {
+		policy = DefaultImageInputConfig()
+	}
+	maxLongEdge := int(policy.GetMaxLongEdge())
+	if maxLongEdge <= 0 {
+		maxLongEdge = int(DefaultImageInputConfig().MaxLongEdge)
+	}
+	return aimedia.DeliverySpec{
+		MaxLongEdge: maxLongEdge,
+		MaxBytes:    aimedia.DefaultDeliveryMaxBytes,
+		MinLongEdge: aimedia.DefaultDeliveryMinLongEdge,
+	}
+}
+
 func (c *Config) GetImageInputConfig() *ypb.AIImageInputConfig {
 	if c == nil {
 		return DefaultImageInputConfig()
@@ -101,6 +118,21 @@ func (c *Config) ResolveImageModel(lightweight bool) (*ypb.AIModelConfig, error)
 		return nil, nil
 	}
 	return resolveTierModelConfig(tier, c.IsSingleAIModelMode())
+}
+
+// ResolveVisionModel resolves the explicit vision tier. A session-scoped legacy
+// callback owns its own model choice, and disabled tiering has no global model.
+func (c *Config) ResolveVisionModel() (*ypb.AIModelConfig, error) {
+	c.m.Lock()
+	custom := c.legacyAICallbackConfigured
+	c.m.Unlock()
+	if custom {
+		return nil, nil
+	}
+	if !consts.IsTieredAIModelConfigEnabled() {
+		return nil, nil
+	}
+	return resolveTierModelConfig(consts.TierVision, c.IsSingleAIModelMode())
 }
 
 // ForkSessionPromptState preserves image ownership independently of whether the
@@ -264,9 +296,6 @@ func (c *Config) RegisterToolImages(ctx context.Context, task AITask, result *ai
 			return err
 		}
 		result.Images[i] = o.Image
-		if e := c.GetEmitter(); e != nil {
-			_, _ = e.EmitJSON("structured", "image_context", map[string]any{"state": "registered", "observation": o, "scope": c.ImageScope()})
-		}
 	}
 	return nil
 }

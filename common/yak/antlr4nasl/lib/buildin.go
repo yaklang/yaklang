@@ -123,6 +123,12 @@ var NaslBuildInNativeMethod = map[string]interface{}{
 		return ^a
 	},
 	"__NewIterator": NewIterator, // ForEach
+	// __NextIterator advances a NASL foreach iterator through its Go interface
+	// (see visitors/iteration_statement.go). Calling Next through the interface
+	// makes the linker keep the concrete Next methods without any allowlist
+	// entry: the whole NASL engine is absent from the yak-slim (irify_exclude)
+	// build, so a keep rule for these types could never be reachable there.
+	"__NextIterator": func(i IteratorInterface) (interface{}, bool) { return i.Next() },
 	"__pow": func(a, b float64) float64 {
 		return math.Pow(a, b)
 	},

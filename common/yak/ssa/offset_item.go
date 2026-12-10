@@ -162,3 +162,42 @@ func offsetValueID(value Value) int64 {
 	}
 	return value.GetId()
 }
+
+// TrimPersistedOffsetMap drops offset items whose value and variable were both
+// released. The item keeps only its offset key, its value id and its program, so
+// the map shell and the sorted offset slice are pure overhead once both pointers
+// are gone: 1.95M items on a yaklang scan held the map entries and the slice.
+//
+// Items that still hold a value or a variable stay, as does anything outside a
+// DBWrite compile: the IDE path reads GetValueByOffset off this map.
+func (prog *Program) TrimPersistedOffsetMap() int {
+	if prog == nil {
+		return 0
+	}
+	prog.offsetMu.Lock()
+	defer prog.offsetMu.Unlock()
+	if len(prog.OffsetMap) == 0 {
+		return 0
+	}
+	trimmed := 0
+	for offset, item := range prog.OffsetMap {
+		if item == nil {
+			delete(prog.OffsetMap, offset)
+			trimmed++
+			continue
+		}
+		if utils.IsNil(item.value) && item.variable == nil {
+			delete(prog.OffsetMap, offset)
+			trimmed++
+		}
+	}
+	if trimmed > 0 {
+		prog.OffsetSortedSlice = prog.OffsetSortedSlice[:0]
+		for offset := range prog.OffsetMap {
+			prog.OffsetSortedSlice = append(prog.OffsetSortedSlice, offset)
+		}
+		sort.Ints(prog.OffsetSortedSlice)
+		prog.offsetsUnsorted = false
+	}
+	return trimmed
+}

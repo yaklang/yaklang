@@ -7642,5 +7642,53 @@
     "rule_name": "Python 请求数据进入 XPath 表达式",
     "hash": "8f467cfd040b50cb1de496d311ce1c9067cd462cd5afc23b041b4fe142b173df",
     "version": "20261207.0001"
+  },
+  {
+    "rule_id": "bash-cloud-metadata",
+    "rule_name": "Bash：访问云主机元数据服务",
+    "hash": "70e88412201e485209e3ba1e7bc118c60b65c8c1d70d7dca359c9ff4defab567",
+    "version": "20261210.0001"
+  },
+  {
+    "rule_id": "bash-debug-trace",
+    "rule_name": "Bash：开启 Shell 调试跟踪",
+    "hash": "f2d04b5d10b9fecb8ca1f1b4fc665b6b54763d4b534541658e5f48b36eba3bc8",
+    "version": "20261210.0001"
+  },
+  {
+    "rule_id": "bash-insecure-tls",
+    "rule_name": "Bash：禁用 TLS 证书校验",
+    "hash": "3df1e6aa3a78432e99c26efa3d82d3e823e57406a5d00468f5a7e40ba18d0196",
+    "version": "20261210.0001"
+  },
+  {
+    "rule_id": "bash-network-listener",
+    "rule_name": "Bash：使用 nc/socat 开启网络监听",
+    "hash": "6daa01950f2a02f8b5225c4fd80a99c97474d1135eaf3d16b1c0c0286adff104",
+    "version": "20261210.0001"
+  },
+  {
+    "rule_id": "bash-permissive-permissions",
+    "rule_name": "Bash：设置全局可写权限或宽松 umask",
+    "hash": "f8df850f7fd9724439010683dfe96bfc41fdb24f423c6c2998c8d39b11448d56",
+    "version": "20261210.0001"
+  },
+  {
+    "rule_id": "bash-plaintext-credentials",
+    "rule_name": "Bash：在命令行参数中传递明文凭据",
+    "hash": "b581458fc4bf87b66cc2fa5613b820aa118f6923c0d44d755ef671368f3463b7",
+    "version": "20261210.0001"
+  },
+  {
+    "rule_id": "bash-ssh-password-auth",
+    "rule_name": "Bash：使用非交互式 SSH 口令认证",
+    "hash": "6e58385d0174d360c3bfd91887163f1cbcc5549340242c7808a6bedc25de62ad",
+    "version": "20261210.0001"
+  },
+  {
+    "rule_id": "bash-untrusted-package-source",
+    "rule_name": "Bash：从 URL 或 Git 源直接安装软件包",
+    "hash": "b5a14bbf5544f208ca789d044e069a8eb40714e2b020e0c413806d37c9ce598f",
+    "version": "20261210.0001"
   }
 ]

@@ -506,8 +506,15 @@ func (a *ToolCaller) invoke(
 				e.EmitYakitHTTPFlow(httpFlow.RuntimeId, httpFlow.HiddenIndex)
 				return nil
 			}
-			if path, ok := handleFileWriteMessage(result); ok {
-				NotifySessionSnapshotFileWrite(a.config, path)
+			if fileAction, ok := handleFileActionMessage(result); ok {
+				if fileAction.Action == SessionSnapshotFileOperationWrite && !fileAction.IsDir {
+					NotifySessionSnapshotFileWrite(a.config, fileAction.Path)
+				}
+				taskIndex := ""
+				if a.task != nil {
+					taskIndex = a.task.GetIndex()
+				}
+				notifySessionSnapshotFileAction(a.config, taskIndex, fileAction)
 			}
 			// 过滤文件 Stat/Read 等高频消息，避免对前端造成压力
 			if shouldIgnoreExecResultForEmit(result) {
@@ -530,6 +537,9 @@ func (a *ToolCaller) invoke(
 		if memory := config.MemoryTriage; memory != nil && memory.GetSessionID() != "noop" {
 			runtimeCfg.MemoryNamespace = memory.GetSessionID()
 		}
+		runtimeCfg.DisableCommandSecurityRules = config.GetDisableCommandSecurityRules()
+		runtimeCfg.DisableBuiltinSyntaxFlowRules = config.GetDisableBuiltinSyntaxFlowRules()
+		runtimeCfg.GatedCommand = a.getGatedCommand()
 	}
 	setRiskSelectionScope := func(task AIStatefulTask) {
 		if required, ids := AttachedRiskSelectionScope(task); required {
@@ -795,21 +805,58 @@ func parseYakitFileExecResult(result *ypb.ExecResult) (map[string]any, bool) {
 	return fileData, true
 }
 
-// handleFileWriteMessage detects yakit.File fileWriteAction telemetry (action=WRITE).
-func handleFileWriteMessage(result *ypb.ExecResult) (path string, ok bool) {
+// handleFileActionMessage parses yakit.File / YakitFileAction telemetry into a
+// tool-agnostic file action. Writes may carry single-operation line stats in
+// action_message, produced by FileWriteAction at the file layer.
+func handleFileActionMessage(result *ypb.ExecResult) (*sessionSnapshotFileAction, bool) {
 	fileData, parsed := parseYakitFileExecResult(result)
 	if !parsed {
-		return "", false
+		return nil, false
 	}
-	action := strings.ToUpper(strings.TrimSpace(utils.InterfaceToString(fileData["action"])))
-	if action != yaklib.Write_Action {
-		return "", false
+
+	action := ""
+	switch strings.ToUpper(strings.TrimSpace(utils.InterfaceToString(fileData["action"]))) {
+	case yaklib.Read_Action:
+		action = SessionSnapshotFileOperationRead
+	case yaklib.Write_Action:
+		action = SessionSnapshotFileOperationWrite
+	default:
+		return nil, false
 	}
-	path = strings.TrimSpace(utils.InterfaceToString(fileData["path"]))
+
+	path := strings.TrimSpace(utils.InterfaceToString(fileData["path"]))
 	if path == "" {
-		return "", false
+		return nil, false
 	}
-	return path, true
+
+	parsedAction := &sessionSnapshotFileAction{
+		Path:   path,
+		Action: action,
+		IsDir:  utils.InterfaceToBoolean(fileData["is_dir"]),
+	}
+	if action != SessionSnapshotFileOperationWrite {
+		return parsedAction, true
+	}
+
+	message := utils.InterfaceToGeneralMap(fileData["action_message"])
+	added, hasAdded := message["added_lines"]
+	removed, hasRemoved := message["removed_lines"]
+	if !hasAdded || !hasRemoved {
+		return parsedAction, true
+	}
+
+	parsedAction.HasLineStats = true
+	parsedAction.AddedLines = utils.InterfaceToInt(added)
+	parsedAction.RemovedLines = utils.InterfaceToInt(removed)
+	if parsedAction.AddedLines < 0 {
+		parsedAction.AddedLines = 0
+	}
+	if parsedAction.RemovedLines < 0 {
+		parsedAction.RemovedLines = 0
+	}
+	parsedAction.DiffUnavailable = utils.InterfaceToBoolean(message["diff_unavailable"])
+	parsedAction.Binary = utils.InterfaceToBoolean(message["binary"])
+	return parsedAction, true
 }
 
 func handleRiskMessage(result *ypb.ExecResult) (*schema.Risk, error) {

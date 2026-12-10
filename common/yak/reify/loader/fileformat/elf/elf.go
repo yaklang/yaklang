@@ -2,6 +2,7 @@ package elf
 
 import (
 	"context"
+	"debug/dwarf"
 	"debug/elf"
 	"encoding/binary"
 	"fmt"
@@ -24,7 +25,7 @@ func (Loader) Description() string      { return core.FormatDescription(core.For
 func (Loader) Match(prefix []byte) bool { return core.CheckFormat(prefix) == core.FormatELF }
 
 func (Loader) Check(r *core.ByteReader) (*core.CheckResult, error) {
-	image, target, _, diagnostics, err := inspectELF(r)
+	image, target, _, diagnostics, _, err := inspectELF(r)
 	if err != nil {
 		return nil, err
 	}
@@ -32,7 +33,7 @@ func (Loader) Check(r *core.ByteReader) (*core.CheckResult, error) {
 }
 
 func (Loader) Load(ctx context.Context, r *core.ByteReader) (*core.Artifact, error) {
-	image, target, hints, diagnostics, err := inspectELF(r)
+	image, target, hints, diagnostics, debug, err := inspectELF(r)
 	if err != nil {
 		return nil, err
 	}
@@ -41,13 +42,14 @@ func (Loader) Load(ctx context.Context, r *core.ByteReader) (*core.Artifact, err
 		return nil, err
 	}
 	artifact.Hints = hints
+	artifact.DWARF = debug
 	return artifact, nil
 }
 
-func inspectELF(reader *core.ByteReader) (*core.Image, core.Target, *core.BoundaryHints, []core.Diagnostic, error) {
+func inspectELF(reader *core.ByteReader) (*core.Image, core.Target, *core.BoundaryHints, []core.Diagnostic, *dwarf.Data, error) {
 	file, err := elf.NewFile(reader)
 	if err != nil {
-		return nil, core.Target{}, nil, nil, err
+		return nil, core.Target{}, nil, nil, nil, err
 	}
 	defer file.Close()
 	bits := 32
@@ -123,7 +125,10 @@ func inspectELF(reader *core.ByteReader) (*core.Image, core.Target, *core.Bounda
 		// from resolving to the next instruction of the same section.
 		image.Relocations = append(image.Relocations, relocatableCodeRelocations(file, sectionBases)...)
 	}
-	return image, target, hints, nil, nil
+	// Debug information is optional. A stripped image or one built without -g
+	// has no .debug_info, so the error is not a load failure.
+	debug, _ := file.DWARF()
+	return image, target, hints, nil, debug, nil
 }
 
 type elfRelocation struct {
@@ -802,15 +807,28 @@ func elfRelocationTargets(file *elf.File) map[uint64]uint64 {
 
 // relativeRelocations lists the value the dynamic linker writes at an address. A
 // relative relocation carries no symbol: the addend is the address to write. A
+// symbolic relocation writes symbol+addend; the symbol may be defined in this
+// image (a vtable, a typeinfo record) or imported (the typeinfo kind vtable), so
+// the name is kept even when the address is only known at load time. A
 // position-independent image leaves zero in the file, so a reader that ignores
 // these entries sees an empty slot where a pointer is.
 func relativeRelocations(file *elf.File) []core.Relocation {
 	var result []core.Relocation
+	dynamicSymbols, _ := file.DynamicSymbols()
 	for _, relocation := range elfRelocations(file, ".rela.dyn", ".rel.dyn") {
-		if relocation.symIndex != 0 {
-			continue
+		entry := core.Relocation{Address: relocation.offset, Value: relocation.addend}
+		if relocation.symIndex != 0 && int(relocation.symIndex) <= len(dynamicSymbols) {
+			symbol := dynamicSymbols[relocation.symIndex-1]
+			entry.Symbol = symbol.Name
+			if symbol.Section == elf.SHN_UNDEF {
+				// The loader resolves an imported symbol; its addend is not
+				// an address this image can name.
+				entry.Value = 0
+			} else {
+				entry.Value += symbol.Value
+			}
 		}
-		result = append(result, core.Relocation{Address: relocation.offset, Value: relocation.addend})
+		result = append(result, entry)
 	}
 	return result
 }

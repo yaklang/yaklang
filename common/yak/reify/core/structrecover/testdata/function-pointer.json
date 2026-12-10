@@ -1,0 +1,44 @@
+{
+  "name": "function-pointer",
+  "pointer_size": 8,
+  "lowir": [
+    "target: linux/amd64 (64-bit, little-endian)",
+    "frame: sp=rsp fp=rbp flags=rflags saved=rbp growth=-1",
+    "registers: naming=x86 width=64 flags=rflags flags_width=64 args=rdi,rsi,rdx,rcx,r8,r9 return=rax",
+    "function invoke @ 0x1000",
+    "block b1 @ 0x1000",
+    "  0x1000  v1:ptr64 = read_register %rdi [read_register]",
+    "  0x1001  v2:ptr64 = load v1 [read_memory]",
+    "  0x1002  v3:ptr64 = call v2 [call]",
+    "  0x1003  v4:i64 = constant 0x8",
+    "  0x1004  v5:ptr64 = add v1, v4",
+    "  0x1005  v6:i32 = load v5 [read_memory]",
+    "  0x1006  return v6"
+  ],
+  "ssair": [
+    "; function pointer at 0, int state at 8"
+  ],
+  "source": [
+    "struct handler { void (*run)(void); int state; };"
+  ],
+  "expected": {
+    "structs": [
+      {
+        "fields": [
+          {
+            "offset": 0,
+            "size": 8,
+            "kind": "pointer",
+            "function_pointer": true
+          },
+          {
+            "offset": 8,
+            "size": 4,
+            "kind": "int"
+          }
+        ],
+        "members": 1
+      }
+    ]
+  }
+}

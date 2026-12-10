@@ -6,8 +6,12 @@ Reify 提供三层表示，每层都可以挂可选的 pass：
 | --- | --- | --- | --- |
 | [core/asm2lowir](../core/asm2lowir) | `*core.Artifact`、区域 | `*core.LowIR` | 调用 arch parser，补函数名与符号 |
 | [core/lowir2ssa](../core/lowir2ssa) | `*core.LowIR` | `*ssa.Program` | 机器语义进入 YakSSA |
-| [core/ssa2source](../core/ssa2source) | `*ssa.Program` | 文本 | 可读的伪源码 |
+| [core/ssa2source](../core/ssa2source) | `*ssa.Program` + `*ssamachine.Machine` | C 文本 | `--mode source` 的默认渲染 |
+| [core/ssa2source/csource](../core/ssa2source/csource) | `*ssa.Program` + `*ssamachine.Machine` | C 文本 | C 渲染器实现；旧 LowIR 入口保留 |
+| [core/ssamachine](../core/ssamachine) | `*core.LowIR` | 机器副表 | 记录 SSA 折叠掉的 load/store 与栈帧 |
 
+`ssa2source.Render` 是默认且唯一的源码渲染入口，直接调用 `csource.RenderSSA`。
+`ssa2source.RenderText` 只生成检查用文本，不是输出模式。
 `core/lowir2ssa/pass` 和 `core/ssa2source/pass` 是各自的 pass 注册表。
 `asm2lowir` 只负责解析和补符号，不做 LowIR 变形。
 [reify.go](../reify.go) 把它们串成 `Lift`，命令行只解析参数并调用它。
@@ -19,14 +23,16 @@ Artifact + Region
   │  asm2lowir.Parse（arch parser + 符号）
   ▼
 LowIR (Function → Block → Instruction)
-  │  lowir2ssa.Convert
+  │  lowir2ssa.Convert（source/all 加 WithMachineModel）
   ▼
-*ssa.Program
-  ├─ lowir2ssa.Text        → YakSSA 文本
-  └─ ssa2source.Render     → 伪源码
+*ssa.Program + *ssamachine.Machine
+  ├─ lowir2ssa.Text       → YakSSA 文本
+  └─ ssa2source.Render    → C 源码
 ```
 
-`lowir2ssa.Convert` 返回 `Result{Program, Diagnostics}`。诊断记录转换过程中被迫放宽的语义。
+`lowir2ssa.Convert` 返回 `Result{Program, Machine, Diagnostics}`。诊断记录转换过程中被迫放宽的语义。
+`Machine` 只在 `WithMachineModel()` 时填充；`source` 和 `all` 使用它，其他模式仍走原来的 pass 流程，
+不带 `remove-stackframe`。
 
 ## 值映射
 
@@ -213,7 +219,7 @@ b4_3:
 
 `lowir2ssa.Text` 输出带类型的 YakSSA 文本：每个赋值写成 `<type> t<id> = ...`，同一函数的 `=` 按最宽左列对齐。块名使用下划线，例如 `entry_0`、`b3_1`。它与 `ssa2source` 都跳过 extern 调用目标桩，只显示真实转换结果。
 
-`ssa2source.Render` 生成伪源码。它把 CFG 重构为 `if`/`else` 和 `while`，不输出块标签、`goto` 或 `phi`。循环头的 Phi 展开为循环前赋值和 back-edge 前赋值：
+`ssa2source.RenderText` 生成检查用伪源码。它把 CFG 重构为 `if`/`else` 和 `while`，不输出块标签、`goto` 或 `phi`。循环头的 Phi 展开为循环前赋值和 back-edge 前赋值：
 
 ```c
 function accumulate() {
@@ -256,7 +262,7 @@ source 只在值有 SSA user 时输出 `v<id> =`。没有 user 的调用直接�
 
 常量默认十六进制。字符串、布尔和浮点按各自类型显示。常量地址命中可打印字符串时追加 `/* "..." */`；命中符号时追加 `/* 名称 */`。
 
-伪源码不是可编译源码，也不还原语言级类型。控制结构只还原可约简的 `if`/`else` 和 `while`；不可约 CFG 可能丢失路径。源码不出现块标签、`goto` 或 `phi`。
+伪源码不是可编译源码，也不还原语言级类型；输出模式 `source` 使用 C，不使用伪源码。控制结构只还原可约简的 `if`/`else` 和 `while`；不可约 CFG 可能丢失路径。源码不出现块标签、`goto` 或 `phi`。
 
 ## Stack frame
 
@@ -361,7 +367,7 @@ ELF/PE/MachO
   -> Result.Program
   -> Program.FlushInstruction（内存查询）
   -> Program.SaveToDatabase（落库；内部先 flush）
-  -> ssadb（ir_programs / ir_codes / ir_indices_v1 / ir_name_pool_v1）
+  -> ssadb（ir_programs / ir_codes / ir_indices_v1 / ir_name_pool_v1 / ir_mem_objects_v1 / ir_mem_ops_v1 / ir_alias_edges_v1）
   -> ssaapi.FromDatabase / ssaapi.NewProgram
   -> SyntaxFlow
 ```

@@ -95,7 +95,10 @@ type instructionStore struct {
 	// persist pipeline (MarkDirty+Barrier) or compile-unit split causes
 	// the same instruction to be flushed multiple times.
 	persistedIDsMu sync.RWMutex
-	persistedIDs   map[int64]struct{}
+	// persistedIDs is a bitmap instead of map[int64]struct{}: a yaklang scan
+	// persists ~12M ids, and the map alone cost 280 MB. Ids are dense per
+	// program, so id>>6 indexes a word and 16M ids need 2 MB.
+	persistedIDs []uint64
 	// The serialized saver owns this set. After a failed graph spill, committed
 	// rows are eligible for upsert on retry and remain eligible for traversal.
 	incompleteWriteIDs map[int64]struct{}
@@ -144,7 +147,7 @@ func newInstructionStore(
 		db:            db,
 		nextID:        atomic.NewInt64(0),
 		progressFn:    func(int) {},
-		persistedIDs:  make(map[int64]struct{}),
+		persistedIDs:  nil,
 		reservedIDs:   make(map[int64]struct{}),
 		flushRowLimit: maxInstructionFlushRows,
 
@@ -739,18 +742,41 @@ func (s *instructionStore) markPersisted(id int64) bool {
 		return false
 	}
 	s.persistedIDsMu.Lock()
-	if s.persistedIDs == nil {
-		s.persistedIDs = make(map[int64]struct{})
-	}
-	if _, exists := s.persistedIDs[id]; exists {
+	if s.persistedIDLocked(id) {
 		s.persistedIDsMu.Unlock()
 		s.unreserveID(id)
 		return false
 	}
-	s.persistedIDs[id] = struct{}{}
+	s.setPersistedIDLocked(id)
 	s.persistedIDsMu.Unlock()
 	s.unreserveID(id)
 	return true
+}
+
+// persistedIDLocked reports whether the id's bit is set. The caller holds
+// persistedIDsMu.
+func (s *instructionStore) persistedIDLocked(id int64) bool {
+	word := int(id >> 6)
+	if id <= 0 || word >= len(s.persistedIDs) {
+		return false
+	}
+	return s.persistedIDs[word]&(uint64(1)<<uint(id&63)) != 0
+}
+
+// setPersistedIDLocked sets the id's bit, growing the bitmap in chunks so a
+// program that only ever uses low ids does not pay for the highest one.
+func (s *instructionStore) setPersistedIDLocked(id int64) {
+	if id <= 0 {
+		return
+	}
+	word := int(id >> 6)
+	if word >= len(s.persistedIDs) {
+		growth := word/64 + 1
+		s.persistedIDs = append(s.persistedIDs, make([]uint64, growth*64)...)
+	}
+	// persistedCount is maintained by the persist pipeline (unique rows per
+	// batch), not here, so marking a bit must not touch it.
+	s.persistedIDs[word] |= uint64(1) << uint(id&63)
 }
 
 // isPersisted returns true if the instruction ID has already been persisted.
@@ -759,7 +785,7 @@ func (s *instructionStore) isPersisted(id int64) bool {
 		return false
 	}
 	s.persistedIDsMu.RLock()
-	_, ok := s.persistedIDs[id]
+	ok := s.persistedIDLocked(id)
 	s.persistedIDsMu.RUnlock()
 	return ok
 }

@@ -1,0 +1,54 @@
+{
+  "name": "stack-pair-fp-x86-16",
+  "pointer_size": 2,
+  "lowir": [
+    "target: linux/x86_16 (16-bit, little-endian)",
+    "frame: sp=sp fp=bp flags=none saved= growth=-1",
+    "registers: naming=plain width=16 flags=none flags_width=16 args= return=",
+    "function main @ 0x1000",
+    "block b1 @ 0x1000",
+    "  0x1000  v1:ptr16 = read_register %sp [read_register]",
+    "  0x1001  v2:i16 = constant 0x4",
+    "  0x1002  v3:ptr16 = sub v1, v2",
+    "  0x1003  write_register %bp, v3 [write_register]",
+    "  0x1004  v4:ptr16 = read_register %bp [read_register]",
+    "  0x1005  v5:i16 = constant 0x4",
+    "  0x1006  v6:ptr16 = sub v4, v5",
+    "  0x1007  v7:i16 = constant 0x1",
+    "  0x1008  store v6, v7 [write_memory]",
+    "  0x1009  v8:i16 = constant 0x2",
+    "  0x100a  v9:ptr16 = add v6, v8",
+    "  0x100b  v10:i16 = constant 0x2",
+    "  0x100c  store v9, v10 [write_memory]",
+    "  0x100d  v11:ptr16 = call @consume, v6 [call]",
+    "  0x100e  return v11"
+  ],
+  "ssair": [
+    "; x86-16 frame pointer prologue at frame-4"
+  ],
+  "source": [
+    "struct pair { int first; int second; };"
+  ],
+  "expected": {
+    "structs": [],
+    "stack": [
+      {
+        "offset": -8,
+        "size": 4,
+        "aggregate": true,
+        "fields": [
+          {
+            "offset": 0,
+            "size": 2,
+            "kind": "int"
+          },
+          {
+            "offset": 2,
+            "size": 2,
+            "kind": "int"
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -63,8 +63,8 @@ func releaseValue(v *Value) {
 type Value struct {
 	runtimeCtx    *omap.OrderedMap[ContextID, *Value]
 	ParentProgram *Program
-	EffectOn      *utils.SafeMapWithKey[int64, *Value]
-	DependOn      *utils.SafeMapWithKey[int64, *Value]
+	EffectOn      *valueEdgeSet
+	DependOn      *valueEdgeSet
 
 	// 唯一标识符 (int64, avoids per-NewValue string allocation)
 	uid int64
@@ -172,7 +172,7 @@ func (v *Value) setDependOn(target *Value) {
 		return
 	}
 	if v.DependOn == nil {
-		v.DependOn = utils.NewSafeMapWithKey[int64, *Value]()
+		v.DependOn = newValueEdgeSet()
 	}
 	v.DependOn.Set(target.GetUID(), target)
 }
@@ -200,7 +200,7 @@ func (v *Value) setEffectOn(target *Value) {
 		return
 	}
 	if v.EffectOn == nil {
-		v.EffectOn = utils.NewSafeMapWithKey[int64, *Value]()
+		v.EffectOn = newValueEdgeSet()
 	}
 	v.EffectOn.Set(target.GetUID(), target)
 }
@@ -1183,7 +1183,7 @@ func (v *Value) GetDependOn() Values {
 		if auditNode := v.auditNode; auditNode != nil {
 			nodeIds := v.loadDependOnTargets(auditNode)
 			if v.DependOn == nil {
-				v.DependOn = utils.NewSafeMapWithKey[int64, *Value]()
+				v.DependOn = newValueEdgeSet()
 			}
 			for _, id := range nodeIds {
 				d := v.NewValueFromAuditNode(id)
@@ -1201,7 +1201,7 @@ func (v *Value) GetEffectOn() Values {
 		if auditNode := v.auditNode; auditNode != nil {
 			nodeIds := v.loadEffectOnTargets(auditNode)
 			if v.EffectOn == nil {
-				v.EffectOn = utils.NewSafeMapWithKey[int64, *Value]()
+				v.EffectOn = newValueEdgeSet()
 			}
 			for _, id := range nodeIds {
 				e := v.NewValueFromAuditNode(id)
@@ -1256,7 +1256,7 @@ func (v *Value) loadEffectOnTargets(auditNode *ssadb.AuditNode) []string {
 	return ssadb.GetEffectOnEdgeByFromNodeId(ssadb.GetDB(), auditNode.NodeID)
 }
 
-func (v *Value) safeMapToValues(safeMap *utils.SafeMapWithKey[int64, *Value]) Values {
+func (v *Value) safeMapToValues(safeMap *valueEdgeSet) Values {
 	if safeMap == nil {
 		return Values{}
 	}

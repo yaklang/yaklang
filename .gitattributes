@@ -5,10 +5,6 @@ common/bin-parser/rules/**/*.yaml text eol=lf
 common/bin-parser/rules/*.yaml text eol=lf
 *.zst binary
 *.rehs binary
-# The generated C amalgamation and its source must use the same bytes on Windows.
-common/minirehs/native/**/*.c text eol=lf
-common/minirehs/native/**/*.h text eol=lf
-common/minirehs/native/**/*.inc text eol=lf
 common/bin-parser/testdata/corpus-batches/*.zip binary
 internal/trafficfixture/testdata/*.zip binary
 internal/trafficfixture/testdata/*.json -text

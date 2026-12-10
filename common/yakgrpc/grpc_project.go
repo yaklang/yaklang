@@ -197,12 +197,14 @@ func (s *Server) NewProject(ctx context.Context, req *ypb.NewProjectRequest) (*y
 
 	// create project database
 	databasePath := req.GetDatabase()
+	createdDatabaseFile := false
 	if databasePath == "" {
 		var err error
 		databasePath, err = yakit.CreateProjectFile(name, req.GetType())
 		if err != nil {
 			return nil, utils.Errorf("create project file failed: %v", err)
 		}
+		createdDatabaseFile = true
 	}
 	// create project in profile database
 	projectData := &schema.Project{
@@ -225,6 +227,14 @@ func (s *Server) NewProject(ctx context.Context, req *ypb.NewProjectRequest) (*y
 	// insert database row
 	db := s.GetProfileDatabase()
 	if db = db.Create(&projectData); db.Error != nil {
+		if createdDatabaseFile && databasePath != "" {
+			if cleanupErr := consts.DeleteDatabaseFile(databasePath); cleanupErr != nil {
+				log.Errorf("delete local database error: %v", cleanupErr)
+			}
+		}
+		if yakit.IsUniqueConstraintError(db.Error) {
+			return nil, utils.Error("Project or directory name can not be duplicated in the same directory")
+		}
 		return nil, db.Error
 	}
 
@@ -734,4 +744,47 @@ func (s *Server) GetTemporaryProjectEx(ctx context.Context, req *ypb.GetTemporar
 }
 func (s *Server) GetTemporaryProject(ctx context.Context, req *ypb.Empty) (*ypb.ProjectDescription, error) {
 	return s.GetTemporaryProjectEx(ctx, &ypb.GetTemporaryProjectExRequest{Type: yakit.TypeProject})
+}
+
+// SaveTemporaryProjectAsProject 把临时项目另存为一个新项目：复制数据库并创建新记录，
+// 临时项目本身保持不变。
+//
+// 复制使用 VACUUM INTO 做一致性快照，即使临时项目正好是当前项目，
+// 也不用关闭活跃的数据库连接。
+func (s *Server) SaveTemporaryProjectAsProject(ctx context.Context, req *ypb.SaveTemporaryProjectAsProjectRequest) (*ypb.ProjectDescription, error) {
+	typ := req.GetType()
+	if typ == "" {
+		typ = yakit.TypeProject
+	}
+	if typ != yakit.TypeProject && typ != yakit.TypeSSAProject {
+		return nil, utils.Errorf("invalid project type: %s", typ)
+	}
+
+	name := req.GetProjectName()
+	if err := yakit.CheckInvalidProjectName(name); err != nil {
+		return nil, err
+	}
+	if name == yakit.INIT_DATABASE_RECORD_NAME || name == yakit.TEMPORARY_PROJECT_NAME {
+		return nil, utils.Errorf("cannot use this builtin name: %s", name)
+	}
+
+	db := s.GetProfileDatabase()
+	temp, err := yakit.GetTemporaryProject(db, typ)
+	if err != nil {
+		return nil, utils.Errorf("cannot fetch temporary project: %s", err)
+	}
+	if req.GetId() != 0 && int64(temp.ID) != req.GetId() {
+		return nil, utils.Errorf("id %d is not the temporary project (expect %d)", req.GetId(), temp.ID)
+	}
+
+	// 同一目录下不允许重名，先做一次快速检查，避免无谓的数据库拷贝。
+	if existed, _ := yakit.GetProjectByWhere(db, name, req.GetFolderId(), req.GetChildFolderId(), typ, 0); existed != nil {
+		return nil, utils.Error("Project or directory name can not be duplicated in the same directory")
+	}
+
+	proj, err := yakit.SaveTemporaryProjectAsProject(ctx, db, int64(temp.ID), name, req.GetDescription(), req.GetFolderId(), req.GetChildFolderId(), typ)
+	if err != nil {
+		return nil, err
+	}
+	return model.ToProjectGRPCModel(proj, db), nil
 }

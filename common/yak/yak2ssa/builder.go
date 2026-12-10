@@ -84,6 +84,16 @@ func (*SSABuilder) GetLanguage() ssaconfig.Language {
 	return ssaconfig.Yak
 }
 
+// CompileUnitDependencyGraphComplete reports false: Yak's include operand is a
+// runtime string, so a static graph would miss every dynamically constructed
+// path and silently drop the included file.
+//
+// TODO(entry-reachability): extract literal `include "path"` edges and emit
+// UnitRefKindDynamicAll for non-literal operands, then return true. Until then
+// the engine keeps the existing "entry files are roots, include targets load on
+// demand" behaviour and never prunes a Yak project.
+func (*SSABuilder) CompileUnitDependencyGraphComplete() bool { return false }
+
 func (*SSABuilder) GetRuleLanguages() []ssaconfig.Language {
 	return nil
 }

@@ -19,6 +19,7 @@ func setMemberCallRelationship(obj, key, member Value) {
 	}
 	obj.AddMember(key, member)
 	AddObjectKeyPair(member, obj, key)
+	markMemberDeref(member, obj)
 	if user, ok := obj.(User); ok {
 		key.AddUser(user)
 	}

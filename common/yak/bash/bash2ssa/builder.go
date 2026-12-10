@@ -40,6 +40,15 @@ func (*SSABuilder) GetLanguage() ssaconfig.Language {
 	return ssaconfig.BASH
 }
 
+// CompileUnitDependencyGraphComplete reports false: `source`/`.` operands are
+// shell-expanded strings, so a static graph would miss every computed path.
+//
+// TODO(entry-reachability): resolve literal `source path` operands against the
+// file path index and emit UnitRefKindDynamicAll for expansions, then return
+// true. Until then the engine compiles every shell unit even when entry files
+// are set.
+func (*SSABuilder) CompileUnitDependencyGraphComplete() bool { return false }
+
 func (*SSABuilder) GetRuleLanguages() []ssaconfig.Language {
 	return nil
 }

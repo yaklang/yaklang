@@ -366,6 +366,7 @@ const (
 	Yak_QueryProjectDetail_FullMethodName                         = "/ypb.Yak/QueryProjectDetail"
 	Yak_GetTemporaryProject_FullMethodName                        = "/ypb.Yak/GetTemporaryProject"
 	Yak_GetTemporaryProjectEx_FullMethodName                      = "/ypb.Yak/GetTemporaryProjectEx"
+	Yak_SaveTemporaryProjectAsProject_FullMethodName              = "/ypb.Yak/SaveTemporaryProjectAsProject"
 	Yak_ExportProject_FullMethodName                              = "/ypb.Yak/ExportProject"
 	Yak_ImportProject_FullMethodName                              = "/ypb.Yak/ImportProject"
 	Yak_MigrateLegacyDatabase_FullMethodName                      = "/ypb.Yak/MigrateLegacyDatabase"
@@ -572,6 +573,7 @@ const (
 	Yak_QueryAIEvent_FullMethodName                               = "/ypb.Yak/QueryAIEvent"
 	Yak_DeleteAIEvent_FullMethodName                              = "/ypb.Yak/DeleteAIEvent"
 	Yak_QueryAISession_FullMethodName                             = "/ypb.Yak/QueryAISession"
+	Yak_QueryAICommandRuleHit_FullMethodName                      = "/ypb.Yak/QueryAICommandRuleHit"
 	Yak_UpdateAISessionTitle_FullMethodName                       = "/ypb.Yak/UpdateAISessionTitle"
 	Yak_UpdateAISessionIMMeta_FullMethodName                      = "/ypb.Yak/UpdateAISessionIMMeta"
 	Yak_DeleteAISession_FullMethodName                            = "/ypb.Yak/DeleteAISession"
@@ -1153,6 +1155,8 @@ type YakClient interface {
 	QueryProjectDetail(ctx context.Context, in *QueryProjectDetailRequest, opts ...grpc.CallOption) (*ProjectDescription, error)
 	GetTemporaryProject(ctx context.Context, in *Empty, opts ...grpc.CallOption) (*ProjectDescription, error)
 	GetTemporaryProjectEx(ctx context.Context, in *GetTemporaryProjectExRequest, opts ...grpc.CallOption) (*ProjectDescription, error)
+	// 将临时项目另存为一个新项目（复制数据库，临时项目保持不变）
+	SaveTemporaryProjectAsProject(ctx context.Context, in *SaveTemporaryProjectAsProjectRequest, opts ...grpc.CallOption) (*ProjectDescription, error)
 	// 导入导出项目，带密码，带进度
 	ExportProject(ctx context.Context, in *ExportProjectRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ProjectIOProgress], error)
 	ImportProject(ctx context.Context, in *ImportProjectRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ProjectIOProgress], error)
@@ -1425,6 +1429,7 @@ type YakClient interface {
 	QueryAIEvent(ctx context.Context, in *AIEventQueryRequest, opts ...grpc.CallOption) (*AIEventQueryResponse, error)
 	DeleteAIEvent(ctx context.Context, in *AIEventDeleteRequest, opts ...grpc.CallOption) (*DbOperateMessage, error)
 	QueryAISession(ctx context.Context, in *QueryAISessionRequest, opts ...grpc.CallOption) (*QueryAISessionResponse, error)
+	QueryAICommandRuleHit(ctx context.Context, in *QueryAICommandRuleHitRequest, opts ...grpc.CallOption) (*QueryAICommandRuleHitResponse, error)
 	UpdateAISessionTitle(ctx context.Context, in *UpdateAISessionTitleRequest, opts ...grpc.CallOption) (*DbOperateMessage, error)
 	UpdateAISessionIMMeta(ctx context.Context, in *UpdateAISessionIMMetaRequest, opts ...grpc.CallOption) (*DbOperateMessage, error)
 	DeleteAISession(ctx context.Context, in *DeleteAISessionRequest, opts ...grpc.CallOption) (*DbOperateMessage, error)
@@ -5536,6 +5541,16 @@ func (c *yakClient) GetTemporaryProjectEx(ctx context.Context, in *GetTemporaryP
 	return out, nil
 }
 
+func (c *yakClient) SaveTemporaryProjectAsProject(ctx context.Context, in *SaveTemporaryProjectAsProjectRequest, opts ...grpc.CallOption) (*ProjectDescription, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ProjectDescription)
+	err := c.cc.Invoke(ctx, Yak_SaveTemporaryProjectAsProject_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *yakClient) ExportProject(ctx context.Context, in *ExportProjectRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ProjectIOProgress], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	stream, err := c.cc.NewStream(ctx, &Yak_ServiceDesc.Streams[57], Yak_ExportProject_FullMethodName, cOpts...)
@@ -7956,6 +7971,16 @@ func (c *yakClient) QueryAISession(ctx context.Context, in *QueryAISessionReques
 	return out, nil
 }
 
+func (c *yakClient) QueryAICommandRuleHit(ctx context.Context, in *QueryAICommandRuleHitRequest, opts ...grpc.CallOption) (*QueryAICommandRuleHitResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(QueryAICommandRuleHitResponse)
+	err := c.cc.Invoke(ctx, Yak_QueryAICommandRuleHit_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *yakClient) UpdateAISessionTitle(ctx context.Context, in *UpdateAISessionTitleRequest, opts ...grpc.CallOption) (*DbOperateMessage, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(DbOperateMessage)
@@ -9930,6 +9955,8 @@ type YakServer interface {
 	QueryProjectDetail(context.Context, *QueryProjectDetailRequest) (*ProjectDescription, error)
 	GetTemporaryProject(context.Context, *Empty) (*ProjectDescription, error)
 	GetTemporaryProjectEx(context.Context, *GetTemporaryProjectExRequest) (*ProjectDescription, error)
+	// 将临时项目另存为一个新项目（复制数据库，临时项目保持不变）
+	SaveTemporaryProjectAsProject(context.Context, *SaveTemporaryProjectAsProjectRequest) (*ProjectDescription, error)
 	// 导入导出项目，带密码，带进度
 	ExportProject(*ExportProjectRequest, grpc.ServerStreamingServer[ProjectIOProgress]) error
 	ImportProject(*ImportProjectRequest, grpc.ServerStreamingServer[ProjectIOProgress]) error
@@ -10202,6 +10229,7 @@ type YakServer interface {
 	QueryAIEvent(context.Context, *AIEventQueryRequest) (*AIEventQueryResponse, error)
 	DeleteAIEvent(context.Context, *AIEventDeleteRequest) (*DbOperateMessage, error)
 	QueryAISession(context.Context, *QueryAISessionRequest) (*QueryAISessionResponse, error)
+	QueryAICommandRuleHit(context.Context, *QueryAICommandRuleHitRequest) (*QueryAICommandRuleHitResponse, error)
 	UpdateAISessionTitle(context.Context, *UpdateAISessionTitleRequest) (*DbOperateMessage, error)
 	UpdateAISessionIMMeta(context.Context, *UpdateAISessionIMMetaRequest) (*DbOperateMessage, error)
 	DeleteAISession(context.Context, *DeleteAISessionRequest) (*DbOperateMessage, error)
@@ -11425,6 +11453,9 @@ func (UnimplementedYakServer) GetTemporaryProject(context.Context, *Empty) (*Pro
 func (UnimplementedYakServer) GetTemporaryProjectEx(context.Context, *GetTemporaryProjectExRequest) (*ProjectDescription, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method GetTemporaryProjectEx not implemented")
 }
+func (UnimplementedYakServer) SaveTemporaryProjectAsProject(context.Context, *SaveTemporaryProjectAsProjectRequest) (*ProjectDescription, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method SaveTemporaryProjectAsProject not implemented")
+}
 func (UnimplementedYakServer) ExportProject(*ExportProjectRequest, grpc.ServerStreamingServer[ProjectIOProgress]) error {
 	return status.Errorf(codes.Unimplemented, "method ExportProject not implemented")
 }
@@ -12042,6 +12073,9 @@ func (UnimplementedYakServer) DeleteAIEvent(context.Context, *AIEventDeleteReque
 }
 func (UnimplementedYakServer) QueryAISession(context.Context, *QueryAISessionRequest) (*QueryAISessionResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method QueryAISession not implemented")
+}
+func (UnimplementedYakServer) QueryAICommandRuleHit(context.Context, *QueryAICommandRuleHitRequest) (*QueryAICommandRuleHitResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method QueryAICommandRuleHit not implemented")
 }
 func (UnimplementedYakServer) UpdateAISessionTitle(context.Context, *UpdateAISessionTitleRequest) (*DbOperateMessage, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method UpdateAISessionTitle not implemented")
@@ -18274,6 +18308,24 @@ func _Yak_GetTemporaryProjectEx_Handler(srv interface{}, ctx context.Context, de
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Yak_SaveTemporaryProjectAsProject_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SaveTemporaryProjectAsProjectRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(YakServer).SaveTemporaryProjectAsProject(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Yak_SaveTemporaryProjectAsProject_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(YakServer).SaveTemporaryProjectAsProject(ctx, req.(*SaveTemporaryProjectAsProjectRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _Yak_ExportProject_Handler(srv interface{}, stream grpc.ServerStream) error {
 	m := new(ExportProjectRequest)
 	if err := stream.RecvMsg(m); err != nil {
@@ -21646,6 +21698,24 @@ func _Yak_QueryAISession_Handler(srv interface{}, ctx context.Context, dec func(
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(YakServer).QueryAISession(ctx, req.(*QueryAISessionRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Yak_QueryAICommandRuleHit_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(QueryAICommandRuleHitRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(YakServer).QueryAICommandRuleHit(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Yak_QueryAICommandRuleHit_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(YakServer).QueryAICommandRuleHit(ctx, req.(*QueryAICommandRuleHitRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -25032,6 +25102,10 @@ var Yak_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _Yak_GetTemporaryProjectEx_Handler,
 		},
 		{
+			MethodName: "SaveTemporaryProjectAsProject",
+			Handler:    _Yak_SaveTemporaryProjectAsProject_Handler,
+		},
+		{
 			MethodName: "MigrateLegacyDatabase",
 			Handler:    _Yak_MigrateLegacyDatabase_Handler,
 		},
@@ -25678,6 +25752,10 @@ var Yak_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "QueryAISession",
 			Handler:    _Yak_QueryAISession_Handler,
+		},
+		{
+			MethodName: "QueryAICommandRuleHit",
+			Handler:    _Yak_QueryAICommandRuleHit_Handler,
 		},
 		{
 			MethodName: "UpdateAISessionTitle",

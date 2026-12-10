@@ -189,8 +189,12 @@ type PointerIF interface {
 }
 
 func Point(pointer Value, reference Value) {
+	if pointer == nil || reference == nil {
+		return
+	}
 	pointer.SetReference(reference)
 	reference.AddPointer(pointer)
+	RecordAliasAssign(pointer, reference, ssadb.AliasEdgeReference)
 }
 
 type Maskable interface {
@@ -239,7 +243,13 @@ type ReExportInfo struct {
 // both instruction and value
 type Program struct {
 	mapsOnce             sync.Once
+	memFactOnce          sync.Once
+	fallbackMemFacts     *MemFactStore
 	variableRanges       *utils.SafeMapWithKey[*memedit.MemEditor, *utils.SafeMapWithKey[variableRangePosition, *memedit.Range]]
+	// keyConsts shares one detached constant per key text across every resident
+	// ObjectType; see Program.DetachObjectTypeKeys.
+	keyConsts  map[any]*ConstInst
+	keyConstMu sync.Mutex
 	compileDiagnosticsMu sync.Mutex
 	compileDiagnostics   CompileDiagnostics
 	// project
@@ -852,6 +862,15 @@ type parameterMemberInner struct {
 	// 决定了如何解析和定位成员访问的对象
 	MemberCallKind ParameterMemberCallKind
 
+	// depth counts the member hops behind this parameter member: 1 for
+	// `param.field`, 2 for `param.field.subfield`, and so on. A self-recursive
+	// callee used to synthesize one more hop per recursion from its own growing
+	// ParameterMembers (common/javascript/walk.go:Walk reached 3.88M members and
+	// 6.4GB before the OOM killer), so the build paths stop at
+	// maxParameterMemberDepth. The field occupies the alignment hole after
+	// MemberCallKind and costs no bytes.
+	depth uint8
+
 	// MemberCallObjectIndex 表示在产生 ParameterMember 时，用于标识由哪个 Object 产生。
 	// 一般在 ParameterMemberCall，ParameterCall 和 MoreParameterMember 两种情况下会使用。
 	//
@@ -885,10 +904,20 @@ type parameterMemberInner struct {
 	MemberCallKey int64
 }
 
+// A member chain deeper than this carries no dataflow a rule can use: real
+// cross-procedural taint is one to three hops (`req.URL.Query`, `this.dao.query`).
+// Beyond the cap the build paths stop synthesizing, which breaks the
+// self-recursion feedback loop that turned Walk's own members into new ones.
+const (
+	maxParameterMemberDepth     = 4
+	maxFunctionParameterMembers = 512
+)
+
 func newParameterMember(obj *Parameter, key Value) *parameterMemberInner {
 	new := &parameterMemberInner{
 		ObjectName:    obj.GetName(),
 		MemberCallKey: key.GetId(),
+		depth:         1,
 	}
 
 	if obj.IsFreeValue {
@@ -907,6 +936,7 @@ func newMoreParameterMember(member *ParameterMember, key Value) *parameterMember
 		MemberCallKind:        MoreParameterMember,
 		MemberCallObjectName:  member.GetName(),
 		MemberCallObjectIndex: member.FormalParameterIndex,
+		depth:                 member.depth + 1,
 	}
 	return p
 }
@@ -1208,6 +1238,8 @@ const (
 
 	// Return
 	UndefinedValueReturn
+	// UndefinedGlobalObject identifies the storage of a file-scope declaration.
+	UndefinedGlobalObject
 )
 
 type Undefined struct {

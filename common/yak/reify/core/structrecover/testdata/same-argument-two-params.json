@@ -1,0 +1,83 @@
+{
+  "name": "same-argument-two-params",
+  "language": "c",
+  "pointer_size": 8,
+  "lowir": [
+    "target: unknown/amd64 (64-bit, little-endian)",
+    "frame: sp=rsp fp=rbp flags=rflags saved=rbp,rbx,r12,r13,r14,r15 growth=-1",
+    "registers: naming=x86 width=64 flags=rflags flags_width=64 args=rdi,rsi,rdx,rcx,r8,r9 return=rax",
+    "function set_both @ 0x401136",
+    "block b1 @ 0x401136",
+    "  0x401136  v1:ptr64 = read_register %rdi [read_register]",
+    "  0x401136  v2:i64 = constant 0x0",
+    "  0x401136  v3:ptr64 = add v1, v2",
+    "  0x401136  v4:i64 = constant 0x1",
+    "  0x401136  store v3, v4 [write_memory]",
+    "  0x401136  v5:ptr64 = read_register %rsi [read_register]",
+    "  0x401136  v6:i64 = constant 0x8",
+    "  0x401136  v7:ptr64 = add v5, v6",
+    "  0x401136  v8:i64 = constant 0x2",
+    "  0x401136  store v7, v8 [write_memory]",
+    "  0x401136  return [may_trap, unknown]",
+    "function main @ 0x401185",
+    "block b1 @ 0x401185",
+    "  0x401185  v1:i64 = read_register %rbp [read_register]",
+    "  0x401185  v2:i64 = constant 0xffffffffffffffd0",
+    "  0x401185  v3:ptr64 = add v1, v2",
+    "  0x401185  write_register %rax, v3 [write_register]",
+    "  0x40118a  v4:i64 = read_register %rax [read_register]",
+    "  0x40118a  write_register %rdi, v4 [write_register]",
+    "  0x40118c  v5:i64 = read_register %rax [read_register]",
+    "  0x40118c  write_register %rsi, v5 [write_register]",
+    "  0x40118e  call @set_both [call, may_trap, unknown]",
+    "  0x401193  return [may_trap, unknown]"
+  ],
+  "ssair": [
+    "set_both <ptr64> (1) arg0, <ptr64> (2) arg1",
+    "type: () -> any",
+    "entry_0: (<nil condition>)",
+    "\t<i64> t3    = <i64> 0",
+    "\t<ptr64> t4  = <ptr64> arg0 add <i64> 0",
+    "\t<i64> t5    = <i64> 1",
+    "\t<number> t6 = <number> 0",
+    "\t<i64> t7    = <i64> 8",
+    "\t<ptr64> t8  = <ptr64> arg1 add <i64> 8",
+    "\t<i64> t9    = <i64> 2",
+    "\t<number> t10 = <number> 0",
+    "\tret <any> t11",
+    "main",
+    "type: () -> any",
+    "entry_0: (<nil condition>)",
+    "\t<i64> t1 = <i64> 18446744073709551568",
+    "\t<i64> t2 = <i64> entry_rbp add <i64> 18446744073709551568",
+    "\t<any> t3 = call <() -> any> set_both (<i64> t2, <i64> t2) binding[] member[]",
+    "\tret <any> t3"
+  ],
+  "source": [
+    "void set_both(struct rec *p, struct rec *q) {",
+    "  p->a = 1;",
+    "  q->b = 2;",
+    "}",
+    "int main(void) { struct rec r; set_both(&r, &r); }"
+  ],
+  "expected": {
+    "structs": [
+      {
+        "size": 16,
+        "members": 2,
+        "fields": [
+          {
+            "offset": 0,
+            "size": 8,
+            "kind": "int"
+          },
+          {
+            "offset": 8,
+            "size": 8,
+            "kind": "int"
+          }
+        ]
+      }
+    ]
+  }
+}

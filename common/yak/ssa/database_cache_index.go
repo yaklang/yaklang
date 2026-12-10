@@ -3,6 +3,7 @@ package ssa
 import (
 	"github.com/yaklang/gorm"
 
+	"strings"
 	"sync"
 
 	"github.com/yaklang/yaklang/common/utils"
@@ -205,7 +206,7 @@ func (s *indexStore) saveIndexDedup(index *ssadb.IrIndex) {
 		return
 	}
 	fresh := false
-	s.indexSaved.Update(indexRelationship(index), func(_ struct{}, exists bool) (struct{}, bool) {
+	s.indexSaved.Update(s.indexRelationship(index), func(_ struct{}, exists bool) (struct{}, bool) {
 		fresh = !exists
 		return struct{}{}, true
 	})
@@ -254,6 +255,57 @@ func (s *indexStore) ReleaseSettled(programName string) int {
 	return released
 }
 
+// ResetOffsetDedupSet drops the offset dedup entries for the batch that just
+// finished. The set only has to catch repeats inside one batch; keeping it for
+// the whole program let it hold one entry (about 100 bytes) per saved offset,
+// which on a yaklang scan was 465 MB at 3.8M offsets. SQLite can afford the
+// reset because SaveIrOffsetBatch inserts with OR IGNORE against
+// ux_ir_offsets_program_value_file_range, so a cross-batch repeat is skipped by
+// the database and the row count stays the same. Other dialects keep the
+// full-lifetime set: their insert path has no duplicate-tolerant form.
+func (prog *Program) ResetOffsetDedupSet() {
+	if prog == nil || prog.Cache == nil || prog.Cache.indexes == nil {
+		return
+	}
+	store := prog.Cache.indexes
+	if store.mode != ProgramCacheDBWrite || store.db == nil || store.offsetSaved == nil {
+		return
+	}
+	if !strings.EqualFold(store.db.Dialect().GetName(), "sqlite3") {
+		return
+	}
+	store.offsetSaved.Clear()
+}
+
+// TrimIndexDedupSet drops the dedup keys of values whose instruction has
+// already been evicted. ir_indices_v1 has no UNIQUE index, so the key set has to
+// stay exact; but a value that is gone from the instruction store was persisted
+// and finished, and no later batch can index it again. Keeping those keys cost
+// 608 MB at 6.9M rows on a yaklang scan, for rows that were already written.
+// Resident values keep their keys: a later unit re-resolving a cross-unit symbol
+// would otherwise append a duplicate row.
+func (prog *Program) TrimIndexDedupSet() int {
+	if prog == nil || prog.Cache == nil || prog.Cache.indexes == nil || prog.Cache.instructions == nil {
+		return 0
+	}
+	store := prog.Cache.indexes
+	if store.mode != ProgramCacheDBWrite || store.indexSaved == nil {
+		return 0
+	}
+	insts := prog.Cache.instructions
+	var stale []indexRelationshipKey
+	store.indexSaved.ForEach(func(key indexRelationshipKey, _ struct{}) bool {
+		if _, ok := insts.residentInstruction(key.value); !ok {
+			stale = append(stale, key)
+		}
+		return true
+	})
+	for _, key := range stale {
+		store.indexSaved.Delete(key)
+	}
+	return len(stale)
+}
+
 // ReleaseSettledIndexes is the batch barrier hook. It releases the resident
 // index membership of everything appended so far; the dedup keys stay.
 func (prog *Program) ReleaseSettledIndexes() int {
@@ -269,14 +321,30 @@ func (prog *Program) ReleaseSettledIndexes() int {
 
 // A key owns scalar IDs, never pointers into the GORM row that the saver edits.
 // The presence bits distinguish SQL NULL from an explicit zero in every ID.
+// The store belongs to one program, so the key drops the program name and keeps
+// the scope as an interned id: 88 bytes with two pointers became 56 bytes with
+// none, which takes the whole dedup table out of the collector's pointer graph.
 type indexRelationshipKey struct {
-	program, scope                                string
+	scopeID                                       int64
 	value, variable, class, field, owner, version int64
 	present                                       uint8
 }
 
-func indexRelationship(row *ssadb.IrIndex) indexRelationshipKey {
-	k := indexRelationshipKey{program: row.ProgramName, scope: row.ScopeName, value: row.ValueID, version: row.VersionID}
+// internNameID maps a scope name to its NameCache id. Scope names are one per
+// function, so keeping them in the pool costs little; variables are the entries
+// that must not go through it.
+func (s *indexStore) internNameID(name string) int64 {
+	if name == "" {
+		return 0
+	}
+	if s != nil && s.program != nil && s.program.NameCache != nil {
+		return s.program.NameCache.GetID(name)
+	}
+	return 0
+}
+
+func (s *indexStore) indexRelationship(row *ssadb.IrIndex) indexRelationshipKey {
+	k := indexRelationshipKey{scopeID: s.internNameID(row.ScopeName), value: row.ValueID, version: row.VersionID}
 	for i, id := range []*int64{row.VariableID, row.ClassID, row.FieldID, row.OwnerValueID} {
 		if id != nil {
 			k.present |= 1 << i
@@ -462,10 +530,16 @@ func (s *indexStore) saveOffsetDedup(offset *ssadb.IrOffset) {
 		return
 	}
 	if s.program != nil && s.program.NameCache != nil {
+		// Only the file hash is interned: there is one per source file. Variable
+		// names were interned here too, which pushed 3.1M rows into
+		// ir_name_pool_v1 for a single yaklang scan. The dedup key hashes the name
+		// instead, so the pool now only holds names something resolves by id.
 		offset.FileHash = s.program.NameCache.Intern(offset.FileHash)
-		offset.VariableName = s.program.NameCache.Intern(offset.VariableName)
 	}
-	key := offsetDedupKey(offset.ValueID, offset.FileHash, offset.StartOffset, offset.EndOffset, offset.VariableName)
+	fileHash, fileHash2 := nameHashPair(offset.FileHash)
+	varHash, varHash2 := nameHashPair(offset.VariableName)
+	key := offsetDedupKey(offset.ValueID, offset.StartOffset, offset.EndOffset,
+		fileHash, fileHash2, varHash, varHash2)
 	fresh := false
 	s.offsetSaved.Update(key, func(_ struct{}, exists bool) (struct{}, bool) {
 		fresh = !exists
@@ -476,19 +550,36 @@ func (s *indexStore) saveOffsetDedup(offset *ssadb.IrOffset) {
 	}
 }
 
+// offsetLocationKey mirrors the DB unique key with 128-bit hashes instead of
+// names: 56 bytes and no pointers, so a table with millions of entries adds no
+// pointer-scan work to the collector.
 type offsetLocationKey struct {
-	value, start, end int64
-	file, variable    string
+	value, start, end   int64
+	fileHash, fileHash2 uint64
+	varHash, varHash2   uint64
 }
 
-// Match the existing DB unique key, including the variable name. IDs are
-// scalars so the common duplicate lookup allocates no formatted strings.
-func offsetDedupKey(valueID int64, fileHash string, start, end int64, variable ...string) offsetLocationKey {
-	k := offsetLocationKey{value: valueID, file: fileHash, start: start, end: end}
-	if len(variable) != 0 {
-		k.variable = variable[0]
+func offsetDedupKey(valueID, start, end int64, fileHash, fileHash2, varHash, varHash2 uint64) offsetLocationKey {
+	return offsetLocationKey{
+		value: valueID, start: start, end: end,
+		fileHash: fileHash, fileHash2: fileHash2,
+		varHash: varHash, varHash2: varHash2,
 	}
-	return k
+}
+
+// nameHashPair hashes a name without allocating. Two independent FNV-1a passes
+// give a 128-bit key: a 64-bit key alone would let two different variable names
+// collide and silently skip a legitimate offset row, and the variable name is the
+// part that collides most (it is a short, highly repetitive string).
+func nameHashPair(name string) (uint64, uint64) {
+	const prime = 1099511628211
+	h1, h2 := uint64(14695981039346656037), uint64(1099511628211)
+	for i := 0; i < len(name); i++ {
+		c := uint64(name[i])
+		h1 = (h1 ^ c) * prime
+		h2 = (h2 ^ (c + 0x9e3779b97f4a7c15)) * prime
+	}
+	return h1, h2
 }
 
 func appendResidentIndex(index *utils.SafeMapWithKey[string, []int64], key string, id int64) {

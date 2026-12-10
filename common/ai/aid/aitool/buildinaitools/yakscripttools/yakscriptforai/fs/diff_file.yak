@@ -101,6 +101,10 @@ if err != nil {
     return
 }
 
+// 上报两个文件的读取动作，供文件操作统计使用
+yakit.File(file1, yakit.fileReadAction(0, len(content1), "byte", content1))
+yakit.File(file2, yakit.fileReadAction(0, len(content2), "byte", content2))
+
 // 获取文件信息
 info1, err := file.Stat(file1)
 if err != nil {

@@ -40,15 +40,24 @@ var (
 	ConstMapMutex = &sync.RWMutex{}
 )
 
-func init() {
-	// ConstMapMutex.Lock()
-	// defer ConstMapMutex.Unlock()
+// constMapLimit bounds the process-wide constant table. Interning only saves a
+// duplicate Const object; nothing depends on the same literal returning the same
+// pointer. A yaklang scan folds millions of distinct constants through
+// CalcConstBinary, and the table never released one of them: 1.5 GiB of the
+// live heap at review 87% sat in allocations reached from this map. Past the
+// limit the table restarts, so hot constants (0, 1, "", true, field names) are
+// interned again after a few instructions and the table stays a few MB.
+const constMapLimit = 1 << 16
 
-	ConstMap[nil] = &Const{
-		value: nil,
-		// typ:   CreateNullType(),
-		str: "nil",
-	}
+// nilConst is the shared "nil" constant. It is re-seeded whenever the table is
+// reset, so NewConst(nil) always returns the same object with its "nil" text.
+var nilConst = &Const{
+	value: nil,
+	str:   "nil",
+}
+
+func init() {
+	ConstMap[nil] = nilConst
 }
 
 func NewNil() *ConstInst {
@@ -89,6 +98,12 @@ func NewConst(i any, isPlaceHolder ...bool) *ConstInst {
 	return ci
 }
 
+// maxInternedConstStringLen keeps large strings out of the process-wide table.
+// The table is keyed by value, so a 384 KB generated fragment would be retained
+// for the life of the process; strings past this size are still shared per
+// program through the instruction itself.
+const maxInternedConstStringLen = 256
+
 func newConstCreate(i any) *Const {
 	// The formatted text is computed by String when something reads it.
 	// Keeping it here retained a copy of every distinct literal for the
@@ -96,13 +111,23 @@ func newConstCreate(i any) *Const {
 	c := &Const{
 		value: i,
 	}
+	if s, ok := i.(string); ok && len(s) > maxInternedConstStringLen {
+		return c
+	}
 	ConstMapMutex.Lock()
+	if len(ConstMap) >= constMapLimit {
+		ConstMap = make(map[any]*Const, constMapLimit/8)
+		ConstMap[nil] = nilConst
+	}
 	ConstMap[i] = c
 	ConstMapMutex.Unlock()
 	return c
 }
 
 func newConstByMap(i any) *Const {
+	if s, ok := i.(string); ok && len(s) > maxInternedConstStringLen {
+		return nil
+	}
 	// after update i
 	ConstMapMutex.RLock()
 	defer ConstMapMutex.RUnlock()
@@ -254,11 +279,11 @@ func (c *Const) FormatInt() (string, bool) {
 	return strconv.FormatUint(bits, 10), true
 }
 
-// IsNumber reports whether the constant is an integer that fits in int64.
-//
-// Deprecated: Use Int64, Uint64, Int, IntInRange, Index, or IsInteger instead.
+// IsNumber reports whether the constant is an integer of any signedness.
+// An unsigned value that does not fit in int64 is still a number: Number()
+// narrows it, but folding must see the original bits.
 func (c *Const) IsNumber() bool {
-	_, ok := c.Int64()
+	_, _, ok := c.decodeInt()
 	return ok
 }
 

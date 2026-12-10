@@ -120,16 +120,21 @@ func (c *Compiler) VisitForEachStatement(i *nasl.ForEachContext) {
 	c.pushOpcodeFlag(yakvm.OpPop)
 
 	// Next()
+	//
+	// Advance through the __NextIterator Go helper (IteratorInterface.Next)
+	// instead of a named member call: the helper keeps the concrete Next
+	// methods reachable through interface dispatch, so a reflect-prune release
+	// link cannot drop the method the generated code would otherwise look up by
+	// name at runtime.
 	itemName := i.Identifier().GetText()
 	startP := c.GetCodePostion()
 	tmpId := c.symbolTable.NewSymbolWithoutName()
 	code = c.pushOpcodeFlag(yakvm.OpPushLeftRef)
 	code.Unary = tmpId
+	c.pushRef("__NextIterator")
 	refCode := c.pushOpcodeFlag(yakvm.OpPushRef)
 	refCode.Unary = iteratorId
-	c.pushString("Next")
-	c.pushOpcodeFlag(yakvm.OpMemberCall)
-	c.pushCall(0)
+	c.pushCall(1)
 	c.pushAssigin()
 	c.pushOpcodeFlag(yakvm.OpPop)
 

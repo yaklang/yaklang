@@ -91,6 +91,7 @@ func newCLIApp(env *commandEnv) *cli.App {
 				cli.StringFlag{Name: "asm-syntax", Value: "intel", Usage: "Assembly syntax: intel or att"},
 				cli.StringFlag{Name: "func", Usage: "Select a function by symbol name"},
 				cli.StringFlag{Name: "mode", Value: "asm", Usage: "Output mode: asm, lowir, ssair, source or all"},
+				cli.BoolFlag{Name: "raw", Usage: "Print only the rendered text, without the report header"},
 				cli.StringFlag{Name: "section", Value: ".text", Usage: "Section to lift when no address is given"},
 				cli.StringFlag{Name: "address", Usage: "Start virtual address or symbol name"},
 				cli.StringFlag{Name: "size", Usage: "Region size in bytes"},
@@ -98,6 +99,14 @@ func newCLIApp(env *commandEnv) *cli.App {
 				cli.StringFlag{Name: "ssa-pass", Usage: "Comma-separated SSA pass names"},
 				cli.IntFlag{Name: "workers", Usage: "Parallel worker count for batch lifting (0 picks adaptive default)"},
 				cli.BoolFlag{Name: "fast", Usage: "Skip whole-program inter-procedural pre-pass for faster streaming"},
+				cli.BoolFlag{Name: "callees", Usage: "Append direct callees of --func to the program"},
+				cli.BoolFlag{Name: "callers", Usage: "Append direct callers of --func to the program"},
+				cli.BoolFlag{Name: "class-scope", Usage: "Append every method of --func's C++ class and of its base classes"},
+				cli.IntFlag{Name: "class-scope-limit", Usage: "Bound the number of class-scope methods"},
+				cli.BoolFlag{Name: "no-structs", Usage: "Skip aggregate recovery and keep the streaming path"},
+				cli.BoolFlag{Name: "c", Usage: "Print only recovered C declarations"},
+				cli.IntFlag{Name: "min-fields", Value: 2, Usage: "Smallest recovered field count"},
+				cli.StringFlag{Name: "language", Usage: "Source language hint: c, cpp, golang or rust"},
 				formatFlag(),
 			},
 			Action: env.lift,
@@ -456,6 +465,22 @@ func liftOptions(c *cli.Context, mode reify.Mode) ([]reify.Option, error) {
 	if function != "" {
 		options = append(options, reify.WithFunction(function))
 	}
+	// Aggregate recovery needs the callee bodies to see a parameter that points
+	// at the caller's frame. A focused --func lift expands them by default, and
+	// --callees forces the expansion for the other modes.
+	programMode := mode == reify.ModeSSAIR || mode == reify.ModeSource || mode == reify.ModeAll
+	if c.Bool("callees") || (function != "" && programMode && !c.Bool("no-structs")) {
+		options = append(options, reify.WithCallees(true))
+	}
+	if c.Bool("callers") {
+		options = append(options, reify.WithCallers(true))
+	}
+	if c.Bool("class-scope") {
+		options = append(options, reify.WithClassScope(true))
+	}
+	if c.IsSet("class-scope-limit") {
+		options = append(options, reify.WithClassScopeLimit(c.Int("class-scope-limit")))
+	}
 	if c.IsSet("format") {
 		options = append(options, reify.WithFormat(c.String("format")))
 	}
@@ -571,11 +596,26 @@ func (e *commandEnv) lift(c *cli.Context) error {
 	if err != nil {
 		return cli.NewExitError(err, 2)
 	}
+	hasProgram := mode == reify.ModeSSAIR || mode == reify.ModeSource || mode == reify.ModeAll
+	if c.Bool("c") && !hasProgram {
+		// Declarations need the SSA program; the default asm mode has none.
+		mode = reify.ModeSSAIR
+		hasProgram = true
+	}
+	wantStructs := hasProgram && !c.Bool("no-structs")
+	if c.Bool("c") {
+		if c.Bool("no-structs") {
+			return cli.NewExitError("--c cannot be combined with --no-structs", 2)
+		}
+		wantStructs = true
+	}
 	options, err := liftOptions(c, mode)
 	if err != nil {
 		return err
 	}
-	if !c.Bool("json") && mode != reify.ModeAll {
+	// The source renderer and aggregate recovery need the whole program, and
+	// callee expansion happens after the full LowIR parse, so none can stream.
+	if !c.Bool("json") && !wantStructs && !c.Bool("callees") && mode != reify.ModeAll && mode != reify.ModeSource {
 		streamOptions := append([]reify.Option(nil), options...)
 		if progOpt, finishProg := ttyProgress(e.stderr); progOpt != nil {
 			defer finishProg()
@@ -644,11 +684,33 @@ func (e *commandEnv) lift(c *cli.Context) error {
 		Diagnostics:   result.Diagnostics,
 		BoundaryStats: result.BoundaryStats,
 	}
+	var layouts *recoveredLayouts
+	if wantStructs {
+		layouts, err = recoverLiftLayouts(e.ctx, result, c.String("language"), c.Int("min-fields"))
+		if err != nil {
+			return err
+		}
+		report.Structs = layouts.Structs
+		report.Stack = layouts.Stack
+		report.StructCSource = renderLayouts(layouts)
+	}
 	if c.Bool("json") {
 		return writeJSON(e.stdout, report)
 	}
 	bw := bufio.NewWriterSize(e.stdout, 256*1024)
-	if err := writeLiftText(bw, result); err != nil {
+	if c.Bool("c") {
+		if _, err := io.WriteString(bw, report.StructCSource); err != nil {
+			return err
+		}
+		return bw.Flush()
+	}
+	if c.Bool("raw") && mode == reify.ModeSource {
+		if _, err := io.WriteString(bw, result.Source); err != nil {
+			return err
+		}
+		return bw.Flush()
+	}
+	if err := writeLiftText(bw, result, layouts); err != nil {
 		return err
 	}
 	return bw.Flush()
@@ -714,7 +776,7 @@ var modeScopeSuffix = map[reify.Mode]string{
 	reify.ModeAll:    "all",
 }
 
-func writeLiftText(w io.Writer, result *reify.Result) error {
+func writeLiftText(w io.Writer, result *reify.Result, layouts *recoveredLayouts) error {
 	arch := string(result.Artifact.Target.Architecture)
 	switch result.Mode {
 	case reify.ModeASM:
@@ -741,7 +803,7 @@ func writeLiftText(w io.Writer, result *reify.Result) error {
 		if result.Mode == reify.ModeSSAIR {
 			fmt.Fprintf(w, "Scope: %s SSair\n", arch)
 		} else {
-			fmt.Fprintf(w, "Scope: %s source\n", arch)
+			fmt.Fprintf(w, "Scope: %s source (C)\n", arch)
 		}
 		fmt.Fprintf(w, "Region: address=0x%x size=%d\n", result.Region.Address, result.Region.Size)
 		fmt.Fprintf(w, "Functions: %d\n", result.Functions)
@@ -774,6 +836,16 @@ func writeLiftText(w io.Writer, result *reify.Result) error {
 		}
 		fmt.Fprintf(w, "===== 3ssair =====\n%s", result.SSAIR)
 		fmt.Fprintf(w, "===== 4source =====\n%s", result.Source)
+	}
+	if layouts != nil && len(layouts.Structs) > 0 {
+		if result.Mode == reify.ModeAll {
+			fmt.Fprintf(w, "===== 5structures =====\n")
+		} else {
+			fmt.Fprintln(w, "Structures:")
+		}
+		if err := writeStructTable(w, layouts.Structs); err != nil {
+			return err
+		}
 	}
 	reify.WriteLanguage(w, result.Artifact.Language)
 	for _, diagnostic := range result.Diagnostics {

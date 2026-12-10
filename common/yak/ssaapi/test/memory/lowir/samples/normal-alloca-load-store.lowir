@@ -1,0 +1,16 @@
+# case: normal-alloca-load-store
+# kind: normal
+# class: ok
+# expect: clean
+# supported: structural
+# note: stack slot allocated by subtracting from rsp, written, then read
+target: linux/amd64 (64-bit, little-endian)
+frame: sp=rsp fp=rbp
+registers: naming=x86 width=64 flags=rflags flags_width=64 args=rdi,rsi,rdx,rcx,r8,r9 return=rax
+function alloca_slot @ 0x3000
+block b1 @ 0x3000
+  0x3000  v1:ptr64 = read_register %rsp [read_register]
+  0x3001  v2:ptr64 = sub v1, 0x10
+  0x3002  store v2, 0x11 [write_memory]
+  0x3003  v3:i32 = load v2 [read_memory]
+  0x3004  return v3

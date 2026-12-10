@@ -116,3 +116,75 @@ func TestUpsertAndDeleteAIProvider_Deprecated(t *testing.T) {
 
 	require.Error(t, DeleteAIProvider(db, 1))
 }
+
+func TestReplaceBuiltinFreeUserAPIKey(t *testing.T) {
+	db := setupAIProviderTestDB(t)
+	defer db.Close()
+
+	ownedAIBalance := func(name string) *ypb.AIModelConfig {
+		return &ypb.AIModelConfig{
+			ModelName: name,
+			Provider: &ypb.ThirdPartyApplicationConfig{
+				Type: "aibalance", APIKey: "own-aibalance-key", Domain: "aibalance.yaklang.com",
+			},
+		}
+	}
+	freeUser := func(name string) *ypb.AIModelConfig {
+		return &ypb.AIModelConfig{
+			ModelName: name,
+			Provider: &ypb.ThirdPartyApplicationConfig{
+				Type: "aibalance", APIKey: "free-user", Domain: "aibalance.yaklang.com",
+			},
+		}
+	}
+	openAI := func(name string) *ypb.AIModelConfig {
+		return &ypb.AIModelConfig{
+			ModelName: name,
+			Provider:  &ypb.ThirdPartyApplicationConfig{Type: "openai", APIKey: "openai-key"},
+		}
+	}
+
+	cfg, err := SetAIGlobalConfig(db, &ypb.AIGlobalConfig{
+		Enabled:           true,
+		RoutingPolicy:     "balance",
+		IntelligentModels: []*ypb.AIModelConfig{freeUser("free-smart"), openAI("gpt-x")},
+		LightweightModels: []*ypb.AIModelConfig{ownedAIBalance("own-light")},
+		VisionModels:      []*ypb.AIModelConfig{freeUser("free-vision")},
+	})
+	require.NoError(t, err)
+	require.NoError(t, ApplyAIGlobalConfig(db, cfg))
+
+	needs, err := HasBuiltinFreeUserAPIKey(db)
+	require.NoError(t, err)
+	require.True(t, needs)
+
+	// 空值和 free-user 本身都不是有效替换来源。
+	changed, err := ReplaceBuiltinFreeUserAPIKey(db, "")
+	require.NoError(t, err)
+	require.False(t, changed)
+	changed, err = ReplaceBuiltinFreeUserAPIKey(db, "free-user")
+	require.NoError(t, err)
+	require.False(t, changed)
+
+	changed, err = ReplaceBuiltinFreeUserAPIKey(db, " user-paid-key ")
+	require.NoError(t, err)
+	require.True(t, changed)
+
+	updated, err := GetAIGlobalConfig(db)
+	require.NoError(t, err)
+	require.Equal(t, "user-paid-key", updated.GetIntelligentModels()[0].GetProvider().GetAPIKey())
+	require.Equal(t, "free-vision", updated.GetVisionModels()[0].GetModelName())
+	require.Equal(t, "user-paid-key", updated.GetVisionModels()[0].GetProvider().GetAPIKey())
+	// 用户自己的 Key 与其他 provider 不受影响。
+	require.Equal(t, "openai-key", updated.GetIntelligentModels()[1].GetProvider().GetAPIKey())
+	require.Equal(t, "own-aibalance-key", updated.GetLightweightModels()[0].GetProvider().GetAPIKey())
+
+	needs, err = HasBuiltinFreeUserAPIKey(db)
+	require.NoError(t, err)
+	require.False(t, needs)
+
+	// 已无可替换项时再次调用是 no-op。
+	changed, err = ReplaceBuiltinFreeUserAPIKey(db, "another-key")
+	require.NoError(t, err)
+	require.False(t, changed)
+}

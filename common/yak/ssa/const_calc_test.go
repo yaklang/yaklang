@@ -265,3 +265,36 @@ func TestCalcConstBinaryDoesNotWrapUnsignedOperands(t *testing.T) {
 	require.NotNil(t, result)
 	require.Equal(t, true, result.GetRawValue())
 }
+
+func TestConstUnsignedValueIsANumber(t *testing.T) {
+	constant := NewConst(uint64(math.MaxUint64))
+	require.True(t, constant.IsNumber())
+	require.EqualValues(t, -1, constant.Number())
+}
+
+func TestCalcConstBinaryFoldsUnsignedTypes(t *testing.T) {
+	// uint64 constants keep their Go type in the pool, so the fold sees the
+	// unsigned value even though Number() narrows it to -1.
+	allOnes := NewConst(uint64(math.MaxUint64))
+
+	quotient := CalcConstBinary(allOnes, NewConst(uint64(2)), OpDiv)
+	require.NotNil(t, quotient)
+	require.EqualValues(t, math.MaxUint64/2, quotient.Number())
+
+	remainder := CalcConstBinary(allOnes, NewConst(uint64(2)), OpMod)
+	require.NotNil(t, remainder)
+	require.EqualValues(t, 1, remainder.Number())
+
+	shifted := CalcConstBinary(allOnes, NewConst(uint64(1)), OpShr)
+	require.NotNil(t, shifted)
+	require.EqualValues(t, math.MaxInt64, shifted.Number())
+
+	require.True(t, CalcConstBinary(allOnes, NewConst(uint64(0)), OpGt).Boolean())
+	require.False(t, CalcConstBinary(allOnes, NewConst(uint64(0)), OpLt).Boolean())
+
+	// The signed control keeps arithmetic shift and signed division.
+	signed := NewConst(int64(-1))
+	require.EqualValues(t, -1, CalcConstBinary(signed, NewConst(1), OpShr).Number())
+	require.EqualValues(t, 0, CalcConstBinary(signed, NewConst(2), OpDiv).Number())
+	require.False(t, CalcConstBinary(signed, NewConst(0), OpGt).Boolean())
+}

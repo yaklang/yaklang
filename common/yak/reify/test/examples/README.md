@@ -32,6 +32,24 @@ reify lift --mode all --func main.Add "$RUN/go_hello_stripped"
 `go_interface.go` contains an interface call whose target is an itab entry, which
 this layer does not resolve.
 
+## C
+
+```sh
+RUN=/mnt/data/scan-outputs/rust-go-binaries; mkdir -p "$RUN"
+gcc -O0 -fno-pie -no-pie -o "$RUN/linked_list" linked_list.c
+gcc -O0 -fno-pie -no-pie -o "$RUN/pointer_table" pointer_table.c
+gcc -m32 -O0 -fno-pie -no-pie -fno-stack-protector -o "$RUN/pair32" pair32.c
+
+reify lift --mode ssair --json "$RUN/pointer_table"
+reify lift --mode source --raw "$RUN/pair32" > "$RUN/pair32.c"
+clang -m32 -O0 -fno-pie -no-pie -o "$RUN/pair32-recovered" "$RUN/pair32.c"
+```
+
+`linked_list.c` keeps a heap list and a character array. `pointer_table.c`
+has a `char **` handle whose table is a second structure. `pair32.c` uses the
+32-bit cdecl convention, where the callee reads arguments above the frame
+pointer.
+
 ## Rust
 
 ```sh

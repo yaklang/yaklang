@@ -257,6 +257,18 @@ func ensurePCAPQueryIndexes(db *gorm.DB) error {
 	return nil
 }
 
+func ensurePCAPQueryIndexesTx(ctx context.Context, db *gorm.DB) error {
+	tx := db.BeginTx(ctx, nil)
+	if tx.Error != nil {
+		return tx.Error
+	}
+	if err := ensurePCAPQueryIndexes(indexWithContext(ctx, tx)); err != nil {
+		tx.Rollback()
+		return err
+	}
+	return tx.Commit().Error
+}
+
 func dropPCAPQueryIndexes(db *gorm.DB) error {
 	for _, index := range pcapQueryIndexes {
 		if err := db.Exec("DROP INDEX IF EXISTS " + index.name).Error; err != nil {
@@ -264,6 +276,18 @@ func dropPCAPQueryIndexes(db *gorm.DB) error {
 		}
 	}
 	return nil
+}
+
+func dropPCAPQueryIndexesTx(ctx context.Context, db *gorm.DB) error {
+	tx := db.BeginTx(ctx, nil)
+	if tx.Error != nil {
+		return tx.Error
+	}
+	if err := dropPCAPQueryIndexes(indexWithContext(ctx, tx)); err != nil {
+		tx.Rollback()
+		return err
+	}
+	return tx.Commit().Error
 }
 
 // ensureProtocolFieldIndexes 仅为当前流量子库创建按需的标量字段索引。

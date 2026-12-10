@@ -1,0 +1,50 @@
+{
+  "name": "stack-pair-amd64",
+  "pointer_size": 8,
+  "lowir": [
+    "target: linux/amd64 (64-bit, little-endian)",
+    "frame: sp=rsp fp=rbp flags=none saved= growth=-1",
+    "registers: naming=plain width=64 flags=none flags_width=64 args= return=",
+    "function main @ 0x1000",
+    "block b1 @ 0x1000",
+    "  0x1000  v1:ptr64 = read_register %rsp [read_register]",
+    "  0x1001  v2:i64 = constant 0x10",
+    "  0x1002  v3:ptr64 = sub v1, v2",
+    "  0x1003  v4:i32 = constant 0x1",
+    "  0x1004  store v3, v4 [write_memory]",
+    "  0x1005  v5:i64 = constant 0x4",
+    "  0x1006  v6:ptr64 = add v3, v5",
+    "  0x1007  v7:i32 = constant 0x2",
+    "  0x1008  store v6, v7 [write_memory]",
+    "  0x1009  v8:ptr64 = call @consume, v3 [call]",
+    "  0x100a  return v8"
+  ],
+  "ssair": [
+    "; amd64 stack pair at frame-16"
+  ],
+  "source": [
+    "struct pair { int first; int second; };"
+  ],
+  "expected": {
+    "structs": [],
+    "stack": [
+      {
+        "offset": -16,
+        "size": 8,
+        "aggregate": true,
+        "fields": [
+          {
+            "offset": 0,
+            "size": 4,
+            "kind": "int"
+          },
+          {
+            "offset": 4,
+            "size": 4,
+            "kind": "int"
+          }
+        ]
+      }
+    ]
+  }
+}

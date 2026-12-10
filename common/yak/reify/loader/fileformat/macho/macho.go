@@ -2,6 +2,7 @@ package macho
 
 import (
 	"context"
+	"debug/dwarf"
 	"debug/macho"
 	"encoding/binary"
 	"fmt"
@@ -71,7 +72,7 @@ func fatHeaderPlausible(prefix []byte) bool {
 }
 
 func (Loader) Check(r *core.ByteReader) (*core.CheckResult, error) {
-	image, target, _, diagnostics, err := inspectMachO(r)
+	image, target, _, diagnostics, _, err := inspectMachO(r)
 	if err != nil {
 		return nil, err
 	}
@@ -79,7 +80,7 @@ func (Loader) Check(r *core.ByteReader) (*core.CheckResult, error) {
 }
 
 func (Loader) Load(ctx context.Context, r *core.ByteReader) (*core.Artifact, error) {
-	image, target, hints, diagnostics, err := inspectMachO(r)
+	image, target, hints, diagnostics, debug, err := inspectMachO(r)
 	if err != nil {
 		return nil, err
 	}
@@ -88,13 +89,14 @@ func (Loader) Load(ctx context.Context, r *core.ByteReader) (*core.Artifact, err
 		return nil, err
 	}
 	artifact.Hints = hints
+	artifact.DWARF = debug
 	return artifact, nil
 }
 
-func inspectMachO(reader *core.ByteReader) (*core.Image, core.Target, *core.BoundaryHints, []core.Diagnostic, error) {
+func inspectMachO(reader *core.ByteReader) (*core.Image, core.Target, *core.BoundaryHints, []core.Diagnostic, *dwarf.Data, error) {
 	file, sliceOffset, diagnostics, err := openMachO(reader)
 	if err != nil {
-		return nil, core.Target{}, nil, nil, err
+		return nil, core.Target{}, nil, nil, nil, err
 	}
 	defer file.Close()
 	bits := 32
@@ -209,13 +211,79 @@ func inspectMachO(reader *core.ByteReader) (*core.Image, core.Target, *core.Boun
 			})
 		}
 	}
+	image.Relocations = append(image.Relocations, machoCodeRelocations(file, image.Sections)...)
 	if entry == nil {
 		diagnostics = append(diagnostics, core.Diagnostic{
 			Code:    "entry-point-unavailable",
 			Message: "Mach-O LC_MAIN did not provide a usable entry point",
 		})
 	}
-	return image, target, hints, diagnostics, nil
+	return image, target, hints, diagnostics, dwarfSections(file), nil
+}
+
+// machoCodeRelocations records the relocations that rewrite an executable
+// section. Before linking a branch displacement is zero, so the call site keeps
+// the symbol name instead of an address the consumer cannot decode.
+func machoCodeRelocations(file *macho.File, sections []core.Section) []core.Relocation {
+	if file.Symtab == nil || len(file.Symtab.Syms) == 0 {
+		return nil
+	}
+	var result []core.Relocation
+	for index, section := range file.Sections {
+		if index >= len(sections) || len(section.Relocs) == 0 {
+			continue
+		}
+		if section.Flags&(machoAttrPureInstructions|machoAttrSomeInstructions) == 0 {
+			continue
+		}
+		base := sections[index].VirtualAddress
+		for _, relocation := range section.Relocs {
+			if !relocation.Extern || relocation.Scattered {
+				continue
+			}
+			position := int(relocation.Value)
+			if position < 0 || position >= len(file.Symtab.Syms) {
+				continue
+			}
+			symbol := file.Symtab.Syms[position]
+			name := strings.TrimPrefix(symbol.Name, "_")
+			if name == "" {
+				continue
+			}
+			value := uint64(0)
+			if symbol.Sect != 0 {
+				value = symbol.Value
+			}
+			result = append(result, core.Relocation{
+				Address: base + uint64(relocation.Addr),
+				Value:   value,
+				Symbol:  name,
+			})
+		}
+	}
+	return result
+}
+
+// dwarfSections collects the __debug_* sections. The object file stores DWARF
+// in a __DWARF segment, and a linked image may omit it entirely; both cases
+// return nil rather than an error.
+func dwarfSections(file *macho.File) *dwarf.Data {
+	sections := make(map[string][]byte)
+	for _, section := range file.Sections {
+		if !strings.HasPrefix(section.Name, "__debug_") {
+			continue
+		}
+		data, err := section.Data()
+		if err != nil || len(data) == 0 {
+			continue
+		}
+		sections[strings.TrimPrefix(section.Name, "__debug_")] = data
+	}
+	debug, err := core.DwarfFromSections(sections)
+	if err != nil {
+		return nil
+	}
+	return debug
 }
 
 // LLVM emits local Mach-O labels named ltmpN, including section anchors that

@@ -139,6 +139,9 @@ func socks4RequestLength(w []byte, maxBytes int) (int, bool, error) {
 // (port hint 1080/1081/9050/9150 or a complete SOCKS4a domain request where the
 // entire first delivery equals the exact request boundary).
 func probeSOCKS4(w []byte, limit int, portHint bool) ProbeResult {
+	if limit <= 0 {
+		limit = 65535
+	}
 	if len(w) == 0 || w[0] != 4 {
 		return ProbeResult{Verdict: ProbeReject}
 	}
@@ -200,6 +203,9 @@ func (f *binFlow) frameSOCKS4(dir int, w []byte) (int, *binSpec, error) {
 }
 
 func (s *binSOCKS4) consume(dir int, w []byte) (map[string]any, string, error) {
+	if s == nil {
+		return nil, "", sessionContext("SOCKS4 session state was not initialized")
+	}
 	client := dir == s.client
 	switch s.phase {
 	case socks4Request:
@@ -217,11 +223,20 @@ func (s *binSOCKS4) consume(dir int, w []byte) (map[string]any, string, error) {
 		port := binary.BigEndian.Uint16(w[2:4])
 		ip := net.IP(w[4:8]).String()
 		uidEnd := bytes.IndexByte(w[8:], 0)
+		if uidEnd < 0 {
+			return nil, "", protocolError(ErrMalformedMessage, "socks4: missing USERID terminator")
+		}
 		userID := string(w[8 : 8+uidEnd])
 		domain := ""
 		if s4a {
 			domStart := 8 + uidEnd + 1
+			if domStart >= len(w) {
+				return nil, "", protocolError(ErrMalformedMessage, "socks4a: missing domain")
+			}
 			domEnd := bytes.IndexByte(w[domStart:], 0)
+			if domEnd < 0 {
+				return nil, "", protocolError(ErrMalformedMessage, "socks4a: missing domain terminator")
+			}
 			domain = string(w[domStart : domStart+domEnd])
 		}
 		s.command = cmd

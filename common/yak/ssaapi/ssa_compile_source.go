@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"runtime"
+	"sync"
 	"time"
 
 	fi "github.com/yaklang/yaklang/common/utils/filesys/filesys_interface"
@@ -125,11 +126,18 @@ func (c *Config) prefetchCompileSources(
 	start := time.Now()
 	log.Infof("[ssa-compile] source prefetch start files=%d workers=%d", len(files), workers)
 
+	// Prefetch runs this callback from several worker goroutines. lastReported
+	// is shared progress state, so it needs its own lock: without it the race
+	// detector reports a write here against a read from another worker, and the
+	// throttle silently misreports.
+	var reportMu sync.Mutex
 	var lastReported int
 	report := func(done, total int) {
 		if total <= 0 || reportProcess == nil {
 			return
 		}
+		reportMu.Lock()
+		defer reportMu.Unlock()
 		// Report at most ~100 times: a status event per file would flood the job stream.
 		step := total / 100
 		if step < 1 {

@@ -20,6 +20,18 @@ type LowIR struct {
 	// pass stays architecture-neutral.
 	Canary    CanaryModel `json:"canary,omitempty"`
 	Functions []Function  `json:"functions"`
+	// ClassBases records the C++ subobject evidence a class-scope lift
+	// discovered, keyed by derived class. A binary without RTTI has no
+	// typeinfo, so the constructor calls are the only base-class evidence; the
+	// recovery reads this map when the image resolver returns nothing.
+	ClassBases map[string][]ClassBase `json:"class_bases,omitempty"`
+}
+
+// ClassBase is one direct base class of a C++ class and the byte offset of
+// its subobject inside the derived object.
+type ClassBase struct {
+	Class  string `json:"class"`
+	Offset int64  `json:"offset"`
 }
 
 // Function is one decoded unit. Address is its entry address. The current

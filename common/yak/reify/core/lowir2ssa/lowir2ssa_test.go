@@ -98,7 +98,7 @@ func TestLowIRToSSAIRFixtures(t *testing.T) {
 			if got, want := normalizeIndent(Text(result.Program)), normalizeIndent(strings.Join(tc.SSAIR, "\n")); got != want {
 				t.Fatalf("SSAIR mismatch:\n--- want ---\n%s\n--- got ---\n%s", want, got)
 			}
-			source, err := ssa2source.Render(context.Background(), result.Program)
+			source, err := ssa2source.RenderText(context.Background(), result.Program)
 			if err != nil {
 				t.Fatal(err)
 			}

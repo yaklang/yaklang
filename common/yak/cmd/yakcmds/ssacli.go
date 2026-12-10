@@ -23,6 +23,7 @@ import (
 	"path/filepath"
 	"runtime"
 	"runtime/debug"
+	"runtime/metrics"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1562,6 +1563,11 @@ Exports structured report (sarif/irify).`,
 			Usage: `exclude files by glob, e.g. targets/*, vendor/*`,
 		},
 
+		cli.StringFlag{
+			Name:  "entry",
+			Usage: "compile entry file(s), comma-separated; only entry-reachable compile units are built",
+		},
+
 		cli.BoolFlag{
 			Name: "no-save-risk",
 			Usage: "do not persist SyntaxFlow risks or audit result data; risks are still written to " +
@@ -1719,22 +1725,29 @@ Exports structured report (sarif/irify).`,
 		}()
 		memoryScan := config.GetCompileMemory() && config.GetSyntaxFlowMemory()
 		databaseScan := !config.GetCompileMemory() && !config.GetSyntaxFlowMemory()
+		// Review and analyze both walk a multi-GB live instruction graph. The CLI
+		// installs GOGC=8 for startup, which then re-marks the whole live set
+		// every 8% of growth: 93-97% of the stage's CPU landed in gcDrain. Raise
+		// it once, when the first rule stage starts, unless the operator set a
+		// policy of their own.
 		tuneAnalyzeGC := (memoryScan || databaseScan) &&
 			strings.TrimSpace(os.Getenv("GOGC")) == "" && strings.TrimSpace(os.Getenv("GOMEMLIMIT")) == ""
 		scanOpt = append(scanOpt,
 			syntaxflow_scan.WithReporter(reportInstance),
 			syntaxflow_scan.WithProcessRuleDetail(true),
 			syntaxflow_scan.WithStageCallback(func(stage syntaxflow_scan.ProductStage, overall, progress float64, info *syntaxflow_scan.RuleProcessInfoList) {
-				if tuneAnalyzeGC && stage == syntaxflow_scan.StageAnalyze && progress == 0 {
+				if tuneAnalyzeGC && (stage == syntaxflow_scan.StageReview || stage == syntaxflow_scan.StageAnalyze) && progress == 0 {
 					analyzeGC.Do(func() {
-						if memorybudget.Usable() < 4<<30 {
+						usable := memorybudget.Usable()
+						if usable < 4<<30 {
 							return
 						}
 						if memoryScan {
 							var stats runtime.MemStats
 							runtime.ReadMemStats(&stats)
-							// Tune large resident graphs only when the analysis budget leaves room for allocations.
-							if stats.HeapAlloc < 512<<20 || stats.HeapAlloc > 2<<30 {
+							// Tune large resident graphs only when the analysis
+							// budget leaves room for allocations.
+							if stats.HeapAlloc < 512<<20 {
 								return
 							}
 						} else {
@@ -1743,14 +1756,18 @@ Exports structured report (sarif/irify).`,
 								return
 							}
 						}
-						// The CLI's low default GOGC suits startup but repeatedly
-						// traces the live instruction graph during parallel analysis.
-						limit := min(int64(2624<<20), debug.SetMemoryLimit(-1))
-						previousLimit := debug.SetMemoryLimit(limit)
-						previousGC := debug.SetGCPercent(100)
+						// The CLI's low GOGC suits startup. During analysis the goal
+						// must stay close to the live set: at GOGC=100 a 9 GiB live
+						// graph waits for another 9 GiB of garbage before reclaiming,
+						// which is what pushed a yaklang scan to 21.5 GiB RSS while
+						// only 9.2 GiB was live. The tier comes from what the machine
+						// can still give and how big the live graph already is.
+						live := liveHeapUnit()
+						previousGC := debug.SetGCPercent(semanticGCPercent(uint64(usable), uint64(live)))
+						log.Infof("[code-scan] gc policy from stage %s: GOGC=%d (previous=%d) usable=%dMiB live-heap=%dMiB",
+							stage, semanticGCPercent(uint64(usable), uint64(live)), previousGC, usable>>20, live>>20)
 						restoreAnalyzeGC = func() {
 							debug.SetGCPercent(previousGC)
-							debug.SetMemoryLimit(previousLimit)
 						}
 					})
 				}
@@ -1874,6 +1891,44 @@ Exports structured report (sarif/irify).`,
 		}
 		return nil
 	},
+}
+
+// liveHeapUnit reports the current live heap in bytes. It backs the one log
+// line that states which policy took effect and what the collector can use.
+func liveHeapUnit() int64 {
+	return int64(liveHeapBytes())
+}
+
+// liveHeapBytes reports the live heap after the last GC, not HeapAlloc: at
+// GOGC=100 the gap between the two is exactly the garbage the collector is
+// waiting to collect, and sizing the next goal from that number keeps the wait
+// as long as the live set.
+func liveHeapBytes() uint64 {
+	sample := []metrics.Sample{{Name: "/gc/heap/live:bytes"}}
+	metrics.Read(sample)
+	if sample[0].Value.Kind() == metrics.KindUint64 {
+		return sample[0].Value.Uint64()
+	}
+	var stats runtime.MemStats
+	runtime.ReadMemStats(&stats)
+	return stats.HeapAlloc
+}
+
+// semanticGCPercent picks the review/analyze GOGC from the memory the machine
+// can still give and the size of the live graph. It never returns the startup
+// value (8): re-marking a multi-GB live set every 8% of growth burns the stage
+// in gcDrain. It also never goes to 100+: a 9 GiB live graph then waits for 9 GiB
+// of garbage before reclaiming, which is how a yaklang scan reached 21.5 GiB RSS
+// while only 9.2 GiB was live.
+func semanticGCPercent(usable, live uint64) int {
+	switch {
+	case live >= 6<<30 || usable < 20<<30:
+		return 40
+	case usable >= 24<<30 && live < 4<<30:
+		return 80
+	default:
+		return 50
+	}
 }
 
 func formatDuration(d time.Duration) string {

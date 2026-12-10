@@ -7,6 +7,7 @@ import (
 	goatomic "sync/atomic"
 	"time"
 
+	"github.com/shirou/gopsutil/v4/mem"
 	"go.uber.org/atomic"
 
 	"github.com/yaklang/gorm"
@@ -69,6 +70,31 @@ type Program struct {
 // forcing DB re-reads on the common small-rule case.
 const resetInterRuleStateCacheThreshold = 50000
 
+// resetInterRuleStateCacheThresholdForMemory scales the reset threshold by the
+// memory the machine can actually give this scan. A cached Value costs a few
+// hundred bytes once a heavy rule built its Predecessors / EffectOn / DependOn,
+// so the fixed 50k threshold let one rule hold tens of megabytes of
+// analysis-local state on a machine that was already close to its limit.
+// Below 24 GiB available the threshold drops in steps; above it the calibrated
+// 50k value stays, because there a reset costs more DB re-reads than it saves.
+func resetInterRuleStateCacheThresholdForMemory() int64 {
+	// Use installed memory, not MemAvailable: the threshold decides when the
+	// analysis drops cached Values, so deriving it from a value that moves with
+	// whatever else the machine runs makes two scans of the same project reset at
+	// different points and disagree by one structural finding.
+	avail := totalMemoryBytes()
+	switch {
+	case avail <= 0 || avail >= 24<<30:
+		return resetInterRuleStateCacheThreshold
+	case avail >= 16<<30:
+		return 30000
+	case avail >= 12<<30:
+		return 15000
+	default:
+		return 8000
+	}
+}
+
 // ResetInterRuleState clears analysis-local accumulators that the scan reuses
 // the same *Value objects for across rules. After a heavy rule, a cached Value
 // can carry the previous rule's Predecessors / EffectOn / DependOn / anchorBits
@@ -128,6 +154,16 @@ type Programs []*Program
 
 func (p *Program) IsFromDatabase() bool {
 	return p.comeFromDatabase
+}
+
+// MemoryFactsCoverage reports whether the program carries the relational
+// memory facts required by lifetime/OOB rules. A legacy database program is
+// explicitly uncovered and must be recompiled.
+func (p *Program) MemoryFactsCoverage() (bool, string) {
+	if p == nil || p.Program == nil {
+		return false, "program is nil"
+	}
+	return p.Program.MemoryFactsCoverage()
 }
 
 func (p *Program) GetProgramName() string {
@@ -259,7 +295,7 @@ func NewProgram(prog *ssa.Program, config *Config) *Program {
 		Program:                 prog,
 		nodeId2ValueCache:       newValueTTLCache(8 * time.Second),
 		id:                      atomic.NewInt64(0),
-		interRuleStateThreshold: resetInterRuleStateCacheThreshold,
+		interRuleStateThreshold: resetInterRuleStateCacheThresholdForMemory(),
 	}
 	if config != nil {
 		p.config = config
@@ -287,7 +323,7 @@ func NewTmpProgram(name string) *Program {
 		config:                  &Config{},
 		enableDatabase:          false,
 		id:                      atomic.NewInt64(0),
-		interRuleStateThreshold: resetInterRuleStateCacheThreshold,
+		interRuleStateThreshold: resetInterRuleStateCacheThresholdForMemory(),
 	}
 	return p
 }
@@ -578,4 +614,24 @@ func (p *Program) NewValueFromAuditNode(db *gorm.DB, nodeID string) *Value {
 
 func (p *Program) HasSavedDB() bool {
 	return p.enableDatabase
+}
+
+// totalMemoryBytes reports installed memory, which is stable for the process.
+func totalMemoryBytes() uint64 {
+	vm, err := mem.VirtualMemory()
+	if err != nil || vm == nil {
+		return 0
+	}
+	return vm.Total
+}
+
+// availableMemoryBytes reports the memory the OS says is usable right now.
+// It returns 0 when the platform cannot answer, and callers then keep the
+// calibrated defaults instead of guessing.
+func availableMemoryBytes() uint64 {
+	vm, err := mem.VirtualMemory()
+	if err != nil || vm == nil {
+		return 0
+	}
+	return vm.Available
 }

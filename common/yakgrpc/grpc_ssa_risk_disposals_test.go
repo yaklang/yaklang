@@ -811,6 +811,17 @@ alert $result for {
 	})
 }
 
+// setScanBatchForTest gives a scan task an explicit batch. The manager keys the
+// batch on the program name, so scans that change the program name would all be
+// batch 1 and could not exercise cross-batch inheritance.
+func setScanBatchForTest(t *testing.T, taskID string, batch uint64) {
+	t.Helper()
+	require.NotEmpty(t, taskID)
+	require.NoError(t, ssadb.GetDB().Model(&schema.SyntaxFlowScanTask{}).
+		Where("task_id = ?", taskID).
+		Update("scan_batch", batch).Error)
+}
+
 func TestGRPCMUSTPASS_SSARiskDisposal_ComplexInheritanceScenario(t *testing.T) {
 	// 测试复杂场景
 	// 	1.发起一次扫描A，扫描A产生Risk 11、Risk12
@@ -987,6 +998,9 @@ sink3()
 		require.NoError(t, err)
 		require.Len(t, risks, 3) // 应该有3个risk
 		scanBRisks = risks
+		// 批次号按程序名递增。本用例每次扫描都换新程序名，如果不显式
+		// 设置批次，三次扫描都会落在批次 1，无法验证跨批次继承。
+		setScanBatchForTest(t, risks[0].RuntimeId, 2)
 
 		t.Logf("=== 扫描B生成的Risk ===")
 		for i, risk := range risks {
@@ -1114,6 +1128,7 @@ sink3()
 		}, &ypb.Paging{OrderBy: "id", Order: "asc"})
 		require.NoError(t, err)
 		require.Len(t, risks, 2) // 应该有2个risk (Risk32, Risk33)
+		setScanBatchForTest(t, risks[0].RuntimeId, 3)
 
 		t.Logf("=== 扫描C生成的Risk ===")
 		for i, risk := range risks {

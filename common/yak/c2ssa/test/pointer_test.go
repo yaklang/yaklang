@@ -713,7 +713,7 @@ void vulnerable_file_list(const char *directory) {
     gets(&command);
     println(command);
 }
-		`, []string{"make([]byte)"}, t)
+		`, []string{"make([256]byte)"}, t)
 	})
 
 	t.Run("lib-sprintf parameter", func(t *testing.T) {

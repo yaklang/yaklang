@@ -6,6 +6,8 @@ import (
 	"reflect"
 )
 
+// IteratorInterface is the NASL `foreach` iterator contract; the compiler
+// advances it through the __NextIterator builtin.
 type IteratorInterface interface {
 	Next() (interface{}, bool)
 }

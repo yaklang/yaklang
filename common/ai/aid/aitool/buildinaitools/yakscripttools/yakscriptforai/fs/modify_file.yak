@@ -231,7 +231,7 @@ if err != nil {
     yakit.Warn("File modified successfully but failed to get file info: %v", err)
 } else {
     yakit.Info("File modified successfully. New size: %v bytes", info.Size())
-    yakit.File(filename, yakit.fileWriteAction(len(modifiedContent), "modify", modifiedContent))
+    yakit.File(filename, yakit.fileWriteAction(len(modifiedContent), "modify", modifiedContent, fileContent))
 }
 
 yakit.Info("File %v modified successfully", filename)

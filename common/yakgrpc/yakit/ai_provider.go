@@ -415,3 +415,65 @@ func providerIDFromHash(hash string) int64 {
 	_, _ = h.Write([]byte(hash))
 	return int64(h.Sum64() & math.MaxInt64)
 }
+
+// IsBuiltinFreeUserModel 判断该模型是否仍使用内置 aibalance 的 free-user key。
+func IsBuiltinFreeUserModel(model *ypb.AIModelConfig) bool {
+	return IsBuiltinAIProvider(model) && strings.TrimSpace(model.GetProvider().GetAPIKey()) == aiProviderDefaultAPIKey
+}
+
+// HasBuiltinFreeUserAPIKey 报告当前全局配置里是否还有内置 free-user key。
+func HasBuiltinFreeUserAPIKey(db *gorm.DB) (bool, error) {
+	cfg, err := GetAIGlobalConfig(db)
+	if err != nil || cfg == nil {
+		return false, err
+	}
+	for _, models := range [][]*ypb.AIModelConfig{
+		cfg.GetIntelligentModels(),
+		cfg.GetLightweightModels(),
+		cfg.GetVisionModels(),
+	} {
+		for _, model := range models {
+			if IsBuiltinFreeUserModel(model) {
+				return true, nil
+			}
+		}
+	}
+	return false, nil
+}
+
+// ReplaceBuiltinFreeUserAPIKey 只替换仍为内置 free-user 的 aibalance 配置。
+func ReplaceBuiltinFreeUserAPIKey(db *gorm.DB, apiKey string) (bool, error) {
+	apiKey = strings.TrimSpace(apiKey)
+	if apiKey == "" || apiKey == aiProviderDefaultAPIKey {
+		return false, nil
+	}
+	cfg, err := GetAIGlobalConfig(db)
+	if err != nil || cfg == nil {
+		return false, err
+	}
+	changed := false
+	for _, models := range [][]*ypb.AIModelConfig{
+		cfg.GetIntelligentModels(),
+		cfg.GetLightweightModels(),
+		cfg.GetVisionModels(),
+	} {
+		for _, model := range models {
+			if !IsBuiltinFreeUserModel(model) {
+				continue
+			}
+			model.Provider.APIKey = apiKey
+			changed = true
+		}
+	}
+	if !changed {
+		return false, nil
+	}
+	normalized, err := SetAIGlobalConfig(db, cfg)
+	if err != nil {
+		return false, err
+	}
+	if err := ApplyAIGlobalConfig(db, normalized); err != nil {
+		return false, err
+	}
+	return true, nil
+}

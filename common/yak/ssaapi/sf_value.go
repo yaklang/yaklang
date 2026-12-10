@@ -348,13 +348,35 @@ type predecessorIndex struct {
 // Scans typically revisit a handful of high fan-in nodes. Bound both the
 // number of indexed nodes and the number of positions per node. Expiration
 // releases the graphs even when no subsequent rule touches the cache.
-const predecessorIndexLimit = 65536
+//
+// A 2s TTL evicted the index between calls on the same hot node, and each miss
+// refilled a full map: on dotCMS/core this single site allocated 183.8GB, 43.6%
+// of the whole run, and drove the GC. Keep the index long enough to survive a
+// rule's descent, and reuse its buckets instead of reallocating them.
+const predecessorIndexLimit = 8192
 
-var predecessorIndexes = utils.NewCacheExWithKey[*Value, *predecessorIndex](utils.WithCacheCapacity(16), utils.WithCacheTTL(2*time.Second))
+// Below this many edges a linear scan costs less than a map. Most nodes have a
+// few dozen predecessors, and building a map for each of them was the single
+// largest allocator in a large scan: syncEdges reached 27.9GB of 55GB in seven
+// minutes because every 32-edge node got a fresh bucket array.
+const predecessorIndexMinEdges = 256
+
+var predecessorIndexes = utils.NewCacheExWithKey[*Value, *predecessorIndex](
+	utils.WithCacheCapacity(256),
+	utils.WithCacheTTL(45*time.Second),
+)
 
 func (idx *predecessorIndex) syncEdges(edges []*PredecessorValue) {
-	if idx.positions == nil || idx.length > len(edges) || idx.head != edges[0] {
-		idx.positions = make(map[predecessorKey]int)
+	rebuild := idx.positions == nil || idx.head != edges[0] || idx.length > len(edges)
+	if rebuild {
+		if idx.positions == nil {
+			size := min(len(edges), predecessorIndexLimit)
+			idx.positions = make(map[predecessorKey]int, size)
+		} else {
+			// The list shrank or was replaced. clear() keeps the bucket array,
+			// so a refill reuses the allocation instead of allocating a new map.
+			clear(idx.positions)
+		}
 		idx.head = edges[0]
 		idx.length = 0
 	}
@@ -383,7 +405,7 @@ func (v *Value) AppendPredecessor(operator sfvm.ValueOperator, opts ...sfvm.Anal
 		return pred != nil && pred.Node != nil && pred.Info == ctx && ValueCompare(pred.Node, result)
 	}
 	edges := v.Predecessors
-	if len(edges) >= 32 && result != nil {
+	if len(edges) >= predecessorIndexMinEdges && result != nil {
 		idx, _ := predecessorIndexes.GetOrLoad(v, func() (*predecessorIndex, error) { return &predecessorIndex{}, nil })
 		idx.mu.Lock()
 		defer idx.mu.Unlock()

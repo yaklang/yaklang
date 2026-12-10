@@ -7,9 +7,11 @@ import (
 
 	"github.com/yaklang/yaklang/common/yak/reify/core/lowirtext"
 	"github.com/yaklang/yaklang/common/yak/reify/core/ssa2source"
+	"github.com/yaklang/yaklang/common/yak/ssa"
+	"github.com/yaklang/yaklang/common/yak/ssa/ssadb"
 )
 
-func convertAndRender(t *testing.T, irText string) (string, string) {
+func convertAndRender(t *testing.T, irText string) (string, string, *ssa.Program) {
 	t.Helper()
 	ir, err := lowirtext.Parse(irText)
 	if err != nil {
@@ -20,11 +22,11 @@ func convertAndRender(t *testing.T, irText string) (string, string) {
 		t.Fatal(err)
 	}
 	ssair := Text(res.Program)
-	src, err := ssa2source.Render(context.Background(), res.Program)
+	src, err := ssa2source.RenderText(context.Background(), res.Program)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return ssair, src
+	return ssair, src, res.Program
 }
 
 const x86Header = `target: linux/amd64 (64-bit, little-endian)
@@ -48,7 +50,7 @@ block b1 @ 0x1000
   0x1005  v6:i32 = intrinsic @x86.ror, v4, v5
   0x1006  v7:i32 = add v3, v6
   0x1007  return v7`
-	ssair, src := convertAndRender(t, irText)
+	ssair, src, _ := convertAndRender(t, irText)
 	if strings.Contains(ssair, "x86.rol") || strings.Contains(src, "x86.rol") {
 		t.Fatalf("x86.rol remained opaque:\n%s\n%s", ssair, src)
 	}
@@ -87,7 +89,7 @@ block b1 @ 0x3000
   0x3002  v3:i32 = read_register %ecx
   0x3003  v4:i32 = intrinsic @x86.div.quot, v1, v2, v3
   0x3004  return v4`
-	ssair, src := convertAndRender(t, irText)
+	ssair, src, _ := convertAndRender(t, irText)
 	if strings.Contains(ssair, "x86.div.rem") {
 		t.Fatalf("zero-high x86.div.rem stayed opaque:\n%s", ssair)
 	}
@@ -117,7 +119,7 @@ block b1 @ 0x1000
   0x1008  v9:i32 = intrinsic @arm64.ror, v5, v8
   0x1009  v10:i32 = add v7, v9
   0x100a  return v10`
-	ssair, src := convertAndRender(t, irText)
+	ssair, src, _ := convertAndRender(t, irText)
 	for _, op := range []string{"arm64.ubfx", "arm64.ubfiz", "arm64.sbfx", "arm64.sbfiz", "arm64.ror"} {
 		if strings.Contains(ssair, op) || strings.Contains(src, op) {
 			t.Fatalf("%s remained opaque:\n%s\n%s", op, ssair, src)
@@ -147,11 +149,70 @@ block b2 @ 0x1010
 block b3 @ 0x1030
   0x1030  v11:i64 = read_register %rcx
   0x1031  return v11`
-	ssair, src := convertAndRender(t, irText)
-	if !strings.Contains(ssair, "store") {
+	ssair, src, prog := convertAndRender(t, irText)
+	stores := 0
+	for _, op := range prog.MemFacts().AllOps() {
+		if op != nil && op.OpKind == int64(ssadb.MemOpStore) {
+			stores++
+		}
+	}
+	if stores == 0 {
 		t.Fatalf("indexed stack store was elided:\n%s", ssair)
 	}
 	if !strings.Contains(src, "while (") {
 		t.Fatalf("single-block self-loop lost while:\n%s", src)
+	}
+}
+
+const ppc64Header = `target: linux/ppc64 (64-bit, big-endian)
+frame: sp=r1 fp=r31 flags=cr saved=r31 growth=-1
+registers: naming=plain width=64 flags=cr flags_width=32 args=r3,r4,r5,r6,r7,r8 return=r3
+`
+
+func TestLowerPPCRotateIntrinsics(t *testing.T) {
+	irText := ppc64Header + `function rot_test @ 0x1000
+block b1 @ 0x1000
+  0x1000  v1:i64 = read_register %r4
+  0x1001  v2:i8 = constant 0x3
+  0x1002  v3:i8 = constant 0x3c
+  0x1003  v4:i64 = intrinsic @ppc.rldicr, v1, v2, v3
+  0x1004  v5:i8 = constant 0x4
+  0x1005  v6:i8 = constant 0x3b
+  0x1006  v7:i64 = intrinsic @ppc.rldic, v1, v5, v6
+  0x1007  v8:i64 = add v4, v7
+  0x1008  return v8`
+	ssair, src, _ := convertAndRender(t, irText)
+	for _, opaque := range []string{"ppc.rldicr", "ppc.rldic"} {
+		if strings.Contains(ssair, opaque) || strings.Contains(src, opaque) {
+			t.Fatalf("%s remained opaque:\n%s\n%s", opaque, ssair, src)
+		}
+	}
+	// rldicr(v, 3, 60) is v << 3; rldic(v, 4, 59) is (v << 4) & 0x...fff0.
+	if !strings.Contains(src, "0x3") {
+		t.Fatalf("rotate constants are missing:\n%s", src)
+	}
+}
+
+// TestSIMDStoreRecordsMemoryOp checks that a 16-byte SIMD move to memory is a
+// store, not an opaque intrinsic: the layout needs the written byte ranges.
+func TestSIMDStoreRecordsMemoryOp(t *testing.T) {
+	irText := x86Header + `function _ZN5PanelC1Ev @ 0x1000
+block b1 @ 0x1000
+  0x1000  v1:ptr64 = read_register %rdi
+  0x1001  v2:i64 = constant 0x10
+  0x1002  v3:ptr64 = add v1, v2
+  0x1003  v4:i128 = read_register %xmm0
+  0x1004  intrinsic @x86.movups, v3, %xmm0
+`
+	_, _, program := convertAndRender(t, irText)
+	widths := make(map[int64]int)
+	for _, op := range program.MemFacts().AllOps() {
+		if op == nil || ssadb.MemOpKind(op.OpKind) != ssadb.MemOpStore {
+			continue
+		}
+		widths[op.ByteWidth]++
+	}
+	if widths[8] != 2 {
+		t.Fatalf("SIMD store recorded widths %v, want two 8-byte stores", widths)
 	}
 }

@@ -44,6 +44,15 @@ func (s *SSABuilder) GetLanguage() ssaconfig.Language {
 	return ssaconfig.RUST
 }
 
+// CompileUnitDependencyGraphComplete reports false: Rust module paths come from
+// `mod` declarations plus Cargo crate roots, and rust2ssa has no extractor for
+// either.
+//
+// TODO(entry-reachability): build the module tree from `mod`/`use` items and
+// Cargo.toml, then return true. Until then the engine compiles every Rust unit
+// even when entry files are set.
+func (*SSABuilder) CompileUnitDependencyGraphComplete() bool { return false }
+
 func (*SSABuilder) GetRuleLanguages() []ssaconfig.Language {
 	return nil
 }

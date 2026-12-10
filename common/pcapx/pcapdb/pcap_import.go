@@ -46,7 +46,7 @@ const (
 	defaultImportBatchSize          = 100000
 	maxPreallocatedBatchSize        = 10000
 	maxPacketImportBatchBytes       = 64 << 20
-	deferQueryIndexesMinSourceBytes = 64 << 20
+	deferQueryIndexesMinSourceBytes = 2 << 20
 )
 
 func WithContext(ctx context.Context) ImportOption {
@@ -373,7 +373,7 @@ func (m *InstanceManager) buildDatasetLocked(source *os.File, info os.FileInfo, 
 		return nil, err
 	}
 	if info.Size() >= deferQueryIndexesMinSourceBytes {
-		if err = dropPCAPQueryIndexes(writer); err != nil {
+		if err = dropPCAPQueryIndexesTx(config.ctx, writer); err != nil {
 			return nil, err
 		}
 		config.deferQueryIndexes = true
@@ -449,7 +449,7 @@ func (m *InstanceManager) buildDatasetLocked(source *os.File, info os.FileInfo, 
 		return nil, err
 	}
 	if config.deferQueryIndexes {
-		if err = ensurePCAPQueryIndexes(writer); err != nil {
+		if err = ensurePCAPQueryIndexesTx(config.ctx, writer); err != nil {
 			return nil, err
 		}
 	}
@@ -462,8 +462,14 @@ func (m *InstanceManager) buildDatasetLocked(source *os.File, info os.FileInfo, 
 		return nil, err
 	}
 	config.notify(meta)
-	if err = checkpointIndex(config.ctx, writer); err != nil {
-		return nil, err
+	if config.deferQueryIndexes {
+		if err = checkpointTruncateIndex(config.ctx, writer); err != nil {
+			return nil, err
+		}
+	} else {
+		if err = checkpointIndex(config.ctx, writer); err != nil {
+			return nil, err
+		}
 	}
 	config.timing.add(&config.timing.finalize, finalizeStart)
 	return m.openReady(meta, config.leased)
@@ -691,7 +697,7 @@ func (m *InstanceManager) ingestCapture(ctx context.Context, db *gorm.DB, file *
 	}
 	if config.protocols || config.streams {
 		if config.protocols {
-			if err = ensureProtocolCompletionColumn(ctx, db); err != nil {
+			if err = ensureProtocolCompletionColumn(ctx, db, config.deferQueryIndexes); err != nil {
 				return "", err
 			}
 		}
@@ -992,14 +998,15 @@ func fastPacketMetadata(raw []byte, link layers.LinkType) (Packet, bool) {
 				return res, false
 			}
 			vid := binary.BigEndian.Uint16(raw[off:off+2]) & 0x0fff
+			// Worst case adds "," plus 4 digits (5 bytes); fall back before overflowing vlanBuf.
+			if vlanLen+5 > len(vlanBuf) {
+				return res, false
+			}
 			if vlanLen > 0 {
-				if vlanLen+1 >= len(vlanBuf) {
-					return res, false
-				}
 				vlanBuf[vlanLen] = ','
 				vlanLen++
 			}
-			tmp := strconv.AppendUint(vlanBuf[vlanLen:vlanLen], uint64(vid), 10)
+			tmp := strconv.AppendUint(vlanBuf[vlanLen:vlanLen:len(vlanBuf)], uint64(vid), 10)
 			vlanLen += len(tmp)
 			et = binary.BigEndian.Uint16(raw[off+2 : off+4])
 			off += 4

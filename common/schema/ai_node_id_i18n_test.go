@@ -19,6 +19,7 @@ func TestNodeIdI18n_RequiredNodeIds(t *testing.T) {
 		{"plan-mode", "规划模式", "Plan Mode"},
 		{"warning", "警告", "Warning"},
 		{"context_compression_warning", "上下文压缩警告", "Context Compression Warning"},
+		{"file_edit", "文件改动", "File Edit"},
 	}
 
 	for _, tc := range requiredNodeIds {
@@ -32,7 +33,7 @@ func TestNodeIdI18n_RequiredNodeIds(t *testing.T) {
 }
 
 func TestNodeIdI18n_StreamLookup(t *testing.T) {
-	for _, nodeId := range []string{"ai-error", "rate-limit", "notify"} {
+	for _, nodeId := range []string{"ai-error", "rate-limit", "notify", "file_edit"} {
 		t.Run(nodeId+"_stream", func(t *testing.T) {
 			i18n := NodeIdToI18n(nodeId, true)
 			require.NotNil(t, i18n, "nodeId %q should be found in stream mode too", nodeId)

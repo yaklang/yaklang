@@ -1,0 +1,54 @@
+{
+  "name": "stack-pair-fp-s390x",
+  "pointer_size": 8,
+  "lowir": [
+    "target: linux/s390x (64-bit, big-endian)",
+    "frame: sp=r15 fp=r11 flags=none saved= growth=-1",
+    "registers: naming=plain width=64 flags=none flags_width=64 args= return=",
+    "function main @ 0x1000",
+    "block b1 @ 0x1000",
+    "  0x1000  v1:ptr64 = read_register %r15 [read_register]",
+    "  0x1001  v2:i64 = constant 0x10",
+    "  0x1002  v3:ptr64 = sub v1, v2",
+    "  0x1003  write_register %r11, v3 [write_register]",
+    "  0x1004  v4:ptr64 = read_register %r11 [read_register]",
+    "  0x1005  v5:i64 = constant 0x8",
+    "  0x1006  v6:ptr64 = sub v4, v5",
+    "  0x1007  v7:i32 = constant 0x1",
+    "  0x1008  store v6, v7 [write_memory]",
+    "  0x1009  v8:i64 = constant 0x4",
+    "  0x100a  v9:ptr64 = add v6, v8",
+    "  0x100b  v10:i32 = constant 0x2",
+    "  0x100c  store v9, v10 [write_memory]",
+    "  0x100d  v11:ptr64 = call @consume, v6 [call]",
+    "  0x100e  return v11"
+  ],
+  "ssair": [
+    "; s390x frame pointer prologue at frame-16"
+  ],
+  "source": [
+    "struct pair { int first; int second; };"
+  ],
+  "expected": {
+    "structs": [],
+    "stack": [
+      {
+        "offset": -24,
+        "size": 8,
+        "aggregate": true,
+        "fields": [
+          {
+            "offset": 0,
+            "size": 4,
+            "kind": "int"
+          },
+          {
+            "offset": 4,
+            "size": 4,
+            "kind": "int"
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -116,6 +116,26 @@ func (task compileBatchCleanup) run() error {
 		task.program.ReleasePersistedOrdinaryValues()
 		releaseOrdinary := step()
 		task.program.ReleaseSettledIndexes()
+		// The offset dedup set only has to catch repeats inside one batch. Its
+		// entries are the single largest aux structure left after the flush
+		// (465 MB at 3.8M offsets on a yaklang scan), so drop them here.
+		task.program.ResetOffsetDedupSet()
+		// Offset items whose value and variable were both released keep only
+		// their offset key: drop the map entries and rebuild the sorted slice.
+		task.program.TrimPersistedOffsetMap()
+		// ObjectType.Keys holds live *ConstInst keys that pin a finished batch's
+		// blocks, variables and ranges, and the type store keeps every type for
+		// the whole compile. Replace them with shared detached constants.
+		task.program.DetachObjectTypeKeys()
+		// Index dedup keys whose value has left the instruction store are dead
+		// weight: the rows are already written and the value cannot be indexed
+		// again. Resident values keep their keys so a cross-unit re-resolution
+		// does not append a duplicate ir_indices_v1 row.
+		task.program.TrimIndexDedupSet()
+		// Interned variable ranges key on *MemEditor: keeping them pins every
+		// parsed file's editor and one range clone per variable reference. They
+		// are only shared while a unit is built, so the barrier drops them.
+		task.program.ClearVariableRanges()
 		releaseIndex := step()
 		if task.program.Cache.UsesResidentCache() {
 			// The next batch and SQLite's final index builds allocate against
@@ -131,6 +151,9 @@ func (task compileBatchCleanup) run() error {
 			// would enqueue evictions ahead of the bounded explicit flush.
 			task.program.Cache.EnableInstructionSpill()
 		}
+		// The live heap grows across batches; re-apply the budget so it keeps a
+		// GC goal above it instead of pinning next_gc to heap_alloc.
+		refreshCompileUnitMemoryLimit()
 		task.program.CheckMemoryPressure(task.batchIndex+1, task.batchCount)
 		memPressure := step()
 		if stats := task.program.Cache.InstructionCacheStats(); true {

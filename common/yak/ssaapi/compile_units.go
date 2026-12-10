@@ -51,6 +51,18 @@ func buildCompileUnitPlanEdges(builder ssa.Builder, language ssaconfig.Language,
 	return topoCompileUnits(units, edges)
 }
 
+// planCompileUnits builds the unit graph and guarantees at least one unit, so
+// every downstream stage (entry cut, batching, struct scan) has a plan even
+// when the frontend partitions nothing.
+func (c *Config) planCompileUnits(fs filesys_interface.FileSystem, files []string, dependencies bool) *UnitPlan {
+	plan := buildCompileUnitPlanEdges(c.LanguageBuilder, c.GetLanguage(), fs, files, dependencies)
+	if len(plan.Order) == 0 {
+		unit := &CompileUnit{Key: "unit:all", Path: ".", Files: append([]string(nil), files...), Language: c.GetLanguage()}
+		plan = &UnitPlan{Units: map[string]*CompileUnit{unit.Key: unit}, Order: [][]*CompileUnit{{unit}}}
+	}
+	return plan
+}
+
 func topoCompileUnits(units map[string]*CompileUnit, edges []UnitRef) *UnitPlan {
 	sccs := stronglyConnectedUnits(units, edges)
 	sccIndex := make(map[string]int)

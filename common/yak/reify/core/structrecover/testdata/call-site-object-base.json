@@ -1,0 +1,162 @@
+{
+  "name": "call-site-object-base",
+  "language": "cpp",
+  "pointer_size": 8,
+  "lowir": [
+    "target: unknown/amd64 (64-bit, little-endian)",
+    "frame: sp=rsp fp=rbp flags=rflags saved=rbp,rbx,r12,r13,r14,r15 growth=-1",
+    "registers: naming=x86 width=64 flags=rflags flags_width=64 args=rdi,rsi,rdx,rcx,r8,r9 return=rax",
+    "function _ZN5First4setaEm @ 0x401000",
+    "block b1 @ 0x401000",
+    "  0x401000  v1:ptr64 = read_register %rdi [read_register]",
+    "  0x401000  v2:i64 = constant 0x0",
+    "  0x401000  v3:ptr64 = add v1, v2",
+    "  0x401000  v4:i64 = constant 0x1",
+    "  0x401000  store v3, v4 [write_memory]",
+    "  0x401000  v5:ptr64 = read_register %rdi [read_register]",
+    "  0x401000  v6:i64 = constant 0x8",
+    "  0x401000  v7:ptr64 = add v5, v6",
+    "  0x401000  v8:i64 = constant 0x2",
+    "  0x401000  store v7, v8 [write_memory]",
+    "  0x401000  v9:ptr64 = read_register %rdi [read_register]",
+    "  0x401000  v10:i64 = constant 0x10",
+    "  0x401000  v11:ptr64 = add v9, v10",
+    "  0x401000  v12:i64 = constant 0x3",
+    "  0x401000  store v11, v12 [write_memory]",
+    "  0x401000  v13:ptr64 = read_register %rdi [read_register]",
+    "  0x401000  v14:i64 = constant 0x28",
+    "  0x401000  v15:ptr64 = add v13, v14",
+    "  0x401000  v16:i64 = constant 0x4",
+    "  0x401000  store v15, v16 [write_memory]",
+    "  0x401000  return [may_trap, unknown]",
+    "function _ZN6Second4setcEm @ 0x401100",
+    "block b1 @ 0x401100",
+    "  0x401100  v1:ptr64 = read_register %rdi [read_register]",
+    "  0x401100  v2:i64 = constant 0x0",
+    "  0x401100  v3:ptr64 = add v1, v2",
+    "  0x401100  v4:i64 = constant 0x3",
+    "  0x401100  store v3, v4 [write_memory]",
+    "  0x401100  v5:ptr64 = read_register %rdi [read_register]",
+    "  0x401100  v6:i64 = constant 0x8",
+    "  0x401100  v7:ptr64 = add v5, v6",
+    "  0x401100  v8:i64 = constant 0x4",
+    "  0x401100  store v7, v8 [write_memory]",
+    "  0x401100  return [may_trap, unknown]",
+    "function _ZN5Third4setzEm @ 0x401200",
+    "block b1 @ 0x401200",
+    "  0x401200  v1:ptr64 = read_register %rdi [read_register]",
+    "  0x401200  v2:i64 = constant 0x0",
+    "  0x401200  v3:ptr64 = add v1, v2",
+    "  0x401200  v4:i64 = constant 0x5",
+    "  0x401200  store v3, v4 [write_memory]",
+    "  0x401200  v5:ptr64 = read_register %rdi [read_register]",
+    "  0x401200  v6:i64 = constant 0x8",
+    "  0x401200  v7:ptr64 = add v5, v6",
+    "  0x401200  v8:i64 = constant 0x6",
+    "  0x401200  store v7, v8 [write_memory]",
+    "  0x401200  return [may_trap, unknown]",
+    "function main @ 0x401300",
+    "block b1 @ 0x401300",
+    "  0x401300  v1:i64 = read_register %rbp [read_register]",
+    "  0x401300  v2:i64 = constant 0xffffffffffffffb0",
+    "  0x401300  v3:ptr64 = add v1, v2",
+    "  0x401300  v4:i64 = read_register %rbp [read_register]",
+    "  0x401300  v5:i64 = constant 0xffffffffffffffc0",
+    "  0x401300  v6:ptr64 = add v4, v5",
+    "  0x401300  v7:i64 = constant 0x18",
+    "  0x401300  v8:ptr64 = add v3, v7",
+    "  0x401300  write_register %rdi, v3 [write_register]",
+    "  0x401300  call @_ZN5First4setaEm [call, may_trap, unknown]",
+    "  0x401300  write_register %rdi, v6 [write_register]",
+    "  0x401300  call @_ZN6Second4setcEm [call, may_trap, unknown]",
+    "  0x401300  write_register %rdi, v8 [write_register]",
+    "  0x401300  call @_ZN5Third4setzEm [call, may_trap, unknown]",
+    "  0x401300  return [may_trap, unknown]"
+  ],
+  "ssair": [
+    "main",
+    "type: () -> any",
+    "entry_0: (<nil condition>)",
+    "\t<i64> t1 = <i64> entry_rbp add <i64> 18446744073709551536",
+    "\t<i64> t2 = <i64> entry_rbp add <i64> 18446744073709551552",
+    "\t<i64> t3 = <i64> t1 add <i64> 24",
+    "\t<any> t4 = call <() -> any> _ZN5First4setaEm (<i64> t1) binding[] member[]",
+    "\t<any> t5 = call <() -> any> _ZN6Second4setcEm (<i64> t2) binding[] member[]",
+    "\t<any> t6 = call <() -> any> _ZN5Third4setzEm (<i64> t3) binding[] member[]",
+    "\tret <any> t6"
+  ],
+  "source": [
+    "struct First { uint64_t a, b; };",
+    "struct Second { uint64_t c, d; };",
+    "struct Third { uint64_t z0, z1; };",
+    "void First::seta(uint64_t v) { a = v; b = v; }",
+    "void Second::setc(uint64_t v) { c = v; d = v; }",
+    "void Third::setz(uint64_t v) { z0 = v; z1 = v; }",
+    "int main() {",
+    "  First first;",
+    "  Second second;",
+    "  first.seta(1);",
+    "  second.setc(2);",
+    "  // first is 16 bytes, so first + 24 aliases the unrelated local below,",
+    "  // not a subobject of first: only the nested add may name a base.",
+    "  ((Third*)((char*)&first + 24))->setz(3);",
+    "}"
+  ],
+  "expected": {
+    "structs": [
+      {
+        "size": 48,
+        "fields": [
+          {
+            "offset": 0,
+            "size": 8,
+            "kind": "int"
+          },
+          {
+            "offset": 8,
+            "size": 8,
+            "kind": "int"
+          },
+          {
+            "offset": 16,
+            "size": 8,
+            "kind": "int"
+          },
+          {
+            "offset": 24,
+            "size": 8,
+            "kind": "int"
+          },
+          {
+            "offset": 32,
+            "size": 8,
+            "kind": "int"
+          },
+          {
+            "offset": 40,
+            "size": 8,
+            "kind": "int"
+          }
+        ]
+      },
+      {
+        "size": 16,
+        "fields": [
+          {
+            "offset": 0,
+            "size": 8,
+            "kind": "int"
+          },
+          {
+            "offset": 8,
+            "size": 8,
+            "kind": "int"
+          }
+        ]
+      }
+    ]
+  },
+  "class_bases": {
+    "_ZN9Unrelated": []
+  }
+}

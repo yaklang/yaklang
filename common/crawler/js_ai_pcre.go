@@ -5,7 +5,7 @@ import (
 	"strings"
 
 	pcre2 "github.com/VillanCh/go-pcre2-lite"
-	"github.com/yaklang/yaklang/common/minirehs"
+	"github.com/yaklang/minirehs"
 )
 
 // aiJSPatternSpec describes one precise PCRE rule and the mandatory literals

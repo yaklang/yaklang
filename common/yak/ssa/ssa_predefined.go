@@ -9,7 +9,6 @@ import (
 
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/utils/memedit"
-	"github.com/yaklang/yaklang/common/utils/omap"
 )
 
 type anInstruction struct {
@@ -406,17 +405,24 @@ type anValue struct {
 	typId       int64
 	relationsMu sync.Mutex
 	userList    []int64
+	// userSet mirrors userList once it grows past relationIndexBuildThreshold.
+	// Shared member symbols accumulate one user per call site, so the linear
+	// duplicate check in AddUser degenerates to O(n^2) on project-sized inputs.
+	userSet map[int64]struct{}
 
 	memberPairs []memberPairRecord
 	ownerPairs  []ownerPairRecord
-	readMembers *resolvedMemberPairs
+	// ownerPairSet mirrors ownerPairs for the same reason: every member access
+	// appends one owner pair and the duplicate scan used to be linear.
+	ownerPairSet map[ownerPairRecord]struct{}
+	readMembers  *resolvedMemberPairs
 
-	variables     *omap.OrderedMap[string, *Variable] // map[string]*Variable
+	variables     *valueVariableMap // ordered, usually one or two entries
 	variablesOnce sync.Once
 
 	// mask is a map, key is variable name, value is variable value
 	// it record the variable is masked by closure function or some scope changed
-	mask     *omap.OrderedMap[int64, int64]
+	mask     *valueMaskMap
 	maskOnce sync.Once
 
 	pointer   []int64 // the pointer is point to this value
@@ -575,14 +581,14 @@ func (n *anValue) getProgramCache() *ProgramCache {
 	return nil
 }
 
-func (a *anValue) getVariablesMap(create ...bool) *omap.OrderedMap[string, *Variable] {
+func (a *anValue) getVariablesMap(create ...bool) *valueVariableMap {
 	shouldCreate := false
 	if len(create) > 0 {
 		shouldCreate = create[0]
 	}
 	if a.variables == nil && shouldCreate {
 		a.variablesOnce.Do(func() {
-			a.variables = omap.NewOrderedMap(map[string]*Variable{})
+			a.variables = new(valueVariableMap)
 		})
 	}
 	return a.variables
@@ -615,8 +621,7 @@ func (a *anValue) GetLastVariable() *Variable {
 	if variablesMap == nil {
 		return nil
 	}
-	_, v, _ := omap.Last(variablesMap)
-	return v
+	return variablesMap.Last()
 }
 
 func (a *anValue) GetAllVariables() map[string]*Variable {
@@ -624,7 +629,7 @@ func (a *anValue) GetAllVariables() map[string]*Variable {
 	if variablesMap == nil {
 		return make(map[string]*Variable)
 	}
-	return omap.GetMap(variablesMap)
+	return variablesMap.AsMap()
 }
 
 //go:noinline
@@ -641,7 +646,7 @@ func (a *anValue) AddVariable(v *Variable) {
 			return
 		}
 		m.Set(name, v)
-		omap.BringKeyToLastOne(m, name)
+		m.BringToLast(name)
 		a.markPersistenceDirty()
 		return
 	}
@@ -649,14 +654,14 @@ func (a *anValue) AddVariable(v *Variable) {
 	a.markPersistenceDirty()
 }
 
-func (i *anValue) getMaskMap(create ...bool) *omap.OrderedMap[int64, int64] {
+func (i *anValue) getMaskMap(create ...bool) *valueMaskMap {
 	shouldCreate := false
 	if len(create) > 0 {
 		shouldCreate = create[0]
 	}
 	if i.mask == nil && shouldCreate {
 		i.maskOnce.Do(func() {
-			i.mask = omap.NewOrderedMap(map[int64]int64{})
+			i.mask = new(valueMaskMap)
 		})
 	}
 	return i.mask

@@ -1,4 +1,4 @@
-package yakdiff
+package yakdiff_test
 
 import (
 	"context"
@@ -9,6 +9,7 @@ import (
 	"github.com/go-git/go-git/v5/plumbing/object"
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/utils/filesys"
+	"github.com/yaklang/yaklang/common/utils/yakgit/yakdiff"
 	"github.com/yaklang/yaklang/common/yak/yaklib"
 )
 
@@ -101,7 +102,7 @@ func isPrivileged() bool {
 
 	check1txt := false
 	check2txt := false
-	err := FileSystemDiffContext(context.Background(), fs1, fs2, func(commit *object.Commit, change *object.Change, patch *object.Patch) error {
+	err := yakdiff.FileSystemDiffContext(context.Background(), fs1, fs2, func(commit *object.Commit, change *object.Change, patch *object.Patch) error {
 		if patch == nil {
 			return nil
 		}
@@ -217,7 +218,7 @@ func log(msg string) {
 		foundUtilDeleted := false
 		foundLoggerAdded := false
 
-		_, err := DiffZIPFile(zip1Path, zip2Path, func(commit *object.Commit, change *object.Change, patch *object.Patch) error {
+		_, err := yakdiff.DiffZIPFile(zip1Path, zip2Path, func(commit *object.Commit, change *object.Change, patch *object.Patch) error {
 			if patch == nil {
 				return nil
 			}
@@ -268,7 +269,7 @@ func log(msg string) {
 	})
 
 	t.Run("Test DiffZIPFile returns diff string", func(t *testing.T) {
-		diffStr, err := DiffZIPFile(zip1Path, zip2Path)
+		diffStr, err := yakdiff.DiffZIPFile(zip1Path, zip2Path)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -290,7 +291,7 @@ func log(msg string) {
 	})
 
 	t.Run("Test DiffZIPFile with non-existent file", func(t *testing.T) {
-		_, err := DiffZIPFile("/non/existent/file1.zip", zip2Path)
+		_, err := yakdiff.DiffZIPFile("/non/existent/file1.zip", zip2Path)
 		if err == nil {
 			t.Error("expected error for non-existent file")
 		}
