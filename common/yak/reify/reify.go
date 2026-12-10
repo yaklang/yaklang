@@ -99,6 +99,9 @@ type Result struct {
 	ProgramName string
 	// Data holds the data blobs an external-data source render left out.
 	Data []csource.DataBlobOutput
+	// SourceMap maps every line of Source to the LowIR instructions that
+	// produced it. It is empty for modes that do not render source.
+	SourceMap []core.SourceMapLine
 	// Related lists callers, callees or class methods as metadata. A focused
 	// lift never parses these functions; the caller asks for one explicitly.
 	Related []RelatedFunction
@@ -538,6 +541,7 @@ func Lift(ctx context.Context, path string, options ...Option) (*Result, error) 
 		}
 		result.Source = rendered.Text
 		result.Data = rendered.Data
+		result.SourceMap = rendered.SourceMap
 		result.Diagnostics = append(result.Diagnostics, rendered.Diagnostics...)
 		result.Partial = result.Partial || rendered.Partial
 		result.Functions = sourceFunctions

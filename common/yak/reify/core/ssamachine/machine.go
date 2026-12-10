@@ -62,15 +62,20 @@ type Machine struct {
 	Functions []Function
 	Effects   map[*ssa.Function][]Effect
 	Frames    map[*ssa.Function]Frame
+	// InstructionSource maps an SSA instruction ID to the LowIR instruction
+	// that produced it. A source renderer joins it with its output lines to
+	// build a source map back to machine bytes.
+	InstructionSource map[int64]core.InstructionLocation
 }
 
 // New returns an empty machine model for the given architecture facts.
 func New(target core.Target, facts core.ArchFacts) *Machine {
 	return &Machine{
-		Target:  target,
-		Facts:   facts,
-		Effects: make(map[*ssa.Function][]Effect),
-		Frames:  make(map[*ssa.Function]Frame),
+		Target:            target,
+		Facts:             facts,
+		Effects:           make(map[*ssa.Function][]Effect),
+		Frames:            make(map[*ssa.Function]Frame),
+		InstructionSource: make(map[int64]core.InstructionLocation),
 	}
 }
 

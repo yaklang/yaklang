@@ -46,6 +46,9 @@ type RenderedSource struct {
 	Data        []DataBlobOutput
 	Diagnostics []core.Diagnostic
 	Partial     bool
+	// SourceMap maps every rendered line to the LowIR instructions that
+	// produced it.
+	SourceMap []core.SourceMapLine
 }
 
 // RenderSSA renders a YakSSA program as a compilable C translation unit. The
@@ -116,7 +119,8 @@ func RenderSSAWithOptions(ctx context.Context, program *ssa.Program, artifact *c
 		}
 	}
 	e.wrapper()
-	rendered := &RenderedSource{Text: e.out.String(), Diagnostics: e.diags, Partial: e.partial}
+	text := e.out.String()
+	rendered := &RenderedSource{Text: text, Diagnostics: e.diags, Partial: e.partial, SourceMap: buildSourceMap(text, e.sourceRanges)}
 	if e.data.external {
 		for _, blob := range e.data.blobs {
 			rendered.Data = append(rendered.Data, DataBlobOutput{
@@ -183,6 +187,16 @@ type ssaEmitter struct {
 	blocks        map[int64]*ssa.BasicBlock
 	predIndex     map[int64]map[int64]int
 	names         map[string]int
+
+	sourceRanges []sourceRange
+}
+
+// sourceRange records the output bytes one SSA instruction wrote. The range is
+// resolved to line numbers after the whole program has been rendered.
+type sourceRange struct {
+	start  int
+	end    int
+	origin core.InstructionLocation
 }
 
 // ssaLocal is a DWARF local resolved to the entry-stack-pointer offset.
@@ -1309,24 +1323,28 @@ func (e *ssaEmitter) block(block *ssa.BasicBlock) {
 		if !ok || instruction == nil {
 			continue
 		}
-		if ifInstruction, ok := instruction.(*ssa.If); ok {
-			e.branch(block, ifInstruction)
-			return
-		}
-		if jump, ok := instruction.(*ssa.Jump); ok {
-			e.jump(block, jump)
-			return
-		}
-		if ret, ok := instruction.(*ssa.Return); ok {
-			e.returnValue(ret)
-			return
-		}
-		value, ok := instruction.(ssa.Value)
-		if !ok {
-			continue
-		}
-		e.emitValue(value)
-		e.emitEffects(id)
+		start := e.out.Len()
+		func() {
+			if ifInstruction, ok := instruction.(*ssa.If); ok {
+				e.branch(block, ifInstruction)
+				return
+			}
+			if jump, ok := instruction.(*ssa.Jump); ok {
+				e.jump(block, jump)
+				return
+			}
+			if ret, ok := instruction.(*ssa.Return); ok {
+				e.returnValue(ret)
+				return
+			}
+			value, ok := instruction.(ssa.Value)
+			if !ok {
+				return
+			}
+			e.emitValue(value)
+			e.emitEffects(id)
+		}()
+		e.markSource(start, e.out.Len(), id)
 	}
 	if e.signatureReturnVoid() {
 		e.out.WriteString("    return;\n")
@@ -3036,4 +3054,80 @@ func (e *ssaEmitter) addressExpression(value ssa.Value, info addressInfo) (strin
 	typ := e.valueType(value.GetId())
 	lvalue := e.lvalue(info, typ)
 	return "(&(" + lvalue + "))", true
+}
+
+// markSource records the bytes one SSA instruction wrote. A line that renders
+// several instructions keeps every origin, in emission order.
+func (e *ssaEmitter) markSource(start, end int, id int64) {
+	if end <= start || e.machine == nil {
+		return
+	}
+	origin, ok := e.machine.InstructionSource[id]
+	if !ok || origin.ID == 0 {
+		return
+	}
+	e.sourceRanges = append(e.sourceRanges, sourceRange{start: start, end: end, origin: origin})
+}
+
+// buildSourceMap resolves byte ranges to rendered line numbers. Every line is
+// present, including syntax-only lines whose instruction set is empty.
+func buildSourceMap(text string, ranges []sourceRange) []core.SourceMapLine {
+	if len(ranges) == 0 {
+		return nil
+	}
+	lineStarts := []int{0}
+	for index := 0; index < len(text); index++ {
+		if text[index] == '\n' {
+			lineStarts = append(lineStarts, index+1)
+		}
+	}
+	if n := len(lineStarts); n > 0 && lineStarts[n-1] == len(text) {
+		lineStarts = lineStarts[:n-1]
+	}
+	if len(lineStarts) == 0 {
+		return nil
+	}
+	lines := make([]core.SourceMapLine, len(lineStarts))
+	seen := make([]map[uint64]bool, len(lineStarts))
+	trailingNewline := len(text) > 0 && text[len(text)-1] == '\n'
+	for index, start := range lineStarts {
+		end := len(text)
+		if index+1 < len(lineStarts) {
+			end = lineStarts[index+1] - 1
+		} else if trailingNewline {
+			end = len(text) - 1
+		}
+		lines[index] = core.SourceMapLine{
+			Line:         index + 1,
+			Text:         text[start:end],
+			Instructions: []core.InstructionLocation{},
+		}
+	}
+	lineAt := func(offset int) int {
+		return sort.Search(len(lineStarts), func(index int) bool { return lineStarts[index] > offset }) - 1
+	}
+	for _, item := range ranges {
+		if item.end <= item.start || item.origin.ID == 0 {
+			continue
+		}
+		first := lineAt(item.start)
+		last := lineAt(item.end - 1)
+		if first < 0 {
+			first = 0
+		}
+		if last >= len(lines) {
+			last = len(lines) - 1
+		}
+		for index := first; index <= last; index++ {
+			if seen[index] == nil {
+				seen[index] = make(map[uint64]bool)
+			}
+			if seen[index][uint64(item.origin.ID)] {
+				continue
+			}
+			seen[index][uint64(item.origin.ID)] = true
+			lines[index].Instructions = append(lines[index].Instructions, item.origin)
+		}
+	}
+	return lines
 }
