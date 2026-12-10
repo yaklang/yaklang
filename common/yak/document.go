@@ -444,7 +444,14 @@ func DocumentHelperWithVerboseInfo(funcMap map[string]any) *yakdoc.DocumentHelpe
 
 		// 获取方法与文档
 		for i := 0; i < typ.NumMethod(); i++ {
-			method := typ.Method(i)
+			// Release binaries may be linked with reflect-pruning: pruned
+			// methods keep their NumMethod slot but lose their type metadata, so
+			// typ.Method(i) can panic. Skip such methods instead of aborting the
+			// whole documentation dump.
+			method, available := utils.SafeReflectMethod(typ, i)
+			if !available {
+				continue
+			}
 			methodName := method.Name
 			// 对于方法中的参数和返回值，需要递归再获取类型
 			for _, newTyp := range getTypeFromReflectFunctionType(method.Type, 0) {
@@ -543,10 +550,10 @@ func DocumentHelperWithVerboseInfo(funcMap map[string]any) *yakdoc.DocumentHelpe
 								if !field.Anonymous {
 									continue
 								}
-								m, ok := fieldTyp.MethodByName(methodName)
+								m, ok := utils.SafeReflectTypeMethodByName(fieldTyp, methodName)
 								if !ok {
 									ptrFieldTyp := reflect.PointerTo(fieldTyp)
-									m, ok = ptrFieldTyp.MethodByName(methodName)
+									m, ok = utils.SafeReflectTypeMethodByName(ptrFieldTyp, methodName)
 									if !ok {
 										continue
 									} else {
