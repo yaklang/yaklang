@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"path"
+	"strings"
 	"sync"
 
 	"github.com/yaklang/yaklang/common/gadget"
@@ -38,63 +39,13 @@ func mustResource(name string) string {
 	return string(raw)
 }
 
-// gadgetPreset is the GLOBAL module/attr and argument kind for one
-// built-in pickle preset. The concrete payload bytes remain in Go.
-type gadgetPreset struct {
-	Module string `json:"module"`
-	Attr   string `json:"attr"`
-	Kind   string `json:"kind"`
-}
-
-var (
-	gadgetPresetsOnce sync.Once
-	gadgetPresets     map[string]gadgetPreset
-)
-
-// presetKeyAliases maps canonical chain names to shorter gadgets.json
-// keys where the resource definition uses one.
-var presetKeyAliases = map[string]string{
-	gadgetPopen: "popen",
-}
-
-// loadGadgetPresets lazily loads static/gadgets.json. Adding or
-// changing a built-in GLOBAL no longer requires a Go source edit.
-func loadGadgetPresets() map[string]gadgetPreset {
-	gadgetPresetsOnce.Do(func() {
-		presets := map[string]gadgetPreset{}
-		if err := json.Unmarshal([]byte(mustResource("gadgets.json")), &presets); err != nil {
-			panic(fmt.Sprintf("unmarshal gadgets.json failed: %v", err))
-		}
-		for key, preset := range presets {
-			if preset.Module == "" || preset.Attr == "" {
-				panic(fmt.Sprintf("gadgets.json preset %q is missing module/attr", key))
-			}
-		}
-		gadgetPresets = presets
-	})
-
-	return gadgetPresets
-}
-
-// presetModuleAttr resolves the GLOBAL module and attribute for key.
-func presetModuleAttr(key string) (string, string) {
-	if alias, ok := presetKeyAliases[key]; ok {
-		key = alias
-	}
-	preset, ok := loadGadgetPresets()[key]
-	if !ok {
-		panic(fmt.Sprintf("pickle preset %q is missing from gadgets.json", key))
-	}
-
-	return preset.Module, preset.Attr
-}
-
-// chainMetadata adds the generator kind to the on-disk chain definition.
-// Chain names/aliases/params stay in static/chains.json; Generator is a
-// generic operation kind, not a public chain name.
+// chainMetadata adds the declarative plan reference and request bindings to
+// the on-disk chain definition. Chain names/aliases/params and the opaque
+// plan ID stay in static/chains.json; Go only executes the plan generically.
 type chainMetadata struct {
 	gadget.ChainSpec
-	Generator string `json:"generator"`
+	Plan     string                  `json:"plan"`
+	Bindings map[string]paramBinding `json:"bindings"`
 }
 
 // chainFile mirrors the static/chains.json document. ChainSpec field
@@ -118,6 +69,37 @@ func loadChainMetadata() []chainMetadata {
 		}
 		if len(file.Chains) == 0 {
 			panic("chains.json contains no provider chains")
+		}
+		doc := loadPlanDocument()
+		for i := range file.Chains {
+			meta := &file.Chains[i]
+			if meta.Plan == "" {
+				panic(fmt.Sprintf("chain %q has no plan", meta.Name))
+			}
+			if _, ok := doc.Plans[meta.Plan]; !ok {
+				panic(fmt.Sprintf("chain %q references missing plan %q", meta.Name, meta.Plan))
+			}
+			for _, param := range meta.Params {
+				binding, ok := meta.Bindings[param.Name]
+				if !ok {
+					panic(fmt.Sprintf("chain %q parameter %q has no binding", meta.Name, param.Name))
+				}
+				if binding.Multi {
+					if binding.Field != "" && !strings.EqualFold(binding.Field, "args") {
+						panic(fmt.Sprintf("chain %q parameter %q multi binding field %q is not Args", meta.Name, param.Name, binding.Field))
+					}
+					continue
+				}
+				if binding.Field != "" {
+					if _, ok := requestStringFields[strings.ToLower(binding.Field)]; !ok {
+						panic(fmt.Sprintf("chain %q parameter %q binding field %q is unknown", meta.Name, param.Name, binding.Field))
+					}
+					continue
+				}
+				if binding.ArgIndex == nil {
+					panic(fmt.Sprintf("chain %q parameter %q binding has no source", meta.Name, param.Name))
+				}
+			}
 		}
 		providerMetadata = file.Chains
 		providerSpecs = make([]gadget.ChainSpec, len(file.Chains))

@@ -87,3 +87,16 @@ func assertFragmentOps(t *testing.T, frag Fragment, want ...string) []Op {
 
 	return ops
 }
+
+// Test-only canonical names. Production code resolves these from the
+// XOR-encoded static archive; tests keep the constants so failure messages
+// stay readable.
+const (
+	gadgetOSSystem  = "ossystem"
+	gadgetNTSystem  = "ntsystem"
+	gadgetExec      = "exec"
+	gadgetEval      = "eval"
+	gadgetPopen     = "subprocess.popen"
+	gadgetCustom    = "custom"
+	customArgsField = "args"
+)

@@ -17,7 +17,13 @@
           "required": true
         }
       ],
-      "generator": "os_system"
+      "plan": "p-01",
+      "bindings": {
+        "cmd": {
+          "field": "Cmd",
+          "arg_index": 0
+        }
+      }
     },
     {
       "name": "ntsystem",
@@ -36,7 +42,13 @@
           "required": true
         }
       ],
-      "generator": "nt_system"
+      "plan": "p-02",
+      "bindings": {
+        "cmd": {
+          "field": "Cmd",
+          "arg_index": 0
+        }
+      }
     },
     {
       "name": "exec",
@@ -54,7 +66,13 @@
           "required": true
         }
       ],
-      "generator": "exec"
+      "plan": "p-03",
+      "bindings": {
+        "code": {
+          "field": "Code",
+          "arg_index": 0
+        }
+      }
     },
     {
       "name": "eval",
@@ -66,13 +84,19 @@
       "desc": "builtins.eval(expression)",
       "params": [
         {
-          "name": "code",
+          "name": "expr",
           "desc": "Python expression",
           "kind": "string",
           "required": true
         }
       ],
-      "generator": "eval"
+      "plan": "p-04",
+      "bindings": {
+        "expr": {
+          "field": "Code",
+          "arg_index": 0
+        }
+      }
     },
     {
       "name": "subprocess.popen",
@@ -85,13 +109,19 @@
       "desc": "subprocess.Popen(argv) with argv as a list of strings",
       "params": [
         {
-          "name": "args",
+          "name": "argv",
           "desc": "Argument vector",
           "kind": "strings",
           "required": true
         }
       ],
-      "generator": "popen"
+      "plan": "p-05",
+      "bindings": {
+        "argv": {
+          "field": "Args",
+          "multi": true
+        }
+      }
     },
     {
       "name": "custom",
@@ -121,7 +151,19 @@
           "required": false
         }
       ],
-      "generator": "custom"
+      "plan": "p-06",
+      "bindings": {
+        "module": {
+          "field": "Module"
+        },
+        "attr": {
+          "field": "Attr"
+        },
+        "args": {
+          "field": "Args",
+          "multi": true
+        }
+      }
     }
   ]
 }

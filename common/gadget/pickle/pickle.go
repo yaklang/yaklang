@@ -10,11 +10,12 @@
 // the unpickler stack. Dump wraps a top-level Fragment with PROTO +
 // STOP. Disassemble walks a stream back into named opcodes.
 //
-//		payload, err := pickle.CreateOSSystem(cmd)
-//	 --- or ---
+//		p := pickle.NewProvider()
+//		payload, err := p.Generate(chain, &gadget.Request{Cmd: cmd})
+//	 --- or compose a stream from the public primitives ---
 //	 arg, ok := pickle.Str(cmd)
 //	 if ok {
-//	   payload := pickle.Dump(pickle.Call("os", "system", arg))
+//	   payload := pickle.Dump(pickle.Call(module, attr, arg))
 //	 }
 //
 // Dump and the Fragment composition API target protocol 2: universally

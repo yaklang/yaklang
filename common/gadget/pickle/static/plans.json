@@ -1,0 +1,195 @@
+{
+  "schema": "pickle-plan/v1",
+  "protocol": 2,
+  "method": {
+    "global": "builtins.getattr"
+  },
+  "globals": {
+    "posix.system": {
+      "module": "posix",
+      "attr": "system"
+    },
+    "nt.system": {
+      "module": "nt",
+      "attr": "system"
+    },
+    "builtins.exec": {
+      "module": "builtins",
+      "attr": "exec"
+    },
+    "builtins.eval": {
+      "module": "builtins",
+      "attr": "eval"
+    },
+    "subprocess.Popen": {
+      "module": "subprocess",
+      "attr": "Popen"
+    },
+    "builtins.getattr": {
+      "module": "builtins",
+      "attr": "getattr"
+    }
+  },
+  "plans": {
+    "p-01": {
+      "ops": [
+        {
+          "op": "PROTO",
+          "int": 2
+        },
+        {
+          "op": "GLOBAL",
+          "global": "posix.system"
+        },
+        {
+          "op": "BINUNICODE",
+          "value": {
+            "param": "cmd"
+          }
+        },
+        {
+          "op": "TUPLE1"
+        },
+        {
+          "op": "REDUCE"
+        },
+        {
+          "op": "STOP"
+        }
+      ]
+    },
+    "p-02": {
+      "ops": [
+        {
+          "op": "PROTO",
+          "int": 2
+        },
+        {
+          "op": "GLOBAL",
+          "global": "nt.system"
+        },
+        {
+          "op": "BINUNICODE",
+          "value": {
+            "param": "cmd"
+          }
+        },
+        {
+          "op": "TUPLE1"
+        },
+        {
+          "op": "REDUCE"
+        },
+        {
+          "op": "STOP"
+        }
+      ]
+    },
+    "p-03": {
+      "ops": [
+        {
+          "op": "PROTO",
+          "int": 2
+        },
+        {
+          "op": "GLOBAL",
+          "global": "builtins.exec"
+        },
+        {
+          "op": "BINUNICODE",
+          "value": {
+            "param": "code"
+          }
+        },
+        {
+          "op": "TUPLE1"
+        },
+        {
+          "op": "REDUCE"
+        },
+        {
+          "op": "STOP"
+        }
+      ]
+    },
+    "p-04": {
+      "ops": [
+        {
+          "op": "PROTO",
+          "int": 2
+        },
+        {
+          "op": "GLOBAL",
+          "global": "builtins.eval"
+        },
+        {
+          "op": "BINUNICODE",
+          "value": {
+            "param": "expr"
+          }
+        },
+        {
+          "op": "TUPLE1"
+        },
+        {
+          "op": "REDUCE"
+        },
+        {
+          "op": "STOP"
+        }
+      ]
+    },
+    "p-05": {
+      "ops": [
+        {
+          "op": "PROTO",
+          "int": 2
+        },
+        {
+          "op": "GLOBAL",
+          "global": "subprocess.Popen"
+        },
+        {
+          "op": "LIST_OF",
+          "param": "argv"
+        },
+        {
+          "op": "TUPLE1"
+        },
+        {
+          "op": "REDUCE"
+        },
+        {
+          "op": "STOP"
+        }
+      ]
+    },
+    "p-06": {
+      "ops": [
+        {
+          "op": "PROTO",
+          "int": 2
+        },
+        {
+          "op": "GLOBAL",
+          "module": {
+            "param": "module"
+          },
+          "attr": {
+            "param": "attr"
+          }
+        },
+        {
+          "op": "TUPLE_OF",
+          "param": "args"
+        },
+        {
+          "op": "REDUCE"
+        },
+        {
+          "op": "STOP"
+        }
+      ]
+    }
+  }
+}

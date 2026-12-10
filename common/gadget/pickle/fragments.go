@@ -148,8 +148,8 @@ func CallFragment(callable Fragment, args ...Fragment) Fragment {
 	return concatFragments(callable, TupleOf(args...), Fragment{OpReduce})
 }
 
-// Method pushes obj.name(*args) via getattr(obj, name)(*args); pickle
-// has no dedicated method-call opcode. Returns ok=false if name cannot
+// Method pushes obj.name(*args) via the static archive's method-call helper;
+// pickle has no dedicated method-call opcode. Returns ok=false if name cannot
 // be encoded as a BINUNICODE string (delegated to Str).
 func Method(obj Fragment, name string, args ...Fragment) (Fragment, bool) {
 	nameFrag, ok := Str(name)
@@ -157,9 +157,9 @@ func Method(obj Fragment, name string, args ...Fragment) (Fragment, bool) {
 		return nil, false
 	}
 
-	module, attr := presetModuleAttr(gadgetMethod)
+	global := mustMethodGlobal()
 
-	return CallFragment(Call(module, attr, obj, nameFrag), args...), true
+	return CallFragment(Call(global.Module, global.Attr, obj, nameFrag), args...), true
 }
 
 // Build pushes obj with state applied via __setstate__. Wire form:

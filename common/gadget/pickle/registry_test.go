@@ -184,33 +184,31 @@ func TestProviderPresetRoundTrip(t *testing.T) {
 	}
 }
 
-func TestProviderPresetsMatchLegacyConstructors(t *testing.T) {
+func TestGeneratePresetMatchesProvider(t *testing.T) {
 	p := NewProvider()
 	cases := []struct {
-		name  string
-		req   *gadget.Request
-		build func() ([]byte, error)
+		name   string
+		values []string
+		req    *gadget.Request
 	}{
-		{gadgetOSSystem, &gadget.Request{Cmd: "id"}, func() ([]byte, error) { return CreateOSSystem("id") }},
-		{gadgetNTSystem, &gadget.Request{Cmd: "id"}, func() ([]byte, error) { return CreateNTSystem("id") }},
-		{gadgetExec, &gadget.Request{Code: "x=1"}, func() ([]byte, error) { return CreateExec("x=1") }},
-		{gadgetEval, &gadget.Request{Code: "1+1"}, func() ([]byte, error) { return CreateEval("1+1") }},
-		{gadgetPopen, &gadget.Request{Args: []string{"id", "-a"}}, func() ([]byte, error) {
-			return CreateSubprocessPopen([]string{"id", "-a"})
-		}},
+		{"CreateOSSystem", []string{"id"}, &gadget.Request{Cmd: "id"}},
+		{"CreateNTSystem", []string{"id"}, &gadget.Request{Cmd: "id"}},
+		{"CreateExec", []string{"x=1"}, &gadget.Request{Code: "x=1"}},
+		{"CreateEval", []string{"1+1"}, &gadget.Request{Code: "1+1"}},
+		{"CreateSubprocessPopen", []string{"id", "-a"}, &gadget.Request{Args: []string{"id", "-a"}}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := p.Generate(tc.name, tc.req)
+			got, err := GeneratePreset(tc.name, tc.values...)
+			if err != nil {
+				t.Fatalf("GeneratePreset error = %v", err)
+			}
+			want, err := p.Generate(tc.name, tc.req)
 			if err != nil {
 				t.Fatalf("Generate error = %v", err)
 			}
-			want, err := tc.build()
-			if err != nil {
-				t.Fatalf("legacy constructor error = %v", err)
-			}
 			if !bytes.Equal(got, want) {
-				t.Fatalf("Generate(%q) differs from legacy constructor", tc.name)
+				t.Fatalf("GeneratePreset(%q) differs from Generate(%q)", tc.name, tc.name)
 			}
 		})
 	}
@@ -337,23 +335,23 @@ func TestProviderGenerateErrors(t *testing.T) {
 		wantSubs []string
 	}{
 		{"nope", &gadget.Request{}, []string{"unknown gadget", "available:", gadgetOSSystem}},
-		{gadgetOSSystem, nil, []string{"requires a command"}},
-		{gadgetOSSystem, &gadget.Request{}, []string{"requires a command"}},
-		{gadgetNTSystem, &gadget.Request{}, []string{"requires a command"}},
-		{gadgetExec, &gadget.Request{}, []string{"requires code"}},
-		{gadgetEval, &gadget.Request{}, []string{"requires an expression"}},
-		{gadgetPopen, &gadget.Request{}, []string{"requires at least one argv"}},
-		{gadgetCustom, &gadget.Request{Attr: "system"}, []string{"requires Request.Module"}},
-		{gadgetCustom, &gadget.Request{Module: "os"}, []string{"requires Request.Attr"}},
+		{gadgetOSSystem, nil, []string{"missing required parameter", `"cmd"`, "Request.Cmd"}},
+		{gadgetOSSystem, &gadget.Request{}, []string{"missing required parameter", `"cmd"`}},
+		{gadgetNTSystem, &gadget.Request{}, []string{"missing required parameter", `"cmd"`}},
+		{gadgetExec, &gadget.Request{}, []string{"missing required parameter", `"code"`}},
+		{gadgetEval, &gadget.Request{}, []string{"missing required parameter", `"expr"`}},
+		{gadgetPopen, &gadget.Request{}, []string{"missing required parameter", `"argv"`, "Request.Args"}},
+		{gadgetCustom, &gadget.Request{Attr: "system"}, []string{"missing required parameter", `"module"`, "Request.Module"}},
+		{gadgetCustom, &gadget.Request{Module: "os"}, []string{"missing required parameter", `"attr"`, "Request.Attr"}},
 		{gadgetCustom, &gadget.Request{Module: "os\xff", Attr: "system"}, []string{"module", "invalid UTF-8"}},
 		{gadgetCustom, &gadget.Request{Module: "os", Attr: "sys\ntem"}, []string{"attr", "contains newline"}},
 		{gadgetCustom, &gadget.Request{Module: "os", Attr: "system", Args: []string{"ok", "bad\xff"}},
-			[]string{"arg[1]", "invalid UTF-8"}},
-		{gadgetOSSystem, &gadget.Request{Cmd: "bad\xff"}, []string{"os.system gadget", "invalid UTF-8"}},
-		{gadgetNTSystem, &gadget.Request{Cmd: "bad\xff"}, []string{"nt.system gadget", "invalid UTF-8"}},
-		{gadgetExec, &gadget.Request{Code: "bad\xff"}, []string{"builtins.exec gadget", "invalid UTF-8"}},
-		{gadgetEval, &gadget.Request{Code: "bad\xff"}, []string{"builtins.eval gadget", "invalid UTF-8"}},
-		{gadgetPopen, &gadget.Request{Args: []string{"ok", "bad\xff"}}, []string{"argv[1]", "invalid UTF-8"}},
+			[]string{`"args"[1]`, "invalid UTF-8"}},
+		{gadgetOSSystem, &gadget.Request{Cmd: "bad\xff"}, []string{`parameter "cmd"`, "invalid UTF-8"}},
+		{gadgetNTSystem, &gadget.Request{Cmd: "bad\xff"}, []string{`parameter "cmd"`, "invalid UTF-8"}},
+		{gadgetExec, &gadget.Request{Code: "bad\xff"}, []string{`parameter "code"`, "invalid UTF-8"}},
+		{gadgetEval, &gadget.Request{Code: "bad\xff"}, []string{`parameter "expr"`, "invalid UTF-8"}},
+		{gadgetPopen, &gadget.Request{Args: []string{"ok", "bad\xff"}}, []string{`"argv"[1]`, "invalid UTF-8"}},
 	}
 
 	for _, tc := range cases {

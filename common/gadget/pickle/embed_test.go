@@ -94,76 +94,89 @@ func TestStaticArchiveObfuscated(t *testing.T) {
 	if bytes.HasPrefix(raw, []byte{0x1f, 0x8b, 0x08}) {
 		t.Error("static.xor is not XOR-encoded (starts with gzip magic 1f 8b 08)")
 	}
-	for _, marker := range []string{"subprocess", "Popen", "builtins", "posix"} {
+	for _, marker := range []string{"subprocess", "Popen", "builtins", "posix", "getattr"} {
 		if bytes.Contains(raw, []byte(marker)) {
 			t.Errorf("static.xor raw bytes contain plaintext marker %q", marker)
 		}
 	}
 }
 
-// TestGadgetPresetsFromStatic verifies the loaded preset map matches
-// the expected GLOBAL module/attr pairs.
-func TestGadgetPresetsFromStatic(t *testing.T) {
-	cases := []struct {
-		chainKey string
-		jsonKey  string
-		preset   gadgetPreset
-	}{
-		{gadgetOSSystem, "ossystem", gadgetPreset{Module: "posix", Attr: "system", Kind: "cmd"}},
-		{gadgetNTSystem, "ntsystem", gadgetPreset{Module: "nt", Attr: "system", Kind: "cmd"}},
-		{gadgetExec, "exec", gadgetPreset{Module: "builtins", Attr: "exec", Kind: "code"}},
-		{gadgetEval, "eval", gadgetPreset{Module: "builtins", Attr: "eval", Kind: "code"}},
-		{gadgetPopen, "popen", gadgetPreset{Module: "subprocess", Attr: "Popen", Kind: "args"}},
-		{gadgetMethod, "method", gadgetPreset{Module: "builtins", Attr: "getattr", Kind: "method"}},
+// TestPlanDocumentFromStatic verifies the versioned plan schema, fixed
+// GLOBAL table and opaque plan IDs are loaded from the static archive.
+func TestPlanDocumentFromStatic(t *testing.T) {
+	doc := loadPlanDocument()
+	if doc.Schema != planSchema {
+		t.Fatalf("schema = %q, want %q", doc.Schema, planSchema)
 	}
-	got := loadGadgetPresets()
-	if len(got) != len(cases) {
-		t.Fatalf("gadgets.json loaded %d presets, want %d: %+v", len(got), len(cases), got)
+	if doc.Protocol != int(Protocol) {
+		t.Fatalf("protocol = %d, want %d", doc.Protocol, Protocol)
 	}
-	for _, tc := range cases {
-		if got[tc.jsonKey] != tc.preset {
-			t.Errorf("preset %q = %+v, want %+v", tc.jsonKey, got[tc.jsonKey], tc.preset)
+	if global, ok := staticGlobal(doc.Method.Global); !ok {
+		t.Fatalf("method global %q missing", doc.Method.Global)
+	} else if global.Module == "" || global.Attr == "" {
+		t.Fatalf("method global = %+v", global)
+	}
+
+	wantGlobals := map[string]globalDef{
+		"posix.system":     {Module: "posix", Attr: "system"},
+		"nt.system":        {Module: "nt", Attr: "system"},
+		"builtins.exec":    {Module: "builtins", Attr: "exec"},
+		"builtins.eval":    {Module: "builtins", Attr: "eval"},
+		"subprocess.Popen": {Module: "subprocess", Attr: "Popen"},
+		"builtins.getattr": {Module: "builtins", Attr: "getattr"},
+	}
+	if len(doc.Globals) != len(wantGlobals) {
+		t.Fatalf("loaded %d globals, want %d", len(doc.Globals), len(wantGlobals))
+	}
+	for name, want := range wantGlobals {
+		if got, ok := staticGlobal(name); !ok || got != want {
+			t.Errorf("global %q = %+v, want %+v", name, got, want)
 		}
-		module, attr := presetModuleAttr(tc.chainKey)
-		if module != tc.preset.Module || attr != tc.preset.Attr {
-			t.Errorf("presetModuleAttr(%q) = (%q, %q), want (%q, %q)", tc.chainKey, module, attr, tc.preset.Module, tc.preset.Attr)
+	}
+
+	if len(doc.Plans) != 6 {
+		t.Fatalf("loaded %d plans, want 6", len(doc.Plans))
+	}
+	for _, meta := range loadChainMetadata() {
+		plan, ok := doc.Plans[meta.Plan]
+		if !ok {
+			t.Fatalf("chain %q references missing plan %q", meta.Name, meta.Plan)
+		}
+		if len(plan.Ops) == 0 {
+			t.Fatalf("plan %q has no ops", meta.Plan)
+		}
+		if len(meta.Bindings) != len(meta.Params) {
+			t.Fatalf("chain %q bindings = %d, params = %d", meta.Name, len(meta.Bindings), len(meta.Params))
 		}
 	}
 }
 
-// TestConstructorsUseExternalPresets proves the legacy constructors
-// resolve their GLOBAL through gadgets.json instead of hardcoded
-// module/attr literals.
-func TestConstructorsUseExternalPresets(t *testing.T) {
+// TestPlansDrivePresetGlobals proves the compatibility entry point reads the
+// GLOBAL pair from the static document rather than hardcoded Go literals.
+func TestPlansDrivePresetGlobals(t *testing.T) {
 	cases := []struct {
-		key     string
-		jsonKey string
-		module  string
-		attr    string
-		build   func() ([]byte, error)
+		name   string
+		global string
+		module string
+		attr   string
+		values []string
 	}{
-		{gadgetOSSystem, "ossystem", "custom_posix", "system", func() ([]byte, error) { return CreateOSSystem("id") }},
-		{gadgetNTSystem, "ntsystem", "custom_nt", "system", func() ([]byte, error) { return CreateNTSystem("id") }},
-		{gadgetExec, "exec", "custom_builtins", "exec", func() ([]byte, error) { return CreateExec("x=1") }},
-		{gadgetEval, "eval", "custom_builtins", "eval", func() ([]byte, error) { return CreateEval("1+1") }},
-		{gadgetPopen, "popen", "custom_subprocess", "Popen", func() ([]byte, error) { return CreateSubprocessPopen([]string{"id"}) }},
+		{"CreateOSSystem", "posix.system", "custom_posix", "system", []string{"id"}},
+		{"CreateNTSystem", "nt.system", "custom_nt", "system", []string{"id"}},
+		{"CreateExec", "builtins.exec", "custom_builtins", "exec", []string{"x=1"}},
+		{"CreateEval", "builtins.eval", "custom_builtins", "eval", []string{"1+1"}},
+		{"CreateSubprocessPopen", "subprocess.Popen", "custom_subprocess", "Popen", []string{"id"}},
 	}
-	presets := loadGadgetPresets()
+	doc := loadPlanDocument()
 	for _, tc := range cases {
-		t.Run(tc.key, func(t *testing.T) {
-			old, existed := presets[tc.jsonKey]
-			presets[tc.jsonKey] = gadgetPreset{Module: tc.module, Attr: tc.attr, Kind: old.Kind}
-			defer func() {
-				if existed {
-					presets[tc.jsonKey] = old
-				} else {
-					delete(presets, tc.jsonKey)
-				}
-			}()
+		t.Run(tc.name, func(t *testing.T) {
+			old := doc.Globals[tc.global]
+			doc.Globals[tc.global] = globalDef{Module: tc.module, Attr: tc.attr}
+			defer func() { doc.Globals[tc.global] = old }()
 
-			payload, err := tc.build()
+			payload, err := GeneratePreset(tc.name, tc.values...)
 			if err != nil {
-				t.Fatalf("build payload: %v", err)
+				t.Fatalf("GeneratePreset(%q): %v", tc.name, err)
 			}
 			requireGlobal(t, mustDisassemble(t, payload), tc.module, tc.attr)
 		})
@@ -196,9 +209,15 @@ func TestChainSpecsFromStatic(t *testing.T) {
 	}
 
 	popen := specs[4]
-	if len(popen.Params) != 1 || popen.Params[0].Name != "args" ||
+	if len(popen.Params) != 1 || popen.Params[0].Name != "argv" ||
 		popen.Params[0].Kind != gadget.ParamStrings || !popen.Params[0].Required {
-		t.Errorf("subprocess.popen params = %+v, want required strings args", popen.Params)
+		t.Errorf("subprocess.popen params = %+v, want required strings argv", popen.Params)
+	}
+
+	eval := specs[3]
+	if len(eval.Params) != 1 || eval.Params[0].Name != "expr" ||
+		eval.Params[0].Kind != gadget.ParamString || !eval.Params[0].Required {
+		t.Errorf("eval params = %+v, want required string expr", eval.Params)
 	}
 
 	custom := specs[5]
