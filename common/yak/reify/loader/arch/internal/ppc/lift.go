@@ -23,14 +23,17 @@ type lifter struct {
 	// branch may use it. A reader that looks the comparison up by register value
 	// loses it across blocks; the branch can name it directly while the compare is
 	// in the same block.
-	flagsValue    core.ValueID
-	hasFlagsValue bool
-	profile       Profile
-	blockIDs      map[uint64]core.BlockID
-	diagnostics   *diagnostics
-	nextValue     core.ValueID
-	values        map[core.ValueID]core.ValueType
-	instructions  []core.Instruction
+	flagsValue     core.ValueID
+	hasFlagsValue  bool
+	profile        Profile
+	blockIDs       map[uint64]core.BlockID
+	diagnostics    *diagnostics
+	nextValue      core.ValueID
+	values         map[core.ValueID]core.ValueType
+	currentAddress uint64
+	currentSize    uint32
+
+	instructions []core.Instruction
 }
 
 func liftFunctions(profile Profile, target core.Target, functions []function, blockIDs map[uint64]core.BlockID, diagnostics *diagnostics) *core.LowIR {
@@ -82,6 +85,7 @@ func liftFunction(profile Profile, body function, id core.FunctionID, blockIDs m
 }
 
 func (l *lifter) lift(ins instruction) {
+	l.currentAddress, l.currentSize = ins.address, uint32(ins.size)
 	if _, start := l.blockIDs[ins.address]; start {
 		// A comparison only describes a branch in its own block; after a block
 		// boundary another path may have written the condition register.
@@ -159,6 +163,10 @@ func (l *lifter) lift(ins instruction) {
 // --- emission helpers -------------------------------------------------------
 
 func (l *lifter) emit(kind core.Opcode, operands []core.Operand, results []core.Value, targets []core.BlockID, effects core.Effect, address uint64) {
+	size := uint32(0)
+	if address == l.currentAddress {
+		size = l.currentSize
+	}
 	l.instructions = append(l.instructions, core.Instruction{
 		Kind:     kind,
 		Operands: operands,
@@ -166,6 +174,7 @@ func (l *lifter) emit(kind core.Opcode, operands []core.Operand, results []core.
 		Targets:  targets,
 		Effects:  effects,
 		Address:  address,
+		Size:     size,
 	})
 }
 

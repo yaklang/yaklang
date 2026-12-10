@@ -77,10 +77,12 @@ type Result struct {
 	Summary      *SourceSummary
 	Assembly     string
 	Instructions int
-	IR           *core.LowIR
-	SSAIR        string
-	Source       string
-	Diagnostics  []core.Diagnostic
+	// Lines maps each assembly text line to the machine instruction it renders.
+	Lines       []core.DisassemblyLine
+	IR          *core.LowIR
+	SSAIR       string
+	Source      string
+	Diagnostics []core.Diagnostic
 	// Partial reports that the render resolved a value approximately, such as a
 	// member chain that closes into a cycle. The result is still usable.
 	Partial       bool
@@ -416,6 +418,7 @@ func Lift(ctx context.Context, path string, options ...Option) (*Result, error) 
 		}
 		result.Assembly = disassembly.Text
 		result.Instructions = disassembly.Instructions
+		result.Lines = disassembly.Lines
 		result.Diagnostics = disassembly.Diagnostics
 		result.Incomplete = disassembly.Incomplete
 		result.Region = displayRegion(artifact, settings)

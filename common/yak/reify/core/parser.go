@@ -1,6 +1,9 @@
 package core
 
-import "context"
+import (
+	"context"
+	"strings"
+)
 
 type ParserInfo struct {
 	Kind      Architecture `json:"kind"`
@@ -67,8 +70,33 @@ type Disassembly struct {
 	Text         string       `json:"text"`
 	Instructions int          `json:"instructions"`
 	Diagnostics  []Diagnostic `json:"diagnostics,omitempty"`
+	// Lines keeps the one-to-one relation between a text line and the decoded
+	// machine instruction it renders. FileOffset is filled by the caller that
+	// owns the input image; a parser fills Address, Size, Bytes and Text.
+	Lines []DisassemblyLine `json:"lines,omitempty"`
 	// Incomplete lists functions that could not be decoded.
 	Incomplete []IncompleteFunction `json:"incomplete,omitempty"`
+}
+
+// DisassemblyLine is one rendered assembly line and the machine instruction it
+// came from.
+type DisassemblyLine struct {
+	Address    uint64 `json:"address"`
+	Size       uint32 `json:"size,omitempty"`
+	FileOffset uint64 `json:"file_offset,omitempty"`
+	Bytes      []byte `json:"bytes,omitempty"`
+	Text       string `json:"text"`
+	Function   string `json:"function,omitempty"`
+}
+
+// SplitTextLines splits rendered instruction text into lines without the
+// trailing newline. A renderer emits exactly one line per decoded instruction.
+func SplitTextLines(text string) []string {
+	text = strings.TrimSuffix(text, "\n")
+	if text == "" {
+		return nil
+	}
+	return strings.Split(text, "\n")
 }
 
 // Disassembler is an optional Parser capability. Parsers without a textual

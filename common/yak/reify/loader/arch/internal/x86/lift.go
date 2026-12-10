@@ -11,11 +11,14 @@ import (
 )
 
 type lifter struct {
-	profile      Profile
-	blockIDs     map[uint64]core.BlockID
-	diagnostics  *diagnostics
-	nextValue    core.ValueID
-	values       []core.ValueType
+	profile        Profile
+	blockIDs       map[uint64]core.BlockID
+	diagnostics    *diagnostics
+	nextValue      core.ValueID
+	values         []core.ValueType
+	currentAddress uint64
+	currentSize    uint32
+
 	instructions []core.Instruction
 	variadic     bool
 	// pushedPC is the address a call-to-next-instruction pushed, and
@@ -109,6 +112,7 @@ func variadicSetup(ins instruction) bool {
 }
 
 func (l *lifter) lift(ins instruction) {
+	l.currentAddress, l.currentSize = ins.address, uint32(ins.size)
 	if variadicSetup(ins) {
 		l.variadic = true
 	}
@@ -1287,6 +1291,10 @@ func (l *lifter) newValue(kind core.TypeKind, bits uint16) core.Value {
 }
 
 func (l *lifter) emit(kind core.Opcode, operands []core.Operand, results []core.Value, targets []core.BlockID, effects core.Effect, address uint64) {
+	size := uint32(0)
+	if address == l.currentAddress {
+		size = l.currentSize
+	}
 	l.instructions = append(l.instructions, core.Instruction{
 		Kind:     kind,
 		Operands: operands,
@@ -1294,6 +1302,7 @@ func (l *lifter) emit(kind core.Opcode, operands []core.Operand, results []core.
 		Targets:  targets,
 		Effects:  effects,
 		Address:  address,
+		Size:     size,
 	})
 }
 

@@ -15,12 +15,15 @@ import (
 type lifter struct {
 	// pcAddress is the instruction being lifted, and pcThumb records whether it
 	// is a Thumb encoding. A read of the program counter uses both.
-	pcAddress    uint64
-	pcThumb      bool
-	blockIDs     map[uint64]core.BlockID
-	diagnostics  *diagnostics
-	nextValue    core.ValueID
-	values       map[core.ValueID]core.ValueType
+	pcAddress      uint64
+	pcThumb        bool
+	blockIDs       map[uint64]core.BlockID
+	diagnostics    *diagnostics
+	nextValue      core.ValueID
+	values         map[core.ValueID]core.ValueType
+	currentAddress uint64
+	currentSize    uint32
+
 	instructions []core.Instruction
 }
 
@@ -64,6 +67,7 @@ func liftFunction(body function, id core.FunctionID, blockIDs map[uint64]core.Bl
 }
 
 func (l *lifter) lift(ins instruction) {
+	l.currentAddress, l.currentSize = ins.address, uint32(ins.size)
 	// The program counter holds the address of the instruction plus the pipeline
 	// offset, so a read of it is a constant.
 	l.pcAddress = ins.address
@@ -300,6 +304,10 @@ func (l *lifter) rawOperand(ins instruction, index int, arg armasm.Arg) (core.Op
 // --- emission helpers -------------------------------------------------------
 
 func (l *lifter) emit(kind core.Opcode, operands []core.Operand, results []core.Value, targets []core.BlockID, effects core.Effect, address uint64) {
+	size := uint32(0)
+	if address == l.currentAddress {
+		size = l.currentSize
+	}
 	l.instructions = append(l.instructions, core.Instruction{
 		Kind:     kind,
 		Operands: operands,
@@ -307,6 +315,7 @@ func (l *lifter) emit(kind core.Opcode, operands []core.Operand, results []core.
 		Targets:  targets,
 		Effects:  effects,
 		Address:  address,
+		Size:     size,
 	})
 }
 
