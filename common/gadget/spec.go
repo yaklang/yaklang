@@ -40,16 +40,16 @@ type ChainSpec struct {
 type Request struct {
 	Func       string            // PHP callback function name
 	Param      string            // PHP callback argument
-	Cmd        string            // OS command (PHP command chains, Python os.system/nt.system)
-	Code       string            // Language code/expression (PHP code chains, Python exec/eval)
+	Cmd        string            // OS command
+	Code       string            // Language code/expression
 	Program    string            // .NET executable name
 	ProgramArg string            // .NET executable argument string
 	Args       []string          // Positional or multi-value arguments
-	RemotePath string            // Remote file path (PHP FD/FW)
-	URL        string            // Remote URL (.NET ObjectRef / VeeamCryptoKeyInfo)
-	Module     string            // Python module name (custom pickle call)
-	Attr       string            // Python attribute/callable name (custom pickle call)
-	Data       []byte            // Raw bytes (PHP file data, .NET DLL bytes, inner DiffGram payload)
+	RemotePath string            // Remote file path
+	URL        string            // Remote URL
+	Module     string            // Python module name
+	Attr       string            // Python attribute/callable name
+	Data       []byte            // Raw bytes
 	Formatter  string            // .NET serializer formatter name
 	Timestamp  int64             // Optional Unix timestamp (0 => time.Now())
 	Extra      map[string]string // Optional extension key/value parameters

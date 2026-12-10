@@ -84,9 +84,9 @@ func ysoRootUsageText() string {
 
 示例:
   yak yso java -b CommonsCollections6 raw_cmd "cmd:whoami"
-  yak yso php --chain LaravelRCE1 --func system --param id -b
-  yak yso python --gadget CreateOSSystem --cmd id --format hex
-  yak yso dotnet --gadget CreateTypeConfuseDelegate --program cmd --args "/c calc" --formatter BinaryFormatter
+  yak yso php --chain <chain> --func system --param id -b
+  yak yso python --gadget <preset> --cmd id --format hex
+  yak yso dotnet --gadget <gadget> --program cmd --args "/c calc" --formatter BinaryFormatter
   yak yso php --list
 `
 }
