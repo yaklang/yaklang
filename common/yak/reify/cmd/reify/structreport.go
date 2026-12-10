@@ -15,8 +15,10 @@ import (
 // recoveredLayouts is the structure part of one lift. The table, the JSON
 // fields and the C declarations all read the same slices.
 type recoveredLayouts struct {
-	Structs []*structrecover.Struct   `json:"structs,omitempty"`
-	Stack   []*structrecover.StackVar `json:"stack,omitempty"`
+	Structs     []*structrecover.Struct    `json:"structs,omitempty"`
+	Stack       []*structrecover.StackVar  `json:"stack,omitempty"`
+	Partial     bool                       `json:"partial,omitempty"`
+	Diagnostics []structrecover.Diagnostic `json:"diagnostics,omitempty"`
 }
 
 // recoverLiftLayouts derives aggregate layouts from the memory facts of a
@@ -38,6 +40,12 @@ func recoverLiftLayouts(ctx context.Context, result *reify.Result, language stri
 	options := []structrecover.Option{
 		structrecover.WithMinFields(minFields),
 		structrecover.WithLanguage(language),
+		structrecover.WithContext(ctx),
+		structrecover.WithBudget(structrecover.Budget{
+			MaxObjects: 8192,
+			MaxOps:     500000,
+			MaxDepth:   32,
+		}),
 	}
 	if result.Artifact != nil && result.Artifact.Image != nil {
 		image := result.Artifact.Image
@@ -88,7 +96,12 @@ func recoverLiftLayouts(ctx context.Context, result *reify.Result, language stri
 	if err := (structrecover.HeuristicNamer{}).Name(ctx, recovered.Structs); err != nil {
 		return nil, err
 	}
-	return &recoveredLayouts{Structs: recovered.Structs, Stack: recovered.Stack}, nil
+	return &recoveredLayouts{
+		Structs:     recovered.Structs,
+		Stack:       recovered.Stack,
+		Partial:     recovered.Partial,
+		Diagnostics: recovered.Diagnostics,
+	}, nil
 }
 
 // renderLayouts returns the recovered C declarations. An empty result means

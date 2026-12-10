@@ -781,6 +781,10 @@ func (e *commandEnv) lift(c *cli.Context) error {
 		report.Structs = layouts.Structs
 		report.Stack = layouts.Stack
 		report.StructCSource = renderLayouts(layouts)
+		report.Partial = report.Partial || layouts.Partial
+		for _, diagnostic := range layouts.Diagnostics {
+			report.Diagnostics = append(report.Diagnostics, core.Diagnostic{Code: diagnostic.Code, Message: diagnostic.Message})
+		}
 	}
 	if c.Bool("json") {
 		return writeJSON(e.stdout, report)

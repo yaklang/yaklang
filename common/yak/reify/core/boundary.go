@@ -70,6 +70,9 @@ type BoundaryStats struct {
 	Call          int `json:"call_target"`
 	Scan          int `json:"scan"`
 	Duplicates    int `json:"duplicates"`
+	// Truncated counts recovered boundaries a scan budget dropped. A non-zero
+	// value means the decoded program is a prefix of the image, not all of it.
+	Truncated int `json:"truncated,omitempty"`
 }
 
 // BoundaryHints carries format facts that help an architecture parser find
@@ -77,6 +80,12 @@ type BoundaryStats struct {
 type BoundaryHints struct {
 	// ExecSections lists file-backed executable ranges in image addresses.
 	ExecSections []Region
+
+	// Budgeted asks the discoverer to skip the direct-call walk that refines
+	// every sized function. A bounded whole-image scan does not need a complete
+	// call-target set, and the walk dominates discovery on an image with tens
+	// of thousands of symbols.
+	Budgeted bool
 
 	// OpdDescriptors maps a PowerPC ELFv1 function descriptor to the code address
 	// it holds. A call reaches the descriptor, and the symbol names the code.
