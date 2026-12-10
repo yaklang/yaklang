@@ -897,6 +897,7 @@ func (l *lifter) branch(ins instruction) {
 }
 
 func (l *lifter) call(ins instruction) {
+	var operand core.Operand
 	if target, ok := directTarget(ins); ok {
 		if target == ins.address+uint64(ins.size) && l.pcThunks[ins.address] {
 			// A call to the next instruction is how position-independent code
@@ -906,37 +907,23 @@ func (l *lifter) call(ins instruction) {
 			l.hasPushedPC = true
 			return
 		}
-		instruction := core.Instruction{
-			Kind:     core.OpCall,
-			Operands: []core.Operand{l.pointerOperand(target)},
-			Effects:  core.EffectCall | core.EffectMayTrap | core.EffectUnknown,
-			Variadic: l.variadic,
-			Address:  ins.address,
+		operand = l.pointerOperand(target)
+	} else {
+		args := args(ins)
+		if len(args) != 1 {
+			l.unsupported(ins)
+			return
 		}
-		l.variadic = false
-		l.instructions = append(l.instructions, instruction)
-		return
+		value, ok := l.readSource(ins, args[0], l.profile.Bits)
+		if !ok {
+			l.unsupported(ins)
+			return
+		}
+		operand = l.value(l.pointerFrom(ins.address, value))
 	}
-	args := args(ins)
-	if len(args) != 1 {
-		l.unsupported(ins)
-		return
-	}
-	value, ok := l.readSource(ins, args[0], l.profile.Bits)
-	if !ok {
-		l.unsupported(ins)
-		return
-	}
-	value = l.pointerFrom(ins.address, value)
-	instruction := core.Instruction{
-		Kind:     core.OpCall,
-		Operands: []core.Operand{l.value(value)},
-		Effects:  core.EffectCall | core.EffectMayTrap | core.EffectUnknown,
-		Variadic: l.variadic,
-		Address:  ins.address,
-	}
+	l.emit(core.OpCall, []core.Operand{operand}, nil, nil, core.EffectCall|core.EffectMayTrap|core.EffectUnknown, ins.address)
+	l.instructions[len(l.instructions)-1].Variadic = l.variadic
 	l.variadic = false
-	l.instructions = append(l.instructions, instruction)
 }
 
 func (l *lifter) setCondition(ins instruction) {

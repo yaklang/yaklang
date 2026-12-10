@@ -72,7 +72,7 @@ func TraceAddressInArtifact(ctx context.Context, artifact *core.Artifact, addres
 	}
 	index := -1
 	for i := range boundaries {
-		if address >= boundaries[i].Address && address < boundaries[i].Address+boundaries[i].Size {
+		if address >= boundaries[i].Address && address-boundaries[i].Address < boundaries[i].Size {
 			index = i
 			break
 		}
@@ -87,34 +87,38 @@ func TraceAddressInArtifact(ctx context.Context, artifact *core.Artifact, addres
 	if parsed.IR == nil {
 		return nil, fmt.Errorf("trace: function at 0x%x returned no LowIR", boundaries[index].Address)
 	}
+	boundary := boundaries[index]
+	owner := TraceFunction{Name: boundary.Name, Address: boundary.Address, Size: boundary.Size, Source: string(boundary.Source)}
+	if owner.Name == "" {
+		owner.Name = fmt.Sprintf("sub_0x%x", owner.Address)
+	}
+	result := func(loc core.InstructionLocation, text string) *TraceResult {
+		return &TraceResult{Address: loc.Address, Size: loc.Size, FileOffset: loc.FileOffset, Bytes: loc.Bytes,
+			Text: text, Section: section, Function: &owner, Instructions: []core.InstructionLocation{loc}}
+	}
 	for _, function := range parsed.IR.Functions {
 		for _, block := range function.Blocks {
 			for _, instruction := range block.Instructions {
-				if instruction.Size == 0 {
+				if address < instruction.Address || address-instruction.Address >= uint64(instruction.Size) || len(instruction.Bytes) != int(instruction.Size) {
 					continue
 				}
-				if address < instruction.Address || address >= instruction.Address+uint64(instruction.Size) {
-					continue
-				}
-				location := core.LocationOf(instruction)
-				result := &TraceResult{
-					Address:      location.Address,
-					Size:         location.Size,
-					FileOffset:   location.FileOffset,
-					Bytes:        location.Bytes,
-					Text:         disassembleInstructionText(ctx, artifact, location),
-					Section:      section,
-					Function:     &TraceFunction{Name: function.Name, Address: function.Address, Size: function.Size, Source: string(function.Boundary)},
-					Instructions: []core.InstructionLocation{location},
-				}
-				if result.Function.Address == 0 {
-					result.Function.Address = boundaries[index].Address
-					result.Function.Size = boundaries[index].Size
-				}
-				if result.Function.Name == "" {
-					result.Function.Name = boundaries[index].Name
-				}
-				return result, nil
+				loc := core.LocationOf(instruction)
+				return result(loc, disassembleInstructionText(ctx, artifact, loc)), nil
+			}
+		}
+	}
+	// A lifter may fold an instruction into its neighbour (e.g. x86 call/pop).
+	// The machine instruction still exists. Decode from the same boundary as
+	// disasm; never decode from a caller-supplied operand byte or invent an IR ID.
+	if _, ok := artifact.Parser.(core.Disassembler); ok {
+		dis, err := asm2lowir.DisassembleBatch(ctx, artifact, boundaries, index, index+1, asm2lowir.WithAll())
+		if err != nil {
+			return nil, err
+		}
+		for _, line := range dis.Lines {
+			if address >= line.Address && address-line.Address < uint64(line.Size) && len(line.Bytes) == int(line.Size) {
+				loc := core.InstructionLocation{Address: line.Address, Size: line.Size, FileOffset: line.FileOffset, Bytes: line.Bytes}
+				return result(loc, line.Text), nil
 			}
 		}
 	}
