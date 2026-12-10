@@ -32,13 +32,18 @@ func r11Text(t *testing.T, address uint64, code []byte) *core.Artifact {
 	}
 }
 
-func r11Binary(t *testing.T, env string) *core.Artifact {
+func r11Path(t *testing.T, env string) string {
 	t.Helper()
 	path := os.Getenv(env)
 	if path == "" {
 		t.Skipf("set %s to the r11 binary", env)
 	}
-	a, _, err := reify.Inspect(context.Background(), path)
+	return path
+}
+
+func r11Binary(t *testing.T, env string) *core.Artifact {
+	t.Helper()
+	a, _, err := reify.Inspect(context.Background(), r11Path(t, env))
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, a.Close()) })
 	return a
