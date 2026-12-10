@@ -237,6 +237,7 @@ var moduleGroupDeps = []struct {
 	{"redis", []string{"ssafront"}},
 	{"regen", []string{"ssafront"}},
 	{"risk", []string{"ssafront"}},
+	{"secvec", []string{"ssafront"}},
 	{"smb", []string{"ssafront"}},
 	{"spacengine", []string{"ssafront"}},
 	{"ssh", []string{"ssafront"}},

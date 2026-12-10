@@ -261,6 +261,9 @@ func initYaklangLib() {
 	yaklang.Import("poc", yaklib.PoCExports)
 	yaklang.Import("csrf", yaklib.CSRFExports)
 	yaklang.Import("risk", yaklib.RiskExports)
+
+	// secvec: 载荷 / 长文档 / HTTP 流量安全分析与自动打标
+	yaklang.Import("secvec", yaklib.SecvecExports)
 	yaklang.Import("report", yakit.ReportExports)
 	yaklang.Import("dnslog", yaklib.DNSLogExports)
 
