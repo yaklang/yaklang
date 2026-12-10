@@ -8,6 +8,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+	"github.com/yaklang/gorm"
+	"github.com/yaklang/yaklang/common/consts"
 	"github.com/yaklang/yaklang/common/yakgrpc/yakit"
 	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
 )
@@ -16,7 +18,9 @@ func newWebFuzzerToolTestServer(t *testing.T) (*MCPServer, context.Context) {
 	t.Helper()
 	yakit.GuardConfigurationForTest(t)
 	yakit.CallPostInitDatabase()
-	srv, err := NewMCPServer(WithEnableAllToolSets())
+	srv, err := NewMCPServer(WithEnableAllToolSets(), WithDatabaseProvider(nil, func() *gorm.DB {
+		return consts.GetGormProjectDatabase()
+	}))
 	require.NoError(t, err)
 	require.NoError(t, srv.BindLocalGRPCClient())
 	ctx := context.Background()
