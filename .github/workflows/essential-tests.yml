@@ -704,12 +704,16 @@ jobs:
                 {"package": "./common/ai/aid/aitool/buildinaitools/yakscripttools/test", "timeout": "40s", "run": "^TestSimpleCrawler_"}
               ]
     steps:
-      - uses: ./.github/actions/run-essential-suite
+      - name: Checkout
+        uses: actions/checkout@v4
         with:
-          name: ${{ matrix.name }}
           repository: ${{ needs.prepare-yak.outputs.fork_repo || github.repository }}
           ref: ${{ needs.prepare-yak.outputs.target_ref || github.sha }}
           token: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: ./.github/actions/run-essential-suite
+        with:
+          name: ${{ matrix.name }}
           package_workers: ${{ matrix.package_workers || '1' }}
           test_configs: ${{ matrix.test_configs }}
 
@@ -789,12 +793,16 @@ jobs:
                 {"package": "./ci_antiviral_check/...", "timeout": "30s"}
               ]
     steps:
-      - uses: ./.github/actions/run-essential-suite
+      - name: Checkout
+        uses: actions/checkout@v4
         with:
-          name: ${{ matrix.name }}
           repository: ${{ needs.prepare-yak.outputs.fork_repo || github.repository }}
           ref: ${{ needs.prepare-yak.outputs.target_ref || github.sha }}
           token: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: ./.github/actions/run-essential-suite
+        with:
+          name: ${{ matrix.name }}
           cache_tag: ${{ matrix.cache_tag || '' }}
           needs_grpc: ${{ matrix.needs_grpc || '' }}
           package_workers: ${{ matrix.package_workers || '1' }}
@@ -864,12 +872,16 @@ jobs:
                 {"package": "./common/yak/ssaapi/sfreport/...", "timeout": "1m"}
               ]
     steps:
-      - uses: ./.github/actions/run-essential-suite
+      - name: Checkout
+        uses: actions/checkout@v4
         with:
-          name: ${{ matrix.name }}
           repository: ${{ needs.prepare-yak.outputs.fork_repo || github.repository }}
           ref: ${{ needs.prepare-yak.outputs.target_ref || github.sha }}
           token: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: ./.github/actions/run-essential-suite
+        with:
+          name: ${{ matrix.name }}
           cache_tag: ${{ matrix.cache_tag || '' }}
           sync_rule: ${{ matrix.sync_rule || '0' }}
           package_workers: ${{ matrix.package_workers || '1' }}
@@ -940,12 +952,16 @@ jobs:
                 {"package": "./common/yakgrpc/airaghttp/...", "timeout": "2m", "parallel": 1}
               ]
     steps:
-      - uses: ./.github/actions/run-essential-suite
+      - name: Checkout
+        uses: actions/checkout@v4
         with:
-          name: ${{ matrix.name }}
           repository: ${{ needs.prepare-yak.outputs.fork_repo || github.repository }}
           ref: ${{ needs.prepare-yak.outputs.target_ref || github.sha }}
           token: ${{ secrets.GITHUB_TOKEN }}
+
+      - uses: ./.github/actions/run-essential-suite
+        with:
+          name: ${{ matrix.name }}
           package_workers: ${{ matrix.package_workers || '1' }}
           test_configs: ${{ matrix.test_configs }}
 
