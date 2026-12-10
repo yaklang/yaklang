@@ -3,6 +3,8 @@ package dotnet
 import (
 	"bytes"
 	"testing"
+
+	"github.com/yaklang/yaklang/common/gadget"
 )
 
 func TestReadGadget(t *testing.T) {
@@ -19,15 +21,19 @@ func TestReadGadget(t *testing.T) {
 	}
 }
 
-func TestTextFormattingRunPropertiesBinaryFormatter(t *testing.T) {
-	got, err := TextFormattingRunPropertiesBinaryFormatter("cmd.exe /c whoami")
+func TestPlanTextFormattingTemplateEmbedsCommand(t *testing.T) {
+	payload, err := NewProvider().Generate("CreateTextFormattingRunProperties", &gadget.Request{
+		Program:    "cmd.exe",
+		ProgramArg: "/c whoami",
+		Formatter:  BinaryFormatter,
+	})
 	if err != nil {
-		t.Fatalf("TextFormattingRunPropertiesBinaryFormatter: %v", err)
+		t.Fatalf("Generate TextFormattingRunProperties: %v", err)
 	}
-	if !bytes.Contains([]byte(got), []byte("cmd.exe /c whoami")) {
+	if !bytes.Contains(payload, []byte("cmd.exe")) || !bytes.Contains(payload, []byte("/c whoami")) {
 		t.Fatal("command was not embedded in the payload")
 	}
-	if !bytes.Contains([]byte(got), []byte("mspaint.exe")) && !bytes.Contains([]byte(got), []byte("ObjectDataProvider")) {
+	if !bytes.Contains(payload, []byte("ObjectDataProvider")) {
 		t.Fatal("payload does not look like a TextFormattingRunProperties gadget")
 	}
 }

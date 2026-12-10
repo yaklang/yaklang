@@ -270,8 +270,8 @@ func (memberTypeInfo MemberTypeInfo) ToBin() (string, error) {
 }
 
 // returns all but the last item in the class name
-// obj.Name = "Microsoft.VisualStudio.Text.Formatting.TextFormattingRunProperties"
-// obj.GetLeadingClassName(className) == "Microsoft.VisualStudio.Text.Formatting".
+// obj.Name = "Vendor.Product.Namespace.TypeName"
+// obj.GetLeadingClassName(className) == "Vendor.Product.Namespace".
 func (classInfo ClassInfo) GetLeadingClassName() string {
 	split := strings.Split(classInfo.Name, ".")
 	sLen := len(split)
@@ -283,8 +283,8 @@ func (classInfo ClassInfo) GetLeadingClassName() string {
 }
 
 // returns only the last item in the class name
-// obj.Name = "Microsoft.VisualStudio.Text.Formatting.TextFormattingRunProperties"
-// obj.GetLeadingClassName(className) == "TextFormattingRunProperties".
+// obj.Name = "Vendor.Product.Namespace.TypeName"
+// obj.GetBaseClassName() == "TypeName".
 func (classInfo ClassInfo) GetBaseClassName() string {
 	split := strings.Split(classInfo.Name, ".")
 	sLen := len(split)

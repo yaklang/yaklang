@@ -27,7 +27,7 @@
       "BinaryFormatter",
       "LOSFormatter"
     ],
-    "generator": 0
+    "plan": "dn-nrbf-51c2"
   },
   {
     "Name": "TextFormattingRunProperties",
@@ -58,7 +58,7 @@
       "LOSFormatter",
       "SOAPFormatter"
     ],
-    "generator": 1
+    "plan": "dn-nrbf-7a10"
   },
   {
     "Name": "WindowsIdentity",
@@ -88,7 +88,7 @@
       "LOSFormatter",
       "SOAPFormatter"
     ],
-    "generator": 2
+    "plan": "dn-nrbf-2b74"
   },
   {
     "Name": "ClaimsPrincipal",
@@ -118,7 +118,7 @@
       "LOSFormatter",
       "SOAPFormatter"
     ],
-    "generator": 3
+    "plan": "dn-nrbf-9e31"
   },
   {
     "Name": "ObjectDataProvider",
@@ -147,7 +147,7 @@
     "Formatters": [
       "JSONFormatter"
     ],
-    "generator": 4
+    "plan": "dn-json-4c08"
   },
   {
     "Name": "DataSet",
@@ -178,7 +178,7 @@
       "SOAPFormatter",
       "SOAPFormatterWithExceptions"
     ],
-    "generator": 5
+    "plan": "dn-nrbf-1d96"
   },
   {
     "Name": "DataSetTypeSpoof",
@@ -207,7 +207,7 @@
       "BinaryFormatter",
       "LOSFormatter"
     ],
-    "generator": 6
+    "plan": "dn-nrbf-6f25"
   },
   {
     "Name": "DataSetXMLDiffGram",
@@ -229,7 +229,7 @@
     "Formatters": [
       "BinaryFormatter"
     ],
-    "generator": 7
+    "plan": "dn-nrbf-8b47"
   },
   {
     "Name": "ObjectRef",
@@ -250,7 +250,7 @@
     "Formatters": [
       "BinaryFormatter"
     ],
-    "generator": 8
+    "plan": "dn-nrbf-0a53"
   },
   {
     "Name": "VeeamCryptoKeyInfo",
@@ -271,7 +271,7 @@
     "Formatters": [
       "BinaryFormatter"
     ],
-    "generator": 9
+    "plan": "dn-nrbf-c714"
   },
   {
     "Name": "DLLReflection",
@@ -294,7 +294,7 @@
       "BinaryFormatter",
       "LOSFormatter"
     ],
-    "generator": 10
+    "plan": "dn-nrbf-3e88"
   },
   {
     "Name": "AxHostStateDLL",
@@ -317,6 +317,6 @@
       "BinaryFormatter",
       "LOSFormatter"
     ],
-    "generator": 11
+    "plan": "dn-nrbf-b620"
   }
 ]

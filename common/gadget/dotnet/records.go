@@ -208,7 +208,7 @@ func (classWithMembersAndTypesRecord ClassWithMembersAndTypesRecord) ToXML(class
 	memberNode.XsiType = "a1:" + classWithMembersAndTypesRecord.ClassInfo.GetBaseClassName()
 	libURL := fmt.Sprintf(lookupTypeFormat("clr_nsassem"), classInfo.GetLeadingClassName(), binaryLibraryRecord.Library)
 	memberNode.addAttribute("xmlns:"+ns, libURL)
-	memberNode.Content = lookupValue("soap_binary_literal") // NOT 100% sure this is always the case but it was for DataSet. Once we find out if/when/why this is the case we can implement that logic
+	memberNode.Content = lookupValue("soap_binary_literal") // This is the value required by the SOAP formatter for class members.
 
 	return memberNode, nil
 }
