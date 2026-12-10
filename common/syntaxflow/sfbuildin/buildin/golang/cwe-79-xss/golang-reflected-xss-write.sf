@@ -100,6 +100,9 @@ REFERENCE
 http.ResponseWriter as $write;
 
 template.HTMLEscapeString() as $safe
+// encoding/json 默认转义 <,>,&；JSON 响应序列化结果不构成 HTML/JS 注入。
+json.Marshal() as $safe
+json.MarshalIndent() as $safe
 
 fmt.Sprintf() as $unsafe
 $write.Write()?{*<cfgDominates(target: "$unsafe")>?{have: "true"}} as $func
@@ -431,6 +434,21 @@ func buildLoginHandles(
 		writer.WriteHeader(405)
 		writer.Write([]byte("method not allowed"))
 	}
+}
+SAFE
+	'safefile://json.go': <<<SAFE
+package vulinbox
+
+import (
+	"encoding/json"
+	"net/http"
+)
+
+func jsonHandler(w http.ResponseWriter, r *http.Request) {
+	name := r.URL.Query().Get("name")
+	w.Header().Set("Content-Type", "application/json")
+	data, _ := json.Marshal(map[string]string{"name": name})
+	w.Write(data)
 }
 SAFE
 )
