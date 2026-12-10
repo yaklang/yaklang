@@ -35,7 +35,7 @@ type WebFuzzerParamItem struct {
 // WebFuzzerPageParams mirrors pageParams in WebFuzzerConfig.Config JSON.
 // Schema source: yakit getFuzzerProcessedCacheData() + per-tab fields restored via fetchFuzzerList().
 //
-// MCP create_web_fuzzer_tab maps request, isHttps, actualAddr->actualHost,
+// MCP create_web_fuzzer_tabs maps request, isHttps, actualAddr->actualHost,
 // proxy, concurrent, hotPatchCode, minDelaySeconds, and maxDelaySeconds.
 type WebFuzzerPageParams struct {
 	ActualHost      string               `json:"actualHost,omitempty"`
@@ -144,6 +144,94 @@ func DeleteWebFuzzerConfig(db *gorm.DB, pageIds []string, deleteAll bool) (int64
 		return 0, utils.Errorf("delete web fuzzer failed: %s", db.Error)
 	}
 	return db.RowsAffected, nil
+}
+
+// NormalizeWebFuzzerLiveCache removes duplicate page/group nodes from the
+// frontend live cache. Cache entries are keyed by their JSON "id"; when the
+// same id appears more than once, keep the first payload and position, except
+// that real group metadata replaces an orphan-recovery placeholder. This is
+// also the frontend's duplicate-node policy. Repair retains the original JSON.
+func NormalizeWebFuzzerLiveCache(raw string) (string, bool, error) {
+	if strings.TrimSpace(raw) == "" {
+		return raw, false, nil
+	}
+	if strings.TrimSpace(raw) == "null" {
+		return "[]", true, nil
+	}
+
+	var items []json.RawMessage
+	if err := json.Unmarshal([]byte(raw), &items); err != nil {
+		return raw, false, utils.Wrap(err, "unmarshal web fuzzer live cache failed")
+	}
+
+	indexByID := make(map[string]int, len(items))
+	normalized := make([]json.RawMessage, 0, len(items))
+	changed := false
+	for index, item := range items {
+		var identity struct {
+			ID string `json:"id"`
+		}
+		if err := json.Unmarshal(item, &identity); err != nil {
+			return raw, false, utils.Wrapf(err, "unmarshal web fuzzer live cache item %d failed", index)
+		}
+		id := strings.TrimSpace(identity.ID)
+		if id == "" {
+			return raw, false, utils.Errorf("web fuzzer live cache item %d has no id", index)
+		}
+		if existing, ok := indexByID[id]; ok {
+			if syntheticWebFuzzerGroup(normalized[existing]) && !syntheticWebFuzzerGroup(item) {
+				normalized[existing] = item
+			}
+			changed = true
+			continue
+		}
+		indexByID[id] = len(normalized)
+		normalized = append(normalized, item)
+	}
+	if !changed {
+		return raw, false, nil
+	}
+
+	encoded, err := json.Marshal(normalized)
+	if err != nil {
+		return raw, false, utils.Wrap(err, "marshal normalized web fuzzer live cache failed")
+	}
+	return string(encoded), true, nil
+}
+
+var syntheticWebFuzzerGroupName = regexp.MustCompile(`^未命名\[恢复\d+\]$`)
+
+func syntheticWebFuzzerGroup(raw json.RawMessage) bool {
+	var node struct{ ID, Verbose string }
+	return json.Unmarshal(raw, &node) == nil && WebFuzzerConfigTypeForID(node.ID) == WebFuzzerConfigTypePageGroup && syntheticWebFuzzerGroupName.MatchString(node.Verbose)
+}
+
+// RepairWebFuzzerLiveCache normalizes an existing live cache in the given
+// project database. It is called when switching projects so legacy duplicated
+// entries are repaired before the frontend reads the cache.
+func RepairWebFuzzerLiveCache(db *gorm.DB) error {
+	if db == nil {
+		return nil
+	}
+	raw := GetProjectKey(db, WebFuzzerCacheProjectKey)
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	normalized, changed, err := NormalizeWebFuzzerLiveCache(raw)
+	if err != nil {
+		return utils.Wrap(err, "normalize web fuzzer live cache failed")
+	}
+	withoutEmpty, _, err := removeEmptyWebFuzzerGroups(normalized)
+	if err != nil {
+		return err
+	}
+	if !changed && withoutEmpty == normalized {
+		return nil
+	}
+	if err := SaveWebFuzzerLiveCache(db, raw); err != nil {
+		return utils.Wrap(err, "persist normalized web fuzzer live cache failed")
+	}
+	return nil
 }
 
 // BuildWebFuzzerConfig builds ypb.FuzzerConfig aligned with SaveFuzzerConfig / QueryFuzzerConfig.

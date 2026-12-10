@@ -1,0 +1,139 @@
+package mcp
+
+import (
+	"encoding/json"
+	"io"
+	"net/http"
+	"strings"
+	"testing"
+
+	"github.com/santhosh-tekuri/jsonschema/v6"
+	"github.com/stretchr/testify/require"
+	mcpserver "github.com/yaklang/yaklang/common/mcp/mcp-go/server"
+	"github.com/yaklang/yaklang/common/schema"
+)
+
+// Inspect the actual tools/list response: external clients never see Go comments
+// or the separate UI i18n descriptions. Examples must pass the advertised schema.
+func TestWebFuzzerDocumentationOnMCPWire(t *testing.T) {
+	srv, err := NewMCPServer(WithEnableAllToolSets())
+	require.NoError(t, err)
+	testServer := mcpserver.NewTestServer(srv.server)
+	defer testServer.Close()
+	sse, endpoint := openMcpSSESession(t, testServer.URL)
+	defer sse.Body.Close()
+	initialized := postMcpJSONRequest(t, endpoint, map[string]any{
+		"jsonrpc": "2.0", "id": 1, "method": "initialize",
+		"params": map[string]any{"protocolVersion": "2024-11-05", "clientInfo": map[string]any{"name": "web-fuzzer-docs", "version": "1"}},
+	})
+	require.Equal(t, http.StatusAccepted, initialized.StatusCode)
+	initialized.Body.Close()
+	listed := postMcpJSONRequest(t, endpoint, map[string]any{"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": map[string]any{}})
+	defer listed.Body.Close()
+	require.Equal(t, http.StatusAccepted, listed.StatusCode)
+	raw, err := io.ReadAll(listed.Body)
+	require.NoError(t, err)
+	var response struct {
+		Result struct {
+			Tools []struct {
+				Name, Description string
+				InputSchema       map[string]any
+			}
+		}
+		Error any
+	}
+	require.NoError(t, json.Unmarshal(raw, &response))
+	require.Nil(t, response.Error)
+	seen := map[string]bool{}
+	for _, tool := range response.Result.Tools {
+		examples, relevant := webFuzzerToolExamples[tool.Name]
+		if !relevant {
+			continue
+		}
+		seen[tool.Name] = true
+		t.Run(tool.Name, func(t *testing.T) {
+			require.NotEmpty(t, examples)
+			checkWebFuzzerParameterDocs(t, tool.Name, tool.InputSchema)
+			compiler := jsonschema.NewCompiler()
+			require.NoError(t, compiler.AddResource("tool.json", tool.InputSchema))
+			compiled, err := compiler.Compile("tool.json")
+			require.NoError(t, err)
+			for _, example := range examples {
+				var args map[string]any
+				require.NoError(t, json.Unmarshal([]byte(example.Arguments), &args), example.Purpose)
+				require.NoError(t, compiled.Validate(args), example.Purpose)
+				require.Contains(t, tool.Description, example.Arguments, "example must reach the external client")
+			}
+		})
+	}
+	for name := range webFuzzerToolExamples {
+		require.True(t, seen[name], "documented tool missing from tools/list: %s", name)
+	}
+	for name := range globalToolSets["http_fuzzer"].Tools {
+		require.NotEmpty(t, webFuzzerToolExamples[name], "tool has no public example: %s", name)
+	}
+}
+
+func checkWebFuzzerParameterDocs(t *testing.T, path string, definition map[string]any) {
+	t.Helper()
+	if properties, ok := definition["properties"].(map[string]any); ok {
+		for name, raw := range properties {
+			property := raw.(map[string]any)
+			description, _ := property["description"].(string)
+			require.NotEmpty(t, strings.TrimSpace(description), "undocumented argument: %s.%s", path, name)
+			checkWebFuzzerParameterDocs(t, path+"."+name, property)
+		}
+	}
+	if items, ok := definition["items"].(map[string]any); ok {
+		checkWebFuzzerParameterDocs(t, path+"[]", items)
+	}
+}
+
+// Replay the published JSON, substituting only the example task ID. Creation
+// and management never send HTTP. Execution is covered by the duplex task test.
+func TestWebFuzzerDocumentationExamplesRun(t *testing.T) {
+	for name, examples := range webFuzzerToolExamples {
+		if name == "execute_web_fuzzer_tab" || name == "http_fuzzer" {
+			continue
+		}
+		for _, example := range examples {
+			t.Run(name+"/"+example.Purpose, func(t *testing.T) {
+				srv, ctx := newWebFuzzerToolTestServer(t)
+				invokeWebFuzzerTool(t, ctx, srv, "create_web_fuzzer_group", map[string]any{
+					"groupId": "login-group", "groupName": "Login flow", "openFlag": false,
+					"initialTabs": []any{
+						map[string]any{"tabId": "tab-login", "tabName": "01 Login", "request": "GET /login HTTP/1.1\r\nHost: example.test\r\n\r\n", "isHttps": false},
+						map[string]any{"tabId": "tab-profile", "tabName": "02 Profile", "request": "GET /profile HTTP/1.1\r\nHost: example.test\r\n\r\n", "isHttps": false},
+					},
+				})
+				invokeWebFuzzerTool(t, ctx, srv, "create_web_fuzzer_tabs", map[string]any{
+					"openFlag": false,
+					"tabs":     []any{map[string]any{"tabId": "tab-status", "tabName": "Status", "request": "GET /status HTTP/1.1\r\nHost: example.test\r\n\r\n", "isHttps": false}},
+				})
+				var args map[string]any
+				require.NoError(t, json.Unmarshal([]byte(example.Arguments), &args))
+				if name == "query_web_fuzzer_execution_result" {
+					db := srv.getProjectDatabase()
+					require.NotNil(t, db)
+					task := &schema.WebFuzzerTask{Ok: true, Reason: "normal exit"}
+					require.NoError(t, db.Create(task).Error)
+					t.Cleanup(func() { _ = db.Delete(task).Error })
+					args["taskId"] = task.ID
+				}
+				result := invokeWebFuzzerTool(t, ctx, srv, name, args)
+				if name == "create_web_fuzzer_tabs" || name == "create_web_fuzzer_group" {
+					require.NotEmpty(t, result["tabIds"])
+					require.Equal(t, true, result["persisted"])
+					require.Equal(t, "pending", result["uiSync"])
+				} else if name == "get_web_fuzzer_tab" || name == "get_web_fuzzer_group" {
+					require.NotEmpty(t, result["node"])
+				} else if name == "list_web_fuzzer_tabs" || name == "list_web_fuzzer_groups" {
+					require.NotEmpty(t, result["items"])
+					require.Contains(t, result, "total")
+				} else if name == "get_web_fuzzer_workspace" {
+					require.NotEmpty(t, result["nodes"])
+				}
+			})
+		}
+	}
+}

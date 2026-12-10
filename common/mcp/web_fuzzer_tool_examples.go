@@ -1,0 +1,79 @@
+package mcp
+
+import "strings"
+
+type webFuzzerToolExample struct {
+	Purpose   string
+	Arguments string
+}
+
+// These examples are part of tools/list, not merely source-code documentation.
+// Tests validate them against the wire schema and replay non-executing examples.
+var webFuzzerToolExamples = map[string][]webFuzzerToolExample{
+	"http_fuzzer": {
+		{"Send directly without creating a UI tab", `{"request":"GET /status HTTP/1.1\r\nHost: example.test\r\n\r\n","isHttps":false,"fuzzTagMode":"close","concurrent":1}`},
+	},
+	"get_web_fuzzer_tab": {
+		{"Read the full request and settings", `{"tabId":"tab-login","includeRequest":true}`},
+	},
+	"get_web_fuzzer_group": {
+		{"Read group metadata and count", `{"groupId":"login-group"}`},
+	},
+	"list_web_fuzzer_tabs": {
+		{"First page of a group's complete requests", `{"scope":"group","groupId":"login-group","includeRequest":true,"limit":50}`},
+		{"Find ungrouped tabs by name", `{"scope":"ungrouped","nameContains":"status","limit":20}`},
+		{"Read specific tabs across groups", `{"tabIds":["tab-login","tab-profile"],"includeRequest":true}`},
+	},
+	"list_web_fuzzer_groups": {
+		{"Find groups while inspecting global color usage", `{"nameContains":"Login","limit":50}`},
+	},
+	"get_web_fuzzer_workspace": {
+		{"Inspect the tree including group members", `{"depth":2}`},
+	},
+	"create_web_fuzzer_tabs": {
+		{"Create one standalone tab without executing it", `{"tabs":[{"tabName":"01 Status","request":"GET /status HTTP/1.1\r\nHost: example.test\r\n\r\n","isHttps":false}],"openFlag":true}`},
+		{"Append a new step to an existing group", `{"targetGroupId":"login-group","tabs":[{"tabName":"03 Confirm","request":"GET /confirm HTTP/1.1\r\nHost: example.test\r\n\r\n","isHttps":false,"proxy":"http://127.0.0.1:8080","concurrent":2,"minDelaySeconds":0.25,"maxDelaySeconds":0.75}],"openFlag":false}`},
+	},
+	"create_web_fuzzer_group": {
+		{"Create a named, colored flow with new requests", `{"groupName":"Login flow","color":"#3A7AFE","expand":true,"initialTabs":[{"tabName":"01 Login page","request":"GET /login HTTP/1.1\r\nHost: example.test\r\n\r\n","isHttps":false},{"tabName":"02 Profile","request":"GET /profile HTTP/1.1\r\nHost: example.test\r\n\r\n","isHttps":false}],"openFlag":true}`},
+		{"Move existing tabs into a new group", `{"groupName":"Review flow","tabIds":["tab-login","tab-profile"],"color":"green","openFlag":false}`},
+	},
+	"update_web_fuzzer_tab": {
+		{"Rename and clear a per-tab proxy without changing the request", `{"tabId":"tab-login","tabName":"01 Login baseline","proxy":"","openFlag":false}`},
+		{"Disable saved random delay", `{"tabId":"tab-login","minDelaySeconds":0,"maxDelaySeconds":0}`},
+	},
+	"update_web_fuzzer_group": {
+		{"Rename, recolor and collapse a group", `{"groupId":"login-group","groupName":"Login retest","color":"#16A085","expand":false}`},
+	},
+	"set_web_fuzzer_group_tabs": {
+		{"Set the complete member order", `{"groupId":"login-group","tabIds":["tab-profile","tab-login"],"openFlag":false}`},
+		{"Replace membership; omitted former members move to root", `{"groupId":"login-group","tabIds":["tab-login","tab-status"]}`},
+	},
+	"move_web_fuzzer_tabs": {
+		{"Append an existing tab to a group", `{"tabIds":["tab-status"],"targetGroupId":"login-group"}`},
+		{"Ungroup an existing tab without closing it", `{"tabIds":["tab-profile"],"targetGroupId":"0","openFlag":false}`},
+	},
+	"close_web_fuzzer_tabs": {
+		{"Close specified tabs and remove their group if it becomes empty", `{"tabIds":["tab-login","tab-profile"]}`},
+	},
+	"delete_web_fuzzer_group": {
+		{"Remove only the container and keep the tabs", `{"groupId":"login-group","tabDisposition":"ungroup"}`},
+		{"Remove the container and close its tabs", `{"groupId":"login-group","tabDisposition":"close"}`},
+	},
+	"execute_web_fuzzer_tab": {
+		{"Execute using saved tab settings", `{"tabId":"tab-login","timeoutSeconds":60}`},
+		{"Execute once with delay disabled; saved settings are unchanged", `{"tabId":"tab-login","minDelaySeconds":0,"maxDelaySeconds":0,"timeoutSeconds":60}`},
+	},
+	"query_web_fuzzer_execution_result": {
+		{"Read summaries using the returned taskId", `{"taskId":42,"limit":10}`},
+	},
+}
+
+func webFuzzerExampleDescription(name string) string {
+	var description strings.Builder
+	description.WriteString("\nExamples below are JSON arguments. Replace sample existing IDs/taskId with values returned by queries or creation/execution; example.test is a placeholder target.\n")
+	for _, example := range webFuzzerToolExamples[name] {
+		description.WriteString(example.Purpose + ":\n" + example.Arguments + "\n")
+	}
+	return description.String()
+}
