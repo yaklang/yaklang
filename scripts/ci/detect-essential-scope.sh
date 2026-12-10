@@ -10,9 +10,9 @@
 #   ipc, resources, ssa, ai, network, core, yakgrpc, coreplugin, startup, slim
 set -euo pipefail
 
-ALL_UNITS="ipc resources ssa ai network core yakgrpc coreplugin startup slim"
-MAINLINE_GO_UNITS="ssa ai network core yakgrpc coreplugin startup slim"
-YAK_BINARY_UNITS="ssa ai network core yakgrpc coreplugin startup slim"
+ALL_UNITS="ipc resources ssa ai network core yakgrpc coreplugin startup slim anchors"
+MAINLINE_GO_UNITS="ssa ai network core yakgrpc coreplugin startup slim anchors"
+YAK_BINARY_UNITS="ssa ai network core yakgrpc coreplugin startup slim anchors"
 
 RUN_ipc=0
 RUN_resources=0
@@ -24,6 +24,7 @@ RUN_yakgrpc=0
 RUN_coreplugin=0
 RUN_startup=0
 RUN_slim=0
+RUN_anchors=0
 
 REASONS=""
 REASON_COUNT=0
@@ -53,6 +54,7 @@ mark_unit() {
     coreplugin) RUN_coreplugin=1 ;;
     startup) RUN_startup=1 ;;
     slim) RUN_slim=1 ;;
+    anchors) RUN_anchors=1 ;;
     *)
       echo "ERROR: unknown unit '$1'; valid units are: all, auto, none, $(echo "$ALL_UNITS" | tr ' ' ',')" >&2
       exit 1
@@ -153,6 +155,18 @@ classify_file() {
     scripts/ci/test-yak-startup.sh)
       mark_units startup
       add_reason "yak startup smoke script"
+      return 0
+      ;;
+    scripts/ci/test-reflect-prune.sh|\
+    tools/reflect-prune-link|tools/reflect-prune-link/*|\
+    tools/tiered-inlining|tools/tiered-inlining/*)
+      mark_units anchors startup slim
+      add_reason "reflect-prune / tiered-inlining build anchors"
+      return 0
+      ;;
+    tools|tools/*|.github/scripts|.github/scripts/*)
+      mark_units $ALL_UNITS
+      add_reason "build tooling or .github/scripts"
       return 0
       ;;
     scripts/ci/configs/ssa.json)
@@ -490,17 +504,17 @@ classify_file() {
       return 0
       ;;
     common/yak/cmd/yakcmds/ai_focus*)
-      mark_units core ai startup slim
+      mark_units core ai startup slim anchors
       add_reason "yakcmds ai_focus (registers reactloops bundle)"
       return 0
       ;;
     common/yak/cmd/yakcmds/ssacli*)
-      mark_units core ssa startup slim
+      mark_units core ssa startup slim anchors
       add_reason "yakcmds ssacli (exercises SSA/SyntaxFlow CLI)"
       return 0
       ;;
     common/yak/cmd|common/yak/cmd/*)
-      mark_units core startup slim
+      mark_units core startup slim anchors
       add_reason "yak CLI commands & startup"
       return 0
       ;;
@@ -511,7 +525,6 @@ classify_file() {
     common/netstackvm|common/netstackvm/*|\
     common/netstack_exports|common/netstack_exports/*|\
     common/chaosmaker|common/chaosmaker/*|\
-    common/minirehs|common/minirehs/*|\
     common/cve|common/cve/*|\
     common/sca|common/sca/*|\
     common/cybertunnel|common/cybertunnel/*|\

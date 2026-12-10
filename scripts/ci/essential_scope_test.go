@@ -23,6 +23,7 @@ var allEssentialUnits = []string{
 	"coreplugin",
 	"startup",
 	"slim",
+	"anchors",
 }
 
 var mainlineGoUnits = []string{
@@ -34,6 +35,7 @@ var mainlineGoUnits = []string{
 	"coreplugin",
 	"startup",
 	"slim",
+	"anchors",
 }
 
 func runScopeScript(t *testing.T, args ...string) (map[string]string, string, error) {
@@ -194,6 +196,24 @@ func TestEssentialScopeRouting(t *testing.T) {
 			args:      []string{"--file", "scripts/generate-compressed-assets.sh"},
 			wantUnits: []string{"resources"},
 			wantYak:   "false",
+		},
+		{
+			name:      "reflect-prune and tiered-inlining tools trigger anchors unit",
+			args:      []string{"--file", "tools/reflect-prune-link/main.go", "--file", "tools/tiered-inlining/main.go"},
+			wantUnits: []string{"anchors", "startup", "slim"},
+			wantYak:   "true",
+		},
+		{
+			name:      "test-reflect-prune.sh triggers anchors unit",
+			args:      []string{"--file", "scripts/ci/test-reflect-prune.sh"},
+			wantUnits: []string{"anchors", "startup", "slim"},
+			wantYak:   "true",
+		},
+		{
+			name:      "yak CLI commands also trigger anchors unit",
+			args:      []string{"--file", "common/yak/cmd/yak.go"},
+			wantUnits: []string{"core", "startup", "slim", "anchors"},
+			wantYak:   "true",
 		},
 		{
 			name:      "bin-parser covers mainline importers",
