@@ -422,6 +422,14 @@ type Program struct {
 	// prehandler goroutines while lazy builds run the callbacks.
 	fixImportMu       sync.RWMutex
 	fixImportCallback []func()
+	// lazyDrainMu serializes drainProgramLazy. Compile units share upstream
+	// library Programs, so several goroutines can drain the same Program at
+	// once; the drain both mutates lazy builders and runs import repairs.
+	lazyDrainMu sync.Mutex
+	// importRepairMu serializes import repairs across the Application.
+	// fakeImportValue caches the placeholder on the imported library, so
+	// importers in different Programs can share one value and its users.
+	importRepairMu sync.Mutex
 
 	// Project Config
 	ProjectConfig map[string]*ProjectConfig

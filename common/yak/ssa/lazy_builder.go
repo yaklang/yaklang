@@ -135,10 +135,7 @@ func (p *Program) drainLazyBuilders() {
 }
 
 func (p *Program) LazyBuild() {
-	p.drainLazyBuilders()
-	for _, f := range p.snapshotFixImportCallbacks() {
-		f()
-	}
+	drainProgramLazy(p)
 	function := p.GetFunction(string(MainFunctionName), "")
 	if function != nil {
 		function.Finish()
@@ -254,8 +251,29 @@ func drainProgramLazy(p *Program) {
 	if p == nil {
 		return
 	}
+	// Compile units share upstream library Programs, so two goroutines can
+	// drain the same Program concurrently. Serialize the whole drain: lazy
+	// builders mutate function/blueprint state, and import repairs mutate the
+	// same SSA instructions. Callbacks must not re-enter drainProgramLazy on
+	// this Program; they only read imported values and replace instructions.
+	p.lazyDrainMu.Lock()
+	defer p.lazyDrainMu.Unlock()
 	p.drainLazyBuilders()
-	for _, f := range p.snapshotFixImportCallbacks() {
+	callbacks := p.takeFixImportCallbacks()
+	if len(callbacks) == 0 {
+		return
+	}
+	// fakeImportValue caches the placeholder on the imported library, so
+	// importers in different Programs can share one fake value and its users.
+	// Serialize repairs across the Application; otherwise two callbacks replace
+	// the same value and mutate the same Call.Binding map at once.
+	owner := p.GetApplication()
+	if owner == nil {
+		owner = p
+	}
+	owner.importRepairMu.Lock()
+	defer owner.importRepairMu.Unlock()
+	for _, f := range callbacks {
 		f()
 	}
 }
