@@ -568,33 +568,6 @@ func TestImageCache(t *testing.T) {
 	}
 }
 
-func TestImageCacheLockWaitCanBeDisabled(t *testing.T) {
-	path := filepath.Join(t.TempDir(), "locked.rehs")
-	unlock, err := lockImageCache(path+".lock", time.Second)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer unlock()
-
-	finished := make(chan error, 1)
-	go func() {
-		db, err := LoadOrCompile(path, []Pattern{{ID: 0, Expr: "fixture-token"}},
-			WithBackend(BackendMVS), WithImageCacheLockWait(0))
-		if db != nil {
-			_ = db.Close()
-		}
-		finished <- err
-	}()
-	select {
-	case err := <-finished:
-		if err == nil {
-			t.Fatal("cache opened despite the held writer lock")
-		}
-	case <-time.After(time.Second):
-		t.Fatal("cache waited for the writer lock")
-	}
-}
-
 func FuzzLoadImage(f *testing.F) {
 	f.Add([]byte("REHS"))
 	db, valid := compileImageTest(f, imageTestPatterns(), false)

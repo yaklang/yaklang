@@ -5,7 +5,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	"github.com/yaklang/yaklang/common/minirehs"
+	"github.com/yaklang/minirehs"
 )
 
 func TestOpenReusesImageAndRepairsCorruptFile(t *testing.T) {

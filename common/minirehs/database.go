@@ -430,10 +430,9 @@ func compileWithConfig(patterns []Pattern, cfg *config) (Database, error) {
 
 // database 是对外的 Database 实现, 包裹具体后端的 compiledDB.
 type database struct {
-	closed      atomic.Bool
-	primary     compiledDB
-	info        DatabaseInfo
-	scanScratch sync.Pool
+	closed  atomic.Bool
+	primary compiledDB
+	info    DatabaseInfo
 }
 
 func (d *database) NewScratch() (Scratch, error) {
@@ -454,24 +453,12 @@ func (d *database) Scan(data []byte, s Scratch, handler MatchHandler) error {
 	}
 	sc, ok := s.(*scratch)
 	if !ok || sc == nil {
-		sc, _ = d.scanScratch.Get().(*scratch)
-		if sc == nil {
-			ns, err := d.NewScratch()
-			if err != nil {
-				return err
-			}
-			sc = ns.(*scratch)
+		ns, err := d.NewScratch()
+		if err != nil {
+			return err
 		}
-		defer func() {
-			// Scratch with workers needs explicit cleanup. Only idle buffers
-			// can be returned to a pool that the GC can discard.
-			if sc.mergedTasks != nil || sc.groupPoolOversized() {
-				_ = sc.Close()
-				return
-			}
-			sc.clearVerifierText()
-			d.scanScratch.Put(sc)
-		}()
+		sc = ns.(*scratch)
+		defer sc.Close()
 	}
 	if handler == nil {
 		handler = func(Match) bool { return true }

@@ -4,8 +4,7 @@ import (
 	"regexp"
 	"sync"
 
-	"github.com/yaklang/yaklang/common/fp/imagecache"
-	"github.com/yaklang/yaklang/common/minirehs"
+	"github.com/yaklang/minirehs"
 )
 
 type flagPrefilter struct {
@@ -32,12 +31,11 @@ func compileFlagPrefilter() *flagPrefilter {
 		}
 		filter.indexes[re] = id
 	}
-	// If another process owns the cache lock, Open can compile in memory and
-	// keep this match independent from that process's lifetime.
-	db, err := imagecache.Open("iot", patterns,
+	// Compile once per process so IoT startup cannot wait for a cache lock
+	// held by another process.
+	db, err := minirehs.Compile(patterns,
 		minirehs.WithBackend(minirehs.BackendMVS),
 		minirehs.WithReportLocation(false),
-		minirehs.WithImageCacheLockWait(0),
 	)
 	if err != nil {
 		return nil
