@@ -157,6 +157,10 @@ type XrefRequest struct {
 	// and the region size; core/xref throttles the ticks before a caller sees
 	// them.
 	Progress func(done, total uint64)
+	// Targets is optional. When set, a scanner may drop a reference whose
+	// target is absent and skip formatting its instruction text. A target
+	// query then pays the decoder cost only for the hits it keeps.
+	Targets map[uint64]bool
 }
 
 // XrefScanner is an optional Parser capability. A parser that can extract

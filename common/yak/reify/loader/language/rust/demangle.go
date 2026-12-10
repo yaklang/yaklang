@@ -25,7 +25,10 @@ var errNotRust = errors.New("not a Rust mangled name")
 // filter: a name that passes can still fail to decode.
 func IsMangled(name string) bool {
 	name = linkName(name)
-	if strings.HasPrefix(name, "_R") {
+	if len(name) > 2 && name[0] == '_' && name[1] == 'R' && strings.ContainsRune("NCMXYIB", rune(name[2])) {
+		// v0 names start with _R and one of the RFC 2603 path prefixes. A
+		// plain _R prefix would also match MSVC runtime names such as
+		// _RTC_Initialize.
 		return true
 	}
 	if !strings.HasPrefix(name, "_ZN") {

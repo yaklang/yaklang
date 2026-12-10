@@ -183,6 +183,8 @@ type Config struct {
 	// LineAddresses appends the first machine address of every rendered source
 	// line as a C comment.
 	LineAddresses bool
+	// NoExterns omits the fixed include/extern prelude from a source render.
+	NoExterns bool
 	// Workers bounds parallel batch workers in LiftStream/Save (<=0 picks default).
 	Workers int
 	// BatchSize bounds functions decoded per streaming/save batch (<=0 picks default).
@@ -311,6 +313,11 @@ func WithInlineData() Option {
 // WithExternalData moves data-section bytes out of the rendered source.
 func WithExternalData() Option {
 	return func(config *Config) { config.ExternalData = true }
+}
+
+// WithNoExterns omits the fixed include/extern prelude of a source render.
+func WithNoExterns() Option {
+	return func(config *Config) { config.NoExterns = true }
 }
 
 // WithWorkers sets the worker concurrency for LiftStream and Save.
@@ -580,7 +587,10 @@ func Lift(ctx context.Context, path string, options ...Option) (*Result, error) 
 	}
 	ssa2source.AnnotateArtifact(converted.Program, artifact)
 	if settings.Mode == ModeSource || settings.Mode == ModeAll {
-		renderOptions := ssa2source.RenderOptions{ExternalData: settings.ExternalData, CodeOnly: settings.CodeOnly, LineAddresses: settings.LineAddresses}
+		renderOptions := ssa2source.RenderOptions{
+			ExternalData: settings.ExternalData, CodeOnly: settings.CodeOnly,
+			LineAddresses: settings.LineAddresses, NoExterns: settings.NoExterns,
+		}
 		if settings.Mode == ModeSource {
 			renderOptions.InlineDataLimit = settings.InlineDataLimit
 		}

@@ -183,9 +183,14 @@ func SearchConstantsFromArtifactContext(ctx context.Context, artifact *core.Arti
 		result.Error = err
 		return result
 	}
-	group := constantGroup(request.Kind, needle)
-	result.Group = group
+	if request.CaseInsensitive && isStringKind(request.Kind) && (encoding == ConstantEncodingUTF8 || encoding == ConstantEncodingASCII) {
+		// Fold bytes, not runes: Unicode case folding can change the byte
+		// length and would shift every later match offset into the original
+		// section bytes.
+		needle = asciiFold(needle)
+	}
 
+	var groupCounts = map[string]int{}
 	started := time.Now()
 	for _, section := range sections {
 		if section.FileSize == 0 {
@@ -202,11 +207,8 @@ func SearchConstantsFromArtifactContext(ctx context.Context, artifact *core.Arti
 		result.Stats.ScannedSections++
 		result.Stats.ScannedBytes += section.FileSize
 		search := data
-		folded := false
 		if request.CaseInsensitive && isStringKind(request.Kind) && (encoding == ConstantEncodingUTF8 || encoding == ConstantEncodingASCII) {
-			search = bytes.ToLower(data)
-			needle = bytes.ToLower(needle)
-			folded = true
+			search = asciiFold(data)
 		}
 		index := 0
 		for index <= len(search) {
@@ -217,14 +219,11 @@ func SearchConstantsFromArtifactContext(ctx context.Context, artifact *core.Arti
 			at := index + hit
 			match, ok := constantMatchAt(artifact, section, data, at, needle, request)
 			if ok {
+				groupCounts[match.SameValueGroup]++
 				result.Total++
 				if result.Total > request.Offset && len(result.Matches) < request.Limit {
-					match.SameValueGroup = group
 					result.Matches = append(result.Matches, match)
 				}
-			}
-			if folded && len(needle) == 0 {
-				break
 			}
 			index = at + 1
 			if index > len(search) {
@@ -233,9 +232,14 @@ func SearchConstantsFromArtifactContext(ctx context.Context, artifact *core.Arti
 		}
 	}
 	for index := range result.Matches {
-		result.Matches[index].SameValueCount = result.Total
+		result.Matches[index].SameValueCount = groupCounts[result.Matches[index].SameValueGroup]
 	}
-	result.GroupCount = result.Total
+	result.GroupCount = len(groupCounts)
+	if len(groupCounts) == 1 {
+		for group := range groupCounts {
+			result.Group = group
+		}
+	}
 	result.Stats.ElapsedMS = time.Since(started).Milliseconds()
 	sort.SliceStable(result.Matches, func(i, j int) bool {
 		if result.Matches[i].Address != result.Matches[j].Address {
@@ -250,7 +254,7 @@ func SearchConstantsFromArtifactContext(ctx context.Context, artifact *core.Arti
 // expression and reports every match as a constant hit. The scan checks ctx so
 // a caller or a signal can stop it; completed matches stay in the result.
 func searchConstantsRegex(ctx context.Context, artifact *core.Artifact, request ConstantSearchRequest, sections []*core.Section, result *ConstantSearchResult) *ConstantSearchResult {
-	if !isStringKind(request.Kind) {
+	if !isByteValueKind(request.Kind) {
 		result.Error = &ExtractError{Code: ConstantErrValueInvalid, Message: "regex search supports string_c, string_fixed and bytes"}
 		return result
 	}
@@ -376,7 +380,12 @@ func constantMatchAt(artifact *core.Artifact, section *core.Section, data []byte
 				return ConstantMatch{}, false
 			}
 			if !request.Substring {
-				// An exact string_c value must terminate at the match end.
+				// An exact string_c value is a whole C string: it must start
+				// after a terminator and end at one. A suffix check alone would
+				// match "credential" inside "git-credential".
+				if at > 0 && data[at-1] != 0 {
+					return ConstantMatch{}, false
+				}
 				if end != at+len(needle) {
 					return ConstantMatch{}, false
 				}
@@ -437,6 +446,9 @@ func constantMatchAt(artifact *core.Artifact, section *core.Section, data []byte
 		RawHex:       hex.EncodeToString(raw),
 		RawBytes:     uint64(len(raw)),
 		RawTruncated: truncated,
+		// Group by the value this address really carries, not by the query.
+		// Two strings that share a substring are different values.
+		SameValueGroup: constantGroup(request.Kind, data[start:rawEnd]),
 	}, true
 }
 
@@ -506,7 +518,26 @@ func truncateConstantBytes(data []byte, limit uint64) ([]byte, bool) {
 }
 
 func isStringKind(kind ExtractKind) bool {
-	return kind == ExtractKindStringC || kind == ExtractKindStringFixed || kind == ExtractKindBytes
+	return kind == ExtractKindStringC || kind == ExtractKindStringFixed
+}
+
+// isByteValueKind adds the raw byte kind for the paths that accept a byte
+// sequence without decoding it as text.
+func isByteValueKind(kind ExtractKind) bool {
+	return isStringKind(kind) || kind == ExtractKindBytes
+}
+
+// asciiFold lowercases ASCII letters only. The result always has the same
+// length as the input, so a match offset stays valid in the unfolded bytes.
+func asciiFold(data []byte) []byte {
+	folded := make([]byte, len(data))
+	for index, value := range data {
+		if value >= 'A' && value <= 'Z' {
+			value += 'a' - 'A'
+		}
+		folded[index] = value
+	}
+	return folded
 }
 
 func normalizeConstantEncoding(encoding ConstantEncoding) (ConstantEncoding, bool) {
@@ -529,7 +560,7 @@ func normalizeConstantEncoding(encoding ConstantEncoding) (ConstantEncoding, boo
 // overrides it.
 func encodeConstantValue(artifact *core.Artifact, request ConstantSearchRequest) ([]byte, *ExtractError) {
 	value := strings.TrimSpace(request.Value)
-	if isStringKind(request.Kind) {
+	if isByteValueKind(request.Kind) {
 		switch request.Kind {
 		case ExtractKindBytes:
 			if data, ok := parseConstantHex(value); ok {

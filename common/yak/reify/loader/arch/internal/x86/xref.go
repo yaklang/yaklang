@@ -28,6 +28,12 @@ func ScanXrefs(ctx context.Context, profile Profile, request core.XrefRequest) (
 		return nil, fmt.Errorf("read code region at 0x%x: %w", request.Address, err)
 	}
 	result := make([]core.Xref, 0, 64)
+	matches := func(target uint64) bool {
+		if request.Targets == nil {
+			return true
+		}
+		return request.Targets[target]
+	}
 	address := request.Address
 	for offset := 0; offset < len(data); {
 		if offset&0xffff == 0 {
@@ -49,13 +55,19 @@ func ScanXrefs(ctx context.Context, profile Profile, request core.XrefRequest) (
 			continue
 		}
 		next := address + uint64(size)
-		text := item.text(profile, core.AsmSyntaxIntel)
-		raw := append([]byte(nil), data[offset:offset+size]...)
+		// Format the instruction only for a reference the caller keeps. A
+		// target query on a large region rejects almost every candidate, and
+		// IntelSyntax is the most expensive step in the loop.
+		emit := func(target uint64, kind core.XrefKind) {
+			text := item.text(profile, core.AsmSyntaxIntel)
+			raw := append([]byte(nil), data[offset:offset+size]...)
+			result = append(result, core.Xref{From: address, To: target, Kind: kind, Instruction: text, Size: size, Raw: raw})
+		}
 		for argIndex, arg := range item.inst.Args {
 			switch value := arg.(type) {
 			case x86asm.Mem:
 				target, ok := memoryTarget(value, next)
-				if !ok {
+				if !ok || !matches(target) {
 					continue
 				}
 				kind := core.XrefRIPRead
@@ -67,21 +79,24 @@ func ScanXrefs(ctx context.Context, profile Profile, request core.XrefRequest) (
 				case argIndex == 0 && memoryWrite(item.inst):
 					kind = core.XrefRIPWrite
 				}
-				result = append(result, core.Xref{From: address, To: target, Kind: kind, Instruction: text, Size: size, Raw: raw})
+				emit(target, kind)
 			case x86asm.Rel:
+				target := uint64(int64(next) + int64(value))
+				if !matches(target) {
+					continue
+				}
 				kind := core.XrefJump
 				if item.inst.Op == x86asm.CALL {
 					kind = core.XrefCall
 				}
-				target := uint64(int64(next) + int64(value))
-				result = append(result, core.Xref{From: address, To: target, Kind: kind, Instruction: text, Size: size, Raw: raw})
+				emit(target, kind)
 			case x86asm.Imm:
-				if value <= 0 {
+				if value <= 0 || !matches(uint64(value)) {
 					continue
 				}
 				// An immediate is only a candidate: the caller filters it to a
 				// mapped address, and it is always heuristic.
-				result = append(result, core.Xref{From: address, To: uint64(value), Kind: core.XrefAbsolute, Instruction: text, Size: size, Raw: raw})
+				emit(uint64(value), core.XrefAbsolute)
 			}
 		}
 		offset += size

@@ -179,6 +179,10 @@ func callEdges(artifact *core.Artifact, scan *xref.Result) []CallEdge {
 		}
 	}
 	for _, ref := range scan.Refs {
+		if ref.FuncAddress == 0 {
+			// An edge with no caller cannot be placed in the call graph.
+			continue
+		}
 		if string(ref.Kind) == string(core.XrefCall) {
 			calleeName := names[ref.To]
 			if calleeName == "" {
@@ -194,7 +198,7 @@ func callEdges(artifact *core.Artifact, scan *xref.Result) []CallEdge {
 			})
 			continue
 		}
-		if ref.Kind == core.XrefJump && isTailJump(ref.Instruction) && !insideSameFunction(scan.Boundaries, ref.FuncAddress, ref.To) {
+		if ref.Kind == core.XrefJump && isTailJump(ref.Instruction) && !garbageJumpTarget(ref.From, ref.To, ref.Size) && !insideSameFunction(scan.Boundaries, ref.FuncAddress, ref.To) {
 			edge := CallEdge{
 				Caller: ref.FuncAddress, CallerName: ref.FuncName, Site: ref.From,
 				Instruction: ref.Instruction, Kind: "tail_call", Callee: ref.To,
@@ -222,7 +226,7 @@ func callEdges(artifact *core.Artifact, scan *xref.Result) []CallEdge {
 		// A tail jump through a GOT/IAT slot is an indirect tail call. The
 		// decoder reports the slot as a RIP-relative read, not as XrefJump,
 		// so the direct-jump branch above never sees it.
-		if isTailJump(ref.Instruction) && strings.Contains(ref.Instruction, "ptr [") {
+		if isTailJump(ref.Instruction) && strings.Contains(ref.Instruction, "ptr [") && !garbageJumpTarget(ref.From, ref.To, ref.Size) {
 			name, target := importAtSlot(artifact, ref.To)
 			edge := CallEdge{
 				Caller: ref.FuncAddress, CallerName: ref.FuncName, Site: ref.From,
@@ -248,16 +252,27 @@ func callEdges(artifact *core.Artifact, scan *xref.Result) []CallEdge {
 		if edge.CallerName == "" {
 			edge.CallerName = names[ref.FuncAddress]
 		}
-		if artifact != nil && artifact.Image != nil {
-			if relocation, ok := artifact.Image.RelocationAt(ref.To); ok && relocation.Symbol != "" {
-				edge.CalleeName = importName(relocation.Symbol)
-				edge.Callee = relocation.Value
-			}
-		}
+		// The slot hold the import address at run time. IATSlots, a relocation
+		// or an imported symbol names it; a data-section slot does not.
+		edge.CalleeName, edge.Callee = importAtSlot(artifact, ref.To)
 		edges = append(edges, edge)
 	}
 	sort.SliceStable(edges, func(i, j int) bool { return edges[i].Site < edges[j].Site })
 	return edges
+}
+
+// garbageJumpTarget reports a jump whose target lands inside the instruction
+// that performs it. A packed region decodes into such jumps; they are not
+// call edges.
+func garbageJumpTarget(from, to uint64, size int) bool {
+	if size <= 0 {
+		return false
+	}
+	end := from + uint64(size)
+	if to >= from && to <= end+2 {
+		return true
+	}
+	return to < from && to+2 >= from
 }
 
 // focusAddress accepts a symbol name, sub_0xADDR or 0xADDR. A name that is not
