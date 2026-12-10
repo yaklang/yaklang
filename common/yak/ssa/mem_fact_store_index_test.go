@@ -1,0 +1,92 @@
+package ssa
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/require"
+	"github.com/yaklang/yaklang/common/yak/ssa/ssadb"
+)
+
+func memTestOp(site, kind, ordinal, target, fn int64) ssadb.IrMemOp {
+	return ssadb.IrMemOp{
+		SiteID:     site,
+		OpKind:     kind,
+		ArgOrdinal: ordinal,
+		TargetID:   target,
+		FuncID:     fn,
+	}
+}
+
+// A conversion records memory operations while it repeatedly queries the
+// secondary indexes. Each query must not rebuild every index from the full
+// fact set; that turns one function's conversion into quadratic work.
+func TestMemFactStoreIndexesUpdateWithoutRebuild(t *testing.T) {
+	store := newMemFactStore(ProgramCacheMemory, "mem-index-incremental", nil)
+	store.RecordOp(memTestOp(10, int64(ssadb.MemOpLoad), 0, 100, 1))
+	require.Len(t, store.OpsBySite(10), 1)
+	builds := store.memIndexRebuilds
+	require.EqualValues(t, 1, builds)
+
+	expectedByFunc := map[int64]int{1: 1}
+	for i := int64(0); i < 64; i++ {
+		fn := 1 + i%4
+		store.RecordOp(memTestOp(100+i, int64(ssadb.MemOpLoad), 0, 1000+i, fn))
+		expectedByFunc[fn]++
+		require.Len(t, store.OpsBySite(100+i), 1)
+		require.Len(t, store.OpsByTarget(1000+i), 1)
+	}
+	for fn, want := range expectedByFunc {
+		require.Len(t, store.OpsByFunc(fn), want)
+	}
+	require.EqualValues(t, builds, store.memIndexRebuilds,
+		"index queries must reuse incrementally maintained indexes")
+}
+
+func TestMemFactStoreIncrementalIndexesKeepOrderAndUpdates(t *testing.T) {
+	store := newMemFactStore(ProgramCacheMemory, "mem-index-order", nil)
+	// Build the indexes once so every later record takes the incremental path.
+	require.Empty(t, store.OpsBySite(1))
+
+	store.RecordOp(memTestOp(7, int64(ssadb.MemOpStore), 2, 70, 3))
+	store.RecordOp(memTestOp(7, int64(ssadb.MemOpLoad), 1, 71, 3))
+	store.RecordOp(memTestOp(7, int64(ssadb.MemOpLoad), 0, 72, 3))
+
+	ops := store.OpsBySite(7)
+	require.Len(t, ops, 3)
+	for i := 1; i < len(ops); i++ {
+		prev, cur := ops[i-1], ops[i]
+		ordered := prev.OpKind < cur.OpKind ||
+			(prev.OpKind == cur.OpKind && prev.ArgOrdinal <= cur.ArgOrdinal)
+		require.Truef(t, ordered, "OpsBySite must stay ordered by (kind, ordinal): %v then %v", prev, cur)
+	}
+
+	// Re-recording one key replaces the row and moves it between target and
+	// function buckets instead of leaving a stale pointer behind.
+	store.RecordOp(memTestOp(7, int64(ssadb.MemOpLoad), 0, 99, 4))
+	require.Empty(t, store.OpsByTarget(72))
+	require.Len(t, store.OpsByTarget(99), 1)
+	require.Len(t, store.OpsByFunc(3), 2)
+	require.Len(t, store.OpsByFunc(4), 1)
+	require.Len(t, store.OpsBySite(7), 3)
+
+	store.RecordAliasEdge(ssadb.IrAliasEdge{
+		DstID: 50, SrcID: 60, EdgeKind: int64(ssadb.AliasEdgePtrOffset), ConstOffset: 8, FuncID: 1,
+	})
+	store.RecordAliasEdge(ssadb.IrAliasEdge{
+		DstID: 50, SrcID: 55, EdgeKind: int64(ssadb.AliasEdgePtrOffset), ConstOffset: 4, FuncID: 1,
+	})
+	edges := store.AliasEdgesByDst(50)
+	require.Len(t, edges, 2)
+	require.EqualValues(t, 55, edges[0].SrcID, "AliasEdgesByDst must stay ordered by (src, offset)")
+	require.EqualValues(t, 60, edges[1].SrcID)
+
+	store.RecordAliasEdge(ssadb.IrAliasEdge{
+		DstID: 50, SrcID: 60, EdgeKind: int64(ssadb.AliasEdgePtrOffset), ConstOffset: 8, FuncID: 2,
+	})
+	require.Len(t, store.AliasEdgesByDst(50), 2)
+	require.Len(t, store.AliasEdgesBySrc(60), 1)
+	require.Len(t, store.AliasEdgesByFunc(1), 1)
+	require.Len(t, store.AliasEdgesByFunc(2), 1)
+
+	require.EqualValues(t, 1, store.memIndexRebuilds)
+}
