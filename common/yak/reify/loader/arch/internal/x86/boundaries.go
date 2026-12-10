@@ -71,7 +71,9 @@ func discoverBoundaries(profile Profile, reader *core.ByteReader, hints core.Bou
 	if entry := image.Entry; entry != nil {
 		scanner.add(*entry, 0, "", core.BoundaryEntry, priorityEntry)
 	}
-	scanner.walkDirectCalls()
+	if !hints.Budgeted {
+		scanner.walkDirectCalls()
+	}
 	scanner.finishRanges()
 	scanner.addTailScan()
 	scanner.finishRanges()

@@ -139,6 +139,12 @@ type Config struct {
 	SourceSummary   bool
 	StrictBoundary  bool
 	CodeOnly        bool
+	// MaxFunctions bounds a whole-image SSA lift. Zero selects the default
+	// for ModeSSAIR; a negative value disables the bound.
+	MaxFunctions int
+	// MaxScanBytes bounds the declared code bytes of a whole-image SSA lift.
+	// Zero selects the default for ModeSSAIR; a negative value disables it.
+	MaxScanBytes int64
 	// Callees appends the direct callees of Function to the lifted program.
 	Callees bool
 	// Callers appends the functions that directly call Function. A caller
@@ -231,6 +237,15 @@ func WithFunction(name string) Option { return func(config *Config) { config.Fun
 
 // WithStrictBoundary disables extension of a heuristic function boundary.
 func WithStrictBoundary() Option { return func(config *Config) { config.StrictBoundary = true } }
+
+// WithScanLimits sets the whole-image SSA decode budget explicitly. A
+// negative value disables the corresponding bound.
+func WithScanLimits(maxFunctions int, maxBytes int64) Option {
+	return func(config *Config) {
+		config.MaxFunctions = maxFunctions
+		config.MaxScanBytes = maxBytes
+	}
+}
 
 // WithCallees appends the direct callees of WithFunction to the program. The
 // flag is ignored without a function selection.
@@ -386,10 +401,28 @@ func ParserInfo(artifact *core.Artifact) *core.ParserInfo {
 }
 
 // Lift loads path and runs the requested representation layers.
+const (
+	// defaultSSAMaxFunctions and defaultSSAMaxBytes bound a whole-image SSA
+	// decode. A recovered-struct pass needs cross-function evidence, not every
+	// function in a large image: unbounded, a 6k-function binary spends minutes
+	// in conversion before recovery even starts.
+	defaultSSAMaxFunctions = 512
+	defaultSSAMaxBytes     = 512 << 10
+)
+
+// Lift loads path and runs the requested representation layers.
 func Lift(ctx context.Context, path string, options ...Option) (*Result, error) {
 	settings := config(options)
 	if settings.MaxInstructions < 0 {
 		return nil, fmt.Errorf("lift: max-insns must not be negative")
+	}
+	if settings.Mode == ModeSSAIR && settings.Function == "" && settings.Address == "" && settings.Section == "" {
+		if settings.MaxFunctions == 0 {
+			settings.MaxFunctions = defaultSSAMaxFunctions
+		}
+		if settings.MaxScanBytes == 0 {
+			settings.MaxScanBytes = defaultSSAMaxBytes
+		}
 	}
 	if settings.Size != "" && settings.Address == "" {
 		return nil, fmt.Errorf("lift: --size requires --address")
@@ -481,6 +514,10 @@ func Lift(ctx context.Context, path string, options ...Option) (*Result, error) 
 	result.Instructions = countInstructions(parsed.IR)
 	result.Values = countValues(parsed.IR)
 	result.Diagnostics = append(result.Diagnostics, parsed.Diagnostics...)
+	if parsed.BoundaryStats.Truncated > 0 {
+		result.Partial = true
+		result.Incomplete = append(result.Incomplete, core.IncompleteFunction{Error: "scan budget: the decoded program is a prefix of the image"})
+	}
 
 	if settings.Mode == ModeLowIR {
 		ok = true
@@ -578,6 +615,16 @@ func buildASMOptions(artifact *core.Artifact, settings Config) ([]asm2lowir.Opti
 	}
 	if settings.StrictBoundary {
 		asmOptions = append(asmOptions, asm2lowir.WithStrictBoundary())
+	}
+	maxFunctions, maxBytes := settings.MaxFunctions, uint64(0)
+	if settings.MaxScanBytes > 0 {
+		maxBytes = uint64(settings.MaxScanBytes)
+	}
+	if maxFunctions < 0 {
+		maxFunctions = 0
+	}
+	if maxFunctions > 0 || maxBytes > 0 {
+		asmOptions = append(asmOptions, asm2lowir.WithScanBudget(maxFunctions, maxBytes))
 	}
 	return asmOptions, nil
 }

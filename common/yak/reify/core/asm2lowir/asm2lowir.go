@@ -37,6 +37,13 @@ type Config struct {
 	// StrictBoundary keeps a hint boundary's discovered size instead of
 	// extending it to the next trusted boundary or executable section end.
 	StrictBoundary bool
+	// MaxFunctions bounds the boundaries a whole-image decode considers. A
+	// bounded decode keeps the lowest addresses and reports the rest as
+	// truncated. Zero is unlimited.
+	MaxFunctions int
+	// MaxBytes bounds the total declared code bytes of a whole-image decode.
+	// Zero is unlimited.
+	MaxBytes uint64
 }
 
 // Option customizes Parse.
@@ -66,6 +73,16 @@ func WithStrictBoundary() Option {
 
 // WithAssembly collects decoded assembly text in the same pass.
 func WithAssembly() Option { return func(config *Config) { config.WithAssembly = true } }
+
+// WithScanBudget bounds a whole-image decode by function count and code bytes.
+// A bounded decode samples function starts across the image and marks the rest
+// truncated.
+func WithScanBudget(maxFunctions int, maxBytes uint64) Option {
+	return func(config *Config) {
+		config.MaxFunctions = maxFunctions
+		config.MaxBytes = maxBytes
+	}
+}
 
 // WithAsmSyntax selects the assembly dialect.
 func WithAsmSyntax(syntax core.AsmSyntax) Option {
@@ -153,6 +170,13 @@ func ParseBatch(ctx context.Context, artifact *core.Artifact, boundaries []core.
 
 func parseRange(ctx context.Context, artifact *core.Artifact, config Config, boundaries []core.FunctionBoundary, start, end int, nextID core.FunctionID, stats core.BoundaryStats, includeLanguageNotes bool) (*Result, error) {
 	result := &Result{Boundaries: boundaries[start:end], BoundaryStats: stats}
+	if stats.Truncated > 0 {
+		result.Diagnostics = append(result.Diagnostics, core.Diagnostic{
+			Code: "function-budget",
+			Message: fmt.Sprintf("scan budget kept %d function starts and skipped %d; the decoded program is partial",
+				len(boundaries), stats.Truncated),
+		})
+	}
 	if includeLanguageNotes && artifact.Language != nil {
 		for _, note := range artifact.Language.Notes {
 			result.Diagnostics = append(result.Diagnostics, core.Diagnostic{Code: "language-limit", Message: note})
@@ -360,10 +384,90 @@ func annotateInstructionSource(function *core.Function, reader *core.ByteReader,
 	}
 }
 
+// truncateBoundaries keeps a deterministic sample of the boundaries that fit a
+// decode budget. The boundary list is address sorted, so the sample is stable
+// across runs.
+func truncateBoundaries(boundaries []core.FunctionBoundary, maxFunctions int, maxBytes uint64) ([]core.FunctionBoundary, int) {
+	if maxFunctions <= 0 && maxBytes == 0 {
+		return boundaries, 0
+	}
+	// A small image keeps every boundary, including a one-instruction thunk:
+	// a budget must not change a result that already fits.
+	var totalBytes uint64
+	for _, boundary := range boundaries {
+		totalBytes += boundary.Size
+	}
+	if (maxFunctions <= 0 || len(boundaries) <= maxFunctions) && (maxBytes <= 0 || totalBytes <= maxBytes) {
+		return boundaries, 0
+	}
+	// A budgeted scan skips thunks and one-instruction symbol stubs first. On
+	// a PE image with tens of thousands of exports the low addresses are all
+	// stubs, and keeping them would spend the whole budget without decoding a
+	// single function body.
+	const minBudgetedFunctionBytes = 32
+	eligible := make([]core.FunctionBoundary, 0, len(boundaries))
+	skipped := 0
+	for _, boundary := range boundaries {
+		if boundary.Size < minBudgetedFunctionBytes {
+			skipped++
+			continue
+		}
+		eligible = append(eligible, boundary)
+	}
+	limit := len(eligible)
+	if maxFunctions > 0 && limit > maxFunctions {
+		limit = maxFunctions
+	}
+	sampleAt := func(index, count int) core.FunctionBoundary {
+		if count >= len(eligible) {
+			return eligible[index]
+		}
+		return eligible[index*len(eligible)/count]
+	}
+	if maxBytes > 0 && limit > 1 {
+		// Size the sample to the byte budget before taking it, so a byte cap
+		// does not cut the high addresses and leave a startup-code prefix.
+		var total uint64
+		for index := 0; index < limit; index++ {
+			total += sampleAt(index, limit).Size
+		}
+		if total > maxBytes {
+			scaled := int(uint64(limit) * maxBytes / total)
+			if scaled < 1 {
+				scaled = 1
+			}
+			limit = scaled
+		}
+	}
+	kept := make([]core.FunctionBoundary, 0, limit)
+	var bytes uint64
+	for index := 0; index < limit; index++ {
+		// A budgeted sample spans the whole image instead of stopping at the
+		// startup code. A contiguous prefix of a large PE is all runtime
+		// plumbing; struct evidence lives throughout the text section.
+		boundary := sampleAt(index, limit)
+		if maxBytes > 0 && len(kept) > 0 && bytes+boundary.Size > maxBytes {
+			break
+		}
+		bytes += boundary.Size
+		kept = append(kept, boundary)
+	}
+	truncated := len(boundaries) - len(kept)
+	if truncated <= skipped {
+		// The size filter, not the budget, dropped these: they are stubs and
+		// do not make the decoded program partial.
+		truncated = 0
+	}
+	return kept, truncated
+}
+
 func discover(artifact *core.Artifact, config Config) ([]core.FunctionBoundary, core.BoundaryStats, error) {
 	hints := core.BoundaryHints{}
 	if artifact.Hints != nil {
 		hints = *artifact.Hints
+	}
+	if config.MaxFunctions > 0 || config.MaxBytes > 0 {
+		hints.Budgeted = true
 	}
 	if config.Function != "" {
 		explicitSize := uint64(0)
@@ -453,6 +557,8 @@ func discover(artifact *core.Artifact, config Config) ([]core.FunctionBoundary, 
 	if config.All {
 		boundaries, stats := discoverWithParser(artifact, hints)
 		if len(boundaries) > 0 {
+			boundaries, truncated := truncateBoundaries(boundaries, config.MaxFunctions, config.MaxBytes)
+			stats.Truncated += truncated
 			return boundaries, stats, nil
 		}
 		return execSectionBoundaries(artifact), core.BoundaryStats{}, nil
