@@ -168,7 +168,7 @@ func (p *Project) persistAnalysis(ctx context.Context, fn *Function, result *Ana
 		}
 	}
 	if result.Source != "" {
-		if err := writeDerivedView(ctx, tx, p.binary.ID, fn.ID, p.options.analyzerVersion, p.options.loaderVersion, "source", "default", result.Source, result.Diagnostics, elapsedMillis); err != nil {
+		if err := writeDerivedView(ctx, tx, p.binary.ID, fn.ID, p.options.analyzerVersion, p.options.loaderVersion, "source", "default", result.Source, result.SourceMap, result.Diagnostics, elapsedMillis); err != nil {
 			return err
 		}
 	}

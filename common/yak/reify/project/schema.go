@@ -7,12 +7,12 @@ import (
 
 // SchemaVersion is the on-disk schema of a project database. A reader rejects
 // a database with a newer version instead of guessing at its layout.
-const SchemaVersion = 4
+const SchemaVersion = 5
 
 // AnalyzerVersion keys derived layers (assembly, LowIR, rendered source). A
 // project invalidates those layers whenever this value or LoaderVersion
 // changes; the base metadata stays readable.
-const AnalyzerVersion = "reify-project-analyzer-2"
+const AnalyzerVersion = "reify-project-analyzer-3"
 
 // LoaderVersion keys the base metadata extracted from the binary. It is
 // recorded next to AnalyzerVersion so a derived-layer invalidation can also
@@ -325,6 +325,17 @@ CREATE INDEX IF NOT EXISTS idx_lowir_calls_sequence ON lowir_calls(artifact_id, 
 
 // schemaV4 records the bridge from a project unit to the SSAIR program stored
 // in ssadb. SSAIR itself is never duplicated in the project database.
+
+// schemaV5 records the encoded bytes of a LowIR instruction and the source map
+// of a rendered source view. Rows written by v4 or earlier keep zero/NULL
+// values: the bytes are unavailable, not an empty instruction.
+const schemaV5 = `
+ALTER TABLE lowir_instructions ADD COLUMN size        INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE lowir_instructions ADD COLUMN file_offset INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE lowir_instructions ADD COLUMN bytes       BLOB;
+ALTER TABLE derived_views      ADD COLUMN sourcemap   BLOB;
+`
+
 const schemaV4 = `
 CREATE TABLE IF NOT EXISTS ssadb_links (
     id           INTEGER PRIMARY KEY,
@@ -379,6 +390,12 @@ func migrate(db *sql.DB) error {
 	if version == 3 {
 		if _, err := tx.Exec(schemaV4); err != nil {
 			return fmt.Errorf("reify project: migrate schema v4: %w", err)
+		}
+		version = 4
+	}
+	if version == 4 {
+		if _, err := tx.Exec(schemaV5); err != nil {
+			return fmt.Errorf("reify project: migrate schema v5: %w", err)
 		}
 	}
 	if _, err := tx.Exec(`UPDATE project_info SET schema_version = ? WHERE schema_version < ?`, SchemaVersion, SchemaVersion); err != nil {

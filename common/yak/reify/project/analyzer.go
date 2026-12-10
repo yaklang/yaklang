@@ -35,6 +35,7 @@ type AnalyzeResult struct {
 	ByteCount        int
 	LowIR            *core.LowIR
 	Source           string
+	SourceMap        []core.SourceMapLine
 	Diagnostics      []core.Diagnostic
 }
 
@@ -109,6 +110,7 @@ func analyzeSource(ctx context.Context, req AnalyzeRequest) (*AnalyzeResult, err
 	return &AnalyzeResult{
 		Layer:            LayerSource,
 		Source:           source,
+		SourceMap:        result.SourceMap,
 		InstructionCount: result.Instructions,
 		ByteCount:        int(req.Function.Size),
 		Diagnostics:      result.Diagnostics,

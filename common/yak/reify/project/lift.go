@@ -474,7 +474,8 @@ func (p *Project) JobResultFor(ctx context.Context, handle *JobHandle) (*LiftRes
 				result.Coverage = "partial"
 				result.Diagnostics = append(result.Diagnostics, "source view is not cached")
 			} else {
-				result.Source = &TextView{Function: *fn, View: "source", Text: source, CacheHit: handle.CacheHit}
+				sourceMap, _ := readSourceMap(ctx, p.read, fn.ID, p.options.analyzerVersion, p.options.loaderVersion, "source", handle.optionsKey())
+				result.Source = &TextView{Function: *fn, View: "source", Text: source, CacheHit: handle.CacheHit, SourceMap: sourceMap}
 				result.ResultSize += sourceSize
 			}
 			if result.ResultDigest == "" {
@@ -490,7 +491,8 @@ func (p *Project) JobResultFor(ctx context.Context, handle *JobHandle) (*LiftRes
 		if err != nil {
 			return nil, err
 		}
-		result.Source = &TextView{Function: *fn, View: "source", Text: text, ParseMillis: millis, CacheHit: handle.CacheHit}
+		sourceMap, _ := readSourceMap(ctx, p.read, fn.ID, p.options.analyzerVersion, p.options.loaderVersion, "source", handle.optionsKey())
+		result.Source = &TextView{Function: *fn, View: "source", Text: text, ParseMillis: millis, CacheHit: handle.CacheHit, SourceMap: sourceMap}
 		result.Text = text
 		result.ResultSize = size
 		result.Stats.TextSize = int(size)
