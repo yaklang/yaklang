@@ -40,17 +40,17 @@ on:
         required: false
         type: choice
         options:
-          - on
-          - off
-        default: on
+          - "on"
+          - "off"
+        default: "on"
       inlining_profile:
         description: "Tiered-inlining -gcflags profile (on, off)"
         required: false
         type: choice
         options:
-          - on
-          - off
-        default: on
+          - "on"
+          - "off"
+        default: "on"
   
   workflow_call:
     inputs:
@@ -79,12 +79,12 @@ on:
         description: "Release linker reflect-pruning profile (on, off)"
         required: false
         type: string
-        default: on
+        default: "on"
       inlining_profile:
         description: "Tiered-inlining -gcflags profile (on, off)"
         required: false
         type: string
-        default: on
+        default: "on"
 
 jobs:
   build_and_upload_asset:
