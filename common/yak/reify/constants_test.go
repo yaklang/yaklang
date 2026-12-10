@@ -1,6 +1,7 @@
 package reify
 
 import (
+	"context"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -115,4 +116,41 @@ func TestSearchConstantsBytesHex(t *testing.T) {
 	require.Equal(t, "78563412", result.Matches[0].RawHex)
 	require.Equal(t, "bytes", result.Kind)
 	require.Equal(t, core.LittleEndian, artifact.Target.ByteOrder)
+}
+
+// TestSearchConstantsRegex covers the by-value search mode that replaces the
+// strings --match family. The scan must stop at the requested limit and keep
+// the same address/preview contract as an exact match.
+func TestSearchConstantsRegex(t *testing.T) {
+	artifact := extractFixture(t)
+	result := SearchConstantsFromArtifact(artifact, ConstantSearchRequest{
+		Kind:     ExtractKindStringC,
+		Value:    "hel+o.*extract",
+		Regex:    true,
+		Sections: []string{".data"},
+		Limit:    1,
+	})
+	require.Nil(t, result.Error)
+	require.Equal(t, 1, result.Total)
+	require.Len(t, result.Matches, 1)
+	require.Equal(t, uint64(0x1000), result.Matches[0].Address)
+	require.Equal(t, "hello extract", result.Matches[0].Preview)
+
+	numeric := SearchConstantsFromArtifact(artifact, ConstantSearchRequest{
+		Kind:  ExtractKindU32,
+		Value: "0x.*",
+		Regex: true,
+	})
+	require.NotNil(t, numeric.Error)
+	require.Equal(t, ConstantErrValueInvalid, numeric.Error.Code)
+
+	canceled, cancel := context.WithCancel(context.Background())
+	cancel()
+	stopped := SearchConstantsFromArtifactContext(canceled, artifact, ConstantSearchRequest{
+		Kind:  ExtractKindStringC,
+		Value: "hello",
+		Regex: true,
+	})
+	require.NotNil(t, stopped.Error)
+	require.Equal(t, "E_CANCELED", stopped.Error.Code)
 }

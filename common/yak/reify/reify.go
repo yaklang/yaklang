@@ -180,6 +180,9 @@ type Config struct {
 	// InlineDataLimit is the maximum total initialized data bytes to inline
 	// in ModeSource. Zero disables automatic externalization.
 	InlineDataLimit uint64
+	// LineAddresses appends the first machine address of every rendered source
+	// line as a C comment.
+	LineAddresses bool
 	// Workers bounds parallel batch workers in LiftStream/Save (<=0 picks default).
 	Workers int
 	// BatchSize bounds functions decoded per streaming/save batch (<=0 picks default).
@@ -402,12 +405,12 @@ func ParserInfo(artifact *core.Artifact) *core.ParserInfo {
 
 // Lift loads path and runs the requested representation layers.
 const (
-	// defaultSSAMaxFunctions and defaultSSAMaxBytes bound a whole-image SSA
-	// decode. A recovered-struct pass needs cross-function evidence, not every
-	// function in a large image: unbounded, a 6k-function binary spends minutes
-	// in conversion before recovery even starts.
-	defaultSSAMaxFunctions = 512
-	defaultSSAMaxBytes     = 512 << 10
+	// defaultLiftMaxFunctions and defaultLiftMaxBytes bound any whole-image
+	// decode: asm, LowIR, SSAIR or source. A whole-image answer needs a
+	// representative sample, not every function: unbounded, a 6k-function
+	// binary spends minutes decoding before a caller sees the first row.
+	defaultLiftMaxFunctions = 512
+	defaultLiftMaxBytes     = 512 << 10
 )
 
 // Lift loads path and runs the requested representation layers.
@@ -416,12 +419,12 @@ func Lift(ctx context.Context, path string, options ...Option) (*Result, error) 
 	if settings.MaxInstructions < 0 {
 		return nil, fmt.Errorf("lift: max-insns must not be negative")
 	}
-	if settings.Mode == ModeSSAIR && settings.Function == "" && settings.Address == "" && settings.Section == "" {
+	if settings.Function == "" && settings.Address == "" && settings.Section == "" {
 		if settings.MaxFunctions == 0 {
-			settings.MaxFunctions = defaultSSAMaxFunctions
+			settings.MaxFunctions = defaultLiftMaxFunctions
 		}
 		if settings.MaxScanBytes == 0 {
-			settings.MaxScanBytes = defaultSSAMaxBytes
+			settings.MaxScanBytes = defaultLiftMaxBytes
 		}
 	}
 	if settings.Size != "" && settings.Address == "" {
@@ -457,6 +460,11 @@ func Lift(ctx context.Context, path string, options ...Option) (*Result, error) 
 		result.Lines = disassembly.Lines
 		result.Diagnostics = disassembly.Diagnostics
 		result.Incomplete = disassembly.Incomplete
+		result.BoundaryStats = &disassembly.BoundaryStats
+		if disassembly.BoundaryStats.Truncated > 0 {
+			result.Partial = true
+			result.Incomplete = append(result.Incomplete, core.IncompleteFunction{Error: "scan budget: the decoded program is a sample of the image"})
+		}
 		result.Region = displayRegion(artifact, settings)
 		ok = true
 		return result, nil
@@ -572,7 +580,7 @@ func Lift(ctx context.Context, path string, options ...Option) (*Result, error) 
 	}
 	ssa2source.AnnotateArtifact(converted.Program, artifact)
 	if settings.Mode == ModeSource || settings.Mode == ModeAll {
-		renderOptions := ssa2source.RenderOptions{ExternalData: settings.ExternalData, CodeOnly: settings.CodeOnly}
+		renderOptions := ssa2source.RenderOptions{ExternalData: settings.ExternalData, CodeOnly: settings.CodeOnly, LineAddresses: settings.LineAddresses}
 		if settings.Mode == ModeSource {
 			renderOptions.InlineDataLimit = settings.InlineDataLimit
 		}

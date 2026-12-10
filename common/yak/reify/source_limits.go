@@ -78,3 +78,6 @@ func sourceBudget(ctx context.Context, result *Result, parsed *asm2lowir.Result,
 // references stay; each data object becomes a one-line note with its address
 // and size. It takes precedence over WithExternalData.
 func WithCodeOnly() Option { return func(c *Config) { c.CodeOnly = true } }
+
+// WithLineAddresses appends the machine address of each rendered source line.
+func WithLineAddresses() Option { return func(c *Config) { c.LineAddresses = true } }

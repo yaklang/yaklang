@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"math"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -61,6 +62,10 @@ type ConstantSearchRequest struct {
 	CaseInsensitive bool
 	// Substring switches from exact value matching to a byte-substring match.
 	Substring bool
+	// Regex treats Value as a Go regular expression over each section's bytes.
+	// It is valid for string_c, string_fixed and bytes; numbers and pointers
+	// keep their exact encoding. CaseInsensitive adds (?i).
+	Regex bool
 	// Limit is the number of matches returned. Zero uses DefaultConstantLimit;
 	// a negative value returns every match.
 	Limit  int
@@ -124,6 +129,13 @@ func SearchConstants(ctx context.Context, path string, request ConstantSearchReq
 
 // SearchConstantsFromArtifact searches an already loaded image.
 func SearchConstantsFromArtifact(artifact *core.Artifact, request ConstantSearchRequest) *ConstantSearchResult {
+	return SearchConstantsFromArtifactContext(context.Background(), artifact, request)
+}
+
+// SearchConstantsFromArtifactContext is SearchConstantsFromArtifact with a
+// cancellation channel. A regex scan over a large image can take long enough
+// that the caller must be able to stop it.
+func SearchConstantsFromArtifactContext(ctx context.Context, artifact *core.Artifact, request ConstantSearchRequest) *ConstantSearchResult {
 	result := &ConstantSearchResult{Kind: request.Kind.String(), Value: request.Value}
 	if artifact == nil || artifact.Image == nil || artifact.Reader == nil {
 		result.Error = &ExtractError{Code: ExtractErrReadFailed, Message: "artifact has no image or reader"}
@@ -154,6 +166,15 @@ func SearchConstantsFromArtifact(artifact *core.Artifact, request ConstantSearch
 	result.Encoding = string(encoding)
 	result.Substring = request.Substring
 
+	sections, err := constantSections(artifact, request.Sections)
+	if err != nil {
+		result.Error = err
+		return result
+	}
+	if request.Regex {
+		return searchConstantsRegex(ctx, artifact, request, sections, result)
+	}
+
 	needle, err := encodeConstantValue(artifact, request)
 	if err != nil {
 		result.Error = err
@@ -162,11 +183,6 @@ func SearchConstantsFromArtifact(artifact *core.Artifact, request ConstantSearch
 	group := constantGroup(request.Kind, needle)
 	result.Group = group
 
-	sections, err := constantSections(artifact, request.Sections)
-	if err != nil {
-		result.Error = err
-		return result
-	}
 	started := time.Now()
 	for _, section := range sections {
 		if section.FileSize == 0 {
@@ -217,6 +233,116 @@ func SearchConstantsFromArtifact(artifact *core.Artifact, request ConstantSearch
 		result.Matches[index].SameValueCount = result.Total
 	}
 	result.GroupCount = result.Total
+	result.Stats.ElapsedMS = time.Since(started).Milliseconds()
+	sort.SliceStable(result.Matches, func(i, j int) bool {
+		if result.Matches[i].Address != result.Matches[j].Address {
+			return result.Matches[i].Address < result.Matches[j].Address
+		}
+		return result.Matches[i].Section < result.Matches[j].Section
+	})
+	return result
+}
+
+// searchConstantsRegex scans each file-backed section with a compiled regular
+// expression and reports every match as a constant hit. The scan checks ctx so
+// a caller or a signal can stop it; completed matches stay in the result.
+func searchConstantsRegex(ctx context.Context, artifact *core.Artifact, request ConstantSearchRequest, sections []*core.Section, result *ConstantSearchResult) *ConstantSearchResult {
+	if !isStringKind(request.Kind) {
+		result.Error = &ExtractError{Code: ConstantErrValueInvalid, Message: "regex search supports string_c, string_fixed and bytes"}
+		return result
+	}
+	// A byte scan has no lines of its own, so ^ and $ follow newlines. That is
+	// what a caller means by "^Usage:" when searching a string table.
+	pattern := "(?m)" + request.Value
+	if request.CaseInsensitive {
+		pattern = "(?im)" + request.Value
+	}
+	re, compileErr := regexp.Compile(pattern)
+	if compileErr != nil {
+		result.Error = &ExtractError{Code: ConstantErrValueInvalid, Message: fmt.Sprintf("invalid regex %q: %v", request.Value, compileErr)}
+		return result
+	}
+	started := time.Now()
+	limitPreview := request.MaxPreview
+	if limitPreview == 0 {
+		limitPreview = DefaultConstantPreview
+	}
+	rawLimit := request.MaxRawBytes
+	if rawLimit == 0 {
+		rawLimit = DefaultConstantRawBytes
+	}
+	for _, section := range sections {
+		if err := ctx.Err(); err != nil {
+			result.Error = &ExtractError{Code: "E_CANCELED", Message: err.Error()}
+			break
+		}
+		if section.FileSize == 0 {
+			continue
+		}
+		data, readErr := artifact.Reader.Bytes(section.FileOffset, section.FileSize)
+		if readErr != nil {
+			result.Diagnostics = append(result.Diagnostics, core.Diagnostic{
+				Code:    "constants-read",
+				Message: fmt.Sprintf("section %q: %v", section.Name, readErr),
+			})
+			continue
+		}
+		result.Stats.ScannedSections++
+		result.Stats.ScannedBytes += section.FileSize
+		// Iterate instead of FindAllIndex: a common pattern on a 100 MiB
+		// section must not allocate one index pair per byte, and ctx must be
+		// observable between matches. Stop once the page is full.
+		searchAt := 0
+		for searchAt < len(data) {
+			if err := ctx.Err(); err != nil {
+				result.Error = &ExtractError{Code: "E_CANCELED", Message: err.Error()}
+				break
+			}
+			location := re.FindIndex(data[searchAt:])
+			if location == nil {
+				break
+			}
+			start, end := searchAt+location[0], searchAt+location[1]
+			if end <= start {
+				searchAt = start + 1
+				continue
+			}
+			searchAt = end
+			size := uint64(end - start)
+			if request.MinLen > 0 && size < request.MinLen {
+				continue
+			}
+			if request.MaxLen > 0 && size > request.MaxLen {
+				continue
+			}
+			result.Total++
+			if result.Total <= request.Offset || len(result.Matches) >= request.Limit {
+				if len(result.Matches) >= request.Limit && result.Total > request.Offset+request.Limit {
+					break
+				}
+				continue
+			}
+			preview := truncateConstantPreview(string(data[start:end]), limitPreview)
+			raw, truncated := truncateConstantBytes(data[start:end], rawLimit)
+			result.Matches = append(result.Matches, ConstantMatch{
+				Address:      section.VirtualAddress + uint64(start),
+				FileOffset:   section.FileOffset + uint64(start),
+				Section:      section.Name,
+				Kind:         request.Kind.String(),
+				Size:         size,
+				Preview:      preview,
+				RawHex:       hex.EncodeToString(raw),
+				RawBytes:     uint64(len(raw)),
+				RawTruncated: truncated,
+			})
+			if len(result.Matches) >= request.Limit {
+				break
+			}
+		}
+		if result.Error != nil || len(result.Matches) >= request.Limit {
+			break
+		}
+	}
 	result.Stats.ElapsedMS = time.Since(started).Milliseconds()
 	sort.SliceStable(result.Matches, func(i, j int) bool {
 		if result.Matches[i].Address != result.Matches[j].Address {

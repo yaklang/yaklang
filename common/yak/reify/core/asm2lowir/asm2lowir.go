@@ -192,6 +192,13 @@ func parseRange(ctx context.Context, artifact *core.Artifact, config Config, bou
 		if boundary.Extended {
 			result.Diagnostics = append(result.Diagnostics, boundaryExtensionDiagnostic(boundary))
 		}
+		if boundary.Synthesized {
+			result.Diagnostics = append(result.Diagnostics, core.Diagnostic{
+				Code: "boundary-synthesized",
+				Message: fmt.Sprintf("0x%x was not a recovered function start; decoded from the address with a heuristic %d-byte extent",
+					boundary.Address, boundary.Size),
+			})
+		}
 		size := boundaryRange(artifact, boundaries, index)
 		if size == 0 {
 			result.Diagnostics = append(result.Diagnostics, core.Diagnostic{
@@ -208,20 +215,55 @@ func parseRange(ctx context.Context, artifact *core.Artifact, config Config, bou
 			})
 			continue
 		}
-		reader, err := artifact.RegionReader(region)
-		if err != nil {
-			return nil, err
-		}
-		parsed, err := parseFunctionSafely(ctx, artifact.Parser, core.ParseRequest{
-			Target:       targetForBoundary(artifact.Target, boundary),
-			Address:      region.Address,
-			Reader:       reader,
-			Syntax:       config.Syntax,
-			WithAssembly: config.WithAssembly,
-			Relocations:  regionRelocations(artifact, region),
-		})
-		if err := ctx.Err(); err != nil {
-			return nil, err
+		var reader *core.ByteReader
+		var parsed *core.ParseResult
+		for attempt := 0; ; attempt++ {
+			reader, err = artifact.RegionReader(region)
+			if err != nil {
+				return nil, err
+			}
+			parsed, err = parseFunctionSafely(ctx, artifact.Parser, core.ParseRequest{
+				Target:       targetForBoundary(artifact.Target, boundary),
+				Address:      region.Address,
+				Reader:       reader,
+				Syntax:       config.Syntax,
+				WithAssembly: config.WithAssembly,
+				Relocations:  regionRelocations(artifact, region),
+			})
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			if err != nil || parsed == nil || config.Function == "" || config.StrictBoundary || attempt >= 2 {
+				break
+			}
+			// A decoded body can end at a branch whose target sits past the
+			// declared extent. That is a silent prefix, not a complete body.
+			target, ok := outwardBranchTarget(parsed.Diagnostics, boundary.Address+size)
+			if !ok || target <= boundary.Address+size || target-boundary.Address > maxSelectedFunctionBytes {
+				break
+			}
+			if isTrustedBoundaryStart(artifact, boundaries, target) {
+				// A tail call to another recovered function is not part of
+				// this body.
+				break
+			}
+			newSize := target + 16 - boundary.Address
+			if newSize <= size || newSize > maxSelectedFunctionBytes {
+				break
+			}
+			result.Diagnostics = append(result.Diagnostics, core.Diagnostic{
+				Code: "boundary-extent-repaired",
+				Message: fmt.Sprintf("0x%x ends at 0x%x but branches to 0x%x; extended the extent from %d to %d bytes",
+					boundary.Address, boundary.Address+size, target, size, newSize),
+			})
+			boundaries[index].OriginalSize = size
+			boundaries[index].Size = newSize
+			boundaries[index].Extended = true
+			size = newSize
+			region, err = boundaryRegion(artifact, config.Region, boundary.Address, size)
+			if err != nil {
+				break
+			}
 		}
 		if err != nil {
 			// One undecodable function must not discard the whole image. Real
@@ -283,6 +325,59 @@ func parseRange(ctx context.Context, artifact *core.Artifact, config Config, bou
 	annotateSymbols(artifact, result.IR)
 	fillFunctionNames(result.IR)
 	return result, nil
+}
+
+// outwardBranchTarget returns the farthest branch target that a decode
+// reported as falling outside its region. The parser keeps the diagnostic even
+// though it cannot materialize the block, so this is the reliable signal that
+// the declared extent is a prefix.
+func outwardBranchTarget(diagnostics []core.Diagnostic, end uint64) (uint64, bool) {
+	var target uint64
+	found := false
+	for _, diagnostic := range diagnostics {
+		if diagnostic.Code != "block-falls-off-region" && diagnostic.Code != "branch-target-outside" {
+			continue
+		}
+		for _, match := range branchTargetAddress.FindAllStringSubmatch(diagnostic.Message, -1) {
+			value, err := strconv.ParseUint(strings.TrimPrefix(match[1], "0x"), 16, 64)
+			if err != nil || value <= end {
+				continue
+			}
+			if !found || value > target {
+				target = value
+				found = true
+			}
+		}
+	}
+	return target, found
+}
+
+// isTrustedBoundaryStart reports that address is a metadata-backed function
+// start. A direct jump there is a tail call, not a missing block. A selected
+// function is decoded with a one-element boundary slice, so the image symbol
+// table and the format's function-start list are consulted as well.
+func isTrustedBoundaryStart(artifact *core.Artifact, boundaries []core.FunctionBoundary, address uint64) bool {
+	for _, boundary := range boundaries {
+		if boundary.Address == address && boundary.Confidence == core.BoundaryTrusted && boundary.Size > 0 {
+			return true
+		}
+	}
+	if artifact == nil {
+		return false
+	}
+	if artifact.Image != nil {
+		if entry, ok := artifact.Image.SymbolAt(address); ok && entry.Kind == sym.SymbolFunction && !entry.Imported {
+			return true
+		}
+	}
+	if artifact.Hints != nil {
+		for _, start := range artifact.Hints.FunctionStarts {
+			if start == address {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // regionRelocations returns the relocations that rewrite bytes inside one
@@ -507,7 +602,10 @@ func discover(artifact *core.Artifact, config Config) ([]core.FunctionBoundary, 
 				boundary = resolveSelectedBoundary(artifact, boundaries, boundary, config.StrictBoundary)
 				return []core.FunctionBoundary{boundary}, stats, nil
 			}
-			return nil, stats, fmt.Errorf("function at 0x%x is not a recovered boundary", address)
+			// The caller named a concrete address that discovery did not
+			// classify. Decode from it with a heuristic extent and say so;
+			// returning an empty body hides a real function.
+			return []core.FunctionBoundary{synthesizeBoundary(artifact, boundaries, address, config.Function)}, stats, nil
 		}
 		boundary, err := functionBoundary(artifact, config.Function)
 		if err != nil {
@@ -673,6 +771,53 @@ func nextBoundaryStart(boundaries []core.FunctionBoundary, address uint64) (uint
 	return next, found
 }
 
+// nextTrustedStart returns the closest metadata-backed start above address. A
+// call-target or scan hit inside a function must not end the function early.
+func nextTrustedStart(boundaries []core.FunctionBoundary, address uint64) (uint64, bool) {
+	var next uint64
+	found := false
+	for _, other := range boundaries {
+		if other.Address <= address || other.Confidence != core.BoundaryTrusted || other.Size == 0 {
+			continue
+		}
+		if !found || other.Address < next {
+			next = other.Address
+			found = true
+		}
+	}
+	return next, found
+}
+
+// synthesizeBoundary turns a selected address that discovery missed into a
+// decodable range. The extent stops at the next trusted start, the executable
+// section end, or maxSelectedFunctionBytes, whichever comes first.
+func synthesizeBoundary(artifact *core.Artifact, boundaries []core.FunctionBoundary, address uint64, name string) core.FunctionBoundary {
+	end := executableEnd(artifact, address)
+	if next, ok := nextTrustedStart(boundaries, address); ok && (end == 0 || next < end) {
+		end = next
+	}
+	capped := false
+	switch {
+	case end == 0:
+		end = address + 0x100
+	case end > address+maxSelectedFunctionBytes:
+		end = address + maxSelectedFunctionBytes
+		capped = true
+	}
+	if end <= address {
+		end = address + 0x100
+	}
+	return core.FunctionBoundary{
+		Address:         address,
+		Size:            end - address,
+		Name:            name,
+		Source:          core.BoundaryScan,
+		Confidence:      core.BoundaryHint,
+		Synthesized:     true,
+		ExtensionCapped: capped,
+	}
+}
+
 // extendHintBoundary grows a heuristic start to the next trusted start or the
 // executable section end. A tail-scan hit can name the middle of a function;
 // its scanned size is a lower bound, not the function size.
@@ -680,6 +825,11 @@ func nextBoundaryStart(boundaries []core.FunctionBoundary, address uint64) (uint
 // end exists. A stripped image can have hundreds of megabytes between symbols;
 // claiming all of it would hide the real function in one giant body.
 const maxHintExtension = 0x1000
+
+// maxSelectedFunctionBytes bounds the extent synthesized for a selected
+// address. A 64 KiB body is far larger than a real function; the cap keeps a
+// wrong address from decoding a whole section.
+const maxSelectedFunctionBytes = 0x10000
 
 func extendHintBoundary(artifact *core.Artifact, boundaries []core.FunctionBoundary, boundary core.FunctionBoundary, strict bool) core.FunctionBoundary {
 	if strict || boundary.Confidence != core.BoundaryHint {
@@ -984,13 +1134,21 @@ func Disassemble(ctx context.Context, artifact *core.Artifact, options ...Option
 		return nil, fmt.Errorf("parser %s: %w", artifact.Parser.Name(), err)
 	}
 	config := settings(options)
-	boundaries, _, err := discover(artifact, config)
+	boundaries, stats, err := discover(artifact, config)
 	if err != nil {
 		return nil, err
 	}
 	dis, err := disassembleRange(ctx, artifact, disassembler, config, boundaries, 0, len(boundaries))
 	if err != nil {
 		return nil, err
+	}
+	dis.BoundaryStats = stats
+	if stats.Truncated > 0 {
+		dis.Diagnostics = append(dis.Diagnostics, core.Diagnostic{
+			Code: "function-budget",
+			Message: fmt.Sprintf("scan budget kept %d function starts and skipped %d; the decoded program is partial",
+				len(boundaries), stats.Truncated),
+		})
 	}
 	if dis.Instructions == 0 {
 		return nil, fmt.Errorf("no instructions recovered from function boundaries")

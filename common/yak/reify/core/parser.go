@@ -76,6 +76,9 @@ type Disassembly struct {
 	Lines []DisassemblyLine `json:"lines,omitempty"`
 	// Incomplete lists functions that could not be decoded.
 	Incomplete []IncompleteFunction `json:"incomplete,omitempty"`
+	// BoundaryStats records discovery and budget truncation. A truncated
+	// whole-image render is partial, never a silent prefix.
+	BoundaryStats BoundaryStats `json:"boundary_stats,omitempty"`
 }
 
 // DisassemblyLine is one rendered assembly line and the machine instruction it

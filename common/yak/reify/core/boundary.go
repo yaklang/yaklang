@@ -56,6 +56,10 @@ type FunctionBoundary struct {
 	// carries both the ARM and the Thumb encoding in one image, so the mode is
 	// a property of the function, not of the image.
 	Mode string `json:"mode,omitempty"`
+	// Synthesized marks a selected address that was not a recovered boundary.
+	// The decoder starts there anyway and reports a heuristic extent instead
+	// of returning an empty body.
+	Synthesized bool `json:"synthesized,omitempty"`
 }
 
 // BoundaryStats reports discovery counts. Duplicates is the number of

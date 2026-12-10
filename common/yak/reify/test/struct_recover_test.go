@@ -169,7 +169,7 @@ func TestRecoveredStackLocalsAndStringFields(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = result.Close() }()
-	for _, want := range []string{"struct recovered_stack_", "recovered_stack_1.field_", "char *field_"} {
+	for _, want := range []string{"struct recovered_stack_0x", "->field_0x", "char *field_0x"} {
 		if !strings.Contains(result.Source, want) {
 			t.Errorf("recovered C does not use %q:\n%s", want, result.Source)
 		}
