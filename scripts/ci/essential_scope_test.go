@@ -344,8 +344,9 @@ func TestEssentialScopeRouting(t *testing.T) {
 
 func TestEssentialWorkflowStructureAndConfigAlignment(t *testing.T) {
 	type step struct {
-		Env map[string]string `yaml:"env"`
-		Run string            `yaml:"run"`
+		Uses string            `yaml:"uses"`
+		Env  map[string]string `yaml:"env"`
+		Run  string            `yaml:"run"`
 	}
 	type job struct {
 		Needs    yaml.Node         `yaml:"needs"`
@@ -424,6 +425,19 @@ func TestEssentialWorkflowStructureAndConfigAlignment(t *testing.T) {
 	for name := range wf.Jobs {
 		if visitState[name] == 0 {
 			dfs(name)
+		}
+	}
+
+	// Verify every job invoking a local ./.github/actions/... checks out first.
+	for name, j := range wf.Jobs {
+		checkedOut := false
+		for _, s := range j.Steps {
+			if strings.HasPrefix(s.Uses, "actions/checkout@") {
+				checkedOut = true
+			}
+			if strings.HasPrefix(s.Uses, "./.github/actions/") && !checkedOut {
+				t.Errorf("job %q calls local action %q before actions/checkout", name, s.Uses)
+			}
 		}
 	}
 

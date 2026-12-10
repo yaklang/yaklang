@@ -1,18 +1,9 @@
 name: Run Essential Suite
-description: Check out revision, restore Go cache and prepared yak binary, run a test-local suite, and upload attempt logs
+description: Restore Go cache and prepared yak binary, run a test-local suite, and upload attempt logs (caller must run actions/checkout first)
 
 inputs:
   name:
     description: Suite display name
-    required: true
-  repository:
-    description: Repository to check out
-    required: true
-  ref:
-    description: Git ref/SHA to check out
-    required: true
-  token:
-    description: GitHub token for checkout
     required: true
   cache_tag:
     description: Optional build cache role tag (base, ssa, utils-core, utils-tooling)
@@ -46,13 +37,6 @@ inputs:
 runs:
   using: composite
   steps:
-    - name: Checkout
-      uses: actions/checkout@v4
-      with:
-        repository: ${{ inputs.repository }}
-        ref: ${{ inputs.ref }}
-        token: ${{ inputs.token }}
-
     - name: Restore toolchain and Go caches
       id: go_cache
       uses: ./.github/actions/essential-go-cache
