@@ -10,6 +10,7 @@ func (b *FunctionBuilder) getFieldValue(object, key Value, wantFunction bool) Va
 	// normal member
 	// use name  peek value
 	if ret := b.PeekValueInThisFunction(res.name); ret != nil {
+		recordMemberRead(object, key, ret)
 		return ret
 	}
 	if !isStaticBlueprintMemberAccess(object, key) {
@@ -24,6 +25,7 @@ func (b *FunctionBuilder) getFieldValue(object, key Value, wantFunction bool) Va
 					}
 				}
 			} else if !utils.IsNil(members[0]) {
+				recordMemberRead(object, key, members[0])
 				return members[0]
 			}
 		}
@@ -31,6 +33,7 @@ func (b *FunctionBuilder) getFieldValue(object, key Value, wantFunction bool) Va
 
 	// default member
 	value := b.createDefaultMember(res, object, key, wantFunction)
+	recordMemberRead(object, key, value)
 	return value
 }
 

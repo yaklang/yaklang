@@ -4,6 +4,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"github.com/yaklang/yaklang/common/utils/filesys"
+	"github.com/yaklang/yaklang/common/yak/ssa"
 )
 
 func TestJavaQualifiedReferencesIgnoreLiteralsAndComments(t *testing.T) {
@@ -23,4 +25,67 @@ func TestResolveJavaImportUsesLongestPackage(t *testing.T) {
 	require.Equal(t, "java:a.b", resolveJavaImport(packages, "a.b.Outer.Inner.method"))
 	require.Equal(t, "java:a.bc", resolveJavaImport(packages, "a.bc"))
 	require.Empty(t, resolveJavaImport(packages, "abc.Type"))
+}
+
+func TestJavaClassForNameAddsDependencyEdge(t *testing.T) {
+	vf := filesys.NewVirtualFs()
+	vf.AddFile("src/app/App.java", `package app;
+class App {
+  void f() throws Exception {
+    Class.forName("dep.Plugin");
+  }
+}`)
+	vf.AddFile("src/dep/Plugin.java", `package dep;
+public class Plugin {}`)
+	vf.AddFile("src/other/Other.java", `package other;
+public class Other {}`)
+	files := []string{"src/app/App.java", "src/dep/Plugin.java", "src/other/Other.java"}
+	builder := &SSABuilder{}
+	units := builder.PartitionCompileUnits(vf, files)
+	edges := builder.CompileUnitDependencies(vf, units)
+	require.Contains(t, edges, ssa.UnitRef{From: "java:app", To: "java:dep", Kind: "forName", Raw: "dep.Plugin"})
+	for _, edge := range edges {
+		require.NotEqual(t, "java:other", edge.To, "an unrelated package must stay unreachable")
+	}
+}
+
+func TestJavaSpringBootApplicationScansOwnPackage(t *testing.T) {
+	vf := filesys.NewVirtualFs()
+	vf.AddFile("src/app/Application.java", `package app;
+@SpringBootApplication
+public class Application {
+  public static void main(String[] args) {}
+}`)
+	vf.AddFile("src/app/web/Controller.java", `package app.web;
+public class Controller {}`)
+	vf.AddFile("src/other/Other.java", `package other;
+public class Other {}`)
+	files := []string{"src/app/Application.java", "src/app/web/Controller.java", "src/other/Other.java"}
+	builder := &SSABuilder{}
+	edges := builder.CompileUnitDependencies(vf, builder.PartitionCompileUnits(vf, files))
+	require.Contains(t, edges, ssa.UnitRef{From: "java:app", To: "java:app.web", Kind: "component-scan", Raw: "app"})
+	for _, edge := range edges {
+		require.NotEqual(t, "java:other", edge.To, "component scan must not leave the base package")
+	}
+}
+
+func TestJavaSpringBootApplicationScanBasePackages(t *testing.T) {
+	vf := filesys.NewVirtualFs()
+	vf.AddFile("src/app/Application.java", `package app;
+@SpringBootApplication(scanBasePackages = {"ext", "app.boot"})
+public class Application {}`)
+	vf.AddFile("src/ext/Ext.java", `package ext;
+public class Ext {}`)
+	vf.AddFile("src/app/boot/Boot.java", `package app.boot;
+public class Boot {}`)
+	vf.AddFile("src/other/Other.java", `package other;
+public class Other {}`)
+	files := []string{"src/app/Application.java", "src/ext/Ext.java", "src/app/boot/Boot.java", "src/other/Other.java"}
+	builder := &SSABuilder{}
+	edges := builder.CompileUnitDependencies(vf, builder.PartitionCompileUnits(vf, files))
+	require.Contains(t, edges, ssa.UnitRef{From: "java:app", To: "java:ext", Kind: "component-scan", Raw: "ext"})
+	require.Contains(t, edges, ssa.UnitRef{From: "java:app", To: "java:app.boot", Kind: "component-scan", Raw: "app.boot"})
+	for _, edge := range edges {
+		require.NotEqual(t, "java:other", edge.To)
+	}
 }

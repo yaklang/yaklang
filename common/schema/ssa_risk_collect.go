@@ -176,6 +176,37 @@ func sourcePosition(risk *SSARisk) string {
 		codeRange.StartLine, codeRange.StartColumn, codeRange.EndLine, codeRange.EndColumn)
 }
 
+// SourceLocation identifies the exact source position of one finding. The
+// program name prefix is not part of the identity, so the same source
+// recompiled under another program name keeps one location. A finding with no
+// line has no identity: it never matches another finding by position.
+func (s *SSARisk) SourceLocation() string {
+	if s == nil {
+		return ""
+	}
+	var codeRange riskCodeRange
+	if err := json.Unmarshal([]byte(s.CodeRange), &codeRange); err == nil && codeRange.StartLine > 0 {
+		path := codeRange.URL
+		if path == "" {
+			path = s.CodeSourceUrl
+		}
+		return riskLocationIdentity(path, s.ProgramName,
+			codeRange.StartLine, codeRange.StartColumn, codeRange.EndLine, codeRange.EndColumn)
+	}
+	if s.Line > 0 {
+		return riskLocationIdentity(s.CodeSourceUrl, s.ProgramName, s.Line, 0, s.Line, 0)
+	}
+	return ""
+}
+
+func riskLocationIdentity(path, programName string, startLine, startColumn, endLine, endColumn int64) string {
+	path = utils.StripProgramNamePrefix(path, programName)
+	if path == "" {
+		return ""
+	}
+	return fmt.Sprintf("%s#%d:%d-%d:%d", path, startLine, startColumn, endLine, endColumn)
+}
+
 // better reports whether incoming should replace existing.
 func (c *RiskCollect) better(incoming, existing *SSARisk) bool {
 	if incoming == nil {

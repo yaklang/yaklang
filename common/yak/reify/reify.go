@@ -47,6 +47,9 @@ func ParseMode(raw string) (Mode, error) {
 	switch Mode(raw) {
 	case ModeASM, ModeLowIR, ModeSSAIR, ModeSource, ModeAll:
 		return Mode(raw), nil
+	case "c":
+		// C is the only source language; keep the old flag spelling.
+		return ModeSource, nil
 	default:
 		return "", fmt.Errorf("unknown lift mode %q (want asm, lowir, ssair, source or all)", raw)
 	}
@@ -106,6 +109,18 @@ type Config struct {
 	Address     string
 	Size        string
 	Function    string
+	// Callees appends the direct callees of Function to the lifted program.
+	Callees bool
+	// Callers appends the functions that directly call Function. A caller
+	// holds the object whose class the constructors established, so a base
+	// subobject address at the call site becomes evidence.
+	Callers bool
+	// ClassScope appends every method of Function's C++ class so the class
+	// layout collects accesses from the whole class, not one call graph.
+	ClassScope bool
+	// ClassScopeLimit bounds the methods a class-scope lift appends. Zero uses
+	// the default.
+	ClassScopeLimit int
 	// ProgramName names the generated YakSSA program.
 	ProgramName string
 	// CacheKind selects the program cache. The default keeps the SSA in memory;
@@ -173,6 +188,27 @@ func WithAddress(address, size string) Option {
 
 // WithFunction limits decoding to one recovered function.
 func WithFunction(name string) Option { return func(config *Config) { config.Function = name } }
+
+// WithCallees appends the direct callees of WithFunction to the program. The
+// flag is ignored without a function selection.
+func WithCallees(enabled bool) Option { return func(config *Config) { config.Callees = enabled } }
+
+// WithCallers appends the direct callers of WithFunction.
+func WithCallers(enabled bool) Option { return func(config *Config) { config.Callers = enabled } }
+
+// WithClassScope appends every method of the focused function's C++ class.
+// The mangled class scope proves each method's arg0 is a this value of that
+// class, so the extra bodies observe the same layout.
+func WithClassScope(enabled bool) Option { return func(config *Config) { config.ClassScope = enabled } }
+
+// WithClassScopeLimit bounds the class-scope expansion.
+func WithClassScopeLimit(limit int) Option {
+	return func(config *Config) {
+		if limit > 0 {
+			config.ClassScopeLimit = limit
+		}
+	}
+}
 
 // WithFormat forces one loader by format name. It is needed only for a format
 // that carries no magic, such as a COM image.
@@ -332,6 +368,24 @@ func Lift(ctx context.Context, path string, options ...Option) (*Result, error) 
 	if err != nil {
 		return nil, err
 	}
+	if settings.Callers && settings.Function != "" {
+		if err := expandCallers(ctx, artifact, settings.Function, parsed); err != nil {
+			return nil, err
+		}
+	}
+	// Expand the class scope before the callees: the class methods pulled in
+	// here call helpers that observe the same object (profiler start-up, key
+	// detail), and those helpers only join when their caller is present.
+	if settings.ClassScope && settings.Function != "" {
+		if err := expandClassScope(ctx, artifact, settings.Function, settings.ClassScopeLimit, parsed); err != nil {
+			return nil, err
+		}
+	}
+	if settings.Callees && settings.Function != "" {
+		if err := expandCallees(ctx, artifact, parsed); err != nil {
+			return nil, err
+		}
+	}
 	result.IR = parsed.IR
 	result.Assembly = parsed.Assembly
 	result.BoundaryStats = &parsed.BoundaryStats
@@ -350,13 +404,18 @@ func Lift(ctx context.Context, path string, options ...Option) (*Result, error) 
 		ok = true
 		return result, nil
 	}
-
 	convertOptions := []lowir2ssa.Option{}
 	if passes := effectiveLowIRPasses(settings); len(passes) > 0 {
 		convertOptions = append(convertOptions, lowir2ssa.WithLowIRPasses(passes...))
 	}
 	if settings.DiscardIR {
 		convertOptions = append(convertOptions, lowir2ssa.WithConsumeIR())
+	}
+	if settings.Mode == ModeSource || settings.Mode == ModeAll {
+		// The source renderer needs the memory effects and frame layout the SSA
+		// conversion folds away, so the conversion records them beside the
+		// program instead of the renderer reading the LowIR again.
+		convertOptions = append(convertOptions, lowir2ssa.WithMachineModel())
 	}
 	// A load from a table of addresses names the object it points at, so the
 	// converter reads the table through the artifact.
@@ -389,24 +448,24 @@ func Lift(ctx context.Context, path string, options ...Option) (*Result, error) 
 	result.Diagnostics = append(result.Diagnostics, converted.Diagnostics...)
 	result.Program = converted.Program
 	result.ProgramName = converted.Program.GetProgramName()
+	if settings.Mode == ModeSource || settings.Mode == ModeAll {
+		source, err := ssa2source.Render(ctx, converted.Program, artifact, converted.Machine)
+		if err != nil {
+			return nil, err
+		}
+		result.Source = source
+		result.Functions = sourceFunctions
+		if settings.Mode == ModeSource {
+			ok = true
+			return result, nil
+		}
+	}
 	if err := applySSAPasses(converted.Program, artifact, settings.SSAPasses); err != nil {
 		return nil, err
 	}
 	ssa2source.AnnotateArtifact(converted.Program, artifact)
 	if !settings.SkipText && (settings.Mode == ModeSSAIR || settings.Mode == ModeAll) {
 		result.SSAIR = lowir2ssa.Text(converted.Program)
-	}
-	if settings.SkipText || settings.Mode == ModeSSAIR {
-		ok = true
-		return result, nil
-	}
-	source, err := ssa2source.Render(ctx, converted.Program)
-	if err != nil {
-		return nil, err
-	}
-	result.Source = source
-	if settings.Mode == ModeSource {
-		result.Functions = sourceFunctions
 	}
 	ok = true
 	return result, nil
@@ -517,7 +576,7 @@ func addressRegion(artifact *core.Artifact, addressText, sizeText string) (core.
 		return core.Region{}, fmt.Errorf("lift: artifact has no symbols")
 	}
 	for _, symbol := range artifact.Image.Symbols {
-		if symbol.Name != name && symbol.Mangled != name {
+		if !sym.MatchesName(symbol, name) {
 			continue
 		}
 		if symbol.Imported {

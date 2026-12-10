@@ -5,7 +5,75 @@ import (
 
 	"github.com/yaklang/yaklang/common/yak/reify/core"
 	"github.com/yaklang/yaklang/common/yak/ssa"
+	"github.com/yaklang/yaklang/common/yak/ssa/ssadb"
 )
+
+// simdStoreWidth returns the byte width of a SIMD move that stores to memory.
+// The names are the decoder spellings the generic lifter preserves.
+func simdStoreWidth(name string) (int64, bool) {
+	switch name {
+	case "x86.movups", "x86.movdqu", "x86.movaps", "x86.movapd":
+		return 16, true
+	case "x86.movsd_xmm", "x86.movlps", "x86.movhps", "x86.movq_xmm":
+		return 8, true
+	case "x86.movss_xmm", "x86.movd_xmm":
+		return 4, true
+	}
+	return 0, false
+}
+
+// emitSIMDStore records the memory writes of a SIMD move. It returns false when
+// the instruction is a load (the memory operand is not first).
+func (c *converter) emitSIMDStore(instruction core.Instruction, width int64) bool {
+	if len(instruction.Operands) < 3 ||
+		instruction.Operands[1].Kind != core.OperandValue ||
+		instruction.Operands[2].Kind != core.OperandRegister {
+		return false
+	}
+	address := c.operandValue(instruction.Operands[1])
+	if address == nil {
+		return false
+	}
+	// The layout needs the written byte ranges, so split the vector into
+	// machine-word stores. A 16-byte zero fill covers two words; a member
+	// table can then split each word at the member boundaries.
+	for offset := int64(0); offset < width; offset += 8 {
+		target := address
+		if offset > 0 {
+			delta := c.builder.EmitConstInst(offset)
+			if delta == nil {
+				break
+			}
+			target = c.builder.EmitBinOp(ssa.OpAdd, address, delta)
+			if target == nil {
+				break
+			}
+		}
+		chunk := width - offset
+		if chunk > 8 {
+			chunk = 8
+		}
+		c.recordSIMDStore(target, chunk)
+	}
+	return true
+}
+
+func (c *converter) recordSIMDStore(target ssa.Value, width int64) {
+	if target == nil {
+		return
+	}
+	funcID, blockID, instOrder := ssa.InstructionCoordinates(c.anchor)
+	c.program.MemFacts().RecordOp(ssadb.IrMemOp{
+		SiteID:    target.GetId(),
+		FuncID:    funcID,
+		BlockID:   blockID,
+		InstOrder: instOrder,
+		OpKind:    int64(ssadb.MemOpStore),
+		TargetID:  target.GetId(),
+		ByteWidth: width,
+		Flags:     int64(ssadb.MemOpFlagIsWrite | ssadb.MemOpFlagVector),
+	})
+}
 
 // lowerIntrinsic translates architecture-specific data-processing intrinsics
 // into ordinary YakSSA arithmetic and bitwise operations when the LowIR operands
@@ -29,6 +97,8 @@ func (c *converter) lowerIntrinsic(name string, instruction core.Instruction) (s
 		return c.lowerX86Div(instruction, true, true)
 	case "arm64.ubfx", "arm64.ubfiz", "arm64.sbfx", "arm64.sbfiz":
 		return c.lowerARM64Bitfield(name, instruction)
+	case "ppc.rldic", "ppc.rldicr", "ppc.rldicl":
+		return c.lowerPPCRotate(name, instruction)
 	default:
 		return nil, false
 	}
@@ -454,4 +524,73 @@ func (c *converter) lowerARM64Bitfield(name string, instruction core.Instruction
 		return sv, sv != nil
 	}
 	return nil, false
+}
+
+// lowerPPCRotate folds the constant rotate-and-mask instructions. The ppc
+// prologue and address arithmetic use rldic/rldicr/rldicl to scale stack
+// offsets, so an opaque marker turns every frame address into a string add.
+// The mask numbers bits from the most significant one, as the ISA does.
+func (c *converter) lowerPPCRotate(name string, instruction core.Instruction) (ssa.Value, bool) {
+	if len(instruction.Operands) < 4 {
+		return nil, false
+	}
+	bits := c.intrinsicBits(instruction)
+	if bits == 0 || bits > 64 || bits&(bits-1) != 0 {
+		return nil, false
+	}
+	val := c.operandValue(instruction.Operands[1])
+	shiftVal := c.operandValue(instruction.Operands[2])
+	boundVal := c.operandValue(instruction.Operands[3])
+	if val == nil || val.IsUndefined() || shiftVal == nil || boundVal == nil {
+		return nil, false
+	}
+	shiftConst, okShift := ssa.ToConstInst(shiftVal)
+	boundConst, okBound := ssa.ToConstInst(boundVal)
+	if !okShift || !okBound {
+		return nil, false
+	}
+	shiftInt, okShiftInt := constInteger(shiftConst)
+	boundInt, okBoundInt := constInteger(boundConst)
+	if !okShiftInt || !okBoundInt || shiftInt < 0 || boundInt < 0 {
+		return nil, false
+	}
+	shift := uint64(shiftInt) % uint64(bits)
+	bound := uint64(boundInt)
+	if bound >= uint64(bits) {
+		return nil, false
+	}
+	var first, last uint64
+	switch strings.TrimPrefix(name, "ppc.") {
+	case "rldicr":
+		first, last = 0, bound
+	case "rldicl":
+		first, last = bound, uint64(bits)-1
+	case "rldic":
+		first, last = bound, uint64(bits)-1-shift
+	default:
+		return nil, false
+	}
+	if first > last || last >= uint64(bits) {
+		return nil, false
+	}
+	utype := integerType(bits)
+	ssaUType := c.typeFor(utype)
+	rotated, ok := c.emitRotate(val, c.emitConstTyped(shift, ssaUType), bits, true)
+	if !ok || rotated == nil {
+		return nil, false
+	}
+	width := last - first + 1
+	var mask uint64
+	if width >= 64 {
+		mask = ^uint64(0)
+	} else {
+		mask = ((uint64(1) << width) - 1) << (uint64(bits) - 1 - last)
+	}
+	if bits < 64 {
+		mask &= (uint64(1) << bits) - 1
+	}
+	if mask == 0 {
+		return c.emitConstTyped(0, ssaUType), true
+	}
+	return c.typedBinOp(ssa.OpAnd, rotated, c.emitConstTyped(mask, ssaUType), utype), true
 }

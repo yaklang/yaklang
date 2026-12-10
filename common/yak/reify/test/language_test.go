@@ -167,7 +167,7 @@ func TestGoBinariesIdentifyRecoverAndLift(t *testing.T) {
 			if result.Functions != 1 || result.IR.Functions[0].Facts == nil || result.Assembly == "" || result.SSAIR == "" {
 				t.Fatalf("incomplete lift: %+v", result)
 			}
-			if !strings.Contains(result.Source, "main.Add(") || !strings.Contains(result.Source, "arg0 + arg1") {
+			if !strings.Contains(result.Source, "reify_main_Add(") || !strings.Contains(result.Source, "p0 + p1") {
 				t.Fatalf("Go ABI scalar result not recovered:\n%s", result.Source)
 			}
 			if err := os.WriteFile(binary+".source.txt", []byte(result.Source), 0o644); err != nil {
@@ -231,7 +231,7 @@ func TestGoGenericInstanceNamesDriveLift(t *testing.T) {
 						if err != nil {
 							t.Fatalf("lift %q: %v", name, err)
 						}
-						if result.Functions != 1 || !strings.Contains(result.Source, tc.display+"(") {
+						if result.Functions != 1 || !strings.Contains(result.Source, "reify_"+cIdentifier(tc.display)+"(") {
 							result.Close()
 							t.Fatalf("lift %q did not use the display name:\n%s", name, result.Source)
 						}
@@ -272,7 +272,7 @@ func TestRustBinaryIdentifyDemangleAndLift(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if result.Functions != 1 || result.Assembly == "" || result.SSAIR == "" || !strings.Contains(result.Source, "rust_hello::add(") || !strings.Contains(result.Source, "arg0 + arg1") {
+		if result.Functions != 1 || result.Assembly == "" || result.SSAIR == "" || !strings.Contains(result.Source, "reify_rust_hello__add(") || !strings.Contains(result.Source, "p0 + p1") {
 			result.Close()
 			t.Fatalf("incomplete Rust lift:\n%s", result.Source)
 		}
@@ -287,7 +287,21 @@ func TestRustBinaryIdentifyDemangleAndLift(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer result.Close()
-	if !strings.Contains(result.Source, "rust_hello::add(") {
+	if !strings.Contains(result.Source, "rust_hello__add(") {
 		t.Fatalf("direct call target was not demangled:\n%s", result.Source)
 	}
+}
+
+// cIdentifier mirrors the C renderer's name sanitizing so tests can look up
+// the emitted spelling of a demangled symbol.
+func cIdentifier(name string) string {
+	var b strings.Builder
+	for index, r := range name {
+		if r == '_' || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (index > 0 && r >= '0' && r <= '9') {
+			b.WriteRune(r)
+		} else {
+			b.WriteByte('_')
+		}
+	}
+	return b.String()
 }

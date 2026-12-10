@@ -317,7 +317,7 @@ func discover(artifact *core.Artifact, config Config) ([]core.FunctionBoundary, 
 		// address would start half an instruction early.
 		boundaries, stats := discoverWithParser(artifact, hints)
 		for _, boundary := range boundaries {
-			if boundary.Name == config.Function {
+			if boundary.Name == config.Function || boundaryNameMatches(boundary, config.Function) {
 				return []core.FunctionBoundary{boundary}, stats, nil
 			}
 		}
@@ -487,6 +487,20 @@ func regionFor(artifact *core.Artifact, address uint64) *core.Region {
 	return nil
 }
 
+// boundaryNameMatches accepts the synthetic names the boundary scanner gives
+// functions when the image has no symbols. A stripped ELF still has .eh_frame,
+// so a caller can select sub_0x<address> without a symbol table.
+func boundaryNameMatches(boundary core.FunctionBoundary, name string) bool {
+	if boundary.Name != "" && boundary.Name == name {
+		return true
+	}
+	synthetic := fmt.Sprintf("sub_0x%x", boundary.Address)
+	if name == synthetic {
+		return true
+	}
+	return false
+}
+
 func functionBoundary(artifact *core.Artifact, name string) (core.FunctionBoundary, error) {
 	if artifact.Image == nil {
 		return core.FunctionBoundary{}, fmt.Errorf("function %q: artifact has no symbols", name)
@@ -518,7 +532,7 @@ func functionBoundary(artifact *core.Artifact, name string) (core.FunctionBounda
 		return find(entry)
 	}
 	for _, symbol := range artifact.Image.Symbols {
-		if symbol.Name != name && symbol.Mangled != name {
+		if !sym.MatchesName(symbol, name) {
 			continue
 		}
 		return find(symbol)

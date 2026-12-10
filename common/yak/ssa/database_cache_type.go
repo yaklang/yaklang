@@ -546,11 +546,23 @@ func typeFromIrType(store *typeStore, irType *ssadb.IrType) Type {
 			typ.stringCache.Store(&str)
 		}
 		return store.remember(typ)
-	case ObjectTypeKind, SliceTypeKind, MapTypeKind, TupleTypeKind, StructTypeKind:
+	case ObjectTypeKind, SliceTypeKind, MapTypeKind, TupleTypeKind, StructTypeKind, PointerKind:
 		typ := NewObjectType()
 		typ.Name = getParamStr("name")
 		typ.SetFullTypeNames(utils.InterfaceToStringSlice(params["fullTypeName"]))
 		typ.Kind = TypeKind(kind)
+		if rawLayout, ok := params["byteLayout"]; ok && rawLayout != nil {
+			if rawBytes, err := json.Marshal(rawLayout); err == nil {
+				var layout TypeByteLayout
+				if json.Unmarshal(rawBytes, &layout) == nil {
+					typ.byteLayout = &layout
+					typ.IsUnion = layout.IsUnion
+					if layout.ElemCount > 0 {
+						typ.Len = int(layout.ElemCount)
+					}
+				}
+			}
+		}
 		typ.SetId(int64(irType.TypeId))
 		return store.remember(typ)
 	case NumberTypeKind, StringTypeKind, ByteTypeKind, BytesTypeKind, BooleanTypeKind,

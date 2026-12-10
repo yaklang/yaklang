@@ -1563,6 +1563,11 @@ Exports structured report (sarif/irify).`,
 			Usage: `exclude files by glob, e.g. targets/*, vendor/*`,
 		},
 
+		cli.StringFlag{
+			Name:  "entry",
+			Usage: "compile entry file(s), comma-separated; only entry-reachable compile units are built",
+		},
+
 		cli.BoolFlag{
 			Name: "no-save-risk",
 			Usage: "do not persist SyntaxFlow risks or audit result data; risks are still written to " +

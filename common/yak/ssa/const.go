@@ -279,11 +279,11 @@ func (c *Const) FormatInt() (string, bool) {
 	return strconv.FormatUint(bits, 10), true
 }
 
-// IsNumber reports whether the constant is an integer that fits in int64.
-//
-// Deprecated: Use Int64, Uint64, Int, IntInRange, Index, or IsInteger instead.
+// IsNumber reports whether the constant is an integer of any signedness.
+// An unsigned value that does not fit in int64 is still a number: Number()
+// narrows it, but folding must see the original bits.
 func (c *Const) IsNumber() bool {
-	_, ok := c.Int64()
+	_, _, ok := c.decodeInt()
 	return ok
 }
 

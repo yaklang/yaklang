@@ -1,0 +1,130 @@
+{
+  "name": "cpp-class-views",
+  "language": "cpp",
+  "pointer_size": 8,
+  "lowir": [
+    "target: unknown/amd64 (64-bit, little-endian)",
+    "frame: sp=rsp fp=rbp flags=rflags saved=rbp,rbx,r12,r13,r14,r15 growth=-1",
+    "registers: naming=x86 width=64 flags=rflags flags_width=64 args=rdi,rsi,rdx,rcx,r8,r9 return=rax",
+    "function _ZN4node11Environment6GetNowEv @ 0x401000",
+    "block b1 @ 0x401000",
+    "  0x401000  v1:ptr64 = read_register %rdi [read_register]",
+    "  0x401000  v2:i64 = constant 0xc8",
+    "  0x401000  v3:ptr64 = add v1, v2",
+    "  0x401000  v4:i64 = load v3 [read_memory]",
+    "  0x401000  write_register %rax, v4 [write_register]",
+    "  0x401000  v5:i64 = constant 0xd0",
+    "  0x401000  v6:ptr64 = add v1, v5",
+    "  0x401000  v7:i64 = load v6 [read_memory]",
+    "  0x401000  write_register %rax, v7 [write_register]",
+    "  0x401000  v8:i64 = constant 0x610",
+    "  0x401000  v9:ptr64 = add v1, v8",
+    "  0x401000  v10:i64 = load v9 [read_memory]",
+    "  0x401000  write_register %rax, v10 [write_register]",
+    "  0x401000  return [may_trap, unknown]",
+    "function _ZN2v88internal4Heap11RecordStatsEPNS0_9HeapStatsEb @ 0x402000",
+    "block b1 @ 0x402000",
+    "  0x402000  v1:ptr64 = read_register %rdi [read_register]",
+    "  0x402000  v2:i64 = constant 0xd0",
+    "  0x402000  v3:ptr64 = add v1, v2",
+    "  0x402000  v4:i64 = load v3 [read_memory]",
+    "  0x402000  write_register %rax, v4 [write_register]",
+    "  0x402000  v5:i64 = constant 0xd8",
+    "  0x402000  v6:ptr64 = add v1, v5",
+    "  0x402000  v7:i64 = load v6 [read_memory]",
+    "  0x402000  write_register %rax, v7 [write_register]",
+    "  0x402000  v8:i64 = constant 0x6f8",
+    "  0x402000  v9:ptr64 = add v1, v8",
+    "  0x402000  v10:i64 = load v9 [read_memory]",
+    "  0x402000  write_register %rax, v10 [write_register]",
+    "  0x402000  return [may_trap, unknown]"
+  ],
+  "ssair": [
+    "_ZN4node11Environment6GetNowEv <ptr64> (1) arg0",
+    "type: () -> i64",
+    "entry_0: (<nil condition>)",
+    "\t<i64> t2   = <i64> 200",
+    "\t<ptr64> t3 = <ptr64> arg0 add <i64> 200",
+    "\t<i64> t4   = <i64> 208",
+    "\t<ptr64> t5 = <ptr64> arg0 add <i64> 208",
+    "\t<i64> t6   = <i64> 1552",
+    "\t<ptr64> t7 = <ptr64> arg0 add <i64> 1552",
+    "\tret <i64> t8",
+    "_ZN2v88internal4Heap11RecordStatsEPNS0_9HeapStatsEb <ptr64> (1) arg0",
+    "type: () -> i64",
+    "entry_0: (<nil condition>)",
+    "\t<i64> t2   = <i64> 208",
+    "\t<ptr64> t3 = <ptr64> arg0 add <i64> 208",
+    "\t<i64> t4   = <i64> 216",
+    "\t<ptr64> t5 = <ptr64> arg0 add <i64> 216",
+    "\t<i64> t6   = <i64> 1784",
+    "\t<ptr64> t7 = <ptr64> arg0 add <i64> 1784",
+    "\tret <i64> t8"
+  ],
+  "source": [
+    "/* node::Environment view: offsets 200, 208, 1552 */",
+    "struct environment_view {",
+    "  char pad_200[200];",
+    "  unsigned long long field_200;",
+    "  unsigned long long field_208;",
+    "  char pad_216[1336];",
+    "  unsigned long long field_1552;",
+    "};",
+    "",
+    "/* v8::internal::Heap view: offsets 208, 216, 1784 */",
+    "struct heap_view {",
+    "  char pad_208[208];",
+    "  unsigned long long field_208;",
+    "  unsigned long long field_216;",
+    "  char pad_224[1560];",
+    "  unsigned long long field_1784;",
+    "};"
+  ],
+  "expected": {
+    "structs": [
+      {
+        "size": 3272,
+        "members": 1,
+        "fields": [
+          {
+            "offset": 200,
+            "size": 8,
+            "kind": "pointer"
+          },
+          {
+            "offset": 208,
+            "size": 8,
+            "kind": "pointer"
+          },
+          {
+            "offset": 1552,
+            "size": 8,
+            "kind": "int",
+            "unsigned": true
+          }
+        ]
+      },
+      {
+        "size": 1792,
+        "members": 1,
+        "fields": [
+          {
+            "offset": 208,
+            "size": 8,
+            "kind": "int"
+          },
+          {
+            "offset": 216,
+            "size": 8,
+            "kind": "int"
+          },
+          {
+            "offset": 1784,
+            "size": 8,
+            "kind": "int"
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -1022,6 +1022,7 @@ func (b *singleFileBuilder) VisitDelStmt(raw *pythonparser.Del_stmtContext) inte
 			continue
 		}
 		undefined.Kind = ssa.UndefinedValueValid
+		ssa.MarkUninitValue(undefined)
 		b.assignToTarget(target, undefined)
 	}
 	return nil

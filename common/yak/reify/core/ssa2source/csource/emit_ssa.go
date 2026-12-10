@@ -1,0 +1,2386 @@
+package csource
+
+import (
+	"context"
+	"fmt"
+	"math/big"
+	"sort"
+	"strconv"
+	"strings"
+
+	"github.com/yaklang/yaklang/common/yak/reify/core"
+	"github.com/yaklang/yaklang/common/yak/reify/core/ssamachine"
+	"github.com/yaklang/yaklang/common/yak/ssa"
+	"github.com/yaklang/yaklang/common/yak/ssa/ssadb"
+)
+
+// RenderSSA renders a YakSSA program as a compilable C translation unit. The
+// SSA carries the values and control flow; machine carries the memory effects
+// and frame layout the conversion folded away. Debug information supplies
+// structure layouts, local names and function signatures.
+func RenderSSA(ctx context.Context, program *ssa.Program, artifact *core.Artifact, machine *ssamachine.Machine) (string, error) {
+	if program == nil {
+		return "", fmt.Errorf("csource: nil SSA program")
+	}
+	if machine == nil {
+		return "", fmt.Errorf("csource: nil machine model")
+	}
+	ir := syntheticIR(machine)
+	p := newPlatform(artifact, ir)
+	model := LoadModel(artifact, ir, p, program)
+	e := &ssaEmitter{
+		ctx:      ctx,
+		program:  program,
+		artifact: artifact,
+		machine:  machine,
+		p:        p,
+		model:    model,
+		data:     newSSAData(artifact),
+		names:    make(map[string]int),
+	}
+	e.functions = e.selectFunctions()
+	e.selected = make(map[string]bool, len(e.functions))
+	e.functionByName = make(map[string]*ssa.Function, len(e.functions))
+	for _, function := range e.functions {
+		e.selected[function.GetName()] = true
+		e.functionByName[function.GetName()] = function
+	}
+	e.collectData()
+	e.header()
+	for _, function := range e.functions {
+		if err := ctx.Err(); err != nil {
+			return "", err
+		}
+		e.function(function)
+	}
+	e.wrapper()
+	return e.out.String(), nil
+}
+
+func syntheticIR(machine *ssamachine.Machine) *core.LowIR {
+	ir := &core.LowIR{
+		Target:    machine.Target,
+		Frame:     machine.Facts.Frame,
+		Registers: machine.Facts.Registers,
+		Canary:    machine.Facts.Canary,
+	}
+	for _, function := range machine.Functions {
+		ir.Functions = append(ir.Functions, core.Function{Name: function.Name, Address: function.Address})
+	}
+	return ir
+}
+
+type ssaEmitter struct {
+	ctx      context.Context
+	program  *ssa.Program
+	artifact *core.Artifact
+	machine  *ssamachine.Machine
+	p        *platform
+	model    *Model
+	data     *ssaData
+	out      strings.Builder
+	diags    []core.Diagnostic
+
+	functions      []*ssa.Function
+	selected       map[string]bool
+	functionByName map[string]*ssa.Function
+
+	fn            *ssa.Function
+	dfn           *Function
+	frame         ssamachine.Frame
+	frameSize     int64
+	frameID       int
+	params        []*Local
+	paramNames    map[int64]string
+	locals        []*ssaLocal
+	valueNames    map[int64]string
+	valueTypes    map[int64]*CType
+	declared      map[int64]bool
+	phiValues     map[int64]bool
+	loadResults   map[int64]*ssamachine.Effect
+	loadResultIDs map[int64]bool
+	pointerAlias  map[int64]*ssaLocal
+	effects       map[int64][]*ssamachine.Effect
+	startEffect   []*ssamachine.Effect
+	blocks        map[int64]*ssa.BasicBlock
+	predIndex     map[int64]map[int64]int
+	names         map[string]int
+}
+
+// ssaLocal is a DWARF local resolved to the entry-stack-pointer offset.
+type ssaLocal struct {
+	Local     *Local
+	Name      string
+	Offset    int64
+	AltOffset int64
+	HasAlt    bool
+}
+
+func (e *ssaEmitter) knownExtern(name string) bool {
+	base := debugName(name)
+	if isVariadic(base) || isVoidExtern(base) || headerExterns[base] {
+		return true
+	}
+	_, ok := e.p.fallbackExterns()[base]
+	return ok
+}
+
+func (e *ssaEmitter) selectFunctions() []*ssa.Function {
+	byName := make(map[string]*ssa.Function)
+	var ordered []*ssa.Function
+	e.program.Funcs.ForEach(func(_ string, function *ssa.Function) bool {
+		if function == nil || function.IsExtern() || len(function.Blocks) == 0 {
+			return true
+		}
+		if strings.Contains(function.GetVerboseName(), "boundary: plt") {
+			return true
+		}
+		name := function.GetName()
+		if name == "" || e.knownExtern(name) {
+			return true
+		}
+		if existing := byName[name]; existing == nil || (existing.IsExtern() && !function.IsExtern()) || len(function.Blocks) > len(existing.Blocks) {
+			byName[name] = function
+		}
+		ordered = append(ordered, function)
+		return true
+	})
+	start := byName["main"]
+	if start == nil {
+		start = byName["_start"]
+	}
+	if start == nil {
+		return ordered
+	}
+	seen := make(map[*ssa.Function]bool)
+	var result []*ssa.Function
+	queue := []*ssa.Function{start}
+	for len(queue) > 0 {
+		function := queue[0]
+		queue = queue[1:]
+		if function == nil || seen[function] {
+			continue
+		}
+		seen[function] = true
+		result = append(result, function)
+		for _, blockID := range function.Blocks {
+			block, ok := function.GetBasicBlockByID(blockID)
+			if !ok || block == nil {
+				continue
+			}
+			for _, instructionID := range block.Insts {
+				instruction, ok := function.GetValueById(instructionID)
+				if !ok || instruction == nil {
+					continue
+				}
+				call, ok := ssa.ToCall(instruction)
+				if !ok || call == nil {
+					continue
+				}
+				callee, ok := call.GetValueById(call.Method)
+				if !ok {
+					continue
+				}
+				calleeFunction, ok := callee.(*ssa.Function)
+				if !ok || calleeFunction == nil {
+					continue
+				}
+				if target := byName[calleeFunction.GetName()]; target != nil {
+					queue = append(queue, target)
+				}
+			}
+		}
+	}
+	return result
+}
+
+func (e *ssaEmitter) collectData() {
+	seen := make(map[int64]bool)
+	collect := func(value ssa.Value) {
+		if value == nil || seen[value.GetId()] {
+			return
+		}
+		seen[value.GetId()] = true
+		if constant, ok := ssa.ToConstInst(value); ok {
+			if address, ok := constAddress(constant); ok {
+				e.data.ensure(address)
+			}
+		}
+	}
+	e.program.Funcs.ForEach(func(_ string, function *ssa.Function) bool {
+		if function == nil {
+			return true
+		}
+		for _, blockID := range function.Blocks {
+			block, ok := function.GetBasicBlockByID(blockID)
+			if !ok || block == nil {
+				continue
+			}
+			for _, id := range block.Insts {
+				value, ok := function.GetValueById(id)
+				if !ok || value == nil {
+					continue
+				}
+				collect(value)
+			}
+			for _, id := range block.Phis {
+				value, ok := function.GetValueById(id)
+				if ok && value != nil {
+					collect(value)
+				}
+			}
+		}
+		return true
+	})
+	for _, effects := range e.machine.Effects {
+		for _, effect := range effects {
+			collect(effect.Address)
+			collect(effect.Value)
+		}
+	}
+}
+
+func (e *ssaEmitter) header() {
+	e.out.WriteString("/* Generated by reify from LowIR SSA. */\n")
+	e.out.WriteString("#include <stdalign.h>\n")
+	e.out.WriteString("#include <stdbool.h>\n")
+	e.out.WriteString("#include <stddef.h>\n")
+	e.out.WriteString("#include <stdint.h>\n")
+	e.out.WriteString("#include <stdio.h>\n")
+	// <stdlib.h> defines struct timeval, struct timespec and the pthread
+	// internals on glibc. A Go or C program that has its own type with one of
+	// those names would then redefine it. The generated code only needs the
+	// prototypes, so declare them here instead of including the header.
+	e.out.WriteString("void *malloc(size_t);\n")
+	e.out.WriteString("void *calloc(size_t, size_t);\n")
+	e.out.WriteString("void *realloc(void *, size_t);\n")
+	e.out.WriteString("void free(void *);\n")
+	e.out.WriteString("void abort(void) __attribute__((__noreturn__));\n")
+	e.out.WriteString("void exit(int) __attribute__((__noreturn__));\n")
+	e.out.WriteString("void _exit(int) __attribute__((__noreturn__));\n")
+	e.out.WriteString("long strtol(const char *, char **, int);\n")
+	e.out.WriteString("unsigned long strtoul(const char *, char **, int);\n")
+	e.out.WriteString("long long strtoll(const char *, char **, int);\n")
+	e.out.WriteString("unsigned long long strtoull(const char *, char **, int);\n")
+	e.out.WriteString("double strtod(const char *, char **);\n")
+	e.out.WriteString("float strtof(const char *, char **);\n")
+	e.out.WriteString("int atoi(const char *);\n")
+	e.out.WriteString("long atol(const char *);\n")
+	e.out.WriteString("long long atoll(const char *);\n")
+	e.out.WriteString("char *getenv(const char *);\n")
+	e.out.WriteString("int system(const char *);\n")
+	e.out.WriteString("void qsort(void *, size_t, size_t, int (*)(const void *, const void *));\n")
+	e.out.WriteString("void *bsearch(const void *, const void *, size_t, size_t, int (*)(const void *, const void *));\n")
+	e.out.WriteString("int rand(void);\n")
+	e.out.WriteString("void srand(unsigned int);\n")
+	e.out.WriteString("int abs(int);\n")
+	e.out.WriteString("long labs(long);\n")
+	e.out.WriteString("long long llabs(long long);\n")
+	e.out.WriteString("#include <string.h>\n")
+	e.out.WriteString("extern void __stack_chk_fail(void);\n\n")
+	for _, name := range e.model.Order {
+		e.structDef(e.model.Structs[name])
+	}
+	for _, blob := range e.data.blobs {
+		e.data.definition(&e.out, blob)
+	}
+	for _, function := range e.functions {
+		ret, params, name := e.signature(function)
+		fmt.Fprintf(&e.out, "static %s %s(%s);\n", CTypeName(ret), name, e.paramDecls(params))
+	}
+	e.externPrototypes()
+	e.out.WriteString("\n")
+}
+
+func (e *ssaEmitter) structDef(def *StructDef) {
+	if def == nil {
+		return
+	}
+	kind := "struct"
+	if def.Union {
+		kind = "union"
+	}
+	fmt.Fprintf(&e.out, "%s %s {\n", kind, def.Name)
+	cursor := int64(0)
+	for index, field := range def.Fields {
+		if field.Offset > cursor {
+			fmt.Fprintf(&e.out, "    uint8_t __pad_%d[%d];\n", index, field.Offset-cursor)
+		}
+		name := field.Name
+		if name == "" {
+			name = fmt.Sprintf("field_%d", index)
+		}
+		fmt.Fprintf(&e.out, "    %s;\n", Declare(field.Type, name))
+		if field.Offset >= cursor {
+			cursor = field.Offset + field.Size
+		}
+	}
+	if def.Size > cursor {
+		fmt.Fprintf(&e.out, "    uint8_t __tail[%d];\n", def.Size-cursor)
+	}
+	fmt.Fprintf(&e.out, "};\n\n")
+}
+
+func (e *ssaEmitter) signature(function *ssa.Function) (*CType, []*Local, string) {
+	name := "reify_" + sanitize(function.GetName())
+	description := e.modelFunction(function.GetName())
+	goABI := e.artifact != nil && e.artifact.Language != nil && e.artifact.Language.Language == core.LanguageGo
+	if description == nil || !e.model.HasDWARF || goABI {
+		// Without DWARF the model has no signature. Preserve the SSA calling
+		// convention so calls and parameters keep their values.
+		if function.GetName() == "main" {
+			return &CType{Kind: TypeInt, Bits: 32, Size: 4}, nil, name
+		}
+		return e.ssaReturnType(function), e.ssaParams(function), name
+	}
+	ret := description.Return
+	params := description.Params
+	if ret == nil {
+		ret = &CType{Kind: TypeVoid}
+	}
+	return ret, params, name
+}
+
+func (e *ssaEmitter) ssaParams(function *ssa.Function) []*Local {
+	params := make([]*Local, 0, len(function.Params))
+	for _, id := range function.Params {
+		value, ok := function.GetValueById(id)
+		if !ok || value == nil {
+			continue
+		}
+		if value.GetName() == "frame" || value.GetName() == "entry_rsp" {
+			continue
+		}
+		typ := e.cType(value.GetType())
+		if recovered := e.model.Recovered[value.GetId()]; recovered != nil {
+			typ = recovered
+		}
+		params = append(params, &Local{Name: fmt.Sprintf("p%d", len(params)), Type: typ})
+	}
+	return params
+}
+
+func (e *ssaEmitter) ssaReturnType(function *ssa.Function) *CType {
+	for _, blockID := range function.Blocks {
+		block, ok := function.GetBasicBlockByID(blockID)
+		if !ok || block == nil {
+			continue
+		}
+		for _, id := range block.Insts {
+			instruction, ok := function.GetInstructionById(id)
+			if !ok || instruction == nil {
+				continue
+			}
+			ret, ok := instruction.(*ssa.Return)
+			if !ok || len(ret.Results) == 0 {
+				continue
+			}
+			if value, ok := function.GetValueById(ret.Results[0]); ok && value != nil {
+				return e.cType(value.GetType())
+			}
+		}
+	}
+	return &CType{Kind: TypeVoid}
+}
+
+func (e *ssaEmitter) paramDecls(params []*Local) string {
+	if len(params) == 0 {
+		return ""
+	}
+	parts := make([]string, 0, len(params))
+	for index, param := range params {
+		name := param.Name
+		if !validIdentifier(name) {
+			name = fmt.Sprintf("p%d", index)
+		}
+		parts = append(parts, Declare(param.Type, name))
+	}
+	return strings.Join(parts, ", ")
+}
+
+func (e *ssaEmitter) modelFunction(name string) *Function {
+	if function := e.model.Functions[name]; function != nil {
+		return function
+	}
+	for candidate := name; strings.HasPrefix(candidate, "_"); {
+		candidate = candidate[1:]
+		if function := e.model.Functions[candidate]; function != nil {
+			return function
+		}
+	}
+	return nil
+}
+
+func (e *ssaEmitter) modelExtern(name string) *Function {
+	if function := e.model.Externs[name]; function != nil {
+		return function
+	}
+	for candidate := name; strings.HasPrefix(candidate, "_"); {
+		candidate = candidate[1:]
+		if function := e.model.Externs[candidate]; function != nil {
+			return function
+		}
+	}
+	return nil
+}
+
+func (e *ssaEmitter) externPrototypes() {
+	seen := make(map[string]bool)
+	e.program.Funcs.ForEach(func(_ string, function *ssa.Function) bool {
+		if function == nil {
+			return true
+		}
+		for _, blockID := range function.Blocks {
+			block, ok := function.GetBasicBlockByID(blockID)
+			if !ok || block == nil {
+				continue
+			}
+			for _, id := range block.Insts {
+				value, ok := function.GetValueById(id)
+				if !ok || value == nil {
+					continue
+				}
+				call, ok := ssa.ToCall(value)
+				if !ok || call == nil {
+					continue
+				}
+				callee, ok := call.GetValueById(call.Method)
+				if !ok || callee == nil {
+					continue
+				}
+				name := debugName(callee.GetName())
+				if name == "" || seen[name] || headerExterns[name] || e.selected[name] {
+					continue
+				}
+				if !validIdentifier(name) {
+					name = sanitize(name)
+				}
+				if seen[name] {
+					continue
+				}
+				seen[name] = true
+				fmt.Fprintf(&e.out, "uint64_t %s();\n", name)
+			}
+		}
+		return true
+	})
+}
+
+func (e *ssaEmitter) wrapper() {
+	for _, function := range e.functions {
+		if function.GetName() != "main" {
+			continue
+		}
+		e.out.WriteString("int main(void) {\n")
+		// The lifted entry keeps the original return value; dropping it changes
+		// the exit status of the recovered program.
+		e.out.WriteString("    return (int)reify_main();\n")
+		e.out.WriteString("}\n")
+		return
+	}
+}
+
+// ----- per function ---------------------------------------------------------
+
+func (e *ssaEmitter) function(function *ssa.Function) {
+	e.fn = function
+	e.dfn = e.modelFunction(function.GetName())
+	e.frame = e.machine.Frames[function]
+	e.frameID++
+	e.paramNames = make(map[int64]string)
+	e.valueNames = make(map[int64]string)
+	e.valueTypes = make(map[int64]*CType)
+	e.declared = make(map[int64]bool)
+	e.phiValues = make(map[int64]bool)
+	e.loadResults = make(map[int64]*ssamachine.Effect)
+	e.loadResultIDs = make(map[int64]bool)
+	e.pointerAlias = make(map[int64]*ssaLocal)
+	e.names = make(map[string]int)
+	e.effects = make(map[int64][]*ssamachine.Effect)
+	e.startEffect = nil
+	e.blocks = make(map[int64]*ssa.BasicBlock)
+	e.predIndex = make(map[int64]map[int64]int)
+	e.locals = nil
+
+	ret, params, name := e.signature(function)
+	e.params = params
+	e.bindParams(params)
+	e.collectLocals()
+	e.collectPointerAliases()
+	e.collectEffects()
+	e.collectValues()
+	e.frameSize = e.frameBytes()
+
+	fmt.Fprintf(&e.out, "static %s %s(%s) {\n", CTypeName(ret), name, e.paramDecls(params))
+	if e.frameSize > 0 {
+		fmt.Fprintf(&e.out, "    uint8_t __reify_frame_%d[%d] = {0};\n", e.frameID, e.frameSize)
+		fmt.Fprintf(&e.out, "    uint8_t *frame = __reify_frame_%d + %d;\n", e.frameID, e.frameSize)
+	}
+	for _, local := range e.locals {
+		if local.Name == "" || local.Local.Param {
+			continue
+		}
+		fmt.Fprintf(&e.out, "    %s = {0};\n", Declare(local.Local.Type, local.Name))
+	}
+	for _, id := range e.valueOrder() {
+		if e.declared[id] {
+			continue
+		}
+		if _, isParam := e.paramNames[id]; isParam {
+			e.declared[id] = true
+			continue
+		}
+		if e.valueName(id) == "frame" || e.isParamName(e.valueName(id)) {
+			e.declared[id] = true
+			continue
+		}
+		if value, ok := e.fn.GetValueById(id); ok && value != nil {
+			switch value.(type) {
+			case *ssa.Function, *ssa.ExternLib:
+				e.declared[id] = true
+				continue
+			}
+		}
+		typ := e.valueType(id)
+		fmt.Fprintf(&e.out, "    %s;\n", Declare(typ, e.valueName(id)))
+		e.declared[id] = true
+	}
+	e.out.WriteString("\n")
+	for _, blockID := range function.Blocks {
+		if err := e.ctx.Err(); err != nil {
+			return
+		}
+		block, ok := function.GetBasicBlockByID(blockID)
+		if !ok || block == nil {
+			continue
+		}
+		e.block(block)
+	}
+	e.out.WriteString("}\n\n")
+}
+
+func (e *ssaEmitter) bindParams(params []*Local) {
+	var values []ssa.Value
+	for _, id := range e.fn.Params {
+		value, ok := e.fn.GetValueById(id)
+		if ok && value != nil {
+			values = append(values, value)
+		}
+	}
+	index := 0
+	for _, value := range values {
+		name := value.GetName()
+		if name == "frame" || name == "entry_rsp" {
+			e.paramNames[value.GetId()] = "frame"
+			continue
+		}
+		if index < len(params) {
+			paramName := params[index].Name
+			if !validIdentifier(paramName) {
+				paramName = fmt.Sprintf("p%d", index)
+			}
+			e.paramNames[value.GetId()] = paramName
+			index++
+			continue
+		}
+	}
+}
+
+func (e *ssaEmitter) collectLocals() {
+	if !e.model.HasDWARF {
+		e.collectRecoveredLocals()
+		return
+	}
+	if e.dfn == nil {
+		return
+	}
+	seen := make(map[int64]bool)
+	add := func(local *Local, offset int64, alt int64, hasAlt bool) {
+		if local == nil || local.Param {
+			return
+		}
+		if seen[offset] {
+			return
+		}
+		seen[offset] = true
+		name := sanitize(local.Name)
+		if name == "" {
+			name = fmt.Sprintf("slot_%x", uint64(offset))
+		}
+		e.locals = append(e.locals, &ssaLocal{
+			Local: local, Name: e.uniqueLocal(name), Offset: offset,
+			AltOffset: alt, HasAlt: hasAlt,
+		})
+	}
+	for _, local := range e.dfn.Locals {
+		offset, ok := e.localOffset(local.Base, local.Offset)
+		if !ok {
+			continue
+		}
+		alt, hasAlt := int64(0), false
+		if local.AltBase != "" {
+			if value, ok := e.localOffset(local.AltBase, local.AltOffset); ok {
+				alt, hasAlt = value, true
+			}
+		}
+		add(local, offset, alt, hasAlt)
+	}
+}
+
+func (e *ssaEmitter) localOffset(base string, offset int64) (int64, bool) {
+	delta, ok := ssamachine.RegisterOffset(e.frame, base, e.machine.Facts)
+	if !ok {
+		if base == "" {
+			return 0, false
+		}
+		// Some targets describe the frame base with a callee-saved register
+		// (PowerPC r31, for example). The effect addresses are relative to the
+		// same frame, so the DWARF offset is already the frame offset.
+		return offset, true
+	}
+	if base == "" && e.frame.FPSet {
+		// frame is the entry stack pointer. A CFA-relative DWARF location is
+		// one saved frame pointer above it on targets that push one.
+		delta += e.frame.FP
+	}
+	return delta + offset, true
+}
+
+// collectRecoveredLocals turns recovered frame slots into ordinary locals.
+// localAt then routes every access in the slot through the variable name.
+func (e *ssaEmitter) collectRecoveredLocals() {
+	for _, stack := range e.model.RecoveredStack[e.fn.GetId()] {
+		if stack == nil || stack.Type == nil {
+			continue
+		}
+		name := e.uniqueLocal(stack.Name)
+		e.locals = append(e.locals, &ssaLocal{
+			Local:  &Local{Name: name, Base: "frame", Offset: stack.Offset, Size: stack.Size, Type: stack.Type},
+			Name:   name,
+			Offset: stack.Offset,
+		})
+	}
+}
+
+// castScalarPointer adds an explicit cast when a recovered pointer type is
+// applied to a slot that C declared as an integer. The slot holds the pointer;
+// it is not itself a structure variable.
+func (e *ssaEmitter) castScalarPointer(base string, typ *CType) string {
+	if typ == nil || typ.Kind != TypePointer || typ.Elem == nil || typ.Elem.Kind != TypeStruct {
+		return base
+	}
+	for _, local := range e.locals {
+		if local.Name != base && local.Local.Name != base {
+			continue
+		}
+		slot := local.Local.Type
+		if slot != nil && (slot.Kind == TypePointer || slot.Kind == TypeStruct) {
+			return base
+		}
+		return fmt.Sprintf("((%s)(uintptr_t)(%s))", CTypeName(typ), base)
+	}
+	return base
+}
+
+func (e *ssaEmitter) localAt(offset int64) *ssaLocal {
+	for _, local := range e.locals {
+		if offset < local.Offset {
+			continue
+		}
+		size := local.Local.Size
+		if size <= 0 {
+			size = local.Local.Type.SizeBytes()
+		}
+		if size <= 0 {
+			size = 8
+		}
+		if offset < local.Offset+size {
+			return local
+		}
+	}
+	return nil
+}
+
+func (e *ssaEmitter) paramLocal(name string) *ssaLocal {
+	for _, param := range e.params {
+		if param.Name == name && param.Type != nil && param.Type.Kind == TypePointer {
+			return &ssaLocal{Name: name, Local: param}
+		}
+	}
+	return nil
+}
+
+func (e *ssaEmitter) collectPointerAliases() {
+	for _, blockID := range e.fn.Blocks {
+		block, ok := e.fn.GetBasicBlockByID(blockID)
+		if !ok || block == nil {
+			continue
+		}
+		for _, phiID := range block.Phis {
+			phi, ok := e.fn.GetValueById(phiID)
+			if !ok || phi == nil {
+				continue
+			}
+			phiValue, ok := ssa.ToPhi(phi)
+			if !ok || phiValue == nil {
+				continue
+			}
+			for _, edgeID := range phiValue.Edge {
+				edge, ok := e.fn.GetValueById(edgeID)
+				if !ok || edge == nil {
+					continue
+				}
+				if param, ok := edge.(*ssa.Parameter); ok {
+					if name, ok := e.paramNames[param.GetId()]; ok {
+						if local := e.paramLocal(name); local != nil {
+							e.pointerAlias[phiValue.GetId()] = local
+							e.valueNames[phiValue.GetId()] = name
+							e.valueTypes[phiValue.GetId()] = local.Local.Type
+							break
+						}
+					}
+				}
+			}
+		}
+	}
+	var pointerLocals []*ssaLocal
+	for _, local := range e.locals {
+		if local.Local.Type != nil && local.Local.Type.Kind == TypePointer {
+			pointerLocals = append(pointerLocals, local)
+		}
+	}
+	for _, effect := range e.machine.Effects[e.fn] {
+		if effect.Kind != ssamachine.Store || effect.Value == nil || effect.Address == nil {
+			continue
+		}
+		info := e.analyze(effect.Address, 0)
+		if info.failed || info.local == nil || info.disp != info.local.Offset {
+			continue
+		}
+		if info.local.Local.Type != nil && info.local.Local.Type.Kind == TypePointer {
+			if _, exists := e.pointerAlias[effect.Value.GetId()]; !exists {
+				e.pointerAlias[effect.Value.GetId()] = info.local
+			}
+		}
+	}
+	if len(pointerLocals) == 1 {
+		for _, effect := range e.machine.Effects[e.fn] {
+			if effect.Kind != ssamachine.Store || effect.Value == nil {
+				continue
+			}
+			if _, ok := ssa.ToCall(effect.Value); ok {
+				e.pointerAlias[effect.Value.GetId()] = pointerLocals[0]
+			}
+		}
+	}
+}
+
+func (e *ssaEmitter) collectEffects() {
+	for _, effect := range e.machine.Effects[e.fn] {
+		if effect.Kind == ssamachine.Load && effect.Result != nil && isLoadMarker(effect.Result) {
+			e.loadResultIDs[effect.Result.GetId()] = true
+			e.loadResults[effect.Result.GetId()] = &effect
+		}
+		anchor := int64(0)
+		if effect.After != nil {
+			anchor = effect.After.GetId()
+		}
+		if anchor == 0 {
+			e.startEffect = append(e.startEffect, &effect)
+		} else {
+			e.effects[anchor] = append(e.effects[anchor], &effect)
+		}
+	}
+}
+
+func (e *ssaEmitter) collectValues() {
+	for _, id := range e.fn.Params {
+		e.ensureValueName(id)
+	}
+	for _, blockID := range e.fn.Blocks {
+		block, ok := e.fn.GetBasicBlockByID(blockID)
+		if !ok || block == nil {
+			continue
+		}
+		e.blocks[blockID] = block
+		for index, pred := range block.Preds {
+			if e.predIndex[blockID] == nil {
+				e.predIndex[blockID] = make(map[int64]int)
+			}
+			e.predIndex[blockID][pred] = index
+		}
+		for _, id := range block.Phis {
+			e.phiValues[id] = true
+			e.ensureValueName(id)
+		}
+		for _, id := range block.Insts {
+			if instruction, ok := e.fn.GetInstructionById(id); ok {
+				if _, ok := instruction.(ssa.Value); ok {
+					e.ensureValueName(id)
+				}
+			}
+		}
+	}
+	for _, effect := range e.machine.Effects[e.fn] {
+		if effect.Value != nil {
+			e.ensureValueName(effect.Value.GetId())
+		}
+		if effect.Result != nil {
+			e.ensureValueName(effect.Result.GetId())
+		}
+	}
+	for id := range e.loadResultIDs {
+		e.ensureValueName(id)
+	}
+	queue := make([]int64, 0, len(e.valueNames))
+	for id := range e.valueNames {
+		queue = append(queue, id)
+	}
+	for _, effect := range e.machine.Effects[e.fn] {
+		if effect.Value != nil {
+			queue = append(queue, effect.Value.GetId())
+		}
+		if effect.Address != nil {
+			queue = append(queue, effect.Address.GetId())
+		}
+	}
+	seen := make(map[int64]bool, len(queue))
+	for len(queue) > 0 && len(seen) < 20000 {
+		id := queue[0]
+		queue = queue[1:]
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		value, ok := e.fn.GetValueById(id)
+		if !ok || value == nil {
+			e.ensureValueName(id)
+			continue
+		}
+		e.ensureValueName(id)
+		for _, operand := range value.GetValues() {
+			if operand != nil {
+				queue = append(queue, operand.GetId())
+			}
+		}
+	}
+}
+
+func (e *ssaEmitter) ensureValueName(id int64) string {
+	if name, ok := e.valueNames[id]; ok {
+		return name
+	}
+	value, ok := e.fn.GetValueById(id)
+	if !ok || value == nil {
+		name := fmt.Sprintf("v%d", id)
+		e.valueNames[id] = name
+		return name
+	}
+	name := fmt.Sprintf("v%d", id)
+	if param, ok := e.paramNames[id]; ok {
+		name = param
+	} else if value.GetName() == "frame" || value.GetName() == "entry_rsp" {
+		name = "frame"
+	}
+	e.valueNames[id] = name
+	return name
+}
+
+func (e *ssaEmitter) valueName(id int64) string {
+	if name := e.valueNames[id]; name != "" {
+		return name
+	}
+	return fmt.Sprintf("v%d", id)
+}
+
+func (e *ssaEmitter) valueType(id int64) *CType {
+	if typ, ok := e.valueTypes[id]; ok {
+		return typ
+	}
+	if e.model != nil && e.model.Recovered != nil {
+		if typ := e.model.Recovered[id]; typ != nil {
+			e.valueTypes[id] = typ
+			return typ
+		}
+	}
+	var typ *CType
+	if value, ok := e.fn.GetValueById(id); ok && value != nil {
+		typ = e.cType(value.GetType())
+		if local := e.valueLocal(value); local != nil && local.Local.Type != nil {
+			typ = local.Local.Type
+		}
+	}
+	if typ == nil {
+		typ = &CType{Kind: TypeUInt, Bits: 64, Size: 8}
+	}
+	e.valueTypes[id] = typ
+	return typ
+}
+
+func (e *ssaEmitter) valueOrder() []int64 {
+	var ids []int64
+	for _, blockID := range e.fn.Blocks {
+		block, ok := e.fn.GetBasicBlockByID(blockID)
+		if !ok || block == nil {
+			continue
+		}
+		ids = append(ids, block.Phis...)
+		ids = append(ids, block.Insts...)
+	}
+	for id := range e.loadResultIDs {
+		ids = append(ids, id)
+	}
+	for id := range e.valueNames {
+		ids = append(ids, id)
+	}
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	return ids
+}
+
+func (e *ssaEmitter) frameBytes() int64 {
+	size := int64(64)
+	if e.frame.SP < 0 {
+		size = -e.frame.SP + 64
+	}
+	for _, effects := range e.effects {
+		for _, effect := range effects {
+			if info := e.analyze(effect.Address, 0); info.base == "frame" && info.disp < 0 {
+				if want := -info.disp + 32; want > size {
+					size = want
+				}
+			}
+		}
+	}
+	for _, effect := range e.startEffect {
+		if info := e.analyze(effect.Address, 0); info.base == "frame" && info.disp < 0 {
+			if want := -info.disp + 32; want > size {
+				size = want
+			}
+		}
+	}
+	return (size + 15) &^ 15
+}
+
+func (e *ssaEmitter) uniqueLocal(name string) string {
+	if cKeywords[name] {
+		name = "loc_" + name
+	}
+	if count := e.names[name]; count > 0 {
+		e.names[name] = count + 1
+		return fmt.Sprintf("%s_%d", name, count)
+	}
+	e.names[name] = 1
+	return name
+}
+
+func (e *ssaEmitter) block(block *ssa.BasicBlock) {
+	fmt.Fprintf(&e.out, "L_%s: ;\n", sanitize(block.GetName()))
+	for _, effect := range e.startEffect {
+		e.effect(effect)
+	}
+	for _, id := range block.Insts {
+		instruction, ok := e.fn.GetInstructionById(id)
+		if !ok || instruction == nil {
+			continue
+		}
+		if ifInstruction, ok := instruction.(*ssa.If); ok {
+			e.branch(block, ifInstruction)
+			return
+		}
+		if jump, ok := instruction.(*ssa.Jump); ok {
+			e.jump(block, jump)
+			return
+		}
+		if ret, ok := instruction.(*ssa.Return); ok {
+			e.returnValue(ret)
+			return
+		}
+		value, ok := instruction.(ssa.Value)
+		if !ok {
+			continue
+		}
+		e.emitValue(value)
+		e.emitEffects(id)
+	}
+	if e.signatureReturnVoid() {
+		e.out.WriteString("    return;\n")
+	} else {
+		e.out.WriteString("    return 0;\n")
+	}
+}
+
+func (e *ssaEmitter) emitValue(value ssa.Value) bool {
+	id := value.GetId()
+	if _, ok := value.(*ssa.ConstInst); ok {
+		return false
+	}
+	if _, ok := value.(*ssa.Phi); ok {
+		return false
+	}
+	if _, ok := value.(*ssa.Parameter); ok {
+		return false
+	}
+	if _, ok := value.(*ssa.Undefined); ok {
+		return false
+	}
+	if e.loadResultIDs[id] {
+		return false
+	}
+	var expression string
+	if call, ok := value.(*ssa.Call); ok {
+		expression = e.call(call)
+	} else {
+		expression = e.expression(value)
+	}
+	if expression == "" {
+		return false
+	}
+	fmt.Fprintf(&e.out, "    %s = (%s)(%s);\n", e.valueName(id), CTypeName(e.valueType(id)), expression)
+	return true
+}
+
+func (e *ssaEmitter) emitEffects(id int64) {
+	for _, effect := range e.effects[id] {
+		e.effect(effect)
+	}
+}
+
+func (e *ssaEmitter) branch(block *ssa.BasicBlock, instruction *ssa.If) {
+	condition, ok := e.fn.GetValueById(instruction.Cond)
+	if !ok || condition == nil {
+		e.out.WriteString("    return 0;\n")
+		return
+	}
+	trueBlock, _ := e.fn.GetBasicBlockByID(instruction.True)
+	falseBlock, _ := e.fn.GetBasicBlockByID(instruction.False)
+	fmt.Fprintf(&e.out, "    if (%s) {\n", e.expression(condition))
+	e.edge(block, trueBlock)
+	e.out.WriteString("    } else {\n")
+	e.edge(block, falseBlock)
+	e.out.WriteString("    }\n")
+}
+
+func (e *ssaEmitter) jump(block *ssa.BasicBlock, instruction *ssa.Jump) {
+	target, _ := e.fn.GetBasicBlockByID(instruction.To)
+	e.edge(block, target)
+}
+
+func (e *ssaEmitter) edge(from, to *ssa.BasicBlock) {
+	if to == nil {
+		e.out.WriteString("        return 0;\n")
+		return
+	}
+	index, ok := e.predIndex[to.GetId()][from.GetId()]
+	if ok {
+		for _, phiID := range to.Phis {
+			value, ok := e.fn.GetValueById(phiID)
+			if !ok || value == nil {
+				continue
+			}
+			phi, ok := value.(*ssa.Phi)
+			if !ok || index >= len(phi.Edge) {
+				continue
+			}
+			incoming, ok := e.fn.GetValueById(phi.Edge[index])
+			if !ok || incoming == nil {
+				continue
+			}
+			fmt.Fprintf(&e.out, "        %s = (%s)(%s);\n", e.valueName(phiID), CTypeName(e.valueType(phiID)), e.expression(incoming))
+		}
+	}
+	fmt.Fprintf(&e.out, "        goto L_%s;\n", sanitize(to.GetName()))
+}
+
+func (e *ssaEmitter) returnValue(instruction *ssa.Return) {
+	if e.signatureReturnVoid() {
+		e.out.WriteString("    return;\n")
+		return
+	}
+	if len(instruction.Results) == 0 {
+		if e.signatureReturnVoid() {
+			e.out.WriteString("    return;\n")
+		} else {
+			e.out.WriteString("    return 0;\n")
+		}
+		return
+	}
+	value, ok := e.fn.GetValueById(instruction.Results[0])
+	if !ok || value == nil {
+		e.out.WriteString("    return 0;\n")
+		return
+	}
+	text := e.expression(value)
+	ret, _, _ := e.signature(e.fn)
+	if ret.Kind == TypeStruct || ret.Kind == TypeArray {
+		e.out.WriteString("    return " + text + ";\n")
+	} else {
+		e.out.WriteString("    return (" + CTypeName(ret) + ")(" + text + ");\n")
+	}
+}
+
+func (e *ssaEmitter) signatureReturnVoid() bool {
+	ret, _, _ := e.signature(e.fn)
+	return ret.Kind == TypeVoid
+}
+
+func (e *ssaEmitter) expression(value ssa.Value) string {
+	if value == nil {
+		return "0"
+	}
+	if e.loadResultIDs[value.GetId()] {
+		return e.valueName(value.GetId())
+	}
+	if _, ok := value.(*ssa.Call); ok {
+		return e.valueName(value.GetId())
+	}
+	info := e.analyze(value, 0)
+	pointerLike := isPointerSSA(value.GetType()) || (!info.failed && info.base == "frame" && info.local != nil)
+	if pointerLike {
+		switch value.(type) {
+		case *ssa.Parameter, *ssa.Call, *ssa.Phi, *ssa.Undefined, *ssa.ConstInst:
+		default:
+			if text, ok := e.addressExpression(value); ok {
+				return text
+			}
+		}
+	}
+	if constant, ok := ssa.ToConstInst(value); ok {
+		return e.constantExpression(constant)
+	}
+	if cast, ok := ssa.ToTypeCast(value); ok {
+		inner, ok := e.fn.GetValueById(cast.Value)
+		if !ok || inner == nil {
+			return "0"
+		}
+		text := e.expression(inner)
+		if constant, ok := ssa.ToConstInst(inner); ok {
+			if _, isString := constant.GetRawValue().(string); isString && !isPointerSSA(value.GetType()) {
+				// An unsupported operation leaves a symbolic marker. Casting
+				// that string to a number is not valid C; an unknown value is 0.
+				text = "0"
+			}
+		}
+		return fmt.Sprintf("(%s)(%s)", CTypeName(e.cType(value.GetType())), text)
+	}
+	if binop, ok := ssa.ToBinOp(value); ok {
+		left, _ := e.fn.GetValueById(binop.X)
+		right, _ := e.fn.GetValueById(binop.Y)
+		operator := binaryOperator(binop.Op)
+		leftText := e.expression(left)
+		rightText := e.expression(right)
+		switch binop.Op {
+		case ssa.OpAdd, ssa.OpSub:
+			// LowIR adds byte offsets. Cast pointer operands to a byte
+			// pointer so C does not scale the offset by the pointee size.
+			if isPointerSSA(left.GetType()) {
+				leftText = fmt.Sprintf("((uint8_t *)(uintptr_t)(%s))", leftText)
+			}
+			if isPointerSSA(right.GetType()) {
+				rightText = fmt.Sprintf("((uint8_t *)(uintptr_t)(%s))", rightText)
+			}
+		case ssa.OpAnd, ssa.OpOr, ssa.OpXor, ssa.OpShl, ssa.OpShr:
+			leftText = fmt.Sprintf("((uint64_t)(uintptr_t)(%s))", leftText)
+			rightText = fmt.Sprintf("((uint64_t)(uintptr_t)(%s))", rightText)
+		case ssa.OpAndNot:
+			leftText = fmt.Sprintf("((uint64_t)(uintptr_t)(%s))", leftText)
+			rightText = fmt.Sprintf("(~((uint64_t)(uintptr_t)(%s)))", rightText)
+		}
+		return fmt.Sprintf("(%s %s %s)", leftText, operator, rightText)
+	}
+	if unop, ok := ssa.ToUnOp(value); ok {
+		inner, _ := e.fn.GetValueById(unop.X)
+		switch unop.Op {
+		case ssa.OpNeg:
+			return "(-" + e.expression(inner) + ")"
+		case ssa.OpBitwiseNot:
+			return "(~" + e.expression(inner) + ")"
+		}
+		return e.expression(inner)
+	}
+	if call, ok := ssa.ToCall(value); ok {
+		return e.call(call)
+	}
+	if parameter, ok := ssa.ToParameter(value); ok {
+		if name, ok := e.paramNames[parameter.GetId()]; ok {
+			return name
+		}
+		return e.valueName(parameter.GetId())
+	}
+	if value.GetName() == "frame" || value.GetName() == "entry_rsp" {
+		return "frame"
+	}
+	if undefined, ok := ssa.ToUndefined(value); ok {
+		_ = undefined
+		return "0"
+	}
+	return e.valueName(value.GetId())
+}
+
+func (e *ssaEmitter) call(call *ssa.Call) string {
+	callee, ok := call.GetValueById(call.Method)
+	if !ok || callee == nil {
+		return "0"
+	}
+	name := callee.GetName()
+	args := make([]string, 0, len(call.Args))
+	for _, id := range call.Args {
+		value, ok := call.GetValueById(id)
+		if !ok || value == nil {
+			continue
+		}
+		text := e.expression(value)
+		switch value.(type) {
+		case *ssa.Parameter, *ssa.Call, *ssa.Phi, *ssa.Undefined, *ssa.ConstInst:
+		default:
+			if address, ok := e.addressExpression(value); ok {
+				text = address
+			}
+		}
+		args = append(args, text)
+	}
+	if function, ok := callee.(*ssa.Function); ok && e.selected[function.GetName()] && !e.knownExtern(function.GetName()) {
+		if canonical := e.functionByName[function.GetName()]; canonical != nil {
+			function = canonical
+		}
+		ret, params, _ := e.signature(function)
+		if !isVariadic(function.GetName()) && len(params) < len(args) {
+			args = args[:len(params)]
+		}
+		for len(args) < len(params) {
+			args = append(args, "0")
+		}
+		for index := range args {
+			if index < len(params) {
+				args[index] = fmt.Sprintf("(%s)(%s)", CTypeName(params[index].Type), args[index])
+			}
+		}
+		callText := fmt.Sprintf("reify_%s(%s)", sanitize(function.GetName()), strings.Join(args, ", "))
+		if ret.Kind == TypeVoid {
+			return fmt.Sprintf("((void)(%s), 0)", callText)
+		}
+		return callText
+	}
+	name = debugName(name)
+	// A Go or Rust symbol contains dots, slashes and generic brackets. C only
+	// accepts identifier characters, so the call and its prototype share the
+	// sanitized spelling.
+	lookup := name
+	if !validIdentifier(name) {
+		name = sanitize(name)
+	}
+	description := e.modelExtern(lookup)
+	base := debugName(lookup)
+	if description == nil || len(description.Params) == 0 {
+		if params := e.p.fallbackExterns()[base]; len(params) > 0 {
+			description = &Function{Name: base, Params: params}
+		}
+	}
+	if isVariadic(base) && len(args) > 0 {
+		args[0] = fmt.Sprintf("(char *)(%s)", args[0])
+	}
+	if description != nil && len(description.Params) > 0 {
+		if !isVariadic(base) && len(args) > len(description.Params) {
+			args = args[:len(description.Params)]
+		}
+		for len(args) < len(description.Params) {
+			args = append(args, "0")
+		}
+		for index := range args {
+			if index < len(description.Params) {
+				args[index] = fmt.Sprintf("(%s)(%s)", CTypeName(description.Params[index].Type), args[index])
+			}
+		}
+	}
+	callText := fmt.Sprintf("%s(%s)", name, strings.Join(args, ", "))
+	if isVoidExtern(base) || (description != nil && description.Return != nil && description.Return.Kind == TypeVoid) {
+		return fmt.Sprintf("((void)(%s), 0)", callText)
+	}
+	return callText
+}
+
+func (e *ssaEmitter) effect(effect *ssamachine.Effect) {
+	if effect == nil || effect.Address == nil {
+		return
+	}
+	info := e.analyze(effect.Address, 0)
+	if info.failed {
+		return
+	}
+	if info.base == "frame" && e.frame.FPSet && info.disp == e.frame.FP && effect.Width == uint16(e.p.pointerSize*8) {
+		// The prologue saves and restores the caller frame pointer. The C
+		// function has its own prologue, so the slot has no meaning here.
+		return
+	}
+	typ := e.effectType(effect)
+	if effect.Kind == ssamachine.Load {
+		if effect.Result == nil || !isLoadMarker(effect.Result) {
+			return
+		}
+		if _, isParam := e.paramNames[effect.Result.GetId()]; isParam {
+			// The parameter already holds this value in C; the stack home is
+			// an artifact of the original ABI.
+			return
+		}
+		if _, isParam := effect.Result.(*ssa.Parameter); isParam {
+			return
+		}
+		value := e.lvalue(info, typ)
+		targetType := e.lvalueType(info, typ)
+		if targetType != nil && (targetType.Kind == TypeStruct || targetType.Kind == TypeArray) {
+			value = fmt.Sprintf("(*(%s *)(&(%s)))", CTypeName(typ), value)
+		}
+		fmt.Fprintf(&e.out, "    %s = (%s)(%s);\n", e.valueName(effect.Result.GetId()), CTypeName(e.valueType(effect.Result.GetId())), value)
+		return
+	}
+	if effect.Value == nil {
+		return
+	}
+	value := e.expression(effect.Value)
+	target := e.lvalue(info, typ)
+	targetType := e.lvalueType(info, typ)
+	aggregate := targetType != nil && (targetType.Kind == TypeStruct || targetType.Kind == TypeArray)
+	width := int(effect.Width / 8)
+	targetSize := int64(0)
+	if targetType != nil {
+		targetSize = targetType.SizeBytes()
+	}
+	if aggregate || (targetSize > 0 && width > int(targetSize)) {
+		if aggregate && targetType.SizeBytes() > 0 {
+			width = int(targetType.SizeBytes())
+		}
+		source := fmt.Sprintf("(const void *)&(%s)", value)
+		if !isPointerSSA(effect.Value.GetType()) || (targetType != nil && targetType.Kind != TypeStruct && targetType.Kind != TypeArray) {
+			if width > 8 {
+				source = fmt.Sprintf("(const void *)&((uint64_t[2]){ (uint64_t)(%s), 0 })", value)
+			} else {
+				source = fmt.Sprintf("(const void *)&((uint64_t){ (uint64_t)(%s) })", value)
+			}
+		}
+		fmt.Fprintf(&e.out, "    memcpy((void *)&(%s), %s, %d);\n", target, source, width)
+		return
+	}
+	if targetType == nil || targetType.Kind == TypeVoid {
+		targetType = typ
+	}
+	fmt.Fprintf(&e.out, "    %s = (%s)(%s);\n", target, CTypeName(targetType), value)
+}
+
+func (e *ssaEmitter) effectType(effect *ssamachine.Effect) *CType {
+	if effect.Width > 0 {
+		// Effect widths are in bits; the type helpers take a byte size.
+		bytes := int64((effect.Width + 7) / 8)
+		if effect.Signed {
+			return signedType(bytes)
+		}
+		return unsignedType(bytes)
+	}
+	return unsignedType(e.p.pointerSize)
+}
+
+// ----- types and constants --------------------------------------------------
+
+func (e *ssaEmitter) cType(typ ssa.Type) *CType {
+	if typ == nil {
+		return unsignedType(int64(e.p.pointerSize * 8))
+	}
+	name := typ.String()
+	switch typ.GetTypeKind() {
+	case ssa.StringTypeKind:
+		return &CType{Kind: TypePointer, Elem: &CType{Kind: TypeChar, Bits: 8, Size: 1}, Size: e.p.pointerSize}
+	case ssa.BooleanTypeKind:
+		return &CType{Kind: TypeBool, Bits: 1, Size: 1}
+	case ssa.NumberTypeKind:
+		if strings.HasPrefix(name, "ptr") {
+			return e.p.pointerType()
+		}
+		if strings.HasPrefix(name, "f") {
+			bits := typeBits(name, 64)
+			return &CType{Kind: TypeFloat, Bits: int64(bits), Size: int64(bits / 8)}
+		}
+		bits := typeBits(name, 64)
+		if isUnsignedSpelling(name) {
+			// lowir2ssa spells an unsigned integer iN and a signed one intN.
+			// Keeping the distinction here keeps the rendered C unsigned.
+			return unsignedType(int64(bits))
+		}
+		return signedType(int64(bits))
+	case ssa.AnyTypeKind, ssa.UndefinedTypeKind, ssa.NullTypeKind:
+		return unsignedType(int64(e.p.pointerSize * 8))
+	}
+	return unsignedType(int64(e.p.pointerSize * 8))
+}
+
+// isUnsignedSpelling reports the iN integer spelling used for unsigned values.
+func isUnsignedSpelling(name string) bool {
+	if len(name) < 2 || name[0] != 'i' {
+		return false
+	}
+	for _, char := range name[1:] {
+		if char < '0' || char > '9' {
+			return false
+		}
+	}
+	return true
+}
+
+func typeBits(name string, fallback int) int {
+	bits := 0
+	for _, r := range name {
+		if r >= '0' && r <= '9' {
+			bits = bits*10 + int(r-'0')
+		}
+	}
+	if bits == 0 {
+		return fallback
+	}
+	return bits
+}
+
+func (e *ssaEmitter) constantExpression(constant *ssa.ConstInst) string {
+	if constant == nil {
+		return "0"
+	}
+	raw := constant.GetRawValue()
+	switch value := raw.(type) {
+	case nil:
+		return "0"
+	case bool:
+		if value {
+			return "1"
+		}
+		return "0"
+	case string:
+		if strings.HasPrefix(value, "load:") {
+			if effect := e.loadResultByMarker(constant.GetId()); effect != nil && effect.Result != nil {
+				return e.valueName(effect.Result.GetId())
+			}
+			return "0"
+		}
+		return strconv.Quote(value)
+	case int:
+		return e.integerExpression(uint64(value), constant)
+	case int8:
+		return e.integerExpression(uint64(value), constant)
+	case int16:
+		return e.integerExpression(uint64(value), constant)
+	case int32:
+		return e.integerExpression(uint64(value), constant)
+	case int64:
+		return e.integerExpression(uint64(value), constant)
+	case uint:
+		return e.integerExpression(uint64(value), constant)
+	case uint8:
+		return e.integerExpression(uint64(value), constant)
+	case uint16:
+		return e.integerExpression(uint64(value), constant)
+	case uint32:
+		return e.integerExpression(uint64(value), constant)
+	case uint64:
+		return e.integerExpression(value, constant)
+	case *big.Int:
+		if value.IsUint64() {
+			return e.integerExpression(value.Uint64(), constant)
+		}
+		return "0"
+	case float32:
+		return strconv.FormatFloat(float64(value), 'g', -1, 32)
+	case float64:
+		return strconv.FormatFloat(value, 'g', -1, 64)
+	}
+	return "0"
+}
+
+func (e *ssaEmitter) integerExpression(value uint64, constant *ssa.ConstInst) string {
+	if blob, offset, ok := e.data.ensure(value); ok {
+		return e.data.text(blob, offset)
+	}
+	if value == 0 {
+		return "0"
+	}
+	return fmt.Sprintf("0x%xULL", value)
+}
+
+func (e *ssaEmitter) loadResultByMarker(id int64) *ssamachine.Effect {
+	for _, effect := range e.loadResults {
+		if effect == nil || effect.Result == nil {
+			continue
+		}
+		if markerID(effect.Result) == id {
+			return effect
+		}
+	}
+	return nil
+}
+
+func markerID(value ssa.Value) int64 {
+	if value == nil {
+		return 0
+	}
+	if constant, ok := ssa.ToConstInst(value); ok {
+		raw, _ := constant.GetRawValue().(string)
+		if strings.HasPrefix(raw, "load:") {
+			return value.GetId()
+		}
+	}
+	if cast, ok := ssa.ToTypeCast(value); ok {
+		_ = cast
+	}
+	return 0
+}
+
+func isLoadMarker(value ssa.Value) bool {
+	if value == nil {
+		return false
+	}
+	if constant, ok := ssa.ToConstInst(value); ok {
+		raw, _ := constant.GetRawValue().(string)
+		return strings.HasPrefix(raw, "load:")
+	}
+	if cast, ok := ssa.ToTypeCast(value); ok {
+		inner, ok := cast.GetValueById(cast.Value)
+		return ok && isLoadMarker(inner)
+	}
+	// A reify conversion materializes a memory read as an undefined value plus
+	// a memory fact. The fact alone is not enough: a folded read records its
+	// fact at the reused value, so only an undefined value stands for a read
+	// the renderer has to write back.
+	if _, ok := ssa.ToUndefined(value); !ok {
+		return false
+	}
+	program := value.GetProgram()
+	if program == nil {
+		return false
+	}
+	for _, op := range program.MemFacts().OpsBySite(value.GetId()) {
+		if op != nil && op.OpKind == int64(ssadb.MemOpLoad) && op.TargetID > 0 {
+			return true
+		}
+	}
+	return false
+}
+
+func constAddress(constant *ssa.ConstInst) (uint64, bool) {
+	if constant == nil {
+		return 0, false
+	}
+	switch value := constant.GetRawValue().(type) {
+	case int64:
+		return uint64(value), true
+	case int:
+		return uint64(value), true
+	case uint64:
+		return value, true
+	case uint:
+		return uint64(value), true
+	case *big.Int:
+		if value.IsUint64() {
+			return value.Uint64(), true
+		}
+	}
+	return 0, false
+}
+
+// ----- address analysis -----------------------------------------------------
+
+type addressInfo struct {
+	base       string
+	baseType   *CType
+	disp       int64
+	index      string
+	stride     int64
+	absolute   uint64
+	isAbsolute bool
+	raw        string
+	failed     bool
+	local      *ssaLocal
+	// id is the SSA value whose recovered type applies to this address.
+	id int64
+}
+
+// recoveredID finds the value behind a cast or constant offset whose recovered
+// type applies to the address. A call argument such as &head->name has no memory
+// op of its own, but the load of head does.
+func (e *ssaEmitter) recoveredID(value ssa.Value, depth int) int64 {
+	if value == nil || depth > 8 {
+		return 0
+	}
+	if e.model != nil && e.model.Recovered != nil {
+		if _, ok := e.model.Recovered[value.GetId()]; ok {
+			return value.GetId()
+		}
+	}
+	if cast, ok := ssa.ToTypeCast(value); ok {
+		if inner, ok := e.fn.GetValueById(cast.Value); ok {
+			return e.recoveredID(inner, depth+1)
+		}
+	}
+	if binop, ok := ssa.ToBinOp(value); ok {
+		for _, id := range []int64{binop.X, binop.Y} {
+			if inner, ok := e.fn.GetValueById(id); ok {
+				if found := e.recoveredID(inner, depth+1); found != 0 {
+					return found
+				}
+			}
+		}
+	}
+	if phi, ok := ssa.ToPhi(value); ok {
+		for _, id := range phi.Edge {
+			if inner, ok := e.fn.GetValueById(id); ok {
+				if found := e.recoveredID(inner, depth+1); found != 0 {
+					return found
+				}
+			}
+		}
+	}
+	return 0
+}
+
+// withRecoveredType attaches the aggregate recovered for id, when one exists.
+// Debug information wins: the model records recovered layouts only when it has
+// no DWARF.
+func (e *ssaEmitter) withRecoveredType(info addressInfo, id int64) addressInfo {
+	if e.model == nil || e.model.Recovered == nil {
+		return info
+	}
+	if typ := e.model.Recovered[id]; typ != nil {
+		info.baseType = typ
+	}
+	return info
+}
+
+func (e *ssaEmitter) analyze(value ssa.Value, depth int) addressInfo {
+	info := e.analyzeRaw(value, depth)
+	if info.id == 0 && value != nil {
+		info.id = e.recoveredID(value, 0)
+	}
+	if info.base == "frame" && !info.isAbsolute {
+		if local := e.localAt(info.disp); local != nil {
+			info.local = local
+		}
+	}
+	return info
+}
+
+func (e *ssaEmitter) analyzeRaw(value ssa.Value, depth int) addressInfo {
+	if value == nil || depth > 16 {
+		return addressInfo{failed: true}
+	}
+	if cast, ok := ssa.ToTypeCast(value); ok {
+		inner, ok := cast.GetValueById(cast.Value)
+		if !ok || inner == nil {
+			return addressInfo{failed: true}
+		}
+		info := e.analyzeRaw(inner, depth+1)
+		if info.baseType == nil {
+			info.baseType = e.cType(value.GetType())
+		}
+		return info
+	}
+	if constant, ok := ssa.ToConstInst(value); ok {
+		if address, ok := constAddress(constant); ok {
+			return addressInfo{absolute: address, isAbsolute: true}
+		}
+		return addressInfo{raw: e.constantExpression(constant)}
+	}
+	if local := e.pointerAlias[value.GetId()]; local != nil {
+		return e.withRecoveredType(addressInfo{base: local.Name, baseType: local.Local.Type}, value.GetId())
+	}
+	if phi, ok := ssa.ToPhi(value); ok {
+		var first addressInfo
+		for index, edgeID := range phi.Edge {
+			edge, ok := phi.GetValueById(edgeID)
+			if !ok || edge == nil {
+				return e.withRecoveredType(addressInfo{raw: e.valueName(value.GetId())}, value.GetId())
+			}
+			info := e.analyzeRaw(edge, depth+1)
+			if info.failed {
+				return e.withRecoveredType(addressInfo{raw: e.valueName(value.GetId())}, value.GetId())
+			}
+			if index == 0 {
+				first = info
+				continue
+			}
+			if info.base != first.base || info.disp != first.disp || info.index != first.index || info.isAbsolute != first.isAbsolute {
+				return e.withRecoveredType(addressInfo{raw: e.valueName(value.GetId())}, value.GetId())
+			}
+		}
+		return e.withRecoveredType(first, value.GetId())
+	}
+	if binop, ok := ssa.ToBinOp(value); ok {
+		left, _ := e.fn.GetValueById(binop.X)
+		right, _ := e.fn.GetValueById(binop.Y)
+		switch binop.Op {
+		case ssa.OpAdd, ssa.OpSub:
+			if constant, ok := constInt(right); ok {
+				info := e.analyzeRaw(left, depth+1)
+				if binop.Op == ssa.OpSub {
+					info.disp -= constant
+				} else {
+					info.disp += constant
+				}
+				return info
+			}
+			if binop.Op == ssa.OpAdd {
+				if constant, ok := constInt(left); ok {
+					info := e.analyzeRaw(right, depth+1)
+					info.disp += constant
+					return info
+				}
+				if index, stride, ok := e.indexInfo(right); ok {
+					info := e.analyzeRaw(left, depth+1)
+					if !info.failed && !info.isAbsolute && info.index == "" {
+						info.index, info.stride = index, stride
+						return info
+					}
+				}
+				if index, stride, ok := e.indexInfo(left); ok {
+					info := e.analyzeRaw(right, depth+1)
+					if !info.failed && !info.isAbsolute && info.index == "" {
+						info.index, info.stride = index, stride
+						return info
+					}
+				}
+			}
+		case ssa.OpShl, ssa.OpMul:
+			if index, stride, ok := e.indexInfo(value); ok {
+				return addressInfo{index: index, stride: stride, raw: e.valueName(value.GetId())}
+			}
+		}
+		return e.withRecoveredType(addressInfo{raw: e.valueName(value.GetId())}, value.GetId())
+	}
+	if parameter, ok := ssa.ToParameter(value); ok {
+		if name, ok := e.paramNames[parameter.GetId()]; ok {
+			if name == "frame" {
+				return addressInfo{base: "frame", baseType: e.p.pointerType()}
+			}
+			if name == "0" {
+				return addressInfo{raw: "0"}
+			}
+			if e.dfn != nil {
+				for _, param := range e.dfn.Params {
+					if param.Name == name {
+						return addressInfo{base: name, baseType: param.Type}
+					}
+				}
+			}
+			return e.withRecoveredType(addressInfo{base: name, baseType: e.cType(value.GetType())}, value.GetId())
+		}
+	}
+	if value.GetName() == "frame" || value.GetName() == "entry_rsp" {
+		return addressInfo{base: "frame", baseType: e.p.pointerType()}
+	}
+	if _, ok := ssa.ToUndefined(value); ok {
+		// A memory read is an undefined value too, but the load effect assigns
+		// it, so its name is the address the C code holds.
+		if e.loadResultIDs[value.GetId()] {
+			info := addressInfo{raw: e.valueName(value.GetId())}
+			// Keep the slot the value was loaded from. A cast such as
+			// (int64_t)node then still resolves node->field by the slot type.
+			// A load from a structure member takes the member type, so that a
+			// char** field stays char** instead of becoming the owning object.
+			if effect := e.loadResults[value.GetId()]; effect != nil && effect.Address != nil {
+				slot := e.analyze(effect.Address, depth+1)
+				if slot.local == nil && slot.base == "frame" && slot.disp == -e.p.pointerSize {
+					// The saved frame pointer at the top slot is the frame
+					// itself; keeping its -8 displacement shifts every local.
+					info.base = "frame"
+					info.baseType = e.p.pointerType()
+					info.disp = 0
+				} else if slot.local != nil && slot.local.Local.Type != nil {
+					info.base = slot.local.Name
+					info.baseType = slot.local.Local.Type
+				} else if slot.baseType != nil {
+					if member, ok := e.resolveMemberType(elemType(slot.baseType), slot.disp); ok && member != nil && member.Kind != TypeVoid {
+						info.baseType = member
+					}
+				}
+			}
+			return info
+		}
+		return addressInfo{raw: "0"}
+	}
+	if local := e.pointerAlias[value.GetId()]; local != nil {
+		return e.withRecoveredType(addressInfo{base: local.Name, baseType: local.Local.Type}, value.GetId())
+	}
+	return e.withRecoveredType(addressInfo{base: e.valueName(value.GetId()), baseType: e.cType(value.GetType())}, value.GetId())
+}
+
+func constInt(value ssa.Value) (int64, bool) {
+	if value == nil {
+		return 0, false
+	}
+	constant, ok := ssa.ToConstInst(value)
+	if !ok {
+		return 0, false
+	}
+	switch raw := constant.GetRawValue().(type) {
+	case int64:
+		return raw, true
+	case int:
+		return int64(raw), true
+	case int32:
+		return int64(raw), true
+	case uint64:
+		return int64(raw), true
+	case uint32:
+		return int64(raw), true
+	case *big.Int:
+		if raw.IsInt64() {
+			return raw.Int64(), true
+		}
+	}
+	return 0, false
+}
+
+func (e *ssaEmitter) indexInfo(value ssa.Value) (string, int64, bool) {
+	if value == nil {
+		return "", 0, false
+	}
+	if cast, ok := ssa.ToTypeCast(value); ok {
+		inner, ok := cast.GetValueById(cast.Value)
+		if !ok || inner == nil {
+			return "", 0, false
+		}
+		return e.indexInfo(inner)
+	}
+	binop, ok := ssa.ToBinOp(value)
+	if !ok {
+		return "", 0, false
+	}
+	left, _ := value.GetValueById(binop.X)
+	right, _ := value.GetValueById(binop.Y)
+	switch binop.Op {
+	case ssa.OpShl:
+		shift, ok := constInt(right)
+		if !ok || shift < 0 || shift > 20 {
+			return "", 0, false
+		}
+		return e.expression(left), int64(1) << uint(shift), true
+	case ssa.OpMul:
+		if stride, ok := constInt(right); ok {
+			return e.expression(left), stride, true
+		}
+		if stride, ok := constInt(left); ok {
+			return e.expression(right), stride, true
+		}
+	}
+	return "", 0, false
+}
+
+func expressionText(value ssa.Value) string {
+	if value == nil {
+		return "0"
+	}
+	if constant, ok := ssa.ToConstInst(value); ok {
+		switch raw := constant.GetRawValue().(type) {
+		case int64:
+			return fmt.Sprintf("%d", raw)
+		case uint64:
+			return fmt.Sprintf("%d", raw)
+		}
+	}
+	return value.GetName()
+}
+
+func (e *ssaEmitter) valueLocal(value ssa.Value) *ssaLocal {
+	if value == nil {
+		return nil
+	}
+	name := value.GetName()
+	if name == "" {
+		return nil
+	}
+	for _, local := range e.locals {
+		if local.Name == name || local.Local.Name == name {
+			return local
+		}
+	}
+	for _, param := range e.params {
+		if param.Name == name && param.Type != nil {
+			return &ssaLocal{Name: name, Local: param}
+		}
+	}
+	return nil
+}
+
+// lvalue renders the storage an effect addresses. A stack slot resolved to a
+// DWARF local is the local itself. A pointer value addresses its pointee.
+func (e *ssaEmitter) lvalue(info addressInfo, fallback *CType) string {
+	if info.isAbsolute {
+		if blob, offset, ok := e.data.ensure(info.absolute); ok {
+			address := fmt.Sprintf("(%s + %d)", blob.name, offset)
+			return fmt.Sprintf("(*(%s *)(uintptr_t)%s)", CTypeName(fallback), address)
+		}
+		return fmt.Sprintf("(*(%s *)(uintptr_t)0x%xULL)", CTypeName(fallback), info.absolute)
+	}
+	if info.local != nil {
+		local := info.local
+		relative := info.disp - local.Offset
+		typ := local.Local.Type
+		if recovered := e.model.Recovered[info.id]; recovered != nil && typ != nil && typ.Kind == TypeInt {
+			typ = recovered
+			if typ.Kind == TypePointer && typ.Elem != nil && typ.Elem.Kind == TypeStruct {
+				cast := fmt.Sprintf("((%s)(uintptr_t)(%s))", CTypeName(typ), local.Name)
+				if suffix, _, ok := e.resolveMember(typ.Elem, relative); ok {
+					return cast + "->" + strings.TrimPrefix(suffix, ".")
+				}
+			}
+		}
+		text := local.Name
+		resultType := typ
+		if typ != nil && typ.Kind == TypePointer {
+			// The address is the stack slot that holds the pointer, so the
+			// lvalue is the pointer variable itself. A pointee access is
+			// rendered through the base-value path below.
+		} else if typ != nil && typ.Kind == TypeArray {
+			elemSize := typ.Elem.SizeBytes()
+			if elemSize <= 0 {
+				elemSize = 1
+			}
+			if info.index != "" {
+				text = fmt.Sprintf("%s[%s]", text, info.index)
+			} else {
+				text = fmt.Sprintf("%s[%d]", text, relative/elemSize)
+				relative %= elemSize
+			}
+			resultType = typ.Elem
+			if suffix, resolved, ok := e.resolveMember(typ.Elem, relative); ok {
+				text += suffix
+				resultType = resolved
+			}
+		} else if typ != nil && typ.Kind == TypeStruct {
+			if suffix, resolved, ok := e.resolveMember(typ, relative); ok {
+				text += suffix
+				resultType = resolved
+			}
+		} else if relative != 0 {
+			address := info.disp
+			return fmt.Sprintf("(*(%s *)(uintptr_t)(frame + %d))", CTypeName(fallback), address)
+		}
+		_ = resultType
+		return text
+	}
+	base := info.base
+	typ := info.baseType
+	if recovered := e.model.Recovered[info.id]; recovered != nil {
+		typ = recovered
+	}
+	if base == "" {
+		base = info.raw
+	}
+	if base == "" {
+		return fmt.Sprintf("(*(%s *)(uintptr_t)0)", CTypeName(fallback))
+	}
+	if info.index != "" {
+		if typ == nil || (typ.Kind != TypePointer && typ.Kind != TypeArray) {
+			scaled := info.index
+			if info.stride > 1 {
+				scaled = fmt.Sprintf("((%s) * %d)", info.index, info.stride)
+			}
+			address := fmt.Sprintf("(%s + (%s))", base, scaled)
+			if info.disp != 0 {
+				address = fmt.Sprintf("(%s + %d)", address, info.disp)
+			}
+			return fmt.Sprintf("(*(%s *)(uintptr_t)%s)", CTypeName(fallback), address)
+		}
+		indexedBase := base
+		if base == "frame" && typ.Kind == TypePointer && typ.Elem != nil && typ.Elem.Kind == TypeStruct {
+			indexedBase = fmt.Sprintf("((%s)(uintptr_t)(%s))", CTypeName(typ), base)
+		}
+		if typ.Kind == TypePointer && !e.namedPointer(base) && indexedBase == base {
+			cast := CTypeName(typ)
+			if typ.Elem == nil || typ.Elem.Kind == TypeVoid {
+				cast = CTypeName(fallback) + " *"
+			}
+			indexedBase = fmt.Sprintf("((%s)(uintptr_t)(%s))", cast, base)
+		}
+		text := fmt.Sprintf("%s[%s]", indexedBase, info.index)
+		elem := elemType(typ)
+		if suffix, resolved, ok := e.resolveMember(elem, info.disp); ok {
+			text += suffix
+			_ = resolved
+		}
+		return text
+	}
+	if typ != nil && (typ.Kind == TypePointer || typ.Kind == TypeArray) {
+		elem := elemType(typ)
+		if suffix, _, ok := e.resolveMember(elem, info.disp); ok {
+			if base == "frame" && typ.Kind == TypePointer && elem != nil && elem.Kind == TypeStruct {
+				base = fmt.Sprintf("((%s)(uintptr_t)(%s))", CTypeName(typ), base)
+			} else {
+				base = e.castScalarPointer(base, typ)
+			}
+			if suffix == "" {
+				return fmt.Sprintf("(*(%s *)(uintptr_t)(%s))", CTypeName(fallback), base)
+			}
+			if typ.Kind == TypePointer {
+				return base + "->" + strings.TrimPrefix(suffix, ".")
+			}
+			if strings.HasPrefix(suffix, "[") {
+				return base + suffix
+			}
+			return fmt.Sprintf("%s[0]%s", base, suffix)
+		}
+		address := base
+		if info.disp != 0 {
+			address = fmt.Sprintf("((uint8_t *)(uintptr_t)(%s) + %d)", base, info.disp)
+		}
+		return fmt.Sprintf("(*(%s *)(uintptr_t)(%s))", CTypeName(fallback), address)
+	}
+	if typ != nil && typ.Kind == TypeStruct {
+		if suffix, _, ok := e.resolveMember(typ, info.disp); ok {
+			return base + suffix
+		}
+	}
+	if info.disp == 0 {
+		return fmt.Sprintf("(*(%s *)(uintptr_t)(%s))", CTypeName(fallback), base)
+	}
+	return fmt.Sprintf("(*(%s *)(uintptr_t)((uint8_t *)(uintptr_t)(%s) + %d))", CTypeName(fallback), base, info.disp)
+}
+
+func (e *ssaEmitter) lvalueType(info addressInfo, fallback *CType) *CType {
+	if info.local != nil {
+		local := info.local
+		relative := info.disp - local.Offset
+		base := local.Local.Type
+		if base != nil && base.Kind == TypePointer && relative == 0 && info.disp == local.Offset {
+			// The address is the pointer variable itself, not its pointee.
+			return base
+		}
+		if base != nil && base.Kind == TypePointer {
+			if suffixType, ok := e.resolveMemberType(base.Elem, relative); ok && suffixType.Kind != TypeVoid {
+				return suffixType
+			}
+			if base.Elem != nil && base.Elem.Kind != TypeVoid {
+				return base.Elem
+			}
+			return fallback
+		}
+		if base != nil && base.Kind == TypeArray {
+			elemSize := base.Elem.SizeBytes()
+			if elemSize <= 0 {
+				elemSize = 1
+			}
+			offset := relative % elemSize
+			if suffixType, ok := e.resolveMemberType(base.Elem, offset); ok && suffixType.Kind != TypeVoid {
+				return suffixType
+			}
+			if base.Elem != nil && base.Elem.Kind != TypeVoid {
+				return base.Elem
+			}
+			return fallback
+		}
+		if base != nil && base.Kind == TypeStruct {
+			if suffixType, ok := e.resolveMemberType(base, relative); ok && suffixType.Kind != TypeVoid {
+				return suffixType
+			}
+		}
+		if base != nil && base.Kind != TypeVoid {
+			return base
+		}
+	}
+	if info.baseType != nil {
+		if info.baseType.Kind == TypePointer || info.baseType.Kind == TypeArray {
+			if suffixType, ok := e.resolveMemberType(elemType(info.baseType), info.disp); ok && suffixType.Kind != TypeVoid {
+				return suffixType
+			}
+			if elem := elemType(info.baseType); elem != nil && elem.Kind != TypeVoid {
+				return elem
+			}
+			return fallback
+		}
+		if info.baseType.Kind == TypeStruct {
+			if suffixType, ok := e.resolveMemberType(info.baseType, info.disp); ok {
+				return suffixType
+			}
+		}
+	}
+	return fallback
+}
+
+func elemType(typ *CType) *CType {
+	if typ == nil {
+		return nil
+	}
+	switch typ.Kind {
+	case TypePointer, TypeArray:
+		return typ.Elem
+	}
+	return typ
+}
+
+// resolveMember renders a struct field or an array element at a byte offset.
+func (e *ssaEmitter) resolveMember(typ *CType, relative int64) (string, *CType, bool) {
+	if typ == nil {
+		return "", nil, false
+	}
+	if typ.Kind == TypePointer || typ.Kind == TypeArray {
+		return e.resolveMember(typ.Elem, relative)
+	}
+	if typ.Kind != TypeStruct {
+		if relative == 0 {
+			return "", typ, true
+		}
+		return "", nil, false
+	}
+	for _, field := range e.structFields(typ) {
+		if relative < field.Offset || relative >= field.Offset+field.Size {
+			continue
+		}
+		inside := relative - field.Offset
+		name := field.Name
+		if name == "" {
+			name = fmt.Sprintf("field_%x", field.Offset)
+		}
+		if inside == 0 {
+			return "." + name, field.Type, true
+		}
+		if field.Type != nil && field.Type.Kind == TypeArray {
+			element := field.Type.Elem
+			size := element.SizeBytes()
+			if size > 0 {
+				index := inside / size
+				rest := inside % size
+				suffix := fmt.Sprintf(".%s[%d]", name, index)
+				if nested, resolved, ok := e.resolveMember(element, rest); ok {
+					return suffix + nested, resolved, true
+				}
+				return suffix, element, true
+			}
+		}
+		if nested, resolved, ok := e.resolveMember(field.Type, inside); ok {
+			return "." + name + nested, resolved, true
+		}
+		return "." + name, field.Type, true
+	}
+	return "", nil, false
+}
+
+func (e *ssaEmitter) isParamName(name string) bool {
+	for _, param := range e.params {
+		if param.Name == name {
+			return true
+		}
+	}
+	return false
+}
+
+func (e *ssaEmitter) namedPointer(name string) bool {
+	for _, param := range e.params {
+		if param.Name == name && param.Type != nil && (param.Type.Kind == TypePointer || param.Type.Kind == TypeArray) {
+			return true
+		}
+	}
+	for _, local := range e.locals {
+		if local.Name == name && local.Local.Type != nil && (local.Local.Type.Kind == TypePointer || local.Local.Type.Kind == TypeArray) {
+			return true
+		}
+	}
+	return false
+}
+
+func (e *ssaEmitter) resolveMemberType(typ *CType, relative int64) (*CType, bool) {
+	_, resolved, ok := e.resolveMember(typ, relative)
+	return resolved, ok
+}
+
+// ----- data blobs -----------------------------------------------------------
+
+type ssaData struct {
+	artifact *core.Artifact
+	blobs    []*dataBlob
+	index    map[uint64]int
+}
+
+func newSSAData(artifact *core.Artifact) *ssaData {
+	return &ssaData{artifact: artifact, index: make(map[uint64]int)}
+}
+
+func (d *ssaData) ensure(address uint64) (*dataBlob, uint64, bool) {
+	if d == nil || address == 0 || d.artifact == nil || d.artifact.Image == nil {
+		return nil, 0, false
+	}
+	if d.inExecutable(address) {
+		return nil, 0, false
+	}
+	section, ok := d.artifact.Image.SectionAt(address)
+	if !ok || section.VirtualAddress == 0 {
+		return nil, 0, false
+	}
+	base := section.VirtualAddress
+	size := section.MemorySize
+	if symbol, ok := d.artifact.Image.SymbolAt(address); ok {
+		if symbol.Kind == symbolKindObject && symbol.Size > 0 && symbol.Address != 0 {
+			base = symbol.Address
+			size = symbol.Size
+		}
+	}
+	if size == 0 || address < base || address-base >= size {
+		return nil, 0, false
+	}
+	if size > maxDataBlob {
+		size = maxDataBlob
+	}
+	if address-base >= size {
+		return nil, 0, false
+	}
+	if existing, ok := d.index[base]; ok {
+		return d.blobs[existing], address - base, true
+	}
+	blob := &dataBlob{name: fmt.Sprintf("__reify_data_%d", len(d.blobs)), base: base, size: size}
+	blob.bytes = d.read(base, size)
+	d.index[base] = len(d.blobs)
+	d.blobs = append(d.blobs, blob)
+	return blob, address - base, true
+}
+
+func (d *ssaData) read(base, size uint64) []byte {
+	data := make([]byte, size)
+	if d.artifact == nil || d.artifact.Image == nil || d.artifact.Reader == nil {
+		return data
+	}
+	section, ok := d.artifact.Image.SectionAt(base)
+	if !ok {
+		return data
+	}
+	delta := base - section.VirtualAddress
+	if delta >= section.FileSize {
+		return data
+	}
+	available := section.FileSize - delta
+	if available > size {
+		available = size
+	}
+	raw, err := d.artifact.Reader.Bytes(section.FileOffset+delta, available)
+	if err != nil {
+		return data
+	}
+	copy(data, raw)
+	return data
+}
+
+func (d *ssaData) inExecutable(address uint64) bool {
+	if d.artifact == nil || d.artifact.Hints == nil {
+		return false
+	}
+	for _, region := range d.artifact.Hints.ExecSections {
+		if address >= region.Address && address-region.Address < region.Size {
+			return true
+		}
+	}
+	return false
+}
+
+func (d *ssaData) text(blob *dataBlob, offset uint64) string {
+	if offset == 0 {
+		return "(uint64_t)(uintptr_t)" + blob.name
+	}
+	return fmt.Sprintf("(uint64_t)(uintptr_t)(%s + %d)", blob.name, offset)
+}
+
+func (d *ssaData) definition(out *strings.Builder, blob *dataBlob) {
+	nonzero := false
+	for _, value := range blob.bytes {
+		if value != 0 {
+			nonzero = true
+			break
+		}
+	}
+	if !nonzero {
+		fmt.Fprintf(out, "static uint8_t %s[%d];\n", blob.name, blob.size)
+		return
+	}
+	fmt.Fprintf(out, "static uint8_t %s[%d] = {\n", blob.name, blob.size)
+	for index, value := range blob.bytes {
+		if index%16 == 0 {
+			out.WriteString("    ")
+		}
+		fmt.Fprintf(out, "0x%02x,", value)
+		if index%16 == 15 {
+			out.WriteString("\n")
+		} else {
+			out.WriteString(" ")
+		}
+	}
+	if len(blob.bytes)%16 != 0 {
+		out.WriteString("\n")
+	}
+	out.WriteString("};\n")
+}
+
+func binaryOperator(op ssa.BinaryOpcode) string {
+	switch op {
+	case ssa.OpAdd:
+		return "+"
+	case ssa.OpSub:
+		return "-"
+	case ssa.OpMul:
+		return "*"
+	case ssa.OpDiv:
+		return "/"
+	case ssa.OpAnd, ssa.OpAndNot:
+		return "&"
+	case ssa.OpOr:
+		return "|"
+	case ssa.OpXor:
+		return "^"
+	case ssa.OpShl:
+		return "<<"
+	case ssa.OpShr:
+		return ">>"
+	case ssa.OpEq:
+		return "=="
+	case ssa.OpNotEq:
+		return "!="
+	case ssa.OpLt:
+		return "<"
+	case ssa.OpLtEq:
+		return "<="
+	case ssa.OpGt:
+		return ">"
+	case ssa.OpGtEq:
+		return ">="
+	}
+	return string(op)
+}
+
+func (e *ssaEmitter) structFields(typ *CType) []Field {
+	if typ == nil || typ.Kind != TypeStruct {
+		return nil
+	}
+	if def := e.model.Structs[typ.Name]; def != nil {
+		return def.Fields
+	}
+	return nil
+}
+
+func isPointerSSA(typ ssa.Type) bool {
+	if typ == nil {
+		return false
+	}
+	return strings.HasPrefix(typ.String(), "ptr") || typ.GetTypeKind() == ssa.PointerKind
+}
+
+func (e *ssaEmitter) addressExpression(value ssa.Value) (string, bool) {
+	info := e.analyze(value, 0)
+	if info.failed {
+		return "", false
+	}
+	if info.isAbsolute {
+		// Integer constants are analyzed as absolute addresses; only data
+		// pointers are addresses here. Scalar constants stay scalar.
+		return "", false
+	}
+	recoveredPointer := info.baseType != nil && info.baseType.Kind == TypePointer && info.baseType.Elem != nil && info.baseType.Elem.Kind == TypeStruct
+	if info.base == "" {
+		if info.raw == "" || !recoveredPointer {
+			return "", false
+		}
+	}
+	if !isPointerSSA(value.GetType()) && info.base != "frame" && info.local == nil && !e.namedPointer(info.base) && !recoveredPointer {
+		return "", false
+	}
+	typ := e.valueType(value.GetId())
+	lvalue := e.lvalue(info, typ)
+	return "(&(" + lvalue + "))", true
+}

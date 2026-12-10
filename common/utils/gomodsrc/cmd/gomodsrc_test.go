@@ -10,7 +10,7 @@ import (
 
 // TestCollectPackageTreeSourcesIncludesCgoSubdirHeaders guards the CI failure
 // where a pruned runtime tree could not compile: `go list` reports only the
-// files inside a cgo package's own directory, but common/minirehs includes
+// files inside a cgo package's own directory, but a cgo package may include
 // native/mvscan/mvscan.h, so the header was never copied.
 func TestCollectPackageTreeSourcesIncludesCgoSubdirHeaders(t *testing.T) {
 	pkgDir := t.TempDir()

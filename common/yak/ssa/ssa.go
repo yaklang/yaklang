@@ -189,8 +189,12 @@ type PointerIF interface {
 }
 
 func Point(pointer Value, reference Value) {
+	if pointer == nil || reference == nil {
+		return
+	}
 	pointer.SetReference(reference)
 	reference.AddPointer(pointer)
+	RecordAliasAssign(pointer, reference, ssadb.AliasEdgeReference)
 }
 
 type Maskable interface {
@@ -239,6 +243,8 @@ type ReExportInfo struct {
 // both instruction and value
 type Program struct {
 	mapsOnce             sync.Once
+	memFactOnce          sync.Once
+	fallbackMemFacts     *MemFactStore
 	variableRanges       *utils.SafeMapWithKey[*memedit.MemEditor, *utils.SafeMapWithKey[variableRangePosition, *memedit.Range]]
 	// keyConsts shares one detached constant per key text across every resident
 	// ObjectType; see Program.DetachObjectTypeKeys.
@@ -1232,6 +1238,8 @@ const (
 
 	// Return
 	UndefinedValueReturn
+	// UndefinedGlobalObject identifies the storage of a file-scope declaration.
+	UndefinedGlobalObject
 )
 
 type Undefined struct {

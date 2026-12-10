@@ -3,7 +3,6 @@ package yakgrpc
 import (
 	"context"
 	"fmt"
-	"image"
 	"path/filepath"
 
 	"github.com/yaklang/yaklang/common/ai/aid/aicommon"
@@ -56,7 +55,10 @@ func (s *Server) ReadAIImage(ctx context.Context, req *ypb.AIImageRequest) (*ypb
 			img := o.Image
 			switch req.Variant {
 			case "", "thumbnail":
-				view, err := aimedia.Derive(ctx, img, image.Rectangle{}, 480)
+				view, err := store.DeriveView(ctx, img, aimedia.DeliverySpec{
+					MaxLongEdge: 480, MaxBytes: aimedia.DefaultDeliveryMaxBytes,
+					MinLongEdge: 256,
+				})
 				if err != nil {
 					return nil, err
 				}
@@ -65,7 +67,10 @@ func (s *Server) ReadAIImage(ctx context.Context, req *ypb.AIImageRequest) (*ypb
 			case "model":
 				// Compatibility alias: model views are request-local, not mutable
 				// state on a retained resource. Return a standard overview.
-				view, err := aimedia.Derive(ctx, img, image.Rectangle{}, 1536)
+				view, err := store.DeriveView(ctx, img, aimedia.DeliverySpec{
+					MaxLongEdge: 1536, MaxBytes: aimedia.DefaultDeliveryMaxBytes,
+					MinLongEdge: aimedia.DefaultDeliveryMinLongEdge,
+				})
 				if err != nil {
 					return nil, err
 				}

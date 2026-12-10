@@ -27,6 +27,11 @@ var SSAProjectTables = []any{
 	&IrProgram{},
 	&IrOffset{},
 
+	// memory analysis facts
+	&IrMemObject{},
+	&IrMemOp{},
+	&IrAliasEdge{},
+
 	// audit
 	&AuditResult{},
 	&AuditNode{},
@@ -124,6 +129,7 @@ func patchIrCodeIndex(db *gorm.DB) {
 	ensureUniqueIrCodesProgramCodeIndex(db)
 	ensureUniqueIrOffsetsIndex(db)
 	ensureIrConstIndexes(db)
+	ensureIrMemIndexes(db)
 
 	// Supported SQLite and PostgreSQL databases shed these redundant indexes
 	// without rewriting rows. Other dialects keep their legacy indexes until a
@@ -364,6 +370,9 @@ func deleteProgramCodeOnly(db *gorm.DB, program string) error {
 		deleteProgramRows(db, TableIrCodes, "program_name = ?", program),
 		deleteOptionalProgramRows(db, TableIrConsts, "program_name = ?", program),
 		deleteOptionalProgramRows(db, TableIrConstPool, "program_name = ?", program),
+		deleteOptionalProgramRows(db, TableIrMemObjects, "program_name = ?", program),
+		deleteOptionalProgramRows(db, TableIrMemOps, "program_name = ?", program),
+		deleteOptionalProgramRows(db, TableIrAliasEdges, "program_name = ?", program),
 		deleteProgramRows(db, TableIrIndices, "program_name = ?", program),
 		deleteProgramRows(db, TableIrNamePool, "program_name = ?", program),
 		deleteProgramRows(db, TableIrSources, "program_name = ?", program),

@@ -5,11 +5,11 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
-	"image"
 	"strings"
 
 	"github.com/yaklang/yaklang/common/ai/aid/aicommon"
 	"github.com/yaklang/yaklang/common/ai/aid/aimedia"
+	"github.com/yaklang/yaklang/common/ai/aid/aiprojection"
 	"github.com/yaklang/yaklang/common/ai/aid/aitool"
 	"github.com/yaklang/yaklang/common/ai/aispec"
 	"github.com/yaklang/yaklang/common/schema"
@@ -19,20 +19,27 @@ import (
 // imagePromptSnapshot is request-local transport material. It has no authority
 // over resource visibility or Timeline retention and performs no model calls.
 type imagePromptSnapshot struct {
-	model          *ypb.AIModelConfig
-	modelKey       string
-	references     []aicommon.PromptImage
-	inputs         []*aicommon.ImageData
-	caption        string
-	imageTokens    int64
-	imageBytes     int64
-	toolTokens     int64
-	toolBytes      int64
-	inputLimit     int64
-	reserve        int64
-	maxBytes       int64
-	omitted        int
-	recoveryItemID int64
+	model           *ypb.AIModelConfig
+	modelKey        string
+	references      []aicommon.PromptImage
+	inputs          []*aicommon.ImageData
+	caption         string
+	imageTokens     int64
+	imageBytes      int64
+	estimator       aimedia.TokenEstimator
+	estimatorSource string
+	estimatorVendor string
+	toolTokens      int64
+	toolBytes       int64
+	inputLimit      int64
+	reserve         int64
+	maxBytes        int64
+	omitted         int
+	recoveryItemID  int64
+
+	// selectedImageIDs is the set of timeline image IDs that survived the
+	// request budget. Markers for other images are pruned before sending.
+	selectedImageIDs map[string]bool
 }
 
 const (
@@ -108,7 +115,6 @@ func (r *ReActLoop) AddImageAttachment(ctx context.Context, path string, ordinal
 		return err
 	}
 	c.Timeline.PushTextWithImages(c.AcquireId(), fmt.Sprintf("[attached_image] [task:%s]:\nresource=%s name=%q", turn, resource.ID, resource.Image.Source.OriginalName), resource.Image)
-	r.imageEvent("registered", map[string]any{"observation": resource, "scope": c.ImageScope()})
 	native, _, err := r.imageRoute()
 	if err != nil || native {
 		return err
@@ -157,17 +163,38 @@ func (r *ReActLoop) prepareImages(ctx context.Context, references []aicommon.Pro
 	}
 	c := aicommon.ImageConfigFrom(r.config)
 	policy := c.GetImageInputConfig()
+	deliverySpec := aicommon.ModelDeliverySpec(policy)
+	var catalog *aimedia.Catalog
+	if c.HasImageResources() {
+		catalog, err = c.GetImageCatalog()
+		if err != nil {
+			return nil, err
+		}
+	}
+	deriveView := func(img *aimedia.Image) (*aimedia.View, error) {
+		if catalog != nil {
+			return catalog.DeriveView(ctx, img, deliverySpec)
+		}
+		return aimedia.DeriveWithSpec(ctx, img, deliverySpec)
+	}
+	resolvedEstimator := aicommon.ResolveImageTokenEstimator(model)
 	s := &imagePromptSnapshot{model: model, modelKey: imageModelKey(model),
 		inputLimit: r.wholePromptTokenLimit(), reserve: policy.OutputReserveTokens, maxBytes: policy.MaxRequestBytes,
-		toolBytes: int64(len(toolSchema)), toolTokens: int64(aicommon.MeasureTokens(string(toolSchema)))}
+		toolBytes: int64(len(toolSchema)), toolTokens: int64(aicommon.MeasureTokens(string(toolSchema))),
+		estimator: resolvedEstimator.Estimator, estimatorSource: resolvedEstimator.Source,
+		estimatorVendor: resolvedEstimator.Vendor}
 	latest := references[len(references)-1]
 	if latest.FailedToolResult {
 		s.recoveryItemID = latest.TimelineItemID
 	}
 	type promptView struct {
-		data   *aicommon.ImageData
-		tokens int64
-		bytes  int64
+		data        *aicommon.ImageData
+		tokens      int64
+		bytes       int64
+		mime        string
+		sha256      string
+		inputWidth  int
+		inputHeight int
 	}
 	type promptEntry struct {
 		ref     aicommon.PromptImage
@@ -185,31 +212,41 @@ func (r *ReActLoop) prepareImages(ctx context.Context, references []aicommon.Pro
 			break
 		}
 		ref := references[i]
-		view, err := aimedia.Derive(ctx, ref.Image, image.Rectangle{}, int(policy.MaxLongEdge))
-		if err != nil {
-			return nil, fmt.Errorf("cannot load image %s from timeline item %d: %w", ref.Image.ID, ref.TimelineItemID, err)
-		}
+		imageID := ref.Image.ID
 		source, _ := json.Marshal(ref.Image.Source)
-		details := fmt.Sprintf("timeline_item=%d image_id=%s original=%dx%d input=%dx%d source=%s\n",
-			ref.TimelineItemID, ref.Image.ID, ref.Image.Width, ref.Image.Height, view.Image.Width, view.Image.Height, source)
-		cost := int64(len(details) + 48) // Caption prefix, index and JSON escaping.
-		item := views[view.Image.ID]
-		if item == nil {
+		item := views[imageID]
+		firstImageReference := item == nil
+		if firstImageReference {
+			view, err := deriveView(ref.Image)
+			if err != nil {
+				return nil, fmt.Errorf("cannot load image %s from timeline item %d: %w", imageID, ref.TimelineItemID, err)
+			}
 			raw, err := view.Image.Bytes(ctx)
 			if err != nil {
 				return nil, err
 			}
 			item = &promptView{
-				data:   &aicommon.ImageData{Data: raw},
-				tokens: aimedia.EstimateImageTokens(view.Image.Width, view.Image.Height, model.GetImageTokenEstimator()),
-				bytes:  int64(4 * ((len(raw) + 2) / 3)),
+				data:        &aicommon.ImageData{Data: raw},
+				tokens:      aimedia.EstimateImageTokens(view.Image.Width, view.Image.Height, string(resolvedEstimator.Estimator)),
+				bytes:       int64(4 * ((len(raw) + 2) / 3)),
+				mime:        view.Image.MIMEType,
+				sha256:      view.Image.SHA256,
+				inputWidth:  view.Image.Width,
+				inputHeight: view.Image.Height,
 			}
+			views[imageID] = item
+		}
+		details := fmt.Sprintf("timeline_item=%d image_id=%s original=%dx%d input=%dx%d source=%s\n",
+			ref.TimelineItemID, imageID, ref.Image.Width, ref.Image.Height, item.inputWidth, item.inputHeight, source)
+		cost := int64(len(details) + 48) // Caption prefix, index and JSON escaping.
+		if firstImageReference {
+			// Only the first reference pays for the image bytes; duplicate
+			// Timeline markers still pay their own caption/escaping cost.
 			cost += item.bytes + imageWireOverhead
 		}
 		if cost > remaining {
 			break
 		}
-		views[view.Image.ID] = item
 		entries = append(entries, promptEntry{ref: ref, view: item, details: details})
 		remaining -= cost
 	}
@@ -219,7 +256,8 @@ func (r *ReActLoop) prepareImages(ctx context.Context, references []aicommon.Pro
 	for i := len(entries) - 1; i >= 0; i-- {
 		entry := entries[i]
 		number := numbers[entry.view]
-		if number == 0 {
+		firstReference := number == 0
+		if firstReference {
 			s.inputs = append(s.inputs, entry.view.data)
 			number = len(s.inputs)
 			numbers[entry.view] = number
@@ -227,8 +265,35 @@ func (r *ReActLoop) prepareImages(ctx context.Context, references []aicommon.Pro
 			s.imageBytes += entry.view.bytes
 		}
 		s.references = append(s.references, entry.ref)
-		fmt.Fprintf(&caption, "Attached image %d: %s", number, entry.details)
+		if firstReference {
+			fmt.Fprintf(&caption, "Attached image %d: %s", number, entry.details)
+		} else {
+			// The same image may be referenced by more than one visible
+			// Timeline item. It is sent once; later references are stable text
+			// notes emitted by DedupeImageMarkers.
+			fmt.Fprintf(&caption, "Image %d is also referenced at timeline_item=%d\n", number, entry.ref.TimelineItemID)
+		}
 	}
+	s.selectedImageIDs = make(map[string]bool, len(entries))
+	wire := make(map[string]aiprojection.WireImage)
+	for _, entry := range entries {
+		imageID := entry.ref.Image.ID
+		if imageID == "" {
+			continue
+		}
+		s.selectedImageIDs[imageID] = true
+		if _, ok := wire[imageID]; ok {
+			continue
+		}
+		wire[imageID] = aiprojection.WireImage{
+			MIME:    entry.view.mime,
+			DataURI: aiprojection.ImageDataURI(entry.view.mime, entry.view.data.Data),
+			SHA256:  entry.view.sha256,
+			Bytes:   entry.view.bytes,
+			Tokens:  entry.view.tokens,
+		}
+	}
+	aiprojection.RegisterWireImages(wire)
 	s.omitted = len(references) - len(entries)
 	if s.omitted > 0 {
 		fmt.Fprintf(&caption, "%d earlier image references did not fit the request byte budget. Their original resources are retained. Use inspect_image with the image ID if any omitted view is needed.\n", s.omitted)
@@ -262,15 +327,15 @@ func (r *ReActLoop) recordImageUsage(resp *aicommon.AIResponse) {
 	if s == nil || len(s.inputs) == 0 || resp == nil {
 		return
 	}
-	r.imageEvent("read", map[string]any{
-		"route": "native", "model": resp.GetModelName(), "provider": resp.GetProviderName(),
-		"image_count": len(s.inputs),
-	})
+	// Image discovery is a Timeline event, emitted once when the image-bearing
+	// item is pushed. A model call must not re-emit the same images.
 	emitter := r.GetEmitter()
 	resp.OnUsage(func(u *aispec.ChatUsage) {
 		if emitter != nil {
 			_, _ = emitter.EmitJSON(schema.EVENT_TYPE_STRUCTURED, "image_context", map[string]any{
 				"state": "usage", "image_tokens_estimated": s.imageTokens,
+				"image_token_estimator": string(s.estimator), "estimator_source": s.estimatorSource,
+				"estimator_vendor":    s.estimatorVendor,
 				"actual_input_tokens": u.PromptTokens, "attached_images": len(s.inputs),
 			})
 		}

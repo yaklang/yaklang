@@ -37,7 +37,7 @@ int main() {
 		ssatest.CheckSyntaxFlowEx(t, code, `
 		p #-> as $target
 		`, true, map[string][]string{
-			"target": {"a#1", "10", "make(any)"},
+			"target": {"a#1", "10", "make(Pointer)"},
 		}, ssaapi.WithLanguage(ssaconfig.C))
 	})
 
@@ -201,10 +201,14 @@ int main() {
     return 0;
 }
 `
+		// Match the allocation by opcode, not by the old untyped object's
+		// display name. All three initializer values must still reach p.
 		ssatest.CheckSyntaxFlowContain(t, code, `
 		p #-> as $target
+		$target?{opcode:make} as $array
+		$target?{opcode:const} as $values
 		`, map[string][]string{
-			"target": {"make(object{})", "1", "2", "3"},
+			"array": {"make("}, "values": {"1", "2", "3"},
 		}, ssaapi.WithLanguage(ssaconfig.C))
 	})
 

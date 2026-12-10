@@ -118,16 +118,6 @@ func parseTaskLocalSyntaxFlowRulesWithMetadata(
 			rule.Title = rule.RuleName
 		}
 		rule.TitleZh = strings.TrimSpace(item.TitleZh)
-		language := strings.TrimSpace(item.Language)
-		if language == "" {
-			rule.Language = ssaconfig.General
-		} else {
-			validated, err := ssaconfig.ValidateLanguage(language)
-			if err != nil {
-				return nil, nil, utils.Wrapf(err, "validate task-local rule %s metadata language", rule.RuleName)
-			}
-			rule.Language = validated
-		}
 		rule.Purpose = schema.SyntaxFlowRulePurposeType(strings.TrimSpace(item.Purpose))
 		rule.Tag = strings.TrimSpace(item.Tag)
 		rule.CWE = schema.StringArray(append([]string(nil), item.CWE...))
@@ -160,6 +150,19 @@ func parseTaskLocalSyntaxFlowRulesWithMetadata(
 					rule.Mode = schema.SFR_MODE_SOURCE
 				}
 			}
+		}
+		// Language metadata is validated after the tag restored source mode: a
+		// source-mode rule may declare a source-only language that has no SSA
+		// frontend, while the same value on a non-source rule stays invalid.
+		language := strings.TrimSpace(item.Language)
+		if language == "" {
+			rule.Language = ssaconfig.General
+		} else {
+			validated, err := ssaconfig.ValidateRuleLanguage(language, rule.IsSourceMode())
+			if err != nil {
+				return nil, nil, utils.Wrapf(err, "validate task-local rule %s metadata language", rule.RuleName)
+			}
+			rule.Language = validated
 		}
 		// AlertDesc is a derived projection of the canonical rule content. Keep
 		// the parser-produced value when an older/minimal bundle omits it;
@@ -227,15 +230,6 @@ func parseTaskLocalSyntaxFlowRules(
 		if strings.TrimSpace(rule.RuleName) == "" {
 			return nil, nil, utils.Errorf("task-local rule input %d rule name is required", index)
 		}
-		if language := strings.TrimSpace(input.GetLanguage()); language != "" {
-			validated, err := ssaconfig.ValidateLanguage(language)
-			if err != nil {
-				return nil, nil, utils.Wrapf(err, "validate task-local rule %s language", rule.RuleName)
-			}
-			rule.Language = validated
-		} else if rule.Language == "" {
-			rule.Language = ssaconfig.General
-		}
 		if len(input.GetTags()) > 0 {
 			rule.Tag = strings.Join(input.GetTags(), "|")
 		}
@@ -244,6 +238,18 @@ func parseTaskLocalSyntaxFlowRules(
 		}
 
 		rule.NormalizeMode()
+		// Resolve the language after the mode is final: the rule input carries
+		// the snapshot metadata language, and a source-mode rule may name a
+		// source-only language that has no SSA frontend.
+		if language := strings.TrimSpace(input.GetLanguage()); language != "" {
+			validated, err := ssaconfig.ValidateRuleLanguage(language, rule.IsSourceMode())
+			if err != nil {
+				return nil, nil, utils.Wrapf(err, "validate task-local rule %s language", rule.RuleName)
+			}
+			rule.Language = validated
+		} else if rule.Language == "" {
+			rule.Language = ssaconfig.General
+		}
 		rules = append(rules, rule)
 		if rule.AllowIncluded {
 			for _, libraryName := range []string{rule.Title, rule.IncludedName} {

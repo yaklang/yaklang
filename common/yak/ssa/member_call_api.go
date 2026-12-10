@@ -234,7 +234,12 @@ func (b *FunctionBuilder) readMemberCallValueEx(object, key Value, wantFunction 
 	return b.readMemberCallValueExWithVisited(object, key, wantFunction, &visited)
 }
 
-func (b *FunctionBuilder) readMemberCallValueExWithVisited(object, key Value, wantFunction bool, visited *memberCallReadVisitSet) Value {
+func (b *FunctionBuilder) readMemberCallValueExWithVisited(object, key Value, wantFunction bool, visited *memberCallReadVisitSet) (read Value) {
+	defer func() {
+		if read != nil && !wantFunction {
+			recordMemberRead(object, key, read)
+		}
+	}()
 	if res := b.CheckMemberCallNilValue(object, key, "readMemberCallVariableEx"); res != nil {
 		return res
 	}

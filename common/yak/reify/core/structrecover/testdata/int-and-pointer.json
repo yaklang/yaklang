@@ -1,0 +1,51 @@
+{
+  "name": "int-and-pointer",
+  "lowir": [
+    "target: linux/amd64 (64-bit, little-endian)",
+    "frame: sp=rsp fp=rbp flags=rflags saved=rbp,rbx,r12,r13,r14,r15 growth=-1",
+    "registers: naming=x86 width=64 flags=rflags flags_width=64 args=rdi,rsi,rdx,rcx,r8,r9 return=rax",
+    "function walk @ 0x1000",
+    "block b1 @ 0x1000",
+    "  0x1000  v1:ptr64 = read_register %rdi [read_register]",
+    "  0x1001  v2:i32 = load v1 [read_memory]",
+    "  0x1002  v3:i64 = constant 0x8",
+    "  0x1003  v4:ptr64 = add v1, v3",
+    "  0x1004  v5:ptr64 = load v4 [read_memory]",
+    "  0x1005  v6:i32 = load v5 [read_memory]",
+    "  0x1006  store v1, v2 [write_memory]",
+    "  0x1007  return v6"
+  ],
+  "ssair": [
+    "walk <ptr64> (1) arg0",
+    "type: () -> i32",
+    "entry_0: (<nil condition>)",
+    "\t<i64> t2    = <i64> 8",
+    "\t<ptr64> t3  = <ptr64> arg0 add <i64> 8",
+    "\t<number> t4 = <number> 0",
+    "\tret <i32> t5",
+    ""
+  ],
+  "source": [
+    "struct node { int value; struct node *next; };",
+    "int walk(struct node *n) { return n->next->value; }"
+  ],
+  "expected": {
+    "structs": [
+      {
+        "fields": [
+          {
+            "offset": 0,
+            "size": 4,
+            "kind": "int"
+          },
+          {
+            "offset": 8,
+            "size": 8,
+            "kind": "pointer"
+          }
+        ],
+        "members": 1
+      }
+    ]
+  }
+}

@@ -263,16 +263,18 @@ func (b *BinOp) ReplaceValue(v Value, to Value) {
 }
 
 // ----------- UnOp
-func (n *UnOp) HasValues() bool   { return true }
-func (n *UnOp) GetValues() Values { return n.GetValuesByIDs([]int64{n.X}) }
+func (n *UnOp) HasValues() bool { return true }
+func (n *UnOp) GetValues() Values {
+	return n.GetValuesByIDs([]int64{n.X})
+}
 
 func (u *UnOp) ReplaceValue(v Value, to Value) {
 	defer u.markPersistenceDirty()
-	if u.X == v.GetId() {
-		u.X = to.GetId()
-	} else {
+	id := v.GetId()
+	if u.X != id {
 		panic("UnOp not use this value")
 	}
+	u.X = to.GetId()
 }
 
 // ----------- Call

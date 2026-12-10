@@ -576,7 +576,6 @@ jobs:
             test_configs: |
               [
                 {"package": "./common/chunkmaker/...", "timeout": "20s"},
-                {"package": "./common/minirehs/...", "timeout": "5m"},
                 {"package": "./scripts/ci", "timeout": "20s"},
                 {"package": "./common/jsonextractor", "timeout": "20s", "retry": 1, "retry_delay": 5},
                 {"package": "./common/markdownextractor", "timeout": "20s"},

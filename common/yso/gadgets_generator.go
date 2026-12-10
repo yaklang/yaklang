@@ -229,7 +229,10 @@ func GenerateGadget(name string, opts ...any) (*JavaObject, error) {
 		if !ok {
 			return nil, utils.Errorf("not found transform chain function: `%s`", funName)
 		}
-		objs, err := yserx.ParseJavaSerialized(template)
+		if useKnownTemplateGenerator(gadgetName, cfg) {
+			return generateRawTemplateGadget(gadgetName, cfg, template, params, funMap.Args, defaultParam)
+		}
+		objs, err := parseKnownTemplate(template)
 		if err != nil {
 			return nil, err
 		}
@@ -273,7 +276,7 @@ func GenerateGadget(name string, opts ...any) (*JavaObject, error) {
 	} else {
 		template := cfg.Template
 		if cfg.ReferenceFun == "" {
-			objs, err := yserx.ParseJavaSerialized(template)
+			objs, err := parseKnownTemplate(template)
 			if err != nil {
 				return nil, err
 			}
@@ -287,7 +290,10 @@ func GenerateGadget(name string, opts ...any) (*JavaObject, error) {
 		if !ok {
 			return nil, utils.Errorf("config.yaml has error, not found transform chain function: `%s`", cfg.ReferenceFun)
 		}
-		objs, err := yserx.ParseJavaSerialized(template)
+		if useKnownTemplateGenerator(gadgetName, cfg) {
+			return generateRawTemplateGadget(gadgetName, cfg, template, params, funMap.Args, defaultParam)
+		}
+		objs, err := parseKnownTemplate(template)
 		if err != nil {
 			return nil, err
 		}
@@ -349,7 +355,7 @@ func GenerateTemplateImplGadget(name string, opts ...GenClassOptionFun) (*JavaOb
 	//if err != nil {
 	//	return nil, err
 	//}
-	objs, err := yserx.ParseJavaSerialized(cfg.Template)
+	objs, err := parseKnownTemplate(cfg.Template)
 	if err != nil {
 		return nil, err
 	}

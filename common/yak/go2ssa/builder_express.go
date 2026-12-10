@@ -88,6 +88,9 @@ func (b *astbuilder) buildExpression(exp *gol.ExpressionContext, islValue bool) 
 				if op1Var := getVariable(exp, 0); op1Var != nil {
 					return b.EmitConstPointer(op1Var), nil
 				}
+				if op1 != nil {
+					ssa.MarkPointerLike(op1)
+				}
 			default:
 				b.NewError(ssa.Error, TAG, UnaryOperatorNotSupport(op.GetText()))
 			}
@@ -277,6 +280,15 @@ func (b *astbuilder) buildPrimaryExpression(exp *gol.PrimaryExprContext, IslValu
 				})
 				if len(args) > 0 {
 					rightv.SetType(args[0].GetType())
+					count := int64(-1)
+					var sizeExpr ssa.Value
+					if len(args) > 1 {
+						sizeExpr = args[1]
+						if n, ok := ssa.EvalConstIntValue(args[1]); ok && n >= 0 {
+							count = n
+						}
+					}
+					ssa.MarkAggregateCapacity(rightv, count, sizeExpr)
 				}
 				return rightv, nil
 			}

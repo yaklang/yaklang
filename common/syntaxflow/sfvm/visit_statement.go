@@ -162,13 +162,10 @@ func (y *SyntaxFlowVisitor) VisitDescriptionStatement(raw sf.IDescriptionStateme
 		// y.EmitAddDescription(key, value)
 	}
 	for _, value := range languages {
-		language, err := ssaconfig.ValidateLanguage(value)
+		language, err := ssaconfig.ValidateRuleLanguage(value, y.rule.IsSourceMode())
 		if err != nil {
-			language = ssaconfig.Language(strings.ToLower(strings.TrimSpace(value)))
-			if !y.rule.IsSourceMode() || !isSourceOnlyLanguage(language) {
-				log.Warnf("validate language failed: %s", err)
-				continue
-			}
+			log.Warnf("validate language failed: %s", err)
+			continue
 		}
 		if y.rule.Language == "" {
 			y.rule.Language = language
@@ -179,15 +176,6 @@ func (y *SyntaxFlowVisitor) VisitDescriptionStatement(raw sf.IDescriptionStateme
 		y.verifyFsInfo = append(y.verifyFsInfo, extraDesc)
 	}
 	return nil
-}
-
-func isSourceOnlyLanguage(language ssaconfig.Language) bool {
-	switch language {
-	case "dockerfile", "kubernetes", "ruby", "solidity", "swift", "terraform":
-		return true
-	default:
-		return false
-	}
 }
 
 func (y *SyntaxFlowVisitor) VisitAlertStatement(raw sf.IAlertStatementContext) {

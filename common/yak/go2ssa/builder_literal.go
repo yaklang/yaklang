@@ -239,6 +239,13 @@ func (b *astbuilder) buildCompositeLit(exp *gol.CompositeLitContext) ssa.Value {
 					}
 					return typeHandler(fieldType, kvs[i].kv)
 				})
+			if !utils.IsNil(obj) {
+				elemWidth := ssa.ComputeTypeByteWidth(objt.FieldType)
+				if elemWidth <= 0 {
+					elemWidth = 8
+				}
+				ssa.MarkObjectFact(obj, 5 /* MemObjectAggregate */, int64(len(kvs))*elemWidth, elemWidth, 1 /* MemObjFlagZeroInit */)
+			}
 		case ssa.MapTypeKind:
 			if len(kvs) == 0 {
 				obj = b.CreateObjectWithMap(nil, nil)

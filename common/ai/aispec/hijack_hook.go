@@ -19,6 +19,9 @@ type ChatBaseHijackResult struct {
 	// CorrelationID is copied to ChatUsage.MirrorCorrelationID, allowing debug
 	// dumps and upstream token usage to be joined by request.
 	CorrelationID string
+	// ImagesPlaced means image content parts are already embedded in Messages.
+	// ChatBase must not merge gateway ImageUrls into the last user message.
+	ImagesPlaced bool
 }
 
 // ChatBaseHijackHook runs synchronously before ChatBase serializes the request.
