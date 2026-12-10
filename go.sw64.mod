@@ -1,3 +1,15 @@
+// Build-only modfile for linux/sw64 (Sunway). Do NOT use it for normal builds.
+//
+// sw64 uses a syscall ABI derived from Alpha/OSF, which none of the modules
+// replaced below support upstream, so it needs path-preserving forks.
+//
+// Usage (the -modfile flag is required):
+//   GOTOOLCHAIN=local CGO_ENABLED=1 CGO_LDFLAGS=-ldbus-1 //   GOFLAGS=-modfile=go.sw64.mod //   go build -tags gzip_embed -o yak common/yak/cmd/yak.go
+//
+// Root go.mod/go.sum stay upstream-compatible on purpose: adding these replaces
+// there would make every platform compile the sw64 source files.
+//
+// Keep this file in sync with go.mod. Details: docs/sw64-build.md
 module github.com/yaklang/yaklang
 
 go 1.22.12
