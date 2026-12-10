@@ -244,3 +244,16 @@ func TestImportSlotValueNamesDeclaredFunction(t *testing.T) {
 		t.Fatalf("address zero is not a slot")
 	}
 }
+
+func TestDeclarationLinesGroupByType(t *testing.T) {
+	got := declarationLines([]string{"uint64_t v1", "void *v2", "uint64_t v3", "char *v4"})
+	want := []string{"uint64_t v1, v3;", "void *v2;", "char *v4;"}
+	if len(got) != len(want) {
+		t.Fatalf("lines=%q, want %q", got, want)
+	}
+	for index := range want {
+		if got[index] != want[index] {
+			t.Fatalf("line %d = %q, want %q", index, got[index], want[index])
+		}
+	}
+}
