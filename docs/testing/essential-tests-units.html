@@ -1,0 +1,830 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>Yaklang Essential Tests 基准测试分块架构与 IoC 依赖关系图</title>
+<style>
+  :root {
+    --bg: #0f172a;
+    --panel: #1e293b;
+    --panel-alt: #162032;
+    --border: #334155;
+    --text: #e2e8f0;
+    --muted: #94a3b8;
+    --accent: #38bdf8;
+    --green: #34d399;
+    --amber: #fbbf24;
+    --rose: #fb7185;
+    --purple: #a78bfa;
+    --indigo: #818cf8;
+    --teal: #2dd4bf;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    padding: 28px 24px 64px;
+    background: var(--bg);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", sans-serif;
+    line-height: 1.6;
+  }
+  .container { max-width: 1280px; margin: 0 auto; }
+  header {
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 18px;
+    margin-bottom: 24px;
+  }
+  h1 {
+    margin: 0 0 8px;
+    font-size: 26px;
+    font-weight: 700;
+    letter-spacing: -0.02em;
+    color: #f8fafc;
+  }
+  .subtitle { color: var(--muted); font-size: 14px; margin: 0; }
+  .kpi-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+    gap: 14px;
+    margin-bottom: 26px;
+  }
+  .kpi {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 14px 16px;
+  }
+  .kpi-label { font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+  .kpi-value { font-size: 26px; font-weight: 700; margin-top: 4px; color: #f8fafc; }
+  .kpi-sub { font-size: 12px; color: var(--green); margin-top: 2px; }
+
+  section {
+    background: var(--panel);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 20px 22px;
+    margin-bottom: 24px;
+  }
+  h2 {
+    margin: 0 0 6px;
+    font-size: 18px;
+    font-weight: 650;
+    color: #f8fafc;
+  }
+  .section-desc { color: var(--muted); font-size: 13px; margin: 0 0 16px; }
+
+  .scenario-bar {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 14px;
+  }
+  .scenario-btn {
+    background: var(--panel-alt);
+    color: var(--text);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 6px 12px;
+    font-size: 12.5px;
+    cursor: pointer;
+    transition: all 0.15s ease;
+  }
+  .scenario-btn:hover { border-color: var(--accent); color: #fff; }
+  .scenario-btn.active {
+    background: rgba(56, 189, 248, 0.16);
+    border-color: var(--accent);
+    color: #7dd3fc;
+    font-weight: 600;
+  }
+  .scenario-status {
+    background: var(--panel-alt);
+    border: 1px solid var(--border);
+    border-left: 3px solid var(--accent);
+    border-radius: 8px;
+    padding: 10px 14px;
+    font-size: 13px;
+    margin-bottom: 14px;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 10px;
+  }
+  .scenario-status code {
+    background: rgba(148, 163, 184, 0.15);
+    padding: 1px 6px;
+    border-radius: 4px;
+    color: #7dd3fc;
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 12px;
+  }
+  .badge {
+    display: inline-block;
+    padding: 2px 8px;
+    border-radius: 999px;
+    font-size: 11.5px;
+    font-weight: 600;
+  }
+  .badge-green { background: rgba(52, 211, 153, 0.18); color: #6ee7b7; }
+  .badge-amber { background: rgba(251, 191, 36, 0.18); color: #fcd34d; }
+  .badge-rose  { background: rgba(251, 113, 133, 0.18); color: #fda4af; }
+  .badge-blue  { background: rgba(56, 189, 248, 0.18); color: #7dd3fc; }
+  .badge-purple{ background: rgba(167, 139, 250, 0.18); color: #c4b5fd; }
+
+  .svg-wrap {
+    width: 100%;
+    overflow-x: auto;
+    background: #0b1220;
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 10px;
+  }
+  svg { display: block; margin: 0 auto; max-width: 100%; height: auto; }
+
+  /* Interactive dimming for DAG */
+  .dag-node, .dag-edge { transition: opacity 0.2s ease, filter 0.2s ease; }
+  .dimmed { opacity: 0.16; }
+  .highlighted rect.box { stroke-width: 2.5px; filter: drop-shadow(0 0 8px rgba(56, 189, 248, 0.45)); }
+
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    font-size: 13px;
+  }
+  th, td {
+    text-align: left;
+    padding: 9px 11px;
+    border-bottom: 1px solid var(--border);
+    vertical-align: top;
+  }
+  th {
+    color: var(--muted);
+    font-size: 11.5px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
+    background: var(--panel-alt);
+  }
+  tr:hover td { background: rgba(148, 163, 184, 0.04); }
+  code {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 12px;
+    background: rgba(148, 163, 184, 0.12);
+    padding: 1px 5px;
+    border-radius: 4px;
+    color: #e2e8f0;
+  }
+  .legend {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 16px;
+    font-size: 12px;
+    color: var(--muted);
+    margin-top: 10px;
+  }
+  .legend-item { display: inline-flex; align-items: center; gap: 6px; }
+  .dot { width: 10px; height: 10px; border-radius: 3px; display: inline-block; }
+  .files-list {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+    gap: 12px;
+  }
+  .file-card {
+    background: var(--panel-alt);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 12px 14px;
+    font-size: 13px;
+  }
+  .file-card strong { color: #7dd3fc; display: block; margin-bottom: 4px; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 12.5px; }
+</style>
+</head>
+<body>
+<div class="container">
+  <header>
+    <h1>Yaklang Essential Tests 基准测试分块架构 &amp; IoC 依赖关系图</h1>
+    <p class="subtitle">单 Workflow 动态范围路由 + 10 单元精细切割 + 注册/控制反转（IoC）与 Build-Tag 隐式依赖补全（纯 Bash + Go 测试，零 Python 依赖）</p>
+  </header>
+
+  <div class="kpi-grid">
+    <div class="kpi">
+      <div class="kpi-label">原单次 PR 必跑任务</div>
+      <div class="kpi-value">37 Jobs</div>
+      <div class="kpi-sub" style="color: var(--rose);">含 macOS-15 (10x) &amp; Windows (2x)</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">纯 AI / SSA 改动</div>
+      <div class="kpi-value">6 Jobs</div>
+      <div class="kpi-sub">资源节省 84% · 0 macOS/Windows</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">独立测试单元数</div>
+      <div class="kpi-value">10 Units</div>
+      <div class="kpi-sub">保留全部 25 个矩阵套件与统一 Gate</div>
+    </div>
+    <div class="kpi">
+      <div class="kpi-label">IoC / 运行时漏洞修复</div>
+      <div class="kpi-value">11 类</div>
+      <div class="kpi-sub">39 项 Go 路由单测 + DAG 校验全通过</div>
+    </div>
+  </div>
+
+  <!-- SECTION 1: INTERACTIVE WORKFLOW DAG -->
+  <section>
+    <h2>1. Essential Tests 交互式分块执行关系图（点击场景查看实际触发路径）</h2>
+    <p class="section-desc">保留单一 <code>essential-tests.yml</code> 与 <code>Essential Tests Gate</code> 分支保护检查；前置 <code>detect-essential-scope.sh</code> 根据 PR 变更路径与 IoC 规则计算命中单元，按需拉起对应 Runner。</p>
+
+    <div class="scenario-bar" id="scenarioBar"></div>
+    <div class="scenario-status" id="scenarioStatus"></div>
+
+    <div class="svg-wrap">
+      <svg id="dagSvg" viewBox="0 0 1180 575" width="1180" height="575" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <marker id="arr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#64748b"/>
+          </marker>
+          <marker id="arr-active" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#38bdf8"/>
+          </marker>
+        </defs>
+
+        <!-- Lane Backgrounds -->
+        <rect x="20" y="16" width="1140" height="122" rx="10" fill="#131e33" stroke="#263650" stroke-dasharray="4 4"/>
+        <text x="34" y="36" fill="#fb7185" font-size="11.5" font-weight="700">无 yak 二进制依赖 · 跨平台高成本通道（已与 prepare-yak 解耦，仅命对应路径时触发）</text>
+
+        <rect x="20" y="154" width="1140" height="404" rx="10" fill="#111b2e" stroke="#263650" stroke-dasharray="4 4"/>
+        <text x="34" y="175" fill="#38bdf8" font-size="11.5" font-weight="700">共用 yak 二进制通道（prepare-yak 按 needs_yak=true 条件构建一次，多单元并行复用）</text>
+
+        <!-- EDGES -->
+        <!-- check-wip to cross-os -->
+        <path class="dag-edge" data-units="ipc" d="M 195 270 C 235 270, 235 80, 490 80" fill="none" stroke="#fb7185" stroke-width="1.8" marker-end="url(#arr)"/>
+        <path class="dag-edge" data-units="resources" d="M 195 278 C 245 278, 250 112, 745 80" fill="none" stroke="#fb7185" stroke-width="1.8" stroke-dasharray="5 3" marker-end="url(#arr)"/>
+
+        <!-- check-wip to prepare-yak -->
+        <path class="dag-edge" data-units="yak" d="M 195 310 L 258 310" fill="none" stroke="#38bdf8" stroke-width="2.2" marker-end="url(#arr)"/>
+
+        <!-- check-wip direct to gate (for ssa2llvm / 0-unit skip) -->
+        <path class="dag-edge" data-units="gate-direct" d="M 110 362 L 110 542 L 1065 542 L 1065 362" fill="none" stroke="#64748b" stroke-width="1.4" stroke-dasharray="4 4" marker-end="url(#arr)"/>
+
+        <!-- prepare-yak to guard units -->
+        <path class="dag-edge" data-units="startup" d="M 418 282 C 452 282, 452 222, 490 222" fill="none" stroke="#34d399" stroke-width="1.8" marker-end="url(#arr)"/>
+        <path class="dag-edge" data-units="slim" d="M 418 292 C 455 292, 455 280, 490 280" fill="none" stroke="#34d399" stroke-width="1.8" marker-end="url(#arr)"/>
+
+        <!-- prepare-yak to domain units -->
+        <path class="dag-edge" data-units="ai" d="M 418 304 C 458 304, 458 340, 490 340" fill="none" stroke="#a78bfa" stroke-width="1.8" marker-end="url(#arr)"/>
+        <path class="dag-edge" data-units="ssa" d="M 418 314 C 458 314, 458 398, 490 398" fill="none" stroke="#38bdf8" stroke-width="1.8" marker-end="url(#arr)"/>
+        <path class="dag-edge" data-units="network" d="M 418 324 C 458 324, 458 456, 490 456" fill="none" stroke="#2dd4bf" stroke-width="1.8" marker-end="url(#arr)"/>
+        <path class="dag-edge" data-units="core" d="M 418 334 C 452 334, 452 514, 490 514" fill="none" stroke="#fbbf24" stroke-width="1.8" marker-end="url(#arr)"/>
+
+        <!-- prepare-yak to prepared suites -->
+        <path class="dag-edge" data-units="yakgrpc" d="M 418 298 C 460 298, 700 225, 745 256" fill="none" stroke="#818cf8" stroke-width="1.8" marker-end="url(#arr)"/>
+        <path class="dag-edge" data-units="coreplugin" d="M 418 320 C 465 320, 700 375, 745 398" fill="none" stroke="#f472b6" stroke-width="1.8" marker-end="url(#arr)"/>
+
+        <!-- All units to Essential Tests Gate -->
+        <path class="dag-edge" data-units="ipc" d="M 700 80 C 920 80, 960 265, 995 275" fill="none" stroke="#64748b" stroke-width="1.5" marker-end="url(#arr)"/>
+        <path class="dag-edge" data-units="resources" d="M 948 80 C 975 80, 980 260, 995 282" fill="none" stroke="#64748b" stroke-width="1.5" marker-end="url(#arr)"/>
+        <path class="dag-edge" data-units="startup" d="M 700 222 C 850 222, 950 290, 995 294" fill="none" stroke="#64748b" stroke-width="1.4" marker-end="url(#arr)"/>
+        <path class="dag-edge" data-units="slim" d="M 700 280 C 850 280, 950 300, 995 302" fill="none" stroke="#64748b" stroke-width="1.4" marker-end="url(#arr)"/>
+        <path class="dag-edge" data-units="ai" d="M 700 340 C 845 340, 950 312, 995 312" fill="none" stroke="#64748b" stroke-width="1.4" marker-end="url(#arr)"/>
+        <path class="dag-edge" data-units="ssa" d="M 700 398 C 845 398, 950 322, 995 322" fill="none" stroke="#64748b" stroke-width="1.4" marker-end="url(#arr)"/>
+        <path class="dag-edge" data-units="network" d="M 700 456 C 855 456, 955 332, 995 332" fill="none" stroke="#64748b" stroke-width="1.4" marker-end="url(#arr)"/>
+        <path class="dag-edge" data-units="core" d="M 700 514 C 865 514, 960 342, 995 342" fill="none" stroke="#64748b" stroke-width="1.4" marker-end="url(#arr)"/>
+        <path class="dag-edge" data-units="yakgrpc" d="M 948 272 C 972 272, 976 306, 995 306" fill="none" stroke="#64748b" stroke-width="1.5" marker-end="url(#arr)"/>
+        <path class="dag-edge" data-units="coreplugin" d="M 948 412 C 972 412, 976 328, 995 328" fill="none" stroke="#64748b" stroke-width="1.5" marker-end="url(#arr)"/>
+
+        <!-- NODES -->
+        <!-- check-wip -->
+        <g class="dag-node" data-unit="always">
+          <rect class="box" x="34" y="254" width="160" height="108" rx="9" fill="#1e293b" stroke="#38bdf8" stroke-width="2"/>
+          <text x="114" y="278" text-anchor="middle" fill="#f8fafc" font-size="13" font-weight="700">check-wip</text>
+          <text x="114" y="297" text-anchor="middle" fill="#7dd3fc" font-size="11">detect-essential-scope.sh</text>
+          <text x="114" y="316" text-anchor="middle" fill="#94a3b8" font-size="10.5">拉取 PR 变更文件</text>
+          <text x="114" y="332" text-anchor="middle" fill="#94a3b8" font-size="10.5">纯 Bash 规则 + IoC 路由</text>
+          <text x="114" y="348" text-anchor="middle" fill="#34d399" font-size="10">输出 10 个单元布尔开关</text>
+        </g>
+
+        <!-- prepare-yak -->
+        <g class="dag-node" data-unit="yak">
+          <rect class="box" x="260" y="266" width="158" height="86" rx="9" fill="#1e293b" stroke="#38bdf8" stroke-width="1.8"/>
+          <text x="339" y="290" text-anchor="middle" fill="#f8fafc" font-size="13" font-weight="700">prepare-yak</text>
+          <text x="339" y="309" text-anchor="middle" fill="#7dd3fc" font-size="11">needs_yak == true</text>
+          <text x="339" y="327" text-anchor="middle" fill="#94a3b8" font-size="10.5">编译共享 yak 二进制</text>
+          <text x="339" y="342" text-anchor="middle" fill="#94a3b8" font-size="10.5">+ 预热 Go Build Cache</text>
+        </g>
+
+        <!-- Cross-OS units -->
+        <g class="dag-node" data-unit="ipc">
+          <rect class="box" x="492" y="50" width="208" height="62" rx="8" fill="#2a1622" stroke="#fb7185" stroke-width="1.8"/>
+          <text x="596" y="72" text-anchor="middle" fill="#fda4af" font-size="12.5" font-weight="700">ipc · ipc-smoke (3 Jobs)</text>
+          <text x="596" y="90" text-anchor="middle" fill="#e2e8f0" font-size="10.5">Linux + Win + macOS-15 (10x)</text>
+          <text x="596" y="104" text-anchor="middle" fill="#94a3b8" font-size="10">仅 engineendpoint (0 内部依赖)</text>
+        </g>
+
+        <g class="dag-node" data-unit="resources">
+          <rect class="box" x="747" y="50" width="200" height="62" rx="8" fill="#2a1622" stroke="#fb7185" stroke-width="1.8"/>
+          <text x="847" y="72" text-anchor="middle" fill="#fda4af" font-size="12.5" font-weight="700">resources (2 Jobs)</text>
+          <text x="847" y="90" text-anchor="middle" fill="#e2e8f0" font-size="10.5">Linux + Windows-2022 (2x)</text>
+          <text x="847" y="104" text-anchor="middle" fill="#94a3b8" font-size="10">embed / gzip_embed / 压缩资源包</text>
+        </g>
+
+        <!-- Guard units -->
+        <g class="dag-node" data-unit="startup">
+          <rect class="box" x="492" y="196" width="208" height="48" rx="8" fill="#132a25" stroke="#34d399" stroke-width="1.6"/>
+          <text x="596" y="216" text-anchor="middle" fill="#6ee7b7" font-size="12" font-weight="700">startup · prepared-startup (1)</text>
+          <text x="596" y="233" text-anchor="middle" fill="#94a3b8" font-size="10">守卫 PostInitDatabase IoC 启动链</text>
+        </g>
+
+        <g class="dag-node" data-unit="slim">
+          <rect class="box" x="492" y="254" width="208" height="48" rx="8" fill="#132a25" stroke="#34d399" stroke-width="1.6"/>
+          <text x="596" y="274" text-anchor="middle" fill="#6ee7b7" font-size="12" font-weight="700">slim · slim-gate (1)</text>
+          <text x="596" y="291" text-anchor="middle" fill="#94a3b8" font-size="10">守卫 -tags irify_exclude 传递编译</text>
+        </g>
+
+        <!-- Local split units -->
+        <g class="dag-node" data-unit="ai">
+          <rect class="box" x="492" y="314" width="208" height="48" rx="8" fill="#1f1a36" stroke="#a78bfa" stroke-width="1.6"/>
+          <text x="596" y="334" text-anchor="middle" fill="#c4b5fd" font-size="12" font-weight="700">ai · test-ai (3 重型 Jobs)</text>
+          <text x="596" y="351" text-anchor="middle" fill="#94a3b8" font-size="10">React / Core / RAG / Forge / AIHTTP</text>
+        </g>
+
+        <g class="dag-node" data-unit="ssa">
+          <rect class="box" x="492" y="372" width="208" height="48" rx="8" fill="#12263a" stroke="#38bdf8" stroke-width="1.6"/>
+          <text x="596" y="392" text-anchor="middle" fill="#7dd3fc" font-size="12" font-weight="700">ssa · test-ssa (3 重型 Jobs)</text>
+          <text x="596" y="409" text-anchor="middle" fill="#94a3b8" font-size="10">前端语言 / SSA / SyntaxFlow / SFWeb</text>
+        </g>
+
+        <g class="dag-node" data-unit="network">
+          <rect class="box" x="492" y="430" width="208" height="48" rx="8" fill="#122b2e" stroke="#2dd4bf" stroke-width="1.6"/>
+          <text x="596" y="450" text-anchor="middle" fill="#5eead4" font-size="12" font-weight="700">network · test-network (2 Jobs)</text>
+          <text x="596" y="467" text-anchor="middle" fill="#94a3b8" font-size="10">lowhttp / DNSX / HttpTpl / Crawler</text>
+        </g>
+
+        <g class="dag-node" data-unit="core">
+          <rect class="box" x="492" y="488" width="208" height="48" rx="8" fill="#2d2415" stroke="#fbbf24" stroke-width="1.6"/>
+          <text x="596" y="508" text-anchor="middle" fill="#fcd34d" font-size="12" font-weight="700">core · test-core (5 Jobs)</text>
+          <text x="596" y="525" text-anchor="middle" fill="#94a3b8" font-size="10">MustPass / Utils / Tooling / Antiviral</text>
+        </g>
+
+        <!-- Prepared heavy suites -->
+        <g class="dag-node" data-unit="yakgrpc">
+          <rect class="box" x="747" y="218" width="200" height="106" rx="9" fill="#1c1f3a" stroke="#818cf8" stroke-width="1.8"/>
+          <text x="847" y="242" text-anchor="middle" fill="#a5b4fc" font-size="12.5" font-weight="700">yakgrpc (10 Jobs)</text>
+          <text x="847" y="261" text-anchor="middle" fill="#e2e8f0" font-size="10.5">prepare-yakgrpc (1)</text>
+          <text x="847" y="278" text-anchor="middle" fill="#e2e8f0" font-size="10.5">test-prepared-yakgrpc (8)</text>
+          <text x="847" y="295" text-anchor="middle" fill="#94a3b8" font-size="10">MITM/Fuzzer/Lang/SSA/MCP/AIviz</text>
+          <text x="847" y="311" text-anchor="middle" fill="#94a3b8" font-size="10">+ cleanup-yakgrpc-artifact (1)</text>
+        </g>
+
+        <g class="dag-node" data-unit="coreplugin">
+          <rect class="box" x="747" y="362" width="200" height="100" rx="9" fill="#2b182a" stroke="#f472b6" stroke-width="1.8"/>
+          <text x="847" y="386" text-anchor="middle" fill="#f9a8d4" font-size="12.5" font-weight="700">coreplugin (6 Jobs)</text>
+          <text x="847" y="405" text-anchor="middle" fill="#e2e8f0" font-size="10.5">prepare-coreplugin (1)</text>
+          <text x="847" y="422" text-anchor="middle" fill="#e2e8f0" font-size="10.5">test-prepared-coreplugin (4)</text>
+          <text x="847" y="439" text-anchor="middle" fill="#94a3b8" font-size="10">SQLi/XSS/Shiro/Fastjson/Vulinbox</text>
+          <text x="847" y="454" text-anchor="middle" fill="#94a3b8" font-size="10">+ cleanup-coreplugin-artifact (1)</text>
+        </g>
+
+        <!-- Gate -->
+        <g class="dag-node" data-unit="always">
+          <rect class="box" x="996" y="256" width="150" height="106" rx="9" fill="#132a25" stroke="#34d399" stroke-width="2.2"/>
+          <text x="1071" y="280" text-anchor="middle" fill="#f8fafc" font-size="12.5" font-weight="700">Essential Tests</text>
+          <text x="1071" y="298" text-anchor="middle" fill="#34d399" font-size="12.5" font-weight="700">Gate</text>
+          <text x="1071" y="318" text-anchor="middle" fill="#94a3b8" font-size="10.5">唯一分支保护 Check</text>
+          <text x="1071" y="334" text-anchor="middle" fill="#94a3b8" font-size="10">选中单元必须 success</text>
+          <text x="1071" y="349" text-anchor="middle" fill="#94a3b8" font-size="10">未命中单元允许 skipped</text>
+        </g>
+      </svg>
+    </div>
+
+    <div class="legend">
+      <span class="legend-item"><span class="dot" style="background:#fb7185"></span>跨平台昂贵单元（macOS / Windows）</span>
+      <span class="legend-item"><span class="dot" style="background:#34d399"></span>轻量守卫单元（startup / slim）</span>
+      <span class="legend-item"><span class="dot" style="background:#a78bfa"></span>AI 单元</span>
+      <span class="legend-item"><span class="dot" style="background:#38bdf8"></span>SSA 单元</span>
+      <span class="legend-item"><span class="dot" style="background:#2dd4bf"></span>Network 单元</span>
+      <span class="legend-item"><span class="dot" style="background:#fbbf24"></span>Core 单元</span>
+      <span class="legend-item"><span class="dot" style="background:#818cf8"></span>yakgrpc 预编译单元</span>
+      <span class="legend-item"><span class="dot" style="background:#f472b6"></span>coreplugin 预编译单元</span>
+    </div>
+  </section>
+
+  <!-- SECTION 2: IoC / REGISTRATION COUPLING GRAPH -->
+  <section>
+    <h2>2. 控制反转（IoC）/ Blank-Import / Build-Tag 隐式跨单元依赖图（本次排查并修复）</h2>
+    <p class="section-desc">Go 静态直接 import 之外，Yaklang 存在大量通过 <code>init()</code>、<code>import _</code>、全局 <code>Register*</code> 回调、内嵌 <code>.yak</code> 插件脚本以及 <code>//go:build irify_exclude</code> 形成的隐式依赖。下图展示本次排查出并已写入路由规则的关键 IoC 连边。</p>
+
+    <div class="svg-wrap">
+      <svg viewBox="0 0 1180 510" width="1180" height="510" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <marker id="ioc-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#fbbf24"/>
+          </marker>
+          <marker id="ioc-purple" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#c084fc"/>
+          </marker>
+          <marker id="ioc-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#34d399"/>
+          </marker>
+          <marker id="ioc-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#38bdf8"/>
+          </marker>
+        </defs>
+
+        <!-- Column Headers -->
+        <text x="165" y="28" text-anchor="middle" fill="#cbd5e1" font-size="13" font-weight="700">Provider / 注册提供方（改动源码）</text>
+        <text x="585" y="28" text-anchor="middle" fill="#fcd34d" font-size="13" font-weight="700">IoC 注册枢纽 / 隐式机制</text>
+        <text x="1005" y="28" text-anchor="middle" fill="#6ee7b7" font-size="13" font-weight="700">Consumer / 必须联动触发的测试单元</text>
+
+        <!-- Column 1: Providers -->
+        <g>
+          <rect x="24" y="48" width="286" height="48" rx="7" fill="#1f1a36" stroke="#a78bfa" stroke-width="1.5"/>
+          <text x="36" y="68" fill="#c4b5fd" font-size="11.5" font-weight="700">ai / coreplugin / yakgrpc / core</text>
+          <text x="36" y="85" fill="#94a3b8" font-size="10">aiconfig, builtin_skills_sync, incremental_sync…</text>
+
+          <rect x="24" y="108" width="286" height="48" rx="7" fill="#1f1a36" stroke="#a78bfa" stroke-width="1.5"/>
+          <text x="36" y="128" fill="#c4b5fd" font-size="11.5" font-weight="700">common/ai/aiforge &amp; common/aireducer</text>
+          <text x="36" y="145" fill="#94a3b8" font-size="10">blank-import by cve, sfcompletion; crawlerx/js_ai</text>
+
+          <rect x="24" y="168" width="286" height="48" rx="7" fill="#1f1a36" stroke="#a78bfa" stroke-width="1.5"/>
+          <text x="36" y="188" fill="#c4b5fd" font-size="11.5" font-weight="700">aispec / plugins_rag / aihttp / aivizhttp</text>
+          <text x="36" y="205" fill="#94a3b8" font-size="10">gateway/RAG 回调 + aihttp 根/aivizhttp 测试归属</text>
+
+          <rect x="24" y="228" width="286" height="48" rx="7" fill="#122b2e" stroke="#2dd4bf" stroke-width="1.5"/>
+          <text x="36" y="248" fill="#5eead4" font-size="11.5" font-weight="700">common/yak/httptpl &amp; utils/tlsutils</text>
+          <text x="36" y="265" fill="#94a3b8" font-size="10">yaklib.FuzzExports / DefaultTLSConfigGenerator</text>
+
+          <rect x="24" y="288" width="286" height="48" rx="7" fill="#12263a" stroke="#38bdf8" stroke-width="1.5"/>
+          <text x="36" y="308" fill="#7dd3fc" font-size="11.5" font-weight="700">static_analyzer / ssaconfig / antlr4Lua</text>
+          <text x="36" y="325" fill="#94a3b8" font-size="10">score_rules / ssa_option / yakvm Lua 算子注册</text>
+
+          <rect x="24" y="348" width="286" height="48" rx="7" fill="#1c1f3a" stroke="#818cf8" stroke-width="1.5"/>
+          <text x="36" y="368" fill="#a5b4fc" font-size="11.5" font-weight="700">yakgrpc/register_mcp &amp; common/vulinbox</text>
+          <text x="36" y="385" fill="#94a3b8" font-size="10">mcp.RegisterNewLocalClient / mustpass init()</text>
+
+          <rect x="24" y="408" width="286" height="48" rx="7" fill="#2d2415" stroke="#fbbf24" stroke-width="1.5"/>
+          <text x="36" y="428" fill="#fcd34d" font-size="11.5" font-weight="700">yso / openapi / xhtml / fp / netx / pcapx</text>
+          <text x="36" y="445" fill="#94a3b8" font-size="10">base-yak-plugin .yak 脚本库 &amp; 主线 27 个引用方</text>
+        </g>
+
+        <!-- Column 2: IoC Hubs -->
+        <g>
+          <rect x="424" y="54" width="322" height="62" rx="8" fill="#261f12" stroke="#fbbf24" stroke-width="1.8" stroke-dasharray="4 3"/>
+          <text x="585" y="76" text-anchor="middle" fill="#fcd34d" font-size="12" font-weight="700">yakit.RegisterPostInitDatabaseFunction</text>
+          <text x="585" y="94" text-anchor="middle" fill="#cbd5e1" font-size="10.5">+ //go:build irify_exclude（593 个传递包）</text>
+          <text x="585" y="109" text-anchor="middle" fill="#94a3b8" font-size="9.5">yak 启动期执行所有 DB PostInit 钩子并校验精简构建</text>
+
+          <rect x="424" y="138" width="322" height="64" rx="8" fill="#211834" stroke="#c084fc" stroke-width="1.8" stroke-dasharray="4 3"/>
+          <text x="585" y="160" text-anchor="middle" fill="#d8b4fe" font-size="12" font-weight="700">Blank-Import 注册表 &amp; AI 回调注入</text>
+          <text x="585" y="178" text-anchor="middle" fill="#cbd5e1" font-size="10.5">_ "aiforge" · _ "plugins_rag" · aispec.Register</text>
+          <text x="585" y="193" text-anchor="middle" fill="#94a3b8" font-size="9.5">以及 yakgrpc/... 排除列表外的 aihttp/aivizhttp 单测</text>
+
+          <rect x="424" y="226" width="322" height="64" rx="8" fill="#132535" stroke="#38bdf8" stroke-width="1.8" stroke-dasharray="4 3"/>
+          <text x="585" y="248" text-anchor="middle" fill="#7dd3fc" font-size="12" font-weight="700">全局导出表 / 默认工厂 / 静态规则注册</text>
+          <text x="585" y="266" text-anchor="middle" fill="#cbd5e1" font-size="10.5">FuzzExports · DefaultTLSConfig · score_rules</text>
+          <text x="585" y="281" text-anchor="middle" fill="#94a3b8" font-size="9.5">RegisterNewLocalClient · ImportLua*Operator</text>
+
+          <rect x="424" y="316" width="322" height="64" rx="8" fill="#142b26" stroke="#34d399" stroke-width="1.8" stroke-dasharray="4 3"/>
+          <text x="585" y="338" text-anchor="middle" fill="#6ee7b7" font-size="12" font-weight="700">运行时 .yak 插件与 Vulinbox 测试宿主机</text>
+          <text x="585" y="356" text-anchor="middle" fill="#cbd5e1" font-size="10.5">mustpass init() · base-yak-plugin/*.yak</text>
+          <text x="585" y="371" text-anchor="middle" fill="#94a3b8" font-size="9.5">动态字符串调用 yso/xhtml/openapi/fp/netx 库</text>
+
+          <rect x="424" y="406" width="322" height="64" rx="8" fill="#1e293b" stroke="#64748b" stroke-width="1.6"/>
+          <text x="585" y="428" text-anchor="middle" fill="#f8fafc" font-size="12" font-weight="700">核心共享底座 / 兜底保护</text>
+          <text x="585" y="446" text-anchor="middle" fill="#cbd5e1" font-size="10.5">yaklib / schema / consts / ypb / yakit / go.mod</text>
+          <text x="585" y="461" text-anchor="middle" fill="#94a3b8" font-size="9.5">及未归类新目录 → 自动回退主线全量或全部 10 单元</text>
+        </g>
+
+        <!-- Column 3: Consumer Units -->
+        <g>
+          <rect x="866" y="54" width="286" height="58" rx="8" fill="#132a25" stroke="#34d399" stroke-width="1.8"/>
+          <text x="880" y="76" fill="#6ee7b7" font-size="12" font-weight="700">startup + slim（所有 yak 单元自动联动）</text>
+          <text x="880" y="96" fill="#94a3b8" font-size="10.5">2 个快速 Ubuntu Job，零遗漏守卫启动与精简编译</text>
+
+          <rect x="866" y="130" width="286" height="58" rx="8" fill="#1c1f3a" stroke="#818cf8" stroke-width="1.8"/>
+          <text x="880" y="152" fill="#a5b4fc" font-size="12" font-weight="700">yakgrpc（按需精确联动）</text>
+          <text x="880" y="172" fill="#94a3b8" font-size="10.5">aiforge / aispec / plugins_rag / aihttp根 / aivizhttp / fp / static_analyzer</text>
+
+          <rect x="866" y="206" width="286" height="58" rx="8" fill="#122b2e" stroke="#2dd4bf" stroke-width="1.8"/>
+          <text x="880" y="228" fill="#5eead4" font-size="12" font-weight="700">network（低成本联动）</text>
+          <text x="880" y="248" fill="#94a3b8" font-size="10.5">aiforge / aireducer / tlsutils / netx / pcapx / yakscripttools</text>
+
+          <rect x="866" y="282" width="286" height="58" rx="8" fill="#2d2415" stroke="#fbbf24" stroke-width="1.8"/>
+          <text x="880" y="304" fill="#fcd34d" font-size="12" font-weight="700">core（MustPass + CLI + MCP）</text>
+          <text x="880" y="324" fill="#94a3b8" font-size="10.5">vulinbox / register_mcp / httptpl / memfit-cli / aiconfig / bin-parser</text>
+
+          <rect x="866" y="358" width="286" height="58" rx="8" fill="#2b182a" stroke="#f472b6" stroke-width="1.8"/>
+          <text x="880" y="380" fill="#f9a8d4" font-size="12" font-weight="700">coreplugin（漏洞插件回归）</text>
+          <text x="880" y="400" fill="#94a3b8" font-size="10.5">yso / yserx / openapi / xhtml / tlsutils / netx / ssaconfig / pcapx</text>
+
+          <rect x="866" y="434" width="286" height="52" rx="8" fill="#12263a" stroke="#38bdf8" stroke-width="1.8"/>
+          <text x="880" y="456" fill="#7dd3fc" font-size="12" font-weight="700">ssa（静态分析与规则回归）</text>
+          <text x="880" y="474" fill="#94a3b8" font-size="10.5">reify / aiforge(sfcompletion) / yakcmds ssacli</text>
+        </g>
+
+        <!-- Connectors Col 1 -> Col 2 -->
+        <path d="M 310 72 L 420 78" fill="none" stroke="#fbbf24" stroke-width="1.6" marker-end="url(#ioc-amber)"/>
+        <path d="M 310 132 L 420 162" fill="none" stroke="#c084fc" stroke-width="1.6" marker-end="url(#ioc-purple)"/>
+        <path d="M 310 192 L 420 176" fill="none" stroke="#c084fc" stroke-width="1.6" marker-end="url(#ioc-purple)"/>
+        <path d="M 310 252 L 420 252" fill="none" stroke="#38bdf8" stroke-width="1.6" marker-end="url(#ioc-blue)"/>
+        <path d="M 310 312 L 420 270" fill="none" stroke="#38bdf8" stroke-width="1.6" marker-end="url(#ioc-blue)"/>
+        <path d="M 310 372 L 420 342" fill="none" stroke="#34d399" stroke-width="1.6" marker-end="url(#ioc-green)"/>
+        <path d="M 310 432 L 420 360" fill="none" stroke="#34d399" stroke-width="1.6" marker-end="url(#ioc-green)"/>
+
+        <!-- Connectors Col 2 -> Col 3 -->
+        <path d="M 746 84 L 862 84" fill="none" stroke="#fbbf24" stroke-width="1.8" marker-end="url(#ioc-amber)"/>
+        <path d="M 746 164 L 862 158" fill="none" stroke="#c084fc" stroke-width="1.6" marker-end="url(#ioc-purple)"/>
+        <path d="M 746 178 C 805 178, 805 228, 862 228" fill="none" stroke="#c084fc" stroke-width="1.4" marker-end="url(#ioc-purple)"/>
+        <path d="M 746 190 C 795 190, 795 456, 862 456" fill="none" stroke="#c084fc" stroke-width="1.2" stroke-dasharray="4 3" marker-end="url(#ioc-purple)"/>
+        <path d="M 746 248 C 805 248, 805 168, 862 168" fill="none" stroke="#38bdf8" stroke-width="1.4" marker-end="url(#ioc-blue)"/>
+        <path d="M 746 260 C 805 260, 805 238, 862 238" fill="none" stroke="#38bdf8" stroke-width="1.5" marker-end="url(#ioc-blue)"/>
+        <path d="M 746 272 C 805 272, 805 304, 862 304" fill="none" stroke="#38bdf8" stroke-width="1.5" marker-end="url(#ioc-blue)"/>
+        <path d="M 746 344 C 805 344, 805 316, 862 316" fill="none" stroke="#34d399" stroke-width="1.5" marker-end="url(#ioc-green)"/>
+        <path d="M 746 358 C 805 358, 805 384, 862 384" fill="none" stroke="#34d399" stroke-width="1.6" marker-end="url(#ioc-green)"/>
+      </svg>
+    </div>
+  </section>
+
+  <!-- SECTION 3: BEFORE / AFTER BAR CHART -->
+  <section>
+    <h2>3. 典型 PR 场景资源消耗对比（Jobs 数量，基准 = 37 Jobs）</h2>
+    <p class="section-desc">在补齐全部 11 类 IoC / Build-Tag 隐式依赖之后，高频日常 PR（AI、SSA/语言前端、Coreplugin、Core 模块、IPC、ssa2llvm）依然可减少 50% ~ 100% 的 CI Runner 消耗，且几乎完全消除非必要的 macOS / Windows 昂贵计费。</p>
+    <div class="svg-wrap">
+      <svg id="barSvg" viewBox="0 0 1120 330" width="1120" height="330" xmlns="http://www.w3.org/2000/svg"></svg>
+    </div>
+  </section>
+
+  <!-- SECTION 4: IoC AUDIT DETAILS TABLE -->
+  <section>
+    <h2>4. IoC / 注册 / Build-Tag 排查发现与修复清单</h2>
+    <table>
+      <thead>
+        <tr>
+          <th style="width:15%">IoC 机制类别</th>
+          <th style="width:27%">源码位置 &amp; 注册符号</th>
+          <th style="width:28%">隐式消费者 / 测试归属</th>
+          <th style="width:30%">路由修复措施</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><span class="badge badge-amber">启动期 DB Hook</span></td>
+          <td><code>yakit.RegisterPostInitDatabaseFunction</code><br><code>aiconfig</code> / <code>builtin_skills_sync</code> / <code>yakscripttools</code> / <code>aiforge</code> / <code>rag</code> / <code>coreplugin</code> / <code>yakgrpc</code></td>
+          <td><code>common/yak/cmd/yak.go:192</code> 启动即调用 <code>CallPostInitDatabase()</code>（<code>prepared-startup</code>）</td>
+          <td>任意 yak 二进制单元命中时自动联动 <code>startup</code>（仅 +1 轻量 Ubuntu Job）</td>
+        </tr>
+        <tr>
+          <td><span class="badge badge-green">Build-Tag 传递编译</span></td>
+          <td><code>//go:build irify_exclude</code><br>传递编译 593 个包（含 AI 101 包、coreplugin、crawler、httptpl、standards、engineendpoint）</td>
+          <td><code>slim-gate</code> 测试 <code>yakgrpc</code> / <code>yakcmds</code> / <code>sfdb</code></td>
+          <td>任意 yak 二进制单元及 <code>engineendpoint</code> 命中时自动联动 <code>slim</code>（+1 轻量 Job）</td>
+        </tr>
+        <tr>
+          <td><span class="badge badge-rose">测试归属盲区</span></td>
+          <td><code>common/yakgrpc/aihttp/*.go</code>（包根）<br><code>common/yakgrpc/aivizhttp/**</code></td>
+          <td><code>prepare-yakgrpc</code> 仅排除 <code>airaghttp</code> 与 <code>aihttp/tests</code>，这两者单测实际跑在 <code>test-prepared-yakgrpc</code></td>
+          <td><code>aihttp/tests</code> 与 <code>airaghttp</code> 留在 <code>ai</code>；<code>aihttp</code> 根包与 <code>aivizhttp</code> 同时触发 <code>ai + yakgrpc</code></td>
+        </tr>
+        <tr>
+          <td><span class="badge badge-purple">Blank-Import AI</span></td>
+          <td><code>common/ai/aiforge</code>（<code>_ "aiforge"</code>）<br><code>common/aireducer</code></td>
+          <td><code>cvequeryops</code>（core）、<code>sfcompletion</code>（ssa）、<code>crawlerx/forge</code> 与 <code>crawler/js_ai</code>（network）、<code>yakgrpc</code></td>
+          <td><code>aiforge</code> 联动 <code>ai+yakgrpc+network+core+ssa</code>；<code>aireducer</code> 联动 <code>ai+network</code></td>
+        </tr>
+        <tr>
+          <td><span class="badge badge-purple">AI 全局注册表</span></td>
+          <td><code>aispec.Register</code> · <code>plugins_rag</code>（<code>_</code>）· <code>aischedule</code> · <code>aiskillloader</code> · <code>aiconfig</code></td>
+          <td><code>yakgrpc</code> 的 AI 网关/调度/Forge 单测；<code>yakcmds/tiered_ai_config.go</code>（core）</td>
+          <td>上述 AI 契约子包联动 <code>yakgrpc</code>；<code>aiconfig</code> 与 <code>memfit-cli</code> 联动 <code>core</code></td>
+        </tr>
+        <tr>
+          <td><span class="badge badge-blue">TLS / HTTP 工厂注入</span></td>
+          <td><code>tlsutils.go:243</code>（<code>RegisterDefaultTLSConfigGenerator</code>）<br><code>httptpl.go:35</code>（<code>yaklib.FuzzExports</code>）</td>
+          <td><code>lowhttp</code> / <code>mutate</code> / <code>mustpass</code> / <code>yakgrpc</code> / <code>coreplugin</code> / <code>crawler</code></td>
+          <td><code>tlsutils</code>、<code>netx</code>、<code>httptpl</code> 均联动 <code>core + network + yakgrpc + coreplugin</code></td>
+        </tr>
+        <tr>
+          <td><span class="badge badge-blue">SSA 规则 Blank-Import</span></td>
+          <td><code>static_analyzer/score_rules</code>（<code>_</code>）<br><code>static_analyzer/ssa_option</code>（<code>_</code>）<br><code>antlr4Lua</code>（<code>ImportLua*Operator</code>）</td>
+          <td><code>yakgrpc/grpc_smoking_evaluate.go</code>、<code>mcp/dynamic_add_tool.go</code>、<code>yakvm</code></td>
+          <td><code>static_analyzer</code> 联动 <code>ssa+core+yakgrpc</code>；<code>ssaconfig</code> 联动 <code>ssa+yakgrpc+coreplugin</code>；<code>antlr4Lua</code> 联动 <code>ssa+core</code></td>
+        </tr>
+        <tr>
+          <td><span class="badge badge-blue">MCP Client 注入</span></td>
+          <td><code>yakgrpc/register_mcp.go:9</code>（<code>mcp.RegisterNewLocalClient</code>）</td>
+          <td><code>common/mcp</code> 的 <code>TestLegacy*</code>（跑在 <code>core</code>）</td>
+          <td><code>register_mcp.go</code> / <code>grpc_mcp*</code> 额外联动 <code>core</code></td>
+        </tr>
+        <tr>
+          <td><span class="badge badge-amber">运行时脚本与靶场</span></td>
+          <td><code>common/vulinbox</code>（<code>mustpass init()</code> 启动）<br><code>yso</code> / <code>openapi</code> / <code>xhtml</code> / <code>fp</code></td>
+          <td><code>mustpass</code>（core）、<code>base-yak-plugin/*.yak</code>（coreplugin）、<code>TestGRPCMUSTPASS_Fingerprint</code>（yakgrpc）</td>
+          <td><code>vulinbox</code> 联动 <code>coreplugin+core</code>；<code>yso/yserx/openapi/xhtml</code> 联动 <code>core+coreplugin</code>；<code>fp</code> 联动 <code>core+yakgrpc</code></td>
+        </tr>
+        <tr>
+          <td><span class="badge badge-green">主线流量库核查</span></td>
+          <td><code>common/bin-parser</code> · <code>common/pcapx</code>（27 主线引用）· <code>internal/trafficfixture</code></td>
+          <td><code>suricata</code> / <code>netstackvm</code> / <code>facades</code> / <code>mustpass</code> / <code>pcaptools</code> / <code>yakgrpc</code></td>
+          <td>保留各自精确受影响主线单元，避免一刀切跳过导致主线回归</td>
+        </tr>
+      </tbody>
+    </table>
+  </section>
+
+  <!-- SECTION 5: FILES CHANGED -->
+  <section>
+    <h2>5. 涉及变更文件一览</h2>
+    <div class="files-list">
+      <div class="file-card">
+        <strong>scripts/ci/detect-essential-scope.sh</strong>
+        纯 Bash（兼容 Bash 3.2/5.x）变更分类器，定义 10 个测试单元、IoC/Build-Tag 联动规则、兜底回退与 <code>ci:full</code> 标签/手动 <code>units</code> 覆盖。
+      </div>
+      <div class="file-card">
+        <strong>scripts/ci/essential_scope_test.go</strong>
+        Go 单元测试（39 项路由子测 + YAML/DAG 结构检验 + 25 套件 JSON 对齐校验），集成在 <code>go test ./scripts/ci</code> 中自动执行。
+      </div>
+      <div class="file-card">
+        <strong>.github/workflows/essential-tests.yml</strong>
+        在 <code>check-wip</code> 接入范围检测，解耦 <code>ipc-smoke</code>，将原 <code>test-local</code> 拆为 4 个条件单元 job，改造 <code>Essential Tests Gate</code> 与 <code>cleanup/post-check</code>。
+      </div>
+      <div class="file-card">
+        <strong>.github/actions/run-essential-suite/action.yml</strong>
+        复用的本地 Composite Action，统一执行 4 个单元矩阵的 checkout、缓存恢复、<code>yak</code> 解包、测试执行与日志归档，零重复 YAML。
+      </div>
+    </div>
+  </section>
+</div>
+
+<script>
+const TOTAL_JOBS = 37; // 1 prepare-yak + 3 ipc + 2 resources + 1 startup + 1 slim + 3 ai + 3 ssa + 2 network + 5 core + 10 yakgrpc + 6 coreplugin
+const UNIT_COSTS = {
+  yak: 1, ipc: 3, resources: 2, startup: 1, slim: 1,
+  ai: 3, ssa: 3, network: 2, core: 5, yakgrpc: 10, coreplugin: 6
+};
+
+const SCENARIOS = [
+  {
+    id: 'all',
+    label: '全量视图 / go.mod 兜底',
+    sample: 'go.mod / scripts/ci/** / 新目录 / label: ci:full',
+    units: ['yak','ipc','resources','startup','slim','ai','ssa','network','core','yakgrpc','coreplugin'],
+    note: '核心依赖、CI 脚本、未分类路径或打 ci:full 标签时自动全量运行全部 10 个单元。'
+  },
+  {
+    id: 'ai',
+    label: '纯 AI 改动',
+    sample: 'common/ai/aid/aireact/reactloops/exec.go',
+    units: ['yak','ai','startup','slim'],
+    note: '仅跑 AI 3 套件 + startup/slim 守卫（IoC DB 钩子与 irify_exclude 保护），跳过 SSA/yakgrpc/coreplugin/macOS/Win。'
+  },
+  {
+    id: 'ssa',
+    label: '纯 SSA / PHP / Reify',
+    sample: 'common/yak/ssa/** · php/** · c2ssa/** · reify/**',
+    units: ['yak','ssa','startup','slim'],
+    note: '高频 SSA/语言前端改动跳过 AI/yakgrpc/coreplugin/跨平台，同时保留 startup/slim 守卫。'
+  },
+  {
+    id: 'aiforge',
+    label: 'aiforge (IoC 扩散)',
+    sample: 'common/ai/aiforge/forges_register.go',
+    units: ['yak','ai','yakgrpc','network','core','ssa','startup','slim'],
+    note: '被 cve(core)、sfcompletion(ssa) blank-import，且被 crawlerx(network) 与 yakgrpc 调用；跳过 ipc/resources/coreplugin。'
+  },
+  {
+    id: 'tls',
+    label: 'tlsutils / httptpl (IoC)',
+    sample: 'common/utils/tlsutils/tls.go · common/yak/httptpl/**',
+    units: ['yak','core','network','yakgrpc','coreplugin','startup','slim'],
+    note: '分别注册全局 DefaultTLSConfigGenerator 与 yaklib.FuzzExports，精确联动网络/gRPC/插件/核心，跳过 AI/SSA/跨平台。'
+  },
+  {
+    id: 'binparser',
+    label: 'bin-parser 主线改动',
+    sample: 'common/bin-parser/parser/mysql.go',
+    units: ['yak','core','startup','slim'],
+    note: '除独立 bin-parser-tests.yml 外，自动触发主线受影响的 core（suricata/netstackvm/shark-cli 等）+ startup/slim。'
+  },
+  {
+    id: 'pcapx',
+    label: 'pcapx 主线改动',
+    sample: 'common/pcapx/pcapdb/db.go',
+    units: ['yak','ai','network','core','coreplugin','startup','slim'],
+    note: '覆盖 27 个主线直接引用方（含 pcaptools/facades/suricata/vulinbox），仍跳过 SSA/yakgrpc/macOS/Win。'
+  },
+  {
+    id: 'coreplugin',
+    label: '纯 coreplugin 改动',
+    sample: 'common/coreplugin/sql_test.go',
+    units: ['yak','coreplugin','startup','slim'],
+    note: '仅运行 4 个 Coreplugin 套件 + prepare/cleanup + startup/slim（覆盖 incremental_sync DB 钩子）。'
+  },
+  {
+    id: 'ipc',
+    label: 'engineendpoint (IPC)',
+    sample: 'common/utils/engineendpoint/endpoint.go',
+    units: ['yak','ipc','startup','slim'],
+    note: '只有改动 IPC 包时才拉起昂贵的 macOS-15 + Windows-2022 Runner，并同步验证 CLI startup 与 slim。'
+  },
+  {
+    id: 'ssa2llvm',
+    label: '纯 ssa2llvm 改动',
+    sample: 'common/yak/ssa2llvm/compiler/emit.go',
+    units: ['gate-direct'],
+    note: '0 主线引用且由独立 ssa2llvm-test.yml 覆盖，跳过全部 37 个重型任务，Essential Tests Gate 秒级通过。'
+  }
+];
+
+function computeJobs(units) {
+  return units.reduce((sum, u) => sum + (UNIT_COSTS[u] || 0), 0);
+}
+
+const barEl = document.getElementById('scenarioBar');
+const statusEl = document.getElementById('scenarioStatus');
+const dagNodes = document.querySelectorAll('#dagSvg .dag-node');
+const dagEdges = document.querySelectorAll('#dagSvg .dag-edge');
+
+function applyScenario(s) {
+  document.querySelectorAll('.scenario-btn').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.id === s.id);
+  });
+  const activeSet = new Set(['always', ...s.units]);
+  dagNodes.forEach(node => {
+    const u = node.dataset.unit;
+    const isHit = activeSet.has(u);
+    node.classList.toggle('dimmed', !isHit);
+    node.classList.toggle('highlighted', isHit && u !== 'always');
+  });
+  dagEdges.forEach(edge => {
+    const u = edge.dataset.units;
+    const isHit = activeSet.has(u);
+    edge.classList.toggle('dimmed', !isHit);
+    edge.setAttribute('marker-end', isHit ? 'url(#arr-active)' : 'url(#arr)');
+  });
+
+  const jobs = computeJobs(s.units);
+  const saved = Math.round(((TOTAL_JOBS - jobs) / TOTAL_JOBS) * 100);
+  const badgeClass = saved >= 70 ? 'badge-green' : saved > 0 ? 'badge-blue' : 'badge-amber';
+  statusEl.innerHTML = `
+    <div>
+      <strong>示例路径：</strong><code>${s.sample}</code><br/>
+      <span style="color:#94a3b8">${s.note}</span>
+    </div>
+    <div style="text-align:right;white-space:nowrap">
+      <div style="font-size:16px;font-weight:700;color:#f8fafc">${jobs} / ${TOTAL_JOBS} Jobs</div>
+      <span class="badge ${badgeClass}">${saved === 0 ? '全量兜底' : '节省 ' + saved + '%'}</span>
+    </div>
+  `;
+}
+
+SCENARIOS.forEach((s, idx) => {
+  const btn = document.createElement('button');
+  btn.className = 'scenario-btn';
+  btn.dataset.id = s.id;
+  btn.textContent = s.label;
+  btn.addEventListener('click', () => applyScenario(s));
+  barEl.appendChild(btn);
+  if (idx === 1) applyScenario(s); // default highlight Pure AI to immediately show savings
+});
+
+// Render comparison horizontal bar chart
+(function renderBarChart() {
+  const svg = document.getElementById('barSvg');
+  const rows = [
+    { name: '改造前：任意 common/** 改动', jobs: 37, color: '#fb7185', note: '含 macOS-15 (10x) + Windows (2x)' },
+    { name: '纯 ssa2llvm 改动', jobs: 0, color: '#34d399', note: '0 Jobs (-100%，由独立 workflow 覆盖)' },
+    { name: '纯 AI / 纯 SSA / Reify 改动', jobs: 6, color: '#38bdf8', note: '6 Jobs (-84%，含 startup+slim 守卫)' },
+    { name: 'engineendpoint (IPC) 改动', jobs: 6, color: '#f472b6', note: '6 Jobs (-84%，仅此处启用 macOS/Win)' },
+    { name: '纯 coreplugin / bin-parser 改动', jobs: 9, color: '#fbbf24', note: '8~9 Jobs (-76%~-78%)' },
+    { name: 'yakgrpc 根包 Handler 改动', jobs: 19, color: '#818cf8', note: '19 Jobs (-49%，跳过 AI/SSA/跨平台)' },
+    { name: 'pcapx 主线改动（27 引用方）', jobs: 19, color: '#2dd4bf', note: '19 Jobs (-49%，跳过 SSA/yakgrpc/跨平台)' },
+    { name: 'tlsutils / httptpl (IoC 工厂)', jobs: 26, color: '#a78bfa', note: '26 Jobs (-30%，跳过 AI/SSA/跨平台)' },
+    { name: 'go.mod / CI 脚本 / ci:full 兜底', jobs: 37, color: '#64748b', note: '37 Jobs (100% 安全全量兜底)' }
+  ];
+
+  const labelW = 245;
+  const maxBarW = 540;
+  const rowH = 32;
+  const topPad = 18;
+  let html = '';
+
+  // Grid lines
+  [0, 10, 20, 30, 37].forEach(v => {
+    const x = labelW + (v / 37) * maxBarW;
+    html += `<line x1="${x}" y1="10" x2="${x}" y2="${topPad + rows.length * rowH}" stroke="#1e293b" stroke-width="1"/>`;
+    html += `<text x="${x}" y="${topPad + rows.length * rowH + 14}" text-anchor="middle" fill="#64748b" font-size="10.5">${v}</text>`;
+  });
+
+  rows.forEach((r, i) => {
+    const y = topPad + i * rowH;
+    const w = Math.max(r.jobs === 0 ? 4 : (r.jobs / 37) * maxBarW, 4);
+    html += `
+      <text x="${labelW - 12}" y="${y + 17}" text-anchor="end" fill="#e2e8f0" font-size="12">${r.name}</text>
+      <rect x="${labelW}" y="${y + 4}" width="${maxBarW}" height="18" rx="4" fill="#162032"/>
+      <rect x="${labelW}" y="${y + 4}" width="${w}" height="18" rx="4" fill="${r.color}" opacity="0.88"/>
+      <text x="${labelW + maxBarW + 14}" y="${y + 17}" fill="#cbd5e1" font-size="11.5">${r.note}</text>
+    `;
+  });
+  svg.innerHTML = html;
+})();
+</script>
+</body>
+</html>
