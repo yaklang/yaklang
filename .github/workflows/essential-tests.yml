@@ -8,7 +8,7 @@ on:
         required: false
         default: ""
       units:
-        description: "Units to run: 'all', 'auto' (PR diff), or comma-separated (ipc,resources,ssa,ai,network,core,yakgrpc,coreplugin,startup,slim)"
+        description: "Units to run: 'all', 'auto' (PR diff), or comma-separated (ipc,resources,ssa,ai,network,core,yakgrpc,coreplugin,startup,slim,anchors)"
         required: false
         default: "all"
   pull_request:
@@ -72,6 +72,7 @@ jobs:
       run_coreplugin: ${{ steps.scope.outputs.run_coreplugin }}
       run_startup: ${{ steps.scope.outputs.run_startup }}
       run_slim: ${{ steps.scope.outputs.run_slim }}
+      run_anchors: ${{ steps.scope.outputs.run_anchors }}
     steps:
       - name: Determine target revision
         id: target
@@ -219,7 +220,7 @@ jobs:
           CLASSIFIER="scripts/ci/detect-essential-scope.sh"
           if [ ! -f "$CLASSIFIER" ]; then
             echo "::warning::Scope classifier missing; falling back to all units"
-            for u in ipc resources ssa ai network core yakgrpc coreplugin startup slim; do
+            for u in ipc resources ssa ai network core yakgrpc coreplugin startup slim anchors; do
               echo "run_${u}=true" >> "$GITHUB_OUTPUT"
             done
             echo "needs_yak=true" >> "$GITHUB_OUTPUT"
@@ -505,7 +506,7 @@ jobs:
   reflect-prune-anchors:
     timeout-minutes: 15
     needs: [check-wip, prepare-yak]
-    if: needs.check-wip.outputs.should_run_tests == 'true' && needs.prepare-yak.result == 'success'
+    if: needs.check-wip.outputs.should_run_tests == 'true' && needs.check-wip.outputs.run_anchors == 'true' && needs.prepare-yak.result == 'success'
     runs-on: ubuntu-22.04
     steps:
       - name: Check out code
@@ -533,7 +534,7 @@ jobs:
   tiered-inlining-anchors:
     timeout-minutes: 15
     needs: [check-wip, prepare-yak]
-    if: needs.check-wip.outputs.should_run_tests == 'true' && needs.prepare-yak.result == 'success'
+    if: needs.check-wip.outputs.should_run_tests == 'true' && needs.check-wip.outputs.run_anchors == 'true' && needs.prepare-yak.result == 'success'
     runs-on: ubuntu-22.04
     steps:
       - name: Check out the selected revision
@@ -1333,6 +1334,9 @@ jobs:
           STARTUP_RESULT: ${{ needs.prepared-startup.result }}
           RUN_SLIM: ${{ needs.check-wip.outputs.run_slim }}
           SLIM_RESULT: ${{ needs.slim-gate.result }}
+          RUN_ANCHORS: ${{ needs.check-wip.outputs.run_anchors }}
+          REFLECT_PRUNE_RESULT: ${{ needs.reflect-prune-anchors.result }}
+          TIERED_INLINING_RESULT: ${{ needs.tiered-inlining-anchors.result }}
           RUN_CORE: ${{ needs.check-wip.outputs.run_core }}
           CORE_RESULT: ${{ needs.test-core.result }}
           RUN_NETWORK: ${{ needs.check-wip.outputs.run_network }}
@@ -1383,6 +1387,8 @@ jobs:
       - check-wip
       - prepare-yak
       - slim-gate
+      - reflect-prune-anchors
+      - tiered-inlining-anchors
       - embedded-resources
       - ipc-smoke
       - prepared-startup
@@ -1415,6 +1421,9 @@ jobs:
           STARTUP_RESULT: ${{ needs.prepared-startup.result }}
           RUN_SLIM: ${{ needs.check-wip.outputs.run_slim }}
           SLIM_RESULT: ${{ needs.slim-gate.result }}
+          RUN_ANCHORS: ${{ needs.check-wip.outputs.run_anchors }}
+          REFLECT_PRUNE_RESULT: ${{ needs.reflect-prune-anchors.result }}
+          TIERED_INLINING_RESULT: ${{ needs.tiered-inlining-anchors.result }}
           RUN_CORE: ${{ needs.check-wip.outputs.run_core }}
           CORE_RESULT: ${{ needs.test-core.result }}
           RUN_NETWORK: ${{ needs.check-wip.outputs.run_network }}
@@ -1471,6 +1480,8 @@ jobs:
           check_unit "ipc" "$RUN_IPC" "$IPC_RESULT"
           check_unit "startup" "$RUN_STARTUP" "$STARTUP_RESULT"
           check_unit "slim" "$RUN_SLIM" "$SLIM_RESULT"
+          check_unit "anchors" "$RUN_ANCHORS" "$REFLECT_PRUNE_RESULT"
+          check_unit "anchors" "$RUN_ANCHORS" "$TIERED_INLINING_RESULT"
           check_unit "core" "$RUN_CORE" "$CORE_RESULT"
           check_unit "network" "$RUN_NETWORK" "$NETWORK_RESULT"
           check_unit "ssa" "$RUN_SSA" "$SSA_RESULT"
