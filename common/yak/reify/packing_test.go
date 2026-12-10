@@ -1,6 +1,7 @@
 package reify
 
 import (
+	"bytes"
 	"context"
 	"strings"
 	"testing"
@@ -99,4 +100,70 @@ func TestPackedSectionsSkipsSmallSections(t *testing.T) {
 	artifact.Image.Sections[0].FileSize = 1024
 	artifact.Image.Sections[0].MemorySize = 1024
 	require.Empty(t, PackedSections(context.Background(), artifact))
+}
+
+// recordingDisassembler answers with a fixed instruction count and records the
+// first byte the decode probe asked for.
+type recordingDisassembler struct {
+	firstByte byte
+	requests  int
+}
+
+func (d *recordingDisassembler) Kind() core.Architecture { return core.ArchAMD64 }
+
+func (d *recordingDisassembler) Name() string { return "recording" }
+
+func (d *recordingDisassembler) Available() bool { return true }
+
+func (d *recordingDisassembler) Check(core.Target) error { return nil }
+
+func (d *recordingDisassembler) Parse(context.Context, core.ParseRequest) (*core.ParseResult, error) {
+	return &core.ParseResult{}, nil
+}
+
+func (d *recordingDisassembler) Disassemble(_ context.Context, request core.ParseRequest) (*core.Disassembly, error) {
+	d.requests++
+	data, err := request.Reader.Bytes(0, 1)
+	if err == nil && len(data) == 1 {
+		d.firstByte = data[0]
+	}
+	return &core.Disassembly{Instructions: 0}, nil
+}
+
+func TestHeaderDecodeCoverageReadsSectionBytes(t *testing.T) {
+	const (
+		sectionOffset = 0x1000
+		sectionSize   = 64 << 10
+	)
+	data := make([]byte, sectionOffset+sectionSize)
+	data[sectionOffset] = 0xAA
+	for index := sectionOffset + 1; index < len(data); index++ {
+		data[index] = byte(index*31 + 7)
+	}
+	reader, err := core.NewByteReader("packed.bin", bytes.NewReader(data), int64(len(data)))
+	if err != nil {
+		t.Fatalf("reader: %v", err)
+	}
+	disassembler := &recordingDisassembler{}
+	artifact := &core.Artifact{
+		Parser: disassembler,
+		Reader: reader,
+		Image: &core.Image{Sections: []core.Section{{
+			Name:           ".text",
+			VirtualAddress: 0x140001000,
+			FileOffset:     sectionOffset,
+			FileSize:       sectionSize,
+			MemorySize:     sectionSize,
+		}}},
+	}
+	coverage, sampled := headerDecodeCoverage(context.Background(), artifact, artifact.Image.Sections[0])
+	if sampled != packedHeaderBytes || coverage != 0 {
+		t.Fatalf("coverage=%v sampled=%d, want 0 and %d", coverage, sampled, packedHeaderBytes)
+	}
+	if disassembler.requests != 1 {
+		t.Fatalf("decode probe ran %d times, want 1", disassembler.requests)
+	}
+	if disassembler.firstByte != 0xAA {
+		t.Fatalf("probe read file offset 0 (byte %#x), want the section's first byte 0xAA", disassembler.firstByte)
+	}
 }
