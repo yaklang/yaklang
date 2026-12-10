@@ -89,16 +89,19 @@ func (p *Program) appendFixImportCallback(fn func()) {
 	p.fixImportCallback = append(p.fixImportCallback, fn)
 }
 
-// snapshotFixImportCallbacks copies the callback list so a drain never holds
-// the lock while callbacks run and import functions append more work.
-func (p *Program) snapshotFixImportCallbacks() []func() {
+// takeFixImportCallbacks removes and returns the pending repair callbacks so a
+// drain never holds the lock while callbacks run. Taking the list, rather than
+// copying it, also makes each repair run exactly once: a snapshot lets two
+// drains execute the same callback and replace the same fake import value
+// concurrently.
+func (p *Program) takeFixImportCallbacks() []func() {
 	if p == nil {
 		return nil
 	}
-	p.fixImportMu.RLock()
-	defer p.fixImportMu.RUnlock()
-	callbacks := make([]func(), len(p.fixImportCallback))
-	copy(callbacks, p.fixImportCallback)
+	p.fixImportMu.Lock()
+	defer p.fixImportMu.Unlock()
+	callbacks := p.fixImportCallback
+	p.fixImportCallback = nil
 	return callbacks
 }
 
