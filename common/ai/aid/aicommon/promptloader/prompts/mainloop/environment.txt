@@ -4,4 +4,4 @@
 {{ end }}{{ if .SessionWorkDir }}Session working dir: {{ .SessionWorkDir }}
 会话独立的隐式工作目录。未绑定 Workspace 或目录为空时使用此路径；有目录时使用 Timeline 最新列表的首项。
 {{ end }}{{ if .AIArtifactsDir }}AI Artifacts dir: {{ .AIArtifactsDir }}
-{{ end }}
+该目录是系统管理的产物垃圾桶，只用于保存本次会话的产物；它不是工作区目录，也不作为默认读取来源。{{ end }}
