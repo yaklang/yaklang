@@ -47,12 +47,15 @@ func (p *Project) instructionAt(ctx context.Context, function *Function, address
 
 	var low LowIRInstruction
 	var effects int64
-	err = p.read.QueryRowContext(ctx, `SELECT i.sequence, i.block_id, i.address, i.kind, i.text, i.effects
+	err = p.read.QueryRowContext(ctx, `SELECT i.sequence, i.block_id, i.address, i.kind, i.text, i.effects,
+		i.size, i.file_offset, i.bytes
 		FROM lowir_instructions i JOIN lowir_artifacts a ON a.id = i.artifact_id
 		WHERE a.function_id = ? AND i.address = ? ORDER BY i.sequence LIMIT 1`, function.ID, address).
-		Scan(&low.Sequence, &low.BlockID, &low.Address, &low.Kind, &low.Text, &effects)
+		Scan(&low.Sequence, &low.BlockID, &low.Address, &low.Kind, &low.Text, &effects,
+			&low.Size, &low.FileOffset, &low.Bytes)
 	if err == nil {
 		low.Effects = uint32(effects)
+		low.ID = uint64(low.Sequence) + 1
 		return &instruction, &low, nil
 	}
 	if !errors.Is(err, sql.ErrNoRows) {

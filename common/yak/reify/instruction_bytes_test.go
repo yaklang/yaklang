@@ -116,3 +116,42 @@ func TestSourceMapLinesPointAtFunctionBytes(t *testing.T) {
 	}
 	require.Greater(t, mapped, 10)
 }
+
+func TestTraceAddressAndLine(t *testing.T) {
+	bin := buildMultiFunctionTestBinary(t)
+	image, err := os.ReadFile(bin)
+	require.NoError(t, err)
+	asm, err := reify.Lift(context.Background(), bin, reify.WithMode(reify.ModeASM), reify.WithFunction("combine"))
+	require.NoError(t, err)
+	defer asm.Close()
+	require.Greater(t, len(asm.Lines), 3)
+	line := asm.Lines[3]
+
+	trace, err := reify.TraceAddress(context.Background(), bin, line.Address)
+	require.NoError(t, err)
+	require.Equal(t, line.Address, trace.Address)
+	require.Equal(t, line.Bytes, trace.Bytes)
+	require.Equal(t, line.FileOffset, trace.FileOffset)
+	require.NotNil(t, trace.Section)
+	require.NotNil(t, trace.Function)
+	require.Equal(t, image[trace.FileOffset:trace.FileOffset+uint64(trace.Size)], trace.Bytes)
+
+	source, err := reify.Lift(context.Background(), bin, reify.WithMode(reify.ModeSource), reify.WithFunction("combine"))
+	require.NoError(t, err)
+	defer source.Close()
+	var picked *core.SourceMapLine
+	for index := range source.SourceMap {
+		if len(source.SourceMap[index].Instructions) > 0 {
+			picked = &source.SourceMap[index]
+			break
+		}
+	}
+	require.NotNil(t, picked)
+	lineTrace, err := reify.TraceLine(context.Background(), bin, "combine", picked.Line)
+	require.NoError(t, err)
+	require.Equal(t, picked.Line, lineTrace.Line)
+	require.Equal(t, picked.Text, lineTrace.SourceLine)
+	require.Equal(t, picked.Instructions, lineTrace.Instructions)
+	require.NotNil(t, lineTrace.Section)
+	require.NotEmpty(t, lineTrace.Bytes)
+}

@@ -7,6 +7,7 @@ import (
 	"fmt"
 
 	"github.com/yaklang/yaklang/common/yak/reify"
+	"github.com/yaklang/yaklang/common/yak/reify/core"
 )
 
 // TextView is a rendered, optionally cached view such as pseudo-source.
@@ -16,6 +17,8 @@ type TextView struct {
 	Text        string   `json:"text"`
 	ParseMillis int64    `json:"parse_millis"`
 	CacheHit    bool     `json:"cache_hit"`
+	// SourceMap is nil when the view predates stored source maps.
+	SourceMap []core.SourceMapLine `json:"source_map,omitempty"`
 }
 
 // ViewOption tunes a rendered view request.
@@ -58,7 +61,11 @@ func (p *Project) Source(ctx context.Context, ref string, opts ...ViewOption) (*
 	if err != nil {
 		return nil, err
 	}
-	return &TextView{Function: *fn, View: "source", Text: text, ParseMillis: parseMillis, CacheHit: hit}, nil
+	sourceMap, mapErr := readSourceMap(ctx, p.read, fn.ID, p.options.analyzerVersion, p.options.loaderVersion, "source", "default")
+	if mapErr != nil && !errors.Is(mapErr, ErrSourceMapUnavailable) {
+		return nil, mapErr
+	}
+	return &TextView{Function: *fn, View: "source", Text: text, ParseMillis: parseMillis, CacheHit: hit, SourceMap: sourceMap}, nil
 }
 
 // SSAIR renders the SSA form for one function on demand. v1 does not persist

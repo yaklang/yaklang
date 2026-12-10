@@ -38,12 +38,25 @@ type LowIRBlock struct {
 
 // LowIRInstruction is one stored LowIR instruction in text form.
 type LowIRInstruction struct {
-	Sequence int    `json:"sequence"`
-	BlockID  int64  `json:"block_id"`
-	Address  uint64 `json:"address"`
-	Kind     string `json:"kind"`
-	Text     string `json:"text"`
-	Effects  uint32 `json:"effects,omitempty"`
+	Sequence int `json:"sequence"`
+	// ID is the stable instruction ID assigned at decode time. Legacy rows
+	// derive it from Sequence.
+	ID         uint64 `json:"id,omitempty"`
+	BlockID    int64  `json:"block_id"`
+	Address    uint64 `json:"address"`
+	Size       uint32 `json:"size,omitempty"`
+	FileOffset uint64 `json:"file_offset,omitempty"`
+	// Bytes is the encoded machine instruction. A row written before v5 has
+	// none; Size is zero in that case.
+	Bytes   []byte `json:"bytes,omitempty"`
+	Kind    string `json:"kind"`
+	Text    string `json:"text"`
+	Effects uint32 `json:"effects,omitempty"`
+}
+
+// HasBytes reports whether the stored instruction carries its machine bytes.
+func (i LowIRInstruction) HasBytes() bool {
+	return i.Size > 0 && len(i.Bytes) == int(i.Size)
 }
 
 // MemoryAccess is one memory read or write derived from LowIR effects.
@@ -115,7 +128,8 @@ func writeLowIRArtifact(ctx context.Context, tx *sql.Tx, binaryID, functionID in
 			current := sequence
 			sequence++
 			payload.Instructions = append(payload.Instructions, LowIRInstruction{
-				Sequence: current, BlockID: int64(block.ID), Address: instruction.Address,
+				Sequence: current, ID: uint64(instruction.ID), BlockID: int64(block.ID), Address: instruction.Address,
+				Size: instruction.Size, FileOffset: instruction.FileOffset, Bytes: instruction.Bytes,
 				Kind: string(instruction.Kind), Text: lowirtext.InstructionText(instruction), Effects: uint32(instruction.Effects),
 			})
 			if access, ok := memoryAccessOf(instruction); ok {
@@ -328,6 +342,11 @@ func readLowIR(ctx context.Context, db *sql.DB, fn Function, analyzerVersion, lo
 				return nil, fmt.Errorf("reify project: unknown lowir payload encoding %q", payloadEncoding)
 			}
 		}
+		for index := range payload.Instructions {
+			if payload.Instructions[index].ID == 0 {
+				payload.Instructions[index].ID = uint64(payload.Instructions[index].Sequence) + 1
+			}
+		}
 		return &LowIRView{
 			Function:         fn,
 			Blocks:           payload.Blocks,
@@ -361,7 +380,8 @@ func readLowIR(ctx context.Context, db *sql.DB, fn Function, analyzerVersion, lo
 		return nil, fmt.Errorf("reify project: read lowir blocks: %w", err)
 	}
 
-	instructionRows, err := db.QueryContext(ctx, `SELECT sequence, block_id, address, kind, text, effects
+	instructionRows, err := db.QueryContext(ctx, `SELECT sequence, block_id, address, kind, text, effects,
+		size, file_offset, bytes
 		FROM lowir_instructions WHERE artifact_id = ? ORDER BY sequence`, artifactID)
 	if err != nil {
 		return nil, fmt.Errorf("reify project: read lowir instructions: %w", err)
@@ -373,11 +393,13 @@ func readLowIR(ctx context.Context, db *sql.DB, fn Function, analyzerVersion, lo
 			effects     int64
 		)
 		if err := instructionRows.Scan(&instruction.Sequence, &instruction.BlockID, &instruction.Address,
-			&instruction.Kind, &instruction.Text, &effects); err != nil {
+			&instruction.Kind, &instruction.Text, &effects,
+			&instruction.Size, &instruction.FileOffset, &instruction.Bytes); err != nil {
 			instructionRows.Close()
 			return nil, fmt.Errorf("reify project: scan lowir instruction: %w", err)
 		}
 		instruction.Effects = uint32(effects)
+		instruction.ID = uint64(instruction.Sequence) + 1
 		instructions = append(instructions, instruction)
 	}
 	if err := instructionRows.Close(); err != nil {
