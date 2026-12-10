@@ -23,10 +23,20 @@ const (
 	customArgsField = "args"
 )
 
+// Generator kinds are generic operation names, not public chain names.
+const (
+	genOSSystem = "os_system"
+	genNTSystem = "nt_system"
+	genExec     = "exec"
+	genEval     = "eval"
+	genPopen    = "popen"
+	genCustom   = "custom"
+)
+
 // provider implements both gadget.Provider and gadget.Disassembler.
 type provider struct {
-	specs  []gadget.ChainSpec
-	byName map[string]int
+	entries []chainMetadata
+	byName  map[string]int
 }
 
 var (
@@ -40,13 +50,14 @@ var (
 // implements gadget.Disassembler, so callers that need disassembly can
 // type-assert the result.
 func NewProvider() gadget.Provider {
-	specs := loadChainSpecs()
+	metas := loadChainMetadata()
 	p := &provider{
-		specs:  cloneSpecs(specs),
-		byName: make(map[string]int, len(specs)),
+		entries: make([]chainMetadata, len(metas)),
+		byName:  make(map[string]int, len(metas)),
 	}
-	for i, spec := range p.specs {
-		names := append([]string{spec.Name}, spec.Aliases...)
+	for i, meta := range metas {
+		p.entries[i] = meta
+		names := append([]string{meta.Name}, meta.Aliases...)
 		for _, name := range names {
 			normalized := gadget.NormalizeName(name)
 			if normalized == "" {
@@ -70,7 +81,11 @@ func (p *provider) Aliases() []string { return []string{providerAlias} }
 // List returns the registered presets in stable declaration order. The
 // returned slice is a copy; the metadata itself is immutable.
 func (p *provider) List() []gadget.ChainSpec {
-	return cloneSpecs(p.specs)
+	out := make([]gadget.ChainSpec, len(p.entries))
+	for i, entry := range p.entries {
+		out[i] = cloneSpec(entry.ChainSpec)
+	}
+	return out
 }
 
 // Get resolves name (canonical form or alias) to its spec.
@@ -80,7 +95,7 @@ func (p *provider) Get(name string) (gadget.ChainSpec, bool) {
 		return gadget.ChainSpec{}, false
 	}
 
-	return cloneSpec(p.specs[idx]), true
+	return cloneSpec(p.entries[idx].ChainSpec), true
 }
 
 // cloneSpec deep-copies a ChainSpec so callers cannot mutate provider
@@ -120,43 +135,44 @@ func (p *provider) Generate(name string, req *gadget.Request) ([]byte, error) {
 	if req == nil {
 		req = &gadget.Request{}
 	}
+	generator := p.entries[p.byName[gadget.NormalizeName(name)]].Generator
 
-	switch spec.Name {
-	case gadgetOSSystem:
+	switch generator {
+	case genOSSystem:
 		cmd, err := requiredString(spec.Name, "a command", req.Cmd, req.Args)
 		if err != nil {
 			return nil, err
 		}
 
 		return CreateOSSystem(cmd)
-	case gadgetNTSystem:
+	case genNTSystem:
 		cmd, err := requiredString(spec.Name, "a command", req.Cmd, req.Args)
 		if err != nil {
 			return nil, err
 		}
 
 		return CreateNTSystem(cmd)
-	case gadgetExec:
+	case genExec:
 		code, err := requiredString(spec.Name, "code", req.Code, req.Args)
 		if err != nil {
 			return nil, err
 		}
 
 		return CreateExec(code)
-	case gadgetEval:
+	case genEval:
 		expr, err := requiredString(spec.Name, "an expression", req.Code, req.Args)
 		if err != nil {
 			return nil, err
 		}
 
 		return CreateEval(expr)
-	case gadgetPopen:
+	case genPopen:
 		if len(req.Args) == 0 {
 			return nil, fmt.Errorf("pickle: %s gadget requires at least one argv element (set Request.Args)", spec.Name)
 		}
 
 		return CreateSubprocessPopen(req.Args)
-	case gadgetCustom:
+	case genCustom:
 		return generateCustom(req)
 	default:
 		return nil, fmt.Errorf("pickle: gadget %q is registered but has no generator", spec.Name)
@@ -225,9 +241,9 @@ func generateCustom(req *gadget.Request) ([]byte, error) {
 
 // names returns the canonical gadget names in declaration order.
 func (p *provider) names() []string {
-	names := make([]string, len(p.specs))
-	for i, spec := range p.specs {
-		names[i] = spec.Name
+	names := make([]string, len(p.entries))
+	for i, entry := range p.entries {
+		names[i] = entry.Name
 	}
 
 	return names

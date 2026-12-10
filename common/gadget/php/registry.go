@@ -83,11 +83,12 @@ type chainParamMetadata struct {
 }
 
 type chainMetadata struct {
-	Name    string               `json:"name"`
-	Aliases []string             `json:"aliases"`
-	Family  string               `json:"family"`
-	Desc    string               `json:"desc"`
-	Params  []chainParamMetadata `json:"params"`
+	Name      string               `json:"name"`
+	Generator int                  `json:"generator"`
+	Aliases   []string             `json:"aliases"`
+	Family    string               `json:"family"`
+	Desc      string               `json:"desc"`
+	Params    []chainParamMetadata `json:"params"`
 }
 
 var (
@@ -110,63 +111,66 @@ func loadChainMetadata() []chainMetadata {
 // chainGenerators maps each public chain name to its renderer. Names,
 // aliases and parameter metadata live in static/chains.json; only the
 // code pointer stays in Go.
-var chainGenerators = map[string]chainGenerator{
-	"LaravelRCE1":   genFuncParam(LaravelRCE1),
-	"LaravelRCE2":   genFuncParam(LaravelRCE2),
-	"LaravelRCE3":   genFuncParam(LaravelRCE3),
-	"LaravelRCE4":   genFuncParam(LaravelRCE4),
-	"LaravelRCE5":   genCode(LaravelRCE5),
-	"LaravelRCE6":   genCode(LaravelRCE6),
-	"LaravelRCE7":   genFuncParam(LaravelRCE7),
-	"LaravelRCE8":   genFuncParam(LaravelRCE8),
-	"LaravelRCE9":   genFuncParam(LaravelRCE9),
-	"LaravelRCE10":  genFuncParam(LaravelRCE10),
-	"LaravelRCE11":  genFuncParam(LaravelRCE11),
-	"LaravelRCE12":  genFuncParam(LaravelRCE12),
-	"LaravelRCE13":  genFuncParam(LaravelRCE13),
-	"LaravelRCE14":  genFuncParam(LaravelRCE14),
-	"LaravelRCE15":  genFuncParam(LaravelRCE15),
-	"LaravelRCE16":  genFuncParam(LaravelRCE16),
-	"LaravelRCE17":  genFuncParam(LaravelRCE17),
-	"LaravelRCE18":  genCode(LaravelRCE18),
-	"LaravelRCE19":  genCommand(LaravelRCE19),
-	"LaravelRCE20":  genFuncParam(LaravelRCE20),
-	"LaravelRCE21":  genFuncParam(LaravelRCE21),
-	"LaravelRCE22":  genFuncParam(LaravelRCE22),
-	"SymfonyRCE1":   genCommand(SymfonyRCE1),
-	"SymfonyRCE2":   genCode(SymfonyRCE2),
-	"SymfonyRCE3":   genCode(SymfonyRCE3),
-	"SymfonyRCE4":   genFuncParam(SymfonyRCE4),
-	"SymfonyRCE5":   genFuncParam(SymfonyRCE5),
-	"SymfonyRCE6":   genCommand(SymfonyRCE6),
-	"SymfonyRCE7":   genFuncParam(SymfonyRCE7),
-	"SymfonyRCE8":   genFuncParam(SymfonyRCE8),
-	"SymfonyRCE9":   genFuncParam(SymfonyRCE9),
-	"SymfonyRCE10":  genFuncParam(SymfonyRCE10),
-	"SymfonyRCE11":  genFuncParam(SymfonyRCE11),
-	"SymfonyRCE12":  genFuncParam(SymfonyRCE12),
-	"SymfonyRCE13":  genFuncParam(SymfonyRCE13),
-	"SymfonyRCE14":  genFuncParamTime(SymfonyRCE14),
-	"SymfonyRCE15":  genFuncParam(SymfonyRCE15),
-	"SymfonyRCE16":  genFuncParam(SymfonyRCE16),
-	"MonologRCE1":   genFuncParam(MonologRCE1),
-	"MonologRCE2":   genFuncParam(MonologRCE2),
-	"MonologRCE3":   genFuncParam(MonologRCE3),
-	"MonologRCE4":   genCommand(MonologRCE4),
-	"MonologRCE5":   genFuncParam(MonologRCE5),
-	"MonologRCE6":   genFuncParam(MonologRCE6),
-	"MonologRCE7":   genFuncParam(MonologRCE7),
-	"MonologRCE8":   genFuncParam(MonologRCE8),
-	"MonologRCE9":   genFuncParam(MonologRCE9),
-	"MonologFW1":    genFW1(MonologFW1),
-	"WordPressRCE1": genFuncParam(WordPressRCE1),
-	"WordPressRCE2": genFuncParam(WordPressRCE2),
-	"Magento2FD1":   genRemotePath(Magento2FD1),
-	"Magento2FD2":   genRemotePath(Magento2FD2),
-	"DoctrineRCE1":  genCode(DoctrineRCE1),
-	"DoctrineRCE2":  genFuncParam(DoctrineRCE2),
-	"GuzzleRCE1":    genFuncParam(GuzzleRCE1),
-	"GuzzleINFO1":   genNoParams(GuzzleINFO1),
+// chainGenerators is indexed by the generator ID stored in static/chains.json.
+// Chain names, aliases and parameter metadata live in the XOR-encoded archive;
+// no public chain-name literal is compiled into Go.
+var chainGenerators = []chainGenerator{
+	genFuncParam(LaravelRCE1),
+	genFuncParam(LaravelRCE2),
+	genFuncParam(LaravelRCE3),
+	genFuncParam(LaravelRCE4),
+	genCode(LaravelRCE5),
+	genCode(LaravelRCE6),
+	genFuncParam(LaravelRCE7),
+	genFuncParam(LaravelRCE8),
+	genFuncParam(LaravelRCE9),
+	genFuncParam(LaravelRCE10),
+	genFuncParam(LaravelRCE11),
+	genFuncParam(LaravelRCE12),
+	genFuncParam(LaravelRCE13),
+	genFuncParam(LaravelRCE14),
+	genFuncParam(LaravelRCE15),
+	genFuncParam(LaravelRCE16),
+	genFuncParam(LaravelRCE17),
+	genCode(LaravelRCE18),
+	genCommand(LaravelRCE19),
+	genFuncParam(LaravelRCE20),
+	genFuncParam(LaravelRCE21),
+	genFuncParam(LaravelRCE22),
+	genCommand(SymfonyRCE1),
+	genCode(SymfonyRCE2),
+	genCode(SymfonyRCE3),
+	genFuncParam(SymfonyRCE4),
+	genFuncParam(SymfonyRCE5),
+	genCommand(SymfonyRCE6),
+	genFuncParam(SymfonyRCE7),
+	genFuncParam(SymfonyRCE8),
+	genFuncParam(SymfonyRCE9),
+	genFuncParam(SymfonyRCE10),
+	genFuncParam(SymfonyRCE11),
+	genFuncParam(SymfonyRCE12),
+	genFuncParam(SymfonyRCE13),
+	genFuncParamTime(SymfonyRCE14),
+	genFuncParam(SymfonyRCE15),
+	genFuncParam(SymfonyRCE16),
+	genFuncParam(MonologRCE1),
+	genFuncParam(MonologRCE2),
+	genFuncParam(MonologRCE3),
+	genCommand(MonologRCE4),
+	genFuncParam(MonologRCE5),
+	genFuncParam(MonologRCE6),
+	genFuncParam(MonologRCE7),
+	genFuncParam(MonologRCE8),
+	genFuncParam(MonologRCE9),
+	genFW1(MonologFW1),
+	genFuncParam(WordPressRCE1),
+	genFuncParam(WordPressRCE2),
+	genRemotePath(Magento2FD1),
+	genRemotePath(Magento2FD2),
+	genCode(DoctrineRCE1),
+	genFuncParam(DoctrineRCE2),
+	genFuncParam(GuzzleRCE1),
+	genNoParams(GuzzleINFO1),
 }
 
 // registryAll returns the authoritative list of every chain exposed by
@@ -176,10 +180,10 @@ func registryAll() []*gadgetEntry {
 	metas := loadChainMetadata()
 	entries := make([]*gadgetEntry, 0, len(metas))
 	for _, meta := range metas {
-		gen, ok := chainGenerators[meta.Name]
-		if !ok {
-			panic(fmt.Sprintf("php chain %q has metadata but no generator", meta.Name))
+		if meta.Generator < 0 || meta.Generator >= len(chainGenerators) {
+			panic(fmt.Sprintf("php chain %q has invalid generator id %d", meta.Name, meta.Generator))
 		}
+		gen := chainGenerators[meta.Generator]
 		params := make([]gadget.ParamSpec, 0, len(meta.Params))
 		for _, p := range meta.Params {
 			params = append(params, gadget.ParamSpec{

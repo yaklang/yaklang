@@ -9,15 +9,38 @@ import (
 	"github.com/yaklang/yaklang/common/gadget"
 )
 
+// chainMetadata is the on-disk chain definition. Names, aliases,
+// descriptions and params live in the XOR-encoded archive; Generator is a
+// numeric dispatch ID so no chain-name string literal is compiled into Go.
+type chainMetadata struct {
+	gadget.ChainSpec
+	Generator int `json:"generator"`
+}
+
+// Generator dispatch IDs. Keep these in sync with static/chains.json order.
+const (
+	genTypeConfuseDelegate = iota
+	genTextFormattingRunProperties
+	genWindowsIdentity
+	genClaimsPrincipal
+	genObjectDataProvider
+	genDataSet
+	genDataSetTypeSpoof
+	genDataSetXMLDiffGram
+	genObjectRef
+	genVeeamCryptoKeyInfo
+	genDLLReflection
+	genAxHostStateDLL
+)
+
 // chainSpecs loads chain metadata (names, aliases, descriptions, params and
-// formatters) from the XOR-encoded static resource archive. Only the chain
-// name -> generator mapping lives in Go.
-func chainSpecs() []gadget.ChainSpec {
+// formatters) from the XOR-encoded static resource archive.
+func chainSpecs() []chainMetadata {
 	raw, err := readResource("chains.json")
 	if err != nil {
 		panic(fmt.Sprintf("dotnet: read chains.json failed: %v", err))
 	}
-	var specs []gadget.ChainSpec
+	var specs []chainMetadata
 	if err := json.Unmarshal(raw, &specs); err != nil {
 		panic(fmt.Sprintf("dotnet: parse chains.json failed: %v", err))
 	}
@@ -26,8 +49,8 @@ func chainSpecs() []gadget.ChainSpec {
 
 // provider implements gadget.Provider and gadget.ViewStateWrapper for the .NET package.
 type provider struct {
-	specs  []gadget.ChainSpec
-	byName map[string]int
+	entries []chainMetadata
+	byName  map[string]int
 }
 
 var (
@@ -43,15 +66,15 @@ func NewProvider() gadget.Provider {
 func newProvider() *provider {
 	rawSpecs := chainSpecs()
 	p := &provider{
-		specs:  make([]gadget.ChainSpec, len(rawSpecs)),
-		byName: make(map[string]int, len(rawSpecs)*3),
+		entries: make([]chainMetadata, len(rawSpecs)),
+		byName:  make(map[string]int, len(rawSpecs)*3),
 	}
 	for idx, raw := range rawSpecs {
 		// Deep-copy the spec and expose the optional formatter as a trailing
 		// positional parameter, so legacy calls such as
 		// `CreateDataSet cmd "/c calc" SOAPFormatter` keep working through
 		// the CLI positional fallback.
-		spec := cloneChainSpec(raw)
+		spec := cloneChainSpec(raw.ChainSpec)
 		if len(spec.Formatters) > 0 {
 			spec.Params = append(spec.Params, gadget.ParamSpec{
 				Name:    "Formatter",
@@ -60,7 +83,7 @@ func newProvider() *provider {
 				Default: spec.Formatters[0],
 			})
 		}
-		p.specs[idx] = spec
+		p.entries[idx] = chainMetadata{ChainSpec: spec, Generator: raw.Generator}
 
 		p.byName[gadget.NormalizeName(spec.Name)] = idx
 		// The upstream/pre-refactor API exposed every gadget as Create<Name>
@@ -94,9 +117,9 @@ func (p *provider) Aliases() []string { return []string{"net", "csharp", "aspx"}
 
 // List returns a deep copy of all registered chain specifications.
 func (p *provider) List() []gadget.ChainSpec {
-	out := make([]gadget.ChainSpec, len(p.specs))
-	for i, spec := range p.specs {
-		out[i] = cloneChainSpec(spec)
+	out := make([]gadget.ChainSpec, len(p.entries))
+	for i, entry := range p.entries {
+		out[i] = cloneChainSpec(entry.ChainSpec)
 	}
 	return out
 }
@@ -108,7 +131,7 @@ func (p *provider) Get(name string) (gadget.ChainSpec, bool) {
 		return gadget.ChainSpec{}, false
 	}
 
-	return cloneChainSpec(p.specs[idx]), true
+	return cloneChainSpec(p.entries[idx].ChainSpec), true
 }
 
 func (p *provider) resolveFormatter(spec gadget.ChainSpec, formatter string) (string, error) {
@@ -154,14 +177,15 @@ func (p *provider) Generate(name string, req *gadget.Request) ([]byte, error) {
 
 	spec, ok := p.Get(name)
 	if !ok {
-		names := make([]string, 0, len(p.specs))
-		for _, s := range p.specs {
-			names = append(names, s.Name)
+		names := make([]string, 0, len(p.entries))
+		for _, entry := range p.entries {
+			names = append(names, entry.Name)
 		}
 		sort.Strings(names)
 
 		return nil, fmt.Errorf("dotnet: unknown gadget %q (available: %s)", name, strings.Join(names, ", "))
 	}
+	generator := p.entries[p.byName[gadget.NormalizeName(name)]].Generator
 
 	formatter, err := p.resolveFormatter(spec, req.Formatter)
 	if err != nil {
@@ -208,8 +232,8 @@ func (p *provider) Generate(name string, req *gadget.Request) ([]byte, error) {
 	var (
 		payload string
 	)
-	switch spec.Name {
-	case "TypeConfuseDelegate":
+	switch generator {
+	case genTypeConfuseDelegate:
 		program, programArg, err := command()
 		if err != nil {
 			return nil, err
@@ -218,7 +242,7 @@ func (p *provider) Generate(name string, req *gadget.Request) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-	case "TextFormattingRunProperties":
+	case genTextFormattingRunProperties:
 		program, programArg, err := command()
 		if err != nil {
 			return nil, err
@@ -227,7 +251,7 @@ func (p *provider) Generate(name string, req *gadget.Request) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-	case "WindowsIdentity":
+	case genWindowsIdentity:
 		program, programArg, err := command()
 		if err != nil {
 			return nil, err
@@ -236,7 +260,7 @@ func (p *provider) Generate(name string, req *gadget.Request) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-	case "ClaimsPrincipal":
+	case genClaimsPrincipal:
 		program, programArg, err := command()
 		if err != nil {
 			return nil, err
@@ -245,7 +269,7 @@ func (p *provider) Generate(name string, req *gadget.Request) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-	case "ObjectDataProvider":
+	case genObjectDataProvider:
 		program, programArg, err := command()
 		if err != nil {
 			return nil, err
@@ -254,7 +278,7 @@ func (p *provider) Generate(name string, req *gadget.Request) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-	case "DataSet":
+	case genDataSet:
 		program, programArg, err := command()
 		if err != nil {
 			return nil, err
@@ -263,7 +287,7 @@ func (p *provider) Generate(name string, req *gadget.Request) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-	case "DataSetTypeSpoof":
+	case genDataSetTypeSpoof:
 		program, programArg, err := command()
 		if err != nil {
 			return nil, err
@@ -272,7 +296,7 @@ func (p *provider) Generate(name string, req *gadget.Request) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-	case "DataSetXMLDiffGram":
+	case genDataSetXMLDiffGram:
 		raw, err := data()
 		if err != nil {
 			return nil, err
@@ -281,7 +305,7 @@ func (p *provider) Generate(name string, req *gadget.Request) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-	case "ObjectRef":
+	case genObjectRef:
 		value, err := url()
 		if err != nil {
 			return nil, err
@@ -290,7 +314,7 @@ func (p *provider) Generate(name string, req *gadget.Request) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-	case "VeeamCryptoKeyInfo":
+	case genVeeamCryptoKeyInfo:
 		value, err := url()
 		if err != nil {
 			return nil, err
@@ -299,7 +323,7 @@ func (p *provider) Generate(name string, req *gadget.Request) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-	case "DLLReflection":
+	case genDLLReflection:
 		raw, err := data()
 		if err != nil {
 			return nil, err
@@ -308,7 +332,7 @@ func (p *provider) Generate(name string, req *gadget.Request) ([]byte, error) {
 		if err != nil {
 			return nil, err
 		}
-	case "AxHostStateDLL":
+	case genAxHostStateDLL:
 		raw, err := data()
 		if err != nil {
 			return nil, err

@@ -2,7 +2,11 @@
   "chains": [
     {
       "name": "ossystem",
-      "aliases": ["os.system", "os_system", "CreateOSSystem"],
+      "aliases": [
+        "os.system",
+        "os_system",
+        "CreateOSSystem"
+      ],
       "family": "Command Execution",
       "desc": "posix.system(command) via GLOBAL + REDUCE",
       "params": [
@@ -12,11 +16,16 @@
           "kind": "string",
           "required": true
         }
-      ]
+      ],
+      "generator": "os_system"
     },
     {
       "name": "ntsystem",
-      "aliases": ["nt.system", "nt_system", "CreateNTSystem"],
+      "aliases": [
+        "nt.system",
+        "nt_system",
+        "CreateNTSystem"
+      ],
       "family": "Command Execution",
       "desc": "nt.system(command) via GLOBAL + REDUCE",
       "params": [
@@ -26,11 +35,15 @@
           "kind": "string",
           "required": true
         }
-      ]
+      ],
+      "generator": "nt_system"
     },
     {
       "name": "exec",
-      "aliases": ["builtins.exec", "CreateExec"],
+      "aliases": [
+        "builtins.exec",
+        "CreateExec"
+      ],
       "family": "Code Execution",
       "desc": "builtins.exec(code)",
       "params": [
@@ -40,11 +53,15 @@
           "kind": "string",
           "required": true
         }
-      ]
+      ],
+      "generator": "exec"
     },
     {
       "name": "eval",
-      "aliases": ["builtins.eval", "CreateEval"],
+      "aliases": [
+        "builtins.eval",
+        "CreateEval"
+      ],
       "family": "Code Execution",
       "desc": "builtins.eval(expression)",
       "params": [
@@ -54,11 +71,16 @@
           "kind": "string",
           "required": true
         }
-      ]
+      ],
+      "generator": "eval"
     },
     {
       "name": "subprocess.popen",
-      "aliases": ["subprocess.Popen", "subprocess_popen", "CreateSubprocessPopen"],
+      "aliases": [
+        "subprocess.Popen",
+        "subprocess_popen",
+        "CreateSubprocessPopen"
+      ],
       "family": "Command Execution",
       "desc": "subprocess.Popen(argv) with argv as a list of strings",
       "params": [
@@ -68,11 +90,15 @@
           "kind": "strings",
           "required": true
         }
-      ]
+      ],
+      "generator": "popen"
     },
     {
       "name": "custom",
-      "aliases": ["call", "customcall"],
+      "aliases": [
+        "call",
+        "customcall"
+      ],
       "family": "Custom Call",
       "desc": "Call(module, attr, args...) for arbitrary pickle globals",
       "params": [
@@ -94,7 +120,8 @@
           "kind": "strings",
           "required": false
         }
-      ]
+      ],
+      "generator": "custom"
     }
   ]
 }

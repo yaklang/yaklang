@@ -5,7 +5,7 @@
       "Laravel/RCE1"
     ],
     "family": "Laravel",
-    "desc": "Laravel 5.4.27 PendingBroadcast -\u003e Faker\\Generator (__destruct)",
+    "desc": "Laravel 5.4.27 PendingBroadcast -> Faker\\Generator (__destruct)",
     "params": [
       {
         "name": "function",
@@ -19,7 +19,8 @@
         "kind": "string",
         "required": true
       }
-    ]
+    ],
+    "generator": 0
   },
   {
     "name": "LaravelRCE2",
@@ -27,7 +28,7 @@
       "Laravel/RCE2"
     ],
     "family": "Laravel",
-    "desc": "Laravel 5.4.0-8.6.9 PendingBroadcast -\u003e Events\\Dispatcher (__destruct)",
+    "desc": "Laravel 5.4.0-8.6.9 PendingBroadcast -> Events\\Dispatcher (__destruct)",
     "params": [
       {
         "name": "function",
@@ -41,7 +42,8 @@
         "kind": "string",
         "required": true
       }
-    ]
+    ],
+    "generator": 1
   },
   {
     "name": "LaravelRCE3",
@@ -49,7 +51,7 @@
       "Laravel/RCE3"
     ],
     "family": "Laravel",
-    "desc": "Laravel 5.5.0-5.8.35 PendingBroadcast -\u003e Notifications\\ChannelManager (__destruct)",
+    "desc": "Laravel 5.5.0-5.8.35 PendingBroadcast -> Notifications\\ChannelManager (__destruct)",
     "params": [
       {
         "name": "function",
@@ -63,7 +65,8 @@
         "kind": "string",
         "required": true
       }
-    ]
+    ],
+    "generator": 2
   },
   {
     "name": "LaravelRCE4",
@@ -71,7 +74,7 @@
       "Laravel/RCE4"
     ],
     "family": "Laravel",
-    "desc": "Laravel 5.4.0-8.6.9 PendingBroadcast -\u003e Validation\\Validator extensions (__destruct)",
+    "desc": "Laravel 5.4.0-8.6.9 PendingBroadcast -> Validation\\Validator extensions (__destruct)",
     "params": [
       {
         "name": "function",
@@ -85,7 +88,8 @@
         "kind": "string",
         "required": true
       }
-    ]
+    ],
+    "generator": 3
   },
   {
     "name": "LaravelRCE5",
@@ -93,7 +97,7 @@
       "Laravel/RCE5"
     ],
     "family": "Laravel",
-    "desc": "Laravel 5.8.30 PendingBroadcast -\u003e Mockery EvalLoader PHPCode (__destruct)",
+    "desc": "Laravel 5.8.30 PendingBroadcast -> Mockery EvalLoader PHPCode (__destruct)",
     "params": [
       {
         "name": "code",
@@ -101,7 +105,8 @@
         "kind": "string",
         "required": true
       }
-    ]
+    ],
+    "generator": 4
   },
   {
     "name": "LaravelRCE6",
@@ -109,7 +114,7 @@
       "Laravel/RCE6"
     ],
     "family": "Laravel",
-    "desc": "Laravel 5.5-5.8.35 MessageBag -\u003e PendingBroadcast PHPCode (__destruct)",
+    "desc": "Laravel 5.5-5.8.35 MessageBag -> PendingBroadcast PHPCode (__destruct)",
     "params": [
       {
         "name": "code",
@@ -117,7 +122,8 @@
         "kind": "string",
         "required": true
       }
-    ]
+    ],
+    "generator": 5
   },
   {
     "name": "LaravelRCE7",
@@ -125,7 +131,7 @@
       "Laravel/RCE7"
     ],
     "family": "Laravel",
-    "desc": "Laravel \u003c=8.16.1 PendingBroadcast -\u003e Bus\\Dispatcher queueResolver (__destruct)",
+    "desc": "Laravel <=8.16.1 PendingBroadcast -> Bus\\Dispatcher queueResolver (__destruct)",
     "params": [
       {
         "name": "function",
@@ -139,7 +145,8 @@
         "kind": "string",
         "required": true
       }
-    ]
+    ],
+    "generator": 6
   },
   {
     "name": "LaravelRCE8",
@@ -147,7 +154,7 @@
       "Laravel/RCE8"
     ],
     "family": "Laravel",
-    "desc": "Laravel 7.0.0-8.6.9 FileCookieJar -\u003e RequiredIf -\u003e LazyOption (__destruct)",
+    "desc": "Laravel 7.0.0-8.6.9 FileCookieJar -> RequiredIf -> LazyOption (__destruct)",
     "params": [
       {
         "name": "function",
@@ -161,7 +168,8 @@
         "kind": "string",
         "required": true
       }
-    ]
+    ],
+    "generator": 7
   },
   {
     "name": "LaravelRCE9",
@@ -169,7 +177,7 @@
       "Laravel/RCE9"
     ],
     "family": "Laravel",
-    "desc": "Laravel 5.4.0-9.1.8 PendingBroadcast -\u003e Bus\\Dispatcher BroadcastEvent (__destruct)",
+    "desc": "Laravel 5.4.0-9.1.8 PendingBroadcast -> Bus\\Dispatcher BroadcastEvent (__destruct)",
     "params": [
       {
         "name": "function",
@@ -183,7 +191,8 @@
         "kind": "string",
         "required": true
       }
-    ]
+    ],
+    "generator": 8
   },
   {
     "name": "LaravelRCE10",
@@ -191,7 +200,7 @@
       "Laravel/RCE10"
     ],
     "family": "Laravel",
-    "desc": "Laravel 5.6.0-9.1.8 RequiredIf -\u003e Auth\\RequestGuard (__toString)",
+    "desc": "Laravel 5.6.0-9.1.8 RequiredIf -> Auth\\RequestGuard (__toString)",
     "params": [
       {
         "name": "function",
@@ -205,7 +214,8 @@
         "kind": "string",
         "required": true
       }
-    ]
+    ],
+    "generator": 9
   },
   {
     "name": "LaravelRCE11",
@@ -213,7 +223,7 @@
       "Laravel/RCE11"
     ],
     "family": "Laravel",
-    "desc": "Laravel 5.4.0-9.1.8 SMimePart -\u003e PendingBroadcast with reference binding (__destruct)",
+    "desc": "Laravel 5.4.0-9.1.8 SMimePart -> PendingBroadcast with reference binding (__destruct)",
     "params": [
       {
         "name": "function",
@@ -227,7 +237,8 @@
         "kind": "string",
         "required": true
       }
-    ]
+    ],
+    "generator": 10
   },
   {
     "name": "LaravelRCE12",
@@ -235,7 +246,7 @@
       "Laravel/RCE12"
     ],
     "family": "Laravel",
-    "desc": "Laravel 5.8.35/7.0.0/9.3.10 RollbarHandler -\u003e LazyOption (__destruct)",
+    "desc": "Laravel 5.8.35/7.0.0/9.3.10 RollbarHandler -> LazyOption (__destruct)",
     "params": [
       {
         "name": "function",
@@ -249,7 +260,8 @@
         "kind": "string",
         "required": true
       }
-    ]
+    ],
+    "generator": 11
   },
   {
     "name": "LaravelRCE13",
@@ -271,7 +283,8 @@
         "kind": "string",
         "required": true
       }
-    ]
+    ],
+    "generator": 12
   },
   {
     "name": "LaravelRCE14",
@@ -293,7 +306,8 @@
         "kind": "string",
         "required": true
       }
-    ]
+    ],
+    "generator": 13
   },
   {
     "name": "LaravelRCE15",
@@ -301,7 +315,7 @@
       "Laravel/RCE15"
     ],
     "family": "Laravel",
-    "desc": "Laravel 5.5.0-9.5.1 QueueManager connectors -\u003e RequestGuard (__destruct)",
+    "desc": "Laravel 5.5.0-9.5.1 QueueManager connectors -> RequestGuard (__destruct)",
     "params": [
       {
         "name": "function",
@@ -315,7 +329,8 @@
         "kind": "string",
         "required": true
       }
-    ]
+    ],
+    "generator": 14
   },
   {
     "name": "LaravelRCE16",
@@ -323,7 +338,7 @@
       "Laravel/RCE16"
     ],
     "family": "Laravel",
-    "desc": "Laravel 5.6.0-9.5.1 RotatingFileHandler -\u003e RequiredIf -\u003e RequestGuard (__destruct)",
+    "desc": "Laravel 5.6.0-9.5.1 RotatingFileHandler -> RequiredIf -> RequestGuard (__destruct)",
     "params": [
       {
         "name": "function",
@@ -337,7 +352,8 @@
         "kind": "string",
         "required": true
       }
-    ]
+    ],
+    "generator": 15
   },
   {
     "name": "LaravelRCE17",
@@ -345,7 +361,7 @@
       "Laravel/RCE17"
     ],
     "family": "Laravel",
-    "desc": "Laravel 10.31.0 PendingSingletonResourceRegistration -\u003e DatabaseManager (__destruct)",
+    "desc": "Laravel 10.31.0 PendingSingletonResourceRegistration -> DatabaseManager (__destruct)",
     "params": [
       {
         "name": "function",
@@ -359,7 +375,8 @@
         "kind": "string",
         "required": true
       }
-    ]
+    ],
+    "generator": 16
   },
   {
     "name": "LaravelRCE18",
@@ -367,7 +384,7 @@
       "Laravel/RCE18"
     ],
     "family": "Laravel",
-    "desc": "Laravel 10.31.0 FileCookieJar -\u003e PHPUnit MockTrait PHPCode (__destruct)",
+    "desc": "Laravel 10.31.0 FileCookieJar -> PHPUnit MockTrait PHPCode (__destruct)",
     "params": [
       {
         "name": "code",
@@ -375,7 +392,8 @@
         "kind": "string",
         "required": true
       }
-    ]
+    ],
+    "generator": 17
   },
   {
     "name": "LaravelRCE19",
@@ -383,7 +401,7 @@
       "Laravel/RCE19"
     ],
     "family": "Laravel",
-    "desc": "Laravel 10.34 Sleep -\u003e Prompts\\Terminal command injection (__destruct)",
+    "desc": "Laravel 10.34 Sleep -> Prompts\\Terminal command injection (__destruct)",
     "params": [
       {
         "name": "command",
@@ -391,7 +409,8 @@
         "kind": "string",
         "required": true
       }
-    ]
+    ],
+    "generator": 18
   },
   {
     "name": "LaravelRCE20",
@@ -399,7 +418,7 @@
       "Laravel/RCE20"
     ],
     "family": "Laravel",
-    "desc": "Laravel 5.6-10.x PendingResourceRegistration -\u003e RequiredIf -\u003e RequestGuard (__destruct)",
+    "desc": "Laravel 5.6-10.x PendingResourceRegistration -> RequiredIf -> RequestGuard (__destruct)",
     "params": [
       {
         "name": "function",
@@ -413,7 +432,8 @@
         "kind": "string",
         "required": true
       }
-    ]
+    ],
+    "generator": 19
   },
   {
     "name": "LaravelRCE21",
@@ -421,7 +441,7 @@
       "Laravel/RCE21"
     ],
     "family": "Laravel",
-    "desc": "Laravel 5.1 Swift DiskKeyCache -\u003e Faker\\ValidGenerator (__destruct)",
+    "desc": "Laravel 5.1 Swift DiskKeyCache -> Faker\\ValidGenerator (__destruct)",
     "params": [
       {
         "name": "function",
@@ -435,7 +455,8 @@
         "kind": "string",
         "required": true
       }
-    ]
+    ],
+    "generator": 20
   },
   {
     "name": "LaravelRCE22",
@@ -443,7 +464,7 @@
       "Laravel/RCE22"
     ],
     "family": "Laravel",
-    "desc": "Laravel 10.0.0-11.34.2 PendingBroadcast -\u003e CommonMark Environment (__destruct)",
+    "desc": "Laravel 10.0.0-11.34.2 PendingBroadcast -> CommonMark Environment (__destruct)",
     "params": [
       {
         "name": "function",
@@ -457,7 +478,8 @@
         "kind": "string",
         "required": true
       }
-    ]
+    ],
+    "generator": 21
   },
   {
     "name": "SymfonyRCE1",
@@ -473,7 +495,8 @@
         "kind": "string",
         "required": true
       }
-    ]
+    ],
+    "generator": 22
   },
   {
     "name": "SymfonyRCE2",
@@ -481,7 +504,7 @@
       "Symfony/RCE2"
     ],
     "family": "Symfony",
-    "desc": "Symfony 2.3.42-2.6 ProcessPipes -\u003e PhpEngine PHPCode (__destruct)",
+    "desc": "Symfony 2.3.42-2.6 ProcessPipes -> PhpEngine PHPCode (__destruct)",
     "params": [
       {
         "name": "code",
@@ -489,7 +512,8 @@
         "kind": "string",
         "required": true
       }
-    ]
+    ],
+    "generator": 23
   },
   {
     "name": "SymfonyRCE3",
@@ -497,7 +521,7 @@
       "Symfony/RCE3"
     ],
     "family": "Symfony",
-    "desc": "Symfony 2.6-2.8.32 WindowsPipes -\u003e PhpEngine PHPCode (__destruct)",
+    "desc": "Symfony 2.6-2.8.32 WindowsPipes -> PhpEngine PHPCode (__destruct)",
     "params": [
       {
         "name": "code",
@@ -505,7 +529,8 @@
         "kind": "string",
         "required": true
       }
-    ]
+    ],
+    "generator": 24
   },
   {
     "name": "SymfonyRCE4",
@@ -513,7 +538,7 @@
       "Symfony/RCE4"
     ],
     "family": "Symfony",
-    "desc": "Symfony 3.4/4.2/4.3 TagAwareAdapter -\u003e ProxyAdapter (__destruct)",
+    "desc": "Symfony 3.4/4.2/4.3 TagAwareAdapter -> ProxyAdapter (__destruct)",
     "params": [
       {
         "name": "function",
@@ -527,7 +552,8 @@
         "kind": "string",
         "required": true
       }
-    ]
+    ],
+    "generator": 25
   },
   {
     "name": "SymfonyRCE5",
@@ -535,7 +561,7 @@
       "Symfony/RCE5"
     ],
     "family": "Symfony",
-    "desc": "Symfony 5.2 DumpDataCollector -\u003e NullAdapter (__destruct)",
+    "desc": "Symfony 5.2 DumpDataCollector -> NullAdapter (__destruct)",
     "params": [
       {
         "name": "function",
@@ -549,7 +575,8 @@
         "kind": "string",
         "required": true
       }
-    ]
+    ],
+    "generator": 26
   },
   {
     "name": "SymfonyRCE6",
@@ -557,7 +584,7 @@
       "Symfony/RCE6"
     ],
     "family": "Symfony",
-    "desc": "Symfony 3.4/4.0-4.1.13 ImportConfigurator -\u003e PhpArrayAdapter proc_open (__destruct)",
+    "desc": "Symfony 3.4/4.0-4.1.13 ImportConfigurator -> PhpArrayAdapter proc_open (__destruct)",
     "params": [
       {
         "name": "command",
@@ -565,7 +592,8 @@
         "kind": "string",
         "required": true
       }
-    ]
+    ],
+    "generator": 27
   },
   {
     "name": "SymfonyRCE7",
@@ -587,7 +615,8 @@
         "kind": "string",
         "required": true
       }
-    ]
+    ],
+    "generator": 28
   },
   {
     "name": "SymfonyRCE8",
@@ -595,7 +624,7 @@
       "Symfony/RCE8"
     ],
     "family": "Symfony",
-    "desc": "Symfony 3.4-5.2.1 AliasConfigurator -\u003e Router CustomFilterIterator (__destruct)",
+    "desc": "Symfony 3.4-5.2.1 AliasConfigurator -> Router CustomFilterIterator (__destruct)",
     "params": [
       {
         "name": "function",
@@ -609,7 +638,8 @@
         "kind": "string",
         "required": true
       }
-    ]
+    ],
+    "generator": 29
   },
   {
     "name": "SymfonyRCE9",
@@ -617,7 +647,7 @@
       "Symfony/RCE9"
     ],
     "family": "Symfony",
-    "desc": "Symfony 2.6-4.4.18 WindowsPipes -\u003e SortableIterator -\u003e ArrayObject (__destruct)",
+    "desc": "Symfony 2.6-4.4.18 WindowsPipes -> SortableIterator -> ArrayObject (__destruct)",
     "params": [
       {
         "name": "function",
@@ -631,7 +661,8 @@
         "kind": "string",
         "required": true
       }
-    ]
+    ],
+    "generator": 30
   },
   {
     "name": "SymfonyRCE10",
@@ -639,7 +670,7 @@
       "Symfony/RCE10"
     ],
     "family": "Symfony",
-    "desc": "Symfony 2.0.4-5.4.24 BrowserKit Response -\u003e SortableIterator (__toString)",
+    "desc": "Symfony 2.0.4-5.4.24 BrowserKit Response -> SortableIterator (__toString)",
     "params": [
       {
         "name": "function",
@@ -653,7 +684,8 @@
         "kind": "string",
         "required": true
       }
-    ]
+    ],
+    "generator": 31
   },
   {
     "name": "SymfonyRCE11",
@@ -661,7 +693,7 @@
       "Symfony/RCE11"
     ],
     "family": "Symfony",
-    "desc": "Symfony 2.0.4-5.4.24 AnonymousToken -\u003e ConstraintViolationList -\u003e SortableIterator (__destruct)",
+    "desc": "Symfony 2.0.4-5.4.24 AnonymousToken -> ConstraintViolationList -> SortableIterator (__destruct)",
     "params": [
       {
         "name": "function",
@@ -675,7 +707,8 @@
         "kind": "string",
         "required": true
       }
-    ]
+    ],
+    "generator": 32
   },
   {
     "name": "SymfonyRCE12",
@@ -683,7 +716,7 @@
       "Symfony/RCE12"
     ],
     "family": "Symfony",
-    "desc": "Symfony 1.3-1.5 DiskKeyCache -\u003e sfOutputEscaperArrayDecorator (__destruct)",
+    "desc": "Symfony 1.3-1.5 DiskKeyCache -> sfOutputEscaperArrayDecorator (__destruct)",
     "params": [
       {
         "name": "function",
@@ -697,7 +730,8 @@
         "kind": "string",
         "required": true
       }
-    ]
+    ],
+    "generator": 33
   },
   {
     "name": "SymfonyRCE13",
@@ -705,7 +739,7 @@
       "Symfony/RCE13"
     ],
     "family": "Symfony",
-    "desc": "Symfony 1.2 sfDoctrinePager -\u003e sfOutputEscaperArrayDecorator (Serializable)",
+    "desc": "Symfony 1.2 sfDoctrinePager -> sfOutputEscaperArrayDecorator (Serializable)",
     "params": [
       {
         "name": "function",
@@ -719,7 +753,8 @@
         "kind": "string",
         "required": true
       }
-    ]
+    ],
+    "generator": 34
   },
   {
     "name": "SymfonyRCE14",
@@ -727,7 +762,7 @@
       "Symfony/RCE14"
     ],
     "family": "Symfony",
-    "desc": "Symfony 1.2 PropelDateTime -\u003e sfOutputEscaperObjectDecorator (__wakeup)",
+    "desc": "Symfony 1.2 PropelDateTime -> sfOutputEscaperObjectDecorator (__wakeup)",
     "params": [
       {
         "name": "function",
@@ -743,11 +778,12 @@
       },
       {
         "name": "timestamp",
-        "desc": "Unix timestamp for the generated record (0 =\u003e now)",
+        "desc": "Unix timestamp for the generated record (0 => now)",
         "kind": "int64",
         "required": false
       }
-    ]
+    ],
+    "generator": 35
   },
   {
     "name": "SymfonyRCE15",
@@ -755,7 +791,7 @@
       "Symfony/RCE15"
     ],
     "family": "Symfony",
-    "desc": "Symfony 1.0-1.1.9 MySQLiTableInfo -\u003e sfOutputEscaperArrayDecorator (__wakeup)",
+    "desc": "Symfony 1.0-1.1.9 MySQLiTableInfo -> sfOutputEscaperArrayDecorator (__wakeup)",
     "params": [
       {
         "name": "function",
@@ -769,7 +805,8 @@
         "kind": "string",
         "required": true
       }
-    ]
+    ],
+    "generator": 36
   },
   {
     "name": "SymfonyRCE16",
@@ -777,7 +814,7 @@
       "Symfony/RCE16"
     ],
     "family": "Symfony",
-    "desc": "Symfony 1.1-1.5.18 sfNamespacedParameterHolder -\u003e sfOutputEscaperArrayDecorator (Serializable)",
+    "desc": "Symfony 1.1-1.5.18 sfNamespacedParameterHolder -> sfOutputEscaperArrayDecorator (Serializable)",
     "params": [
       {
         "name": "function",
@@ -791,7 +828,8 @@
         "kind": "string",
         "required": true
       }
-    ]
+    ],
+    "generator": 37
   },
   {
     "name": "MonologRCE1",
@@ -799,7 +837,7 @@
       "Monolog/RCE1"
     ],
     "family": "Monolog",
-    "desc": "Monolog 1.4.1-2.7.0 SyslogUdpHandler -\u003e BufferHandler protected socket (__destruct)",
+    "desc": "Monolog 1.4.1-2.7.0 SyslogUdpHandler -> BufferHandler protected socket (__destruct)",
     "params": [
       {
         "name": "function",
@@ -813,7 +851,8 @@
         "kind": "string",
         "required": true
       }
-    ]
+    ],
+    "generator": 38
   },
   {
     "name": "MonologRCE2",
@@ -821,7 +860,7 @@
       "Monolog/RCE2"
     ],
     "family": "Monolog",
-    "desc": "Monolog 1.4.1-2.7.0 SyslogUdpHandler -\u003e BufferHandler public socket (__destruct)",
+    "desc": "Monolog 1.4.1-2.7.0 SyslogUdpHandler -> BufferHandler public socket (__destruct)",
     "params": [
       {
         "name": "function",
@@ -835,7 +874,8 @@
         "kind": "string",
         "required": true
       }
-    ]
+    ],
+    "generator": 39
   },
   {
     "name": "MonologRCE3",
@@ -843,7 +883,7 @@
       "Monolog/RCE3"
     ],
     "family": "Monolog",
-    "desc": "Monolog 1.1.0-1.10.0 BufferHandler -\u003e NativeMailerHandler (__destruct)",
+    "desc": "Monolog 1.1.0-1.10.0 BufferHandler -> NativeMailerHandler (__destruct)",
     "params": [
       {
         "name": "function",
@@ -857,7 +897,8 @@
         "kind": "string",
         "required": true
       }
-    ]
+    ],
+    "generator": 40
   },
   {
     "name": "MonologRCE4",
@@ -865,7 +906,7 @@
       "Monolog/RCE4"
     ],
     "family": "Monolog",
-    "desc": "Monolog \u003c=2.4.4 NativeMailerHandler exim4 command injection (__destruct)",
+    "desc": "Monolog <=2.4.4 NativeMailerHandler exim4 command injection (__destruct)",
     "params": [
       {
         "name": "command",
@@ -873,7 +914,8 @@
         "kind": "string",
         "required": true
       }
-    ]
+    ],
+    "generator": 41
   },
   {
     "name": "MonologRCE5",
@@ -881,7 +923,7 @@
       "Monolog/RCE5"
     ],
     "family": "Monolog",
-    "desc": "Monolog 1.25-2.7.0 FingersCrossedHandler -\u003e GroupHandler (__destruct)",
+    "desc": "Monolog 1.25-2.7.0 FingersCrossedHandler -> GroupHandler (__destruct)",
     "params": [
       {
         "name": "function",
@@ -895,7 +937,8 @@
         "kind": "string",
         "required": true
       }
-    ]
+    ],
+    "generator": 42
   },
   {
     "name": "MonologRCE6",
@@ -903,7 +946,7 @@
       "Monolog/RCE6"
     ],
     "family": "Monolog",
-    "desc": "Monolog 1.10.0-2.7.0 FingersCrossedHandler -\u003e BufferHandler (__destruct)",
+    "desc": "Monolog 1.10.0-2.7.0 FingersCrossedHandler -> BufferHandler (__destruct)",
     "params": [
       {
         "name": "function",
@@ -917,7 +960,8 @@
         "kind": "string",
         "required": true
       }
-    ]
+    ],
+    "generator": 43
   },
   {
     "name": "MonologRCE7",
@@ -939,7 +983,8 @@
         "kind": "string",
         "required": true
       }
-    ]
+    ],
+    "generator": 44
   },
   {
     "name": "MonologRCE8",
@@ -947,7 +992,7 @@
       "Monolog/RCE8"
     ],
     "family": "Monolog",
-    "desc": "Monolog 3.0.0-3.1.0 GroupHandler -\u003e BufferHandler -\u003e LogRecord enum (__destruct)",
+    "desc": "Monolog 3.0.0-3.1.0 GroupHandler -> BufferHandler -> LogRecord enum (__destruct)",
     "params": [
       {
         "name": "function",
@@ -961,7 +1006,8 @@
         "kind": "string",
         "required": true
       }
-    ]
+    ],
+    "generator": 45
   },
   {
     "name": "MonologRCE9",
@@ -969,7 +1015,7 @@
       "Monolog/RCE9"
     ],
     "family": "Monolog",
-    "desc": "Monolog 3.0.0-3.1.0 FingersCrossedHandler -\u003e LogRecord enum (__destruct)",
+    "desc": "Monolog 3.0.0-3.1.0 FingersCrossedHandler -> LogRecord enum (__destruct)",
     "params": [
       {
         "name": "function",
@@ -983,7 +1029,8 @@
         "kind": "string",
         "required": true
       }
-    ]
+    ],
+    "generator": 46
   },
   {
     "name": "MonologFW1",
@@ -991,7 +1038,7 @@
       "Monolog/FW1"
     ],
     "family": "Monolog",
-    "desc": "Monolog 3.0.0-3.1.0 GroupHandler -\u003e DeduplicationHandler file write (__destruct)",
+    "desc": "Monolog 3.0.0-3.1.0 GroupHandler -> DeduplicationHandler file write (__destruct)",
     "params": [
       {
         "name": "remote-path",
@@ -1007,11 +1054,12 @@
       },
       {
         "name": "timestamp",
-        "desc": "Unix timestamp for the log record (0 =\u003e now)",
+        "desc": "Unix timestamp for the log record (0 => now)",
         "kind": "int64",
         "required": false
       }
-    ]
+    ],
+    "generator": 47
   },
   {
     "name": "WordPressRCE1",
@@ -1019,7 +1067,7 @@
       "WordPress/RCE1"
     ],
     "family": "WordPress",
-    "desc": "WordPress \u003c=6.3.1 WP_Theme -\u003e WP_Block_List -\u003e WpOrg\\Requests (__toString)",
+    "desc": "WordPress <=6.3.1 WP_Theme -> WP_Block_List -> WpOrg\\Requests (__toString)",
     "params": [
       {
         "name": "function",
@@ -1033,7 +1081,8 @@
         "kind": "string",
         "required": true
       }
-    ]
+    ],
+    "generator": 48
   },
   {
     "name": "WordPressRCE2",
@@ -1055,7 +1104,8 @@
         "kind": "string",
         "required": true
       }
-    ]
+    ],
+    "generator": 49
   },
   {
     "name": "Magento2FD1",
@@ -1071,7 +1121,8 @@
         "kind": "string",
         "required": true
       }
-    ]
+    ],
+    "generator": 50
   },
   {
     "name": "Magento2FD2",
@@ -1087,7 +1138,8 @@
         "kind": "string",
         "required": true
       }
-    ]
+    ],
+    "generator": 51
   },
   {
     "name": "DoctrineRCE1",
@@ -1103,7 +1155,8 @@
         "kind": "string",
         "required": true
       }
-    ]
+    ],
+    "generator": 52
   },
   {
     "name": "DoctrineRCE2",
@@ -1111,7 +1164,7 @@
       "Doctrine/RCE2"
     ],
     "family": "Doctrine",
-    "desc": "Doctrine 1.11.0-2.3.2 CacheAdapter -\u003e RedisProxy -\u003e SchemaAssetsFilterManager (__destruct)",
+    "desc": "Doctrine 1.11.0-2.3.2 CacheAdapter -> RedisProxy -> SchemaAssetsFilterManager (__destruct)",
     "params": [
       {
         "name": "function",
@@ -1125,7 +1178,8 @@
         "kind": "string",
         "required": true
       }
-    ]
+    ],
+    "generator": 53
   },
   {
     "name": "GuzzleRCE1",
@@ -1133,7 +1187,7 @@
       "Guzzle/RCE1"
     ],
     "family": "Guzzle",
-    "desc": "Guzzle 6.0.0-6.3.2 FnStream -\u003e HandlerStack resolve (__destruct)",
+    "desc": "Guzzle 6.0.0-6.3.2 FnStream -> HandlerStack resolve (__destruct)",
     "params": [
       {
         "name": "function",
@@ -1147,7 +1201,8 @@
         "kind": "string",
         "required": true
       }
-    ]
+    ],
+    "generator": 54
   },
   {
     "name": "GuzzleINFO1",
@@ -1156,6 +1211,7 @@
     ],
     "family": "Guzzle",
     "desc": "Guzzle 6.0.0-6.3.2 FnStream phpinfo (__destruct)",
-    "params": null
+    "params": null,
+    "generator": 55
   }
 ]

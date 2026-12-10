@@ -89,19 +89,28 @@ func presetModuleAttr(key string) (string, string) {
 	return preset.Module, preset.Attr
 }
 
+// chainMetadata adds the generator kind to the on-disk chain definition.
+// Chain names/aliases/params stay in static/chains.json; Generator is a
+// generic operation kind, not a public chain name.
+type chainMetadata struct {
+	gadget.ChainSpec
+	Generator string `json:"generator"`
+}
+
 // chainFile mirrors the static/chains.json document. ChainSpec field
 // names are matched case-insensitively by encoding/json.
 type chainFile struct {
-	Chains []gadget.ChainSpec `json:"chains"`
+	Chains []chainMetadata `json:"chains"`
 }
 
 var (
 	providerSpecsOnce sync.Once
+	providerMetadata  []chainMetadata
 	providerSpecs     []gadget.ChainSpec
 )
 
-// loadChainSpecs lazily loads static/chains.json in declaration order.
-func loadChainSpecs() []gadget.ChainSpec {
+// loadChainMetadata lazily loads static/chains.json in declaration order.
+func loadChainMetadata() []chainMetadata {
 	providerSpecsOnce.Do(func() {
 		var file chainFile
 		if err := json.Unmarshal([]byte(mustResource("chains.json")), &file); err != nil {
@@ -110,8 +119,18 @@ func loadChainSpecs() []gadget.ChainSpec {
 		if len(file.Chains) == 0 {
 			panic("chains.json contains no provider chains")
 		}
-		providerSpecs = file.Chains
+		providerMetadata = file.Chains
+		providerSpecs = make([]gadget.ChainSpec, len(file.Chains))
+		for i, meta := range file.Chains {
+			providerSpecs[i] = meta.ChainSpec
+		}
 	})
 
+	return providerMetadata
+}
+
+// loadChainSpecs is kept for callers that only need metadata.
+func loadChainSpecs() []gadget.ChainSpec {
+	loadChainMetadata()
 	return providerSpecs
 }
