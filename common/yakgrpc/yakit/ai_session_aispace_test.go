@@ -14,8 +14,10 @@ import (
 )
 
 func TestCleanupAISpaceWorkDirsForSessions_RemovesReferencedDirs(t *testing.T) {
+	t.Setenv("YAKIT_HOME", t.TempDir())
 	projectDB, err := utils.CreateTempTestDatabaseInMemory()
 	require.NoError(t, err)
+	t.Cleanup(func() { _ = projectDB.Close() })
 	require.NoError(t, projectDB.AutoMigrate(&schema.AIAgentRuntime{}).Error)
 
 	sessionID := "sess-" + uuid.NewString()
@@ -38,17 +40,19 @@ func TestCleanupAISpaceWorkDirsForSessions_RemovesReferencedDirs(t *testing.T) {
 }
 
 func TestRemoveAISpaceWorkDirs_SkipsUnsafePaths(t *testing.T) {
-	unsafeDir := filepath.Join(os.TempDir(), "unsafe-aispace-"+uuid.NewString())
+	t.Setenv("YAKIT_HOME", t.TempDir())
+	unsafeDir := t.TempDir()
 	require.NoError(t, os.MkdirAll(unsafeDir, 0o755))
 	t.Cleanup(func() { _ = os.RemoveAll(unsafeDir) })
 
-	removed := RemoveAISpaceWorkDirs([]string{unsafeDir, "/etc/passwd"})
+	removed := RemoveAISpaceWorkDirs([]string{unsafeDir})
 	require.Equal(t, 0, removed)
 	_, err := os.Stat(unsafeDir)
 	require.NoError(t, err)
 }
 
 func TestRemoveAISpaceWorkDirs_DedupesPaths(t *testing.T) {
+	t.Setenv("YAKIT_HOME", t.TempDir())
 	workDir := filepath.Join(consts.GetDefaultAISpaceDir(), "test-dedupe-"+uuid.NewString())
 	require.NoError(t, os.MkdirAll(workDir, 0o755))
 	t.Cleanup(func() { _ = os.RemoveAll(workDir) })
@@ -60,9 +64,145 @@ func TestRemoveAISpaceWorkDirs_DedupesPaths(t *testing.T) {
 }
 
 func TestRemoveAISpaceWorkDirsPreservesNetworkDebugRoot(t *testing.T) {
+	t.Setenv("YAKIT_HOME", t.TempDir())
 	require.False(t, isDeletableAISpaceWorkDir(httptrace.DefaultDirectory()))
 	require.False(t, isDeletableAISpaceWorkDir(filepath.Join(httptrace.DefaultDirectory(), "session-bucket")))
 	require.Zero(t, RemoveAISpaceWorkDirs([]string{httptrace.DefaultDirectory()}))
+}
+
+func TestRemoveAISpaceWorkDirsRejectsSharedRootsAndFiles(t *testing.T) {
+	t.Setenv("YAKIT_HOME", t.TempDir())
+	base := consts.GetDefaultAISpaceDir()
+	date := filepath.Join(base, "2026-12-10")
+	keep := filepath.Join(date, "other-session", "keep.txt")
+	require.NoError(t, os.MkdirAll(filepath.Dir(keep), 0700))
+	require.NoError(t, os.WriteFile(keep, []byte("keep"), 0600))
+	outside := filepath.Join(base+"-other", "keep.txt")
+	require.NoError(t, os.MkdirAll(filepath.Dir(outside), 0700))
+	require.NoError(t, os.WriteFile(outside, []byte("keep"), 0600))
+	traversal := filepath.Join(base, "missing") + string(filepath.Separator) + ".." + string(filepath.Separator) + filepath.Base(date)
+	for _, path := range []string{"", ".", "2026-12-10", base, date, keep, filepath.Dir(outside), traversal} {
+		require.Zero(t, RemoveAISpaceWorkDirs([]string{path}), "unsafe path: %q", path)
+		require.FileExists(t, keep)
+		require.FileExists(t, outside)
+	}
+}
+
+func TestRemoveAISpaceWorkDirsRejectsSymlinkTraversal(t *testing.T) {
+	for _, internal := range []bool{false, true} {
+		t.Run(map[bool]string{false: "outside_aispace", true: "another_session"}[internal], func(t *testing.T) {
+			t.Setenv("YAKIT_HOME", t.TempDir())
+			base := consts.GetDefaultAISpaceDir()
+			target := t.TempDir()
+			if internal {
+				target = filepath.Join(base, "another-session")
+			}
+			keep := filepath.Join(target, "nested", "keep.txt")
+			require.NoError(t, os.MkdirAll(filepath.Dir(keep), 0700))
+			require.NoError(t, os.WriteFile(keep, []byte("keep"), 0600))
+			link := filepath.Join(base, "linked-session")
+			if err := os.Symlink(target, link); err != nil {
+				t.Skipf("symlinks unavailable: %v", err)
+			}
+			require.Zero(t, RemoveAISpaceWorkDirs([]string{filepath.Join(link, "nested")}))
+			require.Zero(t, RemoveAISpaceWorkDirs([]string{link}))
+			require.FileExists(t, keep)
+			linked, err := os.Readlink(link)
+			require.NoError(t, err, "a rejected symlink must remain untouched")
+			require.Equal(t, target, linked)
+		})
+	}
+}
+
+func TestRemoveAISpaceWorkDirsRejectsRedirectedRoot(t *testing.T) {
+	for _, symlink := range []bool{false, true} {
+		t.Run(map[bool]string{false: "temp_fallback", true: "symlink_root"}[symlink], func(t *testing.T) {
+			home := t.TempDir()
+			t.Setenv("YAKIT_HOME", home)
+			root := filepath.Join(home, "aispace")
+			outside := t.TempDir()
+			if symlink {
+				if err := os.Symlink(outside, root); err != nil {
+					t.Skipf("symlinks unavailable: %v", err)
+				}
+			} else {
+				require.NoError(t, os.WriteFile(root, []byte("blocks aispace creation"), 0600))
+			}
+			directory := filepath.Join(consts.GetDefaultAISpaceDir(), "session")
+			require.NoError(t, os.MkdirAll(directory, 0700))
+			keep := filepath.Join(directory, "keep.txt")
+			require.NoError(t, os.WriteFile(keep, []byte("keep"), 0600))
+			require.Zero(t, RemoveAISpaceWorkDirs([]string{directory}))
+			require.FileExists(t, keep)
+		})
+	}
+}
+
+func TestRemoveAISpaceWorkDirsDoesNotFollowContainedSymlinks(t *testing.T) {
+	t.Setenv("YAKIT_HOME", t.TempDir())
+	directory := filepath.Join(consts.GetDefaultAISpaceDir(), "session")
+	require.NoError(t, os.MkdirAll(directory, 0700))
+	outside := t.TempDir()
+	keep := filepath.Join(outside, "keep.txt")
+	require.NoError(t, os.WriteFile(keep, []byte("keep"), 0600))
+	if err := os.Symlink(outside, filepath.Join(directory, "link")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	require.Equal(t, 1, RemoveAISpaceWorkDirs([]string{directory}))
+	require.NoDirExists(t, directory)
+	require.FileExists(t, keep)
+}
+
+func TestCleanupAISpaceWorkDirsProtectsOtherSessions(t *testing.T) {
+	for _, relation := range []string{"same", "child", "parent", "symlink", "unbound_runtime", "sibling"} {
+		t.Run(relation, func(t *testing.T) {
+			t.Setenv("YAKIT_HOME", t.TempDir())
+			db, err := utils.CreateTempTestDatabaseInMemory()
+			require.NoError(t, err)
+			t.Cleanup(func() { _ = db.Close() })
+			require.NoError(t, db.AutoMigrate(&schema.AIAgentRuntime{}).Error)
+			base := consts.GetDefaultAISpaceDir()
+			target := filepath.Join(base, "shared", "session")
+			other := target
+			switch relation {
+			case "child":
+				other = filepath.Join(target, "sub-forge")
+			case "parent":
+				other = filepath.Dir(target)
+			case "sibling":
+				other = target + "-other"
+			}
+			for _, path := range []string{target, other} {
+				require.NoError(t, os.MkdirAll(path, 0700))
+				require.NoError(t, os.WriteFile(filepath.Join(path, "keep.txt"), []byte("keep"), 0600))
+			}
+			if relation == "symlink" {
+				other = filepath.Join(t.TempDir(), "reference")
+				if err := os.Symlink(target, other); err != nil {
+					t.Skipf("symlinks unavailable: %v", err)
+				}
+			}
+			otherSession := "other"
+			if relation == "unbound_runtime" {
+				otherSession = ""
+			}
+			for session, dir := range map[string]string{"target": target, otherSession: other} {
+				require.NoError(t, db.Create(&schema.AIAgentRuntime{
+					Uuid: uuid.NewString(), PersistentSession: session, WorkDir: dir,
+				}).Error)
+			}
+			removed, err := CleanupAISpaceWorkDirsForSessions(db, []string{"target"})
+			require.NoError(t, err)
+			if relation == "sibling" {
+				require.Equal(t, 1, removed)
+				require.NoDirExists(t, target)
+			} else {
+				require.Zero(t, removed)
+				require.FileExists(t, filepath.Join(target, "keep.txt"))
+			}
+			require.FileExists(t, filepath.Join(other, "keep.txt"))
+		})
+	}
 }
 
 func TestCollectOrphanAISpaceWorkDirsMixedLayouts(t *testing.T) {

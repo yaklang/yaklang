@@ -20,8 +20,10 @@ import (
 )
 
 func TestServer_DeleteAISession_RemovesAISpaceWorkDir(t *testing.T) {
+	t.Setenv("YAKIT_HOME", t.TempDir())
 	db, err := utils.CreateTempTestDatabaseInMemory()
 	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
 	require.NoError(t, db.AutoMigrate(
 		&schema.AISession{},
 		&schema.AIAgentRuntime{},
