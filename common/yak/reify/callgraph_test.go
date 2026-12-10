@@ -119,3 +119,37 @@ func TestCallGraphIncludesTailJump(t *testing.T) {
 	require.Equal(t, uint64(0x1020), edges[0].Callee)
 	require.Equal(t, "g", edges[0].CalleeName)
 }
+
+func TestCallGraphIncludesIndirectTailJump(t *testing.T) {
+	code := make([]byte, 0x28)
+	// 0x1000: jmp qword ptr [rip+0x1a] -> 0x1020
+	copy(code, []byte{0xff, 0x25, 0x1a, 0x00, 0x00, 0x00})
+	reader, err := core.NewByteReader("indirect-tail", bytes.NewReader(code), int64(len(code)))
+	require.NoError(t, err)
+	artifact := &core.Artifact{
+		Origin: core.Origin{Name: "indirect-tail", Size: int64(len(code))},
+		Kind:   core.KindNative,
+		Format: core.FormatELF,
+		Target: core.Target{OS: core.OSLinux, Architecture: core.ArchAMD64, Bits: 64, ByteOrder: core.LittleEndian},
+		Image: &core.Image{
+			Sections: []core.Section{
+				{Name: ".text", FileOffset: 0, FileSize: 6, VirtualAddress: 0x1000, MemorySize: 6, Alloc: true},
+				{Name: ".got", FileOffset: 6, FileSize: 8, VirtualAddress: 0x1020, MemorySize: 8, Alloc: true, Writable: true},
+			},
+			Symbols:  []symbol.Symbol{{Name: "f", Address: 0x1000, Size: 6, Kind: symbol.SymbolFunction}},
+			IATSlots: map[uint64]string{0x1020: "__puts_chk"},
+		},
+		Hints:  &core.BoundaryHints{ExecSections: []core.Region{{Address: 0x1000, Offset: 0, Size: 6}}},
+		Reader: reader,
+		Parser: amd64.Parser{},
+	}
+	edges, err := reify.CallGraph(context.Background(), artifact, reify.CallGraphOptions{All: true})
+	require.NoError(t, err)
+	require.Len(t, edges, 1, "indirect tail edge: %+v", edges)
+	edge := edges[0]
+	require.Equal(t, "tail_call", edge.Kind)
+	require.True(t, edge.Indirect)
+	require.Equal(t, uint64(0x1020), edge.Slot)
+	require.Equal(t, "__puts_chk", edge.CalleeName)
+	require.Equal(t, uint64(0x1000), edge.Site)
+}

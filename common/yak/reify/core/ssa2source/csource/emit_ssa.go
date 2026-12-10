@@ -1780,7 +1780,16 @@ func (e *ssaEmitter) indirectCall(call *ssa.Call, callee ssa.Value, args []strin
 		slot = fmt.Sprintf("0x%x", address)
 	}
 	if slot == "" {
-		slot = indirectSlotFromExpression(e.expression(callee))
+		// The call target is often a cast or copy of the load result, while
+		// the slot lives on the load effect's address. Render that address
+		// before falling back to the value name.
+		candidate := e.unwrapCasts(callee)
+		if effect := e.loadResults[candidate.GetId()]; effect != nil && effect.Address != nil {
+			slot = indirectSlotFromExpression(e.expression(effect.Address))
+		}
+	}
+	if slot == "" {
+		slot = indirectSlotFromExpression(e.expression(e.unwrapCasts(callee)))
 	}
 	if slot != "" {
 		e.noteLine("indirect " + slot)
@@ -1793,7 +1802,7 @@ func (e *ssaEmitter) indirectCall(call *ssa.Call, callee ssa.Value, args []strin
 	return fmt.Sprintf("((%s (*)())(uintptr_t)(%s))(%s)", returnType, target, strings.Join(args, ", "))
 }
 
-var indirectSlotPattern = regexp.MustCompile(`\((\w+)\)\) \+ 0x([0-9a-fA-F]+)`)
+var indirectSlotPattern = regexp.MustCompile(`\((\w+)\)\)+(?: \+ 0x([0-9a-fA-F]+))?`)
 
 // unwrapCasts drops the type casts a load result carries before the memory
 // fact lookup. A vtable call is cast to a function pointer, so the load marker
@@ -1818,8 +1827,11 @@ func (e *ssaEmitter) unwrapCasts(value ssa.Value) ssa.Value {
 // only visible in the byte-offset arithmetic.
 func indirectSlotFromExpression(text string) string {
 	match := indirectSlotPattern.FindStringSubmatch(text)
-	if len(match) != 3 {
+	if len(match) != 3 || match[1] == "" {
 		return ""
+	}
+	if match[2] == "" {
+		return "[" + match[1] + "]"
 	}
 	return fmt.Sprintf("[%s+0x%s]", match[1], strings.ToLower(match[2]))
 }
@@ -1893,6 +1905,11 @@ func (e *ssaEmitter) importNameAt(address uint64) string {
 	}
 	if e.importNames == nil {
 		e.importNames = make(map[uint64]string)
+		for slot, name := range e.artifact.Image.IATSlots {
+			if slot != 0 && name != "" {
+				e.importNames[slot] = name
+			}
+		}
 		for _, symbol := range e.artifact.Image.Symbols {
 			if symbol.Imported && symbol.Address != 0 && symbol.Name != "" {
 				e.importNames[symbol.Address] = symbol.Name

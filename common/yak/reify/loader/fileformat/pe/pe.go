@@ -593,15 +593,28 @@ func parsePEImports(reader *core.ByteReader, file *pe.File, image *core.Image, d
 				if entry > math.MaxUint32-2 {
 					continue
 				}
-				if slot := curRVA + uint32(i); iatMin == 0 || slot < iatMin {
-					iatMin = slot
+				iatSlot := curRVA + uint32(i)
+				if firstThunk != 0 {
+					// OriginalFirstThunk names the ILT; the loader writes the
+					// resolved address into FirstThunk. That second slot is the
+					// one a call through the IAT reads.
+					iatSlot = firstThunk + (curRVA - origFirstThunk) + uint32(i)
 				}
-				if slot := curRVA + uint32(i) + step; iatMax == 0 || slot > iatMax {
-					iatMax = slot
+				if iatMin == 0 || iatSlot < iatMin {
+					iatMin = iatSlot
+				}
+				if iatMax == 0 || iatSlot+step > iatMax {
+					iatMax = iatSlot + step
 				}
 				fn, err := peReadCString(reader, file, uint32(entry)+2, strBuf[:])
 				if err != nil || fn == "" {
 					continue
+				}
+				if firstThunk != 0 {
+					if image.IATSlots == nil {
+						image.IATSlots = make(map[uint64]string)
+					}
+					image.IATSlots[image.Base+uint64(iatSlot)] = fn
 				}
 				image.Symbols = append(image.Symbols, sym.Symbol{
 					Name:     fn,
