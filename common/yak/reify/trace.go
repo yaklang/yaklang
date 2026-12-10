@@ -1,7 +1,9 @@
 package reify
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/yaklang/yaklang/common/yak/reify/core"
@@ -9,11 +11,16 @@ import (
 	"github.com/yaklang/yaklang/common/yak/reify/loader"
 )
 
+// ErrTraceUnmapped marks an address that is not inside a recovered machine
+// instruction. A caller can distinguish it from an input or backend failure.
+var ErrTraceUnmapped = errors.New("trace: address is not mapped to a machine instruction")
+
 // TraceFunction identifies the function a traced address belongs to.
 type TraceFunction struct {
 	Name    string `json:"name"`
 	Address uint64 `json:"address"`
 	Size    uint64 `json:"size,omitempty"`
+	Source  string `json:"source,omitempty"`
 }
 
 // TraceResult answers "what are the bytes behind this address or source line".
@@ -27,6 +34,8 @@ type TraceResult struct {
 	Bytes      []byte         `json:"bytes,omitempty"`
 	Section    *core.Section  `json:"section,omitempty"`
 	Function   *TraceFunction `json:"function,omitempty"`
+	// Text is the disassembly of the traced instruction.
+	Text string `json:"text,omitempty"`
 	// Line and SourceLine are set for a line trace.
 	Line       int    `json:"line,omitempty"`
 	SourceLine string `json:"source_line,omitempty"`
@@ -44,13 +53,18 @@ func TraceAddress(ctx context.Context, path string, address uint64) (*TraceResul
 		return nil, err
 	}
 	defer func() { _ = artifact.Close() }()
-	return traceAddressInArtifact(ctx, artifact, address)
+	return TraceAddressInArtifact(ctx, artifact, address)
 }
 
-func traceAddressInArtifact(ctx context.Context, artifact *core.Artifact, address uint64) (*TraceResult, error) {
+// TraceAddressInArtifact is TraceAddress on an already-open image. A caller
+// that needs the image identity keeps one artifact instead of opening twice.
+func TraceAddressInArtifact(ctx context.Context, artifact *core.Artifact, address uint64) (*TraceResult, error) {
+	if artifact == nil {
+		return nil, fmt.Errorf("trace: nil artifact")
+	}
 	section, ok := artifact.Image.SectionAt(address)
 	if !ok {
-		return nil, fmt.Errorf("trace: address 0x%x is not in a section", address)
+		return nil, fmt.Errorf("%w: address 0x%x is not in a section", ErrTraceUnmapped, address)
 	}
 	boundaries, _, err := asm2lowir.Discover(artifact, asm2lowir.WithAll())
 	if err != nil {
@@ -64,7 +78,7 @@ func traceAddressInArtifact(ctx context.Context, artifact *core.Artifact, addres
 		}
 	}
 	if index < 0 {
-		return nil, fmt.Errorf("trace: address 0x%x is not in a recovered function", address)
+		return nil, fmt.Errorf("%w: address 0x%x is not in a recovered function", ErrTraceUnmapped, address)
 	}
 	parsed, err := asm2lowir.ParseBatch(ctx, artifact, boundaries, index, index+1, core.FunctionID(index+1), asm2lowir.WithAll())
 	if err != nil {
@@ -88,8 +102,9 @@ func traceAddressInArtifact(ctx context.Context, artifact *core.Artifact, addres
 					Size:         location.Size,
 					FileOffset:   location.FileOffset,
 					Bytes:        location.Bytes,
+					Text:         disassembleInstructionText(ctx, artifact, location),
 					Section:      section,
-					Function:     &TraceFunction{Name: function.Name, Address: function.Address, Size: function.Size},
+					Function:     &TraceFunction{Name: function.Name, Address: function.Address, Size: function.Size, Source: string(function.Boundary)},
 					Instructions: []core.InstructionLocation{location},
 				}
 				if result.Function.Address == 0 {
@@ -103,7 +118,32 @@ func traceAddressInArtifact(ctx context.Context, artifact *core.Artifact, addres
 			}
 		}
 	}
-	return nil, fmt.Errorf("trace: no instruction contains 0x%x", address)
+	return nil, fmt.Errorf("%w: no instruction contains 0x%x", ErrTraceUnmapped, address)
+}
+
+// disassembleInstructionText renders the traced bytes through the same
+// disassembler the disasm command uses, so the text matches that view.
+func disassembleInstructionText(ctx context.Context, artifact *core.Artifact, location core.InstructionLocation) string {
+	if artifact == nil || artifact.Parser == nil || len(location.Bytes) == 0 {
+		return ""
+	}
+	disassembler, ok := artifact.Parser.(core.Disassembler)
+	if !ok {
+		return ""
+	}
+	reader, err := core.NewByteReader("instruction", bytes.NewReader(location.Bytes), int64(len(location.Bytes)))
+	if err != nil {
+		return ""
+	}
+	decoded, err := disassembler.Disassemble(ctx, core.ParseRequest{Target: artifact.Target, Address: location.Address, Reader: reader})
+	if err != nil || decoded == nil {
+		return ""
+	}
+	lines := core.SplitTextLines(decoded.Text)
+	if len(lines) == 0 {
+		return ""
+	}
+	return lines[0]
 }
 
 // TraceLine resolves the LowIR instructions a rendered source line came from.
