@@ -173,7 +173,7 @@ func (c *StreamableHTTPMCPClient) sendRequest(
 	resp, err := httpClient.Do(req)
 	if err != nil {
 		if cause := context.Cause(ctx); cause != nil {
-			return nil, cause
+			err = cause
 		}
 		return nil, fmt.Errorf("failed to send request: %w", err)
 	}
@@ -618,7 +618,7 @@ func (c *StreamableHTTPMCPClient) readResponseFromSSE(
 		return true, nil
 	})
 	if cause := context.Cause(ctx); cause != nil {
-		return nil, cause
+		return nil, fmt.Errorf("failed to read SSE response: %w", cause)
 	}
 	if err != nil {
 		return nil, err
