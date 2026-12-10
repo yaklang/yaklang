@@ -949,6 +949,7 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 		}
 		fmt.Fprintf(&e.out, "    %s = {0};\n", Declare(local.Local.Type, local.Name))
 	}
+	declarations := make([]string, 0, len(e.valueOrder()))
 	for _, id := range e.valueOrder() {
 		if e.declared[id] {
 			continue
@@ -969,8 +970,11 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 			}
 		}
 		typ := e.valueType(id)
-		fmt.Fprintf(&e.out, "    %s;\n", Declare(typ, e.valueName(id)))
+		declarations = append(declarations, Declare(typ, e.valueName(id)))
 		e.declared[id] = true
+	}
+	for _, declaration := range declarationLines(declarations) {
+		fmt.Fprintf(&e.out, "    %s\n", declaration)
 	}
 	e.out.WriteString("\n")
 	for _, blockID := range function.Blocks {
@@ -984,6 +988,36 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 		e.block(block)
 	}
 	e.out.WriteString("}\n\n")
+}
+
+// declarationLines groups temporaries that share a C type. One declaration per
+// line turns a large function into a wall of text; C accepts a comma-separated
+// declarator list, so each type occupies one line.
+func declarationLines(declarations []string) []string {
+	order := make([]string, 0, len(declarations))
+	groups := make(map[string][]string, len(declarations))
+	for _, declaration := range declarations {
+		prefix := declarationTypePrefix(declaration)
+		name := strings.TrimPrefix(declaration, prefix)
+		if _, ok := groups[prefix]; !ok {
+			order = append(order, prefix)
+		}
+		groups[prefix] = append(groups[prefix], name)
+	}
+	lines := make([]string, 0, len(order))
+	for _, prefix := range order {
+		lines = append(lines, prefix+strings.Join(groups[prefix], ", ")+";")
+	}
+	return lines
+}
+
+// declarationTypePrefix splits "void *v3" into "void *". The declarator list
+// repeats the type, so the prefix must end at the name.
+func declarationTypePrefix(declaration string) string {
+	if index := strings.LastIndex(declaration, " "); index >= 0 {
+		return declaration[:index+1]
+	}
+	return declaration
 }
 
 func (e *ssaEmitter) bindParams(params []*Local) {
