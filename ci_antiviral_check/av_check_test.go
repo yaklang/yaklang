@@ -408,6 +408,6 @@ func TestNoPlaintextMaliciousStrings(t *testing.T) {
 		for _, v := range violations {
 			t.Errorf("  - %s\n", v)
 		}
-		t.Errorf("\n请参考 common/utils/xorencoded/ 工具包将明文内容抽离为配置文件。\n已有示例：common/wsm/payloads/templates/embed.go")
+		t.Errorf("\n请参考 common/utils/gzip_embed/ 工具包将明文内容抽离为配置文件。\n已有示例：common/wsm/payloads/templates/embed.go")
 	}
 }
