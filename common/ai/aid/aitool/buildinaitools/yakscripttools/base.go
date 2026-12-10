@@ -28,7 +28,7 @@ import (
 	"github.com/yaklang/yaklang/common/yak/static_analyzer"
 )
 
-//go:generate gzip-embed -cache --source ./yakscriptforai --gz yakscriptforai.tar.gz --no-embed
+//go:generate gzip-embed -cache --source ./yakscriptforai --gz yakscriptforai.xor --no-embed
 
 // FileSystemWithHash 是一个带有 GetHash 方法的文件系统接口
 type FileSystemWithHash interface {

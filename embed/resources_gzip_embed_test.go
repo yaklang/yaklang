@@ -11,7 +11,7 @@ import (
 func BenchmarkCompressedAssetsFirstUse(b *testing.B) {
 	b.ReportAllocs()
 	for i := 0; i < b.N; i++ {
-		resources, err := gzip_embed.NewPreprocessingEmbed(&FSArchive, "resources.tar.gz")
+		resources, err := gzip_embed.NewPreprocessingEmbed(&FSArchive, "resources.xor")
 		if err != nil {
 			b.Fatal(err)
 		}

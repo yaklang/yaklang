@@ -8,11 +8,11 @@ import (
 	"github.com/yaklang/yaklang/common/utils/resources_monitor"
 )
 
-//go:embed buildin.tar.gz
+//go:embed buildin.xor
 var ruleFS embed.FS
 
 func InitEmbedFS() {
-	ruleFSWithHash = resources_monitor.NewGzipResourceMonitor(&ruleFS, "buildin.tar.gz", "buildin")
+	ruleFSWithHash = resources_monitor.NewGzipResourceMonitor(&ruleFS, "buildin.xor", "buildin")
 }
 
 func init() {

@@ -4,7 +4,7 @@
 // The payload labels (for example "Meterpreter" and "Reverse TCP") would
 // otherwise appear as plaintext in yak.exe and are routinely matched by
 // endpoint-security heuristics. Release builds pack embed/data into
-// embed/resources.tar.gz and XOR-encode the archive; local builds embed the
+// embed/resources.xor and XOR-encode the archive; local builds embed the
 // same gzip assets directly. Keeping the labels in those assets keeps them out
 // of the Go string table while preserving the existing MCP/gRPC APIs.
 package shellmeta

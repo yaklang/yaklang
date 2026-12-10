@@ -23,7 +23,7 @@ func archiveObfuscationAllowlist() []string {
 }
 
 // TestEmbeddedArchivesAreXORObfuscated pins the resource convention used by the
-// shipped gadget archives (common/gadget/*/static.xor): an embedded archive is
+// shipped resource archives (common/yso/resources/static.xor): an embedded archive is
 // the gzip/tar payload XOR-encoded as a whole, so its first bytes are not the
 // gzip magic 1f 8b 08. A plain archive means the build step forgot the XOR key,
 // which silently defeats the resource obfuscation and hides a format drift.
@@ -109,7 +109,7 @@ func TestEmbeddedArchivesAreXORObfuscated(t *testing.T) {
 	}
 
 	if len(violations) > 0 {
-		t.Fatalf("embedded archives must be XOR-obfuscated like common/gadget/*/static.xor; "+
+		t.Fatalf("embedded archives must be XOR-obfuscated like common/yso/resources/static.xor; "+
 			"regenerate them with gzip-embed so the gzip bytes are XOR-encoded (plain gzip found in %d archive(s)):\n  %s",
 			len(violations), strings.Join(violations, "\n  "))
 	}

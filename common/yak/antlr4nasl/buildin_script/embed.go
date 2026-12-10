@@ -6,14 +6,14 @@ import (
 	"github.com/yaklang/yaklang/common/utils/gzip_embed"
 )
 
-//go:embed static.tar.gz
+//go:embed static.xor
 var resourceFS embed.FS
 
 var FS *gzip_embed.PreprocessingEmbed
 
 func init() {
 	var err error
-	FS, err = gzip_embed.NewPreprocessingEmbed(&resourceFS, "static.tar.gz", true)
+	FS, err = gzip_embed.NewPreprocessingEmbed(&resourceFS, "static.xor", true)
 	if err != nil {
 		log.Errorf("init embed failed: %v", err)
 		FS = gzip_embed.NewEmptyPreprocessingEmbed()

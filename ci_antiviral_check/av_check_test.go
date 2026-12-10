@@ -315,7 +315,7 @@ var globalMaliciousPatterns = []maliciousPattern{
 	// --- 反弹 shell payload 名称 / MCP 工具元数据 ---
 	// 这些字符串必须放在 embed/data/mcp_shell_meta.json.gz 或
 	// embed/data/reverseShellTemplates.json.gz 中；release 构建会对
-	// embed/resources.tar.gz 做 gzip + XOR 编码。
+	// embed/resources.xor 做 gzip + XOR 编码。
 	{
 		regexp.MustCompile(`"[^"]*Meterpreter[^"]*"`),
 		"明文反弹 shell payload 名称: Meterpreter",

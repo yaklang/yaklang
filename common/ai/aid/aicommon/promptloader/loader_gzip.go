@@ -9,7 +9,7 @@ import (
 	"github.com/yaklang/yaklang/common/utils/gzip_embed"
 )
 
-//go:embed prompts.tar.gz
+//go:embed prompts.xor
 var archiveFS embed.FS
 
 var (
@@ -20,7 +20,7 @@ var (
 
 func readPrompt(name string) ([]byte, error) {
 	archiveOnce.Do(func() {
-		archive, archiveErr = gzip_embed.NewPreprocessingEmbed(&archiveFS, "prompts.tar.gz", true)
+		archive, archiveErr = gzip_embed.NewPreprocessingEmbed(&archiveFS, "prompts.xor", true)
 	})
 	if archiveErr != nil {
 		return nil, archiveErr
