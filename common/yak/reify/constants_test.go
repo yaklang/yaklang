@@ -39,9 +39,12 @@ func TestSearchConstantsSubstringCaseAndSections(t *testing.T) {
 	})
 	require.Nil(t, result.Error)
 	require.Equal(t, 1, result.Total)
-	require.Equal(t, uint64(0x1006), result.Matches[0].Address)
-	require.Equal(t, "extract", result.Matches[0].Preview)
-	require.Equal(t, uint64(7), result.Matches[0].Size)
+	// The hit is inside "hello extract"; report the containing string start
+	// so xref on the address finds the users, plus the exact match offset.
+	require.Equal(t, uint64(0x1000), result.Matches[0].Address)
+	require.Equal(t, uint64(6), result.Matches[0].MatchOffset)
+	require.Equal(t, "hello ex...", result.Matches[0].Preview)
+	require.Equal(t, uint64(13), result.Matches[0].Size)
 
 	missing := SearchConstantsFromArtifact(artifact, ConstantSearchRequest{
 		Kind:     ExtractKindStringC,

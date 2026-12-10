@@ -10,6 +10,7 @@ import (
 	"sort"
 
 	"github.com/yaklang/yaklang/common/yak/reify/core"
+	"github.com/yaklang/yaklang/common/yak/reify/core/asm2lowir"
 	"github.com/yaklang/yaklang/common/yak/reify/core/symbol"
 	"github.com/yaklang/yaklang/common/yak/reify/loader"
 )
@@ -107,6 +108,13 @@ func extractMetadata(ctx context.Context, path string) (*metadata, error) {
 	}
 
 	meta.functions = buildFunctions(image, entry)
+	// Symbols are not the only boundary source. A stripped ELF keeps its
+	// .eh_frame FDEs, and a PE keeps .pdata; Discover reads both. Merge them
+	// so `project analyze --func 0x...` can reach a function that has no
+	// dynamic symbol.
+	if boundaries, _, discoverErr := asm2lowir.Discover(artifact, asm2lowir.WithAll()); discoverErr == nil {
+		meta.functions = mergeBoundaryFunctions(meta.functions, boundaries, image)
+	}
 	meta.binary.FunctionCount = int64(len(meta.functions))
 
 	for _, relocation := range image.Relocations {
@@ -220,6 +228,42 @@ func buildFunctions(image *core.Image, entry uint64) []Function {
 			}
 		}
 	}
+	return functions
+}
+
+// mergeBoundaryFunctions adds metadata-discovered boundaries that the symbol
+// table did not provide. Symbol rows keep their names and win on an address
+// collision; a boundary row carries the decoder source in Boundary.
+func mergeBoundaryFunctions(functions []Function, boundaries []core.FunctionBoundary, image *core.Image) []Function {
+	seen := make(map[uint64]struct{}, len(functions))
+	for _, function := range functions {
+		seen[function.Address] = struct{}{}
+	}
+	for _, boundary := range boundaries {
+		if boundary.Address == 0 {
+			continue
+		}
+		if _, exists := seen[boundary.Address]; exists {
+			continue
+		}
+		size := clampToSection(image, boundary.Address, boundary.Size)
+		if size < MinFunctionBytes {
+			continue
+		}
+		name := boundary.Name
+		if name == "" {
+			name = fmt.Sprintf("sub_0x%x", boundary.Address)
+		}
+		functions = append(functions, Function{
+			Name:       name,
+			Address:    boundary.Address,
+			Size:       size,
+			Boundary:   string(boundary.Source),
+			SelectedBy: "boundary",
+		})
+		seen[boundary.Address] = struct{}{}
+	}
+	sortFunctions(functions)
 	return functions
 }
 

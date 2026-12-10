@@ -81,3 +81,41 @@ func TestCallGraphReverseAndDepth(t *testing.T) {
 }
 
 func amd64Parser() core.Parser { return amd64.Parser{} }
+
+func TestCallGraphIncludesTailJump(t *testing.T) {
+	code := make([]byte, 0x21)
+	// 0x1000: jmp 0x1020 (rel32 = 0x1b); 0x1020: ret
+	code[0] = 0xe9
+	code[1] = 0x1b
+	for index := 5; index < 0x20; index++ {
+		code[index] = 0x90
+	}
+	code[0x20] = 0xc3
+	reader, err := core.NewByteReader("tail-jump", bytes.NewReader(code), int64(len(code)))
+	require.NoError(t, err)
+	artifact := &core.Artifact{
+		Origin: core.Origin{Name: "tail-jump", Size: int64(len(code))},
+		Kind:   core.KindNative,
+		Format: core.FormatELF,
+		Target: core.Target{OS: core.OSLinux, Architecture: core.ArchAMD64, Bits: 64, ByteOrder: core.LittleEndian},
+		Image: &core.Image{
+			Sections: []core.Section{{
+				Name: ".text", FileOffset: 0, FileSize: uint64(len(code)),
+				VirtualAddress: 0x1000, MemorySize: uint64(len(code)), Alloc: true,
+			}},
+			Symbols: []symbol.Symbol{
+				{Name: "f", Address: 0x1000, Size: 5, Kind: symbol.SymbolFunction},
+				{Name: "g", Address: 0x1020, Size: 1, Kind: symbol.SymbolFunction},
+			},
+		},
+		Hints:  &core.BoundaryHints{ExecSections: []core.Region{{Address: 0x1000, Offset: 0, Size: uint64(len(code))}}},
+		Reader: reader,
+		Parser: amd64.Parser{},
+	}
+	edges, err := reify.CallGraph(context.Background(), artifact, reify.CallGraphOptions{All: true})
+	require.NoError(t, err)
+	require.Len(t, edges, 1, "tail jump edge: %+v", edges)
+	require.Equal(t, "tail_call", edges[0].Kind)
+	require.Equal(t, uint64(0x1020), edges[0].Callee)
+	require.Equal(t, "g", edges[0].CalleeName)
+}

@@ -107,7 +107,7 @@ func TestNoDebugInfoKeepsBehavior(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = result.Close() }()
-	for _, want := range []string{"struct recovered_", "->field_", "field_16"} {
+	for _, want := range []string{"struct recovered_", "->field_", "field_0x10_"} {
 		if !strings.Contains(result.Source, want) {
 			t.Errorf("fallback output does not use the recovered layout: missing %q", want)
 		}

@@ -332,3 +332,20 @@ func TestWritesPointerStaysInFunctionScope(t *testing.T) {
 		t.Fatal("store_int writes only an integer but inherited a pointer store")
 	}
 }
+
+func TestTailJumpBecomesCall(t *testing.T) {
+	ir := &core.LowIR{Functions: []core.Function{
+		{Name: "f", Address: 0x1000, Blocks: []core.Block{{ID: 1, Instructions: []core.Instruction{
+			{Kind: core.OpJump, Address: 0x1000, Operands: []core.Operand{{Kind: core.OperandConstant, Literal: []byte{0x20, 0x10, 0, 0, 0, 0, 0, 0}}}},
+		}}}},
+		{Name: "g", Address: 0x1020, Blocks: []core.Block{{ID: 2, Instructions: []core.Instruction{{Kind: core.OpReturn, Address: 0x1020}}}}},
+	}}
+	result, err := Convert(context.Background(), ir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := Text(result.Program)
+	if !strings.Contains(text, "sub_0x1020") || !strings.Contains(text, "call") {
+		t.Fatalf("tail jump did not become a call:\n%s", text)
+	}
+}

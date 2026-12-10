@@ -85,9 +85,12 @@ type ConstantMatch struct {
 	Section    string `json:"section"`
 	Kind       string `json:"kind"`
 	Size       uint64 `json:"size"`
-	Preview    string `json:"preview,omitempty"`
-	RawHex     string `json:"raw_hex,omitempty"`
-	RawBytes   uint64 `json:"raw_bytes,omitempty"`
+	// MatchOffset is the substring offset inside the containing C string.
+	// Address points at the string start, so xref on it finds the reference.
+	MatchOffset uint64 `json:"match_offset,omitempty"`
+	Preview     string `json:"preview,omitempty"`
+	RawHex      string `json:"raw_hex,omitempty"`
+	RawBytes    uint64 `json:"raw_bytes,omitempty"`
 	// RawTruncated reports that raw_hex stopped at MaxRawBytes.
 	RawTruncated   bool   `json:"raw_truncated,omitempty"`
 	SameValueGroup string `json:"same_value_group,omitempty"`
@@ -360,6 +363,8 @@ func constantMatchAt(artifact *core.Artifact, section *core.Section, data []byte
 	size := uint64(len(needle))
 	preview := ""
 	rawEnd := at + len(needle)
+	start := at
+	matchOffset := uint64(0)
 
 	if isStringKind(request.Kind) {
 		if request.Kind == ExtractKindStringC {
@@ -375,10 +380,18 @@ func constantMatchAt(artifact *core.Artifact, section *core.Section, data []byte
 				if end != at+len(needle) {
 					return ConstantMatch{}, false
 				}
+			} else {
+				// A substring hit may start inside a C string. Report the
+				// containing string start so xref finds its users, and keep
+				// the offset for callers that need the exact byte.
+				for start > 0 && data[start-1] != 0 {
+					start--
+				}
+				matchOffset = uint64(at - start)
 			}
-			size = uint64(end - at)
+			size = uint64(end - start)
 			rawEnd = end
-			preview = string(data[at:end])
+			preview = string(data[start:end])
 		} else {
 			text, ok := decodeConstantString(data[at:rawEnd], request.Encoding)
 			if !ok {
@@ -398,27 +411,28 @@ func constantMatchAt(artifact *core.Artifact, section *core.Section, data []byte
 		limitPreview = DefaultConstantPreview
 	}
 	if size != uint64(len(needle)) && isStringKind(request.Kind) {
-		rawEnd = at + int(size)
+		rawEnd = start + int(size)
 	}
 	if preview == "" {
 		order := request.Endian
 		if order == "" || order == core.ByteOrderUnknown {
 			order = artifact.Target.ByteOrder
 		}
-		preview = constantPreview(request.Kind, data[at:rawEnd], order)
+		preview = constantPreview(request.Kind, data[start:rawEnd], order)
 	}
 	preview = truncateConstantPreview(preview, limitPreview)
 	rawLimit := request.MaxRawBytes
 	if rawLimit == 0 {
 		rawLimit = DefaultConstantRawBytes
 	}
-	raw, truncated := truncateConstantBytes(data[at:rawEnd], rawLimit)
+	raw, truncated := truncateConstantBytes(data[start:rawEnd], rawLimit)
 	return ConstantMatch{
-		Address:      section.VirtualAddress + uint64(at),
-		FileOffset:   section.FileOffset + uint64(at),
+		Address:      section.VirtualAddress + uint64(start),
+		FileOffset:   section.FileOffset + uint64(start),
 		Section:      section.Name,
 		Kind:         request.Kind.String(),
 		Size:         size,
+		MatchOffset:  matchOffset,
 		Preview:      preview,
 		RawHex:       hex.EncodeToString(raw),
 		RawBytes:     uint64(len(raw)),
