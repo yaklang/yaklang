@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/yaklang/yaklang/common/yak/reify/core"
+	"github.com/yaklang/yaklang/common/yak/reify/core/symbol"
 	"github.com/yaklang/yaklang/common/yak/ssa"
 )
 
@@ -208,5 +209,38 @@ func TestAnnotateIntegerSemantics(t *testing.T) {
 	}
 	if len(annotatedMap) != 4 || !strings.Contains(annotatedMap[1].Text, "4CC") || !strings.Contains(annotatedMap[3].Text, "table") {
 		t.Fatalf("source map text was not updated: %#v", annotatedMap)
+	}
+}
+
+func TestImportSlotValueNamesDeclaredFunction(t *testing.T) {
+	image := func(kind string) *core.Artifact {
+		return &core.Artifact{Image: &core.Image{Symbols: []symbol.Symbol{{
+			Name:     "_imp_stdout",
+			Address:  0x4ac898,
+			Kind:     symbol.SymbolKind(kind),
+			Imported: true,
+		}}}}
+	}
+
+	function := image("function")
+	emitter := &ssaEmitter{artifact: function, declaredExterns: map[string]bool{"_imp_stdout": true}}
+	got, ok := emitter.importSlotValue(0x4ac898)
+	if !ok || got != "(uint64_t)(uintptr_t)_imp_stdout" {
+		t.Fatalf("function slot: ok=%v text=%q", ok, got)
+	}
+	emitter.declaredExterns = nil
+	if _, ok := emitter.importSlotValue(0x4ac898); ok {
+		t.Fatalf("an undeclared import must keep the literal")
+	}
+
+	object := image("object")
+	emitter = &ssaEmitter{artifact: object, declaredExterns: map[string]bool{"_imp_stdout": true}}
+	if _, ok := emitter.importSlotValue(0x4ac898); ok {
+		t.Fatalf("an object slot must keep the literal")
+	}
+
+	emitter = &ssaEmitter{artifact: function}
+	if _, ok := emitter.importSlotValue(0x0); ok {
+		t.Fatalf("address zero is not a slot")
 	}
 }
