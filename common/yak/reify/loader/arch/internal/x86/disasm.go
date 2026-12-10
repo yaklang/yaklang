@@ -35,8 +35,10 @@ func disassemble(ctx context.Context, profile Profile, request core.ParseRequest
 	// Report lift diagnostics in both modes so a region cannot look clean only
 	// because the caller asked for text.
 	_ = liftFunctions(profile, request.Target, functions, blockIDs, diagnostics)
+	text := renderAssembly(profile, decoded, request.Syntax)
 	return &core.Disassembly{
-		Text:         renderAssembly(profile, decoded, request.Syntax),
+		Text:         text,
+		Lines:        disassemblyLines(text, decoded),
 		Instructions: len(decoded),
 		Diagnostics:  diagnostics.finish(),
 	}, nil
@@ -118,4 +120,21 @@ func formatInstructionBytes(raw []byte) string {
 		pos += 2
 	}
 	return string(buf)
+}
+
+// disassemblyLines pairs each rendered line with the decoded instruction.
+func disassemblyLines(text string, decoded []instruction) []core.DisassemblyLine {
+	lines := core.SplitTextLines(text)
+	out := make([]core.DisassemblyLine, 0, len(decoded))
+	for index, ins := range decoded {
+		line := core.DisassemblyLine{Address: ins.address, Size: uint32(ins.size)}
+		if index < len(lines) {
+			line.Text = lines[index]
+		}
+		if len(ins.raw) > 0 {
+			line.Bytes = append([]byte(nil), ins.raw...)
+		}
+		out = append(out, line)
+	}
+	return out
 }

@@ -65,18 +65,35 @@ type Block struct {
 type FunctionID uint64
 type BlockID uint64
 type ValueID uint64
+// InstructionID identifies one decoded LowIR instruction inside its function.
+// It is assigned from the function entry in block order and never changes when
+// later passes remove or reorder instructions.
+type InstructionID uint64
 
 // Instruction is a normalized operation. Targets describes control targets, or
 // Phi predecessors in operand order. Effects and instruction order must be
 // preserved unless a transformation proves a change valid.
 type Instruction struct {
-	Kind     Opcode    `json:"kind"`
-	Operands []Operand `json:"operands,omitempty"`
-	Results  []Value   `json:"results,omitempty"`
-	Targets  []BlockID `json:"targets,omitempty"`
-	Effects  Effect    `json:"effects,omitempty"`
-	Variadic bool      `json:"variadic,omitempty"`
-	Address  uint64    `json:"address"`
+	// ID is stable for one function: a fixed decode produces the same IDs in the
+	// same order. It is zero for synthetic instructions a pass creates.
+	ID       InstructionID `json:"id,omitempty"`
+	Kind     Opcode        `json:"kind"`
+	Operands []Operand     `json:"operands,omitempty"`
+	Results  []Value       `json:"results,omitempty"`
+	Targets  []BlockID     `json:"targets,omitempty"`
+	Effects  Effect        `json:"effects,omitempty"`
+	Variadic bool          `json:"variadic,omitempty"`
+	Address  uint64        `json:"address"`
+	// Size is the encoded width of the machine instruction at Address. One
+	// machine instruction can lift to several LowIR instructions; each carries
+	// the same size and bytes. Size is zero for synthetic instructions.
+	Size uint32 `json:"size,omitempty"`
+	// FileOffset is the offset of Address in the input image. It is filled for
+	// file-backed instructions only.
+	FileOffset uint64 `json:"file_offset,omitempty"`
+	// Bytes is a copy of the encoded machine instruction. It is empty when the
+	// instruction was synthesized by a pass.
+	Bytes []byte `json:"bytes,omitempty"`
 }
 
 type Opcode string

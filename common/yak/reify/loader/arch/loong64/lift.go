@@ -12,10 +12,13 @@ import (
 // lifter converts one function body into LowIR. Registers keep their numeric
 // names (r0..r31, f0..f31) so the text does not depend on the ABI spelling.
 type lifter struct {
-	blockIDs     map[uint64]core.BlockID
-	diagnostics  *diagnostics
-	nextValue    core.ValueID
-	values       map[core.ValueID]core.ValueType
+	blockIDs       map[uint64]core.BlockID
+	diagnostics    *diagnostics
+	nextValue      core.ValueID
+	values         map[core.ValueID]core.ValueType
+	currentAddress uint64
+	currentSize    uint32
+
 	instructions []core.Instruction
 }
 
@@ -63,6 +66,7 @@ func liftFunction(body function, id core.FunctionID, blockIDs map[uint64]core.Bl
 }
 
 func (l *lifter) lift(ins instruction) {
+	l.currentAddress, l.currentSize = ins.address, uint32(ins.size)
 	if ins.undefined {
 		l.emit(core.OpTrap, []core.Operand{symbolOperand("loong64.data")}, nil, nil, core.EffectMayTrap|core.EffectUnknown, ins.address)
 		return
@@ -118,6 +122,10 @@ func (l *lifter) lift(ins instruction) {
 // --- emission helpers -------------------------------------------------------
 
 func (l *lifter) emit(kind core.Opcode, operands []core.Operand, results []core.Value, targets []core.BlockID, effects core.Effect, address uint64) {
+	size := uint32(0)
+	if address == l.currentAddress {
+		size = l.currentSize
+	}
 	l.instructions = append(l.instructions, core.Instruction{
 		Kind:     kind,
 		Operands: operands,
@@ -125,6 +133,7 @@ func (l *lifter) emit(kind core.Opcode, operands []core.Operand, results []core.
 		Targets:  targets,
 		Effects:  effects,
 		Address:  address,
+		Size:     size,
 	})
 }
 

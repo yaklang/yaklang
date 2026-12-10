@@ -234,6 +234,9 @@ func parseRange(ctx context.Context, artifact *core.Artifact, config Config, bou
 				function.Name = boundary.Name
 			}
 		}
+		for functionIndex := range parsed.IR.Functions {
+			annotateInstructionSource(&parsed.IR.Functions[functionIndex], reader, region)
+		}
 		if result.IR.Frame.StackPointer == "" {
 			// Without the facts a pass cannot name the stack and frame registers,
 			// cannot find the stack guard, and cannot bind the argument and return
@@ -309,6 +312,52 @@ func languageFacts(artifact *core.Artifact, boundary core.FunctionBoundary, ir *
 		}
 	}
 	return &facts
+}
+
+// annotateInstructionSource assigns stable IDs and the machine bytes of every
+// file-backed instruction. Bytes are copied into one flat buffer per function,
+// so a function with thousands of instructions allocates once, not once per
+// instruction. A parser that does not report a size leaves the instruction
+// without bytes instead of guessing a width.
+func annotateInstructionSource(function *core.Function, reader *core.ByteReader, region core.Region) {
+	if function == nil {
+		return
+	}
+	next := core.InstructionID(0)
+	var data []byte
+	var flat []byte
+	failed := false
+	for blockIndex := range function.Blocks {
+		instructions := function.Blocks[blockIndex].Instructions
+		for instructionIndex := range instructions {
+			instruction := &instructions[instructionIndex]
+			next++
+			instruction.ID = next
+			if instruction.Size == 0 || reader == nil || failed || region.Size == 0 {
+				continue
+			}
+			if instruction.Address < region.Address {
+				continue
+			}
+			delta := instruction.Address - region.Address
+			width := uint64(instruction.Size)
+			if delta+width > region.Size {
+				continue
+			}
+			if data == nil {
+				buffer := make([]byte, region.Size)
+				if _, err := reader.ReadAt(buffer, 0); err != nil {
+					failed = true
+					continue
+				}
+				data = buffer
+			}
+			instruction.FileOffset = region.Offset + delta
+			start := len(flat)
+			flat = append(flat, data[delta:delta+width]...)
+			instruction.Bytes = flat[start:len(flat):len(flat)]
+		}
+	}
 }
 
 func discover(artifact *core.Artifact, config Config) ([]core.FunctionBoundary, core.BoundaryStats, error) {
@@ -880,6 +929,7 @@ func DisassembleBatch(ctx context.Context, artifact *core.Artifact, boundaries [
 
 func disassembleRange(ctx context.Context, artifact *core.Artifact, disassembler core.Disassembler, config Config, boundaries []core.FunctionBoundary, start, end int) (*core.Disassembly, error) {
 	var text strings.Builder
+	var lines []core.DisassemblyLine
 	total := 0
 	diagnostics := make([]core.Diagnostic, 0)
 	incomplete := make([]core.IncompleteFunction, 0)
@@ -920,11 +970,31 @@ func disassembleRange(ctx context.Context, artifact *core.Artifact, disassembler
 		if result == nil {
 			continue
 		}
+		lines = append(lines, annotateDisassemblyLines(result.Lines, boundary, region)...)
 		text.WriteString(result.Text)
 		total += result.Instructions
 		diagnostics = append(diagnostics, annotateBranchOwners(result.Diagnostics, boundaries)...)
 	}
-	return &core.Disassembly{Text: text.String(), Instructions: total, Diagnostics: diagnostics, Incomplete: incomplete}, nil
+	return &core.Disassembly{Text: text.String(), Instructions: total, Lines: lines, Diagnostics: diagnostics, Incomplete: incomplete}, nil
+}
+
+// annotateDisassemblyLines resolves the file offset of each rendered line. The
+// parser owns the bytes and the width; only the caller that opened the image
+// knows where the region starts in the file.
+func annotateDisassemblyLines(lines []core.DisassemblyLine, boundary core.FunctionBoundary, region core.Region) []core.DisassemblyLine {
+	for index := range lines {
+		line := &lines[index]
+		line.Function = boundary.Name
+		if line.Address < region.Address {
+			continue
+		}
+		delta := line.Address - region.Address
+		if delta+uint64(line.Size) > region.Size {
+			continue
+		}
+		line.FileOffset = region.Offset + delta
+	}
+	return lines
 }
 
 func boundaryExtensionDiagnostic(boundary core.FunctionBoundary) core.Diagnostic {

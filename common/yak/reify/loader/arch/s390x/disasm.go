@@ -25,8 +25,10 @@ func disassemble(ctx context.Context, request core.ParseRequest) (*core.Disassem
 	end := request.Address + uint64(request.Reader.Size())
 	functions, blockIDs := buildFunctions(decoded, request.Address, end, diagnostics)
 	_ = liftFunctions(request.Target, functions, blockIDs, diagnostics)
+	text := renderAssembly(decoded)
 	return &core.Disassembly{
-		Text:         renderAssembly(decoded),
+		Text:         text,
+		Lines:        disassemblyLines(text, decoded),
 		Instructions: len(decoded),
 		Diagnostics:  diagnostics.finish(),
 	}, nil
@@ -84,4 +86,19 @@ func hasIndexOperand(inst s390xasm.Inst) bool {
 		}
 	}
 	return false
+}
+
+// disassemblyLines pairs each rendered line with the decoded instruction.
+func disassemblyLines(text string, decoded []instruction) []core.DisassemblyLine {
+	lines := core.SplitTextLines(text)
+	out := make([]core.DisassemblyLine, 0, len(decoded))
+	for index, ins := range decoded {
+		line := core.DisassemblyLine{Address: ins.address, Size: uint32(ins.size)}
+		if index < len(lines) {
+			line.Text = lines[index]
+		}
+		line.Bytes = append([]byte(nil), ins.encoded[:ins.size]...)
+		out = append(out, line)
+	}
+	return out
 }
