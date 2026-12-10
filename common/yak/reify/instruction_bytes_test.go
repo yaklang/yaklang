@@ -77,3 +77,42 @@ func TestDisassemblyLinesMapTextToInstructions(t *testing.T) {
 	}
 	require.Greater(t, len(result.Lines), 10)
 }
+
+// A rendered source line must resolve to the machine bytes of the LowIR
+// instructions that produced it, and those bytes must sit inside the rendered
+// function.
+func TestSourceMapLinesPointAtFunctionBytes(t *testing.T) {
+	bin := buildMultiFunctionTestBinary(t)
+	image, err := os.ReadFile(bin)
+	require.NoError(t, err)
+	result, err := reify.Lift(context.Background(), bin, reify.WithMode(reify.ModeSource), reify.WithFunction("combine"))
+	require.NoError(t, err)
+	defer result.Close()
+	require.NotNil(t, result.IR)
+	require.Len(t, result.IR.Functions, 1)
+	function := result.IR.Functions[0]
+	require.NotZero(t, function.Size)
+
+	textLines := core.SplitTextLines(result.Source)
+	require.NotEmpty(t, result.SourceMap)
+	require.Len(t, result.SourceMap, len(textLines))
+
+	mapped := 0
+	for _, line := range result.SourceMap {
+		require.Equal(t, line.Line-1 < len(textLines), true)
+		require.Equal(t, textLines[line.Line-1], line.Text)
+		for _, instruction := range line.Instructions {
+			require.NotZero(t, instruction.ID)
+			require.NotZero(t, instruction.Size)
+			require.Len(t, instruction.Bytes, int(instruction.Size))
+			require.GreaterOrEqual(t, instruction.Address, function.Address)
+			require.LessOrEqual(t, instruction.Address+uint64(instruction.Size), function.Address+function.Size,
+				"line %d points at 0x%x outside %s", line.Line, instruction.Address, function.Name)
+			end := instruction.FileOffset + uint64(instruction.Size)
+			require.LessOrEqual(t, end, uint64(len(image)))
+			require.Equal(t, instruction.Bytes, image[instruction.FileOffset:end])
+			mapped++
+		}
+	}
+	require.Greater(t, mapped, 10)
+}

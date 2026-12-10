@@ -464,10 +464,13 @@ type converter struct {
 	// mergePhis holds the join phis of a block keyed by the register key, and
 	// blockOut holds the value a block leaves in each register. mergePhiOrder
 	// keeps the creation order of those phis.
-	mergePhis       map[core.BlockID]map[string]*ssa.Phi
-	mergePhiOrder   map[core.BlockID][]string
-	blockOut        map[core.BlockID]map[string]ssa.Value
-	lowirBySSA      map[int64]core.BlockID
+	mergePhis     map[core.BlockID]map[string]*ssa.Phi
+	mergePhiOrder map[core.BlockID][]string
+	blockOut      map[core.BlockID]map[string]ssa.Value
+	lowirBySSA    map[int64]core.BlockID
+	// sourceByAddress resolves an instruction a pass rewrote or duplicated.
+	// The rewrite keeps the address but may drop the ID, size or bytes.
+	sourceByAddress map[uint64]core.InstructionLocation
 	convertedBlocks map[core.BlockID]bool
 	domOutCache     map[domRegKey]ssa.Value
 	idom            map[core.BlockID]core.BlockID
@@ -581,6 +584,19 @@ func (c *converter) convertFunction(function core.Function) error {
 		for _, instruction := range block.Instructions {
 			for _, result := range instruction.Results {
 				c.defs[result.ID] = instruction
+			}
+		}
+	}
+	if c.machine != nil {
+		c.sourceByAddress = make(map[uint64]core.InstructionLocation, len(function.Blocks)*4)
+		for _, block := range function.Blocks {
+			for _, instruction := range block.Instructions {
+				if instruction.ID == 0 || instruction.Size == 0 || len(instruction.Bytes) == 0 {
+					continue
+				}
+				if _, ok := c.sourceByAddress[instruction.Address]; !ok {
+					c.sourceByAddress[instruction.Address] = core.LocationOf(instruction)
+				}
 			}
 		}
 	}
@@ -847,7 +863,19 @@ func (c *converter) convertBlock(block core.Block) error {
 		if err := c.ctx.Err(); err != nil {
 			return err
 		}
+		before := len(ssaBlock.Insts)
 		c.convertInstruction(instruction)
+		if c.machine != nil {
+			location := core.LocationOf(instruction)
+			if location.ID == 0 || location.Size == 0 || len(location.Bytes) == 0 {
+				location = c.sourceByAddress[instruction.Address]
+			}
+			if location.ID != 0 && location.Size > 0 {
+				for _, id := range ssaBlock.Insts[before:] {
+					c.machine.InstructionSource[id] = location
+				}
+			}
+		}
 		if c.machine != nil {
 			// A memory effect is placed after the last SSA value the
 			// instruction produced, so the renderer keeps the machine order.

@@ -28,6 +28,8 @@ type RenderResult struct {
 	Data        []csource.DataBlobOutput
 	Diagnostics []core.Diagnostic
 	Partial     bool
+	// SourceMap maps every rendered line to its LowIR instruction origins.
+	SourceMap []core.SourceMapLine
 }
 
 // RenderDetailed is RenderWithOptions with the diagnostics and the partial
@@ -40,6 +42,7 @@ func RenderDetailed(ctx context.Context, program *ssa.Program, artifact *core.Ar
 	return &RenderResult{
 		Text: rendered.Text, Data: rendered.Data,
 		Diagnostics: rendered.Diagnostics, Partial: rendered.Partial,
+		SourceMap: rendered.SourceMap,
 	}, nil
 }
 
