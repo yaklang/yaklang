@@ -285,3 +285,50 @@ block b8 @ 0x2030
 		}
 	}
 }
+
+// TestWritesPointerStaysInFunctionScope pins the fact that a pointer store in
+// one function must not mark another function as writing pointers. The relink
+// decision uses this predicate per candidate callee.
+func TestWritesPointerStaysInFunctionScope(t *testing.T) {
+	ir, err := lowirtext.Parse(strings.Join([]string{
+		"target: linux/amd64 (64-bit, little-endian)",
+		"frame: sp=rsp fp=rbp flags=rflags saved=rbp,rbx,r12,r13,r14,r15 growth=-1",
+		"registers: naming=x86 width=64 flags=rflags flags_width=64 args=rdi,rsi,rdx,rcx,r8,r9 return=rax",
+		"function store_ptr @ 0x4000",
+		"block b1 @ 0x4000",
+		"  0x4000  v1:ptr64 = constant 0x10",
+		"  0x4001  store v1, v1 [write_memory]",
+		"  0x4002  return",
+		"function store_int @ 0x5000",
+		"block b1 @ 0x5000",
+		"  0x5000  v1:ptr64 = constant 0x20",
+		"  0x5001  v2:i64 = constant 0x2",
+		"  0x5002  store v1, v2 [write_memory]",
+		"  0x5003  return",
+	}, "\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := Convert(context.Background(), ir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	functions := make(map[string]*ssa.Function)
+	result.Program.Funcs.ForEach(func(name string, fn *ssa.Function) bool {
+		if fn != nil && !fn.IsExtern() {
+			functions[name] = fn
+		}
+		return true
+	})
+	pointerStore := functions["store_ptr"]
+	intStore := functions["store_int"]
+	if pointerStore == nil || intStore == nil {
+		t.Fatalf("converted functions missing: %v", functions)
+	}
+	if !writesPointer(result.Program, pointerStore) {
+		t.Fatal("store_ptr writes a pointer value but was not detected")
+	}
+	if writesPointer(result.Program, intStore) {
+		t.Fatal("store_int writes only an integer but inherited a pointer store")
+	}
+}
