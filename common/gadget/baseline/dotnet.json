@@ -1,0 +1,261 @@
+{
+  "language": "dotnet",
+  "source_commit": "149b9aefa7128da5e71f339aa1e5a34d64d7060d",
+  "go_version": "1.22.12",
+  "generated_at": "2026-12-10T09:55:26Z",
+  "cases": [
+    {
+      "name": "TypeConfuseDelegate/BinaryFormatter",
+      "args": {
+        "formatter": "BinaryFormatter",
+        "program": "cmd",
+        "program_arg": "/c calc"
+      },
+      "size": 2240,
+      "sha256": "6ef869f00c70e62075accbe75f47174dc1a97238ae6289fb593693ab07a3a506"
+    },
+    {
+      "name": "TypeConfuseDelegate/LOSFormatter",
+      "args": {
+        "formatter": "LOSFormatter",
+        "program": "cmd",
+        "program_arg": "/c calc"
+      },
+      "size": 2245,
+      "sha256": "9048c7daeaeba4dbf0f47d6be7111b0837f940727d8aaee67786a111870fc388"
+    },
+    {
+      "name": "TextFormattingRunProperties/BinaryFormatter",
+      "args": {
+        "formatter": "BinaryFormatter",
+        "program": "cmd",
+        "program_arg": "/c calc"
+      },
+      "size": 720,
+      "sha256": "e7d5c1caeb7dd08ef2478b292552c084fa93fffc9730b0f29be43c230573333e"
+    },
+    {
+      "name": "TextFormattingRunProperties/LOSFormatter",
+      "args": {
+        "formatter": "LOSFormatter",
+        "program": "cmd",
+        "program_arg": "/c calc"
+      },
+      "size": 725,
+      "sha256": "1d4dcad1abc782815ca9afbc4d4391340a2236d093dad6680794ef02c22a8973"
+    },
+    {
+      "name": "TextFormattingRunProperties/SOAPFormatter",
+      "args": {
+        "formatter": "SOAPFormatter",
+        "program": "cmd",
+        "program_arg": "/c calc"
+      },
+      "size": 1305,
+      "sha256": "5c6f86adcaf2c9b4616f2537db104f26976479d16899108b71358fcdf27d5bd5"
+    },
+    {
+      "name": "WindowsIdentity/BinaryFormatter",
+      "args": {
+        "formatter": "BinaryFormatter",
+        "program": "cmd",
+        "program_arg": "/c calc"
+      },
+      "size": 3102,
+      "sha256": "39de8b389fd662f2b6e835a21f36331c1ae88bbba20a2765b4163edaf8ac7686"
+    },
+    {
+      "name": "WindowsIdentity/LOSFormatter",
+      "args": {
+        "formatter": "LOSFormatter",
+        "program": "cmd",
+        "program_arg": "/c calc"
+      },
+      "size": 3107,
+      "sha256": "43474c611f7aa77d01cf685d58afc847cfbe089f75653535cf7dd2ba16da451d"
+    },
+    {
+      "name": "WindowsIdentity/SOAPFormatter",
+      "args": {
+        "formatter": "SOAPFormatter",
+        "program": "cmd",
+        "program_arg": "/c calc"
+      },
+      "size": 3721,
+      "sha256": "429b6630d9957b2d70f805e3eda5ec231bf95b9ca186803e6f9bc70e9c93e5e3"
+    },
+    {
+      "name": "ClaimsPrincipal/BinaryFormatter",
+      "args": {
+        "formatter": "BinaryFormatter",
+        "program": "cmd",
+        "program_arg": "/c calc"
+      },
+      "size": 3091,
+      "sha256": "67dfc137ae3b4ab495e1f0e8c6d0a0a1fe8b83e2d99209bf449b30a303145104"
+    },
+    {
+      "name": "ClaimsPrincipal/LOSFormatter",
+      "args": {
+        "formatter": "LOSFormatter",
+        "program": "cmd",
+        "program_arg": "/c calc"
+      },
+      "size": 3096,
+      "sha256": "d63cd96d60afdf753d628e3534da75fa52fdc8710e2883185b83423028a2a88d"
+    },
+    {
+      "name": "ClaimsPrincipal/SOAPFormatter",
+      "args": {
+        "formatter": "SOAPFormatter",
+        "program": "cmd",
+        "program_arg": "/c calc"
+      },
+      "size": 3702,
+      "sha256": "0370be8fae355fecedb7a8a9fda774253e941bd8b4b556b4c0357815701b9e73"
+    },
+    {
+      "name": "ObjectDataProvider/JSONFormatter",
+      "args": {
+        "formatter": "JSONFormatter",
+        "program": "cmd",
+        "program_arg": "/c calc"
+      },
+      "size": 457,
+      "sha256": "4703e941aefcc94aab94089741699d95616b9d77c0fb94dcb28a392891d1e7c3"
+    },
+    {
+      "name": "DataSet/BinaryFormatter",
+      "args": {
+        "formatter": "BinaryFormatter",
+        "program": "cmd",
+        "program_arg": "/c calc"
+      },
+      "size": 1216,
+      "sha256": "b8fa975a013fa41aea13f27881d064d8c08f8933f8e79624171da2464e146e1d"
+    },
+    {
+      "name": "DataSet/LOSFormatter",
+      "args": {
+        "formatter": "LOSFormatter",
+        "program": "cmd",
+        "program_arg": "/c calc"
+      },
+      "size": 1221,
+      "sha256": "5157dcc3506461c2b7b1b3d03dc3c3138e0a6128adcac2101c0fb16a93970fb2"
+    },
+    {
+      "name": "DataSet/SOAPFormatter",
+      "args": {
+        "formatter": "SOAPFormatter",
+        "program": "cmd",
+        "program_arg": "/c calc"
+      },
+      "size": 2384,
+      "sha256": "4416416fc8b5bd33f612492b79a8113224c5d15af969a1981b9045323df632c8"
+    },
+    {
+      "name": "DataSet/SOAPFormatterWithExceptions",
+      "args": {
+        "formatter": "SOAPFormatterWithExceptions",
+        "program": "cmd",
+        "program_arg": "/c calc"
+      },
+      "size": 4095,
+      "sha256": "3c29853054289a13120708e6702e4dfd5b3cf15645793ae0de0947dba6dc5b11"
+    },
+    {
+      "name": "DataSetTypeSpoof/BinaryFormatter",
+      "args": {
+        "formatter": "BinaryFormatter",
+        "program": "cmd",
+        "program_arg": "/c calc"
+      },
+      "size": 1310,
+      "sha256": "962d5b936afe76b0282b7250ec7290facf1e833d5a7653bd4566760b9af15a85"
+    },
+    {
+      "name": "DataSetTypeSpoof/LOSFormatter",
+      "args": {
+        "formatter": "LOSFormatter",
+        "program": "cmd",
+        "program_arg": "/c calc"
+      },
+      "size": 1315,
+      "sha256": "189e74d71535dcb89c3c141a8c96fe2971b87c8001fa8055e8166457c8543b5d"
+    },
+    {
+      "name": "ObjectRef/BinaryFormatter",
+      "args": {
+        "formatter": "BinaryFormatter",
+        "url": "http://example/x"
+      },
+      "size": 158,
+      "sha256": "fc494a5b5ddaebddeba895fa1ff55935b50469e5d0527cc53ffbf9bf691119ae"
+    },
+    {
+      "name": "VeeamCryptoKeyInfo/BinaryFormatter",
+      "args": {
+        "formatter": "BinaryFormatter",
+        "url": "http://example/x"
+      },
+      "size": 646,
+      "sha256": "5e12fd2d4b363cd2fe3a12fbf57b4184482ea4f355b66046f1c157d1a0cf855c"
+    },
+    {
+      "name": "DLLReflection/BinaryFormatter",
+      "args": {
+        "data": "01020304",
+        "formatter": "BinaryFormatter"
+      },
+      "size": 7627,
+      "sha256": "9b699731b5f38c1a254dfe5a1050b146f9338cc27b6ca951118f823ebae67fee"
+    },
+    {
+      "name": "DLLReflection/LOSFormatter",
+      "args": {
+        "data": "01020304",
+        "formatter": "LOSFormatter"
+      },
+      "size": 7632,
+      "sha256": "8dbe0e65c64cc4c2e13876b1123f1fd1f24c7c63068aeb986ec7e01601b0d076"
+    },
+    {
+      "name": "AxHostStateDLL/BinaryFormatter",
+      "args": {
+        "data": "01020304",
+        "formatter": "BinaryFormatter"
+      },
+      "size": 7820,
+      "sha256": "7f0c73f60af9294adfb1abc1d5d2bbc2778ab363118797f211de56334445ca3b"
+    },
+    {
+      "name": "AxHostStateDLL/LOSFormatter",
+      "args": {
+        "data": "01020304",
+        "formatter": "LOSFormatter"
+      },
+      "size": 7825,
+      "sha256": "fb50e681a753c0299b8dc6a3149a49aa2909de73b393bd759679b030c9503399"
+    },
+    {
+      "name": "DataSetXMLDiffGram",
+      "args": {
+        "payload": "\u003cpayload-data\u003e"
+      },
+      "size": 2859,
+      "normalized_size": 2821,
+      "normalized_sha256": "59a3d3eddefc291e818798161100cccb4fe58d2ee245888cfa64c548bb38d468"
+    },
+    {
+      "name": "ViewState/legacy",
+      "args": {
+        "generator": "12345678",
+        "payload": "\u003cpayload-data\u003e",
+        "validation_key": "00112233445566778899aabbccddeeff"
+      },
+      "size": 64,
+      "sha256": "32746847494833a39bdde44b150340026e9c55993035314a89ed4c7810f313e7"
+    }
+  ]
+}

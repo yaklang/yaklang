@@ -1,0 +1,499 @@
+{
+  "language": "php",
+  "source_commit": "149b9aefa7128da5e71f339aa1e5a34d64d7060d",
+  "go_version": "1.22.12",
+  "generated_at": "2026-12-10T09:55:26Z",
+  "cases": [
+    {
+      "name": "DoctrineRCE1",
+      "args": {
+        "code": "system('id')"
+      },
+      "size": 874,
+      "sha256": "4b3c8bf09214803af7ae1b5341cef485d9ac8d623c08fbbd1916fa4238c6c855"
+    },
+    {
+      "name": "DoctrineRCE2",
+      "args": {
+        "function": "system",
+        "parameter": "id"
+      },
+      "size": 314,
+      "sha256": "7498535c0f350431003cb7f5bc6011cc0bc1e0c722c0fbec7a9914547e63a53b"
+    },
+    {
+      "name": "GuzzleINFO1",
+      "args": {},
+      "size": 66,
+      "sha256": "ac5bc84cd78d58b64e3e55b85b78a0fb4713fd9f5732d6efff4a710bf5e87e36"
+    },
+    {
+      "name": "GuzzleRCE1",
+      "args": {
+        "function": "system",
+        "parameter": "id"
+      },
+      "size": 369,
+      "sha256": "89aa853330bdfed244e65ef16e51446bc75914f823accdccda81689c651db60f"
+    },
+    {
+      "name": "LaravelRCE1",
+      "args": {
+        "function": "system",
+        "parameter": "id"
+      },
+      "size": 174,
+      "sha256": "9d288b9698487d90e2ecc56d309576b49be20f05631ea95a522836e2f86f1883"
+    },
+    {
+      "name": "LaravelRCE10",
+      "args": {
+        "function": "system",
+        "parameter": "id"
+      },
+      "size": 219,
+      "sha256": "6d8313b9b525e2814ac17e6621a3896c35848e2d4970c2a0505caab0acb8a92d"
+    },
+    {
+      "name": "LaravelRCE11",
+      "args": {
+        "function": "system",
+        "parameter": "id"
+      },
+      "size": 312,
+      "sha256": "869b2eec6b2fde073db46943de14b1ffe74491368b3ce0c34339db897f2c6ee4"
+    },
+    {
+      "name": "LaravelRCE12",
+      "args": {
+        "function": "system",
+        "parameter": "id"
+      },
+      "size": 808,
+      "sha256": "87b69e93cf7c4dd8fcc1c538459a6fe1c9b625193eee3ab21139116ed7f69233"
+    },
+    {
+      "name": "LaravelRCE13",
+      "args": {
+        "function": "system",
+        "parameter": "id"
+      },
+      "size": 316,
+      "sha256": "5be4c3e0773d519c7558cc9e8ed4e2f7dcd923d762dbead38a4218e2b454c453"
+    },
+    {
+      "name": "LaravelRCE14",
+      "args": {
+        "function": "system",
+        "parameter": "id"
+      },
+      "size": 239,
+      "sha256": "cd1c1d0a97a0c405a1c6c52272fe6f13b3320566eb5fa7d89fa926c30db25525"
+    },
+    {
+      "name": "LaravelRCE15",
+      "args": {
+        "function": "system",
+        "parameter": "id"
+      },
+      "size": 440,
+      "sha256": "bad53d74866ca454dcf4685e309f560d185512d8285eeae9a46d87d3234060f8"
+    },
+    {
+      "name": "LaravelRCE16",
+      "args": {
+        "function": "system",
+        "parameter": "id"
+      },
+      "size": 391,
+      "sha256": "4d77acffb237ac8cf05c005844e6f9081bd8d0d0dcaa6368f6f1b88c3138133b"
+    },
+    {
+      "name": "LaravelRCE17",
+      "args": {
+        "function": "system",
+        "parameter": "id"
+      },
+      "size": 447,
+      "sha256": "35c0d0f9c2011a54d2f109c65770081cff5cea4be1b048fd387faf1eb2f25c80"
+    },
+    {
+      "name": "LaravelRCE18",
+      "args": {
+        "code": "system('id')"
+      },
+      "size": 415,
+      "sha256": "83362ded813480fd49b0cb1654c2f584ce82129cd46c83fb40d654c52da192e1"
+    },
+    {
+      "name": "LaravelRCE19",
+      "args": {
+        "command": "id"
+      },
+      "size": 245,
+      "sha256": "354c6c76474ae13cbd707849461a4066dc337fea3c2354904f573d7ba5cac13b"
+    },
+    {
+      "name": "LaravelRCE2",
+      "args": {
+        "function": "system",
+        "parameter": "id"
+      },
+      "size": 190,
+      "sha256": "4b9c8f34e05b746cf028e0984078a7f0f3b36d61eb59067477d4059a5a00969b"
+    },
+    {
+      "name": "LaravelRCE20",
+      "args": {
+        "function": "system",
+        "parameter": "id"
+      },
+      "size": 396,
+      "sha256": "eea44958557860a1d839de9f9c0097ae705d6962199aba49437647c0b9a7df1c"
+    },
+    {
+      "name": "LaravelRCE21",
+      "args": {
+        "function": "system",
+        "parameter": "id"
+      },
+      "size": 463,
+      "sha256": "fbf1740fc4fad38bc9bcc3de4b94b8e824a41f239f7a4c8d33528e006c5eed6a"
+    },
+    {
+      "name": "LaravelRCE22",
+      "args": {
+        "function": "system",
+        "parameter": "id"
+      },
+      "size": 751,
+      "sha256": "d212a2b90b2c7805ee021545e5e8b645101d5e5eff13eda86c11338d29716143"
+    },
+    {
+      "name": "LaravelRCE3",
+      "args": {
+        "function": "system",
+        "parameter": "id"
+      },
+      "size": 226,
+      "sha256": "a970cac28df09d9bc25890c8149b670fa1082ca7dc4bf1227c1a631c82e75b9b"
+    },
+    {
+      "name": "LaravelRCE4",
+      "args": {
+        "function": "system",
+        "parameter": "id"
+      },
+      "size": 179,
+      "sha256": "a7f6c00379df81387d3d23d1ebb953e3620af2269245139afe4239314ce144f7"
+    },
+    {
+      "name": "LaravelRCE5",
+      "args": {
+        "code": "system('id')"
+      },
+      "size": 458,
+      "sha256": "8cbb286c0d02e8dead6440eb5bf0b42f21f4db04159f03d5539f65eea87a4e4f"
+    },
+    {
+      "name": "LaravelRCE6",
+      "args": {
+        "code": "system('id')"
+      },
+      "size": 540,
+      "sha256": "62775166a0ebe2049e36def496a6238575347db176959fdd6973eea2c8e7095b"
+    },
+    {
+      "name": "LaravelRCE7",
+      "args": {
+        "function": "system",
+        "parameter": "id"
+      },
+      "size": 233,
+      "sha256": "2afe03db312559bc1e38e54246b2f6cb572cd96fc7ed3ffe99b1185ba49a4723"
+    },
+    {
+      "name": "LaravelRCE8",
+      "args": {
+        "function": "system",
+        "parameter": "id"
+      },
+      "size": 323,
+      "sha256": "cbafbe8e9919afe23444309da1d920b78533248635879ba3ef3c832b190f96df"
+    },
+    {
+      "name": "LaravelRCE9",
+      "args": {
+        "function": "system",
+        "parameter": "id"
+      },
+      "size": 323,
+      "sha256": "62d3203767f14d9470a7be0f749226a1baff6d67ec4cf86e4df5cec00e218e19"
+    },
+    {
+      "name": "Magento2FD1",
+      "args": {
+        "remote_path": "/tmp/x"
+      },
+      "size": 230,
+      "sha256": "de1f58cf2eb559a2448b08617926bbd335cb5175cf09d3cb48a3dc140b954e86"
+    },
+    {
+      "name": "Magento2FD2",
+      "args": {
+        "remote_path": "/tmp/x"
+      },
+      "size": 247,
+      "sha256": "4d8eae375761aec1627d25b2c2db4e2e694cc371d5b8e54021f6c6ef191a668f"
+    },
+    {
+      "name": "MonologFW1",
+      "args": {
+        "data": "hello",
+        "remote_path": "/tmp/x",
+        "timestamp": 1700000000
+      },
+      "size": 476,
+      "sha256": "bf3e3f5e350853daa822bb6a1eaac0957feeed97312484604c6e4ec0b0a598f1"
+    },
+    {
+      "name": "MonologRCE1",
+      "args": {
+        "function": "system",
+        "parameter": "id"
+      },
+      "size": 340,
+      "sha256": "508442ecf54208a14e8959bff5952b036f885b96dcdfe704c6b28ad6ff58ee05"
+    },
+    {
+      "name": "MonologRCE2",
+      "args": {
+        "function": "system",
+        "parameter": "id"
+      },
+      "size": 337,
+      "sha256": "aad0dbcc1c1f20aa5f3c253e1e985a8d8024dd17df4f9c29a3688ba80f0ab6a2"
+    },
+    {
+      "name": "MonologRCE3",
+      "args": {
+        "function": "system",
+        "parameter": "id"
+      },
+      "size": 448,
+      "sha256": "0f1f925b7429de3e377c5ab411bbde28b0dd8d1fa868e8790e69ae6c8d5681c3"
+    },
+    {
+      "name": "MonologRCE4",
+      "args": {
+        "command": "id"
+      },
+      "size": 717,
+      "sha256": "17dffaf1f62d0f4ef9b346fe874cc99f1561e6cdee7820d08c5eb6d90b0bd1ba"
+    },
+    {
+      "name": "MonologRCE5",
+      "args": {
+        "function": "system",
+        "parameter": "id"
+      },
+      "size": 263,
+      "sha256": "c2eaec6bf92c484960716238f4221e447f74550472904aacc7605faf1385df89"
+    },
+    {
+      "name": "MonologRCE6",
+      "args": {
+        "function": "system",
+        "parameter": "id"
+      },
+      "size": 398,
+      "sha256": "3e77c4e08242ca11a39d73fe73078add490a28be731950266bdeba93d579d45d"
+    },
+    {
+      "name": "MonologRCE7",
+      "args": {
+        "function": "system",
+        "parameter": "id"
+      },
+      "size": 218,
+      "sha256": "4cc7bf772d61f61c2640305292367eb6516a68ea61626cd4b1a9b0daf48cd89d"
+    },
+    {
+      "name": "MonologRCE8",
+      "args": {
+        "function": "system",
+        "parameter": "id"
+      },
+      "size": 409,
+      "sha256": "dba954c6d8afca486a10484ede657509cf53c2ddca5c38c26be35b58d679dea8"
+    },
+    {
+      "name": "MonologRCE9",
+      "args": {
+        "function": "system",
+        "parameter": "id"
+      },
+      "size": 299,
+      "sha256": "eaca4373eda83b141b1032905061c19144b51ef692a3cf0077b42775c5ae8477"
+    },
+    {
+      "name": "SymfonyRCE1",
+      "args": {
+        "command": "id"
+      },
+      "size": 289,
+      "sha256": "d8b8128ccf584632a9b4af36339cf62135df50ff83c39a84b5316ce61484929f"
+    },
+    {
+      "name": "SymfonyRCE10",
+      "args": {
+        "function": "system",
+        "parameter": "id"
+      },
+      "size": 406,
+      "sha256": "20d9caa3e840e3908f20d5b0174200f00bb3ab25dbe925da81471445b36a8069"
+    },
+    {
+      "name": "SymfonyRCE11",
+      "args": {
+        "function": "system",
+        "parameter": "id"
+      },
+      "size": 617,
+      "sha256": "6b696378334f60209cd47d1027b5b25ad01d61355d7f221f4641a4077720f419"
+    },
+    {
+      "name": "SymfonyRCE12",
+      "args": {
+        "function": "system",
+        "parameter": "id"
+      },
+      "size": 269,
+      "sha256": "6ba4d76dcc8fde638d4e69a98220992575d9c33e93b48903cd878215cfb8be32"
+    },
+    {
+      "name": "SymfonyRCE13",
+      "args": {
+        "function": "system",
+        "parameter": "id"
+      },
+      "size": 142,
+      "sha256": "f954d091c1e6d6b133eb4193d376ab9ba30dfa59f68b370d6d47589babaa9c67"
+    },
+    {
+      "name": "SymfonyRCE14",
+      "args": {
+        "function": "system",
+        "parameter": "id",
+        "timestamp": 1700000000
+      },
+      "size": 514,
+      "sha256": "a6a760fd820dd6d5f254bdb75df3fb30e6596a4e99559128e7d098fb527b5b97"
+    },
+    {
+      "name": "SymfonyRCE15",
+      "args": {
+        "function": "system",
+        "parameter": "id"
+      },
+      "size": 485,
+      "sha256": "66f0d5449c60454c1e9c05f7f9ae5cac0ce08863c237633250e482cf31010188"
+    },
+    {
+      "name": "SymfonyRCE16",
+      "args": {
+        "function": "system",
+        "parameter": "id"
+      },
+      "size": 154,
+      "sha256": "4fd4b84f49bba7e1004d8d3d6003fdda4b66a465cc207dfc99fafbf8ca63167a"
+    },
+    {
+      "name": "SymfonyRCE2",
+      "args": {
+        "code": "system('id')"
+      },
+      "size": 602,
+      "sha256": "fae3230db6727282b9e1f05fd5b221bcd3b116c6a1cd9601ba5d1df68b4997da"
+    },
+    {
+      "name": "SymfonyRCE3",
+      "args": {
+        "code": "system('id')"
+      },
+      "size": 614,
+      "sha256": "a78dca160abdd569844bcfb4e4320f624417e9c2f9c5deacff70f2a5fa5a7f78"
+    },
+    {
+      "name": "SymfonyRCE4",
+      "args": {
+        "function": "system",
+        "parameter": "id"
+      },
+      "size": 493,
+      "sha256": "34b816d39faabdde1f3d8053541c322510efbb8a2f053361be76d3e2ba621815"
+    },
+    {
+      "name": "SymfonyRCE5",
+      "args": {
+        "function": "system",
+        "parameter": "id"
+      },
+      "size": 1656,
+      "sha256": "21b5fbfcfe0b2e8cf709ec36d76ea5056942593a3d5b2f0f2652c2686a85fae3"
+    },
+    {
+      "name": "SymfonyRCE6",
+      "args": {
+        "command": "id"
+      },
+      "size": 781,
+      "sha256": "2d915b2314d078950f6c253e2ab7af27e7c451ca1d84633d503b618089ebac35"
+    },
+    {
+      "name": "SymfonyRCE7",
+      "args": {
+        "function": "system",
+        "parameter": "id"
+      },
+      "size": 215,
+      "sha256": "f339b62188d77359af6578392b3080527433c7d770d83a78a40f05a395e52d2e"
+    },
+    {
+      "name": "SymfonyRCE8",
+      "args": {
+        "function": "system",
+        "parameter": "id"
+      },
+      "size": 712,
+      "sha256": "c8e7973e0e202998655661cbe46994aa30c65ce45ac096287ff690e28816b1cc"
+    },
+    {
+      "name": "SymfonyRCE9",
+      "args": {
+        "function": "system",
+        "parameter": "id"
+      },
+      "size": 424,
+      "sha256": "5eb2ce955cf2dc5057c511238e2d1396383e7cc3201bac19e767256c6f9b2497"
+    },
+    {
+      "name": "WordPressRCE1",
+      "args": {
+        "function": "system",
+        "parameter": "id"
+      },
+      "size": 635,
+      "sha256": "9da3a53782633ebd207ecbce429e72a1d9d857fd76c8f58ccdad6d5eb28e85c2"
+    },
+    {
+      "name": "WordPressRCE2",
+      "args": {
+        "function": "system",
+        "parameter": "id"
+      },
+      "size": 86,
+      "sha256": "090c60c15c93e1c4f0001a2c98f6d1a436e09cab268ed8987081f650894a319a"
+    }
+  ]
+}
