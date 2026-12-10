@@ -787,7 +787,7 @@ func TestCLIRecoversStructs(t *testing.T) {
 	if len(report.Structs) == 0 {
 		t.Fatalf("no structures recovered:\n%s", out)
 	}
-	if !strings.Contains(report.StructCSource, "struct struct_") {
+	if !strings.Contains(report.StructCSource, "struct recovered_") {
 		t.Fatalf("C declarations are missing:\n%s", report.StructCSource)
 	}
 }
@@ -821,7 +821,7 @@ func TestCLILiftIncludesStructures(t *testing.T) {
 	if status != 0 || errOut != "" {
 		t.Fatalf("lift --c: %d %s", status, errOut)
 	}
-	if !strings.Contains(out, "struct struct_") || strings.Contains(out, "Scope:") {
+	if !strings.Contains(out, "struct recovered_") || strings.Contains(out, "Scope:") {
 		t.Fatalf("--c output is not a declaration list:\n%s", out)
 	}
 	status, out, errOut = runCLI("lift", "--mode", "ssair", "--no-structs", binary)

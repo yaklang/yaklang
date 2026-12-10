@@ -2581,14 +2581,94 @@ func (c *converter) emitJump(instruction core.Instruction) {
 			return
 		}
 	}
-	// An indirect jump has no static successor. End the block without inventing
-	// a call or a fake target.
-	if len(instruction.Operands) > 0 {
+	// A jump with no block in this function is a tail call, but only for an
+	// unconditional jump. A conditional branch whose target left the region
+	// keeps its condition and must not become a call.
+	if instruction.Kind != core.OpJump {
+		c.addDiagnostic("lowir2ssa-incomplete-branch", fmt.Sprintf("branch at 0x%x has no resolved target", instruction.Address))
 		c.builder.EmitReturn(nil)
 		return
 	}
+	// A direct jump names the callee; an indirect jump names the register or
+	// memory slot. Both transfer the current arguments and return the result.
+	// A target inside this function is a missing block, not a tail call.
+	if len(instruction.Operands) > 0 {
+		if address, ok := operandAddress(instruction.Operands[0]); ok && c.sourceFunction.Size > 0 &&
+			address >= c.sourceFunction.Address && address < c.sourceFunction.Address+c.sourceFunction.Size {
+			c.addDiagnostic("lowir2ssa-incomplete-jump", fmt.Sprintf("jump at 0x%x targets 0x%x inside the function but has no block", instruction.Address, address))
+			c.builder.EmitReturn(nil)
+			return
+		}
+		if target := c.tailTarget(instruction.Operands[0]); target != nil {
+			c.emitTailCall(instruction, target)
+			return
+		}
+	}
 	c.addDiagnostic("lowir2ssa-incomplete-jump", fmt.Sprintf("jump at 0x%x has no resolved target", instruction.Address))
 	c.builder.EmitReturn(nil)
+}
+
+// operandAddress reads the literal address of a constant operand.
+func operandAddress(operand core.Operand) (uint64, bool) {
+	if operand.Kind != core.OperandConstant {
+		return 0, false
+	}
+	return literalUint64(operand.Literal), true
+}
+
+// tailTarget resolves the target of a tail jump. A direct jump carries a
+// pointer constant (or a symbol); an indirect jump carries a value.
+func (c *converter) tailTarget(operand core.Operand) ssa.Value {
+	switch operand.Kind {
+	case core.OperandSymbol:
+		return c.externFunction(operand.Name)
+	case core.OperandConstant:
+		return c.externFunction(fmt.Sprintf("sub_0x%x", literalUint64(operand.Literal)))
+	default:
+		return c.operandValue(operand)
+	}
+}
+
+// functionArguments returns the current function parameters as SSA values. A
+// tail call forwards them when the jump itself did not write argument
+// registers.
+func (c *converter) functionArguments() []ssa.Value {
+	if c.function == nil {
+		return nil
+	}
+	args := make([]ssa.Value, 0, len(c.function.Params))
+	for _, id := range c.function.Params {
+		if value, ok := c.function.GetValueById(id); ok && value != nil {
+			args = append(args, value)
+		}
+	}
+	return args
+}
+
+func (c *converter) emitTailCall(instruction core.Instruction, target ssa.Value) {
+	if target == nil {
+		c.addDiagnostic("lowir2ssa-tail-call", fmt.Sprintf("tail call at 0x%x has no target", instruction.Address))
+		c.builder.EmitReturn(nil)
+		return
+	}
+	args := c.captureArguments()
+	if c.facts.Registers.StackArguments {
+		args = append(args, c.stackArguments()...)
+		c.stackStores = c.stackStores[:0]
+	}
+	if len(args) == 0 {
+		args = c.functionArguments()
+	}
+	call := c.builder.EmitCall(c.builder.NewCall(target, args))
+	if call == nil {
+		c.addDiagnostic("lowir2ssa-tail-call", fmt.Sprintf("builder dropped the tail call at 0x%x", instruction.Address))
+		c.builder.EmitReturn(nil)
+		return
+	}
+	c.setResult(instruction, call)
+	c.markCallMemory(target, call, args)
+	c.applyCallMemoryEffects(target, call, args)
+	c.builder.EmitReturn([]ssa.Value{call})
 }
 
 func (c *converter) emitBranch(instruction core.Instruction) {

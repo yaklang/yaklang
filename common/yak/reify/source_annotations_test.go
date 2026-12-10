@@ -78,3 +78,38 @@ func TestSourceLineAddressesOffByDefault(t *testing.T) {
 	defer func() { _ = result.Close() }()
 	require.NotContains(t, result.Source, "// 0x")
 }
+
+func TestSourceIndirectCallKeepsVTableSlot(t *testing.T) {
+	gcc, err := exec.LookPath("gcc")
+	if err != nil {
+		t.Skip("gcc is not installed")
+	}
+	dir := t.TempDir()
+	src, bin := filepath.Join(dir, "vcall.c"), filepath.Join(dir, "vcall")
+	code := `struct V { char pad[0x70]; int (*f)(int, int); };
+int callv(struct V *v, int a, int b) { return v->f(a, b); }
+int main(void) { struct V v = {{0}}; v.f = 0; return callv(&v, 1, 2); }
+`
+	require.NoError(t, os.WriteFile(src, []byte(code), 0o600))
+	if out, err := exec.Command(gcc, "-O0", "-fno-pie", "-no-pie", src, "-o", bin).CombinedOutput(); err != nil {
+		t.Fatalf("gcc: %v\n%s", err, out)
+	}
+	result, err := reify.Lift(context.Background(), bin, reify.WithMode(reify.ModeSource), reify.WithFunction("callv"))
+	require.NoError(t, err)
+	defer func() { _ = result.Close() }()
+	require.Contains(t, result.Source, "uint64_t (*)()")
+	require.Contains(t, result.Source, "indirect [p0+0x70]")
+	require.NotContains(t, result.Source, "(uint64_t)(())")
+}
+
+func TestSourceTailCallKeepsImport(t *testing.T) {
+	if _, err := os.Stat("/usr/bin/git"); err != nil {
+		t.Skip("uses /usr/bin/git")
+	}
+	result, err := reify.Lift(context.Background(), "/usr/bin/git",
+		reify.WithMode(reify.ModeSource), reify.WithFunction("0x1d41f0"))
+	require.NoError(t, err)
+	defer func() { _ = result.Close() }()
+	require.Contains(t, result.Source, "__fprintf_chk(")
+	require.Contains(t, result.Source, "import __fprintf_chk")
+}

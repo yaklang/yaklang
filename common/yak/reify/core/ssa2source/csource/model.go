@@ -302,7 +302,7 @@ func (m *Model) loadRecoveredStack(stack []*structrecover.StackVar, byObject map
 			for _, field := range variable.Fields {
 				typ := m.recoveredFieldType(field, byObject, p)
 				def.Fields = append(def.Fields, Field{
-					Name:   fmt.Sprintf("field_%d", field.Offset),
+					Name:   fmt.Sprintf("field_0x%x_%s", field.Offset, fieldTypeSuffix(typ)),
 					Offset: field.Offset,
 					Size:   field.End() - field.Offset,
 					Type:   typ,
@@ -908,18 +908,18 @@ func (l *dwarfLoader) structType(value *dwarf.StructType, offset dwarf.Offset) *
 	l.building[offset] = true
 	used := make(map[string]bool, len(value.Field))
 	for _, field := range value.Field {
+		fieldType := l.convert(field.Type, 0)
 		fieldName := sanitize(field.Name)
 		// Go blank fields share the name "_", which C rejects. Give every
-		// member a unique name so the declaration compiles.
+		// member a unique name in the same vocabulary as recovered layouts.
 		if fieldName == "" || fieldName == "_" || used[fieldName] {
-			base := fmt.Sprintf("field_%d", field.ByteOffset)
+			base := fmt.Sprintf("field_0x%x_%s", field.ByteOffset, fieldTypeSuffix(fieldType))
 			fieldName = base
 			for suffix := 2; used[fieldName]; suffix++ {
 				fieldName = fmt.Sprintf("%s_%d", base, suffix)
 			}
 		}
 		used[fieldName] = true
-		fieldType := l.convert(field.Type, 0)
 		size := fieldType.Size
 		if size <= 0 {
 			size = int64(field.Type.Size())

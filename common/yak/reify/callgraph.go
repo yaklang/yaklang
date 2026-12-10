@@ -21,6 +21,9 @@ type CallEdge struct {
 	Instruction string `json:"instruction,omitempty"`
 	Callee      uint64 `json:"callee"`
 	CalleeName  string `json:"callee_name,omitempty"`
+	// Kind is "call" for a call instruction and "tail_call" for a jump that
+	// transfers control to another function.
+	Kind string `json:"kind,omitempty"`
 	// Indirect marks a call through a memory slot. Slot is the slot address; a
 	// relocation that names the slot supplies CalleeName.
 	Indirect bool   `json:"indirect,omitempty"`
@@ -61,6 +64,30 @@ type CallGraphResult struct {
 // CallGraph returns direct call edges in one decoder pass. The previous raw
 // 0xe8 scan assumed a five-byte call and therefore missed the address-size
 // prefixed form; the xref scanner decodes the instruction stream instead.
+// isTailJump accepts only an unconditional jump. A conditional branch is a
+// control-flow edge inside a function, never a call to another function.
+func isTailJump(text string) bool {
+	fields := strings.Fields(text)
+	if len(fields) == 0 {
+		return false
+	}
+	switch fields[0] {
+	case "jmp", "jmpq", "ljmp":
+		return true
+	default:
+		return false
+	}
+}
+
+func insideSameFunction(boundaries []core.FunctionBoundary, caller, target uint64) bool {
+	for _, boundary := range boundaries {
+		if caller >= boundary.Address && caller < boundary.Address+boundary.Size {
+			return target >= boundary.Address && target < boundary.Address+boundary.Size
+		}
+	}
+	return false
+}
+
 func CallGraph(ctx context.Context, artifact *core.Artifact, options CallGraphOptions) ([]CallEdge, error) {
 	result, err := CallGraphDetailed(ctx, artifact, options)
 	if err != nil {
@@ -140,6 +167,31 @@ func callEdges(artifact *core.Artifact, scan *xref.Result) []CallEdge {
 				Caller: ref.FuncAddress, CallerName: callerName, Site: ref.From,
 				Instruction: ref.Instruction, Callee: ref.To, CalleeName: calleeName,
 			})
+			continue
+		}
+		if ref.Kind == core.XrefJump && isTailJump(ref.Instruction) && !insideSameFunction(scan.Boundaries, ref.FuncAddress, ref.To) {
+			edge := CallEdge{
+				Caller: ref.FuncAddress, CallerName: ref.FuncName, Site: ref.From,
+				Instruction: ref.Instruction, Kind: "tail_call", Callee: ref.To,
+				CalleeName: names[ref.To],
+			}
+			if edge.CallerName == "" {
+				edge.CallerName = names[ref.FuncAddress]
+			}
+			if edge.CalleeName == "" {
+				edge.CalleeName = fmt.Sprintf("sub_0x%x", ref.To)
+			}
+			if strings.Contains(ref.Instruction, "ptr [") {
+				edge.Indirect = true
+				edge.Slot = ref.To
+				if artifact != nil && artifact.Image != nil {
+					if relocation, ok := artifact.Image.RelocationAt(ref.To); ok && relocation.Symbol != "" {
+						edge.CalleeName = importName(relocation.Symbol)
+						edge.Callee = relocation.Value
+					}
+				}
+			}
+			edges = append(edges, edge)
 			continue
 		}
 		if !strings.HasPrefix(ref.Instruction, "call ") {

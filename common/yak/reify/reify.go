@@ -708,14 +708,58 @@ func WriteBoundaryStats(w io.Writer, stats *core.BoundaryStats) {
 		stats.Symbol, stats.EHFrame, stats.FunctionStart, stats.InitArray, stats.PLT, stats.Entry, stats.Call, stats.Scan, stats.Duplicates)
 }
 
+// functionExtentAt resolves an address to the function body that contains it.
+// It prefers a symbol extent and falls back to the next known function start.
+// --size remains the way to select an arbitrary range.
+func functionExtentAt(artifact *core.Artifact, address uint64) (uint64, bool) {
+	if artifact == nil || artifact.Image == nil {
+		return 0, false
+	}
+	best := uint64(0)
+	for _, symbol := range artifact.Image.Symbols {
+		if symbol.Imported || symbol.Kind != sym.SymbolFunction || symbol.Size == 0 {
+			continue
+		}
+		end := symbol.Address + symbol.Size
+		if address < symbol.Address || address >= end {
+			continue
+		}
+		extent := end - address
+		if extent > 0 && (best == 0 || extent < best) {
+			best = extent
+		}
+	}
+	if best > 0 {
+		return best, true
+	}
+	starts := artifact.Hints.FunctionStarts
+	next := uint64(0)
+	for _, start := range starts {
+		if start > address && (next == 0 || start < next) {
+			next = start
+		}
+	}
+	if next > address {
+		return next - address, true
+	}
+	return 0, false
+}
+
 func addressRegion(artifact *core.Artifact, addressText, sizeText string) (core.Region, error) {
 	if address, err := strconv.ParseUint(addressText, 0, 64); err == nil {
+		var size uint64
 		if sizeText == "" {
-			return core.Region{}, fmt.Errorf("lift: --address requires --size")
-		}
-		size, err := strconv.ParseUint(sizeText, 0, 64)
-		if err != nil {
-			return core.Region{}, fmt.Errorf("invalid --size %q", sizeText)
+			resolved, ok := functionExtentAt(artifact, address)
+			if !ok {
+				return core.Region{}, fmt.Errorf("lift: --address requires --size (no function boundary contains 0x%x)", address)
+			}
+			size = resolved
+		} else {
+			parsed, err := strconv.ParseUint(sizeText, 0, 64)
+			if err != nil {
+				return core.Region{}, fmt.Errorf("invalid --size %q", sizeText)
+			}
+			size = parsed
 		}
 		return artifact.ExecutableRegionAt(address, size)
 	}

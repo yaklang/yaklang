@@ -236,6 +236,7 @@ type objectEvidence struct {
 	conflicts int
 	fields    map[int64]*fieldEvidence
 	arrays    map[int64]*arrayEvidence
+	funcs     map[int64]bool
 }
 
 // Result is one recovery run: the layouts and the mapping from SSA values to
@@ -548,6 +549,7 @@ func RecoverDetailed(program *ssa.Program, options ...Option) (*Result, error) {
 	for id := range r.loads {
 		loadResults[id] = true
 	}
+	r.attachFunctions(layouts)
 	return &Result{
 		Structs:      layouts,
 		Stack:        r.buildStack(),
@@ -557,6 +559,37 @@ func RecoverDetailed(program *ssa.Program, options ...Option) (*Result, error) {
 		Partial:      r.partial,
 		Diagnostics:  r.diagnostics,
 	}, nil
+}
+
+// attachFunctions maps the SSA function ids behind each member back to names.
+// Members are internal ids; a caller needs the function list to act on a layout.
+func (r *recovery) attachFunctions(structs []*Struct) {
+	if r.program == nil || r.program.Funcs == nil {
+		return
+	}
+	names := make(map[int64]string)
+	r.program.Funcs.ForEach(func(_ string, function *ssa.Function) bool {
+		if function != nil {
+			names[function.GetId()] = function.GetName()
+		}
+		return true
+	})
+	for _, layout := range structs {
+		seen := make(map[string]bool)
+		for _, member := range layout.Members {
+			evidence := r.objects[member]
+			if evidence == nil {
+				continue
+			}
+			for id := range evidence.funcs {
+				if name := names[id]; name != "" && !seen[name] {
+					seen[name] = true
+					layout.Functions = append(layout.Functions, name)
+				}
+			}
+		}
+		sort.Strings(layout.Functions)
+	}
 }
 
 // applyAllocSizes completes a layout with the allocation capacity it came
@@ -1862,6 +1895,9 @@ func (r *recovery) collectAccess(op *ssadb.IrMemOp, kind ssadb.MemOpKind) {
 		field.read = true
 	}
 	evidence.hits++
+	if op.FuncID != 0 {
+		evidence.funcs[op.FuncID] = true
+	}
 	if kind == ssadb.MemOpLoad && op.SiteID > 0 {
 		r.siteField[op.SiteID] = fieldRef{base: addr.base, offset: addr.offset}
 	}
@@ -1935,6 +1971,9 @@ func (r *recovery) collectIndex(op *ssadb.IrMemOp) {
 		array.count = count
 	}
 	evidence.hits++
+	if op.FuncID != 0 {
+		evidence.funcs[op.FuncID] = true
+	}
 	field := evidence.field(start)
 	field.hits++
 	field.size = mergeSize(field.size, stride)
@@ -2005,6 +2044,7 @@ func (r *recovery) object(id int64) *objectEvidence {
 				object: id,
 				fields: make(map[int64]*fieldEvidence),
 				arrays: make(map[int64]*arrayEvidence),
+				funcs:  make(map[int64]bool),
 			}
 		}
 		return r.overflow
@@ -2013,6 +2053,7 @@ func (r *recovery) object(id int64) *objectEvidence {
 		object: id,
 		fields: make(map[int64]*fieldEvidence),
 		arrays: make(map[int64]*arrayEvidence),
+		funcs:  make(map[int64]bool),
 	}
 	r.objects[id] = evidence
 	return evidence

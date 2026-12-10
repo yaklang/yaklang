@@ -154,16 +154,17 @@ func syntheticIR(machine *ssamachine.Machine) *core.LowIR {
 }
 
 type ssaEmitter struct {
-	ctx       context.Context
-	program   *ssa.Program
-	artifact  *core.Artifact
-	machine   *ssamachine.Machine
-	p         *platform
-	model     *Model
-	data      *ssaData
-	out       strings.Builder
-	diags     []core.Diagnostic
-	lineNotes []string
+	ctx         context.Context
+	program     *ssa.Program
+	artifact    *core.Artifact
+	machine     *ssamachine.Machine
+	p           *platform
+	model       *Model
+	data        *ssaData
+	out         strings.Builder
+	diags       []core.Diagnostic
+	lineNotes   []string
+	importNames map[uint64]string
 
 	functions      []*ssa.Function
 	selected       map[string]bool
@@ -1558,9 +1559,27 @@ func (e *ssaEmitter) expression(value ssa.Value) string {
 	if binop, ok := ssa.ToBinOp(value); ok {
 		left, _ := e.fn.GetValueById(binop.X)
 		right, _ := e.fn.GetValueById(binop.Y)
+		if binop.X == binop.Y {
+			switch binop.Op {
+			case ssa.OpAnd, ssa.OpOr:
+				return e.expression(left)
+			case ssa.OpXor, ssa.OpSub, ssa.OpAndNot:
+				return "0"
+			}
+		}
 		operator := binaryOperator(binop.Op)
 		leftText := e.expression(left)
 		rightText := e.expression(right)
+		// The two operands can be different SSA ids with the same spelling
+		// after casts, as in (v ^ (uint64_t)v). Fold the text as well.
+		if leftText == rightText {
+			switch binop.Op {
+			case ssa.OpAnd, ssa.OpOr:
+				return leftText
+			case ssa.OpXor, ssa.OpSub, ssa.OpAndNot:
+				return "0"
+			}
+		}
 		switch binop.Op {
 		case ssa.OpAdd, ssa.OpSub:
 			// LowIR adds byte offsets. Cast pointer operands to a byte
@@ -1666,6 +1685,9 @@ func (e *ssaEmitter) call(call *ssa.Call) string {
 		}
 		args = append(args, text)
 	}
+	if _, isFunction := callee.(*ssa.Function); !isFunction {
+		return e.indirectCall(call, callee, args)
+	}
 	if function, ok := callee.(*ssa.Function); ok && e.selected[function.GetName()] && !e.knownExtern(function.GetName()) {
 		if canonical := e.functionByName[function.GetName()]; canonical != nil {
 			function = canonical
@@ -1726,6 +1748,163 @@ func (e *ssaEmitter) call(call *ssa.Call) string {
 		return fmt.Sprintf("((void)(%s), 0)", callText)
 	}
 	return callText
+}
+
+// indirectCall renders a call through a register or a memory slot. The callee
+// value is not a function symbol, so C needs a function-pointer cast. A GOT
+// slot that a relocation names is rendered as the imported function and keeps
+// the import name in a comment.
+func (e *ssaEmitter) indirectCall(call *ssa.Call, callee ssa.Value, args []string) string {
+	address, hasAddress := e.calleeAddress(callee)
+	if hasAddress {
+		if name := e.importNameAt(address); name != "" {
+			e.noteLine("import " + name)
+			return fmt.Sprintf("%s(%s)", e.emittedName(name), strings.Join(args, ", "))
+		}
+	}
+	info := e.analyze(callee, 0)
+	if info.base == "" && info.disp == 0 {
+		if target := e.loadTarget(e.unwrapCasts(callee)); target != nil {
+			info = e.analyze(target, 0)
+		}
+	}
+	slot := ""
+	switch {
+	case info.base != "" && info.disp != 0:
+		slot = fmt.Sprintf("[%s+0x%x]", info.base, uint64(info.disp))
+	case info.base != "":
+		slot = "[" + info.base + "]"
+	case info.isAbsolute:
+		slot = fmt.Sprintf("0x%x", info.absolute)
+	case hasAddress:
+		slot = fmt.Sprintf("0x%x", address)
+	}
+	if slot == "" {
+		slot = indirectSlotFromExpression(e.expression(callee))
+	}
+	if slot != "" {
+		e.noteLine("indirect " + slot)
+	}
+	returnType := "uint64_t"
+	if typ := e.cType(call.GetType()); typ != nil && typ.Kind != TypeVoid {
+		returnType = CTypeName(typ)
+	}
+	target := e.expression(callee)
+	return fmt.Sprintf("((%s (*)())(uintptr_t)(%s))(%s)", returnType, target, strings.Join(args, ", "))
+}
+
+var indirectSlotPattern = regexp.MustCompile(`\((\w+)\)\) \+ 0x([0-9a-fA-F]+)`)
+
+// unwrapCasts drops the type casts a load result carries before the memory
+// fact lookup. A vtable call is cast to a function pointer, so the load marker
+// is behind at least one cast.
+func (e *ssaEmitter) unwrapCasts(value ssa.Value) ssa.Value {
+	for depth := 0; depth < 8 && value != nil; depth++ {
+		cast, ok := ssa.ToTypeCast(value)
+		if !ok {
+			return value
+		}
+		inner, ok := e.fn.GetValueById(cast.Value)
+		if !ok || inner == nil {
+			return value
+		}
+		value = inner
+	}
+	return value
+}
+
+// indirectSlotFromExpression recovers a vtable slot from the rendered address
+// expression. The SSA value behind an indirect call is a load, so the slot is
+// only visible in the byte-offset arithmetic.
+func indirectSlotFromExpression(text string) string {
+	match := indirectSlotPattern.FindStringSubmatch(text)
+	if len(match) != 3 {
+		return ""
+	}
+	return fmt.Sprintf("[%s+0x%s]", match[1], strings.ToLower(match[2]))
+}
+
+// loadTarget returns the address expression a memory-read marker loaded from.
+// LowIR records the load target in the memory facts, not on the SSA value.
+func (e *ssaEmitter) loadTarget(value ssa.Value) ssa.Value {
+	if value == nil || e.fn == nil {
+		return nil
+	}
+	program := e.fn.GetProgram()
+	if program == nil || program.MemFacts() == nil {
+		return nil
+	}
+	for _, op := range program.MemFacts().OpsBySite(value.GetId()) {
+		if op == nil || op.OpKind != int64(ssadb.MemOpLoad) || op.TargetID == 0 {
+			continue
+		}
+		if target, ok := e.fn.GetValueById(op.TargetID); ok {
+			return target
+		}
+	}
+	return nil
+}
+
+// calleeAddress recovers a constant slot address from a load chain. A GOT call
+// is a load from an absolute address; the relocation at that address names the
+// import.
+func (e *ssaEmitter) calleeAddress(callee ssa.Value) (uint64, bool) {
+	for depth := 0; depth < 8 && callee != nil; depth++ {
+		if constant, ok := ssa.ToConstInst(callee); ok {
+			return constAddress(constant)
+		}
+		if cast, ok := ssa.ToTypeCast(callee); ok {
+			inner, ok := e.fn.GetValueById(cast.Value)
+			if !ok || inner == nil {
+				break
+			}
+			callee = inner
+			continue
+		}
+		if _, ok := ssa.ToUndefined(callee); ok {
+			if program := e.fn.GetProgram(); program != nil && program.MemFacts() != nil {
+				for _, op := range program.MemFacts().OpsBySite(callee.GetId()) {
+					if op == nil || op.OpKind != int64(ssadb.MemOpLoad) || op.TargetID == 0 {
+						continue
+					}
+					target, ok := e.fn.GetValueById(op.TargetID)
+					if ok && target != nil {
+						if address, ok := e.calleeAddress(target); ok {
+							return address, true
+						}
+					}
+				}
+			}
+		}
+		info := e.analyze(callee, 0)
+		if info.isAbsolute && info.absolute != 0 {
+			return info.absolute, true
+		}
+		break
+	}
+	return 0, false
+}
+
+// importNameAt maps a GOT/IAT slot to its imported symbol. Relocations are
+// authoritative; a loader that also records the slot on the symbol covers PE.
+func (e *ssaEmitter) importNameAt(address uint64) string {
+	if address == 0 || e.artifact == nil || e.artifact.Image == nil {
+		return ""
+	}
+	if e.importNames == nil {
+		e.importNames = make(map[uint64]string)
+		for _, symbol := range e.artifact.Image.Symbols {
+			if symbol.Imported && symbol.Address != 0 && symbol.Name != "" {
+				e.importNames[symbol.Address] = symbol.Name
+			}
+		}
+		for _, relocation := range e.artifact.Image.Relocations {
+			if relocation.Address != 0 && relocation.Symbol != "" {
+				e.importNames[relocation.Address] = relocation.Symbol
+			}
+		}
+	}
+	return e.importNames[address]
 }
 
 func (e *ssaEmitter) effect(effect *ssamachine.Effect) {
@@ -1953,6 +2132,9 @@ func negativeConstant(value ssa.Value) (uint64, bool) {
 		if raw < 0 {
 			return uint64(-raw), true
 		}
+		if uint64(raw) >= 1<<31 && uint64(raw) < 1<<32 {
+			return uint64(1<<32) - uint64(raw), true
+		}
 	case int8:
 		if raw < 0 {
 			return uint64(-int64(raw)), true
@@ -1969,9 +2151,20 @@ func negativeConstant(value ssa.Value) (uint64, bool) {
 		if raw < 0 {
 			return uint64(-raw), true
 		}
+		if uint64(raw) >= 1<<31 && uint64(raw) < 1<<32 {
+			return uint64(1<<32) - uint64(raw), true
+		}
 	case uint32:
 		if raw >= 1<<31 {
 			return uint64(1<<32) - uint64(raw), true
+		}
+	case uint:
+		if uint64(raw) >= 1<<31 && uint64(raw) < 1<<32 {
+			return uint64(1<<32) - uint64(raw), true
+		}
+	case uint64:
+		if raw >= 1<<31 && raw < 1<<32 {
+			return uint64(1<<32) - raw, true
 		}
 	}
 	return 0, false
