@@ -276,6 +276,14 @@ func MergeCachedAISessionStartParams(cached, request *ypb.AIStartParams) *ypb.AI
 		value := request.GetNetworkDebug()
 		merged.NetworkDebug = &value
 	}
+	if request.DisableCommandSecurityRules != nil {
+		value := request.GetDisableCommandSecurityRules()
+		merged.DisableCommandSecurityRules = &value
+	}
+	if request.DisableBuiltinSyntaxFlowRules != nil {
+		value := request.GetDisableBuiltinSyntaxFlowRules()
+		merged.DisableBuiltinSyntaxFlowRules = &value
+	}
 	merged.CoordinatorId = request.GetCoordinatorId()
 	merged.Sequence = request.GetSequence()
 	merged.UserQuery = request.GetUserQuery()
@@ -307,6 +315,14 @@ func OverlayAISessionStartParams(base, patch *ypb.AIStartParams) *ypb.AIStartPar
 	if patch.NetworkDebug != nil {
 		value := patch.GetNetworkDebug()
 		next.NetworkDebug = &value
+	}
+	if patch.DisableCommandSecurityRules != nil {
+		value := patch.GetDisableCommandSecurityRules()
+		next.DisableCommandSecurityRules = &value
+	}
+	if patch.DisableBuiltinSyntaxFlowRules != nil {
+		value := patch.GetDisableBuiltinSyntaxFlowRules()
+		next.DisableBuiltinSyntaxFlowRules = &value
 	}
 	if patch.GetSingleModelMode() {
 		next.SingleModelMode = true

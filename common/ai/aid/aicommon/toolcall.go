@@ -164,7 +164,13 @@ type ToolCaller struct {
 	// interactive review and the actual plugin invoke can
 	// be scheduled independently without duplicating the tool-call pipeline.
 	reviewGate   ToolCallerGate
+	ruleGate     ToolCallRuleGate
 	beforeInvoke ToolCallerBeforeInvoke
+
+	// gatedCommand is the bash command the rule gate already evaluated. The
+	// tool preflight reuses it only while the approved command is unchanged.
+	gatedCommandMu sync.RWMutex
+	gatedCommand   string
 
 	// Runtime-owned deterministic metadata. These values are allocated before a
 	// batch starts, so goroutine completion order cannot change checkpoint,
@@ -201,6 +207,7 @@ type ToolCallReviewResult struct {
 	Params                aitool.InvokeParams
 	DestinationIdentifier string
 	DirectlyAnswer        bool
+	Security              *BashRuleVerdict
 
 	caller *ToolCaller
 }
