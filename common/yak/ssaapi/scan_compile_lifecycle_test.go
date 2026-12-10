@@ -105,7 +105,7 @@ alert $call`),
 			}
 			require.Len(t, state.results, 1, "previous batch must be saved before the next batch scans")
 			require.Nil(t, state.results[0].memResult, "previous VM frame must no longer retain its Value graph")
-			require.Empty(t, state.results[0].symbol)
+			require.Zero(t, state.results[0].symbol.Count())
 			require.True(t, state.results[0].program.Program.Cache.IsInstructionSpillDisabled(),
 				"completed batch IR must remain resident until its struct scan finishes")
 		}))

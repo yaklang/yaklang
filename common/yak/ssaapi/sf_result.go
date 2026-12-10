@@ -45,12 +45,10 @@ type SyntaxFlowResult struct {
 	//from db
 	rule *schema.SyntaxFlowRule
 	// cache
-	// symbolMu guards symbol and unName (the GetValues result cache,
-	// yaklang/yaklang#5690). Plain RWMutex: embedded Config has no
-	// colliding Lock/Unlock/RLock/RUnlock methods, but a named field
-	// keeps copylocks/vet and future embeds from silently capturing it.
-	symbolMu sync.RWMutex
-	symbol   map[string]Values
+	// symbol caches GetValues results by variable name; the unnamed values
+	// live under "_". It is a SafeMap so concurrent first queries for
+	// different variables cannot race on the map (yaklang/yaklang#5690).
+	symbol *utils.SafeMap[Values]
 
 	// variable
 	alertVariable []string
@@ -59,8 +57,6 @@ type SyntaxFlowResult struct {
 	size int // value size
 	// message info
 	checkMsg []string
-
-	unName Values
 
 	riskMap      map[string]*schema.SSARisk
 	riskCountMap map[string]int64
@@ -73,7 +69,7 @@ type SyntaxFlowResult struct {
 
 func createEmptyResult() *SyntaxFlowResult {
 	return &SyntaxFlowResult{
-		symbol:        make(map[string]Values),
+		symbol:        utils.NewSafeMap[Values](),
 		riskMap:       make(map[string]*schema.SSARisk),
 		riskCountMap:  make(map[string]int64),
 		riskPositions: make(map[string]struct{}),

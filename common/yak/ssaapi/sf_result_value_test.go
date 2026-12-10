@@ -8,18 +8,16 @@ import (
 )
 
 func TestSyntaxFlowResultGetValueUnnamedOutOfRange(t *testing.T) {
-	r := &SyntaxFlowResult{
-		unName: Values{},
-	}
+	r := createEmptyResult()
+	r.symbol.Set("_", Values{})
 	_, err := r.GetValue("_", 0)
 	require.Error(t, err, "out-of-range unnamed index must return an error, not panic")
 	assert.Contains(t, err.Error(), "index out of range")
 }
 
 func TestSyntaxFlowResultGetValueUnnamedNegative(t *testing.T) {
-	r := &SyntaxFlowResult{
-		unName: Values{},
-	}
+	r := createEmptyResult()
+	r.symbol.Set("_", Values{})
 	_, err := r.GetValue("_", -1)
 	require.Error(t, err, "negative unnamed index must return an error, not panic")
 }

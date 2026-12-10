@@ -118,20 +118,15 @@ func (r *SyntaxFlowResult) GetValues(name string) Values {
 	if name == "_" {
 		return r.GetUnNameValues()
 	}
-	// Fast-path cache hit under RLock (#5690: concurrent GetValues on
-	// different variables must not race on r.symbol).
-	r.symbolMu.RLock()
-	if r.symbol != nil {
-		if vs, ok := r.symbol[name]; ok {
-			r.symbolMu.RUnlock()
-			return vs
-		}
+	// cache hit: SafeMap takes the read lock, so concurrent GetValues for
+	// different variables never touch the map together (#5690).
+	if vs, ok := r.symbol.Get(name); ok {
+		return vs
 	}
-	r.symbolMu.RUnlock()
 
 	// Cache miss: compute outside the lock (DB / value conversion can be
-	// slow and must not block readers), then store under Lock with a
-	// double-check so concurrent misses for the same name keep one entry.
+	// slow and must not block readers), then store atomically so concurrent
+	// misses for the same name keep one entry.
 	var vs Values
 	found := false
 	if r.memResult != nil {
@@ -143,36 +138,30 @@ func (r *SyntaxFlowResult) GetValues(name string) Values {
 	if !found && r.dbResult != nil {
 		vs = r.getValueFromDB(name)
 		found = true
-	} else if !found && r.memResult == nil && r.dbResult == nil {
-		return nil
 	}
 	if !found {
 		return nil
 	}
 
-	r.symbolMu.Lock()
-	if r.symbol == nil {
-		r.symbol = make(map[string]Values)
+	prev, loaded := r.symbol.Update(name, func(old Values, loaded bool) (Values, bool) {
+		if loaded {
+			return old, false
+		}
+		return vs, true
+	})
+	if loaded {
+		return prev
 	}
-	if cached, ok := r.symbol[name]; ok {
-		r.symbolMu.Unlock()
-		return cached
-	}
-	r.symbol[name] = vs
-	r.symbolMu.Unlock()
 	return vs
 }
 
 // resetValueCache drops the cached values (struct scan frees the memory
-// result after Save and resets the cache under the same lock readers use).
+// result after Save and resets the cache that GetValues fills).
 func (r *SyntaxFlowResult) resetValueCache() {
-	if r == nil {
+	if r == nil || r.symbol == nil {
 		return
 	}
-	r.symbolMu.Lock()
-	r.symbol = make(map[string]Values)
-	r.unName = nil
-	r.symbolMu.Unlock()
+	r.symbol.Clear()
 }
 
 func (r *SyntaxFlowResult) GetValue(name string, index int) (*Value, error) {
@@ -225,28 +214,26 @@ func (r *SyntaxFlowResult) GetUnNameValues() Values {
 	if r == nil {
 		return nil
 	}
-	r.symbolMu.RLock()
-	if r.unName != nil {
-		vs := r.unName
-		r.symbolMu.RUnlock()
+	if vs, ok := r.symbol.Get("_"); ok {
 		return vs
 	}
-	r.symbolMu.RUnlock()
 	var vs Values
 	if r.memResult != nil {
 		vs = FromSFVMValues(r.memResult.UnNameValue)
 	} else if r.dbResult != nil {
 		vs = r.getValueFromDB("_")
-	}
-	if vs == nil {
+	} else {
 		return nil
 	}
-	r.symbolMu.Lock()
-	defer r.symbolMu.Unlock()
-	if r.unName != nil {
-		return r.unName
+	prev, loaded := r.symbol.Update("_", func(old Values, loaded bool) (Values, bool) {
+		if loaded {
+			return old, false
+		}
+		return vs, true
+	})
+	if loaded {
+		return prev
 	}
-	r.unName = vs
 	return vs
 }
 
