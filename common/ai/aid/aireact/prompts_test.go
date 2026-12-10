@@ -967,10 +967,12 @@ func TestPromptManager_GenerateAIBlueprintForgeParamsPrompt(t *testing.T) {
 
 	// 测试用例：上下文信息集成测试
 	t.Run("ContextIntegration", func(t *testing.T) {
-		// 设置一些上下文信息
+		// 设置一些上下文信息。
+		// 迭代值取 42/77 而不是 2/10：时间线标题形如 "2026/12/10 13:06:00-13:09:00"，
+		// 直接断言 "2/10" 会命中日期子串，导致测试在每月 10 日等日期失败。
 		react.AddToTimeline("note", "Previous task summary")
-		react.currentIteration = 2
-		react.config.MaxIterationCount = 10
+		react.currentIteration = 42
+		react.config.MaxIterationCount = 77
 
 		schema := `{"type": "object", "properties": {"test": {"type": "string"}}}`
 		prompt, err := react.promptManager.GenerateAIBlueprintForgeParamsPrompt(testAIForge, schema)
@@ -983,7 +985,8 @@ func TestPromptManager_GenerateAIBlueprintForgeParamsPrompt(t *testing.T) {
 			t.Fatal("Generated prompt should contain cumulative summary")
 		}
 
-		if utils.MatchAllOfSubString(prompt, "2/10") {
+		// 宿主迭代预算不应出现在提示词中；用注入值精确匹配，避免误伤时间线里的日期。
+		if utils.MatchAllOfSubString(prompt, "42/77") {
 			t.Fatal("Generated prompt must not expose host iteration information")
 		}
 
