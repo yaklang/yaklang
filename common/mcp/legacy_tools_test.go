@@ -1242,74 +1242,21 @@ func legacyHTTPFuzzerToolCases() map[string][]legacyToolCase {
 				},
 			},
 		},
-		"create_web_fuzzer_tab": {
-			{
-				name: "reject_missing_request",
-				args: map[string]any{
-					"isHttps": false,
-				},
-				wantErr:     true,
-				errContains: []string{"request is required"},
-			},
-		},
-		"execute_web_fuzzer_tab": {
-			{
-				name:        "reject_missing_page_id",
-				args:        map[string]any{},
-				wantErr:     true,
-				errContains: []string{"pageId"},
-			},
-		},
-		"query_web_fuzzer_execution_result": {
-			{
-				name:        "reject_missing_task_id",
-				args:        map[string]any{},
-				wantErr:     true,
-				errContains: []string{"taskId"},
-			},
-		},
-		"create_web_fuzzer_tabs": {
-			{
-				name:        "reject_empty_tabs",
-				args:        map[string]any{"tabs": []any{}},
-				wantErr:     true,
-				errContains: []string{"tabs", "must not be empty"},
-			},
-		},
-		"query_web_fuzzer_tabs": {
-			{
-				name: "query_compact_inventory",
-				args: map[string]any{"kind": "all", "includeRequest": false},
-				validate: func(t *testing.T, text string, result *rawmcp.CallToolResult) {
-					require.NotNil(t, result)
-					require.Contains(t, text, "totalTabs")
-				},
-			},
-		},
-		"update_web_fuzzer_tab": {
-			{
-				name:        "reject_missing_page_id",
-				args:        map[string]any{},
-				wantErr:     true,
-				errContains: []string{"pageId"},
-			},
-		},
-		"delete_web_fuzzer_tabs": {
-			{
-				name:        "reject_empty_page_ids",
-				args:        map[string]any{"pageIds": []string{}},
-				wantErr:     true,
-				errContains: []string{"pageIds", "must not be empty"},
-			},
-		},
-		"manage_web_fuzzer_tab_group": {
-			{
-				name:        "reject_unknown_action",
-				args:        map[string]any{"action": "invalid"},
-				wantErr:     true,
-				errContains: []string{"action"},
-			},
-		},
+		"execute_web_fuzzer_tab":            {{name: "reject_missing_tab_id", args: map[string]any{}, wantErr: true, errContains: []string{"tabId"}}},
+		"query_web_fuzzer_execution_result": {{name: "reject_missing_task_id", args: map[string]any{}, wantErr: true, errContains: []string{"taskId"}}},
+		"create_web_fuzzer_tabs":            {{name: "reject_empty_tabs", args: map[string]any{"tabs": []any{}}, wantErr: true, errContains: []string{"tabs"}}},
+		"update_web_fuzzer_tab":             {{name: "reject_missing_tab_id", args: map[string]any{}, wantErr: true, errContains: []string{"tabId"}}},
+		"close_web_fuzzer_tabs":             {{name: "reject_empty_tab_ids", args: map[string]any{"tabIds": []string{}}, wantErr: true, errContains: []string{"tabIds"}}},
+		"create_web_fuzzer_group":           {{name: "reject_empty_group", args: map[string]any{"groupName": "empty"}, wantErr: true, errContains: []string{"tabIds"}}},
+		"update_web_fuzzer_group":           {{name: "reject_missing_group_id", args: map[string]any{}, wantErr: true, errContains: []string{"groupId"}}},
+		"delete_web_fuzzer_group":           {{name: "require_member_disposition", args: map[string]any{}, wantErr: true, errContains: []string{"tabDisposition"}}},
+		"move_web_fuzzer_tabs":              {{name: "reject_empty_tab_ids", args: map[string]any{}, wantErr: true, errContains: []string{"tabIds"}}},
+		"set_web_fuzzer_group_tabs":         {{name: "reject_empty_membership", args: map[string]any{}, wantErr: true, errContains: []string{"tabIds"}}},
+		"get_web_fuzzer_tab":                {{name: "reject_missing_tab_id", args: map[string]any{}, wantErr: true, errContains: []string{"tabId"}}},
+		"get_web_fuzzer_group":              {{name: "reject_missing_group_id", args: map[string]any{}, wantErr: true, errContains: []string{"groupId"}}},
+		"list_web_fuzzer_tabs":              {{name: "reject_invalid_scope", args: map[string]any{"scope": "invalid"}, wantErr: true, errContains: []string{"scope"}}},
+		"list_web_fuzzer_groups":            {{name: "reject_invalid_limit", args: map[string]any{"limit": -1}, wantErr: true, errContains: []string{"limit"}}},
+		"get_web_fuzzer_workspace":          {{name: "reject_nested_depth", args: map[string]any{"depth": 3}, wantErr: true, errContains: []string{"depth"}}},
 	}
 }
 

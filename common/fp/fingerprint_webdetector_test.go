@@ -6,6 +6,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -29,6 +30,104 @@ func TestBuildWebPathRequestPacket_Order(t *testing.T) {
 
 	require.Equal(t, "GET "+webPath+" HTTP/1.1", lines[0])
 	require.Equal(t, "Host: "+target, lines[1])
+}
+
+func TestAssetInventoryVerifiedHTTP(t *testing.T) {
+	const serviceProbe = "Probe TCP GetRequest q|GET / HTTP/1.0\\r\\n\\r\\n|\nrarity 1\nmatch http m|^HTTP/1\\.[01] | p/HTTP fixture/\n"
+	webFirstPorts := utils.ParseStringToPorts(webPorts)
+	for _, https := range []bool{false, true} {
+		name := "http"
+		if https {
+			name = "https"
+		}
+		t.Run(name, func(t *testing.T) {
+			handler := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				_, _ = fmt.Fprint(w, "asset inventory fixture")
+			})
+			server := httptest.NewUnstartedServer(handler)
+			for slices.Contains(webFirstPorts, server.Listener.Addr().(*net.TCPAddr).Port) {
+				require.NoError(t, server.Listener.Close())
+				server = httptest.NewUnstartedServer(handler)
+			}
+			listener := &inventoryTLSListener{Listener: server.Listener}
+			server.Listener = listener
+			if https {
+				server.StartTLS()
+			} else {
+				server.Start()
+			}
+			defer server.Close()
+
+			addr := listener.Addr().(*net.TCPAddr)
+			matcher, err := NewDefaultFingerprintMatcher(NewConfig(
+				WithNmapRule(regressionProbeRules(t, serviceProbe)),
+				WithActiveMode(true), WithProbeTimeout(3*time.Second), WithDisableIotWebFingerprint(true),
+				WithCache(true), WithPreferVerifiedHTTP(true),
+			))
+			require.NoError(t, err)
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			result, err := matcher.MatchWithContext(ctx, addr.IP.String(), addr.Port)
+			require.NoError(t, err)
+			require.True(t, result.IsOpen())
+			require.Equal(t, name, result.GetServiceName())
+			require.NotEmpty(t, result.Fingerprint.HttpFlows)
+			require.Equal(t, http.StatusOK, result.Fingerprint.HttpFlows[0].StatusCode)
+			require.Equal(t, https, result.Fingerprint.HttpFlows[0].IsHTTPS)
+			if https {
+				require.True(t, result.Fingerprint.CheckedTLS)
+				require.NotEmpty(t, result.Fingerprint.TLSInspectResults)
+				require.Equal(t, server.Certificate().Raw, result.Fingerprint.TLSInspectResults[0].Raw)
+				return
+			}
+			require.False(t, result.Fingerprint.CheckedTLS)
+			require.Empty(t, result.Fingerprint.TLSInspectResults)
+			require.Zero(t, listener.tlsConnections.Load())
+
+			full, err := matcher.MatchWithContext(ctx, addr.IP.String(), addr.Port, WithPreferVerifiedHTTP(false))
+			require.NoError(t, err)
+			require.True(t, full.Fingerprint.CheckedTLS)
+			require.Positive(t, listener.tlsConnections.Load())
+
+			serviceOnly, err := matcher.MatchWithContext(ctx, addr.IP.String(), addr.Port,
+				WithCache(false), WithDisableWebFingerprint(true))
+			require.NoError(t, err)
+			require.True(t, serviceOnly.IsOpen())
+			require.Equal(t, name, serviceOnly.GetServiceName())
+			require.Empty(t, serviceOnly.Fingerprint.HttpFlows)
+		})
+	}
+}
+
+type inventoryTLSListener struct {
+	net.Listener
+	tlsConnections atomic.Int64
+}
+
+func (l *inventoryTLSListener) Accept() (net.Conn, error) {
+	conn, err := l.Listener.Accept()
+	if err != nil {
+		return nil, err
+	}
+	return &inventoryTLSConn{Conn: conn, tlsConnections: &l.tlsConnections}, nil
+}
+
+type inventoryTLSConn struct {
+	net.Conn
+	firstRead      sync.Once
+	tlsConnections *atomic.Int64
+}
+
+func (c *inventoryTLSConn) Read(buffer []byte) (int, error) {
+	n, err := c.Conn.Read(buffer)
+	if n > 0 {
+		c.firstRead.Do(func() {
+			if buffer[0] == 0x16 {
+				c.tlsConnections.Add(1)
+			}
+		})
+	}
+	return n, err
 }
 
 type capturedHTTPRequest struct {
@@ -158,7 +257,7 @@ func TestWebDetector_HTTPWaitHonorsProbeContext(t *testing.T) {
 				done := make(chan outcome, 1)
 				go func() {
 					// TLS has already established TCP reachability. Isolate the HTTP read.
-					open, _, _, _, err := matcher.fetchBannerFromHostPortWithTLSSkipped(true, ctx, nil, nil, host, port, 20480, "")
+					open, _, _, _, err := matcher.fetchBannerFromHostPortWithTLSSkipped(true, ctx, config, nil, nil, host, port)
 					done <- outcome{open, err}
 				}()
 				select {
@@ -234,9 +333,11 @@ func TestWebDetector_RedirectsShareHTTPProbeTimeout(t *testing.T) {
 	defer server.Close()
 	host, port, err := utils.ParseStringToHostPort(server.URL)
 	require.NoError(t, err)
-	matcher := &Matcher{Config: NewConfig(WithProbeTimeout(180 * time.Millisecond))}
+	matcher := &Matcher{Config: NewConfig(WithProbeTimeout(2 * time.Second))}
+	config := matcher.Config.copyForMatch()
+	WithProbeTimeout(180 * time.Millisecond)(config)
 	start := time.Now()
-	open, _, _, _, _ := matcher.fetchBannerFromHostPortWithTLSSkipped(true, context.Background(), nil, nil, host, port, 20480, "")
+	open, _, _, _, _ := matcher.fetchBannerFromHostPortWithTLSSkipped(true, context.Background(), config, nil, nil, host, port)
 	require.Less(t, time.Since(start), 500*time.Millisecond, "redirect hops must not restart the HTTP probe timeout")
 	require.True(t, open)
 	require.LessOrEqual(t, requests.Load(), int32(2))
@@ -263,13 +364,14 @@ func TestWebDetector_PassiveScanDoesNotFetchExtraPaths(t *testing.T) {
 					Info: &schema.CPE{Product: token}, Params: []any{"body", token}, Op: "=",
 				}}
 			}
-			config := NewConfig(WithOnlyEnableWebFingerprint(true), WithActiveMode(active), WithDisableIotWebFingerprint(true),
-				WithWebFingerprintRule([]*rule.FingerPrintRule{makeRule("/", "root-token"), makeRule("/favicon.ico", "icon-token")}),
+			config := NewConfig(WithOnlyEnableWebFingerprint(true), WithActiveMode(false), WithDisableIotWebFingerprint(true),
+				WithWebFingerprintRule([]*rule.FingerPrintRule{makeRule("/", "root-token")}),
 				WithProbeTimeout(time.Second))
 			config.DisableDefaultFingerprint = true
 			matcher, err := NewDefaultFingerprintMatcher(config)
 			require.NoError(t, err)
-			result, err := matcher.Match(host, port)
+			result, err := matcher.Match(host, port, WithActiveMode(active),
+				WithWebFingerprintRule([]*rule.FingerPrintRule{makeRule("/favicon.ico", "icon-token")}))
 			require.NoError(t, err)
 			require.Equal(t, OPEN, result.State)
 			require.Contains(t, strings.Join(result.Fingerprint.CPEs, " "), "root-token")
@@ -307,7 +409,7 @@ func TestWebDetector_ConcurrentTargetsKeepTheirOwnPathResponses(t *testing.T) {
 		}})
 	}
 	config := NewConfig(WithOnlyEnableWebFingerprint(true), WithDisableIotWebFingerprint(true),
-		WithWebFingerprintRule(rules), WithProbeTimeout(time.Second))
+		WithProbeTimeout(time.Second))
 	config.DisableDefaultFingerprint = true
 	matcher, err := NewDefaultFingerprintMatcher(config)
 	require.NoError(t, err)
@@ -318,7 +420,7 @@ func TestWebDetector_ConcurrentTargetsKeepTheirOwnPathResponses(t *testing.T) {
 		workers.Add(1)
 		go func(i int, host string, port int) {
 			defer workers.Done()
-			result, err := matcher.Match(host, port)
+			result, err := matcher.Match(host, port, WithWebFingerprintRule(rules[i:i+1]))
 			if err != nil || result == nil {
 				t.Errorf("target %d failed: %v", i, err)
 				return
@@ -330,4 +432,5 @@ func TestWebDetector_ConcurrentTargetsKeepTheirOwnPathResponses(t *testing.T) {
 		}(i, host, port)
 	}
 	workers.Wait()
+	require.Empty(t, config.WebFingerprintRules)
 }

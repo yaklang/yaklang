@@ -2,13 +2,15 @@ package yakgrpc
 
 import (
 	"context"
+	"strconv"
+	"sync"
+
 	"github.com/yaklang/yaklang/common/ai/aid/aicommon"
 	"github.com/yaklang/yaklang/common/consts"
+	"github.com/yaklang/yaklang/common/log"
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/yakgrpc/yakit"
 	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
-	"strconv"
-	"sync"
 )
 
 func (s *Server) UpdateFromYakitResource(ctx context.Context, req *ypb.UpdateFromYakitResourceRequest) (*ypb.Empty, error) {
@@ -134,19 +136,33 @@ func (s *Server) DelKey(ctx context.Context, req *ypb.GetKeyRequest) (*ypb.Empty
 
 func (s *Server) GetProjectKey(ctx context.Context, req *ypb.GetKeyRequest) (*ypb.GetKeyResult, error) {
 	result := yakit.GetProjectKey(s.GetProjectDatabase(), req.GetKey())
-	return &ypb.GetKeyResult{
-		Value: utils.EscapeInvalidUTF8Byte([]byte(result)),
-	}, nil
+	if req.GetKey() == yakit.WebFuzzerCacheProjectKey {
+		normalized, _, normalizeErr := yakit.NormalizeWebFuzzerLiveCache(result)
+		if normalizeErr != nil {
+			log.Warnf("normalize web fuzzer live cache failed: %v", normalizeErr)
+		} else {
+			result = normalized
+		}
+	}
+	return &ypb.GetKeyResult{Value: utils.EscapeInvalidUTF8Byte([]byte(result))}, nil
 }
 
 func (s *Server) SetProjectKey(ctx context.Context, req *ypb.SetKeyRequest) (*ypb.Empty, error) {
+	value := req.GetValue()
+	if req.GetKey() == yakit.WebFuzzerCacheProjectKey {
+		if err := yakit.SaveWebFuzzerLiveCache(s.GetProjectDatabase(), value); err != nil {
+			return nil, err
+		}
+		return &ypb.Empty{}, nil
+	}
+
 	if req.GetTTL() > 0 {
-		err := yakit.SetProjectKeyWithTTL(s.GetProjectDatabase(), req.GetKey(), req.GetValue(), int(req.GetTTL()))
+		err := yakit.SetProjectKeyWithTTL(s.GetProjectDatabase(), req.GetKey(), value, int(req.GetTTL()))
 		if err != nil {
 			return nil, err
 		}
 	} else {
-		err := yakit.SetProjectKey(s.GetProjectDatabase(), req.GetKey(), req.GetValue())
+		err := yakit.SetProjectKey(s.GetProjectDatabase(), req.GetKey(), value)
 		if err != nil {
 			return nil, err
 		}

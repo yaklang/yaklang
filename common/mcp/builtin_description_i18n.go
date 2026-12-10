@@ -31,14 +31,22 @@ var builtinToolDescriptionI18n = map[string]*schema.I18n{
 
 	// http / fuzzer
 	"http_fuzzer":                       schema.NewI18n("按参数发送 HTTP 数据包，可直接使用 fuzztag", "Send HTTP packets; fuzztag supported"),
-	"create_web_fuzzer_tab":             schema.NewI18n("在 Yakit 中创建单个 Web Fuzzer 标签页；多步复现请用 create_web_fuzzer_tabs", "Create one Web Fuzzer tab; use create_web_fuzzer_tabs for multi-step flows"),
 	"execute_web_fuzzer_tab":            schema.NewI18n("执行指定的 Web Fuzzer 标签页请求并等待完成", "Execute one existing Web Fuzzer tab request and wait for completion"),
 	"query_web_fuzzer_execution_result": schema.NewI18n("查询 Web Fuzzer 已完成任务的响应摘要", "Query response summaries for a completed Web Fuzzer task"),
 	"create_web_fuzzer_tabs":            schema.NewI18n("批量创建多个 Web Fuzzer 标签页并一次推送到 Yakit，适合漏洞复现多步骤展示", "Create multiple Web Fuzzer tabs in one push for multi-step repro"),
-	"query_web_fuzzer_tabs":             schema.NewI18n("查询当前用户可见的 Web Fuzzer 标签页/分组状态与可用颜色，修改前应先调用", "List visible Web Fuzzer tabs/groups and colors; call before mutations"),
-	"update_web_fuzzer_tab":             schema.NewI18n("部分更新已有 Web Fuzzer 标签页；可用 targetGroupId 移入分组，或 \"0\" 取消分组", "Partially update a Web Fuzzer tab; targetGroupId moves/ungroups"),
-	"delete_web_fuzzer_tabs":            schema.NewI18n("按 pageId 删除 Web Fuzzer 标签页；空分组会自动清理", "Delete Web Fuzzer tabs by pageId; empty groups are cleaned up"),
-	"manage_web_fuzzer_tab_group":       schema.NewI18n("创建/更新/删除 Web Fuzzer 标签页分组；先 query_web_fuzzer_tabs，再选不冲突的颜色", "Create/update/delete Web Fuzzer tab groups"),
+	"update_web_fuzzer_tab":             schema.NewI18n("部分更新已有 Web Fuzzer 标签页的请求与执行设置", "Partially update Web Fuzzer request and execution settings"),
+
+	"get_web_fuzzer_workspace":  schema.NewI18n("查询 Web Fuzzer 工作区结构，支持一层或两层展开", "Read the current workspace at depth 1 or 2"),
+	"get_web_fuzzer_tab":        schema.NewI18n("按 ID 查询一个 Web Fuzzer 标签及其请求配置", "Read one Web Fuzzer tab by ID"),
+	"get_web_fuzzer_group":      schema.NewI18n("按 ID 查询一个 Web Fuzzer 分组及成员数量", "Read one Web Fuzzer group by ID"),
+	"list_web_fuzzer_tabs":      schema.NewI18n("分页列出全部、未分组或指定组内的 Web Fuzzer 标签", "Page through all, ungrouped or group-member tabs"),
+	"list_web_fuzzer_groups":    schema.NewI18n("分页列出当前 Web Fuzzer 分组及全局颜色概览", "List current groups with global color overview"),
+	"create_web_fuzzer_group":   schema.NewI18n("新建非空分组，使用已有标签或同时创建请求", "Create a non-empty group from existing or new tabs"),
+	"update_web_fuzzer_group":   schema.NewI18n("修改分组名称、颜色等属性，不改变成员", "Update group metadata without changing membership"),
+	"delete_web_fuzzer_group":   schema.NewI18n("删除分组，明确选择保留或关闭成员标签", "Delete a group with an explicit member disposition"),
+	"set_web_fuzzer_group_tabs": schema.NewI18n("按指定顺序替换分组的全部成员，未保留的成员移至根层", "Replace and order all group members; unlisted tabs move to root"),
+	"move_web_fuzzer_tabs":      schema.NewI18n("移动已有标签，自动删除变空的源分组", "Move existing tabs and remove empty source groups"),
+	"close_web_fuzzer_tabs":     schema.NewI18n("关闭标签并清理空分组，保留执行历史", "Close tabs and empty groups, preserving execution history"),
 
 	// httpflow
 	"query_http_flow":       schema.NewI18n("按条件查询 HTTP 流量记录", "Query HTTP flows with filters"),

@@ -1,9 +1,12 @@
 package fp
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"fmt"
 	"net"
+	"net/http"
 	"strconv"
 	"strings"
 	"sync"
@@ -37,9 +40,19 @@ func (f *Matcher) webDetector(result *MatchResult, ctx context.Context, config *
 	if h == "" {
 		h = ip.String()
 	}
-	var inspectResults []*netx.TLSInspectResult
-	var tlsChecked bool
-	_, tlsChecked, inspectResults, redirectInfos, err := f.fetchBannerFromHostPort(ctx, nil, nil, h, port, int64(config.FingerprintDataSize), config.RuntimeId, config.Proxies...)
+	verifiedHTTP := config.PreferVerifiedHTTP && result.Fingerprint != nil && result.Fingerprint.confirmedPlainHTTP && result.GetServiceName() == "http"
+	_, tlsChecked, inspectResults, redirectInfos, err := f.fetchBannerFromHostPortWithTLSSkipped(verifiedHTTP, ctx, config, nil, nil, h, port)
+	if verifiedHTTP {
+		// Confirm that the Web request also succeeds over plaintext for this host and port.
+		if err == nil && len(redirectInfos) == 1 && !redirectInfos[0].IsHttps && isSuccessfulHTTPResponse(redirectInfos[0].Response) {
+			f.log("using verified plaintext HTTP for asset inventory: %v", utils2.HostPort(h, port))
+			tlsChecked = false
+		} else {
+			verifiedHTTP = false
+			result.Fingerprint.confirmedPlainHTTP = false
+			_, tlsChecked, inspectResults, redirectInfos, err = f.fetchBannerFromHostPortWithTLSSkipped(false, ctx, config, nil, nil, h, port)
+		}
+	}
 	if err != nil {
 		// TCP reachability alone is not a successful web probe. Preserve the
 		// incoming state and fingerprints so only_web keeps its classification
@@ -105,7 +118,7 @@ func (f *Matcher) webDetector(result *MatchResult, ctx context.Context, config *
 	}
 	for _, i := range redirectInfos {
 		var currentCPE []*schema.CPE
-		if !f.Config.DisableDefaultIotFingerprint {
+		if !config.DisableDefaultIotFingerprint {
 			f.log("matching IoT device fingerprints")
 			iotdevResults := iotdevfp.MatchAll(i.Response)
 			for _, iotdevResult := range iotdevResults {
@@ -162,7 +175,7 @@ func (f *Matcher) webDetector(result *MatchResult, ctx context.Context, config *
 			target := utils2.HostPort(host, port)
 			packet := buildWebPathRequestPacket(webPath, target)
 			f.log("sending request to path: %s", webPath)
-			ok, _, _, flow, err := f.fetchBannerFromHostPortWithTLSSkipped(tlsChecked, ctx, packet, inspectResults, h, port, int64(config.FingerprintDataSize), config.RuntimeId, config.Proxies...)
+			ok, _, _, flow, err := f.fetchBannerFromHostPortWithTLSSkipped(tlsChecked || verifiedHTTP, ctx, config, packet, inspectResults, h, port)
 			if err != nil {
 				return nil, err
 			}
@@ -172,7 +185,7 @@ func (f *Matcher) webDetector(result *MatchResult, ctx context.Context, config *
 			f := utils2.GetLastElement(flow)
 			return f.Response, nil
 		}
-		cpes := f.matcher.MatchResource(ctx, f.Config.ProbesMax, f.Config.GetWebFingerprintRules(), func(path string) (*rule.MatchResource, error) {
+		cpes := f.matcher.MatchResource(ctx, config.ProbesMax, config.webRulesForMatch(f.Config), func(path string) (*rule.MatchResource, error) {
 			res := &rule.MatchResource{
 				Protocol: "http",
 				Port:     port,
@@ -259,7 +272,7 @@ func (f *Matcher) webDetector(result *MatchResult, ctx context.Context, config *
 	return result, nil
 }
 
-func (f *Matcher) fetchBannerFromHostPortWithTLSSkipped(checkedTls bool, baseCtx context.Context, packet2 []byte, tlsInspectResults []*netx.TLSInspectResult, host string, port interface{}, bufferSize int64, runtimeId string, proxy ...string) (
+func (f *Matcher) fetchBannerFromHostPortWithTLSSkipped(checkedTls bool, baseCtx context.Context, config *Config, packet2 []byte, tlsInspectResults []*netx.TLSInspectResult, host string, port int) (
 	isPortOpen bool,
 	tlsChecked bool,
 	tlsResults []*netx.TLSInspectResult,
@@ -272,16 +285,15 @@ func (f *Matcher) fetchBannerFromHostPortWithTLSSkipped(checkedTls bool, baseCtx
 		return checkedTls, checkedTls, tlsInspectResults, nil, err
 	}
 
-	portInt, _ := strconv.Atoi(fmt.Sprint(port))
 	target := utils2.HostPort(host, port)
 
-	f.log("checking if target is TLS service: %v", target)
 	start := time.Now()
 
 	var isTls bool = len(tlsInspectResults) > 0
 	if !isTls && !checkedTls {
+		f.log("checking if target is TLS service: %v", target)
 		var inspectErr error
-		tlsCtx, cancel := context.WithTimeout(baseCtx, f.Config.ProbeTimeout)
+		tlsCtx, cancel := context.WithTimeout(baseCtx, config.ProbeTimeout)
 		tlsInspectResults, inspectErr = netx.TLSInspectContext(tlsCtx, target)
 		cancel()
 		if inspectErr != nil {
@@ -295,7 +307,7 @@ func (f *Matcher) fetchBannerFromHostPortWithTLSSkipped(checkedTls bool, baseCtx
 	// TLS detection and the HTTP request are separate probes. A plaintext
 	// service can consume the TLS budget and must still get an HTTP attempt.
 	// Redirects share this HTTP context, so each hop cannot restart the budget.
-	ctx, cancel := context.WithTimeout(baseCtx, f.Config.ProbeTimeout)
+	ctx, cancel := context.WithTimeout(baseCtx, config.ProbeTimeout)
 	defer cancel()
 	if err := ctx.Err(); err != nil {
 		return tlsChecked, tlsChecked, tlsInspectResults, nil, err
@@ -322,16 +334,16 @@ Accept: text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/w
 	rspDetail, err := lowhttp.HTTP(
 		lowhttp.WithContext(ctx),
 		lowhttp.WithTimeout(connectTimeout),
-		lowhttp.WithRuntimeId(runtimeId),
+		lowhttp.WithRuntimeId(config.RuntimeId),
 		lowhttp.WithHttps(isTls),
 		lowhttp.WithHost(host),
-		lowhttp.WithPort(portInt),
+		lowhttp.WithPort(port),
 		lowhttp.WithRequest(packet),
 		lowhttp.WithRedirectTimes(5),
 		lowhttp.WithJsRedirect(true),
-		lowhttp.WithProxy(proxy...),
+		lowhttp.WithProxy(config.Proxies...),
 		lowhttp.WithConnectTimeout(connectTimeout),
-		lowhttp.WithConnPool(f.Config.WebScanDisableConnPool),
+		lowhttp.WithConnPool(config.WebScanDisableConnPool),
 	)
 	if rspDetail != nil {
 		isOpen = isOpen || rspDetail.PortIsOpen
@@ -344,14 +356,12 @@ Accept: text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/w
 	return isOpen, tlsChecked, tlsInspectResults, rspDetail.RedirectRawPackets, nil
 }
 
-func (f *Matcher) fetchBannerFromHostPort(baseCtx context.Context, packet2 []byte, tlsInspectResults []*netx.TLSInspectResult, host string, port interface{}, bufferSize int64, runtimeId string, proxy ...string) (
-	isPortOpen bool,
-	tlsChecked bool,
-	tlsResults []*netx.TLSInspectResult,
-	flows []*lowhttp.RedirectFlow,
-	_ error,
-) {
-	return f.fetchBannerFromHostPortWithTLSSkipped(false, baseCtx, packet2, tlsInspectResults, host, port, bufferSize, runtimeId, proxy...)
+func isSuccessfulHTTPResponse(packet []byte) bool {
+	if !bytes.HasPrefix(packet, []byte("HTTP/1.")) {
+		return false
+	}
+	response, err := http.ReadResponse(bufio.NewReader(bytes.NewReader(packet)), nil)
+	return err == nil && response.StatusCode >= http.StatusOK && response.StatusCode < http.StatusMultipleChoices
 }
 
 func buildWebPathRequestPacket(webPath, target string) []byte {

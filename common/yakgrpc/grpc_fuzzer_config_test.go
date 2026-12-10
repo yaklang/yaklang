@@ -3,6 +3,7 @@ package yakgrpc
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/google/uuid"
@@ -224,4 +225,58 @@ func TestGRPCMUSTPASS_HTTPFuzzer_SNI(t *testing.T) {
 		require.True(t, handShankOK)
 	})
 
+}
+
+func TestGRPCMUSTPASS_FuzzerLiveCacheDedup(t *testing.T) {
+	client, server, err := NewLocalClientAndServerWithTempDatabase(t)
+	require.NoError(t, err)
+
+	ctx := context.Background()
+	cacheKey := yakit.WebFuzzerCacheProjectKey
+	assertDeduped := func(raw string) {
+		t.Helper()
+		var items []map[string]any
+		require.NoError(t, json.Unmarshal([]byte(raw), &items))
+		require.Len(t, items, 2)
+		require.Equal(t, "cache-group", items[0]["id"])
+		require.Equal(t, "old", items[0]["verbose"])
+		require.Equal(t, "cache-page", items[1]["id"])
+	}
+
+	older := `{"id":"cache-group","groupId":"0","verbose":"old"}`
+	page := `{"id":"cache-page","groupId":"cache-group","verbose":"page"}`
+	newer := `{"id":"cache-group","groupId":"0","verbose":"new"}`
+	rawWithDuplicates := "[" + older + "," + page + "," + newer + "]"
+
+	// Writes through the RPC boundary must be idempotent.
+	_, err = client.SetProjectKey(ctx, &ypb.SetKeyRequest{Key: cacheKey, Value: rawWithDuplicates})
+	require.NoError(t, err)
+	assertDeduped(yakit.GetProjectKey(server.GetProjectDatabase(), cacheKey))
+
+	// Reads must return a normalized value for a legacy dirty cache written
+	// directly to the DB, without racing a concurrent frontend write.
+	require.NoError(t, yakit.SetProjectKey(server.GetProjectDatabase(), cacheKey, rawWithDuplicates))
+	result, err := client.GetProjectKey(ctx, &ypb.GetKeyRequest{Key: cacheKey})
+	require.NoError(t, err)
+	assertDeduped(result.GetValue())
+
+	// Project-switch/startup repair persists the cleaned cache.
+	require.NoError(t, yakit.RepairWebFuzzerLiveCache(server.GetProjectDatabase()))
+	assertDeduped(yakit.GetProjectKey(server.GetProjectDatabase(), cacheKey))
+}
+
+func TestGRPCMUSTPASS_FuzzerLiveCacheSnapshotSave(t *testing.T) {
+	client, _, err := NewLocalClientAndServerWithTempDatabase(t)
+	require.NoError(t, err)
+	ctx := context.Background()
+	for _, snapshot := range []string{
+		`[{"id":"a","groupId":"0"},{"id":"b","groupId":"0"}]`,
+		`[{"id":"a","groupId":"0"}]`,
+	} {
+		_, err := client.SetProjectKey(ctx, &ypb.SetKeyRequest{Key: yakit.WebFuzzerCacheProjectKey, Value: snapshot})
+		require.NoError(t, err)
+		saved, err := client.GetProjectKey(ctx, &ypb.GetKeyRequest{Key: yakit.WebFuzzerCacheProjectKey})
+		require.NoError(t, err)
+		require.JSONEq(t, snapshot, saved.Value)
+	}
 }

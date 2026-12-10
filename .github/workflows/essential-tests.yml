@@ -12,8 +12,13 @@ on:
     types: [opened, synchronize, reopened, labeled, unlabeled]
     paths:
       - "common/**"
+      - "tools/**"
       - "internal/trafficfixture/**"
       - "embed/**"
+      # The reflect-prune release linker and its anchors live in tools/; a change
+      # to them (or to the CI scripts driving this workflow) must run this suite.
+      - "tools/**"
+      - ".github/scripts/**"
       - ".github/workflows/essential-tests.yml"
       - ".github/workflows/essential-cache-warm.yml"
       - ".github/actions/essential-go-cache/**"
@@ -204,12 +209,11 @@ jobs:
       - name: Validate cache policy and compile-only runner
         run: python3 -B -m unittest discover -s scripts/ci/tests -p 'test_*.py' -v
 
-      - name: Build yak binary
+      - name: Build reflect-pruned yak and run startup gate
         env:
           GOCACHE: ${{ env.GOCACHE }}
           GOMODCACHE: ${{ env.GOMODCACHE }}
-        run: |
-          go build -o "$RUNNER_TEMP/yak" common/yak/cmd/yak.go
+        run: ./scripts/ci/test-reflect-prune.sh --mode build --yak-out "$RUNNER_TEMP/yak"
 
       - name: Package yak artifact
         run: |
@@ -412,6 +416,63 @@ jobs:
 
       - name: Slim gate test (irify_exclude)
         run: go test -tags irify_exclude -run '^TestSlimGate_' -timeout 5m ./common/yakgrpc ./common/yak/cmd/yakcmds ./common/syntaxflow/sfdb
+
+  reflect-prune-anchors:
+    timeout-minutes: 15
+    needs: [check-wip, prepare-yak]
+    if: needs.check-wip.outputs.should_run_tests == 'true' && needs.prepare-yak.result == 'success'
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Check out code
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ needs.prepare-yak.outputs.fork_repo || github.repository }}
+          ref: ${{ needs.prepare-yak.outputs.target_ref || github.sha }}
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Restore toolchain and Go caches
+        id: go_cache
+        uses: ./.github/actions/essential-go-cache
+
+      - name: Verify reflect-prune-link and reflection closure anchors
+        env:
+          GOCACHE: ${{ env.GOCACHE }}
+          GOMODCACHE: ${{ env.GOMODCACHE }}
+        run: ./scripts/ci/test-reflect-prune.sh --mode anchors
+
+  # Anchors for the tiered-inlining (-gcflags="<pkg>=-l") release profile.
+  # Every step here is a hard, blocking gate: the unit tests prove inlining is
+  # really suppressed (compiler -m), that log/stack caller attribution is
+  # unchanged under -l, and that the -X build stamp works; --check-profiles
+  # fails the job as soon as a profile pattern matches no linked package.
+  tiered-inlining-anchors:
+    timeout-minutes: 15
+    needs: [check-wip, prepare-yak]
+    if: needs.check-wip.outputs.should_run_tests == 'true' && needs.prepare-yak.result == 'success'
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Check out the selected revision
+        uses: actions/checkout@v4
+        with:
+          repository: ${{ needs.prepare-yak.outputs.fork_repo || github.repository }}
+          ref: ${{ needs.prepare-yak.outputs.target_ref || github.sha }}
+          persist-credentials: false
+
+      - name: Restore toolchain and Go caches
+        id: go_cache
+        uses: ./.github/actions/essential-go-cache
+
+      - name: Tiered-inlining anchor unit tests (must stay green)
+        env:
+          GOCACHE: ${{ env.GOCACHE }}
+          GOMODCACHE: ${{ env.GOMODCACHE }}
+        run: go test -v -count=1 ./tools/tiered-inlining/...
+
+      - name: Profile coverage gate (fails on inert/dead patterns)
+        env:
+          GOCACHE: ${{ env.GOCACHE }}
+          GOMODCACHE: ${{ env.GOMODCACHE }}
+        run: go run ./tools/tiered-inlining --check-profiles --profile=on --tags=gzip_embed
 
   prepare-yakgrpc:
     timeout-minutes: 25
@@ -1226,6 +1287,8 @@ jobs:
     needs:
       - check-wip
       - slim-gate
+      - reflect-prune-anchors
+      - tiered-inlining-anchors
       - embedded-resources
       - ipc-smoke
       - prepared-startup
@@ -1242,6 +1305,8 @@ jobs:
         env:
           SHOULD_RUN_TESTS: ${{ needs.check-wip.outputs.should_run_tests }}
           SLIM_RESULT: ${{ needs.slim-gate.result }}
+          REFLECT_PRUNE_RESULT: ${{ needs.reflect-prune-anchors.result }}
+          TIERED_INLINING_RESULT: ${{ needs.tiered-inlining-anchors.result }}
           RESOURCES_RESULT: ${{ needs.embedded-resources.result }}
           IPC_RESULT: ${{ needs.ipc-smoke.result }}
           STARTUP_RESULT: ${{ needs.prepared-startup.result }}
@@ -1254,7 +1319,7 @@ jobs:
             exit 0
           fi
 
-          for result in "$RESOURCES_RESULT" "$SLIM_RESULT" "$IPC_RESULT" "$STARTUP_RESULT" "$LOCAL_RESULT" "$YAKGRPC_RESULT" "$COREPLUGIN_RESULT"; do
+          for result in "$RESOURCES_RESULT" "$SLIM_RESULT" "$REFLECT_PRUNE_RESULT" "$TIERED_INLINING_RESULT" "$IPC_RESULT" "$STARTUP_RESULT" "$LOCAL_RESULT" "$YAKGRPC_RESULT" "$COREPLUGIN_RESULT"; do
             if [ "$result" != "success" ]; then
               echo "Full test scope did not pass: $result" >&2
               exit 1

@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"github.com/yaklang/yaklang/common/schema"
+	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
 )
 
@@ -182,4 +184,74 @@ func TestWebFuzzerTabUpdatePushIsBackwardCompatible(t *testing.T) {
 	require.Equal(t, WebFuzzerTabPushActionUpdate, payload["action"])
 	require.NotContains(t, payload, "data", "legacy clients treat data as newly-created tabs")
 	require.Contains(t, payload, "changedData")
+}
+
+func TestNormalizeWebFuzzerLiveCache(t *testing.T) {
+	t.Run("empty cache is unchanged", func(t *testing.T) {
+		normalized, changed, err := NormalizeWebFuzzerLiveCache("")
+		require.NoError(t, err)
+		require.False(t, changed)
+		require.Equal(t, "", normalized)
+	})
+
+	t.Run("unique cache is unchanged byte for byte", func(t *testing.T) {
+		raw := `[{"id":"page-1","verbose":"one"},{"id":"page-2","verbose":"two"}]`
+		normalized, changed, err := NormalizeWebFuzzerLiveCache(raw)
+		require.NoError(t, err)
+		require.False(t, changed)
+		require.Equal(t, raw, normalized)
+	})
+
+	t.Run("duplicate id keeps first payload and position", func(t *testing.T) {
+		raw := `[{"id":"group-1","verbose":"old"},{"id":"page-1","verbose":"page"},{"id":"group-1","verbose":"new"}]`
+		normalized, changed, err := NormalizeWebFuzzerLiveCache(raw)
+		require.NoError(t, err)
+		require.True(t, changed)
+
+		var items []map[string]any
+		require.NoError(t, json.Unmarshal([]byte(normalized), &items))
+		require.Len(t, items, 2)
+		require.Equal(t, "group-1", items[0]["id"])
+		require.Equal(t, "old", items[0]["verbose"])
+		require.Equal(t, "page-1", items[1]["id"])
+	})
+
+	t.Run("invalid json is rejected", func(t *testing.T) {
+		raw := `[{"id":"page-1"}`
+		normalized, changed, err := NormalizeWebFuzzerLiveCache(raw)
+		require.Error(t, err)
+		require.False(t, changed)
+		require.Equal(t, raw, normalized)
+	})
+
+	t.Run("item without id is rejected", func(t *testing.T) {
+		raw := `[{"verbose":"missing id"}]`
+		normalized, changed, err := NormalizeWebFuzzerLiveCache(raw)
+		require.ErrorContains(t, err, "has no id")
+		require.False(t, changed)
+		require.Equal(t, raw, normalized)
+	})
+}
+
+func TestRepairWebFuzzerLiveCache(t *testing.T) {
+	db, err := utils.CreateTempTestDatabaseInMemory()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	require.NoError(t, db.AutoMigrate(&schema.ProjectGeneralStorage{}).Error)
+
+	raw := `[{"id":"group-1","verbose":"old"},{"id":"page-1","verbose":"page"},{"id":"group-1","verbose":"new"}]`
+	require.NoError(t, SetProjectKey(db, WebFuzzerCacheProjectKey, raw))
+
+	require.NoError(t, RepairWebFuzzerLiveCache(db))
+	normalized := GetProjectKey(db, WebFuzzerCacheProjectKey)
+
+	var items []map[string]any
+	require.NoError(t, json.Unmarshal([]byte(normalized), &items))
+	require.Len(t, items, 2)
+	require.Equal(t, "group-1", items[0]["id"])
+	require.Equal(t, "old", items[0]["verbose"])
+
+	// Repair is idempotent.
+	require.NoError(t, RepairWebFuzzerLiveCache(db))
+	require.Equal(t, normalized, GetProjectKey(db, WebFuzzerCacheProjectKey))
 }

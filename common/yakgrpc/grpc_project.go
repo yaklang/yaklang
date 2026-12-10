@@ -109,6 +109,9 @@ func (s *Server) SetCurrentProject(ctx context.Context, req *ypb.SetCurrentProje
 		consts.SetDefaultYakitProjectDatabaseName(path)
 		err = consts.SetGormProjectDatabase(path)
 		if err == nil {
+			if repairErr := yakit.RepairWebFuzzerLiveCache(consts.GetGormProjectDatabase()); repairErr != nil {
+				log.Warnf("repair web fuzzer live cache failed: %v", repairErr)
+			}
 			s.resetReActSessionRuntimeAfterProjectSwitch()
 			s.StartAIReActScheduler()
 		}

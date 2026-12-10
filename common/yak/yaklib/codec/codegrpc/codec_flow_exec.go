@@ -44,7 +44,12 @@ func CodecFlowExec(req *ypb.CodecRequestFlow) (resp *ypb.CodecResponse, err erro
 	codecFlow := NewCodecExecFlow(text, req.GetWorkFlow())
 	flowValue := reflect.ValueOf(codecFlow)
 	for _, work := range codecFlow.Flow {
-		methodValue := flowValue.MethodByName(work.CodecType)
+		// A reflect-pruned release binary may not retain this method: degrade to
+		// a clear error instead of panicking or throwing "unreachable method".
+		methodValue, ok := utils.SafeReflectMethodByName(flowValue, work.CodecType)
+		if !ok {
+			return nil, utils.Errorf("codec method %q is unavailable in this build (reflect-pruned)", work.CodecType)
+		}
 		methodType := methodValue.Type()
 
 		params := make(map[string]string)

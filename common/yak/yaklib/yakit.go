@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io/ioutil"
+	"math"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -872,35 +873,55 @@ func (y *YakitTable) Append(data ...interface{}) {
 }
 
 func MarshalYakitOutput(t interface{}) (string, string) {
+	if risk, ok := t.(*schema.Risk); ok {
+		if risk == nil {
+			return "", ""
+		}
+		output := risk.ToGRPCModel()
+		output.CreatedAt = time.Now().Unix()
+		output.UpdatedAt = output.CreatedAt
+		// The risk event wire format uses byte arrays for packet evidence.
+		raw, err := json.Marshal(struct {
+			*ypb.Risk
+			Request  []uint16 `json:"Request"`
+			Response []uint16 `json:"Response"`
+		}{
+			Risk:     output,
+			Request:  riskEventPacketBytes(output.Request),
+			Response: riskEventPacketBytes(output.Response),
+		})
+		if err != nil {
+			return "", ""
+		}
+		return "json-risk", string(raw)
+	}
+	// Existing messages and text already have the form used by the output.
+	switch value := t.(type) {
+	case *ypb.ExecResult:
+		if value.GetIsMessage() {
+			progress := float64(value.GetProgress())
+			if math.IsNaN(progress) || math.IsInf(progress, 0) {
+				return "", ""
+			}
+			content := gjson.ParseBytes(value.GetMessage()).Get("content")
+			return strings.Clone(content.Get("level").String()), content.Get("data").String()
+		}
+	case string:
+		return "info", utils.EscapeInvalidUTF8Byte([]byte(value))
+	case []byte:
+		return "info", utils.EscapeInvalidUTF8Byte(value)
+	}
+
 	raw, err := json.Marshal(t)
 	if err != nil {
 		return "", ""
 	}
 
-	switch ret := t.(type) {
+	switch t.(type) {
 	case *fp.MatchResult:
 		return "fingerprint", string(raw)
 	case *synscan.SynScanResult:
 		return "synscan-result", string(raw)
-	case *schema.Risk:
-		ret.CreatedAt = time.Now()
-		ret.UpdatedAt = time.Now()
-		output := ret.ToGRPCModel()
-		a, err := utils.ToMapParams(output)
-		if err != nil {
-			return "", ""
-		}
-		a["Request"] = funk.Map(output.Request, func(i byte) uint {
-			return uint(i)
-		}).([]uint)
-		a["Response"] = funk.Map(output.Response, func(i byte) uint {
-			return uint(i)
-		}).([]uint)
-		raw, err := json.Marshal(a)
-		if err != nil {
-			return "", ""
-		}
-		return "json-risk", string(raw)
 	case *schema.HTTPFlow:
 		return "json-httpflow", string(raw)
 	case *YakitTable:
@@ -921,21 +942,17 @@ func MarshalYakitOutput(t interface{}) (string, string) {
 		return "feature-text-data", string(raw)
 	case *YakitStatusCard:
 		return "feature-status-card-data", string(raw)
-	case *ypb.ExecResult:
-		if ret.IsMessage {
-			contentResult := gjson.Parse(string(ret.Message)).Get("content")
-			level := contentResult.Get("level").String()
-			data := contentResult.Get("data").String()
-			return level, data
-		}
-		return "json", string(raw)
-	case string:
-		return "info", utils.EscapeInvalidUTF8Byte([]byte(ret))
-	case []byte:
-		return "info", utils.EscapeInvalidUTF8Byte(ret)
 	default:
 		return "json", string(raw)
 	}
+}
+
+func riskEventPacketBytes(packet []byte) []uint16 {
+	numbers := make([]uint16, len(packet))
+	for i, value := range packet {
+		numbers[i] = uint16(value)
+	}
+	return numbers
 }
 
 func NewPortFromMatchResult(f *fp.MatchResult) *schema.Port {
@@ -981,27 +998,28 @@ func NewPortFromSynScanResult(f *synscan.SynScanResult) *schema.Port {
 }
 
 func YakitMessageGenerator(i interface{}) ([]byte, error) {
-	raw, err := json.Marshal(i)
-	if err != nil {
-		return nil, err
-	}
-
-	msg := &YakitMessage{}
+	var messageType string
 	switch i.(type) {
 	case *YakitStatusCard:
-		msg.Type = "status-card"
-		msg.Content = raw
+		messageType = "status-card"
 	case *YakitProgress:
-		msg.Type = "progress"
-		msg.Content = raw
+		messageType = "progress"
 	case *YakitLog:
-		msg.Type = "log"
-		msg.Content = raw
+		messageType = "log"
 	default:
+		if _, err := json.Marshal(i); err != nil {
+			return nil, err
+		}
 		return nil, utils.Errorf("unknown type: %v", reflect.TypeOf(i))
 	}
 
-	return json.Marshal(msg)
+	return json.Marshal(struct {
+		Type    string      `json:"type"`
+		Content interface{} `json:"content"`
+	}{
+		Type:    messageType,
+		Content: i,
+	})
 }
 
 // 设置基本图形
