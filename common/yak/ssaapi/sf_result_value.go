@@ -118,25 +118,61 @@ func (r *SyntaxFlowResult) GetValues(name string) Values {
 	if name == "_" {
 		return r.GetUnNameValues()
 	}
-	// cache
-	if vs, ok := r.symbol[name]; ok {
-		return vs
-	}
-
-	// memory
-	if r.memResult != nil {
-		if v, ok := r.memResult.SymbolTable.Get(name); ok {
-			vs := FromSFVMValues(v)
-			r.symbol[name] = vs
+	// Fast-path cache hit under RLock (#5690: concurrent GetValues on
+	// different variables must not race on r.symbol).
+	r.symbolMu.RLock()
+	if r.symbol != nil {
+		if vs, ok := r.symbol[name]; ok {
+			r.symbolMu.RUnlock()
 			return vs
 		}
 	}
-	if r.dbResult != nil {
-		vs := r.getValueFromDB(name)
-		r.symbol[name] = vs
-		return vs
+	r.symbolMu.RUnlock()
+
+	// Cache miss: compute outside the lock (DB / value conversion can be
+	// slow and must not block readers), then store under Lock with a
+	// double-check so concurrent misses for the same name keep one entry.
+	var vs Values
+	found := false
+	if r.memResult != nil {
+		if v, ok := r.memResult.SymbolTable.Get(name); ok {
+			vs = FromSFVMValues(v)
+			found = true
+		}
 	}
-	return nil
+	if !found && r.dbResult != nil {
+		vs = r.getValueFromDB(name)
+		found = true
+	} else if !found && r.memResult == nil && r.dbResult == nil {
+		return nil
+	}
+	if !found {
+		return nil
+	}
+
+	r.symbolMu.Lock()
+	if r.symbol == nil {
+		r.symbol = make(map[string]Values)
+	}
+	if cached, ok := r.symbol[name]; ok {
+		r.symbolMu.Unlock()
+		return cached
+	}
+	r.symbol[name] = vs
+	r.symbolMu.Unlock()
+	return vs
+}
+
+// resetValueCache drops the cached values (struct scan frees the memory
+// result after Save and resets the cache under the same lock readers use).
+func (r *SyntaxFlowResult) resetValueCache() {
+	if r == nil {
+		return
+	}
+	r.symbolMu.Lock()
+	r.symbol = make(map[string]Values)
+	r.unName = nil
+	r.symbolMu.Unlock()
 }
 
 func (r *SyntaxFlowResult) GetValue(name string, index int) (*Value, error) {
@@ -189,17 +225,29 @@ func (r *SyntaxFlowResult) GetUnNameValues() Values {
 	if r == nil {
 		return nil
 	}
+	r.symbolMu.RLock()
+	if r.unName != nil {
+		vs := r.unName
+		r.symbolMu.RUnlock()
+		return vs
+	}
+	r.symbolMu.RUnlock()
+	var vs Values
+	if r.memResult != nil {
+		vs = FromSFVMValues(r.memResult.UnNameValue)
+	} else if r.dbResult != nil {
+		vs = r.getValueFromDB("_")
+	}
+	if vs == nil {
+		return nil
+	}
+	r.symbolMu.Lock()
+	defer r.symbolMu.Unlock()
 	if r.unName != nil {
 		return r.unName
 	}
-	if r.memResult != nil {
-		// memory
-		r.unName = FromSFVMValues(r.memResult.UnNameValue)
-	} else if r.dbResult != nil {
-		// database
-		r.unName = r.getValueFromDB("_")
-	}
-	return r.unName
+	r.unName = vs
+	return vs
 }
 
 func (r *SyntaxFlowResult) GetResultSaveKind() ssaconfig.SFResultSaveKind {

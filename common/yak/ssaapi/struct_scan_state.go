@@ -682,8 +682,7 @@ func (s *structScanState) keepResults(found []*SyntaxFlowResult) {
 				continue
 			}
 			res.memResult = nil
-			res.symbol = make(map[string]Values)
-			res.unName = nil
+			res.resetValueCache()
 		}
 		s.mu.Lock()
 		s.results = append(s.results, found...)

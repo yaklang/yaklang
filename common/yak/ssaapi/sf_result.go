@@ -45,7 +45,12 @@ type SyntaxFlowResult struct {
 	//from db
 	rule *schema.SyntaxFlowRule
 	// cache
-	symbol map[string]Values
+	// symbolMu guards symbol and unName (the GetValues result cache,
+	// yaklang/yaklang#5690). Plain RWMutex: embedded Config has no
+	// colliding Lock/Unlock/RLock/RUnlock methods, but a named field
+	// keeps copylocks/vet and future embeds from silently capturing it.
+	symbolMu sync.RWMutex
+	symbol   map[string]Values
 
 	// variable
 	alertVariable []string
