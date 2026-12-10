@@ -29,10 +29,8 @@ func TestMatchConfigCopiesKeepTheirOwnAppendedWebRules(t *testing.T) {
 	config.WebFingerprintRules = make([]*rule.FingerPrintRule, 1, 3)
 	config.WebFingerprintRules[0] = rule.NewEmptyFingerPrintRule()
 
-	first, err := config.copyForMatch()
-	require.NoError(t, err)
-	second, err := config.copyForMatch()
-	require.NoError(t, err)
+	first := config.copyForMatch()
+	second := config.copyForMatch()
 
 	firstExtra := rule.NewEmptyFingerPrintRule()
 	secondExtra := rule.NewEmptyFingerPrintRule()
@@ -41,6 +39,32 @@ func TestMatchConfigCopiesKeepTheirOwnAppendedWebRules(t *testing.T) {
 	require.Same(t, firstExtra, first.WebFingerprintRules[1])
 	require.Same(t, secondExtra, second.WebFingerprintRules[1])
 	require.Len(t, config.WebFingerprintRules, 1)
+}
+
+func TestMatchConfigCopyOfLoadedWebRules(t *testing.T) {
+	defaults, err := GetDefaultWebFingerprintRules()
+	require.NoError(t, err)
+	require.NotEmpty(t, defaults)
+	custom := rule.NewEmptyFingerPrintRule()
+	config := NewConfig(WithWebFingerprintRule([]*rule.FingerPrintRule{custom}))
+
+	combined := config.GetWebFingerprintRules()
+	require.Len(t, combined, len(defaults)+1)
+	inherited := config.copyForMatch().webRulesForMatch(config)
+	require.Same(t, &combined[0], &inherited[0])
+
+	extra := rule.NewEmptyFingerPrintRule()
+	withExtra := config.copyForMatch()
+	WithWebFingerprintRule([]*rule.FingerPrintRule{extra})(withExtra)
+	rules := withExtra.webRulesForMatch(config)
+	require.Len(t, rules, len(defaults)+2)
+	require.Same(t, custom, rules[len(defaults)])
+	require.Same(t, extra, rules[len(defaults)+1])
+
+	withoutDefaults := config.copyForMatch()
+	withoutDefaults.DisableDefaultFingerprint = true
+	require.Equal(t, []*rule.FingerPrintRule{custom}, withoutDefaults.webRulesForMatch(config))
+	require.Len(t, config.GetWebFingerprintRules(), len(defaults)+1)
 }
 
 func TestWebFingerprintRulesInitDuringMatchConfigCopy(t *testing.T) {
@@ -70,4 +94,32 @@ func TestWebFingerprintRulesInitDuringMatchConfigCopy(t *testing.T) {
 	}()
 	close(start)
 	wg.Wait()
+}
+
+func TestMatchConfigCopyDuringOpenPortReporting(t *testing.T) {
+	config := NewConfig()
+	calls := 0
+	config.Configure(WithOnPortOpenCallback(func(*MatchResult) { calls++ }))
+	matcher := &Matcher{Config: config}
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Add(2)
+	go func() {
+		defer wg.Done()
+		<-start
+		for range 64 {
+			_ = config.copyForMatch()
+		}
+	}()
+	go func() {
+		defer wg.Done()
+		<-start
+		matcher.reportOpen(&MatchResult{Target: "fixture", Port: 80, State: OPEN})
+		matcher.reportOpen(&MatchResult{Target: "fixture", Port: 80, State: OPEN})
+	}()
+	close(start)
+	wg.Wait()
+	require.Equal(t, 1, calls)
+	require.NotNil(t, config.OpenPortSyncMap)
+	require.Same(t, config.OpenPortSyncMap, config.copyForMatch().OpenPortSyncMap)
 }

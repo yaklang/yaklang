@@ -42,14 +42,17 @@ func (m *Matcher) reportOpen(port *MatchResult) {
 	defer reportOpenMutex.Unlock()
 	port.mergeProtocolFields(nil)
 
+	m.Config.matchConfigMu.Lock()
 	if m.Config.OpenPortSyncMap == nil {
 		m.Config.OpenPortSyncMap = new(sync.Map)
 	}
+	openPorts := m.Config.OpenPortSyncMap
+	m.Config.matchConfigMu.Unlock()
 	idt := port.Identifier()
 
-	_, ok := m.Config.OpenPortSyncMap.Load(idt)
+	_, ok := openPorts.Load(idt)
 	if !ok {
-		m.Config.OpenPortSyncMap.Store(idt, struct{}{})
+		openPorts.Store(idt, struct{}{})
 		if utils2.IsNil(m.Config.OnPortOpenCallback) || m.Config.OnPortOpenCallback == nil {
 			log.Infof("fast: %v", port.String())
 			return
@@ -79,11 +82,7 @@ func (f *Matcher) MatchWithContext(ctx context.Context, host string, port int, o
 
 	config := f.Config
 	if len(options) > 0 || proto == "udp" {
-		config, err = f.Config.copyForMatch()
-		if err != nil {
-			return nil, errors.Errorf("copy config failed: %s", err)
-		}
-
+		config = f.Config.copyForMatch()
 		for _, p := range options {
 			p(config)
 		}
@@ -214,7 +213,7 @@ func (f *Matcher) MatchWithContext(ctx context.Context, host string, port int, o
 		serviceName := result.GetServiceName()
 		f.log("service name detected: %v", serviceName)
 
-		if ctx.Err() != nil || f.Config.DisableWebFingerprint || result.GetProto() == UDP || config.CanOnlyScanUDP() {
+		if ctx.Err() != nil || config.DisableWebFingerprint || result.GetProto() == UDP || config.CanOnlyScanUDP() {
 			return result, nil
 		}
 
