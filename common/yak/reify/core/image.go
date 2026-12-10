@@ -47,6 +47,13 @@ type Relocation struct {
 
 // ProgramHeader is one ELF program-header entry. Non-ELF loaders leave the
 // slice empty.
+// IATInfo is one import address table range.
+type IATInfo struct {
+	Address uint64 `json:"address"`
+	Size    uint64 `json:"size"`
+	Source  string `json:"source,omitempty"`
+}
+
 type ProgramHeader struct {
 	Type     uint32 `json:"type"`
 	Flags    uint32 `json:"flags"`
@@ -71,6 +78,12 @@ type Image struct {
 	Relocations    []Relocation    `json:"relocations,omitempty"`
 	// DynamicLibraries lists DT_NEEDED (or the platform equivalent) names.
 	DynamicLibraries []string `json:"dynamic_libraries,omitempty"`
+	// PDBPath is the CodeView record path from a PE debug directory. It is
+	// empty for ELF and Mach-O images.
+	PDBPath string `json:"pdb_path,omitempty"`
+	// IAT is the import address table. A PE may leave directory entry 12 at
+	// zero while its import descriptors still name a usable table.
+	IAT *IATInfo `json:"iat,omitempty"`
 
 	// Compact lazy indexes storing int32 indices into Symbols/Relocations so the
 	// index never duplicates full symbol.Symbol or Relocation values in memory.

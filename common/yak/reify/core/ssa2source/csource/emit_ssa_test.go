@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/yaklang/yaklang/common/yak/reify/core"
+	"github.com/yaklang/yaklang/common/yak/ssa"
 )
 
 func TestEmittedNameKeepsELFUnderscore(t *testing.T) {
@@ -148,5 +149,64 @@ func TestSSADataKeepsDistantWindows(t *testing.T) {
 	data.coalesce()
 	if len(data.blobs) != 2 {
 		t.Fatalf("distant blob count = %d, want 2", len(data.blobs))
+	}
+}
+
+func TestNegativeConstantNormalizesU32AndSigned(t *testing.T) {
+	for _, test := range []struct {
+		name string
+		raw  any
+		want uint64
+		ok   bool
+	}{
+		{"int64 negative", int64(-4096), 4096, true},
+		{"int32 negative", int32(-16), 16, true},
+		{"u32 high bit", uint32(0xfffff000), 0x1000, true},
+		{"u64 small", uint64(8), 0, false},
+		{"u32 small", uint32(8), 0, false},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			magnitude, ok := negativeConstant(ssa.NewConst(test.raw))
+			if ok != test.ok || magnitude != test.want {
+				t.Fatalf("negativeConstant(%v) = %#x, %v; want %#x, %v", test.raw, magnitude, ok, test.want, test.ok)
+			}
+		})
+	}
+}
+
+func TestOffsetExpressionUsesSubtraction(t *testing.T) {
+	if got := offsetExpression("base", -0x1000); got != "(base - 0x1000)" {
+		t.Fatalf("negative offset = %q", got)
+	}
+	if got := offsetExpression("base", 0x20); got != "(base + 0x20)" {
+		t.Fatalf("positive offset = %q", got)
+	}
+	if got := offsetExpression("base", 0); got != "base" {
+		t.Fatalf("zero offset = %q", got)
+	}
+}
+
+func TestAnnotateIntegerSemantics(t *testing.T) {
+	blob := &dataBlob{name: "__reify_data_0", base: 0x404000, size: 5120, section: ".bss"}
+	text := "static uint8_t __reify_data_0[5120];\n" +
+		"    v1 = 0x54445351ULL;\n" +
+		"    v2 = ((uint8_t *)(uintptr_t)(p0) - 0x1000);\n" +
+		"    v3 = (index << 0x4) + (__reify_data_0 + 76);\n"
+	sourceMap := make([]core.SourceMapLine, 4)
+	for index, line := range strings.Split(strings.TrimSuffix(text, "\n"), "\n") {
+		sourceMap[index].Text = line
+	}
+	got, annotatedMap := annotateIntegerSemantics(text, sourceMap, []*dataBlob{blob}, nil)
+	if !strings.Contains(got, `/* 4CC "QSDT" */`) {
+		t.Fatalf("missing 4CC comment:\n%s", got)
+	}
+	if strings.Contains(got, "static uint8_t __reify_data_0[5120];  /* table") {
+		t.Fatalf("declaration must not be annotated as a table access:\n%s", got)
+	}
+	if !strings.Contains(got, "table 0x40404c .bss") {
+		t.Fatalf("missing table base comment:\n%s", got)
+	}
+	if len(annotatedMap) != 4 || !strings.Contains(annotatedMap[1].Text, "4CC") || !strings.Contains(annotatedMap[3].Text, "table") {
+		t.Fatalf("source map text was not updated: %#v", annotatedMap)
 	}
 }

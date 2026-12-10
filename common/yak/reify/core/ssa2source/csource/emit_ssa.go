@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"hash/fnv"
 	"math/big"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -124,6 +125,7 @@ func RenderSSAWithOptions(ctx context.Context, program *ssa.Program, artifact *c
 	e.wrapper()
 	text := e.out.String()
 	sourceMap := buildSourceMap(text, e.sourceRanges)
+	text, sourceMap = annotateIntegerSemantics(text, sourceMap, e.data.blobs, e.artifact)
 	if options.LineAddresses {
 		text, sourceMap = annotateSourceLineAddresses(text, sourceMap)
 	}
@@ -152,15 +154,16 @@ func syntheticIR(machine *ssamachine.Machine) *core.LowIR {
 }
 
 type ssaEmitter struct {
-	ctx      context.Context
-	program  *ssa.Program
-	artifact *core.Artifact
-	machine  *ssamachine.Machine
-	p        *platform
-	model    *Model
-	data     *ssaData
-	out      strings.Builder
-	diags    []core.Diagnostic
+	ctx       context.Context
+	program   *ssa.Program
+	artifact  *core.Artifact
+	machine   *ssamachine.Machine
+	p         *platform
+	model     *Model
+	data      *ssaData
+	out       strings.Builder
+	diags     []core.Diagnostic
+	lineNotes []string
 
 	functions      []*ssa.Function
 	selected       map[string]bool
@@ -1365,6 +1368,7 @@ func (e *ssaEmitter) block(block *ssa.BasicBlock) {
 		if !ok || instruction == nil {
 			continue
 		}
+		e.lineNotes = e.lineNotes[:0]
 		start := e.out.Len()
 		func() {
 			if ifInstruction, ok := instruction.(*ssa.If); ok {
@@ -1386,6 +1390,7 @@ func (e *ssaEmitter) block(block *ssa.BasicBlock) {
 			e.emitValue(value)
 			e.emitEffects(id)
 		}()
+		e.flushLineNotes()
 		e.markSource(start, e.out.Len(), id)
 	}
 	if e.signatureReturnVoid() {
@@ -1565,6 +1570,24 @@ func (e *ssaEmitter) expression(value ssa.Value) string {
 			}
 			if isPointerSSA(right.GetType()) {
 				rightText = fmt.Sprintf("((uint8_t *)(uintptr_t)(%s))", rightText)
+			}
+			// A 32-bit subtraction is carried as an unsigned constant. Render
+			// it as a subtraction instead of adding 4294963200.
+			leftMagnitude, leftNegative := negativeConstant(left)
+			rightMagnitude, rightNegative := negativeConstant(right)
+			if binop.Op == ssa.OpAdd {
+				switch {
+				case leftNegative && rightNegative:
+					return fmt.Sprintf("(-0x%xULL)", leftMagnitude+rightMagnitude)
+				case leftNegative:
+					return fmt.Sprintf("(0x%xULL - %s)", leftMagnitude, rightText)
+				case rightNegative:
+					return fmt.Sprintf("(%s - 0x%xULL)", leftText, rightMagnitude)
+				}
+			} else if rightNegative {
+				return fmt.Sprintf("(%s + 0x%xULL)", leftText, rightMagnitude)
+			} else if leftNegative {
+				return fmt.Sprintf("(-0x%xULL - %s)", leftMagnitude, rightText)
 			}
 		case ssa.OpAnd, ssa.OpOr, ssa.OpXor, ssa.OpShl, ssa.OpShr:
 			leftText = fmt.Sprintf("((uint64_t)(uintptr_t)(%s))", leftText)
@@ -1912,6 +1935,46 @@ func tlsBaseExpression(name string) (string, bool) {
 	default:
 		return "", false
 	}
+}
+
+// negativeConstant reports a constant that represents a negative number: a
+// signed value below zero, or a 32-bit unsigned value with the high bit set.
+// The second form is how a u32 subtraction survives into a 64-bit add.
+func negativeConstant(value ssa.Value) (uint64, bool) {
+	if value == nil {
+		return 0, false
+	}
+	constant, ok := ssa.ToConstInst(value)
+	if !ok {
+		return 0, false
+	}
+	switch raw := constant.GetRawValue().(type) {
+	case int:
+		if raw < 0 {
+			return uint64(-raw), true
+		}
+	case int8:
+		if raw < 0 {
+			return uint64(-int64(raw)), true
+		}
+	case int16:
+		if raw < 0 {
+			return uint64(-int64(raw)), true
+		}
+	case int32:
+		if raw < 0 {
+			return uint64(-int64(raw)), true
+		}
+	case int64:
+		if raw < 0 {
+			return uint64(-raw), true
+		}
+	case uint32:
+		if raw >= 1<<31 {
+			return uint64(1<<32) - uint64(raw), true
+		}
+	}
+	return 0, false
 }
 
 func (e *ssaEmitter) integerExpression(value uint64, constant *ssa.ConstInst) string {
@@ -2394,6 +2457,24 @@ func (e *ssaEmitter) valueLocal(value ssa.Value) *ssaLocal {
 
 // lvalue renders the storage an effect addresses. A stack slot resolved to a
 // DWARF local is the local itself. A pointer value addresses its pointee.
+// noteLine records a fact about the statement being rendered. The comment is
+// written after the statement, so a nested expression stays valid C.
+func (e *ssaEmitter) noteLine(note string) {
+	for _, existing := range e.lineNotes {
+		if existing == note {
+			return
+		}
+	}
+	e.lineNotes = append(e.lineNotes, note)
+}
+
+func (e *ssaEmitter) flushLineNotes() {
+	if len(e.lineNotes) > 0 {
+		e.out.WriteString("    /* " + strings.Join(e.lineNotes, "; ") + " */\n")
+		e.lineNotes = e.lineNotes[:0]
+	}
+}
+
 func (e *ssaEmitter) lvalue(info addressInfo, fallback *CType) string {
 	if info.isAbsolute {
 		if blob, offset, ok := e.data.ensure(info.absolute); ok {
@@ -2443,8 +2524,7 @@ func (e *ssaEmitter) lvalue(info addressInfo, fallback *CType) string {
 				resultType = resolved
 			}
 		} else if relative != 0 {
-			address := info.disp
-			return fmt.Sprintf("(*(%s *)(uintptr_t)(frame + %d))", CTypeName(fallback), address)
+			return fmt.Sprintf("(*(%s *)(uintptr_t)%s)", CTypeName(fallback), offsetExpression("frame", info.disp))
 		}
 		_ = resultType
 		return text
@@ -2465,11 +2545,10 @@ func (e *ssaEmitter) lvalue(info addressInfo, fallback *CType) string {
 			scaled := e.indexText(info.index)
 			if info.stride > 1 {
 				scaled = fmt.Sprintf("((%s) * %d)", e.indexText(info.index), info.stride)
+				e.noteLine(fmt.Sprintf("stride 0x%x", info.stride))
 			}
 			address := fmt.Sprintf("(%s + (%s))", base, scaled)
-			if info.disp != 0 {
-				address = fmt.Sprintf("(%s + %d)", address, info.disp)
-			}
+			address = offsetExpression(address, info.disp)
 			return fmt.Sprintf("(*(%s *)(uintptr_t)%s)", CTypeName(fallback), address)
 		}
 		indexedBase := base
@@ -2482,6 +2561,11 @@ func (e *ssaEmitter) lvalue(info addressInfo, fallback *CType) string {
 				cast = CTypeName(fallback) + " *"
 			}
 			indexedBase = fmt.Sprintf("((%s)(uintptr_t)(%s))", cast, base)
+		}
+		if typ != nil && typ.Elem != nil {
+			if size := typ.Elem.SizeBytes(); size > 1 {
+				e.noteLine(fmt.Sprintf("stride 0x%x", size))
+			}
 		}
 		text := fmt.Sprintf("%s[%s]", indexedBase, e.indexText(info.index))
 		elem := elemType(typ)
@@ -2518,10 +2602,7 @@ func (e *ssaEmitter) lvalue(info addressInfo, fallback *CType) string {
 			}
 			return fmt.Sprintf("%s[0]%s", base, suffix)
 		}
-		address := base
-		if info.disp != 0 {
-			address = fmt.Sprintf("((uint8_t *)(uintptr_t)(%s) + %d)", base, info.disp)
-		}
+		address := offsetExpression(fmt.Sprintf("((uint8_t *)(uintptr_t)(%s))", base), info.disp)
 		return fmt.Sprintf("(*(%s *)(uintptr_t)(%s))", CTypeName(fallback), address)
 	}
 	if typ != nil && typ.Kind == TypeStruct {
@@ -2532,7 +2613,20 @@ func (e *ssaEmitter) lvalue(info addressInfo, fallback *CType) string {
 	if info.disp == 0 {
 		return fmt.Sprintf("(*(%s *)(uintptr_t)(%s))", CTypeName(fallback), base)
 	}
-	return fmt.Sprintf("(*(%s *)(uintptr_t)((uint8_t *)(uintptr_t)(%s) + %d))", CTypeName(fallback), base, info.disp)
+	return fmt.Sprintf("(*(%s *)(uintptr_t)%s)", CTypeName(fallback), offsetExpression(fmt.Sprintf("((uint8_t *)(uintptr_t)(%s))", base), info.disp))
+}
+
+// offsetExpression renders a signed displacement. A negative value becomes a
+// subtraction, so the generated C does not show "+ -4096".
+func offsetExpression(base string, displacement int64) string {
+	switch {
+	case displacement == 0:
+		return base
+	case displacement < 0:
+		return fmt.Sprintf("(%s - 0x%x)", base, uint64(-displacement))
+	default:
+		return fmt.Sprintf("(%s + 0x%x)", base, uint64(displacement))
+	}
 }
 
 func (e *ssaEmitter) lvalueType(info addressInfo, fallback *CType) *CType {
@@ -3109,6 +3203,99 @@ func (e *ssaEmitter) markSource(start, end int, id int64) {
 		return
 	}
 	e.sourceRanges = append(e.sourceRanges, sourceRange{start: start, end: end, origin: origin})
+}
+
+var (
+	fourCCConstant = regexp.MustCompile(`0x([0-9a-fA-F]{8})(?:ULL)?`)
+	dataBlobUse    = regexp.MustCompile(`__reify_data_(\d+)(?: \+ (\d+))?`)
+	indexedUse     = regexp.MustCompile(`<<|\*|\[`)
+)
+
+// annotateIntegerSemantics appends two comments that a reader needs to decode
+// the integer expression: a printable 4CC and the absolute address of a data
+// table that is used with an index. Comments go at the end of the line, so the
+// expression stays valid C.
+func annotateIntegerSemantics(text string, sourceMap []core.SourceMapLine, blobs []*dataBlob, artifact *core.Artifact) (string, []core.SourceMapLine) {
+	if len(sourceMap) == 0 {
+		return text, sourceMap
+	}
+	byteOrder := core.LittleEndian
+	if artifact != nil {
+		byteOrder = artifact.Target.ByteOrder
+	}
+	blobByName := make(map[string]*dataBlob, len(blobs))
+	for _, blob := range blobs {
+		if blob != nil {
+			blobByName[blob.name] = blob
+		}
+	}
+	lines := make([]string, len(sourceMap))
+	for index := range sourceMap {
+		line := &sourceMap[index]
+		lineText := line.Text
+		var notes []string
+		seen := make(map[string]bool)
+
+		for _, match := range fourCCConstant.FindAllStringSubmatch(lineText, -1) {
+			value, err := strconv.ParseUint(match[1], 16, 32)
+			if err != nil {
+				continue
+			}
+			raw := []byte{byte(value), byte(value >> 8), byte(value >> 16), byte(value >> 24)}
+			if byteOrder == core.BigEndian {
+				raw[0], raw[3] = raw[3], raw[0]
+				raw[1], raw[2] = raw[2], raw[1]
+			}
+			printable := true
+			for _, b := range raw {
+				if b < 0x20 || b > 0x7e {
+					printable = false
+					break
+				}
+			}
+			if !printable {
+				continue
+			}
+			note := fmt.Sprintf(`4CC "%s"`, string(raw))
+			if !seen[note] {
+				seen[note] = true
+				notes = append(notes, note)
+			}
+		}
+
+		declaration := strings.HasPrefix(strings.TrimSpace(lineText), "static ") || strings.HasPrefix(strings.TrimSpace(lineText), "extern ")
+		if !declaration && indexedUse.MatchString(lineText) {
+			for _, match := range dataBlobUse.FindAllStringSubmatch(lineText, -1) {
+				blob := blobByName["__reify_data_"+match[1]]
+				if blob == nil {
+					continue
+				}
+				offset := uint64(0)
+				if match[2] != "" {
+					if parsed, err := strconv.ParseUint(match[2], 10, 64); err == nil {
+						offset = parsed
+					}
+				}
+				note := fmt.Sprintf("table 0x%x %s", blob.base+offset, blob.section)
+				if !seen[note] {
+					seen[note] = true
+					notes = append(notes, note)
+				}
+			}
+		}
+
+		if len(notes) > 0 {
+			suffix := "  /* " + strings.Join(notes, "; ") + " */"
+			lineText += suffix
+			line.Text += suffix
+		}
+		lines[index] = lineText
+	}
+	annotated := strings.Join(lines, "\n")
+	if strings.HasSuffix(text, "\n") {
+		annotated += "\n"
+	}
+	return annotated, sourceMap
 }
 
 // annotateSourceLineAddresses appends the first machine address of a rendered
