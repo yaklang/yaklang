@@ -83,6 +83,21 @@ func TestTypePersistenceFailedWriteCanRetry(t *testing.T) {
 	require.Equal(t, 1, count)
 }
 
+func TestPersistedFunctionTypeKeepsSignature(t *testing.T) {
+	db, store := newTypeSnapshotStore(t, "signature")
+	live := NewFunctionType("", []Type{CreateAnyType(), CreateStringType()}, CreateBooleanType(), false)
+	live.SetId(1)
+	store.remember(live)
+	require.NoError(t, store.flush())
+
+	row := ssadb.GetIrTypeItemById(db, "signature", 1)
+	require.NotNil(t, row)
+	readStore := &typeStore{mode: ProgramCacheDBRead, resident: utils.NewSafeMapWithKey[int64, Type]()}
+	loaded := typeFromIrType(readStore, row)
+	require.Equal(t, live.String(), loaded.String())
+	require.Empty(t, loaded.GetFullTypeNames())
+}
+
 func TestTypePersistenceParallelEncodingMatchesSerial(t *testing.T) {
 	snapshots := make([]typePersistenceSnapshot, 2048)
 	for i := range snapshots {

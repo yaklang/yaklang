@@ -419,10 +419,11 @@ func (scope *ScopedVersionedTable[T]) readVariableAt(name string, depth int, cur
 			ret = nil
 		}
 	}
-	if ret != nil && !scope.Compare(ret.GetScope()) {
-		// not in current scope
-		if scope.spin {
-			if scope.GetParent() == ret.GetScope() {
+	if ret != nil && scope.spin {
+		origin := ret.GetScope()
+		// Detached variables remain readable but have no lexical owner for a phi.
+		if origin != nil && !scope.Compare(origin) {
+			if scope.GetParent() == origin {
 				isLocal = ret.GetLocal()
 			}
 			t := scope.CreateVariable(name, isLocal)
@@ -803,7 +804,7 @@ func (s *ScopedVersionedTable[T]) IsSameOrSubScope(other ScopedVersionedTableIF[
 }
 
 func (s *ScopedVersionedTable[T]) Compare(other ScopedVersionedTableIF[T]) bool {
-	return s.GetThis() == other.GetThis()
+	return other != nil && s.GetThis() == other.GetThis()
 }
 
 func (s *ScopedVersionedTable[T]) GetAllVariableNames() map[string]struct{} {

@@ -23,7 +23,7 @@ ELF / PE / Mach-O
   变量、值、基本块、If / Jump / Phi
         │  ssa2source：只做结构化与打印
         ▼
-   伪源码文本
+   C 源码文本
 ```
 
 四个契约各自独立：
@@ -595,7 +595,7 @@ pass 不按寄存器名字符串猜测架构。parser 把自己架构的事实�
 
 ---
 
-## 4. ssa2source：YakSSA 到伪源码
+## 4. ssa2source：YakSSA 到 C 源码
 
 实现位于 [core/ssa2source](../core/ssa2source)。输出目标是**可检查的伪代码**，不是可编译源码：
 

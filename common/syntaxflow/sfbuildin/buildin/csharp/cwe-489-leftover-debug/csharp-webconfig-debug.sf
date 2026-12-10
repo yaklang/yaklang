@@ -35,7 +35,7 @@ POS
 NEG
 )
 
-${*.config}.pattern_regex(/debug\s*=\s*[\"']true[\"']/) as $hit
+${*.config}.pattern_regex(/<compilation\b[^>]*\bdebug\s*=\s*[\"']true[\"']/) as $hit
 alert $hit for {
 	level: "middle",
 	title: "检测 C# web.config debug",

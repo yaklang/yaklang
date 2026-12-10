@@ -19,7 +19,7 @@ ResultSet rs = stmt.executeQuery(sql);
 ```java
 String countSql = "SELECT COUNT(*) FROM qrtz_cron_triggers";
 if(!StringUtils.isEmpty(quartz.getJobName())){
-countSql+=" AND job.JOB_NAME = "+quartz.getJobName(); // 在条件判断中拼接用户输入
+    countSql+=" AND job.JOB_NAME = "+quartz.getJobName(); // 在条件判断中拼接用户输入
 }
 Long totalCount = dynamicQuery.nativeQueryCount(countSql);
 ```
@@ -39,15 +39,15 @@ DESC
 String userInput = request.getParameter("id");
 String sql = "SELECT * FROM users WHERE id = ?";  // 使用占位符
 try (PreparedStatement pstmt = connection.prepareStatement(sql)) {
-// 对用户输入进行类型检查和转换，避免恶意输入导致异常
-try {
-pstmt.setInt(1, Integer.parseInt(userInput));  // 强制类型转换并绑定参数
-} catch (NumberFormatException e) {
-// 处理非数字输入，如抛出异常或返回错误信息
-throw new IllegalArgumentException("非法输入：ID 必须为数字", e);
-}
-ResultSet rs = pstmt.executeQuery();
-// 处理结果集
+    // 对用户输入进行类型检查和转换，避免恶意输入导致异常
+    try {
+        pstmt.setInt(1, Integer.parseInt(userInput));  // 强制类型转换并绑定参数
+    } catch (NumberFormatException e) {
+        // 处理非数字输入，如抛出异常或返回错误信息
+        throw new IllegalArgumentException("非法输入：ID 必须为数字", e);
+    }
+    ResultSet rs = pstmt.executeQuery();
+    // 处理结果集
 }
 ```
 #### 2. 输入合法性校验
@@ -56,11 +56,11 @@ ResultSet rs = pstmt.executeQuery();
 // 示例：校验输入为数字且范围合法
 String userInput = request.getParameter("id");
 if (!userInput.matches("^[0-9]+$")) {
-throw new IllegalArgumentException("输入必须为数字");
+    throw new IllegalArgumentException("输入必须为数字");
 }
 int id = Integer.parseInt(userInput);
 if (id < 1 || id > 1000) {
-throw new IllegalArgumentException("ID超出有效范围");
+    throw new IllegalArgumentException("ID超出有效范围");
 }
 // 继续使用安全的数据库访问方式（如PreparedStatement）处理合法输入
 String sql = "SELECT * FROM users WHERE id = ?";
@@ -79,11 +79,11 @@ SELECT * FROM users WHERE id = #{userId}  <!-- 安全参数占位符 -->
 String userInput = request.getParameter("id");
 // 对用户输入进行必要的校验和转换
 try {
-User user = sqlSession.selectOne("getUser", Long.parseLong(userInput));
-// 处理查询结果
+    User user = sqlSession.selectOne("getUser", Long.parseLong(userInput));
+    // 处理查询结果
 } catch (NumberFormatException e) {
-// 处理非数字输入
-throw new IllegalArgumentException("非法输入：ID 必须为数字", e);
+    // 处理非数字输入
+    throw new IllegalArgumentException("非法输入：ID 必须为数字", e);
 }
 ```
 SOLUTION
@@ -91,23 +91,24 @@ SOLUTION
 [OWASP SQL Injection](https://owasp.org/www-community/attacks/SQL_Injection)
 [CWE-89: Improper Neutralization of Special Elements used in an SQL Command ('SQL Injection')](https://cwe.mitre.org/data/definitions/89.html)
 REFERENCE
+	type: audit
+	level: "middle"
 )
 
+// Audit concatenation in query wrappers. JDBC and Spring JDBC have dedicated rules.
+./^(nativeQuery\w*|createNativeQuery|createQuery)$/(*<slice(index=1)> as $query);
+check $query;
 g"SELECT*" as $sqlConst;
 g"select*" as $sqlConst;
+$query #{until: `*?{opcode: add}`}->?{opcode: add} as $concat;
+$concat<getFunc><getFormalParams>?{opcode: param && !have: this} as $formal;
+$concat?{<self> #{until: `* & $sqlConst`}-> & $sqlConst}?{<self> #{until: `* & $formal`}-> & $formal} as $op;
+<include('java-servlet-param')> as $httpInput;
+<include('java-spring-mvc-param')> as $httpInput;
+$op?{<self> #{until: `* & $httpInput`}-> & $httpInput} as $httpExpression;
+$op - $httpExpression as $audit;
 
-// 检测 SQL 字符串被传入到了某一个执行函数中，执行函数符合常见的 SQL 执行命名规范
-$sqlConst -{
-    until: `*?{opcode: call && <getCallee><name>?{have: /(?i)(query)|(execut)|(insert)|(native)|(update)/}}`
-}-> as $sink
-check $sink;
-
-// 检测 SQL 字符串是否被 add 操作拼接，add 操作是字符串拼接的常见操作
-// 这里虽然会不全面，但是可以作为一个案例，可以支持更多规则来实现这个细节检测
-$sqlConst?{* #>?{opcode: add}<var(op)> || *->?{opcode: add}<var(op)>};
-check $op;
-
-alert $op for {
+alert $audit for {
 	level: "middle",
 	type: "audit",
 	title: "Java SQL Statement Concatenation Vulnerability Was Detected",
@@ -122,15 +123,15 @@ alert $op for {
 String userInput = request.getParameter("id");
 String sql = "SELECT * FROM users WHERE id = ?";  // 使用占位符
 try (PreparedStatement pstmt = connection.prepareStatement(sql)) {
-// 对用户输入进行类型检查和转换，避免恶意输入导致异常
-try {
-pstmt.setInt(1, Integer.parseInt(userInput));  // 强制类型转换并绑定参数
-} catch (NumberFormatException e) {
-// 处理非数字输入，如抛出异常或返回错误信息
-throw new IllegalArgumentException("非法输入：ID 必须为数字", e);
-}
-ResultSet rs = pstmt.executeQuery();
-// 处理结果集
+    // 对用户输入进行类型检查和转换，避免恶意输入导致异常
+    try {
+        pstmt.setInt(1, Integer.parseInt(userInput));  // 强制类型转换并绑定参数
+    } catch (NumberFormatException e) {
+        // 处理非数字输入，如抛出异常或返回错误信息
+        throw new IllegalArgumentException("非法输入：ID 必须为数字", e);
+    }
+    ResultSet rs = pstmt.executeQuery();
+    // 处理结果集
 }
 ```
 #### 2. 输入合法性校验
@@ -139,11 +140,11 @@ ResultSet rs = pstmt.executeQuery();
 // 示例：校验输入为数字且范围合法
 String userInput = request.getParameter("id");
 if (!userInput.matches("^[0-9]+$")) {
-throw new IllegalArgumentException("输入必须为数字");
+    throw new IllegalArgumentException("输入必须为数字");
 }
 int id = Integer.parseInt(userInput);
 if (id < 1 || id > 1000) {
-throw new IllegalArgumentException("ID超出有效范围");
+    throw new IllegalArgumentException("ID超出有效范围");
 }
 // 继续使用安全的数据库访问方式（如PreparedStatement）处理合法输入
 String sql = "SELECT * FROM users WHERE id = ?";
@@ -162,11 +163,11 @@ SELECT * FROM users WHERE id = #{userId}  <!-- 安全参数占位符 -->
 String userInput = request.getParameter("id");
 // 对用户输入进行必要的校验和转换
 try {
-User user = sqlSession.selectOne("getUser", Long.parseLong(userInput));
-// 处理查询结果
+    User user = sqlSession.selectOne("getUser", Long.parseLong(userInput));
+    // 处理查询结果
 } catch (NumberFormatException e) {
-// 处理非数字输入
-throw new IllegalArgumentException("非法输入：ID 必须为数字", e);
+    // 处理非数字输入
+    throw new IllegalArgumentException("非法输入：ID 必须为数字", e);
 }
 ```
 SOLUTION
@@ -187,7 +188,7 @@ ResultSet rs = stmt.executeQuery(sql);
 ```java
 String countSql = "SELECT COUNT(*) FROM qrtz_cron_triggers";
 if(!StringUtils.isEmpty(quartz.getJobName())){
-countSql+=" AND job.JOB_NAME = "+quartz.getJobName(); // 在条件判断中拼接用户输入
+    countSql+=" AND job.JOB_NAME = "+quartz.getJobName(); // 在条件判断中拼接用户输入
 }
 Long totalCount = dynamicQuery.nativeQueryCount(countSql);
 ```
@@ -388,4 +389,19 @@ public class SafeMyBatisExample {
     }
 }
 CODE
+)
+
+desc(
+	lang: java
+	"safefile://ConstantSql.java": <<<CASE
+import java.sql.*;
+class ConstantSql {
+    void query(Statement stmt, Connection connection, String name) throws SQLException {
+        stmt.executeQuery("SELECT name " + "FROM users");
+        PreparedStatement ps = connection.prepareStatement("SELECT name FROM users " + "WHERE name = ?");
+        ps.setString(1, name);
+        ps.executeQuery();
+    }
+}
+CASE
 )

@@ -29,6 +29,11 @@ func (l *RustLexerBase) SOF() bool {
 	return l.GetInputStream().LA(-1) <= 0
 }
 
+func (l *RustLexerBase) ShebangAtStart() bool {
+	input := l.GetInputStream()
+	return input.Index() == 2 || (input.Index() == 3 && input.LA(-3) == '\ufeff')
+}
+
 func (l *RustLexerBase) FloatDotPossible() bool {
 	next := rune(l.GetInputStream().LA(1))
 	if next == '.' || next == '_' {

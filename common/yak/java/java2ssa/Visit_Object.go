@@ -18,11 +18,9 @@ func (y *singleFileBuilder) VisitArrayInitializer(raw javaparser.IArrayInitializ
 	}
 
 	allVariableInitializer := i.AllVariableInitializer()
+	size := y.EmitConstInst(len(allVariableInitializer))
 	if len(allVariableInitializer) == 0 {
-		return y.EmitMakeBuildWithType(
-			ssa.NewSliceType(ssa.CreateAnyType()),
-			y.EmitConstInstPlaceholder(0), y.EmitConstInstPlaceholder(0),
-		)
+		return y.EmitMakeBuildWithType(ssa.NewSliceType(ssa.CreateAnyType()), size, size)
 	}
 	obj := y.InterfaceAddFieldBuild(len(allVariableInitializer),
 		func(i int) ssa.Value { return y.EmitConstInstPlaceholder(i) },
@@ -32,6 +30,8 @@ func (y *singleFileBuilder) VisitArrayInitializer(raw javaparser.IArrayInitializ
 	if utils.IsNil(obj) {
 		return y.EmitUndefined(raw.GetText())
 	}
+	obj.Len, obj.Cap = size.GetId(), size.GetId()
+	size.AddUser(obj)
 	obj.GetType().(*ssa.ObjectType).Kind = ssa.SliceTypeKind
 	return obj
 

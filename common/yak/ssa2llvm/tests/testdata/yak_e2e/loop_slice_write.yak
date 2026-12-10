@@ -1,0 +1,8 @@
+// Slice element assignment inside a loop. Regression: the write was dropped and
+// the read after the loop returned the pre-loop element.
+a = [1, 2, 3]
+for i = 0; i < 3; i++ {
+    a[0] = i + 10
+}
+println(a[0])
+println(a[1])

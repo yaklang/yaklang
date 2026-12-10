@@ -1,3 +1,5 @@
+//go:build knowledgebench
+
 package knowledgebench
 
 import (
@@ -19,63 +21,45 @@ func getFixturesDir() string {
 	return filepath.Join(filepath.Dir(filename), "fixtures")
 }
 
-func getResultsDir() string {
-	_, filename, _, _ := runtime.Caller(0)
-	return filepath.Join(filepath.Dir(filename), "bench_results")
-}
-
-func getDocsDir() string {
-	_, filename, _, _ := runtime.Caller(0)
-	return filepath.Join(filepath.Dir(filename), "..", "reactloops", "docs")
-}
-
-// benchReportFiles tracks report filenames written by the current test so that
-// they can be cleaned up via t.Cleanup.
-var benchReportFiles []string
-
-// cleanupBenchArtifacts registers a t.Cleanup that removes the bench_results
-// directory and any report markdown files produced during the test. This
-// prevents benchmark runs from leaving residual artifacts in the workspace.
-func cleanupBenchArtifacts(t *testing.T) {
+// BENCH_OUTPUT_DIR retains exported fixtures, metrics and reports for a manual run.
+func benchOutputDir(t *testing.T) string {
 	t.Helper()
-	t.Cleanup(func() {
-		// Remove bench_results directory
-		resultsDir := getResultsDir()
-		if err := os.RemoveAll(resultsDir); err != nil {
-			t.Logf("cleanup bench_results: %v", err)
+	if dir := os.Getenv("BENCH_OUTPUT_DIR"); dir != "" {
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			t.Fatal(err)
 		}
-		// Remove report markdown files written to docs/
-		docsDir := getDocsDir()
-		for _, name := range benchReportFiles {
-			path := filepath.Join(docsDir, name)
-			if err := os.Remove(path); err != nil && !os.IsNotExist(err) {
-				t.Logf("cleanup report %s: %v", name, err)
-			}
-		}
-		benchReportFiles = nil
-	})
+		return dir
+	}
+	return t.TempDir()
 }
 
-func loadBenchQueries(t *testing.T) []*BenchQuery {
+func loadBenchQueries(t *testing.T, outputDir string) []*BenchQuery {
 	t.Helper()
-	fixturesDir := getFixturesDir()
-	queryFile := filepath.Join(fixturesDir, "queries_from_pq.jsonl")
-	if _, err := os.Stat(queryFile); os.IsNotExist(err) {
-		queryFile = filepath.Join(fixturesDir, "queries.jsonl")
+	fixtures := getFixturesDir()
+	for _, path := range []string{
+		filepath.Join(outputDir, "queries_from_pq.jsonl"),
+		filepath.Join(fixtures, "queries_from_pq.jsonl"),
+		filepath.Join(fixtures, "queries.jsonl"),
+	} {
+		if _, err := os.Stat(path); os.IsNotExist(err) {
+			continue
+		}
+		queries, err := LoadFixtures(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(queries) == 0 {
+			t.Fatalf("empty query fixture: %s", path)
+		}
+		return queries
 	}
-	queries, err := LoadFixtures(queryFile)
-	if err != nil {
-		t.Fatalf("load fixtures: %v", err)
-	}
-	if len(queries) == 0 {
-		t.Skip("no fixtures available")
-	}
-	return queries
+	t.Fatal("no query fixture found")
+	return nil
 }
 
 // TestExportPotentialQuestionFixtures exports benchmark queries from
 // potential_questions in existing knowledge bases.
-// Run: go test -run TestExportPotentialQuestionFixtures -v ./common/ai/aid/aireact/knowledgebench/
+// Run: go test -tags knowledgebench -run TestExportPotentialQuestionFixtures -v ./common/ai/aid/aireact/knowledgebench/
 // Set BENCH_KB_NAME env var to override the default "逻辑漏洞" knowledge base.
 func TestExportPotentialQuestionFixtures(t *testing.T) {
 	db := consts.GetGormProfileDatabase()
@@ -96,12 +80,7 @@ func TestExportPotentialQuestionFixtures(t *testing.T) {
 		t.Skipf("no potential_questions found in %q", kbName)
 	}
 
-	outPath := filepath.Join(getFixturesDir(), "queries_from_pq.jsonl")
-	t.Cleanup(func() {
-		if err := os.Remove(outPath); err != nil && !os.IsNotExist(err) {
-			t.Logf("cleanup exported fixtures: %v", err)
-		}
-	})
+	outPath := filepath.Join(benchOutputDir(t), "queries_from_pq.jsonl")
 	if err := SaveFixtures(outPath, queries); err != nil {
 		t.Fatalf("save failed: %v", err)
 	}
@@ -112,15 +91,15 @@ func TestExportPotentialQuestionFixtures(t *testing.T) {
 
 // TestPhase1_SearchProfileSweep runs the E0-E4 search profile matrix.
 // This is the first phase: isolate retrieval quality without compression.
-// Run: go test -run TestPhase1_SearchProfileSweep -v -timeout 20m ./common/ai/aid/aireact/knowledgebench/
+// Run: go test -tags knowledgebench -run TestPhase1_SearchProfileSweep -v -timeout 20m ./common/ai/aid/aireact/knowledgebench/
 func TestPhase1_SearchProfileSweep(t *testing.T) {
-	cleanupBenchArtifacts(t)
+	outputDir := benchOutputDir(t)
 	db := consts.GetGormProfileDatabase()
 	if db == nil {
 		t.Skip("no profile database available")
 	}
 
-	queries := loadBenchQueries(t)
+	queries := loadBenchQueries(t, outputDir)
 	if len(queries) > 15 {
 		queries = queries[:15]
 	}
@@ -128,7 +107,7 @@ func TestPhase1_SearchProfileSweep(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	defer cancel()
 
-	runner := NewBenchRunner(db, nil, getResultsDir())
+	runner := NewBenchRunner(db, nil, outputDir)
 	var allMetrics []*RunMetrics
 
 	for _, pid := range []string{"E0", "E1", "E2", "E3", "E4"} {
@@ -142,23 +121,25 @@ func TestPhase1_SearchProfileSweep(t *testing.T) {
 			t.Logf("    [%s] R@5=%.2f R@10=%.2f rank=%d %dms hits=%d",
 				qr.QueryID, qr.RecallAt5, qr.RecallAt10, qr.FirstHitRank, qr.LatencyMs, len(qr.HitEntryIDs))
 		}
-		runner.SaveMetrics(m)
+		if err := runner.SaveMetrics(m); err != nil {
+			t.Fatal(err)
+		}
 		allMetrics = append(allMetrics, m)
 	}
 
-	writeReport(t, allMetrics, "16-knowledge-search-sweep.md")
+	writeReport(t, outputDir, allMetrics, "16-knowledge-search-sweep.md")
 }
 
 // TestPhase1_SearchLimitSweep runs limit variations on the best search profile.
-// Run: go test -run TestPhase1_SearchLimitSweep -v -timeout 15m ./common/ai/aid/aireact/knowledgebench/
+// Run: go test -tags knowledgebench -run TestPhase1_SearchLimitSweep -v -timeout 15m ./common/ai/aid/aireact/knowledgebench/
 func TestPhase1_SearchLimitSweep(t *testing.T) {
-	cleanupBenchArtifacts(t)
+	outputDir := benchOutputDir(t)
 	db := consts.GetGormProfileDatabase()
 	if db == nil {
 		t.Skip("no profile database available")
 	}
 
-	queries := loadBenchQueries(t)
+	queries := loadBenchQueries(t, outputDir)
 	if len(queries) > 15 {
 		queries = queries[:15]
 	}
@@ -166,7 +147,7 @@ func TestPhase1_SearchLimitSweep(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	defer cancel()
 
-	runner := NewBenchRunner(db, nil, getResultsDir())
+	runner := NewBenchRunner(db, nil, outputDir)
 	var allMetrics []*RunMetrics
 
 	baseSP := SearchProfiles["E2"]
@@ -182,21 +163,23 @@ func TestPhase1_SearchLimitSweep(t *testing.T) {
 			m.RunID = sp.ID
 			t.Logf("  Recall@5=%.3f Recall@10=%.3f MRR=%.3f latency=%dms",
 				m.RecallAt5, m.RecallAt10, m.MRR, m.TotalLatencyMs)
-			runner.SaveMetrics(m)
+			if err := runner.SaveMetrics(m); err != nil {
+				t.Fatal(err)
+			}
 			allMetrics = append(allMetrics, m)
 		}
 	}
 
-	writeReport(t, allMetrics, "16-knowledge-limit-sweep.md")
+	writeReport(t, outputDir, allMetrics, "16-knowledge-limit-sweep.md")
 }
 
 // --- Phase 2: Compress Profile Sweep (C0-C5) ---
 
 // TestPhase2_CompressProfileSweep runs compress parameter matrix.
 // Requires a configured AIInvokeRuntime for LiteForge calls.
-// Run: go test -run TestPhase2_CompressProfileSweep -v -timeout 30m ./common/ai/aid/aireact/knowledgebench/
+// Run: go test -tags knowledgebench -run TestPhase2_CompressProfileSweep -v -timeout 30m ./common/ai/aid/aireact/knowledgebench/
 func TestPhase2_CompressProfileSweep(t *testing.T) {
-	cleanupBenchArtifacts(t)
+	outputDir := benchOutputDir(t)
 	db := consts.GetGormProfileDatabase()
 	if db == nil {
 		t.Skip("no profile database available")
@@ -207,7 +190,7 @@ func TestPhase2_CompressProfileSweep(t *testing.T) {
 		t.Skip("no AIInvokeRuntime available; set up AI config to run compress sweep")
 	}
 
-	queries := loadBenchQueries(t)
+	queries := loadBenchQueries(t, outputDir)
 	if len(queries) > 10 {
 		queries = queries[:10]
 	}
@@ -215,7 +198,7 @@ func TestPhase2_CompressProfileSweep(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Minute)
 	defer cancel()
 
-	runner := NewBenchRunner(db, invoker, getResultsDir())
+	runner := NewBenchRunner(db, invoker, outputDir)
 	var allMetrics []*RunMetrics
 
 	sp := SearchProfiles["E2"]
@@ -235,19 +218,21 @@ func TestPhase2_CompressProfileSweep(t *testing.T) {
 		m := runner.RunFullBench(ctx, queries, cfg)
 		t.Logf("  Recall@5=%.3f Recall@10=%.3f latency=%dms raw=%d compressed=%d",
 			m.RecallAt5, m.RecallAt10, m.TotalLatencyMs, m.RawResultBytes, m.CompressedResultBytes)
-		runner.SaveMetrics(m)
+		if err := runner.SaveMetrics(m); err != nil {
+			t.Fatal(err)
+		}
 		allMetrics = append(allMetrics, m)
 	}
 
-	writeReport(t, allMetrics, "16-knowledge-compress-sweep.md")
+	writeReport(t, outputDir, allMetrics, "16-knowledge-compress-sweep.md")
 }
 
 // --- Phase 3: LLM Rerank Sweep ---
 
 // TestPhase3_LLMRerankSweep runs rerank strategy comparisons.
-// Run: go test -run TestPhase3_LLMRerankSweep -v -timeout 20m ./common/ai/aid/aireact/knowledgebench/
+// Run: go test -tags knowledgebench -run TestPhase3_LLMRerankSweep -v -timeout 20m ./common/ai/aid/aireact/knowledgebench/
 func TestPhase3_LLMRerankSweep(t *testing.T) {
-	cleanupBenchArtifacts(t)
+	outputDir := benchOutputDir(t)
 	db := consts.GetGormProfileDatabase()
 	if db == nil {
 		t.Skip("no profile database available")
@@ -258,7 +243,7 @@ func TestPhase3_LLMRerankSweep(t *testing.T) {
 		t.Skip("no AIInvokeRuntime available")
 	}
 
-	queries := loadBenchQueries(t)
+	queries := loadBenchQueries(t, outputDir)
 	if len(queries) > 10 {
 		queries = queries[:10]
 	}
@@ -266,7 +251,7 @@ func TestPhase3_LLMRerankSweep(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
 	defer cancel()
 
-	runner := NewBenchRunner(db, invoker, getResultsDir())
+	runner := NewBenchRunner(db, invoker, outputDir)
 	var allMetrics []*RunMetrics
 
 	sp := SearchProfiles["E2"]
@@ -277,7 +262,9 @@ func TestPhase3_LLMRerankSweep(t *testing.T) {
 	mR0 := runner.RunSearchBench(ctx, queries, sp)
 	mR0.RunID = "R0_E2_L20"
 	t.Logf("  Recall@10=%.3f latency=%dms", mR0.RecallAt10, mR0.TotalLatencyMs)
-	runner.SaveMetrics(mR0)
+	if err := runner.SaveMetrics(mR0); err != nil {
+		t.Fatal(err)
+	}
 	allMetrics = append(allMetrics, mR0)
 
 	// R1: RRF -> LLM rerank Top15 -> Top10
@@ -285,10 +272,12 @@ func TestPhase3_LLMRerankSweep(t *testing.T) {
 	mR1 := runWithLLMRerank(ctx, runner, invoker, queries, sp, 15, 10)
 	mR1.RunID = "R1_E2_L20_rerank15"
 	t.Logf("  Recall@10=%.3f latency=%dms", mR1.RecallAt10, mR1.TotalLatencyMs)
-	runner.SaveMetrics(mR1)
+	if err := runner.SaveMetrics(mR1); err != nil {
+		t.Fatal(err)
+	}
 	allMetrics = append(allMetrics, mR1)
 
-	writeReport(t, allMetrics, "16-knowledge-rerank-sweep.md")
+	writeReport(t, outputDir, allMetrics, "16-knowledge-rerank-sweep.md")
 }
 
 func runWithLLMRerank(
@@ -350,20 +339,13 @@ func runWithLLMRerank(
 	return metrics
 }
 
-func writeReport(t *testing.T, allMetrics []*RunMetrics, filename string) {
+func writeReport(t *testing.T, dir string, allMetrics []*RunMetrics, filename string) {
 	t.Helper()
-	report := GenerateMarkdownReport(allMetrics)
-	reportPath := filepath.Join(getDocsDir(), filename)
-	if err := os.MkdirAll(filepath.Dir(reportPath), 0755); err != nil {
-		t.Logf("mkdir for report: %v", err)
-		return
+	path := filepath.Join(dir, filename)
+	if err := os.WriteFile(path, []byte(GenerateMarkdownReport(allMetrics)), 0644); err != nil {
+		t.Fatal(err)
 	}
-	if err := os.WriteFile(reportPath, []byte(report), 0644); err != nil {
-		t.Logf("write report failed: %v", err)
-	} else {
-		t.Logf("report written to %s", reportPath)
-		benchReportFiles = append(benchReportFiles, filename)
-	}
+	t.Logf("report written to %s", path)
 }
 
 // getTestInvoker attempts to create an AIInvokeRuntime for testing.

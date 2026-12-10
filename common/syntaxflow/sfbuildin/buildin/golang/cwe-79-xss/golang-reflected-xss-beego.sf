@@ -14,15 +14,15 @@ desc(
 ```go
 package main
 import (
-"github.com/beego/beego/v2/server/web"
+    "github.com/beego/beego/v2/server/web"
 )
 type XSSVuln1Controller struct {
-beego.Controller
+    beego.Controller
 }
 func (c *XSSVuln1Controller) Get() {
-xss := c.GetString("xss", "hello")
-c.Ctx.ResponseWriter.Header().Set("Content-Type", "text/html")
-c.Ctx.ResponseWriter.Write([]byte(xss))
+    xss := c.GetString("xss", "hello")
+    c.Ctx.ResponseWriter.Header().Set("Content-Type", "text/html")
+    c.Ctx.ResponseWriter.Write([]byte(xss))
 }
 ```
 攻击者可以通过访问类似以下URL来触发漏洞：`http://example.com/path?xss=<script>alert('XSS')</script>`，这会导致恶意脚本在用户的浏览器中执行。
@@ -41,10 +41,10 @@ DESC
 ```go
 import "html/template"
 func (c *XSSVuln1Controller) Get() {
-xss := c.GetString("xss", "hello")
-escapeXSS := template.HTMLEscapeString(xss)
-c.Ctx.ResponseWriter.Header().Set("Content-Type", "text/html")
-c.Ctx.ResponseWriter.Write([]byte(escapedXSS))
+    xss := c.GetString("xss", "hello")
+    escapeXSS := template.HTMLEscapeString(xss)
+    c.Ctx.ResponseWriter.Header().Set("Content-Type", "text/html")
+    c.Ctx.ResponseWriter.Write([]byte(escapedXSS))
 }
 ```
 #### 2. 使用安全模板引擎
@@ -52,12 +52,12 @@ c.Ctx.ResponseWriter.Write([]byte(escapedXSS))
 ```go
 import "html/template"
 func renderTemplate(w http.ResponseWriter, name string, data interface{}) {
-t, err := template.New(name).Parse(`<html><body>{{.}}</body></html>`) // 自动转义
-if err != nil {
-http.Error(w, err.Error(), http.StatusInternalServerError)
-return
-}
-t.Execute(w, data)
+    t, err := template.New(name).Parse(`<html><body>{{.}}</body></html>`) // 自动转义
+    if err != nil {
+        http.Error(w, err.Error(), http.StatusInternalServerError)
+        return
+    }
+    t.Execute(w, data)
 }
 ```
 #### 3. 输入验证
@@ -65,25 +65,25 @@ t.Execute(w, data)
 ```go
 import "regexp"
 func validateInput(input string) bool {
-matched, _ := regexp.MatchString(`^[a-zA-Z0-9]+$`, input) // 允许字母和数字
-return matched
+    matched, _ := regexp.MatchString(`^[a-zA-Z0-9]+$`, input) // 允许字母和数字
+    return matched
 }
 func (c *XSSVuln1Controller) Get() {
-xss := c.GetString("xss", "hello")
-if !validateInput(xss) {
-http.Error(c.Ctx.ResponseWriter, "非法输入", http.StatusBadRequest)
-return
-}
-c.Ctx.ResponseWriter.Header().Set("Content-Type", "text/html")
-c.Ctx.ResponseWriter.Write([]byte(xss))
+    xss := c.GetString("xss", "hello")
+    if !validateInput(xss) {
+        http.Error(c.Ctx.ResponseWriter, "非法输入", http.StatusBadRequest)
+        return
+    }
+    c.Ctx.ResponseWriter.Header().Set("Content-Type", "text/html")
+    c.Ctx.ResponseWriter.Write([]byte(xss))
 }
 ```
 #### 4. 设置HTTP响应头
 增强安全性，设置HTTP响应头以减少XSS攻击的风险。
 ```go
 func (c *XSSVuln1Controller) Get() {
-c.Ctx.ResponseWriter.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'")
-c.Ctx.ResponseWriter.Header().Set("X-XSS-Protection", "1; mode=block")
+    c.Ctx.ResponseWriter.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'")
+    c.Ctx.ResponseWriter.Header().Set("X-XSS-Protection", "1; mode=block")
 }
 ```
 SOLUTION

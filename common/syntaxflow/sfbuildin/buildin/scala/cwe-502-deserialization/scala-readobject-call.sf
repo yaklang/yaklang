@@ -1,0 +1,67 @@
+desc(
+	mode: "ssa"
+	language: "scala"
+	title: "SSA 匹配：Scala readObject 反序列化调用"
+	title_zh: "SSA 匹配：Scala readObject 反序列化调用"
+	type: audit
+	level: "low"
+	rule_id: "scala-readobject-call"
+	risk: "deserialization"
+	cwe: "CWE-502"
+	desc: <<<DESC
+### 规则说明
+Java 序列化的 `readObject` 会按字节流中的类描述恢复对象。对不可信流调用它，攻击者可以构造 gadget 链导致任意代码执行。Scala 应用常直接使用 JDK 的 `ObjectInputStream`。
+
+### 风险类型
+deserialization
+
+### 影响
+攻击者可在应用进程权限下执行代码、读取密钥或修改数据。
+
+### 检测方式
+SSA 扫描匹配零参数 `readObject()` 真实调用。规则不区分接收者类型；自定义序列化钩子也会出现，需要结合数据来源人工确认。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+避免 Java 原生序列化，改用 JSON 等数据格式。
+必须使用时设置严格的 `ObjectInputFilter` 类白名单。
+不要反序列化网络、文件或缓存中的不可信字节流。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-502: Deserialization of Untrusted Data](https://cwe.mitre.org/data/definitions/502.html)
+[Java ObjectInputFilter](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/io/ObjectInputFilter.html)
+REFERENCE
+	alert_num: 1
+	"file://bad.scala": <<<POS
+import java.io.InputStream
+import java.io.ObjectInputStream
+
+object Bad {
+  def read(in: InputStream) = {
+    val stream = new ObjectInputStream(in)
+    stream.readObject()
+  }
+}
+POS
+	"safefile://ok.scala": <<<NEG
+import java.io.ObjectOutputStream
+import java.io.OutputStream
+
+object Ok {
+  def write(value: String, out: OutputStream) = {
+    val stream = new ObjectOutputStream(out)
+    stream.writeObject(value)
+  }
+}
+NEG
+)
+
+readObject?() as $sink
+
+alert $sink for {
+	level: "low",
+	title: "readObject 调用",
+	title_zh: "readObject 调用",
+	message: "检测到 readObject 调用，需确认输入流来自可信来源或已设置对象过滤器。",
+	risk: "deserialization",
+}

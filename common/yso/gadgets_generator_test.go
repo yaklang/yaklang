@@ -17,6 +17,11 @@ func TestGenerateGadget(t *testing.T) {
 		t.Fatal(err)
 	}
 	for name, gadget := range YsoConfigInstance.Gadgets {
+		// Jython 只有 python_code 链（占位符是 Python 源码，不适用 raw_cmd），
+		// 由 zz_extra_chains_test.go 的 TestJythonChain 单独覆盖。
+		if string(name) == "Jython" {
+			continue
+		}
 		if gadget.IsTemplateImpl {
 			_, err = GenerateGadget(string(name), "RuntimeExec", "whoami")
 			if err != nil {

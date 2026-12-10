@@ -7,6 +7,7 @@ import "context"
 type PipeIO[T any] interface {
 	OutputChannel() <-chan T
 	SafeFeed(T)
+	FeedWithDone(T, <-chan struct{}) bool
 	Close()
 }
 
@@ -34,12 +35,33 @@ func (c *LimitedChan[T]) OutputChannel() <-chan T {
 }
 
 func (c *LimitedChan[T]) SafeFeed(item T) {
+	_ = c.FeedWithDone(item, nil)
+}
+
+func (c *LimitedChan[T]) FeedWithDone(item T, done <-chan struct{}) (ok bool) {
 	defer func() {
-		_ = recover()
+		if recover() != nil {
+			ok = false
+		}
 	}()
+	var ctxDone <-chan struct{}
+	if c.ctx != nil {
+		ctxDone = c.ctx.Done()
+	}
 	select {
-	case <-c.ctx.Done():
+	case <-done:
+		return false
+	case <-ctxDone:
+		return false
+	default:
+	}
+	select {
+	case <-done:
+		return false
+	case <-ctxDone:
+		return false
 	case c.ch <- item:
+		return true
 	}
 }
 

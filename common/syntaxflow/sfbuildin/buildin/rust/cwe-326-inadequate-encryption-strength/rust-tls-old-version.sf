@@ -1,0 +1,74 @@
+desc(
+	mode: "source"
+	language: "rust"
+	title: "源码匹配：TLS 最低版本为 TLS 1.0/1.1"
+	title_zh: "源码匹配：TLS 最低版本为 TLS 1.0/1.1"
+	type: vuln
+	level: "middle"
+	rule_id: "rust-tls-old-version"
+	risk: "insecure-tls"
+	cwe: "CWE-326"
+	desc: <<<DESC
+### 规则说明
+检测到把 TLS 1.0 或 TLS 1.1 显式设置为最低协议版本，常见于
+set_min_proto_version(Some(SslVersion::TLS1)) 或
+min_protocol_version = Some(ProtocolVersion::TLSv1_0)。这两个版本已被
+RFC 8996 弃用，存在已知的协议弱点和降级风险。
+
+### 风险类型
+insecure-tls
+
+### 影响
+攻击者可以强制协商旧版本，利用 CBC 填充、弱 MAC 或降级攻击读取或篡改
+流量；合规扫描也会把 TLS 1.0/1.1 判为高危配置。
+
+### 检测方式
+源码正则匹配 OpenSSL 和 rustls 中把最低版本设为 TLS 1.0/1.1 的调用或
+赋值。最低版本为 TLS 1.2/1.3 时不会命中。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+最低协议版本设为 TLS 1.2，优先 TLS 1.3；删除对 TLS 1.0/1.1 的兼容配置。
+确需兼容旧客户端时，应隔离在独立入口并设置明确的退役时间。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-326](https://cwe.mitre.org/data/definitions/326.html)
+[RFC 8996](https://www.rfc-editor.org/rfc/rfc8996)
+REFERENCE
+	alert_min: 1
+	"file://old_tls.rs": <<<POS
+use openssl::ssl::{SslContextBuilder, SslMethod, SslVersion};
+
+fn context() {
+    let mut builder = SslContextBuilder::new(SslMethod::tls()).unwrap();
+    builder.set_min_proto_version(Some(SslVersion::TLS1)).unwrap();
+}
+
+fn rustls_context() {
+    let mut config = rustls::ClientConfig::builder().with_safe_defaults();
+    config.min_protocol_version = Some(rustls::ProtocolVersion::TLSv1_0);
+}
+POS
+	"safefile://old_tls_safe.rs": <<<NEG
+use openssl::ssl::{SslContextBuilder, SslMethod, SslVersion};
+
+fn context() {
+    let mut builder = SslContextBuilder::new(SslMethod::tls()).unwrap();
+    builder.set_min_proto_version(Some(SslVersion::TLS1_2)).unwrap();
+}
+
+fn rustls_context() {
+    let mut config = rustls::ClientConfig::builder().with_safe_defaults();
+    config.min_protocol_version = Some(rustls::ProtocolVersion::TLSv1_3);
+}
+NEG
+)
+
+${*.rs}.pattern_regex(/(?:min_protocol_version|min_proto_version)\s*(?:=|:)\s*Some\s*\(\s*(?:rustls::)?ProtocolVersion::TLSv1_(?:0|1)\s*\)|\bset_min_proto_version\s*\(\s*Some\s*\(\s*(?:openssl::ssl::)?SslVersion::TLS1(?:_(?:0|1))?\s*\)\s*\)/) as $hit
+alert $hit for {
+	level: "middle",
+	title: "Rust: TLS 1.0/1.1 minimum protocol version",
+	title_zh: "Rust：最低 TLS 版本为 1.0/1.1",
+	message: "检测到允许 TLS 1.0/1.1，请把最低版本提升到 TLS 1.2 或 1.3。",
+	risk: "insecure-tls",
+}

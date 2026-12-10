@@ -45,6 +45,8 @@ aicommon.WithImageInput(&ypb.AIImageInputConfig{
 
 旧字段 `MaxActiveImages` 只为配置兼容保留，不再影响图片选择。Yakit 不再显示独立“活跃图片上限”。模型 YAML/JSON 的 `supports_image_input` 与 `image_token_estimator` 仍可使用；后者为估算策略，不是通用计费公式。
 
+当前实测：`glm-5.3-flash`、`memfit-minimax-m3` 和 `kimi-k2.7-code` 的正方形图片都接近 28×28 网格，建议使用 `grid28`；`qwen4-max` 接近 32×32 网格，建议使用 `grid32`。未配置 estimator 或未知模型继续使用 `conservative` 兜底。图片 token 是视觉网格成本，不能用 Qwen 文本 BPE 估算。
+
 `auto` 遇到明确的 HTTP 400/422 图片能力拒绝时，在请求失败边界调用 vision 并把结果写入 Timeline，再以文字上下文重试。认证、限流、网络和普通参数错误不触发转述。拒绝仅按本运行中的模型配置记录，不持久化到资源目录。
 
 ## 截图、重新查看与展示
@@ -56,6 +58,8 @@ RESULT = aiagent.ImageResult(pngBytes, "image/png", {"operation": "screenshot"})
 ```
 
 MCP 的内联图片和明确资源引用走相同通道，包括通用 `call_mcp_tool`。远端资源由原服务执行 `resources/read`，不会从文字路径猜测并读取本机文件。
+
+对话需要读取引擎文件系统中的图片时，Agent 可以调用 `read_image(file)`。目录任务用 `find_file` 查找候选文件，再分批调用 `read_image`。`find_file` 的 `offset=0` 开启分页，后续请求沿用同一组搜索条件并传入 `next_offset`。偏移量以当前目录遍历顺序计算，连续分页适用于内容稳定的目录。目录附件本身提供目录树预览。
 
 - `list_images`：分页列出可读取的资源；列表不表示图片已附到当前请求。
 - `inspect_image`：产生新的普通上下文记录；多模态主模型直看，文本主模型接收 vision 文字。

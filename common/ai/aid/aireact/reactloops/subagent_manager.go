@@ -32,6 +32,7 @@ type SubAgentSnapshot struct {
 	ID              string     `json:"job_id"`
 	BatchID         string     `json:"batch_id"`
 	Identifier      string     `json:"identifier"`
+	TaskName        string     `json:"task_name,omitempty"`
 	ContextMode     string     `json:"context_mode"`
 	State           string     `json:"state"`
 	CreatedAt       time.Time  `json:"created_at"`
@@ -214,7 +215,7 @@ func (r *ReActLoop) SubmitSubAgents(task aicommon.AIStatefulTask, jobs []SubAgen
 			}
 		}
 		entry := &managedSubAgent{
-			snapshot: SubAgentSnapshot{ID: p.Timeline.taskID, BatchID: batch, Identifier: p.Job.Identifier, ContextMode: contextMode, State: "queued", CreatedAt: now, LastActivityAt: now},
+			snapshot: SubAgentSnapshot{ID: p.Timeline.taskID, BatchID: batch, Identifier: p.Job.Identifier, TaskName: subAgentTaskName(p.Job), ContextMode: contextMode, State: "queued", CreatedAt: now, LastActivityAt: now},
 			cancel:   cancel,
 		}
 		m.jobs[entry.snapshot.ID] = entry

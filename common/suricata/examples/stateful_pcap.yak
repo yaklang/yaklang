@@ -1,9 +1,7 @@
 // Stateful Suricata over live capture or a pcap/pcapng replay.
 //
-// Rule compatibility is fail-closed per rule: rules that M1 cannot execute
-// (for example byte_test) are reported and skipped, while every returned rule
-// is guaranteed to compile. Loading an ET corpus therefore keeps its supported
-// subset instead of rejecting the whole file.
+// Report recoverable parse errors and rules that the engine could not compile.
+// Loading an ET corpus keeps the rules that pass compilation.
 //
 // Examples:
 //   yak common/suricata/examples/stateful_pcap.yak \
@@ -24,12 +22,15 @@ if input != "" && iface != "" { die("-r 和 -i 请选择一个") }
 
 loaded = suricata.LoadStatefulRules(rulesPath)~
 rules, rejected = loaded.Rules, loaded.Rejected
+for _, diagnostic = range loaded.ParseDiagnostics {
+    printf("[PARSE] file=%q reason=%s\n", diagnostic.Path, diagnostic.Reason)
+}
 for _, skipped = range rejected {
     printf("[SKIP] sid=%d gid=%d msg=%q reason=%s\n",
         skipped.SID, skipped.GID, skipped.Message, skipped.Reason)
 }
 if len(rules) == 0 { die("没有可执行的 stateful 规则") }
-printf("[LOAD] executable=%d rejected=%d\n", len(rules), len(rejected))
+printf("[LOAD] executable=%d rejected=%d parse_diagnostics=%d\n", len(rules), len(rejected), len(loaded.ParseDiagnostics))
 
 engine = suricata.NewStatefulEngine(
     rules,

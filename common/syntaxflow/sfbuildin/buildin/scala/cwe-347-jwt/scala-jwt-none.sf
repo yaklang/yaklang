@@ -1,0 +1,65 @@
+desc(
+	mode: "ssa"
+	language: "scala"
+	title: "SSA 匹配：Scala JWT 使用 none 算法"
+	title_zh: "SSA 匹配：Scala JWT 使用 none 算法"
+	type: vuln
+	level: "middle"
+	rule_id: "scala-jwt-none-algorithm"
+	risk: "improper-authentication"
+	cwe: "CWE-347"
+	desc: <<<DESC
+### 规则说明
+JWT 的 `none` 算法表示令牌不带签名。jwt-scala 用 `JwtAlgorithm.none` 表示它，java-jwt 用 `Algorithm.none()` 表示它。服务端一旦接受这种令牌，任何人都可以把 claims 改成任意内容再重新编码，签名校验形同虚设。
+
+### 风险类型
+improper-authentication
+
+### 影响
+攻击者可以伪造管理员身份、提升权限或延长令牌有效期，完全绕过基于 JWT 的认证与授权。
+
+### 检测方式
+SSA 扫描在编译单元内定位 `JwtAlgorithm.none` 的引用和 `Algorithm.none()` 的真实调用，不匹配注释与字符串字面量；无法区分把 `none` 传给校验函数的安全守卫，需人工确认。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+- 服务端固定允许的算法白名单，例如只接受 HS256 或 RS256。
+- 在读取 claims 之前完成签名校验，校验失败立即拒绝。
+- 不要把客户端传入的 `alg` 字段直接当成本次校验算法；先用白名单过滤，再拒绝 `none`。
+- jwt-scala 校验时显式传入算法集合，例如 `JwtJson.decode(token, key, Seq(JwtAlgorithm.HS256))`。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-347: Improper Verification of Cryptographic Signature](https://cwe.mitre.org/data/definitions/347.html)
+[jwt-scala](https://jwt-scala.github.io/jwt-scala/)
+REFERENCE
+	alert_num: 2
+	"file://bad.scala": <<<POS
+import pdi.jwt.{JwtAlgorithm, JwtJson}
+import com.auth0.jwt.algorithms.Algorithm
+
+object Bad {
+  val jwtScalaAlgorithm = JwtAlgorithm.none
+  val auth0Algorithm = Algorithm.none()
+}
+POS
+	"safefile://ok.scala": <<<NEG
+import pdi.jwt.{JwtAlgorithm, JwtJson}
+import com.auth0.jwt.algorithms.Algorithm
+
+object Ok {
+  val jwtScalaAlgorithm = JwtAlgorithm.HS256
+  val auth0Algorithm = Algorithm.HMAC256(System.getenv("JWT_SECRET"))
+}
+NEG
+)
+
+JwtAlgorithm.none as $sink
+Algorithm.none?() as $sink
+
+alert $sink for {
+	level: "middle",
+	title: "Scala JWT 使用 none 算法",
+	title_zh: "Scala JWT 使用 none 算法",
+	message: "JWT 使用 none 算法，令牌没有签名，可被任意伪造。",
+	risk: "improper-authentication",
+}

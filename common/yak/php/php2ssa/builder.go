@@ -52,6 +52,9 @@ func CreateBuilder() ssa.Builder {
 }
 
 func initHandler(fb *ssa.FunctionBuilder) {
+	if fb != nil {
+		fb.InitDefaultExterns(phpBuildIn, nil, nil)
+	}
 	fb.SetEmptyRange()
 	container := fb.EmitEmptyContainer()
 	fb.AssignVariable(fb.CreateVariable("global-container"), container)
@@ -110,7 +113,7 @@ func (s *SSABuilder) PreHandlerFile(ast ssa.FrontAST, editor *memedit.MemEditor,
 }
 
 func (s *SSABuilder) GetAntlrCache() *ssa.AntlrCache {
-	return s.CreateAntlrCache(phpparser.GetPHPLexerSerializedATN(), phpparser.GetPHPParserSerializedATN())
+	return ssa.NewAntlrCacheFromATN(phpparser.GetPHPLexerATN(), phpparser.GetPHPParserATN())
 }
 
 func (s *SSABuilder) FilterParseAST(path string) bool {
@@ -119,7 +122,11 @@ func (s *SSABuilder) FilterParseAST(path string) bool {
 }
 
 func (s *SSABuilder) ParseAST(src string, cache *ssa.AntlrCache) (ssa.FrontAST, error) {
-	return Frontend(src, cache)
+	tree, err := Frontend(src, cache)
+	if tree != nil {
+		tree.GetParser().(*phpparser.PHPParser).ReleaseParseState()
+	}
+	return tree, err
 }
 
 // func (s *ssa.BasicBlock) BuildFromAst()
@@ -130,7 +137,7 @@ func (s *SSABuilder) BuildFromAST(raw ssa.FrontAST, b *ssa.FunctionBuilder) erro
 		return utils.Errorf("invalid AST type: %T, expected phpparser.IHtmlDocumentContext", raw)
 	}
 	// log.Infof("parse AST FrontEnd success: %s", ast.ToStringTree(ast.GetParser().GetRuleNames(), ast.GetParser()))
-	b.WithExternValue(phpBuildIn)
+	b.EnsureDefaultExterns(phpBuildIn, nil, nil)
 	startParse := func(functionBuilder *ssa.FunctionBuilder) { startParsePHPDocument(functionBuilder, b, ast) }
 	mainApp := b.GetProgram().GetApplication()
 	if mainApp.CurrentIncludingStack == nil || mainApp.CurrentIncludingStack.Len() <= 0 {
@@ -277,6 +284,10 @@ func (*SSABuilder) GetLanguage() ssaconfig.Language {
 	return ssaconfig.PHP
 }
 
+func (*SSABuilder) GetRuleLanguages() []ssaconfig.Language {
+	return nil
+}
+
 func (*SSABuilder) UsesDeferredFileBuild() bool {
 	return true
 }
@@ -362,13 +373,15 @@ func Frontend(src string, caches ...*ssa.AntlrCache) (phpparser.IHtmlDocumentCon
 	if rewritten, ok := rewriteSingleSemicolonNamespaceUseBlock(src); ok {
 		src = rewritten
 	}
-	return antlr4util.ParseASTWithSLLFirst(
+	return antlr4util.ParseASTWithSLLFirstAndLexerSetup(
 		src,
 		phpparser.NewPHPLexer,
 		phpparser.NewPHPParser,
 		newHTMLCoalescingTokenSource,
-		func(lexer *phpparser.PHPLexer, parser *phpparser.PHPParser) {
-			ssa.ParserSetAntlrCache(parser, lexer, cache)
+		func(lexer *phpparser.PHPLexer) { ssa.LexerSetAntlrCache(lexer, cache) },
+		func(parser *phpparser.PHPParser) {
+			cache.BindParser(parser)
+			parser.EnableRuleEntryContextReuse()
 		},
 		func(parser *phpparser.PHPParser) phpparser.IHtmlDocumentContext {
 			return parser.HtmlDocument()

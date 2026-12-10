@@ -76,7 +76,10 @@ func (s *SSABuilder) PreHandlerProject(fileSystem fi.FileSystem, ast ssa.FrontAS
 		// parsing it again as JSP would reject the compilation unit. The state
 		// lives on the program, not in a marker searched in the text.
 		if prog.TryGetTemplate(path) != nil {
-			ast, err := s.ParseAST(editor.GetSourceCode(), s.GetAntlrCache())
+			src := editor.GetSourceCode()
+			parseCache, releaseCache := prog.BorrowIncludeAntlrCacheForSource(s, len(src))
+			ast, err := s.ParseAST(src, parseCache)
+			releaseCache()
 			if err != nil {
 				log.Debugf("parse prepared jsp %s error: %v", path, err)
 				return err
@@ -114,7 +117,9 @@ func (s *SSABuilder) PreHandlerProject(fileSystem fi.FileSystem, ast ssa.FrontAS
 
 func (s *SSABuilder) buildGeneratedTemplateJava(prog *ssa.Program, fb *ssa.FunctionBuilder, path string, info tl.TemplateGeneratedInfo) error {
 	content := info.GetContent()
-	ast, err := s.ParseAST(content, s.GetAntlrCache())
+	parseCache, releaseCache := prog.BorrowIncludeAntlrCacheForSource(s, len(content))
+	ast, err := s.ParseAST(content, parseCache)
+	releaseCache()
 	if err != nil {
 		return err
 	}

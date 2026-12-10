@@ -41,7 +41,7 @@ REFERENCE
 	rule_id: "7e9783e9-58c5-46b4-96d7-0cfa184ae67a"
 )
 
-from_string as $sink
+<include("python-jinja2-dynamic-source")> as $sink
 
 alert $sink for {
 	title: "Jinja2 from_string SSTI",
@@ -61,19 +61,34 @@ DESC
 
 desc(
 	lang: python
-	alert_mid: 1
+	alert_mid: 2
 	'file://unsafe_jinja2_ssti.py': <<<UNSAFE
 from jinja2 import Environment
+import jinja2 as templates
 from flask import request
 
 def page():
     env = Environment()
     return env.from_string(request.args.get("t", "")).render()
+
+def page_with_alias():
+    return templates.Environment().from_string(request.args.get("t", "")).render()
 UNSAFE
 	'safefile://safe_jinja2_ssti.py': <<<SAFE
 from jinja2 import Environment
 def page():
     env = Environment()
-    return env.get_template("x.html").render()
+    return env.from_string("Hello {{ name }}").render(name="visitor")
+SAFE
+	'safefile://helpers.py': <<<SAFE
+class Parser:
+    def from_string(self, s):
+        return s
+
+    def deserialize_db_from_string(self, data):
+        return data
+
+def parse(text):
+    return Parser().from_string(text)
 SAFE
 )

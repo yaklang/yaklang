@@ -1457,6 +1457,11 @@ func (s *Scanner) scanString(jsxAttributeString bool) string {
 			break
 		}
 		if ch == quote {
+			if sb.Len() == 0 {
+				value := s.text[start:s.pos]
+				s.pos++
+				return value
+			}
 			sb.WriteString(s.text[start:s.pos])
 			s.pos++
 			break
@@ -1482,12 +1487,13 @@ func (s *Scanner) scanTemplateAndSetTokenValue(shouldEmitInvalidEscapeError bool
 	startedWithBacktick := s.char() == '`'
 	s.pos++
 	start := s.pos
-	contents := ""
+	var contents strings.Builder
+	var end int
 	var token ast.Kind
 	for {
 		ch := s.char()
 		if ch < 0 || ch == '`' {
-			contents += s.text[start:s.pos]
+			end = s.pos
 			if ch == '`' {
 				s.pos++
 			} else {
@@ -1498,32 +1504,36 @@ func (s *Scanner) scanTemplateAndSetTokenValue(shouldEmitInvalidEscapeError bool
 			break
 		}
 		if ch == '$' && s.charAt(1) == '{' {
-			contents += s.text[start:s.pos]
+			end = s.pos
 			s.pos += 2
 			token = core.IfElse(startedWithBacktick, ast.KindTemplateHead, ast.KindTemplateMiddle)
 			break
 		}
 		if ch == '\\' {
-			contents += s.text[start:s.pos]
-			contents += s.scanEscapeSequence(EscapeSequenceScanningFlagsString | core.IfElse(shouldEmitInvalidEscapeError, EscapeSequenceScanningFlagsReportErrors, 0))
+			contents.WriteString(s.text[start:s.pos])
+			contents.WriteString(s.scanEscapeSequence(EscapeSequenceScanningFlagsString | core.IfElse(shouldEmitInvalidEscapeError, EscapeSequenceScanningFlagsReportErrors, 0)))
 			start = s.pos
 			continue
 		}
 		// Speculated ECMAScript 6 Spec 11.8.6.1:
 		// <CR><LF> and <CR> LineTerminatorSequences are normalized to <LF> for Template Values
 		if ch == '\r' {
-			contents += s.text[start:s.pos]
+			contents.WriteString(s.text[start:s.pos])
 			s.pos++
 			if s.char() == '\n' {
 				s.pos++
 			}
-			contents += "\n"
+			contents.WriteByte('\n')
 			start = s.pos
 			continue
 		}
 		s.pos++
 	}
-	s.tokenValue = contents
+	s.tokenValue = s.text[start:end]
+	if contents.Len() != 0 {
+		contents.WriteString(s.tokenValue)
+		s.tokenValue = contents.String()
+	}
 	return token
 }
 

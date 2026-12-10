@@ -1,0 +1,60 @@
+desc(
+	mode: "source"
+	language: "cpp"
+	title: "源码匹配：C++ std::system/popen 动态命令"
+	title_zh: "源码匹配：C++ std::system/popen 动态命令"
+	type: vuln
+	level: "middle"
+	rule_id: "cpp-std-system-command-injection"
+	risk: "command-injection"
+	cwe: "CWE-78"
+	desc: <<<DESC
+### 规则说明
+检测到 `system`、`std::system` 或 `popen` 的第一个参数不是字符串字面量。这两个接口都通过 `/bin/sh -c` 执行命令，参数一旦包含用户输入，`;`、`|`、`&&`、反引号或 `$()` 就会组成新的命令。
+
+### 风险类型
+command-injection
+
+### 影响
+攻击者可以以服务进程的权限执行任意命令，读取凭据、修改文件、建立反弹 shell，或横向移动到其他主机。
+
+### 检测方式
+源码模式正则匹配 `system(` / `popen(`，并排除第一个实参以引号开头的情况。std::system(userCommand.c_str())、`system(cmd)` 会命中；`std::system("ls -la")`、`popen("id", "r")` 不会命中。正则只看实参的起始字符，不能证明参数一定来自外部输入，命中后仍需沿调用链确认来源。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+避免把命令拼接成字符串交给 shell。优先使用 `posix_spawn`、`execvp` 等“程序 + 参数数组”的接口，并对程序路径和每个参数做白名单校验。
+
+必须使用 `system` 时，只允许固定的命令模板，并把用户输入限制为严格的字符集（例如 `^[A-Za-z0-9._-]+$`）。不要依赖引号或转义来消除 shell 元字符，转义规则随 shell 和编码变化，无法覆盖所有情况。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-78](https://cwe.mitre.org/data/definitions/78.html)
+[system(3)](https://man7.org/linux/man-pages/man3/system.3.html)
+[popen(3)](https://man7.org/linux/man-pages/man3/popen.3.html)
+REFERENCE
+	alert_num: 1
+	"file://command.cpp": <<<POS
+#include <cstdlib>
+#include <string>
+
+void run(const std::string& user_command) {
+    std::system(user_command.c_str());
+}
+POS
+	"safefile://command_safe.cpp": <<<NEG
+#include <cstdlib>
+
+void list_directory() {
+    std::system("ls -la");
+}
+NEG
+)
+
+${/\.(?:cpp|cc|cxx|hpp|hxx|hh|h)$/}.pattern_regex(/(?m)^[ \t]*(?:[^\/\s*"][^\n"]*?)?\b(?:std\s*::\s*)?(?:system|popen)\s*\(\s*[^"'\s)][^,\n]*/) as $hit
+alert $hit for {
+	level: "middle",
+	title: "C++: dynamic system/popen command",
+	title_zh: "C++：system/popen 使用动态命令",
+	message: "检测到 system/popen 的第一个参数不是字符串字面量，请确认命令是否包含外部输入。",
+	risk: "command-injection",
+}

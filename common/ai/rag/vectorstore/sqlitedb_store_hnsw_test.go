@@ -1,62 +1,40 @@
 package vectorstore
 
 import (
-	"fmt"
-	"math/rand/v2"
+	"strconv"
 	"testing"
-	"time"
 
-	"github.com/stretchr/testify/assert"
-	"github.com/yaklang/yaklang/common/log"
-	"github.com/yaklang/yaklang/common/schema"
-	"github.com/yaklang/yaklang/common/utils"
+	"github.com/stretchr/testify/require"
 )
 
-// 测试 SQLiteVectorStore
-func TestMUSTPASS_SQLiteVectorStoreHNSW(t *testing.T) {
-	mockEmbed := &MockEmbedder{}
-
-	db, err := utils.CreateTempTestDatabaseInMemory()
-	assert.NoError(t, err)
-	db.AutoMigrate(&schema.VectorStoreCollection{}, &schema.VectorStoreDocument{})
-	// 创建 SQLite 向量存储
-	store, err := NewSQLiteVectorStoreHNSW("test_collection", "test", "Qwen3-Embedding-0.6B-Q4_K_M", 1024, mockEmbed, db)
-	assert.NoError(t, err)
-	defer store.Remove()
-
+func TestSQLiteVectorStoreHNSWAddEmbeddings(t *testing.T) {
+	_, store := persistTestStore(t, 3)
+	require.NoError(t, store.Add(
+		&Document{ID: "a", Content: "first document"}, &Document{ID: "b", Content: "second document"},
+	))
+	for id, content := range map[string]string{"a": "first document", "b": "second document"} {
+		stored, found, err := store.Get(id)
+		require.NoError(t, err)
+		require.True(t, found)
+		want, err := store.GetEmbedder().Embedding(content)
+		require.NoError(t, err)
+		require.Equal(t, content, stored.Content)
+		require.Equal(t, want, stored.Embedding)
+	}
 }
 
-func TestMUSTPASS_SQLiteVectorStoreHNSW_AddPerformance(t *testing.T) {
-	mockEmbed := NewMockEmbedder(func(text string) ([]float32, error) {
-		return mockVector(), nil
-	})
-	db, err := utils.CreateTempTestDatabaseInMemory()
-	assert.NoError(t, err)
-	db.AutoMigrate(&schema.VectorStoreCollection{}, &schema.VectorStoreDocument{})
-	store, err := NewSQLiteVectorStoreHNSW("test_collection", "test", "Qwen3-Embedding-0.6B-Q4_K_M", 1024, mockEmbed, db)
-	assert.NoError(t, err)
-	defer store.Remove()
-
-	startTime := time.Now()
-	for i := 0; i < 100; i++ {
-		store.Add(&Document{
-			ID:        fmt.Sprintf("doc%d", i),
-			Content:   fmt.Sprintf("Yaklang是一种安全研究编程语言%d", i),
-			Metadata:  map[string]any{"source": "Yaklang介绍"},
-			Embedding: mockVector(),
-		})
+func BenchmarkSQLiteVectorStoreHNSWAdd(b *testing.B) {
+	_, store := persistTestStore(b, 1024)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		id := strconv.Itoa(i)
+		if err := store.Add(&Document{ID: id, Content: "document " + id}); err != nil {
+			b.Fatal(err)
+		}
 	}
-	elapsed := time.Since(startTime)
-	// 10秒内完成
-	assert.Less(t, elapsed, 10*time.Second)
-	log.Infof("AddPerformance time: %v", elapsed)
-}
-
-func mockVector() []float32 {
-	vectorDim := 1024
-	vector := make([]float32, vectorDim)
-	for j := 0; j < vectorDim; j++ {
-		vector[j] = rand.Float32()
-	}
-	return vector
+	b.StopTimer()
+	count, err := store.Count()
+	require.NoError(b, err)
+	require.EqualValues(b, b.N, count)
 }

@@ -1,0 +1,60 @@
+desc(
+	mode: "struct"
+	language: "rust"
+	title: "结构匹配：OpenSSL set_verify(SSL_VERIFY_NONE)"
+	title_zh: "结构匹配：OpenSSL set_verify(SSL_VERIFY_NONE)"
+	type: vuln
+	level: "middle"
+	rule_id: "rust-openssl-verify-none"
+	risk: "certificate-validation"
+	desc: <<<DESC
+### 规则说明
+检测到 Rust `openssl` crate 的 `set_verify(SSL_VERIFY_NONE)` 调用。该配置
+完全关闭对端证书校验，TLS 连接不再验证服务端身份。
+
+### 风险类型
+certificate-validation
+
+### 影响
+中间人可以使用任意自签名证书接管连接，读取或修改加密流量。
+
+### 检测方式
+结构扫描匹配 `set_verify` 调用且实参为 `SSL_VERIFY_NONE`；
+`SSL_VERIFY_PEER` 等安全配置不会告警。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+使用 `SSL_VERIFY_PEER`，并配置受信任的 CA 证书。测试环境需要自签名证书时，
+应通过 `SslConnector::builder` 加载对应 CA，而不是关闭校验。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-295](https://cwe.mitre.org/data/definitions/295.html)
+[openssl SslContextBuilder](https://docs.rs/openssl/latest/openssl/ssl/struct.SslContextBuilder.html)
+REFERENCE
+	alert_min: 1
+	"file://verify.rs": <<<POS
+use openssl::ssl::{SslConnectorBuilder, SslMethod, SSL_VERIFY_NONE};
+
+fn connector() {
+    let mut builder = SslConnectorBuilder::new(SslMethod::tls()).unwrap();
+    builder.builder_mut().set_verify(SSL_VERIFY_NONE);
+}
+POS
+	"safefile://verify_safe.rs": <<<NEG
+use openssl::ssl::{SslConnectorBuilder, SslMethod, SSL_VERIFY_PEER};
+
+fn connector() {
+    let mut builder = SslConnectorBuilder::new(SslMethod::tls()).unwrap();
+    builder.builder_mut().set_verify(SSL_VERIFY_PEER);
+}
+NEG
+)
+
+set_verify?(*?{have: /^SSL_VERIFY_NONE$/}) as $call
+alert $call for {
+	level: "middle",
+	title: "Rust: OpenSSL certificate verification disabled",
+	title_zh: "Rust：OpenSSL 关闭证书校验",
+	message: "检测到 set_verify(SSL_VERIFY_NONE)，TLS 连接不会校验对端证书。",
+	risk: "certificate-validation",
+}

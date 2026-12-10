@@ -83,9 +83,16 @@ func (b *FunctionBuilder) branchToLoop(depth int, continueLoop bool) bool {
 	return false
 }
 
+func matchTargetLabelName(blockName, labelName string) bool {
+	if labelName == "" {
+		return false
+	}
+	return blockName == labelName || strings.HasSuffix(blockName, "-"+labelName)
+}
+
 func (b *FunctionBuilder) BreakWithLabelName(labelName string) bool {
 	for target := b.target; target != nil; target = target.tail {
-		if target._break != nil && strings.Contains(target._break.name, labelName) {
+		if target._break != nil && matchTargetLabelName(target._break.name, labelName) {
 			target.LabelTarget.Break(b.CurrentBlock.ScopeTable)
 			b.EmitJump(target._break)
 			return true
@@ -107,7 +114,7 @@ func (b *FunctionBuilder) Continue() bool {
 
 func (b *FunctionBuilder) ContinueWithLabelName(labelName string) bool {
 	for target := b.target; target != nil; target = target.tail {
-		if target._continue != nil && strings.Contains(target._continue.name, labelName) {
+		if target._continue != nil && matchTargetLabelName(target._continue.name, labelName) {
 			target.LabelTarget.Continue(b.CurrentBlock.ScopeTable)
 			b.EmitJump(target._continue)
 			return true

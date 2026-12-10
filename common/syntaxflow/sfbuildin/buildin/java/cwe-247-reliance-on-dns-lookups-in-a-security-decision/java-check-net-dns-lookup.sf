@@ -113,29 +113,29 @@ import java.net.InetAddress;
 import java.net.UnknownHostException;
 import java.io.IOException;
 public class SaferAuthExample {
-public void authenticateClient(String clientIP) {
-try {
-InetAddress addr = InetAddress.getByName(clientIP);
-if (isInInternalNetwork(addr)) {
-System.out.println("认证成功！来源IP在内部网段。");
-grantAccess();
-} else {
-System.out.println("认证失败！来源IP不在内部网段。");
-denyAccess();
-}
-} catch (UnknownHostException e) {
-System.out.println("认证失败！无法解析IP。");
-denyAccess();
-} catch (IOException e) {
-e.printStackTrace();
-denyAccess();
-}
-}
-private boolean isInInternalNetwork(InetAddress addr) {
-return addr.isSiteLocalAddress();
-}
-private void grantAccess() { /* ... */ }
-private void denyAccess() { /* ... */ }
+    public void authenticateClient(String clientIP) {
+        try {
+            InetAddress addr = InetAddress.getByName(clientIP);
+            if (isInInternalNetwork(addr)) {
+                System.out.println("认证成功！来源IP在内部网段。");
+                grantAccess();
+            } else {
+                System.out.println("认证失败！来源IP不在内部网段。");
+                denyAccess();
+            }
+        } catch (UnknownHostException e) {
+            System.out.println("认证失败！无法解析IP。");
+            denyAccess();
+        } catch (IOException e) {
+            e.printStackTrace();
+            denyAccess();
+        }
+    }
+    private boolean isInInternalNetwork(InetAddress addr) {
+        return addr.isSiteLocalAddress();
+    }
+    private void grantAccess() { /* ... */ }
+    private void denyAccess() { /* ... */ }
 }
 ```
 **请注意**：仅仅基于IP地址进行认证也不总是完全安全的，因为IP地址可以被欺骗或通过代理转发。最安全的做法是结合多种认证和授权机制。
@@ -150,23 +150,23 @@ SOLUTION
 import java.net.InetAddress;
 import java.io.IOException;
 public class UnsafeAuthExample {
-public void authenticateClient(String clientIP) {
-try {
-// 根据客户端 IP 获取主机名
-InetAddress addr = InetAddress.getByName(clientIP);
-String hostname = addr.getHostName();
-// 基于主机名进行认证（不安全）
-if (hostname.endsWith(".trusted-domain.com")) {
-System.out.println("认证成功！");
-grantAccess();
-} else {
-System.out.println("认证失败！");
-denyAccess();
-}
-} catch (IOException e) {
-e.printStackTrace();
-}
-}
+    public void authenticateClient(String clientIP) {
+        try {
+            // 根据客户端 IP 获取主机名
+            InetAddress addr = InetAddress.getByName(clientIP);
+            String hostname = addr.getHostName();
+            // 基于主机名进行认证（不安全）
+            if (hostname.endsWith(".trusted-domain.com")) {
+                System.out.println("认证成功！");
+                grantAccess();
+            } else {
+                System.out.println("认证失败！");
+                denyAccess();
+            }
+        } catch (IOException e) {
+            e.printStackTrace();
+        }
+    }
 }
 ```
 上述代码通过`getHostName()`方法获取客户端IP对应的主机名，并基于主机名后缀判断是否允许访问。然而，由于DNS解析结果不可靠，攻击者可以通过伪造DNS记录绕过该限制。

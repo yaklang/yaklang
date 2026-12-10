@@ -1,0 +1,68 @@
+desc(
+	mode: "struct"
+	language: "lua"
+	title: "结构匹配：Lua 将请求体直接作为写入文件路径"
+	title_zh: "结构匹配：Lua 将请求体直接作为写入文件路径"
+	type: vuln
+	level: "middle"
+	rule_id: "lua-upload-body-as-file-path"
+	risk: "file-upload"
+	cwe: "CWE-434"
+	desc: <<<DESC
+### 规则说明
+把 `ngx.req.get_body_data()` 的返回值直接当作 `io.open` 的文件名，并带
+`w`/`a` 写入模式，意味着请求体直接决定写入的目标路径。攻击者可以写入
+`../../` 路径、覆盖配置或把文件落到 Web 可执行目录。
+
+### 风险类型
+file-upload
+
+### 影响
+可导致任意文件写入、配置篡改、脚本上传和代码执行。
+
+### 检测方式
+结构模式匹配 `io.open` 的第一个实参是 `ngx.req.get_body_data()` 调用，第二个
+实参是写入/追加模式的常量字符串。固定文件名和只读模式不报告。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+- 写入路径由服务端生成，不要使用请求体或上传文件名。
+- 上传内容保存到禁止执行的目录，并用随机名称和严格权限。
+- 校验文件类型和大小，重命名后再落盘。
+
+```lua
+local id = ngx.var.request_id
+local path = "/srv/uploads/" .. id .. ".bin"
+local f = assert(io.open(path, "wb"))
+f:write(ngx.req.get_body_data())
+f:close()
+```
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-434](https://cwe.mitre.org/data/definitions/434.html)
+[OWASP: File Upload Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html)
+REFERENCE
+	alert_num: 1
+	"file://bad.lua": <<<UNSAFE
+local f = assert(io.open(ngx.req.get_body_data(), "wb"))
+f:write("x")
+f:close()
+UNSAFE
+	"safefile://ok.lua": <<<SAFE
+local f = assert(io.open("upload.bin", "wb"))
+local body = ngx.req.get_body_data()
+if body then f:write(body) end
+f:close()
+local g = assert(io.open(ngx.req.get_body_data(), "rb"))
+SAFE
+)
+
+io.open?(*?{opcode: call && have: /get_body_data/}, *?{opcode: const && have: /^["'][wWaA]/},) as $hit
+
+alert $hit for {
+	level: "middle",
+	title: "Lua: request body used as file path",
+	title_zh: "Lua：请求体直接作为写入文件路径",
+	message: "检测到 io.open 以请求体数据作为文件名并带写入模式，攻击者可控制写入位置。",
+	risk: "file-upload",
+}

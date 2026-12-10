@@ -1,0 +1,60 @@
+desc(
+	mode: "ssa"
+	language: "scala"
+	title: "Play BasicCredentials 硬编码密码"
+	title_zh: "Play BasicCredentials 硬编码密码"
+	type: vuln
+	level: "middle"
+	rule_id: "scala-play-basic-auth-hardcoded"
+	risk: "hardcoded-password"
+	cwe: "CWE-798"
+	desc: <<<DESC
+### 规则说明
+Play 的 `BasicCredentials(username, password)` 常用于 Basic 认证校验。密码参数是字符串常量时，凭据会随源码进入版本库和构建产物，无法按环境隔离。
+
+### 风险类型
+hardcoded-password
+
+### 影响
+任何能读取源码或制品的人都能获得凭据；凭据泄露后难以轮换，可能直接导致认证绕过。
+
+### 检测方式
+SSA 模式匹配真实调用及其常量实参，忽略注释和字符串里的同名文本。规则只检查单个调用，不追踪变量来源，是否处于安全场景需要结合调用点确认。
+规则匹配 `BasicCredentials` 调用且第二个实参为常量。用户名可以是变量；密码来自配置或密钥管理时不会命中。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+- 从环境变量、配置中心或密钥管理系统读取密码，并与代码分离。
+- 使用强哈希或外部身份提供方校验用户口令，不要保存明文凭据。
+- 为不同环境使用独立账号并定期轮换。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-798: Use of Hard-coded Credentials](https://cwe.mitre.org/data/definitions/798.html)
+[Play Framework 认证 API](https://www.playframework.com/documentation/2.8.x/api/scala/play/api/mvc/Security.html)
+REFERENCE
+	alert_num: 1
+	"file://bad.scala": <<<POS
+import play.api.mvc.Security
+
+object Bad {
+  val credentials = BasicCredentials("admin", "admin123")
+}
+POS
+	"safefile://ok.scala": <<<NEG
+import play.api.mvc.Security
+
+object Ok {
+  def credentials(password: String) = BasicCredentials("admin", password)
+}
+NEG
+)
+
+BasicCredentials?(* as $user, *?{opcode: const} as $password) as $sink
+
+alert $sink for {
+	level: "middle",
+	title: "Play BasicCredentials 硬编码密码",
+	title_zh: "Play BasicCredentials 硬编码密码",
+	message: "Play BasicCredentials 的密码参数是字符串常量，凭据被硬编码。",
+	risk: "hardcoded-password",
+}

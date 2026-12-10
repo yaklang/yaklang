@@ -6,6 +6,7 @@ import (
 	"reflect"
 	"sort"
 	"strings"
+	"sync/atomic"
 
 	"github.com/yaklang/yaklang/common/yak/ssa/ssalog"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
@@ -101,7 +102,7 @@ type FunctionBuilder struct {
 	// call lockEmit, and lockEmit's caller may already be inside AssignVariable.
 	capturedNames *utils.SafeMapWithKey[string, struct{}]
 
-	placeholderConstants *utils.SafeMapWithKey[placeholderConstantKey, placeholderConstant]
+	placeholderConstants atomic.Pointer[utils.SafeMapWithKey[placeholderConstantKey, placeholderConstant]]
 
 	// emitSinceFlush counts instructions since the last mid-function save.
 	// flushingEmits stops that save from re-entering itself.

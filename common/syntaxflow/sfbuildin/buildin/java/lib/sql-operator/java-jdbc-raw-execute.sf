@@ -38,20 +38,20 @@ DESC
 String userId = request.getParameter("id");
 String query = "SELECT * FROM users WHERE id = ?"; // 使用参数占位符
 try (PreparedStatement pstmt = connection.prepareStatement(query)) {
-// 对用户输入进行适当的类型转换（如Integer.parseInt）并绑定参数
-pstmt.setInt(1, Integer.parseInt(userId));
-ResultSet rs = pstmt.executeQuery();
-// ... 处理结果
+    // 对用户输入进行适当的类型转换（如Integer.parseInt）并绑定参数
+    pstmt.setInt(1, Integer.parseInt(userId));
+    ResultSet rs = pstmt.executeQuery();
+    // ... 处理结果
 }
 catch (NumberFormatException e) {
-// 处理用户输入不是数字的情况，避免异常
-System.err.println("Invalid user ID format: " + userId);
-// 可以返回错误信息给用户或进行其他处理
+    // 处理用户输入不是数字的情况，避免异常
+    System.err.println("Invalid user ID format: " + userId);
+    // 可以返回错误信息给用户或进行其他处理
 }
 catch (SQLException e) {
-// 处理数据库操作异常
-e.printStackTrace();
-// 记录日志或返回错误信息
+    // 处理数据库操作异常
+    e.printStackTrace();
+    // 记录日志或返回错误信息
 }
 ```
 #### 2. 输入验证与清理
@@ -109,20 +109,20 @@ DESC
 String userId = request.getParameter("id");
 String query = "SELECT * FROM users WHERE id = ?"; // 使用参数占位符
 try (PreparedStatement pstmt = connection.prepareStatement(query)) {
-// 对用户输入进行适当的类型转换（如Integer.parseInt）并绑定参数
-pstmt.setInt(1, Integer.parseInt(userId));
-ResultSet rs = pstmt.executeQuery();
-// ... 处理结果
+    // 对用户输入进行适当的类型转换（如Integer.parseInt）并绑定参数
+    pstmt.setInt(1, Integer.parseInt(userId));
+    ResultSet rs = pstmt.executeQuery();
+    // ... 处理结果
 }
 catch (NumberFormatException e) {
-// 处理用户输入不是数字的情况，避免异常
-System.err.println("Invalid user ID format: " + userId);
-// 可以返回错误信息给用户或进行其他处理
+    // 处理用户输入不是数字的情况，避免异常
+    System.err.println("Invalid user ID format: " + userId);
+    // 可以返回错误信息给用户或进行其他处理
 }
 catch (SQLException e) {
-// 处理数据库操作异常
-e.printStackTrace();
-// 记录日志或返回错误信息
+    // 处理数据库操作异常
+    e.printStackTrace();
+    // 记录日志或返回错误信息
 }
 ```
 #### 2. 输入验证与清理

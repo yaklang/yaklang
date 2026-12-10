@@ -419,12 +419,12 @@ func DataFlowWithSFConfig(
 		}
 	}
 
-	options = append(options,
-		WithHookEveryNode(func(value *Value) error {
+	if !hookRunner.Empty() {
+		options = append(options, WithHookEveryNode(func(value *Value) error {
 			hookRunner.CheckUntil(sfvm.ValuesOf(value))
 			return nil
-		}),
-	)
+		}))
+	}
 	if !untilCheck.Empty() {
 		options = append(options,
 			WithUntilNode(func(v *Value) bool {
@@ -451,10 +451,14 @@ func DataFlowWithSFConfig(
 	// dataflow analysis
 	ret := dataflowRecursiveFunc(options...)
 
-	inputProg, inputProgErr := fetchProgram(ToSFVMValues(ret))
 	reachOpt := reachableOptions{icfg: false, maxDepth: 0, maxNodes: 0, skipLoopBackedge: true}
-	resolvedReach := resolveTopDefReachAnchors(sfResult, inputProg, topDefReachParsed)
-	reachMergeHook := buildTopDefReachMergeHook(sfResult, inputProg, inputProgErr, resolvedReach, reachOpt)
+	var resolvedReach []resolvedTopDefReach
+	var reachMergeHook func(*sf.SFFrameResult, *sf.SFFrameResult)
+	if len(topDefReachParsed) > 0 {
+		inputProg, inputProgErr := fetchProgram(ToSFVMValues(ret))
+		resolvedReach = resolveTopDefReachAnchors(sfResult, inputProg, topDefReachParsed)
+		reachMergeHook = buildTopDefReachMergeHook(sfResult, inputProg, inputProgErr, resolvedReach, reachOpt)
+	}
 
 	ret = dataFlowFilter(config.GetContext(), ret, sfResult, config, nil, nil, reachMergeHook, filterCondition...)
 	if len(resolvedReach) > 0 {

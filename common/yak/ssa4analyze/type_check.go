@@ -475,11 +475,9 @@ func (t *TypeCheck) TypeCheckCall(c *ssa.Call) {
 				for _, pair := range ssa.GetLastWinsMemberPairs(c) {
 					key := pair.Key
 					if c, ok := ssa.ToConstInst(key); ok {
-						if c.IsNumber() {
-							if int(c.Number()) == len(objType.FieldTypes)-1 {
-								hasError = false
-								break
-							}
+						if index, ok := c.Index(len(objType.FieldTypes)); ok && index == len(objType.FieldTypes)-1 {
+							hasError = false
+							break
 						}
 					}
 				}

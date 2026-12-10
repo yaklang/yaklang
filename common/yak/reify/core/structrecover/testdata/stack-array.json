@@ -1,0 +1,88 @@
+{
+  "name": "stack-array",
+  "pointer_size": 8,
+  "lowir": [
+    "target: linux/amd64 (64-bit, little-endian)",
+    "frame: sp=rsp fp=rbp flags=rflags saved=rbp,rbx,r12,r13,r14,r15 growth=-1",
+    "registers: naming=x86 width=64 flags=rflags flags_width=64 args=rdi,rsi,rdx,rcx,r8,r9 return=rax",
+    "function main @ 0x1000",
+    "block b1 @ 0x1000",
+    "  0x1000  v1:ptr64 = read_register %rsp [read_register]",
+    "  0x1001  v2:i64 = constant 0x20",
+    "  0x1002  v3:ptr64 = sub v1, v2",
+    "  0x1003  v4:i64 = constant 0x0",
+    "  0x1004  v5:ptr64 = add v3, v4",
+    "  0x1005  v6:i32 = constant 0x1",
+    "  0x1006  store v5, v6 [write_memory]",
+    "  0x1007  v8:i64 = constant 0x4",
+    "  0x1008  v9:ptr64 = add v3, v8",
+    "  0x1009  v10:i32 = constant 0x2",
+    "  0x100a  store v9, v10 [write_memory]",
+    "  0x100b  v12:i64 = constant 0x8",
+    "  0x100c  v13:ptr64 = add v3, v12",
+    "  0x100d  v14:i32 = constant 0x3",
+    "  0x100e  store v13, v14 [write_memory]",
+    "  0x100f  v16:i64 = constant 0xc",
+    "  0x1010  v17:ptr64 = add v3, v16",
+    "  0x1011  v18:i32 = constant 0x4",
+    "  0x1012  store v17, v18 [write_memory]",
+    "  0x1013  v20:i64 = constant 0x10",
+    "  0x1014  v21:ptr64 = add v3, v20",
+    "  0x1015  v22:i32 = constant 0x5",
+    "  0x1016  store v21, v22 [write_memory]",
+    "  0x1017  v24:i64 = constant 0x14",
+    "  0x1018  v25:ptr64 = add v3, v24",
+    "  0x1019  v26:i32 = constant 0x6",
+    "  0x101a  store v25, v26 [write_memory]",
+    "  0x101b  v30:ptr64 = call @consume, v3 [call]",
+    "  0x101c  return v30"
+  ],
+  "ssair": [
+    "; six ints at frame-32, escaped as one object"
+  ],
+  "source": [
+    "int main(void) { int values[6] = {1,2,3,4,5,6}; consume(values); }"
+  ],
+  "expected": {
+    "structs": [],
+    "stack": [
+      {
+        "offset": -32,
+        "size": 24,
+        "aggregate": true,
+        "fields": [
+          {
+            "offset": 0,
+            "size": 4,
+            "kind": "int"
+          },
+          {
+            "offset": 4,
+            "size": 4,
+            "kind": "int"
+          },
+          {
+            "offset": 8,
+            "size": 4,
+            "kind": "int"
+          },
+          {
+            "offset": 12,
+            "size": 4,
+            "kind": "int"
+          },
+          {
+            "offset": 16,
+            "size": 4,
+            "kind": "int"
+          },
+          {
+            "offset": 20,
+            "size": 4,
+            "kind": "int"
+          }
+        ]
+      }
+    ]
+  }
+}

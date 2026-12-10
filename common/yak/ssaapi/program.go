@@ -7,6 +7,7 @@ import (
 	goatomic "sync/atomic"
 	"time"
 
+	"github.com/shirou/gopsutil/v4/mem"
 	"go.uber.org/atomic"
 
 	"github.com/yaklang/gorm"
@@ -30,8 +31,9 @@ type Program struct {
 	enableDatabase bool
 	// come from database will affect search operation
 	comeFromDatabase bool
+	closed           goatomic.Bool
 	//value cache
-	nodeId2ValueCache *utils.CacheWithKey[string, *Value]
+	nodeId2ValueCache *valueTTLCache
 	id                *atomic.Int64
 	overlay           *ProgramOverLay
 
@@ -47,11 +49,6 @@ type Program struct {
 	// reads it; tests assert it moved between rules.
 	InterRuleResetCount int64
 
-	// structBound is stamped for the duration of a mode=struct query so
-	// *Value graph ops (GetCalled / GetUsers) can filter without sfvm.Config.
-	structBound      *structBound
-	structScanActive bool
-
 	// structBoundCache keeps one immutable path filter per compile unit.
 	// A struct query used to rebuild the unit's file-path set for every rule,
 	// which made the same map live once per concurrent query.
@@ -61,8 +58,9 @@ type Program struct {
 	// Report generation walks several results and rules, so one slot would
 	// reload whenever a later result revisits an earlier one. The cache keeps a
 	// small window of results, bounded by capacity and TTL.
-	auditEdgeCacheOnce sync.Once
-	auditEdgeSnapshots *utils.CacheExWithKey[uint, *auditEdgeSnapshot]
+	auditEdgeCacheOnce  sync.Once
+	auditEdgeCacheReady goatomic.Bool
+	auditEdgeSnapshots  *utils.CacheExWithKey[uint, *auditEdgeSnapshot]
 }
 
 // resetInterRuleStateCacheThreshold is the default nodeId2ValueCache entry
@@ -71,6 +69,31 @@ type Program struct {
 // per rule; clearing above 50k keeps the heavy-rule case bounded without
 // forcing DB re-reads on the common small-rule case.
 const resetInterRuleStateCacheThreshold = 50000
+
+// resetInterRuleStateCacheThresholdForMemory scales the reset threshold by the
+// memory the machine can actually give this scan. A cached Value costs a few
+// hundred bytes once a heavy rule built its Predecessors / EffectOn / DependOn,
+// so the fixed 50k threshold let one rule hold tens of megabytes of
+// analysis-local state on a machine that was already close to its limit.
+// Below 24 GiB available the threshold drops in steps; above it the calibrated
+// 50k value stays, because there a reset costs more DB re-reads than it saves.
+func resetInterRuleStateCacheThresholdForMemory() int64 {
+	// Use installed memory, not MemAvailable: the threshold decides when the
+	// analysis drops cached Values, so deriving it from a value that moves with
+	// whatever else the machine runs makes two scans of the same project reset at
+	// different points and disagree by one structural finding.
+	avail := totalMemoryBytes()
+	switch {
+	case avail <= 0 || avail >= 24<<30:
+		return resetInterRuleStateCacheThreshold
+	case avail >= 16<<30:
+		return 30000
+	case avail >= 12<<30:
+		return 15000
+	default:
+		return 8000
+	}
+}
 
 // ResetInterRuleState clears analysis-local accumulators that the scan reuses
 // the same *Value objects for across rules. After a heavy rule, a cached Value
@@ -97,11 +120,9 @@ func (p *Program) ResetInterRuleState() {
 	if int64(p.nodeId2ValueCache.Count()) < p.interRuleStateThreshold {
 		return
 	}
-	// Snapshot the entries, drop the cache, then release accumulators on the
-	// snapshot. Order matters: clear first so concurrent GetOrLoad callers
-	// don't observe a half-niled Value mid-reset.
-	entries := p.nodeId2ValueCache.GetAll()
-	p.nodeId2ValueCache.Purge()
+	// Detach and clear the cache first so concurrent callers do not observe a
+	// half-niled Value mid-reset, and avoid allocating a combined key map.
+	entries := p.nodeId2ValueCache.DrainValues()
 	p.resetAuditEdgeSnapshot()
 	goatomic.AddInt64(&p.InterRuleResetCount, 1)
 	for _, v := range entries {
@@ -133,6 +154,16 @@ type Programs []*Program
 
 func (p *Program) IsFromDatabase() bool {
 	return p.comeFromDatabase
+}
+
+// MemoryFactsCoverage reports whether the program carries the relational
+// memory facts required by lifetime/OOB rules. A legacy database program is
+// explicitly uncovered and must be recompiled.
+func (p *Program) MemoryFactsCoverage() (bool, string) {
+	if p == nil || p.Program == nil {
+		return false, "program is nil"
+	}
+	return p.Program.MemoryFactsCoverage()
 }
 
 func (p *Program) GetProgramName() string {
@@ -262,9 +293,9 @@ func (p *Program) GetConfig() *Config {
 func NewProgram(prog *ssa.Program, config *Config) *Program {
 	p := &Program{
 		Program:                 prog,
-		nodeId2ValueCache:       utils.NewTTLCacheWithKey[string, *Value](8 * time.Second),
+		nodeId2ValueCache:       newValueTTLCache(8 * time.Second),
 		id:                      atomic.NewInt64(0),
-		interRuleStateThreshold: resetInterRuleStateCacheThreshold,
+		interRuleStateThreshold: resetInterRuleStateCacheThresholdForMemory(),
 	}
 	if config != nil {
 		p.config = config
@@ -292,9 +323,26 @@ func NewTmpProgram(name string) *Program {
 		config:                  &Config{},
 		enableDatabase:          false,
 		id:                      atomic.NewInt64(0),
-		interRuleStateThreshold: resetInterRuleStateCacheThreshold,
+		interRuleStateThreshold: resetInterRuleStateCacheThresholdForMemory(),
 	}
 	return p
+}
+
+// Close releases query caches and the pinned IR generation after queries finish.
+func (p *Program) Close() error {
+	if p == nil || !p.closed.CompareAndSwap(false, true) {
+		return nil
+	}
+	if p.nodeId2ValueCache != nil {
+		p.nodeId2ValueCache.Purge()
+	}
+	if p.auditEdgeCacheReady.Load() && p.auditEdgeSnapshots != nil {
+		p.auditEdgeSnapshots.Close()
+	}
+	if p.Program != nil && p.Program.Cache != nil {
+		p.Program.Cache.CloseWithoutSave()
+	}
+	return p.Program.Close()
 }
 
 func (p *Program) DBDebug() {
@@ -441,7 +489,7 @@ func (p *Program) NewValue(inst ssa.Instruction) (*Value, error) {
 	if n, ok := checkInst.(ssa.User); ok {
 		v.innerUser = n
 	}
-	if v.getValue() == nil && v.innerUser == nil {
+	if v.innerValue == nil && v.innerUser == nil {
 		// The value was never observed by any caller, so it is safe to hand the
 		// struct back to the pool instead of leaking it to the GC.
 		releaseValue(v)
@@ -566,4 +614,24 @@ func (p *Program) NewValueFromAuditNode(db *gorm.DB, nodeID string) *Value {
 
 func (p *Program) HasSavedDB() bool {
 	return p.enableDatabase
+}
+
+// totalMemoryBytes reports installed memory, which is stable for the process.
+func totalMemoryBytes() uint64 {
+	vm, err := mem.VirtualMemory()
+	if err != nil || vm == nil {
+		return 0
+	}
+	return vm.Total
+}
+
+// availableMemoryBytes reports the memory the OS says is usable right now.
+// It returns 0 when the platform cannot answer, and callers then keep the
+// calibrated defaults instead of guessing.
+func availableMemoryBytes() uint64 {
+	vm, err := mem.VirtualMemory()
+	if err != nil || vm == nil {
+		return 0
+	}
+	return vm.Available
 }

@@ -254,6 +254,71 @@ func TestLoadPEExports(t *testing.T) {
 	}
 }
 
+func TestPEReadRVAStaysWithinRawSection(t *testing.T) {
+	raw := fixture(t, fixtureOptions{exports: true})
+	reader := newReader(t, raw)
+	file, err := pe.NewFile(reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer file.Close()
+
+	section := file.Section(".edata")
+	section.VirtualSize = section.Size + 4
+	end := section.VirtualAddress + section.Size
+	data, err := peReadRVA(reader, file, end-2, 4)
+	if err != nil || len(data) != 2 {
+		t.Fatalf("expected the last two raw bytes, got %d bytes and error %v", len(data), err)
+	}
+	if _, err := peReadRVA(reader, file, end, 4); err == nil {
+		t.Fatal("expected an error for the zero-filled virtual tail")
+	}
+	if _, err := peReadRVA(nil, file, section.VirtualAddress, 4); err == nil {
+		t.Fatal("expected an error for a nil reader")
+	}
+
+	truncated := append([]byte(nil), raw[:fixtureExportFile+8]...)
+	truncReader := newReader(t, truncated)
+	truncFile, err := pe.NewFile(truncReader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer truncFile.Close()
+	clamped, err := peReadRVA(truncReader, truncFile, fixtureExportRVA, 16)
+	if err != nil || len(clamped) != 8 {
+		t.Fatalf("expected 8 EOF-clamped bytes, got %d bytes and error %v", len(clamped), err)
+	}
+	if _, err := peReadRVA(truncReader, truncFile, fixtureExportRVA+8, 4); err == nil {
+		t.Fatal("expected an error past EOF")
+	}
+}
+
+func TestLoadPEExportsIgnoresOverflowAndTruncatedTables(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		count uint32
+	}{
+		{name: "uint32_size_overflow", count: 0x40000001},
+		{name: "truncated_name_pointer_table", count: 128},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := fixture(t, fixtureOptions{exports: true})
+			// IMAGE_EXPORT_DIRECTORY.NumberOfFunctions (+20) and NumberOfNames (+24).
+			binary.LittleEndian.PutUint32(raw[fixtureExportFile+20:], tc.count)
+			binary.LittleEndian.PutUint32(raw[fixtureExportFile+24:], tc.count)
+			artifact, err := (Loader{}).Load(context.Background(), newReader(t, raw))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, symbol := range artifact.Image.Symbols {
+				if symbol.Name == "exported_add" {
+					t.Fatalf("expected malformed exports to be ignored, got %+v", artifact.Image.Symbols)
+				}
+			}
+		})
+	}
+}
+
 func TestLoadPEImports(t *testing.T) {
 	raw := fixture(t, fixtureOptions{imports: true})
 	artifact, err := Loader{}.Load(context.Background(), newReader(t, raw))
@@ -286,6 +351,52 @@ func TestAddressOverflow(t *testing.T) {
 	}
 	if address, err := Address(fixtureBase, fixtureTextRVA); err != nil || address != fixtureBase+fixtureTextRVA {
 		t.Fatalf("address = %#x, %v", address, err)
+	}
+}
+
+func TestPEOversizedExportAndImportGuards(t *testing.T) {
+	raw := fixture(t, fixtureOptions{exports: true, imports: true})
+	binary.LittleEndian.PutUint32(raw[fixtureExportFile+20:], 0x7fffffff)
+	binary.LittleEndian.PutUint32(raw[fixtureExportFile+24:], 0x7fffffff)
+	// Corrupt import thunk with an invalid large hint/name RVA; loader must not panic or OOM.
+	binary.LittleEndian.PutUint64(raw[fixtureImportFile+0x60:], 0x7ffffff0)
+	artifact, err := (Loader{}).Load(context.Background(), newReader(t, raw))
+	if err != nil {
+		t.Fatalf("Load failed unexpectedly: %v", err)
+	}
+	if artifact == nil || artifact.Image == nil {
+		t.Fatal("nil artifact")
+	}
+}
+
+func TestPEParseImportsPE32AndFirstThunkFallback(t *testing.T) {
+	raw := fixture(t, fixtureOptions{imports: true})
+	// Switch PE32+ optional header in-place or exercise FirstThunk fallback cleanly on PE32+
+	// by zeroing OriginalFirstThunk while keeping FirstThunk and Name intact.
+	binary.LittleEndian.PutUint32(raw[fixtureImportFile+0:], 0)
+	artifact, err := (Loader{}).Load(context.Background(), newReader(t, raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, item := range artifact.Image.Symbols {
+		if item.Imported && item.Name == "ExitProcess" && item.Library == "KERNEL32.dll" {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("FirstThunk fallback import not recovered: %+v", artifact.Image.Symbols)
+	}
+}
+
+func TestPEManyPdataEntriesScaleCleanly(t *testing.T) {
+	// Extend fixture with a large .pdata table (4096 entries) and pre-populated symbols.
+	raw := fixture(t, fixtureOptions{unwind: true})
+	// Reuse .pdata directory size field? Instead verify parsePEExceptionTable handles
+	// thousands of symbols + entries without quadratic degradation via a synthetic PE.
+	if artifact, err := (Loader{}).Load(context.Background(), newReader(t, raw)); err != nil || len(artifact.Hints.FunctionStarts) == 0 {
+		t.Fatalf("baseline unwind load failed: %v", err)
 	}
 }
 

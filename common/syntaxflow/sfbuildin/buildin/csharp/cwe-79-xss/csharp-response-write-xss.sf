@@ -52,7 +52,20 @@ REFERENCE
 Response.Write as $sink
 Html.Raw as $sink
 
-$sink(* #{until: `* & $input`}->) as $high
+.HtmlEncode() as $encoded
+.HtmlAttributeEncode() as $encoded
+.UrlEncode() as $encoded
+.JavaScriptStringEncode() as $encoded
+HtmlEncoder.Default.Encode() as $encoded
+JavaScriptEncoder.Default.Encode() as $encoded
+UrlEncoder.Default.Encode() as $encoded
+
+$sink() as $write
+// C# instance calls store the receiver ahead of the written argument.
+$write<getCallee><getObject> as $receiver
+$write?{<getActualParams><slice(index=0)> & $receiver} as $instanceCall
+$instanceCall?{<getActualParams><slice(index=1)>?{<self> #{until: '* & $input', exclude: '* & $encoded'}-> & $input}} as $high
+$write?{!(* & $instanceCall)}?{<getActualParams><slice(index=0)>?{<self> #{until: '* & $input', exclude: '* & $encoded'}-> & $input}} as $high
 
 alert $high for {
 	title: "C#/.NET XSS via Response.Write",
@@ -66,7 +79,7 @@ alert $high for {
 
 desc(
 	lang: csharp
-	alert_min: 1
+	alert_exact: 2
 	'file://unsafe_xss.cs': <<<UNSAFE
 using System.Web;
 
@@ -74,16 +87,45 @@ public class Controller {
     public void Handle(HttpRequest Request, HttpResponse Response) {
         string q = Request.QueryString["msg"];
         Response.Write(q);
+        Html.Raw(q);
     }
+}
+
+static class Html {
+    public static string Raw(string value) { return value; }
 }
 UNSAFE
 	'safefile://safe_xss.cs': <<<SAFE
+using System.Net;
 using System.Web;
 
 class SafeWrite {
-    static void Render(HttpResponse response) {
-        response.Write("ok");
+    static void Render(HttpRequest Request, HttpResponse Response) {
+        Response.Write("ok");
+        Response.Write(WebUtility.HtmlEncode(Request.QueryString["msg"]));
     }
 }
 SAFE
+	'safefile://safe_encoded_xss.cs': <<<SAFE_ENCODED
+using System.Web;
+using System.Net;
+using System.Text.Encodings.Web;
+
+public class Controller {
+    public void Handle(HttpRequest Request, HttpResponse Response) {
+        string q = Request.QueryString["msg"];
+        Response.Write(WebUtility.HtmlEncode(q));
+        Response.Write(HttpUtility.HtmlAttributeEncode(q));
+        Response.Write(HttpUtility.UrlEncode(q));
+        Response.Write(HttpUtility.JavaScriptStringEncode(q));
+        Response.Write(HtmlEncoder.Default.Encode(q));
+        Response.Write(JavaScriptEncoder.Default.Encode(q));
+        Response.Write(UrlEncoder.Default.Encode(q));
+    }
+}
+SAFE_ENCODED
+	'safefile://safe_unused_request.cs': <<<SAFE_UNUSED
+using System.Web;
+class Page { public void Render(HttpRequest Request,HttpResponse Response){ Response.Write("ok"); } }
+SAFE_UNUSED
 )

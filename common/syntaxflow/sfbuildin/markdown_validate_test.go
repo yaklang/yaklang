@@ -93,4 +93,40 @@ func TestValidateMarkdownText(t *testing.T) {
 		content := "### desc\n```java\nString xml = \"<tag class=\\\"value\\\">\n<next/>\n\";\n```\n"
 		require.Empty(t, validateMarkdownText(content))
 	})
+
+	t.Run("unclosed code fence", func(t *testing.T) {
+		content := "### fix\n1. upgrade:\n```xml\n<dependency>\n</dependency>\n2. validate input"
+		issues := validateMarkdownText(content)
+		require.NotEmpty(t, issues)
+		require.Contains(t, issues[0], "unclosed code fence opened at line 3")
+	})
+
+	t.Run("balanced fences of different markers", func(t *testing.T) {
+		content := "```go\ncode\n```\n\n~~~text\nmore\n~~~"
+		require.Empty(t, validateMarkdownText(content))
+	})
+
+	t.Run("leaked desc item at field start", func(t *testing.T) {
+		content := "\trisk: \"xxxx\",\n### 修复建议\nDo this."
+		issues := validateMarkdownText(content)
+		require.NotEmpty(t, issues)
+		require.Contains(t, issues[0], "leaked desc/alert item")
+	})
+
+	t.Run("leaked-looking item after prose is allowed", func(t *testing.T) {
+		content := "### 步骤\n\n\tnote: keep the heredoc body at column 0"
+		require.Empty(t, validateMarkdownText(content))
+	})
+
+	t.Run("fully indented field renders as code block", func(t *testing.T) {
+		content := "    ## 漏洞描述\n\n    正文内容。"
+		issues := validateMarkdownText(content)
+		require.NotEmpty(t, issues)
+		require.Contains(t, issues[0], "renders as one code block")
+	})
+
+	t.Run("indented lines inside a fence are allowed", func(t *testing.T) {
+		content := "    Some prose that is a list continuation.\n\n    ```go\n    fmt.Println(1)\n    ```"
+		require.Empty(t, validateMarkdownText(content))
+	})
 }

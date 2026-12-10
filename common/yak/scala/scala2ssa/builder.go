@@ -43,16 +43,33 @@ func (s *SSABuilder) GetLanguage() ssaconfig.Language {
 	return ssaconfig.SCALA
 }
 
+// CompileUnitDependencyGraphComplete reports false: scala2ssa has no
+// package/import graph, and a JVM classpath is resolved outside the scanned
+// tree, so reachability cannot be computed without guessing.
+//
+// TODO(entry-reachability): derive package units and import edges the way
+// java2ssa does, then return true. Until then the engine compiles every Scala
+// unit even when entry files are set.
+func (*SSABuilder) CompileUnitDependencyGraphComplete() bool { return false }
+
+func (*SSABuilder) GetRuleLanguages() []ssaconfig.Language {
+	return nil
+}
+
 func (s *SSABuilder) WrapWithPreprocessedFS(fs fi.FileSystem, _ bool) fi.FileSystem {
 	return fs
 }
 
 func (s *SSABuilder) GetAntlrCache() *ssa.AntlrCache {
-	return s.CreateAntlrCache(scalaparser.GetScalaLexerSerializedATN(), scalaparser.GetScalaParserSerializedATN())
+	return ssa.NewAntlrCacheFromATN(scalaparser.GetScalaLexerATN(), scalaparser.GetScalaParserATN())
 }
 
 func (s *SSABuilder) ParseAST(src string, cache *ssa.AntlrCache) (ssa.FrontAST, error) {
-	return Frontend(src, cache)
+	tree, err := Frontend(src, cache)
+	if tree != nil {
+		tree.GetParser().(*scalaparser.ScalaParser).ReleaseParseState()
+	}
+	return tree, err
 }
 
 func (s *SSABuilder) BuildFromAST(raw ssa.FrontAST, builder *ssa.FunctionBuilder) error {

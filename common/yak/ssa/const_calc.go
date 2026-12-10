@@ -33,10 +33,6 @@ const (
 	OpIn       = `in`
 	OpSend     = `send`
 	OpPow      = `pow`
-	// OpStore writes the right operand to the memory the left operand addresses.
-	// It produces no value of its own: a frontend that lifts machine code uses it
-	// to keep a write in the instruction stream with both sides visible.
-	OpStore = `store`
 )
 
 var CompareOpcode = []string{OpGt, OpLt, OpLtEq, OpGtEq, OpNotEq, OpEq}
@@ -58,13 +54,6 @@ const (
 	OpNeg        = `neg`
 	OpChan       = `chan`
 	OpBitwiseNot = `bitwise-not`
-	// OpLoad reads the memory the operand addresses. The result holds the loaded
-	// value, and the operand stays in the use chain as the address.
-	OpLoad = `load`
-	// OpSpill reads a slot of the current frame that no recorded write filled.
-	// The read is still shown, but the value is the lifter's own scratch space,
-	// so a caller cannot rely on it.
-	OpSpill = `spill`
 )
 
 func HandlerBinOp(b *BinOp) (ret Value) {
@@ -160,6 +149,11 @@ func CalcBinary(b *BinOp) Value {
 	return b
 }
 
+// maxFoldedConstStringLen bounds constant folding of string concatenation. It is
+// far above any hand-written literal and far below the 100-384 KB generated
+// sources whose prefixes dominated the live heap.
+const maxFoldedConstStringLen = 8192
+
 func CalcConstBinarySide(c *ConstInst, v Value, op BinaryOpcode) Value {
 	switch op {
 	case OpLogicAnd:
@@ -183,12 +177,50 @@ func CalcConstBinarySide(c *ConstInst, v Value, op BinaryOpcode) Value {
 			}
 		}
 	case OpMul:
-		if c.IsNumber() && c.Number() == 1 {
+		if value, ok := c.Int64(); ok && value == 1 {
 			// A * 1 => A
 			return v
 		}
 	}
 	return nil
+}
+
+// ConstantBoolean recognizes a Boolean that cannot be replaced by a captured write.
+func ConstantBoolean(value Value) (bool, bool) {
+	if c, ok := ReachingConstant(value); ok {
+		boolean, known := c.GetRawValue().(bool)
+		return boolean, known
+	}
+	return false, false
+}
+
+// ReachingConstant returns a literal that can be used to select control flow.
+func ReachingConstant(value Value) (*ConstInst, bool) {
+	c, ok := ToConstInst(value)
+	if !ok || c == nil || c.ConstType != ConstTypeNormal || c.IsExtern() || valueCapturedByClosure(value) {
+		return nil, false
+	}
+	if !c.IsMember() {
+		return c, true
+	}
+	// Fresh literal containers can supply a constant before the container
+	// reaches an operation that could write to it or retain an alias.
+	owners := c.GetObjectKeyPairs()
+	if len(owners) != 1 {
+		return nil, false
+	}
+	object, key := owners[0].Object, owners[0].Key
+	if object.GetOpcode() != SSAOpcodeMake || object.IsExtern() || object.IsMember() ||
+		object.GetBlock() != c.GetBlock() || object.HasUsers() || valueCapturedByClosure(object) {
+		return nil, false
+	}
+	for _, pair := range object.GetMemberPairs() {
+		if _, known := ToConstInst(pair.Key); !known {
+			return nil, false
+		}
+	}
+	current, ok := GetLatestMemberByKey(object, key)
+	return c, ok && current == c
 }
 
 // foldableShift reports whether a shift count can be folded. Go requires a
@@ -198,110 +230,269 @@ func foldableShift(count int64) bool {
 	return count >= 0 && count < 64
 }
 
+// unsignedConstantValue returns the value of an unsigned integer constant and
+// the width its type declares, zero when the type has no width. The dynamic Go
+// type and the iN type spelling both carry unsignedness; a plain number type
+// does not.
+func unsignedConstantValue(constant *ConstInst) (uint64, uint16, bool) {
+	if constant == nil {
+		return 0, 0, false
+	}
+	bits := uint16(0)
+	if typ := constant.GetType(); typ != nil {
+		if width := unsignedTypeWidth(typ.String()); width > 0 {
+			bits = width
+		}
+	}
+	var value uint64
+	switch raw := constant.value.(type) {
+	case uint:
+		value = uint64(raw)
+	case uint8:
+		value = uint64(raw)
+	case uint16:
+		value = uint64(raw)
+	case uint32:
+		value = uint64(raw)
+	case uint64:
+		value = raw
+	default:
+		if bits == 0 {
+			return 0, 0, false
+		}
+		value = uint64(constant.Number())
+	}
+	if bits > 0 && bits < 64 {
+		value &= (uint64(1) << bits) - 1
+	}
+	return value, bits, true
+}
+
+// unsignedTypeWidth reads the width from the unsigned integer type spelling iN.
+func unsignedTypeWidth(name string) uint16 {
+	if len(name) < 2 || name[0] != 'i' {
+		return 0
+	}
+	width := 0
+	for _, char := range name[1:] {
+		if char < '0' || char > '9' {
+			return 0
+		}
+		width = width*10 + int(char-'0')
+	}
+	if width <= 0 || width > 64 {
+		return 0
+	}
+	return uint16(width)
+}
+
+// foldUnsigned applies an operation with unsigned semantics. It returns nil
+// when the operation is not one whose result depends on signedness, or when the
+// operands are not both numbers.
+func foldUnsigned(x, y *ConstInst, op BinaryOpcode) *ConstInst {
+	left, leftBits, leftUnsigned := unsignedConstantValue(x)
+	right, rightBits, rightUnsigned := unsignedConstantValue(y)
+	if !leftUnsigned && !rightUnsigned {
+		return nil
+	}
+	// C converts both operands to the unsigned type, so a plain literal takes
+	// the unsigned width of the other side.
+	bits := leftBits
+	if rightBits > bits {
+		bits = rightBits
+	}
+	if !leftUnsigned {
+		if !x.IsNumber() {
+			return nil
+		}
+		left = uint64(x.Number())
+	}
+	if !rightUnsigned {
+		if !y.IsNumber() {
+			return nil
+		}
+		right = uint64(y.Number())
+	}
+	mask := func(value uint64) uint64 {
+		if bits > 0 && bits < 64 {
+			return value & ((uint64(1) << bits) - 1)
+		}
+		return value
+	}
+	left, right = mask(left), mask(right)
+	var folded *ConstInst
+	switch op {
+	case OpDiv:
+		if right == 0 {
+			return NewConst(0)
+		}
+		folded = NewConst(mask(left / right))
+	case OpMod:
+		if right == 0 {
+			return NewConst(0)
+		}
+		folded = NewConst(mask(left % right))
+	case OpShr:
+		if !foldableShift(int64(right)) {
+			return nil
+		}
+		folded = NewConst(mask(left >> right))
+	case OpGt:
+		folded = NewConst(left > right)
+	case OpLt:
+		folded = NewConst(left < right)
+	case OpGtEq:
+		folded = NewConst(left >= right)
+	case OpLtEq:
+		folded = NewConst(left <= right)
+	default:
+		return nil
+	}
+	if folded != nil && folded.IsNumber() {
+		if typ := x.GetType(); typ != nil && leftUnsigned {
+			folded.SetType(typ)
+		} else if typ := y.GetType(); typ != nil && rightUnsigned {
+			folded.SetType(typ)
+		}
+	}
+	return folded
+}
+
 func CalcConstBinary(x, y *ConstInst, op BinaryOpcode) *ConstInst {
+	if x == nil || y == nil {
+		return nil
+	}
+	left, leftInt := x.Int64()
+	right, rightInt := y.Int64()
 	switch op {
 	case OpShl:
-		if x.IsNumber() && y.IsNumber() {
+		if leftInt && rightInt {
 			// A shift count outside [0, 63] cannot be folded: Go panics on a
 			// negative count and the machine masks it. Leave the operation in
 			// place instead of guessing a value.
-			if !foldableShift(y.Number()) {
+			if !foldableShift(right) {
 				return nil
 			}
-			return NewConst(x.Number() << y.Number())
+			return NewConst(left << right)
 		}
 	case OpPow:
-		if x.IsNumber() && y.IsNumber() {
-			return NewConst(math.Pow(float64(x.Number()), float64(y.Number())))
+		if leftInt && rightInt {
+			return NewConst(math.Pow(float64(left), float64(right)))
 		}
 	case OpShr:
-		if x.IsNumber() && y.IsNumber() {
-			if !foldableShift(y.Number()) {
+		if folded := foldUnsigned(x, y, op); folded != nil {
+			return folded
+		}
+		if leftInt && rightInt {
+			if !foldableShift(right) {
 				return nil
 			}
-			return NewConst(x.Number() >> y.Number())
+			return NewConst(left >> right)
 		}
 	case OpAnd, OpLogicAnd:
-		if x.IsNumber() && y.IsNumber() {
-			return NewConst(x.Number() & y.Number())
+		if leftInt && rightInt {
+			return NewConst(left & right)
 		} else if x.IsBoolean() && y.IsBoolean() {
 			return NewConst(x.Boolean() && y.Boolean())
-		} else if x.IsBoolean() && y.IsNumber() {
-			return NewConst(x.Boolean() && y.Number() != 0)
-		} else if x.IsNumber() && y.IsBoolean() {
-			return NewConst(x.Number() != 0 && y.Boolean())
+		} else if x.IsBoolean() && rightInt {
+			return NewConst(x.Boolean() && right != 0)
+		} else if leftInt && y.IsBoolean() {
+			return NewConst(left != 0 && y.Boolean())
 		}
 	case OpAndNot:
 
 	case OpOr, OpLogicOr:
-		if x.IsNumber() && y.IsNumber() {
-			return NewConst(x.Number() | y.Number())
+		if leftInt && rightInt {
+			return NewConst(left | right)
 		} else if x.IsBoolean() && y.IsBoolean() {
 			return NewConst(x.Boolean() || y.Boolean())
 		}
 	case OpXor:
-		if x.IsNumber() && y.IsNumber() {
-			return NewConst(x.Number() ^ y.Number())
+		if leftInt && rightInt {
+			return NewConst(left ^ right)
 		}
 	case OpAdd:
 		if x.IsFloat() && y.IsFloat() {
-			return NewConst(x.Float() + y.Float())
+			xf, _ := x.Float64()
+			yf, _ := y.Float64()
+			return NewConst(xf + yf)
 		}
-		if x.IsNumber() && y.IsNumber() {
-			return NewConst(x.Number() + y.Number())
+		if leftInt && rightInt {
+			return NewConst(left + right)
 		}
 		if x.IsString() && y.IsString() {
-			return NewConst(x.VarString() + y.VarString())
+			// Folding builds a new string per concatenation. A yaklang scan folds
+			// generated sources that concatenate hundreds of 1 KB fragments, so the
+			// left-associative chain kept ~4000 prefixes of up to 384 KB: 1.45 GiB of
+			// live heap, 13.5% of the whole scan. Bail out past the cap and the caller
+			// keeps the BinOp instruction, which is what the IR needs anyway.
+			xs, ys := x.VarString(), y.VarString()
+			if len(xs)+len(ys) > maxFoldedConstStringLen {
+				return nil
+			}
+			return NewConst(xs + ys)
 		}
 	case OpSub:
 		if x.IsFloat() && y.IsFloat() {
-			return NewConst(x.Float() - y.Float())
+			xf, _ := x.Float64()
+			yf, _ := y.Float64()
+			return NewConst(xf - yf)
 		}
-		if x.IsNumber() && y.IsNumber() {
-			return NewConst(x.Number() - y.Number())
+		if leftInt && rightInt {
+			return NewConst(left - right)
 		}
 	case OpMul:
 		if x.IsFloat() && y.IsFloat() {
-			return NewConst(x.Float() * y.Float())
+			xf, _ := x.Float64()
+			yf, _ := y.Float64()
+			return NewConst(xf * yf)
 		}
-		if x.IsNumber() && y.IsNumber() {
-			return NewConst(x.Number() * y.Number())
+		if leftInt && rightInt {
+			return NewConst(left * right)
 		}
 	case OpDiv:
 		if x.IsFloat() && y.IsFloat() {
-			if x.Float() == 0 || y.Float() == 0 {
-				return NewConst(0)
+			xf, _ := x.Float64()
+			yf, _ := y.Float64()
+			if yf == 0 {
+				return nil
 			}
-			return NewConst(x.Float() / y.Float())
+			return NewConst(xf / yf)
 		}
-		if x.IsNumber() && y.IsNumber() {
-			if x.Number() == 0 || y.Number() == 0 {
-				return NewConst(0)
+		if folded := foldUnsigned(x, y, op); folded != nil {
+			return folded
+		}
+		if leftInt && rightInt {
+			if right == 0 {
+				return nil
 			}
-			return NewConst(x.Number() / y.Number())
+			return NewConst(left / right)
 		}
 	case OpMod:
-		if x.IsNumber() && y.IsNumber() {
-			if y.Number() == 0 {
-				return NewConst(0)
+		if folded := foldUnsigned(x, y, op); folded != nil {
+			return folded
+		}
+		if leftInt && rightInt {
+			if right == 0 {
+				return nil
 			}
-			return NewConst(x.Number() % y.Number())
+			return NewConst(left % right)
 		}
 	case OpGt:
-		if x.IsNumber() && y.IsNumber() {
-			return NewConst(x.Number() > y.Number())
+		if order, ok := x.CompareInt(y.Const); ok {
+			return NewConst(order > 0)
 		}
 	case OpLt:
-		if x.IsNumber() && y.IsNumber() {
-			return NewConst(x.Number() < y.Number())
+		if order, ok := x.CompareInt(y.Const); ok {
+			return NewConst(order < 0)
 		}
 	case OpGtEq:
-		if x.IsNumber() && y.IsNumber() {
-			return NewConst(x.Number() >= y.Number())
+		if order, ok := x.CompareInt(y.Const); ok {
+			return NewConst(order >= 0)
 		}
 	case OpLtEq:
-		if x.IsNumber() && y.IsNumber() {
-			return NewConst(x.Number() <= y.Number())
+		if order, ok := x.CompareInt(y.Const); ok {
+			return NewConst(order <= 0)
 		}
 	case OpEq:
 		if equal, ok := constValuesEqual(x, y); ok {
@@ -324,11 +515,13 @@ func constValuesEqual(x, y *ConstInst) (equal bool, ok bool) {
 	if x == nil || y == nil {
 		return false, false
 	}
-	if x.IsNumber() && y.IsNumber() {
-		return x.Number() == y.Number(), true
+	if order, ok := x.CompareInt(y.Const); ok {
+		return order == 0, true
 	}
 	if x.IsFloat() && y.IsFloat() {
-		return x.Float() == y.Float(), true
+		xf, _ := x.Float64()
+		yf, _ := y.Float64()
+		return xf == yf, true
 	}
 	if x.IsString() && y.IsString() {
 		return x.VarString() == y.VarString(), true
@@ -348,24 +541,28 @@ func constValuesEqual(x, y *ConstInst) (equal bool, ok bool) {
 // OpNeg              // -
 // OpChan             // ->
 func CalcConstUnary(x *ConstInst, op UnaryOpcode) *ConstInst {
+	if x == nil {
+		return nil
+	}
+	value, isInt := x.Int64()
 	switch op {
 	case OpNone:
 		return x
 	case OpBitwiseNot:
-		if x.IsNumber() {
-			return NewConst(^x.Number())
+		if isInt {
+			return NewConst(^value)
 		}
 	case OpNot:
 		if x.IsBoolean() {
 			return NewConst(!x.Boolean())
 		}
 	case OpPlus:
-		if x.IsNumber() {
-			return NewConst(+x.Number())
+		if isInt {
+			return NewConst(+value)
 		}
 	case OpNeg:
-		if x.IsNumber() {
-			return NewConst(-(x.Number()))
+		if isInt {
+			return NewConst(-(value))
 		}
 	case OpChan:
 	}

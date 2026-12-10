@@ -14,17 +14,17 @@ desc(
 以下是一个可能存在过滤绕风险的代码示例：
 ```java
 private String clearXss(String value) {
-if (value == null || "".equals(value)) {
-return value;
-}
-value = value.replaceAll("<", "&lt;").replaceAll(">", "&gt;");
-value = value.replaceAll("\\(", "&#40;").replace("\\)", "&#41;");
-value = value.replaceAll("'", "&#39;");
-value = value.replaceAll("eval\\((.*)\\)", "");
-value = value.replaceAll("[\\"\\'][\\s]*javascript:(.*)[\\"\\']",
-"\"\"");
-value = value.replace("script", "");
-return value;
+    if (value == null || "".equals(value)) {
+        return value;
+    }
+    value = value.replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+    value = value.replaceAll("\\(", "&#40;").replace("\\)", "&#41;");
+    value = value.replaceAll("'", "&#39;");
+    value = value.replaceAll("eval\\((.*)\\)", "");
+    value = value.replaceAll("[\\"\\'][\\s]*javascript:(.*)[\\"\\']",
+    "\"\"");
+    value = value.replace("script", "");
+    return value;
 }
 ```
 3. **潜在影响**
@@ -59,8 +59,8 @@ response.getWriter().write("<script>var data = '" + escapedJs + "';</script>");
 ```java
 // 修复代码示例：结合输入验证
 if (userInput == null || userInput.length() > 100) {
-// 输入校验失败处理
-throw new IllegalArgumentException("Invalid input");
+    // 输入校验失败处理
+    throw new IllegalArgumentException("Invalid input");
 }
 // ... 接着使用正确的输出编码
 ```
@@ -102,17 +102,17 @@ alert $entryCall for {
 以下是一个可能存在过滤绕风险的代码示例：
 ```java
 private String clearXss(String value) {
-if (value == null || "".equals(value)) {
-return value;
-}
-value = value.replaceAll("<", "&lt;").replaceAll(">", "&gt;");
-value = value.replaceAll("\\(", "&#40;").replace("\\)", "&#41;");
-value = value.replaceAll("'", "&#39;");
-value = value.replaceAll("eval\\((.*)\\)", "");
-value = value.replaceAll("[\\"\\'][\\s]*javascript:(.*)[\\"\\']",
-"\"\"");
-value = value.replace("script", "");
-return value;
+    if (value == null || "".equals(value)) {
+        return value;
+    }
+    value = value.replaceAll("<", "&lt;").replaceAll(">", "&gt;");
+    value = value.replaceAll("\\(", "&#40;").replace("\\)", "&#41;");
+    value = value.replaceAll("'", "&#39;");
+    value = value.replaceAll("eval\\((.*)\\)", "");
+    value = value.replaceAll("[\\"\\'][\\s]*javascript:(.*)[\\"\\']",
+    "\"\"");
+    value = value.replace("script", "");
+    return value;
 }
 ```
 3. **潜在影响**
@@ -148,8 +148,8 @@ response.getWriter().write("<script>var data = '" + escapedJs + "';</script>");
 ```java
 // 修复代码示例：结合输入验证
 if (userInput == null || userInput.length() > 100) {
-// 输入校验失败处理
-throw new IllegalArgumentException("Invalid input");
+    // 输入校验失败处理
+    throw new IllegalArgumentException("Invalid input");
 }
 // ... 接着使用正确的输出编码
 ```

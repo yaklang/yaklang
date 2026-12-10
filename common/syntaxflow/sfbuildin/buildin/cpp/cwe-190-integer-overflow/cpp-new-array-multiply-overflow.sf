@@ -1,0 +1,74 @@
+desc(
+	mode: "source"
+	language: "cpp"
+	title: "源码匹配：C++ new[] 长度使用乘法"
+	title_zh: "源码匹配：C++ new[] 长度使用乘法"
+	type: vuln
+	level: "middle"
+	rule_id: "cpp-new-array-multiply-overflow"
+	risk: "integer-overflow"
+	cwe: "CWE-190"
+	desc: <<<DESC
+### 规则说明
+检测到数组 `new` 的元素个数是两个变量的乘积，例如 `new int[count * width]`。数组长度表达式在分配前按 `size_t` 求值，乘法回绕会得到一个远小于预期的元素个数。
+
+### 风险类型
+integer-overflow
+
+### 影响
+实际分配的数组比后续写入的范围小，循环按原始乘积访问时会越界写堆内存。与 `malloc` 版本一样，破坏堆块头和相邻对象后可能被利用执行代码。
+
+### 检测方式
+源码模式正则匹配 `new T[...]` 中两个标识符相乘的长度。`new int[count]` 和 std::vector<int>(count * width) 不会命中。规则不检查长度来源，需结合输入校验判断可利用性。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+使用容器并在乘法前检查容量：
+
+```cpp
+if (count == 0 || width > std::numeric_limits<size_t>::max() / count) {
+    return ERROR_TOO_LARGE;
+}
+std::vector<Element> elements(count * width);
+```
+
+必须使用裸数组时，先验证乘积再分配：
+
+```cpp
+size_t total = count * width;
+if (count != 0 && total / count != width) {
+    return ERROR_TOO_LARGE;
+}
+int* values = new int[total];
+```
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-190](https://cwe.mitre.org/data/definitions/190.html)
+[new expression](https://en.cppreference.com/w/cpp/language/new)
+REFERENCE
+	alert_num: 1
+	"file://new_array_multiply.cpp": <<<POS
+void allocate(size_t count, size_t width) {
+    int* values = new int[count * width];
+    delete[] values;
+}
+POS
+	"safefile://new_array_single_safe.cpp": <<<NEG
+#include <vector>
+
+void allocate(size_t count, size_t width) {
+    int* values = new int[count];
+    delete[] values;
+    std::vector<int> elements(width);
+}
+NEG
+)
+
+${/\.(?:cpp|cc|cxx|hpp|hxx|hh|h)$/}.pattern_regex(/(?m)\bnew\s+[A-Za-z_][\w:<>,\s*&]*\[\s*[A-Za-z_]\w*\s*\*\s*[A-Za-z_]\w*\s*\]/) as $hit
+alert $hit for {
+	level: "middle",
+	title: "C++: new[] length computed by multiplication",
+	title_zh: "C++：new[] 长度通过乘法计算",
+	message: "检测到 new T[count * width]，请在分配前检查乘法溢出。",
+	risk: "integer-overflow",
+}

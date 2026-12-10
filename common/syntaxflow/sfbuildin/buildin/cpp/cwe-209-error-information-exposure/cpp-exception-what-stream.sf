@@ -1,0 +1,69 @@
+desc(
+	mode: "source"
+	language: "cpp"
+	title: "源码匹配：C++ 异常详情写入标准流"
+	title_zh: "源码匹配：C++ 异常详情写入标准流"
+	type: audit
+	level: "low"
+	rule_id: "cpp-exception-what-stream"
+	risk: "information-exposure"
+	cwe: "CWE-209"
+	desc: <<<DESC
+### 规则说明
+检测到 `std::cout`、`std::cerr` 或 `std::clog` 直接输出异常的 `what()` 文本。异常消息常包含文件路径、SQL 语句、主机名、内部类名或库版本，属于错误信息中的敏感信息泄露。
+
+### 风险类型
+information-exposure
+
+### 影响
+攻击者可以借助错误消息了解程序内部结构、依赖版本和文件布局，为路径遍历、SQL 注入或版本利用提供情报；在服务日志对外可见时，敏感数据会直接暴露。
+
+### 检测方式
+源码模式正则匹配标准输出流同一行内的 `<< ... .what()`。输出固定提示文案（std::cerr << "operation failed";）不会命中。该规则只覆盖直接写入标准流的情况，日志框架和自定义错误页需要单独审计。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+对外只返回稳定的错误码和通用提示，把异常详情写入受访问控制的内部日志：
+
+```cpp
+try {
+    process(request);
+} catch (const std::exception& e) {
+    log_internal_error(e.what());
+    response.set_status(500).set_body("internal error");
+}
+```
+
+日志中也不要记录口令、令牌和完整请求体；对必须保留的上下文做脱敏。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-209](https://cwe.mitre.org/data/definitions/209.html)
+[std::exception::what](https://en.cppreference.com/w/cpp/error/exception/what)
+REFERENCE
+	alert_num: 1
+	"file://exception_stream.cpp": <<<POS
+#include <exception>
+#include <iostream>
+
+void report(const std::exception& error) {
+    std::cerr << "request failed: " << error.what();
+}
+POS
+	"safefile://exception_stream_safe.cpp": <<<NEG
+#include <exception>
+#include <iostream>
+
+void report(const std::exception& error) {
+    std::cerr << "request failed";
+}
+NEG
+)
+
+${/\.(?:cpp|cc|cxx|hpp|hxx|hh|h)$/}.pattern_regex(/(?m)^[ \t]*(?:[^\/\s*"][^\n"]*?)?\bstd\s*::\s*(?:cout|cerr|clog)\b[^;\n]*<<\s*[A-Za-z_][\w:.]*\s*\.\s*what\s*\(\s*\)/) as $hit
+alert $hit for {
+	level: "low",
+	title: "C++: exception details written to standard stream",
+	title_zh: "C++：异常详情写入标准输出流",
+	message: "检测到异常 what() 文本写入标准流，请确认是否会把内部错误信息暴露给外部。",
+	risk: "information-exposure",
+}

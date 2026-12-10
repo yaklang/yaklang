@@ -3,18 +3,19 @@ package ssaapi
 import (
 	"context"
 	"errors"
-	"github.com/yaklang/yaklang/common/utils/memorybudget"
 	"io/fs"
 	"os"
 	"runtime/debug"
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/utils/filesys"
 	"github.com/yaklang/yaklang/common/utils/filesys/filesys_interface"
+	"github.com/yaklang/yaklang/common/utils/memorybudget"
 	"github.com/yaklang/yaklang/common/yak/ssa"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssareducer"
@@ -26,14 +27,15 @@ var (
 )
 
 const (
-	antlrWorkerStateKey         = "antlr_worker_state"
 	largeProjectByteCap         = 16 * 1024 * 1024
+	antlrCacheCheckSourceBytes  = 8 * 1024 * 1024
+	antlrCacheMaxRuntimeBytes   = 32 * 1024 * 1024
 	defaultASTMemoryBudgetRatio = 60
 	defaultASTMemoryBudgetMax   = int64(16 * 1024 * 1024 * 1024)
 	minAutoASTMemoryBudget      = int64(2 * 1024 * 1024 * 1024)
 	defaultASTSlotCost          = int64(1024 * 1024 * 1024)
 	defaultLargeProjectGC       = 100
-	minCompileGCTuneBytes       = 256 * 1024
+	minCompileGCTuneBytes       = 32 * 1024
 	minCompileGCUsableMemory    = int64(4 * 1024 * 1024 * 1024)
 )
 
@@ -104,7 +106,7 @@ func antlrCacheResetEveryFiles() int {
 		// paid to learn, and the next files rebuild it from scratch. That
 		// dominated allocation on projects below the large-project threshold
 		// (37GB of ATN prediction objects on a 13MB tree). The cache is now
-		// kept for the worker's lifetime and only dropped when it grows past
+		// shared by a compile's workers and only dropped when it grows past
 		// the byte budget below. YAK_ANTLR_CACHE_RESET_FILES still forces the
 		// old periodic reset.
 		antlrCacheResetEveryFilesCached = 0
@@ -122,9 +124,7 @@ func antlrCacheResetEveryFiles() int {
 
 func antlrCacheResetEveryBytes() int64 {
 	antlrCacheResetEveryBytesOnce.Do(func() {
-		// Upper bound on how much source one worker parses before its DFA and
-		// prediction-context cache are dropped. This caps cache memory without
-		// the periodic rebuild the old 8MB default caused.
+		// Check the shared cache after this much source has been parsed.
 		antlrCacheResetEveryBytesCached = 64 * 1024 * 1024
 		if raw := strings.TrimSpace(os.Getenv("YAK_ANTLR_CACHE_RESET_BYTES")); raw != "" {
 			switch strings.ToLower(raw) {
@@ -236,11 +236,14 @@ func (c *Config) resolveASTBuildWindow(concurrency int) astBuildWindowDecision {
 	decision := astBuildWindowDecision{
 		largeProject: c != nil && c.GetCompileProjectBytes() >= largeProjectByteCap,
 	}
-	if !decision.largeProject {
+	if c == nil {
 		return decision
 	}
 	if strings.TrimSpace(os.Getenv("YAK_SSA_AST_BUILD_WINDOW_FILES")) != "" {
 		decision.manualOverride = true
+		return decision
+	}
+	if !decision.largeProject {
 		return decision
 	}
 
@@ -276,8 +279,7 @@ func (c *Config) resolveCompileProjectGCPercent(totalMemory int64) compileProjec
 		return decision
 	}
 	decision.largeProject = c.GetCompileProjectBytes() >= largeProjectByteCap
-	create, ok := BuilderCreatorFor(c.GetLanguage())
-	if !ok || !create().UsesDeferredFileBuild() {
+	if _, ok := BuilderCreatorFor(c.GetLanguage()); !ok {
 		return decision
 	}
 	decision.eligible = true
@@ -325,6 +327,22 @@ func (c *Config) resolveCompileProjectGCPercent(totalMemory int64) compileProjec
 		decision.source = "auto:large-project"
 	}
 	decision.percent = defaultLargeProjectGC
+	switch c.GetLanguage() {
+	case ssaconfig.C:
+		decision.percent = 80
+	case ssaconfig.JAVA:
+		decision.percent = 40
+	case ssaconfig.TS:
+		decision.percent = 60
+	case ssaconfig.GO:
+		// Go projects build the largest live graphs of any front end here: a
+		// yaklang scan held 9.2 GiB live while compiling 9.0M instructions. At
+		// GOGC=100 that goal sits 9.2 GiB above the live set, so the collector
+		// only returns dead objects after another 9 GiB of garbage accumulated.
+		// 40 keeps the goal close enough to reclaim between batches without
+		// re-marking the live graph continuously.
+		decision.percent = 40
+	}
 	return decision
 }
 
@@ -350,17 +368,17 @@ func (c *Config) applyCompileProjectGCPercent() func() {
 	return restore
 }
 
-type antlrWorkerState struct {
-	cache           *ssa.AntlrCache
-	filesParsed     int
-	bytesSinceReset int64
-}
-
 type antlrASTParseWorker struct {
 	language        ssa.PreHandlerAnalyzer
 	languageName    string
 	resetEveryFiles int
 	resetEveryBytes int64
+	cacheMaxBytes   int64
+	cacheOnce       sync.Once
+	sharedCache     atomic.Pointer[ssa.AntlrCache]
+	cacheResetMu    sync.Mutex
+	filesSinceCheck int
+	bytesSinceCheck int64
 }
 
 func newAntlrASTParseWorker(c *Config) *antlrASTParseWorker {
@@ -369,18 +387,18 @@ func newAntlrASTParseWorker(c *Config) *antlrASTParseWorker {
 	}
 	resetEveryFiles := antlrCacheResetEveryFiles()
 	resetEveryBytes := antlrCacheResetEveryBytes()
+	var cacheMaxBytes int64
 	if c.GetCompileProjectBytes() >= largeProjectByteCap {
-		// A batch used to keep one DFA for every file. Go's prehandler is
-		// serial, so that one worker cache parsed the whole batch and the
-		// DFA reached about 1.4GiB (NewATNConfig) on the yaklang self-scan.
-		// Reset by bytes instead of by file: the DFA stays warm across a
-		// few files, then drops. YAK_ANTLR_CACHE_RESET_FILES / _BYTES still
-		// override this.
-		if _, ok := os.LookupEnv("YAK_ANTLR_CACHE_RESET_FILES"); !ok {
+		_, filesOverride := os.LookupEnv("YAK_ANTLR_CACHE_RESET_FILES")
+		_, bytesOverride := os.LookupEnv("YAK_ANTLR_CACHE_RESET_BYTES")
+		if !filesOverride {
 			resetEveryFiles = 0
 		}
-		if _, ok := os.LookupEnv("YAK_ANTLR_CACHE_RESET_BYTES"); !ok {
-			resetEveryBytes = 8 * 1024 * 1024
+		if !bytesOverride {
+			resetEveryBytes = antlrCacheCheckSourceBytes
+		}
+		if !filesOverride && !bytesOverride {
+			cacheMaxBytes = antlrCacheMaxRuntimeBytes
 		}
 	}
 	return &antlrASTParseWorker{
@@ -388,15 +406,8 @@ func newAntlrASTParseWorker(c *Config) *antlrASTParseWorker {
 		languageName:    string(c.GetLanguage()),
 		resetEveryFiles: resetEveryFiles,
 		resetEveryBytes: resetEveryBytes,
+		cacheMaxBytes:   cacheMaxBytes,
 	}
-}
-
-func (p *antlrASTParseWorker) initWorker() *utils.SafeMap[any] {
-	store := utils.NewSafeMap[any]()
-	store.Set(antlrWorkerStateKey, &antlrWorkerState{
-		cache: p.newWorkerCache(),
-	})
-	return store
 }
 
 func (p *antlrASTParseWorker) newWorkerCache() *ssa.AntlrCache {
@@ -406,28 +417,41 @@ func (p *antlrASTParseWorker) newWorkerCache() *ssa.AntlrCache {
 	return p.language.GetAntlrCache()
 }
 
-func (p *antlrASTParseWorker) workerState(store *utils.SafeMap[any]) *antlrWorkerState {
-	if store == nil {
-		return &antlrWorkerState{
-			cache: p.newWorkerCache(),
-		}
+func (p *antlrASTParseWorker) loadWorkerCache() *ssa.AntlrCache {
+	if cache := p.sharedCache.Load(); cache != nil {
+		return cache
 	}
-
-	if raw, ok := store.Get(antlrWorkerStateKey); ok {
-		if state, ok := raw.(*antlrWorkerState); ok && state != nil {
-			return state
-		}
-	}
-
-	state := &antlrWorkerState{
-		cache: p.newWorkerCache(),
-	}
-	store.Set(antlrWorkerStateKey, state)
-	return state
+	p.cacheOnce.Do(func() { p.sharedCache.Store(p.newWorkerCache()) })
+	return p.sharedCache.Load()
 }
 
-func (p *antlrASTParseWorker) parseFileAST(path string, source string, store *utils.SafeMap[any]) (ssa.FrontAST, error) {
-	if p == nil || p.language == nil {
+func (p *antlrASTParseWorker) noteCacheUsage(cache *ssa.AntlrCache, sourceBytes int) {
+	p.cacheResetMu.Lock()
+	defer p.cacheResetMu.Unlock()
+	if p.sharedCache.Load() != cache {
+		return
+	}
+	// The budget applies to this cache generation across all workers.
+	p.filesSinceCheck++
+	p.bytesSinceCheck += int64(sourceBytes)
+	checkFiles := p.resetEveryFiles > 0 && p.filesSinceCheck >= p.resetEveryFiles
+	checkBytes := p.resetEveryBytes > 0 && p.bytesSinceCheck >= p.resetEveryBytes
+	if !checkFiles && !checkBytes {
+		return
+	}
+	p.filesSinceCheck, p.bytesSinceCheck = 0, 0
+	if p.cacheMaxBytes > 0 && cache.ApproxBytes() <= p.cacheMaxBytes {
+		return
+	}
+	// Other workers may still be parsing with this generation.
+	p.sharedCache.CompareAndSwap(cache, p.newWorkerCache())
+}
+
+func (p *antlrASTParseWorker) parseFileAST(path string, source string) (ssa.FrontAST, error) {
+	if p == nil {
+		return nil, utils.Errorf("not select language")
+	}
+	if p.language == nil {
 		return nil, utils.Errorf("not select language %s", p.languageName)
 	}
 	if !p.language.FilterParseAST(path) {
@@ -435,19 +459,12 @@ func (p *antlrASTParseWorker) parseFileAST(path string, source string, store *ut
 		return nil, nil
 	}
 
-	state := p.workerState(store)
-	ast, err := p.language.ParseAST(source, state.cache)
-	if state.cache == nil || (p.resetEveryFiles <= 0 && p.resetEveryBytes <= 0) {
+	cache := p.loadWorkerCache()
+	ast, err := p.language.ParseAST(source, cache)
+	if cache == nil || (p.resetEveryFiles <= 0 && p.resetEveryBytes <= 0) {
 		return ast, err
 	}
-	state.filesParsed++
-	state.bytesSinceReset += int64(len(source))
-	resetByFiles := p.resetEveryFiles > 0 && state.filesParsed%p.resetEveryFiles == 0
-	resetByBytes := p.resetEveryBytes > 0 && state.bytesSinceReset >= p.resetEveryBytes
-	if resetByFiles || resetByBytes {
-		state.cache.ResetRuntimeCaches()
-		state.bytesSinceReset = 0
-	}
+	p.noteCacheUsage(cache, len(source))
 	if err != nil {
 		log.Debugf("parsed file[%s] parse [%s]AST error[%s]", path, p.languageName, err)
 	}
@@ -460,7 +477,7 @@ func (c *Config) GetFileHandler(
 	preHandlerFileSet map[string]struct{},
 ) <-chan *ssareducer.FileContent {
 	parser := newAntlrASTParseWorker(c)
-	parse := func(path string, content []byte, store *utils.SafeMap[any]) (ssa.FrontAST, error) {
+	parse := func(path string, content []byte, _ *utils.SafeMap[any]) (ssa.FrontAST, error) {
 		start := time.Now()
 		defer func() {
 			elapsed := time.Since(start)
@@ -483,10 +500,7 @@ func (c *Config) GetFileHandler(
 			return nil, nil
 		}
 
-		return parser.parseFileAST(path, utils.UnsafeBytesToString(content), store)
-	}
-	initWorker := func() *utils.SafeMap[any] {
-		return parser.initWorker()
+		return parser.parseFileAST(path, utils.UnsafeBytesToString(content))
 	}
 	concurrency := int(c.GetCompileConcurrency())
 	astBuildWindow := c.resolveASTBuildWindow(concurrency)
@@ -500,8 +514,13 @@ func (c *Config) GetFileHandler(
 		gomeMemLimitOnce.Do(func() {
 			totalMem := systemMemoryTotalBytes()
 			if memLimit, enabled := c.resolveCompileMemoryLimit(totalMem); enabled {
-				debug.SetMemoryLimit(memLimit)
-				log.Infof("[ssa-compile] large project: set GOMEMLIMIT=%s (usable of %s system memory, compile_memory_limit)",
+				// Record the budget through the compile-unit path instead of
+				// setting the runtime limit here: limitLocalSQLiteCompileHeap
+				// already registered a smaller budget before the project size was
+				// known, and a direct SetMemoryLimit would be overwritten by the
+				// next unit registration.
+				setLargeProjectHeapLimit(memLimit)
+				log.Infof("[ssa-compile] large project: GOMEMLIMIT=%s (usable of %s system memory, compile_memory_limit)",
 					formatFileSize(int(memLimit)), formatFileSize(int(totalMem)))
 			}
 		})
@@ -540,7 +559,7 @@ func (c *Config) GetFileHandler(
 	}
 	return ssareducer.FilesHandler(
 		c.ctx, filesystem, preHandlerFiles,
-		parse, initWorker,
+		parse, nil,
 		concurrency,
 		astBuildWindow.window,
 	)

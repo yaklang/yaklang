@@ -1,0 +1,61 @@
+desc(
+	mode: "source"
+	language: "scala"
+	title: "源码匹配：Scala Runtime.exec 执行变量命令"
+	title_zh: "源码匹配：Scala Runtime.exec 执行变量命令"
+	type: vuln
+	level: "middle"
+	rule_id: "scala-runtime-exec-variable"
+	risk: "command-injection"
+	cwe: "CWE-78"
+	desc: <<<DESC
+### 规则说明
+`Runtime.getRuntime.exec(cmd)` 在部分平台会用 shell 解释命令字符串。命令来自变量时，攻击者可以用 `;`、`|`、`$()` 或换行拼接任意命令。
+
+### 风险类型
+command-injection
+
+### 影响
+攻击者可在应用进程权限下执行任意系统命令，读取密钥或建立反向 shell。
+
+### 检测方式
+源码模式扫描 `.scala` 文件，匹配 `Runtime.getRuntime.exec(` 或 `Runtime.getRuntime().exec(`，并要求第一个实参是标识符变量。常量命令不会命中；注释和字符串中的相同文本可能命中，复杂参数表达式需要人工确认。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+避免调用系统命令；优先使用语言或库提供的 API。
+必须执行时使用参数数组形式，避免经过 shell。
+对每个参数做白名单校验，拒绝 `;`、`|`、`&`、`$` 和换行。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-78: Improper Neutralization of Special Elements used in an OS Command](https://cwe.mitre.org/data/definitions/78.html)
+[Java Runtime.exec](https://docs.oracle.com/en/java/javase/17/docs/api/java.base/java/lang/Runtime.html#exec(java.lang.String))
+REFERENCE
+	alert_num: 2
+	"file://bad.scala": <<<POS
+object Bad {
+  def run(cmd: String) = {
+    Runtime.getRuntime.exec(cmd)
+    Runtime.getRuntime().exec(cmd)
+  }
+}
+POS
+	"safefile://ok.scala": <<<NEG
+object Ok {
+  def run() = {
+    Runtime.getRuntime.exec("ls -l")
+    Runtime.getRuntime().exec("id")
+  }
+}
+NEG
+)
+
+${*.scala}.pattern_regex(/\bRuntime\s*\.\s*getRuntime\s*(?:\(\s*\))?\s*\.\s*exec\s*\(\s*[A-Za-z_]\w*/) as $sink
+
+alert $sink for {
+	level: "middle",
+	title: "Runtime.exec 执行变量命令",
+	title_zh: "Runtime.exec 执行变量命令",
+	message: "Runtime.exec 接收变量命令，攻击者可拼接任意系统命令。",
+	risk: "command-injection",
+}

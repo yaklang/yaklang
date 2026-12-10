@@ -2,7 +2,7 @@ desc(
 	mode: "ssa"
 	title: "数据流：Detect PHP Information Exposure Risk"
 	title_zh: "数据流：检测PHP信息泄露风险"
-	type: vul
+	type: vuln
 	risk: "sql-information-exposure"
 	desc: <<<DESC
 ### 风险描述
@@ -15,7 +15,7 @@ desc(
 <?php
 $conn = mysql_connect("localhost", "wrong_user", "wrong_password");
 if (!$conn) {
-die("连接失败: " . mysql_error()); // 直接输出详细错误信息
+    die("连接失败: " . mysql_error()); // 直接输出详细错误信息
 }
 ?>
 ```
@@ -42,9 +42,9 @@ error_log = /var/log/php_errors.log
 <?php
 $conn = mysql_connect("localhost", "wrong_user", "wrong_password");
 if (!$conn) {
-// die("连接失败: " . mysql_error()); // 不安全的写法
-error_log("数据库连接失败: " . mysql_error()); // 将详细错误记录在服务器端日志
-die("数据库服务暂时不可用，请稍后重试。"); // 向用户显示通用信息
+    // die("连接失败: " . mysql_error()); // 不安全的写法
+    error_log("数据库连接失败: " . mysql_error()); // 将详细错误记录在服务器端日志
+    die("数据库服务暂时不可用，请稍后重试。"); // 向用户显示通用信息
 }
 ?>
 ```
@@ -86,9 +86,9 @@ error_log = /var/log/php_errors.log
 <?php
 $conn = mysql_connect("localhost", "wrong_user", "wrong_password");
 if (!$conn) {
-// die("连接失败: " . mysql_error()); // 不安全的写法
-error_log("数据库连接失败: " . mysql_error()); // 将详细错误记录在服务器端日志
-die("数据库服务暂时不可用，请稍后重试。"); // 向用户显示通用信息
+    // die("连接失败: " . mysql_error()); // 不安全的写法
+    error_log("数据库连接失败: " . mysql_error()); // 将详细错误记录在服务器端日志
+    die("数据库服务暂时不可用，请稍后重试。"); // 向用户显示通用信息
 }
 ?>
 ```
@@ -106,7 +106,7 @@ SOLUTION
 <?php
 $conn = mysql_connect("localhost", "wrong_user", "wrong_password");
 if (!$conn) {
-die("连接失败: " . mysql_error()); // 直接输出详细错误信息
+    die("连接失败: " . mysql_error()); // 直接输出详细错误信息
 }
 ?>
 ```
@@ -145,9 +145,9 @@ error_log = /var/log/php_errors.log
 <?php
 $conn = pg_connect("host=localhost dbname=test user=wrong_user password=wrong_password");
 if (!$conn) {
-// echo "连接失败: " . pg_last_error(); // 不安全的写法
-error_log("数据库连接失败: " . pg_last_error()); // 将详细错误记录在服务器端日志
-die("数据库服务暂时不可用，请稍后重试。"); // 向用户显示通用信息
+    // echo "连接失败: " . pg_last_error(); // 不安全的写法
+    error_log("数据库连接失败: " . pg_last_error()); // 将详细错误记录在服务器端日志
+    die("数据库服务暂时不可用，请稍后重试。"); // 向用户显示通用信息
 }
 ?>
 ```
@@ -165,7 +165,7 @@ SOLUTION
 <?php
 $conn = pg_connect("host=localhost dbname=test user=wrong_user password=wrong_password");
 if (!$conn) {
-die("连接失败: " . pg_last_error()); // 直接输出详细错误信息
+    die("连接失败: " . pg_last_error()); // 直接输出详细错误信息
 }
 ?>
 ```

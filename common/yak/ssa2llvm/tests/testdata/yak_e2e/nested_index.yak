@@ -1,0 +1,10 @@
+// Inner loop index used to read an outer slice. Regression: the read was
+// emitted before the loop and panicked with index out of range.
+a = [10, 20, 30, 40]
+total = 0
+for i = 0; i < 2; i++ {
+    for j = 2; j < 4; j++ {
+        total = total + a[j]
+    }
+}
+println(total)

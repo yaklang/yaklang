@@ -32,9 +32,7 @@ func (e *StatefulEngine) MatchPacket(packet gopacket.Packet) (bool, error) {
 		if !plan.stateless() {
 			continue
 		}
-		matcher := plan.acquireMatcher()
-		currentMatched, err := matcher.MatchPackageWithError(packet)
-		plan.releaseMatcher(matcher)
+		currentMatched, err := plan.Matcher.MatchPackageWithError(packet)
 		if err != nil {
 			return false, fmt.Errorf("sid=%d: %w", plan.Rule.Sid, err)
 		}
@@ -59,9 +57,7 @@ func (e *StatefulEngine) MatchStream(packet gopacket.Packet, payload []byte) (bo
 		if !plan.stateless() || plan.Rule.Protocol != "tcp" {
 			continue
 		}
-		matcher := plan.acquireMatcher()
-		currentMatched, _, err := matcher.MatchStreamEvidence(packet, payload)
-		plan.releaseMatcher(matcher)
+		currentMatched, _, err := plan.Matcher.MatchStreamEvidence(packet, payload)
 		if err != nil {
 			return false, fmt.Errorf("sid=%d: %w", plan.Rule.Sid, err)
 		}

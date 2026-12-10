@@ -2,6 +2,7 @@ package ssaapi
 
 import (
 	"github.com/yaklang/yaklang/common/syntaxflow/sfvm"
+	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/yak/ssa"
 )
 
@@ -31,12 +32,16 @@ func resolveGetObject(val *Value) *Value {
 
 func walkCurrentBlueprint(v any, handle func(src *Value, bp *ssa.Blueprint)) {
 	getBlueprint := func(v *Value) *ssa.Blueprint {
-		if v == nil {
+		if utils.IsNil(v) {
 			return nil
 		}
-		bp, isBlueprint := ssa.ToBluePrintType(v.getValue().GetType())
-		if isBlueprint {
-			return bp
+		// Control-flow instructions are ssa.User but not ssa.Value, so a Value
+		// wrapping one has no type. Fall through to its enclosing function.
+		if node := v.getValue(); !utils.IsNil(node) {
+			bp, isBlueprint := ssa.ToBluePrintType(node.GetType())
+			if isBlueprint {
+				return bp
+			}
 		}
 		fun := v.GetFunction()
 		if fun == nil {

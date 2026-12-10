@@ -571,7 +571,9 @@ func TestObject_Make(t *testing.T) {
 			e"j" as $j
 			$j --> as $target
 			`, map[string][]string{
-				"target": {`Undefined-print("j")`},
+				// print is a yaklang builtin, so the bottom use is a call to the
+				// extern function rather than an undefined value.
+				"target": {`Function-print("j")`},
 			}, ssaapi.WithLanguage(ssaconfig.Yak))
 	})
 }

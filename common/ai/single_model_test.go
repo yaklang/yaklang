@@ -15,15 +15,12 @@ type singleModelTestGateway struct {
 	observe func(*aispec.AIConfig) error
 }
 
-func (g *singleModelTestGateway) Chat(string, ...any) (string, error) {
+func (g *singleModelTestGateway) Chat(prompt string, options ...any) (string, error) {
 	if err := g.observe(g.config); err != nil {
 		return "", err
 	}
-	if g.config.ToolCallCallback != nil {
-		return emitStructuredGatewayResult(g.config, map[string]any{"model": g.config.Model})
-	}
-	if g.config.StreamHandler != nil {
-		g.config.StreamHandler(nil)
+	if g.config.ToolCallCallback != nil || g.config.StreamHandler != nil {
+		return g.TestGateway.Chat(prompt, options...)
 	}
 	return g.config.Model, nil
 }

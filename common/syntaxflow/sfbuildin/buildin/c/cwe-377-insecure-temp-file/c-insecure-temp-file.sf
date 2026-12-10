@@ -1,0 +1,67 @@
+desc(
+	mode: "source"
+	language: "c"
+	title: "源码匹配：C 不安全临时文件"
+	title_zh: "源码匹配：C 不安全临时文件"
+	type: vuln
+	level: "middle"
+	rule_id: "source-c-insecure-temp-file"
+	risk: "insecure-temp-file"
+	cwe: "CWE-377"
+	desc: <<<DESC
+### 规则说明
+`mktemp`、`tmpnam`、`tempnam` 先返回一个可预测的路径，再由调用方创建文件。路径生成和文件创建之间存在竞态窗口，攻击者可以用符号链接抢占该路径，把写入重定向到任意文件。
+
+### 风险类型
+insecure-temp-file
+
+### 影响
+本地攻击者可借助符号链接或竞态覆盖任意文件，导致权限提升、配置篡改或拒绝服务。
+
+### 检测方式
+这条规则使用 source 模式，用正则扫描源文件文本，不构建语法树或 SSA。命中只说明出现了不安全的临时文件 API，仍需确认路径是否位于共享目录、是否可被其他用户抢占。
+正则匹配作为独立单词的 `mktemp(`、`tmpnam(`、`tempnam(`。`mkstemp(`、`mkdtemp(` 等安全替代不会命中。
+
+### 参考
+- [CWE-377：Insecure Temporary File](https://cwe.mitre.org/data/definitions/377.html)
+
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+- 使用 `mkstemp`、`mkdtemp` 或 `O_TMPFILE` 原子创建临时文件。
+- 不要把 `mktemp` 返回的路径交给后续的 `fopen`/`open`。
+- 临时文件权限设为 `0600`，并在使用后及时删除。
+
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-377: Insecure Temporary File](https://cwe.mitre.org/data/definitions/377.html)
+REFERENCE
+	alert_min: 1
+	"file://bad.c": <<<POS
+#include <stdlib.h>
+
+void bad(void) {
+    char *p = mktemp("/tmp/XXXXXX");
+    char *q = tmpnam(NULL);
+    char *r = tempnam("/tmp", "demo");
+}
+POS
+	"safefile://ok.c": <<<NEG
+#include <stdlib.h>
+
+void ok(void) {
+    char tmpl[] = "/tmp/XXXXXX";
+    int fd = mkstemp(tmpl);
+}
+NEG
+)
+
+${/\.(c|h|cpp|cc|cxx|hpp)$/}.pattern_regex(/\b(mktemp|tmpnam|tempnam)\s*\(/) as $hit
+
+alert $hit for {
+	level: "middle",
+	title: "源码扫描：C 不安全临时文件",
+	title_zh: "源码扫描：C 不安全临时文件",
+	message: "源码扫描：C 不安全临时文件",
+	risk: "insecure-temp-file",
+}

@@ -87,6 +87,35 @@ func applyAISessionPlatformFilter(db *gorm.DB, platforms []string) *gorm.DB {
 	return db.Where(strings.Join(wheres, " OR "), args...)
 }
 
+// normalizeAISessionWorkSpaceIDs drops non-positive ids and de-duplicates the
+// remainder so an all-invalid filter cannot pass the "at least one filter
+// condition is required" guard as a non-empty but ineffective condition.
+func normalizeAISessionWorkSpaceIDs(ids []int64) []int64 {
+	seen := make(map[int64]struct{}, len(ids))
+	out := make([]int64, 0, len(ids))
+	for _, id := range ids {
+		if id <= 0 {
+			continue
+		}
+		if _, ok := seen[id]; ok {
+			continue
+		}
+		seen[id] = struct{}{}
+		out = append(out, id)
+	}
+	return out
+}
+
+// applyAISessionWorkSpaceFilter matches ai_sessions_v1.work_space_id, the
+// session's workspace field.
+func applyAISessionWorkSpaceFilter(db *gorm.DB, workSpaceIDs []int64) *gorm.DB {
+	workSpaceIDs = normalizeAISessionWorkSpaceIDs(workSpaceIDs)
+	if len(workSpaceIDs) == 0 {
+		return db
+	}
+	return bizhelper.ExactQueryInt64ArrayOr(db, "work_space_id", workSpaceIDs)
+}
+
 func FilterAISessionMeta(db *gorm.DB, filter *ypb.AISessionFilter) *gorm.DB {
 	db = db.Model(&schema.AISession{})
 	if filter == nil {
@@ -103,6 +132,7 @@ func FilterAISessionMeta(db *gorm.DB, filter *ypb.AISessionFilter) *gorm.DB {
 	if len(filter.GetPlatform()) > 0 {
 		db = applyAISessionPlatformFilter(db, filter.GetPlatform())
 	}
+	db = applyAISessionWorkSpaceFilter(db, filter.GetWorkSpaceId())
 	return db
 }
 
@@ -181,7 +211,11 @@ func QueryAISessionIDsForDelete(db *gorm.DB, filter *ypb.DeleteAISessionFilter, 
 		if len(filter.GetPlatform()) > 0 {
 			query = applyAISessionPlatformFilter(query, filter.GetPlatform())
 		}
-		if len(sessionIDs) == 0 && filter.GetAfterTimestamp() <= 0 && filter.GetBeforeTimestamp() <= 0 && len(sources) == 0 && len(platforms) == 0 {
+		workSpaceIDs := normalizeAISessionWorkSpaceIDs(filter.GetWorkSpaceId())
+		if len(workSpaceIDs) > 0 {
+			query = applyAISessionWorkSpaceFilter(query, workSpaceIDs)
+		}
+		if len(sessionIDs) == 0 && filter.GetAfterTimestamp() <= 0 && filter.GetBeforeTimestamp() <= 0 && len(sources) == 0 && len(platforms) == 0 && len(workSpaceIDs) == 0 {
 			return nil, utils.Errorf("at least one filter condition is required")
 		}
 	}

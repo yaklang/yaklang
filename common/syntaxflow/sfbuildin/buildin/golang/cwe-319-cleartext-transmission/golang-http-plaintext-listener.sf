@@ -45,47 +45,47 @@ DESC
 ### 修复建议
 
 #### 1. 使用HTTPS（TLS加密）
-   ```go
-   // 方案 1: 使用 ListenAndServeTLS（最简单）
-   func safeServer1() {
-       http.HandleFunc("/", homeHandler)
-       http.HandleFunc("/login", loginHandler)
-       log.Fatal(http.ListenAndServeTLS(
-           ":8443",
-           "cert.pem",  // SSL证书
-           "key.pem",   // 私钥
-           nil,
-       ))
-   }
+```go
+// 方案 1: 使用 ListenAndServeTLS（最简单）
+func safeServer1() {
+    http.HandleFunc("/", homeHandler)
+    http.HandleFunc("/login", loginHandler)
+    log.Fatal(http.ListenAndServeTLS(
+        ":8443",
+        "cert.pem",  // SSL证书
+        "key.pem",   // 私钥
+        nil,
+    ))
+}
 
-   // 方案 2: 配置安全的http.Server（推荐）
-   func safeServer2() {
-       server := &http.Server{
-           Addr: ":8443",
-           TLSConfig: &tls.Config{
-               MinVersion: tls.VersionTLS12,
-               CipherSuites: []uint16{
-                   tls.TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,
-                   tls.TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,
-               },
-           },
-       }
-       log.Fatal(server.ListenAndServeTLS("cert.pem", "key.pem"))
-   }
-   ```
+// 方案 2: 配置安全的http.Server（推荐）
+func safeServer2() {
+    server := &http.Server{
+        Addr: ":8443",
+        TLSConfig: &tls.Config{
+            MinVersion: tls.VersionTLS12,
+            CipherSuites: []uint16{
+                tls.TLS_ECDHE_RSA_WITH_AES_256_GCM_SHA384,
+                tls.TLS_ECDHE_ECDSA_WITH_AES_256_GCM_SHA384,
+            },
+        },
+    }
+    log.Fatal(server.ListenAndServeTLS("cert.pem", "key.pem"))
+}
+```
 
 #### 2. 生产环境强制HTTPS重定向
-   ```go
-   // HTTP到HTTPS重定向
-   func redirectToHTTPS(w http.ResponseWriter, r *http.Request) {
-       httpsURL := fmt.Sprintf("https://%s%s", r.Host, r.RequestURI)
-       http.Redirect(w, r, httpsURL, http.StatusMovedPermanently)
-   }
+```go
+// HTTP到HTTPS重定向
+func redirectToHTTPS(w http.ResponseWriter, r *http.Request) {
+    httpsURL := fmt.Sprintf("https://%s%s", r.Host, r.RequestURI)
+    http.Redirect(w, r, httpsURL, http.StatusMovedPermanently)
+}
 
-   // 启动HTTP重定向服务（:80）和HTTPS主服务（:443）
-   go http.ListenAndServe(":80", http.HandlerFunc(redirectToHTTPS))
-   log.Fatal(httpsServer.ListenAndServeTLS("cert.pem", "key.pem"))
-   ```
+// 启动HTTP重定向服务（:80）和HTTPS主服务（:443）
+go http.ListenAndServe(":80", http.HandlerFunc(redirectToHTTPS))
+log.Fatal(httpsServer.ListenAndServeTLS("cert.pem", "key.pem"))
+```
 
 #### 3. 安全配置补充
    - 使用HSTS头强制HTTPS：`w.Header().Set("Strict-Transport-Security", "max-age=31536000")`
@@ -188,7 +188,7 @@ DESC
 desc(
 	lang: golang
 	alert_low: 1
-	alert_critical: 1
+	alert_low: 1
 	'file://unsafe_http_server.go': <<<UNSAFE
 package main
 

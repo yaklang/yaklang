@@ -20,13 +20,17 @@ SOLUTION
 	alert_min: 1
 	rule_id: "6dad1845-3f01-42af-800a-4c8ca80f099a"
 )
-*?{opcode: undefined}?{have: /(?i)request|json/} as $p
-update(* as $arg)
-$arg?{<self> #{include: `* & $p`}->} as $hit
+// Only whole request mappings can supply arbitrary writable field names.
+request./^(json|POST)$/ as $body;
+flask.request.json as $body;
+./^(get_json|json)$/()?{<getCallee><name>?{have: /(^|\.)request\.(get_json|json)$/}} as $body;
+.dict()?{<getCallee><name>?{have: /(^|\.)request\.POST\.dict$/}} as $body;
+.update() as $update;
+$update?{<getActualParams><slice(index=1)> & $body} as $hit;
 alert $hit for {
 	level: "high",
 	title: "Python mass assignment from request body",
-	title_zh: "Python 批量赋值：请求体直接更新对象",
+	title_zh: "Python ??????????????",
 	risk: "mass-assignment",
 }
 
@@ -79,5 +83,23 @@ def wb_health():
 
 if __name__ == "__main__":
     app.run(host="0.0.0.0", port=int(os.environ.get("PORT", "8080")))
+NEG
+	'safefile://nonorm.py': <<<NEG
+import hashlib
+
+from flask import request
+
+def hash_it():
+    h = hashlib.md5()
+    h.update(request.get_data())
+    return h.hexdigest()
+
+def merge(headers, conn_extra_options, client_kwargs):
+    headers.update(conn_extra_options)
+    client_kwargs.update({"timeout": 10})
+    return headers, client_kwargs
+
+def rename(user):
+    user.update({"name": request.get_json().get("name")})
 NEG
 )

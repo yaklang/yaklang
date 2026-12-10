@@ -2,7 +2,10 @@ package engine
 
 import (
 	"fmt"
+	"time"
 
+	"github.com/gopacket/gopacket"
+	"github.com/gopacket/gopacket/layers"
 	"github.com/yaklang/yaklang/common/pcapx/pcaputil"
 )
 
@@ -72,6 +75,39 @@ func (e *StatefulEngine) ensureCapture() (pcaputil.CaptureOption, error) {
 	if err != nil {
 		return nil, err
 	}
+	// The engine accounts for physical events by timestamp. Its rules use
+	// decoded packet and stream views, and Handle() consumes payload/reference
+	// slices synchronously without retaining them past the call.
+	adapter.physicalMetadataOnly = true
+	adapter.borrowEventSlices = true
+	adapter.skipNonTCPReDecode = func(packet gopacket.Packet) bool {
+		if packet == nil || !e.hasDNSPlans.Load() || packet.Layer(layers.LayerTypeDNS) != nil {
+			return true
+		}
+		udp, ok := packet.TransportLayer().(*layers.UDP)
+		if !ok || udp == nil {
+			return true
+		}
+		return udp.SrcPort != 53 && udp.DstPort != 53 && udp.SrcPort != 5353 && udp.DstPort != 5353
+	}
+	adapter.fastSkipTransaction = func(ev *pcaputil.ProtocolEvent) bool {
+		if e.closed.Load() {
+			return true
+		}
+		if e.disablePrefilter || ev == nil || ev.Status != "decoded" || ev.Completeness == "incomplete" || ev.Error != "" || (ev.Protocol == "dcerpc" && e.hasDCERPCPlans.Load()) {
+			return false
+		}
+		ts := ev.Timestamp
+		if ts.IsZero() {
+			ts = time.Now()
+		}
+		if e.events.Add(1)%1024 == 0 {
+			e.cleanupUDPFlows(ts)
+			_, _ = e.store.Cleanup(ts)
+		}
+		e.transactions.Add(1)
+		return true
+	}
 	parts := adapter.Options()
 	option := func(config *pcaputil.CaptureConfig) error {
 		for _, part := range parts {
@@ -79,6 +115,22 @@ func (e *StatefulEngine) ensureCapture() (pcaputil.CaptureOption, error) {
 				continue
 			}
 			if err := part(config); err != nil {
+				return err
+			}
+		}
+		if err := pcaputil.WithExtendedTunnelDecapsulation(true)(config); err != nil {
+			return err
+		}
+		if err := pcaputil.WithProtocolCrossTransportSync(false)(config); err != nil {
+			return err
+		}
+		// Skip pcaputil's eager binParser session/datagram dissection unless
+		// unprefiltered transaction mode needs it; StatefulEngine tracks
+		// SMB/DCE/RPC directly on stream bytes when prefiltering is active, and
+		// pcaputil still retains transportNormalizer for tunnel decapsulation
+		// and IP fragment reassembly.
+		if !e.disablePrefilter {
+			if err := pcaputil.WithOnProtocolMessage(nil)(config); err != nil {
 				return err
 			}
 		}

@@ -9,6 +9,7 @@ import (
 
 	cli "github.com/yaklang/yaklang/common/urfavecli"
 	"github.com/yaklang/yaklang/common/yak/reify/core"
+	"github.com/yaklang/yaklang/common/yak/reify/core/structrecover"
 	"github.com/yaklang/yaklang/common/yak/reify/loader"
 )
 
@@ -31,16 +32,19 @@ type checkReport struct {
 }
 
 type liftReport struct {
-	Scope         string              `json:"scope"`
-	Mode          string              `json:"mode"`
-	Region        core.Region         `json:"region"`
-	Assembly      string              `json:"assembly,omitempty"`
-	Instructions  int                 `json:"instructions,omitempty"`
-	IR            *core.LowIR         `json:"ir,omitempty"`
-	SSAIR         string              `json:"ssair,omitempty"`
-	Source        string              `json:"source,omitempty"`
-	Diagnostics   []core.Diagnostic   `json:"diagnostics,omitempty"`
-	BoundaryStats *core.BoundaryStats `json:"boundary_stats,omitempty"`
+	Scope         string                    `json:"scope"`
+	Mode          string                    `json:"mode"`
+	Region        core.Region               `json:"region"`
+	Assembly      string                    `json:"assembly,omitempty"`
+	Instructions  int                       `json:"instructions,omitempty"`
+	IR            *core.LowIR               `json:"ir,omitempty"`
+	SSAIR         string                    `json:"ssair,omitempty"`
+	Source        string                    `json:"source,omitempty"`
+	Diagnostics   []core.Diagnostic         `json:"diagnostics,omitempty"`
+	BoundaryStats *core.BoundaryStats       `json:"boundary_stats,omitempty"`
+	Structs       []*structrecover.Struct   `json:"structs,omitempty"`
+	Stack         []*structrecover.StackVar `json:"stack,omitempty"`
+	StructCSource string                    `json:"struct_c_source,omitempty"`
 }
 
 func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {

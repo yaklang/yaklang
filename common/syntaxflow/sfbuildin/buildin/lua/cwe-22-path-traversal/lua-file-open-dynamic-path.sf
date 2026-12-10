@@ -1,0 +1,64 @@
+desc(
+	mode: "struct"
+	language: "lua"
+	title: "结构匹配：Lua io.open 使用动态文件路径"
+	title_zh: "结构匹配：Lua io.open 使用动态文件路径"
+	type: vuln
+	level: "low"
+	rule_id: "lua-file-open-dynamic-path"
+	risk: "path-traversal"
+	cwe: "CWE-22"
+	desc: <<<DESC
+### 规则说明
+`io.open` 直接接受任意路径，不会自动限制 `..`、绝对路径或符号链接。文件名来自
+请求参数、环境变量或上游调用时，调用方可以读取或覆盖进程有权限访问的任意文件。
+
+### 风险类型
+path-traversal
+
+### 影响
+攻击者可以读取配置、源码、日志和凭据，也可以借写入模式覆盖业务文件或写入
+可执行脚本。若进程以高权限运行，影响会扩大到整台主机。
+
+### 检测方式
+结构模式匹配 `io.open` 的第一个实参不是常量。固定路径和拼接后的常量不在
+匹配范围内；命中只说明路径在运行时决定，仍需确认输入来源和校验逻辑。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+- 只接受白名单中的文件名，拒绝路径分隔符和 `..`。
+- 把用户输入拼到固定根目录后，规范化路径并确认结果仍在根目录内。
+- 读写系统文件时使用最小权限账户，并避免把上传目录放在可执行路径下。
+
+```lua
+local base = "/srv/app/data/"
+local name = ngx.var.arg_name
+if not name or name:find("[/\\]") or name == ".." then
+    return ngx.exit(ngx.HTTP_BAD_REQUEST)
+end
+local f = assert(io.open(base .. name, "rb"))
+```
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-22](https://cwe.mitre.org/data/definitions/22.html)
+[Lua 5.4 手册：io.open](https://www.lua.org/manual/5.4/manual.html#pdf-io.open)
+REFERENCE
+	alert_num: 1
+	"file://bad.lua": <<<UNSAFE
+local path = ngx.var.arg_path
+local f = assert(io.open(path, "rb"))
+UNSAFE
+	"safefile://ok.lua": <<<SAFE
+local f = assert(io.open("/etc/app/config.json", "rb"))
+SAFE
+)
+
+io.open?(*?{!opcode: const},) as $hit
+
+alert $hit for {
+	level: "low",
+	title: "Lua: io.open with dynamic path",
+	title_zh: "Lua：io.open 使用动态文件路径",
+	message: "检测到 io.open 的文件名来自运行时数据，请确认已做路径规范化和根目录校验。",
+	risk: "path-traversal",
+}

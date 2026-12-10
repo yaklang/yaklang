@@ -1,0 +1,60 @@
+desc(
+	mode: "source"
+	language: "scala"
+	title: "Play Cookie 关闭 HttpOnly"
+	title_zh: "Play Cookie 关闭 HttpOnly"
+	type: vuln
+	level: "middle"
+	rule_id: "scala-play-cookie-http-only-false"
+	risk: "cookie-security"
+	cwe: "CWE-1004"
+	desc: <<<DESC
+### 规则说明
+Play 的 `Cookie` 构造参数 `httpOnly = false` 会关闭 HttpOnly 标志，浏览器允许 JavaScript 通过 `document.cookie` 读取该 Cookie。会话标识一旦可被脚本读取，任何 XSS 都能直接窃取登录态。
+
+### 风险类型
+cookie-security
+
+### 影响
+攻击者借助 XSS 读取会话 Cookie，劫持用户会话；HttpOnly 缺失也会扩大第三方脚本和浏览器扩展的泄露面。
+
+### 检测方式
+源码模式正则扫描 `.scala` 文件文本，不构建 SSA。命中只说明出现了对应写法，不能单独证明配置生效或数据来自外部输入；注释、字符串和文档里的相同文本也会命中。
+正则在 `Cookie(` 调用中查找 `httpOnly = false`，`HttpCookie`（Akka）由另一条规则覆盖。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+- Play Cookie 保持 `httpOnly = true`，会话 Cookie 不要交给前端脚本读取。
+- 同时设置 `secure = true`，并按会话需求设置 SameSite。
+- 不要把会话标识放进可读 Cookie、URL 或页面内联脚本。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-1004: Sensitive Cookie Without 'HttpOnly' Flag](https://cwe.mitre.org/data/definitions/1004.html)
+[Play Framework Cookie API](https://www.playframework.com/documentation/2.8.x/api/scala/play/api/mvc/Cookie.html)
+REFERENCE
+	alert_num: 1
+	"file://bad.scala": <<<POS
+import play.api.mvc.Cookie
+
+object Bad {
+  val sessionCookie = Cookie("PLAY_SESSION", value, httpOnly = false)
+}
+POS
+	"safefile://ok.scala": <<<NEG
+import play.api.mvc.Cookie
+
+object Ok {
+  val sessionCookie = Cookie("PLAY_SESSION", value, httpOnly = true, secure = true)
+}
+NEG
+)
+
+${*.scala}.pattern_regex(/(?s)\bCookie\([^)]*httpOnly\s*=\s*false/) as $sink
+
+alert $sink for {
+	level: "middle",
+	title: "Play Cookie 关闭 HttpOnly",
+	title_zh: "Play Cookie 关闭 HttpOnly",
+	message: "Play Cookie 显式设置 httpOnly = false，脚本可以读取会话 Cookie。",
+	risk: "cookie-security",
+}

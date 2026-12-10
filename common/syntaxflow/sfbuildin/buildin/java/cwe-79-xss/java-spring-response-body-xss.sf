@@ -15,10 +15,10 @@ import org.springframework.web.bind.annotation.*;
 @RestController
 @RequestMapping("/xss")
 public class XSSController {
-@GetMapping("/echo")
-public String echo(@RequestParam("input") String input) {
-return "Your input: " + input; // 未对输入进行转义
-}
+    @GetMapping("/echo")
+    public String echo(@RequestParam("input") String input) {
+        return "Your input: " + input; // 未对输入进行转义
+    }
 }
 ```
 攻击者访问 `/xss/echo?input=<script>alert('XSS')</script>`，恶意脚本将在用户的浏览器中执行。
@@ -41,11 +41,11 @@ import org.springframework.web.util.HtmlUtils;
 @RestController
 @RequestMapping("/xss")
 public class XSSController {
-@GetMapping("/echo")
-public String echo(@RequestParam("input") String input) {
-String safeInput = HtmlUtils.htmlEscape(input);
-return "Your input: " + safeInput;
-}
+    @GetMapping("/echo")
+    public String echo(@RequestParam("input") String input) {
+        String safeInput = HtmlUtils.htmlEscape(input);
+        return "Your input: " + safeInput;
+    }
 }
 ```
 也可以使用其他库或方法进行HTML转义。
@@ -94,11 +94,11 @@ import org.springframework.web.util.HtmlUtils;
 @RestController
 @RequestMapping("/xss")
 public class XSSController {
-@GetMapping("/echo")
-public String echo(@RequestParam("input") String input) {
-String safeInput = HtmlUtils.htmlEscape(input);
-return "Your input: " + safeInput;
-}
+    @GetMapping("/echo")
+    public String echo(@RequestParam("input") String input) {
+        String safeInput = HtmlUtils.htmlEscape(input);
+        return "Your input: " + safeInput;
+    }
 }
 ```
 也可以使用其他库或方法进行HTML转义。
@@ -120,10 +120,10 @@ import org.springframework.web.bind.annotation.*;
 @RestController
 @RequestMapping("/xss")
 public class XSSController {
-@GetMapping("/echo")
-public String echo(@RequestParam("input") String input) {
-return "Your input: " + input; // 未对输入进行转义
-}
+    @GetMapping("/echo")
+    public String echo(@RequestParam("input") String input) {
+        return "Your input: " + input; // 未对输入进行转义
+    }
 }
 ```
 攻击者访问 `/xss/echo?input=<script>alert('XSS')</script>`，恶意脚本将在用户的浏览器中执行。
@@ -164,11 +164,11 @@ import org.springframework.web.util.HtmlUtils;
 @RestController
 @RequestMapping("/xss")
 public class XSSController {
-@GetMapping("/echo")
-public String echo(@RequestParam("input") String input) {
-String safeInput = HtmlUtils.htmlEscape(input);
-return "Your input: " + safeInput;
-}
+    @GetMapping("/echo")
+    public String echo(@RequestParam("input") String input) {
+        String safeInput = HtmlUtils.htmlEscape(input);
+        return "Your input: " + safeInput;
+    }
 }
 ```
 也可以使用其他库或方法进行HTML转义。
@@ -190,10 +190,10 @@ import org.springframework.web.bind.annotation.*;
 @RestController
 @RequestMapping("/xss")
 public class XSSController {
-@GetMapping("/echo")
-public String echo(@RequestParam("input") String input) {
-return "Your input: " + input; // 未对输入进行转义
-}
+    @GetMapping("/echo")
+    public String echo(@RequestParam("input") String input) {
+        return "Your input: " + input; // 未对输入进行转义
+    }
 }
 ```
 攻击者访问 `/xss/echo?input=<script>alert('XSS')</script>`，恶意脚本将在用户的浏览器中执行。
@@ -233,10 +233,10 @@ alert $filteredSink for {
 ```java
 @RestController
 public class ExampleController {
-@GetMapping("/vul")
-public String vulnerableMethod(@RequestParam String input) {
-return input; // 直接返回用户输入
-}
+    @GetMapping("/vul")
+    public String vulnerableMethod(@RequestParam String input) {
+        return input; // 直接返回用户输入
+    }
 }
 ```
 上述代码未对用户输入进行任何转义或过滤，存在XSS风险。

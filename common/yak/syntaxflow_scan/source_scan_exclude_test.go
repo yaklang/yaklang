@@ -92,3 +92,18 @@ func TestAttachLiveSourceTarget_DisableDefaultExcludesKeepsTestFiles(t *testing.
 	require.Contains(t, files, "internal/handler/handler_test.go")
 	require.Contains(t, files, "internal/testdata/fixture.go")
 }
+
+func TestLiveSourceCollectsJavaScriptModulesInMixedProjects(t *testing.T) {
+	dir := t.TempDir()
+	extensions := []string{"js", "jsx", "mjs", "cjs", "ts", "tsx", "mts", "cts"}
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "note.txt"), []byte("note"), 0o644))
+	for _, ext := range extensions {
+		require.NoError(t, os.WriteFile(filepath.Join(dir, "sample."+ext), []byte("debugger;"), 0o644))
+	}
+	cfg, err := NewConfig()
+	require.NoError(t, err)
+	files := liveSourceFiles(t, cfg, dir)
+	for _, ext := range extensions {
+		require.Contains(t, files, "sample."+ext)
+	}
+}

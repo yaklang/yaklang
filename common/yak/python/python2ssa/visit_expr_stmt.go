@@ -222,7 +222,7 @@ func (b *singleFileBuilder) assignToTarget(target assignTarget, value ssa.Value)
 		// value (defs publish via syncPythonVirtualModuleExport already —
 		// plain assignments had no equivalent, leaving them invisible to
 		// bindImportedName until the whole project finished).
-		if b.Function != nil && b.Function.IsMain() {
+		if b.Function != nil && b.Function.IsMain() && !strings.HasPrefix(target.varName, "$") {
 			b.syncPythonVirtualModuleExport(target.varName, value.GetType(), value)
 		}
 	}
@@ -731,11 +731,6 @@ func (b *singleFileBuilder) bindImportedName(bindingName, sourceName, packagePat
 		return nil
 	}
 
-	if value, ok := prog.ReadImportValue(bindingName); ok && value != nil {
-		b.AssignVariable(b.createVar(bindingName), value)
-		return value
-	}
-
 	lib, err := prog.GetOrCreateLibrary(packagePath)
 	if err != nil || lib == nil {
 		return b.bindImportedPlaceholder(bindingName, sourceName)
@@ -782,26 +777,19 @@ func (b *singleFileBuilder) bindImportedName(bindingName, sourceName, packagePat
 			}
 		}
 	}
-	// Need-driven fallback (missing edge / later batch): compile the imported
-	// module file on demand so its real exports are visible now — the Any
-	// placeholder would only be patched after the whole project finishes.
-	// Runs before resolvePythonSubmoduleImport: that path fabricates an
-	// ExternLib for ANY `from pkg import name`, and for a module that exists
-	// but has not compiled yet the on-demand build provides the real value.
-	if value == nil || isPythonImportPlaceholderValue(value) {
+	// Build project modules on demand when their exports are not visible yet.
+	if value == nil {
 		b.ensurePythonModuleBuilt(packagePath)
-		if value == nil || isPythonImportPlaceholderValue(value) {
-			// For `from . import name` the module IS the imported name
-			// (packagePath is only dots): resolve the submodule file instead.
-			if strings.HasPrefix(packagePath, ".") {
-				b.ensurePythonModuleBuilt(sourceName)
-			}
+		// Relative imports may name the module in the imported symbol.
+		if strings.HasPrefix(packagePath, ".") {
+			b.ensurePythonModuleBuilt(sourceName)
 		}
-		if value2 := b.lookupPyImportedValue(prog, lib, bindingName); value2 != nil {
-			value = value2
+		value = lib.GetExportValue(bindingName)
+		if isPythonImportPlaceholderValue(value) {
+			value = nil
 		}
 	}
-	if value == nil || isPythonImportPlaceholderValue(value) {
+	if value == nil {
 		if sub := b.resolvePythonSubmoduleImport(bindingName, sourceName, packagePath); sub != nil {
 			value = sub
 			if cur := lib.GetExportValue(bindingName); cur == nil || isPythonImportPlaceholderValue(cur) {
@@ -810,15 +798,10 @@ func (b *singleFileBuilder) bindImportedName(bindingName, sourceName, packagePat
 		}
 	}
 	if value == nil {
-		libBuilder := lib.GetAndCreateFunctionBuilder(lib.PkgName, string(ssa.VirtualFunctionName))
-		if libBuilder == nil {
-			return b.bindImportedPlaceholder(bindingName, sourceName)
-		}
-		value = b.newDynamicPlaceholder(sourceName)
-		if value == nil {
-			return b.bindImportedPlaceholder(bindingName, sourceName)
-		}
-		lib.SetExportValue(bindingName, value)
+		// An unresolved module or symbol acquires members as this file uses it.
+		// Emit it in the importing unit so those relations are written together
+		// with their owner. The shared virtual library is for resolved exports.
+		return b.bindImportedPlaceholder(bindingName, sourceName)
 	}
 
 	if err := prog.ImportValueFromLib(lib, bindingName); err != nil {
@@ -832,31 +815,8 @@ func (b *singleFileBuilder) bindImportedName(bindingName, sourceName, packagePat
 		lib.SetExportType(bindingName, t)
 		_ = prog.ImportTypeFromLib(lib, bindingName, nil)
 	}
-	if imported, ok := prog.ReadImportValue(bindingName); ok && imported != nil {
-		b.AssignVariable(b.createVar(bindingName), imported)
-		return imported
-	}
-	if value != nil {
-		b.AssignVariable(b.createVar(bindingName), value)
-	}
+	b.AssignVariable(b.createVar(bindingName), value)
 	return value
-}
-
-// lookupPyImportedValue re-runs the import binding machinery after the
-// on-demand module fallback compiled the target file: ImportValueFromLib +
-// ReadImportValue resolves the name against the module's virtual library
-// (whose export map the nested build just populated) — the same path a
-// correctly-ordered import takes at the tail of bindImportedName. Returns
-// nil when the name is still unknown, and the caller falls through to the
-// placeholder.
-func (b *singleFileBuilder) lookupPyImportedValue(prog, lib *ssa.Program, bindingName string) ssa.Value {
-	if err := prog.ImportValueFromLib(lib, bindingName); err != nil {
-		return nil
-	}
-	if imported, ok := prog.ReadImportValue(bindingName); ok && imported != nil {
-		return imported
-	}
-	return nil
 }
 
 // VisitImportStmt visits an import_stmt node.
@@ -1062,6 +1022,7 @@ func (b *singleFileBuilder) VisitDelStmt(raw *pythonparser.Del_stmtContext) inte
 			continue
 		}
 		undefined.Kind = ssa.UndefinedValueValid
+		ssa.MarkUninitValue(undefined)
 		b.assignToTarget(target, undefined)
 	}
 	return nil
@@ -1371,35 +1332,27 @@ func (b *singleFileBuilder) extractAssignTargetFromExpr(raw pythonparser.IExprCo
 
 	if lastTrailer.DOT() != nil && lastTrailer.Name() != nil {
 		attrName := lastTrailer.Name().GetText()
-		syntheticName := attrName
-		if objName := obj.GetName(); objName != "" {
-			syntheticName = objName + "." + attrName
-		}
-		if obj.GetType() != nil && obj.GetType().GetTypeKind() == ssa.FunctionTypeKind {
-			return assignTarget{varName: syntheticName}
-		}
-		if obj.GetType() != nil {
-			switch obj.GetType().GetTypeKind() {
-			case ssa.SliceTypeKind, ssa.TupleTypeKind:
+		if args, ok := lastTrailer.Arguments().(*pythonparser.ArgumentsContext); ok && args.OPEN_BRACKET() != nil {
+			obj = b.ReadMemberCallValue(b.ensureDynamicObjectType(obj), b.EmitConstInst(attrName))
+		} else {
+			syntheticName := attrName
+			if objName := obj.GetName(); objName != "" {
+				syntheticName = objName + "." + attrName
+			}
+			if obj.GetType() != nil && obj.GetType().GetTypeKind() == ssa.FunctionTypeKind {
 				return assignTarget{varName: syntheticName}
 			}
-		}
-		if obj.GetType() != nil && obj.GetType().GetTypeKind() == ssa.ClassBluePrintTypeKind {
-			if blueprint, ok := ssa.ToBluePrintType(obj.GetType()); ok && !b.hasBlueprintMemberOrMethod(blueprint, attrName) {
-				return assignTarget{varName: syntheticName}
+			if obj.GetType() != nil {
+				switch obj.GetType().GetTypeKind() {
+				case ssa.SliceTypeKind, ssa.TupleTypeKind:
+					return assignTarget{varName: syntheticName}
+				}
 			}
-		}
-		if b.shouldUseDynamicMemberFallback(obj) {
-			// Do not flatten to varName "self.conn": reads use ParameterMember / PeekValue
-			// (ReadMemberCallValue); a synthetic global name breaks dataflow to self.conn.cursor().
+			b.ensureBlueprintMember(obj, attrName)
 			obj = b.ensureDynamicObjectType(obj)
 			key := b.EmitConstInst(attrName)
 			return assignTarget{memberVar: b.CreateMemberCallVariable(obj, key)}
 		}
-		b.ensureBlueprintMember(obj, attrName)
-		obj = b.ensureDynamicObjectType(obj)
-		key := b.EmitConstInst(attrName)
-		return assignTarget{memberVar: b.CreateMemberCallVariable(obj, key)}
 	}
 
 	if arguments := lastTrailer.Arguments(); arguments != nil {
@@ -1423,6 +1376,7 @@ func (b *singleFileBuilder) extractAssignTargetFromExpr(raw pythonparser.IExprCo
 											}
 										}
 									}
+									idxValue = b.sequenceIndex(obj, idxValue)
 									obj = b.ensureDynamicObjectType(obj)
 									return assignTarget{memberVar: b.CreateMemberCallVariable(obj, idxValue)}
 								}

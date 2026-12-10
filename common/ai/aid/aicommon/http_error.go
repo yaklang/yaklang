@@ -55,14 +55,47 @@ func aiHTTPResponseError(rsp *AIResponse) error {
 			message = strings.TrimSpace(envelope.Message)
 		}
 	}
-	description := fmt.Sprintf("AI provider returned HTTP %d", rsp.GetHTTPStatusCode())
-	if message != "" {
-		description += ": " + message
+	return &AIHTTPStatusError{
+		StatusCode: rsp.GetHTTPStatusCode(),
+		Message:    message,
+		cause:      rsp.GetError(),
 	}
-	if cause := rsp.GetError(); cause != nil {
-		return fmt.Errorf("%s: %w", description, cause)
+}
+
+// AIHTTPStatusError 标记一个带状态码的 provider HTTP 失败。
+// 调用方（例如 ReAct 主循环的 429 恢复）不需要解析文案即可分类。
+type AIHTTPStatusError struct {
+	StatusCode int
+	// Message 是已经从响应体里提取出的 provider 文案，可能为空。
+	Message string
+	cause   error
+}
+
+func (e *AIHTTPStatusError) Error() string {
+	if e == nil {
+		return ""
 	}
-	return errors.New(description)
+	description := fmt.Sprintf("AI provider returned HTTP %d", e.StatusCode)
+	if e.Message != "" {
+		description += ": " + e.Message
+	}
+	if e.cause != nil {
+		return fmt.Sprintf("%s: %v", description, e.cause)
+	}
+	return description
+}
+
+func (e *AIHTTPStatusError) Unwrap() error {
+	if e == nil {
+		return nil
+	}
+	return e.cause
+}
+
+// IsAIHTTPStatusCodeError 报告 err 链上是否存在指定状态码的 provider HTTP 失败。
+func IsAIHTTPStatusCodeError(err error, statusCode int) bool {
+	var statusErr *AIHTTPStatusError
+	return errors.As(err, &statusErr) && statusErr.StatusCode == statusCode
 }
 
 // ensure429CallbackError fills a missing callback error for a known HTTP 429.

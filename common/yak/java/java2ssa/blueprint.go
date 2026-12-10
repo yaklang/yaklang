@@ -58,6 +58,18 @@ func (y *singleFileBuilder) GetBluePrint(name string) *ssa.Blueprint {
 			return bp
 		}
 	}
+	// Imports live in a Java compilation unit. The library-level import table
+	// can contain the same simple name from a different file's import.
+	if imported := y.fullTypeNameMap[name]; len(imported) > 1 {
+		if bp := y.resolveQualifiedBlueprint(imported); bp != nil {
+			// Keep a declaration in the current package available when the
+			// explicitly imported class exists only as an external placeholder.
+			if local, ok := y.GetProgram().Blueprint.Get(name); ok && local != nil && bp.IsVirtual() {
+				return y.FunctionBuilder.GetBluePrint(name)
+			}
+			return bp
+		}
+	}
 	return y.FunctionBuilder.GetBluePrint(name)
 }
 
@@ -91,6 +103,23 @@ func (y *singleFileBuilder) getClassNameCandidates(parts ...string) []string {
 	}
 	add(strings.Join(parts, "."))
 	return result
+}
+
+func (y *singleFileBuilder) resolveQualifiedBlueprint(parts []string) *ssa.Blueprint {
+	prog := y.GetProgram()
+	for end := len(parts) - 1; end > 0; end-- {
+		library, _ := prog.GetLibrary(strings.Join(parts[:end], "."))
+		if library == nil {
+			continue
+		}
+		if class, ok := library.Blueprint.Get(strings.Join(parts[end:], INNER_CLASS_SPLIT)); ok && class != nil {
+			if !library.PreHandler() && !library.ConcurrentUnitBuildEnabled() {
+				class.Build()
+			}
+			return class
+		}
+	}
+	return nil
 }
 
 func (y *singleFileBuilder) resolveImportedNestedBlueprint(parts ...string) *ssa.Blueprint {

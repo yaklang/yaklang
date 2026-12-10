@@ -20,20 +20,60 @@ import (
 // this counter. It protects the same-builder recursion path.
 const pythonModuleBuildDepthLimit = 32
 
-// pyBusyImportBuilds tracks module files currently being compiled by the
-// need-driven import fallback. It is keyed on the application program so
-// recursive import cycles (A imports B imports A) terminate: a file already
-// busy is skipped instead of recursing, and the caller falls back to its
-// placeholder path. The zero value is usable.
-var pyBusyImportBuilds sync.Map // *ssa.Program (application) -> *sync.Map (fileHash -> struct{})
+type pyBusyImportKey struct{}
+
+type pyImportPlaceholdersKey struct{}
+
+func pythonImportPlaceholders(prog *ssa.Program) *sync.Map {
+	if prog == nil {
+		return nil
+	}
+	if app := prog.GetApplication(); app != nil {
+		prog = app
+	}
+	if imports, ok := prog.AnalysisCache.Load(pyImportPlaceholdersKey{}); ok {
+		return imports.(*sync.Map)
+	}
+	imports, _ := prog.AnalysisCache.LoadOrStore(pyImportPlaceholdersKey{}, new(sync.Map))
+	return imports.(*sync.Map)
+}
+
+// Keep qualified members when a closure reads an unresolved import. A method
+// can be built by a different compilation unit from the import it captures,
+// so the marker follows the SSA instruction across builders.
+func resolvePythonCapturedImport(value ssa.Value) ssa.Value {
+	if value.GetOpcode() != ssa.SSAOpcodeFreeValue {
+		return value
+	}
+	origin := value
+	for origin.GetOpcode() == ssa.SSAOpcodeFreeValue {
+		captured, ok := ssa.ToParameter(origin)
+		if !ok {
+			return value
+		}
+		parent := captured.GetDefault()
+		// A capture points to a value already defined in an enclosing scope.
+		if parent == nil || parent.GetId() >= origin.GetId() {
+			return value
+		}
+		origin = parent
+	}
+	if imports := pythonImportPlaceholders(origin.GetProgram()); imports != nil {
+		if _, imported := imports.Load(origin.GetId()); imported {
+			return origin
+		}
+	}
+	return value
+}
 
 // pyBeginImportBuild marks a module file as being compiled on demand. It
 // returns false when the file is already busy (import cycle in progress).
+// Busy state is scoped to app.AnalysisCache so completed programs are reclaimed by GC.
 func pyBeginImportBuild(app *ssa.Program, fileHash string) bool {
 	if app == nil || fileHash == "" {
 		return false
 	}
-	set, _ := pyBusyImportBuilds.LoadOrStore(app, &sync.Map{})
+	set, _ := app.AnalysisCache.LoadOrStore(pyBusyImportKey{}, &sync.Map{})
 	busy := set.(*sync.Map)
 	if _, busy := busy.LoadOrStore(fileHash, struct{}{}); busy {
 		return false
@@ -46,7 +86,7 @@ func pyEndImportBuild(app *ssa.Program, fileHash string) {
 	if app == nil || fileHash == "" {
 		return
 	}
-	if set, ok := pyBusyImportBuilds.Load(app); ok {
+	if set, ok := app.AnalysisCache.Load(pyBusyImportKey{}); ok {
 		set.(*sync.Map).Delete(fileHash)
 	}
 }
@@ -83,7 +123,7 @@ func (b *singleFileBuilder) pythonImportFallbackEnabled() bool {
 //   - the sub-program builds under its own main function builder, and its
 //     module-level exports (defs via predeclare, variables via the
 //     assignToTarget publish) land in the module's virtual library, which
-//     lookupPyImportedValue re-queries.
+//     bindImportedName re-queries.
 func (b *singleFileBuilder) ensurePythonModuleBuilt(sourceName string) {
 	if b == nil || sourceName == "" || b.FunctionBuilder == nil {
 		return

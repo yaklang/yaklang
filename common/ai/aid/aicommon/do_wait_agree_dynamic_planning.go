@@ -80,17 +80,11 @@ func generatePlanReviewPrompt(config *Config, materials aitool.InvokeParams) (st
 
 	frozenOpen := BuildPromptFrozenOpenMaterials(config)
 
-	workingDir := config.Workdir
-	osArch := fmt.Sprintf("%s/%s", runtime.GOOS, runtime.GOARCH)
-
 	prefixMaterials := &PromptMaterials{
 		TaskInstruction: strings.TrimSpace(aiPlanReviewInstructionTemplate),
 		Schema:          strings.TrimSpace(aiPlanReviewSchemaTemplate),
 		OutputExample:   strings.TrimSpace(aiPlanReviewOutputExampleTemplate),
 		CurrentTime:     time.Now().Format("2006-01-02 15:04"),
-		OSArch:          osArch,
-		WorkingDir:      workingDir,
-		Workspace:       strings.TrimSpace(osArch+workingDir) != "",
 	}
 	ApplyPromptFrozenOpenMaterials(prefixMaterials, frozenOpen)
 
@@ -144,9 +138,6 @@ func generateTaskReviewPrompt(config *Config, materials aitool.InvokeParams) (st
 		Schema:          strings.TrimSpace(aiTaskReviewSchemaTemplate),
 		OutputExample:   strings.TrimSpace(aiTaskReviewOutputExampleTemplate),
 		CurrentTime:     data.CurrentTime,
-		OSArch:          data.OSArch,
-		WorkingDir:      data.WorkingDir,
-		Workspace:       strings.TrimSpace(data.OSArch+data.WorkingDir) != "",
 	}
 	ApplyPromptFrozenOpenMaterials(prefixMaterials, frozenOpen)
 	if err := PopulateToolInventoryFromConfig(prefixMaterials, config); err != nil {

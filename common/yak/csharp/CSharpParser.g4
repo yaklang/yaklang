@@ -2,6 +2,12 @@ parser grammar CSharpParser;
 
 options { tokenVocab=CSharpLexer; superClass=CSharpParserBase; }
 
+@parser::adaptivePredict {}
+@parser::structmembers {
+    disableFastPrediction bool
+    statementPredictionTest *statementPredictionTestHook
+}
+
 // Insert here @header for parser.
 
 // Source: §0.0.0 Top Level Rule
@@ -96,7 +102,8 @@ contextual_keyword
     : 'add'     | 'alias'      | 'ascending' | 'async'     | 'await'
     | 'by'      | 'descending' | 'dynamic'   | 'equals'    | 'from'
     | 'get'     | 'global'     | 'group'     | 'into'      | 'join'
-    | 'let'     | 'nameof'     | 'notnull'   | 'on'        | 'orderby'
+    | 'let'     | 'nameof'     | 'not'      | 'notnull'   | 'on'        | 'orderby'
+    | 'record'  | 'required'
     | 'init'    | 'partial'    | 'remove'    | 'select'
     | 'set'     | 'unmanaged'
     | 'value'   | 'var'        | 'when'      | 'where'     | 'yield'
@@ -156,7 +163,7 @@ namespace_or_type_name
 
 // Source: §8.1 General
 type_
-    : {p.IsTypeParameterName()}? type_parameter
+    : {p.IsTypeParameterName()}? type_parameter nullable_type_annotation?
     | {p.IsValueTypeName()}?     value_type
     | {p.IsReferenceTypeName()}? reference_type
     | pointer_type     // unsafe code support
@@ -187,7 +194,7 @@ interface_type
     ;
 
 array_type
-    : non_array_type rank_specifier+
+    : non_array_type nullable_type_annotation? rank_specifier+
     ;
 
 non_array_type
@@ -283,8 +290,8 @@ type_argument_list
     ;
 
 type_argument
-    : type_
-    | type_parameter nullable_type_annotation?
+    : {p.IsTypeParameterName()}? type_parameter nullable_type_annotation?
+    | type_
     ;
 
 // Source: §8.5 Type parameters
@@ -305,12 +312,17 @@ variable_reference
 
 // Source: §11.2.1 General
 pattern
-    : {p.IsDeclarationPatternAhead()}? declaration_pattern
+    : negated_pattern
+    | {p.IsDeclarationPatternAhead()}? declaration_pattern
     | {p.IsConstantPatternAhead()}?    constant_pattern
     | var_pattern
     | {p.IsPositionalPatternAhead()}? positional_pattern
     | property_pattern
     | discard_pattern
+    ;
+
+negated_pattern
+    : 'not' (type_ | property_pattern | positional_pattern | unary_expression)
     ;
 
 // Source: §11.2.2 Declaration pattern
@@ -486,6 +498,15 @@ primary_expression
     // From: pointer_element_access    // unsafe code support
         // covered by element_access replacement above
     | stackalloc_expression
+    | collection_expression
+    ;
+
+collection_expression
+    : '[' (collection_element (',' collection_element)* ','?)? ']'
+    ;
+
+collection_element
+    : '..'? expression
     ;
 
 // Source: §12.8.3 Interpolated string expressions
@@ -639,8 +660,7 @@ post_decrement_expression
 
 // Source: §12.8.17.2.1 General
 object_creation_expression
-    : 'new' type_ '(' argument_list? ')' object_or_collection_initializer?
-    | 'new' type_ object_or_collection_initializer
+    : 'new' (type_? '(' argument_list? ')' object_or_collection_initializer? | type_ object_or_collection_initializer)
     ;
 
 object_or_collection_initializer
@@ -650,8 +670,7 @@ object_or_collection_initializer
 
 // Source: §12.8.17.2.2 Object initializers
 object_initializer
-    : '{' member_initializer_list? '}'
-    | '{' member_initializer_list ',' '}'
+    : '{' (member_initializer_list ','?)? '}'
     ;
 
 member_initializer_list
@@ -674,8 +693,7 @@ initializer_value
 
 // Source: §12.8.17.2.3 Collection initializers
 collection_initializer
-    : '{' element_initializer_list '}'
-    | '{' element_initializer_list ',' '}'
+    : '{' element_initializer_list ','? '}'
     ;
 
 element_initializer_list
@@ -697,8 +715,7 @@ anonymous_object_creation_expression
     ;
 
 anonymous_object_initializer
-    : '{' member_declarator_list? '}'
-    | '{' member_declarator_list ',' '}'
+    : '{' (member_declarator_list ','?)? '}'
     ;
 
 member_declarator_list
@@ -715,7 +732,7 @@ member_declarator
 
 // Source: §12.8.17.4 Array creation expressions
 array_creation_expression
-    : 'new' non_array_type '[' expression_list ']' rank_specifier*
+    : 'new' non_array_type nullable_type_annotation? '[' expression_list ']' rank_specifier*
       array_initializer?
     | 'new' array_type array_initializer
     | 'new' rank_specifier array_initializer
@@ -1011,7 +1028,7 @@ conditional_expression
 
 // Source: §12.21.1 General
 lambda_expression
-    : 'async'? anonymous_function_signature '=>' anonymous_function_body
+    : ('static' 'async'? | 'async' 'static'?)? anonymous_function_signature '=>' anonymous_function_body
     ;
 
 anonymous_method_expression
@@ -1414,9 +1431,7 @@ selection_statement
 
 // Source: §13.8.2 The if statement
 if_statement
-    : 'if' '(' boolean_expression ')' embedded_statement
-    | 'if' '(' boolean_expression ')' embedded_statement
-      'else' embedded_statement
+    : 'if' '(' boolean_expression ')' embedded_statement ('else' embedded_statement)?
     ;
 
 // Source: §13.8.3 The switch statement
@@ -1697,9 +1712,13 @@ qualified_alias_member
 
 // Source: §15.2.1 General
 class_declaration
-    : attributes? class_modifier* 'partial'? 'class' identifier
-        type_parameter_list? class_base? type_parameter_constraints_clause*
-        class_body ';'?
+    : attributes? class_modifier* 'partial'? ('class' | 'record' 'class'?) identifier
+        type_parameter_list? primary_constructor? class_base? type_parameter_constraints_clause*
+        (class_body ';'? | ';')
+    ;
+
+primary_constructor
+    : '(' parameter_list? ')'
     ;
 
 // Source: §15.2.2.1 General
@@ -1729,6 +1748,7 @@ class_base
     : {p.IsClassBaseInterfaceList()}? ':' interface_type_list
     | {p.IsClassBaseClassType()}?     ':' class_type
     | ':' class_type ',' interface_type_list
+    | ':' class_type '(' argument_list? ')' (',' interface_type_list)?
     ;
 
 interface_type_list
@@ -1817,6 +1837,7 @@ field_modifier
     | 'static'
     | 'readonly'
     | 'volatile'
+    | 'required'
     | unsafe_modifier   // unsafe code support
     ;
 
@@ -1958,6 +1979,7 @@ property_modifier
     | 'abstract'
     | 'extern'
     | 'readonly'        // struct members only
+    | 'required'
     | unsafe_modifier   // unsafe code support
     ;
 
@@ -2207,9 +2229,9 @@ finalizer_body
 
 // Source: §16.2.1 General
 struct_declaration
-    : attributes? struct_modifier* 'ref'? 'partial'? 'struct'
-      identifier type_parameter_list? struct_interfaces?
-      type_parameter_constraints_clause* struct_body ';'?
+    : attributes? struct_modifier* 'ref'? 'partial'? 'record'? 'struct'
+      identifier type_parameter_list? primary_constructor? struct_interfaces?
+      type_parameter_constraints_clause* (struct_body ';'? | ';')
     ;
 
 // Source: §16.2.2 Struct modifiers

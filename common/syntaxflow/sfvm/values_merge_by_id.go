@@ -5,19 +5,6 @@ import (
 	"github.com/yaklang/yaklang/common/yak/ssa"
 )
 
-func buildValueByID(values Values) map[int64]ValueOperator {
-	res := make(map[int64]ValueOperator, len(values))
-	for _, value := range values {
-		if utils.IsNil(value) {
-			continue
-		}
-		if idGetter, ok := value.(ssa.GetIdIF); ok {
-			res[idGetter.GetId()] = value
-		}
-	}
-	return res
-}
-
 func valueSetFromValues(values Values) *ValueSet {
 	set := NewValueSet()
 	for _, v := range values {
@@ -32,19 +19,20 @@ func valueSetFromValues(values Values) *ValueSet {
 }
 
 func intersectValuesByString(left Values, right Values) Values {
-	rightByString := make(map[string]struct{}, len(right))
+	type stringKey struct{ program, text string }
+	rightByString := make(map[stringKey]struct{}, len(right))
 	for _, rv := range right {
 		if utils.IsNil(rv) {
 			continue
 		}
-		rightByString[rv.String()] = struct{}{}
+		rightByString[stringKey{program: programNameOf(rv), text: rv.String()}] = struct{}{}
 	}
 	var out []ValueOperator
 	for _, lv := range left {
 		if utils.IsNil(lv) {
 			continue
 		}
-		if _, ok := rightByString[lv.String()]; ok {
+		if _, ok := rightByString[stringKey{program: programNameOf(lv), text: lv.String()}]; ok {
 			out = append(out, lv)
 		}
 	}
@@ -68,13 +56,9 @@ func mergeValuesByID(left Values, right Values, andMode bool) Values {
 
 	leftSet := valueSetFromValues(left)
 	rightSet := valueSetFromValues(right)
-	leftByIDMap := buildValueByID(left)
-	rightByIDMap := buildValueByID(right)
-	leftByID := leftSet.List()
-	rightByID := rightSet.List()
 
 	// Fallback for non-id values: keep existing side in OR mode.
-	if len(leftByID) == 0 || len(rightByID) == 0 {
+	if len(leftSet.m) == 0 || len(rightSet.m) == 0 {
 		if andMode {
 			return intersectValuesByString(left, right)
 		}
@@ -114,10 +98,11 @@ func mergeValuesByID(left Values, right Values, andMode bool) Values {
 		if !ok {
 			continue
 		}
-		if leftValue, ok := leftByIDMap[idGetter.GetId()]; ok {
+		key := scopedInstructionID(value, idGetter.GetId())
+		if leftValue, ok := leftSet.m[key]; ok {
 			MergeAnchor(leftValue, value)
 		}
-		if rightValue, ok := rightByIDMap[idGetter.GetId()]; ok {
+		if rightValue, ok := rightSet.m[key]; ok {
 			MergeAnchor(rightValue, value)
 		}
 	}

@@ -654,8 +654,11 @@ type BinParserConfig struct {
 	// observed TCP delivery boundaries. The default never scans inside an
 	// accepted protocol message or a UDP datagram.
 	DisableTCPProbeResync bool
-	TFTPFileAuto          bool
-	FTPFileBytesLimit     int
+	// DisableCrossTransportSync disables synchronizing TCP workers before
+	// UDP protocol dispatch (for consumers that do not correlate RTSP/SIP media).
+	DisableCrossTransportSync bool
+	TFTPFileAuto              bool
+	FTPFileBytesLimit         int
 	// DecodeDNP3ReadPoints opts into bounded class READ/static point observations.
 	DecodeDNP3ReadPoints bool
 	// DecodeDNP3TransportFragments enables bounded TCP DNP3 transport assembly.
@@ -765,6 +768,7 @@ type binSpec struct {
 type binParser struct {
 	l2tp3Mu                                                                    sync.Mutex
 	l2tp3                                                                      *l2tp3Store
+	extendedTunnels                                                            bool
 	c37118Engineering                                                          bool
 	mavlinkSigning                                                             *mavlinkSigningState
 	ftpMu                                                                      sync.Mutex
@@ -855,7 +859,7 @@ func (c *CaptureConfig) prepareBinParser() error {
 			// required by TCP consumers independently of protocol subscriptions.
 			// Keep this instance out of TrafficFlow.onFrame: it creates no
 			// application plans, probes, sessions or readable TCP stream copies.
-			a := &binParser{config: BinParserConfig{MaxMessageBytes: 16 << 20, MaxBufferedBytes: 128 << 20, ProbeBytes: 64}, budget: DefaultParserBudget()}
+			a := &binParser{config: BinParserConfig{MaxMessageBytes: 16 << 20, MaxBufferedBytes: 128 << 20, ProbeBytes: 64}, budget: DefaultParserBudget(), extendedTunnels: c.extendedTunnelDecapsulation}
 			a.budget.MaxMessageBytes, a.budget.MaxFrameBytes = a.config.MaxMessageBytes, a.config.MaxMessageBytes
 			a.budget.MaxBufferedBytes, a.budget.ProbeBytes = a.config.MaxBufferedBytes, a.config.ProbeBytes
 			a.datagramDecodeAs = make(map[uint16]string, len(c.datagramDecodeAs))
@@ -900,7 +904,7 @@ func (c *CaptureConfig) prepareBinParser() error {
 	if config.MaxMessageBytes < 64 || config.MaxMessageBytes > 64<<20 || config.MaxBufferedBytes < config.MaxMessageBytes || config.ProbeBytes < 16 || config.ProbeBytes > config.MaxMessageBytes {
 		return fmt.Errorf("invalid protocol parser limits: message=%d (64..67108864), buffered=%d (must cover message), probe=%d (16..message)", config.MaxMessageBytes, config.MaxBufferedBytes, config.ProbeBytes)
 	}
-	a := &binParser{config: config, specs: make(map[string]*binSpec), budget: DefaultParserBudget(), rtspMedia: &rtspMediaRegistry{index: make(map[rtspMediaTuple][]rtspMediaBinding)}}
+	a := &binParser{config: config, extendedTunnels: c.extendedTunnelDecapsulation, specs: make(map[string]*binSpec), budget: DefaultParserBudget(), rtspMedia: &rtspMediaRegistry{index: make(map[rtspMediaTuple][]rtspMediaBinding)}}
 	a.budget.MaxMessageBytes, a.budget.MaxFrameBytes = config.MaxMessageBytes, config.MaxMessageBytes
 	a.budget.MaxBufferedBytes, a.budget.ProbeBytes = config.MaxBufferedBytes, config.ProbeBytes
 	a.bindings = make(map[uint16][]*BinParserBinding)
@@ -1121,7 +1125,9 @@ type binFlow struct {
 	ftpData           *ftpDataBinding
 	tns               *binTNS
 	socks5            *binSOCKS5
+	socks4            *binSOCKS4
 	scgi              *binSCGI
+	fastcgi           *binFastCGI
 	msgpackRPC        *binMsgpackRPC
 	textInternet      *binTextInternet
 	radius            *binRADIUS
@@ -1864,7 +1870,7 @@ func (f *binFlow) feed(dir int, data []byte, ts time.Time) {
 						f.observeWCFTLSRecord(dir, e.Raw)
 					}
 				}
-			} else if f.protocol == "iso8583" || f.protocol == "fins" || f.protocol == "mms" || f.protocol == "slmp" || f.protocol == "redis" || f.protocol == "syslog" || f.protocol == "snmp" || (f.protocol == "smb" && f.binding == nil && f.smb2 != nil) || f.protocol == "smb2" || f.protocol == "hart-ip" || f.protocol == "enip" || f.protocol == "doip" || f.protocol == "genisys" || f.protocol == "dlms-wrapper" || f.protocol == "dlms" || f.protocol == "c37118" || f.protocol == "roc-plus" || f.protocol == "atg" || f.memcached != nil || (e.Entry == "SSHIdentification" || e.Entry == "SSHPreIdentification") || f.protocol == "stratum" || f.protocol == "gearman" || f.protocol == "beanstalkd" || f.protocol == "scgi" || f.protocol == "msgpack-rpc" || f.protocol == "zookeeper" || f.protocol == "clickhouse" || f.protocol == "stomp" || f.protocol == "wcf" || f.protocol == "nats" || f.textInternet != nil || e.Entry == "MySQLPreparedFields" {
+			} else if f.protocol == "iso8583" || f.protocol == "fins" || f.protocol == "mms" || f.protocol == "slmp" || f.protocol == "redis" || f.protocol == "syslog" || f.protocol == "snmp" || (f.protocol == "smb" && f.binding == nil && f.smb2 != nil) || f.protocol == "smb2" || f.protocol == "hart-ip" || f.protocol == "enip" || f.protocol == "doip" || f.protocol == "genisys" || f.protocol == "dlms-wrapper" || f.protocol == "dlms" || f.protocol == "c37118" || f.protocol == "roc-plus" || f.protocol == "atg" || f.memcached != nil || (e.Entry == "SSHIdentification" || e.Entry == "SSHPreIdentification") || f.protocol == "stratum" || f.protocol == "gearman" || f.protocol == "beanstalkd" || f.protocol == "scgi" || f.protocol == "fastcgi" || f.protocol == "socks4" || f.protocol == "msgpack-rpc" || f.protocol == "zookeeper" || f.protocol == "clickhouse" || f.protocol == "stomp" || f.protocol == "wcf" || f.protocol == "nats" || f.textInternet != nil || e.Entry == "MySQLPreparedFields" {
 				result = map[string]any{}
 			} else if e.Protocol == "rtsp" && rtspNativeControlWire(e.Raw, a.budget.MaxCollectionElements) {
 				result = map[string]any{}
@@ -1929,7 +1935,7 @@ func (f *binFlow) feed(dir int, data []byte, ts time.Time) {
 					e.semanticFields = cloneSession(e.Session)
 					result = map[string]any{"fields": e.semanticFields}
 				}
-				if (f.protocol == "scgi" || f.protocol == "msgpack-rpc") && e.Session != nil {
+				if (f.protocol == "scgi" || f.protocol == "fastcgi" || e.Protocol == "socks4" || f.protocol == "msgpack-rpc") && e.Session != nil {
 					e.semanticFields = cloneSession(e.Session)
 					result = map[string]any{"fields": e.semanticFields}
 				}
@@ -2014,7 +2020,7 @@ func (f *binFlow) feed(dir int, data []byte, ts time.Time) {
 				}
 				e.Error = err.Error()
 			} else if a.config.Deferred {
-				if e.Protocol == "tls" || e.Protocol == "hart-ip" || e.Protocol == "enip" || e.Protocol == "doip" || e.Protocol == "genisys" || e.Protocol == "dlms-wrapper" || e.Protocol == "dlms" || e.Protocol == "c37118" || e.Protocol == "roc-plus" || e.Protocol == "atg" || e.Protocol == "stratum" || e.Protocol == "gearman" || e.Protocol == "beanstalkd" || e.Protocol == "scgi" || e.Protocol == "msgpack-rpc" {
+				if e.Protocol == "tls" || e.Protocol == "hart-ip" || e.Protocol == "enip" || e.Protocol == "doip" || e.Protocol == "genisys" || e.Protocol == "dlms-wrapper" || e.Protocol == "dlms" || e.Protocol == "c37118" || e.Protocol == "roc-plus" || e.Protocol == "atg" || e.Protocol == "stratum" || e.Protocol == "gearman" || e.Protocol == "beanstalkd" || e.Protocol == "scgi" || e.Protocol == "fastcgi" || e.Protocol == "socks4" || e.Protocol == "msgpack-rpc" {
 					e.Structured = result
 				}
 			} else {
@@ -2180,7 +2186,7 @@ func (f *binFlow) feed(dir int, data []byte, ts time.Time) {
 		// A peer SETTINGS already captured before a complete client preface
 		// must be applied before subsequent coalesced request header blocks.
 		// Never replay the peer after only a partial greeting/preface.
-		if detected && !f.wcfTLSReplaying || wcfUpgradeReady || stateful && (strings.HasSuffix(fmt.Sprint(e.Session["Protocol Transition"]), "->tls") || e.Entry == "MySQLGreetingFields" || e.Entry == "HTTP2InitialClientStream" || e.Entry == "PostgreSQLStartupFields" || e.Entry == "PostgreSQLSSLRequestFields" || e.Protocol == "socks5" && f.protocol == "") {
+		if detected && !f.wcfTLSReplaying || wcfUpgradeReady || stateful && (strings.HasSuffix(fmt.Sprint(e.Session["Protocol Transition"]), "->tls") || e.Entry == "MySQLGreetingFields" || e.Entry == "HTTP2InitialClientStream" || e.Entry == "PostgreSQLStartupFields" || e.Entry == "PostgreSQLSSLRequestFields" || (e.Protocol == "socks5" || e.Protocol == "socks4") && f.protocol == "") {
 			detected = false
 			other := &f.directions[1-dir]
 			if len(other.buffer) > 0 && !other.stopped {

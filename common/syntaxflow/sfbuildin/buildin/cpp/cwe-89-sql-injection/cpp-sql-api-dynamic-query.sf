@@ -1,0 +1,85 @@
+desc(
+	mode: "source"
+	language: "cpp"
+	title: "源码匹配：C++ MySQL/SQLite/PQ 执行动态 SQL"
+	title_zh: "源码匹配：C++ MySQL/SQLite/PQ 直接执行变量中的 SQL"
+	type: vuln
+	level: "middle"
+	rule_id: "cpp-sql-api-dynamic-query"
+	risk: "sql-injection"
+	cwe: "CWE-89"
+	desc: <<<DESC
+### 规则说明
+检测到 `mysql_query`、`mysql_real_query`、`PQexec`、`sqlite3_exec`、`sqlite3_prepare_v2`
+的 SQL 参数不是字符串字面量。这些接口直接执行传入的语句文本；只要 SQL 由 `std::string`、
+`snprintf` 或 `c_str()` 拼出，值里的单引号就能闭合字面量并改写查询。
+
+### 风险类型
+sql-injection
+
+### 影响
+攻击者可以绕过登录校验、读取其他用户的数据、修改或删除表，部分数据库还允许通过堆叠查询
+执行系统命令。
+
+### 检测方式
+源码模式正则按参数位置匹配：`mysql_query(conn, sql.c_str())`、`sqlite3_exec(db, sql, ...)`、
+`PQexec(conn, query)`、sqlite3_prepare_v2(db, sql, ...) 会命中；SQL 参数以引号开头的调用
+（`mysql_query(conn, "SELECT 1")`、sqlite3_exec(db, "PRAGMA foreign_keys = ON", ...)）
+不会命中。正则只看 SQL 参数是不是字面量，不追踪 `sql` 变量的来源，命中后仍需确认它是否
+包含外部输入。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+使用参数化查询或预编译语句，把值作为绑定参数传入：
+
+```cpp
+sqlite3_stmt* stmt = nullptr;
+sqlite3_prepare_v2(
+    db, "SELECT id FROM users WHERE name = ?",
+    -1, &stmt, nullptr);
+sqlite3_bind_text(stmt, 1, user_name.c_str(), -1, SQLITE_TRANSIENT);
+```
+
+MySQL 使用 `mysql_stmt_prepare`/`mysql_stmt_bind_param`，PostgreSQL 使用 `PQexecParams`。
+必须动态拼接表名或列名时，先用固定白名单校验，不能直接使用外部输入。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-89](https://cwe.mitre.org/data/definitions/89.html)
+[OWASP SQL Injection Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html)
+REFERENCE
+	alert_num: 2
+	"file://mysql_dynamic.cpp": <<<POS
+#include <mysql/mysql.h>
+#include <string>
+
+void find_user(MYSQL* conn, const std::string& user_name) {
+    std::string sql = "SELECT id FROM users WHERE name = '" + user_name + "'";
+    mysql_query(conn, sql.c_str());
+}
+POS
+	"file://sqlite_dynamic.cpp": <<<POS2
+#include <sqlite3.h>
+
+void run_report(sqlite3* db, const char* report_sql) {
+    sqlite3_exec(db, report_sql, nullptr, nullptr, nullptr);
+}
+POS2
+	"safefile://sql_literal_safe.cpp": <<<NEG
+#include <mysql/mysql.h>
+#include <sqlite3.h>
+
+void query_constants(MYSQL* conn, sqlite3* db) {
+    mysql_query(conn, "SELECT id FROM users LIMIT 1");
+    sqlite3_exec(db, "PRAGMA foreign_keys = ON", nullptr, nullptr, nullptr);
+}
+NEG
+)
+
+${/\.(?:cpp|cc|cxx|hpp|hxx|hh|h)$/}.pattern_regex(/(?m)^[ \t]*(?:[^\/\s*"][^\n"]*?)?(?:\bmysql_(?:real_)?query\s*\(\s*[^,()\n]+,\s*|\bPQexec\s*\(\s*[^,()\n]+,\s*|\bsqlite3_(?:exec|prepare_v2|prepare)\s*\(\s*[^,()\n]+,\s*)[^"\s)]/) as $hit
+alert $hit for {
+	level: "middle",
+	title: "C++: SQL API executes a dynamic statement",
+	title_zh: "C++：SQL 接口执行变量中的语句",
+	message: "检测到 SQL 接口的语句参数不是字符串字面量，请确认它是否由外部输入拼接而成。",
+	risk: "sql-injection",
+}

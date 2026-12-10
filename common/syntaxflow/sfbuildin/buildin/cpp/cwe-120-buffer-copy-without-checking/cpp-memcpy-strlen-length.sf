@@ -1,0 +1,70 @@
+desc(
+	mode: "source"
+	language: "cpp"
+	title: "源码匹配：C++ memcpy 使用 strlen 作为长度"
+	title_zh: "源码匹配：C++ memcpy 使用 strlen 作为长度"
+	type: vuln
+	level: "middle"
+	rule_id: "cpp-memcpy-strlen-length"
+	risk: "buffer-overflow"
+	cwe: "CWE-120"
+	desc: <<<DESC
+### 规则说明
+检测到 `memcpy` 或 `memmove` 的第三个实参是 `strlen(src)`。该长度来自源字符串的运行时内容，与目标缓冲区容量无关；而且 `strlen` 不包含结尾 NUL，拷贝后的目标可能不是合法 C 字符串。
+
+### 风险类型
+buffer-overflow
+
+### 影响
+源字符串比目标长时会直接越界写。缺少 NUL 还会让后续 `strlen`、`strcpy` 或日志输出继续读越界，造成信息泄露和崩溃。
+
+### 检测方式
+源码模式正则锚定 `memcpy`/`memmove(` 的第三个实参为 `strlen(`。使用 `sizeof(目标)` 或显式最小长度的调用不会命中。命中说明长度没有按目标容量截断。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+把拷贝长度限制在目标容量内，并显式补 NUL：
+
+```cpp
+char buffer[64];
+size_t length = strlen(src);
+if (length >= sizeof(buffer)) {
+    length = sizeof(buffer) - 1;
+}
+memcpy(buffer, src, length);
+buffer[length] = '\0';
+```
+
+C++ 优先使用 `std::string` 或 `std::span`，让长度和所有权一起管理。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-120](https://cwe.mitre.org/data/definitions/120.html)
+[memcpy](https://en.cppreference.com/w/c/string/byte/memcpy)
+REFERENCE
+	alert_num: 1
+	"file://memcpy_strlen.cpp": <<<POS
+#include <cstring>
+
+void clone_name(const char* src) {
+    char buffer[32];
+    memcpy(buffer, src, strlen(src));
+}
+POS
+	"safefile://memcpy_sizeof_safe.cpp": <<<NEG
+#include <cstring>
+
+void clone_name(const char* src) {
+    char buffer[32];
+    memcpy(buffer, src, sizeof(buffer));
+}
+NEG
+)
+
+${/\.(?:cpp|cc|cxx|hpp|hxx|hh|h)$/}.pattern_regex(/(?m)\bmem(?:cpy|move)\s*\(\s*[^,\n]+,\s*[^,\n]+,\s*strlen\s*\(/) as $hit
+alert $hit for {
+	level: "middle",
+	title: "C++: memcpy length taken from strlen",
+	title_zh: "C++：memcpy 使用 strlen 长度",
+	message: "检测到 memcpy/memmove 使用 strlen(源) 作为长度，请按目标容量截断并补 NUL。",
+	risk: "buffer-overflow",
+}

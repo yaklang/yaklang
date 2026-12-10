@@ -13,9 +13,9 @@ desc(
 ```java
 @GetMapping("/download/{filename}")
 public ResponseEntity<FileSystemResource> downloadFile(@PathVariable String filename) {
-// 存在漏洞的代码示例：直接拼接用户输入
-File file = new File("path/to/your/files/" + filename);
-// ... 文件处理和返回
+    // 存在漏洞的代码示例：直接拼接用户输入
+    File file = new File("path/to/your/files/" + filename);
+    // ... 文件处理和返回
 }
 ```
 如果用户输入 `../sensitive_config.xml`，则最终访问的文件路径可能变为 `path/to/your/sensitive_config.xml`。

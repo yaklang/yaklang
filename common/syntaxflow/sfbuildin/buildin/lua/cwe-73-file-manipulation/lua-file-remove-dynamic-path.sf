@@ -1,0 +1,63 @@
+desc(
+	mode: "struct"
+	language: "lua"
+	title: "结构匹配：Lua os.remove 删除动态路径"
+	title_zh: "结构匹配：Lua os.remove 删除动态路径"
+	type: vuln
+	level: "low"
+	rule_id: "lua-file-remove-dynamic-path"
+	risk: "arbitrary-file-delete"
+	cwe: "CWE-73"
+	desc: <<<DESC
+### 规则说明
+`os.remove` 按传入路径直接删除文件。路径来自请求参数、配置值或上游数据时，
+攻击者可以删除任意可写文件，包括上传目录之外的数据、锁文件和日志。
+
+### 风险类型
+arbitrary-file-delete
+
+### 影响
+可造成业务数据丢失、审计日志被清除、服务因关键文件缺失而拒绝服务。
+
+### 检测方式
+结构模式匹配 `os.remove` 的第一个实参不是常量。固定路径的清理逻辑不在
+匹配范围内。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+- 把可删除的文件限制在专用临时目录，删除前规范化路径并校验前缀。
+- 只接受白名单中的文件类型或名称，不要直接拼接用户输入。
+- 用低权限账户运行删除逻辑，避免对系统目录和业务数据目录有写权限。
+
+```lua
+local base = "/srv/app/tmp/"
+local name = ngx.var.arg_name
+if not name or name:find("[/\\]") then
+    return ngx.exit(ngx.HTTP_BAD_REQUEST)
+end
+os.remove(base .. name)
+```
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-73](https://cwe.mitre.org/data/definitions/73.html)
+[Lua 5.4 手册：os.remove](https://www.lua.org/manual/5.4/manual.html#pdf-os.remove)
+REFERENCE
+	alert_num: 1
+	"file://bad.lua": <<<UNSAFE
+local target = ngx.var.arg_path
+os.remove(target)
+UNSAFE
+	"safefile://ok.lua": <<<SAFE
+os.remove("/var/app/cache.tmp")
+SAFE
+)
+
+os.remove?(*?{!opcode: const},) as $hit
+
+alert $hit for {
+	level: "low",
+	title: "Lua: os.remove with dynamic path",
+	title_zh: "Lua：os.remove 删除动态路径",
+	message: "检测到 os.remove 的路径来自运行时数据，请确认删除目标被限制在允许目录内。",
+	risk: "arbitrary-file-delete",
+}

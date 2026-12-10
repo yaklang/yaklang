@@ -14,9 +14,11 @@ import (
 	"github.com/yaklang/yaklang/common/ai/aid/aicommon"
 	aicommon_testutil "github.com/yaklang/yaklang/common/ai/aid/aicommon/testutil"
 	"github.com/yaklang/yaklang/common/ai/aid/aitool"
+	"github.com/yaklang/yaklang/common/consts"
 	"github.com/yaklang/yaklang/common/jsonpath"
 	"github.com/yaklang/yaklang/common/schema"
 	"github.com/yaklang/yaklang/common/utils"
+	"github.com/yaklang/yaklang/common/yakgrpc/yakit"
 	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
 )
 
@@ -530,7 +532,23 @@ LOOP:
 // Conversation 1: require_tool -> tool is cached and persisted to DB.
 // Conversation 2: new ReAct instance restores the cache, then uses directly_call_tool.
 func TestReAct_DirectlyCallTool_PersistentSession(t *testing.T) {
+	yakit.RequireIsolatedYakitHome(t)
 	pid := "test-persistent-session-" + utils.RandStringBytes(8)
+	t.Cleanup(func() {
+		if projectDB := consts.GetGormProjectDatabase(); projectDB != nil {
+			_, _, _ = yakit.DeleteAISession(projectDB, pid)
+		}
+		profileDB := consts.GetGormProfileDatabase()
+		if profileDB == nil {
+			return
+		}
+		if profileDB.HasTable(&schema.AIUserDailyStats{}) {
+			_ = profileDB.Unscoped().Where("user_key = ?", pid).Delete(&schema.AIUserDailyStats{}).Error
+		}
+		if profileDB.HasTable(&schema.AIStatsEntityHit{}) {
+			_ = profileDB.Unscoped().Where("entity_name = ?", "sleep_test").Delete(&schema.AIStatsEntityHit{}).Error
+		}
+	})
 
 	var toolCallCount int32
 	sleepTool, err := aitool.New(

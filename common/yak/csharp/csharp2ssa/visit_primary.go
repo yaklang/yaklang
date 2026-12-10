@@ -1,6 +1,7 @@
 package csharp2ssa
 
 import (
+	"math"
 	"strconv"
 	"strings"
 
@@ -100,6 +101,8 @@ func (b *singleFileBuilder) VisitPrimaryExpression(raw csharpparser.IPrimary_exp
 		return b.VisitBaseAccess(i.Base_access())
 	case i.Array_creation_expression() != nil:
 		return b.VisitArrayCreation(i.Array_creation_expression())
+	case i.Collection_expression() != nil:
+		return b.visitCollectionExpression(i.Collection_expression())
 	case i.Object_creation_expression() != nil:
 		return b.VisitObjectCreation(i.Object_creation_expression())
 	case i.Delegate_creation_expression() != nil:
@@ -134,6 +137,83 @@ func (b *singleFileBuilder) VisitPrimaryExpression(raw csharpparser.IPrimary_exp
 		return b.EmitUndefined(i.GetText())
 	}
 	return b.EmitUndefined(i.GetText())
+}
+
+func (b *singleFileBuilder) visitCollectionExpression(raw csharpparser.ICollection_expressionContext) ssa.Value {
+	items := raw.(*csharpparser.Collection_expressionContext).AllCollection_element()
+	elements := make([]ssa.Value, 0, len(items))
+	var uncertain []ssa.Value
+	for _, item := range items {
+		collectionElement, _ := item.(*csharpparser.Collection_elementContext)
+		if collectionElement == nil {
+			continue
+		}
+		element := b.VisitExpression(collectionElement.Expression())
+		if utils.IsNil(element) {
+			continue
+		}
+		if uncertain != nil {
+			uncertain = append(uncertain, element)
+			continue
+		}
+		if collectionElement.TK_DOT_DOT() != nil {
+			if spread, ok := b.collectionSpreadElements(element); ok {
+				elements = append(elements, spread...)
+				continue
+			}
+			uncertain = append(uncertain, element)
+			continue
+		}
+		elements = append(elements, element)
+	}
+	var size ssa.Value
+	if uncertain == nil {
+		size = b.EmitConstInst(len(elements))
+	}
+	result := b.EmitMakeBuildWithType(ssa.NewSliceType(ssa.CreateAnyType()), size, size)
+	for index, element := range elements {
+		b.AssignVariable(b.CreateMemberCallVariable(result, b.EmitConstInst(index)), element)
+	}
+	for _, element := range uncertain {
+		result.AddMask(element)
+	}
+	return result
+}
+
+func (b *singleFileBuilder) collectionSpreadElements(collection ssa.Value) ([]ssa.Value, bool) {
+	makeValue, ok := ssa.ToMake(collection)
+	if !ok || makeValue == nil || makeValue.GetParent() != 0 {
+		return nil, false
+	}
+	length, ok := staticCollectionMakeLength(makeValue)
+	if !ok {
+		return nil, false
+	}
+	pairs := ssa.GetLastWinsMemberPairs(collection)
+	if len(pairs) != length {
+		return nil, false
+	}
+	elements := make([]ssa.Value, 0, length)
+	for index := 0; index < length; index++ {
+		element, ok := ssa.GetLatestMemberByKey(collection, b.EmitConstInst(index))
+		if !ok || utils.IsNil(element) {
+			return nil, false
+		}
+		elements = append(elements, element)
+	}
+	return elements, true
+}
+
+func staticCollectionMakeLength(makeValue *ssa.Make) (int, bool) {
+	lengthValue, ok := makeValue.GetValueById(makeValue.Len)
+	if !ok || utils.IsNil(lengthValue) {
+		return 0, false
+	}
+	lengthConst, ok := ssa.ToConstInst(lengthValue)
+	if !ok {
+		return 0, false
+	}
+	return lengthConst.IntInRange(0, math.MaxInt)
 }
 
 // visitPostfixPrimary handles alternatives of the form `primary_expression <suffix>`.
@@ -371,6 +451,14 @@ func (b *singleFileBuilder) readMember(obj ssa.Value, name string, wantMethod bo
 	var v ssa.Value
 	if wantMethod {
 		v = b.ReadMemberCallMethod(obj, key)
+		if name == "Format" && !utils.IsNil(v) && v.IsUndefined() {
+			if bp, ok := ssa.ToBluePrintType(obj.GetType()); ok && bp.Name == "System.String" {
+				// All framework overloads return string, including those with
+				// an IFormatProvider or a params array. Keep the call operands.
+				anyType := ssa.CreateAnyType()
+				v.SetType(ssa.NewFunctionTypeDefine(name, []ssa.Type{anyType, ssa.NewSliceType(anyType)}, []ssa.Type{ssa.CreateStringType()}, true))
+			}
+		}
 	} else {
 		v = b.ReadMemberCallMethodOrValue(obj, key)
 	}

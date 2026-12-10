@@ -55,16 +55,20 @@ func reusablePlaceholder(entry placeholderConstant, key placeholderConstantKey) 
 
 func (b *FunctionBuilder) emitSharedPlaceholder(value any) *ConstInst {
 	key := placeholderKey(b, value)
-	if b.placeholderConstants == nil {
-		b.placeholderConstants = utils.NewSafeMapWithKey[placeholderConstantKey, placeholderConstant]()
+	pool := b.placeholderConstants.Load()
+	if pool == nil {
+		pool = utils.NewSafeMapWithKey[placeholderConstantKey, placeholderConstant]()
+		b.placeholderConstants.CompareAndSwap(nil, pool)
 	}
-	if c, exists := b.placeholderConstants.Get(key); exists && reusablePlaceholder(c, key) {
+	if c, exists := pool.Get(key); exists && reusablePlaceholder(c, key) {
 		return c.value
 	}
 	c := b.emitFreshConst(value, true)
 	if b.CurrentRange != nil {
 		c.SetRange(b.CurrentRange.Clone())
 	}
-	b.placeholderConstants.Set(key, placeholderConstant{c, c.typId, c.GetTypeKind()})
+	// Emission can trigger reclamation of the active pool. This reference
+	// remains valid until the current emission completes.
+	pool.Set(key, placeholderConstant{c, c.typId, c.GetTypeKind()})
 	return c
 }

@@ -8,13 +8,13 @@ import (
 
 	"github.com/tidwall/gjson"
 	"github.com/yaklang/yaklang/common/utils"
+	"github.com/yaklang/yaklang/common/utils/shellmeta"
 	"github.com/yaklang/yaklang/common/yak/yaklib/codec"
 	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
-	"github.com/yaklang/yaklang/embed"
 )
 
 func (s *Server) GetReverseShellProgramList(ctx context.Context, req *ypb.GetReverseShellProgramListRequest) (*ypb.GetReverseShellProgramListResponse, error) {
-	reverseShellTemplatesData, err := embed.Asset("data/reverseShellTemplates.json.gz")
+	reverseShellTemplatesData, err := shellmeta.Templates()
 	if err != nil {
 		return nil, err
 	}
@@ -49,7 +49,7 @@ func (s *Server) GetReverseShellProgramList(ctx context.Context, req *ypb.GetRev
 }
 
 func (s *Server) GenerateReverseShellCommand(ctx context.Context, req *ypb.GenerateReverseShellCommandRequest) (*ypb.GenerateReverseShellCommandResponse, error) {
-	reverseShellTemplatesData, err := embed.Asset("data/reverseShellTemplates.json.gz")
+	reverseShellTemplatesData, err := shellmeta.Templates()
 	if err != nil {
 		return nil, err
 	}

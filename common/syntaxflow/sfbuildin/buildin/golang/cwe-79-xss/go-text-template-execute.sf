@@ -1,8 +1,8 @@
 desc(
-	mode: "source"
+	mode: "ssa"
 	language: "golang"
-	title: "源码匹配：Go XSS: text/template output written to response"
-	title_zh: "源码匹配：Go XSS：text/template 渲染结果写入响应"
+	title: "数据流：Go XSS: text/template output written to response"
+	title_zh: "数据流：Go XSS：text/template 渲染结果写入响应"
 	type: vuln
 	level: "middle"
 	risk: "xss"
@@ -11,8 +11,7 @@ desc(
 `text/template` 不做 HTML 转义。模板用常量定义，但执行时传入请求参数，响应里会出现未转义内容。
 
 ### 检测方式
-源码正则要求同时出现 `"text/template"`、常量模板 `Parse("...")` 和 `.Execute(`。
-`html/template` 会自动转义，不告警。
+检查 text/template 的 Execute 调用、HTTP 响应写入目标，并回溯渲染数据或模板文本到请求输入的数据流。
 DESC
 	solution: <<<SOLUTION
 - 改用 `html/template`。
@@ -21,7 +20,16 @@ SOLUTION
 	alert_min: 1
 	rule_id: "220290f3-0078-4263-abba-d64cdf029b96"
 )
-${*.go}.pattern_regex(/"text\/template"[\s\S]{0,400}?\.Parse\(\s*"[^"]*"[\s\S]{0,400}?\.Execute\(/) as $hit
+<include('golang-user-input')> as $input
+template?{<fullTypeName>?{have: "text/template"}} as $text
+.Execute() as $execute
+$execute?{<self><getCallee><getObject> #{until: `* & $text`}->} as $textExecute
+$textExecute?{<self><getActualParams><slice(index=1)><fullTypeName>?{have: "net/http/ResponseWriter"}} as $response
+$response?{<self><getActualParams><slice(index=2)> #{until: `* & $input`}->} as $unsafeData
+.Parse() as $parse
+$parse?{<self><getActualParams><slice(index=1)> #{until: `* & $input`}->} as $unsafeParse
+$response?{<self><getCallee><getObject> #{until: `* & $unsafeParse`}->} as $unsafeTemplate
+$unsafeData + $unsafeTemplate as $hit
 alert $hit for {
 	level: "middle",
 	title: "Go XSS: text/template output written to response",
@@ -31,7 +39,7 @@ alert $hit for {
 
 desc(
 	lang: golang
-	alert_min: 1
+	alert_exact: 2
 	'file://main.go': <<<POS
 package main
 
@@ -46,6 +54,8 @@ func hello(w http.ResponseWriter, r *http.Request) {
 	name := r.URL.Query().Get("name") // wb:source id=src
 	tmpl := template.Must(template.New("p").Parse("<h1>{{.}}</h1>"))
 	tmpl.Execute(w, name) // wb:sink id=sink
+	dynamic := template.Must(template.New("message").Parse(r.FormValue("message")))
+	dynamic.Execute(w, nil)
 }
 
 func main() {
@@ -66,14 +76,18 @@ package main
 
 // HTTP service wb:service. Listen 0.0.0.0:$PORT (default 8080). GET /hello?name=
 import (
-	"html/template"
+	html "html/template"
+	"text/template"
 	"net/http"
 	"os"
 )
 
 func hello(w http.ResponseWriter, r *http.Request) {
 	name := r.URL.Query().Get("name") // wb:source id=src
-	tmpl := template.Must(template.New("p").Parse("<h1>{{.}}</h1>"))
+	tmpl := html.Must(html.New("p").Parse("<h1>{{.}}</h1>"))
+	text := template.Must(template.New("p").Parse("<h1>{{.}}</h1>"))
+	text.Execute(os.Stdout, name)
+	text.Execute(w, "constant")
 	tmpl.Execute(w, name) // wb:sink id=sink
 }
 

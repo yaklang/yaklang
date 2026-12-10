@@ -101,7 +101,9 @@ func (b *singleFileBuilder) visitFileInputStmtSkeleton(stmt pythonparser.IStmtCo
 	}
 	if compoundStmt := stmtCtx.Compound_stmt(); compoundStmt != nil {
 		if cfdCtx, ok := compoundStmt.(*pythonparser.Class_or_func_def_stmtContext); ok {
+			b.skeletonStmt = stmt
 			b.VisitClassOrFuncDefStmt(cfdCtx)
+			b.skeletonStmt = nil
 		}
 	}
 }
@@ -114,19 +116,32 @@ func (b *singleFileBuilder) registerPythonFileBuild(fileInput pythonparser.IFile
 	if !ok || fileInputCtx == nil {
 		return
 	}
-	capturedStmts := make([]pythonparser.IStmtContext, 0)
+	type moduleStatement struct {
+		stmt     pythonparser.IStmtContext
+		defaults []pythonDefault
+	}
+	var statements []moduleStatement
 	for _, stmt := range fileInputCtx.AllStmt() {
 		if isTopLevelClassOrFuncDefStmt(stmt) {
-			continue
+			if defaults := b.skeletonDefaults[stmt]; len(defaults) > 0 {
+				statements = append(statements, moduleStatement{defaults: defaults})
+			}
+		} else {
+			statements = append(statements, moduleStatement{stmt: ssa.DetachAST(stmt)})
 		}
-		capturedStmts = append(capturedStmts, ssa.DetachAST(stmt))
 	}
-	if len(capturedStmts) == 0 {
+	b.skeletonDefaults = nil
+	if len(statements) == 0 {
 		return
 	}
 	b.registerCapturedBuild(func(build *singleFileBuilder) {
-		for _, stmt := range capturedStmts {
-			build.VisitStmt(stmt)
+		for _, step := range statements {
+			for _, d := range step.defaults {
+				d.evaluate(build)
+			}
+			if step.stmt != nil {
+				build.VisitStmt(step.stmt)
+			}
 			if build.shouldStopStatementWalk() {
 				return
 			}
@@ -188,10 +203,13 @@ func (b *singleFileBuilder) registerCapturedBuild(visit func(build *singleFileBu
 	prog.RegisterFileBuild(path, editor, capturedBuilder, func(fileFb *ssa.FunctionBuilder) {
 		build := &singleFileBuilder{
 			FunctionBuilder: fileFb,
+			signatures:      b.signatures,
 			constMap:        make(map[string]ssa.Value),
 			globalNames:     make(map[string]bool),
 		}
-		build.SupportClosure = true
+		if !build.SupportClosure {
+			build.SupportClosure = true
+		}
 		visit(build)
 	})
 }

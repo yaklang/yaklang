@@ -23,6 +23,24 @@ const reportFlushEvery = 500
 // (plus the marshal's own scratch space) on every checkpoint.
 type reportSnapshotFunc func(io.Writer) error
 
+// FileSnapshotWriter replaces a report at path without keeping the file open
+// between snapshots.
+type FileSnapshotWriter struct {
+	path string
+}
+
+// NewFileSnapshotWriter creates a destination for replaceable report snapshots.
+func NewFileSnapshotWriter(path string) *FileSnapshotWriter {
+	return &FileSnapshotWriter{path: path}
+}
+
+func (w *FileSnapshotWriter) Write(data []byte) (int, error) {
+	if err := writeReportSnapshotBytes(w, data); err != nil {
+		return 0, err
+	}
+	return len(data), nil
+}
+
 // writeReportSnapshotBytes publishes an already encoded report document.
 func writeReportSnapshotBytes(w io.Writer, data []byte) error {
 	return writeReportSnapshot(w, func(out io.Writer) error {
@@ -33,19 +51,23 @@ func writeReportSnapshotBytes(w io.Writer, data []byte) error {
 
 // writeReportSnapshot publishes one complete report document.
 //
-// A file destination is replaced atomically: the snapshot goes to a temporary
-// file in the same directory, is synced, and then renamed over the target, so
-// a reader never sees a half-written document and a failed snapshot leaves the
-// previous one intact. Other destinations are rewound and overwritten (see
-// rewindReportOutput).
+// Path-backed snapshots are published by rename. An already open regular file
+// is overwritten through its handle after the complete snapshot is staged.
 func writeReportSnapshot(w io.Writer, produce reportSnapshotFunc) error {
 	if w == nil {
 		return nil
 	}
+	if target, ok := w.(*FileSnapshotWriter); ok {
+		return writeFileSnapshot(target.path, produce)
+	}
 	if named, ok := w.(interface{ Name() string }); ok {
 		if path := named.Name(); path != "" && path != "/dev/stdout" && path != "stdout" {
 			if _, err := os.Stat(filepath.Dir(path)); err == nil {
-				return writeFileSnapshot(path, produce)
+				if file, ok := w.(*os.File); !ok {
+					return writeFileSnapshot(path, produce)
+				} else if info, err := file.Stat(); err == nil && info.Mode().IsRegular() {
+					return writeOpenFileSnapshot(file, produce)
+				}
 			}
 		}
 	}
@@ -68,6 +90,29 @@ func writeReportSnapshot(w io.Writer, produce reportSnapshotFunc) error {
 // The stream is synced before the rename, and the temporary file is removed on
 // any failure, so path always holds a complete document.
 func writeFileSnapshot(path string, produce reportSnapshotFunc) error {
+	return stageFileSnapshot(path, produce, func(staged string) error {
+		return os.Rename(staged, path)
+	})
+}
+
+func writeOpenFileSnapshot(file *os.File, produce reportSnapshotFunc) error {
+	return stageFileSnapshot(file.Name(), produce, func(staged string) error {
+		src, err := os.Open(staged)
+		if err != nil {
+			return err
+		}
+		defer src.Close()
+		if err := rewindReportOutput(file); err != nil {
+			return err
+		}
+		if _, err := io.Copy(file, src); err != nil {
+			return err
+		}
+		return file.Sync()
+	})
+}
+
+func stageFileSnapshot(path string, produce reportSnapshotFunc, publish func(string) error) error {
 	dir := filepath.Dir(path)
 	tmp, err := os.CreateTemp(dir, filepath.Base(path)+".tmp-*")
 	if err != nil {
@@ -86,7 +131,7 @@ func writeFileSnapshot(path string, produce reportSnapshotFunc) error {
 	if err := tmp.Close(); err != nil {
 		return utils.Wrapf(err, "close report snapshot failed")
 	}
-	if err := os.Rename(tmpName, path); err != nil {
+	if err := publish(tmpName); err != nil {
 		return utils.Wrapf(err, "publish report snapshot failed")
 	}
 	return nil
@@ -109,7 +154,7 @@ func rewindReportOutput(w io.Writer) error {
 		Truncate(size int64) error
 		Seek(offset int64, whence int) (int64, error)
 	}:
-		// Files opened by the CLI.
+		// Callers can supply a previously opened file.
 		if err := out.Truncate(0); err != nil {
 			return utils.Wrapf(err, "truncate report output failed")
 		}

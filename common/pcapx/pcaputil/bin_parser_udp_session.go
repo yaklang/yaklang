@@ -711,10 +711,7 @@ func (a *binParser) closeUDPSessions() {
 		}
 	}()
 	a.dnsMu.Lock()
-	for _, p := range a.dns.pending {
-		a.buffered.Add(-p.cost)
-	}
-	a.dns.pending = nil
+	a.dns.reset(func(cost int64) { a.buffered.Add(-cost) })
 	for _, p := range a.lan.pending {
 		a.buffered.Add(-p.cost)
 	}

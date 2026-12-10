@@ -3,7 +3,7 @@ desc(
 	risk: "deserialization"
 	title_zh: "数据流：检测Java XMLDecoder反序列化漏洞"
 	title: "数据流：Check Java XMLDecoder Unserialization Vulnerability"
-	type:vul
+	type:vuln
 	reference: <<<REFERENCE
 [https://docs.oracle.com/javase/8/docs/api/java/beans/XMLDecoder.html](https://docs.oracle.com/javase/8/docs/api/java/beans/XMLDecoder.html)
 [CWE-502](https://cwe.mitre.org/data/definitions/502.html)
@@ -111,13 +111,13 @@ import java.beans.XMLDecoder;
 import java.io.ByteArrayInputStream;
 import java.io.InputStream;
 public class XMLDecoderExample {
-public static void main(String[] args) throws Exception {
-String maliciousXml = "<java version=\"1.8.0_151\" class=\"java.beans.XMLDecoder\"><body><object class=\"java.lang.ProcessBuilder\"><array class=\"java.lang.String\" length=\"3\"><void index=\"0\"> <string>calc.exe</string></void><void index=\"1\"><string></string></void><void index=\"2\"><string></string></void></array><void method=\"start\"/></object></body></java>";
-InputStream is = new ByteArrayInputStream(maliciousXml.getBytes());
-XMLDecoder decoder = new XMLDecoder(is);
-decoder.readObject(); // 存在脆弱点
-decoder.close();
-}
+    public static void main(String[] args) throws Exception {
+        String maliciousXml = "<java version=\"1.8.0_151\" class=\"java.beans.XMLDecoder\"><body><object class=\"java.lang.ProcessBuilder\"><array class=\"java.lang.String\" length=\"3\"><void index=\"0\"> <string>calc.exe</string></void><void index=\"1\"><string></string></void><void index=\"2\"><string></string></void></array><void method=\"start\"/></object></body></java>";
+        InputStream is = new ByteArrayInputStream(maliciousXml.getBytes());
+        XMLDecoder decoder = new XMLDecoder(is);
+        decoder.readObject(); // 存在脆弱点
+        decoder.close();
+    }
 }
 ```
 3. **潜在影响**
@@ -150,29 +150,29 @@ import java.io.InputStream;
 import java.util.HashSet;
 import java.util.Set;
 public class SafeXMLDecoderExample {
-// 允许反序列化的安全对象类型白名单
-private static final Set<String> ALLOWED_CLASSES = new HashSet<>();
-static {
-ALLOWED_CLASSES.add("java.lang.String");
-ALLOWED_CLASSES.add("java.util.ArrayList");
-// ... 添加其他允许的安全类型
-}
-public static void main(String[] args) throws Exception {
-String safeXml = "<java><body><string>hello</string></body></java>";
-InputStream is = new ByteArrayInputStream(safeXml.getBytes());
-// 使用自定义InputStream或解析器先预处理，检查标签和class属性
-// 另一种方式是自定义XMLDecoder的工厂或Owner，拦截对象创建
-// 这里的示例仅为概念，实际实现需要更复杂的逻辑来拦截和检查对象创建
-// 更安全的做法是解析XML到DOM/SAX树，然后手动处理数据，而不是直接反序列化
-XMLDecoder decoder = new XMLDecoder(is);
-// 实际应用中需要在此处或更底层进行类型检查和过滤
-Object obj = decoder.readObject();
-System.out.println(obj);
-decoder.close();
-}
-// 实际的拦截和检查可能需要更深入地Hook XMLDecoder的内部行为
-// 或者限制可用的方法调用等，这通常需要更复杂的安全编程。
-// 更建议使用SAX或StAX解析XML，避免使用XMLDecoder处理不可信数据。
+    // 允许反序列化的安全对象类型白名单
+    private static final Set<String> ALLOWED_CLASSES = new HashSet<>();
+    static {
+        ALLOWED_CLASSES.add("java.lang.String");
+        ALLOWED_CLASSES.add("java.util.ArrayList");
+        // ... 添加其他允许的安全类型
+    }
+    public static void main(String[] args) throws Exception {
+        String safeXml = "<java><body><string>hello</string></body></java>";
+        InputStream is = new ByteArrayInputStream(safeXml.getBytes());
+        // 使用自定义InputStream或解析器先预处理，检查标签和class属性
+        // 另一种方式是自定义XMLDecoder的工厂或Owner，拦截对象创建
+        // 这里的示例仅为概念，实际实现需要更复杂的逻辑来拦截和检查对象创建
+        // 更安全的做法是解析XML到DOM/SAX树，然后手动处理数据，而不是直接反序列化
+        XMLDecoder decoder = new XMLDecoder(is);
+        // 实际应用中需要在此处或更底层进行类型检查和过滤
+        Object obj = decoder.readObject();
+        System.out.println(obj);
+        decoder.close();
+    }
+    // 实际的拦截和检查可能需要更深入地Hook XMLDecoder的内部行为
+    // 或者限制可用的方法调用等，这通常需要更复杂的安全编程。
+    // 更建议使用SAX或StAX解析XML，避免使用XMLDecoder处理不可信数据。
 }
 ```
 #### 4. 升级或禁用存在漏洞的库和功能

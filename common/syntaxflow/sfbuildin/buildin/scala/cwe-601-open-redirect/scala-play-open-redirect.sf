@@ -1,0 +1,67 @@
+desc(
+	mode: "source"
+	language: "scala"
+	title: "源码匹配：Play Redirect 使用请求参数"
+	title_zh: "源码匹配：Play Redirect 使用请求参数"
+	type: vuln
+	level: "middle"
+	rule_id: "scala-play-open-redirect"
+	risk: "open-redirect"
+	cwe: "CWE-601"
+	desc: <<<DESC
+### 规则说明
+Play 的 `Redirect` 直接把 `request.getQueryString`、`request.uri`、`request.path` 或 headers/session 中的值当作跳转目标时，攻击者可以构造 `?next=https://evil.example` 让应用跳转到外部站点。
+
+### 风险类型
+open-redirect
+
+### 影响
+攻击者可以借助可信域名的链接实施钓鱼、窃取 OAuth/SSO 回调参数，或把用户引导到恶意页面。
+
+### 检测方式
+源码模式正则扫描 `.scala` 文件，匹配 `Redirect(` 的第一个实参直接读取 `request`/`req` 的 query、uri、path、headers、session、flash。先校验再存变量的写法不会命中；注释和普通字符串里的相同文本也可能命中。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+- 跳转目标只接受站内相对路径，例如必须匹配 `^/(?!/)`。
+- 需要跳转到外部站点时使用固定白名单，不要把用户输入直接当 URL。
+- 对 `next`、`returnUrl` 这类参数在服务端完成校验后再使用，不要只在前端限制。
+- OAuth/SSO 回调地址使用预先注册的固定值。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-601: URL Redirection to Untrusted Site](https://cwe.mitre.org/data/definitions/601.html)
+[Play Redirect](https://www.playframework.com/documentation/latest/api/scala/play/api/mvc/Results.html)
+REFERENCE
+	alert_num: 1
+	"file://bad.scala": <<<POS
+import play.api.mvc._
+
+object Bad {
+  def go(request: Request[AnyContent]) = {
+    Redirect(request.getQueryString("next").getOrElse("/"))
+  }
+}
+POS
+	"safefile://ok.scala": <<<NEG
+import play.api.mvc._
+
+object Ok {
+  def home() = Redirect("/home")
+  def route() = Redirect(routes.HomeController.index())
+  def safe(request: Request[AnyContent]) = {
+    val target = request.getQueryString("next").filter(_.startsWith("/")).getOrElse("/")
+    Redirect(target)
+  }
+}
+NEG
+)
+
+${*.scala}.pattern_regex(/(?s)\bRedirect\s*\(\s*(?:request|req)\s*\.\s*(?:getQueryString|queryString|uri|path|headers|session|flash)/) as $sink
+
+alert $sink for {
+	level: "middle",
+	title: "Play Redirect 使用请求参数",
+	title_zh: "Play Redirect 使用请求参数",
+	message: "Redirect 的目标直接来自请求参数，存在开放重定向风险。",
+	risk: "open-redirect",
+}

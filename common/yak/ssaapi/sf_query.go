@@ -2,6 +2,8 @@ package ssaapi
 
 import (
 	"context"
+	"errors"
+	"slices"
 
 	"github.com/yaklang/gorm"
 	"github.com/yaklang/yaklang/common/yak/ssa/ssadb"
@@ -64,8 +66,7 @@ type queryConfig struct {
 	// and its later opcodes stay on this query.
 	sourceScanRuntime *sfpattern.SourceScanRuntime
 
-	// structBound, when set by QueryWithStruct, allows mode=struct frames to run.
-	structBound *structBound
+	structUnit *ssa.CompileUnit
 
 	// runtime config
 	opts []sfvm.Option // config
@@ -89,7 +90,7 @@ type queryConfig struct {
 	// control
 	ctx context.Context
 
-	*ssaconfig.Config
+	Config *ssaconfig.Config
 }
 
 func (config *queryConfig) GetFrame() (*sfvm.SFFrame, error) {
@@ -161,28 +162,24 @@ func QuerySyntaxflow(opt ...QueryOption) (*SyntaxFlowResult, error) {
 	for _, o := range opt {
 		o(config)
 	}
-	// A program carries the risk callbacks of its scan; explicit query options
-	// come first so a caller can also drive a standalone program through one scan.
-	if config.program != nil && config.program.config != nil {
-		config.onRisk = append(config.program.config.onRisk, config.onRisk...)
-	}
 	process := func(f float64, msg string) {
-		if callBack := config.GetSyntaxFlowProcessCallback(); callBack != nil {
+		if callBack := config.Config.GetSyntaxFlowProcessCallback(); callBack != nil {
 			callBack(f, msg)
 		}
 	}
 	process(0, "start query syntaxflow")
-	if config.program != nil {
-		prevBound := config.program.structBound
-		prevActive := config.program.structScanActive
-		if config.structBound != nil {
-			config.program.structBound = config.structBound
-			config.program.structScanActive = true
+	if unit := config.structUnit; unit != nil {
+		bound := config.program.getStructBound(unit)
+		if len(config.value) == 0 && config.program != nil {
+			config.value = sfvm.ValuesOf(NewStructQueryTarget(config.program, unit, bound))
 		}
-		defer func() {
-			config.program.structBound = prevBound
-			config.program.structScanActive = prevActive
-		}()
+		config.opts = append(config.opts,
+			sfvm.WithRuntimeOption(bound),
+			sfvm.WithRuntimeOption(WithStructBound(bound)),
+			sfvm.WithRuntimeOption(sfvm.ValueTraversalFilter(func(values sfvm.Values) sfvm.Values {
+				return filterSFVMValuesByStructBound(bound, values)
+			})),
+		)
 	}
 	// handler input  value
 	value := config.value
@@ -207,7 +204,8 @@ func QuerySyntaxflow(opt ...QueryOption) (*SyntaxFlowResult, error) {
 		} else {
 			return nil, utils.Errorf("SyntaxflowQuery: rule is nil")
 		}
-		if ret, err := LoadResultByRuleContent(config.program.GetProgramName(), ruleContent, config.kind); err == nil && ret != nil {
+		if ret, err := LoadResultByRuleContent(config.program.GetProgramName(), ruleContent, config.kind); err == nil && ret != nil &&
+			!slices.Contains(ret.GetErrors(), sfvm.ErrRuleWorkLimitExceeded.Error()) {
 			process(1, "get result from database cache")
 			return ret, nil
 		}
@@ -227,7 +225,14 @@ func QuerySyntaxflow(opt ...QueryOption) (*SyntaxFlowResult, error) {
 		parent = frame.GetContext()
 	}
 	previousContext := frame.GetContext()
-	defer func() { sfvm.WithContext(previousContext)(frame.GetConfig()) }()
+	frameConfig := frame.GetConfig()
+	defer sfvm.WithContext(previousContext)(frameConfig)
+	defer sfvm.WithWorkBudget(frameConfig.GetWorkBudget())(frameConfig)
+	if config.structUnit != nil {
+		previousOptions := frameConfig.RuntimeOptions
+		frameConfig.RuntimeOptions = slices.Clip(previousOptions)
+		defer func() { frameConfig.RuntimeOptions = previousOptions }()
+	}
 	// All nested queries belong to one rule lifetime. Dataflow checks retain
 	// contexts while traversing subsequent paths, so a completed child must
 	// not cancel a context still needed by its siblings or parent.
@@ -286,7 +291,7 @@ func QuerySyntaxflow(opt ...QueryOption) (*SyntaxFlowResult, error) {
 		}
 		res, err = executeSourceFrameBatches(frame, root, config)
 	} else if sfvm.FrameIsStructMode(frame) {
-		if config.structBound == nil {
+		if config.structUnit == nil {
 			if config.program == nil {
 				return nil, utils.Errorf("struct rule requires QueryWithStruct")
 			}
@@ -294,32 +299,48 @@ func QuerySyntaxflow(opt ...QueryOption) (*SyntaxFlowResult, error) {
 			// after the frame is compiled, so the program dispatches the
 			// struct rule to its own units and returns one merged result.
 			merged, merr := config.program.queryProgramStructRule(config, frame.GetRule())
-			if merr != nil {
+			if merr != nil && !errors.Is(merr, sfvm.ErrRuleWorkLimitExceeded) {
 				return nil, merr
 			}
 			if ferr := finalizeProgramRuleResult(merged); ferr != nil {
+				if merr != nil {
+					ferr = errors.Join(merr, ferr)
+				}
 				return merged, ferr
 			}
-			return merged, nil
+			return merged, merr
 		}
 		res, err = frame.Feed(value, config.opts...)
-	} else if config.structBound != nil {
+	} else if config.structUnit != nil {
 		return nil, utils.Errorf("QueryWithStruct only accepts struct rules")
 	} else {
 		res, err = frame.Feed(value, config.opts...)
 	}
-	if cause := context.Cause(queryCtx); cause != nil {
+	var queryErr error
+	if workLimitExceeded(frame, queryCtx, err) {
+		queryErr = sfvm.ErrRuleWorkLimitExceeded
+		if res == nil {
+			return nil, queryErr
+		}
+		res.Errors = append(res.Errors, queryErr.Error())
+		// The rule context stopped execution. Persist the completed findings
+		// using a context that can still write their audits.
+		config.ctx = context.WithoutCancel(queryCtx)
+	} else if cause := context.Cause(queryCtx); cause != nil {
 		return nil, utils.Wrap(cause, "SyntaxflowQuery: query interrupted (context done)")
-	}
-	if err != nil {
+	} else if err != nil {
 		return nil, utils.Wrap(err, "SyntaxflowQuery: query rule failed")
 	}
 	if config.sourceResultCallback != nil && sfvm.FrameIsSourceMode(frame) {
-		return nil, nil
+		return nil, queryErr
 	}
 
 	var ret *SyntaxFlowResult
-	ret = CreateResultFromQuery(res, config.Config)
+	if config.noFinalize {
+		ret = createUnregisteredResultFromQuery(res, config.Config)
+	} else {
+		ret = CreateResultFromQuery(res, config.Config)
+	}
 	ret.onRisk = config.onRisk
 	ret.dbKind = config.kind
 
@@ -330,14 +351,26 @@ func QuerySyntaxflow(opt ...QueryOption) (*SyntaxFlowResult, error) {
 			// The caller merges this frame with its siblings and publishes the
 			// merged result, so nothing is built or delivered here.
 			ret.TaskID = config.taskID
-			return ret, nil
+			return ret, queryErr
 		}
 		if err := publishQueryResult(ret, config); err != nil {
+			if queryErr != nil {
+				err = errors.Join(queryErr, err)
+			}
 			return ret, err
 		}
 	}
 
-	return ret, nil
+	return ret, queryErr
+}
+
+func workLimitExceeded(frame *sfvm.SFFrame, ctx context.Context, err error) bool {
+	cause := context.Cause(ctx)
+	if errors.Is(err, sfvm.ErrRuleWorkLimitExceeded) || errors.Is(cause, sfvm.ErrRuleWorkLimitExceeded) {
+		return true
+	}
+	// Callers can also supply a budget backed by a plain context.CancelFunc.
+	return (cause == nil || errors.Is(cause, context.Canceled)) && frame.GetConfig().GetWorkBudget().Exceeded()
 }
 
 func executeSourceFrameBatches(
@@ -350,7 +383,9 @@ func executeSourceFrameBatches(
 	for offset := 0; ; offset += batchSize {
 		root.SetSourceHitBatch(offset, batchSize)
 		batchResult, err := frame.Feed(sfvm.ValuesOf(root), config.opts...)
-		if err != nil {
+		if workLimitExceeded(frame, config.ctx, err) {
+			err = sfvm.ErrRuleWorkLimitExceeded
+		} else if err != nil {
 			return nil, err
 		}
 		if config.sourceResultCallback != nil {
@@ -361,6 +396,9 @@ func executeSourceFrameBatches(
 			result.dbKind = config.kind
 			_ = result.CreateRisk()
 			config.sourceResultCallback(result)
+			if err != nil {
+				return nil, err
+			}
 			_, _, total := root.SourceHitBatch()
 			if total == 0 || offset+batchSize >= total {
 				return nil, nil
@@ -371,6 +409,9 @@ func executeSourceFrameBatches(
 			accumulated = sfvm.NewSFFrameResultAccumulator(batchResult)
 		} else {
 			accumulated.MergeByResult(batchResult)
+		}
+		if err != nil {
+			return accumulated, err
 		}
 		_, _, total := root.SourceHitBatch()
 		if total == 0 || offset+batchSize >= total {
@@ -420,35 +461,14 @@ func QueryWithValues(values sfvm.Values) QueryOption {
 	}
 }
 
-// QueryWithStruct binds a compile-unit structure scan: stamps structBound on
-// the query and ResultProgram, and feeds a StructQueryTarget if c.value is empty.
+// QueryWithStruct binds a query to a compile unit and supplies a
+// StructQueryTarget if the caller omitted a feed.
 func QueryWithStruct(unit *ssa.CompileUnit) QueryOption {
 	return func(c *queryConfig) {
 		if unit == nil {
 			return
 		}
-		var ssaProg *ssa.Program
-		if c.program != nil {
-			ssaProg = c.program.Program
-		}
-		var bound *structBound
-		if c.program != nil {
-			bound = c.program.getStructBound(unit)
-		} else {
-			bound = newStructBound(unit, ssaProg)
-		}
-		c.structBound = bound
-		if len(c.value) == 0 && c.program != nil {
-			c.value = sfvm.ValuesOf(NewStructQueryTarget(c.program, unit, bound))
-		}
-		if c.program != nil {
-			c.program.structBound = bound
-			c.program.structScanActive = true
-		}
-		c.opts = append(c.opts,
-			sfvm.WithRuntimeOption(bound),
-			sfvm.WithRuntimeOption(WithStructBound(bound)),
-		)
+		c.structUnit = unit
 	}
 }
 
@@ -493,13 +513,13 @@ func QueryWithFrame(f *sfvm.SFFrame) QueryOption {
 func QueryWithSave(kind schema.SyntaxflowResultKind) QueryOption {
 	return func(c *queryConfig) {
 		c.kind = kind
-		c.SetSyntaxFlowResultSaveDataBase()
+		c.Config.SetSyntaxFlowResultSaveDataBase()
 	}
 }
 
 func QueryWithMemory() QueryOption {
 	return func(c *queryConfig) {
-		c.SetSyntaxFlowResultSaveMemory()
+		c.Config.SetSyntaxFlowResultSaveMemory()
 	}
 }
 
@@ -548,19 +568,19 @@ func publishQueryResult(ret *SyntaxFlowResult, config *queryConfig) error {
 		return nil
 	}
 	process := func(f float64, msg string) {
-		if callBack := config.GetSyntaxFlowProcessCallback(); callBack != nil {
+		if callBack := config.Config.GetSyntaxFlowProcessCallback(); callBack != nil {
 			callBack(f, msg)
 		}
 	}
 	total := 4
-	switch kind := config.GetSyntaxFlowResultKind(); kind {
+	switch kind := config.Config.GetSyntaxFlowResultKind(); kind {
 	case ssaconfig.SFResultSaveDatabase:
 		process(float64(total-1)/float64(total), "save result")
 		if _, err := ret.SaveWithContext(config.ctx, config.kind, config.taskID); err != nil {
 			return utils.Wrap(err, "SyntaxflowQuery: save to DB failed")
 		}
 		cacheKind := kind
-		if config.IsNoSaveRisk() {
+		if config.Config.IsNoSaveRisk() {
 			cacheKind = ssaconfig.SFResultSaveMemory
 		}
 		setResultToCache(cacheKind, ret)
@@ -682,7 +702,7 @@ func QueryWithWorkBudget(b *sfvm.RuleWorkBudget) QueryOption {
 // ```
 func QueryWithProcessCallback(cb func(float64, string)) QueryOption {
 	return func(c *queryConfig) {
-		c.SetSyntaxFlowProcessCallback(cb)
+		c.Config.SetSyntaxFlowProcessCallback(cb)
 	}
 }
 

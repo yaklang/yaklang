@@ -125,16 +125,18 @@ OUTER_BLOCK_DOC: '/**' (BLOCK_COMMENT | .)*? '*/' -> channel (HIDDEN);
 
 BLOCK_COMMENT_OR_DOC: ( BLOCK_COMMENT | INNER_BLOCK_DOC | OUTER_BLOCK_DOC) -> channel (HIDDEN);
 
-SHEBANG: {p.SOF()}? '\ufeff'? '#!' ('/' | ' ' | '\t') ~[\r\n]* -> channel(HIDDEN);
+// Test the starting position after consuming '#!' so the DFA start state
+// can still be cached for this mode.
+SHEBANG: '\ufeff'? '#!' {p.ShebangAtStart()}? ('/' | ' ' | '\t') ~[\r\n]* -> channel(HIDDEN);
 
 // whitespace https://doc.rust-lang.org/reference/whitespace.html
-WHITESPACE : [\p{Zs}]          -> channel(HIDDEN);
+WHITESPACE : [\t\p{Zs}]        -> channel(HIDDEN);
 NEWLINE    : ('\r\n' | [\r\n]) -> channel(HIDDEN);
 
 // tokens char and string
 CHAR_LITERAL: '\'' ( ~['\\\n\r\t] | QUOTE_ESCAPE | ASCII_ESCAPE | UNICODE_ESCAPE) '\'';
 
-STRING_LITERAL: '"' ( ~["] | QUOTE_ESCAPE | ASCII_ESCAPE | UNICODE_ESCAPE | ESC_NEWLINE)* '"';
+STRING_LITERAL: '"' ( ~["\\] | QUOTE_ESCAPE | ASCII_ESCAPE | UNICODE_ESCAPE | ESC_NEWLINE)* '"';
 
 RAW_STRING_LITERAL: 'r' RAW_STRING_CONTENT;
 
@@ -142,7 +144,7 @@ fragment RAW_STRING_CONTENT: '#' RAW_STRING_CONTENT '#' | '"' .*? '"';
 
 BYTE_LITERAL: 'b\'' (. | QUOTE_ESCAPE | BYTE_ESCAPE) '\'';
 
-BYTE_STRING_LITERAL: 'b"' (~["] | QUOTE_ESCAPE | BYTE_ESCAPE)* '"';
+BYTE_STRING_LITERAL: 'b"' (~["\\] | QUOTE_ESCAPE | BYTE_ESCAPE | ESC_NEWLINE)* '"';
 
 RAW_BYTE_STRING_LITERAL: 'br' RAW_STRING_CONTENT;
 
@@ -158,7 +160,7 @@ fragment UNICODE_ESCAPE:
 
 fragment QUOTE_ESCAPE: '\\' ['"];
 
-fragment ESC_NEWLINE: '\\' '\n';
+fragment ESC_NEWLINE: '\\' '\r'? '\n';
 
 // number
 
@@ -173,11 +175,11 @@ OCT_LITERAL: '0o' '_'* OCT_DIGIT (OCT_DIGIT | '_')*;
 BIN_LITERAL: '0b' '_'* [01] [01_]*;
 
 FLOAT_LITERAL:
-    {p.FloatLiteralPossible()}?
     (
         DEC_LITERAL '.' {p.FloatDotPossible()}?
-        | DEC_LITERAL ( '.' DEC_LITERAL)? FLOAT_EXPONENT? FLOAT_SUFFIX?
+        | DEC_LITERAL ('.' DEC_LITERAL FLOAT_EXPONENT? FLOAT_SUFFIX? | FLOAT_EXPONENT FLOAT_SUFFIX? | FLOAT_SUFFIX)
     )
+    {p.FloatLiteralPossible()}?
 ;
 
 fragment INTEGER_SUFFIX:

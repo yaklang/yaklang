@@ -5,7 +5,7 @@ desc(
 	title_zh: "检测到命令中未加引号的命令替换",
 	type: vuln
 	level: "middle"
-	rule_id: "source-unquoted-command-substitution-in-command"
+	rule_id: "source-unquoted-command-substitution-in-command-regexp"
 	risk: "unsafe-shell-expansion"
 	desc: <<<DESC
 ### 规则说明

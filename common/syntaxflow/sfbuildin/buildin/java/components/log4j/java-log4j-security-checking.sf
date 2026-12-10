@@ -16,12 +16,12 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import javax.servlet.http.HttpServletRequest;
 public class VulnerableLog4jExample {
-private static final Logger logger = LogManager.getLogger(VulnerableLog4jExample.class);
-public String handleRequest(HttpServletRequest request) {
-String userInput = request.getParameter("data");
-logger.info("Received data: " + userInput); // 直接记录用户输入
-return "Processed";
-}
+    private static final Logger logger = LogManager.getLogger(VulnerableLog4jExample.class);
+    public String handleRequest(HttpServletRequest request) {
+        String userInput = request.getParameter("data");
+        logger.info("Received data: " + userInput); // 直接记录用户输入
+        return "Processed";
+    }
 }
 ```
 3. **潜在影响**
@@ -62,14 +62,14 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import javax.servlet.http.HttpServletRequest;
 public class SafeLog4jExample {
-private static final Logger logger = LogManager.getLogger(SafeLog4jExample.class);
-public String handleRequest(HttpServletRequest request) {
-String userInput = request.getParameter("data");
-// 对用户输入进行脱敏或过滤，移除潜在的恶意字符串
-String safeInput = userInput.replaceAll("\\$\\{jndi:.*\\}", "[FILTERED]");
-logger.info("Received data: " + safeInput); // 记录安全后的输入
-return "Processed";
-}
+    private static final Logger logger = LogManager.getLogger(SafeLog4jExample.class);
+    public String handleRequest(HttpServletRequest request) {
+        String userInput = request.getParameter("data");
+        // 对用户输入进行脱敏或过滤，移除潜在的恶意字符串
+        String safeInput = userInput.replaceAll("\\$\\{jndi:.*\\}", "[FILTERED]");
+        logger.info("Received data: " + safeInput); // 记录安全后的输入
+        return "Processed";
+    }
 }
 ```
 #### 4. 最小化应用程序权限
@@ -134,14 +134,14 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import javax.servlet.http.HttpServletRequest;
 public class SafeLog4jExample {
-private static final Logger logger = LogManager.getLogger(SafeLog4jExample.class);
-public String handleRequest(HttpServletRequest request) {
-String userInput = request.getParameter("data");
-// 对用户输入进行脱敏或过滤，移除潜在的恶意字符串
-String safeInput = userInput.replaceAll("\$\{jndi:.*\}", "[FILTERED]");
-logger.info("Received data: " + safeInput); // 记录安全后的输入
-return "Processed";
-}
+    private static final Logger logger = LogManager.getLogger(SafeLog4jExample.class);
+    public String handleRequest(HttpServletRequest request) {
+        String userInput = request.getParameter("data");
+        // 对用户输入进行脱敏或过滤，移除潜在的恶意字符串
+        String safeInput = userInput.replaceAll("\$\{jndi:.*\}", "[FILTERED]");
+        logger.info("Received data: " + safeInput); // 记录安全后的输入
+        return "Processed";
+    }
 }
 ```
 4. **最小化应用程序权限**
@@ -159,12 +159,12 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import javax.servlet.http.HttpServletRequest;
 public class VulnerableLog4jExample {
-private static final Logger logger = LogManager.getLogger(VulnerableLog4jExample.class);
-public String handleRequest(HttpServletRequest request) {
-String userInput = request.getParameter("data");
-logger.info("Received data: " + userInput); // 直接记录用户输入
-return "Processed";
-}
+    private static final Logger logger = LogManager.getLogger(VulnerableLog4jExample.class);
+    public String handleRequest(HttpServletRequest request) {
+        String userInput = request.getParameter("data");
+        logger.info("Received data: " + userInput); // 直接记录用户输入
+        return "Processed";
+    }
 }
 ```
 3. **潜在影响**
@@ -202,12 +202,12 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import javax.servlet.http.HttpServletRequest;
 public class VulnerableLog4jExample {
-private static final Logger logger = LogManager.getLogger(VulnerableLog4jExample.class);
-public String handleRequest(HttpServletRequest request) {
-String userInput = request.getParameter("data");
-logger.info("Received data: " + userInput); // 直接记录用户输入
-return "Processed";
-}
+    private static final Logger logger = LogManager.getLogger(VulnerableLog4jExample.class);
+    public String handleRequest(HttpServletRequest request) {
+        String userInput = request.getParameter("data");
+        logger.info("Received data: " + userInput); // 直接记录用户输入
+        return "Processed";
+    }
 }
 ```
 3. **潜在影响**
@@ -252,14 +252,14 @@ import org.apache.logging.log4j.LogManager;
 import org.apache.logging.log4j.Logger;
 import javax.servlet.http.HttpServletRequest;
 public class SafeLog4jExample {
-private static final Logger logger = LogManager.getLogger(SafeLog4jExample.class);
-public String handleRequest(HttpServletRequest request) {
-String userInput = request.getParameter("data");
-// 对用户输入进行脱敏或过滤，移除潜在的恶意字符串
-String safeInput = userInput.replaceAll("\$\{jndi:.*\}", "[FILTERED]");
-logger.info("Received data: " + safeInput); // 记录安全后的输入
-return "Processed";
-}
+    private static final Logger logger = LogManager.getLogger(SafeLog4jExample.class);
+    public String handleRequest(HttpServletRequest request) {
+        String userInput = request.getParameter("data");
+        // 对用户输入进行脱敏或过滤，移除潜在的恶意字符串
+        String safeInput = userInput.replaceAll("\$\{jndi:.*\}", "[FILTERED]");
+        logger.info("Received data: " + safeInput); // 记录安全后的输入
+        return "Processed";
+    }
 }
 ```
 4. **最小化应用程序权限**

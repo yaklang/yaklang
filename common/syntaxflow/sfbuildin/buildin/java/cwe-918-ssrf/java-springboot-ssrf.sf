@@ -18,17 +18,17 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.client.RestTemplate;
 @RestController
 public class SsrfVulnerableController {
-@GetMapping("/fetch-url")
-public String fetchUrl(@RequestParam("url") String url) {
-try {
-RestTemplate restTemplate = new RestTemplate();
-// 用户输入的url直接用于发起请求，未经验证
-String result = restTemplate.getForObject(url, String.class);
-return result;
-} catch (Exception e) {
-return "Error: " + e.getMessage();
-}
-}
+    @GetMapping("/fetch-url")
+    public String fetchUrl(@RequestParam("url") String url) {
+        try {
+            RestTemplate restTemplate = new RestTemplate();
+            // 用户输入的url直接用于发起请求，未经验证
+            String result = restTemplate.getForObject(url, String.class);
+            return result;
+        } catch (Exception e) {
+            return "Error: " + e.getMessage();
+        }
+    }
 }
 ```
 3. **潜在影响**
@@ -49,25 +49,25 @@ import java.net.MalformedURLException;
 // ...
 @GetMapping("/fetch-url")
 public String fetchUrl(@RequestParam("url") String url) {
-try {
-URL validatedUrl = new URL(url);
-String host = validatedUrl.getHost();
-// 白名单示例：只允许访问特定的域名
-if (!"*.example.com".equals(host) && !"api.mydomain.com".equals(host)) {
-// 或者使用更复杂的逻辑判断IP地址是否是内网IP
-// if (isPrivateIp(host)) throw new SecurityException("Cannot access private IP");
-throw new SecurityException("Invalid host: " + host);
-}
-RestTemplate restTemplate = new RestTemplate();
-String result = restTemplate.getForObject(url, String.class);
-return result;
-} catch (MalformedURLException e) {
-return "Error: Invalid URL format";
-} catch (SecurityException e) {
-return "Error: " + e.getMessage();
-} catch (Exception e) {
-return "Error: " + e.getMessage();
-}
+    try {
+        URL validatedUrl = new URL(url);
+        String host = validatedUrl.getHost();
+        // 白名单示例：只允许访问特定的域名
+        if (!"*.example.com".equals(host) && !"api.mydomain.com".equals(host)) {
+            // 或者使用更复杂的逻辑判断IP地址是否是内网IP
+            // if (isPrivateIp(host)) throw new SecurityException("Cannot access private IP");
+            throw new SecurityException("Invalid host: " + host);
+        }
+        RestTemplate restTemplate = new RestTemplate();
+        String result = restTemplate.getForObject(url, String.class);
+        return result;
+    } catch (MalformedURLException e) {
+        return "Error: Invalid URL format";
+    } catch (SecurityException e) {
+        return "Error: " + e.getMessage();
+    } catch (Exception e) {
+        return "Error: " + e.getMessage();
+    }
 }
 // 辅助方法：判断是否为内网IP (需要实现)
 // private boolean isPrivateIp(String host) { ... }
@@ -104,25 +104,25 @@ import java.net.MalformedURLException;
 // ...
 @GetMapping("/fetch-url")
 public String fetchUrl(@RequestParam("url") String url) {
-try {
-URL validatedUrl = new URL(url);
-String host = validatedUrl.getHost();
-// 白名单示例：只允许访问特定的域名
-if (!"*.example.com".equals(host) && !"api.mydomain.com".equals(host)) {
-// 或者使用更复杂的逻辑判断IP地址是否是内网IP
-// if (isPrivateIp(host)) throw new SecurityException("Cannot access private IP");
-throw new SecurityException("Invalid host: " + host);
-}
-RestTemplate restTemplate = new RestTemplate();
-String result = restTemplate.getForObject(url, String.class);
-return result;
-} catch (MalformedURLException e) {
-return "Error: Invalid URL format";
-} catch (SecurityException e) {
-return "Error: " + e.getMessage();
-} catch (Exception e) {
-return "Error: " + e.getMessage();
-}
+    try {
+        URL validatedUrl = new URL(url);
+        String host = validatedUrl.getHost();
+        // 白名单示例：只允许访问特定的域名
+        if (!"*.example.com".equals(host) && !"api.mydomain.com".equals(host)) {
+            // 或者使用更复杂的逻辑判断IP地址是否是内网IP
+            // if (isPrivateIp(host)) throw new SecurityException("Cannot access private IP");
+            throw new SecurityException("Invalid host: " + host);
+        }
+        RestTemplate restTemplate = new RestTemplate();
+        String result = restTemplate.getForObject(url, String.class);
+        return result;
+    } catch (MalformedURLException e) {
+        return "Error: Invalid URL format";
+    } catch (SecurityException e) {
+        return "Error: " + e.getMessage();
+    } catch (Exception e) {
+        return "Error: " + e.getMessage();
+    }
 }
 // 辅助方法：判断是否为内网IP (需要实现)
 // private boolean isPrivateIp(String host) { ... }
@@ -150,17 +150,17 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.client.RestTemplate;
 @RestController
 public class SsrfVulnerableController {
-@GetMapping("/fetch-url")
-public String fetchUrl(@RequestParam("url") String url) {
-try {
-RestTemplate restTemplate = new RestTemplate();
-// 用户输入的url直接用于发起请求，未经验证
-String result = restTemplate.getForObject(url, String.class);
-return result;
-} catch (Exception e) {
-return "Error: " + e.getMessage();
-}
-}
+    @GetMapping("/fetch-url")
+    public String fetchUrl(@RequestParam("url") String url) {
+        try {
+            RestTemplate restTemplate = new RestTemplate();
+            // 用户输入的url直接用于发起请求，未经验证
+            String result = restTemplate.getForObject(url, String.class);
+            return result;
+        } catch (Exception e) {
+            return "Error: " + e.getMessage();
+        }
+    }
 }
 ```
 3. **潜在影响**
@@ -195,25 +195,25 @@ import java.net.MalformedURLException;
 // ...
 @GetMapping("/fetch-url")
 public String fetchUrl(@RequestParam("url") String url) {
-try {
-URL validatedUrl = new URL(url);
-String host = validatedUrl.getHost();
-// 白名单示例：只允许访问特定的域名
-if (!"*.example.com".equals(host) && !"api.mydomain.com".equals(host)) {
-// 或者使用更复杂的逻辑判断IP地址是否是内网IP
-// if (isPrivateIp(host)) throw new SecurityException("Cannot access private IP");
-throw new SecurityException("Invalid host: " + host);
-}
-RestTemplate restTemplate = new RestTemplate();
-String result = restTemplate.getForObject(url, String.class);
-return result;
-} catch (MalformedURLException e) {
-return "Error: Invalid URL format";
-} catch (SecurityException e) {
-return "Error: " + e.getMessage();
-} catch (Exception e) {
-return "Error: " + e.getMessage();
-}
+    try {
+        URL validatedUrl = new URL(url);
+        String host = validatedUrl.getHost();
+        // 白名单示例：只允许访问特定的域名
+        if (!"*.example.com".equals(host) && !"api.mydomain.com".equals(host)) {
+            // 或者使用更复杂的逻辑判断IP地址是否是内网IP
+            // if (isPrivateIp(host)) throw new SecurityException("Cannot access private IP");
+            throw new SecurityException("Invalid host: " + host);
+        }
+        RestTemplate restTemplate = new RestTemplate();
+        String result = restTemplate.getForObject(url, String.class);
+        return result;
+    } catch (MalformedURLException e) {
+        return "Error: Invalid URL format";
+    } catch (SecurityException e) {
+        return "Error: " + e.getMessage();
+    } catch (Exception e) {
+        return "Error: " + e.getMessage();
+    }
 }
 // 辅助方法：判断是否为内网IP (需要实现)
 // private boolean isPrivateIp(String host) { ... }
@@ -241,17 +241,17 @@ import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.client.RestTemplate;
 @RestController
 public class SsrfVulnerableController {
-@GetMapping("/fetch-url")
-public String fetchUrl(@RequestParam("url") String url) {
-try {
-RestTemplate restTemplate = new RestTemplate();
-// 用户输入的url直接用于发起请求，未经验证
-String result = restTemplate.getForObject(url, String.class);
-return result;
-} catch (Exception e) {
-return "Error: " + e.getMessage();
-}
-}
+    @GetMapping("/fetch-url")
+    public String fetchUrl(@RequestParam("url") String url) {
+        try {
+            RestTemplate restTemplate = new RestTemplate();
+            // 用户输入的url直接用于发起请求，未经验证
+            String result = restTemplate.getForObject(url, String.class);
+            return result;
+        } catch (Exception e) {
+            return "Error: " + e.getMessage();
+        }
+    }
 }
 ```
 3. **潜在影响**

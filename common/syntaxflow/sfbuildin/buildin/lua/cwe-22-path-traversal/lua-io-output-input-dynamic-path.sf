@@ -1,0 +1,68 @@
+desc(
+	mode: "struct"
+	language: "lua"
+	title: "结构匹配：Lua io.output/io.input 使用动态文件路径"
+	title_zh: "结构匹配：Lua io.output/io.input 使用动态文件路径"
+	type: vuln
+	level: "middle"
+	rule_id: "lua-io-output-input-dynamic-path"
+	risk: "path-traversal"
+	cwe: "CWE-22"
+	desc: <<<DESC
+### 规则说明
+`io.output` 和 `io.input` 会切换默认输出/输入文件句柄，影响后续所有 `io.write`、
+`io.read` 调用。路径来自外部输入时，攻击者可以把后续写入重定向到任意可写文件，
+或让读取落到任意文件。
+
+### 风险类型
+path-traversal
+
+### 影响
+可导致任意文件写入、覆盖业务数据、写入可执行脚本，或读取敏感文件。
+
+### 检测方式
+结构模式分别匹配 `io.output` 和 `io.input` 的第一个实参不是常量。固定路径
+不在匹配范围内。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+- 不要用请求参数切换全局默认文件句柄。
+- 用 `io.open` 打开已校验的固定路径，并把句柄显式传给读写函数。
+- 需要按类型选择文件时，用白名单映射输入到固定路径。
+
+```lua
+local files = { report = "/srv/app/out/report.csv" }
+local path = files[ngx.var.arg_kind]
+if not path then return ngx.exit(ngx.HTTP_BAD_REQUEST) end
+local f = assert(io.open(path, "w"))
+f:write("ok\n")
+f:close()
+```
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-22](https://cwe.mitre.org/data/definitions/22.html)
+[Lua 5.4 手册：io.output](https://www.lua.org/manual/5.4/manual.html#pdf-io.output)
+[Lua 5.4 手册：io.input](https://www.lua.org/manual/5.4/manual.html#pdf-io.input)
+REFERENCE
+	alert_num: 2
+	"file://bad.lua": <<<UNSAFE
+local name = ngx.var.arg_name
+io.output(name)
+io.input(name)
+UNSAFE
+	"safefile://ok.lua": <<<SAFE
+io.output("/var/log/app/report.csv")
+io.input("/etc/app/config.json")
+SAFE
+)
+
+io.output?(*?{!opcode: const},) as $hit
+io.input?(*?{!opcode: const},) as $hit
+
+alert $hit for {
+	level: "middle",
+	title: "Lua: io.output/io.input with dynamic path",
+	title_zh: "Lua：io.output/io.input 使用动态文件路径",
+	message: "检测到默认输入/输出文件由运行时数据决定，请确认路径已限制在允许目录内。",
+	risk: "path-traversal",
+}

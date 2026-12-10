@@ -1,0 +1,72 @@
+desc(
+	mode: "source"
+	language: "cpp"
+	title: "源码匹配：C++ strcpy 无界拷贝动态源"
+	title_zh: "源码匹配：C++ strcpy 无界拷贝动态源"
+	type: vuln
+	level: "middle"
+	rule_id: "cpp-strcpy-unbounded-dynamic"
+	risk: "buffer-overflow"
+	cwe: "CWE-120"
+	desc: <<<DESC
+### 规则说明
+检测到 `strcpy` 的源实参不是字符串字面量。`strcpy` 不接收目标缓冲区容量，拷贝长度完全由源字符串的运行时内容决定；当源来自函数参数、环境变量、配置文件或网络数据时，长度可以超过目标数组。
+
+### 风险类型
+buffer-overflow
+
+### 影响
+越界写会覆盖栈上的返回地址、函数指针或相邻变量，也会破坏堆块头和相邻对象。攻击者可以用受控内容改写控制流，导致进程崩溃或任意代码执行。
+
+### 检测方式
+源码模式正则锚定 `strcpy(` 的第二个实参，排除以字符串字面量开头的调用；`.c_str()` 源由 `cpp-cstr-unbounded-copy` 规则单独覆盖。`strncpy`、`snprintf` 和 `std::string` 赋值不会命中。命中说明拷贝长度不受目标缓冲区约束，仍需结合目标容量与源长度确认。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+优先保持 `std::string` 的所有权，不做裸缓冲区拷贝：
+
+```cpp
+std::string copy = user_input;
+```
+
+必须写入固定缓冲区时，先检查长度再用 `snprintf`，并处理截断：
+
+```cpp
+char buffer[64];
+int written = snprintf(buffer, sizeof(buffer), "%s", user_input.c_str());
+if (written < 0 || static_cast<size_t>(written) >= sizeof(buffer)) {
+    return ERROR_BUFFER_TOO_SMALL;
+}
+```
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-120](https://cwe.mitre.org/data/definitions/120.html)
+[strcpy](https://en.cppreference.com/w/c/string/byte/strcpy)
+REFERENCE
+	alert_num: 1
+	"file://strcpy_dynamic.cpp": <<<POS
+#include <cstring>
+
+void copy_name(const char* src) {
+    char buffer[32];
+    strcpy(buffer, src);
+}
+POS
+	"safefile://strcpy_literal_safe.cpp": <<<NEG
+#include <cstring>
+
+void copy_name() {
+    char buffer[32];
+    strcpy(buffer, "fixed-name");
+}
+NEG
+)
+
+${/\.(?:cpp|cc|cxx|hpp|hxx|hh|h)$/}.pattern_regex(/(?m)^[ \t]*(?:[^\/\s*"][^\n"]*?)?\bstrcpy\s*\(\s*[^,\n]+,\s*(?!\s*L?")(?!\s*[^,\n]*\.c_str\s*\(\s*\))/) as $hit
+alert $hit for {
+	level: "middle",
+	title: "C++: unbounded strcpy from dynamic source",
+	title_zh: "C++：strcpy 拷贝动态源",
+	message: "检测到 strcpy 的源不是字符串字面量，请确认目标缓冲区能否容纳运行时长度。",
+	risk: "buffer-overflow",
+}

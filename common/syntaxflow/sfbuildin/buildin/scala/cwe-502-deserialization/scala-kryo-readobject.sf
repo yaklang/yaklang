@@ -1,0 +1,63 @@
+desc(
+	mode: "source"
+	language: "scala"
+	title: "源码匹配：Scala Kryo 默认构造 readObject"
+	title_zh: "源码匹配：Scala Kryo 默认构造 readObject"
+	type: vuln
+	level: "middle"
+	rule_id: "scala-kryo-readobject"
+	risk: "deserialization"
+	cwe: "CWE-502"
+	desc: <<<DESC
+### 规则说明
+Kryo 在未开启 `setRegistrationRequired(true)` 时可以按类名恢复对象。默认构造直接调用 `readObject`，对不可信字节流存在反序列化风险。
+
+### 风险类型
+deserialization
+
+### 影响
+攻击者可实例化危险类型或构造 gadget 链，导致代码执行或数据泄露。
+
+### 检测方式
+源码模式扫描 `.scala` 文件，匹配 `new Kryo()`（可带包名）后直接链式调用 `readObject(`。`writeObject` 等安全方向方法不会命中。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+开启 `setRegistrationRequired(true)` 并注册允许的类型。
+为每个类型设置 `Serializer`，拒绝未知类。
+不要反序列化不可信来源的字节流。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-502: Deserialization of Untrusted Data](https://cwe.mitre.org/data/definitions/502.html)
+[Kryo Registration](https://github.com/EsotericSoftware/kryo#registration)
+REFERENCE
+	alert_num: 1
+	"file://bad.scala": <<<POS
+import com.esotericsoftware.kryo.Kryo
+
+object Bad {
+  def read(input: Array[Byte]) = {
+    new Kryo().readObject(new Input(input), classOf[String])
+  }
+}
+POS
+	"safefile://ok.scala": <<<NEG
+import com.esotericsoftware.kryo.Kryo
+
+object Ok {
+  def write(value: String) = {
+    new Kryo().writeObject(new Output(), value)
+  }
+}
+NEG
+)
+
+${*.scala}.pattern_regex(/\bnew\s+(?:com\.esotericsoftware\.kryo\.)?Kryo\s*\(\s*\)\s*\.\s*readObject\s*\(/) as $sink
+
+alert $sink for {
+	level: "middle",
+	title: "Kryo 默认构造反序列化",
+	title_zh: "Kryo 默认构造反序列化",
+	message: "new Kryo().readObject 可恢复未注册类型，不可信输入存在反序列化风险。",
+	risk: "deserialization",
+}

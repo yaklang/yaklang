@@ -86,7 +86,6 @@ jobs:
           - ./common/yak/typescript/ts2ssa/tests
           - ./common/yak/c2ssa/test
           - ./common/yak/yak2ssa/test
-          - ./common/yak/JS2ssa/test
           - ./common/yak/bash/bash2ssa/test
           - ./common/yak/lua/lua2ssa/test
           - ./common/yak/rust/rust2ssa/test

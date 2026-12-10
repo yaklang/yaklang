@@ -1,0 +1,65 @@
+desc(
+	mode: "source"
+	language: "lua"
+	title: "源码匹配：Lua 用 load 执行 string.dump 字节码"
+	title_zh: "源码匹配：Lua 用 load 执行 string.dump 字节码"
+	type: vuln
+	level: "middle"
+	rule_id: "lua-sandbox-load-bytecode"
+	risk: "dynamic-code-loading"
+	cwe: "CWE-94"
+	desc: <<<DESC
+### 规则说明
+`string.dump` 把函数编译成二进制字节码，`load` 可以直接加载这段字节码。把两者
+组合使用会让代码绕过源码审查、文本过滤和只检查源码的沙箱；字节码还可能携带
+被篡改的常量或上值，运行前无法用源码规则验证。
+
+### 风险类型
+dynamic-code-loading
+
+### 影响
+攻击者若能控制 dump 的函数或字节码内容，可在进程内执行任意 Lua 代码，读取
+环境变量、访问文件和发起网络请求。
+
+### 检测方式
+源码模式匹配 `load(string.dump(...))` 的直接组合。单独调用 `string.dump` 或
+加载固定源码字符串 `load("return 1")` 不在本次匹配范围内。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+- 不要加载运行时生成的字节码；只加载经过签名和版本校验的模板。
+- 沙箱中移除 `load`、`string.dump` 和 `debug`，不要依赖源码文本过滤。
+- 必须使用字节码时，校验签名、来源和版本，并在独立低权限进程中运行。
+
+```lua
+local fn = assert(load("return 1"))
+local ok, value = pcall(fn)
+```
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-94](https://cwe.mitre.org/data/definitions/94.html)
+[Lua 5.4 手册：string.dump](https://www.lua.org/manual/5.4/manual.html#pdf-string.dump)
+[Lua 5.4 手册：load](https://www.lua.org/manual/5.4/manual.html#pdf-load)
+REFERENCE
+	alert_num: 1
+	"file://bad.lua": <<<UNSAFE
+local f = function() return 1 end
+local fn = load(string.dump(f))
+fn()
+UNSAFE
+	"safefile://ok.lua": <<<SAFE
+local fn = load("return 1")
+fn()
+local bytes = string.dump(function() return 1 end)
+SAFE
+)
+
+${/\.lua$/}.pattern_regex(/\bload\s*\(\s*string\.dump\s*\(/) as $hit
+
+alert $hit for {
+	level: "middle",
+	title: "Lua: load(string.dump(...)) bytecode",
+	title_zh: "Lua：load 执行 string.dump 字节码",
+	message: "检测到 load 直接执行 string.dump 生成的字节码，绕过了源码级审计和沙箱检查。",
+	risk: "dynamic-code-loading",
+}

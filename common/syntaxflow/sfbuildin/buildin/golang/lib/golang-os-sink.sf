@@ -27,22 +27,22 @@ desc(
 ```go
 package main
 import (
-"net/http"
-"os"
+    "net/http"
+    "os"
 )
 func handler(w http.ResponseWriter, r *http.Request) {
-filePath := r.URL.Query().Get("file")
-file, err := os.Open(filePath) // 直接拼接用户输入
-if err != nil {
-http.Error(w, "File not found", http.StatusNotFound)
-return
-}
-defer file.Close()
-// 返回文件内容
+    filePath := r.URL.Query().Get("file")
+    file, err := os.Open(filePath) // 直接拼接用户输入
+    if err != nil {
+        http.Error(w, "File not found", http.StatusNotFound)
+        return
+    }
+    defer file.Close()
+    // 返回文件内容
 }
 func main() {
-http.HandleFunc("/read", handler)
-http.ListenAndServe(":8080", nil)
+    http.HandleFunc("/read", handler)
+    http.ListenAndServe(":8080", nil)
 }
 ```
 攻击者通过访问`/read?file=../../etc/passwd`可读取系统敏感文件。
@@ -60,17 +60,17 @@ DESC
 ```go
 // 示例：使用afero库进行文件操作
 import (
-"github.com/spf13/afero"
+    "github.com/spf13/afero"
 )
 func safeCreateFile(path string) error {
-fs := afero.NewOsFs()
-file, err := fs.Create(path)
-if err != nil {
-return err
-}
-defer file.Close()
-// 其他文件操作
-return nil
+    fs := afero.NewOsFs()
+    file, err := fs.Create(path)
+    if err != nil {
+        return err
+    }
+    defer file.Close()
+    // 其他文件操作
+    return nil
 }
 ```
 #### 2. 输入验证
@@ -78,15 +78,15 @@ return nil
 ```go
 // 示例：验证文件路径
 import (
-"path/filepath"
-"strings"
+    "path/filepath"
+    "strings"
 )
 func validateFilePath(basePath, userPath string) (string, error) {
-fullPath := filepath.Join(basePath, filepath.Base(userPath))
-if !strings.HasPrefix(fullPath, basePath) {
-return "", fmt.Errorf("Invalid file path")
-}
-return fullPath, nil
+    fullPath := filepath.Join(basePath, filepath.Base(userPath))
+    if !strings.HasPrefix(fullPath, basePath) {
+        return "", fmt.Errorf("Invalid file path")
+    }
+    return fullPath, nil
 }
 ```
 #### 3. 权限控制
@@ -96,20 +96,20 @@ return fullPath, nil
 ```go
 // 示例：记录文件操作日志
 import (
-"log"
-"os"
+    "log"
+    "os"
 )
 func logFileOperation(operation, path string) {
-log.Printf("%s: %s\n", operation, path)
+    log.Printf("%s: %s\n", operation, path)
 }
 func createFile(path string) error {
-file, err := os.Create(path)
-if err != nil {
-return err
-}
-defer file.Close()
-logFileOperation("Create", path)
-return nil
+    file, err := os.Create(path)
+    if err != nil {
+        return err
+    }
+    defer file.Close()
+    logFileOperation("Create", path)
+    return nil
 }
 ```
 #### 5. 使用沙箱环境
@@ -145,17 +145,17 @@ alert $output for {
 ```go
 // 示例：使用afero库进行文件操作
 import (
-"github.com/spf13/afero"
+    "github.com/spf13/afero"
 )
 func safeCreateFile(path string) error {
-fs := afero.NewOsFs()
-file, err := fs.Create(path)
-if err != nil {
-return err
-}
-defer file.Close()
-// 其他文件操作
-return nil
+    fs := afero.NewOsFs()
+    file, err := fs.Create(path)
+    if err != nil {
+        return err
+    }
+    defer file.Close()
+    // 其他文件操作
+    return nil
 }
 ```
 #### 2. 输入验证
@@ -163,15 +163,15 @@ return nil
 ```go
 // 示例：验证文件路径
 import (
-"path/filepath"
-"strings"
+    "path/filepath"
+    "strings"
 )
 func validateFilePath(basePath, userPath string) (string, error) {
-fullPath := filepath.Join(basePath, filepath.Base(userPath))
-if !strings.HasPrefix(fullPath, basePath) {
-return "", fmt.Errorf("Invalid file path")
-}
-return fullPath, nil
+    fullPath := filepath.Join(basePath, filepath.Base(userPath))
+    if !strings.HasPrefix(fullPath, basePath) {
+        return "", fmt.Errorf("Invalid file path")
+    }
+    return fullPath, nil
 }
 ```
 #### 3. 权限控制
@@ -181,20 +181,20 @@ return fullPath, nil
 ```go
 // 示例：记录文件操作日志
 import (
-"log"
-"os"
+    "log"
+    "os"
 )
 func logFileOperation(operation, path string) {
-log.Printf("%s: %s\n", operation, path)
+    log.Printf("%s: %s\n", operation, path)
 }
 func createFile(path string) error {
-file, err := os.Create(path)
-if err != nil {
-return err
-}
-defer file.Close()
-logFileOperation("Create", path)
-return nil
+    file, err := os.Create(path)
+    if err != nil {
+        return err
+    }
+    defer file.Close()
+    logFileOperation("Create", path)
+    return nil
 }
 ```
 #### 5. 使用沙箱环境
@@ -224,22 +224,22 @@ SOLUTION
 ```go
 package main
 import (
-"net/http"
-"os"
+    "net/http"
+    "os"
 )
 func handler(w http.ResponseWriter, r *http.Request) {
-filePath := r.URL.Query().Get("file")
-file, err := os.Open(filePath) // 直接拼接用户输入
-if err != nil {
-http.Error(w, "File not found", http.StatusNotFound)
-return
-}
-defer file.Close()
-// 返回文件内容
+    filePath := r.URL.Query().Get("file")
+    file, err := os.Open(filePath) // 直接拼接用户输入
+    if err != nil {
+        http.Error(w, "File not found", http.StatusNotFound)
+        return
+    }
+    defer file.Close()
+    // 返回文件内容
 }
 func main() {
-http.HandleFunc("/read", handler)
-http.ListenAndServe(":8080", nil)
+    http.HandleFunc("/read", handler)
+    http.ListenAndServe(":8080", nil)
 }
 ```
 攻击者通过访问`/read?file=../../etc/passwd`可读取系统敏感文件。

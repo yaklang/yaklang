@@ -90,12 +90,12 @@ alert $sink for {
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 public class SafeHashExample {
-public static void main(String[] args) throws NoSuchAlgorithmException {
-// 使用安全的SHA-256算法
-MessageDigest sha256 = MessageDigest.getInstance("SHA-256");
-// 使用安全的SHA-512算法
-MessageDigest sha512 = MessageDigest.getInstance("SHA-512");
-}
+    public static void main(String[] args) throws NoSuchAlgorithmException {
+        // 使用安全的SHA-256算法
+        MessageDigest sha256 = MessageDigest.getInstance("SHA-256");
+        // 使用安全的SHA-512算法
+        MessageDigest sha512 = MessageDigest.getInstance("SHA-512");
+    }
 }
 ```
 2. **升级安全库或框架**
@@ -116,14 +116,14 @@ SOLUTION
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 public class UnsafeHashExample {
-public static void main(String[] args) throws NoSuchAlgorithmException {
-// 使用不安全的MD5算法
-MessageDigest md5 = MessageDigest.getInstance("MD5");
-// 使用不安全的SHA-1算法
-MessageDigest sha1 = MessageDigest.getInstance("SHA-1");
-// 使用不安全的MD4算法 (如果JCA提供者支持)
-// MessageDigest md4 = MessageDigest.getInstance("MD4");
-}
+    public static void main(String[] args) throws NoSuchAlgorithmException {
+        // 使用不安全的MD5算法
+        MessageDigest md5 = MessageDigest.getInstance("MD5");
+        // 使用不安全的SHA-1算法
+        MessageDigest sha1 = MessageDigest.getInstance("SHA-1");
+        // 使用不安全的MD4算法 (如果JCA提供者支持)
+        // MessageDigest md4 = MessageDigest.getInstance("MD4");
+    }
 }
 ```
 3. **潜在影响**

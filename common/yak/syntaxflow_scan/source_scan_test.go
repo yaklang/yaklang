@@ -226,7 +226,7 @@ alert $hit`,
 		"task-local snapshot must apply the launch-frozen rule-name subset")
 }
 
-func TestInitByConfig_SourceTargetDefaultsToSourceMode(t *testing.T) {
+func TestInitByConfig_TaskLocalSourceTargetDefaultsToSourceMode(t *testing.T) {
 	const sourceRuleName = "source-rule.sf"
 	const ssaRuleName = "ssa-rule.sf"
 	inputPath, inputSHA := writeTaskLocalRuleInputFile(t,

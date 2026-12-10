@@ -1,0 +1,63 @@
+desc(
+	mode: "ssa"
+	language: "scala"
+	title: "SSA 匹配：Scala JDBC prepareStatement 接收变量 SQL"
+	title_zh: "SSA 匹配：Scala JDBC prepareStatement 接收变量 SQL"
+	type: vuln
+	level: "middle"
+	rule_id: "scala-jdbc-preparestatement-variable"
+	risk: "sql-injection"
+	cwe: "CWE-89"
+	desc: <<<DESC
+### 规则说明
+`prepareStatement` 只有在 SQL 文本本身固定时才安全；如果把变量拼进 SQL 再预编译，占位符已经被攻击者改写，绑定参数无法补救。
+
+### 风险类型
+sql-injection
+
+### 影响
+攻击者可以改变查询结构，读取未授权数据或绕过登录条件。
+
+### 检测方式
+SSA 扫描匹配 `prepareStatement` 真实调用的第一个实参是函数参数。常量 SQL 模板不会命中；如果变量已在别处被严格白名单化，需要人工确认。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+把 SQL 文本写成常量，只给值使用 `?` 占位符。
+不要用字符串拼接构造表名或列名；改用白名单映射。
+对输入做类型和范围校验，并限制数据库账号权限。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-89: Improper Neutralization of Special Elements used in an SQL Command](https://cwe.mitre.org/data/definitions/89.html)
+[OWASP SQL Injection Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/SQL_Injection_Prevention_Cheat_Sheet.html)
+REFERENCE
+	alert_num: 1
+	"file://bad.scala": <<<POS
+import java.sql.Connection
+
+object Bad {
+  def query(conn: Connection, userSql: String) = {
+    conn.prepareStatement(userSql)
+  }
+}
+POS
+	"safefile://ok.scala": <<<NEG
+import java.sql.Connection
+
+object Ok {
+  def query(conn: Connection) = {
+    conn.prepareStatement("select * from users where id = ?")
+  }
+}
+NEG
+)
+
+prepareStatement?(*?{opcode: param} as $sql) as $sink
+
+alert $sink for {
+	level: "middle",
+	title: "prepareStatement 接收变量 SQL",
+	title_zh: "prepareStatement 接收变量 SQL",
+	message: "prepareStatement 的 SQL 文本来自变量，后续绑定参数无法阻止注入。",
+	risk: "sql-injection",
+}

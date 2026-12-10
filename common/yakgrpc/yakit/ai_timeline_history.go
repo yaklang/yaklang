@@ -14,6 +14,7 @@ import (
 
 	"github.com/yaklang/gorm"
 	"github.com/yaklang/yaklang/common/schema"
+	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/utils/bizhelper"
 )
 
@@ -35,6 +36,96 @@ func EnsureAITimelineHistory(db *gorm.DB, withFTS bool) error {
 		return bizhelper.SQLiteFTS5Setup(db, timelineHistoryFTS)
 	}
 	return nil
+}
+
+// ensureAITimelineHistoryFTSTriggers binds the FTS5 sync triggers when the
+// external-content index already exists. Row deletions from the base table are
+// then mirrored into the index, including rows deleted by raw SQL. Rebinding is
+// idempotent, cheap and repairs indexes whose triggers were lost by an older
+// build. It is a no-op without FTS (or on non-SQLite backends).
+func ensureAITimelineHistoryFTSTriggers(db *gorm.DB) error {
+	if db == nil || db.Dialect().GetName() != "sqlite3" {
+		return nil
+	}
+	if !db.HasTable(timelineHistoryFTS.FTSTable) {
+		return nil
+	}
+	return bizhelper.SQLiteFTS5BindTriggers(db, timelineHistoryFTS)
+}
+
+// normalizeAITimelineSessionIDs trims and de-duplicates session identifiers.
+func normalizeAITimelineSessionIDs(sessionIDs []string) []string {
+	seen := make(map[string]struct{}, len(sessionIDs))
+	cleaned := make([]string, 0, len(sessionIDs))
+	for _, sessionID := range sessionIDs {
+		sessionID = strings.TrimSpace(sessionID)
+		if sessionID == "" {
+			continue
+		}
+		if _, ok := seen[sessionID]; ok {
+			continue
+		}
+		seen[sessionID] = struct{}{}
+		cleaned = append(cleaned, sessionID)
+	}
+	return cleaned
+}
+
+// DeleteAITimelineHistoriesBySessionIDs removes archived timeline originals for
+// the given sessions. The external-content FTS index is kept consistent through
+// its sync triggers, so no index entry outlives its base row.
+func DeleteAITimelineHistoriesBySessionIDs(db *gorm.DB, sessionIDs []string) (int64, error) {
+	if db == nil {
+		return 0, fmt.Errorf("timeline history deletion requires a database")
+	}
+	if !db.HasTable(&schema.AITimelineHistory{}) {
+		return 0, nil
+	}
+	sessionIDs = normalizeAITimelineSessionIDs(sessionIDs)
+	if len(sessionIDs) == 0 {
+		return 0, nil
+	}
+	var deleted int64
+	err := utils.GormTransaction(db, func(tx *gorm.DB) error {
+		if err := ensureAITimelineHistoryFTSTriggers(tx); err != nil {
+			return err
+		}
+		result := tx.Unscoped().Where("session_id IN (?)", sessionIDs).Delete(&schema.AITimelineHistory{})
+		deleted = result.RowsAffected
+		return result.Error
+	})
+	if err != nil {
+		return 0, err
+	}
+	return deleted, nil
+}
+
+// DeleteAllAITimelineHistories removes every archived timeline original while
+// keeping the FTS index consistent. It is used by the "delete all AI sessions"
+// flow and is safe to call when the table never existed. This delete-all path
+// is intentionally the only repair for rows whose sessions disappeared before
+// session-scoped deletion learned to remove their timeline histories; there is
+// no separate orphan scan or startup cleanup.
+func DeleteAllAITimelineHistories(db *gorm.DB) (int64, error) {
+	if db == nil {
+		return 0, fmt.Errorf("timeline history deletion requires a database")
+	}
+	if !db.HasTable(&schema.AITimelineHistory{}) {
+		return 0, nil
+	}
+	var deleted int64
+	err := utils.GormTransaction(db, func(tx *gorm.DB) error {
+		if err := ensureAITimelineHistoryFTSTriggers(tx); err != nil {
+			return err
+		}
+		result := tx.Unscoped().Where("1 = 1").Delete(&schema.AITimelineHistory{})
+		deleted = result.RowsAffected
+		return result.Error
+	})
+	if err != nil {
+		return 0, err
+	}
+	return deleted, nil
 }
 
 // ArchiveAITimelineSnapshot backfills surviving items from legacy checkpoints.

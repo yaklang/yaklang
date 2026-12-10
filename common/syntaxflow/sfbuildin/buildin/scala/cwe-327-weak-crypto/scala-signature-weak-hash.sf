@@ -1,0 +1,60 @@
+desc(
+	mode: "ssa"
+	language: "scala"
+	title: "Scala Signature 使用 MD5/SHA-1"
+	title_zh: "Scala Signature 使用 MD5/SHA-1"
+	type: vuln
+	level: "middle"
+	rule_id: "scala-signature-weak-hash"
+	risk: "weak-hash"
+	cwe: "CWE-327"
+	desc: <<<DESC
+### 规则说明
+`Signature.getInstance` 选择了 MD5 或 SHA-1 签名。该哈希算法存在已知碰撞攻击，不能用于签名、完整性校验或口令存储等安全场景。
+
+### 风险类型
+weak-hash
+
+### 影响
+攻击者可以制造碰撞、伪造完整性校验结果，或在口令泄露后快速还原弱口令。
+
+### 检测方式
+SSA 模式匹配真实调用及其常量实参，忽略注释和字符串里的同名文本。规则只检查单个调用，不追踪变量来源，是否处于安全场景需要结合调用点确认。
+规则匹配 `Signature.getInstance` 的常量算法名 MD5 或 SHA-1 签名；使用 SHA256withRSA 或更强算法时不会命中。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+- 安全场景改用 SHA256withRSA 或 SHA-3。
+- 口令使用 Argon2、scrypt 或 bcrypt 等专用口令哈希，不要直接用通用摘要。
+- 旧数据迁移时重新计算哈希并设置算法标识。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-327: Use of a Broken or Risky Cryptographic Algorithm](https://cwe.mitre.org/data/definitions/327.html)
+[Java MessageDigest API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/java/security/MessageDigest.html)
+REFERENCE
+	alert_num: 1
+	"file://bad.scala": <<<POS
+import java.security.Signature
+
+object Bad {
+  def verifier() = Signature.getInstance("SHA1withRSA")
+}
+POS
+	"safefile://ok.scala": <<<NEG
+import java.security.Signature
+
+object Ok {
+  def verifier() = Signature.getInstance("SHA256withRSA")
+}
+NEG
+)
+
+Signature.getInstance?(*?{opcode: const && have: /^(?i)(?:MD5|SHA-?1)with/}) as $sink
+
+alert $sink for {
+	level: "middle",
+	title: "Scala Signature 使用 MD5/SHA-1",
+	title_zh: "Scala Signature 使用 MD5/SHA-1",
+	message: "Signature.getInstance 使用弱哈希算法 MD5 或 SHA-1 签名。",
+	risk: "weak-hash",
+}

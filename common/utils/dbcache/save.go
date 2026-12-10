@@ -30,6 +30,7 @@ type Save[T any] struct {
 
 	wg      *sync.WaitGroup
 	saveWG  *sync.WaitGroup
+	done    chan struct{}
 	saveSem chan struct{}
 	ctx     context.Context    // Context for cancellation
 	cancel  context.CancelFunc // Function to cancel the context
@@ -158,13 +159,10 @@ func resetTimer(timer *time.Timer, duration time.Duration) {
 }
 
 // flushRequest asks the saver goroutine to synchronously drain buffered items;
-// it closes done once all queued items have been handed to the save function.
-// err is a pointer so the goroutine can write the result back to the caller's
-// flushRequest copy (the channel passes a struct value, so a non-pointer field
-// would be isolated to the receiver's copy).
+// errCh is buffered (cap 1) so the saver goroutine can always deliver the final
+// recorded error without racing if the caller stops waiting on context cancel.
 type flushRequest struct {
-	done chan struct{}
-	err  *error
+	errCh chan error
 }
 
 // NewSave creates a new Saver with the specified buffer size and save function.
@@ -193,6 +191,7 @@ func NewSaveWithConfig[T any](
 		flush:    make(chan flushRequest),
 		ctx:      ctx,
 		cancel:   cancel,
+		done:     make(chan struct{}),
 		config:   cfg,
 		wg:       &sync.WaitGroup{},
 		saveWG:   &sync.WaitGroup{},
@@ -215,6 +214,7 @@ func NewSaveWithConfig[T any](
 
 // processBuffer runs in a background goroutine and periodically processes items from the buffer.
 func (s *Save[T]) processBuffer() {
+	defer close(s.done)
 	saveTime := s.config.saveTimeout
 	timer := time.NewTimer(saveTime)
 	defer timer.Stop()
@@ -235,41 +235,43 @@ func (s *Save[T]) processBuffer() {
 		sizeOf = nil
 	}
 	bytes := 0
-	for {
-		saveSize := s.config.saveSize
-		clearBatch := func() {
+	saveSize := s.config.saveSize
+	clearBatch := func() {
+		if len(items) > 0 {
 			items = make([]T, 0, currentSaveSize)
-			bytes = 0
 		}
-		itemBytes := func(item T) int {
-			if sizeOf == nil {
-				return 1
-			}
-			n := sizeOf(any(item))
-			if n < 1 {
-				return 1
-			}
-			return n
+		bytes = 0
+	}
+	itemBytes := func(item T) int {
+		if sizeOf == nil {
+			return 1
 		}
-		appendItem := func(item T) {
-			n := itemBytes(item)
-			if byteBudget > 0 && len(items) > 0 && bytes+n > byteBudget {
-				save(items)
-				currentSaveSize = saveSize
-				clearBatch()
-			}
-			items = append(items, item)
-			bytes += n
-			if len(items) >= currentSaveSize || (byteBudget > 0 && bytes >= byteBudget) {
-				save(items)
-				// Stay at the configured size. Growing the batch (x5/x10) turned one
-				// SQLite transaction into 1e5 rows and held the write lock longer than
-				// busy_timeout, so the index flush failed with "database is locked".
-				currentSaveSize = saveSize
-				clearBatch()
-				resetTimer(timer, saveTime)
-			}
+		n := sizeOf(any(item))
+		if n < 1 {
+			return 1
 		}
+		return n
+	}
+	appendItem := func(item T) {
+		n := itemBytes(item)
+		if byteBudget > 0 && len(items) > 0 && bytes+n > byteBudget {
+			save(items)
+			currentSaveSize = saveSize
+			clearBatch()
+		}
+		items = append(items, item)
+		bytes += n
+		if len(items) >= currentSaveSize || (byteBudget > 0 && bytes >= byteBudget) {
+			save(items)
+			// Stay at the configured size. Growing the batch (x5/x10) turned one
+			// SQLite transaction into 1e5 rows and held the write lock longer than
+			// busy_timeout, so the index flush failed with "database is locked".
+			currentSaveSize = saveSize
+			clearBatch()
+			resetTimer(timer, saveTime)
+		}
+	}
+	for {
 		select {
 		case <-s.ctx.Done():
 			save(items)
@@ -280,22 +282,27 @@ func (s *Save[T]) processBuffer() {
 			// call Save concurrently with Flush.
 			save(items)
 			clearBatch()
-			for s.queued.Load() > 0 {
-				item, ok := <-s.buffer.OutputChannel()
-				if !ok {
-					break
+			drained := false
+			for !drained && s.queued.Load() > 0 {
+				select {
+				case item, ok := <-s.buffer.OutputChannel():
+					if !ok {
+						drained = true
+						break
+					}
+					s.queued.Add(-1)
+					appendItem(item)
+				case <-s.ctx.Done():
+					save(items)
+					req.errCh <- s.recordedErr()
+					return
 				}
-				s.queued.Add(-1)
-				appendItem(item)
 			}
 			save(items)
 			clearBatch()
 			resetTimer(timer, saveTime)
 			s.saveWG.Wait()
-			if req.err != nil {
-				*req.err = s.recordedErr()
-			}
-			close(req.done)
+			req.errCh <- s.recordedErr()
 		case item, ok := <-s.buffer.OutputChannel():
 			if !ok {
 				save(items)
@@ -315,32 +322,33 @@ func (s *Save[T]) processBuffer() {
 // Save adds an item to the buffer for saving.
 // It will be processed by the background goroutine.
 func (s *Save[T]) Save(item T) {
-	if !utils.IsNil(item) {
-		queued := false
-		start := time.Now()
-		s.queued.Add(1)
-		func() {
-			defer func() {
-				if r := recover(); r != nil {
-					s.queued.Add(-1)
-					utils.Errorf("Save item panic: %v", r)
-					utils.PrintCurrentGoroutineRuntimeStack()
-				}
-			}()
-			s.buffer.FeedBlock(item)
-			queued = true
-		}()
-		if !queued {
-			return
-		}
-		blockCost := time.Since(start)
-		s.metrics.recordEnqueue(blockCost)
-		if blockCost > time.Second {
-			log.Errorf("dbcache save blocked %s: item(%v) cost:%v",
-				s.config.name, item, blockCost,
-			)
-		}
+	_ = s.SaveWithResult(item)
+}
+
+// SaveWithResult enqueues item for batched persistence and reports whether the
+// saver accepted it. It returns false when the saver has been closed or its
+// context was canceled before enqueue completed.
+func (s *Save[T]) SaveWithResult(item T) bool {
+	if utils.IsNil(item) {
+		return true
 	}
+	start := time.Now()
+	s.queued.Add(1)
+	if !s.buffer.FeedWithDone(item, s.ctx.Done()) {
+		s.queued.Add(-1)
+		// A producer outlived its saver. Report the dropped row.
+		log.Errorf("dbcache save dropped item (%s): saver closed or canceled, buf=%d queued=%d",
+			s.config.name, s.buffer.BufLen(), s.queued.Load())
+		return false
+	}
+	blockCost := time.Since(start)
+	s.metrics.recordEnqueue(blockCost)
+	if blockCost > time.Second {
+		log.Errorf("dbcache save blocked %s: item(%v) cost:%v",
+			s.config.name, item, blockCost,
+		)
+	}
+	return true
 }
 
 // Flush synchronously persists all items queued so far and returns once they
@@ -349,16 +357,42 @@ func (s *Save[T]) Save(item T) {
 // no-op once the context is cancelled). It returns the first error recorded by
 // any save callback, or nil if all batches succeeded.
 func (s *Save[T]) Flush() error {
+	return s.FlushWithDone(nil)
+}
+
+// FlushWithDone is Flush bounded by an optional done channel. When done is
+// closed before the flush finishes, FlushWithDone returns immediately with any
+// error already recorded by the saver.
+func (s *Save[T]) FlushWithDone(done <-chan struct{}) error {
 	if s == nil {
 		return nil
 	}
-	var flushErr error
-	req := flushRequest{done: make(chan struct{}), err: &flushErr}
+	select {
+	case <-done:
+		return s.recordedErr()
+	case <-s.ctx.Done():
+		return s.recordedErr()
+	default:
+	}
+	req := flushRequest{errCh: make(chan error, 1)}
 	select {
 	case s.flush <- req:
-		<-req.done
-		return flushErr
+		select {
+		case err := <-req.errCh:
+			return err
+		case <-done:
+			return s.recordedErr()
+		case <-s.ctx.Done():
+			return s.recordedErr()
+		}
+	case <-done:
+		return s.recordedErr()
 	case <-s.ctx.Done():
+		return s.recordedErr()
+	case <-s.done:
+		// The buffer was closed and the worker exited before it could serve
+		// this request. Return instead of waiting for a context cancellation
+		// that Close has not performed yet.
 		return s.recordedErr()
 	}
 }

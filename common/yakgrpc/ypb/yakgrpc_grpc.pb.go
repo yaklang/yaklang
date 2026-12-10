@@ -366,6 +366,7 @@ const (
 	Yak_QueryProjectDetail_FullMethodName                         = "/ypb.Yak/QueryProjectDetail"
 	Yak_GetTemporaryProject_FullMethodName                        = "/ypb.Yak/GetTemporaryProject"
 	Yak_GetTemporaryProjectEx_FullMethodName                      = "/ypb.Yak/GetTemporaryProjectEx"
+	Yak_SaveTemporaryProjectAsProject_FullMethodName              = "/ypb.Yak/SaveTemporaryProjectAsProject"
 	Yak_ExportProject_FullMethodName                              = "/ypb.Yak/ExportProject"
 	Yak_ImportProject_FullMethodName                              = "/ypb.Yak/ImportProject"
 	Yak_MigrateLegacyDatabase_FullMethodName                      = "/ypb.Yak/MigrateLegacyDatabase"
@@ -701,6 +702,10 @@ const (
 	Yak_GetAISessionCurrentResources_FullMethodName               = "/ypb.Yak/GetAISessionCurrentResources"
 	Yak_GetAIModelContext_FullMethodName                          = "/ypb.Yak/GetAIModelContext"
 	Yak_SetAIModelContext_FullMethodName                          = "/ypb.Yak/SetAIModelContext"
+	Yak_CreateAIWorkSpace_FullMethodName                          = "/ypb.Yak/CreateAIWorkSpace"
+	Yak_UpdateAIWorkSpace_FullMethodName                          = "/ypb.Yak/UpdateAIWorkSpace"
+	Yak_DeleteAIWorkSpace_FullMethodName                          = "/ypb.Yak/DeleteAIWorkSpace"
+	Yak_QueryAIWorkSpace_FullMethodName                           = "/ypb.Yak/QueryAIWorkSpace"
 )
 
 // YakClient is the client API for Yak service.
@@ -1149,6 +1154,8 @@ type YakClient interface {
 	QueryProjectDetail(ctx context.Context, in *QueryProjectDetailRequest, opts ...grpc.CallOption) (*ProjectDescription, error)
 	GetTemporaryProject(ctx context.Context, in *Empty, opts ...grpc.CallOption) (*ProjectDescription, error)
 	GetTemporaryProjectEx(ctx context.Context, in *GetTemporaryProjectExRequest, opts ...grpc.CallOption) (*ProjectDescription, error)
+	// 将临时项目另存为一个新项目（复制数据库，临时项目保持不变）
+	SaveTemporaryProjectAsProject(ctx context.Context, in *SaveTemporaryProjectAsProjectRequest, opts ...grpc.CallOption) (*ProjectDescription, error)
 	// 导入导出项目，带密码，带进度
 	ExportProject(ctx context.Context, in *ExportProjectRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ProjectIOProgress], error)
 	ImportProject(ctx context.Context, in *ImportProjectRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ProjectIOProgress], error)
@@ -1586,6 +1593,13 @@ type YakClient interface {
 	// Model-specific compression budgets, available before a session starts.
 	GetAIModelContext(ctx context.Context, in *GetAIModelContextRequest, opts ...grpc.CallOption) (*AIModelContextResponse, error)
 	SetAIModelContext(ctx context.Context, in *SetAIModelContextRequest, opts ...grpc.CallOption) (*AIModelContextResponse, error)
+	// AI workspace CRUD
+	CreateAIWorkSpace(ctx context.Context, in *AIWorkSpace, opts ...grpc.CallOption) (*DbOperateMessage, error)
+	UpdateAIWorkSpace(ctx context.Context, in *AIWorkSpace, opts ...grpc.CallOption) (*DbOperateMessage, error)
+	// Deleting the reserved "default" workspace is rejected. Sessions bound to
+	// the removed workspaces are deleted too unless KeepAISessions is true.
+	DeleteAIWorkSpace(ctx context.Context, in *DeleteAIWorkSpaceRequest, opts ...grpc.CallOption) (*DbOperateMessage, error)
+	QueryAIWorkSpace(ctx context.Context, in *QueryAIWorkSpaceRequest, opts ...grpc.CallOption) (*QueryAIWorkSpaceResponse, error)
 }
 
 type yakClient struct {
@@ -5525,6 +5539,16 @@ func (c *yakClient) GetTemporaryProjectEx(ctx context.Context, in *GetTemporaryP
 	return out, nil
 }
 
+func (c *yakClient) SaveTemporaryProjectAsProject(ctx context.Context, in *SaveTemporaryProjectAsProjectRequest, opts ...grpc.CallOption) (*ProjectDescription, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ProjectDescription)
+	err := c.cc.Invoke(ctx, Yak_SaveTemporaryProjectAsProject_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *yakClient) ExportProject(ctx context.Context, in *ExportProjectRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[ProjectIOProgress], error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	stream, err := c.cc.NewStream(ctx, &Yak_ServiceDesc.Streams[57], Yak_ExportProject_FullMethodName, cOpts...)
@@ -9433,6 +9457,46 @@ func (c *yakClient) SetAIModelContext(ctx context.Context, in *SetAIModelContext
 	return out, nil
 }
 
+func (c *yakClient) CreateAIWorkSpace(ctx context.Context, in *AIWorkSpace, opts ...grpc.CallOption) (*DbOperateMessage, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(DbOperateMessage)
+	err := c.cc.Invoke(ctx, Yak_CreateAIWorkSpace_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *yakClient) UpdateAIWorkSpace(ctx context.Context, in *AIWorkSpace, opts ...grpc.CallOption) (*DbOperateMessage, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(DbOperateMessage)
+	err := c.cc.Invoke(ctx, Yak_UpdateAIWorkSpace_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *yakClient) DeleteAIWorkSpace(ctx context.Context, in *DeleteAIWorkSpaceRequest, opts ...grpc.CallOption) (*DbOperateMessage, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(DbOperateMessage)
+	err := c.cc.Invoke(ctx, Yak_DeleteAIWorkSpace_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *yakClient) QueryAIWorkSpace(ctx context.Context, in *QueryAIWorkSpaceRequest, opts ...grpc.CallOption) (*QueryAIWorkSpaceResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(QueryAIWorkSpaceResponse)
+	err := c.cc.Invoke(ctx, Yak_QueryAIWorkSpace_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // YakServer is the server API for Yak service.
 // All implementations must embed UnimplementedYakServer
 // for forward compatibility.
@@ -9879,6 +9943,8 @@ type YakServer interface {
 	QueryProjectDetail(context.Context, *QueryProjectDetailRequest) (*ProjectDescription, error)
 	GetTemporaryProject(context.Context, *Empty) (*ProjectDescription, error)
 	GetTemporaryProjectEx(context.Context, *GetTemporaryProjectExRequest) (*ProjectDescription, error)
+	// 将临时项目另存为一个新项目（复制数据库，临时项目保持不变）
+	SaveTemporaryProjectAsProject(context.Context, *SaveTemporaryProjectAsProjectRequest) (*ProjectDescription, error)
 	// 导入导出项目，带密码，带进度
 	ExportProject(*ExportProjectRequest, grpc.ServerStreamingServer[ProjectIOProgress]) error
 	ImportProject(*ImportProjectRequest, grpc.ServerStreamingServer[ProjectIOProgress]) error
@@ -10316,6 +10382,13 @@ type YakServer interface {
 	// Model-specific compression budgets, available before a session starts.
 	GetAIModelContext(context.Context, *GetAIModelContextRequest) (*AIModelContextResponse, error)
 	SetAIModelContext(context.Context, *SetAIModelContextRequest) (*AIModelContextResponse, error)
+	// AI workspace CRUD
+	CreateAIWorkSpace(context.Context, *AIWorkSpace) (*DbOperateMessage, error)
+	UpdateAIWorkSpace(context.Context, *AIWorkSpace) (*DbOperateMessage, error)
+	// Deleting the reserved "default" workspace is rejected. Sessions bound to
+	// the removed workspaces are deleted too unless KeepAISessions is true.
+	DeleteAIWorkSpace(context.Context, *DeleteAIWorkSpaceRequest) (*DbOperateMessage, error)
+	QueryAIWorkSpace(context.Context, *QueryAIWorkSpaceRequest) (*QueryAIWorkSpaceResponse, error)
 	mustEmbedUnimplementedYakServer()
 }
 
@@ -11367,6 +11440,9 @@ func (UnimplementedYakServer) GetTemporaryProject(context.Context, *Empty) (*Pro
 func (UnimplementedYakServer) GetTemporaryProjectEx(context.Context, *GetTemporaryProjectExRequest) (*ProjectDescription, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method GetTemporaryProjectEx not implemented")
 }
+func (UnimplementedYakServer) SaveTemporaryProjectAsProject(context.Context, *SaveTemporaryProjectAsProjectRequest) (*ProjectDescription, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method SaveTemporaryProjectAsProject not implemented")
+}
 func (UnimplementedYakServer) ExportProject(*ExportProjectRequest, grpc.ServerStreamingServer[ProjectIOProgress]) error {
 	return status.Errorf(codes.Unimplemented, "method ExportProject not implemented")
 }
@@ -12371,6 +12447,18 @@ func (UnimplementedYakServer) GetAIModelContext(context.Context, *GetAIModelCont
 }
 func (UnimplementedYakServer) SetAIModelContext(context.Context, *SetAIModelContextRequest) (*AIModelContextResponse, error) {
 	return nil, status.Errorf(codes.Unimplemented, "method SetAIModelContext not implemented")
+}
+func (UnimplementedYakServer) CreateAIWorkSpace(context.Context, *AIWorkSpace) (*DbOperateMessage, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method CreateAIWorkSpace not implemented")
+}
+func (UnimplementedYakServer) UpdateAIWorkSpace(context.Context, *AIWorkSpace) (*DbOperateMessage, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method UpdateAIWorkSpace not implemented")
+}
+func (UnimplementedYakServer) DeleteAIWorkSpace(context.Context, *DeleteAIWorkSpaceRequest) (*DbOperateMessage, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method DeleteAIWorkSpace not implemented")
+}
+func (UnimplementedYakServer) QueryAIWorkSpace(context.Context, *QueryAIWorkSpaceRequest) (*QueryAIWorkSpaceResponse, error) {
+	return nil, status.Errorf(codes.Unimplemented, "method QueryAIWorkSpace not implemented")
 }
 func (UnimplementedYakServer) mustEmbedUnimplementedYakServer() {}
 func (UnimplementedYakServer) testEmbeddedByValue()             {}
@@ -18204,6 +18292,24 @@ func _Yak_GetTemporaryProjectEx_Handler(srv interface{}, ctx context.Context, de
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Yak_SaveTemporaryProjectAsProject_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SaveTemporaryProjectAsProjectRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(YakServer).SaveTemporaryProjectAsProject(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Yak_SaveTemporaryProjectAsProject_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(YakServer).SaveTemporaryProjectAsProject(ctx, req.(*SaveTemporaryProjectAsProjectRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _Yak_ExportProject_Handler(srv interface{}, stream grpc.ServerStream) error {
 	m := new(ExportProjectRequest)
 	if err := stream.RecvMsg(m); err != nil {
@@ -23722,6 +23828,78 @@ func _Yak_SetAIModelContext_Handler(srv interface{}, ctx context.Context, dec fu
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Yak_CreateAIWorkSpace_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(AIWorkSpace)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(YakServer).CreateAIWorkSpace(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Yak_CreateAIWorkSpace_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(YakServer).CreateAIWorkSpace(ctx, req.(*AIWorkSpace))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Yak_UpdateAIWorkSpace_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(AIWorkSpace)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(YakServer).UpdateAIWorkSpace(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Yak_UpdateAIWorkSpace_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(YakServer).UpdateAIWorkSpace(ctx, req.(*AIWorkSpace))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Yak_DeleteAIWorkSpace_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DeleteAIWorkSpaceRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(YakServer).DeleteAIWorkSpace(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Yak_DeleteAIWorkSpace_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(YakServer).DeleteAIWorkSpace(ctx, req.(*DeleteAIWorkSpaceRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _Yak_QueryAIWorkSpace_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(QueryAIWorkSpaceRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(YakServer).QueryAIWorkSpace(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Yak_QueryAIWorkSpace_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(YakServer).QueryAIWorkSpace(ctx, req.(*QueryAIWorkSpaceRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // Yak_ServiceDesc is the grpc.ServiceDesc for Yak service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -24890,6 +25068,10 @@ var Yak_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _Yak_GetTemporaryProjectEx_Handler,
 		},
 		{
+			MethodName: "SaveTemporaryProjectAsProject",
+			Handler:    _Yak_SaveTemporaryProjectAsProject_Handler,
+		},
+		{
 			MethodName: "MigrateLegacyDatabase",
 			Handler:    _Yak_MigrateLegacyDatabase_Handler,
 		},
@@ -25956,6 +26138,22 @@ var Yak_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "SetAIModelContext",
 			Handler:    _Yak_SetAIModelContext_Handler,
+		},
+		{
+			MethodName: "CreateAIWorkSpace",
+			Handler:    _Yak_CreateAIWorkSpace_Handler,
+		},
+		{
+			MethodName: "UpdateAIWorkSpace",
+			Handler:    _Yak_UpdateAIWorkSpace_Handler,
+		},
+		{
+			MethodName: "DeleteAIWorkSpace",
+			Handler:    _Yak_DeleteAIWorkSpace_Handler,
+		},
+		{
+			MethodName: "QueryAIWorkSpace",
+			Handler:    _Yak_QueryAIWorkSpace_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{

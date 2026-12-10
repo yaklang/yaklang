@@ -40,10 +40,12 @@ func (c *Config) parseFSFromInfo() (fi.FileSystem, error) {
 	case ssaconfig.CodeSourceLocal:
 		baseFS = filesys.NewRelLocalFs(c.GetCodeSourceLocalFile())
 	case ssaconfig.CodeSourceCompression:
-		baseFS, err = getZipFile(c)
+		archive, err := getZipFile(c)
 		if err != nil {
 			return nil, err
 		}
+		c.AddCleanupFunc(func() { _ = archive.Close() })
+		baseFS = archive
 	case ssaconfig.CodeSourceJar:
 		baseFS, err = c.openArchiveCodeSource()
 		if err != nil {

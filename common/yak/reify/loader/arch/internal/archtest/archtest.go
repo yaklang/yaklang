@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/yaklang/yaklang/common/utils/omap"
 	"github.com/yaklang/yaklang/common/yak/reify/core"
 	"github.com/yaklang/yaklang/common/yak/reify/core/asm2lowir"
 	"github.com/yaklang/yaklang/common/yak/reify/core/lowir2ssa"
@@ -333,7 +334,7 @@ func checkSource(t *testing.T, testCase Fixture, result *asm2lowir.Result, artif
 	stringAt := func(address uint64) (string, bool) { return artifact.StringAt(address, 128) }
 	ssapass.ApplyDefault(converted.Program, stringAt)
 	ssa2source.AnnotateArtifact(converted.Program, artifact)
-	source, err := ssa2source.Render(context.Background(), converted.Program)
+	source, err := ssa2source.RenderText(context.Background(), converted.Program)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -352,7 +353,7 @@ func countParams(t *testing.T, ir *core.LowIR) int {
 	if err != nil {
 		t.Fatal(err)
 	}
-	function, ok := converted.Program.Funcs.GetByIndex(0)
+	function, ok := omap.GetByIndex(converted.Program.Funcs, 0)
 	if !ok {
 		return 0
 	}

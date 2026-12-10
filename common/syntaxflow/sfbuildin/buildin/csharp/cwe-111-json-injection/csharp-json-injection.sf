@@ -20,7 +20,7 @@ json-injection
 
 ### 检测方式
 源码模式正则匹配，定位源码中的危险调用或配置。命中只说明出现了对应写法，不能单独证明拼接值来自用户输入。注释、字符串和文档中的相同文本也会命中。
-匹配字符串中含 `":` 的拼接表达式与插值字符串中含 `{`+`":` 的模式。
+只匹配构造 JSON 键值结构的拼接：字符串操作数里必须出现 `"key":` 形式的键值分隔；插值字符串同样要求带引号的键。普通异常消息、界面文案、整数或版本号拼接（如 `"(" + a + "/" + b + ")"`、`"v" + major`）不会命中。
 DESC
 	solution: <<<SOLUTION
 ### 修复建议
@@ -36,21 +36,42 @@ public class JsonDemo {
     public string Bad(string name) {
         return "{\"user\": \"" + name + "\"}";
     }
+
+    public string BadInterp(string role) {
+        return $"{{\"role\":{role}}}";
+    }
 }
 
 POS
 	"safefile://ok.cs": <<<NEG
+using System;
 using System.Text.Json;
 
 public class JsonDemo {
     public string Ok(string name) {
         return JsonSerializer.Serialize(new { user = name });
     }
+
+    public string ExceptionMessage(int expectedSize, int actualSize) {
+        return "(" + expectedSize + "/" + actualSize + ")";
+    }
+
+    public string SeatText(int row, int total) {
+        return "(" + row + "/" + total + ")";
+    }
+
+    public void LogConstant() {
+        LogWarning("constant" + "constant");
+    }
+
+    public string Version(int major, int minor) {
+        return "v" + major + "." + minor;
+    }
 }
 
 NEG
 )
-${*.cs}.pattern_regex(/"[^"]*"\s*\+\s*[a-zA-Z_]|""?\{[^}*"?:]/) as $hit
+${*.cs}.pattern_regex(/\{\\?"[^"\\]*\\?"\s*:\s*\\?"|\$@?"[^"\n]*\\?"[^"\\]+\\?"\s*:/) as $hit
 alert $hit for {
 	level: "middle",
 	title: "检测 C# JSON 注入",

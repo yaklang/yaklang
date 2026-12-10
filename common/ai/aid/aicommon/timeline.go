@@ -18,6 +18,7 @@ import (
 
 	"github.com/yaklang/yaklang/common/ai/aid/aitool"
 	"github.com/yaklang/yaklang/common/ai/ytoken"
+	"github.com/yaklang/yaklang/common/schema"
 )
 
 type Timeline struct {
@@ -33,6 +34,9 @@ type Timeline struct {
 	memoryCallbacks         timelineCallbackRegistry[TimelineMemoryEvent]
 	// Serializes runtime cache updates and their journal deltas across shared configs.
 	toolCacheMu sync.Mutex
+	// Serializes AI workspace snapshot diff+append so concurrent CRUD updates
+	// cannot create duplicate or out-of-order workspace mutations.
+	aiWorkSpaceMu sync.Mutex
 
 	extraMetaInfo    func() string // extra meta info for timeline, like runtime id, etc.
 	config           AICallerConfigIf
@@ -74,11 +78,11 @@ type Timeline struct {
 }
 
 func (m *Timeline) OrderInsertId(id int64, item *TimelineItem) {
-	m.idToTimelineItem.OrderInsert(id, item, cmp.Less[int64])
+	omap.OrderInsert(m.idToTimelineItem, id, item, cmp.Less[int64])
 }
 
 func (m *Timeline) OrderInsertTs(ts int64, item *TimelineItem) {
-	m.tsToTimelineItem.OrderInsert(ts, item, cmp.Less[int64])
+	omap.OrderInsert(m.tsToTimelineItem, ts, item, cmp.Less[int64])
 }
 
 // TimelineDumpDefaultBucketByteSize 是 Dump / GroupByMinutes 默认的字节子桶上限（64KB）。
@@ -474,12 +478,72 @@ func (m *Timeline) pushTimelineItem(ts int64, id int64, item *TimelineItem, noti
 	m.OrderInsertTs(ts, item)
 
 	m.emitTimelineItemAsync(item)
+	m.emitTimelineImagesAsync(item)
 	m.collectItemInputCallbackLocked(notifications, item)
 }
 
 func (m *Timeline) emitTimelineItemAsync(item *TimelineItem) {
 	if m.config != nil {
 		emitTimelineItemAsync(m.config.GetEmitter(), item)
+	}
+}
+
+// emitTimelineImagesAsync is the UI-facing image event. It fires once, when an
+// image-bearing item enters Timeline, and never during prompt preparation or a
+// model call. Reusing the same image in later requests therefore does not emit
+// duplicate image cards.
+func (m *Timeline) emitTimelineImagesAsync(item *TimelineItem) {
+	if m == nil || m.config == nil || item == nil {
+		return
+	}
+	emitter := m.config.GetEmitter()
+	if emitter == nil {
+		return
+	}
+	payload := timelineImageEventPayload(item)
+	if payload == nil {
+		return
+	}
+	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				log.Warnf("Timeline image async emit panic recovered: %v", r)
+			}
+		}()
+		_, _ = emitter.EmitJSON(schema.EVENT_TYPE_STRUCTURED, "image_context", payload)
+	}()
+}
+
+func timelineImageEventPayload(item *TimelineItem) map[string]any {
+	refs := timelineItemImages(item)
+	if len(refs) == 0 {
+		return nil
+	}
+	images := make([]map[string]any, 0, len(refs))
+	for _, ref := range refs {
+		if ref.Image == nil || ref.Image.ID == "" {
+			continue
+		}
+		images = append(images, map[string]any{
+			"image_id":           ref.Image.ID,
+			"mime_type":          ref.Image.MIMEType,
+			"width":              ref.Image.Width,
+			"height":             ref.Image.Height,
+			"size_bytes":         ref.Image.SizeBytes,
+			"sha256":             ref.Image.SHA256,
+			"path":               ref.Image.Path,
+			"source":             ref.Image.Source,
+			"failed_tool_result": ref.FailedToolResult,
+		})
+	}
+	if len(images) == 0 {
+		return nil
+	}
+	return map[string]any{
+		"state":            "attached",
+		"timeline_item_id": item.GetID(),
+		"history_id":       item.historyID,
+		"images":           images,
 	}
 }
 
@@ -657,7 +721,7 @@ func (m *Timeline) dumpRecentForPrompt(tokenLimit int, includeLatestModelReplay 
 	var latestReplayID int64
 	if includeLatestModelReplay {
 		for i := m.tsToTimelineItem.Len() - 1; i >= 0; i-- {
-			item, ok := m.tsToTimelineItem.GetByIndex(i)
+			item, ok := omap.GetByIndex(m.tsToTimelineItem, i)
 			if !ok || item == nil || item.deleted {
 				continue
 			}
@@ -669,7 +733,7 @@ func (m *Timeline) dumpRecentForPrompt(tokenLimit int, includeLatestModelReplay 
 		}
 	}
 	for i := m.tsToTimelineItem.Len() - 1; i >= 0; i-- {
-		item, ok := m.tsToTimelineItem.GetByIndex(i)
+		item, ok := omap.GetByIndex(m.tsToTimelineItem, i)
 		if !ok || item == nil || item.deleted || isPromotableTimelineItem(item) {
 			continue
 		}
@@ -941,7 +1005,7 @@ func (m *Timeline) ToTimelineItemOutputLastN(n int) []*TimelineItemOutput {
 
 	result := make([]*TimelineItemOutput, 0, n)
 	for i := l - 1; i >= 0 && len(result) < n; i-- {
-		item, ok := m.tsToTimelineItem.GetByIndex(i)
+		item, ok := omap.GetByIndex(m.tsToTimelineItem, i)
 		_, evidence := timelineEvidenceDisplay(item)
 		if !ok || item == nil || item.deleted || (isPromotableTimelineItem(item) && !evidence) {
 			continue

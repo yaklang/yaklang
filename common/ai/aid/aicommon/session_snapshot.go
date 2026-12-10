@@ -19,6 +19,7 @@ const (
 	SessionSnapshotSectionPerception          = "perception"
 	SessionSnapshotSectionCapabilities        = "capabilities"
 	SessionSnapshotSectionBackgroundProcesses = "background_processes"
+	SessionSnapshotSectionAttachedResources   = "attached_resources"
 
 	SessionSnapshotProcessTypeBrowser   = "browser"
 	SessionSnapshotProcessStatusRunning = "running"
@@ -34,6 +35,10 @@ type SessionSnapshot struct {
 	// CurrentRound is the 1-based ordinal of the logical session round represented
 	// by this cumulative session snapshot.
 	CurrentRound int `json:"current_round"`
+	// CurrentRoundStartAt is the Unix timestamp in seconds at which the current
+	// logical session round started. It stays fixed across retries of the same
+	// round and is 0 when no top-level round has materialized yet.
+	CurrentRoundStartAt int64 `json:"current_round_start_at"`
 	// TotalRounds counts distinct top-level logical tasks materialized in this session.
 	// Tasks that are still queued have not entered the session snapshot document
 	// and therefore are not included.
@@ -42,14 +47,17 @@ type SessionSnapshot struct {
 	Perception          *SessionSnapshotPerception         `json:"perception"`
 	Capabilities        []CapabilityInventoryItem          `json:"capabilities"`
 	BackgroundProcesses []SessionSnapshotBackgroundProcess `json:"background_processes"`
-	Tasks               []SessionSnapshotTaskSummary       `json:"tasks"`
-	Todo                *SessionSnapshotTodoSummary        `json:"todo"`
+	// AttachedResources lists the resources the user attached to this session:
+	// linked browser devices, pinned files/directories and knowledge bases.
+	AttachedResources *SessionSnapshotAttachedResources `json:"attached_resources"`
+	Tasks             []SessionSnapshotTaskSummary      `json:"tasks"`
+	Todo              *SessionSnapshotTodoSummary       `json:"todo"`
 }
 
 // SessionSnapshotTaskProjection is the task-scoped portion of a session
-// snapshot. It intentionally has no session-level current_round/total_rounds.
-// Execution.ExecutionRounds remains the number of execution steps performed by
-// the task itself.
+// snapshot. It intentionally has no session-level current_round/
+// current_round_start_at/total_rounds. Execution.ExecutionRounds remains the
+// number of execution steps performed by the task itself.
 type SessionSnapshotTaskProjection struct {
 	Revision            int64                              `json:"revision"`
 	UpdatedAt           int64                              `json:"updated_at"`
@@ -57,8 +65,11 @@ type SessionSnapshotTaskProjection struct {
 	Perception          *SessionSnapshotPerception         `json:"perception"`
 	Capabilities        []CapabilityInventoryItem          `json:"capabilities"`
 	BackgroundProcesses []SessionSnapshotBackgroundProcess `json:"background_processes"`
-	Tasks               []SessionSnapshotTaskSummary       `json:"tasks"`
-	Todo                *SessionSnapshotTodoSummary        `json:"todo"`
+	// AttachedResources keeps the attachments consumed by this task. The session
+	// projection merges them so earlier rounds stay visible.
+	AttachedResources *SessionSnapshotAttachedResources `json:"attached_resources"`
+	Tasks             []SessionSnapshotTaskSummary      `json:"tasks"`
+	Todo              *SessionSnapshotTodoSummary       `json:"todo"`
 }
 
 // SessionSnapshotBackgroundProcess describes a long-lived background resource owned by the session.
@@ -92,6 +103,12 @@ type SessionSnapshotExecution struct {
 	HTTPFlowCount     int `json:"http_flow_count"`
 	RiskCount         int `json:"risk_count"`
 	ModifiedFileCount int `json:"modified_file_count"`
+	// FileOperationCount is the number of distinct files read or written by
+	// yakit.File file actions in this projection. The count is bounded together
+	// with FileOperations; FileOperationsTruncated reports dropped entries.
+	FileOperationCount      int                            `json:"file_operation_count"`
+	FileOperations          []SessionSnapshotFileOperation `json:"file_operations"`
+	FileOperationsTruncated bool                           `json:"file_operations_truncated"`
 
 	// RiskLevelCount 按风险等级分别统计本次会话产生的风险（跨全部 callToolID 聚合）。
 	// 使用值类型：可随 stats 一起值拷贝，序列化时字段恒定存在，前端无需处理 null。
@@ -547,6 +564,7 @@ func NormalizeSessionSnapshot(snapshot *SessionSnapshot) {
 	if executionSeconds != 0 {
 		setSessionSnapshotExecutionSeconds(snapshot.Execution, executionSeconds)
 	}
+	normalizeSessionSnapshotExecutionFileOperations(snapshot.Execution)
 	if snapshot.Perception == nil {
 		snapshot.Perception = &SessionSnapshotPerception{}
 	}
@@ -556,6 +574,7 @@ func NormalizeSessionSnapshot(snapshot *SessionSnapshot) {
 	if snapshot.BackgroundProcesses == nil {
 		snapshot.BackgroundProcesses = []SessionSnapshotBackgroundProcess{}
 	}
+	snapshot.AttachedResources = NormalizeSessionSnapshotAttachedResources(snapshot.AttachedResources)
 	if snapshot.Tasks == nil {
 		snapshot.Tasks = []SessionSnapshotTaskSummary{}
 	}
@@ -578,6 +597,7 @@ func NormalizeSessionSnapshotTaskProjection(snapshot *SessionSnapshotTaskProject
 	if executionSeconds != 0 {
 		setSessionSnapshotExecutionSeconds(snapshot.Execution, executionSeconds)
 	}
+	normalizeSessionSnapshotExecutionFileOperations(snapshot.Execution)
 	if snapshot.Perception == nil {
 		snapshot.Perception = &SessionSnapshotPerception{}
 	}
@@ -587,6 +607,7 @@ func NormalizeSessionSnapshotTaskProjection(snapshot *SessionSnapshotTaskProject
 	if snapshot.BackgroundProcesses == nil {
 		snapshot.BackgroundProcesses = []SessionSnapshotBackgroundProcess{}
 	}
+	snapshot.AttachedResources = NormalizeSessionSnapshotAttachedResources(snapshot.AttachedResources)
 	if snapshot.Tasks == nil {
 		snapshot.Tasks = []SessionSnapshotTaskSummary{}
 	}
@@ -618,6 +639,7 @@ func (c *Config) BuildSessionSnapshotExecution(task AIStatefulTask) *SessionSnap
 	c.refreshSessionSnapshotDurationLocked(state, true)
 
 	copied := state.execution.stats
+	copied.FileOperations = append([]SessionSnapshotFileOperation(nil), copied.FileOperations...)
 	return &copied
 }
 

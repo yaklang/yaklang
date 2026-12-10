@@ -22,6 +22,7 @@ func FinalizeStagedProgramChecked(db *gorm.DB, staged, target string, replace bo
 	if err := validateProgramReplacement(db, staged, target); err != nil {
 		return err
 	}
+	var retired string
 	err := db.Transaction(func(tx *gorm.DB) error {
 		var count int64
 		if err := tx.Model(&IrProgram{}).Where("program_name = ?", staged).Count(&count).Error; err != nil {
@@ -37,9 +38,34 @@ func FinalizeStagedProgramChecked(db *gorm.DB, staged, target string, replace bo
 			if !replace {
 				return fmt.Errorf("program %q already exists", target)
 			}
-			if err := deleteProgramRowsForReplacement(tx, target); err != nil {
+			ref, err := programShardReference(tx, target)
+			if err != nil {
+				return err
+			}
+			if ref != "" {
+				retired, err = managedShardPath(tx, ref)
+				if err != nil {
+					return err
+				}
+				if err = deleteProgramAuditResult(tx, target); err != nil {
+					return err
+				}
+				if err = deleteProgramRiskAndScanTask(tx, target); err != nil {
+					return err
+				}
+				if err = tx.Unscoped().Where("program_name=?", target).Delete(&IrProgram{}).Error; err != nil {
+					return err
+				}
+			} else if err := deleteProgramRowsForReplacement(tx, target); err != nil {
 				return fmt.Errorf("delete program %q: %w", target, err)
 			}
+		}
+		ref, err := programShardReference(tx, staged)
+		if err != nil {
+			return err
+		}
+		if ref != "" {
+			return tx.Model(&IrProgram{}).Where("program_name=?", staged).Update("program_name", target).Error
 		}
 		if err := renameProgramRowsForReplacement(tx, staged, target); err != nil {
 			return fmt.Errorf("rename program %q to %q: %w", staged, target, err)
@@ -49,8 +75,12 @@ func FinalizeStagedProgramChecked(db *gorm.DB, staged, target string, replace bo
 	if err != nil {
 		return err
 	}
+	invalidateSourceDirectory()
 	forgetProgramCaches(staged)
 	forgetProgramCaches(target)
+	if retired != "" {
+		return retireShard(retired)
+	}
 	return nil
 }
 
@@ -85,22 +115,22 @@ func deleteProgramRowsForReplacement(tx *gorm.DB, program string) error {
 		if table == schema.TableSyntaxFlowScanTask {
 			column = "programs"
 		}
-		if err := tx.Exec(`DELETE FROM `+table+` WHERE `+column+` = ?`, program).Error; err != nil {
+		if err := nativeExec(tx, `DELETE FROM `+QuoteIdent(tx, table)+` WHERE `+QuoteIdent(tx, column)+` = ?`, program); err != nil {
 			return fmt.Errorf("%s: %w", table, err)
 		}
 	}
-	for _, table := range []string{TableIrConsts, TableIrConstPool} {
+	for _, table := range []string{TableIrConsts, TableIrConstPool, TableIrMemObjects, TableIrMemOps, TableIrAliasEdges} {
 		if !tx.HasTable(table) {
 			continue
 		}
-		if err := tx.Exec(`DELETE FROM `+table+` WHERE program_name = ?`, program).Error; err != nil {
+		if err := nativeExec(tx, `DELETE FROM `+QuoteIdent(tx, table)+` WHERE `+QuoteIdent(tx, "program_name")+` = ?`, program); err != nil {
 			return fmt.Errorf("%s: %w", table, err)
 		}
 	}
-	if err := tx.Exec(`DELETE FROM `+TableIrSources+` WHERE folder_path = ? AND file_name = ?`, "/", program).Error; err != nil {
+	if err := nativeExec(tx, `DELETE FROM `+QuoteIdent(tx, TableIrSources)+` WHERE `+QuoteIdent(tx, "folder_path")+` = ? AND `+QuoteIdent(tx, "file_name")+` = ?`, "/", program); err != nil {
 		return fmt.Errorf("%s folder row: %w", TableIrSources, err)
 	}
-	if err := tx.Exec(`DELETE FROM `+TableIrPrograms+` WHERE program_name = ?`, program).Error; err != nil {
+	if err := nativeExec(tx, `DELETE FROM `+QuoteIdent(tx, TableIrPrograms)+` WHERE `+QuoteIdent(tx, "program_name")+` = ?`, program); err != nil {
 		return fmt.Errorf("%s: %w", TableIrPrograms, err)
 	}
 	return nil
@@ -116,23 +146,23 @@ func renameProgramRowsForReplacement(tx *gorm.DB, staged, target string) error {
 		if !tx.HasTable(table) {
 			return fmt.Errorf("%s: table is missing", table)
 		}
-		if err := tx.Exec(`UPDATE `+table+` SET program_name = ? WHERE program_name = ?`, target, staged).Error; err != nil {
+		if err := nativeExec(tx, `UPDATE `+QuoteIdent(tx, table)+` SET `+QuoteIdent(tx, "program_name")+` = ? WHERE `+QuoteIdent(tx, "program_name")+` = ?`, target, staged); err != nil {
 			return fmt.Errorf("%s: %w", table, err)
 		}
 	}
-	for _, table := range []string{TableIrConsts, TableIrConstPool} {
+	for _, table := range []string{TableIrConsts, TableIrConstPool, TableIrMemObjects, TableIrMemOps, TableIrAliasEdges} {
 		if !tx.HasTable(table) {
 			continue
 		}
-		if err := tx.Exec(`UPDATE `+table+` SET program_name = ? WHERE program_name = ?`, target, staged).Error; err != nil {
+		if err := nativeExec(tx, `UPDATE `+QuoteIdent(tx, table)+` SET `+QuoteIdent(tx, "program_name")+` = ? WHERE `+QuoteIdent(tx, "program_name")+` = ?`, target, staged); err != nil {
 			return fmt.Errorf("%s: %w", table, err)
 		}
 	}
-	if err := tx.Exec(`UPDATE `+TableIrSources+` SET program_name = ?, file_name = ? WHERE folder_path = ? AND file_name = ?`,
-		target, target, "/", staged).Error; err != nil {
+	if err := nativeExec(tx, `UPDATE `+QuoteIdent(tx, TableIrSources)+` SET `+QuoteIdent(tx, "program_name")+` = ?, `+QuoteIdent(tx, "file_name")+` = ? WHERE `+QuoteIdent(tx, "folder_path")+` = ? AND `+QuoteIdent(tx, "file_name")+` = ?`,
+		target, target, "/", staged); err != nil {
 		return fmt.Errorf("%s folder row: %w", TableIrSources, err)
 	}
-	if err := tx.Exec(`UPDATE `+TableIrPrograms+` SET program_name = ? WHERE program_name = ?`, target, staged).Error; err != nil {
+	if err := nativeExec(tx, `UPDATE `+QuoteIdent(tx, TableIrPrograms)+` SET `+QuoteIdent(tx, "program_name")+` = ? WHERE `+QuoteIdent(tx, "program_name")+` = ?`, target, staged); err != nil {
 		return fmt.Errorf("%s: %w", TableIrPrograms, err)
 	}
 	return nil

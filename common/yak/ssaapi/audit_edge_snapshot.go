@@ -117,6 +117,7 @@ func (p *Program) auditEdgeSnapshotCache() *utils.CacheExWithKey[uint, *auditEdg
 			utils.WithCacheTTL(auditEdgeSnapshotTTL),
 			utils.WithCacheCapacity(auditEdgeSnapshotCapacity),
 		)
+		p.auditEdgeCacheReady.Store(true)
 	})
 	return p.auditEdgeSnapshots
 }
@@ -124,9 +125,10 @@ func (p *Program) auditEdgeSnapshotCache() *utils.CacheExWithKey[uint, *auditEdg
 // resetAuditEdgeSnapshot drops the cached result snapshots. It is used when
 // the program's result set changes.
 func (p *Program) resetAuditEdgeSnapshot() {
-	if p == nil {
+	if p == nil || !p.auditEdgeCacheReady.Load() {
 		return
 	}
-	// Purge on a cache that was never built only builds an empty one.
-	p.auditEdgeSnapshotCache().Purge()
+	if cache := p.auditEdgeSnapshots; cache != nil {
+		cache.Purge()
+	}
 }

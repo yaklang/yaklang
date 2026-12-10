@@ -260,8 +260,7 @@ func TestPrepareRejectsLowSpaceWithActionableEvidence(t *testing.T) {
 
 	_, _, err := Prepare(context.Background(), 303)
 	require.Error(t, err)
-	require.ErrorContains(t, err, "directory=\"")
-	require.ErrorContains(t, err, root)
+	require.ErrorContains(t, err, fmt.Sprintf("directory=%q", root))
 	require.ErrorContains(t, err, "available_bytes=1024")
 	require.ErrorContains(t, err, "required_minimum_bytes=4096")
 	require.ErrorContains(t, err, WorkDirEnv)

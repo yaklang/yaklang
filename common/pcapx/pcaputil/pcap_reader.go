@@ -140,5 +140,20 @@ func (r *classicPcapReader) ReadPacketData() ([]byte, gopacket.CaptureInfo, erro
 	}
 	return append([]byte(nil), raw...), ci, nil
 }
+
+// ReadPacketWithHeader reads one classic PCAP record and returns its exact
+// 16-byte record header alongside the owned packet bytes, avoiding a second
+// file read per packet when persisting lossless capture framing.
+func (r *classicPcapReader) ReadPacketWithHeader() ([16]byte, []byte, gopacket.CaptureInfo, error) {
+	var hdr [16]byte
+	if peeked, err := r.input.Peek(16); err == nil {
+		copy(hdr[:], peeked)
+	}
+	raw, ci, err := r.read()
+	if err != nil {
+		return hdr, nil, ci, err
+	}
+	return hdr, append([]byte(nil), raw...), ci, nil
+}
 func (r *classicPcapReader) LinkType() layers.LinkType { return r.link }
 func (r *classicPcapReader) Snaplen() uint32           { return r.snaplen }

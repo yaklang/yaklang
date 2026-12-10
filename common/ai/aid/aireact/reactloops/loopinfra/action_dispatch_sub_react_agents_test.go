@@ -489,12 +489,12 @@ func TestRunForkedSubReactAgentJob_SetsProcessingBeforeElaboration(t *testing.T)
 		// mock invoker cannot reach a real AI backend.
 		aicommon.WithAIRetryWaitFunc(func(ctx context.Context, _ time.Duration) error { return ctx.Err() }),
 		aicommon.WithAICallbacks(&aicommon.AICallbacks{
-			Original: func(cfg aicommon.AICallerConfigIf, _ *aicommon.AIRequest) (*aicommon.AIResponse, error) {
+			Original: aicommon.FixedAICallbackFactory(func(cfg aicommon.AICallerConfigIf, _ *aicommon.AIRequest) (*aicommon.AIResponse, error) {
 				rsp := cfg.NewAIResponse()
 				rsp.EmitOutputStream(strings.NewReader(`{"@action":"finish"}`))
 				rsp.Close()
 				return rsp, nil
-			},
+			}),
 		}),
 	)
 
@@ -547,4 +547,43 @@ func TestRunForkedSubReactAgentJob_SetsProcessingBeforeElaboration(t *testing.T)
 	default:
 		t.Fatal("goal elaboration was not invoked, so status-at-elaboration could not be observed")
 	}
+}
+
+func TestDispatchSubReactAgents_SchemaRequiresTaskNameAndGoal(t *testing.T) {
+	require.NotNil(t, loopAction_DispatchSubReactAgents)
+	opts := make([]any, 0, len(loopAction_DispatchSubReactAgents.Options))
+	for _, opt := range loopAction_DispatchSubReactAgents.Options {
+		opts = append(opts, opt)
+	}
+	schemaText := aitool.NewObjectSchema(opts...)
+	var parsed map[string]any
+	require.NoError(t, json.Unmarshal([]byte(schemaText), &parsed))
+
+	props, ok := parsed["properties"].(map[string]any)
+	require.True(t, ok)
+	dispatchesProp, ok := props["dispatches"].(map[string]any)
+	require.True(t, ok)
+	items, ok := dispatchesProp["items"].(map[string]any)
+	require.True(t, ok)
+	requiredRaw, ok := items["required"].([]any)
+	require.True(t, ok)
+
+	var required []string
+	for _, item := range requiredRaw {
+		if s, ok := item.(string); ok {
+			required = append(required, s)
+		}
+	}
+	assert.Contains(t, required, "goal")
+	assert.Contains(t, required, "task_name")
+
+	// Backward compatibility: verifier still accepts payloads omitting task_name.
+	invoker := newDispatchSubReactTestInvoker(context.Background())
+	loop := reactloops.NewMinimalReActLoop(invoker.GetConfig(), invoker)
+	action := mustBuildDispatchSubReactAction(t, map[string]any{
+		"dispatches": dispatchSubReactJobs(
+			map[string]any{"identifier": "erp-deep", "goal": "深入排查 ERP 认证后功能面"},
+		),
+	})
+	require.NoError(t, verifyDispatchSubReactAgents(loop, action))
 }

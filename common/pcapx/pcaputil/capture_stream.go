@@ -120,12 +120,13 @@ func (r *CaptureReader) readPacketData(owned bool) ([]byte, gopacket.CaptureInfo
 // engine used by ReplayPcap. Calls (including Close) are serialized. Callbacks
 // must not call back into this analyzer. Returned events own their data.
 type PacketAnalyzer struct {
-	mu     sync.Mutex
-	conf   *CaptureConfig
-	pool   *TrafficPool
-	cancel context.CancelFunc
-	number uint64
-	closed bool
+	mu      sync.Mutex
+	conf    *CaptureConfig
+	pool    *TrafficPool
+	cancel  context.CancelFunc
+	decoder offlineDecoder
+	number  uint64
+	closed  bool
 }
 
 func NewPacketAnalyzer(options ...CaptureOption) (*PacketAnalyzer, error) {
@@ -159,7 +160,7 @@ func NewPacketAnalyzer(options ...CaptureOption) (*PacketAnalyzer, error) {
 		init(p)
 	}
 	p.startWorkers()
-	return &PacketAnalyzer{conf: c, pool: p, cancel: cancel}, nil
+	return &PacketAnalyzer{conf: c, pool: p, cancel: cancel, decoder: offlineDecoder{conf: c}}, nil
 }
 func (a *PacketAnalyzer) Feed(raw []byte, ci gopacket.CaptureInfo, link layers.LinkType) error {
 	return a.feed(raw, ci, link, nil)
@@ -191,23 +192,22 @@ func (a *PacketAnalyzer) feed(raw []byte, ci gopacket.CaptureInfo, link layers.L
 	e := evidenceFrom(ci)
 	if ref != nil {
 		e.Ref = *ref
-		ci = withEvidence(ci, e)
 	}
 	if e.Ref.Number == 0 {
 		a.number++
 		e.Ref.Number = a.number
-		ci = withEvidence(ci, e)
 	} else if e.Ref.Number > a.number {
 		a.number = e.Ref.Number
 	}
 	a.pool.observeCaptureInfo(len(raw), ci)
 	if len(a.conf.onEveryPacket) > 0 || len(a.conf.beforeTransportPacket) > 0 || a.conf.Debug {
+		ci = withEvidence(ci, e)
 		packet := gopacket.NewPacket(raw, captureLinkDecoder(link), gopacket.DecodeOptions{Lazy: true, NoCopy: false, DecodeStreamsAsDatagrams: a.conf.binParser == nil})
 		packet.Metadata().CaptureInfo = ci
 		a.conf.packetHandler(a.conf.Context, packet)
 	} else {
-		d := offlineDecoder{conf: a.conf, link: link}
-		d.feed(a.conf.Context, raw, ci)
+		a.decoder.link = link
+		a.decoder.feedWithEvidence(a.conf.Context, raw, ci, e)
 	}
 	return a.pool.Err()
 }

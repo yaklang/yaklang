@@ -85,7 +85,7 @@ public class SecureKEMExample {
             KEM.Encapsulated encapsulated = encapsulator.encapsulate();
 
             // 获取封装的密钥和密文
-            byte[] encapsulatedKey = encapsulated.key();
+            javax.crypto.SecretKey encapsulatedKey = encapsulated.key();
             byte[] encapsulatedSecret = encapsulated.encapsulation();
         } catch (Exception e) {
             e.printStackTrace();
@@ -146,7 +146,7 @@ public class SecureKEMExample {
             // 执行密钥封装
             KEM.Encapsulated encapsulated = encapsulator.encapsulate();
             // 获取封装的密钥和密文
-            byte[] encapsulatedKey = encapsulated.key();
+            javax.crypto.SecretKey encapsulatedKey = encapsulated.key();
             byte[] encapsulatedSecret = encapsulated.encapsulation();
         } catch (Exception e) {
             e.printStackTrace();

@@ -13,33 +13,33 @@ SQL注入是由于应用程序未对用户输入进行严格的过滤或参数�
 ```go
 package main
 import (
-"database/sql"
-"fmt"
-"log"
-_ "github.com/mattn/go-sqlite3" // SQLite 驱动
+    "database/sql"
+    "fmt"
+    "log"
+    _ "github.com/mattn/go-sqlite3" // SQLite 驱动
 )
 func main() {
-db, err := sql.Open("sqlite3", "example.db")
-if err != nil {
-log.Fatal(err)
-}
-defer db.Close()
-userInput := "1 OR 1=1"
-query := fmt.Sprintf("SELECT * FROM users WHERE id = %s", userInput) // 直接拼接用户输入
-rows, err := db.Query(query)
-if err != nil {
-log.Fatal(err)
-}
-defer rows.Close()
-for rows.Next() {
-var id int
-var name string
-var age int
-if err := rows.Scan(&id, &name, &age); err != nil {
-log.Fatal(err)
-}
-fmt.Printf("ID: %d, Name: %s, Age: %d\n", id, name, age)
-}
+    db, err := sql.Open("sqlite3", "example.db")
+    if err != nil {
+        log.Fatal(err)
+    }
+    defer db.Close()
+    userInput := "1 OR 1=1"
+    query := fmt.Sprintf("SELECT * FROM users WHERE id = %s", userInput) // 直接拼接用户输入
+    rows, err := db.Query(query)
+    if err != nil {
+        log.Fatal(err)
+    }
+    defer rows.Close()
+    for rows.Next() {
+        var id int
+        var name string
+        var age int
+        if err := rows.Scan(&id, &name, &age); err != nil {
+            log.Fatal(err)
+        }
+        fmt.Printf("ID: %d, Name: %s, Age: %d\n", id, name, age)
+    }
 }
 ```
 上述代码中，攻击者可以通过输入 `1 OR 1=1` 绕过业务逻辑，导致所有用户数据被泄露。
@@ -57,39 +57,40 @@ DESC
 ```go
 package main
 import (
-"database/sql"
-"log"
-_ "github.com/mattn/go-sqlite3" // SQLite 驱动
+    "fmt"
+    "database/sql"
+    "log"
+    _ "github.com/mattn/go-sqlite3" // SQLite 驱动
 )
 func main() {
-db, err := sql.Open("sqlite3", "example.db")
-if err != nil {
-log.Fatal(err)
-}
-defer db.Close()
-userInput := "1"
-query := "SELECT * FROM users WHERE id = ?" // 使用占位符
-rows, err := db.Query(query, userInput) // 绑定参数
-if err != nil {
-log.Fatal(err)
-}
-defer rows.Close()
-for rows.Next() {
-var id int
-var name string
-var age int
-if err := rows.Scan(&id, &name, &age); err != nil {
-log.Fatal(err)
-}
-fmt.Printf("ID: %d, Name: %s, Age: %d\n", id, name, age)
-}
+    db, err := sql.Open("sqlite3", "example.db")
+    if err != nil {
+        log.Fatal(err)
+    }
+    defer db.Close()
+    userInput := "1"
+    query := "SELECT * FROM users WHERE id = ?" // 使用占位符
+    rows, err := db.Query(query, userInput) // 绑定参数
+    if err != nil {
+        log.Fatal(err)
+    }
+    defer rows.Close()
+    for rows.Next() {
+        var id int
+        var name string
+        var age int
+        if err := rows.Scan(&id, &name, &age); err != nil {
+            log.Fatal(err)
+        }
+        fmt.Printf("ID: %d, Name: %s, Age: %d\n", id, name, age)
+    }
 }
 ```
 #### 2. 输入合法性校验
 对用户输入实施类型、格式或范围限制，拒绝非法输入。
 ```go
 if !regexp.MustCompile(`^[0-9]+$`).MatchString(userInput) {
-log.Fatal("输入必须为数字")
+    log.Fatal("输入必须为数字")
 }
 ```
 #### 3. 使用ORM框架
@@ -97,12 +98,12 @@ log.Fatal("输入必须为数字")
 ```go
 import "gorm.io/gorm"
 func main() {
-db, err := gorm.Open(sqlite.Open("example.db"), &gorm.Config{})
-if err != nil {
-log.Fatal(err)
-}
-var user User
-db.Where("id = ?", userInput).First(&user) // 安全参数占位符
+    db, err := gorm.Open(sqlite.Open("example.db"), &gorm.Config{})
+    if err != nil {
+        log.Fatal(err)
+    }
+    var user User
+    db.Where("id = ?", userInput).First(&user) // 安全参数占位符
 }
 ```
 SOLUTION
@@ -130,39 +131,40 @@ alert $output for {
 ```go
 package main
 import (
-"database/sql"
-"log"
-_ "github.com/mattn/go-sqlite3" // SQLite 驱动
+    "fmt"
+    "database/sql"
+    "log"
+    _ "github.com/mattn/go-sqlite3" // SQLite 驱动
 )
 func main() {
-db, err := sql.Open("sqlite3", "example.db")
-if err != nil {
-log.Fatal(err)
-}
-defer db.Close()
-userInput := "1"
-query := "SELECT * FROM users WHERE id = ?" // 使用占位符
-rows, err := db.Query(query, userInput) // 绑定参数
-if err != nil {
-log.Fatal(err)
-}
-defer rows.Close()
-for rows.Next() {
-var id int
-var name string
-var age int
-if err := rows.Scan(&id, &name, &age); err != nil {
-log.Fatal(err)
-}
-fmt.Printf("ID: %d, Name: %s, Age: %d\n", id, name, age)
-}
+    db, err := sql.Open("sqlite3", "example.db")
+    if err != nil {
+        log.Fatal(err)
+    }
+    defer db.Close()
+    userInput := "1"
+    query := "SELECT * FROM users WHERE id = ?" // 使用占位符
+    rows, err := db.Query(query, userInput) // 绑定参数
+    if err != nil {
+        log.Fatal(err)
+    }
+    defer rows.Close()
+    for rows.Next() {
+        var id int
+        var name string
+        var age int
+        if err := rows.Scan(&id, &name, &age); err != nil {
+            log.Fatal(err)
+        }
+        fmt.Printf("ID: %d, Name: %s, Age: %d\n", id, name, age)
+    }
 }
 ```
 #### 2. 输入合法性校验
 对用户输入实施类型、格式或范围限制，拒绝非法输入。
 ```go
 if !regexp.MustCompile(`^[0-9]+$`).MatchString(userInput) {
-log.Fatal("输入必须为数字")
+    log.Fatal("输入必须为数字")
 }
 ```
 #### 3. 使用ORM框架
@@ -170,12 +172,12 @@ log.Fatal("输入必须为数字")
 ```go
 import "gorm.io/gorm"
 func main() {
-db, err := gorm.Open(sqlite.Open("example.db"), &gorm.Config{})
-if err != nil {
-log.Fatal(err)
-}
-var user User
-db.Where("id = ?", userInput).First(&user) // 安全参数占位符
+    db, err := gorm.Open(sqlite.Open("example.db"), &gorm.Config{})
+    if err != nil {
+        log.Fatal(err)
+    }
+    var user User
+    db.Where("id = ?", userInput).First(&user) // 安全参数占位符
 }
 ```
 SOLUTION
@@ -189,33 +191,33 @@ SQL注入是由于应用程序未对用户输入进行严格的过滤或参数�
 ```go
 package main
 import (
-"database/sql"
-"fmt"
-"log"
-_ "github.com/mattn/go-sqlite3" // SQLite 驱动
+    "database/sql"
+    "fmt"
+    "log"
+    _ "github.com/mattn/go-sqlite3" // SQLite 驱动
 )
 func main() {
-db, err := sql.Open("sqlite3", "example.db")
-if err != nil {
-log.Fatal(err)
-}
-defer db.Close()
-userInput := "1 OR 1=1"
-query := fmt.Sprintf("SELECT * FROM users WHERE id = %s", userInput) // 直接拼接用户输入
-rows, err := db.Query(query)
-if err != nil {
-log.Fatal(err)
-}
-defer rows.Close()
-for rows.Next() {
-var id int
-var name string
-var age int
-if err := rows.Scan(&id, &name, &age); err != nil {
-log.Fatal(err)
-}
-fmt.Printf("ID: %d, Name: %s, Age: %d\n", id, name, age)
-}
+    db, err := sql.Open("sqlite3", "example.db")
+    if err != nil {
+        log.Fatal(err)
+    }
+    defer db.Close()
+    userInput := "1 OR 1=1"
+    query := fmt.Sprintf("SELECT * FROM users WHERE id = %s", userInput) // 直接拼接用户输入
+    rows, err := db.Query(query)
+    if err != nil {
+        log.Fatal(err)
+    }
+    defer rows.Close()
+    for rows.Next() {
+        var id int
+        var name string
+        var age int
+        if err := rows.Scan(&id, &name, &age); err != nil {
+            log.Fatal(err)
+        }
+        fmt.Printf("ID: %d, Name: %s, Age: %d\n", id, name, age)
+    }
 }
 ```
 上述代码中，攻击者可以通过输入 `1 OR 1=1` 绕过业务逻辑，导致所有用户数据被泄露。

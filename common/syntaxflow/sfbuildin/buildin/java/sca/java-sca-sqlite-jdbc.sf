@@ -45,7 +45,7 @@ implementation 'org.xerial:sqlite-jdbc:3.40.1.0' // 使用安全的版本
 String dbName = request.getParameter("dbName"); // 用户输入数据库名称
 // 仅允许预定义的数据库名称
 if (!("users.sqlite".equals(dbName) || "products.sqlite".equals(dbName))) {
-throw new IllegalArgumentException("Invalid database name");
+    throw new IllegalArgumentException("Invalid database name");
 }
 String url = "jdbc:sqlite:" + dbName; // 使用校验后的或硬编码的名称
 Connection connection = DriverManager.getConnection(url);
@@ -59,7 +59,7 @@ REFERENCE
 	title_zh: "数据流：SCA: 检测 Java sqlite-jdbc 依赖漏洞"
 )
 
-__dependency__.*sqlite*jdbc.version as $ver;
+__dependency__./^org\.xerial:sqlite-jdbc$/.version as $ver;
 
 $ver in [3.8.9,3.36.0] as $vuln_sqlite_jdbc;
 alert $vuln_sqlite_jdbc for {
@@ -89,7 +89,7 @@ implementation 'org.xerial:sqlite-jdbc:3.40.1.0' // 使用安全的版本
 String dbName = request.getParameter("dbName"); // 用户输入数据库名称
 // 仅允许预定义的数据库名称
 if (!("users.sqlite".equals(dbName) || "products.sqlite".equals(dbName))) {
-throw new IllegalArgumentException("Invalid database name");
+    throw new IllegalArgumentException("Invalid database name");
 }
 String url = "jdbc:sqlite:" + dbName; // 使用校验后的或硬编码的名称
 Connection connection = DriverManager.getConnection(url);
@@ -137,6 +137,11 @@ desc(
     </dependencies>
 </project>
 POS
+	'safefile://unrelated/pom.xml': <<<NEGATIVE_COORDINATE
+<project><modelVersion>4.0.0</modelVersion><dependencies><dependency>
+    <groupId>org.example.audit</groupId><artifactId>demo-sqlite-jdbc</artifactId><version>3.36.0</version>
+</dependency></dependencies></project>
+NEGATIVE_COORDINATE
 	'safefile://safe/pom.xml': <<<NEG
 <?xml version="1.0" encoding="UTF-8"?>
 <project xmlns="http://maven.apache.org/POM/4.0.0"

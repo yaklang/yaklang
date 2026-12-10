@@ -387,56 +387,54 @@ retry:
 	return genip
 }
 
-func (v *RuleSyntaxVisitor) VisitSrcAddress(i *parser.Src_addressContext) *AddressRule {
-	return v.VisitAddress(i.Address().(*parser.AddressContext))
-}
-
-func (v *RuleSyntaxVisitor) VisitDstAddress(i *parser.Dest_addressContext) *AddressRule {
-	return v.VisitAddress(i.Address().(*parser.AddressContext))
-}
-
 func (v *RuleSyntaxVisitor) VisitAddress(i *parser.AddressContext) (addr *AddressRule) {
 	if i == nil {
 		return nil
 	}
-	addr = &AddressRule{Config: v.Config}
-	defer func() {
-		if addr != nil {
-			addr.Prepare()
+	cacheKey := ""
+	if v != nil {
+		cacheKey = trim(v.ctxTextNoWS(i))
+		if cached, ok := v.addrCache[cacheKey]; ok {
+			return cached
 		}
-	}()
-	if i.Any() != nil {
+	}
+	addr = &AddressRule{Config: v.Config}
+	switch {
+	case i.GetAnyTok() != nil:
 		addr.Any = true
-		return addr
-	}
-	if i.Negative() != nil {
+	case i.GetNeg() != nil:
 		addr.Negative = true
-		addr.SubRules = append(addr.SubRules, v.VisitAddress(i.Address(0).(*parser.AddressContext)))
-		return addr
-	}
-	switch true {
-	case i.Ipv4() != nil:
-		addr.IPv4CIDR = trim(i.Ipv4().GetText())
-		return addr
-	case i.Ipv6() != nil:
-		addr.IPv6CIDR = trim(i.Ipv6().GetText())
-		return addr
-	case i.Environment_var() != nil:
-		addr.Env = strings.Trim(trim(i.Environment_var().GetText()), "${}")
-		return addr
-	case len(i.AllAddress()) > 0:
-		var subs []*AddressRule
-		for _, r := range i.AllAddress() {
+		if sub, _ := i.GetSub().(*parser.AddressContext); sub != nil {
+			addr.SubRules = append(addr.SubRules, v.VisitAddress(sub))
+		}
+	case i.GetV4() != nil:
+		addr.IPv4CIDR = strings.Clone(trim(v.ctxTextNoWS(i.GetV4())))
+	case i.GetV6() != nil:
+		addr.IPv6CIDR = strings.Clone(trim(v.ctxTextNoWS(i.GetV6())))
+	case i.GetDollar() != nil && i.GetEnv() != nil:
+		addr.Env = strings.Clone(trim(v.tokenSpan(i.GetEnv())))
+	case len(i.GetItems()) > 0:
+		items := i.GetItems()
+		subs := make([]*AddressRule, 0, len(items))
+		for _, r := range items {
 			if r == nil {
 				continue
 			}
 			subs = append(subs, v.VisitAddress(r.(*parser.AddressContext)))
 		}
 		addr.SubRules = subs
-		return addr
 	default:
-		log.Debugf("unhandled unit: %v", i.GetText())
+		if v != nil && v.CharStream != nil && i.GetStart() != nil && i.GetStop() != nil {
+			log.Debugf("unhandled unit: %v", v.CharStream.GetText(i.GetStart().GetStart(), i.GetStop().GetStop()))
+		}
 		addr.Any = true
-		return addr
 	}
+	addr.Prepare()
+	if v != nil && cacheKey != "" {
+		if v.addrCache == nil {
+			v.addrCache = make(map[string]*AddressRule, 32)
+		}
+		v.addrCache[strings.Clone(cacheKey)] = addr
+	}
+	return addr
 }

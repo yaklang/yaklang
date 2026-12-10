@@ -35,6 +35,12 @@ func TestDefaultCompileExcludePatterns(t *testing.T) {
 	require.Contains(t, patterns, "**/fixtures/**")
 	require.Contains(t, patterns, "yakit-projects/**")
 
+	// macOS archive metadata: the "__MACOSX" tree and its "._name" sidecars.
+	require.Contains(t, patterns, "__MACOSX/**")
+	require.Contains(t, patterns, "**/__MACOSX/**")
+	require.Contains(t, patterns, "._*")
+	require.Contains(t, patterns, "**/._*")
+
 	// Aggregated language-specific defaults: file globs.
 	require.Contains(t, patterns, "**/*_test.go")
 	require.Contains(t, patterns, "**/*.min.js")
@@ -75,6 +81,16 @@ func TestDefaultCompileExcludePatterns(t *testing.T) {
 }
 
 func TestBuildCompileExcludeFunc(t *testing.T) {
+	t.Run("Go package source and dependency trees", func(t *testing.T) {
+		exclude := BuildCompileExcludeFunc(nil, "", true)
+		require.False(t, exclude("pkg"))
+		require.False(t, exclude("/pkg/service/handler.go"))
+		require.False(t, exclude("internal/pkg/service/handler.go"))
+		require.True(t, exclude("/go/pkg/mod"))
+		require.True(t, exclude("tools/go/pkg/mod/example.org/module@v1.0.0/handler.go"))
+		require.True(t, exclude("vendor/example.org/module/handler.go"))
+		require.True(t, exclude("node_modules/pkg/handler.go"))
+	})
 	t.Run("user pattern", func(t *testing.T) {
 		exclude := BuildCompileExcludeFunc([]string{"vendor"}, "", true)
 		require.True(t, exclude("vendor"))
@@ -222,6 +238,11 @@ func TestBuildCompileExcludeFunc(t *testing.T) {
 		require.True(t, exclude("yakit-projects/default/1.yak"))
 		// OS metadata
 		require.True(t, exclude(".DS_Store"))
+		// macOS archive metadata: binary sidecars inherit the original suffix.
+		require.True(t, exclude("__MACOSX"))
+		require.True(t, exclude("__MACOSX/src/main/java/._App.java"))
+		require.True(t, exclude("src/main/java/._App.java"))
+		require.False(t, exclude("src/main/java/App.java"))
 	})
 
 	t.Run("default vendor", func(t *testing.T) {

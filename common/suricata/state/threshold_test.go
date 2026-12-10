@@ -88,3 +88,47 @@ func TestThresholdEpochIsolationSpecAndCapacity(t *testing.T) {
 		t.Fatalf("spec mismatch err=%v", err)
 	}
 }
+
+func TestThresholdBackoffAndCleanup(t *testing.T) {
+	start := time.Unix(100, 0)
+	clock := newFakeClock(start)
+	cfg := testConfig()
+	cfg.FlowIdleTimeout = 5 * time.Second
+	store, err := NewStore(cfg, clock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer store.Close()
+
+	key := FlowThresholdKey(99, testFlow(1, 1, 7))
+	spec := ThresholdSpec{Mode: ThresholdBackoff, Count: 1, Multiplier: 2}
+	var alertedAt []uint64
+	for i := 1; i <= 10; i++ {
+		res, err := store.CheckThreshold(key, spec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.Alert {
+			alertedAt = append(alertedAt, res.Count)
+		}
+		// Advance time < FlowIdleTimeout; Cleanup must NOT evict backoff state prematurely.
+		clock.Set(start.Add(time.Duration(i) * 100 * time.Millisecond))
+		if removed, err := store.Cleanup(time.Time{}); err != nil || removed != 0 {
+			t.Fatalf("backoff cleaned prematurely at iter %d: removed=%d err=%v", i, removed, err)
+		}
+	}
+	want := []uint64{1, 2, 4, 8}
+	if len(alertedAt) != len(want) {
+		t.Fatalf("alertedAt=%v want=%v", alertedAt, want)
+	}
+	for i := range want {
+		if alertedAt[i] != want[i] {
+			t.Fatalf("alertedAt=%v want=%v", alertedAt, want)
+		}
+	}
+	// Advance past FlowIdleTimeout -> Cleanup reaps the idle backoff entry.
+	clock.Set(start.Add(10 * time.Second))
+	if removed, err := store.Cleanup(time.Time{}); err != nil || removed != 1 {
+		t.Fatalf("idle backoff cleanup removed=%d err=%v", removed, err)
+	}
+}

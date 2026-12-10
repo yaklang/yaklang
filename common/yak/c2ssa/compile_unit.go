@@ -13,6 +13,10 @@ import (
 // extension (e.g. `#include "util"`).
 var cIncludeExtCandidates = []string{".h", ".hpp", ".hxx", ".c", ".cc", ".cpp", ".cxx"}
 
+// CompileUnitDependencyGraphComplete reports a complete static graph: every
+// #include resolves to the unit that owns the included file.
+func (*SSABuilder) CompileUnitDependencyGraphComplete() bool { return true }
+
 // CompileUnitDependencies extracts C/C++ #include edges by resolving include
 // paths against a file/path index. An include resolves to the unit that owns
 // the referenced file; quoted includes are also tried relative to the
@@ -34,7 +38,7 @@ func (*SSABuilder) CompileUnitDependencies(fs filesys_interface.FileSystem, unit
 			if !strings.EqualFold(fs.Ext(file), ".c") && !strings.EqualFold(fs.Ext(file), ".h") {
 				continue
 			}
-			data, err := filesys.ReadFileRaw(fs, file)
+			data, err := readUnitSourceRaw(fs, file)
 			if err != nil {
 				continue
 			}
@@ -54,6 +58,21 @@ func (*SSABuilder) CompileUnitDependencies(fs filesys_interface.FileSystem, unit
 		}
 	}
 	return ssa.DedupeUnitRefs(edges)
+}
+
+// readUnitSourceRaw reads unexpanded source without running the read hooks.
+//
+// A VirtualFS or archive FS keys entries without the leading separator while a
+// scan may hand out "/a/b.c"; without the retry every include in such a project
+// is silently unresolvable, which turns an entry cut into "seed only".
+func readUnitSourceRaw(fs filesys_interface.FileSystem, file string) ([]byte, error) {
+	data, err := filesys.ReadFileRaw(fs, file)
+	if err != nil {
+		if normalized := ssa.NormalizeUnitPath(fs, file); normalized != file {
+			data, err = filesys.ReadFileRaw(fs, normalized)
+		}
+	}
+	return data, err
 }
 
 // hasMacroInclude reports whether src contains an #include whose operand is not
@@ -108,12 +127,21 @@ func resolveCInclude(fs filesys_interface.FileSystem, fileToKey, pathToKey map[s
 			return key
 		}
 	}
-	// Fallback: the include path (or its directory) is itself a unit directory.
+	// Fallback: the include names a path with no unit of its own, which is the
+	// normal case for headers (C partitions handler files only). The unit that
+	// owns the containing directory is the one that compiles the header, so it
+	// must stay reachable. If no unit owns that directory either, return "" and
+	// let the caller keep everything.
 	if key := pathToKey[ssa.CleanUnitPath(fs, raw)]; key != "" {
 		return key
 	}
 	if key := pathToKey[ssa.UnitDir(fs, raw)]; key != "" {
 		return key
+	}
+	for _, c := range candidates {
+		if key := pathToKey[ssa.UnitDir(fs, c)]; key != "" {
+			return key
+		}
 	}
 	return ""
 }

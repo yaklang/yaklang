@@ -1,0 +1,63 @@
+desc(
+	mode: "struct"
+	language: "lua"
+	title: "结构匹配：lua-resty-http request_uri 使用用户可控 URL"
+	title_zh: "结构匹配：lua-resty-http request_uri 使用用户可控 URL"
+	type: vuln
+	level: "middle"
+	rule_id: "lua-resty-http-request-uri-ssrf"
+	risk: "ssrf"
+	cwe: "CWE-918"
+	desc: <<<DESC
+### 规则说明
+lua-resty-http 的 `request_uri` 直接连接参数中的 URL。URL 来自 `ngx.var` 时，攻击者
+可以让 worker 向任意主机和端口发起请求，访问内网服务、云元数据接口或本机管理端口。
+
+### 风险类型
+ssrf
+
+### 影响
+攻击者可以探测和访问内网资源、读取实例元数据凭据、触发内部 API，或利用可访问的服务
+扩大攻击面。
+
+### 检测方式
+这条规则使用 struct 模式，在 Lua SSA 上按方法名 `request_uri`、接收者包含 `http.new`
+以及 URL 实参不是常量来过滤。固定 URL（例如健康检查地址）不会告警。SSA 不能证明 URL
+是否经过域名白名单校验。
+
+### 参考
+- [CWE-918：服务端请求伪造（SSRF）](https://cwe.mitre.org/data/definitions/918.html)
+- [lua-resty-http 文档](https://github.com/ledgetech/lua-resty-http)
+DESC
+	solution: <<<SOLUTION
+- 不要把请求参数直接作为 URL。只允许固定的上游服务名。
+- 必须访问外部地址时，使用域名和端口白名单，并在解析后校验 IP 不属于内网。
+- 禁止访问 `127.0.0.0/8`、`10.0.0.0/8`、`172.16.0.0/12`、`192.168.0.0/16`、
+  `169.254.0.0/16` 和 IPv6 本地地址。
+- 关闭自动跟随重定向，或对每一跳重新校验目标。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-918](https://cwe.mitre.org/data/definitions/918.html)
+REFERENCE
+	alert_num: 1
+	"file://bad.lua": <<<POS
+local http = require("resty.http")
+local client = http.new()
+client:request_uri(ngx.var.arg_url)
+POS
+	"safefile://ok.lua": <<<NEG
+local http = require("resty.http")
+local client = http.new()
+client:request_uri("https://api.example.com/health")
+NEG
+)
+
+*.request_uri?(*?{have: /http\.new/}, *?{!opcode: const}) as $hit
+
+alert $hit for {
+	level: "middle",
+	title: "结构匹配：lua-resty-http request_uri 使用用户可控 URL",
+	title_zh: "结构匹配：lua-resty-http request_uri 使用用户可控 URL",
+	message: "检测到结构匹配：lua-resty-http request_uri 使用用户可控 URL，请确认数据来源并人工复核。",
+	risk: "ssrf",
+}

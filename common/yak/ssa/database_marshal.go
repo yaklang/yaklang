@@ -1,6 +1,7 @@
 package ssa
 
 import (
+	"github.com/yaklang/gorm"
 	"reflect"
 
 	"github.com/yaklang/yaklang/common/go-funk"
@@ -8,31 +9,6 @@ import (
 
 	"github.com/yaklang/yaklang/common/yak/ssa/ssadb"
 )
-
-func (i anInstruction) MarshalInstruction(code *ssadb.IrCode) {
-
-}
-
-func (anValue anValue) MarshalValue(ir *ssadb.IrCode) {
-	defer func() {
-		if msg := recover(); msg != nil {
-			log.Errorf("value2IrCode panic: %s", msg)
-			utils.PrintCurrentGoroutineRuntimeStack()
-		}
-	}()
-
-	// code.Defs == v.value
-
-	// // value
-	// for _, def := range value.GetValues() {
-	// 	if def == nil {
-	// 		log.Infof("BUG: value[%s: %s] def is nil", value, value.GetRange())
-	// 		continue
-	// 	}
-	// 	ir.Defs = append(ir.Defs, int64(def.GetId()))
-	// }
-
-}
 
 func fetchIds(origin any) any {
 	var ids []int64
@@ -293,6 +269,9 @@ func marshalExtraInformation(raw Instruction) map[string]any {
 		// params["member_call_obj"] = ret.GetObject()
 	case *Phi:
 		params["phi_edges"] = ret.Edge
+		if ret.SelectBranch > 0 {
+			params["phi_select_branch"] = ret.SelectBranch
+		}
 		if len(ret.LoopCarriedEdges) > 0 {
 			params["phi_loop_carried_edges"] = ret.LoopCarriedEdges
 		}
@@ -455,6 +434,7 @@ func unmarshalExtraInformation(cache *ProgramCache, inst Instruction, ir *ssadb.
 		ret.MemberCallKey = utils.MapGetInt64(params, "member_call_key")
 	case *Phi:
 		ret.Edge = utils.MapGetInt64Slice(params, "phi_edges")
+		ret.SelectBranch = utils.MapGetInt64(params, "phi_select_branch")
 		ret.LoopCarriedEdges = utils.MapGetInt64Slice(params, "phi_loop_carried_edges")
 		ret.CFGEntryBasicBlock = utils.MapGetInt64(params, "cfg_entry")
 	case *Return:
@@ -482,7 +462,11 @@ func unmarshalExtraInformation(cache *ProgramCache, inst Instruction, ir *ssadb.
 		// const_id. GetIrConstValue answers from the program's short-const
 		// cache, so this is a map lookup unless the value is long.
 		if ir.ConstID != 0 {
-			if value := ssadb.GetIrConstValue(nil, ir.ProgramName, ir.ConstID); value != nil {
+			var db *gorm.DB
+			if cache != nil {
+				db = cache.db
+			}
+			if value := ssadb.GetIrConstValue(db, ir.ProgramName, ir.ConstID); value != nil {
 				raw := value.Raw()
 				c := newConstByMap(raw)
 				if c == nil {
@@ -548,11 +532,13 @@ func unmarshalExtraInformation(cache *ProgramCache, inst Instruction, ir *ssadb.
 			ret.FreeValues = make(map[*Variable]int64)
 		}
 		progName := ""
+		var prog *Program
 		if cache != nil && cache.program != nil {
-			progName = cache.program.GetProgramName()
+			prog = cache.program
+			progName = prog.GetProgramName()
 		}
 		for k, v := range free_values {
-			variable := GetVariableFromDB(v, k, progName)
+			variable := getVariableFromDBIn(prog.databaseDB(), v, k, progName)
 			RestoreVariableFinish(variable)
 			ret.FreeValues[variable] = v
 		}

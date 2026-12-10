@@ -40,16 +40,19 @@ type forwardState struct {
 	armed    bool
 }
 
-var forwardStates sync.Map
+type forwardStateKey struct{}
 
 // withForwardState locks the library's forward set. A resolver may drop the set
 // once it is empty; the caller rechecks so it cannot append to a deleted one.
 func withForwardState(lib *ssa.Program, fn func(*forwardState)) {
+	if lib == nil {
+		return
+	}
 	for {
-		actual, _ := forwardStates.LoadOrStore(lib, &forwardState{})
+		actual, _ := lib.AnalysisCache.LoadOrStore(forwardStateKey{}, &forwardState{})
 		state := actual.(*forwardState)
 		state.mu.Lock()
-		if current, ok := forwardStates.Load(lib); ok && current == state {
+		if current, ok := lib.AnalysisCache.Load(forwardStateKey{}); ok && current == state {
 			fn(state)
 			state.mu.Unlock()
 			return
@@ -59,9 +62,12 @@ func withForwardState(lib *ssa.Program, fn func(*forwardState)) {
 }
 
 func dropForwardStateIfIdle(lib *ssa.Program) {
+	if lib == nil {
+		return
+	}
 	withForwardState(lib, func(state *forwardState) {
 		if len(state.items) == 0 && len(state.embedded) == 0 && !state.armed {
-			forwardStates.CompareAndDelete(lib, state)
+			lib.AnalysisCache.CompareAndDelete(forwardStateKey{}, state)
 		}
 	})
 }

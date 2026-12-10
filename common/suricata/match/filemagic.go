@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/yaklang/yaklang/common/suricata/data/modifier"
+	"github.com/yaklang/yaklang/common/suricata/rule"
 )
 
 // DetectFileMagic returns a libmagic-compatible file type description string
@@ -153,11 +154,25 @@ func isPOSIXTar(data []byte) bool {
 // extractFileDataForTCPWithOffset returns the file payload carried in a TCP
 // stream together with the byte offset in raw where that file payload begins.
 // When the stream carries an HTTP request/response, it extracts the HTTP body
-// (unwrapping multipart/form-data file parts when present); otherwise it
-// returns the raw TCP payload at offset 0.
+// (unwrapping multipart/form-data file parts when present); when it carries an
+// SMTP transaction with a complete DATA block, it extracts the MIME-decoded
+// body; otherwise it returns the raw TCP payload at offset 0.
 func extractFileDataForTCPWithOffset(raw []byte) ([]byte, int) {
-	if len(raw) == 0 || !LooksLikeHTTP(raw) {
-		return raw, 0
+	data, startOff, _ := extractFileDataForTCPWithSpan(raw)
+	return data, startOff
+}
+
+func extractFileDataForTCPWithSpan(raw []byte) ([]byte, int, int) {
+	if len(raw) == 0 {
+		return raw, 0, 0
+	}
+	if !LooksLikeHTTP(raw) {
+		if looksLikeSMTP(raw) {
+			if data, startOff, endOff := extractSMTPFileData(raw); len(data) > 0 && endOff > startOff {
+				return data, startOff, endOff
+			}
+		}
+		return raw, 0, 0
 	}
 	sepIdx := bytes.Index(raw, []byte("\r\n\r\n"))
 	sepLen := 4
@@ -166,7 +181,7 @@ func extractFileDataForTCPWithOffset(raw []byte) ([]byte, int) {
 		sepLen = 2
 	}
 	if sepIdx < 0 || sepIdx+sepLen >= len(raw) {
-		return raw, 0
+		return raw, 0, 0
 	}
 	headers := raw[:sepIdx]
 	bodyOffset := sepIdx + sepLen
@@ -186,7 +201,7 @@ func extractFileDataForTCPWithOffset(raw []byte) ([]byte, int) {
 					_ = part.Close()
 					if readErr == nil && len(partBytes) > 0 {
 						if part.FileName() != "" || DetectFileMagic(partBytes) != "data" {
-							return partBytes, bodyOffset
+							return partBytes, bodyOffset, 0
 						}
 					}
 				}
@@ -196,10 +211,10 @@ func extractFileDataForTCPWithOffset(raw []byte) ([]byte, int) {
 
 	if ce := extractHeaderValue(headers, "Content-Encoding"); ce != "" {
 		if decoded, ok := decompressHTTPBody(body, ce); ok && len(decoded) > 0 {
-			return decoded, bodyOffset
+			return decoded, bodyOffset, 0
 		}
 	}
-	return body, bodyOffset
+	return body, bodyOffset, 0
 }
 
 func extractFileDataForTCP(raw []byte) []byte {
@@ -225,10 +240,31 @@ func fileSizeMatcher(c *matchContext) error {
 	if c.Rule == nil || c.Rule.ContentRuleConfig == nil || c.Rule.ContentRuleConfig.FileSize == nil {
 		return nil
 	}
+	cfg := c.Rule.ContentRuleConfig
+	if c.statefulFileMode {
+		if c.hasExplicitFile {
+			if cfg.FileSizeDir != rule.SubDirAny && c.explicitFileDir != rule.SubDirAny && cfg.FileSizeDir != c.explicitFileDir {
+				c.Reject()
+				return nil
+			}
+			c.Must(len(c.explicitFileData) > 0 && cfg.FileSize.Match(len(c.explicitFileData)))
+			return nil
+		}
+		if c.sharedHTTP != nil {
+			if size, ok := c.sharedHTTP.fileSizeForDir(cfg.FileSizeDir); ok {
+				c.Must(cfg.FileSize.Match(size))
+				return nil
+			}
+			c.Reject()
+			return nil
+		}
+		c.Reject()
+		return nil
+	}
 	data := c.GetBuffer(modifier.FileData)
 	if len(data) == 0 {
 		data = c.GetBuffer(modifier.Default)
 	}
-	c.Must(len(data) > 0 && c.Rule.ContentRuleConfig.FileSize.Match(len(data)))
+	c.Must(len(data) > 0 && cfg.FileSize.Match(len(data)))
 	return nil
 }

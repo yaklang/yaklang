@@ -17,6 +17,9 @@ var _ = sync.Once{}
 
 type LuaParser struct {
 	*antlr.BaseParser
+	// Grammar author supplied members of the instance struct
+
+	disableFastPrediction bool
 }
 
 var LuaParserParserStaticData struct {
@@ -460,19 +463,12 @@ func NewChunkContext(parser antlr.Parser, parent antlr.ParserRuleContext, invoki
 func (s *ChunkContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *ChunkContext) Block() IBlockContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IBlockContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IBlockContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IBlockContext)
+	return nil
 }
 
 func (s *ChunkContext) EOF() antlr.TerminalNode {
@@ -492,6 +488,7 @@ func (p *LuaParser) Chunk() (localctx IChunkContext) {
 	_ = this
 
 	localctx = NewChunkContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 0, LuaParserRULE_chunk)
 	p.EnterOuterAlt(localctx, 1)
 	{
@@ -500,7 +497,7 @@ func (p *LuaParser) Chunk() (localctx IChunkContext) {
 	}
 	{
 		p.SetState(75)
-		p.Match(LuaParserEOF)
+		p.MatchFast(LuaParserEOF)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -581,7 +578,7 @@ func (s *BlockContext) AllStat() []IStatContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IStatContext); ok {
-			tst[i] = t.(IStatContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -590,39 +587,25 @@ func (s *BlockContext) AllStat() []IStatContext {
 }
 
 func (s *BlockContext) Stat(i int) IStatContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IStatContext); ok {
+		if child, ok := ctx.(IStatContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IStatContext)
+	return nil
 }
 
 func (s *BlockContext) Laststat() ILaststatContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ILaststatContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ILaststatContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ILaststatContext)
+	return nil
 }
 
 func (s *BlockContext) GetRuleContext() antlr.RuleContext {
@@ -638,6 +621,7 @@ func (p *LuaParser) Block() (localctx IBlockContext) {
 	_ = this
 
 	localctx = NewBlockContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 2, LuaParserRULE_block)
 	var _la int
 
@@ -645,11 +629,11 @@ func (p *LuaParser) Block() (localctx IBlockContext) {
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(80)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 0, p.GetParserRuleContext())
+	_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 0, p.GetParserRuleContext())
 	if p.HasError() {
 		goto errorExit
 	}
@@ -662,21 +646,20 @@ func (p *LuaParser) Block() (localctx IBlockContext) {
 
 		}
 		p.SetState(82)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 0, p.GetParserRuleContext())
+		_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 0, p.GetParserRuleContext())
 		if p.HasError() {
 			goto errorExit
 		}
 	}
 	p.SetState(84)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if (int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&224) != 0 {
 		{
@@ -784,19 +767,12 @@ func (s *StatContext) SemiColon() antlr.TerminalNode {
 }
 
 func (s *StatContext) Varlist() IVarlistContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IVarlistContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IVarlistContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IVarlistContext)
+	return nil
 }
 
 func (s *StatContext) AssignEq() antlr.TerminalNode {
@@ -804,51 +780,30 @@ func (s *StatContext) AssignEq() antlr.TerminalNode {
 }
 
 func (s *StatContext) Explist() IExplistContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExplistContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExplistContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExplistContext)
+	return nil
 }
 
 func (s *StatContext) Functioncall() IFunctioncallContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IFunctioncallContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IFunctioncallContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IFunctioncallContext)
+	return nil
 }
 
 func (s *StatContext) Label() ILabelContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ILabelContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ILabelContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ILabelContext)
+	return nil
 }
 
 func (s *StatContext) Break() antlr.TerminalNode {
@@ -884,7 +839,7 @@ func (s *StatContext) AllBlock() []IBlockContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IBlockContext); ok {
-			tst[i] = t.(IBlockContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -893,23 +848,16 @@ func (s *StatContext) AllBlock() []IBlockContext {
 }
 
 func (s *StatContext) Block(i int) IBlockContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IBlockContext); ok {
+		if child, ok := ctx.(IBlockContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IBlockContext)
+	return nil
 }
 
 func (s *StatContext) End() antlr.TerminalNode {
@@ -933,7 +881,7 @@ func (s *StatContext) AllExp() []IExpContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IExpContext); ok {
-			tst[i] = t.(IExpContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -942,23 +890,16 @@ func (s *StatContext) AllExp() []IExpContext {
 }
 
 func (s *StatContext) Exp(i int) IExpContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpContext); ok {
+		if child, ok := ctx.(IExpContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpContext)
+	return nil
 }
 
 func (s *StatContext) Repeat() antlr.TerminalNode {
@@ -1006,19 +947,12 @@ func (s *StatContext) Comma(i int) antlr.TerminalNode {
 }
 
 func (s *StatContext) Namelist() INamelistContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(INamelistContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(INamelistContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(INamelistContext)
+	return nil
 }
 
 func (s *StatContext) In() antlr.TerminalNode {
@@ -1030,35 +964,21 @@ func (s *StatContext) Function() antlr.TerminalNode {
 }
 
 func (s *StatContext) Funcname() IFuncnameContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IFuncnameContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IFuncnameContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IFuncnameContext)
+	return nil
 }
 
 func (s *StatContext) Funcbody() IFuncbodyContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IFuncbodyContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IFuncbodyContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IFuncbodyContext)
+	return nil
 }
 
 func (s *StatContext) Local() antlr.TerminalNode {
@@ -1066,19 +986,12 @@ func (s *StatContext) Local() antlr.TerminalNode {
 }
 
 func (s *StatContext) Attnamelist() IAttnamelistContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAttnamelistContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IAttnamelistContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAttnamelistContext)
+	return nil
 }
 
 func (s *StatContext) GetRuleContext() antlr.RuleContext {
@@ -1094,21 +1007,22 @@ func (p *LuaParser) Stat() (localctx IStatContext) {
 	_ = this
 
 	localctx = NewStatContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 4, LuaParserRULE_stat)
 	var _la int
 
 	p.SetState(167)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
 
-	switch p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 6, p.GetParserRuleContext()) {
+	switch p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 6, p.GetParserRuleContext()) {
 	case 1:
 		p.EnterOuterAlt(localctx, 1)
 		{
 			p.SetState(86)
-			p.Match(LuaParserSemiColon)
+			p.MatchFast(LuaParserSemiColon)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -1123,7 +1037,7 @@ func (p *LuaParser) Stat() (localctx IStatContext) {
 		}
 		{
 			p.SetState(88)
-			p.Match(LuaParserAssignEq)
+			p.MatchFast(LuaParserAssignEq)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -1152,7 +1066,7 @@ func (p *LuaParser) Stat() (localctx IStatContext) {
 		p.EnterOuterAlt(localctx, 5)
 		{
 			p.SetState(93)
-			p.Match(LuaParserBreak)
+			p.MatchFast(LuaParserBreak)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -1163,7 +1077,7 @@ func (p *LuaParser) Stat() (localctx IStatContext) {
 		p.EnterOuterAlt(localctx, 6)
 		{
 			p.SetState(94)
-			p.Match(LuaParserGoto)
+			p.MatchFast(LuaParserGoto)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -1185,7 +1099,7 @@ func (p *LuaParser) Stat() (localctx IStatContext) {
 		p.EnterOuterAlt(localctx, 7)
 		{
 			p.SetState(96)
-			p.Match(LuaParserDo)
+			p.MatchFast(LuaParserDo)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -1197,7 +1111,7 @@ func (p *LuaParser) Stat() (localctx IStatContext) {
 		}
 		{
 			p.SetState(98)
-			p.Match(LuaParserEnd)
+			p.MatchFast(LuaParserEnd)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -1208,7 +1122,7 @@ func (p *LuaParser) Stat() (localctx IStatContext) {
 		p.EnterOuterAlt(localctx, 8)
 		{
 			p.SetState(100)
-			p.Match(LuaParserWhile)
+			p.MatchFast(LuaParserWhile)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -1220,7 +1134,7 @@ func (p *LuaParser) Stat() (localctx IStatContext) {
 		}
 		{
 			p.SetState(102)
-			p.Match(LuaParserDo)
+			p.MatchFast(LuaParserDo)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -1232,7 +1146,7 @@ func (p *LuaParser) Stat() (localctx IStatContext) {
 		}
 		{
 			p.SetState(104)
-			p.Match(LuaParserEnd)
+			p.MatchFast(LuaParserEnd)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -1243,7 +1157,7 @@ func (p *LuaParser) Stat() (localctx IStatContext) {
 		p.EnterOuterAlt(localctx, 9)
 		{
 			p.SetState(106)
-			p.Match(LuaParserRepeat)
+			p.MatchFast(LuaParserRepeat)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -1255,7 +1169,7 @@ func (p *LuaParser) Stat() (localctx IStatContext) {
 		}
 		{
 			p.SetState(108)
-			p.Match(LuaParserUntil)
+			p.MatchFast(LuaParserUntil)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -1270,7 +1184,7 @@ func (p *LuaParser) Stat() (localctx IStatContext) {
 		p.EnterOuterAlt(localctx, 10)
 		{
 			p.SetState(111)
-			p.Match(LuaParserIf)
+			p.MatchFast(LuaParserIf)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -1282,7 +1196,7 @@ func (p *LuaParser) Stat() (localctx IStatContext) {
 		}
 		{
 			p.SetState(113)
-			p.Match(LuaParserThen)
+			p.MatchFast(LuaParserThen)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -1293,16 +1207,15 @@ func (p *LuaParser) Stat() (localctx IStatContext) {
 			p.Block()
 		}
 		p.SetState(122)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		for _la == LuaParserElseIf {
 			{
 				p.SetState(115)
-				p.Match(LuaParserElseIf)
+				p.MatchFast(LuaParserElseIf)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -1314,7 +1227,7 @@ func (p *LuaParser) Stat() (localctx IStatContext) {
 			}
 			{
 				p.SetState(117)
-				p.Match(LuaParserThen)
+				p.MatchFast(LuaParserThen)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -1326,23 +1239,22 @@ func (p *LuaParser) Stat() (localctx IStatContext) {
 			}
 
 			p.SetState(124)
-			p.GetErrorHandler().Sync(p)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
 				goto errorExit
 			}
-			_la = p.GetTokenStream().LA(1)
+
 		}
 		p.SetState(127)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if _la == LuaParserElse {
 			{
 				p.SetState(125)
-				p.Match(LuaParserElse)
+				p.MatchFast(LuaParserElse)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -1356,7 +1268,7 @@ func (p *LuaParser) Stat() (localctx IStatContext) {
 		}
 		{
 			p.SetState(129)
-			p.Match(LuaParserEnd)
+			p.MatchFast(LuaParserEnd)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -1367,7 +1279,7 @@ func (p *LuaParser) Stat() (localctx IStatContext) {
 		p.EnterOuterAlt(localctx, 11)
 		{
 			p.SetState(131)
-			p.Match(LuaParserFor)
+			p.MatchFast(LuaParserFor)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -1375,7 +1287,7 @@ func (p *LuaParser) Stat() (localctx IStatContext) {
 		}
 		{
 			p.SetState(132)
-			p.Match(LuaParserNAME)
+			p.MatchFast(LuaParserNAME)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -1383,7 +1295,7 @@ func (p *LuaParser) Stat() (localctx IStatContext) {
 		}
 		{
 			p.SetState(133)
-			p.Match(LuaParserAssignEq)
+			p.MatchFast(LuaParserAssignEq)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -1395,7 +1307,7 @@ func (p *LuaParser) Stat() (localctx IStatContext) {
 		}
 		{
 			p.SetState(135)
-			p.Match(LuaParserComma)
+			p.MatchFast(LuaParserComma)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -1406,16 +1318,15 @@ func (p *LuaParser) Stat() (localctx IStatContext) {
 			p.exp(0)
 		}
 		p.SetState(139)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if _la == LuaParserComma {
 			{
 				p.SetState(137)
-				p.Match(LuaParserComma)
+				p.MatchFast(LuaParserComma)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -1429,7 +1340,7 @@ func (p *LuaParser) Stat() (localctx IStatContext) {
 		}
 		{
 			p.SetState(141)
-			p.Match(LuaParserDo)
+			p.MatchFast(LuaParserDo)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -1441,7 +1352,7 @@ func (p *LuaParser) Stat() (localctx IStatContext) {
 		}
 		{
 			p.SetState(143)
-			p.Match(LuaParserEnd)
+			p.MatchFast(LuaParserEnd)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -1452,7 +1363,7 @@ func (p *LuaParser) Stat() (localctx IStatContext) {
 		p.EnterOuterAlt(localctx, 12)
 		{
 			p.SetState(145)
-			p.Match(LuaParserFor)
+			p.MatchFast(LuaParserFor)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -1464,7 +1375,7 @@ func (p *LuaParser) Stat() (localctx IStatContext) {
 		}
 		{
 			p.SetState(147)
-			p.Match(LuaParserIn)
+			p.MatchFast(LuaParserIn)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -1476,7 +1387,7 @@ func (p *LuaParser) Stat() (localctx IStatContext) {
 		}
 		{
 			p.SetState(149)
-			p.Match(LuaParserDo)
+			p.MatchFast(LuaParserDo)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -1488,7 +1399,7 @@ func (p *LuaParser) Stat() (localctx IStatContext) {
 		}
 		{
 			p.SetState(151)
-			p.Match(LuaParserEnd)
+			p.MatchFast(LuaParserEnd)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -1499,7 +1410,7 @@ func (p *LuaParser) Stat() (localctx IStatContext) {
 		p.EnterOuterAlt(localctx, 13)
 		{
 			p.SetState(153)
-			p.Match(LuaParserFunction)
+			p.MatchFast(LuaParserFunction)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -1518,7 +1429,7 @@ func (p *LuaParser) Stat() (localctx IStatContext) {
 		p.EnterOuterAlt(localctx, 14)
 		{
 			p.SetState(157)
-			p.Match(LuaParserLocal)
+			p.MatchFast(LuaParserLocal)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -1526,7 +1437,7 @@ func (p *LuaParser) Stat() (localctx IStatContext) {
 		}
 		{
 			p.SetState(158)
-			p.Match(LuaParserFunction)
+			p.MatchFast(LuaParserFunction)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -1534,7 +1445,7 @@ func (p *LuaParser) Stat() (localctx IStatContext) {
 		}
 		{
 			p.SetState(159)
-			p.Match(LuaParserNAME)
+			p.MatchFast(LuaParserNAME)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -1549,7 +1460,7 @@ func (p *LuaParser) Stat() (localctx IStatContext) {
 		p.EnterOuterAlt(localctx, 15)
 		{
 			p.SetState(161)
-			p.Match(LuaParserLocal)
+			p.MatchFast(LuaParserLocal)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -1560,16 +1471,15 @@ func (p *LuaParser) Stat() (localctx IStatContext) {
 			p.Attnamelist()
 		}
 		p.SetState(165)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
 		if _la == LuaParserAssignEq {
 			{
 				p.SetState(163)
-				p.Match(LuaParserAssignEq)
+				p.MatchFast(LuaParserAssignEq)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -1671,7 +1581,7 @@ func (s *AttnamelistContext) AllAttrib() []IAttribContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IAttribContext); ok {
-			tst[i] = t.(IAttribContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -1680,23 +1590,16 @@ func (s *AttnamelistContext) AllAttrib() []IAttribContext {
 }
 
 func (s *AttnamelistContext) Attrib(i int) IAttribContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IAttribContext); ok {
+		if child, ok := ctx.(IAttribContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IAttribContext)
+	return nil
 }
 
 func (s *AttnamelistContext) AllComma() []antlr.TerminalNode {
@@ -1720,13 +1623,14 @@ func (p *LuaParser) Attnamelist() (localctx IAttnamelistContext) {
 	_ = this
 
 	localctx = NewAttnamelistContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 6, LuaParserRULE_attnamelist)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(169)
-		p.Match(LuaParserNAME)
+		p.MatchFast(LuaParserNAME)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -1737,16 +1641,15 @@ func (p *LuaParser) Attnamelist() (localctx IAttnamelistContext) {
 		p.Attrib()
 	}
 	p.SetState(176)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == LuaParserComma {
 		{
 			p.SetState(171)
-			p.Match(LuaParserComma)
+			p.MatchFast(LuaParserComma)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -1754,7 +1657,7 @@ func (p *LuaParser) Attnamelist() (localctx IAttnamelistContext) {
 		}
 		{
 			p.SetState(172)
-			p.Match(LuaParserNAME)
+			p.MatchFast(LuaParserNAME)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -1766,11 +1669,11 @@ func (p *LuaParser) Attnamelist() (localctx IAttnamelistContext) {
 		}
 
 		p.SetState(178)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 
 errorExit:
@@ -1859,21 +1762,21 @@ func (p *LuaParser) Attrib() (localctx IAttribContext) {
 	_ = this
 
 	localctx = NewAttribContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 8, LuaParserRULE_attrib)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(182)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == LuaParserLt {
 		{
 			p.SetState(179)
-			p.Match(LuaParserLt)
+			p.MatchFast(LuaParserLt)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -1881,7 +1784,7 @@ func (p *LuaParser) Attrib() (localctx IAttribContext) {
 		}
 		{
 			p.SetState(180)
-			p.Match(LuaParserNAME)
+			p.MatchFast(LuaParserNAME)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -1889,7 +1792,7 @@ func (p *LuaParser) Attrib() (localctx IAttribContext) {
 		}
 		{
 			p.SetState(181)
-			p.Match(LuaParserGt)
+			p.MatchFast(LuaParserGt)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -1966,19 +1869,12 @@ func (s *LaststatContext) Return() antlr.TerminalNode {
 }
 
 func (s *LaststatContext) Explist() IExplistContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExplistContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExplistContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExplistContext)
+	return nil
 }
 
 func (s *LaststatContext) SemiColon() antlr.TerminalNode {
@@ -2006,102 +1902,102 @@ func (p *LuaParser) Laststat() (localctx ILaststatContext) {
 	_ = this
 
 	localctx = NewLaststatContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 10, LuaParserRULE_laststat)
 	var _la int
 
 	p.SetState(196)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
+	{
+		_lookahead := p.SyncLA1For(p)
+		if p.HasError() {
+			goto errorExit
+		}
 
-	switch p.GetTokenStream().LA(1) {
-	case LuaParserReturn:
-		p.EnterOuterAlt(localctx, 1)
-		{
-			p.SetState(184)
-			p.Match(LuaParserReturn)
+		switch _lookahead {
+		case LuaParserReturn:
+			p.EnterOuterAlt(localctx, 1)
+			{
+				p.SetState(184)
+				p.MatchFast(LuaParserReturn)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			p.SetState(186)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
-				// Recognition error - abort rule
 				goto errorExit
 			}
-		}
-		p.SetState(186)
-		p.GetErrorHandler().Sync(p)
-		if p.HasError() {
-			goto errorExit
-		}
-		_la = p.GetTokenStream().LA(1)
 
-		if ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&3460066344179859486) != 0) || ((int64((_la-64)) & ^0x3f) == 0 && ((int64(1)<<(_la-64))&255) != 0) {
-			{
-				p.SetState(185)
-				p.Explist()
+			if ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&3460066344179859486) != 0) || ((int64((_la-64)) & ^0x3f) == 0 && ((int64(1)<<(_la-64))&255) != 0) {
+				{
+					p.SetState(185)
+					p.Explist()
+				}
+
+			}
+			p.SetState(189)
+			_la = p.SyncLA1For(p)
+			if p.HasError() {
+				goto errorExit
 			}
 
-		}
-		p.SetState(189)
-		p.GetErrorHandler().Sync(p)
-		if p.HasError() {
-			goto errorExit
-		}
-		_la = p.GetTokenStream().LA(1)
+			if _la == LuaParserSemiColon {
+				{
+					p.SetState(188)
+					p.MatchFast(LuaParserSemiColon)
+					if p.HasError() {
+						// Recognition error - abort rule
+						goto errorExit
+					}
+				}
 
-		if _la == LuaParserSemiColon {
+			}
+
+		case LuaParserBreak:
+			p.EnterOuterAlt(localctx, 2)
 			{
-				p.SetState(188)
-				p.Match(LuaParserSemiColon)
+				p.SetState(191)
+				p.MatchFast(LuaParserBreak)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
 				}
 			}
 
-		}
-
-	case LuaParserBreak:
-		p.EnterOuterAlt(localctx, 2)
-		{
-			p.SetState(191)
-			p.Match(LuaParserBreak)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-
-	case LuaParserContinue:
-		p.EnterOuterAlt(localctx, 3)
-		{
-			p.SetState(192)
-			p.Match(LuaParserContinue)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		p.SetState(194)
-		p.GetErrorHandler().Sync(p)
-		if p.HasError() {
-			goto errorExit
-		}
-		_la = p.GetTokenStream().LA(1)
-
-		if _la == LuaParserSemiColon {
+		case LuaParserContinue:
+			p.EnterOuterAlt(localctx, 3)
 			{
-				p.SetState(193)
-				p.Match(LuaParserSemiColon)
+				p.SetState(192)
+				p.MatchFast(LuaParserContinue)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
 				}
 			}
+			p.SetState(194)
+			_la = p.SyncLA1For(p)
+			if p.HasError() {
+				goto errorExit
+			}
 
+			if _la == LuaParserSemiColon {
+				{
+					p.SetState(193)
+					p.MatchFast(LuaParserSemiColon)
+					if p.HasError() {
+						// Recognition error - abort rule
+						goto errorExit
+					}
+				}
+
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
 		}
-
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
 	}
 
 errorExit:
@@ -2195,13 +2091,14 @@ func (p *LuaParser) Label() (localctx ILabelContext) {
 	_ = this
 
 	localctx = NewLabelContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 12, LuaParserRULE_label)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(198)
-		p.Match(LuaParserDoubleColon)
+		p.MatchFast(LuaParserDoubleColon)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -2220,7 +2117,7 @@ func (p *LuaParser) Label() (localctx ILabelContext) {
 	}
 	{
 		p.SetState(200)
-		p.Match(LuaParserDoubleColon)
+		p.MatchFast(LuaParserDoubleColon)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -2323,29 +2220,29 @@ func (p *LuaParser) Funcname() (localctx IFuncnameContext) {
 	_ = this
 
 	localctx = NewFuncnameContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 14, LuaParserRULE_funcname)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(202)
-		p.Match(LuaParserNAME)
+		p.MatchFast(LuaParserNAME)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(207)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == LuaParserDot {
 		{
 			p.SetState(203)
-			p.Match(LuaParserDot)
+			p.MatchFast(LuaParserDot)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -2353,7 +2250,7 @@ func (p *LuaParser) Funcname() (localctx IFuncnameContext) {
 		}
 		{
 			p.SetState(204)
-			p.Match(LuaParserNAME)
+			p.MatchFast(LuaParserNAME)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -2361,23 +2258,22 @@ func (p *LuaParser) Funcname() (localctx IFuncnameContext) {
 		}
 
 		p.SetState(209)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	p.SetState(212)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == LuaParserColon {
 		{
 			p.SetState(210)
-			p.Match(LuaParserColon)
+			p.MatchFast(LuaParserColon)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -2385,7 +2281,7 @@ func (p *LuaParser) Funcname() (localctx IFuncnameContext) {
 		}
 		{
 			p.SetState(211)
-			p.Match(LuaParserNAME)
+			p.MatchFast(LuaParserNAME)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -2469,7 +2365,7 @@ func (s *VarlistContext) AllVar_() []IVarContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IVarContext); ok {
-			tst[i] = t.(IVarContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -2478,23 +2374,16 @@ func (s *VarlistContext) AllVar_() []IVarContext {
 }
 
 func (s *VarlistContext) Var_(i int) IVarContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IVarContext); ok {
+		if child, ok := ctx.(IVarContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IVarContext)
+	return nil
 }
 
 func (s *VarlistContext) AllComma() []antlr.TerminalNode {
@@ -2518,6 +2407,7 @@ func (p *LuaParser) Varlist() (localctx IVarlistContext) {
 	_ = this
 
 	localctx = NewVarlistContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 16, LuaParserRULE_varlist)
 	var _la int
 
@@ -2527,16 +2417,15 @@ func (p *LuaParser) Varlist() (localctx IVarlistContext) {
 		p.Var_()
 	}
 	p.SetState(219)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for _la == LuaParserComma {
 		{
 			p.SetState(215)
-			p.Match(LuaParserComma)
+			p.MatchFast(LuaParserComma)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -2548,11 +2437,11 @@ func (p *LuaParser) Varlist() (localctx IVarlistContext) {
 		}
 
 		p.SetState(221)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 
 errorExit:
@@ -2646,24 +2535,25 @@ func (p *LuaParser) Namelist() (localctx INamelistContext) {
 	_ = this
 
 	localctx = NewNamelistContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 18, LuaParserRULE_namelist)
 	var _alt int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(222)
-		p.Match(LuaParserNAME)
+		p.MatchFast(LuaParserNAME)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(227)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 16, p.GetParserRuleContext())
+	_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 16, p.GetParserRuleContext())
 	if p.HasError() {
 		goto errorExit
 	}
@@ -2671,7 +2561,7 @@ func (p *LuaParser) Namelist() (localctx INamelistContext) {
 		if _alt == 1 {
 			{
 				p.SetState(223)
-				p.Match(LuaParserComma)
+				p.MatchFast(LuaParserComma)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -2679,7 +2569,7 @@ func (p *LuaParser) Namelist() (localctx INamelistContext) {
 			}
 			{
 				p.SetState(224)
-				p.Match(LuaParserNAME)
+				p.MatchFast(LuaParserNAME)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -2688,11 +2578,11 @@ func (p *LuaParser) Namelist() (localctx INamelistContext) {
 
 		}
 		p.SetState(229)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 16, p.GetParserRuleContext())
+		_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 16, p.GetParserRuleContext())
 		if p.HasError() {
 			goto errorExit
 		}
@@ -2773,7 +2663,7 @@ func (s *ExplistContext) AllExp() []IExpContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IExpContext); ok {
-			tst[i] = t.(IExpContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -2782,23 +2672,16 @@ func (s *ExplistContext) AllExp() []IExpContext {
 }
 
 func (s *ExplistContext) Exp(i int) IExpContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpContext); ok {
+		if child, ok := ctx.(IExpContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpContext)
+	return nil
 }
 
 func (s *ExplistContext) AllComma() []antlr.TerminalNode {
@@ -2822,16 +2705,17 @@ func (p *LuaParser) Explist() (localctx IExplistContext) {
 	_ = this
 
 	localctx = NewExplistContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 20, LuaParserRULE_explist)
 	var _alt int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(235)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 17, p.GetParserRuleContext())
+	_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 17, p.GetParserRuleContext())
 	if p.HasError() {
 		goto errorExit
 	}
@@ -2843,7 +2727,7 @@ func (p *LuaParser) Explist() (localctx IExplistContext) {
 			}
 			{
 				p.SetState(231)
-				p.Match(LuaParserComma)
+				p.MatchFast(LuaParserComma)
 				if p.HasError() {
 					// Recognition error - abort rule
 					goto errorExit
@@ -2852,11 +2736,11 @@ func (p *LuaParser) Explist() (localctx IExplistContext) {
 
 		}
 		p.SetState(237)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 17, p.GetParserRuleContext())
+		_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 17, p.GetParserRuleContext())
 		if p.HasError() {
 			goto errorExit
 		}
@@ -2957,35 +2841,21 @@ func (s *ExpContext) True() antlr.TerminalNode {
 }
 
 func (s *ExpContext) Number() INumberContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(INumberContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(INumberContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(INumberContext)
+	return nil
 }
 
 func (s *ExpContext) String_() IStringContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IStringContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IStringContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IStringContext)
+	return nil
 }
 
 func (s *ExpContext) Ellipsis() antlr.TerminalNode {
@@ -2993,67 +2863,39 @@ func (s *ExpContext) Ellipsis() antlr.TerminalNode {
 }
 
 func (s *ExpContext) Functiondef() IFunctiondefContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IFunctiondefContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IFunctiondefContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IFunctiondefContext)
+	return nil
 }
 
 func (s *ExpContext) Prefixexp() IPrefixexpContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IPrefixexpContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IPrefixexpContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IPrefixexpContext)
+	return nil
 }
 
 func (s *ExpContext) Tableconstructor() ITableconstructorContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITableconstructorContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITableconstructorContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITableconstructorContext)
+	return nil
 }
 
 func (s *ExpContext) OperatorUnary() IOperatorUnaryContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IOperatorUnaryContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IOperatorUnaryContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IOperatorUnaryContext)
+	return nil
 }
 
 func (s *ExpContext) AllExp() []IExpContext {
@@ -3069,7 +2911,7 @@ func (s *ExpContext) AllExp() []IExpContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IExpContext); ok {
-			tst[i] = t.(IExpContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -3078,151 +2920,88 @@ func (s *ExpContext) AllExp() []IExpContext {
 }
 
 func (s *ExpContext) Exp(i int) IExpContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpContext); ok {
+		if child, ok := ctx.(IExpContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpContext)
+	return nil
 }
 
 func (s *ExpContext) OperatorPower() IOperatorPowerContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IOperatorPowerContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IOperatorPowerContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IOperatorPowerContext)
+	return nil
 }
 
 func (s *ExpContext) OperatorMulDivMod() IOperatorMulDivModContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IOperatorMulDivModContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IOperatorMulDivModContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IOperatorMulDivModContext)
+	return nil
 }
 
 func (s *ExpContext) OperatorAddSub() IOperatorAddSubContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IOperatorAddSubContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IOperatorAddSubContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IOperatorAddSubContext)
+	return nil
 }
 
 func (s *ExpContext) OperatorStrcat() IOperatorStrcatContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IOperatorStrcatContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IOperatorStrcatContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IOperatorStrcatContext)
+	return nil
 }
 
 func (s *ExpContext) OperatorComparison() IOperatorComparisonContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IOperatorComparisonContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IOperatorComparisonContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IOperatorComparisonContext)
+	return nil
 }
 
 func (s *ExpContext) OperatorAnd() IOperatorAndContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IOperatorAndContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IOperatorAndContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IOperatorAndContext)
+	return nil
 }
 
 func (s *ExpContext) OperatorOr() IOperatorOrContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IOperatorOrContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IOperatorOrContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IOperatorOrContext)
+	return nil
 }
 
 func (s *ExpContext) OperatorBitwise() IOperatorBitwiseContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IOperatorBitwiseContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IOperatorBitwiseContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IOperatorBitwiseContext)
+	return nil
 }
 
 func (s *ExpContext) GetRuleContext() antlr.RuleContext {
@@ -3244,7 +3023,8 @@ func (p *LuaParser) exp(_p int) (localctx IExpContext) {
 	var _parentctx antlr.ParserRuleContext = p.GetParserRuleContext()
 
 	_parentState := p.GetState()
-	localctx = NewExpContext(p, p.GetParserRuleContext(), _parentState)
+	localctx = NewExpContext(p, _parentctx, _parentState)
+
 	var _prevctx IExpContext = localctx
 	var _ antlr.ParserRuleContext = _prevctx // TODO: To prevent unused variable warning.
 	_startState := 22
@@ -3253,119 +3033,122 @@ func (p *LuaParser) exp(_p int) (localctx IExpContext) {
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(253)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
+	{
+		_lookahead := p.SyncLA1For(p)
+		if p.HasError() {
+			goto errorExit
+		}
+
+		switch _lookahead {
+		case LuaParserNil:
+			{
+				p.SetState(241)
+				p.MatchFast(LuaParserNil)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		case LuaParserFalse:
+			{
+				p.SetState(242)
+				p.MatchFast(LuaParserFalse)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		case LuaParserTrue:
+			{
+				p.SetState(243)
+				p.MatchFast(LuaParserTrue)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		case LuaParserINT, LuaParserHEX, LuaParserFLOAT, LuaParserHEX_FLOAT:
+			{
+				p.SetState(244)
+				p.Number()
+			}
+
+		case LuaParserNORMALSTRING, LuaParserCHARSTRING, LuaParserLONGSTRING:
+			{
+				p.SetState(245)
+				p.String_()
+			}
+
+		case LuaParserEllipsis:
+			{
+				p.SetState(246)
+				p.MatchFast(LuaParserEllipsis)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		case LuaParserFunction:
+			{
+				p.SetState(247)
+				p.Functiondef()
+			}
+
+		case LuaParserLParen, LuaParserNAME:
+			{
+				p.SetState(248)
+				p.Prefixexp()
+			}
+
+		case LuaParserLBrace:
+			{
+				p.SetState(249)
+				p.Tableconstructor()
+			}
+
+		case LuaParserNot, LuaParserSub, LuaParserPound, LuaParserNotSymbol:
+			{
+				p.SetState(250)
+				p.OperatorUnary()
+			}
+			{
+				p.SetState(251)
+				p.exp(8)
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
 
-	switch p.GetTokenStream().LA(1) {
-	case LuaParserNil:
-		{
-			p.SetState(241)
-			p.Match(LuaParserNil)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-
-	case LuaParserFalse:
-		{
-			p.SetState(242)
-			p.Match(LuaParserFalse)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-
-	case LuaParserTrue:
-		{
-			p.SetState(243)
-			p.Match(LuaParserTrue)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-
-	case LuaParserINT, LuaParserHEX, LuaParserFLOAT, LuaParserHEX_FLOAT:
-		{
-			p.SetState(244)
-			p.Number()
-		}
-
-	case LuaParserNORMALSTRING, LuaParserCHARSTRING, LuaParserLONGSTRING:
-		{
-			p.SetState(245)
-			p.String_()
-		}
-
-	case LuaParserEllipsis:
-		{
-			p.SetState(246)
-			p.Match(LuaParserEllipsis)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-
-	case LuaParserFunction:
-		{
-			p.SetState(247)
-			p.Functiondef()
-		}
-
-	case LuaParserLParen, LuaParserNAME:
-		{
-			p.SetState(248)
-			p.Prefixexp()
-		}
-
-	case LuaParserLBrace:
-		{
-			p.SetState(249)
-			p.Tableconstructor()
-		}
-
-	case LuaParserNot, LuaParserSub, LuaParserPound, LuaParserNotSymbol:
-		{
-			p.SetState(250)
-			p.OperatorUnary()
-		}
-		{
-			p.SetState(251)
-			p.exp(8)
-		}
-
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
-	}
 	p.GetParserRuleContext().SetStop(p.GetTokenStream().LT(-1))
 	p.SetState(289)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 20, p.GetParserRuleContext())
+	_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 20, p.GetParserRuleContext())
 	if p.HasError() {
 		goto errorExit
 	}
 	for _alt != 2 && _alt != antlr.ATNInvalidAltNumber {
 		if _alt == 1 {
-			if p.GetParseListeners() != nil {
+			if len(p.GetParseListeners()) != 0 {
 				p.TriggerExitRuleEvent()
 			}
 			_prevctx = localctx
 			p.SetState(287)
-			p.GetErrorHandler().Sync(p)
+			p.SyncParser(p)
 			if p.HasError() {
 				goto errorExit
 			}
 
-			switch p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 19, p.GetParserRuleContext()) {
+			switch p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 19, p.GetParserRuleContext()) {
 			case 1:
 				localctx = NewExpContext(p, _parentctx, _parentState)
 				p.PushNewRecursionContext(localctx, _startState, LuaParserRULE_exp)
@@ -3516,11 +3299,11 @@ func (p *LuaParser) exp(_p int) (localctx IExpContext) {
 
 		}
 		p.SetState(291)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 20, p.GetParserRuleContext())
+		_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 20, p.GetParserRuleContext())
 		if p.HasError() {
 			goto errorExit
 		}
@@ -3588,19 +3371,12 @@ func NewPrefixexpContext(parser antlr.Parser, parent antlr.ParserRuleContext, in
 func (s *PrefixexpContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *PrefixexpContext) VarOrExp() IVarOrExpContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IVarOrExpContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IVarOrExpContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IVarOrExpContext)
+	return nil
 }
 
 func (s *PrefixexpContext) AllNameAndArgs() []INameAndArgsContext {
@@ -3616,7 +3392,7 @@ func (s *PrefixexpContext) AllNameAndArgs() []INameAndArgsContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(INameAndArgsContext); ok {
-			tst[i] = t.(INameAndArgsContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -3625,23 +3401,16 @@ func (s *PrefixexpContext) AllNameAndArgs() []INameAndArgsContext {
 }
 
 func (s *PrefixexpContext) NameAndArgs(i int) INameAndArgsContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(INameAndArgsContext); ok {
+		if child, ok := ctx.(INameAndArgsContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(INameAndArgsContext)
+	return nil
 }
 
 func (s *PrefixexpContext) GetRuleContext() antlr.RuleContext {
@@ -3657,6 +3426,7 @@ func (p *LuaParser) Prefixexp() (localctx IPrefixexpContext) {
 	_ = this
 
 	localctx = NewPrefixexpContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 24, LuaParserRULE_prefixexp)
 	var _alt int
 
@@ -3666,11 +3436,11 @@ func (p *LuaParser) Prefixexp() (localctx IPrefixexpContext) {
 		p.VarOrExp()
 	}
 	p.SetState(296)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 21, p.GetParserRuleContext())
+	_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 21, p.GetParserRuleContext())
 	if p.HasError() {
 		goto errorExit
 	}
@@ -3683,11 +3453,11 @@ func (p *LuaParser) Prefixexp() (localctx IPrefixexpContext) {
 
 		}
 		p.SetState(298)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 21, p.GetParserRuleContext())
+		_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 21, p.GetParserRuleContext())
 		if p.HasError() {
 			goto errorExit
 		}
@@ -3755,19 +3525,12 @@ func NewFunctioncallContext(parser antlr.Parser, parent antlr.ParserRuleContext,
 func (s *FunctioncallContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *FunctioncallContext) VarOrExp() IVarOrExpContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IVarOrExpContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IVarOrExpContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IVarOrExpContext)
+	return nil
 }
 
 func (s *FunctioncallContext) AllNameAndArgs() []INameAndArgsContext {
@@ -3783,7 +3546,7 @@ func (s *FunctioncallContext) AllNameAndArgs() []INameAndArgsContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(INameAndArgsContext); ok {
-			tst[i] = t.(INameAndArgsContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -3792,23 +3555,16 @@ func (s *FunctioncallContext) AllNameAndArgs() []INameAndArgsContext {
 }
 
 func (s *FunctioncallContext) NameAndArgs(i int) INameAndArgsContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(INameAndArgsContext); ok {
+		if child, ok := ctx.(INameAndArgsContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(INameAndArgsContext)
+	return nil
 }
 
 func (s *FunctioncallContext) GetRuleContext() antlr.RuleContext {
@@ -3824,6 +3580,7 @@ func (p *LuaParser) Functioncall() (localctx IFunctioncallContext) {
 	_ = this
 
 	localctx = NewFunctioncallContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 26, LuaParserRULE_functioncall)
 	var _alt int
 
@@ -3833,7 +3590,7 @@ func (p *LuaParser) Functioncall() (localctx IFunctioncallContext) {
 		p.VarOrExp()
 	}
 	p.SetState(301)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
@@ -3852,8 +3609,8 @@ func (p *LuaParser) Functioncall() (localctx IFunctioncallContext) {
 		}
 
 		p.SetState(303)
-		p.GetErrorHandler().Sync(p)
-		_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 22, p.GetParserRuleContext())
+		p.SyncParser(p)
+		_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 22, p.GetParserRuleContext())
 		if p.HasError() {
 			goto errorExit
 		}
@@ -3922,19 +3679,12 @@ func NewVarOrExpContext(parser antlr.Parser, parent antlr.ParserRuleContext, inv
 func (s *VarOrExpContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *VarOrExpContext) Var_() IVarContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IVarContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IVarContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IVarContext)
+	return nil
 }
 
 func (s *VarOrExpContext) LParen() antlr.TerminalNode {
@@ -3942,19 +3692,12 @@ func (s *VarOrExpContext) LParen() antlr.TerminalNode {
 }
 
 func (s *VarOrExpContext) Exp() IExpContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpContext)
+	return nil
 }
 
 func (s *VarOrExpContext) RParen() antlr.TerminalNode {
@@ -3974,14 +3717,15 @@ func (p *LuaParser) VarOrExp() (localctx IVarOrExpContext) {
 	_ = this
 
 	localctx = NewVarOrExpContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 28, LuaParserRULE_varOrExp)
 	p.SetState(310)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
 
-	switch p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 23, p.GetParserRuleContext()) {
+	switch p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 23, p.GetParserRuleContext()) {
 	case 1:
 		p.EnterOuterAlt(localctx, 1)
 		{
@@ -3993,7 +3737,7 @@ func (p *LuaParser) VarOrExp() (localctx IVarOrExpContext) {
 		p.EnterOuterAlt(localctx, 2)
 		{
 			p.SetState(306)
-			p.Match(LuaParserLParen)
+			p.MatchFast(LuaParserLParen)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -4005,7 +3749,7 @@ func (p *LuaParser) VarOrExp() (localctx IVarOrExpContext) {
 		}
 		{
 			p.SetState(308)
-			p.Match(LuaParserRParen)
+			p.MatchFast(LuaParserRParen)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -4089,19 +3833,12 @@ func (s *VarContext) LParen() antlr.TerminalNode {
 }
 
 func (s *VarContext) Exp() IExpContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpContext)
+	return nil
 }
 
 func (s *VarContext) RParen() antlr.TerminalNode {
@@ -4121,7 +3858,7 @@ func (s *VarContext) AllVarSuffix() []IVarSuffixContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IVarSuffixContext); ok {
-			tst[i] = t.(IVarSuffixContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -4130,23 +3867,16 @@ func (s *VarContext) AllVarSuffix() []IVarSuffixContext {
 }
 
 func (s *VarContext) VarSuffix(i int) IVarSuffixContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IVarSuffixContext); ok {
+		if child, ok := ctx.(IVarSuffixContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IVarSuffixContext)
+	return nil
 }
 
 func (s *VarContext) GetRuleContext() antlr.RuleContext {
@@ -4162,63 +3892,67 @@ func (p *LuaParser) Var_() (localctx IVarContext) {
 	_ = this
 
 	localctx = NewVarContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 30, LuaParserRULE_var)
 	var _alt int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(318)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
+	{
+		_lookahead := p.SyncLA1For(p)
+		if p.HasError() {
+			goto errorExit
+		}
+
+		switch _lookahead {
+		case LuaParserNAME:
+			{
+				p.SetState(312)
+				p.MatchFast(LuaParserNAME)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		case LuaParserLParen:
+			{
+				p.SetState(313)
+				p.MatchFast(LuaParserLParen)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			{
+				p.SetState(314)
+				p.exp(0)
+			}
+			{
+				p.SetState(315)
+				p.MatchFast(LuaParserRParen)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			{
+				p.SetState(316)
+				p.VarSuffix()
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
 
-	switch p.GetTokenStream().LA(1) {
-	case LuaParserNAME:
-		{
-			p.SetState(312)
-			p.Match(LuaParserNAME)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-
-	case LuaParserLParen:
-		{
-			p.SetState(313)
-			p.Match(LuaParserLParen)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		{
-			p.SetState(314)
-			p.exp(0)
-		}
-		{
-			p.SetState(315)
-			p.Match(LuaParserRParen)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		{
-			p.SetState(316)
-			p.VarSuffix()
-		}
-
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
-	}
 	p.SetState(323)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 25, p.GetParserRuleContext())
+	_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 25, p.GetParserRuleContext())
 	if p.HasError() {
 		goto errorExit
 	}
@@ -4231,11 +3965,11 @@ func (p *LuaParser) Var_() (localctx IVarContext) {
 
 		}
 		p.SetState(325)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 25, p.GetParserRuleContext())
+		_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 25, p.GetParserRuleContext())
 		if p.HasError() {
 			goto errorExit
 		}
@@ -4311,19 +4045,12 @@ func (s *VarSuffixContext) LBracket() antlr.TerminalNode {
 }
 
 func (s *VarSuffixContext) Exp() IExpContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExpContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpContext)
+	return nil
 }
 
 func (s *VarSuffixContext) RBracket() antlr.TerminalNode {
@@ -4351,7 +4078,7 @@ func (s *VarSuffixContext) AllNameAndArgs() []INameAndArgsContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(INameAndArgsContext); ok {
-			tst[i] = t.(INameAndArgsContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -4360,23 +4087,16 @@ func (s *VarSuffixContext) AllNameAndArgs() []INameAndArgsContext {
 }
 
 func (s *VarSuffixContext) NameAndArgs(i int) INameAndArgsContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(INameAndArgsContext); ok {
+		if child, ok := ctx.(INameAndArgsContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(INameAndArgsContext)
+	return nil
 }
 
 func (s *VarSuffixContext) GetRuleContext() antlr.RuleContext {
@@ -4392,16 +4112,16 @@ func (p *LuaParser) VarSuffix() (localctx IVarSuffixContext) {
 	_ = this
 
 	localctx = NewVarSuffixContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 32, LuaParserRULE_varSuffix)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(329)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	for (int64((_la-41)) & ^0x3f) == 0 && ((int64(1)<<(_la-41))&117440593) != 0 {
 		{
@@ -4410,62 +4130,64 @@ func (p *LuaParser) VarSuffix() (localctx IVarSuffixContext) {
 		}
 
 		p.SetState(331)
-		p.GetErrorHandler().Sync(p)
+		_la = p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
+
 	}
 	p.SetState(338)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case LuaParserLBracket:
-		{
-			p.SetState(332)
-			p.Match(LuaParserLBracket)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		{
-			p.SetState(333)
-			p.exp(0)
-		}
-		{
-			p.SetState(334)
-			p.Match(LuaParserRBracket)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
+	{
+		_lookahead := p.SyncLA1For(p)
+		if p.HasError() {
+			goto errorExit
 		}
 
-	case LuaParserDot:
-		{
-			p.SetState(336)
-			p.Match(LuaParserDot)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
+		switch _lookahead {
+		case LuaParserLBracket:
+			{
+				p.SetState(332)
+				p.MatchFast(LuaParserLBracket)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
 			}
-		}
-		{
-			p.SetState(337)
-			p.Match(LuaParserNAME)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
+			{
+				p.SetState(333)
+				p.exp(0)
 			}
-		}
+			{
+				p.SetState(334)
+				p.MatchFast(LuaParserRBracket)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
 
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
+		case LuaParserDot:
+			{
+				p.SetState(336)
+				p.MatchFast(LuaParserDot)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+			{
+				p.SetState(337)
+				p.MatchFast(LuaParserNAME)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
 
 errorExit:
@@ -4530,19 +4252,12 @@ func NewNameAndArgsContext(parser antlr.Parser, parent antlr.ParserRuleContext, 
 func (s *NameAndArgsContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *NameAndArgsContext) Args() IArgsContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IArgsContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IArgsContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IArgsContext)
+	return nil
 }
 
 func (s *NameAndArgsContext) Colon() antlr.TerminalNode {
@@ -4566,21 +4281,21 @@ func (p *LuaParser) NameAndArgs() (localctx INameAndArgsContext) {
 	_ = this
 
 	localctx = NewNameAndArgsContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 34, LuaParserRULE_nameAndArgs)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	p.SetState(342)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == LuaParserColon {
 		{
 			p.SetState(340)
-			p.Match(LuaParserColon)
+			p.MatchFast(LuaParserColon)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -4588,7 +4303,7 @@ func (p *LuaParser) NameAndArgs() (localctx INameAndArgsContext) {
 		}
 		{
 			p.SetState(341)
-			p.Match(LuaParserNAME)
+			p.MatchFast(LuaParserNAME)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -4673,51 +4388,30 @@ func (s *ArgsContext) RParen() antlr.TerminalNode {
 }
 
 func (s *ArgsContext) Explist() IExplistContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExplistContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IExplistContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExplistContext)
+	return nil
 }
 
 func (s *ArgsContext) Tableconstructor() ITableconstructorContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(ITableconstructorContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(ITableconstructorContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(ITableconstructorContext)
+	return nil
 }
 
 func (s *ArgsContext) String_() IStringContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IStringContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IStringContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IStringContext)
+	return nil
 }
 
 func (s *ArgsContext) GetRuleContext() antlr.RuleContext {
@@ -4733,66 +4427,68 @@ func (p *LuaParser) Args() (localctx IArgsContext) {
 	_ = this
 
 	localctx = NewArgsContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 36, LuaParserRULE_args)
 	var _la int
 
 	p.SetState(353)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case LuaParserLParen:
-		p.EnterOuterAlt(localctx, 1)
-		{
-			p.SetState(346)
-			p.Match(LuaParserLParen)
-			if p.HasError() {
-				// Recognition error - abort rule
-				goto errorExit
-			}
-		}
-		p.SetState(348)
-		p.GetErrorHandler().Sync(p)
+	{
+		_lookahead := p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
-		if ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&3460066344179859486) != 0) || ((int64((_la-64)) & ^0x3f) == 0 && ((int64(1)<<(_la-64))&255) != 0) {
+		switch _lookahead {
+		case LuaParserLParen:
+			p.EnterOuterAlt(localctx, 1)
 			{
-				p.SetState(347)
-				p.Explist()
+				p.SetState(346)
+				p.MatchFast(LuaParserLParen)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
 			}
-
-		}
-		{
-			p.SetState(350)
-			p.Match(LuaParserRParen)
+			p.SetState(348)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
-				// Recognition error - abort rule
 				goto errorExit
 			}
-		}
 
-	case LuaParserLBrace:
-		p.EnterOuterAlt(localctx, 2)
-		{
-			p.SetState(351)
-			p.Tableconstructor()
-		}
+			if ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&3460066344179859486) != 0) || ((int64((_la-64)) & ^0x3f) == 0 && ((int64(1)<<(_la-64))&255) != 0) {
+				{
+					p.SetState(347)
+					p.Explist()
+				}
 
-	case LuaParserNORMALSTRING, LuaParserCHARSTRING, LuaParserLONGSTRING:
-		p.EnterOuterAlt(localctx, 3)
-		{
-			p.SetState(352)
-			p.String_()
-		}
+			}
+			{
+				p.SetState(350)
+				p.MatchFast(LuaParserRParen)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
 
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
+		case LuaParserLBrace:
+			p.EnterOuterAlt(localctx, 2)
+			{
+				p.SetState(351)
+				p.Tableconstructor()
+			}
+
+		case LuaParserNORMALSTRING, LuaParserCHARSTRING, LuaParserLONGSTRING:
+			p.EnterOuterAlt(localctx, 3)
+			{
+				p.SetState(352)
+				p.String_()
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
 
 errorExit:
@@ -4860,19 +4556,12 @@ func (s *FunctiondefContext) Function() antlr.TerminalNode {
 }
 
 func (s *FunctiondefContext) Funcbody() IFuncbodyContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IFuncbodyContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IFuncbodyContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IFuncbodyContext)
+	return nil
 }
 
 func (s *FunctiondefContext) GetRuleContext() antlr.RuleContext {
@@ -4888,11 +4577,12 @@ func (p *LuaParser) Functiondef() (localctx IFunctiondefContext) {
 	_ = this
 
 	localctx = NewFunctiondefContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 38, LuaParserRULE_functiondef)
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(355)
-		p.Match(LuaParserFunction)
+		p.MatchFast(LuaParserFunction)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -4975,19 +4665,12 @@ func (s *FuncbodyContext) RParen() antlr.TerminalNode {
 }
 
 func (s *FuncbodyContext) Block() IBlockContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IBlockContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IBlockContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IBlockContext)
+	return nil
 }
 
 func (s *FuncbodyContext) End() antlr.TerminalNode {
@@ -4995,19 +4678,12 @@ func (s *FuncbodyContext) End() antlr.TerminalNode {
 }
 
 func (s *FuncbodyContext) Parlist() IParlistContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IParlistContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IParlistContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IParlistContext)
+	return nil
 }
 
 func (s *FuncbodyContext) GetRuleContext() antlr.RuleContext {
@@ -5023,24 +4699,24 @@ func (p *LuaParser) Funcbody() (localctx IFuncbodyContext) {
 	_ = this
 
 	localctx = NewFuncbodyContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 40, LuaParserRULE_funcbody)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(358)
-		p.Match(LuaParserLParen)
+		p.MatchFast(LuaParserLParen)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(360)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == LuaParserEllipsis || _la == LuaParserNAME {
 		{
@@ -5051,7 +4727,7 @@ func (p *LuaParser) Funcbody() (localctx IFuncbodyContext) {
 	}
 	{
 		p.SetState(362)
-		p.Match(LuaParserRParen)
+		p.MatchFast(LuaParserRParen)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -5063,7 +4739,7 @@ func (p *LuaParser) Funcbody() (localctx IFuncbodyContext) {
 	}
 	{
 		p.SetState(364)
-		p.Match(LuaParserEnd)
+		p.MatchFast(LuaParserEnd)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -5132,19 +4808,12 @@ func NewParlistContext(parser antlr.Parser, parent antlr.ParserRuleContext, invo
 func (s *ParlistContext) GetParser() antlr.Parser { return s.parser }
 
 func (s *ParlistContext) Namelist() INamelistContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(INamelistContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(INamelistContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(INamelistContext)
+	return nil
 }
 
 func (s *ParlistContext) Comma() antlr.TerminalNode {
@@ -5168,63 +4837,65 @@ func (p *LuaParser) Parlist() (localctx IParlistContext) {
 	_ = this
 
 	localctx = NewParlistContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 42, LuaParserRULE_parlist)
 	var _la int
 
 	p.SetState(372)
-	p.GetErrorHandler().Sync(p)
-	if p.HasError() {
-		goto errorExit
-	}
-
-	switch p.GetTokenStream().LA(1) {
-	case LuaParserNAME:
-		p.EnterOuterAlt(localctx, 1)
-		{
-			p.SetState(366)
-			p.Namelist()
-		}
-		p.SetState(369)
-		p.GetErrorHandler().Sync(p)
+	{
+		_lookahead := p.SyncLA1For(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_la = p.GetTokenStream().LA(1)
 
-		if _la == LuaParserComma {
+		switch _lookahead {
+		case LuaParserNAME:
+			p.EnterOuterAlt(localctx, 1)
 			{
-				p.SetState(367)
-				p.Match(LuaParserComma)
-				if p.HasError() {
-					// Recognition error - abort rule
-					goto errorExit
-				}
+				p.SetState(366)
+				p.Namelist()
 			}
-			{
-				p.SetState(368)
-				p.Match(LuaParserEllipsis)
-				if p.HasError() {
-					// Recognition error - abort rule
-					goto errorExit
-				}
-			}
-
-		}
-
-	case LuaParserEllipsis:
-		p.EnterOuterAlt(localctx, 2)
-		{
-			p.SetState(371)
-			p.Match(LuaParserEllipsis)
+			p.SetState(369)
+			_la = p.SyncLA1For(p)
 			if p.HasError() {
-				// Recognition error - abort rule
 				goto errorExit
 			}
-		}
 
-	default:
-		p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
-		goto errorExit
+			if _la == LuaParserComma {
+				{
+					p.SetState(367)
+					p.MatchFast(LuaParserComma)
+					if p.HasError() {
+						// Recognition error - abort rule
+						goto errorExit
+					}
+				}
+				{
+					p.SetState(368)
+					p.MatchFast(LuaParserEllipsis)
+					if p.HasError() {
+						// Recognition error - abort rule
+						goto errorExit
+					}
+				}
+
+			}
+
+		case LuaParserEllipsis:
+			p.EnterOuterAlt(localctx, 2)
+			{
+				p.SetState(371)
+				p.MatchFast(LuaParserEllipsis)
+				if p.HasError() {
+					// Recognition error - abort rule
+					goto errorExit
+				}
+			}
+
+		default:
+			p.SetError(antlr.NewNoViableAltException(p, nil, nil, nil, nil, nil))
+			goto errorExit
+		}
 	}
 
 errorExit:
@@ -5297,19 +4968,12 @@ func (s *TableconstructorContext) RBrace() antlr.TerminalNode {
 }
 
 func (s *TableconstructorContext) Fieldlist() IFieldlistContext {
-	var t antlr.RuleContext
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IFieldlistContext); ok {
-			t = ctx.(antlr.RuleContext)
-			break
+		if child, ok := ctx.(IFieldlistContext); ok {
+			return child
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IFieldlistContext)
+	return nil
 }
 
 func (s *TableconstructorContext) GetRuleContext() antlr.RuleContext {
@@ -5325,24 +4989,24 @@ func (p *LuaParser) Tableconstructor() (localctx ITableconstructorContext) {
 	_ = this
 
 	localctx = NewTableconstructorContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 44, LuaParserRULE_tableconstructor)
 	var _la int
 
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(374)
-		p.Match(LuaParserLBrace)
+		p.MatchFast(LuaParserLBrace)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
 		}
 	}
 	p.SetState(376)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if ((int64(_la) & ^0x3f) == 0 && ((int64(1)<<_la)&3460075140272881694) != 0) || ((int64((_la-64)) & ^0x3f) == 0 && ((int64(1)<<(_la-64))&255) != 0) {
 		{
@@ -5353,7 +5017,7 @@ func (p *LuaParser) Tableconstructor() (localctx ITableconstructorContext) {
 	}
 	{
 		p.SetState(378)
-		p.Match(LuaParserRBrace)
+		p.MatchFast(LuaParserRBrace)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -5435,7 +5099,7 @@ func (s *FieldlistContext) AllField() []IFieldContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IFieldContext); ok {
-			tst[i] = t.(IFieldContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -5444,23 +5108,16 @@ func (s *FieldlistContext) AllField() []IFieldContext {
 }
 
 func (s *FieldlistContext) Field(i int) IFieldContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IFieldContext); ok {
+		if child, ok := ctx.(IFieldContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IFieldContext)
+	return nil
 }
 
 func (s *FieldlistContext) AllFieldsep() []IFieldsepContext {
@@ -5476,7 +5133,7 @@ func (s *FieldlistContext) AllFieldsep() []IFieldsepContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IFieldsepContext); ok {
-			tst[i] = t.(IFieldsepContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -5485,23 +5142,16 @@ func (s *FieldlistContext) AllFieldsep() []IFieldsepContext {
 }
 
 func (s *FieldlistContext) Fieldsep(i int) IFieldsepContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IFieldsepContext); ok {
+		if child, ok := ctx.(IFieldsepContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IFieldsepContext)
+	return nil
 }
 
 func (s *FieldlistContext) GetRuleContext() antlr.RuleContext {
@@ -5517,6 +5167,7 @@ func (p *LuaParser) Fieldlist() (localctx IFieldlistContext) {
 	_ = this
 
 	localctx = NewFieldlistContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 46, LuaParserRULE_fieldlist)
 	var _la int
 
@@ -5528,11 +5179,11 @@ func (p *LuaParser) Fieldlist() (localctx IFieldlistContext) {
 		p.Field()
 	}
 	p.SetState(386)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 35, p.GetParserRuleContext())
+	_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 35, p.GetParserRuleContext())
 	if p.HasError() {
 		goto errorExit
 	}
@@ -5549,21 +5200,20 @@ func (p *LuaParser) Fieldlist() (localctx IFieldlistContext) {
 
 		}
 		p.SetState(388)
-		p.GetErrorHandler().Sync(p)
+		p.SyncParser(p)
 		if p.HasError() {
 			goto errorExit
 		}
-		_alt = p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 35, p.GetParserRuleContext())
+		_alt = p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 35, p.GetParserRuleContext())
 		if p.HasError() {
 			goto errorExit
 		}
 	}
 	p.SetState(390)
-	p.GetErrorHandler().Sync(p)
+	_la = p.SyncLA1For(p)
 	if p.HasError() {
 		goto errorExit
 	}
-	_la = p.GetTokenStream().LA(1)
 
 	if _la == LuaParserComma || _la == LuaParserSemiColon {
 		{
@@ -5654,7 +5304,7 @@ func (s *FieldContext) AllExp() []IExpContext {
 	i := 0
 	for _, ctx := range children {
 		if t, ok := ctx.(IExpContext); ok {
-			tst[i] = t.(IExpContext)
+			tst[i] = t
 			i++
 		}
 	}
@@ -5663,23 +5313,16 @@ func (s *FieldContext) AllExp() []IExpContext {
 }
 
 func (s *FieldContext) Exp(i int) IExpContext {
-	var t antlr.RuleContext
 	j := 0
 	for _, ctx := range s.GetChildren() {
-		if _, ok := ctx.(IExpContext); ok {
+		if child, ok := ctx.(IExpContext); ok {
 			if j == i {
-				t = ctx.(antlr.RuleContext)
-				break
+				return child
 			}
 			j++
 		}
 	}
-
-	if t == nil {
-		return nil
-	}
-
-	return t.(IExpContext)
+	return nil
 }
 
 func (s *FieldContext) RBracket() antlr.TerminalNode {
@@ -5707,19 +5350,20 @@ func (p *LuaParser) Field() (localctx IFieldContext) {
 	_ = this
 
 	localctx = NewFieldContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 48, LuaParserRULE_field)
 	p.SetState(402)
-	p.GetErrorHandler().Sync(p)
+	p.SyncParser(p)
 	if p.HasError() {
 		goto errorExit
 	}
 
-	switch p.GetInterpreter().AdaptivePredict(p.BaseParser, p.GetTokenStream(), 37, p.GetParserRuleContext()) {
+	switch p.AdaptivePredict(p.BaseParser, p.GetTokenStream(), 37, p.GetParserRuleContext()) {
 	case 1:
 		p.EnterOuterAlt(localctx, 1)
 		{
 			p.SetState(392)
-			p.Match(LuaParserLBracket)
+			p.MatchFast(LuaParserLBracket)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -5731,7 +5375,7 @@ func (p *LuaParser) Field() (localctx IFieldContext) {
 		}
 		{
 			p.SetState(394)
-			p.Match(LuaParserRBracket)
+			p.MatchFast(LuaParserRBracket)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -5739,7 +5383,7 @@ func (p *LuaParser) Field() (localctx IFieldContext) {
 		}
 		{
 			p.SetState(395)
-			p.Match(LuaParserAssignEq)
+			p.MatchFast(LuaParserAssignEq)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -5754,7 +5398,7 @@ func (p *LuaParser) Field() (localctx IFieldContext) {
 		p.EnterOuterAlt(localctx, 2)
 		{
 			p.SetState(398)
-			p.Match(LuaParserNAME)
+			p.MatchFast(LuaParserNAME)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -5762,7 +5406,7 @@ func (p *LuaParser) Field() (localctx IFieldContext) {
 		}
 		{
 			p.SetState(399)
-			p.Match(LuaParserAssignEq)
+			p.MatchFast(LuaParserAssignEq)
 			if p.HasError() {
 				// Recognition error - abort rule
 				goto errorExit
@@ -5865,6 +5509,7 @@ func (p *LuaParser) Fieldsep() (localctx IFieldsepContext) {
 	_ = this
 
 	localctx = NewFieldsepContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 50, LuaParserRULE_fieldsep)
 	var _la int
 
@@ -5957,11 +5602,12 @@ func (p *LuaParser) OperatorOr() (localctx IOperatorOrContext) {
 	_ = this
 
 	localctx = NewOperatorOrContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 52, LuaParserRULE_operatorOr)
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(406)
-		p.Match(LuaParserOr)
+		p.MatchFast(LuaParserOr)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -6044,11 +5690,12 @@ func (p *LuaParser) OperatorAnd() (localctx IOperatorAndContext) {
 	_ = this
 
 	localctx = NewOperatorAndContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 54, LuaParserRULE_operatorAnd)
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(408)
-		p.Match(LuaParserAnd)
+		p.MatchFast(LuaParserAnd)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -6156,6 +5803,7 @@ func (p *LuaParser) OperatorComparison() (localctx IOperatorComparisonContext) {
 	_ = this
 
 	localctx = NewOperatorComparisonContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 56, LuaParserRULE_operatorComparison)
 	var _la int
 
@@ -6248,11 +5896,12 @@ func (p *LuaParser) OperatorStrcat() (localctx IOperatorStrcatContext) {
 	_ = this
 
 	localctx = NewOperatorStrcatContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 58, LuaParserRULE_operatorStrcat)
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(412)
-		p.Match(LuaParserStrcat)
+		p.MatchFast(LuaParserStrcat)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -6340,6 +5989,7 @@ func (p *LuaParser) OperatorAddSub() (localctx IOperatorAddSubContext) {
 	_ = this
 
 	localctx = NewOperatorAddSubContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 60, LuaParserRULE_operatorAddSub)
 	var _la int
 
@@ -6447,6 +6097,7 @@ func (p *LuaParser) OperatorMulDivMod() (localctx IOperatorMulDivModContext) {
 	_ = this
 
 	localctx = NewOperatorMulDivModContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 62, LuaParserRULE_operatorMulDivMod)
 	var _la int
 
@@ -6559,6 +6210,7 @@ func (p *LuaParser) OperatorBitwise() (localctx IOperatorBitwiseContext) {
 	_ = this
 
 	localctx = NewOperatorBitwiseContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 64, LuaParserRULE_operatorBitwise)
 	var _la int
 
@@ -6666,6 +6318,7 @@ func (p *LuaParser) OperatorUnary() (localctx IOperatorUnaryContext) {
 	_ = this
 
 	localctx = NewOperatorUnaryContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 66, LuaParserRULE_operatorUnary)
 	var _la int
 
@@ -6758,11 +6411,12 @@ func (p *LuaParser) OperatorPower() (localctx IOperatorPowerContext) {
 	_ = this
 
 	localctx = NewOperatorPowerContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 68, LuaParserRULE_operatorPower)
 	p.EnterOuterAlt(localctx, 1)
 	{
 		p.SetState(422)
-		p.Match(LuaParserPower)
+		p.MatchFast(LuaParserPower)
 		if p.HasError() {
 			// Recognition error - abort rule
 			goto errorExit
@@ -6860,6 +6514,7 @@ func (p *LuaParser) Number() (localctx INumberContext) {
 	_ = this
 
 	localctx = NewNumberContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 70, LuaParserRULE_number)
 	var _la int
 
@@ -6962,6 +6617,7 @@ func (p *LuaParser) String_() (localctx IStringContext) {
 	_ = this
 
 	localctx = NewStringContext(p, p.GetParserRuleContext(), p.GetState())
+
 	p.EnterRule(localctx, 72, LuaParserRULE_string)
 	var _la int
 

@@ -21,8 +21,12 @@ REFERENCE
 	rule_id: "b0e529e8-d502-4178-81d6-c2554863f2e6"
 )
 
-*.extractall as $func
-*.extract as $func
+./^(extract|extractall)$/() as $extract
+$extract<getCallee><getObject> as $receiver
+$receiver?{<getCallee><name>?{have: /^tarfile\.(?:open|TarFile(?:\.open)?)$/}} as $archive
+$receiver?{<getCallee><name>?{have: /(^|\.)(open|TarFile)$/} && <getCallee><getObject><name>?{have: /^tarfile(?:\.TarFile)?$/}} as $archive
+$receiver?{<fullTypeName>?{have: /^tarfile\.TarFile$/}} as $archive
+$extract?{<getCallee><getObject> & $archive} as $func
 
 alert $func for {
 	title: "tarfile extract",
@@ -36,14 +40,24 @@ alert $func for {
 
 desc(
 	lang: python
-	alert_mid: 1
+	alert_mid: 3
 	'file://unsafe_tar.py': <<<UNSAFE
 import tarfile
+import tarfile as archives
+from tarfile import open as open_archive
+
 def u(p):
     tarfile.open(p).extractall("/tmp/out")
+    with archives.open(p) as archive:
+        archive.extractall("/tmp/out")
+    with open_archive(p) as archive:
+        archive.extract("entry", "/tmp/out")
 UNSAFE
 	'safefile://safe_tar.py': <<<SAFE
-def ok():
-    return 1
+import tarfile
+from opentelemetry import propagate
+
+def read_context(headers):
+    return propagate.extract(headers)
 SAFE
 )

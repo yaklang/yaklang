@@ -63,8 +63,8 @@ func releaseValue(v *Value) {
 type Value struct {
 	runtimeCtx    *omap.OrderedMap[ContextID, *Value]
 	ParentProgram *Program
-	EffectOn      *utils.SafeMapWithKey[int64, *Value]
-	DependOn      *utils.SafeMapWithKey[int64, *Value]
+	EffectOn      *valueEdgeSet
+	DependOn      *valueEdgeSet
 
 	// 唯一标识符 (int64, avoids per-NewValue string allocation)
 	uid int64
@@ -110,14 +110,24 @@ func (v *Value) getInstruction() ssa.Instruction {
 		log.Errorf("ssaapi.Value: getInstruction on nil value")
 		return nil
 	}
-	if v.getValue() != nil {
-		return v.getValue()
+	if value := v.getValue(); value != nil {
+		return value
 	}
 	if v.innerUser != nil {
 		return v.innerUser
 	}
 	return nil
 }
+func (v *Value) storedInstruction() ssa.Instruction {
+	if v == nil {
+		return nil
+	}
+	if v.innerValue != nil {
+		return v.innerValue
+	}
+	return v.innerUser
+}
+
 func (v Value) getUser() ssa.User {
 	if utils.IsNil(v) {
 		log.Errorf("ssaapi.Value: getUser on nil value")
@@ -162,7 +172,7 @@ func (v *Value) setDependOn(target *Value) {
 		return
 	}
 	if v.DependOn == nil {
-		v.DependOn = utils.NewSafeMapWithKey[int64, *Value]()
+		v.DependOn = newValueEdgeSet()
 	}
 	v.DependOn.Set(target.GetUID(), target)
 }
@@ -190,7 +200,7 @@ func (v *Value) setEffectOn(target *Value) {
 		return
 	}
 	if v.EffectOn == nil {
-		v.EffectOn = utils.NewSafeMapWithKey[int64, *Value]()
+		v.EffectOn = newValueEdgeSet()
 	}
 	v.EffectOn.Set(target.GetUID(), target)
 }
@@ -296,23 +306,20 @@ func (v *Value) GetProgramName() string {
 }
 
 func (v *Value) IsNil(checkValue ...bool) bool {
-	// return v == nil || v.getInstruction() == nil
-	if utils.IsNil(v) {
+	if v == nil {
 		return true
 	}
-
 	if len(checkValue) > 0 && checkValue[0] {
-		// check is value ?
-		return v.getValue() == nil
+		return v.innerValue == nil
 	}
-	return v.getInstruction() == nil
+	return v.innerValue == nil && v.innerUser == nil
 }
 
 func (v *Value) GetId() int64 {
-	if v.IsNil() {
-		return -1
+	if inst := v.storedInstruction(); inst != nil {
+		return inst.GetId()
 	}
-	return v.getInstruction().GetId()
+	return -1
 }
 
 // GetUID returns the unique int64 identifier of the Value.
@@ -779,11 +786,10 @@ func (v *Value) GetSelf() *Value {
 
 // // Instruction Opcode
 func (v *Value) getOpcode() ssa.Opcode {
-	if v.IsNil() {
-		return ssa.SSAOpcodeUnKnow
+	if inst := v.storedInstruction(); inst != nil {
+		return inst.GetOpcode()
 	}
-
-	return v.getInstruction().GetOpcode()
+	return ssa.SSAOpcodeUnKnow
 }
 
 // IsExternLib desc if the value is extern lib
@@ -1027,12 +1033,12 @@ func (v *Value) getCallByEx(tmp map[int64]struct{}) Values {
 			if call == nil || call.Method <= 0 {
 				return
 			}
-			method, ok := call.GetValueById(call.Method)
-			if !ok || method == nil {
+			if call.Method == id {
+				vs = append(vs, v.NewValue(call))
 				return
 			}
-			if method.GetId() == id {
-				vs = append(vs, v.NewValue(call))
+			method, ok := call.GetValueById(call.Method)
+			if !ok || method == nil {
 				return
 			}
 			function, ok := ssa.ToFunction(method)
@@ -1048,11 +1054,7 @@ func (v *Value) getCallByEx(tmp map[int64]struct{}) Values {
 				if len(function.ParameterMembers) <= index {
 					break
 				}
-				value, ok := call.GetValueById(valueId)
-				if !ok || value == nil {
-					continue
-				}
-				if value.GetId() == id {
+				if valueId == id {
 					paramMember, ok := call.GetValueById(function.ParameterMembers[index])
 					if !ok {
 						continue
@@ -1098,17 +1100,13 @@ func (v *Value) getCallByEx(tmp map[int64]struct{}) Values {
 		}
 	}
 	checkUser := func(user ssa.User) (ssa.Value, bool) {
-		call, isCall := ssa.ToCall(user)
-		if isCall {
-			return call, true
-		}
-		phi, isPhi := ssa.ToPhi(user)
-		if isPhi {
-			return phi, true
-		}
-		effect, isSideEffect := ssa.ToSideEffect(user)
-		if isSideEffect {
-			return effect, true
+		switch user.GetOpcode() {
+		case ssa.SSAOpcodeCall:
+			return ssa.ToCall(user)
+		case ssa.SSAOpcodePhi:
+			return ssa.ToPhi(user)
+		case ssa.SSAOpcodeSideEffect:
+			return ssa.ToSideEffect(user)
 		}
 		return nil, false
 	}
@@ -1185,7 +1183,7 @@ func (v *Value) GetDependOn() Values {
 		if auditNode := v.auditNode; auditNode != nil {
 			nodeIds := v.loadDependOnTargets(auditNode)
 			if v.DependOn == nil {
-				v.DependOn = utils.NewSafeMapWithKey[int64, *Value]()
+				v.DependOn = newValueEdgeSet()
 			}
 			for _, id := range nodeIds {
 				d := v.NewValueFromAuditNode(id)
@@ -1203,7 +1201,7 @@ func (v *Value) GetEffectOn() Values {
 		if auditNode := v.auditNode; auditNode != nil {
 			nodeIds := v.loadEffectOnTargets(auditNode)
 			if v.EffectOn == nil {
-				v.EffectOn = utils.NewSafeMapWithKey[int64, *Value]()
+				v.EffectOn = newValueEdgeSet()
 			}
 			for _, id := range nodeIds {
 				e := v.NewValueFromAuditNode(id)
@@ -1258,7 +1256,7 @@ func (v *Value) loadEffectOnTargets(auditNode *ssadb.AuditNode) []string {
 	return ssadb.GetEffectOnEdgeByFromNodeId(ssadb.GetDB(), auditNode.NodeID)
 }
 
-func (v *Value) safeMapToValues(safeMap *utils.SafeMapWithKey[int64, *Value]) Values {
+func (v *Value) safeMapToValues(safeMap *valueEdgeSet) Values {
 	if safeMap == nil {
 		return Values{}
 	}

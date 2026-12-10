@@ -33,6 +33,10 @@ type TimelineIntervalBlock struct {
 	// promptProjection is set only on ephemeral copies produced for prompt
 	// rendering. Raw Timeline dumps and UI-facing values remain byte-identical.
 	promptProjection bool
+	// imageMarkers emits position-preserving image placeholders during prompt
+	// rendering only. The projection layer replaces them with image content
+	// parts; raw dumps and UI rendering never see them.
+	imageMarkers bool
 	// Explicit freeze batches keep their identity across later tail appends.
 	frozenNonce  string
 	freezeBudget int64 // budget selected by the packer; never recomputed when sealing
@@ -704,6 +708,15 @@ func (b *TimelineIntervalBlock) Render() string {
 	state := timelineTaskRenderState{activeTaskID: headerTaskID, firstEntry: true}
 	for _, item := range b.Items {
 		buf.WriteString(renderTimelineEntry(item, b.BucketStart, &state))
+		if b.promptProjection && b.imageMarkers {
+			for _, img := range timelineItemImages(item) {
+				if img.Image == nil || img.Image.ID == "" {
+					continue
+				}
+				buf.WriteByte('\n')
+				buf.WriteString(aiprojection.ImageMarker(img.Image.ID))
+			}
+		}
 	}
 	return strings.TrimRight(buf.String(), "\n")
 }

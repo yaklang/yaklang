@@ -1,10 +1,11 @@
-package antlr4util
+package antlr4util_test
 
 import (
 	"reflect"
 	"testing"
 
 	"github.com/yaklang/antlr/v4"
+	"github.com/yaklang/yaklang/common/yak/antlr4util"
 	javaparser "github.com/yaklang/yaklang/common/yak/java/parser"
 )
 
@@ -21,7 +22,7 @@ func TestDetachLexerTokenSource(t *testing.T) {
 	}
 	beforeText := tok.GetText()
 
-	DetachLexerTokenSource(lexer)
+	antlr4util.DetachLexerTokenSource(lexer)
 
 	if tok.GetTokenSource() != nil {
 		t.Fatalf("expected token source to be nil after detach")
@@ -51,7 +52,7 @@ func TestDetachParserATNSimulatorCaches(t *testing.T) {
 		t.Fatalf("expected sharedContextCache to be initialized before detach")
 	}
 
-	DetachParserATNSimulatorCaches(parser)
+	antlr4util.DetachParserATNSimulatorCaches(parser)
 
 	if interp.DecisionToDFA() != nil {
 		t.Fatalf("expected decisionToDFA to be nil after detach")
@@ -85,7 +86,7 @@ func TestSlimParserTree_ClearsParentParserAndTokenInput(t *testing.T) {
 		t.Fatalf("expected generated context parser before slimming")
 	}
 
-	SlimParserTree(body)
+	antlr4util.SlimParserTree(body)
 
 	if body.GetParent() != nil {
 		t.Fatalf("expected root parent to be nil after slimming")
@@ -129,7 +130,7 @@ func TestDetachParserTreeChildren_CutsRootChildrenWithoutRecursiveTokenCopy(t *t
 		t.Fatalf("expected generated context parsers before lightweight detach")
 	}
 
-	DetachParserTreeChildren(cu)
+	antlr4util.DetachParserTreeChildren(cu)
 
 	if typeDecl.GetParent() != nil {
 		t.Fatalf("expected direct child parent to be nil after lightweight detach")
@@ -145,6 +146,36 @@ func TestDetachParserTreeChildren_CutsRootChildrenWithoutRecursiveTokenCopy(t *t
 	}
 }
 
+type detachTestContext struct {
+	*antlr.BaseParserRuleContext
+	parser antlr.Parser
+	label  antlr.Token
+}
+
+func (ctx *detachTestContext) GetParser() antlr.Parser { return ctx.parser }
+
+func TestDetachSlimParserTreeAllocs(t *testing.T) {
+	lexer := javaparser.NewJavaLexer(antlr.NewInputStream("class A{}"))
+	label := lexer.NextToken()
+	label.SetText(label.GetText())
+	terminalToken := lexer.NextToken()
+	terminalToken.SetText(terminalToken.GetText())
+	parser := javaparser.NewJavaParser(antlr.NewCommonTokenStream(lexer, antlr.TokenDefaultChannel))
+	ctx := &detachTestContext{BaseParserRuleContext: antlr.NewBaseParserRuleContext(nil, -1), label: label}
+	terminal := ctx.AddTokenNode(terminalToken)
+
+	if allocs := testing.AllocsPerRun(100, func() {
+		ctx.parser = parser
+		terminal.SetParent(ctx)
+		antlr4util.SlimParserTree(ctx)
+	}); allocs != 0 {
+		t.Fatalf("SlimParserTree allocated %.2f objects per run with token text already materialized", allocs)
+	}
+	if ctx.parser != nil || terminal.GetParent() != nil || label.GetInputStream() != nil || label.GetText() != "class" {
+		t.Fatal("SlimParserTree failed to detach the parser, terminal, or labeled token")
+	}
+}
+
 func assertUnexportedFieldExists(t *testing.T, target any, fieldName string) {
 	t.Helper()
 
@@ -155,5 +186,5 @@ func assertUnexportedFieldExists(t *testing.T, target any, fieldName string) {
 	if value.Elem().FieldByName(fieldName).IsValid() {
 		return
 	}
-	t.Fatalf("antlr runtime field %q not found on %T; update detach.go for %s", fieldName, target, antlrRuntimeVersion)
+	t.Fatalf("antlr runtime field %q not found on %T", fieldName, target)
 }

@@ -84,10 +84,13 @@ func UsesHTTPBuffers(r *Rule) bool {
 }
 
 // UsesTLSBuffers reports whether the rule selects a TLS certificate, SNI,
-// random or JA3 sticky buffer.
+// random, JA3 sticky buffer or TLS property configuration.
 func UsesTLSBuffers(r *Rule) bool {
 	if r == nil || r.ContentRuleConfig == nil {
 		return false
+	}
+	if r.ContentRuleConfig.TLSConfig != nil {
+		return true
 	}
 	for _, content := range r.ContentRuleConfig.ContentRules {
 		if content != nil && content.Modifier >= modifier.TLSCertSubject && content.Modifier <= modifier.JA3SString {
@@ -162,6 +165,42 @@ func UsesRawBytes(r *Rule) bool {
 	return false
 }
 
+// UsesPacketHeaderBuffers reports whether the rule explicitly selects a L3/L4
+// packet header sticky buffer (tcp.hdr, udp.hdr, ipv4.hdr, ipv6.hdr, icmp*.hdr).
+func UsesPacketHeaderBuffers(r *Rule) bool {
+	if r == nil || r.ContentRuleConfig == nil {
+		return false
+	}
+	for _, content := range r.ContentRuleConfig.ContentRules {
+		if content == nil {
+			continue
+		}
+		switch content.Modifier {
+		case modifier.TCPHDR, modifier.UDPHDR, modifier.IPv4HDR, modifier.IPv6HDR, modifier.ICMPV4HDR, modifier.ICMPV6HDR:
+			return true
+		}
+	}
+	return false
+}
+
+// UsesDSize reports whether the rule tests the current packet's payload length.
+func UsesDSize(r *Rule) bool {
+	if r == nil {
+		return false
+	}
+	if _, ok := r.SettingMap["dsize"]; ok {
+		return true
+	}
+	if r.ContentRuleConfig != nil {
+		for _, content := range r.ContentRuleConfig.ContentRules {
+			if content != nil && content.DSize != "" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func isTCPBasedProtocol(protocol string) bool {
 	switch protocol {
 	case "tcp", "tcp-pkt", "http", "http1", "http2", "tls", "smtp", "ftp", "ftp-data", "smb", "ssh", "rdp", "dcerpc", "telnet", "sip", "tcp-stream":
@@ -200,7 +239,7 @@ func (v *ruleValidator) validateHeader() {
 	}
 
 	switch normalizeKeyword(v.rule.Protocol) {
-	case "ip", "dns", "http", "http1", "http2", "tcp", "tcp-pkt", "udp", "icmp", "icmpv6", "tls",
+	case "ip", "ipv4", "ipv6", "dns", "http", "http1", "http2", "tcp", "tcp-pkt", "udp", "icmp", "icmpv6", "tls",
 		"smtp", "ftp", "ftp-data", "smb", "ssh", "rdp", "dcerpc", "snmp", "telnet", "sip", "ike", "bittorrent-dht", "tcp-stream":
 	default:
 		v.add(ValidationStageHeader, "protocol", fmt.Sprintf("protocol %q is not supported by the matcher", v.rule.Protocol), KeywordUnsupported)
@@ -315,8 +354,7 @@ func (v *ruleValidator) validateModel() {
 				v.add(ValidationStageModel, "tls.version", "tls.version only supports 1.0, 1.1, 1.2 and 1.3", KeywordUnsupported)
 			}
 		}
-		if config.TLSConfig.CertExpired != nil || config.TLSConfig.CertValid != nil ||
-			config.TLSConfig.Store || config.TLSConfig.CertSubject != "" ||
+		if config.TLSConfig.Store || config.TLSConfig.CertSubject != "" ||
 			config.TLSConfig.CertIssuer != "" || config.TLSConfig.CertSerial != "" ||
 			config.TLSConfig.CertFingerprint != "" || config.TLSConfig.SNI != "" {
 			v.add(ValidationStageModel, "tls-config", "the populated TLSConfig field is not evaluated by the matcher", KeywordUnsupported)
@@ -324,6 +362,12 @@ func (v *ruleValidator) validateModel() {
 	}
 
 	protocol := normalizeKeyword(v.rule.Protocol)
+	if config.TLSConfig != nil && protocol != "tls" && protocol != "tcp" && protocol != "tcp-pkt" {
+		v.add(ValidationStageModel, "tls", "TLS constraints require the tls, tcp or tcp-pkt protocol", KeywordUnsupported)
+	}
+	if (protocol == "tcp-stream" || config.Flow != nil && config.Flow.OnlyStream) && UsesDSize(v.rule) {
+		v.add(ValidationStageModel, "dsize", "packet payload length conflicts with tcp-stream or flow:only_stream", KeywordUnsupported)
+	}
 	if config.DNS != nil && protocol != "dns" {
 		v.add(ValidationStageModel, "dns", "DNS constraints require the dns protocol", KeywordUnsupported)
 	}
@@ -344,13 +388,22 @@ func (v *ruleValidator) validateModel() {
 	if config.HTTPConfig != nil && protocol != "http" && protocol != "http1" && protocol != "tcp" && protocol != "tcp-pkt" {
 		v.add(ValidationStageModel, "http", "HTTP constraints require the http protocol", KeywordUnsupported)
 	}
-	if config.AppLayerProtocol != "" {
-		switch config.AppLayerProtocol {
-		case "http", "http1", "tls", "ssh", "dns", "ftp", "smtp", "telnet", "rdp":
-		default:
-			v.add(ValidationStageModel, "app-layer-protocol", fmt.Sprintf("app-layer-protocol %q is not supported", config.AppLayerProtocol), KeywordUnsupported)
+	appChecks := config.AppLayerProtocols
+	if len(appChecks) == 0 && config.AppLayerProtocol != "" {
+		appChecks = []AppLayerProtocolCheck{{
+			Protocol: config.AppLayerProtocol,
+			Negated:  config.AppLayerProtocolNegated,
+		}}
+	}
+	if len(appChecks) > 0 {
+		for _, check := range appChecks {
+			switch check.Protocol {
+			case "http", "http1", "http2", "doh2", "tls", "ssh", "dns", "ftp", "smtp", "telnet", "rdp", "snmp", "dcerpc":
+			default:
+				v.add(ValidationStageModel, "app-layer-protocol", fmt.Sprintf("app-layer-protocol %q is not supported", check.Protocol), KeywordUnsupported)
+			}
 		}
-		if !isTCPBasedProtocol(protocol) && protocol != "udp" && protocol != "dns" && protocol != "ip" {
+		if !isTCPBasedProtocol(protocol) && protocol != "udp" && protocol != "dns" && protocol != "ip" && protocol != "ipv4" && protocol != "ipv6" {
 			v.add(ValidationStageModel, "app-layer-protocol", "app-layer-protocol requires a TCP, UDP, DNS, HTTP or IP protocol", KeywordUnsupported)
 		}
 	}
@@ -361,7 +414,13 @@ func (v *ruleValidator) validateModel() {
 		for _, event := range config.AppLayerEvents {
 			switch event.Name {
 			case "http.invalid_transfer_encoding_value_in_request",
-				"http.request_auth_unrecognized":
+				"http.request_auth_unrecognized",
+				"http.request_line_leading_whitespace",
+				"http.request_header_host_invalid",
+				"http.request_header_repetition",
+				"http.response_header_repetition",
+				"http.response_invalid_status",
+				"http.response_header_invalid":
 			default:
 				v.add(ValidationStageModel, "app-layer-event", fmt.Sprintf("app-layer-event %q is not implemented", event.Name), KeywordUnsupported)
 			}
@@ -400,14 +459,17 @@ func (v *ruleValidator) validateModel() {
 		if contentRule.Modifier == modifier.DNSQuery && protocol != "dns" {
 			v.add(ValidationStageModel, "dns.query", "DNS query buffers require the dns protocol", KeywordUnsupported)
 		}
+		if contentRule.Modifier == modifier.DNSQuestionName && protocol != "dns" {
+			v.add(ValidationStageModel, "dns.queries.rrname", "DNS question name buffers require the dns protocol", KeywordUnsupported)
+		}
 		if contentRule.Modifier == modifier.UDPHDR && protocol != "udp" {
 			v.add(ValidationStageModel, "udp.hdr", "UDP header buffers require the udp protocol", KeywordUnsupported)
 		}
-		if contentRule.Modifier == modifier.ICMPV4HDR && protocol != "icmp" {
-			v.add(ValidationStageModel, "icmpv4.hdr", "ICMPv4 header buffers require the icmp protocol", KeywordUnsupported)
+		if contentRule.Modifier == modifier.ICMPV4HDR && protocol != "icmp" && protocol != "ipv4" {
+			v.add(ValidationStageModel, "icmpv4.hdr", "ICMPv4 header buffers require the icmp or ipv4 protocol", KeywordUnsupported)
 		}
-		if contentRule.Modifier == modifier.ICMPV6HDR && protocol != "icmpv6" && protocol != "ip" {
-			v.add(ValidationStageModel, "icmpv6.hdr", "ICMPv6 header buffers require the icmpv6 or ip protocol", KeywordUnsupported)
+		if contentRule.Modifier == modifier.ICMPV6HDR && protocol != "icmpv6" && protocol != "ip" && protocol != "ipv6" {
+			v.add(ValidationStageModel, "icmpv6.hdr", "ICMPv6 header buffers require the icmpv6, ip or ipv6 protocol", KeywordUnsupported)
 		}
 		if contentRule.Modifier == modifier.FileData || contentRule.Modifier == modifier.FileMagic {
 			switch protocol {

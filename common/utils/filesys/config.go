@@ -52,6 +52,12 @@ type (
 		// File extension filters
 		includeExts []string // Include only files with these extensions (e.g., [".yak", ".fs"])
 		excludeExts []string // Exclude files with these extensions
+
+		// filterSystemMetadata drops macOS system metadata entries (.DS_Store,
+		// ._*, .Spotlight-V100, ...) while walking. Off by default so Recursive
+		// keeps its long-standing behaviour; callers that build a user-facing
+		// tree (the file monitor) opt in via WithFilterSystemMetadata.
+		filterSystemMetadata bool
 	}
 )
 
@@ -168,6 +174,15 @@ func WithDirWalkEnd(handle func(path string) error) Option {
 	}
 }
 
+// WithFilterSystemMetadata makes Recursive skip macOS system metadata entries
+// (.DS_Store, AppleDouble ._*, .Spotlight-V100, .Trashes, ...). The rule itself
+// lives in system_metadata.go and is a pure name match.
+func WithFilterSystemMetadata() Option {
+	return func(config *Config) {
+		config.filterSystemMetadata = true
+	}
+}
+
 func WithContext(ctx context.Context) Option {
 	return func(config *Config) {
 		if ctx == nil {
@@ -269,21 +284,17 @@ func withYaklangStat(h func(isDir bool, pathname string, info os.FileInfo)) Opti
 // filesys.Recursive("testdata", filesys.onStatEx((isDir, pathname, info, stop) => { stop() }))~
 // ```
 func withYaklangStatEx(h func(isDir bool, pathname string, info os.FileInfo, stop func())) Option {
-	return WithStat(func(isDir bool, pathname string, info os.FileInfo) (err error) {
-		defer func() {
-			if e := recover(); e != nil {
-				err = utils.Errorf("onStat failed: %v", e)
-			}
-		}()
-		stop := new(int64)
-		h(isDir, pathname, info, func() {
-			atomic.AddInt64(stop, 1)
-		})
-		if atomic.LoadInt64(stop) > 0 {
-			return SkipAll
+	return func(c *Config) {
+		c.onStat = func(isDir bool, pathname string, info os.FileInfo) (err error) {
+			defer func() {
+				if e := recover(); e != nil {
+					err = utils.Errorf("onStat failed: %v", e)
+				}
+			}()
+			h(isDir, pathname, info, c.Stop)
+			return nil
 		}
-		return nil
-	})
+	}
 }
 
 // onFileStat 设置遍历到每个文件（不含目录）时调用的回调

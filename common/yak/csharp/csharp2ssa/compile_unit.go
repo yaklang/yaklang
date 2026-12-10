@@ -9,6 +9,10 @@ import (
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 )
 
+// CompileUnitDependencyGraphComplete reports a complete static graph: using
+// directives (including global usings) resolve to their namespace unit.
+func (*SSABuilder) CompileUnitDependencyGraphComplete() bool { return true }
+
 func (s *SSABuilder) PartitionCompileUnits(fs filesys_interface.FileSystem, files []string) []*ssa.CompileUnit {
 	sort.Strings(files)
 	s.constructors.reset()

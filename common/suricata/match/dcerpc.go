@@ -26,12 +26,16 @@ const (
 	dcerpcPTypeAlterContext     uint8 = 14
 	dcerpcPTypeAlterContextResp uint8 = 15
 
+	dcerpcFlagFirstFrag  uint8 = 0x01
+	dcerpcFlagLastFrag   uint8 = 0x02
 	dcerpcFlagObjectUUID uint8 = 0x80
 )
 
 type parsedDCERPCPDU struct {
 	version    uint8 // 4 (UDP connectionless) or 5 (connection-oriented)
 	ptype      uint8
+	flags      uint8
+	callID     uint32
 	ifaceUUID  string
 	ifaceVer   uint16
 	hasIface   bool
@@ -96,19 +100,25 @@ func dcerpcMatcher(c *matchContext) error {
 		return nil
 	}
 	cfg := c.Rule.ContentRuleConfig.DCERPCConfig
-	usesStub := false
-	for _, cr := range c.Rule.ContentRuleConfig.ContentRules {
-		if cr != nil && cr.Modifier == modifier.DCERPCStubData {
-			usesStub = true
-			break
+	var usesStub, skipBindOnly bool
+	if c.prog != nil {
+		usesStub = c.prog.dcerpcUsesStub
+		skipBindOnly = c.prog.dcerpcSkipBindOnly
+	} else {
+		for _, cr := range c.Rule.ContentRuleConfig.ContentRules {
+			if cr != nil && cr.Modifier == modifier.DCERPCStubData {
+				usesStub = true
+				break
+			}
 		}
+		skipBindOnly = (c.Rule.Protocol == "smb" || c.Rule.Protocol == "dcerpc") && len(c.Rule.ContentRuleConfig.ContentRules) == 0
 	}
 	if cfg == nil && !usesStub {
 		return nil
 	}
 
 	payload := c.GetBuffer(modifier.Default)
-	pdus := parseDCERPCPDUs(payload, c.dcerpcBindings)
+	pdus := parseDCERPCPDUsWithLayout(payload, c.dcerpcBindings, c.dcerpcCallOpnums, c.flowAppProto != "smb")
 	if !c.Must(len(pdus) > 0) {
 		return nil
 	}
@@ -121,6 +131,9 @@ func dcerpcMatcher(c *matchContext) error {
 	maxEnd := 0
 
 	for _, pdu := range pdus {
+		if skipBindOnly && (pdu.ptype == dcerpcPTypeBind || pdu.ptype == dcerpcPTypeAlterContext) {
+			continue
+		}
 		if wantsIface {
 			ifaceMatch := false
 			if pdu.hasIface && strings.EqualFold(pdu.ifaceUUID, cfg.IfaceUUID) {
@@ -207,6 +220,14 @@ func dcerpcMatcher(c *matchContext) error {
 // parseDCERPCPDUs extracts DCE/RPC v4 (UDP) and v5 (TCP / SMB1 / SMB2) PDUs
 // from raw, propagating presentation context bindings across PDUs in order.
 func parseDCERPCPDUs(raw []byte, initialBindings map[uint16]DCERPCBinding) []parsedDCERPCPDU {
+	return parseDCERPCPDUsWithOpnums(raw, initialBindings, nil)
+}
+
+func parseDCERPCPDUsWithOpnums(raw []byte, initialBindings map[uint16]DCERPCBinding, initialOpnums map[uint32]uint16) []parsedDCERPCPDU {
+	return parseDCERPCPDUsWithLayout(raw, initialBindings, initialOpnums, false)
+}
+
+func parseDCERPCPDUsWithLayout(raw []byte, initialBindings map[uint16]DCERPCBinding, initialOpnums map[uint32]uint16, suricataTCPStubLayout bool) []parsedDCERPCPDU {
 	if len(raw) < 16 {
 		return nil
 	}
@@ -221,12 +242,12 @@ func parseDCERPCPDUs(raw []byte, initialBindings map[uint16]DCERPCBinding) []par
 	}
 
 	// Fast path 2: raw DCE/RPC v5 stream starting at offset 0.
-	if pdus, consumed := parseDCERPCv5Stream(raw, bindings); len(pdus) > 0 && consumed > 0 {
+	if pdus, consumed := parseDCERPCv5Stream(raw, bindings, initialOpnums, suricataTCPStubLayout); len(pdus) > 0 && consumed > 0 {
 		return pdus
 	}
 
 	// Path 3: SMB1 / SMB2 / NetBIOS-wrapped DCE/RPC v5 frames.
-	return scanEmbeddedDCERPCv5(raw, bindings)
+	return scanEmbeddedDCERPCv5(raw, bindings, initialOpnums)
 }
 
 func parseDCERPCv4(raw []byte) (parsedDCERPCPDU, bool) {
@@ -276,11 +297,15 @@ func parseDCERPCv4(raw []byte) (parsedDCERPCPDU, bool) {
 	}, true
 }
 
-func parseDCERPCv5Stream(raw []byte, bindings map[uint16]DCERPCBinding) ([]parsedDCERPCPDU, int) {
+func parseDCERPCv5Stream(raw []byte, bindings map[uint16]DCERPCBinding, initialOpnums map[uint32]uint16, suricataTCPStubLayout bool) ([]parsedDCERPCPDU, int) {
 	var out []parsedDCERPCPDU
+	callOpnums := make(map[uint32]uint16, len(initialOpnums)+4)
+	for k, v := range initialOpnums {
+		callOpnums[k] = v
+	}
 	off := 0
 	for off+16 <= len(raw) {
-		pdu, fragLen, ok := parseOneDCERPCv5(raw[off:], bindings)
+		pdu, fragLen, ok := parseOneDCERPCv5(raw[off:], bindings, callOpnums, suricataTCPStubLayout)
 		if !ok || fragLen < 16 {
 			break
 		}
@@ -288,10 +313,53 @@ func parseDCERPCv5Stream(raw []byte, bindings map[uint16]DCERPCBinding) ([]parse
 		out = append(out, pdu)
 		off += fragLen
 	}
-	return out, off
+	return coalesceDCERPCv5Fragments(out), off
 }
 
-func parseOneDCERPCv5(raw []byte, bindings map[uint16]DCERPCBinding) (parsedDCERPCPDU, int, bool) {
+func coalesceDCERPCv5Fragments(pdus []parsedDCERPCPDU) []parsedDCERPCPDU {
+	if len(pdus) <= 1 {
+		return pdus
+	}
+	const maxReassembledStub = 1 << 20
+	out := make([]parsedDCERPCPDU, 0, len(pdus))
+	type fragKey struct {
+		ptype  uint8
+		callID uint32
+	}
+	inFlight := make(map[fragKey]int)
+	for _, pdu := range pdus {
+		if pdu.version != 5 || (pdu.ptype != dcerpcPTypeRequest && pdu.ptype != dcerpcPTypeResponse) {
+			out = append(out, pdu)
+			continue
+		}
+		first := pdu.flags&dcerpcFlagFirstFrag != 0
+		last := pdu.flags&dcerpcFlagLastFrag != 0
+		key := fragKey{ptype: pdu.ptype, callID: pdu.callID}
+		if idx, open := inFlight[key]; open && !first {
+			base := &out[idx]
+			if len(base.stubData)+len(pdu.stubData) <= maxReassembledStub {
+				combined := make([]byte, len(base.stubData)+len(pdu.stubData))
+				copy(combined, base.stubData)
+				copy(combined[len(base.stubData):], pdu.stubData)
+				base.stubData = combined
+			}
+			if pdu.endOffset > base.endOffset {
+				base.endOffset = pdu.endOffset
+			}
+			if last {
+				delete(inFlight, key)
+			}
+			continue
+		}
+		out = append(out, pdu)
+		if first && !last {
+			inFlight[key] = len(out) - 1
+		}
+	}
+	return out
+}
+
+func parseOneDCERPCv5(raw []byte, bindings map[uint16]DCERPCBinding, callOpnums map[uint32]uint16, suricataTCPStubLayout bool) (parsedDCERPCPDU, int, bool) {
 	if len(raw) < 16 || raw[0] != 5 || (raw[1] != 0 && raw[1] != 1) {
 		return parsedDCERPCPDU{}, 0, false
 	}
@@ -307,12 +375,15 @@ func parseOneDCERPCv5(raw []byte, bindings map[uint16]DCERPCBinding) (parsedDCER
 	}
 	littleEndian := (raw[4] & 0x10) != 0
 	var fragLen, authLen uint16
+	var callID uint32
 	if littleEndian {
 		fragLen = binary.LittleEndian.Uint16(raw[8:10])
 		authLen = binary.LittleEndian.Uint16(raw[10:12])
+		callID = binary.LittleEndian.Uint32(raw[12:16])
 	} else {
 		fragLen = binary.BigEndian.Uint16(raw[8:10])
 		authLen = binary.BigEndian.Uint16(raw[10:12])
+		callID = binary.BigEndian.Uint32(raw[12:16])
 	}
 	if fragLen < 16 || int(fragLen) > len(raw) {
 		return parsedDCERPCPDU{}, 0, false
@@ -332,6 +403,8 @@ func parseOneDCERPCv5(raw []byte, bindings map[uint16]DCERPCBinding) (parsedDCER
 	pdu := parsedDCERPCPDU{
 		version: 5,
 		ptype:   ptype,
+		flags:   flags,
+		callID:  callID,
 	}
 
 	switch ptype {
@@ -398,12 +471,19 @@ func parseOneDCERPCv5(raw []byte, bindings map[uint16]DCERPCBinding) (parsedDCER
 		}
 		pdu.opnum = opnum
 		pdu.hasOpnum = true
+		if callOpnums != nil {
+			callOpnums[callID] = opnum
+		}
 		if b, ok := bindings[ctxID]; ok {
 			pdu.ifaceUUID = b.UUID
 			pdu.ifaceVer = b.VersionMajor
 			pdu.hasIface = true
 		}
-		if stubStart <= bodyEnd {
+		if suricataTCPStubLayout {
+			// Suricata's raw-TCP DCE/RPC stub starts after the 24-byte request
+			// header and extends through frag_len (keeping object UUID + auth trailer).
+			pdu.stubData = pduBytes[24:fragLen]
+		} else if stubStart <= bodyEnd {
 			pdu.stubData = pduBytes[stubStart:bodyEnd]
 		}
 	case dcerpcPTypeResponse:
@@ -417,12 +497,22 @@ func parseOneDCERPCv5(raw []byte, bindings map[uint16]DCERPCBinding) (parsedDCER
 		} else {
 			ctxID = binary.BigEndian.Uint16(pduBytes[20:22])
 		}
+		if callOpnums != nil {
+			if op, ok := callOpnums[callID]; ok {
+				pdu.opnum = op
+				pdu.hasOpnum = true
+			}
+		}
 		if b, ok := bindings[ctxID]; ok {
 			pdu.ifaceUUID = b.UUID
 			pdu.ifaceVer = b.VersionMajor
 			pdu.hasIface = true
 		}
-		if 24 <= bodyEnd {
+		if suricataTCPStubLayout {
+			// Suricata's raw-TCP DCE/RPC response stub starts at byte 16 and
+			// extends through frag_len (keeping the 8-byte response header + auth trailer).
+			pdu.stubData = pduBytes[16:fragLen]
+		} else if 24 <= bodyEnd {
 			pdu.stubData = pduBytes[24:bodyEnd]
 		}
 	}
@@ -432,7 +522,7 @@ func parseOneDCERPCv5(raw []byte, bindings map[uint16]DCERPCBinding) (parsedDCER
 
 // scanEmbeddedDCERPCv5 locates DCE/RPC v5 PDUs carried inside SMB1 (\xffSMB),
 // SMB2 (\xfeSMB), or NetBIOS Session Service frames across a TCP stream.
-func scanEmbeddedDCERPCv5(raw []byte, bindings map[uint16]DCERPCBinding) []parsedDCERPCPDU {
+func scanEmbeddedDCERPCv5(raw []byte, bindings map[uint16]DCERPCBinding, initialOpnums map[uint32]uint16) []parsedDCERPCPDU {
 	// Quick gate: only scan embedded offsets if SMB1, SMB2, or a DCE/RPC v5
 	// header signature is present in the buffer.
 	hasSMB := bytes.Contains(raw, []byte{0xff, 'S', 'M', 'B'}) || bytes.Contains(raw, []byte{0xfe, 'S', 'M', 'B'})
@@ -441,6 +531,10 @@ func scanEmbeddedDCERPCv5(raw []byte, bindings map[uint16]DCERPCBinding) []parse
 	}
 
 	var out []parsedDCERPCPDU
+	callOpnums := make(map[uint32]uint16, len(initialOpnums)+4)
+	for k, v := range initialOpnums {
+		callOpnums[k] = v
+	}
 	for i := 0; i+16 <= len(raw); {
 		if raw[i] != 5 || (raw[i+1] != 0 && raw[i+1] != 1) {
 			next := bytes.IndexByte(raw[i+1:], 5)
@@ -450,7 +544,7 @@ func scanEmbeddedDCERPCv5(raw []byte, bindings map[uint16]DCERPCBinding) []parse
 			i += 1 + next
 			continue
 		}
-		pdu, fragLen, ok := parseOneDCERPCv5(raw[i:], bindings)
+		pdu, fragLen, ok := parseOneDCERPCv5(raw[i:], bindings, callOpnums, false)
 		if !ok {
 			i++
 			continue
@@ -467,5 +561,70 @@ func scanEmbeddedDCERPCv5(raw []byte, bindings map[uint16]DCERPCBinding) []parse
 		}
 		i++
 	}
-	return out
+	return coalesceDCERPCv5Fragments(out)
+}
+
+// DCERPCFlowState maintains per-flow DCE/RPC context bindings, CallID->Opnum
+// mappings, and incremental per-direction named-pipe PDU reassembly buffers.
+type DCERPCFlowState struct {
+	Bindings   map[uint16]DCERPCBinding
+	CallOpnums map[uint32]uint16
+	pipeBuf    [2][]byte
+}
+
+// FeedPipeBytes appends reassembled SMB named-pipe payload bytes for dir (0/1),
+// updates flow-wide Bindings and CallOpnums, and returns complete raw DCE/RPC
+// v5 PDUs ready for rule evaluation.
+func (s *DCERPCFlowState) FeedPipeBytes(dir int, chunk []byte) [][]byte {
+	if s == nil || len(chunk) == 0 || dir < 0 || dir > 1 {
+		return nil
+	}
+	const maxPipeBuf = 512 << 10
+	if len(s.pipeBuf[dir])+len(chunk) > maxPipeBuf {
+		s.pipeBuf[dir] = nil
+		return nil
+	}
+	if s.Bindings == nil {
+		s.Bindings = make(map[uint16]DCERPCBinding, 4)
+	}
+	if s.CallOpnums == nil {
+		s.CallOpnums = make(map[uint32]uint16, 8)
+	}
+	s.pipeBuf[dir] = append(s.pipeBuf[dir], chunk...)
+	buf := s.pipeBuf[dir]
+	var pdus [][]byte
+	off := 0
+	for off+16 <= len(buf) {
+		pdu, fragLen, ok := parseOneDCERPCv5(buf[off:], s.Bindings, s.CallOpnums, false)
+		if !ok || fragLen < 16 {
+			// Check whether enough bytes haven't arrived yet vs invalid header.
+			if buf[off] == 5 && (buf[off+1] == 0 || buf[off+1] == 1) && buf[off+2] <= 20 && (buf[off+4]&0x0f) <= 1 && buf[off+5] <= 3 && buf[off+6] == 0 && buf[off+7] == 0 {
+				var fl uint16
+				if buf[off+4]&0x10 != 0 {
+					fl = binary.LittleEndian.Uint16(buf[off+8 : off+10])
+				} else {
+					fl = binary.BigEndian.Uint16(buf[off+8 : off+10])
+				}
+				if int(fl) > len(buf)-off && int(fl) <= maxPipeBuf {
+					break // wait for remaining bytes of this DCE/RPC PDU
+				}
+			}
+			off++
+			continue
+		}
+		rawPDU := make([]byte, fragLen)
+		copy(rawPDU, buf[off:off+fragLen])
+		if pdu.ptype == dcerpcPTypeRequest || pdu.ptype == dcerpcPTypeResponse || pdu.ptype == dcerpcPTypeBind || pdu.ptype == dcerpcPTypeAlterContext {
+			pdus = append(pdus, rawPDU)
+		}
+		off += fragLen
+	}
+	if off > 0 {
+		rem := len(buf) - off
+		if rem > 0 {
+			copy(buf[:rem], buf[off:])
+		}
+		s.pipeBuf[dir] = buf[:rem]
+	}
+	return pdus
 }

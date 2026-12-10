@@ -9,6 +9,8 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/yaklang/yaklang/common/yak/antlr4util/antlrdifftest"
+
 	"github.com/yaklang/antlr/v4"
 	"github.com/yaklang/yaklang/common/yak/antlr4util"
 )
@@ -332,4 +334,8 @@ func TestPredictionStandalonePrimaryDiagnostics(t *testing.T) {
 	if diagnostics[0] != diagnostics[1] {
 		t.Fatal("standalone primary diagnostics changed")
 	}
+}
+
+func TestFastPredictionBinding(t *testing.T) {
+	antlrdifftest.CheckFastPrediction(t, "class A { int f() { return 1; } }", predictionDispatch, predictExpression, NewJavaLexer, NewJavaParser, (*JavaParser).CompilationUnit)
 }

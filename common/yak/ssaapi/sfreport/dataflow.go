@@ -18,6 +18,9 @@ import (
 )
 
 type DataFlowPath struct {
+	// PathID identifies this path inside one risk. The report schema requires
+	// it, so the producer assigns a stable value.
+	PathID      string      `json:"path_id"`
 	Description string      `json:"description"`
 	Nodes       []*NodeInfo `json:"nodes"`
 	Edges       []*EdgeInfo `json:"edges"`
@@ -84,6 +87,7 @@ func MarshalDataFlowPath(p *DataFlowPath, level DataflowDetailLevel) ([]byte, er
 	}
 
 	return json.Marshal(&DataFlowPath{
+		PathID:      p.PathID,
 		Description: p.Description,
 		Nodes:       nodes,
 		Edges:       edges,
@@ -155,6 +159,7 @@ func MarshalMinimalDataFlowPath(p *DataFlowPath) ([]byte, error) {
 	}
 
 	return json.Marshal(&DataFlowPath{
+		PathID:      p.PathID,
 		Description: p.Description,
 		Nodes:       nodes,
 		Edges:       edges,
@@ -186,6 +191,7 @@ func GenerateDataFlowAnalysis(risk *schema.SSARisk, minimal bool, values ...*ssa
 	nodes, edges, irSourceHashes := coverNodeAndEdgeInfos(dotGraph, value, minimal)
 
 	path := &DataFlowPath{
+		PathID:      utils.CalcSha1(risk.Hash, risk.Variable, risk.CodeSourceUrl, risk.CodeRange, risk.FunctionName),
 		Description: generatePathDescription(risk),
 		Nodes:       nodes,
 		Edges:       edges,

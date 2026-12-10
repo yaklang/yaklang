@@ -291,6 +291,12 @@ fragment Universalcharactername: '\\u' Hexquad | '\\U' Hexquad Hexquad;
 // matcher wins and the parser can accept __attribute__((...)) as an attribute.
 AttributeGnu: '__attribute__';
 
+// A preprocessing pragma leaves the surrounding declarations and statements
+// in place, just like a #pragma directive.
+PragmaDirective
+    : '_Pragma' [ \t\r\n]* '(' [ \t\r\n]* StringLiteral [ \t\r\n]* ')' -> channel(HIDDEN)
+    ;
+
 Identifier:
     /*
 	 Identifiernondigit | Identifier Identifiernondigit | Identifier DIGIT

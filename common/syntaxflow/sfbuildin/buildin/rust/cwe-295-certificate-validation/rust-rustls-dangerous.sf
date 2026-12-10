@@ -1,0 +1,64 @@
+desc(
+	mode: "struct"
+	language: "rust"
+	title: "结构匹配：rustls 使用 dangerous 客户端配置"
+	title_zh: "结构匹配：rustls 使用 dangerous 客户端配置"
+	type: vuln
+	level: "middle"
+	rule_id: "rust-rustls-dangerous"
+	risk: "certificate-validation"
+	desc: <<<DESC
+### 规则说明
+检测到调用 rustls 的 `ClientConfig::dangerous()`。该入口返回
+`DangerousClientConfig`，允许替换证书校验器（例如使用
+`set_certificate_verifier` 接受任意证书）。正常业务代码不应使用。
+
+### 风险类型
+certificate-validation
+
+### 影响
+攻击者可以伪造服务端证书并实施中间人攻击，截获或篡改 TLS 流量。
+
+### 检测方式
+结构扫描匹配真实方法调用 `dangerous()`，不依赖注释或字符串；普通
+`ClientConfig::new()` 不会被匹配。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+移除 `dangerous()` 调用，使用 `ClientConfig::builder()` 和默认的
+`WebPkiServerVerifier`。测试环境需要信任自签名证书时，应把证书加入
+`RootCertStore`，而不是关闭校验。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-295](https://cwe.mitre.org/data/definitions/295.html)
+[rustls ClientConfig](https://docs.rs/rustls/latest/rustls/client/struct.ClientConfig.html)
+REFERENCE
+	alert_min: 1
+	"file://config.rs": <<<POS
+fn new_config(verifier: MyVerifier) {
+    let mut config = rustls::client::ClientConfig::new();
+    config.dangerous().set_certificate_verifier(verifier);
+}
+POS
+	"safefile://config_safe.rs": <<<NEG
+fn new_config(roots: rustls::RootCertStore) -> rustls::ClientConfig {
+    let config = rustls::ClientConfig::builder()
+        .with_root_certificates(roots)
+        .with_no_client_auth();
+    config
+}
+
+fn flag_only() {
+    let _ = dangerous_flag();
+}
+NEG
+)
+
+dangerous?() as $call
+alert $call for {
+	level: "middle",
+	title: "Rust: rustls dangerous client config",
+	title_zh: "Rust：rustls 使用 dangerous 客户端配置",
+	message: "检测到 rustls ClientConfig::dangerous()，请确认是否绕过证书校验。",
+	risk: "certificate-validation",
+}

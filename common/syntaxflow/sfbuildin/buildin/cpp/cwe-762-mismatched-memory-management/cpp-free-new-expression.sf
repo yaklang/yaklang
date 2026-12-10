@@ -1,0 +1,73 @@
+desc(
+	mode: "source"
+	language: "cpp"
+	title: "源码匹配：C++ 用 free 释放 new 对象"
+	title_zh: "源码匹配：C++ 用 free 释放 new 对象"
+	type: vuln
+	level: "middle"
+	rule_id: "cpp-free-new-expression"
+	risk: "unsafe-implementation"
+	cwe: "CWE-762"
+	desc: <<<DESC
+### 规则说明
+检测到 `free(new ...)`：`new` 返回的指针被直接交给 `free`。`new` 通过构造函数和分配器建立对象，`free` 只释放原始堆块，不会调用析构函数，两者也不是同一个分配器接口。
+
+### 风险类型
+unsafe-implementation
+
+### 影响
+对象持有的资源不会释放，析构逻辑被跳过；堆分配器可能因元数据不匹配而崩溃。对多态对象而言，还可能留下未清理的全局状态。
+
+### 检测方式
+源码模式正则匹配 `free(` 的第一个实参直接是 `new` 表达式。`delete` 释放 `new`、`free` 释放 `malloc` 的配对不会命中。命中表示分配与释放接口不匹配。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+与 `new` 配对使用 `delete`：
+
+```cpp
+Widget* widget = new Widget();
+// ...
+delete widget;
+```
+
+优先使用智能指针，完全避免手工配对：
+
+```cpp
+auto widget = std::make_unique<Widget>();
+```
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-762](https://cwe.mitre.org/data/definitions/762.html)
+[new expression](https://en.cppreference.com/w/cpp/language/new)
+REFERENCE
+	alert_num: 1
+	"file://free_new.cpp": <<<POS
+#include <cstdlib>
+
+struct Widget { ~Widget(); };
+
+void release() {
+    free(new Widget());
+}
+POS
+	"safefile://free_malloc_safe.cpp": <<<NEG
+#include <cstdlib>
+
+struct Widget { ~Widget(); };
+
+void release() {
+    Widget* widget = static_cast<Widget*>(malloc(sizeof(Widget)));
+    free(widget);
+}
+NEG
+)
+
+${/\.(?:cpp|cc|cxx|hpp|hxx|hh|h)$/}.pattern_regex(/(?m)\bfree\s*\(\s*new\b/) as $hit
+alert $hit for {
+	level: "middle",
+	title: "C++: free called on a new expression",
+	title_zh: "C++：free 释放 new 对象",
+	message: "检测到 free(new ...)，请改用 delete 或让智能指针管理对象。",
+	risk: "unsafe-implementation",
+}

@@ -2,8 +2,9 @@ desc(
 	mode: "ssa"
 	title: "数据流：Check C Memory Leak Vulnerability"
 	type: audit
-	level: ""
+	level: "low"
 	risk: "memory-leak"
+	cwe: "CWE-401"
 	desc: <<<DESC
 ### 漏洞描述
 
@@ -48,49 +49,49 @@ DESC
 
 #### 1. 显式释放动态分配的内存
    确保每个`malloc`/`calloc`/`realloc`调用都有对应的`free`，尤其是在函数返回指针给调用者时，需明确内存所有权。
-   ```c
-   #include <stdio.h>
-   #include <stdlib.h>
-   #include <string.h>
+```c
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
 
-   char* safe_function(const char *input) {
-       char *buffer = malloc(strlen(input) + 1);
-       if (buffer == NULL) {
-           return NULL;
-       }
-       strcpy(buffer, input);
-       return buffer;
-   }
+char* safe_function(const char *input) {
+    char *buffer = malloc(strlen(input) + 1);
+    if (buffer == NULL) {
+        return NULL;
+    }
+    strcpy(buffer, input);
+    return buffer;
+}
 
-   int main() {
-       char *result = safe_function("test");
-       if (result) {
-           printf("Result: %s\n", result);
-           free(result); // 明确释放内存
-       }
-       return 0;
-   }
-   ```
+int main() {
+    char *result = safe_function("test");
+    if (result) {
+        printf("Result: %s\n", result);
+        free(result); // 明确释放内存
+    }
+    return 0;
+}
+```
 
 #### 2. 使用静态分析工具
    集成工具如Valgrind、AddressSanitizer（ASan）定期检测内存泄漏。
-   ```bash
-   # 使用Valgrind检测示例
-   valgrind --leak-check=full ./your_program
-   ```
+```bash
+# 使用Valgrind检测示例
+valgrind --leak-check=full ./your_program
+```
 
 #### 3. 采用RAII模式（C++适用）
    若使用C++，可通过智能指针（如`std::unique_ptr`）自动管理内存生命周期。
-   ```cpp
-   #include <memory>
-   #include <cstring>
+```cpp
+#include <memory>
+#include <cstring>
 
-   std::unique_ptr<char[]> safe_function(const char *input) {
-       auto buffer = std::make_unique<char[]>(strlen(input) + 1);
-       strcpy(buffer.get(), input);
-       return buffer;
-   }
-   ```
+std::unique_ptr<char[]> safe_function(const char *input) {
+    auto buffer = std::make_unique<char[]>(strlen(input) + 1);
+    strcpy(buffer.get(), input);
+    return buffer;
+}
+```
 SOLUTION
 	reference: <<<REFERENCE
 [CWE-401: Improper Release of Memory Before Removing Last Reference](https://cwe.mitre.org/data/definitions/401.html)
@@ -99,11 +100,10 @@ REFERENCE
 )
 
 // C 里未声明的 malloc/calloc/realloc 会被编译成 make(Pointer)，按返回值类型匹配
-*?{opcode: make} as $makes;
-$makes?{<self><string>?{have: "Pointer"}} as $alloc;
-
-free(* #-> as $safe);
-$alloc - $safe as $low
+*<heapAlloc()> as $alloc
+$alloc?{!(<self><freeCall()>)} as $unreleased
+free(* #-> as $released)
+$unreleased - $released as $low
 
 alert $low for {
 	level: "low",

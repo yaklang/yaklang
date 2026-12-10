@@ -155,10 +155,11 @@ func (y *builder) VisitString_(raw phpparser.IStringContext) ssa.Value {
 	var constValue ssa.Value
 	if len(i.AllInterpolatedStringPart()) != 0 {
 		for _, part := range i.AllInterpolatedStringPart() {
+			value := y.phpStringPart(y.VisitInterpolatedStringPart(part))
 			if utils.IsNil(constValue) {
-				constValue = y.VisitInterpolatedStringPart(part)
+				constValue = value
 			} else {
-				constValue = y.EmitBinOp(ssa.OpAdd, constValue, y.VisitInterpolatedStringPart(part))
+				constValue = y.EmitBinOp(ssa.OpAdd, constValue, value)
 			}
 		}
 	} else {
@@ -177,6 +178,34 @@ func (y *builder) VisitString_(raw phpparser.IStringContext) ssa.Value {
 	//	return y.EmitConstInst(constValue)
 	//} else {
 	//	return y.EmitConstInst(unquote)
+}
+
+// PHP uses the same scalar-to-string rules for concatenation and interpolation.
+// Keep a use-def edge for conversions that cannot be folded.
+func (y *builder) phpStringPart(v ssa.Value) ssa.Value {
+	if utils.IsNil(v) {
+		return v
+	}
+	if c, ok := ssa.ToConstInst(v); ok {
+		switch raw := c.GetRawValue().(type) {
+		case string:
+			return v
+		case nil:
+			return y.EmitConstInst("")
+		case bool:
+			if raw {
+				return y.EmitConstInst("1")
+			}
+			return y.EmitConstInst("")
+		}
+		if text, ok := c.FormatInt(); ok {
+			return y.EmitConstInst(text)
+		}
+	}
+	if typ := v.GetType(); typ != nil && typ.GetTypeKind() == ssa.StringTypeKind {
+		return v
+	}
+	return y.EmitTypeCast(v, ssa.CreateStringType())
 }
 
 func (y *builder) VisitIdentifier(raw phpparser.IIdentifierContext) string {

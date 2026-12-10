@@ -1,0 +1,74 @@
+desc(
+	mode: "source"
+	language: "rust"
+	title: "源码匹配：全零 IV/nonce"
+	title_zh: "源码匹配：全零 IV/nonce"
+	type: vuln
+	level: "middle"
+	rule_id: "rust-zero-iv"
+	risk: "weak-cryptography"
+	cwe: "CWE-329"
+	desc: <<<DESC
+### 规则说明
+检测到 `Iv::from_slice(&[0u8; 16])` 之类使用全零初始向量（IV）或 nonce
+的代码。固定或全零 IV 会让相同明文在相同密钥下产生相同密文，破坏 CBC、
+CTR 等模式的语义安全性。
+
+### 风险类型
+weak-cryptography
+
+### 影响
+攻击者可以识别重复明文、进行选择明文攻击或重放密文；在 CTR/GCM 中
+重复 nonce 还可能导致密钥流复用，直接泄露明文差异。
+
+### 检测方式
+源码正则匹配 `Iv::from_slice` 参数为 `[0; N]`、`[0u8; N]` 的形式。使用
+随机 IV、递增 nonce 或从密钥派生 IV 时不会命中。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+每次加密使用密码学安全的随机 IV/nonce，并与密文一起存储；GCM/CTR 的
+nonce 不能在同一密钥下重复。使用库推荐的 `OsRng` 或 `Aes256Gcm::generate_nonce`。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-329](https://cwe.mitre.org/data/definitions/329.html)
+[CWE-323](https://cwe.mitre.org/data/definitions/323.html)
+REFERENCE
+	alert_min: 1
+	"file://zero_iv.rs": <<<POS
+use aes::cipher::{Iv, KeyIvInit};
+use aes::Aes128;
+use cbc::Encryptor;
+
+type Aes128CbcEnc = Encryptor<Aes128>;
+
+fn encrypt(key: &[u8; 16], plaintext: &[u8]) {
+    let iv = Iv::from_slice(&[0u8; 16]).unwrap();
+    let cipher = Aes128CbcEnc::new(key.into(), &iv);
+}
+POS
+	"safefile://zero_iv_safe.rs": <<<NEG
+use aes::cipher::{Iv, KeyIvInit};
+use aes::Aes128;
+use cbc::Encryptor;
+use rand::RngCore;
+
+type Aes128CbcEnc = Encryptor<Aes128>;
+
+fn encrypt(key: &[u8; 16], plaintext: &[u8]) {
+    let mut bytes = [0u8; 16];
+    rand::rngs::OsRng.fill_bytes(&mut bytes);
+    let iv = Iv::from_slice(&bytes).unwrap();
+    let cipher = Aes128CbcEnc::new(key.into(), &iv);
+}
+NEG
+)
+
+${*.rs}.pattern_regex(/\bIv\s*::\s*from_slice\s*\(\s*&?\s*\[\s*0(?:u8)?\s*;\s*(?:8|12|16)\s*\]\s*\)/) as $hit
+alert $hit for {
+	level: "middle",
+	title: "Rust: all-zero IV or nonce",
+	title_zh: "Rust：全零 IV 或 nonce",
+	message: "检测到全零 IV/nonce，请改用密码学安全的随机值。",
+	risk: "weak-cryptography",
+}

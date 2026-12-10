@@ -1,0 +1,63 @@
+desc(
+	mode: "source"
+	language: "rust"
+	title: "源码匹配：OpenSSL 校验回调恒为 true"
+	title_zh: "源码匹配：OpenSSL 校验回调恒为 true"
+	type: vuln
+	level: "middle"
+	rule_id: "rust-openssl-verify-callback-true"
+	risk: "certificate-validation"
+	cwe: "CWE-295"
+	desc: <<<DESC
+### 规则说明
+检测到 openssl crate 的 `set_verify_callback` 回调直接返回 `true`。回调的
+第一个参数 `preverify_ok` 才是底层证书链校验结果；忽略它并恒返回 true
+等于接受任意证书。
+
+### 风险类型
+certificate-validation
+
+### 影响
+攻击者可以使用任意自签名证书完成 TLS 握手，实施中间人攻击，读取或
+篡改加密流量。
+
+### 检测方式
+源码正则匹配 set_verify_callback(... |...| true)。回调返回
+`preverify_ok` 或根据校验结果分支的实现不会命中。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+不要覆盖证书校验结果。确需自定义校验时，必须保留 `preverify_ok` 的
+判断，并只追加额外的主机名或证书指纹检查。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-295](https://cwe.mitre.org/data/definitions/295.html)
+[openssl set_verify_callback](https://docs.rs/openssl/latest/openssl/ssl/struct.SslContextBuilder.html#method.set_verify_callback)
+REFERENCE
+	alert_min: 1
+	"file://verify_callback.rs": <<<POS
+use openssl::ssl::{SslContextBuilder, SslMethod, SslVerifyMode};
+
+fn context() {
+    let mut builder = SslContextBuilder::new(SslMethod::tls()).unwrap();
+    builder.set_verify_callback(SslVerifyMode::PEER, |_preverify_ok, _ctx| true);
+}
+POS
+	"safefile://verify_callback_safe.rs": <<<NEG
+use openssl::ssl::{SslContextBuilder, SslMethod, SslVerifyMode};
+
+fn context() {
+    let mut builder = SslContextBuilder::new(SslMethod::tls()).unwrap();
+    builder.set_verify_callback(SslVerifyMode::PEER, |preverify_ok, _ctx| preverify_ok);
+}
+NEG
+)
+
+${*.rs}.pattern_regex(/(?s)\bset_verify_callback\s*\([^;]{0,300}?\|\s*[^|]*\|\s*true\s*\)/) as $hit
+alert $hit for {
+	level: "middle",
+	title: "Rust: OpenSSL verify callback always true",
+	title_zh: "Rust：OpenSSL 校验回调恒为 true",
+	message: "检测到 set_verify_callback 忽略 preverify_ok 并恒返回 true。",
+	risk: "certificate-validation",
+}

@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/yaklang/go-llvm"
+	"github.com/yaklang/yaklang/common/yak/ssa2llvm/runtime/patch"
 	"github.com/yaklang/yaklang/common/yak/ssa2llvm/runtime/tiers"
 )
 
@@ -51,6 +52,17 @@ func prepareAndLinkBinary(comp *Compiler, finalLL, outputFile string, cfg *Compi
 	deps := comp.YaklibDependencies()
 	for mod := range deps {
 		usedModules = append(usedModules, mod)
+	}
+	// The object also decides: it names every yak_register_module_* symbol the
+	// link must resolve, including calls the front end reached through an
+	// `any`-typed value that the dependency table above cannot see. Choosing
+	// the tier from these too keeps the archive and the artifact in agreement.
+	if objModules, err := patch.RequestedModules(objPath); err == nil {
+		for _, mod := range objModules {
+			if !containsModule(usedModules, mod) {
+				usedModules = append(usedModules, mod)
+			}
+		}
 	}
 	// The tier is chosen from the script's own modules, before the closure
 	// below adds the groups those modules drag in. Groups are sections inside
@@ -158,6 +170,11 @@ var moduleGroupDeps = []struct {
 	{"poc", []string{"cli", "sharednet"}},
 	{"http", []string{"cli", "poc", "sharednet"}},
 	{"cli", []string{"sharednet"}},
+	// pcapx reads pcap files through common/bin-parser and its TLS/HTTP
+	// helpers, whose packages elfsplit places in the sharednet group. It needs
+	// no yaklib module besides that group: the capture code does not call
+	// binx or netstack_exports, only those packages' lower-level libraries.
+	{"pcapx", []string{"sharednet"}},
 	{"ssa", []string{"cli", "poc", "ssafront", "sharednet", "ai"}},
 	// The ai/liteforge/sandbox/rag/dyn/hook modules share the common/yak
 	// monolith and the common/ai subtree, whose package init functions

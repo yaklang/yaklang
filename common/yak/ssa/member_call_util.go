@@ -19,6 +19,7 @@ func setMemberCallRelationship(obj, key, member Value) {
 	}
 	obj.AddMember(key, member)
 	AddObjectKeyPair(member, obj, key)
+	markMemberDeref(member, obj)
 	if user, ok := obj.(User); ok {
 		key.AddUser(user)
 	}
@@ -144,11 +145,7 @@ func checkCanMemberCallExistEx(value, key Value, objTyp Type, wantFunction bool,
 			ret.ObjType = objTyp
 			ret.typ = defaultAnyType
 			if constInst, ok := ToConstInst(key); ok {
-				if constInst.IsNumber() {
-					ret.name = fmt.Sprintf("#%d[%d]", value.GetId(), constInst.Number())
-				} else {
-					ret.name = fmt.Sprintf("#%d.%s", value.GetId(), constInst.VarString())
-				}
+				ret.name = formatConstMemberName(value.GetId(), constInst)
 			} else {
 				ret.name = fmt.Sprintf("#%d.#%d", value.GetId(), key.GetId())
 			}
@@ -165,11 +162,7 @@ func checkCanMemberCallExistEx(value, key Value, objTyp Type, wantFunction bool,
 		keyText = key.String()
 	}
 	if constInst, ok := ToConstInst(key); ok {
-		if constInst.IsNumber() {
-			ret.name = fmt.Sprintf("#%d[%d]", value.GetId(), constInst.Number())
-		} else {
-			ret.name = fmt.Sprintf("#%d.%s", value.GetId(), constInst.VarString())
-		}
+		ret.name = formatConstMemberName(value.GetId(), constInst)
 	} else {
 		// key is not const value
 		// can't get member value
@@ -516,4 +509,11 @@ func getExternLibMemberCall(value, key Value) string {
 		return fmt.Sprintf("%s.%s", value.GetName(), key.String())
 	}
 	return fmt.Sprintf("%s.%s", value.GetName(), key.GetName())
+}
+
+func formatConstMemberName(objectID int64, constInst *ConstInst) string {
+	if text, ok := constInst.FormatInt(); ok {
+		return fmt.Sprintf("#%d[%s]", objectID, text)
+	}
+	return fmt.Sprintf("#%d.%s", objectID, constInst.VarString())
 }

@@ -1,0 +1,62 @@
+desc(
+	mode: "struct"
+	language: "lua"
+	title: "结构匹配：Lua string.rep 使用超大常量重复次数"
+	title_zh: "结构匹配：Lua string.rep 使用超大常量重复次数"
+	type: audit
+	level: "low"
+	rule_id: "lua-string-rep-large-count"
+	risk: "denial-of-service"
+	cwe: "CWE-400"
+	desc: <<<DESC
+### 规则说明
+即使重复次数是常量，八位以上的数值也意味着单次调用至少分配数十 MB 到数 GB
+内存。这样的代码在并发请求下会快速耗尽 worker 内存，也可能在启动或健康检查
+阶段触发 OOM。
+
+### 风险类型
+denial-of-service
+
+### 影响
+可造成内存耗尽、请求排队和进程崩溃。
+
+### 检测方式
+结构模式匹配 `string.rep` 的第二个实参是八位以上的十进制常量。较小的固定
+padding（如 1024、1048576）不报告。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+- 用循环分块生成大文本，避免一次性分配。
+- 确实需要大缓冲区时，评估并发量并把上限移到配置中。
+- 不要在请求处理路径中创建数十 MB 以上的字符串。
+
+```lua
+local chunk = string.rep(" ", 4096)
+for _ = 1, 16 do
+    io.write(chunk)
+end
+```
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-400](https://cwe.mitre.org/data/definitions/400.html)
+[Lua 5.4 手册：string.rep](https://www.lua.org/manual/5.4/manual.html#pdf-string.rep)
+REFERENCE
+	alert_num: 1
+	"file://bad.lua": <<<UNSAFE
+local filler = string.rep("A", 100000000)
+UNSAFE
+	"safefile://ok.lua": <<<SAFE
+local filler = string.rep("A", 1024)
+local buffer = string.rep("B", 1048576)
+SAFE
+)
+
+string.rep?(*, *?{opcode: const && have: /^[0-9]{8,}$/},) as $hit
+
+alert $hit for {
+	level: "low",
+	title: "Lua: string.rep with huge constant count",
+	title_zh: "Lua：string.rep 使用超大常量重复次数",
+	message: "检测到 string.rep 使用八位以上常量次数，单次调用即可分配大量内存。",
+	risk: "denial-of-service",
+}

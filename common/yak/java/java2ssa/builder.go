@@ -12,6 +12,7 @@ import (
 	"github.com/yaklang/yaklang/common/utils/filesys"
 	fi "github.com/yaklang/yaklang/common/utils/filesys/filesys_interface"
 	"github.com/yaklang/yaklang/common/yak/antlr4util"
+	"github.com/yaklang/yaklang/common/yak/antlr4util/seeddfa"
 	javaparser "github.com/yaklang/yaklang/common/yak/java/parser"
 	"github.com/yaklang/yaklang/common/yak/ssa"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
@@ -23,6 +24,7 @@ var INNER_CLASS_SPLIT = "$"
 
 type SSABuilder struct {
 	*ssa.PreHandlerBase
+	callables *javaCallableRegistry
 }
 
 var _ ssa.Builder = (*SSABuilder)(nil)
@@ -30,6 +32,7 @@ var _ ssa.Builder = (*SSABuilder)(nil)
 func CreateBuilder() ssa.Builder {
 	builder := &SSABuilder{
 		PreHandlerBase: ssa.NewPreHandlerBase(),
+		callables:      newJavaCallableRegistry(),
 	}
 	builder.WithLanguageConfigOpts(
 		ssa.WithLanguageConfigBind(true),
@@ -48,14 +51,18 @@ func (s *SSABuilder) FilterParseAST(path string) bool {
 }
 
 func (s *SSABuilder) GetAntlrCache() *ssa.AntlrCache {
-	return s.CreateAntlrCache(javaparser.GetJavaLexerSerializedATN(), javaparser.GetJavaParserSerializedATN())
+	return seeddfa.NewCache(javaparser.GetJavaLexerATN(), javaparser.GetJavaParserATN(), javaparser.GetJavaParserSerializedATN(), &seeddfa.Java)
 }
 
 func (s *SSABuilder) ParseAST(src string, cache *ssa.AntlrCache) (ssa.FrontAST, error) {
-	return Frontend(src, cache)
+	tree, err := Frontend(src, cache)
+	if tree != nil {
+		tree.GetParser().(*javaparser.JavaParser).ReleaseParseState()
+	}
+	return tree, err
 }
 
-func (*SSABuilder) BuildFromAST(raw ssa.FrontAST, b *ssa.FunctionBuilder) error {
+func (s *SSABuilder) BuildFromAST(raw ssa.FrontAST, b *ssa.FunctionBuilder) error {
 	ast, ok := raw.(javaparser.ICompilationUnitContext)
 	if !ok {
 		return utils.Errorf("invalid AST type: %T, expected javaparser.ICompilationUnitContext", raw)
@@ -66,8 +73,7 @@ func (*SSABuilder) BuildFromAST(raw ssa.FrontAST, b *ssa.FunctionBuilder) error 
 		fullTypeNameMap:      make(map[string][]string),
 		allImportPkgSlice:    make([][]string, 0),
 		selfPkgPath:          make([]string, 0),
-		methodOverloads:      make(map[*ssa.Blueprint]map[string][]*javaCallableCandidate),
-		constructorOverloads: make(map[*ssa.Blueprint][]*javaCallableCandidate),
+		javaCallableRegistry: s.callables,
 		stableNameCollision:  make(map[string]int),
 	}
 	build.initImport()
@@ -117,6 +123,10 @@ func (*SSABuilder) GetLanguage() ssaconfig.Language {
 	return ssaconfig.JAVA
 }
 
+func (*SSABuilder) GetRuleLanguages() []ssaconfig.Language {
+	return nil
+}
+
 func (*SSABuilder) UsesDeferredFileBuild() bool {
 	return true
 }
@@ -137,12 +147,17 @@ type singleFileBuilder struct {
 	isInController bool
 
 	// java overload and stable naming
-	methodOverloads      map[*ssa.Blueprint]map[string][]*javaCallableCandidate
-	constructorOverloads map[*ssa.Blueprint][]*javaCallableCandidate
-	stableNameCollision  map[string]int
-	callableDeclOrder    int
-	stableTempCounter    int
-	stableAnonClassSeq   int
+	*javaCallableRegistry
+	stableNameCollision map[string]int
+	callableDeclOrder   int
+	stableTempCounter   int
+	stableAnonClassSeq  int
+	pendingLoopLabel    string
+	yieldResult         func(ssa.Value)
+	lambdaMethods       map[*ssa.Function]string
+	nonNullResults      map[int64]struct{}
+	collectionBlock     *ssa.BasicBlock
+	localCollections    map[int64]*javaLocalCollection
 }
 
 // forkForLazyBuild gives a deferred task its own mutable frontend state. A
@@ -156,6 +171,11 @@ func (b *singleFileBuilder) forkForLazyBuild() *singleFileBuilder {
 		return nil
 	}
 	fork := *b
+	fork.yieldResult = nil
+	fork.lambdaMethods = nil
+	fork.nonNullResults = nil
+	fork.collectionBlock = nil
+	fork.localCollections = nil
 	fork.constMap = make(map[string]ssa.Value, len(b.constMap))
 	for key, value := range b.constMap {
 		fork.constMap[key] = value
@@ -192,15 +212,17 @@ func parseFrontend(src string, caches ...*ssa.AntlrCache) (javaparser.ICompilati
 		cache = caches[0]
 	}
 	lexicalErrors := antlr4util.NewErrorListener()
-	ast, err := antlr4util.ParseASTWithSLLFirst(
+	ast, err := antlr4util.ParseASTWithSLLFirstAndLexerSetup(
 		src,
 		func(input antlr.CharStream) *frontendJavaLexer {
 			return &frontendJavaLexer{javaparser.NewJavaLexer(input), lexicalErrors}
 		},
 		javaparser.NewJavaParser,
 		nil,
-		func(lexer *frontendJavaLexer, parser *javaparser.JavaParser) {
-			ssa.ParserSetAntlrCache(parser, lexer, cache)
+		func(lexer *frontendJavaLexer) { ssa.LexerSetAntlrCache(lexer, cache) },
+		func(parser *javaparser.JavaParser) {
+			cache.BindParser(parser)
+			parser.EnableRuleEntryContextReuse()
 		},
 		func(parser *javaparser.JavaParser) javaparser.ICompilationUnitContext {
 			ast := parser.CompilationUnit()

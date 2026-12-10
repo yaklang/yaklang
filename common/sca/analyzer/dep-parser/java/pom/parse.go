@@ -380,9 +380,23 @@ func (p *parser) analyze(pom *pom, opts analysisOptions) (analysisResult, error)
 	props := pom.properties()
 
 	// dependencyManagements have the next priority:
-	// 1. Managed dependencies from this POM
-	// 2. Managed dependencies from parent of this POM
-	depManagement := p.mergeDependencyManagements(pom.content.DependencyManagement.Dependencies.Dependency,
+	// 1. Managed dependencies from the last declared active profile
+	// 2. Managed dependencies from earlier active profiles
+	// 3. Managed dependencies from this POM
+	// 4. Managed dependencies from parent of this POM
+	//
+	// mergeDependencyManagements keeps the first entry, so profiles are walked
+	// backwards: Maven merges active profiles in declaration order and the
+	// later profile wins for a coordinate managed more than once.
+	var profileDepManagement []pomDependency
+	for i := len(pom.content.Profiles) - 1; i >= 0; i-- {
+		profile := pom.content.Profiles[i]
+		if profile.ActiveByDefault {
+			profileDepManagement = append(profileDepManagement, profile.DependencyManagement.Dependencies.Dependency...)
+		}
+	}
+	depManagement := p.mergeDependencyManagements(profileDepManagement,
+		pom.content.DependencyManagement.Dependencies.Dependency,
 		parent.dependencyManagement)
 
 	// Merge dependencies. Child dependencies must be preferred than parent dependencies.
@@ -699,5 +713,48 @@ func parsePom(r io.Reader) (*pomXML, error) {
 	if err := xmlrecord.Decode(types.ContextOf(r), r, parsed); err != nil {
 		return nil, fmt.Errorf("xml decode error: %w", err)
 	}
+	// Apply default-profile properties and version overrides before dependency
+	// management and property interpolation consume the model. Maven merges an
+	// active profile into the project first, so a profile property wins over
+	// the same key declared at the project level.
+	var index map[[4]string]int
+	for _, profile := range parsed.Profiles {
+		if !profile.ActiveByDefault {
+			continue
+		}
+		if len(profile.Properties) > 0 {
+			parsed.Properties = utils.MergeMaps(parsed.Properties, profile.Properties)
+		}
+		if len(profile.Dependencies.Dependency) == 0 {
+			continue
+		}
+		if index == nil {
+			index = make(map[[4]string]int, len(parsed.Dependencies.Dependency))
+			for i, dep := range parsed.Dependencies.Dependency {
+				index[dependencyKey(dep)] = i
+			}
+		}
+		for _, override := range profile.Dependencies.Dependency {
+			key := dependencyKey(override)
+			if i, ok := index[key]; ok {
+				if override.Version != "" {
+					current := &parsed.Dependencies.Dependency[i]
+					current.Version = override.Version
+					current.StartLine, current.EndLine = override.StartLine, override.EndLine
+				}
+			} else {
+				index[key] = len(parsed.Dependencies.Dependency)
+				parsed.Dependencies.Dependency = append(parsed.Dependencies.Dependency, override)
+			}
+		}
+	}
 	return parsed, nil
+}
+
+func dependencyKey(d pomDependency) [4]string {
+	typ := d.Type
+	if typ == "" {
+		typ = "jar"
+	}
+	return [4]string{d.GroupID, d.ArtifactID, typ, d.Classifier}
 }

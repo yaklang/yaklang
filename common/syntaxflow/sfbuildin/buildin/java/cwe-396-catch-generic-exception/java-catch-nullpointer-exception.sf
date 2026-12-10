@@ -15,11 +15,11 @@ desc(
 例如，在访问对象属性或调用方法前未进行 `null` 检查，导致运行时抛出 `NullPointerException`，并被 `try-catch` 块捕获。
 ```java
 try {
-String data = getDataFromServer(); // 可能返回null
-System.out.println(data.length()); // 如果data为null，此处抛出NullPointerException
+    String data = getDataFromServer(); // 可能返回null
+    System.out.println(data.length()); // 如果data为null，此处抛出NullPointerException
 } catch (NullPointerException npe) {
-// 不恰当的处理：仅仅捕获异常，未解决根本问题
-System.err.println("数据处理出错");
+    // 不恰当的处理：仅仅捕获异常，未解决根本问题
+    System.err.println("数据处理出错");
 }
 ```
 在上述场景中，捕获 `NullPointerException` 并不能解决 `getDataFromServer()` 返回 `null` 的问题，程序可能进入非预期状态。
@@ -37,10 +37,10 @@ DESC
 // 修复代码示例
 String data = getDataFromServer();
 if (data != null) {
-System.out.println(data.length());
+    System.out.println(data.length());
 } else {
-// 妥善处理null情况，例如记录日志或返回默认值
-System.err.println("接收到null数据");
+    // 妥善处理null情况，例如记录日志或返回默认值
+    System.err.println("接收到null数据");
 }
 ```
 #### 2. 修复底层业务逻辑问题
@@ -80,10 +80,10 @@ alert $null_pointer_exception for {
 // 修复代码示例
 String data = getDataFromServer();
 if (data != null) {
-System.out.println(data.length());
+    System.out.println(data.length());
 } else {
-// 妥善处理null情况，例如记录日志或返回默认值
-System.err.println("接收到null数据");
+    // 妥善处理null情况，例如记录日志或返回默认值
+    System.err.println("接收到null数据");
 }
 ```
 #### 2. 修复底层业务逻辑问题
@@ -110,11 +110,11 @@ SOLUTION
 例如，在访问对象属性或调用方法前未进行 `null` 检查，导致运行时抛出 `NullPointerException`，并被 `try-catch` 块捕获。
 ```java
 try {
-String data = getDataFromServer(); // 可能返回null
-System.out.println(data.length()); // 如果data为null，此处抛出NullPointerException
+    String data = getDataFromServer(); // 可能返回null
+    System.out.println(data.length()); // 如果data为null，此处抛出NullPointerException
 } catch (NullPointerException npe) {
-// 不恰当的处理：仅仅捕获异常，未解决根本问题
-System.err.println("数据处理出错");
+    // 不恰当的处理：仅仅捕获异常，未解决根本问题
+    System.err.println("数据处理出错");
 }
 ```
 在上述场景中，捕获 `NullPointerException` 并不能解决 `getDataFromServer()` 返回 `null` 的问题，程序可能进入非预期状态。

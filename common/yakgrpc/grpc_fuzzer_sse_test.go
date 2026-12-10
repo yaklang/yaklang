@@ -6,12 +6,14 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"os"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/require"
 	"github.com/yaklang/yaklang/common/utils"
+	"github.com/yaklang/yaklang/common/utils/lowhttp"
 	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
 )
 
@@ -627,4 +629,74 @@ func TestGRPCMUSTPASS_HTTPFuzzer_SSE_BurstReplayIsLossless(t *testing.T) {
 			require.Equal(t, expectedBody, replayed.String(), "SSE replay must not drop or reorder body bytes")
 		})
 	}
+}
+
+// An oversized SSE response is truncated in memory, so the final aggregated
+// packet is normally skipped to avoid replacing the incrementally rendered
+// body. That packet is the only one carrying the oversize flag and the spooled
+// file paths, so it must still be delivered for Web Fuzzer to load the full
+// response.
+func TestGRPCMUSTPASS_HTTPFuzzer_SSE_OversizeResponseKeepsFinalPacket(t *testing.T) {
+	const (
+		maxBodySize = 64 * 1024
+		eventSize   = 64 * 1024
+		eventCount  = 4
+	)
+	var expected strings.Builder
+	for i := 0; i < eventCount; i++ {
+		_, _ = fmt.Fprintf(&expected, "data: %s\n\n", strings.Repeat("a", eventSize))
+	}
+
+	ctx := utils.TimeoutContextSeconds(30)
+	serve := func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream; charset=utf-8")
+		w.Header().Set("Cache-Control", "no-cache")
+		w.WriteHeader(http.StatusOK)
+		flusher, ok := w.(http.Flusher)
+		require.True(t, ok)
+		for i := 0; i < eventCount; i++ {
+			_, _ = fmt.Fprintf(w, "data: %s\n\n", strings.Repeat("a", eventSize))
+			flusher.Flush()
+			time.Sleep(300 * time.Millisecond)
+		}
+	}
+	host, port := utils.DebugMockHTTPHandlerFuncContext(ctx, serve)
+
+	client, err := NewLocalClient()
+	require.NoError(t, err)
+	stream, err := client.HTTPFuzzer(ctx, &ypb.FuzzerRequest{
+		Request:                  fmt.Sprintf("GET / HTTP/1.1\r\nHost: %s\r\nAccept: text/event-stream\r\n\r\n", utils.HostPort(host, port)),
+		MaxBodySize:              maxBodySize,
+		PerRequestTimeoutSeconds: 8,
+		DialTimeoutSeconds:       2,
+		ForceFuzz:                true,
+	})
+	require.NoError(t, err)
+
+	var final *ypb.FuzzerResponse
+	for {
+		got, recvErr := stream.Recv()
+		if recvErr != nil {
+			break
+		}
+		if got != nil && got.IsTooLargeResponse {
+			final = got
+			break
+		}
+	}
+	require.NotNil(t, final, "the oversized final packet must be sent")
+	require.Empty(t, final.RandomChunkedData, "the final packet must not replay response chunks")
+	require.NotEmpty(t, final.TooLargeResponseHeaderFile)
+	require.NotEmpty(t, final.TooLargeResponseBodyFile)
+	t.Cleanup(func() {
+		_ = os.Remove(final.TooLargeResponseHeaderFile)
+		_ = os.Remove(final.TooLargeResponseBodyFile)
+	})
+
+	onDisk, err := os.ReadFile(final.TooLargeResponseBodyFile)
+	require.NoError(t, err)
+	require.Equal(t, expected.String(), string(onDisk), "the spooled body must keep every byte")
+
+	_, body := lowhttp.SplitHTTPHeadersAndBodyFromPacket(final.ResponseRaw)
+	require.Equal(t, maxBodySize, len(body), "the in-memory packet stays truncated at the limit")
 }

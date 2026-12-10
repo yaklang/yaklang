@@ -3,6 +3,7 @@ package test
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -12,6 +13,8 @@ import (
 	"github.com/yaklang/yaklang/common/ai/aid/aitool/buildinaitools/yakscripttools"
 	"github.com/yaklang/yaklang/common/schema"
 	_ "github.com/yaklang/yaklang/common/yak"
+	"github.com/yaklang/yaklang/common/yak/yaklib"
+	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
 )
 
 func getWriteFileTool(t *testing.T) *aitool.Tool {
@@ -198,4 +201,54 @@ func TestWriteFileTool_CreateParentDirs(t *testing.T) {
 		t.Fatalf("BUG: write_file stdout is empty after creating nested dirs and file.")
 	}
 	t.Log("✓ stdout not empty for nested dir creation")
+}
+
+func TestWriteFileTool_EmitsWriteActionLineStats(t *testing.T) {
+	tool := getWriteFileTool(t)
+	targetFile := filepath.Join(t.TempDir(), "stats.txt")
+	if err := os.WriteFile(targetFile, []byte("a\nb\nc\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	var feedback []*ypb.ExecResult
+	result, err := tool.InvokeWithParams(aitool.InvokeParams{
+		"file":    targetFile,
+		"content": "a\nB\nc\n",
+		"force":   true,
+	}, aitool.WithRuntimeConfig(&aitool.ToolRuntimeConfig{
+		RuntimeID: "write-file-stats",
+		FeedBacker: func(exec *ypb.ExecResult) error {
+			feedback = append(feedback, exec)
+			return nil
+		},
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if result == nil || !result.Success {
+		t.Fatalf("write_file failed: %+v", result)
+	}
+
+	for _, exec := range feedback {
+		var msg yaklib.YakitMessage
+		if json.Unmarshal(exec.Message, &msg) != nil || msg.Type != "log" {
+			continue
+		}
+		var logInfo yaklib.YakitLog
+		if json.Unmarshal(msg.Content, &logInfo) != nil || logInfo.Level != "file" {
+			continue
+		}
+		var action map[string]any
+		if json.Unmarshal([]byte(logInfo.Data), &action) != nil || action["action"] != "WRITE" {
+			continue
+		}
+		message, ok := action["action_message"].(map[string]any)
+		if !ok {
+			continue
+		}
+		if message["added_lines"] == float64(3) && message["removed_lines"] == float64(3) {
+			return
+		}
+	}
+	t.Fatalf("write_file did not emit WRITE action with cover line stats: %+v", feedback)
 }

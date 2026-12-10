@@ -1,8 +1,10 @@
 package ssa
 
 import (
+	"cmp"
 	"crypto/sha256"
 	"runtime"
+	"slices"
 	"sync"
 	"time"
 
@@ -24,6 +26,8 @@ var irCodePool = sync.Pool{
 		return new(ssadb.IrCode)
 	},
 }
+
+const maxInstructionFlushRows = 25000
 
 // acquireIrCode gets a zeroed IrCode from the pool.
 func acquireIrCode() *ssadb.IrCode {
@@ -48,7 +52,11 @@ func releaseIrCode(ic *ssadb.IrCode) {
 // active at a time, and a local interface layer would just mirror the same
 // mode-specific operations without simplifying the control flow.
 type instructionStore struct {
-	mode ProgramCacheKind
+	// Built on the first opcode query. Memory-mode writes invalidate the snapshot.
+	opcodeMu    sync.Mutex
+	opcodeIndex map[Opcode][]Instruction
+	readRowsMu  sync.Mutex
+	mode        ProgramCacheKind
 
 	program *Program
 	db      *gorm.DB
@@ -65,6 +73,7 @@ type instructionStore struct {
 
 	flushResidentOnClose bool
 	saveSize             int
+	flushRowLimit        int
 	// residentCache drives the adaptive DB-write fast path: all instructions
 	// stay resident until Close, with synchronous incremental batched flush.
 	residentCache *dbcache.ResidentFlushCache[int64, Instruction, *instructionPersistRecord]
@@ -86,7 +95,13 @@ type instructionStore struct {
 	// persist pipeline (MarkDirty+Barrier) or compile-unit split causes
 	// the same instruction to be flushed multiple times.
 	persistedIDsMu sync.RWMutex
-	persistedIDs   map[int64]struct{}
+	// persistedIDs is a bitmap instead of map[int64]struct{}: a yaklang scan
+	// persists ~12M ids, and the map alone cost 280 MB. Ids are dense per
+	// program, so id>>6 indexes a word and 16M ids need 2 MB.
+	persistedIDs []uint64
+	// The serialized saver owns this set. After a failed graph spill, committed
+	// rows are eligible for upsert on retry and remain eligible for traversal.
+	incompleteWriteIDs map[int64]struct{}
 	// Only the resident fast path keeps snapshots for final change detection.
 	// A fingerprint is published after its database transaction succeeds.
 	residentFingerprints typeFingerprints
@@ -127,13 +142,14 @@ func newInstructionStore(
 	saveSize = min(max(saveSize, defaultSaveSize), maxSaveSize)
 
 	store := &instructionStore{
-		mode:         mode,
-		program:      prog,
-		db:           db,
-		nextID:       atomic.NewInt64(0),
-		progressFn:   func(int) {},
-		persistedIDs: make(map[int64]struct{}),
-		reservedIDs:  make(map[int64]struct{}),
+		mode:          mode,
+		program:       prog,
+		db:            db,
+		nextID:        atomic.NewInt64(0),
+		progressFn:    func(int) {},
+		persistedIDs:  nil,
+		reservedIDs:   make(map[int64]struct{}),
+		flushRowLimit: maxInstructionFlushRows,
 
 		compileUnitSplit: cfg.GetCompileUnitSplit(),
 	}
@@ -143,29 +159,34 @@ func newInstructionStore(
 		store.resident = utils.NewSafeMapWithKey[int64, Instruction]()
 	case ProgramCacheDBRead:
 		cacheTTL, cacheMax := resolveInstructionCacheSettings(cfg)
-		var reader *dbcache.ResidencyCacheWithKey[int64, Instruction]
-		reader = dbcache.NewResidencyCacheWithKey[int64, Instruction](
+		if db != nil && db.Dialect().GetName() == "sqlite3" && cacheTTL == time.Second && cacheMax == 5000 {
+			// Concurrent rules revisit the same graph over several seconds.
+			// Keep decoded nodes long enough to share that work while still
+			// bounding the working set independently of database size.
+			cacheTTL, cacheMax = 30*time.Second, 65536
+		}
+		compileUnitSplit := store.compileUnitSplit
+		store.reader = dbcache.NewResidencyCacheWithKey[int64, Instruction](
 			cacheTTL,
 			cacheMax,
-			func(key int64, generation uint64, reason utils.EvictionReason) bool {
-				reader.FinishPersist(key, generation, true)
-				return true
-			},
+			nil,
 			store.loadInstruction,
 			func(inst Instruction) bool {
-				return skipInstructionEviction(inst, store.compileUnitSplit)
+				return skipInstructionEviction(inst, compileUnitSplit)
 			},
 		)
-		store.reader = reader
 	case ProgramCacheDBWrite:
 		if useAdaptiveInstructionFastPath(cfg) {
 			store.residentFingerprints = make(typeFingerprints)
 			store.flushResidentOnClose = true
-			store.saveSize = min(max(saveSize*20, 5000), maxSaveSize)
+			store.saveSize = min(max(saveSize*20, 5000), maxInstructionFlushRows)
 			store.residentCache = dbcache.NewResidentFlushCache[int64, Instruction, *instructionPersistRecord](
 				store.saveSize,
 				store.marshalResidentRecord,
 				store.saveInstructionPersistRecords,
+				// Batch adjacent identities together so SQLite can write
+				// each code-id index leaf once as the flush advances.
+				cmp.Compare[int64],
 			)
 			store.resident = store.residentCache.Map()
 			store.residentReloads = utils.NewCacheExWithKey[int64, Instruction](
@@ -179,6 +200,10 @@ func newInstructionStore(
 
 		cacheTTL, cacheMax := resolveInstructionCacheSettings(cfg)
 		instructionSaveSize, persistLimit := resolveInstructionPersistenceTuning(cfg, saveSize)
+		if db != nil && db.Dialect().GetName() == "sqlite3" && cfg.GetCompileProjectBytes() > 0 {
+			instructionSaveSize = max(instructionSaveSize, largeProjectInstructionSave)
+		}
+		store.saveSize = min(instructionSaveSize, maxInstructionFlushRows)
 		store.residentReloads = utils.NewCacheExWithKey[int64, Instruction](
 			utils.WithCacheCapacity(largeProjectCacheMax), utils.WithCacheTTL(time.Minute))
 		store.writer = dbcache.NewCache[Instruction, *instructionPersistRecord](
@@ -188,7 +213,8 @@ func newInstructionStore(
 			store.saveInstructionPersistRecords,
 			store.loadInstruction,
 			dbcache.WithContext(cfg.GetContext()),
-			dbcache.WithSaveSize(instructionSaveSize),
+			dbcache.WithSaveSize(store.saveSize),
+			dbcache.WithMarshalLimit(min(store.saveSize*2, maxInstructionFlushRows)),
 			dbcache.WithPersistLimit(persistLimit),
 			dbcache.WithSaveByteBudget(largeProjectInstructionByteBudget, instructionRecordBytes),
 			dbcache.WithSaveTimeout(saveTime),
@@ -228,6 +254,13 @@ func (s *instructionStore) Set(inst Instruction) {
 		inst.SetId(id)
 	} else {
 		setAtomicMaxIfGreater(s.nextID, id)
+	}
+	if s.mode == ProgramCacheMemory {
+		s.opcodeMu.Lock()
+		s.resident.Set(id, inst)
+		s.opcodeIndex = nil
+		s.opcodeMu.Unlock()
+		return
 	}
 	if s.residentCache != nil {
 		bindInstructionPersistence(inst)
@@ -341,6 +374,11 @@ func (s *instructionStore) Delete(id int64) {
 	if s == nil || id <= 0 {
 		return
 	}
+	if s.mode == ProgramCacheMemory {
+		s.opcodeMu.Lock()
+		defer s.opcodeMu.Unlock()
+		s.opcodeIndex = nil
+	}
 	switch {
 	case s.writer != nil:
 		s.writer.Delete(id)
@@ -395,7 +433,8 @@ func (s *instructionStore) Track(ids []int64) {
 }
 
 func (s *instructionStore) TrackFunctionFinish(function *Function) {
-	if s == nil || s.mode != ProgramCacheDBWrite || (s.writer == nil && s.residentCache == nil) {
+	if s == nil || s.mode != ProgramCacheDBWrite ||
+		(s.residentCache == nil && (s.writer == nil || s.writer.IsSaveDisabled())) {
 		return
 	}
 	ids := collectFinishedFunctionInstructionIDs(function)
@@ -502,35 +541,32 @@ func (s *instructionStore) flushCompileUnitWriter(onComplete func()) {
 	for _, id := range persistedResident {
 		s.writer.DeleteIfSettled(id)
 	}
-	// Reserve every selected ID before enqueueing it. Unlike MarkDirty's
-	// persistLimit path, MarkDirtyAsync must not reject the overflow and
-	// silently leave ordinary instructions resident until final Close.
-	for _, id := range ids {
-		s.reserveID(id)
+	// Consecutive IDs usually belong to the same file and refer to one
+	// another. Keep them in the same SQLite transactions and let the
+	// database insert into its identity index in key order.
+	slices.Sort(ids)
+	// Keep admission bounded for a large package. MarkDirtyAsync guarantees
+	// each admitted key is queued even if it exceeds the TTL spill limit.
+	// Earlier waves settle before we admit more, so the saver can release
+	// those instructions without competing with millions of queued requests.
+	const maxSpillQueue = 4 * maxInstructionFlushRows
+	for len(ids) != 0 {
+		n := min(len(ids), maxSpillQueue)
+		wave := ids[:n]
+		ids = ids[n:]
+		for _, id := range wave {
+			s.reserveID(id)
+		}
+		s.writer.MarkDirtyAsync(wave, utils.EvictionReasonCapacityReached)
+		if len(ids) == 0 {
+			s.writer.AsyncDrainKeysAndShrink(wave, onComplete)
+			return
+		}
+		if err := s.writer.Barrier(); err != nil {
+			log.Errorf("flush instruction spill wave: %v", err)
+			return
+		}
 	}
-	// Use MarkDirtyAsync (async, no backpressure) instead of FlushKeys (sync).
-	// MarkDirtyAsync enqueues keys for background persistence and returns
-	// immediately — the compile thread is never blocked by serialization or
-	// DB writes. The saver goroutine drains the pipeline and evicts each
-	// saved entry via FinishPersist -> delete(c.data, key), so memory is
-	// released asynchronously while compilation continues.
-	//
-	// FlushKeys was synchronous (Wait for all saves to complete), blocking
-	// compilation during DB writes. MarkDirty (with backpressure) also
-	// blocked when PendingCount exceeded persistLimit. MarkDirtyAsync has
-	// no such blocking — SaveToDatabase's Barrier drains the pipeline.
-	s.writer.MarkDirtyAsync(ids, utils.EvictionReasonCapacityReached)
-	// Asynchronously drain the persist pipeline (wait for saves to finish,
-	// evict saved entries via FinishPersist -> delete) and shrink the map.
-	// This runs in the background so compilation is never blocked, but memory
-	// is actually reclaimed shortly after the flush returns. Without this,
-	// entries stay resident (resident_after == resident_before) and memory
-	// only drops at SaveToDatabase — the Hadoop 21GB peak.
-	// Batch-scoped async drain: wait only for THIS flush's keys to settle so
-	// the callback reports a truthful resident_after and the map shrinks as
-	// soon as this unit's instructions are evicted, even when later units have
-	// already enqueued more work.
-	s.writer.AsyncDrainKeysAndShrink(ids, onComplete)
 }
 
 func (s *instructionStore) GetAllResident() map[int64]Instruction {
@@ -619,6 +655,9 @@ func (s *instructionStore) CloseWithoutSave() {
 	if s.writer != nil {
 		s.writer.CloseWithoutSave()
 	}
+	if s.reader != nil {
+		s.reader.CloseWithoutSave()
+	}
 	if s.residentCache != nil {
 		s.residentCache.Discard()
 		s.persistedIDsMu.Lock()
@@ -703,18 +742,41 @@ func (s *instructionStore) markPersisted(id int64) bool {
 		return false
 	}
 	s.persistedIDsMu.Lock()
-	if s.persistedIDs == nil {
-		s.persistedIDs = make(map[int64]struct{})
-	}
-	if _, exists := s.persistedIDs[id]; exists {
+	if s.persistedIDLocked(id) {
 		s.persistedIDsMu.Unlock()
 		s.unreserveID(id)
 		return false
 	}
-	s.persistedIDs[id] = struct{}{}
+	s.setPersistedIDLocked(id)
 	s.persistedIDsMu.Unlock()
 	s.unreserveID(id)
 	return true
+}
+
+// persistedIDLocked reports whether the id's bit is set. The caller holds
+// persistedIDsMu.
+func (s *instructionStore) persistedIDLocked(id int64) bool {
+	word := int(id >> 6)
+	if id <= 0 || word >= len(s.persistedIDs) {
+		return false
+	}
+	return s.persistedIDs[word]&(uint64(1)<<uint(id&63)) != 0
+}
+
+// setPersistedIDLocked sets the id's bit, growing the bitmap in chunks so a
+// program that only ever uses low ids does not pay for the highest one.
+func (s *instructionStore) setPersistedIDLocked(id int64) {
+	if id <= 0 {
+		return
+	}
+	word := int(id >> 6)
+	if word >= len(s.persistedIDs) {
+		growth := word/64 + 1
+		s.persistedIDs = append(s.persistedIDs, make([]uint64, growth*64)...)
+	}
+	// persistedCount is maintained by the persist pipeline (unique rows per
+	// batch), not here, so marking a bit must not touch it.
+	s.persistedIDs[word] |= uint64(1) << uint(id&63)
 }
 
 // isPersisted returns true if the instruction ID has already been persisted.
@@ -723,7 +785,7 @@ func (s *instructionStore) isPersisted(id int64) bool {
 		return false
 	}
 	s.persistedIDsMu.RLock()
-	_, ok := s.persistedIDs[id]
+	ok := s.persistedIDLocked(id)
 	s.persistedIDsMu.RUnlock()
 	return ok
 }
@@ -756,6 +818,7 @@ func (s *instructionStore) flushAllUnpersisted() {
 	if len(ids) == 0 {
 		return
 	}
+	slices.Sort(ids)
 	for _, id := range ids {
 		s.reserveID(id)
 	}
@@ -895,14 +958,23 @@ func (s *instructionStore) PreloadByIDsFast(ids []int64) {
 	if s == nil || s.mode != ProgramCacheDBRead || s.program == nil || s.reader == nil || len(ids) == 0 {
 		return
 	}
-	ssadb.PreloadIrCodesByIdsFast(ssadb.GetDB(), s.program.Name, ids)
-	// Read mode only reaches this function. Failure leaves per-variable fallback intact.
-	_ = ssadb.PreloadOffsetsByValueIDs(ssadb.GetDB(), applicationProgramName(s.program), ids)
-	cache := ssadb.GetIrCodeCache(s.program.Name)
+	var missing []int64
 	for _, id := range ids {
-		if id <= 0 {
-			continue
+		if id > 0 {
+			if _, ok := s.reader.GetResident(id); !ok {
+				missing = append(missing, id)
+			}
 		}
+	}
+	if len(missing) == 0 {
+		return
+	}
+	db := s.db
+	ssadb.PreloadIrCodesByIdsFast(db, s.program.Name, missing)
+	// Read mode only reaches this function. Failure leaves per-variable fallback intact.
+	_ = ssadb.PreloadOffsetsByValueIDsForRead(db, applicationProgramName(s.program), missing)
+	cache := ssadb.GetIrCodeCacheForDB(db, s.program.Name)
+	for _, id := range missing {
 		if _, ok := s.reader.GetResident(id); ok {
 			continue
 		}
@@ -912,6 +984,42 @@ func (s *instructionStore) PreloadByIDsFast(ids []int64) {
 			}
 		}
 	}
+}
+
+func (s *instructionStore) preloadReadRows(ids []int64) {
+	if s == nil || s.reader == nil || len(ids) < 8 {
+		return
+	}
+	var missing []int64
+	for _, id := range ids {
+		if id > 0 {
+			if _, resident := s.reader.PeekResident(id); !resident {
+				missing = append(missing, id)
+			}
+		}
+	}
+	if len(missing) >= 2 {
+		ssadb.PreloadIrCodesByIdsFast(s.db, s.program.Name, missing)
+	}
+}
+
+func (s *instructionStore) readRow(ir *ssadb.IrCode, prog *Program) (Instruction, error) {
+	if s.reader == nil {
+		return NewLazyInstructionFromIrCode(ir, prog)
+	}
+	if inst, ok := s.reader.GetResident(ir.CodeID); ok {
+		return inst, nil
+	}
+	s.readRowsMu.Lock()
+	defer s.readRowsMu.Unlock()
+	if inst, ok := s.reader.GetResident(ir.CodeID); ok {
+		return inst, nil
+	}
+	inst, err := NewLazyInstructionFromIrCode(ir, prog)
+	if err == nil {
+		s.reader.Set(ir.CodeID, inst)
+	}
+	return inst, err
 }
 
 func (s *instructionStore) loadInstruction(id int64) (Instruction, error) {
@@ -1003,76 +1111,116 @@ func (s *instructionStore) acknowledgeCloseFlushIfPersisted(inst Instruction) bo
 	return true
 }
 
-// expandRelationPersistRecords adds relation-only neighbors to the insert set.
-// It must not pull a settled object's whole member graph back through the
-// reverse edge: a new member pointing at an already-saved owner would
-// otherwise re-marshal that owner and every member it has (the Hue review
-// batch amplification), and an insert-only copy would shadow the explicit
-// UPDATE for a dirty owner.
-func (s *instructionStore) expandRelationPersistRecords(records []*instructionPersistRecord) []*instructionPersistRecord {
-	if s == nil || s.program == nil || s.program.Cache == nil || len(records) == 0 {
-		return records
+// walkInstructionRecords writes bounded row batches. Only IDs and eviction
+// reasons are queued while traversing relations, so a large object graph
+// cannot accumulate serialized neighbors ahead of the writer.
+func (s *instructionStore) walkInstructionRecords(
+	roots []*instructionPersistRecord,
+	write func([]*instructionPersistRecord) error,
+) error {
+	type relation struct {
+		id     int64
+		reason utils.EvictionReason
 	}
-	expanded := make([]*instructionPersistRecord, 0, len(records)*2)
-	queued := make(map[int64]int, len(records)*2)
-	appendRecord := func(record *instructionPersistRecord) {
-		if record == nil || record.IrCode == nil {
-			return
+	seen := make(map[int64]struct{}, len(roots))
+	for _, record := range roots {
+		seen[record.CodeID] = struct{}{}
+	}
+
+	var pending []relation
+	limit := min(max(1, s.flushRowLimit), maxInstructionFlushRows)
+	batch := make([]*instructionPersistRecord, 0, min(len(roots)+16, limit))
+	var owned []*ssadb.IrCode
+	bytes := 0
+	releaseRelated := func() {
+		for _, ir := range owned {
+			releaseIrCode(ir)
 		}
-		if i, ok := queued[record.CodeID]; ok {
-			if record.UpdateExisting && !expanded[i].UpdateExisting {
-				expanded[i] = record
-			}
-			return
+		clear(owned)
+		owned = owned[:0]
+	}
+	defer releaseRelated()
+	flush := func() error {
+		if len(batch) == 0 {
+			return nil
 		}
-		queued[record.CodeID] = len(expanded)
-		expanded = append(expanded, record)
+		err := write(batch)
+		releaseRelated()
+		clear(batch)
+		batch = batch[:0]
+		bytes = 0
+		return err
 	}
-	// Register every explicit root before following either relation direction,
-	// so an insert-only neighbor cannot shadow a later root's UPDATE.
-	for _, record := range records {
-		appendRecord(record)
-	}
-	for cursor := 0; cursor < len(expanded); cursor++ {
-		record := expanded[cursor]
-		for _, id := range relationInstructionIDs(record.IrCode) {
-			if _, ok := queued[id]; ok {
-				continue
-			}
-			// Already-saved neighbors are read from their settled row during
-			// reload; walking them here would only rebuild the same graph.
-			if s.isPersisted(id) {
-				continue
-			}
-			// Peek, do not GetResident: a flush already queued this id, and
-			// GetResident would cancel that save so FinishPersist never deletes it.
-			linked, ok := s.writer.PeekResident(id)
-			if !ok || linked == nil {
-				continue
-			}
-			linkedIr, err := marshalIrCode(linked)
-			if err != nil || linkedIr == nil {
-				continue
-			}
-			if progName := applicationProgramName(s.program); progName != "" && progName != linkedIr.ProgramName {
-				// The row moves to the application's program name, so its const
-				// pool id has to be re-interned under that name. A row that still
-				// points at the library name would read the wrong pool.
-				if kind, text, ok := irCodeConstText(linked); ok {
-					linkedIr.ConstID = ssadb.InternIrConst(progName, kind, text)
+	appendRecord := func(record *instructionPersistRecord, related bool) error {
+		size := instructionRecordBytes(record)
+		if len(batch) != 0 && bytes+size > largeProjectInstructionByteBudget {
+			if err := flush(); err != nil {
+				if related {
+					releaseIrCode(record.IrCode)
 				}
-				linkedIr.ProgramName = progName
+				return err
 			}
-			relRecord := &instructionPersistRecord{
-				IrCode: linkedIr,
-				Opcode: linked.GetOpcode(),
-				Reason: record.Reason,
-				CodeID: linked.GetId(),
+		}
+		batch = append(batch, record)
+		bytes += size
+		if related {
+			owned = append(owned, record.IrCode)
+		}
+		if s.writer != nil {
+			for _, id := range relationInstructionIDs(record.IrCode) {
+				// A queued neighbor will publish its own snapshot. Expanding
+				// it here would serialize it twice while draining a compile unit.
+				if _, known := seen[id]; known || s.isPersisted(id) || s.writer.HasPendingKey(id) {
+					continue
+				}
+				seen[id] = struct{}{}
+				pending = append(pending, relation{id, record.Reason})
 			}
-			appendRecord(relRecord)
+		}
+		if len(batch) == limit || bytes >= largeProjectInstructionByteBudget {
+			return flush()
+		}
+		return nil
+	}
+	for _, record := range roots {
+		if err := appendRecord(record, false); err != nil {
+			return err
 		}
 	}
-	return expanded
+
+	progName := applicationProgramName(s.program)
+	for len(pending) != 0 {
+		next := pending[len(pending)-1]
+		pending = pending[:len(pending)-1]
+		// Peek keeps an explicit in-flight save eligible to evict the item.
+		linked, ok := s.writer.PeekResident(next.id)
+		if !ok || utils.IsNil(linked) {
+			continue
+		}
+		// Function and namespace declarations can acquire callers or members
+		// from later packages. Save them with their final relations at close.
+		if keepUntilCompileEnd(linked) {
+			continue
+		}
+		ir, err := marshalIrCode(linked)
+		if err != nil {
+			return err
+		}
+		if ir == nil {
+			continue
+		}
+		if progName != "" && progName != ir.ProgramName {
+			if kind, text, ok := irCodeConstText(linked); ok {
+				ir.ConstID = ssadb.InternIrConst(progName, kind, text)
+			}
+			ir.ProgramName = progName
+		}
+		record := &instructionPersistRecord{IrCode: ir, Opcode: linked.GetOpcode(), Reason: next.reason, CodeID: next.id}
+		if err := appendRecord(record, true); err != nil {
+			return err
+		}
+	}
+	return flush()
 }
 
 func instructionRecordBytes(rec *instructionPersistRecord) int {
@@ -1080,145 +1228,116 @@ func instructionRecordBytes(rec *instructionPersistRecord) int {
 		return 1
 	}
 	ir := rec.IrCode
-	n := len(ir.ProgramName) + len(ir.OpcodeName) + len(ir.OpcodeOperator) +
+	n := 512 + len(ir.ProgramName) + len(ir.OpcodeName) + len(ir.OpcodeOperator) +
 		len(ir.Name) + len(ir.VerboseName) + len(ir.ShortVerboseName) +
 		len(ir.String) + len(ir.ReadableName) + len(ir.ReadableNameShort) +
 		len(ir.ExtraInformation)
-	// A normal const's text is not part of the record any more: the row
-	// carries a const_id and the pool holds the text once per distinct value.
-	if ir.ConstID != 0 {
-		n += 8
-	}
-	if n < 1 {
-		n = 1
+	n += 8 * (len(ir.FormalArgs) + len(ir.FreeValues) + len(ir.MemberCallArgs) +
+		len(ir.SideEffects) + len(ir.ReturnCodes) + len(ir.CodeBlocks) +
+		len(ir.ChildrenFunction) + len(ir.PredBlock) + len(ir.SuccBlock) +
+		len(ir.Phis) + len(ir.Users) + len(ir.Occulatation) + len(ir.MaskedCodes) + len(ir.Pointer))
+	n += 16 * (len(ir.ObjectMemberPairs) + len(ir.ObjectMembers) + len(ir.ObjectOwnerPairs))
+	for _, name := range ir.Variable {
+		n += 16 + len(name)
 	}
 	return n
 }
 
 func (s *instructionStore) saveInstructionPersistRecords(records []*instructionPersistRecord) error {
-	if len(records) == 0 {
-		return nil
-	}
-	records = s.expandRelationPersistRecords(records)
-	// Filter out already-persisted INSERT-path records after expansion.
-	// The expansion may pull in relation instructions that were already
-	// saved in a prior batch — without this filter, the UNIQUE constraint
-	// on ir_codes (program_name, code_id) would reject the duplicate INSERT
-	// and fail the entire batch.
-	// UPSERT-path records (UpdateExisting=true) are kept because they
-	// intentionally update existing rows (e.g. SetExtern after flush).
-	filtered := records[:0]
+	// Explicit roots win over relation-only snapshots. For duplicates within
+	// the input, prefer the explicit update over the insert snapshot.
+	roots := make([]*instructionPersistRecord, 0, len(records))
+	rootIndex := make(map[int64]int, len(records))
 	for _, record := range records {
-		if record == nil || record.IrCode == nil {
+		if record == nil || record.IrCode == nil || (!record.UpdateExisting && s.isPersisted(record.CodeID)) {
 			continue
 		}
-		if record.UpdateExisting {
-			filtered = append(filtered, record)
-		} else if !s.isPersisted(record.CodeID) {
-			filtered = append(filtered, record)
+		if i, ok := rootIndex[record.CodeID]; ok {
+			if record.UpdateExisting && !roots[i].UpdateExisting {
+				roots[i] = record
+			}
+			continue
 		}
+		rootIndex[record.CodeID] = len(roots)
+		roots = append(roots, record)
 	}
-	records = filtered
-	if len(records) == 0 {
+	if len(roots) == 0 {
+		releaseInstructionRecords(records)
 		return nil
 	}
-	recordCount := 0
-	for _, record := range records {
-		if record != nil && record.IrCode != nil {
-			recordCount++
-		}
-	}
-	s.persistEnqueued.Add(int64(recordCount))
 
-	start := time.Now()
-	var saveErr error
+	committed := make([]int64, 0, len(roots))
 	saveStep := func() error {
-		saveErr = utils.GormTransaction(s.db, func(tx *gorm.DB) error {
-			// Separate insert and upsert paths:
-			// - Insert path: batch CreateInBatches for speed
-			// - Upsert path: SaveIrCodeBatch — one INSERT ... ON CONFLICT
-			//   (program_name, code_id) DO UPDATE per chunk, which avoids the
-			//   per-row FirstOrCreate SELECT that can miss the
-			//   (program_name, code_id) index on large Postgres IR tables.
-			var insertBatch []*ssadb.IrCode
-			var upsertBatch []*ssadb.IrCode
-			for _, record := range records {
-				if record == nil || record.IrCode == nil {
-					continue
+		return s.walkInstructionRecords(roots, func(batch []*instructionPersistRecord) error {
+			start := time.Now()
+			err := ssadb.WithIrCodeTransaction(s.db, func(tx *gorm.DB) error {
+				inserts := make([]*ssadb.IrCode, 0, len(batch))
+				var updates []*ssadb.IrCode
+				for _, record := range batch {
+					_, retry := s.incompleteWriteIDs[record.CodeID]
+					if record.UpdateExisting || retry {
+						updates = append(updates, record.IrCode)
+					} else {
+						inserts = append(inserts, record.IrCode)
+					}
 				}
-				if record.UpdateExisting {
-					upsertBatch = append(upsertBatch, record.IrCode)
-					continue
-				}
-				insertBatch = append(insertBatch, record.IrCode)
-			}
-			if len(upsertBatch) > 0 {
-				if err := ssadb.SaveIrCodeBatch(tx, upsertBatch); err != nil {
+				if err := ssadb.SaveIrCodeBatch(tx, updates); err != nil {
 					return err
 				}
+				return ssadb.InsertIrCodes(tx, inserts, saveIrCodeInsertBatchSize)
+			})
+			if err != nil {
+				return err
 			}
-			if len(insertBatch) > 0 {
-				batchSize := saveIrCodeInsertBatchSize
-				if len(insertBatch) < batchSize {
-					batchSize = len(insertBatch)
-				}
-				if err := ssadb.InsertIrCodes(tx, insertBatch, batchSize); err != nil {
-					return err
-				}
+			for _, record := range batch {
+				committed = append(committed, record.CodeID)
 			}
+			s.logInstructionBatch(batch, time.Since(start))
 			return nil
 		})
-		return saveErr
 	}
-	if s.program != nil {
-		s.program.DiagnosticsTrack("ssa.Database.SaveIrCodeBatch", saveStep)
-	} else {
-		saveStep()
-	}
+	saveErr := s.program.DiagnosticsTrackErr("ssa.Database.SaveIrCodeBatch", saveStep)
 	if saveErr != nil {
-		// On save failure, unreserve all IDs in this batch so they can
-		// be retried on the next flush attempt.
-		for _, record := range records {
-			if record != nil {
-				s.unreserveID(record.CodeID)
-			}
+		if len(committed) != 0 && s.incompleteWriteIDs == nil {
+			s.incompleteWriteIDs = make(map[int64]struct{}, len(committed))
+		}
+		for _, id := range committed {
+			s.incompleteWriteIDs[id] = struct{}{}
+		}
+		for _, record := range roots {
+			s.unreserveID(record.CodeID)
 		}
 		return saveErr
 	}
-	s.persistCompleted.Add(int64(recordCount))
-	s.writeOperations.Add(int64(recordCount))
+
 	if s.residentFingerprints != nil {
 		s.persistedIDsMu.Lock()
-		for _, record := range records {
+		for _, record := range roots {
 			s.residentFingerprints.set(record.CodeID, record.Fingerprint)
 		}
 		s.persistedIDsMu.Unlock()
 	}
-
-	// Release IrCode structs back to the pool after successful save.
-	// This is safe because GormTransaction has completed — the DB now
-	// holds its own copy of the data, and we no longer need the struct.
-	for _, record := range records {
-		if record != nil && record.IrCode != nil {
-			releaseIrCode(record.IrCode)
-		}
-	}
-
+	// Only settle the roots and their neighbors after every continuation
+	// commits. Failed graphs are walked again so no edge is skipped on retry.
 	uniquePersisted := int64(0)
-	// Track persisted IDs to prevent duplicate INSERTs and count each ID once.
-	for _, record := range records {
-		if record != nil && record.IrCode != nil && s.markPersisted(record.CodeID) {
+	for _, id := range committed {
+		delete(s.incompleteWriteIDs, id)
+		if s.markPersisted(id) {
 			uniquePersisted++
 		}
 	}
+	recordCount := len(committed)
+	s.persistEnqueued.Add(int64(recordCount))
+	s.persistCompleted.Add(int64(recordCount))
+	s.writeOperations.Add(int64(recordCount))
 	s.persistedCount.Add(uniquePersisted)
+	s.notifyProgress(recordCount)
+	releaseInstructionRecords(records)
+	return nil
+}
+
+func (s *instructionStore) logInstructionBatch(records []*instructionPersistRecord, cost time.Duration) {
 	batchNum := s.batchSaveCount.Add(1)
-	cost := time.Since(start)
-	perItemCost := cost / time.Duration(len(records))
-	if perItemCost <= 0 {
-		perItemCost = cost
-	}
-	// Log progress every 100 batches or if batch is large
 	if batchNum%100 == 0 || len(records) > 1000 {
 		var ms runtime.MemStats
 		runtime.ReadMemStats(&ms)
@@ -1229,27 +1348,29 @@ func (s *instructionStore) saveInstructionPersistRecords(records []*instructionP
 		log.Infof("[ssa-instruction-save] program=%s batch=%d records=%d persisted=%d cost=%v heapAlloc=%.1fMB heapObjects=%d",
 			progName, batchNum, len(records), s.persistedCount.Load(), cost, float64(ms.Alloc)/1024/1024, ms.HeapObjects)
 	}
-
-	s.notifyProgress(len(records))
 	if instructionCacheEventDebugEnabled() {
 		programName := ""
 		if s.program != nil {
 			programName = s.program.GetProgramName()
 		}
 		for _, record := range records {
-			if record == nil {
-				continue
-			}
 			action := "save"
 			if record.UpdateExisting {
 				action = "upsert"
 			}
 			log.Debugf("[ssa-ir-cache] %s: program=%s id=%d opcode=%s reason=%s cost=%s",
-				action, programName, record.CodeID, record.Opcode.String(), evictionReasonName(record.Reason), perItemCost,
-			)
+				action, programName, record.CodeID, record.Opcode.String(), evictionReasonName(record.Reason), cost/time.Duration(len(records)))
 		}
 	}
-	return nil
+}
+
+func releaseInstructionRecords(records []*instructionPersistRecord) {
+	for _, record := range records {
+		if record != nil && record.IrCode != nil {
+			releaseIrCode(record.IrCode)
+			record.IrCode = nil
+		}
+	}
 }
 
 func (s *instructionStore) setProgress(fn func(int)) {
@@ -1281,8 +1402,8 @@ func instructionLocationIDs(inst Instruction) (funcID, blockID int64) {
 		}
 		if inner := inst.getAnInstruction(); inner != nil {
 			funcID = inner.funcId
-			if funcID <= 0 && inner.fun != nil {
-				funcID = inner.fun.GetId()
+			if fun := inner.GetCachedFunc(); funcID <= 0 && fun != nil {
+				funcID = fun.GetId()
 			}
 		}
 		return funcID, inst.GetId()
@@ -1314,6 +1435,7 @@ func (s *instructionStore) marshalIrCodeWithReason(inst Instruction, reason util
 	if marshalInstruction(inst, ret, reason) {
 		return ret, nil
 	}
+	releaseIrCode(ret)
 
 	if reason == utils.EvictionReasonDeleted {
 		if s.acknowledgeCloseFlushIfPersisted(inst) {

@@ -12,6 +12,9 @@ import (
 )
 
 func Scan(ctx context.Context, option ...ssaconfig.Option) (retErr error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	defer func() {
 		if e := recover(); e != nil {
 			log.Errorf("syntaxflow scan panic: %v", e)
@@ -47,7 +50,8 @@ func Scan(ctx context.Context, option ...ssaconfig.Option) (retErr error) {
 
 	var taskId string
 	var m *scanManager
-	var success bool
+	var canceled bool
+	controlMode := ssaconfig.ControlMode(config.GetScanControlMode())
 
 	runningID := uuid.NewString()
 	defer func() {
@@ -57,38 +61,49 @@ func Scan(ctx context.Context, option ...ssaconfig.Option) (retErr error) {
 			}
 			return
 		}
-		if success && m.status != schema.SYNTAXFLOWSCAN_PAUSED {
-			m.SetFinishedQuery(m.GetTotalQuery())
-			if m.GetTotalQuery() == 0 {
-				m.status = schema.SYNTAXFLOWSCAN_DONE
-			}
-		}
-		m.StatusTask()
 		m.Stop(runningID)
+		if controlMode == ssaconfig.ControlModeStatus {
+			if ownsRuntime {
+				retErr = utils.JoinErrors(retErr, rt.Close())
+			}
+			return
+		}
+
 		// Stop waited for every queued risk callback, so the pending batch is
 		// complete. Write it before the task row so a caller that sees the
 		// finished task can also read every finding.
-		retErr = utils.JoinErrors(retErr, rt.Flush())
+		flushErr := rt.Flush()
 		if ownsRuntime {
-			retErr = utils.JoinErrors(retErr, rt.Close())
+			flushErr = utils.JoinErrors(flushErr, rt.Close())
 		}
-		// Stop waits for queued result callbacks, so the final task row includes
-		// the complete in-memory risk count even when risks are not persisted.
-		// SaveTask flushes the coalesced snapshot. A failed write is returned and
-		// must not be followed by the terminal callback: callers load this row by
-		// task ID as soon as they see done.
+		retErr = utils.JoinErrors(retErr, flushErr)
+		m.saveReport()
+
+		// Only the scan boundary can publish terminal states. Workers have
+		// exited and their queued progress and results have been delivered.
+		switch {
+		case canceled && flushErr == nil:
+			m.setStatus(schema.SYNTAXFLOWSCAN_DONE)
+			m.taskRecorder.Reason = "client canceled"
+		case retErr != nil:
+			m.setStatus(schema.SYNTAXFLOWSCAN_ERROR)
+			m.taskRecorder.Reason = retErr.Error()
+		case m.getStatus() != schema.SYNTAXFLOWSCAN_PAUSED:
+			m.SetFinishedQuery(m.GetTotalQuery())
+			m.setStatus(schema.SYNTAXFLOWSCAN_DONE)
+			m.taskRecorder.Reason = ""
+		}
+
 		if err := m.SaveTask(); err != nil {
 			log.Errorf("save syntaxflow task failed: %v", err)
 			retErr = utils.JoinErrors(retErr, err)
-		} else if success && m.status == schema.SYNTAXFLOWSCAN_DONE {
-			m.notifyDone()
+			return
 		}
-		// Stop waits for the queued risk callbacks, so the report already holds
-		// every finding this task accepted. Saving here publishes that document.
-		m.saveReport()
+		m.processMonitor.reportSnapshot(m.processMonitor.snapshotInfoList(true))
+		m.notifyCompletion()
 	}()
-	errC := make(chan error)
-	switch ssaconfig.ControlMode(config.GetScanControlMode()) {
+	var run func() error
+	switch controlMode {
 	case ssaconfig.ControlModeStart:
 		taskId = uuid.New().String()
 		m, err = createSyntaxflowTaskById(ctx, runningID, taskId, config)
@@ -96,52 +111,34 @@ func Scan(ctx context.Context, option ...ssaconfig.Option) (retErr error) {
 			return err
 		}
 		log.Info("start to create syntaxflow scan")
-		go func() {
-			err := m.ScanNewTask()
-			if err != nil {
-				utils.TryWriteChannel(errC, err)
-			}
-			close(errC)
-		}()
+		run = m.ScanNewTask
 	case ssaconfig.ControlModeStatus:
 		taskId = config.GetScanResumeTaskId()
 		m, err = LoadSyntaxflowTaskFromDB(ctx, runningID, config)
 		if err != nil {
 			return err
 		}
-		m.StatusTask()
-		close(errC)
+		return nil
 	case ssaconfig.ControlModeResume:
 		taskId = config.GetScanResumeTaskId()
 		m, err = LoadSyntaxflowTaskFromDB(ctx, runningID, config)
 		if err != nil {
 			return err
 		}
-		go func() {
-			err := m.ResumeTask()
-			if err != nil {
-				utils.TryWriteChannel(errC, err)
-			}
-			close(errC)
-		}()
+		run = m.ResumeTask
 	default:
 		return utils.Error("invalid syntaxFlow scan mode")
 	}
 	RemoveSyntaxFlowTaskByID(taskId)
 
-	// wait result
-	select {
-	case err, ok := <-errC:
-		if ok {
-			m.status = schema.SYNTAXFLOWSCAN_ERROR
-			success = false
-			return err
-		}
-		success = true
-		return nil
-	case <-ctx.Done():
-		m.status = schema.SYNTAXFLOWSCAN_DONE
-		success = false
-		return utils.Error("client canceled")
+	// Query workers observe the caller context and are joined by run before
+	// the monitor or task row is finalized.
+	if ctx.Err() == nil {
+		err = run()
 	}
+	if ctx.Err() != nil {
+		canceled = true
+		return utils.Wrap(ctx.Err(), "client canceled")
+	}
+	return err
 }

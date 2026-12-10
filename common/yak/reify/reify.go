@@ -6,12 +6,14 @@ package reify
 import (
 	"context"
 	"fmt"
+	"io"
 	"strconv"
 	"strings"
 
 	"github.com/yaklang/yaklang/common/yak/reify/core"
 	"github.com/yaklang/yaklang/common/yak/reify/core/asm2lowir"
 	"github.com/yaklang/yaklang/common/yak/reify/core/lowir2ssa"
+	lowirpass "github.com/yaklang/yaklang/common/yak/reify/core/lowir2ssa/pass"
 	"github.com/yaklang/yaklang/common/yak/reify/core/ssa2source"
 	ssapass "github.com/yaklang/yaklang/common/yak/reify/core/ssa2source/pass"
 	sym "github.com/yaklang/yaklang/common/yak/reify/core/symbol"
@@ -45,6 +47,9 @@ func ParseMode(raw string) (Mode, error) {
 	switch Mode(raw) {
 	case ModeASM, ModeLowIR, ModeSSAIR, ModeSource, ModeAll:
 		return Mode(raw), nil
+	case "c":
+		// C is the only source language; keep the old flag spelling.
+		return ModeSource, nil
 	default:
 		return "", fmt.Errorf("unknown lift mode %q (want asm, lowir, ssair, source or all)", raw)
 	}
@@ -104,6 +109,18 @@ type Config struct {
 	Address     string
 	Size        string
 	Function    string
+	// Callees appends the direct callees of Function to the lifted program.
+	Callees bool
+	// Callers appends the functions that directly call Function. A caller
+	// holds the object whose class the constructors established, so a base
+	// subobject address at the call site becomes evidence.
+	Callers bool
+	// ClassScope appends every method of Function's C++ class so the class
+	// layout collects accesses from the whole class, not one call graph.
+	ClassScope bool
+	// ClassScopeLimit bounds the methods a class-scope lift appends. Zero uses
+	// the default.
+	ClassScopeLimit int
 	// ProgramName names the generated YakSSA program.
 	ProgramName string
 	// CacheKind selects the program cache. The default keeps the SSA in memory;
@@ -112,6 +129,29 @@ type Config struct {
 	// Format forces one loader. It is needed only for a format that carries no
 	// magic, such as a COM image.
 	Format string
+	// DiscardIR releases LowIR function bodies right after SSA conversion so
+	// callers that only query SSA do not retain both IR layers simultaneously.
+	DiscardIR bool
+	// SkipText skips SSAIR/Source text rendering when callers only query Program.
+	SkipText bool
+	// Workers bounds parallel batch workers in LiftStream/Save (<=0 picks default).
+	Workers int
+	// BatchSize bounds functions decoded per streaming/save batch (<=0 picks default).
+	BatchSize int
+	// BeforeStream is invoked by LiftStream once headers/summaries are ready and
+	// right before writing the representation body.
+	BeforeStream func(w io.Writer, header StreamHeader) error
+	// Fast skips whole-program inter-procedural pre-pass in multi-batch LiftStream/Save.
+	Fast bool
+	// Progress receives periodic batch progress updates during LiftStream and Save.
+	Progress func(ProgressInfo)
+}
+
+// ProgressInfo reports batch progress during LiftStream or Save.
+type ProgressInfo struct {
+	Phase     string
+	Completed int
+	Total     int
 }
 
 // Option customizes Lift.
@@ -149,6 +189,27 @@ func WithAddress(address, size string) Option {
 // WithFunction limits decoding to one recovered function.
 func WithFunction(name string) Option { return func(config *Config) { config.Function = name } }
 
+// WithCallees appends the direct callees of WithFunction to the program. The
+// flag is ignored without a function selection.
+func WithCallees(enabled bool) Option { return func(config *Config) { config.Callees = enabled } }
+
+// WithCallers appends the direct callers of WithFunction.
+func WithCallers(enabled bool) Option { return func(config *Config) { config.Callers = enabled } }
+
+// WithClassScope appends every method of the focused function's C++ class.
+// The mangled class scope proves each method's arg0 is a this value of that
+// class, so the extra bodies observe the same layout.
+func WithClassScope(enabled bool) Option { return func(config *Config) { config.ClassScope = enabled } }
+
+// WithClassScopeLimit bounds the class-scope expansion.
+func WithClassScopeLimit(limit int) Option {
+	return func(config *Config) {
+		if limit > 0 {
+			config.ClassScopeLimit = limit
+		}
+	}
+}
+
 // WithFormat forces one loader by format name. It is needed only for a format
 // that carries no magic, such as a COM image.
 func WithFormat(name string) Option { return func(config *Config) { config.Format = name } }
@@ -162,6 +223,43 @@ func WithProgramName(name string) Option {
 // ssa.ProgramCacheDBWrite before calling SaveToDatabase.
 func WithProgramCache(kind ssa.ProgramCacheKind) Option {
 	return func(config *Config) { config.CacheKind = kind }
+}
+
+// WithDiscardIR releases LowIR bodies immediately after SSA conversion.
+func WithDiscardIR() Option {
+	return func(config *Config) { config.DiscardIR = true }
+}
+
+// WithSkipText skips SSAIR and source text rendering in Lift.
+func WithSkipText() Option {
+	return func(config *Config) { config.SkipText = true }
+}
+
+// WithWorkers sets the worker concurrency for LiftStream and Save.
+func WithWorkers(n int) Option {
+	return func(config *Config) { config.Workers = n }
+}
+
+// WithBatchSize sets the function batch size for LiftStream and Save.
+func WithBatchSize(n int) Option {
+	return func(config *Config) { config.BatchSize = n }
+}
+
+// WithBeforeStream registers a callback executed once right before streaming
+// representation text in LiftStream.
+func WithBeforeStream(fn func(w io.Writer, header StreamHeader) error) Option {
+	return func(config *Config) { config.BeforeStream = fn }
+}
+
+// WithFast skips the Pass-1 whole-program inter-procedural summary in
+// multi-batch LiftStream and Save for lower latency on large binaries.
+func WithFast() Option {
+	return func(config *Config) { config.Fast = true }
+}
+
+// WithProgress registers a batch progress callback for LiftStream and Save.
+func WithProgress(fn func(ProgressInfo)) Option {
+	return func(config *Config) { config.Progress = fn }
 }
 
 // resolveFormat validates a forced format name against the register.
@@ -248,23 +346,9 @@ func Lift(ctx context.Context, path string, options ...Option) (*Result, error) 
 			_ = result.Close()
 		}
 	}()
-	asmOptions := []asm2lowir.Option{asm2lowir.WithAsmSyntax(settings.AsmSyntax)}
-	switch {
-	case settings.Function != "":
-		asmOptions = append(asmOptions, asm2lowir.WithFunction(settings.Function))
-	case settings.Address != "":
-		region, err := addressRegion(artifact, settings.Address, settings.Size)
-		if err != nil {
-			return nil, err
-		}
-		asmOptions = append(asmOptions, asm2lowir.WithRegion(region), asm2lowir.WithExact())
-	case settings.Section != "":
-		asmOptions = append(asmOptions, asm2lowir.WithSection(settings.Section))
-	default:
-		asmOptions = append(asmOptions, asm2lowir.WithAll())
-	}
-	if settings.Mode == ModeAll {
-		asmOptions = append(asmOptions, asm2lowir.WithAssembly())
+	asmOptions, err := buildASMOptions(artifact, settings)
+	if err != nil {
+		return nil, err
 	}
 
 	if settings.Mode == ModeASM {
@@ -284,6 +368,24 @@ func Lift(ctx context.Context, path string, options ...Option) (*Result, error) 
 	if err != nil {
 		return nil, err
 	}
+	if settings.Callers && settings.Function != "" {
+		if err := expandCallers(ctx, artifact, settings.Function, parsed); err != nil {
+			return nil, err
+		}
+	}
+	// Expand the class scope before the callees: the class methods pulled in
+	// here call helpers that observe the same object (profiler start-up, key
+	// detail), and those helpers only join when their caller is present.
+	if settings.ClassScope && settings.Function != "" {
+		if err := expandClassScope(ctx, artifact, settings.Function, settings.ClassScopeLimit, parsed); err != nil {
+			return nil, err
+		}
+	}
+	if settings.Callees && settings.Function != "" {
+		if err := expandCallees(ctx, artifact, parsed); err != nil {
+			return nil, err
+		}
+	}
 	result.IR = parsed.IR
 	result.Assembly = parsed.Assembly
 	result.BoundaryStats = &parsed.BoundaryStats
@@ -292,6 +394,7 @@ func Lift(ctx context.Context, path string, options ...Option) (*Result, error) 
 		result.Region = displayRegion(artifact, settings)
 	}
 	result.Functions = len(parsed.IR.Functions)
+	sourceFunctions := countSourceFunctions(parsed.IR)
 	result.Blocks = countBlocks(parsed.IR)
 	result.Instructions = countInstructions(parsed.IR)
 	result.Values = countValues(parsed.IR)
@@ -301,10 +404,18 @@ func Lift(ctx context.Context, path string, options ...Option) (*Result, error) 
 		ok = true
 		return result, nil
 	}
-
 	convertOptions := []lowir2ssa.Option{}
-	if len(settings.LowIRPasses) > 0 {
-		convertOptions = append(convertOptions, lowir2ssa.WithLowIRPasses(settings.LowIRPasses...))
+	if passes := effectiveLowIRPasses(settings); len(passes) > 0 {
+		convertOptions = append(convertOptions, lowir2ssa.WithLowIRPasses(passes...))
+	}
+	if settings.DiscardIR {
+		convertOptions = append(convertOptions, lowir2ssa.WithConsumeIR())
+	}
+	if settings.Mode == ModeSource || settings.Mode == ModeAll {
+		// The source renderer needs the memory effects and frame layout the SSA
+		// conversion folds away, so the conversion records them beside the
+		// program instead of the renderer reading the LowIR again.
+		convertOptions = append(convertOptions, lowir2ssa.WithMachineModel())
 	}
 	// A load from a table of addresses names the object it points at, so the
 	// converter reads the table through the artifact.
@@ -322,6 +433,9 @@ func Lift(ctx context.Context, path string, options ...Option) (*Result, error) 
 	if err != nil {
 		return nil, err
 	}
+	if settings.DiscardIR {
+		result.IR = nil
+	}
 	// A failure after conversion must close the program cache. Otherwise a DB
 	// writer can keep flushing a program that the caller never receives, and a
 	// staging program would be recreated after its cleanup.
@@ -334,36 +448,116 @@ func Lift(ctx context.Context, path string, options ...Option) (*Result, error) 
 	result.Diagnostics = append(result.Diagnostics, converted.Diagnostics...)
 	result.Program = converted.Program
 	result.ProgramName = converted.Program.GetProgramName()
+	if settings.Mode == ModeSource || settings.Mode == ModeAll {
+		source, err := ssa2source.Render(ctx, converted.Program, artifact, converted.Machine)
+		if err != nil {
+			return nil, err
+		}
+		result.Source = source
+		result.Functions = sourceFunctions
+		if settings.Mode == ModeSource {
+			ok = true
+			return result, nil
+		}
+	}
 	if err := applySSAPasses(converted.Program, artifact, settings.SSAPasses); err != nil {
 		return nil, err
 	}
 	ssa2source.AnnotateArtifact(converted.Program, artifact)
-	if settings.Mode == ModeSSAIR || settings.Mode == ModeAll {
+	if !settings.SkipText && (settings.Mode == ModeSSAIR || settings.Mode == ModeAll) {
 		result.SSAIR = lowir2ssa.Text(converted.Program)
-	}
-	if settings.Mode == ModeSSAIR {
-		ok = true
-		return result, nil
-	}
-	source, err := ssa2source.Render(ctx, converted.Program)
-	if err != nil {
-		return nil, err
-	}
-	result.Source = source
-	if settings.Mode == ModeSource {
-		result.Functions = countSourceFunctions(parsed.IR)
 	}
 	ok = true
 	return result, nil
 }
 
+func buildASMOptions(artifact *core.Artifact, settings Config) ([]asm2lowir.Option, error) {
+	asmOptions := []asm2lowir.Option{asm2lowir.WithAsmSyntax(settings.AsmSyntax)}
+	switch {
+	case settings.Function != "":
+		asmOptions = append(asmOptions, asm2lowir.WithFunction(settings.Function))
+	case settings.Address != "":
+		region, err := addressRegion(artifact, settings.Address, settings.Size)
+		if err != nil {
+			return nil, err
+		}
+		asmOptions = append(asmOptions, asm2lowir.WithRegion(region), asm2lowir.WithExact())
+	case settings.Section != "":
+		asmOptions = append(asmOptions, asm2lowir.WithSection(settings.Section))
+	default:
+		asmOptions = append(asmOptions, asm2lowir.WithAll())
+	}
+	if settings.Mode == ModeAll {
+		asmOptions = append(asmOptions, asm2lowir.WithAssembly())
+	}
+	return asmOptions, nil
+}
+
+func effectiveLowIRPasses(settings Config) []string {
+	if len(settings.LowIRPasses) > 0 {
+		return settings.LowIRPasses
+	}
+	if settings.Mode == ModeSSAIR || settings.Mode == ModeSource || settings.SkipText {
+		defaults := lowirpass.DefaultNames()
+		passes := make([]string, 0, len(defaults)+1)
+		passes = append(passes, defaults...)
+		passes = append(passes, lowirpass.PassDropDeadFlags)
+		return passes
+	}
+	return nil
+}
+
+func stringAtFunc(artifact *core.Artifact) func(uint64) (string, bool) {
+	return func(address uint64) (string, bool) { return artifact.StringAt(address, 128) }
+}
+
 func applySSAPasses(program *ssa.Program, artifact *core.Artifact, selected []string) error {
-	stringAt := func(address uint64) (string, bool) { return artifact.StringAt(address, 128) }
+	stringAt := stringAtFunc(artifact)
 	if len(selected) > 0 {
 		return ssapass.ApplySelectedWith(program, stringAt, selected...)
 	}
 	ssapass.ApplyDefault(program, stringAt)
 	return nil
+}
+
+// WriteLanguage formats recovered language metadata into w.
+func WriteLanguage(w io.Writer, report *core.LanguageReport) {
+	if report == nil || w == nil {
+		return
+	}
+	fmt.Fprintf(w, "Language: %s (%s)\n", report.Language, report.Confidence)
+	if report.Runtime != "" {
+		fmt.Fprintf(w, "Compiler: %s\n", report.Runtime)
+	}
+	for _, evidence := range report.Evidence {
+		fmt.Fprintf(w, "Evidence [%s]: %s\n", evidence.Source, evidence.Detail)
+	}
+	if abi := report.ABI; abi != nil {
+		parts := []string{fmt.Sprintf("%d argument registers", len(abi.Registers.Arguments))}
+		if abi.Registers.Return != "" {
+			parts = append(parts, "return "+abi.Registers.Return)
+		}
+		if abi.NoCalleeSave {
+			parts = append(parts, "no callee-saved")
+		}
+		fmt.Fprintf(w, "ABI: language override (%s)\n", strings.Join(parts, ", "))
+	}
+	if model := report.Strings; model != nil {
+		termination := "length-delimited"
+		if model.Layout == core.StringLayoutNulTerminated {
+			termination = "nul-terminated"
+		}
+		fmt.Fprintf(w, "Strings: %s (%s, %s)\n", model.Layout, model.Encoding, termination)
+	}
+}
+
+// WriteBoundaryStats formats boundary discovery statistics into w.
+func WriteBoundaryStats(w io.Writer, stats *core.BoundaryStats) {
+	if stats == nil || w == nil {
+		return
+	}
+	fmt.Fprintf(w, "Boundaries: symbol=%d eh_frame=%d function_start=%d init_array=%d plt=%d entry=%d call_target=%d scan=%d duplicates=%d\n",
+		stats.Symbol, stats.EHFrame, stats.FunctionStart, stats.InitArray, stats.PLT, stats.Entry, stats.Call, stats.Scan, stats.Duplicates)
 }
 
 func addressRegion(artifact *core.Artifact, addressText, sizeText string) (core.Region, error) {
@@ -382,11 +576,15 @@ func addressRegion(artifact *core.Artifact, addressText, sizeText string) (core.
 		return core.Region{}, fmt.Errorf("lift: artifact has no symbols")
 	}
 	for _, symbol := range artifact.Image.Symbols {
-		if symbol.Name != name && symbol.Mangled != name {
+		if !sym.MatchesName(symbol, name) {
 			continue
 		}
 		if symbol.Imported {
 			return core.Region{}, fmt.Errorf("function %q has no local body", name)
+		}
+		address := symbol.Address
+		if symbol.Kind == sym.SymbolFunction && artifact.Target.Architecture == core.ArchARM {
+			address &^= 1
 		}
 		size := symbol.Size
 		if sizeText != "" {
@@ -398,12 +596,16 @@ func addressRegion(artifact *core.Artifact, addressText, sizeText string) (core.
 		} else if size == 0 {
 			// Mach-O symbol entries carry no size. The next symbol in the same
 			// section bounds the function, and the section end bounds the last one.
-			size = inferredSymbolSize(artifact, symbol)
+			if address == symbol.Address {
+				size = inferredSymbolSize(artifact, symbol)
+			} else {
+				size = inferredAlignedSymbolSize(artifact, address)
+			}
 		}
 		if size == 0 {
 			return core.Region{}, fmt.Errorf("function %q has an empty range", name)
 		}
-		return artifact.RegionAt(symbol.Address, size)
+		return artifact.RegionAt(address, size)
 	}
 	return core.Region{}, fmt.Errorf("symbol %q does not exist", name)
 }
@@ -416,6 +618,40 @@ func inferredSymbolSize(artifact *core.Artifact, symbol sym.Symbol) uint64 {
 		return 0
 	}
 	return artifact.Image.InferredSymbolSize(symbol)
+}
+
+func inferredAlignedSymbolSize(artifact *core.Artifact, address uint64) uint64 {
+	if artifact == nil || artifact.Image == nil {
+		return 0
+	}
+	section, ok := artifact.Image.SectionAt(address)
+	if !ok {
+		return 0
+	}
+	limit := section.VirtualAddress + section.FileSize
+	if limit <= address {
+		limit = section.VirtualAddress + section.MemorySize
+	}
+	next := limit
+	for _, other := range artifact.Image.Symbols {
+		if other.Imported {
+			continue
+		}
+		otherAddr := other.Address
+		if other.Kind == sym.SymbolFunction && artifact.Target.Architecture == core.ArchARM {
+			otherAddr &^= 1
+		}
+		if otherAddr <= address || otherAddr-section.VirtualAddress >= section.MemorySize {
+			continue
+		}
+		if otherAddr < next {
+			next = otherAddr
+		}
+	}
+	if next <= address {
+		return 0
+	}
+	return next - address
 }
 
 func displayRegion(artifact *core.Artifact, settings Config) core.Region {
@@ -569,10 +805,12 @@ func pointerReader(artifact *core.Artifact) func(uint64, uint16) (uint64, bool) 
 		if delta+uint64(width) > section.FileSize {
 			return 0, false
 		}
-		data, err := artifact.Reader.Bytes(section.FileOffset+delta, uint64(width))
-		if err != nil || len(data) != width {
+		var raw [8]byte
+		n, err := artifact.Reader.ReadAt(raw[:width], int64(section.FileOffset+delta))
+		if (err != nil && err != io.EOF) || n != width {
 			return 0, false
 		}
+		data := raw[:width]
 		var value uint64
 		if artifact.Target.ByteOrder == core.BigEndian {
 			for _, b := range data {

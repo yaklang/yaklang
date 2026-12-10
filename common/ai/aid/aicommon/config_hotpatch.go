@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"strings"
 	"sync"
-	"time"
 
 	"github.com/yaklang/yaklang/common/consts"
 
@@ -109,6 +108,8 @@ func (c *Config) SimpleInfoMap() map[string]interface{} {
 		"GoalTimeStarted":             goalTime.Started,
 		"GoalTimeNeverEnding":         goalTime.NeverEnding,
 		"GoalDeadlineUnix":            goalTime.DeadlineUnix,
+		"GoalTimeActive":              goalTime.Active,
+		"GoalTimeTaskID":              goalTime.TaskID,
 	}
 }
 
@@ -147,7 +148,7 @@ func runtimeContextSizeLimitFromHotpatch(raw int64) int {
 }
 
 func (c *Config) ProcessHotPatchMessage(e *ypb.AIInputEvent) []ConfigOption {
-	if !e.IsConfigHotpatch {
+	if e == nil || !e.IsConfigHotpatch {
 		return nil
 	}
 
@@ -302,36 +303,137 @@ func (c *Config) ProcessHotPatchMessage(e *ypb.AIInputEvent) []ConfigOption {
 
 	if e.HotpatchType == HotPatchType_GoalTime {
 		if patch := e.GetGoalTimePatch(); patch != nil {
-			aiOption = append(aiOption, WithGoalTimePatch(patch))
+			aiOption = append(aiOption, WithGoalTimePatchForTask(e.GetTaskId(), patch))
 		}
 		return c.withAgentPolicySnapshotEmit(aiOption)
 	}
 
 	if e.HotpatchType == HotPatchType_ExecutionStrategy {
 		strategy := hotPatchParams.GetStrategy()
-		if strategy == nil {
-			return aiOption
+		if strategy != nil {
+			aiOption = append(aiOption, WithExecutionStrategy(strategy))
 		}
-		// Sub-agents run in pureInvokerMode and never start the HotPatchLoop,
-		// so hotpatch options only execute on the top-level Config. The
-		// "sub-agent cannot call sub-agent" invariant is already enforced by
-		// ConvertConfigToOptions (which omits EnableDispatchSubReactAgents /
-		// PreferDispatchSubReactAgents / MaxSubAgents) and by
-		// buildSubAgentStrategyOptions (which explicitly sets them to false).
-		// No additional guard is needed here.
-		aiOption = append(aiOption,
-			WithEnableMultiAgentMode(strategy.GetEnableMultiAgent()),
-			WithEnableGoalMode(strategy.GetEnableGoalMode()),
-			WithGoalMinIterations(strategy.GetGoalMinIterations()),
-			WithMaxSubAgents(strategy.GetMaxSubAgents()),
-			WithGoalDurationSeconds(strategy.GetGoalDurationSeconds()),
-			WithGoalAcceptanceCriteria(strategy.GetGoalAcceptanceCriteria()),
-		)
+		if patch := e.GetGoalTimePatch(); patch != nil {
+			aiOption = append(aiOption, WithGoalTimePatch(patch))
+		}
 	}
 	if hotpatchAffectsAgentPolicy(e.HotpatchType) {
 		return c.withAgentPolicySnapshotEmit(aiOption)
 	}
 	return aiOption
+}
+
+func validateExecutionStrategy(strategy *ypb.AIExecutionStrategy) error {
+	if strategy == nil {
+		return nil
+	}
+	if strategy.GetGoalMinIterations() < 0 {
+		return fmt.Errorf("goal min iterations must be >= 0")
+	}
+	if strategy.GetMaxSubAgents() < 0 {
+		return fmt.Errorf("max sub agents must be >= 0")
+	}
+	return validateGoalDurationSeconds(strategy.GetGoalDurationSeconds())
+}
+
+type executionPolicyDraft struct {
+	enableDispatchSubReactAgents bool
+	preferDispatchSubReactAgents bool
+	maxSubAgents                 int64
+	enableGoalMode               bool
+	goalMinIterations            int64
+	goalAcceptanceCriteria       string
+	goalDurationSeconds          int64 // declared config; GoalTimePatch never writes it
+}
+
+func (c *Config) currentExecutionPolicyDraft() executionPolicyDraft {
+	return executionPolicyDraft{
+		enableDispatchSubReactAgents: c.EnableDispatchSubReactAgents,
+		preferDispatchSubReactAgents: c.PreferDispatchSubReactAgents,
+		maxSubAgents:                 c.MaxSubAgents,
+		enableGoalMode:               c.EnableGoalMode,
+		goalMinIterations:            c.GoalMinIterations,
+		goalAcceptanceCriteria:       c.GoalAcceptanceCriteria,
+		goalDurationSeconds:          c.GoalDurationSeconds,
+	}
+}
+
+func (d *executionPolicyDraft) applyExecutionStrategy(strategy *ypb.AIExecutionStrategy) error {
+	if err := validateExecutionStrategy(strategy); err != nil {
+		return err
+	}
+	// Strategy is the declarative source: it replaces the declared default for
+	// future tasks and never re-times a running task's window.
+	d.goalDurationSeconds = strategy.GetGoalDurationSeconds()
+	d.enableDispatchSubReactAgents = strategy.GetEnableMultiAgent()
+	d.preferDispatchSubReactAgents = strategy.GetEnableMultiAgent()
+	d.maxSubAgents = normalizeMaxSubAgentsLocked(strategy.GetMaxSubAgents())
+	d.enableGoalMode = strategy.GetEnableGoalMode()
+	d.goalMinIterations = strategy.GetGoalMinIterations()
+	d.goalAcceptanceCriteria = strings.TrimSpace(strategy.GetGoalAcceptanceCriteria())
+	return nil
+}
+
+func (d executionPolicyDraft) commit(c *Config) {
+	c.EnableDispatchSubReactAgents = d.enableDispatchSubReactAgents
+	c.PreferDispatchSubReactAgents = d.preferDispatchSubReactAgents
+	c.MaxSubAgents = d.maxSubAgents
+	c.EnableGoalMode = d.enableGoalMode
+	c.GoalMinIterations = d.goalMinIterations
+	c.GoalAcceptanceCriteria = d.goalAcceptanceCriteria
+	previousDuration := c.GoalDurationSeconds
+	c.GoalDurationSeconds = d.goalDurationSeconds
+	c.goalTimeManagerLocked().ApplyDeclaredDuration(previousDuration, d.goalDurationSeconds)
+}
+
+// DispatchHotPatch applies agent policy commands before the event loop advances,
+// so a following sync request observes the committed state. Other hotpatches
+// retain the existing queue and broadcaster behavior.
+func (c *Config) DispatchHotPatch(event *ypb.AIInputEvent) error {
+	if c == nil || event == nil || !event.GetIsConfigHotpatch() {
+		return nil
+	}
+
+	if !hotpatchAffectsAgentPolicy(event.GetHotpatchType()) {
+		options := c.ProcessHotPatchMessage(event)
+		c.PersistSessionStartParamsFromHotpatch(event)
+		for _, option := range options {
+			c.HotPatchOptionChan.SafeFeed(option)
+		}
+		return nil
+	}
+	c.agentPolicyHotpatchMu.Lock()
+	defer c.agentPolicyHotpatchMu.Unlock()
+	if event.GetHotpatchType() == HotPatchType_ExecutionStrategy {
+		if strategy := event.Params.GetStrategy(); strategy != nil {
+			if err := validateExecutionStrategy(strategy); err != nil {
+				return err
+			}
+		}
+	}
+	options := c.ProcessHotPatchMessage(event)
+	if len(options) == 0 {
+		return nil
+	}
+	applyErr := c.applyLocalHotPatchOptions(options)
+	c.PersistSessionStartParamsFromHotpatch(event)
+	c.EmitCurrentConfigInfo()
+	return applyErr
+}
+
+func (c *Config) applyLocalHotPatchOptions(options []ConfigOption) error {
+	var firstErr error
+	for _, option := range options {
+		if option == nil {
+			continue
+		}
+		if err := option(c); err != nil {
+			if firstErr == nil {
+				firstErr = err
+			}
+		}
+	}
+	return firstErr
 }
 
 func hotpatchAffectsAgentPolicy(hotpatchType string) bool {
@@ -353,77 +455,44 @@ func (c *Config) withAgentPolicySnapshotEmit(options []ConfigOption) []ConfigOpt
 	return append(options, c.agentPolicySnapshotEmitOption())
 }
 
-// WithGoalTimePatch applies an imperative runtime goal-time mutation.
-func WithGoalTimePatch(patch *ypb.AIGoalTimePatch) ConfigOption {
+// WithExecutionStrategy replaces the declared execution policy.
+func WithExecutionStrategy(strategy *ypb.AIExecutionStrategy) ConfigOption {
 	return func(c *Config) error {
-		return c.applyGoalTimePatch(patch)
+		return c.applyExecutionStrategy(strategy)
 	}
 }
 
-func (c *Config) applyGoalTimePatch(patch *ypb.AIGoalTimePatch) error {
+func (c *Config) applyExecutionStrategy(strategy *ypb.AIExecutionStrategy) error {
 	if c == nil {
-		return fmt.Errorf("goal time config is nil")
+		return fmt.Errorf("execution strategy config is nil")
 	}
-	if patch == nil {
-		return fmt.Errorf("goal time patch is nil")
-	}
-	if c.m == nil {
-		c.m = new(sync.Mutex)
+	if strategy == nil {
+		return fmt.Errorf("execution strategy is nil")
 	}
 	c.m.Lock()
 	defer c.m.Unlock()
-
-	now := time.Now()
-	switch patch.GetAction() {
-	case ypb.AIGoalTimeAction_AI_GOAL_TIME_ACTION_EXTEND:
-		delta := patch.GetExtendSeconds()
-		if delta == 0 {
-			return fmt.Errorf("goal time extension must not be zero")
-		}
-		switch {
-		case c.GoalDurationSeconds == 0:
-			return fmt.Errorf("goal time window is disabled")
-		case c.GoalDurationSeconds == -1:
-			// The window is already open indefinitely.
-		case c.GoalDeadline.IsZero():
-			if c.GoalDurationSeconds+delta <= 0 {
-				return fmt.Errorf("goal duration must remain positive")
-			}
-			c.GoalDurationSeconds += delta
-		default:
-			base := c.GoalDeadline
-			if base.Before(now) {
-				base = now
-			}
-			c.GoalDeadline = base.Add(time.Duration(delta) * time.Second)
-			if c.GoalDeadline.Before(now) {
-				c.GoalDeadline = now
-			}
-		}
-	case ypb.AIGoalTimeAction_AI_GOAL_TIME_ACTION_SET_DEADLINE:
-		if patch.GetDeadlineUnix() <= 0 {
-			return fmt.Errorf("goal deadline unix timestamp must be positive")
-		}
-		c.GoalDeadline = time.Unix(patch.GetDeadlineUnix(), 0)
-		if c.GoalDurationSeconds <= 0 {
-			remainingSeconds := int64(c.GoalDeadline.Sub(now) / time.Second)
-			if remainingSeconds <= 0 {
-				remainingSeconds = 1
-			}
-			c.GoalDurationSeconds = remainingSeconds
-		}
-	case ypb.AIGoalTimeAction_AI_GOAL_TIME_ACTION_DISABLE:
-		c.GoalDurationSeconds = 0
-		c.GoalDeadline = time.Time{}
-	case ypb.AIGoalTimeAction_AI_GOAL_TIME_ACTION_NEVER_ENDING:
-		c.GoalDurationSeconds = -1
-		c.GoalDeadline = computeGoalDeadline(now, -1)
-	default:
-		return fmt.Errorf("unsupported goal time action: %s", patch.GetAction())
+	next := c.currentExecutionPolicyDraft()
+	if err := next.applyExecutionStrategy(strategy); err != nil {
+		return err
 	}
-
-	c.goalTimeRevision++
+	next.commit(c)
 	return nil
+}
+
+// WithGoalTimePatch applies an imperative runtime goal-time mutation to the
+// main task. Use WithGoalTimePatchForTask to address a specific active task.
+func WithGoalTimePatch(patch *ypb.AIGoalTimePatch) ConfigOption {
+	return func(c *Config) error {
+		return c.ApplyGoalTimePatch("", patch)
+	}
+}
+
+// WithGoalTimePatchForTask applies an imperative goal-time mutation to one
+// active task. An empty taskID is equivalent to WithGoalTimePatch.
+func WithGoalTimePatchForTask(taskID string, patch *ypb.AIGoalTimePatch) ConfigOption {
+	return func(c *Config) error {
+		return c.ApplyGoalTimePatch(taskID, patch)
+	}
 }
 
 // mergeHotpatchSessionStartParams overlays hotpatch Params onto cached session start_params.

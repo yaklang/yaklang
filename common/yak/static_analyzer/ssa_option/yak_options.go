@@ -7,7 +7,9 @@ import (
 	"github.com/yaklang/yaklang/common/yak/ssaapi"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 	"github.com/yaklang/yaklang/common/yak/static_analyzer/plugin_type"
+	"github.com/yaklang/yaklang/common/yak/yak2ssa"
 	"github.com/yaklang/yaklang/common/yak/yaklang"
+	"github.com/yaklang/yaklang/common/yak/yaklang/lib/builtin"
 )
 
 func init() {
@@ -16,9 +18,14 @@ func init() {
 
 func YakGetTypeSSAOpt() []ssaconfig.Option {
 	opts := make([]ssaconfig.Option, 0)
-	// yak function table
+	// Builtin functions (print/len/die/make/...) come from yak2ssa, the same
+	// table the yaklang frontend injects when it compiles a .yak file, so the
+	// code-scan and static-analyze chains share one definition. The runtime
+	// function table below only enriches those entries with the real Go
+	// signatures and contributes the module tables (str, codec, poc, ...) that
+	// plugin checks depend on.
+	valueTable := yak2ssa.BuiltinSymbols()
 	symbol := yaklang.New().GetFntable()
-	valueTable := make(map[string]interface{})
 	// libTable := make(map[string]interface{})
 	tmp := reflect.TypeOf(make(map[string]interface{}))
 	for name, item := range symbol {
@@ -28,6 +35,13 @@ func YakGetTypeSSAOpt() []ssaconfig.Option {
 		} else {
 			valueTable[name] = item
 		}
+	}
+	// Mark the host printer by implementation so a replacement with the same
+	// name is still treated as an unknown call.
+	printer := reflect.ValueOf(valueTable["println"])
+	builtinPrinter := reflect.ValueOf(builtin.YaklangBaseLib["println"])
+	if printer.Kind() == reflect.Func && builtinPrinter.Kind() == reflect.Func && printer.Pointer() == builtinPrinter.Pointer() {
+		valueTable["println"] = ssa.ExternWithReadOnlyArguments{Function: valueTable["println"]}
 	}
 
 	// yak-main

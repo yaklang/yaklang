@@ -8,6 +8,7 @@ Negative: '!';
 Dollar: '$';
 Arrow: '->';
 BothDirect: '<>';
+TransDirect: '=>';
 Mul: '*';
 Div: '/';
 Mod: '%';
@@ -117,27 +118,20 @@ mode PARAM_MODE;
     ParamNegative: '!';
     ParamComma: ',';
     ParamSep: ';';
-    ParamCommonStringChar: (~[,;":\n!\r()]) ;
+    fragment ParamCommonStringChar: (~[,;":\n!\r()]) ;
     ParamCommonString: ParamCommonStringChar+ ;
 
 mode UNTIL_SEP_MODE;
-    ModeStringStart: '"' -> pushMode(MODE_STRING);
+    QuotedString
+        : '"' ( '\\\\'
+              | '\\"'
+              | '\\' ~[\n\r"]
+              | ~[\n\r"\\]
+              )* '"'
+        ;
     fragment UntilSettingDataChar: ~[\n\r;"] | '\\"';
-    UntilSepSettingEnd: ';' -> popMode;
+    UntilSepSettingEnd: ';' -> type(ParamSep), popMode;
     UntilSEPParamWS: [ \t\u000C]+ -> skip;
     NonQuotedString: UntilSettingDataChar+;
-
-mode MODE_STRING;
-    // Backslash runs must be consumed in pairs so an even run leaves the
-    // closing quote unescaped. A single backslash escapes the following
-    // character (including a quote); any other character is literal.
-    ModeString
-        : ( '\\\\'
-          | '\\"'
-          | '\\' ~[\n\r"]
-          | ~[\n\r"\\]
-          )+
-        ;
-    ModeStringEnd: '"' -> popMode;
 
 ANY: .;

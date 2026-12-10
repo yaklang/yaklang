@@ -1,0 +1,90 @@
+desc(
+	mode: "source"
+	language: "cpp"
+	title: "源码匹配：C++ 关闭 TLS 证书校验"
+	title_zh: "源码匹配：C++ 关闭 TLS 证书校验"
+	type: vuln
+	level: "middle"
+	rule_id: "cpp-tls-verification-disabled"
+	risk: "certificate-validation"
+	cwe: "CWE-295"
+	desc: <<<DESC
+### 规则说明
+检测到 libcurl 把 `CURLOPT_SSL_VERIFYPEER` 或 `CURLOPT_SSL_VERIFYHOST` 设为 `0`/`false`，以及
+OpenSSL 调用 SSL_CTX_set_verify(ctx, SSL_VERIFY_NONE, ...)。这些设置会让客户端接受任意证书
+和任意主机名，TLS 只剩加密，不再提供身份认证。
+
+### 风险类型
+certificate-validation
+
+### 影响
+中间人可以出示自签证书完成握手，解密并篡改传输内容，窃取登录凭据、会话令牌和业务数据。
+
+### 检测方式
+源码模式正则按实参匹配：`CURLOPT_SSL_VERIFYPEER`/`VERIFYHOST` 的值为 `0`、`0L` 或 `false`，
+或 `SSL_CTX_set_verify` 使用 `SSL_VERIFY_NONE`。`1L`/`2L` 与 `SSL_VERIFY_PEER` 的安全写法不会
+命中。命中说明代码显式关闭了校验，仍需确认该连接是否真的承载敏感数据。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+保持默认的证书与主机名校验，不要为“让请求成功”而关闭校验：
+
+```cpp
+curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 1L);
+curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 2L);
+```
+
+内网自签证书应把 CA 证书加入信任库：
+
+```cpp
+curl_easy_setopt(curl, CURLOPT_CAINFO, "/etc/ssl/private/company-ca.pem");
+```
+
+OpenSSL 侧使用 `SSL_VERIFY_PEER`，并通过 SSL_CTX_set_default_verify_paths 或
+`SSL_CTX_load_verify_locations` 加载可信 CA。测试环境也不要提交关闭校验的代码，应使用专用
+测试 CA。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-295](https://cwe.mitre.org/data/definitions/295.html)
+[curl_easy_setopt: CURLOPT_SSL_VERIFYPEER](https://curl.se/libcurl/c/CURLOPT_SSL_VERIFYPEER.html)
+[SSL_CTX_set_verify](https://docs.openssl.org/master/man3/SSL_CTX_set_verify/)
+REFERENCE
+	alert_num: 3
+	"file://curl_verify_off.cpp": <<<POS
+#include <curl/curl.h>
+
+void insecure_curl(CURL* curl) {
+    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 0L);
+    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 0L);
+}
+POS
+	"file://openssl_verify_none.cpp": <<<POS2
+#include <openssl/ssl.h>
+
+void insecure_openssl(SSL_CTX* ctx) {
+    SSL_CTX_set_verify(ctx, SSL_VERIFY_NONE, nullptr);
+}
+POS2
+	"safefile://tls_verify_enabled.cpp": <<<NEG
+#include <curl/curl.h>
+#include <openssl/ssl.h>
+
+void secure_curl(CURL* curl) {
+    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 1L);
+    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 2L);
+}
+
+void secure_openssl(SSL_CTX* ctx) {
+    SSL_CTX_set_verify(ctx, SSL_VERIFY_PEER, nullptr);
+}
+NEG
+)
+
+${/\.(?:cpp|cc|cxx|hpp|hxx|hh|h)$/}.pattern_regex(/(?m)^[ \t]*(?:[^\/\s*"][^\n"]*?)?(?:\b(?:curl_easy_setopt|curl_setopt)\s*\(\s*[^,()\n]+,\s*CURLOPT_SSL_VERIFY(?:PEER|HOST)\s*,\s*(?:0L?|false)\b|\bSSL_CTX_set_verify\s*\(\s*[^,()\n]+,\s*SSL_VERIFY_NONE\b)/) as $hit
+alert $hit for {
+	level: "middle",
+	title: "C++: TLS certificate verification disabled",
+	title_zh: "C++：关闭 TLS 证书校验",
+	message: "检测到显式关闭 TLS 证书或主机名校验，连接可被中间人劫持。",
+	risk: "certificate-validation",
+}

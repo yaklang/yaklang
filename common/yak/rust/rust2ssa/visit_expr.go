@@ -79,6 +79,13 @@ func (b *singleFileBuilder) VisitExpression(raw rustparser.IExpressionContext) s
 			index = expr.TupleIndex().GetText()
 		}
 		return b.ReadMemberCallValue(receiver, b.EmitConstInst(index))
+	case *rustparser.LetExpressionContext:
+		// `if cond && let Some(x) = value { .. }`: the condition truthiness comes
+		// from the scrutinee; pattern bindings are not tracked here.
+		if inner := expr.Expression(); inner != nil {
+			return b.VisitExpression(inner)
+		}
+		return b.EmitConstInst(false)
 	default:
 		// TODO(ssa-rust): unsupported expression forms are represented as Undefined instead of being lowered.
 		return b.EmitUndefined(raw.GetText())
@@ -210,7 +217,23 @@ func (b *singleFileBuilder) visitCall(ctx *rustparser.CallExpressionContext) ssa
 		callee = b.EmitUndefined("call")
 	}
 	args := b.visitCallParams(ctx.CallParams())
-	return b.EmitCall(b.NewCall(callee, args))
+	call := b.EmitCall(b.NewCall(callee, args))
+	if call == nil {
+		return nil
+	}
+	name := ""
+	if callee != nil {
+		name = strings.ToLower(strings.TrimSpace(callee.GetName()))
+	}
+	if name == "drop" {
+		ssa.MarkFree(call, args...)
+	}
+	// Rust allocation constructors are calls in the frontend; record the
+	// returned handle so drop/leak queries see the same object.
+	if name == "new" || name == "from" || name == "box" {
+		ssa.MarkHeapAlloc(call)
+	}
+	return call
 }
 
 func (b *singleFileBuilder) visitMethodCall(ctx *rustparser.MethodCallExpressionContext) ssa.Value {

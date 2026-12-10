@@ -22,7 +22,9 @@ Optional Parameters:
                             - "regexp" / "re" / "regex": Golang-style regular expression match against the full path.
                             - "substr": case-insensitive substring match against the full path.
   max             (int)     Maximum number of results to return. Default: 10.
-                            The search stops early once this limit is reached.
+  offset          (int)     Enable pagination with 0, then pass next_offset to continue with the same directory and filters.
+                            Counts matching entries already returned in the current traversal order. Omit for a single result list.
+                            A paginated result contains files, has_more and next_offset when another page exists.
   type            (string)  Filter by entry type:
                             - "" (default): match both files and directories.
                             - "f" or "file": only match regular files.
@@ -172,6 +174,7 @@ pattern = cli.String("pattern", cli.setRequired(true), cli.setHelp("pattern to m
 patternMode = cli.String("pattern-type", cli.setHelp("one of [glob/substr/regexp], default is glob; controls how 'pattern' is interpreted"))
 
 limit = cli.Int("max", cli.setDefault(10), cli.setRequired(true), cli.setHelp("maximum number of results to return"))
+offset = cli.Int("offset", cli.setDefault(-1), cli.setHelp("start pagination at 0, then pass next_offset with the same directory and filters; omit for a single result list"))
 findType = cli.String("type", cli.setDefault(""), cli.setHelp("'f' for files only, 'd' for directories only, '' for all"))
 excludeRaw = cli.String("exclude", cli.setHelp("comma-separated names to exclude (matched against path components)"), cli.setDefault(".git,.svn,.hg,node_modules,__pycache__,.DS_Store,.idea,.vscode,.next,.nuxt,.cache"))
 includeRaw = cli.String("include", cli.setHelp("comma-separated name substrings whitelist (only matching filenames pass)"), cli.setDefault(""))
@@ -181,11 +184,18 @@ minSize = cli.Int("min-size", cli.setHelp("minimum file size in bytes"))
 maxSize = cli.Int("max-size", cli.setHelp("maximum file size in bytes"))
 cli.check()
 
+paginated = offset >= 0
+if offset < -1 || (paginated && limit <= 0) {
+    die("find_file pagination requires a non-negative offset and a positive max")
+}
 if !file.IsExisted(dirname) {
     errMsg = sprintf("Directory does not exist: %v", dirname)
     yakit.Error(errMsg)
     println(errMsg)
     return
+}
+if paginated {
+    dirname = file.Abs(dirname)
 }
 if !file.IsDir(dirname) {
     errMsg = sprintf("Path is not a directory: %v", dirname)
@@ -285,16 +295,14 @@ shouldFilterPath = (filePath, isDir) => {
     return false
 }
 
-findRes = []
+findRes = []string{}
 count = 0
 total = 0
-end = false
+skip = offset
+hasMore = false
 buf = bufio.NewBuffer()
-filesys.Recursive(dirname, filesys.onStat((isDir, name, info) => {
+walkErr = filesys.Recursive(dirname, filesys.onStatEx((isDir, name, info, stop) => {
     total ++
-    if end {
-        return
-    }
 
     // Type filter
     switch findType.Lower() {
@@ -318,54 +326,52 @@ filesys.Recursive(dirname, filesys.onStat((isDir, name, info) => {
         }
     }
 
-    // Pattern match against full absolute path
-    output = () => {
-        meta = ""
-        if isDir {
-            meta = "dir"
-        } else {
-            meta = "file[size:%v]" % info.Size()
-        }
-        buf.WriteString(sprintf("idx: %v, %v: %v\n", total, meta, name))
-        findRes = append(findRes, name)
-    }
-
+    matched = false
     switch normalizedPatternMode {
     case "re", "regex", "regexp":
-        if str.MatchAllOfRegexp(name, pattern) {
-            count++
-            output()
-            if count >= limit {
-                end = true
-            }
-            return
-        }
+        matched = str.MatchAllOfRegexp(name, pattern)
     case "g", "glob", "global":
         basename = str.ReplaceAll(name, "\\", "/")
         slashIdx = str.LastIndex(basename, "/")
-        if slashIdx >= 0 {
-            basename = basename[slashIdx+1:]
-        }
-        if str.MatchAllOfGlob(basename, pattern) {
-            count++
-            output()
-            if count >= limit {
-                end = true
-            }
-            return
-        }
+        if slashIdx >= 0 { basename = basename[slashIdx+1:] }
+        matched = str.MatchAllOfGlob(basename, pattern)
     default:
-        if str.MatchAllOfSubString(name, pattern) {
-            count++
-            output()
-            if count >= limit {
-                end = true
-            }
-        }
+        matched = str.MatchAllOfSubString(name, pattern)
+    }
+    if !matched { return }
+    if skip > 0 {
+        skip--
+        return
+    }
+    if paginated && count >= limit {
+        hasMore = true
+        stop()
+        return
+    }
+
+    meta = "dir"
+    if !isDir { meta = "file[size:%v]" % info.Size() }
+    buf.WriteString(sprintf("idx: %v, %v: %v\n", total, meta, name))
+    findRes = append(findRes, name)
+    count++
+    if !paginated && count >= limit {
+        stop()
     }
 }))
 println(buf.String())
 yakit.Info(buf.String())
 yakit.Info("total scanned: %v, matched: %v", total, count)
+
+page = nil
+if paginated {
+    page = {"files": findRes, "has_more": hasMore}
+    if hasMore {
+        page["next_offset"] = offset + count
+    }
+    if walkErr != nil {
+        page["scan_error"] = sprintf("%v", walkErr)
+    }
+}
+RESULT = page
 
 yakit.File(dirname, yakit.fileFindAction("find-name", sprintf("patternmode:[%s] | pattern:[%s]", normalizedPatternMode,pattern), findRes...))

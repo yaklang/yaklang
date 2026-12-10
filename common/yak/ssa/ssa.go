@@ -189,8 +189,12 @@ type PointerIF interface {
 }
 
 func Point(pointer Value, reference Value) {
+	if pointer == nil || reference == nil {
+		return
+	}
 	pointer.SetReference(reference)
 	reference.AddPointer(pointer)
+	RecordAliasAssign(pointer, reference, ssadb.AliasEdgeReference)
 }
 
 type Maskable interface {
@@ -239,7 +243,13 @@ type ReExportInfo struct {
 // both instruction and value
 type Program struct {
 	mapsOnce             sync.Once
+	memFactOnce          sync.Once
+	fallbackMemFacts     *MemFactStore
 	variableRanges       *utils.SafeMapWithKey[*memedit.MemEditor, *utils.SafeMapWithKey[variableRangePosition, *memedit.Range]]
+	// keyConsts shares one detached constant per key text across every resident
+	// ObjectType; see Program.DetachObjectTypeKeys.
+	keyConsts  map[any]*ConstInst
+	keyConstMu sync.Mutex
 	compileDiagnosticsMu sync.Mutex
 	compileDiagnostics   CompileDiagnostics
 	// project
@@ -280,6 +290,11 @@ type Program struct {
 
 	// diagnostics recorder
 	diagnosticsRecorder *diagnostics.Recorder
+
+	// AnalysisCache stores per-Program analysis state (lifetime, dominator,
+	// import-cycle guards, include ATN pools) so all caches are reclaimed
+	// when the Program is garbage collected.
+	AnalysisCache sync.Map
 
 	// TODO: this four map should need????!
 	editorStackMu sync.RWMutex
@@ -370,6 +385,7 @@ type Program struct {
 	offsetMu          sync.RWMutex
 	OffsetMap         map[int]*OffsetItem
 	OffsetSortedSlice []int
+	offsetsUnsorted   bool
 
 	// package Loader
 	Loader      *ssautil.PackageFileLoader
@@ -423,7 +439,7 @@ type Program struct {
 
 // implement Value
 type Function struct {
-	*anValue
+	anValue
 	*LazyBuilder
 
 	isMethod   bool
@@ -565,7 +581,7 @@ const (
 
 // implement Value
 type BasicBlock struct {
-	*anValue `json:"-"`
+	anValue `json:"-"`
 
 	Index int
 	// BasicBlock graph
@@ -732,9 +748,12 @@ var (
 
 // ----------- Phi
 type Phi struct {
-	*anValue
+	anValue
 
 	CFGEntryBasicBlock int64
+	// SelectBranch is the If instruction for a two-way join. Edge[0] is
+	// the true input and Edge[1] is the false input when this is set.
+	SelectBranch int64
 
 	Edge []int64 // value  // edge[i] from phi.Block.Preds[i]
 	// LoopCarriedEdges lists Edge indexes that mean "unchanged in this
@@ -787,7 +806,7 @@ var (
 
 // ----------- externLib
 type ExternLib struct {
-	*anValue
+	anValue
 
 	table   map[string]any
 	builder *FunctionBuilder
@@ -843,6 +862,15 @@ type parameterMemberInner struct {
 	// 决定了如何解析和定位成员访问的对象
 	MemberCallKind ParameterMemberCallKind
 
+	// depth counts the member hops behind this parameter member: 1 for
+	// `param.field`, 2 for `param.field.subfield`, and so on. A self-recursive
+	// callee used to synthesize one more hop per recursion from its own growing
+	// ParameterMembers (common/javascript/walk.go:Walk reached 3.88M members and
+	// 6.4GB before the OOM killer), so the build paths stop at
+	// maxParameterMemberDepth. The field occupies the alignment hole after
+	// MemberCallKind and costs no bytes.
+	depth uint8
+
 	// MemberCallObjectIndex 表示在产生 ParameterMember 时，用于标识由哪个 Object 产生。
 	// 一般在 ParameterMemberCall，ParameterCall 和 MoreParameterMember 两种情况下会使用。
 	//
@@ -876,10 +904,20 @@ type parameterMemberInner struct {
 	MemberCallKey int64
 }
 
+// A member chain deeper than this carries no dataflow a rule can use: real
+// cross-procedural taint is one to three hops (`req.URL.Query`, `this.dao.query`).
+// Beyond the cap the build paths stop synthesizing, which breaks the
+// self-recursion feedback loop that turned Walk's own members into new ones.
+const (
+	maxParameterMemberDepth     = 4
+	maxFunctionParameterMembers = 512
+)
+
 func newParameterMember(obj *Parameter, key Value) *parameterMemberInner {
 	new := &parameterMemberInner{
 		ObjectName:    obj.GetName(),
 		MemberCallKey: key.GetId(),
+		depth:         1,
 	}
 
 	if obj.IsFreeValue {
@@ -898,6 +936,7 @@ func newMoreParameterMember(member *ParameterMember, key Value) *parameterMember
 		MemberCallKind:        MoreParameterMember,
 		MemberCallObjectName:  member.GetName(),
 		MemberCallObjectIndex: member.FormalParameterIndex,
+		depth:                 member.depth + 1,
 	}
 	return p
 }
@@ -1044,7 +1083,7 @@ func (p *parameterMemberInner) GetActualParam(c *Call) (obj Value, ok bool) {
 }
 
 type ParameterMember struct {
-	*anValue
+	anValue
 
 	// FormalParameterIndex	用来标识当前ParameterMember的索引
 	// 其和Call的ArgMemberIndex 对应
@@ -1103,7 +1142,7 @@ var (
 
 // ----------- Parameter
 type Parameter struct {
-	*anValue
+	anValue
 
 	// for FreeValue
 	IsFreeValue  bool
@@ -1159,8 +1198,8 @@ const (
 )
 
 type ConstInst struct {
+	anValue
 	*Const
-	*anValue
 	Unary      int
 	isIdentify bool  // field key
 	Origin     int64 // user
@@ -1199,10 +1238,12 @@ const (
 
 	// Return
 	UndefinedValueReturn
+	// UndefinedGlobalObject identifies the storage of a file-scope declaration.
+	UndefinedGlobalObject
 )
 
 type Undefined struct {
-	*anValue
+	anValue
 	Kind UndefinedKind
 }
 
@@ -1228,7 +1269,7 @@ var (
 
 // ----------- BinOp
 type BinOp struct {
-	*anValue
+	anValue
 	Op   BinaryOpcode
 	X, Y int64
 }
@@ -1241,7 +1282,7 @@ var (
 )
 
 type UnOp struct {
-	*anValue
+	anValue
 
 	Op UnaryOpcode
 	X  int64
@@ -1260,7 +1301,7 @@ var (
 // call instruction call method function  with args as argument
 type Call struct {
 	// call is a value
-	*anValue
+	anValue
 
 	// for call function
 	Method    int64
@@ -1293,7 +1334,7 @@ var (
 
 // ----------- SideEffect
 type SideEffect struct {
-	*anValue
+	anValue
 	CallSite int64 // call instruction
 	Value    int64 // modify to this value
 }
@@ -1313,7 +1354,7 @@ var (
 // The Return instruction returns values and control back to the calling
 // function.
 type Return struct {
-	*anValue
+	anValue
 	Results []int64
 }
 
@@ -1328,7 +1369,8 @@ var (
 
 // ----------- Make
 type Make struct {
-	*anValue
+	anValue
+	declarationContainer atomic.Bool
 
 	// when slice
 	low, high, step int64
@@ -1383,7 +1425,7 @@ func (m *Make) GetStep() int64 {
 
 // ------------- Next
 type Next struct {
-	*anValue
+	anValue
 	Iter   int64
 	InNext bool // "in" grammar
 }
@@ -1399,7 +1441,7 @@ var (
 
 // ----------- assert
 type Assert struct {
-	*anInstruction
+	anInstruction
 
 	Cond     int64
 	Msg      string
@@ -1415,7 +1457,7 @@ var (
 // ----------- Type-cast
 // cast value -> type
 type TypeCast struct {
-	*anValue
+	anValue
 
 	Value int64
 }
@@ -1429,7 +1471,7 @@ var (
 
 // ------------- type value
 type TypeValue struct {
-	*anValue
+	anValue
 }
 
 var (
@@ -1441,7 +1483,7 @@ var (
 // ================================= Error Handler
 
 type ErrorCatch struct {
-	*anValue
+	anValue
 	CatchBody int64
 	Exception int64
 }
@@ -1452,7 +1494,7 @@ var _ Value = (*ErrorCatch)(nil)
 
 // ------------- ErrorHandler
 type ErrorHandler struct {
-	*anInstruction
+	anInstruction
 	Try, Final, Done int64
 	// catch and exception align
 	Catch []int64 // error catch
@@ -1464,7 +1506,7 @@ var _ Node = (*ErrorHandler)(nil)
 
 // -------------- PANIC
 type Panic struct {
-	*anValue
+	anValue
 	Info int64
 }
 
@@ -1476,7 +1518,7 @@ var (
 
 // --------------- RECOVER
 type Recover struct {
-	*anValue
+	anValue
 }
 
 var (
@@ -1494,7 +1536,7 @@ var (
 //
 // the block containing Jump instruction only have one successor block
 type Jump struct {
-	*anInstruction
+	anInstruction
 	To int64 // value
 }
 
@@ -1507,7 +1549,7 @@ var _ Node = (*Loop)(nil)
 // of its owning block, depending on the boolean Cond: the first if
 // true, the second if false.
 type If struct {
-	*anInstruction
+	anInstruction
 
 	Cond  int64
 	True  int64
@@ -1559,7 +1601,7 @@ var (
 // ----------- For
 // for loop
 type Loop struct {
-	*anInstruction
+	anInstruction
 
 	Body, Exit int64 // basic block
 
@@ -1587,7 +1629,7 @@ func NewSwitchLabel(v Value, dest *BasicBlock) SwitchLabel {
 }
 
 type Switch struct {
-	*anInstruction
+	anInstruction
 
 	Cond         int64
 	DefaultBlock *BasicBlock

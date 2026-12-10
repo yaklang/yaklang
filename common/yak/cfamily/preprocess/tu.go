@@ -1,10 +1,11 @@
 package preprocess
 
 type macroCollector struct {
-	project   *CPreprocessProject
-	tables    MacroTables
-	depth     int
-	seenFiles map[string]bool
+	project     *CPreprocessProject
+	tables      MacroTables
+	depth       int
+	seenFiles   map[string]bool
+	headersOnly bool
 	// skipVariantIncludes stops the walk at other-platform headers. The shared
 	// project macro table is built with it so a Windows/COM header that a
 	// project header includes cannot redefine identifiers for every unit. A
@@ -13,16 +14,19 @@ type macroCollector struct {
 	skipVariantIncludes bool
 }
 
-// buildMacroTables collects macros from all project headers and the entry translation unit.
-// Macro expansion is include-agnostic: headers do not need to be #included to contribute macros.
-// Header contribution is cached on the project; only the TU is rescanned per call.
+// buildMacroTables seeds the translation unit with the cached project headers
+// and any additional headers found by following its includes.
 func (p *CPreprocessProject) buildMacroTables(entryPath, src string) MacroTables {
 	// Merge the cached header table into an empty table instead of cloning it:
 	// Clone converts the whole table three times, and the result is mutated
 	// right below, so the extra copies buy nothing.
 	out := NewMacroTables()
 	out.MergeFrom(p.getHeaderMacroTables())
-	out.MergeFrom(p.collectMacrosFromSource(entryPath, src))
+	// The expansion pass applies the entry file's directives in source order.
+	// Seeding it with the final state of that file expands identifiers even
+	// before their first #define (including enum member declarations).
+	mc := macroCollector{project: p, tables: out, seenFiles: make(map[string]bool), headersOnly: true}
+	mc.scanSource(entryPath, src, p.config.Defines)
 	return out
 }
 
@@ -69,7 +73,7 @@ func (mc *macroCollector) scanSource(filePath, src string, defs map[string]strin
 	localEnv := &MacroEnvironment{tables: local}
 	cond := NewConditionalStackWithGlobal(localEnv, nil, defs)
 
-	for _, line := range JoinLogicalLines(src) {
+	for _, line := range directiveLogicalLines(src) {
 		if handleCondDirective(cond, line) {
 			continue
 		}
@@ -92,7 +96,9 @@ func (mc *macroCollector) scanSource(filePath, src string, defs map[string]strin
 		}
 	}
 
-	mc.tables.MergeFrom(local)
+	if mc.depth > 1 || !mc.headersOnly {
+		mc.tables.MergeFrom(local)
+	}
 	mc.depth--
 }
 

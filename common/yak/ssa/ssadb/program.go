@@ -1,6 +1,8 @@
 package ssadb
 
 import (
+	"errors"
+
 	"github.com/yaklang/gorm"
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
@@ -16,6 +18,7 @@ const (
 type IrProgram struct {
 	gorm.Model
 
+	IrDBPath    string `json:"ir_db_path,omitempty" gorm:"column:ir_db_path;type:text"`
 	ProgramName string `json:"program_name" gorm:"unique_index"`
 	// ProjectName string `json:"project_name" gorm:"index"`
 	ProjectID uint64 `json:"project_id" gorm:"index,not null,default:0"`
@@ -59,6 +62,12 @@ type IrProgram struct {
 	// 0: modified (exists in both base and this program, but content differs)
 	// 1: new (only exists in this program, or for Layer1, all files are new)
 	FileHashMap StringMap `json:"file_hash_map" gorm:"type:text"`
+
+	// MemFactsVersion is the memory-fact schema version written by the SSA
+	// compiler. It stays 0 for programs compiled before the relational fact
+	// tables existed; those programs must be recompiled before lifetime
+	// analyses can run.
+	MemFactsVersion int `json:"mem_facts_version" gorm:"not null,default:0"`
 
 	// overlay information
 	// IsOverlay: if this is an overlay program (contains multiple layers)
@@ -112,6 +121,23 @@ func CreateProgram(name, version string, kind ProgramKind) *IrProgram {
 		return nil
 	}
 	return out
+}
+
+// MarkProgramMemoryFactsVersion records that the program was compiled with the
+// current relational memory-fact schema. It is written only after the fact
+// store has been flushed successfully.
+func MarkProgramMemoryFactsVersion(db *gorm.DB, programName string) error {
+	if db == nil || programName == "" {
+		return nil
+	}
+	if !db.HasTable(&IrProgram{}) {
+		// Program shards contain only IR tables. The catalog row is written
+		// by ProgramShard.Publish from the in-memory IrProgram snapshot.
+		return nil
+	}
+	return db.Model(&IrProgram{}).
+		Where("program_name = ?", programName).
+		Update("mem_facts_version", MemFactsSchemaVersion).Error
 }
 
 func GetLibrary(name, version string) (*IrProgram, error) {
@@ -202,7 +228,12 @@ func UpdateProgram(prog *IrProgram) {
 }
 
 func GetDBInProgram(program string) *gorm.DB {
-	return GetDB().Where("program_name = ?", program)
+	catalog := GetDB()
+	db := programIRDB(catalog, program)
+	if db == catalog {
+		db = db.Set("ssa:catalog:legacy", true)
+	}
+	return db.Where("program_name = ?", program)
 }
 
 func AllProgramNames(db *gorm.DB) []string {
@@ -215,6 +246,26 @@ func AllPrograms(db *gorm.DB) []*IrProgram {
 	var prorams []*IrProgram
 	db.Model(&IrProgram{}).Order("created_at DESC").Find(&prorams)
 	return prorams
+}
+
+// LoadProgramsByRegexp returns application programs whose name matches the
+// pattern. The regexp operator differs between PostgreSQL ("~") and the other
+// supported dialects ("REGEXP"), so the SQL stays in ssadb where the dialect
+// helpers live.
+func LoadProgramsByRegexp(db *gorm.DB, match string) ([]*IrProgram, error) {
+	if db == nil {
+		return nil, errors.New("SSA IR database is not configured")
+	}
+	column := QuoteIdent(db, "program_name")
+	var programs []*IrProgram
+	err := db.Model(&IrProgram{}).
+		Where(RegexpPredicate(db, column)+" OR "+column+" = ?", match, match).
+		Where("program_kind = ?", Application).
+		Find(&programs).Error
+	if err != nil {
+		return nil, err
+	}
+	return programs, nil
 }
 
 func GetProgramByProjectID(projectID uint64) (*IrProgram, error) {

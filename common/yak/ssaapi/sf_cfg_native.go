@@ -723,16 +723,36 @@ func cfgCtxForFunctionEntry(p *Program, funcID int64) (*CfgCtxValue, error) {
 	}, nil
 }
 
-func firstValueFromPipeForReachability(v sfvm.Values) *Value {
-	var out *Value
+func firstValueFromPipeForReachability(v sfvm.Values, prog *Program, fnAtTarget *ssa.Function) *Value {
+	var first *Value
+	var matched *Value
 	_ = v.Recursive(func(op sfvm.ValueOperator) error {
-		if val, ok := op.(*Value); ok && val != nil && !val.IsNil() {
-			out = val
-			return utils.Error("abort")
+		val, ok := op.(*Value)
+		if !ok || val == nil || val.IsNil() {
+			return nil
 		}
-		return nil
+		if first == nil {
+			first = val
+		}
+		if prog != nil && val.ParentProgram != nil && val.ParentProgram != prog {
+			return nil
+		}
+		if fnAtTarget != nil {
+			if ins := val.getInstruction(); ins != nil {
+				if fnFrom := ins.GetFunc(); fnFrom != nil && fnFrom.GetId() == fnAtTarget.GetId() {
+					matched = val
+					return utils.Error("abort")
+				}
+			}
+			return nil
+		}
+		matched = val
+		return utils.Error("abort")
 	})
-	return out
+	if matched != nil {
+		return matched
+	}
+	return first
 }
 
 // --- reachabilityGuard: const-folded CFG edges (if cond is provably true/false, only follow that side)
@@ -772,8 +792,11 @@ func constForReachabilityTruthy(c *ssa.ConstInst) (truthy bool, ok bool) {
 			}
 		}
 	}
-	if c.IsNumber() {
-		return c.Number() != 0, true
+	if value, ok := c.Int64(); ok {
+		return value != 0, true
+	}
+	if value, ok := c.Uint64(); ok {
+		return value != 0, true
 	}
 	return false, false
 }
@@ -782,8 +805,8 @@ func sameConstInstForReach(a, b *ssa.ConstInst) bool {
 	if a == nil || b == nil {
 		return false
 	}
-	if a.IsNumber() && b.IsNumber() {
-		return a.Number() == b.Number()
+	if order, ok := a.CompareInt(b.Const); ok {
+		return order == 0
 	}
 	if a.IsBoolean() && b.IsBoolean() {
 		return a.Boolean() == b.Boolean()
@@ -792,7 +815,9 @@ func sameConstInstForReach(a, b *ssa.ConstInst) bool {
 		return a.VarString() == b.VarString()
 	}
 	if a.IsFloat() && b.IsFloat() {
-		return a.Float() == b.Float()
+		af, _ := a.Float64()
+		bf, _ := b.Float64()
+		return af == bf
 	}
 	return false
 }
@@ -802,19 +827,37 @@ func tryFoldValueToConstInst(prog *Program, valueID int64) (*ssa.ConstInst, bool
 	if prog == nil || valueID <= 0 || prog.Program == nil {
 		return nil, false
 	}
-	seen := make(map[int64]struct{})
-	return tryFoldValueToConstInstRec(prog, valueID, seen)
+	return tryFoldValueToConstInstRec(prog, valueID, make(map[int64]constFoldEntry))
 }
 
-func tryFoldValueToConstInstRec(prog *Program, valueID int64, seen map[int64]struct{}) (*ssa.ConstInst, bool) {
+type constFoldState uint8
+
+const (
+	constFoldVisiting constFoldState = iota
+	constFoldResolved
+	constFoldUnresolved
+)
+
+type constFoldEntry struct {
+	state constFoldState
+	value *ssa.ConstInst
+}
+
+func tryFoldValueToConstInstRec(prog *Program, valueID int64, memo map[int64]constFoldEntry) (constant *ssa.ConstInst, resolved bool) {
 	if valueID <= 0 {
 		return nil, false
 	}
-	if _, ok := seen[valueID]; ok {
-		return nil, false
+	if entry, ok := memo[valueID]; ok {
+		return entry.value, entry.state == constFoldResolved
 	}
-	seen[valueID] = struct{}{}
-	defer delete(seen, valueID)
+	memo[valueID] = constFoldEntry{state: constFoldVisiting}
+	defer func() {
+		if resolved {
+			memo[valueID] = constFoldEntry{state: constFoldResolved, value: constant}
+		} else {
+			memo[valueID] = constFoldEntry{state: constFoldUnresolved}
+		}
+	}()
 
 	sp := prog.Program
 	ins, ok := sp.GetInstructionById(valueID)
@@ -825,22 +868,20 @@ func tryFoldValueToConstInstRec(prog *Program, valueID int64, seen map[int64]str
 	ensureInstProgramForFold(ins, sp)
 	if se, ok := ssa.ToSideEffect(ins); ok && se != nil && se.Value > 0 {
 		// a = 1; if a < 0: compare operands may be SideEffect (assignment chain), not a bare ConstInst.
-		return tryFoldValueToConstInstRec(prog, se.Value, seen)
+		return tryFoldValueToConstInstRec(prog, se.Value, memo)
 	}
 	if tc, ok := ssa.ToTypeCast(ins); ok && tc != nil && tc.Value > 0 {
-		return tryFoldValueToConstInstRec(prog, tc.Value, seen)
+		return tryFoldValueToConstInstRec(prog, tc.Value, memo)
 	}
 	if c, ok := ssa.ToConstInst(ins); ok && c != nil {
 		return c, true
 	}
 	if bop, ok := ssa.ToBinOp(ins); ok && bop != nil {
 		ensureInstProgramForFold(bop, sp)
-		if cx, xok := tryFoldValueToConstInstRec(prog, bop.X, seen); xok {
-			if cy, yok := tryFoldValueToConstInstRec(prog, bop.Y, seen); yok {
-				if v := ssa.CalcConstBinary(cx, cy, bop.Op); v != nil {
-					if c, ok := ssa.ToConstInst(v); ok && c != nil {
-						return c, true
-					}
+		if cx, xok := tryFoldValueToConstInstRec(prog, bop.X, memo); xok {
+			if cy, yok := tryFoldValueToConstInstRec(prog, bop.Y, memo); yok {
+				if c := ssa.CalcConstBinary(cx, cy, bop.Op); c != nil {
+					return c, true
 				}
 			}
 		}
@@ -849,17 +890,10 @@ func tryFoldValueToConstInstRec(prog *Program, valueID int64, seen map[int64]str
 				return c, true
 			}
 		}
-		_, _ = tryFoldValueToConstInstRec(prog, bop.X, seen)
-		_, _ = tryFoldValueToConstInstRec(prog, bop.Y, seen)
-		if out := ssa.HandlerBinOp(bop); out != nil {
-			if c, ok := ssa.ToConstInst(out); ok && c != nil {
-				return c, true
-			}
-		}
 	}
 	if uop, ok := ssa.ToUnOp(ins); ok && uop != nil {
 		ensureInstProgramForFold(uop, sp)
-		_, _ = tryFoldValueToConstInstRec(prog, uop.X, seen)
+		_, _ = tryFoldValueToConstInstRec(prog, uop.X, memo)
 		if out := ssa.HandlerUnOp(uop); out != nil {
 			if c, ok := ssa.ToConstInst(out); ok && c != nil {
 				return c, true
@@ -869,7 +903,7 @@ func tryFoldValueToConstInstRec(prog *Program, valueID int64, seen map[int64]str
 	if phi, ok := ssa.ToPhi(ins); ok && phi != nil && len(phi.Edge) >= 2 {
 		logicalVn := logicalYakOrAndPhiName(prog, valueID, ins)
 		if logicalVn == ssa.OrExpressionVariable || logicalVn == ssa.AndExpressionVariable {
-			if c, ok2 := tryFoldShortCircuitAndOrPhiRec(prog, phi, logicalVn, seen); ok2 {
+			if c, ok2 := tryFoldShortCircuitAndOrPhiRec(prog, phi, logicalVn, memo); ok2 {
 				return c, true
 			}
 			// 识别为 &&/|| phi 但未能折叠：不拦截其它 phi 规则（如各边同常量）
@@ -878,7 +912,7 @@ func tryFoldValueToConstInstRec(prog *Program, valueID int64, seen map[int64]str
 	if phi, ok := ssa.ToPhi(ins); ok && phi != nil && len(phi.Edge) > 0 {
 		var first *ssa.ConstInst
 		for _, eid := range phi.Edge {
-			c, ok2 := tryFoldValueToConstInstRec(prog, eid, seen)
+			c, ok2 := tryFoldValueToConstInstRec(prog, eid, memo)
 			if !ok2 || c == nil {
 				return nil, false
 			}
@@ -952,14 +986,14 @@ func logicalAndOrPhiVariableNameFromIns(ins ssa.Instruction) string {
 // tryFoldShortCircuitAndOrPhiRec 对 yak2ssa 的 or_expression/and_expression phi 做常量折叠（与 builder_ast
 // handlerJumpExpression 一致：|| 的 Edge[0]=a、Edge[1]=b；&& 的 Edge[0]=b、Edge[1]=a）。
 // 若两边均可折成布尔真值，用命题式 t(a)||t(b) / t(a)&&t(b)（与短路在常量上同效），避免仅一边能折时整体不折。
-func tryFoldShortCircuitAndOrPhiRec(prog *Program, phi *ssa.Phi, vn string, seen map[int64]struct{}) (*ssa.ConstInst, bool) {
+func tryFoldShortCircuitAndOrPhiRec(prog *Program, phi *ssa.Phi, vn string, memo map[int64]constFoldEntry) (*ssa.ConstInst, bool) {
 	if prog == nil || phi == nil || len(phi.Edge) < 2 {
 		return nil, false
 	}
 	switch vn {
 	case ssa.OrExpressionVariable:
-		ca, oa := tryFoldValueToConstInstRec(prog, phi.Edge[0], seen)
-		cb, ob := tryFoldValueToConstInstRec(prog, phi.Edge[1], seen)
+		ca, oa := tryFoldValueToConstInstRec(prog, phi.Edge[0], memo)
+		cb, ob := tryFoldValueToConstInstRec(prog, phi.Edge[1], memo)
 		if oa && ob && ca != nil && cb != nil {
 			ta, okA := constForReachabilityTruthy(ca)
 			tb, okB := constForReachabilityTruthy(cb)
@@ -973,13 +1007,13 @@ func tryFoldShortCircuitAndOrPhiRec(prog *Program, phi *ssa.Phi, vn string, seen
 				if t {
 					return ssa.NewConst(true), true
 				}
-				return tryFoldValueToConstInstRec(prog, phi.Edge[1], seen)
+				return tryFoldValueToConstInstRec(prog, phi.Edge[1], memo)
 			}
 		}
 		return nil, false
 	case ssa.AndExpressionVariable:
-		ca, oa := tryFoldValueToConstInstRec(prog, phi.Edge[1], seen) // a
-		cb, ob := tryFoldValueToConstInstRec(prog, phi.Edge[0], seen) // b
+		ca, oa := tryFoldValueToConstInstRec(prog, phi.Edge[1], memo) // a
+		cb, ob := tryFoldValueToConstInstRec(prog, phi.Edge[0], memo) // b
 		if oa && ob && ca != nil && cb != nil {
 			ta, okA := constForReachabilityTruthy(ca)
 			tb, okB := constForReachabilityTruthy(cb)
@@ -992,7 +1026,7 @@ func tryFoldShortCircuitAndOrPhiRec(prog *Program, phi *ssa.Phi, vn string, seen
 				if !t {
 					return ca, true
 				}
-				return tryFoldValueToConstInstRec(prog, phi.Edge[0], seen)
+				return tryFoldValueToConstInstRec(prog, phi.Edge[0], memo)
 			}
 		}
 		return nil, false
@@ -1227,7 +1261,7 @@ func nativeCallReachabilityGuard(v sfvm.Values, frame *sfvm.SFFrame, params *sfv
 		fnAtTarget, _ = getFunctionByID(prog, toCtx.FuncID)
 	}
 
-	fromVal := firstValueFromPipeForReachability(v)
+	fromVal := firstValueFromPipeForReachability(v, prog, fnAtTarget)
 	anchor := anchorValForReachabilityGuard(fromVal, toCtx, prog)
 	if fromVal != nil {
 		if fromVal.ParentProgram != nil && fromVal.ParentProgram != prog {

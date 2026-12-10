@@ -748,6 +748,7 @@ func buildDisplayFieldBindings() []displayFieldBinding {
 	out = append(out, nativeNetworkDisplayBindings()...)
 	out = append(out, nativeMLDDisplayBindings()...)
 	out = append(out, nativeIGMPDisplayBindings()...)
+	out = append(out, wiresharkExtendedDisplayBindings()...)
 	sort.Slice(out, func(i, j int) bool { return out[i].descriptor.Name < out[j].descriptor.Name })
 	seen := map[string]bool{}
 	for i, b := range out {

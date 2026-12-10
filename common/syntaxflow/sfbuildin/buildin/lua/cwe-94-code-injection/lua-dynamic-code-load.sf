@@ -1,0 +1,72 @@
+desc(
+	mode: "struct"
+	language: "lua"
+	title: "结构匹配：Lua load/loadstring/dofile 加载不可信代码"
+	title_zh: "结构匹配：Lua load/loadstring/dofile 加载不可信代码"
+	type: audit
+	level: "middle"
+	rule_id: "lua-dynamic-code-load"
+	risk: "code-injection"
+	cwe: "CWE-94"
+	desc: <<<DESC
+### 规则说明
+`load`、`loadstring`、`dofile` 和 `loadfile` 把字符串或文件当作 Lua 代码编译执行。只要代码内容
+或文件路径来自运行时数据（请求参数、上传文件、插件目录、环境变量），攻击者就能提交任意
+Lua 语句，在服务进程内执行。
+
+### 风险类型
+code-injection
+
+### 影响
+攻击者可在应用进程内执行任意 Lua 代码，读取全局变量和凭据、调用 `os.execute` 执行系统命令，
+或修改后续请求的处理逻辑。`dofile`/`loadfile` 还能读取并执行服务器上的其他文件。
+
+### 检测方式
+这条规则使用 struct 模式，在 Lua SSA 上按调用名和第一个实参位置过滤：只保留
+`load`、`loadstring`、`dofile`、`loadfile` 第一个实参不是常量的调用。加载常量字符串或固定
+路径（例如 `load("return 1")`）不会告警。注释和字符串字面量不会参与匹配。
+`load` 也可能只是对象上的同名方法（例如 `proxy_wasm.load(plan)`），命中需人工确认。
+
+### 参考
+- [CWE-94：对生成代码的控制不恰当（代码注入）](https://cwe.mitre.org/data/definitions/94.html)
+- [Lua 5.4 手册：load](https://www.lua.org/manual/5.4/manual.html#pdf-load)
+- [Lua 5.4 手册：dofile](https://www.lua.org/manual/5.4/manual.html#pdf-dofile)
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+- 不要执行来自请求、上传文件或可写目录的 Lua 代码。插件机制改用声明式配置或受限 DSL。
+- 必须动态加载时，把代码来源限制为只读、不可由外部写入的固定目录，并用哈希或签名校验内容。
+- 不要用 `load`/`loadstring` 解析用户表达式；改用数据解析器。
+- 在独立进程中运行不可信脚本，用操作系统权限隔离文件、网络和凭据。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-94](https://cwe.mitre.org/data/definitions/94.html)
+REFERENCE
+	alert_num: 4
+	"file://bad.lua": <<<UNSAFE
+local body = os.getenv("PROFILE_BODY")
+load(body)
+loadstring(body)
+dofile(os.getenv("INIT_SCRIPT"))
+loadfile(os.getenv("PLUGIN_PATH"))
+UNSAFE
+	"safefile://ok.lua": <<<SAFE
+load("return 1 + 1")
+loadstring("return 1 + 1")
+dofile("/usr/local/share/app/init.lua")
+loadfile("/usr/local/share/app/init.lua")
+SAFE
+)
+
+load?(*?{!opcode: const},) as $hit
+loadstring?(*?{!opcode: const},) as $hit
+dofile?(*?{!opcode: const},) as $hit
+loadfile?(*?{!opcode: const},) as $hit
+
+alert $hit for {
+	level: "middle",
+	title: "Lua 动态代码加载",
+	title_zh: "Lua 动态代码加载",
+	message: "load/loadstring/dofile/loadfile 的代码或路径来自运行时数据，请确认来源可信。",
+	risk: "code-injection",
+}

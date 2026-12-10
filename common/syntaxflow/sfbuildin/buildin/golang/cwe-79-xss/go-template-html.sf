@@ -1,8 +1,8 @@
 desc(
-	mode: "struct"
+	mode: "ssa"
 	language: "golang"
-	title: "结构匹配：Go template.HTML"
-	title_zh: "结构匹配：Go template.HTML"
+	title: "数据流：Go template.HTML"
+	title_zh: "数据流：Go template.HTML"
 	type: vuln
 	level: "middle"
 	rule_id: "struct-go-template-html"
@@ -18,7 +18,7 @@ xss
 该用法属于已知危险 API 或弱密码学原语，若处理外部数据或用于安全场景，可能导致命令执行、代码执行、反序列化或机密性破坏。
 
 ### 检测方式
-结构扫描在编译单元内匹配真实调用，而不是注释或字符串字面量。
+从调用的第一个实参回溯到请求输入。
 DESC
 	solution: <<<SOLUTION
 ### 修复建议
@@ -27,27 +27,41 @@ SOLUTION
 	alert_min: 1
 	"file://main.go": <<<POS
 package main
-import "html/template"
-func bad(s string) template.HTML {
-	return template.HTML(s)
+
+import (
+	"net/http"
+	"html/template"
+)
+
+func handler(w http.ResponseWriter, r *http.Request) {
+	_ = template.HTML(r.FormValue("html"))
 }
 
+func main() { http.HandleFunc("/", handler) }
 POS
 	"safefile://safe.go": <<<NEG
 package main
-import "html/template"
-func ok(s string) string {
-	return template.HTMLEscapeString(s)
+
+import (
+	"net/http"
+	"html/template"
+)
+
+func handler(w http.ResponseWriter, r *http.Request) {
+	_ = template.HTML("<div>hi</div>")
 }
 
+func main() { http.HandleFunc("/", handler) }
 NEG
 )
 
-template.HTML(* as $html) as $call
+<include('golang-user-input')> as $input
+template?{<fullTypeName>?{have: "html/template"}}.HTML() as $candidate
+$candidate?{<self><getActualParams><slice(index=0)> #{until: `* & $input`}->} as $call
 alert $call for {
 	level: "middle",
 	title: "template.HTML",
 	title_zh: "template.HTML",
-	message: "结构扫描：Go template.HTML",
+	message: "用户输入流入 Go template.HTML",
 	risk: "xss",
 }

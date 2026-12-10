@@ -12,22 +12,22 @@ desc(
 ```go
 package main
 import (
-"io/ioutil"
-"log"
-"net/http"
+    "io/ioutil"
+    "log"
+    "net/http"
 )
 func handler(w http.ResponseWriter, r *http.Request) {
-fileName := r.URL.Query().Get("filename")
-data := []byte(r.URL.Query().Get("content"))
-// 存在漏洞的代码示例
-err := ioutil.WriteFile(fileName, data, 0644)
-if err != nil {
-log.Printf("Error writing to file: %v", err)
-}
+    fileName := r.URL.Query().Get("filename")
+    data := []byte(r.URL.Query().Get("content"))
+    // 存在漏洞的代码示例
+    err := ioutil.WriteFile(fileName, data, 0644)
+    if err != nil {
+        log.Printf("Error writing to file: %v", err)
+    }
 }
 func main() {
-http.HandleFunc("/write", handler)
-log.Fatal(http.ListenAndServe(":8080", nil))
+    http.HandleFunc("/write", handler)
+    log.Fatal(http.ListenAndServe(":8080", nil))
 }
 ```
 在上述代码中，攻击者可以通过URL参数`filename=../../etc/passwd&content=malicious_content`实现对系统关键文件的篡改。
@@ -60,34 +60,34 @@ import "os"
 ...
 err := os.WriteFile(fileName, data, 0644)
 if err != nil {
-log.Fatalf("Error writing to file: %s", err)
+    log.Fatalf("Error writing to file: %s", err)
 }
 ```
 #### 2. 使用更灵活的`os.OpenFile`结合`io.Writer`
 对于复杂场景（如追加写入），可以使用`os.OpenFile`打开文件并结合`bufio.NewWriter`进行缓冲写入。
 ```go
 import (
-"bufio"
-"fmt"
-"log"
-"os"
+    "bufio"
+    "fmt"
+    "log"
+    "os"
 )
 func appendToFile(fileName string, data []byte) error {
-file, err := os.OpenFile(fileName, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
-if err != nil {
-return fmt.Errorf("failed to open file: %w", err)
-}
-defer file.Close()
-writer := bufio.NewWriter(file)
-_, err = writer.Write(data)
-if err != nil {
-return fmt.Errorf("failed to write data: %w", err)
-}
-err = writer.Flush()
-if err != nil {
-return fmt.Errorf("failed to flush writer: %w", err)
-}
-return nil
+    file, err := os.OpenFile(fileName, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
+    if err != nil {
+        return fmt.Errorf("failed to open file: %w", err)
+    }
+    defer file.Close()
+    writer := bufio.NewWriter(file)
+    _, err = writer.Write(data)
+    if err != nil {
+        return fmt.Errorf("failed to write data: %w", err)
+    }
+    err = writer.Flush()
+    if err != nil {
+        return fmt.Errorf("failed to flush writer: %w", err)
+    }
+    return nil
 }
 ```
 #### 3. 校验和过滤用户输入
@@ -118,37 +118,37 @@ import "os"
 ...
 err := os.WriteFile(fileName, data, 0644)
 if err != nil {
-log.Fatalf("Error writing to file: %s", err)
+    log.Fatalf("Error writing to file: %s", err)
 }
 ```
 *   **使用更灵活的 `os.OpenFile` 结合 `io.Writer`**：对于更复杂的写入场景（如追加写入、带缓冲写入），可以使用 `os.OpenFile` 以指定模式打开或创建文件，然后利用返回的 `*os.File` 实现 `io.Writer` 接口，结合 `io` 包的其他函数（如 `io.WriteString`, `io.Copy`）或 `bufio.NewWriter` 进行写入。
 ```go
 // 示例：追加写入文件
 import (
-"bufio"
-"fmt"
-"log"
-"os"
+    "bufio"
+    "fmt"
+    "log"
+    "os"
 )
 func appendToFile(fileName string, data []byte) error {
-// 打开文件，如果不存在则创建，以追加模式写入，权限为0644
-file, err := os.OpenFile(fileName, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
-if err != nil {
-return fmt.Errorf("failed to open file: %w", err)
-}
-defer file.Close() // 确保关闭文件
-// 使用缓冲写入器提高效率
-writer := bufio.NewWriter(file)
-_, err = writer.Write(data)
-if err != nil {
-return fmt.Errorf("failed to write data: %w", err)
-}
-// 写入任何留在缓冲中的数据
-err = writer.Flush()
-if err != nil {
-return fmt.Errorf("failed to flush writer: %w", err)
-}
-return nil
+    // 打开文件，如果不存在则创建，以追加模式写入，权限为0644
+    file, err := os.OpenFile(fileName, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0644)
+    if err != nil {
+        return fmt.Errorf("failed to open file: %w", err)
+    }
+    defer file.Close() // 确保关闭文件
+    // 使用缓冲写入器提高效率
+    writer := bufio.NewWriter(file)
+    _, err = writer.Write(data)
+    if err != nil {
+        return fmt.Errorf("failed to write data: %w", err)
+    }
+    // 写入任何留在缓冲中的数据
+    err = writer.Flush()
+    if err != nil {
+        return fmt.Errorf("failed to flush writer: %w", err)
+    }
+    return nil
 }
 // 调用示例
 // dataToAppend := []byte("\nAdditional line.")

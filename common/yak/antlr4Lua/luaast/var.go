@@ -160,7 +160,7 @@ func (l *LuaTranslator) VisitLocalVarWithName(isAssign bool, name string, attrib
 		}
 	}
 
-	if isAssign && !ok { // var for assign
+	if isAssign {
 		l.pushLeftRef(sym)
 	} else if ok { // var for exp use
 		l.pushRef(sym)

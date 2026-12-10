@@ -1,0 +1,37 @@
+// Evaluate a postfix expression with a LIFO stack.
+//
+// The stack slots are scalars, not a slice or a map: at this commit ssa2llvm
+// drops an indexed store inside a loop body and leaves a slice reassigned by
+// append with the stale backing array after the loop, so neither container can
+// hold the stack. Push and pop return the updated slots, which keeps the
+// algorithm, the LIFO order and the operand order of '-' visible.
+func push(a, b, c, depth, x) {
+    if depth == 0 { return x, b, c, 1 }
+    if depth == 1 { return a, x, c, 2 }
+    return a, b, x, 3
+}
+
+func popTwo(a, b, c, depth) {
+    if depth == 3 { return b, c, a, 0, 0, 1 }
+    return a, b, 0, 0, 0, 0
+}
+
+a = 0
+b = 0
+c = 0
+depth = 0
+for token in ["8", "3", "-", "4", "+"] {
+    if token == "-" || token == "+" {
+        // Left operand first: "8 3 -" is 8 - 3.
+        left, right, a, b, c, depth = popTwo(a, b, c, depth)
+        if token == "-" {
+            a, b, c, depth = push(a, b, c, depth, left-right)
+        } else {
+            a, b, c, depth = push(a, b, c, depth, left+right)
+        }
+    } else {
+        a, b, c, depth = push(a, b, c, depth, int(token))
+    }
+}
+assert depth == 1, "expected one value on the stack"
+println(a)

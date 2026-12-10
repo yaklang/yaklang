@@ -1,17 +1,77 @@
 package ssaapi
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"reflect"
+	"slices"
 	"strings"
 
 	"github.com/samber/lo"
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/yak/ssa"
+	"github.com/yaklang/yaklang/common/yak/ssa/ssadb"
+	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 	"github.com/yaklang/yaklang/common/yak/yaklib/codec"
 )
 
 const objectAnalyzeLevel = 50
+
+// memoryAliasTopDefs follows relational memory facts for a value. A load site is
+// an Undefined SSA value, so its dataflow must start from the recorded address
+// rather than from the load site itself.
+func (i *Value) memoryAliasTopDefs(actx *AnalyzeContext, opt ...OperationOption) Values {
+	if i == nil || actx == nil || actx.config == nil || !actx.config.memoryAlias {
+		return nil
+	}
+	raw := i.getValue()
+	if utils.IsNil(raw) {
+		return nil
+	}
+	prog := raw.GetProgram()
+	if prog == nil {
+		return nil
+	}
+	var extra Values
+	aliasIDs := []int64{raw.GetId()}
+	for _, op := range prog.MemFacts().OpsBySite(raw.GetId()) {
+		if op != nil && op.OpKind == int64(ssadb.MemOpLoad) && op.TargetID > 0 {
+			aliasIDs = []int64{op.TargetID}
+			break
+		}
+	}
+	seen := make(map[int64]struct{}, len(aliasIDs)*2)
+	addAlias := func(id int64) {
+		if id <= 0 {
+			return
+		}
+		if _, ok := seen[id]; ok {
+			return
+		}
+		seen[id] = struct{}{}
+		resolved, ok := actx.getResolvedValue(raw, id)
+		if !ok || utils.IsNil(resolved) {
+			return
+		}
+		if aliasValue := i.NewValue(resolved); aliasValue != nil {
+			extra = append(extra, aliasValue.getTopDefs(actx, opt...)...)
+		}
+	}
+	addWithStores := func(id int64) {
+		addAlias(id)
+		for _, stored := range ssa.MemIndirectStoreSources(prog, id) {
+			addAlias(stored)
+		}
+	}
+	for _, aliasID := range aliasIDs {
+		addWithStores(aliasID)
+		for _, sibling := range ssa.MemAliasSiblings(prog, aliasID) {
+			addWithStores(sibling)
+		}
+	}
+	return extra
+}
 
 // GetTopDefs desc all of 'Defs' is not used by any other value
 func (i *Value) GetTopDefs(opt ...OperationOption) (ret Values) {
@@ -42,14 +102,13 @@ func (i *Value) GetTopDefs(opt ...OperationOption) (ret Values) {
 	if actx.HasUntilNode() {
 		ret = actx.untilMatch
 	}
+	ret = MergeValues(ret)
 	if ret.Count() > dataflowValueLimit {
 		log.Warnf("Value TopDef too many: %d: %s", ret.Count(), i.StringForDataflowWarn())
 		if report := actx.widenReport(); report != "" {
 			log.Warnf("Value TopDef widening: %s", report)
 		}
-		return nil
 	}
-	ret = MergeValues(ret)
 	return
 }
 
@@ -59,6 +118,115 @@ func (v Values) GetTopDefs(opts ...OperationOption) Values {
 		ret = append(ret, sub.GetTopDefs(opts...)...)
 	}
 	return MergeValues(ret)
+}
+
+func phiHasLiteralInputs(phi *ssa.Phi) bool {
+	for _, id := range phi.Edge {
+		value, ok := phi.GetValueById(id)
+		if !ok || !ssa.IsConstInst(value) {
+			return false
+		}
+	}
+	return len(phi.Edge) > 0
+}
+
+func (a *AnalyzeContext) javaCallPhiInput(phi *ssa.Phi) ssa.Value {
+	if phi.SelectBranch <= 0 || len(phi.Edge) != 2 || phi.IsMember() {
+		return nil
+	}
+	entry := a.getLastCauseCall(TopDefAnalysis)
+	if entry == nil || entry.ParentProgram == nil || entry.ParentProgram.GetLanguage() != ssaconfig.JAVA {
+		return nil
+	}
+	call, ok := ssa.ToCall(entry.getValue())
+	if !ok {
+		return nil
+	}
+	callee, ok := a.getResolvedValue(call, call.Method)
+	if !ok {
+		return nil
+	}
+	if _, isFunc := ssa.ToFunction(callee); !isFunc {
+		callee = callee.GetReference()
+	}
+	function := phi.GetFunc()
+	if function == nil || utils.IsNil(callee) || callee.GetId() != function.GetId() {
+		return nil
+	}
+	branchInst, _ := phi.GetInstructionById(phi.SelectBranch)
+	branch, ok := ssa.ToIfInstruction(branchInst)
+	if !ok {
+		return nil
+	}
+	operand := func(id int64, integralCompare bool) (*ssa.ConstInst, bool) {
+		value, ok := a.getResolvedValue(phi, id)
+		if !ok {
+			return nil, false
+		}
+		param, isParam := ssa.ToParameter(value)
+		if isParam && !param.IsFreeValue {
+			if integralCompare && !javaPrimitiveIntegralParameter(param) {
+				return nil, false
+			}
+			index := param.FormalParameterIndex
+			if index < 0 || index >= len(call.Args) {
+				return nil, false
+			}
+			value, _ = a.getResolvedValue(call, call.Args[index])
+		}
+		constant, _ := ssa.ReachingConstant(value)
+		return constant, isParam
+	}
+	condition, _ := operand(branch.Cond, false)
+	if condition == nil {
+		raw, _ := a.getResolvedValue(phi, branch.Cond)
+		if negate, ok := ssa.ToUnOp(raw); ok && negate.Op == ssa.OpNot {
+			if value, _ := operand(negate.X, false); value != nil && value.IsBoolean() {
+				condition = ssa.NewConst(!value.Boolean())
+			}
+		}
+		if compare, ok := ssa.ToBinOp(raw); ok && ssa.IsCompareOpcode(compare.Op) {
+			left, leftParam := operand(compare.X, true)
+			right, rightParam := operand(compare.Y, true)
+			if left != nil && right != nil && left.IsInteger() && right.IsInteger() {
+				if leftParam || rightParam || reflect.TypeOf(left.GetRawValue()) == reflect.TypeOf(right.GetRawValue()) {
+					condition = ssa.CalcConstBinary(left, right, compare.Op)
+				}
+			}
+		}
+	}
+	if condition == nil {
+		return nil
+	}
+	truth, ok := condition.GetRawValue().(bool)
+	if !ok {
+		return nil
+	}
+	index := 1
+	if truth {
+		index = 0
+	}
+	selected, _ := a.getResolvedValue(phi, phi.Edge[index])
+	return selected
+}
+
+func javaPrimitiveIntegralParameter(param *ssa.Parameter) bool {
+	typ := param.GetType()
+	if typ == nil {
+		return false
+	}
+	// Java's frontend records the declared spelling as a full type name.
+	// A numeric SSA kind alone cannot distinguish primitives from wrappers.
+	names := typ.GetFullTypeNames()
+	if len(names) != 1 {
+		return false
+	}
+	switch names[0] {
+	case "byte", "short", "char", "int", "long":
+		return true
+	default:
+		return false
+	}
 }
 
 func (i *Value) visitedDefs(actx *AnalyzeContext, opt ...OperationOption) (result Values) {
@@ -377,27 +545,56 @@ func (i *Value) getTopDefs(actx *AnalyzeContext, opt ...OperationOption) (result
 		if inst.Kind == ssa.UndefinedValueReturn {
 			return Values{}
 		}
-		return getMemberCall(i, inst, actx)
+		if actx.HasUntilNode() && inst.IsMember() && i.ParentProgram != nil && i.ParentProgram.GetLanguage() == ssaconfig.JAVA {
+			// An unresolved index can read from the result of a call. A query
+			// that stops at the whole result does not need another field frame.
+			if owner, ok := ssa.ToCall(inst.GetObject()); ok {
+				if key, ok := ssa.ToConstInst(inst.GetKey()); ok && key.IsInteger() {
+					obj := i.NewValue(owner)
+					if actx.config.UntilNode(obj) {
+						return obj.getTopDefs(actx, opt...)
+					}
+				}
+			}
+		}
+		result := getMemberCall(i, inst, actx)
+		if extra := i.memoryAliasTopDefs(actx, opt...); len(extra) > 0 {
+			result = append(result, extra...)
+		}
+		return result
 	case *ssa.ConstInst:
 		// A struct zero value is a const member. A later write in another
 		// function does not rewrite that const, so a package-level field read
 		// compiled first would otherwise stop at "".
 		later, readIsDefault := crossFunctionMemberTopDefs(i, actx, opt...)
+		var result Values
 		if len(later) == 0 {
-			return i.visitedDefs(actx, opt...)
+			result = i.visitedDefs(actx, opt...)
+		} else if readIsDefault {
+			// The declaration-time value stands for "not written yet", so the real
+			// writers replace it. A const that a function actually assigned is a
+			// write of its own and stays in the set.
+			result = later
+		} else {
+			result = append(i.visitedDefs(actx, opt...), later...)
 		}
-		// The declaration-time value stands for "not written yet", so the real
-		// writers replace it. A const that a function actually assigned is a
-		// write of its own and stays in the set.
-		if readIsDefault {
-			return later
+		if extra := i.memoryAliasTopDefs(actx, opt...); len(extra) > 0 {
+			result = append(result, extra...)
 		}
-		return append(i.visitedDefs(actx, opt...), later...)
+		return result
 	case *ssa.Phi:
-		conds := inst.GetControlFlowConditions()
+		if selected := actx.javaCallPhiInput(inst); selected != nil {
+			return i.NewValue(selected).getTopDefs(actx, opt...)
+		}
 		result := getMemberCall(i, inst, actx)
-		for _, cond := range conds {
+		literalInputs := actx.config.UntilNode != nil && phiHasLiteralInputs(inst)
+		for _, cond := range inst.GetControlFlowConditions() {
 			if utils.IsNil(cond) {
+				continue
+			}
+			// A source search through literal alternatives follows their data
+			// inputs. Unfiltered definition queries also expose control inputs.
+			if literalInputs && (!ssa.IsConstInst(cond) || cond.IsMember()) {
 				continue
 			}
 			ret := i.NewValue(cond).getTopDefs(actx, opt...)
@@ -417,6 +614,13 @@ func (i *Value) getTopDefs(actx *AnalyzeContext, opt ...OperationOption) (result
 		fun, isFunc := ssa.ToFunction(calleeInst)
 		if !isFunc && calleeInst.GetReference() != nil {
 			fun, isFunc = ssa.ToFunction(calleeInst.GetReference())
+		}
+		if !isFunc {
+			if entry := actx.getLastCauseCall(TopDefAnalysis); entry != nil {
+				if caller, ok := ssa.ToCall(entry.getValue()); ok {
+					fun, isFunc = ssa.ToFunction(actx.boundCallable(calleeInst, caller))
+				}
+			}
 		}
 		// For FreeValue Parameter, check GetDefault() which may contain the actual function
 		// This handles cases like mutual recursion where the method is a captured variable
@@ -607,17 +811,40 @@ func (i *Value) getTopDefs(actx *AnalyzeContext, opt ...OperationOption) (result
 		if len(vals) == 0 {
 			vals = append(vals, i)
 		}
-		if callEntry, ok := i.GetContextValue(ANALYZE_RUNTIME_CTX_TOPDEF_CALL_ENTRY); ok {
+		callEntry, hasCall := i.GetContextValue(ANALYZE_RUNTIME_CTX_TOPDEF_CALL_ENTRY)
+		if hasCall {
 			if call, ok := ssa.ToCall(callEntry.getValue()); ok && call.IsNonVirtual {
 				return vals
 			}
 		}
-		// handler child-class function
+		// Visit virtual implementations in a stable order. Their SSA IDs
+		// and registration order depend on which source units compile first.
+		var implementations []*ssa.Function
 		for _, child := range inst.GetPointer() {
-			if utils.IsNil(child) {
-				continue
+			if function, ok := ssa.ToFunction(child); ok {
+				implementations = append(implementations, function)
 			}
-			handlerReturn(i.NewValue(child))
+		}
+		slices.SortStableFunc(implementations, func(a, b *ssa.Function) int {
+			return cmp.Compare(a.GetName(), b.GetName())
+		})
+		for _, child := range implementations {
+			childValue := i.NewValue(child)
+			if hasCall {
+				// Dispatch selects another implementation of this invocation.
+				// Its formal parameters still belong to the same call frame.
+				func() {
+					previous := actx.popNode()
+					actx.pushNode(childValue)
+					defer func() {
+						actx.popNode()
+						actx.pushNode(previous)
+					}()
+					handlerReturn(childValue)
+				}()
+			} else {
+				handlerReturn(childValue)
+			}
 		}
 		return vals
 	case *ssa.ParameterMember:
@@ -900,17 +1127,10 @@ func (i *Value) getTopDefs(actx *AnalyzeContext, opt ...OperationOption) (result
 			}
 		}
 
-		var allmember map[ssa.Value]ssa.Value
-		allmember = inst.GetAllMember()
-		actx.traceObjectExpansion(len(allmember))
-		// Deterministic order: GetAllMember is a map, and Go randomises map
-		// iteration. Downstream state (recursion budget, visited sets, the
-		// result cap) makes traversal order observable, so an unordered walk
-		// makes the same program produce different results run to run. Sorting
-		// by key id keeps each member visited exactly once and makes the
-		// descent reproducible.
-		for _, pair := range sortedMemberPairs(allmember) {
-			key, member := pair.key, pair.member
+		members := ssa.GetLastWinsMemberPairs(inst)
+		actx.traceObjectExpansion(len(members))
+		for _, pair := range sortedMemberPairs(members) {
+			key, member := pair.Key, pair.Member
 			if utils.IsNil(key) || utils.IsNil(member) {
 				continue
 			}
@@ -956,7 +1176,6 @@ func (i *Value) getTopDefs(actx *AnalyzeContext, opt ...OperationOption) (result
 		}
 		return results
 	case *ssa.UnOp:
-		// Unary operations: track the operand X
 		if x, ok := actx.getResolvedValue(inst, inst.X); ok && x != nil {
 			if xVal := i.NewValue(x); xVal != nil {
 				return xVal.getTopDefs(actx, opt...)
@@ -974,10 +1193,10 @@ func (i *Value) getTopDefs(actx *AnalyzeContext, opt ...OperationOption) (result
 	default:
 		log.Debugf("BUG: %T is not supported in getTopDefs, using fallback", inst)
 	}
-	// if if/loop/... control instruction, this innerValue is nil
-	if i.getValue() != nil {
-		return getMemberCall(i, i.getValue(), actx)
-	} else {
-		return Values{i}
+	// Control instructions without a value have no member or alias definitions.
+	if raw := i.getValue(); raw != nil {
+		result = getMemberCall(i, raw, actx)
+		return append(result, i.memoryAliasTopDefs(actx, opt...)...)
 	}
+	return Values{i}
 }

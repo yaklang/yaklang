@@ -29,6 +29,7 @@ func populatedReport(t *testing.T, risks int) *Report {
 	report.SetFileCount(2)
 	report.SetCodeLineCount(120)
 	report.RiskNums = risks
+	report.SetMemoryFactsCoverage("demo", true, "")
 	for i := 0; i < risks; i++ {
 		report.AddRules(&Rule{
 			RuleName: fmt.Sprintf("rule-%d", i),

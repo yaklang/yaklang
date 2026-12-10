@@ -8,10 +8,10 @@ desc(
 	risk: "open-redirect"
 	cwe: "CWE-601"
 	desc: <<<DESC
-`http.Redirect` 的目标来自请求参数。攻击者可以把用户带到外部站点。
+`http.Redirect` 或 Gin `Context.Redirect` 的目标来自请求参数。攻击者可以把用户带到外部站点。
 
 ### 检测方式
-请求来源流入 `http.Redirect` 的目标参数。目标被重新赋值（phi）时跳过。
+请求来源流入 `http.Redirect` 或 Gin `Context.Redirect` 的目标参数。目标被重新赋值（phi）时跳过。
 DESC
 	solution: <<<SOLUTION
 - 只允许站内相对路径。
@@ -20,8 +20,12 @@ SOLUTION
 	alert_min: 1
 	rule_id: "3b587d42-f300-4196-8b4c-a0982ac0ad4b"
 )
-*.Get(* as $src)
+<include('golang-user-input')> as $src
 http.Redirect(*, *, * as $arg, *)
+<include('golang-gin-context')> as $gin;
+$gin.Query() as $src;
+$gin.DefaultQuery() as $src;
+./^Redirect$/?{<getObject><fullTypeName>?{have: "github.com/gin-gonic/gin"}}(*<slice(index=2)> as $arg);
 $arg?{!have: /phi\(/}?{<self> #{include: `* & $src`}->} as $hit
 alert $hit for {
 	level: "high",
@@ -90,4 +94,28 @@ func main() {
 	http.ListenAndServe(":"+port, mux)
 }
 NEG
+)
+
+desc(
+	lang: golang
+	alert_min: 1
+	"file://gin_redirect.go": <<<CASE
+package main
+
+import "github.com/gin-gonic/gin"
+
+func redirectGin(c *gin.Context) {
+    c.Redirect(302, c.Query("next"))
+}
+CASE
+	"safefile://gin_fixed.go": <<<CASE
+package main
+
+import "github.com/gin-gonic/gin"
+
+func redirectGin(c *gin.Context) {
+    c.Query("next")
+    c.Redirect(302, "/home")
+}
+CASE
 )

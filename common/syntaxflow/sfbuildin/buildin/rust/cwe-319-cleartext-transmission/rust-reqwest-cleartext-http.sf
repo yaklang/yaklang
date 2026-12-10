@@ -1,0 +1,62 @@
+desc(
+	mode: "source"
+	language: "rust"
+	title: "源码匹配：reqwest 使用明文 HTTP URL"
+	title_zh: "源码匹配：reqwest 使用明文 HTTP URL"
+	type: audit
+	level: "low"
+	rule_id: "rust-reqwest-cleartext-http"
+	risk: "cleartext-transmission"
+	cwe: "CWE-319"
+	desc: <<<DESC
+### 规则说明
+检测到 `reqwest::get`、`reqwest::post` 等便捷函数直接请求字面量 `http://`
+URL。HTTP 不加密传输内容，URL、Cookie、令牌和请求体都可能被同一网络内
+的攻击者读取或篡改。
+
+### 风险类型
+cleartext-transmission
+
+### 影响
+中间人可以窃取凭据、会话和业务数据，也可以修改响应内容。即使是内部接口，
+一旦网络分段被突破或存在恶意租户，明文流量就会暴露。
+
+### 检测方式
+源码正则匹配 reqwest 便捷请求函数中的 `http://` 字面量 URL。使用
+`https://`、从配置读取 URL 或访问 localhost 的代码不会命中；这是一条
+审计规则，需要结合实际网络边界确认。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+改用 `https://` 并校验证书。仅本机通信确需 HTTP 时，应绑定回环地址并
+确保不经过共享网络。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-319](https://cwe.mitre.org/data/definitions/319.html)
+[reqwest docs](https://docs.rs/reqwest/latest/reqwest/)
+REFERENCE
+	alert_min: 1
+	"file://http_url.rs": <<<POS
+async fn health() -> reqwest::Result<String> {
+    reqwest::get("http://api.internal.example/health").await?.text().await
+}
+POS
+	"safefile://http_url_safe.rs": <<<NEG
+async fn health() -> reqwest::Result<String> {
+    reqwest::get("https://api.internal.example/health").await?.text().await
+}
+
+async fn dynamic(url: &str) -> reqwest::Result<String> {
+    reqwest::get(url).await?.text().await
+}
+NEG
+)
+
+${*.rs}.pattern_regex(/\breqwest::(?:get|post|put|patch|delete|head|request)\s*\([^;\n]{0,160}?"http:\/\/[^"\s]+"/) as $hit
+alert $hit for {
+	level: "low",
+	title: "Rust: reqwest cleartext HTTP request",
+	title_zh: "Rust：reqwest 使用明文 HTTP",
+	message: "检测到 reqwest 请求字面量 http:// URL，请确认是否需要 HTTPS。",
+	risk: "cleartext-transmission",
+}

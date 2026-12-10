@@ -8,6 +8,7 @@ package ssa2source
 import (
 	"context"
 	"fmt"
+	"io"
 	"regexp"
 	"sort"
 	"strconv"
@@ -16,12 +17,26 @@ import (
 
 	"github.com/yaklang/yaklang/common/log"
 	"github.com/yaklang/yaklang/common/yak/ssa"
+	"github.com/yaklang/yaklang/common/yak/ssa/ssadb"
 )
 
-// Render converts a YakSSA program into source-like text.
-func Render(ctx context.Context, program *ssa.Program) (source string, err error) {
+// RenderText converts a YakSSA program into source-like text. It is an
+// inspection format, not a target language; Render emits the source language.
+func RenderText(ctx context.Context, program *ssa.Program) (string, error) {
 	if program == nil {
 		return "", fmt.Errorf("ssa2source: nil program")
+	}
+	var output strings.Builder
+	if err := RenderTo(ctx, &output, program); err != nil {
+		return "", err
+	}
+	return output.String(), nil
+}
+
+// RenderTo streams source-like pseudocode for every non-extern function in program into w.
+func RenderTo(ctx context.Context, w io.Writer, program *ssa.Program) (err error) {
+	if program == nil {
+		return fmt.Errorf("ssa2source: nil program")
 	}
 	defer func() {
 		recovered := recover()
@@ -30,43 +45,86 @@ func Render(ctx context.Context, program *ssa.Program) (source string, err error
 		}
 		// Rendering is diagnostic output. A malformed program must produce an
 		// error the caller can print, not a crash of the whole process.
-		source, err = "", fmt.Errorf("ssa2source: render panic: %v", recovered)
+		err = fmt.Errorf("ssa2source: render panic: %v", recovered)
 	}()
-	var output strings.Builder
 	var renderErr error
+	var text strings.Builder
+	var scratch strings.Builder
 	program.Funcs.ForEach(func(_ string, function *ssa.Function) bool {
-		if err := ctx.Err(); err != nil {
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			renderErr = ctxErr
+			return false
+		}
+		if err := renderOneFunction(w, &text, &scratch, function); err != nil {
 			renderErr = err
 			return false
 		}
-		if function == nil || function.IsExtern() {
-			return true
-		}
-		if strings.Contains(function.GetVerboseName(), "boundary: plt") {
-			return true
-		}
-		var text strings.Builder
-		renderFunction(&text, function)
-		cleaned, err := cleanSource(function, text.String())
-		if err != nil {
-			renderErr = err
-			return false
-		}
-		output.WriteString(renumberSource(function, cleaned))
-		output.WriteByte('\n')
 		return true
 	})
-	if renderErr != nil {
-		return "", renderErr
-	}
-	return output.String(), nil
+	return renderErr
 }
 
-var sourceValueID = regexp.MustCompile(`\bv(\d+)\b`)
+// RenderFunctionTo renders a single YakSSA function as source-like text into w.
+func RenderFunctionTo(w io.Writer, function *ssa.Function) (err error) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			err = fmt.Errorf("ssa2source: render panic: %v", recovered)
+		}
+	}()
+	var text strings.Builder
+	var scratch strings.Builder
+	return renderOneFunction(w, &text, &scratch, function)
+}
+
+func renderOneFunction(w io.Writer, text, scratch *strings.Builder, function *ssa.Function) error {
+	if function == nil || function.IsExtern() {
+		return nil
+	}
+	if strings.Contains(function.GetVerboseName(), "boundary: plt") {
+		return nil
+	}
+	text.Reset()
+	renderFunction(text, scratch, function)
+	cleaned, err := cleanSource(function, text.String())
+	if err != nil {
+		return err
+	}
+	text.Reset()
+	renumberSourceInto(text, function, cleaned)
+	text.WriteByte('\n')
+	_, err = io.WriteString(w, text.String())
+	return err
+}
+
+func isSourceWordByte(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_'
+}
+
+func isSourceSpace(b byte) bool {
+	return b == ' ' || b == '\t' || b == '\n' || b == '\r' || b == '\f'
+}
+
+func isASCIIIdentStart(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || b == '_'
+}
+
+func isDeclTypeChar(b byte) bool {
+	return (b >= 'a' && b <= 'z') || (b >= 'A' && b <= 'Z') || (b >= '0' && b <= '9') || b == '_' || b == ' ' || b == '*'
+}
+
+func isHexDigit(b byte) bool {
+	return (b >= '0' && b <= '9') || (b >= 'a' && b <= 'f') || (b >= 'A' && b <= 'F')
+}
 
 // renumberSource maps program-global IDs to the same per-function sequence as
 // SSAIR text: parameters, then phis and instructions in block order.
 func renumberSource(function *ssa.Function, source string) string {
+	var out strings.Builder
+	renumberSourceInto(&out, function, source)
+	return out.String()
+}
+
+func renumberSourceInto(out *strings.Builder, function *ssa.Function, source string) {
 	next := int64(1)
 	ids := make(map[int64]int64)
 	add := func(id int64) {
@@ -96,22 +154,40 @@ func renumberSource(function *ssa.Function, source string) string {
 			add(id)
 		}
 	}
-	return sourceValueID.ReplaceAllStringFunc(source, func(match string) string {
-		raw, err := strconv.ParseInt(match[1:], 10, 64)
-		if err != nil {
-			return match
+	out.Grow(len(source))
+	var numBuf [24]byte
+	lastCopied := 0
+	for i := 0; i < len(source); {
+		if source[i] == 'v' && (i == 0 || !isSourceWordByte(source[i-1])) && i+1 < len(source) && source[i+1] >= '0' && source[i+1] <= '9' {
+			j := i + 1
+			for j < len(source) && source[j] >= '0' && source[j] <= '9' {
+				j++
+			}
+			if j == len(source) || !isSourceWordByte(source[j]) {
+				if raw, err := strconv.ParseInt(source[i+1:j], 10, 64); err == nil {
+					mapped, ok := ids[raw]
+					if !ok {
+						mapped = next
+						next++
+						ids[raw] = mapped
+					}
+					out.WriteString(source[lastCopied:i])
+					out.WriteByte('v')
+					out.Write(strconv.AppendInt(numBuf[:0], mapped, 10))
+					lastCopied = j
+					i = j
+					continue
+				}
+			}
 		}
-		mapped, ok := ids[raw]
-		if !ok {
-			mapped = next
-			next++
-			ids[raw] = mapped
-		}
-		return fmt.Sprintf("v%d", mapped)
-	})
+		i++
+	}
+	if lastCopied < len(source) {
+		out.WriteString(source[lastCopied:])
+	}
 }
 
-func renderFunction(text *strings.Builder, function *ssa.Function) {
+func renderFunction(text, body *strings.Builder, function *ssa.Function) {
 	params := make([]string, 0, len(function.Params))
 	usesFrame := false
 	for _, id := range function.Params {
@@ -141,12 +217,18 @@ func renderFunction(text *strings.Builder, function *ssa.Function) {
 	} else {
 		fmt.Fprintf(text, "%s %s(%s) {\n", signature, function.GetName(), strings.Join(params, ", "))
 	}
-	var body strings.Builder
-	newStructurer(function).render(&body)
-	if usesFrame || strings.Contains(body.String(), "frame") {
+	if body == nil {
+		body = &strings.Builder{}
+	} else {
+		body.Reset()
+	}
+	rc := newRenderCtx(function)
+	newStructurerWithCtx(function, rc).render(body)
+	bodyText := body.String()
+	if usesFrame || rc.usesFrame || strings.Contains(bodyText, "frame") {
 		text.WriteString("    void *frame; /* stack frame base */\n")
 	}
-	text.WriteString(body.String())
+	text.WriteString(bodyText)
 	text.WriteString("}\n")
 }
 
@@ -178,23 +260,222 @@ func paramTypeName(typ ssa.Type) string {
 	}
 }
 
-var sourceAssignment = regexp.MustCompile(`^\s*v(\d+)\s*=\s*(.*);\s*$`)
-var sourceDeclaration = regexp.MustCompile(`^\s*[A-Za-z_][A-Za-z0-9_ *]*\s+v(\d+);`)
-var sourceValue = regexp.MustCompile(`\bv(\d+)\b`)
-var frameBaseAlias = regexp.MustCompile(`^\s*v(\d+)\s*=\s*(entry_rsp|entry_rbp)\s*-\s*0x[0-9a-fA-F]+;\s*$`)
+// parseSourceAssignment parses lines matching `^\s*v(\d+)\s*=\s*(.*);\s*$`.
+func parseSourceAssignment(line string) (id int64, rhs string, ok bool) {
+	pos := 0
+	for pos < len(line) && isSourceSpace(line[pos]) {
+		pos++
+	}
+	if pos >= len(line) || line[pos] != 'v' {
+		return 0, "", false
+	}
+	pos++
+	numStart := pos
+	for pos < len(line) && line[pos] >= '0' && line[pos] <= '9' {
+		pos++
+	}
+	if pos == numStart {
+		return 0, "", false
+	}
+	parsedID, err := strconv.ParseInt(line[numStart:pos], 10, 64)
+	if err != nil {
+		return 0, "", false
+	}
+	for pos < len(line) && isSourceSpace(line[pos]) {
+		pos++
+	}
+	if pos >= len(line) || line[pos] != '=' {
+		return 0, "", false
+	}
+	pos++
+	for pos < len(line) && isSourceSpace(line[pos]) {
+		pos++
+	}
+	end := len(line)
+	for end > pos && isSourceSpace(line[end-1]) {
+		end--
+	}
+	if end <= pos || line[end-1] != ';' {
+		return 0, "", false
+	}
+	return parsedID, line[pos : end-1], true
+}
+
+// parseSourceDeclaration parses lines matching `^\s*[A-Za-z_][A-Za-z0-9_ *]*\s+v(\d+);`.
+func parseSourceDeclaration(line string) (id int64, ok bool) {
+	pos := 0
+	for pos < len(line) && isSourceSpace(line[pos]) {
+		pos++
+	}
+	if pos >= len(line) || !isASCIIIdentStart(line[pos]) {
+		return 0, false
+	}
+	typeStart := pos
+	pos++
+	for pos < len(line) {
+		if isSourceSpace(line[pos]) {
+			if line[typeStart:pos] == "return" || line[typeStart:pos] == "goto" {
+				return 0, false
+			}
+			q := pos + 1
+			for q < len(line) && isSourceSpace(line[q]) {
+				q++
+			}
+			if q < len(line) && line[q] == 'v' {
+				numStart := q + 1
+				numEnd := numStart
+				for numEnd < len(line) && line[numEnd] >= '0' && line[numEnd] <= '9' {
+					numEnd++
+				}
+				if numEnd > numStart && numEnd < len(line) && line[numEnd] == ';' {
+					if parsedID, err := strconv.ParseInt(line[numStart:numEnd], 10, 64); err == nil {
+						return parsedID, true
+					}
+				}
+			}
+		}
+		if !isDeclTypeChar(line[pos]) {
+			break
+		}
+		pos++
+	}
+	return 0, false
+}
+
+// parseFrameBaseAlias parses lines matching `^\s*v(\d+)\s*=\s*(entry_rsp|entry_rbp)\s*-\s*0x[0-9a-fA-F]+;\s*$`.
+func parseFrameBaseAlias(line string) (idStr, reg string, ok bool) {
+	pos := 0
+	for pos < len(line) && isSourceSpace(line[pos]) {
+		pos++
+	}
+	if pos >= len(line) || line[pos] != 'v' {
+		return "", "", false
+	}
+	pos++
+	numStart := pos
+	for pos < len(line) && line[pos] >= '0' && line[pos] <= '9' {
+		pos++
+	}
+	if pos == numStart {
+		return "", "", false
+	}
+	digits := line[numStart:pos]
+	for pos < len(line) && isSourceSpace(line[pos]) {
+		pos++
+	}
+	if pos >= len(line) || line[pos] != '=' {
+		return "", "", false
+	}
+	pos++
+	for pos < len(line) && isSourceSpace(line[pos]) {
+		pos++
+	}
+	switch {
+	case strings.HasPrefix(line[pos:], "entry_rsp"):
+		reg = "entry_rsp"
+	case strings.HasPrefix(line[pos:], "entry_rbp"):
+		reg = "entry_rbp"
+	default:
+		return "", "", false
+	}
+	pos += len(reg)
+	for pos < len(line) && isSourceSpace(line[pos]) {
+		pos++
+	}
+	if pos >= len(line) || line[pos] != '-' {
+		return "", "", false
+	}
+	pos++
+	for pos < len(line) && isSourceSpace(line[pos]) {
+		pos++
+	}
+	if pos+2 >= len(line) || line[pos] != '0' || line[pos+1] != 'x' {
+		return "", "", false
+	}
+	pos += 2
+	hexStart := pos
+	for pos < len(line) && isHexDigit(line[pos]) {
+		pos++
+	}
+	if pos == hexStart || pos >= len(line) || line[pos] != ';' {
+		return "", "", false
+	}
+	pos++
+	for pos < len(line) && isSourceSpace(line[pos]) {
+		pos++
+	}
+	if pos != len(line) {
+		return "", "", false
+	}
+	return digits, reg, true
+}
+
+func forEachSourceValue(s string, fn func(id int64) bool) {
+	for i := 0; i < len(s); {
+		if s[i] == 'v' && (i == 0 || !isSourceWordByte(s[i-1])) && i+1 < len(s) && s[i+1] >= '0' && s[i+1] <= '9' {
+			j := i + 1
+			for j < len(s) && s[j] >= '0' && s[j] <= '9' {
+				j++
+			}
+			if j == len(s) || !isSourceWordByte(s[j]) {
+				if id, err := strconv.ParseInt(s[i+1:j], 10, 64); err == nil {
+					if !fn(id) {
+						return
+					}
+				}
+				i = j
+				continue
+			}
+		}
+		i++
+	}
+}
+
+func replaceSourceValues(line string, replacements map[string]string) string {
+	var out strings.Builder
+	lastCopied := 0
+	for i := 0; i < len(line); {
+		if line[i] == 'v' && (i == 0 || !isSourceWordByte(line[i-1])) && i+1 < len(line) && line[i+1] >= '0' && line[i+1] <= '9' {
+			j := i + 1
+			for j < len(line) && line[j] >= '0' && line[j] <= '9' {
+				j++
+			}
+			if j == len(line) || !isSourceWordByte(line[j]) {
+				if to, ok := replacements[line[i:j]]; ok {
+					if out.Len() == 0 {
+						out.Grow(len(line))
+					}
+					out.WriteString(line[lastCopied:i])
+					out.WriteString(to)
+					lastCopied = j
+				}
+				i = j
+				continue
+			}
+		}
+		i++
+	}
+	if lastCopied == 0 {
+		return line
+	}
+	if lastCopied < len(line) {
+		out.WriteString(line[lastCopied:])
+	}
+	return out.String()
+}
 
 func cleanSource(function *ssa.Function, text string) (string, error) {
 	lines := strings.Split(text, "\n")
-	lines = inlineFrameBaseAliases(lines)
+	if strings.Contains(text, "entry_r") {
+		lines = inlineFrameBaseAliases(lines)
+	}
 	if !strings.Contains(function.GetVerboseName(), "frame-kept") {
 		lines = pruneDeadAssignments(function, lines)
 	}
 	lines = pruneUnusedParameters(lines)
-	text = strings.Join(lines, "\n")
-	definitions := make(map[int64]int)
+	definitions := make(map[int64]int, len(lines))
 	for index, line := range lines {
-		if match := sourceAssignment.FindStringSubmatch(line); match != nil {
-			id, _ := strconv.ParseInt(match[1], 10, 64)
+		if id, _, ok := parseSourceAssignment(line); ok {
 			if _, exists := definitions[id]; !exists {
 				definitions[id] = index
 			}
@@ -202,19 +483,17 @@ func cleanSource(function *ssa.Function, text string) (string, error) {
 	}
 	filtered := make([]string, 0, len(lines))
 	for index, line := range lines {
-		match := sourceAssignment.FindStringSubmatch(line)
-		if match != nil {
-			id, _ := strconv.ParseInt(match[1], 10, 64)
+		if id, rhs, ok := parseSourceAssignment(line); ok {
 			value, _ := function.GetValueById(id)
 			if value == nil || !value.HasUsers() {
 				forward := false
-				for _, ref := range sourceValue.FindAllStringSubmatch(match[2], -1) {
-					refID, _ := strconv.ParseInt(ref[1], 10, 64)
-					if defIndex, ok := definitions[refID]; ok && defIndex > index {
+				forEachSourceValue(rhs, func(refID int64) bool {
+					if defIndex, exists := definitions[refID]; exists && defIndex > index {
 						forward = true
-						break
+						return false
 					}
-				}
+					return true
+				})
 				if forward {
 					continue
 				}
@@ -222,48 +501,28 @@ func cleanSource(function *ssa.Function, text string) (string, error) {
 		}
 		filtered = append(filtered, line)
 	}
-	filteredText := strings.Join(filtered, "\n")
-	lines = strings.Split(filteredText, "\n")
+	lines = filtered
 	// A value that is referenced before its defining block is declared up front.
 	// This keeps the textual source well-formed when an irreducible/loop-heavy
 	// CFG cannot be printed in strict definition order.
-	definedAt := make(map[int64]int)
-	for index, line := range lines {
-		if match := sourceAssignment.FindStringSubmatch(line); match != nil {
-			id, _ := strconv.ParseInt(match[1], 10, 64)
-			if _, exists := definedAt[id]; !exists {
-				definedAt[id] = index
-			}
-		}
-	}
-	forwardIDs := make(map[int64]bool)
-	for index, line := range lines {
-		for _, ref := range sourceValue.FindAllStringSubmatch(line, -1) {
-			id, _ := strconv.ParseInt(ref[1], 10, 64)
-			if defIndex, ok := definedAt[id]; ok && defIndex > index {
-				forwardIDs[id] = true
-			}
-		}
-	}
 	declaredIDs := make(map[int64]bool)
 	insertAt := 0
 	for index, line := range lines {
-		if strings.HasPrefix(strings.TrimSpace(line), "function ") && strings.HasSuffix(strings.TrimSpace(line), "{") {
+		trimmed := strings.TrimSpace(line)
+		if strings.HasSuffix(trimmed, "{") && (strings.HasPrefix(trimmed, "function ") || strings.HasSuffix(trimmed, ") {")) {
 			insertAt = index + 1
 			break
 		}
 	}
 	for round := 0; round < 4; round++ {
-		definitions := make(map[int64]int)
+		definitions = make(map[int64]int, len(lines))
 		for index, line := range lines {
-			if match := sourceAssignment.FindStringSubmatch(line); match != nil {
-				id, _ := strconv.ParseInt(match[1], 10, 64)
+			if id, _, ok := parseSourceAssignment(line); ok {
 				if _, exists := definitions[id]; !exists {
 					definitions[id] = index
 				}
 			}
-			if match := sourceDeclaration.FindStringSubmatch(line); match != nil {
-				id, _ := strconv.ParseInt(match[1], 10, 64)
+			if id, ok := parseSourceDeclaration(line); ok {
 				if _, exists := definitions[id]; !exists {
 					definitions[id] = index
 				}
@@ -271,15 +530,15 @@ func cleanSource(function *ssa.Function, text string) (string, error) {
 		}
 		missing := make(map[int64]bool)
 		for index, line := range lines {
-			for _, ref := range sourceValue.FindAllStringSubmatch(line, -1) {
-				id, _ := strconv.ParseInt(ref[1], 10, 64)
+			forEachSourceValue(line, func(id int64) bool {
 				if declaredIDs[id] {
-					continue
+					return true
 				}
 				if defIndex, ok := definitions[id]; ok && defIndex > index {
 					missing[id] = true
 				}
-			}
+				return true
+			})
 		}
 		if len(missing) == 0 {
 			break
@@ -299,46 +558,27 @@ func cleanSource(function *ssa.Function, text string) (string, error) {
 		sort.Strings(declarations)
 		lines = append(lines[:insertAt], append(declarations, lines[insertAt:]...)...)
 		insertAt += len(declarations)
-		filteredText = strings.Join(lines, "\n")
 	}
-	lines = strings.Split(filteredText, "\n")
-	definitions = make(map[int64]int)
-	params := make(map[int64]bool)
+	filteredText := strings.Join(lines, "\n")
+	params := make(map[int64]bool, len(function.Params))
 	for _, id := range function.Params {
 		params[id] = true
 	}
+	var forwardErr error
 	for index, line := range lines {
-		if match := sourceAssignment.FindStringSubmatch(line); match != nil {
-			id, _ := strconv.ParseInt(match[1], 10, 64)
-			if _, exists := definitions[id]; !exists {
-				definitions[id] = index
-			}
-		}
-		if match := sourceDeclaration.FindStringSubmatch(line); match != nil {
-			id, _ := strconv.ParseInt(match[1], 10, 64)
-			if _, exists := definitions[id]; !exists {
-				definitions[id] = index
-			}
-		}
-	}
-	for index, line := range lines {
-		for _, ref := range sourceValue.FindAllStringSubmatch(line, -1) {
-			id, _ := strconv.ParseInt(ref[1], 10, 64)
-			if params[id] {
-				continue
-			}
-			if match := sourceAssignment.FindStringSubmatch(line); match != nil {
-				lhs, _ := strconv.ParseInt(match[1], 10, 64)
-				if lhs == id {
-					continue
-				}
-			}
-			if declaredIDs[id] {
-				continue
+		lhs, _, isAssign := parseSourceAssignment(line)
+		forEachSourceValue(line, func(id int64) bool {
+			if params[id] || (isAssign && lhs == id) || declaredIDs[id] {
+				return true
 			}
 			if defIndex, ok := definitions[id]; ok && defIndex > index {
-				return "", fmt.Errorf("ssa2source: forward reference in function %s: v%d", function.GetName(), id)
+				forwardErr = fmt.Errorf("ssa2source: forward reference in function %s: v%d", function.GetName(), id)
+				return false
 			}
+			return true
+		})
+		if forwardErr != nil {
+			return "", forwardErr
 		}
 	}
 	filteredText = strings.ReplaceAll(filteredText, "entry_rsp - 0x8", "entry_rsp")
@@ -347,12 +587,14 @@ func cleanSource(function *ssa.Function, text string) (string, error) {
 }
 
 func inlineFrameBaseAliases(lines []string) []string {
-	replacements := make(map[string]string)
+	var replacements map[string]string
 	filtered := make([]string, 0, len(lines))
 	for _, line := range lines {
-		match := frameBaseAlias.FindStringSubmatch(line)
-		if match != nil {
-			replacements["v"+match[1]] = match[2]
+		if digits, reg, ok := parseFrameBaseAlias(line); ok {
+			if replacements == nil {
+				replacements = make(map[string]string)
+			}
+			replacements["v"+digits] = reg
 			continue
 		}
 		filtered = append(filtered, line)
@@ -361,10 +603,7 @@ func inlineFrameBaseAliases(lines []string) []string {
 		return lines
 	}
 	for index, line := range filtered {
-		for from, to := range replacements {
-			line = strings.ReplaceAll(line, from, to)
-		}
-		filtered[index] = line
+		filtered[index] = replaceSourceValues(line, replacements)
 	}
 	return filtered
 }
@@ -396,16 +635,24 @@ func pruneUnusedParameters(lines []string) []string {
 	if len(params) == 1 && strings.TrimSpace(params[0]) == "void" {
 		return lines
 	}
-	body := strings.Join(lines[headerIndex+1:], "\n")
+	usedIdents := collectIdentifiersFromLines(lines[headerIndex+1:])
+	var body string
 	kept := make([]string, 0, len(params))
 	for _, param := range params {
 		fields := strings.Fields(param)
 		if len(fields) == 0 {
 			continue
 		}
-		name := regexp.QuoteMeta(fields[len(fields)-1])
-		if regexp.MustCompile(`\b` + name + `\b`).MatchString(body) {
+		name := fields[len(fields)-1]
+		if usedIdents[name] {
 			kept = append(kept, param)
+		} else if !isWordString(name) {
+			if body == "" {
+				body = strings.Join(lines[headerIndex+1:], "\n")
+			}
+			if regexp.MustCompile(`\b` + regexp.QuoteMeta(name) + `\b`).MatchString(body) {
+				kept = append(kept, param)
+			}
 		}
 	}
 	if len(kept) == 0 {
@@ -413,6 +660,42 @@ func pruneUnusedParameters(lines []string) []string {
 	}
 	lines[headerIndex] = header[:open+1] + strings.Join(kept, ", ") + header[closing:]
 	return lines
+}
+
+func isWordString(s string) bool {
+	if s == "" {
+		return false
+	}
+	for i := 0; i < len(s); i++ {
+		c := s[i]
+		if !((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_') {
+			return false
+		}
+	}
+	return true
+}
+
+func collectIdentifiersFromLines(lines []string) map[string]bool {
+	found := make(map[string]bool)
+	for _, text := range lines {
+		start := -1
+		for i := 0; i <= len(text); i++ {
+			word := false
+			if i < len(text) {
+				c := text[i]
+				word = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'
+			}
+			if word {
+				if start < 0 {
+					start = i
+				}
+			} else if start >= 0 {
+				found[text[start:i]] = true
+				start = -1
+			}
+		}
+	}
+	return found
 }
 
 // matchingOpenParen returns the '(' that matches the ')' at close. A function
@@ -436,42 +719,76 @@ func matchingOpenParen(text string, close int) int {
 }
 
 func pruneDeadAssignments(function *ssa.Function, lines []string) []string {
+	if len(lines) == 0 {
+		return lines
+	}
 	// A phi that names the first edge still depends on every other edge: dropping
 	// them would hide the value the other path supplies.
 	kept := phiEdgeValues(function)
-	for {
-		uses := make(map[int64]int)
-		for _, line := range lines {
-			match := sourceAssignment.FindStringSubmatch(line)
-			lhs := int64(0)
-			if match != nil {
-				lhs, _ = strconv.ParseInt(match[1], 10, 64)
-			}
-			for _, ref := range sourceValue.FindAllStringSubmatch(line, -1) {
-				id, _ := strconv.ParseInt(ref[1], 10, 64)
-				if id != lhs {
-					uses[id]++
-				}
-			}
+	lhs := make([]int64, len(lines))
+	refs := make([][]int64, len(lines))
+	defLines := make(map[int64][]int, len(lines))
+	uses := make(map[int64]int, len(lines))
+	sideEffects := make(map[int64]bool)
+	hasSideEffect := func(id int64) bool {
+		if cached, ok := sideEffects[id]; ok {
+			return cached
 		}
-		filtered := make([]string, 0, len(lines))
-		changed := false
-		for _, line := range lines {
-			match := sourceAssignment.FindStringSubmatch(line)
-			if match != nil {
-				id, _ := strconv.ParseInt(match[1], 10, 64)
-				if uses[id] == 0 && kept[id] == 0 && !assignmentHasSideEffect(function, id) {
-					changed = true
-					continue
-				}
-			}
-			filtered = append(filtered, line)
+		res := assignmentHasSideEffect(function, id)
+		sideEffects[id] = res
+		return res
+	}
+	for i, line := range lines {
+		lineLHS, _, isAssign := parseSourceAssignment(line)
+		if isAssign {
+			lhs[i] = lineLHS
+			defLines[lineLHS] = append(defLines[lineLHS], i)
 		}
-		lines = filtered
-		if !changed {
-			return lines
+		forEachSourceValue(line, func(id int64) bool {
+			if isAssign && id == lineLHS {
+				return true
+			}
+			uses[id]++
+			refs[i] = append(refs[i], id)
+			return true
+		})
+	}
+
+	dead := make([]bool, len(lines))
+	var queue []int
+	for i := range lines {
+		id := lhs[i]
+		if id != 0 && uses[id] == 0 && kept[id] == 0 && !hasSideEffect(id) {
+			queue = append(queue, i)
 		}
 	}
+	for head := 0; head < len(queue); head++ {
+		i := queue[head]
+		if dead[i] {
+			continue
+		}
+		dead[i] = true
+		for _, r := range refs[i] {
+			uses[r]--
+			if uses[r] == 0 && kept[r] == 0 && !hasSideEffect(r) {
+				for _, defIdx := range defLines[r] {
+					if !dead[defIdx] {
+						queue = append(queue, defIdx)
+					}
+				}
+			}
+		}
+	}
+	if len(queue) == 0 {
+		return lines
+	}
+	filtered := make([]string, 0, len(lines)-len(queue))
+	for i, line := range lines {
+		if !dead[i] {
+			filtered = append(filtered, line)
+		}
+	}
+	return filtered
 }
 
 // phiEdgeValues counts the values a phi names on its edges.
@@ -506,6 +823,9 @@ func phiEdgeValues(function *ssa.Function) map[int64]int {
 }
 
 func assignmentHasSideEffect(function *ssa.Function, id int64) bool {
+	if function == nil {
+		return false
+	}
 	value, ok := function.GetValueById(id)
 	if !ok || value == nil {
 		return false
@@ -518,36 +838,495 @@ func assignmentHasSideEffect(function *ssa.Function, id int64) bool {
 	}
 }
 
-func renderInstructionAt(text *strings.Builder, instruction ssa.Instruction, indent string) {
+type renderCtx struct {
+	function     *ssa.Function
+	usedCache    map[int64]bool
+	usedVisited  map[int64]bool
+	phiRefs      map[int64]int
+	inlinedExpr  map[int64]string
+	memOpsBySite map[int64][]*ssadb.IrMemOp
+	usesFrame    bool
+}
+
+func newRenderCtx(function *ssa.Function) *renderCtx {
+	if function == nil {
+		return nil
+	}
+	rc := &renderCtx{
+		function:     function,
+		usedCache:    make(map[int64]bool, 64),
+		usedVisited:  make(map[int64]bool, 16),
+		phiRefs:      phiEdgeValues(function),
+		inlinedExpr:  make(map[int64]string),
+		memOpsBySite: make(map[int64][]*ssadb.IrMemOp, 16),
+	}
+	if prog := function.GetProgram(); prog != nil {
+		for _, op := range prog.MemFacts().OpsByFunc(function.GetId()) {
+			if op != nil && op.SiteID > 0 && ssadb.MemOpFlags(op.Flags)&ssadb.MemOpFlagRawAddress == 0 {
+				rc.memOpsBySite[op.SiteID] = append(rc.memOpsBySite[op.SiteID], op)
+			}
+		}
+	}
+	rc.computeInlinedPointerExprs()
+	return rc
+}
+
+func (rc *renderCtx) isValueUsed(value ssa.Value) bool {
+	if rc == nil {
+		return valueUsed(value)
+	}
+	if value == nil {
+		return false
+	}
+	if _, ok := rc.memoryReadExpression(value); ok {
+		return true
+	}
+	id := value.GetId()
+	if cached, ok := rc.usedCache[id]; ok {
+		return cached
+	}
+	clear(rc.usedVisited)
+	res := valueUsedSeen(value, rc.usedVisited)
+	rc.usedCache[id] = res
+	return res
+}
+
+func (rc *renderCtx) exprForValue(value ssa.Value) string {
+	if value == nil {
+		return "nil"
+	}
+	if rc != nil {
+		if s, ok := rc.inlinedExpr[value.GetId()]; ok {
+			return s
+		}
+	}
+	if constant, ok := ssa.ToConstInst(value); ok && constant != nil {
+		return constText(constant)
+	}
+	if parameter, ok := ssa.ToParameter(value); ok && parameter != nil {
+		name := parameter.GetName()
+		if rc != nil && name == "frame" {
+			rc.usesFrame = true
+		}
+		return name
+	}
+	if cast, ok := ssa.ToTypeCast(value); ok && cast != nil {
+		return rc.castExpr(cast)
+	}
+	if block, ok := ssa.ToBasicBlock(value); ok && block != nil {
+		return block.GetName()
+	}
+	if function, ok := ssa.ToFunction(value); ok && function != nil {
+		return function.GetName()
+	}
+	return assignName(value)
+}
+
+func (rc *renderCtx) exprByID(instruction ssa.Instruction, id int64) string {
+	if instruction == nil || id == 0 {
+		return "nil"
+	}
+	if rc != nil {
+		if s, ok := rc.inlinedExpr[id]; ok {
+			return s
+		}
+	}
+	value, ok := instruction.GetValueById(id)
+	if !ok || value == nil {
+		return fmt.Sprintf("v%d", id)
+	}
+	return rc.exprForValue(value)
+}
+
+func (rc *renderCtx) binaryExpr(value *ssa.BinOp) string {
+	if value == nil {
+		return "0x0"
+	}
+	left := rc.exprByID(value, value.X)
+	right := rc.exprByID(value, value.Y)
+	if sameRootValue(value, value.X, value.Y) {
+		switch value.Op {
+		case ssa.OpXor, ssa.OpSub:
+			return "0x0"
+		case ssa.OpAnd, ssa.OpOr:
+			return left
+		}
+	}
+	switch value.Op {
+	case ssa.OpAdd:
+		if isIntegerConstant(value, value.Y, 0) {
+			return left
+		}
+		if isIntegerConstant(value, value.X, 0) {
+			return right
+		}
+		if signed, ok := signedIntegerConstant(value, value.Y); ok && signed < 0 {
+			return left + " - 0x" + strconv.FormatUint(uint64(-signed), 16)
+		}
+		if signed, ok := signedIntegerConstant(value, value.X); ok && signed < 0 {
+			return right + " - 0x" + strconv.FormatUint(uint64(-signed), 16)
+		}
+	case ssa.OpSub:
+		if isIntegerConstant(value, value.Y, 0) {
+			return left
+		}
+		if strings.ContainsAny(right, "+-") && rc != nil && rc.inlinedExpr[rootValueID(value, value.Y)] != "" {
+			right = "(" + right + ")"
+		}
+	case ssa.OpMul:
+		if isIntegerConstant(value, value.Y, 1) {
+			return left
+		}
+		if isIntegerConstant(value, value.X, 1) {
+			return right
+		}
+	case ssa.OpShl, ssa.OpShr:
+		if isIntegerConstant(value, value.Y, 0) {
+			return left
+		}
+	}
+	symbol := binarySymbol(value.Op)
+	return left + " " + symbol + " " + right
+}
+
+func (rc *renderCtx) castExpr(cast *ssa.TypeCast) string {
+	if cast == nil {
+		return "0x0"
+	}
+	if constant, ok := constantSource(cast, cast.Value); ok {
+		return castConstantText(cast, constant)
+	}
+	innerValue, ok := cast.GetValueById(cast.Value)
+	if !ok || innerValue == nil {
+		return cCast(cast.GetType(), rc.exprByID(cast, cast.Value))
+	}
+	// If the inner cast expression was inlined as a complex pointer expression,
+	// apply identity pointer elimination directly.
+	if rc != nil && rc.inlinedExpr[cast.Value] != "" {
+		if isPointerType(cast.GetType()) && sameType(cast.GetType(), innerValue.GetType()) {
+			return rc.inlinedExpr[cast.Value]
+		}
+		return cCast(cast.GetType(), rc.inlinedExpr[cast.Value])
+	}
+	if bin, isBin := innerValue.(*ssa.BinOp); isBin && binaryFoldsAway(bin) {
+		if isPointerType(cast.GetType()) {
+			return "NULL"
+		}
+		if isBooleanType(cast.GetType()) {
+			return "false"
+		}
+		return "0x0"
+	}
+	// Identity pointer casts (e.g., (void *)frame where frame is already ptr64) carry no information.
+	if isPointerType(cast.GetType()) && sameType(cast.GetType(), innerValue.GetType()) {
+		return rc.exprForValue(innerValue)
+	}
+	// Collapse multi-step widening chains when they cleanly return to the underlying type.
+	outerName := cTypeName(cast.GetType())
+	outerBits := typeBits(cast.GetType())
+	cur := innerValue
+	for depth := 0; depth < 4; depth++ {
+		innerCast, isCast := ssa.ToTypeCast(cur)
+		if !isCast || innerCast == nil {
+			break
+		}
+		src, srcOK := innerCast.GetValueById(innerCast.Value)
+		if !srcOK || src == nil {
+			break
+		}
+		if sameType(cast.GetType(), innerCast.GetType()) {
+			return rc.exprForValue(innerCast)
+		}
+		srcBits := typeBits(src.GetType())
+		curBits := typeBits(innerCast.GetType())
+		if depth == 0 && sameType(cast.GetType(), src.GetType()) {
+			return rc.exprForValue(src)
+		}
+		if depth > 0 && outerBits > 0 && outerBits <= srcBits && cTypeName(src.GetType()) == outerName &&
+			sameIntegerSignedness(cast.GetType(), src.GetType()) {
+			return rc.exprForValue(src)
+		}
+		if depth == 0 && srcBits > 0 && curBits >= srcBits && outerBits >= curBits &&
+			sameIntegerSignedness(innerCast.GetType(), src.GetType()) {
+			return cCast(cast.GetType(), rc.exprForValue(src))
+		}
+		if srcBits > 0 && curBits >= srcBits && (outerBits == 0 || curBits >= outerBits) &&
+			sameIntegerSignedness(innerCast.GetType(), src.GetType()) {
+			cur = src
+			continue
+		}
+		break
+	}
+	return cCast(cast.GetType(), rc.exprForValue(innerValue))
+}
+
+func (rc *renderCtx) memoryReadExpression(value ssa.Value) (string, bool) {
+	if rc == nil || rc.function == nil || value == nil {
+		return "", false
+	}
+	prog := rc.function.GetProgram()
+	if prog == nil {
+		return "", false
+	}
+	for _, op := range rc.memOpsBySite[value.GetId()] {
+		if op == nil || op.OpKind != int64(ssadb.MemOpLoad) || op.TargetID <= 0 {
+			continue
+		}
+		return fmt.Sprintf("*(%s *)(%s)", cTypeName(value.GetType()), rc.memoryAddressExpr(value, op.TargetID)), true
+	}
+	return "", false
+}
+
+// memoryStoreExpressions renders the stores recorded at a value's site. A
+// store has no result value of its own, so its statement is emitted when the
+// stored value is reached in program order.
+func (rc *renderCtx) memoryStoreExpressions(value ssa.Value) []string {
+	if rc == nil || rc.function == nil || value == nil {
+		return nil
+	}
+	prog := rc.function.GetProgram()
+	if prog == nil {
+		return nil
+	}
+	var out []string
+	for _, op := range rc.memOpsBySite[value.GetId()] {
+		if op == nil || op.OpKind != int64(ssadb.MemOpStore) || op.TargetID <= 0 {
+			continue
+		}
+		stored := rc.exprByID(value, op.AuxValueID)
+		address := rc.exprByID(value, op.TargetID)
+		out = append(out, fmt.Sprintf("*(%s *)(%s) = %s;", cTypeName(value.GetType()), address, stored))
+	}
+	return out
+}
+
+func (rc *renderCtx) memoryAddressExpr(site ssa.Value, id int64) string {
+	if site != nil {
+		if target, ok := site.GetValueById(id); ok {
+			if bin, isBin := target.(*ssa.BinOp); isBin && bin != nil && (bin.Op == ssa.OpAdd || bin.Op == ssa.OpSub) && len(bin.GetUsers()) <= 1 {
+				return rc.binaryExpr(bin)
+			}
+		}
+	}
+	return rc.exprByID(site, id)
+}
+
+func (rc *renderCtx) callExpr(call *ssa.Call) string {
+	if call == nil {
+		return "call()"
+	}
+	target := rc.exprByID(call, call.Method)
+	args := call.GetValuesByIDs(call.Args)
+	if target == "select" && len(args) == 3 {
+		return fmt.Sprintf("(%s ? %s : %s)", rc.exprForValue(args[0]), rc.exprForValue(args[1]), rc.exprForValue(args[2]))
+	}
+	parts := make([]string, 0, len(args))
+	for _, value := range args {
+		parts = append(parts, rc.exprForValue(value))
+	}
+	return fmt.Sprintf("%s(%s)", target, strings.Join(parts, ", "))
+}
+
+func (rc *renderCtx) conditionExpr(instruction ssa.Instruction, id int64) string {
+	if instruction == nil || id == 0 {
+		return "true"
+	}
+	value, ok := instruction.GetValueById(id)
+	if !ok || value == nil {
+		return fmt.Sprintf("v%d", id)
+	}
+	switch typed := value.(type) {
+	case *ssa.BinOp:
+		return rc.binaryExpr(typed)
+	case *ssa.UnOp:
+		if typed.Op == ssa.OpNot {
+			if inverted, ok := rc.invertedCmp(typed); ok {
+				return inverted
+			}
+		}
+		return unarySymbol(typed.Op) + rc.exprByID(typed, typed.X)
+	case *ssa.TypeCast:
+		return cCast(typed.GetType(), rc.conditionExpr(typed, typed.Value))
+	default:
+		return rc.exprForValue(value)
+	}
+}
+
+func (rc *renderCtx) negatedCond(instruction ssa.Instruction, id int64) string {
+	if instruction != nil {
+		if value, ok := instruction.GetValueById(id); ok && value != nil {
+			if inverted, ok := rc.invertVal(value); ok {
+				return inverted
+			}
+		}
+	}
+	return "!(" + rc.conditionExpr(instruction, id) + ")"
+}
+
+func (rc *renderCtx) invertedCmp(value *ssa.UnOp) (string, bool) {
+	if value == nil {
+		return "", false
+	}
+	inner, ok := value.GetValueById(value.X)
+	if !ok || inner == nil {
+		return "", false
+	}
+	comparison, ok := inner.(*ssa.BinOp)
+	if !ok || comparison == nil {
+		return "", false
+	}
+	op, ok := oppositeComparison(comparison.Op)
+	if !ok {
+		return "", false
+	}
+	return fmt.Sprintf("%s %s %s", rc.exprByID(comparison, comparison.X), op, rc.exprByID(comparison, comparison.Y)), true
+}
+
+func (rc *renderCtx) invertVal(value ssa.Value) (string, bool) {
+	switch typed := value.(type) {
+	case *ssa.BinOp:
+		op, ok := oppositeComparison(typed.Op)
+		if !ok {
+			return "", false
+		}
+		return fmt.Sprintf("%s %s %s", rc.exprByID(typed, typed.X), op, rc.exprByID(typed, typed.Y)), true
+	case *ssa.TypeCast:
+		inner, ok := typed.GetValueById(typed.Value)
+		if !ok || inner == nil {
+			return "", false
+		}
+		return rc.invertVal(inner)
+	}
+	return "", false
+}
+
+// computeInlinedPointerExprs marks single-use same-block pointer-offset additions
+// and subtractions to fold directly into Load/Store/pointer chains instead of
+// emitting transient vN = ptr + 0x10; lines.
+func (rc *renderCtx) computeInlinedPointerExprs() {
+	if rc == nil || rc.function == nil {
+		return
+	}
+	for _, blockID := range rc.function.Blocks {
+		block, ok := rc.function.GetBasicBlockByID(blockID)
+		if !ok || block == nil {
+			continue
+		}
+		for _, instID := range block.Insts {
+			inst, ok := rc.function.GetInstructionById(instID)
+			if !ok || inst == nil {
+				continue
+			}
+			bin, ok := inst.(*ssa.BinOp)
+			if !ok || bin == nil || (bin.Op != ssa.OpAdd && bin.Op != ssa.OpSub) {
+				continue
+			}
+			if !isPointerType(bin.GetType()) || binaryFoldsAway(bin) {
+				continue
+			}
+			if rc.phiRefs[bin.GetId()] > 0 {
+				continue
+			}
+			if usesEntryBaseParam(bin, bin.X) || usesEntryBaseParam(bin, bin.Y) {
+				continue
+			}
+			if !rc.canInlinePointerBinOp(bin, blockID) {
+				continue
+			}
+			rc.inlinedExpr[bin.GetId()] = rc.binaryExpr(bin)
+		}
+	}
+}
+
+func usesEntryBaseParam(ref ssa.Instruction, id int64) bool {
+	val, ok := ref.GetValueById(id)
+	for depth := 0; depth < 4 && ok && val != nil; depth++ {
+		if cast, isCast := ssa.ToTypeCast(val); isCast && cast != nil {
+			val, ok = ref.GetValueById(cast.Value)
+			continue
+		}
+		if p, isParam := ssa.ToParameter(val); isParam && p != nil {
+			return strings.HasPrefix(p.GetName(), "entry_")
+		}
+		break
+	}
+	return false
+}
+
+func (rc *renderCtx) canInlinePointerBinOp(bin *ssa.BinOp, blockID int64) bool {
+	cur := ssa.Node(bin)
+	var finalUser ssa.Instruction
+	for depth := 0; depth < 6; depth++ {
+		users := cur.GetUsers()
+		if len(users) != 1 {
+			return false
+		}
+		u := users[0]
+		if u == nil || u.GetBlock() == nil || u.GetBlock().GetId() != blockID {
+			return false
+		}
+		if cast, isCast := u.(*ssa.TypeCast); isCast && cast != nil {
+			if !isPointerType(cast.GetType()) || !sameType(cast.GetType(), cur.(ssa.Value).GetType()) {
+				return false
+			}
+			if rc.phiRefs[cast.GetId()] > 0 {
+				return false
+			}
+			cur = cast
+			continue
+		}
+		finalUser = u
+		break
+	}
+	if finalUser == nil {
+		return false
+	}
+	curID := cur.(ssa.Value).GetId()
+	switch typed := finalUser.(type) {
+	case *ssa.BinOp:
+		if (typed.Op == ssa.OpAdd || typed.Op == ssa.OpSub) && isPointerType(typed.GetType()) {
+			return rootValueID(typed, typed.X) != rootValueID(typed, typed.Y)
+		}
+		return false
+	case *ssa.Call:
+		count := 0
+		for _, a := range typed.Args {
+			if a == curID {
+				count++
+			}
+		}
+		return count == 1
+	default:
+		return false
+	}
+}
+
+func renderInstructionAt(text *strings.Builder, instruction ssa.Instruction, indent string, rc *renderCtx) {
 	switch value := instruction.(type) {
 	case *ssa.ConstInst:
 		// Constants are rendered at their use sites.
 	case *ssa.BinOp:
-		if value.Op == ssa.OpStore {
-			fmt.Fprintf(text, "%s%s;\n", indent, storeExpression(value))
+		if rc != nil && rc.inlinedExpr[value.GetId()] != "" {
 			break
 		}
-		if !valueUsed(value) {
+		if !rc.isValueUsed(value) {
 			break
 		}
-		fmt.Fprintf(text, "%s%s = %s;\n", indent, assignName(value), binaryExpression(value))
+		fmt.Fprintf(text, "%s%s = %s;\n", indent, assignName(value), rc.binaryExpr(value))
 	case *ssa.UnOp:
-		if value.Op == ssa.OpLoad || value.Op == ssa.OpSpill {
-			// A memory read is an event at a fixed point in the instruction
-			// stream, so it keeps a line of its own. Inlining it at the use site
-			// would move the read past a later write.
-			fmt.Fprintf(text, "%s%s = %s;\n", indent, assignName(value), derefExpression(value))
+		if expression, ok := rc.memoryReadExpression(value); ok {
+			fmt.Fprintf(text, "%s%s = %s;\n", indent, assignName(value), expression)
 			break
 		}
-		if !valueUsed(value) {
+		if !rc.isValueUsed(value) {
 			break
 		}
-		fmt.Fprintf(text, "%s%s = %s%s;\n", indent, assignName(value), unarySymbol(value.Op), valueNameByID(value, value.X))
+		fmt.Fprintf(text, "%s%s = %s%s;\n", indent, assignName(value), unarySymbol(value.Op), rc.exprByID(value, value.X))
 	case *ssa.Call:
-		expression := callExpression(value)
+		expression := rc.callExpr(value)
 		if isVoidType(value.GetType()) {
 			fmt.Fprintf(text, "%s%s;\n", indent, expression)
-		} else if valueUsed(value) {
+		} else if rc.isValueUsed(value) {
 			fmt.Fprintf(text, "%s%s = %s;\n", indent, assignName(value), expression)
 		} else {
 			fmt.Fprintf(text, "%s%s;\n", indent, expression)
@@ -561,17 +1340,26 @@ func renderInstructionAt(text *strings.Builder, instruction ssa.Instruction, ind
 		log.Errorf("ssa2source: unexpected side effect %q in %s", value.GetName(), functionOf(value))
 		fmt.Fprintf(text, "%s/* unexpected side effect: %s */\n", indent, sanitizeComment(value.GetName()))
 	case *ssa.Undefined:
-		if !valueUsed(value) {
+		if expression, ok := rc.memoryReadExpression(value); ok {
+			fmt.Fprintf(text, "%s%s = %s;\n", indent, assignName(value), expression)
+			break
+		}
+		if !rc.isValueUsed(value) {
 			break
 		}
 		fmt.Fprintf(text, "%s%s = undefined; /* undefined source */\n", indent, assignName(value))
 	case *ssa.Parameter:
 		fmt.Fprintf(text, "%s%s = parameter;\n", indent, assignName(value))
 	case *ssa.Panic:
-		fmt.Fprintf(text, "%spanic(%s);\n", indent, valueNameByID(value, value.Info))
+		fmt.Fprintf(text, "%spanic(%s);\n", indent, rc.exprByID(value, value.Info))
 	case *ssa.Return:
-		if values := joinValues(value.GetValues()); values != "" {
-			fmt.Fprintf(text, "%sreturn %s;\n", indent, values)
+		if len(value.GetValues()) > 0 {
+			vals := value.GetValues()
+			parts := make([]string, 0, len(vals))
+			for _, v := range vals {
+				parts = append(parts, rc.exprForValue(v))
+			}
+			fmt.Fprintf(text, "%sreturn %s;\n", indent, strings.Join(parts, ", "))
 		} else {
 			text.WriteString(indent + "return;\n")
 		}
@@ -579,6 +1367,11 @@ func renderInstructionAt(text *strings.Builder, instruction ssa.Instruction, ind
 		// Structured rendering handles phis and terminators.
 	default:
 		fmt.Fprintf(text, "%s%s = %s;\n", indent, assignNameIfValue(instruction), instruction.String())
+	}
+	if value, ok := instruction.(ssa.Value); ok {
+		for _, store := range rc.memoryStoreExpressions(value) {
+			fmt.Fprintf(text, "%s%s\n", indent, store)
+		}
 	}
 }
 

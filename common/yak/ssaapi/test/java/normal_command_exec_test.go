@@ -151,7 +151,9 @@ var tests = []TestCaseSimple{
         return modelMap;
     }
 `},
-	{"aTaintCase0128", true, []string{"\"mkdir\"", "\"|\"", "Parameter-cmd", "Undefined-Runtime"},
+	// Post-tested do-while always runs its body at least once before exiting,
+	// so `a = cmd + "|"` overwrites the pre-loop `"mkdir"` on every exit path.
+	{"aTaintCase0128", true, []string{"\"|\"", "Parameter-cmd", "Undefined-Runtime"},
 		`/**
      * DoStatement
      * @param cmd

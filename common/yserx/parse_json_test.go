@@ -34,7 +34,6 @@ func TestParseJavaSerialized_1(t *testing.T) {
 	if err != nil {
 		log.Errorf(err.Error())
 		panic(1)
-		return
 	}
 	_ = res
 

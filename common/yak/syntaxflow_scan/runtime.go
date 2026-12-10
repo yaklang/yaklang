@@ -46,7 +46,7 @@ func effectiveRuleWorkLimit(configured int64, totalLines int) int64 {
 	return scaled
 }
 
-func (m *scanManager) StartQuerySF(startIndex ...int64) error {
+func (m *scanManager) StartQuerySF(startIndex ...int64) (retErr error) {
 	scanStart := time.Now()
 	defer func() {
 		// 记录扫描耗时，但不在这里输出 Scan Summary
@@ -56,8 +56,7 @@ func (m *scanManager) StartQuerySF(startIndex ...int64) error {
 		if err := recover(); err != nil {
 			log.Errorf("error: panic: %v", err)
 			utils.PrintCurrentGoroutineRuntimeStack()
-			m.taskRecorder.Reason = fmt.Sprintf("%v", err)
-			m.status = schema.SYNTAXFLOWSCAN_ERROR
+			retErr = fmt.Errorf("syntaxflow scan panic: %v", err)
 		}
 	}()
 
@@ -86,6 +85,7 @@ func (m *scanManager) StartQuerySF(startIndex ...int64) error {
 		concurrency = int(m.Config.GetScanConcurrency())
 	}
 	swg := utils.NewSizedWaitGroup(concurrency)
+	defer swg.Wait()
 	for rule := range m.ruleChan {
 		if m.IsPause() || m.IsStop() {
 			break
@@ -110,7 +110,7 @@ func (m *scanManager) StartQuerySF(startIndex ...int64) error {
 			// Mode and language mismatches are known before the rule starts. Count
 			// them in the same task index, but do not spend a worker or a task-row
 			// write on each one. The scan's terminal SaveTask persists the totals.
-			if reason, skip := deterministicRuleSkip(m.ignoreLanguage(), rule, target); skip {
+			if reason, skip := m.deterministicRuleSkip(rule, target); skip {
 				m.skipRule(queryTargetName(target), rule.RuleName, reason)
 				continue
 			}
@@ -188,30 +188,64 @@ func ruleMatchesQueryTarget(rule *schema.SyntaxFlowRule, target ssaapi.SyntaxFlo
 	}
 }
 
-func (m *scanManager) ignoreLanguage() bool {
-	return m != nil && m.Config != nil && m.Config.GetScanIgnoreLanguage()
+func (m *scanManager) deterministicRuleSkip(rule *schema.SyntaxFlowRule, target ssaapi.SyntaxFlowQueryInstance) (string, bool) {
+	var sourceLanguage ssaconfig.Language
+	if !m.Config.allLanguages {
+		sourceLanguage = m.Config.GetLanguage()
+	}
+	return deterministicRuleSkip(m.Config.GetScanIgnoreLanguage(), sourceLanguage, m.selectedRuleLanguages(), rule, target)
+}
+
+// selectedRuleLanguages is the language allowlist named by the scan's rule
+// filter. It lets an explicit C/C++ group selection run those rules regardless
+// of the compiled program's own language.
+func (m *scanManager) selectedRuleLanguages() map[ssaconfig.Language]struct{} {
+	if m == nil || m.Config == nil {
+		return nil
+	}
+	// Stage pruning can replace the DB filter with a list of rule IDs.
+	if prep := m.Config.rulePreparation; prep != nil && prep.project != nil {
+		return prep.project.GetRuleFilterLanguageSet()
+	}
+	return m.Config.GetRuleFilterLanguageSet()
 }
 
 // deterministicRuleSkip reports mismatches that do not depend on other rules
 // having already run. Struct-already-ran stays in Query so a rule can observe
 // work finished by an earlier worker.
-func deterministicRuleSkip(ignoreLanguage bool, rule *schema.SyntaxFlowRule, target ssaapi.SyntaxFlowQueryInstance) (string, bool) {
+func deterministicRuleSkip(ignoreLanguage bool, sourceLanguage ssaconfig.Language, selected map[ssaconfig.Language]struct{}, rule *schema.SyntaxFlowRule, target ssaapi.SyntaxFlowQueryInstance) (string, bool) {
 	if rule == nil || target == nil {
 		return "", false
 	}
 	if !ruleMatchesQueryTarget(rule, target) {
 		return "skipped: target-mode mismatch", true
 	}
-	if !ignoreLanguage && !rule.IsSourceMode() && rule.Language != ssaconfig.General &&
-		!ssaconfig.SameLanguage(ssaconfig.Language(rule.Language), target.GetLanguage()) {
+	language := target.GetLanguage()
+	var allowed map[ssaconfig.Language]struct{}
+	if rule.IsSourceMode() {
+		language = sourceLanguage
+	} else {
+		allowed = ruleLanguageAllowlist(selected, language)
+	}
+	if !scanRuleMatchesLanguage(rule.Language, language, allowed, ignoreLanguage) {
 		return "skipped: language mismatch", true
 	}
 	return "", false
 }
 
+// ruleLanguageAllowlist is the explicit rule-filter selection when it named a
+// language. Otherwise it is the target frontend's declared rule languages
+// (C++ declares C), which is what makes the C/C++ split work without a filter.
+func ruleLanguageAllowlist(selected map[ssaconfig.Language]struct{}, target ssaconfig.Language) map[ssaconfig.Language]struct{} {
+	if len(selected) > 0 {
+		return selected
+	}
+	return ssaapi.RuleLanguagesFor(target)
+}
+
 func (m *scanManager) Query(rule *schema.SyntaxFlowRule, target ssaapi.SyntaxFlowQueryInstance, queryOptions ...ssaapi.QueryOption) {
 	targetName := queryTargetName(target)
-	if reason, skip := deterministicRuleSkip(m.ignoreLanguage(), rule, target); skip {
+	if reason, skip := m.deterministicRuleSkip(rule, target); skip {
 		m.skipRule(targetName, rule.RuleName, reason)
 		return
 	}
@@ -233,26 +267,20 @@ func (m *scanManager) Query(rule *schema.SyntaxFlowRule, target ssaapi.SyntaxFlo
 	// step (analyze_context.go). 0 means no budget (legacy behavior).
 	ruleTimeout := m.Config.GetScanRuleTimeout()
 	ruleCtx := m.ctx
-	var ruleCancel context.CancelFunc
-	// A per-rule cancelable ctx is ALWAYS created (even when ruleTimeout==0) so
-	// the total-work budget below has a per-rule cancel to trip without
-	// affecting the whole scan ctx. The deadline still propagates via
-	// QueryWithContext -> OperationConfig.ctx -> AnalyzeContext.check ctx.Done().
 	if ruleTimeout > 0 {
-		ruleCtx, ruleCancel = context.WithTimeout(m.ctx, ruleTimeout)
-	} else {
-		ruleCtx, ruleCancel = context.WithCancel(m.ctx)
+		var cancelTimeout context.CancelFunc
+		ruleCtx, cancelTimeout = context.WithTimeout(ruleCtx, ruleTimeout)
+		defer cancelTimeout()
 	}
-	defer ruleCancel()
 
 	// Per-rule total-work budget: bounds cumulative fanout work (per
 	// <typeName>/<getReturns>/.../dataflow source element) across the rule's
 	// opcodes so a heavy rule bails at N operations instead of doing tens of
 	// millions of per-element MergeAnchor(Clone)+AppendPredecessor ops that hang
 	// for hours even within the wall-clock budget. Exceeding it cancels ruleCtx
-	// (via ruleCancel) so the existing ctx-bail path surfaces partial results.
-	// 0 means no work budget (only the wall-clock RuleTimeout applies).
-	baseWorkLimit := m.Config.GetScanRuleWorkLimit()
+	// so the existing ctx-bail path surfaces partial results. Zero disables the
+	// rule work cap while preserving usage telemetry and optional library caps.
+	baseWorkLimit := max(int64(0), m.Config.GetScanRuleWorkLimit())
 	totalLines := 0
 	if lineCounter, ok := target.(interface{ TotalLines() int }); ok {
 		totalLines = lineCounter.TotalLines()
@@ -264,10 +292,9 @@ func (m *scanManager) Query(rule *schema.SyntaxFlowRule, target ssaapi.SyntaxFlo
 				targetName, baseWorkLimit, workLimit, totalLines)
 		}
 	}
-	var workBudget *sfvm.RuleWorkBudget
-	if workLimit > 0 {
-		workBudget = sfvm.NewRuleWorkBudget(workLimit, ruleCancel)
-	}
+	ruleCtx, cancelWork := context.WithCancelCause(ruleCtx)
+	defer cancelWork(nil)
+	workBudget := sfvm.NewScanWorkBudget(workLimit, m.Config.GetScanIncludeWorkLimit(), func() { cancelWork(sfvm.ErrRuleWorkLimitExceeded) })
 
 	// 将查询逻辑包装到函数中
 	ruleStartedAt := time.Now()
@@ -283,9 +310,8 @@ func (m *scanManager) Query(rule *schema.SyntaxFlowRule, target ssaapi.SyntaxFlo
 				m.processMonitor.UpdateRuleStatus(targetName, rule.RuleName, f, info)
 			}),
 			ssaapi.QueryWithSourceResultCallback(func(batch *ssaapi.SyntaxFlowResult) {
-				if batch != nil {
-					m.notifyResult(batch)
-				}
+				// The monitor dispatches result callbacks for both source batches and completed queries.
+				m.processMonitor.PublishResult(batch)
 			}),
 			ssaapi.QueryWithProjectId(m.Config.GetProjectID()),
 		)
@@ -296,9 +322,7 @@ func (m *scanManager) Query(rule *schema.SyntaxFlowRule, target ssaapi.SyntaxFlo
 				rt.SubmitRisk(risk, audits...)
 			}))
 		}
-		if workBudget != nil {
-			option = append(option, ssaapi.QueryWithWorkBudget(workBudget))
-		}
+		option = append(option, ssaapi.QueryWithWorkBudget(workBudget))
 		if m.Config != nil && (m.Config.GetSyntaxFlowMemory() ||
 			m.Config.GetSyntaxFlowResultKind() == ssaconfig.SFResultSaveMemory) {
 			option = append(option, ssaapi.QueryWithMemory())
@@ -315,15 +339,15 @@ func (m *scanManager) Query(rule *schema.SyntaxFlowRule, target ssaapi.SyntaxFlo
 
 		// Detect a per-rule budget bail. A parent scan cancellation is not a
 		// rule-timeout event, so check the cancellation cause instead of treating
-		// every non-nil ruleCtx.Err() as a timeout. workBudget.Exceeded() covers
-		// the work-budget case even when ruleTimeout==0.
-		bailedByWork := workBudget != nil && workBudget.Exceeded()
+		// every non-nil ruleCtx.Err() as a timeout.
+		bailedByWork := workBudget.Exceeded() || errors.Is(context.Cause(ruleCtx), sfvm.ErrRuleWorkLimitExceeded) ||
+			(errors.Is(err, sfvm.ErrRuleWorkLimitExceeded) && !workBudget.IncludeTruncated())
 		bailedByTimeout := ruleTimeout > 0 && errors.Is(context.Cause(ruleCtx), context.DeadlineExceeded)
 		bailedByBudget := bailedByWork || bailedByTimeout
 		bailReason := ""
 		switch {
 		case bailedByWork:
-			bailReason = fmt.Sprintf("work-limit=%d visited=%d", workBudget.Limit(), workBudget.Visited())
+			bailReason = fmt.Sprintf("work-limit=%d visited=%d", workLimit, workBudget.Visited())
 		case bailedByTimeout:
 			bailReason = fmt.Sprintf("rule-timeout=%s", ruleTimeout)
 		}
@@ -340,7 +364,7 @@ func (m *scanManager) Query(rule *schema.SyntaxFlowRule, target ssaapi.SyntaxFlo
 				rule.RuleName, targetName, bailReason)
 			m.processMonitor.UpdateRuleStatus(targetName, rule.RuleName, 1,
 				fmt.Sprintf("partial result: per-rule budget (%s)", bailReason))
-			m.errorCallback("program %s exc rule %s hit per-rule budget (%s), bailed",
+			m.callback.Error(m.taskID, m.getStatus(), "program %s exc rule %s hit per-rule budget (%s), bailed",
 				targetName, rule.RuleName, bailReason)
 		} else if err == nil {
 			m.StatusTask(res)
@@ -364,15 +388,12 @@ func (m *scanManager) Query(rule *schema.SyntaxFlowRule, target ssaapi.SyntaxFlo
 			resultStatus = "partial"
 		case err != nil:
 			resultStatus = "failed"
+		case workBudget.IncludeTruncated():
+			resultStatus = "partial"
 		}
 		var riskCount int64
 		if res != nil {
 			riskCount = int64(res.RiskCount())
-		}
-		var workLimitValue, workVisited int64
-		if workBudget != nil {
-			workLimitValue = int64(workBudget.Limit())
-			workVisited = int64(workBudget.Visited())
 		}
 		errorMessage := ""
 		if err != nil {
@@ -381,9 +402,10 @@ func (m *scanManager) Query(rule *schema.SyntaxFlowRule, target ssaapi.SyntaxFlo
 			errorMessage = bailReason
 		}
 		ruleDuration := time.Since(ruleStartedAt)
-		log.Infof("[code-scan-rule] program=%q rule=%q status=%s duration=%s duration_ms=%d risks=%d work_limit=%d work_visited=%d error=%q",
+		log.Infof("[code-scan-rule] program=%q rule=%q status=%s duration=%s duration_ms=%d risks=%d work_limit=%d work_visited=%d error=%q include_work_limit=%d include_work_visited=%d include_cold=%d include_hits=%d include_truncated=%t",
 			targetName, rule.RuleName, resultStatus, ruleDuration, ruleDuration.Milliseconds(), riskCount,
-			workLimitValue, workVisited, errorMessage)
+			workLimit, workBudget.Visited(), errorMessage, workBudget.IncludeWorkLimit(), workBudget.IncludeWorkVisited(),
+			workBudget.IncludeColdCount(), workBudget.IncludeCacheHits(), workBudget.IncludeTruncated())
 
 		if enableRulePerf && ruleRecorder != nil {
 			snapshots := ruleRecorder.Snapshot()
@@ -439,22 +461,21 @@ func (m *scanManager) notifyResult(res *ssaapi.SyntaxFlowResult) {
 	if m.Config.resultCallback != nil {
 		m.Config.resultCallback(&ScanResult{
 			TaskID: m.taskID,
-			Status: m.status,
+			Status: m.getStatus(),
 			Result: res,
 		})
 	}
 }
 
-// notifyDone 在任务真正结束后补发一次终态结果回调。source 流式批处理会在
-// 规则完成计数之前同步触发 notifyResult，导致调用方只能看到 executing；
-// 这里在 Stop() 之前显式补发 done，保证结果回调一定能收到终态。
-func (m *scanManager) notifyDone() {
+// notifyCompletion publishes the final status after the task and its results
+// are available to clients.
+func (m *scanManager) notifyCompletion() {
 	if m == nil || m.Config == nil || m.Config.resultCallback == nil {
 		return
 	}
 	m.Config.resultCallback(&ScanResult{
 		TaskID: m.taskID,
-		Status: m.status,
+		Status: m.getStatus(),
 	})
 }
 
@@ -474,7 +495,7 @@ func (m *scanManager) saveReport() {
 }
 
 func (m *scanManager) errorCallback(format string, a ...interface{}) {
-	m.callback.Error(m.taskID, m.status, format, a...)
+	m.callback.Error(m.taskID, m.getStatus(), format, a...)
 	log.Errorf(format, a...)
 }
 

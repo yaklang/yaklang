@@ -1,0 +1,60 @@
+desc(
+	mode: "source"
+	language: "scala"
+	title: "Akka HTTP Cookie 关闭 Secure"
+	title_zh: "Akka HTTP Cookie 关闭 Secure"
+	type: vuln
+	level: "middle"
+	rule_id: "scala-akka-cookie-secure-false"
+	risk: "cookie-security"
+	cwe: "CWE-614"
+	desc: <<<DESC
+### 规则说明
+Akka HTTP 的 `HttpCookie` 显式设置 `secure = false` 后，浏览器会在明文 HTTP 请求中发送该 Cookie。会话标识可能被网络路径上的攻击者窃听。
+
+### 风险类型
+cookie-security
+
+### 影响
+攻击者可以嗅探并复用会话 Cookie，劫持登录状态；在支持 HTTP 的站点上，降级请求会进一步扩大泄露面。
+
+### 检测方式
+源码模式正则扫描 `.scala` 文件文本，不构建 SSA。命中只说明出现了对应写法，不能单独证明配置生效或数据来自外部输入；注释、字符串和文档里的相同文本也会命中。
+正则在 `HttpCookie(` 调用中查找 `secure = false`，不覆盖 Play 的 `Cookie`。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+- 生产环境 Cookie 设置 `secure = true`，只通过 HTTPS 提供站点。
+- 启用 HSTS，阻止浏览器自动降级到 HTTP。
+- 本地调试使用独立配置，不要把 `secure = false` 带入生产。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-614: Sensitive Cookie in HTTPS Session Without 'Secure' Attribute](https://cwe.mitre.org/data/definitions/614.html)
+[Akka HTTP HttpCookie](https://doc.akka.io/docs/akka-http/current/common/http-model.html)
+REFERENCE
+	alert_num: 1
+	"file://bad.scala": <<<POS
+import akka.http.scaladsl.model.headers.HttpCookie
+
+object Bad {
+  val sessionCookie = HttpCookie("sid", value, secure = false)
+}
+POS
+	"safefile://ok.scala": <<<NEG
+import akka.http.scaladsl.model.headers.HttpCookie
+
+object Ok {
+  val sessionCookie = HttpCookie("sid", value, secure = true, httpOnly = true)
+}
+NEG
+)
+
+${*.scala}.pattern_regex(/(?s)\bHttpCookie\([^)]*secure\s*=\s*false/) as $sink
+
+alert $sink for {
+	level: "middle",
+	title: "Akka HTTP Cookie 关闭 Secure",
+	title_zh: "Akka HTTP Cookie 关闭 Secure",
+	message: "Akka HTTP HttpCookie 设置 secure = false，Cookie 会随明文 HTTP 发送。",
+	risk: "cookie-security",
+}

@@ -2,12 +2,13 @@ package aicommon
 
 import (
 	"context"
+	"errors"
 	"fmt"
-	"image"
 	"io"
 	"strings"
 
 	"github.com/yaklang/yaklang/common/ai"
+	"github.com/yaklang/yaklang/common/ai/aid/aicommon/aiconfig"
 	"github.com/yaklang/yaklang/common/ai/aid/aimedia"
 	"github.com/yaklang/yaklang/common/ai/aispec"
 	"github.com/yaklang/yaklang/common/schema"
@@ -56,11 +57,30 @@ func (c *Config) DescribeImage(ctx context.Context, img *aimedia.Image, question
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	policy := c.GetImageInputConfig()
-	view, err := aimedia.Derive(ctx, img, image.Rectangle{}, int(policy.MaxLongEdge))
+	deliverySpec := ModelDeliverySpec(policy)
+	var view *aimedia.View
+	var err error
+	if c.HasImageResources() {
+		catalog, catalogErr := c.GetImageCatalog()
+		if catalogErr != nil {
+			return "", catalogErr
+		}
+		view, err = catalog.DeriveView(ctx, img, deliverySpec)
+	} else {
+		view, err = aimedia.DeriveWithSpec(ctx, img, deliverySpec)
+	}
 	if err != nil {
 		return "", err
 	}
-	visualTokens := aimedia.EstimateImageTokens(view.Image.Width, view.Image.Height, "conservative")
+	visionModel, err := c.ResolveVisionModel()
+	if err != nil {
+		if !errors.Is(err, aiconfig.ErrNoConfigAvailable) {
+			return "", err
+		}
+		visionModel = nil
+	}
+	resolvedEstimator := ResolveImageTokenEstimator(visionModel)
+	visualTokens := aimedia.EstimateImageTokens(view.Image.Width, view.Image.Height, string(resolvedEstimator.Estimator))
 	if visualTokens > policy.VisualTokenLimit {
 		return "", fmt.Errorf("image exceeds vision token budget; request a crop or increase the visual budget")
 	}
@@ -112,6 +132,9 @@ func (c *Config) DescribeImage(ctx context.Context, img *aimedia.Image, question
 		_, _ = emitter.EmitJSON(schema.EVENT_TYPE_STRUCTURED, "image_context", map[string]any{
 			"state": "read", "route": "vision", "model": resp.GetModelName(),
 			"provider": resp.GetProviderName(), "image_count": 1,
+			"image_token_estimator": string(resolvedEstimator.Estimator),
+			"estimator_source":      resolvedEstimator.Source,
+			"estimator_vendor":      resolvedEstimator.Vendor,
 		})
 	}
 	return ShrinkTextBlockByTokens(string(text), 4096), nil

@@ -19,12 +19,12 @@ desc(
 package org.learn;
 import java.util.ArrayList;
 public class DemoForClassName {
-private static void demoCreateThread(String userInput) throws ClassNotFoundException, IllegalAccessException, InstantiationException, InterruptedException {
-Class<?> loadClass = Class.forName(userInput + "MyThread"); // userInput来自外部不可信源
-Thread thread = (Thread) loadClass.newInstance(); // 对加载的类进行实例化
-thread.start();
-thread.join();
-}
+    private static void demoCreateThread(String userInput) throws ClassNotFoundException, IllegalAccessException, InstantiationException, InterruptedException {
+        Class<?> loadClass = Class.forName(userInput + "MyThread"); // userInput来自外部不可信源
+        Thread thread = (Thread) loadClass.newInstance(); // 对加载的类进行实例化
+        thread.start();
+        thread.join();
+    }
 }
 ```
 攻击者可能构造 `userInput` 为 `com.example.MaliciousClass`，如果 `com.example.MaliciousClass` 存在于类路径中且其构造函数或初始化块包含恶意代码，当调用 `newInstance()` 时，恶意代码将被执行。
@@ -48,18 +48,18 @@ import java.util.Arrays;
 import java.util.List;
 private static final List<String> ALLOWED_CLASSES = Arrays.asList("org.learn.MyThread1", "org.learn.MyThread2"); // 定义允许加载的类白名单
 private static void demoCreateThreadSafe(String userInput) throws ClassNotFoundException, IllegalAccessException, InstantiationException, InterruptedException {
-String classNameToLoad = userInput + "MyThread"; // 假设 userInput 可能影响最终类名
-if (!ALLOWED_CLASSES.contains(classNameToLoad)) {
-throw new IllegalArgumentException("不允许加载此类: " + classNameToLoad);
-}
-Class<?> loadClass = Class.forName(classNameToLoad);
-// 验证加载的类是否实现或继承了预期的安全接口/基类
-if (!Thread.class.isAssignableFrom(loadClass)) {
-throw new IllegalArgumentException("加载的类不是 Thread 的子类");
-}
-Thread thread = (Thread) loadClass.newInstance();
-thread.start();
-thread.join();
+    String classNameToLoad = userInput + "MyThread"; // 假设 userInput 可能影响最终类名
+    if (!ALLOWED_CLASSES.contains(classNameToLoad)) {
+        throw new IllegalArgumentException("不允许加载此类: " + classNameToLoad);
+    }
+    Class<?> loadClass = Class.forName(classNameToLoad);
+    // 验证加载的类是否实现或继承了预期的安全接口/基类
+    if (!Thread.class.isAssignableFrom(loadClass)) {
+        throw new IllegalArgumentException("加载的类不是 Thread 的子类");
+    }
+    Thread thread = (Thread) loadClass.newInstance();
+    thread.start();
+    thread.join();
 }
 ```
 #### 3. 限制加载类的权限或操作
@@ -96,18 +96,18 @@ import java.util.List;
 private static final List<String> ALLOWED_CLASSES = Arrays.asList("org.learn.MyThread1", "org.learn.MyThread2"); // 定义允许加载的类白名单
 private static void demoCreateThreadSafe(String userInput) throws ClassNotFoundException,
 IllegalAccessException, InstantiationException, InterruptedException {
-String classNameToLoad = userInput + "MyThread"; // 假设 userInput 可能影响最终类名
-if (!ALLOWED_CLASSES.contains(classNameToLoad)) {
-throw new IllegalArgumentException("不允许加载此类: " + classNameToLoad);
-}
-Class<?> loadClass = Class.forName(classNameToLoad);
-// 验证加载的类是否实现或继承了预期的安全接口/基类
-if (!Thread.class.isAssignableFrom(loadClass)) {
-throw new IllegalArgumentException("加载的类不是 Thread 的子类");
-}
-Thread thread = (Thread) loadClass.newInstance();
-thread.start();
-thread.join();
+    String classNameToLoad = userInput + "MyThread"; // 假设 userInput 可能影响最终类名
+    if (!ALLOWED_CLASSES.contains(classNameToLoad)) {
+        throw new IllegalArgumentException("不允许加载此类: " + classNameToLoad);
+    }
+    Class<?> loadClass = Class.forName(classNameToLoad);
+    // 验证加载的类是否实现或继承了预期的安全接口/基类
+    if (!Thread.class.isAssignableFrom(loadClass)) {
+        throw new IllegalArgumentException("加载的类不是 Thread 的子类");
+    }
+    Thread thread = (Thread) loadClass.newInstance();
+    thread.start();
+    thread.join();
 }
 ```
 #### 3. 限制加载类的权限或操作
@@ -131,13 +131,13 @@ SOLUTION
 package org.learn;
 import java.util.ArrayList;
 public class DemoForClassName {
-private static void demoCreateThread(String userInput) throws ClassNotFoundException,
-IllegalAccessException, InstantiationException, InterruptedException {
-Class<?> loadClass = Class.forName(userInput + "MyThread"); // userInput来自外部不可信源
-Thread thread = (Thread) loadClass.newInstance(); // 对加载的类进行实例化
-thread.start();
-thread.join();
-}
+    private static void demoCreateThread(String userInput) throws ClassNotFoundException,
+    IllegalAccessException, InstantiationException, InterruptedException {
+        Class<?> loadClass = Class.forName(userInput + "MyThread"); // userInput来自外部不可信源
+        Thread thread = (Thread) loadClass.newInstance(); // 对加载的类进行实例化
+        thread.start();
+        thread.join();
+    }
 }
 ```
 攻击者可能构造 `userInput` 为 `com.example.MaliciousClass`，如果 `com.example.MaliciousClass` 存在于类路径中且其构造函数或初始化块包含恶意代码，当调用 `newInstance()` 时，恶意代码将被执行。
@@ -171,6 +171,18 @@ UNSAFE
 package org.learn;
 import java.util.ArrayList;
 public class DemoForClassName {
+    static class NativeLoader extends ClassLoader {
+        @Override
+        protected String findLibrary(String libname) {
+            String nativeDir = "/tmp/native";
+            java.io.File dllFile = new java.io.File(nativeDir, "lib" + libname + ".so");
+            return dllFile.getAbsolutePath();
+        }
+        @Override
+        public String toString() {
+            return "loader:" + getClass().getName() + "/" + System.getProperty("user.dir");
+        }
+    }
     private static void demoCreateThread(String userInput) throws ClassNotFoundException,
             IllegalAccessException, InstantiationException, InterruptedException {
         Class<?> loadClass = Class.forName("org.my.MyThread");

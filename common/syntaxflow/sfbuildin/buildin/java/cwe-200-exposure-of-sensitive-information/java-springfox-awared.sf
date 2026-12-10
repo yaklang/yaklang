@@ -15,14 +15,14 @@ Springfox 是一个用于生成 Spring Boot 应用程序的 API 文档的库，�
 @EnableSwagger2
 @Configuration
 public class SwaggerConfig {
-@Bean
-public Docket api() {
-return new Docket(DocumentationType.SWAGGER_2)
-.select()
-.apis(RequestHandlerSelectors.any())
-.paths(PathSelectors.any())
-.build();
-}
+    @Bean
+    public Docket api() {
+        return new Docket(DocumentationType.SWAGGER_2)
+        .select()
+        .apis(RequestHandlerSelectors.any())
+        .paths(PathSelectors.any())
+        .build();
+    }
 }
 ```
 上述配置将允许访问所有API接口的文档，包括潜在的敏感接口。
@@ -41,15 +41,15 @@ DESC
 @Configuration
 @EnableWebSecurity
 public class SecurityConfig extends WebSecurityConfigurerAdapter {
-@Override
-protected void configure(HttpSecurity http) throws Exception {
-http
-.authorizeRequests()
-.antMatchers("/swagger-ui.html", "/swagger-resources/**", "/v2/api-docs", "/webjars/**").authenticated()
-.anyRequest().permitAll()
-.and()
-.formLogin();
-}
+    @Override
+    protected void configure(HttpSecurity http) throws Exception {
+        http
+        .authorizeRequests()
+        .antMatchers("/swagger-ui.html", "/swagger-resources/**", "/v2/api-docs", "/webjars/**").authenticated()
+        .anyRequest().permitAll()
+        .and()
+        .formLogin();
+    }
 }
 ```
 #### 2. 限制暴露的API范围
@@ -57,11 +57,11 @@ http
 ```java
 @Bean
 public Docket api() {
-return new Docket(DocumentationType.SWAGGER_2)
-.select()
-.apis(RequestHandlerSelectors.basePackage("com.yourcompany.api.public")) // 只扫描公开API所在的包
-.paths(PathSelectors.ant("/api/**")) // 只暴露/api/开头的路径
-.build();
+    return new Docket(DocumentationType.SWAGGER_2)
+    .select()
+    .apis(RequestHandlerSelectors.basePackage("com.yourcompany.api.public")) // 只扫描公开API所在的包
+    .paths(PathSelectors.ant("/api/**")) // 只暴露/api/开头的路径
+    .build();
 }
 ```
 #### 3. 在生产环境中关闭Swagger UI
@@ -93,15 +93,15 @@ alert $config for {
 @Configuration
 @EnableWebSecurity
 public class SecurityConfig extends WebSecurityConfigurerAdapter {
-@Override
-protected void configure(HttpSecurity http) throws Exception {
-http
-.authorizeRequests()
-.antMatchers("/swagger-ui.html", "/swagger-resources/**", "/v2/api-docs", "/webjars/**").authenticated()
-.anyRequest().permitAll()
-.and()
-.formLogin();
-}
+    @Override
+    protected void configure(HttpSecurity http) throws Exception {
+        http
+        .authorizeRequests()
+        .antMatchers("/swagger-ui.html", "/swagger-resources/**", "/v2/api-docs", "/webjars/**").authenticated()
+        .anyRequest().permitAll()
+        .and()
+        .formLogin();
+    }
 }
 ```
 #### 2. 限制暴露的API范围
@@ -109,11 +109,11 @@ http
 ```java
 @Bean
 public Docket api() {
-return new Docket(DocumentationType.SWAGGER_2)
-.select()
-.apis(RequestHandlerSelectors.basePackage("com.yourcompany.api.public")) // 只扫描公开API所在的包
-.paths(PathSelectors.ant("/api/**")) // 只暴露/api/开头的路径
-.build();
+    return new Docket(DocumentationType.SWAGGER_2)
+    .select()
+    .apis(RequestHandlerSelectors.basePackage("com.yourcompany.api.public")) // 只扫描公开API所在的包
+    .paths(PathSelectors.ant("/api/**")) // 只暴露/api/开头的路径
+    .build();
 }
 ```
 #### 3. 在生产环境中关闭Swagger UI
@@ -136,14 +136,14 @@ Springfox 是一个用于生成 Spring Boot 应用程序的 API 文档的库，�
 @EnableSwagger2
 @Configuration
 public class SwaggerConfig {
-@Bean
-public Docket api() {
-return new Docket(DocumentationType.SWAGGER_2)
-.select()
-.apis(RequestHandlerSelectors.any())
-.paths(PathSelectors.any())
-.build();
-}
+    @Bean
+    public Docket api() {
+        return new Docket(DocumentationType.SWAGGER_2)
+        .select()
+        .apis(RequestHandlerSelectors.any())
+        .paths(PathSelectors.any())
+        .build();
+    }
 }
 ```
 上述配置将允许访问所有API接口的文档，包括潜在的敏感接口。

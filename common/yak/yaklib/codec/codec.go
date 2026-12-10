@@ -15,9 +15,11 @@ import (
 	"html"
 	"io"
 	"io/ioutil"
+	"math"
 	"math/rand"
 	"net/http/httputil"
 	"net/url"
+	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
@@ -335,21 +337,40 @@ func DoubleDecodeUrl(i string) (string, error) {
 	return url.QueryUnescape(raw)
 }
 
-// convertSliceInterfaceToBytes 将 []interface{} 转换为 []byte（用于处理 yak VM 返回的数据）
-func convertSliceInterfaceToBytes(slice []interface{}) []byte {
-	bytes := make([]byte, 0, len(slice))
-	for _, item := range slice {
-		switch val := item.(type) {
-		case byte:
-			bytes = append(bytes, val)
-		case int:
-			if val >= 0 && val <= 255 {
-				bytes = append(bytes, byte(val))
-			}
+// convertSliceInterfaceToBytes 把列表转换成 []byte（用于处理 yak VM 返回的数据）
+//
+// 支持 []interface{}、[]int、[]int64、[]float64、[N]byte 等切片/数组，展开后逐个元素处理：
+// 数字元素按“一个元素 = 一个字节”解释（0-255，浮点需为整值），越界或非整数的数字元素
+// 被跳过——一个元素只代表一个字节，不能退化成十进制文本（"169"），否则 N 字节的二进制
+// 会被膨胀成 2~4 倍长度的文本并破坏密文。
+// []byte 与 string 元素直接拼接，其余类型沿用 AnyToBytes 的历史行为。
+func convertSliceInterfaceToBytes(i interface{}) []byte {
+	rv := reflect.ValueOf(i)
+	if rv.Kind() != reflect.Slice && rv.Kind() != reflect.Array {
+		return []byte(fmt.Sprint(i))
+	}
+
+	bytes := make([]byte, 0, rv.Len())
+	for idx := 0; idx < rv.Len(); idx++ {
+		elem := rv.Index(idx)
+		switch val := elem.Interface().(type) {
 		case []byte:
 			bytes = append(bytes, val...)
+		case string:
+			bytes = append(bytes, val...)
+		case int, int8, int16, int32, int64:
+			if n := reflect.ValueOf(val).Int(); n >= 0 && n <= 255 {
+				bytes = append(bytes, byte(n))
+			}
+		case uint, uint8, uint16, uint32, uint64, uintptr:
+			if n := reflect.ValueOf(val).Uint(); n <= 255 {
+				bytes = append(bytes, byte(n))
+			}
+		case float32, float64:
+			if f := reflect.ValueOf(val).Float(); f >= 0 && f <= 255 && f == math.Trunc(f) {
+				bytes = append(bytes, byte(f))
+			}
 		default:
-			// 对于其他类型，尝试使用 AnyToBytes 转换
 			if b := AnyToBytes(val); len(b) > 0 {
 				bytes = append(bytes, b...)
 			}
@@ -359,27 +380,17 @@ func convertSliceInterfaceToBytes(slice []interface{}) []byte {
 }
 
 func interfaceToBytes(i interface{}) []byte {
-	var bytes []byte
-
 	switch ret := i.(type) {
 	case string:
-		bytes = []byte(ret)
+		return []byte(ret)
 	case []byte:
-		bytes = ret
+		return ret
 	case io.Reader:
-		bytes, _ = ioutil.ReadAll(ret)
-	default:
-		// 尝试处理 []interface{}（来自 yak VM 的 file.ReadFile 返回值）
-		if slice, ok := i.([]interface{}); ok && len(slice) > 0 {
-			bytes = convertSliceInterfaceToBytes(slice)
-			if len(bytes) > 0 {
-				return bytes
-			}
-		}
-		bytes = []byte(fmt.Sprint(i))
+		bytes, _ := ioutil.ReadAll(ret)
+		return bytes
 	}
 
-	return bytes
+	return convertSliceInterfaceToBytes(i)
 }
 
 // EncodeToHex 将输入数据编码为十六进制(Hex)字符串

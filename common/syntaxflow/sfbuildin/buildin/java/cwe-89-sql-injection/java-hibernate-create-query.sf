@@ -132,12 +132,12 @@ List<Object[]> resultList = query.getResultList();
 String sortField = request.getParameter("sort");
 List<String> allowedSortFields = Arrays.asList("id", "username", "email");
 if (!allowedSortFields.contains(sortField)) {
-throw new IllegalArgumentException("Invalid sort field");
+    throw new IllegalArgumentException("Invalid sort field");
 }
 String sortOrder = request.getParameter("order");
 List<String> allowedSortOrders = Arrays.asList("ASC", "DESC");
 if (!allowedSortOrders.contains(sortOrder)) {
-throw new IllegalArgumentException("Invalid sort order");
+    throw new IllegalArgumentException("Invalid sort order");
 }
 String hql = "FROM User ORDER BY " + sortField + " " + sortOrder;
 Query query = session.createQuery(hql);

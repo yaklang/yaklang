@@ -165,28 +165,28 @@ import java.net.HttpURLConnection;
 import java.net.URL;
 // ...
 try {
-URL url = new URL("https://secure-example.com");
-HttpURLConnection connection = (HttpURLConnection) url.openConnection();
-connection.setConnectTimeout(5000); // 设置连接超时5秒
-connection.setReadTimeout(5000);    // 设置读取超时5秒
-connection.setRequestMethod("GET");
-connection.setRequestProperty("Accept", "application/json");
-try (BufferedReader reader = new BufferedReader(new InputStreamReader(connection.getInputStream()))) {
-String line;
-StringBuilder response = new StringBuilder();
-while ((line = reader.readLine()) != null) {
-response.append(line);
-response.append('\r');
-}
-System.out.println("Response: " + response.toString());
-} finally {
-if (connection != null) {
-connection.disconnect();
-}
-}
+    URL url = new URL("https://secure-example.com");
+    HttpURLConnection connection = (HttpURLConnection) url.openConnection();
+    connection.setConnectTimeout(5000); // 设置连接超时5秒
+    connection.setReadTimeout(5000);    // 设置读取超时5秒
+    connection.setRequestMethod("GET");
+    connection.setRequestProperty("Accept", "application/json");
+    try (BufferedReader reader = new BufferedReader(new InputStreamReader(connection.getInputStream()))) {
+        String line;
+        StringBuilder response = new StringBuilder();
+        while ((line = reader.readLine()) != null) {
+            response.append(line);
+            response.append('\r');
+        }
+        System.out.println("Response: " + response.toString());
+    } finally {
+        if (connection != null) {
+            connection.disconnect();
+        }
+    }
 } catch (IOException e) {
-// 更精细的异常处理或记录日志
-e.printStackTrace();
+    // 更精细的异常处理或记录日志
+    e.printStackTrace();
 }
 // ...
 ```
@@ -208,27 +208,27 @@ import java.io.InputStreamReader;
 import java.net.HttpURLConnection;
 import java.net.URL;
 public class HttpGetExample {
-public static void main(String[] args) {
-try {
-URL url = new URL("http://example.com"); // 潜在风险：使用了HTTP而非HTTPS
-HttpURLConnection connection = (HttpURLConnection) url.openConnection(); // 审计点
-connection.setRequestMethod("GET");
-connection.setRequestProperty("Accept", "application/json");
-connection.connect(); // 未设置连接和读取超时
-BufferedReader reader = new BufferedReader(new InputStreamReader(connection.getInputStream()));
-String line;
-StringBuilder response = new StringBuilder();
-while ((line = reader.readLine()) != null) {
-response.append(line);
-response.append('\r');
-}
-reader.close(); // 未在finally块中关闭资源
-System.out.println("Response: " + response.toString());
-connection.disconnect(); // 未在finally块中关闭连接
-} catch (IOException e) { // 未针对不同类型的异常进行精细处理
-e.printStackTrace();
-}
-}
+    public static void main(String[] args) {
+        try {
+            URL url = new URL("http://example.com"); // 潜在风险：使用了HTTP而非HTTPS
+            HttpURLConnection connection = (HttpURLConnection) url.openConnection(); // 审计点
+            connection.setRequestMethod("GET");
+            connection.setRequestProperty("Accept", "application/json");
+            connection.connect(); // 未设置连接和读取超时
+            BufferedReader reader = new BufferedReader(new InputStreamReader(connection.getInputStream()));
+            String line;
+            StringBuilder response = new StringBuilder();
+            while ((line = reader.readLine()) != null) {
+                response.append(line);
+                response.append('\r');
+            }
+            reader.close(); // 未在finally块中关闭资源
+            System.out.println("Response: " + response.toString());
+            connection.disconnect(); // 未在finally块中关闭连接
+        } catch (IOException e) { // 未针对不同类型的异常进行精细处理
+            e.printStackTrace();
+        }
+    }
 }
 ```
 在上述代码中，`openConnection()` 调用未验证用户提供的URL，且未设置连接超时参数，导致潜在的安全风险。

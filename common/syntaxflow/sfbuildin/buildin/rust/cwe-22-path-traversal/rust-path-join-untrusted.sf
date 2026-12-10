@@ -1,0 +1,74 @@
+desc(
+	mode: "source"
+	language: "rust"
+	title: "源码匹配：Rust Path::join 拼接动态路径"
+	title_zh: "源码匹配：Rust Path::join 拼接动态路径"
+	type: vuln
+	level: "middle"
+	rule_id: "rust-path-join-untrusted"
+	risk: "path-traversal"
+	desc: <<<DESC
+### 规则说明
+检测到 `Path::new(...)`/`PathBuf::from(...)` 后直接 `.join(变量)`。`join`
+只会拼接路径片段，不会拒绝 `..`、绝对路径或符号链接；如果变量来自外部
+输入，拼接结果可能逃出基础目录。
+
+### 风险类型
+path-traversal
+
+### 影响
+攻击者可以读取或覆盖基础目录之外的文件，例如配置、模板、上传目录或计划
+任务，严重时导致代码执行。
+
+### 检测方式
+源码模式正则匹配 `Path::new`/`PathBuf::from` 链式 `.join(...)` 且参数为
+小写标识符的写法。`join("static.txt")` 这类常量片段不会命中。命中只说明
+路径在运行时拼接，仍需确认输入来源和后续的规范化校验。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+拼接后规范化并校验前缀：
+
+```rust
+let base = std::fs::canonicalize("/srv/data")?;
+let target = std::fs::canonicalize(base.join(user_name))?;
+if !target.starts_with(&base) {
+    return Err("path escapes base directory".into());
+}
+```
+
+只接受白名单文件名，或拒绝包含路径分隔符的输入。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-22](https://cwe.mitre.org/data/definitions/22.html)
+[std::path::Path::join](https://doc.rust-lang.org/std/path/struct.Path.html#method.join)
+REFERENCE
+	alert_min: 1
+	"file://path_join.rs": <<<POS
+use std::path::Path;
+
+fn output_path(base_dir: &str, file_name: &str) -> std::path::PathBuf {
+    Path::new(base_dir).join(file_name)
+}
+POS
+	"safefile://path_join_safe.rs": <<<NEG
+use std::path::{Path, PathBuf};
+
+fn output_path(base_dir: &str) -> PathBuf {
+    Path::new(base_dir).join("static.txt")
+}
+
+fn output_fixed() -> PathBuf {
+    PathBuf::from("/srv/data").join("report.csv")
+}
+NEG
+)
+
+${*.rs}.pattern_regex(/\bPath(?:Buf)?::(?:new|from)\([^)]*\)\s*\.join\(\s*&?\s*[a-z_][A-Za-z0-9_]*\s*[,)]/) as $hit
+alert $hit for {
+	level: "middle",
+	title: "Rust: Path::join with dynamic segment",
+	title_zh: "Rust：Path::join 拼接动态路径",
+	message: "检测到 Path/PathBuf 拼接运行时路径片段，请确认已规范化并校验根目录。",
+	risk: "path-traversal",
+}

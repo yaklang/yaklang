@@ -14,6 +14,11 @@ const (
 	MAXTYPELEVEL = 15
 )
 
+// ExternWithReadOnlyArguments marks a host function that does not mutate its arguments.
+type ExternWithReadOnlyArguments struct {
+	Function any
+}
+
 func (b *FunctionBuilder) WithExternSideEffect(es map[string][]uint) {
 	m := make(map[string]func(b *FunctionBuilder, id string, v any) (value Value))
 
@@ -34,6 +39,61 @@ func (b *FunctionBuilder) WithExternLib(lib map[string]map[string]any) {
 
 func (b *FunctionBuilder) WithExternBuildValueHandler(m map[string]func(b *FunctionBuilder, id string, v any) (value Value)) {
 	b.GetProgram().externBuildValueHandler = m
+}
+
+// InitDefaultExterns installs language-builtin extern tables once during
+// InitHandler (before parallel file/unit prehandling starts), matching
+// WithExternValue / WithExternSideEffect / WithExternBuildValueHandler
+// replacement semantics without mutating Program fields from concurrent
+// BuildFromAST workers.
+func (b *FunctionBuilder) InitDefaultExterns(
+	values map[string]any,
+	sideEffects map[string][]uint,
+	handlers map[string]func(b *FunctionBuilder, id string, v any) Value,
+) {
+	if b == nil {
+		return
+	}
+	prog := b.GetProgram()
+	if prog == nil {
+		return
+	}
+	if len(values) > 0 {
+		prog.ExternInstance = values
+	}
+	if len(sideEffects) > 0 {
+		prog.ExternSideEffect = sideEffects
+	}
+	if len(handlers) > 0 {
+		prog.externBuildValueHandler = handlers
+	}
+}
+
+// EnsureDefaultExterns populates builtin extern tables when BuildFromAST is
+// called directly without InitHandler (e.g. standalone unit tests). When
+// InitDefaultExterns already ran, all fields are non-empty so this only
+// performs lock-free reads and avoids parallel prehandler write races.
+func (b *FunctionBuilder) EnsureDefaultExterns(
+	values map[string]any,
+	sideEffects map[string][]uint,
+	handlers map[string]func(b *FunctionBuilder, id string, v any) Value,
+) {
+	if b == nil {
+		return
+	}
+	prog := b.GetProgram()
+	if prog == nil {
+		return
+	}
+	if len(values) > 0 && len(prog.ExternInstance) == 0 {
+		prog.ExternInstance = values
+	}
+	if len(sideEffects) > 0 && len(prog.ExternSideEffect) == 0 {
+		prog.ExternSideEffect = sideEffects
+	}
+	if len(handlers) > 0 && len(prog.externBuildValueHandler) == 0 {
+		prog.externBuildValueHandler = handlers
+	}
 }
 
 func (b *FunctionBuilder) WithExternMethod(builder MethodBuilder) {
@@ -288,6 +348,9 @@ func (prog *Program) TryBuildExternValue(b *FunctionBuilder, id string) Value {
 }
 
 func (prog *Program) BuildValueFromAny(b *FunctionBuilder, id string, v any) (value Value) {
+	if readOnly, ok := v.(ExternWithReadOnlyArguments); ok {
+		v = readOnly.Function
+	}
 	itype := reflect.TypeOf(v)
 	if itype == nil {
 		return nil

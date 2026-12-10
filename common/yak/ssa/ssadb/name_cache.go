@@ -1,6 +1,7 @@
 package ssadb
 
 import (
+	"database/sql"
 	"regexp"
 	"strings"
 	"sync"
@@ -11,6 +12,7 @@ import (
 )
 
 type NameCache struct {
+	db      *gorm.DB
 	strings *utils.SafeMapWithKey[string, string]
 	sync.RWMutex
 	nameToId map[string]int64
@@ -32,7 +34,20 @@ type NameCache struct {
 // NewNameCache creates a name cache for program. useDB selects DB-backed mode;
 // pass false for in-memory programs so the cache never touches the SSA database.
 func NewNameCache(program string, useDB bool) *NameCache {
+	var db *gorm.DB
+	if useDB {
+		db = programIRDB(GetDB(), program)
+	}
+	return newNameCache(program, db, useDB)
+}
+
+func NewNameCacheWithDB(program string, db *gorm.DB) *NameCache {
+	return newNameCache(program, db, db != nil)
+}
+
+func newNameCache(program string, db *gorm.DB, useDB bool) *NameCache {
 	cache := &NameCache{
+		db:       db,
 		strings:  utils.NewSafeMapWithKey[string, string](),
 		nameToId: make(map[string]int64),
 		idToName: make(map[int64]string),
@@ -43,6 +58,13 @@ func NewNameCache(program string, useDB bool) *NameCache {
 		cache.Preload()
 	}
 	return cache
+}
+
+func (c *NameCache) getDB() *gorm.DB {
+	if c.db != nil {
+		return c.db
+	}
+	return programIRDB(GetDB(), c.program)
 }
 
 // Intern returns the single canonical copy of name that this cache keeps.
@@ -88,7 +110,7 @@ func (c *NameCache) Preload() {
 	}
 	c.RUnlock()
 
-	db := GetDB()
+	db := c.getDB()
 	if db == nil {
 		return
 	}
@@ -143,7 +165,11 @@ func (c *NameCache) GetID(name string) int64 {
 
 	// Allocate outside the cache lock. Holding that lock across SQLite made
 	// every new variable name wait on the instruction writer's transaction.
-	db := GetDB()
+	c.Preload()
+	if id, ok := c.cachedID(name); ok {
+		return id
+	}
+	db := c.getDB()
 	if db == nil {
 		return 0
 	}
@@ -193,8 +219,12 @@ func reserveNamePoolID(db *gorm.DB) (int64, error) {
 	sqlDB := db.DB()
 	if !namePoolSeq.seeded || namePoolSeq.db != sqlDB {
 		var maxID int64
-		query := "SELECT COALESCE(MAX(name_id), 0) FROM \"" + TableIrNamePool + "\""
-		if err := db.Raw(query).Row().Scan(&maxID); err != nil {
+		query := "SELECT COALESCE(MAX(name_id), 0) FROM " + QuoteIdent(db, TableIrNamePool)
+		row := nativeQueryRowContext(db, nil, query)
+		if row == nil {
+			return 0, sql.ErrConnDone
+		}
+		if err := row.Scan(&maxID); err != nil {
 			return 0, err
 		}
 		// Jump forward for a database that already holds ids, never back:
@@ -222,7 +252,7 @@ func (c *NameCache) Flush() error {
 	if len(pending) == 0 {
 		return nil
 	}
-	db := GetDB()
+	db := c.getDB()
 	if db == nil {
 		c.Lock()
 		c.pending = append(pending, c.pending...)
@@ -262,13 +292,13 @@ func (c *NameCache) GetName(id int64) string {
 		return ""
 	}
 
-	db := GetDB()
+	db := c.getDB()
 	if db == nil {
 		return ""
 	}
 
 	var entry IrNamePool
-	if err := db.Where("name_id = ?", id).First(&entry).Error; err != nil {
+	if err := db.Where("program_name = ? AND name_id = ?", c.program, id).First(&entry).Error; err != nil {
 		return ""
 	}
 

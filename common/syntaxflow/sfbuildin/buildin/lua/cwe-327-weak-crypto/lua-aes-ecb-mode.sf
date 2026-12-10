@@ -1,0 +1,69 @@
+desc(
+	mode: "struct"
+	language: "lua"
+	title: "结构匹配：Lua 使用 AES ECB 模式"
+	title_zh: "结构匹配：Lua 使用 AES ECB 模式"
+	type: vuln
+	level: "middle"
+	rule_id: "lua-aes-ecb-mode"
+	risk: "weak-cryptographic-algorithm"
+	cwe: "CWE-327"
+	desc: <<<DESC
+### 规则说明
+ECB 模式对每个数据块独立加密，相同明文块会产生相同密文块，不能隐藏数据的结构和重复
+模式。把 ECB 用于用户数据、令牌或配置时，攻击者可以通过密文比对推断明文内容，也可以
+重排、替换密文块。
+
+### 风险类型
+weak-cryptographic-algorithm
+
+### 影响
+机密性受损：攻击者可识别重复记录、推断字段值，并在缺少完整性保护时篡改密文。ECB 也
+不能提供认证，无法发现密文被修改。
+
+### 检测方式
+这条规则使用 struct 模式，在 Lua SSA 上匹配 `openssl.cipher.new`、
+`openssl.cipher.encrypt`、`crypto.cipher`、`crypto.encrypt` 的常量算法参数，算法名
+包含 `ecb` 时告警。CBC、GCM、CTR 等模式不会命中。SSA 不能判断该调用是否只用于
+非敏感数据的兼容场景。
+
+### 参考
+- [CWE-327：使用已被攻破或存在风险的密码学算法](https://cwe.mitre.org/data/definitions/327.html)
+- [NIST SP 800-38A：分组密码工作模式](https://csrc.nist.gov/pubs/sp/800/38/a/final)
+DESC
+	solution: <<<SOLUTION
+- 使用 AES-GCM 等 AEAD 模式，同时提供机密性和完整性。
+- 必须使用 CBC 时，为每条消息生成随机 IV，并额外计算 MAC。
+- 不要把 ECB 用于任何包含用户数据或令牌的场景。
+- 算法和模式使用枚举常量，避免配置注入。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-327](https://cwe.mitre.org/data/definitions/327.html)
+REFERENCE
+	alert_num: 2
+	"file://bad.lua": <<<POS
+local openssl = require("openssl")
+local cipher = openssl.cipher.new("aes-128-ecb")
+local data = ngx.var.arg_data
+local enc = crypto.encrypt("aes-256-ecb", data, key)
+POS
+	"safefile://ok.lua": <<<NEG
+local openssl = require("openssl")
+local cipher = openssl.cipher.new("aes-128-cbc")
+local data = ngx.var.arg_data
+local enc = crypto.encrypt("aes-256-gcm", data, key)
+NEG
+)
+
+openssl.cipher.new?(*?{opcode: const && have: /(?i)ecb/}) as $hit
+openssl.cipher.encrypt?(*?{opcode: const && have: /(?i)ecb/}) as $hit
+crypto.cipher?(*?{opcode: const && have: /(?i)ecb/}) as $hit
+crypto.encrypt?(*?{opcode: const && have: /(?i)ecb/}) as $hit
+
+alert $hit for {
+	level: "middle",
+	title: "结构匹配：Lua 使用 AES ECB 模式",
+	title_zh: "结构匹配：Lua 使用 AES ECB 模式",
+	message: "检测到结构匹配：Lua 使用 AES ECB 模式，请确认数据来源并人工复核。",
+	risk: "weak-cryptographic-algorithm",
+}

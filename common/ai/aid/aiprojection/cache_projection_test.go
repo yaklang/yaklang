@@ -11,7 +11,7 @@ import (
 )
 
 func projectPrompt(prompt string) *aispec.ChatBaseHijackResult {
-	return projectCache(Parse(prompt).Sections())
+	return projectCache(Parse(prompt).Sections(), nil)
 }
 
 // TestMain 关闭 P2.1 阈值合并 (minCachableUserSegmentBytes = 0), 让本文件

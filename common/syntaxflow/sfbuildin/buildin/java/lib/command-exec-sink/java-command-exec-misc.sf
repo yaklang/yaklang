@@ -59,7 +59,7 @@ commandBuilder.withArgs(userInput); // 将用户输入作为参数添加
 // 示例：基本白名单校验（不允许特殊命令字符）
 String userInput = request.getParameter("filename");
 if (!userInput.matches("^[a-zA-Z0-9_.-]+$")) {
-throw new IllegalArgumentException("Invalid filename");
+    throw new IllegalArgumentException("Invalid filename");
 }
 ProcessBuilder pb = new ProcessBuilder("cat", userInput);
 ```
@@ -141,7 +141,7 @@ commandBuilder.withArgs(userInput); // 将用户输入作为参数添加
 // 示例：基本白名单校验（不允许特殊命令字符）
 String userInput = request.getParameter("filename");
 if (!userInput.matches("^[a-zA-Z0-9_.-]+$")) {
-throw new IllegalArgumentException("Invalid filename");
+    throw new IllegalArgumentException("Invalid filename");
 }
 ProcessBuilder pb = new ProcessBuilder("cat", userInput);
 ```

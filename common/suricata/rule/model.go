@@ -156,10 +156,12 @@ type ContentRuleConfig struct {
 	SNMPConfig   *SNMPRule
 	DCERPCConfig *DCERPCRule
 	FileSize     *numrange.NumRange
+	FileSizeDir  uint8
 
 	/* Application-layer protocol/event predicates */
 	AppLayerProtocol        string
 	AppLayerProtocolNegated bool
+	AppLayerProtocols       []AppLayerProtocolCheck
 	AppLayerEvents          []AppLayerEvent
 	FTPBounce               bool
 	ASN1                    *ASN1Rule
@@ -193,6 +195,11 @@ type StateOption struct {
 	Threshold *ThresholdingConfig `json:"threshold,omitempty"`
 	Metric    *StateMetricRule    `json:"metric,omitempty"`
 	NoAlert   bool                `json:"noalert,omitempty"`
+}
+
+type AppLayerProtocolCheck struct {
+	Protocol string `json:"protocol"`
+	Negated  bool   `json:"negated,omitempty"`
 }
 
 type FlowBitsOperation string
@@ -230,6 +237,12 @@ type StateMetricRule struct {
 	Direction string             `json:"direction,omitempty"`
 	Range     *numrange.NumRange `json:"range"`
 }
+
+const (
+	SubDirAny      uint8 = 0
+	SubDirToServer uint8 = 1
+	SubDirToClient uint8 = 2
+)
 
 type ByteOp struct {
 	Kind string `json:"kind"`
@@ -296,4 +309,10 @@ type ContentRule struct {
 	ExtraFlags []string
 
 	Modifier modifier.Modifier
+	// SubDirection records an explicit directional disambiguator on a sticky
+	// buffer (e.g. "http.connection: to_client;" or "file.data: to_server;").
+	SubDirection uint8
+	// BufferInstance identifies the sticky buffer selection that owns this
+	// condition. Explicitly selecting a multi-buffer again starts a new group.
+	BufferInstance uint32
 }

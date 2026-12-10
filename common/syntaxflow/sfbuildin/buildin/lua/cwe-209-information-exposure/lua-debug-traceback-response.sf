@@ -1,0 +1,70 @@
+desc(
+	mode: "struct"
+	language: "lua"
+	title: "结构匹配：Lua debug.traceback 写入响应或日志"
+	title_zh: "结构匹配：Lua debug.traceback 写入响应或日志"
+	type: vuln
+	level: "low"
+	rule_id: "lua-debug-traceback-response"
+	risk: "information-exposure"
+	cwe: "CWE-209"
+	desc: <<<DESC
+### 规则说明
+`debug.traceback` 会返回当前调用栈，包含源码路径、函数名、行号和局部上下文。
+把它直接写给客户端或错误日志，会让攻击者了解内部目录结构、框架版本和代码组织，
+为后续路径遍历、模板注入或权限绕过提供信息。
+
+### 风险类型
+information-exposure
+
+### 影响
+泄露内部实现和部署路径，降低攻击门槛；调用栈中还可能包含请求参数和凭据片段。
+
+### 检测方式
+结构模式匹配 `ngx.say`、`ngx.print`、`ngx.log` 的实参中出现
+`debug.traceback` 调用。只在服务端记录固定错误码、不输出 traceback 的写法
+不在匹配范围内。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+- 对客户端只返回通用错误码和请求 ID。
+- traceback 只写入受控的内部调试日志，并限制访问权限和保留时间。
+- 生产环境移除调试输出，不要依赖 `ngx.var` 开关临时打开。
+
+```lua
+local ok, err = pcall(handler)
+if not ok then
+    ngx.log(ngx.ERR, "handler failed: ", err)
+    ngx.status = ngx.HTTP_INTERNAL_SERVER_ERROR
+    ngx.say("internal error")
+end
+```
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-209](https://cwe.mitre.org/data/definitions/209.html)
+[Lua 5.4 手册：debug.traceback](https://www.lua.org/manual/5.4/manual.html#pdf-debug.traceback)
+REFERENCE
+	alert_num: 3
+	"file://bad.lua": <<<UNSAFE
+ngx.say(debug.traceback())
+ngx.print(debug.traceback("context"))
+ngx.log(ngx.ERR, debug.traceback())
+UNSAFE
+	"safefile://ok.lua": <<<SAFE
+local tb = debug.traceback()
+ngx.say("internal error")
+ngx.log(ngx.ERR, "internal error")
+SAFE
+)
+
+ngx.say?(*?{opcode: call && have: /traceback/},) as $hit
+ngx.print?(*?{opcode: call && have: /traceback/},) as $hit
+ngx.log?(*, *?{opcode: call && have: /traceback/},) as $hit
+
+alert $hit for {
+	level: "low",
+	title: "Lua: debug.traceback exposed",
+	title_zh: "Lua：debug.traceback 写入响应或日志",
+	message: "检测到 debug.traceback 结果直接写入响应或日志，会泄露内部路径、函数名和调用栈。",
+	risk: "information-exposure",
+}

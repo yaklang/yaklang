@@ -1,0 +1,62 @@
+desc(
+	mode: "source"
+	language: "cpp"
+	title: "源码匹配：C++ new[] 与标量 delete 混用"
+	title_zh: "源码匹配：C++ new[] 与标量 delete 混用"
+	type: audit
+	level: "middle"
+	rule_id: "cpp-new-array-delete-mismatch"
+	risk: "unsafe-implementation"
+	cwe: "CWE-762"
+	desc: <<<DESC
+### 规则说明
+检测到紧邻的数组分配 `new T[...]` 之后出现标量 `delete pointer`。数组分配必须用 `delete[]` 释放；用标量 `delete` 释放数组指针只调用第一个元素的析构函数，并可能使用错误的堆元数据，属于未定义行为。
+
+### 风险类型
+unsafe-implementation
+
+### 影响
+数组元素的析构函数不会逐个执行，元素持有的资源会泄漏；堆分配器可能因大小不匹配而破坏元数据，导致进程崩溃，或被利用进行堆布局操纵。
+
+### 检测方式
+源码模式正则匹配数组 `new` 后 300 字节内出现的标量 `delete`。`delete[] pointer` 不会被匹配。该规则是文本启发式：它不能证明标量 `delete` 与数组 `new` 指向同一对象，也不能跨函数追踪所有权，因此标记为审计项，命中后需要人工确认配对关系。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+与 `new T[n]` 配对使用 `delete[] pointer`：
+
+```cpp
+int* values = new int[n];
+// ...
+delete[] values;
+```
+
+C++11 起优先使用 `std::vector<T>`、`std::unique_ptr<T[]>` 或 `std::make_unique<T[]>(n)`，让容器或智能指针自动选择正确的释放方式。不要在同一所有权路径上混用 `new`/`new[]` 和 `delete`/`free`。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-762](https://cwe.mitre.org/data/definitions/762.html)
+[delete expression](https://en.cppreference.com/w/cpp/language/delete)
+REFERENCE
+	alert_num: 1
+	"file://array_delete.cpp": <<<POS
+void release(int count) {
+    int* values = new int[count];
+    delete values;
+}
+POS
+	"safefile://array_delete_safe.cpp": <<<NEG
+void release(int count) {
+    int* values = new int[count];
+    delete[] values;
+}
+NEG
+)
+
+${/\.(?:cpp|cc|cxx|hpp|hxx|hh|h)$/}.pattern_regex(/(?m)^[ \t]*(?:[^\/\s*"][^\n"]*?)?\bnew\s+[A-Za-z_][\w:<>,\s*&]*\[[^\]]*\]\s*;(?s:[^}]{0,300}?)\bdelete\s+[A-Za-z_]/) as $hit
+alert $hit for {
+	level: "middle",
+	title: "C++: scalar delete after array new",
+	title_zh: "C++：数组 new 后使用标量 delete",
+	message: "检测到 new[] 之后出现标量 delete，请确认是否应对同一指针使用 delete[]。",
+	risk: "unsafe-implementation",
+}

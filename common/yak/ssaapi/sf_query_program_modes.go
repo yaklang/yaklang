@@ -1,6 +1,8 @@
 package ssaapi
 
 import (
+	"errors"
+
 	"github.com/yaklang/yaklang/common/schema"
 	"github.com/yaklang/yaklang/common/syntaxflow/sfvm"
 	"github.com/yaklang/yaklang/common/utils"
@@ -37,6 +39,7 @@ func (p *Program) queryProgramStructRule(base *queryConfig, rule *schema.SyntaxF
 	}
 	var accumulated *sfvm.SFFrameResult
 	var sharedConfig *ssaconfig.Config
+	var queryErr error
 	for _, unit := range units {
 		if unit == nil {
 			continue
@@ -68,20 +71,23 @@ func (p *Program) queryProgramStructRule(base *queryConfig, rule *schema.SyntaxF
 			}
 		}
 		res, err := QuerySyntaxflow(unitOpts...)
-		if err != nil {
+		if err != nil && !errors.Is(err, sfvm.ErrRuleWorkLimitExceeded) {
 			return nil, err
 		}
-		if res == nil || res.memResult == nil {
-			continue
+		if res != nil && res.memResult != nil {
+			if accumulated == nil {
+				accumulated = sfvm.NewSFFrameResultAccumulator(res.memResult)
+			} else {
+				accumulated.MergeByResult(res.memResult)
+			}
 		}
-		if accumulated == nil {
-			accumulated = sfvm.NewSFFrameResultAccumulator(res.memResult)
-		} else {
-			accumulated.MergeByResult(res.memResult)
+		if err != nil {
+			queryErr = err
+			break
 		}
 	}
 	if accumulated == nil {
-		return nil, nil
+		return nil, queryErr
 	}
 	merged := CreateResultFromQuery(accumulated, sharedConfig)
 	merged.program = p
@@ -92,7 +98,7 @@ func (p *Program) queryProgramStructRule(base *queryConfig, rule *schema.SyntaxF
 		merged.dbKind = base.kind
 		merged.Config = base.Config
 	}
-	return merged, nil
+	return merged, queryErr
 }
 
 // finalizeProgramRuleResult publishes a merged result the way a normal query

@@ -1,0 +1,61 @@
+desc(
+	mode: "source"
+	language: "lua"
+	title: "源码匹配：math.random 生成令牌或密钥"
+	title_zh: "源码匹配：math.random 生成令牌或密钥"
+	type: vuln
+	level: "middle"
+	rule_id: "lua-math-random-token"
+	risk: "weak-randomness"
+	cwe: "CWE-330"
+	desc: <<<DESC
+### 规则说明
+`math.random` 使用可预测的伪随机数生成器，种子通常来自时间或进程启动状态。把它用于
+令牌、验证码、会话 ID、盐或密钥时，攻击者可以通过观察输出或猜测种子缩小搜索空间，
+进而伪造凭据。
+
+### 风险类型
+weak-randomness
+
+### 影响
+攻击者可以预测或暴力枚举令牌，接管会话、重置密码或绕过一次性验证码；密钥和盐的
+可预测性还会削弱后续加密和哈希。
+
+### 检测方式
+这条规则使用 source 模式，用正则扫描 `.lua` 源文件文本，匹配变量名包含
+`token`/`nonce`/`session`/`secret`/`otp`/`salt`/`api_key` 且右值为 `math.random(...)`
+的赋值。安全随机源（`resty.random.bytes`、`openssl.rand` 等）不会命中。变量名启发式
+不能证明该值一定用于安全场景，也不会跟踪别名赋值。
+
+### 参考
+- [CWE-330：使用不充分的随机值](https://cwe.mitre.org/data/definitions/330.html)
+- [CWE-338：使用密码学强度不足的伪随机数生成器](https://cwe.mitre.org/data/definitions/338.html)
+- [lua-resty-random 文档](https://github.com/bungle/lua-resty-random)
+DESC
+	solution: <<<SOLUTION
+- 令牌、验证码、会话 ID 和密钥使用密码学安全随机源，例如 `resty.random.bytes`。
+- 不要用时间、PID 或 `math.randomseed` 初始化安全随机数。
+- 令牌长度至少 128 位，并设置有效期和一次性使用约束。
+- 如果只能使用 `math.random`，不要把它用于任何安全决策。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-330](https://cwe.mitre.org/data/definitions/330.html)
+REFERENCE
+	alert_num: 1
+	"file://bad.lua": <<<POS
+local token = math.random(1000000, 9999999)
+POS
+	"safefile://ok.lua": <<<NEG
+local token = require("resty.random").bytes(16)
+NEG
+)
+
+${/\.lua$/}.pattern_regex(/(?im)\b(?:token|nonce|session|secret|otp|salt|api_key)\w*\s*=\s*math\.random\s*\(/) as $hit
+
+alert $hit for {
+	level: "middle",
+	title: "源码匹配：math.random 生成令牌或密钥",
+	title_zh: "源码匹配：math.random 生成令牌或密钥",
+	message: "检测到源码匹配：math.random 生成令牌或密钥，请确认数据来源并人工复核。",
+	risk: "weak-randomness",
+}

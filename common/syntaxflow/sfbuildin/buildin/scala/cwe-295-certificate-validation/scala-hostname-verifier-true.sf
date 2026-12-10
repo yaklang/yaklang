@@ -1,0 +1,64 @@
+desc(
+	mode: "source"
+	language: "scala"
+	title: "Scala HostnameVerifier 恒返回 true"
+	title_zh: "Scala HostnameVerifier 恒返回 true"
+	type: vuln
+	level: "middle"
+	rule_id: "scala-hostname-verifier-true"
+	risk: "certificate-validation"
+	cwe: "CWE-295"
+	desc: <<<DESC
+### 规则说明
+自定义 `HostnameVerifier` 的 `verify` 方法恒返回 `true` 时，TLS 握手只校验证书链，不校验证书主机名。攻击者可以用其他域名的合法证书实施中间人攻击。
+
+### 风险类型
+certificate-validation
+
+### 影响
+客户端会接受与目标主机名不匹配的证书，HTTPS 的身份认证失效，流量可能被解密和篡改。
+
+### 检测方式
+源码模式正则扫描 `.scala` 文件文本，不构建 SSA。命中只说明出现了对应写法，不能单独证明配置生效或数据来自外部输入；注释、字符串和文档里的相同文本也会命中。
+正则匹配 `new HostnameVerifier { ... def verify(...) = true }`。实现中比较主机名或委托默认校验器时不会命中。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+- 使用 JVM 默认主机名校验，不要自定义恒真实现。
+- 需要固定主机时比较完整 DNS 名称，并正确处理通配符证书。
+- 测试环境使用测试 CA，不要把跳过校验的代码带入生产。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-295: Improper Certificate Validation](https://cwe.mitre.org/data/definitions/295.html)
+[Java HostnameVerifier API](https://docs.oracle.com/en/java/javase/21/docs/api/java.base/javax/net/ssl/HostnameVerifier.html)
+REFERENCE
+	alert_num: 1
+	"file://bad.scala": <<<POS
+import javax.net.ssl.HostnameVerifier
+
+object Bad {
+  val verifier = new HostnameVerifier {
+    def verify(host: String, session: SSLSession): Boolean = true
+  }
+}
+POS
+	"safefile://ok.scala": <<<NEG
+import javax.net.ssl.HostnameVerifier
+
+object Ok {
+  val verifier = new HostnameVerifier {
+    def verify(host: String, session: SSLSession): Boolean = host == "api.example.com"
+  }
+}
+NEG
+)
+
+${*.scala}.pattern_regex(/(?s)\bnew\s+HostnameVerifier\s*\{[^}]*?\bdef\s+verify\s*\([^)]*\)[^\n]*=\s*true/) as $sink
+
+alert $sink for {
+	level: "middle",
+	title: "Scala HostnameVerifier 恒返回 true",
+	title_zh: "Scala HostnameVerifier 恒返回 true",
+	message: "HostnameVerifier.verify 恒返回 true，主机名不匹配也会通过。",
+	risk: "certificate-validation",
+}

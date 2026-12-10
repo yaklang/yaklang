@@ -1,15 +1,83 @@
 package ssaapi_test
 
 import (
+	"context"
 	"testing"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+	"github.com/yaklang/gorm"
 	"github.com/yaklang/yaklang/common/schema"
+	"github.com/yaklang/yaklang/common/syntaxflow/sfvm"
 	"github.com/yaklang/yaklang/common/yak/ssa/ssadb"
 	"github.com/yaklang/yaklang/common/yak/ssaapi"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 )
+
+func TestSyntaxFlowQueryDoesNotReuseCompileRiskCallback(t *testing.T) {
+	var compileRisks, queryRisks int
+	prog, err := ssaapi.Parse("println(1)",
+		ssaapi.WithLanguage(ssaconfig.Yak),
+		ssaapi.WithProgramName(uuid.NewString()),
+		ssaconfig.WithCompileMemoryCompile(true),
+		ssaapi.WithOnRisk(func(*schema.SSARisk, ...func(*gorm.DB) error) { compileRisks++ }),
+	)
+	require.NoError(t, err)
+	res, err := prog.SyntaxFlowWithError("println(* as $hit)\nalert $hit",
+		ssaapi.QueryWithMemory(),
+		ssaapi.QueryWithOnRisk(func(*schema.SSARisk, ...func(*gorm.DB) error) { queryRisks++ }),
+	)
+	require.NoError(t, err)
+	require.Equal(t, 1, res.RiskCount())
+	require.Equal(t, 1, queryRisks)
+	require.Zero(t, compileRisks)
+}
+
+func TestSyntaxFlowWorkLimitKeepsEarlierAlerts(t *testing.T) {
+	progName := uuid.NewString()
+	prog, err := ssaapi.Parse("println(1)\nprintln(2)",
+		ssaapi.WithLanguage(ssaconfig.Yak), ssaapi.WithProgramName(progName))
+	require.NoError(t, err)
+	t.Cleanup(func() { ssadb.DeleteProgram(ssadb.GetDB(), progName) })
+
+	const rule = `
+desc(title: "work budget partial")
+println(* as $before)
+alert $before
+$before<typeName> as $types
+println(* as $after)
+alert $after
+`
+	for _, tc := range []struct {
+		name string
+		save ssaapi.QueryOption
+	}{
+		{"memory", ssaapi.QueryWithMemory()},
+		{"database", ssaapi.QueryWithSave(schema.SFResultKindDebug)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			budget := sfvm.NewRuleWorkBudget(1, cancel)
+			res, err := prog.SyntaxFlowWithError(rule, ssaapi.QueryWithContext(ctx), ssaapi.QueryWithWorkBudget(budget), tc.save)
+			require.ErrorIs(t, err, sfvm.ErrRuleWorkLimitExceeded)
+			require.True(t, budget.Exceeded())
+			require.NotNil(t, res)
+			require.Equal(t, []string{"before"}, res.GetAlertVariables())
+			require.Len(t, res.GetValues("before"), 2)
+			require.Equal(t, 2, res.RiskCount())
+			if tc.name == "database" {
+				stored, err := ssadb.GetResultByID(res.GetResultID())
+				require.NoError(t, err)
+				require.EqualValues(t, 2, stored.RiskCount)
+
+				complete, err := prog.SyntaxFlowWithError(rule, tc.save, ssaapi.QueryWithUseCache())
+				require.NoError(t, err)
+				require.ElementsMatch(t, []string{"before", "after"}, complete.GetAlertVariables())
+			}
+		})
+	}
+}
 
 func TestSFSave(t *testing.T) {
 	progName := uuid.NewString()

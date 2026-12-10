@@ -1,0 +1,69 @@
+desc(
+	mode: "source"
+	language: "cpp"
+	title: "源码匹配：C++ string_view 绑定临时字符串"
+	title_zh: "源码匹配：C++ string_view 绑定临时字符串"
+	type: audit
+	level: "low"
+	rule_id: "cpp-string-view-from-temporary"
+	risk: "use-after-free"
+	cwe: "CWE-416"
+	desc: <<<DESC
+### 规则说明
+检测到 `std::string_view` 直接用函数调用结果初始化。`string_view` 不拥有字符数据；如果函数按值返回 `std::string`，视图在完整表达式结束后指向已销毁的缓冲区。
+
+### 风险类型
+use-after-free
+
+### 影响
+读取视图会访问已释放的堆内存，可能泄露相邻对象内容，也可能在缓冲区被复用时崩溃。把视图继续传给解析器或日志接口会扩大影响范围。
+
+### 检测方式
+源码模式正则匹配 `string_view 变量 = 函数调用(...)`。绑定到具名 `std::string` 变量的写法不会命中。若函数返回引用或静态字符串则安全，因此标记为审计项。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+让被引用的字符串活过视图的生命周期：
+
+```cpp
+std::string owned = make_name();
+std::string_view view = owned;
+```
+
+接口参数优先接收 `std::string_view` 并由调用方保证底层存储有效；需要长期保存时使用 `std::string` 副本。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-416](https://cwe.mitre.org/data/definitions/416.html)
+[std::string_view](https://en.cppreference.com/w/cpp/string/basic_string_view)
+REFERENCE
+	alert_num: 1
+	"file://string_view_temporary.cpp": <<<POS
+#include <string>
+#include <string_view>
+
+std::string make_name();
+
+void show_name() {
+    std::string_view view = make_name();
+    (void)view;
+}
+POS
+	"safefile://string_view_named_safe.cpp": <<<NEG
+#include <string>
+#include <string_view>
+
+void show_name(const std::string& name) {
+    std::string_view view = name;
+    (void)view;
+}
+NEG
+)
+
+${/\.(?:cpp|cc|cxx|hpp|hxx|hh|h)$/}.pattern_regex(/(?m)\b(?:std::)?string_view\s+[A-Za-z_]\w*\s*=\s*[A-Za-z_]\w*(?:::\w+)*\s*\(/) as $hit
+alert $hit for {
+	level: "low",
+	title: "C++: string_view bound to a temporary string",
+	title_zh: "C++：string_view 绑定临时字符串",
+	message: "检测到 string_view 由函数调用结果初始化，请先保存 std::string 再建立视图。",
+	risk: "use-after-free",
+}

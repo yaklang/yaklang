@@ -76,7 +76,6 @@ func runImageAction(loop *ReActLoop, action *aicommon.Action, op *LoopActionHand
 				return err
 			}
 			img = resource.Image
-			loop.imageEvent("registered", map[string]any{"observation": resource, "scope": c.ImageScope()})
 		}
 		question := action.GetString("question")
 		if question == "" {

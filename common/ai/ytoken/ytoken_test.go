@@ -1,17 +1,15 @@
 package ytoken
 
 import (
-	"fmt"
 	"math"
 	"math/rand"
-	"os"
-	"path/filepath"
 	"reflect"
-	"runtime"
 	"strconv"
 	"strings"
 	"testing"
 	"unicode/utf8"
+
+	"github.com/yaklang/yaklang/common/ai/aid/aicommon/promptloader"
 )
 
 // ---------------------------------------------------------------------------
@@ -416,389 +414,6 @@ func TestStability_RepeatedEncoding(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// 4. Token/Bytes ratio analysis with real prompts from common/ai/aid/
-// ---------------------------------------------------------------------------
-
-type ratioTestCase struct {
-	name     string
-	category string // "chinese", "english", "mixed", "code"
-	text     string
-}
-
-func loadPromptFile(t *testing.T, relPath string) string {
-	t.Helper()
-	_, thisFile, _, _ := runtime.Caller(0)
-	projectRoot := filepath.Join(filepath.Dir(thisFile), "..", "..", "..")
-	fullPath := filepath.Join(projectRoot, relPath)
-	data, err := os.ReadFile(fullPath)
-	if err != nil {
-		t.Skipf("prompt file not available: %s", relPath)
-	}
-	return string(data)
-}
-
-func buildRatioTestCases(t *testing.T) []ratioTestCase {
-	t.Helper()
-	cases := []ratioTestCase{
-		// --- inline short samples ---
-		{
-			name:     "short_english",
-			category: "english",
-			text:     "Hello, how are you? This is a simple test sentence for the tokenizer.",
-		},
-		{
-			name:     "short_chinese",
-			category: "chinese",
-			text:     "你好，世界！这是一个用于分词器测试的简单句子。我们希望通过这段文本来测试中文分词的效率。",
-		},
-		{
-			name:     "short_mixed",
-			category: "mixed",
-			text:     "请帮我写一个 Python 函数，实现 quicksort 算法。要求时间复杂度为 O(n log n)，空间复杂度为 O(log n)。",
-		},
-		{
-			name:     "go_code",
-			category: "code",
-			text: `package main
-
-import (
-	"fmt"
-	"sync"
-)
-
-func main() {
-	var wg sync.WaitGroup
-	for i := 0; i < 10; i++ {
-		wg.Add(1)
-		go func(n int) {
-			defer wg.Done()
-			fmt.Printf("goroutine %d running\n", n)
-		}(i)
-	}
-	wg.Wait()
-	fmt.Println("all goroutines finished")
-}`,
-		},
-		{
-			name:     "python_code",
-			category: "code",
-			text: `import asyncio
-from typing import List, Optional
-
-async def fetch_data(urls: List[str], timeout: Optional[float] = 30.0) -> dict:
-    """Fetch data from multiple URLs concurrently."""
-    results = {}
-    async with asyncio.TaskGroup() as tg:
-        for url in urls:
-            task = tg.create_task(process_url(url, timeout))
-            results[url] = task
-    return {url: task.result() for url, task in results.items()}
-
-async def process_url(url: str, timeout: float) -> str:
-    await asyncio.sleep(0.1)  # simulated network delay
-    return f"response from {url}"
-`,
-		},
-		{
-			name:     "json_data",
-			category: "code",
-			text: `{
-  "model": "qwen-max",
-  "messages": [
-    {"role": "system", "content": "You are a helpful assistant."},
-    {"role": "user", "content": "What is the capital of France?"}
-  ],
-  "temperature": 0.7,
-  "max_tokens": 2048,
-  "top_p": 0.95,
-  "stream": true,
-  "tools": [
-    {
-      "type": "function",
-      "function": {
-        "name": "get_weather",
-        "description": "Get weather information for a location",
-        "parameters": {
-          "type": "object",
-          "properties": {
-            "location": {"type": "string"},
-            "unit": {"type": "string", "enum": ["celsius", "fahrenheit"]}
-          }
-        }
-      }
-    }
-  ]
-}`,
-		},
-		{
-			name:     "markdown_doc",
-			category: "mixed",
-			text: `# 代码安全审计报告
-
-## 概述
-
-本次审计针对 Web 应用的后端 API 进行了全面的安全扫描，覆盖以下漏洞类别：
-
-| 类别 | 风险等级 | 发现数量 |
-|------|----------|----------|
-| SQL Injection | 高 | 3 |
-| XSS (Reflected) | 中 | 5 |
-| CSRF | 中 | 2 |
-| Path Traversal | 高 | 1 |
-
-## 详细发现
-
-### 1. SQL Injection in User Search API
-
-- **位置**: ` + "`" + `/api/v1/users/search` + "`" + `
-- **参数**: ` + "`" + `query` + "`" + `
-- **严重程度**: Critical (CVSS 9.8)
-
-用户输入的 ` + "`" + `query` + "`" + ` 参数未经参数化处理直接拼接到 SQL 语句中：
-
-` + "```" + `go
-db.Raw("SELECT * FROM users WHERE name LIKE '%" + query + "%'")
-` + "```" + `
-
-**修复建议**: 使用参数化查询 ` + "`" + `db.Where("name LIKE ?", "%"+query+"%")` + "`" + `
-`,
-		},
-		{
-			name:     "security_prompt_chinese",
-			category: "chinese",
-			text: `你是代码安全审计专家。当前阶段任务：专注搜索分配给你的单一漏洞类别，通过两阶段工作流系统覆盖所有潜在漏洞点。
-
-核心两阶段工作流：
-
-阶段A：关键词搜索（可多次 grep 累积）
-目标：根据 Sink 语义提示结合已知技术栈，自主推导合适的 grep 关键词，使用 files_with_matches 模式先发现哪些文件包含匹配，每次 grep 后立即调用 lock_target_files 追加命中文件。
-
-关键词推导原则：
-- Sink 语义提示中的 Examples 是参考，不是固定关键词
-- 要结合实际技术栈选择最匹配该语言或框架的写法
-- 例如同样是SQL执行，PHP 项目应搜 ->query(，Go 项目应搜 db.Exec(，Java 项目应搜 createNativeQuery
-- 搜索关键词应尽量简短精准
-
-阶段B：逐文件审计
-目标：对每个目标文件依次用 read_file 读取代码，发现漏洞调用 add_finding，完成后调用 mark_file_done。
-
-Finding 提交标准：
-- 用户可控输入直接或间接到达危险 Sink
-- 中间无有效防护（参数化查询、类型强转、白名单）
-- confidence >= 6
-
-不提交：
-- 测试文件
-- Sink 参数来自配置或硬编码
-- confidence < 6`,
-		},
-		{
-			name:     "agent_system_prompt_english",
-			category: "english",
-			text: `You are monitoring a long-running tool execution. Your task is to review the current execution status and decide whether it should continue or be cancelled.
-
-Based on the above information, you need to decide whether to continue or cancel this tool execution.
-
-When to CONTINUE:
-- The tool is making meaningful progress toward the user's goal
-- Output shows expected behavior for the operation
-- Execution time is reasonable for the task complexity
-- No critical errors in stderr
-
-When to CANCEL:
-- The tool appears stuck with no new output
-- Execution time significantly exceeds expectations for this type of task
-- Critical errors or exceptions in stderr indicate failure
-- The output suggests the tool is in an infinite loop
-- The tool's behavior doesn't align with the user's original request
-- User explicitly requested cancellation conditions that are now met
-- Resource exhaustion signs (memory, disk, network issues)
-
-Key Questions to Consider:
-1. Is the current output progressing toward what the user asked for?
-2. Does the elapsed time seem reasonable?
-3. Are there any error patterns in stderr that suggest failure?
-4. Should the user be informed about the current status?`,
-		},
-		{
-			name:     "shell_commands",
-			category: "code",
-			text: `#!/bin/bash
-set -euo pipefail
-
-echo "=== System Information ==="
-uname -a
-hostnamectl 2>/dev/null || true
-
-echo "=== Disk Usage ==="
-df -h | grep -v tmpfs
-
-echo "=== Memory ==="
-free -h 2>/dev/null || vm_stat
-
-echo "=== Network Interfaces ==="
-ip addr show 2>/dev/null || ifconfig
-
-echo "=== Listening Ports ==="
-ss -tuln 2>/dev/null || netstat -tuln
-
-echo "=== Running Processes (top 10 by CPU) ==="
-ps aux --sort=-%cpu 2>/dev/null | head -11 || ps aux | head -11
-
-echo "=== Docker Status ==="
-docker ps --format "table {{.Names}}\t{{.Status}}\t{{.Ports}}" 2>/dev/null || echo "Docker not available"
-
-echo "=== Recent Logs ==="
-journalctl --no-pager -n 20 2>/dev/null || tail -20 /var/log/syslog 2>/dev/null || echo "No logs available"
-`,
-		},
-	}
-
-	promptFiles := []struct {
-		name     string
-		category string
-		relPath  string
-	}{
-		{"real_prompt_base", "mixed", "common/ai/aid/aireact/prompts/base/base.txt"},
-		{"real_prompt_verification", "chinese", "common/ai/aid/aireact/prompts/verification/verification.txt"},
-		{"real_prompt_forge_params", "mixed", "common/ai/aid/aicommon/promptloader/prompts/ai/aid/aireact/prompts/forge-params/dynamic.txt"},
-		{"real_prompt_interval_review", "english", "common/ai/aid/aireact/prompts/tool/interval-review.txt"},
-		{"real_prompt_security_audit", "chinese", "common/ai/aid/aireact/reactloops/loop_code_security_audit/phase2/prompts/scan_instruction.txt"},
-	}
-	for _, pf := range promptFiles {
-		content := loadPromptFile(t, pf.relPath)
-		if content != "" {
-			cases = append(cases, ratioTestCase{
-				name:     pf.name,
-				category: pf.category,
-				text:     content,
-			})
-		}
-	}
-
-	return cases
-}
-
-type ratioResult struct {
-	name          string
-	category      string
-	byteCount     int
-	runeCount     int
-	tokenCount    int
-	bytesPerToken float64
-	runesPerToken float64
-	tokensPerRune float64
-}
-
-func TestTokenBytesRatio(t *testing.T) {
-	cases := buildRatioTestCases(t)
-
-	var results []ratioResult
-	categoryStats := make(map[string]struct {
-		totalBytes, totalRunes, totalTokens int
-		count                               int
-	})
-
-	for _, tc := range cases {
-		tc := tc
-		t.Run(tc.name, func(t *testing.T) {
-			tokens := CalcTokenCount(tc.text)
-			if tokens == 0 {
-				t.Fatalf("CalcTokenCount returned 0 for %q", tc.name)
-			}
-
-			byteLen := len(tc.text)
-			runeLen := utf8.RuneCountInString(tc.text)
-
-			r := ratioResult{
-				name:          tc.name,
-				category:      tc.category,
-				byteCount:     byteLen,
-				runeCount:     runeLen,
-				tokenCount:    tokens,
-				bytesPerToken: float64(byteLen) / float64(tokens),
-				runesPerToken: float64(runeLen) / float64(tokens),
-				tokensPerRune: float64(tokens) / float64(runeLen),
-			}
-			results = append(results, r)
-
-			cs := categoryStats[tc.category]
-			cs.totalBytes += byteLen
-			cs.totalRunes += runeLen
-			cs.totalTokens += tokens
-			cs.count++
-			categoryStats[tc.category] = cs
-
-			// Encode roundtrip for every case
-			ids := Encode(tc.text)
-			decoded := Decode(ids)
-			if decoded != tc.text {
-				t.Errorf("roundtrip FAILED for %s (len=%d)", tc.name, byteLen)
-			}
-		})
-	}
-
-	// --- Print report ---
-	t.Run("ratio_report", func(t *testing.T) {
-		var sb strings.Builder
-		sb.WriteString("\n")
-		sb.WriteString("====================================================================\n")
-		sb.WriteString("  Qwen BPE Token/Bytes Ratio Analysis Report\n")
-		sb.WriteString("====================================================================\n\n")
-
-		sb.WriteString(fmt.Sprintf("%-35s %8s %8s %8s %8s %8s\n",
-			"Name", "Bytes", "Runes", "Tokens", "B/T", "R/T"))
-		sb.WriteString(strings.Repeat("-", 83) + "\n")
-
-		for _, r := range results {
-			sb.WriteString(fmt.Sprintf("%-35s %8d %8d %8d %8.2f %8.2f\n",
-				r.name, r.byteCount, r.runeCount, r.tokenCount,
-				r.bytesPerToken, r.runesPerToken))
-		}
-
-		sb.WriteString("\n")
-		sb.WriteString("====================================================================\n")
-		sb.WriteString("  Category Averages\n")
-		sb.WriteString("====================================================================\n\n")
-		sb.WriteString(fmt.Sprintf("%-12s %8s %8s %8s %8s %8s %8s\n",
-			"Category", "Samples", "Bytes", "Tokens", "B/T", "R/T", "T/R"))
-		sb.WriteString(strings.Repeat("-", 68) + "\n")
-
-		for _, cat := range []string{"english", "chinese", "mixed", "code"} {
-			cs, ok := categoryStats[cat]
-			if !ok {
-				continue
-			}
-			avgBT := float64(cs.totalBytes) / float64(cs.totalTokens)
-			avgRT := float64(cs.totalRunes) / float64(cs.totalTokens)
-			avgTR := float64(cs.totalTokens) / float64(cs.totalRunes)
-			sb.WriteString(fmt.Sprintf("%-12s %8d %8d %8d %8.2f %8.2f %8.4f\n",
-				cat, cs.count, cs.totalBytes, cs.totalTokens, avgBT, avgRT, avgTR))
-		}
-
-		sb.WriteString("\n")
-		sb.WriteString("====================================================================\n")
-		sb.WriteString("  Interpretation Guide\n")
-		sb.WriteString("====================================================================\n")
-		sb.WriteString("  B/T  = Bytes per Token  (higher = more bytes consumed per token)\n")
-		sb.WriteString("  R/T  = Runes per Token  (higher = more characters per token)\n")
-		sb.WriteString("  T/R  = Tokens per Rune  (for estimation: tokens ~ runes * T/R)\n")
-		sb.WriteString("  Expected ranges:\n")
-		sb.WriteString("    English : B/T ~ 3.5-4.5, R/T ~ 3.5-4.5\n")
-		sb.WriteString("    Chinese : B/T ~ 4.0-6.0, R/T ~ 1.3-1.8\n")
-		sb.WriteString("    Mixed   : B/T ~ 3.5-5.5, R/T ~ 2.0-3.5\n")
-		sb.WriteString("    Code    : B/T ~ 2.5-4.0, R/T ~ 2.5-4.0\n")
-		sb.WriteString("====================================================================\n")
-
-		t.Log(sb.String())
-	})
-}
-
-// ---------------------------------------------------------------------------
-// 5. Ratio bounds validation
-// ---------------------------------------------------------------------------
-
 func TestRatioBounds_English(t *testing.T) {
 	text := "The quick brown fox jumps over the lazy dog. This is a longer sentence to establish a reliable ratio measurement for English language tokenization performance."
 	tokens := CalcTokenCount(text)
@@ -843,58 +458,32 @@ func TestRatioBounds_Code(t *testing.T) {
 	}
 }
 
-// ---------------------------------------------------------------------------
-// 6. Real prompt files as golden test cases
-// ---------------------------------------------------------------------------
+const basePromptPath = "ai/aid/aireact/prompts/base/base.txt"
 
-func TestRealPrompt_BasePrompt(t *testing.T) {
-	text := loadPromptFile(t, "common/ai/aid/aireact/prompts/base/base.txt")
-	tokens := CalcTokenCount(text)
-	assertRoundtrip(t, text)
-	t.Logf("base.txt: %d bytes, %d runes, %d tokens, B/T=%.2f, R/T=%.2f",
-		len(text), utf8.RuneCountInString(text), tokens,
-		float64(len(text))/float64(tokens),
-		float64(utf8.RuneCountInString(text))/float64(tokens))
+func loadPrompt(tb testing.TB, name string) string {
+	tb.Helper()
+	text, err := promptloader.Load(name)
+	if err != nil {
+		tb.Fatal(err)
+	}
+	if text == "" {
+		tb.Fatalf("empty prompt %q", name)
+	}
+	return text
 }
 
-func TestRealPrompt_Verification(t *testing.T) {
-	text := loadPromptFile(t, "common/ai/aid/aireact/prompts/verification/verification.txt")
-	tokens := CalcTokenCount(text)
-	assertRoundtrip(t, text)
-	t.Logf("verification.txt: %d bytes, %d runes, %d tokens, B/T=%.2f, R/T=%.2f",
-		len(text), utf8.RuneCountInString(text), tokens,
-		float64(len(text))/float64(tokens),
-		float64(utf8.RuneCountInString(text))/float64(tokens))
-}
-
-func TestRealPrompt_ForgeParams(t *testing.T) {
-	text := loadPromptFile(t, "common/ai/aid/aicommon/promptloader/prompts/ai/aid/aireact/prompts/forge-params/dynamic.txt")
-	tokens := CalcTokenCount(text)
-	assertRoundtrip(t, text)
-	t.Logf("forge-params/dynamic.txt: %d bytes, %d runes, %d tokens, B/T=%.2f, R/T=%.2f",
-		len(text), utf8.RuneCountInString(text), tokens,
-		float64(len(text))/float64(tokens),
-		float64(utf8.RuneCountInString(text))/float64(tokens))
-}
-
-func TestRealPrompt_IntervalReview(t *testing.T) {
-	text := loadPromptFile(t, "common/ai/aid/aireact/prompts/tool/interval-review.txt")
-	tokens := CalcTokenCount(text)
-	assertRoundtrip(t, text)
-	t.Logf("interval-review.txt: %d bytes, %d runes, %d tokens, B/T=%.2f, R/T=%.2f",
-		len(text), utf8.RuneCountInString(text), tokens,
-		float64(len(text))/float64(tokens),
-		float64(utf8.RuneCountInString(text))/float64(tokens))
-}
-
-func TestRealPrompt_SecurityAudit(t *testing.T) {
-	text := loadPromptFile(t, "common/ai/aid/aireact/reactloops/loop_code_security_audit/phase2/prompts/scan_instruction.txt")
-	tokens := CalcTokenCount(text)
-	assertRoundtrip(t, text)
-	t.Logf("phase2_scan_instruction.txt: %d bytes, %d runes, %d tokens, B/T=%.2f, R/T=%.2f",
-		len(text), utf8.RuneCountInString(text), tokens,
-		float64(len(text))/float64(tokens),
-		float64(utf8.RuneCountInString(text))/float64(tokens))
+func TestRealPromptRoundtrip(t *testing.T) {
+	for _, path := range []string{
+		basePromptPath,
+		"ai/aid/aireact/prompts/verification/instruction.txt",
+		"ai/aid/aireact/prompts/forge-params/dynamic.txt",
+		"ai/aid/aireact/prompts/tool/interval-review_instruction.txt",
+		"ai/aid/aireact/reactloops/loop_code_security_audit/phase2/prompts/scan_instruction.txt",
+	} {
+		t.Run(path, func(t *testing.T) {
+			assertRoundtrip(t, loadPrompt(t, path))
+		})
+	}
 }
 
 // ---------------------------------------------------------------------------
@@ -995,13 +584,7 @@ func BenchmarkCalcTokenCount_LargeCode(b *testing.B) {
 }
 
 func BenchmarkCalcTokenCount_RealBasePrompt(b *testing.B) {
-	_, thisFile, _, _ := runtime.Caller(0)
-	projectRoot := filepath.Join(filepath.Dir(thisFile), "..", "..", "..")
-	data, err := os.ReadFile(filepath.Join(projectRoot, "common/ai/aid/aireact/prompts/base/base.txt"))
-	if err != nil {
-		b.Skipf("base prompt not available: %v", err)
-	}
-	text := string(data)
+	text := loadPrompt(b, basePromptPath)
 	ensureInit()
 	b.ResetTimer()
 	for i := 0; i < b.N; i++ {

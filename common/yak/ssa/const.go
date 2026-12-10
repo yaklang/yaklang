@@ -1,10 +1,11 @@
 package ssa
 
 import (
+	"cmp"
 	"fmt"
+	"math"
+	"strconv"
 	"sync"
-
-	"github.com/yaklang/yaklang/common/utils"
 )
 
 type Const struct {
@@ -15,7 +16,7 @@ type Const struct {
 }
 
 func (c *Const) GetRawValue() any {
-	if c.value == nil {
+	if c == nil || c.value == nil {
 		return nil
 	}
 	return c.value
@@ -39,15 +40,24 @@ var (
 	ConstMapMutex = &sync.RWMutex{}
 )
 
-func init() {
-	// ConstMapMutex.Lock()
-	// defer ConstMapMutex.Unlock()
+// constMapLimit bounds the process-wide constant table. Interning only saves a
+// duplicate Const object; nothing depends on the same literal returning the same
+// pointer. A yaklang scan folds millions of distinct constants through
+// CalcConstBinary, and the table never released one of them: 1.5 GiB of the
+// live heap at review 87% sat in allocations reached from this map. Past the
+// limit the table restarts, so hot constants (0, 1, "", true, field names) are
+// interned again after a few instructions and the table stays a few MB.
+const constMapLimit = 1 << 16
 
-	ConstMap[nil] = &Const{
-		value: nil,
-		// typ:   CreateNullType(),
-		str: "nil",
-	}
+// nilConst is the shared "nil" constant. It is re-seeded whenever the table is
+// reset, so NewConst(nil) always returns the same object with its "nil" text.
+var nilConst = &Const{
+	value: nil,
+	str:   "nil",
+}
+
+func init() {
+	ConstMap[nil] = nilConst
 }
 
 func NewNil() *ConstInst {
@@ -77,16 +87,22 @@ func NewConst(i any, isPlaceHolder ...bool) *ConstInst {
 	}
 	ci := &ConstInst{
 		Const:     c,
-		anValue:   NewValue(),
 		Unary:     0,
 		ConstType: ConstTypeNormal,
 	}
+	ci.initValue()
 	if placeHolder {
 		ci.ConstType = ConstTypePlaceholder
 	}
 	ci.SetType(GetType(i))
 	return ci
 }
+
+// maxInternedConstStringLen keeps large strings out of the process-wide table.
+// The table is keyed by value, so a 384 KB generated fragment would be retained
+// for the life of the process; strings past this size are still shared per
+// program through the instruction itself.
+const maxInternedConstStringLen = 256
 
 func newConstCreate(i any) *Const {
 	// The formatted text is computed by String when something reads it.
@@ -95,13 +111,23 @@ func newConstCreate(i any) *Const {
 	c := &Const{
 		value: i,
 	}
+	if s, ok := i.(string); ok && len(s) > maxInternedConstStringLen {
+		return c
+	}
 	ConstMapMutex.Lock()
+	if len(ConstMap) >= constMapLimit {
+		ConstMap = make(map[any]*Const, constMapLimit/8)
+		ConstMap[nil] = nilConst
+	}
 	ConstMap[i] = c
 	ConstMapMutex.Unlock()
 	return c
 }
 
 func newConstByMap(i any) *Const {
+	if s, ok := i.(string); ok && len(s) > maxInternedConstStringLen {
+		return nil
+	}
 	// after update i
 	ConstMapMutex.RLock()
 	defer ConstMapMutex.RUnlock()
@@ -131,35 +157,147 @@ func (c *Const) Boolean() bool {
 	return c.value.(bool)
 }
 
-func (c *Const) IsNumber() bool {
-	// utils.ToLowerAndStrip()
-	return utils.InterfaceToString(c.Number()) == utils.InterfaceToString(c.value)
+// decodeInt normalizes any Go integer constant into its two's-complement bit
+// pattern and sign flag so every integer accessor shares a single type switch.
+// When ok is true:
+//   - negative == true:  value is negative and int64(bits) < 0.
+//   - negative == false: value is nonnegative and bits holds the exact uint64.
+func (c *Const) decodeInt() (bits uint64, negative, ok bool) {
+	if c == nil {
+		return 0, false, false
+	}
+	switch v := c.value.(type) {
+	case int:
+		return uint64(v), v < 0, true
+	case int8:
+		return uint64(v), v < 0, true
+	case int16:
+		return uint64(v), v < 0, true
+	case int32:
+		return uint64(v), v < 0, true
+	case int64:
+		return uint64(v), v < 0, true
+	case uint:
+		return uint64(v), false, true
+	case uint8:
+		return uint64(v), false, true
+	case uint16:
+		return uint64(v), false, true
+	case uint32:
+		return uint64(v), false, true
+	case uint64:
+		return v, false, true
+	case uintptr:
+		return uint64(v), false, true
+	default:
+		return 0, false, false
+	}
 }
 
-func (c *Const) Number() int64 {
-	switch ret := c.value.(type) {
-	case int:
-		return int64(ret)
-	case int8:
-		return int64(ret)
-	case int16:
-		return int64(ret)
-	case int32:
-		return int64(ret)
-	case int64:
-		return ret
-	case uint:
-		return int64(ret)
-	case uint8:
-		return int64(ret)
-	case uint16:
-		return int64(ret)
-	case uint32:
-		return int64(ret)
-	case uint64:
-		return int64(ret)
+// IsInteger reports whether the constant holds any signed or unsigned integer.
+func (c *Const) IsInteger() bool {
+	_, _, ok := c.decodeInt()
+	return ok
+}
+
+// Int64 returns the exact signed value of an integer constant when it fits.
+func (c *Const) Int64() (int64, bool) {
+	bits, negative, ok := c.decodeInt()
+	if !ok || (!negative && bits > math.MaxInt64) {
+		return 0, false
 	}
-	return 0
+	return int64(bits), true
+}
+
+// Uint64 returns the exact nonnegative value of an integer constant.
+func (c *Const) Uint64() (uint64, bool) {
+	bits, negative, ok := c.decodeInt()
+	if !ok || negative {
+		return 0, false
+	}
+	return bits, true
+}
+
+// Int returns the exact integer value when it fits in the host int range.
+func (c *Const) Int() (int, bool) {
+	value, ok := c.Int64()
+	if !ok || value < math.MinInt || value > math.MaxInt {
+		return 0, false
+	}
+	return int(value), true
+}
+
+// IntInRange returns the exact integer value as int when min <= value <= max.
+func (c *Const) IntInRange(min, max int) (int, bool) {
+	if min > max {
+		return 0, false
+	}
+	value, ok := c.Int()
+	if !ok || value < min || value > max {
+		return 0, false
+	}
+	return value, true
+}
+
+// Index returns the exact integer value as int when 0 <= value < length.
+func (c *Const) Index(length int) (int, bool) {
+	if length <= 0 {
+		return 0, false
+	}
+	return c.IntInRange(0, length-1)
+}
+
+// CompareInt compares two integer constants by exact mathematical value across
+// all signed and unsigned Go integer types, returning -1, 0, or +1.
+func (c *Const) CompareInt(other *Const) (int, bool) {
+	lb, lneg, lok := c.decodeInt()
+	rb, rneg, rok := other.decodeInt()
+	if !lok || !rok {
+		return 0, false
+	}
+	switch {
+	case lneg && !rneg:
+		return -1, true
+	case !lneg && rneg:
+		return 1, true
+	case lneg:
+		return cmp.Compare(int64(lb), int64(rb)), true
+	default:
+		return cmp.Compare(lb, rb), true
+	}
+}
+
+// FormatInt returns the exact base-10 decimal text of any integer constant.
+func (c *Const) FormatInt() (string, bool) {
+	bits, negative, ok := c.decodeInt()
+	if !ok {
+		return "", false
+	}
+	if negative {
+		return strconv.FormatInt(int64(bits), 10), true
+	}
+	return strconv.FormatUint(bits, 10), true
+}
+
+// IsNumber reports whether the constant is an integer of any signedness.
+// An unsigned value that does not fit in int64 is still a number: Number()
+// narrows it, but folding must see the original bits.
+func (c *Const) IsNumber() bool {
+	_, _, ok := c.decodeInt()
+	return ok
+}
+
+// Number converts a constant to int64, wrapping unsigned values that do not
+// fit and returning zero for non-integers.
+//
+// Deprecated: Use Int64, Uint64, Int, IntInRange, or Index to distinguish
+// conversion failure and avoid silent wrapping or narrowing.
+func (c *Const) Number() int64 {
+	bits, _, ok := c.decodeInt()
+	if !ok {
+		return 0
+	}
+	return int64(bits)
 }
 
 func (c *ConstInst) IsFloat() bool {
@@ -176,14 +314,34 @@ func (c *ConstInst) IsFloat() bool {
 	return false
 }
 
-func (c *Const) Float() float64 {
-	switch ret := c.value.(type) {
-	case float32:
-		return float64(ret)
-	case float64:
-		return ret
+// Float64 converts a numeric constant (float or integer) to float64,
+// preserving the sign of large unsigned integers.
+func (c *Const) Float64() (float64, bool) {
+	if c == nil {
+		return 0, false
 	}
-	return float64(c.Number())
+	switch v := c.value.(type) {
+	case float32:
+		return float64(v), true
+	case float64:
+		return v, true
+	}
+	bits, negative, ok := c.decodeInt()
+	if !ok {
+		return 0, false
+	}
+	if negative {
+		return float64(int64(bits)), true
+	}
+	return float64(bits), true
+}
+
+// Float converts a numeric constant to float64, returning zero for non-numbers.
+//
+// Deprecated: Use Float64 to distinguish zero from conversion failure.
+func (c *Const) Float() float64 {
+	value, _ := c.Float64()
+	return value
 }
 
 func (c *ConstInst) IsString() bool {

@@ -1,0 +1,60 @@
+desc(
+	mode: "source"
+	language: "scala"
+	title: "Play CORS 允许任意来源"
+	title_zh: "Play CORS 允许任意来源"
+	type: vuln
+	level: "middle"
+	rule_id: "scala-play-cors-wildcard-origin"
+	risk: "cors"
+	cwe: "CWE-942"
+	desc: <<<DESC
+### 规则说明
+Play CORS 过滤器的 `CORSConfig(allowedOrigins = ...)` 使用 `"*"` 时，浏览器允许任意来源的页面读取响应。对于携带凭据的接口，这会把用户数据暴露给攻击者控制的站点。
+
+### 风险类型
+cors
+
+### 影响
+攻击者可以诱导受害者浏览器向业务接口发请求并读取响应，泄露个人信息、令牌或业务数据；与凭据组合时风险更高。
+
+### 检测方式
+源码模式正则扫描 `.scala` 文件文本，不构建 SSA。命中只说明出现了对应写法，不能单独证明配置生效或数据来自外部输入；注释、字符串和文档里的相同文本也会命中。
+正则在 `allowedOrigins` 赋值中查找 `Seq("*")`，可带 `Some(...)` 包装。通配子域和反射 Origin 的写法不在覆盖范围内。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+- 使用明确的来源白名单，例如 `Seq("https://app.example.com")`。
+- 不要把 `"*"` 与凭据、Cookie 或 Authorization 头组合使用。
+- 对来源做精确匹配，避免使用可被绕过的后缀判断。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-942: Permissive Cross-domain Policy with Untrusted Domains](https://cwe.mitre.org/data/definitions/942.html)
+[Play Framework CORS 过滤器](https://www.playframework.com/documentation/2.8.x/CorsFilter)
+REFERENCE
+	alert_num: 1
+	"file://bad.scala": <<<POS
+import play.filters.cors.CORSConfig
+
+object Bad {
+  val corsConfig = CORSConfig(allowedOrigins = Some(Seq("*")))
+}
+POS
+	"safefile://ok.scala": <<<NEG
+import play.filters.cors.CORSConfig
+
+object Ok {
+  val corsConfig = CORSConfig(allowedOrigins = Some(Seq("https://app.example.com")))
+}
+NEG
+)
+
+${*.scala}.pattern_regex(/\ballowedOrigins\s*=\s*(?:Some\s*\(\s*)?Seq\s*\(\s*"\*"\s*\)/) as $sink
+
+alert $sink for {
+	level: "middle",
+	title: "Play CORS 允许任意来源",
+	title_zh: "Play CORS 允许任意来源",
+	message: "Play CORSConfig 的 allowedOrigins 使用通配符 *，任意站点都能读取响应。",
+	risk: "cors",
+}

@@ -25,15 +25,17 @@ import javax.xml.parsers.SAXParserFactory;
 import java.io.IOException;
 import java.io.StringReader;
 public class SAXParserFactoryUnsafe {
-public void parseXml(String xml) {
-SAXParserFactory factory = SAXParserFactory.newInstance(); // 未设置安全特性
-try {
-SAXParser parser = factory.newSAXParser();
-parser.parse(new InputSource(new StringReader(xml)), new DefaultHandler()); // 解析用户控制的XML
-} catch (ParserConfigurationException | SAXException | IOException e) {
-e.printStackTrace();
-}
-}
+    public void parseXml(String xml) {
+        SAXParserFactory factory = SAXParserFactory.newInstance(); // 未设置安全特性
+        try {
+            SAXParser parser = factory.newSAXParser();
+            parser.parse(
+                new InputSource(new StringReader(xml)),
+                new DefaultHandler()); // 解析用户控制的XML
+        } catch (ParserConfigurationException | SAXException | IOException e) {
+            e.printStackTrace();
+        }
+    }
 }
 ```
 攻击者可以提交包含恶意DTD（Document Type Definition）或实体引用的XML文档。
@@ -60,21 +62,26 @@ import javax.xml.parsers.SAXParserFactory;
 import java.io.IOException;
 import java.io.StringReader;
 class SAXParserFactorySafe {
-public void parseXml(String xml) {
-SAXParserFactory factory = SAXParserFactory.newInstance();
-try {
-// 禁用外部通用实体
-factory.setFeature("http://xml.org/sax/features/external-general-entities", false);
-// 禁用外部参数实体
-factory.setFeature("http://xml.org/sax/features/external-parameter-entities", false);
-// 建议同时禁用DOCTYPE声明，防止攻击者通过DOCTYPE引入外部实体
-factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
-SAXParser parser = factory.newSAXParser();
-parser.parse(new InputSource(new StringReader(xml)), new DefaultHandler());
-} catch (ParserConfigurationException | SAXException | IOException e) {
-e.printStackTrace();
-}
-}
+    public void parseXml(String xml) {
+        SAXParserFactory factory = SAXParserFactory.newInstance();
+        try {
+            // 禁用外部通用实体
+            factory.setFeature("http://xml.org/sax/features/" +
+                "external-general-entities", false);
+            // 禁用外部参数实体
+            factory.setFeature("http://xml.org/sax/features/" +
+                "external-parameter-entities", false);
+            // 建议同时禁用DOCTYPE声明，防止攻击者通过DOCTYPE引入外部实体
+            factory.setFeature("http://apache.org/xml/features/" +
+                "disallow-doctype-decl", true);
+            SAXParser parser = factory.newSAXParser();
+            parser.parse(
+                new InputSource(new StringReader(xml)),
+                new DefaultHandler());
+        } catch (ParserConfigurationException | SAXException | IOException e) {
+            e.printStackTrace();
+        }
+    }
 }
 ```
 #### 2. 使用最新版本的XML解析库
@@ -120,21 +127,26 @@ import javax.xml.parsers.SAXParserFactory;
 import java.io.IOException;
 import java.io.StringReader;
 class SAXParserFactorySafe {
-public void parseXml(String xml) {
-SAXParserFactory factory = SAXParserFactory.newInstance();
-try {
-// 禁用外部通用实体
-factory.setFeature("http://xml.org/sax/features/external-general-entities", false);
-// 禁用外部参数实体
-factory.setFeature("http://xml.org/sax/features/external-parameter-entities", false);
-// 建议同时禁用DOCTYPE声明，防止攻击者通过DOCTYPE引入外部实体
-factory.setFeature("http://apache.org/xml/features/disallow-doctype-decl", true);
-SAXParser parser = factory.newSAXParser();
-parser.parse(new InputSource(new StringReader(xml)), new DefaultHandler());
-} catch (ParserConfigurationException | SAXException | IOException e) {
-e.printStackTrace();
-}
-}
+    public void parseXml(String xml) {
+        SAXParserFactory factory = SAXParserFactory.newInstance();
+        try {
+            // 禁用外部通用实体
+            factory.setFeature("http://xml.org/sax/features/" +
+                "external-general-entities", false);
+            // 禁用外部参数实体
+            factory.setFeature("http://xml.org/sax/features/" +
+                "external-parameter-entities", false);
+            // 建议同时禁用DOCTYPE声明，防止攻击者通过DOCTYPE引入外部实体
+            factory.setFeature("http://apache.org/xml/features/" +
+                "disallow-doctype-decl", true);
+            SAXParser parser = factory.newSAXParser();
+            parser.parse(
+                new InputSource(new StringReader(xml)),
+                new DefaultHandler());
+        } catch (ParserConfigurationException | SAXException | IOException e) {
+            e.printStackTrace();
+        }
+    }
 }
 ```
 #### 2. 使用最新版本的XML解析库
@@ -160,15 +172,17 @@ import javax.xml.parsers.SAXParserFactory;
 import java.io.IOException;
 import java.io.StringReader;
 public class SAXParserFactoryUnsafe {
-public void parseXml(String xml) {
-SAXParserFactory factory = SAXParserFactory.newInstance(); // 未设置安全特性
-try {
-SAXParser parser = factory.newSAXParser();
-parser.parse(new InputSource(new StringReader(xml)), new DefaultHandler()); // 解析用户控制的XML
-} catch (ParserConfigurationException | SAXException | IOException e) {
-e.printStackTrace();
-}
-}
+    public void parseXml(String xml) {
+        SAXParserFactory factory = SAXParserFactory.newInstance(); // 未设置安全特性
+        try {
+            SAXParser parser = factory.newSAXParser();
+            parser.parse(
+                new InputSource(new StringReader(xml)),
+                new DefaultHandler()); // 解析用户控制的XML
+        } catch (ParserConfigurationException | SAXException | IOException e) {
+            e.printStackTrace();
+        }
+    }
 }
 ```
 攻击者可以提交包含恶意DTD（Document Type Definition）或实体引用的XML文档。

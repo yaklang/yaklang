@@ -2,25 +2,40 @@ package sysproc
 
 import (
 	"context"
+	"os"
 	"testing"
 	"time"
 )
 
 func TestProcessesWatcher_Start(t *testing.T) {
-	//t.Skip("Skip TestProcessesWatcher_Start")
 	watcher := NewProcessesWatcher()
-	watcher.Start(
-		context.Background(),
-		func(ctx context.Context, p *ProcessBasicInfo) {
-			t.Logf("Process created: PID %d, Name: %s, Exe: %s", p.Pid, p.Name, p.Exe)
-		},
-		func(ctx context.Context, p *ProcessBasicInfo) {
-			t.Logf("Process exited: PID %d, Name: %s, Exe: %s", p.Pid, p.Name, p.Exe)
-		},
-		time.Second,
-	)
+	const exitedPID = -1
+	watcher.activeProcesses[exitedPID] = &ProcessBasicInfo{Pid: exitedPID}
+	currentPID := int32(os.Getpid())
+	created := make(chan struct{})
+	exited := make(chan struct{})
+
+	// The initial scan should report this process and drop the stale entry.
+	watcher.Start(context.Background(), func(_ context.Context, p *ProcessBasicInfo) {
+		if p.Pid == currentPID {
+			close(created)
+		}
+	}, func(_ context.Context, p *ProcessBasicInfo) {
+		if p.Pid == exitedPID {
+			close(exited)
+		}
+	}, time.Hour)
 	defer watcher.Stop()
 
-	// 让监控器运行一段时间以观察输出
-	time.Sleep(10 * time.Minute)
+	deadline := time.After(10 * time.Second)
+	select {
+	case <-created:
+	case <-deadline:
+		t.Fatal("initial scan did not report the test process")
+	}
+	select {
+	case <-exited:
+	case <-deadline:
+		t.Fatal("initial scan did not report the stale process exit")
+	}
 }

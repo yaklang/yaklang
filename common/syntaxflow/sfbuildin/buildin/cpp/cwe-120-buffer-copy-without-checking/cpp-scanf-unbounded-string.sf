@@ -1,0 +1,68 @@
+desc(
+	mode: "source"
+	language: "cpp"
+	title: "源码匹配：C++ scanf 系列无宽度字符串转换"
+	title_zh: "源码匹配：C++ scanf 系列无宽度字符串转换"
+	type: vuln
+	level: "middle"
+	rule_id: "cpp-scanf-unbounded-string"
+	risk: "buffer-overflow"
+	cwe: "CWE-120"
+	desc: <<<DESC
+### 规则说明
+检测到 `scanf`、`fscanf` 或 `sscanf` 的格式串包含没有宽度限制的 `%s`。`%s` 会读取任意长度的连续非空白字符并写入对应 `char*` 实参，格式串本身不携带目标容量。
+
+### 风险类型
+buffer-overflow
+
+### 影响
+输入长度超过目标数组时会越界写。栈缓冲区溢出可以覆盖返回地址，堆缓冲区溢出会破坏相邻块；即使没有立即崩溃，也会留下可被利用的内存破坏。
+
+### 检测方式
+源码模式正则检查格式串中 `%` 与 `s` 之间是否缺少十进制宽度，`%31s` 这类带宽度写法不会命中。规则不推断目标缓冲区大小，宽度是否足够仍需人工确认。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+在格式串中给出小于目标缓冲区容量的宽度：
+
+```cpp
+char buffer[32];
+if (sscanf(line, "%31s", buffer) != 1) {
+    return ERROR_PARSE;
+}
+```
+
+C++ 优先解析到 `std::string`，或使用 `std::istringstream` 读取 token，避免固定缓冲区。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-120](https://cwe.mitre.org/data/definitions/120.html)
+[scanf width](https://en.cppreference.com/w/c/io/fscanf)
+REFERENCE
+	alert_num: 1
+	"file://scanf_unbounded.cpp": <<<POS
+#include <cstdio>
+
+void read_name(const char* line) {
+    char buffer[32];
+    sscanf(line, "%s", buffer);
+}
+POS
+	"safefile://scanf_width_safe.cpp": <<<NEG
+#include <cstdio>
+
+void read_name(const char* line) {
+    char buffer[32];
+    sscanf(line, "%31s", buffer);
+    sscanf(line, "%%s %31s", buffer);
+}
+NEG
+)
+
+${/\.(?:cpp|cc|cxx|hpp|hxx|hh|h)$/}.pattern_regex(/(?m)^[ \t]*(?:[^\/\s*"][^\n"]*?)?\b(?:v?w?scanf\s*\(\s*|v?(?:f|s)w?scanf\s*\(\s*[^,;\n]+,\s*)L?"(?:[^"\\%\r\n]|\\.|%%|%(?!%|l?(?:s|\[)))*%l?(?:s|\[)/) as $hit
+alert $hit for {
+	level: "middle",
+	title: "C++: scanf %s without field width",
+	title_zh: "C++：scanf 的 %s 缺少宽度",
+	message: "检测到 scanf 系列使用无宽度 %s，请限制宽度或改用安全的字符串解析。",
+	risk: "buffer-overflow",
+}

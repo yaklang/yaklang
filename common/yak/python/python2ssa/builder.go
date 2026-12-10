@@ -32,7 +32,11 @@ var _ ssa.Builder = (*SSABuilder)(nil)
 // Returns a builder configured for Python language features.
 func CreateBuilder() ssa.Builder {
 	builder := &SSABuilder{
-		PreHandlerBase: ssa.NewPreHandlerBase(),
+		PreHandlerBase: ssa.NewPreHandlerBase(func(fb *ssa.FunctionBuilder) {
+			if fb != nil {
+				fb.SupportClosure = true
+			}
+		}),
 	}
 	builder.WithLanguageConfigOpts(
 		ssa.WithLanguageConfigBind(true),
@@ -54,13 +58,17 @@ func (s *SSABuilder) FilterParseAST(path string) bool {
 // GetAntlrCache returns the AntlrCache for Python parser and lexer.
 // This cache improves parsing performance by reusing ATN data.
 func (s *SSABuilder) GetAntlrCache() *ssa.AntlrCache {
-	return s.CreateAntlrCache(pythonparser.GetPythonLexerSerializedATN(), pythonparser.GetPythonParserSerializedATN())
+	return ssa.NewAntlrCacheFromATN(pythonparser.GetPythonLexerATN(), pythonparser.GetPythonParserATN())
 }
 
 // ParseAST parses Python source code and returns the AST.
 // It uses the provided cache if available to improve performance.
 func (s *SSABuilder) ParseAST(src string, cache *ssa.AntlrCache) (ssa.FrontAST, error) {
-	return FrontendWithCache(src, cache)
+	tree, err := FrontendWithCache(src, cache)
+	if tree != nil {
+		tree.GetParser().(*pythonparser.PythonParser).ReleaseParseState()
+	}
+	return tree, err
 }
 
 // BuildFromAST builds SSA representation from the parsed AST.
@@ -77,7 +85,9 @@ func (*SSABuilder) BuildFromAST(raw ssa.FrontAST, b *ssa.FunctionBuilder) error 
 	}
 	// Nested defs use a fresh scope root per function; reading outer/module names goes through
 	// getParentFunctionVariable, which is only active when SupportClosure is set (see ssa readValueEx).
-	build.SupportClosure = true
+	if !build.SupportClosure {
+		build.SupportClosure = true
+	}
 	build.VisitRoot(ast)
 	return nil
 }
@@ -99,6 +109,10 @@ func (*SSABuilder) FilterFile(path string) bool {
 // GetLanguage returns the language identifier for Python.
 func (*SSABuilder) GetLanguage() ssaconfig.Language {
 	return ssaconfig.PYTHON
+}
+
+func (*SSABuilder) GetRuleLanguages() []ssaconfig.Language {
+	return nil
 }
 
 func (*SSABuilder) UsesDeferredFileBuild() bool {
@@ -189,6 +203,11 @@ type singleFileBuilder struct {
 	staticLoopControls     []*staticLoopControl
 	wildcardImportPackages []string
 	tryControls            []*tryControl
+	conditionalValues      uint64
+	comprehensionNames     map[string]string
+	signatures             map[*ssa.Function][]pythonParameter
+	skeletonDefaults       map[pythonparser.IStmtContext][]pythonDefault
+	skeletonStmt           pythonparser.IStmtContext
 	// topLevelFuncShells maps each module-level funcdef AST node to its SSA function shell,
 	// pre-created before bodies are built so later-defined callees resolve in earlier defs.
 	topLevelFuncShells map[*pythonparser.FuncdefContext]*ssa.Function
@@ -359,6 +378,9 @@ func (b *singleFileBuilder) resolvePythonSubmoduleImport(bindingName, sourceName
 	}
 	childLib, err := prog.GetOrCreateLibrary(sourceName)
 	if err != nil || childLib == nil {
+		return nil
+	}
+	if childLib.ExportValue.Count() == 0 {
 		return nil
 	}
 	ex := ssa.NewExternLib(bindingName, b.FunctionBuilder, nil)
@@ -626,9 +648,7 @@ func (b *singleFileBuilder) normalizePythonCallArgument(value ssa.Value) ssa.Val
 		ssa.MapTypeKind,
 		ssa.TupleTypeKind:
 		return value
-	case ssa.ClassBluePrintTypeKind,
-		ssa.FunctionTypeKind:
-		value.SetType(ssa.CreateAnyType())
+	case ssa.ClassBluePrintTypeKind, ssa.FunctionTypeKind:
 		return value
 	}
 
@@ -695,6 +715,9 @@ func (b *singleFileBuilder) bindImportedPlaceholder(bindingName, sourceName stri
 	value := b.newDynamicPlaceholder(sourceName)
 	if value == nil || bindingName == "" {
 		return value
+	}
+	if imports := pythonImportPlaceholders(value.GetProgram()); imports != nil {
+		imports.Store(value.GetId(), struct{}{})
 	}
 	b.AssignVariable(b.createVar(bindingName), value)
 	return value
@@ -792,15 +815,17 @@ func FrontendWithCache(src string, caches ...*ssa.AntlrCache) (pythonparser.IRoo
 		cache = caches[0]
 	}
 	lexicalErrors := antlr4util.NewErrorListener()
-	ast, err := antlr4util.ParseASTWithSLLFirst(
+	ast, err := antlr4util.ParseASTWithSLLFirstAndLexerSetup(
 		src,
 		func(input antlr.CharStream) *frontendPythonLexer {
 			return &frontendPythonLexer{pythonparser.NewPythonLexer(input), lexicalErrors}
 		},
 		pythonparser.NewPythonParser,
 		nil,
-		func(lexer *frontendPythonLexer, parser *pythonparser.PythonParser) {
-			ssa.ParserSetAntlrCache(parser, lexer, cache)
+		func(lexer *frontendPythonLexer) { ssa.LexerSetAntlrCache(lexer, cache) },
+		func(parser *pythonparser.PythonParser) {
+			cache.BindParser(parser)
+			parser.EnableRuleEntryContextReuse()
 		},
 		func(parser *pythonparser.PythonParser) pythonparser.IRootContext {
 			return parser.Root()

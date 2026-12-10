@@ -1,41 +1,35 @@
 package sfvm
 
-import "sort"
+import (
+	"cmp"
+	"slices"
+)
 
 type ValueSet struct {
-	m map[int64]ValueOperator
-}
-
-type valueSetListSort struct {
-	ids    []int64
-	values []ValueOperator
-}
-
-func (s valueSetListSort) Len() int { return len(s.ids) }
-func (s valueSetListSort) Less(i, j int) bool {
-	return s.ids[i] < s.ids[j]
-}
-func (s valueSetListSort) Swap(i, j int) {
-	s.ids[i], s.ids[j] = s.ids[j], s.ids[i]
-	s.values[i], s.values[j] = s.values[j], s.values[i]
+	m map[InstructionKey]ValueOperator
 }
 
 func NewValueSet() *ValueSet {
 	return &ValueSet{
-		m: make(map[int64]ValueOperator),
+		m: make(map[InstructionKey]ValueOperator),
 	}
 }
 
 func (v *ValueSet) Add(id int64, value ValueOperator) {
 	if v.m == nil {
-		v.m = make(map[int64]ValueOperator)
+		v.m = make(map[InstructionKey]ValueOperator)
 	}
-	v.m[id] = value
+	v.m[scopedInstructionID(value, id)] = value
 }
 
+// Has reports whether the raw ID appears in the set in any program.
 func (v *ValueSet) Has(id int64) bool {
-	_, ok := v.m[id]
-	return ok
+	for key := range v.m {
+		if key.ID == id {
+			return true
+		}
+	}
+	return false
 }
 
 func (v *ValueSet) List() []ValueOperator {
@@ -43,15 +37,20 @@ func (v *ValueSet) List() []ValueOperator {
 		return nil
 	}
 
-	ids := make([]int64, len(v.m))
-	res := make([]ValueOperator, len(v.m))
-	idx := 0
-	for id, value := range v.m {
-		ids[idx] = id
-		res[idx] = value
-		idx++
+	keys := make([]InstructionKey, 0, len(v.m))
+	for key := range v.m {
+		keys = append(keys, key)
 	}
-	sort.Sort(valueSetListSort{ids: ids, values: res})
+	slices.SortFunc(keys, func(left, right InstructionKey) int {
+		if order := cmp.Compare(left.ID, right.ID); order != 0 {
+			return order
+		}
+		return cmp.Compare(left.Program, right.Program)
+	})
+	res := make([]ValueOperator, 0, len(keys))
+	for _, key := range keys {
+		res = append(res, v.m[key])
+	}
 	return res
 }
 
@@ -60,9 +59,9 @@ func (v *ValueSet) And(other *ValueSet) *ValueSet {
 		return nil
 	}
 	res := NewValueSet()
-	for id, vo := range v.m {
-		if other.Has(id) {
-			res.Add(id, vo)
+	for key, vo := range v.m {
+		if _, ok := other.m[key]; ok {
+			res.m[key] = vo
 		}
 	}
 	return res
@@ -74,13 +73,13 @@ func (v *ValueSet) Or(other *ValueSet) *ValueSet {
 	}
 	res := NewValueSet()
 	if v != nil {
-		for id, vo := range v.m {
-			res.Add(id, vo)
+		for key, vo := range v.m {
+			res.m[key] = vo
 		}
 	}
 	if other != nil {
-		for id, vo := range other.m {
-			res.Add(id, vo)
+		for key, vo := range other.m {
+			res.m[key] = vo
 		}
 	}
 	return res

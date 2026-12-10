@@ -174,6 +174,14 @@ var moduleRegistry = map[string]ModuleImportSpec{
 		ImportAlias:  "pcapdb",
 		ExportExpr:   "pcapdb.AOTExports",
 	},
+	// Passive capture reading and offline analysis (OpenPcapFile, display
+	// filters, protocol decode). It needs no project database, unlike pcapdb.
+	"pcapx": {
+		ModuleName:   "pcapx",
+		GoImportPath: "github.com/yaklang/yaklang/common/pcapx/pcaputil",
+		ImportAlias:  "pcaputil",
+		ExportExpr:   "pcaputil.Exports",
+	},
 	"json": {
 		ModuleName: "json",
 		// AOT build only: stdlib-backed subset, keeps the monolithic yaklib out.

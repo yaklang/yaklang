@@ -1,0 +1,11 @@
+// Public test vector only: AES-128-ECB with PKCS#7 padding (no IV).
+key = []byte("0123456789abcdef")
+encrypted, err = codec.AESECBEncrypt(key, "yak", nil)
+die(err)
+println(codec.EncodeToHex(encrypted))
+decrypted, err = codec.AESECBDecrypt(key, encrypted, nil)
+die(err)
+println(string(decrypted))
+
+_, err = codec.AESECBEncrypt([]byte("short"), "yak", nil)
+assert err != nil, "expected an error for the short key"

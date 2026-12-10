@@ -4,6 +4,7 @@ desc(
 	type: audit
 	level: "middle"
 	risk: "buffer-overflow"
+	cwe: "CWE-119"
 	desc: <<<DESC
 ### 漏洞描述
 
@@ -32,22 +33,22 @@ DESC
 
 #### 1. 使用安全字符串函数
    替换`strcpy`、`strcat`、`sprintf`为带长度限制的函数（如`strncpy`、`strncat`、`snprintf`），并显式设置目标缓冲区大小。
-   ```c
-   void safe_function(const char *input) {
-       char buffer[64];
-       strncpy(buffer, input, sizeof(buffer) - 1);
-       buffer[sizeof(buffer) - 1] = '\0';  // 确保终止符
-   }
-   ```
+```c
+void safe_function(const char *input) {
+    char buffer[64];
+    strncpy(buffer, input, sizeof(buffer) - 1);
+    buffer[sizeof(buffer) - 1] = '\0';  // 确保终止符
+}
+```
 
 #### 2. 输入长度校验
    在处理用户输入前先检查长度是否超过缓冲区容量。
-   ```c
-   if (strlen(user_input) >= sizeof(buffer)) {
-       fprintf(stderr, "Input too long");
-       return;
-   }
-   ```
+```c
+if (strlen(user_input) >= sizeof(buffer)) {
+    fprintf(stderr, "Input too long");
+    return;
+}
+```
 
 #### 3. 启用编译器防护
    开启栈保护选项（如GCC的`-fstack-protector`）和地址随机化（ASLR）。
@@ -64,12 +65,20 @@ REFERENCE
 strcpy(*<slice(index=1)> #-> as $unsafe_str);
 strcat(*<slice(index=1)> #-> as $unsafe_str);
 sprintf(*<slice(index=2)> #-> as $unsafe_str);
+vsprintf(*<slice(index=1)> #-> as $unsafe_str);
+wcscpy(*<slice(index=1)> #-> as $unsafe_str);
+wcscat(*<slice(index=1)> #-> as $unsafe_str);
+
+memcpy(*, *, *<slice(index=2)> #-> as $unsafe_len);
+memmove(*, *, *<slice(index=2)> #-> as $unsafe_len);
+read(*<slice(index=2)> #-> as $unsafe_len);
+recv(*<slice(index=2)> #-> as $unsafe_len);
+recvfrom(*<slice(index=2)> #-> as $unsafe_len);
 
 <include('c-user-input')> as $user_input;
 
 $user_input & $unsafe_str as $high;
-$user_input & $unsafe_str as $high;
-$user_input & $unsafe_str as $high;
+$user_input & $unsafe_len as $high;
 
 alert $high for {
 	level: "middle",

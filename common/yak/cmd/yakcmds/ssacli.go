@@ -21,6 +21,9 @@ import (
 	"math/rand"
 	"os"
 	"path/filepath"
+	"runtime"
+	"runtime/debug"
+	"runtime/metrics"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -43,6 +46,7 @@ import (
 	cli "github.com/yaklang/yaklang/common/urfavecli"
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/utils/filesys"
+	"github.com/yaklang/yaklang/common/utils/memorybudget"
 	"github.com/yaklang/yaklang/common/yak/ssa"
 	"github.com/yaklang/yaklang/common/yak/ssa/ssadb"
 	"github.com/yaklang/yaklang/common/yak/ssaapi"
@@ -1546,13 +1550,22 @@ Exports structured report (sarif/irify).`,
 
 		cli.Int64Flag{
 			Name:  "rule-work-limit",
-			Usage: "per-rule total-work budget: max fanout elements (per <typeName>/<getReturns>/.../dataflow source/descent node) one rule may process across all opcodes; a heavy rule is bailed at the budget (partial results) instead of accumulating an unbounded edge graph that OOMs on large projects. default 50000 (validated on dotCMS/core: default-concurrency scan finishes in ~2m with ~4GB peak RSS); 0 disables (only --rule-timeout, if set, applies)",
+			Usage: "per-rule total-work budget: max fanout elements (per <typeName>/<getReturns>/.../dataflow source/descent node) one rule may process across all opcodes; a heavy rule is bailed at the budget (partial results) instead of accumulating an unbounded edge graph that OOMs on large projects. default 50000 (validated on dotCMS/core: default-concurrency scan finishes in ~2m with ~4GB peak RSS); 0 disables the rule work cap",
 			Value: ssaconfig.DefaultScanRuleWorkLimit,
+		},
+		cli.Int64Flag{
+			Name:  "include-work-limit",
+			Usage: "independent work limit per cold, program-wide cacheable <include>. Default 0 shares the rule work limit across the rule and its includes. Cache hits use zero graph work",
 		},
 
 		cli.StringFlag{
 			Name:  "exclude-file",
 			Usage: `exclude files by glob, e.g. targets/*, vendor/*`,
+		},
+
+		cli.StringFlag{
+			Name:  "entry",
+			Usage: "compile entry file(s), comma-separated; only entry-reachable compile units are built",
 		},
 
 		cli.BoolFlag{
@@ -1703,10 +1716,61 @@ Exports structured report (sarif/irify).`,
 		scanOpt = append(scanOpt, syntaxflow_scan.WithMode(modes...))
 		scanOpt = append(scanOpt, syntaxflow_scan.WithAllLanguages(c.Bool("all-language")))
 
+		var analyzeGC sync.Once
+		var restoreAnalyzeGC func()
+		defer func() {
+			if restoreAnalyzeGC != nil {
+				restoreAnalyzeGC()
+			}
+		}()
+		memoryScan := config.GetCompileMemory() && config.GetSyntaxFlowMemory()
+		databaseScan := !config.GetCompileMemory() && !config.GetSyntaxFlowMemory()
+		// Review and analyze both walk a multi-GB live instruction graph. The CLI
+		// installs GOGC=8 for startup, which then re-marks the whole live set
+		// every 8% of growth: 93-97% of the stage's CPU landed in gcDrain. Raise
+		// it once, when the first rule stage starts, unless the operator set a
+		// policy of their own.
+		tuneAnalyzeGC := (memoryScan || databaseScan) &&
+			strings.TrimSpace(os.Getenv("GOGC")) == "" && strings.TrimSpace(os.Getenv("GOMEMLIMIT")) == ""
 		scanOpt = append(scanOpt,
 			syntaxflow_scan.WithReporter(reportInstance),
 			syntaxflow_scan.WithProcessRuleDetail(true),
 			syntaxflow_scan.WithStageCallback(func(stage syntaxflow_scan.ProductStage, overall, progress float64, info *syntaxflow_scan.RuleProcessInfoList) {
+				if tuneAnalyzeGC && (stage == syntaxflow_scan.StageReview || stage == syntaxflow_scan.StageAnalyze) && progress == 0 {
+					analyzeGC.Do(func() {
+						usable := memorybudget.Usable()
+						if usable < 4<<30 {
+							return
+						}
+						if memoryScan {
+							var stats runtime.MemStats
+							runtime.ReadMemStats(&stats)
+							// Tune large resident graphs only when the analysis
+							// budget leaves room for allocations.
+							if stats.HeapAlloc < 512<<20 {
+								return
+							}
+						} else {
+							totalSize, ok := ssadb.SQLiteStorageBytes(ctx, ssadb.GetDB())
+							if !ok || totalSize < 256<<20 {
+								return
+							}
+						}
+						// The CLI's low GOGC suits startup. During analysis the goal
+						// must stay close to the live set: at GOGC=100 a 9 GiB live
+						// graph waits for another 9 GiB of garbage before reclaiming,
+						// which is what pushed a yaklang scan to 21.5 GiB RSS while
+						// only 9.2 GiB was live. The tier comes from what the machine
+						// can still give and how big the live graph already is.
+						live := liveHeapUnit()
+						previousGC := debug.SetGCPercent(semanticGCPercent(uint64(usable), uint64(live)))
+						log.Infof("[code-scan] gc policy from stage %s: GOGC=%d (previous=%d) usable=%dMiB live-heap=%dMiB",
+							stage, semanticGCPercent(uint64(usable), uint64(live)), previousGC, usable>>20, live>>20)
+						restoreAnalyzeGC = func() {
+							debug.SetGCPercent(previousGC)
+						}
+					})
+				}
 				log.Infof("[code-scan] %s (%s) stage=%.0f%% overall=%.0f%%",
 					stage.DisplayName(), stage, progress*100, overall*100)
 			}),
@@ -1748,15 +1812,10 @@ Exports structured report (sarif/irify).`,
 		// budget instead of hanging the scan. --rule-timeout 0 disables.
 		scanOpt = append(scanOpt, ssaconfig.WithScanRuleTimeout(c.Duration("rule-timeout")))
 
-		// Per-rule total-work budget: max fanout elements (per
-		// <typeName>/<getReturns>/.../dataflow source/dataflow descent node)
-		// processed in one rule, across all opcodes. Bounds the within-opcode
-		// fanout that the wall-clock budget only catches after the fact, so heavy
-		// rules bail at N operations (partial results) instead of doing tens of
-		// millions of per-element MergeAnchor(Clone)+AppendPredecessor ops that
-		// hang for hours. Default 200k (tune via --rule-work-limit); 0 disables
-		// (only --rule-timeout applies).
-		scanOpt = append(scanOpt, ssaconfig.WithScanRuleWorkLimit(c.Int64("rule-work-limit")))
+		scanOpt = append(scanOpt,
+			ssaconfig.WithScanRuleWorkLimit(c.Int64("rule-work-limit")),
+			ssaconfig.WithScanIncludeWorkLimit(c.Int64("include-work-limit")),
+		)
 
 		scanOpt = append(scanOpt,
 			syntaxflow_scan.WithProcessCallback(func(taskID, status string, progress float64, info *syntaxflow_scan.RuleProcessInfoList) {
@@ -1832,6 +1891,44 @@ Exports structured report (sarif/irify).`,
 		}
 		return nil
 	},
+}
+
+// liveHeapUnit reports the current live heap in bytes. It backs the one log
+// line that states which policy took effect and what the collector can use.
+func liveHeapUnit() int64 {
+	return int64(liveHeapBytes())
+}
+
+// liveHeapBytes reports the live heap after the last GC, not HeapAlloc: at
+// GOGC=100 the gap between the two is exactly the garbage the collector is
+// waiting to collect, and sizing the next goal from that number keeps the wait
+// as long as the live set.
+func liveHeapBytes() uint64 {
+	sample := []metrics.Sample{{Name: "/gc/heap/live:bytes"}}
+	metrics.Read(sample)
+	if sample[0].Value.Kind() == metrics.KindUint64 {
+		return sample[0].Value.Uint64()
+	}
+	var stats runtime.MemStats
+	runtime.ReadMemStats(&stats)
+	return stats.HeapAlloc
+}
+
+// semanticGCPercent picks the review/analyze GOGC from the memory the machine
+// can still give and the size of the live graph. It never returns the startup
+// value (8): re-marking a multi-GB live set every 8% of growth burns the stage
+// in gcDrain. It also never goes to 100+: a 9 GiB live graph then waits for 9 GiB
+// of garbage before reclaiming, which is how a yaklang scan reached 21.5 GiB RSS
+// while only 9.2 GiB was live.
+func semanticGCPercent(usable, live uint64) int {
+	switch {
+	case live >= 6<<30 || usable < 20<<30:
+		return 40
+	case usable >= 24<<30 && live < 4<<30:
+		return 80
+	default:
+		return 50
+	}
 }
 
 func formatDuration(d time.Duration) string {

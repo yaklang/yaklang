@@ -44,6 +44,8 @@ func TestCodeScanAcceptsZipTarget(t *testing.T) {
 		"main.go": "package main\n\nvar key = \"AKIAIOSFODNN7EXAMPLE\"\n",
 	})
 	outputPath := filepath.Join(t.TempDir(), "risk")
+	previous := []byte(`{"previous":true}`)
+	require.NoError(t, os.WriteFile(outputPath+".json", previous, 0o644))
 
 	app := cli.NewApp()
 	addCommands(app, yakcmds.SSACompilerCommands...)
@@ -57,7 +59,12 @@ func TestCodeScanAcceptsZipTarget(t *testing.T) {
 		"--rule-keyword", "golang",
 	})
 	require.NoError(t, err)
-	require.FileExists(t, outputPath+".json")
+	raw, err := os.ReadFile(outputPath + ".json")
+	require.NoError(t, err)
+	require.True(t, json.Valid(raw), "code-scan must publish one JSON snapshot")
+	backup, err := os.ReadFile(outputPath + ".json.bak")
+	require.NoError(t, err)
+	require.Equal(t, previous, backup)
 }
 
 // code-scan without --language must still detect the project language. An

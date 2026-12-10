@@ -119,7 +119,7 @@ func (m *Timeline) freezeBudgetGroupsLocked(useSizer bool) TimelineIntervalBlock
 				item.value = &timelineToolCachePromptItem{TextTimelineItem{ID: id, Text: openText}}
 			}
 		}
-		view.idToTimelineItem.OrderInsert(id, item, lessInt64)
+		omap.OrderInsert(view.idToTimelineItem, id, item, lessInt64)
 	}
 	seed := m.openTaskSeedLocked(view)
 	if useSizer && m.bucketSizer != nil {
@@ -186,6 +186,10 @@ func (m *Timeline) freezeLocked(all bool) TimelineFreezeResult {
 		result.Version = m.freezeState.Version
 		// Exact state and boundary are published together under the same lock.
 		m.rebuildPromotedStateLocked(result.ThroughID)
+		// Freeze is the clean-state boundary for AI workspaces: the newest
+		// self-contained snapshot wins and older deltas can be retired without
+		// an additional cache miss.
+		m.compactAIWorkSpaceItemsLocked(result.ThroughID)
 	}
 	for _, pending := range m.freezeBudgetGroupsLocked(false) {
 		result.PendingBytes += len(pending.Render())
@@ -231,7 +235,8 @@ func (m *Timeline) promptBlocksLocked(excludeToolCache bool, onlyUserInput bool,
 					continue
 				}
 				if op.Kind != TimelinePromotedKindEvidence && op.Kind != TimelinePromotedKindRecentTool &&
-					op.Kind != TimelinePromotedKindUserInput && op.Kind != TimelinePromotedKindSkillContent && op.Kind != TimelinePromotedKindReportedRisk {
+					op.Kind != TimelinePromotedKindUserInput && op.Kind != TimelinePromotedKindSkillContent &&
+					op.Kind != TimelinePromotedKindReportedRisk && op.Kind != TimelinePromotedKindAIWorkSpace {
 					continue
 				}
 				// A detached prompt view preserves the journal, reducer exclusion and UI audit.
@@ -348,7 +353,7 @@ func (m *Timeline) openTaskSeedLocked(view *Timeline) string {
 		return ""
 	}
 	batch := m.freezeState.Batches[len(m.freezeState.Batches)-1]
-	first, ok := view.idToTimelineItem.GetByIndex(0)
+	first, ok := omap.GetByIndex(view.idToTimelineItem, 0)
 	if !ok || !alignToBucket(first.createdAt, TimelineDumpDefaultIntervalMinutes).Equal(batch.BucketStart) {
 		return ""
 	}

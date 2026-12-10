@@ -1,0 +1,9 @@
+// append reassigned inside a loop. Regression: len() saw the new slice while
+// the element read used the old backing object (wrong element or a panic).
+a = [1]
+for i = 0; i < 2; i++ {
+    a = append(a, i+10)
+}
+println(len(a))
+println(a[0])
+println(a[2])

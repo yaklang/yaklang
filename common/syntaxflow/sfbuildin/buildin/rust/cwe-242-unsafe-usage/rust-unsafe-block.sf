@@ -1,0 +1,66 @@
+desc(
+	mode: "source"
+	language: "rust"
+	title: "源码匹配：Rust unsafe 代码块审计"
+	title_zh: "源码匹配：Rust unsafe 代码块审计"
+	type: audit
+	level: "low"
+	rule_id: "rust-unsafe-block"
+	risk: "unsafe-implementation"
+	desc: <<<DESC
+### 规则说明
+检测到 Rust 的 `unsafe { ... }` 代码块。`unsafe` 关闭了编译器对内存安全
+的保证，块内的指针解引用、`transmute`、FFI 调用和未检查的边界操作都可能
+引入内存破坏或未定义行为。
+
+### 风险类型
+unsafe-implementation
+
+### 影响
+错误使用 `unsafe` 可能导致越界读写、释放后使用或类型混淆，进而造成崩溃、
+信息泄露或代码执行。
+
+### 检测方式
+源码模式正则匹配 `unsafe {`，用于审计而非直接判定漏洞；每条命中都需要
+确认块内操作的前置条件、边界检查和生命周期是否正确。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+优先使用安全抽象替代 `unsafe`。无法避免时，把 `unsafe` 块缩到最小，明确
+记录安全前置条件（SAFETY 注释），并校验指针、长度和对齐；对 FFI 边界做
+显式的空指针与长度检查。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-242](https://cwe.mitre.org/data/definitions/242.html)
+[The Rustonomicon](https://doc.rust-lang.org/nomicon/)
+REFERENCE
+	alert_min: 1
+	"file://unsafe_block.rs": <<<POS
+fn pid() -> u32 {
+    let pid = unsafe { libc::getpid() as u32 };
+    pid
+}
+POS
+	"safefile://unsafe_block_safe.rs": <<<NEG
+fn pid() -> u32 {
+    let pid = std::process::id();
+    pid
+}
+
+unsafe fn documented_precondition() {}
+
+fn not_a_block() {
+    let unsafe_code = 0;
+    let _ = unsafe_code;
+}
+NEG
+)
+
+${*.rs}.pattern_regex(/\bunsafe\s*\{/) as $hit
+alert $hit for {
+	level: "low",
+	title: "Rust: unsafe block",
+	title_zh: "Rust：unsafe 代码块",
+	message: "检测到 unsafe 代码块，请审计块内的指针、长度和 FFI 前置条件。",
+	risk: "unsafe-implementation",
+}

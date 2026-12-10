@@ -1,0 +1,69 @@
+desc(
+	mode: "source"
+	language: "lua"
+	title: "源码匹配：Lua for-in 直接用动态路径调用 io.lines"
+	title_zh: "源码匹配：Lua for-in 直接用动态路径调用 io.lines",
+	type: vuln
+	level: "middle"
+	rule_id: "lua-file-lines-loop-dynamic-path"
+	risk: "path-traversal"
+	cwe: "CWE-22"
+	desc: <<<DESC
+### 规则说明
+`for line in io.lines(path) do` 是最常见的逐行读取写法。路径来自请求参数、
+环境变量或上游数据时，攻击者可以遍历日志、配置和系统文件；Lua SSA 对
+for-in 迭代器表达式的处理与普通赋值不同，普通 `io.lines` 调用规则可能
+漏掉这种形态，因此单独用源码模式覆盖。
+
+### 风险类型
+path-traversal
+
+### 影响
+可导致任意文件读取、敏感信息泄露，或通过特殊文件造成工作进程阻塞。
+
+### 检测方式
+源码模式匹配 `for ... in io.lines(标识符)`。字符串字面量和常量路径不报告；
+命中仍需确认标识符来自外部输入且没有目录限制。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+- 用白名单限制可读取的日志或数据文件名。
+- 打开前规范化路径并校验根目录，拒绝 `..`、绝对路径和符号链接。
+- 不要对用户可控路径调用 `io.lines`。
+
+```lua
+local allowed = { access = "/var/log/app/access.log" }
+local path = allowed[ngx.var.arg_kind]
+if not path then return ngx.exit(ngx.HTTP_BAD_REQUEST) end
+for line in io.lines(path) do
+    ngx.say(line)
+end
+```
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-22](https://cwe.mitre.org/data/definitions/22.html)
+[Lua 5.4 手册：io.lines](https://www.lua.org/manual/5.4/manual.html#pdf-io.lines)
+REFERENCE
+	alert_num: 1
+	"file://bad.lua": <<<UNSAFE
+local path = ngx.var.arg_log
+for line in io.lines(path) do
+    ngx.say(line)
+end
+UNSAFE
+	"safefile://ok.lua": <<<SAFE
+for line in io.lines("/var/log/app/access.log") do
+    ngx.say(line)
+end
+SAFE
+)
+
+${/\.lua$/}.pattern_regex(/(?m)\bfor\b[^\n]*\bin\s+io\.lines\s*\(\s*[a-z_][A-Za-z0-9_]*\s*[,)]/) as $hit
+
+alert $hit for {
+	level: "middle",
+	title: "Lua: for-in io.lines with dynamic path",
+	title_zh: "Lua：for-in io.lines 使用动态路径",
+	message: "检测到 for-in 直接以运行时路径调用 io.lines，请确认路径已限制在允许目录内。",
+	risk: "path-traversal",
+}

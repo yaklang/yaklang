@@ -130,53 +130,53 @@ alert $high for {
 ### 修复建议
 #### 1. 使用转义函数
    在构建LDAP查询时，对用户输入进行转义以防止恶意输入篡改逻辑。
-   ```go
-   import "gopkg.in/ldap.v2"
+```go
+import "gopkg.in/ldap.v2"
 
-   escapedUsername := ldap.EscapeFilter(username)
-   searchRequest := ldap.NewSearchRequest(
-       "ou=users,dc=example,dc=com",
-       ldap.ScopeWholeSubtree,
-       ldap.NeverDerefAliases,
-       0, 0, false,
-       fmt.Sprintf("(uid=%s)", escapedUsername),
-       []string{"dn"},
-       nil,
-   )
-   ```
+escapedUsername := ldap.EscapeFilter(username)
+searchRequest := ldap.NewSearchRequest(
+    "ou=users,dc=example,dc=com",
+    ldap.ScopeWholeSubtree,
+    ldap.NeverDerefAliases,
+    0, 0, false,
+    fmt.Sprintf("(uid=%s)", escapedUsername),
+    []string{"dn"},
+    nil,
+)
+```
 #### 2. 输入合法性校验
    对用户输入实施类型、格式或范围限制，拒绝非法输入。
-   ```go
-   func isValidUsername(username string) bool {
-       for _, r := range username {
-           if !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_') {
-               return false
-           }
-       }
-       return true
-   }
-   if !isValidUsername(username) {
-       return errors.New("用户名包含非法字符")
-   }
-   ```
+```go
+func isValidUsername(username string) bool {
+    for _, r := range username {
+        if !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9') || r == '_') {
+            return false
+        }
+    }
+    return true
+}
+if !isValidUsername(username) {
+    return errors.New("用户名包含非法字符")
+}
+```
 #### 3. 使用参数化或构建器模式
    尽量避免直接拼接字符串，而是通过程序化方式构建LDAP过滤器。
-   ```go
-   func escapeLDAPFilterForBuilder(filter string) string {
-       runes := []rune(filter)
-       var b strings.Builder
-       for _, r := range runes {
-           switch r {
-           case '(', ')', '\\', '*', '\u0000':
-               fmt.Fprintf(&b, "\\%02x", r)
-           default:
-               b.WriteRune(r)
-           }
-       }
-       return b.String()
-   }
-   escapedUsername := escapeLDAPFilterForBuilder(username)
-   ```
+```go
+func escapeLDAPFilterForBuilder(filter string) string {
+    runes := []rune(filter)
+    var b strings.Builder
+    for _, r := range runes {
+        switch r {
+        case '(', ')', '\\', '*', '\u0000':
+            fmt.Fprintf(&b, "\\%02x", r)
+        default:
+            b.WriteRune(r)
+        }
+    }
+    return b.String()
+}
+escapedUsername := escapeLDAPFilterForBuilder(username)
+```
 SOLUTION
 	risk: "ldap-injection",
 	desc: <<<DESC

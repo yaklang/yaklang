@@ -17,37 +17,46 @@ type loopInfo struct {
 
 type structurer struct {
 	function    *ssa.Function
+	rc          *renderCtx
 	blocks      map[int64]*ssa.BasicBlock
 	order       []int64
 	succs       map[int64][]int64
 	preds       map[int64][]int64
-	dom         map[int64]map[int64]bool
-	pdom        map[int64]map[int64]bool
+	domIndex    map[int64]int
+	domEntry    []int
+	domExit     []int
 	ipdom       map[int64]int64
 	loops       map[int64]*loopInfo
 	loopHeaders map[int64]bool
 	loopExit    int64
 	emitted     map[int64]bool
 	rendered    map[int64]int
+	visitMarks  map[int64]uint32
+	visitGen    uint32
 	// printedMergePhi marks a phi already written by the arm that supplies it.
 	printedMergePhi map[int64]bool
 	text            *strings.Builder
 }
 
 func newStructurer(function *ssa.Function) *structurer {
+	return newStructurerWithCtx(function, nil)
+}
+
+func newStructurerWithCtx(function *ssa.Function, rc *renderCtx) *structurer {
 	s := &structurer{
 		function:        function,
-		blocks:          make(map[int64]*ssa.BasicBlock),
-		succs:           make(map[int64][]int64),
-		preds:           make(map[int64][]int64),
-		dom:             make(map[int64]map[int64]bool),
-		pdom:            make(map[int64]map[int64]bool),
-		ipdom:           make(map[int64]int64),
+		rc:              rc,
+		blocks:          make(map[int64]*ssa.BasicBlock, len(function.Blocks)),
+		order:           make([]int64, 0, len(function.Blocks)),
+		succs:           make(map[int64][]int64, len(function.Blocks)),
+		preds:           make(map[int64][]int64, len(function.Blocks)),
+		ipdom:           make(map[int64]int64, len(function.Blocks)),
 		loops:           make(map[int64]*loopInfo),
 		loopHeaders:     make(map[int64]bool),
 		printedMergePhi: make(map[int64]bool),
-		emitted:         make(map[int64]bool),
-		rendered:        make(map[int64]int),
+		emitted:         make(map[int64]bool, len(function.Blocks)),
+		rendered:        make(map[int64]int, len(function.Blocks)),
+		visitMarks:      make(map[int64]uint32, len(function.Blocks)),
 	}
 	for _, id := range function.Blocks {
 		block, ok := function.GetBasicBlockByID(id)
@@ -60,8 +69,8 @@ func newStructurer(function *ssa.Function) *structurer {
 	for id, block := range s.blocks {
 		s.succs[id] = blockSuccessors(block)
 	}
-	for id, targets := range s.succs {
-		for _, target := range targets {
+	for _, id := range s.order {
+		for _, target := range s.succs[id] {
 			s.preds[target] = append(s.preds[target], id)
 		}
 	}
@@ -95,134 +104,208 @@ func blockSuccessors(block *ssa.BasicBlock) []int64 {
 	}
 }
 
-func (s *structurer) computeDominators() {
-	entry := int64(0)
-	if len(s.order) > 0 {
-		entry = s.order[0]
+// computeIterativeDominators runs Cooper-Harvey-Kennedy on nodes[0..n-1] in
+// reverse postorder (where node 0 is the root), reading predecessors via preds(rpoIdx).
+func computeIterativeDominators(n int, preds func(rpoIdx int) []int) []int {
+	idom := make([]int, n)
+	for i := range idom {
+		idom[i] = -1
 	}
-	for id := range s.blocks {
-		s.dom[id] = make(map[int64]bool)
-		for other := range s.blocks {
-			s.dom[id][other] = true
+	if n == 0 {
+		return idom
+	}
+	idom[0] = 0
+	intersect := func(b1, b2 int) int {
+		f1, f2 := b1, b2
+		for f1 != f2 {
+			for f1 > f2 {
+				f1 = idom[f1]
+			}
+			for f2 > f1 {
+				f2 = idom[f2]
+			}
 		}
-	}
-	if entry != 0 {
-		s.dom[entry] = map[int64]bool{entry: true}
+		return f1
 	}
 	for changed := true; changed; {
 		changed = false
-		for _, id := range s.order {
-			if id == entry {
-				continue
-			}
-			next := map[int64]bool{id: true}
-			first := true
-			for _, pred := range s.preds[id] {
-				if len(s.dom[pred]) == 0 {
+		for i := 1; i < n; i++ {
+			newIdom := -1
+			for _, p := range preds(i) {
+				if p < 0 || idom[p] < 0 {
 					continue
 				}
-				if first {
-					for candidate := range s.dom[pred] {
-						next[candidate] = true
-					}
-					first = false
-					continue
-				}
-				for candidate := range next {
-					if candidate != id && !s.dom[pred][candidate] {
-						delete(next, candidate)
-					}
+				if newIdom < 0 {
+					newIdom = p
+				} else {
+					newIdom = intersect(p, newIdom)
 				}
 			}
-			if first {
-				continue
-			}
-			if !sameSet(next, s.dom[id]) {
-				s.dom[id] = next
+			if newIdom >= 0 && idom[i] != newIdom {
+				idom[i] = newIdom
 				changed = true
 			}
 		}
+	}
+	return idom
+}
+
+func reversePostorderIDs(entry int64, blocks map[int64]*ssa.BasicBlock, adj func(int64) []int64) []int64 {
+	type frame struct {
+		id  int64
+		pos int
+	}
+	visited := make(map[int64]bool, len(blocks))
+	post := make([]int64, 0, len(blocks))
+	visited[entry] = true
+	stack := []frame{{id: entry}}
+	for len(stack) > 0 {
+		top := &stack[len(stack)-1]
+		nbrs := adj(top.id)
+		if top.pos < len(nbrs) {
+			next := nbrs[top.pos]
+			top.pos++
+			if !visited[next] {
+				if _, ok := blocks[next]; ok {
+					visited[next] = true
+					stack = append(stack, frame{id: next})
+				}
+			}
+			continue
+		}
+		post = append(post, top.id)
+		stack = stack[:len(stack)-1]
+	}
+	for i, j := 0, len(post)-1; i < j; i, j = i+1, j-1 {
+		post[i], post[j] = post[j], post[i]
+	}
+	return post
+}
+
+func (s *structurer) computeDominators() {
+	if len(s.order) == 0 {
+		return
+	}
+	rpo := reversePostorderIDs(s.order[0], s.blocks, func(id int64) []int64 { return s.succs[id] })
+	n := len(rpo)
+	s.domIndex = make(map[int64]int, n)
+	for i, id := range rpo {
+		s.domIndex[id] = i
+	}
+	idom := computeIterativeDominators(n, func(i int) []int {
+		ps := s.preds[rpo[i]]
+		out := make([]int, 0, len(ps))
+		for _, p := range ps {
+			if idx, ok := s.domIndex[p]; ok {
+				out = append(out, idx)
+			}
+		}
+		return out
+	})
+	children := make([][]int, n)
+	for i := 1; i < n; i++ {
+		if p := idom[i]; p >= 0 && p != i {
+			children[p] = append(children[p], i)
+		}
+	}
+	s.domEntry = make([]int, n)
+	s.domExit = make([]int, n)
+	type eulerFrame struct {
+		node int
+		pos  int
+	}
+	clock := 0
+	stack := []eulerFrame{{node: 0}}
+	clock++
+	s.domEntry[0] = clock
+	for len(stack) > 0 {
+		top := &stack[len(stack)-1]
+		if top.pos < len(children[top.node]) {
+			child := children[top.node][top.pos]
+			top.pos++
+			clock++
+			s.domEntry[child] = clock
+			stack = append(stack, eulerFrame{node: child})
+			continue
+		}
+		clock++
+		s.domExit[top.node] = clock
+		stack = stack[:len(stack)-1]
 	}
 }
 
 func (s *structurer) computePostDominators() {
+	if len(s.order) == 0 {
+		return
+	}
 	const virtualExit = int64(0)
-	for id := range s.blocks {
-		s.pdom[id] = make(map[int64]bool)
-		for other := range s.blocks {
-			s.pdom[id][other] = true
-		}
-		s.pdom[id][virtualExit] = true
+	revBlocks := make(map[int64]*ssa.BasicBlock, len(s.blocks)+1)
+	for k, v := range s.blocks {
+		revBlocks[k] = v
 	}
-	s.pdom[virtualExit] = map[int64]bool{virtualExit: true}
-	for changed := true; changed; {
-		changed = false
-		for _, id := range s.order {
-			next := map[int64]bool{id: true}
-			first := true
-			for _, succ := range s.succs[id] {
-				if len(s.pdom[succ]) == 0 {
-					continue
-				}
-				if first {
-					for candidate := range s.pdom[succ] {
-						next[candidate] = true
-					}
-					first = false
-					continue
-				}
-				for candidate := range next {
-					if candidate != id && !s.pdom[succ][candidate] {
-						delete(next, candidate)
-					}
-				}
-			}
-			if first {
-				next[virtualExit] = true
-			}
-			if !sameSet(next, s.pdom[id]) {
-				s.pdom[id] = next
-				changed = true
-			}
-		}
-	}
+	revBlocks[virtualExit] = nil
+	var exitSuccs []int64
 	for _, id := range s.order {
-		best := int64(0)
-		bestSize := -1
-		for candidate := range s.pdom[id] {
-			if candidate == id {
-				continue
-			}
-			size := len(s.pdom[candidate])
-			if size > bestSize {
-				best = candidate
-				bestSize = size
+		hasMappedSucc := false
+		for _, succ := range s.succs[id] {
+			if _, ok := s.blocks[succ]; ok && succ != virtualExit {
+				hasMappedSucc = true
+				break
 			}
 		}
-		s.ipdom[id] = best
-	}
-}
-
-func sameSet(left, right map[int64]bool) bool {
-	if len(left) != len(right) {
-		return false
-	}
-	for value := range left {
-		if !right[value] {
-			return false
+		if !hasMappedSucc {
+			exitSuccs = append(exitSuccs, id)
 		}
 	}
-	return true
+	rpo := reversePostorderIDs(virtualExit, revBlocks, func(id int64) []int64 {
+		if id == virtualExit {
+			return exitSuccs
+		}
+		return s.preds[id]
+	})
+	n := len(rpo)
+	rpoIdx := make(map[int64]int, n)
+	for i, id := range rpo {
+		rpoIdx[id] = i
+	}
+	ipdomIdx := computeIterativeDominators(n, func(i int) []int {
+		id := rpo[i]
+		succs := s.succs[id]
+		out := make([]int, 0, len(succs)+1)
+		hasMapped := false
+		for _, succ := range succs {
+			if idx, ok := rpoIdx[succ]; ok {
+				out = append(out, idx)
+				hasMapped = true
+			}
+		}
+		if !hasMapped && id != virtualExit {
+			out = append(out, 0)
+		}
+		return out
+	})
+	for i := 1; i < n; i++ {
+		if p := ipdomIdx[i]; p > 0 {
+			s.ipdom[rpo[i]] = rpo[p]
+		} else {
+			s.ipdom[rpo[i]] = 0
+		}
+	}
 }
 
 func (s *structurer) dominates(header, node int64) bool {
-	return s.dom[node][header]
+	hi, okH := s.domIndex[header]
+	ni, okN := s.domIndex[node]
+	if !okH || !okN {
+		return false
+	}
+	return s.domEntry[hi] <= s.domEntry[ni] && s.domExit[ni] <= s.domExit[hi]
 }
 
 func (s *structurer) findLoops() {
 	for _, tail := range s.order {
 		for _, header := range s.succs[tail] {
-			if header == tail || !s.dominates(header, tail) {
+			if !s.dominates(header, tail) {
 				continue
 			}
 			loop := s.loops[header]
@@ -235,16 +318,26 @@ func (s *structurer) findLoops() {
 			s.collectLoopBody(loop, tail)
 		}
 	}
+	if len(s.loops) == 0 {
+		return
+	}
+	position := make(map[int64]int, len(s.order))
+	for index, node := range s.order {
+		position[node] = index
+	}
 	for _, loop := range s.loops {
+		first := len(s.order)
 		for node := range loop.body {
+			index, known := position[node]
+			if !known || index >= first {
+				continue
+			}
 			for _, succ := range s.succs[node] {
-				if !loop.body[succ] {
+				if succ != 0 && !loop.body[succ] {
+					first = index
 					loop.exit = succ
 					break
 				}
-			}
-			if loop.exit != 0 {
-				break
 			}
 		}
 	}
@@ -322,31 +415,77 @@ func (s *structurer) emitRegionInternal(id int64, indent string, stop map[int64]
 	}
 }
 
+func (s *structurer) condExpr(inst ssa.Instruction, id int64) string {
+	if s.rc != nil {
+		return s.rc.conditionExpr(inst, id)
+	}
+	return conditionExpression(inst, id)
+}
+
+func (s *structurer) negCond(inst ssa.Instruction, id int64) string {
+	if s.rc != nil {
+		return s.rc.negatedCond(inst, id)
+	}
+	return negatedCondition(inst, id)
+}
+
+func (s *structurer) valName(value ssa.Value) string {
+	if s.rc != nil {
+		return s.rc.exprForValue(value)
+	}
+	return valueName(value)
+}
+
+func (s *structurer) valUsed(value ssa.Value) bool {
+	if s.rc != nil {
+		return s.rc.isValueUsed(value)
+	}
+	return valueUsed(value)
+}
+
 func (s *structurer) emitIf(block *ssa.BasicBlock, instruction *ssa.If, indent string, stop map[int64]bool) {
-	condition := conditionExpression(instruction, instruction.Cond)
+	condition := s.condExpr(instruction, instruction.Cond)
+	negCondition := s.negCond(instruction, instruction.Cond)
 	join := s.ipdom[block.GetId()]
 	if join != 0 && join != block.GetId() && (stop[join] || s.emitted[join] || !s.reachesJoin(instruction.True, join, stop) || !s.reachesJoin(instruction.False, join, stop)) {
 		join = 0
 	}
 	if join == 0 {
-		fmt.Fprintf(s.text, "%sif (%s) {\n", indent, condition)
-		s.emitBranch(instruction.True, indent+"  ", stop)
-		fmt.Fprintf(s.text, "%s} else {\n", indent)
-		s.emitBranch(instruction.False, indent+"  ", stop)
-		fmt.Fprintf(s.text, "%s}\n", indent)
+		thenGuard := s.isGuardExitArm(instruction.True, stop)
+		elseGuard := s.isGuardExitArm(instruction.False, stop)
+		if thenGuard && !elseGuard {
+			s.emitGuardedEarlyExit(condition, indent, instruction.True, instruction.False, stop)
+			return
+		}
+		if elseGuard && !thenGuard {
+			s.emitGuardedEarlyExit(negCondition, indent, instruction.False, instruction.True, stop)
+			return
+		}
+		s.emitBalancedBranches(condition, negCondition, indent,
+			func(buf *strings.Builder) { s.captureBranch(buf, instruction.True, indent+"  ", stop) },
+			func(buf *strings.Builder) { s.captureBranch(buf, instruction.False, indent+"  ", stop) },
+		)
 		return
 	}
 	branchStop := copyStop(stop)
 	branchStop[join] = true
 	switch {
 	case instruction.True == join:
-		fmt.Fprintf(s.text, "%sif (!(%s)) {\n", indent, condition)
-		s.emitBranch(instruction.False, indent+"  ", branchStop)
-		fmt.Fprintf(s.text, "%s}\n", indent)
+		var arm strings.Builder
+		s.captureBranch(&arm, instruction.False, indent+"  ", branchStop)
+		if arm.Len() > 0 {
+			fmt.Fprintf(s.text, "%sif (%s) {\n", indent, negCondition)
+			s.text.WriteString(arm.String())
+			fmt.Fprintf(s.text, "%s}\n", indent)
+		}
 	case instruction.False == join:
-		fmt.Fprintf(s.text, "%sif (%s) {\n", indent, condition)
-		s.emitBranch(instruction.True, indent+"  ", branchStop)
-		fmt.Fprintf(s.text, "%s}\n", indent)
+		var arm strings.Builder
+		s.captureBranch(&arm, instruction.True, indent+"  ", branchStop)
+		if arm.Len() > 0 {
+			fmt.Fprintf(s.text, "%sif (%s) {\n", indent, condition)
+			s.text.WriteString(arm.String())
+			fmt.Fprintf(s.text, "%s}\n", indent)
+		}
 	default:
 		if s.armEndsAt(instruction.True, join) && s.armEndsAt(instruction.False, join) {
 			// One merge value and nothing else in the arms: the diamond is the
@@ -358,23 +497,183 @@ func (s *structurer) emitIf(block *ssa.BasicBlock, instruction *ssa.If, indent s
 			}
 			// Both arms merge directly. The values they supply are the phi edges, so
 			// print them at the end of each arm and let the merge continue.
-			fmt.Fprintf(s.text, "%sif (%s) {\n", indent, condition)
-			s.emitBranch(instruction.True, indent+"  ", branchStop)
-			s.printMergeEdges(s.blocks[join], instruction.True, indent+"  ")
-			fmt.Fprintf(s.text, "%s} else {\n", indent)
-			s.emitBranch(instruction.False, indent+"  ", branchStop)
-			s.printMergeEdges(s.blocks[join], instruction.False, indent+"  ")
-			fmt.Fprintf(s.text, "%s}\n", indent)
+			s.emitBalancedBranches(condition, negCondition, indent,
+				func(buf *strings.Builder) {
+					s.captureBranch(buf, instruction.True, indent+"  ", branchStop)
+					saved := s.text
+					s.text = buf
+					s.printMergeEdges(s.blocks[join], instruction.True, indent+"  ")
+					s.text = saved
+				},
+				func(buf *strings.Builder) {
+					s.captureBranch(buf, instruction.False, indent+"  ", branchStop)
+					saved := s.text
+					s.text = buf
+					s.printMergeEdges(s.blocks[join], instruction.False, indent+"  ")
+					s.text = saved
+				},
+			)
 			s.emitRegion(join, indent, stop)
 			return
 		}
-		fmt.Fprintf(s.text, "%sif (%s) {\n", indent, condition)
-		s.emitBranch(instruction.True, indent+"  ", branchStop)
-		fmt.Fprintf(s.text, "%s} else {\n", indent)
-		s.emitBranch(instruction.False, indent+"  ", branchStop)
-		fmt.Fprintf(s.text, "%s}\n", indent)
+		s.emitBalancedBranches(condition, negCondition, indent,
+			func(buf *strings.Builder) { s.captureBranch(buf, instruction.True, indent+"  ", branchStop) },
+			func(buf *strings.Builder) { s.captureBranch(buf, instruction.False, indent+"  ", branchStop) },
+		)
 	}
 	s.emitRegion(join, indent, stop)
+}
+
+func (s *structurer) captureBranch(buf *strings.Builder, id int64, indent string, stop map[int64]bool) {
+	saved := s.text
+	s.text = buf
+	s.emitBranch(id, indent, stop)
+	s.text = saved
+}
+
+func (s *structurer) isGuardExitArm(id int64, stop map[int64]bool) bool {
+	if id == 0 || stop[id] || s.emitted[id] || s.loops[id] != nil {
+		return false
+	}
+	block := s.blocks[id]
+	if block == nil || len(s.preds[id]) != 1 || len(s.succs[id]) != 0 {
+		return false
+	}
+	return blockReturn(block) || blockPanic(block)
+}
+
+func (s *structurer) emitGuardedEarlyExit(condition, indent string, guardID, contID int64, stop map[int64]bool) {
+	var guardBuf strings.Builder
+	s.captureBranch(&guardBuf, guardID, indent+"  ", stop)
+	if guardBuf.Len() > 0 {
+		fmt.Fprintf(s.text, "%sif (%s) {\n", indent, condition)
+		s.text.WriteString(guardBuf.String())
+		fmt.Fprintf(s.text, "%s}\n", indent)
+	}
+	s.emitBranch(contID, indent, stop)
+}
+
+func (s *structurer) emitBalancedBranches(condition, negCondition, indent string, buildThen, buildElse func(*strings.Builder)) {
+	var thenBuf, elseBuf strings.Builder
+	buildThen(&thenBuf)
+	buildElse(&elseBuf)
+
+	thenEmpty := thenBuf.Len() == 0
+	elseEmpty := elseBuf.Len() == 0
+	switch {
+	case thenEmpty && elseEmpty:
+		return
+	case thenEmpty:
+		fmt.Fprintf(s.text, "%sif (%s) {\n", indent, negCondition)
+		s.text.WriteString(elseBuf.String())
+		fmt.Fprintf(s.text, "%s}\n", indent)
+	case elseEmpty:
+		fmt.Fprintf(s.text, "%sif (%s) {\n", indent, condition)
+		s.text.WriteString(thenBuf.String())
+		fmt.Fprintf(s.text, "%s}\n", indent)
+	default:
+		if dedented, ok := dedentSingleIfBlock(elseBuf.String(), indent); ok {
+			fmt.Fprintf(s.text, "%sif (%s) {\n", indent, condition)
+			s.text.WriteString(thenBuf.String())
+			fmt.Fprintf(s.text, "%s} else %s", indent, dedented)
+			return
+		}
+		fmt.Fprintf(s.text, "%sif (%s) {\n", indent, condition)
+		s.text.WriteString(thenBuf.String())
+		fmt.Fprintf(s.text, "%s} else {\n", indent)
+		s.text.WriteString(elseBuf.String())
+		fmt.Fprintf(s.text, "%s}\n", indent)
+	}
+}
+
+// dedentSingleIfBlock checks whether text holds solely one `if (...) { ... } [else ...]`
+// statement indented one level deeper than indent, and returns it shifted left by
+// 2 spaces without the leading outer indent so callers can emit `} else if (...) {`.
+func dedentSingleIfBlock(text, outerIndent string) (string, bool) {
+	innerIndent := outerIndent + "  "
+	if !strings.HasPrefix(text, innerIndent+"if (") || !strings.HasSuffix(text, innerIndent+"}\n") {
+		return "", false
+	}
+	lines := strings.Split(strings.TrimSuffix(text, "\n"), "\n")
+	if len(lines) < 2 {
+		return "", false
+	}
+	depth := 0
+	for i, line := range lines {
+		if !strings.HasPrefix(line, innerIndent) {
+			return "", false
+		}
+		if i > 0 && depth == 0 {
+			rest := line[len(innerIndent):]
+			if !strings.HasPrefix(rest, "} else") {
+				return "", false
+			}
+		}
+		depth += braceDeltaOutsideQuotes(line)
+		if depth < 0 {
+			return "", false
+		}
+	}
+	if depth != 0 {
+		return "", false
+	}
+	var out strings.Builder
+	out.Grow(len(text))
+	for i, line := range lines {
+		trimmed := line[2:]
+		if i == 0 {
+			trimmed = strings.TrimPrefix(trimmed, outerIndent)
+		}
+		out.WriteString(trimmed)
+		out.WriteByte('\n')
+	}
+	return out.String(), true
+}
+
+func braceDeltaOutsideQuotes(line string) int {
+	delta := 0
+	inString := false
+	inChar := false
+	escaped := false
+	for i := 0; i < len(line); i++ {
+		c := line[i]
+		if escaped {
+			escaped = false
+			continue
+		}
+		if inString || inChar {
+			if c == '\\' {
+				escaped = true
+			} else if inString && c == '"' {
+				inString = false
+			} else if inChar && c == '\'' {
+				inChar = false
+			}
+			continue
+		}
+		if c == '/' && i+1 < len(line) && line[i+1] == '/' {
+			break
+		}
+		if c == '/' && i+1 < len(line) && line[i+1] == '*' {
+			end := strings.Index(line[i+2:], "*/")
+			if end < 0 {
+				break
+			}
+			i += end + 3
+			continue
+		}
+		switch c {
+		case '"':
+			inString = true
+		case '\'':
+			inChar = true
+		case '{':
+			delta++
+		case '}':
+			delta--
+		}
+	}
+	return delta
 }
 
 func (s *structurer) emitBranch(id int64, indent string, stop map[int64]bool) {
@@ -397,7 +696,8 @@ func (s *structurer) reachesJoin(start, join int64, stop map[int64]bool) bool {
 	if start == 0 {
 		return false
 	}
-	visited := map[int64]bool{}
+	s.visitGen++
+	gen := s.visitGen
 	stack := []int64{start}
 	for len(stack) > 0 {
 		node := stack[len(stack)-1]
@@ -405,10 +705,10 @@ func (s *structurer) reachesJoin(start, join int64, stop map[int64]bool) bool {
 		if node == join {
 			return true
 		}
-		if node == 0 || visited[node] || stop[node] || s.loopHeaders[node] {
+		if node == 0 || s.visitMarks[node] == gen || stop[node] || s.loopHeaders[node] {
 			continue
 		}
-		visited[node] = true
+		s.visitMarks[node] = gen
 		block := s.blocks[node]
 		if block == nil || blockReturn(block) || blockPanic(block) {
 			continue
@@ -455,13 +755,13 @@ func (s *structurer) emitLoop(loop *loopInfo, indent string, stop map[int64]bool
 	bodyStart := int64(0)
 	exit := loop.exit
 	if ifInstruction != nil {
-		condition = conditionExpression(ifInstruction, ifInstruction.Cond)
+		condition = s.condExpr(ifInstruction, ifInstruction.Cond)
 		switch {
 		case loop.body[ifInstruction.True] && !loop.body[ifInstruction.False]:
 			bodyStart = ifInstruction.True
 			exit = ifInstruction.False
 		case loop.body[ifInstruction.False] && !loop.body[ifInstruction.True]:
-			condition = negatedCondition(ifInstruction, ifInstruction.Cond)
+			condition = s.negCond(ifInstruction, ifInstruction.Cond)
 			bodyStart = ifInstruction.False
 			exit = ifInstruction.True
 		case loop.body[ifInstruction.True] && loop.body[ifInstruction.False]:
@@ -470,7 +770,7 @@ func (s *structurer) emitLoop(loop *loopInfo, indent string, stop map[int64]bool
 			// emits that path as "exit when the test is true", so the continuation
 			// condition is the negation and the false arm reaches the body. The
 			// test itself is re-rendered at the back edge.
-			condition = negatedCondition(ifInstruction, ifInstruction.Cond)
+			condition = s.negCond(ifInstruction, ifInstruction.Cond)
 			bodyStart = ifInstruction.False
 		default:
 			bodyStart = ifInstruction.True
@@ -486,6 +786,30 @@ func (s *structurer) emitLoop(loop *loopInfo, indent string, stop map[int64]bool
 	conditionID := int64(0)
 	if ifInstruction != nil {
 		conditionID = ifInstruction.Cond
+	}
+	if len(loop.body) == 1 && bodyStart == loop.header {
+		s.emitLoopPhis(loop, header, indent, false)
+		fmt.Fprintf(s.text, "%swhile (true) {\n", indent)
+		s.renderBlockInstructions(header, indent+"  ", conditionID)
+		if ifInstruction != nil && exit != 0 {
+			exitCond := s.negCond(ifInstruction, ifInstruction.Cond)
+			if condition != "true" {
+				// Negate the loop-stay condition so break triggers on the exit edge.
+				exitCond = s.condExpr(ifInstruction, ifInstruction.Cond)
+				if condition == exitCond {
+					exitCond = s.negCond(ifInstruction, ifInstruction.Cond)
+				}
+			}
+			fmt.Fprintf(s.text, "%s  if (%s) {\n", indent, exitCond)
+			fmt.Fprintf(s.text, "%s    break;\n", indent)
+			fmt.Fprintf(s.text, "%s  }\n", indent)
+		}
+		s.emitLoopPhis(loop, header, indent+"  ", true)
+		fmt.Fprintf(s.text, "%s}\n", indent)
+		if exit != 0 {
+			s.emitRegion(exit, indent, stop)
+		}
+		return
 	}
 	s.emitLoopPhis(loop, header, indent, false)
 	s.renderBlockInstructions(header, indent, conditionID)
@@ -524,7 +848,7 @@ func (s *structurer) emitLoopPhis(loop *loopInfo, header *ssa.BasicBlock, indent
 			continue
 		}
 		phi, ok := ssa.ToPhi(instruction)
-		if !ok || phi == nil || !valueUsed(phi) {
+		if !ok || phi == nil || !s.valUsed(phi) {
 			continue
 		}
 		phis = append(phis, phi)
@@ -538,14 +862,17 @@ func (s *structurer) emitLoopPhis(loop *loopInfo, header *ssa.BasicBlock, indent
 		if len(values) == 0 {
 			continue
 		}
+		lhs := assignName(phi)
 		if len(values) == 1 {
 			if !backEdge {
 				name := assignName(values[0])
-				if _, isConst := ssa.ToConstInst(values[0]); isConst {
+				if _, isConst := ssa.ToConstInst(values[0]); isConst || isZeroFoldedValue(values[0]) {
 					// A constant has no assignment line of its own, so it is written here.
-					name = valueName(values[0])
+					name = s.valName(values[0])
 				}
-				fmt.Fprintf(s.text, "%s%s = %s;\n", indent, assignName(phi), name)
+				if lhs != name {
+					fmt.Fprintf(s.text, "%s%s = %s;\n", indent, lhs, name)
+				}
 			}
 			continue
 		}
@@ -553,14 +880,65 @@ func (s *structurer) emitLoopPhis(loop *loopInfo, header *ssa.BasicBlock, indent
 		if backEdge {
 			value = values[len(values)-1]
 		}
-		fmt.Fprintf(s.text, "%s%s = %s;\n", indent, assignName(phi), valueName(value))
+		rhs := s.valName(value)
+		if lhs != rhs {
+			fmt.Fprintf(s.text, "%s%s = %s;\n", indent, lhs, rhs)
+		}
 	}
+}
+
+func isZeroFoldedValue(v ssa.Value) bool {
+	if v == nil {
+		return false
+	}
+	if bin, ok := v.(*ssa.BinOp); ok && binaryFoldsAway(bin) {
+		return true
+	}
+	if cast, ok := ssa.ToTypeCast(v); ok && cast != nil {
+		if inner, ok := cast.GetValueById(cast.Value); ok {
+			return isZeroFoldedValue(inner)
+		}
+	}
+	return false
+}
+
+func isNoreturnCallInst(instruction ssa.Instruction) bool {
+	call, ok := ssa.ToCall(instruction)
+	if !ok || call == nil {
+		return false
+	}
+	val, ok := call.GetValueById(call.Method)
+	if !ok || val == nil {
+		return false
+	}
+	name := val.GetName()
+	if fn, ok := ssa.ToFunction(val); ok && fn != nil {
+		name = fn.GetName()
+	}
+	norm := strings.TrimSpace(name)
+	norm = strings.TrimSuffix(norm, "@plt")
+	norm = strings.TrimSuffix(norm, ".abi0")
+	norm = strings.TrimSuffix(norm, ".abiinternal")
+	switch norm {
+	case "os.Exit", "syscall.Exit",
+		"runtime.gopanic", "runtime.throw", "runtime.fatalthrow",
+		"exit", "_exit", "_Exit", "quick_exit", "abort", "_abort",
+		"__assert_fail", "__assert_rtn", "__stack_chk_fail",
+		"__chk_fail", "__fortify_fail", "__cxa_throw", "__cxa_rethrow",
+		"_Unwind_Resume", "rust_begin_unwind", "std::process::exit":
+		return true
+	}
+	return strings.HasPrefix(norm, "runtime.panic") ||
+		strings.HasPrefix(norm, "runtime.fatal") ||
+		strings.HasPrefix(norm, "core::panicking::panic") ||
+		strings.HasPrefix(norm, "std::rt::begin_panic")
 }
 
 func (s *structurer) renderBlockInstructions(block *ssa.BasicBlock, indent string, skipCondition int64) {
 	if s.loops[block.GetId()] == nil {
 		s.renderMergePhis(block, indent)
 	}
+	lastWasNoreturn := false
 	for _, instructionID := range block.Insts {
 		instruction, ok := s.function.GetInstructionById(instructionID)
 		if !ok || instruction == nil {
@@ -573,7 +951,11 @@ func (s *structurer) renderBlockInstructions(block *ssa.BasicBlock, indent strin
 		if skipCondition != 0 && instruction.GetId() == skipCondition {
 			continue
 		}
-		renderInstructionAt(s.text, instruction, indent)
+		if ret, isRet := instruction.(*ssa.Return); isRet && ret != nil && len(ret.GetValues()) == 0 && lastWasNoreturn {
+			continue
+		}
+		renderInstructionAt(s.text, instruction, indent, s.rc)
+		lastWasNoreturn = isNoreturnCallInst(instruction)
 	}
 }
 
@@ -624,7 +1006,7 @@ func (s *structurer) renderMergePhis(block *ssa.BasicBlock, indent string) {
 			continue
 		}
 		phi, ok := ssa.ToPhi(instruction)
-		if !ok || phi == nil || !valueUsed(phi) {
+		if !ok || phi == nil || !s.valUsed(phi) {
 			continue
 		}
 		values := phi.GetValues()
@@ -632,11 +1014,14 @@ func (s *structurer) renderMergePhis(block *ssa.BasicBlock, indent string) {
 			continue
 		}
 		name := assignName(representativePhiValue(values))
-		if _, isConst := ssa.ToConstInst(values[0]); isConst {
+		if _, isConst := ssa.ToConstInst(values[0]); isConst || isZeroFoldedValue(values[0]) {
 			// A constant has no assignment line of its own, so it is written here.
-			name = valueName(values[0])
+			name = s.valName(values[0])
 		}
-		fmt.Fprintf(s.text, "%s%s = %s;\n", indent, assignName(phi), name)
+		lhs := assignName(phi)
+		if lhs != name {
+			fmt.Fprintf(s.text, "%s%s = %s;\n", indent, lhs, name)
+		}
 	}
 }
 
@@ -712,7 +1097,11 @@ func (s *structurer) printMergeEdges(joinBlock *ssa.BasicBlock, pred int64, inde
 		if !ok || value == nil {
 			continue
 		}
-		fmt.Fprintf(s.text, "%s%s = %s;\n", indent, assignName(phi), valueName(value))
+		lhs := assignName(phi)
+		rhs := s.valName(value)
+		if lhs != rhs {
+			fmt.Fprintf(s.text, "%s%s = %s;\n", indent, lhs, rhs)
+		}
 		s.printedMergePhi[phi.GetId()] = true
 	}
 }
@@ -742,7 +1131,7 @@ func (s *structurer) emitMergeTernary(join, thenBlock, elseBlock int64, conditio
 	if !ok {
 		return false
 	}
-	fmt.Fprintf(s.text, "%s%s = (%s ? %s : %s);\n", indent, assignName(phi), condition, valueName(whenTrue), valueName(whenFalse))
+	fmt.Fprintf(s.text, "%s%s = (%s ? %s : %s);\n", indent, assignName(phi), condition, s.valName(whenTrue), s.valName(whenFalse))
 	s.printedMergePhi[phiID] = true
 	return true
 }

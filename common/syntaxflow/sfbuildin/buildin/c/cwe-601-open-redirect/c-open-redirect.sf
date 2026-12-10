@@ -2,8 +2,9 @@ desc(
 	mode: "ssa"
 	title: "数据流：Check C Open Redirect Vulnerability"
 	type: audit
-	level: ""
+	level: "low"
 	risk: "open-redirect"
+	cwe: "CWE-601"
 	desc: <<<DESC
 ### 漏洞描述
 
@@ -283,15 +284,14 @@ REFERENCE
 
 <include('c-user-input')> as $user_input;
 
-accept -->?{have: 'write'} as $target;
-accept -->?{have: 'send'} as $target;
-$target<getCallee>(*<slice(index=1)> as $sink);
+printf(*<slice(index=0)>?{have: /Location:/}, * & $user_input) as $low;
+fprintf(*<slice(index=1)>?{have: /Location:/}, * & $user_input) as $low;
+sprintf(*<slice(index=1)>?{have: /Location:/}, * & $user_input) as $low;
+snprintf(*<slice(index=2)>?{have: /Location:/}, * & $user_input) as $low;
 
-$sink #{
-    until: '* & $user_input'
-}-> as $low;
+$low?{<getActualParams>?{have: /Location:/}}?{!<getFunc><name>?{have: /(?i)(safe|allow|valid|escape)/}} as $hit
 
-alert $low for {
+alert $hit for {
 	level: "low",
 	risk: "open-redirect",
 	type: "vuln",
@@ -718,4 +718,9 @@ int main() {
     return 0;
 }
 SAFE
+	'safefile://safe_echo.c': <<<NEG_ECHO
+#include <sys/socket.h>
+#include <unistd.h>
+void echo_once(int server){ int fd=accept(server,0,0); char data[64]; int n=recv(fd,data,sizeof(data),0); if(n>0) send(fd,data,n,0); close(fd); }
+NEG_ECHO
 )

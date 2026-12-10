@@ -1,0 +1,76 @@
+desc(
+	mode: "source"
+	language: "cpp"
+	title: "源码匹配：C++ alloca 使用动态长度"
+	title_zh: "源码匹配：C++ alloca 使用动态长度"
+	type: audit
+	level: "low"
+	rule_id: "cpp-alloca-dynamic-size"
+	risk: "denial-of-service"
+	cwe: "CWE-770"
+	desc: <<<DESC
+### 规则说明
+检测到 `alloca`/`_alloca` 的长度实参不是编译期常量。`alloca` 在当前栈帧上分配内存，大小由运行时值决定，分配在函数返回时自动释放，但不会返回失败：长度过大时栈指针会越过栈边界。
+
+### 风险类型
+denial-of-service
+
+### 影响
+攻击者可以用较大的长度触发栈溢出或栈探测失败，直接终止进程。在多线程服务中，线程栈通常更小，一次请求就可能耗尽整个线程栈。
+
+### 检测方式
+源码模式正则匹配 `alloca(`，排除数字常量与 `sizeof(...)` 实参。使用固定大小数组或 `std::vector` 的写法不会命中。该规则只标记动态分配，是否可被外部控制需要结合调用链确认，因此是审计项。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+先在堆上分配并检查失败，同时给长度设置上限：
+
+```cpp
+if (length > MAX_FRAME_SIZE) {
+    return ERROR_TOO_LARGE;
+}
+std::vector<unsigned char> buffer(length);
+```
+
+如果必须留在栈上，改用固定上限数组并拒绝超长输入：
+
+```cpp
+unsigned char buffer[MAX_FRAME_SIZE];
+if (length > sizeof(buffer)) {
+    return ERROR_TOO_LARGE;
+}
+```
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-770](https://cwe.mitre.org/data/definitions/770.html)
+[alloca](https://man7.org/linux/man-pages/man3/alloca.3.html)
+REFERENCE
+	alert_num: 1
+	"file://alloca_dynamic.cpp": <<<POS
+#include <alloca.h>
+
+void fill(size_t length) {
+    void* buffer = alloca(length);
+    (void)buffer;
+}
+POS
+	"safefile://alloca_constant_safe.cpp": <<<NEG
+#include <alloca.h>
+
+void fill() {
+    void* first = alloca(64);
+    void* second = alloca(sizeof(int) * 4);
+    (void)first;
+    (void)second;
+}
+NEG
+)
+
+${/\.(?:cpp|cc|cxx|hpp|hxx|hh|h)$/}.pattern_regex(/(?m)\b_?alloca\s*\(\s*(?!\s*(?:\d|sizeof\b))/) as $hit
+alert $hit for {
+	level: "low",
+	title: "C++: alloca with a dynamic size",
+	title_zh: "C++：alloca 使用动态长度",
+	message: "检测到 alloca 的长度来自变量，请限制上限或改用带失败检查的堆分配。",
+	risk: "denial-of-service",
+}

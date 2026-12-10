@@ -10,11 +10,42 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/yaklang/yaklang/common/ai/aid/aicommon"
 	"github.com/yaklang/yaklang/common/ai/aid/aicommon/mock"
+	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
 )
 
 type goalAcceptanceTimelineInvoker struct {
 	*mock.MockInvoker
 	cfg *aicommon.Config
+}
+
+// Declared config only describes the window; a task start opens it, and finish
+// checks must read the deadline without ever starting or extending it.
+func TestGoalDeadlineStartsAtTaskStartAndFinishOnlyReadsIt(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	cfg := aicommon.NewConfig(ctx, aicommon.WithDisableAutoSkills(true), aicommon.WithDisallowMCPServers(true),
+		aicommon.WithDisableCreateDBRuntime(true), aicommon.WithWorkdir(t.TempDir()),
+		aicommon.WithEnableGoalMode(true), aicommon.WithGoalMinIterations(0), aicommon.WithGoalDurationSeconds(10800))
+	loop := NewMinimalReActLoop(cfg, mock.NewMockInvoker(ctx))
+	require.True(t, cfg.GetGoalDeadline().IsZero(), "declared config must not open the window")
+	require.False(t, loop.ShouldBlockFinishByDeadline(), "a closed window must not block finish")
+
+	task := aicommon.NewStatefulTaskBase("goal-acceptance-window", "input", ctx, nil, true)
+	loop.SetCurrentTask(task)
+	require.True(t, cfg.BeginGoalTimeForTask(task, true))
+	deadline := task.GetGoalTimeWindow().Deadline()
+	require.WithinDuration(t, time.Now().Add(3*time.Hour), deadline, time.Second)
+	require.False(t, loop.ShouldBlockFinishAtIteration(1))
+	require.True(t, loop.ShouldBlockFinishByDeadline())
+	require.Equal(t, deadline, cfg.GetGoalDeadline())
+	// A delayed first finish must observe the expired deadline, not start a new one.
+	require.NoError(t, cfg.ApplyGoalTimePatch(task.GetId(), &ypb.AIGoalTimePatch{
+		Action:       ypb.AIGoalTimeAction_AI_GOAL_TIME_ACTION_SET_DEADLINE,
+		DeadlineUnix: time.Now().Add(-time.Minute).Unix(),
+	}))
+	expired := task.GetGoalTimeWindow().Deadline()
+	require.False(t, loop.ShouldBlockFinishByDeadline())
+	require.Equal(t, expired, cfg.GetGoalDeadline())
 }
 
 func (i *goalAcceptanceTimelineInvoker) AddToTimeline(entry, content string) {
@@ -33,7 +64,7 @@ func TestGoalAcceptanceRunsOneMainModelReviewTurn(t *testing.T) {
 		aicommon.WithDisableCreateDBRuntime(true),
 		aicommon.WithDisallowMCPServers(true),
 		aicommon.WithEnableGoalMode(true),
-		aicommon.WithGoalMinIterations(1),
+		aicommon.WithGoalMinIterations(0), // criteria-only mode must reach review on its first finish
 		aicommon.WithGoalAcceptanceCriteria(criteria),
 		aicommon.WithAICallback(func(c aicommon.AICallerConfigIf, req *aicommon.AIRequest) (*aicommon.AIResponse, error) {
 			call := calls.Add(1)

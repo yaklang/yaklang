@@ -3,7 +3,7 @@ desc(
 	risk: "information-exposure"
 	title: "结构匹配：Check Java Information Exposure Through PrintStackTrace"
 	title_zh: "结构匹配：检查Java通过PrintStackTrace泄露信息"
-	type:security
+	type: audit
 	desc: <<<DESC
 ### 漏洞描述
 
@@ -91,12 +91,12 @@ alert $sink for {
 @RestControllerAdvice
 @Slf4j
 public class GlobalExceptionHandler {
-@ExceptionHandler(MyException.class)
-public Result error(MyException e){
-log.error(e.getMessage());
-e.printStackTrace(); // 直接打印堆栈信息
-return Result.error().code(e.getCode()).message(e.getMsg());
-}
+    @ExceptionHandler(MyException.class)
+    public Result error(MyException e){
+        log.error(e.getMessage());
+        e.printStackTrace(); // 直接打印堆栈信息
+        return Result.error().code(e.getCode()).message(e.getMsg());
+    }
 }
 ```
 在这个示例中，当`MyException`发生时，完整的异常堆栈信息会被打印出来，如果这个信息被用户获取，就可能造成信息泄露。
@@ -116,13 +116,13 @@ DESC
 @RestControllerAdvice
 @Slf4j
 public class GlobalExceptionHandler {
-@ExceptionHandler(MyException.class)
-public Result error(MyException e){
-// 使用日志框架记录异常，日志级别可根据实际情况调整
-log.error("An error occurred: {}", e.getMessage(), e); // 将异常对象作为最后一个参数传递，日志框架会自动记录堆栈
-// 向用户返回一个友好的错误信息，不包含内部异常细节
-return Result.error().code(e.getCode()).message("服务器内部错误，请稍后再试。");
-}
+    @ExceptionHandler(MyException.class)
+    public Result error(MyException e){
+        // 使用日志框架记录异常，日志级别可根据实际情况调整
+        log.error("An error occurred: {}", e.getMessage(), e); // 将异常对象作为最后一个参数传递，日志框架会自动记录堆栈
+        // 向用户返回一个友好的错误信息，不包含内部异常细节
+        return Result.error().code(e.getCode()).message("服务器内部错误，请稍后再试。");
+    }
 }
 ```
 2. **向用户返回通用错误信息**

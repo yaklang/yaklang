@@ -2,7 +2,7 @@ desc(
 	mode: "ssa"
 	title: "数据流：Detect PHP Zip Path Traversal Vulnerability"
 	title_zh: "数据流：检测PHP Zip文件路径遍历漏洞"
-	type: vul
+	type: vuln
 	level: ""
 	risk: "archive-operation"
 	desc: <<<DESC
@@ -57,49 +57,49 @@ DESC
 <?php
 // 修复代码示例 - 解压时过滤文件名
 function isValidFilename($filename) {
-// 检查文件名是否包含路径穿越符
-if (strpos($filename, '../') !== false || strpos($filename, '..\\') !== false) {
-return false;
-}
-// 检查文件名是否包含绝对路径或非法字符（根据具体需求调整字符集）
-if (strpos($filename, '/') === 0 || strpos($filename, '\\') === 0 || preg_match('/[^a-zA-Z0-9_\-.\/\\]/', $filename)) {
-// 允许部分路径分隔符但要进一步检查
-//更安全的做法是只允许字母、数字和少数安全字符，并处理单层目录
-}
-// 确保相对路径不会跳出指定目录 (更复杂的逻辑可能需要解析路径)
-// 一个简单的检查：确保最终路径是指定安全目录的子路径
-$safe_dir = '/tmp/extracted/';
-$target_path = realpath($safe_dir . '/' . $filename);
-if ($target_path === false || strpos($target_path, realpath($safe_dir)) !== 0) {
-return false;
-}
-return true;
+    // 检查文件名是否包含路径穿越符
+    if (strpos($filename, '../') !== false || strpos($filename, '..\\') !== false) {
+        return false;
+    }
+    // 检查文件名是否包含绝对路径或非法字符（根据具体需求调整字符集）
+    if (strpos($filename, '/') === 0 || strpos($filename, '\\') === 0 || preg_match('/[^a-zA-Z0-9_\-.\/\\]/', $filename)) {
+        // 允许部分路径分隔符但要进一步检查
+        //更安全的做法是只允许字母、数字和少数安全字符，并处理单层目录
+    }
+    // 确保相对路径不会跳出指定目录 (更复杂的逻辑可能需要解析路径)
+    // 一个简单的检查：确保最终路径是指定安全目录的子路径
+    $safe_dir = '/tmp/extracted/';
+    $target_path = realpath($safe_dir . '/' . $filename);
+    if ($target_path === false || strpos($target_path, realpath($safe_dir)) !== 0) {
+        return false;
+    }
+    return true;
 }
 $path = $_GET["path"];
 $zip = new ZipArchive();
 if ($zip->open($path) === TRUE) {
-$safe_extract_dir = '/tmp/extracted/';
-// 确保解压目录存在且可写
-if (!is_dir($safe_extract_dir)) {
-mkdir($safe_extract_dir, 0755, true);
-}
-for ($i = 0; $i < $zip->numFiles; $i++) {
-$filename = $zip->getNameIndex($i);
-if (isValidFilename($filename)) {
-// 解压单个文件到安全目录
-if (!$zip->extractTo($safe_extract_dir, array($filename))) {
-// 处理解压失败（例如，文件已存在且权限问题）
-error_log("无法解压文件: " . $filename);
-}
+    $safe_extract_dir = '/tmp/extracted/';
+    // 确保解压目录存在且可写
+    if (!is_dir($safe_extract_dir)) {
+        mkdir($safe_extract_dir, 0755, true);
+    }
+    for ($i = 0; $i < $zip->numFiles; $i++) {
+        $filename = $zip->getNameIndex($i);
+        if (isValidFilename($filename)) {
+            // 解压单个文件到安全目录
+            if (!$zip->extractTo($safe_extract_dir, array($filename))) {
+                // 处理解压失败（例如，文件已存在且权限问题）
+                error_log("无法解压文件: " . $filename);
+            }
+        } else {
+            // 发现非法文件名，记录日志或抛出异常，并跳过此文件
+            error_log("发现非法ZIP文件路径: " . $filename);
+        }
+    }
+    $zip->close();
+    echo "ZIP文件处理完成";
 } else {
-// 发现非法文件名，记录日志或抛出异常，并跳过此文件
-error_log("发现非法ZIP文件路径: " . $filename);
-}
-}
-$zip->close();
-echo "ZIP文件处理完成";
-} else {
-echo "无法打开ZIP文件";
+    echo "无法打开ZIP文件";
 }
 ?>
 ```

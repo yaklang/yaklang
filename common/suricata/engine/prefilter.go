@@ -1,9 +1,8 @@
 package engine
 
 import (
-	"fmt"
 	"net/netip"
-	"regexp/syntax"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -26,19 +25,13 @@ func (silentMinirehsLogger) Warnf(string, ...interface{})  {}
 func (silentMinirehsLogger) Errorf(string, ...interface{}) {}
 func (silentMinirehsLogger) Debugf(string, ...interface{}) {}
 
-// minirehsGroup wraps compiled minirehs Database(s) with deduplicated
-// pattern-to-plan mappings and bounded, drainable Scratch pools so worker
-// goroutines owned by Scratch are cleanly closed on engine shutdown.
-//
-// Plain literal patterns compile into litDB (BackendEngine: C99 Teddy SIMD
-// prefilter with minimal heap footprint), while PCRE patterns compile into
-// reDB (BackendMVS: bit-parallel Glushkov NFA existence scanning). Keeping
-// them separate prevents a handful of PCRE-only rules from forcing tens of
-// thousands of plain literals to build Glushkov NFAs.
+// minirehsGroup combines a pure-Go compact byte Aho-Corasick prefilter (litAC)
+// for all plain literals (both ASCII and raw binary 0x00..0xFF) with a
+// minirehs BackendMVS NFA database (reDB) used strictly for genuine PCRE-only
+// rules that lack any usable literal.
 type minirehsGroup struct {
-	litDB    minirehs.Database
-	litPlans [][]int
-	litPool  chan minirehs.Scratch
+	litAC       *rawByteAC
+	litMaxWidth int
 
 	reDB    minirehs.Database
 	rePlans [][]int
@@ -53,9 +46,7 @@ type patternKey struct {
 }
 
 type minirehsGroupBuilder struct {
-	litPatterns []minirehs.Pattern
-	litPlans    [][]int
-	litDedup    map[patternKey]minirehs.PatternID
+	litBuilder *rawByteACBuilder
 
 	rePatterns []minirehs.Pattern
 	rePlans    [][]int
@@ -64,42 +55,32 @@ type minirehsGroupBuilder struct {
 
 func newMinirehsGroupBuilder() *minirehsGroupBuilder {
 	return &minirehsGroupBuilder{
-		litDedup: make(map[patternKey]minirehs.PatternID),
-		reDedup:  make(map[patternKey]minirehs.PatternID),
+		litBuilder: newRawByteACBuilder(),
+		reDedup:    make(map[patternKey]minirehs.PatternID),
 	}
 }
 
-func (b *minirehsGroupBuilder) add(expr string, flags minirehs.Flag, isRegex bool, planIdx int) {
+func (b *minirehsGroupBuilder) addLiteral(lit []byte, caseless bool, planIdx int) {
+	b.litBuilder.add(lit, caseless, planIdx)
+}
+
+func (b *minirehsGroupBuilder) addRegex(expr string, flags minirehs.Flag, planIdx int) {
 	key := patternKey{expr: expr, flags: flags}
-	if isRegex {
-		if id, exists := b.reDedup[key]; exists {
-			plans := b.rePlans[id]
-			if len(plans) == 0 || plans[len(plans)-1] != planIdx {
-				b.rePlans[id] = append(plans, planIdx)
-			}
-			return
-		}
-		id := minirehs.PatternID(len(b.rePatterns))
-		b.reDedup[key] = id
-		b.rePatterns = append(b.rePatterns, minirehs.Pattern{ID: id, Expr: expr, Flags: flags})
-		b.rePlans = append(b.rePlans, []int{planIdx})
-		return
-	}
-	if id, exists := b.litDedup[key]; exists {
-		plans := b.litPlans[id]
+	if id, exists := b.reDedup[key]; exists {
+		plans := b.rePlans[id]
 		if len(plans) == 0 || plans[len(plans)-1] != planIdx {
-			b.litPlans[id] = append(plans, planIdx)
+			b.rePlans[id] = append(plans, planIdx)
 		}
 		return
 	}
-	id := minirehs.PatternID(len(b.litPatterns))
-	b.litDedup[key] = id
-	b.litPatterns = append(b.litPatterns, minirehs.Pattern{ID: id, Expr: expr, Flags: flags})
-	b.litPlans = append(b.litPlans, []int{planIdx})
+	id := minirehs.PatternID(len(b.rePatterns))
+	b.reDedup[key] = id
+	b.rePatterns = append(b.rePatterns, minirehs.Pattern{ID: id, Expr: expr, Flags: flags})
+	b.rePlans = append(b.rePlans, []int{planIdx})
 }
 
 func (b *minirehsGroupBuilder) build() (*minirehsGroup, []int) {
-	if b == nil || (len(b.litPatterns) == 0 && len(b.rePatterns) == 0) {
+	if b == nil || (!b.litBuilder.hasData && len(b.rePatterns) == 0) {
 		return nil, nil
 	}
 	poolSize := runtime.NumCPU()
@@ -113,22 +94,10 @@ func (b *minirehsGroupBuilder) build() (*minirehsGroup, []int) {
 	grp := &minirehsGroup{}
 	var fallback []int
 
-	if len(b.litPatterns) > 0 {
-		db, err := minirehs.Compile(
-			b.litPatterns,
-			minirehs.WithBackend(minirehs.BackendEngine),
-			minirehs.WithReportLocation(false),
-			minirehs.WithMinLiteralLen(2),
-			minirehs.WithLogger(silentMinirehsLogger{}),
-		)
-		if err != nil {
-			for _, plans := range b.litPlans {
-				fallback = append(fallback, plans...)
-			}
-		} else {
-			grp.litDB = db
-			grp.litPlans = b.litPlans
-			grp.litPool = make(chan minirehs.Scratch, poolSize)
+	if b.litBuilder.hasData {
+		grp.litAC = b.litBuilder.build()
+		if grp.litAC != nil {
+			grp.litMaxWidth = grp.litAC.maxWidth
 		}
 	}
 
@@ -151,7 +120,7 @@ func (b *minirehsGroupBuilder) build() (*minirehsGroup, []int) {
 		}
 	}
 
-	if grp.litDB == nil && grp.reDB == nil {
+	if grp.litAC == nil && grp.reDB == nil {
 		return nil, fallback
 	}
 	return grp, fallback
@@ -207,15 +176,31 @@ func scanMinirehsSubDB(db minirehs.Database, pool chan minirehs.Scratch, planMap
 }
 
 func (g *minirehsGroup) scan(data []byte, collector *candidateCollector) {
-	if g == nil || len(data) == 0 || g.closed.Load() {
+	g.scanLiterals(data, collector)
+	g.scanRegex(data, collector)
+}
+
+func (g *minirehsGroup) scanLiterals(data []byte, collector *candidateCollector) {
+	if g != nil && g.litAC != nil && len(data) > 0 && !g.closed.Load() {
+		g.litAC.scan(data, collector)
+	}
+}
+
+func (g *minirehsGroup) scanRegex(data []byte, collector *candidateCollector) {
+	if g == nil || g.reDB == nil || len(data) == 0 || g.closed.Load() {
 		return
 	}
-	if g.litDB != nil {
-		scanMinirehsSubDB(g.litDB, g.litPool, g.litPlans, &g.closed, data, collector)
+	for _, b := range data {
+		if b >= 0x80 {
+			// RE2 counts UTF-8 runes while the matcher counts bytes. Keep
+			// the regex candidates when those models can disagree.
+			for _, plans := range g.rePlans {
+				collector.addSlice(plans)
+			}
+			return
+		}
 	}
-	if g.reDB != nil {
-		scanMinirehsSubDB(g.reDB, g.rePool, g.rePlans, &g.closed, data, collector)
-	}
+	scanMinirehsSubDB(g.reDB, g.rePool, g.rePlans, &g.closed, data, collector)
 }
 
 func closeMinirehsSubDB(db minirehs.Database, pool chan minirehs.Scratch) {
@@ -241,7 +226,6 @@ func (g *minirehsGroup) close() {
 	if g == nil || !g.closed.CompareAndSwap(false, true) {
 		return
 	}
-	closeMinirehsSubDB(g.litDB, g.litPool)
 	closeMinirehsSubDB(g.reDB, g.rePool)
 }
 
@@ -252,6 +236,7 @@ type bufferGroup struct {
 
 type httpStreamLane struct {
 	hasPlans       bool
+	planCount      int
 	reqBuffers     []bufferGroup
 	respBuffers    []bufferGroup
 	sharedBuffers  []bufferGroup
@@ -293,7 +278,6 @@ func (l *tlsStreamLane) close() {
 type singleBufferLane struct {
 	hasPlans   bool
 	group      *minirehsGroup
-	binaryAC   *rawByteAC
 	alwaysEval []int
 	alwaysIdx  ipFilteredSet
 	// Optional direction split for streamTCP fallback rules.
@@ -308,21 +292,26 @@ func (l *singleBufferLane) close() {
 }
 
 type dnsPacketLane struct {
-	hasPlans   bool
-	queryGroup *minirehsGroup
-	rawGroup   *minirehsGroup
-	alwaysEval []int
+	hasPlans      bool
+	planCount     int
+	queryGroup    *minirehsGroup
+	questionGroup *minirehsGroup
+	rawGroup      *minirehsGroup
+	alwaysEval    []int
 }
 
 func (l *dnsPacketLane) close() {
 	l.queryGroup.close()
+	l.questionGroup.close()
 	l.rawGroup.close()
 }
 
 type candidateCollector struct {
-	seen    []uint32
-	gen     uint32
-	indices []int
+	seen     []uint32
+	gen      uint32
+	indices  []int
+	termSeen []uint32
+	termGen  uint32
 }
 
 func (c *candidateCollector) reset(planCount int) {
@@ -337,6 +326,31 @@ func (c *candidateCollector) reset(planCount int) {
 		}
 	}
 	c.indices = c.indices[:0]
+}
+
+func (c *candidateCollector) beginTermScan(numTerms int) {
+	if cap(c.termSeen) < numTerms {
+		c.termSeen = make([]uint32, numTerms)
+		c.termGen = 1
+		return
+	}
+	c.termSeen = c.termSeen[:numTerms]
+	c.termGen++
+	if c.termGen == 0 {
+		clear(c.termSeen)
+		c.termGen = 1
+	}
+}
+
+func (c *candidateCollector) markTerm(tid int32) bool {
+	if int(tid) >= len(c.termSeen) {
+		return false
+	}
+	if c.termSeen[tid] == c.termGen {
+		return false
+	}
+	c.termSeen[tid] = c.termGen
+	return true
 }
 
 func (c *candidateCollector) add(idx int) {
@@ -366,8 +380,10 @@ func (c *candidateCollector) sorted() []int {
 // buffer and compiles unified minirehs MVS prefilter databases for high-speed
 // candidate selection with zero false negatives.
 type enginePrefilter struct {
-	plans     []*CompiledRulePlan
-	planCount int
+	plans             []*CompiledRulePlan
+	planCount         int
+	streamLiteralID   *byte
+	streamLiteralSpan int
 
 	streamHTTP  httpStreamLane
 	streamTLS   tlsStreamLane
@@ -479,14 +495,16 @@ var defaultOnlyAllowedBuffers = map[modifier.Modifier]bool{
 }
 
 var dnsAllowedBuffers = map[modifier.Modifier]bool{
-	modifier.DNSQuery: true,
-	modifier.Default:  true,
+	modifier.DNSQuery:        true,
+	modifier.DNSQuestionName: true,
+	modifier.Default:         true,
 }
 
 func buildEnginePrefilter(plans []*CompiledRulePlan) *enginePrefilter {
 	pf := &enginePrefilter{
-		plans:     plans,
-		planCount: len(plans),
+		plans:           plans,
+		planCount:       len(plans),
+		streamLiteralID: new(byte),
 	}
 	pf.collectorPool.New = func() any {
 		return &candidateCollector{
@@ -498,19 +516,14 @@ func buildEnginePrefilter(plans []*CompiledRulePlan) *enginePrefilter {
 	httpBuilders := make(map[modifier.Modifier]*minirehsGroupBuilder)
 	tlsBuilders := make(map[modifier.Modifier]*minirehsGroupBuilder)
 	tcpStreamBuilder := newMinirehsGroupBuilder()
-	tcpStreamBinBuilder := newRawByteACBuilder()
 	dnsQueryBuilder := newMinirehsGroupBuilder()
+	dnsQuestionBuilder := newMinirehsGroupBuilder()
 	dnsRawBuilder := newMinirehsGroupBuilder()
 	pktTCPBuilder := newMinirehsGroupBuilder()
-	pktTCPBinBuilder := newRawByteACBuilder()
 	pktUDPBuilder := newMinirehsGroupBuilder()
-	pktUDPBinBuilder := newRawByteACBuilder()
 	pktICMPBuilder := newMinirehsGroupBuilder()
-	pktICMPBinBuilder := newRawByteACBuilder()
 	pktICMPv6Builder := newMinirehsGroupBuilder()
-	pktICMPv6BinBuilder := newRawByteACBuilder()
 	pktIPBuilder := newMinirehsGroupBuilder()
-	pktIPBinBuilder := newRawByteACBuilder()
 
 	getBuilder := func(m map[modifier.Modifier]*minirehsGroupBuilder, mod modifier.Modifier) *minirehsGroupBuilder {
 		b := m[mod]
@@ -525,25 +538,28 @@ func buildEnginePrefilter(plans []*CompiledRulePlan) *enginePrefilter {
 		if plan == nil || plan.Rule == nil {
 			continue
 		}
+		if plan.isTransactional || plan.isSMBDCERPC || plan.usesSMBFileOrSize {
+			continue
+		}
 		if plan.acceptsStream {
 			pf.allStreamPlans = append(pf.allStreamPlans, idx)
 			switch {
 			case plan.isHTTP:
 				pf.streamHTTP.hasPlans = true
-				if mod, expr, flags, isRegex, ok := extractPrefilterPattern(plan.Rule, httpAllowedBuffers, false); ok {
-					getBuilder(httpBuilders, mod).add(expr, flags, isRegex, idx)
-				} else {
+				pf.streamHTTP.planCount++
+				if mod, ok := addRuleToPrefilterBuilder(func(m modifier.Modifier) *minirehsGroupBuilder { return getBuilder(httpBuilders, m) }, plan.Rule, httpAllowedBuffers, false, idx); !ok {
+					_ = mod
 					addHTTPAlwaysEval(&pf.streamHTTP, plan, idx)
 				}
 			case plan.isTLS:
 				pf.streamTLS.hasPlans = true
-				if mod, expr, flags, isRegex, ok := extractPrefilterPattern(plan.Rule, tlsAllowedBuffers, true); ok {
-					getBuilder(tlsBuilders, mod).add(expr, flags, isRegex, idx)
-				} else {
+				if _, ok := addRuleToPrefilterBuilder(func(m modifier.Modifier) *minirehsGroupBuilder { return getBuilder(tlsBuilders, m) }, plan.Rule, tlsAllowedBuffers, true, idx); !ok {
 					pf.streamTLS.alwaysEval = append(pf.streamTLS.alwaysEval, idx)
 				}
 			case plan.isHTTP2:
 				pf.streamHTTP2 = append(pf.streamHTTP2, idx)
+			case plan.isDNS:
+				// Handled by pf.pktDNS and TCP DNS framing.
 			default:
 				pf.streamTCP.hasPlans = true
 				allowed := tcpStreamAllowedBuffers
@@ -555,11 +571,7 @@ func buildEnginePrefilter(plans []*CompiledRulePlan) *enginePrefilter {
 				if rule.UsesFileData(plan.Rule) {
 					pf.tcpFileDataPlans = append(pf.tcpFileDataPlans, idx)
 				}
-				if _, expr, flags, isRegex, ok := extractPrefilterPattern(plan.Rule, allowed, false); ok {
-					tcpStreamBuilder.add(expr, flags, isRegex, idx)
-				} else if rawLit, caseless, ok := extractBinaryLiteral(plan.Rule, allowed); ok {
-					tcpStreamBinBuilder.add(rawLit, caseless, idx)
-				} else {
+				if _, ok := addRuleToPrefilterBuilder(func(modifier.Modifier) *minirehsGroupBuilder { return tcpStreamBuilder }, plan.Rule, allowed, false, idx); !ok {
 					pf.streamTCP.alwaysEval = append(pf.streamTCP.alwaysEval, idx)
 				}
 			}
@@ -570,13 +582,17 @@ func buildEnginePrefilter(plans []*CompiledRulePlan) *enginePrefilter {
 			switch plan.Rule.Protocol {
 			case "dns":
 				pf.pktDNS.hasPlans = true
-				if mod, expr, flags, isRegex, ok := extractPrefilterPattern(plan.Rule, dnsAllowedBuffers, false); ok {
-					if mod == modifier.DNSQuery {
-						dnsQueryBuilder.add(expr, flags, isRegex, idx)
-					} else {
-						dnsRawBuilder.add(expr, flags, isRegex, idx)
+				pf.pktDNS.planCount++
+				if _, ok := addRuleToPrefilterBuilder(func(m modifier.Modifier) *minirehsGroupBuilder {
+					switch m {
+					case modifier.DNSQuery:
+						return dnsQueryBuilder
+					case modifier.DNSQuestionName:
+						return dnsQuestionBuilder
+					default:
+						return dnsRawBuilder
 					}
-				} else {
+				}, plan.Rule, dnsAllowedBuffers, false, idx); !ok {
 					pf.pktDNS.alwaysEval = append(pf.pktDNS.alwaysEval, idx)
 				}
 			case "tcp", "tcp-pkt", "tcp-stream", "http", "http1", "http2", "tls", "smtp", "ftp", "ftp-data", "smb", "ssh", "dcerpc", "rdp", "telnet":
@@ -585,47 +601,27 @@ func buildEnginePrefilter(plans []*CompiledRulePlan) *enginePrefilter {
 				// buffers rather than raw TCP payload; keep them in alwaysEval.
 				if plan.isHTTP || plan.isHTTP2 || plan.isTLS || plan.Rule.Protocol == "smtp" || rule.UsesSSHBuffers(plan.Rule) {
 					pf.pktTCP.alwaysEval = append(pf.pktTCP.alwaysEval, idx)
-				} else if _, expr, flags, isRegex, ok := extractPrefilterPattern(plan.Rule, defaultOnlyAllowedBuffers, false); ok {
-					pktTCPBuilder.add(expr, flags, isRegex, idx)
-				} else if rawLit, caseless, ok := extractBinaryLiteral(plan.Rule, defaultOnlyAllowedBuffers); ok {
-					pktTCPBinBuilder.add(rawLit, caseless, idx)
-				} else {
+				} else if _, ok := addRuleToPrefilterBuilder(func(modifier.Modifier) *minirehsGroupBuilder { return pktTCPBuilder }, plan.Rule, defaultOnlyAllowedBuffers, false, idx); !ok {
 					pf.pktTCP.alwaysEval = append(pf.pktTCP.alwaysEval, idx)
 				}
 			case "udp", "ike", "bittorrent-dht", "snmp":
 				pf.pktUDP.hasPlans = true
-				if _, expr, flags, isRegex, ok := extractPrefilterPattern(plan.Rule, defaultOnlyAllowedBuffers, false); ok {
-					pktUDPBuilder.add(expr, flags, isRegex, idx)
-				} else if rawLit, caseless, ok := extractBinaryLiteral(plan.Rule, defaultOnlyAllowedBuffers); ok {
-					pktUDPBinBuilder.add(rawLit, caseless, idx)
-				} else {
+				if _, ok := addRuleToPrefilterBuilder(func(modifier.Modifier) *minirehsGroupBuilder { return pktUDPBuilder }, plan.Rule, defaultOnlyAllowedBuffers, false, idx); !ok {
 					pf.pktUDP.alwaysEval = append(pf.pktUDP.alwaysEval, idx)
 				}
 			case "icmp":
 				pf.pktICMP.hasPlans = true
-				if _, expr, flags, isRegex, ok := extractPrefilterPattern(plan.Rule, defaultOnlyAllowedBuffers, false); ok {
-					pktICMPBuilder.add(expr, flags, isRegex, idx)
-				} else if rawLit, caseless, ok := extractBinaryLiteral(plan.Rule, defaultOnlyAllowedBuffers); ok {
-					pktICMPBinBuilder.add(rawLit, caseless, idx)
-				} else {
+				if _, ok := addRuleToPrefilterBuilder(func(modifier.Modifier) *minirehsGroupBuilder { return pktICMPBuilder }, plan.Rule, defaultOnlyAllowedBuffers, false, idx); !ok {
 					pf.pktICMP.alwaysEval = append(pf.pktICMP.alwaysEval, idx)
 				}
 			case "icmpv6":
 				pf.pktICMPv6.hasPlans = true
-				if _, expr, flags, isRegex, ok := extractPrefilterPattern(plan.Rule, defaultOnlyAllowedBuffers, false); ok {
-					pktICMPv6Builder.add(expr, flags, isRegex, idx)
-				} else if rawLit, caseless, ok := extractBinaryLiteral(plan.Rule, defaultOnlyAllowedBuffers); ok {
-					pktICMPv6BinBuilder.add(rawLit, caseless, idx)
-				} else {
+				if _, ok := addRuleToPrefilterBuilder(func(modifier.Modifier) *minirehsGroupBuilder { return pktICMPv6Builder }, plan.Rule, defaultOnlyAllowedBuffers, false, idx); !ok {
 					pf.pktICMPv6.alwaysEval = append(pf.pktICMPv6.alwaysEval, idx)
 				}
-			case "ip":
+			case "ip", "ipv4", "ipv6":
 				pf.pktIP.hasPlans = true
-				if _, expr, flags, isRegex, ok := extractPrefilterPattern(plan.Rule, defaultOnlyAllowedBuffers, false); ok {
-					pktIPBuilder.add(expr, flags, isRegex, idx)
-				} else if rawLit, caseless, ok := extractBinaryLiteral(plan.Rule, defaultOnlyAllowedBuffers); ok {
-					pktIPBinBuilder.add(rawLit, caseless, idx)
-				} else {
+				if _, ok := addRuleToPrefilterBuilder(func(modifier.Modifier) *minirehsGroupBuilder { return pktIPBuilder }, plan.Rule, defaultOnlyAllowedBuffers, false, idx); !ok {
 					pf.pktIP.alwaysEval = append(pf.pktIP.alwaysEval, idx)
 				}
 			default:
@@ -682,7 +678,9 @@ func buildEnginePrefilter(plans []*CompiledRulePlan) *enginePrefilter {
 
 	var fallback []int
 	pf.streamTCP.group, fallback = tcpStreamBuilder.build()
-	pf.streamTCP.binaryAC = tcpStreamBinBuilder.build()
+	if group := pf.streamTCP.group; group != nil {
+		pf.streamLiteralSpan = group.litMaxWidth
+	}
 	pf.streamTCP.alwaysEval = append(pf.streamTCP.alwaysEval, fallback...)
 	var tcpToSrv, tcpToCli, tcpAnyDir []int
 	for _, idx := range pf.streamTCP.alwaysEval {
@@ -703,31 +701,28 @@ func buildEnginePrefilter(plans []*CompiledRulePlan) *enginePrefilter {
 
 	pf.pktDNS.queryGroup, fallback = dnsQueryBuilder.build()
 	pf.pktDNS.alwaysEval = append(pf.pktDNS.alwaysEval, fallback...)
+	pf.pktDNS.questionGroup, fallback = dnsQuestionBuilder.build()
+	pf.pktDNS.alwaysEval = append(pf.pktDNS.alwaysEval, fallback...)
 	pf.pktDNS.rawGroup, fallback = dnsRawBuilder.build()
 	pf.pktDNS.alwaysEval = append(pf.pktDNS.alwaysEval, fallback...)
 
 	pf.pktTCP.group, fallback = pktTCPBuilder.build()
-	pf.pktTCP.binaryAC = pktTCPBinBuilder.build()
 	pf.pktTCP.alwaysEval = append(pf.pktTCP.alwaysEval, fallback...)
 	pf.pktTCP.alwaysIdx = buildIPFilteredSet(plans, pf.pktTCP.alwaysEval, true)
 
 	pf.pktUDP.group, fallback = pktUDPBuilder.build()
-	pf.pktUDP.binaryAC = pktUDPBinBuilder.build()
 	pf.pktUDP.alwaysEval = append(pf.pktUDP.alwaysEval, fallback...)
 	pf.pktUDP.alwaysIdx = buildIPFilteredSet(plans, pf.pktUDP.alwaysEval, false)
 
 	pf.pktICMP.group, fallback = pktICMPBuilder.build()
-	pf.pktICMP.binaryAC = pktICMPBinBuilder.build()
 	pf.pktICMP.alwaysEval = append(pf.pktICMP.alwaysEval, fallback...)
 	pf.pktICMP.alwaysIdx = buildIPFilteredSet(plans, pf.pktICMP.alwaysEval, false)
 
 	pf.pktICMPv6.group, fallback = pktICMPv6Builder.build()
-	pf.pktICMPv6.binaryAC = pktICMPv6BinBuilder.build()
 	pf.pktICMPv6.alwaysEval = append(pf.pktICMPv6.alwaysEval, fallback...)
 	pf.pktICMPv6.alwaysIdx = buildIPFilteredSet(plans, pf.pktICMPv6.alwaysEval, false)
 
 	pf.pktIP.group, fallback = pktIPBuilder.build()
-	pf.pktIP.binaryAC = pktIPBinBuilder.build()
 	pf.pktIP.alwaysEval = append(pf.pktIP.alwaysEval, fallback...)
 	pf.pktIP.alwaysIdx = buildIPFilteredSet(plans, pf.pktIP.alwaysEval, false)
 
@@ -889,6 +884,111 @@ func (pf *enginePrefilter) addFiltered(collector *candidateCollector, indices []
 	}
 }
 
+func (pf *enginePrefilter) collectHTTPStream(
+	collector *candidateCollector,
+	pk gopacket.Packet,
+	meta packetHeaderMeta,
+	httpPayload []byte,
+	headResponse bool,
+) *match.HTTPBufferProvider {
+	if !pf.streamHTTP.hasPlans || len(httpPayload) == 0 {
+		return nil
+	}
+	sharedHTTP := match.ParseHTTPStreamFramed(pk, httpPayload, headResponse)
+	if sharedHTTP == nil {
+		return nil
+	}
+	pf.collectParsedHTTPStream(collector, meta, sharedHTTP)
+	return sharedHTTP
+}
+
+func (pf *enginePrefilter) collectParsedHTTPStream(
+	collector *candidateCollector,
+	meta packetHeaderMeta,
+	sharedHTTP *match.HTTPBufferProvider,
+) {
+	if !pf.streamHTTP.hasPlans || sharedHTTP == nil {
+		return
+	}
+	if sharedHTTP.IsRequest() {
+		for _, bg := range pf.streamHTTP.reqBuffers {
+			if buf := sharedHTTP.Get(bg.mod); len(buf) > 0 {
+				bg.group.scan(buf, collector)
+			}
+		}
+		if pf.streamHTTP.reqHeaderLines != nil {
+			for _, line := range sharedHTTP.GetHeaderLines(modifier.HTTPRequestHeader) {
+				pf.streamHTTP.reqHeaderLines.scan(line, collector)
+			}
+		}
+		pf.addFiltered(collector, pf.streamHTTP.alwaysReq, meta)
+	}
+	if sharedHTTP.IsResponse() {
+		for _, bg := range pf.streamHTTP.respBuffers {
+			if buf := sharedHTTP.Get(bg.mod); len(buf) > 0 {
+				bg.group.scan(buf, collector)
+			}
+		}
+		if pf.streamHTTP.resHeaderLines != nil {
+			for _, line := range sharedHTTP.GetHeaderLines(modifier.HTTPResponseHeader) {
+				pf.streamHTTP.resHeaderLines.scan(line, collector)
+			}
+		}
+		pf.addFiltered(collector, pf.streamHTTP.alwaysResp, meta)
+	}
+	for _, bg := range pf.streamHTTP.sharedBuffers {
+		if sharedHTTP.IsTransactional() {
+			if buf := sharedHTTP.GetDirected(bg.mod, rule.SubDirToServer); len(buf) > 0 {
+				bg.group.scan(buf, collector)
+			}
+			if buf := sharedHTTP.GetDirected(bg.mod, rule.SubDirToClient); len(buf) > 0 {
+				bg.group.scan(buf, collector)
+			}
+		} else if buf := sharedHTTP.Get(bg.mod); len(buf) > 0 {
+			bg.group.scan(buf, collector)
+		}
+	}
+	pf.addFiltered(collector, pf.streamHTTP.alwaysBoth, meta)
+}
+
+// collectHTTPStreamCandidates scans only the HTTP stream lane for additional
+// coalesced HTTP transactions in the same TCP stream event.
+func (pf *enginePrefilter) collectHTTPStreamCandidates(
+	collector *candidateCollector,
+	pk gopacket.Packet,
+	meta packetHeaderMeta,
+	httpPayload []byte,
+	headResponse bool,
+) *match.HTTPBufferProvider {
+	return pf.collectHTTPStream(collector, pk, meta, httpPayload, headResponse)
+}
+
+func (pf *enginePrefilter) collectDNSLayer(collector *candidateCollector, dns *layers.DNS, meta packetHeaderMeta) {
+	if !pf.pktDNS.hasPlans || dns == nil {
+		return
+	}
+	for _, question := range dns.Questions {
+		if !dns.QR {
+			pf.pktDNS.queryGroup.scan(question.Name, collector)
+		}
+		pf.pktDNS.questionGroup.scan(question.Name, collector)
+	}
+	pf.pktDNS.rawGroup.scan(dns.LayerContents(), collector)
+	pf.addFiltered(collector, pf.pktDNS.alwaysEval, meta)
+}
+
+// collectDNSStreamCandidates scans only the DNS lane for additional framed
+// DNS-over-TCP messages in the same TCP stream event.
+func (pf *enginePrefilter) collectDNSStreamCandidates(
+	collector *candidateCollector,
+	meta packetHeaderMeta,
+	dnsProvider *match.DNSBufferProvider,
+) {
+	if dnsProvider != nil {
+		pf.collectDNSLayer(collector, dnsProvider.DNS(), meta)
+	}
+}
+
 // collectStreamCandidates runs fast-fail checks, Parse-Once HTTP/TLS parsing,
 // and unified minirehs prefilter scans, returning candidate plan indices in
 // strictly ascending order along with any shared HTTP/TLS providers.
@@ -898,7 +998,13 @@ func (pf *enginePrefilter) collectStreamCandidates(
 	flow *flowRuntime,
 	direction int,
 	streamPayload []byte,
+	tlsStreamPayload []byte,
 	httpPayload []byte,
+	httpHeadResponse bool,
+	httpHasTrailing bool,
+	httpLooksLike bool,
+	sharedDNS *match.DNSBufferProvider,
+	reloads uint64,
 ) (*match.HTTPBufferProvider, *match.TLSBufferProvider, packetHeaderMeta, bool, bool) {
 	if pk == nil {
 		collector.addSlice(pf.allStreamPlans)
@@ -908,54 +1014,33 @@ func (pf *enginePrefilter) collectStreamCandidates(
 
 	var sharedHTTP *match.HTTPBufferProvider
 	var httpFastFailed bool
-	if pf.streamHTTP.hasPlans && len(httpPayload) > 0 {
-		if !match.LooksLikeHTTP(httpPayload) {
-			httpFastFailed = true
+	if pf.streamHTTP.hasPlans {
+		if len(httpPayload) == 0 {
+			if httpHasTrailing && !httpLooksLike {
+				httpFastFailed = true
+			}
 		} else {
-			sharedHTTP = match.ParseHTTPStream(pk, httpPayload)
+			sharedHTTP = pf.collectHTTPStream(collector, pk, meta, httpPayload, httpHeadResponse)
 		}
-		if sharedHTTP != nil {
-			if sharedHTTP.IsRequest() {
-				for _, bg := range pf.streamHTTP.reqBuffers {
-					if buf := sharedHTTP.Get(bg.mod); len(buf) > 0 {
-						bg.group.scan(buf, collector)
-					}
-				}
-				if pf.streamHTTP.reqHeaderLines != nil {
-					for _, line := range sharedHTTP.GetHeaderLines(modifier.HTTPRequestHeader) {
-						pf.streamHTTP.reqHeaderLines.scan(line, collector)
-					}
-				}
-				pf.addFiltered(collector, pf.streamHTTP.alwaysReq, meta)
-			} else if sharedHTTP.IsResponse() {
-				for _, bg := range pf.streamHTTP.respBuffers {
-					if buf := sharedHTTP.Get(bg.mod); len(buf) > 0 {
-						bg.group.scan(buf, collector)
-					}
-				}
-				if pf.streamHTTP.resHeaderLines != nil {
-					for _, line := range sharedHTTP.GetHeaderLines(modifier.HTTPResponseHeader) {
-						pf.streamHTTP.resHeaderLines.scan(line, collector)
-					}
-				}
-				pf.addFiltered(collector, pf.streamHTTP.alwaysResp, meta)
-			}
-			for _, bg := range pf.streamHTTP.sharedBuffers {
-				if buf := sharedHTTP.Get(bg.mod); len(buf) > 0 {
-					bg.group.scan(buf, collector)
-				}
-			}
-			pf.addFiltered(collector, pf.streamHTTP.alwaysBoth, meta)
-		}
+	}
+	if sharedDNS != nil {
+		pf.collectDNSLayer(collector, sharedDNS.DNS(), meta)
 	}
 
 	var sharedTLS *match.TLSBufferProvider
 	var tlsFastFailed bool
-	if pf.streamTLS.hasPlans && len(streamPayload) > 0 {
-		if !match.LooksLikeTLS(streamPayload) {
+	if pf.streamTLS.hasPlans && len(tlsStreamPayload) > 0 {
+		if flow != nil && direction >= 0 && direction <= 1 && flow.tlsHandshakeDone[direction] {
+			if flow.tlsDoneReloads[direction] != reloads || flow.tlsDoneStateVer[direction] != flow.stateMutations {
+				tlsInput := tlsStreamPayload[:min(len(tlsStreamPayload), max(flow.tlsPlaintextEnd[direction], 5))]
+				if match.LooksLikeTLS(tlsInput) {
+					sharedTLS = match.ParseTLSStream(pk, tlsInput)
+				}
+			}
+		} else if !match.LooksLikeTLS(tlsStreamPayload) {
 			tlsFastFailed = true
 		} else {
-			sharedTLS = match.ParseTLSStream(pk, streamPayload)
+			sharedTLS = match.ParseTLSStream(pk, tlsStreamPayload)
 		}
 		if sharedTLS != nil {
 			for _, bg := range pf.streamTLS.buffers {
@@ -974,19 +1059,13 @@ func (pf *enginePrefilter) collectStreamCandidates(
 		}
 	}
 
-	if len(pf.streamHTTP2) > 0 && match.LooksLikeHTTP2(streamPayload) {
+	if len(pf.streamHTTP2) > 0 && match.LooksLikeHTTP2(tlsStreamPayload) {
 		pf.addFiltered(collector, pf.streamHTTP2, meta)
 	}
 
 	if pf.streamTCP.hasPlans {
-		if len(streamPayload) > 0 {
-			if pf.streamTCP.group != nil {
-				pf.streamTCP.group.scan(streamPayload, collector)
-			}
-			if pf.streamTCP.binaryAC != nil {
-				pf.streamTCP.binaryAC.scan(streamPayload, collector)
-			}
-		}
+		pf.collectTCPLiteralCandidates(collector, flow, direction, streamPayload)
+		pf.streamTCP.group.scanRegex(streamPayload, collector)
 		if len(pf.tcpFileDataPlans) > 0 && match.LooksLikeHTTP(streamPayload) {
 			hdrProbe := streamPayload
 			if len(hdrProbe) > 1024 {
@@ -997,9 +1076,6 @@ func (pf *enginePrefilter) collectStreamCandidates(
 					if decomp := sharedHTTP.Get(modifier.FileData); len(decomp) > 0 {
 						if pf.streamTCP.group != nil {
 							pf.streamTCP.group.scan(decomp, collector)
-						}
-						if pf.streamTCP.binaryAC != nil {
-							pf.streamTCP.binaryAC.scan(decomp, collector)
 						}
 					} else {
 						pf.addFiltered(collector, pf.tcpFileDataPlans, meta)
@@ -1035,6 +1111,52 @@ func (pf *enginePrefilter) collectStreamCandidates(
 	return sharedHTTP, sharedTLS, meta, httpFastFailed, tlsFastFailed
 }
 
+type tcpLiteralCandidates struct {
+	snapshot *byte
+	scanned  int
+	hits     []int
+	fullScan bool
+}
+
+func (pf *enginePrefilter) collectTCPLiteralCandidates(collector *candidateCollector, flow *flowRuntime, direction int, payload []byte) {
+	if pf.streamLiteralSpan == 0 {
+		return
+	}
+	const minRetainedBytes = 64 << 10
+	const maxRetainedHits = 8192
+	if flow == nil || len(payload) < minRetainedBytes {
+		pf.streamTCP.group.scanLiterals(payload, collector)
+		return
+	}
+	cache := &flow.tcpLiterals[direction]
+	if cache.snapshot != pf.streamLiteralID || cache.scanned > len(payload) {
+		*cache = tcpLiteralCandidates{snapshot: pf.streamLiteralID}
+	}
+	if cache.fullScan {
+		pf.streamTCP.group.scanLiterals(payload, collector)
+		return
+	}
+
+	// Earlier literal hits can still lead to new matches when a later
+	// segment completes the rule. Carry them forward and retain enough
+	// overlap to detect a literal that crosses the latest segment boundary.
+	first := len(collector.indices)
+	collector.addSlice(cache.hits)
+	if cache.scanned == len(payload) {
+		return
+	}
+	start := max(0, cache.scanned-pf.streamLiteralSpan+1)
+	pf.streamTCP.group.scanLiterals(payload[start:], collector)
+	cache.scanned = len(payload)
+	hits := collector.indices[first:]
+	if len(hits) > maxRetainedHits {
+		cache.hits = nil
+		cache.fullScan = true
+		return
+	}
+	cache.hits = append(cache.hits[:0], hits...)
+}
+
 // collectPacketCandidates partitions packet-view evaluation by decoded
 // transport/application layer and scans payloads through minirehs prefilters.
 func (pf *enginePrefilter) collectPacketCandidates(collector *candidateCollector, pk gopacket.Packet) packetHeaderMeta {
@@ -1045,26 +1167,15 @@ func (pf *enginePrefilter) collectPacketCandidates(collector *candidateCollector
 	meta := extractPacketHeaderMeta(pk)
 
 	if pf.pktDNS.hasPlans {
-		if queryName, rawDNS, isResponse, ok := match.ExtractDNSQueryName(pk); ok {
-			if !isResponse && len(queryName) > 0 && pf.pktDNS.queryGroup != nil {
-				pf.pktDNS.queryGroup.scan(queryName, collector)
-			}
-			if len(rawDNS) > 0 && pf.pktDNS.rawGroup != nil {
-				pf.pktDNS.rawGroup.scan(rawDNS, collector)
-			}
-			pf.addFiltered(collector, pf.pktDNS.alwaysEval, meta)
+		if dns, ok := pk.Layer(layers.LayerTypeDNS).(*layers.DNS); ok && dns != nil {
+			pf.collectDNSLayer(collector, dns, meta)
 		}
 	}
 
 	if pf.pktTCP.hasPlans {
 		if tcp, ok := pk.Layer(layers.LayerTypeTCP).(*layers.TCP); ok && tcp != nil {
-			if len(tcp.Payload) > 0 {
-				if pf.pktTCP.group != nil {
-					pf.pktTCP.group.scan(tcp.Payload, collector)
-				}
-				if pf.pktTCP.binaryAC != nil {
-					pf.pktTCP.binaryAC.scan(tcp.Payload, collector)
-				}
+			if len(tcp.Payload) > 0 && pf.pktTCP.group != nil {
+				pf.pktTCP.group.scan(tcp.Payload, collector)
 			}
 			pf.pktTCP.alwaysIdx.collect(pf.plans, collector, meta, true, tcpLayerFlagMask(tcp))
 		}
@@ -1072,13 +1183,8 @@ func (pf *enginePrefilter) collectPacketCandidates(collector *candidateCollector
 
 	if pf.pktUDP.hasPlans {
 		if udp, ok := pk.Layer(layers.LayerTypeUDP).(*layers.UDP); ok && udp != nil {
-			if len(udp.Payload) > 0 {
-				if pf.pktUDP.group != nil {
-					pf.pktUDP.group.scan(udp.Payload, collector)
-				}
-				if pf.pktUDP.binaryAC != nil {
-					pf.pktUDP.binaryAC.scan(udp.Payload, collector)
-				}
+			if len(udp.Payload) > 0 && pf.pktUDP.group != nil {
+				pf.pktUDP.group.scan(udp.Payload, collector)
 			}
 			pf.pktUDP.alwaysIdx.collect(pf.plans, collector, meta, false, 0)
 		}
@@ -1086,13 +1192,8 @@ func (pf *enginePrefilter) collectPacketCandidates(collector *candidateCollector
 
 	if pf.pktICMP.hasPlans {
 		if icmp, ok := pk.Layer(layers.LayerTypeICMPv4).(*layers.ICMPv4); ok && icmp != nil {
-			if len(icmp.Payload) > 0 {
-				if pf.pktICMP.group != nil {
-					pf.pktICMP.group.scan(icmp.Payload, collector)
-				}
-				if pf.pktICMP.binaryAC != nil {
-					pf.pktICMP.binaryAC.scan(icmp.Payload, collector)
-				}
+			if len(icmp.Payload) > 0 && pf.pktICMP.group != nil {
+				pf.pktICMP.group.scan(icmp.Payload, collector)
 			}
 			pf.pktICMP.alwaysIdx.collect(pf.plans, collector, meta, false, 0)
 		}
@@ -1100,13 +1201,8 @@ func (pf *enginePrefilter) collectPacketCandidates(collector *candidateCollector
 
 	if pf.pktICMPv6.hasPlans {
 		if icmp6, ok := pk.Layer(layers.LayerTypeICMPv6).(*layers.ICMPv6); ok && icmp6 != nil {
-			if len(icmp6.Payload) > 0 {
-				if pf.pktICMPv6.group != nil {
-					pf.pktICMPv6.group.scan(icmp6.Payload, collector)
-				}
-				if pf.pktICMPv6.binaryAC != nil {
-					pf.pktICMPv6.binaryAC.scan(icmp6.Payload, collector)
-				}
+			if len(icmp6.Payload) > 0 && pf.pktICMPv6.group != nil {
+				pf.pktICMPv6.group.scan(icmp6.Payload, collector)
 			}
 			pf.pktICMPv6.alwaysIdx.collect(pf.plans, collector, meta, false, 0)
 		}
@@ -1114,13 +1210,8 @@ func (pf *enginePrefilter) collectPacketCandidates(collector *candidateCollector
 
 	if pf.pktIP.hasPlans {
 		if netLayer := pk.NetworkLayer(); netLayer != nil {
-			if payload := netLayer.LayerPayload(); len(payload) > 0 {
-				if pf.pktIP.group != nil {
-					pf.pktIP.group.scan(payload, collector)
-				}
-				if pf.pktIP.binaryAC != nil {
-					pf.pktIP.binaryAC.scan(payload, collector)
-				}
+			if payload := netLayer.LayerPayload(); len(payload) > 0 && pf.pktIP.group != nil {
+				pf.pktIP.group.scan(payload, collector)
 			}
 			pf.pktIP.alwaysIdx.collect(pf.plans, collector, meta, false, 0)
 		}
@@ -1130,22 +1221,24 @@ func (pf *enginePrefilter) collectPacketCandidates(collector *candidateCollector
 	return meta
 }
 
-// extractPrefilterPattern chooses a single sound necessary condition (literal
-// or RE2-safe PCRE) for the rule so any input matching the rule is guaranteed
-// to match the returned (modifier, expr, flags) pattern.
-func extractPrefilterPattern(
+// addRuleToPrefilterBuilder selects the single strongest sound necessary
+// condition (raw byte literal for compact AC, or RE2-safe PCRE as a fallback)
+// and registers it in the target buffer builder.
+func addRuleToPrefilterBuilder(
+	getBuilder func(modifier.Modifier) *minirehsGroupBuilder,
 	r *rule.Rule,
 	allowed map[modifier.Modifier]bool,
 	includeTLSConfig bool,
-) (modifier.Modifier, string, minirehs.Flag, bool, bool) {
+	idx int,
+) (modifier.Modifier, bool) {
 	if r == nil || r.ContentRuleConfig == nil {
-		return modifier.Default, "", 0, false, false
+		return modifier.Default, false
 	}
 
 	bestScore := -1 << 30
 	var bestMod modifier.Modifier
-	var bestExpr string
-	var bestFlags minirehs.Flag
+	var bestLit []byte
+	var bestCaseless bool
 	found := false
 
 	considerLiteral := func(mod modifier.Modifier, raw []byte, caseless bool, fastPattern bool) {
@@ -1160,26 +1253,20 @@ func extractPrefilterPattern(
 			score -= 500
 		}
 		if !found || score > bestScore {
-			var flags minirehs.Flag
-			exprBytes := raw
-			if caseless {
-				flags = minirehs.FlagCaseless
-				exprBytes = asciiLowerBytes(raw)
-			}
 			bestScore = score
 			bestMod = mod
-			bestExpr = escapeASCIILiteralForRE2(exprBytes)
-			bestFlags = flags
+			bestLit = raw
+			bestCaseless = caseless
 			found = true
 		}
 	}
 
 	if includeTLSConfig && r.ContentRuleConfig.TLSConfig != nil {
 		cfg := r.ContentRuleConfig.TLSConfig
-		if len(cfg.JA3Hash) >= 2 && isSafeASCIISlice([]byte(cfg.JA3Hash), false) {
+		if len(cfg.JA3Hash) >= 2 {
 			considerLiteral(modifier.JA3Hash, []byte(cfg.JA3Hash), true, true)
 		}
-		if len(cfg.JA3SHash) >= 2 && isSafeASCIISlice([]byte(cfg.JA3SHash), false) {
+		if len(cfg.JA3SHash) >= 2 {
 			considerLiteral(modifier.JA3SHash, []byte(cfg.JA3SHash), true, true)
 		}
 	}
@@ -1199,14 +1286,17 @@ func extractPrefilterPattern(
 		if dotPrefix && len(lit) > 0 && lit[0] == '.' {
 			lit = lit[1:]
 		}
-		run := longestSafeASCIIRun(lit, stripPseudo)
-		if len(run) < 2 {
+		if stripPseudo {
+			lit = longestRawRunNoNewlines(lit)
+		}
+		if len(lit) < 2 {
 			continue
 		}
-		considerLiteral(content.Modifier, run, caseless, content.FastPattern)
+		considerLiteral(content.Modifier, lit, caseless, content.FastPattern)
 	}
 	if found {
-		return bestMod, bestExpr, bestFlags, false, true
+		getBuilder(bestMod).addLiteral(bestLit, bestCaseless, idx)
+		return bestMod, true
 	}
 
 	// Secondary fallback: if the rule has no usable literal content, extract a
@@ -1226,41 +1316,32 @@ func extractPrefilterPattern(
 		if !ok {
 			continue
 		}
-		return content.Modifier, expr, flags, true, true
+		getBuilder(content.Modifier).addRegex(expr, flags, idx)
+		return content.Modifier, true
 	}
 
-	return modifier.Default, "", 0, false, false
+	return modifier.Default, false
 }
 
-// extractBinaryLiteral extracts the longest sound raw-byte literal (>= 2 bytes)
-// for rules whose positive content contains NUL or non-ASCII bytes (>= 0x80)
-// and therefore could not be indexed in UTF-8 minirehs.
-func extractBinaryLiteral(r *rule.Rule, allowed map[modifier.Modifier]bool) ([]byte, bool, bool) {
-	if r == nil || r.ContentRuleConfig == nil {
-		return nil, false, false
-	}
+func longestRawRunNoNewlines(data []byte) []byte {
 	var best []byte
-	bestCaseless := false
-	for _, content := range r.ContentRuleConfig.ContentRules {
-		if content == nil || content.Negative || content.RawBytes || content.PCREParsed != nil || len(content.Content) < 2 {
-			continue
-		}
-		if !allowed[content.Modifier] {
-			continue
-		}
-		caseless, dotPrefix, stripPseudo, mutating := analyzeTransforms(content)
-		if mutating || dotPrefix || stripPseudo {
-			continue
-		}
-		if len(content.Content) > len(best) {
-			best = content.Content
-			bestCaseless = caseless
+	start := -1
+	for i, b := range data {
+		if b != '\r' && b != '\n' {
+			if start < 0 {
+				start = i
+			}
+		} else if start >= 0 {
+			if i-start > len(best) {
+				best = data[start:i]
+			}
+			start = -1
 		}
 	}
-	if len(best) < 2 {
-		return nil, false, false
+	if start >= 0 && len(data)-start > len(best) {
+		best = data[start:]
 	}
-	return best, bestCaseless, true
+	return best
 }
 
 func analyzeTransforms(content *rule.ContentRule) (caseless, dotPrefix, stripPseudo, mutating bool) {
@@ -1285,8 +1366,7 @@ func analyzeTransforms(content *rule.ContentRule) (caseless, dotPrefix, stripPse
 
 // longestSafeASCIIRun returns the longest contiguous sub-slice whose bytes are
 // in [0x01, 0x7F] (UTF-8 rune-identical to raw bytes). When forbidNewlines is
-// true (e.g. strip_pseudo_headers), CR and LF break runs so a literal cannot
-// span across a stripped header line.
+// true, CR and LF break runs.
 func longestSafeASCIIRun(data []byte, forbidNewlines bool) []byte {
 	var best []byte
 	start := -1
@@ -1315,37 +1395,6 @@ func isSafeASCIISlice(data []byte, forbidNewlines bool) bool {
 	return len(longestSafeASCIIRun(data, forbidNewlines)) == len(data)
 }
 
-func asciiLowerBytes(data []byte) []byte {
-	out := make([]byte, len(data))
-	for i, b := range data {
-		if b >= 'A' && b <= 'Z' {
-			out[i] = b + ('a' - 'A')
-		} else {
-			out[i] = b
-		}
-	}
-	return out
-}
-
-func escapeASCIILiteralForRE2(data []byte) string {
-	var sb strings.Builder
-	sb.Grow(len(data) * 2)
-	for _, b := range data {
-		switch b {
-		case '\\', '.', '+', '*', '?', '(', ')', '|', '[', ']', '{', '}', '^', '$':
-			sb.WriteByte('\\')
-			sb.WriteByte(b)
-		default:
-			if b >= 0x20 && b <= 0x7E {
-				sb.WriteByte(b)
-			} else {
-				fmt.Fprintf(&sb, "\\x%02x", b)
-			}
-		}
-	}
-	return sb.String()
-}
-
 func extractRE2CompatiblePCRE(p *pcre.PCRE, extraCaseless bool) (string, minirehs.Flag, bool) {
 	expr, ignoreCase, multiline, singleline, compatible := p.PrefilterSpec()
 	if !compatible {
@@ -1362,6 +1411,10 @@ func extractRE2CompatiblePCRE(p *pcre.PCRE, extraCaseless bool) (string, minireh
 	if hasHighByteEscape(expr) || strings.Contains(expr, "(?") || strings.Contains(expr, `\Z`) || hasUnescapedDollar(expr) {
 		return "", 0, false
 	}
+	// PCRE2 includes vertical tab in \s, while Go's Perl class does not.
+	if strings.Contains(expr, `\s`) || strings.Contains(expr, `\S`) || strings.Contains(expr, `\p`) || strings.Contains(expr, `\P`) {
+		return "", 0, false
+	}
 	var flags minirehs.Flag
 	if extraCaseless || ignoreCase {
 		flags |= minirehs.FlagCaseless
@@ -1372,7 +1425,7 @@ func extractRE2CompatiblePCRE(p *pcre.PCRE, extraCaseless bool) (string, minireh
 	if multiline {
 		flags |= minirehs.FlagMultiline
 	}
-	if _, err := syntax.Parse(expr, syntax.Perl); err != nil {
+	if re, err := regexp.Compile(expr); err != nil || re.MatchString("") {
 		return "", 0, false
 	}
 	return expr, flags, true
@@ -1427,7 +1480,7 @@ func bufferSelectivityBonus(mod modifier.Modifier) int {
 		modifier.FileData, modifier.HTTPCookie, modifier.HTTPReferer,
 		modifier.TLSSNI, modifier.TLSCertSubject, modifier.TLSCertIssuer,
 		modifier.TLSCertSerial, modifier.TLSCertFingerprint,
-		modifier.JA3Hash, modifier.JA3SHash, modifier.DNSQuery:
+		modifier.JA3Hash, modifier.JA3SHash, modifier.DNSQuery, modifier.DNSQuestionName:
 		return 150
 	case modifier.HTTPHeader, modifier.HTTPHeaderRaw, modifier.HTTPHeaderNames,
 		modifier.HTTPRequestHeader, modifier.HTTPResponseHeader,

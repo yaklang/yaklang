@@ -44,43 +44,43 @@ REFERENCE
 
 #### 1. 明确指定可信来源
    避免使用通配符`*`，而是明确列出允许访问的来源域名。示例代码如下：
-   ```go
-   package unAuth
-   import "github.com/gin-gonic/gin"
-   func Corssafe(c *gin.Context) {
-       allowedOrigin := "https://test.com"
-       c.Header("Access-Control-Allow-Origin", allowedOrigin)
-       c.Header("Access-Control-Allow-Methods", "POST, GET, OPTIONS, PUT, DELETE")
-   }
-   ```
+```go
+package unAuth
+import "github.com/gin-gonic/gin"
+func Corssafe(c *gin.Context) {
+    allowedOrigin := "https://test.com"
+    c.Header("Access-Control-Allow-Origin", allowedOrigin)
+    c.Header("Access-Control-Allow-Methods", "POST, GET, OPTIONS, PUT, DELETE")
+}
+```
 
 #### 2. 对动态来源进行校验
    如果需要动态设置来源，请确保对来源进行严格验证。例如，检查来源是否在预定义的白名单中：
-   ```go
-   func validateOrigin(origin string) bool {
-       allowedOrigins := map[string]bool{
-           "https://trusteddomain1.com": true,
-           "https://trusteddomain2.com": true,
-       }
-       return allowedOrigins[origin]
-   }
+```go
+func validateOrigin(origin string) bool {
+    allowedOrigins := map[string]bool{
+        "https://trusteddomain1.com": true,
+        "https://trusteddomain2.com": true,
+    }
+    return allowedOrigins[origin]
+}
 
-   func CorsSafeDynamic(c *gin.Context) {
-       origin := c.Request.Header.Get("Origin")
-       if validateOrigin(origin) {
-           c.Header("Access-Control-Allow-Origin", origin)
-       } else {
-           c.Header("Access-Control-Allow-Origin", "")
-       }
-       c.Header("Access-Control-Allow-Methods", "POST, GET, OPTIONS, PUT, DELETE")
-   }
-   ```
+func CorsSafeDynamic(c *gin.Context) {
+    origin := c.Request.Header.Get("Origin")
+    if validateOrigin(origin) {
+        c.Header("Access-Control-Allow-Origin", origin)
+    } else {
+        c.Header("Access-Control-Allow-Origin", "")
+    }
+    c.Header("Access-Control-Allow-Methods", "POST, GET, OPTIONS, PUT, DELETE")
+}
+```
 
 #### 3. 禁用不必要的CORS支持
    如果服务不需要支持跨域请求，则完全禁用CORS支持，避免设置相关响应头。
-   ```go
-   // 不设置任何CORS相关的Header字段
-   ```
+```go
+// 不设置任何CORS相关的Header字段
+```
 
 SOLUTION
 )
@@ -133,20 +133,20 @@ DESC
 ### 修复建议
 #### 1. 明确指定允许的来源
    避免使用通配符 `*`，明确声明可信域：
-   ```go
-   allowedOrigin := "https://trusteddomain.com"
-   c.Header("Access-Control-Allow-Origin", allowedOrigin)
-   ```
+```go
+allowedOrigin := "https://trusteddomain.com"
+c.Header("Access-Control-Allow-Origin", allowedOrigin)
+```
 #### 2. 对动态来源进行验证
    如果需要根据用户输入动态设置来源，应确保对来源进行校验：
-   ```go
-   origin := c.Request.Header.Get("Origin")
-   if isTrusted(origin) { // 自定义验证逻辑
-       c.Header("Access-Control-Allow-Origin", origin)
-   } else {
-       c.AbortWithStatus(403) // 拒绝非法请求
-   }
-   ```
+```go
+origin := c.Request.Header.Get("Origin")
+if isTrusted(origin) { // 自定义验证逻辑
+    c.Header("Access-Control-Allow-Origin", origin)
+} else {
+    c.AbortWithStatus(403) // 拒绝非法请求
+}
+```
 #### 3. 禁用不必要的CORS支持
    如果业务不需要跨域请求，完全禁用CORS相关响应头。
 SOLUTION

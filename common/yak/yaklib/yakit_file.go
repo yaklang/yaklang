@@ -1,12 +1,15 @@
 package yaklib
 
 import (
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/go-git/go-git/v5/plumbing/filemode"
 	"github.com/yaklang/yaklang/common/utils"
+	"github.com/yaklang/yaklang/common/utils/yakgit/yakdiff"
 )
 
 type YakitFileAction struct {
@@ -62,26 +65,92 @@ func FileReadAction(offset int, length int, unit string, content []byte) *YakitF
 //   - length: 写入长度
 //   - mode: 写入模式（append 追加 | cover 覆盖）
 //   - content: 写入的内容
+//   - beforeContent: 可选，写入前的文件内容；提供后会计算 added_lines/removed_lines
+//
+// cover/copy 表示整文件替换，直接按新旧内容行数统计；modify/append 才使用 diff。
 //
 // 返回值:
 //   - 文件操作记录对象
 //
 // Example:
 // ```
+// // 只上报写入动作，不计算行级变化
 // action = yakit.fileWriteAction(5, "cover", []byte("hello"))
 // println(action.Action)   // OUT: WRITE
 // assert action.Action == "WRITE", "fileWriteAction should build a WRITE action"
+//
+// // 提供写入前内容后，action_message 会带本次 added_lines / removed_lines
+// action = yakit.fileWriteAction(5, "cover", []byte("hello"), []byte(""))
 // ```
-func FileWriteAction(length int, mode string, content []byte) *YakitFileAction {
-	return &YakitFileAction{
-		Action: Write_Action,
-		Message: map[string]any{
-			"message": fmt.Sprintf("write file with length %d, mode %s", length, mode),
-			"length":  length,
-			"mode":    mode, // append | cover
-			"content": utils.InterfaceToString(content),
-		},
+func FileWriteAction(length int, mode string, content []byte, beforeContent ...[]byte) *YakitFileAction {
+	message := map[string]any{
+		"message": fmt.Sprintf("write file with length %d, mode %s", length, mode),
+		"length":  length,
+		"mode":    mode, // append | cover
+		"content": utils.InterfaceToString(content),
 	}
+	if len(beforeContent) > 0 {
+		added, removed, diffUnavailable, binary := fileWriteActionLineStats(mode, beforeContent[0], content)
+		message["added_lines"] = added
+		message["removed_lines"] = removed
+		message["diff_unavailable"] = diffUnavailable
+		message["binary"] = binary
+	}
+	return &YakitFileAction{
+		Action:  Write_Action,
+		Message: message,
+	}
+}
+
+const fileWriteActionMaxDiffBytes = 2 * 1024 * 1024
+
+func fileWriteActionLineStats(mode string, before, after []byte) (added, removed int, diffUnavailable, binary bool) {
+	binary = bytes.IndexByte(before, 0) >= 0 || bytes.IndexByte(after, 0) >= 0
+	if binary || len(before) > fileWriteActionMaxDiffBytes || len(after) > fileWriteActionMaxDiffBytes {
+		return 0, 0, true, binary
+	}
+	if bytes.Equal(before, after) {
+		return 0, 0, false, false
+	}
+	// cover / copy 是整文件替换，直接按行数统计：旧内容全部删除，新内容全部新增。
+	// 只有 modify / append 需要真正的行级 diff。
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case "modify", "append":
+	default:
+		return fileWriteActionCountLines(after), fileWriteActionCountLines(before), false, false
+	}
+	diff, err := yakdiff.Diff(string(before), string(after))
+	if err != nil {
+		return 0, 0, true, false
+	}
+	inHunk := false
+	for _, line := range strings.Split(diff, "\n") {
+		if strings.HasPrefix(line, "@@") {
+			inHunk = true
+			continue
+		}
+		if !inHunk || line == "" {
+			continue
+		}
+		switch line[0] {
+		case '+':
+			added++
+		case '-':
+			removed++
+		}
+	}
+	return added, removed, false, false
+}
+
+func fileWriteActionCountLines(content []byte) int {
+	if len(content) == 0 {
+		return 0
+	}
+	count := bytes.Count(content, []byte{'\n'})
+	if content[len(content)-1] != '\n' {
+		count++
+	}
+	return count
 }
 
 // fileCreateAction 构造一个「创建文件/目录」操作记录（导出名为 yakit.fileCreateAction）

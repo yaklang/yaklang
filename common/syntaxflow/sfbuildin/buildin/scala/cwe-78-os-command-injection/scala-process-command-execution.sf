@@ -1,0 +1,68 @@
+desc(
+	mode: "source"
+	language: "scala"
+	title: "源码匹配：Scala sys.process 执行外部命令"
+	title_zh: "源码匹配：Scala sys.process 执行外部命令"
+	type: vuln
+	level: "middle"
+	rule_id: "scala-process-command-execution"
+	risk: "command-injection"
+	cwe: "CWE-78"
+	desc: <<<DESC
+### 规则说明
+Scala 通过 `import scala.sys.process._` 给字符串和序列加上 `.!`、`.!!`、`.lazyLines` 等执行方法。对变量调用这些方法会把变量内容交给 shell 解析；如果变量来自请求参数、表单或命令行，攻击者可以用 `;`、`|`、`$()` 拼接任意命令。
+
+### 风险类型
+command-injection
+
+### 影响
+攻击者可以在应用进程权限下执行任意系统命令，读取密钥和数据库文件，或建立反向 shell。
+
+### 检测方式
+源码模式正则扫描 `.scala` 文件文本，要求文件先出现 `import scala.sys.process`/`import sys.process`，再匹配“标识符 + 点 + `!!`/`lazyLines`”的调用。字面量接收者不会命中；绑定到 `Seq(...)` 的变量仍会命中，需人工确认参数是否已白名单校验。注释和普通字符串里的相同文本也可能命中。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+- 尽量不要从应用代码调用系统命令；优先使用语言或库提供的 API。
+- 必须执行时使用 `Seq("program", arg1, arg2).!` 的参数数组形式，避免经过 shell。
+- 对每个参数做白名单校验，拒绝 `;`、`|`、`&`、`$`、反引号和换行。
+- 以最小权限运行进程，并限制可执行文件路径。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-78: Improper Neutralization of Special Elements used in an OS Command](https://cwe.mitre.org/data/definitions/78.html)
+[scala.sys.process](https://www.scala-lang.org/api/current/scala/sys/process/index.html)
+REFERENCE
+	alert_num: 1
+	"file://bad.scala": <<<POS
+import scala.sys.process._
+
+object Bad {
+  def run(value: String) = {
+    val output = value.!!
+    output
+  }
+}
+POS
+	"safefile://ok.scala": <<<NEG
+import scala.sys.process._
+
+object Ok {
+  def run() = {
+    val output = "ls -lah".!!
+    val lines = Seq("ls", "-lah").lazyLines
+    val reply = sender ! "FooBar"
+    output
+  }
+}
+NEG
+)
+
+${*.scala}.pattern_regex(/(?s)\bimport\s+(?:scala\.)?sys\.process(?:\._)?\b.*?\b[A-Za-z_]\w*\s*\.\s*(?:!!|lazyLines\b)/) as $sink
+
+alert $sink for {
+	level: "middle",
+	title: "Scala sys.process 执行外部命令",
+	title_zh: "Scala sys.process 执行外部命令",
+	message: "变量被传给 sys.process 的 !/!!/lazyLines，可能导致命令注入。",
+	risk: "command-injection",
+}

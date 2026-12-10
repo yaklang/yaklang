@@ -313,10 +313,8 @@ func ParseCliParameter(prog *ssaapi.Program) ([]*CliParameter, []*UIInfo, []stri
 		secondFieldConst := fieldArgs[2].GetConst()
 		if !isTableField {
 			widthPercent := 1.0
-			if secondFieldConst.IsFloat() {
-				widthPercent = secondFieldConst.Float()
-			} else if secondFieldConst.IsNumber() {
-				widthPercent = float64(secondFieldConst.Number())
+			if value, ok := secondFieldConst.Float64(); ok {
+				widthPercent = value
 			} else {
 				log.Errorf("field width is invalid: %v", secondFieldConst)
 			}
@@ -324,10 +322,8 @@ func ParseCliParameter(prog *ssaapi.Program) ([]*CliParameter, []*UIInfo, []stri
 			field.Width = int(math.Round(widthPercent * 24.0))
 		} else {
 			width := 0.0
-			if secondFieldConst.IsFloat() {
-				width = secondFieldConst.Float()
-			} else if secondFieldConst.IsNumber() {
-				width = float64(secondFieldConst.Number())
+			if value, ok := secondFieldConst.Float64(); ok {
+				width = value
 			} else {
 				log.Errorf("field width is invalid: %v", secondFieldConst)
 			}

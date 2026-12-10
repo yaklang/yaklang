@@ -1,0 +1,25 @@
+# case: normal-gep-array
+# kind: normal
+# class: ok
+# expect: clean
+# supported: structural
+# note: four-element array; first and last element addresses are base + 0 and base + 12
+target: linux/amd64 (64-bit, little-endian)
+frame: sp=rsp fp=rbp
+registers: naming=x86 width=64 flags=rflags flags_width=64 args=rdi,rsi,rdx,rcx,r8,r9 return=rax
+function gep_array @ 0x3100
+block b1 @ 0x3100
+  0x3100  v1:ptr64 = call @malloc, 0x10 [call, may_trap]
+  0x3101  v2:i64 = constant 0x0
+  0x3102  v3:i64 = mul v2, 0x4
+  0x3103  v4:ptr64 = add v1, v3
+  0x3104  store v4, 0x1 [write_memory]
+  0x3105  v5:i64 = constant 0x3
+  0x3106  v6:i64 = mul v5, 0x4
+  0x3107  v7:ptr64 = add v1, v6
+  0x3108  store v7, 0x4 [write_memory]
+  0x3109  v8:i32 = load v4 [read_memory]
+  0x310a  v9:i32 = load v7 [read_memory]
+  0x310b  v10:i32 = add v8, v9
+  0x310c  call @free, v1 [call, may_trap]
+  0x310d  return v10

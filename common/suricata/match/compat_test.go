@@ -106,7 +106,10 @@ func TestIPProtocolMatcher(t *testing.T) {
 func TestByteExtractVariables(t *testing.T) {
 	within := compileTestRule(t, `alert tcp any any -> any any (content:"|00|"; byte_extract:1,0,len,relative; content:"ABC"; within:len; sid:1;)`)
 	require.True(t, within.MatchPackage(buildTCPPacket(t, []byte{0x00, 0x04, 'A', 'B', 'C'})))
-	require.False(t, within.MatchPackage(buildTCPPacket(t, []byte{0x00, 0x03, 'A', 'B', 'C'})))
+	// byte_extract moves the relative cursor past the extracted byte (Suricata
+	// buffer_offset, SV bug-7390), so within:3 covers ABC and within:2 rejects.
+	require.True(t, within.MatchPackage(buildTCPPacket(t, []byte{0x00, 0x03, 'A', 'B', 'C'})))
+	require.False(t, within.MatchPackage(buildTCPPacket(t, []byte{0x00, 0x02, 'A', 'B', 'C'})))
 
 	value := compileTestRule(t, `alert tcp any any -> any any (content:"|00|"; byte_extract:1,0,want,relative; content:"ABC"; byte_test:1,=,want,0,relative; sid:2;)`)
 	require.True(t, value.MatchPackage(buildTCPPacket(t, []byte{0x00, 0x04, 'A', 'B', 'C', 0x04})))
@@ -152,9 +155,9 @@ func TestPCREQuotesBackslashesAndOptions(t *testing.T) {
 }
 
 func TestPCREHTTPBufferOptions(t *testing.T) {
-	rawHeader := compileTestRule(t, `alert http any any -> any any (pcre:"/^Z-Test: 1/D"; sid:1;)`)
-	normalizedHeader := compileTestRule(t, `alert http any any -> any any (pcre:"/^A-Other: 2/H"; sid:2;)`)
-	payload := []byte("GET / HTTP/1.1\r\nZ-Test: 1\r\nA-Other: 2\r\n\r\n")
+	rawHeader := compileTestRule(t, `alert http any any -> any any (pcre:"/^Z-Test: 1\r\nA-Other:   2  /D"; sid:1;)`)
+	normalizedHeader := compileTestRule(t, `alert http any any -> any any (pcre:"/^Z-Test: 1\r\nA-Other: 2\r\n$/H"; sid:2;)`)
+	payload := []byte("GET / HTTP/1.1\r\nZ-Test: 1\r\nA-Other:   2  \r\n\r\n")
 	require.True(t, rawHeader.MatchPackage(buildTCPPacket(t, payload)), "/D must select the raw header buffer")
 	require.True(t, normalizedHeader.MatchPackage(buildTCPPacket(t, payload)), "/H must select the normalized header buffer")
 }

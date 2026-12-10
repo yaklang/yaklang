@@ -6,6 +6,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"github.com/yaklang/yaklang/common/yak/ssa"
+	"github.com/yaklang/yaklang/common/yak/ssaapi"
 	test "github.com/yaklang/yaklang/common/yak/ssaapi/test/ssatest"
 )
 
@@ -412,6 +413,7 @@ func hasBlockPrefix(names []string, prefix string) bool {
 	}
 	return false
 }
+
 // TestCppTryCatchBlocks asserts try/catch lowers to try and catch blocks and
 // the catch parameter is an SSA value.
 func TestCppTryCatchBlocks(t *testing.T) {
@@ -436,6 +438,24 @@ int risky(int value) {
 	}
 	require.Contains(t, strings.Join(names, ","), "catch", "try/catch must create a catch block")
 	require.NotEmpty(t, progs[0].Ref("error"), "catch parameter must be visible")
+	progs[0].Ref("error").ForEach(func(value *ssaapi.Value) {
+		require.NotNil(t, value.GetRange(), "catch parameter must have a source range")
+		require.Contains(t, value.GetRange().GetText(), "catch (int error)")
+	})
+}
+
+func TestCppMainParameterRanges(t *testing.T) {
+	progs := compileCppProject(t, map[string]string{
+		"main.cpp": "int main(int argc, char *argv[]) { return argc; }",
+	})
+	main := funcBySymbol(t, progs[0], "main")
+	require.Len(t, main.Params, 2)
+	for i, declaration := range []string{"int argc", "char *argv[]"} {
+		param, ok := main.GetValueById(main.Params[i])
+		require.True(t, ok)
+		require.NotNil(t, param.GetRange())
+		require.Equal(t, declaration, param.GetRange().GetText())
+	}
 }
 
 // TestCppLoopContinuePhi asserts a continue branch still merges into the loop
@@ -479,4 +499,19 @@ int sumAll() {
 	})
 	fn := funcBySymbol(t, progs[0], "sumAll")
 	require.NotNil(t, findPhi(t, fn, "total"))
+}
+
+func TestCppPragmaPreservesFollowingStatement(t *testing.T) {
+	test.CheckPrintlnValue(`
+void check(int repeat) {
+    _Pragma("STDC FP_CONTRACT OFF")
+    println(11);
+    if (repeat)
+        _Pragma ( "clang loop unroll(disable)" )
+        for (int i = 0; i < repeat; i++) {
+            println(22);
+        }
+    _Pragma("STDC FP_CONTRACT ON")
+}
+`, []string{"11", "22"}, t)
 }

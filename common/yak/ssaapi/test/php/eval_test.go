@@ -17,10 +17,12 @@ $fun = base64_decode($_GET['func']);
 $c=$a.$s.$_GET["func2"];
 $c($fun);
 `
-	_ = code
 	ssatest.CheckSyntaxFlow(t, code,
 		"_GET.* -{until: `* ?{opcode:call} as $sink`}-> *",
-		map[string][]string{"sink": {"Function-base64_decode(Undefined-_GET.func(valid))", "add(add(Undefined-$a, Undefined-$s), Undefined-_GET.func2(valid))(Function-base64_decode(Undefined-_GET.func(valid)))"}},
+		map[string][]string{"sink": {
+			"Function-base64_decode(Undefined-_GET.func(valid))",
+			"add(castType(string, add(castType(string, Undefined-$a), castType(string, Undefined-$s))), castType(string, Undefined-_GET.func2(valid)))(Function-base64_decode(Undefined-_GET.func(valid)))",
+		}},
 		ssaapi.WithLanguage(ssaconfig.PHP),
 	)
 }

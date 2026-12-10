@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/yaklang/yaklang/common/yak/ssa/ssadb"
 	"github.com/yaklang/yaklang/common/yak/ssa/ssautil"
 
 	"github.com/samber/lo"
@@ -58,7 +59,6 @@ func NewCall(target Value, args Values, binding map[string]Value, block *BasicBl
 	}
 
 	c := &Call{
-		anValue:         NewValue(),
 		Method:          target.GetId(),
 		Args:            args.GetIds(),
 		Binding:         bind,
@@ -68,6 +68,7 @@ func NewCall(target Value, args Values, binding map[string]Value, block *BasicBl
 		IsEllipsis:      false,
 		SideEffectValue: map[string]int64{},
 	}
+	c.initValue()
 	if c.Method <= 0 {
 		log.Errorf("NewCall: method id is %d, target: %s", c.Method, target.String())
 	}
@@ -407,6 +408,18 @@ func (c *Call) handlerReturnType() {
 }
 
 // handler if method, set object for first argument
+// parameterMemberBudgetExhausted reports whether synthesizing one more member
+// hop would exceed the depth or per-function quota.
+func parameterMemberBudgetExhausted(object Value, function *Function) bool {
+	if function != nil && len(function.ParameterMembers) >= maxFunctionParameterMembers {
+		return true
+	}
+	if member, ok := ToParameterMember(object); ok && member.depth >= maxParameterMemberDepth {
+		return true
+	}
+	return false
+}
+
 func (c *Call) handleCalleeFunction() {
 	defer c.markPersistenceDirty()
 	function := c.GetFunc()
@@ -448,11 +461,25 @@ func (c *Call) handleCalleeFunction() {
 		return
 	}
 
+	for _, argID := range c.Args {
+		if arg, ok := c.GetValueById(argID); ok && arg != nil {
+			markValueEscape(builder.GetProgram(), arg, ssadb.MemObjFlagEscapedArg)
+		}
+	}
+
 	// Handle side effects
 	recoverBuilder := builder.SetCurrent(c)
 	defer func() {
 		recoverBuilder()
 	}()
+
+	// A self-recursive callee grows its own ParameterMembers every recursion:
+	// Walk(v, n.left) inside Walk(v, n) turns the members produced by the
+	// previous recursion into new ones. common/javascript/walk.go:Walk reached
+	// 3.88M members and 6.4GB before the OOM killer, and ir_offsets grew to
+	// 8.2M rows from that one 400-byte function. Stop synthesizing hops for a
+	// self-recursive callee and for chains past the depth/quota caps.
+	selfRecursive := funcTyp.This != nil && funcTyp.This == function
 
 	members := funcTyp.LiveParameterMembers()
 	for true {
@@ -519,22 +546,11 @@ func (c *Call) handleCalleeFunction() {
 			// for `fn(a, ...vals)` and `vals[0]`, map directly to the first variadic
 			// call argument when key is a constant index.
 			if funcTyp.IsVariadic && p.MemberCallKind == ParameterMemberCall {
-				memberOffset := -1
-				if keyConst, ok := ToConstInst(actualKey); ok {
-					if keyConst.IsNumber() {
-						memberOffset = int(keyConst.Number())
-					} else if parsed, err := strconv.Atoi(strings.TrimSpace(keyConst.String())); err == nil {
-						memberOffset = parsed
-					}
-				}
-				if memberOffset >= 0 {
-					argIndex := p.MemberCallObjectIndex + memberOffset
-					if argIndex < len(c.Args) {
-						if variadicArg, ok := c.GetValueById(c.Args[argIndex]); ok && !utils.IsNil(variadicArg) {
-							variadicArg.AddUser(c)
-							c.ArgMember = append(c.ArgMember, variadicArg.GetId())
-							continue
-						}
+				if argIndex, ok := variadicArgumentIndex(actualKey, p.MemberCallObjectIndex, len(c.Args)); ok {
+					if variadicArg, ok := c.GetValueById(c.Args[argIndex]); ok && !utils.IsNil(variadicArg) {
+						variadicArg.AddUser(c)
+						c.ArgMember = append(c.ArgMember, variadicArg.GetId())
+						continue
 					}
 				}
 			}
@@ -579,6 +595,12 @@ func (c *Call) handleCalleeFunction() {
 			}
 
 			if utils.IsNil(val) {
+				if selfRecursive || parameterMemberBudgetExhausted(object, function) {
+					// Stop here: ArgMember[0..k-1] stays aligned with the callee's
+					// existing ParameterMembers[0..k-1], and the deeper hops only
+					// exist because the callee keeps appending to its own list.
+					break
+				}
 				if wantFunction {
 					val = builder.ReadMemberCallMethod(object, actualKey)
 				} else {
@@ -620,6 +642,26 @@ func (c *Call) handleCalleeFunction() {
 		// error
 		return
 	}
+}
+
+func variadicArgumentIndex(key Value, start, count int) (int, bool) {
+	constant, ok := ToConstInst(key)
+	if !ok || start < 0 || start >= count {
+		return 0, false
+	}
+	remaining := count - start
+	if offset, ok := constant.Index(remaining); ok {
+		return start + offset, true
+	}
+	text, ok := constant.GetRawValue().(string)
+	if !ok {
+		return 0, false
+	}
+	parsed, err := strconv.ParseInt(strings.TrimSpace(text), 10, 64)
+	if err != nil || parsed < 0 || parsed >= int64(remaining) {
+		return 0, false
+	}
+	return start + int(parsed), true
 }
 
 func (c *Call) HandleFreeValue(fvs []*Parameter) {

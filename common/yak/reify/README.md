@@ -28,7 +28,7 @@ path ── os.File ── ByteReader ── Format ── Loader ── Artifac
                                                      │
                                                    LowIR ── function → block → instruction
                                                      │
-                                lowir2ssa ── YakSSA ──┴── ssa2source ── 伪源码
+                                lowir2ssa ── YakSSA ──┴── ssa2source ── C 源码
 ```
 
 ## 目录
@@ -51,7 +51,7 @@ common/yak/reify/
 │   ├── asm2lowir/         # 机器码 → LowIR；边界与符号编排
 │   ├── symbol/            # Symbol + funcdefs/ C 函数签名
 │   ├── lowir2ssa/         # LowIR → YakSSA；pass/ 下为 LowIR 变形
-│   ├── ssa2source/        # YakSSA → 伪源码；pass/ 下为 SSA pass
+│   ├── ssa2source/        # YakSSA → C；csource/ 为默认渲染器，pass/ 为 SSA pass
 │   └── validate.go        # Target、Image、Artifact 校验
 ├── reify.go               # 统一 API：load、lift、pass options
 ├── loader/
@@ -94,6 +94,7 @@ go build -o "$OUT/bin/reify" ./common/yak/reify/cmd/reify
 "$OUT/bin/reify" lift --mode asm --asm-syntax intel --address 0x2590 --size 48 /bin/true
 "$OUT/bin/reify" lift --mode all --func main /bin/ls
 "$OUT/bin/reify" lift --mode source --address 0xmain --size 0x40 /bin/ls
+"$OUT/bin/reify" lift --mode source --raw /bin/true
 "$OUT/bin/reify" lift --json --mode lowir /bin/true
 "$OUT/bin/reify" strings --at greeting ./fixture
 
@@ -109,11 +110,13 @@ export YAKIT_HOME="$OUT/yakit-home"
 "$OUT/bin/reify" audit --program ls-binary '*?{opcode: call} as $call'
 ```
 
-`lift` 默认输出 `asm`。默认恢复并解码全部已发现函数；`--section` 选择单个节，`--func` 选择一个函数，`--address/--size` 选择地址区间。`--mode` 选择 `asm`、`lowir`、`ssair`、`source` 或 `all`。默认使用 Intel 语法；`--asm-syntax att` 切换 GNU/AT&T。用 `--address` 和 `--size` 可以限定一个连续代码区域。两个参数必须同时给出。
+`lift` 默认输出 `asm`。默认恢复并解码全部已发现函数；`--section` 选择单个节，`--func` 选择一个函数，`--address/--size` 选择地址区间。`--mode` 选择 `asm`、`lowir`、`ssair`、`source` 或 `all`。`source` 输出 C，`c` 作为旧名称仍被接受。默认使用 Intel 语法；`--asm-syntax att` 切换 GNU/AT&T。用 `--address` 和 `--size` 可以限定一个连续代码区域。两个参数必须同时给出。
 
 `save` 先调用 lift 得到 `Result.Program`，再调用 `Program.SaveToDatabase()` 写入 ssadb。新程序先写到临时程序名；写完后才在一个事务内替换同名旧程序。参数错误、文件缺失或 lift 失败都不会修改旧程序。`YAKIT_HOME` 选择数据库目录；同名程序默认拒绝写入，加 `--replace` 允许替换。`audit <file> '<syntaxflow>'` 在内存 SSA 上执行 SyntaxFlow。`audit --program <name> '<syntaxflow>'` 从 ssadb 加载程序后执行；`--db` 可指定数据库文件。规则也可以写到 `--rule`。`--json` 输出结构化结果。
 
-`ssair` 先执行 LowIR 转换，再输出 YakSSA 文本。`source` 在 `ssair` 之后输出伪源码。两者都不是可编译源码。
+`ssair` 输出 YakSSA 文本。`source` 输出可编译 C；C 是当前唯一的 source 语言。
+
+`source` 输出可编译的 C，支持 `arch.All()` 的 13 种架构和 ELF、PE、COFF、Mach-O 四种容器。结构体和变量名来自 DWARF：ELF 读 `.debug_*`，PE/COFF 先解析长名称表，Mach-O 读 `__DWARF` 段。`ld64.lld` 链接后不保留 DWARF，因此 Mach-O 可执行文件只保持行为，Mach-O 目标文件可恢复名字。
 
 批量导出四种模式：
 
@@ -168,8 +171,45 @@ result, err := asm2lowir.Parse(ctx, artifact, asm2lowir.WithRegion(entry), asm2l
 - 内置 stack canary 与标准栈帧检测，默认删除；可用 `--lowir-pass` 自定义 pass 列表。
 - ELF 函数边界恢复：符号表、`.eh_frame`、`init/fini_array`、PLT、入口、递归下降和尾部扫描；边界来源写入 `ssair`/`source` 函数头。
 - PE 与 Mach-O 的函数边界来自格式元数据（`LC_FUNCTION_STARTS`、导出表、`.pdata`）、符号表与直接调用目标；`.eh_frame` 解析在 AMD64 与 ARM64 之间共用。
-- YakSSA → 伪源码：重构 `if`/`else` 和 `while`；展开循环 Phi；不输出块标签、`goto` 或 `phi`。
+- YakSSA → C：`ssa2source.Render` 调用默认的 `ssa2source/csource` 渲染器；输出结构体、命名局部变量和 `p->field`。`RenderText` 只保留为调试用文本。
+- 无调试信息结构体恢复：`core/structrecover` 只用内存访问事实重建字段偏移、宽度、指针与数组。`renderssa` 的回退路径自动把恢复结果写入 C 类型并渲染 `p->field_<offset>`；`reify lift --mode ssair` 默认输出结构表和 JSON 的 `structs` 字段，`--c` 只打印声明。
 - 命令行只读检查，不执行输入。
+
+## 结构体恢复（无调试信息）
+
+`core/structrecover` 的流程分三段：
+
+1. **P1 确定性布局**：按基址对象分组访问，合并偏移与宽度；先按兼容形状合并
+   跨对象实例，再把指针字段指向的对象保持为独立类型。
+2. **P2 细化**：把窄访问切入的宽字段拆成更小的字段；等步长字段折叠为数组；
+   载入值被再次寻址的字段标记为指针，并按目标布局计算 `T*`/`T**` 深度；
+   `strlen`/`strcmp`/`strncpy` 等字符串调用把字段标成 `char *`，长度参数配合末字节
+   访问恢复字符数组；间接调用标成函数指针；重叠布局标记为联合。
+3. **P2 栈帧**：负偏移访问按函数与帧基址分组；地址逃逸到被调函数的连续槽位
+   合成栈上聚合，`CSource` 再把它渲染成普通局部变量（`recovered_stack_1.field_0`），
+   不逃逸的标量槽只保留类型。
+4. **P3 命名**：默认按偏移命名；`LLMNamer` 只选择名字，不改布局。语言提示来自
+   产物头（`golang`/`rust`/`cpp`），用于识别 `go-slice`、`go-string`、`go-interface`、
+   `rust-vec`、`rust-str` 与 `cpp-object` 的常见布局。
+
+没有 DWARF 时，`csource.LoadModel` 自动调用这条流程：恢复出的结构写入
+`Model.Structs`，基址值与载入值经 `BaseOf` 映射到结构指针。函数参数、栈槽
+载入值和堆对象访问因此都能渲染成 `p->field_0`、`p->field_16[i]`，而不是
+裸 `*(int64_t *)(base + 8)`。栈上聚合、`char *` 成员和 `char **` 表也会进入
+C 回退路径；`reify lift` 的 `--language cpp` 等
+参数覆盖从产物头推断的语言提示。32/16 位 x86 的 cdecl 栈参数会绑定成函数
+参数；Go/Rust/C++ 的真实二进制由 `test/native_recover_test.go` 做语法回归，
+交叉架构栈布局由 `TestCrossArchStackLayouts` 验证。真实 PHP 和 muxterm
+样本可分别用 `REIFY_PHP_BINARY`、`REIFY_MUXTERM_BINARY` 运行对应回归测试。
+
+参考实现和论文：
+
+- OSPREY（IEEE S&P 2021）：事实 + 概率约束恢复变量与结构体。
+  <https://www.cs.purdue.edu/homes/ye203/pub/SP21.pdf>
+- TRex（USENIX Security 2025）：结构化类型、数组、联合与递归类型的约束推导。
+  <https://www.usenix.org/conference/usenixsecurity25/presentation/bosamiya>
+- TypeForge（IEEE S&P 2025）：先生成候选类型，再由 LLM 选择最佳声明。
+  <https://noobone123.github.io/papers/typeforge-sp25.pdf>
 
 ## 当前边界
 
@@ -190,6 +230,8 @@ result, err := asm2lowir.Parse(ctx, artifact, asm2lowir.WithRegion(entry), asm2l
 - [架构](docs/architecture.md)：分派轴、调用链与所有权。
 - [接口](docs/interfaces.md)：ByteReader、Loader、Catalog、Artifact、Parser。
 - [LowIR](docs/lowir.md)：具体表示、操作约束与效果。
-- [SSA](docs/ssa.md)：LowIR 到 YakSSA、伪源码和限制。
+- [SSA](docs/ssa.md)：LowIR 到 YakSSA、C 源码和限制。
 - [命令](docs/cli.md)：命令、JSON、返回码与验证范围。
+- [结构体恢复](docs/structrecover.md)：无调试信息时的证据、P1/P2/P3 流程与参考论文。
 - [设计](docs/design.md)：算法、边界与取舍。
+- [评估报告](docs/evaluation-report.md)：多尺度与多架构实测评估、缺陷分析、性能优化与回归验证总结。

@@ -1,9 +1,13 @@
 package localmodel
 
 import (
-	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/require"
+	"github.com/yaklang/yaklang/common/consts"
 )
 
 func TestGetManager(t *testing.T) {
@@ -222,58 +226,23 @@ func TestGetSupportedModelNames(t *testing.T) {
 }
 
 func TestManagerModelAPIs(t *testing.T) {
+	t.Setenv("YAKIT_HOME", t.TempDir())
 	manager := GetManager()
+	const model = "Qwen3-Embedding-0.6B-Q4_K_M"
+	require.False(t, manager.IsLocalModelExists(model))
 
-	// 测试获取默认模型路径
-	defaultPath := GetDefaultEmbeddingModelPath()
-	if defaultPath == "" {
-		t.Error("Default embedding model path should not be empty")
+	dir := consts.GetDefaultAIModelDir()
+	require.NoError(t, os.MkdirAll(dir, 0o755))
+	path := filepath.Join(dir, model+".gguf")
+	require.NoError(t, os.WriteFile(path, []byte("fixture"), 0o600))
+	require.Equal(t, path, GetDefaultEmbeddingModelPath())
+	for _, name := range []string{model, ""} {
+		got, err := manager.GetLocalModelPath(name)
+		require.NoError(t, err)
+		require.Equal(t, path, got)
 	}
-
-	// 测试获取本地模型路径
-	modelPath, err := manager.GetLocalModelPath("Qwen3-Embedding-0.6B-Q4_K_M")
-	if err != nil {
-		t.Errorf("Failed to get local model path: %v", err)
-	}
-
-	if modelPath != defaultPath {
-		t.Error("Qwen3 model path should match default path")
-	}
-
-	// 测试空模型名称（应该返回默认路径）
-	emptyModelPath, err := manager.GetLocalModelPath("")
-	if err != nil {
-		t.Errorf("Failed to get default model path with empty name: %v", err)
-	}
-
-	if emptyModelPath != defaultPath {
-		t.Error("Empty model name should return default path")
-	}
-
-	// 测试列出本地模型（这个测试可能会失败，因为模型文件可能不存在）
-	localModels := manager.ListLocalModels()
-	t.Logf("Local models found: %v", localModels)
-
-	// 测试模型存在性检查
-	exists := manager.IsLocalModelExists("Qwen3-Embedding-0.6B-Q4_K_M")
-	t.Logf("Qwen3 model exists: %t", exists)
-
-	// 测试默认模型可用性
-	available := IsDefaultModelAvailable()
-	t.Logf("Default model available: %t", available)
-}
-
-func TestRefreshServiceListFromProcess(t *testing.T) {
-	manager := GetManager()
-
-	// 测试刷新服务列表
-	services := manager.refreshServiceListFromProcess()
-	t.Logf("Found %d services from processes", len(services))
-
-	for _, service := range services {
-		t.Logf("Service: %s, Status: %s, Host: %s, Port: %d",
-			service.Name, service.Status, service.Config.Host, service.Config.Port)
-	}
+	require.True(t, IsDefaultModelAvailable())
+	require.Contains(t, manager.ListLocalModels(), model)
 }
 
 func TestParseArgsToConfig(t *testing.T) {
@@ -315,24 +284,17 @@ func TestParseArgsToConfig(t *testing.T) {
 			},
 		},
 		{
-			name: "invalid configuration - missing port",
+			name: "process arguments without an explicit port",
 			args: []string{
 				"--host", "127.0.0.1",
 			},
-			expected: nil,
+			expected: &ServiceConfig{Host: "127.0.0.1", Port: 0},
 		},
 	}
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			result := manager.parseArgsToConfig(tc.args)
-
-			if tc.expected == nil {
-				if result != nil {
-					t.Errorf("Expected nil config, got %+v", result)
-				}
-				return
-			}
 
 			if result == nil {
 				t.Fatalf("Expected config, got nil")
@@ -366,11 +328,10 @@ func TestParseArgsToConfig(t *testing.T) {
 }
 
 func TestToUTF8(t *testing.T) {
-	gbkBytes := []byte{0xd6, 0xd0, 0xce, 0xc4, 0xba, 0xc3}
-	utf8 := toUTF8(gbkBytes)
-	fmt.Printf("GBK: %s, UTF-8: %s\n", string(gbkBytes), utf8)
-
-	utf8Bytes := []byte{0xe6, 0x96, 0x87, 0xe6, 0x9c, 0xac}
-	gbk := toUTF8(utf8Bytes)
-	fmt.Printf("UTF-8: %s, GBK: %s\n", string(utf8Bytes), gbk)
+	if got := toUTF8([]byte{0xd6, 0xd0, 0xce, 0xc4, 0xba, 0xc3}); got != "中文好" {
+		t.Errorf("GBK conversion returned %q", got)
+	}
+	if got := toUTF8([]byte("文本")); got != "文本" {
+		t.Errorf("UTF-8 input changed to %q", got)
+	}
 }

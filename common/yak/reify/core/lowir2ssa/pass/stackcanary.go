@@ -18,11 +18,27 @@ func RemoveStackCanary(function *core.Function, facts core.ArchFacts) int {
 	if function == nil || len(function.Blocks) == 0 {
 		return 0
 	}
+	if facts.Canary.Kind == "" || facts.Canary.Offset == 0 || !hasTLSBaseIntrinsic(function) {
+		return 0
+	}
 	state := newCanaryState(function, facts)
 	if !state.scan() {
 		return 0
 	}
 	return state.apply()
+}
+
+func hasTLSBaseIntrinsic(function *core.Function) bool {
+	for blockIndex := range function.Blocks {
+		insts := function.Blocks[blockIndex].Instructions
+		for i := range insts {
+			instruction := &insts[i]
+			if instruction.Kind == core.OpIntrinsic && len(instruction.Operands) > 0 && instruction.Operands[0].Name == core.TLSBaseIntrinsic {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 type instructionRef struct {

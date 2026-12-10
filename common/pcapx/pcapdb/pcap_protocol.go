@@ -11,7 +11,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/gopacket/gopacket"
 	"github.com/yaklang/gorm"
 	"github.com/yaklang/yaklang/common/pcapx/pcaputil"
 )
@@ -46,6 +45,9 @@ func newProtocolBatch(ctx context.Context, db *gorm.DB, meta *PCAPFileDBMetadata
 // appendEvent runs under mu. Session associations consult the current batch
 // before the committed database, so references work across commit boundaries.
 func (b *protocolBatch) appendEvent(event *pcaputil.ProtocolEvent) error {
+	if event == nil {
+		return fmt.Errorf("pcapdb: nil protocol event")
+	}
 	if event.ID > math.MaxInt64 || event.FlowID > math.MaxInt64 || event.Offset > math.MaxInt64 || event.TransactionID > math.MaxInt64 || event.ResponseTo > math.MaxInt64 {
 		return fmt.Errorf("pcapdb: protocol identifier exceeds SQLite integer range")
 	}
@@ -98,14 +100,37 @@ func (b *protocolBatch) appendEvent(event *pcaputil.ProtocolEvent) error {
 		Data: append([]byte{}, event.Raw...), DataLength: len(event.Raw), CompletedInPacketID: completedInPacketID,
 		SessionID: sessionID, StreamID: streamID, FieldsJSON: fieldsJSON, SessionJSON: sessionJSON, SourceBytesJSON: sourceJSON,
 	})
-	seen := make(map[uint64]bool, len(event.SourceBytes.PacketRefs))
-	for _, packet := range event.SourceBytes.PacketRefs {
-		if packet.Number == 0 || packet.Number > uint64(b.meta.PacketCount) {
-			return fmt.Errorf("pcapdb: protocol refers to unknown packet %d", packet.Number)
+	refs := event.SourceBytes.PacketRefs
+	switch len(refs) {
+	case 0:
+	case 1:
+		num := refs[0].Number
+		if num == 0 || num > uint64(b.meta.PacketCount) {
+			return fmt.Errorf("pcapdb: protocol refers to unknown packet %d", num)
 		}
-		if !seen[packet.Number] {
-			b.references = append(b.references, PCAPMessagePacket{MessageID: uint(id), PacketID: uint(packet.Number)})
-			seen[packet.Number] = true
+		b.references = append(b.references, PCAPMessagePacket{MessageID: uint(id), PacketID: uint(num)})
+	case 2:
+		n0, n1 := refs[0].Number, refs[1].Number
+		if n0 == 0 || n0 > uint64(b.meta.PacketCount) {
+			return fmt.Errorf("pcapdb: protocol refers to unknown packet %d", n0)
+		}
+		if n1 == 0 || n1 > uint64(b.meta.PacketCount) {
+			return fmt.Errorf("pcapdb: protocol refers to unknown packet %d", n1)
+		}
+		b.references = append(b.references, PCAPMessagePacket{MessageID: uint(id), PacketID: uint(n0)})
+		if n1 != n0 {
+			b.references = append(b.references, PCAPMessagePacket{MessageID: uint(id), PacketID: uint(n1)})
+		}
+	default:
+		seen := make(map[uint64]bool, len(refs))
+		for _, packet := range refs {
+			if packet.Number == 0 || packet.Number > uint64(b.meta.PacketCount) {
+				return fmt.Errorf("pcapdb: protocol refers to unknown packet %d", packet.Number)
+			}
+			if !seen[packet.Number] {
+				b.references = append(b.references, PCAPMessagePacket{MessageID: uint(id), PacketID: uint(packet.Number)})
+				seen[packet.Number] = true
+			}
 		}
 	}
 	b.hasher.Write(event.Raw)
@@ -122,19 +147,12 @@ func (b *protocolBatch) flush(ctx context.Context, tx *gorm.DB) error {
 	}
 	b.config.timing.add(&b.config.timing.sessionInsert, sessionStart)
 	messageStart := b.config.timing.begin()
-	if err := tx.CreateInBatches(&b.messages).Error; err != nil {
+	if err := insertProtocolMessagesBatch(ctx, tx, b.messages); err != nil {
 		return err
-	}
-	if len(b.messages) > 0 {
-		if err := tx.Model(&PCAPProtocolMessage{}).Where("id >= ? AND id <= ?", b.messages[0].ID, b.messages[len(b.messages)-1].ID).UpdateColumns(map[string]interface{}{
-			"fields": gorm.Expr("jsonb(CAST(fields AS TEXT))"), "session": gorm.Expr("jsonb(CAST(session AS TEXT))"), "source_bytes": gorm.Expr("jsonb(CAST(source_bytes AS TEXT))"),
-		}).Error; err != nil {
-			return err
-		}
 	}
 	b.config.timing.add(&b.config.timing.messageInsert, messageStart)
 	referenceStart := b.config.timing.begin()
-	err := tx.CreateInBatches(&b.references).Error
+	err := insertMessagePacketsBatch(ctx, tx, b.references)
 	b.config.timing.add(&b.config.timing.referenceInsert, referenceStart)
 	return err
 }
@@ -159,7 +177,7 @@ func (m *InstanceManager) indexProtocols(ctx context.Context, db *gorm.DB, meta 
 	if err := m.transition(ctx, db, meta, StateAnalyzing); err != nil {
 		return err
 	}
-	if err := ensureProtocolCompletionColumn(ctx, db); err != nil {
+	if err := ensureProtocolCompletionColumn(ctx, db, config.deferQueryIndexes); err != nil {
 		return err
 	}
 	config.notify(meta)
@@ -276,7 +294,9 @@ func (m *InstanceManager) indexProtocols(ctx context.Context, db *gorm.DB, meta 
 	}
 	if config.streams {
 		options = append(options,
-			pcaputil.WithBeforeTransportPacket(func(packet gopacket.Packet) { consume(func() error { return sessions.datagram(packet) }) }),
+			pcaputil.WithOnUDPDatagram(func(obs pcaputil.UDPDatagramObservation) {
+				consume(func() error { return sessions.datagramObservation(obs) })
+			}),
 			pcaputil.WithOnTrafficFlowPacket(func(flow *pcaputil.TrafficFlow, conn *pcaputil.TrafficConnection, refs []pcaputil.PacketReference, ts time.Time) {
 				consume(func() error { return sessions.tcpPacket(flow, conn, refs, ts) })
 			}),
@@ -315,14 +335,14 @@ func (m *InstanceManager) indexProtocols(ctx context.Context, db *gorm.DB, meta 
 		return err
 	}
 	if config.deferQueryIndexes {
-		if err = ensurePCAPQueryIndexes(db); err != nil {
+		if err = ensurePCAPQueryIndexesTx(ctx, db); err != nil {
 			return err
 		}
 	}
 	return m.transition(ctx, db, meta, StateReady)
 }
 
-func ensureProtocolCompletionColumn(ctx context.Context, db *gorm.DB) error {
+func ensureProtocolCompletionColumn(ctx context.Context, db *gorm.DB, deferIndexes bool) error {
 	scoped := indexWithContext(ctx, db)
 	if !db.Dialect().HasColumn("protocol_messages", "completed_in_packet_id") {
 		if err := scoped.Exec(
@@ -330,6 +350,9 @@ func ensureProtocolCompletionColumn(ctx context.Context, db *gorm.DB) error {
 		).Error; err != nil {
 			return err
 		}
+	}
+	if deferIndexes {
+		return nil
 	}
 	if err := scoped.Exec(
 		"CREATE INDEX IF NOT EXISTS messages_completed_in ON protocol_messages(completed_in_packet_id, deleted_at, id)",

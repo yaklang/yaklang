@@ -64,26 +64,33 @@ func decode(ctx context.Context, request core.ParseRequest, diagnostics *diagnos
 	result := make([]instruction, 0, total/4)
 	var undecodable diag.Undecodable
 	defer undecodable.Flush(diagnostics.add)
-	var code [4]byte
+	var chunk [4096]byte
+	var chunkOff int64
+	var chunkLen int
 	address := request.Address
 	// The linker places jump tables and padding after an unconditional branch.
 	// A word that fails to decode there is data, not a decoder gap.
 	dataRegion := false
 	for offset := int64(0); offset+4 <= total; offset += 4 {
-		if offset&0xfff == 0 {
+		rel := int(offset - chunkOff)
+		if chunkLen == 0 || rel+4 > chunkLen {
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
+			rn, err := request.Reader.ReadAt(chunk[:], offset)
+			if err != nil && !errors.Is(err, io.EOF) {
+				return nil, err
+			}
+			if rn < 4 {
+				diagnostics.add("decode-error", fmt.Sprintf("short instruction at 0x%x", address))
+				break
+			}
+			chunkOff = offset
+			chunkLen = rn
+			rel = 0
 		}
-		n, err := request.Reader.ReadAt(code[:], offset)
-		if err != nil && !errors.Is(err, io.EOF) {
-			return nil, err
-		}
-		if n < 4 {
-			diagnostics.add("decode-error", fmt.Sprintf("short instruction at 0x%x", address))
-			break
-		}
-		raw := binary.LittleEndian.Uint32(code[:])
+		code := chunk[rel : rel+4]
+		raw := binary.LittleEndian.Uint32(code)
 		if decoded, ok := decodePAC(raw, address); ok {
 			result = append(result, decoded)
 			address += 4
@@ -99,7 +106,7 @@ func decode(ctx context.Context, request core.ParseRequest, diagnostics *diagnos
 			address += 4
 			continue
 		}
-		inst, err := arm64asm.Decode(code[:])
+		inst, err := arm64asm.Decode(code)
 		if err != nil {
 			// UDF #imm16, padding and jump tables reach the decoder as this
 			// shape. They are data inside __text, not code, so they stay silent.

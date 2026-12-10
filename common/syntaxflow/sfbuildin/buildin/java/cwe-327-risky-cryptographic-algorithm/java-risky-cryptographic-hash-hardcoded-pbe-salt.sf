@@ -35,10 +35,10 @@ import javax.crypto.spec.PBEParameterSpec;
 private static final int SALT_LENGTH = 8; // 建议盐值长度至少为8字节
 private static final int ITERATION_COUNT = 65536; // 增加迭代次数提高安全性
 public AlgorithmParameterSpec createPBEParameters(int iterationCount) {
-byte[] salt = new byte[SALT_LENGTH];
-SecureRandom random = new SecureRandom(); // 使用安全的随机数生成器
-random.nextBytes(salt); // 生成随机盐
-return new PBEParameterSpec(salt, iterationCount);
+    byte[] salt = new byte[SALT_LENGTH];
+    SecureRandom random = new SecureRandom(); // 使用安全的随机数生成器
+    random.nextBytes(salt); // 生成随机盐
+    return new PBEParameterSpec(salt, iterationCount);
 }
 ```
 #### 2. 将盐值与密文一起存储
@@ -75,10 +75,10 @@ import javax.crypto.spec.PBEParameterSpec;
 private static final int SALT_LENGTH = 8; // 建议盐值长度至少为8字节
 private static final int ITERATION_COUNT = 65536; // 增加迭代次数提高安全性
 public AlgorithmParameterSpec createPBEParameters(int iterationCount) {
-byte[] salt = new byte[SALT_LENGTH];
-SecureRandom random = new SecureRandom(); // 使用安全的随机数生成器
-random.nextBytes(salt); // 生成随机盐
-return new PBEParameterSpec(salt, iterationCount);
+    byte[] salt = new byte[SALT_LENGTH];
+    SecureRandom random = new SecureRandom(); // 使用安全的随机数生成器
+    random.nextBytes(salt); // 生成随机盐
+    return new PBEParameterSpec(salt, iterationCount);
 }
 ```
 #### 2. 将盐值与密文一起存储

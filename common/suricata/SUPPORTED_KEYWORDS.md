@@ -12,16 +12,16 @@ The matcher targets Suricata 8 rule syntax while preserving the legacy underscor
 ## Supported now
 
 - Header: `alert`, `->`, `<>`, IPv4/IPv6/CIDR/list/negation variables, ports/ranges/lists/variables.
-- Protocols: IP, TCP, `tcp-pkt`, UDP, ICMPv4, ICMPv6, DNS, HTTP, `http1`, `http2` (`http2.frametype`, `http2.window`), TLS (including JA3/JA3S, `tls.random*`, and multi-certificate `tls.certs` chain matching), SNMP (`snmp.version`), DCE/RPC (`dcerpc.iface`, `dcerpc.opnum`, `dcerpc.stub_data` over v4 UDP, v5 TCP, SMB1/SMB2, and `pcaputil` `ProtocolEvent` bindings), and TCP/UDP-payload compatibility protocols SMTP, FTP, FTP-data, SMB, SSH, RDP, Telnet, SIP, IKE, BitTorrent-DHT and `tcp-stream`.
-- Payload: `content`, negative content (`content:!"..."`), negative PCRE, `nocase`, `offset`, `depth`, `distance`, `within`, `startswith`, `endswith`, `isdataat` (including variable offsets), `fast_pattern`, `bsize`, `dsize`, `rawbytes`, `pkt_data`, `byte_test`, `byte_jump`, `byte_extract`, `byte_math`, `base64_decode`/`base64_data`, `file_data`/`file.data` (HTTP body with bounded gzip/deflate decompression and multipart extraction, TCP payload or SMTP DATA body), `file.magic`/`filemagic` (pure-Go libmagic-compatible type detection), `filesize`, and the 8-bit PCRE2 backend (including lookarounds and backreferences, `/B` raw packet bytes, `/G` ungreedy and `/O` match limits).
+- Protocols: IP (`ip`, `ipv4`, `ipv6`), TCP, `tcp-pkt`, UDP, ICMPv4, ICMPv6, DNS, HTTP, `http1`, `http2` (`http2.frametype`, `http2.window`), TLS (including JA3/JA3S, `tls.random*`, and multi-certificate `tls.certs` chain matching), SNMP (`snmp.version`), DCE/RPC (`dcerpc.iface`, `dcerpc.opnum`, `dcerpc.stub_data` over v4 UDP, v5 TCP including multi-fragment `PFC_FIRST_FRAG`..`PFC_LAST_FRAG` reassembly and call-ID response opnum correlation, SMB1/SMB2, and `pcaputil` `ProtocolEvent` bindings), and TCP/UDP-payload compatibility protocols SMTP, FTP, FTP-data, SMB, SSH, RDP, Telnet, SIP, IKE, BitTorrent-DHT and `tcp-stream`.
+- Payload: `content`, negative content (`content:!"..."`), negative PCRE, `nocase`, `offset`, `depth`, `distance`, `within`, `startswith`, `endswith`, `isdataat` (including variable offsets), `fast_pattern`, `bsize`, `dsize`, `rawbytes`, `pkt_data`, `byte_test`, `byte_jump`, `byte_extract`, `byte_math`, `base64_decode`/`base64_data`, `file_data`/`file.data` (HTTP body with bounded gzip/deflate/br decompression and multipart extraction, TCP payload, or SMTP DATA body with single/multipart MIME `base64`/`quoted-printable` decoding), `file.magic`/`filemagic` (pure-Go libmagic-compatible type detection), `filesize`, and the 8-bit PCRE2 backend (including lookarounds and backreferences, `/B` raw packet bytes, `/G` ungreedy and `/O` match limits).
 - Buffer transforms: `dotprefix`, `to_lowercase`, `to_uppercase`, `header_lowercase`, `url_decode`, `strip_whitespace`, `strip_pseudo_headers`, `to_sha1`, `to_sha256`, and `to_md5` (supports ordered chaining per sticky buffer; cleared on buffer switch or `pkt_data`).
 - IPv4/IPv6 packet fields: `ttl` (IPv6 Hop Limit), `sameip`, `ip_proto`; IPv4-only `id`, `fragbits`, `fragoffset`, `tos`, `ipopts`.
 - Header sticky buffers: `ipv4.hdr`/`ipv4_hdr`, `ipv6.hdr`/`ipv6_hdr`, `tcp.hdr`/`tcp_hdr`, `udp.hdr`/`udp_hdr`, `icmpv4.hdr`/`icmpv4_hdr` and `icmpv6.hdr`/`icmpv6_hdr` (including `icmpv6.hdr` on `ip` rules).
 - TCP: `flags` including `!`, `*`, `+`, ignored-mask syntax, `seq`, `ack`, `window`, and `tcp.mss`.
 - ICMP: `itype`, `icode`, `icmp_id`, `icmp_seq` (ICMPv4), and `itype`/`icode` for ICMPv6.
-- DNS: `dns.query`, `dns.opcode`, `dns.rcode`, `dns.rrtype`.
-- HTTP: the registered request/response buffers, including legacy aliases, `http.request_header`/`http.response_header` (per-header-line multi-buffer evaluation), `http.accept_lang`, bounded `Content-Encoding: gzip/deflate` decompression, `app-layer-protocol` (`http`/`http1`/`http2`/`tls`/`ssh`/`dns`/`ftp`/`smtp`/`telnet`/`rdp`/`snmp`/`dcerpc`), and the `http.invalid_transfer_encoding_value_in_request` and `http.request_auth_unrecognized` application events.
-- TLS: `tls.sni`, `tls.random`, `tls.random_time`, `tls.random_bytes` (ClientHello and ServerHello), `ja3.hash`, `ja3.string`, `ja3s.hash`, `ja3s.string`, `tls.cert_subject`, `tls.cert_issuer`, `tls.cert_serial`, `tls.cert_fingerprint`, `tls.certs` (full certificate chain), and `tls.version`.
+- DNS: `dns.query` inspects question names in requests. `dns.queries.rrname` and `dns.query.name` inspect them in requests and responses. Each explicit buffer selection can match one question independently. `dns.opcode`, `dns.rcode` and `dns.rrtype` inspect record metadata.
+- HTTP: the registered request/response buffers, including legacy aliases, `http.request_header`/`http.response_header` (per-header-line multi-buffer evaluation), `http.accept_lang`, bounded `Content-Encoding: gzip/deflate/br` decompression, plaintext HTTP/2 (`h2c`) HPACK decoding into `http.*` sticky buffers, HTTP `CONNECT` and SOCKS5 tunnel handoff to inner TLS/HTTP streams, `app-layer-protocol` (`http`/`http1`/`http2`/`doh2`/`tls`/`ssh`/`dns`/`ftp`/`smtp`/`telnet`/`rdp`/`snmp`/`dcerpc`), and the `http.invalid_transfer_encoding_value_in_request` and `http.request_auth_unrecognized` application events.
+- TLS: `tls.sni`, `tls.random`, `tls.random_time`, `tls.random_bytes` (ClientHello and ServerHello), `ja3.hash`, `ja3.string`, `ja3s.hash`, `ja3s.string`, `tls.cert_subject`, `tls.cert_issuer`, `tls.cert_serial`, `tls.cert_fingerprint`, `tls.certs` (full certificate chain), `tls.cert_chain_len`, `tls_cert_expired`/`tls.cert_expired`, `tls_cert_valid`/`tls.cert_valid`, and `tls.version`.
 - SSH/FTP: `ssh.proto`/`ssh_proto`, `ssh.software`/`ssh_software` version-banner buffers, and `ftpbounce` source-address comparison.
 - ASN.1: `asn1` with `oversize_length`, `bitstring_overflow`, `double_overflow`, `absolute_offset` and `relative_offset` over recursively decoded BER objects.
 - Metadata: `sid`, `rev`, `gid`, `msg`, `classtype`, `reference`, `priority`, `metadata`, and `target` (`src_ip`/`dest_ip`, alert metadata only).
@@ -43,11 +43,12 @@ The matcher targets Suricata 8 rule syntax while preserving the legacy underscor
 The engine executes:
 
 - `flow:to_server/to_client,established/not_established,stateless,only_stream/no_stream` (TCP-based protocols including HTTP, TLS, SMTP, FTP, SMB, SSH and DCERPC; `tcp-pkt` packet-only; UDP/DNS except `only_stream`; IP directional flow remains unsupported)
-- `flowbits:set/unset/toggle/isset/isnotset/noalert` (TCP-based protocols, `tcp-pkt`, UDP/DNS; IP rules when the packet has a TCP/UDP flow)
-- `threshold` (`limit`, `threshold`, `both`) and `detection_filter` (TCP-based protocols, `tcp-pkt`, UDP/DNS, and IP/ICMP/ICMPv6 host/pair thresholds)
+- `flowbits:set/unset/toggle/isset/isnotset/noalert` (including OR lists `a|b` on `isset`/`isnotset`; TCP-based protocols, `tcp-pkt`, UDP/DNS; IP rules when the packet has a TCP/UDP flow)
+- `threshold` (`limit`, `threshold`, `both`, and `backoff` with `track by_flow` + `multiplier`) and `detection_filter` (TCP-based protocols, `tcp-pkt`, UDP/DNS, and IP/ICMP/ICMPv6 host/pair thresholds)
 - `xbits:set/unset/toggle/isset/isnotset` with `ip_src`/`ip_dst`/`ip_pair` scope and `expire`
 - `flowint` set/add/subtract and comparisons (`==`, `!=`, `<`, `>`, `<=`, `>=`, `isset`, `isnotset`)
 - `tag:session,<count>,packets|seconds` tagged alerts on the same flow
+- `flow.age`, `flow.pkts`, and `flow.bytes` (`toserver`/`toclient`/`both`/`either`/total across TCP and UDP flows)
 - `stream_size:client|server|both|either` (TCP/HTTP/TLS stream view and `tcp-pkt` packet counters)
 - `target:src_ip`/`target:dest_ip` on alerts
 - `rawbytes` packet-header matching and TCP rules with TLS sticky buffers
@@ -58,15 +59,15 @@ The bundled ET scan corpus has 284 rules. The legacy stateless matcher executes 
 
 The ET Pro corpus used for the latest audit has 69,451 active alert rules. The parser recovers all 69,451 rules and the engine compiles all 69,451 (100%). Four archived `.rules` files contain only comments (license text, deleted-rule history, or disabled examples); they are accepted as empty rule sets rather than parse failures.
 
-HTTP stateful matching uses the TCP stream and therefore expects a visible handshake for `flow:established`; mid-stream captures can use `flow:stateless`/`flow:no_stream` rules. Responses without `Content-Length` or chunked framing are matched at header completion; HTTP/2 and HTTP/3 transaction buffers remain unsupported.
+HTTP stateful matching uses the TCP stream and therefore expects a visible handshake for `flow:established`; mid-stream captures and rules without explicit `flow:` still match over the HTTP/TLS stream or packet lanes as appropriate (`flow:stateless`/`flow:no_stream` stay packet-scoped). Plaintext HTTP/2 (`h2c`) transactions are decoded incrementally via HPACK into `http.*` buffers; encrypted HTTP/3 (`quic`) remains unsupported.
 
-`alert tcp`/`tcp-pkt` rules that select HTTP sticky buffers are automatically evaluated through the HTTP parser and message cursor; they are not limited to the literal `http` header protocol. SMTP rules with HTTP/file buffers still require an SMTP MIME/file transaction layer and remain fail-closed.
+`alert tcp`/`tcp-pkt` rules that select HTTP sticky buffers are automatically evaluated through the HTTP parser and message cursor; they are not limited to the literal `http` header protocol.
 
-`app-layer-protocol` currently recognizes HTTP negotiation only; other protocol names fail closed. `app-layer-event` currently evaluates `http.invalid_transfer_encoding_value_in_request` using libhtp's rule (the value must be exactly `chunked`, and chunked framing requires HTTP/1.1 or newer). Other application events remain unsupported.
+`app-layer-protocol` supports both single and multiple stacked constraints (for example `app-layer-protocol:!http; app-layer-protocol:!tls;`) across `http`, `http1`, `http2`, `doh2`, `tls`, `ssh`, `dns`, `ftp`, `smtp`, `telnet`, `rdp`, `snmp`, and `dcerpc`. `app-layer-event` evaluates `http.invalid_transfer_encoding_value_in_request` and `http.request_auth_unrecognized`.
 
-`file_data`/`file.data` use the current HTTP request or response body when HTTP parsing is active, the TCP payload for plain `tcp`/`tcp-pkt` rules, or the SMTP DATA body for `smtp` rules. Chunked HTTP bodies are decoded before matching; gzip and MIME transfer encodings are not decompressed. This is a payload/body approximation: multipart HTTP files and MIME attachments are not exposed as individual decoded parts, and FTP/SMB file transactions remain unsupported.
+`file_data`/`file.data` use the current HTTP request or response body when HTTP parsing is active (including `gzip`, `deflate`, `br`, and chunked decoding), the TCP payload for plain `tcp`/`tcp-pkt` rules, or the SMTP `DATA` body with single-part/multipart MIME `base64`/`quoted-printable` decoding for `smtp` rules.
 
-TLS stateful matching also expects a visible handshake and complete TLS records in the reassembled direction stream. `tls.certs` currently exposes the leaf certificate DER rather than iterating every certificate in the chain, and TLS handshake matches are emitted once per rule and direction. `tls.cert_chain_len`, `tls.cert_expired` and `tls.cert_valid` remain unsupported.
+TLS stateful matching also expects a visible handshake and complete TLS records in the reassembled direction stream. `tls.certs` iterates each certificate in the chain, and `tls.cert_chain_len`, `tls.cert_expired`/`tls_cert_expired`, and `tls.cert_valid`/`tls_cert_valid` evaluate against capture time; TLS handshake matches are emitted once per rule and direction.
 
 `dotprefix` is implemented as a sticky-buffer transform for `dns.query`, TLS buffers, and HTTP host buffers. It prepends a literal `.` before content matching, preserving label boundaries without matching `notexample.com`. Transforms apply only to the buffer that follows them; switching to a different sticky buffer clears the transform.
 
@@ -88,7 +89,7 @@ SMTP, FTP, FTP-data, SMB, SSH, DCERPC and `tcp-stream` are executed over the TCP
 
 `flowint` effects are committed atomically with flowbits inside the same flow-state transaction; comparison and existence predicates run before effects. `tag:session` records a per-flow tag on the alerting rule and emits tagged alerts for subsequent normalized packets, bounded by packet count or capture-time seconds; tagged alerts carry the original rule identity and `Tagged=true`.
 
-The AST and bounded state store already model `flow.age`, `flow.pkts`, and `flow.bytes`, but the stateful compiler deliberately rejects these until their runtime predicates/effects are connected. Protocol transactions are emitted as owned `ProtocolEvent` inspection events; incomplete/malformed/resource-limited events produce diagnostics, while transaction-backed application rules remain a later milestone.
+Protocol transactions are emitted as owned `ProtocolEvent` inspection events; incomplete/malformed/resource-limited events produce diagnostics, while transaction-backed application rules remain a later milestone.
 
 `match.Matcher`/`match.Group` and the yak `NewSuricataMatcher`/`NewSuricataMatcherGroup` exports remain as compatibility APIs. They are stateless and reject stateful-required options; new code should use `StatefulEngine`.
 
@@ -97,13 +98,8 @@ The AST and bounded state store already model `flow.age`, `flow.pkts`, and `flow
 Major families include:
 
 - `geoip`, reputation, Lua, datasets/datarep
-- `byte_math`
-- other buffer transforms
-- file hashes/magic/name and protocol-specific file transactions beyond the HTTP body approximation
-- `replace`, RPC, and application-layer events other than `http.invalid_transfer_encoding_value_in_request`
-- `app-layer-protocol` values other than `http`/`http1`
-- TLS certificate-chain length and certificate validity/expiry fields
-- SSH keywords other than `ssh.proto` and protocol-specific FTP/SMB buffers
-- IPS side effects such as non-alert actions and `filestore`
+- protocol-specific FTP/SMB file-extraction transactions (`smb.named_pipe`, `ftp.command`, etc.)
+- `replace`, RPC legacy `rpc` keyword, and unimplemented `app-layer-event` values
+- IPS side effects such as non-alert actions (`drop`/`reject`/`pass`) and `filestore`
 
 Use `rule.KeywordCapabilities()` for the complete machine-readable list. Unknown keywords are reported as unsupported; they are never silently considered executable by `CompileRule`.

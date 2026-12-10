@@ -104,7 +104,7 @@ type workerPacket struct {
 }
 
 type workerBatch struct {
-	fence   chan struct{}
+	fence   *sync.WaitGroup
 	arena   []byte
 	packets []workerPacket
 	used    int
@@ -114,6 +114,8 @@ type tcpWorker struct {
 	pool        *TrafficPool
 	queue, free chan *workerBatch
 	current     *workerBatch // dispatcher lock only
+	submitted   uint64       // dispatcher lock only
+	completed   atomic.Uint64
 }
 
 type tcpWorkers struct {
@@ -290,6 +292,7 @@ func (d *tcpWorkers) submit(packet workerPacket) {
 	packet.data = b.arena[b.used : b.used+n : b.used+n]
 	b.used += n
 	b.packets = append(b.packets, packet)
+	w.submitted++
 	d.stats.accepted.Add(1)
 	if len(b.packets) == cap(b.packets) || b.used == len(b.arena) {
 		d.publish(w)
@@ -445,7 +448,7 @@ func (d *tcpWorkers) run(w *tcpWorker) {
 	decoder := offlineDecoder{conf: conf}
 	for b := range w.queue {
 		if b.fence != nil {
-			close(b.fence)
+			b.fence.Done()
 			continue
 		}
 		for i := range b.packets {
@@ -478,7 +481,9 @@ func (d *tcpWorkers) run(w *tcpWorker) {
 				}
 			}()
 		}
-		d.stats.processed.Add(uint64(len(b.packets)))
+		count := uint64(len(b.packets))
+		w.completed.Add(count)
+		d.stats.processed.Add(count)
 		clear(b.packets)
 		b.packets = b.packets[:0]
 		b.used = 0
@@ -514,17 +519,18 @@ func (p *TrafficPool) synchronizeProtocolContext() {
 		d.mu.Unlock()
 		return
 	}
-	fences := make([]chan struct{}, 0, len(d.workers))
+	var finished sync.WaitGroup
+	barrier := &workerBatch{fence: &finished}
 	for _, w := range d.workers {
+		if w.submitted == w.completed.Load() {
+			continue
+		}
 		d.publish(w)
-		fence := make(chan struct{})
-		w.queue <- &workerBatch{fence: fence}
-		fences = append(fences, fence)
+		finished.Add(1)
+		w.queue <- barrier
 	}
 	d.mu.Unlock()
-	for _, fence := range fences {
-		<-fence
-	}
+	finished.Wait()
 }
 
 func (d *tcpWorkers) close() {

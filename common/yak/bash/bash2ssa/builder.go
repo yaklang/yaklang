@@ -24,7 +24,11 @@ var _ ssa.Builder = (*SSABuilder)(nil)
 
 func CreateBuilder() ssa.Builder {
 	builder := &SSABuilder{
-		PreHandlerBase: ssa.NewPreHandlerBase(),
+		PreHandlerBase: ssa.NewPreHandlerBase(func(fb *ssa.FunctionBuilder) {
+			if fb != nil && !fb.SupportClosure {
+				fb.SupportClosure = true
+			}
+		}),
 	}
 	builder.WithLanguageConfigOpts(
 		ssa.WithLanguageBuilder(builder),
@@ -34,6 +38,19 @@ func CreateBuilder() ssa.Builder {
 
 func (*SSABuilder) GetLanguage() ssaconfig.Language {
 	return ssaconfig.BASH
+}
+
+// CompileUnitDependencyGraphComplete reports false: `source`/`.` operands are
+// shell-expanded strings, so a static graph would miss every computed path.
+//
+// TODO(entry-reachability): resolve literal `source path` operands against the
+// file path index and emit UnitRefKindDynamicAll for expansions, then return
+// true. Until then the engine compiles every shell unit even when entry files
+// are set.
+func (*SSABuilder) CompileUnitDependencyGraphComplete() bool { return false }
+
+func (*SSABuilder) GetRuleLanguages() []ssaconfig.Language {
+	return nil
 }
 
 func (*SSABuilder) FilterFile(path string) bool {

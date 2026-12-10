@@ -1,0 +1,63 @@
+desc(
+	mode: "source"
+	language: "scala"
+	title: "源码匹配：Scala 日志消息拼接变量"
+	title_zh: "源码匹配：Scala 日志消息拼接变量"
+	type: audit
+	level: "low"
+	rule_id: "scala-log-concat-user-input"
+	risk: "log-forging"
+	cwe: "CWE-117"
+	desc: <<<DESC
+### 规则说明
+把变量用 `+` 拼进日志消息时，攻击者可以在输入中插入换行和伪造的时间戳、级别或日志行，造成日志伪造。SLF4J 的 `{}` 占位符不会解释换行。
+
+### 风险类型
+log-forging
+
+### 影响
+攻击者可以掩盖攻击痕迹、注入虚假审计记录，或让日志解析器误判。
+
+### 检测方式
+源码模式扫描 `.scala` 文件，匹配 `logger`/`log` 的日志方法以字符串字面量开头并紧跟 `+`。使用 `{}` 占位符的写法不会命中；其他拼接对象需要人工确认。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+使用 SLF4J 的 `{}` 占位符，让参数作为独立值传入。
+对用户输入中的 `\r`、`\n` 做过滤或编码。
+日志采集端按结构化字段解析，不要依赖单行文本。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-117: Improper Output Neutralization for Logs](https://cwe.mitre.org/data/definitions/117.html)
+[OWASP Logging Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Logging_Cheat_Sheet.html)
+REFERENCE
+	alert_num: 1
+	"file://bad.scala": <<<POS
+import org.slf4j.Logger
+
+object Bad {
+  def login(logger: Logger, ip: String) = {
+    logger.info("login from " + ip)
+  }
+}
+POS
+	"safefile://ok.scala": <<<NEG
+import org.slf4j.Logger
+
+object Ok {
+  def login(logger: Logger, ip: String) = {
+    logger.info("login from {}", ip)
+  }
+}
+NEG
+)
+
+${*.scala}.pattern_regex(/(?i)\b(?:logger|log)\s*\.\s*(?:info|debug|warn|error|trace)\s*\(\s*"[^"\n]*"\s*\+/) as $sink
+
+alert $sink for {
+	level: "low",
+	title: "日志消息使用字符串拼接",
+	title_zh: "日志消息使用字符串拼接",
+	message: "日志消息由字面量 + 变量拼接，用户输入中的换行可伪造日志行。",
+	risk: "log-forging",
+}

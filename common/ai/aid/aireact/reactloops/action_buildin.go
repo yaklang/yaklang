@@ -62,6 +62,11 @@ var loopAction_Finish = &LoopAction{
 			operator.Continue()
 			return
 		}
+		// A strategy hotpatch can switch away from acceptance while the model is
+		// answering its review turn. Do not let that stale turn bypass new gates.
+		if loop.isGoalAcceptanceMode() && loop.goalAcceptanceCriteria() == "" {
+			loop.discardGoalAcceptanceReviewForWork()
+		}
 		if loop.isGoalAcceptanceMode() {
 			if loop.invoker != nil {
 				loop.invoker.AddToTimeline("[GOAL_ACCEPTANCE_CONFIRMED]",
@@ -77,15 +82,11 @@ var loopAction_Finish = &LoopAction{
 			operator.Continue()
 			return
 		}
-		// Gate 2: Time window — reject finish until the goal deadline passes.
+		// Gate 2: Time window — reject finish until this task's deadline passes.
 		if loop.ShouldBlockFinishByDeadline() {
-			cfg, _ := loop.GetConfig().(*aicommon.Config)
 			remaining := time.Duration(0)
-			if cfg != nil {
-				deadline := cfg.GetGoalDeadline()
-				if !deadline.IsZero() {
-					remaining = time.Until(deadline)
-				}
+			if deadline := loop.goalDeadline(); !deadline.IsZero() {
+				remaining = time.Until(deadline)
 			}
 			msg := buildFinishBlockedByDeadlineMessage(remaining)
 			loop.invoker.AddToTimeline("[GOAL_MODE_DEADLINE_BLOCKED]", msg)

@@ -2,6 +2,8 @@ package ssaapi
 
 import (
 	"fmt"
+	"runtime/debug"
+	"runtime/metrics"
 	"strings"
 	"time"
 
@@ -28,7 +30,9 @@ type compileBatchCleanup struct {
 // releaseBuiltBodies spills finished function bodies while the pipeline
 // is between waves. The batch barrier still runs the full cleanup.
 func (task compileBatchCleanup) releaseBuiltBodies() {
-	if task.incremental || task.program == nil || task.program.Cache == nil {
+	// Structural queries read the live IR for every unit at the batch barrier.
+	// Keep completed bodies available until their structural rules have run.
+	if task.structScan || task.incremental || task.program == nil || task.program.Cache == nil {
 		return
 	}
 	task.program.DetachFinishedFunctionBodyScopes()
@@ -45,6 +49,11 @@ func (task compileBatchCleanup) run() error {
 	if task.structScan {
 		index := &structResidentOpcodeIndex{prog: task.program}
 		for _, unit := range task.batch.units {
+			if unit != nil {
+				index.files = append(index.files, unit.Files...)
+			}
+		}
+		for _, unit := range task.batch.units {
 			if unit == nil {
 				continue
 			}
@@ -55,14 +64,14 @@ func (task compileBatchCleanup) run() error {
 			}
 		}
 		task.config.structScan.WaitSaves()
-		if task.program.Cache != nil {
-			task.program.Cache.EnableInstructionSpill()
-		}
 	}
 
 	// The cache owns database selection. A batch may hand off persistence only
 	// after its unit bodies have finished building.
 	if task.program.Cache != nil {
+		if task.structScan && task.incremental {
+			task.program.Cache.EnableInstructionSpill()
+		}
 		// One barrier line per batch. Without it a slow scan cannot be
 		// attributed between building, spilling, auxiliary stores and
 		// release: the per-batch wall clock alone does not say which step
@@ -78,6 +87,13 @@ func (task compileBatchCleanup) run() error {
 		// Otherwise the block leaves the resident map while Parameter.block
 		// still owns the scope, and the version maps stay until the process ends.
 		task.program.DetachFinishedFunctionBodyScopes()
+		// Large packages retain the full IR until the structural scan has
+		// finished. Reclaim the parse tree, scopes, and query temporaries
+		// before they can share the working set with the SQLite write buffers.
+		if task.program.Cache.HaveDatabaseBackend() && !task.incremental &&
+			task.program.Cache.CountInstruction() >= 4*defaultFlushCompileUnitThreshold {
+			debug.FreeOSMemory()
+		}
 		if !task.incremental {
 			task.program.Cache.FlushCompileUnit(strings.Join(task.unitKeys, ","))
 		}
@@ -100,7 +116,44 @@ func (task compileBatchCleanup) run() error {
 		task.program.ReleasePersistedOrdinaryValues()
 		releaseOrdinary := step()
 		task.program.ReleaseSettledIndexes()
+		// The offset dedup set only has to catch repeats inside one batch. Its
+		// entries are the single largest aux structure left after the flush
+		// (465 MB at 3.8M offsets on a yaklang scan), so drop them here.
+		task.program.ResetOffsetDedupSet()
+		// Offset items whose value and variable were both released keep only
+		// their offset key: drop the map entries and rebuild the sorted slice.
+		task.program.TrimPersistedOffsetMap()
+		// ObjectType.Keys holds live *ConstInst keys that pin a finished batch's
+		// blocks, variables and ranges, and the type store keeps every type for
+		// the whole compile. Replace them with shared detached constants.
+		task.program.DetachObjectTypeKeys()
+		// Index dedup keys whose value has left the instruction store are dead
+		// weight: the rows are already written and the value cannot be indexed
+		// again. Resident values keep their keys so a cross-unit re-resolution
+		// does not append a duplicate ir_indices_v1 row.
+		task.program.TrimIndexDedupSet()
+		// Interned variable ranges key on *MemEditor: keeping them pins every
+		// parsed file's editor and one range clone per variable reference. They
+		// are only shared while a unit is built, so the barrier drops them.
+		task.program.ClearVariableRanges()
 		releaseIndex := step()
+		if task.program.Cache.UsesResidentCache() {
+			// The next batch and SQLite's final index builds allocate against
+			// the same working set. Return idle spans from the completed batch.
+			sample := []metrics.Sample{{Name: "/memory/classes/heap/free:bytes"}}
+			metrics.Read(sample)
+			if sample[0].Value.Uint64() >= 64<<20 {
+				debug.FreeOSMemory()
+			}
+		}
+		if task.structScan && !task.incremental {
+			// Restoring capacity and TTL tracking on the entire package
+			// would enqueue evictions ahead of the bounded explicit flush.
+			task.program.Cache.EnableInstructionSpill()
+		}
+		// The live heap grows across batches; re-apply the budget so it keeps a
+		// GC goal above it instead of pinning next_gc to heap_alloc.
+		refreshCompileUnitMemoryLimit()
 		task.program.CheckMemoryPressure(task.batchIndex+1, task.batchCount)
 		memPressure := step()
 		if stats := task.program.Cache.InstructionCacheStats(); true {

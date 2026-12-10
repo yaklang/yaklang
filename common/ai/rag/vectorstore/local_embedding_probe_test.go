@@ -39,12 +39,17 @@ func TestLocalEmbeddingProbeBudget(t *testing.T) {
 func TestLocalEmbeddingProbeReady(t *testing.T) {
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		require.Equal(t, "/embeddings", r.URL.Path)
-		fmt.Fprint(w, `{"data":[{"embedding":[0.1,0.2,0.3]}]}`)
+		fmt.Fprint(w, `{"data":[{"embedding":[0,3,4]}]}`)
 	}))
 	defer server.Close()
-	vector, err := probeLocalEmbedding(context.Background(), strings.TrimPrefix(server.URL, "http://"), "probe")
+	address := strings.TrimPrefix(server.URL, "http://")
+	vector, err := probeLocalEmbedding(context.Background(), address, "probe")
 	require.NoError(t, err)
-	require.Len(t, vector, 3)
+	want := []float32{0, 0.6, 0.8}
+	require.InDeltaSlice(t, want, vector, 1e-6)
+	vector, err = NewLocalModelEmbedding(nil, address).Embedding("sample text")
+	require.NoError(t, err)
+	require.InDeltaSlice(t, want, vector, 1e-6)
 }
 
 func TestEmbeddingCachedClientsDoNotReprobe(t *testing.T) {

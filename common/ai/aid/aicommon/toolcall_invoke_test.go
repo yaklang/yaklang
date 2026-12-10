@@ -37,23 +37,59 @@ func TestHandleHTTPFlowMessage_IgnoreOtherLevels(t *testing.T) {
 	require.Nil(t, flow)
 }
 
-func TestHandleFileWriteMessage(t *testing.T) {
-	exec := yaklib.NewYakitLogExecResult("file", `{"action":"WRITE","path":"/tmp/demo.txt","action_message":{"mode":"modify"}}`)
-	path, ok := handleFileWriteMessage(exec)
+func TestHandleFileActionMessage(t *testing.T) {
+	exec := yaklib.NewYakitLogExecResult("file", `{"action":"WRITE","path":"/tmp/demo.txt","action_message":{"mode":"modify","added_lines":3,"removed_lines":1}}`)
+	action, ok := handleFileActionMessage(exec)
 	require.True(t, ok)
-	require.Equal(t, "/tmp/demo.txt", path)
+	require.Equal(t, "/tmp/demo.txt", action.Path)
+	require.Equal(t, SessionSnapshotFileOperationWrite, action.Action)
+	require.True(t, action.HasLineStats)
+	require.Equal(t, 3, action.AddedLines)
+	require.Equal(t, 1, action.RemovedLines)
 }
 
-func TestHandleFileWriteMessage_IgnoreNonWrite(t *testing.T) {
+func TestHandleFileActionMessage_ReadAndIgnoreOthers(t *testing.T) {
 	exec := yaklib.NewYakitLogExecResult("file", `{"action":"READ","path":"/tmp/demo.txt"}`)
-	path, ok := handleFileWriteMessage(exec)
-	require.False(t, ok)
-	require.Empty(t, path)
+	action, ok := handleFileActionMessage(exec)
+	require.True(t, ok)
+	require.Equal(t, "/tmp/demo.txt", action.Path)
+	require.Equal(t, SessionSnapshotFileOperationRead, action.Action)
 
 	statusExec := yaklib.NewYakitLogExecResult("file", `{"action":"STATUS","path":"/tmp/demo.txt"}`)
-	path, ok = handleFileWriteMessage(statusExec)
+	_, ok = handleFileActionMessage(statusExec)
 	require.False(t, ok)
-	require.Empty(t, path)
+}
+
+func TestSessionSnapshotFileAction_ParsesReadAndWriteStats(t *testing.T) {
+	read := yaklib.NewYakitLogExecResult("file", `{"action":"READ","path":"/tmp/read.txt","is_dir":false}`)
+	readAction, ok := handleFileActionMessage(read)
+	require.True(t, ok)
+	require.Equal(t, "/tmp/read.txt", readAction.Path)
+	require.Equal(t, SessionSnapshotFileOperationRead, readAction.Action)
+	require.False(t, readAction.IsDir)
+
+	write := yaklib.NewYakitLogExecResult("file", `{"action":"WRITE","path":"/tmp/write.txt","is_dir":false,"action_message":{"added_lines":2,"removed_lines":1,"diff_unavailable":false,"binary":false}}`)
+	writeAction, ok := handleFileActionMessage(write)
+	require.True(t, ok)
+	require.Equal(t, "/tmp/write.txt", writeAction.Path)
+	require.Equal(t, SessionSnapshotFileOperationWrite, writeAction.Action)
+	require.True(t, writeAction.HasLineStats)
+	require.Equal(t, 2, writeAction.AddedLines)
+	require.Equal(t, 1, writeAction.RemovedLines)
+
+	writeWithoutStats := yaklib.NewYakitLogExecResult("file", `{"action":"WRITE","path":"/tmp/legacy.txt","is_dir":false,"action_message":{"mode":"extract"}}`)
+	legacyAction, ok := handleFileActionMessage(writeWithoutStats)
+	require.True(t, ok)
+	require.False(t, legacyAction.HasLineStats)
+
+	status := yaklib.NewYakitLogExecResult("file", `{"action":"STATUS","path":"/tmp/status.txt"}`)
+	_, ok = handleFileActionMessage(status)
+	require.False(t, ok)
+
+	dir := yaklib.NewYakitLogExecResult("file", `{"action":"READ","path":"/tmp","is_dir":true}`)
+	dirAction, ok := handleFileActionMessage(dir)
+	require.True(t, ok)
+	require.True(t, dirAction.IsDir)
 }
 
 func TestShouldIgnoreExecResultForEmit_FileStatusOnly(t *testing.T) {
@@ -431,6 +467,7 @@ func TestResilienceSubForgeCheckpointRetriesBusyAdmission(t *testing.T) {
 
 	originalCtx := tc.ctx
 	tc.ctx, cancelWhileBusy = context.WithCancel(originalCtx)
+	defer cancelWhileBusy()
 	_, err = run()
 	require.ErrorIs(t, err, context.Canceled)
 	require.ErrorIs(t, err, ErrSubForgeBusy)

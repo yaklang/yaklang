@@ -1,8 +1,8 @@
 package yakit
 
 import (
-	"github.com/yaklang/gorm"
 	"github.com/samber/lo"
+	"github.com/yaklang/gorm"
 	"github.com/yaklang/yaklang/common/schema"
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/utils/bizhelper"
@@ -108,11 +108,14 @@ func GetSSARiskDisposalsOnly(db *gorm.DB, riskId int64) ([]schema.SSARiskDisposa
 	return disposals, nil
 }
 
-// GetSSARiskDisposalsWithInheritance 获取特定 Risk 的处置信息，包括通过 RiskFeatureHash 继承的历史处置信息
-// 通过 TaskId 关联扫描任务，获取扫描批次信息
+// GetSSARiskDisposalsWithInheritance 获取特定 Risk 的处置信息。
+//
+// 继承规则分两类：
+//   - 更早批次：按 RiskFeatureHash 继承。代码位置变化后仍应保留处置。
+//   - 同批次：只继承同一 Risk，或与当前 Risk 精确同位置的处置。
+//     同一批次、同一 feature hash 可在同一规则的多处检出间重复，
+//     按 feature 继承会把一条误报传到其它行。
 func GetSSARiskDisposalsWithInheritance(db *gorm.DB, riskId int64) ([]schema.SSARiskDisposals, error) {
-	disposalTable := schema.TableSSARiskDisposals
-	taskTable := schema.TableSyntaxFlowScanTask
 	var risk schema.SSARisk
 	if err := db.Where("id = ?", riskId).First(&risk).Error; err != nil {
 		return nil, utils.Errorf("GetSSARiskDisposalsWithInheritance failed to query risk: %v", err)
@@ -130,18 +133,99 @@ func GetSSARiskDisposalsWithInheritance(db *gorm.DB, riskId int64) ([]schema.SSA
 		return GetSSARiskDisposalsOnly(db, riskId)
 	}
 
-	// 查询所有相同 RiskFeatureHash 的处置信息，但只包括早于或等于当前扫描批次号的记录
-	var disposals []schema.SSARiskDisposals
-	if err := db.Model(&schema.SSARiskDisposals{}).
+	return getInheritedSSARiskDisposals(db, &risk, currentTask.ScanBatch)
+}
+
+// ssaRiskDisposalWithBatch carries the scan batch of one disposal so a single
+// query can separate same-batch rows from historical ones.
+type ssaRiskDisposalWithBatch struct {
+	schema.SSARiskDisposals
+	ScanBatch uint64
+}
+
+// querySSARiskDisposalsUpToBatch 查询指定 feature hash 在 currentBatch 及更早批次的处置。
+func querySSARiskDisposalsUpToBatch(db *gorm.DB, featureHash string, currentBatch uint64) ([]ssaRiskDisposalWithBatch, error) {
+	disposalTable := schema.TableSSARiskDisposals
+	taskTable := schema.TableSyntaxFlowScanTask
+
+	var rows []ssaRiskDisposalWithBatch
+	if err := db.Table(disposalTable).
+		Select(disposalTable+".*, "+taskTable+".scan_batch AS scan_batch").
 		Joins("JOIN "+taskTable+" ON "+disposalTable+".task_id = "+taskTable+".task_id").
-		Where(disposalTable+".risk_feature_hash = ? AND "+taskTable+".scan_batch <= ?",
-			risk.RiskFeatureHash, currentTask.ScanBatch).
+		Where(disposalTable+".risk_feature_hash = ? AND "+disposalTable+".deleted_at IS NULL AND "+taskTable+".scan_batch <= ?",
+			featureHash, currentBatch).
 		Order(taskTable + ".scan_batch DESC, " + disposalTable + ".updated_at DESC").
-		Find(&disposals).Error; err != nil {
+		Find(&rows).Error; err != nil {
+		return nil, err
+	}
+	return rows, nil
+}
+
+// getInheritedSSARiskDisposals 按批次语义返回当前 Risk 可见的处置。
+// 同批次只保留直接处置和精确同位置处置；更早批次按 feature hash 继承。
+func getInheritedSSARiskDisposals(db *gorm.DB, risk *schema.SSARisk, currentBatch uint64) ([]schema.SSARiskDisposals, error) {
+	rows, err := querySSARiskDisposalsUpToBatch(db, risk.RiskFeatureHash, currentBatch)
+	if err != nil {
 		return nil, utils.Errorf("GetSSARiskDisposalsWithInheritance failed: %v", err)
 	}
 
-	return disposals, nil
+	sameBatch := make([]schema.SSARiskDisposals, 0, len(rows))
+	historical := make([]schema.SSARiskDisposals, 0, len(rows))
+	for _, row := range rows {
+		if currentBatch > 0 && row.ScanBatch == currentBatch {
+			sameBatch = append(sameBatch, row.SSARiskDisposals)
+		} else {
+			historical = append(historical, row.SSARiskDisposals)
+		}
+	}
+	if len(sameBatch) == 0 {
+		// 没有批次号的历史任务（currentBatch == 0）也走这里，保持宽松继承。
+		return historical, nil
+	}
+
+	riskIds := make([]int64, 0, len(sameBatch))
+	seen := make(map[int64]struct{}, len(sameBatch))
+	for _, disposal := range sameBatch {
+		if disposal.SSARiskID == 0 {
+			continue
+		}
+		if _, ok := seen[disposal.SSARiskID]; ok {
+			continue
+		}
+		seen[disposal.SSARiskID] = struct{}{}
+		riskIds = append(riskIds, disposal.SSARiskID)
+	}
+
+	locationById := make(map[int64]string, len(riskIds))
+	if len(riskIds) > 0 {
+		var risks []schema.SSARisk
+		if err := db.New().Model(&schema.SSARisk{}).
+			Select("id, code_source_url, code_range, program_name, line").
+			Where("id IN (?)", riskIds).
+			Find(&risks).Error; err != nil {
+			return nil, utils.Errorf("GetSSARiskDisposalsWithInheritance failed to query disposal risks: %v", err)
+		}
+		for i := range risks {
+			locationById[int64(risks[i].ID)] = risks[i].SourceLocation()
+		}
+	}
+
+	targetLocation := risk.SourceLocation()
+	result := make([]schema.SSARiskDisposals, 0, len(sameBatch)+len(historical))
+	for _, disposal := range sameBatch {
+		if disposal.SSARiskID == int64(risk.ID) {
+			result = append(result, disposal)
+			continue
+		}
+		// 没有行号的 Risk 没有位置身份，不能靠位置继承。
+		if targetLocation == "" {
+			continue
+		}
+		if locationById[disposal.SSARiskID] == targetLocation {
+			result = append(result, disposal)
+		}
+	}
+	return append(result, historical...), nil
 }
 
 func DeleteSSARiskDisposals(db *gorm.DB, req *ypb.DeleteSSARiskDisposalsRequest) (int64, error) {
@@ -163,10 +247,9 @@ func DeleteSSARiskDisposals(db *gorm.DB, req *ypb.DeleteSSARiskDisposalsRequest)
 	return deletedCount, nil
 }
 
-// GetSSARiskDisposalsWithTaskInfo 获取包含扫描任务信息的处置数据，携带审计信息
+// GetSSARiskDisposalsWithTaskInfo 获取包含扫描任务信息的处置数据，携带审计信息。
+// 继承规则与 GetSSARiskDisposalsWithInheritance 相同。
 func GetSSARiskDisposalsWithTaskInfo(db *gorm.DB, request *ypb.GetSSARiskDisposalRequest) ([]*ypb.SSARiskDisposalData, error) {
-	disposalTable := schema.TableSSARiskDisposals
-	taskTable := schema.TableSyntaxFlowScanTask
 	if request == nil {
 		return nil, utils.Error("GetSSARiskDisposalsWithTaskInfo failed: GetSSARiskDisposalRequest is nil")
 	}
@@ -197,14 +280,8 @@ func GetSSARiskDisposalsWithTaskInfo(db *gorm.DB, request *ypb.GetSSARiskDisposa
 		return getDirectDisposalsWithTaskInfo(db, queryRiskId)
 	}
 
-	// 审计携带
-	var disposals []schema.SSARiskDisposals
-	if err := db.Model(&schema.SSARiskDisposals{}).
-		Joins("JOIN "+taskTable+" ON "+disposalTable+".task_id = "+taskTable+".task_id").
-		Where(disposalTable+".risk_feature_hash = ? AND "+taskTable+".scan_batch <= ?",
-			risk.RiskFeatureHash, currentTask.ScanBatch).
-		Order(taskTable + ".scan_batch DESC, " + disposalTable + ".updated_at DESC").
-		Find(&disposals).Error; err != nil {
+	disposals, err := getInheritedSSARiskDisposals(db, &risk, currentTask.ScanBatch)
+	if err != nil {
 		return nil, utils.Errorf("GetSSARiskDisposalsWithTaskInfo failed: %v", err)
 	}
 	return convertDisposalsToGRPCModel(db, disposals)

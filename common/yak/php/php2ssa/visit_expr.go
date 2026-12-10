@@ -62,6 +62,16 @@ func (y *builder) VisitExpression(raw phpparser.IExpressionContext) (v ssa.Value
 	if raw.GetChildCount() == 0 {
 		return y.EmitUndefined("")
 	}
+	// The grammar also accepts these keyword tokens as namespace identifiers.
+	// In a standalone expression they denote PHP's built-in scalar constants.
+	if token := raw.GetStart(); token != nil && token == raw.GetStop() {
+		switch token.GetTokenType() {
+		case phpparser.PHPParserBooleanConstant:
+			return y.EmitConstInst(strings.EqualFold(token.GetText(), "true"))
+		case phpparser.PHPParserNull:
+			return y.EmitConstInstNil()
+		}
+	}
 
 	switch ret := raw.(type) {
 	case *phpparser.CloneExpressionContext:
@@ -217,7 +227,7 @@ func (y *builder) VisitExpression(raw phpparser.IExpressionContext) (v ssa.Value
 		} else if i := ret.String_(); i != nil {
 			return y.VisitString_(i)
 		} else if ret.Label() != nil {
-			return y.EmitConstInst(i.GetText())
+			return y.EmitConstInst(ret.Label().GetText())
 		} else {
 			log.Warnf("PHP Scalar Expr Failed: %s", ret.GetText())
 		}
@@ -268,7 +278,7 @@ func (y *builder) VisitExpression(raw phpparser.IExpressionContext) (v ssa.Value
 		case "%":
 			o = ssa.OpMod
 		case ".":
-			o = ssa.OpAdd
+			return y.EmitBinOp(ssa.OpAdd, y.phpStringPart(op1), y.phpStringPart(op2))
 		default:
 			log.Errorf("unexpected op: %v", opStr)
 			return y.EmitUndefined("")
@@ -1669,8 +1679,7 @@ func (y *builder) reduceAssignCalcExpressionEx(operator string, leftValues ssa.V
 	case "%=":
 		rightValue = y.EmitBinOp(ssa.OpMod, leftValues, rightValue)
 	case ".=":
-		rightValue = y.EmitBinOp(ssa.OpAdd, leftValues, rightValue)
-		// rightValue = y.EmitBinOp(ssa.OpAdd, leftValues, rightValue)
+		rightValue = y.EmitBinOp(ssa.OpAdd, y.phpStringPart(leftValues), y.phpStringPart(rightValue))
 	case "&=":
 		rightValue = y.EmitBinOp(ssa.OpAnd, leftValues, rightValue)
 	case "|=":
@@ -1693,7 +1702,35 @@ func (y *builder) reduceAssignCalcExpressionEx(operator string, leftValues ssa.V
 	return rightValue
 }
 
-// VisitLeftVariable
+func (y *builder) readArrayVariable(name string) ssa.Value {
+	switch name {
+	case "$_GET", "$_POST", "$_REQUEST", "$_SERVER", "$_COOKIE", "$_ENV", "$_SESSION", "$_FILES":
+	default:
+		return y.ReadValue(name)
+	}
+	// Both sides of a keyed assignment must resolve the same root. Look
+	// in the current SSA scope first so an explicit rebinding takes effect.
+	var root ssa.Value
+	if variable := ssa.ReadVariableFromScopeAndParent(y.CurrentBlock.ScopeTable, name); variable != nil {
+		root = variable.GetValue()
+	}
+	if utils.IsNil(root) {
+		source := strings.TrimPrefix(name, "$")
+		if name == "$_SERVER" {
+			root, _ = y.GetProgram().GetApplication().GetGlobalVariable(source)
+		}
+		if utils.IsNil(root) {
+			root = y.EmitUndefined(source)
+		}
+		y.AssignVariable(y.CreateVariable(name), root)
+		y.AssignVariable(y.CreateVariable(source), root)
+	}
+	for _, source := range y.consumeDynamicVariableSources(name) {
+		root.AddMask(source)
+	}
+	return root
+}
+
 func (y *builder) VisitLeftVariable(raw phpparser.IFlexiVariableContext) *ssa.Variable {
 	if y == nil || raw == nil || y.IsStop() {
 		return nil
@@ -1715,7 +1752,7 @@ func (y *builder) VisitLeftVariable(raw phpparser.IFlexiVariableContext) *ssa.Va
 		if len(suffixes) == 0 {
 			return y.CreateVariable(variable)
 		}
-		base := y.ReadValue(variable)
+		base := y.readArrayVariable(variable)
 		if utils.IsNil(base) {
 			base = y.EmitUndefined(variable)
 			y.AssignVariable(y.CreateVariable(variable), base)
@@ -1802,51 +1839,17 @@ func (y *builder) VisitRightValue(raw phpparser.IFlexiVariableContext) ssa.Value
 	switch i := raw.(type) {
 	case *phpparser.CustomVariableContext:
 		variable := y.VisitVariable(i.Variable())
-		var (
-			position     = ""
-			force_create = ""
-		)
-
-		handler := func() ssa.Value {
-			app := y.GetProgram().GetApplication()
-			if g, ok := app.GetGlobalVariable(position); ok {
-				return g
-			}
-			return nil
-		}
-
-		switch variable {
-		case "$GLOBALS":
-			force_create = "GLOBALS"
-		case "$_GET":
-			force_create = "_GET"
-		case "$_POST":
-			force_create = "_POST"
-		case "$_REQUEST":
-			force_create = "_REQUEST"
-		case "$_SERVER":
-			position = "_SERVER"
-		case "$_COOKIE":
-			force_create = "_COOKIE"
-		case "$_ENV":
-			force_create = "_ENV"
-		case "$_SESSION":
-			force_create = "_SESSION"
-		case "$_FILES":
-			force_create = "_FILES"
-		}
-		if position != "" {
-			return applyVariableSquareCurly(handler(), i.Variable())
-		} else if force_create != "" {
-			createVariable := y.CreateVariable(force_create)
-			val := y.EmitUndefined(force_create)
+		// $GLOBALS exposes the symbol table itself. Keep its symbolic lookup
+		// independent of the current function's input-array bindings.
+		if variable == "$GLOBALS" {
+			root := y.EmitUndefined("GLOBALS")
 			for _, source := range y.consumeDynamicVariableSources(variable) {
-				val.AddMask(source)
+				root.AddMask(source)
 			}
-			y.AssignVariable(createVariable, val)
-			return applyVariableSquareCurly(val, i.Variable())
+			y.AssignVariable(y.CreateVariable("GLOBALS"), root)
+			return applyVariableSquareCurly(root, i.Variable())
 		}
-		return applyVariableSquareCurly(y.ReadValue(variable), i.Variable())
+		return applyVariableSquareCurly(y.readArrayVariable(variable), i.Variable())
 	case *phpparser.IndexVariableContext:
 		obj := y.VisitRightValue(i.FlexiVariable())
 		key := y.VisitIndexMemberCallKey(i.IndexMemberCallKey())

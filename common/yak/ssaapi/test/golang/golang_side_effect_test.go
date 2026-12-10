@@ -254,10 +254,10 @@ func Test_SideEffect_Bind(t *testing.T) {
 
 	code = `package main
 
-	func main(){
+	func run(enabled bool){
 		a := 0
 		f := func() {
-			if true {
+			if enabled {
 				a = 2
 			}else{
 
@@ -275,17 +275,17 @@ func Test_SideEffect_Bind(t *testing.T) {
 			b #-> as $b
 			c #-> as $c
 	`, map[string][]string{
-			"b": {"2", "1", "true"},
+			"b": {"2", "1", "Parameter-enabled"},
 			"c": {"2", "1"},
 		}, ssaapi.WithLanguage(ssaconfig.GO))
 	})
 
 	code = `package main
 
-	func main(){
+	func run(enabled bool){
 		a := 0
 		f := func() {
-			if true {
+			if enabled {
 				a = 2
 			}else{
 
@@ -303,17 +303,17 @@ func Test_SideEffect_Bind(t *testing.T) {
 			b #-> as $b
 			c #-> as $c
 	`, map[string][]string{
-			"b": {"2", "0", "true"},
+			"b": {"2", "0", "Parameter-enabled"},
 			"c": {"1"},
 		}, ssaapi.WithLanguage(ssaconfig.GO))
 	})
 
 	code = `package main
 
-		func main(){
+		func run(enabled bool){
 		    a := 0
 			f := func() {
-			    if true {
+			    if enabled {
 			        a = 2
 			    }else{
 	
@@ -335,7 +335,7 @@ func Test_SideEffect_Bind(t *testing.T) {
 			c #-> as $c
 			d #-> as $d
 	`, map[string][]string{
-			"b": {"1", "2", "3", "true"},
+			"b": {"1", "2", "3", "Parameter-enabled"},
 			"c": {"2", "1"},
 			"d": {"2", "3"},
 		}, ssaapi.WithLanguage(ssaconfig.GO))
@@ -343,7 +343,7 @@ func Test_SideEffect_Bind(t *testing.T) {
 
 	code = `package main
 
-	func main(){
+	func run(enabled bool){
 		a := 1
 		f1 := func() {
 			a = 2
@@ -351,7 +351,7 @@ func Test_SideEffect_Bind(t *testing.T) {
 		{
 			a := 3	 
 			f2 := func() {
-				if true{
+				if enabled {
 					f1()
 				}else{
 					a = 4
@@ -370,7 +370,7 @@ func Test_SideEffect_Bind(t *testing.T) {
 			c #-> as $c
 			d #-> as $d
 	`, map[string][]string{
-			"b": {"3", "4", "true"},
+			"b": {"3", "4", "Parameter-enabled"},
 			"c": {"3", "4"},
 			"d": {"1", "2"},
 		}, ssaapi.WithLanguage(ssaconfig.GO))

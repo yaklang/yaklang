@@ -2,8 +2,11 @@ package sfreport
 
 import (
 	"bytes"
+	"encoding/json"
 	"io"
+	"net/url"
 	"path"
+	"regexp"
 	"strings"
 
 	"github.com/yaklang/yaklang/common/consts"
@@ -79,6 +82,10 @@ type SarifReport struct {
 	// the risk feature hash (the SARIF fingerprint). A later mode replaces that
 	// result instead of reporting the finding twice.
 	sarifResultByFeature map[string]int
+	// sarifResultByHash indexes the same results by the risk row hash. The
+	// cover decision names the exact row to drop; a feature hash is shared by
+	// findings in different files, so it cannot identify one.
+	sarifResultByHash map[string]int
 	// sinceFlush counts findings appended since the last snapshot, so a long
 	// scan publishes intermediate documents instead of only the final one.
 	sinceFlush int
@@ -280,14 +287,19 @@ func (r *SarifReport) rememberSarifResult(risk *schema.SSARisk) {
 	if r == nil || risk == nil || r.run == nil {
 		return
 	}
-	key := sarifFeatureKey(risk)
-	if key == "" {
-		return
+	index := len(r.run.Results)
+	if key := sarifFeatureKey(risk); key != "" {
+		if r.sarifResultByFeature == nil {
+			r.sarifResultByFeature = map[string]int{}
+		}
+		r.sarifResultByFeature[key] = index
 	}
-	if r.sarifResultByFeature == nil {
-		r.sarifResultByFeature = map[string]int{}
+	if hash := strings.TrimSpace(risk.Hash); hash != "" {
+		if r.sarifResultByHash == nil {
+			r.sarifResultByHash = map[string]int{}
+		}
+		r.sarifResultByHash[hash] = index
 	}
-	r.sarifResultByFeature[key] = len(r.run.Results)
 }
 
 func sarifFeatureKey(risk *schema.SSARisk) string {
@@ -312,11 +324,7 @@ func (r *SarifReport) ApplyRiskUpdate(item schema.RiskUpdateItem) error {
 		r.removeSarifResult(strings.TrimSpace(item.OldHash))
 	case schema.RiskUpdateCreate, schema.RiskUpdateUpdate:
 		if item.OldHash != "" {
-			feature := sarifFeatureKey(item.Risk)
-			if feature == "" {
-				feature = strings.TrimSpace(item.OldHash)
-			}
-			r.removeSarifResult(feature)
+			r.removeSarifResult(strings.TrimSpace(item.OldHash))
 		}
 		r.appendRisk(item.Risk)
 	}
@@ -358,7 +366,7 @@ func locationFromRisk(risk *schema.SSARisk) *sarif.Location {
 	if risk == nil {
 		return nil
 	}
-	uri := strings.TrimSpace(risk.CodeSourceUrl)
+	uri := normalizeSarifURI(risk.CodeSourceUrl)
 	if uri == "" || risk.Line <= 0 {
 		return nil
 	}
@@ -366,6 +374,7 @@ func locationFromRisk(risk *schema.SSARisk) *sarif.Location {
 	if language := strings.TrimSpace(risk.Language); language != "" {
 		region.WithSourceLanguage(language)
 	}
+	applyRiskCodeRange(region, risk.CodeRange)
 	return sarif.NewLocation().WithPhysicalLocation(
 		sarif.NewPhysicalLocation().
 			WithArtifactLocation(sarif.NewArtifactLocation().WithUri(uri)).
@@ -373,24 +382,66 @@ func locationFromRisk(risk *schema.SSARisk) *sarif.Location {
 	)
 }
 
-// removeSarifResult drops the alert of a covered finding. The index is the
-// feature hash, which is also the SARIF fingerprint.
-func (r *SarifReport) removeSarifResult(feature string) {
-	feature = strings.TrimSpace(feature)
-	if feature == "" || r == nil || r.run == nil || r.sarifResultByFeature == nil {
+// applyRiskCodeRange restores the source columns a persisted risk already
+// carries. Without them every finding on one line gets an identical region,
+// so two statements cannot be told apart in a SARIF viewer.
+func applyRiskCodeRange(region *sarif.Region, raw string) {
+	if region == nil || strings.TrimSpace(raw) == "" {
 		return
 	}
-	idx, ok := r.sarifResultByFeature[feature]
-	delete(r.sarifResultByFeature, feature)
+	var codeRange struct {
+		StartLine   int `json:"start_line"`
+		StartColumn int `json:"start_column"`
+		EndLine     int `json:"end_line"`
+		EndColumn   int `json:"end_column"`
+	}
+	if err := json.Unmarshal([]byte(raw), &codeRange); err != nil {
+		return
+	}
+	if codeRange.StartLine > 0 {
+		region.WithStartLine(codeRange.StartLine)
+	}
+	if codeRange.StartColumn > 0 {
+		region.WithStartColumn(codeRange.StartColumn)
+	}
+	if codeRange.EndLine > 0 {
+		region.WithEndLine(codeRange.EndLine)
+	}
+	if codeRange.EndColumn > 0 {
+		region.WithEndColumn(codeRange.EndColumn)
+	}
+}
+
+// removeSarifResult drops the alert of one covered finding. The key is the
+// row hash the cover decision names; a feature hash is only a fingerprint and
+// may describe findings in several files, so it is used as a fallback for
+// callers that predate row-hash updates.
+func (r *SarifReport) removeSarifResult(key string) {
+	key = strings.TrimSpace(key)
+	if key == "" || r == nil || r.run == nil {
+		return
+	}
+	idx, ok := r.sarifResultByHash[key]
+	if !ok {
+		idx, ok = r.sarifResultByFeature[key]
+	}
+	delete(r.sarifResultByHash, key)
+	delete(r.sarifResultByFeature, key)
 	if !ok || idx < 0 || idx >= len(r.run.Results) {
 		return
 	}
 	last := len(r.run.Results) - 1
 	if idx != last {
-		moved := r.run.Results[last]
-		r.run.Results[idx] = moved
-		if key := sarifResultFeature(moved); key != "" {
-			r.sarifResultByFeature[key] = idx
+		r.run.Results[idx] = r.run.Results[last]
+		for hash, i := range r.sarifResultByHash {
+			if i == last {
+				r.sarifResultByHash[hash] = idx
+			}
+		}
+		for feature, i := range r.sarifResultByFeature {
+			if i == last {
+				r.sarifResultByFeature[feature] = idx
+			}
 		}
 	}
 	r.run.Results = r.run.Results[:last]
@@ -506,9 +557,10 @@ func sarifSecuritySeverityFor(severity schema.SyntaxFlowSeverity) string {
 	return "5.0"
 }
 
-// sarifRuleTags mirrors what the previous report path attached: a plain
-// "security" tag plus the rule identity. GitHub's SARIF parser rejects tags
-// that are not strings, so every entry is coerced.
+var sarifCWENumber = regexp.MustCompile("(?i)^(?:CWE-)?([0-9]+)$")
+
+// sarifRuleTags preserves the first occurrence of each tag and canonicalizes
+// CWE identifiers shared by rule metadata and risk metadata.
 func sarifRuleTags(rule *schema.SyntaxFlowRule, risk *schema.SSARisk) []string {
 	seen := map[string]struct{}{}
 	tags := make([]string, 0, 4)
@@ -523,12 +575,33 @@ func sarifRuleTags(rule *schema.SyntaxFlowRule, risk *schema.SSARisk) []string {
 		seen[value] = struct{}{}
 		tags = append(tags, value)
 	}
+	addTags := func(raw string) {
+		for _, tag := range strings.Split(raw, "|") {
+			tag = strings.TrimSpace(tag)
+			if len(tag) > 4 && strings.EqualFold(tag[:4], "CWE-") && sarifCWENumber.MatchString(tag) {
+				tag = "CWE-" + tag[4:]
+			}
+			add(tag)
+		}
+	}
+	addCWEs := func(cwes schema.StringArray) {
+		for _, raw := range cwes {
+			for _, cwe := range strings.Split(raw, "|") {
+				if parts := sarifCWENumber.FindStringSubmatch(strings.TrimSpace(cwe)); parts != nil {
+					add("CWE-" + parts[1])
+				}
+			}
+		}
+	}
 
 	add("security")
 	add(rule.RuleName)
-	add(rule.Tag)
+	addTags(rule.Tag)
+	addCWEs(rule.CWE)
 	if risk != nil {
-		add(risk.RiskType)
+		addTags(risk.RiskType)
+		addTags(risk.Tags)
+		addCWEs(risk.CWE)
 	}
 	return tags
 }
@@ -806,7 +879,13 @@ func normalizeSarifURI(raw string) string {
 		uri = uri[idx+2:]
 	}
 	uri = strings.TrimPrefix(uri, "/")
-	return path.Clean(uri)
+	cleaned := path.Clean(uri)
+	if cleaned == "." {
+		return ""
+	}
+	// An artifact URI is a URI reference, not a filesystem path. A literal
+	// '#' starts a fragment and a space is invalid, so both must be escaped.
+	return (&url.URL{Path: cleaned}).EscapedPath()
 }
 
 // ConvertSyntaxFlowResultToSarifRun keeps the single-result helper for callers

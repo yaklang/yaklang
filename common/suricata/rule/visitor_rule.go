@@ -1,13 +1,87 @@
 package rule
 
 import (
+	"strings"
+	"unicode/utf8"
+
 	"github.com/davecgh/go-spew/spew"
+	"github.com/yaklang/antlr/v4"
 	"github.com/yaklang/yaklang/common/go-funk"
 	"github.com/yaklang/yaklang/common/log"
 	"github.com/yaklang/yaklang/common/suricata/parser"
 	"github.com/yaklang/yaklang/common/utils"
-	"strings"
 )
+
+type ruleWithConfig struct {
+	rule Rule
+	cfg  ContentRuleConfig
+}
+
+func internRuleAction(s string) string {
+	switch s {
+	case "alert":
+		return "alert"
+	case "drop":
+		return "drop"
+	case "pass":
+		return "pass"
+	case "reject":
+		return "reject"
+	case "rejectsrc":
+		return "rejectsrc"
+	case "rejectdst":
+		return "rejectdst"
+	case "rejectboth":
+		return "rejectboth"
+	default:
+		return strings.Clone(s)
+	}
+}
+
+func internRuleProtocol(s string) string {
+	switch s {
+	case "tcp":
+		return "tcp"
+	case "http":
+		return "http"
+	case "http1":
+		return "http1"
+	case "http2":
+		return "http2"
+	case "udp":
+		return "udp"
+	case "tls":
+		return "tls"
+	case "dns":
+		return "dns"
+	case "ip":
+		return "ip"
+	case "ipv4":
+		return "ipv4"
+	case "ipv6":
+		return "ipv6"
+	case "smb":
+		return "smb"
+	case "icmp":
+		return "icmp"
+	case "icmpv6":
+		return "icmpv6"
+	case "ssh":
+		return "ssh"
+	case "ftp":
+		return "ftp"
+	case "smtp":
+		return "smtp"
+	case "tcp-pkt":
+		return "tcp-pkt"
+	case "dcerpc":
+		return "dcerpc"
+	case "pkthdr":
+		return "pkthdr"
+	default:
+		return strings.Clone(s)
+	}
+}
 
 func (v *RuleSyntaxVisitor) Errorf(msg string, items ...interface{}) {
 	if len(items) == 0 {
@@ -31,11 +105,29 @@ func (v *RuleSyntaxVisitor) VisitRules(ctx *parser.RulesContext) interface{} {
 		return nil
 	}
 
-	for _, rule := range ctx.AllRule_() {
-		if rule == nil {
+	rulesList := ctx.GetR()
+	if len(rulesList) == 0 {
+		return nil
+	}
+	v.ensureContentSlab(min(512, max(2, len(rulesList)*2)))
+	slab := make([]ruleWithConfig, len(rulesList))
+	totalTokens := len(v.Tokens)
+	for idx, rawRule := range rulesList {
+		if rawRule == nil {
 			continue
 		}
-		v.VisitRule(rule.(*parser.RuleContext))
+		rc := rawRule.(*parser.RuleContext)
+		nextStart := totalTokens
+		for look := idx + 1; look < len(rulesList); look++ {
+			if rulesList[look] != nil {
+				if st := rulesList[look].GetStart(); st != nil && st.GetTokenIndex() >= 0 {
+					nextStart = st.GetTokenIndex()
+					break
+				}
+			}
+		}
+		holder := &slab[idx]
+		v.visitRuleInto(rc, &holder.rule, &holder.cfg, nextStart)
 	}
 	return nil
 }
@@ -54,7 +146,30 @@ func trim(s string) string {
 	return strings.TrimSpace(s)
 }
 
+func (v *RuleSyntaxVisitor) spanText(startTok, stopTok antlr.Token) string {
+	if startTok == nil || stopTok == nil {
+		return ""
+	}
+	s, e := startTok.GetStart(), stopTok.GetStop()
+	if s < 0 || e < s {
+		return ""
+	}
+	if v != nil {
+		if v.ChunkASCII && e < len(v.CompileRaw) {
+			return v.CompileRaw[s : e+1]
+		}
+		if v.CharStream != nil && e < v.CharStream.Size() {
+			return v.CharStream.GetText(s, e)
+		}
+	}
+	return ""
+}
+
 func (v *RuleSyntaxVisitor) VisitRule(rule *parser.RuleContext) interface{} {
+	return v.visitRuleInto(rule, new(Rule), new(ContentRuleConfig), len(v.Tokens))
+}
+
+func (v *RuleSyntaxVisitor) visitRuleInto(rule *parser.RuleContext, ruleIns *Rule, cfg *ContentRuleConfig, nextRuleStartTok int) interface{} {
 	if rule == nil {
 		return nil
 	}
@@ -63,38 +178,56 @@ func (v *RuleSyntaxVisitor) VisitRule(rule *parser.RuleContext) interface{} {
 			start := rule.GetStart()
 			end := rule.GetStop()
 			v.Errorf("visit rule %v (%v:%v-%v:%v) failed: %v",
-				rule.GetText(),
+				v.spanText(start, end),
 				start.GetLine(), start.GetColumn(),
 				end.GetLine(), end.GetColumn(),
 				err,
 			)
 		}
 	}()
-	ruleIns := &Rule{
-		Raw: strings.TrimSpace(rule.GetText()),
+	startTok := rule.GetStart()
+	stopTok := rule.GetStop()
+	var data string
+	if startTok != nil && stopTok != nil {
+		if orig, ok := v.OrigLines[startTok.GetLine()]; ok {
+			data = orig
+		} else {
+			data = v.spanText(startTok, stopTok)
+		}
 	}
-	end := rule.GetStop().GetStop()
-	if len(v.Raw) > end {
-		end += 1
+	rawStr := data
+	if !v.ChunkASCII && (!utf8.ValidString(data) || strings.ContainsRune(data, utf8.RuneError)) {
+		rawStr = utils.EscapeInvalidUTF8Byte([]byte(data))
+	} else {
+		rawStr = strings.Clone(data)
 	}
-	data := v.CompileRaw[rule.GetStart().GetStart():end]
-	ruleIns.Raw = utils.EscapeInvalidUTF8Byte([]byte(data))
-	ruleIns.ContentRuleConfig = &ContentRuleConfig{}
+	direction := "->"
+	if dirTok := rule.GetDir(); dirTok != nil {
+		switch dirTok.GetTokenType() {
+		case parser.SuricataRuleParserBothDirect:
+			direction = "<>"
+		case parser.SuricataRuleParserTransDirect:
+			direction = "=>"
+		}
+	}
+	ruleIns.Raw = rawStr
+	ruleIns.ContentRuleConfig = cfg
+	ruleIns.Action = internRuleAction(trim(v.tokenSpan(rule.GetAct())))
+	ruleIns.Protocol = internRuleProtocol(trim(v.tokenSpan(rule.GetProto())))
+	ruleIns.Direction = direction
 
-	/*
-		fill rules protocol src dst info
-	*/
-	action := rule.Action_()
-	ruleIns.Action = trim(action.GetText())
-	ruleIns.Protocol = trim(rule.Protocol().GetText())
-	ruleIns.Direction = "->"
-	if rule.BothDirect() != nil {
-		ruleIns.Direction = "<>"
+	if sa, _ := rule.GetSrcAddr().(*parser.AddressContext); sa != nil {
+		ruleIns.SourceAddress = v.VisitAddress(sa)
 	}
-	ruleIns.SourceAddress = v.VisitSrcAddress(rule.Src_address().(*parser.Src_addressContext))
-	ruleIns.DestinationAddress = v.VisitDstAddress(rule.Dest_address().(*parser.Dest_addressContext))
-	ruleIns.SourcePort = v.VisitSrcPort(rule.Src_port().(*parser.Src_portContext))
-	ruleIns.DestinationPort = v.VisitDstPort(rule.Dest_port().(*parser.Dest_portContext))
+	if da, _ := rule.GetDstAddr().(*parser.AddressContext); da != nil {
+		ruleIns.DestinationAddress = v.VisitAddress(da)
+	}
+	if sp, _ := rule.GetSrcPort().(*parser.PortContext); sp != nil {
+		ruleIns.SourcePort = v.VisitPortRule(sp)
+	}
+	if dp, _ := rule.GetDstPort().(*parser.PortContext); dp != nil {
+		ruleIns.DestinationPort = v.VisitPortRule(dp)
+	}
 
 	valid := ruleIns.Action != "" && ruleIns.Protocol != "" &&
 		ruleIns.SourcePort != nil && ruleIns.DestinationPort != nil &&
@@ -109,13 +242,13 @@ func (v *RuleSyntaxVisitor) VisitRule(rule *parser.RuleContext) interface{} {
 	/*
 		parse contents
 	*/
-	params := rule.Params()
+	params, _ := rule.GetPrm().(*parser.ParamsContext)
 	if params == nil {
 		v.Errorf("params cannot be empty")
 		return nil
 	}
 
-	err := v.VisitParams(params.(*parser.ParamsContext), ruleIns)
+	err := v.visitParamsTokens(params, ruleIns, nextRuleStartTok)
 	if err != nil {
 		v.Errorf("visit params failed: %v", err)
 		return nil

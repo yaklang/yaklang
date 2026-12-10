@@ -36,10 +36,18 @@ type diffOnlyLister interface {
 func (f fileSystemAction) listDir(absPath string, query url.Values) ([]fs.DirEntry, error) {
 	if isDiffOnlyQuery(query) {
 		if d, ok := f.fs.(diffOnlyLister); ok {
-			return d.ReadDirDiff(absPath)
+			entries, err := d.ReadDirDiff(absPath)
+			if err != nil {
+				return nil, err
+			}
+			return filesys.FilterSystemMetadataEntries(entries), nil
 		}
 	}
-	return f.fs.ReadDir(absPath)
+	entries, err := f.fs.ReadDir(absPath)
+	if err != nil {
+		return nil, err
+	}
+	return filesys.FilterSystemMetadataEntries(entries), nil
 }
 
 // isDiffOnlyQuery reports whether the listing request carries the
@@ -293,6 +301,7 @@ func (f *fileSystemAction) searchFileResources(
 		if err != nil {
 			return utils.Wrapf(err, "cannot read dir[%s]", directory)
 		}
+		entries = filesys.FilterSystemMetadataEntries(entries)
 		for _, entry := range entries {
 			path := f.fs.Join(directory, entry.Name())
 			if entry.IsDir() {

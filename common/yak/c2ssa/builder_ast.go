@@ -1,4 +1,4 @@
-﻿package c2ssa
+package c2ssa
 
 import (
 	"strconv"
@@ -65,6 +65,10 @@ func (b *astbuilder) prebuildExternalDeclaration(ast *cparser.ExternalDeclaratio
 	recoverRange := b.SetRange(&ast.BaseParserRuleContext)
 	defer recoverRange()
 
+	if unit := ast.TranslationUnit(); unit != nil {
+		b.prebuildTranslationUnit(unit.(*cparser.TranslationUnitContext))
+		return
+	}
 	if fod := ast.FunctionOrDeclaration(); fod != nil {
 		b.buildFunctionOrDeclaration(fod.(*cparser.FunctionOrDeclarationContext))
 		return
@@ -85,7 +89,9 @@ func (b *astbuilder) buildExternalDeclaration(ast *cparser.ExternalDeclarationCo
 	recoverRange := b.SetRange(&ast.BaseParserRuleContext)
 	defer recoverRange()
 
-	if fod := ast.FunctionOrDeclaration(); fod != nil {
+	if unit := ast.TranslationUnit(); unit != nil {
+		b.buildTranslationUnit(unit.(*cparser.TranslationUnitContext))
+	} else if fod := ast.FunctionOrDeclaration(); fod != nil {
 		b.buildFunctionOrDeclaration(fod.(*cparser.FunctionOrDeclarationContext))
 	} else if e := ast.Expression(); e != nil {
 		b.buildExpression(e.(*cparser.ExpressionContext), false)
@@ -115,27 +121,28 @@ func (b *astbuilder) buildFunctionOrDeclaration(ast *cparser.FunctionOrDeclarati
 			if cIsFunctionPrototypeDeclarator(decl) {
 				kind = FUNC_KIND
 			}
-			left, right, _ := b.buildDeclarator(decl, kind)
 			if kind == FUNC_KIND {
+				_, right, _ := b.buildDeclarator(decl, kind)
 				if fn, ok := ssa.ToFunction(right); ok {
 					if name := fn.GetName(); name != "" {
 						variable := b.CreateLocalVariable(name)
 						b.AssignVariable(variable, fn)
 					}
 				}
-			} else if left != nil && rest != nil {
-				if e := rest.Initializer(); e != nil {
-					initial := b.buildInitializer(e.(*cparser.InitializerContext), ssatype)
-					b.AssignVariable(left, initial)
-				} else if left.GetValue() == nil {
-					b.AssignVariable(left, b.GetDefaultValue(ssatype))
+			} else {
+				var init cparser.IInitializerContext
+				if rest != nil {
+					init = rest.Initializer()
 				}
-			} else if left != nil && left.GetValue() == nil {
-				b.AssignVariable(left, b.GetDefaultValue(ssatype))
+				b.declareFileObject(ds, decl, init, ssatype)
 			}
 			if rest != nil {
 				for _, extra := range rest.AllInitDeclarator() {
-					b.buildInitDeclarator(extra.(*cparser.InitDeclaratorContext), ssatype)
+					if d, ok := extra.Declarator().(*cparser.DeclaratorContext); ok && !cIsFunctionPrototypeDeclarator(d) {
+						b.declareFileObject(ds, d, extra.Initializer(), ssatype)
+					} else {
+						b.buildInitDeclarator(extra.(*cparser.InitDeclaratorContext), ssatype)
+					}
 				}
 			}
 		}
@@ -191,9 +198,9 @@ func (b *astbuilder) buildFunctionFromDeclarator(
 		b.AssignVariable(variable, newFunc)
 	}
 	store := b.StoreFunctionBuilder()
-	capturedDecl := decl
-	capturedDL := dl
-	capturedBody := body
+	capturedDecl := ssa.DetachAST(decl)
+	capturedDL := ssa.DetachAST(dl)
+	capturedBody := ssa.DetachAST(body)
 	log.Debugf("add function funcName = %s", funcName)
 	newFunc.AddLazyBuilder(func() {
 		log.Debugf("build function funcName = %s", funcName)
@@ -277,10 +284,12 @@ func (b *astbuilder) buildDirectDeclarator(ast *cparser.DirectDeclaratorContext,
 		firstSuffix := suffixes[0].(*cparser.DeclaratorSuffixContext)
 		if firstSuffix.ArraySuffix() != nil {
 			// 鏁扮粍绫诲瀷锛氬厛鍒涘缓鍙橀噺鍚嶏紝鐒跺悗澶勭悊鏁扮粍缁村害
+			if kind == PARAM_KIND {
+				return nil, b.NewParam(identifierName), nil
+			}
 			if kind == VARIABLE_KIND {
 				variable = b.CreateLocalVariable(identifierName)
 			}
-			value = b.EmitConstInst(identifierName)
 		} else if firstSuffix.FunctionSuffix() != nil {
 			// 鍑芥暟绫诲瀷锛氭牴鎹?kind 鍒涘缓鍑芥暟
 			// 閲嶇敤 buildIdentifierDeclarator 鐨勯€昏緫锛屽彧鍙?value 閮ㄥ垎
@@ -418,11 +427,9 @@ func (b *astbuilder) buildDeclaratorSuffix(ast *cparser.DeclaratorSuffixContext,
 		if e := arraySuffix.Expression(); e != nil {
 			base, _ = b.buildExpression(e.(*cparser.ExpressionContext), false)
 		}
-		if c1, ok := ssa.ToConstInst(value); ok {
-			if c2, ok := ssa.ToConstInst(base); ok {
-				i1, _ := strconv.Atoi(c1.String())
-				i2, _ := strconv.Atoi(c2.String())
-				base = b.EmitConstInst(i1 * i2)
+		if c1, ok := ssa.ToConstInst(value); ok && c1.IsNumber() {
+			if c2, ok := ssa.ToConstInst(base); ok && c2.IsNumber() {
+				base = b.EmitConstInst(c1.Number() * c2.Number())
 			}
 		}
 		if utils.IsNil(base) {
@@ -709,10 +716,12 @@ func (b *astbuilder) buildParameterDeclaration(ast *cparser.ParameterDeclaration
 		var param ssa.Value
 		ssatyp := b.buildDeclarationSpecifier(d.(*cparser.DeclarationSpecifierContext))
 		if d := ast.Declarator(); d != nil {
-			_, param, _ = b.buildDeclarator(d.(*cparser.DeclaratorContext), PARAM_KIND)
-			// if ssatyp != nil && param != nil {
-			// 	param.SetType(ssatyp)
-			// }
+			decl := d.(*cparser.DeclaratorContext)
+			_, param, _ = b.buildDeclarator(decl, PARAM_KIND)
+			ssatyp = declaredObjectType(ssatyp, decl)
+			if p, ok := ssa.ToParameter(param); ok {
+				p.SetType(ssatyp)
+			}
 		} else if a := ast.AbstractDeclarator(); a != nil {
 			ssatyp = b.buildAbstractDeclarator(a.(*cparser.AbstractDeclaratorContext), ssatyp)
 		}
@@ -874,6 +883,24 @@ func (b *astbuilder) buildDeclaration(ast *cparser.DeclarationContext) {
 	if d := ast.DeclarationSpecifier(); d != nil {
 		ssatype := b.buildDeclarationSpecifier(d.(*cparser.DeclarationSpecifierContext))
 		if init := ast.InitDeclaratorList(); init != nil {
+			isStatic := false
+			for _, storage := range d.AllStorageClassSpecifier() {
+				switch storage.GetText() {
+				case "static":
+					isStatic = true
+				case "extern":
+					for _, item := range init.AllInitDeclarator() {
+						if decl, ok := item.Declarator().(*cparser.DeclaratorContext); ok && !cIsFunctionPrototypeDeclarator(decl) {
+							v, _, _ := b.buildDeclarator(decl, VARIABLE_KIND)
+							if v != nil {
+								obj := b.fileAddress(v.GetName(), declaredObjectType(ssatype, decl))
+								b.AssignVariable(v, obj.address)
+							}
+						}
+					}
+					return
+				}
+			}
 			lefts, indexs := b.buildInitDeclaratorList(init.(*cparser.InitDeclaratorListContext), ssatype)
 			for i, l := range lefts {
 				if l.GetValue() == nil {
@@ -882,6 +909,8 @@ func (b *astbuilder) buildDeclaration(ast *cparser.DeclarationContext) {
 						newtype := ssa.NewSliceType(ssatype)
 						newtype.Len = indexs[i]
 						right = b.GetDefaultValue(newtype)
+					} else if !isStatic && b.Function != nil && !b.Function.IsMain() {
+						ssa.MarkUninitValue(right)
 					}
 					b.AssignVariable(l, right)
 				}
@@ -956,7 +985,10 @@ func (b *astbuilder) buildInitDeclarator(ast *cparser.InitDeclaratorContext, ssa
 		// `int x = *p` would otherwise be treated as a pointer init.
 		isPtr := decl.Pointer() != nil || strings.Contains(decl.GetText(), "*")
 		if e := ast.Initializer(); e != nil {
-			initial := b.buildInitializer(e.(*cparser.InitializerContext), ssatype...)
+			if len(ssatype) > 0 {
+				ssatype = []ssa.Type{declaredObjectType(ssatype[0], decl)}
+			}
+			initial := b.copyStruct(b.buildInitializer(e.(*cparser.InitializerContext), ssatype...))
 			// Only wrap NULL/0. Wrapping strings, functions, or aggregates
 			// as PointerKind breaks char*, function pointers, and int *arr[].
 			if isPtr && cIsNullishConst(initial) {
@@ -1058,6 +1090,9 @@ func (b *astbuilder) buildDeclarationSpecifier(ast *cparser.DeclarationSpecifier
 	} else if id := ast.Identifier(); id != nil {
 		// Identifier may be a typedef name when no typeSpecifier is present.
 		name := id.GetText()
+		if typ := b.typedefs[name]; typ != nil {
+			return typ
+		}
 		if bp := b.GetBluePrint(name); bp != nil {
 			container := bp.Container()
 			ret = container.GetType()
@@ -1171,6 +1206,9 @@ func (b *astbuilder) buildTypedefName(ast *cparser.TypedefNameContext) ssa.Type 
 
 	if id := ast.Identifier(); id != nil {
 		name := id.GetText()
+		if typ := b.typedefs[name]; typ != nil {
+			return typ
+		}
 		if bp := b.GetBluePrint(name); bp != nil {
 			container := bp.Container()
 			return container.GetType()
@@ -1287,9 +1325,17 @@ func (b *astbuilder) buildStructOrUnionSpecifier(ast *cparser.StructOrUnionSpeci
 	recoverRange := b.SetRange(&ast.BaseParserRuleContext)
 	defer recoverRange()
 
+	isUnion := ast.StructOrUnion() != nil && ast.StructOrUnion().GetText() == "union"
+	if ast.Identifier() == nil && ast.StructDeclarationList() != nil {
+		typ := ssa.NewStructType()
+		typ.IsUnion = isUnion
+		b.buildStructDeclarationList(ast.StructDeclarationList().(*cparser.StructDeclarationListContext), typ)
+		return typ
+	}
 	if id := ast.Identifier(); id != nil {
 		if s := ast.StructDeclarationList(); s != nil {
 			structTyp := ssa.NewStructType()
+			structTyp.IsUnion = isUnion
 			bp := b.CreateBlueprintAndSetConstruct(id.GetText())
 			b.buildStructDeclarationList(s.(*cparser.StructDeclarationListContext), structTyp)
 			c := bp.Container()
@@ -1328,12 +1374,7 @@ func (b *astbuilder) buildStructDeclaration(ast *cparser.StructDeclarationContex
 				}
 				fieldType := ssatype
 				if d := sc.Declarator(); d != nil {
-					if decl := d.(*cparser.DeclaratorContext); decl.Pointer() != nil {
-						pt := ssa.NewPointerType()
-						pt.SetName("Pointer")
-						pt.FieldType = ssatype
-						fieldType = pt
-					}
+					fieldType = declaredObjectType(ssatype, d.(*cparser.DeclaratorContext))
 				}
 				structTyp.AddField(b.EmitConstInst(l.GetName()), fieldType)
 			}
@@ -1524,6 +1565,7 @@ func (b *astbuilder) buildIterationStatement(ast *cparser.IterationStatementCont
 	if e := ast.Expression(); e != nil {
 		var condition ssa.Value
 		cond := e
+		tail := ast.ExpressionList()
 		loop.SetCondition(func() ssa.Value {
 			if utils.IsNil(cond) {
 				condition = b.EmitConstInst(true)
@@ -1531,6 +1573,11 @@ func (b *astbuilder) buildIterationStatement(ast *cparser.IterationStatementCont
 				// recoverRange := b.SetRange(&cond.BaseParserRuleContext)
 				// defer recoverRange()
 				condition, _ = b.buildExpression(cond.(*cparser.ExpressionContext), false)
+			}
+			if tail != nil {
+				for _, expr := range tail.AllExpression() {
+					condition, _ = b.buildExpression(expr.(*cparser.ExpressionContext), false)
+				}
 			}
 			if utils.IsNil(condition) {
 				condition = b.EmitConstInst(true)
@@ -1670,7 +1717,7 @@ func (b *astbuilder) buildJumpStatement(ast *cparser.JumpStatementContext) {
 	if ast.Return() != nil {
 		if e := ast.Expression(); e != nil {
 			right, _ := b.buildExpression(e.(*cparser.ExpressionContext), false)
-			b.EmitReturn(ssa.Values{right})
+			b.EmitReturn(ssa.Values{b.copyStruct(right)})
 		}
 	} else if ast.Goto() != nil {
 		if id := ast.Identifier(); id != nil {
@@ -1753,18 +1800,24 @@ func (b *astbuilder) buildSwitchStatement(ast *cparser.SelectionStatementContext
 		return ssa.Values{value}
 	})
 
-	Switchbuilder.BuildBody(func(i int) {
-		for _, statement := range casepList[i].AllStatement() {
-			b.buildStatement(statement.(*cparser.StatementContext))
+	buildBody := func(label *cparser.LabeledStatementContext) {
+		for _, child := range label.GetChildren() {
+			switch item := child.(type) {
+			case *cparser.StatementContext:
+				b.buildStatement(item)
+			case *cparser.DeclarationContext:
+				b.buildDeclaration(item)
+			}
 		}
+	}
+	Switchbuilder.BuildBody(func(i int) {
+		buildBody(casepList[i])
 	})
 
 	// default
 	if defaultp != nil {
 		Switchbuilder.BuildDefault(func() {
-			for _, statement := range defaultp.AllStatement() {
-				b.buildStatement(statement.(*cparser.StatementContext))
-			}
+			buildBody(defaultp)
 		})
 	}
 

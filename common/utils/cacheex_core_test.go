@@ -1,6 +1,8 @@
 package utils
 
 import (
+	"runtime"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -55,5 +57,103 @@ func TestCacheExCoreNilValuesAndExplicitDelete(t *testing.T) {
 	anyCache.Set("empty", nil)
 	if v, ok := anyCache.Get("empty"); !ok || v != nil {
 		t.Fatalf("expected (nil, true) for any cache, got (%v, %v)", v, ok)
+	}
+}
+
+func TestDroppedCacheHandleStopsBackgroundWorkers(t *testing.T) {
+	runtime.GC()
+	runtime.GC()
+	baseG := runtime.NumGoroutine()
+
+	func() {
+		for i := 0; i < 64; i++ {
+			c1 := NewTTLCacheWithKey[string, int](time.Minute)
+			c1.Set("k", i)
+			c2 := NewCacheExWithKey[string, int](WithCacheTTL(time.Minute))
+			c2.Set("k", i)
+		}
+	}()
+
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		runtime.GC()
+		if runtime.NumGoroutine() <= baseG+8 {
+			return
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatalf("background cache workers leaked: base goroutines=%d, current=%d", baseG, runtime.NumGoroutine())
+}
+
+type finalizerCanary struct {
+	_ [32]byte
+}
+
+func TestDroppedSlowCallbackCacheDoesNotBlockFinalizerQueue(t *testing.T) {
+	started := make(chan struct{})
+	unblock := make(chan struct{})
+	defer close(unblock)
+
+	var canaryFinalized atomic.Bool
+
+	func() {
+		slow := NewCacheExWithKey[string, int](WithCacheTTL(time.Minute))
+		slow.SetExpirationCallback(func(_ string, _ int, _ EvictionReason) {
+			select {
+			case <-started:
+			default:
+				close(started)
+			}
+			<-unblock
+		})
+		slow.Set("k", 1)
+	}()
+
+	// Wait until the slow eviction callback is actually executing (or trigger GC first),
+	// then drop an unrelated canary object and verify Go's global finalizer queue is not wedged.
+	deadline := time.Now().Add(3 * time.Second)
+	for time.Now().Before(deadline) {
+		runtime.GC()
+		select {
+		case <-started:
+			goto canaryCheck
+		default:
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	t.Fatal("expected dropped cache's slow eviction callback to start")
+
+canaryCheck:
+	func() {
+		canary := new(finalizerCanary)
+		runtime.SetFinalizer(canary, func(*finalizerCanary) {
+			canaryFinalized.Store(true)
+		})
+		runtime.KeepAlive(canary)
+	}()
+
+	canaryDeadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(canaryDeadline) {
+		runtime.GC()
+		if canaryFinalized.Load() {
+			return
+		}
+		time.Sleep(15 * time.Millisecond)
+	}
+	t.Fatal("unrelated object finalizer was blocked by slow cache cleanup")
+}
+
+func TestCacheGetOrLoadKeepsWrapperAlive(t *testing.T) {
+	got, err := NewTTLCacheWithKey[string, int](time.Minute).GetOrLoad("k", func() (int, error) {
+		runtime.GC()
+		runtime.GC()
+		time.Sleep(30 * time.Millisecond)
+		return 42, nil
+	})
+	if err != nil {
+		t.Fatalf("unexpected GetOrLoad error: %v", err)
+	}
+	if got != 42 {
+		t.Fatalf("expected 42, got %d", got)
 	}
 }

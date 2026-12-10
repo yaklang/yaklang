@@ -1,6 +1,7 @@
 package ssaapi
 
 import (
+	"context"
 	"os"
 	"regexp"
 	"strconv"
@@ -10,7 +11,17 @@ import (
 
 	sf "github.com/yaklang/yaklang/common/syntaxflow/sfvm"
 	"github.com/yaklang/yaklang/common/utils"
+	"github.com/yaklang/yaklang/common/yak/ssa"
 )
+
+type pureUntilContextKey struct{}
+
+// WithScanUntilPredicates enables direct predicate evaluation for scan
+// queries that have no per-binding capture callbacks. Interactive queries
+// can observe even the anonymous result of an until subquery.
+func WithScanUntilPredicates(ctx context.Context) context.Context {
+	return context.WithValue(ctx, pureUntilContextKey{}, true)
+}
 
 // dataflowFilterShapes lists the sub-rule texts fastPathMatch can evaluate
 // directly from a symbol id set, in the order resolveFastPath checks them. Any
@@ -85,7 +96,7 @@ type sfCheck struct {
 	excludeItems      []*checkItem
 	excludePrunable   bool
 	excludePruneOnce  sync.Once
-	excludePruneIDs   map[int64]struct{}
+	excludePruneIDs   map[sf.InstructionKey]struct{}
 	excludePruneReady bool
 }
 
@@ -94,13 +105,14 @@ type checkItem struct {
 	// frame is nil for a simple include/exclude that fastPathMatch can always
 	// evaluate from symbol ids. Such an item never runs the sub-query/clearup
 	// path, so check() treats a nil frame as "no fallback available".
-	frame *sf.SFFrame
+	frame          *sf.SFFrame
+	untilPredicate func(*Value) bool
 	// fastKind/fastIDs pin the filter shape and the symbol id set on first use.
 	// fastPathMatch then runs a switch plus one set lookup instead of
 	// re-parsing the rule text and re-resolving the symbol on every path.
 	fastOnce sync.Once
 	fastKind fastPathKind
-	fastIDs  map[int64]struct{}
+	fastIDs  map[sf.InstructionKey]struct{}
 	// matchCache memoizes per-node until/hook match results (keyed by SSA
 	// node ID) so the same node is not re-queried via a full SF sub-query
 	// when it appears in multiple descent paths. CheckUntil is the hot
@@ -126,7 +138,7 @@ func (item *checkItem) resolveFastPath(r *sfCheck) {
 			if len(m) != 2 {
 				continue
 			}
-			if ids := r.fastMatchSymbolIDs(m[1]); len(ids) > 0 {
+			if ids := r.contextResult.SymbolInstructionKeys(m[1]); len(ids) > 0 {
 				item.fastKind, item.fastIDs = shape.kind, ids
 			}
 			return
@@ -229,6 +241,10 @@ func (c *sfCheck) AppendItems(items ...*sf.RecursiveConfigItem) {
 				}
 				continue
 			}
+			if ctx := c.config.GetContext(); item.Key == sf.RecursiveConfig_Until && ctx != nil && ctx.Value(pureUntilContextKey{}) == true &&
+				!c.config.StrictMatch && len(c.config.RuntimeOptions) == 0 {
+				ci.untilPredicate = compileUntilPredicate(ci.frame)
+			}
 		}
 		switch item.Key {
 		case sf.RecursiveConfig_Include, sf.RecursiveConfig_Exclude:
@@ -248,6 +264,50 @@ func (c *sfCheck) AppendItems(items ...*sf.RecursiveConfigItem) {
 			c.ensureOriginalSnapshot()
 		}
 	}
+}
+
+// Recognize the compiler's single filter statement. Captures, nested
+// operations and hooks require the VM's result and merge side effects.
+func compileUntilPredicate(frame *sf.SFFrame) func(*Value) bool {
+	codes := frame.Codes
+	shape := [...]sf.SFVMOpCode{sf.OpEnterStatement, sf.OpCheckStackTop,
+		sf.OpEnterStatement, sf.OpAnchorScopeStart, sf.OpCompareOpcode, sf.OpCondition,
+		sf.OpAnchorScopeEnd, sf.OpExitStatement, sf.OpPop, sf.OpExitStatement}
+	if len(codes) != len(shape) {
+		return nil
+	}
+	for i, op := range shape {
+		if i == 4 || (i == 8 && codes[i].OpCode == sf.OpUpdateRef && codes[i].UnaryStr == sf.RecursiveMagicVariable) {
+			continue
+		}
+		if codes[i].OpCode != op {
+			return nil
+		}
+	}
+	code := codes[4]
+	if len(code.Values) != 1 {
+		return nil
+	}
+	switch code.OpCode {
+	case sf.OpCompareOpcode:
+		opcode, ok := sf.ParseSSAOpcodeFromSyntaxFlowName(code.Values[0])
+		if ok {
+			return func(v *Value) bool { return v.getOpcode() == opcode }
+		}
+		if code.Values[0] == "add" || code.Values[0] == "+" {
+			return func(v *Value) bool { return v.GetBinaryOperator() == ssa.OpAdd }
+		}
+	case sf.OpCompareString:
+		if len(code.MultiOperator) == 1 && sf.ValidConditionFilter(code.MultiOperator[0]) == sf.ExactConditionFilter {
+			comparator := sf.NewStringComparator(sf.ValidStringMatchMode(code.UnaryInt), nil)
+			comparator.AddCondition(code.Values[0], sf.ExactConditionFilter)
+			return func(v *Value) bool {
+				_, mask := v.CompareString(comparator)
+				return mask[0]
+			}
+		}
+	}
+	return nil
 }
 
 // compiledFrame returns a compiled *sf.SFFrame for the given sub-rule text,
@@ -359,8 +419,20 @@ func (r *sfCheck) check(
 	// output. No per-path re-snapshot — re-snapshotting per path is what made
 	// Opt A over-skip (a key merged by an earlier path looked "inherited" to a
 	// later path, so the later path's re-bind of it was skipped).
-	cacheKey := extractCheckNodeId(path)
+	var cacheKey string
+	var keyComputed bool
 	for _, it := range items {
+		if it.untilPredicate != nil && r.beforeMergeHook == nil && len(path) == 1 {
+			if r.config.GetContext().Err() != nil {
+				return
+			}
+			if v, ok := path[0].(*Value); ok && v != nil {
+				if !fn(it.Key, it.untilPredicate(v)) {
+					return
+				}
+				continue
+			}
+		}
 		if match, ok := r.fastPathMatch(it, path); ok {
 			if !fn(it.Key, match) {
 				return
@@ -376,6 +448,10 @@ func (r *sfCheck) check(
 			}
 			continue
 		}
+		if !keyComputed {
+			cacheKey = extractCheckNodeId(path)
+			keyComputed = true
+		}
 		if cacheKey != "" {
 			if cached, ok := it.matchCache.Load(cacheKey); ok {
 				if !fn(it.Key, cached.(bool)) {
@@ -386,6 +462,9 @@ func (r *sfCheck) check(
 		}
 		res, err := it.check(path, opt...)
 		if err != nil {
+			if ctx := r.config.GetContext(); ctx != nil && ctx.Err() != nil {
+				return
+			}
 			log.Errorf("check path value %v fail: %v", path.String(), err)
 			continue
 		}
@@ -429,13 +508,10 @@ func (r *sfCheck) fastPathMatch(item *checkItem, path sf.Values) (bool, bool) {
 	return false, false
 }
 
-func pathContainsAnyID(path sf.Values, ids map[int64]struct{}) bool {
+func pathContainsAnyID(path sf.Values, ids map[sf.InstructionKey]struct{}) bool {
 	for _, op := range path {
-		if utils.IsNil(op) {
-			continue
-		}
-		if id, ok := op.(interface{ GetId() int64 }); ok {
-			if _, ok := ids[id.GetId()]; ok {
+		if key, ok := sf.InstructionKeyOf(op); ok {
+			if _, ok := ids[key]; ok {
 				return true
 			}
 		}
@@ -443,7 +519,7 @@ func pathContainsAnyID(path sf.Values, ids map[int64]struct{}) bool {
 	return false
 }
 
-func pathCalleeMatchesAnyID(path sf.Values, ids map[int64]struct{}) bool {
+func pathCalleeMatchesAnyID(path sf.Values, ids map[sf.InstructionKey]struct{}) bool {
 	for _, op := range path {
 		if utils.IsNil(op) {
 			continue
@@ -452,11 +528,11 @@ func pathCalleeMatchesAnyID(path sf.Values, ids map[int64]struct{}) bool {
 		if !ok || !value.IsCall() {
 			continue
 		}
-		callee := value.GetCallee()
-		if callee == nil {
+		key, ok := sf.InstructionKeyOf(value.GetCallee())
+		if !ok {
 			continue
 		}
-		if _, ok := ids[callee.GetId()]; ok {
+		if _, ok := ids[key]; ok {
 			return true
 		}
 	}
@@ -480,11 +556,11 @@ func (r *sfCheck) CheckExcludeNode(node *Value) bool {
 	if !r.prepareExcludePruneIDs() {
 		return false
 	}
-	callee := node.GetCallee()
-	if callee == nil {
+	key, ok := sf.InstructionKeyOf(node.GetCallee())
+	if !ok {
 		return false
 	}
-	_, ok := r.excludePruneIDs[callee.GetId()]
+	_, ok = r.excludePruneIDs[key]
 	return ok
 }
 
@@ -499,7 +575,7 @@ func (r *sfCheck) prepareExcludePruneIDs() bool {
 			r.excludePruneReady = len(r.excludePruneIDs) > 0
 			return
 		}
-		ids := make(map[int64]struct{})
+		ids := make(map[sf.InstructionKey]struct{})
 		for _, item := range r.excludeItems {
 			for id := range item.fastIDs {
 				ids[id] = struct{}{}
@@ -514,48 +590,21 @@ func (r *sfCheck) prepareExcludePruneIDs() bool {
 	return r.excludePruneReady
 }
 
-func (r *sfCheck) fastMatchSymbolIDs(name string) map[int64]struct{} {
-	if r == nil || r.contextResult == nil || name == "" {
-		return nil
-	}
-	return r.contextResult.GetOrBuildSymbolIDs(name, func() map[int64]struct{} {
-		vals, ok := r.contextResult.SymbolTable.Get(name)
-		if !ok || len(vals) == 0 {
-			return nil
-		}
-		set := make(map[int64]struct{}, len(vals))
-		for _, op := range vals {
-			if id, ok := op.(interface{ GetId() int64 }); ok {
-				if id.GetId() > 0 {
-					set[id.GetId()] = struct{}{}
-				}
-			}
-		}
-		return set
-	})
-}
-
-// extractCheckNodeId builds a cache key from the path values.
-// The path is a sequence of SSA nodes (e.g. A -> B -> C -> D -> E); using
-// only the first node's ID as the cache key is incorrect because two
-// different paths sharing the same first node but diverging later would
-// collide and return stale results. Instead, we collect the IDs of ALL
-// nodes in the path and join them into a string key, so the cache is
-// keyed by the full path identity.
+// extractCheckNodeId keys the full ordered path. Nodes without stable instruction
+// identity must be evaluated directly whenever the path is queried.
 func extractCheckNodeId(path sf.Values) string {
-	var sb strings.Builder
-	path.Recursive(func(op sf.ValueOperator) error {
-		if v, ok := op.(interface{ GetId() int64 }); ok {
-			if i := v.GetId(); i > 0 {
-				if sb.Len() > 0 {
-					sb.WriteByte(',')
-				}
-				sb.Write(strconv.AppendInt(nil, i, 10))
-			}
+	var key []byte
+	for _, node := range path {
+		id, ok := sf.InstructionKeyOf(node)
+		if !ok {
+			return ""
 		}
-		return nil
-	})
-	return sb.String()
+		key = strconv.AppendQuote(key, id.Program)
+		key = append(key, ':')
+		key = strconv.AppendInt(key, id.ID, 10)
+		key = append(key, ',')
+	}
+	return string(key)
 }
 
 func (item *checkItem) check(value sf.Values, opt ...QueryOption) (*SyntaxFlowResult, error) {

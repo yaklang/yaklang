@@ -4,6 +4,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/yaklang/yaklang/common/utils"
 	kotlinparser "github.com/yaklang/yaklang/common/yak/kotlin/parser"
 	"github.com/yaklang/yaklang/common/yak/ssa"
 )
@@ -290,7 +291,13 @@ func (b *singleFileBuilder) visitPostfixUnaryExpression(raw kotlinparser.IPostfi
 		switch {
 		case suffix.CallSuffix() != nil:
 			args := b.visitCallSuffixArguments(suffix.CallSuffix())
+			if utils.IsNil(value) {
+				return nil
+			}
 			value = b.EmitCall(b.NewCall(value, args))
+			if utils.IsNil(value) {
+				return nil
+			}
 		case suffix.IndexingSuffix() != nil:
 			if index, ok := suffix.IndexingSuffix().(*kotlinparser.IndexingSuffixContext); ok && index != nil && len(index.AllExpression()) > 0 {
 				key := b.VisitExpression(index.Expression(0))
@@ -298,11 +305,11 @@ func (b *singleFileBuilder) visitPostfixUnaryExpression(raw kotlinparser.IPostfi
 			}
 		case suffix.NavigationSuffix() != nil:
 			if nav, ok := suffix.NavigationSuffix().(*kotlinparser.NavigationSuffixContext); ok && nav != nil && nav.SimpleIdentifier() != nil {
-				if isThis || (value != nil && value.GetName() == "this") {
+				if isThis || (!utils.IsNil(value) && value.GetName() == "this") {
 					// Methods receive class fields as plain SSA variables.
 					// Keep `this.x` on the same variable instead of building a
 					// member on an undefined `this` object.
-					if field := b.ReadValue(nav.SimpleIdentifier().GetText()); field != nil {
+					if field := b.ReadValue(nav.SimpleIdentifier().GetText()); !utils.IsNil(field) {
 						value = field
 						continue
 					}
@@ -318,6 +325,9 @@ func (b *singleFileBuilder) visitPostfixUnaryExpression(raw kotlinparser.IPostfi
 				value = b.EmitBinOp(ssa.OpSub, value, b.EmitConstInst(1))
 			}
 		}
+	}
+	if utils.IsNil(value) {
+		return nil
 	}
 	return value
 }
@@ -476,16 +486,16 @@ func (b *singleFileBuilder) visitWhenExpression(raw kotlinparser.IWhenExpression
 						continue
 					}
 					value := b.visitWhenCondition(subject, condition)
-					if value == nil {
+					if utils.IsNil(value) {
 						value = b.EmitConstInst(true)
 					}
-					if result == nil {
+					if utils.IsNil(result) {
 						result = value
 					} else {
 						result = b.EmitBinOp(ssa.OpOr, result, value)
 					}
 				}
-				if result == nil {
+				if utils.IsNil(result) {
 					result = b.EmitConstInst(true)
 				}
 				return result
@@ -513,7 +523,7 @@ func (b *singleFileBuilder) visitWhenCondition(subject ssa.Value, condition *kot
 		return value
 	case condition.RangeTest() != nil:
 		test, ok := condition.RangeTest().(*kotlinparser.RangeTestContext)
-		if !ok || test == nil || test.Expression() == nil || subject == nil {
+		if !ok || test == nil || test.Expression() == nil || utils.IsNil(subject) {
 			return b.EmitConstInst(true)
 		}
 		rangeValue := b.VisitExpression(test.Expression())
@@ -524,7 +534,7 @@ func (b *singleFileBuilder) visitWhenCondition(subject ssa.Value, condition *kot
 		return value
 	case condition.Expression() != nil:
 		value := b.VisitExpression(condition.Expression())
-		if subject == nil {
+		if utils.IsNil(subject) {
 			return value
 		}
 		return b.EmitBinOp(ssa.OpEq, subject, value)
@@ -534,17 +544,18 @@ func (b *singleFileBuilder) visitWhenCondition(subject ssa.Value, condition *kot
 }
 
 func (b *singleFileBuilder) emitKotlinIsType(value ssa.Value, typeName string) ssa.Value {
-	if value == nil {
+	if utils.IsNil(value) {
 		value = b.EmitUndefined("value")
 	}
 	callee := b.ReadValue("is")
-	if callee == nil {
+	if utils.IsNil(callee) {
 		callee = b.EmitUndefined("is")
 	}
 	result := b.EmitCall(b.NewCall(callee, []ssa.Value{value, b.EmitConstInst(typeName)}))
-	if result != nil {
-		result.SetType(ssa.CreateBooleanType())
+	if result == nil {
+		return nil
 	}
+	result.SetType(ssa.CreateBooleanType())
 	return result
 }
 
@@ -603,7 +614,7 @@ func (b *singleFileBuilder) visitLambdaLiteral(raw kotlinparser.ILambdaLiteralCo
 			}
 		}
 	}
-	if value := b.visitStatementsValue(lambda.Statements()); value != nil {
+	if value := b.visitStatementsValue(lambda.Statements()); !utils.IsNil(value) {
 		b.EmitReturn([]ssa.Value{value})
 	}
 	b.Finish()

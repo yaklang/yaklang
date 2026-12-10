@@ -28,6 +28,7 @@ type Service struct {
 	mu          sync.Mutex
 
 	projectDB      func() *gorm.DB
+	profileDB      func() *gorm.DB
 	runtime        sessionruntime.ReActSessionRuntime
 	runtimeRetired bool
 	scheduler      *aireactscheduler.Scheduler
@@ -43,6 +44,14 @@ func WithRuntime(runtime sessionruntime.ReActSessionRuntime) Option {
 	}
 }
 
+// WithProfileDatabase supplies the profile DB used by config-owned session
+// monitors. It is independent from the project DB that scopes ReAct history.
+func WithProfileDatabase(db func() *gorm.DB) Option {
+	return func(service *Service) {
+		service.profileDB = db
+	}
+}
+
 func New(projectDB func() *gorm.DB, options ...Option) *Service {
 	service := &Service{projectDB: projectDB}
 	for _, option := range options {
@@ -55,7 +64,11 @@ func New(projectDB func() *gorm.DB, options ...Option) *Service {
 
 func (s *Service) runtimeLocked() sessionruntime.ReActSessionRuntime {
 	if s.runtime == nil {
-		s.runtime = sessionruntime.New(s.projectDB)
+		var options []sessionruntime.RuntimeOption
+		if s.profileDB != nil {
+			options = append(options, sessionruntime.WithProfileDatabase(s.profileDB))
+		}
+		s.runtime = sessionruntime.New(s.projectDB, options...)
 		s.runtimeRetired = false
 	}
 	return s.runtime

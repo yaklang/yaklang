@@ -12,20 +12,20 @@ desc(
 ```java
 @PostMapping("/upload")
 public String handleFileUpload(@RequestParam("file") MultipartFile file, RedirectAttributes redirectAttributes) {
-if (!file.isEmpty()) {
-try {
-// 未进行文件类型校验，直接保存
-Path filepath = Paths.get("/path/to/uploadDir/", file.getOriginalFilename());
-// 直接使用transferTo保存文件，忽略安全检查
-file.transferTo(filepath.toFile());
-redirectAttributes.addFlashAttribute("message", "You successfully uploaded " + file.getOriginalFilename() + "!");
-} catch (Exception e) {
-redirectAttributes.addFlashAttribute("message", "Failed to upload " + file.getOriginalFilename() + " => " + e.getMessage());
-}
-} else {
-redirectAttributes.addFlashAttribute("message", "Failed to upload because the file was empty.");
-}
-return "redirect:/uploadStatus";
+    if (!file.isEmpty()) {
+        try {
+            // 未进行文件类型校验，直接保存
+            Path filepath = Paths.get("/path/to/uploadDir/", file.getOriginalFilename());
+            // 直接使用transferTo保存文件，忽略安全检查
+            file.transferTo(filepath.toFile());
+            redirectAttributes.addFlashAttribute("message", "You successfully uploaded " + file.getOriginalFilename() + "!");
+        } catch (Exception e) {
+            redirectAttributes.addFlashAttribute("message", "Failed to upload " + file.getOriginalFilename() + " => " + e.getMessage());
+        }
+    } else {
+        redirectAttributes.addFlashAttribute("message", "Failed to upload because the file was empty.");
+    }
+    return "redirect:/uploadStatus";
 }
 ```
 3. **潜在影响**
@@ -46,13 +46,13 @@ String originalFilename = file.getOriginalFilename();
 String fileExtension = originalFilename.substring(originalFilename.lastIndexOf(".") + 1).toLowerCase();
 Set<String> allowedExtensions = new HashSet<>(Arrays.asList("jpg", "png", "gif", "pdf"));
 if (!allowedExtensions.contains(fileExtension)) {
-throw new IllegalArgumentException("不允许上传的文件类型: " + fileExtension);
+    throw new IllegalArgumentException("不允许上传的文件类型: " + fileExtension);
 }
 // 示例：结合MIME类型校验（更可靠）
 String contentType = file.getContentType();
 Set<String> allowedContentTypes = new HashSet<>(Arrays.asList("image/jpeg", "image/png", "application/pdf"));
 if (!allowedContentTypes.contains(contentType)) {
-throw new IllegalArgumentException("不允许上传的内容类型: " + contentType);
+    throw new IllegalArgumentException("不允许上传的内容类型: " + contentType);
 }
 // 更安全的做法还需要读取文件头部的魔数进一步确定文件类型
 ```
@@ -73,11 +73,11 @@ String uniqueFileName = UUID.randomUUID().toString() + "_" + file.getOriginalFil
 Path uploadPath = Paths.get("/usr/local/app/uploads"); // 非Web可访问目录
 Path filepath = uploadPath.resolve(uniqueFileName);
 try {
-Files.createDirectories(uploadPath); // 创建目录如果不存在
-file.transferTo(filepath);
-// 记录文件路径并保存到数据库，通过应用程序进行访问控制
+    Files.createDirectories(uploadPath); // 创建目录如果不存在
+    file.transferTo(filepath);
+    // 记录文件路径并保存到数据库，通过应用程序进行访问控制
 } catch (IOException e) {
-// 处理异常
+    // 处理异常
 }
 ```
 4. **对文件内容进行安全扫描**
@@ -110,13 +110,13 @@ String originalFilename = file.getOriginalFilename();
 String fileExtension = originalFilename.substring(originalFilename.lastIndexOf(".") + 1).toLowerCase();
 Set<String> allowedExtensions = new HashSet<>(Arrays.asList("jpg", "png", "gif", "pdf"));
 if (!allowedExtensions.contains(fileExtension)) {
-throw new IllegalArgumentException("不允许上传的文件类型: " + fileExtension);
+    throw new IllegalArgumentException("不允许上传的文件类型: " + fileExtension);
 }
 // 示例：结合MIME类型校验（更可靠）
 String contentType = file.getContentType();
 Set<String> allowedContentTypes = new HashSet<>(Arrays.asList("image/jpeg", "image/png", "application/pdf"));
 if (!allowedContentTypes.contains(contentType)) {
-throw new IllegalArgumentException("不允许上传的内容类型: " + contentType);
+    throw new IllegalArgumentException("不允许上传的内容类型: " + contentType);
 }
 // 更安全的做法还需要读取文件头部的魔数进一步确定文件类型
 ```
@@ -137,11 +137,11 @@ String uniqueFileName = UUID.randomUUID().toString() + "_" + file.getOriginalFil
 Path uploadPath = Paths.get("/usr/local/app/uploads"); // 非Web可访问目录
 Path filepath = uploadPath.resolve(uniqueFileName);
 try {
-Files.createDirectories(uploadPath); // 创建目录如果不存在
-file.transferTo(filepath);
-// 记录文件路径并保存到数据库，通过应用程序进行访问控制
+    Files.createDirectories(uploadPath); // 创建目录如果不存在
+    file.transferTo(filepath);
+    // 记录文件路径并保存到数据库，通过应用程序进行访问控制
 } catch (IOException e) {
-// 处理异常
+    // 处理异常
 }
 ```
 4. **对文件内容进行安全扫描**
@@ -160,20 +160,20 @@ SOLUTION
 ```java
 @PostMapping("/upload")
 public String handleFileUpload(@RequestParam("file") MultipartFile file, RedirectAttributes redirectAttributes) {
-if (!file.isEmpty()) {
-try {
-// 未进行文件类型校验，直接保存
-Path filepath = Paths.get("/path/to/uploadDir/", file.getOriginalFilename());
-// 直接使用transferTo保存文件，忽略安全检查
-file.transferTo(filepath.toFile());
-redirectAttributes.addFlashAttribute("message", "You successfully uploaded " + file.getOriginalFilename() + "!");
-} catch (Exception e) {
-redirectAttributes.addFlashAttribute("message", "Failed to upload " + file.getOriginalFilename() + " => " + e.getMessage());
-}
-} else {
-redirectAttributes.addFlashAttribute("message", "Failed to upload because the file was empty.");
-}
-return "redirect:/uploadStatus";
+    if (!file.isEmpty()) {
+        try {
+            // 未进行文件类型校验，直接保存
+            Path filepath = Paths.get("/path/to/uploadDir/", file.getOriginalFilename());
+            // 直接使用transferTo保存文件，忽略安全检查
+            file.transferTo(filepath.toFile());
+            redirectAttributes.addFlashAttribute("message", "You successfully uploaded " + file.getOriginalFilename() + "!");
+        } catch (Exception e) {
+            redirectAttributes.addFlashAttribute("message", "Failed to upload " + file.getOriginalFilename() + " => " + e.getMessage());
+        }
+    } else {
+        redirectAttributes.addFlashAttribute("message", "Failed to upload because the file was empty.");
+    }
+    return "redirect:/uploadStatus";
 }
 ```
 3. **潜在影响**

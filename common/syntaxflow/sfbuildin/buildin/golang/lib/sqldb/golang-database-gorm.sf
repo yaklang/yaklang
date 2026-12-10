@@ -13,31 +13,31 @@ GORM 是 Golang 中广泛使用的 ORM 库，它简化了数据库操作并提�
 ```go
 package main
 import (
-"gorm.io/driver/sqlite"
-"gorm.io/gorm"
-"log"
-"net/http"
+    "gorm.io/driver/sqlite"
+    "gorm.io/gorm"
+    "log"
+    "net/http"
 )
 type User struct {
-ID   uint
-Name string
+    ID   uint
+    Name string
 }
 func handler(w http.ResponseWriter, r *http.Request) {
-db, err := gorm.Open(sqlite.Open("example.db"), &gorm.Config{})
-if err != nil {
-log.Fatal(err)
-}
-userInput := r.URL.Query().Get("name")
-var users []User
-// 不安全的查询方式
-db.Raw("SELECT * FROM users WHERE name = " + userInput).Scan(&users)
-for _, user := range users {
-log.Println(user.Name)
-}
+    db, err := gorm.Open(sqlite.Open("example.db"), &gorm.Config{})
+    if err != nil {
+        log.Fatal(err)
+    }
+    userInput := r.URL.Query().Get("name")
+    var users []User
+    // 不安全的查询方式
+    db.Raw("SELECT * FROM users WHERE name = " + userInput).Scan(&users)
+    for _, user := range users {
+        log.Println(user.Name)
+    }
 }
 func main() {
-http.HandleFunc("/", handler)
-log.Fatal(http.ListenAndServe(":8080", nil))
+    http.HandleFunc("/", handler)
+    log.Fatal(http.ListenAndServe(":8080", nil))
 }
 ```
 攻击者可以通过 URL 参数 `?name=1' OR '1'='1` 来绕过逻辑验证，进而窃取所有用户数据。
@@ -55,43 +55,43 @@ GORM 提供了多种安全查询方法（如 `Where` 和 `Find`），它们会�
 ```go
 package main
 import (
-"gorm.io/driver/sqlite"
-"gorm.io/gorm"
-"log"
-"net/http"
+    "gorm.io/driver/sqlite"
+    "gorm.io/gorm"
+    "log"
+    "net/http"
 )
 type User struct {
-ID   uint
-Name string
+    ID   uint
+    Name string
 }
 func handler(w http.ResponseWriter, r *http.Request) {
-db, err := gorm.Open(sqlite.Open("example.db"), &gorm.Config{})
-if err != nil {
-log.Fatal(err)
-}
-userInput := r.URL.Query().Get("name")
-var users []User
-// 安全查询方式
-db.Where("name = ?", userInput).Find(&users)
-for _, user := range users {
-log.Println(user.Name)
-}
+    db, err := gorm.Open(sqlite.Open("example.db"), &gorm.Config{})
+    if err != nil {
+        log.Fatal(err)
+    }
+    userInput := r.URL.Query().Get("name")
+    var users []User
+    // 安全查询方式
+    db.Where("name = ?", userInput).Find(&users)
+    for _, user := range users {
+        log.Println(user.Name)
+    }
 }
 func main() {
-http.HandleFunc("/", handler)
-log.Fatal(http.ListenAndServe(":8080", nil))
+    http.HandleFunc("/", handler)
+    log.Fatal(http.ListenAndServe(":8080", nil))
 }
 ```
 #### 2. 输入校验与过滤
 对所有用户输入进行严格的格式和范围校验，确保其符合预期。
 ```go
 if !isValidInput(userInput) {
-http.Error(w, "Invalid input", http.StatusBadRequest)
-return
+    http.Error(w, "Invalid input", http.StatusBadRequest)
+    return
 }
 func isValidInput(input string) bool {
-match, _ := regexp.MatchString(`^[a-zA-Z0-9]+$`, input)
-return match
+    match, _ := regexp.MatchString(`^[a-zA-Z0-9]+$`, input)
+    return match
 }
 ```
 #### 3. 避免直接调用 Raw 方法
@@ -123,43 +123,43 @@ GORM 提供了多种安全查询方法（如 `Where` 和 `Find`），它们会�
 ```go
 package main
 import (
-"gorm.io/driver/sqlite"
-"gorm.io/gorm"
-"log"
-"net/http"
+    "gorm.io/driver/sqlite"
+    "gorm.io/gorm"
+    "log"
+    "net/http"
 )
 type User struct {
-ID   uint
-Name string
+    ID   uint
+    Name string
 }
 func handler(w http.ResponseWriter, r *http.Request) {
-db, err := gorm.Open(sqlite.Open("example.db"), &gorm.Config{})
-if err != nil {
-log.Fatal(err)
-}
-userInput := r.URL.Query().Get("name")
-var users []User
-// 安全查询方式
-db.Where("name = ?", userInput).Find(&users)
-for _, user := range users {
-log.Println(user.Name)
-}
+    db, err := gorm.Open(sqlite.Open("example.db"), &gorm.Config{})
+    if err != nil {
+        log.Fatal(err)
+    }
+    userInput := r.URL.Query().Get("name")
+    var users []User
+    // 安全查询方式
+    db.Where("name = ?", userInput).Find(&users)
+    for _, user := range users {
+        log.Println(user.Name)
+    }
 }
 func main() {
-http.HandleFunc("/", handler)
-log.Fatal(http.ListenAndServe(":8080", nil))
+    http.HandleFunc("/", handler)
+    log.Fatal(http.ListenAndServe(":8080", nil))
 }
 ```
 #### 2. 输入校验与过滤
 对所有用户输入进行严格的格式和范围校验，确保其符合预期。
 ```go
 if !isValidInput(userInput) {
-http.Error(w, "Invalid input", http.StatusBadRequest)
-return
+    http.Error(w, "Invalid input", http.StatusBadRequest)
+    return
 }
 func isValidInput(input string) bool {
-match, _ := regexp.MatchString(`^[a-zA-Z0-9]+$`, input)
-return match
+    match, _ := regexp.MatchString(`^[a-zA-Z0-9]+$`, input)
+    return match
 }
 ```
 #### 3. 避免直接调用 Raw 方法
@@ -178,31 +178,31 @@ GORM 是 Golang 中广泛使用的 ORM 库，它简化了数据库操作并提�
 ```go
 package main
 import (
-"gorm.io/driver/sqlite"
-"gorm.io/gorm"
-"log"
-"net/http"
+    "gorm.io/driver/sqlite"
+    "gorm.io/gorm"
+    "log"
+    "net/http"
 )
 type User struct {
-ID   uint
-Name string
+    ID   uint
+    Name string
 }
 func handler(w http.ResponseWriter, r *http.Request) {
-db, err := gorm.Open(sqlite.Open("example.db"), &gorm.Config{})
-if err != nil {
-log.Fatal(err)
-}
-userInput := r.URL.Query().Get("name")
-var users []User
-// 不安全的查询方式
-db.Raw("SELECT * FROM users WHERE name = " + userInput).Scan(&users)
-for _, user := range users {
-log.Println(user.Name)
-}
+    db, err := gorm.Open(sqlite.Open("example.db"), &gorm.Config{})
+    if err != nil {
+        log.Fatal(err)
+    }
+    userInput := r.URL.Query().Get("name")
+    var users []User
+    // 不安全的查询方式
+    db.Raw("SELECT * FROM users WHERE name = " + userInput).Scan(&users)
+    for _, user := range users {
+        log.Println(user.Name)
+    }
 }
 func main() {
-http.HandleFunc("/", handler)
-log.Fatal(http.ListenAndServe(":8080", nil))
+    http.HandleFunc("/", handler)
+    log.Fatal(http.ListenAndServe(":8080", nil))
 }
 ```
 攻击者可以通过 URL 参数 `?name=1' OR '1'='1` 来绕过逻辑验证，进而窃取所有用户数据。

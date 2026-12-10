@@ -94,11 +94,15 @@ if (isAllowedPath(file.getAbsolutePath())) {
 SOLUTION
 )
 
+// File(String pathname) and File(String/File parent, String child).
+File?{<fullTypeName>?{have: /(^|\.)java\.io\.File$/ || have: /^File$/}}(*<slice(start=1)> as $javaFile);
+/^java\.io\.File$/(*<slice(start=1)> as $javaFile);
 // FileReader reader = new FileReader("example.txt");
 FileReader(*<slice(index=1)>  as $fileReader);
 
 // FileInputStream inputStream = new FileInputStream("example.txt");
-FileInputStream(,* as $fileInputStream);
+FileInputStream(*<slice(index=1)> as $fileInputStream);
+/^java\.io\.FileInputStream$/(*<slice(index=1)> as $fileInputStream);
 
 // java.nio.file.Files.readAllBytes,java.nio.file.Files.readString etc...
 Files?{<typeName>?{have: 'java.nio'}}.read*(,* as $nioFileRead);
@@ -114,6 +118,7 @@ RandomAccessFile?{*().read*()}(,* as $randomAccessFile);
 
 $randomAccessFile as $output;
 $fileReader as $output;
+$javaFile as $output;
 $fileInputStream as $output;
 $nioFileRead as $output;
 $nioBufferedReader as $output;
@@ -142,14 +147,14 @@ DESC
 ```java
 // 示例：验证文件路径是否合法
 public boolean isValidFilePath(String filePath) {
-File file = new File(filePath);
-String canonicalPath;
-try {
-canonicalPath = file.getCanonicalPath();
-return canonicalPath.startsWith("/safe/directory/");
-} catch (IOException e) {
-return false;
-}
+    File file = new File(filePath);
+    String canonicalPath;
+    try {
+        canonicalPath = file.getCanonicalPath();
+        return canonicalPath.startsWith("/safe/directory/");
+    } catch (IOException e) {
+        return false;
+    }
 }
 ```
 #### 2. 使用安全的文件读取方法
@@ -158,7 +163,7 @@ return false;
 // 示例：使用白名单机制限制文件路径
 private static final List<String> ALLOWED_PATHS = Arrays.asList("/safe/path1", "/safe/path2");
 public boolean isAllowedPath(String filePath) {
-return ALLOWED_PATHS.stream().anyMatch(filePath::startsWith);
+    return ALLOWED_PATHS.stream().anyMatch(filePath::startsWith);
 }
 ```
 #### 3. 限制文件访问权限
@@ -171,3 +176,20 @@ SOLUTION
 	name: "output",
 }
 
+desc(
+	lang: java
+	alert_min: 2
+	"file://ReadPaths.java": <<<POS
+class ReadPaths {
+    void open(String name) throws Exception {
+        new java.io.File(name).exists();
+        new java.io.FileInputStream("data/" + name).close();
+    }
+}
+POS
+	"safefile://OtherPaths.java": <<<NEG
+class OtherPaths {
+    String label(String name) { return name; }
+}
+NEG
+)

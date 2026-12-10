@@ -1,0 +1,69 @@
+desc(
+	mode: "struct"
+	language: "rust"
+	title: "结构匹配：reqwest 关闭 TLS 证书校验"
+	title_zh: "结构匹配：reqwest 关闭 TLS 证书校验"
+	type: vuln
+	level: "middle"
+	rule_id: "rust-reqwest-invalid-cert"
+	risk: "certificate-validation"
+	desc: <<<DESC
+### 规则说明
+检测到 `reqwest::Client` 的构建链调用
+danger_accept_invalid_certs(true) 或
+danger_accept_invalid_hostnames(true)。两者都会关闭 TLS 证书或主机名
+校验，客户端无法确认对端身份。
+
+### 风险类型
+certificate-validation
+
+### 影响
+中间人可以伪造任意证书，解密或篡改 HTTPS 流量，窃取凭据与会话。
+
+### 检测方式
+结构扫描匹配 reqwest 构建链上的真实方法调用，并检查参数为常量 `true`；
+参数为 `false` 或未调用时不会告警，因而不会把默认安全配置误报为漏洞。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+删除对 `danger_accept_invalid_certs` 和 danger_accept_invalid_hostnames
+的调用，保持默认的证书与主机名校验。自签名证书应加入受信任的
+`Certificate`/根证书库，而不是关闭校验。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-295](https://cwe.mitre.org/data/definitions/295.html)
+[reqwest ClientBuilder](https://docs.rs/reqwest/latest/reqwest/struct.ClientBuilder.html)
+REFERENCE
+	alert_min: 1
+	"file://client.rs": <<<POS
+use reqwest::Client;
+
+fn new_client() -> Client {
+    reqwest::Client::builder()
+        .danger_accept_invalid_certs(true)
+        .build()
+        .unwrap()
+}
+POS
+	"safefile://client_safe.rs": <<<NEG
+use reqwest::Client;
+
+fn new_client() -> Client {
+    reqwest::Client::builder()
+        .danger_accept_invalid_certs(false)
+        .danger_accept_invalid_hostnames(false)
+        .build()
+        .unwrap()
+}
+NEG
+)
+
+danger_accept_invalid_certs?(*?{opcode: const && have: /^true$/}) as $call
+danger_accept_invalid_hostnames?(*?{opcode: const && have: /^true$/}) as $call
+alert $call for {
+	level: "middle",
+	title: "Rust: reqwest TLS certificate validation disabled",
+	title_zh: "Rust：reqwest 关闭 TLS 证书校验",
+	message: "检测到 reqwest 通过 danger_accept_invalid_certs/hostnames(true) 关闭 TLS 校验。",
+	risk: "certificate-validation",
+}

@@ -1,0 +1,5 @@
+# Environment
+
+{{ if .OSArch }}OS/Arch: {{ .OSArch }}
+{{ end }}{{ if .AIArtifactsDir }}AI Artifacts dir: {{ .AIArtifactsDir }}
+该目录是系统管理的产物垃圾桶，只用于保存本次会话的产物；它不是工作区目录，也不作为默认读取来源。{{ end }}

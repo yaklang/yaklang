@@ -15,12 +15,7 @@ func ExpandFunctionMacros(src string) (string, error) {
 // ExpandFunctionMacrosWithTables expands macros using a project-wide base table plus local #define/#undef.
 func ExpandFunctionMacrosWithTables(src string, base MacroTables) (string, error) {
 	collected := collectFunctionMacros(src, exportToMacroTables(base))
-	env := &macroEnv{
-		tables: collected.tables,
-	}
-	expanded := env.expandSource(collected.output)
-	expanded = collapsePreprocessorContinuations(expanded)
-	return expanded, nil
+	return collapsePreprocessorContinuations(collected.output), nil
 }
 
 type macroEnv struct {
@@ -386,28 +381,6 @@ func pasteMacroTokens(left, right []macroToken) []macroToken {
 	combined := append(left[:len(left)-1], macroToken{kind, mergedText})
 	combined = append(combined, right[1:]...)
 	return combined
-}
-
-// macroParenBalance counts unmatched '(' minus ')' in text. Comments and
-// string/char literals are ignored, so a parenthesis inside either does not
-// change the result. The caller uses it to join a macro invocation that spans
-// several source lines before expansion.
-func macroParenBalance(text string) int {
-	depth := 0
-	for _, t := range tokenizeMacroSource(text) {
-		if t.kind != macroTokPunct {
-			continue
-		}
-		switch t.text {
-		case "(":
-			depth++
-		case ")":
-			if depth > 0 {
-				depth--
-			}
-		}
-	}
-	return depth
 }
 
 // sanitizeMacroBodyTokens turns comments into one space. Translation phase 3

@@ -14,9 +14,21 @@ func GetJavaParserSerializedATN() []int32 {
 	return JavaParserParserStaticData.serializedATN
 }
 
+// GetJavaParserATN returns the grammar's shared, initialized ATN.
+func GetJavaParserATN() *antlr.ATN {
+	JavaParserInit()
+	return JavaParserParserStaticData.atn
+}
+
 func GetJavaLexerSerializedATN() []int32 {
 	JavaLexerInit()
 	return JavaLexerLexerStaticData.serializedATN
+}
+
+// GetJavaLexerATN returns the grammar's shared, initialized ATN.
+func GetJavaLexerATN() *antlr.ATN {
+	JavaLexerInit()
+	return JavaLexerLexerStaticData.atn
 }
 
 func (l *JavaLexer) SetInterpreter(atn *antlr.ATN, decisionToDFA []*antlr.DFA, predictionContextCache *antlr.PredictionContextCache) {
@@ -27,4 +39,17 @@ func (l *JavaLexer) SetInterpreter(atn *antlr.ATN, decisionToDFA []*antlr.DFA, p
 func (p *JavaParser) SetInterpreter(atn *antlr.ATN, decisionToDFA []*antlr.DFA, predictionContextCache *antlr.PredictionContextCache) {
 	// do nothing, just to override the method
 	p.Interpreter = antlr.NewParserATNSimulator(p, atn, decisionToDFA, predictionContextCache)
+}
+
+// ReleaseParseState drops parser-owned input after the tree has been built.
+// Tokens in the tree still carry their source and position information.
+func (p *JavaParser) ReleaseParseState() {
+	p.SetTokenStream(nil)
+	p.SetError(nil)
+	p.RemoveErrorListeners()
+	listeners := p.GetParseListeners()
+	for i := len(listeners) - 1; i >= 0; i-- {
+		p.RemoveParseListener(listeners[i])
+	}
+	p.Interpreter = nil
 }

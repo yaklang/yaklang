@@ -85,8 +85,22 @@ type SessionQuiescence interface {
 	Release()
 }
 
+type RuntimeOption func(*reActSessionRuntime)
+
+// WithProfileDatabase provides the profile DB used by config-owned session
+// monitors (for example the AI workspace poller). It is not a notification API;
+// it only keeps embedded servers from falling back to the process-global DB.
+func WithProfileDatabase(db func() *gorm.DB) RuntimeOption {
+	return func(runtime *reActSessionRuntime) {
+		if runtime != nil {
+			runtime.profileDB = db
+		}
+	}
+}
+
 type reActSessionRuntime struct {
 	projectDB func() *gorm.DB
+	profileDB func() *gorm.DB
 	newReAct  func(...aicommon.ConfigOption) (*aireact.ReAct, error)
 
 	mu           sync.Mutex
@@ -189,13 +203,19 @@ func (g *reActSessionQuiescence) Release() {
 	g.once.Do(func() { g.runtime.releaseQuiescence(g.ids, g.all) })
 }
 
-func New(projectDB func() *gorm.DB) ReActSessionRuntime {
-	return &reActSessionRuntime{
+func New(projectDB func() *gorm.DB, options ...RuntimeOption) ReActSessionRuntime {
+	runtime := &reActSessionRuntime{
 		projectDB: projectDB,
 		newReAct:  aireact.NewReAct,
 		entries:   make(map[string]*reActSessionState),
 		changed:   make(chan struct{}),
 	}
+	for _, option := range options {
+		if option != nil {
+			option(runtime)
+		}
+	}
+	return runtime
 }
 
 func normalizeReActSessionID(sessionID string) string {
@@ -553,6 +573,13 @@ func (r *reActSessionRuntime) projectDatabase() *gorm.DB {
 	return r.projectDB()
 }
 
+func (r *reActSessionRuntime) profileDatabase() *gorm.DB {
+	if r == nil || r.profileDB == nil {
+		return nil
+	}
+	return r.profileDB()
+}
+
 func (r *reActSessionRuntime) createRuntime(
 	start *reActSessionStart,
 	delivery *reActEventDelivery,
@@ -569,6 +596,11 @@ func (r *reActSessionRuntime) createRuntime(
 	)
 	if err != nil {
 		return nil, utils.Errorf("resolve session cached config failed: %v", err)
+	}
+	// Resolve the session workspace before persisting start metadata: the column
+	// (then the request, then the default workspace) is the single binding.
+	if workspaceID := yakit.ResolveAISessionWorkSpaceID(r.projectDatabase(), r.profileDatabase(), sessionID, resolvedStartParams.GetWorkSpaceId()); workspaceID > 0 {
+		resolvedStartParams.WorkSpaceId = workspaceID
 	}
 	if _, err := yakit.CreateOrUpdateAISessionMetaOnStart(r.projectDatabase(), sessionID, resolvedStartParams, time.Now()); err != nil {
 		log.Warnf("persist ai session start meta failed for %s: %v", sessionID, err)
@@ -603,6 +635,9 @@ func (r *reActSessionRuntime) createRuntime(
 	// tiered overrides, otherwise WithAICallback overwrites all three callbacks
 	// (Original, Quality, Speed) to the same frontend-selected model.
 	configOptions = append(configOptions, ConvertStartParamsToReActConfig(resolvedStartParams)...)
+	if r.profileDB != nil {
+		configOptions = append(configOptions, aicommon.WithAIWorkSpaceMonitorDB(r.profileDB))
+	}
 	if aiconfig.IsTieredAIConfig() {
 		configOptions = append(configOptions, aicommon.WithAutoTieredAICallback(defaultAI))
 	}

@@ -1,0 +1,67 @@
+desc(
+	mode: "source"
+	language: "c"
+	title: "源码匹配：C TOCTOU 竞态"
+	title_zh: "源码匹配：C TOCTOU 竞态"
+	type: vuln
+	level: "middle"
+	rule_id: "source-c-toctou"
+	risk: "symlink-toctou"
+	cwe: "CWE-367"
+	desc: <<<DESC
+### 规则说明
+程序先检查文件状态（`access`、`stat`、`lstat`），再根据检查结果打开或操作文件。检查与使用之间文件可能被替换，攻击者可以用符号链接把操作重定向到另一个文件，形成 Time-of-Check to Time-of-Use（TOCTOU）竞态。
+
+### 风险类型
+symlink-toctou
+
+### 影响
+攻击者可在检查通过后替换目标文件，绕过权限检查、读取或覆盖敏感文件。
+
+### 检测方式
+这条规则使用 source 模式，用正则扫描源文件文本，不构建语法树或 SSA。命中只说明同一文件中出现了“先检查、后打开”的写法，仍需确认两次操作是否指向同一路径、路径是否可被其他用户控制。
+正则匹配 `access(`、`stat(`、`lstat(` 后 800 个字符内出现 `open(`、`fopen(` 或 `creat(`。
+
+### 参考
+- [CWE-367：Time-of-check Time-of-use (TOCTOU) Race Condition](https://cwe.mitre.org/data/definitions/367.html)
+
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+- 用 `open` 的 `O_NOFOLLOW`、`O_CREAT|O_EXCL` 等原子标志完成检查和创建。
+- 使用 `fstat`/`openat` 基于已打开的文件描述符操作，不要对路径二次检查。
+- 在受控目录中使用随机文件名，并限制目录权限。
+
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-367: Time-of-check Time-of-use (TOCTOU) Race Condition](https://cwe.mitre.org/data/definitions/367.html)
+REFERENCE
+	alert_min: 1
+	"file://bad.c": <<<POS
+#include <unistd.h>
+#include <fcntl.h>
+
+void bad(const char *path) {
+    if (access(path, F_OK) == 0) {
+        int fd = open(path, O_RDONLY);
+    }
+}
+POS
+	"safefile://ok.c": <<<NEG
+#include <fcntl.h>
+
+void ok(const char *path) {
+    int fd = open(path, O_RDONLY | O_NOFOLLOW);
+}
+NEG
+)
+
+${/\.(c|h|cpp|cc|cxx|hpp)$/}.pattern_regex(/\b(access|stat|lstat)\s*\([^;]{0,400}\)[\s\S]{0,800}\b(open|fopen|creat)\s*\(/) as $hit
+
+alert $hit for {
+	level: "middle",
+	title: "源码扫描：C TOCTOU 竞态",
+	title_zh: "源码扫描：C TOCTOU 竞态",
+	message: "源码扫描：C TOCTOU 竞态",
+	risk: "symlink-toctou",
+}

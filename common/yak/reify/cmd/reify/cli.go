@@ -1,14 +1,18 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
+	"os"
 	"strconv"
 	"strings"
+	"sync"
 	"text/tabwriter"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/yaklang/gorm"
@@ -87,11 +91,22 @@ func newCLIApp(env *commandEnv) *cli.App {
 				cli.StringFlag{Name: "asm-syntax", Value: "intel", Usage: "Assembly syntax: intel or att"},
 				cli.StringFlag{Name: "func", Usage: "Select a function by symbol name"},
 				cli.StringFlag{Name: "mode", Value: "asm", Usage: "Output mode: asm, lowir, ssair, source or all"},
+				cli.BoolFlag{Name: "raw", Usage: "Print only the rendered text, without the report header"},
 				cli.StringFlag{Name: "section", Value: ".text", Usage: "Section to lift when no address is given"},
 				cli.StringFlag{Name: "address", Usage: "Start virtual address or symbol name"},
 				cli.StringFlag{Name: "size", Usage: "Region size in bytes"},
 				cli.StringFlag{Name: "lowir-pass", Usage: "Comma-separated LowIR pass names"},
 				cli.StringFlag{Name: "ssa-pass", Usage: "Comma-separated SSA pass names"},
+				cli.IntFlag{Name: "workers", Usage: "Parallel worker count for batch lifting (0 picks adaptive default)"},
+				cli.BoolFlag{Name: "fast", Usage: "Skip whole-program inter-procedural pre-pass for faster streaming"},
+				cli.BoolFlag{Name: "callees", Usage: "Append direct callees of --func to the program"},
+				cli.BoolFlag{Name: "callers", Usage: "Append direct callers of --func to the program"},
+				cli.BoolFlag{Name: "class-scope", Usage: "Append every method of --func's C++ class and of its base classes"},
+				cli.IntFlag{Name: "class-scope-limit", Usage: "Bound the number of class-scope methods"},
+				cli.BoolFlag{Name: "no-structs", Usage: "Skip aggregate recovery and keep the streaming path"},
+				cli.BoolFlag{Name: "c", Usage: "Print only recovered C declarations"},
+				cli.IntFlag{Name: "min-fields", Value: 2, Usage: "Smallest recovered field count"},
+				cli.StringFlag{Name: "language", Usage: "Source language hint: c, cpp, golang or rust"},
 				formatFlag(),
 			},
 			Action: env.lift,
@@ -110,6 +125,8 @@ func newCLIApp(env *commandEnv) *cli.App {
 				cli.StringFlag{Name: "size", Usage: "Region size in bytes"},
 				cli.StringFlag{Name: "lowir-pass", Usage: "Comma-separated LowIR pass names"},
 				cli.StringFlag{Name: "ssa-pass", Usage: "Comma-separated SSA pass names"},
+				cli.IntFlag{Name: "workers", Usage: "Parallel worker count for batch lifting (0 picks adaptive default)"},
+				cli.BoolFlag{Name: "fast", Usage: "Skip whole-program inter-procedural pre-pass for faster saving"},
 				formatFlag(),
 			},
 			Action: env.save,
@@ -219,14 +236,14 @@ func (e *commandEnv) inspect(c *cli.Context) error {
 	}
 	defer func() { _ = artifact.Close() }()
 	if c.Bool("json") {
-		return writeJSON(e.stdout, inspectionReport{Scope: "metadata-only", Artifact: artifact, Parser: parser})
+		return writeInspectionJSON(e.stdout, inspectionReport{Scope: "metadata-only", Artifact: artifact, Parser: parser})
 	}
 	var text bytes.Buffer
 	fmt.Fprintln(&text, "Scope: metadata only; no disassembly or SSA")
 	fmt.Fprintf(&text, "Input: %q\nSize: %d bytes\nLoader: %s\nFormat: %s\n", artifact.Origin.Name, artifact.Origin.Size, artifact.Loader.Name(), artifact.Format)
 	fmt.Fprintf(&text, "Target: %s\n", targetSummary(artifact.Target))
 	fmt.Fprintf(&text, "Parser: %s\n", parserSummary(parser))
-	writeLanguage(&text, artifact.Language)
+	reify.WriteLanguage(&text, artifact.Language)
 	if image := artifact.Image; image != nil {
 		fmt.Fprintf(&text, "Object: %s\n", image.ObjectType)
 		if entry, present := image.EntryPoint(); present {
@@ -282,7 +299,7 @@ func (e *commandEnv) strings(c *cli.Context) error {
 	var text bytes.Buffer
 	fmt.Fprintf(&text, "Scope: one string\n")
 	fmt.Fprintf(&text, "Input: %q\n", artifact.Origin.Name)
-	writeLanguage(&text, artifact.Language)
+	reify.WriteLanguage(&text, artifact.Language)
 	fmt.Fprintf(&text, "Address: 0x%x\n", address)
 	fmt.Fprintf(&text, "Value: %q\n", value)
 	_, err = io.Copy(e.stdout, &text)
@@ -302,7 +319,7 @@ func stringAddress(artifact *core.Artifact, text string) (uint64, error) {
 		return value, nil
 	}
 	if artifact.Image != nil {
-		if entry, ok := artifact.Image.SymbolByName(text); ok && entry.Address != 0 && !entry.Imported {
+		if entry, ok := artifact.Image.SymbolByName(text); ok && !entry.Imported {
 			return entry.Address, nil
 		}
 	}
@@ -387,24 +404,18 @@ func (e *commandEnv) save(c *cli.Context) error {
 	if err != nil {
 		return err
 	}
+	if progOpt, finishProg := ttyProgress(e.stderr); progOpt != nil {
+		defer finishProg()
+		options = append(options, progOpt)
+	}
 	staged := "reify-staging-" + uuid.NewString()
-	options = append(options,
-		reify.WithProgramName(staged),
-		reify.WithProgramCache(ssa.ProgramCacheDBWrite),
-	)
-	result, err := reify.Lift(e.ctx, c.Args().First(), options...)
+	options = append(options, reify.WithProgramName(staged))
+	result, err := reify.Save(e.ctx, c.Args().First(), staged, options...)
 	if err != nil {
 		return discardStagedProgram(nil, staged, err)
 	}
-	defer func() { _ = result.Close() }()
-	if result.Program == nil {
-		return discardStagedProgram(nil, staged, cli.NewExitError("save produced no SSA program", 1))
-	}
-	if err := result.Program.SaveToDatabase(); err != nil {
-		return discardStagedProgram(result.Program, staged, err)
-	}
 	if err := ssadb.FinalizeStagedProgramChecked(ssadb.GetDB(), staged, name, replace); err != nil {
-		return discardStagedProgram(result.Program, staged, err)
+		return discardStagedProgram(nil, staged, err)
 	}
 	fmt.Fprintf(e.stdout, "Program: %s\n", name)
 	fmt.Fprintf(e.stdout, "Functions: %d\n", result.Functions)
@@ -454,6 +465,22 @@ func liftOptions(c *cli.Context, mode reify.Mode) ([]reify.Option, error) {
 	if function != "" {
 		options = append(options, reify.WithFunction(function))
 	}
+	// Aggregate recovery needs the callee bodies to see a parameter that points
+	// at the caller's frame. A focused --func lift expands them by default, and
+	// --callees forces the expansion for the other modes.
+	programMode := mode == reify.ModeSSAIR || mode == reify.ModeSource || mode == reify.ModeAll
+	if c.Bool("callees") || (function != "" && programMode && !c.Bool("no-structs")) {
+		options = append(options, reify.WithCallees(true))
+	}
+	if c.Bool("callers") {
+		options = append(options, reify.WithCallers(true))
+	}
+	if c.Bool("class-scope") {
+		options = append(options, reify.WithClassScope(true))
+	}
+	if c.IsSet("class-scope-limit") {
+		options = append(options, reify.WithClassScopeLimit(c.Int("class-scope-limit")))
+	}
 	if c.IsSet("format") {
 		options = append(options, reify.WithFormat(c.String("format")))
 	}
@@ -462,6 +489,12 @@ func liftOptions(c *cli.Context, mode reify.Mode) ([]reify.Option, error) {
 	}
 	if passes := splitPassNames(c.String("ssa-pass")); len(passes) > 0 {
 		options = append(options, reify.WithSSAPasses(passes...))
+	}
+	if workers := c.Int("workers"); workers > 0 {
+		options = append(options, reify.WithWorkers(workers))
+	}
+	if c.Bool("fast") {
+		options = append(options, reify.WithFast())
 	}
 	return options, nil
 }
@@ -528,6 +561,7 @@ func (e *commandEnv) audit(c *cli.Context) error {
 		if optionErr != nil {
 			return optionErr
 		}
+		options = append(options, reify.WithDiscardIR(), reify.WithSkipText())
 		lifted, liftErr := reify.Lift(e.ctx, file, options...)
 		if liftErr != nil {
 			return liftErr
@@ -562,10 +596,76 @@ func (e *commandEnv) lift(c *cli.Context) error {
 	if err != nil {
 		return cli.NewExitError(err, 2)
 	}
+	hasProgram := mode == reify.ModeSSAIR || mode == reify.ModeSource || mode == reify.ModeAll
+	if c.Bool("c") && !hasProgram {
+		// Declarations need the SSA program; the default asm mode has none.
+		mode = reify.ModeSSAIR
+		hasProgram = true
+	}
+	wantStructs := hasProgram && !c.Bool("no-structs")
+	if c.Bool("c") {
+		if c.Bool("no-structs") {
+			return cli.NewExitError("--c cannot be combined with --no-structs", 2)
+		}
+		wantStructs = true
+	}
 	options, err := liftOptions(c, mode)
 	if err != nil {
 		return err
 	}
+	// The source renderer and aggregate recovery need the whole program, and
+	// callee expansion happens after the full LowIR parse, so none can stream.
+	if !c.Bool("json") && !wantStructs && !c.Bool("callees") && mode != reify.ModeAll && mode != reify.ModeSource {
+		streamOptions := append([]reify.Option(nil), options...)
+		if progOpt, finishProg := ttyProgress(e.stderr); progOpt != nil {
+			defer finishProg()
+			streamOptions = append(streamOptions, progOpt)
+		}
+		streamOptions = append(streamOptions, reify.WithBeforeStream(func(w io.Writer, header reify.StreamHeader) error {
+			arch := string(header.Target.Architecture)
+			switch header.Mode {
+			case reify.ModeASM:
+				fmt.Fprintf(w, "Scope: %s assembly\n", arch)
+			case reify.ModeLowIR:
+				fmt.Fprintf(w, "Scope: %s LowIR\n", arch)
+			case reify.ModeSSAIR:
+				fmt.Fprintf(w, "Scope: %s SSair\n", arch)
+			case reify.ModeSource:
+				fmt.Fprintf(w, "Scope: %s source\n", arch)
+			}
+			fmt.Fprintf(w, "Region: address=0x%x size=%d\n", header.Region.Address, header.Region.Size)
+			if header.Mode != reify.ModeASM {
+				reify.WriteBoundaryStats(w, header.BoundaryStats)
+			}
+			return nil
+		}))
+		streamed, err := reify.LiftStream(e.ctx, c.Args().First(), e.stdout, streamOptions...)
+		if err != nil {
+			return err
+		}
+		var tail bytes.Buffer
+		switch streamed.Mode {
+		case reify.ModeASM:
+			fmt.Fprintf(&tail, "Instructions: %d\n", streamed.Instructions)
+			fmt.Fprintf(&tail, "Diagnostics: %d\n", len(streamed.Diagnostics))
+		case reify.ModeLowIR:
+			fmt.Fprintf(&tail, "Functions: %d\n", streamed.Functions)
+			fmt.Fprintf(&tail, "Blocks: %d\n", streamed.Blocks)
+			fmt.Fprintf(&tail, "Instructions: %d\n", streamed.Instructions)
+			fmt.Fprintf(&tail, "Values: %d\n", streamed.Values)
+			fmt.Fprintf(&tail, "Diagnostics: %d\n", len(streamed.Diagnostics))
+		case reify.ModeSSAIR, reify.ModeSource:
+			fmt.Fprintf(&tail, "Functions: %d\n", streamed.Functions)
+			fmt.Fprintf(&tail, "Diagnostics: %d\n", len(streamed.Diagnostics))
+		}
+		reify.WriteLanguage(&tail, streamed.Language)
+		for _, diagnostic := range streamed.Diagnostics {
+			fmt.Fprintf(&tail, "Note [%s]: %s\n", diagnostic.Code, diagnostic.Message)
+		}
+		_, err = io.Copy(e.stdout, &tail)
+		return err
+	}
+
 	result, err := reify.Lift(e.ctx, c.Args().First(), options...)
 	if err != nil {
 		return err
@@ -584,11 +684,76 @@ func (e *commandEnv) lift(c *cli.Context) error {
 		Diagnostics:   result.Diagnostics,
 		BoundaryStats: result.BoundaryStats,
 	}
+	var layouts *recoveredLayouts
+	if wantStructs {
+		layouts, err = recoverLiftLayouts(e.ctx, result, c.String("language"), c.Int("min-fields"))
+		if err != nil {
+			return err
+		}
+		report.Structs = layouts.Structs
+		report.Stack = layouts.Stack
+		report.StructCSource = renderLayouts(layouts)
+	}
 	if c.Bool("json") {
 		return writeJSON(e.stdout, report)
 	}
-	_, err = io.Copy(e.stdout, liftText(result))
-	return err
+	bw := bufio.NewWriterSize(e.stdout, 256*1024)
+	if c.Bool("c") {
+		if _, err := io.WriteString(bw, report.StructCSource); err != nil {
+			return err
+		}
+		return bw.Flush()
+	}
+	if c.Bool("raw") && mode == reify.ModeSource {
+		if _, err := io.WriteString(bw, result.Source); err != nil {
+			return err
+		}
+		return bw.Flush()
+	}
+	if err := writeLiftText(bw, result, layouts); err != nil {
+		return err
+	}
+	return bw.Flush()
+}
+
+func ttyProgress(w io.Writer) (reify.Option, func()) {
+	f, ok := w.(*os.File)
+	if !ok {
+		return nil, func() {}
+	}
+	fi, err := f.Stat()
+	if err != nil || fi.Mode()&os.ModeCharDevice == 0 {
+		return nil, func() {}
+	}
+	var (
+		mu       sync.Mutex
+		lastTick time.Time
+		shown    bool
+	)
+	opt := reify.WithProgress(func(p reify.ProgressInfo) {
+		if p.Total <= 0 {
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		now := time.Now()
+		if p.Completed < p.Total && !lastTick.IsZero() && now.Sub(lastTick) < 250*time.Millisecond {
+			return
+		}
+		lastTick = now
+		shown = true
+		pct := (p.Completed * 100) / p.Total
+		fmt.Fprintf(f, "\r[reify] %s %d/%d batches (%d%%)", p.Phase, p.Completed, p.Total, pct)
+	})
+	finish := func() {
+		mu.Lock()
+		defer mu.Unlock()
+		if shown {
+			fmt.Fprint(f, "\r                                                      \r")
+			shown = false
+		}
+	}
+	return opt, finish
 }
 
 func scopeFor(result *reify.Result, mode reify.Mode) string {
@@ -611,96 +776,80 @@ var modeScopeSuffix = map[reify.Mode]string{
 	reify.ModeAll:    "all",
 }
 
-func liftText(result *reify.Result) io.Reader {
-	var text bytes.Buffer
+func writeLiftText(w io.Writer, result *reify.Result, layouts *recoveredLayouts) error {
 	arch := string(result.Artifact.Target.Architecture)
 	switch result.Mode {
 	case reify.ModeASM:
-		fmt.Fprintf(&text, "Scope: %s assembly\n", arch)
-		fmt.Fprintf(&text, "Region: address=0x%x size=%d\n", result.Region.Address, result.Region.Size)
-		fmt.Fprintf(&text, "Instructions: %d\n", result.Instructions)
-		fmt.Fprintf(&text, "Diagnostics: %d\n", len(result.Diagnostics))
-		text.WriteString(result.Assembly)
+		fmt.Fprintf(w, "Scope: %s assembly\n", arch)
+		fmt.Fprintf(w, "Region: address=0x%x size=%d\n", result.Region.Address, result.Region.Size)
+		fmt.Fprintf(w, "Instructions: %d\n", result.Instructions)
+		fmt.Fprintf(w, "Diagnostics: %d\n", len(result.Diagnostics))
+		if _, err := io.WriteString(w, result.Assembly); err != nil {
+			return err
+		}
 	case reify.ModeLowIR:
-		fmt.Fprintf(&text, "Scope: %s LowIR\n", arch)
-		fmt.Fprintf(&text, "Region: address=0x%x size=%d\n", result.Region.Address, result.Region.Size)
-		fmt.Fprintf(&text, "Functions: %d\n", result.Functions)
-		fmt.Fprintf(&text, "Blocks: %d\n", result.Blocks)
-		fmt.Fprintf(&text, "Instructions: %d\n", result.Instructions)
-		fmt.Fprintf(&text, "Values: %d\n", result.Values)
-		fmt.Fprintf(&text, "Diagnostics: %d\n", len(result.Diagnostics))
-		writeBoundaryStats(&text, result.BoundaryStats)
-		text.WriteString(lowirtext.Format(result.IR))
+		fmt.Fprintf(w, "Scope: %s LowIR\n", arch)
+		fmt.Fprintf(w, "Region: address=0x%x size=%d\n", result.Region.Address, result.Region.Size)
+		fmt.Fprintf(w, "Functions: %d\n", result.Functions)
+		fmt.Fprintf(w, "Blocks: %d\n", result.Blocks)
+		fmt.Fprintf(w, "Instructions: %d\n", result.Instructions)
+		fmt.Fprintf(w, "Values: %d\n", result.Values)
+		fmt.Fprintf(w, "Diagnostics: %d\n", len(result.Diagnostics))
+		reify.WriteBoundaryStats(w, result.BoundaryStats)
+		if err := lowirtext.FormatTo(w, result.IR); err != nil {
+			return err
+		}
 	case reify.ModeSSAIR, reify.ModeSource:
 		if result.Mode == reify.ModeSSAIR {
-			fmt.Fprintf(&text, "Scope: %s SSair\n", arch)
+			fmt.Fprintf(w, "Scope: %s SSair\n", arch)
 		} else {
-			fmt.Fprintf(&text, "Scope: %s source\n", arch)
+			fmt.Fprintf(w, "Scope: %s source (C)\n", arch)
 		}
-		fmt.Fprintf(&text, "Region: address=0x%x size=%d\n", result.Region.Address, result.Region.Size)
-		fmt.Fprintf(&text, "Functions: %d\n", result.Functions)
-		fmt.Fprintf(&text, "Diagnostics: %d\n", len(result.Diagnostics))
-		writeBoundaryStats(&text, result.BoundaryStats)
+		fmt.Fprintf(w, "Region: address=0x%x size=%d\n", result.Region.Address, result.Region.Size)
+		fmt.Fprintf(w, "Functions: %d\n", result.Functions)
+		fmt.Fprintf(w, "Diagnostics: %d\n", len(result.Diagnostics))
+		reify.WriteBoundaryStats(w, result.BoundaryStats)
+		body := result.Source
 		if result.Mode == reify.ModeSSAIR {
-			text.WriteString(result.SSAIR)
-		} else {
-			text.WriteString(result.Source)
+			body = result.SSAIR
+		}
+		if _, err := io.WriteString(w, body); err != nil {
+			return err
 		}
 	default:
-		fmt.Fprintf(&text, "Scope: %s all\n", arch)
-		fmt.Fprintf(&text, "Region: address=0x%x size=%d\n", result.Region.Address, result.Region.Size)
-		fmt.Fprintf(&text, "Functions: %d\n", result.Functions)
-		fmt.Fprintf(&text, "Diagnostics: %d\n", len(result.Diagnostics))
-		writeBoundaryStats(&text, result.BoundaryStats)
-		fmt.Fprintf(&text, "===== 1asm =====\n%s", result.Assembly)
-		if result.Assembly != "" && !bytes.HasSuffix([]byte(result.Assembly), []byte("\n")) {
-			text.WriteByte('\n')
+		fmt.Fprintf(w, "Scope: %s all\n", arch)
+		fmt.Fprintf(w, "Region: address=0x%x size=%d\n", result.Region.Address, result.Region.Size)
+		fmt.Fprintf(w, "Functions: %d\n", result.Functions)
+		fmt.Fprintf(w, "Diagnostics: %d\n", len(result.Diagnostics))
+		reify.WriteBoundaryStats(w, result.BoundaryStats)
+		fmt.Fprintf(w, "===== 1asm =====\n%s", result.Assembly)
+		if result.Assembly != "" && !strings.HasSuffix(result.Assembly, "\n") {
+			if _, err := io.WriteString(w, "\n"); err != nil {
+				return err
+			}
 		}
-		fmt.Fprintf(&text, "===== 2lowir =====\n%s", lowirtext.Format(result.IR))
-		fmt.Fprintf(&text, "===== 3ssair =====\n%s", result.SSAIR)
-		fmt.Fprintf(&text, "===== 4source =====\n%s", result.Source)
+		if _, err := io.WriteString(w, "===== 2lowir =====\n"); err != nil {
+			return err
+		}
+		if err := lowirtext.FormatTo(w, result.IR); err != nil {
+			return err
+		}
+		fmt.Fprintf(w, "===== 3ssair =====\n%s", result.SSAIR)
+		fmt.Fprintf(w, "===== 4source =====\n%s", result.Source)
 	}
-	writeLanguage(&text, result.Artifact.Language)
+	if layouts != nil && len(layouts.Structs) > 0 {
+		if result.Mode == reify.ModeAll {
+			fmt.Fprintf(w, "===== 5structures =====\n")
+		} else {
+			fmt.Fprintln(w, "Structures:")
+		}
+		if err := writeStructTable(w, layouts.Structs); err != nil {
+			return err
+		}
+	}
+	reify.WriteLanguage(w, result.Artifact.Language)
 	for _, diagnostic := range result.Diagnostics {
-		fmt.Fprintf(&text, "Note [%s]: %s\n", diagnostic.Code, diagnostic.Message)
+		fmt.Fprintf(w, "Note [%s]: %s\n", diagnostic.Code, diagnostic.Message)
 	}
-	return &text
-}
-
-func writeLanguage(w io.Writer, report *core.LanguageReport) {
-	if report == nil {
-		return
-	}
-	fmt.Fprintf(w, "Language: %s (%s)\n", report.Language, report.Confidence)
-	if report.Runtime != "" {
-		fmt.Fprintf(w, "Compiler: %s\n", report.Runtime)
-	}
-	for _, evidence := range report.Evidence {
-		fmt.Fprintf(w, "Evidence [%s]: %s\n", evidence.Source, evidence.Detail)
-	}
-	if abi := report.ABI; abi != nil {
-		parts := []string{fmt.Sprintf("%d argument registers", len(abi.Registers.Arguments))}
-		if abi.Registers.Return != "" {
-			parts = append(parts, "return "+abi.Registers.Return)
-		}
-		if abi.NoCalleeSave {
-			parts = append(parts, "no callee-saved")
-		}
-		fmt.Fprintf(w, "ABI: language override (%s)\n", strings.Join(parts, ", "))
-	}
-	if model := report.Strings; model != nil {
-		termination := "length-delimited"
-		if model.Layout == core.StringLayoutNulTerminated {
-			termination = "nul-terminated"
-		}
-		fmt.Fprintf(w, "Strings: %s (%s, %s)\n", model.Layout, model.Encoding, termination)
-	}
-}
-
-func writeBoundaryStats(text *bytes.Buffer, stats *core.BoundaryStats) {
-	if stats == nil {
-		return
-	}
-	fmt.Fprintf(text, "Boundaries: symbol=%d eh_frame=%d function_start=%d init_array=%d plt=%d entry=%d call_target=%d scan=%d duplicates=%d\n",
-		stats.Symbol, stats.EHFrame, stats.FunctionStart, stats.InitArray, stats.PLT, stats.Entry, stats.Call, stats.Scan, stats.Duplicates)
+	return nil
 }

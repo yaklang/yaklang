@@ -13,23 +13,23 @@ desc(
 ```go
 package main
 import (
-"fmt"
-"net/http"
-"os"
+    "fmt"
+    "net/http"
+    "os"
 )
 func readFile(w http.ResponseWriter, r *http.Request) {
-filePath := r.URL.Query().Get("file")
-// 未验证用户输入，直接读取文件
-data, err := os.ReadFile(filePath)
-if err != nil {
-fmt.Fprintf(w, "Error: %v", err)
-return
-}
-fmt.Fprintf(w, "File content: %s", data)
+    filePath := r.URL.Query().Get("file")
+    // 未验证用户输入，直接读取文件
+    data, err := os.ReadFile(filePath)
+    if err != nil {
+        fmt.Fprintf(w, "Error: %v", err)
+        return
+    }
+    fmt.Fprintf(w, "File content: %s", data)
 }
 func main() {
-http.HandleFunc("/read", readFile)
-http.ListenAndServe(":8080", nil)
+    http.HandleFunc("/read", readFile)
+    http.ListenAndServe(":8080", nil)
 }
 ```
 在上述示例中，当用户传入类似`../secret/config.txt`的路径时，程序会尝试读取`/secret/config.txt`，从而引发任意文件读取行为。
@@ -53,44 +53,44 @@ DESC
 ```go
 package main
 import (
-"fmt"
-"net/http"
-"os"
-"path/filepath"
-"strings"
+    "fmt"
+    "net/http"
+    "os"
+    "path/filepath"
+    "strings"
 )
 // 允许读取的根目录
 const allowedDir = "./safe_files"
 func readFileSafe(w http.ResponseWriter, r *http.Request) {
-userInput := r.URL.Query().Get("file")
-// 清理路径，防止目录穿越
-cleanPath := filepath.Clean(userInput)
-// 拼接并解析为绝对路径
-absolutePath, err := filepath.Abs(filepath.Join(allowedDir, cleanPath))
-if err != nil {
-http.Error(w, "Invalid file path", http.StatusBadRequest)
-return
-}
-// 确保解析后的绝对路径位于允许的目录内
-if !strings.HasPrefix(absolutePath, allowedDir) {
-http.Error(w, "Access denied", http.StatusForbidden)
-return
-}
-// 读取文件
-data, err := os.ReadFile(absolutePath)
-if err != nil {
-fmt.Fprintf(w, "Error reading file: %v", err)
-return
-}
-fmt.Fprintf(w, "File content: %s", data)
+    userInput := r.URL.Query().Get("file")
+    // 清理路径，防止目录穿越
+    cleanPath := filepath.Clean(userInput)
+    // 拼接并解析为绝对路径
+    absolutePath, err := filepath.Abs(filepath.Join(allowedDir, cleanPath))
+    if err != nil {
+        http.Error(w, "Invalid file path", http.StatusBadRequest)
+        return
+    }
+    // 确保解析后的绝对路径位于允许的目录内
+    if !strings.HasPrefix(absolutePath, allowedDir) {
+        http.Error(w, "Access denied", http.StatusForbidden)
+        return
+    }
+    // 读取文件
+    data, err := os.ReadFile(absolutePath)
+    if err != nil {
+        fmt.Fprintf(w, "Error reading file: %v", err)
+        return
+    }
+    fmt.Fprintf(w, "File content: %s", data)
 }
 func main() {
-// 创建允许访问的目录示例
-os.MkdirAll(allowedDir, 0755)
-// 在目录下创建示例文件
-os.WriteFile(filepath.Join(allowedDir, "example.txt"), []byte("This is a safe file."), 0644)
-http.HandleFunc("/read", readFileSafe)
-http.ListenAndServe(":8080", nil)
+    // 创建允许访问的目录示例
+    os.MkdirAll(allowedDir, 0755)
+    // 在目录下创建示例文件
+    os.WriteFile(filepath.Join(allowedDir, "example.txt"), []byte("This is a safe file."), 0644)
+    http.HandleFunc("/read", readFileSafe)
+    http.ListenAndServe(":8080", nil)
 }
 ```
 #### 2. 使用白名单机制
@@ -119,44 +119,44 @@ alert $output for {
 ```go
 package main
 import (
-"fmt"
-"net/http"
-"os"
-"path/filepath"
-"strings"
+    "fmt"
+    "net/http"
+    "os"
+    "path/filepath"
+    "strings"
 )
 // 允许读取的根目录
 const allowedDir = "./safe_files"
 func readFileSafe(w http.ResponseWriter, r *http.Request) {
-userInput := r.URL.Query().Get("file")
-// 清理路径，防止目录穿越
-cleanPath := filepath.Clean(userInput)
-// 拼接并解析为绝对路径
-absolutePath, err := filepath.Abs(filepath.Join(allowedDir, cleanPath))
-if err != nil {
-http.Error(w, "Invalid file path", http.StatusBadRequest)
-return
-}
-// 确保解析后的绝对路径位于允许的目录内
-if !strings.HasPrefix(absolutePath, allowedDir) {
-http.Error(w, "Access denied", http.StatusForbidden)
-return
-}
-// 读取文件
-data, err := os.ReadFile(absolutePath)
-if err != nil {
-fmt.Fprintf(w, "Error reading file: %v", err)
-return
-}
-fmt.Fprintf(w, "File content: %s", data)
+    userInput := r.URL.Query().Get("file")
+    // 清理路径，防止目录穿越
+    cleanPath := filepath.Clean(userInput)
+    // 拼接并解析为绝对路径
+    absolutePath, err := filepath.Abs(filepath.Join(allowedDir, cleanPath))
+    if err != nil {
+        http.Error(w, "Invalid file path", http.StatusBadRequest)
+        return
+    }
+    // 确保解析后的绝对路径位于允许的目录内
+    if !strings.HasPrefix(absolutePath, allowedDir) {
+        http.Error(w, "Access denied", http.StatusForbidden)
+        return
+    }
+    // 读取文件
+    data, err := os.ReadFile(absolutePath)
+    if err != nil {
+        fmt.Fprintf(w, "Error reading file: %v", err)
+        return
+    }
+    fmt.Fprintf(w, "File content: %s", data)
 }
 func main() {
-// 创建允许访问的目录示例
-os.MkdirAll(allowedDir, 0755)
-// 在目录下创建示例文件
-os.WriteFile(filepath.Join(allowedDir, "example.txt"), []byte("This is a safe file."), 0644)
-http.HandleFunc("/read", readFileSafe)
-http.ListenAndServe(":8080", nil)
+    // 创建允许访问的目录示例
+    os.MkdirAll(allowedDir, 0755)
+    // 在目录下创建示例文件
+    os.WriteFile(filepath.Join(allowedDir, "example.txt"), []byte("This is a safe file."), 0644)
+    http.HandleFunc("/read", readFileSafe)
+    http.ListenAndServe(":8080", nil)
 }
 ```
 #### 2. 使用白名单机制
@@ -174,23 +174,23 @@ SOLUTION
 ```go
 package main
 import (
-"fmt"
-"net/http"
-"os"
+    "fmt"
+    "net/http"
+    "os"
 )
 func readFile(w http.ResponseWriter, r *http.Request) {
-filePath := r.URL.Query().Get("file")
-// 未验证用户输入，直接读取文件
-data, err := os.ReadFile(filePath)
-if err != nil {
-fmt.Fprintf(w, "Error: %v", err)
-return
-}
-fmt.Fprintf(w, "File content: %s", data)
+    filePath := r.URL.Query().Get("file")
+    // 未验证用户输入，直接读取文件
+    data, err := os.ReadFile(filePath)
+    if err != nil {
+        fmt.Fprintf(w, "Error: %v", err)
+        return
+    }
+    fmt.Fprintf(w, "File content: %s", data)
 }
 func main() {
-http.HandleFunc("/read", readFile)
-http.ListenAndServe(":8080", nil)
+    http.HandleFunc("/read", readFile)
+    http.ListenAndServe(":8080", nil)
 }
 ```
 在上述示例中，当用户传入类似`../secret/config.txt`的路径时，程序会尝试读取`/secret/config.txt`，从而引发任意文件读取行为。

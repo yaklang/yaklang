@@ -1,0 +1,75 @@
+desc(
+	mode: "source"
+	language: "cpp"
+	title: "源码匹配：C++ nothrow new 结果未检查即解引用"
+	title_zh: "源码匹配：C++ nothrow new 结果未检查即解引用"
+	type: audit
+	level: "low"
+	rule_id: "cpp-new-nothrow-unchecked"
+	risk: "null-dereference"
+	cwe: "CWE-476"
+	desc: <<<DESC
+### 规则说明
+检测到 `new (std::nothrow)` 返回后 200 字符内直接通过 `->` 解引用，且中间没有 `if` 或 NULL 比较。与普通 `new` 不同，nothrow 版本在失败时返回空指针而不是抛异常，因此调用方必须检查。
+
+### 风险类型
+null-dereference
+
+### 影响
+分配失败时成员访问会立即崩溃。攻击者可以通过消耗内存触发分配失败，反复使服务进程退出。
+
+### 检测方式
+源码模式正则匹配 `new (std::nothrow)` 语句，并检查其后 200 字符内是否出现空指针判断。先判断再解引用的写法不会命中。该规则是局部文本启发式，检查可能位于其他函数，因此是审计项。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+nothrow 分配后显式检查空指针：
+
+```cpp
+Widget* widget = new (std::nothrow) Widget();
+if (widget == nullptr) {
+    return ERROR_NO_MEMORY;
+}
+widget->run();
+```
+
+不需要 nothrow 语义时，直接使用 `std::make_unique`，让异常传播分配失败。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-476](https://cwe.mitre.org/data/definitions/476.html)
+[nothrow new](https://en.cppreference.com/w/cpp/memory/new/nothrow)
+REFERENCE
+	alert_num: 1
+	"file://nothrow_unchecked.cpp": <<<POS
+#include <new>
+
+struct Widget { void run(); };
+
+void use_widget() {
+    Widget* widget = new (std::nothrow) Widget();
+    widget->run();
+}
+POS
+	"safefile://nothrow_checked_safe.cpp": <<<NEG
+#include <new>
+
+struct Widget { void run(); };
+
+void use_widget() {
+    Widget* widget = new (std::nothrow) Widget();
+    if (widget == nullptr) {
+        return;
+    }
+    widget->run();
+}
+NEG
+)
+
+${/\.(?:cpp|cc|cxx|hpp|hxx|hh|h)$/}.pattern_regex(/(?m)\bnew\s*\(\s*std::nothrow\s*\)\s*[A-Za-z_][\w:<>]*[^\n;]*;(?![\s\S]{0,200}?(?:\bif\s*\(|==\s*(?:NULL|nullptr)|!=\s*(?:NULL|nullptr)))(?=[\s\S]{0,200}?->)/) as $hit
+alert $hit for {
+	level: "low",
+	title: "C++: nothrow new result dereferenced without a null check",
+	title_zh: "C++：nothrow new 结果未检查即解引用",
+	message: "检测到 nothrow new 后直接解引用且附近没有空指针检查，请补充失败处理。",
+	risk: "null-dereference",
+}

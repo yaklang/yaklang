@@ -2,10 +2,11 @@ package state
 
 import (
 	"hash/fnv"
+	"math"
 	"time"
 )
 
-// ThresholdMode defines fixed-window alert behavior.
+// ThresholdMode defines fixed-window and exponential-backoff alert behavior.
 type ThresholdMode uint8
 
 const (
@@ -13,6 +14,7 @@ const (
 	ThresholdThreshold                          // alert on every Nth event
 	ThresholdBoth                               // alert once, exactly at N
 	DetectionFilter                             // alert after N events
+	ThresholdBackoff                            // alert at Count, Count*Multiplier, Count*Multiplier^2, ...
 
 	// ThresholdEvery is an alias emphasizing ThresholdThreshold's behavior.
 	ThresholdEvery = ThresholdThreshold
@@ -20,9 +22,10 @@ const (
 
 // ThresholdSpec is immutable for a ThresholdKey within one epoch.
 type ThresholdSpec struct {
-	Mode   ThresholdMode
-	Count  uint64
-	Window time.Duration
+	Mode       ThresholdMode
+	Count      uint64
+	Window     time.Duration
+	Multiplier uint64
 }
 
 // ThresholdScope selects the owner encoded by ThresholdKey.
@@ -73,6 +76,7 @@ type ThresholdResult struct {
 type thresholdEntry struct {
 	spec        ThresholdSpec
 	count       uint64
+	nextTarget  uint64
 	windowStart time.Time
 	lastTime    time.Time
 }
@@ -107,7 +111,7 @@ func (s *Store) CheckThresholdAt(key ThresholdKey, now time.Time, spec Threshold
 		if !s.reserve(&s.thresholdCount, s.cfg.MaxThresholds) {
 			return ThresholdResult{}, ErrCapacity
 		}
-		entry = thresholdEntry{spec: spec, windowStart: now, lastTime: now}
+		entry = thresholdEntry{spec: spec, nextTarget: spec.Count, windowStart: now, lastTime: now}
 	} else {
 		if entry.spec != spec {
 			return ThresholdResult{}, ErrSpecMismatch
@@ -115,27 +119,43 @@ func (s *Store) CheckThresholdAt(key ThresholdKey, now time.Time, spec Threshold
 		if now.Before(entry.lastTime) {
 			now = entry.lastTime
 		}
-		if !now.Before(entry.windowStart.Add(spec.Window)) {
+		if spec.Mode != ThresholdBackoff && !now.Before(entry.windowStart.Add(spec.Window)) {
 			entry.count = 0
 			entry.windowStart = now
 		}
 		entry.lastTime = now
 	}
 	entry.count++
+	alert := false
+	if spec.Mode == ThresholdBackoff {
+		if entry.count == entry.nextTarget {
+			alert = true
+			if entry.nextTarget <= math.MaxUint64/spec.Multiplier {
+				entry.nextTarget *= spec.Multiplier
+			} else {
+				entry.nextTarget = math.MaxUint64
+			}
+		}
+	} else {
+		alert = thresholdAlert(spec.Mode, entry.count, spec.Count)
+	}
 	sh.items[key] = entry
 	return ThresholdResult{
-		Alert:       thresholdAlert(spec.Mode, entry.count, spec.Count),
+		Alert:       alert,
 		Count:       entry.count,
 		WindowStart: entry.windowStart,
 	}, nil
 }
 
 func (s *Store) cleanupExpiredThresholdsAt(now time.Time) {
+	if s.thresholdCount.Load() == 0 {
+		return
+	}
 	for index := range s.thresholds {
 		shard := &s.thresholds[index]
 		shard.Lock()
 		for key, entry := range shard.items {
-			if !now.Before(entry.lastTime) && !now.Before(entry.windowStart.Add(entry.spec.Window)) {
+			if thresholdEntryExpired(entry, now, s.cfg.FlowIdleTimeout) {
 				delete(shard.items, key)
 				s.thresholdCount.Add(-1)
 				s.cleaned.Add(1)
@@ -145,8 +165,27 @@ func (s *Store) cleanupExpiredThresholdsAt(now time.Time) {
 	}
 }
 
+func thresholdEntryExpired(entry thresholdEntry, now time.Time, flowIdle time.Duration) bool {
+	if now.Before(entry.lastTime) {
+		return false
+	}
+	if entry.spec.Mode == ThresholdBackoff {
+		return flowIdle > 0 && now.Sub(entry.lastTime) >= flowIdle
+	}
+	return entry.spec.Window > 0 && !now.Before(entry.windowStart.Add(entry.spec.Window))
+}
+
 func validateThresholdSpec(spec ThresholdSpec) error {
-	if spec.Count == 0 || spec.Window <= 0 {
+	if spec.Count == 0 {
+		return ErrInvalidArgument
+	}
+	if spec.Mode == ThresholdBackoff {
+		if spec.Multiplier <= 1 || spec.Window != 0 {
+			return ErrInvalidArgument
+		}
+		return nil
+	}
+	if spec.Window <= 0 || spec.Multiplier != 0 {
 		return ErrInvalidArgument
 	}
 	switch spec.Mode {

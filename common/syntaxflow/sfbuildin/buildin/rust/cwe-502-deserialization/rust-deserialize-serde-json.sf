@@ -1,0 +1,73 @@
+desc(
+	mode: "source"
+	language: "rust"
+	title: "源码匹配：Rust serde_json 反序列化审计"
+	title_zh: "源码匹配：Rust serde_json 反序列化审计"
+	type: audit
+	level: "low"
+	rule_id: "rust-deserialize-serde-json"
+	risk: "deserialization"
+	desc: <<<DESC
+### 规则说明
+检测到 `serde_json::from_str`、`from_slice` 或 `from_reader`。serde_json
+本身是内存安全的，但它会把输入完整映射到目标类型；如果目标类型带有
+`#[serde(flatten)]`、枚举标签、动态字段或业务上的“管理员”标志，外部
+JSON 可以设置预期之外的字段。
+
+### 风险类型
+deserialization
+
+### 影响
+常见后果是批量赋值、权限字段被覆盖、类型混淆或后续逻辑绕过；深层嵌套
+输入还可能消耗大量栈和内存。
+
+### 检测方式
+源码模式正则匹配 serde_json 的三个反序列化入口。序列化（`to_string`）和
+`from_value` 不在本规则范围内。命中只说明存在 JSON 反序列化，需要结合
+目标类型的字段约束判断风险。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+为外部输入使用独立的 DTO，只暴露允许的字段，并在反序列化后做显式校验；
+不要直接把请求 JSON 反序列化成包含权限或内部字段的领域对象。必要时限制
+请求体大小和嵌套深度。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-502](https://cwe.mitre.org/data/definitions/502.html)
+[serde_json](https://docs.rs/serde_json/latest/serde_json/)
+REFERENCE
+	alert_min: 1
+	"file://deserialize_json.rs": <<<POS
+fn parse(body: &str) -> Result<Payload, serde_json::Error> {
+    let payload: Payload = serde_json::from_str(body)?;
+    Ok(payload)
+}
+POS
+	"safefile://deserialize_json_safe.rs": <<<NEG
+fn render(payload: &Payload) -> Result<String, serde_json::Error> {
+    let body = serde_json::to_string(payload)?;
+    Ok(body)
+}
+
+fn from_typed(value: serde_json::Value) -> Result<Payload, serde_json::Error> {
+    serde_json::from_value(value)
+}
+
+fn from_literal() -> Result<Payload, serde_json::Error> {
+    serde_json::from_str(r#"{"name":"fixed"}"#)
+}
+
+fn from_escaped() -> Result<Payload, serde_json::Error> {
+    serde_json::from_str("{\"name\":\"fixed\"}")
+}
+NEG
+)
+
+${*.rs}.pattern_regex(/\bserde_json::(?:from_str|from_slice|from_reader)\s*\(\s*(?!&?\s*r?#*")/) as $hit
+alert $hit for {
+	level: "low",
+	title: "Rust: serde_json deserialization",
+	title_zh: "Rust：serde_json 反序列化",
+	message: "检测到 serde_json 反序列化，请确认目标类型只包含允许外部设置的字段。",
+	risk: "deserialization",
+}

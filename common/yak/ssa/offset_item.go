@@ -22,7 +22,21 @@ type OffsetItem struct {
 // OffsetSortedSlice, which are otherwise unsafe under concurrent scan-time lazy
 // reloads. Write-path mutations stay in-package (SetOffsetValue etc.) so no
 // public write-lock wrapper is needed.
-func (prog *Program) OffsetRLock()   { prog.offsetMu.RLock() }
+func (prog *Program) OffsetRLock() {
+	for {
+		prog.offsetMu.RLock()
+		if !prog.offsetsUnsorted {
+			return
+		}
+		prog.offsetMu.RUnlock()
+		prog.offsetMu.Lock()
+		if prog.offsetsUnsorted {
+			sort.Ints(prog.OffsetSortedSlice)
+			prog.offsetsUnsorted = false
+		}
+		prog.offsetMu.Unlock()
+	}
+}
 func (prog *Program) OffsetRUnlock() { prog.offsetMu.RUnlock() }
 
 func (item *OffsetItem) GetVariable() *Variable {
@@ -65,8 +79,8 @@ func InsertSortedIntSlice(ts []int, t int) []int {
 }
 
 func (prog *Program) ShowOffsetMap() {
-	prog.offsetMu.RLock()
-	defer prog.offsetMu.RUnlock()
+	prog.OffsetRLock()
+	defer prog.OffsetRUnlock()
 	for i := 0; i < len(prog.OffsetSortedSlice); i++ {
 		offset := prog.OffsetSortedSlice[i]
 		value := prog.OffsetMap[offset].GetValue()
@@ -89,7 +103,7 @@ func (prog *Program) SetOffsetVariable(v *Variable, r *memedit.Range) {
 		return
 	}
 
-	prog.OffsetSortedSlice = InsertSortedIntSlice(prog.OffsetSortedSlice, endOffset)
+	prog.appendOffsetLocked(endOffset)
 	value := v.GetValue()
 	prog.OffsetMap[endOffset] = &OffsetItem{
 		variable:    v,
@@ -121,7 +135,7 @@ func (prog *Program) SetOffsetValueEx(v Value, r *memedit.Range, force bool) {
 		return
 	}
 
-	prog.OffsetSortedSlice = InsertSortedIntSlice(prog.OffsetSortedSlice, endOffset)
+	prog.appendOffsetLocked(endOffset)
 	prog.OffsetMap[endOffset] = &OffsetItem{
 		variable:    nil,
 		value:       v,
@@ -131,9 +145,59 @@ func (prog *Program) SetOffsetValueEx(v Value, r *memedit.Range, force bool) {
 	}
 }
 
+func (prog *Program) appendOffsetLocked(offset int) {
+	if _, exists := prog.OffsetMap[offset]; exists {
+		return
+	}
+	offsets := prog.OffsetSortedSlice
+	if len(offsets) > 0 && offsets[len(offsets)-1] > offset {
+		prog.offsetsUnsorted = true
+	}
+	prog.OffsetSortedSlice = append(offsets, offset)
+}
+
 func offsetValueID(value Value) int64 {
 	if utils.IsNil(value) {
 		return 0
 	}
 	return value.GetId()
+}
+
+// TrimPersistedOffsetMap drops offset items whose value and variable were both
+// released. The item keeps only its offset key, its value id and its program, so
+// the map shell and the sorted offset slice are pure overhead once both pointers
+// are gone: 1.95M items on a yaklang scan held the map entries and the slice.
+//
+// Items that still hold a value or a variable stay, as does anything outside a
+// DBWrite compile: the IDE path reads GetValueByOffset off this map.
+func (prog *Program) TrimPersistedOffsetMap() int {
+	if prog == nil {
+		return 0
+	}
+	prog.offsetMu.Lock()
+	defer prog.offsetMu.Unlock()
+	if len(prog.OffsetMap) == 0 {
+		return 0
+	}
+	trimmed := 0
+	for offset, item := range prog.OffsetMap {
+		if item == nil {
+			delete(prog.OffsetMap, offset)
+			trimmed++
+			continue
+		}
+		if utils.IsNil(item.value) && item.variable == nil {
+			delete(prog.OffsetMap, offset)
+			trimmed++
+		}
+	}
+	if trimmed > 0 {
+		prog.OffsetSortedSlice = prog.OffsetSortedSlice[:0]
+		for offset := range prog.OffsetMap {
+			prog.OffsetSortedSlice = append(prog.OffsetSortedSlice, offset)
+		}
+		sort.Ints(prog.OffsetSortedSlice)
+		prog.offsetsUnsorted = false
+	}
+	return trimmed
 }

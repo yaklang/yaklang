@@ -80,6 +80,7 @@ func (y *SyntaxFlowVisitor) VisitDescriptionStatement(raw sf.IDescriptionStateme
 
 	extraDesc := NewExtraDesc()
 	haveFileSystem := false
+	var languages []string
 	for _, item := range i.DescriptionItems().(*sf.DescriptionItemsContext).AllDescriptionItem() {
 		ret, ok := item.(*sf.DescriptionItemContext)
 		if !ok || ret.Comment() != nil { // skip comment
@@ -115,15 +116,7 @@ func (y *SyntaxFlowVisitor) VisitDescriptionStatement(raw sf.IDescriptionStateme
 		case SFDescKeyType_Level:
 			y.rule.Severity = schema.ValidSeverityType(value)
 		case SFDescKeyType_Lang:
-			rule, err := ssaconfig.ValidateLanguage(value)
-			if err != nil {
-				log.Warnf("validate language failed: %s", err)
-				continue
-			}
-			if y.rule.Language == "" {
-				y.rule.Language = rule
-			}
-			extraDesc.language = value
+			languages = append(languages, value)
 		case SFDescKeyType_CVE:
 			y.rule.CVE = value
 		case SFDescKeyType_CWE:
@@ -167,6 +160,17 @@ func (y *SyntaxFlowVisitor) VisitDescriptionStatement(raw sf.IDescriptionStateme
 			}
 		}
 		// y.EmitAddDescription(key, value)
+	}
+	for _, value := range languages {
+		language, err := ssaconfig.ValidateRuleLanguage(value, y.rule.IsSourceMode())
+		if err != nil {
+			log.Warnf("validate language failed: %s", err)
+			continue
+		}
+		if y.rule.Language == "" {
+			y.rule.Language = language
+		}
+		extraDesc.language = value
 	}
 	if haveFileSystem {
 		y.verifyFsInfo = append(y.verifyFsInfo, extraDesc)

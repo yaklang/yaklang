@@ -13,15 +13,15 @@ Spring框架的资源处理程序（ResourceHandlerRegistry）用于映射URL路
 @Configuration
 @EnableWebMvc
 public class WebConfig implements WebMvcConfigurer {
-@Override
-public void addResourceHandlers(ResourceHandlerRegistry registry) {
-// 风险示例：将 / 映射到当前目录，可能暴露应用根目录下的敏感文件
-registry.addResourceHandler("/")
-.addResourceLocations("file:./");
-// 风险示例：将 /config/** 映射到包含敏感配置文件的目录
-registry.addResourceHandler("/config/**")
-.addResourceLocations("file:/app/configs/");
-}
+    @Override
+    public void addResourceHandlers(ResourceHandlerRegistry registry) {
+        // 风险示例：将 / 映射到当前目录，可能暴露应用根目录下的敏感文件
+        registry.addResourceHandler("/")
+        .addResourceLocations("file:./");
+        // 风险示例：将 /config/** 映射到包含敏感配置文件的目录
+        registry.addResourceHandler("/config/**")
+        .addResourceLocations("file:/app/configs/");
+    }
 }
 ```
 3. **潜在影响**
@@ -41,16 +41,16 @@ DESC
 @Configuration
 @EnableWebMvc
 public class WebConfig implements WebMvcConfigurer {
-@Override
-public void addResourceHandlers(ResourceHandlerRegistry registry) {
-// 安全示例：仅映射到专门用于静态资源的目录
-registry.addResourceHandler("/static/**")
-.addResourceLocations("classpath:/static/");
-// 安全示例：如果需要映射到文件系统，确保路径受控且不含敏感信息
-// registry.addResourceHandler("/uploads/**")
-//         .addResourceLocations("file:/opt/app/uploads/");
-// 避免映射到 / 或其他高风险目录
-}
+    @Override
+    public void addResourceHandlers(ResourceHandlerRegistry registry) {
+        // 安全示例：仅映射到专门用于静态资源的目录
+        registry.addResourceHandler("/static/**")
+        .addResourceLocations("classpath:/static/");
+        // 安全示例：如果需要映射到文件系统，确保路径受控且不含敏感信息
+        // registry.addResourceHandler("/uploads/**")
+        //         .addResourceLocations("file:/opt/app/uploads/");
+        // 避免映射到 / 或其他高风险目录
+    }
 }
 ```
 #### 2. 最小化资源可见范围
@@ -89,16 +89,16 @@ DESC
 @Configuration
 @EnableWebMvc
 public class WebConfig implements WebMvcConfigurer {
-@Override
-public void addResourceHandlers(ResourceHandlerRegistry registry) {
-// 安全示例：仅映射到专门用于静态资源的目录
-registry.addResourceHandler("/static/**")
-.addResourceLocations("classpath:/static/");
-// 安全示例：如果需要映射到文件系统，确保路径受控且不含敏感信息
-// registry.addResourceHandler("/uploads/**")
-//         .addResourceLocations("file:/opt/app/uploads/");
-// 避免映射到 / 或其他高风险目录
-}
+    @Override
+    public void addResourceHandlers(ResourceHandlerRegistry registry) {
+        // 安全示例：仅映射到专门用于静态资源的目录
+        registry.addResourceHandler("/static/**")
+        .addResourceLocations("classpath:/static/");
+        // 安全示例：如果需要映射到文件系统，确保路径受控且不含敏感信息
+        // registry.addResourceHandler("/uploads/**")
+        //         .addResourceLocations("file:/opt/app/uploads/");
+        // 避免映射到 / 或其他高风险目录
+    }
 }
 ```
 #### 2. 最小化资源可见范围
@@ -123,16 +123,16 @@ alert $params for {
 @Configuration
 @EnableWebMvc
 public class WebConfig implements WebMvcConfigurer {
-@Override
-public void addResourceHandlers(ResourceHandlerRegistry registry) {
-// 安全示例：仅映射到专门用于静态资源的目录
-registry.addResourceHandler("/static/**")
-.addResourceLocations("classpath:/static/");
-// 安全示例：如果需要映射到文件系统，确保路径受控且不含敏感信息
-// registry.addResourceHandler("/uploads/**")
-//         .addResourceLocations("file:/opt/app/uploads/");
-// 避免映射到 / 或其他高风险目录
-}
+    @Override
+    public void addResourceHandlers(ResourceHandlerRegistry registry) {
+        // 安全示例：仅映射到专门用于静态资源的目录
+        registry.addResourceHandler("/static/**")
+        .addResourceLocations("classpath:/static/");
+        // 安全示例：如果需要映射到文件系统，确保路径受控且不含敏感信息
+        // registry.addResourceHandler("/uploads/**")
+        //         .addResourceLocations("file:/opt/app/uploads/");
+        // 避免映射到 / 或其他高风险目录
+    }
 }
 ```
 #### 2. 最小化资源可见范围
@@ -154,15 +154,15 @@ Spring框架的资源处理程序（ResourceHandlerRegistry）用于映射URL路
 @Configuration
 @EnableWebMvc
 public class WebConfig implements WebMvcConfigurer {
-@Override
-public void addResourceHandlers(ResourceHandlerRegistry registry) {
-// 风险示例：将 / 映射到当前目录，可能暴露应用根目录下的敏感文件
-registry.addResourceHandler("/")
-.addResourceLocations("file:./");
-// 风险示例：将 /config/** 映射到包含敏感配置文件的目录
-registry.addResourceHandler("/config/**")
-.addResourceLocations("file:/app/configs/");
-}
+    @Override
+    public void addResourceHandlers(ResourceHandlerRegistry registry) {
+        // 风险示例：将 / 映射到当前目录，可能暴露应用根目录下的敏感文件
+        registry.addResourceHandler("/")
+        .addResourceLocations("file:./");
+        // 风险示例：将 /config/** 映射到包含敏感配置文件的目录
+        registry.addResourceHandler("/config/**")
+        .addResourceLocations("file:/app/configs/");
+    }
 }
 ```
 3. **潜在影响**

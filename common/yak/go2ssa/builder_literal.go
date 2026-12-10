@@ -219,8 +219,17 @@ func (b *astbuilder) buildCompositeLit(exp *gol.CompositeLitContext) ssa.Value {
 			if !ok || objt == nil {
 				return getUndefinedObj()
 			}
+			var lastExplicit ssa.Value
+			var explicitPos int
 			obj = b.InterfaceAddFieldBuild(len(kvs),
 				func(i int) ssa.Value {
+					if key := kvs[i].key; key != nil {
+						lastExplicit, explicitPos = key, i
+						return key
+					}
+					if lastExplicit != nil {
+						return b.EmitBinOp(ssa.OpAdd, lastExplicit, b.EmitConstInst(i-explicitPos))
+					}
 					return b.EmitConstInst(i)
 				},
 				func(i int) ssa.Value {
@@ -230,6 +239,13 @@ func (b *astbuilder) buildCompositeLit(exp *gol.CompositeLitContext) ssa.Value {
 					}
 					return typeHandler(fieldType, kvs[i].kv)
 				})
+			if !utils.IsNil(obj) {
+				elemWidth := ssa.ComputeTypeByteWidth(objt.FieldType)
+				if elemWidth <= 0 {
+					elemWidth = 8
+				}
+				ssa.MarkObjectFact(obj, 5 /* MemObjectAggregate */, int64(len(kvs))*elemWidth, elemWidth, 1 /* MemObjFlagZeroInit */)
+			}
 		case ssa.MapTypeKind:
 			if len(kvs) == 0 {
 				obj = b.CreateObjectWithMap(nil, nil)
@@ -1006,7 +1022,12 @@ func (b *astbuilder) getDefaultValue(ityp ssa.Type, depth int, nodes *int, path 
 		obj := b.InterfaceAddFieldBuild(len(typ.Keys), func(i int) ssa.Value {
 			return typ.Keys[i]
 		}, func(i int) ssa.Value {
-			return b.getDefaultValue(typ.FieldTypes[i], depth+1, nodes, path)
+			value := b.getDefaultValue(typ.FieldTypes[i], depth+1, nodes, path)
+			if ssa.IsConstInst(value) {
+				// Implicit field zeros have no expression at the declaration site.
+				value.SetRange(nil)
+			}
+			return value
 		})
 		obj.SetType(ityp)
 		return obj
@@ -1015,7 +1036,12 @@ func (b *astbuilder) getDefaultValue(ityp ssa.Type, depth int, nodes *int, path 
 	case ssa.ObjectTypeKind, ssa.InterfaceTypeKind, ssa.SliceTypeKind, ssa.MapTypeKind:
 		return b.EmitMakeBuildWithType(ityp, nil, nil)
 	case ssa.ClassBluePrintTypeKind:
-		return b.unknownDefault(ityp)
+		value := b.unknownDefault(ityp)
+		if isGoStringsBuilder(ityp) {
+			key := b.EmitConstInstPlaceholder("@contents")
+			b.AssignVariable(b.CreateMemberCallVariable(value, key), b.EmitConstInst(""))
+		}
+		return value
 	default:
 		// Any, unresolved and external types are not the number 0. Keep the
 		// type identity and say the value is unknown.

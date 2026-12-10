@@ -87,12 +87,26 @@ func (p pom) repositories() []string {
 	return urls
 }
 
+type pomProfile struct {
+	ActiveByDefault bool            `xml:"activation>activeByDefault"`
+	Dependencies    pomDependencies `xml:"dependencies"`
+	// Properties declared by an active profile override the project ones
+	// before dependency versions are interpolated.
+	Properties properties `xml:"properties"`
+	// Dependency management from an active profile takes precedence over the
+	// project's own section, as Maven merges the profile first.
+	DependencyManagement struct {
+		Dependencies pomDependencies `xml:"dependencies"`
+	} `xml:"dependencyManagement"`
+}
+
 type pomXML struct {
-	Parent     pomParent   `xml:"parent"`
-	GroupId    string      `xml:"groupId"`
-	ArtifactId string      `xml:"artifactId"`
-	Version    string      `xml:"version"`
-	Licenses   pomLicenses `xml:"licenses"`
+	Profiles   []pomProfile `xml:"profiles>profile"`
+	Parent     pomParent    `xml:"parent"`
+	GroupId    string       `xml:"groupId"`
+	ArtifactId string       `xml:"artifactId"`
+	Version    string       `xml:"version"`
+	Licenses   pomLicenses  `xml:"licenses"`
 	Modules    struct {
 		Text   string   `xml:",chardata"`
 		Module []string `xml:"module"`

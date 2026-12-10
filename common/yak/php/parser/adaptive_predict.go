@@ -1,6 +1,52 @@
 package phpparser
 
-import "github.com/yaklang/antlr/v4"
+import (
+	"github.com/yaklang/antlr/v4"
+	"github.com/yaklang/yaklang/common/yak/antlr4util"
+)
+
+var predictionDispatch []uint8
+
+func init() {
+	PHPParserInit()
+	atn := PHPParserParserStaticData.atn
+	predictionDispatch = make([]uint8, len(atn.DecisionToState))
+	bind := func(rule, kind, alts, count int) {
+		antlr4util.BindPredictionDecisions(predictionDispatch, atn, 1, rule, kind, alts, count, nil)
+	}
+	bind(PHPParserRULE_phpBlock, antlr.ATNStatePlusLoopBack, 2, 1)
+	bind(PHPParserRULE_phpBlock, antlr.ATNStatePlusBlockStart, 7, 1)
+	bind(PHPParserRULE_namespaceDeclaration, antlr.ATNStateStarLoopEntry, 2, 2)
+	bind(PHPParserRULE_namespaceStatement, antlr.ATNStateBlockStart, 6, 1)
+	bind(PHPParserRULE_innerStatementList, antlr.ATNStateStarLoopEntry, 2, 1)
+	bind(PHPParserRULE_innerStatement, antlr.ATNStateBlockStart, 3, 1)
+	bind(PHPParserRULE_statement, antlr.ATNStateBlockStart, 23, 1)
+	bind(PHPParserRULE_ifStatement, antlr.ATNStateStarLoopEntry, 2, 2)
+	bind(PHPParserRULE_ifStatement, antlr.ATNStateBlockStart, 2, 3)
+	bind(PHPParserRULE_expression, antlr.ATNStateStarLoopEntry, 2, 1)
+	bind(PHPParserRULE_expression, antlr.ATNStateStarBlockStart, operatorCount, 1)
+	bind(PHPParserRULE_expression, antlr.ATNStateBlockStart, primaryCount, 1)
+	bind(PHPParserRULE_tryCatchFinally, antlr.ATNStatePlusLoopBack, 2, 1)
+	bind(PHPParserRULE_tryCatchFinally, antlr.ATNStateStarLoopEntry, 2, 1)
+	bind(PHPParserRULE_tryCatchFinally, antlr.ATNStateBlockStart, 2, 2)
+	antlr4util.BindPredictionDecisions(predictionDispatch, atn, 1, PHPParserRULE_newExpr, antlr.ATNStateBlockStart, 2, 1, antlr4util.PredictionStartsWith(PHPParserNew))
+	bind(PHPParserRULE_foreachStatement, antlr.ATNStateBlockStart, 6, 1)
+	bind(PHPParserRULE_dynamicStaticClassExpr, antlr.ATNStateBlockStart, 2, 1)
+	bind(PHPParserRULE_dynamicStaticReceiver, antlr.ATNStateBlockStart, 2, 1)
+	bind(PHPParserRULE_dynamicStaticReceiverBase, antlr.ATNStateBlockStart, 3, 1)
+	bind(PHPParserRULE_functionCallName, antlr.ATNStateBlockStart, 5, 1)
+	bind(PHPParserRULE_flexiVariable, antlr.ATNStateStarLoopEntry, 2, 1)
+	bind(PHPParserRULE_flexiVariable, antlr.ATNStateStarBlockStart, 3, 1)
+	bind(PHPParserRULE_flexiVariable, antlr.ATNStateBlockStart, 2, 3)
+	bind(PHPParserRULE_variable, antlr.ATNStateStarLoopEntry, 2, 3)
+	bind(PHPParserRULE_actualArguments, antlr.ATNStatePlusLoopBack, 2, 1)
+	bind(PHPParserRULE_actualArguments, antlr.ATNStateStarLoopEntry, 2, 1)
+	bind(PHPParserRULE_constantInitializer, antlr.ATNStateBlockStart, 5, 1)
+	bind(PHPParserRULE_arrayCreation, antlr.ATNStateBlockStart, 2, 4)
+	bind(PHPParserRULE_arrayItem, antlr.ATNStateBlockStart, 3, 1)
+	bind(PHPParserRULE_arrayItemList, antlr.ATNStateStarLoopEntry, 2, 1)
+	bind(PHPParserRULE_arrayItemList, antlr.ATNStateBlockStart, 2, 1)
+}
 
 // These are the primary alternatives of expression in PHPParser.g4, after
 // ANTLR separates its left-recursive operator alternatives. The typed-tree
@@ -37,7 +83,7 @@ func (p *PHPParser) SetFastPrediction(enabled bool) {
 // Decisions are identified by their rule and topology, not generated indices.
 func (p *PHPParser) AdaptivePredict(base *antlr.BaseParser, input antlr.TokenStream, decision int, ctx antlr.ParserRuleContext) int {
 	interpreter := p.GetInterpreter()
-	if !p.disableFastPrediction && interpreter.GetPredictionMode() != antlr.PredictionModeLLExactAmbigDetection && !reservesSuffix(ctx) {
+	if !p.disableFastPrediction && interpreter.GetPredictionMode() != antlr.PredictionModeLLExactAmbigDetection && predictionDispatch[decision] != 0 && !reservesSuffix(ctx) {
 		state := p.GetATN().DecisionToState[decision]
 		if alt := p.predictPrefix(input, state, ctx); alt != 0 {
 			return alt
@@ -67,7 +113,7 @@ func reservesSuffix(ctx antlr.ParserRuleContext) bool {
 
 func (p *PHPParser) predictPrefix(input antlr.TokenStream, state antlr.DecisionState, ctx antlr.ParserRuleContext) int {
 	token, next := input.LA(1), input.LA(2)
-	kind, alternatives := state.GetStateType(), len(state.GetTransitions())
+	kind, alternatives := state.GetStateType(), antlr.ATNTransitionCount(state)
 	switch state.GetRuleIndex() {
 	case PHPParserRULE_phpBlock:
 		if token == PHPParserNamespace && namespaceDeclarationPrefix(input) {

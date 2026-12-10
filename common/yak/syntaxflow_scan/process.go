@@ -38,11 +38,13 @@ type processMonitor struct {
 	waitGroup       sync.WaitGroup
 	closed          atomic.Bool
 	eventWithRule   bool
+	taskStatus      func() string
 }
 
 type RuleResultCallback func(*ssaapi.SyntaxFlowResult)
 
 type RuleProcessInfoList struct {
+	taskStatus    string
 	Progress      float64            `json:"progress"`
 	Time          int64              `json:"time"`
 	Rules         []*RuleProcessInfo `json:"rules"`
@@ -263,8 +265,13 @@ func (p *processMonitor) snapshotInfoList(withRule bool) *RuleProcessInfoList {
 		TotalQuery:    p.TotalQuery.Load(),
 		RiskCount:     p.RiskCount.Load(),
 	}
+	if p.taskStatus != nil {
+		ret.taskStatus = p.taskStatus()
+	}
 	// progress
-	if total := ret.TotalQuery; total == 0 {
+	if ret.taskStatus == schema.SYNTAXFLOWSCAN_DONE && ret.FinishedQuery == ret.TotalQuery {
+		ret.Progress = 1
+	} else if total := ret.TotalQuery; total == 0 {
 		ret.Progress = 0
 	} else {
 		ret.Progress = float64(ret.FinishedQuery) / float64(total)
@@ -436,18 +443,10 @@ func (m *scanManager) GetRiskCount() int64 {
 
 func (m *scanManager) AddFinishedQuery(num int64) {
 	m.processMonitor.FinishedQuery.Add(num)
-	tq := m.processMonitor.TotalQuery.Load()
-	if tq > 0 && m.processMonitor.FinishedQuery.Load() >= tq {
-		m.status = schema.SYNTAXFLOWSCAN_DONE
-	}
 }
 
 func (m *scanManager) SetFinishedQuery(num int64) {
 	m.processMonitor.FinishedQuery.Store(num)
-	tq := m.processMonitor.TotalQuery.Load()
-	if tq > 0 && m.processMonitor.FinishedQuery.Load() >= tq {
-		m.status = schema.SYNTAXFLOWSCAN_DONE
-	}
 }
 
 func (m *scanManager) GetFinishedQuery() int64 {

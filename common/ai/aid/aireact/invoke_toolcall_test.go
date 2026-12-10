@@ -567,6 +567,7 @@ LOOP:
 }
 
 func TestReAct_ToolUse_WithNoToolsCache(t *testing.T) {
+	yakit.RequireIsolatedYakitHome(t)
 	// 注册 YakScript 工具转换函数（模拟 yak 包的 init 函数）
 	yakscripttools.RegisterYakScriptAiToolsCovertHandle(func(aitools []*schema.AIYakTool) []*aitool.Tool {
 		tools := []*aitool.Tool{}
@@ -600,6 +601,9 @@ func TestReAct_ToolUse_WithNoToolsCache(t *testing.T) {
 
 	// 生成一个唯一的工具名（UUID）
 	toolName := "test_sleep_" + ksuid.New().String()
+	t.Cleanup(func() {
+		_ = consts.GetGormProfileDatabase().Unscoped().Where("name = ?", toolName).Delete(&schema.AIYakTool{}).Error
+	})
 
 	in := make(chan *ypb.AIInputEvent, 10)
 	out := make(chan *ypb.AIOutputEvent, 10)
@@ -817,16 +821,11 @@ LOOP2:
 		t.Fatal("second task call")
 	}
 
-	// 清理：删除创建的工具
-	err = db.Where("name = ?", toolName).Delete(&schema.AIYakTool{}).Error
-	if err != nil {
-		t.Logf("Warning: failed to cleanup tool: %v", err)
-	}
-
 	fmt.Printf("\n✓ Test completed: WithNoToolsCache allows dynamic tool loading\n")
 }
 
 func TestReAct_ToolUse_WithToolCallResult(t *testing.T) {
+	yakit.RequireIsolatedYakitHome(t)
 	in := make(chan *ypb.AIInputEvent, 10)
 	out := make(chan *ypb.AIOutputEvent, 10)
 

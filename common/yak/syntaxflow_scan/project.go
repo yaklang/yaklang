@@ -2,6 +2,7 @@ package syntaxflow_scan
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/yaklang/gorm"
+	"github.com/yaklang/yaklang/common/consts"
 	"github.com/yaklang/yaklang/common/log"
 	"github.com/yaklang/yaklang/common/schema"
 	"github.com/yaklang/yaklang/common/syntaxflow/sfpattern"
@@ -19,6 +21,8 @@ import (
 	"github.com/yaklang/yaklang/common/yak/ssa"
 	"github.com/yaklang/yaklang/common/yak/ssaapi"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
+	"github.com/yaklang/yaklang/common/yakgrpc/yakit"
+	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
 )
 
 // CompileProject optionally overrides how a project scan compiles its source.
@@ -71,6 +75,7 @@ func ScanProject(ctx context.Context, opts ...ssaconfig.Option) (result ProjectR
 	}
 	defer cfg.Cleanup()
 	ssaconfig.ApplyExtraOptions(cfg, cfg.Config)
+	cfg.finalizeRulePreparation()
 	if cfg.allLanguages {
 		if cfg.GetLanguage() != "" {
 			return ProjectResult{}, utils.Error("--all-language and --language/-l are mutually exclusive (including the config language)")
@@ -238,6 +243,40 @@ func ScanProject(ctx context.Context, opts ...ssaconfig.Option) (result ProjectR
 		ranSourceStage = true
 	}
 
+	// Explicit rules in an all-language scan still get a program for each
+	// frontend that can compile the tree.
+	if needCompile && !compileOnly && (!cfg.allLanguages || !cfg.hasExplicitRuleInputs()) {
+		if err := ctx.Err(); err != nil {
+			return finishScanProject(cfg, recorder, programName, err)
+		}
+		languages, err := projectCompileRuleLanguages(cfg, mode)
+		if err != nil {
+			return finishScanProject(cfg, recorder, programName, err)
+		}
+		_, general := languages[ssaconfig.General]
+		_, unspecified := languages[""]
+		selected := cfg.GetRuleFilterLanguageSet()
+		applicable := compileConfigs[:0]
+		for _, compileConfig := range compileConfigs {
+			language := ssaconfig.CanonicalLanguage(compileConfig.GetLanguage())
+			matches := general || unspecified || language == "" || cfg.GetScanIgnoreLanguage()
+			if !matches {
+				for allowed := range ruleLanguageAllowlist(selected, language) {
+					if _, matches = languages[allowed]; matches {
+						break
+					}
+				}
+			}
+			if len(languages) > 0 && matches {
+				applicable = append(applicable, compileConfig)
+			} else {
+				log.Infof("[code-scan] language %s: no applicable struct or SSA rules, skipped compile", language)
+			}
+		}
+		compileConfigs = applicable
+		needCompile = len(compileConfigs) > 0
+	}
+
 	// Struct stage: the compile-time struct scan runs with the compile. When
 	// nothing is compiled the struct rules have no stage and run with the
 	// program below.
@@ -303,7 +342,15 @@ func ScanProject(ctx context.Context, opts ...ssaconfig.Option) (result ProjectR
 					emit(StageReview, process, info)
 				}
 			}))
-			prog, err := compileProductProject(ctx, compileConfig, compileOpts...)
+			compileCtx := ctx
+			if wantReview && cfg.IsTaskLocalRuleInput() {
+				_, libraries, err := cfg.preparedRuleInputs()
+				if err != nil {
+					return finishScanProject(cfg, recorder, programName, err)
+				}
+				compileCtx = ssaapi.WithTaskLocalSyntaxFlowRuleLibraries(ctx, libraries)
+			}
+			prog, err := compileProductProject(compileCtx, compileConfig, compileOpts...)
 			if !sourceReady {
 				if isSourceCollectError(err) {
 					if !collectClosed {
@@ -357,7 +404,15 @@ func ScanProject(ctx context.Context, opts ...ssaconfig.Option) (result ProjectR
 			// SaveToDatabase closes the compile cache. SSA must load a DBRead
 			// program; scanning the closed DBWrite program skips every SSA rule.
 			if prog != nil {
-				cfg.Programs = append(cfg.Programs, reloadCompiledProgram(prog))
+				loaded, err := reloadCompiledProgram(prog)
+				if err != nil {
+					if compileStage != "" {
+						report(compileStage, err)
+					}
+					result, _ := finishScanProject(cfg, recorder, programName, err)
+					return result, err
+				}
+				cfg.Programs = append(cfg.Programs, loaded)
 			}
 		}
 		if compileStage != "" {
@@ -847,17 +902,11 @@ func copyExtraInfoOption(src *ssaconfig.Config) ssaconfig.Option {
 	}
 }
 
-func reloadCompiledProgram(prog *ssaapi.Program) *ssaapi.Program {
-	if prog == nil || prog.Program == nil {
-		return prog
+func reloadCompiledProgram(prog *ssaapi.Program) (*ssaapi.Program, error) {
+	if prog == nil || prog.Program == nil || prog.Program.DatabaseKind == ssa.ProgramCacheMemory {
+		return prog, nil
 	}
-	if prog.Program.DatabaseKind == ssa.ProgramCacheMemory {
-		return prog
-	}
-	if strings.TrimSpace(prog.GetProgramName()) == "" {
-		return prog
-	}
-	return ssaapi.ReloadProgramFromDatabase(prog)
+	return ssaapi.ReloadProgramFromDatabaseChecked(prog)
 }
 
 func loadNamedPrograms(cfg *Config) error {
@@ -874,6 +923,15 @@ func loadNamedPrograms(cfg *Config) error {
 			return utils.Wrapf(err, "load program %s", name)
 		}
 		if prog != nil {
+			available, reason := prog.MemoryFactsCoverage()
+			if reporter, ok := cfg.Reporter.(interface {
+				SetMemoryFactsCoverage(string, bool, string)
+			}); ok {
+				reporter.SetMemoryFactsCoverage(name, available, reason)
+			}
+			if !available {
+				return utils.Errorf("program %s: memory-fact analyses unavailable: %s", name, reason)
+			}
 			cfg.Programs = append(cfg.Programs, prog)
 		}
 	}
@@ -884,7 +942,10 @@ func loadNamedPrograms(cfg *Config) error {
 }
 
 func structCompileOptions(cfg *Config) []ssaconfig.Option {
-	var opts []ssaconfig.Option
+	opts := []ssaconfig.Option{
+		ssaapi.WithStructRuleWorkLimit(cfg.GetScanRuleWorkLimit()),
+		ssaapi.WithStructIncludeWorkLimit(cfg.GetScanIncludeWorkLimit()),
+	}
 	// Compile-time struct rules hand each risk to the scan. The compile does
 	// not receive the runtime; the callback submits into its collect.
 	if cfg != nil && cfg.scanRuntime != nil {
@@ -898,6 +959,9 @@ func structCompileOptions(cfg *Config) []ssaconfig.Option {
 		opts = append(opts, ssaconfig.WithNoSaveRisk(true))
 	}
 	rules := cfg.customRules()
+	if cfg.IsTaskLocalRuleInput() {
+		rules = filterTaskLocalSyntaxFlowRulesByNames(rules, cfg.SyntaxFlowRule)
+	}
 	opts = append(opts, ssaapi.WithStructRuleLoader(&cfg.rulePreparationState().loader))
 	var structRules []*schema.SyntaxFlowRule
 	for _, rule := range rules {
@@ -908,11 +972,93 @@ func structCompileOptions(cfg *Config) []ssaconfig.Option {
 	if len(structRules) > 0 {
 		return append(opts, ssaapi.WithStructRules(structRules...))
 	}
-	if len(rules) > 0 {
+	if cfg.hasExplicitRuleInputs() {
 		return opts
 	}
-	opts = append(opts, ssaapi.WithStructRule(true))
-	return opts
+	// No explicit rule input: builtin struct rules must obey the same
+	// RuleFilter the source and SSA stages use. They run inside compile, so
+	// without this step --rk/--rg never reached them and every builtin struct
+	// rule produced alerts. No filter keeps the old "run all builtin" behavior.
+	if cfg == nil || cfg.GetRuleFilter() == nil {
+		return append(opts, ssaapi.WithStructRule(true))
+	}
+	builtin, err := loadStructRulesByFilter(consts.GetGormProfileDatabase(), cfg.GetRuleFilter())
+	if err != nil {
+		log.Errorf("[struct_scan] load builtin struct rules by filter failed: %v", err)
+		return opts
+	}
+	if len(builtin) == 0 {
+		log.Infof("[struct_scan] rule filter selected no struct rules")
+		return opts
+	}
+	return append(opts, ssaapi.WithStructRules(builtin...))
+}
+
+// Use the same mode and rule sources as the compile-time and program scans.
+// General rules are applicable even if the frontend has no language-specific rules.
+func projectCompileRuleLanguages(cfg *Config, mode productModeSelection) (map[ssaconfig.Language]struct{}, error) {
+	modes := make([]string, 0, 2)
+	if mode.review {
+		modes = append(modes, StructMode)
+	}
+	if mode.analyze {
+		modes = append(modes, SSAMode)
+	}
+	languages := make(map[ssaconfig.Language]struct{})
+	if len(modes) == 0 {
+		return languages, nil
+	}
+	if cfg.hasExplicitRuleInputs() {
+		rules, _, err := cfg.preparedRuleInputs()
+		if err != nil {
+			return nil, err
+		}
+		if cfg.IsTaskLocalRuleInput() {
+			rules = filterTaskLocalSyntaxFlowRulesByNames(rules, cfg.SyntaxFlowRule)
+		}
+		for _, rule := range rules {
+			switch schema.ValidRuleMode(rule.Mode) {
+			case schema.SFR_MODE_STRUCT:
+				if mode.review && strings.TrimSpace(rule.Content) != "" {
+					languages[ssaconfig.CanonicalLanguage(rule.Language)] = struct{}{}
+				}
+			case schema.SFR_MODE_SSA:
+				if mode.analyze {
+					languages[ssaconfig.CanonicalLanguage(rule.Language)] = struct{}{}
+				}
+			}
+		}
+		return languages, nil
+	}
+	db := consts.GetGormProfileDatabase()
+	if db == nil {
+		return nil, utils.Error("profile database is not ready")
+	}
+	db = yakit.ApplySyntaxFlowRuleModeFilter(yakit.FilterSyntaxFlowRule(db, cfg.GetRuleFilter()), modes)
+	var declarations []sql.NullString
+	if err := db.Pluck("syntax_flow_rules.language", &declarations).Error; err != nil {
+		return nil, err
+	}
+	for _, declared := range declarations {
+		languages[ssaconfig.CanonicalLanguage(ssaconfig.Language(declared.String))] = struct{}{}
+	}
+	return languages, nil
+}
+
+// loadStructRulesByFilter resolves builtin struct rules through a
+// SyntaxFlowRuleFilter. The mode filter is fixed to struct because only those
+// rules can run in the compile-time struct stage.
+func loadStructRulesByFilter(db *gorm.DB, filter *ypb.SyntaxFlowRuleFilter) ([]*schema.SyntaxFlowRule, error) {
+	if db == nil {
+		return nil, utils.Error("profile database is not ready")
+	}
+	db = yakit.FilterSyntaxFlowRule(db, filter)
+	db = yakit.ApplySyntaxFlowRuleModeFilter(db, []string{string(schema.SFR_MODE_STRUCT)})
+	var rules []*schema.SyntaxFlowRule
+	if err := db.Find(&rules).Error; err != nil {
+		return nil, err
+	}
+	return rules, nil
 }
 
 func countSourceRules(cfg *Config) int64 {
@@ -994,6 +1140,9 @@ func sharedScanCallbackOptions(cfg *Config) []ssaconfig.Option {
 		return opts
 	}
 	opts = append(opts, withRulePreparation(cfg.rulePreparationState()))
+	if language := cfg.GetLanguage(); language != "" && !cfg.allLanguages {
+		opts = append(opts, ssaconfig.WithProjectLanguage(language))
+	}
 	// ScanProject starts nested scans via StartScan, which rebuilds the
 	// config from the forwarded options only. Rule-detail reporting must be
 	// forwarded explicitly or every per-rule snapshot inside a product scan
@@ -1020,14 +1169,16 @@ func sharedScanCallbackOptions(cfg *Config) []ssaconfig.Option {
 		opts = append(opts, ssaconfig.WithScanIgnoreLanguage(true))
 	}
 	opts = append(opts, copySyntaxFlowRuleOptions(cfg)...)
+	opts = append(opts, ssaconfig.WithSyntaxFlowMemory(cfg.GetSyntaxFlowMemory()),
+		ssaconfig.WithSyntaxFlowResultKind(cfg.GetSyntaxFlowResultKind()))
 	if cfg.GetScanConcurrency() > 0 {
 		opts = append(opts, ssaconfig.WithScanConcurrency(cfg.GetScanConcurrency()))
 	}
-	// Nested stage scans rebuild their config. Preserve both budgets, including
-	// explicit zero (disabled), instead of silently reverting to unlimited work.
+	// Nested stages rebuild their config, including the rule and library budget policy.
 	opts = append(opts,
 		ssaconfig.WithScanRuleTimeout(cfg.GetScanRuleTimeout()),
 		ssaconfig.WithScanRuleWorkLimit(cfg.GetScanRuleWorkLimit()),
+		ssaconfig.WithScanIncludeWorkLimit(cfg.GetScanIncludeWorkLimit()),
 	)
 	// Propagate the risk-persistence setting to nested scan stages.
 	if cfg.IsNoSaveRisk() {
@@ -1050,16 +1201,8 @@ func copySyntaxFlowRuleOptions(cfg *Config) []ssaconfig.Option {
 	if cfg == nil || cfg.Config == nil || cfg.SyntaxFlowRule == nil {
 		return nil
 	}
-	kind := cfg.GetSyntaxFlowResultKind()
-	if kind == "" {
-		kind = ssaconfig.SFResultSaveMemory
-	}
 	raw, err := json.Marshal(map[string]any{
 		"SyntaxFlowRule": cfg.SyntaxFlowRule,
-		"SyntaxFlow": map[string]any{
-			"result_save_kind": string(kind),
-			"memory":           cfg.GetSyntaxFlowMemory(),
-		},
 	})
 	if err != nil {
 		return nil

@@ -1,0 +1,9 @@
+// The Go test supplies the port of its httptest loopback server.
+port = int(os.Getenv("SSA2LLVM_ECHO_PORT"))
+assert port > 0, "missing loopback server port"
+url = "http://127.0.0.1:" + string(port) + "/echo"
+rsp, _, err = poc.Post(url, poc.body("hello from Yak"), poc.header("X-Probe", "ssa2llvm"),
+    poc.timeout(5), poc.noRedirect(true), poc.save(false))
+die(err)
+println(poc.GetStatusCodeFromResponse(rsp.RawPacket))
+println(string(poc.GetHTTPPacketBody(rsp.RawPacket)))

@@ -36,7 +36,7 @@ REFERENCE
 SOLUTION
 )
 
-__dependency__.*resin.version as $ver;
+__dependency__./^com\.caucho:resin$/.version as $ver;
 $ver in (,4.0.63] as $vuln_resin;
 alert $vuln_resin for {
 	level: "middle",
@@ -94,6 +94,11 @@ desc(
     </dependencies>
 </project>
 POS
+	'safefile://unrelated/pom.xml': <<<NEGATIVE_COORDINATE
+<project><modelVersion>4.0.0</modelVersion><dependencies><dependency>
+    <groupId>org.example.audit</groupId><artifactId>demo-resin</artifactId><version>4.0.63</version>
+</dependency></dependencies></project>
+NEGATIVE_COORDINATE
 	'safefile://safe/pom.xml': <<<NEG
 <?xml version="1.0" encoding="UTF-8"?>
 <project xmlns="http://maven.apache.org/POM/4.0.0"

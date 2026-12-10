@@ -12,17 +12,17 @@ SQL注入是由于应用程序未对用户输入进行严格的过滤或参数�
 使用`github.com/gobuffalo/pop`库时，如果未能正确使用参数化查询，可能导致SQL注入风险。例如：
 ```go
 func main() {
-db, err := pop.Connect("development")
-if err != nil {
-log.Fatal("Could not connect to the database:", err)
-}
-userInput := "1 OR 1=1"
-var users []User
-err = db.RawQuery("SELECT * FROM users WHERE id = ?", userInput).All(&users)
-if err != nil {
-log.Fatal("Could not retrieve users:", err)
-}
-fmt.Println(users)
+    db, err := pop.Connect("development")
+    if err != nil {
+        log.Fatal("Could not connect to the database:", err)
+    }
+    userInput := "1 OR 1=1"
+    var users []User
+    err = db.RawQuery("SELECT * FROM users WHERE id = ?", userInput).All(&users)
+    if err != nil {
+        log.Fatal("Could not retrieve users:", err)
+    }
+    fmt.Println(users)
 }
 ```
 攻击者可以通过`RawQuery`方法直接拼接用户输入，导致恶意SQL被执行。
@@ -46,52 +46,52 @@ DESC
 `pop`库提供了内置的参数化查询功能，避免手动拼接SQL。应优先使用ORM提供的方法进行数据库操作，而非直接执行SQL语句。
 ```go
 func main() {
-db, err := pop.Connect("development")
-if err != nil {
-log.Fatal("Could not connect to the database:", err)
-}
-userInput := "1 OR 1=1"
-var users []User
-// 使用ORM内置的安全方法
-err = db.Where("id = ?", userInput).All(&users)
-if err != nil {
-log.Fatal("Could not retrieve users:", err)
-}
-fmt.Println(users)
+    db, err := pop.Connect("development")
+    if err != nil {
+        log.Fatal("Could not connect to the database:", err)
+    }
+    userInput := "1 OR 1=1"
+    var users []User
+    // 使用ORM内置的安全方法
+    err = db.Where("id = ?", userInput).All(&users)
+    if err != nil {
+        log.Fatal("Could not retrieve users:", err)
+    }
+    fmt.Println(users)
 }
 ```
 #### 2. 输入合法性校验
 对用户输入实施类型、格式或范围限制，拒绝非法输入。
 ```go
 func validateInput(input string) error {
-if !regexp.MustCompile(`^[0-9]+$`).MatchString(input) {
-return fmt.Errorf("输入必须为数字")
-}
-return nil
+    if !regexp.MustCompile(`^[0-9]+$`).MatchString(input) {
+        return fmt.Errorf("输入必须为数字")
+    }
+    return nil
 }
 func main() {
-userInput := "1 OR 1=1"
-if err := validateInput(userInput); err != nil {
-log.Fatal(err)
-}
+    userInput := "1 OR 1=1"
+    if err := validateInput(userInput); err != nil {
+        log.Fatal(err)
+    }
 }
 ```
 #### 3. 使用预编译查询
 通过`RawQuery`方法结合参数化占位符实现安全的SQL查询。
 ```go
 func main() {
-db, err := pop.Connect("development")
-if err != nil {
-log.Fatal("Could not connect to the database:", err)
-}
-userInput := "1 OR 1=1"
-var users []User
-// 使用预编译查询
-err = db.RawQuery("SELECT * FROM users WHERE id = ?", userInput).All(&users)
-if err != nil {
-log.Fatal("Could not retrieve users:", err)
-}
-fmt.Println(users)
+    db, err := pop.Connect("development")
+    if err != nil {
+        log.Fatal("Could not connect to the database:", err)
+    }
+    userInput := "1 OR 1=1"
+    var users []User
+    // 使用预编译查询
+    err = db.RawQuery("SELECT * FROM users WHERE id = ?", userInput).All(&users)
+    if err != nil {
+        log.Fatal("Could not retrieve users:", err)
+    }
+    fmt.Println(users)
 }
 ```
 SOLUTION

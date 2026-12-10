@@ -2,6 +2,7 @@ package reactloops
 
 import (
 	"strings"
+	"time"
 
 	"github.com/yaklang/yaklang/common/ai/aid/aicommon"
 )
@@ -53,10 +54,14 @@ func (r *ReActLoop) ShouldBlockFinishAtIteration(iteration int) bool {
 	if !r.IsGoalModeEnabled() {
 		return false
 	}
+	minIterations := r.GetGoalMinIterations()
+	if minIterations == 0 {
+		return false
+	}
 	if iteration <= 0 {
 		return true
 	}
-	return iteration-r.subAgentControlIterations < r.GetGoalMinIterations()
+	return iteration-r.subAgentControlIterations < minIterations
 }
 
 // ApplyGoalModeGate enforces the goal-mode finish gate for the given iteration
@@ -78,27 +83,52 @@ func (r *ReActLoop) ApplyGoalModeGate(operator *LoopActionHandlerOperator, itera
 
 // --- Gate 2: Time Window ---
 
+// goalTimeWindow returns the window owned by this loop's task. A nested loop or
+// a task that never started a goal window returns nil, so it is never gated by
+// another task's deadline.
+func (r *ReActLoop) goalTimeWindow() *aicommon.GoalTimeWindow {
+	if r == nil || r.IsSubAgent() {
+		return nil
+	}
+	task := r.GetCurrentTask()
+	if task == nil {
+		return nil
+	}
+	carrier, ok := task.(aicommon.GoalTimeWindowCarrier)
+	if !ok {
+		return nil
+	}
+	return carrier.GetGoalTimeWindow()
+}
+
+// goalDeadline returns this loop's task deadline. It is used by the finish
+// action to report the remaining time without consulting session config.
+func (r *ReActLoop) goalDeadline() time.Time {
+	window := r.goalTimeWindow()
+	if window == nil {
+		return time.Time{}
+	}
+	return window.Deadline()
+}
+
 // ShouldBlockFinishByDeadline reports whether the finish should be blocked
-// because the goal time window has not elapsed yet. Returns false if the
-// time window gate is disabled (GoalDurationSeconds == 0) or not yet started.
-//
-// The deadline is started lazily on the first call via StartGoalDeadline,
-// so the window measures actual execution time from the first finish attempt
-// rather than from session creation.
+// because this task's goal time window has not elapsed yet. The task-owned
+// deadline is the only source of truth: a zero deadline means the time gate is
+// closed, while the never-ending sentinel is a deadline that never passes.
+// This check only observes the window and never starts or extends it.
 func (r *ReActLoop) ShouldBlockFinishByDeadline() bool {
 	if !r.IsGoalModeEnabled() {
 		return false
 	}
-	cfg, ok := r.config.(*aicommon.Config)
-	if !ok {
-		return false
+	window := r.goalTimeWindow()
+	if window == nil {
+		return false // this loop/task does not own a goal time window
 	}
-	if cfg.GetGoalDurationSeconds() == 0 {
-		return false // time window gate disabled
+	deadline := window.Deadline()
+	if deadline.IsZero() {
+		return false // time window gate is closed
 	}
-	// Lazily start the deadline on first check
-	cfg.StartGoalDeadline()
-	return !cfg.IsGoalDeadlinePassed()
+	return !window.Passed(time.Now())
 }
 
 // --- Gate 3: Acceptance Criteria ---

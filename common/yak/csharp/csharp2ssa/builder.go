@@ -11,6 +11,7 @@ import (
 	fi "github.com/yaklang/yaklang/common/utils/filesys/filesys_interface"
 	"github.com/yaklang/yaklang/common/utils/memedit"
 	"github.com/yaklang/yaklang/common/yak/antlr4util"
+	"github.com/yaklang/yaklang/common/yak/antlr4util/seeddfa"
 	"github.com/yaklang/yaklang/common/yak/csharp/asp"
 	csharpparser "github.com/yaklang/yaklang/common/yak/csharp/parser"
 	"github.com/yaklang/yaklang/common/yak/ssa"
@@ -53,11 +54,15 @@ func (s *SSABuilder) FilterParseAST(path string) bool {
 }
 
 func (s *SSABuilder) GetAntlrCache() *ssa.AntlrCache {
-	return s.CreateAntlrCache(csharpparser.GetCSharpLexerSerializedATN(), csharpparser.GetCSharpParserSerializedATN())
+	return seeddfa.NewCache(csharpparser.GetCSharpLexerATN(), csharpparser.GetCSharpParserATN(), csharpparser.GetCSharpParserSerializedATN(), &seeddfa.CSharp)
 }
 
 func (s *SSABuilder) ParseAST(src string, cache *ssa.AntlrCache) (ssa.FrontAST, error) {
-	return Frontend(src, cache)
+	tree, err := Frontend(src, cache)
+	if tree != nil {
+		tree.GetParser().(*csharpparser.CSharpParser).ReleaseParseState()
+	}
+	return tree, err
 }
 
 func (s *SSABuilder) BuildFromAST(raw ssa.FrontAST, b *ssa.FunctionBuilder) error {
@@ -80,6 +85,10 @@ func (*SSABuilder) FilterFile(path string) bool {
 
 func (*SSABuilder) GetLanguage() ssaconfig.Language {
 	return ssaconfig.CSHARP
+}
+
+func (*SSABuilder) GetRuleLanguages() []ssaconfig.Language {
+	return nil
 }
 
 func (*SSABuilder) UsesDeferredFileBuild() bool {
@@ -120,7 +129,9 @@ func (s *SSABuilder) PreHandlerProject(fileSystem fi.FileSystem, ast ssa.FrontAS
 			prog.ExtraFile[path] = editor.GetIrSourceHash()
 			return nil
 		}
-		genAST, err := s.ParseAST(cs, s.GetAntlrCache())
+		cache, release := prog.BorrowIncludeAntlrCacheForSource(s, len(cs))
+		defer release()
+		genAST, err := s.ParseAST(cs, cache)
 		if err != nil {
 			log.Debugf("parse generated csharp from %s: %v", path, err)
 			prog.ExtraFile[path] = editor.GetIrSourceHash()
@@ -348,14 +359,20 @@ func Frontend(src string, caches ...*ssa.AntlrCache) (csharpparser.ICompilation_
 	if len(caches) > 0 {
 		cache = caches[0]
 	}
-	return antlr4util.ParseASTWithSLLFirst(
+	var prescanned *csharpparser.CSharpSymbolTable
+	return antlr4util.ParseASTWithSLLFirstAndLexerSetup(
 		src,
 		newCSharpLexer,
 		csharpparser.NewCSharpParser,
 		nil,
-		func(lexer *csharpparser.CSharpLexer, parser *csharpparser.CSharpParser) {
-			ssa.ParserSetAntlrCache(parser, lexer, cache)
-			parser.GetSymTable().PreScan(parser.GetTokenStream())
+		func(lexer *csharpparser.CSharpLexer) { ssa.LexerSetAntlrCache(lexer, cache) },
+		func(parser *csharpparser.CSharpParser) {
+			cache.BindParser(parser)
+			if prescanned == nil {
+				prescanned = csharpparser.NewCSharpSymbolTable()
+				prescanned.PreScan(parser.GetTokenStream())
+			}
+			parser.InitSymTableFromPreScan(prescanned)
 		},
 		func(parser *csharpparser.CSharpParser) csharpparser.ICompilation_unitContext {
 			prog := parser.Prog()

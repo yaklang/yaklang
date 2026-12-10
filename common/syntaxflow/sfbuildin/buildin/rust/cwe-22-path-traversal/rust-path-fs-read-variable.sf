@@ -1,0 +1,73 @@
+desc(
+	mode: "source"
+	language: "rust"
+	title: "源码匹配：Rust fs 读取使用动态路径"
+	title_zh: "源码匹配：Rust fs 读取使用动态路径"
+	type: audit
+	level: "low"
+	rule_id: "rust-path-fs-read-variable"
+	risk: "path-traversal"
+	desc: <<<DESC
+### 规则说明
+检测到 `std::fs::read`、`read_to_string`、`read_dir` 或 `metadata` 的参数
+是运行时标识符。这些接口直接按传入路径访问文件系统，不会自动限制 `..`
+或绝对路径；路径来自外部输入时形成任意文件读取或目录枚举。
+
+### 风险类型
+path-traversal
+
+### 影响
+攻击者可以读取源码、配置、凭据和系统文件，或枚举目录结构为后续攻击
+做准备。
+
+### 检测方式
+源码模式正则匹配 `fs::read*`/`fs::metadata` 后直接跟小写标识符的写法。
+字符串字面量和全大写常量不会命中。命中只说明路径在运行时决定，仍需确认
+输入来源和规范化校验。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+使用规范化后的路径并校验前缀：
+
+```rust
+let base = std::fs::canonicalize("/srv/data")?;
+let path = std::fs::canonicalize(base.join(user_path))?;
+if !path.starts_with(&base) {
+    return Err("path escapes base directory".into());
+}
+let body = std::fs::read_to_string(path)?;
+```
+
+或者只接受白名单中的文件名。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-22](https://cwe.mitre.org/data/definitions/22.html)
+[std::fs](https://doc.rust-lang.org/std/fs/)
+REFERENCE
+	alert_min: 1
+	"file://path_fs_read.rs": <<<POS
+fn load(user_path: &str) -> std::io::Result<String> {
+    std::fs::read_to_string(user_path)
+}
+POS
+	"safefile://path_fs_read_safe.rs": <<<NEG
+const CONFIG_PATH: &str = "/etc/app/config.toml";
+
+fn load() -> std::io::Result<String> {
+    std::fs::read_to_string("/etc/app/config.toml")
+}
+
+fn metadata() -> std::io::Result<std::fs::Metadata> {
+    std::fs::metadata(CONFIG_PATH)
+}
+NEG
+)
+
+${*.rs}.pattern_regex(/\bfs::(?:read_to_string|read_dir|metadata|read)\(\s*&?\s*[a-z_][A-Za-z0-9_]*\s*[,)]/) as $hit
+alert $hit for {
+	level: "low",
+	title: "Rust: fs read with dynamic path",
+	title_zh: "Rust：fs 读取使用动态路径",
+	message: "检测到 fs 读取接口使用运行时路径，请确认已规范化并校验根目录。",
+	risk: "path-traversal",
+}

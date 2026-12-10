@@ -16,7 +16,6 @@ import (
 	"github.com/yaklang/yaklang/common/syntaxflow/sfvm"
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/yak/ssa"
-	"github.com/yaklang/yaklang/common/yak/ssa/lifetime"
 
 	_ "github.com/yaklang/yaklang/common/syntaxflow/sfbuildin"
 )
@@ -410,7 +409,11 @@ func init() {
 		v.Recursive(func(operator sfvm.ValueOperator) error {
 			switch ret := operator.(type) {
 			case *Value:
-				_, isBlueprint := ssa.ToClassBluePrintType(ret.getValue().GetType())
+				node := ret.getValue()
+				if utils.IsNil(node) {
+					return nil
+				}
+				_, isBlueprint := ssa.ToClassBluePrintType(node.GetType())
 				if isBlueprint {
 					result = append(result, ret)
 				}
@@ -427,7 +430,7 @@ func init() {
 		 */
 		var result []sfvm.ValueOperator
 		var extends []*ssa.Blueprint
-		name := params.GetString(0)
+		name := strings.TrimPrefix(params.GetString(0), "$")
 		val, ok := frame.GetSymbolByName(name)
 		if !ok {
 			return false, nil, utils.Errorf("can't find symbol %s", name)
@@ -435,7 +438,11 @@ func init() {
 		val.Recursive(func(operator sfvm.ValueOperator) error {
 			switch ret := operator.(type) {
 			case *Value:
-				typ, isBlueprint := ssa.ToClassBluePrintType(ret.getValue().GetType())
+				node := ret.getValue()
+				if utils.IsNil(node) {
+					return nil
+				}
+				typ, isBlueprint := ssa.ToClassBluePrintType(node.GetType())
 				if isBlueprint {
 					extends = append(extends, typ)
 				}
@@ -446,7 +453,7 @@ func init() {
 		})
 		check := func(p ssa.Type) bool {
 			typ, isBlueprint := ssa.ToClassBluePrintType(p)
-			if isBlueprint {
+			if !isBlueprint {
 				return false
 			}
 			for _, extend := range extends {
@@ -460,6 +467,9 @@ func init() {
 			switch ret := operator.(type) {
 			case *Value:
 				node := ret.getValue()
+				if utils.IsNil(node) {
+					return nil
+				}
 				if check(node.GetType()) {
 					result = append(result, ret)
 				}
@@ -502,7 +512,7 @@ func init() {
 		if err != nil {
 			return false, nil, err
 		}
-		return true, result, nil
+		return true, filterSFVMValuesByStructBound(structBoundFromConfig(frame.GetConfig()), result), nil
 	}), nc_desc("获取实际参数"))
 	registerNativeCall(NativeCall_GetUsers, nc_func(func(v sfvm.Values, frame *sfvm.SFFrame, params *sfvm.NativeCallActualParams) (bool, sfvm.Values, error) {
 		requestedDepth := params.GetInt(0, "depth")
@@ -655,7 +665,11 @@ func init() {
 			case *Program:
 				return nil
 			case *Value:
-				vr := ret.getValue().GetRange()
+				node := ret.getValue()
+				if utils.IsNil(node) {
+					return nil
+				}
+				vr := node.GetRange()
 				if vr == nil {
 					log.Errorf("node range is nil")
 					return nil
@@ -663,6 +677,7 @@ func init() {
 				editor := vr.GetEditor()
 				if editor == nil {
 					log.Errorf("node editor is nil")
+					return nil
 				}
 				_, exist := prog.FileList[editor.GetUrl()]
 				if exist {
@@ -1110,6 +1125,12 @@ func init() {
 			*/
 			var vals []sfvm.ValueOperator
 			var tmpMap = make(map[string]sfvm.ValueOperator)
+			type typedInput struct {
+				program *Program
+				id      int64
+			}
+			ctx := frame.GetContext()
+			budget := frame.GetConfig().GetWorkBudget()
 			addVals := func(val *Value, typ string) {
 				if typ == "" {
 					return
@@ -1132,14 +1153,23 @@ func init() {
 				// Re-check the per-rule ctx + total-work budget here so the
 				// --rule-timeout / --rule-work-limit budgets bail this loop instead
 				// of the rule running for hours inside one opcode.
-				if err := frame.GetConfig().BailCheck(); err != nil {
-					return err
-				}
 				switch val := operator.(type) {
 				case *Value:
+					id := val.GetId()
+					key := typedInput{val.ParentProgram, id}
+					if err := ctx.Err(); err != nil {
+						return err
+					}
+					if id > 0 {
+						if budget.EnterDistinctWork(key) {
+							return sfvm.ErrRuleWorkLimitExceeded
+						}
+					} else if budget.EnterWork() {
+						return sfvm.ErrRuleWorkLimitExceeded
+					}
 					typ := val.GetType()
 					if typ == nil || typ.t == nil {
-						return utils.Errorf("native call type name failed: the value have %s no type", val.String())
+						return nil
 					}
 					fts := typ.t.GetFullTypeNames()
 					if len(fts) == 0 {
@@ -1150,7 +1180,6 @@ func init() {
 							index := strings.Index(ft, ":")
 							if index != -1 {
 								ft = ft[:index]
-								addVals(val, ft)
 							}
 							lastIndex := strings.LastIndex(ft, ".")
 							if lastIndex != -1 && len(ft) > lastIndex+1 {
@@ -1230,34 +1259,72 @@ func init() {
 	registerNativeCall(
 		NativeCall_GetFormalParams,
 		nc_func(func(v sfvm.Values, frame *sfvm.SFFrame, actualParams *sfvm.NativeCallActualParams) (bool, sfvm.Values, error) {
+			type functionMatch struct {
+				value    *Value
+				function *ssa.Function
+			}
 			var vals []sfvm.ValueOperator
-			v.Recursive(func(operator sfvm.ValueOperator) error {
+			ctx := frame.GetContext()
+			appendParams := func(match functionMatch) {
+				for _, id := range match.function.Params {
+					param, ok := match.function.GetValueById(id)
+					if !ok || param == nil {
+						continue
+					}
+					if newValue := match.value.NewValue(param); newValue != nil {
+						newValue.AppendPredecessor(match.value, frame.WithPredecessorContext("getFormalParams"))
+						sfvm.MergeAnchor(match.value, newValue)
+						vals = append(vals, newValue)
+					}
+				}
+			}
+			const batchSize = 256
+			batch := make([]functionMatch, 0, batchSize)
+			flush := func() {
+				ids := make(map[string][]int64)
+				for _, match := range batch {
+					name := match.function.GetProgram().Name
+					ids[name] = append(ids[name], match.function.Params...)
+				}
+				for name, params := range ids {
+					ssadb.PreloadIrCodesByIdsFast(ssadb.GetDB(), name, params)
+				}
+				for _, match := range batch {
+					appendParams(match)
+				}
+				batch = batch[:0]
+			}
+			_ = v.Recursive(func(operator sfvm.ValueOperator) error {
+				if err := ctx.Err(); err != nil {
+					return err
+				}
 				val, ok := operator.(*Value)
+				if !ok || val.getOpcode() != ssa.SSAOpcodeFunction {
+					return nil
+				}
+				function, ok := ssa.ToFunction(val.getValue())
 				if !ok {
 					return nil
 				}
-				if val.getOpcode() == ssa.SSAOpcodeFunction {
-					rets, ok := ssa.ToFunction(val.getValue())
-					if !ok {
-						return nil
+				match := functionMatch{val, function}
+				program := function.GetProgram()
+				if program != nil && program.DatabaseKind == ssa.ProgramCacheDBRead {
+					batch = append(batch, match)
+					if len(batch) == batchSize {
+						flush()
 					}
-					for _, param := range rets.Params {
-						param, ok := rets.GetValueById(param)
-						if !ok || param == nil {
-							continue
-						}
-						newVal := val.NewValue(param)
-						if newVal != nil {
-							newVal.AppendPredecessor(val, frame.WithPredecessorContext("getFormalParams"))
-							sfvm.MergeAnchor(val, newVal)
-							vals = append(vals, newVal)
-						}
+				} else {
+					if len(batch) != 0 {
+						flush()
 					}
+					appendParams(match)
 				}
 				return nil
 			})
+			if len(batch) != 0 && ctx.Err() == nil {
+				flush()
+			}
 			if len(vals) > 0 {
-				// fmt.Println("getFormalParams: ", vals)
 				return true, sfvm.NewValues(vals), nil
 			}
 			return false, nil, utils.Error("no value(formal params) found")
@@ -1611,29 +1678,17 @@ func init() {
 	registerNativeCall(NativeCall_CFGConditionValues, nc_func(nativeCallCFGConditionValues), nc_desc(`CFG 条件 value 集：返回当前 block 条件关联的 value 列表。config 参数：无。`))
 	registerNativeCall(NativeCall_ReachabilityGuard, nc_func(nativeCallReachabilityGuard), nc_desc(`可达性守卫（mustExecute）：从函数入口起 target 是否在每条出路上必执行。返回值（可多项）：入口全路径必达且 cfgPostDominates 成立时仅返回布尔常量 true；入口 CFG 不可达 target 时返回 false；否则返回到达 target 时路径上的条件 SSA value 列表（CondValueID 顺序，嵌套 if/loop/switch 等可能对应多项）。跨 Program/跨函数/无入口信息时返回 false。必达判定依赖后支配，merge 块上可能保守。管道上可选同函数 SSA 作锚；必填 target="$to"。mode 仅 mustExecute。`))
 	registerNativeCall(NativeCall_UAF, nc_func(nativeCallUAF), nc_desc(`Use-After-Free 检测：基于堆对象生命周期分析。Double-free 视为 UAF 子类一并返回。用法：*<uaf()> 扫描全程序；<uaf(target=$ptr)> 或 $ptr<uaf()> 仅返回与选定指针相关的命中；free?(* #-> <uaf()>) 保留指针存在 UAF 风险的 free 调用；可选 kind="double-free" / kind="uaf" 过滤。当前支持 C（malloc/calloc/realloc + free），过程内 + 简单拷贝别名 + 浅 free-param summary。`))
+	registerNativeCall(NativeCall_OOB, nc_func(nativeCallOOB), nc_desc(`越界访问检测：基于关系化内存对象的容量与索引/偏移事件，报告编译期可确定的越界读写。用法：*<oob()> 扫描全程序；<oob(target=$buf)> 或 $buf<oob()> 仅返回与选定缓冲区相关的命中；可选 kind="oob" 过滤。当前覆盖 C/C++/Go/Java/LowIR 的常量下标与常量指针偏移。`))
 	registerNativeCall(NativeCall_NPD, nc_func(nativeCallNPD), nc_desc(`空指针解引用（NPD）检测：独立于 UAF。路径上跟踪指针空性（Null/MaybeNull），在 *p / p->f 等成员解引用处报警。用法：*<npd()> 扫描全程序；<npd(target=$ptr)> 或 $ptr<npd()> 仅返回与选定指针相关的命中。不将 call 实参视为解引用。当前支持 C 过程内。`))
 	registerNativeCall(NativeCall_DoubleFree, nc_func(nativeCallDoubleFree), nc_desc(`Double-Free 检测：UAF 子类，仅返回二次 free 命中点。用法同 uaf：*<doubleFree()> / <doubleFree(target=$ptr)> / $ptr<doubleFree()>。`))
 	registerNativeCall(NativeCall_HeapAlloc, nc_func(nativeCallHeapAlloc), nc_desc(`堆分配点查询：返回 malloc/calloc/realloc 等注册的堆对象。用法：*<heapAlloc()> / <heapAlloc(target=$ptr)> / $ptr<heapAlloc()>。`))
-	registerNativeCall(NativeCall_FreeCall, nc_func(nativeCallFreeCall), nc_desc(`释放调用查询：返回 free / RegisterKill 调用点。用法：*<freeCall()> / <freeCall(target=$ptr)> / $ptr<freeCall()>。`))
-	registerNativeCall(NativeCall_DerefSite, nc_func(nativeCallDerefSite), nc_desc(`显式解引用点查询：返回 c2ssa RegisterDeref 记录的 *p 加载点。用法：*<derefSite()> / <derefSite(target=$ptr)> / $ptr<derefSite()>。`))
+	registerNativeCall(NativeCall_FreeCall, nc_func(nativeCallFreeCall), nc_desc(`释放调用查询：返回 free / MarkFree 调用点。用法：*<freeCall()> / <freeCall(target=$ptr)> / $ptr<freeCall()>。`))
+	registerNativeCall(NativeCall_DerefSite, nc_func(nativeCallDerefSite), nc_desc(`显式解引用点查询：返回 c2ssa MarkDeref 记录的 *p 加载点。用法：*<derefSite()> / <derefSite(target=$ptr)> / $ptr<derefSite()>。`))
+	registerNativeCall(NativeCall_UninitializedRead, nc_func(nativeCallUninitializedRead), nc_desc(`未初始化读查询：返回前端显式标记为仅声明且在可达指令中被使用的值。用法：*<uninitializedRead()>。当前不推断被前端降为默认常量的语言变量。`))
 	registerNativeCall(NativeCall_MemLeak, nc_func(nativeCallMemLeak), nc_desc(`内存泄漏检测：堆对象在函数出口仍可能 Alive，且未通过 return 逃逸。用法：*<memLeak()> / <memLeak(target=$ptr)> / $ptr<memLeak()>。形式参数不报告。`))
 	registerNativeCall(NativeCall_NullCheck, nc_func(nativeCallNullCheck), nc_desc(`空指针检查条件：返回 if (p) / if (!p) / p==NULL / p!=NULL 等条件 SSA。用法：*<nullCheck()> / <nullCheck(target=$ptr)> / $ptr<nullCheck()>。`))
-	registerNativeCall(NativeCall_PointsTo, nc_func(nativeCallPointsTo), nc_desc(`may-points-to：返回指针可能指向的抽象对象（函数内 OUT 并集）。用法：$p<pointsTo()>。`))
-	registerNativeCall(NativeCall_Aliases, nc_func(nativeCallAliases), nc_desc(`may-alias：保留与 target 可能同对象的 receiver。用法：$a<aliases(target=$b)>。`))
-}
-
-func nativeCallNPD(vs sfvm.Values, frame *sfvm.SFFrame, params *sfvm.NativeCallActualParams) (bool, sfvm.Values, error) {
-	return runLifetimeNativeCall(vs, frame, params, "npd",
-		func(prog *ssa.Program, seeds []ssa.Value, full bool) []*lifetime.Finding {
-			if full {
-				return lifetime.FindNPDUses(prog)
-			}
-			return lifetime.FindNPDUsesRelated(prog, seeds)
-		},
-		func(kind string) bool {
-			return kind == lifetime.KindNPD
-		},
-	)
+	registerNativeCall(NativeCall_PointsTo, nc_func(nativeCallPointsTo), nc_desc(`may-points-to：从字段敏感的 alias 事实库返回指针可能指向的抽象对象。用法：$p<pointsTo()>。`))
+	registerNativeCall(NativeCall_Aliases, nc_func(nativeCallAliases), nc_desc(`may-alias：按对象、字段和下标路径保留与 target 可能同对象的 receiver。用法：$a<aliases(target=$b)>。`))
 }
 
 func fetchProgram(v any) (*Program, error) {

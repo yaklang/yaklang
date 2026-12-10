@@ -51,7 +51,7 @@ println(Foo::$my_static . PHP_EOL);
 
 ?>    
 	`, []string{
-			"add(Undefined-Foo_my_static, Undefined-PHP_EOL)",
+			"add(castType(string, Undefined-Foo_my_static), Undefined-PHP_EOL)",
 		}, t)
 	})
 

@@ -91,6 +91,18 @@ func (i *IfStmt[T]) BuildElse(elseBody func(ScopedVersionedTableIF[T]) ScopedVer
 	i.hasElse = true
 }
 
+// SetExhaustive marks a final condition that always takes its body.
+func (i *IfStmt[T]) SetExhaustive() {
+	i.hasElse = true
+}
+
+// SetConditionEndScope keeps effects from a condition that creates its own CFG.
+func (i *IfStmt[T]) SetConditionEndScope(end ScopedVersionedTableIF[T]) {
+	if end != nil {
+		i.lastConditionScope = end
+	}
+}
+
 // Build builds the IfStmt using the provided mergeHandler function.
 func (i *IfStmt[T]) BuildFinish(
 	mergeHandler MergeHandle[T],
@@ -232,6 +244,62 @@ func (l *LoopStmt[T]) Build(
 	return end
 }
 
+// BuildPostTest builds a post-tested (do-while) LoopStmt where the body executes
+// before the condition is evaluated at the latch:
+//
+//	header -> body [spin phi(header, latch)] -> latch [phi(body?, continues)] -> (true: body | false: exit)
+//
+// When fellThrough is true, the body's normal exit enters the latch alongside
+// any explicit continue edges.
+func (l *LoopStmt[T]) BuildPostTest(
+	fellThrough bool,
+	SpinHandler SpinHandle[T],
+	mergeLatch MergeHandle[T],
+	mergeEnd MergeHandle[T],
+) ScopedVersionedTableIF[T] {
+	latchReachable := fellThrough || len(l.MergeToLatch) > 0
+	var latch ScopedVersionedTableIF[T]
+	if latchReachable {
+		latch = l.condition.CreateShadowScope()
+		switch {
+		case fellThrough && len(l.MergeToLatch) == 0:
+			latch.CoverBy(l.body)
+		case fellThrough:
+			sources := make([]ScopedVersionedTableIF[T], 0, len(l.MergeToLatch)+1)
+			sources = append(sources, l.MergeToLatch...)
+			sources = append(sources, l.body)
+			latch.Merge(false, true, mergeLatch, sources...)
+		default:
+			latch.Merge(false, true, mergeLatch, l.MergeToLatch...)
+		}
+		if l.ThirdBuilder != nil {
+			l.ThirdBuilder(latch)
+		}
+		l.condition.Spin(l.header, latch, SpinHandler)
+	} else {
+		l.condition.Spin(l.header, l.header, SpinHandler)
+	}
+
+	end := l.global.CreateShadowScope()
+	l.header.CoverBy(l.condition)
+	end.CoverBy(l.header)
+	if latchReachable {
+		if len(l.MergeToEnd) > 0 {
+			exits := make([]ScopedVersionedTableIF[T], 0, len(l.MergeToEnd)+1)
+			exits = append(exits, l.MergeToEnd...)
+			exits = append(exits, latch)
+			end.Merge(false, true, mergeEnd, exits...)
+		} else {
+			l.header.CoverBy(latch)
+			end.CoverBy(l.header)
+		}
+	} else if len(l.MergeToEnd) > 0 {
+		end.Merge(false, true, mergeEnd, l.MergeToEnd...)
+	}
+
+	return end
+}
+
 type TryStmt[T versionedValue] struct {
 	global       ScopedVersionedTableIF[T]
 	tryBody      ScopedVersionedTableIF[T]
@@ -345,10 +413,15 @@ func (s *SwitchStmt[T]) FallThough(from ScopedVersionedTableIF[T]) {
 func (s *SwitchStmt[T]) BuildBody(
 	body func(ScopedVersionedTableIF[T]) (ScopedVersionedTableIF[T], ScopedVersionedTableIF[T]),
 	merge func(string, []T) T,
+	fallthroughOnly ...bool,
 ) {
 	sub := s.condition.CreateSubScope()
 	if s.mergeToNextBody != nil {
-		sub.Merge(true, false, merge, s.mergeToNextBody)
+		if len(fallthroughOnly) > 0 && fallthroughOnly[0] {
+			sub.CoverBy(s.mergeToNextBody)
+		} else {
+			sub.Merge(true, false, merge, s.mergeToNextBody)
+		}
 		s.mergeToNextBody = nil
 	}
 	retBody, retSvt := body(sub)

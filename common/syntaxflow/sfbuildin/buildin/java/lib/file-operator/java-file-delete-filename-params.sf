@@ -38,7 +38,7 @@ DESC
 ```java
 String userInput = request.getParameter("filePath");
 if (!userInput.matches("^[a-zA-Z0-9_\\-.]+$") || !userInput.startsWith("/safe/directory/")) {
-throw new IllegalArgumentException("非法路径");
+    throw new IllegalArgumentException("非法路径");
 }
 ```
 
@@ -47,9 +47,9 @@ throw new IllegalArgumentException("非法路径");
 ```java
 Path path = Paths.get("/safe/directory/", userProvidedFileName);
 if (path.startsWith(Paths.get("/safe/directory/"))) {
-Files.delete(path);
+    Files.delete(path);
 } else {
-throw new SecurityException("拒绝访问此路径");
+    throw new SecurityException("拒绝访问此路径");
 }
 ```
 
@@ -57,7 +57,7 @@ throw new SecurityException("拒绝访问此路径");
 对文件删除操作进行权限控制，限制只有特定用户或角色才能执行文件删除操作。
 ```java
 if (!currentUser.hasRole("ADMIN")) {
-throw new SecurityException("无权执行文件删除操作");
+    throw new SecurityException("无权执行文件删除操作");
 }
 ```
 
@@ -65,10 +65,10 @@ throw new SecurityException("无权执行文件删除操作");
 对文件删除操作进行日志记录，以便在发生问题时进行追踪和审计。
 ```java
 try {
-Files.delete(path);
-log.info("File deleted: " + path.toString() + " by user " + currentUser.getName());
+    Files.delete(path);
+    log.info("File deleted: " + path.toString() + " by user " + currentUser.getName());
 } catch (IOException e) {
-log.error("Failed to delete file: " + path.toString(), e);
+    log.error("Failed to delete file: " + path.toString(), e);
 }
 ```
 SOLUTION
@@ -102,7 +102,7 @@ alert $output for {
 ```java
 String userInput = request.getParameter("filePath");
 if (!userInput.matches("^[a-zA-Z0-9_\\-.]+$") || !userInput.startsWith("/safe/directory/")) {
-throw new IllegalArgumentException("非法路径");
+    throw new IllegalArgumentException("非法路径");
 }
 ```
 #### 2. 使用安全的文件删除方法
@@ -110,26 +110,26 @@ throw new IllegalArgumentException("非法路径");
 ```java
 Path path = Paths.get("/safe/directory/", userProvidedFileName);
 if (path.startsWith(Paths.get("/safe/directory/"))) {
-Files.delete(path);
+    Files.delete(path);
 } else {
-throw new SecurityException("拒绝访问此路径");
+    throw new SecurityException("拒绝访问此路径");
 }
 ```
 #### 3. 限制文件删除操作的范围
 对文件删除操作进行权限控制，限制只有特定用户或角色才能执行文件删除操作。
 ```java
 if (!currentUser.hasRole("ADMIN")) {
-throw new SecurityException("无权执行文件删除操作");
+    throw new SecurityException("无权执行文件删除操作");
 }
 ```
 #### 4. 日志记录
 对文件删除操作进行日志记录，以便在发生问题时进行追踪和审计。
 ```java
 try {
-Files.delete(path);
-log.info("File deleted: " + path.toString() + " by user " + currentUser.getName());
+    Files.delete(path);
+    log.info("File deleted: " + path.toString() + " by user " + currentUser.getName());
 } catch (IOException e) {
-log.error("Failed to delete file: " + path.toString(), e);
+    log.error("Failed to delete file: " + path.toString(), e);
 }
 ```
 SOLUTION

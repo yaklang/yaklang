@@ -1,0 +1,63 @@
+desc(
+	mode: "source"
+	language: "scala"
+	title: "源码匹配：Scala FileOutputStream 使用变量路径"
+	title_zh: "源码匹配：Scala FileOutputStream 使用变量路径"
+	type: audit
+	level: "low"
+	rule_id: "scala-fileoutputstream-variable"
+	risk: "path-traversal"
+	cwe: "CWE-22"
+	desc: <<<DESC
+### 规则说明
+`new FileOutputStream(path)` 使用变量路径写入时，攻击者可以用 `../` 把文件写到预期目录之外，覆盖配置或脚本。
+
+### 风险类型
+path-traversal
+
+### 影响
+攻击者可覆盖应用文件、写入 webshell 或破坏配置。
+
+### 检测方式
+源码模式扫描 `.scala` 文件，匹配单参数 `new FileOutputStream(标识符)`。字符串常量路径不会命中；复杂路径表达式需要人工确认。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+把写入目录固定，并对规范化路径做前缀校验。
+文件名使用白名单或服务端生成的随机名。
+以最小权限运行应用，限制可写目录。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-22: Improper Limitation of a Pathname to a Restricted Directory](https://cwe.mitre.org/data/definitions/22.html)
+[OWASP Path Traversal](https://owasp.org/www-community/attacks/Path_Traversal)
+REFERENCE
+	alert_num: 1
+	"file://bad.scala": <<<POS
+import java.io.FileOutputStream
+
+object Bad {
+  def write(userPath: String) = {
+    new FileOutputStream(userPath)
+  }
+}
+POS
+	"safefile://ok.scala": <<<NEG
+import java.io.FileOutputStream
+
+object Ok {
+  def write() = {
+    new FileOutputStream("/etc/app/config")
+  }
+}
+NEG
+)
+
+${*.scala}.pattern_regex(/\bnew\s+(?:java\.io\.)?FileOutputStream\s*\(\s*[A-Za-z_]\w*\s*\)/) as $sink
+
+alert $sink for {
+	level: "low",
+	title: "FileOutputStream 使用变量路径",
+	title_zh: "FileOutputStream 使用变量路径",
+	message: "FileOutputStream 写入变量路径，需确认目标目录已限制。",
+	risk: "path-traversal",
+}

@@ -1,0 +1,72 @@
+desc(
+	mode: "source"
+	language: "cpp"
+	title: "源码匹配：C++ strcat 无界追加动态源"
+	title_zh: "源码匹配：C++ strcat 无界追加动态源"
+	type: vuln
+	level: "middle"
+	rule_id: "cpp-strcat-unbounded-dynamic"
+	risk: "buffer-overflow"
+	cwe: "CWE-120"
+	desc: <<<DESC
+### 规则说明
+检测到 `strcat` 的目标是固定缓冲区，追加内容不是字符串字面量。`strcat` 先定位目标末尾的 NUL，再按源字符串长度继续写；它既不接收目标容量，也不考虑剩余空间。
+
+### 风险类型
+buffer-overflow
+
+### 影响
+当已有内容接近缓冲区容量时，一次追加就可能越界。栈上的相邻局部变量、保存的寄存器和返回地址会被覆盖，堆上则会破坏相邻块，造成崩溃或可控的内存破坏。
+
+### 检测方式
+源码模式正则锚定 `strcat(` 的第二个实参，排除字面量追加；`.c_str()` 源由 `cpp-cstr-unbounded-copy` 规则单独覆盖。`strncat` 和 `std::string::append` 不会命中。命中后需要检查目标剩余容量是否经过校验。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+使用 `std::string` 追加，由容器管理容量：
+
+```cpp
+std::string text = "prefix:";
+text += user_suffix;
+```
+
+必须使用 C 缓冲区时，把剩余空间传给 `strncat`，并手动补 NUL：
+
+```cpp
+size_t used = strlen(buffer);
+if (used + 1 < sizeof(buffer)) {
+    strncat(buffer, user_suffix, sizeof(buffer) - used - 1);
+}
+```
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-120](https://cwe.mitre.org/data/definitions/120.html)
+[strcat](https://en.cppreference.com/w/c/string/byte/strcat)
+REFERENCE
+	alert_num: 1
+	"file://strcat_dynamic.cpp": <<<POS
+#include <cstring>
+
+void append_tag(const char* tag) {
+    char buffer[64] = "prefix:";
+    strcat(buffer, tag);
+}
+POS
+	"safefile://strcat_literal_safe.cpp": <<<NEG
+#include <cstring>
+
+void append_tag() {
+    char buffer[64] = "prefix:";
+    strcat(buffer, "-suffix");
+}
+NEG
+)
+
+${/\.(?:cpp|cc|cxx|hpp|hxx|hh|h)$/}.pattern_regex(/(?m)^[ \t]*(?:[^\/\s*"][^\n"]*?)?\bstrcat\s*\(\s*[^,\n]+,\s*(?!\s*L?")(?!\s*[^,\n]*\.c_str\s*\(\s*\))/) as $hit
+alert $hit for {
+	level: "middle",
+	title: "C++: unbounded strcat from dynamic source",
+	title_zh: "C++：strcat 追加动态源",
+	message: "检测到 strcat 的追加内容不是字符串字面量，请确认目标缓冲区剩余空间。",
+	risk: "buffer-overflow",
+}

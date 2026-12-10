@@ -20,6 +20,45 @@ import (
 	"github.com/yaklang/yaklang/common/suricata/state"
 )
 
+func TestTCPStreamLiteralPrefilterRetainsHistory(t *testing.T) {
+	build := func(literals ...[]byte) *enginePrefilter {
+		t.Helper()
+		plans := make([]*CompiledRulePlan, 0, len(literals))
+		for i, literal := range literals {
+			plan, err := CompileStatefulRule(&rule.Rule{
+				Action: "alert", Protocol: "tcp", Direction: "->", Sid: i + 1,
+				SourceAddress: &rule.AddressRule{Any: true}, DestinationAddress: &rule.AddressRule{Any: true},
+				SourcePort: &rule.PortRule{Any: true}, DestinationPort: &rule.PortRule{Any: true},
+				ContentRuleConfig: &rule.ContentRuleConfig{ContentRules: []*rule.ContentRule{{Content: literal}}},
+			})
+			require.NoError(t, err)
+			plans = append(plans, plan)
+		}
+		prefilter := buildEnginePrefilter(plans)
+		t.Cleanup(prefilter.close)
+		return prefilter
+	}
+	first := []byte{0x41, 0x42}
+	split := []byte{0x81, 0x82, 0x83}
+	prefilter := build(first, split)
+	flow := &flowRuntime{}
+	payload := make([]byte, 64<<10)
+	copy(payload, first)
+	copy(payload[len(payload)-2:], split[:2])
+	scan := func(p *enginePrefilter, expected []int) {
+		t.Helper()
+		collector := p.acquireCollector()
+		defer p.releaseCollector(collector)
+		p.collectTCPLiteralCandidates(collector, flow, 0, payload)
+		require.Equal(t, expected, collector.sorted())
+	}
+	scan(prefilter, []int{0})
+	payload = append(payload, split[2])
+	scan(prefilter, []int{0, 1})
+	payload = append(payload, 0)
+	scan(build(split, first), []int{0, 1})
+}
+
 func buildPrefilterTestTCPPacket(t *testing.T, srcIP, dstIP string, srcPort, dstPort uint16, seq, ack uint32, syn, ackFlag, psh bool, payload []byte) gopacket.Packet {
 	t.Helper()
 	eth := &layers.Ethernet{
@@ -128,7 +167,7 @@ alert http any any -> $HOME_NET any (msg:"http flowbit follow"; flow:established
 alert http1 any any -> $HOME_NET any (msg:"http1 urldecode"; flow:established,to_server; http.uri.raw; url_decode; to_lowercase; content:"/admin/panel"; sid:9800003; rev:1;)
 alert http any any -> $HOME_NET any (msg:"http sha1 body"; flow:established,to_server; http.request_body; to_sha1; content:"%s"; sid:9800004; rev:1;)
 alert http any any -> $HOME_NET any (msg:"http strip ws"; flow:established,to_server; http.user_agent; strip_whitespace; content:"BadAgent99"; sid:9800005; rev:1;)
-alert http any any -> $HOME_NET any (msg:"http pcre only"; flow:established,to_server; http.uri; pcre:"/\/admin\/%%50[a-z]+/i"; sid:9800006; rev:1;)
+alert http any any -> $HOME_NET any (msg:"http pcre only"; flow:established,to_server; http.uri; pcre:"/\/admin\/p[a-z]+/i"; sid:9800006; rev:1;)
 alert http any any -> $HOME_NET any (msg:"http neg only"; flow:established,to_server; http.method; content:!"DELETE"; urilen:>5; sid:9800007; rev:1;)
 alert http $HOME_NET any -> any any (msg:"http resp hdr"; flow:established,to_client; http.response_header; to_lowercase; content:"x-debug: leaked"; bsize:15; sid:9800008; rev:1;)
 alert rdp any any -> $HOME_NET 3389 (msg:"rdp banner"; flow:established,to_server; content:"Cookie: mstshash=admin"; sid:9800009; rev:1;)

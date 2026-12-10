@@ -251,14 +251,16 @@ func TestFormatFiles(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			got, err := Format(string(source))
+			// The golden fixture uses LF for both formatter output and literal text.
+			sourceText := strings.ReplaceAll(string(source), "\r\n", "\n")
+			got, err := Format(sourceText)
 			if err != nil {
 				t.Fatal(err)
 			}
-			if got != string(expected) {
+			if got != strings.ReplaceAll(string(expected), "\r\n", "\n") {
 				t.Fatalf("golden changed:\n%s", got)
 			}
-			assertRoundTrip(t, string(source), nil)
+			assertRoundTrip(t, sourceText, nil)
 			assertWidth(t, got)
 		})
 	}

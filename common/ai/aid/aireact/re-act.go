@@ -322,6 +322,9 @@ func NewReAct(opts ...aicommon.ConfigOption) (*ReAct, error) {
 			return nil, err
 		}
 	}
+	// The session config owns the workspace monitor. It loads the initial state
+	// and follows later profile-DB changes without CRUD or runtime hooks.
+	cfg.StartAIWorkSpaceMonitor()
 	aimem.RegisterTimelineMemoryPersistence(cfg.Timeline, react.memoryTriage, cfg.GetContext())
 	// Initialize prompt manager (workdir does not depend on artifacts, which is lazy)
 	workdir := cfg.Workdir
@@ -571,12 +574,7 @@ func (r *ReAct) SendInputEventAndWaitAccepted(event *ypb.AIInputEvent) (ret erro
 	// doing this synchronously, a directly-admitted free input could overtake a
 	// hot-patch still waiting in EventInputChan.
 	if event.GetIsConfigHotpatch() {
-		hotPatchOptions := r.config.ProcessHotPatchMessage(event)
-		r.config.PersistSessionStartParamsFromHotpatch(event)
-		for _, option := range hotPatchOptions {
-			r.config.HotPatchOptionChan.SafeFeed(option)
-		}
-		return nil
+		return r.config.DispatchHotPatch(event)
 	}
 
 	// Interactive and sync messages retain Config.processInputEvent's existing

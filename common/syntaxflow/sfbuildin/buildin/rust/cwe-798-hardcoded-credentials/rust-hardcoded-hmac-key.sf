@@ -1,0 +1,71 @@
+desc(
+	mode: "source"
+	language: "rust"
+	title: "源码匹配：HMAC 硬编码密钥"
+	title_zh: "源码匹配：HMAC 硬编码密钥"
+	type: vuln
+	level: "middle"
+	rule_id: "rust-hardcoded-hmac-key"
+	risk: "hardcoded-key"
+	cwe: "CWE-798"
+	desc: <<<DESC
+### 规则说明
+检测到 `Hmac::new_from_slice` 直接使用字符串字面量作为密钥。HMAC 的安全性
+完全依赖密钥的保密性；密钥进入源码或二进制后，攻击者可以为任意消息生成
+合法标签，完整性校验和签名验证都会失效。
+
+### 风险类型
+hardcoded-key
+
+### 影响
+攻击者可以伪造消息认证码、篡改受 HMAC 保护的数据或绕过基于 HMAC 的
+令牌校验。如果该密钥同时用于多个服务，影响会扩散到所有共享方。
+
+### 检测方式
+源码正则匹配 Hmac::<...>::new_from_slice(...) 或 `Hmac<...>::new_from_slice(...)`
+且参数为字面量字符串或字节串。参数来自变量、配置或环境变量时不会命中。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+从环境变量或密钥管理服务加载 HMAC 密钥，使用密码学安全的随机字节，并
+按用途隔离密钥。已经硬编码的密钥要立即轮换。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-798](https://cwe.mitre.org/data/definitions/798.html)
+[hmac crate](https://docs.rs/hmac/latest/hmac/)
+REFERENCE
+	alert_min: 1
+	"file://hmac_key.rs": <<<POS
+use hmac::{Hmac, Mac};
+use sha2::Sha256;
+
+type HmacSha256 = Hmac<Sha256>;
+
+fn tag(message: &[u8]) -> Vec<u8> {
+    let mut mac = HmacSha256::new_from_slice(b"fixed-hmac-key").unwrap();
+    mac.update(message);
+    mac.finalize().into_bytes().to_vec()
+}
+POS
+	"safefile://hmac_key_safe.rs": <<<NEG
+use hmac::{Hmac, Mac};
+use sha2::Sha256;
+
+type HmacSha256 = Hmac<Sha256>;
+
+fn tag(message: &[u8], key: &[u8]) -> Vec<u8> {
+    let mut mac = HmacSha256::new_from_slice(key).unwrap();
+    mac.update(message);
+    mac.finalize().into_bytes().to_vec()
+}
+NEG
+)
+
+${*.rs}.pattern_regex(/\bHmac[A-Za-z0-9_]*(?:\s*::\s*<[^>\n]+>|\s*<[^>\n]+>)?\s*::\s*new_from_slice\s*\(\s*b?"[^"\n]{4,}"\s*\)/) as $hit
+alert $hit for {
+	level: "middle",
+	title: "Rust: hardcoded HMAC key",
+	title_zh: "Rust：HMAC 硬编码密钥",
+	message: "检测到 Hmac::new_from_slice 使用字符串字面量作为密钥。",
+	risk: "hardcoded-key",
+}

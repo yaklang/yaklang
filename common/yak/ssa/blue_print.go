@@ -309,30 +309,33 @@ func (c *Blueprint) GetSuperBlueprint() *Blueprint {
 }
 
 func (c *Blueprint) GetAllParentsBlueprint() []*Blueprint {
-	if c == nil {
-		return nil
+	var parents []*Blueprint
+	c.walkParents(func(parent *Blueprint) bool {
+		parents = append(parents, parent)
+		return false
+	})
+	return parents
+}
+
+// walkParents visits each ancestor once in breadth-first order and stops at a match.
+func (c *Blueprint) walkParents(matches func(*Blueprint) bool) bool {
+	if c == nil || len(c.ParentBlueprints) == 0 {
+		return false
 	}
-	// 层序遍历
-	visited := make(map[*Blueprint]bool)
-	var allParents []*Blueprint
-	queue := c.GetParentBlueprint()
-
-	for len(queue) > 0 {
-		parent := queue[0]
-		queue = queue[1:]
-		if parent == nil || visited[parent] {
-			continue
+	seen := map[*Blueprint]bool{c: true}
+	for queue := []*Blueprint{c}; len(queue) > 0; queue = queue[1:] {
+		for _, parent := range queue[0].ParentBlueprints {
+			if parent == nil || seen[parent] {
+				continue
+			}
+			if matches(parent) {
+				return true
+			}
+			seen[parent] = true
+			queue = append(queue, parent)
 		}
-		if visited[parent] {
-			continue
-		}
-
-		visited[parent] = true
-		allParents = append(allParents, parent)
-		queue = append(queue, parent.GetParentBlueprint()...)
 	}
-
-	return allParents
+	return false
 }
 
 func (c *Blueprint) GetAllInterfaceBlueprints() []*Blueprint {
@@ -423,13 +426,9 @@ func (c *Blueprint) GetRootInterfaceBlueprint() []*Blueprint {
 }
 
 func (c *Blueprint) CheckExtendedBy(parentBlueprint *Blueprint) bool {
-	for _, blueprint := range c.ParentBlueprints {
-		if blueprint == parentBlueprint {
-			return true
-		}
-		return blueprint.CheckExtendedBy(parentBlueprint)
-	}
-	return false
+	return parentBlueprint != nil && c != parentBlueprint && c.walkParents(func(parent *Blueprint) bool {
+		return parent == parentBlueprint
+	})
 }
 
 func (c *Blueprint) getFieldWithParent(get func(bluePrint *Blueprint) bool, recursiveLevel ...int) bool {
@@ -511,6 +510,9 @@ func (b *Blueprint) InitializeWithContainer(con Value) error {
 		return utils.Errorf("the container is already initialized id:(%v)", b._container.GetId())
 	}
 	b._container = con
+	if container, ok := con.(*Make); ok {
+		container.declarationContainer.Store(true)
+	}
 	b.relationGen.Add(1)
 	return nil
 }

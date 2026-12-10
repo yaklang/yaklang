@@ -1,0 +1,3 @@
+# 二进制 fixture：任何平台都必须保持原始字节。
+*.jar binary
+*.class binary

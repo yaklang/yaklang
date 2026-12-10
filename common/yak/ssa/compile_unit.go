@@ -38,6 +38,12 @@ type UnitRef struct {
 	Raw  string
 }
 
+// UnitRefKindDynamicAll marks a dependency the frontend cannot resolve
+// statically, such as PHP's `include $path`. From owns the directive and To is
+// empty: entry reachability keeps every unit once a unit carrying this edge is
+// reachable. The edge is ignored by topological ordering.
+const UnitRefKindDynamicAll = "dynamic-all"
+
 // UnitPartitioner lets each language Builder decide how to slice a file set
 // into compile units and how to extract dependency edges between them. The
 // engine (ssaapi) drives partition + dependency order; the language owns the
@@ -52,6 +58,12 @@ type UnitPartitioner interface {
 	// (e.g. PHP/JS dynamic imports); the engine then falls back to a
 	// deterministic directory order.
 	CompileUnitDependencies(fs filesys_interface.FileSystem, units []*CompileUnit) []UnitRef
+	// CompileUnitDependencyGraphComplete reports whether CompileUnitDependencies
+	// returns a complete static graph for the project. The engine only prunes
+	// compilation to entry-reachable units when this is true; languages whose
+	// inclusion is dynamic (Yak's include) or that have no import scanner answer
+	// false and are never pruned.
+	CompileUnitDependencyGraphComplete() bool
 }
 
 // ConcurrentUnitBuilder opts a frontend into parallel library body builds.
@@ -127,7 +139,18 @@ func (f *Function) buildOnLookup() {
 
 // ReadUnitSource reads a file's content via fs, returning "" on error.
 func ReadUnitSource(fs filesys_interface.FileSystem, file string) string {
+	if fs == nil {
+		return ""
+	}
 	data, err := fs.ReadFile(file)
+	if err != nil {
+		// Virtual and archive filesystems key their entries without the leading
+		// separator, while a scan can hand out "/a/b.c". Retry the normalized
+		// form so planning never silently misses a unit's source.
+		if normalized := NormalizeUnitPath(fs, file); normalized != file {
+			data, err = fs.ReadFile(normalized)
+		}
+	}
 	if err != nil {
 		return ""
 	}

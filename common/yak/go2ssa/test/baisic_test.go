@@ -12,9 +12,11 @@ func TestStmt_normol(t *testing.T) {
 
 	t.Run("if exp", func(t *testing.T) {
 		test.CheckPrintlnValue(`package main
+
+		func threshold() int
 		func main(){
 			var a int
-		 	if a == 1 {
+			if a == threshold() {
 		 	    a = 6
 		 	}else{
 				a = 7
@@ -26,9 +28,11 @@ func TestStmt_normol(t *testing.T) {
 
 	t.Run("if stmt;exp", func(t *testing.T) {
 		test.CheckPrintlnValue(`package main
+
+		func threshold() int
 		func main(){
 			var a int
-		 	if a = 1; a > 1 {
+			if a = 1; a > threshold() {
 		 	}else{
 				a = 7
 		 	}

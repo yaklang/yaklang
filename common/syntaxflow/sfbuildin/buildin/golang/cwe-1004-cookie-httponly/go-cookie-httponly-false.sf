@@ -39,7 +39,7 @@ func c() http.Cookie { return http.Cookie{HttpOnly: true, Secure: true} }
 NEG
 )
 
-${*.go}.pattern_regex(/HttpOnly\s*:\s*false/) as $hit
+${*.go}.pattern_regex(/http\.Cookie\s*\{[^}]*HttpOnly\s*:\s*false/) as $hit
 alert $hit for {
 	level: "middle",
 	title: "检测 Go Cookie HttpOnly 关闭",

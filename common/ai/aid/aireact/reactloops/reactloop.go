@@ -17,7 +17,6 @@ import (
 	"github.com/yaklang/yaklang/common/schema"
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/utils/omap"
-	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
 )
 
 type ReActLoopCoreGenerateCode func(
@@ -111,9 +110,13 @@ type ReActLoop struct {
 	aiTagFields  *omap.OrderedMap[string, *LoopAITagField]
 
 	// execution state
-	taskMutex         *sync.Mutex
-	currentTask       aicommon.AIStatefulTask
-	attachedResources []aicommon.AttachedResourceData
+	taskMutex   *sync.Mutex
+	currentTask aicommon.AIStatefulTask
+	// attachedResourcesMu guards attachedResources: task execution prepares it
+	// once per task while session snapshot emission may read it from the
+	// debounce timer or the perception goroutine.
+	attachedResourcesMu sync.RWMutex
+	attachedResources   []aicommon.AttachedResourceData
 	// promptMode is the prompt mode of the current iteration. It is set when the
 	// prompt is built and stays until the next prompt replaces it.
 	promptMode               aicommon.LoopPromptMode
@@ -121,9 +124,13 @@ type ReActLoop struct {
 	requestTimelineItemIDs   []int64
 	imagePrompt              *imagePromptSnapshot
 	imageRejectedModel       string
-	// Pinned when the iteration captures its prompt inputs; shared by prompt
-	// rebuilds and quality requests, never by auxiliary or vision routing.
-	requestModelConfig *ypb.AIModelConfig
+	// requestAIBinding pins the main-model routing of this iteration. Its
+	// ModelConfig is the prompt-budget snapshot; Callback/Quality were generated
+	// from that same snapshot at capture time. Retries, prompt rebuilds and
+	// compression reuse it, so a hot-patch between prompt assembly and the
+	// request cannot desynchronize the token budget and the actual routing.
+	// Auxiliary loops leave it nil and fall back to Config.CallAI variants.
+	requestAIBinding *aicommon.PrimaryAICallbackBinding
 	// lastFittingTimelineThroughID is the boundary of the latest prompt the
 	// provider accepted. Overflow compression rebuilds only through this ID.
 	lastFittingTimelineThroughID *int64
@@ -572,19 +579,30 @@ func (r *ReActLoop) GetConfig() aicommon.AICallerConfigIf {
 
 // GetAttachedResources returns the parsed resources prepared for the current
 // task. Parsing and binding happen once in ExecuteWithExistedTask before any
-// loop-specific init handler runs.
+// loop-specific init handler runs. Snapshot emission reads this from another
+// goroutine, so the value is copied out under the lock.
 func (r *ReActLoop) GetAttachedResources() []aicommon.AttachedResourceData {
 	if r == nil {
 		return nil
 	}
-	return r.attachedResources
+	r.attachedResourcesMu.RLock()
+	defer r.attachedResourcesMu.RUnlock()
+	if len(r.attachedResources) == 0 {
+		return nil
+	}
+	return append([]aicommon.AttachedResourceData(nil), r.attachedResources...)
 }
 
 func (r *ReActLoop) prepareTaskAttachedResources(task aicommon.AIStatefulTask) {
 	if r == nil || task == nil {
 		return
 	}
-	r.attachedResources = RunAttachedExtraResourcesInit(r.invoker, r, task.GetAttachedDatas())
+	// Render and bind outside the lock: those steps write the timeline and can
+	// read attached files, so snapshot emission must never wait on them.
+	resources := RunAttachedExtraResourcesInit(r.invoker, r, task.GetAttachedDatas())
+	r.attachedResourcesMu.Lock()
+	r.attachedResources = resources
+	r.attachedResourcesMu.Unlock()
 }
 
 // GetSubAgentProgressRegistry returns the sub-agent progress registry.

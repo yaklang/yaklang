@@ -1,0 +1,71 @@
+desc(
+	mode: "source"
+	language: "rust"
+	title: "源码匹配：固定 /tmp 文件路径"
+	title_zh: "源码匹配：固定 /tmp 文件路径"
+	type: vuln
+	level: "middle"
+	rule_id: "rust-fixed-tmp-path"
+	risk: "symlink-toctou"
+	cwe: "CWE-377"
+	desc: <<<DESC
+### 规则说明
+检测到 `File::create`、`File::open`、`OpenOptions::open`、`fs::write` 等
+文件 API 直接使用 `/tmp/固定名称`。共享临时目录中的固定路径可以被其他
+本地用户提前创建为符号链接或占用，导致写入越界、覆盖任意文件或读取他人
+数据。
+
+### 风险类型
+symlink-toctou
+
+### 影响
+攻击者可以在进程创建文件前放置符号链接，让高权限进程写入敏感位置；也可
+抢占文件名造成拒绝服务或读取其他用户写入的内容。
+
+### 检测方式
+源码正则匹配文件 API 参数字面量以 `/tmp/` 开头且包含固定文件名。使用
+`tempfile` crate、env::temp_dir().join(format!(...)) 或带随机后缀的
+`format!` 路径时不会命中。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+使用 `tempfile` crate 的 `NamedTempFile`/`tempdir()` 原子创建临时文件，
+或至少在文件名中加入密码学随机后缀，并用 `create_new(true)` 防止抢占。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-377](https://cwe.mitre.org/data/definitions/377.html)
+[CWE-367](https://cwe.mitre.org/data/definitions/367.html)
+REFERENCE
+	alert_min: 1
+	"file://fixed_tmp.rs": <<<POS
+use std::fs::{self, File, OpenOptions};
+
+fn write_lock() {
+    let lock = File::create("/tmp/myapp.lock").unwrap();
+    let log = OpenOptions::new().create(true).append(true).open("/tmp/myapp.log").unwrap();
+    fs::write("/tmp/myapp.state", b"ready").unwrap();
+}
+POS
+	"safefile://fixed_tmp_safe.rs": <<<NEG
+use std::fs::File;
+use std::process;
+
+fn write_lock() -> std::io::Result<File> {
+    let path = format!("/tmp/myapp-{}.lock", process::id());
+    File::create(path)
+}
+
+fn tempfile() {
+    let file = tempfile::NamedTempFile::new().unwrap();
+}
+NEG
+)
+
+${*.rs}.pattern_regex(/(?:File::create|File::open|OpenOptions::new\(\)[^;\n]{0,120}?\.open|fs::write|fs::read_to_string|create_dir(?:_all)?)\s*\(\s*"\/tmp\/[^"\n]+"/) as $hit
+alert $hit for {
+	level: "middle",
+	title: "Rust: fixed path under /tmp",
+	title_zh: "Rust：固定 /tmp 文件路径",
+	message: "检测到固定 /tmp 路径，请改用 tempfile 或随机文件名。",
+	risk: "symlink-toctou",
+}

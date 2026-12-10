@@ -1,0 +1,78 @@
+desc(
+	mode: "source"
+	language: "rust"
+	title: "源码匹配：Rust File::open 使用动态路径"
+	title_zh: "源码匹配：Rust File::open 使用动态路径"
+	type: audit
+	level: "low"
+	rule_id: "rust-path-file-open-variable"
+	risk: "path-traversal"
+	desc: <<<DESC
+### 规则说明
+检测到 `File::open` 的参数是运行时标识符，而不是字符串字面量。文件路径
+在运行时决定时，如果它来自请求参数或配置输入，`../`、绝对路径和符号链接
+都可能让读取逃出预期目录。
+
+### 风险类型
+path-traversal
+
+### 影响
+攻击者可以读取配置文件、私钥、`/etc/passwd` 等敏感文件，或探测内网路径；
+结合写入场景还可能覆盖程序文件。
+
+### 检测方式
+源码模式正则匹配 `File::open` 后直接跟小写标识符的写法。常量路径
+（File::open("/etc/app/config.toml")）和全大写常量不会命中。命中只说明
+路径在运行时决定，仍需确认它是否来自外部输入，以及是否经过规范化和根目录
+校验。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+先规范化路径，再确认它位于允许的根目录内：
+
+```rust
+let base = std::fs::canonicalize("/srv/data")?;
+let target = std::fs::canonicalize(base.join(user_path))?;
+if !target.starts_with(&base) {
+    return Err("path escapes base directory".into());
+}
+let file = File::open(target)?;
+```
+
+更稳妥的做法是只接受固定的文件 ID，由服务端映射到真实路径。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-22](https://cwe.mitre.org/data/definitions/22.html)
+[std::fs::File::open](https://doc.rust-lang.org/std/fs/struct.File.html)
+REFERENCE
+	alert_min: 1
+	"file://path_file_open.rs": <<<POS
+use std::fs::File;
+
+fn read_document(user_path: &str) -> std::io::Result<File> {
+    File::open(user_path)
+}
+POS
+	"safefile://path_file_open_safe.rs": <<<NEG
+use std::fs::File;
+
+const CONFIG_PATH: &str = "/etc/app/config.toml";
+
+fn read_document() -> std::io::Result<File> {
+    File::open("/etc/app/config.toml")
+}
+
+fn read_const() -> std::io::Result<File> {
+    File::open(CONFIG_PATH)
+}
+NEG
+)
+
+${*.rs}.pattern_regex(/\bFile::open\(\s*&?\s*[a-z_][A-Za-z0-9_]*\s*[,)]/) as $hit
+alert $hit for {
+	level: "low",
+	title: "Rust: File::open with dynamic path",
+	title_zh: "Rust：File::open 使用动态路径",
+	message: "检测到 File::open 使用运行时路径，请确认已规范化并校验根目录。",
+	risk: "path-traversal",
+}

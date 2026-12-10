@@ -47,7 +47,11 @@ type fragmentStore struct {
 }
 
 func networkCarrierProfile(p gopacket.Packet) (inner gopacket.NetworkLayer, networks, tunnels int, unsupported bool) {
-	return networkCarrierProfileUntil(p, nil)
+	return networkCarrierProfileUntil(p, nil, false)
+}
+
+func networkCarrierProfileExtended(p gopacket.Packet, extended bool) (inner gopacket.NetworkLayer, networks, tunnels int, unsupported bool) {
+	return networkCarrierProfileUntil(p, nil, extended)
 }
 
 func unselectedEtherIPLayer(layer gopacket.Layer) bool {
@@ -72,16 +76,29 @@ func hasUnselectedEtherIP(p gopacket.Packet) bool {
 }
 
 // selectedGeneve is shared by native admission and capture-domain projection.
-// Only the existing option-free version-zero Ethernet data profile owns children.
+// Only the existing option-free version-zero Ethernet data profile owns children
+// unless extended tunnel decapsulation explicitly opts into option-bearing
+// version-0 Ethernet Geneve headers.
 func selectedGeneve(v *layers.Geneve) bool {
-	if v == nil {
+	return selectedGeneveMode(v, false)
+}
+
+func selectedGeneveMode(v *layers.Geneve, extended bool) bool {
+	if v == nil || v.Protocol != layers.EthernetTypeTransparentEthernetBridging {
 		return false
 	}
 	h := v.LayerContents()
-	return len(h) == 8 && h[0] == 0 && h[1] == 0 && h[7] == 0 && v.Protocol == layers.EthernetTypeTransparentEthernetBridging
+	if len(h) < 8 {
+		return false
+	}
+	if !extended {
+		return len(h) == 8 && h[0] == 0 && h[1] == 0 && h[7] == 0
+	}
+	optLen := int(h[0] & 0x3f)
+	return len(h) == 8+optLen*4 && h[0]&0xc0 == 0 && h[1]&0x80 == 0 && h[7] == 0
 }
 
-func networkCarrierProfileUntil(p gopacket.Packet, stop gopacket.Layer) (inner gopacket.NetworkLayer, networks, tunnels int, unsupported bool) {
+func networkCarrierProfileUntil(p gopacket.Packet, stop gopacket.Layer, extended bool) (inner gopacket.NetworkLayer, networks, tunnels int, unsupported bool) {
 	for _, l := range p.Layers() {
 		if stop != nil && l == stop {
 			break
@@ -119,8 +136,8 @@ func networkCarrierProfileUntil(p gopacket.Packet, stop gopacket.Layer) (inner g
 			unsupported = true // only its complete header is observed
 		case *layers.Geneve:
 			tunnels++
-			// Only option-free v0 Ethernet data is selected for normalization.
-			if !selectedGeneve(v) {
+			// Only option-free v0 Ethernet data is selected for normalization by default.
+			if !selectedGeneveMode(v, extended) {
 				unsupported = true
 			}
 		case *layers.IPv4:
@@ -155,7 +172,7 @@ func selectedVXLANEnclosingParent(p gopacket.Packet, layer gopacket.Layer, norma
 	if !found {
 		return false
 	}
-	_, networks, tunnels, unsupported := networkCarrierProfileUntil(p, layer)
+	_, networks, tunnels, unsupported := networkCarrierProfileUntil(p, layer, false)
 	return !unsupported && tunnels+normalized+1 <= 4 && (networks <= 1 || tunnels > 0 && networks == tunnels+1)
 }
 
@@ -257,9 +274,9 @@ func (a *binParser) refuseUnselectedNetworkParent(p gopacket.Packet, e captureEv
 }
 
 func (a *binParser) networkPacket(p gopacket.Packet) (gopacket.Packet, bool) {
-	e := packetEvidence(p)
+	e := packetEvidenceMode(p, a.extendedTunnels)
 	ci := p.Metadata().CaptureInfo
-	inner, networks, tunnels, unsupportedTunnel := networkCarrierProfile(p)
+	inner, networks, tunnels, unsupportedTunnel := networkCarrierProfileExtended(p, a.extendedTunnels)
 	if networks > 1 {
 		// Preserve the existing full observation domain before narrowing a
 		// rejected interpretation, including sources reconstructed from fragments.
@@ -417,6 +434,9 @@ func (a *binParser) networkPacket(p gopacket.Packet) (gopacket.Packet, bool) {
 	if a.observeSTP(p, e) {
 		return nil, true
 	}
+	if a.observeCDP(p, e) {
+		return nil, true
+	}
 	if a.observeISIS(p, e) {
 		return nil, true
 	}
@@ -450,6 +470,10 @@ func (a *binParser) networkPacket(p gopacket.Packet) (gopacket.Packet, bool) {
 		}
 		if etherType == layers.EthernetType(0x88cc) {
 			a.decodeLLDPEthernet(eth, payload, e, ci)
+			return nil, true
+		}
+		if etherType == layers.EthernetType(0x888e) {
+			a.decodeEAPOLEthernet(eth, payload, e, ci)
 			return nil, true
 		}
 		if etherType == layers.EthernetType(0x88b8) {
@@ -545,7 +569,7 @@ func (a *binParser) networkPacket(p gopacket.Packet) (gopacket.Packet, bool) {
 		}
 		return nil, true
 	}
-	if a.observeOSPFv2(p, e) || a.observeOSPFv3(p, e) || a.observeRSVP(p, e) {
+	if a.observeOSPFv2(p, e) || a.observeOSPFv3(p, e) || a.observeRSVP(p, e) || a.observeVRRP(p, e) {
 		return nil, true
 	}
 
@@ -1163,6 +1187,8 @@ func completeFragmentFirstHeader(next byte, b []byte) bool {
 			return len(b) >= 16
 		case 103: // Only the PIM common header, not its type-specific body.
 			return len(b) >= 4
+		case 112: // Selected VRRP fixed header.
+			return len(b) >= 8
 		case 115:
 			if len(b) < 4 {
 				return false

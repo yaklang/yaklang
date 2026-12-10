@@ -3,6 +3,7 @@ package ssaapi
 import (
 	"fmt"
 	"sort"
+	"sync"
 	"time"
 
 	"github.com/google/uuid"
@@ -15,6 +16,7 @@ import (
 	"github.com/yaklang/yaklang/common/schema"
 	"github.com/yaklang/yaklang/common/syntaxflow/sfvm"
 	"github.com/yaklang/yaklang/common/utils"
+	"github.com/yaklang/yaklang/common/utils/omap"
 	"github.com/yaklang/yaklang/common/utils/orderedmap"
 	"github.com/yaklang/yaklang/common/yak/ssa/ssadb"
 )
@@ -90,7 +92,14 @@ func getResultCacheId() uint {
 	return uint(resultCacheId.Inc())
 }
 
-var resultCache = utils.NewTTLCache[*SyntaxFlowResult](10 * time.Minute)
+const (
+	resultCacheTTL      = 10 * time.Minute
+	resultCacheCapacity = 32
+)
+
+// Each result can retain a full query graph and its source editors. Limit the
+// number of results held by each lookup cache as well as their idle lifetime.
+var resultCache = utils.NewCacheExWithTTLAndCapacity[string, *SyntaxFlowResult](resultCacheTTL, resultCacheCapacity)
 
 func CreateResultFromCache(kind ssaconfig.SFResultSaveKind, id uint64) *SyntaxFlowResult {
 	if kind == ssaconfig.SFResultSaveNone {
@@ -116,11 +125,41 @@ func setResultToCache(kind ssaconfig.SFResultSaveKind, res *SyntaxFlowResult) {
 	}
 }
 
-// liveResults holds results that may never get a database row. A report export
-// only sees the risk row, so it resolves the alert value through ResultUUID.
-// The TTL matches the saved-result cache: a scan publishes a risk while the
-// producing result is still fresh.
-var liveResults = utils.NewTTLCache[*SyntaxFlowResult](10 * time.Minute)
+// liveResults provides recent UUID lookups for results that may have no row.
+var liveResults = utils.NewCacheExWithTTLAndCapacity[string, *SyntaxFlowResult](resultCacheTTL, resultCacheCapacity)
+
+// activeRiskResults pins each result during synchronous risk delivery. Report
+// handlers must be able to resolve its UUID even if other queries evict it.
+var activeRiskResults = struct {
+	sync.RWMutex
+	byUUID map[string]*riskDelivery
+}{byUUID: make(map[string]*riskDelivery)}
+
+type riskDelivery struct {
+	result *SyntaxFlowResult
+	users  int
+}
+
+// A handler can synchronously build another risk from the same result. Keep
+// its UUID available until the last callback using that result returns.
+func pinRiskResult(id string, result *SyntaxFlowResult) func() {
+	activeRiskResults.Lock()
+	entry := activeRiskResults.byUUID[id]
+	if entry == nil {
+		entry = &riskDelivery{result: result}
+		activeRiskResults.byUUID[id] = entry
+	}
+	entry.users++
+	activeRiskResults.Unlock()
+	return func() {
+		activeRiskResults.Lock()
+		defer activeRiskResults.Unlock()
+		entry.users--
+		if entry.users == 0 {
+			delete(activeRiskResults.byUUID, id)
+		}
+	}
+}
 
 func registerLiveResult(res *SyntaxFlowResult) {
 	if res == nil || res.resultUUID == "" {
@@ -129,11 +168,17 @@ func registerLiveResult(res *SyntaxFlowResult) {
 	liveResults.Set(res.resultUUID, res)
 }
 
-// CreateResultFromUUID returns an in-process result by its UUID. Database
-// results are resolvable this way too while their cache entry is alive.
+// CreateResultFromUUID returns the result being delivered to a risk handler or
+// a result still in the bounded process cache.
 func CreateResultFromUUID(id string) *SyntaxFlowResult {
 	if id == "" {
 		return nil
+	}
+	activeRiskResults.RLock()
+	entry := activeRiskResults.byUUID[id]
+	activeRiskResults.RUnlock()
+	if entry != nil {
+		return entry.result
 	}
 	if res, ok := liveResults.Get(id); ok {
 		return res
@@ -141,11 +186,17 @@ func CreateResultFromUUID(id string) *SyntaxFlowResult {
 	return nil
 }
 
-func CreateResultFromQuery(res *sfvm.SFFrameResult, config *ssaconfig.Config) *SyntaxFlowResult {
+func createUnregisteredResultFromQuery(res *sfvm.SFFrameResult, config *ssaconfig.Config) *SyntaxFlowResult {
 	ret := createEmptyResult()
 	ret.setMemoryResult(res)
 	ret.rule = res.GetRule()
 	ret.Config = config
+	ret.saveKind = config.GetSyntaxFlowResultKind()
+	return ret
+}
+
+func CreateResultFromQuery(res *sfvm.SFFrameResult, config *ssaconfig.Config) *SyntaxFlowResult {
+	ret := createUnregisteredResultFromQuery(res, config)
 	registerLiveResult(ret)
 	return ret
 }
@@ -212,7 +263,7 @@ func (r *SyntaxFlowResult) setMemoryResult(res *sfvm.SFFrameResult) {
 		sorted = append(sorted, others...)
 		return sfvm.NewValues(sorted)
 	}
-	res.SymbolTable = res.SymbolTable.Map(func(s string, vo sfvm.Values) (string, sfvm.Values, error) {
+	res.SymbolTable = omap.Map(res.SymbolTable, func(s string, vo sfvm.Values) (string, sfvm.Values, error) {
 		return s, sortFunc(vo), nil
 	})
 	res.UnNameValue = sortFunc(res.UnNameValue)

@@ -240,6 +240,10 @@ func (f *binFlow) frameDirection(dir int, w []byte) (int, *binSpec, error) {
 			return f.frameBeanstalk(dir, w)
 		case "scgi":
 			return f.frameSCGI(dir, f.scgi.clientDir, w)
+		case "fastcgi":
+			return f.frameFastCGI(w)
+		case "socks4":
+			return f.frameSOCKS4(dir, w)
 		case "msgpack-rpc":
 			return f.frameMessagePackRPC(w)
 		case "zookeeper":

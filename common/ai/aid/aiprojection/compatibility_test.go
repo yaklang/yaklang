@@ -68,7 +68,7 @@ func TestLegacyAICacheOutputCompatibility(t *testing.T) {
 			parsed := Parse(prompt)
 			// Exercise the historical policy directly for offline fixture comparison.
 			// Public Project now requires authenticated boundaries.
-			projection := projectCache(parsed.Sections())
+			projection := projectCache(parsed.Sections(), nil)
 			if projection == nil {
 				projection = &aispec.ChatBaseHijackResult{Messages: []aispec.ChatDetail{aispec.NewUserChatDetail(prompt)}}
 			}

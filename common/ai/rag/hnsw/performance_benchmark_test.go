@@ -155,6 +155,28 @@ func BenchmarkHNSWSearchScale(b *testing.B) {
 	}
 }
 
+func BenchmarkHNSWAddToPopulatedGraph(b *testing.B) {
+	for _, size := range []int{1_000, 10_000} {
+		for _, dims := range []int{128, 1024} {
+			b.Run(fmt.Sprintf("initial=%d/dims=%d", size, dims), func(b *testing.B) {
+				nodes := benchmarkVectors(size+b.N, dims, 42)
+				graph := NewGraph[int](WithDeterministicRng[int](42))
+				graph.Add(nodes[:size]...)
+
+				b.ReportAllocs()
+				b.ResetTimer()
+				for _, node := range nodes[size:] {
+					graph.Add(node)
+				}
+				b.StopTimer()
+				if graph.Len() != len(nodes) {
+					b.Fatalf("got %d nodes after insertion, want %d", graph.Len(), len(nodes))
+				}
+			})
+		}
+	}
+}
+
 func BenchmarkHNSWBuild1K128(b *testing.B) {
 	nodes := benchmarkVectors(1_000, 128, 42)
 	for _, efConstruction := range []int{32, 200} {

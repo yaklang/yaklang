@@ -15,31 +15,31 @@ desc(
 ```go
 package main
 import (
-"fmt"
-"io"
-"net/http"
-"os"
-"path/filepath"
-"strings"
+    "fmt"
+    "io"
+    "net/http"
+    "os"
+    "path/filepath"
+    "strings"
 )
 func main() {
-http.HandleFunc("/upload", func(w http.ResponseWriter, r *http.Request) {
-file, handler, err := r.FormFile("file")
-if err != nil {
-http.Error(w, "Error retrieving the file", http.StatusBadRequest)
-return
-}
-defer file.Close()
-// 保存文件，直接使用用户提供的文件名，存在路径穿越风险
-dst, err := os.Create(handler.Filename)
-if err != nil {
-http.Error(w, "Error creating the file", http.StatusInternalServerError)
-return
-}
-defer dst.Close()
-io.Copy(dst, file)
-fmt.Fprintf(w, "File uploaded successfully")
-})
+    http.HandleFunc("/upload", func(w http.ResponseWriter, r *http.Request) {
+        file, handler, err := r.FormFile("file")
+        if err != nil {
+            http.Error(w, "Error retrieving the file", http.StatusBadRequest)
+            return
+        }
+        defer file.Close()
+        // 保存文件，直接使用用户提供的文件名，存在路径穿越风险
+        dst, err := os.Create(handler.Filename)
+        if err != nil {
+            http.Error(w, "Error creating the file", http.StatusInternalServerError)
+            return
+        }
+        defer dst.Close()
+        io.Copy(dst, file)
+        fmt.Fprintf(w, "File uploaded successfully")
+    })
 }
 ```
 在这个示例中，`os.Create(handler.Filename)` 直接使用了用户上传文件时提供的文件名 (`handler.Filename`)。如果攻击者上传的文件名为 `../../../../etc/passwd`，服务器可能会在 `/etc/passwd` 写入文件，导致敏感信息泄露或系统文件被覆盖。
@@ -57,40 +57,40 @@ DESC
 ```go
 package main
 import (
-"fmt"
-"io"
-"net/http"
-"os"
-"path/filepath"
-"strings"
+    "fmt"
+    "io"
+    "net/http"
+    "os"
+    "path/filepath"
+    "strings"
 )
 func main() {
-http.HandleFunc("/upload", func(w http.ResponseWriter, r *http.Request) {
-file, handler, err := r.FormFile("file")
-if err != nil {
-http.Error(w, "Error retrieving the file", http.StatusBadRequest)
-return
-}
-defer file.Close()
-// 验证文件路径
-const uploadDir = "/var/www/uploads"
-safeFilename := filepath.Base(handler.Filename) // 仅获取文件名
-safePath := filepath.Join(uploadDir, safeFilename)
-// 检查最终路径是否在上传目录下
-if !strings.HasPrefix(safePath, uploadDir) {
-http.Error(w, "Invalid file path", http.StatusBadRequest)
-return
-}
-// 保存文件
-dst, err := os.Create(safePath)
-if err != nil {
-http.Error(w, "Error creating the file", http.StatusInternalServerError)
-return
-}
-defer dst.Close()
-io.Copy(dst, file)
-fmt.Fprintf(w, "File uploaded successfully")
-})
+    http.HandleFunc("/upload", func(w http.ResponseWriter, r *http.Request) {
+        file, handler, err := r.FormFile("file")
+        if err != nil {
+            http.Error(w, "Error retrieving the file", http.StatusBadRequest)
+            return
+        }
+        defer file.Close()
+        // 验证文件路径
+        const uploadDir = "/var/www/uploads"
+        safeFilename := filepath.Base(handler.Filename) // 仅获取文件名
+        safePath := filepath.Join(uploadDir, safeFilename)
+        // 检查最终路径是否在上传目录下
+        if !strings.HasPrefix(safePath, uploadDir) {
+            http.Error(w, "Invalid file path", http.StatusBadRequest)
+            return
+        }
+        // 保存文件
+        dst, err := os.Create(safePath)
+        if err != nil {
+            http.Error(w, "Error creating the file", http.StatusInternalServerError)
+            return
+        }
+        defer dst.Close()
+        io.Copy(dst, file)
+        fmt.Fprintf(w, "File uploaded successfully")
+    })
 }
 ```
 #### 2. 限制文件类型和大小
@@ -126,7 +126,8 @@ $sink?{<getCall> #{
 }->} as $all;
 $all - $safe as $low;
 
-*?{have: ".Upload"} #{
+.Upload() #{
+	depth: 24,
 	until: `*?{have: ".Filename"}`,
 	exclude: `* & $safe`,
 }-> as $uploadLowDirect;
@@ -154,31 +155,31 @@ SOLUTION
 ```go
 package main
 import (
-"fmt"
-"io"
-"net/http"
-"os"
-"path/filepath"
-"strings"
+    "fmt"
+    "io"
+    "net/http"
+    "os"
+    "path/filepath"
+    "strings"
 )
 func main() {
-http.HandleFunc("/upload", func(w http.ResponseWriter, r *http.Request) {
-file, handler, err := r.FormFile("file")
-if err != nil {
-http.Error(w, "Error retrieving the file", http.StatusBadRequest)
-return
-}
-defer file.Close()
-// 保存文件，直接使用用户提供的文件名，存在路径穿越风险
-dst, err := os.Create(handler.Filename)
-if err != nil {
-http.Error(w, "Error creating the file", http.StatusInternalServerError)
-return
-}
-defer dst.Close()
-io.Copy(dst, file)
-fmt.Fprintf(w, "File uploaded successfully")
-})
+    http.HandleFunc("/upload", func(w http.ResponseWriter, r *http.Request) {
+        file, handler, err := r.FormFile("file")
+        if err != nil {
+            http.Error(w, "Error retrieving the file", http.StatusBadRequest)
+            return
+        }
+        defer file.Close()
+        // 保存文件，直接使用用户提供的文件名，存在路径穿越风险
+        dst, err := os.Create(handler.Filename)
+        if err != nil {
+            http.Error(w, "Error creating the file", http.StatusInternalServerError)
+            return
+        }
+        defer dst.Close()
+        io.Copy(dst, file)
+        fmt.Fprintf(w, "File uploaded successfully")
+    })
 }
 ```
 在这个示例中，`os.Create(handler.Filename)` 直接使用了用户上传文件时提供的文件名 (`handler.Filename`)。如果攻击者上传的文件名为 `../../../../etc/passwd`，服务器可能会在 `/etc/passwd` 写入文件，导致敏感信息泄露或系统文件被覆盖。
@@ -206,45 +207,45 @@ alert $uploadLow for {
 package main
 
 import (
-"fmt"
-"io"
-"net/http"
-"os"
-"path/filepath"
-"strings"
+    "fmt"
+    "io"
+    "net/http"
+    "os"
+    "path/filepath"
+    "strings"
 )
 
 func main() {
-http.HandleFunc("/upload", func(w http.ResponseWriter, r *http.Request) {
-file, handler, err := r.FormFile("file")
-if err != nil {
-http.Error(w, "Error retrieving the file", http.StatusBadRequest)
-return
-}
-defer file.Close()
+    http.HandleFunc("/upload", func(w http.ResponseWriter, r *http.Request) {
+        file, handler, err := r.FormFile("file")
+        if err != nil {
+            http.Error(w, "Error retrieving the file", http.StatusBadRequest)
+            return
+        }
+        defer file.Close()
 
-// 验证文件路径
-const uploadDir = "/var/www/uploads"
-safeFilename := filepath.Base(handler.Filename) // 仅获取文件名
-safePath := filepath.Join(uploadDir, safeFilename)
+        // 验证文件路径
+        const uploadDir = "/var/www/uploads"
+        safeFilename := filepath.Base(handler.Filename) // 仅获取文件名
+        safePath := filepath.Join(uploadDir, safeFilename)
 
-// 检查最终路径是否在上传目录下
-if !strings.HasPrefix(safePath, uploadDir) {
-http.Error(w, "Invalid file path", http.StatusBadRequest)
-return
-}
+        // 检查最终路径是否在上传目录下
+        if !strings.HasPrefix(safePath, uploadDir) {
+            http.Error(w, "Invalid file path", http.StatusBadRequest)
+            return
+        }
 
-// 保存文件
-dst, err := os.Create(safePath)
-if err != nil {
-http.Error(w, "Error creating the file", http.StatusInternalServerError)
-return
-}
-defer dst.Close()
+        // 保存文件
+        dst, err := os.Create(safePath)
+        if err != nil {
+            http.Error(w, "Error creating the file", http.StatusInternalServerError)
+            return
+        }
+        defer dst.Close()
 
-io.Copy(dst, file)
-fmt.Fprintf(w, "File uploaded successfully")
-})
+        io.Copy(dst, file)
+        fmt.Fprintf(w, "File uploaded successfully")
+    })
 }
 ```
 #### 2. 限制文件类型和大小

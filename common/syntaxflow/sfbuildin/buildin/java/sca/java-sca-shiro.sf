@@ -59,8 +59,8 @@ SOLUTION
 REFERENCE
 )
 
-__dependency__.*shiro*core.version as $ver;
-__dependency__.*shiro*spring.version as $ver;
+__dependency__./^org\.apache\.shiro:shiro-core$/.version as $ver;
+__dependency__./^org\.apache\.shiro:shiro-spring$/.version as $ver;
 $ver in (,1.10.1] as $vuln_shiro_core;
 alert $vuln_shiro_core for {
 	solution: <<<SOLUTION
@@ -177,6 +177,11 @@ desc(
     </dependencies>
 </project>
 CODE
+	'safefile://unrelated/pom.xml': <<<NEGATIVE_COORDINATE
+<project><modelVersion>4.0.0</modelVersion><dependencies><dependency>
+    <groupId>org.example.audit</groupId><artifactId>demo-shiro-core</artifactId><version>1.10.1</version>
+</dependency></dependencies></project>
+NEGATIVE_COORDINATE
 	"safefile://pom_shiro_safe_version.xml": <<<CODE
 <project xmlns="http://maven.apache.org/POM/4.0.0"
          xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"

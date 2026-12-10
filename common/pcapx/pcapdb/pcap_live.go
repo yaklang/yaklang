@@ -178,7 +178,9 @@ func (m *InstanceManager) CreateLiveDataset(ctx context.Context, config LiveCapt
 	w.analyzer, err = pcaputil.NewPacketAnalyzer(
 		pcaputil.WithTCPReassemblyOptions(pcaputil.TCPReassemblyOptions{AllowIncomplete: true, Stream: true, Workers: 1, MaxFrameBytes: streamChunkBytes, MaxFlows: maxActiveSessions, MaxPendingBytes: 2 << 20, MaxTotalPendingBytes: 16 << 20, MaxPendingSegments: 4096, MaxTotalPendingSegments: 32768}),
 		pcaputil.WithOnProtocolMessage(func(e *pcaputil.ProtocolEvent) { consume(func() error { return w.batch.appendEvent(e) }) }),
-		pcaputil.WithBeforeTransportPacket(func(p gopacket.Packet) { consume(func() error { return w.batch.sessions.datagram(p) }) }),
+		pcaputil.WithOnUDPDatagram(func(obs pcaputil.UDPDatagramObservation) {
+			consume(func() error { return w.batch.sessions.datagramObservation(obs) })
+		}),
 		pcaputil.WithOnTrafficFlowPacket(func(f *pcaputil.TrafficFlow, c *pcaputil.TrafficConnection, r []pcaputil.PacketReference, ts time.Time) {
 			consume(func() error { return w.batch.sessions.tcpPacket(f, c, r, ts) })
 		}),
@@ -322,10 +324,11 @@ func (w *LiveWriter) flushLocked() error {
 				return err
 			}
 		}
-		for _, rows := range []interface{}{&w.packets, &w.records} {
-			if err := db.CreateInBatches(rows).Error; err != nil {
-				return err
-			}
+		if err := insertPacketsBatch(ctx, db, w.packets); err != nil {
+			return err
+		}
+		if err := insertCaptureRecordsBatch(ctx, db, w.records); err != nil {
+			return err
 		}
 		if err := b.flush(ctx, db); err != nil {
 			return err

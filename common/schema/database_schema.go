@@ -64,6 +64,9 @@ var ProfileTables = []interface{}{
 	&PluginEnv{},
 	&HotPatchTemplate{},
 	&AIForge{},
+	// AI workspaces reference host directories; keep them profile-scoped so a
+	// workspace remains available after switching projects.
+	&AIWorkSpace{},
 
 	// aibalance 服务端已迁移到独立仓库，不再登记到全局 ProfileTables，
 	// 避免污染普通 yak 用户的 profile 数据库。

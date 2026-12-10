@@ -1,0 +1,33 @@
+desc(
+	mode: "ssa"
+	language: "c"
+	title: "C OpenSSL RSA encryption without padding"
+	title_zh: "C OpenSSL RSA 未配置安全填充"
+	type: vuln
+	level: "high"
+	rule_id: "ssa-c-rsa-no-padding"
+	risk: "weak-cryptographic-algorithm"
+	cwe: "CWE-327"
+	desc: "### Raw RSA operation\nOpenSSL's RSA_NO_PADDING mode skips the encoding that protects RSA encryption from predictable and malleable ciphertext."
+	solution: "### Use OAEP for RSA encryption\nUse RSA_PKCS1_OAEP_PADDING and configure a modern digest for OAEP and MGF1."
+	alert_min: 1
+	"file://raw_rsa.c": <<<C
+#include <openssl/evp.h>
+#include <openssl/rsa.h>
+int configure(EVP_PKEY_CTX *ctx) {
+    return EVP_PKEY_CTX_set_rsa_padding(ctx, RSA_NO_PADDING);
+}
+C
+	"safefile://oaep.c": <<<C
+#include <openssl/evp.h>
+#include <openssl/rsa.h>
+int configure(EVP_PKEY_CTX *ctx) {
+    return EVP_PKEY_CTX_set_rsa_padding(ctx, RSA_PKCS1_OAEP_PADDING);
+}
+C
+)
+
+EVP_PKEY_CTX_set_rsa_padding(*<slice(index=1)> as $padding)
+/^RSA_(?:public_encrypt|private_decrypt)$/(*<slice(index=3)> as $padding)
+$padding?{have: /\bRSA_NO_PADDING\b|^3$/} as $hit
+alert $hit

@@ -18,7 +18,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api")
 @CrossOrigin(origins = "*") // 过于宽松的配置
 public class SomeController {
-// ...
+    // ...
 }
 ```
 当应用程序部署后，任何网站或攻击者都可以通过 JavaScript 发起带有凭证（如 Cookie、HTTP 认证或 SSL 客户端证书）的跨域请求到此端点，如果服务器允许携带凭证 (`allowCredentials = true`，虽然默认是 false，但当 `origins = "*"` 时，`allowCredentials` 会被强制设置为 false 并抛出异常，但仍有风险），则可能导致多种安全问题。
@@ -39,7 +39,7 @@ DESC
 @RequestMapping("/api")
 @RestController
 public class SomeController {
-// ...
+    // ...
 }
 ```
 如果需要允许来自多个域的请求，可以配置一个字符串数组：
@@ -49,7 +49,7 @@ public class SomeController {
 @RequestMapping("/api")
 @RestController
 public class AnotherController {
-// ...
+    // ...
 }
 ```
 #### 2. 在全局配置中设置 CORS 策略
@@ -61,15 +61,15 @@ import org.springframework.web.servlet.config.annotation.CorsRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 @Configuration
 public class CorsConfig implements WebMvcConfigurer {
-@Override
-public void addCorsMappings(CorsRegistry registry) {
-registry.addMapping("/**") // 对所有路径生效
-.allowedOrigins("https://example.com", "https://trusted-domain.org") // 明确允许的源
-.allowedMethods("GET", "POST", "PUT", "DELETE", "OPTIONS") // 允许的HTTP方法
-.allowedHeaders("*") // 允许所有Header
-.allowCredentials(true) // 是否允许发送Cookie等凭证
-.maxAge(3600); // 缓存时间
-}
+    @Override
+    public void addCorsMappings(CorsRegistry registry) {
+        registry.addMapping("/**") // 对所有路径生效
+        .allowedOrigins("https://example.com", "https://trusted-domain.org") // 明确允许的源
+        .allowedMethods("GET", "POST", "PUT", "DELETE", "OPTIONS") // 允许的HTTP方法
+        .allowedHeaders("*") // 允许所有Header
+        .allowCredentials(true) // 是否允许发送Cookie等凭证
+        .maxAge(3600); // 缓存时间
+    }
 }
 ```
 这种方式更加推荐，因为它提供了更精细的控制，并且避免了在多个地方重复配置。始终确保只允许来自可信域的跨域请求，并根据需要配置允许的 HTTP 方法、Header 和凭证信息。
@@ -96,7 +96,7 @@ alert $result for {
 @RequestMapping("/api")
 @RestController
 public class SomeController {
-// ...
+    // ...
 }
 ```
 如果需要允许来自多个域的请求，可以配置一个字符串数组：
@@ -106,7 +106,7 @@ public class SomeController {
 @RequestMapping("/api")
 @RestController
 public class AnotherController {
-// ...
+    // ...
 }
 ```
 #### 2. 在全局配置中设置 CORS 策略
@@ -118,15 +118,15 @@ import org.springframework.web.servlet.config.annotation.CorsRegistry;
 import org.springframework.web.servlet.config.annotation.WebMvcConfigurer;
 @Configuration
 public class CorsConfig implements WebMvcConfigurer {
-@Override
-public void addCorsMappings(CorsRegistry registry) {
-registry.addMapping("/**") // 对所有路径生效
-.allowedOrigins("https://example.com", "https://trusted-domain.org") // 明确允许的源
-.allowedMethods("GET", "POST", "PUT", "DELETE", "OPTIONS") // 允许的HTTP方法
-.allowedHeaders("*") // 允许所有Header
-.allowCredentials(true) // 是否允许发送Cookie等凭证
-.maxAge(3600); // 缓存时间
-}
+    @Override
+    public void addCorsMappings(CorsRegistry registry) {
+        registry.addMapping("/**") // 对所有路径生效
+        .allowedOrigins("https://example.com", "https://trusted-domain.org") // 明确允许的源
+        .allowedMethods("GET", "POST", "PUT", "DELETE", "OPTIONS") // 允许的HTTP方法
+        .allowedHeaders("*") // 允许所有Header
+        .allowCredentials(true) // 是否允许发送Cookie等凭证
+        .maxAge(3600); // 缓存时间
+    }
 }
 ```
 这种方式更加推荐，因为它提供了更精细的控制，并且避免了在多个地方重复配置。始终确保只允许来自可信域的跨域请求，并根据需要配置允许的 HTTP 方法、Header 和凭证信息。
@@ -146,7 +146,7 @@ import org.springframework.web.bind.annotation.RestController;
 @RequestMapping("/api")
 @CrossOrigin(origins = "*") // 过于宽松的配置
 public class SomeController {
-// ...
+    // ...
 }
 ```
 当应用程序部署后，任何网站或攻击者都可以通过 JavaScript 发起带有凭证（如 Cookie、HTTP 认证或 SSL 客户端证书）的跨域请求到此端点，如果服务器允许携带凭证 (`allowCredentials = true`，虽然默认是 false，但当 `origins = "*"` 时，`allowCredentials` 会被强制设置为 false 并抛出异常，但仍有风险），则可能导致多种安全问题。

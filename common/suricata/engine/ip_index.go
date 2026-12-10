@@ -255,12 +255,23 @@ type fallbackRuleEntry struct {
 }
 
 // ipFilteredSet accelerates alwaysEval rule sets (such as hundreds of IP
-// blocklist / reputation / TCP-flag rules) using global IPv4 sweep-line
-// indexes for concrete CIDR rules plus TCP flag bitmasks on fallback rules.
+// blocklist / reputation / TCP-flag / port-scoped rules) using global IPv4
+// sweep-line indexes, exact port buckets, and TCP flag bitmasks on fallback rules.
 type ipFilteredSet struct {
-	srcIndex *ipv4SweepIndex
-	dstIndex *ipv4SweepIndex
-	fallback []fallbackRuleEntry
+	srcIndex     *ipv4SweepIndex
+	dstIndex     *ipv4SweepIndex
+	srcPortIndex map[uint16][]fallbackRuleEntry
+	dstPortIndex map[uint16][]fallbackRuleEntry
+	fallback     []fallbackRuleEntry
+}
+
+func isPortIndexedProtocol(proto string) bool {
+	switch strings.ToLower(proto) {
+	case "", "ip", "ipv4", "ipv6", "icmp", "icmpv6":
+		return false
+	default:
+		return true
+	}
 }
 
 func buildIPFilteredSet(plans []*CompiledRulePlan, indices []int, checkTCPFlags bool) ipFilteredSet {
@@ -268,9 +279,11 @@ func buildIPFilteredSet(plans []*CompiledRulePlan, indices []int, checkTCPFlags 
 		return ipFilteredSet{}
 	}
 	var srcEvents, dstEvents []sweepEvent
+	var srcPortIndex, dstPortIndex map[uint16][]fallbackRuleEntry
 	var fallback []fallbackRuleEntry
 
 	const maxSingleRangeSpan = uint64(1 << 24) // avoid exploding sweep segments on huge /8 ranges
+	const maxIndexedPortsPerRule = 64
 
 	rangesIndexable := func(ranges [][2]uint32) bool {
 		if len(ranges) == 0 {
@@ -291,6 +304,15 @@ func buildIPFilteredSet(plans []*CompiledRulePlan, indices []int, checkTCPFlags 
 				sweepEvent{pos: uint64(r[0]), planIdx: p, add: true},
 				sweepEvent{pos: uint64(r[1]) + 1, planIdx: p, add: false},
 			)
+		}
+	}
+
+	addPortEntries := func(idxMap *map[uint16][]fallbackRuleEntry, ports []uint16, entry fallbackRuleEntry) {
+		if *idxMap == nil {
+			*idxMap = make(map[uint16][]fallbackRuleEntry, 64)
+		}
+		for _, p := range ports {
+			(*idxMap)[p] = append((*idxMap)[p], entry)
 		}
 	}
 
@@ -333,13 +355,38 @@ func buildIPFilteredSet(plans []*CompiledRulePlan, indices []int, checkTCPFlags 
 		if checkTCPFlags && r.ContentRuleConfig != nil && r.ContentRuleConfig.TcpConfig != nil && r.ContentRuleConfig.TcpConfig.Flags != "" {
 			entry.tcpFlags = compileTCPFlagsFastMask(r.ContentRuleConfig.TcpConfig.Flags)
 		}
+		if isPortIndexedProtocol(r.Protocol) {
+			if r.Direction == "<>" {
+				if dstPorts, ok := r.DestinationPort.ConcreteSupersetPorts(maxIndexedPortsPerRule); ok {
+					addPortEntries(&dstPortIndex, dstPorts, entry)
+					addPortEntries(&srcPortIndex, dstPorts, entry)
+					continue
+				}
+				if srcPorts, ok := r.SourcePort.ConcreteSupersetPorts(maxIndexedPortsPerRule); ok {
+					addPortEntries(&srcPortIndex, srcPorts, entry)
+					addPortEntries(&dstPortIndex, srcPorts, entry)
+					continue
+				}
+			} else {
+				if dstPorts, ok := r.DestinationPort.ConcreteSupersetPorts(maxIndexedPortsPerRule); ok {
+					addPortEntries(&dstPortIndex, dstPorts, entry)
+					continue
+				}
+				if srcPorts, ok := r.SourcePort.ConcreteSupersetPorts(maxIndexedPortsPerRule); ok {
+					addPortEntries(&srcPortIndex, srcPorts, entry)
+					continue
+				}
+			}
+		}
 		fallback = append(fallback, entry)
 	}
 
 	return ipFilteredSet{
-		srcIndex: buildIPv4SweepIndex(srcEvents),
-		dstIndex: buildIPv4SweepIndex(dstEvents),
-		fallback: fallback,
+		srcIndex:     buildIPv4SweepIndex(srcEvents),
+		dstIndex:     buildIPv4SweepIndex(dstEvents),
+		srcPortIndex: srcPortIndex,
+		dstPortIndex: dstPortIndex,
+		fallback:     fallback,
 	}
 }
 
@@ -363,6 +410,37 @@ func (s *ipFilteredSet) collect(
 	tcpFlags uint16,
 ) {
 	if !meta.hasAddr {
+		if meta.hasPorts {
+			for _, entry := range s.dstPortIndex[uint16(meta.dstPort)] {
+				if hasTCPFlags && !entry.tcpFlags.matches(tcpFlags) {
+					continue
+				}
+				collector.add(entry.planIdx)
+			}
+			for _, entry := range s.srcPortIndex[uint16(meta.srcPort)] {
+				if hasTCPFlags && !entry.tcpFlags.matches(tcpFlags) {
+					continue
+				}
+				collector.add(entry.planIdx)
+			}
+		} else {
+			for _, entries := range s.dstPortIndex {
+				for _, entry := range entries {
+					if hasTCPFlags && !entry.tcpFlags.matches(tcpFlags) {
+						continue
+					}
+					collector.add(entry.planIdx)
+				}
+			}
+			for _, entries := range s.srcPortIndex {
+				for _, entry := range entries {
+					if hasTCPFlags && !entry.tcpFlags.matches(tcpFlags) {
+						continue
+					}
+					collector.add(entry.planIdx)
+				}
+			}
+		}
 		for _, entry := range s.fallback {
 			if hasTCPFlags && !entry.tcpFlags.matches(tcpFlags) {
 				continue
@@ -389,6 +467,28 @@ func (s *ipFilteredSet) collect(
 					collector.add(planIdx)
 				}
 			})
+		}
+	}
+	if meta.hasPorts {
+		if len(s.dstPortIndex) > 0 {
+			for _, entry := range s.dstPortIndex[uint16(meta.dstPort)] {
+				if hasTCPFlags && !entry.tcpFlags.matches(tcpFlags) {
+					continue
+				}
+				if matchRuleHeaderFast(plans[entry.planIdx].Rule, meta) {
+					collector.add(entry.planIdx)
+				}
+			}
+		}
+		if len(s.srcPortIndex) > 0 {
+			for _, entry := range s.srcPortIndex[uint16(meta.srcPort)] {
+				if hasTCPFlags && !entry.tcpFlags.matches(tcpFlags) {
+					continue
+				}
+				if matchRuleHeaderFast(plans[entry.planIdx].Rule, meta) {
+					collector.add(entry.planIdx)
+				}
+			}
 		}
 	}
 	for _, entry := range s.fallback {

@@ -333,6 +333,7 @@ func (b *singleFileBuilder) VisitIfStatement(raw csharpparser.IIf_statementConte
 	bodies := i.AllEmbedded_statement()
 	var conditionBindings []patternBinding
 	ifb := b.CreateIfBuilder()
+	ifb.PruneConstantBranches = true
 	ifb.AppendItem(
 		func() ssa.Value {
 			condition := b.visitBooleanExpression(i.Boolean_expression())

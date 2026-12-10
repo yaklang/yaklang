@@ -7,6 +7,11 @@ import (
 	"github.com/yaklang/yaklang/common/yak/ssa/ssadb"
 )
 
+type resolvedMemberPairs struct {
+	source []memberPairRecord
+	latest []MemberPair
+}
+
 // Published relation prefixes are immutable. Readers resolve IDs after releasing
 // the value lock; replacing or removing relations must allocate a new slice.
 func (n *anValue) snapshotMemberPairs() []memberPairRecord {
@@ -48,6 +53,15 @@ func (n *anValue) appendOwnerPairIDs(objectID, keyID int64) {
 	if len(n.ownerPairs) > 0 && n.ownerPairs[len(n.ownerPairs)-1] == pair {
 		return
 	}
+	if n.ownerPairSet != nil {
+		if _, ok := n.ownerPairSet[pair]; ok {
+			return
+		}
+		n.ownerPairSet[pair] = struct{}{}
+		n.ownerPairs = append(n.ownerPairs, pair)
+		n.markPersistenceDirty()
+		return
+	}
 	for _, existed := range n.ownerPairs {
 		if existed == pair {
 			return
@@ -55,6 +69,17 @@ func (n *anValue) appendOwnerPairIDs(objectID, keyID int64) {
 	}
 	n.ownerPairs = append(n.ownerPairs, pair)
 	n.markPersistenceDirty()
+	if len(n.ownerPairs) >= relationIndexBuildThreshold {
+		n.rebuildOwnerPairSetLocked()
+	}
+}
+
+// rebuildOwnerPairSetLocked indexes the current owner pairs. Caller holds relationsMu.
+func (n *anValue) rebuildOwnerPairSetLocked() {
+	n.ownerPairSet = make(map[ownerPairRecord]struct{}, len(n.ownerPairs))
+	for _, pair := range n.ownerPairs {
+		n.ownerPairSet[pair] = struct{}{}
+	}
 }
 
 func (n *anValue) memberPairMatchesKey(pair memberPairRecord, key Value) bool {
@@ -63,6 +88,9 @@ func (n *anValue) memberPairMatchesKey(pair memberPairRecord, key Value) bool {
 	}
 	if pair.key == key.GetId() {
 		return true
+	}
+	if key.GetOpcode() != SSAOpcodeConstInst {
+		return false
 	}
 	pairKey, ok := n.GetValueById(pair.key)
 	if !ok {
@@ -79,6 +107,7 @@ func (n *anValue) IsObject() bool {
 	return len(n.snapshotMemberPairs()) > 0
 }
 
+//go:noinline
 func (n *anValue) AddMember(k, v Value) {
 	if k == nil || v == nil {
 		return
@@ -121,6 +150,7 @@ func sameConstKeyValue(lhs, rhs Value) bool {
 	return fmt.Sprint(leftConst.value) == fmt.Sprint(rightConst.value)
 }
 
+//go:noinline
 func (n *anValue) AddObjectKeyPair(obj, key Value) {
 	if obj == nil || key == nil {
 		return
@@ -158,7 +188,7 @@ func (n *anValue) resolveLinkedValue(id int64) (Value, bool) {
 	}
 	progName := applicationProgramName(prog)
 	if progName != "" {
-		ir := ssadb.GetIrCodeByIdFast(ssadb.GetDB(), progName, id)
+		ir := ssadb.GetIrCodeByIdFast(prog.databaseDB(), progName, id)
 		if ir != nil && ir.Opcode == int64(SSAOpcodeConstInst) && ir.String != "" {
 			return NewConst(ir.String), true
 		}
@@ -179,6 +209,21 @@ func (n *anValue) resolveLinkedValue(id int64) (Value, bool) {
 		}
 	}
 	return nil, false
+}
+
+func (n *anValue) latestObjectKeyPair() (ObjectKeyPair, bool) {
+	pairs := n.snapshotOwnerPairs()
+	for index := len(pairs) - 1; index >= 0; index-- {
+		pair := pairs[index]
+		object, ok := n.resolveLinkedValue(pair.object)
+		if !ok {
+			continue
+		}
+		if key, ok := n.resolveLinkedValue(pair.key); ok {
+			return ObjectKeyPair{Object: object, Key: key}, true
+		}
+	}
+	return ObjectKeyPair{}, false
 }
 
 func (n *anValue) GetObjectKeyPairs() []ObjectKeyPair {
@@ -257,6 +302,7 @@ func (n *anValue) latestMemberByKey(key Value) (Value, bool) {
 	return nil, false
 }
 
+//go:noinline
 func (n *anValue) GetMembersByKeyString(key string) []Value {
 	if key == "" {
 		return nil
@@ -265,22 +311,34 @@ func (n *anValue) GetMembersByKeyString(key string) []Value {
 	ret := make([]Value, 0)
 	for index := len(pairs) - 1; index >= 0; index-- {
 		pair := pairs[index]
-		keyVal, ok1 := n.resolveLinkedValue(pair.key)
-		member, ok2 := n.resolveLinkedValue(pair.member)
-		if !ok1 || !ok2 {
+		keyVal, ok := n.resolveLinkedValue(pair.key)
+		if !ok {
 			continue
 		}
 		lit, ok := ToConstInst(keyVal)
 		if !ok || fmt.Sprint(lit.value) != key {
 			continue
 		}
-		ret = append(ret, member)
+		if member, ok := n.resolveLinkedValue(pair.member); ok {
+			ret = append(ret, member)
+		}
 	}
 	return ret
 }
 
 func (n *anValue) GetMemberPairs() []MemberPair {
-	pairs := n.snapshotMemberPairs()
+	return n.resolveMemberPairs(n.snapshotMemberPairs())
+}
+
+func (n *anValue) resolveMemberPairs(pairs []memberPairRecord) []MemberPair {
+	if cache := n.getProgramCache(); cache != nil && cache.instructions != nil &&
+		cache.instructions.reader != nil && len(pairs) >= 4 {
+		ids := make([]int64, 0, 2*len(pairs))
+		for _, pair := range pairs {
+			ids = append(ids, pair.key, pair.member)
+		}
+		cache.instructions.preloadReadRows(ids)
+	}
 	ret := make([]MemberPair, 0, len(pairs))
 	for _, pair := range pairs {
 		key, ok1 := n.resolveLinkedValue(pair.key)
@@ -291,4 +349,30 @@ func (n *anValue) GetMemberPairs() []MemberPair {
 		ret = append(ret, MemberPair{Key: key, Member: member})
 	}
 	return ret
+}
+
+func (n *anValue) lastWinsMemberPairs() []MemberPair {
+	if prog := n.GetProgram(); prog == nil || prog.DatabaseKind != ProgramCacheDBRead {
+		return lastWinsMemberPairs(n.GetMemberPairs())
+	}
+	n.relationsMu.Lock()
+	source, cached := n.memberPairs, n.readMembers
+	n.relationsMu.Unlock()
+	if len(source) == 0 {
+		return nil
+	}
+	if cached != nil && len(cached.source) == len(source) && &cached.source[0] == &source[0] {
+		return slices.Clone(cached.latest)
+	}
+
+	// Published relation prefixes are immutable. The pointer and length
+	// identify the exact prefix, even if another caller replaces a relation
+	// while the database reads are in progress.
+	latest := lastWinsMemberPairs(n.resolveMemberPairs(source))
+	n.relationsMu.Lock()
+	if len(n.memberPairs) == len(source) && &n.memberPairs[0] == &source[0] {
+		n.readMembers = &resolvedMemberPairs{source: source, latest: slices.Clone(latest)}
+	}
+	n.relationsMu.Unlock()
+	return latest
 }

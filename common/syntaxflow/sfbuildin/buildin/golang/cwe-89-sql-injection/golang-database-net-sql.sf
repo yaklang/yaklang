@@ -1,7 +1,7 @@
 desc(
 	mode: "ssa"
 	title: "数据流：Check Golang SQL Injection Vulnerability in Net"
-	type: audit
+	type: vuln
 	level: "middle"
 	risk: "sql-injection"
 	desc: <<<DESC
@@ -14,22 +14,22 @@ SQL注入漏洞是一种严重的安全漏洞，它允许攻击者通过输入�
 **示例代码**
 ```go
 func login(w http.ResponseWriter, r *http.Request) {
-username := r.FormValue("username")
-password := r.FormValue("password")
-// 不安全的 SQL 查询
-query := fmt.Sprintf("SELECT * FROM users WHERE username='%s' AND password='%s'", username, password)
-db, err := sql.Open("mysql", "user:password@/dbname")
-if err != nil {
-log.Fatal(err)
-}
-defer db.Close()
-var userID int
-err = db.QueryRow(query).Scan(&userID)
-if err != nil {
-http.Error(w, "Invalid login", http.StatusUnauthorized)
-return
-}
-fmt.Fprintf(w, "User ID: %d", userID)
+    username := r.FormValue("username")
+    password := r.FormValue("password")
+    // 不安全的 SQL 查询
+    query := fmt.Sprintf("SELECT * FROM users WHERE username='%s' AND password='%s'", username, password)
+    db, err := sql.Open("mysql", "user:password@/dbname")
+    if err != nil {
+        log.Fatal(err)
+    }
+    defer db.Close()
+    var userID int
+    err = db.QueryRow(query).Scan(&userID)
+    if err != nil {
+        http.Error(w, "Invalid login", http.StatusUnauthorized)
+        return
+    }
+    fmt.Fprintf(w, "User ID: %d", userID)
 }
 ```
 3. **潜在影响**
@@ -47,27 +47,27 @@ DESC
 ```go
 // 修复代码示例
 func login(w http.ResponseWriter, r *http.Request) {
-username := r.FormValue("username")
-password := r.FormValue("password")
-db, err := sql.Open("mysql", "user:password@/dbname")
-if err != nil {
-log.Fatal(err)
-}
-defer db.Close()
-// 安全的参数化查询
-query := "SELECT * FROM users WHERE username = ? AND password = ?"
-stmt, err := db.Prepare(query)
-if err != nil {
-log.Fatal(err)
-}
-defer stmt.Close()
-var userID int
-err = stmt.QueryRow(username, password).Scan(&userID)
-if err != nil {
-http.Error(w, "Invalid login", http.StatusUnauthorized)
-return
-}
-fmt.Fprintf(w, "User ID: %d", userID)
+    username := r.FormValue("username")
+    password := r.FormValue("password")
+    db, err := sql.Open("mysql", "user:password@/dbname")
+    if err != nil {
+        log.Fatal(err)
+    }
+    defer db.Close()
+    // 安全的参数化查询
+    query := "SELECT * FROM users WHERE username = ? AND password = ?"
+    stmt, err := db.Prepare(query)
+    if err != nil {
+        log.Fatal(err)
+    }
+    defer stmt.Close()
+    var userID int
+    err = stmt.QueryRow(username, password).Scan(&userID)
+    if err != nil {
+        http.Error(w, "Invalid login", http.StatusUnauthorized)
+        return
+    }
+    fmt.Fprintf(w, "User ID: %d", userID)
 }
 ```
 2. **使用ORM框架**
@@ -80,20 +80,19 @@ SOLUTION
 REFERENCE
 )
 
-<include('golang-database-sql')> as $sink;
-<include('golang-user-input')> as $input;
+<include('golang-user-input')> as $input
 
-$sink.QueryRow as $func;
-$sink.Query as $func;
-*.QueryRow as $func;
-*.Query as $func;
+./^(Exec|Query|QueryRow|Prepare)$/?{<getObject><fullTypeName>?{have: "database/sql" && !have: /[\/.]Stmt\b/}}() as $query
+./^(ExecContext|QueryContext|QueryRowContext|PrepareContext)$/?{<getObject><fullTypeName>?{have: "database/sql" && !have: /[\/.]Stmt\b/}}() as $contextQuery
 
-$func(* as $param);
-$param #{
-    until:`*?{ *?{have: ".Sprintf"} || *?{opcode:add}}`,
-}-> as $unsafe;
+// Inspect statement text only. Bound values are separate arguments.
+$query?{<self><getActualParams><slice(index=1)> #{until: '* & $input'}->} as $high
+$contextQuery?{<self><getActualParams><slice(index=2)> #{until: '* & $input'}->} as $high
 
-$unsafe<getCall> *?{*#{until: "* & $input"}-> } as $high;
+// The Go frontend can lose the receiver type when unpacking sql.Open.
+// Require SQL statement text as evidence for these unresolved calls.
+./^(Exec|Query|QueryRow)$/?{<getObject><fullTypeName>?{have: /^"?any"?$/}}() as $unresolved
+$unresolved?{<self><getActualParams><slice(index=1)> #-> ?{opcode: const && have: /(?i)\b(?:SELECT|INSERT|UPDATE|DELETE)\s+\S/}}?{<self><getActualParams><slice(index=1)> #{until: '* & $input'}->} as $high
 
 alert $high for {
 	title: "Check Golang SQL Injection Vulnerability",
@@ -106,27 +105,27 @@ alert $high for {
 ```go
 // 修复代码示例
 func login(w http.ResponseWriter, r *http.Request) {
-username := r.FormValue("username")
-password := r.FormValue("password")
-db, err := sql.Open("mysql", "user:password@/dbname")
-if err != nil {
-log.Fatal(err)
-}
-defer db.Close()
-// 安全的参数化查询
-query := "SELECT * FROM users WHERE username = ? AND password = ?"
-stmt, err := db.Prepare(query)
-if err != nil {
-log.Fatal(err)
-}
-defer stmt.Close()
-var userID int
-err = stmt.QueryRow(username, password).Scan(&userID)
-if err != nil {
-http.Error(w, "Invalid login", http.StatusUnauthorized)
-return
-}
-fmt.Fprintf(w, "User ID: %d", userID)
+    username := r.FormValue("username")
+    password := r.FormValue("password")
+    db, err := sql.Open("mysql", "user:password@/dbname")
+    if err != nil {
+        log.Fatal(err)
+    }
+    defer db.Close()
+    // 安全的参数化查询
+    query := "SELECT * FROM users WHERE username = ? AND password = ?"
+    stmt, err := db.Prepare(query)
+    if err != nil {
+        log.Fatal(err)
+    }
+    defer stmt.Close()
+    var userID int
+    err = stmt.QueryRow(username, password).Scan(&userID)
+    if err != nil {
+        http.Error(w, "Invalid login", http.StatusUnauthorized)
+        return
+    }
+    fmt.Fprintf(w, "User ID: %d", userID)
 }
 ```
 2. **使用ORM框架**
@@ -145,22 +144,22 @@ SQL 注入漏洞通常发生在以下场景：
 **示例代码**
 ```go
 func login(w http.ResponseWriter, r *http.Request) {
-username := r.FormValue("username")
-password := r.FormValue("password")
-// 不安全的 SQL 查询
-query := fmt.Sprintf("SELECT * FROM users WHERE username='%s' AND password='%s'", username, password)
-db, err := sql.Open("mysql", "user:password@/dbname")
-if err != nil {
-log.Fatal(err)
-}
-defer db.Close()
-var userID int
-err = db.QueryRow(query).Scan(&userID)
-if err != nil {
-http.Error(w, "Invalid login", http.StatusUnauthorized)
-return
-}
-fmt.Fprintf(w, "User ID: %d", userID)
+    username := r.FormValue("username")
+    password := r.FormValue("password")
+    // 不安全的 SQL 查询
+    query := fmt.Sprintf("SELECT * FROM users WHERE username='%s' AND password='%s'", username, password)
+    db, err := sql.Open("mysql", "user:password@/dbname")
+    if err != nil {
+        log.Fatal(err)
+    }
+    defer db.Close()
+    var userID int
+    err = db.QueryRow(query).Scan(&userID)
+    if err != nil {
+        http.Error(w, "Invalid login", http.StatusUnauthorized)
+        return
+    }
+    fmt.Fprintf(w, "User ID: %d", userID)
 }
 ```
 3. **潜在影响**
@@ -267,4 +266,37 @@ func main() {
 }
 
 SAFE
+)
+
+desc(
+	lang: golang
+	alert_min: 1
+	"file://exec.go": <<<CASE
+package main
+
+import (
+    "database/sql"
+    "net/http"
+)
+
+func update(db *sql.DB, r *http.Request) {
+    name := r.URL.Query().Get("name")
+    db.Exec("UPDATE users SET name = '" + name + "'")
+    db.ExecContext(r.Context(), "UPDATE users SET name = '" + name + "'")
+}
+CASE
+	"safefile://exec_bound.go": <<<CASE
+package main
+
+import (
+    "database/sql"
+    "net/http"
+)
+
+func update(db *sql.DB, r *http.Request) {
+    name := r.URL.Query().Get("name")
+    db.Exec("UPDATE users SET name = ?", name)
+    db.ExecContext(r.Context(), "UPDATE users SET name = ?", name)
+}
+CASE
 )

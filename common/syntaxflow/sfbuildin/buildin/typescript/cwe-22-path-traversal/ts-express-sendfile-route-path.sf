@@ -1,0 +1,33 @@
+desc(
+	mode: "source"
+	language: "typescript"
+	title: "Express sendFile resolves an unchecked route parameter"
+	type: vuln
+	level: "middle"
+	risk: "path-traversal"
+	cwe: "CWE-22"
+	desc: "### Unconfined file path\nResolving a route parameter against a root produces an absolute path without guaranteeing that it stays inside the root."
+	solution: "### Enforce a fixed root\nResolve the final path and verify containment, or use sendFile with a fixed root option."
+	rule_id: "df2ef29e-abe5-4e9b-9d51-e36eb08bec15"
+)
+
+// Include destructured request parameters and local helpers receiving the same file value.
+${/\.[jt]s$/}.pattern_regex(/\bconst\s+([A-Za-z_$][\w$]*)\s*=\s*(?:req(?:uest)?\s*\.\s*)?params\s*(?:\.\s*[A-Za-z_$][\w$]*|\[\s*['"][^'"]+['"]\s*\])(?=[\s\S]{0,1100}\bres\s*\.\s*sendFile)(?:(?!\b(?:basename|realpath|relative|isAbsolute|startsWith)\s*\(|\b(?:const|let|var)\s+\1\s*=)[\s\S])*?\bres\s*\.\s*sendFile\s*\(\s*path\s*\.\s*resolve\s*\(\s*['"][^'"\r\n]+['"]\s*,\s*\1\s*\)\s*\)/) as $candidate
+$candidate?{have: /\bsendFile\s*\(/} as $hit
+alert $hit
+
+desc(
+	alert_exact: 1
+	'file://bad.ts': <<<TS
+function fileHandler(req: Request, res: Response) {
+    const name = req.params.file
+    res.sendFile(path.resolve('public/', name))
+}
+TS
+	'safefile://good.ts': <<<TS
+function fileHandler(req: Request, res: Response) {
+    const name = req.params.file
+    res.sendFile(name, { root: 'public/' })
+}
+TS
+)

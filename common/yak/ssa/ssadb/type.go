@@ -65,7 +65,7 @@ func SaveIrTypeBatch(db *gorm.DB, items []*IrType) error {
 		if it == nil {
 			continue
 		}
-		if cache := GetIrTypeCache(it.ProgramName); cache != nil {
+		if cache := GetIrTypeCache(shardCacheKey(db, it.ProgramName)); cache != nil {
 			cache.Set(int64(it.TypeId), it)
 		}
 	}
@@ -74,6 +74,7 @@ func SaveIrTypeBatch(db *gorm.DB, items []*IrType) error {
 
 // GetIrTypeItemById returns one stored type body, or nil when the id is absent.
 func GetIrTypeItemById(db *gorm.DB, progName string, id int64) *IrType {
+	db = programIRDB(db, progName)
 	if db == nil || id < 0 {
 		return nil
 	}
@@ -84,7 +85,7 @@ func GetIrTypeItemById(db *gorm.DB, progName string, id int64) *IrType {
 	ctx, cancel := nativeQueryContext(context.Background())
 	defer cancel()
 	query := bindSQLPlaceholdersDB(db,
-		`SELECT kind, "string", extra_information FROM "`+TableIrTypes+`"`+
+		`SELECT kind, `+QuoteIdent(db, "string")+`, extra_information FROM `+QuoteIdent(db, TableIrTypes)+
 			` WHERE program_name = ? AND type_id = ? AND deleted_at IS NULL`)
 	var kind int
 	var text, extra string

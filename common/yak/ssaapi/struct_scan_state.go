@@ -2,6 +2,7 @@ package ssaapi
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"sort"
@@ -24,13 +25,20 @@ import (
 // structScanState holds compile-unit rule frames, budgets and timing. It is
 // compiler state, not a second scan runtime: findings go to the scan callback.
 type structScanState struct {
-	enableBuiltin bool
-	extraDirs     []string
-	extraRaw      []string
-	rules         []*schema.SyntaxFlowRule
+	enableBuiltin   bool
+	extraDirs       []string
+	extraRaw        []string
+	rules           []*schema.SyntaxFlowRule
+	rulesByLanguage map[ssaconfig.Language][]*schema.SyntaxFlowRule
 	// language is the compile language used to narrow rules before the scan
 	// starts; an empty value means the language is unknown.
 	language ssaconfig.Language
+	// ruleLanguages is the language allowlist the scan's rule filter selected
+	// explicitly (for example the c and cpp groups). Empty means the filter
+	// named no language; matching then falls back to the frontend's declared
+	// rule languages (C++ declares C), which is what lets a C++ project include
+	// C rules without ignoring language wholesale.
+	ruleLanguages map[ssaconfig.Language]struct{}
 	// ruleLoader is owned when ensureStructScan allocates it for a standalone
 	// compile. WithStructRuleLoader replaces that pointer with the product
 	// scan's preparation loader; the compile then borrows it.
@@ -38,20 +46,52 @@ type structScanState struct {
 	riskCB     func(*schema.SSARisk)
 	// onRisk is the scan's callbacks. When set, each finding is handed to them
 	// and this compile does not write the risk row.
-	onRisk     []func(*schema.SSARisk, ...func(*gorm.DB) error)
-	taskID     string
-	timeout    time.Duration
-	workLimit  int64
-	errs       []error
-	mu         sync.Mutex
-	results    []*SyntaxFlowResult
-	saveReady  bool
-	saveToDB   bool
-	saves      sync.WaitGroup
-	ranHashes  []string
-	ruleStats  map[string]*structRuleStat
-	skipped    bool
-	skipReason string
+	onRisk       []func(*schema.SSARisk, ...func(*gorm.DB) error)
+	taskID       string
+	timeout      time.Duration
+	workLimit    int64
+	includeLimit *int64
+	budgets      map[*schema.SyntaxFlowRule]*structRuleBudget
+	errs         []error
+	mu           sync.Mutex
+	results      []*SyntaxFlowResult
+	saveReady    bool
+	saveToDB     bool
+	saves        sync.WaitGroup
+	ranHashes    map[string]struct{}
+	ruleStats    map[string]*structRuleStat
+	skipped      bool
+	skipReason   string
+}
+
+// WithStructIncludeWorkLimit forwards the scan's independent include limit
+// through compile-only configuration.
+func WithStructIncludeWorkLimit(limit int64) ssaconfig.Option {
+	return ssaconfig.SetOption("ssa_compile/struct_include_work_limit", func(c *Config, value int64) {
+		c.ensureStructScan().includeLimit = &value
+	})(limit)
+}
+
+// Compile batches run struct queries serially. Each rule keeps its work
+// allowance, while cancellation targets whichever unit is executing it.
+type structRuleBudget struct {
+	work   *sfvm.RuleWorkBudget
+	cancel context.CancelCauseFunc
+}
+
+func (s *structScanState) budgetForRule(rule *schema.SyntaxFlowRule, includeLimit int64) *structRuleBudget {
+	if budget := s.budgets[rule]; budget != nil {
+		return budget
+	}
+	if s.budgets == nil {
+		s.budgets = make(map[*schema.SyntaxFlowRule]*structRuleBudget)
+	}
+	budget := &structRuleBudget{}
+	budget.work = sfvm.NewScanWorkBudget(s.workLimit, includeLimit, func() {
+		budget.cancel(sfvm.ErrRuleWorkLimitExceeded)
+	})
+	s.budgets[rule] = budget
+	return budget
 }
 
 // structRuleStat aggregates one struct-mode rule across compile units so
@@ -142,7 +182,14 @@ func (c *Config) prepareStructScan(plan *UnitPlan) error {
 		return err
 	}
 	s.language = c.structScanLanguage()
-	s.filterLanguage(s.language, c.GetScanIgnoreLanguage())
+	s.ruleLanguages = c.GetRuleFilterLanguageSet()
+	var units []*ssa.CompileUnit
+	if plan != nil {
+		for _, unit := range plan.Units {
+			units = append(units, unit)
+		}
+	}
+	s.filterUnitLanguages(units, c.GetScanIgnoreLanguage())
 	if len(s.rules) == 0 {
 		log.Warnf("[struct_scan] no struct rules loaded")
 	}
@@ -166,19 +213,57 @@ func (c *Config) structScanLanguage() ssaconfig.Language {
 	return ""
 }
 
+// ruleLanguageSelected reports whether the rule's language is allowed for a
+// program/unit compiled as language. An explicit filter selection wins; without
+// one, the frontend's declared rule languages apply (C++ declares C), so a C++
+// program runs C rules by default. The language argument is the unit language
+// when the unit knows it, otherwise the program language.
+func (s *structScanState) ruleLanguageSelected(rule *schema.SyntaxFlowRule, language ssaconfig.Language) bool {
+	if s == nil || rule == nil {
+		return false
+	}
+	allowed := s.ruleLanguages
+	if len(allowed) == 0 {
+		if language == "" {
+			return false
+		}
+		allowed = RuleLanguagesFor(language)
+	}
+	ruleLanguage := ssaconfig.CanonicalLanguage(ssaconfig.Language(rule.Language))
+	if ruleLanguage == "" {
+		return false
+	}
+	_, ok := allowed[ruleLanguage]
+	return ok
+}
+
 // Match the normal scan manager's language selection. Unknown/mixed-language
 // programs retain all rules; source-mode filtering is handled separately.
 func (s *structScanState) filterLanguage(language ssaconfig.Language, ignore bool) {
+	s.rulesByLanguage = nil
 	if ignore || language == "" || language == ssaconfig.General {
 		return
 	}
 	rules := make([]*schema.SyntaxFlowRule, 0, len(s.rules))
 	for _, rule := range s.rules {
-		if rule != nil && (rule.Language == ssaconfig.General || ssaconfig.SameLanguage(ssaconfig.Language(rule.Language), language)) {
+		if rule != nil && (rule.Language == "" || rule.Language == ssaconfig.General ||
+			s.ruleLanguageSelected(rule, language)) {
 			rules = append(rules, rule)
 		}
 	}
 	s.rules = rules
+}
+
+// A secondary frontend can own units inside the primary project. Keep
+// their rules available until rulesForUnit selects the actual unit.
+func (s *structScanState) filterUnitLanguages(units []*ssa.CompileUnit, ignore bool) {
+	for _, unit := range units {
+		if unit != nil && unit.Language != "" && !ssaconfig.SameLanguage(unit.Language, s.language) {
+			s.rulesByLanguage = nil
+			return
+		}
+	}
+	s.filterLanguage(s.language, ignore)
 }
 
 // rulesForUnit narrows the scan's rules to the unit's language. A project
@@ -199,15 +284,25 @@ func (s *structScanState) rulesForUnit(unit *ssa.CompileUnit, programLanguage ss
 	if ignore || language == "" || language == ssaconfig.General {
 		return s.rules
 	}
+	language = ssaconfig.CanonicalLanguage(language)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if rules, ok := s.rulesByLanguage[language]; ok {
+		return rules
+	}
 	rules := make([]*schema.SyntaxFlowRule, 0, len(s.rules))
 	for _, rule := range s.rules {
 		if rule == nil {
 			continue
 		}
-		if rule.Language == "" || rule.Language == ssaconfig.General || ssaconfig.SameLanguage(ssaconfig.Language(rule.Language), language) {
+		if rule.Language == "" || rule.Language == ssaconfig.General || s.ruleLanguageSelected(rule, language) {
 			rules = append(rules, rule)
 		}
 	}
+	if s.rulesByLanguage == nil {
+		s.rulesByLanguage = make(map[ssaconfig.Language][]*schema.SyntaxFlowRule)
+	}
+	s.rulesByLanguage[language] = rules
 	return rules
 }
 
@@ -357,6 +452,10 @@ func (s *structScanState) scanStructWithOpcodeIndex(progAPI *Program, unit *ssa.
 	if progAPI.config != nil && progAPI.config.ctx != nil {
 		compileCtx = progAPI.config.ctx
 	}
+	rules := s.rulesForUnit(unit, progAPI.GetLanguage(), progAPI.config.GetScanIgnoreLanguage())
+	if len(rules) == 0 {
+		return
+	}
 	target := NewStructQueryTarget(progAPI, unit, nil)
 	var found []*SyntaxFlowResult
 	defer func() {
@@ -365,12 +464,21 @@ func (s *structScanState) scanStructWithOpcodeIndex(progAPI *Program, unit *ssa.
 		target.residentIndex = nil
 		target.opcodeIndex = nil
 	}()
-	if !structScanUseDatabase(progAPI.Program) {
+	noResident := false
+	if index != nil && !structScanUseDatabase(progAPI.Program) {
+		noResident = !index.hasResidentForBound(target.bound)
 		target.opcodeIndex = make(map[ssa.Opcode][]ssa.Instruction)
 		target.residentIndex = index
 	}
-	for _, rule := range s.rulesForUnit(unit, progAPI.GetLanguage(), progAPI.config.GetScanIgnoreLanguage()) {
+	includeLimit := progAPI.config.GetScanIncludeWorkLimit()
+	if s.includeLimit != nil {
+		includeLimit = *s.includeLimit
+	}
+	for _, rule := range rules {
 		if rule == nil {
+			continue
+		}
+		if budget := s.budgets[rule]; budget != nil && budget.work.Exceeded() {
 			continue
 		}
 		frame, err := s.frameForRule(rule)
@@ -378,29 +486,23 @@ func (s *structScanState) scanStructWithOpcodeIndex(progAPI *Program, unit *ssa.
 			s.addErr(err)
 			continue
 		}
-		ruleCtx, cancel := context.WithCancel(compileCtx)
-		if s.timeout > 0 {
-			ruleCtx, cancel = context.WithTimeout(compileCtx, s.timeout)
+		if noResident && index.canSkipResidentRule(frame.Codes) {
+			continue
 		}
-		var budget *sfvm.RuleWorkBudget
-		if s.workLimit > 0 {
-			budget = sfvm.NewRuleWorkBudget(s.workLimit, cancel)
-		}
+		budget := s.budgetForRule(rule, includeLimit)
 		ruleStartedAt := time.Now()
 		start := ruleStartedAt.Unix()
-		res, err := QuerySyntaxflow(
+		res, err := budget.query(compileCtx, s.timeout,
 			QueryWithValue(target),
 			QueryWithResultProgram(progAPI),
 			QueryWithSSAConfig(progAPI.config.Config),
 			QueryWithStruct(unit),
+			QueryWithSFOption(sfvm.WithRuntimeOption(sfvm.ValueTraversalFilter(target.filterTraversal))),
 			QueryWithFrame(frame),
 			QueryWithMemory(),
 			QueryWithNoFinalize(),
 			QueryWithTaskID(s.taskID),
-			QueryWithContext(ruleCtx),
-			QueryWithWorkBudget(budget),
 		)
-		cancel()
 		finishedAt := time.Now()
 		end := finishedAt.Unix()
 		ruleDuration := finishedAt.Sub(ruleStartedAt)
@@ -408,7 +510,7 @@ func (s *structScanState) scanStructWithOpcodeIndex(progAPI *Program, unit *ssa.
 		if progAPI != nil {
 			programName = strings.TrimSpace(progAPI.GetProgramName())
 		}
-		if err != nil {
+		if err != nil && !errors.Is(err, sfvm.ErrRuleWorkLimitExceeded) {
 			s.noteRule(rule, programName, start, end, 0, err)
 			s.addErr(utils.Wrapf(err, "struct scan %s rule %s", unit.Key, rule.RuleName))
 			log.Warnf("[struct_scan-rule] unit=%q program=%q rule=%q status=failed duration=%s duration_ms=%d alerts=0 risks=0 error=%q",
@@ -418,7 +520,22 @@ func (s *structScanState) scanStructWithOpcodeIndex(progAPI *Program, unit *ssa.
 		if res != nil {
 			s.publish(res)
 			found = append(found, res)
-			s.ranHashes = append(s.ranHashes, ruleContentHash(rule))
+		}
+		if err != nil {
+			var riskCount int64
+			if res != nil {
+				riskCount = int64(res.RiskCount())
+			}
+			s.noteRule(rule, programName, start, end, riskCount, err)
+			log.Warnf("[struct_scan-rule] unit=%q program=%q rule=%q status=partial duration=%s duration_ms=%d risks=%d error=%q",
+				unit.Key, programName, rule.RuleName, ruleDuration, ruleDuration.Milliseconds(), riskCount, err.Error())
+		} else if res != nil {
+			s.mu.Lock()
+			if s.ranHashes == nil {
+				s.ranHashes = make(map[string]struct{})
+			}
+			s.ranHashes[ruleContentHash(rule)] = struct{}{}
+			s.mu.Unlock()
 			riskCount := int64(res.RiskCount())
 			s.noteRule(rule, programName, start, end, riskCount, nil)
 			alerts := len(res.GetAlertVariables())
@@ -433,6 +550,59 @@ func (s *structScanState) scanStructWithOpcodeIndex(progAPI *Program, unit *ssa.
 		progAPI.ResetInterRuleState()
 	}
 	s.keepResults(found)
+}
+
+func (b *structRuleBudget) query(ctx context.Context, timeout time.Duration, opts ...QueryOption) (*SyntaxFlowResult, error) {
+	if timeout > 0 {
+		var stop context.CancelFunc
+		ctx, stop = context.WithTimeout(ctx, timeout)
+		defer stop()
+	}
+	ctx, cancel := context.WithCancelCause(ctx)
+	b.cancel = cancel
+	defer func() {
+		b.cancel = nil
+		cancel(nil)
+	}()
+	return QuerySyntaxflow(append(opts, QueryWithContext(ctx), QueryWithWorkBudget(b.work))...)
+}
+
+// Only a positive opcode selection directly on the feed root can prove
+// emptiness. File filters, variable lookups, natives, and additional roots
+// require normal execution even when the unit has no local resident code.
+func (i *structResidentOpcodeIndex) canSkipResidentRule(codes []*sfvm.SFI) bool {
+	var ops []*sfvm.SFI
+	for _, code := range codes {
+		if code == nil {
+			return false
+		}
+		switch code.OpCode {
+		case sfvm.OpEnterStatement, sfvm.OpExitStatement, sfvm.OpAnchorScopeStart, sfvm.OpAnchorScopeEnd:
+		default:
+			ops = append(ops, code)
+		}
+	}
+	if len(ops) == 6 && ops[4].OpCode == sfvm.OpPop {
+		ops = append(ops[:4], ops[5])
+	}
+	if len(ops) != 5 || ops[0].OpCode != sfvm.OpCheckStackTop || ops[1].OpCode != sfvm.OpCompareOpcode ||
+		ops[2].OpCode != sfvm.OpCondition || ops[3].OpCode != sfvm.OpUpdateRef ||
+		ops[4].OpCode != sfvm.OpAlert || ops[3].UnaryStr != ops[4].UnaryStr || len(ops[1].Values) == 0 {
+		return false
+	}
+	for _, name := range ops[1].Values {
+		opcode, _ := sfvm.ParseSSAOpcodeFromSyntaxFlowName(name)
+		switch opcode {
+		case ssa.SSAOpcodeCall, ssa.SSAOpcodePhi, ssa.SSAOpcodeBinOp, ssa.SSAOpcodeUnOp,
+			ssa.SSAOpcodeReturn, ssa.SSAOpcodeIf, ssa.SSAOpcodeLoop, ssa.SSAOpcodeSwitch:
+			if len(i.extern[opcode]) != 0 || len(i.pathless[opcode]) != 0 {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // publish builds a result once and forwards its findings to the scan. Direct
@@ -541,13 +711,11 @@ func (p *Program) StructRulesAlreadyRan(rule *schema.SyntaxFlowRule) bool {
 	if p == nil || p.config == nil || p.config.structScan == nil || rule == nil {
 		return false
 	}
-	h := ruleContentHash(rule)
-	for _, ran := range p.config.structScan.ranHashes {
-		if ran == h {
-			return true
-		}
-	}
-	return false
+	s := p.config.structScan
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	_, ran := s.ranHashes[ruleContentHash(rule)]
+	return ran
 }
 
 func (p *Program) StructScanErrors() []error {
@@ -571,10 +739,12 @@ func (p *Program) StructScanResults() []*SyntaxFlowResult {
 }
 
 // StructScanCounts is the number of struct-mode rules this compile actually
-// loaded or ran, plus how many results they produced. ScanProject uses this
-// for the 语义检测 stage's rule_count when the syntaxflow process monitor
-// never saw those rules (they run inside compile, not StartScan).
-func (p *Program) StructScanCounts() (rules int, results int) {
+// loaded or ran, plus how many risks those rules produced. ScanProject uses
+// this for the 语义检测 stage's rule_count/risk_count when the syntaxflow
+// process monitor never saw those rules (they run inside compile, not
+// StartScan). The second value must count alerts, not result objects: one rule
+// execution always yields a result object, even when it matches nothing.
+func (p *Program) StructScanCounts() (rules int, risks int) {
 	if p == nil || p.config == nil || p.config.structScan == nil {
 		return 0, 0
 	}
@@ -585,7 +755,13 @@ func (p *Program) StructScanCounts() (rules int, results int) {
 	if rules == 0 {
 		rules = len(s.ranHashes)
 	}
-	return rules, len(s.results)
+	for _, res := range s.results {
+		if res == nil {
+			continue
+		}
+		risks += res.RiskCount()
+	}
+	return rules, risks
 }
 
 func (s *structScanState) noteRule(rule *schema.SyntaxFlowRule, programName string, start, end int64, riskCount int64, err error) {
@@ -702,12 +878,13 @@ func (p *Program) ScanProgramStruct(opts ...ssaconfig.Option) error {
 		return err
 	}
 	s.language = p.GetLanguage()
-	s.filterLanguage(s.language, cfg.GetScanIgnoreLanguage())
+	s.ruleLanguages = cfg.GetRuleFilterLanguageSet()
+	units := programStructUnits(p)
+	s.filterUnitLanguages(units, cfg.GetScanIgnoreLanguage())
 	if len(s.rules) == 0 {
 		log.Warnf("[struct_scan] no struct rules loaded for program %s", p.GetProgramName())
 		return nil
 	}
-	units := programStructUnits(p)
 	if len(units) == 0 {
 		log.Warnf("[struct_scan] program %s has no application/library unit", p.GetProgramName())
 		return nil

@@ -1,0 +1,64 @@
+desc(
+	mode: "source"
+	language: "c"
+	title: "源码匹配：C alloca 可变栈分配"
+	title_zh: "源码匹配：C alloca 可变栈分配"
+	type: vuln
+	level: "high"
+	rule_id: "source-c-alloca-overflow"
+	risk: "buffer-overflow"
+	cwe: "CWE-121"
+	desc: <<<DESC
+### 规则说明
+`alloca` 在栈上按运行时大小分配内存。大小来自外部输入时，攻击者可以申请超过栈空间的字节数，导致栈溢出或栈指针破坏。
+
+### 风险类型
+buffer-overflow
+
+### 影响
+可导致栈溢出、程序崩溃，严重时可劫持控制流。
+
+### 检测方式
+这条规则使用 source 模式，用正则扫描源文件文本，不构建语法树或 SSA。命中只说明 `alloca` 的大小是变量；仍需确认变量是否来自外部输入、是否有上界检查。
+正则匹配 `alloca(` 的参数是单个标识符，不匹配 `alloca(64)` 这类常量大小。
+
+### 参考
+- [CWE-121：Stack-based Buffer Overflow](https://cwe.mitre.org/data/definitions/121.html)
+
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+- 用堆分配 `malloc` 替代可变长度栈分配，并检查返回值。
+- 如果必须使用 `alloca`，先对外部输入做严格上界检查。
+- 使用 `-fstack-clash-protection` 和栈保护编译选项作为纵深防御。
+
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-121: Stack-based Buffer Overflow](https://cwe.mitre.org/data/definitions/121.html)
+REFERENCE
+	alert_min: 1
+	"file://bad.c": <<<POS
+#include <alloca.h>
+
+void bad(size_t n) {
+    char *p = alloca(n);
+}
+POS
+	"safefile://ok.c": <<<NEG
+#include <alloca.h>
+
+void ok(void) {
+    char *p = alloca(64);
+}
+NEG
+)
+
+${/\.(c|h|cpp|cc|cxx|hpp)$/}.pattern_regex(/\balloca\s*\(\s*[A-Za-z_][A-Za-z0-9_]*\s*\)/) as $hit
+
+alert $hit for {
+	level: "high",
+	title: "源码扫描：C alloca 可变栈分配",
+	title_zh: "源码扫描：C alloca 可变栈分配",
+	message: "源码扫描：C alloca 可变栈分配",
+	risk: "buffer-overflow",
+}

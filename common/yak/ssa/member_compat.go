@@ -5,21 +5,16 @@ package ssa
 // feature/ssa/field-sensitive-analysis.
 
 func (n *anValue) GetObject() Value {
-	pairs := n.GetObjectKeyPairs()
-	if len(pairs) == 0 {
-		return nil
-	}
-	return pairs[len(pairs)-1].Object
+	pair, _ := n.latestObjectKeyPair()
+	return pair.Object
 }
 
 func (n *anValue) GetKey() Value {
-	pairs := n.GetObjectKeyPairs()
-	if len(pairs) == 0 {
-		return nil
-	}
-	return pairs[len(pairs)-1].Key
+	pair, _ := n.latestObjectKeyPair()
+	return pair.Key
 }
 
+//go:noinline
 func (n *anValue) GetAllMember() map[Value]Value {
 	pairs := n.GetMemberPairs()
 	if len(pairs) == 0 {
@@ -39,6 +34,7 @@ func (n *anValue) GetAllMember() map[Value]Value {
 	return ret
 }
 
+//go:noinline
 func (n *anValue) GetStringMember(key string) (Value, bool) {
 	members := n.GetMembersByKeyString(key)
 	if len(members) == 0 {

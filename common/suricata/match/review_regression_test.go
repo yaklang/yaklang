@@ -7,8 +7,26 @@ import (
 
 	"github.com/gopacket/gopacket"
 	"github.com/stretchr/testify/require"
+	"github.com/yaklang/yaklang/common/suricata/data"
 	"github.com/yaklang/yaklang/common/suricata/rule"
 )
+
+func TestRelativeWindowTracksFarthestEligibleEvidence(t *testing.T) {
+	early := data.Matched{Pos: 0, Len: 1}
+	late := data.Matched{Pos: 2, Len: 1}
+	first := data.Matched{Pos: 3, Len: 1}
+	second := data.Matched{Pos: 5, Len: 1}
+	pastEnd := data.Matched{Pos: 7, Len: 1}
+	within := 4
+	matched, evidence := filterRelativeContent(
+		[]data.Matched{first, second, pastEnd},
+		[]data.Matched{early, late},
+		map[data.Matched]int{early: 10, late: 7},
+		nil, &within, false,
+	)
+	require.Equal(t, []data.Matched{first, second}, matched)
+	require.Equal(t, map[data.Matched]int{first: 10, second: 7}, evidence)
+}
 
 func TestCompileRuleRejectsProtocolMismatch(t *testing.T) {
 	for _, raw := range []string{
@@ -56,11 +74,26 @@ func TestStickyBufferPCRE(t *testing.T) {
 }
 
 func TestUnsupportedTLSBuffersRejected(t *testing.T) {
-	for _, keyword := range []string{"tls.cert_chain_len", "tls.cert_expired", "tls.cert_valid"} {
-		rules, err := rule.Parse(`alert tls any any -> any any (` + keyword + `; content:"x"; sid:50;)`)
+	for _, raw := range []string{
+		`alert tls any any -> any any (ssh.protoversion:2.0; content:"x"; sid:50;)`,
+		`alert tls any any -> any any (filestore; content:"x"; sid:51;)`,
+	} {
+		rules, err := rule.Parse(raw)
 		require.NoError(t, err)
 		_, err = CompileRule(rules[0])
 		require.Error(t, err)
+	}
+	_, err := rule.ParseStrictRule(`alert tls any any -> any any (tls.cert_chain_len; content:"x"; sid:52;)`)
+	require.Error(t, err)
+	for _, valid := range []string{
+		`alert tls any any -> any any (tls.cert_chain_len:1; sid:53;)`,
+		`alert tls any any -> any any (tls_cert_expired; tls.cert_expired; sid:54;)`,
+		`alert tls any any -> any any (tls_cert_valid; tls.cert_valid; sid:55;)`,
+	} {
+		rules, err := rule.ParseStrictRule(valid)
+		require.NoError(t, err)
+		_, err = CompileRule(rules[0])
+		require.NoError(t, err)
 	}
 }
 

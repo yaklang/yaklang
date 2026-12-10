@@ -570,6 +570,9 @@ func (c *Compiler) resolvePhi(inst *ssa.Phi) error {
 	}
 	phiID := inst.GetId()
 	c.ensureValueSlot(phiID)
+	if c.memberPhiSkipsResolution(inst) {
+		return nil
+	}
 
 	block := inst.GetBlock()
 	if block == nil {

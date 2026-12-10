@@ -1,0 +1,60 @@
+desc(
+	mode: "source"
+	language: "scala"
+	title: "Akka HTTP Cookie 关闭 HttpOnly"
+	title_zh: "Akka HTTP Cookie 关闭 HttpOnly"
+	type: vuln
+	level: "middle"
+	rule_id: "scala-akka-cookie-http-only-false"
+	risk: "cookie-security"
+	cwe: "CWE-1004"
+	desc: <<<DESC
+### 规则说明
+Akka HTTP 的 `HttpCookie` 支持 `httpOnly` 参数。显式设置为 `false` 后，浏览器允许 JavaScript 读取该 Cookie，会话标识会在 XSS 场景下直接暴露。
+
+### 风险类型
+cookie-security
+
+### 影响
+攻击者通过注入脚本读取会话 Cookie，劫持用户登录状态；缺少 HttpOnly 也会扩大恶意脚本和浏览器扩展的攻击面。
+
+### 检测方式
+源码模式正则扫描 `.scala` 文件文本，不构建 SSA。命中只说明出现了对应写法，不能单独证明配置生效或数据来自外部输入；注释、字符串和文档里的相同文本也会命中。
+正则在 `HttpCookie(` 调用中查找 `httpOnly = false`，不覆盖 Play 的 `Cookie`。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+- `HttpCookie` 保持 `httpOnly = true`，会话标识不要暴露给前端脚本。
+- 同时设置 `secure = true` 和合适的 SameSite。
+- 对输出到页面的用户数据做上下文编码，降低 XSS 风险。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-1004: Sensitive Cookie Without 'HttpOnly' Flag](https://cwe.mitre.org/data/definitions/1004.html)
+[Akka HTTP HttpCookie](https://doc.akka.io/docs/akka-http/current/common/http-model.html)
+REFERENCE
+	alert_num: 1
+	"file://bad.scala": <<<POS
+import akka.http.scaladsl.model.headers.HttpCookie
+
+object Bad {
+  val sessionCookie = HttpCookie("sid", value, httpOnly = false)
+}
+POS
+	"safefile://ok.scala": <<<NEG
+import akka.http.scaladsl.model.headers.HttpCookie
+
+object Ok {
+  val sessionCookie = HttpCookie("sid", value, httpOnly = true, secure = true)
+}
+NEG
+)
+
+${*.scala}.pattern_regex(/(?s)\bHttpCookie\([^)]*httpOnly\s*=\s*false/) as $sink
+
+alert $sink for {
+	level: "middle",
+	title: "Akka HTTP Cookie 关闭 HttpOnly",
+	title_zh: "Akka HTTP Cookie 关闭 HttpOnly",
+	message: "Akka HTTP HttpCookie 设置 httpOnly = false，脚本可以读取该 Cookie。",
+	risk: "cookie-security",
+}

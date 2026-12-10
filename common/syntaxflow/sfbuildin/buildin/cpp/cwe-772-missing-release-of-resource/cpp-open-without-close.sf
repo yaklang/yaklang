@@ -1,0 +1,88 @@
+desc(
+	mode: "source"
+	language: "cpp"
+	title: "源码匹配：C++ open 后未见 close"
+	title_zh: "源码匹配：C++ open 后未见 close"
+	type: audit
+	level: "low"
+	rule_id: "cpp-open-without-close"
+	risk: "resource-leak"
+	cwe: "CWE-772"
+	desc: <<<DESC
+### 规则说明
+检测到 POSIX `open` 调用后 400 字符内没有 `close`。`open` 返回的文件描述符是进程级资源，必须显式关闭；C++ 标准库的 `fopen` 与这里不是同一接口。
+
+### 风险类型
+resource-leak
+
+### 影响
+泄漏的文件描述符会一直占用进程的 fd 表。达到 `RLIMIT_NOFILE` 后，新的文件、管道和套接字操作全部失败，造成拒绝服务。
+
+### 检测方式
+源码模式正则匹配 `open(...)` 语句，并检查其后 400 字符内是否出现 `close(`。`fopen` 不会命中，因为 `open` 在 `fopen` 中间没有词边界。该规则是局部文本启发式，跨函数关闭不可见，因此是审计项。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+使用 RAII 包装文件描述符：
+
+```cpp
+struct FileDescriptor {
+    int fd = -1;
+    explicit FileDescriptor(int value) : fd(value) {}
+    ~FileDescriptor() { if (fd >= 0) close(fd); }
+};
+```
+
+必须手写时，确保成功路径和错误路径都关闭：
+
+```cpp
+int fd = open(path, O_RDONLY);
+if (fd < 0) {
+    return ERROR_OPEN;
+}
+// ...
+close(fd);
+```
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-772](https://cwe.mitre.org/data/definitions/772.html)
+[open](https://man7.org/linux/man-pages/man2/open.2.html)
+REFERENCE
+	alert_num: 1
+	"file://open_leak.cpp": <<<POS
+#include <fcntl.h>
+#include <unistd.h>
+
+void read_byte(const char* path) {
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) {
+        return;
+    }
+    char value = 0;
+    (void)read(fd, &value, 1);
+}
+POS
+	"safefile://open_closed_safe.cpp": <<<NEG
+#include <fcntl.h>
+#include <unistd.h>
+
+void read_byte(const char* path) {
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) {
+        return;
+    }
+    char value = 0;
+    (void)read(fd, &value, 1);
+    close(fd);
+}
+NEG
+)
+
+${/\.(?:cpp|cc|cxx|hpp|hxx|hh|h)$/}.pattern_regex(/(?m)(?<![\w.>])\bopen\s*\(\s*[^\n;]*\)\s*;(?![\s\S]{0,400}?\bclose\s*\()/) as $hit
+alert $hit for {
+	level: "low",
+	title: "C++: open file descriptor is not closed nearby",
+	title_zh: "C++：open 后未见 close",
+	message: "检测到 open 后 400 字符内没有 close，请确认文件描述符在所有路径都会关闭。",
+	risk: "resource-leak",
+}

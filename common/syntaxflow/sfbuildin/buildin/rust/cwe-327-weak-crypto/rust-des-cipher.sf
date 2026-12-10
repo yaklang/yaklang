@@ -1,0 +1,64 @@
+desc(
+	mode: "source"
+	language: "rust"
+	title: "源码匹配：Rust 使用 DES/3DES"
+	title_zh: "源码匹配：Rust 使用 DES/3DES"
+	type: vuln
+	level: "middle"
+	rule_id: "rust-des-cipher"
+	risk: "weak-cryptographic-algorithm"
+	cwe: "CWE-327"
+	desc: <<<DESC
+### 规则说明
+检测到 `des` crate 的 DES 或 3DES（TdesEde/TdesEde2/TdesEde3）分组密码
+实例。DES 的有效密钥长度只有 56 位，已经可以被穷举破解；3DES 也存在
+Sweet32 等生日攻击风险，现代协议已逐步淘汰。
+
+### 风险类型
+weak-cryptographic-algorithm
+
+### 影响
+攻击者可能恢复明文或密钥，解密敏感数据、伪造密文，或绕过依赖该算法的
+完整性保护。
+
+### 检测方式
+源码正则匹配 `Des::new`、`TdesEde3::new` 等 DES 系列入口。使用 AES、
+ChaCha20 等现代算法时不会命中。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+改用 AES-256-GCM、ChaCha20-Poly1305 等带认证的现代算法。需要与旧系统
+兼容时，应把 DES/3DES 限制在过渡期并尽快迁移。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-327](https://cwe.mitre.org/data/definitions/327.html)
+[des crate](https://docs.rs/des/latest/des/)
+REFERENCE
+	alert_min: 1
+	"file://des_cipher.rs": <<<POS
+use des::{Des, TdesEde3};
+
+fn legacy_cipher(key: &[u8; 24]) {
+    let des_cipher = Des::new(key.into());
+    let triple_des = TdesEde3::new(key.into());
+}
+POS
+	"safefile://des_cipher_safe.rs": <<<NEG
+use aes::Aes256;
+use chacha20::ChaCha20;
+
+fn modern_cipher(key: &[u8; 32], nonce: &[u8; 12]) {
+    let aes = Aes256::new(key.into());
+    let stream = ChaCha20::new(key.into(), nonce.into());
+}
+NEG
+)
+
+${*.rs}.pattern_regex(/\b(?:des\s*::\s*)?(?:Des|TdesEde3|TdesEde2|TdesEde|Tdes)\s*::\s*new\s*\(/) as $hit
+alert $hit for {
+	level: "middle",
+	title: "Rust: DES or 3DES cipher",
+	title_zh: "Rust：使用 DES 或 3DES",
+	message: "检测到 DES/3DES 分组密码，请改用 AES-GCM 或 ChaCha20-Poly1305。",
+	risk: "weak-cryptographic-algorithm",
+}

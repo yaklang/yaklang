@@ -1,0 +1,75 @@
+desc(
+	mode: "source"
+	language: "rust"
+	title: "源码匹配：Rust 通过 cmd /C 执行命令"
+	title_zh: "源码匹配：Rust 通过 cmd /C 执行命令"
+	type: vuln
+	level: "middle"
+	rule_id: "rust-cmd-slash-c"
+	risk: "command-injection"
+	desc: <<<DESC
+### 规则说明
+检测到 `std::process::Command` 启动 `cmd` 或 `cmd.exe`，并通过 `.arg("/C")`
+或 `.arg("/K")` 把命令字符串交给 Windows 命令解释器执行。`/C` 与 `/K`
+后面的参数会按批处理语法重新解析，`&`、`|`、`^` 和引号都可能改变实际
+执行的命令。
+
+### 风险类型
+command-injection
+
+### 影响
+一旦参数包含外部输入，攻击者可以执行任意 Windows 命令，读写文件、修改
+注册表、下载载荷或建立持久化。
+
+### 检测方式
+源码模式正则要求 `cmd` 的 `/C` 或 `/K` 之后仍有一层 `.arg(...)`，且参数
+不是字符串字面量。Command::new("cmd").arg("/C").arg("whoami") 这类固定
+命令不会命中。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+不要通过 `cmd /C` 拼接命令。直接执行目标程序，把每个参数作为独立
+`.arg(...)` 传入，并对参数做白名单校验：
+
+```rust
+let output = Command::new("whoami").output()?;
+```
+
+确需批处理时，使用固定的脚本路径，不要把外部输入放进 `/C` 参数。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-78](https://cwe.mitre.org/data/definitions/78.html)
+[std::process::Command](https://doc.rust-lang.org/std/process/struct.Command.html)
+REFERENCE
+	alert_min: 1
+	"file://cmd_slash_c.rs": <<<POS
+use std::process::Command;
+
+fn run(user_input: &str) {
+    let out = Command::new("cmd")
+        .arg("/C")
+        .arg(user_input)
+        .output();
+}
+POS
+	"safefile://cmd_slash_c_safe.rs": <<<NEG
+use std::process::Command;
+
+fn fixed() {
+    let out = Command::new("cmd").arg("/C").arg("whoami").output();
+}
+
+fn args_only() {
+    let out = Command::new("cmd").arg("/K").arg("dir").output();
+}
+NEG
+)
+
+${*.rs}.pattern_regex(/\b(?:[A-Za-z_][A-Za-z0-9_]*::)*Command::new\(\s*"(?:cmd|cmd\.exe)"\s*\)\s*\.arg\(\s*"\/[CcKk]"\s*\)\s*\.arg\(\s*[A-Za-z_&(]/) as $hit
+alert $hit for {
+	level: "middle",
+	title: "Rust: cmd /C command execution",
+	title_zh: "Rust：通过 cmd /C 执行命令",
+	message: "检测到 Command::new(\"cmd\").arg(\"/C\") 后传入非字面量命令，请确认是否包含外部输入。",
+	risk: "command-injection",
+}

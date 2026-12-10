@@ -1,0 +1,83 @@
+desc(
+	mode: "source"
+	language: "cpp"
+	title: "源码匹配：C++ fopen 后未见 fclose"
+	title_zh: "源码匹配：C++ fopen 后未见 fclose"
+	type: audit
+	level: "low"
+	rule_id: "cpp-fopen-without-fclose"
+	risk: "resource-leak"
+	cwe: "CWE-772"
+	desc: <<<DESC
+### 规则说明
+检测到 `fopen` 调用后 400 字符内没有 `fclose`。`FILE*` 持有内核文件描述符和用户态缓冲区，只有 `fclose` 才会刷新并释放这些资源；进程退出前不会自动回收。
+
+### 风险类型
+resource-leak
+
+### 影响
+文件描述符按进程限额分配，泄漏到上限后所有 `open`/`socket`/`accept` 都会失败，服务无法继续处理请求。未刷新的缓冲区还可能丢失日志或业务数据。
+
+### 检测方式
+源码模式正则匹配 `fopen(...)` 语句，并检查其后 400 字符内是否出现 `fclose(`。`std::ifstream`/`std::ofstream` 不会命中。该规则是局部文本启发式，跨函数关闭和长期持有句柄不可见，因此是审计项。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+使用 C++ 流对象，让析构函数关闭文件：
+
+```cpp
+std::ifstream input(path);
+if (!input) {
+    return ERROR_OPEN;
+}
+```
+
+必须使用 `FILE*` 时，确保每条路径都关闭：
+
+```cpp
+FILE* file = fopen(path, "r");
+if (file == nullptr) {
+    return ERROR_OPEN;
+}
+// ...
+fclose(file);
+```
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-772](https://cwe.mitre.org/data/definitions/772.html)
+[fopen](https://en.cppreference.com/w/c/io/fopen)
+REFERENCE
+	alert_num: 1
+	"file://fopen_leak.cpp": <<<POS
+#include <cstdio>
+
+void read_header(const char* path) {
+    FILE* file = fopen(path, "r");
+    if (file == nullptr) {
+        return;
+    }
+    (void)fgetc(file);
+}
+POS
+	"safefile://fopen_closed_safe.cpp": <<<NEG
+#include <cstdio>
+
+void read_header(const char* path) {
+    FILE* file = fopen(path, "r");
+    if (file == nullptr) {
+        return;
+    }
+    (void)fgetc(file);
+    fclose(file);
+}
+NEG
+)
+
+${/\.(?:cpp|cc|cxx|hpp|hxx|hh|h)$/}.pattern_regex(/(?m)\bfopen\s*\(\s*[^)]*\)\s*;(?![\s\S]{0,400}?\bfclose\s*\()/) as $hit
+alert $hit for {
+	level: "low",
+	title: "C++: fopen result is not closed nearby",
+	title_zh: "C++：fopen 后未见 fclose",
+	message: "检测到 fopen 后 400 字符内没有 fclose，请确认所有路径都会关闭文件。",
+	risk: "resource-leak",
+}

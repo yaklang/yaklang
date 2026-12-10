@@ -29,14 +29,14 @@ import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.net.URL;
 public class ImageDownloadExample {
-public static void main(String[] args) {
-try {
-URL imageUrl = new URL("http://example.com/image.jpg");
-BufferedImage image = ImageIO.read(imageUrl);
-} catch (IOException e) {
-System.out.println("Error occurred while trying to read the image.");
-}
-}
+    public static void main(String[] args) {
+        try {
+            URL imageUrl = new URL("http://example.com/image.jpg");
+            BufferedImage image = ImageIO.read(imageUrl);
+        } catch (IOException e) {
+            System.out.println("Error occurred while trying to read the image.");
+        }
+    }
 }
 ```
 DESC
@@ -47,13 +47,13 @@ DESC
 ```java
 // 示例：校验URL是否为允许的域名
 private boolean isValidUrl(String url) {
-try {
-URL parsedUrl = new URL(url);
-String host = parsedUrl.getHost();
-return host.endsWith(".example.com"); // 允许的域名后缀
-} catch (Exception e) {
-return false; // 解析失败视为非法
-}
+    try {
+        URL parsedUrl = new URL(url);
+        String host = parsedUrl.getHost();
+        return host.endsWith(".example.com"); // 允许的域名后缀
+    } catch (Exception e) {
+        return false; // 解析失败视为非法
+    }
 }
 ```
 #### 2. 使用内部DNS解析
@@ -70,13 +70,13 @@ logger.info("Attempting to access external resource: " + url);
 创建统一的安全HTTP客户端工具类，在其中集成上述防护措施，强制所有外部请求都经过这个封装。
 ```java
 public class SecureHttpClient {
-public static String fetchResource(String url) throws IOException {
-if (!isValidUrl(url)) {
-throw new IllegalArgumentException("Invalid URL detected");
-}
-// 安全地发起请求
-return new OkHttpClient().newCall(new Request.Builder().url(url).build()).execute().body().string();
-}
+    public static String fetchResource(String url) throws IOException {
+        if (!isValidUrl(url)) {
+            throw new IllegalArgumentException("Invalid URL detected");
+        }
+        // 安全地发起请求
+        return new OkHttpClient().newCall(new Request.Builder().url(url).build()).execute().body().string();
+    }
 }
 ```
 SOLUTION

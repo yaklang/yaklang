@@ -39,10 +39,15 @@ if [ -f "$STATE_FILE" ]; then
   exit 0
 fi
 NEG
+	"safefile://issue_5571_stop_hook_active.sh": <<<NEG5571
+#!/bin/sh
+if [ "$stop_hook_active" = true ]; then exit 0; fi
+printf '%s\n' '{"decision":"block"}'
+NEG5571
 )
 
-${*.sh}.pattern_regex(/"decision".*"block"/) as $p0
-${*.bash}.pattern_regex(/"decision".*"block"/) as $p1
+${*.sh}.pattern_regex_not(/"decision".*"block"/, /(?s)stop_hook_active.*"decision".*"block"/) as $p0
+${*.bash}.pattern_regex_not(/"decision".*"block"/, /(?s)stop_hook_active.*"decision".*"block"/) as $p1
 $p0 + $p1 as $hit
 alert $hit for {
 	level: "middle",

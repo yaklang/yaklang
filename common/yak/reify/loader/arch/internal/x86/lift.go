@@ -2,6 +2,7 @@ package x86
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 
 	"golang.org/x/arch/x86/x86asm"
@@ -14,7 +15,7 @@ type lifter struct {
 	blockIDs     map[uint64]core.BlockID
 	diagnostics  *diagnostics
 	nextValue    core.ValueID
-	values       map[core.ValueID]core.ValueType
+	values       []core.ValueType
 	instructions []core.Instruction
 	variadic     bool
 	// pushedPC is the address a call-to-next-instruction pushed, and
@@ -49,7 +50,20 @@ func liftFunction(profile Profile, target core.Target, functionBody function, id
 		Address: blocks[0].start,
 		Blocks:  make([]core.Block, 0, len(blocks)),
 	}
-	lifter := &lifter{profile: profile, blockIDs: blockIDs, diagnostics: diagnostics, values: make(map[core.ValueID]core.ValueType)}
+	totalInsts := 0
+	for i := range blocks {
+		totalInsts += len(blocks[i].instructions)
+	}
+	valCap := totalInsts*3 + 1
+	if valCap < 16 {
+		valCap = 16
+	}
+	lifter := &lifter{
+		profile:     profile,
+		blockIDs:    blockIDs,
+		diagnostics: diagnostics,
+		values:      make([]core.ValueType, 1, valCap),
+	}
 	lifter.pcThunks = findPCThunks(blocks)
 	for index, block := range blocks {
 		lifter.instructions = make([]core.Instruction, 0, len(block.instructions)*2)
@@ -1164,7 +1178,7 @@ func (l *lifter) readAddressRegister(ins instruction, reg x86asm.Reg) (core.Valu
 }
 
 func (l *lifter) pointerFrom(address uint64, value core.ValueID) core.ValueID {
-	if l.values[value].Kind == core.TypePointer {
+	if int(value) > 0 && int(value) < len(l.values) && l.values[value].Kind == core.TypePointer {
 		return value
 	}
 	result := l.newValue(core.TypePointer, l.profile.Bits)
@@ -1267,7 +1281,7 @@ func (l *lifter) newValue(kind core.TypeKind, bits uint16) core.Value {
 	}
 	l.nextValue++
 	value := core.Value{ID: l.nextValue, Type: core.ValueType{Kind: kind, Bits: bits}}
-	l.values[value.ID] = value.Type
+	l.values = append(l.values, value.Type)
 	return value
 }
 
@@ -1338,8 +1352,11 @@ func registerOperand(name string, bits uint16) core.Operand {
 }
 
 func (l *lifter) value(id core.ValueID) core.Operand {
-	typ, ok := l.values[id]
-	if !ok {
+	var typ core.ValueType
+	if int(id) > 0 && int(id) < len(l.values) {
+		typ = l.values[id]
+	}
+	if typ.Bits == 0 {
 		typ = core.ValueType{Kind: core.TypeInteger, Bits: 64}
 	}
 	return core.Operand{Kind: core.OperandValue, Type: typ, Value: id}
@@ -1391,17 +1408,24 @@ func containsBlock(blocks []core.BlockID, target core.BlockID) bool {
 	return false
 }
 
+func opAtAddress(blocks []block, target uint64) x86asm.Op {
+	bIdx := sort.Search(len(blocks), func(i int) bool { return blocks[i].start > target }) - 1
+	if bIdx < 0 {
+		return 0
+	}
+	insts := blocks[bIdx].instructions
+	iIdx := sort.Search(len(insts), func(i int) bool { return insts[i].address >= target })
+	if iIdx < len(insts) && insts[iIdx].address == target {
+		return insts[iIdx].inst.Op
+	}
+	return 0
+}
+
 // findPCThunks marks every call that pushes the address of the instruction after
 // it when that instruction pops the value back. A position-independent 32-bit
 // program reads its own address that way.
 func findPCThunks(blocks []block) map[uint64]bool {
-	at := make(map[uint64]x86asm.Op)
-	for _, current := range blocks {
-		for _, ins := range current.instructions {
-			at[ins.address] = ins.inst.Op
-		}
-	}
-	result := make(map[uint64]bool)
+	var result map[uint64]bool
 	for _, current := range blocks {
 		for _, ins := range current.instructions {
 			if ins.inst.Op != x86asm.CALL {
@@ -1411,7 +1435,10 @@ func findPCThunks(blocks []block) map[uint64]bool {
 			if !ok || target != ins.address+uint64(ins.size) {
 				continue
 			}
-			if at[target] == x86asm.POP {
+			if opAtAddress(blocks, target) == x86asm.POP {
+				if result == nil {
+					result = make(map[uint64]bool)
+				}
 				result[ins.address] = true
 			}
 		}

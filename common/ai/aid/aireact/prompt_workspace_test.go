@@ -15,9 +15,10 @@ import (
 	"github.com/yaklang/yaklang/common/ai/ytoken"
 )
 
-// File changes, recommendations and new observations must not rewrite the
-// workspace prefix. Exercise both rendered sections and real wire projection.
-func TestPromptWorkspaceStableAcrossDirectoryAndDynamicChanges(t *testing.T) {
+// The environment block must stay a small, stable coordinate block. It is
+// explicitly not a workspace root: workspace directories come only from the
+// timeline AI workspace state.
+func TestPromptEnvironmentStableAcrossDynamicChanges(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	artifacts := filepath.Join(t.TempDir(), "not-created-artifacts")
@@ -26,26 +27,29 @@ func TestPromptWorkspaceStableAcrossDirectoryAndDynamicChanges(t *testing.T) {
 	wd := t.TempDir()
 	r.promptManager.workdir = wd
 	input := &reactloops.LoopPromptAssemblyInput{
-		Nonce: "workspace-test", UserQuery: "inspect the project", Schema: `{"type":"object"}`,
+		Nonce: "artifacts-test", UserQuery: "inspect the project", Schema: `{"type":"object"}`,
 		ExtraCapabilities: "recommended skill alpha; recommended tool alpha", InjectedMemory: "memory alpha",
 	}
 	r.AddToTimeline("test", "first observation")
 	first, err := r.AssembleLoopPrompt(nil, input)
 	require.NoError(t, err)
 	firstSections := first.Sections
-	var workspace string
+	var environmentBlock string
 	for _, section := range firstSections {
 		for _, child := range section.Children {
-			if child.Key == "section.semi_dynamic_1.workspace" {
-				workspace = child.Content
+			if child.Key == "section.semi_dynamic_1.environment" {
+				environmentBlock = child.Content
 			}
 		}
 	}
-	require.Contains(t, workspace, "working dir: "+wd)
-	require.Contains(t, workspace, "AI Artifacts dir: "+artifacts)
-	require.Contains(t, workspace, "Windows 盘符")
-	require.Less(t, ytoken.CalcTokenCount(workspace), 600, "workspace must remain a small coordinates block")
-	t.Logf("workspace: %d bytes, %d local tokens", len(workspace), ytoken.CalcTokenCount(workspace))
+	require.Contains(t, environmentBlock, "OS/Arch:")
+	require.Contains(t, environmentBlock, "AI Artifacts dir: "+artifacts)
+	require.Contains(t, environmentBlock, "产物垃圾桶")
+	require.NotContains(t, environmentBlock, wd)
+	require.NotContains(t, environmentBlock, "# Workspace Context")
+	require.NotContains(t, environmentBlock, "working dir")
+	require.Less(t, ytoken.CalcTokenCount(environmentBlock), 300, "environment block must remain small")
+	t.Logf("environment: %d bytes, %d local tokens", len(environmentBlock), ytoken.CalcTokenCount(environmentBlock))
 	require.NoDirExists(t, artifacts, "prompt rendering must not create artifacts")
 	gitDir := filepath.Join(wd, ".git", "objects")
 	require.NoError(t, os.MkdirAll(gitDir, 0700))
@@ -57,7 +61,13 @@ func TestPromptWorkspaceStableAcrossDirectoryAndDynamicChanges(t *testing.T) {
 	require.NoError(t, err)
 	require.NotContains(t, second.Prompt, "workspace-scan-sentinel")
 	require.NotContains(t, second.Prompt, "working dir glance:")
-	require.Equal(t, 1, strings.Count(second.Prompt, "# Workspace Context"))
+	require.Equal(t, 1, strings.Count(second.Prompt, "# Environment"))
+	require.Equal(t, 0, strings.Count(second.Prompt, "# Workspace Context"))
+	require.Equal(t, 0, strings.Count(second.Prompt, "# Runtime"))
+	require.Equal(t, 0, strings.Count(second.Prompt, "# AI Artifacts"))
+	require.Contains(t, second.Prompt, "OS/Arch:")
+	require.Contains(t, second.Prompt, "AI Artifacts dir: "+artifacts)
+	require.NotContains(t, second.Prompt, "working dir")
 	require.Equal(t, 1, strings.Count(second.Prompt, "# Current Time"))
 	require.NoDirExists(t, artifacts)
 	openAt := strings.Index(first.Prompt, "# Timeline Memory (Open Tail)")
@@ -67,8 +77,8 @@ func TestPromptWorkspaceStableAcrossDirectoryAndDynamicChanges(t *testing.T) {
 	for _, section := range sections {
 		for _, child := range section.Children {
 			switch child.Key {
-			case "section.semi_dynamic_1.workspace":
-				require.Equal(t, workspace, child.Content)
+			case "section.semi_dynamic_1.environment":
+				require.Equal(t, environmentBlock, child.Content)
 			case "section.dynamic.extra_capabilities":
 				require.Contains(t, child.Content, "recommended skill beta")
 			case "section.dynamic.current_time":
@@ -82,22 +92,22 @@ func TestPromptWorkspaceStableAcrossDirectoryAndDynamicChanges(t *testing.T) {
 	wire2 := aiprojection.ProjectAndObserve("test-model", second.Prompt)
 	require.True(t, wire1.IsHijacked)
 	require.True(t, wire2.IsHijacked)
-	workspaceMessage := -1
+	artifactsMessage := -1
 	for i, message := range wire1.Messages {
 		encoded, err := json.Marshal(message)
 		require.NoError(t, err)
-		if strings.Contains(string(encoded), "# Workspace Context") {
-			workspaceMessage = i
+		if strings.Contains(string(encoded), "# Environment") {
+			artifactsMessage = i
 			require.NotContains(t, string(encoded), "first observation")
 			require.NotContains(t, string(encoded), "# Current Time")
 		}
 	}
-	require.GreaterOrEqual(t, workspaceMessage, 0)
-	require.Greater(t, len(wire2.Messages), workspaceMessage)
-	require.Equal(t, wire1.Messages[:workspaceMessage+1], wire2.Messages[:workspaceMessage+1])
+	require.GreaterOrEqual(t, artifactsMessage, 0)
+	require.Greater(t, len(wire2.Messages), artifactsMessage)
+	require.Equal(t, wire1.Messages[:artifactsMessage+1], wire2.Messages[:artifactsMessage+1])
 }
 
-func TestPromptWorkspaceConfiguredPathsAreReadOnly(t *testing.T) {
+func TestPromptEnvironmentConfiguredPathIsReadOnly(t *testing.T) {
 	cfg := &aicommon.Config{}
 	require.Empty(t, cfg.GetConfiguredWorkDir())
 	require.False(t, cfg.IsWorkDirReady())
@@ -109,11 +119,16 @@ func TestPromptWorkspaceConfiguredPathsAreReadOnly(t *testing.T) {
 	cfg.SetWorkDir("replacement-is-ignored")
 	require.Equal(t, dir, cfg.GetConfiguredWorkDir())
 	require.NoDirExists(t, dir)
-	for _, paths := range [][2]string{{`C:\project with spaces`, `D:\AI Artifacts\session`}, {"/srv/project", "/srv/artifacts/session"}} {
-		m := &aicommon.PromptMaterials{Workspace: true, WorkingDir: paths[0], AIArtifactsDir: paths[1]}
-		text := m.WorkspaceContext()
-		require.Contains(t, text, "working dir: "+paths[0])
-		require.Contains(t, text, "AI Artifacts dir: "+paths[1])
+	for _, path := range []string{`D:\AI Artifacts\session`, "/srv/artifacts/session"} {
+		m := &aicommon.PromptMaterials{OSArch: "darwin/arm64", AIArtifactsDir: path}
+		text := m.EnvironmentContext()
+		require.Contains(t, text, "# Environment")
+		require.Contains(t, text, "OS/Arch: darwin/arm64")
+		require.Contains(t, text, "AI Artifacts dir: "+path)
+		require.Contains(t, text, "产物垃圾桶")
+		require.NotContains(t, text, "working dir")
+		require.NotContains(t, text, "# Workspace Context")
+		require.NotContains(t, text, "# Runtime")
 	}
-	require.Empty(t, (&aicommon.PromptMaterials{Workspace: true}).WorkspaceContext())
+	require.Empty(t, (&aicommon.PromptMaterials{}).EnvironmentContext())
 }

@@ -319,6 +319,16 @@ func (r *Emitter) EmitYakitHTTPFlowCount(runtimeID string, count int) (*schema.A
 	})
 }
 
+// EmitFileEditStream emits one plain-text file-change summary, e.g.
+// "/tmp/a.txt +123 -66", through the existing stream channel.
+func (r *Emitter) EmitFileEditStream(taskIndex, summary string) (*schema.AiOutputEvent, error) {
+	return r.EmitDefaultStreamEvent(
+		SessionSnapshotFileEditNodeID,
+		strings.NewReader(summary),
+		taskIndex,
+	)
+}
+
 func (r *Emitter) EmitYakitHTTPFlow(runtimeID string, hiddenIndex string) (*schema.AiOutputEvent, error) {
 	return r.EmitJSON(schema.EVENT_TYPE_YAKIT_HTTPFLOW, "yakit", map[string]any{
 		"runtime_id":   runtimeID,

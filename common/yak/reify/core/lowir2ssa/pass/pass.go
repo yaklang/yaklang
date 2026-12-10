@@ -11,6 +11,7 @@ import (
 // disagree about a spelling.
 const (
 	PassRemoveCanary     = "remove-canary"
+	PassCleanRuntimeCFG  = "clean-runtime-cfg"
 	PassFoldConstants    = "fold-constants"
 	PassDuplicateReturns = "duplicate-return-blocks"
 	PassRemoveStackFrame = "remove-stackframe"
@@ -18,6 +19,7 @@ const (
 	PassSplitSelect      = "split-select"
 	PassDropUnreachable  = "drop-unreachable-blocks"
 	PassReversePostorder = "reverse-postorder"
+	PassDropDeadFlags    = "drop-dead-flags"
 )
 
 // Pass is one selectable LowIR transformation. A pass receives the frame model of
@@ -88,6 +90,10 @@ func init() {
 		RemoveStackCanary(function, facts)
 		return nil
 	}})
+	Register(Pass{Name: PassCleanRuntimeCFG, Description: "remove runtime morestack guards and noreturn fallthroughs", Apply: func(function *core.Function, facts core.ArchFacts) error {
+		CleanRuntimeCFG(function, facts)
+		return nil
+	}})
 	Register(Pass{Name: PassFoldConstants, Description: "fold arithmetic on constants", Apply: func(function *core.Function, _ core.ArchFacts) error {
 		FoldConstants(function)
 		return nil
@@ -116,9 +122,28 @@ func init() {
 		ReorderReversePostorder(function)
 		return nil
 	}})
+	Register(Pass{Name: PassDropDeadFlags, Description: "remove dead CPU flag computations and writes", Apply: func(function *core.Function, facts core.ArchFacts) error {
+		DropDeadFlags(function, facts)
+		return nil
+	}})
 }
 
 // DefaultNames returns the default LowIR pass pipeline.
 func DefaultNames() []string {
-	return []string{PassFoldConstants, PassRemoveCanary, PassDuplicateReturns, PassRemoveStackFrame, PassFoldReturnTails, PassDropUnreachable, PassSplitSelect, PassReversePostorder}
+	return []string{PassFoldConstants, PassRemoveCanary, PassCleanRuntimeCFG, PassDuplicateReturns, PassRemoveStackFrame, PassFoldReturnTails, PassDropUnreachable, PassSplitSelect, PassReversePostorder}
+}
+
+// MachineNames is the default pipeline for a source renderer that emits memory
+// accesses. It keeps the stack frame, because a C renderer addresses locals
+// through the frame the prologue establishes.
+func MachineNames() []string {
+	names := DefaultNames()
+	kept := names[:0]
+	for _, name := range names {
+		if name == PassRemoveStackFrame {
+			continue
+		}
+		kept = append(kept, name)
+	}
+	return kept
 }

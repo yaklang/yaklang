@@ -20,9 +20,9 @@ SOLUTION
 	alert_min: 1
 	rule_id: "1862c448-545c-4394-9d8f-8314dbbf3b0f"
 )
-*?{have: /\.Name/} as $src
-os.Create(* as $arg)
-$arg?{<self> #{include: `* & $src`, exclude: `*?{opcode: call && <self><getCallee><name>?{have: /(?i)Clean/}}`}->} as $hit
+os.Create(*?{!opcode: const} as $arg)
+check $arg;
+$arg?{<self> #{depth: 24, until: `*?{have: /\.Name/}`, exclude: `*?{opcode: call && <self><getCallee><name>?{have: /(?i)Clean/}}`}->} as $hit
 alert $hit for {
 	level: "high",
 	title: "Go zip-slip: archive entry name used as output path",

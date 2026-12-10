@@ -1,57 +1,43 @@
 desc(
-	mode: "struct"
+	mode: "ssa"
 	language: "python"
-	title: "结构匹配：Python 模型批量接收请求体"
-	title_zh: "结构匹配：Python 模型批量接收请求体"
+	title: "Django manager receives an untrusted field mapping"
+	title_zh: "Django ??????????????"
 	type: vuln
 	level: "middle"
 	rule_id: "struct-python-model-create-request"
 	risk: "mass-assignment"
 	cwe: "CWE-915"
 	desc: <<<DESC
-### 规则说明
-`objects.create(**data)` 和 `objects.update(**data)` 把字典里的每个键写进模型。data 如果是请求 JSON 或表单，客户端可以提交模型上任意可写字段，包括 `is_staff`、`is_superuser`、价格和所有者。
-
-### 风险类型
-mass-assignment
-
-### 影响
-批量赋值。普通用户可以把自己的账号改成管理员，或改写业务上不允许客户端决定的字段。
-
-### 检测方式
-这条规则使用 struct 模式，匹配编译后真实存在的调用。注释和普通字符串不会命中。它不分析参数来源，出现该调用即告警。
-匹配任意名为 `create` 的真实调用，范围很宽，普通工厂方法也会命中。确认是不是批量赋值时，以 source 规则的 `objects.create(**` 和 `objects.update(**` 为准。
-同一检查还有 source（源码正则）。它们描述同一个问题，命中条件不同，修复时看实际告警来自哪一条。
-
-### 参考
-- [CWE-915：动态决定的对象属性被不当修改](https://cwe.mitre.org/data/definitions/915.html)
-
+### Risk
+A mapping copied from a Django or REST Framework request is expanded into writable model fields by a manager call.
 DESC
 	solution: <<<SOLUTION
-### 修复建议
-- 显式取出允许的字段，再构造或更新模型。
-- 使用 serializer 或 form，并在字段列表里排除权限、价格和所有者。
-- 不要对请求体做字典展开后直接 `create` 或 `update`。
-
+### Remediation
+Construct a new mapping containing explicitly selected fields, or use validated serializer data with an explicit writable field list.
 SOLUTION
 	alert_min: 1
 	"file://bad.py": <<<POS
-def bad(data):
-    User.objects.create(**data)
-
+def save(request):
+    fields = request.data
+    return User.objects.create(**fields)
 POS
 	"safefile://ok.py": <<<NEG
-def ok():
-    return 1
-
+def save(request):
+    fields = {"name": request.data.get("name")}
+    User.objects.create(**fields)
+    return User.objects.create(name=request.data.get("name"))
 NEG
 )
-create as $call
-create(* as $arg) as $call
-alert $call for {
+
+request./^(POST|data|json)$/ as $mapping;
+.dict()?{<getCallee><name>?{have: /(^|\.)request\.POST\.dict$/}} as $mapping;
+*.objects./^(create|update)$/() as $call;
+$call<sourceCode>?{have: /\(\s*\*\*\s*[A-Za-z_]\w*\s*[,)]/}<getPredecessors> as $unpack;
+$unpack?{<getActualParams><slice(index=0)> & $mapping} as $hit;
+alert $hit for {
 	level: "middle",
-	title: "结构扫描：Python 模型批量接收请求体",
-	title_zh: "结构扫描：Python 模型批量接收请求体",
-	message: "结构扫描：Python 模型批量接收请求体",
+	title: "Untrusted field mapping expanded into a Django model",
+	title_zh: "??????????? Django ??",
 	risk: "mass-assignment",
 }

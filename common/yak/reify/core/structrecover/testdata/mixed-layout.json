@@ -1,0 +1,61 @@
+{
+  "name": "mixed-layout",
+  "lowir": [
+    "target: linux/amd64 (64-bit, little-endian)",
+    "frame: sp=rsp fp=rbp flags=rflags saved=rbp,rbx,r12,r13,r14,r15 growth=-1",
+    "registers: naming=x86 width=64 flags=rflags flags_width=64 args=rdi,rsi,rdx,rcx,r8,r9 return=rax",
+    "function mixed @ 0x1000",
+    "block b1 @ 0x1000",
+    "  0x1000  v1:ptr64 = read_register %rdi [read_register]",
+    "  0x1001  v2:i32 = load v1 [read_memory]",
+    "  0x1002  v3:i64 = constant 0x8",
+    "  0x1003  v4:ptr64 = add v1, v3",
+    "  0x1004  v5:ptr64 = load v4 [read_memory]",
+    "  0x1005  v6:i32 = load v5 [read_memory]",
+    "  0x1006  v7:i64 = constant 0x10",
+    "  0x1007  v8:ptr64 = add v1, v7",
+    "  0x1008  v9:i32 = load v8 [read_memory]",
+    "  0x1009  v10:i64 = constant 0x14",
+    "  0x100a  v11:ptr64 = add v1, v10",
+    "  0x100b  v12:i32 = load v11 [read_memory]",
+    "  0x100c  v13:i64 = constant 0x18",
+    "  0x100d  v14:ptr64 = add v1, v13",
+    "  0x100e  v15:i32 = load v14 [read_memory]",
+    "  0x100f  v16:i32 = add v2, v6",
+    "  0x1010  v17:i32 = add v16, v9",
+    "  0x1011  v18:i32 = add v17, v12",
+    "  0x1012  v19:i32 = add v18, v15",
+    "  0x1013  return v19",
+    "  0x9000  return"
+  ],
+  "ssair": [
+    "; captured from lowir2ssa text"
+  ],
+  "source": [
+    "struct mixed { int value; struct node *next; int items[3]; };"
+  ],
+  "expected": {
+    "structs": [
+      {
+        "fields": [
+          {
+            "offset": 0,
+            "size": 4,
+            "kind": "int"
+          },
+          {
+            "offset": 8,
+            "size": 8,
+            "kind": "pointer"
+          },
+          {
+            "offset": 16,
+            "size": 4,
+            "kind": "array"
+          }
+        ],
+        "members": 1
+      }
+    ]
+  }
+}

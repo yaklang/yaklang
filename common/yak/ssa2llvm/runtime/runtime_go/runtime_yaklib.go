@@ -493,6 +493,16 @@ func runtimeDecodeEqValue(raw uint64) any {
 	if value, ok := runtimeHandleValue(unsafe.Pointer(uintptr(raw))); ok {
 		return value
 	}
+	// An untagged word can still be a C-string pointer: a dynamic value, such
+	// as a loop-carried string accumulator typed `any`, is not marked by the
+	// compiler. Probe readable user-space addresses the same way decodeTaggedArg
+	// does, so `accumulator != ""` compares text instead of falling back to
+	// int64 for the literal's address.
+	if raw > 0x100000 && looksLikeCStringPointer(raw) {
+		if s, ok := tryCString(raw); ok {
+			return s
+		}
+	}
 	return int64(raw)
 }
 

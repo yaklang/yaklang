@@ -78,7 +78,7 @@ SOLUTION
 REFERENCE
 )
 
-__dependency__.*rome.version as $ver;
+__dependency__./^com\.rometools:rome$/.version as $ver;
 $ver in (,1.15.0] as $vuln_rome;
 alert $vuln_rome for {
 	level: "middle",
@@ -177,6 +177,11 @@ desc(
     </dependencies>
 </project>
 POS
+	'safefile://unrelated/pom.xml': <<<NEGATIVE_COORDINATE
+<project><modelVersion>4.0.0</modelVersion><dependencies><dependency>
+    <groupId>org.example.audit</groupId><artifactId>demo-rome</artifactId><version>1.15.0</version>
+</dependency></dependencies></project>
+NEGATIVE_COORDINATE
 	'safefile://safe/pom.xml': <<<NEG
 <?xml version="1.0" encoding="UTF-8"?>
 <project xmlns="http://maven.apache.org/POM/4.0.0"

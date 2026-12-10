@@ -2,6 +2,7 @@ package macho
 
 import (
 	"context"
+	"debug/dwarf"
 	"debug/macho"
 	"encoding/binary"
 	"fmt"
@@ -25,6 +26,11 @@ const (
 	machoSegmentText           = "__TEXT"
 	machoAttrPureInstructions  = 0x80000000
 	machoAttrSomeInstructions  = 0x00000400
+	machoAttrDebug             = 0x02000000
+	machoSymbolDebugMask       = 0xe0 // N_STAB
+	machoSymbolTypeMask        = 0x0e // N_TYPE
+	machoSymbolSection         = 0x0e // N_SECT
+	machoSymbolExternal        = 0x01 // N_EXT
 )
 
 func (Loader) Kind() core.Format   { return core.FormatMachO }
@@ -66,7 +72,7 @@ func fatHeaderPlausible(prefix []byte) bool {
 }
 
 func (Loader) Check(r *core.ByteReader) (*core.CheckResult, error) {
-	image, target, _, diagnostics, err := inspectMachO(r)
+	image, target, _, diagnostics, _, err := inspectMachO(r)
 	if err != nil {
 		return nil, err
 	}
@@ -74,7 +80,7 @@ func (Loader) Check(r *core.ByteReader) (*core.CheckResult, error) {
 }
 
 func (Loader) Load(ctx context.Context, r *core.ByteReader) (*core.Artifact, error) {
-	image, target, hints, diagnostics, err := inspectMachO(r)
+	image, target, hints, diagnostics, debug, err := inspectMachO(r)
 	if err != nil {
 		return nil, err
 	}
@@ -83,13 +89,14 @@ func (Loader) Load(ctx context.Context, r *core.ByteReader) (*core.Artifact, err
 		return nil, err
 	}
 	artifact.Hints = hints
+	artifact.DWARF = debug
 	return artifact, nil
 }
 
-func inspectMachO(reader *core.ByteReader) (*core.Image, core.Target, *core.BoundaryHints, []core.Diagnostic, error) {
+func inspectMachO(reader *core.ByteReader) (*core.Image, core.Target, *core.BoundaryHints, []core.Diagnostic, *dwarf.Data, error) {
 	file, sliceOffset, diagnostics, err := openMachO(reader)
 	if err != nil {
-		return nil, core.Target{}, nil, nil, err
+		return nil, core.Target{}, nil, nil, nil, err
 	}
 	defer file.Close()
 	bits := 32
@@ -157,7 +164,7 @@ func inspectMachO(reader *core.ByteReader) (*core.Image, core.Target, *core.Boun
 		if fileSize == 0 {
 			continue
 		}
-		if section.Flags&machoAttrPureInstructions != 0 || section.Flags&machoAttrSomeInstructions != 0 {
+		if section.Flags&(machoAttrPureInstructions|machoAttrSomeInstructions) != 0 {
 			hints.ExecSections = append(hints.ExecSections, core.Region{
 				Address: section.Addr,
 				Offset:  sliceOffset + uint64(section.Offset),
@@ -165,30 +172,33 @@ func inspectMachO(reader *core.ByteReader) (*core.Image, core.Target, *core.Boun
 			})
 		}
 	}
-	inExec := func(address uint64) bool {
-		for _, region := range hints.ExecSections {
-			if address >= region.Address && address-region.Address < region.Size {
-				return true
-			}
-		}
-		return false
-	}
 	if file.Symtab != nil {
 		for _, item := range file.Symtab.Syms {
-			// A relocatable Mach-O object places its first section at address zero,
-			// so a symbol value of zero is a real function there. The section
-			// check below is what rejects an undefined or data symbol.
-			if !inExec(item.Value) || item.Type&0x0e != 0x0e {
+			if item.Type&machoSymbolDebugMask != 0 || item.Type&machoSymbolTypeMask != machoSymbolSection {
+				continue
+			}
+			// N_SECT uses a one-based section ordinal. A function can start at
+			// address zero in a relocatable object, and a data symbol can name
+			// a zero-filled section with no bytes in the file.
+			if item.Sect == 0 || int(item.Sect) > len(image.Sections) {
+				continue
+			}
+			section := &image.Sections[int(item.Sect)-1]
+			if section.Flags&machoAttrDebug != 0 || item.Value < section.VirtualAddress || item.Value-section.VirtualAddress >= section.MemorySize {
 				continue
 			}
 			name := strings.TrimPrefix(item.Name, "_")
-			if name == "" {
+			if name == "" || isAssemblerTempSymbol(item) {
 				continue
+			}
+			kind := sym.SymbolObject
+			if section.FileSize > 0 && section.Flags&(machoAttrPureInstructions|machoAttrSomeInstructions) != 0 {
+				kind = sym.SymbolFunction
 			}
 			image.Symbols = append(image.Symbols, sym.Symbol{
 				Name:    name,
 				Address: item.Value,
-				Kind:    sym.SymbolFunction,
+				Kind:    kind,
 			})
 		}
 	}
@@ -201,13 +211,88 @@ func inspectMachO(reader *core.ByteReader) (*core.Image, core.Target, *core.Boun
 			})
 		}
 	}
+	image.Relocations = append(image.Relocations, machoCodeRelocations(file, image.Sections)...)
 	if entry == nil {
 		diagnostics = append(diagnostics, core.Diagnostic{
 			Code:    "entry-point-unavailable",
 			Message: "Mach-O LC_MAIN did not provide a usable entry point",
 		})
 	}
-	return image, target, hints, diagnostics, nil
+	return image, target, hints, diagnostics, dwarfSections(file), nil
+}
+
+// machoCodeRelocations records the relocations that rewrite an executable
+// section. Before linking a branch displacement is zero, so the call site keeps
+// the symbol name instead of an address the consumer cannot decode.
+func machoCodeRelocations(file *macho.File, sections []core.Section) []core.Relocation {
+	if file.Symtab == nil || len(file.Symtab.Syms) == 0 {
+		return nil
+	}
+	var result []core.Relocation
+	for index, section := range file.Sections {
+		if index >= len(sections) || len(section.Relocs) == 0 {
+			continue
+		}
+		if section.Flags&(machoAttrPureInstructions|machoAttrSomeInstructions) == 0 {
+			continue
+		}
+		base := sections[index].VirtualAddress
+		for _, relocation := range section.Relocs {
+			if !relocation.Extern || relocation.Scattered {
+				continue
+			}
+			position := int(relocation.Value)
+			if position < 0 || position >= len(file.Symtab.Syms) {
+				continue
+			}
+			symbol := file.Symtab.Syms[position]
+			name := strings.TrimPrefix(symbol.Name, "_")
+			if name == "" {
+				continue
+			}
+			value := uint64(0)
+			if symbol.Sect != 0 {
+				value = symbol.Value
+			}
+			result = append(result, core.Relocation{
+				Address: base + uint64(relocation.Addr),
+				Value:   value,
+				Symbol:  name,
+			})
+		}
+	}
+	return result
+}
+
+// dwarfSections collects the __debug_* sections. The object file stores DWARF
+// in a __DWARF segment, and a linked image may omit it entirely; both cases
+// return nil rather than an error.
+func dwarfSections(file *macho.File) *dwarf.Data {
+	sections := make(map[string][]byte)
+	for _, section := range file.Sections {
+		if !strings.HasPrefix(section.Name, "__debug_") {
+			continue
+		}
+		data, err := section.Data()
+		if err != nil || len(data) == 0 {
+			continue
+		}
+		sections[strings.TrimPrefix(section.Name, "__debug_")] = data
+	}
+	debug, err := core.DwarfFromSections(sections)
+	if err != nil {
+		return nil
+	}
+	return debug
+}
+
+// LLVM emits local Mach-O labels named ltmpN, including section anchors that
+// can share a function's address. Use the raw name to preserve source
+// symbols such as _ltmp29.
+func isAssemblerTempSymbol(item macho.Symbol) bool {
+	suffix, ok := strings.CutPrefix(item.Name, "ltmp")
+	return item.Type&machoSymbolExternal == 0 && ok && suffix != "" &&
+		strings.Trim(suffix, "0123456789") == ""
 }
 
 // openMachO opens a thin or a universal image. A universal image exposes one

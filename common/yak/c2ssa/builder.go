@@ -8,6 +8,7 @@ import (
 	fi "github.com/yaklang/yaklang/common/utils/filesys/filesys_interface"
 	"github.com/yaklang/yaklang/common/utils/memedit"
 	"github.com/yaklang/yaklang/common/yak/antlr4util"
+	"github.com/yaklang/yaklang/common/yak/antlr4util/seeddfa"
 	"github.com/yaklang/yaklang/common/yak/ssa"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 
@@ -37,6 +38,12 @@ func (s *SSABuilder) WrapWithPreprocessedFS(fs fi.FileSystem, _ bool) fi.FileSys
 }
 
 func initHandler(fb *ssa.FunctionBuilder) {
+	if fb != nil {
+		if fb.SupportClosure {
+			fb.SupportClosure = false
+		}
+		fb.InitDefaultExterns(cBuildIn, cSideEffect, cSideEffectHandlers)
+	}
 	container := fb.EmitEmptyContainer()
 
 	prog := fb.GetProgram()
@@ -74,11 +81,10 @@ func (s *SSABuilder) BuildFromAST(raw ssa.FrontAST, builder *ssa.FunctionBuilder
 		return utils.Errorf("invalid AST type")
 	}
 
-	builder.SupportClosure = false
-	builder.WithExternValue(cBuildIn)
-	// Reuse prebuilt handlers; avoid WithExternSideEffect rebuilding ~100 entries per file.
-	builder.GetProgram().ExternSideEffect = cSideEffect
-	builder.WithExternBuildValueHandler(cSideEffectHandlers)
+	if builder.SupportClosure {
+		builder.SupportClosure = false
+	}
+	builder.EnsureDefaultExterns(cBuildIn, cSideEffect, cSideEffectHandlers)
 
 	astBuilder := &astbuilder{
 		FunctionBuilder: builder,
@@ -105,12 +111,16 @@ func (*SSABuilder) GetLanguage() ssaconfig.Language {
 	return ssaconfig.C
 }
 
+func (*SSABuilder) GetRuleLanguages() []ssaconfig.Language {
+	return nil
+}
+
 func (*SSABuilder) UsesDeferredFileBuild() bool {
 	return true
 }
 
 func (s *SSABuilder) GetAntlrCache() *ssa.AntlrCache {
-	return s.CreateAntlrCache(cparser.GetLexerSerializedATN(), cparser.GetParserSerializedATN())
+	return seeddfa.NewCache(cparser.GetLexerATN(), cparser.GetParserATN(), cparser.GetParserSerializedATN(), &seeddfa.C)
 }
 
 func (s *SSABuilder) FilterParseAST(path string) bool {
@@ -119,7 +129,11 @@ func (s *SSABuilder) FilterParseAST(path string) bool {
 }
 
 func (s *SSABuilder) ParseAST(src string, cache *ssa.AntlrCache) (ssa.FrontAST, error) {
-	return Frontend(src, cache)
+	tree, err := Frontend(src, cache)
+	if tree != nil {
+		tree.GetParser().(*cparser.CParser).ReleaseParseState()
+	}
+	return tree, err
 }
 
 type astbuilder struct {
@@ -132,6 +146,9 @@ type astbuilder struct {
 	specialValues  map[string]ssa.Value
 	specialTypes   map[string]ssa.Type
 	memberKeys     map[string]ssa.Value // interned field-name consts for this file build
+	loadAddress    map[int64]ssa.Value  // first load address by SSA site in this file build
+	fileObjects    map[string]*fileObject
+	typedefs       map[string]ssa.Type
 	pkgNameCurrent string
 	SetGlobal      bool
 	// starAssignExtra registers the pointer-state convergence for *formal
@@ -157,14 +174,13 @@ func (b *astbuilder) emitMemberKey(key string) ssa.Value {
 }
 
 func Frontend(src string, cache *ssa.AntlrCache) (*cparser.CompilationUnitContext, error) {
-	return antlr4util.ParseASTWithSLLFirst(
+	return antlr4util.ParseASTWithSLLFirstAndLexerSetup(
 		src,
 		cparser.NewCLexer,
 		cparser.NewCParser,
 		nil,
-		func(lexer *cparser.CLexer, parser *cparser.CParser) {
-			ssa.ParserSetAntlrCache(parser, lexer, cache)
-		},
+		func(lexer *cparser.CLexer) { ssa.LexerSetAntlrCache(lexer, cache) },
+		func(parser *cparser.CParser) { cache.BindParser(parser) },
 		func(parser *cparser.CParser) *cparser.CompilationUnitContext {
 			return parser.CompilationUnit().(*cparser.CompilationUnitContext)
 		},
@@ -286,6 +302,20 @@ func (b *astbuilder) getDefaultValue(ityp ssa.Type, depth int, nodes *int, path 
 			})
 			if !utils.IsNil(obj) {
 				obj.SetType(ityp)
+				// An inline array or struct is part of the enclosing object,
+				// not a pointer field. Keep its typed storage initialization
+				// in the IR so a later value-copy also copies the subobject.
+				for i, key := range typ.Keys {
+					field := cStructObjectType(typ.FieldTypes[i])
+					if field == nil || (field.Kind != ssa.SliceTypeKind && field.Kind != ssa.StructTypeKind) {
+						continue
+					}
+					if child, ok := ssa.GetLatestMemberByKey(obj, key); ok {
+						addr := b.fieldAddress(obj, key, field)
+						// This sets up storage; it is not a source-level write.
+						ssa.RecordMemoryWrite(child, addr, child, field, b.EmitConstInst(int64(0)))
+					}
+				}
 				return obj
 			}
 		}
@@ -293,7 +323,13 @@ func (b *astbuilder) getDefaultValue(ityp ssa.Type, depth int, nodes *int, path 
 	case ssa.PointerKind:
 		// An uninitialized C pointer is NULL, not the integer 0.
 		return b.EmitConstInstNil()
-	case ssa.ObjectTypeKind, ssa.InterfaceTypeKind, ssa.SliceTypeKind, ssa.MapTypeKind:
+	case ssa.SliceTypeKind:
+		if t := cStructObjectType(ityp); t != nil && t.Len > 0 {
+			size := b.EmitConstInst(t.Len)
+			return b.EmitMakeBuildWithType(ityp, size, size)
+		}
+		return b.EmitMakeBuildWithType(ityp, nil, nil)
+	case ssa.ObjectTypeKind, ssa.InterfaceTypeKind, ssa.MapTypeKind:
 		return b.EmitMakeBuildWithType(ityp, nil, nil)
 	default:
 		return b.EmitConstInst(0)

@@ -280,6 +280,10 @@ fragment Unicode_Escape_Sequence
     ;
 
 // Source: §6.4.3 Identifiers
+KW_NOT : 'not' ;
+KW_RECORD : 'record' ;
+KW_REQUIRED : 'required' ;
+
 Simple_Identifier
     : Available_Identifier
     | Escaped_Identifier
@@ -451,8 +455,7 @@ fragment Hexadecimal_Escape_Sequence
 
 // Source: §6.4.5.6 String literals
 String_Literal
-    : Regular_String_Literal
-    | Verbatim_String_Literal
+    : (Regular_String_Literal | Verbatim_String_Literal) ([uU] '8')?
     ;
 
 fragment Regular_String_Literal
@@ -532,7 +535,7 @@ mode DEFAULT_MODE;
 // ║     ;
 // ║ 
 Regular_Interpolation_Format
-    : ':' Interpolated_Regular_String_Element+ { p.LookAheadIsRBrace1() }? { p.PeekModeIsIrsCont() }? { l.WrapToken(); }
+    : ':' { p.PeekModeIsIrsCont() }? Interpolated_Regular_String_Element+ { p.LookAheadIsRBrace1() }? { l.WrapToken(); }
     ;
 
 mode IRS_CONT;
@@ -603,7 +606,7 @@ mode DEFAULT_MODE;
 // ║     ;
 // ║ 
 Verbatim_Interpolation_Format
-    : ':' Interpolated_Verbatim_String_Element+ { p.LookAheadIsRBrace1() }? { p.PeekModeIsIvsCont() }? { l.WrapToken(); }
+    : ':' { p.PeekModeIsIvsCont() }? Interpolated_Verbatim_String_Element+ { p.LookAheadIsRBrace1() }? { l.WrapToken(); }
     ;
 
 mode IVS_CONT;
@@ -654,14 +657,14 @@ mode IRS_CONT;
 
 // ║ Added ║
 Interpolated_Regular_Solitary_LBrace
-    : { p.LookAheadIsNotLBrace2() }? '{' -> type(TK_LBRACE), pushMode(DEFAULT_MODE)
+    : '{' { p.LookAheadIsNot(1, '{') }? -> type(TK_LBRACE), pushMode(DEFAULT_MODE)
     ;
 
 mode IVS_CONT;
 
 // ║ Added ║
 Interpolated_Verbatim_Solitary_LBrace
-    : { p.LookAheadIsNotLBrace2() }? '{' -> type(TK_LBRACE), pushMode(DEFAULT_MODE)
+    : '{' { p.LookAheadIsNot(1, '{') }? -> type(TK_LBRACE), pushMode(DEFAULT_MODE)
     ;
 
 mode DEFAULT_MODE;

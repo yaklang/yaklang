@@ -1,0 +1,70 @@
+desc(
+	mode: "source"
+	language: "rust"
+	title: "源码匹配：硬编码 Basic 认证头"
+	title_zh: "源码匹配：硬编码 Basic 认证头"
+	type: vuln
+	level: "middle"
+	rule_id: "rust-hardcoded-basic-auth"
+	risk: "hardcoded-credentials"
+	cwe: "CWE-798"
+	desc: <<<DESC
+### 规则说明
+检测到 `Authorization` 头或 `HeaderValue::from_static` 中使用字面量
+`Basic <base64>`。Basic 认证只是把用户名和口令做 Base64 编码，解码后就是
+明文凭据；写入源码等于把账号口令随代码一起分发。
+
+### 风险类型
+hardcoded-credentials
+
+### 影响
+攻击者可从源码、Git 历史或镜像中还原用户名和口令，访问对应 API、后台
+或内部服务。凭据还可能被复用到其他系统。
+
+### 检测方式
+源码正则匹配 `Authorization` 头或 HeaderValue::from_static("Basic ...")
+后跟至少 8 个 Base64 字符的字面量。使用 `format!("Basic {}", encoded)`
+或在运行时从密钥管理服务构造认证头时不会命中。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+不要把 Basic 凭据写入源码。改为从环境变量或密钥管理服务加载用户名和
+口令，并在运行时编码；优先使用短期令牌或双向 TLS 取代长期 Basic 凭据。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-798](https://cwe.mitre.org/data/definitions/798.html)
+[CWE-522](https://cwe.mitre.org/data/definitions/522.html)
+REFERENCE
+	alert_min: 1
+	"file://basic_auth.rs": <<<POS
+use reqwest::header::HeaderValue;
+
+fn auth_header() -> HeaderValue {
+    HeaderValue::from_static("Basic dXNlcjpwYXNzd29yZA==")
+}
+
+fn request_header() -> (&'static str, &'static str) {
+    ("Authorization", "Basic dXNlcjpwYXNzd29yZA==")
+}
+POS
+	"safefile://basic_auth_safe.rs": <<<NEG
+use reqwest::header::HeaderValue;
+
+fn auth_header(encoded: &str) -> HeaderValue {
+    HeaderValue::from_str(&format!("Basic {}", encoded)).unwrap()
+}
+
+fn request_header(encoded: String) -> (String, String) {
+    ("Authorization".to_string(), format!("Basic {}", encoded))
+}
+NEG
+)
+
+${*.rs}.pattern_regex(/(?i)(?:authorization["']?\s*[,:=]\s*["']Basic\s+|HeaderValue::from_static\s*\(\s*"Basic\s+)[A-Za-z0-9+\/=]{8,}/) as $hit
+alert $hit for {
+	level: "middle",
+	title: "Rust: hardcoded Basic authorization header",
+	title_zh: "Rust：硬编码 Basic 认证头",
+	message: "检测到 Basic 认证头使用字面量凭据，请改用运行时加载的密钥。",
+	risk: "hardcoded-credentials",
+}

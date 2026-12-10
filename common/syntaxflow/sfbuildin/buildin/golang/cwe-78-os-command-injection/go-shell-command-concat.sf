@@ -1,8 +1,8 @@
 desc(
-	mode: "struct"
+	mode: "ssa"
 	language: "golang"
-	title: "结构匹配：Golang shell command injection"
-	title_zh: "结构匹配：Go shell 命令注入"
+	title: "数据流：Golang shell command injection"
+	title_zh: "数据流：Go shell 命令注入"
 	type: vuln
 	level: "high"
 	risk: "command-injection"
@@ -11,7 +11,7 @@ desc(
 `exec.Command("sh", "-c", ...)` 把请求参数拼进 shell 字符串。参数里的 `;`、`|` 可以执行额外命令。
 
 ### 检测方式
-命令名是 `sh`/`bash`/`cmd`/`powershell`，参数里有 `-c`，命令字符串受请求数据影响。
+按位置检查 shell、执行标志及命令字符串，回溯命令字符串到请求输入。
 DESC
 	solution: <<<SOLUTION
 - 用参数列表执行命令，不要经过 shell。
@@ -20,8 +20,17 @@ SOLUTION
 	alert_min: 1
 	rule_id: "c1a6cf43-e697-443f-b7f2-26ea69b7f16c"
 )
-exec.Command(* as $shell, * as $flag, * as $cmd) as $call
-$call?{have: /(?i)["'](sh|bash|cmd|powershell|pwsh)["']/}?{have: /-c/} as $hit
+<include('golang-user-input')> as $input
+exec?{<fullTypeName>?{have: "os/exec"}} as $exec
+$exec.Command() as $candidate
+$candidate?{<self><getActualParams><slice(index=0)>?{have: /(?i)^"?(?:[^"]*\/)?(sh|bash|cmd|powershell|pwsh)"?$/}} as $shell
+$shell?{<self><getActualParams><slice(index=1)>?{have: /^"?-c"?$/}} as $command
+$command?{<self><getActualParams><slice(index=2)> #{until: `* & $input`}->} as $hit
+
+$exec.CommandContext() as $contextCandidate
+$contextCandidate?{<self><getActualParams><slice(index=1)>?{have: /(?i)^"?(?:[^"]*\/)?(sh|bash|cmd|powershell|pwsh)"?$/}} as $contextShell
+$contextShell?{<self><getActualParams><slice(index=2)>?{have: /^"?-c"?$/}} as $contextCommand
+$contextCommand?{<self><getActualParams><slice(index=3)> #{until: `* & $input`}->} as $hit
 alert $hit for {
 	level: "high",
 	title: "Golang shell command injection",
@@ -31,7 +40,7 @@ alert $hit for {
 
 desc(
 	lang: golang
-	alert_min: 1
+	alert_exact: 1
 	'file://main.go': <<<POS
 package main
 
@@ -44,6 +53,7 @@ import (
 
 func ping(w http.ResponseWriter, r *http.Request) {
 	host := r.URL.Query().Get("host") // wb:source id=src
+	exec.Command("sh", "-c", "ls -l")
 	exec.Command("sh", "-c", "ping -c 1 "+host).Run() // wb:sink id=sink
 }
 
@@ -77,6 +87,7 @@ func ping(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad host", http.StatusBadRequest)
 		return
 	}
+	exec.Command("sh", "-c", "ls -l")
 	exec.Command("ping", "-c", "1", host).Run() // wb:sink id=sink
 }
 

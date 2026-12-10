@@ -1163,8 +1163,9 @@ func (r *httpFuzzerRun) handleExecutionMode() error {
 
 	//maxBodySize := 5 * 1024 * 1024
 	maxBodySize := consts.GetGlobalMaxContentLength()
-	if req.GetMaxBodySize() > 1024 && req.GetMaxBodySize() < 10*1024*1024 {
-		maxBodySize = uint64(req.MaxBodySize)
+	// 页面上的响应体长度限制只能再收紧，不能把全局配置放宽。否则全局 1MB 时，默认 5MB 会让超大响应标记丢失。
+	if reqSize := uint64(req.GetMaxBodySize()); reqSize > 1024 && reqSize < maxBodySize {
+		maxBodySize = reqSize
 	}
 
 	fuzzerRequestSwg := utils.NewSizedWaitGroup(int(concurrent))
@@ -1916,6 +1917,12 @@ func (r *httpFuzzerRun) handleExecutionMode() error {
 			rsp.TaskId = int64(taskID)
 			// yakit.SaveWebFuzzerResponse(s.GetProjectDatabase(), int(task.ID), result.LowhttpResponse.Uuid, rsp)
 			yakit.SaveWebFuzzerResponseEx(int(task.ID), rsp.HiddenIndex, rsp)
+			// 流式响应的最终包默认不发，避免整段替换已增量渲染的正文。
+			// 超大标记和落盘路径只在这包上，不发则 Web Fuzzer 没有「完整响应」。
+			if skipSendForSSEFinal && rsp.IsTooLargeResponse {
+				skipSendForSSEFinal = false
+				rsp.RandomChunkedData = nil
+			}
 			err := feedbackResponse(rsp, false, skipSendForSSEFinal)
 			if du := time.Now().Sub(feedbackNormalResponseStart); du > time.Second {
 				log.Warnf("feedbackNormalResponse cost too much time, try investigate it, cost: %v", du)

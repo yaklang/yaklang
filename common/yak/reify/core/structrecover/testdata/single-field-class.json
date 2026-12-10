@@ -1,0 +1,47 @@
+{
+  "name": "single-field-class",
+  "language": "cpp",
+  "pointer_size": 8,
+  "lowir": [
+    "target: unknown/amd64 (64-bit, little-endian)",
+    "frame: sp=rsp fp=rbp flags=rflags saved=rbp,rbx,r12,r13,r14,r15 growth=-1",
+    "registers: naming=x86 width=64 flags=rflags flags_width=64 args=rdi,rsi,rdx,rcx,r8,r9 return=rax",
+    "function _ZN5Gamma3setEm @ 0x401000",
+    "block b1 @ 0x401000",
+    "  0x401000  v1:ptr64 = read_register %rdi [read_register]",
+    "  0x401000  v2:i64 = constant 0x8",
+    "  0x401000  v3:ptr64 = add v1, v2",
+    "  0x401000  v4:i64 = constant 0x1",
+    "  0x401000  store v3, v4 [write_memory]",
+    "  0x401000  return [may_trap, unknown]"
+  ],
+  "ssair": [
+    "_ZN5Gamma3setEm <ptr64> (1) arg0",
+    "type: () -> any",
+    "entry_0: (<nil condition>)",
+    "\t<i64> t2    = <i64> 8",
+    "\t<ptr64> t3  = <ptr64> arg0 add <i64> 8",
+    "\t<i64> t4    = <i64> 1",
+    "\t<number> t5 = <number> 0",
+    "\tret <any> t6"
+  ],
+  "source": [
+    "struct Gamma { uint64_t pad; uint64_t value; };",
+    "void Gamma::set(uint64_t v) { value = v; }"
+  ],
+  "expected": {
+    "structs": [
+      {
+        "size": 16,
+        "members": 1,
+        "fields": [
+          {
+            "offset": 8,
+            "size": 8,
+            "kind": "int"
+          }
+        ]
+      }
+    ]
+  }
+}

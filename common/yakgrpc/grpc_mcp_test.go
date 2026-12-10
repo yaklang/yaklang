@@ -13,7 +13,6 @@ import (
 	"github.com/yaklang/gorm"
 	"github.com/yaklang/yaklang/common/consts"
 	"github.com/yaklang/yaklang/common/log"
-	"github.com/yaklang/yaklang/common/mcp"
 	mcpclient "github.com/yaklang/yaklang/common/mcp/mcp-go/client"
 	rawmcp "github.com/yaklang/yaklang/common/mcp/mcp-go/mcp"
 	"github.com/yaklang/yaklang/common/schema"
@@ -22,18 +21,17 @@ import (
 	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
 )
 
-// 测试前设置
-func init() {
-	mcp.RegisterNewLocalClient(func(locals ...bool) (mcp.YakClientInterface, error) {
-		client, err := NewLocalClient(locals...)
-		if err != nil {
-			return nil, err
+// cleanupMCPTestClientHistory removes only the call-history rows written by a
+// named test client. Tests own the rows they create instead of relying on a
+// later cleanup pass over the whole profile database.
+func cleanupMCPTestClientHistory(t *testing.T, clientName string) {
+	t.Helper()
+	t.Cleanup(func() {
+		db := consts.GetGormProfileDatabase()
+		if db == nil || !db.HasTable(&schema.MCPToolCallHistory{}) {
+			return
 		}
-		v, ok := client.(mcp.YakClientInterface)
-		if !ok {
-			return nil, utils.Error("failed to cast client to yakgrpc.Client")
-		}
-		return v, nil
+		require.NoError(t, db.Unscoped().Where("client_name = ?", clientName).Delete(&schema.MCPToolCallHistory{}).Error)
 	})
 }
 
@@ -180,6 +178,8 @@ func TestGRPC_StartMcpServer_DefaultPort(t *testing.T) {
 }
 
 func TestGRPC_StartMcpServer_WithAITool(t *testing.T) {
+	yakit.RequireIsolatedYakitHome(t)
+	cleanupMCPTestClientHistory(t, "test-mcp-aitool-client")
 	client, err := NewLocalClient()
 	require.NoError(t, err)
 
@@ -301,6 +301,8 @@ cli.String("url", cli.setRequired(true))
 }
 
 func TestGRPC_StartMcpServer_ProjectDatabaseTools(t *testing.T) {
+	yakit.RequireIsolatedYakitHome(t)
+	cleanupMCPTestClientHistory(t, "test-mcp-project-database-client")
 	client, err := NewLocalClient()
 	require.NoError(t, err)
 
@@ -496,6 +498,8 @@ func TestGRPC_StartMcpServer_ProjectDatabaseTools(t *testing.T) {
 }
 
 func TestGRPC_StartMcpServer_FollowsProjectSwitchFromDefault(t *testing.T) {
+	yakit.RequireIsolatedYakitHome(t)
+	cleanupMCPTestClientHistory(t, "test-mcp-project-follow-client")
 	client, err := NewLocalClient()
 	require.NoError(t, err)
 

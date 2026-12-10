@@ -1,0 +1,72 @@
+desc(
+	mode: "source"
+	language: "rust"
+	title: "源码匹配：临时文件 exists 后操作（TOCTOU）"
+	title_zh: "源码匹配：临时文件 exists 后操作（TOCTOU）"
+	type: audit
+	level: "low"
+	rule_id: "rust-temp-exists-race"
+	risk: "symlink-toctou"
+	cwe: "CWE-367"
+	desc: <<<DESC
+### 规则说明
+检测到先用 `path.exists()` 判断，再在同一代码块内删除或创建文件。
+检查和使用之间存在时间窗口，攻击者可以在窗口内替换路径为符号链接或
+删除/创建文件，导致进程操作了非预期目标。
+
+### 风险类型
+symlink-toctou
+
+### 影响
+在共享临时目录或攻击者可写目录中，TOCTOU 可能造成任意文件覆盖、删除
+或权限提升。是否可利用取决于路径来源和进程权限。
+
+### 检测方式
+源码正则匹配 if ...exists() { ... remove_file/File::create/OpenOptions... }
+的结构。直接调用 `remove_file` 并处理 `NotFound`，或使用
+`create_new(true)` 的代码不会命中；这是一条审计规则。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+不要先检查再操作。删除时直接调用 `remove_file` 并忽略 `NotFound`；创建
+时使用 OpenOptions::new().create_new(true)；需要目录时使用
+`tempfile::tempdir()`，由库保证原子性和权限。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-367](https://cwe.mitre.org/data/definitions/367.html)
+[CWE-377](https://cwe.mitre.org/data/definitions/377.html)
+REFERENCE
+	alert_min: 1
+	"file://temp_race.rs": <<<POS
+use std::fs;
+use std::path::Path;
+
+fn cleanup(path: &Path) {
+    if path.exists() {
+        fs::remove_file(path).unwrap();
+    }
+}
+POS
+	"safefile://temp_race_safe.rs": <<<NEG
+use std::fs;
+use std::io::ErrorKind;
+use std::path::Path;
+
+fn cleanup(path: &Path) -> std::io::Result<()> {
+    match fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(err) if err.kind() == ErrorKind::NotFound => Ok(()),
+        Err(err) => Err(err),
+    }
+}
+NEG
+)
+
+${*.rs}.pattern_regex(/(?s)\bif\s+(?:[A-Za-z_][\w\.]*\s*\.\s*)?exists\s*\(\s*\)\s*\{[\s\S]{0,400}?(?:remove_file|remove_dir_all|File::create|OpenOptions::new)\s*\(/) as $hit
+alert $hit for {
+	level: "low",
+	title: "Rust: TOCTOU between exists() and file operation",
+	title_zh: "Rust：exists() 与文件操作之间的 TOCTOU",
+	message: "检测到先 exists() 再删除/创建文件，请改用原子 API 并处理 NotFound。",
+	risk: "symlink-toctou",
+}

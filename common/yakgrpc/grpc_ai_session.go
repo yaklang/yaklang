@@ -73,6 +73,7 @@ func (s *Server) QueryAISession(ctx context.Context, req *ypb.QueryAISessionRequ
 			Source:            item.Source,
 			IMSourceMeta:      imMeta,
 			IsRunning:         s.isAISessionRunning(item.SessionID),
+			WorkSpaceId:       item.WorkSpaceID,
 		})
 	}
 

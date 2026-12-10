@@ -25,6 +25,9 @@
 
 parser grammar CPPParser;
 
+@parser::adaptivePredict {}
+@parser::structmembers { disableFastPrediction bool }
+
 options {
     superClass = CPPParserBase;
     tokenVocab = CPPLexer;
@@ -474,6 +477,11 @@ declSpecifier
 
 declSpecifierSeq
     : declSpecifier+? attributeSpecifierSeq?
+    // Local patch: GNU macros expand to `[[gnu::always_inline]] inline
+    // __attribute__((flatten)) static`, so an attribute may lead the sequence
+    // and appear between declaration specifiers. Kept as a separate alternative
+    // so the common shape keeps its original parse tree.
+    | attributeSpecifierSeq declSpecifier (attributeSpecifierSeq? declSpecifier)* attributeSpecifierSeq?
     ;
 
 storageClassSpecifier

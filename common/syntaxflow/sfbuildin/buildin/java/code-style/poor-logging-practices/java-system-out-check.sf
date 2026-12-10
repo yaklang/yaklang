@@ -1,5 +1,6 @@
 desc(
 	mode: "struct"
+	type: audit
 	language: "java"
 	title_zh: "结构匹配：审计Java 使用System.out输出流"
 	title: "结构匹配：Audit Java Usage of System.out Output Stream"
@@ -63,11 +64,11 @@ alert $out for {
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 public class Example {
-private static final Logger logger = LoggerFactory.getLogger(Example.class);
-public static void main(String[] args) {
-logger.info("This is an info message");
-logger.debug("This is a debug message");
-}
+    private static final Logger logger = LoggerFactory.getLogger(Example.class);
+    public static void main(String[] args) {
+        logger.info("This is an info message");
+        logger.debug("This is a debug message");
+    }
 }
 ```
 SOLUTION
@@ -81,9 +82,9 @@ SOLUTION
 2. **触发场景**
 ```java
 public class Main {
-public static void main(String[] args) {
-System.out.println("Debugging information");
-}
+    public static void main(String[] args) {
+        System.out.println("Debugging information");
+    }
 }
 ```
 上述代码展示了如何通过System.out输出调试信息，这种方式不适合生产环境。

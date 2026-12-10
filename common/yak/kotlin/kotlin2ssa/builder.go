@@ -6,6 +6,7 @@ import (
 
 	"github.com/yaklang/yaklang/common/utils"
 	fi "github.com/yaklang/yaklang/common/utils/filesys/filesys_interface"
+	"github.com/yaklang/yaklang/common/yak/antlr4util/seeddfa"
 	kotlinparser "github.com/yaklang/yaklang/common/yak/kotlin/parser"
 	"github.com/yaklang/yaklang/common/yak/ssa"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
@@ -44,16 +45,33 @@ func (s *SSABuilder) GetLanguage() ssaconfig.Language {
 	return ssaconfig.KOTLIN
 }
 
+// CompileUnitDependencyGraphComplete reports false: kotlin2ssa has no
+// package/import graph, and a JVM classpath is resolved outside the scanned
+// tree, so reachability cannot be computed without guessing.
+//
+// TODO(entry-reachability): derive package units and import edges the way
+// java2ssa does, then return true. Until then the engine compiles every Kotlin
+// unit even when entry files are set.
+func (*SSABuilder) CompileUnitDependencyGraphComplete() bool { return false }
+
+func (*SSABuilder) GetRuleLanguages() []ssaconfig.Language {
+	return nil
+}
+
 func (s *SSABuilder) WrapWithPreprocessedFS(fs fi.FileSystem, _ bool) fi.FileSystem {
 	return fs
 }
 
 func (s *SSABuilder) GetAntlrCache() *ssa.AntlrCache {
-	return s.CreateAntlrCache(kotlinparser.GetKotlinLexerSerializedATN(), kotlinparser.GetKotlinParserSerializedATN())
+	return seeddfa.NewCache(kotlinparser.GetKotlinLexerATN(), kotlinparser.GetKotlinParserATN(), kotlinparser.GetKotlinParserSerializedATN(), &seeddfa.Kotlin)
 }
 
 func (s *SSABuilder) ParseAST(src string, cache *ssa.AntlrCache) (ssa.FrontAST, error) {
-	return Frontend(src, cache)
+	tree, err := Frontend(src, cache)
+	if tree != nil {
+		tree.GetParser().(*kotlinparser.KotlinParser).ReleaseParseState()
+	}
+	return tree, err
 }
 
 func (s *SSABuilder) BuildFromAST(raw ssa.FrontAST, builder *ssa.FunctionBuilder) error {

@@ -19,6 +19,8 @@ type packetLocation struct {
 	iface                               int
 	recordOffset, dataOffset, endOffset int64
 	hasTimestamp                        bool
+	prefix                              []byte
+	suffix                              []byte
 }
 
 type captureInterface struct {
@@ -33,6 +35,7 @@ type captureInterface struct {
 
 type packetReader struct {
 	read          func() ([]byte, gopacket.CaptureInfo, error)
+	readClassic   func() ([16]byte, []byte, gopacket.CaptureInfo, error)
 	ng            *pcapgo.NgReader
 	positions     *ngLocationInput
 	link          layers.LinkType
@@ -63,7 +66,7 @@ func newPacketReader(file *os.File) (*packetReader, error) {
 		if err != nil {
 			return nil, err
 		}
-		r.read, r.link = classic.ReadPacketData, classic.LinkType()
+		r.readClassic, r.link = classic.ReadPacketWithHeader, classic.LinkType()
 		resolution := byte(6)
 		if value := binary.LittleEndian.Uint32(magic[:]); value == 0xa1b23c4d || value == 0x4d3cb2a1 {
 			resolution = 9
@@ -74,14 +77,27 @@ func newPacketReader(file *os.File) (*packetReader, error) {
 }
 
 func (r *packetReader) next() ([]byte, gopacket.CaptureInfo, packetLocation, error) {
+	if r.ng == nil {
+		hdr, raw, ci, err := r.readClassic()
+		if err != nil {
+			return nil, ci, packetLocation{}, err
+		}
+		prefix := make([]byte, 16)
+		copy(prefix, hdr[:])
+		loc := packetLocation{
+			recordOffset: r.classicOffset,
+			dataOffset:   r.classicOffset + 16,
+			endOffset:    r.classicOffset + 16 + int64(len(raw)),
+			hasTimestamp: true,
+			prefix:       prefix,
+			suffix:       emptyBlob,
+		}
+		r.classicOffset = loc.endOffset
+		return raw, ci, loc, nil
+	}
 	raw, ci, err := r.read()
 	if err != nil {
 		return nil, ci, packetLocation{}, err
-	}
-	if r.ng == nil {
-		loc := packetLocation{recordOffset: r.classicOffset, dataOffset: r.classicOffset + 16, endOffset: r.classicOffset + 16 + int64(len(raw)), hasTimestamp: true}
-		r.classicOffset = loc.endOffset
-		return raw, ci, loc, nil
 	}
 	if len(r.positions.packets) == 0 {
 		return nil, ci, packetLocation{}, fmt.Errorf("pcapdb: pcapng packet location missing")
@@ -226,6 +242,11 @@ func (r *ngLocationInput) nextBlock() error {
 			loc.iface = int(r.order.Uint32(r.buffer[8:12]))
 		}
 		loc.dataOffset = r.offset + 28
+		capLen := int(r.order.Uint32(r.buffer[20:24]))
+		if capLen >= 0 && 28+capLen <= int(length)-4 {
+			loc.prefix = append([]byte(nil), r.buffer[:28]...)
+			loc.suffix = append([]byte(nil), r.buffer[28+capLen:length]...)
+		}
 		r.packets = append(r.packets, loc)
 	case 3:
 		if length < 16 {

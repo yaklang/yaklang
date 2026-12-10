@@ -1,0 +1,80 @@
+desc(
+	mode: "source"
+	language: "cpp"
+	title: "源码匹配：C++ libcurl 请求变量中的 URL"
+	title_zh: "源码匹配：C++ libcurl 使用变量中的 URL"
+	type: vuln
+	level: "middle"
+	rule_id: "cpp-curl-dynamic-url"
+	risk: "ssrf"
+	cwe: "CWE-918"
+	desc: <<<DESC
+### 规则说明
+检测到 curl_easy_setopt(curl, CURLOPT_URL, ...) 的 URL 参数不是字符串字面量。libcurl 会按
+传入的 URL 发起请求，协议、主机和端口都由该字符串决定；如果它来自请求参数或配置，攻击者
+可以让服务访问回环地址、内网网段、云元数据接口或任意外部主机。
+
+### 风险类型
+ssrf
+
+### 影响
+攻击者可以借助服务所在网络的访问权限探测内网端口、读取云实例凭据、访问只监听在本机的管理
+接口，或把服务当作请求代理隐藏真实来源。
+
+### 检测方式
+源码模式正则按参数位置匹配 `curl_easy_setopt` 的 `CURLOPT_URL`，URL 参数以引号开头时不命中。
+curl_easy_setopt(curl, CURLOPT_URL, "https://api.example.com/health") 不会告警；
+curl_easy_setopt(curl, CURLOPT_URL, user_url.c_str()) 会告警。URL 来自常量变量时同样是告警，
+需要人工确认其来源。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+不要直接请求用户给出的 URL。使用固定的主机白名单，并在发起请求前解析、校验目标地址：
+
+```cpp
+std::string checked_url(const std::string& user_url) {
+    auto parsed = parse_url(user_url);
+    if (!parsed || allowed_hosts.count(parsed->host) == 0) {
+        throw std::invalid_argument("host is not allowed");
+    }
+    if (is_private_address(parsed->host)) {
+        throw std::invalid_argument("private address is not allowed");
+    }
+    return parsed->normalized;
+}
+```
+
+仅校验字符串前缀不够：http://allowed.example@169.254.169.254/、重定向和 DNS 重绑定都能绕过。
+应禁止跟随重定向，或对每一跳重新校验，并在网络层限制服务可访问的地址范围。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-918](https://cwe.mitre.org/data/definitions/918.html)
+[OWASP SSRF Prevention Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Server_Side_Request_Forgery_Prevention_Cheat_Sheet.html)
+[curl_easy_setopt: CURLOPT_URL](https://curl.se/libcurl/c/CURLOPT_URL.html)
+REFERENCE
+	alert_num: 1
+	"file://curl_dynamic_url.cpp": <<<POS
+#include <curl/curl.h>
+#include <string>
+
+CURLcode fetch_user_url(CURL* curl, const std::string& user_url) {
+    return curl_easy_setopt(curl, CURLOPT_URL, user_url.c_str());
+}
+POS
+	"safefile://curl_literal_url.cpp": <<<NEG
+#include <curl/curl.h>
+
+CURLcode fetch_health(CURL* curl) {
+    return curl_easy_setopt(curl, CURLOPT_URL, "https://api.example.com/health");
+}
+NEG
+)
+
+${/\.(?:cpp|cc|cxx|hpp|hxx|hh|h)$/}.pattern_regex(/(?m)^[ \t]*(?:[^\/\s*"][^\n"]*?)?\bcurl_easy_setopt\s*\(\s*[^,()\n]+,\s*CURLOPT_URL\s*,\s*[^"\s]/) as $hit
+alert $hit for {
+	level: "middle",
+	title: "C++: libcurl request to a dynamic URL",
+	title_zh: "C++：libcurl 请求动态 URL",
+	message: "检测到 CURLOPT_URL 来自变量，请确认目标主机是否经过白名单与内网地址校验。",
+	risk: "ssrf",
+}

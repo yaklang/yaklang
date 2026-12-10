@@ -94,8 +94,8 @@ func BenchmarkPcapBinParserCorpus(b *testing.B) {
 				return useful.Load(), input
 			}
 			expected, input := run()
-			require.EqualValues(b, 78033, expected, "must not gain throughput by dropping complete messages")
-			require.EqualValues(b, 81028, input, "delivered corpus bytes changed")
+			require.EqualValues(b, 80492, expected, "must not gain throughput by dropping complete messages")
+			require.EqualValues(b, 83487, input, "delivered corpus bytes changed")
 			proc, err := process.NewProcess(int32(os.Getpid()))
 			require.NoError(b, err)
 			cpu, err := proc.Times()

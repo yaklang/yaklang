@@ -1,0 +1,105 @@
+desc(
+	mode: "source"
+	language: "cpp"
+	title: "源码匹配：C++ libzip 条目名直接拼接解压路径"
+	title_zh: "源码匹配：C++ libzip 条目名直接拼接解压路径"
+	type: vuln
+	level: "middle"
+	rule_id: "cpp-zip-entry-name-unescaped"
+	risk: "path-traversal"
+	cwe: "CWE-22"
+	desc: <<<DESC
+### 规则说明
+检测到 `zip_get_name`、`zip_file_get_name` 的返回值与目录字符串在同一个表达式中用 `+` 拼接。
+libzip 返回的是压缩包内记录的原始条目名，攻击者可以把条目名构造成 `../../etc/cron.d/x` 或
+`/etc/passwd`；拼接后如果直接 `fopen`/`ofstream` 写入，解压过程就会覆盖目标目录之外的文件
+（zip slip）。
+
+### 风险类型
+path-traversal
+
+### 影响
+攻击者可以覆盖应用配置、计划任务、动态库或 Web 目录下的脚本，进而读取敏感文件，或在服务
+重启、请求命中时执行任意代码。
+
+### 检测方式
+源码模式正则要求同一行内出现 `zip_get_name(...)`/`zip_file_get_name(...)` 调用和 `+` 拼接，
+覆盖 out_dir + "/" + zip_get_name(...) 与 `zip_get_name(...) + "/name"` 两种顺序。先把条目名
+存进变量、校验后再拼接的写法不会命中；zip_name_locate(archive, "manifest.json", 0) 这类
+固定条目名也不会命中。跨行拼接和 `zip_stat` 结构体字段需要人工审计，因此命中只说明条目名
+未经处理就进入了路径表达式。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+拼接前校验条目名：拒绝绝对路径、`..` 分量和盘符，并确认规范化结果仍位于解压目录内：
+
+```cpp
+const char* raw = zip_get_name(archive, index, 0);
+if (raw == nullptr) {
+    return ERROR_BAD_ENTRY;
+}
+std::filesystem::path entry(raw);
+if (entry.is_absolute() || entry.native().rfind("..", 0) == 0) {
+    return ERROR_UNSAFE_ENTRY;
+}
+auto target = std::filesystem::weakly_canonical(output_dir / entry);
+if (target.lexically_relative(output_dir).native().rfind("..", 0) == 0) {
+    return ERROR_UNSAFE_ENTRY;
+}
+```
+
+更稳妥的做法是忽略压缩包内的路径，只按白名单或随机文件名写出内容；需要保留目录结构时，
+逐段校验每个分量，不要只检查完整字符串里是否包含 `..`。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-22](https://cwe.mitre.org/data/definitions/22.html)
+[libzip: zip_get_name](https://libzip.org/documentation/zip_get_name.html)
+[Zip Slip](https://security.snyk.io/research/zip-slip-vulnerability)
+REFERENCE
+	alert_num: 2
+	"file://zip_slip.cpp": <<<POS
+#include <zip.h>
+#include <string>
+
+std::string entry_target(const std::string& out_dir, zip_t* archive, zip_uint64_t index) {
+    return out_dir + "/" + zip_get_name(archive, index, 0);
+}
+POS
+	"file://zip_entry_first.cpp": <<<POS2
+#include <zip.h>
+#include <string>
+
+std::string entry_relative(zip_t* archive, zip_uint64_t index) {
+    return zip_get_name(archive, index, 0) + std::string("/entry");
+}
+POS2
+	"safefile://zip_slip_validated.cpp": <<<NEG
+#include <zip.h>
+#include <cstring>
+#include <string>
+
+std::string entry_target_safe(const std::string& out_dir, zip_t* archive, zip_uint64_t index) {
+    const char* entry_name = zip_get_name(archive, index, 0);
+    if (entry_name == nullptr || std::strstr(entry_name, "..") != nullptr) {
+        return {};
+    }
+    return out_dir + "/" + entry_name;
+}
+NEG
+	"safefile://zip_fixed_entry.cpp": <<<NEG2
+#include <zip.h>
+
+zip_int64_t manifest_index(zip_t* archive) {
+    return zip_name_locate(archive, "manifest.json", 0);
+}
+NEG2
+)
+
+${/\.(?:cpp|cc|cxx|hpp|hxx|hh|h)$/}.pattern_regex(/(?m)^[ \t]*(?:[^\/\s*"][^\n"]*?)?(?:[^\n]*?\b(?:zip_get_name|zip_file_get_name)\b[^\n]*?\+[^\n]*|[^\n]*?\+\s*(?:std\s*::\s*string\s*\(\s*)?\b(?:zip_get_name|zip_file_get_name)\s*\([^\n]*)/) as $hit
+alert $hit for {
+	level: "middle",
+	title: "C++: zip entry name concatenated into an output path",
+	title_zh: "C++：zip 条目名直接拼接为输出路径",
+	message: "检测到压缩包条目名未经校验就与目录拼接，请确认是否会写出到目标目录之外。",
+	risk: "path-traversal",
+}

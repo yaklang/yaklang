@@ -9,6 +9,7 @@ import (
 	"io"
 	"mime"
 	"net/http"
+	"os"
 	"reflect"
 	"strconv"
 	"strings"
@@ -23,6 +24,7 @@ import (
 	"github.com/yaklang/yaklang/common/log"
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/utils/lowhttp"
+	"github.com/yaklang/yaklang/common/utils/lowhttp/httpctx"
 	utils2 "github.com/yaklang/yaklang/common/yak/httptpl/utils"
 	"github.com/yaklang/yaklang/common/yak/yaklib/codec"
 	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
@@ -38,7 +40,49 @@ const (
 	httpPoolExtraInfoSSEIndex     = "__yak_sse_index"
 	httpPoolExtraInfoSSEHasHeader = "__yak_sse_has_header"
 	httpPoolExtraInfoSSEFinal     = "__yak_sse_final"
+	// httpPoolExtraInfoSSESpoolError marks an oversized SSE response whose disk
+	// capture failed: the in-memory packet is a preview and no complete body file
+	// was published.
+	httpPoolExtraInfoSSESpoolError = "__yak_sse_spool_error"
 )
+
+// sseSpoolFile is the file handle used to spill an oversized SSE response to
+// disk. It is an interface so tests can inject short writes and disk-full
+// errors; production always writes through utils.OpenTempFile.
+type sseSpoolFile interface {
+	io.Writer
+	io.Closer
+	Name() string
+	Sync() error
+}
+
+// sseSpoolOpenFile creates one spool file. Tests replace it to simulate a disk
+// that fails after the capture already started.
+var sseSpoolOpenFile = func(name string) (sseSpoolFile, error) {
+	return utils.OpenTempFile(name)
+}
+
+// sseSpoolWriteAll writes data and reports a short write as an error: a spool
+// file that did not take every byte cannot be published as a complete capture.
+func sseSpoolWriteAll(f sseSpoolFile, data []byte) error {
+	n, err := f.Write(data)
+	if err != nil {
+		return err
+	}
+	if n != len(data) {
+		return io.ErrShortWrite
+	}
+	return nil
+}
+
+// sseSpoolUnavailableReason turns the first spool failure into an explicit
+// marker that the captured body is a preview, not a complete response.
+func sseSpoolUnavailableReason(err error) string {
+	if err == nil {
+		return "complete capture unavailable: spool files were not written"
+	}
+	return "complete capture unavailable: " + err.Error()
+}
 
 func httpPoolIsSSERequest(reqRaw []byte) bool {
 	accept := lowhttp.GetHTTPPacketHeader(reqRaw, "Accept")
@@ -728,9 +772,10 @@ func _httpPool_DialTimeout(f float64) HttpPoolConfigOption {
 	}
 }
 
-// noFixContentLength 是一个 HTTP 连接池/批量请求配置选项，用于设置是否不自动修复 Content-Length 头
+// noFixContentLength 是一个 HTTP 连接池/批量请求配置选项，用于开启「不修复数据包」模式
 // 参数:
-//   - f: 是否禁止自动修复 Content-Length
+//   - f: 为 true 时请求报文原样发出（不修 CRLF/CL/chunked/multipart），
+//     响应报文保留服务端原始字节（不解 Content-Encoding、不修 Content-Type/Length）
 //
 // 返回值:
 //   - 一个连接池配置选项，作为可变参数传入 httpool.Pool / fuzzx 等
@@ -1364,14 +1409,40 @@ func _httpPool(i interface{}, opts ...HttpPoolConfigOption) (chan *HttpResult, e
 							sseFinalSent   atomic.Bool
 							sseHeaderBytes []byte
 
-							sseStateMu    sync.Mutex
-							sseStartTime  time.Time
-							sseLastFlush  time.Time
-							sseIndex      int
-							sseHeaderSent bool
-							sseBody       bytes.Buffer
-							sseChunks     []*RandomChunkedInfo
+							sseStateMu       sync.Mutex
+							sseStartTime     time.Time
+							sseLastFlush     time.Time
+							sseIndex         int
+							sseHeaderSent    bool
+							sseBody          bytes.Buffer
+							sseChunks        []*RandomChunkedInfo
+							sseTooLarge      bool
+							sseSpillBody     sseSpoolFile
+							sseSpillHead     string
+							sseSpillBodyPath string
+							sseSpoolErr      error
+							sseSpoolSealed   bool
 						)
+
+						// sseFailSpoolLocked keeps the first disk-capture failure and removes every
+						// spool file created so far: a truncated file must never look like a
+						// complete capture. Callers must hold sseStateMu.
+						sseFailSpoolLocked := func(err error) {
+							if err == nil || sseSpoolErr != nil {
+								return
+							}
+							sseSpoolErr = err
+							if sseSpillBody != nil {
+								_ = sseSpillBody.Close()
+								sseSpillBody = nil
+							}
+							for _, path := range []string{sseSpillHead, sseSpillBodyPath} {
+								if path != "" {
+									_ = os.Remove(path)
+								}
+							}
+							sseSpillHead, sseSpillBodyPath = "", ""
+						}
 
 						// log.Infof("start to send to %v(%v) (packet mode)", urlStr, utils.HostPort(config.Host, config.Port))
 						var host string
@@ -1519,6 +1590,48 @@ func _httpPool(i interface{}, opts ...HttpPoolConfigOption) (chan *HttpResult, e
 									}
 
 									remaining := maxTotalBody - int64(sseBody.Len())
+									if !sseSpoolSealed && config.EnableMaxContentLength && maxTotalBody > 0 && int64(sseBody.Len())+int64(len(data)) > maxTotalBody {
+										if !sseTooLarge {
+											sseTooLarge = true
+											// One spool per stream: the fuzzer runs requests concurrently and
+											// a fixed name would let two oversized responses overwrite each other.
+											spoolToken := sseStreamID
+											if spoolToken == "" {
+												spoolToken = uuid.NewString()
+											}
+											if fp, ferr := sseSpoolOpenFile("fuzzer-sse-response-header-" + spoolToken + ".txt"); ferr != nil {
+												sseFailSpoolLocked(utils.Wrap(ferr, "create SSE response header spool"))
+											} else {
+												sseSpillHead = fp.Name()
+												headerErr := sseSpoolWriteAll(fp, sseHeaderBytes)
+												if headerErr == nil {
+													headerErr = fp.Sync()
+												}
+												if closeErr := fp.Close(); headerErr == nil {
+													headerErr = closeErr
+												}
+												if headerErr != nil {
+													sseFailSpoolLocked(utils.Wrap(headerErr, "write SSE response header spool"))
+												}
+											}
+											if sseSpoolErr == nil {
+												if fp, ferr := sseSpoolOpenFile("fuzzer-sse-response-body-" + spoolToken + ".bin"); ferr != nil {
+													sseFailSpoolLocked(utils.Wrap(ferr, "create SSE response body spool"))
+												} else {
+													sseSpillBody = fp
+													sseSpillBodyPath = fp.Name()
+													if bodyErr := sseSpoolWriteAll(fp, sseBody.Bytes()); bodyErr != nil {
+														sseFailSpoolLocked(utils.Wrap(bodyErr, "write SSE response body spool"))
+													}
+												}
+											}
+										}
+										if sseSpillBody != nil {
+											if werr := sseSpoolWriteAll(sseSpillBody, data); werr != nil {
+												sseFailSpoolLocked(utils.Wrap(werr, "write SSE response body spool"))
+											}
+										}
+									}
 									if remaining <= 0 {
 										// still emit chunk update for UI even if body is truncated
 									} else {
@@ -1763,7 +1876,9 @@ func _httpPool(i interface{}, opts ...HttpPoolConfigOption) (chan *HttpResult, e
 						if rspInstance != nil {
 							// 多请求的话，要保留原样
 							rsp = rspInstance.RawPacket
-							if !rspInstance.MultiResponse {
+							// 「不修复数据包」下必须保留服务端原始响应：解码 Content-Encoding 会同时
+							// 改写 body / Content-Length 并丢掉 Content-Encoding 头，属于被禁止的修复。
+							if !rspInstance.MultiResponse && !config.NoFixContentLength {
 								if ret := lowhttp.GetHTTPPacketHeader(rspInstance.RawPacket, "Content-Encoding"); ret != "" {
 									rspFixed, _, err := lowhttp.FixHTTPResponse(rspInstance.RawPacket)
 									if len(rspFixed) > 0 && err == nil {
@@ -1776,11 +1891,14 @@ func _httpPool(i interface{}, opts ...HttpPoolConfigOption) (chan *HttpResult, e
 						// If this is SSE, the underlying lowhttp reading may time out (by design).
 						// We'll treat it as success as long as we have captured some body bytes.
 						var sseCaptured bool
+						var sseTooLargeCaptured bool
+						var sseSpoolErrCaptured error
 						if needSSEStream && sseConfirmed.Load() {
 							sseStateMu.Lock()
 							bodyBytes := append([]byte(nil), sseBody.Bytes()...)
 							chunks := append([]*RandomChunkedInfo(nil), sseChunks...)
 							headerBytes := append([]byte(nil), sseHeaderBytes...)
+							sseTooLargeCaptured = sseTooLarge
 							sseStateMu.Unlock()
 
 							if len(bodyBytes) > 0 && len(headerBytes) > 0 {
@@ -1811,6 +1929,49 @@ func _httpPool(i interface{}, opts ...HttpPoolConfigOption) (chan *HttpResult, e
 								Payloads:         payloads,
 								Tags:             nil,
 								IsFixContentType: false,
+							}
+						}
+						// Seal the spool before publishing anything: no later flush may create
+						// or extend a spool file, and sync/close must succeed before a path
+						// counts as a complete capture. A timeout ends SSE reads early and can
+						// leave rspInstance nil until the synthetic response above exists.
+						sseStateMu.Lock()
+						sseSpoolSealed = true
+						if spillBody := sseSpillBody; spillBody != nil {
+							sseSpillBody = nil
+							if syncErr := spillBody.Sync(); syncErr != nil {
+								_ = spillBody.Close()
+								sseFailSpoolLocked(utils.Wrap(syncErr, "sync SSE response body spool"))
+							} else if closeErr := spillBody.Close(); closeErr != nil {
+								sseFailSpoolLocked(utils.Wrap(closeErr, "close SSE response body spool"))
+							}
+						}
+						spoolHeadPath, spoolBodyPath := sseSpillHead, sseSpillBodyPath
+						if sseTooLargeCaptured && !(sseCaptured && rspInstance != nil) {
+							// Nothing references the capture, so drop it instead of leaving files behind.
+							sseFailSpoolLocked(errors.New("no SSE response assembled for the spool"))
+						}
+						spoolErr := sseSpoolErr
+						if sseSpoolErr != nil {
+							spoolHeadPath, spoolBodyPath = "", ""
+						}
+						sseStateMu.Unlock()
+						sseSpoolErrCaptured = spoolErr
+
+						if sseTooLargeCaptured {
+							if sseCaptured && rspInstance != nil {
+								rspInstance.TooLarge = true
+								if reqIns := rspInstance.RequestInstance; reqIns != nil {
+									httpctx.SetResponseTooLarge(reqIns, true)
+									if spoolErr == nil && spoolHeadPath != "" && spoolBodyPath != "" {
+										httpctx.SetResponseTooLargeHeaderFile(reqIns, spoolHeadPath)
+										httpctx.SetResponseTooLargeBodyFile(reqIns, spoolBodyPath)
+									} else {
+										// The preview stays in ResponseRaw; no path is published because
+										// the files on disk cannot be trusted.
+										httpctx.SetResponseTooLargeSpoolError(reqIns, sseSpoolUnavailableReason(spoolErr))
+									}
+								}
 							}
 						}
 						if rspInstance != nil && rspInstance.TraceInfo == nil {
@@ -1875,6 +2036,9 @@ func _httpPool(i interface{}, opts ...HttpPoolConfigOption) (chan *HttpResult, e
 
 							extra[httpPoolExtraInfoSSEStreamID] = sseStreamID
 							extra[httpPoolExtraInfoSSEFinal] = "1"
+							if sseSpoolErrCaptured != nil {
+								extra[httpPoolExtraInfoSSESpoolError] = sseSpoolErrCaptured.Error()
+							}
 						}
 						if config.MirrorHTTPFlow != nil {
 							copiedParams := make(map[string]string)
@@ -1934,7 +2098,10 @@ func _httpPool(i interface{}, opts ...HttpPoolConfigOption) (chan *HttpResult, e
 						if len(rsp) <= 0 {
 							finalResult.Error = utils.Error("服务端没有任何返回数据: empty response (timeout empty)")
 						}
-						if finalResult.Response == nil && rsp != nil && !config.NoFixContentLength {
+						if finalResult.Response == nil && rsp != nil {
+							// 只解析报文元信息（状态码/头/长度），不修改 rsp。
+							// 「不修复数据包」下也要解析，否则 WebFuzzer 结果表的
+							// StatusCode/Headers/BodyLength 会全空。
 							finalResult.Response, err = utils.ReadHTTPResponseFromBufioReader(bufio.NewReader(bytes.NewBuffer(rsp)), reqIns)
 							if err != nil {
 								log.Errorf("parse bytes to response failed: %s", err)

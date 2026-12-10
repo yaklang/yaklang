@@ -1,0 +1,52 @@
+desc(
+	mode: "ssa"
+	language: "bash"
+	title: "Bash：Hooks 脚本把 jq 输出交给文件操作"
+	title_zh: "Hooks 脚本把 jq 输出交给文件操作"
+	type: vuln
+	level: "middle"
+	rule_id: "source-config-hooks-sensitive-file-access-bash"
+	risk: "information-exposure"
+	desc: <<<DESC
+### 规则说明
+Hook 输入经 jq 处理后直接流入文件操作，未检查是否访问敏感文件。Claude Code 与 Cursor hooks 收到的 JSON 输入可能引用 ~/.ssh/*、~/.aws/credentials、.env 等敏感文件。
+
+### 风险类型
+敏感信息泄露（information-exposure）
+
+### 影响
+应用可能暴露内部路径、环境信息或敏感数据，攻击者可借此收集攻击面。
+
+### 检测方式
+Bash 语法解析：追踪 jq 命令替换的结果，命中把该结果以未加引号方式传给
+`cat`、`rm`、`cp`、`mv` 等文件操作的链路。
+
+### 参考
+- CWE-538
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+使用 realpath 与校验逻辑过滤或阻断对敏感路径的访问，再做文件操作。
+SOLUTION
+	alert_min: 1
+	"file://pos.sh": <<<POS
+payload=$(cat payload.json | jq -r .command)
+rm $payload
+cp $payload /tmp/out
+POS
+	"safefile://neg.sh": <<<NEG
+payload=$(cat payload.json | jq -r .command)
+rm "$payload"
+cat payload.json | jq -r .command
+NEG
+)
+
+/^(cat|rm|cp|mv)$/ as $op
+$op(* as $argv) as $call
+$argv?{have: /@bash\.param-fields/, /(^|[^A-Za-z0-9_])jq\(/} as $hit
+alert $hit for {
+	level: "middle",
+	title: "检测到 Hooks 配置访问敏感文件",
+	title_zh: "检测到 Hooks 配置访问敏感文件",
+	message: "jq 处理后的 Hook 输入直接进入文件操作，请校验目标路径。",
+}

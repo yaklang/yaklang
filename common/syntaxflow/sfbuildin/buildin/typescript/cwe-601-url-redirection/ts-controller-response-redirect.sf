@@ -1,0 +1,35 @@
+desc(
+	mode: "source"
+	language: "typescript"
+	title: "Express route adapter forwards an unchecked redirect target"
+	type: vuln
+	level: "middle"
+	risk: "open-redirect"
+	cwe: "CWE-601"
+	desc: "### Unchecked redirect result\nA controller adapter redirects to the path returned by the route operation. Selecting an HTTP status does not validate that path."
+	solution: "### Check the path at the redirect boundary\nAccept only known destinations or reject paths that can leave the application origin."
+	rule_id: "2981b2dc-56fe-44b3-8c0d-3b32c6c03b5b"
+)
+
+// Concise object methods may be absent from SSA when the route factory is external.
+${/\.(?:js|ts)$/}.pattern_regex(/\b(?:module\.exports\s*=\s*|export\s+default\s+)controllerFactory\s*\(\s*['"][^'"]+['"]\s*,\s*\{(?:[^{}]|\{[^{}]*\})*?\brespond\s*\(\s*([A-Za-z_$][\w$]*)\s*,\s*[A-Za-z_$][\w$]*\s*,\s*([A-Za-z_$][\w$]*)\s*\)\s*\{\s*(?:\1\.status\s*\?\s*)?\2\.redirect\s*\(\s*(?:30[12378]\s*,\s*)?\1\.(?:path|url)\s*\)/) as $redirect
+$redirect?{have: /\.redirect\s*\(/} as $match
+alert $match
+
+desc(
+	alert_exact: 1
+	'file://bad.js': <<<JS
+module.exports = controllerFactory('public', {
+    respond(result, request, response) {
+        result.status ? response.redirect(301, result.path) : response.redirect(result.path);
+    }
+});
+JS
+	'safefile://good.js': <<<JS
+module.exports = controllerFactory('public', {
+    respond(result, request, response) {
+        response.redirect('/home');
+    }
+});
+JS
+)

@@ -91,6 +91,20 @@ type unitBuildResult struct {
 //
 // The returned duration covers only the pipeline build so callers can keep
 // their existing pre-handler accounting unchanged.
+var compileUnitPipelineHeartbeatIntervalNanos atomic.Int64
+
+func init() {
+	compileUnitPipelineHeartbeatIntervalNanos.Store(int64(30 * time.Second))
+}
+
+func getCompileUnitPipelineHeartbeatInterval() time.Duration {
+	return time.Duration(compileUnitPipelineHeartbeatIntervalNanos.Load())
+}
+
+func setCompileUnitPipelineHeartbeatInterval(d time.Duration) time.Duration {
+	return time.Duration(compileUnitPipelineHeartbeatIntervalNanos.Swap(int64(d)))
+}
+
 func executeCompileUnitBatch(
 	ctx context.Context,
 	prog *ssa.Program,
@@ -101,11 +115,23 @@ func executeCompileUnitBatch(
 	drainUnscheduled bool,
 ) (time.Duration, error) {
 	buildStart := time.Now()
-	peak, err := buildCompileUnitPipelineIdle(ctx, prog, plan, batch, concurrency, func() {
+	reportPipelineProgress := func(completed, total, active int, elapsed time.Duration) {
+		log.Infof("[ssa-compile] batch=%d/%d pipeline progress %d/%d active=%d elapsed=%v",
+			batchIndex+1, max(cleanup.batchCount, 1), completed, total, active, elapsed.Round(time.Millisecond))
+		if cleanup.reportProgress != nil {
+			progress := 0.0
+			if cleanup.loadProgress != nil {
+				progress = cleanup.loadProgress()
+			}
+			cleanup.reportProgress(progress, "[f3_unit_build] pipeline progress(%d/%d) batch(%d/%d) active=%d elapsed=%s",
+				completed, total, batchIndex+1, max(cleanup.batchCount, 1), active, elapsed.Round(time.Second))
+		}
+	}
+	peak, err := buildCompileUnitPipelineWithCallbacks(ctx, prog, plan, batch, concurrency, func() {
 		// A batch holds every library until the barrier. Releasing each time
 		// the pipeline is idle keeps the live IR at one wave, not the batch.
 		cleanup.releaseBuiltBodies()
-	})
+	}, reportPipelineProgress)
 	buildCost := time.Since(buildStart)
 	log.Infof("compile unit pipeline batch=%d groups=%d concurrency=%d peak_active=%d cost=%v",
 		batchIndex+1, len(batch.unitKeys), concurrency, peak, buildCost)
@@ -130,6 +156,18 @@ func buildCompileUnitPipeline(ctx context.Context, prog *ssa.Program, plan *Unit
 }
 
 func buildCompileUnitPipelineIdle(ctx context.Context, prog *ssa.Program, plan *UnitPlan, batch compileUnitExecutionBatch, concurrency int, onIdle func()) (int, error) {
+	return buildCompileUnitPipelineWithCallbacks(ctx, prog, plan, batch, concurrency, onIdle, nil)
+}
+
+func buildCompileUnitPipelineWithCallbacks(
+	ctx context.Context,
+	prog *ssa.Program,
+	plan *UnitPlan,
+	batch compileUnitExecutionBatch,
+	concurrency int,
+	onIdle func(),
+	onProgress func(completed, total, active int, elapsed time.Duration),
+) (int, error) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
@@ -150,6 +188,15 @@ func buildCompileUnitPipelineIdle(ctx context.Context, prog *ssa.Program, plan *
 	exclusive := false
 	completed := 0
 	var runErr error
+	start := time.Now()
+	lastReport := start
+	reportStep := max(1, len(nodes)/20)
+	var heartbeatC <-chan time.Time
+	if heartbeatInterval := getCompileUnitPipelineHeartbeatInterval(); onProgress != nil && heartbeatInterval > 0 {
+		ticker := time.NewTicker(heartbeatInterval)
+		defer ticker.Stop()
+		heartbeatC = ticker.C
+	}
 	for completed < len(nodes) {
 		if runErr == nil {
 			runErr = ctx.Err()
@@ -180,7 +227,18 @@ func buildCompileUnitPipelineIdle(ctx context.Context, prog *ssa.Program, plan *
 			}
 			return int(peakLibraries.Load()), fmt.Errorf("compile unit dependency graph cannot progress: %d/%d SCCs complete", completed, len(nodes))
 		}
-		result := <-results
+		var result unitBuildResult
+		for {
+			select {
+			case result = <-results:
+				goto gotResult
+			case <-heartbeatC:
+				now := time.Now()
+				lastReport = now
+				onProgress(completed, len(nodes), activeGroups, now.Sub(start))
+			}
+		}
+	gotResult:
 		activeGroups--
 		if nodes[result.index].exclusive {
 			exclusive = false
@@ -188,6 +246,13 @@ func buildCompileUnitPipelineIdle(ctx context.Context, prog *ssa.Program, plan *
 		completed++
 		if runErr == nil {
 			runErr = result.err
+		}
+		if onProgress != nil && runErr == nil {
+			now := time.Now()
+			if completed == len(nodes) || completed%reportStep == 0 || now.Sub(lastReport) >= 2*time.Second {
+				lastReport = now
+				onProgress(completed, len(nodes), activeGroups, now.Sub(start))
+			}
 		}
 		for _, dependent := range nodes[result.index].dependents {
 			nodes[dependent].remaining--

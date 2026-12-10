@@ -105,11 +105,15 @@ func TestListAiModelCachesImageMetadataForLegacySave(t *testing.T) {
 	}))
 	defer server.Close()
 	ctx := context.Background()
-	service := &Server{}
+	db, err := utils.CreateTempTestDatabaseInMemory()
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, db.Close()) })
+	require.NoError(t, db.AutoMigrate(&schema.GeneralStorage{}).Error)
+	client := newTestRPCClient(t, &Server{profileDatabase: db})
 	baseURL := server.URL + "/v1/chat/completions"
 	config, err := json.Marshal(map[string]string{"Type": "deepseek", "api_key": "fixture", "base_url": baseURL})
 	require.NoError(t, err)
-	models, err := service.ListAiModel(ctx, &ypb.ListAiModelRequest{Config: string(config)})
+	models, err := client.ListAiModel(ctx, &ypb.ListAiModelRequest{Config: string(config)})
 	require.NoError(t, err)
 	require.Equal(t, []string{"deepseek-flash", "text-only", "unknown", "nested"}, models.GetModelName())
 
@@ -122,17 +126,12 @@ func TestListAiModelCachesImageMetadataForLegacySave(t *testing.T) {
 	}
 	require.EqualValues(t, 1, requests.Load())
 
-	db, err := utils.CreateTempTestDatabaseInMemory()
-	require.NoError(t, err)
-	defer db.Close()
-	require.NoError(t, db.AutoMigrate(&schema.GeneralStorage{}).Error)
 	legacy := &ypb.AIGlobalConfig{IntelligentModels: []*ypb.AIModelConfig{{ModelName: "deepseek-flash", Provider: provider}}}
-	service.profileDatabase = db
 	previous := yakit.GetCachedAIGlobalConfig()
 	t.Cleanup(func() { _ = yakit.ApplyAIGlobalConfig(nil, previous) })
-	_, err = service.SetAIGlobalConfig(ctx, legacy)
+	_, err = client.SetAIGlobalConfig(ctx, legacy)
 	require.NoError(t, err)
-	saved, err := service.GetAIGlobalConfig(ctx, &ypb.Empty{})
+	saved, err := client.GetAIGlobalConfig(ctx, &ypb.Empty{})
 	require.NoError(t, err)
 	require.Equal(t, proto.Bool(true), saved.IntelligentModels[0].SupportsImageInput)
 	require.Nil(t, saved.IntelligentModels[0].SupportsImageToolCalling)

@@ -14,7 +14,8 @@ import (
 func TestDeleteAISession_DeletesRuntimeAndEvents(t *testing.T) {
 	projectDB, err := utils.CreateTempTestDatabaseInMemory()
 	require.NoError(t, err)
-	require.NoError(t, projectDB.AutoMigrate(&schema.AISession{}, &schema.AISessionTaskInput{}, &schema.AIAgentRuntime{}, &schema.AiCheckpoint{}, &schema.AiOutputEvent{}, &schema.AiProcessAndAiEvent{}).Error)
+	require.NoError(t, projectDB.AutoMigrate(&schema.AISession{}, &schema.AISessionTaskInput{}, &schema.AIAgentRuntime{}, &schema.AiCheckpoint{}, &schema.AiOutputEvent{}, &schema.AiProcessAndAiEvent{}, &schema.AITimelineHistory{}).Error)
+	require.NoError(t, EnsureAITimelineHistory(projectDB, true))
 
 	sessionA := "sess-" + uuid.NewString()
 	sessionB := "sess-" + uuid.NewString()
@@ -60,6 +61,17 @@ func TestDeleteAISession_DeletesRuntimeAndEvents(t *testing.T) {
 	require.NoError(t, projectDB.Create(&schema.AiProcessAndAiEvent{ProcessesId: "p2", EventId: e2}).Error)
 	require.NoError(t, projectDB.Create(&schema.AiProcessAndAiEvent{ProcessesId: "p3", EventId: e3}).Error)
 
+	// archived timeline originals remain session-scoped data
+	require.NoError(t, ArchiveAITimelineItems(projectDB, sessionA, []schema.AITimelineHistory{
+		{HistoryID: "a-1", ItemID: 1, Type: "text", Content: sessionATimelineMarker, ValueJSON: `"` + sessionATimelineMarker + `"`, ContentHash: "hash-a-1"},
+		{HistoryID: "a-2", ItemID: 2, Type: "text", Content: sessionATimelineMarker, ValueJSON: `"` + sessionATimelineMarker + `"`, ContentHash: "hash-a-2"},
+	}))
+	require.NoError(t, ArchiveAITimelineItems(projectDB, sessionB, []schema.AITimelineHistory{
+		{HistoryID: "b-1", ItemID: 1, Type: "text", Content: sessionBTimelineMarker, ValueJSON: `"` + sessionBTimelineMarker + `"`, ContentHash: "hash-b-1"},
+	}))
+	require.Equal(t, int64(2), countAITimelineHistoryFTSHits(t, projectDB, sessionATimelineMarker))
+	require.Equal(t, int64(1), countAITimelineHistoryFTSHits(t, projectDB, sessionBTimelineMarker))
+
 	deletedRuntimes, deletedEvents, err := DeleteAISession(projectDB, sessionA)
 	require.NoError(t, err)
 	require.Equal(t, int64(2), deletedRuntimes)
@@ -94,6 +106,14 @@ func TestDeleteAISession_DeletesRuntimeAndEvents(t *testing.T) {
 	require.Zero(t, taskInputCount)
 	require.NoError(t, projectDB.Model(&schema.AISessionTaskInput{}).Where("session_id = ?", sessionB).Count(&taskInputCount).Error)
 	require.EqualValues(t, 1, taskInputCount)
+
+	var timelineCount int64
+	require.NoError(t, projectDB.Model(&schema.AITimelineHistory{}).Where("session_id = ?", sessionA).Count(&timelineCount).Error)
+	require.Zero(t, timelineCount, "timeline history must not outlive its session")
+	require.NoError(t, projectDB.Model(&schema.AITimelineHistory{}).Where("session_id = ?", sessionB).Count(&timelineCount).Error)
+	require.EqualValues(t, 1, timelineCount)
+	require.Zero(t, countAITimelineHistoryFTSHits(t, projectDB, sessionATimelineMarker), "deleted timeline history must not stay in the FTS index")
+	require.Equal(t, int64(1), countAITimelineHistoryFTSHits(t, projectDB, sessionBTimelineMarker))
 }
 
 func TestDeleteAllAISessionData(t *testing.T) {
@@ -108,7 +128,9 @@ func TestDeleteAllAISessionData(t *testing.T) {
 		&schema.AiOutputEvent{},
 		&schema.AiProcessAndAiEvent{},
 		&schema.AISessionPlanAndExec{},
+		&schema.AITimelineHistory{},
 	).Error)
+	require.NoError(t, EnsureAITimelineHistory(projectDB, true))
 
 	sessionA := "sess-" + uuid.NewString()
 	sessionB := "sess-" + uuid.NewString()
@@ -170,6 +192,17 @@ func TestDeleteAllAISessionData(t *testing.T) {
 	require.NoError(t, projectDB.Create(&schema.AiProcessAndAiEvent{ProcessesId: "p2", EventId: e2}).Error)
 	require.NoError(t, projectDB.Create(&schema.AiProcessAndAiEvent{ProcessesId: "p3", EventId: e3}).Error)
 
+	// archived timeline originals must be removed by the delete-all flow too,
+	// including rows whose session already disappeared before this run.
+	orphanSession := "sess-orphan-" + uuid.NewString()
+	archiveTimelineMarker(t, projectDB, sessionA, "all-a-1", sessionATimelineMarker)
+	archiveTimelineMarker(t, projectDB, sessionB, "all-b-1", sessionBTimelineMarker)
+	archiveTimelineMarker(t, projectDB, orphanSession, "all-orphan-1", sessionCTimelineMarker)
+	require.EqualValues(t, 1, countAITimelineHistories(t, projectDB, orphanSession))
+	require.Equal(t, int64(1), countAITimelineHistoryFTSHits(t, projectDB, sessionATimelineMarker))
+	require.Equal(t, int64(1), countAITimelineHistoryFTSHits(t, projectDB, sessionBTimelineMarker))
+	require.Equal(t, int64(1), countAITimelineHistoryFTSHits(t, projectDB, sessionCTimelineMarker))
+
 	deletedSessions, deletedRuntimes, deletedEvents, deletedPlanExec, err := DeleteAllAISessionData(projectDB)
 	require.NoError(t, err)
 	require.Equal(t, int64(2), deletedSessions)
@@ -192,6 +225,14 @@ func TestDeleteAllAISessionData(t *testing.T) {
 	require.Equal(t, int64(0), count)
 	require.NoError(t, projectDB.Model(&schema.AISessionTaskInput{}).Count(&count).Error)
 	require.Equal(t, int64(0), count)
+
+	var timelineCount int64
+	require.NoError(t, projectDB.Model(&schema.AITimelineHistory{}).Count(&timelineCount).Error)
+	require.Zero(t, timelineCount)
+	require.Zero(t, countAITimelineHistories(t, projectDB, orphanSession))
+	require.Zero(t, countAITimelineHistoryFTSHits(t, projectDB, sessionATimelineMarker))
+	require.Zero(t, countAITimelineHistoryFTSHits(t, projectDB, sessionBTimelineMarker))
+	require.Zero(t, countAITimelineHistoryFTSHits(t, projectDB, sessionCTimelineMarker))
 }
 
 func TestQueryAISessionIDsForDelete_ByAfterTimestamp(t *testing.T) {

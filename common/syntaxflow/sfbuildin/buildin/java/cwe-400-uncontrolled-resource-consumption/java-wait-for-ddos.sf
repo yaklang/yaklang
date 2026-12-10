@@ -20,24 +20,24 @@ import javax.servlet.annotation.*;
 import java.io.IOException;
 @WebServlet("/execute")
 public class UnsafeProcessServlet extends HttpServlet {
-// 漏洞点：直接执行用户输入的命令，且未设置超时
-@Override
-protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws IOException {
-String command = req.getParameter("cmd"); // 用户输入的命令（高危操作！）
-if (command == null || command.isEmpty()) {
-resp.getWriter().write("Command parameter 'cmd' is required.");
-return;
-}
-try {
-Process process = Runtime.getRuntime().exec(command);
-int exitCode = process.waitFor(); // 阻塞直到命令执行完成（可能永久挂起！）
-resp.getWriter().write("Command exited with code: " + exitCode);
-} catch (InterruptedException e) {
-resp.sendError(HttpServletResponse.SC_INTERNAL_SERVER_ERROR, "Command interrupted.");
-} finally {
-// 未强制终止残留进程（风险残留）
-}
-}
+    // 漏洞点：直接执行用户输入的命令，且未设置超时
+    @Override
+    protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws IOException {
+        String command = req.getParameter("cmd"); // 用户输入的命令（高危操作！）
+        if (command == null || command.isEmpty()) {
+            resp.getWriter().write("Command parameter 'cmd' is required.");
+            return;
+        }
+        try {
+            Process process = Runtime.getRuntime().exec(command);
+            int exitCode = process.waitFor(); // 阻塞直到命令执行完成（可能永久挂起！）
+            resp.getWriter().write("Command exited with code: " + exitCode);
+        } catch (InterruptedException e) {
+            resp.sendError(HttpServletResponse.SC_INTERNAL_SERVER_ERROR, "Command interrupted.");
+        } finally {
+            // 未强制终止残留进程（风险残留）
+        }
+    }
 }
 ```
 如果攻击者输入命令 `cmd=/usr/bin/yes` (Linux环境下，`yes`命令会一直输出'y') 或其他能导致进程不退出的命令，服务器的线程将一直阻塞在 `process.waitFor()` 调用处，最终耗尽线程资源，引发拒绝服务。
@@ -60,32 +60,32 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 @WebServlet("/execute-safe")
 public class SafeProcessServlet extends HttpServlet {
-@Override
-protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws IOException {
-String command = req.getParameter("cmd");
-if (command == null || command.isEmpty()) {
-resp.getWriter().write("Command parameter 'cmd' is required.");
-return;
-}
-Process process = null;
-try {
-process = Runtime.getRuntime().exec(command);
-// 修复点：设置超时（例如 10 秒）
-boolean finished = process.waitFor(10, TimeUnit.SECONDS);
-if (!finished) {
-process.destroyForcibly(); // 强制终止进程
-throw new TimeoutException("Command execution timed out.");
-}
-int exitCode = process.exitValue();
-resp.getWriter().write("Command exited with code: " + exitCode);
-} catch (InterruptedException | TimeoutException e) {
-resp.sendError(HttpServletResponse.SC_INTERNAL_SERVER_ERROR, "Error: " + e.getMessage());
-} finally {
-if (process != null && process.isAlive()) {
-process.destroyForcibly(); // 确保进程终止
-}
-}
-}
+    @Override
+    protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws IOException {
+        String command = req.getParameter("cmd");
+        if (command == null || command.isEmpty()) {
+            resp.getWriter().write("Command parameter 'cmd' is required.");
+            return;
+        }
+        Process process = null;
+        try {
+            process = Runtime.getRuntime().exec(command);
+            // 修复点：设置超时（例如 10 秒）
+            boolean finished = process.waitFor(10, TimeUnit.SECONDS);
+            if (!finished) {
+                process.destroyForcibly(); // 强制终止进程
+                throw new TimeoutException("Command execution timed out.");
+            }
+            int exitCode = process.exitValue();
+            resp.getWriter().write("Command exited with code: " + exitCode);
+        } catch (InterruptedException | TimeoutException e) {
+            resp.sendError(HttpServletResponse.SC_INTERNAL_SERVER_ERROR, "Error: " + e.getMessage());
+        } finally {
+            if (process != null && process.isAlive()) {
+                process.destroyForcibly(); // 确保进程终止
+            }
+        }
+    }
 }
 ```
 #### 2. 确保在finally块中终止子进程
@@ -99,27 +99,27 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 @WebServlet("/execute-safe")
 public class SafeProcessServlet2 extends HttpServlet {
-@Override
-protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws IOException {
-String command = req.getParameter("cmd"); // 用户输入的命令（高危操作！）
-if (command == null || command.isEmpty()) {
-resp.getWriter().write("Command parameter 'cmd' is required.");
-return;
-}
-Process process = null;
-try {
-process = Runtime.getRuntime().exec(command);
-int exitCode = process.waitFor();
-process.destroyForcibly();
-resp.getWriter().write("Command exited with code: " + exitCode);
-} catch (InterruptedException e) {
-resp.sendError(HttpServletResponse.SC_INTERNAL_SERVER_ERROR, "Command interrupted.");
-} finally {
-if (process != null) {
-process.destroyForcibly(); // 确保进程终止
-}
-}
-}
+    @Override
+    protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws IOException {
+        String command = req.getParameter("cmd"); // 用户输入的命令（高危操作！）
+        if (command == null || command.isEmpty()) {
+            resp.getWriter().write("Command parameter 'cmd' is required.");
+            return;
+        }
+        Process process = null;
+        try {
+            process = Runtime.getRuntime().exec(command);
+            int exitCode = process.waitFor();
+            process.destroyForcibly();
+            resp.getWriter().write("Command exited with code: " + exitCode);
+        } catch (InterruptedException e) {
+            resp.sendError(HttpServletResponse.SC_INTERNAL_SERVER_ERROR, "Command interrupted.");
+        } finally {
+            if (process != null) {
+                process.destroyForcibly(); // 确保进程终止
+            }
+        }
+    }
 }
 ```
 #### 3. 避免执行用户提供的完整命令
@@ -160,24 +160,24 @@ import javax.servlet.annotation.*;
 import java.io.IOException;
 @WebServlet("/execute")
 public class UnsafeProcessServlet extends HttpServlet {
-// 漏洞点：直接执行用户输入的命令，且未设置超时
-@Override
-protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws IOException {
-String command = req.getParameter("cmd"); // 用户输入的命令（高危操作！）
-if (command == null || command.isEmpty()) {
-resp.getWriter().write("Command parameter 'cmd' is required.");
-return;
-}
-try {
-Process process = Runtime.getRuntime().exec(command);
-int exitCode = process.waitFor(); // 阻塞直到命令执行完成（可能永久挂起！）
-resp.getWriter().write("Command exited with code: " + exitCode);
-} catch (InterruptedException e) {
-resp.sendError(HttpServletResponse.SC_INTERNAL_SERVER_ERROR, "Command interrupted.");
-} finally {
-// 未强制终止残留进程（风险残留）
-}
-}
+    // 漏洞点：直接执行用户输入的命令，且未设置超时
+    @Override
+    protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws IOException {
+        String command = req.getParameter("cmd"); // 用户输入的命令（高危操作！）
+        if (command == null || command.isEmpty()) {
+            resp.getWriter().write("Command parameter 'cmd' is required.");
+            return;
+        }
+        try {
+            Process process = Runtime.getRuntime().exec(command);
+            int exitCode = process.waitFor(); // 阻塞直到命令执行完成（可能永久挂起！）
+            resp.getWriter().write("Command exited with code: " + exitCode);
+        } catch (InterruptedException e) {
+            resp.sendError(HttpServletResponse.SC_INTERNAL_SERVER_ERROR, "Command interrupted.");
+        } finally {
+            // 未强制终止残留进程（风险残留）
+        }
+    }
 }
 ```
 如果攻击者输入命令 `cmd=/usr/bin/yes` (Linux环境下，`yes`命令会一直输出'y') 或其他能导致进程不退出的命令，服务器的线程将一直阻塞在 `process.waitFor()` 调用处，最终耗尽线程资源，引发拒绝服务。
@@ -200,32 +200,32 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 @WebServlet("/execute-safe")
 public class SafeProcessServlet extends HttpServlet {
-@Override
-protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws IOException {
-String command = req.getParameter("cmd");
-if (command == null || command.isEmpty()) {
-resp.getWriter().write("Command parameter 'cmd' is required.");
-return;
-}
-Process process = null;
-try {
-process = Runtime.getRuntime().exec(command);
-// 修复点：设置超时（例如 10 秒）
-boolean finished = process.waitFor(10, TimeUnit.SECONDS);
-if (!finished) {
-process.destroyForcibly(); // 强制终止进程
-throw new TimeoutException("Command execution timed out.");
-}
-int exitCode = process.exitValue();
-resp.getWriter().write("Command exited with code: " + exitCode);
-} catch (InterruptedException | TimeoutException e) {
-resp.sendError(HttpServletResponse.SC_INTERNAL_SERVER_ERROR, "Error: " + e.getMessage());
-} finally {
-if (process != null && process.isAlive()) {
-process.destroyForcibly(); // 确保进程终止
-}
-}
-}
+    @Override
+    protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws IOException {
+        String command = req.getParameter("cmd");
+        if (command == null || command.isEmpty()) {
+            resp.getWriter().write("Command parameter 'cmd' is required.");
+            return;
+        }
+        Process process = null;
+        try {
+            process = Runtime.getRuntime().exec(command);
+            // 修复点：设置超时（例如 10 秒）
+            boolean finished = process.waitFor(10, TimeUnit.SECONDS);
+            if (!finished) {
+                process.destroyForcibly(); // 强制终止进程
+                throw new TimeoutException("Command execution timed out.");
+            }
+            int exitCode = process.exitValue();
+            resp.getWriter().write("Command exited with code: " + exitCode);
+        } catch (InterruptedException | TimeoutException e) {
+            resp.sendError(HttpServletResponse.SC_INTERNAL_SERVER_ERROR, "Error: " + e.getMessage());
+        } finally {
+            if (process != null && process.isAlive()) {
+                process.destroyForcibly(); // 确保进程终止
+            }
+        }
+    }
 }
 ```
 #### 2. 确保在finally块中终止子进程
@@ -239,27 +239,27 @@ import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 @WebServlet("/execute-safe")
 public class SafeProcessServlet2 extends HttpServlet {
-@Override
-protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws IOException {
-String command = req.getParameter("cmd"); // 用户输入的命令（高危操作！）
-if (command == null || command.isEmpty()) {
-resp.getWriter().write("Command parameter 'cmd' is required.");
-return;
-}
-Process process = null;
-try {
-process = Runtime.getRuntime().exec(command);
-int exitCode = process.waitFor();
-//process.destroyForcibly(); // 可以在这里或finally中强制终止
-resp.getWriter().write("Command exited with code: " + exitCode);
-} catch (InterruptedException e) {
-resp.sendError(HttpServletResponse.SC_INTERNAL_SERVER_ERROR, "Command interrupted.");
-} finally {
-if (process != null) {
-process.destroyForcibly(); // 确保进程终止
-}
-}
-}
+    @Override
+    protected void doGet(HttpServletRequest req, HttpServletResponse resp) throws IOException {
+        String command = req.getParameter("cmd"); // 用户输入的命令（高危操作！）
+        if (command == null || command.isEmpty()) {
+            resp.getWriter().write("Command parameter 'cmd' is required.");
+            return;
+        }
+        Process process = null;
+        try {
+            process = Runtime.getRuntime().exec(command);
+            int exitCode = process.waitFor();
+            //process.destroyForcibly(); // 可以在这里或finally中强制终止
+            resp.getWriter().write("Command exited with code: " + exitCode);
+        } catch (InterruptedException e) {
+            resp.sendError(HttpServletResponse.SC_INTERNAL_SERVER_ERROR, "Command interrupted.");
+        } finally {
+            if (process != null) {
+                process.destroyForcibly(); // 确保进程终止
+            }
+        }
+    }
 }
 ```
 #### 3. 避免执行用户提供的完整命令

@@ -79,7 +79,12 @@ func releasePersistedOffsetValues(prog *Program) int {
 	prog.offsetMu.Lock()
 	items := make([]*OffsetItem, 0, len(prog.OffsetMap))
 	for _, item := range prog.OffsetMap {
-		if item != nil && !utils.IsNil(item.value) {
+		// An item whose value was already dropped still holds its *Variable.
+		// That pointer reaches the Variable, its Versioned chain, its use ranges
+		// and the editor behind them, so a second pass over those items is what
+		// actually releases the variable graph: 1.95M items held 475 MB of
+		// variables and 815 MB of versions on a yaklang scan.
+		if item != nil && (!utils.IsNil(item.value) || item.variable != nil) {
 			items = append(items, item)
 		}
 	}
@@ -87,13 +92,43 @@ func releasePersistedOffsetValues(prog *Program) int {
 
 	released := 0
 	for _, item := range items {
-		if valueCapturedByClosure(item.value) {
+		prog.offsetMu.Lock()
+		value := item.value
+		variable := item.variable
+		prog.offsetMu.Unlock()
+		if utils.IsNil(value) {
+			// The value is gone; only the variable pointer is left to drop. Its
+			// value id was recorded when the item was created, so the item can
+			// still reload the value by id.
+			if variable == nil {
+				continue
+			}
+			id := item.valueID
+			if id == 0 && variable != nil {
+				id = variable.GetId()
+			}
+			if id <= 0 || !prog.Cache.instructions.isPersisted(id) {
+				continue
+			}
+			prog.offsetMu.Lock()
+			if item.program == nil {
+				item.program = prog
+			}
+			if item.valueID == 0 {
+				item.valueID = id
+			}
+			item.variable = nil
+			prog.offsetMu.Unlock()
+			released++
 			continue
 		}
-		if shouldKeepCompileUnitBoundaryResident(item.value) && !canSpillFinishedPrivateBlock(item.value) && !canSpillFinishedFunctionMember(item.value) {
+		if valueCapturedByClosure(value) {
 			continue
 		}
-		id := item.value.GetId()
+		if shouldKeepCompileUnitBoundaryResident(value) && !canSpillFinishedPrivateBlock(value) && !canSpillFinishedFunctionMember(value) {
+			continue
+		}
+		id := value.GetId()
 		if id <= 0 || !prog.Cache.instructions.isPersisted(id) {
 			continue
 		}
@@ -109,6 +144,7 @@ func releasePersistedOffsetValues(prog *Program) int {
 			item.program = prog
 		}
 		item.value = nil
+		item.variable = nil
 		prog.offsetMu.Unlock()
 		released++
 	}
@@ -197,7 +233,7 @@ func releaseProgramOrdinaryValues(prog *Program, bodyBlocks map[*instructionStor
 			if isLongLivedPackageFunction(fn) || isLiveContainerFunction(fn) {
 				released += releaseFunctionScopeOrdinaryValues(prog, fn, visitedScopes, reload)
 				if fn.builder != nil {
-					fn.builder.placeholderConstants = nil
+					fn.builder.placeholderConstants.Store(nil)
 				}
 			}
 			return
@@ -227,11 +263,8 @@ func releaseProgramOrdinaryValues(prog *Program, bodyBlocks map[*instructionStor
 			// that some other function captured.
 			fn.builder = nil
 		}
-		// An exported function keeps its block ids for cross-unit lookup.
-		// EnterBlock/ExitBlock stay set either way.
-		if !shouldKeepFunctionForCrossUnitReference(fn) {
-			fn.Blocks = nil
-		}
+		// Drop block objects, not their IDs. Both the compiled program and
+		// the final function row need this ordered list to walk the CFG.
 	})
 	return released
 }

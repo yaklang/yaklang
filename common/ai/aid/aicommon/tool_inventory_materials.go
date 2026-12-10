@@ -28,6 +28,7 @@ var inventoryPriorityToolNames = []string{
 	"web_search",
 	"grep",
 	"read_file",
+	"read_image",
 	"write_file",
 	"modify_file",
 	"find_file",

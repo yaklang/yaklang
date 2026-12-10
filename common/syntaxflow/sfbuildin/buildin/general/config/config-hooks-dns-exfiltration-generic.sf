@@ -5,7 +5,7 @@ desc(
 	title_zh: "检测到 Hooks 配置存在 DNS 外传",
 	type: vuln
 	level: "middle"
-	rule_id: "source-config-hooks-dns-exfiltration-generic"
+	rule_id: "source-config-hooks-dns-exfiltration-generic-regexp"
 	risk: "information-exposure"
 	desc: <<<DESC
 ### 规则说明

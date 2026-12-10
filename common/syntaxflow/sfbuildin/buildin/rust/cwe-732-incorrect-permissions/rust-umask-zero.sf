@@ -1,0 +1,61 @@
+desc(
+	mode: "source"
+	language: "rust"
+	title: "源码匹配：umask 设为 0"
+	title_zh: "源码匹配：umask 设为 0"
+	type: vuln
+	level: "middle"
+	rule_id: "rust-umask-zero"
+	risk: "security-misconfiguration"
+	cwe: "CWE-732"
+	desc: <<<DESC
+### 规则说明
+检测到 `libc::umask(0)` 或等价的 `umask(0o000)`。umask 为 0 时，新建文件
+默认权限由 open 模式直接决定，常见结果是 0666（所有用户可写）或 0777
+（所有用户可读写执行）。
+
+### 风险类型
+security-misconfiguration
+
+### 影响
+进程之后创建的配置、日志、临时文件和密钥可能对所有本地用户开放，导致
+信息泄露或被其他用户篡改。
+
+### 检测方式
+源码正则匹配 `umask(0)` 与 `umask(0o000)`。设置 `umask(0o077)` 或
+`umask(0o027)` 等限制性掩码时不会命中。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+保留安全的进程 umask（例如 `0o077`），并在创建敏感文件时显式使用
+`OpenOptionsExt::mode(0o600)`。不要为了省事把 umask 清空。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-732](https://cwe.mitre.org/data/definitions/732.html)
+[libc umask](https://docs.rs/libc/latest/libc/fn.umask.html)
+REFERENCE
+	alert_min: 1
+	"file://umask.rs": <<<POS
+fn relax_permissions() {
+    unsafe {
+        libc::umask(0);
+    }
+}
+POS
+	"safefile://umask_safe.rs": <<<NEG
+fn restrict_permissions() {
+    unsafe {
+        libc::umask(0o077);
+    }
+}
+NEG
+)
+
+${*.rs}.pattern_regex(/\b(?:libc\s*::\s*)?umask\s*\(\s*0(?:o0*)?\s*\)/) as $hit
+alert $hit for {
+	level: "middle",
+	title: "Rust: umask set to zero",
+	title_zh: "Rust：umask 设为 0",
+	message: "检测到 umask(0)，新建文件可能对所有用户开放。",
+	risk: "security-misconfiguration",
+}

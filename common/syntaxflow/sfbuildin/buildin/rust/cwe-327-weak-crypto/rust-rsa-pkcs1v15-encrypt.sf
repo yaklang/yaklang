@@ -1,0 +1,63 @@
+desc(
+	mode: "source"
+	language: "rust"
+	title: "源码匹配：RSA PKCS#1 v1.5 加密"
+	title_zh: "源码匹配：RSA PKCS#1 v1.5 加密"
+	type: vuln
+	level: "middle"
+	rule_id: "rust-rsa-pkcs1v15-encrypt"
+	risk: "weak-cryptography"
+	cwe: "CWE-780"
+	desc: <<<DESC
+### 规则说明
+检测到 `rsa` crate 使用 PaddingScheme::new_pkcs1v15_encrypt 或
+`Pkcs1v15Encrypt` 进行 RSA 加密。PKCS#1 v1.5 填充容易受到 Bleichenbacher
+类和 Marlin 类选择密文攻击，现代 RSA 加密应使用 OAEP。
+
+### 风险类型
+weak-cryptography
+
+### 影响
+攻击者可以通过大量选择密文查询逐步恢复明文，或伪造填充绕过校验；在
+服务端解密接口暴露时可导致敏感数据泄露。
+
+### 检测方式
+源码正则匹配 PKCS#1 v1.5 加密填充的构造。使用
+PaddingScheme::new_oaep::<Sha256>() 或 `Pkcs1v15Sign`（签名用途）时
+不会命中。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+RSA 加密改用 OAEP，例如 PaddingScheme::new_oaep::<Sha256>()。新协议
+优先使用 ECIES 或混合加密（RSA-OAEP 包装对称密钥）并限制解密错误信息。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-780](https://cwe.mitre.org/data/definitions/780.html)
+[rsa PaddingScheme](https://docs.rs/rsa/latest/rsa/struct.PaddingScheme.html)
+REFERENCE
+	alert_min: 1
+	"file://rsa_pkcs1v15.rs": <<<POS
+use rsa::{Pkcs1v15Encrypt, RsaPublicKey};
+
+fn encrypt(key: &RsaPublicKey, data: &[u8]) -> Vec<u8> {
+    key.encrypt(&mut rand::thread_rng(), Pkcs1v15Encrypt, data).unwrap()
+}
+POS
+	"safefile://rsa_pkcs1v15_safe.rs": <<<NEG
+use rsa::{Oaep, RsaPublicKey};
+use sha2::Sha256;
+
+fn encrypt(key: &RsaPublicKey, data: &[u8]) -> Vec<u8> {
+    key.encrypt(&mut rand::thread_rng(), Oaep::new::<Sha256>(), data).unwrap()
+}
+NEG
+)
+
+${*.rs}.pattern_regex(/\b(?:PaddingScheme\s*::\s*new_pkcs1v15_encrypt|Pkcs1v15Encrypt)\b/) as $hit
+alert $hit for {
+	level: "middle",
+	title: "Rust: RSA PKCS#1 v1.5 encryption",
+	title_zh: "Rust：RSA PKCS#1 v1.5 加密",
+	message: "检测到 RSA PKCS#1 v1.5 加密填充，请改用 OAEP。",
+	risk: "weak-cryptography",
+}

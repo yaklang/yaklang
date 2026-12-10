@@ -12,15 +12,17 @@ import (
 	"encoding/hex"
 	"fmt"
 	"math"
-	"os"
 	"runtime/debug"
 	"slices"
+	"sort"
 	"strings"
 
 	"github.com/yaklang/yaklang/common/log"
 	"github.com/yaklang/yaklang/common/yak/reify/core"
 	"github.com/yaklang/yaklang/common/yak/reify/core/lowir2ssa/pass"
+	"github.com/yaklang/yaklang/common/yak/reify/core/ssamachine"
 	"github.com/yaklang/yaklang/common/yak/ssa"
+	"github.com/yaklang/yaklang/common/yak/ssa/ssadb"
 	"github.com/yaklang/yaklang/common/yak/ssa/ssairtext"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 )
@@ -28,6 +30,7 @@ import (
 // Result is one converted YakSSA program.
 type Result struct {
 	Program     *ssa.Program
+	Machine     *ssamachine.Machine
 	Diagnostics []core.Diagnostic
 }
 
@@ -45,6 +48,20 @@ type Options struct {
 	// table has to become the address it holds; otherwise every access stays
 	// symbolic and the object it names cannot be recovered.
 	PointerAt func(address uint64, size uint16) (uint64, bool)
+	// ConsumeIR clears each converted LowIR Function's Blocks and Facts in
+	// place right after converting it so multi-megabyte LowIR slices can be
+	// garbage-collected incrementally instead of coexisting with the full SSA.
+	ConsumeIR bool
+	// MachineModel records the memory effects and frame layout a C renderer
+	// needs. The SSA itself stays free of machine state, so only the renderer
+	// pays for it.
+	MachineModel bool
+}
+
+// WithConsumeIR clears each function's LowIR Blocks and Facts immediately after
+// converting it to SSA.
+func WithConsumeIR() Option {
+	return func(options *Options) { options.ConsumeIR = true }
 }
 
 // WithProgramCache selects the program cache kind. ProgramCacheDBWrite makes
@@ -75,6 +92,13 @@ func WithLowIRPasses(names ...string) Option {
 	}
 }
 
+// WithMachineModel records the memory effects and frame layout beside the SSA
+// program. A source renderer that emits memory accesses needs it; a
+// pseudocode renderer does not.
+func WithMachineModel() Option {
+	return func(options *Options) { options.MachineModel = true }
+}
+
 // WithProgramName sets the generated YakSSA program name.
 func WithProgramName(name string) Option {
 	return func(options *Options) {
@@ -102,37 +126,253 @@ func Convert(ctx context.Context, ir *core.LowIR, options ...Option) (*Result, e
 	if settings.Language != "" {
 		program.Language = settings.Language
 	}
-	converter := &converter{
-		ctx:          ctx,
-		program:      program,
-		facts:        ir.Facts(),
-		pointerAt:    settings.PointerAt,
-		frameValues:  make(map[ssa.Value]bool),
-		spDerived:    make(map[ssa.Value]bool),
-		frameDerived: make(map[ssa.Value]bool),
-		diagnostics:  make([]core.Diagnostic, 0),
+	_, machine, diagnostics, err := convertInto(ctx, program, ir, settings)
+	if err != nil {
+		return nil, err
 	}
-	for index := range ir.Functions {
-		if err := ctx.Err(); err != nil {
-			return nil, err
+	return &Result{Program: program, Machine: machine, Diagnostics: diagnostics}, nil
+}
+
+// ConvertInto converts LowIR functions into an existing YakSSA Program and
+// returns the newly created non-extern functions in LowIR order.
+func ConvertInto(ctx context.Context, program *ssa.Program, ir *core.LowIR, options ...Option) ([]*ssa.Function, []core.Diagnostic, error) {
+	if program == nil {
+		return nil, nil, fmt.Errorf("lowir2ssa: nil program")
+	}
+	if ir == nil {
+		return nil, nil, fmt.Errorf("lowir2ssa: nil LowIR")
+	}
+	if len(ir.Functions) == 0 {
+		return nil, nil, fmt.Errorf("lowir2ssa: LowIR has no functions")
+	}
+	settings := Options{ProgramName: program.GetProgramName(), CacheKind: program.DatabaseKind, Language: ssaconfig.General}
+	for _, option := range options {
+		option(&settings)
+	}
+	converted, _, diagnostics, err := convertInto(ctx, program, ir, settings)
+	return converted, diagnostics, err
+}
+
+func convertInto(ctx context.Context, program *ssa.Program, ir *core.LowIR, settings Options) ([]*ssa.Function, *ssamachine.Machine, []core.Diagnostic, error) {
+	var machine *ssamachine.Machine
+	if settings.MachineModel {
+		machine = ssamachine.New(ir.Target, ir.Facts())
+		for _, function := range ir.Functions {
+			machine.Functions = append(machine.Functions, ssamachine.Function{Name: functionName(function), Address: function.Address})
 		}
-		function := ir.Functions[index]
-		names := settings.LowIRPasses
-		if len(names) == 0 {
+	}
+	pointer := int64(ir.Target.Bits) / 8
+	if pointer <= 0 && ir.Facts().Registers.Width > 0 {
+		pointer = int64(ir.Facts().Registers.Width) / 8
+	}
+	converter := &converter{
+		ctx:             ctx,
+		program:         program,
+		machine:         machine,
+		pointer:         pointer,
+		facts:           ir.Facts(),
+		pointerAt:       settings.PointerAt,
+		types:           make(map[core.ValueType]ssa.Type, 16),
+		signedTypes:     make(map[uint16]ssa.Type, 8),
+		blocks:          make(map[core.BlockID]*ssa.BasicBlock),
+		values:          make(map[core.ValueID]ssa.Value),
+		defs:            make(map[core.ValueID]core.Instruction),
+		variables:       make(map[string]*ssa.Variable),
+		memory:          make(map[string]*ssa.Variable),
+		memoryNames:     make(map[string]string),
+		functions:       make(map[string]*ssa.Function),
+		flags:           make(map[core.ValueID]flagInfo),
+		arguments:       make(map[string]bool),
+		loopHeaders:     make(map[core.BlockID]bool),
+		loopPhis:        make(map[core.BlockID]map[string]*ssa.Phi),
+		loopPhiOrder:    make(map[core.BlockID][]loopPhiRef),
+		loopPhiDone:     make(map[int64]bool),
+		headerStore:     make(map[core.BlockID]map[string]bool),
+		loopCarried:     make(map[core.BlockID][]string),
+		mergePhis:       make(map[core.BlockID]map[string]*ssa.Phi),
+		mergePhiOrder:   make(map[core.BlockID][]string),
+		blockOut:        make(map[core.BlockID]map[string]ssa.Value),
+		lowirBySSA:      make(map[int64]core.BlockID),
+		convertedBlocks: make(map[core.BlockID]bool),
+		domOutCache:     make(map[domRegKey]ssa.Value),
+		undefined:       make(map[string]ssa.Value),
+		memoryValid:     make(map[string]bool),
+		memoryKind:      make(map[string]memorySlotKind),
+		frameValues:     make(map[ssa.Value]bool),
+		stackArgParams:  make(map[int64]ssa.Value),
+		spDerived:       make(map[ssa.Value]bool),
+		frameDerived:    make(map[ssa.Value]bool),
+		diagnostics:     make([]core.Diagnostic, 0),
+	}
+	names := settings.LowIRPasses
+	if len(names) == 0 {
+		if settings.MachineModel {
+			// The source renderer addresses locals through the frame the
+			// prologue establishes, so the frame must survive the pipeline.
+			names = pass.MachineNames()
+		} else {
 			names = pass.DefaultNames()
 		}
+	}
+	frameCleanup := containsPass(names, "remove-stackframe")
+	converted := make([]*ssa.Function, 0, len(ir.Functions))
+	convertedNames := make([]string, 0, len(ir.Functions))
+	for index := range ir.Functions {
+		if err := ctx.Err(); err != nil {
+			return nil, nil, nil, err
+		}
+		function := ir.Functions[index]
 		facts := ir.FactsFor(function)
 		if err := pass.Apply(&function, facts, names...); err != nil {
-			return nil, err
+			return nil, nil, nil, err
 		}
 		converter.facts = facts
-		function.FrameCleanup = containsPass(names, "remove-stackframe")
-		function.FrameKept = !function.FrameCleanup
+		function.FrameCleanup = frameCleanup
+		function.FrameKept = !frameCleanup
 		if err := convertFunctionSafely(converter, function); err != nil {
-			return nil, err
+			return nil, nil, nil, err
+		}
+		if converter.function != nil {
+			converted = append(converted, converter.function)
+			convertedNames = append(convertedNames, functionName(function))
+		}
+		if settings.ConsumeIR {
+			ir.Functions[index].Blocks = nil
+			ir.Functions[index].Facts = nil
 		}
 	}
-	return &Result{Program: program, Diagnostics: converter.diagnostics}, nil
+	relinkCallees(program, converted, convertedNames)
+	return converted, machine, converter.diagnostics, nil
+}
+
+// relinkCallees points a pointer-returning call at the converted body with the
+// same source name. A call converted before its callee resolves to an extern
+// stub; the later body receives a suffixed name, so the call would otherwise
+// keep an empty return value. Scalar callees stay on the extern stub: linking
+// them changes no recovered layout and can add frame noise. The relink is local
+// to the converted program and does not need a full call-graph pass.
+func explicitReturns(function *ssa.Function) []ssa.Value {
+	if function == nil || function.ExitBlock <= 0 {
+		return nil
+	}
+	block, ok := function.GetBasicBlockByID(function.ExitBlock)
+	if !ok || block == nil || len(block.Insts) == 0 {
+		return nil
+	}
+	instruction, ok := function.GetInstructionById(block.Insts[len(block.Insts)-1])
+	if !ok || instruction == nil {
+		return nil
+	}
+	ret, ok := ssa.ToReturn(instruction)
+	if !ok || ret == nil {
+		return nil
+	}
+	values := make([]ssa.Value, 0, len(ret.Results))
+	for _, id := range ret.Results {
+		if value, ok := function.GetValueById(id); ok && value != nil {
+			values = append(values, value)
+		}
+	}
+	return values
+}
+
+func returnsPointer(function *ssa.Function) bool {
+	if function == nil {
+		return false
+	}
+	for _, value := range explicitReturns(function) {
+		if value == nil || value.GetType() == nil {
+			continue
+		}
+		if strings.Contains(value.GetType().String(), "ptr") {
+			return true
+		}
+	}
+	return false
+}
+
+func writesPointer(program *ssa.Program, function *ssa.Function) bool {
+	if program == nil || function == nil || program.MemFacts() == nil {
+		return false
+	}
+	sites := make(map[int64]bool)
+	for _, blockID := range function.Blocks {
+		block, ok := function.GetBasicBlockByID(blockID)
+		if !ok || block == nil {
+			continue
+		}
+		for _, instructionID := range block.Insts {
+			sites[instructionID] = true
+		}
+	}
+	for _, op := range program.MemFacts().AllOps() {
+		if op == nil || !sites[op.SiteID] || ssadb.MemOpKind(op.OpKind) != ssadb.MemOpStore || op.AuxValueID <= 0 {
+			continue
+		}
+		value, ok := function.GetValueById(op.AuxValueID)
+		if !ok || value == nil || value.GetType() == nil {
+			continue
+		}
+		if strings.Contains(value.GetType().String(), "ptr") {
+			return true
+		}
+	}
+	return false
+}
+
+func returnsVoid(function *ssa.Function) bool {
+	if function == nil {
+		return true
+	}
+	values := explicitReturns(function)
+	if len(values) == 0 {
+		return true
+	}
+	for _, value := range values {
+		if value == nil {
+			continue
+		}
+		if _, ok := ssa.ToUndefined(value); !ok {
+			return false
+		}
+	}
+	return true
+}
+
+func relinkCallees(program *ssa.Program, functions []*ssa.Function, names []string) {
+	bodies := make(map[string]*ssa.Function, len(functions))
+	for index, function := range functions {
+		if index < len(names) && names[index] != "" {
+			bodies[names[index]] = function
+		}
+	}
+	for _, function := range functions {
+		for _, blockID := range function.Blocks {
+			block, ok := function.GetBasicBlockByID(blockID)
+			if !ok || block == nil {
+				continue
+			}
+			for _, instructionID := range block.Insts {
+				instruction, ok := function.GetInstructionById(instructionID)
+				if !ok || instruction == nil {
+					continue
+				}
+				call, ok := ssa.ToCall(instruction)
+				if !ok || call == nil {
+					continue
+				}
+				target, ok := function.GetValueById(call.Method)
+				if !ok || target == nil {
+					continue
+				}
+				if body := bodies[target.GetName()]; body != nil && body != target {
+					if returnsPointer(body) || writesPointer(program, body) || (returnsVoid(body) && len(body.Params) > 0) {
+						call.Method = body.GetId()
+					}
+				}
+			}
+		}
+	}
 }
 
 // convertFunctionSafely turns a conversion panic into an error that names the
@@ -200,24 +440,37 @@ type converter struct {
 	// mergePhis holds the join phis of a block keyed by the register key, and
 	// blockOut holds the value a block leaves in each register. mergePhiOrder
 	// keeps the creation order of those phis.
-	mergePhis     map[core.BlockID]map[string]*ssa.Phi
-	mergePhiOrder map[core.BlockID][]string
-	blockOut      map[core.BlockID]map[string]ssa.Value
-	lowirBySSA    map[int64]core.BlockID
-	idom          map[core.BlockID]core.BlockID
-	predsOf       map[core.BlockID][]core.BlockID
-	current       core.BlockID
-	types         map[core.ValueType]ssa.Type
-	signedTypes   map[uint16]ssa.Type
-	undefined     map[string]ssa.Value
-	facts         core.ArchFacts
+	mergePhis       map[core.BlockID]map[string]*ssa.Phi
+	mergePhiOrder   map[core.BlockID][]string
+	blockOut        map[core.BlockID]map[string]ssa.Value
+	lowirBySSA      map[int64]core.BlockID
+	convertedBlocks map[core.BlockID]bool
+	domOutCache     map[domRegKey]ssa.Value
+	idom            map[core.BlockID]core.BlockID
+	predsOf         map[core.BlockID][]core.BlockID
+	current         core.BlockID
+	types           map[core.ValueType]ssa.Type
+	signedTypes     map[uint16]ssa.Type
+	undefined       map[string]ssa.Value
+	facts           core.ArchFacts
 	// memoryValid records whether a memory variable still holds the value its
 	// last store wrote. A store through a different address expression that may
 	// alias it clears the flag, so a later load keeps the reload.
 	memoryValid map[string]bool
 	memoryKind  map[string]memorySlotKind
+	// memoryCurrent holds the value of a slot whose last store stored a memory
+	// read. A read is an undefined value, and YakSSA deletes it when the slot's
+	// variable is overwritten, so the slot value lives here instead.
+	memoryCurrent map[string]ssa.Value
 	// stackStores collects the values a cdecl caller stores for its arguments.
 	stackStores []ssa.Value
+	// frameParam is the entry stack pointer. A positive frame offset is a
+	// cdecl argument; the load becomes a parameter of the recovered function.
+	frameParam ssa.Value
+	// stackArgParams maps a positive frame offset to its argument parameter.
+	stackArgParams map[int64]ssa.Value
+	// stackParamStart is the first parameter created for a stack argument.
+	stackParamStart int
 	// frameValues marks the values read from a frame register, which a prologue
 	// saves but never passes as an argument.
 	frameValues map[ssa.Value]bool
@@ -233,11 +486,20 @@ type converter struct {
 	// sourceFunction is the LowIR function being converted. A few entry values are
 	// derived from its address.
 	sourceFunction core.Function
+	// machine is the side table a C renderer reads. It is nil unless the
+	// conversion was asked for it.
+	machine   *ssamachine.Machine
+	anchor    ssa.Value
+	effectSeq int
+	pointer   int64
 }
 
 func (c *converter) convertFunction(function core.Function) error {
-	c.sourceFunction = function
 	name := functionName(function)
+	if len(function.Blocks) == 0 {
+		return fmt.Errorf("lowir2ssa: function %s at 0x%x has no basic blocks", name, function.Address)
+	}
+	c.sourceFunction = function
 	ssaFunction := c.program.NewFunction(name)
 	metadata := ""
 	if function.Boundary != "" {
@@ -265,31 +527,7 @@ func (c *converter) convertFunction(function core.Function) error {
 	c.function = ssaFunction
 	c.builder = builder
 	c.entry = builder.CurrentBlock
-	c.blocks = make(map[core.BlockID]*ssa.BasicBlock, len(function.Blocks))
-	c.values = make(map[core.ValueID]ssa.Value)
-	c.defs = make(map[core.ValueID]core.Instruction)
-	c.variables = make(map[string]*ssa.Variable)
-	c.memory = make(map[string]*ssa.Variable)
-	c.memoryNames = make(map[string]string)
-	c.functions = make(map[string]*ssa.Function)
-	c.flags = make(map[core.ValueID]flagInfo)
-	c.arguments = make(map[string]bool)
-	c.loopHeaders = make(map[core.BlockID]bool)
-	c.loopPhis = make(map[core.BlockID]map[string]*ssa.Phi)
-	c.loopPhiOrder = make(map[core.BlockID][]loopPhiRef)
-	c.loopPhiDone = make(map[int64]bool)
-	c.headerStore = make(map[core.BlockID]map[string]bool)
-	c.loopCarried = make(map[core.BlockID][]string)
-	c.mergePhis = make(map[core.BlockID]map[string]*ssa.Phi)
-	c.mergePhiOrder = make(map[core.BlockID][]string)
-	c.blockOut = make(map[core.BlockID]map[string]ssa.Value)
-	c.lowirBySSA = make(map[int64]core.BlockID, len(function.Blocks))
-	c.types = make(map[core.ValueType]ssa.Type)
-	c.signedTypes = make(map[uint16]ssa.Type)
-	c.undefined = make(map[string]ssa.Value)
-	c.memoryValid = make(map[string]bool)
-	c.memoryKind = make(map[string]memorySlotKind)
-	c.frameDerived = make(map[ssa.Value]bool)
+	c.resetFunctionState()
 
 	for index, block := range function.Blocks {
 		var ssaBlock *ssa.BasicBlock
@@ -327,10 +565,73 @@ func (c *converter) convertFunction(function core.Function) error {
 		if err := c.convertBlock(block); err != nil {
 			return err
 		}
+		c.convertedBlocks[block.ID] = true
 	}
 	c.fillMergePhis()
+	c.sortStackParams()
 	ssaFunction.Finish()
+	if c.machine != nil {
+		pointer := c.pointer
+		if pointer <= 0 {
+			pointer = 8
+		}
+		c.machine.Frames[ssaFunction] = ssamachine.AnalyzeFrame(function, c.facts, pointer)
+	}
 	return nil
+}
+
+type domRegKey struct {
+	block core.BlockID
+	key   string
+}
+
+const maxRetainedConverterMap = 4096
+
+func resetMap[K comparable, V any](m map[K]V) map[K]V {
+	if m == nil || len(m) > maxRetainedConverterMap {
+		return make(map[K]V)
+	}
+	clear(m)
+	return m
+}
+
+func (c *converter) resetFunctionState() {
+	c.blocks = resetMap(c.blocks)
+	c.blockOrder = c.blockOrder[:0]
+	c.values = resetMap(c.values)
+	c.defs = resetMap(c.defs)
+	c.variables = resetMap(c.variables)
+	c.memory = resetMap(c.memory)
+	c.memoryNames = resetMap(c.memoryNames)
+	c.memoryIndex = 0
+	c.functions = resetMap(c.functions)
+	c.flags = resetMap(c.flags)
+	c.arguments = resetMap(c.arguments)
+	c.loopHeaders = resetMap(c.loopHeaders)
+	c.loopPhis = resetMap(c.loopPhis)
+	c.loopPhiOrder = resetMap(c.loopPhiOrder)
+	c.loopPhiDone = resetMap(c.loopPhiDone)
+	c.headerStore = resetMap(c.headerStore)
+	c.loopCarried = resetMap(c.loopCarried)
+	c.mergePhis = resetMap(c.mergePhis)
+	c.mergePhiOrder = resetMap(c.mergePhiOrder)
+	c.blockOut = resetMap(c.blockOut)
+	c.lowirBySSA = resetMap(c.lowirBySSA)
+	c.convertedBlocks = resetMap(c.convertedBlocks)
+	c.domOutCache = resetMap(c.domOutCache)
+	c.undefined = resetMap(c.undefined)
+	c.memoryValid = resetMap(c.memoryValid)
+	c.memoryKind = resetMap(c.memoryKind)
+	c.memoryCurrent = resetMap(c.memoryCurrent)
+	c.stackStores = c.stackStores[:0]
+	c.frameValues = resetMap(c.frameValues)
+	c.stackArgParams = resetMap(c.stackArgParams)
+	c.frameParam = nil
+	c.stackParamStart = 0
+	c.spDerived = resetMap(c.spDerived)
+	c.frameDerived = resetMap(c.frameDerived)
+	c.anchor = nil
+	c.effectSeq = 0
 }
 
 func (c *converter) markLoopHeaders(function core.Function) {
@@ -353,25 +654,30 @@ func (c *converter) markLoopHeaders(function core.Function) {
 }
 
 func (c *converter) collectLoopCarried(function core.Function) {
+	if len(c.loopHeaders) == 0 {
+		return
+	}
+	headerPos := make(map[core.BlockID]int, len(c.loopHeaders))
+	maxBackEdge := make(map[core.BlockID]int, len(c.loopHeaders))
 	for position, block := range function.Blocks {
-		header := block.ID
-		if !c.loopHeaders[header] {
-			continue
+		if c.loopHeaders[block.ID] {
+			headerPos[block.ID] = position
+			maxBackEdge[block.ID] = -1
 		}
-		last := position
-		for index, block := range function.Blocks {
-			if index <= position {
-				continue
-			}
-			for _, instruction := range block.Instructions {
-				for _, target := range instruction.Targets {
-					if target == header && index > last {
-						last = index
-					}
+	}
+	for index, block := range function.Blocks {
+		for _, instruction := range block.Instructions {
+			for _, target := range instruction.Targets {
+				if hp, isHeader := headerPos[target]; isHeader && index >= hp && index > maxBackEdge[target] {
+					maxBackEdge[target] = index
 				}
 			}
 		}
-		if last <= position {
+	}
+	for position, block := range function.Blocks {
+		header := block.ID
+		last, ok := maxBackEdge[header]
+		if !ok || last < 0 {
 			continue
 		}
 		// The keys keep the order the body first touches the memory, so the phis of
@@ -446,6 +752,9 @@ func (c *converter) bindParameters() {
 		}
 		parameter.SetType(c.typeFor(integerType(64)))
 		c.assignRegister(name, parameter)
+		if parameterName == "frame" {
+			c.frameParam = parameter
+		}
 	}
 	// A function may know its own address at entry. Binding it lets a PowerPC
 	// callee compute its TOC pointer, which is what turns a TOC-relative access
@@ -470,8 +779,10 @@ func (c *converter) bindParameters() {
 		}
 		parameter.FormalParameterIndex = index
 		c.function.Params = append(c.function.Params, parameter.GetId())
+		ssa.MarkObjectFact(parameter, ssadb.MemObjectParam, -1, 0, 0)
 		c.assignRegister(name, parameter)
 	}
+	c.stackParamStart = len(c.function.Params)
 }
 
 // entryRegisters lists the frame registers that start with ABI-defined values.
@@ -504,6 +815,11 @@ func (c *converter) convertBlock(block core.Block) error {
 			return err
 		}
 		c.convertInstruction(instruction)
+		if c.machine != nil {
+			// A memory effect is placed after the last SSA value the
+			// instruction produced, so the renderer keeps the machine order.
+			c.anchor = c.lastValue()
+		}
 		// A terminator does not necessarily finish the block: a jump with an
 		// unresolved target falls back to a return, and a malformed input can
 		// place more instructions after it. They are unreachable, and emitting
@@ -529,6 +845,9 @@ func (c *converter) convertInstruction(instruction core.Instruction) {
 	case core.OpConstant:
 		c.setResult(instruction, c.constValue(firstOperand(instruction.Operands)))
 	case core.OpCopy:
+		if len(instruction.Results) == 0 {
+			return
+		}
 		value := c.operandValue(firstOperand(instruction.Operands))
 		if value == nil {
 			c.setResult(instruction, c.opaqueValue("copy", instruction))
@@ -709,7 +1028,11 @@ func (c *converter) emitRegisterRead(instruction core.Instruction) {
 	if c.loopHeaders[c.current] {
 		key := "reg:" + view.canonical
 		if phi := c.loopPhi(key, c.registerVariable(view.canonical)); phi != nil {
-			c.setResult(instruction, phi)
+			var value ssa.Value = phi
+			if view.narrow() {
+				value = c.extractRegister(value, view)
+			}
+			c.setResult(instruction, value)
 			return
 		}
 	}
@@ -771,19 +1094,22 @@ func (c *converter) emitRegisterWrite(instruction core.Instruction) {
 	if value == nil {
 		return
 	}
-	if value.IsUndefined() {
+	if value.IsUndefined() && !c.isMemoryRead(value) {
 		// A variable that holds a placeholder deletes it on the next real write,
 		// which would leave earlier users with a dangling value.
 		return
 	}
-	variable := c.registerVariable(view.canonical)
-	if variable == nil {
-		return
+	// A memory read is an undefined value, and assigning it to the variable would
+	// let the next real write delete it while its users still hold the id. The
+	// per-block register table carries the read instead.
+	if c.isMemoryRead(value) {
+		c.recordRegisterValue(view.canonical, value)
+	} else if variable := c.registerVariable(view.canonical); variable != nil {
+		if err := variable.Assign(value); err != nil {
+			c.addDiagnostic("lowir2ssa-assignment", fmt.Sprintf("cannot assign %s: %v", view.canonical, err))
+		}
+		c.recordRegisterValue(view.canonical, value)
 	}
-	if err := variable.Assign(value); err != nil {
-		c.addDiagnostic("lowir2ssa-assignment", fmt.Sprintf("cannot assign %s: %v", view.canonical, err))
-	}
-	c.recordRegisterValue(view.canonical, value)
 	c.markHeaderStore("reg:" + view.canonical)
 	if c.isArgumentRegister(view.canonical) {
 		c.arguments[view.canonical] = true
@@ -858,11 +1184,35 @@ func isARMRegister(name string) bool {
 	return index >= 0 && index <= 15
 }
 
+// isMemoryRead reports whether value stands for a memory read. The conversion
+// materializes such a read as an undefined value plus a memory fact, so the
+// undefined check alone would treat a real read as a placeholder.
+func (c *converter) isMemoryRead(value ssa.Value) bool {
+	if value == nil || !value.IsUndefined() {
+		return false
+	}
+	if c.program == nil {
+		return false
+	}
+	for _, op := range c.program.MemFacts().OpsBySite(value.GetId()) {
+		if op != nil && op.OpKind == int64(ssadb.MemOpLoad) {
+			return true
+		}
+	}
+	return false
+}
+
 func (c *converter) assignRegister(name string, value ssa.Value) {
-	if value == nil || value.IsUndefined() {
+	if value == nil || (value.IsUndefined() && !c.isMemoryRead(value)) {
 		return
 	}
 	view := c.registerView(name, 0)
+	// See emitRegisterWrite: a memory read stays out of the variable, because a
+	// later write would delete it while its users still hold the id.
+	if c.isMemoryRead(value) {
+		c.recordRegisterValue(view.canonical, value)
+		return
+	}
 	variable := c.registerVariable(view.canonical)
 	if variable == nil {
 		return
@@ -966,9 +1316,6 @@ func (c *converter) emitCall(instruction core.Instruction) {
 		return
 	}
 	args := c.operandValues(instruction.Operands[1:])
-	if os.Getenv("REIFY_DEBUG_CALL") != "" {
-		fmt.Fprintf(os.Stderr, "call@%x opargs=%d arguments=%v names=%v\n", instruction.Address, len(args), c.arguments, c.argumentRegisters())
-	}
 	args = append(args, c.captureArguments()...)
 	if c.facts.Registers.StackArguments {
 		// The arguments are the values the caller stored just before the call,
@@ -988,6 +1335,8 @@ func (c *converter) emitCall(instruction core.Instruction) {
 		call.SetVerboseName("variadic")
 	}
 	c.setResult(instruction, call)
+	c.markCallMemory(target, call, args)
+	c.applyCallMemoryEffects(target, call, args)
 	// AMD64 returns in rax, 386 in eax, ARM64 in x0 and ARM in r0.
 	c.assignRegister(c.returnRegister(), call)
 }
@@ -1080,12 +1429,17 @@ type flagInfo struct {
 }
 
 func (c *converter) emitIntrinsic(instruction core.Instruction) {
-	if len(instruction.Results) == 0 {
-		return
-	}
 	name := "intrinsic"
 	if len(instruction.Operands) > 0 && instruction.Operands[0].Kind == core.OperandSymbol {
 		name = instruction.Operands[0].Name
+	}
+	// A SIMD move to memory is a store: the generic lifter keeps it as an
+	// intrinsic with no result, so without this the written field is invisible.
+	if width, ok := simdStoreWidth(name); ok && c.emitSIMDStore(instruction, width) {
+		return
+	}
+	if len(instruction.Results) == 0 {
+		return
 	}
 	if flags, ok := flagSymbolName(name); ok {
 		info := flagInfo{name: flags}
@@ -1107,6 +1461,14 @@ func (c *converter) emitIntrinsic(instruction core.Instruction) {
 			c.setResult(instruction, condition)
 			return
 		}
+	}
+	if lowered, ok := c.lowerIntrinsic(name, instruction); ok {
+		keepType := lowered.GetType()
+		c.setResult(instruction, lowered)
+		if isSignedIntegerType(keepType) {
+			lowered.SetType(keepType)
+		}
+		return
 	}
 	c.setResult(instruction, c.opaqueValue(name, instruction))
 }
@@ -1240,15 +1602,23 @@ func (c *converter) foldBinOp(op ssa.BinaryOpcode, left, right ssa.Value) (ssa.V
 
 // constInteger reads the integer payload of one constant.
 func constInteger(constant *ssa.ConstInst) (int64, bool) {
-	switch value := constant.GetRawValue().(type) {
+	var value int64
+	switch raw := constant.GetRawValue().(type) {
 	case int64:
-		return value, true
+		value = raw
 	case int:
-		return int64(value), true
+		value = int64(raw)
 	case uint64:
-		return int64(value), true
+		value = int64(raw)
+	case uint32:
+		value = int64(raw)
+	default:
+		return 0, false
 	}
-	return 0, false
+	if typ := constant.GetType(); typ != nil && strings.HasSuffix(typ.String(), "32") {
+		value = int64(int32(value))
+	}
+	return value, true
 }
 
 // compareCondition turns one architecture condition code into a comparison of the
@@ -1320,6 +1690,121 @@ func (c *converter) opaqueValue(name string, instruction core.Instruction) ssa.V
 		return c.castType(marker, c.typeFor(instruction.Results[0].Type))
 	}
 	return marker
+}
+
+// constThroughCasts strips the width cast a call argument carries, so the
+// heap size evaluator sees the constant literal. The caller widens an int
+// argument to size_t before the call; without this step malloc(64) records the
+// pointer width as its capacity.
+func constThroughCasts(value ssa.Value) ssa.Value {
+	for depth := 0; depth < 8 && value != nil; depth++ {
+		if _, ok := ssa.ToConstInst(value); ok {
+			return value
+		}
+		cast, ok := ssa.ToTypeCast(value)
+		if !ok {
+			return value
+		}
+		inner, ok := cast.GetValueById(cast.Value)
+		if !ok || inner == nil {
+			return value
+		}
+		value = inner
+	}
+	return value
+}
+
+func (c *converter) markCallMemory(target, call ssa.Value, args []ssa.Value) {
+	prog := c.builder.GetProgram()
+	if prog == nil || call == nil {
+		return
+	}
+	name := ""
+	if target != nil {
+		name = strings.ToLower(target.GetName())
+	}
+	switch {
+	case strings.Contains(name, "malloc"), strings.Contains(name, "operator new"),
+		strings.HasPrefix(name, "_znwm"), strings.HasPrefix(name, "_znwj"):
+		var sizeExpr ssa.Value
+		if len(args) > 0 {
+			sizeExpr = args[0]
+		}
+		ssa.MarkHeapAllocWithSize(call, constThroughCasts(sizeExpr), 1, false)
+	case strings.Contains(name, "calloc"):
+		var sizeExpr ssa.Value
+		elemSize := int64(0)
+		if len(args) >= 2 {
+			sizeExpr = args[0]
+			if n, ok := ssa.EvalConstIntValue(constThroughCasts(args[1])); ok && n > 0 {
+				elemSize = n
+			}
+		}
+		ssa.MarkHeapAllocWithSize(call, constThroughCasts(sizeExpr), elemSize, true)
+	case strings.Contains(name, "realloc"):
+		var sizeExpr ssa.Value
+		if len(args) >= 2 {
+			sizeExpr = args[1]
+		}
+		ssa.MarkHeapAllocWithSize(call, constThroughCasts(sizeExpr), 1, false)
+		if len(args) > 0 {
+			ssa.MarkFree(call, args[0])
+		}
+	case strings.HasPrefix(name, "free"):
+		if len(args) > 0 {
+			ssa.MarkFree(call, args...)
+		}
+	}
+}
+
+func (c *converter) recordAddressPlace(operand core.Operand) {
+	value := c.operandValue(operand)
+	if value == nil {
+		return
+	}
+	bin, ok := ssa.ToBinOp(value)
+	if !ok || bin == nil || (bin.Op != ssa.OpAdd && bin.Op != ssa.OpSub) {
+		return
+	}
+	prog := c.builder.GetProgram()
+	if prog == nil {
+		return
+	}
+	inst, ok := prog.GetInstructionById(bin.X)
+	if !ok {
+		return
+	}
+	base, ok := inst.(ssa.Value)
+	if !ok || base == nil {
+		return
+	}
+	delta := int64(0)
+	if len(binOperands(c, bin)) > 1 {
+		delta = binOperands(c, bin)[1]
+	}
+	if bin.Op == ssa.OpSub {
+		ssa.MarkObjectFact(value, ssadb.MemObjectStack, -1, 0, 0)
+		ssa.RecordPtrOffset(value, base, nil, -delta, 1, true)
+		return
+	}
+	ssa.RecordPtrOffset(value, base, nil, delta, 1, true)
+}
+
+func binOperands(c *converter, bin *ssa.BinOp) [2]int64 {
+	var out [2]int64
+	if bin == nil {
+		return out
+	}
+	for index, id := range []int64{bin.X, bin.Y} {
+		value, ok := bin.GetValueById(id)
+		if !ok || value == nil {
+			continue
+		}
+		if raw, ok := ssa.EvalConstIntValue(value); ok {
+			out[index] = raw
+		}
+	}
+	return out
 }
 
 func (c *converter) emitWidthCast(instruction core.Instruction) {
@@ -1394,8 +1879,163 @@ func (c *converter) emitTrap(instruction core.Instruction) {
 	c.builder.EmitReturn(nil)
 }
 
+func (c *converter) applyCallMemoryEffects(target ssa.Value, call *ssa.Call, args []ssa.Value) {
+	function, ok := ssa.ToFunction(target)
+	if !ok || function == nil || call == nil {
+		return
+	}
+	parameterIndex := make(map[int64]int, len(function.Params))
+	for index, id := range function.Params {
+		parameterIndex[id] = index
+	}
+	store := c.program.MemFacts()
+	callFuncID, callBlockID, callOrder := ssa.InstructionCoordinates(call)
+	for _, record := range store.StoresByFunc(function.GetId()) {
+		index, ok := parameterIndex[record.ObjectID]
+		if !ok || index >= len(args) || args[index] == nil {
+			continue
+		}
+		places := c.program.ResolvePlaces(args[index].GetId())
+		if len(places) == 0 {
+			continue
+		}
+		for _, place := range places {
+			store.RecordStore(ssa.MemStoreRecord{
+				ObjectID:  place.ObjectID,
+				Key:       record.Key,
+				ValueID:   record.ValueID,
+				SiteID:    call.GetId(),
+				FuncID:    callFuncID,
+				BlockID:   callBlockID,
+				InstOrder: callOrder,
+			})
+		}
+	}
+}
+
+func (c *converter) placeKeyOf(place ssa.ResolvedPlace) string {
+	if place.Key != "" {
+		return place.Key
+	}
+	for index := len(place.Path) - 1; index >= 0; index-- {
+		if path := place.Path[index]; path != "" && path[0] != '@' {
+			return path
+		}
+	}
+	if len(place.Path) > 0 {
+		return place.Path[len(place.Path)-1]
+	}
+	return ""
+}
+
+func (c *converter) recordStoreFact(operand core.Operand, value ssa.Value, anchor ssa.Value) {
+	address := c.operandValue(operand)
+	if address == nil || value == nil {
+		return
+	}
+	places := c.program.ResolvePlaces(address.GetId())
+	funcID, blockID, instOrder := ssa.InstructionCoordinates(anchor)
+	width := ssa.ComputeTypeByteWidth(value.GetType())
+	for _, place := range places {
+		key := c.placeKeyOf(place)
+		c.program.MemFacts().RecordStore(ssa.MemStoreRecord{
+			ObjectID:  place.ObjectID,
+			Key:       key,
+			ValueID:   value.GetId(),
+			SiteID:    value.GetId(),
+			FuncID:    funcID,
+			BlockID:   blockID,
+			InstOrder: instOrder,
+		})
+	}
+	// A store to an absolute global address has no ResolvePlaces entry, but
+	// the raw operation is still the only evidence that names its fields.
+	// Keep the operation for every store, not only for resolved places.
+	rawAddress := len(places) == 0
+	flags := int64(ssadb.MemOpFlagIsWrite)
+	if rawAddress {
+		flags |= int64(ssadb.MemOpFlagRawAddress)
+	}
+	c.program.MemFacts().RecordOp(ssadb.IrMemOp{
+		SiteID:     value.GetId(),
+		FuncID:     funcID,
+		BlockID:    blockID,
+		InstOrder:  instOrder,
+		OpKind:     int64(ssadb.MemOpStore),
+		TargetID:   address.GetId(),
+		AuxValueID: value.GetId(),
+		ByteWidth:  width,
+		Flags:      flags,
+	})
+	c.program.MemFacts().RecordAliasEdge(ssadb.IrAliasEdge{
+		FuncID:    funcID,
+		DstID:     address.GetId(),
+		SrcID:     value.GetId(),
+		EdgeKind:  int64(ssadb.AliasEdgeIndirectStore),
+		ByteWidth: width,
+	})
+}
+
+func (c *converter) memberValueForAddress(operand core.Operand) ssa.Value {
+	address := c.operandValue(operand)
+	if address == nil {
+		return nil
+	}
+	places := c.program.ResolvePlaces(address.GetId())
+	for _, place := range places {
+		key := c.placeKeyOf(place)
+		record, ok := c.program.MemFacts().LatestStore(place.ObjectID, key)
+		if !ok || record.ValueID <= 0 || record.ValueID == address.GetId() {
+			continue
+		}
+		inst, ok := c.program.GetInstructionById(record.ValueID)
+		if !ok || inst == nil {
+			continue
+		}
+		value, ok := ssa.ToValue(inst)
+		if !ok || value == nil || value.GetId() == address.GetId() {
+			continue
+		}
+		return value
+	}
+	return nil
+}
+
+func (c *converter) addressMemoryKey(operand core.Operand) string {
+	if operand.Kind != core.OperandValue {
+		return valueKey(c.defs, operand.Value)
+	}
+	instruction, ok := c.defs[operand.Value]
+	if !ok || instruction.Kind != core.OpAdd || len(instruction.Operands) < 2 {
+		return valueKey(c.defs, operand.Value)
+	}
+	base := instruction.Operands[0]
+	offset := instruction.Operands[1]
+	if offset.Kind != core.OperandConstant {
+		return valueKey(c.defs, operand.Value)
+	}
+	delta := literalUint64(offset.Literal)
+	if delta == 0 {
+		return c.addressMemoryKey(base)
+	}
+	return fmt.Sprintf("add(%s,%x)", c.addressMemoryKey(base), delta)
+}
+
 func (c *converter) emitLoad(instruction core.Instruction) {
 	if len(instruction.Operands) == 0 {
+		return
+	}
+	c.recordAddressPlace(instruction.Operands[0])
+	// A cdecl argument lives at a positive frame offset. Reading it is reading
+	// the parameter, not the caller's stack memory.
+	width := int64(0)
+	if len(instruction.Results) > 0 {
+		width = int64((instruction.Results[0].Type.Bits + 7) / 8)
+	}
+	if index, ok := c.stackArgumentIndex(instruction.Operands[0], width); ok {
+		parameter := c.stackArgumentParam(index)
+		c.setResult(instruction, parameter)
+		c.recordLoad(instruction, parameter)
 		return
 	}
 	// A load from a table of addresses is the address it holds. The target stores
@@ -1416,7 +2056,7 @@ func (c *converter) emitLoad(instruction core.Instruction) {
 			}
 		}
 	}
-	key := valueKey(c.defs, instruction.Operands[0].Value)
+	key := c.addressMemoryKey(instruction.Operands[0])
 	name := c.memoryName(key)
 	variable := c.memoryVariable(name)
 	if variable == nil {
@@ -1431,22 +2071,147 @@ func (c *converter) emitLoad(instruction core.Instruction) {
 			prefixed := "mem:" + key
 			if phi := c.loopPhi(prefixed, variable); phi != nil {
 				c.setResult(instruction, phi)
+				c.recordLoad(instruction, phi)
 				return
 			}
 		}
-		if value := variable.GetValue(); value != nil {
+		if value := c.memorySlotValue(key, variable); value != nil {
+			ssa.RecordMemoryRead(value, c.operandValue(instruction.Operands[0]), value.GetType(), false)
 			c.setResult(instruction, value)
+			c.recordLoad(instruction, value)
+			return
+		}
+	}
+	// The store log is keyed by object, not by this address: a load through one
+	// pointer can match a store through another instance of the same type. A C
+	// renderer has to write the access back, so it does not fold here.
+	if c.machine == nil && !c.memoryInvalidatedAt(key) {
+		if value := c.memberValueForAddress(instruction.Operands[0]); value != nil {
+			ssa.RecordMemoryRead(value, c.operandValue(instruction.Operands[0]), value.GetType(), false)
+			c.setResult(instruction, value)
+			c.recordLoad(instruction, value)
 			return
 		}
 	}
 	// A slot inside the current frame holds the lifter's own scratch space, so a
 	// read of a slot no write filled is a spill that lost its value. Memory
 	// outside the frame belongs to the program and the read stands on its own.
-	op := ssa.UnaryOpcode(ssa.OpLoad)
-	if c.classifyMemorySlot(key, address) == memorySlotFrame {
-		op = ssa.OpSpill
+	frameSpill := c.classifyMemorySlot(key, address) == memorySlotFrame
+	read := c.emitMemoryRead(instruction, address, frameSpill)
+	c.setResult(instruction, read)
+	c.recordLoad(instruction, read)
+}
+
+// stackArgumentIndex reports the cdecl argument slot a frame-relative address
+// names. The return address occupies c.pointer bytes, then arguments follow in
+// slots as wide as the load. The width matters on 16-bit x86, where cdecl slots
+// are word sized, and on .code16gcc code, where 32-bit loads use dword slots.
+func (c *converter) stackArgumentIndex(address core.Operand, width int64) (int64, bool) {
+	if !c.facts.Registers.StackArguments || c.frameParam == nil || c.pointer <= 0 || width <= 0 {
+		return 0, false
 	}
-	c.setResult(instruction, c.emitMemoryRead(instruction, address, op))
+	value := c.operandValue(address)
+	offset, ok := c.frameOffsetValue(value, 0)
+	if !ok || offset < c.pointer {
+		return 0, false
+	}
+	if (offset-c.pointer)%width != 0 {
+		return 0, false
+	}
+	return (offset - c.pointer) / width, true
+}
+
+// frameOffsetValue resolves an SSA value to a byte offset from the entry stack
+// pointer. Casts and copies are transparent; a constant add or subtract shifts
+// the offset.
+func (c *converter) frameOffsetValue(value ssa.Value, depth int) (int64, bool) {
+	if value == nil || depth > 12 {
+		return 0, false
+	}
+	if c.frameParam != nil && value.GetId() == c.frameParam.GetId() {
+		return 0, true
+	}
+	if cast, ok := ssa.ToTypeCast(value); ok {
+		inner, _ := c.function.GetValueById(cast.Value)
+		return c.frameOffsetValue(inner, depth+1)
+	}
+	if binop, ok := ssa.ToBinOp(value); ok {
+		left, _ := c.function.GetValueById(binop.X)
+		right, _ := c.function.GetValueById(binop.Y)
+		if base, ok := c.frameOffsetValue(left, depth+1); ok {
+			if delta, ok := constIntegerValue(right); ok {
+				if binop.Op == ssa.OpSub {
+					delta = -delta
+				}
+				if binop.Op == ssa.OpAdd || binop.Op == ssa.OpSub {
+					return base + delta, true
+				}
+			}
+		}
+		if binop.Op == ssa.OpAdd {
+			if base, ok := c.frameOffsetValue(right, depth+1); ok {
+				if delta, ok := constIntegerValue(left); ok {
+					return base + delta, true
+				}
+			}
+		}
+	}
+	return 0, false
+}
+
+func constIntegerValue(value ssa.Value) (int64, bool) {
+	constant, ok := ssa.ToConstInst(value)
+	if !ok {
+		return 0, false
+	}
+	return constInteger(constant)
+}
+
+// stackArgumentParam creates the parameter for one cdecl argument slot. The
+// caller of a later stack argument still names the earlier ones, so the
+// parameters are sorted by slot before the function is finished.
+func (c *converter) stackArgumentParam(index int64) ssa.Value {
+	// Every earlier slot is still passed by the caller, so fill the gap. A
+	// callee that reads only arg2 must not turn the first stack value into p0.
+	for slot := int64(0); slot < index; slot++ {
+		if _, ok := c.stackArgParams[slot]; !ok {
+			c.newStackArgParam(slot)
+		}
+	}
+	if parameter, ok := c.stackArgParams[index]; ok {
+		return parameter
+	}
+	return c.newStackArgParam(index)
+}
+
+func (c *converter) newStackArgParam(index int64) ssa.Value {
+	current := c.builder.CurrentBlock
+	c.builder.CurrentBlock = c.entry
+	parameter := ssa.NewParam(fmt.Sprintf("arg%d", index), false, c.builder)
+	c.builder.CurrentBlock = current
+	if parameter == nil {
+		return nil
+	}
+	parameter.FormalParameterIndex = int(index)
+	c.function.Params = append(c.function.Params, parameter.GetId())
+	ssa.MarkObjectFact(parameter, ssadb.MemObjectParam, -1, 0, 0)
+	c.stackArgParams[index] = parameter
+	return parameter
+}
+
+func (c *converter) sortStackParams() {
+	if c.stackParamStart <= 0 || c.stackParamStart >= len(c.function.Params) {
+		return
+	}
+	params := c.function.Params[c.stackParamStart:]
+	sort.SliceStable(params, func(i, j int) bool {
+		left, _ := c.function.GetValueById(params[i])
+		right, _ := c.function.GetValueById(params[j])
+		if left == nil || right == nil {
+			return false
+		}
+		return left.(*ssa.Parameter).FormalParameterIndex < right.(*ssa.Parameter).FormalParameterIndex
+	})
 }
 
 func (c *converter) emitStore(instruction core.Instruction) {
@@ -1454,25 +2219,124 @@ func (c *converter) emitStore(instruction core.Instruction) {
 		return
 	}
 	address := instruction.Operands[0]
-	key := valueKey(c.defs, address.Value)
+	c.recordAddressPlace(address)
+	key := c.addressMemoryKey(address)
 	variable := c.memoryVariable(c.memoryName(key))
 	if variable == nil {
 		return
 	}
 	value := c.operandValue(instruction.Operands[1])
-	if value == nil || value.IsUndefined() {
+	if value == nil || (value.IsUndefined() && !c.isMemoryRead(value)) {
 		return
 	}
-	if err := variable.Assign(value); err != nil {
-		c.addDiagnostic("lowir2ssa-assignment", fmt.Sprintf("cannot assign %s: %v", variable.GetName(), err))
+	if c.isMemoryRead(value) {
+		// A memory read is an undefined value, and YakSSA deletes an undefined
+		// value when a variable is overwritten. The slot value lives beside the
+		// variable so the read survives as long as a fact refers to it.
+		if c.memoryCurrent == nil {
+			c.memoryCurrent = make(map[string]ssa.Value)
+		}
+		c.memoryCurrent[key] = value
+	} else {
+		delete(c.memoryCurrent, key)
+		if err := variable.Assign(value); err != nil {
+			c.addDiagnostic("lowir2ssa-assignment", fmt.Sprintf("cannot assign %s: %v", variable.GetName(), err))
+		}
 	}
 	c.recordMemoryStore(key, address)
-	if c.classifyMemorySlot(key, address) != memorySlotFrame {
-		c.emitMemoryWrite(instruction, address, value)
-	}
+	c.recordStoreFact(address, value, c.builder.EmitConstInst(int64(0)))
+	// The machine side table keeps the stored value and the address wide enough
+	// for the C renderer, which cannot read them back from the SSA value.
+	c.recordStore(instruction, value)
 	c.markHeaderStore("mem:" + key)
 }
 
+// lastValue returns the last SSA value emitted in the current block. A memory
+// effect is placed after it so the renderer keeps the instruction order.
+func (c *converter) lastValue() ssa.Value {
+	block := c.builder.CurrentBlock
+	if block == nil || len(block.Insts) == 0 {
+		return nil
+	}
+	value, _ := c.function.GetValueById(block.Insts[len(block.Insts)-1])
+	return value
+}
+
+func (c *converter) recordLoad(instruction core.Instruction, result ssa.Value) {
+	if c.machine == nil || len(instruction.Operands) == 0 {
+		return
+	}
+	address := c.operandValue(instruction.Operands[0])
+	if address == nil {
+		return
+	}
+	width, signed := c.valueWidth(result)
+	if width == 0 {
+		if len(instruction.Results) > 0 {
+			width = instruction.Results[0].Type.Bits
+			signed = true
+		}
+	}
+	c.machine.Add(c.function, ssamachine.Effect{
+		Block:    c.builder.CurrentBlock,
+		After:    c.anchor,
+		Sequence: c.effectSeq,
+		Kind:     ssamachine.Load,
+		Address:  address,
+		Result:   result,
+		Width:    width,
+		Signed:   signed,
+	})
+	c.effectSeq++
+}
+
+func (c *converter) recordStore(instruction core.Instruction, value ssa.Value) {
+	if c.machine == nil || len(instruction.Operands) < 2 {
+		return
+	}
+	address := c.operandValue(instruction.Operands[0])
+	if address == nil {
+		return
+	}
+	width, signed := c.valueWidth(value)
+	if width == 0 {
+		width = instruction.Operands[1].Type.Bits
+		signed = true
+	}
+	c.machine.Add(c.function, ssamachine.Effect{
+		Block:    c.builder.CurrentBlock,
+		After:    c.anchor,
+		Sequence: c.effectSeq,
+		Kind:     ssamachine.Store,
+		Address:  address,
+		Value:    value,
+		Width:    width,
+		Signed:   signed,
+	})
+	c.effectSeq++
+}
+
+// valueWidth reads the bit width from the type name the converter assigned,
+// such as i32 or ptr64.
+func (c *converter) valueWidth(value ssa.Value) (uint16, bool) {
+	if value == nil {
+		return 0, false
+	}
+	name := ""
+	if typ := value.GetType(); typ != nil {
+		name = typ.String()
+	}
+	digits := 0
+	for _, r := range name {
+		if r >= '0' && r <= '9' {
+			digits = digits*10 + int(r-'0')
+		}
+	}
+	if digits == 0 {
+		return 0, false
+	}
+	return uint16(digits), strings.HasPrefix(name, "i")
+}
 func (c *converter) markHeaderStore(key string) {
 	if !c.loopHeaders[c.current] {
 		return
@@ -1501,12 +2365,13 @@ func (c *converter) loopPhi(key string, variable *ssa.Variable) *ssa.Phi {
 	if variable != nil {
 		current = variable.GetValue()
 	}
-	phi := ssa.NewPhi(c.builder.CurrentBlock, key)
-	if current != nil {
-		phi.Edge = []int64{current.GetId()}
-		phi.SetType(current.GetType())
-		current.AddUser(phi)
+	if current == nil {
+		return nil
 	}
+	phi := ssa.NewPhi(c.builder.CurrentBlock, key)
+	phi.Edge = []int64{current.GetId()}
+	phi.SetType(current.GetType())
+	current.AddUser(phi)
 	c.builder.CurrentBlock.Phis = append(c.builder.CurrentBlock.Phis, phi.GetId())
 	c.program.SetVirtualRegister(phi)
 	if variable != nil {
@@ -1571,6 +2436,24 @@ func (c *converter) variableFor(key string) *ssa.Variable {
 
 func (c *converter) variableByKey(key string) ssa.Value {
 	if variable := c.variableFor(key); variable != nil {
+		if strings.HasPrefix(key, "mem:") {
+			if value := c.memorySlotValue(strings.TrimPrefix(key, "mem:"), variable); value != nil {
+				return value
+			}
+		}
+		return variable.GetValue()
+	}
+	return nil
+}
+
+// memorySlotValue returns the value a memory slot holds. A read is kept beside
+// the variable because YakSSA deletes an undefined value when a variable is
+// overwritten, and a stored read would not outlive the next store.
+func (c *converter) memorySlotValue(key string, variable *ssa.Variable) ssa.Value {
+	if value := c.memoryCurrent[key]; value != nil {
+		return value
+	}
+	if variable != nil {
 		return variable.GetValue()
 	}
 	return nil

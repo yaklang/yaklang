@@ -671,3 +671,164 @@ func TestResidencyCache_RejectingPersistLeavesItemResident(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, "retry", value)
 }
+
+func TestResidencyCacheMarkAllPendingChunked(t *testing.T) {
+	cache := dbcache.NewResidencyCacheWithKey[int, string](0, 0, nil, nil)
+	const n = 5000
+	for i := 0; i < n; i++ {
+		cache.Set(i, "v")
+	}
+
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		for {
+			select {
+			case <-stop:
+				return
+			default:
+				cache.GetResident(0)
+				_ = cache.PendingCount()
+			}
+		}
+	}()
+
+	tasks := cache.MarkAllPending(utils.EvictionReasonCapacityReached)
+	close(stop)
+	wg.Wait()
+
+	require.Len(t, tasks, n)
+	require.EqualValues(t, n, cache.PendingCount())
+	for _, task := range tasks {
+		cache.FinishPersist(task.Key, task.Generation, true)
+	}
+	require.EqualValues(t, 0, cache.PendingCount())
+}
+
+func TestResidencyCacheMarkAllPendingSkipsAlreadyPending(t *testing.T) {
+	cache := dbcache.NewResidencyCacheWithKey[int, string](0, 0, nil, nil)
+	const n = 3000
+	for i := 0; i < n; i++ {
+		cache.Set(i, "v")
+	}
+
+	pre := make([]int, 0, n/2)
+	for i := 0; i < n; i += 2 {
+		pre = append(pre, i)
+	}
+	first := cache.MarkPending(pre, utils.EvictionReasonCapacityReached)
+	require.Len(t, first, n/2)
+
+	rest := cache.MarkAllPending(utils.EvictionReasonCapacityReached)
+	require.Len(t, rest, n/2)
+	require.EqualValues(t, n, cache.PendingCount())
+
+	for _, task := range first {
+		cache.FinishPersist(task.Key, task.Generation, true)
+	}
+	for _, task := range rest {
+		cache.FinishPersist(task.Key, task.Generation, true)
+	}
+	require.EqualValues(t, 0, cache.PendingCount())
+	require.Equal(t, 0, cache.Count())
+}
+
+func TestResidencyCachePassiveLRUEvictionAndSkip(t *testing.T) {
+	const maxEntries = 32
+	cache := dbcache.NewResidencyCacheWithKey[int, string](
+		500*time.Millisecond,
+		maxEntries,
+		nil,
+		nil,
+		func(v string) bool { return v == "pinned" },
+	)
+	defer cache.CloseWithoutSave()
+
+	cache.Set(0, "pinned")
+	for i := 1; i <= 100; i++ {
+		cache.Set(i, "evictable")
+		// Keep key 1 hot so second-chance clock favors evicting colder keys.
+		if i > 1 {
+			_, _ = cache.GetResident(1)
+		}
+	}
+
+	v, ok := cache.GetResident(0)
+	require.True(t, ok, "pinned entry must stay resident across capacity evictions")
+	require.Equal(t, "pinned", v)
+	require.LessOrEqual(t, cache.Count(), maxEntries+1, "passive LRU must bound unpinned entries")
+
+	// Concurrent passive read/write stress under -race.
+	var wg sync.WaitGroup
+	for g := 0; g < 8; g++ {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			for i := 0; i < 500; i++ {
+				k := (id*100 + i) % 128
+				if i%5 == 0 {
+					if k == 0 {
+						cache.Set(k, "pinned")
+					} else {
+						cache.Set(k, "evictable")
+					}
+				} else {
+					cache.GetResident(k)
+				}
+			}
+		}(g)
+	}
+	wg.Wait()
+	_, ok = cache.GetResident(0)
+	require.True(t, ok)
+}
+
+func TestCacheBatchSaveSettlementAndRetry(t *testing.T) {
+	const total = 600 // spans multiple finishChunkSize(256) chunks
+	var mu sync.Mutex
+	saved := make(map[int64]int)
+	var updatedOnce atomic.Bool
+
+	var cache *dbcache.Cache[*closeFlushItem, int64]
+	cache = dbcache.NewCache[*closeFlushItem, int64](
+		0,
+		0,
+		func(item *closeFlushItem, _ utils.EvictionReason) (int64, error) {
+			return item.id, nil
+		},
+		func(items []int64) error {
+			// Mutate one item in-flight to exercise updatedWhilePersisting retry
+			// inside finishPersistBatchSuccess.
+			if updatedOnce.CompareAndSwap(false, true) {
+				cache.UpdateWhilePending(1, &closeFlushItem{id: 10001})
+			}
+			mu.Lock()
+			for _, id := range items {
+				saved[id]++
+			}
+			mu.Unlock()
+			return nil
+		},
+		nil,
+		dbcache.WithSaveSize(total),
+		dbcache.WithSaveTimeout(20*time.Millisecond),
+	)
+
+	keys := make([]int64, total)
+	for i := int64(1); i <= total; i++ {
+		keys[i-1] = i
+		cache.Set(&closeFlushItem{id: i})
+	}
+	cache.FlushKeys(keys, utils.EvictionReasonCapacityReached)
+	require.NoError(t, cache.Barrier())
+	require.NoError(t, cache.Close())
+
+	mu.Lock()
+	defer mu.Unlock()
+	require.GreaterOrEqual(t, saved[10001], 1, "in-flight updated item must be retried and persisted")
+	for i := int64(2); i <= total; i++ {
+		require.Equal(t, 1, saved[i], "item %d must be saved exactly once", i)
+	}
+}

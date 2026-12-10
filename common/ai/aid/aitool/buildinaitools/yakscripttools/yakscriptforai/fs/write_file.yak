@@ -68,6 +68,26 @@ if dir != "" && !file.IsExisted(dir) {
     yakit.Info("[write_file] parent directory created successfully: %s", dir)
 }
 
+// 记录写入前内容，供 YakitFileAction 计算本次行级变化
+beforeContent := ""
+beforeContentAvailable := true
+if file.IsExisted(filename) {
+    info, statErr := file.Stat(filename)
+    if statErr != nil {
+        beforeContentAvailable = false
+    } else if info.Size() > 2097152 {
+        // 与 FileWriteAction 的 diff 上限保持一致，避免重复读取超大文件
+        beforeContentAvailable = false
+    } else {
+        raw, readErr := file.ReadFile(filename)
+        if readErr != nil {
+            beforeContentAvailable = false
+        } else {
+            beforeContent = string(raw)
+        }
+    }
+}
+
 // 写入文件内容
 err := file.Save(filename, content)
 if err != nil {
@@ -94,5 +114,9 @@ if err != nil {
     yakit.Info("[write_file] file written but failed to stat file: %v", err)
 } else {
     yakit.Info("[write_file] file stat size: %d, mod_time: %v", info.Size(), info.ModTime())
-    yakit.File(filename, yakit.fileWriteAction(len(content), "cover", content))
+    if beforeContentAvailable {
+        yakit.File(filename, yakit.fileWriteAction(len(content), "cover", content, beforeContent))
+    } else {
+        yakit.File(filename, yakit.fileWriteAction(len(content), "cover", content))
+    }
 }

@@ -2,8 +2,8 @@ package java_decompiler
 
 import (
 	"archive/zip"
-	"io/fs"
 	"os"
+	"path"
 	"path/filepath"
 	"strings"
 	"time"
@@ -11,7 +11,6 @@ import (
 	"github.com/yaklang/yaklang/common/consts"
 	"github.com/yaklang/yaklang/common/log"
 	"github.com/yaklang/yaklang/common/utils"
-	"github.com/yaklang/yaklang/common/utils/filesys"
 	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
 )
 
@@ -29,60 +28,32 @@ func (a *Action) exportDecompiledCodeSource(rootPath string) (*ypb.RequestYakURL
 	if err := os.MkdirAll(exportDir, 0o755); err != nil {
 		return nil, utils.Wrapf(err, "failed to create export dir: %s", exportDir)
 	}
-	zipFilePath := filepath.Join(exportDir, exportedFileName)
+	// Keep the download name stable while isolating each export, including
+	// simultaneous requests for archives with the same basename.
+	requestDir, err := os.MkdirTemp(exportDir, "export-")
+	if err != nil {
+		return nil, utils.Wrapf(err, "failed to create export directory")
+	}
+	complete := false
+	defer func() {
+		if !complete {
+			_ = os.RemoveAll(requestDir)
+		}
+	}()
+	zipFilePath := filepath.Join(requestDir, exportedFileName)
 	zipFile, err := os.Create(zipFilePath)
 	if err != nil {
 		return nil, utils.Wrapf(err, "failed to create zip file: %s", zipFilePath)
 	}
-	defer zipFile.Close()
+	defer func() {
+		if !complete {
+			_ = zipFile.Close()
+		}
+	}()
 
 	zipWriter := zip.NewWriter(zipFile)
-	walkFS := cs.walkFS()
-	walkRoot := cs.walkRoot()
-
-	err = filesys.Recursive(walkRoot, filesys.WithFileSystem(walkFS), filesys.WithFileStat(func(s string, info fs.FileInfo) error {
-		if info.IsDir() {
-			targetPath, err := cs.exportZipEntryPath(s)
-			if err != nil {
-				return err
-			}
-			_, err = zipWriter.Create(targetPath + "/")
-			return err
-		}
-
-		targetPath, err := cs.exportZipEntryPath(s)
-		if err != nil {
-			return err
-		}
-
-		var fileContent []byte
-		if strings.HasSuffix(strings.ToLower(s), ".class") {
-			decompiled, err := cs.readFileForExport(s)
-			if err != nil {
-				log.Warnf("Failed to decompile %s: %v", s, err)
-				fileContent, err = cs.readRawForExport(s)
-				if err != nil {
-					return utils.Wrapf(err, "failed to read class file: %s", s)
-				}
-			} else {
-				fileContent = decompiled
-				targetPath = strings.TrimSuffix(targetPath, ".class") + ".java"
-			}
-		} else {
-			fileContent, err = cs.readRawForExport(s)
-			if err != nil {
-				return utils.Wrapf(err, "failed to read file: %s", s)
-			}
-		}
-
-		entry, err := zipWriter.Create(targetPath)
-		if err != nil {
-			return utils.Wrapf(err, "failed to create zip entry for: %s", targetPath)
-		}
-		_, err = entry.Write(fileContent)
-		return err
-	}))
-	if err != nil {
+	written := make(map[string]bool)
+	if err := cs.writeExportTree(zipWriter, cs.walkRoot(), written); err != nil {
 		return nil, utils.Wrapf(err, "failed to process code source files")
 	}
 
@@ -94,6 +65,10 @@ func (a *Action) exportDecompiledCodeSource(rootPath string) (*ypb.RequestYakURL
 	if fi, err := zipFile.Stat(); err == nil {
 		zipSize = fi.Size()
 	}
+	if err := zipFile.Close(); err != nil {
+		return nil, utils.Wrapf(err, "failed to close exported archive")
+	}
+	complete = true
 
 	resourceURL := &ypb.YakURL{
 		Schema: "javaDec",
@@ -126,6 +101,83 @@ func (a *Action) exportDecompiledCodeSource(rootPath string) (*ypb.RequestYakURL
 	}, nil
 }
 
+// writeExportTree walks the decompiled-source view and writes one .java file
+// per bytecode entry. The walk uses the same entries as /jar, so the exported
+// archive cannot disagree with the listing.
+func (cs *codeSource) writeExportTree(zipWriter *zip.Writer, dir string, written map[string]bool) error {
+	entries, err := cs.listSourceEntries(dir)
+	if err != nil {
+		return err
+	}
+
+	for _, entry := range entries {
+		targetPath, err := cs.exportZipEntryPath(entry.Path)
+		if err != nil {
+			return err
+		}
+
+		if entry.Dir {
+			if err := writeZipDirectory(zipWriter, targetPath); err != nil {
+				return err
+			}
+			if err := cs.writeExportTree(zipWriter, entry.Path, written); err != nil {
+				return err
+			}
+			continue
+		}
+
+		if javaclassparserIsArchiveLeaf(entry.Name) {
+			if err := writeZipDirectory(zipWriter, targetPath); err != nil {
+				return err
+			}
+			if err := cs.writeExportTree(zipWriter, entry.Path, written); err != nil {
+				return err
+			}
+			continue
+		}
+
+		var content []byte
+		if entry.ClassPath != "" {
+			targetPath = strings.TrimSuffix(targetPath, path.Ext(targetPath)) + ".java"
+			content, err = cs.fs.ReadFile(cs.resolveFSPath(entry.ClassPath))
+			if err != nil {
+				log.Warnf("Failed to decompile %s: %v", entry.ClassPath, err)
+				content = []byte(exportErrorComment(err))
+			}
+		} else {
+			content, err = cs.fs.ReadFile(cs.resolveFSPath(entry.Path))
+			if err != nil {
+				return utils.Wrapf(err, "failed to read file: %s", entry.Path)
+			}
+		}
+
+		if written[targetPath] {
+			continue
+		}
+		written[targetPath] = true
+		writer, err := zipWriter.Create(targetPath)
+		if err != nil {
+			return utils.Wrapf(err, "failed to create zip entry for: %s", targetPath)
+		}
+		if _, err := writer.Write(content); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func writeZipDirectory(zipWriter *zip.Writer, targetPath string) error {
+	targetPath = strings.TrimSuffix(targetPath, "/") + "/"
+	if _, err := zipWriter.Create(targetPath); err != nil {
+		return utils.Wrapf(err, "failed to create zip directory: %s", targetPath)
+	}
+	return nil
+}
+
+func exportErrorComment(err error) string {
+	return "// decompile failed: " + strings.ReplaceAll(err.Error(), "\n", " ") + "\n"
+}
+
 func (cs *codeSource) exportZipEntryPath(absOrRelativePath string) (string, error) {
 	if cs.isDirectory {
 		rel, err := filepath.Rel(cs.rootPath, filepath.Clean(absOrRelativePath))
@@ -135,12 +187,4 @@ func (cs *codeSource) exportZipEntryPath(absOrRelativePath string) (string, erro
 		return filepath.ToSlash(rel), nil
 	}
 	return normalizeJarInternalPath(absOrRelativePath), nil
-}
-
-func (cs *codeSource) readFileForExport(path string) ([]byte, error) {
-	return cs.expandedFS.ReadFile(cs.resolveFSPath(path))
-}
-
-func (cs *codeSource) readRawForExport(path string) ([]byte, error) {
-	return cs.readFileForExport(path)
 }

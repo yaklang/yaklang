@@ -306,18 +306,12 @@ func (c *Config) parseProjectWithFSUnits(
 		return nil, err
 	}
 	folder2Save = append(folder2Save, scanResult.Folders...)
-	handlerTotal := scanResult.HandlerTotal
-	preHandlerFileSet := scanResult.PreHandlerFileSet
 	handlerFiles := scanResult.HandlerFiles
 	handlerFiles, err = c.yakRootFiles(handlerFiles)
 	if err != nil {
 		return nil, err
 	}
-	handlerTotal = len(handlerFiles)
-	handlerFileSet := make(map[string]struct{}, len(handlerFiles))
-	for _, handlerFile := range handlerFiles {
-		handlerFileSet[handlerFile] = struct{}{}
-	}
+	handlerTotal := len(handlerFiles)
 	preHandlerTotal := scanResult.PreHandlerTotal
 	preHandlerFiles := scanResult.PreHandlerFiles
 	if preHandlerTotal < handlerTotal {
@@ -325,8 +319,10 @@ func (c *Config) parseProjectWithFSUnits(
 		preHandlerFiles = handlerFiles
 	}
 	calculateTime = time.Since(start)
+	// Tune GC for the scan-sized project before planning: dependency extraction
+	// reads every source, and that walk must not run with an untuned heap. After
+	// the entry cut the build retunes to the bytes it will actually compile.
 	c.Config.SetCompileProjectBytes(scanResult.HandlerBytes)
-	emitCompileScale(processCallback, loadProcess(), scanResult)
 	if restoreGC := c.applyCompileProjectGCPercent(); restoreGC != nil {
 		defer restoreGC()
 	}
@@ -337,11 +333,33 @@ func (c *Config) parseProjectWithFSUnits(
 	storeProcess(compilePlanProcessEnd)
 	reportProcess(compilePlanProcessEnd, "[%s] compile unit planning start files=%d", "f0_plan", len(preHandlerFiles))
 
-	plan := buildCompileUnitPlanEdges(c.LanguageBuilder, c.GetLanguage(), filesystem, preHandlerFiles, !c.GetCompileAstOnly())
-	if len(plan.Order) == 0 {
-		unit := &CompileUnit{Key: "unit:all", Path: ".", Files: append([]string(nil), preHandlerFiles...), Language: c.GetLanguage()}
-		plan = &UnitPlan{Units: map[string]*CompileUnit{unit.Key: unit}, Order: [][]*CompileUnit{{unit}}}
+	// Dependency edges are cheap next to a compile, and the entry cut needs them
+	// even in AST-only mode.
+	needDependencies := !c.GetCompileAstOnly() || len(c.GetCompileEntryFiles()) > 0
+	plan := c.planCompileUnits(filesystem, preHandlerFiles, needDependencies)
+	cut, err := c.restrictToEntryReachability(filesystem, plan, handlerFiles, preHandlerFiles)
+	if err != nil {
+		return nil, err
 	}
+	plan = cut.Plan
+	handlerFiles, preHandlerFiles = cut.HandlerFiles, cut.PreHandlerFiles
+	handlerTotal, preHandlerTotal = len(handlerFiles), len(preHandlerFiles)
+	handlerFileSet := fileSetOf(handlerFiles)
+	preHandlerFileSet := fileSetOf(preHandlerFiles)
+	// Adaptive cache and GC policy must see the bytes that will actually be
+	// compiled, not the bytes of every scanned source.
+	compiledBytes := sumCompiledFileBytes(filesystem, handlerFiles)
+	scanResult.HandlerTotal = handlerTotal
+	scanResult.PreHandlerTotal = preHandlerTotal
+	scanResult.HandlerBytes = compiledBytes
+	c.Config.SetCompileProjectBytes(compiledBytes)
+	if cut.Applied {
+		if restoreGC := c.applyCompileProjectGCPercent(); restoreGC != nil {
+			defer restoreGC()
+		}
+	}
+	emitCompileScale(processCallback, loadProcess(), scanResult)
+
 	batchMinFiles, batchMinBytes := compileUnitBatchThresholds()
 	batches := buildCompileUnitExecutionBatches(plan.Order, batchMinFiles, batchMinBytes)
 	if err := c.prepareStructScan(plan); err != nil {
@@ -370,6 +388,7 @@ func (c *Config) parseProjectWithFSUnits(
 			"resident-fast-path",
 			writerCacheRequested,
 			writerCacheEnabled,
+			cut,
 		)
 		if target, err := writeCompileUnitPlanLogFile(os.Getenv("YAK_SSA_COMPILE_UNIT_LOG_DIR"), payload); err != nil {
 			processCallback(0, "[f0_scan] compile unit legacy opt-out plan write failed: %v", err)
@@ -379,6 +398,9 @@ func (c *Config) parseProjectWithFSUnits(
 		processCallback(0, "[f0_scan] compile unit graph built units=%d edges=%d scc=%d batches=%d; legacy compile mode requested via %s",
 			len(plan.Units), len(plan.Edges), len(plan.Order), len(batches), compileUnitLegacyEnv)
 		return c.parseProjectWithFSLegacy(sourceFilesystem, processCallback)
+	}
+	if restoreLimit := c.constrainCompileUnits(batches); restoreLimit != nil {
+		defer restoreLimit()
 	}
 	c.Config.SetCompileUnitSplit(false)
 
@@ -441,7 +463,7 @@ func (c *Config) parseProjectWithFSUnits(
 	}
 	prog.ProcessInfof("compile unit execution batches built batches=%d min_files=%d min_bytes=%d writer_requested=%v writer_enabled=%v cache=%s concurrency=%d memory_limit=%d",
 		len(batches), batchMinFiles, batchMinBytes, writerCacheRequested, writerCacheEnabled, cacheMode, c.GetCompileConcurrency(), c.GetCompileMemoryLimit())
-	logCompileUnitPlan(prog, fmt.Sprintf("%v", c.GetLanguage()), plan, batches, batchMinFiles, batchMinBytes, spillMode, cacheMode, writerCacheRequested, writerCacheEnabled)
+	logCompileUnitPlan(prog, fmt.Sprintf("%v", c.GetLanguage()), plan, batches, batchMinFiles, batchMinBytes, spillMode, cacheMode, writerCacheRequested, writerCacheEnabled, cut)
 
 	var astErr error
 	astParseErrLogged := 0
@@ -822,24 +844,36 @@ func (c *Config) parseProjectWithFSLegacy(
 	}
 
 	folder2Save = append(folder2Save, scanResult.Folders...)
-	handlerTotal = scanResult.HandlerTotal
 	handlerFiles = scanResult.HandlerFiles
 	handlerFiles, err = c.yakRootFiles(handlerFiles)
 	if err != nil {
 		return nil, err
 	}
 	handlerTotal = len(handlerFiles)
-	handlerFileSet = make(map[string]struct{}, len(handlerFiles))
-	for _, handlerFile := range handlerFiles {
-		handlerFileSet[handlerFile] = struct{}{}
-	}
 	preHandlerTotal = scanResult.PreHandlerTotal
 	preHandlerFiles = scanResult.PreHandlerFiles
-	preHandlerFileSet = scanResult.PreHandlerFileSet
-	calculateTime = time.Since(start)
-	if err != nil {
-		return nil, err
+	if preHandlerTotal < handlerTotal {
+		preHandlerTotal = handlerTotal
+		preHandlerFiles = handlerFiles
 	}
+	// Entry files select the compiled subgraph in legacy mode as well. The
+	// full unit graph is built only when entry files are configured, so a
+	// legacy run without them pays nothing extra.
+	if len(c.GetCompileEntryFiles()) > 0 {
+		plan := c.planCompileUnits(filesystem, preHandlerFiles, true)
+		cut, cutErr := c.restrictToEntryReachability(filesystem, plan, handlerFiles, preHandlerFiles)
+		if cutErr != nil {
+			return nil, cutErr
+		}
+		handlerFiles, preHandlerFiles = cut.HandlerFiles, cut.PreHandlerFiles
+		handlerTotal, preHandlerTotal = len(handlerFiles), len(preHandlerFiles)
+		scanResult.HandlerTotal = handlerTotal
+		scanResult.PreHandlerTotal = preHandlerTotal
+		scanResult.HandlerBytes = sumCompiledFileBytes(filesystem, handlerFiles)
+	}
+	handlerFileSet = fileSetOf(handlerFiles)
+	preHandlerFileSet = fileSetOf(preHandlerFiles)
+	calculateTime = time.Since(start)
 	// Feed the total compile-input bytes into the adaptive IR cache policy.
 	// This is runtime tuning input, not persistent project metadata.
 	c.Config.SetCompileProjectBytes(scanResult.HandlerBytes)
@@ -883,10 +917,6 @@ func (c *Config) parseProjectWithFSLegacy(
 	}
 	if (handlerTotal + preHandlerTotal) == 0 {
 		return nil, ErrNoFoundCompiledFile
-	}
-	if preHandlerTotal < handlerTotal {
-		preHandlerTotal = handlerTotal
-		preHandlerFiles = handlerFiles
 	}
 	prog.ProcessInfof("calculate total size of project finish preHandler(len:%d) build(len:%d)", preHandlerTotal, handlerTotal)
 	defer c.LanguageBuilder.Clearup()

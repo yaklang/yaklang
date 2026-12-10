@@ -22,6 +22,10 @@ import (
 // __import__("a.b")).
 func (*SSABuilder) SupportsConcurrentUnitBuild() bool { return true }
 
+// CompileUnitDependencyGraphComplete reports a complete static graph: absolute,
+// relative and literal dynamic imports all resolve against the path index.
+func (*SSABuilder) CompileUnitDependencyGraphComplete() bool { return true }
+
 func (*SSABuilder) CompileUnitDependencies(fs filesys_interface.FileSystem, units []*ssa.CompileUnit) []ssa.UnitRef {
 	pathToKey := pythonImportPathIndex(fs, units)
 	var edges []ssa.UnitRef

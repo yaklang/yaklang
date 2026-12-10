@@ -10,6 +10,7 @@ import (
 	fi "github.com/yaklang/yaklang/common/utils/filesys/filesys_interface"
 	"github.com/yaklang/yaklang/common/utils/memedit"
 	"github.com/yaklang/yaklang/common/yak/antlr4util"
+	"github.com/yaklang/yaklang/common/yak/antlr4util/seeddfa"
 	"github.com/yaklang/yaklang/common/yak/ssa"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 
@@ -95,11 +96,15 @@ func (s *SSABuilder) FilterParseAST(path string) bool {
 }
 
 func (s *SSABuilder) GetAntlrCache() *ssa.AntlrCache {
-	return s.CreateAntlrCache(gol.GetGoLexerSerializedATN(), gol.GetGoParserSerializedATN())
+	return seeddfa.NewCache(gol.GetGoLexerATN(), gol.GetGoParserATN(), gol.GetGoParserSerializedATN(), &seeddfa.Go)
 }
 
 func (s *SSABuilder) ParseAST(src string, cache *ssa.AntlrCache) (ssa.FrontAST, error) {
-	return Frontend(src, cache)
+	tree, err := Frontend(src, cache)
+	if tree != nil {
+		tree.GetParser().(*gol.GoParser).ReleaseParseState()
+	}
+	return tree, err
 }
 
 func (s *SSABuilder) BuildFromAST(raw ssa.FrontAST, builder *ssa.FunctionBuilder) error {
@@ -119,7 +124,9 @@ func (s *SSABuilder) BuildFromAST(raw ssa.FrontAST, builder *ssa.FunctionBuilder
 		"false":    false,
 	}
 
-	builder.SupportClosure = false
+	if builder.SupportClosure {
+		builder.SupportClosure = false
+	}
 	astBuilder := &astbuilder{
 		FunctionBuilder: builder,
 		cmap:            []map[string]struct{}{},
@@ -164,14 +171,13 @@ func (b *astbuilder) nextGoStableName(prefix string) string {
 }
 
 func Frontend(src string, cache *ssa.AntlrCache) (*gol.SourceFileContext, error) {
-	return antlr4util.ParseASTWithSLLFirst(
+	return antlr4util.ParseASTWithSLLFirstAndLexerSetup(
 		src,
 		gol.NewGoLexer,
 		gol.NewGoParser,
 		nil,
-		func(lexer *gol.GoLexer, parser *gol.GoParser) {
-			ssa.ParserSetAntlrCache(parser, lexer, cache)
-		},
+		func(lexer *gol.GoLexer) { ssa.LexerSetAntlrCache(lexer, cache) },
+		func(parser *gol.GoParser) { cache.BindParser(parser) },
 		func(parser *gol.GoParser) *gol.SourceFileContext {
 			return parser.SourceFile().(*gol.SourceFileContext)
 		},
@@ -203,6 +209,10 @@ func (b *astbuilder) OutCmapLevel() {
 
 func (*SSABuilder) GetLanguage() ssaconfig.Language {
 	return ssaconfig.GO
+}
+
+func (*SSABuilder) GetRuleLanguages() []ssaconfig.Language {
+	return nil
 }
 
 func (*SSABuilder) UsesDeferredFileBuild() bool {
@@ -350,13 +360,23 @@ type PackageInfo struct {
 	Pos  ssa.CanStartStopToken
 }
 
-func (b *astbuilder) SwitchFunctionBuilder(s *ssa.StoredFunctionBuilder) func() {
+type storedGoBuilder struct {
+	*ssa.StoredFunctionBuilder
+	declarationRange *memedit.Range
+}
+
+func (b *astbuilder) StoreFunctionBuilder() storedGoBuilder {
+	return storedGoBuilder{b.FunctionBuilder.StoreFunctionBuilder(), b.CurrentRange}
+}
+
+func (b *astbuilder) SwitchFunctionBuilder(s storedGoBuilder) func() {
 	previous := b.FunctionBuilder
 	execution := s.NewExecutionBuilder()
 	if execution == nil {
 		return func() {}
 	}
 	b.FunctionBuilder = execution
+	execution.CurrentRange = s.declarationRange
 	return func() {
 		s.CommitExecutionBuilder(execution)
 		b.FunctionBuilder = previous

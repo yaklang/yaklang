@@ -6,7 +6,7 @@
 //     --rules common/suricata/rules/emerging-scan.rules
 cli.SetDoc("审计 Suricata 规则文件，报告可执行与拒绝原因。")
 rulesPath = cli.String("rules", cli.setRequired(true), cli.setHelp("规则文件或目录（递归 .rules）"))
-show = cli.Int("show", cli.setDefault(10), cli.setHelp("最多显示多少条拒绝原因"))
+show = cli.Int("show", cli.setDefault(10), cli.setHelp("解析诊断和拒绝原因各最多显示多少条"))
 cli.check()
 
 loaded = suricata.LoadStatefulRules(rulesPath)~
@@ -14,8 +14,12 @@ tcp = 0
 for _, current = range loaded.Rules {
     if current.Protocol == "tcp" { tcp++ }
 }
-printf("[SUMMARY] executable=%d tcp=%d rejected=%d\n",
-    len(loaded.Rules), tcp, len(loaded.Rejected))
+printf("[SUMMARY] executable=%d tcp=%d rejected=%d parse_diagnostics=%d\n",
+    len(loaded.Rules), tcp, len(loaded.Rejected), len(loaded.ParseDiagnostics))
+for index, diagnostic = range loaded.ParseDiagnostics {
+    if index >= show { break }
+    printf("[PARSE] file=%q reason=%s\n", diagnostic.Path, diagnostic.Reason)
+}
 for index, skipped = range loaded.Rejected {
     if index >= show { break }
     printf("[REJECT] sid=%d gid=%d msg=%q reason=%s\n",

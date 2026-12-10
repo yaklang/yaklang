@@ -322,6 +322,11 @@ func recursive(raw string, c Config, opts ...Option) (retErr error) {
 			if d.Name() == "" {
 				continue // skip empty name
 			}
+			// macOS system metadata (.DS_Store, ._*, .Spotlight-V100, ...) is
+			// noise in any user-facing tree. Opt-in via WithFilterSystemMetadata.
+			if c.filterSystemMetadata && IsSystemMetadataName(d.Name()) {
+				continue
+			}
 
 			targetFile := c.fileSystem.Join(path, d.Name())
 			if err := walkSingleFile(targetFile); err != nil {

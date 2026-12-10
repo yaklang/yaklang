@@ -8,6 +8,7 @@ import (
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/utils/filesys"
 	fi "github.com/yaklang/yaklang/common/utils/filesys/filesys_interface"
+	"github.com/yaklang/yaklang/common/yak/antlr4util/seeddfa"
 	"github.com/yaklang/yaklang/common/yak/cfamily/preprocess"
 	cppparser "github.com/yaklang/yaklang/common/yak/cpp/parser"
 	"github.com/yaklang/yaklang/common/yak/ssa"
@@ -42,7 +43,11 @@ var headerExtensions = map[string]bool{
 }
 
 func CreateBuilder() ssa.Builder {
-	builder := &SSABuilder{PreHandlerBase: ssa.NewPreHandlerBase()}
+	builder := &SSABuilder{PreHandlerBase: ssa.NewPreHandlerBase(func(fb *ssa.FunctionBuilder) {
+		if fb != nil {
+			fb.InitDefaultExterns(cppBuildIn, nil, nil)
+		}
+	})}
 	builder.WithLanguageConfigOpts(
 		ssa.WithLanguageConfigBind(true),
 		ssa.WithLanguageConfigVirtualImport(true),
@@ -56,6 +61,19 @@ func CreateBuilder() ssa.Builder {
 
 func (s *SSABuilder) GetLanguage() ssaconfig.Language {
 	return ssaconfig.CPP
+}
+
+// CompileUnitDependencyGraphComplete reports false: cpp2ssa has no
+// CompileUnitDependencies yet, so a project-wide include graph does not exist.
+//
+// TODO(entry-reachability): reuse common/yak/cfamily/preprocess include scanning
+// (already used by c2ssa) for .cpp/.cc/.cxx plus header units, then return true.
+// Until then the engine compiles every C++ unit even when entry files are set.
+func (*SSABuilder) CompileUnitDependencyGraphComplete() bool { return false }
+
+// GetRuleLanguages also enables C rules on C++ programs.
+func (s *SSABuilder) GetRuleLanguages() []ssaconfig.Language {
+	return []ssaconfig.Language{ssaconfig.C}
 }
 
 func (s *SSABuilder) FilterFile(path string) bool {
@@ -117,11 +135,15 @@ func (s *SSABuilder) WrapWithPreprocessedFS(fs fi.FileSystem, _ bool) fi.FileSys
 }
 
 func (s *SSABuilder) GetAntlrCache() *ssa.AntlrCache {
-	return s.CreateAntlrCache(cppparser.GetCPPLexerSerializedATN(), cppparser.GetCPPParserSerializedATN())
+	return seeddfa.NewCache(cppparser.GetCPPLexerATN(), cppparser.GetCPPParserATN(), cppparser.GetCPPParserSerializedATN(), &seeddfa.CPP)
 }
 
 func (s *SSABuilder) ParseAST(src string, cache *ssa.AntlrCache) (ssa.FrontAST, error) {
-	return Frontend(src, cache)
+	tree, err := Frontend(src, cache)
+	if tree != nil {
+		tree.GetParser().(*cppparser.CPPParser).ReleaseParseState()
+	}
+	return tree, err
 }
 
 func (s *SSABuilder) BuildFromAST(raw ssa.FrontAST, builder *ssa.FunctionBuilder) error {
@@ -135,7 +157,7 @@ func (s *SSABuilder) BuildFromAST(raw ssa.FrontAST, builder *ssa.FunctionBuilder
 		templateTypes:   make(map[string]ssa.Type),
 		usingNamespaces: make([]string, 0),
 	}
-	builder.WithExternValue(cppBuildIn)
+	builder.EnsureDefaultExterns(cppBuildIn, nil, nil)
 	b.visitTranslationUnit(ast)
 	return nil
 }
@@ -147,6 +169,9 @@ func (s *SSABuilder) BuildFromAST(raw ssa.FrontAST, builder *ssa.FunctionBuilder
 var cppBuildIn = map[string]any{
 	"println": func(args ...any) {},
 	"print":   func(args ...any) {},
+	// Legacy headers can declare gets. Keep its calls visible when the
+	// preprocessor has no system headers to resolve the declaration.
+	"gets": func(buffer *byte) *byte { return nil },
 }
 
 // singleFileBuilder carries the C++-only scopes: namespace path, the class body

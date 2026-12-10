@@ -5,7 +5,7 @@ desc(
 	title_zh: "检测到命令中未加引号的变量展开",
 	type: vuln
 	level: "middle"
-	rule_id: "source-unquoted-variable-expansion-in-command"
+	rule_id: "source-unquoted-variable-expansion-in-command-regexp"
 	risk: "unsafe-shell-expansion"
 	desc: <<<DESC
 ### 规则说明

@@ -1,0 +1,82 @@
+desc(
+	mode: "source"
+	language: "cpp"
+	title: "源码匹配：C++ opendir 后未见 closedir"
+	title_zh: "源码匹配：C++ opendir 后未见 closedir"
+	type: audit
+	level: "low"
+	rule_id: "cpp-opendir-without-closedir"
+	risk: "resource-leak"
+	cwe: "CWE-772"
+	desc: <<<DESC
+### 规则说明
+检测到 `opendir` 调用后 400 字符内没有 `closedir`。目录流持有文件描述符和内部缓冲区，必须用 `closedir` 释放；仅停止调用 `readdir` 不会回收描述符。
+
+### 风险类型
+resource-leak
+
+### 影响
+目录遍历代码通常在启动或请求处理时执行。泄漏会很快耗尽文件描述符，使后续目录扫描、文件打开和网络连接失败。
+
+### 检测方式
+源码模式正则匹配 `opendir(...)` 语句，并检查其后 400 字符内是否出现 `closedir(`。使用 std::filesystem::directory_iterator 的写法不会命中。该规则是局部文本启发式，跨函数关闭不可见，因此是审计项。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+使用 C++17 文件系统迭代器，由对象生命周期管理目录句柄：
+
+```cpp
+for (const auto& entry : std::filesystem::directory_iterator(path)) {
+    // ...
+}
+```
+
+必须使用 POSIX 接口时，确保所有路径都关闭目录流：
+
+```cpp
+DIR* dir = opendir(path);
+if (dir == nullptr) {
+    return ERROR_OPEN;
+}
+// ...
+closedir(dir);
+```
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-772](https://cwe.mitre.org/data/definitions/772.html)
+[opendir](https://man7.org/linux/man-pages/man3/opendir.3.html)
+REFERENCE
+	alert_num: 1
+	"file://opendir_leak.cpp": <<<POS
+#include <dirent.h>
+
+void list_entries(const char* path) {
+    DIR* dir = opendir(path);
+    if (dir == nullptr) {
+        return;
+    }
+    (void)readdir(dir);
+}
+POS
+	"safefile://opendir_closed_safe.cpp": <<<NEG
+#include <dirent.h>
+
+void list_entries(const char* path) {
+    DIR* dir = opendir(path);
+    if (dir == nullptr) {
+        return;
+    }
+    (void)readdir(dir);
+    closedir(dir);
+}
+NEG
+)
+
+${/\.(?:cpp|cc|cxx|hpp|hxx|hh|h)$/}.pattern_regex(/(?m)\bopendir\s*\([^\n;]*\)\s*;(?![\s\S]{0,400}?\bclosedir\s*\()/) as $hit
+alert $hit for {
+	level: "low",
+	title: "C++: opendir stream is not closed nearby",
+	title_zh: "C++：opendir 后未见 closedir",
+	message: "检测到 opendir 后 400 字符内没有 closedir，请确认目录流在所有路径都会关闭。",
+	risk: "resource-leak",
+}

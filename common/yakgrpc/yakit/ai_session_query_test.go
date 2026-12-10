@@ -2,6 +2,7 @@ package yakit
 
 import (
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
@@ -112,4 +113,116 @@ func TestQueryAISessionIDsForDelete_Platform(t *testing.T) {
 	}, false)
 	require.NoError(t, err)
 	require.Equal(t, []string{dingtalk}, ids)
+}
+
+// TestApplyAISessionWorkSpaceFilter verifies the workspace filter matches the
+// durable ai_sessions_v1.work_space_id column, so ids are compared exactly
+// (3 never matches 13 / 30 / 31) and sessions without a workspace never match.
+func TestApplyAISessionWorkSpaceFilter(t *testing.T) {
+	db, err := utils.CreateTempTestDatabaseInMemory()
+	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(&schema.AISession{}).Error)
+
+	ws1 := "ws-filter-1-" + uuid.NewString()
+	ws2 := "ws-filter-2-" + uuid.NewString()
+	ws13 := "ws-filter-13-" + uuid.NewString()
+	notBound := "ws-filter-not-bound-" + uuid.NewString()
+
+	for sid, ws := range map[string]int64{ws1: 1, ws2: 2, ws13: 13} {
+		_, err = CreateOrUpdateAISessionMetaOnStart(db, sid, &ypb.AIStartParams{WorkSpaceId: ws}, time.Now())
+		require.NoError(t, err)
+	}
+	_, err = CreateOrUpdateAISessionMetaOnStart(db, notBound, &ypb.AIStartParams{}, time.Now())
+	require.NoError(t, err)
+
+	query := func(ids []int64) []string {
+		var got []string
+		q := applyAISessionWorkSpaceFilter(db.Model(&schema.AISession{}), ids)
+		require.NoError(t, q.Pluck("session_id", &got).Error)
+		return got
+	}
+
+	require.ElementsMatch(t, []string{ws1}, query([]int64{1}))
+	require.ElementsMatch(t, []string{ws1, ws2}, query([]int64{1, 2, 1}))
+	require.ElementsMatch(t, []string{ws13}, query([]int64{13}))
+	require.Empty(t, query([]int64{3}))
+}
+
+// TestQueryAISessionIDsForDelete_WorkSpace verifies deletion lookup by
+// workspace, the AND combination with another condition, and the guard that an
+// all-invalid workspace filter cannot silently select every session.
+func TestQueryAISessionIDsForDelete_WorkSpace(t *testing.T) {
+	db, err := utils.CreateTempTestDatabaseInMemory()
+	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(&schema.AISession{}).Error)
+
+	ws1cli := "wsq-1-cli-" + uuid.NewString()
+	ws1ide := "wsq-1-ide-" + uuid.NewString()
+	ws2 := "wsq-2-" + uuid.NewString()
+	ws13 := "wsq-13-" + uuid.NewString()
+	notBound := "wsq-not-bound-" + uuid.NewString()
+
+	for sid, ws := range map[string]int64{ws1cli: 1, ws1ide: 1, ws2: 2, ws13: 13} {
+		_, err = CreateOrUpdateAISessionMetaOnStart(db, sid, &ypb.AIStartParams{WorkSpaceId: ws}, time.Now())
+		require.NoError(t, err)
+	}
+	_, err = CreateOrUpdateAISessionMetaOnStart(db, notBound, &ypb.AIStartParams{}, time.Now())
+	require.NoError(t, err)
+	require.NoError(t, db.Model(&schema.AISession{}).Where("session_id = ?", ws1cli).UpdateColumn("source", "cli").Error)
+	require.NoError(t, db.Model(&schema.AISession{}).Where("session_id = ?", ws1ide).UpdateColumn("source", "ide").Error)
+
+	ids, err := QueryAISessionIDsForDelete(db, &ypb.DeleteAISessionFilter{
+		WorkSpaceId: []int64{1},
+	}, false)
+	require.NoError(t, err)
+	require.ElementsMatch(t, []string{ws1cli, ws1ide}, ids)
+
+	// Workspace AND Source: only the ws1 session with source=cli matches.
+	ids, err = QueryAISessionIDsForDelete(db, &ypb.DeleteAISessionFilter{
+		WorkSpaceId: []int64{1},
+		Source:      []string{"cli"},
+	}, false)
+	require.NoError(t, err)
+	require.Equal(t, []string{ws1cli}, ids)
+
+	// Invalid-only workspace ids must not become delete-everything.
+	_, err = QueryAISessionIDsForDelete(db, &ypb.DeleteAISessionFilter{
+		WorkSpaceId: []int64{0, -1},
+	}, false)
+	require.Error(t, err)
+	require.Contains(t, err.Error(), "at least one filter condition is required")
+}
+
+// TestFilterAISessionMetaByWorkSpace verifies the session list can be filtered
+// by the durable workspace column, AND-combined with the other filter fields.
+func TestFilterAISessionMetaByWorkSpace(t *testing.T) {
+	db, err := utils.CreateTempTestDatabaseInMemory()
+	require.NoError(t, err)
+	require.NoError(t, db.AutoMigrate(&schema.AISession{}).Error)
+
+	ws1cli := "wsf-1-cli-" + uuid.NewString()
+	ws1ide := "wsf-1-ide-" + uuid.NewString()
+	ws2 := "wsf-2-" + uuid.NewString()
+	notBound := "wsf-not-bound-" + uuid.NewString()
+
+	for sid, ws := range map[string]int64{ws1cli: 1, ws1ide: 1, ws2: 2} {
+		_, err = CreateOrUpdateAISessionMetaOnStart(db, sid, &ypb.AIStartParams{WorkSpaceId: ws}, time.Now())
+		require.NoError(t, err)
+	}
+	_, err = CreateOrUpdateAISessionMetaOnStart(db, notBound, &ypb.AIStartParams{}, time.Now())
+	require.NoError(t, err)
+	require.NoError(t, db.Model(&schema.AISession{}).Where("session_id = ?", ws1cli).UpdateColumn("source", "cli").Error)
+	require.NoError(t, db.Model(&schema.AISession{}).Where("session_id = ?", ws1ide).UpdateColumn("source", "ide").Error)
+
+	query := func(filter *ypb.AISessionFilter) []string {
+		var ids []string
+		q := FilterAISessionMeta(db, filter)
+		require.NoError(t, q.Pluck("session_id", &ids).Error)
+		return ids
+	}
+
+	require.ElementsMatch(t, []string{ws1cli, ws1ide}, query(&ypb.AISessionFilter{WorkSpaceId: []int64{1}}))
+	require.ElementsMatch(t, []string{ws1cli}, query(&ypb.AISessionFilter{WorkSpaceId: []int64{1}, Source: []string{"cli"}}))
+	// Invalid-only workspace ids are ignored, matching the delete-filter guard.
+	require.ElementsMatch(t, []string{ws1cli, ws1ide, ws2, notBound}, query(&ypb.AISessionFilter{WorkSpaceId: []int64{0, -1}}))
 }

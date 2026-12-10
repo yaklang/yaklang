@@ -77,14 +77,14 @@ alert $vuln for {
 @Bean
 public SecurityFilterChain filterChain(HttpSecurity httpSecurity) throws Exception
 {
-// ... 其他配置
-return httpSecurity
-// ... 其他设置
-.csrf() // 默认启用，无需调用 .disable()
-// 可选：针对特定URL路径进行例外配置，但慎用
-// .ignoringAntMatchers("/api/**")
-.and()
-.build();
+    // ... 其他配置
+    return httpSecurity
+    // ... 其他设置
+    .csrf() // 默认启用，无需调用 .disable()
+    // 可选：针对特定URL路径进行例外配置，但慎用
+    // .ignoringAntMatchers("/api/**")
+    .and()
+    .build();
 }
 ```
 Spring Security的CSRF防护机制通常基于同步器Token模式，要求在表单或 AJAX 请求中包含一个随机生成的CSRF Token，服务器端会验证该Token的有效性。
@@ -107,12 +107,12 @@ CSRF（跨站请求伪造，Cross-Site Request Forgery）是一种网络攻击�
 @Bean
 public SecurityFilterChain filterChain(HttpSecurity httpSecurity) throws Exception
 {
-// ... 其他配置
-return httpSecurity
-// ... 其他设置
-.csrf()
-.disable() // 禁用CSRF保护
-.build();
+    // ... 其他配置
+    return httpSecurity
+    // ... 其他设置
+    .csrf()
+    .disable() // 禁用CSRF保护
+    .build();
 }
 ```
 3. **潜在影响**

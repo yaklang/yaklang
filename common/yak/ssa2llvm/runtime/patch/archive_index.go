@@ -62,6 +62,14 @@ func MissingModuleRegistrations(objPath, archivePath string) ([]string, error) {
 	return missing, nil
 }
 
+// RequestedModules lists the yaklib modules an object expects to be
+// registered. The linked object is the authority on which archives can serve a
+// build: the compiler's dependency table is a heuristic over the SSA, while the
+// object names exactly the registration functions lld must resolve.
+func RequestedModules(objPath string) ([]string, error) {
+	return requestedModules(objPath)
+}
+
 // requestedModules lists the modules an object expects to be registered, by
 // reading the undefined yak_register_module_* symbols it references.
 func requestedModules(objPath string) ([]string, error) {

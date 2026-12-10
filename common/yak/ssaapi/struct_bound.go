@@ -109,23 +109,6 @@ func WithStructBound(bound *structBound) OperationOption {
 	}
 }
 
-func filterValuesByStructBound(bound *structBound, vals Values) Values {
-	if bound == nil || len(vals) == 0 {
-		return vals
-	}
-	out := make(Values, 0, len(vals))
-	for _, v := range vals {
-		if v == nil {
-			continue
-		}
-		if inst := v.getValue(); inst != nil && !bound.Allow(inst) {
-			continue
-		}
-		out = append(out, v)
-	}
-	return out
-}
-
 func filterSFVMValuesByStructBound(bound *structBound, vals sfvm.Values) sfvm.Values {
 	if bound == nil || len(vals) == 0 {
 		return vals

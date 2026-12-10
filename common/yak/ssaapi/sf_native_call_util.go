@@ -1,11 +1,11 @@
 package ssaapi
 
 import (
-	"regexp"
 	"strings"
 
 	"github.com/yaklang/yaklang/common/syntaxflow/sfvm"
 	"github.com/yaklang/yaklang/common/utils"
+	regexp_utils "github.com/yaklang/yaklang/common/utils/regexp-utils"
 	"github.com/yaklang/yaklang/common/yak/yaklib/codec"
 )
 
@@ -56,11 +56,6 @@ var nativeCallRegexp = sfvm.ValueSingleNativeCall(func(operator sfvm.ValueOperat
 		groupInt = utils.ParseStringToInts(groupRaw)
 	}
 
-	re, err := regexp.Compile(rules)
-	if err != nil {
-		return nil, err
-	}
-
 	prog := val.ParentProgram
 	if prog == nil {
 		return sfvm.NewEmptyValues(), nil
@@ -73,9 +68,14 @@ var nativeCallRegexp = sfvm.ValueSingleNativeCall(func(operator sfvm.ValueOperat
 		raws = append(raws, val.String())
 	}
 
+	re := regexp_utils.NewYakRegexpUtils(rules)
 	results := make([]sfvm.ValueOperator, 0)
 	for _, raw := range raws {
-		for _, matched := range re.FindAllStringSubmatch(raw, -1) {
+		matches, err := re.FindAllStringSubmatch(raw)
+		if err != nil {
+			return nil, err
+		}
+		for _, matched := range matches {
 			if len(groupInt) > 0 {
 				for _, group := range groupInt {
 					if group < 0 || group >= len(matched) {

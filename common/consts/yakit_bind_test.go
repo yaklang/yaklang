@@ -9,9 +9,9 @@ import (
 )
 
 func TestBindProfileDatabaseBeforeLazyInitTakesPrecedence(t *testing.T) {
+	dir := t.TempDir()
 	resetYakitDatabaseForBindTest(t)
 
-	dir := t.TempDir()
 	t.Setenv(CONST_YAK_DEFAULT_PROFILE_DATABASE_NAME, filepath.Join(dir, "default-profile.db"))
 	t.Setenv(CONST_YAK_DEFAULT_PROJECT_DATABASE_NAME, filepath.Join(dir, "default-project.db"))
 
@@ -32,9 +32,9 @@ func TestBindProfileDatabaseBeforeLazyInitTakesPrecedence(t *testing.T) {
 }
 
 func TestLazyProjectInitDoesNotOverwriteBoundProfileDatabase(t *testing.T) {
+	dir := t.TempDir()
 	resetYakitDatabaseForBindTest(t)
 
-	dir := t.TempDir()
 	t.Setenv(CONST_YAK_DEFAULT_PROFILE_DATABASE_NAME, filepath.Join(dir, "default-profile.db"))
 	t.Setenv(CONST_YAK_DEFAULT_PROJECT_DATABASE_NAME, filepath.Join(dir, "default-project.db"))
 
@@ -57,9 +57,9 @@ func TestLazyProjectInitDoesNotOverwriteBoundProfileDatabase(t *testing.T) {
 }
 
 func TestLazyProfileInitDoesNotOverwriteBoundProjectDatabase(t *testing.T) {
+	dir := t.TempDir()
 	resetYakitDatabaseForBindTest(t)
 
-	dir := t.TempDir()
 	t.Setenv(CONST_YAK_DEFAULT_PROFILE_DATABASE_NAME, filepath.Join(dir, "default-profile.db"))
 	t.Setenv(CONST_YAK_DEFAULT_PROJECT_DATABASE_NAME, filepath.Join(dir, "default-project.db"))
 
@@ -90,6 +90,12 @@ func resetYakitDatabaseForBindTest(t *testing.T) {
 	oldProjectPath := currentProjectDatabasePath
 	oldProjectBinding := projectDatabaseBinding.Load()
 	t.Cleanup(func() {
+		if profileDatabase != nil && profileDatabase != oldProfileDB {
+			_ = profileDatabase.Close()
+		}
+		if projectDataBase != nil && projectDataBase != oldProjectDB {
+			_ = projectDataBase.Close()
+		}
 		initYakitDatabaseOnce = oldOnce
 		profileDatabase = oldProfileDB
 		projectDataBase = oldProjectDB
@@ -109,14 +115,15 @@ func resetYakitDatabaseForBindTest(t *testing.T) {
 }
 
 func TestProjectDatabaseBindingGenerationChangesOnRebind(t *testing.T) {
+	dir := t.TempDir()
 	resetYakitDatabaseForBindTest(t)
 
-	dir := t.TempDir()
 	firstPath := filepath.Join(dir, "first.db")
 	firstDB, err := CreateProjectDatabase(firstPath)
 	if err != nil {
 		t.Fatalf("create first project db: %v", err)
 	}
+	t.Cleanup(func() { _ = firstDB.Close() })
 	BindProjectDatabase(firstDB, firstPath)
 	first := CaptureProjectDatabaseBinding()
 	if first.Database != firstDB || first.Path != firstPath || first.Generation == 0 {
@@ -136,9 +143,9 @@ func TestProjectDatabaseBindingGenerationChangesOnRebind(t *testing.T) {
 }
 
 func TestAdvanceProjectDatabaseGenerationKeepsHandlesAndRejectsStaleCaller(t *testing.T) {
+	projectPath := filepath.Join(t.TempDir(), "project.db")
 	resetYakitDatabaseForBindTest(t)
 
-	projectPath := filepath.Join(t.TempDir(), "project.db")
 	projectDB, err := CreateProjectDatabase(projectPath)
 	if err != nil {
 		t.Fatalf("create project db: %v", err)

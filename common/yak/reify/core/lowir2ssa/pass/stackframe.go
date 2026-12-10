@@ -72,7 +72,7 @@ func removeBlockFrames(function *core.Function, frame core.FrameModel, removed m
 		if window > 8 {
 			window = 8
 		}
-		hasPrologue := blockIndex == 0
+		hasPrologue := blockIndex == 0 || (blockIndex == 1 && isSingleJumpTo(function.Blocks[0], function.Blocks[1].ID))
 		for index := 0; index < window && !hasPrologue; index++ {
 			if frameHasCalleePush(groups[index], frame) || frameHasFramePointer(groups[index], frame) {
 				hasPrologue = true
@@ -110,18 +110,51 @@ func removeBlockFrames(function *core.Function, frame core.FrameModel, removed m
 }
 
 func blockFrameGroups(function *core.Function, blockIndex int) []frameGroup {
-	var groups []frameGroup
-	for index, instruction := range function.Blocks[blockIndex].Instructions {
-		if len(groups) == 0 || groups[len(groups)-1].address != instruction.Address {
-			groups = append(groups, frameGroup{address: instruction.Address})
-		}
-		group := &groups[len(groups)-1]
-		group.instructions = append(group.instructions, frameGroupInstruction{
+	insts := function.Blocks[blockIndex].Instructions
+	if len(insts) == 0 {
+		return nil
+	}
+	items := make([]frameGroupInstruction, len(insts))
+	groupCount := 1
+	prevAddr := insts[0].Address
+	items[0] = frameGroupInstruction{
+		ref:         instructionRef{block: blockIndex, index: 0},
+		instruction: insts[0],
+	}
+	for index := 1; index < len(insts); index++ {
+		instruction := insts[index]
+		items[index] = frameGroupInstruction{
 			ref:         instructionRef{block: blockIndex, index: index},
 			instruction: instruction,
-		})
+		}
+		if instruction.Address != prevAddr {
+			groupCount++
+			prevAddr = instruction.Address
+		}
 	}
+	groups := make([]frameGroup, 0, groupCount)
+	start := 0
+	for index := 1; index < len(items); index++ {
+		if items[index].instruction.Address != items[start].instruction.Address {
+			groups = append(groups, frameGroup{
+				address:      items[start].instruction.Address,
+				instructions: items[start:index:index],
+			})
+			start = index
+		}
+	}
+	groups = append(groups, frameGroup{
+		address:      items[start].instruction.Address,
+		instructions: items[start:len(items):len(items)],
+	})
 	return groups
+}
+
+func isSingleJumpTo(block core.Block, target core.BlockID) bool {
+	return len(block.Instructions) == 1 &&
+		block.Instructions[0].Kind == core.OpJump &&
+		len(block.Instructions[0].Targets) == 1 &&
+		block.Instructions[0].Targets[0] == target
 }
 
 func frameTerminatorKind(function *core.Function, blockIndex int) core.Opcode {

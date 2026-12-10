@@ -50,12 +50,17 @@ REFERENCE
 	'file://pom.xml': <<<POS
 <project><dependencies><dependency><groupId>com.fasterxml.jackson.core</groupId><artifactId>jackson-core</artifactId><version>2.13.2</version></dependency></dependencies></project>
 POS
+	'safefile://unrelated/pom.xml': <<<NEGATIVE_COORDINATE
+<project><modelVersion>4.0.0</modelVersion><dependencies><dependency>
+    <groupId>org.example.audit</groupId><artifactId>demo-jackson-core</artifactId><version>2.13.3</version>
+</dependency></dependencies></project>
+NEGATIVE_COORDINATE
 	'safefile://safe/pom.xml': <<<NEG
 <project><dependencies><dependency><groupId>com.fasterxml.jackson.core</groupId><artifactId>jackson-core</artifactId><version>2.13.4</version></dependency></dependencies></project>
 NEG
 )
 
-__dependency__.*jackson*core.version as $ver;
+__dependency__./^com\.fasterxml\.jackson\.core:jackson-core$/.version as $ver;
 $ver in [2.13.0,2.13.3] as $vuln_jackson_core;
 alert $vuln_jackson_core for {
 	level: "middle",

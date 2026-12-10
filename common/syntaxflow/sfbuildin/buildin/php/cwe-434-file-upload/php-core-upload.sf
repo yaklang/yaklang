@@ -3,7 +3,7 @@ desc(
 	risk: "file-upload"
 	title: "数据流：Detect PHP Unsafe File Upload"
 	title_zh: "数据流：检测PHP不安全的文件上传漏洞"
-	type: vul
+	type: vuln
 	desc: <<<DESC
 ### 漏洞描述
 1. **漏洞原理**
@@ -16,16 +16,16 @@ c. **文件名和路径操纵**: 攻击者可能通过修改请求中的文件�
 ```php
 <?php
 class UploadController {
-public function uploadFile() {
-$file = $_FILES['file'];
-$uploadDir = 'public/uploads/';  // 直接存储在Web可访问目录
-// 不安全的文件类型检测（仅依赖客户端MIME类型）
-if ($file['type'] === 'image/jpeg') {
-$targetPath = $uploadDir . $file['name'];
-move_uploaded_file($file['tmp_name'], $targetPath); // 直接使用原始文件名
-echo "文件上传成功！";
-}
-}
+    public function uploadFile() {
+        $file = $_FILES['file'];
+        $uploadDir = 'public/uploads/';  // 直接存储在Web可访问目录
+        // 不安全的文件类型检测（仅依赖客户端MIME类型）
+        if ($file['type'] === 'image/jpeg') {
+            $targetPath = $uploadDir . $file['name'];
+            move_uploaded_file($file['tmp_name'], $targetPath); // 直接使用原始文件名
+            echo "文件上传成功！";
+        }
+    }
 }
 ?>
 ```
@@ -48,45 +48,45 @@ DESC
 ```php
 <?php
 class UploadController {
-public function uploadFile() {
-$file = $_FILES['file'];
-$uploadDir = 'public/uploads/';
-// 1. 校验文件是否存在且无上传错误
-if (!isset($file['error']) || is_array($file['error'])) {
-throw new RuntimeException('Invalid parameters.');
-}
-switch ($file['error']) {
-case UPLOAD_ERR_OK:
-break;
-case UPLOAD_ERR_NO_FILE:
-throw new RuntimeException('No file sent.');
-case UPLOAD_ERR_INI_SIZE:
-case UPLOAD_ERR_FORM_SIZE:
-throw new RuntimeException('Exceeded filesize limit.');
-default:
-throw new RuntimeException('Unknown errors.');
-}
-// 2. 限制文件大小
-if ($file['size'] > 1000000) { // 限制1MB
-throw new RuntimeException('Exceeded filesize limit.');
-}
-// 3. 白名单校验文件类型和文件头 (仅供示例，实际应用需更严格)
-$finfo = new finfo(FILEINFO_MIME_TYPE);
-$mimeType = $finfo->file($file['tmp_name']);
-$allowedTypes = ['image/jpeg', 'image/png', 'image/gif'];
-if (!in_array($mimeType, $allowedTypes)) {
-throw new RuntimeException('Invalid file format.');
-}
-// 4. 生成安全的文件名，而不是使用原始文件名
-$ext = array_search($mimeType, $allowedTypes, true);
-$newName = sprintf('%s.%s', sha1_file($file['tmp_name']), $ext);
-$targetPath = $uploadDir . $newName;
-// 5. 移动上传的文件
-if (!move_uploaded_file($file['tmp_name'], $targetPath)) {
-throw new RuntimeException('Failed to move uploaded file.');
-}
-echo "文件上传成功！新的文件名为: " . $newName;
-}
+    public function uploadFile() {
+        $file = $_FILES['file'];
+        $uploadDir = 'public/uploads/';
+        // 1. 校验文件是否存在且无上传错误
+        if (!isset($file['error']) || is_array($file['error'])) {
+            throw new RuntimeException('Invalid parameters.');
+        }
+        switch ($file['error']) {
+            case UPLOAD_ERR_OK:
+                break;
+            case UPLOAD_ERR_NO_FILE:
+                throw new RuntimeException('No file sent.');
+            case UPLOAD_ERR_INI_SIZE:
+            case UPLOAD_ERR_FORM_SIZE:
+                throw new RuntimeException('Exceeded filesize limit.');
+            default:
+                throw new RuntimeException('Unknown errors.');
+        }
+        // 2. 限制文件大小
+        if ($file['size'] > 1000000) { // 限制1MB
+            throw new RuntimeException('Exceeded filesize limit.');
+        }
+        // 3. 白名单校验文件类型和文件头 (仅供示例，实际应用需更严格)
+        $finfo = new finfo(FILEINFO_MIME_TYPE);
+        $mimeType = $finfo->file($file['tmp_name']);
+        $allowedTypes = ['image/jpeg', 'image/png', 'image/gif'];
+        if (!in_array($mimeType, $allowedTypes)) {
+            throw new RuntimeException('Invalid file format.');
+        }
+        // 4. 生成安全的文件名，而不是使用原始文件名
+        $ext = array_search($mimeType, $allowedTypes, true);
+        $newName = sprintf('%s.%s', sha1_file($file['tmp_name']), $ext);
+        $targetPath = $uploadDir . $newName;
+        // 5. 移动上传的文件
+        if (!move_uploaded_file($file['tmp_name'], $targetPath)) {
+            throw new RuntimeException('Failed to move uploaded file.');
+        }
+        echo "文件上传成功！新的文件名为: " . $newName;
+    }
 }
 ?>
 ```
@@ -103,28 +103,17 @@ SOLUTION
 [OWASP Cheat Sheet Series: File Upload Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html)
 REFERENCE
 )
-<include('php-filter-function')> as $filter
+_FILES as $upload
+_FILES.* as $upload
+_FILES.*.* as $upload
+move_uploaded_file() as $moves
+$moves?{<self><getActualParams><slice(index=1)> #{until: '* & $upload', exclude: '*?{<getUsers>?{<getCallee><name>?{have: /^in_array$/}}}'}->} as $high
 
-<include('php-param')> as $params;
+// basename strips directory components but preserves the supplied filename.
+<include('php-param')> as $params
 <include('php-tp-all-extern-variable-param-source')> as $params
-<include('php-file-write')> as $source
-_FILES.* as $params
-_FILES as $params
-
-
-move_uploaded_file(, * as $source)
-./move|putFile/?{<getFunc><getCurrentBlueprint><fullTypeName>?{any: "Controller","controller"}}(,* as $source)
-
-$source?{<self> #{include: <<<CODE
-* & $params
-CODE}->} as $sink
-
-
-$sink<dataflow(include=<<<CODE
-* & $params as $__next__
-CODE,exclude=<<<CODE
-*?{opcode: call} as $__next__
-CODE)> as $high
+./move|putFile/?{<getFunc><getCurrentBlueprint><fullTypeName>?{any: "Controller","controller"}}(,* as $destination)
+$destination?{<self> #{until: '* & $params'}->} as $high
 
 alert $high for {
 	title_zh: "未经验证的高危文件上传",
@@ -137,45 +126,45 @@ alert $high for {
 ```php
 <?php
 class UploadController {
-public function uploadFile() {
-$file = $_FILES['file'];
-$uploadDir = 'public/uploads/';
-// 1. 校验文件是否存在且无上传错误
-if (!isset($file['error']) || is_array($file['error'])) {
-throw new RuntimeException('Invalid parameters.');
-}
-switch ($file['error']) {
-case UPLOAD_ERR_OK:
-break;
-case UPLOAD_ERR_NO_FILE:
-throw new RuntimeException('No file sent.');
-case UPLOAD_ERR_INI_SIZE:
-case UPLOAD_ERR_FORM_SIZE:
-throw new RuntimeException('Exceeded filesize limit.');
-default:
-throw new RuntimeException('Unknown errors.');
-}
-// 2. 限制文件大小
-if ($file['size'] > 1000000) { // 限制1MB
-throw new RuntimeException('Exceeded filesize limit.');
-}
-// 3. 白名单校验文件类型和文件头 (仅供示例，实际应用需更严格)
-$finfo = new finfo(FILEINFO_MIME_TYPE);
-$mimeType = $finfo->file($file['tmp_name']);
-$allowedTypes = ['image/jpeg', 'image/png', 'image/gif'];
-if (!in_array($mimeType, $allowedTypes)) {
-throw new RuntimeException('Invalid file format.');
-}
-// 4. 生成安全的文件名，而不是使用原始文件名
-$ext = array_search($mimeType, $allowedTypes, true);
-$newName = sprintf('%s.%s', sha1_file($file['tmp_name']), $ext);
-$targetPath = $uploadDir . $newName;
-// 5. 移动上传的文件
-if (!move_uploaded_file($file['tmp_name'], $targetPath)) {
-throw new RuntimeException('Failed to move uploaded file.');
-}
-echo "文件上传成功！新的文件名为: " . $newName;
-}
+    public function uploadFile() {
+        $file = $_FILES['file'];
+        $uploadDir = 'public/uploads/';
+        // 1. 校验文件是否存在且无上传错误
+        if (!isset($file['error']) || is_array($file['error'])) {
+            throw new RuntimeException('Invalid parameters.');
+        }
+        switch ($file['error']) {
+            case UPLOAD_ERR_OK:
+                break;
+            case UPLOAD_ERR_NO_FILE:
+                throw new RuntimeException('No file sent.');
+            case UPLOAD_ERR_INI_SIZE:
+            case UPLOAD_ERR_FORM_SIZE:
+                throw new RuntimeException('Exceeded filesize limit.');
+            default:
+                throw new RuntimeException('Unknown errors.');
+        }
+        // 2. 限制文件大小
+        if ($file['size'] > 1000000) { // 限制1MB
+            throw new RuntimeException('Exceeded filesize limit.');
+        }
+        // 3. 白名单校验文件类型和文件头 (仅供示例，实际应用需更严格)
+        $finfo = new finfo(FILEINFO_MIME_TYPE);
+        $mimeType = $finfo->file($file['tmp_name']);
+        $allowedTypes = ['image/jpeg', 'image/png', 'image/gif'];
+        if (!in_array($mimeType, $allowedTypes)) {
+            throw new RuntimeException('Invalid file format.');
+        }
+        // 4. 生成安全的文件名，而不是使用原始文件名
+        $ext = array_search($mimeType, $allowedTypes, true);
+        $newName = sprintf('%s.%s', sha1_file($file['tmp_name']), $ext);
+        $targetPath = $uploadDir . $newName;
+        // 5. 移动上传的文件
+        if (!move_uploaded_file($file['tmp_name'], $targetPath)) {
+            throw new RuntimeException('Failed to move uploaded file.');
+        }
+        echo "文件上传成功！新的文件名为: " . $newName;
+    }
 }
 ?>
 ```
@@ -198,16 +187,16 @@ c. **文件名和路径操纵**: 攻击者可能通过修改请求中的文件�
 ```php
 <?php
 class UploadController {
-public function uploadFile() {
-$file = $_FILES['file'];
-$uploadDir = 'public/uploads/';  // 直接存储在Web可访问目录
-// 不安全的文件类型检测（仅依赖客户端MIME类型）
-if ($file['type'] === 'image/jpeg') {
-$targetPath = $uploadDir . $file['name'];
-move_uploaded_file($file['tmp_name'], $targetPath); // 直接使用原始文件名
-echo "文件上传成功！";
-}
-}
+    public function uploadFile() {
+        $file = $_FILES['file'];
+        $uploadDir = 'public/uploads/';  // 直接存储在Web可访问目录
+        // 不安全的文件类型检测（仅依赖客户端MIME类型）
+        if ($file['type'] === 'image/jpeg') {
+            $targetPath = $uploadDir . $file['name'];
+            move_uploaded_file($file['tmp_name'], $targetPath); // 直接使用原始文件名
+            echo "文件上传成功！";
+        }
+    }
 }
 ?>
 ```

@@ -11,8 +11,7 @@ import (
 )
 
 func TestYak_GetAIReActLoopMetadata(t *testing.T) {
-	client, err := NewLocalClientWithTempDatabase(t)
-	require.NoError(t, err)
+	client := newTestRPCClient(t, &Server{})
 
 	resp, err := client.QueryAIFocus(context.Background(), &ypb.QueryAIFocusRequest{})
 	require.NoError(t, err)

@@ -8,12 +8,12 @@ import (
 
 	"github.com/yaklang/yaklang/common/ai/aid/aicommon"
 	"github.com/yaklang/yaklang/common/ai/aid/aicommon/promptloader"
+	"github.com/yaklang/yaklang/common/ai/aid/aiprojection"
 	"github.com/yaklang/yaklang/common/ai/aid/aitool"
 	"github.com/yaklang/yaklang/common/ai/aispec"
 	"github.com/yaklang/yaklang/common/log"
 	"github.com/yaklang/yaklang/common/schema"
 	"github.com/yaklang/yaklang/common/utils"
-	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
 )
 
 const directlyCallToolParamsNodeID = "directly_call_tool_params"
@@ -310,7 +310,11 @@ type loopPromptBuildInput struct {
 	frozenPartitions  []aicommon.FrozenBlockPartition
 	memory            string
 	operator          *LoopActionHandlerOperator
-	modelConfig       *ypb.AIModelConfig
+	// aiBinding pins the main-model routing of this iteration. Its ModelConfig
+	// is the prompt-budget snapshot, and Callback/Quality are generated from
+	// that snapshot at capture time so overflow retries cannot re-resolve the
+	// tier while the prompt still describes the captured model.
+	aiBinding *aicommon.PrimaryAICallbackBinding
 
 	// Captured exactly once per iteration: these reads mutate loop state.
 	subAgentInput            string
@@ -343,12 +347,21 @@ func (r *ReActLoop) captureLoopPromptBuildInput(
 	// cursor. Capture before projection so only model-visible saves are acked.
 	evidenceRevision := r.subAgentSharedEvidenceRevision()
 	subAgentInput, subAgentRevision := r.prepareSubAgentPrompt()
-	var modelConfig *ypb.AIModelConfig
+	var aiBinding *aicommon.PrimaryAICallbackBinding
 	if config, ok := r.config.(*aicommon.Config); ok && !r.useSpeedPriorityAI {
-		modelConfig = config.SnapshotPrimaryModelConfig()
+		snapshot := config.SnapshotPrimaryModelConfig()
+		binding, err := config.GeneratePrimaryAICallback(snapshot)
+		if err == nil {
+			aiBinding = binding
+		} else {
+			// Keep the budget snapshot even when no callback could be generated;
+			// call targets then fall back to the config-level dynamic chain.
+			aiBinding = &aicommon.PrimaryAICallbackBinding{ModelConfig: snapshot}
+			log.Warnf("failed to generate primary AI callback for this round: %v (falling back to dynamic routing)", err)
+		}
 	}
 	return &loopPromptBuildInput{
-		modelConfig:              modelConfig,
+		aiBinding:                aiBinding,
 		nonce:                    nonce,
 		userInput:                userInput,
 		frozenUserContext:        frozenUserContext,
@@ -386,7 +399,7 @@ func (r *ReActLoop) generateLoopPromptFromInput(input *loopPromptBuildInput) (*L
 	if input == nil {
 		return nil, utils.Error("loop prompt build input is nil")
 	}
-	r.requestModelConfig = input.modelConfig
+	r.requestAIBinding = input.aiBinding
 	nonce, frozenUserContext := input.nonce, input.frozenUserContext
 	frozenPartitions, memory, operator := input.frozenPartitions, input.memory, input.operator
 	subAgentInput := input.subAgentInput
@@ -564,6 +577,19 @@ func (r *ReActLoop) generateLoopPromptFromInput(input *loopPromptBuildInput) (*L
 			return nil, nil, err
 		}
 		if images != nil {
+			// Keep image markers only for images that survived the request
+			// budget. If a prompt view produced an image reference without a
+			// marker (e.g. the lightweight recent window), fall back to the
+			// legacy tail merge rather than dropping the pixels.
+			if aiprojection.AllImageMarkersPresent(result.Prompt, imageReferenceIDs(images.references)) {
+				result.Prompt = aiprojection.PruneImageMarkers(result.Prompt, images.selectedImageIDs)
+				// The byte/token budget charges one copy per unique image view.
+				// Dedupe repeated markers so projection cannot emit more image
+				// parts than that plan, which would fail the final body limit.
+				result.Prompt = aiprojection.DedupeImageMarkers(result.Prompt)
+			} else {
+				result.Prompt = aiprojection.StripImageMarkers(result.Prompt)
+			}
 			// Append a request-local manifest without re-reading Timeline. Text
 			// and attachments therefore retain the same assembly snapshot.
 			result.Prompt += images.caption
@@ -690,4 +716,17 @@ func (r *ReActLoop) syncRecentToolParamAITagFields(paramNames []string) {
 			ExtraNonces:  []string{aicommon.RecentToolCacheStableNonce},
 		})
 	}
+}
+
+func imageReferenceIDs(references []aicommon.PromptImage) []string {
+	ids := make([]string, 0, len(references))
+	seen := make(map[string]bool, len(references))
+	for _, ref := range references {
+		if ref.Image == nil || ref.Image.ID == "" || seen[ref.Image.ID] {
+			continue
+		}
+		seen[ref.Image.ID] = true
+		ids = append(ids, ref.Image.ID)
+	}
+	return ids
 }

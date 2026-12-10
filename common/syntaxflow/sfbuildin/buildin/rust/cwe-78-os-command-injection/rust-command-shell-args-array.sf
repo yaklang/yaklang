@@ -1,0 +1,81 @@
+desc(
+	mode: "source"
+	language: "rust"
+	title: "源码匹配：Rust 通过 shell -c 参数数组执行命令"
+	title_zh: "源码匹配：Rust 通过 shell -c 参数数组执行命令"
+	type: vuln
+	level: "middle"
+	rule_id: "rust-command-shell-args-array"
+	risk: "command-injection"
+	desc: <<<DESC
+### 规则说明
+检测到 `Command::new("sh")`（或 bash、zsh、dash、ksh）使用 `.args(["-c", ...])`
+或 `.args(&["-c", ...])` 传入命令字符串。这与 `.arg("-c").arg(...)` 等价，
+参数会被 shell 重新解析，分号、管道和命令替换都会生效。
+
+### 风险类型
+command-injection
+
+### 影响
+如果 `-c` 后的参数包含外部输入，攻击者可以执行任意系统命令，读取或篡改
+文件、横向移动，或建立反弹 shell。
+
+### 检测方式
+源码模式正则要求 shell 名、`.args(["-c",` 与非常量参数同时出现。固定命令
+（`.args(["-c", "echo hi"])`）和把 `-c` 当作普通程序参数的调用
+（`git -c core.pager=cat`）不会命中。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+不要使用 `sh -c`。直接执行目标程序并把参数拆成独立数组元素，同时对每个
+参数做白名单校验：
+
+```rust
+let output = Command::new("convert")
+    .args([input_path, output_path])
+    .output()?;
+```
+
+确需 shell 时，使用固定脚本，不要把外部输入拼进 `-c` 参数。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-78](https://cwe.mitre.org/data/definitions/78.html)
+[std::process::Command](https://doc.rust-lang.org/std/process/struct.Command.html)
+REFERENCE
+	alert_min: 1
+	"file://command_shell_args.rs": <<<POS
+use std::process::Command;
+
+fn run(user_input: &str) {
+    let out = Command::new("sh")
+        .args(["-c", user_input])
+        .output();
+}
+fn run_login_shell(script: &str) {
+    let out = Command::new("/bin/dash").args(["-c", script]).output();
+}
+POS
+	"safefile://command_shell_args_safe.rs": <<<NEG
+use std::process::Command;
+
+fn fixed() {
+    let out = Command::new("sh").args(["-c", "echo hi"]).output();
+    let login = Command::new("/bin/bash").args(["-lc", r"echo hi"]).output();
+}
+
+fn not_a_shell() {
+    let out = Command::new("git")
+        .args(["-c", "core.pager=cat", "log"])
+        .output();
+}
+NEG
+)
+
+${*.rs}.pattern_regex(/\bCommand::new\(\s*"(?:[^"\r\n]*\/)?(?:sh|bash|zsh|dash|ksh|ash)"\s*\)\s*\.args\(\s*&?\s*\[\s*"-(?:c|lc|cl)"\s*,\s*(?!r\#*")([A-Za-z_&(])/) as $hit
+alert $hit for {
+	level: "middle",
+	title: "Rust: shell -c in args array",
+	title_zh: "Rust：参数数组中的 shell -c",
+	message: "检测到 shell 通过 .args([\"-c\", ...]) 执行非字面量命令，请确认参数是否来自外部输入。",
+	risk: "command-injection",
+}

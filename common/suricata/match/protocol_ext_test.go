@@ -180,6 +180,30 @@ func TestDCERPCv5Andv4Matching(t *testing.T) {
 	v4PDU := buildDCERPCv4Request(t, srvsvcLE, 31, utf16Stub)
 	require.True(t, udpMatcher.MatchPackage(buildTestUDPPacket(t, "198.51.100.5", "10.0.0.10", 51234, 139, v4PDU)))
 	require.False(t, udpMatcher.MatchPackage(buildTestUDPPacket(t, "198.51.100.5", "10.0.0.10", 51234, 139, buildDCERPCv4Request(t, srvsvcLE, 32, utf16Stub))))
+
+	// 4. Multi-fragment CO Request (stub_data split across PFC_FIRST_FRAG + PFC_LAST_FRAG)
+	// and Response opnum correlation by call_id.
+	reqFrag1 := buildDCERPCv5Request(0, 31, []byte("prefix\\"))
+	reqFrag1[3] = dcerpcFlagFirstFrag // PFC_FIRST_FRAG only
+	binary.LittleEndian.PutUint32(reqFrag1[12:16], 77)
+	reqFrag2 := buildDCERPCv5Request(0, 31, []byte("..\\..\\evil"))
+	reqFrag2[3] = dcerpcFlagLastFrag // PFC_LAST_FRAG only
+	binary.LittleEndian.PutUint32(reqFrag2[12:16], 77)
+	fragStream := append(append([]byte(nil), bindPDU...), reqFrag1...)
+	fragStream = append(fragStream, reqFrag2...)
+	require.True(t, m.MatchPackage(buildExtTCPPacket(t, "198.51.100.5", "10.0.0.10", 51234, 445, fragStream)))
+
+	// Response with same call_id=77 inherits opnum=31 from preceding Request.
+	respPDU := buildDCERPCv5Request(0, 0, []byte("resp\\..\\..\\ok"))
+	respPDU[2] = dcerpcPTypeResponse
+	binary.LittleEndian.PutUint32(respPDU[12:16], 77)
+	binary.LittleEndian.PutUint32(reqPDU[12:16], 77)
+	respRules, err := rule.ParseStrictRule(`alert tcp any any -> any any (msg:"DCERPC Resp Opnum"; dcerpc.iface:4b324fc8-1670-01d3-1278-5a47bf6ee188; dcerpc.opnum:31; dcerpc.stub_data; content:"resp\\..\\"; sid:2008799; rev:1;)`)
+	require.NoError(t, err)
+	respMatcher, err := CompileRule(respRules[0])
+	require.NoError(t, err)
+	respStream := append(append(append([]byte(nil), bindPDU...), reqPDU...), respPDU...)
+	require.True(t, respMatcher.MatchPackage(buildExtTCPPacket(t, "198.51.100.5", "10.0.0.10", 445, 51234, respStream)))
 }
 
 func TestFileMagicAndFileSizeMatching(t *testing.T) {
@@ -283,4 +307,49 @@ func TestHTTPRequestAuthUnrecognizedEvent(t *testing.T) {
 
 	goodAuth := []byte("GET /api/info HTTP/1.1\r\nHost: evil.example\r\nAuthorization: Bearer eyJhbGciOiJIUzI1NiJ9\r\nX-Channel-Code: 1\r\nX-App-Code: 2\r\n\r\n")
 	require.False(t, m.MatchPackage(buildExtTCPPacket(t, "10.0.0.5", "198.51.100.9", 51234, 80, goodAuth)))
+}
+
+func TestDCERPCSuricataTCPStubLayout(t *testing.T) {
+	// Little-endian Request PDU: 24-byte header + 16-byte object UUID (flags=0x83)
+	// + 4 stub bytes + 12-byte auth trailer (8-byte auth header + auth_len=4) = 56 bytes.
+	reqFragLen := 56
+	req := make([]byte, reqFragLen)
+	req[0] = 5 // version major
+	req[1] = 0 // minor
+	req[2] = dcerpcPTypeRequest
+	req[3] = 0x83 // PFC_FIRST_FRAG | PFC_LAST_FRAG | PFC_OBJECT_UUID
+	req[4] = 0x10 // little-endian
+	binary.LittleEndian.PutUint16(req[8:10], uint16(reqFragLen))
+	binary.LittleEndian.PutUint16(req[10:12], 4) // auth_len
+	binary.LittleEndian.PutUint32(req[12:16], 7) // call_id
+	copy(req[40:44], []byte("STUB"))
+
+	// Little-endian Response PDU: 24-byte header + 4 stub bytes + 12-byte auth trailer = 40 bytes.
+	respFragLen := 40
+	resp := make([]byte, respFragLen)
+	resp[0] = 5
+	resp[1] = 0
+	resp[2] = dcerpcPTypeResponse
+	resp[3] = 0x03
+	resp[4] = 0x10
+	binary.LittleEndian.PutUint16(resp[8:10], uint16(respFragLen))
+	binary.LittleEndian.PutUint16(resp[10:12], 4) // auth_len
+	binary.LittleEndian.PutUint32(resp[12:16], 7) // call_id
+	copy(resp[24:28], []byte("RESP"))
+
+	reqTCP := parseDCERPCPDUsWithLayout(req, nil, nil, true)
+	require.Len(t, reqTCP, 1)
+	require.Len(t, reqTCP[0].stubData, reqFragLen-24)
+
+	reqLegacy := parseDCERPCPDUsWithLayout(req, nil, nil, false)
+	require.Len(t, reqLegacy, 1)
+	require.Equal(t, []byte("STUB"), reqLegacy[0].stubData)
+
+	respTCP := parseDCERPCPDUsWithLayout(resp, nil, nil, true)
+	require.Len(t, respTCP, 1)
+	require.Len(t, respTCP[0].stubData, respFragLen-16)
+
+	respLegacy := parseDCERPCPDUsWithLayout(resp, nil, nil, false)
+	require.Len(t, respLegacy, 1)
+	require.Equal(t, []byte("RESP"), respLegacy[0].stubData)
 }

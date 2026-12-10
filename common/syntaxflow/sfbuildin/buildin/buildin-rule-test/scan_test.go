@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -19,69 +18,27 @@ import (
 	"github.com/yaklang/yaklang/common/syntaxflow/sfdb"
 	"github.com/yaklang/yaklang/common/syntaxflow/sfvm"
 	"github.com/yaklang/yaklang/common/utils"
+	"github.com/yaklang/yaklang/common/utils/filesys"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/test/ssatest"
 	"github.com/yaklang/yaklang/common/yakgrpc/yakit"
 )
 
-func TestTomcatFalsePositiveRuleFixes(t *testing.T) {
-	files := []string{
-		filepath.Join("..", "general", "cwe-798-hardcoded-credentials", "general-hardcode-credentials.sf"),
-		filepath.Join("..", "java", "cwe-259-use-of-hard-coded-password", "java-weak-passwords-in-code.sf"),
-		filepath.Join("..", "java", "cwe-89-sql-injection", "java-execute-query-string-add-out-of-control.sf"),
-	}
-	for _, f := range files {
-		f := f
-		t.Run(filepath.Base(f), func(t *testing.T) {
-			raw, err := os.ReadFile(f)
-			require.NoError(t, err)
-			err = ssatest.EvaluateVerifyFilesystem(string(raw), t, true)
-			require.NoError(t, err)
-		})
-	}
+func TestBuiltinRulePackageHash(t *testing.T) {
+	digest, err := filesys.CreateLocalFSHash("..", filesys.WithIncludeExts(".sf"))
+	require.NoError(t, err)
+	require.Equal(t, consts.ExistedSyntaxFlowEmbedFSHash, digest)
 }
 
-func TestGoWeakCryptoFalsePositiveRuleFixes(t *testing.T) {
-	files := []string{
-		filepath.Join("..", "golang", "cwe-327-weak-crypto", "source-go-md5-sum.sf"),
-		filepath.Join("..", "golang", "cwe-327-weak-crypto", "source-go-sha1.sf"),
-		filepath.Join("..", "golang", "cwe-327-weak-crypto", "go-des.sf"),
-		filepath.Join("..", "golang", "cwe-327-weak-crypto", "go-rc4.sf"),
-		filepath.Join("..", "golang", "cwe-327-weak-encryption", "golang-weak-hash-md5-sha1.sf"),
-		filepath.Join("..", "golang", "cwe-327-weak-encryption", "golang-weak-encryption-cbc.sf"),
-	}
-	for _, f := range files {
-		f := f
-		t.Run(filepath.Base(f), func(t *testing.T) {
-			raw, err := os.ReadFile(f)
-			require.NoError(t, err)
-			err = ssatest.EvaluateVerifyFilesystem(string(raw), t, true)
-			require.NoError(t, err)
-		})
-	}
-}
-
-func TestSourceRuleFalsePositiveFixes(t *testing.T) {
-	files := []string{
-		filepath.Join("..", "general", "secrets", "secrets-username-password-uri.sf"),
-		filepath.Join("..", "java", "cwe-295-certificate-validation", "java-hostname-verifier-true.sf"),
-		filepath.Join("..", "java", "cwe-295-certificate-validation", "java-empty-trust-manager.sf"),
-		filepath.Join("..", "java", "cwe-94-code-injection", "source-java-script-engine-eval.sf"),
-		filepath.Join("..", "typescript", "cwe-79-xss", "ts-innerhtml.sf"),
-		filepath.Join("..", "c", "cwe-319-cleartext", "c-cleartext-transmission.sf"),
-		filepath.Join("..", "general", "insecure-api", "unquoted-variable-expansion-in-command.sf"),
-		filepath.Join("..", "general", "insecure-api", "unquoted-command-substitution-in-command.sf"),
-	}
-	for _, f := range files {
-		f := f
-		t.Run(filepath.Base(f), func(t *testing.T) {
-			raw, err := os.ReadFile(f)
-			require.NoError(t, err)
-			err = ssatest.EvaluateVerifyFilesystem(string(raw), t, true)
-			require.NoError(t, err)
-		})
-	}
-}
-
+// TestVerifiedRule 是全量内置规则的自检入口：SyncEmbedRule 之后遍历数据库里所有
+// is_build_in_rule 的规则，逐条执行 desc() 中嵌入的 POS/NEG 样本。
+//
+//   - struct 模式由 TestBuiltinStructRules_VerifyFilesystem 统一覆盖；
+//   - source/struct 执行严格 POS/NEG 校验，SSA 暂时保持非严格；
+//   - 没有嵌入验证文件系统（VerifyFsInfo 为空）的规则会跳过。
+//
+// 所以不需要再为单条规则维护 TestXxxFalsePositiveRuleFixes /
+// TestXxxOverMatchFixes 之类的清单测试。新增或修改规则时，只要在规则文件里写好
+// POS/NEG 样本，就会被这里覆盖；重复维护清单只会增加遗漏和过期风险。
 func TestVerifiedRule(t *testing.T) {
 	yakit.InitialDatabase()
 	err := sfbuildin.SyncEmbedRule()

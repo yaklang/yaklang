@@ -45,7 +45,7 @@ func TestCompressedPromptResources(t *testing.T) {
 	if count == 0 {
 		t.Fatal("no prompt resources found")
 	}
-	for _, name := range []string{"", "../mainloop/workspace.txt", "mainloop/../workspace.txt", "/mainloop/workspace.txt", "mainloop\\workspace.txt"} {
+	for _, name := range []string{"", "../mainloop/environment.txt", "mainloop/../environment.txt", "/mainloop/environment.txt", "mainloop\\environment.txt"} {
 		if _, err := ReadFile(name); err == nil {
 			t.Errorf("accepted invalid prompt path %q", name)
 		}

@@ -5,6 +5,7 @@ desc(
 	type: audit
 	level: "middle"
 	risk: "buffer-overflow"
+	cwe: "CWE-120"
 	desc: <<<DESC
 ### 漏洞描述
 
@@ -38,30 +39,30 @@ DESC
 
 #### 1. 使用安全的输入函数
    替换`gets()`、`scanf()`等危险函数为`fgets()`等安全替代品。
-   ```c
-   #include <stdio.h>
-   #include <string.h>
-   void safer_function() {
-       char buffer[64];
-       printf("Enter your input: ");
-       fgets(buffer, sizeof(buffer), stdin);
-       buffer[strcspn(buffer, "\n")] = '\0';
-       printf("Buffer contents: %s\n", buffer);
-   }
-   int main() {
-       safer_function();
-       return 0;
-   }
-   ```
+```c
+#include <stdio.h>
+#include <string.h>
+void safer_function() {
+    char buffer[64];
+    printf("Enter your input: ");
+    fgets(buffer, sizeof(buffer), stdin);
+    buffer[strcspn(buffer, "\n")] = '\0';
+    printf("Buffer contents: %s\n", buffer);
+}
+int main() {
+    safer_function();
+    return 0;
+}
+```
 
 #### 2. 输入长度检查
    在使用不安全函数时，严格限制输入长度。
-   ```c
-   char buffer[64];
-   if (scanf("%63s", buffer) != 1) {
-       // 处理错误
-   }
-   ```
+```c
+char buffer[64];
+if (scanf("%63s", buffer) != 1) {
+    // 处理错误
+}
+```
 
 #### 3. 使用现代C库
    考虑使用现代C库或框架，如glibc的安全函数或第三方安全库。
@@ -75,9 +76,9 @@ SOLUTION
 REFERENCE
 )
 
-gets()    as $high;
+gets() as $high;
 scanf(*<slice(index=0)>?{have: "%s"} as $high);
-vscanf(*<slice(index=1)>?{have: "%s"} as $high);
+vscanf(*<slice(index=0)>?{have: "%s"} as $high);
 fscanf(*<slice(index=1)>?{have: "%s"} as $high);
 vfscanf(*<slice(index=1)>?{have: "%s"} as $high);
 sscanf(*<slice(index=1)>?{have: "%s"} as $high);
@@ -143,6 +144,7 @@ int main() {
 #### 2. 输入长度限制
 对用户输入实施严格的长度限制，确保不会超过目标缓冲区大小。
 ```c
+#include <string.h>
 #include <stdio.h>
 #define MAX_INPUT 64
 void safe_input() {
@@ -189,6 +191,7 @@ void safer_function() {
     
     printf("Enter your input: ");
     fgets(buffer, sizeof(buffer), stdin); 
+    sscanf(buffer, "%63s", buffer);
     
     buffer[strcspn(buffer, "\n")] = '\0';
     printf("Buffer contents: %s\n", buffer);

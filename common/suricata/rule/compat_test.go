@@ -41,22 +41,25 @@ alert tcp-pkt any any -> any any (msg:"tcp packet"; content:"hello"; sid:9700103
 func TestDNSQueryNameAliasAndDirectionValidation(t *testing.T) {
 	rules, err := ParseStrictRule(`
 alert dns any any -> any any (msg:"query alias"; flow:to_server; dns.query.name; content:"example.com"; sid:9700105; rev:1;)
-alert dns any any -> any any (msg:"query conflict"; flow:to_client; dns.query.name; content:"example.com"; sid:9700106; rev:1;)
+alert dns any any -> any any (msg:"response question"; flow:to_client; dns.queries.rrname; content:"example.com"; sid:9700106; rev:1;)
+alert dns any any -> any any (msg:"query conflict"; flow:to_client; dns.query; content:"example.com"; sid:9700107; rev:1;)
 `)
 	require.NoError(t, err)
-	require.Len(t, rules, 2)
+	require.Len(t, rules, 3)
 
 	query := rules[0]
 	require.Len(t, query.ContentRuleConfig.ContentRules, 1)
-	require.Equal(t, modifier.DNSQuery, query.ContentRuleConfig.ContentRules[0].Modifier)
+	require.Equal(t, modifier.DNSQuestionName, query.ContentRuleConfig.ContentRules[0].Modifier)
 	require.Nil(t, findDiagnostic(ValidateRule(query), ValidationStageModel, "dns.query"))
+	require.Equal(t, modifier.DNSQuestionName, rules[1].ContentRuleConfig.ContentRules[0].Modifier)
+	require.Nil(t, findDiagnostic(ValidateRule(rules[1]), ValidationStageModel, "dns.query"))
 
 	capability, ok := LookupKeywordCapability("dns.query.name")
 	require.True(t, ok)
 	require.Equal(t, KeywordSupported, capability.Status)
-	require.Equal(t, "dns.query", capability.Canonical)
+	require.Equal(t, "dns.queries.rrname", capability.Canonical)
 
-	diagnostic := findDiagnostic(ValidateRule(rules[1]), ValidationStageModel, "dns.query")
+	diagnostic := findDiagnostic(ValidateRule(rules[2]), ValidationStageModel, "dns.query")
 	require.NotNil(t, diagnostic)
 	require.Equal(t, KeywordUnsupported, diagnostic.Capability)
 	require.Contains(t, diagnostic.Reason, "flow:to_client")

@@ -15,7 +15,7 @@ userInput := r.URL.Query().Get("id")
 query := fmt.Sprintf("SELECT * FROM users WHERE id = %s", userInput)  // 直接拼接用户输入
 rows, err := db.Query(query)
 if err != nil {
-log.Fatal(err)
+    log.Fatal(err)
 }
 defer rows.Close()
 ```
@@ -36,7 +36,7 @@ userInput := r.URL.Query().Get("id")
 query := "SELECT * FROM users WHERE id = ?"  // 使用占位符
 err := db.QueryRow(query, userInput).Scan(&result)
 if err != nil {
-log.Fatal(err)
+    log.Fatal(err)
 }
 ```
 #### 2. 输入合法性校验
@@ -44,20 +44,20 @@ log.Fatal(err)
 ```go
 userInput := r.URL.Query().Get("id")
 if !isValidNumber(userInput) {
-http.Error(w, "Invalid input", http.StatusBadRequest)
-return
+    http.Error(w, "Invalid input", http.StatusBadRequest)
+    return
 }
 func isValidNumber(input string) bool {
-_, err := strconv.Atoi(input)
-return err == nil
+    _, err := strconv.Atoi(input)
+    return err == nil
 }
 ```
 #### 3. 使用ORM框架
 通过ORM（如GORM）内置的安全机制自动处理参数化，避免手动拼接SQL。
 ```go
 type User struct {
-ID   int
-Name string
+    ID   int
+    Name string
 }
 var user User
 db.Where("id = ?", userInput).First(&user)

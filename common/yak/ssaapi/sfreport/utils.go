@@ -54,15 +54,14 @@ func ToReportSeverityLevel(level schema.SyntaxFlowSeverity) string {
 	}
 }
 
-// ResultForRisk resolves the syntaxflow result behind one risk. A memory scan
-// keeps the result in-process and never assigns a row id, so ResultUUID is the
-// only handle; a database result still loads by id.
+// ResultForRisk resolves the exact result that produced a finding. Older
+// database rows without a result UUID use their persisted numeric ID.
 func ResultForRisk(ssarisk *schema.SSARisk) (*ssaapi.SyntaxFlowResult, error) {
 	if ssarisk == nil {
 		return nil, utils.Error("risk is nil")
 	}
-	if result := ssaapi.CreateResultFromUUID(ssarisk.ResultUUID); result != nil {
-		return result, nil
+	if ssarisk.ResultUUID != "" {
+		return ssaapi.LoadResultByUUID(ssarisk.ResultUUID)
 	}
 	if ssarisk.ResultID == 0 {
 		return nil, utils.Errorf("risk %s has no result id and no live result", ssarisk.Hash)

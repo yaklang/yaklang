@@ -2,6 +2,8 @@ package utils
 
 import (
 	"context"
+	"fmt"
+	"runtime"
 	"sync"
 	"time"
 
@@ -31,18 +33,23 @@ type itemCallback[U comparable, T any] func(key U, value T)
 // instantiations and promoted ttlcache method wrappers from being retained by
 // dynamic reflection (reflect.MethodByName).
 type cacheExCore struct {
-	items                 *ttlcache.Cache[any, any]
-	ctx                   context.Context
-	cancel                context.CancelFunc
-	config                *cacheExConfig
-	evictionCallbackClear func()
-	stopOnce              *sync.Once
+	items                  *ttlcache.Cache[any, any]
+	config                 *cacheExConfig
+	evictionCallbackClear  func()
+	insertionCallbackClear func()
+	stopOnce               *sync.Once
+
+	cleanerMu      sync.Mutex
+	cleanerStarted bool
+	closedCleaner  bool
+	finalizerSet   bool
 
 	// configMu protects the mutable configuration fields below. These fields
-	// are read by the background insertion/eviction callback goroutines (started
-	// inside reset) and by Get/Set, while being written by the Set* methods, so
-	// they must be synchronized to avoid data races and heap corruption.
+	// are read by the background insertion/eviction callback goroutines and by
+	// Get/Set, while being written by the Set* methods, so they must be
+	// synchronized to avoid data races and heap corruption.
 	configMu         sync.RWMutex
+	closedConfig     bool
 	expireCallback   func(key, value any, reason EvictionReason)
 	newItemCallback  func(key, value any)
 	ttl              time.Duration
@@ -58,24 +65,60 @@ type cacheFlightEntry struct {
 	err       error
 	preparing bool
 	cond      *sync.Cond
-	createdAt time.Time
 }
 
 func newCacheExCore(opt ...cacheExOption) *cacheExCore {
-	ctx, cancel := context.WithCancel(context.Background())
 	config := &cacheExConfig{}
 	for _, o := range opt {
 		o(config)
 	}
 	core := &cacheExCore{
-		ctx:      ctx,
-		cancel:   cancel,
 		config:   config,
 		ttl:      config.ttl,
 		stopOnce: &sync.Once{},
 	}
 	core.reset()
 	return core
+}
+
+func (c *cacheExCore) ensureCleaner(ttl time.Duration) bool {
+	if c == nil || ttl <= 0 {
+		return false
+	}
+	c.cleanerMu.Lock()
+	defer c.cleanerMu.Unlock()
+	if c.closedCleaner {
+		return false
+	}
+	if !c.cleanerStarted {
+		c.cleanerStarted = true
+		go c.items.Start()
+	}
+	return true
+}
+
+func ensureCacheFinalizer[W any](core *cacheExCore, wrapper *W, fn func(*W)) {
+	if core == nil || wrapper == nil {
+		return
+	}
+	core.cleanerMu.Lock()
+	if !core.closedCleaner && core.cleanerStarted && !core.finalizerSet {
+		core.finalizerSet = true
+		runtime.SetFinalizer(wrapper, fn)
+	}
+	core.cleanerMu.Unlock()
+}
+
+func clearCacheFinalizer[W any](core *cacheExCore, wrapper *W) {
+	if wrapper == nil {
+		return
+	}
+	if core != nil {
+		core.cleanerMu.Lock()
+		core.finalizerSet = false
+		core.cleanerMu.Unlock()
+	}
+	runtime.SetFinalizer(wrapper, nil)
 }
 
 func (c *cacheExCore) getTTL() time.Duration {
@@ -86,14 +129,45 @@ func (c *cacheExCore) getTTL() time.Duration {
 }
 
 func (c *cacheExCore) close() {
+	if c == nil {
+		return
+	}
 	if c.stopOnce == nil {
 		c.stopOnce = &sync.Once{}
 	}
 	c.stopOnce.Do(func() {
-		c.cancel()
-		c.items.DeleteAll()
-		c.items.Stop()
-		c.evictionCallbackClear()
+		c.cleanerMu.Lock()
+		c.closedCleaner = true
+		wasRunning := c.cleanerStarted
+		c.cleanerStarted = false
+		c.cleanerMu.Unlock()
+
+		c.configMu.Lock()
+		c.closedConfig = true
+		hasExpireCb := c.expireCallback != nil
+		evictClear := c.evictionCallbackClear
+		insertClear := c.insertionCallbackClear
+		c.evictionCallbackClear = nil
+		c.insertionCallbackClear = nil
+		c.configMu.Unlock()
+
+		if wasRunning {
+			c.items.Stop()
+		}
+		if !hasExpireCb {
+			if evictClear != nil {
+				evictClear()
+			}
+			c.items.DeleteAll()
+		} else {
+			c.items.DeleteAll()
+			if evictClear != nil {
+				evictClear()
+			}
+		}
+		if insertClear != nil {
+			insertClear()
+		}
 
 		c.flightMu.Lock()
 		c.flightEntries = make(map[any]*cacheFlightEntry)
@@ -102,10 +176,13 @@ func (c *cacheExCore) close() {
 }
 
 func (c *cacheExCore) set(key, value any) {
-	c.items.Set(key, value, c.getTTL())
+	ttl := c.getTTL()
+	c.ensureCleaner(ttl)
+	c.items.Set(key, value, ttl)
 }
 
 func (c *cacheExCore) setWithTTL(key, value any, ttl time.Duration) {
+	c.ensureCleaner(ttl)
 	c.items.Set(key, value, ttl)
 }
 
@@ -146,18 +223,58 @@ func (c *cacheExCore) setTTL(ttl time.Duration) {
 	c.configMu.Lock()
 	c.ttl = ttl
 	c.configMu.Unlock()
+	c.ensureCleaner(ttl)
 }
 
 func (c *cacheExCore) setExpirationCallback(cb func(key, value any, reason EvictionReason)) {
+	var clearFn func()
 	c.configMu.Lock()
 	c.expireCallback = cb
+	if cb == nil {
+		clearFn = c.evictionCallbackClear
+		c.evictionCallbackClear = nil
+	} else if !c.closedConfig && c.evictionCallbackClear == nil {
+		c.evictionCallbackClear = c.items.OnEviction(func(ctx context.Context, rawReason ttlcache.EvictionReason, i *ttlcache.Item[any, any]) {
+			reason := EvictionReason(rawReason)
+			c.configMu.RLock()
+			expireCallback := c.expireCallback
+			c.configMu.RUnlock()
+			if expireCallback != nil {
+				expireCallback(i.Key(), i.Value(), reason)
+			}
+
+			c.flightMu.Lock()
+			delete(c.flightEntries, i.Key())
+			c.flightMu.Unlock()
+		})
+	}
 	c.configMu.Unlock()
+	if clearFn != nil {
+		clearFn()
+	}
 }
 
 func (c *cacheExCore) setNewItemCallback(cb func(key, value any)) {
+	var clearFn func()
 	c.configMu.Lock()
 	c.newItemCallback = cb
+	if cb == nil {
+		clearFn = c.insertionCallbackClear
+		c.insertionCallbackClear = nil
+	} else if !c.closedConfig && c.insertionCallbackClear == nil {
+		c.insertionCallbackClear = c.items.OnInsertion(func(ctx context.Context, i *ttlcache.Item[any, any]) {
+			c.configMu.RLock()
+			newItemCallback := c.newItemCallback
+			c.configMu.RUnlock()
+			if newItemCallback != nil {
+				newItemCallback(i.Key(), i.Value())
+			}
+		})
+	}
 	c.configMu.Unlock()
+	if clearFn != nil {
+		clearFn()
+	}
 }
 
 func (c *cacheExCore) skipTtlExtensionOnHit(value bool) {
@@ -192,7 +309,7 @@ func (c *cacheExCore) getOrLoad(key any, dataLoader func() (any, error)) (any, e
 		entry.cond.L.Unlock()
 
 		if err == nil {
-			c.items.Set(key, data, c.getTTL())
+			c.set(key, data)
 		}
 		return data, err
 	}
@@ -203,7 +320,6 @@ func (c *cacheExCore) getOrLoad(key any, dataLoader func() (any, error)) (any, e
 		entry = &cacheFlightEntry{
 			preparing: true,
 			cond:      sync.NewCond(&sync.Mutex{}),
-			createdAt: time.Now(),
 		}
 		c.flightEntries[key] = entry
 	}
@@ -215,12 +331,29 @@ func (c *cacheExCore) getOrLoad(key any, dataLoader func() (any, error)) (any, e
 		entry.cond.L.Unlock()
 
 		if err == nil {
-			c.items.Set(key, data, c.getTTL())
+			c.set(key, data)
 		}
 		return data, err
 	}
 
-	data, err := dataLoader()
+	var data any
+	var err error
+	completed := false
+	defer func() {
+		if !completed {
+			entry.data = nil
+			entry.err = fmt.Errorf("cache dataLoader panicked")
+			entry.preparing = false
+			entry.cond.Broadcast()
+			entry.cond.L.Unlock()
+
+			c.flightMu.Lock()
+			delete(c.flightEntries, key)
+			c.flightMu.Unlock()
+		}
+	}()
+	data, err = dataLoader()
+	completed = true
 
 	entry.data = data
 	entry.err = err
@@ -229,7 +362,7 @@ func (c *cacheExCore) getOrLoad(key any, dataLoader func() (any, error)) (any, e
 	entry.cond.L.Unlock()
 
 	if err == nil {
-		c.items.Set(key, data, c.getTTL())
+		c.set(key, data)
 	}
 
 	c.flightMu.Lock()
@@ -248,55 +381,7 @@ func (c *cacheExCore) reset() {
 	}
 
 	c.flightEntries = make(map[any]*cacheFlightEntry)
-
-	c.evictionCallbackClear = c.items.OnEviction(func(ctx context.Context, rawReason ttlcache.EvictionReason, i *ttlcache.Item[any, any]) {
-		reason := EvictionReason(rawReason)
-		c.configMu.RLock()
-		expireCallback := c.expireCallback
-		c.configMu.RUnlock()
-		if expireCallback != nil {
-			expireCallback(i.Key(), i.Value(), reason)
-		}
-
-		c.flightMu.Lock()
-		delete(c.flightEntries, i.Key())
-		c.flightMu.Unlock()
-	})
-	c.items.OnInsertion(func(ctx context.Context, i *ttlcache.Item[any, any]) {
-		c.configMu.RLock()
-		newItemCallback := c.newItemCallback
-		c.configMu.RUnlock()
-		if newItemCallback != nil {
-			newItemCallback(i.Key(), i.Value())
-		}
-	})
-
-	go c.cleanupFlightEntries()
-	go c.items.Start()
-}
-
-func (c *cacheExCore) cleanupFlightEntries() {
-	ticker := time.NewTicker(1 * time.Minute)
-	defer ticker.Stop()
-
-	for {
-		select {
-		case <-c.ctx.Done():
-			return
-		case <-ticker.C:
-			c.flightMu.Lock()
-			cutoff := time.Now().Add(-5 * time.Minute)
-			for key, entry := range c.flightEntries {
-				entry.cond.L.Lock()
-				preparing := entry.preparing
-				entry.cond.L.Unlock()
-				if !preparing && entry.createdAt.Before(cutoff) {
-					delete(c.flightEntries, key)
-				}
-			}
-			c.flightMu.Unlock()
-		}
-	}
+	c.ensureCleaner(c.ttl)
 }
 
 func castCacheValue[T any](v any) T {
@@ -308,12 +393,140 @@ func castCacheValue[T any](v any) T {
 }
 
 type CacheEx[T any] struct {
-	*CacheExWithKey[string, T]
+	core *cacheExCore
+}
+
+func (cache *CacheEx[T]) finalize() {
+	if cache != nil && cache.core != nil {
+		go cache.core.close()
+	}
+}
+
+func (cache *CacheEx[T]) Close() {
+	if cache == nil || cache.core == nil {
+		return
+	}
+	clearCacheFinalizer(cache.core, cache)
+	cache.core.close()
+}
+
+func (cache *CacheEx[T]) Set(key string, value T) {
+	cache.core.set(key, value)
+	runtime.KeepAlive(cache)
+}
+
+func (cache *CacheEx[T]) SetWithTTL(k string, v T, d time.Duration) {
+	cache.core.setWithTTL(k, v, d)
+	ensureCacheFinalizer(cache.core, cache, (*CacheEx[T]).finalize)
+	runtime.KeepAlive(cache)
+}
+
+func (cache *CacheEx[T]) Remove(key string) bool {
+	ok := cache.core.remove(key)
+	runtime.KeepAlive(cache)
+	return ok
+}
+
+func (cache *CacheEx[T]) Delete(key string) {
+	cache.core.deleteKey(key)
+	runtime.KeepAlive(cache)
+}
+
+func (cache *CacheEx[T]) DeleteAll() {
+	cache.core.deleteAll()
+	runtime.KeepAlive(cache)
+}
+
+func (cache *CacheEx[T]) Count() int {
+	n := cache.core.count()
+	runtime.KeepAlive(cache)
+	return n
+}
+
+func (cache *CacheEx[T]) SetTTL(ttl time.Duration) {
+	cache.core.setTTL(ttl)
+	ensureCacheFinalizer(cache.core, cache, (*CacheEx[T]).finalize)
+	runtime.KeepAlive(cache)
+}
+
+func (cache *CacheEx[T]) SkipTtlExtensionOnHit(value bool) {
+	cache.core.skipTtlExtensionOnHit(value)
+	runtime.KeepAlive(cache)
+}
+
+func (cache *CacheEx[T]) Purge() {
+	cache.core.purge()
+	runtime.KeepAlive(cache)
+}
+
+func (cache *CacheEx[T]) Get(key string) (value T, exists bool) {
+	raw, ok := cache.core.get(key)
+	runtime.KeepAlive(cache)
+	if !ok {
+		return value, false
+	}
+	return castCacheValue[T](raw), true
+}
+
+func (cache *CacheEx[T]) GetAll() map[string]T {
+	items := cache.core.items.Items()
+	out := make(map[string]T, len(items))
+	for k, item := range items {
+		out[castCacheValue[string](k)] = castCacheValue[T](item.Value())
+	}
+	runtime.KeepAlive(cache)
+	return out
+}
+
+func (cache *CacheEx[T]) ForEach(handler func(string, T)) {
+	cache.core.items.Range(func(item *ttlcache.Item[any, any]) bool {
+		handler(castCacheValue[string](item.Key()), castCacheValue[T](item.Value()))
+		return true
+	})
+	runtime.KeepAlive(cache)
+}
+
+func (cache *CacheEx[T]) SetExpirationCallback(callback expireCallback[string, T]) {
+	if callback == nil {
+		cache.core.setExpirationCallback(nil)
+		runtime.KeepAlive(cache)
+		return
+	}
+	cache.core.setExpirationCallback(func(key, value any, reason EvictionReason) {
+		callback(castCacheValue[string](key), castCacheValue[T](value), reason)
+	})
+	runtime.KeepAlive(cache)
+}
+
+func (cache *CacheEx[T]) SetNewItemCallback(callback itemCallback[string, T]) {
+	if callback == nil {
+		cache.core.setNewItemCallback(nil)
+		runtime.KeepAlive(cache)
+		return
+	}
+	cache.core.setNewItemCallback(func(key, value any) {
+		callback(castCacheValue[string](key), castCacheValue[T](value))
+	})
+	runtime.KeepAlive(cache)
+}
+
+func (cache *CacheEx[T]) GetOrLoad(key string, dataLoader func() (T, error)) (T, error) {
+	raw, err := cache.core.getOrLoad(key, func() (any, error) {
+		return dataLoader()
+	})
+	runtime.KeepAlive(cache)
+	return castCacheValue[T](raw), err
 }
 
 // CacheExWithKey is a synchronized map of items that can auto-expire once stale
 type CacheExWithKey[U comparable, T any] struct {
 	core *cacheExCore
+}
+
+func (cache *CacheExWithKey[U, T]) finalize() {
+	if cache != nil && cache.core != nil {
+		go cache.core.close()
+	}
 }
 
 // Close stops the cache's background workers. It is safe to call more than
@@ -322,23 +535,31 @@ type CacheExWithKey[U comparable, T any] struct {
 // reach this from both an explicit close and the owning parent's eviction
 // callback, so idempotency is required, not optional.
 func (cache *CacheExWithKey[U, T]) Close() {
+	if cache == nil || cache.core == nil {
+		return
+	}
+	clearCacheFinalizer(cache.core, cache)
 	cache.core.close()
 }
 
 // Set is a thread-safe way to add new items to the map
 func (cache *CacheExWithKey[U, T]) Set(key U, value T) {
 	cache.core.set(key, value)
+	runtime.KeepAlive(cache)
 }
 
 // SetWithTTL is a thread-safe way to add new items to the map with individual ttl
 func (cache *CacheExWithKey[U, T]) SetWithTTL(key U, value T, ttl time.Duration) {
 	cache.core.setWithTTL(key, value, ttl)
+	ensureCacheFinalizer(cache.core, cache, (*CacheExWithKey[U, T]).finalize)
+	runtime.KeepAlive(cache)
 }
 
 // Get is a thread-safe way to lookup items
 // Every lookup, also touches the item, hence extending it's life
 func (cache *CacheExWithKey[U, T]) Get(key U) (value T, exists bool) {
 	raw, ok := cache.core.get(key)
+	runtime.KeepAlive(cache)
 	if !ok {
 		return value, false
 	}
@@ -351,6 +572,7 @@ func (cache *CacheExWithKey[U, T]) GetAll() map[U]T {
 	for k, item := range items {
 		out[castCacheValue[U](k)] = castCacheValue[T](item.Value())
 	}
+	runtime.KeepAlive(cache)
 	return out
 }
 
@@ -359,51 +581,64 @@ func (cache *CacheExWithKey[U, T]) ForEach(handler func(U, T)) {
 		handler(castCacheValue[U](item.Key()), castCacheValue[T](item.Value()))
 		return true
 	})
+	runtime.KeepAlive(cache)
 }
 
 func (cache *CacheExWithKey[U, T]) Remove(key U) bool {
-	return cache.core.remove(key)
+	ok := cache.core.remove(key)
+	runtime.KeepAlive(cache)
+	return ok
 }
 
 // Delete removes key without touching or returning the item.
 func (cache *CacheExWithKey[U, T]) Delete(key U) {
 	cache.core.deleteKey(key)
+	runtime.KeepAlive(cache)
 }
 
 // DeleteAll removes all items from the underlying cache.
 func (cache *CacheExWithKey[U, T]) DeleteAll() {
 	cache.core.deleteAll()
+	runtime.KeepAlive(cache)
 }
 
 // Count returns the number of items in the cache
 func (cache *CacheExWithKey[U, T]) Count() int {
-	return cache.core.count()
+	n := cache.core.count()
+	runtime.KeepAlive(cache)
+	return n
 }
 
 func (cache *CacheExWithKey[U, T]) SetTTL(ttl time.Duration) {
 	cache.core.setTTL(ttl)
+	ensureCacheFinalizer(cache.core, cache, (*CacheExWithKey[U, T]).finalize)
+	runtime.KeepAlive(cache)
 }
 
 // SetExpirationCallback sets a callback that will be called when an item expires
 func (cache *CacheExWithKey[U, T]) SetExpirationCallback(callback expireCallback[U, T]) {
 	if callback == nil {
 		cache.core.setExpirationCallback(nil)
+		runtime.KeepAlive(cache)
 		return
 	}
 	cache.core.setExpirationCallback(func(key, value any, reason EvictionReason) {
 		callback(castCacheValue[U](key), castCacheValue[T](value), reason)
 	})
+	runtime.KeepAlive(cache)
 }
 
 // SetNewItemCallback sets a callback that will be called when a new item is added to the cache
 func (cache *CacheExWithKey[U, T]) SetNewItemCallback(callback itemCallback[U, T]) {
 	if callback == nil {
 		cache.core.setNewItemCallback(nil)
+		runtime.KeepAlive(cache)
 		return
 	}
 	cache.core.setNewItemCallback(func(key, value any) {
 		callback(castCacheValue[U](key), castCacheValue[T](value))
 	})
+	runtime.KeepAlive(cache)
 }
 
 // SkipTtlExtensionOnHit allows the user to change the cache behaviour. When this flag is set to true it will
@@ -411,11 +646,13 @@ func (cache *CacheExWithKey[U, T]) SetNewItemCallback(callback itemCallback[U, T
 // using SetCheckExpirationCallback.
 func (cache *CacheExWithKey[U, T]) SkipTtlExtensionOnHit(value bool) {
 	cache.core.skipTtlExtensionOnHit(value)
+	runtime.KeepAlive(cache)
 }
 
 // Purge will remove all entries
 func (cache *CacheExWithKey[U, T]) Purge() {
 	cache.core.purge()
+	runtime.KeepAlive(cache)
 }
 
 // GetOrLoad attempts to retrieve data from the cache for the given key.
@@ -433,6 +670,7 @@ func (c *CacheExWithKey[U, T]) GetOrLoad(key U, dataLoader func() (T, error)) (T
 	raw, err := c.core.getOrLoad(key, func() (any, error) {
 		return dataLoader()
 	})
+	runtime.KeepAlive(c)
 	return castCacheValue[T](raw), err
 }
 
@@ -464,13 +702,17 @@ func WithCacheTTL(ttl ...time.Duration) cacheExOption {
 }
 
 func NewCacheEx[T any](opt ...cacheExOption) *CacheEx[T] {
-	return &CacheEx[T]{
-		CacheExWithKey: NewCacheExWithKey[string, T](opt...),
+	c := &CacheEx[T]{
+		core: newCacheExCore(opt...),
 	}
+	ensureCacheFinalizer(c.core, c, (*CacheEx[T]).finalize)
+	return c
 }
 
 func NewCacheExWithKey[U comparable, T any](opt ...cacheExOption) *CacheExWithKey[U, T] {
-	return &CacheExWithKey[U, T]{
+	c := &CacheExWithKey[U, T]{
 		core: newCacheExCore(opt...),
 	}
+	ensureCacheFinalizer(c.core, c, (*CacheExWithKey[U, T]).finalize)
+	return c
 }

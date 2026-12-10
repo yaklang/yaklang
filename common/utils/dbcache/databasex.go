@@ -55,15 +55,19 @@ func (c *Cache[T, D]) SetSettlementCallback(cb SettlementCallback) {
 	c.settlementMu.Unlock()
 }
 
-// settle calls the settlement callback if registered.
-func (c *Cache[T, D]) settle(key int64, generation uint64, outcome PersistOutcome) {
+func (c *Cache[T, D]) getSettlementCallback() SettlementCallback {
 	if c == nil {
-		return
+		return nil
 	}
 	c.settlementMu.RLock()
 	cb := c.settlementCallback
 	c.settlementMu.RUnlock()
-	if cb != nil {
+	return cb
+}
+
+// settle calls the settlement callback if registered.
+func (c *Cache[T, D]) settle(key int64, generation uint64, outcome PersistOutcome) {
+	if cb := c.getSettlementCallback(); cb != nil {
 		cb(key, generation, outcome)
 	}
 }
@@ -100,7 +104,10 @@ type Cache[T MemoryItem, D any] struct {
 	// reject keys (rejected keys stay resident unsaved). The saver
 	// goroutine drains in the background and evicts on success.
 	persistLimitBypass atomic.Bool
+	ctx                context.Context
 	cancel             context.CancelFunc
+	transportCancel    context.CancelFunc
+	stopCancelFlush    func() bool
 	wg                 sync.WaitGroup
 
 	// asyncDrainWG tracks the background drain/shrink callbacks started by
@@ -150,6 +157,7 @@ func NewCache[T MemoryItem, D any](
 	}
 
 	cache := &Cache[T, D]{
+		ctx:              ctx,
 		cancel:           cancel,
 		marshal:          marshal,
 		save:             save,
@@ -164,15 +172,26 @@ func NewCache[T MemoryItem, D any](
 			resident.FinishPersist(key, generation, true)
 			return true
 		}
+		if ctx.Err() != nil {
+			cache.settle(key, generation, PersistFailed)
+			return false
+		}
 		if !cache.closing.Load() && !cache.finalDraining.Load() && !cache.persistLimitBypass.Load() && cache.persistLimit > 0 && resident.PendingCount() > cache.persistLimit {
 			cache.settle(key, generation, PersistRejected)
 			return false
 		}
-		cache.marshalPipe.Feed(evictionRequest{
+		if !cache.marshalPipe.FeedWithResult(evictionRequest{
 			key:        key,
 			generation: generation,
 			reason:     reason,
-		})
+		}) {
+			outcome := PersistRejected
+			if ctx.Err() != nil {
+				outcome = PersistFailed
+			}
+			cache.settle(key, generation, outcome)
+			return false
+		}
 		return true
 	}
 
@@ -191,9 +210,58 @@ func NewCache[T MemoryItem, D any](
 	cache.resident = resident
 
 	if marshal != nil || save != nil {
-		cache.marshalPipe = pipeline.NewPipe(ctx, cfg.saveSize, func(request evictionRequest) (*saveTask[D], error) {
+		// Decouple internal channel transport lifetime from external ctx
+		// cancellation so already-enqueued items in marshalPipe and saver are
+		// drained and settled (releasing PendingCount, persistWG, and
+		// marshalSlots) instead of being silently abandoned on ctx.Done().
+		// Channels are explicitly torn down by Close() / CloseWithoutSave(),
+		// which cancels transportCtx once all in-flight items have drained.
+		transportCtx, transportCancel := context.WithCancel(context.Background())
+		cache.transportCancel = transportCancel
+
+		var marshalSlots chan struct{}
+		if cfg.marshalLimit > 0 && marshal != nil {
+			marshalSlots = make(chan struct{}, cfg.marshalLimit)
+		}
+		settleDroppedTask := func(task *saveTask[D]) {
+			if task == nil {
+				return
+			}
+			if marshalSlots != nil {
+				<-marshalSlots
+			}
+			resident.FinishPersist(task.request.key, task.request.generation, false)
+			cache.settle(task.request.key, task.request.generation, PersistFailed)
+		}
+		cache.marshalPipe = pipeline.NewPipeWithOutputDropHandler(transportCtx, cfg.saveSize, func(request evictionRequest) (*saveTask[D], error) {
+			if ctx.Err() != nil {
+				resident.FinishPersist(request.key, request.generation, false)
+				cache.settle(request.key, request.generation, PersistFailed)
+				return nil, nil
+			}
+			if marshalSlots != nil {
+				select {
+				case marshalSlots <- struct{}{}:
+				case <-ctx.Done():
+					resident.FinishPersist(request.key, request.generation, false)
+					cache.settle(request.key, request.generation, PersistFailed)
+					return nil, nil
+				}
+			}
+			if ctx.Err() != nil {
+				if marshalSlots != nil {
+					<-marshalSlots
+				}
+				resident.FinishPersist(request.key, request.generation, false)
+				cache.settle(request.key, request.generation, PersistFailed)
+				return nil, nil
+			}
+
 			value, ok := resident.SnapshotForPersist(request.key, request.generation)
 			if !ok {
+				if marshalSlots != nil {
+					<-marshalSlots
+				}
 				resident.FinishPersist(request.key, request.generation, false)
 				cache.settle(request.key, request.generation, PersistStale)
 				return nil, nil
@@ -209,6 +277,9 @@ func NewCache[T MemoryItem, D any](
 
 			data, err := marshal(value, request.reason)
 			if err != nil {
+				if marshalSlots != nil {
+					<-marshalSlots
+				}
 				resident.FinishPersist(request.key, request.generation, false)
 				cache.settle(request.key, request.generation, PersistMarshalFailed)
 				return nil, err
@@ -218,13 +289,13 @@ func NewCache[T MemoryItem, D any](
 				request: request,
 				data:    data,
 			}, nil
-		})
+		}, settleDroppedTask)
 
 		// Save stores *saveTask[D], so the caller's size function has to
 		// measure task.data. Dropping it here makes the row-count limit the
 		// only batch boundary.
 		saveOpts := []Option{
-			WithContext(ctx),
+			WithContext(transportCtx),
 			WithSaveSize(cfg.saveSize),
 			WithSaveTimeout(cfg.saveTimeout),
 			WithName(cfg.name),
@@ -238,8 +309,21 @@ func NewCache[T MemoryItem, D any](
 			}))
 		}
 		cache.saver = NewSave(func(tasks []*saveTask[D]) error {
+			if marshalSlots != nil {
+				defer func() {
+					for range tasks {
+						<-marshalSlots
+					}
+				}()
+			}
 			return cache.handleSaveBatch(tasks, save)
 		}, saveOpts...)
+
+		cache.stopCancelFlush = context.AfterFunc(ctx, func() {
+			// Wake the saver on external cancellation so already-buffered tasks
+			// settle promptly even when saveTimeout is long.
+			_ = cache.saver.Flush()
+		})
 
 		cache.wg.Add(1)
 		go func() {
@@ -248,12 +332,20 @@ func NewCache[T MemoryItem, D any](
 				if task == nil {
 					continue
 				}
-				if cache.saver == nil || cache.saver.failed.Load() {
-					resident.FinishPersist(task.request.key, task.request.generation, false)
-					cache.settle(task.request.key, task.request.generation, PersistFailed)
+				if ctx.Err() != nil || cache.saver == nil || cache.saver.failed.Load() {
+					settleDroppedTask(task)
 					continue
 				}
-				cache.saver.Save(task)
+				if !cache.saver.SaveWithResult(task) {
+					settleDroppedTask(task)
+					continue
+				}
+				if ctx.Err() != nil {
+					// If ctx was canceled concurrently after the check above,
+					// wake the saver so this task is settled instead of sitting
+					// behind a long saveTimeout.
+					_ = cache.saver.Flush()
+				}
 			}
 		}()
 	}
@@ -304,6 +396,19 @@ func (c *Cache[T, D]) PeekResident(id int64) (T, bool) {
 		return *new(T), false
 	}
 	return c.resident.PeekResident(id)
+}
+
+// HasPendingKey reports whether an explicit persist request already owns the
+// resident key. Reading this state leaves the request and its generation intact.
+func (c *Cache[T, D]) HasPendingKey(id int64) bool {
+	if c == nil || c.resident == nil {
+		return false
+	}
+	core := c.resident.residencyCacheCore
+	core.mu.RLock()
+	defer core.mu.RUnlock()
+	item, ok := core.data[id]
+	return ok && item.pending
 }
 
 func (c *Cache[T, D]) Delete(id int64) {
@@ -368,7 +473,7 @@ func (c *Cache[T, D]) FlushKeys(keys []int64, reason utils.EvictionReason) {
 
 	if len(keys) == 0 {
 		if c.saver != nil {
-			_ = c.saver.Flush()
+			_ = c.saver.FlushWithDone(c.ctxDone())
 		}
 		// Track empty flush (drain request)
 		c.flushMu.Lock()
@@ -381,21 +486,8 @@ func (c *Cache[T, D]) FlushKeys(keys []int64, reason utils.EvictionReason) {
 	// Track resident before
 	residentBefore := c.resident.Count()
 
-	// Count how many keys are already pending (dedup)
-	dedupSkipped := int64(0)
-	c.resident.mu.RLock()
-	for _, key := range keys {
-		if item, ok := c.resident.data[key]; ok && item.pending {
-			dedupSkipped++
-		}
-	}
-	c.resident.mu.RUnlock()
-
-	// Queue keys for persistence
-	c.resident.QueueKeys(keys, reason)
-
-	// Enqueue count = keys that were actually queued (not deduped)
-	enqueueCount := int64(len(keys)) - dedupSkipped
+	// Queue keys for persistence and collect dedup stats in one pass.
+	enqueueCount, dedupSkipped := c.resident.queueKeysWithStats(keys, reason)
 
 	// Save stats before waiting
 	savedBefore := int64(0)
@@ -403,19 +495,20 @@ func (c *Cache[T, D]) FlushKeys(keys []int64, reason utils.EvictionReason) {
 		savedBefore = int64(c.saver.Stats().BatchItemsTotal)
 	}
 
-	done := make(chan struct{})
-	go func() {
-		c.resident.Wait()
-		close(done)
-	}()
+	ctxDone := c.ctxDone()
 	ticker := time.NewTicker(10 * time.Millisecond)
 	defer ticker.Stop()
 	for {
-		if c.saver != nil {
-			_ = c.saver.Flush()
+		if c.ctxErr() != nil {
+			return
 		}
-		select {
-		case <-done:
+		if c.saver != nil {
+			_ = c.saver.FlushWithDone(ctxDone)
+		}
+		if c.resident.PendingCount() == 0 {
+			if c.ctxErr() != nil {
+				return
+			}
 			// Calculate saved delta
 			savedAfter := int64(0)
 			if c.saver != nil {
@@ -444,6 +537,10 @@ func (c *Cache[T, D]) FlushKeys(keys []int64, reason utils.EvictionReason) {
 			c.flushResidentAfter = residentAfter
 			c.flushEnqueueDuration += time.Since(start)
 			c.flushMu.Unlock()
+			return
+		}
+		select {
+		case <-ctxDone:
 			return
 		case <-ticker.C:
 		}
@@ -492,36 +589,61 @@ func (c *Cache[T, D]) closeInternal() error {
 	var closeErr error
 
 	c.closing.Store(true)
-	if c.saver != nil && c.saver.failed.Load() {
-		// A failed saver may leave requests in the marshal pipe with their
-		// resident wait-group entries still pending. Cancel background drain
-		// callbacks before tearing down the pipeline; they must not wait forever
-		// for work that can no longer be persisted.
-		c.stopAsyncDrains(true, false)
-		// Saver has failed — skip drain, just close.
-		// Close marshalPipe first to stop the worker goroutine,
-		// then wait for it to finish (wg.Wait), then close saver.
-		// This prevents send-on-closed-channel race.
-		if c.marshalPipe != nil {
-			c.marshalPipe.Close()
-		}
-		c.wg.Wait() // wait for marshalPipe worker to stop
-		if c.saver != nil {
-			_ = c.saver.Close()
-		}
+	abortTeardown := func() error {
+		// Stop and wait for background drains BEFORE clearing resident state so
+		// canceled AsyncDrain* callbacks can never observe an emptied map and
+		// mistakenly invoke onComplete.
+		c.stopAsyncDrains(true, true)
+		// Stop eviction tracking before closing marshalPipe so background TTL
+		// eviction callbacks cannot race with close(marshalPipe.in).
 		if c.resident != nil {
 			c.resident.MarkClosed()
 			c.resident.DisableSave()
 			c.resident.CloseWithoutSave()
 		}
-		c.waitAsyncDrains()
-		return c.saver.recordedErr()
+		if c.stopCancelFlush != nil {
+			c.stopCancelFlush()
+		}
+		if c.cancel != nil {
+			c.cancel()
+		}
+		if c.marshalPipe != nil {
+			c.marshalPipe.Close()
+		}
+		c.wg.Wait()
+		if c.saver != nil {
+			_ = c.saver.Close()
+		}
+		if c.transportCancel != nil {
+			c.transportCancel()
+		}
+		if c.resident != nil {
+			c.resident.Wait()
+		}
+		if c.saver != nil && c.saver.recordedErr() != nil {
+			return c.saver.recordedErr()
+		}
+		return c.ctxErr()
 	}
-	// Normal close must let the completion callbacks observe the final
-	// resident state before the cache is closed or cleared.
-	c.stopAsyncDrains(false, true)
+
+	if (c.saver != nil && c.saver.failed.Load()) || c.ctxErr() != nil {
+		return abortTeardown()
+	}
+
+	// Forbid new async drain registrations without waiting yet: an existing
+	// AsyncDrain* may be waiting for a partial tail batch still sitting in the
+	// saver buffer until drainResidentForClose flushes it.
+	c.stopAsyncDrains(false, false)
 	if c.resident != nil {
 		c.drainResidentForClose()
+	}
+	if (c.saver != nil && c.saver.failed.Load()) || c.ctxErr() != nil {
+		return abortTeardown()
+	}
+	// Normal close must let already-registered completion callbacks observe the
+	// final drained resident state before the resident map is closed/cleared.
+	c.waitAsyncDrains()
+	if c.resident != nil {
 		c.resident.MarkClosed()
 		c.resident.DisableSave()
 	}
@@ -534,11 +656,17 @@ func (c *Cache[T, D]) closeInternal() error {
 	if c.saver != nil {
 		closeErr = utils.JoinErrors(closeErr, c.saver.Close())
 	}
+	if c.transportCancel != nil {
+		c.transportCancel()
+	}
 	remaining := 0
 	if c.resident != nil {
 		c.resident.Wait()
 		remaining = c.resident.Count()
 		c.resident.CloseWithoutSave()
+	}
+	if c.stopCancelFlush != nil {
+		c.stopCancelFlush()
 	}
 	if c.cancel != nil {
 		c.cancel()
@@ -565,21 +693,29 @@ func (c *Cache[T, D]) drainResidentForClose() {
 	}
 	const maxPasses = 8
 	for pass := 0; pass < maxPasses; pass++ {
+		if c.ctxErr() != nil {
+			return
+		}
 		remaining := c.resident.Count()
-		if remaining == 0 {
+		pending := c.resident.PendingCount()
+		if remaining == 0 && pending == 0 {
 			return
 		}
 		log.Infof("[dbcache-close] pass %d/%d: resident=%d items remaining", pass+1, maxPasses, remaining)
 		c.Flush(utils.EvictionReasonDeleted)
 		after := c.resident.Count()
+		afterPending := c.resident.PendingCount()
 		log.Infof("[dbcache-close] pass %d/%d: after flush resident=%d items remaining (evicted=%d)", pass+1, maxPasses, after, remaining-after)
+		if c.ctxErr() != nil {
+			return
+		}
 		if c.marshalPipe != nil && c.marshalPipe.Error() != nil {
 			return
 		}
 		if c.saver != nil && c.saver.failed.Load() {
 			return
 		}
-		if after == 0 {
+		if after == 0 && afterPending == 0 {
 			return
 		}
 	}
@@ -632,7 +768,9 @@ func (c *Cache[T, D]) waitPendingBelow(limit int64) {
 		return
 	}
 	for c.resident.PendingCount() > limit {
-		time.Sleep(5 * time.Millisecond)
+		if c.sleepOrCancel(5*time.Millisecond) != nil {
+			return
+		}
 	}
 }
 
@@ -677,6 +815,12 @@ func (c *Cache[T, D]) closeWithoutSaveInternal() error {
 	if c.resident != nil {
 		c.resident.CloseWithoutSave()
 	}
+	if c.stopCancelFlush != nil {
+		c.stopCancelFlush()
+	}
+	if c.cancel != nil {
+		c.cancel()
+	}
 	if c.marshalPipe != nil {
 		c.marshalPipe.Close()
 		closeErr = utils.JoinErrors(closeErr, c.marshalPipe.Error())
@@ -685,8 +829,8 @@ func (c *Cache[T, D]) closeWithoutSaveInternal() error {
 	if c.saver != nil {
 		closeErr = utils.JoinErrors(closeErr, c.saver.Close())
 	}
-	if c.cancel != nil {
-		c.cancel()
+	if c.transportCancel != nil {
+		c.transportCancel()
 	}
 	return closeErr
 }
@@ -741,10 +885,13 @@ func (c *Cache[T, D]) handleSaveBatch(tasks []*saveTask[D], save SaveFunc[D]) er
 	// but they must not re-enter the real save callback. The marshal worker
 	// also settles tasks after failure, so removing these entries here would
 	// leave persistWG with unmatched Adds and Barrier/FlushKeys would hang.
-	if c.saver != nil && c.saver.failed.Load() {
+	if c.ctxErr() != nil || (c.saver != nil && c.saver.failed.Load()) {
+		cb := c.getSettlementCallback()
 		for _, task := range saveTasks {
 			c.resident.FinishPersist(task.request.key, task.request.generation, false)
-			c.settle(task.request.key, task.request.generation, PersistFailed)
+			if cb != nil {
+				cb(task.request.key, task.request.generation, PersistFailed)
+			}
 		}
 		return nil
 	}
@@ -758,15 +905,28 @@ func (c *Cache[T, D]) handleSaveBatch(tasks []*saveTask[D], save SaveFunc[D]) er
 
 	if err := save(saveData); err != nil {
 		log.Errorf("dbcache save failed: %v", err)
+		cb := c.getSettlementCallback()
 		for _, task := range saveTasks {
 			c.resident.FinishPersist(task.request.key, task.request.generation, false)
-			c.settle(task.request.key, task.request.generation, PersistFailed)
+			if cb != nil {
+				cb(task.request.key, task.request.generation, PersistFailed)
+			}
 		}
 		return err
 	}
-	for _, task := range saveTasks {
-		c.resident.FinishPersist(task.request.key, task.request.generation, true)
-		c.settle(task.request.key, task.request.generation, PersistSuccess)
+	reqs := make([]PersistRequest[int64], len(saveTasks))
+	for i, task := range saveTasks {
+		reqs[i] = PersistRequest[int64]{
+			Key:        task.request.key,
+			Generation: task.request.generation,
+			Reason:     task.request.reason,
+		}
+	}
+	c.resident.finishPersistBatchSuccess(reqs)
+	if cb := c.getSettlementCallback(); cb != nil {
+		for _, req := range reqs {
+			cb(req.Key, req.Generation, PersistSuccess)
+		}
 	}
 	return nil
 }
@@ -810,20 +970,8 @@ func (c *Cache[T, D]) MarkDirtyForTest(keys []int64, reason utils.EvictionReason
 		return
 	}
 
-	// Count dedup: items already pending
-	dedupSkipped := int64(0)
-	c.resident.mu.RLock()
-	for _, key := range keys {
-		if item, ok := c.resident.data[key]; ok && item.pending {
-			dedupSkipped++
-		}
-	}
-	c.resident.mu.RUnlock()
-
-	// Queue keys (non-blocking — MarkPending + enqueue)
-	c.resident.QueueKeys(keys, reason)
-
-	enqueueCount := int64(len(keys)) - dedupSkipped
+	// Queue keys (non-blocking — MarkPending + enqueue) and collect dedup stats in one pass.
+	enqueueCount, dedupSkipped := c.resident.queueKeysWithStats(keys, reason)
 
 	c.flushMu.Lock()
 	c.flushRequestCount++
@@ -845,31 +993,21 @@ func (c *Cache[T, D]) MarkDirty(keys []int64, reason utils.EvictionReason) {
 	}
 	start := time.Now()
 
-	// Count dedup: items already pending
-	dedupSkipped := int64(0)
-	c.resident.mu.RLock()
-	for _, key := range keys {
-		if item, ok := c.resident.data[key]; ok && item.pending {
-			dedupSkipped++
-		}
-	}
-	c.resident.mu.RUnlock()
-
 	// Backpressure: if too many items pending, wait for writer to catch up.
 	// Do NOT call saver.Flush() here — it would block the compile thread.
 	// Just poll until pending drops below the limit.
 	backpressureStart := time.Now()
 	if c.persistLimit > 0 && !c.finalDraining.Load() {
 		for c.resident.PendingCount() > c.persistLimit && !c.closing.Load() {
-			time.Sleep(time.Millisecond)
+			if c.sleepOrCancel(time.Millisecond) != nil {
+				return
+			}
 		}
 	}
 	backpressureDuration := time.Since(backpressureStart)
 
-	// Queue keys for persistence (non-blocking — QueueKeys + enqueue)
-	c.resident.QueueKeys(keys, reason)
-
-	enqueueCount := int64(len(keys)) - dedupSkipped
+	// Queue keys for persistence (non-blocking — MarkPending + enqueue) in one pass.
+	enqueueCount, dedupSkipped := c.resident.queueKeysWithStats(keys, reason)
 
 	// Track metrics
 	c.flushMu.Lock()
@@ -947,7 +1085,7 @@ func (c *Cache[T, D]) AsyncDrainAndShrink(onComplete ...func()) {
 	go func() {
 		defer c.asyncDrainWG.Done()
 		// Wait for all pending saves to complete (evict via FinishPersist).
-		if !c.resident.WaitWithCancel(cancel) {
+		if !c.resident.waitWithCancel2(cancel, c.ctxDone()) {
 			return
 		}
 		// Reclaim map memory after bulk eviction.
@@ -976,7 +1114,7 @@ func (c *Cache[T, D]) AsyncDrainKeysAndShrink(keys []int64, onComplete ...func()
 	c.asyncDrainMu.Unlock()
 	go func() {
 		defer c.asyncDrainWG.Done()
-		if !c.resident.WaitForKeysWithCancel(keys, cancel) {
+		if !c.resident.waitForKeysWithCancel2(keys, cancel, c.ctxDone()) {
 			return
 		}
 		c.resident.ShrinkMap()
@@ -993,20 +1131,8 @@ func (c *Cache[T, D]) MarkDirtyAsync(keys []int64, reason utils.EvictionReason) 
 	start := time.Now()
 	c.persistLimitBypass.Store(true)
 
-	// Count dedup: items already pending
-	dedupSkipped := int64(0)
-	c.resident.mu.RLock()
-	for _, key := range keys {
-		if item, ok := c.resident.data[key]; ok && item.pending {
-			dedupSkipped++
-		}
-	}
-	c.resident.mu.RUnlock()
-
-	// Queue keys (non-blocking — MarkPending + enqueue)
-	c.resident.QueueKeys(keys, reason)
-
-	enqueueCount := int64(len(keys)) - dedupSkipped
+	// Queue keys (non-blocking — MarkPending + enqueue) and collect dedup stats in one pass.
+	enqueueCount, dedupSkipped := c.resident.queueKeysWithStats(keys, reason)
 
 	c.flushMu.Lock()
 	c.flushRequestCount++
@@ -1017,9 +1143,47 @@ func (c *Cache[T, D]) MarkDirtyAsync(keys []int64, reason utils.EvictionReason) 
 	c.flushMu.Unlock()
 }
 
+var barrierSlowLogInterval = 30 * time.Second
+
+func (c *Cache[T, D]) ctxDone() <-chan struct{} {
+	if c == nil || c.ctx == nil {
+		return nil
+	}
+	return c.ctx.Done()
+}
+
+func (c *Cache[T, D]) ctxErr() error {
+	if c == nil || c.ctx == nil {
+		return nil
+	}
+	return c.ctx.Err()
+}
+
+func (c *Cache[T, D]) sleepOrCancel(d time.Duration) error {
+	if err := c.ctxErr(); err != nil {
+		return err
+	}
+	timer := time.NewTimer(d)
+	defer func() {
+		if !timer.Stop() {
+			select {
+			case <-timer.C:
+			default:
+			}
+		}
+	}()
+	select {
+	case <-c.ctxDone():
+		return c.ctxErr()
+	case <-timer.C:
+		return nil
+	}
+}
+
 // Barrier waits for all pending persistence operations to complete.
 // This is the synchronous wait point used by SaveToDatabase (final barrier)
-// and other close/checkpoint operations. Returns the first write error if any.
+// and other close/checkpoint operations. Returns the first write error if any,
+// or the cache context error if canceled while pending work remains.
 //
 // Barrier does NOT flush resident items — it only waits for items already
 // enqueued via MarkDirty to be persisted. Use Flush for full flush.
@@ -1039,33 +1203,87 @@ func (c *Cache[T, D]) Barrier() error {
 	// wait for every pending request and still return the error to the caller.
 	var firstErr error
 	if c.saver != nil {
-		for c.resident.PendingCount() > 0 {
-			if err := c.saver.Flush(); err != nil && firstErr == nil {
+		const (
+			initialWait = time.Millisecond
+			maxWait     = 50 * time.Millisecond
+		)
+		wait := initialWait
+		waitStart := time.Now()
+		lastLog := waitStart
+		lastPending := c.resident.PendingCount()
+		for pending := lastPending; pending > 0; pending = c.resident.PendingCount() {
+			if err := c.ctxErr(); err != nil {
+				if firstErr != nil {
+					return firstErr
+				}
+				return err
+			}
+			if err := c.saver.FlushWithDone(c.ctxDone()); err != nil && firstErr == nil {
 				firstErr = err
 			}
-			if c.resident.PendingCount() > 0 {
-				time.Sleep(time.Millisecond)
+			pending = c.resident.PendingCount()
+			if pending == 0 {
+				break
+			}
+			if pending < lastPending {
+				wait = initialWait
+			} else if wait < maxWait {
+				wait = min(wait*2, maxWait)
+			}
+			lastPending = pending
+			if barrierSlowLogInterval > 0 {
+				if now := time.Now(); now.Sub(lastLog) >= barrierSlowLogInterval {
+					lastLog = now
+					log.Warnf("dbcache barrier waiting %s: pending=%d resident=%d saver{%s}",
+						now.Sub(waitStart).Round(time.Second), pending, c.resident.Count(), c.saver.Stats())
+				}
+			}
+			if err := c.sleepOrCancel(wait); err != nil {
+				if firstErr != nil {
+					return firstErr
+				}
+				return err
 			}
 		}
 	}
 
-	// Preserve the WaitGroup boundary after observing pendingCount == 0. As
-	// with the old Barrier contract, callers must not enqueue new work
-	// concurrently with this final synchronization point.
-	c.resident.Wait()
-	// The persistence barrier also establishes the lifecycle boundary for
-	// post-flush callbacks. SaveToDatabase may close the writer immediately
-	// after Barrier returns, so do not let a callback race that close.
+	if err := c.ctxErr(); err != nil {
+		if firstErr != nil {
+			return firstErr
+		}
+		return err
+	}
+
+	// Preserve the WaitGroup boundary after observing pendingCount == 0.
+	// Because in-flight channel items are drained and settled even when ctx is
+	// canceled, only enter the final WaitGroup join when ctx is still active.
+	if !c.resident.waitWithCancel2(c.ctxDone(), nil) {
+		if firstErr != nil {
+			return firstErr
+		}
+		return c.ctxErr()
+	}
+	if err := c.ctxErr(); err != nil {
+		if firstErr != nil {
+			return firstErr
+		}
+		return err
+	}
 	c.waitAsyncDrains()
 
 	if firstErr != nil {
 		return firstErr
 	}
+	if c.marshalPipe != nil {
+		if err := c.marshalPipe.Error(); err != nil {
+			return err
+		}
+	}
 	if c.saver != nil {
-		// FinishPersist releases resident.Wait before the saver callback returns.
+		// FinishPersist releases pendingCount before the saver callback returns.
 		// Join that final callback too, so its error and pending accounting are
 		// settled even when pendingCount reached zero before this Barrier began.
-		return c.saver.Flush()
+		return c.saver.FlushWithDone(c.ctxDone())
 	}
 	return nil
 }

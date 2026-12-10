@@ -33,47 +33,49 @@ type DeviceAdapter struct {
 }
 
 type CaptureConfig struct {
-	c37118Engineering      bool
-	mavlinkSigning         *mavlinkSigningOptions
-	tlsSecrets             TLSSecretProvider
-	datagramDecodeAs       map[uint16]string
-	rtpsShapeWriters       map[uint16]RTPSShapeWriter
-	canISOTransports       map[int][]CANISOTransport
-	canDecodeAs            map[int]string
-	binParserConfig        *BinParserConfig
-	binParser              *binParser
-	transportNormalizer    *binParser
-	recorder               *captureWriter
-	outputFile             string
-	captureBuffer          int
-	normalizePcapLength    bool
-	ignoreEmbeddedSecrets  bool
-	reassemblyOptions      TCPReassemblyOptions
-	reassemblyIdleExplicit bool
-	offlineReplayClock     bool
-	requiresFullStream     bool
-	Context                context.Context
-	mock                   PcapHandleOperation // TEST MOCK
-	trafficPool            *TrafficPool
-	Output                 *pcapgo.Writer // output debug info
-	onNetInterfaceCreated  func(handle *PcapHandleWrapper)
-	onReassemblyStats      func(TCPReassemblyStats)
-	onFlowCreated          func(*TrafficFlow)
-	onFlowPacket           []func(*TrafficFlow, *TrafficConnection, []PacketReference, time.Time)
-	wg                     *sync.WaitGroup
-	Filename               string
-	OverrideCacheId        string
-	BPFFilter              string
-	onPoolCreated          []func(*TrafficPool)
-	Device                 []string
-	onEveryPacket          []func(packet gopacket.Packet)
-	beforeTransportPacket  []func(gopacket.Packet)
-	Debug                  bool // output debug info
-	EnableCache            bool //  cache for handler cache
-	EmptyDeviceStop        bool
-	DisableAssembly        bool
-	deviceAdapter          *DeviceAdapter
-	DeviceAdapter          []*DeviceAdapter
+	c37118Engineering           bool
+	mavlinkSigning              *mavlinkSigningOptions
+	tlsSecrets                  TLSSecretProvider
+	datagramDecodeAs            map[uint16]string
+	rtpsShapeWriters            map[uint16]RTPSShapeWriter
+	canISOTransports            map[int][]CANISOTransport
+	canDecodeAs                 map[int]string
+	binParserConfig             *BinParserConfig
+	binParser                   *binParser
+	transportNormalizer         *binParser
+	extendedTunnelDecapsulation bool
+	recorder                    *captureWriter
+	outputFile                  string
+	captureBuffer               int
+	normalizePcapLength         bool
+	ignoreEmbeddedSecrets       bool
+	reassemblyOptions           TCPReassemblyOptions
+	reassemblyIdleExplicit      bool
+	offlineReplayClock          bool
+	requiresFullStream          bool
+	Context                     context.Context
+	mock                        PcapHandleOperation // TEST MOCK
+	trafficPool                 *TrafficPool
+	Output                      *pcapgo.Writer // output debug info
+	onNetInterfaceCreated       func(handle *PcapHandleWrapper)
+	onReassemblyStats           func(TCPReassemblyStats)
+	onFlowCreated               func(*TrafficFlow)
+	onFlowPacket                []func(*TrafficFlow, *TrafficConnection, []PacketReference, time.Time)
+	wg                          *sync.WaitGroup
+	Filename                    string
+	OverrideCacheId             string
+	BPFFilter                   string
+	onPoolCreated               []func(*TrafficPool)
+	Device                      []string
+	onEveryPacket               []func(packet gopacket.Packet)
+	beforeTransportPacket       []func(gopacket.Packet)
+	onUDPDatagram               []func(UDPDatagramObservation)
+	Debug                       bool // output debug info
+	EnableCache                 bool //  cache for handler cache
+	EmptyDeviceStop             bool
+	DisableAssembly             bool
+	deviceAdapter               *DeviceAdapter
+	DeviceAdapter               []*DeviceAdapter
 }
 
 type CaptureOption func(*CaptureConfig) error
@@ -137,6 +139,33 @@ func WithBeforeTransportPacket(h func(gopacket.Packet)) CaptureOption {
 			return fmt.Errorf("nil transport packet callback")
 		}
 		c.beforeTransportPacket = append(c.beforeTransportPacket, h)
+		return nil
+	}
+}
+
+// UDPDatagramObservation describes the innermost observed UDP datagram without
+// forcing TCP or UDP packets off the zero-copy offline decoder fast path.
+// Payload is borrowed until the callback returns.
+type UDPDatagramObservation struct {
+	Refs            []PacketReference
+	SourceIP        string
+	DestinationIP   string
+	SourcePort      uint16
+	DestinationPort uint16
+	Length          uint16
+	Payload         []byte
+	Truncated       bool
+	Timestamp       time.Time
+}
+
+// WithOnUDPDatagram observes innermost UDP datagrams before protocol delivery
+// while keeping TCP and ordinary UDP traffic on the fast offline decode path.
+func WithOnUDPDatagram(h func(UDPDatagramObservation)) CaptureOption {
+	return func(c *CaptureConfig) error {
+		if h == nil {
+			return fmt.Errorf("nil UDP datagram callback")
+		}
+		c.onUDPDatagram = append(c.onUDPDatagram, h)
 		return nil
 	}
 }
@@ -604,6 +633,9 @@ func (c *CaptureConfig) packetHandler(ctx context.Context, packet gopacket.Packe
 	for _, h := range c.beforeTransportPacket {
 		h(packet)
 	}
+	if len(c.onUDPDatagram) > 0 {
+		c.emitUDPDatagramFromPacket(packet)
+	}
 	if failure := packet.ErrorLayer(); failure != nil {
 		if _, refused := packet.(*ipv4IPIPExtentRefusedPacket); refused {
 			c.trafficPool.malformedPacket(failure.Error().Error())
@@ -641,7 +673,9 @@ func (c *CaptureConfig) packetHandler(ctx context.Context, packet gopacket.Packe
 	if !isOk && packet.TransportLayer() != nil {
 		if c.binParser != nil {
 			if udp, ok := packet.TransportLayer().(*layers.UDP); ok {
-				c.trafficPool.synchronizeProtocolContext()
+				if !c.binParser.config.DisableCrossTransportSync {
+					c.trafficPool.synchronizeProtocolContext()
+				}
 				c.binParser.datagram(packet, udp)
 			}
 		}
@@ -699,6 +733,30 @@ func NewDefaultConfig() *CaptureConfig {
 	// Protocol analysis is built in. Preparing plans is deferred until a
 	// message or statistics consumer is attached, so raw capture stays cheap.
 	return &CaptureConfig{wg: new(sync.WaitGroup), binParserConfig: &BinParserConfig{}}
+}
+
+// WithProtocolCrossTransportSync controls whether UDP datagrams synchronize
+// TCP reassembly worker batches before protocol dissection (required only when
+// cross-transport control->media protocols such as RTSP/SIP->RTP are active).
+func WithProtocolCrossTransportSync(enabled bool) CaptureOption {
+	return func(c *CaptureConfig) error {
+		if c.binParserConfig == nil {
+			c.binParserConfig = &BinParserConfig{}
+		}
+		c.binParserConfig.DisableCrossTransportSync = !enabled
+		return nil
+	}
+}
+
+// WithExtendedTunnelDecapsulation opts into decapsulating option-bearing
+// version-0 Ethernet Geneve tunnels alongside VXLAN, GRE/ERSPAN, VLAN/QinQ,
+// IP-in-IP, and Cisco HDLC. Default pcaputil strict admission is preserved
+// when false.
+func WithExtendedTunnelDecapsulation(enabled bool) CaptureOption {
+	return func(c *CaptureConfig) error {
+		c.extendedTunnelDecapsulation = enabled
+		return nil
+	}
 }
 
 func WithCaptureStartedCallback(callback func()) CaptureOption {

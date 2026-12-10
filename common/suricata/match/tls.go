@@ -9,17 +9,21 @@ import (
 	"encoding/hex"
 	"fmt"
 	"strings"
+	"time"
 
 	"github.com/gopacket/gopacket"
 	"github.com/yaklang/yaklang/common/suricata/data/modifier"
 	"github.com/yaklang/yaklang/common/suricata/data/protocol"
+	"github.com/yaklang/yaklang/common/suricata/rule"
 )
 
 type tlsProvider struct {
 	PK gopacket.Packet
 
 	// raw is the reassembled TLS record stream for one direction.
-	raw []byte
+	raw             []byte
+	handshakeClosed bool
+	plaintextEnd    int
 
 	// Certificate data from the leaf certificate.
 	certSubject     []byte
@@ -29,6 +33,9 @@ type tlsProvider struct {
 	certLeaf        []byte
 	certs           [][]byte
 	certChainLen    int
+	certNotBefore   time.Time
+	certNotAfter    time.Time
+	hasCertValidity bool
 
 	sni         []byte
 	random      []byte
@@ -42,14 +49,20 @@ type tlsProvider struct {
 	ja3String  []byte
 	ja3sHash   []byte
 	ja3sString []byte
+
+	// Optional transactional ("=>") pair bridging client and server handshakes.
+	txClient *tlsProvider
+	txServer *tlsProvider
 }
 
 // newTLSProviderFromBytes parses TLS records without relying on gopacket's
 // handshake decoder, which only understands ClientHello/ClientKeyExchange and
 // rejects Certificate messages. Returns nil when raw does not begin with a
-// plausible TLS record stream.
+// plausible TLS record stream. The provider borrows raw for synchronous
+// matching without cloning multi-megabyte streams; extracted fields copy their
+// own small slices.
 func newTLSProviderFromBytes(pk gopacket.Packet, raw []byte) *tlsProvider {
-	provider := &tlsProvider{PK: pk, raw: append([]byte(nil), raw...)}
+	provider := &tlsProvider{PK: pk, raw: raw}
 	if !provider.parseTLSRecords() {
 		return nil
 	}
@@ -61,25 +74,39 @@ func (t *tlsProvider) parseTLSRecords() bool {
 	data := t.raw
 	valid := false
 	handshakeClosed := false
+	plaintextEnd := 0
+	consumed := 0
 	for len(data) >= 5 {
 		contentType := data[0]
 		length := int(binary.BigEndian.Uint16(data[3:5]))
 		if contentType < 20 || contentType > 23 || length == 0 || 5+length > len(data) {
+			if valid && (contentType == 20 || contentType == 23) && data[1] == 0x03 && data[2] <= 0x04 {
+				handshakeClosed = true
+			}
 			break
 		}
 		valid = true
 		switch contentType {
-		case 20:
-			// Handshake messages after ChangeCipherSpec are encrypted and
-			// must not be interpreted as certificate/handshake plaintext.
+		case 20, 23:
+			// Handshake messages after ChangeCipherSpec or ApplicationData are
+			// encrypted and must not be interpreted as certificate/handshake plaintext.
 			handshakeClosed = true
 		case 22:
 			if !handshakeClosed {
 				handshake = append(handshake, data[5:5+length]...)
 			}
 		}
+		consumed += 5 + length
+		if !handshakeClosed {
+			plaintextEnd = consumed
+		}
 		data = data[5+length:]
 	}
+	if valid && !handshakeClosed {
+		plaintextEnd = len(t.raw)
+	}
+	t.handshakeClosed = handshakeClosed
+	t.plaintextEnd = plaintextEnd
 	t.parseHandshakeMessages(handshake)
 	return valid
 }
@@ -134,20 +161,27 @@ func (t *tlsProvider) parseClientHello(body []byte) {
 	offset += cipherSuitesLength
 	compressionLength := int(body[offset])
 	offset++
-	if len(body) < offset+compressionLength+2 {
+	if len(body) < offset+compressionLength {
 		return
 	}
 	offset += compressionLength
-	extensionsLength := int(binary.BigEndian.Uint16(body[offset : offset+2]))
-	offset += 2
-	if len(body) < offset+extensionsLength {
-		extensionsLength = len(body) - offset
+	var extensions []byte
+	if len(body) >= offset+2 {
+		extensionsLength := int(binary.BigEndian.Uint16(body[offset : offset+2]))
+		offset += 2
+		if len(body) < offset+extensionsLength {
+			extensionsLength = len(body) - offset
+		}
+		extensions = body[offset : offset+extensionsLength]
 	}
-	extensions := body[offset : offset+extensionsLength]
 
 	var cipherIDs []string
 	for index := 0; index+1 < len(cipherSuites); index += 2 {
-		cipherIDs = append(cipherIDs, fmt.Sprintf("%d", binary.BigEndian.Uint16(cipherSuites[index:index+2])))
+		cs := binary.BigEndian.Uint16(cipherSuites[index : index+2])
+		if isTLSGrease(cs) {
+			continue
+		}
+		cipherIDs = append(cipherIDs, fmt.Sprintf("%d", cs))
 	}
 
 	var extensionIDs, curves, pointFormats []string
@@ -158,7 +192,9 @@ func (t *tlsProvider) parseClientHello(body []byte) {
 			break
 		}
 		extensionData := extensions[4 : 4+extensionLength]
-		extensionIDs = append(extensionIDs, fmt.Sprintf("%d", extensionType))
+		if !isTLSGrease(extensionType) {
+			extensionIDs = append(extensionIDs, fmt.Sprintf("%d", extensionType))
+		}
 		switch extensionType {
 		case 0:
 			if name := tlsServerName(extensionData); len(name) > 0 {
@@ -169,7 +205,11 @@ func (t *tlsProvider) parseClientHello(body []byte) {
 				groupLength := int(binary.BigEndian.Uint16(extensionData[0:2]))
 				groupData := extensionData[2:]
 				for index := 0; index+1 < groupLength && index+1 < len(groupData); index += 2 {
-					curves = append(curves, fmt.Sprintf("%d", binary.BigEndian.Uint16(groupData[index:index+2])))
+					group := binary.BigEndian.Uint16(groupData[index : index+2])
+					if isTLSGrease(group) {
+						continue
+					}
+					curves = append(curves, fmt.Sprintf("%d", group))
 				}
 			}
 		case 11:
@@ -233,6 +273,36 @@ func ParseTLSStream(pk gopacket.Packet, raw []byte) *TLSBufferProvider {
 	return &TLSBufferProvider{inner: inner}
 }
 
+// NewTransactionalTLSProvider pairs client and server TLS handshakes on one
+// flow for Suricata 8 transactional ("=>") TLS rule evaluation.
+func NewTransactionalTLSProvider(client, server *TLSBufferProvider) *TLSBufferProvider {
+	if client == nil && server == nil {
+		return nil
+	}
+	var cIn, sIn *tlsProvider
+	if client != nil {
+		cIn = client.inner
+	}
+	if server != nil {
+		sIn = server.inner
+	}
+	merged := &tlsProvider{txClient: cIn, txServer: sIn}
+	src := sIn
+	if src == nil {
+		src = cIn
+	}
+	if src != nil {
+		merged.version = src.version
+		merged.versionRaw = src.versionRaw
+		merged.certs = src.certs
+		merged.certChainLen = src.certChainLen
+		merged.certNotBefore = src.certNotBefore
+		merged.certNotAfter = src.certNotAfter
+		merged.hasCertValidity = src.hasCertValidity
+	}
+	return &TLSBufferProvider{inner: merged}
+}
+
 // Get returns the extracted TLS sticky buffer for the given modifier.
 func (p *TLSBufferProvider) Get(mdf modifier.Modifier) []byte {
 	if p == nil || p.inner == nil {
@@ -241,12 +311,36 @@ func (p *TLSBufferProvider) Get(mdf modifier.Modifier) []byte {
 	return p.inner.Get(mdf)
 }
 
+// GetDirected resolves mdf honoring an explicit directional disambiguator.
+func (p *TLSBufferProvider) GetDirected(mdf modifier.Modifier, subDir uint8) []byte {
+	if p == nil || p.inner == nil {
+		return nil
+	}
+	return p.inner.GetDirected(mdf, subDir)
+}
+
 // GetCerts returns every DER-encoded certificate in the handshake chain.
 func (p *TLSBufferProvider) GetCerts() [][]byte {
 	if p == nil || p.inner == nil {
 		return nil
 	}
 	return p.inner.certs
+}
+
+// HandshakeClosed reports whether the TLS stream has reached encrypted
+// ChangeCipherSpec or ApplicationData records so plaintext handshake metadata
+// cannot change on later segments.
+func (p *TLSBufferProvider) HandshakeClosed() bool {
+	return p != nil && p.inner != nil && p.inner.handshakeClosed
+}
+
+// PlaintextEnd returns the byte offset where plaintext TLS handshake records
+// ended prior to handshake closure.
+func (p *TLSBufferProvider) PlaintextEnd() int {
+	if p == nil || p.inner == nil {
+		return 0
+	}
+	return p.inner.plaintextEnd
 }
 
 func (t *tlsProvider) parseServerHello(body []byte) {
@@ -293,7 +387,9 @@ func (t *tlsProvider) parseServerHello(body []byte) {
 			break
 		}
 		extensionData := extensions[4 : 4+extensionLength]
-		extensionIDs = append(extensionIDs, fmt.Sprintf("%d", extensionType))
+		if !isTLSGrease(extensionType) {
+			extensionIDs = append(extensionIDs, fmt.Sprintf("%d", extensionType))
+		}
 		if extensionType == 43 && len(extensionData) >= 2 {
 			version = binary.BigEndian.Uint16(extensionData[0:2])
 		}
@@ -307,6 +403,10 @@ func (t *tlsProvider) parseServerHello(body []byte) {
 	t.ja3sString = []byte(ja3s)
 	hash := md5.Sum(t.ja3sString)
 	t.ja3sHash = []byte(fmt.Sprintf("%x", hash))
+}
+
+func isTLSGrease(v uint16) bool {
+	return (v&0x0f0f) == 0x0a0a && (v>>8) == (v&0xff)
 }
 
 func (t *tlsProvider) parseCertificateMessage(body []byte) {
@@ -329,6 +429,9 @@ func (t *tlsProvider) parseCertificateMessage(body []byte) {
 		t.certIssuer = formatCertificateName(certificate.Issuer)
 		t.certSerial = formatCertificateSerial(certificate)
 		t.certFingerprint = formatCertificateFingerprint(certificate)
+		t.certNotBefore = certificate.NotBefore
+		t.certNotAfter = certificate.NotAfter
+		t.hasCertValidity = true
 		return
 	}
 }
@@ -477,6 +580,47 @@ func tlsVersionString(version uint16) string {
 }
 
 func (t *tlsProvider) Get(mdf modifier.Modifier) []byte {
+	return t.GetDirected(mdf, rule.SubDirAny)
+}
+
+func (t *tlsProvider) GetDirected(mdf modifier.Modifier, subDir uint8) []byte {
+	if t == nil {
+		return nil
+	}
+	if t.txClient != nil || t.txServer != nil {
+		switch subDir {
+		case rule.SubDirToServer:
+			return t.txClient.getSingle(mdf)
+		case rule.SubDirToClient:
+			return t.txServer.getSingle(mdf)
+		}
+		switch mdf {
+		case modifier.JA3Hash, modifier.JA3String, modifier.TLSSNI:
+			return t.txClient.getSingle(mdf)
+		case modifier.JA3SHash, modifier.JA3SString, modifier.TLSCertSubject,
+			modifier.TLSCertIssuer, modifier.TLSCertSerial, modifier.TLSCertFingerprint,
+			modifier.TLSCerts:
+			return t.txServer.getSingle(mdf)
+		default:
+			if v := t.txServer.getSingle(mdf); len(v) > 0 {
+				return v
+			}
+			return t.txClient.getSingle(mdf)
+		}
+	}
+	if subDir == rule.SubDirToServer && len(t.ja3Hash) == 0 && len(t.sni) == 0 && len(t.ja3sHash) > 0 {
+		return nil
+	}
+	if subDir == rule.SubDirToClient && len(t.ja3sHash) == 0 && len(t.certs) == 0 && len(t.ja3Hash) > 0 {
+		return nil
+	}
+	return t.getSingle(mdf)
+}
+
+func (t *tlsProvider) getSingle(mdf modifier.Modifier) []byte {
+	if t == nil {
+		return nil
+	}
 	switch mdf {
 	case modifier.TLSCertSubject:
 		return t.certSubject
@@ -519,6 +663,7 @@ func tlsParser(c *matchContext) error {
 	}
 	if c.sharedTLS != nil {
 		c.SetBufferProvider(c.sharedTLS.Get)
+		c.SetDirectedBufferProvider(c.sharedTLS.GetDirected)
 		c.Value["tls"] = c.sharedTLS
 		return nil
 	}
@@ -544,8 +689,16 @@ func tlsMatcher(c *matchContext) error {
 		return fmt.Errorf("TLS config is nil")
 	}
 
-	provider, ok := c.Value["tls"].(*tlsProvider)
-	if !ok || provider == nil {
+	var provider *tlsProvider
+	switch v := c.Value["tls"].(type) {
+	case *tlsProvider:
+		provider = v
+	case *TLSBufferProvider:
+		if v != nil {
+			provider = v.inner
+		}
+	}
+	if provider == nil {
 		return fmt.Errorf("TLS provider not found or invalid")
 	}
 
@@ -562,7 +715,30 @@ func tlsMatcher(c *matchContext) error {
 	}
 
 	if cfg.CertChainLen != nil {
-		if !c.Must(cfg.CertChainLen.Match(provider.certChainLen)) {
+		if len(provider.certs) == 0 || !c.Must(cfg.CertChainLen.Match(provider.certChainLen)) {
+			c.Reject()
+			return nil
+		}
+	}
+
+	var pktTime time.Time
+	if c.PK != nil && c.PK.Metadata() != nil {
+		pktTime = c.PK.Metadata().Timestamp
+	}
+	if pktTime.IsZero() {
+		pktTime = time.Now()
+	}
+
+	if cfg.CertExpired != nil && *cfg.CertExpired {
+		if !provider.hasCertValidity || !c.Must(pktTime.After(provider.certNotAfter)) {
+			c.Reject()
+			return nil
+		}
+	}
+
+	if cfg.CertValid != nil && *cfg.CertValid {
+		if !provider.hasCertValidity || !c.Must(!pktTime.Before(provider.certNotBefore) && !pktTime.After(provider.certNotAfter)) {
+			c.Reject()
 			return nil
 		}
 	}
@@ -605,10 +781,6 @@ func tlsMatcher(c *matchContext) error {
 		if !c.Must(string(provider.ja3sString) == cfg.JA3SString) {
 			return nil
 		}
-	}
-
-	if cfg.CertExpired != nil {
-		return fmt.Errorf("certificate expiration check not implemented")
 	}
 
 	return nil

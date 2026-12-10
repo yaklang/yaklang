@@ -38,6 +38,9 @@ type PromptMaterials struct {
 	PromotedUserInputHistory string
 	// PromotedReportedRisks contains immutable reporting facts from frozen Timeline entries.
 	PromotedReportedRisks string
+	// AIWorkSpaceContext is the frozen, clean session workspace state. Open
+	// directory mutations stay in Timeline Open until the next freeze.
+	AIWorkSpaceContext string
 	// PlanDocument contains the confirmed plan document rendered in main-loop SemiDynamic1.
 	PlanDocument string
 	// PlanDefinition is the current task tree and executable DAG,
@@ -71,9 +74,7 @@ type PromptMaterials struct {
 	FrozenPartitions           []FrozenBlockPartition
 	SessionEvidenceSemiDynamic string
 	CurrentTime                string
-	Workspace                  bool
 	OSArch                     string
-	WorkingDir                 string
 	AIArtifactsDir             string
 
 	// PlanStatus is the read-only execution snapshot immediately before TODO.
@@ -95,7 +96,8 @@ func (m *PromptMaterials) SemiDynamicData() map[string]any {
 		return map[string]any{}
 	}
 	return map[string]any{
-		"WorkspaceContext":           m.WorkspaceContext(),
+		"EnvironmentContext":         m.EnvironmentContext(),
+		"AIWorkSpaceContext":         m.AIWorkSpaceContext,
 		"SkillsContext":              m.SkillsContext,
 		"PromotedRecentTools":        m.PromotedRecentTools,
 		"PromotedUserInputHistory":   m.PromotedUserInputHistory,
@@ -181,6 +183,7 @@ type TimelineFrozenOpenBlocks struct {
 	Frozen                   string
 	Open                     string
 	SkillsContext            string
+	AIWorkSpaceContext       string
 	PromotedRecentTools      string
 	PromotedUserInputHistory string
 	PromotedReportedRisks    string
@@ -193,7 +196,7 @@ type TimelineFrozenOpenBlocks struct {
 // not journal JSON, compression-request text, or an extra effective-state fold.
 func (b TimelineFrozenOpenBlocks) PromptText() string {
 	var parts []string
-	for _, text := range []string{b.Frozen, b.SkillsContext, b.PromotedRecentTools,
+	for _, text := range []string{b.Frozen, b.SkillsContext, b.AIWorkSpaceContext, b.PromotedRecentTools,
 		b.PromotedUserInputHistory, b.EvidenceSemiDynamic, b.PromotedReportedRisks, b.Open} {
 		if text != "" {
 			parts = append(parts, text)
@@ -222,6 +225,10 @@ type TimelinePromptOptions struct {
 	// PromoteUserInput is opt-in for main context construction. Helper and
 	// parameter prompts retain typed user records in their ordinary history.
 	PromoteUserInput bool
+	// ImageMarkers emits position-preserving image placeholders for the main
+	// loop. The projection layer expands them into image content parts; helper
+	// prompts and dumps keep the marker-free rendering.
+	ImageMarkers bool
 	// UserInputOnly supplies exact user context, skill guidance and session evidence to
 	// lightweight loops; ordinary execution history uses a separate recent window.
 	UserInputOnly bool
@@ -292,10 +299,7 @@ func (timeline *Timeline) renderTimelinePromptLocked(options TimelinePromptOptio
 	if limited {
 		rawBlocks = capOpenTimelineBlocks(rawBlocks, through)
 	}
-	promptBlocks := projectTimelineRenderableBlocksForPrompt(rawBlocks)
-	if options.IncludeLatestModelReplay {
-		promptBlocks = projectTimelineRenderableBlocksForPromptWithLatestModelReplay(rawBlocks)
-	}
+	promptBlocks := projectTimelineRenderableBlocksForPromptWithOptions(rawBlocks, options.IncludeLatestModelReplay, options.ImageMarkers)
 	if options.ExcludeToolCache {
 		visible := make(TimelineRenderableBlocks, 0, len(promptBlocks))
 		for _, block := range promptBlocks {
@@ -328,6 +332,7 @@ func (timeline *Timeline) renderTimelinePromptLocked(options TimelinePromptOptio
 		Frozen:                   promptBlocks.RenderFrozenOnly(TimelineDumpDefaultAITagName),
 		Open:                     promptBlocks.RenderOpenOnly(TimelineDumpDefaultAITagName),
 		SkillsContext:            renderPromotedSkillContent(promoted),
+		AIWorkSpaceContext:       renderPromotedAIWorkSpaceContent(promoted),
 		PromotedRecentTools:      recentTools,
 		PromotedUserInputHistory: userInputHistory,
 		PromotedReportedRisks:    renderPromotedReportedRisks(promoted),
@@ -343,6 +348,7 @@ type PromptFrozenOpenMaterials struct {
 	TimelineFrozen             string
 	TimelineOpen               string
 	SkillsContext              string
+	AIWorkSpaceContext         string
 	PromotedRecentTools        string
 	PromotedUserInputHistory   string
 	PromotedReportedRisks      string
@@ -376,6 +382,7 @@ func BuildPromptFrozenOpenMaterialsWithOptions(config *Config, options TimelineP
 		TimelineFrozen:             timelineBlocks.Frozen,
 		TimelineOpen:               timelineBlocks.Open,
 		SkillsContext:              timelineBlocks.SkillsContext,
+		AIWorkSpaceContext:         timelineBlocks.AIWorkSpaceContext,
 		PromotedRecentTools:        timelineBlocks.PromotedRecentTools,
 		PromotedUserInputHistory:   timelineBlocks.PromotedUserInputHistory,
 		PromotedReportedRisks:      timelineBlocks.PromotedReportedRisks,
@@ -392,6 +399,7 @@ func ApplyPromptFrozenOpenMaterials(materials *PromptMaterials, frozenOpen Promp
 	materials.TimelineFrozen = frozenOpen.TimelineFrozen
 	materials.TimelineOpen = frozenOpen.TimelineOpen
 	materials.SkillsContext = frozenOpen.SkillsContext
+	materials.AIWorkSpaceContext = frozenOpen.AIWorkSpaceContext
 	materials.PromotedRecentTools = frozenOpen.PromotedRecentTools
 	materials.PromotedUserInputHistory = frozenOpen.PromotedUserInputHistory
 	materials.PromotedReportedRisks = frozenOpen.PromotedReportedRisks

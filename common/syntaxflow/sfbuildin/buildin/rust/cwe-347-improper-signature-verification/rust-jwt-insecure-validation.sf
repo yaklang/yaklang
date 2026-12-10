@@ -1,0 +1,66 @@
+desc(
+	mode: "source"
+	language: "rust"
+	title: "源码匹配：jsonwebtoken 关闭签名校验"
+	title_zh: "源码匹配：jsonwebtoken 关闭签名校验"
+	type: vuln
+	level: "middle"
+	rule_id: "rust-jwt-insecure-validation"
+	risk: "authentication-bypass"
+	cwe: "CWE-347"
+	desc: <<<DESC
+### 规则说明
+检测到 `jsonwebtoken` 的 `Validation::insecure()` 或
+insecure_disable_signature_validation()。两者都会跳过 JWT 签名验证，
+只解析声明内容，攻击者可以自行构造任意 payload。
+
+### 风险类型
+authentication-bypass
+
+### 影响
+攻击者可以伪造任意用户 ID、角色和权限声明，直接绕过登录和授权检查，
+接管账号或访问管理接口。
+
+### 检测方式
+源码正则匹配 `Validation::insecure()` 和
+insecure_disable_signature_validation()。使用
+Validation::new(Algorithm::HS256) 并保留默认签名校验时不会命中。
+DESC
+	solution: <<<SOLUTION
+### 修复建议
+恢复签名校验，使用与服务端签发算法一致的 `Validation::new(...)`，并校验
+`exp`、`aud`、`iss` 等声明。不要为了兼容未签名令牌而关闭校验。
+SOLUTION
+	reference: <<<REFERENCE
+[CWE-347](https://cwe.mitre.org/data/definitions/347.html)
+[jsonwebtoken Validation](https://docs.rs/jsonwebtoken/latest/jsonwebtoken/struct.Validation.html)
+REFERENCE
+	alert_min: 1
+	"file://jwt_insecure.rs": <<<POS
+use jsonwebtoken::{decode, DecodingKey, Validation};
+
+fn parse(token: &str, key: &DecodingKey) {
+    let mut validation = Validation::insecure();
+    validation.insecure_disable_signature_validation();
+    let _claims = decode::<Claims>(token, key, &validation);
+}
+POS
+	"safefile://jwt_insecure_safe.rs": <<<NEG
+use jsonwebtoken::{decode, Algorithm, DecodingKey, Validation};
+
+fn parse(token: &str, key: &DecodingKey) {
+    let mut validation = Validation::new(Algorithm::HS256);
+    validation.validate_exp = true;
+    let _claims = decode::<Claims>(token, key, &validation);
+}
+NEG
+)
+
+${*.rs}.pattern_regex(/\bValidation::insecure\s*\(\s*\)|\.insecure_disable_signature_validation\s*\(\s*\)/) as $hit
+alert $hit for {
+	level: "middle",
+	title: "Rust: JWT signature validation disabled",
+	title_zh: "Rust：JWT 签名校验被关闭",
+	message: "检测到 jsonwebtoken 关闭签名校验，请恢复 Validation 并校验声明。",
+	risk: "authentication-bypass",
+}

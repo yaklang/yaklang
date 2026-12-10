@@ -3,7 +3,7 @@ desc(
 	title: "数据流：Check PHP XSS Vulnerability"
 	title_zh: "数据流：检测PHP跨站脚本漏洞"
 	risk:"xss"
-	type: vul
+	type: vuln
 	desc: <<<DESC
 ### 漏洞描述
 1. **漏洞原理**
@@ -58,23 +58,34 @@ SOLUTION
 REFERENCE
 )
 
-<include('php-param')> as $extraValue;
-<include('php-tp-all-extern-variable-param-source')> as $extraValue
+/^(?:echo|print|print_r|printf|vprintf|exit|die|var_dump|var_export)$/() as $guardedCalls
+$guardedCalls #{hook: '*?{opcode:call}<getActualParams><include("php-guarded-scalar")> as $validated', until: '*'}->
+
+<include('php-injection-input')> as $sources
+/^(?:exec|system|shell_exec)$/() as $processOutput
+$sources - $processOutput as $extraValue
 <include('php-xss-method')> as $method;
-<include('php-filter-function')> as $function;
+htmlspecialchars() as $escaped;
+htmlentities() as $escaped;
+filter_var()?{<self><getActualParams><slice(index=1)>?{have: /\bFILTER_SANITIZE_(?:FULL_)?SPECIAL_CHARS\b|^(?:515|522)$/}} as $escaped
+filter_input()?{<self><getActualParams><slice(index=2)>?{have: /\bFILTER_SANITIZE_(?:FULL_)?SPECIAL_CHARS\b|^(?:515|522)$/}} as $escaped
+<include('php-numeric-value')> as $escaped;
+<include('php-restricted-text')> as $escaped;
+<include('php-filter-function')>?{opcode: add} as $escaped;
 
 $method(* as $param);
-html as $param// for include single php file and add to html variable to show 
+/^(?:printf|vprintf)$/() as $formatCalls
+$formatCalls - $escaped as $dynamicFormat
+$dynamicFormat #{hook: '*<getActualParams> as $param', until: '*'}->
+// Collect writes to the template output buffer. Its phi nodes also depend on
+// the conditions that select a write, even when every write is constant.
+html?{!opcode: phi} as $param
 
-$param?{<self> #{include: <<<CODE
-* & $extraValue
-CODE}->} as $sink
-
-$sink<dataflow(include=<<<CODE
-* & $extraValue as $__next__
-CODE,exclude=<<<CODE
-*?{opcode: call} as $__next__
-CODE)> as $high
+$param #{
+    until: `* & $extraValue`,
+    exclude: `* & $escaped`,
+}-> as $potential
+$potential - $validated as $high
 
 alert $high for {
 	level: "high",
@@ -175,4 +186,15 @@ if ($wbPath === '/health') {
 $name = $_GET['name'] ?? ''; // wb:source id=src
 echo '<h1>' . htmlspecialchars($name, ENT_QUOTES, 'UTF-8') . '</h1>'; // wb:sink id=sink
 NEG
+)
+
+desc(
+	lang: php
+	alert_min: 1
+	"file://denylist.php": <<<CASE
+<?php
+$name = trim(str_replace("<", "", $_GET["name"]));
+$name = preg_replace("/[0-9]/", "", $name);
+echo $name;
+CASE
 )

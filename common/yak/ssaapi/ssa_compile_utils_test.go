@@ -16,7 +16,8 @@ import (
 )
 
 type fakeAntlrAnalyzer struct {
-	cache *ssa.AntlrCache
+	newCache func() *ssa.AntlrCache
+	parseAST func(*ssa.AntlrCache)
 }
 
 func (f *fakeAntlrAnalyzer) WrapWithPreprocessedFS(fs fi.FileSystem, _ bool) fi.FileSystem {
@@ -34,11 +35,17 @@ func (f *fakeAntlrAnalyzer) FilterParseAST(string) bool {
 }
 
 func (f *fakeAntlrAnalyzer) ParseAST(src string, cache *ssa.AntlrCache) (ssa.FrontAST, error) {
+	if f.parseAST != nil {
+		f.parseAST(cache)
+	}
 	return src, nil
 }
 
 func (f *fakeAntlrAnalyzer) GetAntlrCache() *ssa.AntlrCache {
-	return f.cache
+	if f.newCache != nil {
+		return f.newCache()
+	}
+	return newTestAntlrCache()
 }
 
 func (f *fakeAntlrAnalyzer) PreHandlerProject(fi.FileSystem, ssa.FrontAST, *ssa.FunctionBuilder, *memedit.MemEditor) error {
@@ -97,46 +104,107 @@ func TestAntlrCacheResetEnvParsing(t *testing.T) {
 }
 
 func TestAntlrASTParseWorker_ResetRuntimeCachesByFileCount(t *testing.T) {
-	cache := newTestAntlrCache()
-	firstDFA := cache.ParserDfaCache[0]
-	firstPredictionCache := cache.ParserPredictionContextCache
 	parser := &antlrASTParseWorker{
-		language:        &fakeAntlrAnalyzer{cache: cache},
+		language:        &fakeAntlrAnalyzer{},
 		languageName:    "test",
 		resetEveryFiles: 2,
 		resetEveryBytes: 0,
 	}
-	store := parser.initWorker()
+	cache := parser.loadWorkerCache()
+	firstDFA := cache.ParserDfaCache[0]
+	firstPredictionCache := cache.ParserPredictionContextCache
 
-	_, err := parser.parseFileAST("a.test", "1", store)
+	_, err := parser.parseFileAST("a.test", "1")
 	require.NoError(t, err)
 	require.Same(t, firstDFA, cache.ParserDfaCache[0])
 	require.Same(t, firstPredictionCache, cache.ParserPredictionContextCache)
 
-	_, err = parser.parseFileAST("b.test", "2", store)
+	_, err = parser.parseFileAST("b.test", "2")
 	require.NoError(t, err)
-	require.NotSame(t, firstDFA, cache.ParserDfaCache[0])
-	require.NotSame(t, firstPredictionCache, cache.ParserPredictionContextCache)
+	require.Same(t, firstDFA, cache.ParserDfaCache[0])
+	require.Same(t, firstPredictionCache, cache.ParserPredictionContextCache)
+	require.NotSame(t, cache, parser.loadWorkerCache())
 }
 
 func TestAntlrASTParseWorker_ResetRuntimeCachesBySourceBytes(t *testing.T) {
-	cache := newTestAntlrCache()
-	firstDFA := cache.ParserDfaCache[0]
 	parser := &antlrASTParseWorker{
-		language:        &fakeAntlrAnalyzer{cache: cache},
+		language:        &fakeAntlrAnalyzer{},
 		languageName:    "test",
 		resetEveryFiles: 0,
 		resetEveryBytes: 4,
 	}
-	store := parser.initWorker()
+	cache := parser.loadWorkerCache()
 
-	_, err := parser.parseFileAST("a.test", "12", store)
+	_, err := parser.parseFileAST("a.test", "12")
 	require.NoError(t, err)
-	require.Same(t, firstDFA, cache.ParserDfaCache[0])
+	require.Same(t, cache, parser.loadWorkerCache())
 
-	_, err = parser.parseFileAST("b.test", "34", store)
+	_, err = parser.parseFileAST("b.test", "34")
 	require.NoError(t, err)
-	require.NotSame(t, firstDFA, cache.ParserDfaCache[0])
+	require.NotSame(t, cache, parser.loadWorkerCache())
+}
+
+func TestAntlrASTParseWorker_PreservesSmallCacheAtWatermarkCheck(t *testing.T) {
+	worker := &antlrASTParseWorker{
+		language:        &fakeAntlrAnalyzer{},
+		languageName:    "test",
+		resetEveryBytes: 4,
+		cacheMaxBytes:   antlrCacheMaxRuntimeBytes,
+	}
+	cache := worker.loadWorkerCache()
+	_, err := worker.parseFileAST("a.test", "1234")
+	require.NoError(t, err)
+	require.Same(t, cache, worker.loadWorkerCache())
+	require.Zero(t, worker.bytesSinceCheck)
+}
+
+func TestAntlrASTParseWorker_ConcurrentGenerationSwap(t *testing.T) {
+	const workers = 8
+	started := make(chan *ssa.AntlrCache, workers)
+	resume := make(chan struct{})
+	var created int
+	worker := &antlrASTParseWorker{
+		language: &fakeAntlrAnalyzer{
+			newCache: func() *ssa.AntlrCache {
+				created++
+				return newTestAntlrCache()
+			},
+			parseAST: func(cache *ssa.AntlrCache) {
+				started <- cache
+				<-resume
+				cache.ApproxBytes()
+			},
+		},
+		resetEveryFiles: 1,
+		cacheMaxBytes:   1,
+	}
+	var group sync.WaitGroup
+	for i := 0; i < workers; i++ {
+		group.Add(1)
+		go func() {
+			defer group.Done()
+			_, _ = worker.parseFileAST("file.test", "source")
+		}()
+	}
+	first := <-started
+	var shared []*ssa.AntlrCache
+	for i := 1; i < workers; i++ {
+		shared = append(shared, <-started)
+	}
+	firstDFA := first.ParserDfaCache[0]
+	firstContextCache := first.ParserPredictionContextCache
+	// Force rotation with all workers still using the old generation. Their
+	// subsequent watermark checks must not rotate the new generation again.
+	worker.noteCacheUsage(first, 0)
+	close(resume)
+	group.Wait()
+	for _, cache := range shared {
+		require.Same(t, first, cache)
+	}
+	require.NotSame(t, first, worker.loadWorkerCache())
+	require.Same(t, firstDFA, first.ParserDfaCache[0])
+	require.Same(t, firstContextCache, first.ParserPredictionContextCache)
+	require.Equal(t, 2, created)
 }
 
 func newASTWindowTestConfig(t *testing.T, language ssaconfig.Language, concurrency int, projectBytes int64, diag bool) *Config {
@@ -218,6 +286,17 @@ func TestResolveASTBuildWindow_SkipsSmallProjects(t *testing.T) {
 
 	require.False(t, decision.largeProject)
 	require.Zero(t, decision.window)
+}
+
+func TestResolveASTBuildWindow_CFamilyUsesMemoryBudget(t *testing.T) {
+	t.Setenv("YAK_SSA_AST_BUILD_WINDOW_FILES", "")
+	t.Setenv("YAK_SSA_AST_MEMORY_BUDGET", "10GiB")
+	for _, language := range []ssaconfig.Language{ssaconfig.C, ssaconfig.CSHARP} {
+		small := newASTWindowTestConfig(t, language, 12, 4<<20, false)
+		require.Zero(t, small.resolveASTBuildWindow(12).window)
+		large := newASTWindowTestConfig(t, language, 12, 60<<20, false)
+		require.Greater(t, large.resolveASTBuildWindow(12).window, 2)
+	}
 }
 
 func TestResolveLargeProjectGCPercent_AutoForLargePreHandlerProject(t *testing.T) {
@@ -302,8 +381,33 @@ func TestResolveCompileProjectGCPercent_KeepsLowMemoryAndTinyProjects(t *testing
 	t.Setenv("GOGC", "")
 	medium := newASTWindowTestConfig(t, ssaconfig.PHP, 12, 4*1024*1024, true)
 	require.False(t, medium.resolveCompileProjectGCPercent(4<<30).eligible)
-	tiny := newASTWindowTestConfig(t, ssaconfig.PHP, 12, 128*1024, true)
+	tiny := newASTWindowTestConfig(t, ssaconfig.PHP, 12, 32*1024-1, true)
 	require.False(t, tiny.resolveCompileProjectGCPercent(32<<30).eligible)
+}
+
+func TestResolveCompileProjectGCPercent_TunesSmallANTLRProjects(t *testing.T) {
+	for _, name := range []string{"GOGC", "GOMEMLIMIT", "YAK_SSA_GC_PERCENT", ssaCompileMemLimitEnv, ssaCompileAdaptiveGCEnv, ssaCompileGOGCEnv} {
+		t.Setenv(name, "")
+	}
+	for _, language := range []ssaconfig.Language{ssaconfig.GO, ssaconfig.RUST, ssaconfig.KOTLIN, ssaconfig.CSHARP, ssaconfig.C, ssaconfig.CPP} {
+		if _, ok := BuilderCreatorFor(language); !ok {
+			continue
+		}
+		cfg := newASTWindowTestConfig(t, language, 12, 32<<10, false)
+		decision := cfg.resolveCompileProjectGCPercent(32 << 30)
+		require.True(t, decision.eligible, language)
+		require.Equal(t, "auto:ssa-compile", decision.source)
+		percent := 100
+		switch language {
+		case ssaconfig.C:
+			percent = 80
+		case ssaconfig.GO:
+			// Go builds the largest live graphs here; 40 keeps the GC goal close
+			// to the live set instead of waiting for another live-set of garbage.
+			percent = 40
+		}
+		require.Equal(t, percent, decision.percent)
+	}
 }
 
 func TestResolveCompileProjectGCPercent_RespectsAdaptiveGC(t *testing.T) {

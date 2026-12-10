@@ -46,34 +46,34 @@ DESC
 
 #### 1. 对输入数据设置长度或大小限制
    在使用Java IO读取外部数据时，务必对数据的总大小、单行长度或读取次数设置明确的上限。超过限制的数据应被拒绝或截断。
-   ```java
-   // 修复代码示例 (对单行设置最大长度)
-   package org.example.Dos;
-   import java.io.*;
-   import java.net.Socket;
-   public class SecurityDOSDemo {
-       public static void readSocketData(Socket socket) throws IOException {
-           BufferedReader reader = new BufferedReader(
-               new InputStreamReader(socket.getInputStream())
-           );
-           // 限制单行的最大长度
-           String line;
-           final int MAX_LINE_LENGTH = 1024; // 最大行长度为1024个字符
-           while ((line = reader.readLine()) != null) {
-               if (line.length() > MAX_LINE_LENGTH) {
-                   // 超过最大长度，可以选择跳过当前行、断开连接或抛出异常
-                   System.err.println("Line exceeds maximum length, skipping...");
-                   // break; // 或者选择断开连接
-                   continue; // 或者跳过当前行
-               }
-               processLine(line);
-           }
-       }
-       private static void processLine(String line) {
-           // 业务逻辑处理
-       }
-   }
-   ```
+```java
+// 修复代码示例 (对单行设置最大长度)
+package org.example.Dos;
+import java.io.*;
+import java.net.Socket;
+public class SecurityDOSDemo {
+    public static void readSocketData(Socket socket) throws IOException {
+        BufferedReader reader = new BufferedReader(
+            new InputStreamReader(socket.getInputStream())
+        );
+        // 限制单行的最大长度
+        String line;
+        final int MAX_LINE_LENGTH = 1024; // 最大行长度为1024个字符
+        while ((line = reader.readLine()) != null) {
+            if (line.length() > MAX_LINE_LENGTH) {
+                // 超过最大长度，可以选择跳过当前行、断开连接或抛出异常
+                System.err.println("Line exceeds maximum length, skipping...");
+                // break; // 或者选择断开连接
+                continue; // 或者跳过当前行
+            }
+            processLine(line);
+        }
+    }
+    private static void processLine(String line) {
+        // 业务逻辑处理
+    }
+}
+```
 
 #### 2. 设置读取超时时间
    对于网络IO，考虑设置socket的读取超时时间，避免因慢速或恶意连接导致线程长时间阻塞。
@@ -115,26 +115,26 @@ package org.example.Dos;
 import java.io.*;
 import java.net.Socket;
 public class SecurityDOSDemo {
-public static void readSocketData(Socket socket) throws IOException {
-BufferedReader reader = new BufferedReader(
-new InputStreamReader(socket.getInputStream())
-);
-// 限制单行的最大长度
-String line;
-final int MAX_LINE_LENGTH = 1024; // 最大行长度为1024个字符
-while ((line = reader.readLine()) != null) {
-if (line.length() > MAX_LINE_LENGTH) {
-// 超过最大长度，可以选择跳过当前行、断开连接或抛出异常
-System.err.println("Line exceeds maximum length, skipping...");
-// break; // 或者选择断开连接
-continue; // 或者跳过当前行
-}
-processLine(line);
-}
-}
-private static void processLine(String line) {
-// 业务逻辑处理
-}
+    public static void readSocketData(Socket socket) throws IOException {
+        BufferedReader reader = new BufferedReader(
+            new InputStreamReader(socket.getInputStream())
+        );
+        // 限制单行的最大长度
+        String line;
+        final int MAX_LINE_LENGTH = 1024; // 最大行长度为1024个字符
+        while ((line = reader.readLine()) != null) {
+            if (line.length() > MAX_LINE_LENGTH) {
+                // 超过最大长度，可以选择跳过当前行、断开连接或抛出异常
+                System.err.println("Line exceeds maximum length, skipping...");
+                // break; // 或者选择断开连接
+                continue; // 或者跳过当前行
+            }
+            processLine(line);
+        }
+    }
+    private static void processLine(String line) {
+        // 业务逻辑处理
+    }
 }
 ```
 #### 2. 设置读取超时时间
@@ -155,19 +155,19 @@ package org.example.Dos;
 import java.io.*;
 import java.net.Socket;
 public class DOSDemo {
-public static void readSocketData(Socket socket) throws IOException {
-BufferedReader reader = new BufferedReader(
-new InputStreamReader(socket.getInputStream())
-);
-String line;
-// 没有对读取的行设置长度限制
-while ((line = reader.readLine()) != null) {
-processLine(line);
-}
-}
-private static void processLine(String line) {
-// 业务逻辑处理
-}
+    public static void readSocketData(Socket socket) throws IOException {
+        BufferedReader reader = new BufferedReader(
+            new InputStreamReader(socket.getInputStream())
+        );
+        String line;
+        // 没有对读取的行设置长度限制
+        while ((line = reader.readLine()) != null) {
+            processLine(line);
+        }
+    }
+    private static void processLine(String line) {
+        // 业务逻辑处理
+    }
 }
 ```
 攻击者向应用程序发送大量数据，`readLine()`会尝试读取完整的一行，如果单行数据过大，可能导致内存占用过高。

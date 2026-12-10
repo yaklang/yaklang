@@ -83,7 +83,8 @@ func (c *Blueprint) registerMagicMethod(name BlueprintMagicMethodKind, val Value
 	c.storeField(val.GetName(), val, BluePrintMagicMethod)
 }
 
-func (c *Blueprint) containerIsVirtual() bool {
+// IsVirtual reports whether this blueprint represents a materialized external type.
+func (c *Blueprint) IsVirtual() bool {
 	if c == nil || utils.IsNil(c._container) {
 		return false
 	}

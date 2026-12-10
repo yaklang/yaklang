@@ -8,8 +8,16 @@ import (
 
 	"github.com/yaklang/yaklang/common/consts"
 	"github.com/yaklang/yaklang/common/schema"
+	"github.com/yaklang/yaklang/common/utils/memedit"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 )
+
+// MemoryFactsCoverage is one program's relational-memory-fact status.
+type MemoryFactsCoverage struct {
+	ProgramName string `json:"program_name"`
+	Available   bool   `json:"available"`
+	Reason      string `json:"reason,omitempty"`
+}
 
 type Report struct {
 	mu     sync.RWMutex `json:"-"`
@@ -41,21 +49,46 @@ type Report struct {
 	EngineVersion string     `json:"engine_version"`
 	ReportTime    time.Time  `json:"report_time"`
 
-	ProgramName   string             `json:"program_name"`
-	ProgramLang   ssaconfig.Language `json:"program_lang"`
-	Description   string             `json:"description"`
-	RepositoryURL string             `json:"repository_url"`
-	FileCount     int                `json:"file_count"`
-	CodeLineCount int                `json:"code_line_count"`
-	ScanStartTime time.Time          `json:"scan_start_time"`
-	ScanEndTime   time.Time          `json:"scan_end_time"`
+	ProgramName string             `json:"program_name"`
+	ProgramLang ssaconfig.Language `json:"program_lang"`
+	// fileCountDerived and lineCountDerived mark counts computed from the
+	// accumulated File list because no scan snapshot supplied them. They do
+	// not override counts that came from a scan result.
+	fileCountDerived bool      `json:"-"`
+	lineCountDerived bool      `json:"-"`
+	Description      string    `json:"description"`
+	RepositoryURL    string    `json:"repository_url"`
+	FileCount        int       `json:"file_count"`
+	CodeLineCount    int       `json:"code_line_count"`
+	ScanStartTime    time.Time `json:"scan_start_time"`
+	ScanEndTime      time.Time `json:"scan_end_time"`
 	// ProgramVersion string `json:"program_version"`
 	RiskNums int
+	// MemoryFactsCoverage records whether each explicitly loaded program has
+	// the relational facts required by lifetime/OOB rules. It is emitted even
+	// when the scan stops because a legacy program must be recompiled.
+	MemoryFactsCoverage []MemoryFactsCoverage `json:"memory_facts_coverage,omitempty"`
 	// Program Program
 	Rules          []*Rule
 	Risks          map[string]*Risk    // hash -> risk
 	IrSourceHashes map[string]struct{} `json:"-"` // 用来去重文件
 	File           []*File             // irsourceHash -> file
+}
+
+// SetMemoryFactsCoverage records the coverage status of one explicitly loaded
+// program. It is intentionally independent of risk results: an unavailable
+// program must be visible in the report even when the scan stops early.
+func (r *Report) SetMemoryFactsCoverage(programName string, available bool, reason string) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.MemoryFactsCoverage = append(r.MemoryFactsCoverage, MemoryFactsCoverage{
+		ProgramName: programName,
+		Available:   available,
+		Reason:      reason,
+	})
 }
 
 // NewReport 创建一个 SyntaxFlow 扫描报告对象（导出名为 sfreport.NewReport）
@@ -232,49 +265,71 @@ func (r *Report) ApplyRiskUpdate(item schema.RiskUpdateItem) error {
 		if item.OldHash != "" && item.Risk != nil && item.OldHash != item.Risk.Hash {
 			r.dropRiskLocked(item.OldHash)
 		}
-		r.addSchemaRiskLocked(item.Risk)
+		if item.Risk != nil {
+			risk, _ := NewRisk(item.Risk, r)
+			r.recordSchemaRiskLocked(item.Risk, risk, nil, nil, nil)
+		}
 	}
-	// Whether a finding was created, replaced or dropped, the document on disk
-	// no longer describes the report.
+	r.finishRiskUpdateLocked()
+	return nil
+}
+
+// finishRiskUpdateLocked releases the report lock after the risk, files and
+// rules describe the same snapshot.
+func (r *Report) finishRiskUpdateLocked() {
 	r.dirty = true
 	flush := r.writer != nil && r.shouldFlushLocked()
 	r.mu.Unlock()
 	if flush {
 		r.flusherFor().submit(r.writeJSONSnapshot)
 	}
-	return nil
 }
 
-// addSchemaRiskLocked records one risk from its own fields. The scan does not
-// hand over the syntaxflow result, so there is no value graph to walk here.
-func (r *Report) addSchemaRiskLocked(ssarisk *schema.SSARisk) {
-	if r == nil || ssarisk == nil {
-		return
-	}
+func (r *Report) recordSchemaRiskLocked(ssarisk *schema.SSARisk, risk *Risk, ruleSchema *schema.SyntaxFlowRule, editor *memedit.MemEditor, hashes []string) {
 	if r.Risks == nil {
 		r.Risks = make(map[string]*Risk)
 	}
 	if r.ProgramName == "" && ssarisk.ProgramName != "" {
 		r.ProgramName = ssarisk.ProgramName
 	}
-	risk, _ := NewRisk(ssarisk, r)
+	if r.ProgramLang == "" && ssarisk.Language != "" {
+		r.ProgramLang = ssaconfig.Language(ssarisk.Language)
+	}
 	r.Risks[risk.GetHash()] = risk
-	if file := r.firstOrCreateFileByPath(ssarisk.CodeSourceUrl); file != nil {
+	var file *File
+	if editor != nil {
+		file, _ = r.FirstOrCreateFile(editor)
+	}
+	if file == nil {
+		file = r.firstOrCreateFileByPath(ssarisk.CodeSourceUrl)
+	}
+	if file != nil {
+		r.hydrateFile(file, ssarisk)
 		file.AddRisk(risk)
 	}
-	ruleName := riskRuleName(ssarisk)
-	rule := r.FirstOrCreateRule(&schema.SyntaxFlowRule{
-		RuleName:    ruleName,
-		Title:       ssarisk.Title,
-		Severity:    ssarisk.Severity,
-		Description: ssarisk.Description,
-		Language:    ssaconfig.Language(ssarisk.Language),
-	})
+	for _, hash := range hashes {
+		if file, _ := r.FirstOrCreateFileByHash(hash); file != nil {
+			file.AddRisk(risk)
+		}
+	}
+	if ruleSchema == nil {
+		ruleSchema = &schema.SyntaxFlowRule{
+			RuleName:    riskRuleName(ssarisk),
+			Title:       ssarisk.Title,
+			TitleZh:     ssarisk.TitleVerbose,
+			Severity:    ssarisk.Severity,
+			Description: ssarisk.Description,
+			Solution:    ssarisk.Solution,
+			Language:    ssaconfig.Language(ssarisk.Language),
+		}
+	}
+	rule := r.FirstOrCreateRule(ruleSchema)
 	if rule != nil {
 		risk.SetRule(rule)
 		rule.AddRisk(risk)
 	}
 	r.RiskNums = len(r.Risks)
+	r.refreshFileStatsLocked()
 }
 
 // dropRiskLocked removes a replaced finding from the map and from the file and
