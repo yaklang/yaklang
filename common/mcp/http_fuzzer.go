@@ -111,7 +111,7 @@ func init() {
 				mcp.Default(true),
 			),
 			mcp.WithString("tabName",
-				mcp.Description("Display name of the new Web Fuzzer tab"),
+				mcp.Description("Short display name describing the HTTP step's purpose, e.g. '01 Login' or '02 Fetch profile'"),
 			),
 			mcp.WithString("pageId",
 				mcp.Description("Optional page id. If empty, backend generates one"),
@@ -145,14 +145,22 @@ func init() {
 			mcp.WithNumber("limit", mcp.Description("Maximum response summaries to return"), mcp.Default(10), mcp.Min(1), mcp.Max(100)),
 		), handleQueryWebFuzzerExecutionResult),
 		WithTool(mcp.NewTool("create_web_fuzzer_tabs",
-			mcp.WithDescription("Create one or more NEW Web Fuzzer tabs. Omit group fields for standalone tabs. Use targetGroupId to append to an EXISTING group (a missing ID is an error). Use groupName without any group ID to create a NEW non-empty group. Example append: {targetGroupId:'existing-group-id',tabs:[{request:'GET / HTTP/1.1\\r\\nHost: example.test\\r\\n\\r\\n',isHttps:false}]}. To move existing tabs use move_web_fuzzer_tabs. Creation persists data; UI synchronization is asynchronous"),
+			mcp.WithDescription("Create one or more NEW Web Fuzzer tabs in one operation and one Yakit push. "+
+				"Prefer this tool when users want to reproduce a vulnerability or inspect exploit steps: "+
+				"create one clearly named tab per meaningful HTTP step and group the flow for interactive review and reruns. "+
+				"Before creating a group, call query_web_fuzzer_tabs with kind=group, inspect usedGroupColors and availableGroupColors, "+
+				"then independently choose an unused preset or a distinct custom #RRGGBB color that fits the request context. "+
+				"Omit group fields for standalone tabs. Use targetGroupId to append to an EXISTING group (a missing ID is an error). "+
+				"Use groupName without any group ID to create a NEW non-empty group. "+
+				"Example append: {targetGroupId:'existing-group-id',tabs:[{tabName:'01 Inspect response',request:'GET / HTTP/1.1\\r\\nHost: example.test\\r\\n\\r\\n',isHttps:false}]}. "+
+				"To move existing tabs use move_web_fuzzer_tabs. Creation persists data; UI synchronization is asynchronous"),
 			mcp.WithStructArray("tabs", []mcp.PropertyOption{
 				mcp.Description("Web Fuzzer tabs to create, in display order"),
 				mcp.Required(),
 			},
 				mcp.WithString("request", mcp.Description("Raw HTTP request packet"), mcp.Required()),
 				mcp.WithBool("isHttps", mcp.Description("Whether this request uses HTTPS"), mcp.Required()),
-				mcp.WithString("tabName", mcp.Description("Display name; defaults to MCP Web Fuzzer N")),
+				mcp.WithString("tabName", mcp.Description("Short display name describing the HTTP step's purpose; for multi-step flows use ordered names such as '01 Login' and '02 Fetch profile'. Defaults to MCP Web Fuzzer N when omitted")),
 				mcp.WithString("pageId", mcp.Description("Optional stable page id; normally omit")),
 				mcp.WithString("proxy", mcp.Description("Comma-separated proxy URLs")),
 				mcp.WithNumber("concurrent", mcp.Description("Number of concurrent requests"), mcp.Min(1)),
@@ -162,19 +170,22 @@ func init() {
 				mcp.WithString("actualAddr", mcp.Description("Actual address if different from Host header")),
 			),
 			mcp.WithString("groupName",
-				mcp.Description("Name for a NEW group. Mutually exclusive with targetGroupId/groupId. Names do not identify existing groups"),
+				mcp.Description("Short purpose-oriented label for a NEW group; prefer 2-12 characters and never use a sentence, e.g. 'Login flow'. Mutually exclusive with targetGroupId/groupId. Names do not identify existing groups"),
 				mcp.MaxLength(yakit.WebFuzzerGroupNameMaxLength),
 			),
 			mcp.WithString("targetGroupId", mcp.Description("Existing current-workspace group ID. Never creates a missing group. Omit groupName when appending")),
 			mcp.WithString("groupId", mcp.Description("Legacy alias for targetGroupId; existing groups only")),
 			mcp.WithString("groupColor",
-				mcp.Description("Optional color for a new group; omitted uses the default. Does not recolor an existing group"),
+				mcp.Description("Recommended for a NEW group: inspect query_web_fuzzer_tabs usedGroupColors and availableGroupColors first, then choose an unused preset or a distinct custom #RRGGBB color that fits the request context. Omitted uses the default. Does not recolor an existing group"),
 				mcp.Pattern(yakit.WebFuzzerGroupColorPattern()),
 			),
 			mcp.WithBool("openFlag", mcp.Description("Switch to Web Fuzzer and focus the newly created batch"), mcp.Default(true)),
 		), handleCreateWebFuzzerTabs),
 		WithTool(mcp.NewTool("query_web_fuzzer_tabs",
-			mcp.WithDescription("Legacy combined query for the persisted current workspace; it excludes saved-only configurations and execution history. Prefer get_web_fuzzer_tab/get_web_fuzzer_group/list_web_fuzzer_tabs/list_web_fuzzer_groups/get_web_fuzzer_workspace for explicit queries. Unsaved editor drafts and UI synchronization may differ"),
+			mcp.WithDescription("Legacy combined query for the persisted current workspace, including groups, tabs, usedGroupColors, availableGroupColors and recommendedGroupColor. "+
+				"Call with kind=group before creating or recoloring a group to fit the existing visual organization. "+
+				"For other queries prefer get_web_fuzzer_tab/get_web_fuzzer_group/list_web_fuzzer_tabs/list_web_fuzzer_groups/get_web_fuzzer_workspace; query current stable IDs before updating, deleting, moving or regrouping existing items. "+
+				"Excludes saved-only configurations and execution history. Unsaved editor drafts and UI synchronization may differ"),
 			mcp.WithStringArray("pageIds", mcp.Description("Optional exact page or group ids")),
 			mcp.WithString("kind", mcp.Description("Filter result kind"), mcp.Enum("all", "tab", "group"), mcp.Default("all")),
 			mcp.WithString("nameContains", mcp.Description("Optional case-insensitive display-name filter")),
@@ -184,7 +195,7 @@ func init() {
 		WithTool(mcp.NewTool("update_web_fuzzer_tab",
 			mcp.WithDescription("Partially update one existing Web Fuzzer tab while preserving unspecified settings. Use targetGroupId to move it into a group, or \"0\" to ungroup it"),
 			mcp.WithString("pageId", mcp.Description("Stable tab id from query_web_fuzzer_tabs"), mcp.Required()),
-			mcp.WithString("tabName", mcp.Description("New display name")),
+			mcp.WithString("tabName", mcp.Description("New short display name describing the HTTP step's purpose; retain meaningful step ordering within a flow")),
 			mcp.WithString("request", mcp.Description("New raw HTTP request packet")),
 			mcp.WithBool("isHttps", mcp.Description("Whether the request uses HTTPS")),
 			mcp.WithString("proxy", mcp.Description("New comma-separated proxy URLs; empty string clears proxies")),
@@ -202,7 +213,10 @@ func init() {
 			mcp.WithStringArray("pageIds", mcp.Description("Tab ids from query_web_fuzzer_tabs"), mcp.Required()),
 		), handleDeleteWebFuzzerTabs),
 		WithTool(mcp.NewTool("manage_web_fuzzer_tab_group",
-			mcp.WithDescription("Legacy group management. Prefer create_web_fuzzer_group, update_web_fuzzer_group, move_web_fuzzer_tabs and delete_web_fuzzer_group. A group must contain at least one tab. Removing or moving its last tab deletes the empty group. Create rejects existing IDs; it never appends to an existing group"),
+			mcp.WithDescription("Legacy group management. Prefer create_web_fuzzer_group, update_web_fuzzer_group, move_web_fuzzer_tabs and delete_web_fuzzer_group. "+
+				"Prefer grouped tabs to present multi-step vulnerability reproduction or exploit details; keep group names short and purpose-oriented. "+
+				"Call query_web_fuzzer_tabs first to obtain current stable IDs and inspect usedGroupColors; independently choose an unused preset or distinct custom #RRGGBB color that fits the request context. "+
+				"A group must contain at least one tab. Removing or moving its last tab deletes the empty group. Create rejects existing IDs; it never appends to an existing group"),
 			mcp.WithString("action", mcp.Description("Group operation"), mcp.Enum("create", "update", "delete"), mcp.Required()),
 			mcp.WithString("groupId", mcp.Description("Existing group id for update/delete; optional custom id for create")),
 			mcp.WithString("groupName",
@@ -212,7 +226,7 @@ func init() {
 			mcp.WithStringArray("tabIds", mcp.Description("Existing tab ids used by create or update membership")),
 			mcp.WithString("mode", mcp.Description("How update applies tabIds"), mcp.Enum("add", "remove", "replace"), mcp.Default("add")),
 			mcp.WithString("color",
-				mcp.Description("Optional group color; creation uses the default when omitted"),
+				mcp.Description("Recommended for create and optional for update. After checking query_web_fuzzer_tabs usedGroupColors and availableGroupColors, choose an unused preset or a distinct custom #RRGGBB color. Creation uses the default when omitted"),
 				mcp.Pattern(yakit.WebFuzzerGroupColorPattern()),
 			),
 			mcp.WithBool("expand", mcp.Description("Whether the group is expanded")),

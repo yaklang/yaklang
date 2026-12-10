@@ -17,7 +17,7 @@ import (
 func webFuzzerWorkspaceTools() ToolSetOption {
 	return func(set *ToolSet) {
 		for _, name := range []string{"get_web_fuzzer_tab", "get_web_fuzzer_group", "list_web_fuzzer_tabs", "list_web_fuzzer_groups", "get_web_fuzzer_workspace"} {
-			options := []mcp.ToolOption{mcp.WithDescription("Read the persisted CURRENT Web Fuzzer workspace, not saved configurations or execution history. Results include explicit kind and stable IDs; local unsaved editor drafts may differ.")}
+			options := []mcp.ToolOption{mcp.WithDescription("Read the persisted CURRENT Web Fuzzer workspace, not saved configurations or execution history. Query existing items before updating, deleting, moving or regrouping them so operations use current stable IDs and fit the existing organization. Results include explicit kind and stable IDs; local unsaved editor drafts may differ.")}
 			switch name {
 			case "get_web_fuzzer_tab":
 				options = append(options, mcp.WithString("tabId", mcp.Required()), mcp.WithBool("includeRequest", mcp.Default(true)))
@@ -34,12 +34,16 @@ func webFuzzerWorkspaceTools() ToolSetOption {
 			WithTool(mcp.NewTool(name, options...), handleReadWebFuzzerWorkspace(name))(set)
 		}
 		WithTool(mcp.NewTool("create_web_fuzzer_group",
-			mcp.WithDescription("Create a NEW non-empty group. Supply either existing tabIds (moves those tabs) OR initialTabs (creates requests), never both. Example: {groupName:'Login',tabIds:['tab-id']}. To append new requests to an EXISTING group, use create_web_fuzzer_tabs with targetGroupId. Names need not be unique; group IDs identify groups. Moving the last tab automatically removes its former group."),
-			mcp.WithString("groupName", mcp.Required(), mcp.MaxLength(yakit.WebFuzzerGroupNameMaxLength)),
-			mcp.WithString("color", mcp.Description("Optional color; omitted uses the default"), mcp.Pattern(yakit.WebFuzzerGroupColorPattern())),
+			mcp.WithDescription("Create a NEW non-empty group. Prefer grouped tabs to present multi-step vulnerability reproduction or exploit details for interactive review and reruns, with one clearly named tab per meaningful HTTP step. "+
+				"Before creating a group, call query_web_fuzzer_tabs with kind=group to inspect current groups and usedGroupColors, then choose a short purpose-oriented name and a distinct color. "+
+				"Supply either existing tabIds (moves those tabs) OR initialTabs (creates requests), never both. Example: {groupName:'Login',tabIds:['tab-id']}. "+
+				"To append new requests to an EXISTING group, use create_web_fuzzer_tabs with targetGroupId. Names need not be unique; group IDs identify groups. Moving the last tab automatically removes its former group."),
+			mcp.WithString("groupName", mcp.Description("Short purpose-oriented group label; prefer 2-12 characters and never use a sentence, e.g. 'Login flow'"), mcp.Required(), mcp.MaxLength(yakit.WebFuzzerGroupNameMaxLength)),
+			mcp.WithString("color", mcp.Description("Recommended: inspect query_web_fuzzer_tabs usedGroupColors and availableGroupColors, then independently choose an unused preset or a distinct custom #RRGGBB color that fits the request context. Omitted uses the default"), mcp.Pattern(yakit.WebFuzzerGroupColorPattern())),
 			mcp.WithStringArray("tabIds", mcp.Description("Non-empty existing tab IDs; mutually exclusive with initialTabs")),
 			mcp.WithStructArray("initialTabs", []mcp.PropertyOption{mcp.Description("Non-empty new requests; mutually exclusive with tabIds")},
-				mcp.WithString("request", mcp.Required()), mcp.WithBool("isHttps", mcp.Required()), mcp.WithString("tabName")),
+				mcp.WithString("request", mcp.Required()), mcp.WithBool("isHttps", mcp.Required()),
+				mcp.WithString("tabName", mcp.Description("Short display name describing the HTTP step's purpose; for multi-step flows use ordered names such as '01 Login' and '02 Fetch profile'"))),
 			mcp.WithBool("openFlag", mcp.Default(true)),
 			func(tool *mcp.Tool) {
 				tool.InputSchema.AllOf = []any{map[string]any{"oneOf": []any{
@@ -50,8 +54,10 @@ func webFuzzerWorkspaceTools() ToolSetOption {
 		), handleCreateWebFuzzerGroup)(set)
 		WithTool(mcp.NewTool("update_web_fuzzer_group",
 			mcp.WithDescription("Rename or recolor an existing group. Does not change membership; use move_web_fuzzer_tabs for that."),
-			mcp.WithString("groupId", mcp.Required()), mcp.WithString("groupName", mcp.MaxLength(yakit.WebFuzzerGroupNameMaxLength)),
-			mcp.WithString("color", mcp.Pattern(yakit.WebFuzzerGroupColorPattern())), mcp.WithBool("expand"),
+			mcp.WithString("groupId", mcp.Required()),
+			mcp.WithString("groupName", mcp.Description("New short purpose-oriented group label; prefer 2-12 characters and never use a sentence"), mcp.MaxLength(yakit.WebFuzzerGroupNameMaxLength)),
+			mcp.WithString("color", mcp.Description("Inspect query_web_fuzzer_tabs usedGroupColors and availableGroupColors before recoloring; choose an unused preset or a distinct custom #RRGGBB color that fits the request context. Omit to preserve the current color"), mcp.Pattern(yakit.WebFuzzerGroupColorPattern())),
+			mcp.WithBool("expand"),
 		), handleWebFuzzerGroupAlias("update"))(set)
 		WithTool(mcp.NewTool("delete_web_fuzzer_group",
 			mcp.WithDescription("Remove a group. tabDisposition is mandatory: ungroup keeps its tabs at the root; close closes them too. Execution history is not deleted."),
