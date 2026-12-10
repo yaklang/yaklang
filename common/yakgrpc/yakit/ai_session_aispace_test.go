@@ -64,23 +64,3 @@ func TestRemoveAISpaceWorkDirsPreservesNetworkDebugRoot(t *testing.T) {
 	require.False(t, isDeletableAISpaceWorkDir(filepath.Join(httptrace.DefaultDirectory(), "session-bucket")))
 	require.Zero(t, RemoveAISpaceWorkDirs([]string{httptrace.DefaultDirectory()}))
 }
-
-func TestCollectOrphanAISpaceWorkDirsPreservesDateBuckets(t *testing.T) {
-	base := t.TempDir()
-	active := filepath.Join(base, "2026-12-09", "active")
-	orphan := filepath.Join(base, "2026-12-09", "orphan")
-	childOnly := filepath.Join(base, "2026-12-09", "child-only", "sub-forge")
-	oldFlat := filepath.Join(base, "old-flat")
-	oldOrphan := filepath.Join(base, "old-orphan")
-	for _, directory := range []string{active, orphan, childOnly, oldFlat, oldOrphan} {
-		require.NoError(t, os.MkdirAll(directory, 0700))
-	}
-	orphans, err := collectOrphanAISpaceWorkDirs(base, []string{active, childOnly, oldFlat})
-	require.NoError(t, err)
-	require.ElementsMatch(t, []string{orphan, oldOrphan}, orphans)
-	require.NotContains(t, orphans, filepath.Dir(active), "a date bucket must never be deleted as a session")
-	// An explicit reference to a date bucket protects all of its children too.
-	orphans, err = collectOrphanAISpaceWorkDirs(base, []string{filepath.Dir(active), oldFlat})
-	require.NoError(t, err)
-	require.Equal(t, []string{oldOrphan}, orphans)
-}

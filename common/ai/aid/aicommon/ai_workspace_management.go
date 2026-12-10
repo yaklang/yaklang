@@ -91,10 +91,6 @@ func (c *Config) ManageAIWorkSpace(operation, name string, directories []string)
 		if err := yakit.CreateAISessionWorkSpace(c.aiWorkSpaceBindingDatabase(), db, c.PersistentSessionId, workspaceID, workspace); err != nil {
 			return nil, err
 		}
-		// Clear any restored stale context before applying the first binding.
-		if current := c.Timeline.CurrentAIWorkSpaceSnapshot(); current != nil && current.ID != int64(workspace.ID) {
-			c.Timeline.ClearAIWorkSpace(c.AcquireId(), current.ID)
-		}
 		atomic.StoreInt64(&c.AIWorkSpaceID, int64(workspace.ID))
 	} else {
 		current, err := yakit.GetAIWorkSpaceByID(db, workspaceID)

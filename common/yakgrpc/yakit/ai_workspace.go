@@ -248,7 +248,7 @@ func CreateAISessionWorkSpace(projectDB, profileDB *gorm.DB, sessionID string, e
 		Where("session_id = ? AND COALESCE(work_space_id, 0) = ?", strings.TrimSpace(sessionID), expectedID).
 		UpdateColumn("work_space_id", int64(workspace.ID))
 	if result.Error == nil && result.RowsAffected == 1 {
-		schema.NotifyAIWorkSpaceBindingChanged()
+		schema.NotifyAIWorkSpaceChanged()
 		return nil
 	}
 	bindErr := result.Error
@@ -306,7 +306,7 @@ func ClearMissingAIWorkSpaceBinding(projectDB, profileDB *gorm.DB, sessionID str
 				return workspaceID, err
 			}
 		} else {
-			schema.NotifyAIWorkSpaceBindingChanged()
+			schema.NotifyAIWorkSpaceChanged()
 		}
 	}
 	return 0, nil

@@ -68,7 +68,7 @@ func (s *Server) DeleteAIWorkSpace(ctx context.Context, req *ypb.DeleteAIWorkSpa
 			Where("work_space_id IN (?)", workspaceIDs).UpdateColumn("work_space_id", 0).Error; err != nil {
 			return nil, err
 		}
-		schema.NotifyAIWorkSpaceBindingChanged()
+		schema.NotifyAIWorkSpaceChanged()
 	}
 	count, err := yakit.DeleteAIWorkSpaceByIDs(s.GetProfileDatabase(), workspaceIDs)
 	if err != nil {

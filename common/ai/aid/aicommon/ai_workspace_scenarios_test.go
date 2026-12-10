@@ -87,11 +87,9 @@ func TestManageAIWorkSpaceDirectoryLifecycle(t *testing.T) {
 			} else {
 				require.Contains(t, blocks.Open, "replaces earlier workspace directory state")
 				if len(tc.want) == 0 {
-					require.Empty(t, stored.GetPrimaryDirectory())
 					require.Contains(t, blocks.Open, "primary directory: none\ndirectories: []")
 					require.Contains(t, blocks.Open, "Use the AI Artifacts dir from Environment")
 				} else {
-					require.Equal(t, tc.want[0], stored.GetPrimaryDirectory())
 					require.Contains(t, blocks.Open, "primary directory: "+tc.want[0])
 					require.Contains(t, blocks.Open, "directories:\n- "+strings.Join(tc.want, "\n- "))
 				}

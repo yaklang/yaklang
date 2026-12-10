@@ -63,8 +63,3 @@ func NotifyAIWorkSpaceChanged() {
 	aiWorkSpaceChanges.publish()
 	broadcastData.Call(AIWorkSpaceBroadcastType, map[string]string{"action": "changed"})
 }
-
-// NotifyAIWorkSpaceBindingChanged runs after the session binding write completes.
-func NotifyAIWorkSpaceBindingChanged() {
-	NotifyAIWorkSpaceChanged()
-}

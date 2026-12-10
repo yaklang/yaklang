@@ -177,10 +177,7 @@ func (c *Config) refreshAIWorkSpaceFromDB(dbProvider func() *gorm.DB) {
 // session already has a durable runtime row. Before that row exists, normal
 // session initialization persists the current Timeline including the mutation.
 func (c *Config) saveAIWorkSpaceTimeline() {
-	if c == nil || c.Timeline == nil || c.PersistentSessionId == "" {
-		return
-	}
-	if c.DatabaseRecordID == 0 {
+	if c == nil || c.Timeline == nil || c.PersistentSessionId == "" || c.DatabaseRecordID == 0 {
 		return
 	}
 	db := c.GetDB()

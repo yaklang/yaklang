@@ -31,10 +31,6 @@ var manageWorkspaceAction = &reactloops.LoopAction{
 	NativeOptions: workspaceActionOptions(true),
 	ActionHandler: func(loop *reactloops.ReActLoop, action *aicommon.Action, op *reactloops.LoopActionHandlerOperator) {
 		defer op.Continue()
-		if loop.IsSubAgent() {
-			op.Feedback("workspace management is only available to the top-level agent")
-			return
-		}
 		cfg, ok := loop.GetConfig().(*aicommon.Config)
 		if !ok {
 			op.Feedback("workspace management is unavailable")

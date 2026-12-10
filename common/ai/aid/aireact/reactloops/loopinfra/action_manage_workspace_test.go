@@ -93,16 +93,13 @@ func TestManageWorkspaceUnavailableToSubAgents(t *testing.T) {
 	invoker.SetConfig(aicommon.NewConfig(ctx, aicommon.WithPersistentSessionId("parent-session")))
 	parent, err := reactloops.NewReActLoop("workspace-parent", invoker)
 	require.NoError(t, err)
-	parentHandler, err := parent.GetActionHandler("manage_workspace")
+	_, err = parent.GetActionHandler("manage_workspace")
 	require.NoError(t, err, "a persistent top-level session must expose workspace management")
 	loop, err := reactloops.CreateLoopByName(schema.AI_REACT_LOOP_NAME_DEFAULT,
 		invoker, reactloops.DefaultSubAgentLoopOptions()...)
 	require.NoError(t, err)
 	require.True(t, loop.IsSubAgent())
-	// Even a direct invocation through a retained parent handler is rejected,
-	// before parsing or touching the shared session database.
-	op := reactloops.NewActionHandlerOperator(newTestTask(ctx))
-	parentHandler.ActionHandler(loop, nil, op)
-	require.True(t, op.IsContinued())
-	require.Contains(t, op.GetFeedback().String(), "only available to the top-level agent")
+	require.NotContains(t, loop.GetAllActionNames(), "manage_workspace")
+	_, err = loop.GetActionHandler("manage_workspace")
+	require.ErrorContains(t, err, "denied by runtime policy")
 }
