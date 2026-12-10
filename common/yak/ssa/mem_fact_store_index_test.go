@@ -90,3 +90,32 @@ func TestMemFactStoreIncrementalIndexesKeepOrderAndUpdates(t *testing.T) {
 
 	require.EqualValues(t, 1, store.memIndexRebuilds)
 }
+
+// ForEachOpByFunc must walk the function bucket in place. Converting a whole
+// image calls it once per function, so copying every op turns into gigabytes
+// of garbage; the callback must also be able to stop at the first match.
+func TestMemFactStoreForEachOpByFuncVisitsInPlace(t *testing.T) {
+	store := newMemFactStore(ProgramCacheMemory, "mem-index-foreach", nil)
+	store.RecordOp(memTestOp(20, int64(ssadb.MemOpLoad), 0, 200, 7))
+	store.RecordOp(memTestOp(21, int64(ssadb.MemOpStore), 0, 201, 7))
+	store.RecordOp(memTestOp(22, int64(ssadb.MemOpLoad), 0, 202, 8))
+
+	seen := make(map[int64]bool)
+	store.ForEachOpByFunc(7, func(op *ssadb.IrMemOp) bool {
+		seen[op.SiteID] = true
+		return true
+	})
+	require.Equal(t, map[int64]bool{20: true, 21: true}, seen)
+
+	visited := 0
+	store.ForEachOpByFunc(7, func(op *ssadb.IrMemOp) bool {
+		visited++
+		return false
+	})
+	require.Equal(t, 1, visited, "returning false must stop the walk")
+
+	store.ForEachOpByFunc(9, func(op *ssadb.IrMemOp) bool {
+		t.Fatalf("unexpected op for unknown function: %+v", op)
+		return true
+	})
+}
