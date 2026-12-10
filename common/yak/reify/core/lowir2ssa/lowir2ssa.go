@@ -311,7 +311,9 @@ func writesPointer(program *ssa.Program, function *ssa.Function) bool {
 			sites[instructionID] = true
 		}
 	}
-	for _, op := range program.MemFacts().AllOps() {
+	// The function bucket is already ordered and needs no copy of the whole
+	// fact store, unlike AllOps which sorts every operation on each call.
+	for _, op := range program.MemFacts().OpsByFunc(function.GetId()) {
 		if op == nil || !sites[op.SiteID] || ssadb.MemOpKind(op.OpKind) != ssadb.MemOpStore || op.AuxValueID <= 0 {
 			continue
 		}
@@ -352,6 +354,20 @@ func relinkCallees(program *ssa.Program, functions []*ssa.Function, names []stri
 			bodies[names[index]] = function
 		}
 	}
+	// A hot callee is examined once: every predicate either walks the body or
+	// queries the fact store.
+	pointerCache := make(map[int64]bool)
+	writesCache := make(map[int64]bool)
+	voidCache := make(map[int64]bool)
+	memo := func(cache map[int64]bool, body *ssa.Function, compute func(*ssa.Function) bool) bool {
+		id := body.GetId()
+		if value, ok := cache[id]; ok {
+			return value
+		}
+		value := compute(body)
+		cache[id] = value
+		return value
+	}
 	for _, function := range functions {
 		for _, blockID := range function.Blocks {
 			block, ok := function.GetBasicBlockByID(blockID)
@@ -372,7 +388,9 @@ func relinkCallees(program *ssa.Program, functions []*ssa.Function, names []stri
 					continue
 				}
 				if body := bodies[target.GetName()]; body != nil && body != target {
-					if returnsPointer(body) || writesPointer(program, body) || (returnsVoid(body) && len(body.Params) > 0) {
+					if memo(pointerCache, body, returnsPointer) ||
+						memo(writesCache, body, func(body *ssa.Function) bool { return writesPointer(program, body) }) ||
+						(memo(voidCache, body, returnsVoid) && len(body.Params) > 0) {
 						call.Method = body.GetId()
 					}
 				}
