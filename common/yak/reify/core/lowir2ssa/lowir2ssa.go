@@ -2599,6 +2599,15 @@ func (c *converter) emitJump(instruction core.Instruction) {
 			c.builder.EmitReturn(nil)
 			return
 		}
+		// A switch dispatches through a table of targets. The target is not a
+		// callee, and filling it with the current parameters produces a call
+		// with the function's whole argument list. Keep the dispatch visible
+		// as a diagnostic until the switch can be reconstructed.
+		if c.jumpTableTarget(instruction.Operands[0]) {
+			c.addDiagnostic("lowir2ssa-jump-table", fmt.Sprintf("jump at 0x%x is an unresolved jump-table dispatch", instruction.Address))
+			c.builder.EmitReturn(nil)
+			return
+		}
 		if target := c.tailTarget(instruction.Operands[0]); target != nil {
 			c.emitTailCall(instruction, target)
 			return
@@ -2606,6 +2615,180 @@ func (c *converter) emitJump(instruction core.Instruction) {
 	}
 	c.addDiagnostic("lowir2ssa-incomplete-jump", fmt.Sprintf("jump at 0x%x has no resolved target", instruction.Address))
 	c.builder.EmitReturn(nil)
+}
+
+// jumpTableTarget reports an indirect target that comes from a scaled table
+// access, the shape a switch compiler emits. It follows copies, casts and
+// register reads, but only through the data path; a plain load from a GOT slot
+// or a vtable slot is not a jump table.
+func (c *converter) jumpTableTarget(operand core.Operand) bool {
+	if operand.Kind != core.OperandValue {
+		return false
+	}
+	return c.isJumpTableValue(operand.Value, 0)
+}
+
+func (c *converter) isJumpTableValue(id core.ValueID, depth int) bool {
+	if id == 0 || depth > 16 {
+		return false
+	}
+	instruction, ok := c.defs[id]
+	if !ok {
+		return false
+	}
+	switch instruction.Kind {
+	case core.OpCopy, core.OpSignExtend, core.OpZeroExtend, core.OpTruncate:
+		for _, operand := range instruction.Operands {
+			if operand.Kind == core.OperandValue && c.isJumpTableValue(operand.Value, depth+1) {
+				return true
+			}
+		}
+	case core.OpReadRegister:
+		if register, ok := c.readRegisterName(instruction); ok {
+			if write, ok := c.lastRegisterWrite(instruction, register); ok {
+				return c.isJumpTableValue(write, depth+1)
+			}
+		}
+	case core.OpLoad:
+		if len(instruction.Operands) > 0 {
+			return c.hasScaledTableAddress(instruction.Operands[0], depth+1)
+		}
+	case core.OpAdd:
+		if c.hasScaledTableAddress(core.Operand{Kind: core.OperandValue, Value: id}, depth+1) {
+			return true
+		}
+		for _, operand := range instruction.Operands {
+			if operand.Kind == core.OperandValue && c.isJumpTableValue(operand.Value, depth+1) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (c *converter) hasScaledTableAddress(operand core.Operand, depth int) bool {
+	if operand.Kind != core.OperandValue || depth > 16 {
+		return false
+	}
+	instruction, ok := c.defs[operand.Value]
+	if !ok {
+		return false
+	}
+	switch instruction.Kind {
+	case core.OpCopy, core.OpSignExtend, core.OpZeroExtend, core.OpTruncate:
+		for _, item := range instruction.Operands {
+			if item.Kind == core.OperandValue && c.hasScaledTableAddress(item, depth+1) {
+				return true
+			}
+		}
+	case core.OpReadRegister:
+		if register, ok := c.readRegisterName(instruction); ok {
+			if write, ok := c.lastRegisterWrite(instruction, register); ok {
+				return c.hasScaledTableAddress(core.Operand{Kind: core.OperandValue, Value: write}, depth+1)
+			}
+		}
+	case core.OpAdd:
+		for _, item := range instruction.Operands {
+			if item.Kind == core.OperandValue && c.scaledIndex(item.Value, depth+1) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (c *converter) scaledIndex(id core.ValueID, depth int) bool {
+	if id == 0 || depth > 16 {
+		return false
+	}
+	instruction, ok := c.defs[id]
+	if !ok {
+		return false
+	}
+	switch instruction.Kind {
+	case core.OpCopy, core.OpSignExtend, core.OpZeroExtend, core.OpTruncate:
+		for _, operand := range instruction.Operands {
+			if operand.Kind == core.OperandValue && c.scaledIndex(operand.Value, depth+1) {
+				return true
+			}
+		}
+	case core.OpMul:
+		constants := 0
+		for _, operand := range instruction.Operands {
+			if c.isConstantOperand(operand) {
+				constants++
+			}
+		}
+		return constants == 1
+	case core.OpShl:
+		if len(instruction.Operands) >= 2 && c.isConstantOperand(instruction.Operands[1]) {
+			shift := c.constantOperandValue(instruction.Operands[1])
+			return shift >= 1 && shift <= 4
+		}
+	}
+	return false
+}
+
+func (c *converter) isConstantOperand(operand core.Operand) bool {
+	if operand.Kind == core.OperandConstant {
+		return true
+	}
+	if operand.Kind != core.OperandValue {
+		return false
+	}
+	definition, ok := c.defs[operand.Value]
+	return ok && definition.Kind == core.OpConstant
+}
+
+func (c *converter) constantOperandValue(operand core.Operand) uint64 {
+	if operand.Kind == core.OperandConstant {
+		return literalUint64(operand.Literal)
+	}
+	if operand.Kind == core.OperandValue {
+		if definition, ok := c.defs[operand.Value]; ok && definition.Kind == core.OpConstant && len(definition.Operands) > 0 {
+			return c.constantOperandValue(definition.Operands[0])
+		}
+	}
+	return 0
+}
+
+func (c *converter) readRegisterName(instruction core.Instruction) (string, bool) {
+	if len(instruction.Operands) == 0 {
+		return "", false
+	}
+	view := c.registerView(instruction.Operands[0].Name, instruction.Operands[0].Type.Bits)
+	return view.canonical, view.canonical != ""
+}
+
+// lastRegisterWrite finds the write that reaches a read at instruction. Blocks
+// are converted out of order, so the answer is the latest write by address
+// before the read, not the last write visited by the converter.
+func (c *converter) lastRegisterWrite(read core.Instruction, register string) (core.ValueID, bool) {
+	var (
+		best   core.Instruction
+		result core.ValueID
+		found  bool
+	)
+	for _, block := range c.sourceFunction.Blocks {
+		for _, instruction := range block.Instructions {
+			if instruction.Kind != core.OpWriteRegister || len(instruction.Operands) < 2 {
+				continue
+			}
+			// A write at the same address follows the read in the same
+			// instruction, so it is not the value the read observes.
+			if instruction.Address >= read.Address {
+				continue
+			}
+			view := c.registerView(instruction.Operands[0].Name, instruction.Operands[0].Type.Bits)
+			if view.canonical != register {
+				continue
+			}
+			if !found || instruction.Address >= best.Address {
+				best, result, found = instruction, instruction.Operands[1].Value, true
+			}
+		}
+	}
+	return result, found && result != 0
 }
 
 // operandAddress reads the literal address of a constant operand.

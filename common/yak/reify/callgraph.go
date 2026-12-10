@@ -136,6 +136,31 @@ func CallGraphDetailed(ctx context.Context, artifact *core.Artifact, options Cal
 	return result, nil
 }
 
+// importAtSlot joins a GOT/IAT slot to its import. The PE import table is
+// authoritative for a PE slot; a relocation covers ELF and a loader that
+// records the slot on the imported symbol.
+func importAtSlot(artifact *core.Artifact, slot uint64) (string, uint64) {
+	if artifact == nil || artifact.Image == nil || slot == 0 {
+		return "", 0
+	}
+	if name := artifact.Image.IATSlots[slot]; name != "" {
+		return importName(name), 0
+	}
+	if relocation, ok := artifact.Image.RelocationAt(slot); ok && relocation.Symbol != "" {
+		target := relocation.Value
+		if _, ok := artifact.Image.SectionAt(target); !ok {
+			target = 0
+		}
+		return importName(relocation.Symbol), target
+	}
+	for _, symbol := range artifact.Image.Symbols {
+		if symbol.Imported && symbol.Address == slot && symbol.Name != "" {
+			return importName(symbol.Name), 0
+		}
+	}
+	return "", 0
+}
+
 // importName drops the version suffix an ELF relocation may carry, so
 // strrchr@GLIBC_2.2.5 joins the dynsym entry strrchr.
 func importName(name string) string {
@@ -190,6 +215,22 @@ func callEdges(artifact *core.Artifact, scan *xref.Result) []CallEdge {
 						edge.Callee = relocation.Value
 					}
 				}
+			}
+			edges = append(edges, edge)
+			continue
+		}
+		// A tail jump through a GOT/IAT slot is an indirect tail call. The
+		// decoder reports the slot as a RIP-relative read, not as XrefJump,
+		// so the direct-jump branch above never sees it.
+		if isTailJump(ref.Instruction) && strings.Contains(ref.Instruction, "ptr [") {
+			name, target := importAtSlot(artifact, ref.To)
+			edge := CallEdge{
+				Caller: ref.FuncAddress, CallerName: ref.FuncName, Site: ref.From,
+				Instruction: ref.Instruction, Kind: "tail_call", Indirect: true,
+				Slot: ref.To, Callee: target, CalleeName: name,
+			}
+			if edge.CallerName == "" {
+				edge.CallerName = names[ref.FuncAddress]
 			}
 			edges = append(edges, edge)
 			continue

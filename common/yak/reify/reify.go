@@ -984,6 +984,14 @@ func pointerReader(artifact *core.Artifact) func(uint64, uint16) (uint64, bool) 
 		if width != 4 && width != 8 {
 			return 0, false
 		}
+		// An IAT slot holds an ILT RVA before the loader runs. That RVA is not
+		// a function address; keep the slot itself so the renderer can join it
+		// to the import name.
+		if artifact.Image.IATSlots != nil {
+			if _, ok := artifact.Image.IATSlots[address]; ok {
+				return address, true
+			}
+		}
 		// A relative relocation writes this slot before the program runs, and the
 		// file holds zero there. The relocated value is the one the program reads.
 		if relocation, ok := artifact.Image.RelocationAt(address); ok && relocation.Value != 0 {

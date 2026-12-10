@@ -84,6 +84,10 @@ type Image struct {
 	// IAT is the import address table. A PE may leave directory entry 12 at
 	// zero while its import descriptors still name a usable table.
 	IAT *IATInfo `json:"iat,omitempty"`
+	// IATSlots maps an import address table slot VA to the imported name.
+	// A PE stores an ILT RVA in that slot before the loader writes the final
+	// address; resolving by slot keeps that RVA out of function pointers.
+	IATSlots map[uint64]string `json:"-"`
 
 	// Compact lazy indexes storing int32 indices into Symbols/Relocations so the
 	// index never duplicates full symbol.Symbol or Relocation values in memory.
