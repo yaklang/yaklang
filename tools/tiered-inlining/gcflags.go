@@ -3,11 +3,12 @@
 //
 // Design principle:
 //   - Keep Go's default inlining on ALL hot paths (std, runtime, YakVM, SSA
-//     core, SyntaxFlow VM, yaklib, antlr/v4 runtime, lowhttp, utils, codec).
-//   - Disable inlining (`-l`) ONLY on cold/generated/heavy-peripheral packages
-//     (ANTLR generated parsers, language *2ssa frontends, gRPC/AI/WSM/RPA/
-//     heavy 3rd-party libs) to cut __text, __gopclntab (inltree/pctab), and
-//     __rodata with ~0% runtime overhead.
+//     core, SyntaxFlow VM, yaklib, antlr/v4 runtime, lowhttp, utils, pcapx,
+//     bin-parser, ai/ytoken, ai/rag/hnsw).
+//   - Disable inlining (`-l`) ONLY on cold/generated/peripheral packages
+//     (ANTLR generated parsers, language *2ssa frontends, gRPC, WSM, RPA,
+//     crawler, openapi, heavy 3rd-party libs) to cut .text, .gopclntab, and
+//     .rodata with zero hot-path runtime regression.
 //
 // Besides printing flags, the tool exposes a verification gate that keeps the
 // profile honest:
@@ -25,43 +26,13 @@ import (
 
 // Profiles maps tiered-inlining profile names to package patterns that receive `-l`.
 var Profiles = map[string][]string{
-	// tierA: Ultra-conservative — only generated ANTLR parsers + 7 heavy cold 3rd-party libs.
-	// Inert rules are removed: every pattern must match at least one linked package
+	// on: Verified cold/generated/peripheral package set (28 patterns).
+	// Hot paths (std, runtime, yakvm, ssa, ssaapi, sfvm, yaklib, antlr/v4,
+	// utils, pcapx, bin-parser, ai/ytoken, ai/rag/hnsw) stay at default inlining.
+	// Every pattern must match at least one linked package in the full build
 	// (enforced by --check-profiles in continuous CI).
-	"tierA": {
-		"github.com/yaklang/yaklang/common/yak/csharp/parser",
-		"github.com/yaklang/yaklang/common/yak/rust/parser",
-		"github.com/yaklang/yaklang/common/yak/php/parser",
-		"github.com/yaklang/yaklang/common/yak/java/parser",
-		"github.com/yaklang/yaklang/common/yak/cpp/parser",
-		"github.com/yaklang/yaklang/common/yak/kotlin/parser",
-		"github.com/yaklang/yaklang/common/yak/scala/parser",
-		"github.com/yaklang/yaklang/common/yak/python/parser",
-		"github.com/yaklang/yaklang/common/yak/antlr4go/parser",
-		"github.com/yaklang/yaklang/common/yak/antlr4c/parser",
-		"github.com/yaklang/yaklang/common/yak/antlr4yak/parser",
-		"github.com/yaklang/yaklang/common/yak/antlr4nasl/parser",
-		"github.com/yaklang/yaklang/common/yak/antlr4Lua/parser",
-		"github.com/yaklang/yaklang/common/syntaxflow/sf",
-		"github.com/yaklang/yaklang/common/suricata/parser",
-		"github.com/yaklang/yaklang/common/yak/typescript/frontend/ast",
-		"github.com/xuri/excelize/v2/...",
-		"github.com/go-rod/rod/...",
-		"github.com/russross/blackfriday/v2/...",
-		"github.com/yaklang/javajive/...",
-		"github.com/yaklang/yaklang/common/lowtun/netstack/gvisor/...",
-		"google.golang.org/grpc/...",
-		"github.com/gopacket/gopacket/...",
-	},
-
-	// tierB: Recommended — tierA + cold language frontends (*2ssa) and peripheral
-	// feature packages (gRPC, WSM, RPA, crawler, openapi, etc.).
-	// Hot paths (std, yakvm, ssa, ssaapi, sfvm, yaklib, antlr/v4, lowhttp, utils,
-	// bin-parser, ai/ytoken, ai/rag/hnsw, pcapx) stay at default inlining.
-	// Empirically regressing packages (bin-parser, ai/..., sarif/...) and inert
-	// rules (antlr4JS/parser, vulinbox/...) are deliberately NOT listed.
-	"tierB": {
-		// tierA
+	"on": {
+		// generated ANTLR parsers & cold language frontends (*2ssa)
 		"github.com/yaklang/yaklang/common/yak/csharp/...",
 		"github.com/yaklang/yaklang/common/yak/rust/...",
 		"github.com/yaklang/yaklang/common/yak/php/...",
@@ -78,6 +49,7 @@ var Profiles = map[string][]string{
 		"github.com/yaklang/yaklang/common/syntaxflow/sf",
 		"github.com/yaklang/yaklang/common/suricata/parser",
 		"github.com/yaklang/yaklang/common/yak/typescript/frontend/ast",
+		// heavy cold third-party / vendored libraries
 		"github.com/xuri/excelize/v2/...",
 		"github.com/go-rod/rod/...",
 		"github.com/russross/blackfriday/v2/...",
@@ -95,18 +67,15 @@ var Profiles = map[string][]string{
 }
 
 // ProfilePatterns returns the ordered package patterns that receive `-l` for the
-// requested profile. `off`/`default`/empty return nil.
+// requested profile. `off`/`default`/`none`/empty return nil.
 func ProfilePatterns(profile string) ([]string, error) {
-	p := strings.TrimSpace(profile)
-	if p == "" || p == "off" || p == "default" {
+	p := strings.ToLower(strings.TrimSpace(profile))
+	if p == "" || p == "off" || p == "default" || p == "none" {
 		return nil, nil
-	}
-	if p == "all" {
-		return []string{"all"}, nil
 	}
 	pkgs, ok := Profiles[p]
 	if !ok {
-		return nil, fmt.Errorf("unknown tiered-inlining profile %q (supported: off, tierA, tierB, all)", profile)
+		return nil, fmt.Errorf("unknown tiered-inlining profile %q (supported: on, off)", profile)
 	}
 	out := make([]string, len(pkgs))
 	copy(out, pkgs)
@@ -140,7 +109,7 @@ func SplitTags(raw string) []string {
 }
 
 func main() {
-	profile := flag.String("profile", "tierB", "profile name: off, tierA, tierB, all")
+	profile := flag.String("profile", "on", "profile name: on, off")
 	checkProfiles := flag.Bool("check-profiles", false, "verify every profile pattern matches packages linked into the target binary")
 	tags := flag.String("tags", "", "build tags for --check-profiles, e.g. gzip_embed or gzip_embed,irify_exclude")
 	target := flag.String("target", "./common/yak/cmd", "target package for --check-profiles")

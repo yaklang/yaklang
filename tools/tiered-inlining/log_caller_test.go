@@ -1,4 +1,4 @@
-package sarif
+package main
 
 import (
 	"bytes"
@@ -14,26 +14,20 @@ import (
 	"github.com/yaklang/yaklang/common/utils"
 )
 
-// This file is a permanent anchor for tiered-inlining (`-gcflags="<pkg>=-l"`)
-// builds: disabling inlining must never change the file:line attribution of
-// `log.*` calls or the frames captured by `utils.ErrorStack`. The same test is
-// also executed twice by tools/tiered-inlining/anchor_test.go (default vs -l)
-// and the normalized output must be byte-identical.
+// Permanent anchor for tiered-inlining (`-gcflags="<pkg>=-l"`) builds:
+// disabling inlining must never change the file:line attribution of `log.*`
+// calls or the frames captured by `utils.ErrorStack`. Executed twice by
+// TestLogCallerStabilityUnderNoinline (default vs -l) and compared
+// byte-for-byte.
 
-var ansiEscapeRE = regexp.MustCompile(`\x1b\[[0-9;]*[A-Za-z]`)
-var callerPrefixRE = regexp.MustCompile(`\[([A-Za-z0-9_.\-]+):(\d+)\]\s+(.*)$`)
+var (
+	ansiEscapeRE   = regexp.MustCompile(`\x1b\[[0-9;]*[A-Za-z]`)
+	callerPrefixRE = regexp.MustCompile(`\[([A-Za-z0-9_.\-]+):(\d+)\]\s+(.*)$`)
+)
 
-func logDirectInfo() {
-	log.Info("inlining-direct-info")
-}
-
-func logDirectWarn() {
-	log.Warn("inlining-direct-warn")
-}
-
-func logDirectErrorf() {
-	log.Errorf("inlining-direct-errorf %d", 42)
-}
+func logDirectInfo()   { log.Info("inlining-direct-info") }
+func logDirectWarn()   { log.Warn("inlining-direct-warn") }
+func logDirectErrorf() { log.Errorf("inlining-direct-errorf %d", 42) }
 
 func logHelperInner() {
 	log.Info("inlining-helper-info")
@@ -41,20 +35,16 @@ func logHelperInner() {
 	log.Errorf("inlining-helper-errorf %d", 7)
 }
 
-func logHelperOuter() {
-	logHelperInner()
-}
+func logHelperOuter() { logHelperInner() }
 
 func stackHelperInner() string {
 	return utils.ErrorStack(errors.New("inlining-stack-boom")).Error()
 }
 
-func stackHelperOuter() string {
-	return stackHelperInner()
-}
+func stackHelperOuter() string { return stackHelperInner() }
 
-func normalizeStackPaths(stack, sarifDir string) string {
-	stack = strings.ReplaceAll(stack, sarifDir, "<SARIF_DIR>")
+func normalizeStackPaths(stack, pkgDir string) string {
+	stack = strings.ReplaceAll(stack, pkgDir, "<PKG_DIR>")
 	return strings.ReplaceAll(stack, "\r\n", "\n")
 }
 
@@ -92,17 +82,14 @@ func parseCallerObservations(t *testing.T, raw string) []callerObservation {
 	return observations
 }
 
-// TestLogCallerInliningStability is executed by tools/tiered-inlining as both
-// the default and the `-gcflags=<sarif>=-l` build. It prints deterministic,
-// normalized observations so the two runs can be compared byte-for-byte.
+// TestLogCallerInliningStability is executed by TestLogCallerStabilityUnderNoinline
+// as both the default and `-gcflags=<pkg>=-l` builds, printing deterministic
+// observations so the two runs can be compared byte-for-byte.
 func TestLogCallerInliningStability(t *testing.T) {
 	previousLevel := log.GetLevel()
 	buf := &bytes.Buffer{}
 	log.DefaultLogger.SetOutput(buf)
 	t.Cleanup(func() {
-		// The logger intentionally has no public getter for its current
-		// destination, so discard instead of pointing it back at the hijacking
-		// writer (which would recurse). This package's other tests do not log.
 		log.DefaultLogger.SetOutput(io.Discard)
 		log.SetLevel(previousLevel)
 	})
@@ -130,16 +117,14 @@ func TestLogCallerInliningStability(t *testing.T) {
 		if observed.Msg != want {
 			t.Errorf("log line %d message = %q, want %q", i, observed.Msg, want)
 		}
-		if observed.File != "log_caller_inlining_test" {
-			t.Errorf("log line %d caller file = %q, want log_caller_inlining_test", i, observed.File)
+		if observed.File != "log_caller_test" {
+			t.Errorf("log line %d caller file = %q, want log_caller_test", i, observed.File)
 		}
 		if observed.Line == "" || observed.Line == "0" {
 			t.Errorf("log line %d caller line = %q, want a non-zero line", i, observed.Line)
 		}
 	}
 
-	// Helper-wrapped calls must still attribute to the helper's call site,
-	// never to log.go or "???".
 	helperLines := map[string]struct{}{}
 	for _, observed := range observations[3:] {
 		helperLines[observed.Line] = struct{}{}
@@ -155,25 +140,23 @@ func TestLogCallerInliningStability(t *testing.T) {
 		t.Errorf("direct log calls collapsed to %d caller line(s), want 3 distinct call sites", len(directLines))
 	}
 
-	// utils.ErrorStack must keep the helper frame and its file:line attribution.
 	_, testFile, _, _ := runtime.Caller(0)
-	sarifDir := testFile
-	if idx := strings.LastIndex(sarifDir, "/"); idx >= 0 {
-		sarifDir = sarifDir[:idx]
+	pkgDir := testFile
+	if idx := strings.LastIndex(pkgDir, "/"); idx >= 0 {
+		pkgDir = pkgDir[:idx]
 	}
-	stack := normalizeStackPaths(stackHelperOuter(), sarifDir)
+	stack := normalizeStackPaths(stackHelperOuter(), pkgDir)
 	for _, want := range []string{
 		"panic: inlining-stack-boom",
 		"stack trace:",
 		"stackHelperOuter",
-		"<SARIF_DIR>/log_caller_inlining_test.go:",
+		"<PKG_DIR>/log_caller_test.go:",
 	} {
 		if !strings.Contains(stack, want) {
 			t.Errorf("ErrorStack output is missing %q:\n%s", want, stack)
 		}
 	}
 
-	// Deterministic output consumed by the default-vs-`-l` parity test.
 	for _, observed := range observations {
 		fmt.Printf("CALLER|%s|%s|%s|%s\n", observed.Level, observed.File, observed.Line, observed.Msg)
 	}

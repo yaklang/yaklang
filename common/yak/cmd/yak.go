@@ -96,7 +96,7 @@ var (
 	buildTime  string
 	goVersion  string
 	// inliningProfile records the tiered-inlining profile used to build this
-	// binary, stamped via `-ldflags "-X main.inliningProfile=tierB"`.
+	// binary, stamped via `-ldflags "-X main.inliningProfile=on"`.
 	// `go version -m` cannot be used for this: repeated -gcflags arguments are
 	// truncated to the last one, so `yak version` self-reports the profile.
 	inliningProfile = "default"

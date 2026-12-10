@@ -2,84 +2,176 @@ package main
 
 import (
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"gopkg.in/yaml.v3"
 )
 
-// TestEssentialWorkflowAnchorsTieredInlining keeps the CI wiring honest: a PR
-// that changes tools/tiered-inlining must trigger Essential Tests, the anchors
-// must actually run, and --check-profiles must be a blocking gate.
-func TestEssentialWorkflowAnchorsTieredInlining(t *testing.T) {
-	root := moduleRoot(t)
-	path := filepath.Join(root, ".github", "workflows", "essential-tests.yml")
+type workflowStep struct {
+	Name            string            `yaml:"name"`
+	Env             map[string]string `yaml:"env"`
+	Run             string            `yaml:"run"`
+	ContinueOnError any               `yaml:"continue-on-error"`
+}
+
+type workflowJob struct {
+	Needs           any            `yaml:"needs"`
+	ContinueOnError any            `yaml:"continue-on-error"`
+	Steps           []workflowStep `yaml:"steps"`
+}
+
+type workflowDoc struct {
+	On struct {
+		PullRequest struct {
+			Paths []string `yaml:"paths"`
+		} `yaml:"pull_request"`
+	} `yaml:"on"`
+	Jobs map[string]workflowJob `yaml:"jobs"`
+}
+
+func loadWorkflowDoc(t *testing.T, rel string) workflowDoc {
+	t.Helper()
+	path := filepath.Join(moduleRoot(t), rel)
 	data, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("read %s: %v", path, err)
 	}
-	workflow := string(data)
+	var doc workflowDoc
+	if err := yaml.Unmarshal(data, &doc); err != nil {
+		t.Fatalf("parse %s: %v", path, err)
+	}
+	return doc
+}
 
-	// 1. `tools/**` must trigger Essential Tests on pull_request.
-	pullRequestIdx := strings.Index(workflow, "pull_request:")
-	if pullRequestIdx < 0 {
-		t.Fatal("essential-tests.yml has no pull_request trigger")
-	}
-	pullRequest := workflow[pullRequestIdx:]
-	if next := strings.Index(pullRequest[1:], "\non:"); next >= 0 {
-		pullRequest = pullRequest[:next+2]
-	}
-	if !strings.Contains(pullRequest, `- "tools/**"`) {
-		t.Errorf("essential-tests.yml pull_request.paths is missing %q", `- "tools/**"`)
-	}
+// TestEssentialWorkflowAnchorsTieredInlining keeps the CI wiring honest: a PR
+// that changes tools/tiered-inlining must trigger Essential Tests, the anchors
+// must run as a blocking gate, and essential-tests-gate must require them.
+func TestEssentialWorkflowAnchorsTieredInlining(t *testing.T) {
+	doc := loadWorkflowDoc(t, ".github/workflows/essential-tests.yml")
 
-	// 2. The anchor job exists and runs both the unit tests and the gate.
-	job := jobBlock(t, workflow, "tiered-inlining-anchors:")
-	if !strings.Contains(job, "go test") || !strings.Contains(job, "./tools/tiered-inlining/...") {
-		t.Errorf("tiered-inlining-anchors does not run go test on ./tools/tiered-inlining/...:\n%s", job)
-	}
-	if !strings.Contains(job, "--check-profiles") {
-		t.Errorf("tiered-inlining-anchors does not run --check-profiles:\n%s", job)
-	}
-
-	// 3. --check-profiles must NOT be advisory anymore: the step that runs it,
-	// and the job as a whole, may not contain continue-on-error.
-	if strings.Contains(job, "continue-on-error") {
-		t.Errorf("tiered-inlining-anchors must be a blocking gate, found continue-on-error:\n%s", job)
-	}
-	for _, step := range strings.Split(job, "- name:")[1:] {
-		if strings.Contains(step, "--check-profiles") && strings.Contains(step, "continue-on-error") {
-			t.Errorf("--check-profiles step must block CI, found continue-on-error:\n%s", step)
+	hasToolsPath := false
+	for _, p := range doc.On.PullRequest.Paths {
+		if strings.TrimSpace(p) == "tools/**" {
+			hasToolsPath = true
+			break
 		}
 	}
-
-	// 4. The exploratory semantic-diff harness is not part of this commit.
-	if strings.Contains(workflow, "semantic_diff_gate.sh") {
-		t.Error("essential-tests.yml still references the exploratory semantic_diff_gate.sh")
+	if !hasToolsPath {
+		t.Errorf("essential-tests.yml pull_request.paths is missing %q (got %v)", "tools/**", doc.On.PullRequest.Paths)
 	}
 
-	// 5. The job must be wired into the aggregate gate as a requirement.
-	gate := jobBlock(t, workflow, "essential-tests-gate:")
-	if !strings.Contains(gate, "tiered-inlining-anchors") {
-		t.Errorf("essential-tests-gate does not require tiered-inlining-anchors:\n%s", gate)
+	job, ok := doc.Jobs["tiered-inlining-anchors"]
+	if !ok {
+		t.Fatal("essential-tests.yml has no tiered-inlining-anchors job")
+	}
+	if job.ContinueOnError != nil {
+		t.Errorf("tiered-inlining-anchors must be a blocking gate, found continue-on-error=%v", job.ContinueOnError)
+	}
+
+	var ranTests, ranCheckProfiles bool
+	for _, step := range job.Steps {
+		if step.ContinueOnError != nil {
+			t.Errorf("tiered-inlining-anchors step %q must not set continue-on-error", step.Name)
+		}
+		if strings.Contains(step.Run, "go test") && strings.Contains(step.Run, "./tools/tiered-inlining/...") {
+			ranTests = true
+		}
+		if strings.Contains(step.Run, "--check-profiles") && strings.Contains(step.Run, "--profile=on") {
+			ranCheckProfiles = true
+		}
+	}
+	if !ranTests {
+		t.Error("tiered-inlining-anchors does not run go test on ./tools/tiered-inlining/...")
+	}
+	if !ranCheckProfiles {
+		t.Error("tiered-inlining-anchors does not run --check-profiles --profile=on")
+	}
+
+	gate, ok := doc.Jobs["essential-tests-gate"]
+	if !ok {
+		t.Fatal("essential-tests.yml has no essential-tests-gate job")
+	}
+	needs, ok := gate.Needs.([]any)
+	if !ok {
+		t.Fatalf("essential-tests-gate needs is not a sequence: %T", gate.Needs)
+	}
+	gateHasAnchors := false
+	for _, item := range needs {
+		if s, ok := item.(string); ok && s == "tiered-inlining-anchors" {
+			gateHasAnchors = true
+			break
+		}
+	}
+	if !gateHasAnchors {
+		t.Errorf("essential-tests-gate does not require tiered-inlining-anchors (needs=%v)", needs)
 	}
 }
 
-// jobBlock returns the YAML text of the job whose header is header, up to the
-// next top-level (2-space indented) job key.
-func jobBlock(t *testing.T, workflow, header string) string {
-	t.Helper()
-	idx := strings.Index(workflow, header)
-	if idx < 0 {
-		t.Fatalf("essential-tests.yml has no %q job", strings.TrimSuffix(header, ":"))
+// TestReleaseWorkflowInliningProfile verifies that reuse-build.yml passes
+// inputs.inlining_profile strictly as environment data, normalizes on/off, and
+// rejects unsupported or legacy tier names loudly.
+func TestReleaseWorkflowInliningProfile(t *testing.T) {
+	doc := loadWorkflowDoc(t, ".github/workflows/reuse-build.yml")
+	job, ok := doc.Jobs["build_and_upload_asset"]
+	if !ok {
+		t.Fatal("reuse-build.yml has no build_and_upload_asset job")
 	}
-	rest := workflow[idx:]
-	lines := strings.Split(rest, "\n")
-	for i := 1; i < len(lines); i++ {
-		line := lines[i]
-		// Jobs live under `jobs:` and are indented by exactly two spaces.
-		if len(line) > 2 && strings.HasPrefix(line, "  ") && line[2] != ' ' {
-			return strings.Join(lines[:i], "\n")
+
+	const inputExpr = "${{ inputs.inlining_profile }}"
+	var validate string
+	for _, step := range job.Steps {
+		if strings.Contains(step.Run, "inputs.inlining_profile") {
+			t.Fatalf("step %q interpolates inputs.inlining_profile directly into shell; pass it via env", step.Name)
+		}
+		if step.Env["REQUESTED_INLINING_PROFILE"] == inputExpr {
+			validate = step.Run
 		}
 	}
-	return rest
+	if validate == "" {
+		t.Fatal("reuse-build.yml is missing the tiered-inlining profile validation step")
+	}
+
+	bash, err := exec.LookPath("bash")
+	if err != nil {
+		t.Skip("bash is required to exercise the release workflow validation step")
+	}
+
+	for _, tc := range []struct{ name, value, want string }{
+		{"on", "on", "on"},
+		{"mixed-case", " ON ", "on"},
+		{"off", "off", "off"},
+		{"none", "none", "off"},
+		{"default", "default", "off"},
+		{"empty", "", "off"},
+		{"legacy-a", "tier" + "A", ""},
+		{"legacy-b", "tier" + "B", ""},
+		{"all", "all", ""},
+		{"multiline", "on\noff", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			envFile := filepath.Join(t.TempDir(), "github_env")
+			t.Setenv("GITHUB_ENV", filepath.ToSlash(envFile))
+			t.Setenv("REQUESTED_INLINING_PROFILE", tc.value)
+			out, err := exec.Command(bash, "-e", "-c", validate).CombinedOutput()
+			if tc.want == "" {
+				if err == nil || !strings.Contains(string(out), "Unsupported tiered-inlining profile") {
+					t.Fatalf("expected profile rejection, got %v: %s", err, out)
+				}
+				if _, err := os.Stat(envFile); !os.IsNotExist(err) {
+					t.Fatalf("rejected profile wrote GITHUB_ENV: %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("validating profile %q: %v: %s", tc.value, err, out)
+			}
+			got, err := os.ReadFile(envFile)
+			if err != nil || string(got) != "INLINING_PROFILE="+tc.want+"\n" {
+				t.Fatalf("GITHUB_ENV = %q (%v), want INLINING_PROFILE=%s", got, err, tc.want)
+			}
+		})
+	}
 }

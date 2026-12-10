@@ -131,32 +131,17 @@ func TestHotPathBidirectionalGuardCatchesViolations(t *testing.T) {
 	}
 
 	// The reverse-direction helper itself: a protected `...` pattern covers a
-	// narrower profile subpackage.
+	// narrower profile subpackage, while an exact pattern does not.
 	if !PatternCovers(pcapx+"/...", pcapx+"/pcapdb") {
 		t.Fatalf("PatternCovers(%q, %q) = false, want true", pcapx+"/...", pcapx+"/pcapdb")
+	}
+	if PatternCovers(pcapx, pcapx+"/arphandler") {
+		t.Fatal("PatternCovers must not treat an exact pattern as a prefix")
 	}
 
 	// Sanity: an unprotected peripheral package is still allowed.
 	if got := hotPathViolations("synthetic", []string{pkgPrefix + "openapi/..."}); len(got) != 0 {
 		t.Errorf("hot-path guard rejected legitimate cold pattern common/openapi/...: %v", got)
-	}
-}
-
-func TestPCAPXNotCoveredByProfiles(t *testing.T) {
-	const pcapx = "github.com/yaklang/yaklang/common/pcapx"
-	for name, pkgs := range Profiles {
-		for _, pkg := range pkgs {
-			if PatternCovers(pkg, pcapx) {
-				t.Errorf("profile %q pattern %q disables inlining on pcapx", name, pkg)
-			}
-		}
-	}
-	// Sanity check the helper itself.
-	if !PatternCovers("github.com/yaklang/yaklang/common/pcapx/...", pcapx+"/arphandler") {
-		t.Fatal("PatternCovers failed to match a wildcard child")
-	}
-	if PatternCovers("github.com/yaklang/yaklang/common/pcapx", pcapx+"/arphandler") {
-		t.Fatal("PatternCovers must not treat an exact pattern as a prefix")
 	}
 }
 
@@ -209,34 +194,40 @@ func TestProtectedHotPathsExist(t *testing.T) {
 }
 
 func TestGCFlagsFormatting(t *testing.T) {
-	for _, name := range []string{"tierA", "tierB"} {
-		flags, err := GCFlags(name)
-		if err != nil {
-			t.Fatalf("GCFlags(%q) failed: %v", name, err)
-		}
-		if len(flags) == 0 {
-			t.Fatalf("GCFlags(%q) returned empty slice", name)
-		}
-		for _, f := range flags {
-			if !strings.HasPrefix(f, "-gcflags=") || !strings.HasSuffix(f, "=-l") {
-				t.Errorf("unexpected flag format in %q: %q", name, f)
-			}
+	flags, err := GCFlags("on")
+	if err != nil {
+		t.Fatalf("GCFlags(on) failed: %v", err)
+	}
+	if len(flags) == 0 {
+		t.Fatal("GCFlags(on) returned empty slice")
+	}
+	for _, f := range flags {
+		if !strings.HasPrefix(f, "-gcflags=") || !strings.HasSuffix(f, "=-l") {
+			t.Errorf("unexpected flag format in on profile: %q", f)
 		}
 	}
 
-	offFlags, err := GCFlags("off")
-	if err != nil || len(offFlags) != 0 {
-		t.Fatalf("GCFlags(off) = (%v, %v), want (nil, nil)", offFlags, err)
+	for _, alias := range []string{"", "off", " OFF ", "default", "none"} {
+		offFlags, err := GCFlags(alias)
+		if err != nil || len(offFlags) != 0 {
+			t.Fatalf("GCFlags(%q) = (%v, %v), want (nil, nil)", alias, offFlags, err)
+		}
+	}
+
+	for _, bad := range []string{"tier" + "A", "tier" + "B", "all", "unknown"} {
+		if _, err := GCFlags(bad); err == nil {
+			t.Fatalf("GCFlags(%q) must be rejected (only on/off are supported)", bad)
+		}
 	}
 }
 
 func TestProfilePatternsCopyIsolation(t *testing.T) {
-	patterns, err := ProfilePatterns("tierA")
+	patterns, err := ProfilePatterns("on")
 	if err != nil {
 		t.Fatal(err)
 	}
 	patterns[0] = "mutated"
-	fresh, err := ProfilePatterns("tierA")
+	fresh, err := ProfilePatterns("on")
 	if err != nil {
 		t.Fatal(err)
 	}
