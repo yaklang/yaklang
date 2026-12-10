@@ -535,9 +535,11 @@ func TestPrepareImagesUsesResolvedEstimatorAndReportsUsage(t *testing.T) {
 				usageEvents = append(usageEvents, event)
 			}
 		}))
-	loop.requestModelConfig = &ypb.AIModelConfig{
-		ModelName: "org/GLM-5.3-Flash",
-		Provider:  &ypb.ThirdPartyApplicationConfig{Type: "openai"},
+	loop.requestAIBinding = &aicommon.PrimaryAICallbackBinding{
+		ModelConfig: &ypb.AIModelConfig{
+			ModelName: "org/GLM-5.3-Flash",
+			Provider:  &ypb.ThirdPartyApplicationConfig{Type: "openai"},
+		},
 	}
 	img := imageFixture(t, 1)
 	cfg.Timeline.PushTextWithImages(cfg.AcquireId(), "[screenshot]: current dialog", img)
