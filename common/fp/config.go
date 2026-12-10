@@ -3,18 +3,19 @@ package fp
 import (
 	"context"
 	"fmt"
-	"github.com/yaklang/yaklang/common/consts"
-	"github.com/yaklang/yaklang/common/log"
-	"github.com/yaklang/yaklang/common/yakgrpc/yakit"
-	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
 	"io/ioutil"
+	"slices"
 	"sync"
 	"time"
 
+	"github.com/yaklang/yaklang/common/consts"
 	"github.com/yaklang/yaklang/common/fp/fingerprint/parsers"
 	"github.com/yaklang/yaklang/common/fp/fingerprint/rule"
+	"github.com/yaklang/yaklang/common/log"
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/utils/hostsparser"
+	"github.com/yaklang/yaklang/common/yakgrpc/yakit"
+	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
 )
 
 type ConfigOption func(config *Config)
@@ -83,6 +84,9 @@ type Config struct {
 	// 禁用专门的 Web 指纹扫描
 	DisableWebFingerprint bool
 
+	// PreferVerifiedHTTP allows asset inventory to use a confirmed plaintext HTTP response without inspecting TLS.
+	PreferVerifiedHTTP bool
+
 	// 这个选项标志着，如果 Web 指纹检测中途已经检测出了某些指纹，也应该继续检测其他指纹
 	WebFingerprintUseAllRules bool
 
@@ -131,9 +135,10 @@ type Config struct {
 	DisableDefaultFingerprint    bool
 	DisableDefaultIotFingerprint bool
 
-	// once
-	fingerprintRulesOnce    sync.Once
-	webFingerprintRulesOnce sync.Once
+	matchConfigMu            sync.RWMutex // protects lazy fields copied for a match
+	fingerprintRulesOnce     sync.Once
+	webFingerprintRulesOnce  sync.Once
+	publishedWebRuleDefaults []*rule.FingerPrintRule
 
 	WebScanDisableConnPool bool // 是否禁用 Web 扫描的连接池，默认值为 false
 }
@@ -496,11 +501,83 @@ func (c *Config) Configure(ops ...ConfigOption) {
 	}
 }
 
+func (c *Config) copyForMatch() *Config {
+	c.matchConfigMu.RLock()
+	defer c.matchConfigMu.RUnlock()
+
+	// Share initialized rule data and the open-port map by reference. Keep
+	// the option slices separate and start with fresh lazy initialization.
+	return &Config{
+		TransportProtos:              slices.Clone(c.TransportProtos),
+		RarityMax:                    c.RarityMax,
+		ActiveMode:                   c.ActiveMode,
+		ProbeTimeout:                 c.ProbeTimeout,
+		ProbesMax:                    c.ProbesMax,
+		ProbesConcurrentMax:          c.ProbesConcurrentMax,
+		FingerprintRules:             c.FingerprintRules,
+		ServiceRuleStamp:             c.ServiceRuleStamp,
+		ServiceRuleStamped:           c.ServiceRuleStamped,
+		FingerprintDataSize:          c.FingerprintDataSize,
+		ForceEnableAllFingerprint:    c.ForceEnableAllFingerprint,
+		OnlyEnableWebFingerprint:     c.OnlyEnableWebFingerprint,
+		DisableWebFingerprint:        c.DisableWebFingerprint,
+		PreferVerifiedHTTP:           c.PreferVerifiedHTTP,
+		WebFingerprintUseAllRules:    c.WebFingerprintUseAllRules,
+		CrawlerMaxUrlCount:           c.CrawlerMaxUrlCount,
+		WebFingerprintRules:          slices.Clone(c.configuredWebRules()),
+		PoolSize:                     c.PoolSize,
+		Proxies:                      slices.Clone(c.Proxies),
+		EnableCache:                  c.EnableCache,
+		EnableDatabaseCache:          c.EnableDatabaseCache,
+		ExcludeHostsFilter:           c.ExcludeHostsFilter,
+		ExcludePortsFilter:           c.ExcludePortsFilter,
+		RuntimeId:                    c.RuntimeId,
+		DebugLog:                     c.DebugLog,
+		OpenPortGuardLimit:           c.OpenPortGuardLimit,
+		DisableOpenPortGuard:         c.DisableOpenPortGuard,
+		OpenPortSyncMap:              c.OpenPortSyncMap,
+		OnPortOpenCallback:           c.OnPortOpenCallback,
+		OnFinishedCallback:           c.OnFinishedCallback,
+		Ctx:                          c.Ctx,
+		DisableDefaultFingerprint:    c.DisableDefaultFingerprint,
+		DisableDefaultIotFingerprint: c.DisableDefaultIotFingerprint,
+		WebScanDisableConnPool:       c.WebScanDisableConnPool,
+	}
+}
+
+// configuredWebRules reads the custom rules. Hold matchConfigMu when the
+// config is shared. The exported field can include defaults after lazy load.
+func (c *Config) configuredWebRules() []*rule.FingerPrintRule {
+	rules := c.WebFingerprintRules
+	defaults := c.publishedWebRuleDefaults
+	n := len(defaults)
+	if n != 0 && len(rules) >= n && (&rules[0] == &defaults[0] || slices.Equal(rules[:n], defaults)) {
+		return rules[n:]
+	}
+	return rules
+}
+
+func (c *Config) webRulesForMatch(base *Config) []*rule.FingerPrintRule {
+	if c != base && !c.DisableDefaultFingerprint && !base.DisableDefaultFingerprint {
+		// A transport-only override can reuse the assembled rules.
+		base.matchConfigMu.RLock()
+		sameRules := slices.Equal(c.configuredWebRules(), base.configuredWebRules())
+		base.matchConfigMu.RUnlock()
+		if sameRules {
+			return base.GetWebFingerprintRules()
+		}
+	}
+	return c.GetWebFingerprintRules()
+}
+
 func (c *Config) GetWebFingerprintRules() []*rule.FingerPrintRule {
 	c.webFingerprintRulesOnce.Do(func() {
 		if !c.DisableDefaultFingerprint {
 			webFingerprintRules, _ := GetDefaultWebFingerprintRules()
-			c.WebFingerprintRules = append(webFingerprintRules, c.WebFingerprintRules...)
+			c.matchConfigMu.Lock()
+			defer c.matchConfigMu.Unlock()
+			c.WebFingerprintRules = append(slices.Clip(webFingerprintRules), c.WebFingerprintRules...)
+			c.publishedWebRuleDefaults = c.WebFingerprintRules[:len(webFingerprintRules)]
 		}
 	})
 
@@ -510,7 +587,10 @@ func (c *Config) GetWebFingerprintRules() []*rule.FingerPrintRule {
 func (c *Config) GetFingerprintRules() map[*NmapProbe][]*NmapMatch {
 	c.fingerprintRulesOnce.Do(func() {
 		if len(c.FingerprintRules) <= 0 {
-			c.FingerprintRules, _ = GetDefaultNmapServiceProbeRules()
+			rules, _ := GetDefaultNmapServiceProbeRules()
+			c.matchConfigMu.Lock()
+			c.FingerprintRules = rules
+			c.matchConfigMu.Unlock()
 		}
 	})
 
@@ -723,6 +803,12 @@ func WithFingerprintRule(rules map[*NmapProbe][]*NmapMatch) ConfigOption {
 func WithDisableWebFingerprint(t bool) ConfigOption {
 	return func(config *Config) {
 		config.DisableWebFingerprint = t
+	}
+}
+
+func WithPreferVerifiedHTTP(enabled bool) ConfigOption {
+	return func(config *Config) {
+		config.PreferVerifiedHTTP = enabled
 	}
 }
 

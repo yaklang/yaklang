@@ -4,8 +4,10 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
-	"fmt"
+	"runtime/debug"
 	"strings"
+
+	"github.com/yaklang/yaklang/common/log"
 )
 
 // RedactPassword 把密码替换为固定长度掩码（空密码标记为 <empty>）。
@@ -18,14 +20,12 @@ func RedactPassword(password string) string {
 	return "<sha256:" + hex.EncodeToString(sum[:4]) + ">"
 }
 
-// sanitizePanicMessage 清洗 panic 值中的敏感信息。
-// panic 值可能是携带凭证的任意错误，只保留有限长度的描述。
-func sanitizePanicMessage(r interface{}) string {
-	msg := fmt.Sprintf("%v", r)
-	if len(msg) > 120 {
-		msg = msg[:120]
-	}
-	return msg
+func reportBruteItemPanic(item *BruteItem) *BruteItemResult {
+	const message = "brute item failed: handler panicked"
+	log.Errorf("%s\nstack:\n%s", message, debug.Stack())
+	result := item.Result()
+	result.ExtraInfo = []byte(message)
+	return result
 }
 
 // itemCtx 返回 BruteItem 的 context，nil 时退回 Background

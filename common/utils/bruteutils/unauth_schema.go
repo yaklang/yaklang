@@ -1,7 +1,6 @@
 package bruteutils
 
 import (
-	"fmt"
 	"strings"
 	"sync"
 
@@ -30,12 +29,8 @@ func (d *DefaultServiceAuthInfo) GetBruteHandler() BruteCallback {
 
 	return func(item *BruteItem) (finalResult *BruteItemResult) {
 		defer func() {
-			if err := recover(); err != nil {
-				// panic 栈只进日志，不进入结果
-				result := item.Result()
-				result.Ok = false
-				result.ExtraInfo = []byte(fmt.Sprintf("brute item failed: %v", sanitizePanicMessage(err)))
-				finalResult = result
+			if recover() != nil {
+				finalResult = reportBruteItemPanic(item)
 			}
 		}()
 

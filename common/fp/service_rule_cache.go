@@ -1,30 +1,39 @@
 package fp
 
 import (
-	"encoding/binary"
 	"fmt"
-	"hash"
-	"hash/fnv"
-	"sort"
+	"slices"
 )
 
-type serviceRuleHasher struct {
-	hash.Hash64
-	buf [8]byte
-}
+const (
+	serviceRuleOffset64 = 14695981039346656037
+	serviceRulePrime64  = 1099511628211
+)
 
-func newServiceRuleHasher() *serviceRuleHasher {
-	return &serviceRuleHasher{Hash64: fnv.New64a()}
+// serviceRuleHasher writes the length-prefixed FNV-1a encoding directly from
+// strings, avoiding a temporary byte slice for every rule field.
+type serviceRuleHasher uint64
+
+func newServiceRuleHasher() serviceRuleHasher {
+	return serviceRuleOffset64
 }
 
 func (h *serviceRuleHasher) number(value uint64) {
-	binary.LittleEndian.PutUint64(h.buf[:], value)
-	_, _ = h.Write(h.buf[:])
+	sum := *h
+	for range 8 {
+		sum = (sum ^ serviceRuleHasher(byte(value))) * serviceRulePrime64
+		value >>= 8
+	}
+	*h = sum
 }
 
 func (h *serviceRuleHasher) text(value string) {
 	h.number(uint64(len(value)))
-	_, _ = h.Write([]byte(value))
+	sum := *h
+	for i := 0; i < len(value); i++ {
+		sum = (sum ^ serviceRuleHasher(value[i])) * serviceRulePrime64
+	}
+	*h = sum
 }
 
 func (h *serviceRuleHasher) matches(matches []*NmapMatch) {
@@ -66,7 +75,7 @@ func (h *serviceRuleHasher) matches(matches []*NmapMatch) {
 func nmapMatchesStamp(matches []*NmapMatch) uint64 {
 	h := newServiceRuleHasher()
 	h.matches(matches)
-	return h.Sum64()
+	return uint64(h)
 }
 
 func rulesCacheStamp(rules map[*NmapProbe][]*NmapMatch) uint64 {
@@ -89,15 +98,15 @@ func rulesCacheStamp(rules map[*NmapProbe][]*NmapMatch) uint64 {
 			h.number(0)
 		}
 		h.matches(matches)
-		entries = append(entries, h.Sum64())
+		entries = append(entries, uint64(h))
 	}
 	// Sort entry digests so map iteration order does not affect the key. Hash
 	// the sequence instead of XOR so duplicate probe contents do not cancel.
-	sort.Slice(entries, func(i, j int) bool { return entries[i] < entries[j] })
+	slices.Sort(entries)
 	h := newServiceRuleHasher()
 	h.number(uint64(len(entries)))
 	for _, entry := range entries {
 		h.number(entry)
 	}
-	return h.Sum64()
+	return uint64(h)
 }

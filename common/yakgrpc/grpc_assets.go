@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -78,22 +79,51 @@ func (s *Server) GenerateWebsiteTree(ctx context.Context, req *ypb.GenerateWebsi
 }
 
 func fixUTF8(i string) string {
+	if utils.IsASCIIPrint(i) {
+		return i
+	}
 	return utils.EscapeInvalidUTF8Byte([]byte(i))
 }
 
 func (s *Server) QueryPorts(ctx context.Context, req *ypb.QueryPortsRequest) (*ypb.QueryPortsResponse, error) {
 	var results []*ypb.Port
 	if req.GetAll() {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		db := yakit.FilterPort(s.GetProjectDatabase(), req)
-		count := bizhelper.QueryCount(db, &schema.Port{}, nil)
-		db = bizhelper.QueryOrder(db, req.GetOrderBy(), req.GetOrder())
-		data := yakit.YieldPorts(db, context.Background())
-		for r := range data {
-			results = append(results, ToGrpcPort(r))
+		db, err := yakit.OrderPortQuery(db, req.GetOrderBy(), req.GetOrder())
+		if err != nil {
+			return nil, err
+		}
+		var count int64
+		if err := db.Count(&count).Error; err != nil {
+			return nil, err
+		}
+		pageSize := bizhelper.NewYieldModelConfig().Size
+		// Read through the last page even if assets are added after the initial count.
+		for offset := 0; ctx.Err() == nil; offset += pageSize {
+			var ports []*schema.Port
+			if err := db.Limit(pageSize).Offset(offset).Find(&ports).Error; err != nil {
+				return nil, err
+			}
+			results = slices.Grow(results, len(ports))
+			for _, port := range ports {
+				if err := ctx.Err(); err != nil {
+					return nil, err
+				}
+				results = append(results, ToGrpcPort(port))
+			}
+			if len(ports) < pageSize {
+				break
+			}
+		}
+		if err := ctx.Err(); err != nil {
+			return nil, err
 		}
 		return &ypb.QueryPortsResponse{
 			Pagination: req.Pagination,
-			Total:      int64(count),
+			Total:      count,
 			Data:       results,
 		}, nil
 	} else { // 全部
@@ -101,6 +131,7 @@ func (s *Server) QueryPorts(ctx context.Context, req *ypb.QueryPortsRequest) (*y
 		if err != nil {
 			return nil, err
 		}
+		results = slices.Grow(results, len(res))
 		for _, r := range res {
 			results = append(results, ToGrpcPort(r))
 		}
@@ -113,8 +144,13 @@ func (s *Server) QueryPorts(ctx context.Context, req *ypb.QueryPortsRequest) (*y
 }
 
 func ToGrpcPort(r *schema.Port) *ypb.Port {
+	cpes := strings.Split(r.CPE, "|")
+	for i, cpe := range cpes {
+		// A caller may keep a single CPE after discarding the joined column.
+		cpes[i] = utils.EscapeInvalidUTF8Byte([]byte(cpe))
+	}
 	return &ypb.Port{
-		Host:        utils.EscapeInvalidUTF8Byte([]byte(r.Host)),
+		Host:        fixUTF8(r.Host),
 		IPInteger:   int64(r.IPInteger),
 		Port:        int64(r.Port),
 		Proto:       fixUTF8(r.Proto),
@@ -122,14 +158,12 @@ func ToGrpcPort(r *schema.Port) *ypb.Port {
 		State:       fixUTF8(r.State),
 		Reason:      fixUTF8(r.Reason),
 		Fingerprint: fixUTF8(r.Fingerprint),
-		CPE: funk.Map(strings.Split(r.CPE, "|"), func(i string) string {
-			return fixUTF8(i)
-		}).([]string),
-		HtmlTitle: fixUTF8(r.HtmlTitle),
-		Id:        int64(r.ID),
-		CreatedAt: r.CreatedAt.Unix(),
-		UpdatedAt: r.UpdatedAt.Unix(),
-		TaskName:  fixUTF8(r.TaskName),
+		CPE:         cpes,
+		HtmlTitle:   fixUTF8(r.HtmlTitle),
+		Id:          int64(r.ID),
+		CreatedAt:   r.CreatedAt.Unix(),
+		UpdatedAt:   r.UpdatedAt.Unix(),
+		TaskName:    fixUTF8(r.TaskName),
 	}
 }
 

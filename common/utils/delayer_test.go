@@ -1,6 +1,7 @@
 package utils
 
 import (
+	"context"
 	"testing"
 	"time"
 )
@@ -20,5 +21,15 @@ func TestNewFloatSecondsDelayWaiter(t *testing.T) {
 		if count > 3 {
 			return
 		}
+	}
+}
+
+func TestDelayWaiterWithContextHonorsActiveDelay(t *testing.T) {
+	const delay = 20 * time.Millisecond
+	waiter := &DelayWaiter{nextDelay: delay}
+	start := time.Now()
+	waiter.WaitWithContext(context.Background())
+	if elapsed := time.Since(start); elapsed < delay {
+		t.Fatalf("waited %v, want at least %v", elapsed, delay)
 	}
 }

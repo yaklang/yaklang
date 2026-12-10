@@ -2,7 +2,44 @@ package fp
 
 import (
 	"testing"
+
+	"github.com/stretchr/testify/require"
 )
+
+func TestPortAnalysisKeepsRecordedTags(t *testing.T) {
+	const target = "report.example"
+	for _, tc := range []struct {
+		name        string
+		fingerprint FingerprintInfo
+		scheme      string
+	}{
+		{"raw banner", FingerprintInfo{ServiceName: "stored", Banner: "HTTP/1.1 200 OK"}, "stored"},
+		{"quoted banner", FingerprintInfo{Proto: UDP, Banner: `"HTTP/1.1 200 OK"`}, "udp"},
+		{"first HTTP flow", FingerprintInfo{HttpFlows: []*HTTPFlow{{}, {IsHTTPS: true}}}, "http"},
+		{"first recorded HTTPS flow", FingerprintInfo{HttpFlows: []*HTTPFlow{nil, {IsHTTPS: true}, {}}}, "https"},
+		{"missing flow", FingerprintInfo{Proto: TCP, HttpFlows: []*HTTPFlow{nil}}, "tcp"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			info := tc.fingerprint
+			info.IP, info.Port = target, 8080
+			record := &MatchResult{Target: target, Port: info.Port, State: OPEN, Fingerprint: &info}
+			report := MatcherResultsToAnalysis([]*MatchResult{record, record})
+			require.Contains(t, report.OpenPortServiceMap, tc.scheme+"://report.example:8080")
+			require.Equal(t, 2, report.TotalOpenPort)
+			require.Equal(t, 2, report.TargetOpenPortCountMap[target])
+		})
+	}
+}
+
+func TestPortAnalysisSkipsMissingRecords(t *testing.T) {
+	closed := &MatchResult{Target: "report.example", Port: 8080, State: CLOSED, Reason: "closed"}
+	openWithoutFingerprint := &MatchResult{Target: closed.Target, Port: 8081, State: OPEN}
+	report := MatcherResultsToAnalysis([]*MatchResult{nil, closed, openWithoutFingerprint, closed, nil})
+	require.Equal(t, 3, report.TotalScannedPort)
+	require.Zero(t, report.TotalOpenPort)
+	require.Equal(t, []string{"report.example:8080/closed", "report.example:8080/closed"}, report.ClosedPort)
+	require.Equal(t, 2, report.TargetClosedPortCountMap[closed.Target])
+}
 
 func TestParseNmapStringByRegexp2Match(t *testing.T) {
 	match, err := parseNmapMatch("match ssh m|^SSH-([\\d.]+)-OpenSSH_([\\w._-]+)[ -]{1,2}Ubuntu[ -_]([^\\r\\n]+)\\r?\\n| p/OpenSSH/ v/$2 Ubuntu $3/ i/Ubuntu Linux; protocol $1/ o/Linux/ cpe:/a:openbsd:openssh:$2/ cpe:/o:canonical:ubuntu_linux/ cpe:/o:linux:linux_kernel/")

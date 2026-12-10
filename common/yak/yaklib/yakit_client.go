@@ -163,16 +163,28 @@ func (c *YakitClient) YakitLog(level string, tmp string, items ...interface{}) e
 	case "error":
 		logger = c.yakLogger.Error
 	}
-	shrinked := data
-	if len(shrinked) > 256 {
-		shrinked = string([]rune(shrinked)[:100]) + "..."
-	}
-	logger(shrinked)
+	logger(yakitLogPreview(data))
 	return c.send(&YakitLog{
 		Level:     level,
 		Data:      data,
 		Timestamp: time.Now().Unix(),
 	})
+}
+
+func yakitLogPreview(data string) string {
+	if len(data) <= 256 {
+		return data
+	}
+	var prefix [100]rune
+	count := 0
+	for _, char := range data {
+		prefix[count] = char
+		count++
+		if count == len(prefix) {
+			return string(prefix[:]) + "..."
+		}
+	}
+	return data
 }
 
 func (c *YakitClient) YakitDraw(level string, data interface{}) {

@@ -2,6 +2,7 @@ package yakit
 
 import (
 	"context"
+	"strings"
 	"time"
 
 	"github.com/yaklang/yaklang/common/schema"
@@ -107,6 +108,53 @@ func DeletePortByID(db *gorm.DB, id int64) error {
 	return nil
 }
 
+// OrderPortQuery orders stored assets by columns from the port model.
+func OrderPortQuery(db *gorm.DB, by, order string) (*gorm.DB, error) {
+	if strings.TrimSpace(by) == "" {
+		return db.Order("updated_at DESC"), nil
+	}
+	scope := db.NewScope(&schema.Port{})
+	columns := scope.GetModelStruct().StructFields
+	terms := strings.Split(by, ",")
+	for i, term := range terms {
+		parts := strings.Fields(term)
+		if len(parts) == 0 || len(parts) > 2 {
+			return nil, utils.Error("invalid port sort term")
+		}
+		name := strings.TrimPrefix(strings.ToLower(parts[0]), "ports.")
+		column := ""
+		for _, field := range columns {
+			if field.IsNormal && field.DBName == name {
+				column = scope.Quote(field.DBName)
+				break
+			}
+		}
+		if column == "" {
+			return nil, utils.Error("unknown port sort column")
+		}
+		direction := ""
+		if i == len(terms)-1 {
+			direction = strings.TrimSpace(order)
+		}
+		if len(parts) == 2 {
+			if direction != "" {
+				return nil, utils.Error("multiple port sort directions")
+			}
+			direction = parts[1]
+		}
+		direction = strings.ToUpper(direction)
+		switch direction {
+		case "":
+			terms[i] = column
+		case "ASC", "DESC":
+			terms[i] = column + " " + direction
+		default:
+			return nil, utils.Error("invalid port sort direction")
+		}
+	}
+	return db.Order(strings.Join(terms, ", ")), nil
+}
+
 func QueryPorts(db *gorm.DB, params *ypb.QueryPortsRequest) (*bizhelper.Paginator, []*schema.Port, error) {
 	if params == nil {
 		return nil, nil, utils.Errorf("empty params")
@@ -141,7 +189,10 @@ end as fingerprint`)
 		db = db.Where("id < ?", params.GetBeforeId())
 	}
 	p := params.Pagination
-	db = bizhelper.QueryOrder(db, p.OrderBy, p.Order)
+	db, err := OrderPortQuery(db, p.OrderBy, p.Order)
+	if err != nil {
+		return nil, nil, err
+	}
 	db = FilterPort(db, params)
 	/*db = bizhelper.QueryBySpecificPorts(db, "port", params.GetPorts())
 	db = bizhelper.QueryBySpecificAddress(db, "ip_integer", params.GetHosts())

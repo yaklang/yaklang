@@ -227,29 +227,27 @@ func (p *nmapPrefilter) selectMatches(rules []*NmapMatch, banner []byte) []*Nmap
 		return rules
 	}
 	hit := make([]bool, len(rules))
+	hitCount := 0
 	for _, idx := range p.force {
 		if idx >= 0 && idx < len(hit) {
 			hit[idx] = true
+			hitCount++
 		}
 	}
-	scratch, err := p.db.NewScratch()
-	if err != nil {
-		return rules
-	}
-	defer scratch.Close()
-	if err := p.db.Scan(banner, scratch, func(m minirehs.Match) bool {
+	if err := p.db.Scan(banner, nil, func(m minirehs.Match) bool {
 		id := int(m.ID)
 		if id >= 0 && id < len(p.compiled) {
 			idx := p.compiled[id]
-			if idx >= 0 && idx < len(hit) {
+			if idx >= 0 && idx < len(hit) && !hit[idx] {
 				hit[idx] = true
+				hitCount++
 			}
 		}
 		return true
 	}); err != nil {
 		return rules
 	}
-	selected := make([]*NmapMatch, 0, len(rules))
+	selected := make([]*NmapMatch, 0, hitCount)
 	for i, rule := range rules {
 		if hit[i] {
 			selected = append(selected, rule)

@@ -6975,6 +6975,9 @@ func loadFromRaw(ruleRawStr string) {
 		if favicon != nil {
 			continue
 		}
+		if fp.Flag != "" && fp.FlagRegexp != nil {
+			builtInFlagRegexps = append(builtInFlagRegexps, fp.FlagRegexp)
+		}
 
 		if fp.IsDevice {
 			IoTDeviceRules = append(IoTDeviceRules, fp)
@@ -7007,97 +7010,92 @@ func (i *IoTDevMatchResult) GetCPE() string {
 }
 
 func (i *IotDevRule) Match(result []byte) (*IoTDevMatchResult, error) {
-	if i.FlagRegexp != nil && i.Flag != "" {
-		mRes := &IoTDevMatchResult{}
-		mRes.Rule = i
-		if i.IsDevice {
-			mRes.VendorProduct = fmt.Sprintf("*:%v", i.DeviceVendor)
-			mRes.Version = i.DeviceModel
-		} else {
-			mRes.VendorProduct = i.AppName
-			mRes.Version = i.AppVersion
-		}
-		matched := i.FlagRegexp.Find(result)
-		if matched == nil {
-			return nil, utils.Errorf("match failed")
-		}
-
-		if i.IsDevice {
-			if i.DeviceModelRegexp != nil {
-				verRaw := i.DeviceModelRegexp.Find(matched)
-				if verRaw != nil {
-					mRes.Version = string(verRaw)
-				}
-			} else {
-				mRes.Version = i.DeviceModel
-			}
-		} else {
-			if i.AppVersionRegexp != nil {
-				verRaw := i.AppVersionRegexp.Find(matched)
-				if verRaw != nil {
-					mRes.Version = string(verRaw)
-				}
-			} else {
-				mRes.Version = i.AppVersion
-			}
-		}
-		return mRes, nil
-	} else {
+	if i.FlagRegexp == nil || i.Flag == "" {
 		return nil, utils.Errorf("rule regexp(iot flag) empty.")
 	}
+	match := i.match(result)
+	if match == nil {
+		return nil, utils.Errorf("match failed")
+	}
+	return match, nil
+}
+
+func (i *IotDevRule) match(data []byte) *IoTDevMatchResult {
+	matched := i.FlagRegexp.Find(data)
+	if matched == nil {
+		return nil
+	}
+	match := &IoTDevMatchResult{Rule: i, VendorProduct: i.AppName, Version: i.AppVersion}
+	version := i.AppVersionRegexp
+	if i.IsDevice {
+		match.VendorProduct = "*:" + i.DeviceVendor
+		match.Version = i.DeviceModel
+		version = i.DeviceModelRegexp
+	}
+	if version != nil {
+		if found := version.Find(matched); found != nil {
+			match.Version = string(found)
+		}
+	}
+	return match
 }
 
 func MatchAll(banner []byte) []*IoTDevMatchResult {
-	var res []*IoTDevMatchResult
-	resultChan := make(chan *IoTDevMatchResult)
-	var wg sync.WaitGroup
-
-	for _, rule := range IoTDeviceRules {
-		wg.Add(1)
-		go func(r *IotDevRule) {
-			defer wg.Done()
-			defer func() {
-				if err := recover(); err != nil {
-					utils.PrintCurrentGoroutineRuntimeStack()
-				}
-			}()
-			if result, err := r.Match(banner); err == nil {
-				resultChan <- result
-			}
-		}(rule)
+	filter := defaultFlagPrefilter()
+	candidates := filter.candidates(banner)
+	if candidates == nil {
+		return matchAllUnfiltered(banner)
 	}
 
-	for _, rule := range ApplicationDeviceRules {
-		wg.Add(1)
-		go func(r *IotDevRule) {
-			defer wg.Done()
-			defer func() {
-				if err := recover(); err != nil {
-					utils.PrintCurrentGoroutineRuntimeStack()
-				}
-			}()
-			if result, err := r.Match(banner); err == nil {
-				resultChan <- result
+	var results []*IoTDevMatchResult
+	for _, rules := range [...][]*IotDevRule{IoTDeviceRules, ApplicationDeviceRules} {
+		for _, r := range rules {
+			if r != nil && !filter.allows(r.FlagRegexp, candidates) {
+				continue
 			}
-		}(rule)
+			if result := matchSafely(r, banner); result != nil {
+				results = append(results, result)
+			}
+		}
 	}
+	return results
+}
 
-	go func() {
-		defer func() {
-			if err := recover(); err != nil {
-				utils.PrintCurrentGoroutineRuntimeStack()
-			}
-		}()
-		wg.Wait()
-		close(resultChan)
+func matchSafely(r *IotDevRule, banner []byte) *IoTDevMatchResult {
+	defer func() {
+		if err := recover(); err != nil {
+			utils.PrintCurrentGoroutineRuntimeStack()
+		}
 	}()
-
-	// Collect results
-	for result := range resultChan {
-		res = append(res, result)
+	if r.FlagRegexp == nil || r.Flag == "" {
+		return nil
 	}
+	return r.match(banner)
+}
 
-	return res
+func matchAllUnfiltered(banner []byte) []*IoTDevMatchResult {
+	var workers sync.WaitGroup
+	matches := make(chan *IoTDevMatchResult)
+	for _, rules := range [...][]*IotDevRule{IoTDeviceRules, ApplicationDeviceRules} {
+		for _, r := range rules {
+			workers.Add(1)
+			go func() {
+				defer workers.Done()
+				if result := matchSafely(r, banner); result != nil {
+					matches <- result
+				}
+			}()
+		}
+	}
+	go func() {
+		workers.Wait()
+		close(matches)
+	}()
+	var results []*IoTDevMatchResult
+	for match := range matches {
+		results = append(results, match)
+	}
+	return results
 }
 
 /*

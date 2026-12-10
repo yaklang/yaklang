@@ -5,11 +5,11 @@ import (
 	"errors"
 	"regexp"
 	"sync"
+	"sync/atomic"
 
 	"github.com/yaklang/yaklang/common/fp/fingerprint/rule"
 	"github.com/yaklang/yaklang/common/log"
 	"github.com/yaklang/yaklang/common/schema"
-	"github.com/yaklang/yaklang/common/utils"
 )
 
 // ErrActiveProbeDisabled lets passive scans skip rules that require another request.
@@ -34,12 +34,21 @@ func NewMatcher() *Matcher {
 }
 
 func (m *Matcher) MatchResource(ctx context.Context, concurrency int, rules []*rule.FingerPrintRule, getter func(path string) (*rule.MatchResource, error)) []*schema.CPE {
-	getter = cachingGetter(getter)
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if len(rules) == 0 || ctx.Err() != nil {
+		return nil
+	}
+	executor := rule.NewExecutor(getter)
 	if paths := rootRegexpPaths(rules); len(paths) > 0 {
 		pages := make(map[string][]byte, len(paths))
 		failed := make(map[string]bool, len(paths))
 		for _, path := range paths {
-			res, err := getter(path)
+			if ctx.Err() != nil {
+				return nil
+			}
+			res, err := executor.Resource(path)
 			if err != nil || res == nil {
 				failed[path] = true
 				continue
@@ -51,32 +60,40 @@ func (m *Matcher) MatchResource(ctx context.Context, concurrency int, rules []*r
 	var (
 		result []*schema.CPE
 		mu     sync.Mutex
+		next   atomic.Int64
+		wg     sync.WaitGroup
 	)
-	swg := utils.NewSizedWaitGroup(concurrency)
-	for _, r := range rules {
-		r := r
-		err := swg.AddWithContext(ctx)
-		if err != nil {
-			// Join rules already running before returning their results.
-			break
-		}
-		go func(r *rule.FingerPrintRule) {
-			defer swg.Done()
-			info, err := rule.Execute(getter, r)
-			if err != nil {
-				if !errors.Is(err, ErrActiveProbeDisabled) {
-					log.Errorf("execute rule failed: %v", err)
-				}
-				return
-			}
-			if info != nil {
-				mu.Lock()
-				result = append(result, info)
-				mu.Unlock()
-			}
-		}(r)
+	workers := concurrency
+	if workers <= 0 || workers > len(rules) {
+		workers = len(rules)
 	}
-	swg.Wait()
+	// Keep the rule concurrency limit while reusing goroutines across rules.
+	wg.Add(workers)
+	for range workers {
+		go func() {
+			defer wg.Done()
+			for {
+				idx := int(next.Add(1) - 1)
+				if idx >= len(rules) || ctx.Err() != nil {
+					return
+				}
+				info, err := executor.Execute(rules[idx])
+				if err != nil {
+					if !errors.Is(err, ErrActiveProbeDisabled) {
+						log.Errorf("execute rule failed: %v", err)
+					}
+					continue
+				}
+				if info != nil {
+					mu.Lock()
+					result = append(result, info)
+					mu.Unlock()
+				}
+			}
+		}()
+	}
+	// Rules already executing can still contribute results during cancellation.
+	wg.Wait()
 	return result
 }
 
