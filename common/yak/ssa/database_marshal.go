@@ -140,15 +140,29 @@ func marshalExtraInformation(raw Instruction) map[string]any {
 		params["block_preds"] = fetchIds(ret.Preds)
 		params["block_succs"] = fetchIds(ret.Succs)
 		params["block_can_be_reached"] = ret.canBeReached
+		// The compile may still update these three fields from another
+		// goroutine while the block is written. Copy them under the block's
+		// condition lock: SetConditionFromValue/SetConditionInstID take the
+		// same shard, and json.Marshal later runs on the copy, not on the
+		// live map.
+		condMu := conditionMetaLock(ret.GetId())
+		condMu.Lock()
 		if ret.ConditionInst > 0 {
 			params["block_condition_inst"] = ret.ConditionInst
 		}
 		if len(ret.ConditionValues) > 0 {
-			params["block_condition_values"] = fetchIds(ret.ConditionValues)
+			values := make([]int64, len(ret.ConditionValues))
+			copy(values, ret.ConditionValues)
+			params["block_condition_values"] = fetchIds(values)
 		}
 		if len(ret.ConditionMeta) > 0 {
-			params["block_condition_meta"] = ret.ConditionMeta
+			meta := make(map[string]any, len(ret.ConditionMeta))
+			for k, v := range ret.ConditionMeta {
+				meta[k] = v
+			}
+			params["block_condition_meta"] = meta
 		}
+		condMu.Unlock()
 		if ret.Condition > 0 {
 			if ret.Condition > 0 {
 				params["block_condition"] = ret.Condition
