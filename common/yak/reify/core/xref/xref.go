@@ -109,6 +109,11 @@ type Options struct {
 	// Discover controls function attribution. A caller that only needs the
 	// referring address can disable the boundary pass.
 	Discover bool
+	// Boundaries attributes a hit to a function when the caller already owns
+	// them; it is used instead of the boundary pass. The list must be sorted by
+	// address, as reify.SymbolBoundaries returns it. Discover and Boundaries are
+	// exclusive: Discover wins when both are set.
+	Boundaries []core.FunctionBoundary
 	// SkipInstructions disables the executable-section scan. It is used by
 	// --sources when the caller wants only relocations, GOT slots or data
 	// pointers.
@@ -198,16 +203,19 @@ func Scan(ctx context.Context, artifact *core.Artifact, options Options) (*Resul
 			ElapsedMS: time.Since(started).Milliseconds(),
 		})
 	}
-
 	if options.Discover {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		emit("boundaries", 0, 0, 0, true)
 		discovered, _, err := asm2lowir.Discover(artifact, asm2lowir.WithAll())
 		if err == nil {
 			boundaries = discovered
 		}
 		emit("boundaries", 1, 1, 0, true)
+	} else {
+		boundaries = options.Boundaries
 	}
-
 	result := &Result{Refs: make([]Ref, 0), Boundaries: boundaries}
 	seenFrom := make(map[uint64]bool)
 	add := func(entry Ref) bool {

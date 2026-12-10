@@ -906,6 +906,41 @@ func symbolBoundaries(artifact *core.Artifact) []core.FunctionBoundary {
 	return result
 }
 
+// SymbolBoundaries returns the boundaries the symbol table proves, without
+// decoding any instruction. A caller that only needs to name a reference hit
+// uses this instead of Discover: Discover walks every executable byte, which
+// costs seconds on a large image, while the symbol table is already in memory.
+func SymbolBoundaries(artifact *core.Artifact) []core.FunctionBoundary {
+	boundaries := symbolBoundaries(artifact)
+	clipPLTOverlaps(boundaries)
+	annotateBoundaries(boundaries)
+	return NormalizeBoundaries(boundaries)
+}
+
+// NormalizeBoundaries sorts by address and keeps one entry per address. A
+// duplicate address keeps the widest size, so a range lookup cannot stop at a
+// zero-size alias. A caller that merges boundaries from several sources calls
+// it last.
+func NormalizeBoundaries(boundaries []core.FunctionBoundary) []core.FunctionBoundary {
+	if len(boundaries) == 0 {
+		return boundaries
+	}
+	sort.SliceStable(boundaries, func(i, j int) bool {
+		if boundaries[i].Address != boundaries[j].Address {
+			return boundaries[i].Address < boundaries[j].Address
+		}
+		return boundaries[i].Size > boundaries[j].Size
+	})
+	kept := boundaries[:0]
+	for _, boundary := range boundaries {
+		if n := len(kept); n > 0 && kept[n-1].Address == boundary.Address {
+			continue
+		}
+		kept = append(kept, boundary)
+	}
+	return kept
+}
+
 func execSectionBoundaries(artifact *core.Artifact) []core.FunctionBoundary {
 	result := make([]core.FunctionBoundary, 0)
 	if artifact.Hints == nil {

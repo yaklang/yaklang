@@ -139,12 +139,30 @@ type StringOptions struct {
 	Encoding string
 	Limit    int
 	Offset   int
+	// Need stops the enumeration after this many runs. Zero enumerates every
+	// run. A page request asks for Offset+Limit+1, so the extra run proves
+	// that the list continues.
+	Need int
 }
+
+// stringScanChunk bounds one read from a section. A run that fills a whole
+// window makes the scan read the next window before it cuts, so a long run is
+// never split and memory stays at one run plus one window.
+const stringScanChunk = 1 << 20
 
 // StringsFromArtifact extracts printable runs with addresses.
 func StringsFromArtifact(artifact *core.Artifact, options StringOptions) []StringInfo {
+	result, _ := StringsFromArtifactContext(context.Background(), artifact, options)
+	return result
+}
+
+// StringsFromArtifactContext is StringsFromArtifact with cancellation and a
+// truncation report. The bool is true when the scan stopped at Need or the
+// context was cancelled before the last section. A cancelled context returns
+// the runs found so far, so the caller decides whether that is an error.
+func StringsFromArtifactContext(ctx context.Context, artifact *core.Artifact, options StringOptions) ([]StringInfo, bool) {
 	if artifact == nil || artifact.Image == nil || artifact.Reader == nil {
-		return nil
+		return nil, false
 	}
 	minLen := options.MinLen
 	if minLen == 0 {
@@ -154,42 +172,142 @@ func StringsFromArtifact(artifact *core.Artifact, options StringOptions) []Strin
 	if encoding == "" {
 		encoding = "ascii"
 	}
-	sections := options.Sections
-	if len(sections) == 0 {
-		for index := range artifact.Image.Sections {
-			if artifact.Image.Sections[index].FileSize > 0 {
-				sections = append(sections, artifact.Image.Sections[index].Name)
+	unit, order := 1, binary.ByteOrder(nil)
+	switch encoding {
+	case "utf16le":
+		unit, order = 2, binary.LittleEndian
+	case "utf16be":
+		unit, order = 2, binary.BigEndian
+	}
+	need := options.Need
+	var result []StringInfo
+	for _, section := range stringSections(artifact, options.Sections) {
+		if ctx.Err() != nil {
+			return result, true
+		}
+		remaining := 0
+		if need > 0 {
+			remaining = need - len(result)
+			if remaining <= 0 {
+				return result, true
 			}
 		}
-	}
-	var result []StringInfo
-	for _, name := range sections {
-		section := sectionByName(artifact, name)
-		if section == nil || section.FileSize == 0 {
-			continue
-		}
-		data, err := artifact.Reader.Bytes(section.FileOffset, section.FileSize)
-		if err != nil {
-			continue
-		}
-		switch encoding {
-		case "utf16le", "utf16be":
-			result = append(result, utf16Strings(section, data, encoding, minLen)...)
-		default:
-			result = append(result, asciiStrings(section, data, encoding, minLen)...)
+		found, stopped := scanSectionStrings(ctx, artifact, section, minLen, encoding, unit, order, remaining)
+		result = append(result, found...)
+		if stopped {
+			return result, true
 		}
 	}
 	sort.SliceStable(result, func(i, j int) bool { return result[i].FileOffset < result[j].FileOffset })
 	if options.Offset > 0 {
 		if options.Offset >= len(result) {
-			return nil
+			return nil, false
 		}
 		result = result[options.Offset:]
 	}
 	if options.Limit > 0 && len(result) > options.Limit {
 		result = result[:options.Limit]
 	}
+	return result, false
+}
+
+// stringSections resolves the requested section names, or every file-backed
+// section. The list is ordered by file offset, so a scan that stops early still
+// returns the same prefix a complete scan would return.
+func stringSections(artifact *core.Artifact, names []string) []*core.Section {
+	result := make([]*core.Section, 0, len(artifact.Image.Sections))
+	if len(names) == 0 {
+		for index := range artifact.Image.Sections {
+			section := &artifact.Image.Sections[index]
+			if section.FileSize > 0 {
+				result = append(result, section)
+			}
+		}
+	} else {
+		for _, name := range names {
+			if section := sectionByName(artifact, name); section != nil && section.FileSize > 0 {
+				result = append(result, section)
+			}
+		}
+	}
+	sort.SliceStable(result, func(i, j int) bool { return result[i].FileOffset < result[j].FileOffset })
 	return result
+}
+
+// scanSectionStrings reads one section in windows. A window ends at the last
+// non-printable unit, so every returned run is complete; when the whole window
+// is printable the scan reads further before it cuts. need caps the returned
+// runs; zero returns every run.
+func scanSectionStrings(ctx context.Context, artifact *core.Artifact, section *core.Section, minLen uint64, encoding string, unit int, order binary.ByteOrder, need int) ([]StringInfo, bool) {
+	var result []StringInfo
+	size := int(section.FileSize)
+	for base := 0; base < size; {
+		if ctx.Err() != nil {
+			return result, true
+		}
+		var data []byte
+		cursor := base
+		cut := 0
+		for {
+			limit := cursor + stringScanChunk
+			if limit > size {
+				limit = size
+			}
+			window, err := artifact.Reader.Bytes(section.FileOffset+uint64(cursor), uint64(limit-cursor))
+			if err != nil {
+				// A section that cannot be read is skipped like the whole-section
+				// read did; the caller still gets the runs already found.
+				return result, false
+			}
+			data = append(data, window...)
+			cut = stringBreakCut(data, unit, order)
+			cursor = limit
+			if cut > 0 || cursor >= size {
+				break
+			}
+		}
+		if cut == 0 {
+			cut = len(data)
+		}
+		if cut > 0 {
+			var found []StringInfo
+			if unit == 2 {
+				found = utf16Strings(section, data[:cut], base, encoding, minLen)
+			} else {
+				found = asciiStrings(section, data[:cut], base, encoding, minLen)
+			}
+			result = append(result, found...)
+			if need > 0 && len(result) >= need {
+				return result[:need], true
+			}
+		}
+		if cut == 0 {
+			base = cursor
+			continue
+		}
+		base += cut
+	}
+	return result, false
+}
+
+// stringBreakCut returns the length of the prefix of data that ends at a
+// non-printable unit, or zero when every unit is printable. The cut respects
+// the unit width, so a UTF-16 code unit never splits.
+func stringBreakCut(data []byte, unit int, order binary.ByteOrder) int {
+	if unit == 2 {
+		for index := len(data)/2*2 - 2; index >= 0; index -= 2 {
+			if !printableUnit(order.Uint16(data[index:])) {
+				return index + 2
+			}
+		}
+		return 0
+	}
+	for index := len(data) - 1; index >= 0; index-- {
+		if !printableByte(data[index]) {
+			return index + 1
+		}
+	}
+	return 0
 }
 
 // Strings opens path and extracts printable runs.
@@ -202,7 +320,10 @@ func Strings(ctx context.Context, path string, options StringOptions, reifyOptio
 	return StringsFromArtifact(artifact, options), nil
 }
 
-func asciiStrings(section *core.Section, data []byte, encoding string, minLen uint64) []StringInfo {
+// asciiStrings returns the runs in data, whose first byte sits at base inside
+// section. base keeps the file offset and virtual address anchored when the
+// caller scans a section in pieces.
+func asciiStrings(section *core.Section, data []byte, base int, encoding string, minLen uint64) []StringInfo {
 	var result []StringInfo
 	start := -1
 	flush := func(end int) {
@@ -213,17 +334,17 @@ func asciiStrings(section *core.Section, data []byte, encoding string, minLen ui
 		if uint64(length) >= minLen {
 			value := string(data[start:end])
 			if encoding != "utf8" || utf8.ValidString(value) {
-				address, mapped := stringLocation(section, start)
+				address, mapped := stringLocation(section, base+start)
 				result = append(result, StringInfo{
-					Address: address, Mapped: mapped, FileOffset: section.FileOffset + uint64(start),
-					Section: section.Name, SectionOffset: uint64(start), Length: uint64(length), Encoding: encoding, Value: value,
+					Address: address, Mapped: mapped, FileOffset: section.FileOffset + uint64(base+start),
+					Section: section.Name, SectionOffset: uint64(base + start), Length: uint64(length), Encoding: encoding, Value: value,
 				})
 			}
 		}
 		start = -1
 	}
 	for index, value := range data {
-		if value == '\t' || (value >= 0x20 && value <= 0x7e) {
+		if printableByte(value) {
 			if start < 0 {
 				start = index
 			}
@@ -233,6 +354,14 @@ func asciiStrings(section *core.Section, data []byte, encoding string, minLen ui
 	}
 	flush(len(data))
 	return result
+}
+
+func printableByte(value byte) bool {
+	return value == '\t' || (value >= 0x20 && value <= 0x7e)
+}
+
+func printableUnit(value uint16) bool {
+	return value == '\t' || (value >= 0x20 && value <= 0x7e)
 }
 
 // stringLocation turns a section offset into a virtual address only when the
@@ -245,7 +374,7 @@ func stringLocation(section *core.Section, offset int) (uint64, bool) {
 	return section.VirtualAddress + uint64(offset), true
 }
 
-func utf16Strings(section *core.Section, data []byte, encoding string, minLen uint64) []StringInfo {
+func utf16Strings(section *core.Section, data []byte, base int, encoding string, minLen uint64) []StringInfo {
 	var result []StringInfo
 	var order binary.ByteOrder = binary.LittleEndian
 	if encoding == "utf16be" {
@@ -262,17 +391,17 @@ func utf16Strings(section *core.Section, data []byte, encoding string, minLen ui
 		}
 		text := string(utf16.Decode(units))
 		if uint64(len(text)) >= minLen {
-			address, mapped := stringLocation(section, start)
+			address, mapped := stringLocation(section, base+start)
 			result = append(result, StringInfo{
-				Address: address, Mapped: mapped, FileOffset: section.FileOffset + uint64(start),
-				Section: section.Name, SectionOffset: uint64(start), Length: uint64(end - start), Encoding: encoding, Value: text,
+				Address: address, Mapped: mapped, FileOffset: section.FileOffset + uint64(base+start),
+				Section: section.Name, SectionOffset: uint64(base + start), Length: uint64(end - start), Encoding: encoding, Value: text,
 			})
 		}
 		start = -1
 	}
 	for index := 0; index+1 < len(data); index += 2 {
 		unit := order.Uint16(data[index:])
-		if (unit >= 0x20 && unit <= 0x7e) || unit == '\t' {
+		if printableUnit(unit) {
 			if start < 0 {
 				start = index
 			}
