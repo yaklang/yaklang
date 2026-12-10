@@ -181,3 +181,26 @@ func TestScanRangesAndByteBudget(t *testing.T) {
 	require.Empty(t, byFrom[0x1010].FuncName)
 	require.Empty(t, byFrom[0x1210].FuncName)
 }
+
+// TestScanAttributesFromCallerBoundaries proves the cheap path: a caller that
+// already has boundaries gets named hits without the boundary pass.
+func TestScanAttributesFromCallerBoundaries(t *testing.T) {
+	code := make([]byte, 0x100)
+	reader, err := core.NewByteReader("fixture", bytesReaderAt(code), int64(len(code)))
+	require.NoError(t, err)
+	artifact := &core.Artifact{
+		Target: core.Target{Architecture: core.ArchAMD64, Bits: 64, ByteOrder: core.LittleEndian},
+		Hints:  &core.BoundaryHints{ExecSections: []core.Region{{Address: 0x1000, Offset: 0, Size: 0x100}}},
+		Reader: reader,
+		Parser: fakeParser{refs: []core.Xref{{From: 0x1010, To: 0x2000, Kind: core.XrefRIPRead}}},
+	}
+	result, err := Scan(context.Background(), artifact, Options{
+		Targets:    []uint64{0x2000},
+		Boundaries: []core.FunctionBoundary{{Address: 0x1000, Size: 0x50, Name: "cheap"}},
+	})
+	require.NoError(t, err)
+	require.Len(t, result.Refs, 1)
+	require.Equal(t, "cheap", result.Refs[0].FuncName)
+	require.Equal(t, uint64(0x1000), result.Refs[0].FuncAddress)
+	require.Equal(t, 1, result.Stats.Boundaries)
+}
