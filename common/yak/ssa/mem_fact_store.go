@@ -892,6 +892,32 @@ func (s *MemFactStore) OpsByFunc(funcID int64) []*ssadb.IrMemOp {
 	return dbRows
 }
 
+// ForEachOpByFunc visits the memory operations recorded for funcID without
+// copying the bucket. Returning false stops the walk. The callback must not
+// call back into the store; a whole-image conversion calls this once per
+// function and the copy otherwise dominates the run's allocations.
+func (s *MemFactStore) ForEachOpByFunc(funcID int64, visit func(*ssadb.IrMemOp) bool) {
+	if s == nil || funcID <= 0 || visit == nil {
+		return
+	}
+	if s.mode == ProgramCacheMemory {
+		s.mu.Lock()
+		s.ensureMemoryIndexesLocked()
+		for _, op := range s.opsByFunc[funcID] {
+			if !visit(op) {
+				break
+			}
+		}
+		s.mu.Unlock()
+		return
+	}
+	for _, op := range s.OpsByFunc(funcID) {
+		if !visit(op) {
+			break
+		}
+	}
+}
+
 // OpsByTarget returns all memory operations acting on targetID.
 func (s *MemFactStore) OpsByTarget(targetID int64) []*ssadb.IrMemOp {
 	if s == nil || targetID <= 0 {

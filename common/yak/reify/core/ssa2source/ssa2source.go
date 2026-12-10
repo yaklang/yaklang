@@ -861,11 +861,14 @@ func newRenderCtx(function *ssa.Function) *renderCtx {
 		memOpsBySite: make(map[int64][]*ssadb.IrMemOp, 16),
 	}
 	if prog := function.GetProgram(); prog != nil {
-		for _, op := range prog.MemFacts().OpsByFunc(function.GetId()) {
+		// Keep pointers into the store instead of copying every operation.
+		// Rendering only reads them and the store is not mutated during a batch.
+		prog.MemFacts().ForEachOpByFunc(function.GetId(), func(op *ssadb.IrMemOp) bool {
 			if op != nil && op.SiteID > 0 && ssadb.MemOpFlags(op.Flags)&ssadb.MemOpFlagRawAddress == 0 {
 				rc.memOpsBySite[op.SiteID] = append(rc.memOpsBySite[op.SiteID], op)
 			}
-		}
+			return true
+		})
 	}
 	rc.computeInlinedPointerExprs()
 	return rc

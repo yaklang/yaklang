@@ -311,21 +311,25 @@ func writesPointer(program *ssa.Program, function *ssa.Function) bool {
 			sites[instructionID] = true
 		}
 	}
-	// The function bucket is already ordered and needs no copy of the whole
-	// fact store, unlike AllOps which sorts every operation on each call.
-	for _, op := range program.MemFacts().OpsByFunc(function.GetId()) {
+	// Walk the function bucket in place. Copying it (OpsByFunc) allocates one
+	// row per operation and turned a whole-image conversion into gigabytes of
+	// garbage; the predicate can stop at the first pointer store.
+	found := false
+	program.MemFacts().ForEachOpByFunc(function.GetId(), func(op *ssadb.IrMemOp) bool {
 		if op == nil || !sites[op.SiteID] || ssadb.MemOpKind(op.OpKind) != ssadb.MemOpStore || op.AuxValueID <= 0 {
-			continue
+			return true
 		}
 		value, ok := function.GetValueById(op.AuxValueID)
 		if !ok || value == nil || value.GetType() == nil {
-			continue
-		}
-		if strings.Contains(value.GetType().String(), "ptr") {
 			return true
 		}
-	}
-	return false
+		if strings.Contains(value.GetType().String(), "ptr") {
+			found = true
+			return false
+		}
+		return true
+	})
+	return found
 }
 
 func returnsVoid(function *ssa.Function) bool {
