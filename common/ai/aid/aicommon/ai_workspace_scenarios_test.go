@@ -24,9 +24,6 @@ func TestManageAIWorkSpaceDirectoryLifecycle(t *testing.T) {
 	provider := func() *gorm.DB { return db }
 	cfg := NewTestConfig(context.Background(), WithPersistentSessionId("directory-lifecycle"),
 		WithAIWorkSpaceMonitorDB(provider), WithAIWorkSpaceSessionDB(provider))
-	require.NoError(t, cfg.EnsureImplicitWorkDir())
-	implicit := cfg.GetImplicitWorkDir()
-	t.Cleanup(func() { _ = os.RemoveAll(implicit) })
 	require.True(t, cfg.StartAIWorkSpaceMonitor())
 	t.Cleanup(cfg.StopAIWorkSpaceMonitor)
 	artifacts := t.TempDir()
@@ -92,7 +89,7 @@ func TestManageAIWorkSpaceDirectoryLifecycle(t *testing.T) {
 				if len(tc.want) == 0 {
 					require.Empty(t, stored.GetPrimaryDirectory())
 					require.Contains(t, blocks.Open, "primary directory: none\ndirectories: []")
-					require.Contains(t, blocks.Open, "Use the Session working dir from Environment")
+					require.Contains(t, blocks.Open, "Use the AI Artifacts dir from Environment")
 				} else {
 					require.Equal(t, tc.want[0], stored.GetPrimaryDirectory())
 					require.Contains(t, blocks.Open, "primary directory: "+tc.want[0])
@@ -115,8 +112,6 @@ func TestManageAIWorkSpaceDirectoryLifecycle(t *testing.T) {
 			require.Equal(t, updated, restored.CurrentAIWorkSpaceSnapshot())
 			// Workspace references are prompt state, not process cwd or artifacts.
 			require.Equal(t, artifacts, cfg.GetOrCreateWorkDir())
-			require.Equal(t, implicit, cfg.GetImplicitWorkDir())
-			require.NotEqual(t, artifacts, implicit)
 			now, err := os.Getwd()
 			require.NoError(t, err)
 			require.Equal(t, cwd, now)

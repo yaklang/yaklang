@@ -140,69 +140,46 @@ func TestManageAIWorkSpaceRejectsFilePrimary(t *testing.T) {
 	require.Equal(t, "keep", string(content))
 }
 
-func TestManageAIWorkSpaceClearsRetiredDefaultContext(t *testing.T) {
-	db := newAIWorkSpaceMonitorTestDB(t)
-	require.NoError(t, db.AutoMigrate(&schema.AISession{}, &schema.GeneralStorage{}).Error)
-	legacy := &schema.AIWorkSpace{Name: "default"}
-	legacy.SetDirectories([]string{t.TempDir()})
-	require.NoError(t, yakit.CreateAIWorkSpace(db, legacy))
-	session := &schema.AISession{SessionID: "retired-default", WorkSpaceID: int64(legacy.ID)}
-	require.NoError(t, db.Create(session).Error)
-	cfg := NewTestConfig(context.Background(), WithPersistentSessionId(session.SessionID),
-		WithAIWorkSpaceID(int64(legacy.ID)), WithAIWorkSpaceMonitorDB(func() *gorm.DB { return db }),
-		WithAIWorkSpaceSessionDB(func() *gorm.DB { return db }))
-	require.True(t, cfg.Timeline.ApplyAIWorkSpaceSnapshot(cfg.AcquireId(), aiWorkSpaceSnapshot(legacy)))
-	cfg.Timeline.FreezeAll()
-	require.True(t, cfg.StartAIWorkSpaceMonitor())
-	t.Cleanup(cfg.StopAIWorkSpaceMonitor)
-	require.Zero(t, cfg.GetAIWorkSpaceID())
-	require.Nil(t, cfg.Timeline.CurrentAIWorkSpaceSnapshot())
-	cfg.Timeline.FreezeAll()
-	require.Empty(t, RenderTimelineFrozenOpen(cfg.Timeline).AIWorkSpaceContext)
-	// The same conversation can now be promoted, with a fresh primary path.
-	created, err := cfg.ManageAIWorkSpace("create", "promoted", []string{t.TempDir()})
-	require.NoError(t, err)
-	require.Greater(t, created.ID, int64(legacy.ID))
-	stored, err := yakit.GetAISessionMetaBySessionID(db, session.SessionID)
-	require.NoError(t, err)
-	require.Equal(t, created.ID, stored.WorkSpaceID)
-}
-
-func TestManageAIWorkSpaceNotifiesClientAfterCommit(t *testing.T) {
-	db := newAIWorkSpaceMonitorTestDB(t)
-	require.NoError(t, db.AutoMigrate(&schema.AISession{}).Error)
-	require.NoError(t, db.Create(&schema.AISession{SessionID: "workspace-client"}).Error)
-	events := make(chan *schema.AiOutputEvent, 8)
-	cfg := NewTestConfig(context.Background(), WithPersistentSessionId("workspace-client"),
-		WithAIWorkSpaceMonitorDB(func() *gorm.DB { return db }),
-		WithAIWorkSpaceSessionDB(func() *gorm.DB { return db }),
-		WithEventHandler(func(event *schema.AiOutputEvent) {
-			if event.NodeId == "ai_workspace_changed" {
-				events <- event
+func TestManageAIWorkSpacePreservesDefaultAndClearsMissingBinding(t *testing.T) {
+	for _, missing := range []bool{false, true} {
+		t.Run(map[bool]string{false: "ordinary-default", true: "missing-workspace"}[missing], func(t *testing.T) {
+			db := newAIWorkSpaceMonitorTestDB(t)
+			require.NoError(t, db.AutoMigrate(&schema.AISession{}).Error)
+			legacy := &schema.AIWorkSpace{Name: "default"}
+			legacy.SetDirectories([]string{t.TempDir()})
+			require.NoError(t, yakit.CreateAIWorkSpace(db, legacy))
+			session := &schema.AISession{SessionID: "legacy-session", WorkSpaceID: int64(legacy.ID)}
+			require.NoError(t, db.Create(session).Error)
+			cfg := NewTestConfig(context.Background(), WithPersistentSessionId(session.SessionID),
+				WithAIWorkSpaceID(int64(legacy.ID)), WithAIWorkSpaceMonitorDB(func() *gorm.DB { return db }),
+				WithAIWorkSpaceSessionDB(func() *gorm.DB { return db }))
+			require.True(t, cfg.Timeline.ApplyAIWorkSpaceSnapshot(cfg.AcquireId(), aiWorkSpaceSnapshot(legacy)))
+			cfg.Timeline.FreezeAll()
+			if missing {
+				require.NoError(t, db.Unscoped().Delete(legacy).Error)
 			}
-		}))
-	workspace, err := cfg.ManageAIWorkSpace("create", "client-workspace", []string{"/z", "/a"})
-	require.NoError(t, err)
-	assertEvent := func(want []string) {
-		t.Helper()
-		select {
-		case event := <-events:
-			require.JSONEq(t, `{"session_id":"workspace-client"}`, string(event.Content))
-			meta, err := yakit.GetAISessionMetaBySessionID(db, "workspace-client")
+			require.True(t, cfg.StartAIWorkSpaceMonitor())
+			t.Cleanup(cfg.StopAIWorkSpaceMonitor)
+			stored, err := yakit.GetAISessionMetaBySessionID(db, session.SessionID)
 			require.NoError(t, err)
-			require.Equal(t, workspace.ID, meta.WorkSpaceID)
-			stored, err := yakit.GetAIWorkSpaceByID(db, workspace.ID)
+			if !missing {
+				require.Equal(t, int64(legacy.ID), stored.WorkSpaceID)
+				require.Equal(t, aiWorkSpaceSnapshot(legacy), cfg.Timeline.CurrentAIWorkSpaceSnapshot())
+				_, err := cfg.ManageAIWorkSpace("create", "unexpected", []string{})
+				require.ErrorContains(t, err, "already has a workspace")
+				updated, err := cfg.ManageAIWorkSpace("update", "default", []string{"/docs", "/app"})
+				require.NoError(t, err)
+				require.Equal(t, []string{"/docs", "/app"}, updated.Directories)
+				return
+			}
+			require.Zero(t, stored.WorkSpaceID)
+			require.Zero(t, cfg.GetAIWorkSpaceID())
+			require.Nil(t, cfg.Timeline.CurrentAIWorkSpaceSnapshot())
+			cfg.Timeline.FreezeAll()
+			require.Empty(t, RenderTimelineFrozenOpen(cfg.Timeline).AIWorkSpaceContext)
+			created, err := cfg.ManageAIWorkSpace("create", "default", []string{t.TempDir()})
 			require.NoError(t, err)
-			require.Equal(t, want, stored.GetDirectories())
-		case <-time.After(2 * time.Second):
-			t.Fatal("workspace change notification missing")
-		}
+			require.Greater(t, created.ID, int64(legacy.ID))
+		})
 	}
-	assertEvent([]string{"/z", "/a"})
-	_, err = cfg.ManageAIWorkSpace("update", "", []string{})
-	require.NoError(t, err)
-	assertEvent([]string{})
-	_, err = cfg.ManageAIWorkSpace("update", "", []string{})
-	require.NoError(t, err)
-	require.Empty(t, events, "no-op updates should not notify")
 }

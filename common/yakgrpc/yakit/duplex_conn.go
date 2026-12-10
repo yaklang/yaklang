@@ -68,6 +68,7 @@ var (
 	ServerPushType_WebFuzzerExecution = "web_fuzzer_execution"
 	ServerPushType_Project            = "project"
 	ServerPushType_AISession          = "ai_session"
+	ServerPushType_AIWorkSpace        = schema.AIWorkSpaceBroadcastType
 	ServerPushType_OpenAPIParse       = "openapi_parse"
 	ServerPushType_BrowserExtension   = "browser_extension"
 
@@ -180,6 +181,7 @@ func isCoalescibleServerPush(messageType string) bool {
 		ServerPushType_YakScript,
 		ServerPushType_Risk,
 		ServerPushType_AIMemory,
+		ServerPushType_AIWorkSpace,
 		ServerPushType_RPS,
 		ServerPushType_CPS:
 		return true

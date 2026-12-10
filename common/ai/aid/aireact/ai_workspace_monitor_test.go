@@ -103,7 +103,7 @@ func TestNewReActKeepsAIWorkSpaceUnbound(t *testing.T) {
 	require.Zero(t, count, "starting a session must not create a workspace")
 }
 
-func TestAIWorkSpaceImplicitSessionWorkDirsSurviveReconnect(t *testing.T) {
+func TestAIWorkSpaceArtifactsWorkDirsSurviveReconnect(t *testing.T) {
 	for _, bound := range []bool{false, true} {
 		t.Run(map[bool]string{false: "unbound", true: "empty-workspace"}[bound], func(t *testing.T) {
 			db, err := gorm.Open("sqlite3", filepath.Join(t.TempDir(), "empty-workspace.db"))
@@ -133,13 +133,8 @@ func TestAIWorkSpaceImplicitSessionWorkDirsSurviveReconnect(t *testing.T) {
 				return r, stop
 			}
 			first, stop := start(firstSession)
-			implicit := first.config.GetImplicitWorkDir()
-			require.DirExists(t, implicit)
-			require.Equal(t, filepath.Join(consts.GetDefaultYakitBaseDir(), "memfit-work-space", time.Now().Format("2006-01-02")), filepath.Dir(implicit))
-			require.NoError(t, os.WriteFile(filepath.Join(implicit, "source.txt"), []byte("source"), 0600))
 			first.ensureWorkDirectory("first")
 			dir := first.config.GetOrCreateWorkDir()
-			require.NotEqual(t, dir, implicit)
 			artifact := first.EmitFileArtifactWithExt("result", ".txt", "output")
 			require.Equal(t, dir, filepath.Dir(artifact), "artifact emitters must continue writing to aispace")
 			require.FileExists(t, artifact)
@@ -153,10 +148,7 @@ func TestAIWorkSpaceImplicitSessionWorkDirsSurviveReconnect(t *testing.T) {
 			second, _ := start(secondSession)
 			second.ensureWorkDirectory("second")
 			require.NotEqual(t, dir, second.config.GetOrCreateWorkDir(), "sessions must not share artifacts")
-			require.NotEqual(t, implicit, second.config.GetImplicitWorkDir(), "sessions must not share an implicit working directory")
 			resumed, _ := start(firstSession)
-			require.Equal(t, implicit, resumed.config.GetImplicitWorkDir())
-			require.FileExists(t, filepath.Join(implicit, "source.txt"))
 			require.Equal(t, dir, resumed.config.GetConfiguredWorkDir())
 			resumed.ensureWorkDirectory("resumed")
 			require.Equal(t, dir, resumed.config.GetOrCreateWorkDir())
@@ -174,15 +166,14 @@ func TestAIWorkSpaceImplicitSessionWorkDirsSurviveReconnect(t *testing.T) {
 				require.Nil(t, snapshot)
 				var count int64
 				require.NoError(t, db.Model(&schema.AIWorkSpace{}).Count(&count).Error)
-				require.Zero(t, count, "an implicit session directory is not a workspace")
+				require.Zero(t, count, "a session artifacts directory is not a workspace")
 			}
 			resumed.config.GetTimeline().FreezeAll()
 			materials, err := resumed.GetLoopPromptBaseMaterials(nil, "empty-workspace")
 			require.NoError(t, err)
 			require.Equal(t, dir, materials.AIArtifactsDir)
-			require.Equal(t, implicit, materials.SessionWorkDir)
 			if bound {
-				require.Contains(t, aicommon.RenderTimelineFrozenOpen(resumed.config.GetTimeline()).AIWorkSpaceContext, "Use the Session working dir from Environment")
+				require.Contains(t, aicommon.RenderTimelineFrozenOpen(resumed.config.GetTimeline()).AIWorkSpaceContext, "Use the AI Artifacts dir from Environment")
 			} else {
 				require.Empty(t, aicommon.RenderTimelineFrozenOpen(resumed.config.GetTimeline()).AIWorkSpaceContext)
 			}

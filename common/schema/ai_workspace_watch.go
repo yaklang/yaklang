@@ -1,12 +1,8 @@
 package schema
 
-import (
-	"sync"
+import "sync"
 
-	"github.com/yaklang/gorm"
-)
-
-// AI workspace writes wake process-local monitors after GORM commits. Monitors
+// AI workspace writes wake process-local monitors through model hooks. Monitors
 // reload the row, so events never carry authoritative workspace state.
 type aiWorkSpaceChangeHub struct {
 	mu        sync.Mutex
@@ -51,40 +47,24 @@ func (h *aiWorkSpaceChangeHub) publish() {
 	}
 }
 
-// SubscribeAIWorkSpaceChanges returns a coalescing wakeup channel for committed
+// SubscribeAIWorkSpaceChanges returns a coalescing wakeup channel for
 // AI workspace writes. Callers must reload the workspace row.
 func SubscribeAIWorkSpaceChanges() (<-chan struct{}, func()) {
 	return aiWorkSpaceChanges.subscribe()
 }
 
-// NotifyAIWorkSpaceChanged publishes a committed change. Callers using an
-// explicit outer transaction must call this after that transaction commits:
-// GORM's per-statement callback cannot observe the outer Commit/Rollback.
+// AIWorkSpaceBroadcastType invalidates the frontend workspace catalog and bindings.
+const AIWorkSpaceBroadcastType = "ai_workspace"
+
+// NotifyAIWorkSpaceChanged wakes readers; notifications are hints, never state.
+// CRUD entry points also call this after successful writes. Callers owning an
+// explicit transaction must notify after Commit, since model hooks run inside it.
 func NotifyAIWorkSpaceChanged() {
 	aiWorkSpaceChanges.publish()
+	broadcastData.Call(AIWorkSpaceBroadcastType, map[string]string{"action": "changed"})
 }
 
-func publishAIWorkSpaceAfterCommit(scope *gorm.Scope) {
-	if _, ok := scope.Value.(*AIWorkSpace); !ok || scope.HasError() || scope.DB().RowsAffected == 0 {
-		return
-	}
-	if _, inTransaction := scope.SQLDB().(interface{ Commit() error }); inTransaction {
-		return
-	}
-	NotifyAIWorkSpaceChanged()
-}
-
-func init() {
-	// AfterCreate/AfterUpdate/AfterDelete run before the implicit transaction is
-	// committed. A monitor can consume that wakeup and read the old row forever.
-	const name = "schema:ai_workspace_after_commit"
-	gorm.DefaultCallback.Create().After("gorm:commit_or_rollback_transaction").Register(name, publishAIWorkSpaceAfterCommit)
-	gorm.DefaultCallback.Update().After("gorm:commit_or_rollback_transaction").Register(name, publishAIWorkSpaceAfterCommit)
-	gorm.DefaultCallback.Delete().After("gorm:commit_or_rollback_transaction").Register(name, publishAIWorkSpaceAfterCommit)
-}
-
-// NotifyAIWorkSpaceBindingChanged wakes monitors after a session acquires its
-// dedicated workspace. The workspace create hook ran before the binding write.
+// NotifyAIWorkSpaceBindingChanged runs after the session binding write completes.
 func NotifyAIWorkSpaceBindingChanged() {
 	NotifyAIWorkSpaceChanged()
 }

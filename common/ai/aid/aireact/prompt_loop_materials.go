@@ -104,7 +104,6 @@ func (pm *PromptManager) getLoopPromptBaseMaterials(
 		OSArch:         fmt.Sprintf("%s/%s", runtime.GOOS, runtime.GOARCH),
 		WorkingDir:     pm.workdir,
 		AIArtifactsDir: pm.react.config.GetConfiguredWorkDir(),
-		SessionWorkDir: pm.react.config.GetImplicitWorkDir(),
 	}
 
 	taskType := "react"
@@ -354,7 +353,6 @@ func (pm *PromptManager) NewPromptMaterials(base *reactloops.LoopPromptBaseMater
 		materials.CurrentTime = base.CurrentTime
 		materials.OSArch = base.OSArch
 		materials.AIArtifactsDir = base.AIArtifactsDir
-		materials.SessionWorkDir = base.SessionWorkDir
 	}
 	if pm != nil && pm.react != nil && pm.react.config != nil {
 		materials.ExecutionPolicy = pm.react.config.GetExecutionPolicy()
@@ -494,7 +492,6 @@ func (pm *PromptManager) buildLoopPromptSectionData(base *reactloops.LoopPromptB
 		data["OSArch"] = base.OSArch
 		data["WorkingDir"] = base.WorkingDir
 		data["AIArtifactsDir"] = base.AIArtifactsDir
-		data["SessionWorkDir"] = base.SessionWorkDir
 		data["Workspace"] = strings.TrimSpace(base.OSArch+base.WorkingDir+base.AIArtifactsDir) != ""
 		data["AutoContext"] = base.AutoContext
 		data["UserHistory"] = base.UserHistory

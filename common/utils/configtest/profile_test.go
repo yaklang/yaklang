@@ -110,23 +110,6 @@ func TestCorePluginItemHashesAreBootstrapMetadata(t *testing.T) {
 	require.NoError(t, Check(db, nil))
 }
 
-func TestWorkspaceMigrationMetadataDoesNotMaskUserSettings(t *testing.T) {
-	for _, retiredID := range []string{"0", "42"} {
-		t.Run(retiredID, func(t *testing.T) {
-			db := testDB(t)
-			require.NoError(t, db.Create(&schema.GeneralStorage{
-				Key:   strconv.Quote("yakit.ai_workspace.retired_default_id.v1"),
-				Value: strconv.Quote(retiredID),
-			}).Error)
-			require.NoError(t, Check(db, nil), "workspace migration state is internal metadata")
-			require.NoError(t, db.Create(&schema.GeneralStorage{
-				Key: "user-setting", Value: "private-test-sentinel",
-			}).Error)
-			require.Error(t, Check(db, nil), "migration metadata must not permit unrelated user settings")
-		})
-	}
-}
-
 func TestPristineCheckOnlyReadsAndDoesNotMigrate(t *testing.T) {
 	db := testDB(t)
 	changes := func() int {

@@ -37,12 +37,6 @@ type AISession struct {
 	// Start/attach cannot change an existing binding. Explicit workspace creation
 	// may move an unbound session into its new dedicated workspace.
 	WorkSpaceID int64 `json:"work_space_id" gorm:"column:work_space_id;index"`
-
-	// ImplicitWorkDir is the session's fallback working directory when no
-	// workspace source is configured. It is independent of runtime.WorkDir
-	// (artifacts), survives reconnects, and is not removed with chat artifacts.
-	// AutoMigrate adds this nullable column to existing v1 session tables.
-	ImplicitWorkDir string `json:"implicit_work_dir" gorm:"column:implicit_work_dir;type:text"`
 }
 
 func (a *AISession) TableName() string {

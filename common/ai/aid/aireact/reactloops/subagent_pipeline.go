@@ -1091,7 +1091,7 @@ func DefaultSubAgentLoopOptions() []ReActLoopOption {
 		WithAllowPlanAndExec(false),
 		WithAllowAIForge(false),
 		WithActionFilter(func(action *LoopAction) bool {
-			return action.ActionType != schema.AI_REACT_LOOP_ACTION_DISPATCH_SUB_REACT_AGENTS && !IsSubAgentControlAction(action.ActionType)
+			return action.ActionType != "manage_workspace" && action.ActionType != schema.AI_REACT_LOOP_ACTION_DISPATCH_SUB_REACT_AGENTS && !IsSubAgentControlAction(action.ActionType)
 		}),
 	}
 }

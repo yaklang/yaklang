@@ -17,7 +17,7 @@ import (
 
 // The environment block must stay a small, stable coordinate block. It is
 // independent of workspace sources: their live configuration comes from Timeline,
-// while this block separates the session fallback path from artifacts.
+// while this block provides the stable session artifacts/fallback path.
 func TestPromptEnvironmentStableAcrossDynamicChanges(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -44,8 +44,7 @@ func TestPromptEnvironmentStableAcrossDynamicChanges(t *testing.T) {
 	}
 	require.Contains(t, environmentBlock, "OS/Arch:")
 	require.Contains(t, environmentBlock, "AI Artifacts dir: "+artifacts)
-	require.Contains(t, environmentBlock, "Session working dir: "+r.config.GetImplicitWorkDir())
-	require.Contains(t, first.Prompt, "AI Artifacts dir 是独立的产物目录")
+	require.Contains(t, first.Prompt, "AI Artifacts dir 保存工具输出")
 	require.Contains(t, first.Prompt, "不会自动切换工具进程的 cwd")
 	require.NotContains(t, environmentBlock, wd)
 	require.NotContains(t, environmentBlock, "# Workspace Context")
@@ -69,7 +68,6 @@ func TestPromptEnvironmentStableAcrossDynamicChanges(t *testing.T) {
 	require.Equal(t, 0, strings.Count(second.Prompt, "# AI Artifacts"))
 	require.Contains(t, second.Prompt, "OS/Arch:")
 	require.Contains(t, second.Prompt, "AI Artifacts dir: "+artifacts)
-	require.Contains(t, second.Prompt, "Session working dir: "+r.config.GetImplicitWorkDir())
 	require.NotContains(t, second.Prompt, "\nworking dir:")
 	require.Equal(t, 1, strings.Count(second.Prompt, "# Current Time"))
 	require.NoDirExists(t, artifacts)
@@ -133,9 +131,4 @@ func TestPromptEnvironmentConfiguredPathIsReadOnly(t *testing.T) {
 		require.NotContains(t, text, "# Runtime")
 	}
 	require.Empty(t, (&aicommon.PromptMaterials{}).EnvironmentContext())
-	implicit := filepath.Join(t.TempDir(), "not-created-working-directory")
-	text := (&aicommon.PromptMaterials{SessionWorkDir: implicit}).EnvironmentContext()
-	require.Contains(t, text, "Session working dir: "+implicit)
-	require.NotContains(t, text, "AI Artifacts dir:")
-	require.NoDirExists(t, implicit, "rendering the coordinate block must not create directories")
 }

@@ -86,3 +86,19 @@ func TestManageWorkspaceActionCreatesEmptyWorkspace(t *testing.T) {
 	require.Contains(t, op.GetFeedback().String(), `"directories":[]`)
 	require.Greater(t, cfg.GetAIWorkSpaceID(), int64(0))
 }
+
+func TestManageWorkspaceUnavailableToSubAgents(t *testing.T) {
+	ctx := context.Background()
+	loop, err := reactloops.CreateLoopByName(schema.AI_REACT_LOOP_NAME_DEFAULT,
+		newDispatchSubReactTestInvoker(ctx), reactloops.DefaultSubAgentLoopOptions()...)
+	require.NoError(t, err)
+	require.True(t, loop.IsSubAgent())
+	_, err = loop.GetActionHandler("manage_workspace")
+	require.Error(t, err, "the child action catalog must hide workspace management")
+	// Even a direct invocation through a retained parent handler is rejected,
+	// before parsing or touching the shared session database.
+	op := reactloops.NewActionHandlerOperator(newTestTask(ctx))
+	manageWorkspaceAction.ActionHandler(loop, nil, op)
+	require.True(t, op.IsContinued())
+	require.Contains(t, op.GetFeedback().String(), "only available to the top-level agent")
+}

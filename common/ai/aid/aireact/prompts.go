@@ -171,7 +171,6 @@ func (pm *PromptManager) GetBasicPromptInfo(tools []*aitool.Tool) (string, map[s
 	// workspace while building prompt context.
 	result["WorkingDirGlance"] = ""
 	result["AIArtifactsDir"] = pm.react.config.GetConfiguredWorkDir()
-	result["SessionWorkDir"] = pm.react.config.GetImplicitWorkDir()
 	generatedNonce := nonce()
 	result["Nonce"] = generatedNonce
 	result["DynamicContext"] = pm.DynamicContextWithNonce(generatedNonce)

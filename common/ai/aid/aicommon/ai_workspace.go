@@ -61,7 +61,7 @@ func WithAIWorkSpaceSessionDB(db func() *gorm.DB) ConfigOption {
 
 // StartAIWorkSpaceMonitor attaches a GORM-hook-backed monitor to this config.
 // It loads the current workspace once, then reloads it when the profile DB
-// reports a committed AI workspace write. Starting twice is a no-op. All
+// reports an AI workspace write. Starting twice is a no-op. All
 // Timeline mutations still flow through the same structured workspace delta
 // path as the initial bind.
 func (c *Config) StartAIWorkSpaceMonitor() bool {
@@ -73,10 +73,6 @@ func (c *Config) StartAIWorkSpaceMonitor() bool {
 		dbProvider = consts.GetGormProfileDatabase
 	}
 	if c.GetAIWorkSpaceID() <= 0 && strings.TrimSpace(c.PersistentSessionId) == "" && c.aiWorkSpaceMonitorDB == nil {
-		return false
-	}
-	if err := yakit.MigrateAIWorkSpaceDefaults(dbProvider(), c.aiWorkSpaceBindingDatabase()); err != nil {
-		log.Warnf("migrate AI workspace defaults failed: %v", err)
 		return false
 	}
 	// Persistent unbound sessions must keep watching so explicit creation can
@@ -144,7 +140,10 @@ func (c *Config) refreshAIWorkSpaceFromDB(dbProvider func() *gorm.DB) {
 	}
 	c.aiWorkSpaceStateMu.Lock()
 	defer c.aiWorkSpaceStateMu.Unlock()
-	c.syncAIWorkSpaceBinding()
+	if err := c.syncAIWorkSpaceBinding(); err != nil {
+		log.Debugf("sync AI workspace binding failed: %v", err)
+		return
+	}
 	workspaceID := c.GetAIWorkSpaceID()
 	if workspaceID <= 0 {
 		return
@@ -180,11 +179,6 @@ func (c *Config) refreshAIWorkSpaceFromDB(dbProvider func() *gorm.DB) {
 func (c *Config) saveAIWorkSpaceTimeline() {
 	if c == nil || c.Timeline == nil || c.PersistentSessionId == "" {
 		return
-	}
-	// This is an invalidation hint, not another source of workspace state. The
-	// client reloads the committed session binding and ordered directory list.
-	if emitter := c.GetEmitter(); emitter != nil {
-		emitter.EmitStructured("ai_workspace_changed", map[string]any{"session_id": c.PersistentSessionId})
 	}
 	if c.DatabaseRecordID == 0 {
 		return

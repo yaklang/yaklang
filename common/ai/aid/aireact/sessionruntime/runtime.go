@@ -597,12 +597,13 @@ func (r *reActSessionRuntime) createRuntime(
 	if err != nil {
 		return nil, utils.Errorf("resolve session cached config failed: %v", err)
 	}
-	if err := yakit.MigrateAIWorkSpaceDefaults(r.profileDatabase(), r.projectDatabase()); err != nil {
-		return nil, utils.Errorf("migrate AI workspace defaults failed: %w", err)
-	}
 	// Persist the resolved zero too: a reconnect cannot bind an existing
 	// unbound session through start params.
 	resolvedStartParams.WorkSpaceId = yakit.ResolveAISessionWorkSpaceID(r.projectDatabase(), sessionID, resolvedStartParams.GetWorkSpaceId())
+	resolvedStartParams.WorkSpaceId, err = yakit.ClearMissingAIWorkSpaceBinding(r.projectDatabase(), r.profileDatabase(), sessionID, resolvedStartParams.WorkSpaceId)
+	if err != nil {
+		return nil, err
+	}
 	if _, err := yakit.CreateOrUpdateAISessionMetaOnStart(r.projectDatabase(), sessionID, resolvedStartParams, time.Now()); err != nil {
 		log.Warnf("persist ai session start meta failed for %s: %v", sessionID, err)
 	}

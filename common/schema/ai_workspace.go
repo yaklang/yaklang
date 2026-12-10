@@ -26,6 +26,21 @@ func (a *AIWorkSpace) TableName() string {
 	return "ai_workspaces_v1"
 }
 
+func (a *AIWorkSpace) AfterCreate(tx *gorm.DB) error {
+	NotifyAIWorkSpaceChanged()
+	return nil
+}
+
+func (a *AIWorkSpace) AfterUpdate(tx *gorm.DB) error {
+	NotifyAIWorkSpaceChanged()
+	return nil
+}
+
+func (a *AIWorkSpace) AfterDelete(tx *gorm.DB) error {
+	NotifyAIWorkSpaceChanged()
+	return nil
+}
+
 // GetDirectories decodes the stored directory list.
 func (a *AIWorkSpace) GetDirectories() []string {
 	if a == nil {

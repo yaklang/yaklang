@@ -38,10 +38,6 @@ func TestServer_DeleteAISession_RemovesAISpaceWorkDir(t *testing.T) {
 
 	_, err = yakit.CreateOrUpdateAISessionMeta(db, sessionID, "delete-test")
 	require.NoError(t, err)
-	implicitDir, err := yakit.EnsureAISessionImplicitWorkDir(db, sessionID)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = os.RemoveAll(implicitDir) })
-	require.NoError(t, os.WriteFile(filepath.Join(implicitDir, "source.txt"), []byte("keep"), 0600))
 	require.NoError(t, db.Create(&schema.AIAgentRuntime{
 		Uuid:              uuid.NewString(),
 		PersistentSession: sessionID,
@@ -76,6 +72,5 @@ func TestServer_DeleteAISession_RemovesAISpaceWorkDir(t *testing.T) {
 
 	_, statErr := os.Stat(workDir)
 	require.True(t, os.IsNotExist(statErr))
-	require.FileExists(t, filepath.Join(implicitDir, "source.txt"), "deleting a chat cleans artifacts, not working files")
 	assertTraceCount(0)
 }

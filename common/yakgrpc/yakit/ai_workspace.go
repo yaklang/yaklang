@@ -1,6 +1,7 @@
 package yakit
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -85,6 +86,7 @@ func CreateAIWorkSpace(db *gorm.DB, workspace *schema.AIWorkSpace) error {
 	if err := db.Create(workspace).Error; err != nil {
 		return utils.Errorf("create AI workspace failed: %s", err)
 	}
+	schema.NotifyAIWorkSpaceChanged()
 	return nil
 }
 
@@ -114,6 +116,9 @@ func UpdateAIWorkSpace(db *gorm.DB, workspace *schema.AIWorkSpace) error {
 		}
 	}
 
+	if existing.Name == workspace.Name && existing.Directories == workspace.Directories {
+		return nil
+	}
 	updates := map[string]interface{}{
 		"name":        workspace.Name,
 		"directories": workspace.Directories,
@@ -121,6 +126,7 @@ func UpdateAIWorkSpace(db *gorm.DB, workspace *schema.AIWorkSpace) error {
 	if err := db.Model(&schema.AIWorkSpace{}).Where("id = ?", workspace.ID).Updates(updates).Error; err != nil {
 		return utils.Errorf("update AI workspace failed: %s", err)
 	}
+	schema.NotifyAIWorkSpaceChanged()
 	return nil
 }
 
@@ -162,6 +168,9 @@ func DeleteAIWorkSpaceByIDs(db *gorm.DB, ids []int64) (int64, error) {
 	result := db.Unscoped().Where("id IN (?)", ids).Delete(&schema.AIWorkSpace{})
 	if result.Error != nil {
 		return 0, utils.Errorf("delete AI workspace failed: %s", result.Error)
+	}
+	if result.RowsAffected > 0 {
+		schema.NotifyAIWorkSpaceChanged()
 	}
 	return result.RowsAffected, nil
 }
@@ -268,4 +277,37 @@ func ResolveAISessionWorkSpaceID(projectDB *gorm.DB, sessionID string, requested
 		}
 	}
 	return max(requested, 0)
+}
+
+// ClearMissingAIWorkSpaceBinding lazily detaches dangling references. Names,
+// including "default", have no special meaning. A failed lookup never unbinds.
+func ClearMissingAIWorkSpaceBinding(projectDB, profileDB *gorm.DB, sessionID string, workspaceID int64) (int64, error) {
+	if workspaceID <= 0 {
+		return 0, nil
+	}
+	if _, err := GetAIWorkSpaceByID(profileDB, workspaceID); err == nil {
+		return workspaceID, nil
+	} else if !errors.Is(err, gorm.ErrRecordNotFound) {
+		return workspaceID, err
+	}
+	if projectDB != nil && strings.TrimSpace(sessionID) != "" {
+		result := projectDB.Model(&schema.AISession{}).
+			Where("session_id = ? AND work_space_id = ?", sessionID, workspaceID).
+			UpdateColumn("work_space_id", 0)
+		if result.Error != nil {
+			return workspaceID, result.Error
+		}
+		if result.RowsAffected == 0 {
+			meta, err := GetAISessionMetaBySessionID(projectDB, sessionID)
+			if err == nil {
+				return meta.WorkSpaceID, nil
+			}
+			if !gorm.IsRecordNotFoundError(err) {
+				return workspaceID, err
+			}
+		} else {
+			schema.NotifyAIWorkSpaceBindingChanged()
+		}
+	}
+	return 0, nil
 }

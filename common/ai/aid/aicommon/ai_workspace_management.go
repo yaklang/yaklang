@@ -30,28 +30,33 @@ func (c *Config) aiWorkSpaceBindingDatabase() *gorm.DB {
 
 // Called under aiWorkSpaceStateMu. Configs forked before explicit creation and
 // restored timelines also follow the session column, including an explicit unbind.
-func (c *Config) syncAIWorkSpaceBinding() {
+func (c *Config) syncAIWorkSpaceBinding() error {
 	db := c.aiWorkSpaceBindingDatabase()
-	if db == nil || strings.TrimSpace(c.PersistentSessionId) == "" {
-		return
+	workspaceID := c.GetAIWorkSpaceID()
+	if db != nil && strings.TrimSpace(c.PersistentSessionId) != "" {
+		meta, err := yakit.GetAISessionMetaBySessionID(db, c.PersistentSessionId)
+		if err == nil {
+			workspaceID = meta.WorkSpaceID
+		} else if !gorm.IsRecordNotFoundError(err) {
+			return err
+		}
 	}
-	meta, err := yakit.GetAISessionMetaBySessionID(db, c.PersistentSessionId)
+	workspaceID, err := yakit.ClearMissingAIWorkSpaceBinding(db, c.aiWorkSpaceDatabase(), c.PersistentSessionId, workspaceID)
 	if err != nil {
-		return
+		return err
 	}
-	if current := c.Timeline.CurrentAIWorkSpaceSnapshot(); current != nil && current.ID != meta.WorkSpaceID {
+	if current := c.Timeline.CurrentAIWorkSpaceSnapshot(); current != nil && current.ID != workspaceID {
 		if c.Timeline.ClearAIWorkSpace(c.AcquireId(), current.ID) {
 			c.saveAIWorkSpaceTimeline()
 		}
 	}
-	if c.GetAIWorkSpaceID() != meta.WorkSpaceID {
-		atomic.StoreInt64(&c.AIWorkSpaceID, meta.WorkSpaceID)
-	}
+	atomic.StoreInt64(&c.AIWorkSpaceID, workspaceID)
+	return nil
 }
 
 // ManageAIWorkSpace is the session-scoped natural-language action backend.
 // Directories is a complete ordered replacement, with primary first. Empty
-// directories keep the workspace binding and fall back to the session workdir. It edits only
+// directories keep the workspace binding and fall back to the session Artifacts directory. It edits only
 // references, never creates, moves or removes the referenced disk content.
 func (c *Config) ManageAIWorkSpace(operation, name string, directories []string) (*AIWorkSpaceSnapshot, error) {
 	if c == nil || c.Timeline == nil || strings.TrimSpace(c.PersistentSessionId) == "" {
@@ -63,7 +68,9 @@ func (c *Config) ManageAIWorkSpace(operation, name string, directories []string)
 	if db == nil {
 		return nil, utils.Error("workspace database is unavailable")
 	}
-	c.syncAIWorkSpaceBinding()
+	if err := c.syncAIWorkSpaceBinding(); err != nil {
+		return nil, err
+	}
 	workspaceID := c.GetAIWorkSpaceID()
 	if operation == "get" {
 		if workspaceID <= 0 {

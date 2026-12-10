@@ -745,9 +745,6 @@ func (r *ReAct) ensureSessionTitle(userInput string) {
 
 func BuildReActInvoker(ctx context.Context, options ...aicommon.ConfigOption) (aicommon.AITaskInvokeRuntime, error) {
 	cfg := aicommon.NewConfig(ctx, options...)
-	if err := cfg.EnsureImplicitWorkDir(); err != nil {
-		return nil, err
-	}
 	// artifacts directory is lazily created when user input arrives (ensureWorkDirectory)
 	invoker := &ReAct{
 		config:               cfg,

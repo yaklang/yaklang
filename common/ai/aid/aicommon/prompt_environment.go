@@ -8,10 +8,10 @@ import (
 
 var environmentPromptTemplate = promptloader.MustLoad("mainloop/environment.txt")
 
-// EnvironmentContext renders stable session coordinates: the platform, implicit
-// working directory and separate artifact directory. Workspace sources live in Timeline.
+// EnvironmentContext renders the platform and stable artifacts/fallback path.
+// Workspace sources live in Timeline.
 func (m *PromptMaterials) EnvironmentContext() string {
-	if m == nil || strings.TrimSpace(m.OSArch+m.AIArtifactsDir+m.SessionWorkDir) == "" {
+	if m == nil || strings.TrimSpace(m.OSArch+m.AIArtifactsDir) == "" {
 		return ""
 	}
 	content, err := RenderPromptTemplate("environment", environmentPromptTemplate, m)

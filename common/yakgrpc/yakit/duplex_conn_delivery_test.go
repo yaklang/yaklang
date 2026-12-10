@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/require"
+	"github.com/yaklang/yaklang/common/schema"
 	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
 )
 
@@ -236,4 +237,36 @@ func BenchmarkServerPushSlowConsumerIsolation(b *testing.B) {
 			description.enqueue(response)
 		}
 	})
+}
+
+func TestAIWorkSpaceChangesUseDuplex(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	db := newAIWorkSpaceTestDB(t)
+	require.NoError(t, db.AutoMigrate(&schema.AISession{}).Error)
+	require.NoError(t, db.Create(&schema.AISession{SessionID: "duplex-workspace"}).Error)
+	responses := make(chan *ypb.DuplexConnectionResponse, 32)
+	registerServerPushCallback(t.Name(), ctx, 32, func(response *ypb.DuplexConnectionResponse) error {
+		if response.GetMessageType() == ServerPushType_AIWorkSpace {
+			responses <- response
+		}
+		return nil
+	})
+	t.Cleanup(func() { UnRegisterServerPushCallback(t.Name()) })
+	workspace := newAIWorkSpace("default", "/z", "/a")
+	require.NoError(t, CreateAISessionWorkSpace(db, db, "duplex-workspace", 0, workspace))
+	select {
+	case response := <-responses:
+		require.JSONEq(t, `{"action":"changed"}`, string(response.GetData()))
+	case <-time.After(time.Second):
+		t.Fatal("workspace change must reach the duplex connection without an AI stream")
+	}
+	stored, err := GetAISessionMetaBySessionID(db, "duplex-workspace")
+	require.NoError(t, err)
+	require.EqualValues(t, workspace.ID, stored.WorkSpaceID)
+	require.Equal(t, []string{"/z", "/a"}, queryAIWorkSpaceByID(t, db, workspace.ID).GetDirectories())
+	workspace.SetDirectories(nil)
+	require.NoError(t, UpdateAIWorkSpace(db, workspace))
+	require.Empty(t, queryAIWorkSpaceByID(t, db, workspace.ID).GetDirectories())
+	require.True(t, isCoalescibleServerPush(ServerPushType_AIWorkSpace))
 }

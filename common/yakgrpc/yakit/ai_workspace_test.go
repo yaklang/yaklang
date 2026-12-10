@@ -136,3 +136,66 @@ func TestAIWorkSpaceDefaultNameIsOrdinary(t *testing.T) {
 	require.NoError(t, err)
 	require.EqualValues(t, 1, count)
 }
+
+func TestAIWorkSpaceMissingBindingCleanupIsConditional(t *testing.T) {
+	project, profile := newAIWorkSpaceTestDB(t), newAIWorkSpaceTestDB(t)
+	require.NoError(t, project.AutoMigrate(&schema.AISession{}).Error)
+	workspace := newAIWorkSpace("default", "/legacy")
+	require.NoError(t, CreateAIWorkSpace(profile, workspace))
+	session := &schema.AISession{SessionID: "ordinary-default", WorkSpaceID: int64(workspace.ID)}
+	require.NoError(t, project.Create(session).Error)
+	id, err := ClearMissingAIWorkSpaceBinding(project, profile, session.SessionID, session.WorkSpaceID)
+	require.NoError(t, err)
+	require.Equal(t, session.WorkSpaceID, id)
+	// A stale cleanup must not overwrite a concurrent binding.
+	id, err = ClearMissingAIWorkSpaceBinding(project, profile, session.SessionID, session.WorkSpaceID+100)
+	require.NoError(t, err)
+	require.Equal(t, session.WorkSpaceID, id)
+	// Database errors cannot be mistaken for a missing workspace.
+	broken := profile.New().Table("missing_workspace_table")
+	_, err = ClearMissingAIWorkSpaceBinding(project, broken, session.SessionID, session.WorkSpaceID)
+	require.Error(t, err)
+	stored, err := GetAISessionMetaBySessionID(project, session.SessionID)
+	require.NoError(t, err)
+	require.Equal(t, session.WorkSpaceID, stored.WorkSpaceID)
+	require.NoError(t, profile.Unscoped().Delete(workspace).Error)
+	id, err = ClearMissingAIWorkSpaceBinding(project, profile, session.SessionID, session.WorkSpaceID)
+	require.NoError(t, err)
+	require.Zero(t, id)
+	stored, err = GetAISessionMetaBySessionID(project, session.SessionID)
+	require.NoError(t, err)
+	require.Zero(t, stored.WorkSpaceID)
+}
+
+// Model hooks run inside GORM's statement transaction. Even if a listener
+// consumes that hint early, the CRUD caller must wake it again after the write.
+func TestAIWorkSpaceCRUDRechecksAfterWrite(t *testing.T) {
+	db := newAIWorkSpaceTestDB(t)
+	workspace := newAIWorkSpace("hook-order", "/before")
+	require.NoError(t, CreateAIWorkSpace(db, workspace))
+	changes, unsubscribe := schema.SubscribeAIWorkSpaceChanges()
+	t.Cleanup(unsubscribe)
+	hookConsumed := false
+	db.Callback().Update().After("gorm:after_update").Register("test:consume_workspace_hint", func(scope *gorm.Scope) {
+		select {
+		case <-changes:
+			hookConsumed = true
+		default:
+		}
+	})
+	workspace.SetDirectories([]string{"/after"})
+	require.NoError(t, UpdateAIWorkSpace(db, workspace))
+	require.True(t, hookConsumed)
+	select {
+	case <-changes:
+		require.Equal(t, []string{"/after"}, queryAIWorkSpaceByID(t, db, workspace.ID).GetDirectories())
+	default:
+		t.Fatal("successful writes must leave a refresh hint even if the model-hook hint was consumed")
+	}
+	require.NoError(t, UpdateAIWorkSpace(db, workspace))
+	select {
+	case <-changes:
+		t.Fatal("no-op updates must not wake readers")
+	default:
+	}
+}
