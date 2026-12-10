@@ -12,9 +12,9 @@ import (
 	regexp "github.com/VillanCh/go-pcre2-lite/regexp2"
 	"golang.org/x/sync/singleflight"
 
+	"github.com/yaklang/minirehs"
 	"github.com/yaklang/yaklang/common/fp/imagecache"
 	"github.com/yaklang/yaklang/common/log"
-	"github.com/yaklang/yaklang/common/minirehs"
 	utils2 "github.com/yaklang/yaklang/common/utils"
 	regexp_utils "github.com/yaklang/yaklang/common/utils/regexp-utils"
 )

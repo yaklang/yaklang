@@ -146,7 +146,7 @@ func main() {
 // collectPackageTreeSources returns files plus the C sources and headers that
 // live in subdirectories of the package directory. `go list` only reports files
 // directly inside the package directory, but a cgo package may `#include` a
-// header from a subdirectory (common/minirehs includes native/mvscan/mvscan.h).
+// header from a subdirectory (for example native/mvscan/mvscan.h).
 // Copying only the reported files produces a pruned tree that cannot compile.
 func collectPackageTreeSources(pdir string, files []string, hasCgo bool) ([]string, error) {
 	if !hasCgo {
