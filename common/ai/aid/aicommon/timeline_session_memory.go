@@ -215,18 +215,26 @@ func (h *timelineSessionMemory) saveOwner() error {
 }
 
 // A nested coordinator may reuse this Timeline but bind a shorter Config.
-// Session compression/persistence keeps the original owning runtime; private
-// forks continue to use their own caller and context.
+// Session compression/persistence keeps the original owning runtime while its
+// context is still alive; when a subsequent turn reuses the same Timeline with
+// a fresh live Config after the previous turn's Config was canceled, prefer the
+// active live Config so compression and fallback truncation are not blocked by
+// the stale canceled context.
 func (m *Timeline) compressionCallerConfig() AICallerConfigIf {
 	m.mu.RLock()
 	config, history := m.config, m.sessionMemory
 	m.mu.RUnlock()
 	if history != nil && history.owner == m {
 		history.mu.Lock()
-		if history.persistenceConfig != nil {
-			config = history.persistenceConfig
-		}
+		persisted := history.persistenceConfig
 		history.mu.Unlock()
+		if persisted != nil {
+			persistedCanceled := persisted.GetContext() != nil && persisted.GetContext().Err() != nil
+			activeLive := config != nil && (config.GetContext() == nil || config.GetContext().Err() == nil)
+			if !persistedCanceled || !activeLive {
+				config = persisted
+			}
+		}
 	}
 	return config
 }
