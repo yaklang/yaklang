@@ -116,7 +116,9 @@ func headerDecodeCoverage(ctx context.Context, artifact *core.Artifact, section 
 	if size == 0 {
 		return 1, 0
 	}
-	reader, err := artifact.RegionReader(core.Region{Address: section.VirtualAddress, Size: size})
+	reader, err := artifact.RegionReader(core.Region{
+		Address: section.VirtualAddress, Offset: section.FileOffset, Size: size,
+	})
 	if err != nil {
 		return 1, 0
 	}
