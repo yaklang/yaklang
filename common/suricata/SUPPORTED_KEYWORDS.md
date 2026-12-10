@@ -28,7 +28,7 @@ The matcher targets Suricata 8 rule syntax while preserving the legacy underscor
 
 ## Unified engine
 
-`engine.StatefulEngine` is the primary API. It embeds the stateless matcher per rule and adds flow state, alerts, capture binding, pooling, atomic hot rule reload (`Reload`), prefilter observability (`Stats().Prefilter`), a global IPv4 sweep-line interval index + TCP-flags bitmask fast-fail, and a unified `common/minirehs` MVS multi-pattern prefilter with Parse-Once HTTP/TLS buffer sharing (preserving exact ascending rule evaluation order with zero false negatives):
+`engine.StatefulEngine` is the primary API. It embeds the stateless matcher per rule and adds flow state, alerts, capture binding, pooling, atomic hot rule reload (`Reload`), prefilter observability (`Stats().Prefilter`), a global IPv4 sweep-line interval index + TCP-flags bitmask fast-fail, and a unified `github.com/yaklang/minirehs` MVS multi-pattern prefilter with Parse-Once HTTP/TLS buffer sharing (preserving exact ascending rule evaluation order with zero false negatives):
 
 - Stateless rules without flow or payload constraints run on the packet view.
 - Stateless TCP rules can also run on the ordered stream view.

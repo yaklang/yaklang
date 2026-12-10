@@ -3,6 +3,7 @@ package ssaapi_test
 import (
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -33,6 +34,21 @@ func repoRootPath(t testing.TB, rel string) string {
 func readFixtureString(t testing.TB, rel string) string {
 	t.Helper()
 	raw, err := os.ReadFile(repoRootPath(t, rel))
+	require.NoError(t, err)
+	return string(raw)
+}
+
+// readMinirehsModuleFixtureString reads a fixture from the github.com/yaklang/minirehs
+// module source tree, which lives in the Go module cache rather than this repository.
+func readMinirehsModuleFixtureString(t testing.TB, rel string) string {
+	t.Helper()
+	cmd := exec.Command("go", "list", "-f", "{{.Dir}}", "github.com/yaklang/minirehs")
+	cmd.Dir = repoRootPath(t, ".")
+	out, err := cmd.Output()
+	require.NoError(t, err, "go list github.com/yaklang/minirehs")
+	dir := strings.TrimSpace(string(out))
+	require.NotEmpty(t, dir, "empty module directory for github.com/yaklang/minirehs")
+	raw, err := os.ReadFile(filepath.Join(dir, rel))
 	require.NoError(t, err)
 	return string(raw)
 }
@@ -105,7 +121,7 @@ func TestAntlrAdversarialBaseline(t *testing.T) {
 		})
 	}
 
-	c96k := readFixtureString(t, "common/minirehs/native/mvscan/mvscan.c")
+	c96k := readMinirehsModuleFixtureString(t, "native/mvscan/mvscan.c")
 	measure("c_mvscan_96k", func() error {
 		ast, err := c2ssa.Frontend(c96k, nil)
 		if err != nil {

@@ -4,7 +4,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	"github.com/yaklang/yaklang/common/minirehs"
+	"github.com/yaklang/minirehs"
 )
 
 func TestPathIndexAgreesWithLegacyMatcher(t *testing.T) {
