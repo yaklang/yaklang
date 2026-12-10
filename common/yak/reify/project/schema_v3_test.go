@@ -65,6 +65,9 @@ func TestSchemaV3MigratesLegacyLowIRRows(t *testing.T) {
 			if view.Calls[0].Target != "callee" || view.Calls[0].TargetAddress != 0x2000 {
 				t.Fatalf("legacy call = %+v", view.Calls[0])
 			}
+			if view.Instructions[0].HasBytes() {
+				t.Fatalf("legacy instruction must report its bytes as unavailable: %+v", view.Instructions[0])
+			}
 			_ = db.Close()
 		})
 	}
