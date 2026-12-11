@@ -96,12 +96,22 @@ func (defaultAnalyzer) Analyze(ctx context.Context, req AnalyzeRequest) (*Analyz
 }
 
 func analyzeSource(ctx context.Context, req AnalyzeRequest) (*AnalyzeResult, error) {
-	if err := checkSource(req.BinaryPath, req.SourceSize, req.SourceSample); err != nil {
+	options := []reify.Option{
+		reify.WithAddress(fmt.Sprintf("0x%x", req.Function.Address), fmt.Sprintf("0x%x", req.Function.Size)),
+		reify.WithMode(reify.ModeSource),
+		// The store holds one view per function. Inlining the data sections in
+		// every view repeats the same bytes hundreds of times, so the view
+		// keeps the one-line data note instead of the initializer.
+		reify.WithCodeOnly(),
+	}
+	if req.Artifact != nil {
+		// The worker opened and validated the image once. Reopening it here
+		// parses the whole binary again for every function.
+		options = append(options, reify.WithArtifact(req.Artifact))
+	} else if err := checkSource(req.BinaryPath, req.SourceSize, req.SourceSample); err != nil {
 		return nil, err
 	}
-	result, err := reify.Lift(ctx, req.BinaryPath,
-		reify.WithAddress(fmt.Sprintf("0x%x", req.Function.Address), fmt.Sprintf("0x%x", req.Function.Size)),
-		reify.WithMode(reify.ModeSource))
+	result, err := reify.Lift(ctx, req.BinaryPath, options...)
 	if err != nil {
 		return nil, fmt.Errorf("reify project: render source for %s: %w", req.Function.Name, err)
 	}
