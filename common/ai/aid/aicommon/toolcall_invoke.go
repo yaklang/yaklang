@@ -15,6 +15,7 @@ import (
 
 	"github.com/yaklang/yaklang/common/ai/aid/aiddb"
 	"github.com/yaklang/yaklang/common/ai/aid/aitool"
+	"github.com/yaklang/yaklang/common/ai/aid/interaction"
 	"github.com/yaklang/yaklang/common/schema"
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/yak/yaklib"
@@ -549,6 +550,12 @@ func (a *ToolCaller) invoke(
 	if statefulTask, ok := a.task.(AIStatefulTask); ok && statefulTask != nil {
 		runtimeCfg.CurrentTaskUserInput = statefulTask.GetOriginUserInput()
 		setRiskSelectionScope(statefulTask)
+		if config, ok := c.(*Config); ok && config.UIQuestionsEnabled() {
+			runtimeCfg.RequestQuestion = func(ctx context.Context, request interaction.QuestionRequest) (*interaction.Submission, error) {
+				request.ReplyTo.ToolCallID = a.callToolId
+				return config.requestToolQuestion(ctx, statefulTask.GetId(), request)
+			}
+		}
 	} else if a.invokeRuntime != nil {
 		if currentTask := a.invokeRuntime.GetCurrentTask(); currentTask != nil {
 			runtimeCfg.CurrentTaskUserInput = currentTask.GetOriginUserInput()

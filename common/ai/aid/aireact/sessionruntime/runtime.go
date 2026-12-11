@@ -652,6 +652,13 @@ func (r *reActSessionRuntime) createRuntime(
 		return nil, utils.Errorf("create re-act instance failed: %v", err)
 	}
 	if cfg, ok := reAct.GetConfig().(*aicommon.Config); ok {
+		if cfg.UIQuestionsEnabled() {
+			if err := cfg.RestoreUIInteractions(); err != nil {
+				start.cancel()
+				reAct.WaitLifecycleStopped()
+				return nil, utils.Errorf("restore session questions: %v", err)
+			}
+		}
 		cfg.EmitAgentPolicySnapshot()
 	}
 	reAct.GetConfig().SetConfig("MustProcessAttachedData", true)

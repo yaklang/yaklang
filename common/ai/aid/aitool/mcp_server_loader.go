@@ -2,6 +2,7 @@ package aitool
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -10,6 +11,7 @@ import (
 	"time"
 
 	"github.com/yaklang/yaklang/common/ai/aid/aimedia"
+	"github.com/yaklang/yaklang/common/ai/aid/interaction"
 	"github.com/yaklang/yaklang/common/yakgrpc/yakit"
 
 	"github.com/yaklang/gorm"
@@ -74,7 +76,7 @@ func LoadAllEnabledAIToolsFromMCPServersWithCallback(
 	for server := range yakit.YieldEnabledMCPServers(ctx, db) {
 		if err := swg.AddWithContext(ctx, 1); err != nil {
 			finalError = utils.Errorf("load mcp servers cancelled: %v", err)
-			return results, finalError
+			break
 		}
 		mcpServer := server
 		if onStart != nil {
@@ -106,7 +108,7 @@ func LoadAllEnabledAIToolsFromMCPServersWithCallback(
 		}()
 	}
 	swg.Wait()
-	return results, nil
+	return results, finalError
 }
 
 // LoadAIToolFromMCPServers 从数据库中加载指定名称的 MCP 服务器，并将其工具转换为 AITool
@@ -135,92 +137,17 @@ func LoadAIToolFromMCPServers(db *gorm.DB, ctx context.Context, name string, onT
 		return nil, utils.Errorf("mcp server not found or not enabled: %s", name)
 	}
 
-	// 创建 MCP 客户端
-	mcpClient, err := createMCPClient(mcpServer)
-	if err != nil {
-		return nil, utils.Errorf("create mcp client failed: %v", err)
-	}
-	// 注意：不要在这里关闭 mcpClient，因为返回的 AITool 的 Callback 还需要使用它
-	// 客户端的生命周期应该和工具一样长，由调用方负责管理
-
-	// 初始化连接
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-
-	initRequest := mcp.InitializeRequest{}
-	initRequest.Params.ProtocolVersion = mcp.LATEST_PROTOCOL_VERSION
-	initRequest.Params.ClientInfo = defaultMCPClientInfo()
-
-	var listChangedState *mcpToolsListChangedState
-	if listChangedHandler != nil {
-		listChangedState = registerMCPToolsListChangedHandler(mcpClient, db, mcpServer, nil, listChangedHandler)
-	}
-
-	_, err = mcpClient.Initialize(ctx, initRequest)
-	if err != nil {
-		return nil, utils.Errorf("initialize mcp client failed: %v", err)
-	}
-
-	// 获取工具列表
-	toolsRequest := mcp.ListToolsRequest{}
-	toolsResult, err := mcpClient.ListTools(ctx, toolsRequest)
-	if err != nil {
-		return nil, utils.Errorf("list tools failed: %v", err)
-	}
-
-	// Reconcile the local DB cache with the freshly-fetched tool list first, so
-	// that the enable flags read below reflect the current tool set.
-	liveEntries := make([]yakit.MCPToolEntry, 0, len(toolsResult.Tools))
-	for _, t := range toolsResult.Tools {
-		liveEntries = append(liveEntries, yakit.MCPToolEntry{
-			ToolName:    t.Name,
-			FullName:    fmt.Sprintf("mcp_%s_%s", mcpServer.Name, t.Name),
-			Description: t.Description,
-			ParamsJSON:  serializeMCPToolParams(&t.InputSchema),
-		})
-	}
-	if syncErr := yakit.SyncAndCacheMCPServerTools(db, mcpServer.Name, liveEntries); syncErr != nil {
-		log.Warnf("sync mcp tool cache for server %s failed: %v", mcpServer.Name, syncErr)
-	}
-
-	// Batch-load per-tool enable flags after sync so deleted tools are excluded.
-	toolConfigs, err := yakit.BatchGetMCPServerToolConfigs(db, mcpServer.Name)
-	if err != nil {
-		log.Warnf("batch load tool configs for server %s failed: %v, falling back to defaults", mcpServer.Name, err)
-		toolConfigs = map[string]*schema.MCPServerToolConfig{}
-	}
-
-	// 转换为 AITool
-	var aiTools []*Tool
-	for _, mcpTool := range toolsResult.Tools {
-		cfg, ok := toolConfigs[mcpTool.Name]
-		if ok && !cfg.Enable {
-			log.Debugf("mcp tool %s/%s is disabled, skipping", mcpServer.Name, mcpTool.Name)
-			continue
-		}
-		aiTool, err := convertMCPToolToAITool(mcpTool, mcpServer, mcpClient)
-		if err != nil {
-			log.Errorf("convert mcp tool to aitool failed: %v", err)
-			continue
-		}
-		aiTools = append(aiTools, aiTool)
-	}
-
-	if len(aiTools) == 0 {
-		return nil, utils.Errorf("no tools found in mcp server: %s", name)
-	}
-
-	if listChangedState != nil {
-		SyncMCPToolsListChangedState(listChangedState, aiTools)
-	}
-
-	return aiTools, nil
+	return loadSessionMCPTools(ctx, mcpServer, db, nil, listChangedHandler)
 }
 
 // LoadAIToolsFromMCPServer 从单个显式 MCP server（不查 DB）加载工具，用于会话级挂载。
 // allowedTools 非空时在 client 侧按裸工具名做白名单过滤，server 多暴露的工具一律丢弃，
 // 不依赖 server 自觉只暴露。客户端由返回的 Tool 持有，直到 ctx 结束或显式 Close。
 func LoadAIToolsFromMCPServer(ctx context.Context, server *schema.MCPServer, allowedTools []string) ([]*Tool, error) {
+	return loadSessionMCPTools(ctx, server, nil, allowedTools, nil)
+}
+
+func loadSessionMCPTools(ctx context.Context, server *schema.MCPServer, db *gorm.DB, allowedTools []string, onChange MCPToolsListChangedHandler) ([]*Tool, error) {
 	if server == nil {
 		return nil, utils.Errorf("mcp server is nil")
 	}
@@ -255,10 +182,36 @@ func LoadAIToolsFromMCPServer(ctx context.Context, server *schema.MCPServer, all
 	initRequest := mcp.InitializeRequest{}
 	initRequest.Params.ProtocolVersion = mcp.LATEST_PROTOCOL_VERSION
 	initRequest.Params.ClientInfo = defaultMCPClientInfo()
+	if server.Enable && server.Type == "streamable_http" {
+		initRequest.Params.Capabilities.Elicitation = &mcp.ElicitationCapabilities{Form: &struct{}{}}
+	}
+	var listChangedState *mcpToolsListChangedState
+	if onChange != nil {
+		listChangedState = registerMCPToolsListChangedHandler(mcpClient, db, server, nil, onChange)
+	}
 	if _, err = mcpClient.Initialize(initCtx, initRequest); err != nil {
 		return nil, utils.Errorf("initialize mcp client failed: %v", err)
 	}
 
+	var aiTools []*Tool
+	if db != nil {
+		aiTools, err = refreshAIToolsFromMCPServer(initCtx, db, server, mcpClient)
+		if err == nil && len(aiTools) == 0 {
+			err = utils.Errorf("no tools found in mcp server: %s", server.Name)
+		}
+	} else {
+		aiTools, err = listAllowedMCPTools(initCtx, mcpClient, server, allowedTools)
+	}
+	if err != nil {
+		return nil, err
+	}
+	SyncMCPToolsListChangedState(listChangedState, aiTools)
+	success = true
+	context.AfterFunc(clientCtx, func() { _ = mcpClient.Close() })
+	return aiTools, nil
+}
+
+func listAllowedMCPTools(initCtx context.Context, mcpClient client.MCPClient, server *schema.MCPServer, allowedTools []string) ([]*Tool, error) {
 	toolsResult, err := mcpClient.ListTools(initCtx, mcp.ListToolsRequest{})
 	if err != nil {
 		return nil, utils.Errorf("list tools failed: %v", err)
@@ -287,8 +240,6 @@ func LoadAIToolsFromMCPServer(ctx context.Context, server *schema.MCPServer, all
 	if len(aiTools) == 0 {
 		return nil, utils.Errorf("no tools loaded from mcp server %s (allowlist=%v)", server.Name, allowedTools)
 	}
-	success = true
-	context.AfterFunc(clientCtx, func() { _ = mcpClient.Close() })
 	return aiTools, nil
 }
 
@@ -309,11 +260,15 @@ func (c *sessionMCPClient) Close() error {
 	return c.closeErr
 }
 
-// createMCPClient 根据 MCP 服务器配置创建客户端
-func createMCPClient(server *schema.MCPServer) (client.MCPClient, error) {
-	return createMCPClientWithContext(context.Background(), server)
+func streamableHTTPTransport(transport client.MCPClient) *client.StreamableHTTPMCPClient {
+	if session, ok := transport.(*sessionMCPClient); ok {
+		transport = session.MCPClient
+	}
+	httpClient, _ := transport.(*client.StreamableHTTPMCPClient)
+	return httpClient
 }
 
+// createMCPClient 根据 MCP 服务器配置创建客户端
 func createMCPClientWithContext(ctx context.Context, server *schema.MCPServer) (client.MCPClient, error) {
 	switch server.Type {
 	case "stdio":
@@ -361,8 +316,7 @@ func createMCPClientWithContext(ctx context.Context, server *schema.MCPServer) (
 }
 
 // convertMCPToolToAITool converts an MCP tool descriptor into an AITool.
-// MCP tools use the same global AgreePolicy as all other tools; no per-tool
-// approval override is applied here.
+// MCP tool calls use the caller's review policy.
 func convertMCPToolToAITool(mcpTool *mcp.Tool, server *schema.MCPServer, mcpClient client.MCPClient) (*Tool, error) {
 	// Tool name convention: mcp_{server_name}_{tool_name}
 	toolName := fmt.Sprintf("mcp_%s_%s", server.Name, mcpTool.Name)
@@ -374,12 +328,15 @@ func convertMCPToolToAITool(mcpTool *mcp.Tool, server *schema.MCPServer, mcpClie
 		description = fmt.Sprintf("[MCP:%s] %s", server.Name, description)
 	}
 
+	// The local tool name is prefixed. Keep the native descriptor available
+	// for routing checks and tools/list change handling.
+	descriptor := *mcpTool
 	aiTool, err := NewFromMCPTool(
-		mcpTool,
+		&descriptor,
 		WithDescription(description),
 		WithKeywords([]string{"mcp", server.Name, mcpTool.Name, "external", "remote"}),
 		WithVerboseName(fmt.Sprintf("%s (MCP:%s)", mcpTool.Name, server.Name)),
-		WithCallback(createToolCallback(mcpClient, mcpTool.Name, server.Name)),
+		WithCallback(createToolCallback(mcpClient, mcpTool.Name, server)),
 	)
 	if err != nil {
 		return nil, utils.Errorf("create aitool from mcp tool failed: %v", err)
@@ -440,23 +397,33 @@ func mcpTextBlock(item any) string {
 }
 
 // createToolCallback 创建工具调用回调函数
-func createToolCallback(mcpClient client.MCPClient, toolName string, serverName string) InvokeCallback {
+func createToolCallback(mcpClient client.MCPClient, toolName string, server *schema.MCPServer) InvokeCallback {
+	serverName := server.Name
+	recipient := interaction.QuestionRecipient{Kind: interaction.ReplyToTool, ServerName: serverName}
+	if server.URL != "" {
+		recipient.EndpointSHA256 = fmt.Sprintf("%x", sha256.Sum256([]byte(server.URL)))
+	}
 	return func(ctx context.Context, params InvokeParams, runtimeConfig *ToolRuntimeConfig, stdout io.Writer, stderr io.Writer) (any, error) {
 		// 记录工具调用
 		log.Infof("calling mcp tool: %s from server: %s", toolName, serverName)
 
 		mcpParams := filterParamsForMCPCall(params)
 
-		// 设置超时
-		callCtx, cancel := context.WithTimeout(ctx, 60*time.Second)
-		defer cancel()
-
-		// 调用 MCP 工具
 		callRequest := mcp.CallToolRequest{}
 		callRequest.Params.Name = toolName
 		callRequest.Params.Arguments = mcpParams
 
-		result, err := mcpClient.CallTool(callCtx, callRequest)
+		var cancel context.CancelFunc
+		httpClient := streamableHTTPTransport(mcpClient)
+		if httpClient != nil && runtimeConfig != nil && runtimeConfig.RequestQuestion != nil {
+			ctx, cancel = httpClient.ToolInvocationContext(ctx, time.Minute, func(ctx context.Context, req mcp.FormElicitationRequest) (mcp.FormElicitationResult, error) {
+				return runtimeConfig.requestMCPForm(ctx, req, recipient)
+			})
+		} else {
+			ctx, cancel = context.WithTimeout(ctx, time.Minute)
+		}
+		defer cancel()
+		result, err := mcpClient.CallTool(ctx, callRequest)
 		if err != nil {
 			failure := fmt.Errorf("call mcp tool failed: %w", err)
 			stderr.Write([]byte(failure.Error()))
@@ -467,7 +434,7 @@ func createToolCallback(mcpClient client.MCPClient, toolName string, serverName 
 		if runtimeConfig != nil {
 			source.ToolCallID = runtimeConfig.RuntimeID
 		}
-		value, resultContent, err := convertMCPToolResult(callCtx, mcpClient, result, source)
+		value, resultContent, err := convertMCPToolResult(ctx, mcpClient, result, source)
 		if err != nil {
 			if result != nil && result.IsError {
 				log.Errorf("mcp tool %s execution error: %s", toolName, err)
@@ -520,6 +487,10 @@ func loadAIToolFromMCPServersByAIToolName(db *gorm.DB, ctx context.Context, aiTo
 			if tool != nil && tool.Name == aiToolName {
 				return tool, nil
 			}
+		}
+		// All tools loaded for this server share one client. No caller takes it.
+		if len(tools) > 0 {
+			_ = tools[0].BridgeMCPClient.Close()
 		}
 	}
 	return nil, utils.Errorf("mcp tool %q not found in enabled mcp servers", aiToolName)

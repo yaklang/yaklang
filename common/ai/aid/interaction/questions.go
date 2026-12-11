@@ -25,15 +25,31 @@ type Question struct {
 	Options       []Option `json:"options"`
 }
 
+const (
+	ReplyToConversation = "conversation"
+	ReplyToTool         = "tool"
+)
+
+// QuestionRecipient is assigned by the engine, independent of server-provided form metadata.
+type QuestionRecipient struct {
+	Kind       string `json:"kind"`
+	ToolCallID string `json:"toolCallId,omitempty"`
+	ServerName string `json:"serverName,omitempty"`
+	// EndpointSHA256 lets a local integration recognize its own endpoint without exposing URL credentials.
+	EndpointSHA256 string `json:"endpointSha256,omitempty"`
+}
+
 type QuestionRequest struct {
-	ID        string        `json:"id"`
-	TaskID    string        `json:"taskId"`
-	Mode      string        `json:"mode"`
-	Questions []Question    `json:"questions,omitempty"`
-	Form      *QuestionForm `json:"form,omitempty"`
-	Deadline  int64         `json:"deadline,omitempty"` // Unix milliseconds; absent means no timeout.
-	State     string        `json:"state"`
-	Touched   bool          `json:"touched"`
+	ID        string            `json:"id"`
+	TaskID    string            `json:"taskId"`
+	Mode      string            `json:"mode"`
+	ReplyTo   QuestionRecipient `json:"replyTo"`
+	Questions []Question        `json:"questions,omitempty"`
+	Form      *QuestionForm     `json:"form,omitempty"`
+	Meta      map[string]any    `json:"_meta,omitempty"`
+	Deadline  int64             `json:"deadline,omitempty"` // Unix milliseconds; absent means no timeout.
+	State     string            `json:"state"`
+	Touched   bool              `json:"touched"`
 }
 
 type Answer struct {

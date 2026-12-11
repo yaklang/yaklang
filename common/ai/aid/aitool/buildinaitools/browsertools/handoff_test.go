@@ -27,10 +27,35 @@ func (f *handoffCaller) CallDevice(
 	if method == "browser.handoff.status" {
 		f.state = "completed"
 	}
-	return json.RawMessage(`{
+	if method == "browser.handoff.resolve" {
+		f.state = "cancelled"
+	}
+	data := json.RawMessage(`{
 		"id":"handoff-1","reason":"qr_code","state":"` + f.state + `","requestedAt":1,
 		"target":{"tabId":7,"frameId":0,"title":"Sign in","grantedUrl":"https://example.test/login","origin":"https://example.test"}
-	}`), nil
+	}`)
+	if method == "browser.handoff.resolve" {
+		return json.Marshal(map[string]any{"state": map[string]any{}, "handoff": data})
+	}
+	return data, nil
+}
+
+func TestCallAgentCapabilityPublishesConfirmedCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	var states []string
+	caller := &handoffCaller{state: "waiting_for_user"}
+	runtime := &aitool.ToolRuntimeConfig{RuntimeID: "call-1", EmitUIEvent: func(_ schema.EventType, id string, payload any) error {
+		event := payload.(browserHandoffEvent)
+		require.Equal(t, "handoff-1", id)
+		require.Equal(t, "call-1", event.CallToolID)
+		states = append(states, event.State)
+		cancel()
+		return nil
+	}}
+	_, err := callAgentCapability(ctx, caller, "device-a", Target{}, "browser.handoff.request", aitool.InvokeParams{}, ReadTimeout, false, runtime)
+	require.ErrorIs(t, err, context.Canceled)
+	require.Equal(t, []string{"waiting_for_user", "cancelled"}, states)
 }
 
 func TestCallAgentCapabilityEmitsMetadataOnlyAndWaitsForResolution(t *testing.T) {

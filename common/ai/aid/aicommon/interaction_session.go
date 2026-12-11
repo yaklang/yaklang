@@ -2,6 +2,7 @@ package aicommon
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"sort"
@@ -24,12 +25,21 @@ type UIClientCapabilities struct {
 }
 
 type uiQuestion struct {
-	Request interaction.QuestionRequest
-	origin  *Config
-	ctx     context.Context
-	done    chan struct{}
-	timer   *time.Timer
-	answer  string
+	Request    interaction.QuestionRequest
+	origin     *Config
+	ctx        context.Context
+	done       chan struct{}
+	timer      *time.Timer
+	answer     string
+	receipt    *questionReceipt
+	submission *interaction.Submission
+}
+
+type clarificationResult struct {
+	requestID  string
+	state      string
+	answer     string
+	submission *interaction.Submission
 }
 
 type UIUserMessage struct {
@@ -39,6 +49,23 @@ type UIUserMessage struct {
 	Metadata interaction.Submission `json:"metadata"`
 }
 
+// Store just enough to recognize a retried tool submission, without publishing its answers.
+type questionReceipt struct {
+	ID        string `json:"id"`
+	RequestID string `json:"requestId"`
+	Digest    string `json:"digest"`
+}
+
+func makeQuestionReceipt(submission interaction.Submission) questionReceipt {
+	raw, _ := json.Marshal(submission)
+	return questionReceipt{ID: submission.ID, RequestID: submission.RequestID, Digest: fmt.Sprintf("%x", sha256.Sum256(raw))}
+}
+
+type questionSnapshot struct {
+	interaction.QuestionRequest
+	Receipt *questionReceipt `json:"submissionReceipt,omitempty"`
+}
+
 // UISession is shared by the parent and its workers, but never across sessions.
 // Durable snapshots use the existing event journal and are replayable by old
 // clients through the ordinary text fallback projected at the delivery boundary.
@@ -46,13 +73,13 @@ type UISession struct {
 	mu        sync.Mutex
 	client    UIClientCapabilities
 	questions map[string]*uiQuestion
-	receipts  map[string]UIUserMessage
+	receipts  map[string]questionReceipt
 	restored  bool
 	artifacts map[string]*UIArtifact
 }
 
 func newUISession() *UISession {
-	return &UISession{questions: map[string]*uiQuestion{}, receipts: map[string]UIUserMessage{}, artifacts: map[string]*UIArtifact{}}
+	return &UISession{questions: map[string]*uiQuestion{}, receipts: map[string]questionReceipt{}, artifacts: map[string]*UIArtifact{}}
 }
 
 func (c *Config) UISession() *UISession {
@@ -110,6 +137,7 @@ func (c *Config) RestoreUIInteractions() error {
 	if s.restored {
 		return nil
 	}
+	var acceptedMessages []UIUserMessage
 	if c.PersistentSessionId != "" && c.GetDB() != nil {
 		events, err := yakit.QueryAIEvent(c.GetDB(), &ypb.AIEventFilter{
 			SessionID: c.PersistentSessionId, EventType: []string{"ui_question", "user_message", "ui_component"},
@@ -120,9 +148,12 @@ func (c *Config) RestoreUIInteractions() error {
 		sort.Slice(events, func(i, j int) bool { return events[i].ID < events[j].ID })
 		for _, e := range events {
 			if e.Type == "ui_question" {
-				var q interaction.QuestionRequest
+				var q questionSnapshot
 				if json.Unmarshal(e.Content, &q) == nil && q.ID != "" {
-					s.questions[q.ID] = &uiQuestion{Request: q}
+					s.questions[q.ID] = &uiQuestion{Request: q.QuestionRequest, receipt: q.Receipt}
+					if q.Receipt != nil && q.Receipt.RequestID == q.ID {
+						s.receipts[q.Receipt.ID] = *q.Receipt
+					}
 				}
 			} else if e.Type == "ui_component" {
 				var artifact UIArtifact
@@ -132,21 +163,39 @@ func (c *Config) RestoreUIInteractions() error {
 			} else {
 				var message UIUserMessage
 				if json.Unmarshal(e.Content, &message) == nil && message.ID != "" {
-					s.receipts[message.ID] = message
+					s.receipts[message.ID] = makeQuestionReceipt(message.Metadata)
+					acceptedMessages = append(acceptedMessages, message)
 				}
 			}
 		}
 	}
-	s.restored = true
 	// A durable user message can precede its terminal question snapshot if the
 	// process stops between the two writes. Recover from the accepted receipt.
-	for _, receipt := range s.receipts {
+	for _, receipt := range acceptedMessages {
 		if receipt.Metadata.Source != "questionnaire" {
 			continue
 		}
 		if q := s.questions[receipt.Metadata.RequestID]; q != nil && q.Request.State != "submitted" {
 			q.Request.State, q.Request.Touched, q.Request.Deadline = "submitted", true, 0
 			q.answer = receipt.Text
+			if err := c.emitQuestion(q); err != nil {
+				return err
+			}
+		}
+	}
+	for _, q := range s.questions {
+		if q.Request.State != "pending" && q.Request.State != "expired" {
+			continue
+		}
+		kind := q.Request.ReplyTo.Kind
+		// Old blocking questions have no durable recipient. Only conversation
+		// questions could run asynchronously.
+		if kind == "" && q.Request.Mode == "async" {
+			q.Request.ReplyTo.Kind = interaction.ReplyToConversation
+			continue
+		}
+		if kind != interaction.ReplyToConversation {
+			q.Request.State, q.Request.Deadline = "cancelled", 0
 			if err := c.emitQuestion(q); err != nil {
 				return err
 			}
@@ -162,11 +211,12 @@ func (c *Config) RestoreUIInteractions() error {
 			})
 		}
 	}
+	s.restored = true
 	return nil
 }
 
 func (c *Config) emitQuestion(q *uiQuestion) error {
-	_, err := c.EmitJSON("ui_question", "ui_question", q.Request)
+	_, err := c.EmitJSON("ui_question", "ui_question", questionSnapshot{q.Request, q.receipt})
 	return err
 }
 
@@ -177,47 +227,76 @@ func (c *Config) RequestQuestions(ctx context.Context, taskID string, questions 
 }
 
 func (c *Config) RequestClarification(ctx context.Context, taskID string, questions []interaction.Question, form *interaction.QuestionForm, blocking bool, timeoutSeconds int) (any, error) {
-	if err := c.CheckClarificationAllowed(taskID, blocking); err != nil {
+	request := interaction.QuestionRequest{Questions: questions, Form: form, ReplyTo: interaction.QuestionRecipient{Kind: interaction.ReplyToConversation}}
+	result, err := c.requestClarification(ctx, taskID, request, blocking, timeoutSeconds)
+	if err != nil {
 		return nil, err
+	}
+	if !blocking {
+		return map[string]any{"status": "accepted", "requestId": result.requestID,
+			"instruction": "This call does not wait for an answer. Continue independent work now. An answer may arrive later as an ordinary user message. Do not poll, repeat the question, or idle waiting."}, nil
+	}
+	return map[string]any{"status": result.state, "answer": result.answer}, nil
+}
+
+// requestToolQuestion returns the validated submission to the invoking tool.
+// A dismissed question has no submission.
+func (c *Config) requestToolQuestion(ctx context.Context, taskID string, request interaction.QuestionRequest) (*interaction.Submission, error) {
+	request.ReplyTo.Kind = interaction.ReplyToTool
+	result, err := c.requestClarification(ctx, taskID, request, true, 0)
+	return result.submission, err
+}
+
+func (c *Config) requestClarification(ctx context.Context, taskID string, request interaction.QuestionRequest, blocking bool, timeoutSeconds int) (clarificationResult, error) {
+	// A tool may need a human response after the model has already
+	// spent its clarification budget. Keep both budgets bounded independently.
+	budget := clarificationBudget{taskID: taskID, replyToTool: request.ReplyTo.Kind == interaction.ReplyToTool}
+	if err := c.checkClarificationAllowed(budget, blocking); err != nil {
+		return clarificationResult{}, err
 	}
 	if ctx == nil {
 		ctx = c.GetContext()
 	}
 	if err := ctx.Err(); err != nil {
-		return nil, err
+		return clarificationResult{}, err
 	}
 	if !c.UIQuestionsEnabled() {
-		return nil, fmt.Errorf("client does not support structured questions")
+		return clarificationResult{}, fmt.Errorf("client does not support structured questions")
 	}
 	if err := c.RestoreUIInteractions(); err != nil {
-		return nil, err
+		return clarificationResult{}, err
 	}
 	mode := "async"
 	if blocking {
 		mode = "blocking"
 	}
-	request := interaction.QuestionRequest{ID: uuid.NewString(), TaskID: taskID, Mode: mode, Questions: questions, Form: form, State: "pending"}
+	request.ID = uuid.NewString()
+	request.TaskID = taskID
+	request.Mode = mode
+	request.State = "pending"
+	request.Touched = false
+	request.Deadline = 0
 	if err := request.Validate(); err != nil {
-		return nil, err
+		return clarificationResult{}, err
 	}
 	if timeoutSeconds < 0 || timeoutSeconds > 86400 {
-		return nil, fmt.Errorf("timeoutSeconds must be between 0 and 86400")
+		return clarificationResult{}, fmt.Errorf("timeoutSeconds must be between 0 and 86400")
 	}
 	if !blocking && timeoutSeconds > 0 {
 		request.Deadline = time.Now().Add(time.Duration(timeoutSeconds) * time.Second).UnixMilli()
 	}
 	done := make(chan struct{})
 	q := &uiQuestion{Request: request, origin: c, ctx: ctx, done: done}
-	if err := c.AcquireClarification(taskID, blocking); err != nil {
-		return nil, err
+	if err := c.acquireClarification(budget, blocking); err != nil {
+		return clarificationResult{}, err
 	}
 	s := c.UISession()
 	s.mu.Lock()
 	// Serialize admission with disabling/cancelling questions in this session.
 	if !c.GetAllowUserInteraction() {
 		s.mu.Unlock()
-		c.ReleaseClarification(taskID)
-		return nil, fmt.Errorf("user clarification is disabled for this session")
+		c.releaseClarification(budget)
+		return clarificationResult{}, fmt.Errorf("user clarification is disabled for this session")
 	}
 	pending := 0
 	for _, old := range s.questions {
@@ -227,15 +306,15 @@ func (c *Config) RequestClarification(ctx context.Context, taskID string, questi
 	}
 	if pending >= 3 {
 		s.mu.Unlock()
-		c.ReleaseClarification(taskID)
-		return nil, fmt.Errorf("three questions are already pending; continue independent work instead of asking again")
+		c.releaseClarification(budget)
+		return clarificationResult{}, fmt.Errorf("three questions are already pending; continue independent work instead of asking again")
 	}
 	s.questions[request.ID] = q
 	if err := c.emitQuestion(q); err != nil {
 		delete(s.questions, request.ID)
-		c.ReleaseClarification(taskID)
+		c.releaseClarification(budget)
 		s.mu.Unlock()
-		return nil, err
+		return clarificationResult{}, err
 	}
 	if request.Deadline > 0 {
 		q.timer = time.AfterFunc(time.Until(time.UnixMilli(request.Deadline)), func() {
@@ -246,17 +325,16 @@ func (c *Config) RequestClarification(ctx context.Context, taskID string, questi
 	}
 	s.mu.Unlock()
 	if !blocking {
-		return map[string]any{"status": "accepted", "requestId": request.ID,
-			"instruction": "This call does not wait for an answer. Continue independent work now. An answer may arrive later as an ordinary user message. Do not poll, repeat the question, or idle waiting."}, nil
+		return clarificationResult{requestID: request.ID}, nil
 	}
 	select {
 	case <-ctx.Done():
 		_ = c.UpdateQuestion(request.ID, "cancel")
-		return nil, ctx.Err()
+		return clarificationResult{}, ctx.Err()
 	case <-done:
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		return map[string]any{"status": q.Request.State, "answer": q.answer}, nil
+		return clarificationResult{state: q.Request.State, answer: q.answer, submission: q.submission}, nil
 	}
 }
 
@@ -300,33 +378,32 @@ func (c *Config) UpdateQuestion(id, operation string) error {
 	if q.Request.State == "submitted" || q.Request.State == "skipped" || q.Request.State == "cancelled" {
 		return nil
 	}
+	next := *q
 	switch operation {
 	case "touch":
-		q.Request.Touched = true
-		q.Request.Deadline = 0
-		if q.Request.State == "expired" {
-			q.Request.State = "pending"
-		}
-		if q.timer != nil {
-			q.timer.Stop()
+		next.Request.Touched = true
+		next.Request.Deadline = 0
+		if next.Request.State == "expired" {
+			next.Request.State = "pending"
 		}
 	case "expire":
 		if q.Request.State != "pending" || q.Request.Touched || q.Request.Deadline == 0 || time.Now().UnixMilli() < q.Request.Deadline {
 			return nil
 		}
-		q.Request.State = "expired"
+		next.Request.State = "expired"
 	case "skip":
-		q.Request.State = "skipped"
+		next.Request.State = "skipped"
 	case "cancel":
-		q.Request.State = "cancelled"
+		next.Request.State = "cancelled"
 	default:
 		return fmt.Errorf("unknown question operation %q", operation)
 	}
-	if q.Request.State != "pending" && q.timer != nil {
-		q.timer.Stop()
-	}
-	if err := c.emitQuestion(q); err != nil {
+	if err := c.emitQuestion(&next); err != nil {
 		return err
+	}
+	*q = next
+	if (q.Request.State != "pending" || operation == "touch") && q.timer != nil {
+		q.timer.Stop()
 	}
 	if q.Request.State != "pending" && q.done != nil {
 		close(q.done)
@@ -382,13 +459,12 @@ func (c *Config) AcceptQuestionAnswer(event *ypb.AIInputEvent, deliver func(stri
 	s := c.UISession()
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	key := makeQuestionReceipt(receipt)
 	if previous, exists := s.receipts[receipt.ID]; exists {
-		if previous.Metadata.RequestID != receipt.RequestID || previous.Metadata.Source != receipt.Source {
+		if previous.RequestID != receipt.RequestID {
 			return fmt.Errorf("submission id already belongs to another request")
 		}
-		before, _ := json.Marshal(previous.Metadata)
-		after, _ := json.Marshal(receipt)
-		if string(before) != string(after) {
+		if previous.Digest != key.Digest {
 			return fmt.Errorf("submission id was reused with different answers")
 		}
 		c.EmitSyncJSON("ui_receipt", "ui_receipt", map[string]any{"id": receipt.ID, "ok": true}, event.SyncID)
@@ -403,6 +479,9 @@ func (c *Config) AcceptQuestionAnswer(event *ypb.AIInputEvent, deliver func(stri
 	}
 	if q.Request.State == "skipped" || q.Request.State == "cancelled" {
 		return fmt.Errorf("question is already closed")
+	}
+	if q.Request.ReplyTo.Kind != interaction.ReplyToConversation && q.Request.ReplyTo.Kind != interaction.ReplyToTool {
+		return fmt.Errorf("unknown question recipient")
 	}
 	var text string
 	var err error
@@ -420,7 +499,25 @@ func (c *Config) AcceptQuestionAnswer(event *ypb.AIInputEvent, deliver func(stri
 	if err != nil {
 		return err
 	}
-	if text != "" {
+	// The tool receives its own answer through the waiting invocation.
+	if q.Request.ReplyTo.Kind == interaction.ReplyToTool {
+		if q.done == nil || q.ctx == nil || q.ctx.Err() != nil {
+			return fmt.Errorf("the tool invocation is no longer waiting")
+		}
+		// Commit the terminal state and its receipt in one journal event.
+		// A failed write leaves the waiter and pending question available for retry.
+		next := *q
+		next.receipt = &key
+		next.Request.Touched, next.Request.Deadline = true, 0
+		next.Request.State = "skipped"
+		if q.Request.Form != nil || text != "" {
+			next.Request.State, next.submission = "submitted", &receipt
+		}
+		if err := c.emitQuestion(&next); err != nil {
+			return err
+		}
+		*q = next
+	} else if text != "" {
 		origin := q.origin
 		if q.ctx == nil || q.ctx.Err() != nil {
 			origin = nil
@@ -432,13 +529,12 @@ func (c *Config) AcceptQuestionAnswer(event *ypb.AIInputEvent, deliver func(stri
 		message := UIUserMessage{ID: receipt.ID, TaskID: taskID, Text: text, Metadata: receipt}
 		// Admission succeeded: retries in this runtime must never deliver twice,
 		// even if the transport disconnects while publishing the receipt.
-		s.receipts[receipt.ID] = message
+		s.receipts[receipt.ID] = key
 		if _, err := c.EmitJSON("user_message", "user_message", message); err != nil {
 			return err
 		}
 		q.Request.State = "submitted"
 	} else {
-		s.receipts[receipt.ID] = UIUserMessage{ID: receipt.ID, Metadata: receipt}
 		q.Request.State = "skipped"
 	}
 	q.answer = text
@@ -447,9 +543,16 @@ func (c *Config) AcceptQuestionAnswer(event *ypb.AIInputEvent, deliver func(stri
 	if q.timer != nil {
 		q.timer.Stop()
 	}
-	if err := c.emitQuestion(q); err != nil {
-		return err
+	if q.receipt == nil {
+		if err := c.emitQuestion(q); err != nil {
+			// A conversation reply already admitted as a user message owns its
+			// receipt. Recovery can reconstruct this secondary snapshot.
+			if _, accepted := s.receipts[receipt.ID]; !accepted {
+				return err
+			}
+		}
 	}
+	s.receipts[receipt.ID] = key
 	if q.done != nil {
 		close(q.done)
 		q.done = nil

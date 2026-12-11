@@ -435,7 +435,7 @@ type Config struct {
 	PerTaskUserInteractiveLimitedTimes int64
 	userInteractLimitExplicit          bool
 	clarificationPolicy                func() (allowed, blocking bool, limit int64)
-	clarificationCounts                map[string]int64
+	clarificationCounts                map[clarificationBudget]int64
 	clarificationMu                    sync.Mutex
 	disableBlockingClarification       bool
 
@@ -919,8 +919,7 @@ func newConfig(ctx context.Context) *Config {
 		if config.Guardian != nil {
 			config.Guardian.Feed(e)
 		}
-		config.emitBaseHandler(e)
-		return e, nil
+		return e, config.emitBaseHandler(e)
 	})
 
 	config.ensureAICallbacks()
@@ -4360,39 +4359,53 @@ func (c *Config) EventFormat(e *schema.AiOutputEvent) *schema.AiOutputEvent {
 	return e
 }
 
-func (c *Config) emitBaseHandler(e *schema.AiOutputEvent) {
-	// Child tree snapshots also close calls cancelled with the parent session.
-	if e.Type != schema.EVENT_TYPE_SUB_FORGE_TASK_TREE {
-		select {
-		case <-c.Ctx.Done():
-			return
+func (c *Config) emitBaseHandler(e *schema.AiOutputEvent) error {
+	question := e.Type == "ui_question"
+	handoff := e.Type == schema.EVENT_TYPE_BROWSER_HANDOFF
+	cancelled := c.Ctx.Err() != nil
+	if cancelled && e.Type != schema.EVENT_TYPE_SUB_FORGE_TASK_TREE {
+		if !question && !handoff {
+			return nil
+		}
+		switch e.GetContentJSONPath("$.state") {
+		case "cancelled", "completed", "skipped", "submitted":
+			// A terminal prompt remains part of the session journal after shutdown.
 		default:
+			return c.Ctx.Err()
 		}
 	}
 
 	e = c.EventFormat(e)
 
 	if e.ShouldSave() {
-		err := yakit.CreateOrUpdateAIOutputEvent(consts.GetGormProjectDatabase(), e)
+		db := consts.GetGormProjectDatabase()
+		if question || handoff || e.Type == "user_message" {
+			db = c.GetDB() // Use the same project database as session recovery.
+		}
+		err := yakit.CreateOrUpdateAIOutputEvent(db, e)
 		if err != nil {
+			if question || handoff {
+				return fmt.Errorf("save %s: %w", e.Type, err)
+			}
 			log.Errorf("create AI event failed: %v", err)
 		}
 	}
 
 	// A cancelled caller must observe its durable terminal snapshot before
 	// returning, even if a subscriber is blocked. Only delivery is detached.
-	if e.Type == schema.EVENT_TYPE_SUB_FORGE_TASK_TREE && !e.IsSync && e.GetContentJSONPath("$.status") != "running" {
+	if (cancelled && (question || handoff)) || (e.Type == schema.EVENT_TYPE_SUB_FORGE_TASK_TREE && !e.IsSync && e.GetContentJSONPath("$.status") != "running") {
 		go func() {
 			defer func() {
 				if failure := recover(); failure != nil {
-					log.Errorf("sub-Forge terminal handler panicked: %v", failure)
+					log.Errorf("terminal event handler panicked: %v", failure)
 				}
 			}()
 			c.deliverEvent(e)
 		}()
-		return
+		return nil
 	}
 	c.deliverEvent(e)
+	return nil
 }
 
 func (c *Config) deliverEvent(e *schema.AiOutputEvent) {

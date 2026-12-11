@@ -3,6 +3,7 @@ package mcp
 const (
 	ProtocolVersion2024_11_05 = "2024-11-05"
 	ProtocolVersion2025_03_26 = "2025-03-26"
+	ProtocolVersion2025_06_18 = "2025-06-18"
 	ProtocolVersion2025_11_25 = "2025-11-25"
 
 	// LATEST_PROTOCOL_VERSION is the most recent MCP protocol version
@@ -16,6 +17,7 @@ const (
 
 var SupportedProtocolVersions = []string{
 	ProtocolVersion2025_11_25,
+	ProtocolVersion2025_06_18,
 	ProtocolVersion2025_03_26,
 	ProtocolVersion2024_11_05,
 }

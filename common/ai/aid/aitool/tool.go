@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"github.com/yaklang/gorm"
+	"github.com/yaklang/yaklang/common/ai/aid/interaction"
 	"github.com/yaklang/yaklang/common/schema"
 
 	"github.com/yaklang/yaklang/common/utils/omap"
@@ -56,6 +57,8 @@ type ToolRuntimeConfig struct {
 	// EmitUIEvent emits structured metadata for a local UI surface. Tool callbacks
 	// must never place binary or base64 content in this channel.
 	EmitUIEvent func(schema.EventType, string, any) error
+	// RequestQuestion waits for a validated submission. Dismissal returns nil.
+	RequestQuestion func(context.Context, interaction.QuestionRequest) (*interaction.Submission, error)
 	// BrowserSessionTracker is set for AI ReAct tool runs to hook browser.Open/Close ids.
 	BrowserSessionTracker interface {
 		TrackBrowserSession(id string)

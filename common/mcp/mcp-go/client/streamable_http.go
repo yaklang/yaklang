@@ -27,8 +27,11 @@ type StreamableHTTPMCPClient struct {
 	requestID       atomic.Int64
 	initialized     bool
 	protocolVersion string
+	formElicitation bool
 	sessionID       string
 	stateMu         sync.RWMutex
+	initMu          sync.Mutex
+	initRequest     *mcp.InitializeRequest
 
 	notifications []func(mcp.JSONRPCNotification)
 	notifyMu      sync.RWMutex
@@ -78,11 +81,16 @@ func (c *StreamableHTTPMCPClient) OnNotification(
 }
 
 func (c *StreamableHTTPMCPClient) applyHeaders(req *http.Request) {
+	c.applySessionHeaders(req, c.snapshotState())
+}
+
+func (c *StreamableHTTPMCPClient) applySessionHeaders(req *http.Request, state streamableHTTPClientState) {
 	for key, value := range c.headers {
 		req.Header.Set(key, value)
 	}
 
-	state := c.snapshotState()
+	req.Header.Del(mcp.HeaderSessionID)
+	req.Header.Del(mcp.HeaderProtocolVersion)
 	if state.sessionID != "" {
 		req.Header.Set(mcp.HeaderSessionID, state.sessionID)
 	}
@@ -94,6 +102,7 @@ func (c *StreamableHTTPMCPClient) applyHeaders(req *http.Request) {
 type streamableHTTPClientState struct {
 	initialized     bool
 	protocolVersion string
+	formElicitation bool
 	sessionID       string
 }
 
@@ -104,6 +113,7 @@ func (c *StreamableHTTPMCPClient) snapshotState() streamableHTTPClientState {
 	return streamableHTTPClientState{
 		initialized:     c.initialized,
 		protocolVersion: c.protocolVersion,
+		formElicitation: c.formElicitation,
 		sessionID:       c.sessionID,
 	}
 }
@@ -121,10 +131,31 @@ func (c *StreamableHTTPMCPClient) sendRequest(
 	method string,
 	params interface{},
 ) (*json.RawMessage, error) {
-	if !c.snapshotState().initialized && method != "initialize" {
-		return nil, fmt.Errorf("client not initialized")
+	select {
+	case <-c.done:
+		return nil, fmt.Errorf("MCP client is closed")
+	default:
+	}
+	state := c.snapshotState()
+	if method == "initialize" {
+		state = streamableHTTPClientState{}
+	} else if !state.initialized {
+		if err := c.recoverSession(ctx, ""); err != nil {
+			return nil, err
+		}
+		state = c.snapshotState()
 	}
 
+	ctx, cancel := context.WithCancelCause(ctx)
+	defer cancel(nil)
+	httpClient := c.httpClient
+	if _, ok := ctx.Value(formElicitationKey{}).(formElicitation); ok {
+		// A fixed http.Client timeout would also expire while the user is
+		// answering. This invocation is bounded by its context and active timer.
+		unbounded := *httpClient
+		unbounded.Timeout = 0
+		httpClient = &unbounded
+	}
 	id := c.requestID.Add(1)
 	request := mcp.JSONRPCRequest{
 		JSONRPC: mcp.JSONRPC_VERSION,
@@ -152,15 +183,23 @@ func (c *StreamableHTTPMCPClient) sendRequest(
 
 	req.Header.Set("Accept", "application/json, text/event-stream")
 	req.Header.Set("Content-Type", "application/json")
-	c.applyHeaders(req)
+	c.applySessionHeaders(req, state)
 
-	resp, err := c.httpClient.Do(req)
+	resp, err := httpClient.Do(req)
 	if err != nil {
+		if cause := context.Cause(ctx); cause != nil {
+			err = cause
+		}
 		return nil, fmt.Errorf("failed to send request: %w", err)
 	}
 	defer resp.Body.Close()
 
-	c.updateSessionFromHeaders(resp.Header)
+	if resp.StatusCode == http.StatusNotFound && state.sessionID != "" {
+		return nil, c.expiredSession(ctx, state.sessionID)
+	}
+	if resp.StatusCode == http.StatusOK {
+		c.updateSessionFromHeaders(resp.Header, state.sessionID)
+	}
 
 	switch resp.StatusCode {
 	case http.StatusOK:
@@ -177,7 +216,7 @@ func (c *StreamableHTTPMCPClient) sendRequest(
 
 	contentType := resp.Header.Get("Content-Type")
 	if strings.Contains(contentType, "text/event-stream") {
-		return c.readResponseFromSSE(resp.Body, id)
+		return c.readResponseFromSSE(ctx, cancel, resp.Body, id, state)
 	}
 
 	return decodeJSONRPCResponseBody(resp.Body)
@@ -228,8 +267,6 @@ func (c *StreamableHTTPMCPClient) sendNotification(
 	}
 	defer resp.Body.Close()
 
-	c.updateSessionFromHeaders(resp.Header)
-
 	if resp.StatusCode != http.StatusAccepted &&
 		resp.StatusCode != http.StatusOK &&
 		resp.StatusCode != http.StatusNoContent {
@@ -247,6 +284,57 @@ func (c *StreamableHTTPMCPClient) Initialize(
 	ctx context.Context,
 	request mcp.InitializeRequest,
 ) (*mcp.InitializeResult, error) {
+	c.initMu.Lock()
+	defer c.initMu.Unlock()
+	c.initRequest = nil
+	c.resetSession(true)
+	result, err := c.initialize(ctx, request)
+	if err == nil {
+		c.initRequest = &request
+	}
+	return result, err
+}
+
+// Serialize handshakes. A delayed 404 from an older session must leave a
+// replacement session and its event stream alone.
+func (c *StreamableHTTPMCPClient) recoverSession(ctx context.Context, expiredID string) error {
+	c.initMu.Lock()
+	defer c.initMu.Unlock()
+	select {
+	case <-c.done:
+		return fmt.Errorf("MCP client is closed")
+	default:
+	}
+	state := c.snapshotState()
+	if state.initialized && (expiredID == "" || state.sessionID != expiredID) {
+		return nil
+	}
+	if c.initRequest == nil {
+		return fmt.Errorf("client not initialized")
+	}
+	c.resetSession(false)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	_, err := c.initialize(ctx, *c.initRequest)
+	return err
+}
+
+func (c *StreamableHTTPMCPClient) expiredSession(ctx context.Context, id string) error {
+	if err := c.recoverSession(ctx, id); err != nil {
+		return fmt.Errorf("MCP session expired (HTTP 404): %w", err)
+	}
+	// The original operation may have side effects. Leave the retry to its caller.
+	return fmt.Errorf("MCP session expired (HTTP 404); reconnected")
+}
+
+func (c *StreamableHTTPMCPClient) initialize(ctx context.Context, request mcp.InitializeRequest) (result *mcp.InitializeResult, err error) {
+	defer func() {
+		if err != nil {
+			// The server may have already allocated an ID before initialization failed.
+			c.resetSession(true)
+		}
+	}()
 	params := struct {
 		ProtocolVersion string                 `json:"protocolVersion"`
 		ClientInfo      mcp.Implementation     `json:"clientInfo"`
@@ -262,19 +350,24 @@ func (c *StreamableHTTPMCPClient) Initialize(
 		return nil, err
 	}
 
-	var result mcp.InitializeResult
-	if err := json.Unmarshal(*response, &result); err != nil {
+	result = new(mcp.InitializeResult)
+	if err := json.Unmarshal(*response, result); err != nil {
 		return nil, fmt.Errorf("failed to unmarshal response: %w", err)
 	}
 
-	c.markInitialized(result.ProtocolVersion)
+	c.stateMu.Lock()
+	c.protocolVersion = result.ProtocolVersion
+	c.formElicitation = request.Params.Capabilities.Elicitation != nil &&
+		(result.ProtocolVersion == mcp.ProtocolVersion2025_06_18 || result.ProtocolVersion == mcp.ProtocolVersion2025_11_25)
+	c.stateMu.Unlock()
 
 	if err := c.sendNotification(ctx, "notifications/initialized", nil); err != nil {
 		return nil, fmt.Errorf("failed to send initialized notification: %w", err)
 	}
 
+	c.markInitialized(result.ProtocolVersion)
 	c.ensureEventStream()
-	return &result, nil
+	return result, nil
 }
 
 func (c *StreamableHTTPMCPClient) Ping(ctx context.Context) error {
@@ -439,6 +532,8 @@ func (c *StreamableHTTPMCPClient) Complete(
 }
 
 func (c *StreamableHTTPMCPClient) Close() error {
+	c.initMu.Lock()
+	defer c.initMu.Unlock()
 	select {
 	case <-c.done:
 		return nil
@@ -446,15 +541,19 @@ func (c *StreamableHTTPMCPClient) Close() error {
 		close(c.done)
 	}
 
-	c.streamMu.Lock()
-	cancel := c.eventStreamCancel
-	c.eventStreamCancel = nil
-	c.streamMu.Unlock()
-	if cancel != nil {
-		cancel()
-	}
+	c.resetSession(true)
+	c.httpClient.CloseIdleConnections()
+	return nil
+}
 
-	if c.snapshotState().sessionID != "" {
+// Called under initMu. A 404 already retired the old ID on the server.
+func (c *StreamableHTTPMCPClient) resetSession(release bool) {
+	c.stopEventStream()
+	state := c.snapshotState()
+	c.stateMu.Lock()
+	c.sessionID, c.protocolVersion, c.initialized = "", "", false
+	c.stateMu.Unlock()
+	if release && state.sessionID != "" {
 		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 		defer cancel()
 
@@ -466,7 +565,7 @@ func (c *StreamableHTTPMCPClient) Close() error {
 		)
 		if err == nil {
 			req.Header.Set("Accept", "application/json, text/event-stream")
-			c.applyHeaders(req)
+			c.applySessionHeaders(req, state)
 			resp, err := c.httpClient.Do(req)
 			if err == nil {
 				resp.Body.Close()
@@ -474,7 +573,16 @@ func (c *StreamableHTTPMCPClient) Close() error {
 		}
 	}
 
-	return nil
+}
+
+func (c *StreamableHTTPMCPClient) stopEventStream() {
+	c.streamMu.Lock()
+	cancel := c.eventStreamCancel
+	c.eventStreamCancel = nil
+	c.streamMu.Unlock()
+	if cancel != nil {
+		cancel()
+	}
 }
 
 func (c *StreamableHTTPMCPClient) ensureEventStream() {
@@ -490,10 +598,10 @@ func (c *StreamableHTTPMCPClient) ensureEventStream() {
 	ctx, cancel := context.WithCancel(context.Background())
 	c.eventStreamCancel = cancel
 
-	go c.readEventStream(ctx)
+	go c.readEventStream(ctx, state)
 }
 
-func (c *StreamableHTTPMCPClient) readEventStream(ctx context.Context) {
+func (c *StreamableHTTPMCPClient) readEventStream(ctx context.Context, state streamableHTTPClientState) {
 	req, err := http.NewRequestWithContext(
 		ctx,
 		http.MethodGet,
@@ -505,7 +613,7 @@ func (c *StreamableHTTPMCPClient) readEventStream(ctx context.Context) {
 	}
 
 	req.Header.Set("Accept", "text/event-stream")
-	c.applyHeaders(req)
+	c.applySessionHeaders(req, state)
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
@@ -513,8 +621,6 @@ func (c *StreamableHTTPMCPClient) readEventStream(ctx context.Context) {
 		return
 	}
 	defer resp.Body.Close()
-
-	c.updateSessionFromHeaders(resp.Header)
 
 	if resp.StatusCode != http.StatusOK {
 		body, _ := io.ReadAll(resp.Body)
@@ -533,15 +639,20 @@ func (c *StreamableHTTPMCPClient) readEventStream(ctx context.Context) {
 }
 
 func (c *StreamableHTTPMCPClient) readResponseFromSSE(
+	ctx context.Context,
+	cancel context.CancelCauseFunc,
 	reader io.Reader,
 	expectedID int64,
+	state streamableHTTPClientState,
 ) (*json.RawMessage, error) {
 	var result *json.RawMessage
+	forms := make(map[string]struct{})
 
 	err := consumeSSE(reader, func(payload json.RawMessage) (bool, error) {
 		var base struct {
-			ID     *int64          `json:"id,omitempty"`
+			ID     json.RawMessage `json:"id,omitempty"`
 			Method string          `json:"method,omitempty"`
+			Params json.RawMessage `json:"params,omitempty"`
 			Result json.RawMessage `json:"result,omitempty"`
 			Error  *struct {
 				Message string `json:"message"`
@@ -552,11 +663,33 @@ func (c *StreamableHTTPMCPClient) readResponseFromSSE(
 		}
 
 		if base.ID == nil {
-			c.dispatchSSEPayload(payload)
+			if state.initialized {
+				c.dispatchSSEPayload(payload)
+			} else {
+				// An initialization notification may trigger another RPC. Let
+				// this handshake finish before that RPC waits for initMu.
+				go c.dispatchSSEPayload(payload)
+			}
 			return false, nil
 		}
 
-		if *base.ID != expectedID {
+		if base.Method != "" {
+			if base.Method == mcp.MethodElicitationCreate && state.formElicitation && validServerRequestID(base.ID) {
+				key := string(base.ID)
+				if _, duplicate := forms[key]; !duplicate {
+					forms[key] = struct{}{}
+					go func() {
+						if err := c.replyToForm(ctx, base.ID, base.Params, state); err != nil && ctx.Err() == nil {
+							cancel(err)
+						}
+					}()
+				}
+			}
+			return false, nil
+		}
+
+		var id int64
+		if err := json.Unmarshal(base.ID, &id); err != nil || id != expectedID {
 			return false, nil
 		}
 
@@ -567,6 +700,9 @@ func (c *StreamableHTTPMCPClient) readResponseFromSSE(
 		result = &base.Result
 		return true, nil
 	})
+	if cause := context.Cause(ctx); cause != nil {
+		return nil, fmt.Errorf("failed to read SSE response: %w", cause)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -600,7 +736,7 @@ func (c *StreamableHTTPMCPClient) dispatchSSEPayload(payload json.RawMessage) {
 	}
 }
 
-func (c *StreamableHTTPMCPClient) updateSessionFromHeaders(header http.Header) {
+func (c *StreamableHTTPMCPClient) updateSessionFromHeaders(header http.Header, previous string) {
 	sessionID := header.Get(mcp.HeaderSessionID)
 	if sessionID == "" {
 		sessionID = header.Get(mcp.LegacyHeaderSessionID)
@@ -610,7 +746,9 @@ func (c *StreamableHTTPMCPClient) updateSessionFromHeaders(header http.Header) {
 	}
 
 	c.stateMu.Lock()
-	c.sessionID = sessionID
+	if c.sessionID == previous {
+		c.sessionID = sessionID
+	}
 	c.stateMu.Unlock()
 }
 
