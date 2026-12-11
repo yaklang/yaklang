@@ -176,6 +176,9 @@ func (e *ssaEmitter) valueOrExprText(value ssa.Value) string {
 	if value == nil {
 		return ""
 	}
+	if alias, ok := e.aliasText(value); ok {
+		return alias
+	}
 	if e.named[value.GetId()] {
 		return e.valueName(value.GetId())
 	}

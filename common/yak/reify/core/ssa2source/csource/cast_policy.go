@@ -366,11 +366,22 @@ func (e *ssaEmitter) bytePointerType() *CType {
 // bytes, so a pointer operand becomes a uint8_t pointer; one that already is a
 // byte pointer keeps its spelling.
 func (e *ssaEmitter) bytePointerText(value ssa.Value, text string) string {
-	if typ := e.exprCType(value); typ != nil && (typ.Kind == TypePointer || typ.Kind == TypeArray) {
-		elem := typ.Elem
-		if elem != nil && (elem.Kind == TypeChar || (elem.Kind == TypeUInt && elem.Bits <= 8)) {
+	if typ := e.exprCType(value); typ != nil {
+		if isVoidPointerCType(typ) {
+			// void * arithmetic is byte arithmetic in the C dialects the
+			// generated file targets (gcc, clang); the pointer keeps its
+			// honest type and the offset needs no byte-pointer cast.
 			return text
 		}
+		if typ.Kind == TypePointer || typ.Kind == TypeArray {
+			elem := typ.Elem
+			if elem != nil && (elem.Kind == TypeChar || (elem.Kind == TypeUInt && elem.Bits <= 8)) {
+				return text
+			}
+		}
+	}
+	if strings.HasPrefix(text, "((uint8_t *)(") || strings.HasPrefix(text, "(uint8_t *)(") {
+		return text
 	}
 	return "((uint8_t *)(" + text + "))"
 }
