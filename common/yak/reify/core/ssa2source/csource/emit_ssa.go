@@ -3043,6 +3043,7 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 	e.collectValues()
 	e.planInlining()
 	e.planPhiCoalescing()
+	e.planPureCopies()
 	e.planValueNumbering()
 	// Value numbering turns several incoming values into one name; a phi that
 	// selects that name on every edge is degenerate now.
@@ -5007,11 +5008,36 @@ func (e *ssaEmitter) branch(block *ssa.BasicBlock, instruction *ssa.If) {
 		}
 		return
 	}
-	e.writeStatement(fmt.Sprintf("    if (%s) {", e.expression(condition)))
-	e.edge(block, trueBlock)
-	e.out.WriteString("    } else {\n")
-	e.edge(block, falseBlock)
-	e.out.WriteString("    }\n")
+	trueLines := e.edgeLines(block, trueBlock)
+	falseLines := e.edgeLines(block, falseBlock)
+	conditionText := e.expression(condition)
+	// An arm that only falls through is an empty branch. Invert the condition
+	// and keep the other arm alone instead of writing an empty pair of braces.
+	if len(trueLines) == 0 && len(falseLines) > 0 {
+		e.writeStatement("    if (!(" + conditionText + ")) {")
+		for _, line := range falseLines {
+			e.writeStatement(line)
+		}
+		e.writeStatement("    }")
+		return
+	}
+	if len(falseLines) == 0 {
+		e.writeStatement("    if (" + conditionText + ") {")
+		for _, line := range trueLines {
+			e.writeStatement(line)
+		}
+		e.writeStatement("    }")
+		return
+	}
+	e.writeStatement("    if (" + conditionText + ") {")
+	for _, line := range trueLines {
+		e.writeStatement(line)
+	}
+	e.writeStatement("    } else {")
+	for _, line := range falseLines {
+		e.writeStatement(line)
+	}
+	e.writeStatement("    }")
 }
 
 func (e *ssaEmitter) jump(block *ssa.BasicBlock, instruction *ssa.Jump) {
@@ -5181,6 +5207,25 @@ func (e *ssaEmitter) edge(from, to *ssa.BasicBlock) {
 		return
 	}
 	e.writeStatement(fmt.Sprintf("        goto L_%s;", sanitize(to.GetName())))
+}
+
+// edgeLines renders one block transfer: the phi copies this path needs, then
+// the jump unless the target is the block emitted next.
+func (e *ssaEmitter) edgeLines(from, to *ssa.BasicBlock) []string {
+	saved := e.out
+	var buf bytes.Buffer
+	e.out = buf
+	e.edge(from, to)
+	rendered := e.out.String()
+	e.out = saved
+	if rendered == "" {
+		return nil
+	}
+	rendered = strings.TrimSuffix(rendered, "\n")
+	if rendered == "" {
+		return nil
+	}
+	return strings.Split(rendered, "\n")
 }
 
 func (e *ssaEmitter) returnValue(instruction *ssa.Return) {

@@ -1,6 +1,7 @@
 package csource
 
 import (
+	"github.com/yaklang/yaklang/common/yak/reify/core/ssamachine"
 	"github.com/yaklang/yaklang/common/yak/ssa"
 )
 
@@ -39,6 +40,28 @@ func (e *ssaEmitter) planInlining() {
 	// A memory effect reads its value and its address directly; those values
 	// are not SSA users of anything, so a phi that only feeds an effect still
 	// has to exist.
+	// A self-comparison folds to a constant and never renders its operand.
+	foldedRefs := make(map[int64]int)
+	for _, blockID := range e.fn.Blocks {
+		block, ok := e.fn.GetBasicBlockByID(blockID)
+		if !ok || block == nil {
+			continue
+		}
+		for _, id := range block.Insts {
+			value, ok := e.fn.GetValueById(id)
+			if !ok || value == nil {
+				continue
+			}
+			binop, ok := ssa.ToBinOp(value)
+			if !ok || binop.X != binop.Y {
+				continue
+			}
+			switch binop.Op {
+			case ssa.OpXor, ssa.OpSub, ssa.OpAndNot:
+				foldedRefs[binop.X]++
+			}
+		}
+	}
 	effectRefs := make(map[int64]bool)
 	if e.machine != nil {
 		for _, effect := range e.machine.Effects[e.fn] {
@@ -81,6 +104,14 @@ func (e *ssaEmitter) planInlining() {
 				e.deadPhis[phiID] = true
 				continue
 			}
+			if !e.phiHasEdgeCopy(blockID) {
+				// No predecessor edge writes the phi, so a declaration would
+				// be its only mention.
+				if len(value.GetUsers()) == 0 {
+					e.deadPhis[phiID] = true
+					continue
+				}
+			}
 			e.named[phiID] = true
 		}
 		position := make(map[int64]int, len(block.Insts))
@@ -92,7 +123,7 @@ func (e *ssaEmitter) planInlining() {
 			if !ok || value == nil {
 				continue
 			}
-			e.named[id] = e.emitsStatement(value)
+			e.named[id] = e.emitsStatement(value, len(value.GetUsers())-foldedRefs[id])
 			if _, isParam := value.(*ssa.Parameter); isParam {
 				// A parameter the signature dropped still names an argument
 				// register the body reads, so it keeps a declaration.
@@ -126,21 +157,70 @@ func (e *ssaEmitter) planInlining() {
 		if _, isParam := value.(*ssa.Parameter); !isParam {
 			continue
 		}
-		// A parameter the signature dropped still names an argument register
-		// the body reads, so it keeps a declaration.
+		// A parameter the signature dropped still names an argument register,
+		// but only a read or a memory use makes a declaration necessary.
 		if _, bound := e.paramNames[id]; !bound {
-			e.named[id] = true
+			e.named[id] = len(value.GetUsers())-foldedRefs[id] > 0 || effectRefs[id]
+		}
+	}
+	// A load result is assigned by its memory effect. When that effect is
+	// skipped (a saved frame pointer or an argument homed on the stack), the
+	// result is only worth a declaration if something reads it.
+	emittedLoads := make(map[int64]bool)
+	if e.machine != nil {
+		for _, effect := range e.machine.Effects[e.fn] {
+			if effect.Kind != ssamachine.Load || effect.Result == nil || !isLoadMarker(effect.Result) {
+				continue
+			}
+			info := e.analyze(effect.Address, 0)
+			if info.failed {
+				continue
+			}
+			if info.base == "frame" && e.frame.FPSet && info.disp == e.frame.FP && effect.Width == uint16(e.p.pointerSize*8) {
+				continue
+			}
+			if _, isParam := e.paramNames[effect.Result.GetId()]; isParam {
+				continue
+			}
+			if _, isParam := effect.Result.(*ssa.Parameter); isParam {
+				continue
+			}
+			emittedLoads[effect.Result.GetId()] = true
 		}
 	}
 	for id := range e.loadResultIDs {
-		e.named[id] = true
+		value, _ := e.fn.GetValueById(id)
+		users := 0
+		if value != nil {
+			users = len(value.GetUsers()) - foldedRefs[id]
+		}
+		e.named[id] = emittedLoads[id] || users > 0
 	}
+}
+
+// phiHasEdgeCopy reports that at least one predecessor edge writes the block's
+// phis.
+func (e *ssaEmitter) phiHasEdgeCopy(blockID int64) bool {
+	block, ok := e.fn.GetBasicBlockByID(blockID)
+	if !ok || block == nil || len(block.Preds) == 0 {
+		return false
+	}
+	index, ok := e.predIndex[blockID]
+	if !ok {
+		return false
+	}
+	for _, pred := range block.Preds {
+		if _, found := index[pred]; found {
+			return true
+		}
+	}
+	return false
 }
 
 // emitsStatement reports that emitValue writes an assignment for the value, so
 // its name has to be declared. A pure value nobody reads folds into the places
 // that address it, and a call keeps its side effects.
-func (e *ssaEmitter) emitsStatement(value ssa.Value) bool {
+func (e *ssaEmitter) emitsStatement(value ssa.Value, users int) bool {
 	switch value.(type) {
 	case *ssa.ConstInst, *ssa.Phi, *ssa.Parameter, *ssa.Undefined:
 		return false
@@ -153,10 +233,11 @@ func (e *ssaEmitter) emitsStatement(value ssa.Value) bool {
 	}
 	switch value.(type) {
 	case *ssa.TypeCast, *ssa.BinOp, *ssa.UnOp:
-		return len(value.GetUsers()) > 0 || expressionTraps(value)
+		return users > 0 || expressionTraps(value)
 	}
-	// A value this emitter renders by name at its uses keeps its declaration.
-	return true
+	// Any other value is declared only when something reads it; a terminator
+	// such as a Return or an If has no users and names no variable.
+	return users > 0
 }
 
 // inlineShape measures the expression a value would render as, counting only
