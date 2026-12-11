@@ -54,8 +54,9 @@ import (
 // )
 // ```
 func StartScan(ctx context.Context, opts ...ssaconfig.Option) error {
-	// Leave concurrency unset when the caller did not choose one: the scan sizes
-	// its rule pool from the memory budget instead of a fixed worker count.
+	// Leave concurrency unset when the caller did not choose one: the scan
+	// budget resolver derives the rule pool from memory, project size, and rule
+	// cost instead of a fixed worker count.
 	opts = append(opts, ssaconfig.WithScanControlMode(ssaconfig.ControlModeStart))
 	return Scan(ctx, opts...)
 }

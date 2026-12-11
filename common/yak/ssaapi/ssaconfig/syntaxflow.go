@@ -45,9 +45,13 @@ const (
 type SyntaxFlowScanConfig struct {
 	IgnoreLanguage bool       `json:"ignore_language"`
 	Language       []Language `json:"language"`
-	Concurrency    uint32     `json:"concurrency"`
-	ControlMode    string     `json:"control_mode"`   // 控制模式 "start" "pause" "resume" "status"
-	ResumeTaskId   string     `json:"resume_task_id"` // 恢复任务ID
+	// Concurrency is the explicit scan worker count. 0 lets the scan budget
+	// resolver derive it from machine memory/CPU, project IR/lines, and rule
+	// costs. GetScanConcurrency still returns DefaultCPUConcurrency for callers
+	// that need a concrete CPU-only value.
+	Concurrency  uint32 `json:"concurrency"`
+	ControlMode  string `json:"control_mode"`   // 控制模式 "start" "pause" "resume" "status"
+	ResumeTaskId string `json:"resume_task_id"` // 恢复任务ID
 	// RuleTimeout is the per-rule wall-clock budget for a single rule execution
 	// over a single program. When > 0, each rule query runs under a
 	// context.WithTimeout derived from the scan context, so a pathological rule

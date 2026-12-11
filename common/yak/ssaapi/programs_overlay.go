@@ -38,6 +38,7 @@ func (l *ProgramLayer) Ref(name string) Values {
 // Core model per layer:
 //   - Diff[i].File = this layer's owned additions/modifications (include for scan)
 //   - ExcludeFile  = ∪ all layers' additions ∪ deletions (Base must skip these)
+//
 // Ownership of a path is Diff[i].File itself (no separate owner index).
 type ProgramOverLay struct {
 	Base *Program
@@ -52,6 +53,60 @@ type ProgramOverLay struct {
 // program overlay 本质上就是增量编译的虚拟视图，所以返回 true
 func (o *ProgramOverLay) IsIncrementalCompile() bool {
 	return true
+}
+
+// IRCount sums the base and every diff layer. The overlay is one query target,
+// so its size input must cover all layers rather than only the top program.
+func (o *ProgramOverLay) IRCount() int {
+	if o == nil {
+		return 0
+	}
+	total := 0
+	if o.Base != nil {
+		total += o.Base.IRCount()
+	}
+	for _, layer := range o.Diff {
+		if layer != nil && layer.Program != nil {
+			total += layer.Program.IRCount()
+		}
+	}
+	return total
+}
+
+// TotalLines is the overlay fallback for the scan budget when no layer has
+// resident IR (database-loaded programs).
+func (o *ProgramOverLay) TotalLines() int {
+	if o == nil {
+		return 0
+	}
+	total := 0
+	if o.Base != nil {
+		total += o.Base.TotalLines()
+	}
+	for _, layer := range o.Diff {
+		if layer != nil && layer.Program != nil {
+			total += layer.Program.TotalLines()
+		}
+	}
+	return total
+}
+
+// EstimatedIRCount prices each layer independently, so a base with resident IR
+// cannot hide a database-loaded diff layer (or vice versa).
+func (o *ProgramOverLay) EstimatedIRCount() int {
+	if o == nil {
+		return 0
+	}
+	total := 0
+	if o.Base != nil {
+		total += o.Base.EstimatedIRCount()
+	}
+	for _, layer := range o.Diff {
+		if layer != nil && layer.Program != nil {
+			total += layer.Program.EstimatedIRCount()
+		}
+	}
+	return total
 }
 
 // topProgram returns the newest diff program, or Base when Diff is empty.

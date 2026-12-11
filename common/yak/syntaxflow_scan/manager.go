@@ -15,6 +15,7 @@ import (
 	"github.com/yaklang/yaklang/common/utils/diagnostics"
 	"github.com/yaklang/yaklang/common/yak/ssa/ssadb"
 	"github.com/yaklang/yaklang/common/yak/ssaapi"
+	"github.com/yaklang/yaklang/common/yak/ssaapi/ssabudget"
 	"github.com/yaklang/yaklang/common/yakgrpc/yakit"
 	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
 )
@@ -46,6 +47,10 @@ type scanManager struct {
 	// rules
 	ruleChan   chan *schema.SyntaxFlowRule
 	rulesCount int64
+	// ruleCosts prices the rule set for the scan concurrency budget. Built once
+	// from rule_name/mode before the scan starts, so the resolver never loads
+	// rule content or opcodes.
+	ruleCosts []ssabudget.RuleCost
 
 	// program
 	// programs []string
@@ -396,14 +401,29 @@ func (m *scanManager) initByConfig() error {
 		db := consts.GetGormProfileDatabase()
 		db = yakit.FilterSyntaxFlowRule(db, filter)
 		db = yakit.ApplySyntaxFlowRuleModeFilter(db, ruleFilterModes(config))
-		// get all rule name
-		var ruleNames []string
-		err := db.Pluck("rule_name", &ruleNames).Error
+		// Price the rule set from name/mode only. Loading Content or OpCodes
+		// here would materialize every rule before the scan starts.
+		rows, err := db.Select([]string{"rule_name", "mode"}).Rows()
 		if err != nil {
 			return utils.Errorf("count rules failed: %s", err)
 		}
+		costs := make([]ssabudget.RuleCost, 0, 64)
+		for rows.Next() {
+			var ruleName, mode string
+			if err := rows.Scan(&ruleName, &mode); err != nil {
+				_ = rows.Close()
+				return utils.Errorf("count rules failed: %s", err)
+			}
+			costs = append(costs, ssabudget.CostForRule(ruleName, mode))
+		}
+		scanErr := rows.Err()
+		_ = rows.Close()
+		if scanErr != nil {
+			return utils.Errorf("count rules failed: %s", scanErr)
+		}
+		m.ruleCosts = costs
 		m.ruleChan = sfdb.YieldSyntaxFlowRules(db, m.ctx)
-		m.rulesCount = int64(len(ruleNames))
+		m.rulesCount = int64(len(costs))
 		m.kind = schema.SFResultKindScan
 		return nil
 	}
@@ -423,6 +443,7 @@ func (m *scanManager) initByConfig() error {
 		close(ruleCh)
 		m.ruleChan = ruleCh
 		m.rulesCount = int64(len(parsedRules))
+		m.ruleCosts = ruleCostsFromRules(parsedRules)
 		m.kind = ruleInputResultKind(true)
 		m.ctx = ssaapi.WithTaskLocalSyntaxFlowRuleLibraries(m.ctx, libraries)
 	} else if len(config.GetRuleInput()) != 0 {
@@ -439,6 +460,7 @@ func (m *scanManager) initByConfig() error {
 		close(ruleCh)
 		m.ruleChan = ruleCh
 		m.rulesCount = int64(len(rules))
+		m.ruleCosts = ruleCostsFromRules(rules)
 		m.kind = ruleInputResultKind(false)
 	} else if config.GetRuleFilter() != nil {
 		if err := setRuleChan(config.GetRuleFilter()); err != nil {
@@ -597,4 +619,26 @@ func (m *scanManager) StatusTask(res ...*ssaapi.SyntaxFlowResult) {
 	}
 	m.processMonitor.PublishResult(ret)
 	m.processMonitor.EmitEvent()
+}
+
+// ruleCostsFromRules prices task-local rules without touching their content.
+func ruleCostsFromRules(rules []*schema.SyntaxFlowRule) []ssabudget.RuleCost {
+	costs := make([]ssabudget.RuleCost, 0, len(rules))
+	for _, rule := range rules {
+		if rule == nil {
+			continue
+		}
+		// Task-local/raw rules may not carry a database RuleName. Their title
+		// still identifies the same rule family, so use it before falling back
+		// to the class default.
+		name := rule.RuleName
+		if name == "" {
+			name = rule.Title
+		}
+		if name == "" {
+			name = rule.TitleZh
+		}
+		costs = append(costs, ssabudget.CostForRule(name, string(rule.Mode)))
+	}
+	return costs
 }

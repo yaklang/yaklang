@@ -358,7 +358,9 @@ func TestDefaultFactoryFunctions(t *testing.T) {
 		require.False(t, config.IgnoreLanguage)
 		require.Empty(t, config.Language)
 		require.Zero(t, config.Concurrency,
-			"unset stays 0 so the scan can size its pool from memory; GetScanConcurrency still returns DefaultCPUConcurrency")
+			"unset concurrency lets the scan budget resolver decide; the getter still reports the CPU fallback")
+		require.Equal(t, uint32(DefaultCPUConcurrency()), (&Config{SyntaxFlowScan: config}).GetScanConcurrency(),
+			"scan concurrency must fall back to DefaultCPUConcurrency (max(1, GOMAXPROCS-1)), not a fixed constant")
 		require.Zero(t, config.RuleTimeout,
 			"no wall-clock default; --rule-work-limit is the default guard")
 		require.Equal(t, DefaultScanRuleWorkLimit, config.RuleWorkLimit)
