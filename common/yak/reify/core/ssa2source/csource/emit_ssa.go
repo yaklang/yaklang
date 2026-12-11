@@ -72,6 +72,9 @@ type RenderedSource struct {
 	// SourceMap maps every rendered line to the LowIR instructions that
 	// produced it.
 	SourceMap []core.SourceMapLine
+	// DedupPairs counts the computations value numbering folded onto an
+	// earlier identical value.
+	DedupPairs int
 }
 
 // RenderSSA renders a YakSSA program as a compilable C translation unit. The
@@ -197,7 +200,7 @@ func RenderSSAWithOptions(ctx context.Context, program *ssa.Program, artifact *c
 			text, sourceMap = annotateSourceLineAddresses(text, sourceMap)
 		}
 	}
-	rendered := &RenderedSource{Text: text, Diagnostics: e.diags, Partial: e.partial, SourceMap: sourceMap}
+	rendered := &RenderedSource{Text: text, Diagnostics: e.diags, Partial: e.partial, SourceMap: sourceMap, DedupPairs: e.dedupPairs}
 	if e.data.external {
 		for _, blob := range e.data.blobs {
 			rendered.Data = append(rendered.Data, DataBlobOutput{
@@ -295,6 +298,14 @@ type ssaEmitter struct {
 	inlineIDs            map[int64]bool
 	deadPhis             map[int64]bool
 	named                map[int64]bool
+	aliasIDs             map[int64]int64
+	hoistedIDs           map[int64]bool
+	hoisted              map[int64][]*ssa.Value
+	keyCache             map[int64]string
+	cseValues            map[string]cseEntry
+	dominators           map[int64]map[int64]bool
+	curBlock             int64
+	dedupPairs           int
 	activeExpr           map[int64]int
 	locals               []*ssaLocal
 	valueNames           map[int64]string
@@ -2831,6 +2842,14 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 	e.frameID++
 	e.paramNames = reuseMap(e.paramNames, 0)
 	e.paramCType = reuseMap(e.paramCType, 0)
+	e.aliasIDs = nil
+	e.hoistedIDs = nil
+	e.hoisted = nil
+	e.keyCache = nil
+	e.cseValues = make(map[string]cseEntry)
+	e.dominators = nil
+	e.curBlock = 0
+	e.dedupPairs = 0
 	e.activeExpr = reuseMap(e.activeExpr, 0)
 	e.valueNames = reuseMap(e.valueNames, 0)
 	e.nameToID = reuseMap(e.nameToID, 0)
@@ -2868,6 +2887,7 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 	e.collectEffects()
 	e.savedFrameSlot = e.detectSavedFramePointerSlot()
 	e.collectValues()
+	e.planValueNumbering()
 	if e.ctx != nil && e.ctx.Err() != nil {
 		return
 	}
@@ -4429,6 +4449,7 @@ func (e *ssaEmitter) uniqueLocal(name string) string {
 }
 
 func (e *ssaEmitter) block(block *ssa.BasicBlock) {
+	e.curBlock = block.GetId()
 	e.activeStorePlan = e.buildBlockStoreCoalescePlan(block)
 	defer func() { e.activeStorePlan = nil }()
 	e.writeStatement(fmt.Sprintf("L_%s: ;", sanitize(block.GetName())))
@@ -4454,6 +4475,9 @@ func (e *ssaEmitter) block(block *ssa.BasicBlock) {
 			continue
 		}
 		e.lineNotes = e.lineNotes[:0]
+		if isTerminator(instruction) {
+			e.flushHoisted(block)
+		}
 		start := e.out.Len()
 		switch inst := instruction.(type) {
 		case *ssa.If:
@@ -4494,12 +4518,47 @@ func (e *ssaEmitter) block(block *ssa.BasicBlock) {
 		e.markSource(start, e.out.Len(), id)
 	}
 	if terminatedByBranchExit {
+		e.flushHoisted(block)
 		return
 	}
+	e.flushHoisted(block)
 	if e.signatureReturnVoid() {
 		e.out.WriteString("    return;\n")
 	} else {
 		e.out.WriteString("    return 0;\n")
+	}
+}
+
+// isTerminator reports an instruction that ends its block.
+func isTerminator(instruction ssa.Instruction) bool {
+	switch instruction.(type) {
+	case *ssa.If, *ssa.Jump, *ssa.Return:
+		return true
+	}
+	return false
+}
+
+// flushHoisted emits the computations value numbering moved into this block.
+// They run before the block transfer, after every operand they read.
+func (e *ssaEmitter) flushHoisted(block *ssa.BasicBlock) {
+	values := e.hoisted[block.GetId()]
+	if len(values) == 0 {
+		return
+	}
+	delete(e.hoisted, block.GetId())
+	sort.Slice(values, func(i, j int) bool { return (*values[i]).GetId() < (*values[j]).GetId() })
+	for _, pointer := range values {
+		value := *pointer
+		id := value.GetId()
+		expression := e.assignmentText(value, e.valueType(id))
+		if expression == "" {
+			continue
+		}
+		if cached, ok := e.cachedExpression(expression, e.valueType(id)); ok {
+			expression = cached
+		}
+		e.writeStatement(fmt.Sprintf("    %s = %s;", e.valueName(id), assignText(e.valueType(id), e.exprCType(value), expression)))
+		e.rememberExpression(expression, value)
 	}
 }
 
@@ -4524,6 +4583,14 @@ func (e *ssaEmitter) emitValue(value ssa.Value) bool {
 		// The value renders at its single use; no statement or declaration.
 		return false
 	}
+	if _, aliased := e.aliasIDs[id]; aliased {
+		// Value numbering folded this computation onto an earlier value.
+		return false
+	}
+	if e.hoistedIDs[id] {
+		// The statement is emitted at the common dominator instead.
+		return false
+	}
 	var expression string
 	if call, ok := value.(*ssa.Call); ok {
 		expression = e.call(call)
@@ -4545,6 +4612,11 @@ func (e *ssaEmitter) emitValue(value ssa.Value) bool {
 	}
 	if expression == "" {
 		return false
+	}
+	if cached, ok := e.cachedExpression(expression, e.valueType(id)); ok {
+		expression = cached
+	} else {
+		e.rememberExpression(expression, value)
 	}
 	if !e.effectUsedIDs[id] && pureDeadValue(value, expression) {
 		// Nothing reads the value and the expression has no effect. The
@@ -4843,6 +4915,9 @@ func (e *ssaEmitter) edge(from, to *ssa.BasicBlock) {
 				} else {
 					expr = assignText(phiType, e.exprCType(incoming), e.assignmentText(incoming, phiType))
 				}
+				if cached, ok := e.cachedExpression(expr, phiType); ok {
+					expr = cached
+				}
 			}
 			if lhs == expr {
 				// The phi copies itself on this path; the assignment says
@@ -5017,6 +5092,10 @@ func (e *ssaEmitter) valueExpression(value ssa.Value, depth int) string {
 }
 
 func (e *ssaEmitter) expressionBody(value ssa.Value, depth int) string {
+	if alias, ok := e.aliasText(value); ok {
+		// Value numbering folded this computation onto an earlier one.
+		return alias
+	}
 	if e.loadResultIDs[value.GetId()] {
 		return e.valueName(value.GetId())
 	}
@@ -9777,7 +9856,7 @@ func (e *ssaEmitter) addressExpression(value ssa.Value, info addressInfo) (strin
 			if typ != nil && typ.Kind == TypePointer && typ.Elem != nil && typ.Elem.Kind != TypeVoid {
 				return "(" + CTypeName(typ) + ")(" + address + ")", true
 			}
-			if info.disp != 0 || info.base == "frame" || pointerCType(info.baseType) {
+			if info.base == "frame" || pointerCType(info.baseType) {
 				return address, true
 			}
 			return "((uint8_t *)(" + address + "))", true
@@ -10190,7 +10269,13 @@ func (e *ssaEmitter) rawAddressInfo(value ssa.Value, index string, stride int64)
 // enough for any other pointer, and C builds a pointer from an integer with a
 // single cast too.
 func (e *ssaEmitter) bytePointerBase(base string, baseType *CType) string {
-	if base == "frame" {
+	if base == "frame" || strings.HasPrefix(base, "(frame ") {
+		return base
+	}
+	if integerCType(baseType) {
+		return base
+	}
+	if isVoidPointerCType(baseType) {
 		return base
 	}
 	if baseType != nil && (baseType.Kind == TypePointer || baseType.Kind == TypeArray) {
