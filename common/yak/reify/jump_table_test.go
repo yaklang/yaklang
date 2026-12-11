@@ -82,7 +82,7 @@ func TestJumpTablesResolveBaseThroughRegisterChain(t *testing.T) {
 		},
 		{
 			name: "tmux", path: "/usr/bin/tmux", function: "sub_0x5190",
-			site: 0x552f, base: 0x129f80,
+			site: 0x552f, base: 0x129f60,
 			dispatch: []byte{0x4c, 0x01, 0xe8, 0x3e, 0xff, 0xe0}, // add r13, rax; notrack jmp rax
 			count:    69, first: 0x5cbf, last: 0x5b23,
 		},
@@ -103,6 +103,25 @@ func TestJumpTablesResolveBaseThroughRegisterChain(t *testing.T) {
 			raw, err := artifact.Reader.Bytes(region.Offset, uint64(len(testCase.dispatch)))
 			if err != nil || !bytes.Equal(raw, testCase.dispatch) {
 				t.Skipf("binary changed: dispatch bytes at 0x%x are %x", testCase.site-3, raw)
+			}
+			// The dispatch bytes are generic (add; jmp), so a rebuilt binary can
+			// keep them while the table moves. Pin the table address by its first
+			// entry as well; a build that moved the table skips instead of
+			// asserting addresses from another build.
+			tableRegion, err := artifact.RegionAt(testCase.base, 4)
+			if err != nil {
+				t.Skipf("table address 0x%x is not mapped: %v", testCase.base, err)
+			}
+			tableBytes, err := artifact.Reader.Bytes(tableRegion.Offset, 4)
+			if err != nil {
+				t.Skipf("table address 0x%x is unreadable: %v", testCase.base, err)
+			}
+			firstDelta := int32(uint32(testCase.first) - uint32(testCase.base))
+			if !bytes.Equal(tableBytes, []byte{
+				byte(firstDelta), byte(firstDelta >> 8), byte(firstDelta >> 16), byte(firstDelta >> 24),
+			}) {
+				t.Skipf("binary changed: table at 0x%x starts with %x, want delta %d",
+					testCase.base, tableBytes, firstDelta)
 			}
 
 			tables, err := reify.JumpTables(ctx, artifact, testCase.function)

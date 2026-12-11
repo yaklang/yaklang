@@ -41,12 +41,18 @@ func TestStructsRealBinariesReturnQuickly(t *testing.T) {
 	if v8 := os.Getenv("REIFY_TEST_V8_DLL"); v8 != "" {
 		targets = append(targets, v8)
 	}
+	limit := 5 * time.Second
+	if os.Getenv("CI") != "" {
+		// Shared runners are slower and run test packages in parallel. The hang
+		// this test pins took over 50 minutes, so a wider cap still catches it.
+		limit = 30 * time.Second
+	}
 	for _, target := range targets {
 		if _, err := os.Stat(target); err != nil {
 			t.Skipf("%s is not available: %v", target, err)
 		}
 		start := time.Now()
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), limit+time.Second)
 		result, recovered, err := wholeImageStructs(ctx, target)
 		elapsed := time.Since(start)
 		cancel()
@@ -54,7 +60,7 @@ func TestStructsRealBinariesReturnQuickly(t *testing.T) {
 		require.NotNil(t, result)
 		require.NotNil(t, recovered)
 		result.Close()
-		require.Less(t, elapsed, 5*time.Second, "structs %s returned in %s", target, elapsed)
+		require.Less(t, elapsed, limit, "structs %s returned in %s", target, elapsed)
 		require.True(t, result.Partial, "a budgeted whole-image lift must report partial output")
 		var named bool
 		for _, diagnostic := range result.Diagnostics {
