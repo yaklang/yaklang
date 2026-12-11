@@ -99,7 +99,7 @@ func RenderSSAWithOptions(ctx context.Context, program *ssa.Program, artifact *c
 	}
 	ir := syntheticIR(machine)
 	p := newPlatform(artifact, ir)
-	model := LoadModel(artifact, ir, p, program)
+	model := LoadModel(ctx, artifact, ir, p, program)
 	e := &ssaEmitter{
 		ctx:      ctx,
 		program:  program,
