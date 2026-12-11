@@ -89,10 +89,12 @@ func TestTimelineEmitsImageEventForToolResult(t *testing.T) {
 		Data:       "captured current page",
 		Images:     []*aimedia.Image{img},
 		ToolCallID: "probe-call",
+		ImageScope: "child-scope",
 	})
 
 	payload := waitForTimelineImageEvent(t, events)
 	require.Equal(t, "attached", payload["state"])
+	require.Equal(t, "child-scope", payload["scope"])
 	require.Equal(t, float64(id), payload["timeline_item_id"])
 	images, ok := payload["images"].([]any)
 	require.True(t, ok)

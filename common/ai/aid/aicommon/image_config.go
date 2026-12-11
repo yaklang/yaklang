@@ -297,5 +297,6 @@ func (c *Config) RegisterToolImages(ctx context.Context, task AITask, result *ai
 		}
 		result.Images[i] = o.Image
 	}
+	result.ImageScope = c.ImageScope()
 	return nil
 }
