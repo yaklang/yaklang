@@ -11,8 +11,14 @@ import (
 // instruction. The limits keep a long chain from collapsing into one unreadable
 // line: a deeper or wider expression keeps its temporary.
 const (
-	maxInlineNodes   = 6
-	maxInlineNesting = 2
+	// The line wrapper bounds the rendered width, so the depth and node limits
+	// only keep one expression from exploding into a page. A single-use pure
+	// value is inlined even across blocks when no phi feeds it.
+	maxInlineNodes   = 32
+	maxInlineNesting = 8
+	// A value with two readers is still cheaper as an expression than as a
+	// declared local; more than that duplicates too much text.
+	maxInlineUses = 3
 )
 
 // inlineCandidate reports a value whose text is a pure expression that can be
@@ -37,9 +43,11 @@ func (e *ssaEmitter) planInlining() {
 	e.inlineIDs = make(map[int64]bool)
 	e.deadPhis = make(map[int64]bool)
 	e.named = make(map[int64]bool)
+	e.dominators = e.blockDominators()
 	// A memory effect reads its value and its address directly; those values
 	// are not SSA users of anything, so a phi that only feeds an effect still
 	// has to exist.
+	e.referencedIDs = make(map[int64]bool)
 	// A self-comparison folds to a constant and never renders its operand.
 	foldedRefs := make(map[int64]int)
 	for _, blockID := range e.fn.Blocks {
@@ -62,7 +70,7 @@ func (e *ssaEmitter) planInlining() {
 			}
 		}
 	}
-	effectRefs := make(map[int64]bool)
+	effectRefs := e.referencedIDs
 	if e.machine != nil {
 		for _, effect := range e.machine.Effects[e.fn] {
 			if effect.Value != nil {
@@ -134,11 +142,37 @@ func (e *ssaEmitter) planInlining() {
 				continue
 			}
 			users := value.GetUsers()
-			if len(users) != 1 || users[0] == nil {
+			if len(users) == 0 || len(users) > maxInlineUses {
 				continue
 			}
-			useIndex, ok := position[users[0].GetId()]
-			if !ok || useIndex <= index {
+			inline := true
+			crossBlock := false
+			for _, user := range users {
+				if user == nil {
+					inline = false
+					break
+				}
+				useIndex, ok := position[user.GetId()]
+				if ok {
+					if useIndex <= index {
+						inline = false
+						break
+					}
+					continue
+				}
+				userBlock := user.GetBlock()
+				if userBlock == nil || !e.blockDominates(blockID, userBlock.GetId()) {
+					inline = false
+					break
+				}
+				crossBlock = true
+			}
+			if !inline {
+				continue
+			}
+			if crossBlock && !e.phiFreeOperands(value, map[int64]bool{}) {
+				// A phi variable is reassigned on the edges between the
+				// definition and a later block.
 				continue
 			}
 			nodes, nesting := e.inlineShape(value, 1)
@@ -188,6 +222,11 @@ func (e *ssaEmitter) planInlining() {
 			emittedLoads[effect.Result.GetId()] = true
 		}
 	}
+	defer func() {
+		for id := range effectRefs {
+			e.referencedIDs[id] = true
+		}
+	}()
 	for id := range e.loadResultIDs {
 		value, _ := e.fn.GetValueById(id)
 		users := 0
@@ -238,6 +277,51 @@ func (e *ssaEmitter) emitsStatement(value ssa.Value, users int) bool {
 	// Any other value is declared only when something reads it; a terminator
 	// such as a Return or an If has no users and names no variable.
 	return users > 0
+}
+
+// blockDominates reports that the first block dominates the second.
+func (e *ssaEmitter) blockDominates(from, to int64) bool {
+	if from == to {
+		return true
+	}
+	set := e.dominators[to]
+	return set != nil && set[from]
+}
+
+// phiFreeOperands reports that no transitive operand of value is a phi. A phi
+// variable is reassigned on the edges into its block, so an expression moved
+// across blocks could read a different value than the definition saw.
+func (e *ssaEmitter) phiFreeOperands(value ssa.Value, visited map[int64]bool) bool {
+	if value == nil {
+		return true
+	}
+	id := value.GetId()
+	if visited[id] {
+		return true
+	}
+	visited[id] = true
+	for _, operand := range value.GetValues() {
+		if operand == nil {
+			continue
+		}
+		if _, isPhi := operand.(*ssa.Phi); isPhi {
+			return false
+		}
+		if anchor := e.resolveAlias(operand.GetId()); anchor != operand.GetId() {
+			if aliased, ok := e.fn.GetValueById(anchor); ok {
+				if _, isPhi := aliased.(*ssa.Phi); isPhi {
+					return false
+				}
+			}
+		}
+		if !numberedValue(operand) && !inlineCandidate(operand) {
+			continue
+		}
+		if !e.phiFreeOperands(operand, visited) {
+			return false
+		}
+	}
+	return true
 }
 
 // inlineShape measures the expression a value would render as, counting only

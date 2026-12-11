@@ -310,6 +310,8 @@ type ssaEmitter struct {
 	resolving            map[int64]bool
 	blockNext            map[int64]int64
 	blockRefs            map[int64]bool
+	referencedIDs        map[int64]bool
+	frameUsed            bool
 	locals               []*ssaLocal
 	valueNames           map[int64]string
 	nameToID             map[string]int64
@@ -717,6 +719,141 @@ func (e *ssaEmitter) discoverTransitiveDataBlobs() {
 			break
 		}
 	}
+}
+
+// pruneDeadDeclarations drops a name nothing reads after aliasing and inlining
+// settled. Such a value still rendered a declaration, and a hoisted copy of it
+// would be a statement without a reader.
+func (e *ssaEmitter) pruneDeadDeclarations() {
+	aliasTarget := make(map[int64]bool, len(e.aliasIDs))
+	for _, target := range e.aliasIDs {
+		aliasTarget[e.resolveAlias(target)] = true
+	}
+	for id := range e.named {
+		if !e.named[id] || e.referencedIDs[id] || aliasTarget[id] || e.loadResultIDs[id] {
+			continue
+		}
+		value, ok := e.fn.GetValueById(id)
+		if !ok || value == nil {
+			continue
+		}
+		if len(value.GetUsers()) != 0 {
+			continue
+		}
+		if _, isCall := value.(*ssa.Call); isCall {
+			continue
+		}
+		e.named[id] = false
+	}
+}
+
+// referencesFrame reports that the rendered body spells the frame base. The
+// two frame declarations are the only untyped locals of the prologue, so a
+// function that never reads the frame does not pay for them.
+func (e *ssaEmitter) referencesFrame() bool {
+	if e.fn == nil {
+		return false
+	}
+	usesFrame := func(value ssa.Value) bool {
+		if value == nil {
+			return false
+		}
+		if e.paramNames[value.GetId()] == "frame" && len(value.GetUsers()) > 0 {
+			return true
+		}
+		info := e.analyze(value, 0)
+		if info.failed || info.base != "frame" {
+			return false
+		}
+		// A recovered stack local renders by its own name; a displacement
+		// from the frame is what spells "frame".
+		return info.local == nil || info.disp != info.local.Offset
+	}
+	for _, blockID := range e.fn.Blocks {
+		block, ok := e.fn.GetBasicBlockByID(blockID)
+		if !ok || block == nil {
+			continue
+		}
+		for _, id := range block.Phis {
+			value, ok := e.fn.GetValueById(id)
+			if !ok || !usesFrame(value) {
+				continue
+			}
+			return true
+		}
+		for _, id := range block.Insts {
+			value, ok := e.fn.GetValueById(id)
+			if !ok || value == nil {
+				continue
+			}
+			if usesFrame(value) {
+				return true
+			}
+			for _, operand := range value.GetValues() {
+				if usesFrame(operand) {
+					return true
+				}
+			}
+		}
+	}
+	if e.machine != nil {
+		for _, effect := range e.machine.Effects[e.fn] {
+			if usesFrame(effect.Address) || usesFrame(effect.Value) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// needsPrototype reports that a selected function is called from a function
+// defined before it. A definition declares its own name, and a recursive call
+// inside the body is after the declarator, so no other prototype is needed.
+func (e *ssaEmitter) needsPrototype(target *ssa.Function) bool {
+	if target == nil {
+		return false
+	}
+	name := target.GetName()
+	for _, function := range e.functions {
+		if function == nil {
+			continue
+		}
+		if function.GetName() == name {
+			return false
+		}
+		if e.functionCallsName(function, name) {
+			return true
+		}
+	}
+	return false
+}
+
+// functionCallsName reports a direct call to the named selected function.
+func (e *ssaEmitter) functionCallsName(function *ssa.Function, name string) bool {
+	for _, blockID := range function.Blocks {
+		block, ok := function.GetBasicBlockByID(blockID)
+		if !ok || block == nil {
+			continue
+		}
+		for _, id := range block.Insts {
+			value, ok := function.GetValueById(id)
+			if !ok || value == nil {
+				continue
+			}
+			call, ok := ssa.ToCall(value)
+			if !ok || call == nil {
+				continue
+			}
+			callee, ok := call.GetValueById(call.Method)
+			if !ok || callee == nil {
+				continue
+			}
+			if callee.GetName() == name {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // stdlibExterns lists the libc entries the generated file may call. <stdlib.h>
@@ -3005,6 +3142,8 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 	e.resolving = reuseMap(e.resolving, 0)
 	e.blockNext = nil
 	e.blockRefs = nil
+	e.referencedIDs = nil
+	e.frameUsed = false
 	e.valueNames = reuseMap(e.valueNames, 0)
 	e.nameToID = reuseMap(e.nameToID, 0)
 	e.valCache = reuseMap(e.valCache, 0)
@@ -3049,6 +3188,7 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 	// selects that name on every edge is degenerate now.
 	e.planPhiCoalescing()
 	e.planBlockLayout()
+	e.frameUsed = e.referencesFrame()
 	if e.ctx != nil && e.ctx.Err() != nil {
 		return
 	}
@@ -3106,7 +3246,7 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 	fmt.Fprintf(&e.out, "/* ABI %s */\n", e.abiComment(ret, params))
 	fmt.Fprintf(&e.out, "static %s %s(%s) {\n", CTypeName(ret), name, e.paramDecls(params))
 	emittedDecl := false
-	if e.frameSize > 0 {
+	if e.frameSize > 0 && e.frameUsed {
 		frameArrName := fmt.Sprintf("__reify_frame_%d", e.frameID)
 		if isUsedIdent("frame") || isUsedIdent(frameArrName) {
 			total := e.frameSize + e.frameAbove
@@ -4775,6 +4915,10 @@ func (e *ssaEmitter) flushHoisted(block *ssa.BasicBlock) {
 	for _, pointer := range values {
 		value := *pointer
 		id := value.GetId()
+		if !e.named[id] {
+			// Every reader was folded away after the hoist was planned.
+			continue
+		}
 		expression := e.assignmentText(value, e.valueType(id))
 		if expression == "" {
 			continue
@@ -5345,6 +5489,9 @@ func (e *ssaEmitter) operandExpression(value ssa.Value, depth int) string {
 		return e.valueName(id)
 	}
 	if depth > 8 && !unfolding {
+		if _, isConst := value.(*ssa.ConstInst); isConst {
+			return e.valueExpression(value, depth)
+		}
 		return e.valueName(id)
 	}
 	return e.valueExpression(value, depth)
@@ -5373,6 +5520,11 @@ func (e *ssaEmitter) valueExpression(value ssa.Value, depth int) string {
 }
 
 func (e *ssaEmitter) expressionBody(value ssa.Value, depth int) string {
+	if e.activeExpr == nil {
+		e.activeExpr = make(map[int64]int)
+	}
+	e.activeExpr[value.GetId()]++
+	defer func() { e.activeExpr[value.GetId()]-- }()
 	if alias, ok := e.aliasText(value); ok {
 		// Coalesced or value-numbered onto an earlier name.
 		return alias
