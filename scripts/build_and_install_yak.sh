@@ -14,11 +14,11 @@ export GZIP_EMBED
 # ---------- 2. 生成 gzip_embed 所需的 .tar.gz 资源 ----------
 echo "[build] generating gzip embed resources..."
 bash scripts/generate-compressed-assets.sh
-"$GZIP_EMBED" -cache --source ./common/ai/aid/aitool/buildinaitools/yakscripttools/yakscriptforai --gz ./common/ai/aid/aitool/buildinaitools/yakscripttools/yakscriptforai.tar.gz --no-embed
-"$GZIP_EMBED" -cache --source ./common/ai/aid/aireact/skills --gz ./common/ai/aid/aireact/skills.tar.gz --root-path --no-embed
-"$GZIP_EMBED" -cache --source ./common/coreplugin/base-yak-plugin --gz ./common/coreplugin/base-yak-plugin.tar.gz --root-path --no-embed
-"$GZIP_EMBED" -cache --source ./common/syntaxflow/sfbuildin/buildin --gz ./common/syntaxflow/sfbuildin/buildin.tar.gz --no-embed
-"$GZIP_EMBED" -cache --source ./common/ai/aiforge/buildinforge --gz ./common/ai/aiforge/buildinforge.tar.gz --no-embed
+"$GZIP_EMBED" -cache --source ./common/ai/aid/aitool/buildinaitools/yakscripttools/yakscriptforai --gz ./common/ai/aid/aitool/buildinaitools/yakscripttools/yakscriptforai.xor --no-embed
+"$GZIP_EMBED" -cache --source ./common/ai/aid/aireact/skills --gz ./common/ai/aid/aireact/skills.xor --root-path --no-embed
+"$GZIP_EMBED" -cache --source ./common/coreplugin/base-yak-plugin --gz ./common/coreplugin/base-yak-plugin.xor --root-path --no-embed
+"$GZIP_EMBED" -cache --source ./common/syntaxflow/sfbuildin/buildin --gz ./common/syntaxflow/sfbuildin/buildin.xor --no-embed
+"$GZIP_EMBED" -cache --source ./common/ai/aiforge/buildinforge --gz ./common/ai/aiforge/buildinforge.xor --no-embed
 
 # ---------- 3. 编译（-tags gzip_embed 会编入 //go:build gzip_embed 的代码） ----------
 echo "[build] building yak..."

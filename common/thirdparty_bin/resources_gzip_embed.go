@@ -8,7 +8,7 @@ import (
 	"github.com/yaklang/yaklang/common/utils/gzip_embed"
 )
 
-//go:embed config.tar.gz
+//go:embed config.xor
 var configFSArchive embed.FS
 
 // Decode and decompress on first access, then reuse resident contents.
@@ -16,7 +16,7 @@ var configFS *gzip_embed.PreprocessingEmbed
 
 func init() {
 	var err error
-	configFS, err = gzip_embed.NewPreprocessingEmbed(&configFSArchive, "config.tar.gz")
+	configFS, err = gzip_embed.NewPreprocessingEmbed(&configFSArchive, "config.xor")
 	if err != nil {
 		panic(err)
 	}

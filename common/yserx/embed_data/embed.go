@@ -1,4 +1,4 @@
-//go:generate gzip-embed -cache --source ./static --gz static.tar.gz --xor-key yaklang-yserx-v1 --no-embed
+//go:generate gzip-embed -cache --source ./static --gz static.xor --xor-key yaklang-yserx-v1 --no-embed
 package embeddata
 
 import (
@@ -12,11 +12,11 @@ import (
 
 const yserxXorKey = "yaklang-yserx-v1"
 
-//go:embed static.tar.gz
+//go:embed static.xor
 var yserxEncFS embed.FS
 
 var yserxFS = func() *gzip_embed.PreprocessingEmbed {
-	ins, err := gzip_embed.NewPreprocessingEmbedWithXORKey(&yserxEncFS, "static.tar.gz", true, []byte(yserxXorKey))
+	ins, err := gzip_embed.NewPreprocessingEmbedWithXORKey(&yserxEncFS, "static.xor", true, []byte(yserxXorKey))
 	if err != nil {
 		panic(fmt.Sprintf("init yserx embed failed: %v", err))
 	}

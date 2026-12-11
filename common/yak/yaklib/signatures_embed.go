@@ -1,4 +1,4 @@
-//go:generate gzip-embed -cache --source ./static --gz static.tar.gz --xor-key yaklang-sigs-v1 --no-embed
+//go:generate gzip-embed -cache --source ./static --gz static.xor --xor-key yaklang-sigs-v1 --no-embed
 package yaklib
 
 import (
@@ -11,11 +11,11 @@ import (
 
 const sigsXorKey = "yaklang-sigs-v1"
 
-//go:embed static.tar.gz
+//go:embed static.xor
 var sigsEncFS embed.FS
 
 var sigsFS = func() *gzip_embed.PreprocessingEmbed {
-	ins, err := gzip_embed.NewPreprocessingEmbedWithXORKey(&sigsEncFS, "static.tar.gz", true, []byte(sigsXorKey))
+	ins, err := gzip_embed.NewPreprocessingEmbedWithXORKey(&sigsEncFS, "static.xor", true, []byte(sigsXorKey))
 	if err != nil {
 		panic(err)
 	}

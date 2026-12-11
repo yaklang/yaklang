@@ -9,7 +9,7 @@ import (
 )
 
 // TestCompressedAssetsMatchSources guarantees that the XOR-encoded
-// static.tar.gz never goes stale: every file under ./static must exist in the
+// static.xor never goes stale: every file under ./static must exist in the
 // embedded file system with byte-for-byte identical contents. Regenerate with:
 //
 //	go generate ./common/yso/resources
@@ -64,32 +64,32 @@ func TestCompressedAssetsMatchSources(t *testing.T) {
 	for path, want := range diskFiles {
 		got, ok := embeddedFiles[path]
 		if !ok {
-			t.Errorf("static.tar.gz is stale: %s is missing from the archive", path)
+			t.Errorf("static.xor is stale: %s is missing from the archive", path)
 			continue
 		}
 		if !bytes.Equal(got, want) {
-			t.Errorf("static.tar.gz is stale: %s differs (embedded %d bytes, disk %d bytes)", path, len(got), len(want))
+			t.Errorf("static.xor is stale: %s differs (embedded %d bytes, disk %d bytes)", path, len(got), len(want))
 		}
 		delete(embeddedFiles, path)
 	}
 	for path := range embeddedFiles {
-		t.Errorf("static.tar.gz is stale: %s exists only in the archive", path)
+		t.Errorf("static.xor is stale: %s exists only in the archive", path)
 	}
 }
 
-// TestCompressedArchiveIsObfuscated asserts that the raw static.tar.gz bytes do
+// TestCompressedArchiveIsObfuscated asserts that the raw static.xor bytes do
 // not expose the serialization templates: no gzip magic, no raw Java
 // serialization header, and no plaintext gadget class names.
 func TestCompressedArchiveIsObfuscated(t *testing.T) {
-	raw, err := os.ReadFile("static.tar.gz")
+	raw, err := os.ReadFile("static.xor")
 	if err != nil {
-		t.Fatalf("read static.tar.gz failed: %v", err)
+		t.Fatalf("read static.xor failed: %v", err)
 	}
 	if len(raw) == 0 {
-		t.Fatal("static.tar.gz is empty")
+		t.Fatal("static.xor is empty")
 	}
 	if bytes.HasPrefix(raw, []byte{0x1f, 0x8b, 0x08}) {
-		t.Error("static.tar.gz is not XOR-encoded (starts with gzip magic 1f 8b 08)")
+		t.Error("static.xor is not XOR-encoded (starts with gzip magic 1f 8b 08)")
 	}
 	for _, marker := range [][]byte{
 		[]byte("PoolBackedDataSourceBase"),
@@ -100,7 +100,7 @@ func TestCompressedArchiveIsObfuscated(t *testing.T) {
 		{0xca, 0xfe, 0xba, 0xbe},
 	} {
 		if bytes.Contains(raw, marker) {
-			t.Errorf("static.tar.gz raw bytes contain plaintext marker %q", marker)
+			t.Errorf("static.xor raw bytes contain plaintext marker %q", marker)
 		}
 	}
 }

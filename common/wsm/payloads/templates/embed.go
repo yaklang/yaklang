@@ -9,15 +9,15 @@ import (
 	"github.com/yaklang/yaklang/common/utils/gzip_embed"
 )
 
-//go:generate gzip-embed -cache --source ./static --gz static.tar.gz --xor-key yaklang-wsm-v1 --no-embed
+//go:generate gzip-embed -cache --source ./static --gz static.xor --xor-key yaklang-wsm-v1 --no-embed
 
 const templatesXorKey = "yaklang-wsm-v1"
 
-//go:embed static.tar.gz
+//go:embed static.xor
 var templatesFS embed.FS
 
 var templatesFSIns = func() *gzip_embed.PreprocessingEmbed {
-	ins, err := gzip_embed.NewPreprocessingEmbedWithXORKey(&templatesFS, "static.tar.gz", true, []byte(templatesXorKey))
+	ins, err := gzip_embed.NewPreprocessingEmbedWithXORKey(&templatesFS, "static.xor", true, []byte(templatesXorKey))
 	if err != nil {
 		panic(fmt.Sprintf("init templates embed failed: %v", err))
 	}
