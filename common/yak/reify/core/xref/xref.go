@@ -557,6 +557,7 @@ regionLoop:
 	} else {
 		bList := ensureBoundaries()
 		result.Boundaries = bList
+		attributeReferences(artifact, options, bList, result.Refs)
 		if cachedDisc.err != nil {
 			result.Diagnostics = append(result.Diagnostics, core.Diagnostic{
 				Code:    "xref-boundaries",
@@ -782,6 +783,36 @@ func scanWindowParallel(
 		merged = append(merged, results[i]...)
 	}
 	return merged, nil
+}
+
+// attributeReferences names the function that contains each hit. The pass runs
+// after every source has contributed, so a caller that disables the boundary
+// pass still gets an answer when it already owns the boundaries.
+func attributeReferences(artifact *core.Artifact, options Options, boundaries []core.FunctionBoundary, refs []Ref) {
+	for index := range refs {
+		entry := &refs[index]
+		if entry.FuncName != "" {
+			continue
+		}
+		if boundary, ok := boundaryAt(boundaries, entry.From); ok {
+			entry.FuncAddress = boundary.Address
+			entry.FuncName = boundary.Name
+			entry.BoundarySource = boundary.Source
+			if demangled, ok := sym.DemangledName(entry.FuncName); ok {
+				entry.FuncName = demangled
+			}
+			if entry.FuncName == "" {
+				entry.FuncName = fmt.Sprintf("sub_0x%x", boundary.Address)
+			}
+		}
+		if entry.FuncName == "" {
+			if window, ok := rangeAt(options.Ranges, entry.From); ok {
+				entry.FuncAddress = window.Start
+				entry.FuncName = window.Name
+				entry.BoundarySource = core.BoundarySymbol
+			}
+		}
+	}
 }
 
 func scanRegionSafely(ctx context.Context, scanner core.XrefScanner, request core.XrefRequest) (refs []core.Xref, err error) {

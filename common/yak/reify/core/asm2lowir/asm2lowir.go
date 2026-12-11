@@ -55,7 +55,8 @@ type Config struct {
 	// Budgeted disables the slow whole-image direct-call refinement pass when
 	// callers (such as xref) only need symbol/EH-frame/entry function starts.
 	Budgeted bool
-	// Context optionally cancels boundary discovery inside Discover/Parse.
+	// Context cancels boundary discovery between functions and during the
+	// tail scan, so a signal does not wait for a whole-image walk.
 	Context context.Context
 }
 
@@ -100,6 +101,12 @@ func WithScanBudget(maxFunctions int, maxBytes uint64) Option {
 	}
 }
 
+// WithContext cancels a long discovery walk. Discover has no context argument
+// of its own, so command-line paths pass theirs here.
+func WithContext(ctx context.Context) Option {
+	return func(config *Config) { config.Context = ctx }
+}
+
 // WithAsmSyntax selects the assembly dialect.
 func WithAsmSyntax(syntax core.AsmSyntax) Option {
 	return func(config *Config) { config.Syntax = syntax }
@@ -115,11 +122,6 @@ func WithRawIndirectJumps() Option {
 // instruction when source mapping is not requested.
 func WithSkipInstructionBytes() Option {
 	return func(config *Config) { config.SkipInstructionBytes = true }
-}
-
-// WithContext supplies a cancellation context for Discover and Parse.
-func WithContext(ctx context.Context) Option {
-	return func(config *Config) { config.Context = ctx }
 }
 
 func settings(options []Option) Config {
@@ -765,10 +767,16 @@ func discover(ctx context.Context, artifact *core.Artifact, config Config) ([]co
 	if artifact.Hints != nil {
 		hints = *artifact.Hints
 	}
+	if ctx == nil {
+		ctx = config.Context
+	}
 	if ctx != nil {
 		hints.Context = ctx
+		if err := ctx.Err(); err != nil {
+			return nil, core.BoundaryStats{}, err
+		}
 	}
-	if config.Budgeted {
+	if config.Budgeted || config.MaxFunctions > 0 || config.MaxBytes > 0 {
 		hints.Budgeted = true
 	} else if artifact.Image != nil && (artifact.Image.ObjectType == "ET_REL" || artifact.Image.ObjectType == "Obj" || artifact.Image.ObjectType == "COFF") {
 		// Relocatable objects already declare all functions in their symbol table,
@@ -799,6 +807,21 @@ func discover(ctx context.Context, artifact *core.Artifact, config Config) ([]co
 		if artifact.Target.Architecture != core.ArchARM {
 			if boundary, err := functionBoundary(artifact, config.Function); err == nil && boundary.Size > 0 {
 				return []core.FunctionBoundary{boundary}, core.BoundaryStats{Symbol: 1}, nil
+			}
+		}
+		// A selected address usually names a metadata-backed start. Resolve it
+		// from symbols and function starts first: a whole-image instruction scan
+		// costs seconds on a large stripped image and answers the same boundary.
+		// The full pass below still runs when the metadata does not contain it.
+		if !hints.MetadataOnly {
+			metaHints := hints
+			metaHints.MetadataOnly = true
+			metaBoundaries, metaStats, metaErr := discoverWithParser(artifact, metaHints)
+			if metaErr == nil {
+				if boundary, ok := metadataBoundary(artifact, metaBoundaries, config.Function); ok {
+					boundary = resolveSelectedBoundary(artifact, metaBoundaries, boundary, config.StrictBoundary)
+					return []core.FunctionBoundary{boundary}, metaStats, nil
+				}
 			}
 		}
 		// Prefer the boundary the parser discovered. It carries the aligned
@@ -1282,6 +1305,25 @@ func boundaryNameMatches(boundary core.FunctionBoundary, name string) bool {
 		return true
 	}
 	return false
+}
+
+// metadataBoundary resolves a selected name or address from the boundaries a
+// metadata-only pass proved, without running the instruction scans.
+func metadataBoundary(artifact *core.Artifact, boundaries []core.FunctionBoundary, selector string) (core.FunctionBoundary, bool) {
+	if address, ok := syntheticFunctionAddress(selector); ok {
+		for _, boundary := range boundaries {
+			if boundary.Address == address && boundary.Size > 0 {
+				return boundary, true
+			}
+		}
+		return core.FunctionBoundary{}, false
+	}
+	for _, boundary := range boundaries {
+		if boundary.Size > 0 && (boundary.Name == selector || boundaryNameMatches(boundary, selector)) {
+			return boundary, true
+		}
+	}
+	return core.FunctionBoundary{}, false
 }
 
 func functionBoundary(artifact *core.Artifact, name string) (core.FunctionBoundary, error) {

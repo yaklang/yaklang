@@ -100,13 +100,13 @@ func discoverBoundaries(profile Profile, reader *core.ByteReader, hints core.Bou
 		execBytes += region.Size
 	}
 	largeWellIndexed := execBytes > 16<<20 && scanner.stats.EHFrame+scanner.stats.Symbol+scanner.stats.FunctionStart >= 4096
-	if !hints.Budgeted && !largeWellIndexed {
+	if !hints.Budgeted && !largeWellIndexed && !hints.MetadataOnly {
 		if err := scanner.walkDirectCalls(); err != nil {
 			return core.BoundaryResult{}, err
 		}
 	}
-	scanner.finishRanges()
-	if !largeWellIndexed {
+	scanner.finishRanges(!hints.MetadataOnly)
+	if !largeWellIndexed && !hints.MetadataOnly {
 		beforeScan := len(scanner.entries)
 		if err := scanner.addTailScan(); err != nil {
 			return core.BoundaryResult{}, err
@@ -116,7 +116,7 @@ func discoverBoundaries(profile Profile, reader *core.ByteReader, hints core.Bou
 				return core.BoundaryResult{}, err
 			}
 		}
-		scanner.finishRanges()
+		scanner.finishRanges(true)
 	}
 	// Release temporary scan buffers before returning.
 	scanner.chunks = [16]scannerChunk{}
@@ -573,8 +573,15 @@ func (s *boundaryScanner) indirectGOTTarget(inst x86asm.Inst, address uint64) (u
 	return target, ok && target != 0
 }
 
-func (s *boundaryScanner) finishRanges() {
+func (s *boundaryScanner) finishRanges(resolveSizes bool) {
 	s.flushAddrs()
+	if !resolveSizes {
+		// A metadata-only pass keeps zero sizes explicit. A selected
+		// boundary with no recorded size must fall back to a full discovery:
+		// filling it to the next metadata start would merge a whole gap into
+		// the function.
+		return
+	}
 	for idx, address := range s.sortedAddrs {
 		entry := s.entries[address]
 		if entry == nil {
