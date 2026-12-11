@@ -50,7 +50,7 @@ func DefaultAIGlobalConfig() *ypb.AIGlobalConfig {
 		LightweightModels: model("memfit-light-free"),
 		VisionModels:      model("memfit-vision-free"),
 	}
-	mergeModelVisionCapabilities(config, nil)
+	applyConfiguredModelVisionDefaults(config)
 	return config
 }
 
@@ -101,7 +101,7 @@ func GetAIGlobalConfig(db *gorm.DB) (*ypb.AIGlobalConfig, error) {
 	}
 	recoverProvidersFromDeprecatedConfig(db, cfg)
 	persistMigratedAIGlobalConfig(db, cfg)
-	mergeModelVisionCapabilities(cfg, nil)
+	applyConfiguredModelVisionDefaults(cfg)
 	if ensureModelContextOwners(cfg) {
 		raw, err := json.Marshal(cfg)
 		if err != nil {
@@ -152,29 +152,19 @@ func SetAIGlobalConfig(db *gorm.DB, cfg *ypb.AIGlobalConfig, discovered ...map[*
 	}
 	aiModelContextMu.Lock()
 	defer aiModelContextMu.Unlock()
-	mergeModelVisionCapabilities(cfg, previous)
-	for _, capabilities := range discovered {
-		for model, supported := range capabilities {
-			// Saved and explicit capabilities take priority over discovery.
-			if model.SupportsImageInput == nil {
-				model.SupportsImageInput = proto.Bool(supported)
-				if !supported {
-					model.SupportsImageToolCalling = proto.Bool(false)
-				}
-			}
-		}
-	}
-
-	ensureModelContextOwners(cfg)
-	data, err := json.Marshal(cfg)
-	if err != nil {
-		return nil, err
-	}
 	tx := db.Begin()
 	if tx.Error != nil {
 		return nil, tx.Error
 	}
 	defer tx.Rollback()
+	if err := syncModelVision(tx, cfg, previous, discovered); err != nil {
+		return nil, err
+	}
+	ensureModelContextOwners(cfg)
+	data, err := json.Marshal(cfg)
+	if err != nil {
+		return nil, err
+	}
 	if err := SetKey(tx, consts.AI_GLOBAL_CONFIG_KEY, string(data)); err != nil {
 		return nil, err
 	}
@@ -320,32 +310,18 @@ func cloneAIModelConfigs(models []*ypb.AIModelConfig) []*ypb.AIModelConfig {
 	return cloned
 }
 
-// Older clients omit the optional vision fields when saving the whole config.
-func mergeModelVisionCapabilities(cfg, previous *ypb.AIGlobalConfig) {
-	previousModels := [][]*ypb.AIModelConfig{previous.GetIntelligentModels(), previous.GetLightweightModels(), previous.GetVisionModels()}
-	for _, models := range [][]*ypb.AIModelConfig{cfg.GetIntelligentModels(), cfg.GetLightweightModels(), cfg.GetVisionModels()} {
-		for _, model := range models {
-			if model == nil || model.GetProvider() == nil {
-				continue
-			}
-			for _, tier := range previousModels {
-				for _, candidate := range tier {
-					if candidate.GetModelName() != model.GetModelName() || !proto.Equal(candidate.GetProvider(), model.GetProvider()) {
-						continue
-					}
-					if model.SupportsImageInput == nil {
-						model.SupportsImageInput = cloneImageSupport(candidate.SupportsImageInput)
-					}
-					if model.SupportsImageToolCalling == nil {
-						model.SupportsImageToolCalling = cloneImageSupport(candidate.SupportsImageToolCalling)
-					}
-				}
-			}
-			applyBuiltinModelVision(model)
-			if model.SupportsImageInput != nil && !model.GetSupportsImageInput() {
-				model.SupportsImageToolCalling = proto.Bool(false)
-			}
+func applyConfiguredModelVisionDefaults(cfg *ypb.AIGlobalConfig) {
+	for _, model := range configuredAIModels(cfg) {
+		if model.GetProvider() != nil {
+			applyModelVisionDefaults(model)
 		}
+	}
+}
+
+func applyModelVisionDefaults(model *ypb.AIModelConfig) {
+	applyBuiltinModelVision(model)
+	if model.SupportsImageInput != nil && !model.GetSupportsImageInput() {
+		model.SupportsImageToolCalling = proto.Bool(false)
 	}
 }
 

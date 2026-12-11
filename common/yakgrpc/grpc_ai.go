@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"maps"
 	"net/url"
 	"path"
 	"strings"
@@ -18,6 +17,7 @@ import (
 	"github.com/yaklang/yaklang/common/ai/aispec"
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/utils/lowhttp"
+	"github.com/yaklang/yaklang/common/yakgrpc/yakit"
 	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
 	"google.golang.org/protobuf/proto"
 )
@@ -61,54 +61,12 @@ func (s *Server) ListAiModel(ctx context.Context, req *ypb.ListAiModelRequest) (
 		rsp.ModelName = append(rsp.ModelName, model.Id)
 	}
 	if req.GetIncludeCapabilities() && len(rsp.ModelName) != 0 {
-		saved, err := s.GetAIGlobalConfig(ctx, &ypb.Empty{})
+		items, err := yakit.ListAIModelVision(s.GetProfileDatabase(), config, rsp.ModelName)
 		if err == nil {
-			rsp.Models = listAiModelItems(rsp.ModelName, config, saved)
+			rsp.Models = items
 		}
 	}
 	return rsp, nil
-}
-
-func listAiModelItems(names []string, connection *aispec.AIConfig, saved *ypb.AIGlobalConfig) []*ypb.ListAiModelItem {
-	byName := make(map[string]*ypb.AIModelConfig)
-	for _, tier := range [][]*ypb.AIModelConfig{saved.GetIntelligentModels(), saved.GetLightweightModels(), saved.GetVisionModels()} {
-		for _, model := range tier {
-			provider := model.GetProvider()
-			if provider == nil || (model.SupportsImageInput == nil && model.SupportsImageToolCalling == nil) {
-				continue
-			}
-			name := model.GetModelName()
-			if byName[name] == nil && sameListedModelConnection(connection, provider) {
-				byName[name] = model
-			}
-		}
-	}
-
-	items := make([]*ypb.ListAiModelItem, 0, len(names))
-	for _, name := range names {
-		item := &ypb.ListAiModelItem{ModelName: name}
-		if model := byName[name]; model != nil {
-			item.SupportsImageInput = model.SupportsImageInput
-			item.SupportsImageToolCalling = model.SupportsImageToolCalling
-		}
-		items = append(items, item)
-	}
-	return items
-}
-
-func sameListedModelConnection(connection *aispec.AIConfig, provider *ypb.ThirdPartyApplicationConfig) bool {
-	return connection.Type == provider.GetType() &&
-		connection.APIKey == provider.GetAPIKey() &&
-		connection.APIType == provider.GetAPIType() &&
-		connection.Domain == provider.GetDomain() &&
-		connection.BaseURL == provider.GetBaseURL() &&
-		connection.Endpoint == provider.GetEndpoint() &&
-		connection.EnableEndpoint == provider.GetEnableEndpoint() &&
-		connection.Proxy == provider.GetProxy() &&
-		connection.NoHttps == provider.GetNoHttps() &&
-		connection.Script == provider.GetScript() &&
-		connection.EnableNativeToolCalling == provider.GetEnableNativeToolCalling() &&
-		maps.Equal(aispec.ExtraHeadersToMap(connection.Headers), aispec.ExtraHeadersToMap(provider.GetHeaders()))
 }
 
 func (s *Server) AIConfigHealthCheck(ctx context.Context, req *ypb.AIConfigHealthCheckRequest) (*ypb.AIConfigHealthCheckResponse, error) {
