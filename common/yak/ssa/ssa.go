@@ -419,9 +419,11 @@ type Program struct {
 
 	PkgName string
 	// fixImportMu guards fixImportCallback. Import functions append from
-	// prehandler goroutines while lazy builds run the callbacks.
+	// prehandler goroutines while lazy builds run the callbacks. A repair
+	// returns false when its export is not published yet and is then re-queued
+	// for the next drain.
 	fixImportMu       sync.RWMutex
-	fixImportCallback []func()
+	fixImportCallback []importRepair
 	// lazyDrainMu serializes drainProgramLazy. Compile units share upstream
 	// library Programs, so several goroutines can drain the same Program at
 	// once; the drain both mutates lazy builders and runs import repairs.

@@ -221,7 +221,7 @@ func (prog *Program) createSubProgram(name string, kind ssadb.ProgramKind, path 
 	}
 	subProg.Cache = prog.Cache
 	subProg.NameCache = prog.NameCache
-	subProg.fixImportCallback = make([]func(), 0)
+	subProg.fixImportCallback = make([]importRepair, 0)
 	if subProg.PkgName == "" {
 		subProg.PkgName = name
 	}
@@ -527,6 +527,11 @@ func (prog *Program) Finish() {
 	for _, child := range children {
 		child.Finish()
 	}
+	// An upstream library publishes its exports only when its own deferred work
+	// runs, and Finish above builds children after this program's LazyBuild. So
+	// repairs that were not ready then get one last attempt now that the
+	// dependency graph is final; the ones still unresolved are dropped.
+	prog.finalizeImportRepairs()
 }
 
 // SearchIndexAndOffsetByOffset binary-searches the sorted offset slice. The

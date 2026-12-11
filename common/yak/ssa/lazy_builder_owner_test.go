@@ -9,8 +9,8 @@ func TestLazyBuildCurrentProgramDoesNotTraverseLibraries(t *testing.T) {
 	prog, _ := newTestBuilder(t)
 	lib := prog.NewLibrary("child", []string{"child"})
 	parentCalls, childCalls := 0, 0
-	prog.fixImportCallback = append(prog.fixImportCallback, func() { parentCalls++ })
-	lib.fixImportCallback = append(lib.fixImportCallback, func() { childCalls++ })
+	prog.fixImportCallback = append(prog.fixImportCallback, func() bool { parentCalls++; return true })
+	lib.fixImportCallback = append(lib.fixImportCallback, func() bool { childCalls++; return true })
 	prog.LazyBuildCurrentProgram()
 	require.Equal(t, 1, parentCalls)
 	require.Zero(t, childCalls)
