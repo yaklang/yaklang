@@ -635,18 +635,26 @@ func (s *cStructurer) collectEdgeCopies(from, to *ssa.BasicBlock) ([]phiCopy, bo
 				})
 				return nil, true
 			}
-			lhs := s.e.valueName(phiID)
-			expr := s.e.expression(incoming)
-			if lhs == expr {
+			if s.e.deadPhis[phiID] {
 				continue
 			}
+			lhs := s.e.valueName(phiID)
 			phiType := s.e.valueType(phiID)
 			isVec := phiType != nil && phiType.Kind == TypeVec128
+			expr := s.e.expression(incoming)
 			if isVec {
 				s.e.hasVec128 = true
 				expr = s.e.coerceExprToVec128(incoming, expr)
 			} else if s.e.isVec128Value(incoming) {
 				expr = fmt.Sprintf("((%s).u64[0])", expr)
+			} else {
+				expr = assignText(phiType, s.e.exprCType(incoming), s.e.assignmentText(incoming, phiType))
+				if cached, ok := s.e.cachedExpression(expr, phiType); ok {
+					expr = cached
+				}
+			}
+			if lhs == expr {
+				continue
 			}
 			copies = append(copies, phiCopy{
 				lhs:          lhs,
@@ -701,6 +709,9 @@ func (s *cStructurer) hasEdgeCopies(from, to *ssa.BasicBlock) bool {
 		return true
 	}
 	for _, phiID := range to.Phis {
+		if s.e.deadPhis[phiID] {
+			continue
+		}
 		value, okV := s.e.getValue(phiID)
 		if !okV || value == nil {
 			return true
@@ -1305,6 +1316,9 @@ func (s *cStructurer) canEmitDoWhileBackCopiesSafely(header *ssa.BasicBlock, lp 
 	}
 	usedIdents := collectUsedIdentifiers(condExpr)
 	for _, phiID := range header.Phis {
+		if s.e.deadPhis[phiID] {
+			continue
+		}
 		val, ok := s.e.getValue(phiID)
 		if !ok || val == nil {
 			continue

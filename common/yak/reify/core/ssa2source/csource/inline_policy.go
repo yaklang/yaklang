@@ -50,6 +50,26 @@ func (e *ssaEmitter) planInlining() {
 			}
 		}
 	}
+	// A phi edge reads its incoming value without creating an SSA user.
+	for _, blockID := range e.fn.Blocks {
+		block, ok := e.fn.GetBasicBlockByID(blockID)
+		if !ok || block == nil {
+			continue
+		}
+		for _, phiID := range block.Phis {
+			value, ok := e.fn.GetValueById(phiID)
+			if !ok || value == nil {
+				continue
+			}
+			phi, ok := value.(*ssa.Phi)
+			if !ok {
+				continue
+			}
+			for _, edgeID := range phi.Edge {
+				effectRefs[edgeID] = true
+			}
+		}
+	}
 	for _, blockID := range e.fn.Blocks {
 		block, ok := e.fn.GetBasicBlockByID(blockID)
 		if !ok || block == nil {
