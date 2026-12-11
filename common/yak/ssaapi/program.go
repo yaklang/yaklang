@@ -19,6 +19,7 @@ import (
 	"github.com/samber/lo"
 
 	"github.com/yaklang/yaklang/common/utils"
+	"github.com/yaklang/yaklang/common/utils/memorybudget"
 	"github.com/yaklang/yaklang/common/yak/ssa"
 	"github.com/yaklang/yaklang/common/yak/ssa/ssadb"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
@@ -90,11 +91,14 @@ func resetInterRuleStateCacheThresholdForMemory() int64 {
 			return n
 		}
 	}
-	// Use installed memory, not MemAvailable: the threshold decides when the
-	// analysis drops cached Values, so deriving it from a value that moves with
-	// whatever else the machine runs makes two scans of the same project reset at
-	// different points and disagree by one structural finding.
-	avail := totalMemoryBytes()
+	// Use cgroup-constrained installed memory, not MemAvailable: the threshold
+	// decides when the analysis drops cached Values, so deriving it from a value
+	// that moves with whatever else the machine runs makes two scans of the same
+	// project reset at different points and disagree by one structural finding.
+	avail := memorybudget.Total()
+	if avail <= 0 {
+		avail = int64(totalMemoryBytes())
+	}
 	switch {
 	case avail <= 0 || avail >= 24<<30:
 		return resetInterRuleStateCacheThreshold
@@ -198,6 +202,25 @@ func (p *Program) TotalLines() int {
 		return p.irProgram.LineCount
 	}
 	return 0
+}
+
+// IRCount returns the number of IR instructions retained for this program,
+// resident plus persisted. It is the project-size input to the scan concurrency
+// budget. A program loaded from the database without a cache returns zero and
+// the caller falls back to lines×density.
+func (p *Program) IRCount() int {
+	if p == nil || p.Program == nil || p.Program.Cache == nil {
+		return 0
+	}
+	resident := p.Program.Cache.CountInstruction()
+	// Persisted instructions are normally a subset of the resident count. Only
+	// after CleanBaseline is the resident store nil and the persisted count the
+	// sole survivor, so take the larger value instead of summing (which would
+	// double-count a live cache).
+	if persisted := p.Program.Cache.InstructionPersistedCount(); persisted > resident {
+		return persisted
+	}
+	return resident
 }
 
 func (p *Program) GetProgramKind() ssadb.ProgramKind {

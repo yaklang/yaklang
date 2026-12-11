@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"runtime"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -19,6 +18,7 @@ import (
 	sfvm "github.com/yaklang/yaklang/common/syntaxflow/sfvm"
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/yak/ssaapi"
+	"github.com/yaklang/yaklang/common/yak/ssaapi/ssabudget"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 )
 
@@ -81,29 +81,42 @@ func (m *scanManager) StartQuerySF(startIndex ...int64) (retErr error) {
 
 	var errs error
 	var taskIndex atomic.Int64
-	// An explicit concurrency always wins. Otherwise the pool is sized from a
-	// memory budget instead of a constant: a rule keeps its own visited set and
-	// anchors, and the marginal cost of one more lane is measurable, so the
-	// budget decides how many lanes fit next to the live IR graph.
-	var concurrency int
-	if m.Config.HasScanConcurrency() {
-		concurrency = int(m.Config.GetScanConcurrency())
-	} else {
-		concurrency = adaptiveScanConcurrency()
+	targets := m.Config.QueryTargets
+	if len(targets) == 0 {
+		for _, prog := range m.Config.Programs {
+			if prog != nil {
+				targets = append(targets, prog)
+			}
+		}
 	}
+
+	decision := m.resolveScanConcurrency(targets)
+	concurrency := decision.Concurrency
+	override := m.explicitScanConcurrency()
+	if override > 0 {
+		log.Infof(
+			"[ssa-budget] stage=scan concurrency=%d formula=%d reason=%s override=%d ir=%d lines=%d rules=%d tasks=%d mem_budget=%s ir_bytes=%s slot=%s headroom=%.2f policy=%d",
+			override, decision.Concurrency, decision.Reason, override,
+			decision.IRCount, decision.Lines, len(m.ruleCosts), decision.Tasks,
+			utils.ByteSize(uint64(decision.MemoryBytes)), utils.ByteSize(uint64(decision.IRBytes)),
+			utils.ByteSize(uint64(decision.SlotBytes)), decision.Headroom, decision.PolicyVersion,
+		)
+		concurrency = override
+	} else {
+		log.Infof(
+			"[ssa-budget] stage=scan concurrency=%d reason=%s ir=%d lines=%d rules=%d tasks=%d mem_budget=%s ir_bytes=%s slot=%s headroom=%.2f policy=%d",
+			decision.Concurrency, decision.Reason,
+			decision.IRCount, decision.Lines, len(m.ruleCosts), decision.Tasks,
+			utils.ByteSize(uint64(decision.MemoryBytes)), utils.ByteSize(uint64(decision.IRBytes)),
+			utils.ByteSize(uint64(decision.SlotBytes)), decision.Headroom, decision.PolicyVersion,
+		)
+	}
+
 	swg := utils.NewSizedWaitGroup(concurrency)
 	defer swg.Wait()
 	for rule := range m.ruleChan {
 		if m.IsPause() || m.IsStop() {
 			break
-		}
-		targets := m.Config.QueryTargets
-		if len(targets) == 0 {
-			for _, prog := range m.Config.Programs {
-				if prog != nil {
-					targets = append(targets, prog)
-				}
-			}
 		}
 		for _, target := range targets {
 			if m.IsPause() || m.IsStop() {
@@ -539,64 +552,70 @@ func (m *scanManager) logScanPerformance(totalDuration time.Duration, enableRule
 	log.Info("\n" + table)
 }
 
-// The rule worker pool is sized from memory. The two constants come from a
-// serial analyze run on ekp (4,559,444 IR rows; see
-// /mnt/data/work/scan-memory-route-a/VERIFY.md): one extra concurrent rule adds
-// 189 MiB of RSS at p95, and the heaviest dataflow rule observed took 1.6 GiB,
-// so the pool keeps one heavy-rule reserve on top of the lanes.
-const (
-	scanMemoryBudgetDefault     = int64(12) << 30
-	scanRuleWorkingSetDefault   = int64(192) << 20
-	scanRuleHeavyReserveDefault = int64(1536) << 20
-)
-
-// adaptiveScanConcurrency returns how many rules may run at once within the
-// memory budget. Budget, per-lane working set and heavy-rule reserve are
-// overridable so an operator can retune without a rebuild:
-//
-//	YAK_SCAN_MEMORY_BUDGET=12GiB
-//	YAK_SCAN_RULE_WORKING_SET_MB=192
-//	YAK_SCAN_RULE_RESERVE_MB=1536
-func adaptiveScanConcurrency() int {
-	cores := runtime.GOMAXPROCS(0)
-	if cores < 1 {
-		cores = 1
-	}
-	budget := scanMemoryBudgetDefault
-	if raw := strings.TrimSpace(os.Getenv("YAK_SCAN_MEMORY_BUDGET")); raw != "" {
-		if parsed, err := utils.ToBytes(raw); err == nil && parsed > 0 {
-			budget = int64(parsed)
-		}
-	}
-	lane := envMegabytes("YAK_SCAN_RULE_WORKING_SET_MB", scanRuleWorkingSetDefault)
-	reserve := envMegabytes("YAK_SCAN_RULE_RESERVE_MB", scanRuleHeavyReserveDefault)
-
-	var stats runtime.MemStats
-	runtime.ReadMemStats(&stats)
-	live := int64(stats.HeapAlloc)
-	workers := 1
-	if usable := budget - live - reserve; usable > 0 && lane > 0 {
-		workers = int(usable / lane)
-	}
-	if workers < 1 {
-		workers = 1
-	}
-	if workers > cores {
-		workers = cores
-	}
-	log.Infof("[code-scan] rule concurrency=%d (budget=%dMiB live-heap=%dMiB lane=%dMiB reserve=%dMiB cores=%d)",
-		workers, budget>>20, live>>20, lane>>20, reserve>>20, cores)
-	return workers
+// irCounter is implemented by compiled programs and overlays. It stays a local
+// optional interface so stub targets and older implementations keep compiling.
+type irCounter interface {
+	IRCount() int
 }
 
-func envMegabytes(name string, fallback int64) int64 {
-	raw := strings.TrimSpace(os.Getenv(name))
+type lineCounter interface {
+	TotalLines() int
+}
+
+// resolveScanConcurrency sums project size across every target and prices the
+// rule set once. The result is a scalar worker count; it deliberately does not
+// sample runtime memory.
+func (m *scanManager) resolveScanConcurrency(targets []ssaapi.SyntaxFlowQueryInstance) ssabudget.Decision {
+	return ssabudget.Resolve(ssabudget.Current(), m.scanWorkload(targets))
+}
+
+// scanWorkload aggregates project size and rule cost. Tests call it directly
+// with a deterministic machine instead of depending on host memory.
+func (m *scanManager) scanWorkload(targets []ssaapi.SyntaxFlowQueryInstance) ssabudget.Workload {
+	workload := ssabudget.Workload{
+		Stage: ssabudget.StageScan,
+		Rules: m.ruleCosts,
+	}
+	if m.processMonitor != nil {
+		workload.TaskCount = int(m.processMonitor.TotalQuery.Load())
+	}
+	if workload.TaskCount <= 0 && m.rulesCount > 0 {
+		workload.TaskCount = int(m.rulesCount) * len(targets)
+	}
+	for _, target := range targets {
+		if utils.IsNil(target) {
+			continue
+		}
+		if counter, ok := target.(irCounter); ok {
+			workload.IRCount += int64(counter.IRCount())
+		}
+		if counter, ok := target.(lineCounter); ok {
+			workload.Lines += int64(counter.TotalLines())
+		}
+		if workload.Language == "" {
+			workload.Language = string(target.GetLanguage())
+		}
+	}
+	if workload.Language == "" && m.Config != nil && m.Config.Config != nil {
+		workload.Language = string(m.Config.GetLanguage())
+	}
+	return workload
+}
+
+// explicitScanConcurrency returns a caller override. Precedence is the explicit
+// config value, then YAK_SSA_SCAN_CONCURRENCY; zero means "use the formula".
+func (m *scanManager) explicitScanConcurrency() int {
+	if m.Config != nil && m.Config.Config != nil && m.Config.HasScanConcurrency() {
+		return int(m.Config.GetScanConcurrency())
+	}
+	raw := strings.TrimSpace(os.Getenv("YAK_SSA_SCAN_CONCURRENCY"))
 	if raw == "" {
-		return fallback
+		return 0
 	}
-	value, err := strconv.ParseInt(raw, 10, 64)
-	if err != nil || value <= 0 {
-		return fallback
+	n, err := strconv.Atoi(raw)
+	if err != nil || n <= 0 {
+		log.Warnf("ignore invalid YAK_SSA_SCAN_CONCURRENCY=%q", raw)
+		return 0
 	}
-	return value << 20
+	return n
 }
