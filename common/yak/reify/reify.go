@@ -174,6 +174,19 @@ type Config struct {
 	DiscardIR bool
 	// SkipText skips SSAIR/Source text rendering when callers only query Program.
 	SkipText bool
+	// SkipSymbols opens an image without its symbol table. A caller that only
+	// reads sections and bytes does not pay for .symtab/.dynsym.
+	SkipSymbols bool
+	// SkipRelocations opens an image without relocation sections.
+	SkipRelocations bool
+	// SkipHints skips boundary hints such as .eh_frame. A caller that only reads
+	// bytes does not need them; a section report does, because hints decide
+	// which sections count as executable.
+	SkipHints bool
+	// SkipDebug skips DWARF.
+	SkipDebug bool
+	// SkipLanguageDetect skips the language heuristics.
+	SkipLanguageDetect bool
 	// ExternalData renders data sections as extern declarations and returns
 	// their bytes in Result.Data instead of inlining them.
 	ExternalData bool
@@ -302,6 +315,31 @@ func WithSkipText() Option {
 	return func(config *Config) { config.SkipText = true }
 }
 
+// WithSkipSymbols opens an image without parsing its symbol table.
+func WithSkipSymbols() Option {
+	return func(config *Config) { config.SkipSymbols = true }
+}
+
+// WithSkipRelocations opens an image without parsing relocation sections.
+func WithSkipRelocations() Option {
+	return func(config *Config) { config.SkipRelocations = true }
+}
+
+// WithSkipHints opens an image without boundary hints (.eh_frame, PLT).
+func WithSkipHints() Option {
+	return func(config *Config) { config.SkipHints = true }
+}
+
+// WithSkipDebug opens an image without DWARF.
+func WithSkipDebug() Option {
+	return func(config *Config) { config.SkipDebug = true }
+}
+
+// WithSkipLanguageDetect skips the language heuristics.
+func WithSkipLanguageDetect() Option {
+	return func(config *Config) { config.SkipLanguageDetect = true }
+}
+
 // DefaultInlineDataLimit bounds raw initializer bytes, not the length of the C functions.
 const DefaultInlineDataLimit = 64 << 10
 
@@ -391,7 +429,13 @@ func Inspect(ctx context.Context, path string, options ...Option) (*core.Artifac
 	if err != nil {
 		return nil, nil, err
 	}
-	artifact, err := loader.Default.OpenFileAs(ctx, path, format)
+	artifact, err := loader.Default.OpenFileAs(ctx, path, format, core.LoadOptions{
+		SkipSymbols:     settings.SkipSymbols,
+		SkipRelocations: settings.SkipRelocations,
+		SkipHints:       settings.SkipHints,
+		SkipDebug:       settings.SkipDebug,
+		SkipLanguage:    settings.SkipLanguageDetect,
+	})
 	if err != nil {
 		return nil, nil, err
 	}

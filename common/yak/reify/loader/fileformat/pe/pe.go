@@ -53,7 +53,7 @@ func peSignaturePlausible(prefix []byte) bool {
 }
 
 func (Loader) Check(r *core.ByteReader) (*core.CheckResult, error) {
-	image, target, _, diagnostics, _, err := inspectPE(r)
+	image, target, _, diagnostics, _, err := inspectPE(r, core.LoadOptions{})
 	if err != nil {
 		return nil, err
 	}
@@ -61,7 +61,15 @@ func (Loader) Check(r *core.ByteReader) (*core.CheckResult, error) {
 }
 
 func (Loader) Load(ctx context.Context, r *core.ByteReader) (*core.Artifact, error) {
-	image, target, hints, diagnostics, debug, err := inspectPE(r)
+	return Loader{}.LoadProfile(ctx, r, core.LoadOptions{})
+}
+
+// LoadProfile opens the image with the requested parse depth. A lite profile
+// skips COFF symbols, exports, base relocations and debug sections; headers,
+// sections, imports and the exception table stay so extraction and search keep
+// the same addresses.
+func (Loader) LoadProfile(ctx context.Context, r *core.ByteReader, options core.LoadOptions) (*core.Artifact, error) {
+	image, target, hints, diagnostics, debug, err := inspectPE(r, options)
 	if err != nil {
 		return nil, err
 	}
@@ -74,7 +82,7 @@ func (Loader) Load(ctx context.Context, r *core.ByteReader) (*core.Artifact, err
 	return artifact, nil
 }
 
-func inspectPE(reader *core.ByteReader) (*core.Image, core.Target, *core.BoundaryHints, []core.Diagnostic, *dwarf.Data, error) {
+func inspectPE(reader *core.ByteReader, options core.LoadOptions) (*core.Image, core.Target, *core.BoundaryHints, []core.Diagnostic, *dwarf.Data, error) {
 	file, err := pe.NewFile(reader)
 	if err != nil {
 		return nil, core.Target{}, nil, nil, nil, err
@@ -148,8 +156,10 @@ func inspectPE(reader *core.ByteReader) (*core.Image, core.Target, *core.Boundar
 			})
 		}
 	}
-	parsePECOFFSymbols(file, image)
-	parsePEExports(reader, file, image, directories, image.Base)
+	if !options.SkipSymbols {
+		parsePECOFFSymbols(file, image)
+		parsePEExports(reader, file, image, directories, image.Base)
+	}
 	parsePEExceptionTable(reader, file, &target, image, directories, hints)
 	if len(image.Symbols) > 0 {
 		seen := make(map[uint64]bool, len(image.Symbols))
@@ -164,9 +174,14 @@ func inspectPE(reader *core.ByteReader) (*core.Image, core.Target, *core.Boundar
 	hints.FunctionStarts = uniqueAddresses(hints.FunctionStarts)
 	parsePEImports(reader, file, image, directories, target.Bits == 64)
 	deriveIAT(image, directories, target.Bits == 64)
-	parsePERelocations(reader, file, image, directories)
-	parsePEDebug(reader, file, image, directories)
-	return image, target, hints, nil, dwarfSections(file), nil
+	if !options.SkipRelocations {
+		parsePERelocations(reader, file, image, directories)
+	}
+	if !options.SkipDebug {
+		parsePEDebug(reader, file, image, directories)
+		return image, target, hints, nil, dwarfSections(file), nil
+	}
+	return image, target, hints, nil, nil, nil
 }
 
 // dwarfSections collects the debug sections a PE image carries. Go's debug/pe
