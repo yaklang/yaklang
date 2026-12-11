@@ -101,11 +101,11 @@ func TestConcurrencyMatrix_OffsetRatioBounded(t *testing.T) {
 			progName := compileSmallGoFixture(t, conc)
 
 			irCodes := countDB(t, progName, "ir_codes")
-			irOffsets := countDB(t, progName, "ir_offsets")
+			irOffsets := countDB(t, progName, "ir_offsets_v2")
 
 			require.Greater(t, irCodes, int64(0))
 			ratio := float64(irOffsets) / float64(irCodes)
-			t.Logf("concurrency=%d: ir_codes=%d ir_offsets=%d ratio=%.1f", conc, irCodes, irOffsets, ratio)
+			t.Logf("concurrency=%d: ir_codes=%d ir_offsets_v2=%d ratio=%.1f", conc, irCodes, irOffsets, ratio)
 
 			require.Less(t, ratio, 20.0,
 				"concurrency=%d: offset/instruction ratio (%.1f) should be < 20x",

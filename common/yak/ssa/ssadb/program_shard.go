@@ -17,6 +17,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/yaklang/gorm"
 	"github.com/yaklang/yaklang/common/consts"
+	"github.com/yaklang/yaklang/common/schema"
 )
 
 const maxOpenShards = 8
@@ -65,7 +66,7 @@ func catalogDirectory(db *gorm.DB) (string, error) {
 
 // SQLiteStorageBytes counts the catalog and its published SQLite shard files.
 func SQLiteStorageBytes(ctx context.Context, db *gorm.DB) (int64, bool) {
-	if !isSQLiteDB(db) {
+	if !schema.IsSQLite(db) {
 		return 0, false
 	}
 	pool, ok := db.CommonDB().(*sql.DB)
@@ -136,7 +137,7 @@ func managedShardPathInDirectory(dir, rel string) (string, error) {
 
 // BeginProgramShard returns nil for catalogs that use the monolithic format.
 func BeginProgramShard(db *gorm.DB, name string) (*ProgramShard, error) {
-	if name == "" || !isSQLiteDB(db) || os.Getenv("YAK_SSA_SINGLE_DB") == "1" {
+	if name == "" || !schema.IsSQLite(db) || os.Getenv("YAK_SSA_SINGLE_DB") == "1" {
 		return nil, nil
 	}
 	if _, debug := db.Get("ssa:standalone-debug"); debug {
@@ -185,15 +186,25 @@ func BeginProgramShard(db *gorm.DB, name string) (*ProgramShard, error) {
 	if err = db.Exec("PRAGMA page_size=4096").Error; err != nil {
 		return nil, err
 	}
-	if err = db.AutoMigrate(&IrCode{}, &IrType{}, &IrConst{}, &IrNamePool{}, &IrSource{}, &IrIndex{}, &IrOffset{},
-		&IrMemObject{}, &IrMemOp{}, &IrAliasEdge{}).Error; err != nil {
-		return nil, err
+	// A shard is a fresh SQLite file, so the gate normally misses; it keeps a
+	// reopened shard from re-running DDL it already has.
+	if version, versionErr := readShardSchemaVersion(db); versionErr != nil {
+		return nil, versionErr
+	} else if version != currentIRSchemaVersion {
+		if err = db.AutoMigrate(&IrCode{}, &IrType{}, &IrConst{}, &IrNamePool{}, &IrSource{}, &IrIndex{}, &IrOffset{},
+			&IrMemObject{}, &IrMemOp{}, &IrAliasEdge{}).Error; err != nil {
+			return nil, err
+		}
+		if err = writeShardSchemaVersion(db, currentIRSchemaVersion); err != nil {
+			return nil, err
+		}
 	}
 	if err = db.Exec("CREATE VIEW ssa_shard_identity AS SELECT " + sqlString(name) + " AS program_name").Error; err != nil {
 		return nil, err
 	}
-	patchIrCodeIndex(db)
-	patchIrTypeIndexes(db)
+	if err := ensureIRIndexes(db); err != nil {
+		return nil, err
+	}
 	if db.Error != nil {
 		return nil, db.Error
 	}
@@ -561,7 +572,7 @@ func finishShardRetirement(path string, pools []*shardLifetime) error {
 // under the same lock used for retirement.
 func OpenProgramDBWithLease(name string) (*gorm.DB, func()) {
 	catalog := GetDB()
-	if name != "" && isSQLiteDB(catalog) {
+	if name != "" && schema.IsSQLite(catalog) {
 		ref, err := activeProgramShardReference(context.Background(), catalog, name)
 		for err == nil && ref != "" {
 			db, release := openProgramShardWithLease(catalog, name, ref)
@@ -619,7 +630,7 @@ func programIRDB(db *gorm.DB, name string) *gorm.DB {
 	return programIRDBContext(context.Background(), db, name)
 }
 func programIRDBContext(ctx context.Context, db *gorm.DB, name string) *gorm.DB {
-	if db == nil || name == "" || !isSQLiteDB(db) {
+	if db == nil || name == "" || !schema.IsSQLite(db) {
 		return db
 	}
 	if _, alreadyShard := db.Get(shardGenerationKey); alreadyShard {
@@ -776,7 +787,7 @@ func shardAliasViews(file, name string) ([]string, error) {
 }
 
 func programShardReference(db *gorm.DB, name string) (string, error) {
-	if !isSQLiteDB(db) {
+	if !schema.IsSQLite(db) {
 		return "", nil
 	}
 	var rel sql.NullString
@@ -890,7 +901,7 @@ var sourceDirectories = struct {
 
 // Load only path/hash columns once per catalog generation. File bodies stay on disk.
 func shardForSource(catalog *gorm.DB, hash, file string) (*gorm.DB, error) {
-	if !isSQLiteDB(catalog) {
+	if !schema.IsSQLite(catalog) {
 		return nil, gorm.ErrRecordNotFound
 	}
 	if _, ok := catalog.Get(shardGenerationKey); ok {

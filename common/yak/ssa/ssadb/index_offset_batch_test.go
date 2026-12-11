@@ -114,7 +114,7 @@ func TestSQLiteOffsetBatchMixedTimestampsAndIDs(t *testing.T) {
 	require.True(t, rows[1].CreatedAt.Equal(inserted.CreatedAt))
 	require.True(t, rows[2].UpdatedAt.Equal(explicit))
 	var storage string
-	require.NoError(t, db.Raw("SELECT typeof(created_at) FROM ir_offsets WHERE id = ?", inserted.ID).Row().Scan(&storage))
+	require.NoError(t, db.Raw("SELECT typeof(created_at) FROM "+TableIrOffsets+" WHERE id = ?", inserted.ID).Row().Scan(&storage))
 	require.Equal(t, "integer", storage)
 }
 

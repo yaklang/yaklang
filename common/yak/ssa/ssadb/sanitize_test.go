@@ -1,6 +1,7 @@
 package ssadb
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -11,7 +12,7 @@ import (
 	_ "github.com/yaklang/gorm/dialects/sqlite"
 )
 
-func TestSanitizeStringForPG(t *testing.T) {
+func TestSanitizePersistedString(t *testing.T) {
 	tests := []struct {
 		name     string
 		input    string
@@ -56,7 +57,7 @@ func TestSanitizeStringForPG(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			result := sanitizeStringForPG(tt.input)
+			result := sanitizePersistedString(tt.input)
 			assert.Equal(t, tt.expected, result)
 			assert.False(t, strings.ContainsRune(result, 0), "result must not contain NUL byte")
 			assert.True(t, utf8.ValidString(result), "result must be valid UTF-8")
@@ -65,11 +66,11 @@ func TestSanitizeStringForPG(t *testing.T) {
 
 	// Fast path: clean strings should be returned as-is (same pointer)
 	clean := "no nulls here"
-	result := sanitizeStringForPG(clean)
+	result := sanitizePersistedString(clean)
 	assert.Equal(t, clean, result)
 }
 
-func TestSanitizeStructStringsForPG_IrCode(t *testing.T) {
+func TestSanitizePersistedStrings_IrCode(t *testing.T) {
 	ir := &IrCode{
 		ProgramName:        "test\x00program",
 		Name:               "func\x00name",
@@ -83,7 +84,7 @@ func TestSanitizeStructStringsForPG_IrCode(t *testing.T) {
 		Variable:           StringSlice{"var\x001", "var2", "var\x003"},
 	}
 
-	sanitizeStructStringsForPG(ir)
+	sanitizePersistedStrings(ir)
 
 	assert.NotContains(t, ir.ProgramName, "\x00")
 	assert.Equal(t, "testprogram", ir.ProgramName)
@@ -100,33 +101,33 @@ func TestSanitizeStructStringsForPG_IrCode(t *testing.T) {
 	assert.Equal(t, StringSlice{"var1", "var2", "var3"}, ir.Variable)
 }
 
-func TestSanitizeStructStringsForPG_IrType(t *testing.T) {
+func TestSanitizePersistedStrings_IrType(t *testing.T) {
 	ir := &IrType{
 		ProgramName: "test\x00prog",
 		String:      "type\x00name",
 	}
-	sanitizeStructStringsForPG(ir)
+	sanitizePersistedStrings(ir)
 	assert.Equal(t, "testprog", ir.ProgramName)
 	assert.Equal(t, "typename", ir.String)
 }
 
-func TestSanitizeStructStringsForPG_IrNamePool(t *testing.T) {
+func TestSanitizePersistedStrings_IrNamePool(t *testing.T) {
 	pool := &IrNamePool{
 		ProgramName: "prog\x00name",
 		Name:        "var\x00iable",
 	}
-	sanitizeStructStringsForPG(pool)
+	sanitizePersistedStrings(pool)
 	assert.Equal(t, "progname", pool.ProgramName)
 	assert.Equal(t, "variable", pool.Name)
 }
 
-func TestSanitizeStructStringsForPG_IrOffset(t *testing.T) {
+func TestSanitizePersistedStrings_IrOffset(t *testing.T) {
 	offset := &IrOffset{
 		ProgramName:  "test\x00prog",
 		VariableName: "var\x00name",
 		FileHash:     "hash\x00123",
 	}
-	sanitizeStructStringsForPG(offset)
+	sanitizePersistedStrings(offset)
 	assert.Equal(t, "testprog", offset.ProgramName)
 	assert.Equal(t, "varname", offset.VariableName)
 	assert.Equal(t, "hash123", offset.FileHash)
@@ -207,7 +208,7 @@ func TestBeforeSaveHookStripsNUL_UpsertIrCode(t *testing.T) {
 // UTF-8 byte sequences (the 0xa0 / 0xe8 0x07 0x10 patterns observed in real
 // scans) are stripped from every string field on IrCode, while valid multi-byte
 // UTF-8 (CJK, emoji) is preserved.
-func TestSanitizeStructStringsForPG_InvalidUTF8_IrCode(t *testing.T) {
+func TestSanitizePersistedStrings_InvalidUTF8_IrCode(t *testing.T) {
 	ir := &IrCode{
 		ProgramName:        "test\xa0program",
 		Name:               "func\xe8\x07\x10name",
@@ -221,7 +222,7 @@ func TestSanitizeStructStringsForPG_InvalidUTF8_IrCode(t *testing.T) {
 		Variable:           StringSlice{"var\xa01", "var2", "var\xe8\x07\x103"},
 	}
 
-	sanitizeStructStringsForPG(ir)
+	sanitizePersistedStrings(ir)
 
 	// 0xa0 is a lone continuation byte → stripped entirely.
 	// 0xe8 0x07 0x10 → 0xe8 is the invalid 3-byte leader, stripped; 0x07 0x10
@@ -245,7 +246,7 @@ func TestSanitizeStructStringsForPG_InvalidUTF8_IrCode(t *testing.T) {
 // TestSanitizeStringForPG_PreservesValidUTF8 is a focused regression guard:
 // the sanitizer must only strip *invalid* bytes, never legitimate multi-byte
 // UTF-8 content that source code legitimately contains.
-func TestSanitizeStringForPG_PreservesValidUTF8(t *testing.T) {
+func TestSanitizePersistedString_PreservesValidUTF8(t *testing.T) {
 	cases := []string{
 		"你好世界",                         // 4 CJK chars
 		"hello \xf0\x9f\x98\x80 world", // emoji
@@ -254,7 +255,7 @@ func TestSanitizeStringForPG_PreservesValidUTF8(t *testing.T) {
 		"\xe4\xb8\xad\xe6\x96\x87",     // 中文
 	}
 	for _, s := range cases {
-		result := sanitizeStringForPG(s)
+		result := sanitizePersistedString(s)
 		assert.Equal(t, s, result, "valid UTF-8 must be preserved: %q", s)
 		assert.True(t, utf8.ValidString(result))
 	}
@@ -295,8 +296,7 @@ func TestBeforeSaveHookStripsNUL_SaveInBatchesPath(t *testing.T) {
 	defer db.Close()
 
 	require.NoError(t, db.AutoMigrate(&IrCode{}, &IrType{}).Error)
-	patchIrCodeIndex(db)
-	require.NoError(t, ensureIrTypeIndexes(db))
+	ensureIRIndexesForTest(t, db)
 	require.True(t, db.New().Dialect().HasIndex(TableIrCodes, "ux_ir_codes_program_code"))
 	require.True(t, db.New().Dialect().HasIndex(TableIrTypes, irTypeUniqueIndex))
 
@@ -307,4 +307,159 @@ func TestBeforeSaveHookStripsNUL_SaveInBatchesPath(t *testing.T) {
 
 	require.NoError(t, SaveIrTypeBatch(db, []*IrType{{ProgramName: "prog", TypeId: 1, String: "ty\x00pe"}}))
 	assert.Equal(t, "type", loadIrType(t, db, "prog", 1).String)
+}
+
+// TestPersistedAuditObjectsAreSanitized covers every SSA store object that
+// carries source-derived text outside the IR tables. SQLite accepts NUL, so
+// without the BeforeSave hooks these values would round-trip unchanged;
+// PostgreSQL would reject the batch. The test asserts the shared sanitizer runs
+// for all four models, and that it drops invalid UTF-8 as well as NUL. The
+// string policy itself is pinned by TestSanitizePersistedString; this test owns
+// the audit models and their write path.
+func TestPersistedAuditObjectsAreSanitized(t *testing.T) {
+	db, err := gorm.Open("sqlite3", ":memory:")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = db.Close() })
+	require.NoError(t, db.AutoMigrate(
+		&AuditNode{}, &AuditEdge{}, &AuditResult{}, &IrIndex{},
+	).Error)
+
+	nodeID, targetID := NewULID(), NewULID()
+	node := &AuditNode{
+		AuditNodeStatus: AuditNodeStatus{
+			ProgramName:    "p\x00q",
+			ResultVariable: "result\x00var",
+			RuleName:       "rule\x00name",
+			RuleTitle:      "rule\x00title",
+			RiskHash:       "risk\x00hash",
+		},
+		NodeID: nodeID,
+		// NUL and an invalid byte must both disappear; the valid text stays.
+		TmpValue:    "tmp\x00value\xe2",
+		VerboseName: "verbose\x00name",
+	}
+	require.NoError(t, db.Create(node).Error)
+	var storedNode AuditNode
+	require.NoError(t, db.Where("node_id = ?", nodeID).First(&storedNode).Error)
+	require.Equal(t, "pq", storedNode.ProgramName)
+	require.Equal(t, "resultvar", storedNode.ResultVariable)
+	require.Equal(t, "rulename", storedNode.RuleName)
+	require.Equal(t, "ruletitle", storedNode.RuleTitle)
+	require.Equal(t, "riskhash", storedNode.RiskHash)
+	require.Equal(t, "tmpvalue", storedNode.TmpValue)
+	require.Equal(t, "verbosename", storedNode.VerboseName)
+
+	edge := &AuditEdge{
+		ProgramName:     "p\x00q",
+		FromNode:        nodeID,
+		ToNode:          targetID,
+		RiskFeatureHash: "feature\x00hash",
+		AnalysisLabel:   "call\x00label",
+		EdgeType:        EdgeType_Predecessor,
+	}
+	require.NoError(t, db.Create(edge).Error)
+	var storedEdge AuditEdge
+	require.NoError(t, db.Where("from_node = ?", nodeID).First(&storedEdge).Error)
+	require.Equal(t, "pq", storedEdge.ProgramName)
+	require.Equal(t, "featurehash", storedEdge.RiskFeatureHash)
+	require.Equal(t, "calllabel", storedEdge.AnalysisLabel)
+
+	result := &AuditResult{
+		ProgramName: "p\x00q",
+		ResultUUID:  "uuid\x00value",
+		RuleName:    "rule\x00name",
+		RuleTitle:   "rule\x00title",
+		RuleContent: "rule\x00content",
+		Language:    "lang\x00uage",
+	}
+	require.NoError(t, db.Create(result).Error)
+	var storedResult AuditResult
+	require.NoError(t, db.Where("result_uuid = ?", "uuidvalue").First(&storedResult).Error)
+	require.Equal(t, "pq", storedResult.ProgramName)
+	require.Equal(t, "rulename", storedResult.RuleName)
+	require.Equal(t, "ruletitle", storedResult.RuleTitle)
+	require.Equal(t, "rulecontent", storedResult.RuleContent)
+	require.Equal(t, "language", storedResult.Language)
+
+	index := &IrIndex{
+		ProgramName: "p\x00q",
+		ValueID:     1,
+		ScopeName:   "scope\x00name",
+	}
+	require.NoError(t, db.Create(index).Error)
+	var storedIndex IrIndex
+	require.NoError(t, db.First(&storedIndex, index.ID).Error)
+	require.Equal(t, "pq", storedIndex.ProgramName)
+	require.Equal(t, "scopename", storedIndex.ScopeName)
+}
+
+// fillDirtyStrings puts NUL and an invalid UTF-8 byte into every string field
+// reachable by the reflective sanitizer, including embedded structs and
+// []string elements.
+func fillDirtyStrings(rv reflect.Value) {
+	t := rv.Type()
+	for i := 0; i < rv.NumField(); i++ {
+		field := rv.Field(i)
+		if !field.CanSet() {
+			continue
+		}
+		switch field.Kind() {
+		case reflect.String:
+			field.SetString("a\x00b\xe2c")
+		case reflect.Slice:
+			if field.Type().Elem().Kind() != reflect.String {
+				continue
+			}
+			field.Set(reflect.MakeSlice(field.Type(), 1, 1))
+			field.Index(0).SetString("x\x00y")
+		case reflect.Struct:
+			if t.Field(i).Anonymous {
+				fillDirtyStrings(field)
+			}
+		}
+	}
+}
+
+// assertNoDirtyStrings fails for any field the fast path left untouched.
+func assertNoDirtyStrings(t *testing.T, rv reflect.Value) {
+	t.Helper()
+	name := rv.Type().String()
+	for i := 0; i < rv.NumField(); i++ {
+		field := rv.Field(i)
+		if !field.CanSet() {
+			continue
+		}
+		switch field.Kind() {
+		case reflect.String:
+			require.False(t, needsSanitize(field.String()),
+				"%s.%s was not sanitized by the fast path", name, rv.Type().Field(i).Name)
+		case reflect.Slice:
+			if field.Type().Elem().Kind() != reflect.String {
+				continue
+			}
+			for j := 0; j < field.Len(); j++ {
+				require.False(t, needsSanitize(field.Index(j).String()),
+					"%s.%s[%d] was not sanitized by the fast path", name, rv.Type().Field(i).Name, j)
+			}
+		case reflect.Struct:
+			if rv.Type().Field(i).Anonymous {
+				assertNoDirtyStrings(t, field)
+			}
+		}
+	}
+}
+
+// The hand-written fast paths must cover every string field the reflective
+// walker covers. A new field added to either model fails here instead of
+// leaking NUL into PostgreSQL at compile time.
+func TestSanitizeFastPathCoversEveryStringField(t *testing.T) {
+	code := &IrCode{}
+	fillDirtyStrings(reflect.ValueOf(code).Elem())
+	sanitizeIrCodeRow(code)
+	assertNoDirtyStrings(t, reflect.ValueOf(code).Elem())
+
+	node := &AuditNode{}
+	fillDirtyStrings(reflect.ValueOf(node).Elem())
+	sanitizeAuditNodeRow(node)
+	assertNoDirtyStrings(t, reflect.ValueOf(node).Elem())
 }

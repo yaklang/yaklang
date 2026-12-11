@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/yaklang/gorm"
 	"github.com/yaklang/yaklang/common/consts"
+	"github.com/yaklang/yaklang/common/schema"
 )
 
 // TestSSADialectConformance runs the SSA store's dialect-sensitive statements
@@ -37,6 +38,13 @@ func TestSSADialectConformance(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.backend, func(t *testing.T) {
 			dsn := conformanceDSN(t, tt.backend, tt.env)
+			if tt.backend == "postgres" {
+				// The gate must hold on a real server: the version read needs
+				// $1 placeholders there, and a second open must issue no DDL.
+				t.Run("schema_version_reopen", func(t *testing.T) {
+					exercisePostgresSchemaVersionGate(t, dsn)
+				})
+			}
 			db := openConformanceDB(t, dsn)
 			require.Equal(t, tt.dialect, dialectOf(db))
 			runSSAConformance(t, db, tt.backend)
@@ -72,8 +80,58 @@ func openConformanceDB(t *testing.T, dsn string) *gorm.DB {
 	return db
 }
 
+// exercisePostgresSchemaVersionGate proves the gate against a real PostgreSQL
+// server rather than a dialect stub: a fresh schema is migrated once and its
+// version recorded, then a second open reads the row with $1 placeholders and
+// runs no DDL. It works in its own schema, so the shared conformance database
+// keeps its state, and drops the schema afterwards.
+func exercisePostgresSchemaVersionGate(t *testing.T, dsn string) {
+	t.Helper()
+	admin, err := gorm.Open("postgres", dsn)
+	require.NoError(t, err)
+	schemaName := "ssa_reopen_" + strings.ReplaceAll(uuid.NewString(), "-", "")
+	quoted := QuoteIdent(admin, schemaName)
+	require.NoError(t, admin.Exec("CREATE SCHEMA "+quoted).Error)
+	t.Cleanup(func() {
+		_ = admin.Exec("DROP SCHEMA IF EXISTS " + quoted + " CASCADE").Error
+		_ = admin.Close()
+	})
+	scoped := dsn
+	if strings.Contains(scoped, "?") {
+		scoped += "&search_path=" + schemaName
+	} else {
+		scoped += "?search_path=" + schemaName
+	}
+
+	first, err := consts.CreateSSAProjectDatabaseRaw(scoped)
+	require.NoError(t, err, "the first open must migrate a fresh PostgreSQL schema")
+	satisfied, err := schema.SchemaVersionSatisfied(first, schema.KEY_SCHEMA_SSA_DATABASE)
+	require.NoError(t, err, "the version read must use the PostgreSQL placeholder form")
+	require.True(t, satisfied, "the first open must record the current version")
+	// A table this build creates is the observable part of AutoMigrate. The
+	// gate skips it, so a dropped table stays missing on the next open.
+	require.NoError(t, first.Exec("DROP TABLE "+QuoteIdent(first, TableIrNamePool)).Error)
+	require.NoError(t, first.Close())
+
+	second, err := consts.CreateSSAProjectDatabaseRaw(scoped)
+	require.NoError(t, err, "the second open must read the version row")
+	t.Cleanup(func() { _ = second.Close() })
+	require.False(t, second.HasTable(TableIrNamePool),
+		"a store at the current version must not run AutoMigrate")
+	satisfied, err = schema.SchemaVersionSatisfied(second, schema.KEY_SCHEMA_SSA_DATABASE)
+	require.NoError(t, err)
+	require.True(t, satisfied)
+}
+
 func runSSAConformance(t *testing.T, db *gorm.DB, backend string) {
 	t.Helper()
+	// The open migrated this store (or found it current) and had to record the
+	// version. A store whose version write failed keeps migrating on every open,
+	// so assert the row here instead of leaving that failure in a log line.
+	satisfied, err := schema.SchemaVersionSatisfied(db, schema.KEY_SCHEMA_SSA_DATABASE)
+	require.NoError(t, err, "%s: read the stored schema version", backend)
+	require.True(t, satisfied, "%s: the open must record the current schema version", backend)
+
 	program := "dialect-conformance-" + uuid.NewString()
 	t.Cleanup(func() {
 		if err := DeleteProgramChecked(db, program); err != nil {
@@ -83,31 +141,36 @@ func runSSAConformance(t *testing.T, db *gorm.DB, backend string) {
 
 	// The schema patches run on open; call them again to prove index
 	// maintenance is idempotent on every dialect.
-	patchIrCodeIndex(db)
-	patchIrTypeIndexes(db)
+	ensureIRIndexesForTest(t, db)
 	require.NoError(t, db.Error)
 	indexSpecs := []IndexSpec{
-		{Name: "idx_ir_codes_program_opcode", Table: TableIrCodes},
-		{Name: "idx_ir_indices_program_value", Table: TableIrIndices},
-		{Name: "idx_ir_name_pool_program_name_name", Table: TableIrNamePool},
-		{Name: "ux_ir_codes_program_code", Table: TableIrCodes},
-		{Name: "ux_ir_offsets_program_value_file_range", Table: TableIrOffsets},
-		{Name: irTypeUniqueIndex, Table: TableIrTypes},
+		{Name: irCodesProgramOpcodeIndex, Table: TableIrCodes},
+		{Name: irIndicesProgramValueIndex, Table: TableIrIndices},
+		{Name: irNamePoolProgramNameIndex, Table: TableIrNamePool},
+		{Name: irCodesUniqueIndex, Table: TableIrCodes},
+		{Name: irOffsetsUniqueIndex, Table: TableIrOffsets},
 	}
 	if backend != "dm" {
 		// installDMIRIndexes deliberately does not manage the const-pool
 		// indexes; DM keeps those tables unindexed until a dialect-specific
 		// maintenance path exists.
 		indexSpecs = append(indexSpecs,
+			IndexSpec{Name: "idx_ir_codes_program_opcode_code", Table: TableIrCodes},
 			IndexSpec{Name: irConstPoolProgramIDIndex, Table: TableIrConstPool},
 			IndexSpec{Name: irConstPoolSizeIndex, Table: TableIrConstPool},
-			IndexSpec{Name: irCodeConstIDIndex, Table: TableIrCodes},
 		)
+		// The legacy const lookup is a partial index. MySQL and DM reject that
+		// DDL and ensureIrConstIndexes skips it there by design.
+		if indexDialectFor(db).SupportsPartialIndex() {
+			indexSpecs = append(indexSpecs, IndexSpec{Name: irCodeConstIDIndex, Table: TableIrCodes})
+		}
 	}
 	for _, spec := range append(indexSpecs, irSearchIndexes()...) {
 		require.True(t, hasNamedIndex(db, spec.Table, spec.Name),
 			"%s: index %s on %s was not created", backend, spec.Name, spec.Table)
 	}
+	require.True(t, hasNamedIndex(db, TableIrTypes, irTypeUniqueIndex),
+		"%s: index %s on %s was not created", backend, irTypeUniqueIndex, TableIrTypes)
 
 	// Every dialect resolves column types through tableColumnType; a direct
 	// information_schema query here would let the catalog helper drift.
@@ -118,10 +181,16 @@ func runSSAConformance(t *testing.T, db *gorm.DB, backend string) {
 		// patchIrSourceQuotedCode logs a warning instead of failing the open;
 		// assert the column type so the ALTER TABLE is actually covered.
 		require.Equal(t, "longtext", dataType)
+		// Every bounded TEXT column can overflow: the columns whose content
+		// grows with the program (serialized relations, extra_file, source
+		// copies) are not a fixed set. Assert none survive rather than
+		// checking a hand-maintained subset.
+		remaining, err := mysqlBoundedTextColumns(db, irLongTextTables)
+		require.NoError(t, err)
+		require.Empty(t, remaining, "%s: bounded TEXT columns must be widened to LONGTEXT: %v", backend, remaining)
 	}
 
 	if backend == "sqlite" || backend == "postgres" {
-		exerciseOffsetsIndexUpgrade(t, db)
 		exerciseRedundantIndexPrune(t, db)
 	}
 
@@ -271,6 +340,70 @@ func runSSAConformance(t *testing.T, db *gorm.DB, backend string) {
 	nativeType := GetIrTypeItemById(db, program, 1)
 	require.NotNil(t, nativeType)
 	require.Equal(t, "second", nativeType.String)
+
+	// MySQL TEXT stops at 64 KiB in strict mode and rejects the row with
+	// `Data too long for column 'string'`. One string constant above that
+	// limit must survive the const pool, the IR row and the type row.
+	largeText := "conformance-large-" + strings.Repeat("y", 70*1024)
+	largeConstID := InternIrConst(program, IrConstKindString, largeText)
+	require.NotZero(t, largeConstID)
+	require.NoError(t, GetIrConstPool(program).Flush(db))
+	largeValue := GetIrConstValue(db, program, largeConstID)
+	require.NotNil(t, largeValue)
+	require.Equal(t, largeText, largeValue.Text)
+
+	require.NoError(t, SaveIrCodeBatch(db, []*IrCode{{
+		ProgramName: program,
+		CodeID:      3,
+		Opcode:      1,
+		ConstID:     largeConstID,
+		String:      largeText,
+	}}))
+	largeCode := nativeGetIrCodeItemById(db, program, 3)
+	require.NotNil(t, largeCode)
+	require.Equal(t, largeText, largeCode.String)
+
+	require.NoError(t, SaveIrTypeBatch(db, []*IrType{{
+		ProgramName:      program,
+		TypeId:           2,
+		String:           largeText,
+		ExtraInformation: largeText,
+	}}))
+	largeType := GetIrTypeItemById(db, program, 2)
+	require.NotNil(t, largeType)
+	require.Equal(t, largeText, largeType.String)
+	require.Equal(t, largeText, largeType.ExtraInformation)
+
+	// The bounded TEXT columns are not limited to source text: every serialized
+	// relation grows with the program. 20k int64 values are far more than
+	// 64 KiB of JSON and used to abort the flush on MySQL (Error 1406) for
+	// Apache OFBiz. Program metadata carries the file index the same way.
+	bigPointer := make(Int64Slice, 0, 20000)
+	for i := 0; i < 20000; i++ {
+		bigPointer = append(bigPointer, int64(i))
+	}
+	bigPairs := make(Int64Map, 0, 20000)
+	for i := 0; i < 20000; i++ {
+		bigPairs = append(bigPairs, item[int64]{int64(i), int64(i + 1)})
+	}
+	require.NoError(t, SaveIrCodeBatch(db, []*IrCode{{
+		ProgramName:       program,
+		CodeID:            4,
+		Opcode:            1,
+		Pointer:           bigPointer,
+		ObjectMemberPairs: bigPairs,
+	}}))
+	relationCode := nativeGetIrCodeItemById(db, program, 4)
+	require.NotNil(t, relationCode)
+	require.Len(t, relationCode.Pointer, len(bigPointer))
+	require.Len(t, relationCode.ObjectMemberPairs, len(bigPairs))
+
+	var metadataProgram IrProgram
+	require.NoError(t, db.Where("program_name = ?", program).First(&metadataProgram).Error)
+	metadataProgram.ExtraFile = StringMap{"big": strings.Repeat("z", 70*1024)}
+	require.NoError(t, db.Save(&metadataProgram).Error)
+	require.NoError(t, db.Where("program_name = ?", program).First(&metadataProgram).Error)
+	require.Len(t, metadataProgram.ExtraFile["big"], 70*1024)
 
 	// Name pool: reserveNamePoolID issues the quoted MAX(name_id) query.
 	cache := NewNameCache(program, true)
@@ -442,29 +575,6 @@ func exerciseLegacyConstPath(t *testing.T, db *gorm.DB, program string) {
 	require.Equal(t, []int64{77}, ids)
 }
 
-// exerciseOffsetsIndexUpgrade starts from the pre-COALESCE index definition and
-// proves both SQLite and PostgreSQL rewrite it instead of leaving it in place.
-func exerciseOffsetsIndexUpgrade(t *testing.T, db *gorm.DB) {
-	t.Helper()
-	const indexName = "ux_ir_offsets_program_value_file_range"
-	require.NoError(t, db.Exec("DROP INDEX IF EXISTS "+QuoteIdent(db, indexName)).Error)
-	require.NoError(t, EnsureIndex(db, IndexSpec{
-		Name:    indexName,
-		Table:   TableIrOffsets,
-		Columns: []string{"program_name", "value_id", "file_hash", "start_offset", "end_offset", "variable_name"},
-		Unique:  true,
-	}))
-
-	ddl, ok := namedIndexDefinition(db, TableIrOffsets, indexName)
-	require.True(t, ok)
-	require.NotContains(t, strings.ToUpper(ddl), "COALESCE")
-
-	ensureUniqueIrOffsetsIndex(db)
-	ddl, ok = namedIndexDefinition(db, TableIrOffsets, indexName)
-	require.True(t, ok)
-	require.Contains(t, strings.ToUpper(ddl), "COALESCE")
-}
-
 // exerciseRedundantIndexPrune installs one index the maintenance pass considers
 // redundant and verifies it is actually dropped, not only skipped by HasIndex.
 func exerciseRedundantIndexPrune(t *testing.T, db *gorm.DB) {
@@ -477,7 +587,7 @@ func exerciseRedundantIndexPrune(t *testing.T, db *gorm.DB) {
 	}))
 	require.True(t, hasNamedIndex(db, TableIrCodes, indexName))
 
-	patchIrCodeIndex(db)
+	ensureIRIndexesForTest(t, db)
 	require.False(t, hasNamedIndex(db, TableIrCodes, indexName))
 }
 
@@ -490,9 +600,14 @@ func exerciseAuditNativeReads(t *testing.T, db *gorm.DB, program string) {
 		AuditNodeStatus: AuditNodeStatus{ProgramName: program},
 		NodeID:          nodeID,
 	}).Error)
+	// TmpValue is source-derived text. PostgreSQL rejects NUL at the wire
+	// protocol level, so the BeforeSave hook must strip it before the row is
+	// sent; a NUL here used to abort the whole audit-node batch.
 	require.NoError(t, db.Create(&AuditNode{
 		AuditNodeStatus: AuditNodeStatus{ProgramName: program},
 		NodeID:          targetID,
+		TmpValue:        "tmp\x00value",
+		VerboseName:     "verbose\x00name",
 	}).Error)
 	require.NoError(t, db.Create(&AuditEdge{
 		ProgramName:   program,
@@ -500,8 +615,14 @@ func exerciseAuditNativeReads(t *testing.T, db *gorm.DB, program string) {
 		ToNode:        targetID,
 		EdgeType:      EdgeType_Predecessor,
 		AnalysisStep:  3,
-		AnalysisLabel: "call",
+		AnalysisLabel: "call\x00label",
 	}).Error)
+
+	targetNode, err := nativeGetAuditNodeById(db, targetID)
+	require.NoError(t, err)
+	require.NotNil(t, targetNode)
+	require.Equal(t, "tmpvalue", targetNode.TmpValue)
+	require.Equal(t, "verbosename", targetNode.VerboseName)
 
 	node, err := nativeGetAuditNodeById(db, nodeID)
 	require.NoError(t, err)
@@ -520,4 +641,5 @@ func exerciseAuditNativeReads(t *testing.T, db *gorm.DB, program string) {
 	require.Len(t, edges, 1)
 	require.Equal(t, targetID, edges[0].ToNode)
 	require.Equal(t, int64(3), edges[0].AnalysisStep)
+	require.Equal(t, "calllabel", edges[0].AnalysisLabel)
 }

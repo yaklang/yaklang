@@ -30,7 +30,7 @@ func TestSQLiteHotLookupIndexPlans(t *testing.T) {
 		seeks   []string
 	}{
 		{"scope", scopeLookupSQL(true), []any{"p", "s"}, []string{"program_name=? AND scope_name=?", "scope_name=? AND variable_id=?"}},
-		{"offset by file", "SELECT * FROM ir_offsets WHERE end_offset <= ? AND file_hash = ? AND deleted_at IS NULL", []any{4, "h"}, []string{"file_hash=?"}},
+		{"offset by file", "SELECT * FROM " + TableIrOffsets + " WHERE end_offset <= ? AND file_hash = ? AND deleted_at IS NULL", []any{4, "h"}, []string{"file_hash=?"}},
 		{"source by hash", "SELECT * FROM ir_sources WHERE source_code_hash = ?", []any{"h"}, []string{"source_code_hash=?"}},
 		{"source path", "SELECT * FROM ir_sources WHERE folder_path = ? AND file_name = ?", []any{"/p/", "f"}, []string{"folder_path=? AND file_name=?"}},
 		{"const pool", "SELECT c.code_id FROM ir_const_pool_v1 p JOIN ir_codes c ON c.const_id=p.const_id AND c.program_name=p.program_name WHERE p.program_name=? AND p.const_id=? AND c.const_id<>0 AND c.deleted_at IS NULL", []any{"p", 2}, []string{"ux_ir_const_pool_program_const", "idx_ir_codes_program_const", "program_name=? AND const_id=?"}},

@@ -239,7 +239,7 @@ func (s *indexStore) programLabel() string {
 // that some row below an id was written, never that this particular name was.
 // A forgotten key therefore turns a re-registration into a duplicate
 // ir_indices_v1 row (the table has no UNIQUE key) or into a failed
-// ir_offsets UNIQUE insert, and an old id really does gain new names: a Java
+// ir_offsets_v2 UNIQUE insert, and an old id really does gain new names: a Java
 // pre-handler allocates a local first and registers its name while the AST is
 // built, which can land after a mid-batch release.
 func (s *indexStore) ReleaseSettled(programName string) int {

@@ -12,7 +12,7 @@ import (
 // the index or offset dedup keys: those are the only record that a
 // relationship reached the saver, and an old id can still gain a new name.
 // ir_indices_v1 has no UNIQUE key (a forgotten key inserts a duplicate row)
-// and ir_offsets has one (a forgotten key fails the insert).
+// and ir_offsets_v2 has one (a forgotten key fails the insert).
 func TestReleaseSettledDropsResidentMembershipOnly(t *testing.T) {
 	prog := newResidentDeltaProgram(t)
 	defer closeUnsavedFlushFixture(t, prog)()

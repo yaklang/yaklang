@@ -8,6 +8,7 @@ import (
 
 	"github.com/yaklang/gorm"
 	"github.com/yaklang/yaklang/common/log"
+	"github.com/yaklang/yaklang/common/schema"
 	"github.com/yaklang/yaklang/common/utils"
 )
 
@@ -94,7 +95,7 @@ func applySQLiteLargeDBTune(db *gorm.DB, level sqliteLargeDBTuneLevel) {
 // writes several gigabytes into it. Every dirty page then has to leave the
 // cache, which turns the per-batch flush into random writes.
 func TuneSQLiteBulkWrite(db *gorm.DB) bool {
-	if db == nil {
+	if !schema.IsSQLite(db) {
 		return false
 	}
 	applySQLiteLargeDBTune(db, sqliteLargeDBTune256M)
@@ -111,7 +112,7 @@ func TuneSQLiteBulkWrite(db *gorm.DB) bool {
 // TuneSQLiteByDatabaseFileSize raises cache/mmap for large project databases to reduce slow inserts.
 // Returns true when PRAGMAs were applied and logged; false when skipped (below threshold or same tier as last time).
 func TuneSQLiteByDatabaseFileSize(db *gorm.DB, pureDBPath string) bool {
-	if db == nil || pureDBPath == "" {
+	if !schema.IsSQLite(db) || pureDBPath == "" {
 		return false
 	}
 	size := sqliteDatabaseOnDiskBytes(pureDBPath)

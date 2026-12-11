@@ -217,7 +217,7 @@ func (c *Config) compileMode() compileMode {
 
 // cleanupProgramBeforeCompile clears programName's old IR rows before a full
 // compile re-inserts under the same name: the UNIQUE indexes on
-// ir_codes/ir_offsets otherwise reject the re-inserted rows (e.g.
+// ir_codes/ir_offsets_v2 otherwise reject the re-inserted rows (e.g.
 // recompiling the same program twice in the risk-disposal inheritance test;
 // mirrors the delete-then-insert contract documented in SaveIrOffsetBatch).
 // forced (an explicit recompile) always clears; a plain compile only clears

@@ -3,13 +3,13 @@ package ssadb
 import (
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
 	"github.com/yaklang/gorm"
 	"github.com/yaklang/yaklang/common/consts"
 	"github.com/yaklang/yaklang/common/schema"
-	"github.com/yaklang/yaklang/common/utils/damenggorm"
 	"github.com/yaklang/yaklang/common/yak/ssa/reportstore"
 )
 
@@ -54,88 +54,198 @@ var SSAProjectTables = []any{
 
 func init() {
 	schema.RegisterDatabaseSchema(schema.KEY_SCHEMA_SSA_DATABASE, SSAProjectTables...)
-	schema.RegisterDatabasePatch(schema.KEY_SCHEMA_SSA_DATABASE, patchIrSourceQuotedCode)
-	schema.RegisterDatabasePatch(schema.KEY_SCHEMA_SSA_DATABASE, patchIrCodeIndex)
-	schema.RegisterDatabasePatch(schema.KEY_SCHEMA_SSA_DATABASE, patchIrTypeIndexes)
+	// A store whose version already matches this build needs neither patch:
+	// the tables, indexes and column types are what this build writes.
+	schema.RegisterDatabaseSchemaVersion(schema.KEY_SCHEMA_SSA_DATABASE, schema.DatabaseSchemaVersion{
+		Current: currentIRSchemaVersion,
+		Read:    readIRSchemaVersion,
+		Write:   writeIRSchemaVersion,
+	})
+	schema.RegisterDatabasePatchChecked(schema.KEY_SCHEMA_SSA_DATABASE, ensureMySQLLongTextColumns)
+	// Memory facts are derived from the IR and written again by every compile.
+	// Stores written by the previous engine can hold rows the old write path
+	// inserted more than once; collapse them before the required unique key is
+	// installed, or every such store fails to open.
+	schema.RegisterDatabasePatchChecked(schema.KEY_SCHEMA_SSA_DATABASE, dedupeIRMemFacts)
+	// A table without its upsert conflict target cannot accept writes at all,
+	// so a missing key is reported through ErrRequiredSchemaPatch and the open
+	// fails instead of leaving a database that breaks late in a compile.
+	schema.RegisterDatabasePatchChecked(schema.KEY_SCHEMA_SSA_DATABASE, ensureIRIndexes)
 	// gorm.Open copies gorm.DefaultCallback exactly once and never re-reads
 	// it, so the timing callbacks have to be on the default before the SSA
 	// database opens. Importing ssadb is what triggers the open.
 	EnsureDBOpCallbacks(nil)
 }
 
-// patchIrSourceQuotedCode patches the QuotedCode column type based on database dialect
-// MySQL: use LONGTEXT for large text storage (up to 4GB)
-// PostgreSQL: use TEXT (unlimited length)
-// SQLite: use TEXT (supports up to 2GB, no modification needed)
-func patchIrSourceQuotedCode(db *gorm.DB) {
-	if !db.HasTable(TableIrSources) {
-		return
-	}
-
-	dialect := db.Dialect().GetName()
-	switch dialect {
-	case "mysql":
-		// For MySQL, change TEXT to LONGTEXT to support larger source files
-		// TEXT in MySQL is limited to ~64KB, but LONGTEXT can store up to 4GB
-		err := nativeExec(db, "ALTER TABLE "+QuoteIdent(db, TableIrSources)+" MODIFY COLUMN "+QuoteIdent(db, "quoted_code")+" LONGTEXT")
-		if err != nil {
-			log.Warnf("failed to modify %s.quoted_code to LONGTEXT for MySQL: %v", TableIrSources, err)
-		} else {
-			log.Infof("MySQL: %s.quoted_code column type changed to LONGTEXT", TableIrSources)
-		}
-	case "postgres", "postgresql":
-		// PostgreSQL TEXT type already supports unlimited length, no modification needed
-		log.Debugf("PostgreSQL: %s.quoted_code uses TEXT type (unlimited length)", TableIrSources)
-	case "sqlite3", "sqlite":
-		// SQLite TEXT type supports up to 2GB (SQLITE_MAX_LENGTH), no modification needed
-		log.Debugf("SQLite: %s.quoted_code uses TEXT type (up to 2GB)", TableIrSources)
-	default:
-		// For other databases, use default TEXT type
-		log.Debugf("Database dialect %s: using default TEXT type for %s.quoted_code", dialect, TableIrSources)
-	}
+// irLongTextTables are the MySQL tables that hold compiler-rendered content.
+// GORM turns a `type:text` tag into MySQL TEXT (65,535 bytes, dialect_mysql.go
+// DataTypeOf), and MySQL in strict mode rejects a longer value with
+// `Error 1406 (22001): Data too long for column ...`; one rejected row aborts
+// the whole instruction flush.
+//
+// A hand-maintained column list kept missing writers: compiling Apache OFBiz
+// (19,743 files) overflowed ir_programs.extra_file, ir_codes.pointer and
+// ir_codes.object_member_pairs, none of which the original seven-column list
+// covered. Every text column in these tables can grow with the program
+// (serialized []int64 relations, JSON metadata, source copies), so the patch
+// widens all of them instead of tracking individual writers.
+var irLongTextTables = []string{
+	TableIrPrograms,
+	TableIrSources,
+	TableIrCodes,
+	TableIrConsts,
+	TableIrConstPool,
+	TableIrTypes,
+	TableIrOffsets,
+	TableIrIndices,
+	TableIrNamePool,
+	TableIrMemObjects,
+	TableIrMemOps,
+	TableIrAliasEdges,
+	TableAuditResults,
+	TableAuditNodes,
+	TableAuditEdges,
 }
 
-// doSSAPatch 添加数据库索引以优化查询性能
-func patchIrCodeIndex(db *gorm.DB) {
-	if damenggorm.IsDM(db) {
-		if err := installDMIRIndexes(db); err != nil {
-			db.AddError(err)
+// boundedMySQLTextTypes are MySQL's text types smaller than LONGTEXT: TEXT is
+// 65,535 bytes, and tinytext/mediumtext are bounded as well.
+var boundedMySQLTextTypes = []string{"text", "tinytext", "mediumtext"}
+
+// mysqlBoundedTextColumns returns the (table, column) pairs in tables whose
+// type is one of MySQL's bounded text types. One catalog read covers every
+// table, so an upgraded store pays a single query instead of one per column.
+func mysqlBoundedTextColumns(db *gorm.DB, tables []string) ([][2]string, error) {
+	tablePlaceholders := strings.TrimSuffix(strings.Repeat("?, ", len(tables)), ", ")
+	typePlaceholders := strings.TrimSuffix(strings.Repeat("?, ", len(boundedMySQLTextTypes)), ", ")
+	args := make([]any, 0, len(tables)+len(boundedMySQLTextTypes))
+	for _, table := range tables {
+		args = append(args, table)
+	}
+	for _, dataType := range boundedMySQLTextTypes {
+		args = append(args, dataType)
+	}
+	rows, err := nativeQueryContextDB(db, nil,
+		`SELECT TABLE_NAME, COLUMN_NAME FROM information_schema.COLUMNS
+		 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN (`+tablePlaceholders+`)
+		 AND DATA_TYPE IN (`+typePlaceholders+`)`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("read column types before widening to LONGTEXT: %w", err)
+	}
+	defer rows.Close()
+	var columns [][2]string
+	for rows.Next() {
+		var table, column string
+		if err := rows.Scan(&table, &column); err != nil {
+			return nil, fmt.Errorf("read column types before widening to LONGTEXT: %w", err)
 		}
-		return
+		columns = append(columns, [2]string{table, column})
 	}
-	if !db.HasTable(TableIrCodes) {
-		return
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read column types before widening to LONGTEXT: %w", err)
 	}
+	return columns, nil
+}
 
-	// 为 ir_codes 表添加复合索引 (program_name, code_id)
-	// 这是最常见的查询模式: WHERE program_name = ? AND code_id IN (...)
-	indexSpecs := []IndexSpec{
-		// composite index for program+opcode lookups
-		{Name: "idx_ir_codes_program_opcode", Table: TableIrCodes, Columns: []string{"program_name", "opcode"}},
-		// 为 ir_indices 表添加复合索引以优化常见查询
-		{Name: "idx_ir_indices_program_value", Table: TableIrIndices, Columns: []string{"program_name", "value_id"}},
-		{Name: "idx_ir_name_pool_program_name_name", Table: TableIrNamePool, Columns: []string{"program_name", "name"}},
+// ensureMySQLLongTextColumns widens every bounded text column in
+// irLongTextTables to LONGTEXT. SQLite and PostgreSQL TEXT are unbounded, so
+// this is MySQL-only. The failure is reported, not fatal: the store still reads
+// and writes short values, and the schema version stays unmarked so the next
+// open retries the widening.
+func ensureMySQLLongTextColumns(db *gorm.DB) error {
+	if dialectOf(db) != sqlDialectMySQL {
+		return nil
 	}
+	columns, err := mysqlBoundedTextColumns(db, irLongTextTables)
+	if err != nil {
+		return err
+	}
+	// Group the columns by table and widen them in one ALTER. MySQL copies the
+	// table for a TEXT -> LONGTEXT change, so one statement per column would
+	// rebuild ir_codes once per relation column; an OFBiz-sized store
+	// (4 GB ir_codes) would pay ~20 full rebuilds during a single upgrade.
+	byTable := map[string][]string{}
+	tables := make([]string, 0, len(columns))
+	for _, column := range columns {
+		if _, ok := byTable[column[0]]; !ok {
+			tables = append(tables, column[0])
+		}
+		byTable[column[0]] = append(byTable[column[0]], column[1])
+	}
+	sort.Strings(tables)
+	var failures []error
+	for _, table := range tables {
+		names := byTable[table]
+		sort.Strings(names)
+		clauses := make([]string, 0, len(names))
+		for _, name := range names {
+			clauses = append(clauses, "MODIFY COLUMN "+QuoteIdent(db, name)+" LONGTEXT")
+		}
+		ddl := "ALTER TABLE " + QuoteIdent(db, table) + " " + strings.Join(clauses, ", ")
+		if err := nativeExec(db, ddl); err != nil {
+			failures = append(failures, fmt.Errorf("widen %s text columns to LONGTEXT: %w", table, err))
+			continue
+		}
+		log.Infof("MySQL: %s text columns changed to LONGTEXT: %s", table, strings.Join(names, ", "))
+	}
+	return errors.Join(failures...)
+}
 
-	for _, spec := range append(indexSpecs, irSearchIndexes()...) {
-		if err := EnsureIndex(db, spec); err != nil {
-			log.Warnf("failed to add index %s: %v", spec.Name, err)
+// irMemFactUniqueKeys names the derived memory-fact tables and the key their
+// required unique index enforces. Every row is a compiler fact, so a key means
+// the same fact; duplicates are an artifact of the legacy append-only write
+// path, not user data.
+var irMemFactUniqueKeys = []struct {
+	table string
+	keys  []string
+}{
+	{TableIrMemObjects, []string{"program_name", "object_id"}},
+	{TableIrMemOps, []string{"program_name", "site_id", "op_kind", "arg_ordinal"}},
+	{TableIrAliasEdges, []string{"program_name", "dst_id", "src_id", "edge_kind", "const_offset"}},
+}
+
+// dedupeIRMemFacts collapses duplicate rows in the derived memory-fact tables.
+//
+// Before the upsert path existed the engine inserted mem facts without a
+// conflict target, so a store written by main can hold the same
+// (program_name, object_id) more than once: compiling the 8 MB xxl-job project
+// with main produces 2,098 object rows for 1,986 distinct keys. The PR makes
+// these keys required, and a required key that cannot be built refuses the open;
+// without this step every such store is unopenable after the upgrade.
+//
+// The rows are derived: the next compile rewrites them through the upsert
+// path, and MemFactsSchemaVersion already makes readers treat a program without
+// the current fact version as uncovered. The IR tables (ir_types_v2,
+// ir_offsets_v2) keep the stricter rule and are never deduplicated here.
+func dedupeIRMemFacts(db *gorm.DB) error {
+	if db == nil || db.Dialect() == nil {
+		return nil
+	}
+	var failures []error
+	for _, target := range irMemFactUniqueKeys {
+		if !db.HasTable(target.table) {
+			continue
+		}
+		groupBy := make([]string, 0, len(target.keys))
+		for _, key := range target.keys {
+			groupBy = append(groupBy, QuoteIdent(db, key))
+		}
+		// The derived table wraps the aggregate because MySQL refuses to delete
+		// from a table the subquery reads; SQLite and PostgreSQL accept it too.
+		query := "DELETE FROM " + QuoteIdent(db, target.table) +
+			" WHERE " + QuoteIdent(db, "id") + " NOT IN (" +
+			"SELECT keep_id FROM (SELECT MAX(" + QuoteIdent(db, "id") + ") AS keep_id" +
+			" FROM " + QuoteIdent(db, target.table) +
+			" GROUP BY " + strings.Join(groupBy, ", ") + ") AS keepers)"
+		result := db.Exec(query)
+		if result.Error != nil {
+			failures = append(failures, fmt.Errorf("collapse duplicate %s rows: %w", target.table, result.Error))
+			continue
+		}
+		if result.RowsAffected > 0 {
+			log.Infof("SSA database: collapsed %d duplicate rows in %s before installing its unique key", result.RowsAffected, target.table)
 		}
 	}
-
-	// Add UNIQUE constraint on (program_name, code_id) to prevent
-	// duplicate instruction INSERTs from race conditions in the async
-	// persist pipeline. This is a hard database invariant.
-	ensureUniqueIrCodesProgramCodeIndex(db)
-	ensureUniqueIrOffsetsIndex(db)
-	ensureIrConstIndexes(db)
-	ensureIrMemIndexes(db)
-
-	// Supported SQLite and PostgreSQL databases shed these redundant indexes
-	// without rewriting rows. Other dialects keep their legacy indexes until a
-	// dialect-specific drop path is available.
-	pruneRedundantIRIndexes(db)
-
+	return errors.Join(failures...)
 }
 
 // irCodeConstLookupIndex is the legacy covering lookup for ConstType searches.
@@ -147,41 +257,6 @@ func patchIrCodeIndex(db *gorm.DB) {
 // in constLookupSQL matches these literals; a bound opcode or const_type
 // parameter makes SQLite ignore this index.
 const irCodeConstLookupIndex = "idx_ir_codes_const_lookup"
-
-// hasNamedIndex asks the dialect whether an index exists. db.New() clears a
-// program_name row scope while keeping the current connection.
-func hasNamedIndex(db *gorm.DB, table, index string) bool {
-	if db == nil || db.Dialect() == nil {
-		return false
-	}
-	return db.New().Dialect().HasIndex(table, index)
-}
-
-// namedIndexDefinition returns the stored CREATE INDEX text for dialects whose
-// catalog is readable. SQLite keeps it in sqlite_master; PostgreSQL exposes it
-// through pg_indexes. MySQL and DM have no portable equivalent, so callers
-// fall back to HasIndex and leave an existing index untouched.
-func namedIndexDefinition(db *gorm.DB, table, index string) (string, bool) {
-	if db == nil || db.Dialect() == nil {
-		return "", false
-	}
-	var query string
-	switch dialectOf(db) {
-	case sqlDialectSQLite:
-		query = `SELECT sql FROM sqlite_master WHERE type = 'index' AND tbl_name = ? AND name = ?`
-	case sqlDialectPostgres:
-		query = `SELECT indexdef FROM pg_indexes WHERE schemaname = current_schema() AND tablename::text = ? AND indexname::text = ?`
-	default:
-		return "", false
-	}
-	var ddl string
-	row := nativeQueryRowContext(db, nil, query, table, index)
-	if row == nil {
-		return "", false
-	}
-	err := row.Scan(&ddl)
-	return ddl, err == nil && strings.TrimSpace(ddl) != ""
-}
 
 // tableColumnType is the catalog read used by migrations and conformance
 // checks. Callers must not query sqlite_master, pg_indexes, information_schema
@@ -231,81 +306,6 @@ func tableColumnType(db *gorm.DB, table, column string) (string, bool) {
 		return "", false
 	}
 	return strings.ToLower(strings.TrimSpace(columnType)), true
-}
-
-// ensureUniqueIrCodesProgramCodeIndex creates a UNIQUE INDEX on
-// (program_name, code_id) for the ir_codes table.
-//
-// Duplicate rows from a legacy database are deliberately left in place: if
-// they exist, CREATE UNIQUE INDEX fails and the error is logged. Deleting rows
-// automatically would hide the write bug that produced them and discard data
-// an operator may still need to inspect.
-func ensureUniqueIrCodesProgramCodeIndex(db *gorm.DB) {
-	if !db.HasTable(TableIrCodes) {
-		return
-	}
-
-	indexName := "ux_ir_codes_program_code"
-	existed := hasNamedIndex(db, TableIrCodes, indexName)
-	spec := IndexSpec{
-		Name:    indexName,
-		Table:   TableIrCodes,
-		Columns: []string{"program_name", "code_id"},
-		Unique:  true,
-	}
-	if err := EnsureIndex(db, spec); err != nil {
-		log.Errorf("[unique-constraint] failed to create UNIQUE INDEX %s: %v", indexName, err)
-	} else if !existed {
-		log.Infof("[unique-constraint] created UNIQUE INDEX %s on ir_codes (program_name, code_id)", indexName)
-	}
-}
-
-// ensureUniqueIrOffsetsIndex creates a UNIQUE INDEX for ir_offsets that treats
-// NULL variable names as empty strings. This prevents duplicate offset INSERTs.
-//
-// If an older non-COALESCE index with the same name exists, it is dropped and
-// recreated with COALESCE. Duplicate rows from a legacy database are left in
-// place; index creation then fails and the error is logged instead of deleting
-// rows.
-func ensureUniqueIrOffsetsIndex(db *gorm.DB) {
-	if !db.HasTable(TableIrOffsets) {
-		return
-	}
-
-	indexName := "ux_ir_offsets_program_value_file_range"
-
-	// SQLite and PostgreSQL expose the stored index definition, so a legacy
-	// non-COALESCE index can be recognized and upgraded. Other dialects ask
-	// HasIndex once and, if it is absent, create the COALESCE form directly.
-	if ddl, ok := namedIndexDefinition(db, TableIrOffsets, indexName); ok {
-		if strings.Contains(strings.ToUpper(ddl), "COALESCE") {
-			return // already the COALESCE version
-		}
-		log.Infof("[unique-constraint] dropping old non-COALESCE index %s to upgrade", indexName)
-		if err := nativeExec(db, "DROP INDEX IF EXISTS "+QuoteIdent(db, indexName)); err != nil {
-			log.Errorf("[unique-constraint] failed to drop old index %s: %v", indexName, err)
-			return
-		}
-	} else if hasNamedIndex(db, TableIrOffsets, indexName) {
-		return
-	}
-
-	existed := hasNamedIndex(db, TableIrOffsets, indexName)
-	spec := IndexSpec{
-		Name:        indexName,
-		Table:       TableIrOffsets,
-		Columns:     []string{"program_name", "value_id", "file_hash", "start_offset", "end_offset"},
-		Expressions: []string{"COALESCE(" + QuoteIdent(db, "variable_name") + ", '')"},
-		Unique:      true,
-		// MySQL counts program_name and file_hash as VARCHAR(255); with the
-		// COALESCE expression the full key would exceed the 3072-byte limit.
-		Prefixes: map[string]int{"program_name": 191, "file_hash": 64},
-	}
-	if err := EnsureIndex(db, spec); err != nil {
-		log.Errorf("[unique-constraint] failed to create UNIQUE INDEX %s: %v", indexName, err)
-	} else if !existed {
-		log.Infof("[unique-constraint] created UNIQUE INDEX %s on ir_offsets (program_name, value_id, file_hash, start_offset, end_offset, COALESCE(variable_name, ''))", indexName)
-	}
 }
 
 func GetDB() *gorm.DB {
@@ -426,10 +426,40 @@ func deleteOptionalProgramRows(db *gorm.DB, table, condition string, args ...any
 	return err
 }
 
-// isMissingTableError reports the stable "this schema has no such table" case.
-// It is not transient, so a retry loop must not spend its backoff on it.
+// isMissingTableError reports the stable "this schema has no such table" case
+// from every supported dialect. It is not transient, so a retry loop must not
+// spend its backoff on it. Match the relation/table form, not a bare "does not
+// exist": a missing column is a schema bug that must keep its original error.
 func isMissingTableError(err error) bool {
-	return err != nil && strings.Contains(err.Error(), "no such table")
+	if err == nil {
+		return false
+	}
+	message := strings.ToLower(err.Error())
+	switch {
+	case strings.Contains(message, "no such table"): // SQLite
+		return true
+	case strings.Contains(message, "42p01"): // PostgreSQL SQLSTATE undefined_table
+		return true
+	case strings.Contains(message, `relation "`) && strings.Contains(message, "does not exist"): // PostgreSQL
+		return true
+	case strings.Contains(message, "error 1146"): // MySQL ER_NO_SUCH_TABLE
+		return true
+	case strings.Contains(message, "table") && strings.Contains(message, "doesn't exist"): // MySQL text form
+		return true
+	case strings.Contains(message, "error -2106"): // DM invalid table or view name
+		return true
+	default:
+		return false
+	}
+}
+
+// dropIndex uses the dialect's DROP INDEX syntax. MySQL rejects the
+// IF EXISTS modifier, so it removes the index through ALTER TABLE.
+func dropIndex(db *gorm.DB, table, index string) error {
+	if dialectOf(db) == sqlDialectMySQL {
+		return nativeExec(db, "ALTER TABLE "+QuoteIdent(db, table)+" DROP INDEX "+QuoteIdent(db, index))
+	}
+	return nativeExec(db, "DROP INDEX IF EXISTS "+QuoteIdent(db, index))
 }
 
 func deleteProgramRows(db *gorm.DB, table, condition string, args ...any) error {
@@ -473,7 +503,7 @@ var redundantIRIndexes = []struct{ table, index string }{
 	{TableIrCodes, "idx_ir_codes_version"},                // version lives on ir_programs
 	{TableIrCodes, "idx_ir_codes_program_compile_hash"},   // never a predicate
 	{TableIrCodes, "idx_ir_codes_const_type"},             // const lookups use idx_ir_codes_const_lookup
-	{TableIrOffsets, "idx_ir_offsets_program_name"},       // ux_ir_offsets_program_value_file_range prefix
+	{TableIrOffsets, "idx_ir_offsets_program_name"},       // ux_ir_offsets_v2_program_value_file_range prefix
 	{TableIrOffsets, "idx_ir_offsets_value_id"},           // the same UNIQUE index covers (program_name, value_id)
 	{TableIrOffsets, "idx_ir_offsets_start_offset"},       // never a predicate
 	{TableIrIndices, "idx_ir_indices_v1_program_name"},    // idx_ir_indices_program_value is (program_name, value_id)
@@ -493,6 +523,11 @@ var redundantIRIndexes = []struct{ table, index string }{
 	// GetScope is the only scope_name reader and it is dead code
 	// (GetScopeFromIrScopeName returns "not implemented").
 	{TableIrIndices, "idx_ir_indices_v1_scope_name"},
+	// idx_ir_codes_program_code duplicates ux_ir_codes_program_code exactly:
+	// same two columns, same order. Production served 23,628,585 lookups through
+	// the unique index and 474 through this copy, which still costs 5,073 MB of
+	// disk and one btree insert per written row.
+	{TableIrCodes, "idx_ir_codes_program_code"},
 	// Scoped covering indexes serve these name lookups.
 	{TableIrIndices, "idx_ir_indices_v1_variable_id"},
 	{TableIrIndices, "idx_ir_indices_v1_class_id"},
@@ -511,8 +546,7 @@ func pruneRedundantIRIndexes(db *gorm.DB) {
 	if db == nil || db.Dialect() == nil {
 		return
 	}
-	dialect := db.Dialect().GetName()
-	if dialect != "sqlite3" && dialect != "sqlite" && dialect != "postgres" && dialect != "postgresql" {
+	if !indexDialectFor(db).SupportsIndexPruning() {
 		return
 	}
 	dropped := 0
@@ -528,19 +562,5 @@ func pruneRedundantIRIndexes(db *gorm.DB) {
 	}
 	if dropped > 0 {
 		log.Infof("[ir-index-prune] removed %d redundant IR indexes", dropped)
-	}
-}
-
-// patchIrTypeIndexes installs the UNIQUE key the type writes conflict on.
-func patchIrTypeIndexes(db *gorm.DB) {
-	if db == nil || db.Dialect() == nil {
-		return
-	}
-	if damenggorm.IsDM(db) {
-		// installDMIRIndexes creates this key for the DM dialect.
-		return
-	}
-	if err := ensureIrTypeIndexes(db); err != nil {
-		log.Warnf("[ir-type] index patch: %v", err)
 	}
 }

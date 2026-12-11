@@ -14,7 +14,7 @@ import (
 // any rule query, without touching the UNIQUE keys inserts rely on.
 func TestSuspendSecondaryIndexesRestoresDefinitions(t *testing.T) {
 	db := setupA2LoaderDB(t)
-	patchIrCodeIndex(db)
+	ensureIRIndexesForTest(t, db)
 	require.True(t, hasNamedIndex(db, TableIrCodes, "ux_ir_codes_program_code"))
 	require.True(t, hasNamedIndex(db, TableIrCodes, "idx_ir_codes_program_opcode"))
 	// Const text is not indexed on ir_codes any more; the narrow const table

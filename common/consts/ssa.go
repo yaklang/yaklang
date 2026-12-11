@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"database/sql/driver"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -81,57 +82,95 @@ func GetSSADatabaseInfoFromEnv() string {
 func GetSSADataBaseInfo() (string, string) {
 	// Only SQLite uses a filesystem path. DSNs (MySQL/Postgres/...) must not be joined with base dir.
 	if SSA_PROJECT_DB_DIALECT == SQLiteExtend || SSA_PROJECT_DB_DIALECT == SQLite {
-		if !filepath.IsAbs(SSA_PROJECT_DB_RAW) {
+		// A file: URI is not a path. Joining it would turn the scheme into a
+		// directory name and drop the query, so the driver would open the file
+		// read-write even though the URI says mode=ro.
+		if !isSQLiteFileURI(SSA_PROJECT_DB_RAW) && !filepath.IsAbs(SSA_PROJECT_DB_RAW) {
 			SSA_PROJECT_DB_RAW = filepath.Join(GetDefaultYakitBaseDir(), SSA_PROJECT_DB_RAW)
 		}
 	}
 	return SSA_PROJECT_DB_DIALECT, SSA_PROJECT_DB_RAW
 }
 
-func parseDatabaseURL(raw string) (string, string) {
-	// mysql://root:password@tcp()/<dbname>?charset=utf8&parseTime=True&loc=Local
+// isSQLiteFileURI reports whether raw is a SQLite URI (file:...). The prefix
+// has to reach the driver: SQLite parses parameters such as mode=ro itself,
+// while the driver strips everything after '?' from a plain path.
+func isSQLiteFileURI(raw string) bool {
+	const prefix = "file:"
+	return len(raw) >= len(prefix) && strings.EqualFold(raw[:len(prefix)], prefix)
+}
+
+// parseDatabaseURL maps SSA_DATABASE_RAW to the gorm driver and the DSN that
+// driver receives. A value without a scheme is a SQLite file path; a value
+// with "://" must name a driver this build supports.
+//
+// An unknown scheme is an error. It used to fall back to SQLite with the whole
+// string as a path, so a mistyped DSN silently created a local database and
+// the process looked healthy while writing IR somewhere nobody expected.
+func parseDatabaseURL(raw string) (string, string, error) {
+	raw = strings.TrimSpace(raw)
+	// A SQLite URI is passed through unchanged (with a lowercased scheme,
+	// because the driver matches "file:" case-sensitively). SQLite understands
+	// the query itself: rewriting file:///tmp/ssa.db?mode=ro as a path would
+	// make the driver drop the query and open the database read-write.
+	if isSQLiteFileURI(raw) {
+		return SQLiteExtend, "file:" + raw[len("file:"):], nil
+	}
+
 	parts := strings.SplitN(raw, "://", 2)
-	if len(parts) == 2 {
-		dialect := strings.ToLower(parts[0])
-		connectionDetails := parts[1]
-		switch dialect {
-		case "sqlite", "sqlite3":
-			// Assuming SQLiteExtend is a defined constant for the dialect string
-			return SQLiteExtend, connectionDetails
-		case "mysql":
-			// Assuming MySQL is a defined constant for the dialect string
-			return MySQL, connectionDetails
-		case "postgres", "postgresql":
-			// Keep the full raw string to preserve URL scheme.
-			// lib/pq and gorm both accept URL DSNs like: postgres://user:pass@host:5432/db?sslmode=disable
-			return Postgres, raw
-		case "dm":
-			return damenggorm.Dialect, raw
-		// Add other supported dialects here
-		// case "postgres", "postgresql":
-		// 	return PostgreSQL, connectionDetails // Assuming PostgreSQL constant exists
-		default:
-			// Default case for unknown schemes: treat as SQLite with the full raw string as path
-			return SQLiteExtend, raw
-		}
-	} else {
-		// Assume raw is a file path for SQLite if no scheme is provided
-		return SQLiteExtend, raw
+	if len(parts) != 2 {
+		// No scheme: a SQLite database file.
+		return SQLiteExtend, raw, nil
+	}
+
+	scheme := strings.ToLower(strings.TrimSpace(parts[0]))
+	connectionDetails := parts[1]
+	switch scheme {
+	case "sqlite", "sqlite3":
+		return SQLiteExtend, connectionDetails, nil
+	case "mysql":
+		return MySQL, connectionDetails, nil
+	case "postgres", "postgresql":
+		// Keep the full raw string to preserve the URL scheme. lib/pq and gorm
+		// both accept URL DSNs like postgres://user:pass@host:5432/db?sslmode=disable
+		return Postgres, raw, nil
+	case "dm":
+		return damenggorm.Dialect, raw, nil
+	default:
+		return "", "", fmt.Errorf(
+			"unsupported SSA database URL scheme %q: use a file path or file:, sqlite://, mysql://, postgres://, dm://",
+			scheme,
+		)
 	}
 }
 
-func SetSSADatabaseInfo(raw string) {
-	if raw == "" {
-		return
+// SetSSADatabaseInfo points this process at raw as its SSA database. On error
+// the previous configuration is left untouched, so a bad value cannot quietly
+// redirect IR to a default local file.
+//
+// Callers that ignore the returned error still compile; the error is what
+// distyak and the CLI surface instead of failing later with an unrelated
+// "failed to open" message.
+func SetSSADatabaseInfo(raw string) error {
+	if strings.TrimSpace(raw) == "" {
+		return nil
 	}
 
-	dialect, connectionDetails := parseDatabaseURL(raw)
+	dialect, connectionDetails, err := parseDatabaseURL(raw)
+	if err != nil {
+		// The DSN can carry a password, so only the error (scheme only) is logged.
+		log.Errorf("invalid SSA database configuration: %v", err)
+		return err
+	}
 	SSA_PROJECT_DB_DIALECT = dialect
 	SSA_PROJECT_DB_RAW = connectionDetails
+	return nil
 }
 
 func SetGormSSAProjectDatabaseByInfo(raw string) error {
-	SetSSADatabaseInfo(raw)
+	if err := SetSSADatabaseInfo(raw); err != nil {
+		return err
+	}
 	db, err := CreateSSAProjectDatabaseRaw(raw)
 	if err != nil {
 		return err
@@ -145,7 +184,10 @@ func SetGormSSAProjectDatabaseByInfo(raw string) error {
 }
 
 func CreateSSAProjectDatabaseRaw(raw string) (*gorm.DB, error) {
-	dialect, path := parseDatabaseURL(raw)
+	dialect, path, err := parseDatabaseURL(raw)
+	if err != nil {
+		return nil, err
+	}
 	return CreateSSAProjectDatabase(dialect, path)
 }
 
@@ -158,21 +200,71 @@ func CreateSSAProjectDatabase(dialect, path string) (*gorm.DB, error) {
 	// SSA-IR DB may be accessed with a read-only credential (scan-only nodes).
 	// In that case, AutoMigrate would fail even if the schema already exists.
 	if !utils.InterfaceToBoolean(os.Getenv(ENV_SSA_DB_SKIP_MIGRATE)) {
-		// A failed table creation must not be silent: a database opened without
-		// ir_codes or the const pool used to report success and then fail
-		// inside unrelated queries. It must not stop the process either -- a
-		// read-only or partially migrated database is still usable for the
-		// tables that do exist.
-		if err := schema.AutoMigrateChecked(db, schema.KEY_SCHEMA_SSA_DATABASE); err != nil {
-			log.Errorf("migrate SSA database %q failed, continuing with the tables that exist: %v", path, err)
+		// A store already at the current schema version needs no migration at
+		// all: one version read and the handle is ready. Every DDL step below
+		// (AutoMigrate, index checks, column-type probes) is a catalog round
+		// trip, and a remote database pays it on every open.
+		satisfied, versionErr := schema.SchemaVersionSatisfied(db, schema.KEY_SCHEMA_SSA_DATABASE)
+		if versionErr != nil {
+			// Only "no version row yet" means migrate. A failed read is not a
+			// fresh store: running AutoMigrate and the patches would repeat the
+			// DDL the gate exists to skip and hide the real failure, so refuse
+			// the handle instead of guessing.
+			if closeErr := db.Close(); closeErr != nil {
+				log.Warnf("close SSA database %q after its version read failed: %v", path, closeErr)
+			}
+			return nil, fmt.Errorf("read SSA schema version of %q: %w", path, versionErr)
 		}
-		schema.ApplyPatches(db, schema.KEY_SCHEMA_SSA_DATABASE)
-		if db.Error != nil {
-			log.Errorf("patch SSA database %q failed, continuing: %v", path, db.Error)
+		if !satisfied {
+			fatal, clean := migrateSSADatabase(db, path)
+			if fatal != nil {
+				if closeErr := db.Close(); closeErr != nil {
+					log.Warnf("close SSA database %q after a required patch failed: %v", path, closeErr)
+				}
+				return nil, fatal
+			}
+			// Only a clean run records the version. A logged-and-skipped failure
+			// must be retried on the next open instead of being frozen in place.
+			if clean {
+				if err := schema.MarkSchemaVersion(db, schema.KEY_SCHEMA_SSA_DATABASE); err != nil {
+					log.Warnf("record SSA schema version of %q failed: %v", path, err)
+				}
+			}
 		}
 	}
 	configureAndOptimizeDBWithOptions(dialect, db, options)
 	return db, nil
+}
+
+// migrateSSADatabase creates the registered tables and runs the patches. It
+// returns fatal when the store cannot serve writes, and clean when every step
+// succeeded and the schema version may be recorded.
+func migrateSSADatabase(db *gorm.DB, path string) (fatal error, clean bool) {
+	// A failed table creation must not be silent: a database opened without
+	// ir_codes or the const pool used to report success and then fail inside
+	// unrelated queries. It must not stop the process either -- a read-only or
+	// partially migrated database is still usable for the tables that do exist.
+	if err := schema.AutoMigrateChecked(db, schema.KEY_SCHEMA_SSA_DATABASE); err != nil {
+		log.Errorf("migrate SSA database %q failed, continuing with the tables that exist: %v", path, err)
+		return nil, false
+	}
+	// Patch failures are reported, not swallowed. A failed optional index
+	// upgrade keeps its previous index and rows, so the database stays open for
+	// reads. A required patch (the type upsert conflict target) is different:
+	// without it every type write fails, so refuse to hand out the handle
+	// instead of letting a compile fail late.
+	if err := schema.ApplyPatchesChecked(db, schema.KEY_SCHEMA_SSA_DATABASE); err != nil {
+		log.Errorf("patch SSA database %q incomplete: %v", path, err)
+		if errors.Is(err, schema.ErrRequiredSchemaPatch) {
+			return fmt.Errorf("SSA database %q cannot serve writes: %w (set %s=1 only for read-only access)", path, err, ENV_SSA_DB_SKIP_MIGRATE), false
+		}
+		return nil, false
+	}
+	if db.Error != nil {
+		log.Errorf("patch SSA database %q failed, continuing: %v", path, db.Error)
+		return nil, false
+	}
+	return nil, true
 }
 
 func ssaDatabaseOpenOptions() databaseOpenOptions {

@@ -23,7 +23,7 @@ func TestLargeBatchChunksPersistAllRows(t *testing.T) {
 	db, err := gorm.Open("sqlite3", ":memory:")
 	require.NoError(t, err)
 	require.NoError(t, db.AutoMigrate(&IrCode{}, &IrType{}, &IrIndex{}, &IrOffset{}).Error)
-	require.NoError(t, ensureIrTypeIndexes(db))
+	ensureIRIndexesForTest(t, db)
 
 	const n = 2000
 	const chunk = 1000
@@ -74,7 +74,7 @@ func TestLargeBatchChunksPersistAllRows(t *testing.T) {
 	require.Equal(t, n, count(&IrCode{}, "ir_codes"))
 	require.Equal(t, n, count(&IrType{}, TableIrTypes))
 	require.Equal(t, n, count(&IrIndex{}, "ir_indices_v1"))
-	require.Equal(t, n, count(&IrOffset{}, "ir_offsets"))
+	require.Equal(t, n, count(&IrOffset{}, TableIrOffsets))
 }
 
 // --- from ircode_batch_test.go ---
@@ -146,7 +146,7 @@ func TestSaveIrTypeBatchLargeBatchesKeepsIndexIntegrity(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { require.NoError(t, db.Close()) })
 	require.NoError(t, db.AutoMigrate(&IrType{}).Error)
-	require.NoError(t, ensureIrTypeIndexes(db))
+	ensureIRIndexesForTest(t, db)
 
 	longJSON := `{"fullTypeName":["` + strings.Repeat("org.apache.hadoop.example.TypeName", 20) + `"],"name":"x"}`
 	for round := 0; round < 10; round++ {
@@ -194,7 +194,7 @@ func TestUniqueConstraint_IrCodesProgramCodeId(t *testing.T) {
 	defer db.Close()
 
 	// Run the patch which creates the unique index
-	patchIrCodeIndex(db)
+	ensureIRIndexesForTest(t, db)
 
 	// Check that the unique index exists
 	var indexCount int64
@@ -234,7 +234,7 @@ func TestUniqueConstraint_DifferentProgramsAllowed(t *testing.T) {
 	db, err := consts.CreateSSAProjectDatabaseRaw(dbPath)
 	require.NoError(t, err, "failed to create fresh DB")
 	defer db.Close()
-	patchIrCodeIndex(db)
+	ensureIRIndexesForTest(t, db)
 
 	progA := "test-unique-constraint-a"
 	progB := "test-unique-constraint-b"

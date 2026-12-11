@@ -10,6 +10,7 @@ import (
 	"github.com/yaklang/yaklang/common/utils/memedit"
 
 	"github.com/yaklang/gorm"
+	"github.com/yaklang/yaklang/common/schema"
 )
 
 type IrCode struct {
@@ -204,7 +205,7 @@ func SaveIrCodeBatch(db *gorm.DB, items []*IrCode) error {
 		return fmt.Errorf("upsert IR consts: %w", err)
 	}
 	var err error
-	if isSQLiteDB(db) {
+	if schema.IsSQLite(db) {
 		err = db.Transaction(func(tx *gorm.DB) error {
 			if tx.Error != nil {
 				return tx.Error
