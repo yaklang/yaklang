@@ -42,7 +42,7 @@ func TestRegisteredMCPToolCanAskAQuestion(t *testing.T) {
 			fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":{"tools":[{"name":"confirm","inputSchema":{"type":"object"}}]}}`, request.ID)
 		case "tools/call":
 			w.Header().Set("Content-Type", "text/event-stream")
-			fmt.Fprintln(w, `data: {"jsonrpc":"2.0","id":"form01","method":"elicitation/create","params":{"message":"Confirm the task","requestedSchema":{"type":"object","properties":{"confirmed":{"type":"boolean"}}},"_meta":{"com.example/operation":{"id":"source"}}}}`)
+			fmt.Fprintln(w, `data: {"jsonrpc":"2.0","id":"form01","method":"elicitation/create","params":{"message":"Confirm the task","requestedSchema":{"$schema":"https://json-schema.org/draft/2020-12/schema","type":"object","properties":{"confirmed":{"type":"boolean"}}},"_meta":{"com.example/operation":{"id":"source"}}}}`)
 			fmt.Fprintln(w)
 			w.(http.Flusher).Flush()
 			select {
@@ -82,6 +82,9 @@ func TestRegisteredMCPToolCanAskAQuestion(t *testing.T) {
 	asked := false
 	runtime := &ToolRuntimeConfig{RequestQuestion: func(_ context.Context, question interaction.QuestionRequest) (*interaction.Submission, error) {
 		asked = true
+		require.Equal(t, interaction.ReplyToTool, question.ReplyTo.Kind)
+		require.Equal(t, "form-fixture", question.ReplyTo.ServerName)
+		require.Len(t, question.ReplyTo.EndpointSHA256, 64)
 		require.Equal(t, "Confirm the task", question.Form.Title)
 		require.Equal(t, map[string]any{"id": "source"}, question.Meta["com.example/operation"])
 		return &interaction.Submission{Values: map[string]any{"confirmed": true}}, nil

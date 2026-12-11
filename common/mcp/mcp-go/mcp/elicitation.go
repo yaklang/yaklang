@@ -1,6 +1,10 @@
 package mcp
 
+import "errors"
+
 const MethodElicitationCreate = "elicitation/create"
+
+var ErrInvalidElicitationSchema = errors.New("unsupported or invalid elicitation schema")
 
 type ElicitationCapabilities struct {
 	Form *struct{} `json:"form,omitempty"`

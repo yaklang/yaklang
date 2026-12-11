@@ -37,3 +37,22 @@ func TestClarificationFormRejectsInvalidDefinitions(t *testing.T) {
 		require.Error(t, (&QuestionForm{Title: "填写参数", Schema: fields}).Validate())
 	}
 }
+
+func TestMCPFormFormatsAndTitledChoices(t *testing.T) {
+	var form QuestionForm
+	require.NoError(t, json.Unmarshal([]byte(`{"title":"Booking","schema":{"type":"object","properties":{"day":{"type":"string","format":"date"},"room":{"type":"string","oneOf":[{"const":"a","title":"Main room"}]},"extras":{"type":"array","items":{"anyOf":[{"const":"x","title":"Projector"}]}}},"required":["day","room"]}}`), &form))
+	require.NoError(t, form.Validate())
+	values := map[string]any{"day": "2026-01-31", "room": "a", "extras": []any{"x"}}
+	_, err := form.AnswerText(values)
+	require.NoError(t, err)
+	for _, pair := range []struct {
+		key   string
+		value any
+	}{{"day", "2026-02-31"}, {"room", "b"}, {"extras", []any{"y"}}} {
+		original := values[pair.key]
+		values[pair.key] = pair.value
+		_, err := form.AnswerText(values)
+		require.Error(t, err)
+		values[pair.key] = original
+	}
+}

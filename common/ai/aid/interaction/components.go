@@ -104,14 +104,18 @@ func CheckSchema(value any, depth int) error {
 }
 
 func ValidateSchema(s map[string]any, value any) error {
-	schema, err := compileSchema(s)
+	return validateSchema(s, value, false)
+}
+
+func validateSchema(s map[string]any, value any, assertFormats bool) error {
+	schema, err := compileSchema(s, assertFormats)
 	if err != nil {
 		return err
 	}
 	return schema.Validate(value)
 }
 
-func compileSchema(s map[string]any) (*jsonschema.Schema, error) {
+func compileSchema(s map[string]any, assertFormats bool) (*jsonschema.Schema, error) {
 	// JSON Schema validators expect JSON-shaped arrays/numbers, including when
 	// definitions originate in Go rather than a decoded manifest.
 	raw, err := json.Marshal(s)
@@ -125,6 +129,9 @@ func compileSchema(s map[string]any) (*jsonschema.Schema, error) {
 		return nil, err
 	}
 	compiler := jsonschema.NewCompiler()
+	if assertFormats {
+		compiler.AssertFormat()
+	}
 	if err := compiler.AddResource("schema.json", s); err != nil {
 		return nil, err
 	}

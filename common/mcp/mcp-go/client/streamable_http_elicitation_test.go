@@ -14,13 +14,23 @@ import (
 )
 
 func TestStreamableHTTPMCPFormElicitation(t *testing.T) {
-	for _, action := range []string{"accept", "cancel", "task_cancelled", "tool_timeout", "response_timeout"} {
-		t.Run(action, func(t *testing.T) {
+	for _, scenario := range []string{"june", "invalid_schema", "accept", "cancel", "task_cancelled", "tool_timeout", "response_timeout", "resource_timeout"} {
+		t.Run(scenario, func(t *testing.T) {
+			action, version := scenario, mcp.LATEST_PROTOCOL_VERSION
+			if scenario == "june" {
+				action, version = "accept", mcp.ProtocolVersion2025_06_18
+			}
+			if scenario == "resource_timeout" {
+				action = "accept"
+			}
 			type message struct {
 				ID     json.RawMessage           `json:"id"`
 				Method string                    `json:"method"`
 				Params json.RawMessage           `json:"params"`
 				Result mcp.FormElicitationResult `json:"result"`
+				Error  *struct {
+					Code int `json:"code"`
+				} `json:"error"`
 			}
 			initialized := make(chan mcp.InitializeRequest, 1)
 			replies := make(chan message, 1)
@@ -50,7 +60,7 @@ func TestStreamableHTTPMCPFormElicitation(t *testing.T) {
 					initialized <- rec
 					w.Header().Set(mcp.HeaderSessionID, "handoff-fixture")
 					w.Header().Set("Content-Type", "application/json")
-					fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"2025-11-25","serverInfo":{"name":"fixture","version":"1"},"capabilities":{}}}`, incoming.ID)
+					fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":%q,"serverInfo":{"name":"fixture","version":"1"},"capabilities":{}}}`, incoming.ID, version)
 				case "tools/call":
 					defer func() { disconnected <- struct{}{} }()
 					if action == "tool_timeout" {
@@ -69,8 +79,10 @@ func TestStreamableHTTPMCPFormElicitation(t *testing.T) {
 						fmt.Fprintf(w, "data: {\"jsonrpc\":\"2.0\",\"id\":%s,\"result\":{\"structuredContent\":{\"action\":%q},\"content\":[]}}\n\n", incoming.ID, reply.Result.Action)
 					case <-r.Context().Done():
 					}
+				case "resources/read":
+					<-r.Context().Done()
 				case "":
-					if r.Header.Get(mcp.HeaderSessionID) != "handoff-fixture" || r.Header.Get(mcp.HeaderProtocolVersion) != mcp.LATEST_PROTOCOL_VERSION {
+					if r.Header.Get(mcp.HeaderSessionID) != "handoff-fixture" || r.Header.Get(mcp.HeaderProtocolVersion) != version {
 						http.Error(w, "wrong MCP session", http.StatusBadRequest)
 						return
 					}
@@ -105,6 +117,9 @@ func TestStreamableHTTPMCPFormElicitation(t *testing.T) {
 				prompt <- request
 				select {
 				case <-user:
+					if scenario == "invalid_schema" {
+						return mcp.FormElicitationResult{}, mcp.ErrInvalidElicitationSchema
+					}
 					answer := mcp.FormElicitationResult{Action: action}
 					if action == "response_timeout" {
 						answer.Action = "accept"
@@ -125,6 +140,16 @@ func TestStreamableHTTPMCPFormElicitation(t *testing.T) {
 			go func() {
 				var req mcp.CallToolRequest
 				req.Params.Name = "confirm_operation"
+				if scenario == "resource_timeout" {
+					invocation, cancel := client.ToolInvocationContext(callCtx, activeTimeout, handle)
+					defer cancel()
+					result, err := client.CallTool(invocation, req)
+					if err == nil {
+						_, err = client.ReadResource(invocation, mcp.ReadResourceRequest{})
+					}
+					done <- outcome{result, err}
+					return
+				}
 				result, err := client.CallToolWithElicitation(callCtx, req, activeTimeout, handle)
 				done <- outcome{result, err}
 			}()
@@ -157,12 +182,18 @@ func TestStreamableHTTPMCPFormElicitation(t *testing.T) {
 			}
 			close(user)
 			result := <-done
-			if action == "response_timeout" {
+			if action == "response_timeout" || scenario == "resource_timeout" {
 				require.ErrorIs(t, result.err, context.DeadlineExceeded)
 				require.Equal(t, "accept", (<-posted).Result.Action)
 				return
 			}
 			require.NoError(t, result.err)
+			if scenario == "invalid_schema" {
+				reply := <-posted
+				require.NotNil(t, reply.Error)
+				require.Equal(t, -32602, reply.Error.Code)
+				return
+			}
 			require.JSONEq(t, fmt.Sprintf(`{"action":%q}`, action), string(result.result.StructuredContent))
 			reply := <-posted
 			require.JSONEq(t, `"form-1"`, string(reply.ID))

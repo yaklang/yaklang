@@ -44,7 +44,7 @@ func (f *QuestionForm) Validate() error {
 	if err := json.Unmarshal(raw, f); err != nil {
 		return err
 	}
-	if _, err := compileSchema(f.Schema); err != nil {
+	if _, err := compileSchema(f.Schema, true); err != nil {
 		return fmt.Errorf("invalid form schema: %w", err)
 	}
 	properties := f.Schema["properties"].(map[string]any)
@@ -71,13 +71,13 @@ func (f *QuestionForm) Validate() error {
 				return fmt.Errorf("unsatisfiable constraints for field %s", key)
 			}
 		}
-		if value, exists := field["default"]; exists && ValidateSchema(field, value) != nil {
+		if value, exists := field["default"]; exists && validateSchema(field, value, true) != nil {
 			return fmt.Errorf("invalid default for field %s", key)
 		}
 	}
 	for key, value := range f.Initial {
 		field, exists := properties[key].(map[string]any)
-		if !exists || ValidateSchema(field, value) != nil {
+		if !exists || validateSchema(field, value, true) != nil {
 			return fmt.Errorf("invalid initial value for field %s", key)
 		}
 	}
@@ -85,7 +85,7 @@ func (f *QuestionForm) Validate() error {
 }
 
 func (f QuestionForm) AnswerText(values map[string]any) (string, error) {
-	if values == nil || ValidateSchema(f.Schema, values) != nil {
+	if values == nil || validateSchema(f.Schema, values, true) != nil {
 		return "", fmt.Errorf("form values do not match the declared schema")
 	}
 	properties := f.Schema["properties"].(map[string]any)

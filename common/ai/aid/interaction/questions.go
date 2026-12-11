@@ -35,6 +35,8 @@ type QuestionRecipient struct {
 	Kind       string `json:"kind"`
 	ToolCallID string `json:"toolCallId,omitempty"`
 	ServerName string `json:"serverName,omitempty"`
+	// EndpointSHA256 lets a local integration recognize its own endpoint without exposing URL credentials.
+	EndpointSHA256 string `json:"endpointSha256,omitempty"`
 }
 
 type QuestionRequest struct {

@@ -2,9 +2,12 @@ package client
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -13,6 +16,72 @@ import (
 	"github.com/yaklang/yaklang/common/mcp/mcp-go/server"
 )
 
+func TestStreamableHTTPMCPClientRecoversOnceWithoutReplayingCalls(t *testing.T) {
+	var handshakes, calls atomic.Int32
+	bothCalls := make(chan struct{})
+	host := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			w.WriteHeader(http.StatusMethodNotAllowed)
+			return
+		}
+		var msg struct {
+			Method string
+			ID     json.RawMessage
+		}
+		if json.NewDecoder(r.Body).Decode(&msg) != nil {
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		switch msg.Method {
+		case "initialize":
+			if r.Header.Get(mcp.HeaderSessionID) != "" || r.Header.Get(mcp.HeaderProtocolVersion) != "" {
+				http.Error(w, "stale handshake headers", http.StatusBadRequest)
+				return
+			}
+			w.Header().Set(mcp.HeaderSessionID, fmt.Sprintf("s%d", handshakes.Add(1)))
+			fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":{"protocolVersion":"2025-11-25","capabilities":{},"serverInfo":{"name":"fixture","version":"1"}}}`, msg.ID)
+		case "tools/call":
+			if calls.Add(1) == 2 {
+				close(bothCalls)
+			}
+			select {
+			case <-bothCalls:
+			case <-r.Context().Done():
+			}
+			w.WriteHeader(http.StatusNotFound)
+		case "ping":
+			if r.Header.Get(mcp.HeaderSessionID) != "s2" {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			fmt.Fprintf(w, `{"jsonrpc":"2.0","id":%s,"result":{}}`, msg.ID)
+		default:
+			w.WriteHeader(http.StatusAccepted)
+		}
+	}))
+	defer host.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	client, err := NewStreamableHTTPMCPClient(host.URL)
+	require.NoError(t, err)
+	defer client.Close()
+	_, err = client.Initialize(ctx, mcp.InitializeRequest{})
+	require.NoError(t, err)
+	results := make(chan error, 2)
+	for i := 0; i < 2; i++ {
+		go func() {
+			_, err := client.CallTool(ctx, mcp.CallToolRequest{})
+			results <- err
+		}()
+	}
+	for i := 0; i < 2; i++ {
+		require.ErrorContains(t, <-results, "404")
+	}
+	require.NoError(t, client.Ping(ctx))
+	require.EqualValues(t, 2, handshakes.Load())
+	require.EqualValues(t, 2, calls.Load())
+}
+
 func TestStreamableHTTPMCPClientSessionStateConcurrentAccess(t *testing.T) {
 	client, err := NewStreamableHTTPMCPClient("http://127.0.0.1/mcp")
 	require.NoError(t, err)
@@ -20,7 +89,7 @@ func TestStreamableHTTPMCPClientSessionStateConcurrentAccess(t *testing.T) {
 	client.markInitialized(mcp.LATEST_PROTOCOL_VERSION)
 	initialHeader := make(http.Header)
 	initialHeader.Set(mcp.HeaderSessionID, "initial-session")
-	client.updateSessionFromHeaders(initialHeader)
+	client.updateSessionFromHeaders(initialHeader, "")
 
 	const (
 		writerCount = 4
@@ -38,7 +107,7 @@ func TestStreamableHTTPMCPClientSessionStateConcurrentAccess(t *testing.T) {
 			for iteration := 0; iteration < iterations; iteration++ {
 				header := make(http.Header)
 				header.Set(mcp.HeaderSessionID, fmt.Sprintf("session-%d-%d", writer, iteration))
-				client.updateSessionFromHeaders(header)
+				client.updateSessionFromHeaders(header, client.snapshotState().sessionID)
 			}
 		}()
 	}

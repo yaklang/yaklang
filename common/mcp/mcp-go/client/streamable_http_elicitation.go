@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -19,36 +20,48 @@ type formElicitationKey struct{}
 
 type formElicitation struct {
 	handler FormElicitationHandler
-	timeout time.Duration
+	timeout *toolCallTimeout
 }
 
 // CallToolWithElicitation bounds the active portions of the request. Waiting
 // for a user answer follows the originating task's context.
 func (c *StreamableHTTPMCPClient) CallToolWithElicitation(ctx context.Context, request mcp.CallToolRequest, timeout time.Duration, handler FormElicitationHandler) (*mcp.CallToolResult, error) {
+	callCtx, cancel := c.ToolInvocationContext(ctx, timeout, handler)
+	defer cancel()
+	return c.CallTool(callCtx, request)
+}
+
+// ToolInvocationContext covers the tool call and any resource reads needed to
+// deliver its result. All active phases share the same budget.
+func (c *StreamableHTTPMCPClient) ToolInvocationContext(ctx context.Context, timeout time.Duration, handler FormElicitationHandler) (context.Context, context.CancelFunc) {
 	if !c.SupportsFormElicitation() || handler == nil {
-		callCtx, cancel := context.WithTimeout(ctx, timeout)
-		defer cancel()
-		return c.CallTool(callCtx, request)
+		return context.WithTimeout(ctx, timeout)
 	}
-	return c.CallTool(context.WithValue(ctx, formElicitationKey{}, formElicitation{handler: handler, timeout: timeout}), request)
+	callCtx, cancel := context.WithCancelCause(ctx)
+	timer := newToolCallTimeout(timeout, cancel)
+	return context.WithValue(callCtx, formElicitationKey{}, formElicitation{handler: handler, timeout: timer}), func() {
+		timer.stop()
+		cancel(nil)
+	}
 }
 
 func (c *StreamableHTTPMCPClient) SupportsFormElicitation() bool {
 	state := c.snapshotState()
-	return state.initialized && state.formElicitation
+	return state.formElicitation
 }
 
 type toolCallTimeout struct {
-	mu       sync.Mutex
-	timer    *time.Timer
-	duration time.Duration
-	cancel   context.CancelCauseFunc
-	waiting  int
-	closed   bool
+	mu        sync.Mutex
+	timer     *time.Timer
+	remaining time.Duration
+	started   time.Time
+	cancel    context.CancelCauseFunc
+	waiting   int
+	closed    bool
 }
 
 func newToolCallTimeout(duration time.Duration, cancel context.CancelCauseFunc) *toolCallTimeout {
-	t := &toolCallTimeout{duration: duration, cancel: cancel}
+	t := &toolCallTimeout{remaining: duration, cancel: cancel}
 	t.mu.Lock()
 	t.start()
 	t.mu.Unlock()
@@ -57,7 +70,8 @@ func newToolCallTimeout(duration time.Duration, cancel context.CancelCauseFunc) 
 
 func (t *toolCallTimeout) start() {
 	var timer *time.Timer
-	timer = time.AfterFunc(t.duration, func() {
+	t.started = time.Now()
+	timer = time.AfterFunc(t.remaining, func() {
 		t.mu.Lock()
 		defer t.mu.Unlock()
 		if t.timer == timer {
@@ -72,6 +86,7 @@ func (t *toolCallTimeout) pause() {
 	defer t.mu.Unlock()
 	t.waiting++
 	if t.timer != nil {
+		t.remaining -= time.Since(t.started)
 		t.timer.Stop()
 		t.timer = nil
 	}
@@ -108,7 +123,7 @@ func validServerRequestID(id json.RawMessage) bool {
 	return json.Unmarshal(id, &text) == nil
 }
 
-func (c *StreamableHTTPMCPClient) replyToForm(ctx context.Context, id, params json.RawMessage) error {
+func (c *StreamableHTTPMCPClient) replyToForm(ctx context.Context, id, params json.RawMessage, state streamableHTTPClientState) error {
 	response := map[string]any{"jsonrpc": mcp.JSONRPC_VERSION, "id": id}
 	var request mcp.FormElicitationRequest
 	elicitation, _ := ctx.Value(formElicitationKey{}).(formElicitation)
@@ -119,11 +134,17 @@ func (c *StreamableHTTPMCPClient) replyToForm(ctx context.Context, id, params js
 	case elicitation.handler == nil:
 		response["result"] = mcp.FormElicitationResult{Action: "cancel"}
 	default:
+		elicitation.timeout.pause()
 		result, err := elicitation.handler(ctx, request)
-		if err != nil || (result.Action != "accept" && result.Action != "decline" && result.Action != "cancel") {
-			result = mcp.FormElicitationResult{Action: "cancel"}
+		elicitation.timeout.resume()
+		switch {
+		case errors.Is(err, mcp.ErrInvalidElicitationSchema):
+			response["error"] = map[string]any{"code": -32602, "message": "Unsupported or invalid form schema"}
+		case err != nil || (result.Action != "accept" && result.Action != "decline" && result.Action != "cancel"):
+			response["error"] = map[string]any{"code": -32603, "message": "Could not process the form"}
+		default:
+			response["result"] = result
 		}
-		response["result"] = result
 	}
 	body, err := json.Marshal(response)
 	if err != nil {
@@ -137,12 +158,15 @@ func (c *StreamableHTTPMCPClient) replyToForm(ctx context.Context, id, params js
 	}
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Accept", "application/json, text/event-stream")
-	c.applyHeaders(req)
+	c.applySessionHeaders(req, state)
 	reply, err := c.httpClient.Do(req)
 	if err != nil {
 		return err
 	}
 	defer reply.Body.Close()
+	if reply.StatusCode == http.StatusNotFound && state.sessionID != "" {
+		return c.expiredSession(replyCtx, state.sessionID)
+	}
 	if reply.StatusCode != http.StatusAccepted && reply.StatusCode != http.StatusOK && reply.StatusCode != http.StatusNoContent {
 		return fmt.Errorf("MCP elicitation response rejected with HTTP %d", reply.StatusCode)
 	}

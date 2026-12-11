@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
 	"testing"
 	"time"
 
@@ -221,6 +222,52 @@ func TestFilterParamsForMCPCall(t *testing.T) {
 		"file_path": "/tmp/crackme.elf",
 		"switch":    true,
 	}, got)
+}
+
+func TestMCPProfileSessionReleasedOnChatCloseAndEmptyTools(t *testing.T) {
+	db, err := utils.CreateTempTestDatabaseInMemory()
+	require.NoError(t, err)
+	defer db.Close()
+	require.NoError(t, db.AutoMigrate(&schema.MCPServer{}, &schema.MCPServerToolConfig{}).Error)
+	remote := server.NewMCPServer("profile", "1")
+	handler := server.NewStreamableHTTPServer(remote, "")
+	mux := http.NewServeMux()
+	handler.RegisterHandlers(mux)
+	deleted := make(chan string, 2)
+	host := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mux.ServeHTTP(w, r)
+		if r.Method == http.MethodDelete {
+			deleted <- r.Header.Get(mcp.HeaderSessionID)
+		}
+	}))
+	defer host.Close()
+	defer handler.Shutdown(context.Background())
+	record := &schema.MCPServer{Name: "profile", Enable: true, Type: "streamable_http", URL: host.URL + "/mcp"}
+	require.NoError(t, db.Create(record).Error)
+	awaitDelete := func() {
+		t.Helper()
+		select {
+		case id := <-deleted:
+			require.NotEmpty(t, id)
+		case <-time.After(3 * time.Second):
+			t.Fatal("server did not receive session DELETE")
+		}
+	}
+	_, err = LoadAIToolFromMCPServers(db, context.Background(), record.Name)
+	require.Error(t, err)
+	awaitDelete()
+	remote.AddTool(mcp.NewTool("echo"), func(context.Context, mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+		return mcp.NewToolResultText("ok"), nil
+	})
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	loaded, err := LoadAIToolFromMCPServers(db, ctx, record.Name)
+	require.NoError(t, err)
+	require.Len(t, loaded, 1)
+	cancel()
+	awaitDelete()
+	require.NoError(t, loaded[0].BridgeMCPClient.Close())
+	require.Empty(t, deleted)
 }
 
 func TestFirstMCPTextFromContent_MapUnmarshal(t *testing.T) {
