@@ -1,3 +1,4 @@
+// NOTE: linux/sw64 (Sunway) builds must use "-modfile=go.sw64.mod"; see docs/sw64-build.md.
 module github.com/yaklang/yaklang
 
 go 1.22.12
