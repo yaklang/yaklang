@@ -1,0 +1,128 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 570" width="1200" height="570" font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', sans-serif">
+  <defs>
+    <marker id="ioc-amber" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#fbbf24"/>
+    </marker>
+    <marker id="ioc-purple" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#c084fc"/>
+    </marker>
+    <marker id="ioc-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#34d399"/>
+    </marker>
+    <marker id="ioc-blue" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 10 5 L 0 9 z" fill="#38bdf8"/>
+    </marker>
+  </defs>
+
+  <!-- Card background -->
+  <rect x="0" y="0" width="1200" height="570" rx="14" fill="#0b1220"/>
+
+  <!-- Title -->
+  <text x="28" y="36" fill="#f8fafc" font-size="18" font-weight="700">IoC / Blank-Import / Build-Tag Cross-Unit Dependency Map</text>
+  <text x="28" y="56" fill="#94a3b8" font-size="12">除静态直接 import 外，排查并补全 11 类通过 init()、import _、Register* 钩子、.yak 运行时脚本与 irify_exclude 形成的隐式依赖</text>
+
+  <!-- Column Headers -->
+  <text x="172" y="88" text-anchor="middle" fill="#cbd5e1" font-size="13" font-weight="700">Provider / 注册提供方（源码改动）</text>
+  <text x="595" y="88" text-anchor="middle" fill="#fcd34d" font-size="13" font-weight="700">IoC 注册枢纽 / 隐式机制</text>
+  <text x="1020" y="88" text-anchor="middle" fill="#6ee7b7" font-size="13" font-weight="700">Consumer / 联动触发单元</text>
+
+  <!-- Column 1: Providers -->
+  <rect x="28" y="106" width="288" height="48" rx="7" fill="#1f1a36" stroke="#a78bfa" stroke-width="1.5"/>
+  <text x="40" y="126" fill="#c4b5fd" font-size="11.5" font-weight="700">ai / coreplugin / yakgrpc / core</text>
+  <text x="40" y="143" fill="#94a3b8" font-size="10">aiconfig, builtin_skills_sync, incremental_sync…</text>
+
+  <rect x="28" y="166" width="288" height="48" rx="7" fill="#1f1a36" stroke="#a78bfa" stroke-width="1.5"/>
+  <text x="40" y="186" fill="#c4b5fd" font-size="11.5" font-weight="700">common/ai/aiforge &amp; common/aireducer</text>
+  <text x="40" y="203" fill="#94a3b8" font-size="10">blank-import by cve, sfcompletion; crawlerx/js_ai</text>
+
+  <rect x="28" y="226" width="288" height="48" rx="7" fill="#1f1a36" stroke="#a78bfa" stroke-width="1.5"/>
+  <text x="40" y="246" fill="#c4b5fd" font-size="11.5" font-weight="700">aispec / plugins_rag / aihttp根 / aivizhttp</text>
+  <text x="40" y="263" fill="#94a3b8" font-size="10">gateway/RAG 回调 + aihttp/aivizhttp 单测归属</text>
+
+  <rect x="28" y="286" width="288" height="48" rx="7" fill="#122b2e" stroke="#2dd4bf" stroke-width="1.5"/>
+  <text x="40" y="306" fill="#5eead4" font-size="11.5" font-weight="700">common/yak/httptpl &amp; utils/tlsutils</text>
+  <text x="40" y="323" fill="#94a3b8" font-size="10">yaklib.FuzzExports / DefaultTLSConfigGenerator</text>
+
+  <rect x="28" y="346" width="288" height="48" rx="7" fill="#12263a" stroke="#38bdf8" stroke-width="1.5"/>
+  <text x="40" y="366" fill="#7dd3fc" font-size="11.5" font-weight="700">static_analyzer / ssaconfig / antlr4Lua</text>
+  <text x="40" y="383" fill="#94a3b8" font-size="10">score_rules / ssa_option / yakvm Lua 算子注册</text>
+
+  <rect x="28" y="406" width="288" height="48" rx="7" fill="#1c1f3a" stroke="#818cf8" stroke-width="1.5"/>
+  <text x="40" y="426" fill="#a5b4fc" font-size="11.5" font-weight="700">yakgrpc/register_mcp &amp; common/vulinbox</text>
+  <text x="40" y="443" fill="#94a3b8" font-size="10">mcp.RegisterNewLocalClient / mustpass init()</text>
+
+  <rect x="28" y="466" width="288" height="48" rx="7" fill="#2d2415" stroke="#fbbf24" stroke-width="1.5"/>
+  <text x="40" y="486" fill="#fcd34d" font-size="11.5" font-weight="700">yso / openapi / xhtml / fp / netx / pcapx</text>
+  <text x="40" y="503" fill="#94a3b8" font-size="10">base-yak-plugin .yak 脚本库 &amp; 主线 27 引用方</text>
+
+  <!-- Column 2: IoC Hubs -->
+  <rect x="430" y="112" width="330" height="62" rx="8" fill="#261f12" stroke="#fbbf24" stroke-width="1.8" stroke-dasharray="4 3"/>
+  <text x="595" y="134" text-anchor="middle" fill="#fcd34d" font-size="12" font-weight="700">yakit.RegisterPostInitDatabaseFunction</text>
+  <text x="595" y="152" text-anchor="middle" fill="#cbd5e1" font-size="10.5">+ //go:build irify_exclude（593 个传递包）</text>
+  <text x="595" y="167" text-anchor="middle" fill="#94a3b8" font-size="9.5">yak 启动期执行所有 DB PostInit 钩子并校验精简构建</text>
+
+  <rect x="430" y="196" width="330" height="64" rx="8" fill="#211834" stroke="#c084fc" stroke-width="1.8" stroke-dasharray="4 3"/>
+  <text x="595" y="218" text-anchor="middle" fill="#d8b4fe" font-size="12" font-weight="700">Blank-Import 注册表 &amp; AI 回调注入</text>
+  <text x="595" y="236" text-anchor="middle" fill="#cbd5e1" font-size="10.5">_ "aiforge" · _ "plugins_rag" · aispec.Register</text>
+  <text x="595" y="251" text-anchor="middle" fill="#94a3b8" font-size="9.5">以及 yakgrpc/... 排除列表外的 aihttp/aivizhttp 单测</text>
+
+  <rect x="430" y="284" width="330" height="64" rx="8" fill="#132535" stroke="#38bdf8" stroke-width="1.8" stroke-dasharray="4 3"/>
+  <text x="595" y="306" text-anchor="middle" fill="#7dd3fc" font-size="12" font-weight="700">全局导出表 / 默认工厂 / 静态规则注册</text>
+  <text x="595" y="324" text-anchor="middle" fill="#cbd5e1" font-size="10.5">FuzzExports · DefaultTLSConfig · score_rules</text>
+  <text x="595" y="339" text-anchor="middle" fill="#94a3b8" font-size="9.5">RegisterNewLocalClient · ImportLua*Operator</text>
+
+  <rect x="430" y="374" width="330" height="64" rx="8" fill="#142b26" stroke="#34d399" stroke-width="1.8" stroke-dasharray="4 3"/>
+  <text x="595" y="396" text-anchor="middle" fill="#6ee7b7" font-size="12" font-weight="700">运行时 .yak 插件与 Vulinbox 测试宿主机</text>
+  <text x="595" y="414" text-anchor="middle" fill="#cbd5e1" font-size="10.5">mustpass init() · base-yak-plugin/*.yak</text>
+  <text x="595" y="429" text-anchor="middle" fill="#94a3b8" font-size="9.5">动态字符串调用 yso / xhtml / openapi / fp / netx</text>
+
+  <rect x="430" y="464" width="330" height="64" rx="8" fill="#1e293b" stroke="#64748b" stroke-width="1.6"/>
+  <text x="595" y="486" text-anchor="middle" fill="#f8fafc" font-size="12" font-weight="700">核心共享底座 / 兜底保护</text>
+  <text x="595" y="504" text-anchor="middle" fill="#cbd5e1" font-size="10.5">yaklib / schema / consts / ypb / yakit / go.mod</text>
+  <text x="595" y="519" text-anchor="middle" fill="#94a3b8" font-size="9.5">及未归类新目录 / ci:full 标签 → 自动回退全量</text>
+
+  <!-- Column 3: Consumer Units -->
+  <rect x="876" y="112" width="296" height="58" rx="8" fill="#132a25" stroke="#34d399" stroke-width="1.8"/>
+  <text x="890" y="134" fill="#6ee7b7" font-size="12" font-weight="700">startup + slim（所有 yak 单元自动联动）</text>
+  <text x="890" y="154" fill="#94a3b8" font-size="10.5">2 个快速 Ubuntu Job，零遗漏守卫启动与精简编译</text>
+
+  <rect x="876" y="186" width="296" height="58" rx="8" fill="#1c1f3a" stroke="#818cf8" stroke-width="1.8"/>
+  <text x="890" y="208" fill="#a5b4fc" font-size="12" font-weight="700">yakgrpc（按需精确联动）</text>
+  <text x="890" y="228" fill="#94a3b8" font-size="10.5">aiforge / aispec / plugins_rag / aihttp根 / aivizhttp / fp</text>
+
+  <rect x="876" y="260" width="296" height="58" rx="8" fill="#122b2e" stroke="#2dd4bf" stroke-width="1.8"/>
+  <text x="890" y="282" fill="#5eead4" font-size="12" font-weight="700">network（低成本联动）</text>
+  <text x="890" y="302" fill="#94a3b8" font-size="10.5">aiforge / aireducer / tlsutils / netx / pcapx / yakscripttools</text>
+
+  <rect x="876" y="334" width="296" height="58" rx="8" fill="#2d2415" stroke="#fbbf24" stroke-width="1.8"/>
+  <text x="890" y="356" fill="#fcd34d" font-size="12" font-weight="700">core（MustPass + CLI + MCP）</text>
+  <text x="890" y="376" fill="#94a3b8" font-size="10.5">vulinbox / register_mcp / httptpl / memfit-cli / bin-parser</text>
+
+  <rect x="876" y="408" width="296" height="58" rx="8" fill="#2b182a" stroke="#f472b6" stroke-width="1.8"/>
+  <text x="890" y="430" fill="#f9a8d4" font-size="12" font-weight="700">coreplugin（漏洞插件回归）</text>
+  <text x="890" y="450" fill="#94a3b8" font-size="10.5">yso / yserx / openapi / xhtml / tlsutils / netx / ssaconfig</text>
+
+  <rect x="876" y="482" width="296" height="54" rx="8" fill="#12263a" stroke="#38bdf8" stroke-width="1.8"/>
+  <text x="890" y="504" fill="#7dd3fc" font-size="12" font-weight="700">ssa（静态分析与规则回归）</text>
+  <text x="890" y="523" fill="#94a3b8" font-size="10.5">reify / aiforge (sfcompletion) / yakcmds ssacli</text>
+
+  <!-- Connectors Col 1 -> Col 2 -->
+  <path d="M 316 130 L 426 136" fill="none" stroke="#fbbf24" stroke-width="1.6" marker-end="url(#ioc-amber)"/>
+  <path d="M 316 190 L 426 220" fill="none" stroke="#c084fc" stroke-width="1.6" marker-end="url(#ioc-purple)"/>
+  <path d="M 316 250 L 426 234" fill="none" stroke="#c084fc" stroke-width="1.6" marker-end="url(#ioc-purple)"/>
+  <path d="M 316 310 L 426 310" fill="none" stroke="#38bdf8" stroke-width="1.6" marker-end="url(#ioc-blue)"/>
+  <path d="M 316 370 L 426 328" fill="none" stroke="#38bdf8" stroke-width="1.6" marker-end="url(#ioc-blue)"/>
+  <path d="M 316 430 L 426 400" fill="none" stroke="#34d399" stroke-width="1.6" marker-end="url(#ioc-green)"/>
+  <path d="M 316 490 L 426 418" fill="none" stroke="#34d399" stroke-width="1.6" marker-end="url(#ioc-green)"/>
+
+  <!-- Connectors Col 2 -> Col 3 -->
+  <path d="M 760 142 L 872 142" fill="none" stroke="#fbbf24" stroke-width="1.8" marker-end="url(#ioc-amber)"/>
+  <path d="M 760 222 L 872 214" fill="none" stroke="#c084fc" stroke-width="1.6" marker-end="url(#ioc-purple)"/>
+  <path d="M 760 236 C 818 236, 818 284, 872 284" fill="none" stroke="#c084fc" stroke-width="1.4" marker-end="url(#ioc-purple)"/>
+  <path d="M 760 248 C 808 248, 808 506, 872 506" fill="none" stroke="#c084fc" stroke-width="1.2" stroke-dasharray="4 3" marker-end="url(#ioc-purple)"/>
+  <path d="M 760 306 C 818 306, 818 224, 872 224" fill="none" stroke="#38bdf8" stroke-width="1.4" marker-end="url(#ioc-blue)"/>
+  <path d="M 760 318 C 818 318, 818 294, 872 294" fill="none" stroke="#38bdf8" stroke-width="1.5" marker-end="url(#ioc-blue)"/>
+  <path d="M 760 330 C 818 330, 818 358, 872 358" fill="none" stroke="#38bdf8" stroke-width="1.5" marker-end="url(#ioc-blue)"/>
+  <path d="M 760 402 C 818 402, 818 370, 872 370" fill="none" stroke="#34d399" stroke-width="1.5" marker-end="url(#ioc-green)"/>
+  <path d="M 760 416 C 818 416, 818 436, 872 436" fill="none" stroke="#34d399" stroke-width="1.6" marker-end="url(#ioc-green)"/>
+</svg>
