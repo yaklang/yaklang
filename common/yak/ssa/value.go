@@ -180,7 +180,7 @@ func (b *FunctionBuilder) readValueEx(
 	if val != nil {
 		return val
 	}
-	if b.GetLanguage() == ssaconfig.GO {
+	if b.resolveGlobalOnDemand() {
 		// A package global is not a closure variable.  Resolve it directly from
 		// the blueprint instead of wrapping it in FreeValue, and only touch the
 		// names this function actually reads.

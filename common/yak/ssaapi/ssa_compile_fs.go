@@ -452,9 +452,9 @@ func (c *Config) parseProjectWithFSUnits(
 	}
 	// Struct opcode queries enumerate live instructions. TTL/capacity eviction
 	// must not remove the completed batch before its semantic scan sees it.
-	holdSCCIR := envFlagEnabled(compileUnitHoldSCCIREnv) || structScanOn
+	holdSSAIR := envFlagEnabled(compileUnitHoldSSAIREnv) || structScanOn
 	spillMode := "auto"
-	if holdSCCIR {
+	if holdSSAIR {
 		spillMode = "held"
 	}
 	cacheMode := "none"
@@ -516,7 +516,7 @@ func (c *Config) parseProjectWithFSUnits(
 		prefetchedFiles := c.GetFileHandler(filesystem, batchFiles, preHandlerFileSet)
 		prog.SetPreHandler(true)
 		compilePhase = "f1_units"
-		if holdSCCIR {
+		if holdSSAIR {
 			prog.Cache.DisableInstructionSpill()
 		} else {
 			prog.Cache.HoldCompileUnitSideEffects(true)
@@ -567,7 +567,7 @@ func (c *Config) parseProjectWithFSUnits(
 		}
 		if c.GetCompileAstOnly() {
 			prog.Cache.HoldCompileUnitSideEffects(false)
-			if holdSCCIR {
+			if holdSSAIR {
 				prog.Cache.EnableInstructionSpill()
 			}
 			continue
@@ -605,7 +605,7 @@ func (c *Config) parseProjectWithFSUnits(
 				return !c.isStop()
 			},
 			func(unitKey string) bool {
-				if holdSCCIR {
+				if holdSSAIR {
 					return !c.isStop()
 				}
 				if !isIncremental && prog.Cache != nil && !flushedUnits[unitKey] {
@@ -639,7 +639,7 @@ func (c *Config) parseProjectWithFSUnits(
 		}
 		cleanup := compileBatchCleanup{
 			config: c, program: prog, apiProgram: structProgAPI,
-			batch: batch, unitKeys: unitKeys, structScan: structScanOn, holdSCCIR: holdSCCIR,
+			batch: batch, unitKeys: unitKeys, structScan: structScanOn, holdSSAIR: holdSSAIR,
 			incremental: isIncremental, batchIndex: batchIndex,
 			batchCount: len(batches), buildStarted: unitBuildStart,
 			loadProgress: loadProcess, reportProgress: reportProcess,

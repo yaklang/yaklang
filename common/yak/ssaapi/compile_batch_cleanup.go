@@ -19,7 +19,7 @@ type compileBatchCleanup struct {
 	batch          compileUnitExecutionBatch
 	unitKeys       []string
 	structScan     bool
-	holdSCCIR      bool
+	holdSSAIR      bool
 	incremental    bool
 	batchIndex     int
 	batchCount     int
@@ -32,13 +32,13 @@ type compileBatchCleanup struct {
 // is between waves. The batch barrier still runs the full cleanup.
 func (task compileBatchCleanup) releaseBuiltBodies() {
 	// Both structural scans and an explicit hold require the whole batch.
-	if task.holdSCCIR || task.incremental || task.program == nil || task.program.Cache == nil {
+	if task.holdSSAIR || task.incremental || task.program == nil || task.program.Cache == nil {
 		return
 	}
 	// Keep finished body scopes until the batch barrier.  Detaching here made
 	// the surviving scope set depend on goroutine timing; the barrier below
 	// still releases them before the flush.
-	task.program.Cache.FlushCompileUnit("scc")
+	task.program.Cache.FlushCompileUnit("batch")
 	task.program.Cache.FlushInstructionSaver()
 	task.program.ReleasePersistedOrdinaryValues()
 	task.program.Cache.FlushAuxSavers()
@@ -79,7 +79,7 @@ func (task compileBatchCleanup) run() error {
 	// after its unit bodies have finished building.
 	if task.program.Cache != nil {
 		task.program.Cache.HoldCompileUnitSideEffects(false)
-		if task.holdSCCIR && task.incremental {
+		if task.holdSSAIR && task.incremental {
 			task.program.Cache.EnableInstructionSpill()
 		}
 		// One barrier line per batch. Without it a slow scan cannot be
@@ -156,7 +156,7 @@ func (task compileBatchCleanup) run() error {
 				debug.FreeOSMemory()
 			}
 		}
-		if task.holdSCCIR && !task.incremental {
+		if task.holdSSAIR && !task.incremental {
 			// Restoring capacity and TTL tracking on the entire package
 			// would enqueue evictions ahead of the bounded explicit flush.
 			task.program.Cache.EnableInstructionSpill()

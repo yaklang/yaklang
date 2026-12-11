@@ -56,6 +56,16 @@ func WithLanguageConfigAllowStaticMemberAccessByInstance(allow bool) LanguageCon
 	}
 }
 
+// WithLanguageConfigResolveGlobalOnDemand makes the core resolve a package
+// global from the blueprint at the point of use instead of copying every
+// global into each function scope. The core must not branch on a concrete
+// language, so the frontend that wants this behavior declares it here.
+func WithLanguageConfigResolveGlobalOnDemand(onDemand bool) LanguageConfigOpt {
+	return func(config *LanguageConfig) {
+		config.resolveGlobalOnDemand = onDemand
+	}
+}
+
 func (b *FunctionBuilder) isBindLanguage() bool {
 	config := b.GetProgram().Application.config
 	if config == nil {
@@ -98,6 +108,14 @@ func (b *FunctionBuilder) isSupportClassStaticModifier() bool {
 	}
 	return config.isSupportClassStaticModifier
 }
+func (b *FunctionBuilder) resolveGlobalOnDemand() bool {
+	config := b.GetProgram().Application.config
+	if config == nil {
+		return false
+	}
+	return config.resolveGlobalOnDemand
+}
+
 func (b *FunctionBuilder) allowStaticMemberAccessByInstance() bool {
 	config := b.GetProgram().Application.config
 	if config == nil {
@@ -122,6 +140,10 @@ type LanguageConfig struct {
 	VirtualGetter   bool
 	ShouldBuild     func(fileName string) bool
 	LanguageBuilder Builder
+
+	// resolveGlobalOnDemand is a frontend capability bit. See
+	// WithLanguageConfigResolveGlobalOnDemand.
+	resolveGlobalOnDemand bool
 }
 
 func NewLanguageConfig() *LanguageConfig {

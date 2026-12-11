@@ -24,6 +24,7 @@ import (
 	jspparser "github.com/yaklang/yaklang/common/yak/java/jsp/parser"
 	tj "github.com/yaklang/yaklang/common/yak/java/template2java"
 	"github.com/yaklang/yaklang/common/yak/ssa"
+	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 	tl "github.com/yaklang/yaklang/common/yak/templateLanguage"
 )
 
@@ -183,7 +184,8 @@ func (p *preparedSources) Prefetch(ctx context.Context, base fi.FileSystem, path
 	if p == nil {
 		return nil
 	}
-	return p.cache.Prefetch(ctx, base, paths, workers, onProgress)
+	return p.cache.Prefetch(ctx, base, paths, workers, onProgress,
+		ssaconfig.PrefetchTuningFromEnv().Options()...)
 }
 
 // prepare walks the expanded filesystem once and produces every source the
@@ -275,10 +277,11 @@ func (p *preparedSources) prepare(base fi.FileSystem, opts ssa.ProjectPrepareOpt
 	var templateErrors int64
 	if len(sources) > 0 {
 		archiveStarted := time.Now()
+		tuning := ssaconfig.PrefetchTuningFromEnv()
 		if err := p.cache.PrefetchByArchive(ctx, base, sources, workers,
-			filesys.ArchiveWindow(), filesys.ArchiveGroupKey, func(_, _ int) {
+			tuning.ArchiveWindow, filesys.ArchiveGroupKey, func(_, _ int) {
 				report("[f0_prepare] decompile sources")
-			}); err != nil {
+			}, tuning.Options()...); err != nil {
 			prefetchErrors++
 			log.Warnf("[ssa-compile] java source prepare prefetch: %v", err)
 		}

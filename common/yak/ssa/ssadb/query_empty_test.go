@@ -36,7 +36,7 @@ func TestSearchVariableKnownEmptyDoesNotQuery(t *testing.T) {
 			for _, filter := range []struct{ include, exclude []string }{
 				{}, {include: []string{"src/*.go"}}, {exclude: []string{"ignored.go"}},
 			} {
-				ch := searchVariableWithFileFilter(db, context.Background(), t.Name(), cache, tc.mode, NameMatch|KeyMatch, tc.pattern, filter.exclude, filter.include, nil)
+				ch := searchVariableWithFileFilter(db, context.Background(), t.Name(), cache, tc.mode, NameMatch|KeyMatch, tc.pattern, filter.exclude, filter.include)
 				for row := range ch {
 					t.Fatalf("empty candidate set returned IR %d", row.CodeID)
 				}

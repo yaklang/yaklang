@@ -31,39 +31,7 @@ func (p *Program) SaveEditor(e *memedit.MemEditor) {
 	if p.Cache.sources == nil {
 		return
 	}
-	// A source registered while the program is open can already have a cached
-	// path from before it existed: DBWrite scans read opcode and variable
-	// results from the database, so a miss cached during compile would keep
-	// hiding the file after this write.
-	if e != nil {
-		p.invalidateFilePathCache(e.GetIrSourceHash())
-	}
 	p.Cache.sources.RegisterEditor(e)
-}
-
-// FilePathCache returns the program-scoped SourceCodeHash → path memo used by
-// file filters. Concurrent rules share it; it is created on first use.
-func (p *Program) FilePathCache() *ssadb.FilePathCacheMemo {
-	if p == nil {
-		return nil
-	}
-	p.filePathCacheOnce.Do(func() {
-		p.filePathCache = ssadb.NewFilePathCacheMemo()
-	})
-	return p.filePathCache
-}
-
-// invalidateFilePathCache drops memoized paths for hashes whose source rows
-// changed. It does not create the cache: a program that never filtered by file
-// pays nothing.
-func (p *Program) invalidateFilePathCache(hashes ...string) {
-	cache := p.filePathCache
-	if cache == nil {
-		return
-	}
-	for _, hash := range hashes {
-		cache.Forget(hash)
-	}
 }
 
 func (p *Program) SaveFolder(folderPath []string) {
@@ -96,10 +64,6 @@ type sourceStore struct {
 	asyncDone      chan struct{}
 	asyncRequested bool
 	closing        bool
-
-	// onPersisted invalidates program-level caches keyed by source hash once
-	// the rows reach the database.
-	onPersisted func(hashes ...string)
 }
 
 func newSourceStore(prog *Program, mode ProgramCacheKind, db *gorm.DB) *sourceStore {
@@ -107,7 +71,7 @@ func newSourceStore(prog *Program, mode ProgramCacheKind, db *gorm.DB) *sourceSt
 	if prog != nil {
 		programName = prog.GetProgramName()
 	}
-	store := &sourceStore{
+	return &sourceStore{
 		mode:         mode,
 		programName:  programName,
 		db:           db,
@@ -118,10 +82,6 @@ func newSourceStore(prog *Program, mode ProgramCacheKind, db *gorm.DB) *sourceSt
 		visitedURLs:  make(map[string]*memedit.MemEditor),
 		urlHashes:    make(map[string]string),
 	}
-	if prog != nil {
-		store.onPersisted = prog.invalidateFilePathCache
-	}
-	return store
 }
 
 func (s *sourceStore) RegisterEditor(editor *memedit.MemEditor) {
@@ -222,9 +182,6 @@ func (s *sourceStore) markPersisted(hashes ...string) {
 		}
 		delete(s.payloads, hash)
 		s.persisted[hash] = struct{}{}
-	}
-	if s.onPersisted != nil && len(hashes) > 0 {
-		s.onPersisted(hashes...)
 	}
 }
 

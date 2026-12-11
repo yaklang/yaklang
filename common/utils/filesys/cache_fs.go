@@ -354,18 +354,49 @@ func (s *FileCache) notify(name string, data []byte) {
 	}
 }
 
-// prefetchEnvDuration reads a positive duration from the environment. An
-// unset or invalid value keeps the default so a typo cannot disable a guard.
-func prefetchEnvDuration(name string, def time.Duration) time.Duration {
-	raw := os.Getenv(name)
-	if raw == "" {
-		return def
+// prefetchConfig holds the optional prepare-stage guards. The package has no
+// environment knowledge: the compile layer reads its knobs and passes them as
+// options, so filesys stays usable outside SSA.
+type prefetchConfig struct {
+	slowRead       time.Duration
+	fileTimeout    time.Duration
+	patrolPeriod   time.Duration
+	prepareTimeout time.Duration
+}
+
+func defaultPrefetchConfig() prefetchConfig {
+	return prefetchConfig{
+		slowRead:     5 * time.Second,
+		fileTimeout:  30 * time.Second,
+		patrolPeriod: 30 * time.Second,
 	}
-	d, err := time.ParseDuration(raw)
-	if err != nil || d <= 0 {
-		return def
-	}
-	return d
+}
+
+// PrefetchOption overrides one prepare-stage guard.
+type PrefetchOption func(*prefetchConfig)
+
+// WithPrefetchSlowRead logs every read slower than d. A non-positive value
+// disables the log.
+func WithPrefetchSlowRead(d time.Duration) PrefetchOption {
+	return func(c *prefetchConfig) { c.slowRead = d }
+}
+
+// WithPrefetchFileTimeout logs an error for every read slower than d. A
+// non-positive value disables the check.
+func WithPrefetchFileTimeout(d time.Duration) PrefetchOption {
+	return func(c *prefetchConfig) { c.fileTimeout = d }
+}
+
+// WithPrefetchPatrolPeriod reports in-flight reads every d. A non-positive
+// value disables the patrol.
+func WithPrefetchPatrolPeriod(d time.Duration) PrefetchOption {
+	return func(c *prefetchConfig) { c.patrolPeriod = d }
+}
+
+// WithPrefetchPrepareTimeout bounds the whole stage with d. A non-positive
+// value leaves the stage unbounded.
+func WithPrefetchPrepareTimeout(d time.Duration) PrefetchOption {
+	return func(c *prefetchConfig) { c.prepareTimeout = d }
 }
 
 // Prefetch loads every path through the cache with workers. Individual read
@@ -374,16 +405,16 @@ func prefetchEnvDuration(name string, def time.Duration) time.Duration {
 // Large Java projects decompile hundreds of thousands of classes here. One
 // pathological class used to leave the stage silent for over an hour, so this
 // loop reports three things:
-//   - every read slower than YAK_SSA_DECOMPILE_SLOW (default 5s);
-//   - every read slower than YAK_SSA_DECOMPILE_FILE_TIMEOUT (default 30s) as an
+//   - every read slower than WithPrefetchSlowRead (default 5s);
+//   - every read slower than WithPrefetchFileTimeout (default 30s) as an
 //     error that carries the file path;
-//   - an in-flight snapshot every YAK_SSA_PREFETCH_PATROL (default 30s) with
+//   - an in-flight snapshot every WithPrefetchPatrolPeriod (default 30s) with
 //     the three oldest files, so a stuck set is visible while it runs.
 //
-// YAK_SSA_PREPARE_TIMEOUT (default 0, disabled) bounds the whole stage. When it
+// WithPrefetchPrepareTimeout (default disabled) bounds the whole stage. When it
 // fires, workers stop taking new files and the call returns the deadline
 // error; in-flight reads still finish, so no goroutine is abandoned.
-func (s *FileCache) Prefetch(ctx context.Context, base fi.FileSystem, paths []string, workers int, onProgress func(done, total int)) error {
+func (s *FileCache) Prefetch(ctx context.Context, base fi.FileSystem, paths []string, workers int, onProgress func(done, total int), opts ...PrefetchOption) error {
 	if s == nil || base == nil || len(paths) == 0 {
 		return nil
 	}
@@ -398,10 +429,16 @@ func (s *FileCache) Prefetch(ctx context.Context, base fi.FileSystem, paths []st
 		workers = len(paths)
 	}
 
-	slowThreshold := prefetchEnvDuration("YAK_SSA_DECOMPILE_SLOW", 5*time.Second)
-	fileTimeout := prefetchEnvDuration("YAK_SSA_DECOMPILE_FILE_TIMEOUT", 30*time.Second)
-	patrolPeriod := prefetchEnvDuration("YAK_SSA_PREFETCH_PATROL", 30*time.Second)
-	prepareTimeout := prefetchEnvDuration("YAK_SSA_PREPARE_TIMEOUT", 0)
+	config := defaultPrefetchConfig()
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&config)
+		}
+	}
+	slowThreshold := config.slowRead
+	fileTimeout := config.fileTimeout
+	patrolPeriod := config.patrolPeriod
+	prepareTimeout := config.prepareTimeout
 	if prepareTimeout > 0 {
 		var cancel context.CancelFunc
 		ctx, cancel = context.WithTimeout(ctx, prepareTimeout)
@@ -487,7 +524,7 @@ func (s *FileCache) Prefetch(ctx context.Context, base fi.FileSystem, paths []st
 					switch {
 					case errRead != nil:
 						log.Warnf("[file-cache] read %s failed: %v", path, errRead)
-					case cost >= slowThreshold:
+					case slowThreshold > 0 && cost >= slowThreshold:
 						// Slow enough to explain a stalled stage: keep the path
 						// so the next profile is not needed to find the file.
 						log.Warnf("[ssa-compile] slow decompile %s cost=%v", path, cost.Round(time.Millisecond))
@@ -519,7 +556,7 @@ func (s *FileCache) Prefetch(ctx context.Context, base fi.FileSystem, paths []st
 	wg.Wait()
 	if prepareTimeout > 0 {
 		if err := ctx.Err(); err != nil {
-			log.Errorf("[ssa-compile] prepare stage hit YAK_SSA_PREPARE_TIMEOUT=%v; remaining files were skipped", prepareTimeout)
+			log.Errorf("[ssa-compile] prepare stage hit prepare timeout=%v; remaining files were skipped", prepareTimeout)
 		}
 	}
 	return firstErr

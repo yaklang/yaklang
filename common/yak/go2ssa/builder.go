@@ -35,6 +35,7 @@ func CreateBuilder() ssa.Builder {
 	builder.WithLanguageConfigOpts(
 		ssa.WithLanguageConfigBind(true),
 		ssa.WithLanguageConfigVirtualImport(true),
+		ssa.WithLanguageConfigResolveGlobalOnDemand(true),
 		ssa.WithLanguageBuilder(builder),
 	)
 	return builder
@@ -50,12 +51,13 @@ func initHandler(fb *ssa.FunctionBuilder) {
 }
 
 // AfterPreHandlerProject runs once the whole project has been pre-handled.
-// Go init bodies must be built here, in file order, before any unit body: they
-// initialize package globals that other functions read.
+// Go init bodies must be built here, before any unit body: they initialize
+// package globals that other functions read. The pass follows registration
+// order; compile must not depend on it.
 func (s *SSABuilder) AfterPreHandlerProject(builder *ssa.FunctionBuilder) {
 	s.PreHandlerBase.AfterPreHandlerProject(builder)
 	if prog := builder.GetProgram(); prog != nil {
-		prog.BuildInitFunctionsDeterministic()
+		prog.BuildInitFunctions()
 	}
 }
 

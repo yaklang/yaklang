@@ -1,7 +1,6 @@
 package ssa
 
 import (
-	"sort"
 	"strings"
 	"sync"
 
@@ -145,22 +144,13 @@ func (p *Program) TryReadImportDeclare(name string) (Type, bool) {
 		t, ok := idi.getType(name)
 		ret = t
 		if ret == nil {
-			snapshot := omap.SnapshotMap(p.importDeclares)
-			libNames := make([]string, 0, len(snapshot))
-			for libName := range snapshot {
-				libNames = append(libNames, libName)
-			}
-			sort.Strings(libNames)
-			for _, libName := range libNames {
+			for libName := range omap.SnapshotMap(p.importDeclares) {
 				lib, exist := p.GetLibrary(libName)
 				if lib != nil && exist {
 					ret, ok = lib.GetExportType(name)
 				}
 				if ok && ret != nil {
 					break
-				}
-				if lib == nil {
-					continue
 				}
 				lib.GlobalVariablesBlueprint.Build()
 				if _, ok = lib.GetGlobalVariable(name); ok {
