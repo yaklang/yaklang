@@ -71746,10 +71746,11 @@ func (x *ExportNoteResponse) GetVerbose() string {
 }
 
 type ListAiModelRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Config        string                 `protobuf:"bytes,1,opt,name=Config,proto3" json:"Config,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state               protoimpl.MessageState `protogen:"open.v1"`
+	Config              string                 `protobuf:"bytes,1,opt,name=Config,proto3" json:"Config,omitempty"`
+	IncludeCapabilities bool                   `protobuf:"varint,2,opt,name=IncludeCapabilities,proto3" json:"IncludeCapabilities,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *ListAiModelRequest) Reset() {
@@ -71789,9 +71790,17 @@ func (x *ListAiModelRequest) GetConfig() string {
 	return ""
 }
 
+func (x *ListAiModelRequest) GetIncludeCapabilities() bool {
+	if x != nil {
+		return x.IncludeCapabilities
+	}
+	return false
+}
+
 type ListAiModelResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	ModelName     []string               `protobuf:"bytes,1,rep,name=ModelName,proto3" json:"ModelName,omitempty"`
+	Models        []*ListAiModelItem     `protobuf:"bytes,2,rep,name=Models,proto3" json:"Models,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -71833,6 +71842,73 @@ func (x *ListAiModelResponse) GetModelName() []string {
 	return nil
 }
 
+func (x *ListAiModelResponse) GetModels() []*ListAiModelItem {
+	if x != nil {
+		return x.Models
+	}
+	return nil
+}
+
+type ListAiModelItem struct {
+	state                    protoimpl.MessageState `protogen:"open.v1"`
+	ModelName                string                 `protobuf:"bytes,1,opt,name=ModelName,proto3" json:"ModelName,omitempty"`
+	SupportsImageInput       *bool                  `protobuf:"varint,2,opt,name=SupportsImageInput,proto3,oneof" json:"SupportsImageInput,omitempty"`
+	SupportsImageToolCalling *bool                  `protobuf:"varint,3,opt,name=SupportsImageToolCalling,proto3,oneof" json:"SupportsImageToolCalling,omitempty"`
+	unknownFields            protoimpl.UnknownFields
+	sizeCache                protoimpl.SizeCache
+}
+
+func (x *ListAiModelItem) Reset() {
+	*x = ListAiModelItem{}
+	mi := &file_yakgrpc_proto_msgTypes[994]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListAiModelItem) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListAiModelItem) ProtoMessage() {}
+
+func (x *ListAiModelItem) ProtoReflect() protoreflect.Message {
+	mi := &file_yakgrpc_proto_msgTypes[994]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListAiModelItem.ProtoReflect.Descriptor instead.
+func (*ListAiModelItem) Descriptor() ([]byte, []int) {
+	return file_yakgrpc_proto_rawDescGZIP(), []int{994}
+}
+
+func (x *ListAiModelItem) GetModelName() string {
+	if x != nil {
+		return x.ModelName
+	}
+	return ""
+}
+
+func (x *ListAiModelItem) GetSupportsImageInput() bool {
+	if x != nil && x.SupportsImageInput != nil {
+		return *x.SupportsImageInput
+	}
+	return false
+}
+
+func (x *ListAiModelItem) GetSupportsImageToolCalling() bool {
+	if x != nil && x.SupportsImageToolCalling != nil {
+		return *x.SupportsImageToolCalling
+	}
+	return false
+}
+
 type AIConfigHealthCheckRequest struct {
 	state         protoimpl.MessageState       `protogen:"open.v1"`
 	Config        *ThirdPartyApplicationConfig `protobuf:"bytes,1,opt,name=Config,proto3" json:"Config,omitempty"`
@@ -71843,7 +71919,7 @@ type AIConfigHealthCheckRequest struct {
 
 func (x *AIConfigHealthCheckRequest) Reset() {
 	*x = AIConfigHealthCheckRequest{}
-	mi := &file_yakgrpc_proto_msgTypes[994]
+	mi := &file_yakgrpc_proto_msgTypes[995]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -71855,7 +71931,7 @@ func (x *AIConfigHealthCheckRequest) String() string {
 func (*AIConfigHealthCheckRequest) ProtoMessage() {}
 
 func (x *AIConfigHealthCheckRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[994]
+	mi := &file_yakgrpc_proto_msgTypes[995]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -71868,7 +71944,7 @@ func (x *AIConfigHealthCheckRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AIConfigHealthCheckRequest.ProtoReflect.Descriptor instead.
 func (*AIConfigHealthCheckRequest) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{994}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{995}
 }
 
 func (x *AIConfigHealthCheckRequest) GetConfig() *ThirdPartyApplicationConfig {
@@ -71902,7 +71978,7 @@ type AIConfigHealthCheckResponse struct {
 
 func (x *AIConfigHealthCheckResponse) Reset() {
 	*x = AIConfigHealthCheckResponse{}
-	mi := &file_yakgrpc_proto_msgTypes[995]
+	mi := &file_yakgrpc_proto_msgTypes[996]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -71914,7 +71990,7 @@ func (x *AIConfigHealthCheckResponse) String() string {
 func (*AIConfigHealthCheckResponse) ProtoMessage() {}
 
 func (x *AIConfigHealthCheckResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[995]
+	mi := &file_yakgrpc_proto_msgTypes[996]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -71927,7 +72003,7 @@ func (x *AIConfigHealthCheckResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AIConfigHealthCheckResponse.ProtoReflect.Descriptor instead.
 func (*AIConfigHealthCheckResponse) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{995}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{996}
 }
 
 func (x *AIConfigHealthCheckResponse) GetFirstByteCostMs() int64 {
@@ -72003,7 +72079,7 @@ type ProbeReasoningEffortRequest struct {
 
 func (x *ProbeReasoningEffortRequest) Reset() {
 	*x = ProbeReasoningEffortRequest{}
-	mi := &file_yakgrpc_proto_msgTypes[996]
+	mi := &file_yakgrpc_proto_msgTypes[997]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -72015,7 +72091,7 @@ func (x *ProbeReasoningEffortRequest) String() string {
 func (*ProbeReasoningEffortRequest) ProtoMessage() {}
 
 func (x *ProbeReasoningEffortRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[996]
+	mi := &file_yakgrpc_proto_msgTypes[997]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -72028,7 +72104,7 @@ func (x *ProbeReasoningEffortRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProbeReasoningEffortRequest.ProtoReflect.Descriptor instead.
 func (*ProbeReasoningEffortRequest) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{996}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{997}
 }
 
 func (x *ProbeReasoningEffortRequest) GetConfig() *ThirdPartyApplicationConfig {
@@ -72057,7 +72133,7 @@ type ProbeReasoningEffortResponse struct {
 
 func (x *ProbeReasoningEffortResponse) Reset() {
 	*x = ProbeReasoningEffortResponse{}
-	mi := &file_yakgrpc_proto_msgTypes[997]
+	mi := &file_yakgrpc_proto_msgTypes[998]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -72069,7 +72145,7 @@ func (x *ProbeReasoningEffortResponse) String() string {
 func (*ProbeReasoningEffortResponse) ProtoMessage() {}
 
 func (x *ProbeReasoningEffortResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[997]
+	mi := &file_yakgrpc_proto_msgTypes[998]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -72082,7 +72158,7 @@ func (x *ProbeReasoningEffortResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProbeReasoningEffortResponse.ProtoReflect.Descriptor instead.
 func (*ProbeReasoningEffortResponse) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{997}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{998}
 }
 
 func (x *ProbeReasoningEffortResponse) GetXhighSupported() bool {
@@ -72123,7 +72199,7 @@ type AIProvider struct {
 
 func (x *AIProvider) Reset() {
 	*x = AIProvider{}
-	mi := &file_yakgrpc_proto_msgTypes[998]
+	mi := &file_yakgrpc_proto_msgTypes[999]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -72135,7 +72211,7 @@ func (x *AIProvider) String() string {
 func (*AIProvider) ProtoMessage() {}
 
 func (x *AIProvider) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[998]
+	mi := &file_yakgrpc_proto_msgTypes[999]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -72148,7 +72224,7 @@ func (x *AIProvider) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AIProvider.ProtoReflect.Descriptor instead.
 func (*AIProvider) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{998}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{999}
 }
 
 func (x *AIProvider) GetId() int64 {
@@ -72175,7 +72251,7 @@ type AIProviderFilter struct {
 
 func (x *AIProviderFilter) Reset() {
 	*x = AIProviderFilter{}
-	mi := &file_yakgrpc_proto_msgTypes[999]
+	mi := &file_yakgrpc_proto_msgTypes[1000]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -72187,7 +72263,7 @@ func (x *AIProviderFilter) String() string {
 func (*AIProviderFilter) ProtoMessage() {}
 
 func (x *AIProviderFilter) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[999]
+	mi := &file_yakgrpc_proto_msgTypes[1000]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -72200,7 +72276,7 @@ func (x *AIProviderFilter) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AIProviderFilter.ProtoReflect.Descriptor instead.
 func (*AIProviderFilter) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{999}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1000}
 }
 
 func (x *AIProviderFilter) GetIds() []int64 {
@@ -72227,7 +72303,7 @@ type QueryAIProvidersRequest struct {
 
 func (x *QueryAIProvidersRequest) Reset() {
 	*x = QueryAIProvidersRequest{}
-	mi := &file_yakgrpc_proto_msgTypes[1000]
+	mi := &file_yakgrpc_proto_msgTypes[1001]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -72239,7 +72315,7 @@ func (x *QueryAIProvidersRequest) String() string {
 func (*QueryAIProvidersRequest) ProtoMessage() {}
 
 func (x *QueryAIProvidersRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1000]
+	mi := &file_yakgrpc_proto_msgTypes[1001]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -72252,7 +72328,7 @@ func (x *QueryAIProvidersRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QueryAIProvidersRequest.ProtoReflect.Descriptor instead.
 func (*QueryAIProvidersRequest) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1000}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1001}
 }
 
 func (x *QueryAIProvidersRequest) GetFilter() *AIProviderFilter {
@@ -72280,7 +72356,7 @@ type QueryAIProvidersResponse struct {
 
 func (x *QueryAIProvidersResponse) Reset() {
 	*x = QueryAIProvidersResponse{}
-	mi := &file_yakgrpc_proto_msgTypes[1001]
+	mi := &file_yakgrpc_proto_msgTypes[1002]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -72292,7 +72368,7 @@ func (x *QueryAIProvidersResponse) String() string {
 func (*QueryAIProvidersResponse) ProtoMessage() {}
 
 func (x *QueryAIProvidersResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1001]
+	mi := &file_yakgrpc_proto_msgTypes[1002]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -72305,7 +72381,7 @@ func (x *QueryAIProvidersResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QueryAIProvidersResponse.ProtoReflect.Descriptor instead.
 func (*QueryAIProvidersResponse) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1001}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1002}
 }
 
 func (x *QueryAIProvidersResponse) GetPagination() *Paging {
@@ -72338,7 +72414,7 @@ type ListAIProvidersResponse struct {
 
 func (x *ListAIProvidersResponse) Reset() {
 	*x = ListAIProvidersResponse{}
-	mi := &file_yakgrpc_proto_msgTypes[1002]
+	mi := &file_yakgrpc_proto_msgTypes[1003]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -72350,7 +72426,7 @@ func (x *ListAIProvidersResponse) String() string {
 func (*ListAIProvidersResponse) ProtoMessage() {}
 
 func (x *ListAIProvidersResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1002]
+	mi := &file_yakgrpc_proto_msgTypes[1003]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -72363,7 +72439,7 @@ func (x *ListAIProvidersResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListAIProvidersResponse.ProtoReflect.Descriptor instead.
 func (*ListAIProvidersResponse) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1002}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1003}
 }
 
 func (x *ListAIProvidersResponse) GetProviders() []*AIProvider {
@@ -72382,7 +72458,7 @@ type UpsertAIProviderRequest struct {
 
 func (x *UpsertAIProviderRequest) Reset() {
 	*x = UpsertAIProviderRequest{}
-	mi := &file_yakgrpc_proto_msgTypes[1003]
+	mi := &file_yakgrpc_proto_msgTypes[1004]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -72394,7 +72470,7 @@ func (x *UpsertAIProviderRequest) String() string {
 func (*UpsertAIProviderRequest) ProtoMessage() {}
 
 func (x *UpsertAIProviderRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1003]
+	mi := &file_yakgrpc_proto_msgTypes[1004]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -72407,7 +72483,7 @@ func (x *UpsertAIProviderRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpsertAIProviderRequest.ProtoReflect.Descriptor instead.
 func (*UpsertAIProviderRequest) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1003}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1004}
 }
 
 func (x *UpsertAIProviderRequest) GetProvider() *AIProvider {
@@ -72426,7 +72502,7 @@ type UpsertAIProviderResponse struct {
 
 func (x *UpsertAIProviderResponse) Reset() {
 	*x = UpsertAIProviderResponse{}
-	mi := &file_yakgrpc_proto_msgTypes[1004]
+	mi := &file_yakgrpc_proto_msgTypes[1005]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -72438,7 +72514,7 @@ func (x *UpsertAIProviderResponse) String() string {
 func (*UpsertAIProviderResponse) ProtoMessage() {}
 
 func (x *UpsertAIProviderResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1004]
+	mi := &file_yakgrpc_proto_msgTypes[1005]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -72451,7 +72527,7 @@ func (x *UpsertAIProviderResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpsertAIProviderResponse.ProtoReflect.Descriptor instead.
 func (*UpsertAIProviderResponse) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1004}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1005}
 }
 
 func (x *UpsertAIProviderResponse) GetProvider() *AIProvider {
@@ -72470,7 +72546,7 @@ type DeleteAIProviderRequest struct {
 
 func (x *DeleteAIProviderRequest) Reset() {
 	*x = DeleteAIProviderRequest{}
-	mi := &file_yakgrpc_proto_msgTypes[1005]
+	mi := &file_yakgrpc_proto_msgTypes[1006]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -72482,7 +72558,7 @@ func (x *DeleteAIProviderRequest) String() string {
 func (*DeleteAIProviderRequest) ProtoMessage() {}
 
 func (x *DeleteAIProviderRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1005]
+	mi := &file_yakgrpc_proto_msgTypes[1006]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -72495,7 +72571,7 @@ func (x *DeleteAIProviderRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteAIProviderRequest.ProtoReflect.Descriptor instead.
 func (*DeleteAIProviderRequest) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1005}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1006}
 }
 
 func (x *DeleteAIProviderRequest) GetId() int64 {
@@ -72530,7 +72606,7 @@ type AIModelConfig struct {
 
 func (x *AIModelConfig) Reset() {
 	*x = AIModelConfig{}
-	mi := &file_yakgrpc_proto_msgTypes[1006]
+	mi := &file_yakgrpc_proto_msgTypes[1007]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -72542,7 +72618,7 @@ func (x *AIModelConfig) String() string {
 func (*AIModelConfig) ProtoMessage() {}
 
 func (x *AIModelConfig) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1006]
+	mi := &file_yakgrpc_proto_msgTypes[1007]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -72555,7 +72631,7 @@ func (x *AIModelConfig) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AIModelConfig.ProtoReflect.Descriptor instead.
 func (*AIModelConfig) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1006}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1007}
 }
 
 func (x *AIModelConfig) GetProviderId() int64 {
@@ -72669,7 +72745,7 @@ type AIGlobalConfig struct {
 
 func (x *AIGlobalConfig) Reset() {
 	*x = AIGlobalConfig{}
-	mi := &file_yakgrpc_proto_msgTypes[1007]
+	mi := &file_yakgrpc_proto_msgTypes[1008]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -72681,7 +72757,7 @@ func (x *AIGlobalConfig) String() string {
 func (*AIGlobalConfig) ProtoMessage() {}
 
 func (x *AIGlobalConfig) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1007]
+	mi := &file_yakgrpc_proto_msgTypes[1008]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -72694,7 +72770,7 @@ func (x *AIGlobalConfig) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AIGlobalConfig.ProtoReflect.Descriptor instead.
 func (*AIGlobalConfig) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1007}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1008}
 }
 
 func (x *AIGlobalConfig) GetEnabled() bool {
@@ -72820,7 +72896,7 @@ type IsLlamaServerReadyResponse struct {
 
 func (x *IsLlamaServerReadyResponse) Reset() {
 	*x = IsLlamaServerReadyResponse{}
-	mi := &file_yakgrpc_proto_msgTypes[1008]
+	mi := &file_yakgrpc_proto_msgTypes[1009]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -72832,7 +72908,7 @@ func (x *IsLlamaServerReadyResponse) String() string {
 func (*IsLlamaServerReadyResponse) ProtoMessage() {}
 
 func (x *IsLlamaServerReadyResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1008]
+	mi := &file_yakgrpc_proto_msgTypes[1009]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -72845,7 +72921,7 @@ func (x *IsLlamaServerReadyResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use IsLlamaServerReadyResponse.ProtoReflect.Descriptor instead.
 func (*IsLlamaServerReadyResponse) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1008}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1009}
 }
 
 func (x *IsLlamaServerReadyResponse) GetOk() bool {
@@ -72871,7 +72947,7 @@ type IsLocalModelReadyRequest struct {
 
 func (x *IsLocalModelReadyRequest) Reset() {
 	*x = IsLocalModelReadyRequest{}
-	mi := &file_yakgrpc_proto_msgTypes[1009]
+	mi := &file_yakgrpc_proto_msgTypes[1010]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -72883,7 +72959,7 @@ func (x *IsLocalModelReadyRequest) String() string {
 func (*IsLocalModelReadyRequest) ProtoMessage() {}
 
 func (x *IsLocalModelReadyRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1009]
+	mi := &file_yakgrpc_proto_msgTypes[1010]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -72896,7 +72972,7 @@ func (x *IsLocalModelReadyRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use IsLocalModelReadyRequest.ProtoReflect.Descriptor instead.
 func (*IsLocalModelReadyRequest) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1009}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1010}
 }
 
 func (x *IsLocalModelReadyRequest) GetModelName() string {
@@ -72916,7 +72992,7 @@ type IsLocalModelReadyResponse struct {
 
 func (x *IsLocalModelReadyResponse) Reset() {
 	*x = IsLocalModelReadyResponse{}
-	mi := &file_yakgrpc_proto_msgTypes[1010]
+	mi := &file_yakgrpc_proto_msgTypes[1011]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -72928,7 +73004,7 @@ func (x *IsLocalModelReadyResponse) String() string {
 func (*IsLocalModelReadyResponse) ProtoMessage() {}
 
 func (x *IsLocalModelReadyResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1010]
+	mi := &file_yakgrpc_proto_msgTypes[1011]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -72941,7 +73017,7 @@ func (x *IsLocalModelReadyResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use IsLocalModelReadyResponse.ProtoReflect.Descriptor instead.
 func (*IsLocalModelReadyResponse) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1010}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1011}
 }
 
 func (x *IsLocalModelReadyResponse) GetOk() bool {
@@ -72967,7 +73043,7 @@ type InstallLlamaServerRequest struct {
 
 func (x *InstallLlamaServerRequest) Reset() {
 	*x = InstallLlamaServerRequest{}
-	mi := &file_yakgrpc_proto_msgTypes[1011]
+	mi := &file_yakgrpc_proto_msgTypes[1012]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -72979,7 +73055,7 @@ func (x *InstallLlamaServerRequest) String() string {
 func (*InstallLlamaServerRequest) ProtoMessage() {}
 
 func (x *InstallLlamaServerRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1011]
+	mi := &file_yakgrpc_proto_msgTypes[1012]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -72992,7 +73068,7 @@ func (x *InstallLlamaServerRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InstallLlamaServerRequest.ProtoReflect.Descriptor instead.
 func (*InstallLlamaServerRequest) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1011}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1012}
 }
 
 func (x *InstallLlamaServerRequest) GetProxy() string {
@@ -73020,7 +73096,7 @@ type StartLocalModelRequest struct {
 
 func (x *StartLocalModelRequest) Reset() {
 	*x = StartLocalModelRequest{}
-	mi := &file_yakgrpc_proto_msgTypes[1012]
+	mi := &file_yakgrpc_proto_msgTypes[1013]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -73032,7 +73108,7 @@ func (x *StartLocalModelRequest) String() string {
 func (*StartLocalModelRequest) ProtoMessage() {}
 
 func (x *StartLocalModelRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1012]
+	mi := &file_yakgrpc_proto_msgTypes[1013]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -73045,7 +73121,7 @@ func (x *StartLocalModelRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use StartLocalModelRequest.ProtoReflect.Descriptor instead.
 func (*StartLocalModelRequest) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1012}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1013}
 }
 
 func (x *StartLocalModelRequest) GetModelName() string {
@@ -73128,7 +73204,7 @@ type DownloadLocalModelRequest struct {
 
 func (x *DownloadLocalModelRequest) Reset() {
 	*x = DownloadLocalModelRequest{}
-	mi := &file_yakgrpc_proto_msgTypes[1013]
+	mi := &file_yakgrpc_proto_msgTypes[1014]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -73140,7 +73216,7 @@ func (x *DownloadLocalModelRequest) String() string {
 func (*DownloadLocalModelRequest) ProtoMessage() {}
 
 func (x *DownloadLocalModelRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1013]
+	mi := &file_yakgrpc_proto_msgTypes[1014]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -73153,7 +73229,7 @@ func (x *DownloadLocalModelRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DownloadLocalModelRequest.ProtoReflect.Descriptor instead.
 func (*DownloadLocalModelRequest) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1013}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1014}
 }
 
 func (x *DownloadLocalModelRequest) GetModelName() string {
@@ -73188,7 +73264,7 @@ type LocalModelConfig struct {
 
 func (x *LocalModelConfig) Reset() {
 	*x = LocalModelConfig{}
-	mi := &file_yakgrpc_proto_msgTypes[1014]
+	mi := &file_yakgrpc_proto_msgTypes[1015]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -73200,7 +73276,7 @@ func (x *LocalModelConfig) String() string {
 func (*LocalModelConfig) ProtoMessage() {}
 
 func (x *LocalModelConfig) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1014]
+	mi := &file_yakgrpc_proto_msgTypes[1015]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -73213,7 +73289,7 @@ func (x *LocalModelConfig) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use LocalModelConfig.ProtoReflect.Descriptor instead.
 func (*LocalModelConfig) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1014}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1015}
 }
 
 func (x *LocalModelConfig) GetName() string {
@@ -73295,7 +73371,7 @@ type GetSupportedLocalModelsResponse struct {
 
 func (x *GetSupportedLocalModelsResponse) Reset() {
 	*x = GetSupportedLocalModelsResponse{}
-	mi := &file_yakgrpc_proto_msgTypes[1015]
+	mi := &file_yakgrpc_proto_msgTypes[1016]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -73307,7 +73383,7 @@ func (x *GetSupportedLocalModelsResponse) String() string {
 func (*GetSupportedLocalModelsResponse) ProtoMessage() {}
 
 func (x *GetSupportedLocalModelsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1015]
+	mi := &file_yakgrpc_proto_msgTypes[1016]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -73320,7 +73396,7 @@ func (x *GetSupportedLocalModelsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetSupportedLocalModelsResponse.ProtoReflect.Descriptor instead.
 func (*GetSupportedLocalModelsResponse) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1015}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1016}
 }
 
 func (x *GetSupportedLocalModelsResponse) GetModels() []*LocalModelConfig {
@@ -73340,7 +73416,7 @@ type WatchProcessStartParams struct {
 
 func (x *WatchProcessStartParams) Reset() {
 	*x = WatchProcessStartParams{}
-	mi := &file_yakgrpc_proto_msgTypes[1016]
+	mi := &file_yakgrpc_proto_msgTypes[1017]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -73352,7 +73428,7 @@ func (x *WatchProcessStartParams) String() string {
 func (*WatchProcessStartParams) ProtoMessage() {}
 
 func (x *WatchProcessStartParams) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1016]
+	mi := &file_yakgrpc_proto_msgTypes[1017]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -73365,7 +73441,7 @@ func (x *WatchProcessStartParams) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WatchProcessStartParams.ProtoReflect.Descriptor instead.
 func (*WatchProcessStartParams) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1016}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1017}
 }
 
 func (x *WatchProcessStartParams) GetCheckIntervalSeconds() int64 {
@@ -73392,7 +73468,7 @@ type WatchProcessRequest struct {
 
 func (x *WatchProcessRequest) Reset() {
 	*x = WatchProcessRequest{}
-	mi := &file_yakgrpc_proto_msgTypes[1017]
+	mi := &file_yakgrpc_proto_msgTypes[1018]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -73404,7 +73480,7 @@ func (x *WatchProcessRequest) String() string {
 func (*WatchProcessRequest) ProtoMessage() {}
 
 func (x *WatchProcessRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1017]
+	mi := &file_yakgrpc_proto_msgTypes[1018]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -73417,7 +73493,7 @@ func (x *WatchProcessRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WatchProcessRequest.ProtoReflect.Descriptor instead.
 func (*WatchProcessRequest) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1017}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1018}
 }
 
 func (x *WatchProcessRequest) GetStartParams() *WatchProcessStartParams {
@@ -73446,7 +73522,7 @@ type ProcessInfo struct {
 
 func (x *ProcessInfo) Reset() {
 	*x = ProcessInfo{}
-	mi := &file_yakgrpc_proto_msgTypes[1018]
+	mi := &file_yakgrpc_proto_msgTypes[1019]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -73458,7 +73534,7 @@ func (x *ProcessInfo) String() string {
 func (*ProcessInfo) ProtoMessage() {}
 
 func (x *ProcessInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1018]
+	mi := &file_yakgrpc_proto_msgTypes[1019]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -73471,7 +73547,7 @@ func (x *ProcessInfo) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProcessInfo.ProtoReflect.Descriptor instead.
 func (*ProcessInfo) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1018}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1019}
 }
 
 func (x *ProcessInfo) GetPid() int32 {
@@ -73514,7 +73590,7 @@ type ConnectionInfo struct {
 
 func (x *ConnectionInfo) Reset() {
 	*x = ConnectionInfo{}
-	mi := &file_yakgrpc_proto_msgTypes[1019]
+	mi := &file_yakgrpc_proto_msgTypes[1020]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -73526,7 +73602,7 @@ func (x *ConnectionInfo) String() string {
 func (*ConnectionInfo) ProtoMessage() {}
 
 func (x *ConnectionInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1019]
+	mi := &file_yakgrpc_proto_msgTypes[1020]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -73539,7 +73615,7 @@ func (x *ConnectionInfo) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ConnectionInfo.ProtoReflect.Descriptor instead.
 func (*ConnectionInfo) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1019}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1020}
 }
 
 func (x *ConnectionInfo) GetLocalAddress() string {
@@ -73581,7 +73657,7 @@ type WatchProcessResponse struct {
 
 func (x *WatchProcessResponse) Reset() {
 	*x = WatchProcessResponse{}
-	mi := &file_yakgrpc_proto_msgTypes[1020]
+	mi := &file_yakgrpc_proto_msgTypes[1021]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -73593,7 +73669,7 @@ func (x *WatchProcessResponse) String() string {
 func (*WatchProcessResponse) ProtoMessage() {}
 
 func (x *WatchProcessResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1020]
+	mi := &file_yakgrpc_proto_msgTypes[1021]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -73606,7 +73682,7 @@ func (x *WatchProcessResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WatchProcessResponse.ProtoReflect.Descriptor instead.
 func (*WatchProcessResponse) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1020}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1021}
 }
 
 func (x *WatchProcessResponse) GetAction() string {
@@ -73729,7 +73805,7 @@ type MITMV2Request struct {
 
 func (x *MITMV2Request) Reset() {
 	*x = MITMV2Request{}
-	mi := &file_yakgrpc_proto_msgTypes[1021]
+	mi := &file_yakgrpc_proto_msgTypes[1022]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -73741,7 +73817,7 @@ func (x *MITMV2Request) String() string {
 func (*MITMV2Request) ProtoMessage() {}
 
 func (x *MITMV2Request) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1021]
+	mi := &file_yakgrpc_proto_msgTypes[1022]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -73754,7 +73830,7 @@ func (x *MITMV2Request) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MITMV2Request.ProtoReflect.Descriptor instead.
 func (*MITMV2Request) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1021}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1022}
 }
 
 func (x *MITMV2Request) GetHost() string {
@@ -74198,7 +74274,7 @@ type MITMV2Response struct {
 
 func (x *MITMV2Response) Reset() {
 	*x = MITMV2Response{}
-	mi := &file_yakgrpc_proto_msgTypes[1022]
+	mi := &file_yakgrpc_proto_msgTypes[1023]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -74210,7 +74286,7 @@ func (x *MITMV2Response) String() string {
 func (*MITMV2Response) ProtoMessage() {}
 
 func (x *MITMV2Response) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1022]
+	mi := &file_yakgrpc_proto_msgTypes[1023]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -74223,7 +74299,7 @@ func (x *MITMV2Response) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MITMV2Response.ProtoReflect.Descriptor instead.
 func (*MITMV2Response) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1022}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1023}
 }
 
 func (x *MITMV2Response) GetJustFilter() bool {
@@ -74363,7 +74439,7 @@ type SingleManualHijackControlMessage struct {
 
 func (x *SingleManualHijackControlMessage) Reset() {
 	*x = SingleManualHijackControlMessage{}
-	mi := &file_yakgrpc_proto_msgTypes[1023]
+	mi := &file_yakgrpc_proto_msgTypes[1024]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -74375,7 +74451,7 @@ func (x *SingleManualHijackControlMessage) String() string {
 func (*SingleManualHijackControlMessage) ProtoMessage() {}
 
 func (x *SingleManualHijackControlMessage) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1023]
+	mi := &file_yakgrpc_proto_msgTypes[1024]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -74388,7 +74464,7 @@ func (x *SingleManualHijackControlMessage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SingleManualHijackControlMessage.ProtoReflect.Descriptor instead.
 func (*SingleManualHijackControlMessage) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1023}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1024}
 }
 
 func (x *SingleManualHijackControlMessage) GetTaskID() string {
@@ -74541,7 +74617,7 @@ type SingleManualHijackInfoMessage struct {
 
 func (x *SingleManualHijackInfoMessage) Reset() {
 	*x = SingleManualHijackInfoMessage{}
-	mi := &file_yakgrpc_proto_msgTypes[1024]
+	mi := &file_yakgrpc_proto_msgTypes[1025]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -74553,7 +74629,7 @@ func (x *SingleManualHijackInfoMessage) String() string {
 func (*SingleManualHijackInfoMessage) ProtoMessage() {}
 
 func (x *SingleManualHijackInfoMessage) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1024]
+	mi := &file_yakgrpc_proto_msgTypes[1025]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -74566,7 +74642,7 @@ func (x *SingleManualHijackInfoMessage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SingleManualHijackInfoMessage.ProtoReflect.Descriptor instead.
 func (*SingleManualHijackInfoMessage) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1024}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1025}
 }
 
 func (x *SingleManualHijackInfoMessage) GetTaskID() string {
@@ -74683,7 +74759,7 @@ type QueryMITMReplacerRulesRequest struct {
 
 func (x *QueryMITMReplacerRulesRequest) Reset() {
 	*x = QueryMITMReplacerRulesRequest{}
-	mi := &file_yakgrpc_proto_msgTypes[1025]
+	mi := &file_yakgrpc_proto_msgTypes[1026]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -74695,7 +74771,7 @@ func (x *QueryMITMReplacerRulesRequest) String() string {
 func (*QueryMITMReplacerRulesRequest) ProtoMessage() {}
 
 func (x *QueryMITMReplacerRulesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1025]
+	mi := &file_yakgrpc_proto_msgTypes[1026]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -74708,7 +74784,7 @@ func (x *QueryMITMReplacerRulesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QueryMITMReplacerRulesRequest.ProtoReflect.Descriptor instead.
 func (*QueryMITMReplacerRulesRequest) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1025}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1026}
 }
 
 func (x *QueryMITMReplacerRulesRequest) GetKeyWord() string {
@@ -74727,7 +74803,7 @@ type QueryMITMReplacerRulesResponse struct {
 
 func (x *QueryMITMReplacerRulesResponse) Reset() {
 	*x = QueryMITMReplacerRulesResponse{}
-	mi := &file_yakgrpc_proto_msgTypes[1026]
+	mi := &file_yakgrpc_proto_msgTypes[1027]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -74739,7 +74815,7 @@ func (x *QueryMITMReplacerRulesResponse) String() string {
 func (*QueryMITMReplacerRulesResponse) ProtoMessage() {}
 
 func (x *QueryMITMReplacerRulesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1026]
+	mi := &file_yakgrpc_proto_msgTypes[1027]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -74752,7 +74828,7 @@ func (x *QueryMITMReplacerRulesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QueryMITMReplacerRulesResponse.ProtoReflect.Descriptor instead.
 func (*QueryMITMReplacerRulesResponse) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1026}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1027}
 }
 
 func (x *QueryMITMReplacerRulesResponse) GetRules() *MITMContentReplacers {
@@ -74781,7 +74857,7 @@ type PluginExecutionTrace struct {
 
 func (x *PluginExecutionTrace) Reset() {
 	*x = PluginExecutionTrace{}
-	mi := &file_yakgrpc_proto_msgTypes[1027]
+	mi := &file_yakgrpc_proto_msgTypes[1028]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -74793,7 +74869,7 @@ func (x *PluginExecutionTrace) String() string {
 func (*PluginExecutionTrace) ProtoMessage() {}
 
 func (x *PluginExecutionTrace) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1027]
+	mi := &file_yakgrpc_proto_msgTypes[1028]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -74806,7 +74882,7 @@ func (x *PluginExecutionTrace) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PluginExecutionTrace.ProtoReflect.Descriptor instead.
 func (*PluginExecutionTrace) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1027}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1028}
 }
 
 func (x *PluginExecutionTrace) GetTraceID() string {
@@ -74893,7 +74969,7 @@ type PluginTraceRequest struct {
 
 func (x *PluginTraceRequest) Reset() {
 	*x = PluginTraceRequest{}
-	mi := &file_yakgrpc_proto_msgTypes[1028]
+	mi := &file_yakgrpc_proto_msgTypes[1029]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -74905,7 +74981,7 @@ func (x *PluginTraceRequest) String() string {
 func (*PluginTraceRequest) ProtoMessage() {}
 
 func (x *PluginTraceRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1028]
+	mi := &file_yakgrpc_proto_msgTypes[1029]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -74918,7 +74994,7 @@ func (x *PluginTraceRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PluginTraceRequest.ProtoReflect.Descriptor instead.
 func (*PluginTraceRequest) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1028}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1029}
 }
 
 func (x *PluginTraceRequest) GetControlMode() string {
@@ -74959,7 +75035,7 @@ type PluginTraceResponse struct {
 
 func (x *PluginTraceResponse) Reset() {
 	*x = PluginTraceResponse{}
-	mi := &file_yakgrpc_proto_msgTypes[1029]
+	mi := &file_yakgrpc_proto_msgTypes[1030]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -74971,7 +75047,7 @@ func (x *PluginTraceResponse) String() string {
 func (*PluginTraceResponse) ProtoMessage() {}
 
 func (x *PluginTraceResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1029]
+	mi := &file_yakgrpc_proto_msgTypes[1030]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -74984,7 +75060,7 @@ func (x *PluginTraceResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PluginTraceResponse.ProtoReflect.Descriptor instead.
 func (*PluginTraceResponse) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1029}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1030}
 }
 
 func (x *PluginTraceResponse) GetResponseType() string {
@@ -75035,7 +75111,7 @@ type PluginTraceStats struct {
 
 func (x *PluginTraceStats) Reset() {
 	*x = PluginTraceStats{}
-	mi := &file_yakgrpc_proto_msgTypes[1030]
+	mi := &file_yakgrpc_proto_msgTypes[1031]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -75047,7 +75123,7 @@ func (x *PluginTraceStats) String() string {
 func (*PluginTraceStats) ProtoMessage() {}
 
 func (x *PluginTraceStats) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1030]
+	mi := &file_yakgrpc_proto_msgTypes[1031]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -75060,7 +75136,7 @@ func (x *PluginTraceStats) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PluginTraceStats.ProtoReflect.Descriptor instead.
 func (*PluginTraceStats) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1030}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1031}
 }
 
 func (x *PluginTraceStats) GetTotalTraces() int64 {
@@ -75110,7 +75186,7 @@ type GenerateSSAReportRequest struct {
 
 func (x *GenerateSSAReportRequest) Reset() {
 	*x = GenerateSSAReportRequest{}
-	mi := &file_yakgrpc_proto_msgTypes[1031]
+	mi := &file_yakgrpc_proto_msgTypes[1032]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -75122,7 +75198,7 @@ func (x *GenerateSSAReportRequest) String() string {
 func (*GenerateSSAReportRequest) ProtoMessage() {}
 
 func (x *GenerateSSAReportRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1031]
+	mi := &file_yakgrpc_proto_msgTypes[1032]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -75135,7 +75211,7 @@ func (x *GenerateSSAReportRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GenerateSSAReportRequest.ProtoReflect.Descriptor instead.
 func (*GenerateSSAReportRequest) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1031}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1032}
 }
 
 func (x *GenerateSSAReportRequest) GetTaskID() string {
@@ -75170,7 +75246,7 @@ type GenerateSSAReportResponse struct {
 
 func (x *GenerateSSAReportResponse) Reset() {
 	*x = GenerateSSAReportResponse{}
-	mi := &file_yakgrpc_proto_msgTypes[1032]
+	mi := &file_yakgrpc_proto_msgTypes[1033]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -75182,7 +75258,7 @@ func (x *GenerateSSAReportResponse) String() string {
 func (*GenerateSSAReportResponse) ProtoMessage() {}
 
 func (x *GenerateSSAReportResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1032]
+	mi := &file_yakgrpc_proto_msgTypes[1033]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -75195,7 +75271,7 @@ func (x *GenerateSSAReportResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GenerateSSAReportResponse.ProtoReflect.Descriptor instead.
 func (*GenerateSSAReportResponse) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1032}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1033}
 }
 
 func (x *GenerateSSAReportResponse) GetSuccess() bool {
@@ -75251,7 +75327,7 @@ type SSAProject struct {
 
 func (x *SSAProject) Reset() {
 	*x = SSAProject{}
-	mi := &file_yakgrpc_proto_msgTypes[1033]
+	mi := &file_yakgrpc_proto_msgTypes[1034]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -75263,7 +75339,7 @@ func (x *SSAProject) String() string {
 func (*SSAProject) ProtoMessage() {}
 
 func (x *SSAProject) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1033]
+	mi := &file_yakgrpc_proto_msgTypes[1034]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -75276,7 +75352,7 @@ func (x *SSAProject) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SSAProject.ProtoReflect.Descriptor instead.
 func (*SSAProject) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1033}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1034}
 }
 
 func (x *SSAProject) GetID() int64 {
@@ -75398,7 +75474,7 @@ type SSAProjectCompileConfig struct {
 
 func (x *SSAProjectCompileConfig) Reset() {
 	*x = SSAProjectCompileConfig{}
-	mi := &file_yakgrpc_proto_msgTypes[1034]
+	mi := &file_yakgrpc_proto_msgTypes[1035]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -75410,7 +75486,7 @@ func (x *SSAProjectCompileConfig) String() string {
 func (*SSAProjectCompileConfig) ProtoMessage() {}
 
 func (x *SSAProjectCompileConfig) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1034]
+	mi := &file_yakgrpc_proto_msgTypes[1035]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -75423,7 +75499,7 @@ func (x *SSAProjectCompileConfig) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SSAProjectCompileConfig.ProtoReflect.Descriptor instead.
 func (*SSAProjectCompileConfig) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1034}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1035}
 }
 
 func (x *SSAProjectCompileConfig) GetStrictMode() bool {
@@ -75479,7 +75555,7 @@ type SSAProjectScanConfig struct {
 
 func (x *SSAProjectScanConfig) Reset() {
 	*x = SSAProjectScanConfig{}
-	mi := &file_yakgrpc_proto_msgTypes[1035]
+	mi := &file_yakgrpc_proto_msgTypes[1036]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -75491,7 +75567,7 @@ func (x *SSAProjectScanConfig) String() string {
 func (*SSAProjectScanConfig) ProtoMessage() {}
 
 func (x *SSAProjectScanConfig) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1035]
+	mi := &file_yakgrpc_proto_msgTypes[1036]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -75504,7 +75580,7 @@ func (x *SSAProjectScanConfig) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SSAProjectScanConfig.ProtoReflect.Descriptor instead.
 func (*SSAProjectScanConfig) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1035}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1036}
 }
 
 func (x *SSAProjectScanConfig) GetConcurrency() uint32 {
@@ -75537,7 +75613,7 @@ type SSAProjectScanRuleConfig struct {
 
 func (x *SSAProjectScanRuleConfig) Reset() {
 	*x = SSAProjectScanRuleConfig{}
-	mi := &file_yakgrpc_proto_msgTypes[1036]
+	mi := &file_yakgrpc_proto_msgTypes[1037]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -75549,7 +75625,7 @@ func (x *SSAProjectScanRuleConfig) String() string {
 func (*SSAProjectScanRuleConfig) ProtoMessage() {}
 
 func (x *SSAProjectScanRuleConfig) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1036]
+	mi := &file_yakgrpc_proto_msgTypes[1037]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -75562,7 +75638,7 @@ func (x *SSAProjectScanRuleConfig) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SSAProjectScanRuleConfig.ProtoReflect.Descriptor instead.
 func (*SSAProjectScanRuleConfig) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1036}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1037}
 }
 
 func (x *SSAProjectScanRuleConfig) GetRuleFilter() *SyntaxFlowRuleFilter {
@@ -75584,7 +75660,7 @@ type SSAProjectFilter struct {
 
 func (x *SSAProjectFilter) Reset() {
 	*x = SSAProjectFilter{}
-	mi := &file_yakgrpc_proto_msgTypes[1037]
+	mi := &file_yakgrpc_proto_msgTypes[1038]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -75596,7 +75672,7 @@ func (x *SSAProjectFilter) String() string {
 func (*SSAProjectFilter) ProtoMessage() {}
 
 func (x *SSAProjectFilter) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1037]
+	mi := &file_yakgrpc_proto_msgTypes[1038]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -75609,7 +75685,7 @@ func (x *SSAProjectFilter) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SSAProjectFilter.ProtoReflect.Descriptor instead.
 func (*SSAProjectFilter) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1037}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1038}
 }
 
 func (x *SSAProjectFilter) GetIDs() []int64 {
@@ -75650,7 +75726,7 @@ type CreateSSAProjectRequest struct {
 
 func (x *CreateSSAProjectRequest) Reset() {
 	*x = CreateSSAProjectRequest{}
-	mi := &file_yakgrpc_proto_msgTypes[1038]
+	mi := &file_yakgrpc_proto_msgTypes[1039]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -75662,7 +75738,7 @@ func (x *CreateSSAProjectRequest) String() string {
 func (*CreateSSAProjectRequest) ProtoMessage() {}
 
 func (x *CreateSSAProjectRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1038]
+	mi := &file_yakgrpc_proto_msgTypes[1039]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -75675,7 +75751,7 @@ func (x *CreateSSAProjectRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateSSAProjectRequest.ProtoReflect.Descriptor instead.
 func (*CreateSSAProjectRequest) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1038}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1039}
 }
 
 func (x *CreateSSAProjectRequest) GetProject() *SSAProject {
@@ -75702,7 +75778,7 @@ type CreateSSAProjectResponse struct {
 
 func (x *CreateSSAProjectResponse) Reset() {
 	*x = CreateSSAProjectResponse{}
-	mi := &file_yakgrpc_proto_msgTypes[1039]
+	mi := &file_yakgrpc_proto_msgTypes[1040]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -75714,7 +75790,7 @@ func (x *CreateSSAProjectResponse) String() string {
 func (*CreateSSAProjectResponse) ProtoMessage() {}
 
 func (x *CreateSSAProjectResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1039]
+	mi := &file_yakgrpc_proto_msgTypes[1040]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -75727,7 +75803,7 @@ func (x *CreateSSAProjectResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreateSSAProjectResponse.ProtoReflect.Descriptor instead.
 func (*CreateSSAProjectResponse) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1039}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1040}
 }
 
 func (x *CreateSSAProjectResponse) GetProject() *SSAProject {
@@ -75753,7 +75829,7 @@ type UpdateSSAProjectRequest struct {
 
 func (x *UpdateSSAProjectRequest) Reset() {
 	*x = UpdateSSAProjectRequest{}
-	mi := &file_yakgrpc_proto_msgTypes[1040]
+	mi := &file_yakgrpc_proto_msgTypes[1041]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -75765,7 +75841,7 @@ func (x *UpdateSSAProjectRequest) String() string {
 func (*UpdateSSAProjectRequest) ProtoMessage() {}
 
 func (x *UpdateSSAProjectRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1040]
+	mi := &file_yakgrpc_proto_msgTypes[1041]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -75778,7 +75854,7 @@ func (x *UpdateSSAProjectRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateSSAProjectRequest.ProtoReflect.Descriptor instead.
 func (*UpdateSSAProjectRequest) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1040}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1041}
 }
 
 func (x *UpdateSSAProjectRequest) GetProject() *SSAProject {
@@ -75798,7 +75874,7 @@ type UpdateSSAProjectResponse struct {
 
 func (x *UpdateSSAProjectResponse) Reset() {
 	*x = UpdateSSAProjectResponse{}
-	mi := &file_yakgrpc_proto_msgTypes[1041]
+	mi := &file_yakgrpc_proto_msgTypes[1042]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -75810,7 +75886,7 @@ func (x *UpdateSSAProjectResponse) String() string {
 func (*UpdateSSAProjectResponse) ProtoMessage() {}
 
 func (x *UpdateSSAProjectResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1041]
+	mi := &file_yakgrpc_proto_msgTypes[1042]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -75823,7 +75899,7 @@ func (x *UpdateSSAProjectResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdateSSAProjectResponse.ProtoReflect.Descriptor instead.
 func (*UpdateSSAProjectResponse) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1041}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1042}
 }
 
 func (x *UpdateSSAProjectResponse) GetProject() *SSAProject {
@@ -75855,7 +75931,7 @@ type DeleteSSAProjectRequest struct {
 
 func (x *DeleteSSAProjectRequest) Reset() {
 	*x = DeleteSSAProjectRequest{}
-	mi := &file_yakgrpc_proto_msgTypes[1042]
+	mi := &file_yakgrpc_proto_msgTypes[1043]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -75867,7 +75943,7 @@ func (x *DeleteSSAProjectRequest) String() string {
 func (*DeleteSSAProjectRequest) ProtoMessage() {}
 
 func (x *DeleteSSAProjectRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1042]
+	mi := &file_yakgrpc_proto_msgTypes[1043]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -75880,7 +75956,7 @@ func (x *DeleteSSAProjectRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteSSAProjectRequest.ProtoReflect.Descriptor instead.
 func (*DeleteSSAProjectRequest) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1042}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1043}
 }
 
 func (x *DeleteSSAProjectRequest) GetFilter() *SSAProjectFilter {
@@ -75913,7 +75989,7 @@ type DeleteSSAProjectResponse struct {
 
 func (x *DeleteSSAProjectResponse) Reset() {
 	*x = DeleteSSAProjectResponse{}
-	mi := &file_yakgrpc_proto_msgTypes[1043]
+	mi := &file_yakgrpc_proto_msgTypes[1044]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -75925,7 +76001,7 @@ func (x *DeleteSSAProjectResponse) String() string {
 func (*DeleteSSAProjectResponse) ProtoMessage() {}
 
 func (x *DeleteSSAProjectResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1043]
+	mi := &file_yakgrpc_proto_msgTypes[1044]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -75938,7 +76014,7 @@ func (x *DeleteSSAProjectResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteSSAProjectResponse.ProtoReflect.Descriptor instead.
 func (*DeleteSSAProjectResponse) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1043}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1044}
 }
 
 func (x *DeleteSSAProjectResponse) GetMessage() *DbOperateMessage {
@@ -75958,7 +76034,7 @@ type QuerySSAProjectRequest struct {
 
 func (x *QuerySSAProjectRequest) Reset() {
 	*x = QuerySSAProjectRequest{}
-	mi := &file_yakgrpc_proto_msgTypes[1044]
+	mi := &file_yakgrpc_proto_msgTypes[1045]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -75970,7 +76046,7 @@ func (x *QuerySSAProjectRequest) String() string {
 func (*QuerySSAProjectRequest) ProtoMessage() {}
 
 func (x *QuerySSAProjectRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1044]
+	mi := &file_yakgrpc_proto_msgTypes[1045]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -75983,7 +76059,7 @@ func (x *QuerySSAProjectRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QuerySSAProjectRequest.ProtoReflect.Descriptor instead.
 func (*QuerySSAProjectRequest) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1044}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1045}
 }
 
 func (x *QuerySSAProjectRequest) GetFilter() *SSAProjectFilter {
@@ -76011,7 +76087,7 @@ type QuerySSAProjectResponse struct {
 
 func (x *QuerySSAProjectResponse) Reset() {
 	*x = QuerySSAProjectResponse{}
-	mi := &file_yakgrpc_proto_msgTypes[1045]
+	mi := &file_yakgrpc_proto_msgTypes[1046]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -76023,7 +76099,7 @@ func (x *QuerySSAProjectResponse) String() string {
 func (*QuerySSAProjectResponse) ProtoMessage() {}
 
 func (x *QuerySSAProjectResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1045]
+	mi := &file_yakgrpc_proto_msgTypes[1046]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -76036,7 +76112,7 @@ func (x *QuerySSAProjectResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QuerySSAProjectResponse.ProtoReflect.Descriptor instead.
 func (*QuerySSAProjectResponse) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1045}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1046}
 }
 
 func (x *QuerySSAProjectResponse) GetProjects() []*SSAProject {
@@ -76068,7 +76144,7 @@ type MigrateSSAProjectRequest struct {
 
 func (x *MigrateSSAProjectRequest) Reset() {
 	*x = MigrateSSAProjectRequest{}
-	mi := &file_yakgrpc_proto_msgTypes[1046]
+	mi := &file_yakgrpc_proto_msgTypes[1047]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -76080,7 +76156,7 @@ func (x *MigrateSSAProjectRequest) String() string {
 func (*MigrateSSAProjectRequest) ProtoMessage() {}
 
 func (x *MigrateSSAProjectRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1046]
+	mi := &file_yakgrpc_proto_msgTypes[1047]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -76093,7 +76169,7 @@ func (x *MigrateSSAProjectRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MigrateSSAProjectRequest.ProtoReflect.Descriptor instead.
 func (*MigrateSSAProjectRequest) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1046}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1047}
 }
 
 type MigrateSSAProjectResponse struct {
@@ -76106,7 +76182,7 @@ type MigrateSSAProjectResponse struct {
 
 func (x *MigrateSSAProjectResponse) Reset() {
 	*x = MigrateSSAProjectResponse{}
-	mi := &file_yakgrpc_proto_msgTypes[1047]
+	mi := &file_yakgrpc_proto_msgTypes[1048]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -76118,7 +76194,7 @@ func (x *MigrateSSAProjectResponse) String() string {
 func (*MigrateSSAProjectResponse) ProtoMessage() {}
 
 func (x *MigrateSSAProjectResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1047]
+	mi := &file_yakgrpc_proto_msgTypes[1048]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -76131,7 +76207,7 @@ func (x *MigrateSSAProjectResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MigrateSSAProjectResponse.ProtoReflect.Descriptor instead.
 func (*MigrateSSAProjectResponse) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1047}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1048}
 }
 
 func (x *MigrateSSAProjectResponse) GetPercent() float64 {
@@ -76167,7 +76243,7 @@ type GetSSAWorkbenchDashboardRequest struct {
 
 func (x *GetSSAWorkbenchDashboardRequest) Reset() {
 	*x = GetSSAWorkbenchDashboardRequest{}
-	mi := &file_yakgrpc_proto_msgTypes[1048]
+	mi := &file_yakgrpc_proto_msgTypes[1049]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -76179,7 +76255,7 @@ func (x *GetSSAWorkbenchDashboardRequest) String() string {
 func (*GetSSAWorkbenchDashboardRequest) ProtoMessage() {}
 
 func (x *GetSSAWorkbenchDashboardRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1048]
+	mi := &file_yakgrpc_proto_msgTypes[1049]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -76192,7 +76268,7 @@ func (x *GetSSAWorkbenchDashboardRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetSSAWorkbenchDashboardRequest.ProtoReflect.Descriptor instead.
 func (*GetSSAWorkbenchDashboardRequest) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1048}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1049}
 }
 
 func (x *GetSSAWorkbenchDashboardRequest) GetRiskFilter() *SSARisksFilter {
@@ -76241,7 +76317,7 @@ type SSAWorkbenchSummary struct {
 
 func (x *SSAWorkbenchSummary) Reset() {
 	*x = SSAWorkbenchSummary{}
-	mi := &file_yakgrpc_proto_msgTypes[1049]
+	mi := &file_yakgrpc_proto_msgTypes[1050]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -76253,7 +76329,7 @@ func (x *SSAWorkbenchSummary) String() string {
 func (*SSAWorkbenchSummary) ProtoMessage() {}
 
 func (x *SSAWorkbenchSummary) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1049]
+	mi := &file_yakgrpc_proto_msgTypes[1050]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -76266,7 +76342,7 @@ func (x *SSAWorkbenchSummary) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SSAWorkbenchSummary.ProtoReflect.Descriptor instead.
 func (*SSAWorkbenchSummary) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1049}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1050}
 }
 
 func (x *SSAWorkbenchSummary) GetProjectCount() int64 {
@@ -76302,7 +76378,7 @@ type SSAWorkbenchRiskLevelItem struct {
 
 func (x *SSAWorkbenchRiskLevelItem) Reset() {
 	*x = SSAWorkbenchRiskLevelItem{}
-	mi := &file_yakgrpc_proto_msgTypes[1050]
+	mi := &file_yakgrpc_proto_msgTypes[1051]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -76314,7 +76390,7 @@ func (x *SSAWorkbenchRiskLevelItem) String() string {
 func (*SSAWorkbenchRiskLevelItem) ProtoMessage() {}
 
 func (x *SSAWorkbenchRiskLevelItem) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1050]
+	mi := &file_yakgrpc_proto_msgTypes[1051]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -76327,7 +76403,7 @@ func (x *SSAWorkbenchRiskLevelItem) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SSAWorkbenchRiskLevelItem.ProtoReflect.Descriptor instead.
 func (*SSAWorkbenchRiskLevelItem) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1050}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1051}
 }
 
 func (x *SSAWorkbenchRiskLevelItem) GetSeverity() string {
@@ -76370,7 +76446,7 @@ type SSAWorkbenchRiskTypeItem struct {
 
 func (x *SSAWorkbenchRiskTypeItem) Reset() {
 	*x = SSAWorkbenchRiskTypeItem{}
-	mi := &file_yakgrpc_proto_msgTypes[1051]
+	mi := &file_yakgrpc_proto_msgTypes[1052]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -76382,7 +76458,7 @@ func (x *SSAWorkbenchRiskTypeItem) String() string {
 func (*SSAWorkbenchRiskTypeItem) ProtoMessage() {}
 
 func (x *SSAWorkbenchRiskTypeItem) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1051]
+	mi := &file_yakgrpc_proto_msgTypes[1052]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -76395,7 +76471,7 @@ func (x *SSAWorkbenchRiskTypeItem) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SSAWorkbenchRiskTypeItem.ProtoReflect.Descriptor instead.
 func (*SSAWorkbenchRiskTypeItem) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1051}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1052}
 }
 
 func (x *SSAWorkbenchRiskTypeItem) GetRiskType() string {
@@ -76437,7 +76513,7 @@ type SSAWorkbenchRuleHitItem struct {
 
 func (x *SSAWorkbenchRuleHitItem) Reset() {
 	*x = SSAWorkbenchRuleHitItem{}
-	mi := &file_yakgrpc_proto_msgTypes[1052]
+	mi := &file_yakgrpc_proto_msgTypes[1053]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -76449,7 +76525,7 @@ func (x *SSAWorkbenchRuleHitItem) String() string {
 func (*SSAWorkbenchRuleHitItem) ProtoMessage() {}
 
 func (x *SSAWorkbenchRuleHitItem) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1052]
+	mi := &file_yakgrpc_proto_msgTypes[1053]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -76462,7 +76538,7 @@ func (x *SSAWorkbenchRuleHitItem) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SSAWorkbenchRuleHitItem.ProtoReflect.Descriptor instead.
 func (*SSAWorkbenchRuleHitItem) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1052}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1053}
 }
 
 func (x *SSAWorkbenchRuleHitItem) GetRuleName() string {
@@ -76502,7 +76578,7 @@ type SSAWorkbenchRecentProject struct {
 
 func (x *SSAWorkbenchRecentProject) Reset() {
 	*x = SSAWorkbenchRecentProject{}
-	mi := &file_yakgrpc_proto_msgTypes[1053]
+	mi := &file_yakgrpc_proto_msgTypes[1054]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -76514,7 +76590,7 @@ func (x *SSAWorkbenchRecentProject) String() string {
 func (*SSAWorkbenchRecentProject) ProtoMessage() {}
 
 func (x *SSAWorkbenchRecentProject) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1053]
+	mi := &file_yakgrpc_proto_msgTypes[1054]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -76527,7 +76603,7 @@ func (x *SSAWorkbenchRecentProject) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SSAWorkbenchRecentProject.ProtoReflect.Descriptor instead.
 func (*SSAWorkbenchRecentProject) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1053}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1054}
 }
 
 func (x *SSAWorkbenchRecentProject) GetID() int64 {
@@ -76600,7 +76676,7 @@ type GetSSAWorkbenchDashboardResponse struct {
 
 func (x *GetSSAWorkbenchDashboardResponse) Reset() {
 	*x = GetSSAWorkbenchDashboardResponse{}
-	mi := &file_yakgrpc_proto_msgTypes[1054]
+	mi := &file_yakgrpc_proto_msgTypes[1055]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -76612,7 +76688,7 @@ func (x *GetSSAWorkbenchDashboardResponse) String() string {
 func (*GetSSAWorkbenchDashboardResponse) ProtoMessage() {}
 
 func (x *GetSSAWorkbenchDashboardResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1054]
+	mi := &file_yakgrpc_proto_msgTypes[1055]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -76625,7 +76701,7 @@ func (x *GetSSAWorkbenchDashboardResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetSSAWorkbenchDashboardResponse.ProtoReflect.Descriptor instead.
 func (*GetSSAWorkbenchDashboardResponse) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1054}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1055}
 }
 
 func (x *GetSSAWorkbenchDashboardResponse) GetSummary() *SSAWorkbenchSummary {
@@ -76689,7 +76765,7 @@ type HTTPFlowSystemTiming struct {
 
 func (x *HTTPFlowSystemTiming) Reset() {
 	*x = HTTPFlowSystemTiming{}
-	mi := &file_yakgrpc_proto_msgTypes[1055]
+	mi := &file_yakgrpc_proto_msgTypes[1056]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -76701,7 +76777,7 @@ func (x *HTTPFlowSystemTiming) String() string {
 func (*HTTPFlowSystemTiming) ProtoMessage() {}
 
 func (x *HTTPFlowSystemTiming) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1055]
+	mi := &file_yakgrpc_proto_msgTypes[1056]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -76714,7 +76790,7 @@ func (x *HTTPFlowSystemTiming) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HTTPFlowSystemTiming.ProtoReflect.Descriptor instead.
 func (*HTTPFlowSystemTiming) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1055}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1056}
 }
 
 func (x *HTTPFlowSystemTiming) GetId() uint64 {
@@ -76809,7 +76885,7 @@ type QueryHTTPFlowSystemTiming struct {
 
 func (x *QueryHTTPFlowSystemTiming) Reset() {
 	*x = QueryHTTPFlowSystemTiming{}
-	mi := &file_yakgrpc_proto_msgTypes[1056]
+	mi := &file_yakgrpc_proto_msgTypes[1057]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -76821,7 +76897,7 @@ func (x *QueryHTTPFlowSystemTiming) String() string {
 func (*QueryHTTPFlowSystemTiming) ProtoMessage() {}
 
 func (x *QueryHTTPFlowSystemTiming) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1056]
+	mi := &file_yakgrpc_proto_msgTypes[1057]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -76834,7 +76910,7 @@ func (x *QueryHTTPFlowSystemTiming) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QueryHTTPFlowSystemTiming.ProtoReflect.Descriptor instead.
 func (*QueryHTTPFlowSystemTiming) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1056}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1057}
 }
 
 func (x *QueryHTTPFlowSystemTiming) GetServerReceivedAtUnixMs() int64 {
@@ -76988,7 +77064,7 @@ type HTTPFlowLiveFilter struct {
 
 func (x *HTTPFlowLiveFilter) Reset() {
 	*x = HTTPFlowLiveFilter{}
-	mi := &file_yakgrpc_proto_msgTypes[1057]
+	mi := &file_yakgrpc_proto_msgTypes[1058]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -77000,7 +77076,7 @@ func (x *HTTPFlowLiveFilter) String() string {
 func (*HTTPFlowLiveFilter) ProtoMessage() {}
 
 func (x *HTTPFlowLiveFilter) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1057]
+	mi := &file_yakgrpc_proto_msgTypes[1058]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -77013,7 +77089,7 @@ func (x *HTTPFlowLiveFilter) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HTTPFlowLiveFilter.ProtoReflect.Descriptor instead.
 func (*HTTPFlowLiveFilter) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1057}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1058}
 }
 
 func (x *HTTPFlowLiveFilter) GetSourceType() string {
@@ -77038,7 +77114,7 @@ type SubscribeHTTPFlowsRequest struct {
 
 func (x *SubscribeHTTPFlowsRequest) Reset() {
 	*x = SubscribeHTTPFlowsRequest{}
-	mi := &file_yakgrpc_proto_msgTypes[1058]
+	mi := &file_yakgrpc_proto_msgTypes[1059]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -77050,7 +77126,7 @@ func (x *SubscribeHTTPFlowsRequest) String() string {
 func (*SubscribeHTTPFlowsRequest) ProtoMessage() {}
 
 func (x *SubscribeHTTPFlowsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1058]
+	mi := &file_yakgrpc_proto_msgTypes[1059]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -77063,7 +77139,7 @@ func (x *SubscribeHTTPFlowsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SubscribeHTTPFlowsRequest.ProtoReflect.Descriptor instead.
 func (*SubscribeHTTPFlowsRequest) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1058}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1059}
 }
 
 func (x *SubscribeHTTPFlowsRequest) GetProtocolVersion() uint32 {
@@ -77161,7 +77237,7 @@ type HTTPFlowLiveSummary struct {
 
 func (x *HTTPFlowLiveSummary) Reset() {
 	*x = HTTPFlowLiveSummary{}
-	mi := &file_yakgrpc_proto_msgTypes[1059]
+	mi := &file_yakgrpc_proto_msgTypes[1060]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -77173,7 +77249,7 @@ func (x *HTTPFlowLiveSummary) String() string {
 func (*HTTPFlowLiveSummary) ProtoMessage() {}
 
 func (x *HTTPFlowLiveSummary) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1059]
+	mi := &file_yakgrpc_proto_msgTypes[1060]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -77186,7 +77262,7 @@ func (x *HTTPFlowLiveSummary) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HTTPFlowLiveSummary.ProtoReflect.Descriptor instead.
 func (*HTTPFlowLiveSummary) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1059}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1060}
 }
 
 func (x *HTTPFlowLiveSummary) GetId() uint64 {
@@ -77468,7 +77544,7 @@ type HTTPFlowLiveGap struct {
 
 func (x *HTTPFlowLiveGap) Reset() {
 	*x = HTTPFlowLiveGap{}
-	mi := &file_yakgrpc_proto_msgTypes[1060]
+	mi := &file_yakgrpc_proto_msgTypes[1061]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -77480,7 +77556,7 @@ func (x *HTTPFlowLiveGap) String() string {
 func (*HTTPFlowLiveGap) ProtoMessage() {}
 
 func (x *HTTPFlowLiveGap) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1060]
+	mi := &file_yakgrpc_proto_msgTypes[1061]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -77493,7 +77569,7 @@ func (x *HTTPFlowLiveGap) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HTTPFlowLiveGap.ProtoReflect.Descriptor instead.
 func (*HTTPFlowLiveGap) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1060}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1061}
 }
 
 func (x *HTTPFlowLiveGap) GetReason() HTTPFlowLiveGapReason {
@@ -77559,7 +77635,7 @@ type HTTPFlowLiveEvent struct {
 
 func (x *HTTPFlowLiveEvent) Reset() {
 	*x = HTTPFlowLiveEvent{}
-	mi := &file_yakgrpc_proto_msgTypes[1061]
+	mi := &file_yakgrpc_proto_msgTypes[1062]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -77571,7 +77647,7 @@ func (x *HTTPFlowLiveEvent) String() string {
 func (*HTTPFlowLiveEvent) ProtoMessage() {}
 
 func (x *HTTPFlowLiveEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1061]
+	mi := &file_yakgrpc_proto_msgTypes[1062]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -77584,7 +77660,7 @@ func (x *HTTPFlowLiveEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HTTPFlowLiveEvent.ProtoReflect.Descriptor instead.
 func (*HTTPFlowLiveEvent) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1061}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1062}
 }
 
 func (x *HTTPFlowLiveEvent) GetProtocolVersion() uint32 {
@@ -77717,7 +77793,7 @@ type QueryMCPToolCallHistoryRequest struct {
 
 func (x *QueryMCPToolCallHistoryRequest) Reset() {
 	*x = QueryMCPToolCallHistoryRequest{}
-	mi := &file_yakgrpc_proto_msgTypes[1062]
+	mi := &file_yakgrpc_proto_msgTypes[1063]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -77729,7 +77805,7 @@ func (x *QueryMCPToolCallHistoryRequest) String() string {
 func (*QueryMCPToolCallHistoryRequest) ProtoMessage() {}
 
 func (x *QueryMCPToolCallHistoryRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1062]
+	mi := &file_yakgrpc_proto_msgTypes[1063]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -77742,7 +77818,7 @@ func (x *QueryMCPToolCallHistoryRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QueryMCPToolCallHistoryRequest.ProtoReflect.Descriptor instead.
 func (*QueryMCPToolCallHistoryRequest) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1062}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1063}
 }
 
 func (x *QueryMCPToolCallHistoryRequest) GetKeyword() string {
@@ -77786,7 +77862,7 @@ type MCPToolCallHistory struct {
 
 func (x *MCPToolCallHistory) Reset() {
 	*x = MCPToolCallHistory{}
-	mi := &file_yakgrpc_proto_msgTypes[1063]
+	mi := &file_yakgrpc_proto_msgTypes[1064]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -77798,7 +77874,7 @@ func (x *MCPToolCallHistory) String() string {
 func (*MCPToolCallHistory) ProtoMessage() {}
 
 func (x *MCPToolCallHistory) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1063]
+	mi := &file_yakgrpc_proto_msgTypes[1064]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -77811,7 +77887,7 @@ func (x *MCPToolCallHistory) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MCPToolCallHistory.ProtoReflect.Descriptor instead.
 func (*MCPToolCallHistory) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1063}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1064}
 }
 
 func (x *MCPToolCallHistory) GetID() int64 {
@@ -77916,7 +77992,7 @@ type MCPToolCallHistorySummary struct {
 
 func (x *MCPToolCallHistorySummary) Reset() {
 	*x = MCPToolCallHistorySummary{}
-	mi := &file_yakgrpc_proto_msgTypes[1064]
+	mi := &file_yakgrpc_proto_msgTypes[1065]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -77928,7 +78004,7 @@ func (x *MCPToolCallHistorySummary) String() string {
 func (*MCPToolCallHistorySummary) ProtoMessage() {}
 
 func (x *MCPToolCallHistorySummary) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1064]
+	mi := &file_yakgrpc_proto_msgTypes[1065]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -77941,7 +78017,7 @@ func (x *MCPToolCallHistorySummary) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MCPToolCallHistorySummary.ProtoReflect.Descriptor instead.
 func (*MCPToolCallHistorySummary) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1064}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1065}
 }
 
 func (x *MCPToolCallHistorySummary) GetID() int64 {
@@ -78025,7 +78101,7 @@ type QueryMCPToolCallHistoryResponse struct {
 
 func (x *QueryMCPToolCallHistoryResponse) Reset() {
 	*x = QueryMCPToolCallHistoryResponse{}
-	mi := &file_yakgrpc_proto_msgTypes[1065]
+	mi := &file_yakgrpc_proto_msgTypes[1066]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -78037,7 +78113,7 @@ func (x *QueryMCPToolCallHistoryResponse) String() string {
 func (*QueryMCPToolCallHistoryResponse) ProtoMessage() {}
 
 func (x *QueryMCPToolCallHistoryResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1065]
+	mi := &file_yakgrpc_proto_msgTypes[1066]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -78050,7 +78126,7 @@ func (x *QueryMCPToolCallHistoryResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QueryMCPToolCallHistoryResponse.ProtoReflect.Descriptor instead.
 func (*QueryMCPToolCallHistoryResponse) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1065}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1066}
 }
 
 func (x *QueryMCPToolCallHistoryResponse) GetHistories() []*MCPToolCallHistorySummary {
@@ -78083,7 +78159,7 @@ type GetMCPToolCallHistoryDetailRequest struct {
 
 func (x *GetMCPToolCallHistoryDetailRequest) Reset() {
 	*x = GetMCPToolCallHistoryDetailRequest{}
-	mi := &file_yakgrpc_proto_msgTypes[1066]
+	mi := &file_yakgrpc_proto_msgTypes[1067]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -78095,7 +78171,7 @@ func (x *GetMCPToolCallHistoryDetailRequest) String() string {
 func (*GetMCPToolCallHistoryDetailRequest) ProtoMessage() {}
 
 func (x *GetMCPToolCallHistoryDetailRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1066]
+	mi := &file_yakgrpc_proto_msgTypes[1067]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -78108,7 +78184,7 @@ func (x *GetMCPToolCallHistoryDetailRequest) ProtoReflect() protoreflect.Message
 
 // Deprecated: Use GetMCPToolCallHistoryDetailRequest.ProtoReflect.Descriptor instead.
 func (*GetMCPToolCallHistoryDetailRequest) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1066}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1067}
 }
 
 func (x *GetMCPToolCallHistoryDetailRequest) GetID() int64 {
@@ -78131,7 +78207,7 @@ type DeleteMCPToolCallHistoryRequest struct {
 
 func (x *DeleteMCPToolCallHistoryRequest) Reset() {
 	*x = DeleteMCPToolCallHistoryRequest{}
-	mi := &file_yakgrpc_proto_msgTypes[1067]
+	mi := &file_yakgrpc_proto_msgTypes[1068]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -78143,7 +78219,7 @@ func (x *DeleteMCPToolCallHistoryRequest) String() string {
 func (*DeleteMCPToolCallHistoryRequest) ProtoMessage() {}
 
 func (x *DeleteMCPToolCallHistoryRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1067]
+	mi := &file_yakgrpc_proto_msgTypes[1068]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -78156,7 +78232,7 @@ func (x *DeleteMCPToolCallHistoryRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteMCPToolCallHistoryRequest.ProtoReflect.Descriptor instead.
 func (*DeleteMCPToolCallHistoryRequest) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1067}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1068}
 }
 
 func (x *DeleteMCPToolCallHistoryRequest) GetIDs() []int64 {
@@ -78215,7 +78291,7 @@ type AIReActRecommendedSkill struct {
 
 func (x *AIReActRecommendedSkill) Reset() {
 	*x = AIReActRecommendedSkill{}
-	mi := &file_yakgrpc_proto_msgTypes[1068]
+	mi := &file_yakgrpc_proto_msgTypes[1069]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -78227,7 +78303,7 @@ func (x *AIReActRecommendedSkill) String() string {
 func (*AIReActRecommendedSkill) ProtoMessage() {}
 
 func (x *AIReActRecommendedSkill) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1068]
+	mi := &file_yakgrpc_proto_msgTypes[1069]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -78240,7 +78316,7 @@ func (x *AIReActRecommendedSkill) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AIReActRecommendedSkill.ProtoReflect.Descriptor instead.
 func (*AIReActRecommendedSkill) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1068}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1069}
 }
 
 func (x *AIReActRecommendedSkill) GetName() string {
@@ -78294,7 +78370,7 @@ type GetAIReActRecommendedSkillsResponse struct {
 
 func (x *GetAIReActRecommendedSkillsResponse) Reset() {
 	*x = GetAIReActRecommendedSkillsResponse{}
-	mi := &file_yakgrpc_proto_msgTypes[1069]
+	mi := &file_yakgrpc_proto_msgTypes[1070]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -78306,7 +78382,7 @@ func (x *GetAIReActRecommendedSkillsResponse) String() string {
 func (*GetAIReActRecommendedSkillsResponse) ProtoMessage() {}
 
 func (x *GetAIReActRecommendedSkillsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1069]
+	mi := &file_yakgrpc_proto_msgTypes[1070]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -78319,7 +78395,7 @@ func (x *GetAIReActRecommendedSkillsResponse) ProtoReflect() protoreflect.Messag
 
 // Deprecated: Use GetAIReActRecommendedSkillsResponse.ProtoReflect.Descriptor instead.
 func (*GetAIReActRecommendedSkillsResponse) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1069}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1070}
 }
 
 func (x *GetAIReActRecommendedSkillsResponse) GetData() []*AIReActRecommendedSkill {
@@ -78339,7 +78415,7 @@ type UpdateAIReActRecommendedSkillRequest struct {
 
 func (x *UpdateAIReActRecommendedSkillRequest) Reset() {
 	*x = UpdateAIReActRecommendedSkillRequest{}
-	mi := &file_yakgrpc_proto_msgTypes[1070]
+	mi := &file_yakgrpc_proto_msgTypes[1071]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -78351,7 +78427,7 @@ func (x *UpdateAIReActRecommendedSkillRequest) String() string {
 func (*UpdateAIReActRecommendedSkillRequest) ProtoMessage() {}
 
 func (x *UpdateAIReActRecommendedSkillRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1070]
+	mi := &file_yakgrpc_proto_msgTypes[1071]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -78364,7 +78440,7 @@ func (x *UpdateAIReActRecommendedSkillRequest) ProtoReflect() protoreflect.Messa
 
 // Deprecated: Use UpdateAIReActRecommendedSkillRequest.ProtoReflect.Descriptor instead.
 func (*UpdateAIReActRecommendedSkillRequest) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1070}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1071}
 }
 
 func (x *UpdateAIReActRecommendedSkillRequest) GetName() string {
@@ -78390,7 +78466,7 @@ type ResetAIReActRecommendedSkillRequest struct {
 
 func (x *ResetAIReActRecommendedSkillRequest) Reset() {
 	*x = ResetAIReActRecommendedSkillRequest{}
-	mi := &file_yakgrpc_proto_msgTypes[1071]
+	mi := &file_yakgrpc_proto_msgTypes[1072]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -78402,7 +78478,7 @@ func (x *ResetAIReActRecommendedSkillRequest) String() string {
 func (*ResetAIReActRecommendedSkillRequest) ProtoMessage() {}
 
 func (x *ResetAIReActRecommendedSkillRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1071]
+	mi := &file_yakgrpc_proto_msgTypes[1072]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -78415,7 +78491,7 @@ func (x *ResetAIReActRecommendedSkillRequest) ProtoReflect() protoreflect.Messag
 
 // Deprecated: Use ResetAIReActRecommendedSkillRequest.ProtoReflect.Descriptor instead.
 func (*ResetAIReActRecommendedSkillRequest) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1071}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1072}
 }
 
 func (x *ResetAIReActRecommendedSkillRequest) GetName() string {
@@ -78463,7 +78539,7 @@ type MITMPipelineStats struct {
 
 func (x *MITMPipelineStats) Reset() {
 	*x = MITMPipelineStats{}
-	mi := &file_yakgrpc_proto_msgTypes[1072]
+	mi := &file_yakgrpc_proto_msgTypes[1073]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -78475,7 +78551,7 @@ func (x *MITMPipelineStats) String() string {
 func (*MITMPipelineStats) ProtoMessage() {}
 
 func (x *MITMPipelineStats) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1072]
+	mi := &file_yakgrpc_proto_msgTypes[1073]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -78488,7 +78564,7 @@ func (x *MITMPipelineStats) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MITMPipelineStats.ProtoReflect.Descriptor instead.
 func (*MITMPipelineStats) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1072}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1073}
 }
 
 func (x *MITMPipelineStats) GetVersion() int32 {
@@ -78705,7 +78781,7 @@ type MITMPipelineDiagnostics struct {
 
 func (x *MITMPipelineDiagnostics) Reset() {
 	*x = MITMPipelineDiagnostics{}
-	mi := &file_yakgrpc_proto_msgTypes[1073]
+	mi := &file_yakgrpc_proto_msgTypes[1074]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -78717,7 +78793,7 @@ func (x *MITMPipelineDiagnostics) String() string {
 func (*MITMPipelineDiagnostics) ProtoMessage() {}
 
 func (x *MITMPipelineDiagnostics) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1073]
+	mi := &file_yakgrpc_proto_msgTypes[1074]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -78730,7 +78806,7 @@ func (x *MITMPipelineDiagnostics) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MITMPipelineDiagnostics.ProtoReflect.Descriptor instead.
 func (*MITMPipelineDiagnostics) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1073}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1074}
 }
 
 func (x *MITMPipelineDiagnostics) GetHTTPStages() []*MITMStageStats {
@@ -78863,7 +78939,7 @@ type MITMStageStats struct {
 
 func (x *MITMStageStats) Reset() {
 	*x = MITMStageStats{}
-	mi := &file_yakgrpc_proto_msgTypes[1074]
+	mi := &file_yakgrpc_proto_msgTypes[1075]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -78875,7 +78951,7 @@ func (x *MITMStageStats) String() string {
 func (*MITMStageStats) ProtoMessage() {}
 
 func (x *MITMStageStats) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1074]
+	mi := &file_yakgrpc_proto_msgTypes[1075]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -78888,7 +78964,7 @@ func (x *MITMStageStats) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MITMStageStats.ProtoReflect.Descriptor instead.
 func (*MITMStageStats) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1074}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1075}
 }
 
 func (x *MITMStageStats) GetStage() string {
@@ -78976,7 +79052,7 @@ type GetMITMDiagnosticsRequest struct {
 
 func (x *GetMITMDiagnosticsRequest) Reset() {
 	*x = GetMITMDiagnosticsRequest{}
-	mi := &file_yakgrpc_proto_msgTypes[1075]
+	mi := &file_yakgrpc_proto_msgTypes[1076]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -78988,7 +79064,7 @@ func (x *GetMITMDiagnosticsRequest) String() string {
 func (*GetMITMDiagnosticsRequest) ProtoMessage() {}
 
 func (x *GetMITMDiagnosticsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1075]
+	mi := &file_yakgrpc_proto_msgTypes[1076]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -79001,7 +79077,7 @@ func (x *GetMITMDiagnosticsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetMITMDiagnosticsRequest.ProtoReflect.Descriptor instead.
 func (*GetMITMDiagnosticsRequest) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1075}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1076}
 }
 
 func (x *GetMITMDiagnosticsRequest) GetSessionId() string {
@@ -79089,7 +79165,7 @@ type GetMITMDiagnosticsResponse struct {
 
 func (x *GetMITMDiagnosticsResponse) Reset() {
 	*x = GetMITMDiagnosticsResponse{}
-	mi := &file_yakgrpc_proto_msgTypes[1076]
+	mi := &file_yakgrpc_proto_msgTypes[1077]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -79101,7 +79177,7 @@ func (x *GetMITMDiagnosticsResponse) String() string {
 func (*GetMITMDiagnosticsResponse) ProtoMessage() {}
 
 func (x *GetMITMDiagnosticsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1076]
+	mi := &file_yakgrpc_proto_msgTypes[1077]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -79114,7 +79190,7 @@ func (x *GetMITMDiagnosticsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetMITMDiagnosticsResponse.ProtoReflect.Descriptor instead.
 func (*GetMITMDiagnosticsResponse) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1076}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1077}
 }
 
 func (x *GetMITMDiagnosticsResponse) GetSessionId() string {
@@ -79183,7 +79259,7 @@ type MITMStorageSample struct {
 
 func (x *MITMStorageSample) Reset() {
 	*x = MITMStorageSample{}
-	mi := &file_yakgrpc_proto_msgTypes[1077]
+	mi := &file_yakgrpc_proto_msgTypes[1078]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -79195,7 +79271,7 @@ func (x *MITMStorageSample) String() string {
 func (*MITMStorageSample) ProtoMessage() {}
 
 func (x *MITMStorageSample) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1077]
+	mi := &file_yakgrpc_proto_msgTypes[1078]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -79208,7 +79284,7 @@ func (x *MITMStorageSample) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MITMStorageSample.ProtoReflect.Descriptor instead.
 func (*MITMStorageSample) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1077}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1078}
 }
 
 func (x *MITMStorageSample) GetAtUnixMs() int64 {
@@ -79304,7 +79380,7 @@ type MITMTraceEntry struct {
 
 func (x *MITMTraceEntry) Reset() {
 	*x = MITMTraceEntry{}
-	mi := &file_yakgrpc_proto_msgTypes[1078]
+	mi := &file_yakgrpc_proto_msgTypes[1079]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -79316,7 +79392,7 @@ func (x *MITMTraceEntry) String() string {
 func (*MITMTraceEntry) ProtoMessage() {}
 
 func (x *MITMTraceEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1078]
+	mi := &file_yakgrpc_proto_msgTypes[1079]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -79329,7 +79405,7 @@ func (x *MITMTraceEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MITMTraceEntry.ProtoReflect.Descriptor instead.
 func (*MITMTraceEntry) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1078}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1079}
 }
 
 func (x *MITMTraceEntry) GetTraceId() uint64 {
@@ -79471,7 +79547,7 @@ type MITMTraceSpan struct {
 
 func (x *MITMTraceSpan) Reset() {
 	*x = MITMTraceSpan{}
-	mi := &file_yakgrpc_proto_msgTypes[1079]
+	mi := &file_yakgrpc_proto_msgTypes[1080]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -79483,7 +79559,7 @@ func (x *MITMTraceSpan) String() string {
 func (*MITMTraceSpan) ProtoMessage() {}
 
 func (x *MITMTraceSpan) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1079]
+	mi := &file_yakgrpc_proto_msgTypes[1080]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -79496,7 +79572,7 @@ func (x *MITMTraceSpan) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MITMTraceSpan.ProtoReflect.Descriptor instead.
 func (*MITMTraceSpan) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1079}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1080}
 }
 
 func (x *MITMTraceSpan) GetStage() string {
@@ -79545,7 +79621,7 @@ type QueryContextMenuActionsRequest struct {
 
 func (x *QueryContextMenuActionsRequest) Reset() {
 	*x = QueryContextMenuActionsRequest{}
-	mi := &file_yakgrpc_proto_msgTypes[1080]
+	mi := &file_yakgrpc_proto_msgTypes[1081]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -79557,7 +79633,7 @@ func (x *QueryContextMenuActionsRequest) String() string {
 func (*QueryContextMenuActionsRequest) ProtoMessage() {}
 
 func (x *QueryContextMenuActionsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1080]
+	mi := &file_yakgrpc_proto_msgTypes[1081]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -79570,7 +79646,7 @@ func (x *QueryContextMenuActionsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QueryContextMenuActionsRequest.ProtoReflect.Descriptor instead.
 func (*QueryContextMenuActionsRequest) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1080}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1081}
 }
 
 func (x *QueryContextMenuActionsRequest) GetScene() string {
@@ -79600,7 +79676,7 @@ type QueryContextMenuActionsResponse struct {
 
 func (x *QueryContextMenuActionsResponse) Reset() {
 	*x = QueryContextMenuActionsResponse{}
-	mi := &file_yakgrpc_proto_msgTypes[1081]
+	mi := &file_yakgrpc_proto_msgTypes[1082]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -79612,7 +79688,7 @@ func (x *QueryContextMenuActionsResponse) String() string {
 func (*QueryContextMenuActionsResponse) ProtoMessage() {}
 
 func (x *QueryContextMenuActionsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1081]
+	mi := &file_yakgrpc_proto_msgTypes[1082]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -79625,7 +79701,7 @@ func (x *QueryContextMenuActionsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QueryContextMenuActionsResponse.ProtoReflect.Descriptor instead.
 func (*QueryContextMenuActionsResponse) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1081}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1082}
 }
 
 func (x *QueryContextMenuActionsResponse) GetActions() []*ContextMenuAction {
@@ -79678,7 +79754,7 @@ type ContextMenuAction struct {
 
 func (x *ContextMenuAction) Reset() {
 	*x = ContextMenuAction{}
-	mi := &file_yakgrpc_proto_msgTypes[1082]
+	mi := &file_yakgrpc_proto_msgTypes[1083]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -79690,7 +79766,7 @@ func (x *ContextMenuAction) String() string {
 func (*ContextMenuAction) ProtoMessage() {}
 
 func (x *ContextMenuAction) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1082]
+	mi := &file_yakgrpc_proto_msgTypes[1083]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -79703,7 +79779,7 @@ func (x *ContextMenuAction) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ContextMenuAction.ProtoReflect.Descriptor instead.
 func (*ContextMenuAction) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1082}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1083}
 }
 
 func (x *ContextMenuAction) GetPluginUUID() string {
@@ -79854,7 +79930,7 @@ type SetContextMenuActionBindingRequest struct {
 
 func (x *SetContextMenuActionBindingRequest) Reset() {
 	*x = SetContextMenuActionBindingRequest{}
-	mi := &file_yakgrpc_proto_msgTypes[1083]
+	mi := &file_yakgrpc_proto_msgTypes[1084]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -79866,7 +79942,7 @@ func (x *SetContextMenuActionBindingRequest) String() string {
 func (*SetContextMenuActionBindingRequest) ProtoMessage() {}
 
 func (x *SetContextMenuActionBindingRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1083]
+	mi := &file_yakgrpc_proto_msgTypes[1084]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -79879,7 +79955,7 @@ func (x *SetContextMenuActionBindingRequest) ProtoReflect() protoreflect.Message
 
 // Deprecated: Use SetContextMenuActionBindingRequest.ProtoReflect.Descriptor instead.
 func (*SetContextMenuActionBindingRequest) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1083}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1084}
 }
 
 func (x *SetContextMenuActionBindingRequest) GetPluginUUID() string {
@@ -79951,7 +80027,7 @@ type ExecuteContextMenuActionRequest struct {
 
 func (x *ExecuteContextMenuActionRequest) Reset() {
 	*x = ExecuteContextMenuActionRequest{}
-	mi := &file_yakgrpc_proto_msgTypes[1084]
+	mi := &file_yakgrpc_proto_msgTypes[1085]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -79963,7 +80039,7 @@ func (x *ExecuteContextMenuActionRequest) String() string {
 func (*ExecuteContextMenuActionRequest) ProtoMessage() {}
 
 func (x *ExecuteContextMenuActionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1084]
+	mi := &file_yakgrpc_proto_msgTypes[1085]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -79976,7 +80052,7 @@ func (x *ExecuteContextMenuActionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExecuteContextMenuActionRequest.ProtoReflect.Descriptor instead.
 func (*ExecuteContextMenuActionRequest) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1084}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1085}
 }
 
 func (x *ExecuteContextMenuActionRequest) GetPluginUUID() string {
@@ -80077,7 +80153,7 @@ type ContextMenuPacketActionResult struct {
 
 func (x *ContextMenuPacketActionResult) Reset() {
 	*x = ContextMenuPacketActionResult{}
-	mi := &file_yakgrpc_proto_msgTypes[1085]
+	mi := &file_yakgrpc_proto_msgTypes[1086]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -80089,7 +80165,7 @@ func (x *ContextMenuPacketActionResult) String() string {
 func (*ContextMenuPacketActionResult) ProtoMessage() {}
 
 func (x *ContextMenuPacketActionResult) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1085]
+	mi := &file_yakgrpc_proto_msgTypes[1086]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -80102,7 +80178,7 @@ func (x *ContextMenuPacketActionResult) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ContextMenuPacketActionResult.ProtoReflect.Descriptor instead.
 func (*ContextMenuPacketActionResult) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1085}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1086}
 }
 
 func (x *ContextMenuPacketActionResult) GetRequest() []byte {
@@ -80162,7 +80238,7 @@ type ContextMenuActionEvent struct {
 
 func (x *ContextMenuActionEvent) Reset() {
 	*x = ContextMenuActionEvent{}
-	mi := &file_yakgrpc_proto_msgTypes[1086]
+	mi := &file_yakgrpc_proto_msgTypes[1087]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -80174,7 +80250,7 @@ func (x *ContextMenuActionEvent) String() string {
 func (*ContextMenuActionEvent) ProtoMessage() {}
 
 func (x *ContextMenuActionEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1086]
+	mi := &file_yakgrpc_proto_msgTypes[1087]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -80187,7 +80263,7 @@ func (x *ContextMenuActionEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ContextMenuActionEvent.ProtoReflect.Descriptor instead.
 func (*ContextMenuActionEvent) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1086}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1087}
 }
 
 func (x *ContextMenuActionEvent) GetRuntimeID() string {
@@ -80248,7 +80324,7 @@ type UploadToTemporaryFileRequest struct {
 
 func (x *UploadToTemporaryFileRequest) Reset() {
 	*x = UploadToTemporaryFileRequest{}
-	mi := &file_yakgrpc_proto_msgTypes[1087]
+	mi := &file_yakgrpc_proto_msgTypes[1088]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -80260,7 +80336,7 @@ func (x *UploadToTemporaryFileRequest) String() string {
 func (*UploadToTemporaryFileRequest) ProtoMessage() {}
 
 func (x *UploadToTemporaryFileRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1087]
+	mi := &file_yakgrpc_proto_msgTypes[1088]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -80273,7 +80349,7 @@ func (x *UploadToTemporaryFileRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UploadToTemporaryFileRequest.ProtoReflect.Descriptor instead.
 func (*UploadToTemporaryFileRequest) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1087}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1088}
 }
 
 func (x *UploadToTemporaryFileRequest) GetData() []byte {
@@ -80293,7 +80369,7 @@ type UploadToTemporaryFileResponse struct {
 
 func (x *UploadToTemporaryFileResponse) Reset() {
 	*x = UploadToTemporaryFileResponse{}
-	mi := &file_yakgrpc_proto_msgTypes[1088]
+	mi := &file_yakgrpc_proto_msgTypes[1089]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -80305,7 +80381,7 @@ func (x *UploadToTemporaryFileResponse) String() string {
 func (*UploadToTemporaryFileResponse) ProtoMessage() {}
 
 func (x *UploadToTemporaryFileResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1088]
+	mi := &file_yakgrpc_proto_msgTypes[1089]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -80318,7 +80394,7 @@ func (x *UploadToTemporaryFileResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UploadToTemporaryFileResponse.ProtoReflect.Descriptor instead.
 func (*UploadToTemporaryFileResponse) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1088}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1089}
 }
 
 func (x *UploadToTemporaryFileResponse) GetFileName() string {
@@ -80348,7 +80424,7 @@ type BrowserExtensionTaskRequest struct {
 
 func (x *BrowserExtensionTaskRequest) Reset() {
 	*x = BrowserExtensionTaskRequest{}
-	mi := &file_yakgrpc_proto_msgTypes[1089]
+	mi := &file_yakgrpc_proto_msgTypes[1090]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -80360,7 +80436,7 @@ func (x *BrowserExtensionTaskRequest) String() string {
 func (*BrowserExtensionTaskRequest) ProtoMessage() {}
 
 func (x *BrowserExtensionTaskRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1089]
+	mi := &file_yakgrpc_proto_msgTypes[1090]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -80373,7 +80449,7 @@ func (x *BrowserExtensionTaskRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BrowserExtensionTaskRequest.ProtoReflect.Descriptor instead.
 func (*BrowserExtensionTaskRequest) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1089}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1090}
 }
 
 func (x *BrowserExtensionTaskRequest) GetTaskId() string {
@@ -80426,7 +80502,7 @@ type BrowserExtensionTaskEvent struct {
 
 func (x *BrowserExtensionTaskEvent) Reset() {
 	*x = BrowserExtensionTaskEvent{}
-	mi := &file_yakgrpc_proto_msgTypes[1090]
+	mi := &file_yakgrpc_proto_msgTypes[1091]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -80438,7 +80514,7 @@ func (x *BrowserExtensionTaskEvent) String() string {
 func (*BrowserExtensionTaskEvent) ProtoMessage() {}
 
 func (x *BrowserExtensionTaskEvent) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1090]
+	mi := &file_yakgrpc_proto_msgTypes[1091]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -80451,7 +80527,7 @@ func (x *BrowserExtensionTaskEvent) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use BrowserExtensionTaskEvent.ProtoReflect.Descriptor instead.
 func (*BrowserExtensionTaskEvent) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1090}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1091}
 }
 
 func (x *BrowserExtensionTaskEvent) GetTaskId() string {
@@ -80518,7 +80594,7 @@ type AISessionTaskResourceInfo struct {
 
 func (x *AISessionTaskResourceInfo) Reset() {
 	*x = AISessionTaskResourceInfo{}
-	mi := &file_yakgrpc_proto_msgTypes[1091]
+	mi := &file_yakgrpc_proto_msgTypes[1092]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -80530,7 +80606,7 @@ func (x *AISessionTaskResourceInfo) String() string {
 func (*AISessionTaskResourceInfo) ProtoMessage() {}
 
 func (x *AISessionTaskResourceInfo) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1091]
+	mi := &file_yakgrpc_proto_msgTypes[1092]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -80543,7 +80619,7 @@ func (x *AISessionTaskResourceInfo) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AISessionTaskResourceInfo.ProtoReflect.Descriptor instead.
 func (*AISessionTaskResourceInfo) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1091}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1092}
 }
 
 func (x *AISessionTaskResourceInfo) GetType() string {
@@ -80590,7 +80666,7 @@ type GetAISessionCurrentResourcesRequest struct {
 
 func (x *GetAISessionCurrentResourcesRequest) Reset() {
 	*x = GetAISessionCurrentResourcesRequest{}
-	mi := &file_yakgrpc_proto_msgTypes[1092]
+	mi := &file_yakgrpc_proto_msgTypes[1093]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -80602,7 +80678,7 @@ func (x *GetAISessionCurrentResourcesRequest) String() string {
 func (*GetAISessionCurrentResourcesRequest) ProtoMessage() {}
 
 func (x *GetAISessionCurrentResourcesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1092]
+	mi := &file_yakgrpc_proto_msgTypes[1093]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -80615,7 +80691,7 @@ func (x *GetAISessionCurrentResourcesRequest) ProtoReflect() protoreflect.Messag
 
 // Deprecated: Use GetAISessionCurrentResourcesRequest.ProtoReflect.Descriptor instead.
 func (*GetAISessionCurrentResourcesRequest) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1092}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1093}
 }
 
 func (x *GetAISessionCurrentResourcesRequest) GetSessionID() string {
@@ -80641,7 +80717,7 @@ type GetAISessionCurrentResourcesResponse struct {
 
 func (x *GetAISessionCurrentResourcesResponse) Reset() {
 	*x = GetAISessionCurrentResourcesResponse{}
-	mi := &file_yakgrpc_proto_msgTypes[1093]
+	mi := &file_yakgrpc_proto_msgTypes[1094]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -80653,7 +80729,7 @@ func (x *GetAISessionCurrentResourcesResponse) String() string {
 func (*GetAISessionCurrentResourcesResponse) ProtoMessage() {}
 
 func (x *GetAISessionCurrentResourcesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1093]
+	mi := &file_yakgrpc_proto_msgTypes[1094]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -80666,7 +80742,7 @@ func (x *GetAISessionCurrentResourcesResponse) ProtoReflect() protoreflect.Messa
 
 // Deprecated: Use GetAISessionCurrentResourcesResponse.ProtoReflect.Descriptor instead.
 func (*GetAISessionCurrentResourcesResponse) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1093}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1094}
 }
 
 func (x *GetAISessionCurrentResourcesResponse) GetSessionID() string {
@@ -80718,7 +80794,7 @@ type HTTPPreviewResourceRequest struct {
 
 func (x *HTTPPreviewResourceRequest) Reset() {
 	*x = HTTPPreviewResourceRequest{}
-	mi := &file_yakgrpc_proto_msgTypes[1094]
+	mi := &file_yakgrpc_proto_msgTypes[1095]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -80730,7 +80806,7 @@ func (x *HTTPPreviewResourceRequest) String() string {
 func (*HTTPPreviewResourceRequest) ProtoMessage() {}
 
 func (x *HTTPPreviewResourceRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1094]
+	mi := &file_yakgrpc_proto_msgTypes[1095]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -80743,7 +80819,7 @@ func (x *HTTPPreviewResourceRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HTTPPreviewResourceRequest.ProtoReflect.Descriptor instead.
 func (*HTTPPreviewResourceRequest) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1094}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1095}
 }
 
 func (x *HTTPPreviewResourceRequest) GetURL() string {
@@ -80785,7 +80861,7 @@ type HTTPPreviewResourceResponse struct {
 
 func (x *HTTPPreviewResourceResponse) Reset() {
 	*x = HTTPPreviewResourceResponse{}
-	mi := &file_yakgrpc_proto_msgTypes[1095]
+	mi := &file_yakgrpc_proto_msgTypes[1096]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -80797,7 +80873,7 @@ func (x *HTTPPreviewResourceResponse) String() string {
 func (*HTTPPreviewResourceResponse) ProtoMessage() {}
 
 func (x *HTTPPreviewResourceResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1095]
+	mi := &file_yakgrpc_proto_msgTypes[1096]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -80810,7 +80886,7 @@ func (x *HTTPPreviewResourceResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use HTTPPreviewResourceResponse.ProtoReflect.Descriptor instead.
 func (*HTTPPreviewResourceResponse) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1095}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1096}
 }
 
 func (x *HTTPPreviewResourceResponse) GetURL() string {
@@ -80851,7 +80927,7 @@ type AIImageInputConfig struct {
 
 func (x *AIImageInputConfig) Reset() {
 	*x = AIImageInputConfig{}
-	mi := &file_yakgrpc_proto_msgTypes[1096]
+	mi := &file_yakgrpc_proto_msgTypes[1097]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -80863,7 +80939,7 @@ func (x *AIImageInputConfig) String() string {
 func (*AIImageInputConfig) ProtoMessage() {}
 
 func (x *AIImageInputConfig) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1096]
+	mi := &file_yakgrpc_proto_msgTypes[1097]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -80876,7 +80952,7 @@ func (x *AIImageInputConfig) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AIImageInputConfig.ProtoReflect.Descriptor instead.
 func (*AIImageInputConfig) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1096}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1097}
 }
 
 func (x *AIImageInputConfig) GetMode() string {
@@ -80940,7 +81016,7 @@ type AIImageRequest struct {
 
 func (x *AIImageRequest) Reset() {
 	*x = AIImageRequest{}
-	mi := &file_yakgrpc_proto_msgTypes[1097]
+	mi := &file_yakgrpc_proto_msgTypes[1098]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -80952,7 +81028,7 @@ func (x *AIImageRequest) String() string {
 func (*AIImageRequest) ProtoMessage() {}
 
 func (x *AIImageRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1097]
+	mi := &file_yakgrpc_proto_msgTypes[1098]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -80965,7 +81041,7 @@ func (x *AIImageRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AIImageRequest.ProtoReflect.Descriptor instead.
 func (*AIImageRequest) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1097}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1098}
 }
 
 func (x *AIImageRequest) GetSessionID() string {
@@ -81009,7 +81085,7 @@ type AIImageResponse struct {
 
 func (x *AIImageResponse) Reset() {
 	*x = AIImageResponse{}
-	mi := &file_yakgrpc_proto_msgTypes[1098]
+	mi := &file_yakgrpc_proto_msgTypes[1099]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -81021,7 +81097,7 @@ func (x *AIImageResponse) String() string {
 func (*AIImageResponse) ProtoMessage() {}
 
 func (x *AIImageResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1098]
+	mi := &file_yakgrpc_proto_msgTypes[1099]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -81034,7 +81110,7 @@ func (x *AIImageResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AIImageResponse.ProtoReflect.Descriptor instead.
 func (*AIImageResponse) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1098}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1099}
 }
 
 func (x *AIImageResponse) GetData() []byte {
@@ -81082,7 +81158,7 @@ type QueryAIToolRequest struct {
 
 func (x *QueryAIToolRequest) Reset() {
 	*x = QueryAIToolRequest{}
-	mi := &file_yakgrpc_proto_msgTypes[1099]
+	mi := &file_yakgrpc_proto_msgTypes[1100]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -81094,7 +81170,7 @@ func (x *QueryAIToolRequest) String() string {
 func (*QueryAIToolRequest) ProtoMessage() {}
 
 func (x *QueryAIToolRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1099]
+	mi := &file_yakgrpc_proto_msgTypes[1100]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -81107,7 +81183,7 @@ func (x *QueryAIToolRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QueryAIToolRequest.ProtoReflect.Descriptor instead.
 func (*QueryAIToolRequest) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1099}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1100}
 }
 
 func (x *QueryAIToolRequest) GetFilter() *AIToolFilter {
@@ -81135,7 +81211,7 @@ type QueryAIToolResponse struct {
 
 func (x *QueryAIToolResponse) Reset() {
 	*x = QueryAIToolResponse{}
-	mi := &file_yakgrpc_proto_msgTypes[1100]
+	mi := &file_yakgrpc_proto_msgTypes[1101]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -81147,7 +81223,7 @@ func (x *QueryAIToolResponse) String() string {
 func (*QueryAIToolResponse) ProtoMessage() {}
 
 func (x *QueryAIToolResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1100]
+	mi := &file_yakgrpc_proto_msgTypes[1101]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -81160,7 +81236,7 @@ func (x *QueryAIToolResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QueryAIToolResponse.ProtoReflect.Descriptor instead.
 func (*QueryAIToolResponse) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1100}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1101}
 }
 
 func (x *QueryAIToolResponse) GetPagination() *Paging {
@@ -81197,7 +81273,7 @@ type KnowledgeBaseFilter struct {
 
 func (x *KnowledgeBaseFilter) Reset() {
 	*x = KnowledgeBaseFilter{}
-	mi := &file_yakgrpc_proto_msgTypes[1101]
+	mi := &file_yakgrpc_proto_msgTypes[1102]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -81209,7 +81285,7 @@ func (x *KnowledgeBaseFilter) String() string {
 func (*KnowledgeBaseFilter) ProtoMessage() {}
 
 func (x *KnowledgeBaseFilter) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1101]
+	mi := &file_yakgrpc_proto_msgTypes[1102]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -81222,7 +81298,7 @@ func (x *KnowledgeBaseFilter) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use KnowledgeBaseFilter.ProtoReflect.Descriptor instead.
 func (*KnowledgeBaseFilter) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1101}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1102}
 }
 
 func (x *KnowledgeBaseFilter) GetIDs() []int64 {
@@ -81270,7 +81346,7 @@ type QueryKnowledgeBaseRequest struct {
 
 func (x *QueryKnowledgeBaseRequest) Reset() {
 	*x = QueryKnowledgeBaseRequest{}
-	mi := &file_yakgrpc_proto_msgTypes[1102]
+	mi := &file_yakgrpc_proto_msgTypes[1103]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -81282,7 +81358,7 @@ func (x *QueryKnowledgeBaseRequest) String() string {
 func (*QueryKnowledgeBaseRequest) ProtoMessage() {}
 
 func (x *QueryKnowledgeBaseRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1102]
+	mi := &file_yakgrpc_proto_msgTypes[1103]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -81295,7 +81371,7 @@ func (x *QueryKnowledgeBaseRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QueryKnowledgeBaseRequest.ProtoReflect.Descriptor instead.
 func (*QueryKnowledgeBaseRequest) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1102}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1103}
 }
 
 func (x *QueryKnowledgeBaseRequest) GetFilter() *KnowledgeBaseFilter {
@@ -81323,7 +81399,7 @@ type QueryKnowledgeBaseResponse struct {
 
 func (x *QueryKnowledgeBaseResponse) Reset() {
 	*x = QueryKnowledgeBaseResponse{}
-	mi := &file_yakgrpc_proto_msgTypes[1103]
+	mi := &file_yakgrpc_proto_msgTypes[1104]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -81335,7 +81411,7 @@ func (x *QueryKnowledgeBaseResponse) String() string {
 func (*QueryKnowledgeBaseResponse) ProtoMessage() {}
 
 func (x *QueryKnowledgeBaseResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1103]
+	mi := &file_yakgrpc_proto_msgTypes[1104]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -81348,7 +81424,7 @@ func (x *QueryKnowledgeBaseResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QueryKnowledgeBaseResponse.ProtoReflect.Descriptor instead.
 func (*QueryKnowledgeBaseResponse) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1103}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1104}
 }
 
 func (x *QueryKnowledgeBaseResponse) GetPagination() *Paging {
@@ -81388,7 +81464,7 @@ type AIGoalTimePatch struct {
 
 func (x *AIGoalTimePatch) Reset() {
 	*x = AIGoalTimePatch{}
-	mi := &file_yakgrpc_proto_msgTypes[1104]
+	mi := &file_yakgrpc_proto_msgTypes[1105]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -81400,7 +81476,7 @@ func (x *AIGoalTimePatch) String() string {
 func (*AIGoalTimePatch) ProtoMessage() {}
 
 func (x *AIGoalTimePatch) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1104]
+	mi := &file_yakgrpc_proto_msgTypes[1105]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -81413,7 +81489,7 @@ func (x *AIGoalTimePatch) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AIGoalTimePatch.ProtoReflect.Descriptor instead.
 func (*AIGoalTimePatch) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1104}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1105}
 }
 
 func (x *AIGoalTimePatch) GetAction() AIGoalTimeAction {
@@ -81454,7 +81530,7 @@ type ProbeModelVisionRequest struct {
 
 func (x *ProbeModelVisionRequest) Reset() {
 	*x = ProbeModelVisionRequest{}
-	mi := &file_yakgrpc_proto_msgTypes[1105]
+	mi := &file_yakgrpc_proto_msgTypes[1106]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -81466,7 +81542,7 @@ func (x *ProbeModelVisionRequest) String() string {
 func (*ProbeModelVisionRequest) ProtoMessage() {}
 
 func (x *ProbeModelVisionRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1105]
+	mi := &file_yakgrpc_proto_msgTypes[1106]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -81479,7 +81555,7 @@ func (x *ProbeModelVisionRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProbeModelVisionRequest.ProtoReflect.Descriptor instead.
 func (*ProbeModelVisionRequest) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1105}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1106}
 }
 
 func (x *ProbeModelVisionRequest) GetConfig() *ThirdPartyApplicationConfig {
@@ -81508,7 +81584,7 @@ type ProbeModelVisionResponse struct {
 
 func (x *ProbeModelVisionResponse) Reset() {
 	*x = ProbeModelVisionResponse{}
-	mi := &file_yakgrpc_proto_msgTypes[1106]
+	mi := &file_yakgrpc_proto_msgTypes[1107]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -81520,7 +81596,7 @@ func (x *ProbeModelVisionResponse) String() string {
 func (*ProbeModelVisionResponse) ProtoMessage() {}
 
 func (x *ProbeModelVisionResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1106]
+	mi := &file_yakgrpc_proto_msgTypes[1107]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -81533,7 +81609,7 @@ func (x *ProbeModelVisionResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ProbeModelVisionResponse.ProtoReflect.Descriptor instead.
 func (*ProbeModelVisionResponse) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1106}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1107}
 }
 
 func (x *ProbeModelVisionResponse) GetSupportsImageInput() bool {
@@ -81576,7 +81652,7 @@ type GetAIModelContextRequest struct {
 
 func (x *GetAIModelContextRequest) Reset() {
 	*x = GetAIModelContextRequest{}
-	mi := &file_yakgrpc_proto_msgTypes[1107]
+	mi := &file_yakgrpc_proto_msgTypes[1108]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -81588,7 +81664,7 @@ func (x *GetAIModelContextRequest) String() string {
 func (*GetAIModelContextRequest) ProtoMessage() {}
 
 func (x *GetAIModelContextRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1107]
+	mi := &file_yakgrpc_proto_msgTypes[1108]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -81601,7 +81677,7 @@ func (x *GetAIModelContextRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetAIModelContextRequest.ProtoReflect.Descriptor instead.
 func (*GetAIModelContextRequest) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1107}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1108}
 }
 
 func (x *GetAIModelContextRequest) GetProvider() string {
@@ -81647,7 +81723,7 @@ type SetAIModelContextRequest struct {
 
 func (x *SetAIModelContextRequest) Reset() {
 	*x = SetAIModelContextRequest{}
-	mi := &file_yakgrpc_proto_msgTypes[1108]
+	mi := &file_yakgrpc_proto_msgTypes[1109]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -81659,7 +81735,7 @@ func (x *SetAIModelContextRequest) String() string {
 func (*SetAIModelContextRequest) ProtoMessage() {}
 
 func (x *SetAIModelContextRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1108]
+	mi := &file_yakgrpc_proto_msgTypes[1109]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -81672,7 +81748,7 @@ func (x *SetAIModelContextRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetAIModelContextRequest.ProtoReflect.Descriptor instead.
 func (*SetAIModelContextRequest) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1108}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1109}
 }
 
 func (x *SetAIModelContextRequest) GetProvider() string {
@@ -81732,7 +81808,7 @@ type AIModelContextResponse struct {
 
 func (x *AIModelContextResponse) Reset() {
 	*x = AIModelContextResponse{}
-	mi := &file_yakgrpc_proto_msgTypes[1109]
+	mi := &file_yakgrpc_proto_msgTypes[1110]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -81744,7 +81820,7 @@ func (x *AIModelContextResponse) String() string {
 func (*AIModelContextResponse) ProtoMessage() {}
 
 func (x *AIModelContextResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1109]
+	mi := &file_yakgrpc_proto_msgTypes[1110]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -81757,7 +81833,7 @@ func (x *AIModelContextResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AIModelContextResponse.ProtoReflect.Descriptor instead.
 func (*AIModelContextResponse) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1109}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1110}
 }
 
 func (x *AIModelContextResponse) GetProvider() string {
@@ -81836,7 +81912,7 @@ type PCAPDatabase struct {
 
 func (x *PCAPDatabase) Reset() {
 	*x = PCAPDatabase{}
-	mi := &file_yakgrpc_proto_msgTypes[1110]
+	mi := &file_yakgrpc_proto_msgTypes[1111]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -81848,7 +81924,7 @@ func (x *PCAPDatabase) String() string {
 func (*PCAPDatabase) ProtoMessage() {}
 
 func (x *PCAPDatabase) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1110]
+	mi := &file_yakgrpc_proto_msgTypes[1111]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -81861,7 +81937,7 @@ func (x *PCAPDatabase) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PCAPDatabase.ProtoReflect.Descriptor instead.
 func (*PCAPDatabase) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1110}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1111}
 }
 
 func (x *PCAPDatabase) GetId() int64 {
@@ -82006,7 +82082,7 @@ type ImportPCAPFileRequest struct {
 
 func (x *ImportPCAPFileRequest) Reset() {
 	*x = ImportPCAPFileRequest{}
-	mi := &file_yakgrpc_proto_msgTypes[1111]
+	mi := &file_yakgrpc_proto_msgTypes[1112]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -82018,7 +82094,7 @@ func (x *ImportPCAPFileRequest) String() string {
 func (*ImportPCAPFileRequest) ProtoMessage() {}
 
 func (x *ImportPCAPFileRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1111]
+	mi := &file_yakgrpc_proto_msgTypes[1112]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -82031,7 +82107,7 @@ func (x *ImportPCAPFileRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ImportPCAPFileRequest.ProtoReflect.Descriptor instead.
 func (*ImportPCAPFileRequest) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1111}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1112}
 }
 
 func (x *ImportPCAPFileRequest) GetInputFile() string {
@@ -82056,7 +82132,7 @@ type ImportPCAPFileResponse struct {
 
 func (x *ImportPCAPFileResponse) Reset() {
 	*x = ImportPCAPFileResponse{}
-	mi := &file_yakgrpc_proto_msgTypes[1112]
+	mi := &file_yakgrpc_proto_msgTypes[1113]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -82068,7 +82144,7 @@ func (x *ImportPCAPFileResponse) String() string {
 func (*ImportPCAPFileResponse) ProtoMessage() {}
 
 func (x *ImportPCAPFileResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1112]
+	mi := &file_yakgrpc_proto_msgTypes[1113]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -82081,7 +82157,7 @@ func (x *ImportPCAPFileResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ImportPCAPFileResponse.ProtoReflect.Descriptor instead.
 func (*ImportPCAPFileResponse) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1112}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1113}
 }
 
 func (x *ImportPCAPFileResponse) GetDatasetID() string {
@@ -82142,7 +82218,7 @@ type PCAPDatabaseFilter struct {
 
 func (x *PCAPDatabaseFilter) Reset() {
 	*x = PCAPDatabaseFilter{}
-	mi := &file_yakgrpc_proto_msgTypes[1113]
+	mi := &file_yakgrpc_proto_msgTypes[1114]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -82154,7 +82230,7 @@ func (x *PCAPDatabaseFilter) String() string {
 func (*PCAPDatabaseFilter) ProtoMessage() {}
 
 func (x *PCAPDatabaseFilter) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1113]
+	mi := &file_yakgrpc_proto_msgTypes[1114]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -82167,7 +82243,7 @@ func (x *PCAPDatabaseFilter) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PCAPDatabaseFilter.ProtoReflect.Descriptor instead.
 func (*PCAPDatabaseFilter) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1113}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1114}
 }
 
 func (x *PCAPDatabaseFilter) GetDatasetID() string {
@@ -82187,7 +82263,7 @@ type QueryPCAPDatabaseRequest struct {
 
 func (x *QueryPCAPDatabaseRequest) Reset() {
 	*x = QueryPCAPDatabaseRequest{}
-	mi := &file_yakgrpc_proto_msgTypes[1114]
+	mi := &file_yakgrpc_proto_msgTypes[1115]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -82199,7 +82275,7 @@ func (x *QueryPCAPDatabaseRequest) String() string {
 func (*QueryPCAPDatabaseRequest) ProtoMessage() {}
 
 func (x *QueryPCAPDatabaseRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1114]
+	mi := &file_yakgrpc_proto_msgTypes[1115]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -82212,7 +82288,7 @@ func (x *QueryPCAPDatabaseRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QueryPCAPDatabaseRequest.ProtoReflect.Descriptor instead.
 func (*QueryPCAPDatabaseRequest) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1114}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1115}
 }
 
 func (x *QueryPCAPDatabaseRequest) GetFilter() *PCAPDatabaseFilter {
@@ -82240,7 +82316,7 @@ type QueryPCAPDatabaseResponse struct {
 
 func (x *QueryPCAPDatabaseResponse) Reset() {
 	*x = QueryPCAPDatabaseResponse{}
-	mi := &file_yakgrpc_proto_msgTypes[1115]
+	mi := &file_yakgrpc_proto_msgTypes[1116]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -82252,7 +82328,7 @@ func (x *QueryPCAPDatabaseResponse) String() string {
 func (*QueryPCAPDatabaseResponse) ProtoMessage() {}
 
 func (x *QueryPCAPDatabaseResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1115]
+	mi := &file_yakgrpc_proto_msgTypes[1116]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -82265,7 +82341,7 @@ func (x *QueryPCAPDatabaseResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QueryPCAPDatabaseResponse.ProtoReflect.Descriptor instead.
 func (*QueryPCAPDatabaseResponse) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1115}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1116}
 }
 
 func (x *QueryPCAPDatabaseResponse) GetPagination() *Paging {
@@ -82309,7 +82385,7 @@ type PCAPPacketsFilter struct {
 
 func (x *PCAPPacketsFilter) Reset() {
 	*x = PCAPPacketsFilter{}
-	mi := &file_yakgrpc_proto_msgTypes[1116]
+	mi := &file_yakgrpc_proto_msgTypes[1117]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -82321,7 +82397,7 @@ func (x *PCAPPacketsFilter) String() string {
 func (*PCAPPacketsFilter) ProtoMessage() {}
 
 func (x *PCAPPacketsFilter) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1116]
+	mi := &file_yakgrpc_proto_msgTypes[1117]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -82334,7 +82410,7 @@ func (x *PCAPPacketsFilter) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PCAPPacketsFilter.ProtoReflect.Descriptor instead.
 func (*PCAPPacketsFilter) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1116}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1117}
 }
 
 func (x *PCAPPacketsFilter) GetId() int64 {
@@ -82448,7 +82524,7 @@ type PCAPPacketSummary struct {
 
 func (x *PCAPPacketSummary) Reset() {
 	*x = PCAPPacketSummary{}
-	mi := &file_yakgrpc_proto_msgTypes[1117]
+	mi := &file_yakgrpc_proto_msgTypes[1118]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -82460,7 +82536,7 @@ func (x *PCAPPacketSummary) String() string {
 func (*PCAPPacketSummary) ProtoMessage() {}
 
 func (x *PCAPPacketSummary) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1117]
+	mi := &file_yakgrpc_proto_msgTypes[1118]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -82473,7 +82549,7 @@ func (x *PCAPPacketSummary) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PCAPPacketSummary.ProtoReflect.Descriptor instead.
 func (*PCAPPacketSummary) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1117}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1118}
 }
 
 func (x *PCAPPacketSummary) GetId() int64 {
@@ -82623,7 +82699,7 @@ type QueryPCAPPacketsRequest struct {
 
 func (x *QueryPCAPPacketsRequest) Reset() {
 	*x = QueryPCAPPacketsRequest{}
-	mi := &file_yakgrpc_proto_msgTypes[1118]
+	mi := &file_yakgrpc_proto_msgTypes[1119]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -82635,7 +82711,7 @@ func (x *QueryPCAPPacketsRequest) String() string {
 func (*QueryPCAPPacketsRequest) ProtoMessage() {}
 
 func (x *QueryPCAPPacketsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1118]
+	mi := &file_yakgrpc_proto_msgTypes[1119]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -82648,7 +82724,7 @@ func (x *QueryPCAPPacketsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QueryPCAPPacketsRequest.ProtoReflect.Descriptor instead.
 func (*QueryPCAPPacketsRequest) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1118}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1119}
 }
 
 func (x *QueryPCAPPacketsRequest) GetDatasetID() string {
@@ -82690,7 +82766,7 @@ type QueryPCAPPacketsResponse struct {
 
 func (x *QueryPCAPPacketsResponse) Reset() {
 	*x = QueryPCAPPacketsResponse{}
-	mi := &file_yakgrpc_proto_msgTypes[1119]
+	mi := &file_yakgrpc_proto_msgTypes[1120]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -82702,7 +82778,7 @@ func (x *QueryPCAPPacketsResponse) String() string {
 func (*QueryPCAPPacketsResponse) ProtoMessage() {}
 
 func (x *QueryPCAPPacketsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1119]
+	mi := &file_yakgrpc_proto_msgTypes[1120]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -82715,7 +82791,7 @@ func (x *QueryPCAPPacketsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QueryPCAPPacketsResponse.ProtoReflect.Descriptor instead.
 func (*QueryPCAPPacketsResponse) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1119}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1120}
 }
 
 func (x *QueryPCAPPacketsResponse) GetPagination() *Paging {
@@ -82750,7 +82826,7 @@ type PCAPFieldRange struct {
 
 func (x *PCAPFieldRange) Reset() {
 	*x = PCAPFieldRange{}
-	mi := &file_yakgrpc_proto_msgTypes[1120]
+	mi := &file_yakgrpc_proto_msgTypes[1121]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -82762,7 +82838,7 @@ func (x *PCAPFieldRange) String() string {
 func (*PCAPFieldRange) ProtoMessage() {}
 
 func (x *PCAPFieldRange) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1120]
+	mi := &file_yakgrpc_proto_msgTypes[1121]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -82775,7 +82851,7 @@ func (x *PCAPFieldRange) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PCAPFieldRange.ProtoReflect.Descriptor instead.
 func (*PCAPFieldRange) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1120}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1121}
 }
 
 func (x *PCAPFieldRange) GetSourceID() string {
@@ -82811,7 +82887,7 @@ type PCAPFieldNode struct {
 
 func (x *PCAPFieldNode) Reset() {
 	*x = PCAPFieldNode{}
-	mi := &file_yakgrpc_proto_msgTypes[1121]
+	mi := &file_yakgrpc_proto_msgTypes[1122]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -82823,7 +82899,7 @@ func (x *PCAPFieldNode) String() string {
 func (*PCAPFieldNode) ProtoMessage() {}
 
 func (x *PCAPFieldNode) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1121]
+	mi := &file_yakgrpc_proto_msgTypes[1122]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -82836,7 +82912,7 @@ func (x *PCAPFieldNode) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PCAPFieldNode.ProtoReflect.Descriptor instead.
 func (*PCAPFieldNode) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1121}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1122}
 }
 
 func (x *PCAPFieldNode) GetName() string {
@@ -82885,7 +82961,7 @@ type PCAPByteSource struct {
 
 func (x *PCAPByteSource) Reset() {
 	*x = PCAPByteSource{}
-	mi := &file_yakgrpc_proto_msgTypes[1122]
+	mi := &file_yakgrpc_proto_msgTypes[1123]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -82897,7 +82973,7 @@ func (x *PCAPByteSource) String() string {
 func (*PCAPByteSource) ProtoMessage() {}
 
 func (x *PCAPByteSource) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1122]
+	mi := &file_yakgrpc_proto_msgTypes[1123]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -82910,7 +82986,7 @@ func (x *PCAPByteSource) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PCAPByteSource.ProtoReflect.Descriptor instead.
 func (*PCAPByteSource) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1122}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1123}
 }
 
 func (x *PCAPByteSource) GetID() string {
@@ -83000,7 +83076,7 @@ type PCAPMessageDetail struct {
 
 func (x *PCAPMessageDetail) Reset() {
 	*x = PCAPMessageDetail{}
-	mi := &file_yakgrpc_proto_msgTypes[1123]
+	mi := &file_yakgrpc_proto_msgTypes[1124]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -83012,7 +83088,7 @@ func (x *PCAPMessageDetail) String() string {
 func (*PCAPMessageDetail) ProtoMessage() {}
 
 func (x *PCAPMessageDetail) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1123]
+	mi := &file_yakgrpc_proto_msgTypes[1124]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -83025,7 +83101,7 @@ func (x *PCAPMessageDetail) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PCAPMessageDetail.ProtoReflect.Descriptor instead.
 func (*PCAPMessageDetail) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1123}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1124}
 }
 
 func (x *PCAPMessageDetail) GetMessageId() uint64 {
@@ -83105,7 +83181,7 @@ type PCAPRelatedMessage struct {
 
 func (x *PCAPRelatedMessage) Reset() {
 	*x = PCAPRelatedMessage{}
-	mi := &file_yakgrpc_proto_msgTypes[1124]
+	mi := &file_yakgrpc_proto_msgTypes[1125]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -83117,7 +83193,7 @@ func (x *PCAPRelatedMessage) String() string {
 func (*PCAPRelatedMessage) ProtoMessage() {}
 
 func (x *PCAPRelatedMessage) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1124]
+	mi := &file_yakgrpc_proto_msgTypes[1125]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -83130,7 +83206,7 @@ func (x *PCAPRelatedMessage) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PCAPRelatedMessage.ProtoReflect.Descriptor instead.
 func (*PCAPRelatedMessage) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1124}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1125}
 }
 
 func (x *PCAPRelatedMessage) GetMessageId() uint64 {
@@ -83185,7 +83261,7 @@ type GetPCAPPacketDetailRequest struct {
 
 func (x *GetPCAPPacketDetailRequest) Reset() {
 	*x = GetPCAPPacketDetailRequest{}
-	mi := &file_yakgrpc_proto_msgTypes[1125]
+	mi := &file_yakgrpc_proto_msgTypes[1126]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -83197,7 +83273,7 @@ func (x *GetPCAPPacketDetailRequest) String() string {
 func (*GetPCAPPacketDetailRequest) ProtoMessage() {}
 
 func (x *GetPCAPPacketDetailRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1125]
+	mi := &file_yakgrpc_proto_msgTypes[1126]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -83210,7 +83286,7 @@ func (x *GetPCAPPacketDetailRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetPCAPPacketDetailRequest.ProtoReflect.Descriptor instead.
 func (*GetPCAPPacketDetailRequest) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1125}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1126}
 }
 
 func (x *GetPCAPPacketDetailRequest) GetDatasetID() string {
@@ -83240,7 +83316,7 @@ type PCAPPacketDetail struct {
 
 func (x *PCAPPacketDetail) Reset() {
 	*x = PCAPPacketDetail{}
-	mi := &file_yakgrpc_proto_msgTypes[1126]
+	mi := &file_yakgrpc_proto_msgTypes[1127]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -83252,7 +83328,7 @@ func (x *PCAPPacketDetail) String() string {
 func (*PCAPPacketDetail) ProtoMessage() {}
 
 func (x *PCAPPacketDetail) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1126]
+	mi := &file_yakgrpc_proto_msgTypes[1127]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -83265,7 +83341,7 @@ func (x *PCAPPacketDetail) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use PCAPPacketDetail.ProtoReflect.Descriptor instead.
 func (*PCAPPacketDetail) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1126}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1127}
 }
 
 func (x *PCAPPacketDetail) GetPacket() *PCAPPacketSummary {
@@ -83315,7 +83391,7 @@ type ReadPCAPBytesRequest struct {
 
 func (x *ReadPCAPBytesRequest) Reset() {
 	*x = ReadPCAPBytesRequest{}
-	mi := &file_yakgrpc_proto_msgTypes[1127]
+	mi := &file_yakgrpc_proto_msgTypes[1128]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -83327,7 +83403,7 @@ func (x *ReadPCAPBytesRequest) String() string {
 func (*ReadPCAPBytesRequest) ProtoMessage() {}
 
 func (x *ReadPCAPBytesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1127]
+	mi := &file_yakgrpc_proto_msgTypes[1128]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -83340,7 +83416,7 @@ func (x *ReadPCAPBytesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReadPCAPBytesRequest.ProtoReflect.Descriptor instead.
 func (*ReadPCAPBytesRequest) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1127}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1128}
 }
 
 func (x *ReadPCAPBytesRequest) GetDatasetID() string {
@@ -83383,7 +83459,7 @@ type ReadPCAPBytesResponse struct {
 
 func (x *ReadPCAPBytesResponse) Reset() {
 	*x = ReadPCAPBytesResponse{}
-	mi := &file_yakgrpc_proto_msgTypes[1128]
+	mi := &file_yakgrpc_proto_msgTypes[1129]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -83395,7 +83471,7 @@ func (x *ReadPCAPBytesResponse) String() string {
 func (*ReadPCAPBytesResponse) ProtoMessage() {}
 
 func (x *ReadPCAPBytesResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1128]
+	mi := &file_yakgrpc_proto_msgTypes[1129]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -83408,7 +83484,7 @@ func (x *ReadPCAPBytesResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ReadPCAPBytesResponse.ProtoReflect.Descriptor instead.
 func (*ReadPCAPBytesResponse) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1128}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1129}
 }
 
 func (x *ReadPCAPBytesResponse) GetData() []byte {
@@ -83450,7 +83526,7 @@ type ExportPCAPDataRequest struct {
 
 func (x *ExportPCAPDataRequest) Reset() {
 	*x = ExportPCAPDataRequest{}
-	mi := &file_yakgrpc_proto_msgTypes[1129]
+	mi := &file_yakgrpc_proto_msgTypes[1130]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -83462,7 +83538,7 @@ func (x *ExportPCAPDataRequest) String() string {
 func (*ExportPCAPDataRequest) ProtoMessage() {}
 
 func (x *ExportPCAPDataRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1129]
+	mi := &file_yakgrpc_proto_msgTypes[1130]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -83475,7 +83551,7 @@ func (x *ExportPCAPDataRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExportPCAPDataRequest.ProtoReflect.Descriptor instead.
 func (*ExportPCAPDataRequest) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1129}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1130}
 }
 
 func (x *ExportPCAPDataRequest) GetDatasetID() string {
@@ -83510,7 +83586,7 @@ type ExportPCAPDataResponse struct {
 
 func (x *ExportPCAPDataResponse) Reset() {
 	*x = ExportPCAPDataResponse{}
-	mi := &file_yakgrpc_proto_msgTypes[1130]
+	mi := &file_yakgrpc_proto_msgTypes[1131]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -83522,7 +83598,7 @@ func (x *ExportPCAPDataResponse) String() string {
 func (*ExportPCAPDataResponse) ProtoMessage() {}
 
 func (x *ExportPCAPDataResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1130]
+	mi := &file_yakgrpc_proto_msgTypes[1131]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -83535,7 +83611,7 @@ func (x *ExportPCAPDataResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ExportPCAPDataResponse.ProtoReflect.Descriptor instead.
 func (*ExportPCAPDataResponse) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1130}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1131}
 }
 
 func (x *ExportPCAPDataResponse) GetPath() string {
@@ -83568,7 +83644,7 @@ type DeletePCAPDatabaseRequest struct {
 
 func (x *DeletePCAPDatabaseRequest) Reset() {
 	*x = DeletePCAPDatabaseRequest{}
-	mi := &file_yakgrpc_proto_msgTypes[1131]
+	mi := &file_yakgrpc_proto_msgTypes[1132]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -83580,7 +83656,7 @@ func (x *DeletePCAPDatabaseRequest) String() string {
 func (*DeletePCAPDatabaseRequest) ProtoMessage() {}
 
 func (x *DeletePCAPDatabaseRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1131]
+	mi := &file_yakgrpc_proto_msgTypes[1132]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -83593,7 +83669,7 @@ func (x *DeletePCAPDatabaseRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeletePCAPDatabaseRequest.ProtoReflect.Descriptor instead.
 func (*DeletePCAPDatabaseRequest) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1131}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1132}
 }
 
 func (x *DeletePCAPDatabaseRequest) GetDatasetID() string {
@@ -83615,7 +83691,7 @@ type DeletePCAPDatabaseResponse struct {
 
 func (x *DeletePCAPDatabaseResponse) Reset() {
 	*x = DeletePCAPDatabaseResponse{}
-	mi := &file_yakgrpc_proto_msgTypes[1132]
+	mi := &file_yakgrpc_proto_msgTypes[1133]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -83627,7 +83703,7 @@ func (x *DeletePCAPDatabaseResponse) String() string {
 func (*DeletePCAPDatabaseResponse) ProtoMessage() {}
 
 func (x *DeletePCAPDatabaseResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1132]
+	mi := &file_yakgrpc_proto_msgTypes[1133]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -83640,7 +83716,7 @@ func (x *DeletePCAPDatabaseResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeletePCAPDatabaseResponse.ProtoReflect.Descriptor instead.
 func (*DeletePCAPDatabaseResponse) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1132}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1133}
 }
 
 func (x *DeletePCAPDatabaseResponse) GetMessage() *DbOperateMessage {
@@ -83687,7 +83763,7 @@ type AIWorkSpace struct {
 
 func (x *AIWorkSpace) Reset() {
 	*x = AIWorkSpace{}
-	mi := &file_yakgrpc_proto_msgTypes[1133]
+	mi := &file_yakgrpc_proto_msgTypes[1134]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -83699,7 +83775,7 @@ func (x *AIWorkSpace) String() string {
 func (*AIWorkSpace) ProtoMessage() {}
 
 func (x *AIWorkSpace) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1133]
+	mi := &file_yakgrpc_proto_msgTypes[1134]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -83712,7 +83788,7 @@ func (x *AIWorkSpace) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AIWorkSpace.ProtoReflect.Descriptor instead.
 func (*AIWorkSpace) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1133}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1134}
 }
 
 func (x *AIWorkSpace) GetId() int64 {
@@ -83762,7 +83838,7 @@ type AIWorkSpaceFilter struct {
 
 func (x *AIWorkSpaceFilter) Reset() {
 	*x = AIWorkSpaceFilter{}
-	mi := &file_yakgrpc_proto_msgTypes[1134]
+	mi := &file_yakgrpc_proto_msgTypes[1135]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -83774,7 +83850,7 @@ func (x *AIWorkSpaceFilter) String() string {
 func (*AIWorkSpaceFilter) ProtoMessage() {}
 
 func (x *AIWorkSpaceFilter) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1134]
+	mi := &file_yakgrpc_proto_msgTypes[1135]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -83787,7 +83863,7 @@ func (x *AIWorkSpaceFilter) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AIWorkSpaceFilter.ProtoReflect.Descriptor instead.
 func (*AIWorkSpaceFilter) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1134}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1135}
 }
 
 func (x *AIWorkSpaceFilter) GetId() []int64 {
@@ -83821,7 +83897,7 @@ type QueryAIWorkSpaceRequest struct {
 
 func (x *QueryAIWorkSpaceRequest) Reset() {
 	*x = QueryAIWorkSpaceRequest{}
-	mi := &file_yakgrpc_proto_msgTypes[1135]
+	mi := &file_yakgrpc_proto_msgTypes[1136]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -83833,7 +83909,7 @@ func (x *QueryAIWorkSpaceRequest) String() string {
 func (*QueryAIWorkSpaceRequest) ProtoMessage() {}
 
 func (x *QueryAIWorkSpaceRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1135]
+	mi := &file_yakgrpc_proto_msgTypes[1136]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -83846,7 +83922,7 @@ func (x *QueryAIWorkSpaceRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QueryAIWorkSpaceRequest.ProtoReflect.Descriptor instead.
 func (*QueryAIWorkSpaceRequest) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1135}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1136}
 }
 
 func (x *QueryAIWorkSpaceRequest) GetPagination() *Paging {
@@ -83874,7 +83950,7 @@ type QueryAIWorkSpaceResponse struct {
 
 func (x *QueryAIWorkSpaceResponse) Reset() {
 	*x = QueryAIWorkSpaceResponse{}
-	mi := &file_yakgrpc_proto_msgTypes[1136]
+	mi := &file_yakgrpc_proto_msgTypes[1137]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -83886,7 +83962,7 @@ func (x *QueryAIWorkSpaceResponse) String() string {
 func (*QueryAIWorkSpaceResponse) ProtoMessage() {}
 
 func (x *QueryAIWorkSpaceResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1136]
+	mi := &file_yakgrpc_proto_msgTypes[1137]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -83899,7 +83975,7 @@ func (x *QueryAIWorkSpaceResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use QueryAIWorkSpaceResponse.ProtoReflect.Descriptor instead.
 func (*QueryAIWorkSpaceResponse) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1136}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1137}
 }
 
 func (x *QueryAIWorkSpaceResponse) GetPagination() *Paging {
@@ -83935,7 +84011,7 @@ type DeleteAIWorkSpaceRequest struct {
 
 func (x *DeleteAIWorkSpaceRequest) Reset() {
 	*x = DeleteAIWorkSpaceRequest{}
-	mi := &file_yakgrpc_proto_msgTypes[1137]
+	mi := &file_yakgrpc_proto_msgTypes[1138]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -83947,7 +84023,7 @@ func (x *DeleteAIWorkSpaceRequest) String() string {
 func (*DeleteAIWorkSpaceRequest) ProtoMessage() {}
 
 func (x *DeleteAIWorkSpaceRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1137]
+	mi := &file_yakgrpc_proto_msgTypes[1138]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -83960,7 +84036,7 @@ func (x *DeleteAIWorkSpaceRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeleteAIWorkSpaceRequest.ProtoReflect.Descriptor instead.
 func (*DeleteAIWorkSpaceRequest) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1137}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1138}
 }
 
 func (x *DeleteAIWorkSpaceRequest) GetFilter() *AIWorkSpaceFilter {
@@ -83991,7 +84067,7 @@ type SaveTemporaryProjectAsProjectRequest struct {
 
 func (x *SaveTemporaryProjectAsProjectRequest) Reset() {
 	*x = SaveTemporaryProjectAsProjectRequest{}
-	mi := &file_yakgrpc_proto_msgTypes[1138]
+	mi := &file_yakgrpc_proto_msgTypes[1139]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -84003,7 +84079,7 @@ func (x *SaveTemporaryProjectAsProjectRequest) String() string {
 func (*SaveTemporaryProjectAsProjectRequest) ProtoMessage() {}
 
 func (x *SaveTemporaryProjectAsProjectRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_yakgrpc_proto_msgTypes[1138]
+	mi := &file_yakgrpc_proto_msgTypes[1139]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -84016,7 +84092,7 @@ func (x *SaveTemporaryProjectAsProjectRequest) ProtoReflect() protoreflect.Messa
 
 // Deprecated: Use SaveTemporaryProjectAsProjectRequest.ProtoReflect.Descriptor instead.
 func (*SaveTemporaryProjectAsProjectRequest) Descriptor() ([]byte, []int) {
-	return file_yakgrpc_proto_rawDescGZIP(), []int{1138}
+	return file_yakgrpc_proto_rawDescGZIP(), []int{1139}
 }
 
 func (x *SaveTemporaryProjectAsProjectRequest) GetType() string {
@@ -90291,11 +90367,19 @@ const file_yakgrpc_proto_rawDesc = "" +
 	"TargetPath\"H\n" +
 	"\x12ExportNoteResponse\x12\x18\n" +
 	"\aPercent\x18\x01 \x01(\x01R\aPercent\x12\x18\n" +
-	"\aVerbose\x18\x02 \x01(\tR\aVerbose\",\n" +
+	"\aVerbose\x18\x02 \x01(\tR\aVerbose\"^\n" +
 	"\x12ListAiModelRequest\x12\x16\n" +
-	"\x06Config\x18\x01 \x01(\tR\x06Config\"3\n" +
+	"\x06Config\x18\x01 \x01(\tR\x06Config\x120\n" +
+	"\x13IncludeCapabilities\x18\x02 \x01(\bR\x13IncludeCapabilities\"a\n" +
 	"\x13ListAiModelResponse\x12\x1c\n" +
-	"\tModelName\x18\x01 \x03(\tR\tModelName\"p\n" +
+	"\tModelName\x18\x01 \x03(\tR\tModelName\x12,\n" +
+	"\x06Models\x18\x02 \x03(\v2\x14.ypb.ListAiModelItemR\x06Models\"\xd9\x01\n" +
+	"\x0fListAiModelItem\x12\x1c\n" +
+	"\tModelName\x18\x01 \x01(\tR\tModelName\x123\n" +
+	"\x12SupportsImageInput\x18\x02 \x01(\bH\x00R\x12SupportsImageInput\x88\x01\x01\x12?\n" +
+	"\x18SupportsImageToolCalling\x18\x03 \x01(\bH\x01R\x18SupportsImageToolCalling\x88\x01\x01B\x15\n" +
+	"\x13_SupportsImageInputB\x1b\n" +
+	"\x19_SupportsImageToolCalling\"p\n" +
 	"\x1aAIConfigHealthCheckRequest\x128\n" +
 	"\x06Config\x18\x01 \x01(\v2 .ypb.ThirdPartyApplicationConfigR\x06Config\x12\x18\n" +
 	"\aContent\x18\x02 \x01(\tR\aContent\"\x8f\x03\n" +
@@ -92488,7 +92572,7 @@ func file_yakgrpc_proto_rawDescGZIP() []byte {
 }
 
 var file_yakgrpc_proto_enumTypes = make([]protoimpl.EnumInfo, 9)
-var file_yakgrpc_proto_msgTypes = make([]protoimpl.MessageInfo, 1149)
+var file_yakgrpc_proto_msgTypes = make([]protoimpl.MessageInfo, 1150)
 var file_yakgrpc_proto_goTypes = []any{
 	(ShellType)(0),                                            // 0: ypb.ShellType
 	(ShellScript)(0),                                          // 1: ypb.ShellScript
@@ -93493,161 +93577,162 @@ var file_yakgrpc_proto_goTypes = []any{
 	(*ExportNoteResponse)(nil),                                // 1000: ypb.ExportNoteResponse
 	(*ListAiModelRequest)(nil),                                // 1001: ypb.ListAiModelRequest
 	(*ListAiModelResponse)(nil),                               // 1002: ypb.ListAiModelResponse
-	(*AIConfigHealthCheckRequest)(nil),                        // 1003: ypb.AIConfigHealthCheckRequest
-	(*AIConfigHealthCheckResponse)(nil),                       // 1004: ypb.AIConfigHealthCheckResponse
-	(*ProbeReasoningEffortRequest)(nil),                       // 1005: ypb.ProbeReasoningEffortRequest
-	(*ProbeReasoningEffortResponse)(nil),                      // 1006: ypb.ProbeReasoningEffortResponse
-	(*AIProvider)(nil),                                        // 1007: ypb.AIProvider
-	(*AIProviderFilter)(nil),                                  // 1008: ypb.AIProviderFilter
-	(*QueryAIProvidersRequest)(nil),                           // 1009: ypb.QueryAIProvidersRequest
-	(*QueryAIProvidersResponse)(nil),                          // 1010: ypb.QueryAIProvidersResponse
-	(*ListAIProvidersResponse)(nil),                           // 1011: ypb.ListAIProvidersResponse
-	(*UpsertAIProviderRequest)(nil),                           // 1012: ypb.UpsertAIProviderRequest
-	(*UpsertAIProviderResponse)(nil),                          // 1013: ypb.UpsertAIProviderResponse
-	(*DeleteAIProviderRequest)(nil),                           // 1014: ypb.DeleteAIProviderRequest
-	(*AIModelConfig)(nil),                                     // 1015: ypb.AIModelConfig
-	(*AIGlobalConfig)(nil),                                    // 1016: ypb.AIGlobalConfig
-	(*IsLlamaServerReadyResponse)(nil),                        // 1017: ypb.IsLlamaServerReadyResponse
-	(*IsLocalModelReadyRequest)(nil),                          // 1018: ypb.IsLocalModelReadyRequest
-	(*IsLocalModelReadyResponse)(nil),                         // 1019: ypb.IsLocalModelReadyResponse
-	(*InstallLlamaServerRequest)(nil),                         // 1020: ypb.InstallLlamaServerRequest
-	(*StartLocalModelRequest)(nil),                            // 1021: ypb.StartLocalModelRequest
-	(*DownloadLocalModelRequest)(nil),                         // 1022: ypb.DownloadLocalModelRequest
-	(*LocalModelConfig)(nil),                                  // 1023: ypb.LocalModelConfig
-	(*GetSupportedLocalModelsResponse)(nil),                   // 1024: ypb.GetSupportedLocalModelsResponse
-	(*WatchProcessStartParams)(nil),                           // 1025: ypb.WatchProcessStartParams
-	(*WatchProcessRequest)(nil),                               // 1026: ypb.WatchProcessRequest
-	(*ProcessInfo)(nil),                                       // 1027: ypb.ProcessInfo
-	(*ConnectionInfo)(nil),                                    // 1028: ypb.ConnectionInfo
-	(*WatchProcessResponse)(nil),                              // 1029: ypb.WatchProcessResponse
-	(*MITMV2Request)(nil),                                     // 1030: ypb.MITMV2Request
-	(*MITMV2Response)(nil),                                    // 1031: ypb.MITMV2Response
-	(*SingleManualHijackControlMessage)(nil),                  // 1032: ypb.SingleManualHijackControlMessage
-	(*SingleManualHijackInfoMessage)(nil),                     // 1033: ypb.SingleManualHijackInfoMessage
-	(*QueryMITMReplacerRulesRequest)(nil),                     // 1034: ypb.QueryMITMReplacerRulesRequest
-	(*QueryMITMReplacerRulesResponse)(nil),                    // 1035: ypb.QueryMITMReplacerRulesResponse
-	(*PluginExecutionTrace)(nil),                              // 1036: ypb.PluginExecutionTrace
-	(*PluginTraceRequest)(nil),                                // 1037: ypb.PluginTraceRequest
-	(*PluginTraceResponse)(nil),                               // 1038: ypb.PluginTraceResponse
-	(*PluginTraceStats)(nil),                                  // 1039: ypb.PluginTraceStats
-	(*GenerateSSAReportRequest)(nil),                          // 1040: ypb.GenerateSSAReportRequest
-	(*GenerateSSAReportResponse)(nil),                         // 1041: ypb.GenerateSSAReportResponse
-	(*SSAProject)(nil),                                        // 1042: ypb.SSAProject
-	(*SSAProjectCompileConfig)(nil),                           // 1043: ypb.SSAProjectCompileConfig
-	(*SSAProjectScanConfig)(nil),                              // 1044: ypb.SSAProjectScanConfig
-	(*SSAProjectScanRuleConfig)(nil),                          // 1045: ypb.SSAProjectScanRuleConfig
-	(*SSAProjectFilter)(nil),                                  // 1046: ypb.SSAProjectFilter
-	(*CreateSSAProjectRequest)(nil),                           // 1047: ypb.CreateSSAProjectRequest
-	(*CreateSSAProjectResponse)(nil),                          // 1048: ypb.CreateSSAProjectResponse
-	(*UpdateSSAProjectRequest)(nil),                           // 1049: ypb.UpdateSSAProjectRequest
-	(*UpdateSSAProjectResponse)(nil),                          // 1050: ypb.UpdateSSAProjectResponse
-	(*DeleteSSAProjectRequest)(nil),                           // 1051: ypb.DeleteSSAProjectRequest
-	(*DeleteSSAProjectResponse)(nil),                          // 1052: ypb.DeleteSSAProjectResponse
-	(*QuerySSAProjectRequest)(nil),                            // 1053: ypb.QuerySSAProjectRequest
-	(*QuerySSAProjectResponse)(nil),                           // 1054: ypb.QuerySSAProjectResponse
-	(*MigrateSSAProjectRequest)(nil),                          // 1055: ypb.MigrateSSAProjectRequest
-	(*MigrateSSAProjectResponse)(nil),                         // 1056: ypb.MigrateSSAProjectResponse
-	(*GetSSAWorkbenchDashboardRequest)(nil),                   // 1057: ypb.GetSSAWorkbenchDashboardRequest
-	(*SSAWorkbenchSummary)(nil),                               // 1058: ypb.SSAWorkbenchSummary
-	(*SSAWorkbenchRiskLevelItem)(nil),                         // 1059: ypb.SSAWorkbenchRiskLevelItem
-	(*SSAWorkbenchRiskTypeItem)(nil),                          // 1060: ypb.SSAWorkbenchRiskTypeItem
-	(*SSAWorkbenchRuleHitItem)(nil),                           // 1061: ypb.SSAWorkbenchRuleHitItem
-	(*SSAWorkbenchRecentProject)(nil),                         // 1062: ypb.SSAWorkbenchRecentProject
-	(*GetSSAWorkbenchDashboardResponse)(nil),                  // 1063: ypb.GetSSAWorkbenchDashboardResponse
-	(*HTTPFlowSystemTiming)(nil),                              // 1064: ypb.HTTPFlowSystemTiming
-	(*QueryHTTPFlowSystemTiming)(nil),                         // 1065: ypb.QueryHTTPFlowSystemTiming
-	(*HTTPFlowLiveFilter)(nil),                                // 1066: ypb.HTTPFlowLiveFilter
-	(*SubscribeHTTPFlowsRequest)(nil),                         // 1067: ypb.SubscribeHTTPFlowsRequest
-	(*HTTPFlowLiveSummary)(nil),                               // 1068: ypb.HTTPFlowLiveSummary
-	(*HTTPFlowLiveGap)(nil),                                   // 1069: ypb.HTTPFlowLiveGap
-	(*HTTPFlowLiveEvent)(nil),                                 // 1070: ypb.HTTPFlowLiveEvent
-	(*QueryMCPToolCallHistoryRequest)(nil),                    // 1071: ypb.QueryMCPToolCallHistoryRequest
-	(*MCPToolCallHistory)(nil),                                // 1072: ypb.MCPToolCallHistory
-	(*MCPToolCallHistorySummary)(nil),                         // 1073: ypb.MCPToolCallHistorySummary
-	(*QueryMCPToolCallHistoryResponse)(nil),                   // 1074: ypb.QueryMCPToolCallHistoryResponse
-	(*GetMCPToolCallHistoryDetailRequest)(nil),                // 1075: ypb.GetMCPToolCallHistoryDetailRequest
-	(*DeleteMCPToolCallHistoryRequest)(nil),                   // 1076: ypb.DeleteMCPToolCallHistoryRequest
-	(*AIReActRecommendedSkill)(nil),                           // 1077: ypb.AIReActRecommendedSkill
-	(*GetAIReActRecommendedSkillsResponse)(nil),               // 1078: ypb.GetAIReActRecommendedSkillsResponse
-	(*UpdateAIReActRecommendedSkillRequest)(nil),              // 1079: ypb.UpdateAIReActRecommendedSkillRequest
-	(*ResetAIReActRecommendedSkillRequest)(nil),               // 1080: ypb.ResetAIReActRecommendedSkillRequest
-	(*MITMPipelineStats)(nil),                                 // 1081: ypb.MITMPipelineStats
-	(*MITMPipelineDiagnostics)(nil),                           // 1082: ypb.MITMPipelineDiagnostics
-	(*MITMStageStats)(nil),                                    // 1083: ypb.MITMStageStats
-	(*GetMITMDiagnosticsRequest)(nil),                         // 1084: ypb.GetMITMDiagnosticsRequest
-	(*GetMITMDiagnosticsResponse)(nil),                        // 1085: ypb.GetMITMDiagnosticsResponse
-	(*MITMStorageSample)(nil),                                 // 1086: ypb.MITMStorageSample
-	(*MITMTraceEntry)(nil),                                    // 1087: ypb.MITMTraceEntry
-	(*MITMTraceSpan)(nil),                                     // 1088: ypb.MITMTraceSpan
-	(*QueryContextMenuActionsRequest)(nil),                    // 1089: ypb.QueryContextMenuActionsRequest
-	(*QueryContextMenuActionsResponse)(nil),                   // 1090: ypb.QueryContextMenuActionsResponse
-	(*ContextMenuAction)(nil),                                 // 1091: ypb.ContextMenuAction
-	(*SetContextMenuActionBindingRequest)(nil),                // 1092: ypb.SetContextMenuActionBindingRequest
-	(*ExecuteContextMenuActionRequest)(nil),                   // 1093: ypb.ExecuteContextMenuActionRequest
-	(*ContextMenuPacketActionResult)(nil),                     // 1094: ypb.ContextMenuPacketActionResult
-	(*ContextMenuActionEvent)(nil),                            // 1095: ypb.ContextMenuActionEvent
-	(*UploadToTemporaryFileRequest)(nil),                      // 1096: ypb.UploadToTemporaryFileRequest
-	(*UploadToTemporaryFileResponse)(nil),                     // 1097: ypb.UploadToTemporaryFileResponse
-	(*BrowserExtensionTaskRequest)(nil),                       // 1098: ypb.BrowserExtensionTaskRequest
-	(*BrowserExtensionTaskEvent)(nil),                         // 1099: ypb.BrowserExtensionTaskEvent
-	(*AISessionTaskResourceInfo)(nil),                         // 1100: ypb.AISessionTaskResourceInfo
-	(*GetAISessionCurrentResourcesRequest)(nil),               // 1101: ypb.GetAISessionCurrentResourcesRequest
-	(*GetAISessionCurrentResourcesResponse)(nil),              // 1102: ypb.GetAISessionCurrentResourcesResponse
-	(*HTTPPreviewResourceRequest)(nil),                        // 1103: ypb.HTTPPreviewResourceRequest
-	(*HTTPPreviewResourceResponse)(nil),                       // 1104: ypb.HTTPPreviewResourceResponse
-	(*AIImageInputConfig)(nil),                                // 1105: ypb.AIImageInputConfig
-	(*AIImageRequest)(nil),                                    // 1106: ypb.AIImageRequest
-	(*AIImageResponse)(nil),                                   // 1107: ypb.AIImageResponse
-	(*QueryAIToolRequest)(nil),                                // 1108: ypb.QueryAIToolRequest
-	(*QueryAIToolResponse)(nil),                               // 1109: ypb.QueryAIToolResponse
-	(*KnowledgeBaseFilter)(nil),                               // 1110: ypb.KnowledgeBaseFilter
-	(*QueryKnowledgeBaseRequest)(nil),                         // 1111: ypb.QueryKnowledgeBaseRequest
-	(*QueryKnowledgeBaseResponse)(nil),                        // 1112: ypb.QueryKnowledgeBaseResponse
-	(*AIGoalTimePatch)(nil),                                   // 1113: ypb.AIGoalTimePatch
-	(*ProbeModelVisionRequest)(nil),                           // 1114: ypb.ProbeModelVisionRequest
-	(*ProbeModelVisionResponse)(nil),                          // 1115: ypb.ProbeModelVisionResponse
-	(*GetAIModelContextRequest)(nil),                          // 1116: ypb.GetAIModelContextRequest
-	(*SetAIModelContextRequest)(nil),                          // 1117: ypb.SetAIModelContextRequest
-	(*AIModelContextResponse)(nil),                            // 1118: ypb.AIModelContextResponse
-	(*PCAPDatabase)(nil),                                      // 1119: ypb.PCAPDatabase
-	(*ImportPCAPFileRequest)(nil),                             // 1120: ypb.ImportPCAPFileRequest
-	(*ImportPCAPFileResponse)(nil),                            // 1121: ypb.ImportPCAPFileResponse
-	(*PCAPDatabaseFilter)(nil),                                // 1122: ypb.PCAPDatabaseFilter
-	(*QueryPCAPDatabaseRequest)(nil),                          // 1123: ypb.QueryPCAPDatabaseRequest
-	(*QueryPCAPDatabaseResponse)(nil),                         // 1124: ypb.QueryPCAPDatabaseResponse
-	(*PCAPPacketsFilter)(nil),                                 // 1125: ypb.PCAPPacketsFilter
-	(*PCAPPacketSummary)(nil),                                 // 1126: ypb.PCAPPacketSummary
-	(*QueryPCAPPacketsRequest)(nil),                           // 1127: ypb.QueryPCAPPacketsRequest
-	(*QueryPCAPPacketsResponse)(nil),                          // 1128: ypb.QueryPCAPPacketsResponse
-	(*PCAPFieldRange)(nil),                                    // 1129: ypb.PCAPFieldRange
-	(*PCAPFieldNode)(nil),                                     // 1130: ypb.PCAPFieldNode
-	(*PCAPByteSource)(nil),                                    // 1131: ypb.PCAPByteSource
-	(*PCAPMessageDetail)(nil),                                 // 1132: ypb.PCAPMessageDetail
-	(*PCAPRelatedMessage)(nil),                                // 1133: ypb.PCAPRelatedMessage
-	(*GetPCAPPacketDetailRequest)(nil),                        // 1134: ypb.GetPCAPPacketDetailRequest
-	(*PCAPPacketDetail)(nil),                                  // 1135: ypb.PCAPPacketDetail
-	(*ReadPCAPBytesRequest)(nil),                              // 1136: ypb.ReadPCAPBytesRequest
-	(*ReadPCAPBytesResponse)(nil),                             // 1137: ypb.ReadPCAPBytesResponse
-	(*ExportPCAPDataRequest)(nil),                             // 1138: ypb.ExportPCAPDataRequest
-	(*ExportPCAPDataResponse)(nil),                            // 1139: ypb.ExportPCAPDataResponse
-	(*DeletePCAPDatabaseRequest)(nil),                         // 1140: ypb.DeletePCAPDatabaseRequest
-	(*DeletePCAPDatabaseResponse)(nil),                        // 1141: ypb.DeletePCAPDatabaseResponse
-	(*AIWorkSpace)(nil),                                       // 1142: ypb.AIWorkSpace
-	(*AIWorkSpaceFilter)(nil),                                 // 1143: ypb.AIWorkSpaceFilter
-	(*QueryAIWorkSpaceRequest)(nil),                           // 1144: ypb.QueryAIWorkSpaceRequest
-	(*QueryAIWorkSpaceResponse)(nil),                          // 1145: ypb.QueryAIWorkSpaceResponse
-	(*DeleteAIWorkSpaceRequest)(nil),                          // 1146: ypb.DeleteAIWorkSpaceRequest
-	(*SaveTemporaryProjectAsProjectRequest)(nil),              // 1147: ypb.SaveTemporaryProjectAsProjectRequest
-	nil, // 1148: ypb.StartIMOnboardingRequest.OptionsEntry
-	nil, // 1149: ypb.ExtractDataToFileRequest.DataEntry
-	nil, // 1150: ypb.YsoClassGeneraterOptionsWithVerbose.BindOptionsEntry
-	nil, // 1151: ypb.WebShell.HeadersEntry
-	nil, // 1152: ypb.WebShell.PostsEntry
-	nil, // 1153: ypb.UpdateWebShellRequest.HeadersEntry
-	nil, // 1154: ypb.UpdateWebShellRequest.PostsEntry
-	nil, // 1155: ypb.SyntaxFlowRule.AlertMsgEntry
-	nil, // 1156: ypb.AlertMessage.ExtraEntry
-	nil, // 1157: ypb.SyntaxFlowRuleInput.AlertMsgEntry
+	(*ListAiModelItem)(nil),                                   // 1003: ypb.ListAiModelItem
+	(*AIConfigHealthCheckRequest)(nil),                        // 1004: ypb.AIConfigHealthCheckRequest
+	(*AIConfigHealthCheckResponse)(nil),                       // 1005: ypb.AIConfigHealthCheckResponse
+	(*ProbeReasoningEffortRequest)(nil),                       // 1006: ypb.ProbeReasoningEffortRequest
+	(*ProbeReasoningEffortResponse)(nil),                      // 1007: ypb.ProbeReasoningEffortResponse
+	(*AIProvider)(nil),                                        // 1008: ypb.AIProvider
+	(*AIProviderFilter)(nil),                                  // 1009: ypb.AIProviderFilter
+	(*QueryAIProvidersRequest)(nil),                           // 1010: ypb.QueryAIProvidersRequest
+	(*QueryAIProvidersResponse)(nil),                          // 1011: ypb.QueryAIProvidersResponse
+	(*ListAIProvidersResponse)(nil),                           // 1012: ypb.ListAIProvidersResponse
+	(*UpsertAIProviderRequest)(nil),                           // 1013: ypb.UpsertAIProviderRequest
+	(*UpsertAIProviderResponse)(nil),                          // 1014: ypb.UpsertAIProviderResponse
+	(*DeleteAIProviderRequest)(nil),                           // 1015: ypb.DeleteAIProviderRequest
+	(*AIModelConfig)(nil),                                     // 1016: ypb.AIModelConfig
+	(*AIGlobalConfig)(nil),                                    // 1017: ypb.AIGlobalConfig
+	(*IsLlamaServerReadyResponse)(nil),                        // 1018: ypb.IsLlamaServerReadyResponse
+	(*IsLocalModelReadyRequest)(nil),                          // 1019: ypb.IsLocalModelReadyRequest
+	(*IsLocalModelReadyResponse)(nil),                         // 1020: ypb.IsLocalModelReadyResponse
+	(*InstallLlamaServerRequest)(nil),                         // 1021: ypb.InstallLlamaServerRequest
+	(*StartLocalModelRequest)(nil),                            // 1022: ypb.StartLocalModelRequest
+	(*DownloadLocalModelRequest)(nil),                         // 1023: ypb.DownloadLocalModelRequest
+	(*LocalModelConfig)(nil),                                  // 1024: ypb.LocalModelConfig
+	(*GetSupportedLocalModelsResponse)(nil),                   // 1025: ypb.GetSupportedLocalModelsResponse
+	(*WatchProcessStartParams)(nil),                           // 1026: ypb.WatchProcessStartParams
+	(*WatchProcessRequest)(nil),                               // 1027: ypb.WatchProcessRequest
+	(*ProcessInfo)(nil),                                       // 1028: ypb.ProcessInfo
+	(*ConnectionInfo)(nil),                                    // 1029: ypb.ConnectionInfo
+	(*WatchProcessResponse)(nil),                              // 1030: ypb.WatchProcessResponse
+	(*MITMV2Request)(nil),                                     // 1031: ypb.MITMV2Request
+	(*MITMV2Response)(nil),                                    // 1032: ypb.MITMV2Response
+	(*SingleManualHijackControlMessage)(nil),                  // 1033: ypb.SingleManualHijackControlMessage
+	(*SingleManualHijackInfoMessage)(nil),                     // 1034: ypb.SingleManualHijackInfoMessage
+	(*QueryMITMReplacerRulesRequest)(nil),                     // 1035: ypb.QueryMITMReplacerRulesRequest
+	(*QueryMITMReplacerRulesResponse)(nil),                    // 1036: ypb.QueryMITMReplacerRulesResponse
+	(*PluginExecutionTrace)(nil),                              // 1037: ypb.PluginExecutionTrace
+	(*PluginTraceRequest)(nil),                                // 1038: ypb.PluginTraceRequest
+	(*PluginTraceResponse)(nil),                               // 1039: ypb.PluginTraceResponse
+	(*PluginTraceStats)(nil),                                  // 1040: ypb.PluginTraceStats
+	(*GenerateSSAReportRequest)(nil),                          // 1041: ypb.GenerateSSAReportRequest
+	(*GenerateSSAReportResponse)(nil),                         // 1042: ypb.GenerateSSAReportResponse
+	(*SSAProject)(nil),                                        // 1043: ypb.SSAProject
+	(*SSAProjectCompileConfig)(nil),                           // 1044: ypb.SSAProjectCompileConfig
+	(*SSAProjectScanConfig)(nil),                              // 1045: ypb.SSAProjectScanConfig
+	(*SSAProjectScanRuleConfig)(nil),                          // 1046: ypb.SSAProjectScanRuleConfig
+	(*SSAProjectFilter)(nil),                                  // 1047: ypb.SSAProjectFilter
+	(*CreateSSAProjectRequest)(nil),                           // 1048: ypb.CreateSSAProjectRequest
+	(*CreateSSAProjectResponse)(nil),                          // 1049: ypb.CreateSSAProjectResponse
+	(*UpdateSSAProjectRequest)(nil),                           // 1050: ypb.UpdateSSAProjectRequest
+	(*UpdateSSAProjectResponse)(nil),                          // 1051: ypb.UpdateSSAProjectResponse
+	(*DeleteSSAProjectRequest)(nil),                           // 1052: ypb.DeleteSSAProjectRequest
+	(*DeleteSSAProjectResponse)(nil),                          // 1053: ypb.DeleteSSAProjectResponse
+	(*QuerySSAProjectRequest)(nil),                            // 1054: ypb.QuerySSAProjectRequest
+	(*QuerySSAProjectResponse)(nil),                           // 1055: ypb.QuerySSAProjectResponse
+	(*MigrateSSAProjectRequest)(nil),                          // 1056: ypb.MigrateSSAProjectRequest
+	(*MigrateSSAProjectResponse)(nil),                         // 1057: ypb.MigrateSSAProjectResponse
+	(*GetSSAWorkbenchDashboardRequest)(nil),                   // 1058: ypb.GetSSAWorkbenchDashboardRequest
+	(*SSAWorkbenchSummary)(nil),                               // 1059: ypb.SSAWorkbenchSummary
+	(*SSAWorkbenchRiskLevelItem)(nil),                         // 1060: ypb.SSAWorkbenchRiskLevelItem
+	(*SSAWorkbenchRiskTypeItem)(nil),                          // 1061: ypb.SSAWorkbenchRiskTypeItem
+	(*SSAWorkbenchRuleHitItem)(nil),                           // 1062: ypb.SSAWorkbenchRuleHitItem
+	(*SSAWorkbenchRecentProject)(nil),                         // 1063: ypb.SSAWorkbenchRecentProject
+	(*GetSSAWorkbenchDashboardResponse)(nil),                  // 1064: ypb.GetSSAWorkbenchDashboardResponse
+	(*HTTPFlowSystemTiming)(nil),                              // 1065: ypb.HTTPFlowSystemTiming
+	(*QueryHTTPFlowSystemTiming)(nil),                         // 1066: ypb.QueryHTTPFlowSystemTiming
+	(*HTTPFlowLiveFilter)(nil),                                // 1067: ypb.HTTPFlowLiveFilter
+	(*SubscribeHTTPFlowsRequest)(nil),                         // 1068: ypb.SubscribeHTTPFlowsRequest
+	(*HTTPFlowLiveSummary)(nil),                               // 1069: ypb.HTTPFlowLiveSummary
+	(*HTTPFlowLiveGap)(nil),                                   // 1070: ypb.HTTPFlowLiveGap
+	(*HTTPFlowLiveEvent)(nil),                                 // 1071: ypb.HTTPFlowLiveEvent
+	(*QueryMCPToolCallHistoryRequest)(nil),                    // 1072: ypb.QueryMCPToolCallHistoryRequest
+	(*MCPToolCallHistory)(nil),                                // 1073: ypb.MCPToolCallHistory
+	(*MCPToolCallHistorySummary)(nil),                         // 1074: ypb.MCPToolCallHistorySummary
+	(*QueryMCPToolCallHistoryResponse)(nil),                   // 1075: ypb.QueryMCPToolCallHistoryResponse
+	(*GetMCPToolCallHistoryDetailRequest)(nil),                // 1076: ypb.GetMCPToolCallHistoryDetailRequest
+	(*DeleteMCPToolCallHistoryRequest)(nil),                   // 1077: ypb.DeleteMCPToolCallHistoryRequest
+	(*AIReActRecommendedSkill)(nil),                           // 1078: ypb.AIReActRecommendedSkill
+	(*GetAIReActRecommendedSkillsResponse)(nil),               // 1079: ypb.GetAIReActRecommendedSkillsResponse
+	(*UpdateAIReActRecommendedSkillRequest)(nil),              // 1080: ypb.UpdateAIReActRecommendedSkillRequest
+	(*ResetAIReActRecommendedSkillRequest)(nil),               // 1081: ypb.ResetAIReActRecommendedSkillRequest
+	(*MITMPipelineStats)(nil),                                 // 1082: ypb.MITMPipelineStats
+	(*MITMPipelineDiagnostics)(nil),                           // 1083: ypb.MITMPipelineDiagnostics
+	(*MITMStageStats)(nil),                                    // 1084: ypb.MITMStageStats
+	(*GetMITMDiagnosticsRequest)(nil),                         // 1085: ypb.GetMITMDiagnosticsRequest
+	(*GetMITMDiagnosticsResponse)(nil),                        // 1086: ypb.GetMITMDiagnosticsResponse
+	(*MITMStorageSample)(nil),                                 // 1087: ypb.MITMStorageSample
+	(*MITMTraceEntry)(nil),                                    // 1088: ypb.MITMTraceEntry
+	(*MITMTraceSpan)(nil),                                     // 1089: ypb.MITMTraceSpan
+	(*QueryContextMenuActionsRequest)(nil),                    // 1090: ypb.QueryContextMenuActionsRequest
+	(*QueryContextMenuActionsResponse)(nil),                   // 1091: ypb.QueryContextMenuActionsResponse
+	(*ContextMenuAction)(nil),                                 // 1092: ypb.ContextMenuAction
+	(*SetContextMenuActionBindingRequest)(nil),                // 1093: ypb.SetContextMenuActionBindingRequest
+	(*ExecuteContextMenuActionRequest)(nil),                   // 1094: ypb.ExecuteContextMenuActionRequest
+	(*ContextMenuPacketActionResult)(nil),                     // 1095: ypb.ContextMenuPacketActionResult
+	(*ContextMenuActionEvent)(nil),                            // 1096: ypb.ContextMenuActionEvent
+	(*UploadToTemporaryFileRequest)(nil),                      // 1097: ypb.UploadToTemporaryFileRequest
+	(*UploadToTemporaryFileResponse)(nil),                     // 1098: ypb.UploadToTemporaryFileResponse
+	(*BrowserExtensionTaskRequest)(nil),                       // 1099: ypb.BrowserExtensionTaskRequest
+	(*BrowserExtensionTaskEvent)(nil),                         // 1100: ypb.BrowserExtensionTaskEvent
+	(*AISessionTaskResourceInfo)(nil),                         // 1101: ypb.AISessionTaskResourceInfo
+	(*GetAISessionCurrentResourcesRequest)(nil),               // 1102: ypb.GetAISessionCurrentResourcesRequest
+	(*GetAISessionCurrentResourcesResponse)(nil),              // 1103: ypb.GetAISessionCurrentResourcesResponse
+	(*HTTPPreviewResourceRequest)(nil),                        // 1104: ypb.HTTPPreviewResourceRequest
+	(*HTTPPreviewResourceResponse)(nil),                       // 1105: ypb.HTTPPreviewResourceResponse
+	(*AIImageInputConfig)(nil),                                // 1106: ypb.AIImageInputConfig
+	(*AIImageRequest)(nil),                                    // 1107: ypb.AIImageRequest
+	(*AIImageResponse)(nil),                                   // 1108: ypb.AIImageResponse
+	(*QueryAIToolRequest)(nil),                                // 1109: ypb.QueryAIToolRequest
+	(*QueryAIToolResponse)(nil),                               // 1110: ypb.QueryAIToolResponse
+	(*KnowledgeBaseFilter)(nil),                               // 1111: ypb.KnowledgeBaseFilter
+	(*QueryKnowledgeBaseRequest)(nil),                         // 1112: ypb.QueryKnowledgeBaseRequest
+	(*QueryKnowledgeBaseResponse)(nil),                        // 1113: ypb.QueryKnowledgeBaseResponse
+	(*AIGoalTimePatch)(nil),                                   // 1114: ypb.AIGoalTimePatch
+	(*ProbeModelVisionRequest)(nil),                           // 1115: ypb.ProbeModelVisionRequest
+	(*ProbeModelVisionResponse)(nil),                          // 1116: ypb.ProbeModelVisionResponse
+	(*GetAIModelContextRequest)(nil),                          // 1117: ypb.GetAIModelContextRequest
+	(*SetAIModelContextRequest)(nil),                          // 1118: ypb.SetAIModelContextRequest
+	(*AIModelContextResponse)(nil),                            // 1119: ypb.AIModelContextResponse
+	(*PCAPDatabase)(nil),                                      // 1120: ypb.PCAPDatabase
+	(*ImportPCAPFileRequest)(nil),                             // 1121: ypb.ImportPCAPFileRequest
+	(*ImportPCAPFileResponse)(nil),                            // 1122: ypb.ImportPCAPFileResponse
+	(*PCAPDatabaseFilter)(nil),                                // 1123: ypb.PCAPDatabaseFilter
+	(*QueryPCAPDatabaseRequest)(nil),                          // 1124: ypb.QueryPCAPDatabaseRequest
+	(*QueryPCAPDatabaseResponse)(nil),                         // 1125: ypb.QueryPCAPDatabaseResponse
+	(*PCAPPacketsFilter)(nil),                                 // 1126: ypb.PCAPPacketsFilter
+	(*PCAPPacketSummary)(nil),                                 // 1127: ypb.PCAPPacketSummary
+	(*QueryPCAPPacketsRequest)(nil),                           // 1128: ypb.QueryPCAPPacketsRequest
+	(*QueryPCAPPacketsResponse)(nil),                          // 1129: ypb.QueryPCAPPacketsResponse
+	(*PCAPFieldRange)(nil),                                    // 1130: ypb.PCAPFieldRange
+	(*PCAPFieldNode)(nil),                                     // 1131: ypb.PCAPFieldNode
+	(*PCAPByteSource)(nil),                                    // 1132: ypb.PCAPByteSource
+	(*PCAPMessageDetail)(nil),                                 // 1133: ypb.PCAPMessageDetail
+	(*PCAPRelatedMessage)(nil),                                // 1134: ypb.PCAPRelatedMessage
+	(*GetPCAPPacketDetailRequest)(nil),                        // 1135: ypb.GetPCAPPacketDetailRequest
+	(*PCAPPacketDetail)(nil),                                  // 1136: ypb.PCAPPacketDetail
+	(*ReadPCAPBytesRequest)(nil),                              // 1137: ypb.ReadPCAPBytesRequest
+	(*ReadPCAPBytesResponse)(nil),                             // 1138: ypb.ReadPCAPBytesResponse
+	(*ExportPCAPDataRequest)(nil),                             // 1139: ypb.ExportPCAPDataRequest
+	(*ExportPCAPDataResponse)(nil),                            // 1140: ypb.ExportPCAPDataResponse
+	(*DeletePCAPDatabaseRequest)(nil),                         // 1141: ypb.DeletePCAPDatabaseRequest
+	(*DeletePCAPDatabaseResponse)(nil),                        // 1142: ypb.DeletePCAPDatabaseResponse
+	(*AIWorkSpace)(nil),                                       // 1143: ypb.AIWorkSpace
+	(*AIWorkSpaceFilter)(nil),                                 // 1144: ypb.AIWorkSpaceFilter
+	(*QueryAIWorkSpaceRequest)(nil),                           // 1145: ypb.QueryAIWorkSpaceRequest
+	(*QueryAIWorkSpaceResponse)(nil),                          // 1146: ypb.QueryAIWorkSpaceResponse
+	(*DeleteAIWorkSpaceRequest)(nil),                          // 1147: ypb.DeleteAIWorkSpaceRequest
+	(*SaveTemporaryProjectAsProjectRequest)(nil),              // 1148: ypb.SaveTemporaryProjectAsProjectRequest
+	nil, // 1149: ypb.StartIMOnboardingRequest.OptionsEntry
+	nil, // 1150: ypb.ExtractDataToFileRequest.DataEntry
+	nil, // 1151: ypb.YsoClassGeneraterOptionsWithVerbose.BindOptionsEntry
+	nil, // 1152: ypb.WebShell.HeadersEntry
+	nil, // 1153: ypb.WebShell.PostsEntry
+	nil, // 1154: ypb.UpdateWebShellRequest.HeadersEntry
+	nil, // 1155: ypb.UpdateWebShellRequest.PostsEntry
+	nil, // 1156: ypb.SyntaxFlowRule.AlertMsgEntry
+	nil, // 1157: ypb.AlertMessage.ExtraEntry
+	nil, // 1158: ypb.SyntaxFlowRuleInput.AlertMsgEntry
 }
 var file_yakgrpc_proto_depIdxs = []int32{
 	793,  // 0: ypb.ExecBatchYakScriptRequest.ExtraParams:type_name -> ypb.ExecParamItem
@@ -93659,7 +93744,7 @@ var file_yakgrpc_proto_depIdxs = []int32{
 	19,   // 6: ypb.SaveIMBotResponse.Bot:type_name -> ypb.IMBotConfig
 	19,   // 7: ypb.ListIMBotResponse.Bots:type_name -> ypb.IMBotConfig
 	19,   // 8: ypb.TestIMBotRequest.Bot:type_name -> ypb.IMBotConfig
-	1148, // 9: ypb.StartIMOnboardingRequest.Options:type_name -> ypb.StartIMOnboardingRequest.OptionsEntry
+	1149, // 9: ypb.StartIMOnboardingRequest.Options:type_name -> ypb.StartIMOnboardingRequest.OptionsEntry
 	19,   // 10: ypb.IMOnboardingEvent.Bot:type_name -> ypb.IMBotConfig
 	30,   // 11: ypb.StartIMControlRequest.PlatformConfigs:type_name -> ypb.IMControlRuntimeConfig
 	37,   // 12: ypb.IMControlStateEvent.State:type_name -> ypb.IMControlState
@@ -93732,13 +93817,13 @@ var file_yakgrpc_proto_depIdxs = []int32{
 	151,  // 79: ypb.AIOutputEvent.NodeIdVerbose:type_name -> ypb.I18n
 	157,  // 80: ypb.AIInputEvent.Params:type_name -> ypb.AIStartParams
 	153,  // 81: ypb.AIInputEvent.AttachedResourceInfo:type_name -> ypb.AttachedResourceInfo
-	1113, // 82: ypb.AIInputEvent.GoalTimePatch:type_name -> ypb.AIGoalTimePatch
+	1114, // 82: ypb.AIInputEvent.GoalTimePatch:type_name -> ypb.AIGoalTimePatch
 	157,  // 83: ypb.AITriageInputEvent.Params:type_name -> ypb.AIStartParams
 	155,  // 84: ypb.AIStartParams.McpServers:type_name -> ypb.McpConfig
 	793,  // 85: ypb.AIStartParams.ForgeParams:type_name -> ypb.ExecParamItem
 	156,  // 86: ypb.AIStartParams.EnabledCapabilities:type_name -> ypb.AIEnabledCapability
 	158,  // 87: ypb.AIStartParams.Strategy:type_name -> ypb.AIExecutionStrategy
-	1105, // 88: ypb.AIStartParams.ImageInput:type_name -> ypb.AIImageInputConfig
+	1106, // 88: ypb.AIStartParams.ImageInput:type_name -> ypb.AIImageInputConfig
 	160,  // 89: ypb.AIEventQueryRequest.Filter:type_name -> ypb.AIEventFilter
 	734,  // 90: ypb.AIEventQueryRequest.Pagination:type_name -> ypb.Paging
 	150,  // 91: ypb.AIEventQueryResponse.Events:type_name -> ypb.AIOutputEvent
@@ -93823,7 +93908,7 @@ var file_yakgrpc_proto_depIdxs = []int32{
 	734,  // 170: ypb.QueryTrafficTCPReassembledResponse.Pagination:type_name -> ypb.Paging
 	734,  // 171: ypb.QueryTrafficSessionRequest.Pagination:type_name -> ypb.Paging
 	249,  // 172: ypb.PcapXRequest.SuricataLoader:type_name -> ypb.SuricataConfig
-	1119, // 173: ypb.PcapXResponse.Database:type_name -> ypb.PCAPDatabase
+	1120, // 173: ypb.PcapXResponse.Database:type_name -> ypb.PCAPDatabase
 	252,  // 174: ypb.RequestYakURLParams.Url:type_name -> ypb.YakURL
 	726,  // 175: ypb.YakURL.Query:type_name -> ypb.KVPair
 	252,  // 176: ypb.YakURLResource.Url:type_name -> ypb.YakURL
@@ -93928,7 +94013,7 @@ var file_yakgrpc_proto_depIdxs = []int32{
 	658,  // 275: ypb.QueryYakScriptByNamesResponse.Data:type_name -> ypb.YakScript
 	658,  // 276: ypb.QueryYakScriptByIsCoreResponse.Data:type_name -> ypb.YakScript
 	462,  // 277: ypb.YakScriptRiskTypeListResponse.Data:type_name -> ypb.RiskTypeLists
-	1149, // 278: ypb.ExtractDataToFileRequest.Data:type_name -> ypb.ExtractDataToFileRequest.DataEntry
+	1150, // 278: ypb.ExtractDataToFileRequest.Data:type_name -> ypb.ExtractDataToFileRequest.DataEntry
 	781,  // 279: ypb.MITMContentReplacers.Rules:type_name -> ypb.MITMContentReplacer
 	654,  // 280: ypb.ExecYakitPluginsByYakScriptFilterRequest.Filter:type_name -> ypb.QueryYakScriptRequest
 	793,  // 281: ypb.ExecYakitPluginsByYakScriptFilterRequest.ExtraParams:type_name -> ypb.ExecParamItem
@@ -93942,7 +94027,7 @@ var file_yakgrpc_proto_depIdxs = []int32{
 	488,  // 289: ypb.RiskTableStats.RiskLevelStats:type_name -> ypb.Fields
 	487,  // 290: ypb.Fields.Values:type_name -> ypb.FieldName
 	489,  // 291: ypb.YsoOptionsWithVerbose.Options:type_name -> ypb.YsoOption
-	1150, // 292: ypb.YsoClassGeneraterOptionsWithVerbose.BindOptions:type_name -> ypb.YsoClassGeneraterOptionsWithVerbose.BindOptionsEntry
+	1151, // 292: ypb.YsoClassGeneraterOptionsWithVerbose.BindOptions:type_name -> ypb.YsoClassGeneraterOptionsWithVerbose.BindOptionsEntry
 	492,  // 293: ypb.YsoClassOptionsResponseWithVerbose.Options:type_name -> ypb.YsoClassGeneraterOptionsWithVerbose
 	494,  // 294: ypb.YsoClassOptionsResponse.Options:type_name -> ypb.YsoClassGeneraterOptions
 	492,  // 295: ypb.YsoOptionsRequerstWithVerbose.Options:type_name -> ypb.YsoClassGeneraterOptionsWithVerbose
@@ -93954,8 +94039,8 @@ var file_yakgrpc_proto_depIdxs = []int32{
 	509,  // 301: ypb.HistoryHTTPFuzzerTasksResponse.Data:type_name -> ypb.HistoryHTTPFuzzerTaskDetail
 	734,  // 302: ypb.HistoryHTTPFuzzerTasksResponse.Pagination:type_name -> ypb.Paging
 	734,  // 303: ypb.QueryHistoryHTTPFuzzerTaskExParams.Pagination:type_name -> ypb.Paging
-	1151, // 304: ypb.WebShell.Headers:type_name -> ypb.WebShell.HeadersEntry
-	1152, // 305: ypb.WebShell.Posts:type_name -> ypb.WebShell.PostsEntry
+	1152, // 304: ypb.WebShell.Headers:type_name -> ypb.WebShell.HeadersEntry
+	1153, // 305: ypb.WebShell.Posts:type_name -> ypb.WebShell.PostsEntry
 	518,  // 306: ypb.WebShell.ShellOptions:type_name -> ypb.ShellOptions
 	2,    // 307: ypb.ShellGenerate.EncMode:type_name -> ypb.EncMode
 	1,    // 308: ypb.ShellGenerate.Script:type_name -> ypb.ShellScript
@@ -93963,8 +94048,8 @@ var file_yakgrpc_proto_depIdxs = []int32{
 	734,  // 310: ypb.QueryWebShellsResponse.Pagination:type_name -> ypb.Paging
 	516,  // 311: ypb.QueryWebShellsResponse.Data:type_name -> ypb.WebShell
 	518,  // 312: ypb.UpdateWebShellRequest.ShellOptions:type_name -> ypb.ShellOptions
-	1153, // 313: ypb.UpdateWebShellRequest.Headers:type_name -> ypb.UpdateWebShellRequest.HeadersEntry
-	1154, // 314: ypb.UpdateWebShellRequest.Posts:type_name -> ypb.UpdateWebShellRequest.PostsEntry
+	1154, // 313: ypb.UpdateWebShellRequest.Headers:type_name -> ypb.UpdateWebShellRequest.HeadersEntry
+	1155, // 314: ypb.UpdateWebShellRequest.Posts:type_name -> ypb.UpdateWebShellRequest.PostsEntry
 	529,  // 315: ypb.QueryDNSLogByTokenResponse.Events:type_name -> ypb.DNSLogEvent
 	533,  // 316: ypb.AvailableLocalAddrResponse.Interfaces:type_name -> ypb.NetInterface
 	558,  // 317: ypb.ConfigGlobalReverseParams.ConnectParams:type_name -> ypb.GetTunnelServerExternalIPParams
@@ -94118,7 +94203,7 @@ var file_yakgrpc_proto_depIdxs = []int32{
 	762,  // 465: ypb.HTTPFlow.MultipartFiles:type_name -> ypb.MultipartFileInfo
 	734,  // 466: ypb.QueryHTTPFlowResponse.Pagination:type_name -> ypb.Paging
 	761,  // 467: ypb.QueryHTTPFlowResponse.Data:type_name -> ypb.HTTPFlow
-	1065, // 468: ypb.QueryHTTPFlowResponse.SystemTiming:type_name -> ypb.QueryHTTPFlowSystemTiming
+	1066, // 468: ypb.QueryHTTPFlowResponse.SystemTiming:type_name -> ypb.QueryHTTPFlowSystemTiming
 	771,  // 469: ypb.HTTPFlowsFieldGroupResponse.Tags:type_name -> ypb.TagsCode
 	771,  // 470: ypb.HTTPFlowsFieldGroupResponse.StatusCode:type_name -> ypb.TagsCode
 	771,  // 471: ypb.HTTPFlowsFieldGroupResponse.Suffixes:type_name -> ypb.TagsCode
@@ -94178,9 +94263,9 @@ var file_yakgrpc_proto_depIdxs = []int32{
 	853,  // 525: ypb.ExportFingerprintRequest.Filter:type_name -> ypb.FingerprintFilter
 	734,  // 526: ypb.QuerySyntaxFlowRuleRequest.Pagination:type_name -> ypb.Paging
 	872,  // 527: ypb.QuerySyntaxFlowRuleRequest.Filter:type_name -> ypb.SyntaxFlowRuleFilter
-	1155, // 528: ypb.SyntaxFlowRule.AlertMsg:type_name -> ypb.SyntaxFlowRule.AlertMsgEntry
-	1156, // 529: ypb.AlertMessage.Extra:type_name -> ypb.AlertMessage.ExtraEntry
-	1157, // 530: ypb.SyntaxFlowRuleInput.AlertMsg:type_name -> ypb.SyntaxFlowRuleInput.AlertMsgEntry
+	1156, // 528: ypb.SyntaxFlowRule.AlertMsg:type_name -> ypb.SyntaxFlowRule.AlertMsgEntry
+	1157, // 529: ypb.AlertMessage.Extra:type_name -> ypb.AlertMessage.ExtraEntry
+	1158, // 530: ypb.SyntaxFlowRuleInput.AlertMsg:type_name -> ypb.SyntaxFlowRuleInput.AlertMsgEntry
 	874,  // 531: ypb.SSARiskDiffRequest.BaseLine:type_name -> ypb.SSARiskDiffItem
 	874,  // 532: ypb.SSARiskDiffRequest.Compare:type_name -> ypb.SSARiskDiffItem
 	930,  // 533: ypb.SSARiskDiffResponse.BaseRisk:type_name -> ypb.SSARisk
@@ -94291,1516 +94376,1517 @@ var file_yakgrpc_proto_depIdxs = []int32{
 	734,  // 638: ypb.SearchNoteContentResponse.Pagination:type_name -> ypb.Paging
 	987,  // 639: ypb.SearchNoteContentResponse.Data:type_name -> ypb.NoteContent
 	988,  // 640: ypb.ExportNoteRequest.Filter:type_name -> ypb.NoteFilter
-	271,  // 641: ypb.AIConfigHealthCheckRequest.Config:type_name -> ypb.ThirdPartyApplicationConfig
-	271,  // 642: ypb.AIConfigHealthCheckResponse.RecommendConfig:type_name -> ypb.ThirdPartyApplicationConfig
-	271,  // 643: ypb.ProbeReasoningEffortRequest.Config:type_name -> ypb.ThirdPartyApplicationConfig
-	271,  // 644: ypb.AIProvider.Config:type_name -> ypb.ThirdPartyApplicationConfig
-	1008, // 645: ypb.QueryAIProvidersRequest.Filter:type_name -> ypb.AIProviderFilter
-	734,  // 646: ypb.QueryAIProvidersRequest.Pagination:type_name -> ypb.Paging
-	734,  // 647: ypb.QueryAIProvidersResponse.Pagination:type_name -> ypb.Paging
-	1007, // 648: ypb.QueryAIProvidersResponse.Providers:type_name -> ypb.AIProvider
-	1007, // 649: ypb.ListAIProvidersResponse.Providers:type_name -> ypb.AIProvider
-	1007, // 650: ypb.UpsertAIProviderRequest.Provider:type_name -> ypb.AIProvider
-	1007, // 651: ypb.UpsertAIProviderResponse.Provider:type_name -> ypb.AIProvider
-	271,  // 652: ypb.AIModelConfig.Provider:type_name -> ypb.ThirdPartyApplicationConfig
-	726,  // 653: ypb.AIModelConfig.ExtraParams:type_name -> ypb.KVPair
-	1015, // 654: ypb.AIGlobalConfig.IntelligentModels:type_name -> ypb.AIModelConfig
-	1015, // 655: ypb.AIGlobalConfig.LightweightModels:type_name -> ypb.AIModelConfig
-	1015, // 656: ypb.AIGlobalConfig.VisionModels:type_name -> ypb.AIModelConfig
-	87,   // 657: ypb.LocalModelConfig.Status:type_name -> ypb.LocalModelStatus
-	1023, // 658: ypb.GetSupportedLocalModelsResponse.Models:type_name -> ypb.LocalModelConfig
-	1025, // 659: ypb.WatchProcessRequest.StartParams:type_name -> ypb.WatchProcessStartParams
-	1027, // 660: ypb.WatchProcessResponse.Process:type_name -> ypb.ProcessInfo
-	1028, // 661: ypb.WatchProcessResponse.Connections:type_name -> ypb.ConnectionInfo
-	779,  // 662: ypb.MITMV2Request.Certificates:type_name -> ypb.Certificate
-	726,  // 663: ypb.MITMV2Request.hosts:type_name -> ypb.KVPair
-	726,  // 664: ypb.MITMV2Request.HostsMapping:type_name -> ypb.KVPair
-	778,  // 665: ypb.MITMV2Request.FilterData:type_name -> ypb.MITMFilterData
-	778,  // 666: ypb.MITMV2Request.HijackFilterData:type_name -> ypb.MITMFilterData
-	781,  // 667: ypb.MITMV2Request.Replacers:type_name -> ypb.MITMContentReplacer
-	793,  // 668: ypb.MITMV2Request.YakScriptParams:type_name -> ypb.ExecParamItem
-	782,  // 669: ypb.MITMV2Request.RemoveHookParams:type_name -> ypb.RemoveHookParams
-	1032, // 670: ypb.MITMV2Request.ManualHijackMessage:type_name -> ypb.SingleManualHijackControlMessage
-	726,  // 671: ypb.MITMV2Request.SNIMapping:type_name -> ypb.KVPair
-	778,  // 672: ypb.MITMV2Response.FilterData:type_name -> ypb.MITMFilterData
-	781,  // 673: ypb.MITMV2Response.Replacers:type_name -> ypb.MITMContentReplacer
-	795,  // 674: ypb.MITMV2Response.Message:type_name -> ypb.ExecResult
-	785,  // 675: ypb.MITMV2Response.Hooks:type_name -> ypb.YakScriptHooks
-	1033, // 676: ypb.MITMV2Response.ManualHijackList:type_name -> ypb.SingleManualHijackInfoMessage
-	1081, // 677: ypb.MITMV2Response.PipelineStats:type_name -> ypb.MITMPipelineStats
-	784,  // 678: ypb.SingleManualHijackInfoMessage.TraceInfo:type_name -> ypb.TraceInfo
-	4,    // 679: ypb.SingleManualHijackInfoMessage.HijackTaskSource:type_name -> ypb.MITMHijackTaskSource
-	465,  // 680: ypb.QueryMITMReplacerRulesResponse.Rules:type_name -> ypb.MITMContentReplacers
-	1036, // 681: ypb.PluginTraceResponse.Traces:type_name -> ypb.PluginExecutionTrace
-	1039, // 682: ypb.PluginTraceResponse.Stats:type_name -> ypb.PluginTraceStats
-	931,  // 683: ypb.GenerateSSAReportRequest.Filter:type_name -> ypb.SSARisksFilter
-	1043, // 684: ypb.SSAProject.CompileConfig:type_name -> ypb.SSAProjectCompileConfig
-	1044, // 685: ypb.SSAProject.ScanConfig:type_name -> ypb.SSAProjectScanConfig
-	1045, // 686: ypb.SSAProject.RuleConfig:type_name -> ypb.SSAProjectScanRuleConfig
-	872,  // 687: ypb.SSAProjectScanRuleConfig.RuleFilter:type_name -> ypb.SyntaxFlowRuleFilter
-	1042, // 688: ypb.CreateSSAProjectRequest.Project:type_name -> ypb.SSAProject
-	1042, // 689: ypb.CreateSSAProjectResponse.Project:type_name -> ypb.SSAProject
-	850,  // 690: ypb.CreateSSAProjectResponse.Message:type_name -> ypb.DbOperateMessage
-	1042, // 691: ypb.UpdateSSAProjectRequest.Project:type_name -> ypb.SSAProject
-	1042, // 692: ypb.UpdateSSAProjectResponse.Project:type_name -> ypb.SSAProject
-	850,  // 693: ypb.UpdateSSAProjectResponse.Message:type_name -> ypb.DbOperateMessage
-	1046, // 694: ypb.DeleteSSAProjectRequest.Filter:type_name -> ypb.SSAProjectFilter
-	850,  // 695: ypb.DeleteSSAProjectResponse.Message:type_name -> ypb.DbOperateMessage
-	1046, // 696: ypb.QuerySSAProjectRequest.Filter:type_name -> ypb.SSAProjectFilter
-	734,  // 697: ypb.QuerySSAProjectRequest.Pagination:type_name -> ypb.Paging
-	1042, // 698: ypb.QuerySSAProjectResponse.Projects:type_name -> ypb.SSAProject
-	734,  // 699: ypb.QuerySSAProjectResponse.Pagination:type_name -> ypb.Paging
-	931,  // 700: ypb.GetSSAWorkbenchDashboardRequest.RiskFilter:type_name -> ypb.SSARisksFilter
-	872,  // 701: ypb.GetSSAWorkbenchDashboardRequest.RuleFilter:type_name -> ypb.SyntaxFlowRuleFilter
-	1058, // 702: ypb.GetSSAWorkbenchDashboardResponse.Summary:type_name -> ypb.SSAWorkbenchSummary
-	1059, // 703: ypb.GetSSAWorkbenchDashboardResponse.RiskOverview:type_name -> ypb.SSAWorkbenchRiskLevelItem
-	1060, // 704: ypb.GetSSAWorkbenchDashboardResponse.RiskDistribution:type_name -> ypb.SSAWorkbenchRiskTypeItem
-	1061, // 705: ypb.GetSSAWorkbenchDashboardResponse.TopRuleHits:type_name -> ypb.SSAWorkbenchRuleHitItem
-	1062, // 706: ypb.GetSSAWorkbenchDashboardResponse.RecentProjects:type_name -> ypb.SSAWorkbenchRecentProject
-	1064, // 707: ypb.QueryHTTPFlowSystemTiming.FlowTimings:type_name -> ypb.HTTPFlowSystemTiming
-	1066, // 708: ypb.SubscribeHTTPFlowsRequest.Filter:type_name -> ypb.HTTPFlowLiveFilter
-	6,    // 709: ypb.HTTPFlowLiveGap.Reason:type_name -> ypb.HTTPFlowLiveGapReason
-	5,    // 710: ypb.HTTPFlowLiveEvent.Type:type_name -> ypb.HTTPFlowLiveEventType
-	1068, // 711: ypb.HTTPFlowLiveEvent.Flow:type_name -> ypb.HTTPFlowLiveSummary
-	1069, // 712: ypb.HTTPFlowLiveEvent.Gap:type_name -> ypb.HTTPFlowLiveGap
-	734,  // 713: ypb.QueryMCPToolCallHistoryRequest.Pagination:type_name -> ypb.Paging
-	1073, // 714: ypb.QueryMCPToolCallHistoryResponse.Histories:type_name -> ypb.MCPToolCallHistorySummary
-	734,  // 715: ypb.QueryMCPToolCallHistoryResponse.Pagination:type_name -> ypb.Paging
-	1077, // 716: ypb.GetAIReActRecommendedSkillsResponse.Data:type_name -> ypb.AIReActRecommendedSkill
-	1082, // 717: ypb.MITMPipelineStats.Diagnostics:type_name -> ypb.MITMPipelineDiagnostics
-	1083, // 718: ypb.MITMPipelineDiagnostics.HTTPStages:type_name -> ypb.MITMStageStats
-	1086, // 719: ypb.GetMITMDiagnosticsResponse.Storage:type_name -> ypb.MITMStorageSample
-	1087, // 720: ypb.GetMITMDiagnosticsResponse.Traces:type_name -> ypb.MITMTraceEntry
-	1087, // 721: ypb.GetMITMDiagnosticsResponse.Detail:type_name -> ypb.MITMTraceEntry
-	1088, // 722: ypb.MITMTraceEntry.Spans:type_name -> ypb.MITMTraceSpan
-	1091, // 723: ypb.QueryContextMenuActionsResponse.Actions:type_name -> ypb.ContextMenuAction
-	657,  // 724: ypb.ContextMenuAction.Params:type_name -> ypb.YakScriptParam
-	793,  // 725: ypb.ExecuteContextMenuActionRequest.Params:type_name -> ypb.ExecParamItem
-	795,  // 726: ypb.ContextMenuActionEvent.Result:type_name -> ypb.ExecResult
-	1094, // 727: ypb.ContextMenuActionEvent.PacketResult:type_name -> ypb.ContextMenuPacketActionResult
-	1100, // 728: ypb.GetAISessionCurrentResourcesResponse.TaskResources:type_name -> ypb.AISessionTaskResourceInfo
-	1100, // 729: ypb.GetAISessionCurrentResourcesResponse.SessionResources:type_name -> ypb.AISessionTaskResourceInfo
-	724,  // 730: ypb.HTTPPreviewResourceRequest.Network:type_name -> ypb.FuzzerRequest
-	144,  // 731: ypb.QueryAIToolRequest.Filter:type_name -> ypb.AIToolFilter
-	734,  // 732: ypb.QueryAIToolRequest.Pagination:type_name -> ypb.Paging
-	734,  // 733: ypb.QueryAIToolResponse.Pagination:type_name -> ypb.Paging
-	145,  // 734: ypb.QueryAIToolResponse.Data:type_name -> ypb.AITool
-	1110, // 735: ypb.QueryKnowledgeBaseRequest.Filter:type_name -> ypb.KnowledgeBaseFilter
-	734,  // 736: ypb.QueryKnowledgeBaseRequest.Pagination:type_name -> ypb.Paging
-	734,  // 737: ypb.QueryKnowledgeBaseResponse.Pagination:type_name -> ypb.Paging
-	103,  // 738: ypb.QueryKnowledgeBaseResponse.Data:type_name -> ypb.KnowledgeBaseInfo
-	7,    // 739: ypb.AIGoalTimePatch.Action:type_name -> ypb.AIGoalTimeAction
-	271,  // 740: ypb.ProbeModelVisionRequest.Config:type_name -> ypb.ThirdPartyApplicationConfig
-	1015, // 741: ypb.GetAIModelContextRequest.Config:type_name -> ypb.AIModelConfig
-	1015, // 742: ypb.SetAIModelContextRequest.Config:type_name -> ypb.AIModelConfig
-	1119, // 743: ypb.ImportPCAPFileResponse.Database:type_name -> ypb.PCAPDatabase
-	1122, // 744: ypb.QueryPCAPDatabaseRequest.Filter:type_name -> ypb.PCAPDatabaseFilter
-	734,  // 745: ypb.QueryPCAPDatabaseRequest.Pagination:type_name -> ypb.Paging
-	734,  // 746: ypb.QueryPCAPDatabaseResponse.Pagination:type_name -> ypb.Paging
-	1119, // 747: ypb.QueryPCAPDatabaseResponse.Data:type_name -> ypb.PCAPDatabase
-	1125, // 748: ypb.QueryPCAPPacketsRequest.Filter:type_name -> ypb.PCAPPacketsFilter
-	734,  // 749: ypb.QueryPCAPPacketsRequest.Pagination:type_name -> ypb.Paging
-	734,  // 750: ypb.QueryPCAPPacketsResponse.Pagination:type_name -> ypb.Paging
-	1126, // 751: ypb.QueryPCAPPacketsResponse.Data:type_name -> ypb.PCAPPacketSummary
-	1130, // 752: ypb.PCAPFieldNode.Children:type_name -> ypb.PCAPFieldNode
-	1129, // 753: ypb.PCAPFieldNode.Ranges:type_name -> ypb.PCAPFieldRange
-	1130, // 754: ypb.PCAPMessageDetail.Nodes:type_name -> ypb.PCAPFieldNode
-	1126, // 755: ypb.PCAPPacketDetail.Packet:type_name -> ypb.PCAPPacketSummary
-	1130, // 756: ypb.PCAPPacketDetail.Nodes:type_name -> ypb.PCAPFieldNode
-	1132, // 757: ypb.PCAPPacketDetail.Messages:type_name -> ypb.PCAPMessageDetail
-	1133, // 758: ypb.PCAPPacketDetail.RelatedMessages:type_name -> ypb.PCAPRelatedMessage
-	1131, // 759: ypb.PCAPPacketDetail.ByteSources:type_name -> ypb.PCAPByteSource
-	850,  // 760: ypb.DeletePCAPDatabaseResponse.Message:type_name -> ypb.DbOperateMessage
-	734,  // 761: ypb.QueryAIWorkSpaceRequest.Pagination:type_name -> ypb.Paging
-	1143, // 762: ypb.QueryAIWorkSpaceRequest.Filter:type_name -> ypb.AIWorkSpaceFilter
-	734,  // 763: ypb.QueryAIWorkSpaceResponse.Pagination:type_name -> ypb.Paging
-	1142, // 764: ypb.QueryAIWorkSpaceResponse.Data:type_name -> ypb.AIWorkSpace
-	1143, // 765: ypb.DeleteAIWorkSpaceRequest.Filter:type_name -> ypb.AIWorkSpaceFilter
-	464,  // 766: ypb.ExtractDataToFileRequest.DataEntry.value:type_name -> ypb.ExtractableData
-	493,  // 767: ypb.YsoClassGeneraterOptionsWithVerbose.BindOptionsEntry.value:type_name -> ypb.YsoClassOptionsResponseWithVerbose
-	870,  // 768: ypb.SyntaxFlowRule.AlertMsgEntry.value:type_name -> ypb.AlertMessage
-	870,  // 769: ypb.SyntaxFlowRuleInput.AlertMsgEntry.value:type_name -> ypb.AlertMessage
-	9,    // 770: ypb.Yak.Version:input_type -> ypb.Empty
-	811,  // 771: ypb.Yak.YakVersionAtLeast:input_type -> ypb.YakVersionAtLeastRequest
-	787,  // 772: ypb.Yak.Echo:input_type -> ypb.EchoRequest
-	789,  // 773: ypb.Yak.Handshake:input_type -> ypb.HandshakeRequest
-	9,    // 774: ypb.Yak.VerifySystemCertificate:input_type -> ypb.Empty
-	9,    // 775: ypb.Yak.InstallMITMCertificate:input_type -> ypb.Empty
-	776,  // 776: ypb.Yak.MITM:input_type -> ypb.MITMRequest
-	774,  // 777: ypb.Yak.SetMITMFilter:input_type -> ypb.SetMITMFilterRequest
-	9,    // 778: ypb.Yak.GetMITMFilter:input_type -> ypb.Empty
-	9,    // 779: ypb.Yak.ResetMITMFilter:input_type -> ypb.Empty
-	9,    // 780: ypb.Yak.DownloadMITMCert:input_type -> ypb.Empty
-	9,    // 781: ypb.Yak.DownloadMITMGMCert:input_type -> ypb.Empty
-	1026, // 782: ypb.Yak.WatchProcessConnection:input_type -> ypb.WatchProcessRequest
-	1030, // 783: ypb.Yak.MITMV2:input_type -> ypb.MITMV2Request
-	1084, // 784: ypb.Yak.GetMITMDiagnostics:input_type -> ypb.GetMITMDiagnosticsRequest
-	791,  // 785: ypb.Yak.OpenPort:input_type -> ypb.Input
-	794,  // 786: ypb.Yak.Exec:input_type -> ypb.ExecRequest
-	698,  // 787: ypb.Yak.QueryExecHistory:input_type -> ypb.ExecHistoryRequest
-	9,    // 788: ypb.Yak.RemoveExecHistory:input_type -> ypb.Empty
-	701,  // 789: ypb.Yak.SavePluginExecutionHistory:input_type -> ypb.SavePluginExecutionHistoryRequest
-	9,    // 790: ypb.Yak.GetPluginExecutionUsageRanking:input_type -> ypb.Empty
-	9,    // 791: ypb.Yak.LoadNucleiTemplates:input_type -> ypb.Empty
-	9,    // 792: ypb.Yak.AutoUpdateYakModule:input_type -> ypb.Empty
-	794,  // 793: ypb.Yak.ExecYakScript:input_type -> ypb.ExecRequest
-	13,   // 794: ypb.Yak.ExecBatchYakScript:input_type -> ypb.ExecBatchYakScriptRequest
-	9,    // 795: ypb.Yak.GetExecBatchYakScriptUnfinishedTask:input_type -> ypb.Empty
-	430,  // 796: ypb.Yak.GetExecBatchYakScriptUnfinishedTaskByUid:input_type -> ypb.GetExecBatchYakScriptUnfinishedTaskByUidRequest
-	430,  // 797: ypb.Yak.PopExecBatchYakScriptUnfinishedTaskByUid:input_type -> ypb.GetExecBatchYakScriptUnfinishedTaskByUidRequest
-	431,  // 798: ypb.Yak.RecoverExecBatchYakScriptUnfinishedTask:input_type -> ypb.RecoverExecBatchYakScriptUnfinishedTaskRequest
-	654,  // 799: ypb.Yak.QueryYakScript:input_type -> ypb.QueryYakScriptRequest
-	654,  // 800: ypb.Yak.QueryYakScriptByYakScriptName:input_type -> ypb.QueryYakScriptRequest
-	658,  // 801: ypb.Yak.SaveYakScript:input_type -> ypb.YakScript
-	12,   // 802: ypb.Yak.DeleteYakScript:input_type -> ypb.DeleteYakScriptRequest
-	15,   // 803: ypb.Yak.GetYakScriptById:input_type -> ypb.GetYakScriptByIdRequest
-	16,   // 804: ypb.Yak.GetYakScriptByName:input_type -> ypb.GetYakScriptByNameRequest
-	17,   // 805: ypb.Yak.GetYakScriptByOnlineID:input_type -> ypb.GetYakScriptByOnlineIDRequest
-	12,   // 806: ypb.Yak.IgnoreYakScript:input_type -> ypb.DeleteYakScriptRequest
-	12,   // 807: ypb.Yak.UnIgnoreYakScript:input_type -> ypb.DeleteYakScriptRequest
-	591,  // 808: ypb.Yak.ExportYakScript:input_type -> ypb.ExportYakScriptRequest
-	592,  // 809: ypb.Yak.ExportYakScriptStream:input_type -> ypb.ExportYakScriptStreamRequest
-	593,  // 810: ypb.Yak.ImportYakScriptStream:input_type -> ypb.ImportYakScriptStreamRequest
-	514,  // 811: ypb.Yak.ExecutePacketYakScript:input_type -> ypb.ExecutePacketYakScriptParams
-	515,  // 812: ypb.Yak.ExecuteBatchPacketYakScript:input_type -> ypb.ExecuteBatchPacketYakScriptParams
-	9,    // 813: ypb.Yak.GetYakScriptTags:input_type -> ypb.Empty
-	452,  // 814: ypb.Yak.QueryYakScriptLocalAndUser:input_type -> ypb.QueryYakScriptLocalAndUserRequest
-	454,  // 815: ypb.Yak.QueryYakScriptByOnlineGroup:input_type -> ypb.QueryYakScriptByOnlineGroupRequest
-	9,    // 816: ypb.Yak.QueryYakScriptLocalAll:input_type -> ypb.Empty
-	455,  // 817: ypb.Yak.QueryYakScriptByNames:input_type -> ypb.QueryYakScriptByNamesRequest
-	456,  // 818: ypb.Yak.QueryYakScriptByIsCore:input_type -> ypb.QueryYakScriptByIsCoreRequest
-	459,  // 819: ypb.Yak.QueryYakScriptRiskDetailByCWE:input_type -> ypb.QueryYakScriptRiskDetailByCWERequest
-	9,    // 820: ypb.Yak.YakScriptRiskTypeList:input_type -> ypb.Empty
-	660,  // 821: ypb.Yak.SaveNewYakScript:input_type -> ypb.SaveNewYakScriptRequest
-	661,  // 822: ypb.Yak.SaveYakScriptToOnline:input_type -> ypb.SaveYakScriptToOnlineRequest
-	664,  // 823: ypb.Yak.ExportLocalYakScript:input_type -> ypb.ExportLocalYakScriptRequest
-	664,  // 824: ypb.Yak.ExportLocalYakScriptStream:input_type -> ypb.ExportLocalYakScriptRequest
-	667,  // 825: ypb.Yak.ImportYakScript:input_type -> ypb.ImportYakScriptRequest
-	669,  // 826: ypb.Yak.SetYakScriptSkipUpdate:input_type -> ypb.SetYakScriptSkipUpdateRequest
-	654,  // 827: ypb.Yak.QueryYakScriptSkipUpdate:input_type -> ypb.QueryYakScriptRequest
-	671,  // 828: ypb.Yak.QueryYakScriptGroup:input_type -> ypb.QueryYakScriptGroupRequest
-	674,  // 829: ypb.Yak.SaveYakScriptGroup:input_type -> ypb.SaveYakScriptGroupRequest
-	675,  // 830: ypb.Yak.RenameYakScriptGroup:input_type -> ypb.RenameYakScriptGroupRequest
-	676,  // 831: ypb.Yak.DeleteYakScriptGroup:input_type -> ypb.DeleteYakScriptGroupRequest
-	654,  // 832: ypb.Yak.GetYakScriptGroup:input_type -> ypb.QueryYakScriptRequest
-	678,  // 833: ypb.Yak.ResetYakScriptGroup:input_type -> ypb.ResetYakScriptGroupRequest
-	679,  // 834: ypb.Yak.SetGroup:input_type -> ypb.SetGroupRequest
-	735,  // 835: ypb.Yak.GetHTTPFlowByHash:input_type -> ypb.GetHTTPFlowByHashRequest
-	736,  // 836: ypb.Yak.GetHTTPFlowById:input_type -> ypb.GetHTTPFlowByIdRequest
-	738,  // 837: ypb.Yak.GetHTTPFlowBodyById:input_type -> ypb.GetHTTPFlowBodyByIdRequest
-	737,  // 838: ypb.Yak.GetHTTPFlowByIds:input_type -> ypb.GetHTTPFlowByIdsRequest
-	740,  // 839: ypb.Yak.QueryHTTPFlows:input_type -> ypb.QueryHTTPFlowRequest
-	756,  // 840: ypb.Yak.DeleteHTTPFlows:input_type -> ypb.DeleteHTTPFlowRequest
-	478,  // 841: ypb.Yak.SetTagForHTTPFlow:input_type -> ypb.SetTagForHTTPFlowRequest
-	757,  // 842: ypb.Yak.QueryHTTPFlowsIds:input_type -> ypb.QueryHTTPFlowsIdsRequest
-	766,  // 843: ypb.Yak.HTTPFlowsFieldGroup:input_type -> ypb.HTTPFlowsFieldGroupRequest
-	768,  // 844: ypb.Yak.HTTPFlowsShare:input_type -> ypb.HTTPFlowsShareRequest
-	770,  // 845: ypb.Yak.HTTPFlowsExtract:input_type -> ypb.HTTPFlowsExtractRequest
-	799,  // 846: ypb.Yak.GetHTTPFlowBare:input_type -> ypb.HTTPFlowBareRequest
-	754,  // 847: ypb.Yak.ExportHTTPFlows:input_type -> ypb.ExportHTTPFlowsRequest
-	741,  // 848: ypb.Yak.HTTPFlowsToOnline:input_type -> ypb.HTTPFlowsToOnlineRequest
-	740,  // 849: ypb.Yak.QueryHTTPFlowsProcessNames:input_type -> ypb.QueryHTTPFlowRequest
-	742,  // 850: ypb.Yak.HTTPFlowsToOnlineBatch:input_type -> ypb.HTTPFlowsToOnlineBatchRequest
-	744,  // 851: ypb.Yak.HTTPFlowsFromOnline:input_type -> ypb.HTTPFlowsFromOnlineRequest
-	746,  // 852: ypb.Yak.BatchSetHTTPFlowIssueFields:input_type -> ypb.BatchSetHTTPFlowIssueFieldsRequest
-	748,  // 853: ypb.Yak.AnalyzeHTTPFlow:input_type -> ypb.AnalyzeHTTPFlowRequest
-	724,  // 854: ypb.Yak.ExtractUrl:input_type -> ypb.FuzzerRequest
-	508,  // 855: ypb.Yak.GetHistoryHTTPFuzzerTask:input_type -> ypb.GetHistoryHTTPFuzzerTaskRequest
-	9,    // 856: ypb.Yak.QueryHistoryHTTPFuzzerTask:input_type -> ypb.Empty
-	513,  // 857: ypb.Yak.QueryHistoryHTTPFuzzerTaskEx:input_type -> ypb.QueryHistoryHTTPFuzzerTaskExParams
-	484,  // 858: ypb.Yak.DeleteHistoryHTTPFuzzerTask:input_type -> ypb.DeleteHistoryHTTPFuzzerTaskRequest
-	1103, // 859: ypb.Yak.FetchHTTPPreviewResource:input_type -> ypb.HTTPPreviewResourceRequest
-	724,  // 860: ypb.Yak.HTTPFuzzer:input_type -> ypb.FuzzerRequest
-	720,  // 861: ypb.Yak.HTTPFuzzerSequence:input_type -> ypb.FuzzerRequests
-	722,  // 862: ypb.Yak.HTTPFuzzerGroup:input_type -> ypb.GroupHTTPFuzzerRequest
-	717,  // 863: ypb.Yak.PreloadHTTPFuzzerParams:input_type -> ypb.PreloadHTTPFuzzerParamsRequest
-	710,  // 864: ypb.Yak.RenderVariables:input_type -> ypb.RenderVariablesRequest
-	712,  // 865: ypb.Yak.MatchHTTPResponse:input_type -> ypb.MatchHTTPResponseParams
-	716,  // 866: ypb.Yak.ExtractHTTPResponse:input_type -> ypb.ExtractHTTPResponseParams
-	728,  // 867: ypb.Yak.RedirectRequest:input_type -> ypb.RedirectRequestParams
-	567,  // 868: ypb.Yak.HTTPRequestMutate:input_type -> ypb.HTTPRequestMutateParams
-	568,  // 869: ypb.Yak.HTTPResponseMutate:input_type -> ypb.HTTPResponseMutateParams
-	443,  // 870: ypb.Yak.FixUploadPacket:input_type -> ypb.FixUploadPacketRequest
-	443,  // 871: ypb.Yak.IsMultipartFormDataRequest:input_type -> ypb.FixUploadPacketRequest
-	373,  // 872: ypb.Yak.GenerateExtractRule:input_type -> ypb.GenerateExtractRuleRequest
-	372,  // 873: ypb.Yak.ExtractData:input_type -> ypb.ExtractDataRequest
-	801,  // 874: ypb.Yak.ImportHTTPFuzzerTaskFromYaml:input_type -> ypb.ImportHTTPFuzzerTaskFromYamlRequest
-	803,  // 875: ypb.Yak.ExportHTTPFuzzerTaskToYaml:input_type -> ypb.ExportHTTPFuzzerTaskToYamlRequest
-	805,  // 876: ypb.Yak.RenderHTTPFuzzerPacket:input_type -> ypb.RenderHTTPFuzzerPacketRequest
-	363,  // 877: ypb.Yak.SaveFuzzerLabel:input_type -> ypb.SaveFuzzerLabelRequest
-	9,    // 878: ypb.Yak.QueryFuzzerLabel:input_type -> ypb.Empty
-	366,  // 879: ypb.Yak.DeleteFuzzerLabel:input_type -> ypb.DeleteFuzzerLabelRequest
-	367,  // 880: ypb.Yak.SaveFuzzerConfig:input_type -> ypb.SaveFuzzerConfigRequest
-	368,  // 881: ypb.Yak.QueryFuzzerConfig:input_type -> ypb.QueryFuzzerConfigRequest
-	371,  // 882: ypb.Yak.DeleteFuzzerConfig:input_type -> ypb.DeleteFuzzerConfigRequest
-	376,  // 883: ypb.Yak.QueryHTTPFuzzerResponseByTaskId:input_type -> ypb.QueryHTTPFuzzerResponseByTaskIdRequest
-	380,  // 884: ypb.Yak.CreateWebsocketFuzzer:input_type -> ypb.ClientWebsocketRequest
-	378,  // 885: ypb.Yak.QueryWebsocketFlowByHTTPFlowWebsocketHash:input_type -> ypb.QueryWebsocketFlowByHTTPFlowWebsocketHashRequest
-	379,  // 886: ypb.Yak.DeleteWebsocketFlowByHTTPFlowWebsocketHash:input_type -> ypb.DeleteWebsocketFlowByHTTPFlowWebsocketHashRequest
-	9,    // 887: ypb.Yak.DeleteWebsocketFlowAll:input_type -> ypb.Empty
-	731,  // 888: ypb.Yak.ConvertFuzzerResponseToHTTPFlow:input_type -> ypb.FuzzerResponse
-	704,  // 889: ypb.Yak.StringFuzzer:input_type -> ypb.StringFuzzerRequest
-	706,  // 890: ypb.Yak.HTTPRequestAnalyzer:input_type -> ypb.HTTPRequestAnalysisMaterial
-	683,  // 891: ypb.Yak.CreateSnippet:input_type -> ypb.SnippetsRequest
-	684,  // 892: ypb.Yak.UpdateSnippet:input_type -> ypb.EditSnippetsRequest
-	685,  // 893: ypb.Yak.DeleteSnippets:input_type -> ypb.QuerySnippetsRequest
-	685,  // 894: ypb.Yak.QuerySnippets:input_type -> ypb.QuerySnippetsRequest
-	687,  // 895: ypb.Yak.Codec:input_type -> ypb.CodecRequest
-	689,  // 896: ypb.Yak.NewCodec:input_type -> ypb.CodecRequestFlow
-	9,    // 897: ypb.Yak.GetAllCodecMethods:input_type -> ypb.Empty
-	690,  // 898: ypb.Yak.SaveCodecFlow:input_type -> ypb.CustomizeCodecFlow
-	691,  // 899: ypb.Yak.UpdateCodecFlow:input_type -> ypb.UpdateCodecFlowRequest
-	692,  // 900: ypb.Yak.DeleteCodecFlow:input_type -> ypb.DeleteCodecFlowRequest
-	9,    // 901: ypb.Yak.GetAllCodecFlow:input_type -> ypb.Empty
-	255,  // 902: ypb.Yak.PacketPrettifyHelper:input_type -> ypb.PacketPrettifyHelperRequest
-	648,  // 903: ypb.Yak.QueryPayload:input_type -> ypb.QueryPayloadRequest
-	646,  // 904: ypb.Yak.QueryPayloadFromFile:input_type -> ypb.QueryPayloadFromFileRequest
-	636,  // 905: ypb.Yak.DeletePayloadByFolder:input_type -> ypb.NameRequest
-	644,  // 906: ypb.Yak.DeletePayloadByGroup:input_type -> ypb.DeletePayloadByGroupRequest
-	645,  // 907: ypb.Yak.DeletePayload:input_type -> ypb.DeletePayloadRequest
-	640,  // 908: ypb.Yak.SavePayload:input_type -> ypb.SavePayloadRequest
-	640,  // 909: ypb.Yak.SavePayloadStream:input_type -> ypb.SavePayloadRequest
-	640,  // 910: ypb.Yak.SavePayloadToFileStream:input_type -> ypb.SavePayloadRequest
-	640,  // 911: ypb.Yak.SaveLargePayloadToFileStream:input_type -> ypb.SavePayloadRequest
-	635,  // 912: ypb.Yak.RenamePayloadFolder:input_type -> ypb.RenameRequest
-	635,  // 913: ypb.Yak.RenamePayloadGroup:input_type -> ypb.RenameRequest
-	641,  // 914: ypb.Yak.UpdatePayload:input_type -> ypb.UpdatePayloadRequest
-	642,  // 915: ypb.Yak.UpdatePayloadToFile:input_type -> ypb.UpdatePayloadToFileRequest
-	643,  // 916: ypb.Yak.BackUpOrCopyPayloads:input_type -> ypb.BackUpOrCopyPayloadsRequest
-	9,    // 917: ypb.Yak.GetAllPayloadGroup:input_type -> ypb.Empty
-	639,  // 918: ypb.Yak.UpdateAllPayloadGroup:input_type -> ypb.UpdateAllPayloadGroupRequest
-	651,  // 919: ypb.Yak.GetAllPayload:input_type -> ypb.GetAllPayloadRequest
-	651,  // 920: ypb.Yak.GetAllPayloadFromFile:input_type -> ypb.GetAllPayloadRequest
-	651,  // 921: ypb.Yak.ExportAllPayload:input_type -> ypb.GetAllPayloadRequest
-	651,  // 922: ypb.Yak.ExportAllPayloadFromFile:input_type -> ypb.GetAllPayloadRequest
-	636,  // 923: ypb.Yak.CreatePayloadFolder:input_type -> ypb.NameRequest
-	636,  // 924: ypb.Yak.RemoveDuplicatePayloads:input_type -> ypb.NameRequest
-	636,  // 925: ypb.Yak.CoverPayloadGroupToDatabase:input_type -> ypb.NameRequest
-	636,  // 926: ypb.Yak.ConvertPayloadGroupToDatabase:input_type -> ypb.NameRequest
-	9,    // 927: ypb.Yak.MigratePayloads:input_type -> ypb.Empty
-	402,  // 928: ypb.Yak.ExportPayloadBatch:input_type -> ypb.ExportPayloadBatchRequest
-	403,  // 929: ypb.Yak.UploadPayloadToOnline:input_type -> ypb.UploadPayloadToOnlineRequest
-	404,  // 930: ypb.Yak.DownloadPayload:input_type -> ypb.DownloadPayloadRequest
-	407,  // 931: ypb.Yak.ExportPayloadDBAndFile:input_type -> ypb.ExportPayloadDBAndFileRequest
-	9,    // 932: ypb.Yak.GetYakitCompletionRaw:input_type -> ypb.Empty
-	631,  // 933: ypb.Yak.GetYakVMBuildInMethodCompletion:input_type -> ypb.GetYakVMBuildInMethodCompletionRequest
-	396,  // 934: ypb.Yak.StaticAnalyzeError:input_type -> ypb.StaticAnalyzeErrorRequest
-	397,  // 935: ypb.Yak.YaklangCompileAndFormat:input_type -> ypb.YaklangCompileAndFormatRequest
-	386,  // 936: ypb.Yak.YaklangLanguageSuggestion:input_type -> ypb.YaklangLanguageSuggestionRequest
-	386,  // 937: ypb.Yak.YaklangLanguageFind:input_type -> ypb.YaklangLanguageSuggestionRequest
-	929,  // 938: ypb.Yak.FuzzTagSuggestion:input_type -> ypb.FuzzTagSuggestionRequest
-	385,  // 939: ypb.Yak.YaklangInspectInformation:input_type -> ypb.YaklangInspectInformationRequest
-	395,  // 940: ypb.Yak.YaklangGetCliCodeFromDatabase:input_type -> ypb.YaklangGetCliCodeFromDatabaseRequest
-	791,  // 941: ypb.Yak.YaklangTerminal:input_type -> ypb.Input
-	625,  // 942: ypb.Yak.PortScan:input_type -> ypb.PortScanRequest
-	9,    // 943: ypb.Yak.ViewPortScanCode:input_type -> ypb.Empty
-	623,  // 944: ypb.Yak.SimpleDetect:input_type -> ypb.RecordPortScanRequest
-	623,  // 945: ypb.Yak.SaveCancelSimpleDetect:input_type -> ypb.RecordPortScanRequest
-	624,  // 946: ypb.Yak.SimpleDetectCreatReport:input_type -> ypb.CreatReportRequest
-	437,  // 947: ypb.Yak.QuerySimpleDetectUnfinishedTask:input_type -> ypb.QueryUnfinishedTaskRequest
-	441,  // 948: ypb.Yak.GetSimpleDetectRecordRequestById:input_type -> ypb.GetUnfinishedTaskDetailByIdRequest
-	438,  // 949: ypb.Yak.DeleteSimpleDetectUnfinishedTask:input_type -> ypb.DeleteUnfinishedTaskRequest
-	442,  // 950: ypb.Yak.RecoverSimpleDetectTask:input_type -> ypb.RecoverUnfinishedTaskRequest
-	9,    // 951: ypb.Yak.GetSimpleDetectUnfinishedTask:input_type -> ypb.Empty
-	430,  // 952: ypb.Yak.GetSimpleDetectUnfinishedTaskByUid:input_type -> ypb.GetExecBatchYakScriptUnfinishedTaskByUidRequest
-	430,  // 953: ypb.Yak.PopSimpleDetectUnfinishedTaskByUid:input_type -> ypb.GetExecBatchYakScriptUnfinishedTaskByUidRequest
-	431,  // 954: ypb.Yak.RecoverSimpleDetectUnfinishedTask:input_type -> ypb.RecoverExecBatchYakScriptUnfinishedTaskRequest
-	627,  // 955: ypb.Yak.QueryPorts:input_type -> ypb.QueryPortsRequest
-	626,  // 956: ypb.Yak.DeletePorts:input_type -> ypb.DeletePortsRequest
-	570,  // 957: ypb.Yak.QueryHosts:input_type -> ypb.QueryHostsRequest
-	571,  // 958: ypb.Yak.DeleteHosts:input_type -> ypb.DeleteHostsRequest
-	573,  // 959: ypb.Yak.QueryDomains:input_type -> ypb.QueryDomainsRequest
-	574,  // 960: ypb.Yak.DeleteDomains:input_type -> ypb.DeleteDomainsRequest
-	9,    // 961: ypb.Yak.QueryPortsGroup:input_type -> ypb.Empty
-	619,  // 962: ypb.Yak.UpdateFromYakitResource:input_type -> ypb.UpdateFromYakitResourceRequest
-	620,  // 963: ypb.Yak.UpdateFromGithub:input_type -> ypb.UpdateFromGithubRequest
-	607,  // 964: ypb.Yak.AddToMenu:input_type -> ypb.AddToMenuRequest
-	606,  // 965: ypb.Yak.RemoveFromMenu:input_type -> ypb.RemoveFromMenuRequest
-	605,  // 966: ypb.Yak.YakScriptIsInMenu:input_type -> ypb.YakScriptIsInMenuRequest
-	9,    // 967: ypb.Yak.GetAllMenuItem:input_type -> ypb.Empty
-	9,    // 968: ypb.Yak.DeleteAllMenuItem:input_type -> ypb.Empty
-	610,  // 969: ypb.Yak.ImportMenuItem:input_type -> ypb.ImportMenuItemRequest
-	9,    // 970: ypb.Yak.ExportMenuItem:input_type -> ypb.Empty
-	603,  // 971: ypb.Yak.GetMenuItemById:input_type -> ypb.GetMenuItemByIdRequest
-	599,  // 972: ypb.Yak.QueryGroupsByYakScriptId:input_type -> ypb.QueryGroupsByYakScriptIdRequest
-	608,  // 973: ypb.Yak.AddMenus:input_type -> ypb.AddMenuRequest
-	609,  // 974: ypb.Yak.QueryAllMenuItem:input_type -> ypb.QueryAllMenuItemRequest
-	609,  // 975: ypb.Yak.DeleteAllMenu:input_type -> ypb.QueryAllMenuItemRequest
-	612,  // 976: ypb.Yak.AddToNavigation:input_type -> ypb.AddToNavigationRequest
-	615,  // 977: ypb.Yak.GetAllNavigationItem:input_type -> ypb.GetAllNavigationRequest
-	615,  // 978: ypb.Yak.DeleteAllNavigation:input_type -> ypb.GetAllNavigationRequest
-	617,  // 979: ypb.Yak.AddOneNavigation:input_type -> ypb.AddOneNavigationRequest
-	618,  // 980: ypb.Yak.QueryNavigationGroups:input_type -> ypb.QueryNavigationGroupsRequest
-	597,  // 981: ypb.Yak.SaveMarkdownDocument:input_type -> ypb.SaveMarkdownDocumentRequest
-	596,  // 982: ypb.Yak.GetMarkdownDocument:input_type -> ypb.GetMarkdownDocumentRequest
-	596,  // 983: ypb.Yak.DeleteMarkdownDocument:input_type -> ypb.GetMarkdownDocumentRequest
-	588,  // 984: ypb.Yak.StartBasicCrawler:input_type -> ypb.StartBasicCrawlerRequest
-	9,    // 985: ypb.Yak.ViewBasicCrawlerCode:input_type -> ypb.Empty
-	587,  // 986: ypb.Yak.GenerateWebsiteTree:input_type -> ypb.GenerateWebsiteTreeRequest
-	584,  // 987: ypb.Yak.QueryYakScriptExecResult:input_type -> ypb.QueryYakScriptExecResultRequest
-	9,    // 988: ypb.Yak.QueryYakScriptNameInExecResult:input_type -> ypb.Empty
-	582,  // 989: ypb.Yak.DeleteYakScriptExecResult:input_type -> ypb.DeleteYakScriptExecResultRequest
-	9,    // 990: ypb.Yak.DeleteYakScriptExec:input_type -> ypb.Empty
-	566,  // 991: ypb.Yak.StartBrute:input_type -> ypb.StartBruteParams
-	9,    // 992: ypb.Yak.GetAvailableBruteTypes:input_type -> ypb.Empty
-	558,  // 993: ypb.Yak.GetTunnelServerExternalIP:input_type -> ypb.GetTunnelServerExternalIPParams
-	556,  // 994: ypb.Yak.VerifyTunnelServerDomain:input_type -> ypb.VerifyTunnelServerDomainParams
-	560,  // 995: ypb.Yak.StartFacades:input_type -> ypb.StartFacadesParams
-	563,  // 996: ypb.Yak.StartFacadesWithYsoObject:input_type -> ypb.StartFacadesWithYsoParams
-	561,  // 997: ypb.Yak.ApplyClassToFacades:input_type -> ypb.ApplyClassToFacadesParamsWithVerbose
-	502,  // 998: ypb.Yak.BytesToBase64:input_type -> ypb.BytesToBase64Request
-	534,  // 999: ypb.Yak.ConfigGlobalReverse:input_type -> ypb.ConfigGlobalReverseParams
-	9,    // 1000: ypb.Yak.AvailableLocalAddr:input_type -> ypb.Empty
-	9,    // 1001: ypb.Yak.GetGlobalReverseServer:input_type -> ypb.Empty
-	539,  // 1002: ypb.Yak.QueryRisks:input_type -> ypb.QueryRisksRequest
-	536,  // 1003: ypb.Yak.QueryRisk:input_type -> ypb.QueryRiskRequest
-	535,  // 1004: ypb.Yak.DeleteRisk:input_type -> ypb.DeleteRiskRequest
-	9,    // 1005: ypb.Yak.QueryAvailableRiskType:input_type -> ypb.Empty
-	9,    // 1006: ypb.Yak.QueryAvailableRiskLevel:input_type -> ypb.Empty
-	9,    // 1007: ypb.Yak.QueryRiskTableStats:input_type -> ypb.Empty
-	9,    // 1008: ypb.Yak.ResetRiskTableStats:input_type -> ypb.Empty
-	9,    // 1009: ypb.Yak.QueryAvailableTarget:input_type -> ypb.Empty
-	541,  // 1010: ypb.Yak.QueryNewRisk:input_type -> ypb.QueryNewRiskRequest
-	547,  // 1011: ypb.Yak.NewRiskRead:input_type -> ypb.NewRiskReadRequest
-	548,  // 1012: ypb.Yak.UploadRiskToOnline:input_type -> ypb.UploadRiskToOnlineRequest
-	549,  // 1013: ypb.Yak.UploadRiskToOnlineBatch:input_type -> ypb.UploadRiskToOnlineBatchRequest
-	551,  // 1014: ypb.Yak.SetTagForRisk:input_type -> ypb.SetTagForRiskRequest
-	9,    // 1015: ypb.Yak.QueryRiskTags:input_type -> ypb.Empty
-	9,    // 1016: ypb.Yak.RiskFieldGroup:input_type -> ypb.Empty
-	548,  // 1017: ypb.Yak.RiskFeedbackToOnline:input_type -> ypb.UploadRiskToOnlineRequest
-	552,  // 1018: ypb.Yak.RisksFromOnline:input_type -> ypb.RisksFromOnlineRequest
-	554,  // 1019: ypb.Yak.BatchSetRiskTags:input_type -> ypb.BatchSetRiskTagsRequest
-	476,  // 1020: ypb.Yak.QueryReports:input_type -> ypb.QueryReportsRequest
-	473,  // 1021: ypb.Yak.QueryReport:input_type -> ypb.QueryReportRequest
-	474,  // 1022: ypb.Yak.DeleteReport:input_type -> ypb.DeleteReportRequest
-	9,    // 1023: ypb.Yak.QueryAvailableReportFrom:input_type -> ypb.Empty
-	581,  // 1024: ypb.Yak.DownloadReport:input_type -> ypb.DownloadReportRequest
-	9,    // 1025: ypb.Yak.GetAllYsoGadgetOptions:input_type -> ypb.Empty
-	496,  // 1026: ypb.Yak.GetAllYsoClassOptions:input_type -> ypb.YsoOptionsRequerstWithVerbose
-	496,  // 1027: ypb.Yak.GetAllYsoClassGeneraterOptions:input_type -> ypb.YsoOptionsRequerstWithVerbose
-	496,  // 1028: ypb.Yak.GenerateYsoCode:input_type -> ypb.YsoOptionsRequerstWithVerbose
-	496,  // 1029: ypb.Yak.GenerateYsoBytes:input_type -> ypb.YsoOptionsRequerstWithVerbose
-	498,  // 1030: ypb.Yak.YsoDump:input_type -> ypb.YsoBytesObject
-	516,  // 1031: ypb.Yak.CreateWebShell:input_type -> ypb.WebShell
-	524,  // 1032: ypb.Yak.DeleteWebShell:input_type -> ypb.DeleteWebShellRequest
-	516,  // 1033: ypb.Yak.UpdateWebShell:input_type -> ypb.WebShell
-	521,  // 1034: ypb.Yak.QueryWebShells:input_type -> ypb.QueryWebShellsRequest
-	519,  // 1035: ypb.Yak.Ping:input_type -> ypb.WebShellRequest
-	519,  // 1036: ypb.Yak.GetBasicInfo:input_type -> ypb.WebShellRequest
-	517,  // 1037: ypb.Yak.GenerateWebShell:input_type -> ypb.ShellGenerate
-	525,  // 1038: ypb.Yak.SetYakBridgeLogServer:input_type -> ypb.YakDNSLogBridgeAddr
-	9,    // 1039: ypb.Yak.GetCurrentYakBridgeLogServer:input_type -> ypb.Empty
-	525,  // 1040: ypb.Yak.RequireDNSLogDomain:input_type -> ypb.YakDNSLogBridgeAddr
-	526,  // 1041: ypb.Yak.RequireDNSLogDomainByScript:input_type -> ypb.RequireDNSLogDomainByScriptRequest
-	527,  // 1042: ypb.Yak.QueryDNSLogByToken:input_type -> ypb.QueryDNSLogByTokenRequest
-	526,  // 1043: ypb.Yak.QueryDNSLogTokenByScript:input_type -> ypb.RequireDNSLogDomainByScriptRequest
-	9,    // 1044: ypb.Yak.RequireICMPRandomLength:input_type -> ypb.Empty
-	504,  // 1045: ypb.Yak.QueryICMPTrigger:input_type -> ypb.QueryICMPTriggerRequest
-	9,    // 1046: ypb.Yak.RequireRandomPortToken:input_type -> ypb.Empty
-	482,  // 1047: ypb.Yak.QueryRandomPortTrigger:input_type -> ypb.QueryRandomPortTriggerRequest
-	9,    // 1048: ypb.Yak.QuerySupportedDnsLogPlatforms:input_type -> ypb.Empty
-	9,    // 1049: ypb.Yak.GetAvailableYakScriptTags:input_type -> ypb.Empty
-	9,    // 1050: ypb.Yak.ForceUpdateAvailableYakScriptTags:input_type -> ypb.Empty
-	468,  // 1051: ypb.Yak.ExecYakitPluginsByYakScriptFilter:input_type -> ypb.ExecYakitPluginsByYakScriptFilterRequest
-	469,  // 1052: ypb.Yak.GenerateYakCodeByPacket:input_type -> ypb.GenerateYakCodeByPacketRequest
-	470,  // 1053: ypb.Yak.GenerateCSRFPocByPacket:input_type -> ypb.GenerateCSRFPocByPacketRequest
-	9,    // 1054: ypb.Yak.ExportMITMReplacerRules:input_type -> ypb.Empty
-	466,  // 1055: ypb.Yak.ImportMITMReplacerRules:input_type -> ypb.ImportMITMReplacerRulesRequest
-	9,    // 1056: ypb.Yak.GetCurrentRules:input_type -> ypb.Empty
-	465,  // 1057: ypb.Yak.SetCurrentRules:input_type -> ypb.MITMContentReplacers
-	1034, // 1058: ypb.Yak.QueryMITMReplacerRules:input_type -> ypb.QueryMITMReplacerRulesRequest
-	9,    // 1059: ypb.Yak.DeduplicateMITMReplacerRules:input_type -> ypb.Empty
-	809,  // 1060: ypb.Yak.GenerateURL:input_type -> ypb.GenerateURLRequest
-	463,  // 1061: ypb.Yak.ExtractDataToFile:input_type -> ypb.ExtractDataToFileRequest
-	446,  // 1062: ypb.Yak.AutoDecode:input_type -> ypb.AutoDecodeRequest
-	9,    // 1063: ypb.Yak.GetSystemProxy:input_type -> ypb.Empty
-	428,  // 1064: ypb.Yak.SetSystemProxy:input_type -> ypb.SetSystemProxyRequest
-	424,  // 1065: ypb.Yak.GetKey:input_type -> ypb.GetKeyRequest
-	423,  // 1066: ypb.Yak.SetKey:input_type -> ypb.SetKeyRequest
-	424,  // 1067: ypb.Yak.DelKey:input_type -> ypb.GetKeyRequest
-	9,    // 1068: ypb.Yak.GetAllProcessEnvKey:input_type -> ypb.Empty
-	423,  // 1069: ypb.Yak.SetProcessEnvKey:input_type -> ypb.SetKeyRequest
-	424,  // 1070: ypb.Yak.GetProjectKey:input_type -> ypb.GetKeyRequest
-	423,  // 1071: ypb.Yak.SetProjectKey:input_type -> ypb.SetKeyRequest
-	9,    // 1072: ypb.Yak.GetOnlineProfile:input_type -> ypb.Empty
-	422,  // 1073: ypb.Yak.SetOnlineProfile:input_type -> ypb.OnlineProfile
-	411,  // 1074: ypb.Yak.DownloadOnlinePluginById:input_type -> ypb.DownloadOnlinePluginByIdRequest
-	412,  // 1075: ypb.Yak.DownloadOnlinePluginByIds:input_type -> ypb.DownloadOnlinePluginByIdsRequest
-	410,  // 1076: ypb.Yak.DownloadOnlinePluginAll:input_type -> ypb.DownloadOnlinePluginByTokenRequest
-	406,  // 1077: ypb.Yak.DeletePluginByUserID:input_type -> ypb.DeletePluginByUserIDRequest
-	9,    // 1078: ypb.Yak.DeleteAllLocalPlugins:input_type -> ypb.Empty
-	9,    // 1079: ypb.Yak.GetYakScriptTagsAndType:input_type -> ypb.Empty
-	408,  // 1080: ypb.Yak.DeleteLocalPluginsByWhere:input_type -> ypb.DeleteLocalPluginsByWhereRequest
-	415,  // 1081: ypb.Yak.DownloadOnlinePluginByScriptNames:input_type -> ypb.DownloadOnlinePluginByScriptNamesRequest
-	413,  // 1082: ypb.Yak.DownloadOnlinePlugins:input_type -> ypb.DownloadOnlinePluginsRequest
-	413,  // 1083: ypb.Yak.DownloadOnlinePluginBatch:input_type -> ypb.DownloadOnlinePluginsRequest
-	415,  // 1084: ypb.Yak.DownloadOnlinePluginByPluginName:input_type -> ypb.DownloadOnlinePluginByScriptNamesRequest
-	418,  // 1085: ypb.Yak.DownloadOnlinePluginByUUID:input_type -> ypb.DownloadOnlinePluginByUUIDRequest
-	419,  // 1086: ypb.Yak.QueryOnlinePlugins:input_type -> ypb.QueryOnlinePluginsRequest
-	383,  // 1087: ypb.Yak.ExecPacketScan:input_type -> ypb.ExecPacketScanRequest
-	9,    // 1088: ypb.Yak.GetEngineDefaultProxy:input_type -> ypb.Empty
-	382,  // 1089: ypb.Yak.SetEngineDefaultProxy:input_type -> ypb.DefaultProxyResult
-	9,    // 1090: ypb.Yak.GetMachineID:input_type -> ypb.Empty
-	9,    // 1091: ypb.Yak.GetLicense:input_type -> ypb.Empty
-	797,  // 1092: ypb.Yak.CheckLicense:input_type -> ypb.CheckLicenseRequest
-	358,  // 1093: ypb.Yak.GetRequestBodyByHTTPFlowID:input_type -> ypb.DownloadBodyByHTTPFlowIDRequest
-	358,  // 1094: ypb.Yak.GetResponseBodyByHTTPFlowID:input_type -> ypb.DownloadBodyByHTTPFlowIDRequest
-	357,  // 1095: ypb.Yak.GetHTTPPacketBody:input_type -> ypb.GetHTTPPacketBodyRequest
-	359,  // 1096: ypb.Yak.EncodeHTTPPacketContent:input_type -> ypb.EncodeHTTPPacketContentRequest
-	355,  // 1097: ypb.Yak.RegisterFacadesHTTP:input_type -> ypb.RegisterFacadesHTTPRequest
-	354,  // 1098: ypb.Yak.ResetAndInvalidUserData:input_type -> ypb.ResetAndInvalidUserDataRequest
-	351,  // 1099: ypb.Yak.CreateYaklangShell:input_type -> ypb.YaklangShellRequest
-	350,  // 1100: ypb.Yak.AttachCombinedOutput:input_type -> ypb.AttachCombinedOutputRequest
-	9,    // 1101: ypb.Yak.IsPrivilegedForNetRaw:input_type -> ypb.Empty
-	9,    // 1102: ypb.Yak.PromotePermissionForUserPcap:input_type -> ypb.Empty
-	344,  // 1103: ypb.Yak.SetCurrentProject:input_type -> ypb.SetCurrentProjectRequest
-	9,    // 1104: ypb.Yak.GetCurrentProject:input_type -> ypb.Empty
-	345,  // 1105: ypb.Yak.GetCurrentProjectEx:input_type -> ypb.GetCurrentProjectExRequest
-	341,  // 1106: ypb.Yak.GetProjects:input_type -> ypb.GetProjectsRequest
-	339,  // 1107: ypb.Yak.NewProject:input_type -> ypb.NewProjectRequest
-	339,  // 1108: ypb.Yak.UpdateProject:input_type -> ypb.NewProjectRequest
-	338,  // 1109: ypb.Yak.IsProjectNameValid:input_type -> ypb.IsProjectNameValidRequest
-	337,  // 1110: ypb.Yak.RemoveProject:input_type -> ypb.RemoveProjectRequest
-	346,  // 1111: ypb.Yak.DeleteProject:input_type -> ypb.DeleteProjectRequest
-	9,    // 1112: ypb.Yak.GetDefaultProject:input_type -> ypb.Empty
-	347,  // 1113: ypb.Yak.GetDefaultProjectEx:input_type -> ypb.GetDefaultProjectExRequest
-	348,  // 1114: ypb.Yak.QueryProjectDetail:input_type -> ypb.QueryProjectDetailRequest
-	9,    // 1115: ypb.Yak.GetTemporaryProject:input_type -> ypb.Empty
-	349,  // 1116: ypb.Yak.GetTemporaryProjectEx:input_type -> ypb.GetTemporaryProjectExRequest
-	1147, // 1117: ypb.Yak.SaveTemporaryProjectAsProject:input_type -> ypb.SaveTemporaryProjectAsProjectRequest
-	333,  // 1118: ypb.Yak.ExportProject:input_type -> ypb.ExportProjectRequest
-	335,  // 1119: ypb.Yak.ImportProject:input_type -> ypb.ImportProjectRequest
-	9,    // 1120: ypb.Yak.MigrateLegacyDatabase:input_type -> ypb.Empty
-	323,  // 1121: ypb.Yak.QueryMITMRuleExtractedData:input_type -> ypb.QueryMITMRuleExtractedDataRequest
-	330,  // 1122: ypb.Yak.QueryMITMExtractedAggregate:input_type -> ypb.QueryMITMExtractedAggregateRequest
-	325,  // 1123: ypb.Yak.ExportMITMRuleExtractedData:input_type -> ypb.ExportMITMRuleExtractedDataRequest
-	327,  // 1124: ypb.Yak.DeleteMITMRuleExtractedData:input_type -> ypb.DeleteMITMRuleExtractedDataRequest
-	328,  // 1125: ypb.Yak.DeduplicateMITMRuleExtractedData:input_type -> ypb.DeduplicateMITMRuleExtractedDataRequest
-	307,  // 1126: ypb.Yak.ImportChaosMakerRules:input_type -> ypb.ImportChaosMakerRulesRequest
-	315,  // 1127: ypb.Yak.QueryChaosMakerRule:input_type -> ypb.QueryChaosMakerRuleRequest
-	314,  // 1128: ypb.Yak.DeleteChaosMakerRuleByID:input_type -> ypb.DeleteChaosMakerRuleByIDRequest
-	311,  // 1129: ypb.Yak.ExecuteChaosMakerRule:input_type -> ypb.ExecuteChaosMakerRuleRequest
-	309,  // 1130: ypb.Yak.IsRemoteAddrAvailable:input_type -> ypb.IsRemoteAddrAvailableRequest
-	309,  // 1131: ypb.Yak.ConnectVulinboxAgent:input_type -> ypb.IsRemoteAddrAvailableRequest
-	275,  // 1132: ypb.Yak.GetRegisteredVulinboxAgent:input_type -> ypb.GetRegisteredAgentRequest
-	274,  // 1133: ypb.Yak.DisconnectVulinboxAgent:input_type -> ypb.DisconnectVulinboxAgentRequest
-	320,  // 1134: ypb.Yak.IsCVEDatabaseReady:input_type -> ypb.IsCVEDatabaseReadyRequest
-	318,  // 1135: ypb.Yak.UpdateCVEDatabase:input_type -> ypb.UpdateCVEDatabaseRequest
-	317,  // 1136: ypb.Yak.ExportsProfileDatabase:input_type -> ypb.ExportsProfileDatabaseRequest
-	316,  // 1137: ypb.Yak.ImportsProfileDatabase:input_type -> ypb.ImportsProfileDatabaseRequest
-	300,  // 1138: ypb.Yak.QueryCVE:input_type -> ypb.QueryCVERequest
-	299,  // 1139: ypb.Yak.GetCVE:input_type -> ypb.GetCVERequest
-	305,  // 1140: ypb.Yak.SaveTextToTemporalFile:input_type -> ypb.SaveTextToTemporalFileRequest
-	297,  // 1141: ypb.Yak.IsScrecorderReady:input_type -> ypb.IsScrecorderReadyRequest
-	296,  // 1142: ypb.Yak.InstallScrecorder:input_type -> ypb.InstallScrecorderRequest
-	295,  // 1143: ypb.Yak.StartScrecorder:input_type -> ypb.StartScrecorderRequest
-	290,  // 1144: ypb.Yak.QueryScreenRecorders:input_type -> ypb.QueryScreenRecorderRequest
-	290,  // 1145: ypb.Yak.DeleteScreenRecorders:input_type -> ypb.QueryScreenRecorderRequest
-	291,  // 1146: ypb.Yak.UploadScreenRecorders:input_type -> ypb.UploadScreenRecorderRequest
-	292,  // 1147: ypb.Yak.GetOneScreenRecorders:input_type -> ypb.GetOneScreenRecorderRequest
-	293,  // 1148: ypb.Yak.UpdateScreenRecorders:input_type -> ypb.UpdateScreenRecorderRequest
-	280,  // 1149: ypb.Yak.IsVulinboxReady:input_type -> ypb.IsVulinboxReadyRequest
-	282,  // 1150: ypb.Yak.InstallVulinbox:input_type -> ypb.InstallVulinboxRequest
-	283,  // 1151: ypb.Yak.StartVulinbox:input_type -> ypb.StartVulinboxRequest
-	284,  // 1152: ypb.Yak.GenQualityInspectionReport:input_type -> ypb.GenQualityInspectionReportRequest
-	288,  // 1153: ypb.Yak.HTTPRequestBuilder:input_type -> ypb.HTTPRequestBuilderParams
-	285,  // 1154: ypb.Yak.DebugPlugin:input_type -> ypb.DebugPluginRequest
-	277,  // 1155: ypb.Yak.SmokingEvaluatePlugin:input_type -> ypb.SmokingEvaluatePluginRequest
-	807,  // 1156: ypb.Yak.SmokingEvaluatePluginBatch:input_type -> ypb.SmokingEvaluatePluginBatchRequest
-	9,    // 1157: ypb.Yak.GetSystemDefaultDnsServers:input_type -> ypb.Empty
-	272,  // 1158: ypb.Yak.DiagnoseNetwork:input_type -> ypb.DiagnoseNetworkRequest
-	257,  // 1159: ypb.Yak.DiagnoseNetworkDNS:input_type -> ypb.DiagnoseNetworkDNSRequest
-	814,  // 1160: ypb.Yak.TraceRoute:input_type -> ypb.TraceRouteRequest
-	259,  // 1161: ypb.Yak.GetGlobalNetworkConfig:input_type -> ypb.GetGlobalNetworkConfigRequest
-	262,  // 1162: ypb.Yak.SetGlobalNetworkConfig:input_type -> ypb.GlobalNetworkConfig
-	258,  // 1163: ypb.Yak.ResetGlobalNetworkConfig:input_type -> ypb.ResetGlobalNetworkConfigRequest
-	9,    // 1164: ypb.Yak.GetGlobalProxyRulesConfig:input_type -> ypb.Empty
-	269,  // 1165: ypb.Yak.SetGlobalProxyRulesConfig:input_type -> ypb.SetGlobalProxyRulesConfigRequest
-	265,  // 1166: ypb.Yak.CheckProxyAlive:input_type -> ypb.CheckProxyAliveRequest
-	260,  // 1167: ypb.Yak.ValidP12PassWord:input_type -> ypb.ValidP12PassWordRequest
-	251,  // 1168: ypb.Yak.RequestYakURL:input_type -> ypb.RequestYakURLParams
-	1098, // 1169: ypb.Yak.ExecuteBrowserExtensionTask:input_type -> ypb.BrowserExtensionTaskRequest
-	832,  // 1170: ypb.Yak.ReadFile:input_type -> ypb.ReadFileRequest
-	9,    // 1171: ypb.Yak.GetCHeadersDir:input_type -> ypb.Empty
-	9,    // 1172: ypb.Yak.ListCHeaders:input_type -> ypb.Empty
-	837,  // 1173: ypb.Yak.ListCHeaderEntries:input_type -> ypb.ListCHeaderEntriesRequest
-	840,  // 1174: ypb.Yak.ImportCHeaderPack:input_type -> ypb.ImportCHeaderPackRequest
-	841,  // 1175: ypb.Yak.DeleteCHeaderPack:input_type -> ypb.DeleteCHeaderPackRequest
-	842,  // 1176: ypb.Yak.PreviewCHeaderFile:input_type -> ypb.PreviewCHeaderFileRequest
-	844,  // 1177: ypb.Yak.DownloadOfficialCHeaders:input_type -> ypb.DownloadOfficialCHeadersRequest
-	237,  // 1178: ypb.Yak.GetPcapMetadata:input_type -> ypb.PcapMetadataRequest
-	248,  // 1179: ypb.Yak.PcapX:input_type -> ypb.PcapXRequest
-	247,  // 1180: ypb.Yak.QueryTrafficSession:input_type -> ypb.QueryTrafficSessionRequest
-	239,  // 1181: ypb.Yak.QueryTrafficPacket:input_type -> ypb.QueryTrafficPacketRequest
-	240,  // 1182: ypb.Yak.QueryTrafficTCPReassembled:input_type -> ypb.QueryTrafficTCPReassembledRequest
-	812,  // 1183: ypb.Yak.ParseTraffic:input_type -> ypb.ParseTrafficRequest
-	1120, // 1184: ypb.Yak.ImportPCAPFile:input_type -> ypb.ImportPCAPFileRequest
-	1123, // 1185: ypb.Yak.QueryPCAPDatabase:input_type -> ypb.QueryPCAPDatabaseRequest
-	1127, // 1186: ypb.Yak.QueryPCAPPackets:input_type -> ypb.QueryPCAPPacketsRequest
-	1134, // 1187: ypb.Yak.GetPCAPPacketDetail:input_type -> ypb.GetPCAPPacketDetailRequest
-	1136, // 1188: ypb.Yak.ReadPCAPBytes:input_type -> ypb.ReadPCAPBytesRequest
-	1138, // 1189: ypb.Yak.ExportPCAPData:input_type -> ypb.ExportPCAPDataRequest
-	1140, // 1190: ypb.Yak.DeletePCAPDatabase:input_type -> ypb.DeletePCAPDatabaseRequest
-	235,  // 1191: ypb.Yak.DuplexConnection:input_type -> ypb.DuplexConnectionRequest
-	234,  // 1192: ypb.Yak.HybridScan:input_type -> ypb.HybridScanRequest
-	228,  // 1193: ypb.Yak.QueryHybridScanTask:input_type -> ypb.QueryHybridScanTaskRequest
-	225,  // 1194: ypb.Yak.DeleteHybridScanTask:input_type -> ypb.DeleteHybridScanTaskRequest
-	222,  // 1195: ypb.Yak.GetSpaceEngineStatus:input_type -> ypb.GetSpaceEngineStatusRequest
-	221,  // 1196: ypb.Yak.GetSpaceEngineAccountStatus:input_type -> ypb.GetSpaceEngineAccountStatusRequest
-	271,  // 1197: ypb.Yak.GetSpaceEngineAccountStatusV2:input_type -> ypb.ThirdPartyApplicationConfig
-	224,  // 1198: ypb.Yak.FetchPortAssetFromSpaceEngine:input_type -> ypb.FetchPortAssetFromSpaceEngineRequest
-	816,  // 1199: ypb.Yak.EvaluateExpression:input_type -> ypb.EvaluateExpressionRequest
-	818,  // 1200: ypb.Yak.EvaluateMultiExpression:input_type -> ypb.EvaluateMultiExpressionRequest
-	9,    // 1201: ypb.Yak.GetThirdPartyAppConfigTemplate:input_type -> ypb.Empty
-	9,    // 1202: ypb.Yak.CheckHahValidAiConfig:input_type -> ypb.Empty
-	1001, // 1203: ypb.Yak.ListAiModel:input_type -> ypb.ListAiModelRequest
-	1003, // 1204: ypb.Yak.AIConfigHealthCheck:input_type -> ypb.AIConfigHealthCheckRequest
-	1005, // 1205: ypb.Yak.ProbeReasoningEffort:input_type -> ypb.ProbeReasoningEffortRequest
-	1114, // 1206: ypb.Yak.ProbeModelVision:input_type -> ypb.ProbeModelVisionRequest
-	9,    // 1207: ypb.Yak.GetAIGlobalConfig:input_type -> ypb.Empty
-	1016, // 1208: ypb.Yak.SetAIGlobalConfig:input_type -> ypb.AIGlobalConfig
-	9,    // 1209: ypb.Yak.ListAIProviders:input_type -> ypb.Empty
-	1009, // 1210: ypb.Yak.QueryAIProvider:input_type -> ypb.QueryAIProvidersRequest
-	1012, // 1211: ypb.Yak.UpsertAIProvider:input_type -> ypb.UpsertAIProviderRequest
-	1014, // 1212: ypb.Yak.DeleteAIProvider:input_type -> ypb.DeleteAIProviderRequest
-	9,    // 1213: ypb.Yak.GetAIThirdPartyAppConfigTemplate:input_type -> ypb.Empty
-	823,  // 1214: ypb.Yak.GetApiKeyByOnline:input_type -> ypb.GetApiKeyByOnlineRequest
-	825,  // 1215: ypb.Yak.UpdateApiKey:input_type -> ypb.UpdateApiKeyRequest
-	826,  // 1216: ypb.Yak.GetFingerprint:input_type -> ypb.GetFingerprintRequest
-	828,  // 1217: ypb.Yak.AddFingerprint:input_type -> ypb.AddFingerprintRequest
-	830,  // 1218: ypb.Yak.ModifyFingerprint:input_type -> ypb.ModifyFingerprintRequest
-	854,  // 1219: ypb.Yak.QueryFingerprint:input_type -> ypb.QueryFingerprintRequest
-	856,  // 1220: ypb.Yak.DeleteFingerprint:input_type -> ypb.DeleteFingerprintRequest
-	858,  // 1221: ypb.Yak.UpdateFingerprint:input_type -> ypb.UpdateFingerprintRequest
-	857,  // 1222: ypb.Yak.CreateFingerprint:input_type -> ypb.CreateFingerprintRequest
-	9,    // 1223: ypb.Yak.RecoverBuiltinFingerprint:input_type -> ypb.Empty
-	859,  // 1224: ypb.Yak.CreateFingerprintGroup:input_type -> ypb.FingerprintGroup
-	9,    // 1225: ypb.Yak.GetAllFingerprintGroup:input_type -> ypb.Empty
-	861,  // 1226: ypb.Yak.RenameFingerprintGroup:input_type -> ypb.RenameFingerprintGroupRequest
-	862,  // 1227: ypb.Yak.DeleteFingerprintGroup:input_type -> ypb.DeleteFingerprintGroupRequest
-	863,  // 1228: ypb.Yak.BatchUpdateFingerprintToGroup:input_type -> ypb.BatchUpdateFingerprintToGroupRequest
-	864,  // 1229: ypb.Yak.GetFingerprintGroupSetByFilter:input_type -> ypb.GetFingerprintGroupSetRequest
-	865,  // 1230: ypb.Yak.ExportFingerprint:input_type -> ypb.ExportFingerprintRequest
-	866,  // 1231: ypb.Yak.ImportFingerprint:input_type -> ypb.ImportFingerprintRequest
-	846,  // 1232: ypb.Yak.GetReverseShellProgramList:input_type -> ypb.GetReverseShellProgramListRequest
-	848,  // 1233: ypb.Yak.GenerateReverseShellCommand:input_type -> ypb.GenerateReverseShellCommandRequest
-	868,  // 1234: ypb.Yak.QuerySyntaxFlowRule:input_type -> ypb.QuerySyntaxFlowRuleRequest
-	883,  // 1235: ypb.Yak.CreateSyntaxFlowRule:input_type -> ypb.CreateSyntaxFlowRuleRequest
-	883,  // 1236: ypb.Yak.CreateSyntaxFlowRuleEx:input_type -> ypb.CreateSyntaxFlowRuleRequest
-	885,  // 1237: ypb.Yak.UpdateSyntaxFlowRule:input_type -> ypb.UpdateSyntaxFlowRuleRequest
-	885,  // 1238: ypb.Yak.UpdateSyntaxFlowRuleEx:input_type -> ypb.UpdateSyntaxFlowRuleRequest
-	888,  // 1239: ypb.Yak.DeleteSyntaxFlowRule:input_type -> ypb.DeleteSyntaxFlowRuleRequest
-	889,  // 1240: ypb.Yak.CheckSyntaxFlowRuleUpdate:input_type -> ypb.CheckSyntaxFlowRuleUpdateRequest
-	891,  // 1241: ypb.Yak.ApplySyntaxFlowRuleUpdate:input_type -> ypb.ApplySyntaxFlowRuleUpdateRequest
-	895,  // 1242: ypb.Yak.QuerySyntaxFlowRuleGroup:input_type -> ypb.QuerySyntaxFlowRuleGroupRequest
-	902,  // 1243: ypb.Yak.DeleteSyntaxFlowRuleGroup:input_type -> ypb.DeleteSyntaxFlowRuleGroupRequest
-	897,  // 1244: ypb.Yak.CreateSyntaxFlowRuleGroup:input_type -> ypb.CreateSyntaxFlowGroupRequest
-	898,  // 1245: ypb.Yak.UpdateSyntaxFlowRuleGroup:input_type -> ypb.UpdateSyntaxFlowRuleGroupRequest
-	899,  // 1246: ypb.Yak.UpdateSyntaxFlowRuleAndGroup:input_type -> ypb.UpdateSyntaxFlowRuleAndGroupRequest
-	900,  // 1247: ypb.Yak.QuerySyntaxFlowSameGroup:input_type -> ypb.QuerySyntaxFlowSameGroupRequest
-	903,  // 1248: ypb.Yak.SyntaxFlowRuleToOnline:input_type -> ypb.SyntaxFlowRuleToOnlineRequest
-	905,  // 1249: ypb.Yak.DownloadSyntaxFlowRule:input_type -> ypb.DownloadSyntaxFlowRuleRequest
-	906,  // 1250: ypb.Yak.SyntaxFlowScan:input_type -> ypb.SyntaxFlowScanRequest
-	907,  // 1251: ypb.Yak.QuerySyntaxFlowScanTask:input_type -> ypb.QuerySyntaxFlowScanTaskRequest
-	911,  // 1252: ypb.Yak.DeleteSyntaxFlowScanTask:input_type -> ypb.DeleteSyntaxFlowScanTaskRequest
-	915,  // 1253: ypb.Yak.QuerySyntaxFlowResult:input_type -> ypb.QuerySyntaxFlowResultRequest
-	918,  // 1254: ypb.Yak.DeleteSyntaxFlowResult:input_type -> ypb.DeleteSyntaxFlowResultRequest
-	879,  // 1255: ypb.Yak.QuerySSAPrograms:input_type -> ypb.QuerySSAProgramRequest
-	880,  // 1256: ypb.Yak.UpdateSSAProgram:input_type -> ypb.UpdateSSAProgramRequest
-	881,  // 1257: ypb.Yak.DeleteSSAPrograms:input_type -> ypb.DeleteSSAProgramRequest
-	932,  // 1258: ypb.Yak.QuerySSARisks:input_type -> ypb.QuerySSARisksRequest
-	934,  // 1259: ypb.Yak.QueryNewSSARisks:input_type -> ypb.QueryNewSSARisksRequest
-	936,  // 1260: ypb.Yak.DeleteSSARisks:input_type -> ypb.DeleteSSARisksRequest
-	937,  // 1261: ypb.Yak.UpdateSSARiskTags:input_type -> ypb.UpdateSSARiskTagsRequest
-	9,    // 1262: ypb.Yak.GetSSARiskFieldGroup:input_type -> ypb.Empty
-	938,  // 1263: ypb.Yak.GetSSARiskFieldGroupEx:input_type -> ypb.GetSSARiskFieldGroupRequest
-	940,  // 1264: ypb.Yak.NewSSARiskRead:input_type -> ypb.NewSSARiskReadRequest
-	942,  // 1265: ypb.Yak.ExportSSARisk:input_type -> ypb.ExportSSARiskRequest
-	944,  // 1266: ypb.Yak.ImportSSARisk:input_type -> ypb.ImportSSARiskRequest
-	875,  // 1267: ypb.Yak.SSARiskDiff:input_type -> ypb.SSARiskDiffRequest
-	949,  // 1268: ypb.Yak.CreateSSARiskDisposals:input_type -> ypb.CreateSSARiskDisposalsRequest
-	951,  // 1269: ypb.Yak.QuerySSARiskDisposals:input_type -> ypb.QuerySSARiskDisposalsRequest
-	953,  // 1270: ypb.Yak.UpdateSSARiskDisposals:input_type -> ypb.UpdateSSARiskDisposalsRequest
-	955,  // 1271: ypb.Yak.DeleteSSARiskDisposals:input_type -> ypb.DeleteSSARiskDisposalsRequest
-	957,  // 1272: ypb.Yak.GetSSARiskDisposal:input_type -> ypb.GetSSARiskDisposalRequest
-	946,  // 1273: ypb.Yak.SSARiskFeedbackToOnline:input_type -> ypb.SSARiskFeedbackToOnlineRequest
-	1040, // 1274: ypb.Yak.GenerateSSAReport:input_type -> ypb.GenerateSSAReportRequest
-	1047, // 1275: ypb.Yak.CreateSSAProject:input_type -> ypb.CreateSSAProjectRequest
-	1049, // 1276: ypb.Yak.UpdateSSAProject:input_type -> ypb.UpdateSSAProjectRequest
-	1051, // 1277: ypb.Yak.DeleteSSAProject:input_type -> ypb.DeleteSSAProjectRequest
-	1053, // 1278: ypb.Yak.QuerySSAProject:input_type -> ypb.QuerySSAProjectRequest
-	1055, // 1279: ypb.Yak.MigrateSSAProject:input_type -> ypb.MigrateSSAProjectRequest
-	1057, // 1280: ypb.Yak.GetSSAWorkbenchDashboard:input_type -> ypb.GetSSAWorkbenchDashboardRequest
-	9,    // 1281: ypb.Yak.GetAllPluginEnv:input_type -> ypb.Empty
-	920,  // 1282: ypb.Yak.QueryPluginEnv:input_type -> ypb.QueryPluginEnvRequest
-	921,  // 1283: ypb.Yak.CreatePluginEnv:input_type -> ypb.PluginEnvData
-	921,  // 1284: ypb.Yak.SetPluginEnv:input_type -> ypb.PluginEnvData
-	922,  // 1285: ypb.Yak.DeletePluginEnv:input_type -> ypb.DeletePluginEnvRequest
-	923,  // 1286: ypb.Yak.GetAllFuzztagInfo:input_type -> ypb.GetAllFuzztagInfoRequest
-	927,  // 1287: ypb.Yak.GenerateFuzztag:input_type -> ypb.GenerateFuzztagRequest
-	959,  // 1288: ypb.Yak.ExportSyntaxFlows:input_type -> ypb.ExportSyntaxFlowsRequest
-	960,  // 1289: ypb.Yak.ImportSyntaxFlows:input_type -> ypb.ImportSyntaxFlowsRequest
-	962,  // 1290: ypb.Yak.CreateHotPatchTemplate:input_type -> ypb.HotPatchTemplate
-	965,  // 1291: ypb.Yak.DeleteHotPatchTemplate:input_type -> ypb.DeleteHotPatchTemplateRequest
-	964,  // 1292: ypb.Yak.UpdateHotPatchTemplate:input_type -> ypb.UpdateHotPatchTemplateRequest
-	963,  // 1293: ypb.Yak.QueryHotPatchTemplate:input_type -> ypb.HotPatchTemplateRequest
-	970,  // 1294: ypb.Yak.QueryHotPatchTemplateList:input_type -> ypb.QueryHotPatchTemplateListRequest
-	9,    // 1295: ypb.Yak.GetHotPatchTemplateTags:input_type -> ypb.Empty
-	9,    // 1296: ypb.Yak.GetGlobalHotPatchConfig:input_type -> ypb.Empty
-	975,  // 1297: ypb.Yak.SetGlobalHotPatchConfig:input_type -> ypb.SetGlobalHotPatchConfigRequest
-	9,    // 1298: ypb.Yak.ResetGlobalHotPatchConfig:input_type -> ypb.Empty
-	976,  // 1299: ypb.Yak.GroupTableColumn:input_type -> ypb.GroupTableColumnRequest
-	978,  // 1300: ypb.Yak.UploadHotPatchTemplateToOnline:input_type -> ypb.UploadHotPatchTemplateToOnlineRequest
-	979,  // 1301: ypb.Yak.DownloadHotPatchTemplate:input_type -> ypb.DownloadHotPatchTemplateRequest
-	980,  // 1302: ypb.Yak.ExportHotPatchTemplateStream:input_type -> ypb.ExportHotPatchTemplateStreamRequest
-	981,  // 1303: ypb.Yak.ImportHotPatchTemplateStream:input_type -> ypb.ImportHotPatchTemplateStreamRequest
-	774,  // 1304: ypb.Yak.SetMITMHijackFilter:input_type -> ypb.SetMITMFilterRequest
-	9,    // 1305: ypb.Yak.GetMITMHijackFilter:input_type -> ypb.Empty
-	9,    // 1306: ypb.Yak.ResetMITMHijackFilter:input_type -> ypb.Empty
-	982,  // 1307: ypb.Yak.ExportHTTPFlowStream:input_type -> ypb.ExportHTTPFlowStreamRequest
-	984,  // 1308: ypb.Yak.ImportHTTPFlowStream:input_type -> ypb.ImportHTTPFlowStreamRequest
-	989,  // 1309: ypb.Yak.CreateNote:input_type -> ypb.CreateNoteRequest
-	991,  // 1310: ypb.Yak.UpdateNote:input_type -> ypb.UpdateNoteRequest
-	992,  // 1311: ypb.Yak.DeleteNote:input_type -> ypb.DeleteNoteRequest
-	993,  // 1312: ypb.Yak.QueryNote:input_type -> ypb.QueryNoteRequest
-	995,  // 1313: ypb.Yak.SearchNoteContent:input_type -> ypb.SearchNoteContentRequest
-	997,  // 1314: ypb.Yak.ImportNote:input_type -> ypb.ImportNoteRequest
-	999,  // 1315: ypb.Yak.ExportNote:input_type -> ypb.ExportNoteRequest
-	152,  // 1316: ypb.Yak.StartAIReAct:input_type -> ypb.AIInputEvent
-	1106, // 1317: ypb.Yak.ReadAIImage:input_type -> ypb.AIImageRequest
-	152,  // 1318: ypb.Yak.StartAITask:input_type -> ypb.AIInputEvent
-	164,  // 1319: ypb.Yak.QueryAITask:input_type -> ypb.AITaskQueryRequest
-	166,  // 1320: ypb.Yak.DeleteAITask:input_type -> ypb.AITaskDeleteRequest
-	161,  // 1321: ypb.Yak.QueryAIEvent:input_type -> ypb.AIEventQueryRequest
-	163,  // 1322: ypb.Yak.DeleteAIEvent:input_type -> ypb.AIEventDeleteRequest
-	172,  // 1323: ypb.Yak.QueryAISession:input_type -> ypb.QueryAISessionRequest
-	174,  // 1324: ypb.Yak.QueryAICommandRuleHit:input_type -> ypb.QueryAICommandRuleHitRequest
-	177,  // 1325: ypb.Yak.UpdateAISessionTitle:input_type -> ypb.UpdateAISessionTitleRequest
-	178,  // 1326: ypb.Yak.UpdateAISessionIMMeta:input_type -> ypb.UpdateAISessionIMMetaRequest
-	181,  // 1327: ypb.Yak.DeleteAISession:input_type -> ypb.DeleteAISessionRequest
-	167,  // 1328: ypb.Yak.GetRandomAIMaterials:input_type -> ypb.GetRandomAIMaterialsRequest
-	206,  // 1329: ypb.Yak.ExportAILogs:input_type -> ypb.ExportAILogsRequest
-	185,  // 1330: ypb.Yak.CreateAIReActSchedule:input_type -> ypb.CreateAIReActScheduleRequest
-	186,  // 1331: ypb.Yak.UpdateAIReActSchedule:input_type -> ypb.UpdateAIReActScheduleRequest
-	187,  // 1332: ypb.Yak.DeleteAIReActSchedule:input_type -> ypb.DeleteAIReActScheduleRequest
-	188,  // 1333: ypb.Yak.GetAIReActSchedule:input_type -> ypb.GetAIReActScheduleRequest
-	190,  // 1334: ypb.Yak.QueryAIReActSchedules:input_type -> ypb.QueryAIReActSchedulesRequest
-	192,  // 1335: ypb.Yak.SetAIReActScheduleEnabled:input_type -> ypb.SetAIReActScheduleEnabledRequest
-	193,  // 1336: ypb.Yak.PreviewAIReActScheduleTimes:input_type -> ypb.PreviewAIReActScheduleTimesRequest
-	195,  // 1337: ypb.Yak.RunAIReActScheduleNow:input_type -> ypb.RunAIReActScheduleNowRequest
-	210,  // 1338: ypb.Yak.CreateAIMemoryEntity:input_type -> ypb.CreateAIMemoryEntityRequest
-	211,  // 1339: ypb.Yak.UpdateAIMemoryEntity:input_type -> ypb.AIMemoryEntity
-	216,  // 1340: ypb.Yak.DeleteAIMemoryEntity:input_type -> ypb.DeleteAIMemoryEntityRequest
-	215,  // 1341: ypb.Yak.GetAIMemoryEntity:input_type -> ypb.GetAIMemoryEntityRequest
-	213,  // 1342: ypb.Yak.QueryAIMemoryEntity:input_type -> ypb.QueryAIMemoryEntityRequest
-	217,  // 1343: ypb.Yak.CountAIMemoryEntityTags:input_type -> ypb.CountAIMemoryEntityTagsRequest
-	154,  // 1344: ypb.Yak.StartAITriage:input_type -> ypb.AITriageInputEvent
-	197,  // 1345: ypb.Yak.CreateAIForge:input_type -> ypb.AIForge
-	197,  // 1346: ypb.Yak.UpdateAIForge:input_type -> ypb.AIForge
-	196,  // 1347: ypb.Yak.DeleteAIForge:input_type -> ypb.AIForgeFilter
-	198,  // 1348: ypb.Yak.QueryAIForge:input_type -> ypb.QueryAIForgeRequest
-	202,  // 1349: ypb.Yak.GetAIForge:input_type -> ypb.GetAIForgeRequest
-	200,  // 1350: ypb.Yak.ExportAIForge:input_type -> ypb.ExportAIForgeRequest
-	201,  // 1351: ypb.Yak.ImportAIForge:input_type -> ypb.ImportAIForgeRequest
-	204,  // 1352: ypb.Yak.QueryAIFocus:input_type -> ypb.QueryAIFocusRequest
-	219,  // 1353: ypb.Yak.StartMcpServer:input_type -> ypb.StartMcpServerRequest
-	9,    // 1354: ypb.Yak.GetToolSetList:input_type -> ypb.Empty
-	147,  // 1355: ypb.Yak.GetAIToolList:input_type -> ypb.GetAIToolListRequest
-	1108, // 1356: ypb.Yak.QueryAITool:input_type -> ypb.QueryAIToolRequest
-	141,  // 1357: ypb.Yak.DeleteAITool:input_type -> ypb.DeleteAIToolRequest
-	138,  // 1358: ypb.Yak.SaveAITool:input_type -> ypb.SaveAIToolRequest
-	138,  // 1359: ypb.Yak.SaveAIToolV2:input_type -> ypb.SaveAIToolRequest
-	140,  // 1360: ypb.Yak.UpdateAITool:input_type -> ypb.UpdateAIToolRequest
-	142,  // 1361: ypb.Yak.ToggleAIToolFavorite:input_type -> ypb.ToggleAIToolFavoriteRequest
-	136,  // 1362: ypb.Yak.AIToolGenerateMetadata:input_type -> ypb.AIToolGenerateMetadataRequest
-	148,  // 1363: ypb.Yak.ExportAITool:input_type -> ypb.ExportAIToolRequest
-	149,  // 1364: ypb.Yak.ImportAITool:input_type -> ypb.ImportAIToolRequest
-	9,    // 1365: ypb.Yak.IsLlamaServerReady:input_type -> ypb.Empty
-	1018, // 1366: ypb.Yak.IsLocalModelReady:input_type -> ypb.IsLocalModelReadyRequest
-	1020, // 1367: ypb.Yak.InstallLlamaServer:input_type -> ypb.InstallLlamaServerRequest
-	1021, // 1368: ypb.Yak.StartLocalModel:input_type -> ypb.StartLocalModelRequest
-	86,   // 1369: ypb.Yak.StopLocalModel:input_type -> ypb.StopLocalModelRequest
-	1022, // 1370: ypb.Yak.DownloadLocalModel:input_type -> ypb.DownloadLocalModelRequest
-	9,    // 1371: ypb.Yak.GetSupportedLocalModels:input_type -> ypb.Empty
-	84,   // 1372: ypb.Yak.AddLocalModel:input_type -> ypb.AddLocalModelRequest
-	85,   // 1373: ypb.Yak.DeleteLocalModel:input_type -> ypb.DeleteLocalModelRequest
-	83,   // 1374: ypb.Yak.UpdateLocalModel:input_type -> ypb.UpdateLocalModelRequest
-	9,    // 1375: ypb.Yak.GetAllStartedLocalModels:input_type -> ypb.Empty
-	82,   // 1376: ypb.Yak.ClearAllModels:input_type -> ypb.ClearAllModelsRequest
-	130,  // 1377: ypb.Yak.IsSearchVectorDatabaseReady:input_type -> ypb.IsSearchVectorDatabaseReadyRequest
-	132,  // 1378: ypb.Yak.InitSearchVectorDatabase:input_type -> ypb.InitSearchVectorDatabaseRequest
-	9,    // 1379: ypb.Yak.GetAllVectorStoreCollections:input_type -> ypb.Empty
-	127,  // 1380: ypb.Yak.GetAllVectorStoreCollectionsWithFilter:input_type -> ypb.GetAllVectorStoreCollectionsWithFilterRequest
-	117,  // 1381: ypb.Yak.DeleteSearchVectorDatabase:input_type -> ypb.DeleteSearchVectorDatabaseRequest
-	126,  // 1382: ypb.Yak.UpdateVectorStoreCollection:input_type -> ypb.UpdateVectorStoreCollectionRequest
-	120,  // 1383: ypb.Yak.ListVectorStoreEntries:input_type -> ypb.ListVectorStoreEntriesRequest
-	121,  // 1384: ypb.Yak.CreateVectorStoreEntry:input_type -> ypb.CreateVectorStoreEntryRequest
-	124,  // 1385: ypb.Yak.GetDocumentByVectorStoreEntryID:input_type -> ypb.GetDocumentByVectorStoreEntryIDRequest
-	9,    // 1386: ypb.Yak.ListThirdPartyBinary:input_type -> ypb.Empty
-	90,   // 1387: ypb.Yak.InstallThirdPartyBinary:input_type -> ypb.InstallThirdPartyBinaryRequest
-	91,   // 1388: ypb.Yak.UninstallThirdPartyBinary:input_type -> ypb.UninstallThirdPartyBinaryRequest
-	92,   // 1389: ypb.Yak.IsThirdPartyBinaryReady:input_type -> ypb.IsThirdPartyBinaryReadyRequest
-	94,   // 1390: ypb.Yak.StartThirdPartyBinary:input_type -> ypb.StartThirdPartyBinaryRequest
-	1037, // 1391: ypb.Yak.PluginTrace:input_type -> ypb.PluginTraceRequest
-	9,    // 1392: ypb.Yak.GetKnowledgeBaseNameList:input_type -> ypb.Empty
-	102,  // 1393: ypb.Yak.GetKnowledgeBase:input_type -> ypb.GetKnowledgeBaseRequest
-	1111, // 1394: ypb.Yak.QueryKnowledgeBase:input_type -> ypb.QueryKnowledgeBaseRequest
-	9,    // 1395: ypb.Yak.GetKnowledgeBaseTypeList:input_type -> ypb.Empty
-	116,  // 1396: ypb.Yak.DeleteKnowledgeBase:input_type -> ypb.DeleteKnowledgeBaseRequest
-	105,  // 1397: ypb.Yak.CreateKnowledgeBase:input_type -> ypb.CreateKnowledgeBaseRequest
-	43,   // 1398: ypb.Yak.CreateKnowledgeBaseV2:input_type -> ypb.CreateKnowledgeBaseV2Request
-	106,  // 1399: ypb.Yak.UpdateKnowledgeBase:input_type -> ypb.UpdateKnowledgeBaseRequest
-	107,  // 1400: ypb.Yak.DeleteKnowledgeBaseEntry:input_type -> ypb.DeleteKnowledgeBaseEntryRequest
-	113,  // 1401: ypb.Yak.CreateKnowledgeBaseEntry:input_type -> ypb.CreateKnowledgeBaseEntryRequest
-	114,  // 1402: ypb.Yak.UpdateKnowledgeBaseEntry:input_type -> ypb.UpdateKnowledgeBaseEntryRequest
-	109,  // 1403: ypb.Yak.SearchKnowledgeBaseEntry:input_type -> ypb.SearchKnowledgeBaseEntryRequest
-	110,  // 1404: ypb.Yak.QueryKnowledgeBaseByAI:input_type -> ypb.QueryKnowledgeBaseByAIRequest
-	98,   // 1405: ypb.Yak.BuildVectorIndexForKnowledgeBase:input_type -> ypb.BuildVectorIndexForKnowledgeBaseRequest
-	97,   // 1406: ypb.Yak.BuildVectorIndexForKnowledgeBaseEntry:input_type -> ypb.BuildVectorIndexForKnowledgeBaseEntryRequest
-	95,   // 1407: ypb.Yak.GenerateQuestionIndexForKnowledgeBase:input_type -> ypb.GenerateQuestionIndexForKnowledgeBaseRequest
-	9,    // 1408: ypb.Yak.ListEntityRepository:input_type -> ypb.Empty
-	68,   // 1409: ypb.Yak.QueryEntity:input_type -> ypb.QueryEntityRequest
-	66,   // 1410: ypb.Yak.CreateEntity:input_type -> ypb.Entity
-	66,   // 1411: ypb.Yak.UpdateEntity:input_type -> ypb.Entity
-	70,   // 1412: ypb.Yak.DeleteEntity:input_type -> ypb.DeleteEntityRequest
-	73,   // 1413: ypb.Yak.QueryRelationship:input_type -> ypb.QueryRelationshipRequest
-	71,   // 1414: ypb.Yak.CreateRelationship:input_type -> ypb.Relationship
-	71,   // 1415: ypb.Yak.UpdateRelationship:input_type -> ypb.Relationship
-	75,   // 1416: ypb.Yak.DeleteRelationship:input_type -> ypb.DeleteRelationshipRequest
-	76,   // 1417: ypb.Yak.QuerySubERM:input_type -> ypb.QuerySubERMRequest
-	78,   // 1418: ypb.Yak.GenerateERMDot:input_type -> ypb.GenerateERMDotRequest
-	45,   // 1419: ypb.Yak.ExportKnowledgeBase:input_type -> ypb.ExportKnowledgeBaseRequest
-	46,   // 1420: ypb.Yak.ImportKnowledgeBase:input_type -> ypb.ImportKnowledgeBaseRequest
-	50,   // 1421: ypb.Yak.AddMCPServer:input_type -> ypb.AddMCPServerRequest
-	51,   // 1422: ypb.Yak.DeleteMCPServer:input_type -> ypb.DeleteMCPServerRequest
-	52,   // 1423: ypb.Yak.UpdateMCPServer:input_type -> ypb.UpdateMCPServerRequest
-	54,   // 1424: ypb.Yak.GetAllMCPServers:input_type -> ypb.GetAllMCPServersRequest
-	53,   // 1425: ypb.Yak.UpdateMCPServerToolConfig:input_type -> ypb.UpdateMCPServerToolConfigRequest
-	60,   // 1426: ypb.Yak.GetMCPToolList:input_type -> ypb.GetMCPToolListRequest
-	63,   // 1427: ypb.Yak.GetMCPToolDetail:input_type -> ypb.GetMCPToolDetailRequest
-	62,   // 1428: ypb.Yak.SetMCPToolEnabled:input_type -> ypb.SetMCPToolEnabledRequest
-	1071, // 1429: ypb.Yak.QueryMCPToolCallHistory:input_type -> ypb.QueryMCPToolCallHistoryRequest
-	1075, // 1430: ypb.Yak.GetMCPToolCallHistoryDetail:input_type -> ypb.GetMCPToolCallHistoryDetailRequest
-	1076, // 1431: ypb.Yak.DeleteMCPToolCallHistory:input_type -> ypb.DeleteMCPToolCallHistoryRequest
-	48,   // 1432: ypb.Yak.RAGCollectionSearch:input_type -> ypb.RAGCollectionSearchRequest
-	42,   // 1433: ypb.Yak.DownloadRAGs:input_type -> ypb.DownloadRAGsRequest
-	20,   // 1434: ypb.Yak.SaveIMBot:input_type -> ypb.SaveIMBotRequest
-	22,   // 1435: ypb.Yak.ListIMBots:input_type -> ypb.ListIMBotRequest
-	24,   // 1436: ypb.Yak.DeleteIMBot:input_type -> ypb.DeleteIMBotRequest
-	26,   // 1437: ypb.Yak.TestIMBot:input_type -> ypb.TestIMBotRequest
-	28,   // 1438: ypb.Yak.StartIMOnboarding:input_type -> ypb.StartIMOnboardingRequest
-	31,   // 1439: ypb.Yak.StartIMControl:input_type -> ypb.StartIMControlRequest
-	33,   // 1440: ypb.Yak.StopIMControl:input_type -> ypb.StopIMControlRequest
-	35,   // 1441: ypb.Yak.SubscribeIMControlState:input_type -> ypb.SubscribeIMControlStateRequest
-	40,   // 1442: ypb.Yak.UpdateIMControlConfig:input_type -> ypb.UpdateIMControlConfigRequest
-	1067, // 1443: ypb.Yak.SubscribeHTTPFlows:input_type -> ypb.SubscribeHTTPFlowsRequest
-	9,    // 1444: ypb.Yak.GetAIReActRecommendedSkills:input_type -> ypb.Empty
-	1079, // 1445: ypb.Yak.UpdateAIReActRecommendedSkill:input_type -> ypb.UpdateAIReActRecommendedSkillRequest
-	1080, // 1446: ypb.Yak.ResetAIReActRecommendedSkill:input_type -> ypb.ResetAIReActRecommendedSkillRequest
-	1089, // 1447: ypb.Yak.QueryContextMenuActions:input_type -> ypb.QueryContextMenuActionsRequest
-	1092, // 1448: ypb.Yak.SetContextMenuActionBinding:input_type -> ypb.SetContextMenuActionBindingRequest
-	1093, // 1449: ypb.Yak.ExecuteContextMenuAction:input_type -> ypb.ExecuteContextMenuActionRequest
-	1096, // 1450: ypb.Yak.UploadToTemporaryFile:input_type -> ypb.UploadToTemporaryFileRequest
-	1101, // 1451: ypb.Yak.GetAISessionCurrentResources:input_type -> ypb.GetAISessionCurrentResourcesRequest
-	1116, // 1452: ypb.Yak.GetAIModelContext:input_type -> ypb.GetAIModelContextRequest
-	1117, // 1453: ypb.Yak.SetAIModelContext:input_type -> ypb.SetAIModelContextRequest
-	1142, // 1454: ypb.Yak.CreateAIWorkSpace:input_type -> ypb.AIWorkSpace
-	1142, // 1455: ypb.Yak.UpdateAIWorkSpace:input_type -> ypb.AIWorkSpace
-	1146, // 1456: ypb.Yak.DeleteAIWorkSpace:input_type -> ypb.DeleteAIWorkSpaceRequest
-	1144, // 1457: ypb.Yak.QueryAIWorkSpace:input_type -> ypb.QueryAIWorkSpaceRequest
-	10,   // 1458: ypb.Yak.Version:output_type -> ypb.VersionResponse
-	11,   // 1459: ypb.Yak.YakVersionAtLeast:output_type -> ypb.GeneralResponse
-	788,  // 1460: ypb.Yak.Echo:output_type -> ypb.EchoResposne
-	790,  // 1461: ypb.Yak.Handshake:output_type -> ypb.HandshakeResponse
-	18,   // 1462: ypb.Yak.VerifySystemCertificate:output_type -> ypb.VerifySystemCertificateResponse
-	11,   // 1463: ypb.Yak.InstallMITMCertificate:output_type -> ypb.GeneralResponse
-	783,  // 1464: ypb.Yak.MITM:output_type -> ypb.MITMResponse
-	775,  // 1465: ypb.Yak.SetMITMFilter:output_type -> ypb.SetMITMFilterResponse
-	774,  // 1466: ypb.Yak.GetMITMFilter:output_type -> ypb.SetMITMFilterRequest
-	774,  // 1467: ypb.Yak.ResetMITMFilter:output_type -> ypb.SetMITMFilterRequest
-	486,  // 1468: ypb.Yak.DownloadMITMCert:output_type -> ypb.MITMCert
-	486,  // 1469: ypb.Yak.DownloadMITMGMCert:output_type -> ypb.MITMCert
-	1029, // 1470: ypb.Yak.WatchProcessConnection:output_type -> ypb.WatchProcessResponse
-	1031, // 1471: ypb.Yak.MITMV2:output_type -> ypb.MITMV2Response
-	1085, // 1472: ypb.Yak.GetMITMDiagnostics:output_type -> ypb.GetMITMDiagnosticsResponse
-	792,  // 1473: ypb.Yak.OpenPort:output_type -> ypb.Output
-	795,  // 1474: ypb.Yak.Exec:output_type -> ypb.ExecResult
-	699,  // 1475: ypb.Yak.QueryExecHistory:output_type -> ypb.ExecHistoryRecordResponse
-	9,    // 1476: ypb.Yak.RemoveExecHistory:output_type -> ypb.Empty
-	9,    // 1477: ypb.Yak.SavePluginExecutionHistory:output_type -> ypb.Empty
-	702,  // 1478: ypb.Yak.GetPluginExecutionUsageRanking:output_type -> ypb.PluginExecutionUsageRankingResponse
-	9,    // 1479: ypb.Yak.LoadNucleiTemplates:output_type -> ypb.Empty
-	795,  // 1480: ypb.Yak.AutoUpdateYakModule:output_type -> ypb.ExecResult
-	795,  // 1481: ypb.Yak.ExecYakScript:output_type -> ypb.ExecResult
-	14,   // 1482: ypb.Yak.ExecBatchYakScript:output_type -> ypb.ExecBatchYakScriptResult
-	434,  // 1483: ypb.Yak.GetExecBatchYakScriptUnfinishedTask:output_type -> ypb.GetExecBatchYakScriptUnfinishedTaskResponse
-	13,   // 1484: ypb.Yak.GetExecBatchYakScriptUnfinishedTaskByUid:output_type -> ypb.ExecBatchYakScriptRequest
-	13,   // 1485: ypb.Yak.PopExecBatchYakScriptUnfinishedTaskByUid:output_type -> ypb.ExecBatchYakScriptRequest
-	14,   // 1486: ypb.Yak.RecoverExecBatchYakScriptUnfinishedTask:output_type -> ypb.ExecBatchYakScriptResult
-	656,  // 1487: ypb.Yak.QueryYakScript:output_type -> ypb.QueryYakScriptResponse
-	658,  // 1488: ypb.Yak.QueryYakScriptByYakScriptName:output_type -> ypb.YakScript
-	658,  // 1489: ypb.Yak.SaveYakScript:output_type -> ypb.YakScript
-	9,    // 1490: ypb.Yak.DeleteYakScript:output_type -> ypb.Empty
-	658,  // 1491: ypb.Yak.GetYakScriptById:output_type -> ypb.YakScript
-	658,  // 1492: ypb.Yak.GetYakScriptByName:output_type -> ypb.YakScript
-	658,  // 1493: ypb.Yak.GetYakScriptByOnlineID:output_type -> ypb.YakScript
-	9,    // 1494: ypb.Yak.IgnoreYakScript:output_type -> ypb.Empty
-	9,    // 1495: ypb.Yak.UnIgnoreYakScript:output_type -> ypb.Empty
-	594,  // 1496: ypb.Yak.ExportYakScript:output_type -> ypb.ExportYakScriptResponse
-	795,  // 1497: ypb.Yak.ExportYakScriptStream:output_type -> ypb.ExecResult
-	795,  // 1498: ypb.Yak.ImportYakScriptStream:output_type -> ypb.ExecResult
-	795,  // 1499: ypb.Yak.ExecutePacketYakScript:output_type -> ypb.ExecResult
-	14,   // 1500: ypb.Yak.ExecuteBatchPacketYakScript:output_type -> ypb.ExecBatchYakScriptResult
-	450,  // 1501: ypb.Yak.GetYakScriptTags:output_type -> ypb.GetYakScriptTagsResponse
-	453,  // 1502: ypb.Yak.QueryYakScriptLocalAndUser:output_type -> ypb.QueryYakScriptLocalAndUserResponse
-	453,  // 1503: ypb.Yak.QueryYakScriptByOnlineGroup:output_type -> ypb.QueryYakScriptLocalAndUserResponse
-	453,  // 1504: ypb.Yak.QueryYakScriptLocalAll:output_type -> ypb.QueryYakScriptLocalAndUserResponse
-	457,  // 1505: ypb.Yak.QueryYakScriptByNames:output_type -> ypb.QueryYakScriptByNamesResponse
-	458,  // 1506: ypb.Yak.QueryYakScriptByIsCore:output_type -> ypb.QueryYakScriptByIsCoreResponse
-	460,  // 1507: ypb.Yak.QueryYakScriptRiskDetailByCWE:output_type -> ypb.QueryYakScriptRiskDetailByCWEResponse
-	461,  // 1508: ypb.Yak.YakScriptRiskTypeList:output_type -> ypb.YakScriptRiskTypeListResponse
-	658,  // 1509: ypb.Yak.SaveNewYakScript:output_type -> ypb.YakScript
-	662,  // 1510: ypb.Yak.SaveYakScriptToOnline:output_type -> ypb.SaveYakScriptToOnlineResponse
-	665,  // 1511: ypb.Yak.ExportLocalYakScript:output_type -> ypb.ExportLocalYakScriptResponse
-	666,  // 1512: ypb.Yak.ExportLocalYakScriptStream:output_type -> ypb.ExportYakScriptLocalResponse
-	668,  // 1513: ypb.Yak.ImportYakScript:output_type -> ypb.ImportYakScriptResult
-	9,    // 1514: ypb.Yak.SetYakScriptSkipUpdate:output_type -> ypb.Empty
-	670,  // 1515: ypb.Yak.QueryYakScriptSkipUpdate:output_type -> ypb.QueryYakScriptSkipUpdateResponse
-	672,  // 1516: ypb.Yak.QueryYakScriptGroup:output_type -> ypb.QueryYakScriptGroupResponse
-	9,    // 1517: ypb.Yak.SaveYakScriptGroup:output_type -> ypb.Empty
-	9,    // 1518: ypb.Yak.RenameYakScriptGroup:output_type -> ypb.Empty
-	9,    // 1519: ypb.Yak.DeleteYakScriptGroup:output_type -> ypb.Empty
-	677,  // 1520: ypb.Yak.GetYakScriptGroup:output_type -> ypb.GetYakScriptGroupResponse
-	9,    // 1521: ypb.Yak.ResetYakScriptGroup:output_type -> ypb.Empty
-	9,    // 1522: ypb.Yak.SetGroup:output_type -> ypb.Empty
-	761,  // 1523: ypb.Yak.GetHTTPFlowByHash:output_type -> ypb.HTTPFlow
-	761,  // 1524: ypb.Yak.GetHTTPFlowById:output_type -> ypb.HTTPFlow
-	764,  // 1525: ypb.Yak.GetHTTPFlowBodyById:output_type -> ypb.GetHTTPFlowBodyByIdResponse
-	760,  // 1526: ypb.Yak.GetHTTPFlowByIds:output_type -> ypb.HTTPFlows
-	765,  // 1527: ypb.Yak.QueryHTTPFlows:output_type -> ypb.QueryHTTPFlowResponse
-	9,    // 1528: ypb.Yak.DeleteHTTPFlows:output_type -> ypb.Empty
-	9,    // 1529: ypb.Yak.SetTagForHTTPFlow:output_type -> ypb.Empty
-	758,  // 1530: ypb.Yak.QueryHTTPFlowsIds:output_type -> ypb.QueryHTTPFlowsIdsResponse
-	767,  // 1531: ypb.Yak.HTTPFlowsFieldGroup:output_type -> ypb.HTTPFlowsFieldGroupResponse
-	769,  // 1532: ypb.Yak.HTTPFlowsShare:output_type -> ypb.HTTPFlowsShareResponse
-	9,    // 1533: ypb.Yak.HTTPFlowsExtract:output_type -> ypb.Empty
-	800,  // 1534: ypb.Yak.GetHTTPFlowBare:output_type -> ypb.HTTPFlowBareResponse
-	765,  // 1535: ypb.Yak.ExportHTTPFlows:output_type -> ypb.QueryHTTPFlowResponse
-	9,    // 1536: ypb.Yak.HTTPFlowsToOnline:output_type -> ypb.Empty
-	755,  // 1537: ypb.Yak.QueryHTTPFlowsProcessNames:output_type -> ypb.QueryHTTPFlowsProcessNamesResponse
-	743,  // 1538: ypb.Yak.HTTPFlowsToOnlineBatch:output_type -> ypb.HTTPFlowsToOnlineBatchResponse
-	745,  // 1539: ypb.Yak.HTTPFlowsFromOnline:output_type -> ypb.HTTPFlowsFromOnlineProgress
-	747,  // 1540: ypb.Yak.BatchSetHTTPFlowIssueFields:output_type -> ypb.BatchSetHTTPFlowIssueFieldsResponse
-	751,  // 1541: ypb.Yak.AnalyzeHTTPFlow:output_type -> ypb.AnalyzeHTTPFlowResponse
-	729,  // 1542: ypb.Yak.ExtractUrl:output_type -> ypb.ExtractedUrl
-	509,  // 1543: ypb.Yak.GetHistoryHTTPFuzzerTask:output_type -> ypb.HistoryHTTPFuzzerTaskDetail
-	511,  // 1544: ypb.Yak.QueryHistoryHTTPFuzzerTask:output_type -> ypb.HistoryHTTPFuzzerTasks
-	512,  // 1545: ypb.Yak.QueryHistoryHTTPFuzzerTaskEx:output_type -> ypb.HistoryHTTPFuzzerTasksResponse
-	9,    // 1546: ypb.Yak.DeleteHistoryHTTPFuzzerTask:output_type -> ypb.Empty
-	1104, // 1547: ypb.Yak.FetchHTTPPreviewResource:output_type -> ypb.HTTPPreviewResourceResponse
-	731,  // 1548: ypb.Yak.HTTPFuzzer:output_type -> ypb.FuzzerResponse
-	730,  // 1549: ypb.Yak.HTTPFuzzerSequence:output_type -> ypb.FuzzerSequenceResponse
-	723,  // 1550: ypb.Yak.HTTPFuzzerGroup:output_type -> ypb.GroupHTTPFuzzerResponse
-	718,  // 1551: ypb.Yak.PreloadHTTPFuzzerParams:output_type -> ypb.PreloadHTTPFuzzerParamsResponse
-	711,  // 1552: ypb.Yak.RenderVariables:output_type -> ypb.RenderVariablesResponse
-	713,  // 1553: ypb.Yak.MatchHTTPResponse:output_type -> ypb.MatchHTTPResponseResult
-	715,  // 1554: ypb.Yak.ExtractHTTPResponse:output_type -> ypb.ExtractHTTPResponseResult
-	731,  // 1555: ypb.Yak.RedirectRequest:output_type -> ypb.FuzzerResponse
-	569,  // 1556: ypb.Yak.HTTPRequestMutate:output_type -> ypb.MutateResult
-	569,  // 1557: ypb.Yak.HTTPResponseMutate:output_type -> ypb.MutateResult
-	444,  // 1558: ypb.Yak.FixUploadPacket:output_type -> ypb.FixUploadPacketResponse
-	445,  // 1559: ypb.Yak.IsMultipartFormDataRequest:output_type -> ypb.IsMultipartFormDataRequestResult
-	374,  // 1560: ypb.Yak.GenerateExtractRule:output_type -> ypb.GenerateExtractRuleResponse
-	362,  // 1561: ypb.Yak.ExtractData:output_type -> ypb.ExtractDataResponse
-	802,  // 1562: ypb.Yak.ImportHTTPFuzzerTaskFromYaml:output_type -> ypb.ImportHTTPFuzzerTaskFromYamlResponse
-	804,  // 1563: ypb.Yak.ExportHTTPFuzzerTaskToYaml:output_type -> ypb.ExportHTTPFuzzerTaskToYamlResponse
-	806,  // 1564: ypb.Yak.RenderHTTPFuzzerPacket:output_type -> ypb.RenderHTTPFuzzerPacketResponse
-	9,    // 1565: ypb.Yak.SaveFuzzerLabel:output_type -> ypb.Empty
-	364,  // 1566: ypb.Yak.QueryFuzzerLabel:output_type -> ypb.QueryFuzzerLabelResponse
-	9,    // 1567: ypb.Yak.DeleteFuzzerLabel:output_type -> ypb.Empty
-	850,  // 1568: ypb.Yak.SaveFuzzerConfig:output_type -> ypb.DbOperateMessage
-	369,  // 1569: ypb.Yak.QueryFuzzerConfig:output_type -> ypb.QueryFuzzerConfigResponse
-	850,  // 1570: ypb.Yak.DeleteFuzzerConfig:output_type -> ypb.DbOperateMessage
-	377,  // 1571: ypb.Yak.QueryHTTPFuzzerResponseByTaskId:output_type -> ypb.QueryHTTPFuzzerResponseByTaskIdResponse
-	381,  // 1572: ypb.Yak.CreateWebsocketFuzzer:output_type -> ypb.ClientWebsocketResponse
-	772,  // 1573: ypb.Yak.QueryWebsocketFlowByHTTPFlowWebsocketHash:output_type -> ypb.WebsocketFlows
-	9,    // 1574: ypb.Yak.DeleteWebsocketFlowByHTTPFlowWebsocketHash:output_type -> ypb.Empty
-	9,    // 1575: ypb.Yak.DeleteWebsocketFlowAll:output_type -> ypb.Empty
-	761,  // 1576: ypb.Yak.ConvertFuzzerResponseToHTTPFlow:output_type -> ypb.HTTPFlow
-	705,  // 1577: ypb.Yak.StringFuzzer:output_type -> ypb.StringFuzzerResponse
-	708,  // 1578: ypb.Yak.HTTPRequestAnalyzer:output_type -> ypb.HTTPRequestAnalysis
-	9,    // 1579: ypb.Yak.CreateSnippet:output_type -> ypb.Empty
-	9,    // 1580: ypb.Yak.UpdateSnippet:output_type -> ypb.Empty
-	9,    // 1581: ypb.Yak.DeleteSnippets:output_type -> ypb.Empty
-	686,  // 1582: ypb.Yak.QuerySnippets:output_type -> ypb.SnippetsResponse
-	694,  // 1583: ypb.Yak.Codec:output_type -> ypb.CodecResponse
-	694,  // 1584: ypb.Yak.NewCodec:output_type -> ypb.CodecResponse
-	695,  // 1585: ypb.Yak.GetAllCodecMethods:output_type -> ypb.CodecMethods
-	9,    // 1586: ypb.Yak.SaveCodecFlow:output_type -> ypb.Empty
-	9,    // 1587: ypb.Yak.UpdateCodecFlow:output_type -> ypb.Empty
-	9,    // 1588: ypb.Yak.DeleteCodecFlow:output_type -> ypb.Empty
-	693,  // 1589: ypb.Yak.GetAllCodecFlow:output_type -> ypb.GetCodecFlowResponse
-	256,  // 1590: ypb.Yak.PacketPrettifyHelper:output_type -> ypb.PacketPrettifyHelperResponse
-	649,  // 1591: ypb.Yak.QueryPayload:output_type -> ypb.QueryPayloadResponse
-	647,  // 1592: ypb.Yak.QueryPayloadFromFile:output_type -> ypb.QueryPayloadFromFileResponse
-	9,    // 1593: ypb.Yak.DeletePayloadByFolder:output_type -> ypb.Empty
-	9,    // 1594: ypb.Yak.DeletePayloadByGroup:output_type -> ypb.Empty
-	9,    // 1595: ypb.Yak.DeletePayload:output_type -> ypb.Empty
-	9,    // 1596: ypb.Yak.SavePayload:output_type -> ypb.Empty
-	401,  // 1597: ypb.Yak.SavePayloadStream:output_type -> ypb.SavePayloadProgress
-	401,  // 1598: ypb.Yak.SavePayloadToFileStream:output_type -> ypb.SavePayloadProgress
-	401,  // 1599: ypb.Yak.SaveLargePayloadToFileStream:output_type -> ypb.SavePayloadProgress
-	9,    // 1600: ypb.Yak.RenamePayloadFolder:output_type -> ypb.Empty
-	9,    // 1601: ypb.Yak.RenamePayloadGroup:output_type -> ypb.Empty
-	9,    // 1602: ypb.Yak.UpdatePayload:output_type -> ypb.Empty
-	9,    // 1603: ypb.Yak.UpdatePayloadToFile:output_type -> ypb.Empty
-	9,    // 1604: ypb.Yak.BackUpOrCopyPayloads:output_type -> ypb.Empty
-	638,  // 1605: ypb.Yak.GetAllPayloadGroup:output_type -> ypb.GetAllPayloadGroupResponse
-	9,    // 1606: ypb.Yak.UpdateAllPayloadGroup:output_type -> ypb.Empty
-	652,  // 1607: ypb.Yak.GetAllPayload:output_type -> ypb.GetAllPayloadResponse
-	653,  // 1608: ypb.Yak.GetAllPayloadFromFile:output_type -> ypb.GetAllPayloadFromFileResponse
-	652,  // 1609: ypb.Yak.ExportAllPayload:output_type -> ypb.GetAllPayloadResponse
-	652,  // 1610: ypb.Yak.ExportAllPayloadFromFile:output_type -> ypb.GetAllPayloadResponse
-	9,    // 1611: ypb.Yak.CreatePayloadFolder:output_type -> ypb.Empty
-	401,  // 1612: ypb.Yak.RemoveDuplicatePayloads:output_type -> ypb.SavePayloadProgress
-	401,  // 1613: ypb.Yak.CoverPayloadGroupToDatabase:output_type -> ypb.SavePayloadProgress
-	401,  // 1614: ypb.Yak.ConvertPayloadGroupToDatabase:output_type -> ypb.SavePayloadProgress
-	401,  // 1615: ypb.Yak.MigratePayloads:output_type -> ypb.SavePayloadProgress
-	652,  // 1616: ypb.Yak.ExportPayloadBatch:output_type -> ypb.GetAllPayloadResponse
-	405,  // 1617: ypb.Yak.UploadPayloadToOnline:output_type -> ypb.DownloadProgress
-	405,  // 1618: ypb.Yak.DownloadPayload:output_type -> ypb.DownloadProgress
-	652,  // 1619: ypb.Yak.ExportPayloadDBAndFile:output_type -> ypb.GetAllPayloadResponse
-	630,  // 1620: ypb.Yak.GetYakitCompletionRaw:output_type -> ypb.YakitCompletionRawResponse
-	634,  // 1621: ypb.Yak.GetYakVMBuildInMethodCompletion:output_type -> ypb.GetYakVMBuildInMethodCompletionResponse
-	400,  // 1622: ypb.Yak.StaticAnalyzeError:output_type -> ypb.StaticAnalyzeErrorResponse
-	398,  // 1623: ypb.Yak.YaklangCompileAndFormat:output_type -> ypb.YaklangCompileAndFormatResponse
-	389,  // 1624: ypb.Yak.YaklangLanguageSuggestion:output_type -> ypb.YaklangLanguageSuggestionResponse
-	390,  // 1625: ypb.Yak.YaklangLanguageFind:output_type -> ypb.YaklangLanguageFindResponse
-	389,  // 1626: ypb.Yak.FuzzTagSuggestion:output_type -> ypb.YaklangLanguageSuggestionResponse
-	391,  // 1627: ypb.Yak.YaklangInspectInformation:output_type -> ypb.YaklangInspectInformationResponse
-	394,  // 1628: ypb.Yak.YaklangGetCliCodeFromDatabase:output_type -> ypb.YaklangGetCliCodeFromDatabaseResponse
-	792,  // 1629: ypb.Yak.YaklangTerminal:output_type -> ypb.Output
-	795,  // 1630: ypb.Yak.PortScan:output_type -> ypb.ExecResult
-	621,  // 1631: ypb.Yak.ViewPortScanCode:output_type -> ypb.SimpleScript
-	795,  // 1632: ypb.Yak.SimpleDetect:output_type -> ypb.ExecResult
-	9,    // 1633: ypb.Yak.SaveCancelSimpleDetect:output_type -> ypb.Empty
-	795,  // 1634: ypb.Yak.SimpleDetectCreatReport:output_type -> ypb.ExecResult
-	440,  // 1635: ypb.Yak.QuerySimpleDetectUnfinishedTask:output_type -> ypb.QueryUnfinishedTaskResponse
-	623,  // 1636: ypb.Yak.GetSimpleDetectRecordRequestById:output_type -> ypb.RecordPortScanRequest
-	9,    // 1637: ypb.Yak.DeleteSimpleDetectUnfinishedTask:output_type -> ypb.Empty
-	795,  // 1638: ypb.Yak.RecoverSimpleDetectTask:output_type -> ypb.ExecResult
-	435,  // 1639: ypb.Yak.GetSimpleDetectUnfinishedTask:output_type -> ypb.GetSimpleDetectUnfinishedTaskResponse
-	623,  // 1640: ypb.Yak.GetSimpleDetectUnfinishedTaskByUid:output_type -> ypb.RecordPortScanRequest
-	623,  // 1641: ypb.Yak.PopSimpleDetectUnfinishedTaskByUid:output_type -> ypb.RecordPortScanRequest
-	795,  // 1642: ypb.Yak.RecoverSimpleDetectUnfinishedTask:output_type -> ypb.ExecResult
-	628,  // 1643: ypb.Yak.QueryPorts:output_type -> ypb.QueryPortsResponse
-	9,    // 1644: ypb.Yak.DeletePorts:output_type -> ypb.Empty
-	572,  // 1645: ypb.Yak.QueryHosts:output_type -> ypb.QueryHostsResponse
-	9,    // 1646: ypb.Yak.DeleteHosts:output_type -> ypb.Empty
-	575,  // 1647: ypb.Yak.QueryDomains:output_type -> ypb.QueryDomainsResponse
-	9,    // 1648: ypb.Yak.DeleteDomains:output_type -> ypb.Empty
-	577,  // 1649: ypb.Yak.QueryPortsGroup:output_type -> ypb.QueryPortsGroupResponse
-	9,    // 1650: ypb.Yak.UpdateFromYakitResource:output_type -> ypb.Empty
-	9,    // 1651: ypb.Yak.UpdateFromGithub:output_type -> ypb.Empty
-	9,    // 1652: ypb.Yak.AddToMenu:output_type -> ypb.Empty
-	9,    // 1653: ypb.Yak.RemoveFromMenu:output_type -> ypb.Empty
-	9,    // 1654: ypb.Yak.YakScriptIsInMenu:output_type -> ypb.Empty
-	604,  // 1655: ypb.Yak.GetAllMenuItem:output_type -> ypb.MenuByGroup
-	9,    // 1656: ypb.Yak.DeleteAllMenuItem:output_type -> ypb.Empty
-	9,    // 1657: ypb.Yak.ImportMenuItem:output_type -> ypb.Empty
-	611,  // 1658: ypb.Yak.ExportMenuItem:output_type -> ypb.ExportMenuItemResult
-	600,  // 1659: ypb.Yak.GetMenuItemById:output_type -> ypb.MenuItem
-	598,  // 1660: ypb.Yak.QueryGroupsByYakScriptId:output_type -> ypb.GroupNames
-	9,    // 1661: ypb.Yak.AddMenus:output_type -> ypb.Empty
-	604,  // 1662: ypb.Yak.QueryAllMenuItem:output_type -> ypb.MenuByGroup
-	9,    // 1663: ypb.Yak.DeleteAllMenu:output_type -> ypb.Empty
-	9,    // 1664: ypb.Yak.AddToNavigation:output_type -> ypb.Empty
-	616,  // 1665: ypb.Yak.GetAllNavigationItem:output_type -> ypb.GetAllNavigationItemResponse
-	9,    // 1666: ypb.Yak.DeleteAllNavigation:output_type -> ypb.Empty
-	9,    // 1667: ypb.Yak.AddOneNavigation:output_type -> ypb.Empty
-	598,  // 1668: ypb.Yak.QueryNavigationGroups:output_type -> ypb.GroupNames
-	9,    // 1669: ypb.Yak.SaveMarkdownDocument:output_type -> ypb.Empty
-	595,  // 1670: ypb.Yak.GetMarkdownDocument:output_type -> ypb.GetMarkdownDocumentResponse
-	9,    // 1671: ypb.Yak.DeleteMarkdownDocument:output_type -> ypb.Empty
-	795,  // 1672: ypb.Yak.StartBasicCrawler:output_type -> ypb.ExecResult
-	621,  // 1673: ypb.Yak.ViewBasicCrawlerCode:output_type -> ypb.SimpleScript
-	586,  // 1674: ypb.Yak.GenerateWebsiteTree:output_type -> ypb.GenerateWebsiteTreeResponse
-	585,  // 1675: ypb.Yak.QueryYakScriptExecResult:output_type -> ypb.QueryYakScriptExecResultResponse
-	583,  // 1676: ypb.Yak.QueryYakScriptNameInExecResult:output_type -> ypb.YakScriptNames
-	9,    // 1677: ypb.Yak.DeleteYakScriptExecResult:output_type -> ypb.Empty
-	9,    // 1678: ypb.Yak.DeleteYakScriptExec:output_type -> ypb.Empty
-	795,  // 1679: ypb.Yak.StartBrute:output_type -> ypb.ExecResult
-	565,  // 1680: ypb.Yak.GetAvailableBruteTypes:output_type -> ypb.GetAvailableBruteTypesResponse
-	559,  // 1681: ypb.Yak.GetTunnelServerExternalIP:output_type -> ypb.GetTunnelServerExternalIPResponse
-	557,  // 1682: ypb.Yak.VerifyTunnelServerDomain:output_type -> ypb.VerifyTunnelServerDomainResponse
-	795,  // 1683: ypb.Yak.StartFacades:output_type -> ypb.ExecResult
-	795,  // 1684: ypb.Yak.StartFacadesWithYsoObject:output_type -> ypb.ExecResult
-	9,    // 1685: ypb.Yak.ApplyClassToFacades:output_type -> ypb.Empty
-	503,  // 1686: ypb.Yak.BytesToBase64:output_type -> ypb.BytesToBase64Response
-	9,    // 1687: ypb.Yak.ConfigGlobalReverse:output_type -> ypb.Empty
-	532,  // 1688: ypb.Yak.AvailableLocalAddr:output_type -> ypb.AvailableLocalAddrResponse
-	531,  // 1689: ypb.Yak.GetGlobalReverseServer:output_type -> ypb.GetGlobalReverseServerResponse
-	540,  // 1690: ypb.Yak.QueryRisks:output_type -> ypb.QueryRisksResponse
-	538,  // 1691: ypb.Yak.QueryRisk:output_type -> ypb.Risk
-	9,    // 1692: ypb.Yak.DeleteRisk:output_type -> ypb.Empty
-	488,  // 1693: ypb.Yak.QueryAvailableRiskType:output_type -> ypb.Fields
-	488,  // 1694: ypb.Yak.QueryAvailableRiskLevel:output_type -> ypb.Fields
-	485,  // 1695: ypb.Yak.QueryRiskTableStats:output_type -> ypb.RiskTableStats
-	9,    // 1696: ypb.Yak.ResetRiskTableStats:output_type -> ypb.Empty
-	488,  // 1697: ypb.Yak.QueryAvailableTarget:output_type -> ypb.Fields
-	542,  // 1698: ypb.Yak.QueryNewRisk:output_type -> ypb.QueryNewRiskResponse
-	9,    // 1699: ypb.Yak.NewRiskRead:output_type -> ypb.Empty
-	9,    // 1700: ypb.Yak.UploadRiskToOnline:output_type -> ypb.Empty
-	550,  // 1701: ypb.Yak.UploadRiskToOnlineBatch:output_type -> ypb.UploadRiskToOnlineBatchResponse
-	9,    // 1702: ypb.Yak.SetTagForRisk:output_type -> ypb.Empty
-	543,  // 1703: ypb.Yak.QueryRiskTags:output_type -> ypb.QueryRiskTagsResponse
-	544,  // 1704: ypb.Yak.RiskFieldGroup:output_type -> ypb.RiskFieldGroupResponse
-	9,    // 1705: ypb.Yak.RiskFeedbackToOnline:output_type -> ypb.Empty
-	553,  // 1706: ypb.Yak.RisksFromOnline:output_type -> ypb.RisksFromOnlineProgress
-	555,  // 1707: ypb.Yak.BatchSetRiskTags:output_type -> ypb.BatchSetRiskTagsResponse
-	475,  // 1708: ypb.Yak.QueryReports:output_type -> ypb.QueryReportsResponse
-	477,  // 1709: ypb.Yak.QueryReport:output_type -> ypb.Report
-	9,    // 1710: ypb.Yak.DeleteReport:output_type -> ypb.Empty
-	488,  // 1711: ypb.Yak.QueryAvailableReportFrom:output_type -> ypb.Fields
-	9,    // 1712: ypb.Yak.DownloadReport:output_type -> ypb.Empty
-	490,  // 1713: ypb.Yak.GetAllYsoGadgetOptions:output_type -> ypb.YsoOptionsWithVerbose
-	490,  // 1714: ypb.Yak.GetAllYsoClassOptions:output_type -> ypb.YsoOptionsWithVerbose
-	493,  // 1715: ypb.Yak.GetAllYsoClassGeneraterOptions:output_type -> ypb.YsoClassOptionsResponseWithVerbose
-	500,  // 1716: ypb.Yak.GenerateYsoCode:output_type -> ypb.YsoCodeResponse
-	501,  // 1717: ypb.Yak.GenerateYsoBytes:output_type -> ypb.YsoBytesResponse
-	499,  // 1718: ypb.Yak.YsoDump:output_type -> ypb.YsoDumpResponse
-	516,  // 1719: ypb.Yak.CreateWebShell:output_type -> ypb.WebShell
-	9,    // 1720: ypb.Yak.DeleteWebShell:output_type -> ypb.Empty
-	516,  // 1721: ypb.Yak.UpdateWebShell:output_type -> ypb.WebShell
-	522,  // 1722: ypb.Yak.QueryWebShells:output_type -> ypb.QueryWebShellsResponse
-	520,  // 1723: ypb.Yak.Ping:output_type -> ypb.WebShellResponse
-	520,  // 1724: ypb.Yak.GetBasicInfo:output_type -> ypb.WebShellResponse
-	520,  // 1725: ypb.Yak.GenerateWebShell:output_type -> ypb.WebShellResponse
-	9,    // 1726: ypb.Yak.SetYakBridgeLogServer:output_type -> ypb.Empty
-	525,  // 1727: ypb.Yak.GetCurrentYakBridgeLogServer:output_type -> ypb.YakDNSLogBridgeAddr
-	530,  // 1728: ypb.Yak.RequireDNSLogDomain:output_type -> ypb.DNSLogRootDomain
-	530,  // 1729: ypb.Yak.RequireDNSLogDomainByScript:output_type -> ypb.DNSLogRootDomain
-	528,  // 1730: ypb.Yak.QueryDNSLogByToken:output_type -> ypb.QueryDNSLogByTokenResponse
-	528,  // 1731: ypb.Yak.QueryDNSLogTokenByScript:output_type -> ypb.QueryDNSLogByTokenResponse
-	480,  // 1732: ypb.Yak.RequireICMPRandomLength:output_type -> ypb.RequireICMPRandomLengthResponse
-	505,  // 1733: ypb.Yak.QueryICMPTrigger:output_type -> ypb.QueryICMPTriggerResponse
-	483,  // 1734: ypb.Yak.RequireRandomPortToken:output_type -> ypb.RandomPortInfo
-	481,  // 1735: ypb.Yak.QueryRandomPortTrigger:output_type -> ypb.RandomPortTriggerNotification
-	506,  // 1736: ypb.Yak.QuerySupportedDnsLogPlatforms:output_type -> ypb.QuerySupportedDnsLogPlatformsResponse
-	488,  // 1737: ypb.Yak.GetAvailableYakScriptTags:output_type -> ypb.Fields
-	9,    // 1738: ypb.Yak.ForceUpdateAvailableYakScriptTags:output_type -> ypb.Empty
-	795,  // 1739: ypb.Yak.ExecYakitPluginsByYakScriptFilter:output_type -> ypb.ExecResult
-	472,  // 1740: ypb.Yak.GenerateYakCodeByPacket:output_type -> ypb.GenerateYakCodeByPacketResponse
-	471,  // 1741: ypb.Yak.GenerateCSRFPocByPacket:output_type -> ypb.GenerateCSRFPocByPacketResponse
-	467,  // 1742: ypb.Yak.ExportMITMReplacerRules:output_type -> ypb.ExportMITMReplacerRulesResponse
-	9,    // 1743: ypb.Yak.ImportMITMReplacerRules:output_type -> ypb.Empty
-	465,  // 1744: ypb.Yak.GetCurrentRules:output_type -> ypb.MITMContentReplacers
-	9,    // 1745: ypb.Yak.SetCurrentRules:output_type -> ypb.Empty
-	1035, // 1746: ypb.Yak.QueryMITMReplacerRules:output_type -> ypb.QueryMITMReplacerRulesResponse
-	850,  // 1747: ypb.Yak.DeduplicateMITMReplacerRules:output_type -> ypb.DbOperateMessage
-	810,  // 1748: ypb.Yak.GenerateURL:output_type -> ypb.GenerateURLResponse
-	449,  // 1749: ypb.Yak.ExtractDataToFile:output_type -> ypb.ExtractDataToFileResult
-	448,  // 1750: ypb.Yak.AutoDecode:output_type -> ypb.AutoDecodeResponse
-	429,  // 1751: ypb.Yak.GetSystemProxy:output_type -> ypb.GetSystemProxyResult
-	9,    // 1752: ypb.Yak.SetSystemProxy:output_type -> ypb.Empty
-	425,  // 1753: ypb.Yak.GetKey:output_type -> ypb.GetKeyResult
-	9,    // 1754: ypb.Yak.SetKey:output_type -> ypb.Empty
-	9,    // 1755: ypb.Yak.DelKey:output_type -> ypb.Empty
-	427,  // 1756: ypb.Yak.GetAllProcessEnvKey:output_type -> ypb.GetProcessEnvKeyResult
-	9,    // 1757: ypb.Yak.SetProcessEnvKey:output_type -> ypb.Empty
-	425,  // 1758: ypb.Yak.GetProjectKey:output_type -> ypb.GetKeyResult
-	9,    // 1759: ypb.Yak.SetProjectKey:output_type -> ypb.Empty
-	422,  // 1760: ypb.Yak.GetOnlineProfile:output_type -> ypb.OnlineProfile
-	9,    // 1761: ypb.Yak.SetOnlineProfile:output_type -> ypb.Empty
-	9,    // 1762: ypb.Yak.DownloadOnlinePluginById:output_type -> ypb.Empty
-	9,    // 1763: ypb.Yak.DownloadOnlinePluginByIds:output_type -> ypb.Empty
-	409,  // 1764: ypb.Yak.DownloadOnlinePluginAll:output_type -> ypb.DownloadOnlinePluginProgress
-	9,    // 1765: ypb.Yak.DeletePluginByUserID:output_type -> ypb.Empty
-	9,    // 1766: ypb.Yak.DeleteAllLocalPlugins:output_type -> ypb.Empty
-	680,  // 1767: ypb.Yak.GetYakScriptTagsAndType:output_type -> ypb.GetYakScriptTagsAndTypeResponse
-	9,    // 1768: ypb.Yak.DeleteLocalPluginsByWhere:output_type -> ypb.Empty
-	416,  // 1769: ypb.Yak.DownloadOnlinePluginByScriptNames:output_type -> ypb.DownloadOnlinePluginByScriptNamesResponse
-	409,  // 1770: ypb.Yak.DownloadOnlinePlugins:output_type -> ypb.DownloadOnlinePluginProgress
-	9,    // 1771: ypb.Yak.DownloadOnlinePluginBatch:output_type -> ypb.Empty
-	416,  // 1772: ypb.Yak.DownloadOnlinePluginByPluginName:output_type -> ypb.DownloadOnlinePluginByScriptNamesResponse
-	658,  // 1773: ypb.Yak.DownloadOnlinePluginByUUID:output_type -> ypb.YakScript
-	420,  // 1774: ypb.Yak.QueryOnlinePlugins:output_type -> ypb.QueryOnlinePluginsResponse
-	795,  // 1775: ypb.Yak.ExecPacketScan:output_type -> ypb.ExecResult
-	382,  // 1776: ypb.Yak.GetEngineDefaultProxy:output_type -> ypb.DefaultProxyResult
-	9,    // 1777: ypb.Yak.SetEngineDefaultProxy:output_type -> ypb.Empty
-	375,  // 1778: ypb.Yak.GetMachineID:output_type -> ypb.GetMachineIDResponse
-	796,  // 1779: ypb.Yak.GetLicense:output_type -> ypb.GetLicenseResponse
-	9,    // 1780: ypb.Yak.CheckLicense:output_type -> ypb.Empty
-	361,  // 1781: ypb.Yak.GetRequestBodyByHTTPFlowID:output_type -> ypb.Bytes
-	361,  // 1782: ypb.Yak.GetResponseBodyByHTTPFlowID:output_type -> ypb.Bytes
-	361,  // 1783: ypb.Yak.GetHTTPPacketBody:output_type -> ypb.Bytes
-	360,  // 1784: ypb.Yak.EncodeHTTPPacketContent:output_type -> ypb.EncodeHTTPPacketContentResponse
-	356,  // 1785: ypb.Yak.RegisterFacadesHTTP:output_type -> ypb.RegisterFacadesHTTPResponse
-	9,    // 1786: ypb.Yak.ResetAndInvalidUserData:output_type -> ypb.Empty
-	353,  // 1787: ypb.Yak.CreateYaklangShell:output_type -> ypb.YaklangShellResponse
-	795,  // 1788: ypb.Yak.AttachCombinedOutput:output_type -> ypb.ExecResult
-	336,  // 1789: ypb.Yak.IsPrivilegedForNetRaw:output_type -> ypb.IsPrivilegedForNetRawResponse
-	9,    // 1790: ypb.Yak.PromotePermissionForUserPcap:output_type -> ypb.Empty
-	9,    // 1791: ypb.Yak.SetCurrentProject:output_type -> ypb.Empty
-	342,  // 1792: ypb.Yak.GetCurrentProject:output_type -> ypb.ProjectDescription
-	342,  // 1793: ypb.Yak.GetCurrentProjectEx:output_type -> ypb.ProjectDescription
-	343,  // 1794: ypb.Yak.GetProjects:output_type -> ypb.GetProjectsResponse
-	340,  // 1795: ypb.Yak.NewProject:output_type -> ypb.NewProjectResponse
-	340,  // 1796: ypb.Yak.UpdateProject:output_type -> ypb.NewProjectResponse
-	9,    // 1797: ypb.Yak.IsProjectNameValid:output_type -> ypb.Empty
-	9,    // 1798: ypb.Yak.RemoveProject:output_type -> ypb.Empty
-	9,    // 1799: ypb.Yak.DeleteProject:output_type -> ypb.Empty
-	342,  // 1800: ypb.Yak.GetDefaultProject:output_type -> ypb.ProjectDescription
-	342,  // 1801: ypb.Yak.GetDefaultProjectEx:output_type -> ypb.ProjectDescription
-	342,  // 1802: ypb.Yak.QueryProjectDetail:output_type -> ypb.ProjectDescription
-	342,  // 1803: ypb.Yak.GetTemporaryProject:output_type -> ypb.ProjectDescription
-	342,  // 1804: ypb.Yak.GetTemporaryProjectEx:output_type -> ypb.ProjectDescription
-	342,  // 1805: ypb.Yak.SaveTemporaryProjectAsProject:output_type -> ypb.ProjectDescription
-	334,  // 1806: ypb.Yak.ExportProject:output_type -> ypb.ProjectIOProgress
-	334,  // 1807: ypb.Yak.ImportProject:output_type -> ypb.ProjectIOProgress
-	9,    // 1808: ypb.Yak.MigrateLegacyDatabase:output_type -> ypb.Empty
-	322,  // 1809: ypb.Yak.QueryMITMRuleExtractedData:output_type -> ypb.QueryMITMRuleExtractedDataResponse
-	332,  // 1810: ypb.Yak.QueryMITMExtractedAggregate:output_type -> ypb.QueryMITMExtractedAggregateResponse
-	326,  // 1811: ypb.Yak.ExportMITMRuleExtractedData:output_type -> ypb.ExportMITMRuleExtractedDataResponse
-	9,    // 1812: ypb.Yak.DeleteMITMRuleExtractedData:output_type -> ypb.Empty
-	329,  // 1813: ypb.Yak.DeduplicateMITMRuleExtractedData:output_type -> ypb.DeduplicateMITMRuleExtractedDataResponse
-	9,    // 1814: ypb.Yak.ImportChaosMakerRules:output_type -> ypb.Empty
-	313,  // 1815: ypb.Yak.QueryChaosMakerRule:output_type -> ypb.QueryChaosMakerRuleResponse
-	9,    // 1816: ypb.Yak.DeleteChaosMakerRuleByID:output_type -> ypb.Empty
-	795,  // 1817: ypb.Yak.ExecuteChaosMakerRule:output_type -> ypb.ExecResult
-	310,  // 1818: ypb.Yak.IsRemoteAddrAvailable:output_type -> ypb.IsRemoteAddrAvailableResponse
-	310,  // 1819: ypb.Yak.ConnectVulinboxAgent:output_type -> ypb.IsRemoteAddrAvailableResponse
-	276,  // 1820: ypb.Yak.GetRegisteredVulinboxAgent:output_type -> ypb.GetRegisteredAgentResponse
-	9,    // 1821: ypb.Yak.DisconnectVulinboxAgent:output_type -> ypb.Empty
-	319,  // 1822: ypb.Yak.IsCVEDatabaseReady:output_type -> ypb.IsCVEDatabaseReadyResponse
-	795,  // 1823: ypb.Yak.UpdateCVEDatabase:output_type -> ypb.ExecResult
-	795,  // 1824: ypb.Yak.ExportsProfileDatabase:output_type -> ypb.ExecResult
-	795,  // 1825: ypb.Yak.ImportsProfileDatabase:output_type -> ypb.ExecResult
-	304,  // 1826: ypb.Yak.QueryCVE:output_type -> ypb.QueryCVEResponse
-	302,  // 1827: ypb.Yak.GetCVE:output_type -> ypb.CVEDetailEx
-	306,  // 1828: ypb.Yak.SaveTextToTemporalFile:output_type -> ypb.SaveTextToTemporalFileResponse
-	298,  // 1829: ypb.Yak.IsScrecorderReady:output_type -> ypb.IsScrecorderReadyResponse
-	795,  // 1830: ypb.Yak.InstallScrecorder:output_type -> ypb.ExecResult
-	795,  // 1831: ypb.Yak.StartScrecorder:output_type -> ypb.ExecResult
-	294,  // 1832: ypb.Yak.QueryScreenRecorders:output_type -> ypb.QueryScreenRecorderResponse
-	9,    // 1833: ypb.Yak.DeleteScreenRecorders:output_type -> ypb.Empty
-	9,    // 1834: ypb.Yak.UploadScreenRecorders:output_type -> ypb.Empty
-	289,  // 1835: ypb.Yak.GetOneScreenRecorders:output_type -> ypb.ScreenRecorder
-	9,    // 1836: ypb.Yak.UpdateScreenRecorders:output_type -> ypb.Empty
-	281,  // 1837: ypb.Yak.IsVulinboxReady:output_type -> ypb.IsVulinboxReadyResponse
-	795,  // 1838: ypb.Yak.InstallVulinbox:output_type -> ypb.ExecResult
-	795,  // 1839: ypb.Yak.StartVulinbox:output_type -> ypb.ExecResult
-	795,  // 1840: ypb.Yak.GenQualityInspectionReport:output_type -> ypb.ExecResult
-	287,  // 1841: ypb.Yak.HTTPRequestBuilder:output_type -> ypb.HTTPRequestBuilderResponse
-	795,  // 1842: ypb.Yak.DebugPlugin:output_type -> ypb.ExecResult
-	279,  // 1843: ypb.Yak.SmokingEvaluatePlugin:output_type -> ypb.SmokingEvaluatePluginResponse
-	808,  // 1844: ypb.Yak.SmokingEvaluatePluginBatch:output_type -> ypb.SmokingEvaluatePluginBatchResponse
-	798,  // 1845: ypb.Yak.GetSystemDefaultDnsServers:output_type -> ypb.DefaultDnsServerResponse
-	273,  // 1846: ypb.Yak.DiagnoseNetwork:output_type -> ypb.DiagnoseNetworkResponse
-	273,  // 1847: ypb.Yak.DiagnoseNetworkDNS:output_type -> ypb.DiagnoseNetworkResponse
-	815,  // 1848: ypb.Yak.TraceRoute:output_type -> ypb.TraceRouteResponse
-	262,  // 1849: ypb.Yak.GetGlobalNetworkConfig:output_type -> ypb.GlobalNetworkConfig
-	9,    // 1850: ypb.Yak.SetGlobalNetworkConfig:output_type -> ypb.Empty
-	9,    // 1851: ypb.Yak.ResetGlobalNetworkConfig:output_type -> ypb.Empty
-	268,  // 1852: ypb.Yak.GetGlobalProxyRulesConfig:output_type -> ypb.GlobalProxyRulesConfig
-	9,    // 1853: ypb.Yak.SetGlobalProxyRulesConfig:output_type -> ypb.Empty
-	266,  // 1854: ypb.Yak.CheckProxyAlive:output_type -> ypb.CheckProxyAliveResponse
-	261,  // 1855: ypb.Yak.ValidP12PassWord:output_type -> ypb.ValidP12PassWordResponse
-	254,  // 1856: ypb.Yak.RequestYakURL:output_type -> ypb.RequestYakURLResponse
-	1099, // 1857: ypb.Yak.ExecuteBrowserExtensionTask:output_type -> ypb.BrowserExtensionTaskEvent
-	833,  // 1858: ypb.Yak.ReadFile:output_type -> ypb.ReadFileResponse
-	834,  // 1859: ypb.Yak.GetCHeadersDir:output_type -> ypb.GetCHeadersDirResponse
-	836,  // 1860: ypb.Yak.ListCHeaders:output_type -> ypb.ListCHeadersResponse
-	839,  // 1861: ypb.Yak.ListCHeaderEntries:output_type -> ypb.ListCHeaderEntriesResponse
-	11,   // 1862: ypb.Yak.ImportCHeaderPack:output_type -> ypb.GeneralResponse
-	11,   // 1863: ypb.Yak.DeleteCHeaderPack:output_type -> ypb.GeneralResponse
-	843,  // 1864: ypb.Yak.PreviewCHeaderFile:output_type -> ypb.PreviewCHeaderFileResponse
-	845,  // 1865: ypb.Yak.DownloadOfficialCHeaders:output_type -> ypb.DownloadOfficialCHeadersResponse
-	238,  // 1866: ypb.Yak.GetPcapMetadata:output_type -> ypb.PcapMetadata
-	250,  // 1867: ypb.Yak.PcapX:output_type -> ypb.PcapXResponse
-	242,  // 1868: ypb.Yak.QueryTrafficSession:output_type -> ypb.QueryTrafficSessionResponse
-	244,  // 1869: ypb.Yak.QueryTrafficPacket:output_type -> ypb.QueryTrafficPacketResponse
-	246,  // 1870: ypb.Yak.QueryTrafficTCPReassembled:output_type -> ypb.QueryTrafficTCPReassembledResponse
-	813,  // 1871: ypb.Yak.ParseTraffic:output_type -> ypb.ParseTrafficResponse
-	1121, // 1872: ypb.Yak.ImportPCAPFile:output_type -> ypb.ImportPCAPFileResponse
-	1124, // 1873: ypb.Yak.QueryPCAPDatabase:output_type -> ypb.QueryPCAPDatabaseResponse
-	1128, // 1874: ypb.Yak.QueryPCAPPackets:output_type -> ypb.QueryPCAPPacketsResponse
-	1135, // 1875: ypb.Yak.GetPCAPPacketDetail:output_type -> ypb.PCAPPacketDetail
-	1137, // 1876: ypb.Yak.ReadPCAPBytes:output_type -> ypb.ReadPCAPBytesResponse
-	1139, // 1877: ypb.Yak.ExportPCAPData:output_type -> ypb.ExportPCAPDataResponse
-	1141, // 1878: ypb.Yak.DeletePCAPDatabase:output_type -> ypb.DeletePCAPDatabaseResponse
-	236,  // 1879: ypb.Yak.DuplexConnection:output_type -> ypb.DuplexConnectionResponse
-	230,  // 1880: ypb.Yak.HybridScan:output_type -> ypb.HybridScanResponse
-	227,  // 1881: ypb.Yak.QueryHybridScanTask:output_type -> ypb.QueryHybridScanTaskResponse
-	9,    // 1882: ypb.Yak.DeleteHybridScanTask:output_type -> ypb.Empty
-	223,  // 1883: ypb.Yak.GetSpaceEngineStatus:output_type -> ypb.SpaceEngineStatus
-	223,  // 1884: ypb.Yak.GetSpaceEngineAccountStatus:output_type -> ypb.SpaceEngineStatus
-	223,  // 1885: ypb.Yak.GetSpaceEngineAccountStatusV2:output_type -> ypb.SpaceEngineStatus
-	795,  // 1886: ypb.Yak.FetchPortAssetFromSpaceEngine:output_type -> ypb.ExecResult
-	817,  // 1887: ypb.Yak.EvaluateExpression:output_type -> ypb.EvaluateExpressionResponse
-	819,  // 1888: ypb.Yak.EvaluateMultiExpression:output_type -> ypb.EvaluateMultiExpressionResponse
-	822,  // 1889: ypb.Yak.GetThirdPartyAppConfigTemplate:output_type -> ypb.GetThirdPartyAppConfigTemplateResponse
-	11,   // 1890: ypb.Yak.CheckHahValidAiConfig:output_type -> ypb.GeneralResponse
-	1002, // 1891: ypb.Yak.ListAiModel:output_type -> ypb.ListAiModelResponse
-	1004, // 1892: ypb.Yak.AIConfigHealthCheck:output_type -> ypb.AIConfigHealthCheckResponse
-	1006, // 1893: ypb.Yak.ProbeReasoningEffort:output_type -> ypb.ProbeReasoningEffortResponse
-	1115, // 1894: ypb.Yak.ProbeModelVision:output_type -> ypb.ProbeModelVisionResponse
-	1016, // 1895: ypb.Yak.GetAIGlobalConfig:output_type -> ypb.AIGlobalConfig
-	9,    // 1896: ypb.Yak.SetAIGlobalConfig:output_type -> ypb.Empty
-	1011, // 1897: ypb.Yak.ListAIProviders:output_type -> ypb.ListAIProvidersResponse
-	1010, // 1898: ypb.Yak.QueryAIProvider:output_type -> ypb.QueryAIProvidersResponse
-	1013, // 1899: ypb.Yak.UpsertAIProvider:output_type -> ypb.UpsertAIProviderResponse
-	9,    // 1900: ypb.Yak.DeleteAIProvider:output_type -> ypb.Empty
-	822,  // 1901: ypb.Yak.GetAIThirdPartyAppConfigTemplate:output_type -> ypb.GetThirdPartyAppConfigTemplateResponse
-	824,  // 1902: ypb.Yak.GetApiKeyByOnline:output_type -> ypb.GetApiKeyByOnlineResponse
-	9,    // 1903: ypb.Yak.UpdateApiKey:output_type -> ypb.Empty
-	827,  // 1904: ypb.Yak.GetFingerprint:output_type -> ypb.GetFingerprintResponse
-	829,  // 1905: ypb.Yak.AddFingerprint:output_type -> ypb.AddFingerprintResponse
-	831,  // 1906: ypb.Yak.ModifyFingerprint:output_type -> ypb.ModifyFingerprintResponse
-	855,  // 1907: ypb.Yak.QueryFingerprint:output_type -> ypb.QueryFingerprintResponse
-	850,  // 1908: ypb.Yak.DeleteFingerprint:output_type -> ypb.DbOperateMessage
-	850,  // 1909: ypb.Yak.UpdateFingerprint:output_type -> ypb.DbOperateMessage
-	850,  // 1910: ypb.Yak.CreateFingerprint:output_type -> ypb.DbOperateMessage
-	850,  // 1911: ypb.Yak.RecoverBuiltinFingerprint:output_type -> ypb.DbOperateMessage
-	850,  // 1912: ypb.Yak.CreateFingerprintGroup:output_type -> ypb.DbOperateMessage
-	860,  // 1913: ypb.Yak.GetAllFingerprintGroup:output_type -> ypb.FingerprintGroups
-	850,  // 1914: ypb.Yak.RenameFingerprintGroup:output_type -> ypb.DbOperateMessage
-	850,  // 1915: ypb.Yak.DeleteFingerprintGroup:output_type -> ypb.DbOperateMessage
-	850,  // 1916: ypb.Yak.BatchUpdateFingerprintToGroup:output_type -> ypb.DbOperateMessage
-	860,  // 1917: ypb.Yak.GetFingerprintGroupSetByFilter:output_type -> ypb.FingerprintGroups
-	867,  // 1918: ypb.Yak.ExportFingerprint:output_type -> ypb.DataTransferProgress
-	867,  // 1919: ypb.Yak.ImportFingerprint:output_type -> ypb.DataTransferProgress
-	847,  // 1920: ypb.Yak.GetReverseShellProgramList:output_type -> ypb.GetReverseShellProgramListResponse
-	849,  // 1921: ypb.Yak.GenerateReverseShellCommand:output_type -> ypb.GenerateReverseShellCommandResponse
-	887,  // 1922: ypb.Yak.QuerySyntaxFlowRule:output_type -> ypb.QuerySyntaxFlowRuleResponse
-	850,  // 1923: ypb.Yak.CreateSyntaxFlowRule:output_type -> ypb.DbOperateMessage
-	884,  // 1924: ypb.Yak.CreateSyntaxFlowRuleEx:output_type -> ypb.CreateSyntaxFlowRuleResponse
-	850,  // 1925: ypb.Yak.UpdateSyntaxFlowRule:output_type -> ypb.DbOperateMessage
-	886,  // 1926: ypb.Yak.UpdateSyntaxFlowRuleEx:output_type -> ypb.UpdateSyntaxFlowRuleResponse
-	850,  // 1927: ypb.Yak.DeleteSyntaxFlowRule:output_type -> ypb.DbOperateMessage
-	890,  // 1928: ypb.Yak.CheckSyntaxFlowRuleUpdate:output_type -> ypb.CheckSyntaxFlowRuleUpdateResponse
-	892,  // 1929: ypb.Yak.ApplySyntaxFlowRuleUpdate:output_type -> ypb.ApplySyntaxFlowRuleUpdateResponse
-	896,  // 1930: ypb.Yak.QuerySyntaxFlowRuleGroup:output_type -> ypb.QuerySyntaxFlowRuleGroupResponse
-	850,  // 1931: ypb.Yak.DeleteSyntaxFlowRuleGroup:output_type -> ypb.DbOperateMessage
-	850,  // 1932: ypb.Yak.CreateSyntaxFlowRuleGroup:output_type -> ypb.DbOperateMessage
-	850,  // 1933: ypb.Yak.UpdateSyntaxFlowRuleGroup:output_type -> ypb.DbOperateMessage
-	850,  // 1934: ypb.Yak.UpdateSyntaxFlowRuleAndGroup:output_type -> ypb.DbOperateMessage
-	901,  // 1935: ypb.Yak.QuerySyntaxFlowSameGroup:output_type -> ypb.QuerySyntaxFlowSameGroupResponse
-	904,  // 1936: ypb.Yak.SyntaxFlowRuleToOnline:output_type -> ypb.SyntaxFlowRuleOnlineProgress
-	904,  // 1937: ypb.Yak.DownloadSyntaxFlowRule:output_type -> ypb.SyntaxFlowRuleOnlineProgress
-	912,  // 1938: ypb.Yak.SyntaxFlowScan:output_type -> ypb.SyntaxFlowScanResponse
-	909,  // 1939: ypb.Yak.QuerySyntaxFlowScanTask:output_type -> ypb.QuerySyntaxFlowScanTaskResponse
-	850,  // 1940: ypb.Yak.DeleteSyntaxFlowScanTask:output_type -> ypb.DbOperateMessage
-	916,  // 1941: ypb.Yak.QuerySyntaxFlowResult:output_type -> ypb.QuerySyntaxFlowResultResponse
-	919,  // 1942: ypb.Yak.DeleteSyntaxFlowResult:output_type -> ypb.DeleteSyntaxFlowResultResponse
-	882,  // 1943: ypb.Yak.QuerySSAPrograms:output_type -> ypb.QuerySSAProgramResponse
-	850,  // 1944: ypb.Yak.UpdateSSAProgram:output_type -> ypb.DbOperateMessage
-	850,  // 1945: ypb.Yak.DeleteSSAPrograms:output_type -> ypb.DbOperateMessage
-	933,  // 1946: ypb.Yak.QuerySSARisks:output_type -> ypb.QuerySSARisksResponse
-	935,  // 1947: ypb.Yak.QueryNewSSARisks:output_type -> ypb.QueryNewSSARisksResponse
-	850,  // 1948: ypb.Yak.DeleteSSARisks:output_type -> ypb.DbOperateMessage
-	850,  // 1949: ypb.Yak.UpdateSSARiskTags:output_type -> ypb.DbOperateMessage
-	939,  // 1950: ypb.Yak.GetSSARiskFieldGroup:output_type -> ypb.SSARiskFieldGroupResponse
-	939,  // 1951: ypb.Yak.GetSSARiskFieldGroupEx:output_type -> ypb.SSARiskFieldGroupResponse
-	941,  // 1952: ypb.Yak.NewSSARiskRead:output_type -> ypb.NewSSARiskReadResponse
-	943,  // 1953: ypb.Yak.ExportSSARisk:output_type -> ypb.ExportSSARiskResponse
-	945,  // 1954: ypb.Yak.ImportSSARisk:output_type -> ypb.ImportSSARiskResponse
-	876,  // 1955: ypb.Yak.SSARiskDiff:output_type -> ypb.SSARiskDiffResponse
-	950,  // 1956: ypb.Yak.CreateSSARiskDisposals:output_type -> ypb.CreateSSARiskDisposalsResponse
-	952,  // 1957: ypb.Yak.QuerySSARiskDisposals:output_type -> ypb.QuerySSARiskDisposalsResponse
-	954,  // 1958: ypb.Yak.UpdateSSARiskDisposals:output_type -> ypb.UpdateSSARiskDisposalsResponse
-	956,  // 1959: ypb.Yak.DeleteSSARiskDisposals:output_type -> ypb.DeleteSSARiskDisposalsResponse
-	958,  // 1960: ypb.Yak.GetSSARiskDisposal:output_type -> ypb.GetSSARiskDisposalResponse
-	9,    // 1961: ypb.Yak.SSARiskFeedbackToOnline:output_type -> ypb.Empty
-	1041, // 1962: ypb.Yak.GenerateSSAReport:output_type -> ypb.GenerateSSAReportResponse
-	1048, // 1963: ypb.Yak.CreateSSAProject:output_type -> ypb.CreateSSAProjectResponse
-	1050, // 1964: ypb.Yak.UpdateSSAProject:output_type -> ypb.UpdateSSAProjectResponse
-	1052, // 1965: ypb.Yak.DeleteSSAProject:output_type -> ypb.DeleteSSAProjectResponse
-	1054, // 1966: ypb.Yak.QuerySSAProject:output_type -> ypb.QuerySSAProjectResponse
-	1056, // 1967: ypb.Yak.MigrateSSAProject:output_type -> ypb.MigrateSSAProjectResponse
-	1063, // 1968: ypb.Yak.GetSSAWorkbenchDashboard:output_type -> ypb.GetSSAWorkbenchDashboardResponse
-	921,  // 1969: ypb.Yak.GetAllPluginEnv:output_type -> ypb.PluginEnvData
-	921,  // 1970: ypb.Yak.QueryPluginEnv:output_type -> ypb.PluginEnvData
-	9,    // 1971: ypb.Yak.CreatePluginEnv:output_type -> ypb.Empty
-	9,    // 1972: ypb.Yak.SetPluginEnv:output_type -> ypb.Empty
-	9,    // 1973: ypb.Yak.DeletePluginEnv:output_type -> ypb.Empty
-	924,  // 1974: ypb.Yak.GetAllFuzztagInfo:output_type -> ypb.GetAllFuzztagInfoResponse
-	928,  // 1975: ypb.Yak.GenerateFuzztag:output_type -> ypb.GenerateFuzztagResponse
-	961,  // 1976: ypb.Yak.ExportSyntaxFlows:output_type -> ypb.SyntaxflowsProgress
-	961,  // 1977: ypb.Yak.ImportSyntaxFlows:output_type -> ypb.SyntaxflowsProgress
-	966,  // 1978: ypb.Yak.CreateHotPatchTemplate:output_type -> ypb.CreateHotPatchTemplateResponse
-	967,  // 1979: ypb.Yak.DeleteHotPatchTemplate:output_type -> ypb.DeleteHotPatchTemplateResponse
-	968,  // 1980: ypb.Yak.UpdateHotPatchTemplate:output_type -> ypb.UpdateHotPatchTemplateResponse
-	969,  // 1981: ypb.Yak.QueryHotPatchTemplate:output_type -> ypb.QueryHotPatchTemplateResponse
-	971,  // 1982: ypb.Yak.QueryHotPatchTemplateList:output_type -> ypb.QueryHotPatchTemplateListResponse
-	972,  // 1983: ypb.Yak.GetHotPatchTemplateTags:output_type -> ypb.GetHotPatchTemplateTagsResponse
-	974,  // 1984: ypb.Yak.GetGlobalHotPatchConfig:output_type -> ypb.GlobalHotPatchConfig
-	974,  // 1985: ypb.Yak.SetGlobalHotPatchConfig:output_type -> ypb.GlobalHotPatchConfig
-	974,  // 1986: ypb.Yak.ResetGlobalHotPatchConfig:output_type -> ypb.GlobalHotPatchConfig
-	977,  // 1987: ypb.Yak.GroupTableColumn:output_type -> ypb.GroupTableColumnResponse
-	9,    // 1988: ypb.Yak.UploadHotPatchTemplateToOnline:output_type -> ypb.Empty
-	9,    // 1989: ypb.Yak.DownloadHotPatchTemplate:output_type -> ypb.Empty
-	795,  // 1990: ypb.Yak.ExportHotPatchTemplateStream:output_type -> ypb.ExecResult
-	795,  // 1991: ypb.Yak.ImportHotPatchTemplateStream:output_type -> ypb.ExecResult
-	775,  // 1992: ypb.Yak.SetMITMHijackFilter:output_type -> ypb.SetMITMFilterResponse
-	774,  // 1993: ypb.Yak.GetMITMHijackFilter:output_type -> ypb.SetMITMFilterRequest
-	774,  // 1994: ypb.Yak.ResetMITMHijackFilter:output_type -> ypb.SetMITMFilterRequest
-	983,  // 1995: ypb.Yak.ExportHTTPFlowStream:output_type -> ypb.ExportHTTPFlowStreamResponse
-	985,  // 1996: ypb.Yak.ImportHTTPFlowStream:output_type -> ypb.ImportHTTPFlowStreamResponse
-	990,  // 1997: ypb.Yak.CreateNote:output_type -> ypb.CreateNoteResponse
-	850,  // 1998: ypb.Yak.UpdateNote:output_type -> ypb.DbOperateMessage
-	850,  // 1999: ypb.Yak.DeleteNote:output_type -> ypb.DbOperateMessage
-	994,  // 2000: ypb.Yak.QueryNote:output_type -> ypb.QueryNoteResponse
-	996,  // 2001: ypb.Yak.SearchNoteContent:output_type -> ypb.SearchNoteContentResponse
-	998,  // 2002: ypb.Yak.ImportNote:output_type -> ypb.ImportNoteResponse
-	1000, // 2003: ypb.Yak.ExportNote:output_type -> ypb.ExportNoteResponse
-	150,  // 2004: ypb.Yak.StartAIReAct:output_type -> ypb.AIOutputEvent
-	1107, // 2005: ypb.Yak.ReadAIImage:output_type -> ypb.AIImageResponse
-	150,  // 2006: ypb.Yak.StartAITask:output_type -> ypb.AIOutputEvent
-	165,  // 2007: ypb.Yak.QueryAITask:output_type -> ypb.AITaskQueryResponse
-	850,  // 2008: ypb.Yak.DeleteAITask:output_type -> ypb.DbOperateMessage
-	162,  // 2009: ypb.Yak.QueryAIEvent:output_type -> ypb.AIEventQueryResponse
-	850,  // 2010: ypb.Yak.DeleteAIEvent:output_type -> ypb.DbOperateMessage
-	173,  // 2011: ypb.Yak.QueryAISession:output_type -> ypb.QueryAISessionResponse
-	176,  // 2012: ypb.Yak.QueryAICommandRuleHit:output_type -> ypb.QueryAICommandRuleHitResponse
-	850,  // 2013: ypb.Yak.UpdateAISessionTitle:output_type -> ypb.DbOperateMessage
-	850,  // 2014: ypb.Yak.UpdateAISessionIMMeta:output_type -> ypb.DbOperateMessage
-	850,  // 2015: ypb.Yak.DeleteAISession:output_type -> ypb.DbOperateMessage
-	168,  // 2016: ypb.Yak.GetRandomAIMaterials:output_type -> ypb.GetRandomAIMaterialsResponse
-	207,  // 2017: ypb.Yak.ExportAILogs:output_type -> ypb.ExportAILogsResponse
-	184,  // 2018: ypb.Yak.CreateAIReActSchedule:output_type -> ypb.AIReActSchedule
-	184,  // 2019: ypb.Yak.UpdateAIReActSchedule:output_type -> ypb.AIReActSchedule
-	850,  // 2020: ypb.Yak.DeleteAIReActSchedule:output_type -> ypb.DbOperateMessage
-	184,  // 2021: ypb.Yak.GetAIReActSchedule:output_type -> ypb.AIReActSchedule
-	191,  // 2022: ypb.Yak.QueryAIReActSchedules:output_type -> ypb.QueryAIReActSchedulesResponse
-	184,  // 2023: ypb.Yak.SetAIReActScheduleEnabled:output_type -> ypb.AIReActSchedule
-	194,  // 2024: ypb.Yak.PreviewAIReActScheduleTimes:output_type -> ypb.PreviewAIReActScheduleTimesResponse
-	9,    // 2025: ypb.Yak.RunAIReActScheduleNow:output_type -> ypb.Empty
-	9,    // 2026: ypb.Yak.CreateAIMemoryEntity:output_type -> ypb.Empty
-	850,  // 2027: ypb.Yak.UpdateAIMemoryEntity:output_type -> ypb.DbOperateMessage
-	850,  // 2028: ypb.Yak.DeleteAIMemoryEntity:output_type -> ypb.DbOperateMessage
-	211,  // 2029: ypb.Yak.GetAIMemoryEntity:output_type -> ypb.AIMemoryEntity
-	214,  // 2030: ypb.Yak.QueryAIMemoryEntity:output_type -> ypb.QueryAIMemoryEntityResponse
-	218,  // 2031: ypb.Yak.CountAIMemoryEntityTags:output_type -> ypb.CountAIMemoryEntityTagsResponse
-	150,  // 2032: ypb.Yak.StartAITriage:output_type -> ypb.AIOutputEvent
-	850,  // 2033: ypb.Yak.CreateAIForge:output_type -> ypb.DbOperateMessage
-	850,  // 2034: ypb.Yak.UpdateAIForge:output_type -> ypb.DbOperateMessage
-	850,  // 2035: ypb.Yak.DeleteAIForge:output_type -> ypb.DbOperateMessage
-	199,  // 2036: ypb.Yak.QueryAIForge:output_type -> ypb.QueryAIForgeResponse
-	197,  // 2037: ypb.Yak.GetAIForge:output_type -> ypb.AIForge
-	47,   // 2038: ypb.Yak.ExportAIForge:output_type -> ypb.GeneralProgress
-	47,   // 2039: ypb.Yak.ImportAIForge:output_type -> ypb.GeneralProgress
-	205,  // 2040: ypb.Yak.QueryAIFocus:output_type -> ypb.QueryAIFocusResponse
-	220,  // 2041: ypb.Yak.StartMcpServer:output_type -> ypb.StartMcpServerResponse
-	133,  // 2042: ypb.Yak.GetToolSetList:output_type -> ypb.GetToolSetListResponse
-	146,  // 2043: ypb.Yak.GetAIToolList:output_type -> ypb.GetAIToolListResponse
-	1109, // 2044: ypb.Yak.QueryAITool:output_type -> ypb.QueryAIToolResponse
-	850,  // 2045: ypb.Yak.DeleteAITool:output_type -> ypb.DbOperateMessage
-	850,  // 2046: ypb.Yak.SaveAITool:output_type -> ypb.DbOperateMessage
-	139,  // 2047: ypb.Yak.SaveAIToolV2:output_type -> ypb.SaveAIToolV2Response
-	850,  // 2048: ypb.Yak.UpdateAITool:output_type -> ypb.DbOperateMessage
-	143,  // 2049: ypb.Yak.ToggleAIToolFavorite:output_type -> ypb.ToggleAIToolFavoriteResponse
-	137,  // 2050: ypb.Yak.AIToolGenerateMetadata:output_type -> ypb.AIToolGenerateMetadataResponse
-	47,   // 2051: ypb.Yak.ExportAITool:output_type -> ypb.GeneralProgress
-	47,   // 2052: ypb.Yak.ImportAITool:output_type -> ypb.GeneralProgress
-	1017, // 2053: ypb.Yak.IsLlamaServerReady:output_type -> ypb.IsLlamaServerReadyResponse
-	1019, // 2054: ypb.Yak.IsLocalModelReady:output_type -> ypb.IsLocalModelReadyResponse
-	795,  // 2055: ypb.Yak.InstallLlamaServer:output_type -> ypb.ExecResult
-	795,  // 2056: ypb.Yak.StartLocalModel:output_type -> ypb.ExecResult
-	11,   // 2057: ypb.Yak.StopLocalModel:output_type -> ypb.GeneralResponse
-	795,  // 2058: ypb.Yak.DownloadLocalModel:output_type -> ypb.ExecResult
-	1024, // 2059: ypb.Yak.GetSupportedLocalModels:output_type -> ypb.GetSupportedLocalModelsResponse
-	11,   // 2060: ypb.Yak.AddLocalModel:output_type -> ypb.GeneralResponse
-	11,   // 2061: ypb.Yak.DeleteLocalModel:output_type -> ypb.GeneralResponse
-	11,   // 2062: ypb.Yak.UpdateLocalModel:output_type -> ypb.GeneralResponse
-	81,   // 2063: ypb.Yak.GetAllStartedLocalModels:output_type -> ypb.GetAllStartedLocalModelsResponse
-	11,   // 2064: ypb.Yak.ClearAllModels:output_type -> ypb.GeneralResponse
-	131,  // 2065: ypb.Yak.IsSearchVectorDatabaseReady:output_type -> ypb.IsSearchVectorDatabaseReadyResponse
-	795,  // 2066: ypb.Yak.InitSearchVectorDatabase:output_type -> ypb.ExecResult
-	129,  // 2067: ypb.Yak.GetAllVectorStoreCollections:output_type -> ypb.GetAllVectorStoreCollectionsResponse
-	128,  // 2068: ypb.Yak.GetAllVectorStoreCollectionsWithFilter:output_type -> ypb.GetAllVectorStoreCollectionsWithFilterResponse
-	11,   // 2069: ypb.Yak.DeleteSearchVectorDatabase:output_type -> ypb.GeneralResponse
-	11,   // 2070: ypb.Yak.UpdateVectorStoreCollection:output_type -> ypb.GeneralResponse
-	123,  // 2071: ypb.Yak.ListVectorStoreEntries:output_type -> ypb.ListVectorStoreEntriesResponse
-	11,   // 2072: ypb.Yak.CreateVectorStoreEntry:output_type -> ypb.GeneralResponse
-	125,  // 2073: ypb.Yak.GetDocumentByVectorStoreEntryID:output_type -> ypb.GetDocumentByVectorStoreEntryIDResponse
-	89,   // 2074: ypb.Yak.ListThirdPartyBinary:output_type -> ypb.ListThirdPartyBinaryResponse
-	795,  // 2075: ypb.Yak.InstallThirdPartyBinary:output_type -> ypb.ExecResult
-	11,   // 2076: ypb.Yak.UninstallThirdPartyBinary:output_type -> ypb.GeneralResponse
-	93,   // 2077: ypb.Yak.IsThirdPartyBinaryReady:output_type -> ypb.IsThirdPartyBinaryReadyResponse
-	795,  // 2078: ypb.Yak.StartThirdPartyBinary:output_type -> ypb.ExecResult
-	1038, // 2079: ypb.Yak.PluginTrace:output_type -> ypb.PluginTraceResponse
-	99,   // 2080: ypb.Yak.GetKnowledgeBaseNameList:output_type -> ypb.GetKnowledgeBaseNameListResponse
-	104,  // 2081: ypb.Yak.GetKnowledgeBase:output_type -> ypb.GetKnowledgeBaseResponse
-	1112, // 2082: ypb.Yak.QueryKnowledgeBase:output_type -> ypb.QueryKnowledgeBaseResponse
-	101,  // 2083: ypb.Yak.GetKnowledgeBaseTypeList:output_type -> ypb.GetKnowledgeBaseTypeListResponse
-	11,   // 2084: ypb.Yak.DeleteKnowledgeBase:output_type -> ypb.GeneralResponse
-	11,   // 2085: ypb.Yak.CreateKnowledgeBase:output_type -> ypb.GeneralResponse
-	44,   // 2086: ypb.Yak.CreateKnowledgeBaseV2:output_type -> ypb.CreateKnowledgeBaseV2Response
-	11,   // 2087: ypb.Yak.UpdateKnowledgeBase:output_type -> ypb.GeneralResponse
-	11,   // 2088: ypb.Yak.DeleteKnowledgeBaseEntry:output_type -> ypb.GeneralResponse
-	11,   // 2089: ypb.Yak.CreateKnowledgeBaseEntry:output_type -> ypb.GeneralResponse
-	11,   // 2090: ypb.Yak.UpdateKnowledgeBaseEntry:output_type -> ypb.GeneralResponse
-	112,  // 2091: ypb.Yak.SearchKnowledgeBaseEntry:output_type -> ypb.SearchKnowledgeBaseEntryResponse
-	111,  // 2092: ypb.Yak.QueryKnowledgeBaseByAI:output_type -> ypb.QueryKnowledgeBaseByAIResponse
-	11,   // 2093: ypb.Yak.BuildVectorIndexForKnowledgeBase:output_type -> ypb.GeneralResponse
-	11,   // 2094: ypb.Yak.BuildVectorIndexForKnowledgeBaseEntry:output_type -> ypb.GeneralResponse
-	96,   // 2095: ypb.Yak.GenerateQuestionIndexForKnowledgeBase:output_type -> ypb.GenerateQuestionIndexForKnowledgeBaseResponse
-	65,   // 2096: ypb.Yak.ListEntityRepository:output_type -> ypb.ListEntityRepositoryResponse
-	69,   // 2097: ypb.Yak.QueryEntity:output_type -> ypb.QueryEntityResponse
-	850,  // 2098: ypb.Yak.CreateEntity:output_type -> ypb.DbOperateMessage
-	850,  // 2099: ypb.Yak.UpdateEntity:output_type -> ypb.DbOperateMessage
-	850,  // 2100: ypb.Yak.DeleteEntity:output_type -> ypb.DbOperateMessage
-	74,   // 2101: ypb.Yak.QueryRelationship:output_type -> ypb.QueryRelationshipResponse
-	850,  // 2102: ypb.Yak.CreateRelationship:output_type -> ypb.DbOperateMessage
-	850,  // 2103: ypb.Yak.UpdateRelationship:output_type -> ypb.DbOperateMessage
-	850,  // 2104: ypb.Yak.DeleteRelationship:output_type -> ypb.DbOperateMessage
-	77,   // 2105: ypb.Yak.QuerySubERM:output_type -> ypb.QuerySubERMResponse
-	79,   // 2106: ypb.Yak.GenerateERMDot:output_type -> ypb.GenerateERMDotResponse
-	47,   // 2107: ypb.Yak.ExportKnowledgeBase:output_type -> ypb.GeneralProgress
-	47,   // 2108: ypb.Yak.ImportKnowledgeBase:output_type -> ypb.GeneralProgress
-	11,   // 2109: ypb.Yak.AddMCPServer:output_type -> ypb.GeneralResponse
-	11,   // 2110: ypb.Yak.DeleteMCPServer:output_type -> ypb.GeneralResponse
-	11,   // 2111: ypb.Yak.UpdateMCPServer:output_type -> ypb.GeneralResponse
-	58,   // 2112: ypb.Yak.GetAllMCPServers:output_type -> ypb.GetAllMCPServersResponse
-	11,   // 2113: ypb.Yak.UpdateMCPServerToolConfig:output_type -> ypb.GeneralResponse
-	61,   // 2114: ypb.Yak.GetMCPToolList:output_type -> ypb.GetMCPToolListResponse
-	59,   // 2115: ypb.Yak.GetMCPToolDetail:output_type -> ypb.MCPClientToolConfig
-	11,   // 2116: ypb.Yak.SetMCPToolEnabled:output_type -> ypb.GeneralResponse
-	1074, // 2117: ypb.Yak.QueryMCPToolCallHistory:output_type -> ypb.QueryMCPToolCallHistoryResponse
-	1072, // 2118: ypb.Yak.GetMCPToolCallHistoryDetail:output_type -> ypb.MCPToolCallHistory
-	9,    // 2119: ypb.Yak.DeleteMCPToolCallHistory:output_type -> ypb.Empty
-	49,   // 2120: ypb.Yak.RAGCollectionSearch:output_type -> ypb.RAGCollectionSearchResponse
-	795,  // 2121: ypb.Yak.DownloadRAGs:output_type -> ypb.ExecResult
-	21,   // 2122: ypb.Yak.SaveIMBot:output_type -> ypb.SaveIMBotResponse
-	23,   // 2123: ypb.Yak.ListIMBots:output_type -> ypb.ListIMBotResponse
-	25,   // 2124: ypb.Yak.DeleteIMBot:output_type -> ypb.DeleteIMBotResponse
-	27,   // 2125: ypb.Yak.TestIMBot:output_type -> ypb.TestIMBotResponse
-	29,   // 2126: ypb.Yak.StartIMOnboarding:output_type -> ypb.IMOnboardingEvent
-	32,   // 2127: ypb.Yak.StartIMControl:output_type -> ypb.StartIMControlResponse
-	34,   // 2128: ypb.Yak.StopIMControl:output_type -> ypb.StopIMControlResponse
-	36,   // 2129: ypb.Yak.SubscribeIMControlState:output_type -> ypb.IMControlStateEvent
-	41,   // 2130: ypb.Yak.UpdateIMControlConfig:output_type -> ypb.UpdateIMControlConfigResponse
-	1070, // 2131: ypb.Yak.SubscribeHTTPFlows:output_type -> ypb.HTTPFlowLiveEvent
-	1078, // 2132: ypb.Yak.GetAIReActRecommendedSkills:output_type -> ypb.GetAIReActRecommendedSkillsResponse
-	1077, // 2133: ypb.Yak.UpdateAIReActRecommendedSkill:output_type -> ypb.AIReActRecommendedSkill
-	1077, // 2134: ypb.Yak.ResetAIReActRecommendedSkill:output_type -> ypb.AIReActRecommendedSkill
-	1090, // 2135: ypb.Yak.QueryContextMenuActions:output_type -> ypb.QueryContextMenuActionsResponse
-	1091, // 2136: ypb.Yak.SetContextMenuActionBinding:output_type -> ypb.ContextMenuAction
-	1095, // 2137: ypb.Yak.ExecuteContextMenuAction:output_type -> ypb.ContextMenuActionEvent
-	1097, // 2138: ypb.Yak.UploadToTemporaryFile:output_type -> ypb.UploadToTemporaryFileResponse
-	1102, // 2139: ypb.Yak.GetAISessionCurrentResources:output_type -> ypb.GetAISessionCurrentResourcesResponse
-	1118, // 2140: ypb.Yak.GetAIModelContext:output_type -> ypb.AIModelContextResponse
-	1118, // 2141: ypb.Yak.SetAIModelContext:output_type -> ypb.AIModelContextResponse
-	850,  // 2142: ypb.Yak.CreateAIWorkSpace:output_type -> ypb.DbOperateMessage
-	850,  // 2143: ypb.Yak.UpdateAIWorkSpace:output_type -> ypb.DbOperateMessage
-	850,  // 2144: ypb.Yak.DeleteAIWorkSpace:output_type -> ypb.DbOperateMessage
-	1145, // 2145: ypb.Yak.QueryAIWorkSpace:output_type -> ypb.QueryAIWorkSpaceResponse
-	1458, // [1458:2146] is the sub-list for method output_type
-	770,  // [770:1458] is the sub-list for method input_type
-	770,  // [770:770] is the sub-list for extension type_name
-	770,  // [770:770] is the sub-list for extension extendee
-	0,    // [0:770] is the sub-list for field type_name
+	1003, // 641: ypb.ListAiModelResponse.Models:type_name -> ypb.ListAiModelItem
+	271,  // 642: ypb.AIConfigHealthCheckRequest.Config:type_name -> ypb.ThirdPartyApplicationConfig
+	271,  // 643: ypb.AIConfigHealthCheckResponse.RecommendConfig:type_name -> ypb.ThirdPartyApplicationConfig
+	271,  // 644: ypb.ProbeReasoningEffortRequest.Config:type_name -> ypb.ThirdPartyApplicationConfig
+	271,  // 645: ypb.AIProvider.Config:type_name -> ypb.ThirdPartyApplicationConfig
+	1009, // 646: ypb.QueryAIProvidersRequest.Filter:type_name -> ypb.AIProviderFilter
+	734,  // 647: ypb.QueryAIProvidersRequest.Pagination:type_name -> ypb.Paging
+	734,  // 648: ypb.QueryAIProvidersResponse.Pagination:type_name -> ypb.Paging
+	1008, // 649: ypb.QueryAIProvidersResponse.Providers:type_name -> ypb.AIProvider
+	1008, // 650: ypb.ListAIProvidersResponse.Providers:type_name -> ypb.AIProvider
+	1008, // 651: ypb.UpsertAIProviderRequest.Provider:type_name -> ypb.AIProvider
+	1008, // 652: ypb.UpsertAIProviderResponse.Provider:type_name -> ypb.AIProvider
+	271,  // 653: ypb.AIModelConfig.Provider:type_name -> ypb.ThirdPartyApplicationConfig
+	726,  // 654: ypb.AIModelConfig.ExtraParams:type_name -> ypb.KVPair
+	1016, // 655: ypb.AIGlobalConfig.IntelligentModels:type_name -> ypb.AIModelConfig
+	1016, // 656: ypb.AIGlobalConfig.LightweightModels:type_name -> ypb.AIModelConfig
+	1016, // 657: ypb.AIGlobalConfig.VisionModels:type_name -> ypb.AIModelConfig
+	87,   // 658: ypb.LocalModelConfig.Status:type_name -> ypb.LocalModelStatus
+	1024, // 659: ypb.GetSupportedLocalModelsResponse.Models:type_name -> ypb.LocalModelConfig
+	1026, // 660: ypb.WatchProcessRequest.StartParams:type_name -> ypb.WatchProcessStartParams
+	1028, // 661: ypb.WatchProcessResponse.Process:type_name -> ypb.ProcessInfo
+	1029, // 662: ypb.WatchProcessResponse.Connections:type_name -> ypb.ConnectionInfo
+	779,  // 663: ypb.MITMV2Request.Certificates:type_name -> ypb.Certificate
+	726,  // 664: ypb.MITMV2Request.hosts:type_name -> ypb.KVPair
+	726,  // 665: ypb.MITMV2Request.HostsMapping:type_name -> ypb.KVPair
+	778,  // 666: ypb.MITMV2Request.FilterData:type_name -> ypb.MITMFilterData
+	778,  // 667: ypb.MITMV2Request.HijackFilterData:type_name -> ypb.MITMFilterData
+	781,  // 668: ypb.MITMV2Request.Replacers:type_name -> ypb.MITMContentReplacer
+	793,  // 669: ypb.MITMV2Request.YakScriptParams:type_name -> ypb.ExecParamItem
+	782,  // 670: ypb.MITMV2Request.RemoveHookParams:type_name -> ypb.RemoveHookParams
+	1033, // 671: ypb.MITMV2Request.ManualHijackMessage:type_name -> ypb.SingleManualHijackControlMessage
+	726,  // 672: ypb.MITMV2Request.SNIMapping:type_name -> ypb.KVPair
+	778,  // 673: ypb.MITMV2Response.FilterData:type_name -> ypb.MITMFilterData
+	781,  // 674: ypb.MITMV2Response.Replacers:type_name -> ypb.MITMContentReplacer
+	795,  // 675: ypb.MITMV2Response.Message:type_name -> ypb.ExecResult
+	785,  // 676: ypb.MITMV2Response.Hooks:type_name -> ypb.YakScriptHooks
+	1034, // 677: ypb.MITMV2Response.ManualHijackList:type_name -> ypb.SingleManualHijackInfoMessage
+	1082, // 678: ypb.MITMV2Response.PipelineStats:type_name -> ypb.MITMPipelineStats
+	784,  // 679: ypb.SingleManualHijackInfoMessage.TraceInfo:type_name -> ypb.TraceInfo
+	4,    // 680: ypb.SingleManualHijackInfoMessage.HijackTaskSource:type_name -> ypb.MITMHijackTaskSource
+	465,  // 681: ypb.QueryMITMReplacerRulesResponse.Rules:type_name -> ypb.MITMContentReplacers
+	1037, // 682: ypb.PluginTraceResponse.Traces:type_name -> ypb.PluginExecutionTrace
+	1040, // 683: ypb.PluginTraceResponse.Stats:type_name -> ypb.PluginTraceStats
+	931,  // 684: ypb.GenerateSSAReportRequest.Filter:type_name -> ypb.SSARisksFilter
+	1044, // 685: ypb.SSAProject.CompileConfig:type_name -> ypb.SSAProjectCompileConfig
+	1045, // 686: ypb.SSAProject.ScanConfig:type_name -> ypb.SSAProjectScanConfig
+	1046, // 687: ypb.SSAProject.RuleConfig:type_name -> ypb.SSAProjectScanRuleConfig
+	872,  // 688: ypb.SSAProjectScanRuleConfig.RuleFilter:type_name -> ypb.SyntaxFlowRuleFilter
+	1043, // 689: ypb.CreateSSAProjectRequest.Project:type_name -> ypb.SSAProject
+	1043, // 690: ypb.CreateSSAProjectResponse.Project:type_name -> ypb.SSAProject
+	850,  // 691: ypb.CreateSSAProjectResponse.Message:type_name -> ypb.DbOperateMessage
+	1043, // 692: ypb.UpdateSSAProjectRequest.Project:type_name -> ypb.SSAProject
+	1043, // 693: ypb.UpdateSSAProjectResponse.Project:type_name -> ypb.SSAProject
+	850,  // 694: ypb.UpdateSSAProjectResponse.Message:type_name -> ypb.DbOperateMessage
+	1047, // 695: ypb.DeleteSSAProjectRequest.Filter:type_name -> ypb.SSAProjectFilter
+	850,  // 696: ypb.DeleteSSAProjectResponse.Message:type_name -> ypb.DbOperateMessage
+	1047, // 697: ypb.QuerySSAProjectRequest.Filter:type_name -> ypb.SSAProjectFilter
+	734,  // 698: ypb.QuerySSAProjectRequest.Pagination:type_name -> ypb.Paging
+	1043, // 699: ypb.QuerySSAProjectResponse.Projects:type_name -> ypb.SSAProject
+	734,  // 700: ypb.QuerySSAProjectResponse.Pagination:type_name -> ypb.Paging
+	931,  // 701: ypb.GetSSAWorkbenchDashboardRequest.RiskFilter:type_name -> ypb.SSARisksFilter
+	872,  // 702: ypb.GetSSAWorkbenchDashboardRequest.RuleFilter:type_name -> ypb.SyntaxFlowRuleFilter
+	1059, // 703: ypb.GetSSAWorkbenchDashboardResponse.Summary:type_name -> ypb.SSAWorkbenchSummary
+	1060, // 704: ypb.GetSSAWorkbenchDashboardResponse.RiskOverview:type_name -> ypb.SSAWorkbenchRiskLevelItem
+	1061, // 705: ypb.GetSSAWorkbenchDashboardResponse.RiskDistribution:type_name -> ypb.SSAWorkbenchRiskTypeItem
+	1062, // 706: ypb.GetSSAWorkbenchDashboardResponse.TopRuleHits:type_name -> ypb.SSAWorkbenchRuleHitItem
+	1063, // 707: ypb.GetSSAWorkbenchDashboardResponse.RecentProjects:type_name -> ypb.SSAWorkbenchRecentProject
+	1065, // 708: ypb.QueryHTTPFlowSystemTiming.FlowTimings:type_name -> ypb.HTTPFlowSystemTiming
+	1067, // 709: ypb.SubscribeHTTPFlowsRequest.Filter:type_name -> ypb.HTTPFlowLiveFilter
+	6,    // 710: ypb.HTTPFlowLiveGap.Reason:type_name -> ypb.HTTPFlowLiveGapReason
+	5,    // 711: ypb.HTTPFlowLiveEvent.Type:type_name -> ypb.HTTPFlowLiveEventType
+	1069, // 712: ypb.HTTPFlowLiveEvent.Flow:type_name -> ypb.HTTPFlowLiveSummary
+	1070, // 713: ypb.HTTPFlowLiveEvent.Gap:type_name -> ypb.HTTPFlowLiveGap
+	734,  // 714: ypb.QueryMCPToolCallHistoryRequest.Pagination:type_name -> ypb.Paging
+	1074, // 715: ypb.QueryMCPToolCallHistoryResponse.Histories:type_name -> ypb.MCPToolCallHistorySummary
+	734,  // 716: ypb.QueryMCPToolCallHistoryResponse.Pagination:type_name -> ypb.Paging
+	1078, // 717: ypb.GetAIReActRecommendedSkillsResponse.Data:type_name -> ypb.AIReActRecommendedSkill
+	1083, // 718: ypb.MITMPipelineStats.Diagnostics:type_name -> ypb.MITMPipelineDiagnostics
+	1084, // 719: ypb.MITMPipelineDiagnostics.HTTPStages:type_name -> ypb.MITMStageStats
+	1087, // 720: ypb.GetMITMDiagnosticsResponse.Storage:type_name -> ypb.MITMStorageSample
+	1088, // 721: ypb.GetMITMDiagnosticsResponse.Traces:type_name -> ypb.MITMTraceEntry
+	1088, // 722: ypb.GetMITMDiagnosticsResponse.Detail:type_name -> ypb.MITMTraceEntry
+	1089, // 723: ypb.MITMTraceEntry.Spans:type_name -> ypb.MITMTraceSpan
+	1092, // 724: ypb.QueryContextMenuActionsResponse.Actions:type_name -> ypb.ContextMenuAction
+	657,  // 725: ypb.ContextMenuAction.Params:type_name -> ypb.YakScriptParam
+	793,  // 726: ypb.ExecuteContextMenuActionRequest.Params:type_name -> ypb.ExecParamItem
+	795,  // 727: ypb.ContextMenuActionEvent.Result:type_name -> ypb.ExecResult
+	1095, // 728: ypb.ContextMenuActionEvent.PacketResult:type_name -> ypb.ContextMenuPacketActionResult
+	1101, // 729: ypb.GetAISessionCurrentResourcesResponse.TaskResources:type_name -> ypb.AISessionTaskResourceInfo
+	1101, // 730: ypb.GetAISessionCurrentResourcesResponse.SessionResources:type_name -> ypb.AISessionTaskResourceInfo
+	724,  // 731: ypb.HTTPPreviewResourceRequest.Network:type_name -> ypb.FuzzerRequest
+	144,  // 732: ypb.QueryAIToolRequest.Filter:type_name -> ypb.AIToolFilter
+	734,  // 733: ypb.QueryAIToolRequest.Pagination:type_name -> ypb.Paging
+	734,  // 734: ypb.QueryAIToolResponse.Pagination:type_name -> ypb.Paging
+	145,  // 735: ypb.QueryAIToolResponse.Data:type_name -> ypb.AITool
+	1111, // 736: ypb.QueryKnowledgeBaseRequest.Filter:type_name -> ypb.KnowledgeBaseFilter
+	734,  // 737: ypb.QueryKnowledgeBaseRequest.Pagination:type_name -> ypb.Paging
+	734,  // 738: ypb.QueryKnowledgeBaseResponse.Pagination:type_name -> ypb.Paging
+	103,  // 739: ypb.QueryKnowledgeBaseResponse.Data:type_name -> ypb.KnowledgeBaseInfo
+	7,    // 740: ypb.AIGoalTimePatch.Action:type_name -> ypb.AIGoalTimeAction
+	271,  // 741: ypb.ProbeModelVisionRequest.Config:type_name -> ypb.ThirdPartyApplicationConfig
+	1016, // 742: ypb.GetAIModelContextRequest.Config:type_name -> ypb.AIModelConfig
+	1016, // 743: ypb.SetAIModelContextRequest.Config:type_name -> ypb.AIModelConfig
+	1120, // 744: ypb.ImportPCAPFileResponse.Database:type_name -> ypb.PCAPDatabase
+	1123, // 745: ypb.QueryPCAPDatabaseRequest.Filter:type_name -> ypb.PCAPDatabaseFilter
+	734,  // 746: ypb.QueryPCAPDatabaseRequest.Pagination:type_name -> ypb.Paging
+	734,  // 747: ypb.QueryPCAPDatabaseResponse.Pagination:type_name -> ypb.Paging
+	1120, // 748: ypb.QueryPCAPDatabaseResponse.Data:type_name -> ypb.PCAPDatabase
+	1126, // 749: ypb.QueryPCAPPacketsRequest.Filter:type_name -> ypb.PCAPPacketsFilter
+	734,  // 750: ypb.QueryPCAPPacketsRequest.Pagination:type_name -> ypb.Paging
+	734,  // 751: ypb.QueryPCAPPacketsResponse.Pagination:type_name -> ypb.Paging
+	1127, // 752: ypb.QueryPCAPPacketsResponse.Data:type_name -> ypb.PCAPPacketSummary
+	1131, // 753: ypb.PCAPFieldNode.Children:type_name -> ypb.PCAPFieldNode
+	1130, // 754: ypb.PCAPFieldNode.Ranges:type_name -> ypb.PCAPFieldRange
+	1131, // 755: ypb.PCAPMessageDetail.Nodes:type_name -> ypb.PCAPFieldNode
+	1127, // 756: ypb.PCAPPacketDetail.Packet:type_name -> ypb.PCAPPacketSummary
+	1131, // 757: ypb.PCAPPacketDetail.Nodes:type_name -> ypb.PCAPFieldNode
+	1133, // 758: ypb.PCAPPacketDetail.Messages:type_name -> ypb.PCAPMessageDetail
+	1134, // 759: ypb.PCAPPacketDetail.RelatedMessages:type_name -> ypb.PCAPRelatedMessage
+	1132, // 760: ypb.PCAPPacketDetail.ByteSources:type_name -> ypb.PCAPByteSource
+	850,  // 761: ypb.DeletePCAPDatabaseResponse.Message:type_name -> ypb.DbOperateMessage
+	734,  // 762: ypb.QueryAIWorkSpaceRequest.Pagination:type_name -> ypb.Paging
+	1144, // 763: ypb.QueryAIWorkSpaceRequest.Filter:type_name -> ypb.AIWorkSpaceFilter
+	734,  // 764: ypb.QueryAIWorkSpaceResponse.Pagination:type_name -> ypb.Paging
+	1143, // 765: ypb.QueryAIWorkSpaceResponse.Data:type_name -> ypb.AIWorkSpace
+	1144, // 766: ypb.DeleteAIWorkSpaceRequest.Filter:type_name -> ypb.AIWorkSpaceFilter
+	464,  // 767: ypb.ExtractDataToFileRequest.DataEntry.value:type_name -> ypb.ExtractableData
+	493,  // 768: ypb.YsoClassGeneraterOptionsWithVerbose.BindOptionsEntry.value:type_name -> ypb.YsoClassOptionsResponseWithVerbose
+	870,  // 769: ypb.SyntaxFlowRule.AlertMsgEntry.value:type_name -> ypb.AlertMessage
+	870,  // 770: ypb.SyntaxFlowRuleInput.AlertMsgEntry.value:type_name -> ypb.AlertMessage
+	9,    // 771: ypb.Yak.Version:input_type -> ypb.Empty
+	811,  // 772: ypb.Yak.YakVersionAtLeast:input_type -> ypb.YakVersionAtLeastRequest
+	787,  // 773: ypb.Yak.Echo:input_type -> ypb.EchoRequest
+	789,  // 774: ypb.Yak.Handshake:input_type -> ypb.HandshakeRequest
+	9,    // 775: ypb.Yak.VerifySystemCertificate:input_type -> ypb.Empty
+	9,    // 776: ypb.Yak.InstallMITMCertificate:input_type -> ypb.Empty
+	776,  // 777: ypb.Yak.MITM:input_type -> ypb.MITMRequest
+	774,  // 778: ypb.Yak.SetMITMFilter:input_type -> ypb.SetMITMFilterRequest
+	9,    // 779: ypb.Yak.GetMITMFilter:input_type -> ypb.Empty
+	9,    // 780: ypb.Yak.ResetMITMFilter:input_type -> ypb.Empty
+	9,    // 781: ypb.Yak.DownloadMITMCert:input_type -> ypb.Empty
+	9,    // 782: ypb.Yak.DownloadMITMGMCert:input_type -> ypb.Empty
+	1027, // 783: ypb.Yak.WatchProcessConnection:input_type -> ypb.WatchProcessRequest
+	1031, // 784: ypb.Yak.MITMV2:input_type -> ypb.MITMV2Request
+	1085, // 785: ypb.Yak.GetMITMDiagnostics:input_type -> ypb.GetMITMDiagnosticsRequest
+	791,  // 786: ypb.Yak.OpenPort:input_type -> ypb.Input
+	794,  // 787: ypb.Yak.Exec:input_type -> ypb.ExecRequest
+	698,  // 788: ypb.Yak.QueryExecHistory:input_type -> ypb.ExecHistoryRequest
+	9,    // 789: ypb.Yak.RemoveExecHistory:input_type -> ypb.Empty
+	701,  // 790: ypb.Yak.SavePluginExecutionHistory:input_type -> ypb.SavePluginExecutionHistoryRequest
+	9,    // 791: ypb.Yak.GetPluginExecutionUsageRanking:input_type -> ypb.Empty
+	9,    // 792: ypb.Yak.LoadNucleiTemplates:input_type -> ypb.Empty
+	9,    // 793: ypb.Yak.AutoUpdateYakModule:input_type -> ypb.Empty
+	794,  // 794: ypb.Yak.ExecYakScript:input_type -> ypb.ExecRequest
+	13,   // 795: ypb.Yak.ExecBatchYakScript:input_type -> ypb.ExecBatchYakScriptRequest
+	9,    // 796: ypb.Yak.GetExecBatchYakScriptUnfinishedTask:input_type -> ypb.Empty
+	430,  // 797: ypb.Yak.GetExecBatchYakScriptUnfinishedTaskByUid:input_type -> ypb.GetExecBatchYakScriptUnfinishedTaskByUidRequest
+	430,  // 798: ypb.Yak.PopExecBatchYakScriptUnfinishedTaskByUid:input_type -> ypb.GetExecBatchYakScriptUnfinishedTaskByUidRequest
+	431,  // 799: ypb.Yak.RecoverExecBatchYakScriptUnfinishedTask:input_type -> ypb.RecoverExecBatchYakScriptUnfinishedTaskRequest
+	654,  // 800: ypb.Yak.QueryYakScript:input_type -> ypb.QueryYakScriptRequest
+	654,  // 801: ypb.Yak.QueryYakScriptByYakScriptName:input_type -> ypb.QueryYakScriptRequest
+	658,  // 802: ypb.Yak.SaveYakScript:input_type -> ypb.YakScript
+	12,   // 803: ypb.Yak.DeleteYakScript:input_type -> ypb.DeleteYakScriptRequest
+	15,   // 804: ypb.Yak.GetYakScriptById:input_type -> ypb.GetYakScriptByIdRequest
+	16,   // 805: ypb.Yak.GetYakScriptByName:input_type -> ypb.GetYakScriptByNameRequest
+	17,   // 806: ypb.Yak.GetYakScriptByOnlineID:input_type -> ypb.GetYakScriptByOnlineIDRequest
+	12,   // 807: ypb.Yak.IgnoreYakScript:input_type -> ypb.DeleteYakScriptRequest
+	12,   // 808: ypb.Yak.UnIgnoreYakScript:input_type -> ypb.DeleteYakScriptRequest
+	591,  // 809: ypb.Yak.ExportYakScript:input_type -> ypb.ExportYakScriptRequest
+	592,  // 810: ypb.Yak.ExportYakScriptStream:input_type -> ypb.ExportYakScriptStreamRequest
+	593,  // 811: ypb.Yak.ImportYakScriptStream:input_type -> ypb.ImportYakScriptStreamRequest
+	514,  // 812: ypb.Yak.ExecutePacketYakScript:input_type -> ypb.ExecutePacketYakScriptParams
+	515,  // 813: ypb.Yak.ExecuteBatchPacketYakScript:input_type -> ypb.ExecuteBatchPacketYakScriptParams
+	9,    // 814: ypb.Yak.GetYakScriptTags:input_type -> ypb.Empty
+	452,  // 815: ypb.Yak.QueryYakScriptLocalAndUser:input_type -> ypb.QueryYakScriptLocalAndUserRequest
+	454,  // 816: ypb.Yak.QueryYakScriptByOnlineGroup:input_type -> ypb.QueryYakScriptByOnlineGroupRequest
+	9,    // 817: ypb.Yak.QueryYakScriptLocalAll:input_type -> ypb.Empty
+	455,  // 818: ypb.Yak.QueryYakScriptByNames:input_type -> ypb.QueryYakScriptByNamesRequest
+	456,  // 819: ypb.Yak.QueryYakScriptByIsCore:input_type -> ypb.QueryYakScriptByIsCoreRequest
+	459,  // 820: ypb.Yak.QueryYakScriptRiskDetailByCWE:input_type -> ypb.QueryYakScriptRiskDetailByCWERequest
+	9,    // 821: ypb.Yak.YakScriptRiskTypeList:input_type -> ypb.Empty
+	660,  // 822: ypb.Yak.SaveNewYakScript:input_type -> ypb.SaveNewYakScriptRequest
+	661,  // 823: ypb.Yak.SaveYakScriptToOnline:input_type -> ypb.SaveYakScriptToOnlineRequest
+	664,  // 824: ypb.Yak.ExportLocalYakScript:input_type -> ypb.ExportLocalYakScriptRequest
+	664,  // 825: ypb.Yak.ExportLocalYakScriptStream:input_type -> ypb.ExportLocalYakScriptRequest
+	667,  // 826: ypb.Yak.ImportYakScript:input_type -> ypb.ImportYakScriptRequest
+	669,  // 827: ypb.Yak.SetYakScriptSkipUpdate:input_type -> ypb.SetYakScriptSkipUpdateRequest
+	654,  // 828: ypb.Yak.QueryYakScriptSkipUpdate:input_type -> ypb.QueryYakScriptRequest
+	671,  // 829: ypb.Yak.QueryYakScriptGroup:input_type -> ypb.QueryYakScriptGroupRequest
+	674,  // 830: ypb.Yak.SaveYakScriptGroup:input_type -> ypb.SaveYakScriptGroupRequest
+	675,  // 831: ypb.Yak.RenameYakScriptGroup:input_type -> ypb.RenameYakScriptGroupRequest
+	676,  // 832: ypb.Yak.DeleteYakScriptGroup:input_type -> ypb.DeleteYakScriptGroupRequest
+	654,  // 833: ypb.Yak.GetYakScriptGroup:input_type -> ypb.QueryYakScriptRequest
+	678,  // 834: ypb.Yak.ResetYakScriptGroup:input_type -> ypb.ResetYakScriptGroupRequest
+	679,  // 835: ypb.Yak.SetGroup:input_type -> ypb.SetGroupRequest
+	735,  // 836: ypb.Yak.GetHTTPFlowByHash:input_type -> ypb.GetHTTPFlowByHashRequest
+	736,  // 837: ypb.Yak.GetHTTPFlowById:input_type -> ypb.GetHTTPFlowByIdRequest
+	738,  // 838: ypb.Yak.GetHTTPFlowBodyById:input_type -> ypb.GetHTTPFlowBodyByIdRequest
+	737,  // 839: ypb.Yak.GetHTTPFlowByIds:input_type -> ypb.GetHTTPFlowByIdsRequest
+	740,  // 840: ypb.Yak.QueryHTTPFlows:input_type -> ypb.QueryHTTPFlowRequest
+	756,  // 841: ypb.Yak.DeleteHTTPFlows:input_type -> ypb.DeleteHTTPFlowRequest
+	478,  // 842: ypb.Yak.SetTagForHTTPFlow:input_type -> ypb.SetTagForHTTPFlowRequest
+	757,  // 843: ypb.Yak.QueryHTTPFlowsIds:input_type -> ypb.QueryHTTPFlowsIdsRequest
+	766,  // 844: ypb.Yak.HTTPFlowsFieldGroup:input_type -> ypb.HTTPFlowsFieldGroupRequest
+	768,  // 845: ypb.Yak.HTTPFlowsShare:input_type -> ypb.HTTPFlowsShareRequest
+	770,  // 846: ypb.Yak.HTTPFlowsExtract:input_type -> ypb.HTTPFlowsExtractRequest
+	799,  // 847: ypb.Yak.GetHTTPFlowBare:input_type -> ypb.HTTPFlowBareRequest
+	754,  // 848: ypb.Yak.ExportHTTPFlows:input_type -> ypb.ExportHTTPFlowsRequest
+	741,  // 849: ypb.Yak.HTTPFlowsToOnline:input_type -> ypb.HTTPFlowsToOnlineRequest
+	740,  // 850: ypb.Yak.QueryHTTPFlowsProcessNames:input_type -> ypb.QueryHTTPFlowRequest
+	742,  // 851: ypb.Yak.HTTPFlowsToOnlineBatch:input_type -> ypb.HTTPFlowsToOnlineBatchRequest
+	744,  // 852: ypb.Yak.HTTPFlowsFromOnline:input_type -> ypb.HTTPFlowsFromOnlineRequest
+	746,  // 853: ypb.Yak.BatchSetHTTPFlowIssueFields:input_type -> ypb.BatchSetHTTPFlowIssueFieldsRequest
+	748,  // 854: ypb.Yak.AnalyzeHTTPFlow:input_type -> ypb.AnalyzeHTTPFlowRequest
+	724,  // 855: ypb.Yak.ExtractUrl:input_type -> ypb.FuzzerRequest
+	508,  // 856: ypb.Yak.GetHistoryHTTPFuzzerTask:input_type -> ypb.GetHistoryHTTPFuzzerTaskRequest
+	9,    // 857: ypb.Yak.QueryHistoryHTTPFuzzerTask:input_type -> ypb.Empty
+	513,  // 858: ypb.Yak.QueryHistoryHTTPFuzzerTaskEx:input_type -> ypb.QueryHistoryHTTPFuzzerTaskExParams
+	484,  // 859: ypb.Yak.DeleteHistoryHTTPFuzzerTask:input_type -> ypb.DeleteHistoryHTTPFuzzerTaskRequest
+	1104, // 860: ypb.Yak.FetchHTTPPreviewResource:input_type -> ypb.HTTPPreviewResourceRequest
+	724,  // 861: ypb.Yak.HTTPFuzzer:input_type -> ypb.FuzzerRequest
+	720,  // 862: ypb.Yak.HTTPFuzzerSequence:input_type -> ypb.FuzzerRequests
+	722,  // 863: ypb.Yak.HTTPFuzzerGroup:input_type -> ypb.GroupHTTPFuzzerRequest
+	717,  // 864: ypb.Yak.PreloadHTTPFuzzerParams:input_type -> ypb.PreloadHTTPFuzzerParamsRequest
+	710,  // 865: ypb.Yak.RenderVariables:input_type -> ypb.RenderVariablesRequest
+	712,  // 866: ypb.Yak.MatchHTTPResponse:input_type -> ypb.MatchHTTPResponseParams
+	716,  // 867: ypb.Yak.ExtractHTTPResponse:input_type -> ypb.ExtractHTTPResponseParams
+	728,  // 868: ypb.Yak.RedirectRequest:input_type -> ypb.RedirectRequestParams
+	567,  // 869: ypb.Yak.HTTPRequestMutate:input_type -> ypb.HTTPRequestMutateParams
+	568,  // 870: ypb.Yak.HTTPResponseMutate:input_type -> ypb.HTTPResponseMutateParams
+	443,  // 871: ypb.Yak.FixUploadPacket:input_type -> ypb.FixUploadPacketRequest
+	443,  // 872: ypb.Yak.IsMultipartFormDataRequest:input_type -> ypb.FixUploadPacketRequest
+	373,  // 873: ypb.Yak.GenerateExtractRule:input_type -> ypb.GenerateExtractRuleRequest
+	372,  // 874: ypb.Yak.ExtractData:input_type -> ypb.ExtractDataRequest
+	801,  // 875: ypb.Yak.ImportHTTPFuzzerTaskFromYaml:input_type -> ypb.ImportHTTPFuzzerTaskFromYamlRequest
+	803,  // 876: ypb.Yak.ExportHTTPFuzzerTaskToYaml:input_type -> ypb.ExportHTTPFuzzerTaskToYamlRequest
+	805,  // 877: ypb.Yak.RenderHTTPFuzzerPacket:input_type -> ypb.RenderHTTPFuzzerPacketRequest
+	363,  // 878: ypb.Yak.SaveFuzzerLabel:input_type -> ypb.SaveFuzzerLabelRequest
+	9,    // 879: ypb.Yak.QueryFuzzerLabel:input_type -> ypb.Empty
+	366,  // 880: ypb.Yak.DeleteFuzzerLabel:input_type -> ypb.DeleteFuzzerLabelRequest
+	367,  // 881: ypb.Yak.SaveFuzzerConfig:input_type -> ypb.SaveFuzzerConfigRequest
+	368,  // 882: ypb.Yak.QueryFuzzerConfig:input_type -> ypb.QueryFuzzerConfigRequest
+	371,  // 883: ypb.Yak.DeleteFuzzerConfig:input_type -> ypb.DeleteFuzzerConfigRequest
+	376,  // 884: ypb.Yak.QueryHTTPFuzzerResponseByTaskId:input_type -> ypb.QueryHTTPFuzzerResponseByTaskIdRequest
+	380,  // 885: ypb.Yak.CreateWebsocketFuzzer:input_type -> ypb.ClientWebsocketRequest
+	378,  // 886: ypb.Yak.QueryWebsocketFlowByHTTPFlowWebsocketHash:input_type -> ypb.QueryWebsocketFlowByHTTPFlowWebsocketHashRequest
+	379,  // 887: ypb.Yak.DeleteWebsocketFlowByHTTPFlowWebsocketHash:input_type -> ypb.DeleteWebsocketFlowByHTTPFlowWebsocketHashRequest
+	9,    // 888: ypb.Yak.DeleteWebsocketFlowAll:input_type -> ypb.Empty
+	731,  // 889: ypb.Yak.ConvertFuzzerResponseToHTTPFlow:input_type -> ypb.FuzzerResponse
+	704,  // 890: ypb.Yak.StringFuzzer:input_type -> ypb.StringFuzzerRequest
+	706,  // 891: ypb.Yak.HTTPRequestAnalyzer:input_type -> ypb.HTTPRequestAnalysisMaterial
+	683,  // 892: ypb.Yak.CreateSnippet:input_type -> ypb.SnippetsRequest
+	684,  // 893: ypb.Yak.UpdateSnippet:input_type -> ypb.EditSnippetsRequest
+	685,  // 894: ypb.Yak.DeleteSnippets:input_type -> ypb.QuerySnippetsRequest
+	685,  // 895: ypb.Yak.QuerySnippets:input_type -> ypb.QuerySnippetsRequest
+	687,  // 896: ypb.Yak.Codec:input_type -> ypb.CodecRequest
+	689,  // 897: ypb.Yak.NewCodec:input_type -> ypb.CodecRequestFlow
+	9,    // 898: ypb.Yak.GetAllCodecMethods:input_type -> ypb.Empty
+	690,  // 899: ypb.Yak.SaveCodecFlow:input_type -> ypb.CustomizeCodecFlow
+	691,  // 900: ypb.Yak.UpdateCodecFlow:input_type -> ypb.UpdateCodecFlowRequest
+	692,  // 901: ypb.Yak.DeleteCodecFlow:input_type -> ypb.DeleteCodecFlowRequest
+	9,    // 902: ypb.Yak.GetAllCodecFlow:input_type -> ypb.Empty
+	255,  // 903: ypb.Yak.PacketPrettifyHelper:input_type -> ypb.PacketPrettifyHelperRequest
+	648,  // 904: ypb.Yak.QueryPayload:input_type -> ypb.QueryPayloadRequest
+	646,  // 905: ypb.Yak.QueryPayloadFromFile:input_type -> ypb.QueryPayloadFromFileRequest
+	636,  // 906: ypb.Yak.DeletePayloadByFolder:input_type -> ypb.NameRequest
+	644,  // 907: ypb.Yak.DeletePayloadByGroup:input_type -> ypb.DeletePayloadByGroupRequest
+	645,  // 908: ypb.Yak.DeletePayload:input_type -> ypb.DeletePayloadRequest
+	640,  // 909: ypb.Yak.SavePayload:input_type -> ypb.SavePayloadRequest
+	640,  // 910: ypb.Yak.SavePayloadStream:input_type -> ypb.SavePayloadRequest
+	640,  // 911: ypb.Yak.SavePayloadToFileStream:input_type -> ypb.SavePayloadRequest
+	640,  // 912: ypb.Yak.SaveLargePayloadToFileStream:input_type -> ypb.SavePayloadRequest
+	635,  // 913: ypb.Yak.RenamePayloadFolder:input_type -> ypb.RenameRequest
+	635,  // 914: ypb.Yak.RenamePayloadGroup:input_type -> ypb.RenameRequest
+	641,  // 915: ypb.Yak.UpdatePayload:input_type -> ypb.UpdatePayloadRequest
+	642,  // 916: ypb.Yak.UpdatePayloadToFile:input_type -> ypb.UpdatePayloadToFileRequest
+	643,  // 917: ypb.Yak.BackUpOrCopyPayloads:input_type -> ypb.BackUpOrCopyPayloadsRequest
+	9,    // 918: ypb.Yak.GetAllPayloadGroup:input_type -> ypb.Empty
+	639,  // 919: ypb.Yak.UpdateAllPayloadGroup:input_type -> ypb.UpdateAllPayloadGroupRequest
+	651,  // 920: ypb.Yak.GetAllPayload:input_type -> ypb.GetAllPayloadRequest
+	651,  // 921: ypb.Yak.GetAllPayloadFromFile:input_type -> ypb.GetAllPayloadRequest
+	651,  // 922: ypb.Yak.ExportAllPayload:input_type -> ypb.GetAllPayloadRequest
+	651,  // 923: ypb.Yak.ExportAllPayloadFromFile:input_type -> ypb.GetAllPayloadRequest
+	636,  // 924: ypb.Yak.CreatePayloadFolder:input_type -> ypb.NameRequest
+	636,  // 925: ypb.Yak.RemoveDuplicatePayloads:input_type -> ypb.NameRequest
+	636,  // 926: ypb.Yak.CoverPayloadGroupToDatabase:input_type -> ypb.NameRequest
+	636,  // 927: ypb.Yak.ConvertPayloadGroupToDatabase:input_type -> ypb.NameRequest
+	9,    // 928: ypb.Yak.MigratePayloads:input_type -> ypb.Empty
+	402,  // 929: ypb.Yak.ExportPayloadBatch:input_type -> ypb.ExportPayloadBatchRequest
+	403,  // 930: ypb.Yak.UploadPayloadToOnline:input_type -> ypb.UploadPayloadToOnlineRequest
+	404,  // 931: ypb.Yak.DownloadPayload:input_type -> ypb.DownloadPayloadRequest
+	407,  // 932: ypb.Yak.ExportPayloadDBAndFile:input_type -> ypb.ExportPayloadDBAndFileRequest
+	9,    // 933: ypb.Yak.GetYakitCompletionRaw:input_type -> ypb.Empty
+	631,  // 934: ypb.Yak.GetYakVMBuildInMethodCompletion:input_type -> ypb.GetYakVMBuildInMethodCompletionRequest
+	396,  // 935: ypb.Yak.StaticAnalyzeError:input_type -> ypb.StaticAnalyzeErrorRequest
+	397,  // 936: ypb.Yak.YaklangCompileAndFormat:input_type -> ypb.YaklangCompileAndFormatRequest
+	386,  // 937: ypb.Yak.YaklangLanguageSuggestion:input_type -> ypb.YaklangLanguageSuggestionRequest
+	386,  // 938: ypb.Yak.YaklangLanguageFind:input_type -> ypb.YaklangLanguageSuggestionRequest
+	929,  // 939: ypb.Yak.FuzzTagSuggestion:input_type -> ypb.FuzzTagSuggestionRequest
+	385,  // 940: ypb.Yak.YaklangInspectInformation:input_type -> ypb.YaklangInspectInformationRequest
+	395,  // 941: ypb.Yak.YaklangGetCliCodeFromDatabase:input_type -> ypb.YaklangGetCliCodeFromDatabaseRequest
+	791,  // 942: ypb.Yak.YaklangTerminal:input_type -> ypb.Input
+	625,  // 943: ypb.Yak.PortScan:input_type -> ypb.PortScanRequest
+	9,    // 944: ypb.Yak.ViewPortScanCode:input_type -> ypb.Empty
+	623,  // 945: ypb.Yak.SimpleDetect:input_type -> ypb.RecordPortScanRequest
+	623,  // 946: ypb.Yak.SaveCancelSimpleDetect:input_type -> ypb.RecordPortScanRequest
+	624,  // 947: ypb.Yak.SimpleDetectCreatReport:input_type -> ypb.CreatReportRequest
+	437,  // 948: ypb.Yak.QuerySimpleDetectUnfinishedTask:input_type -> ypb.QueryUnfinishedTaskRequest
+	441,  // 949: ypb.Yak.GetSimpleDetectRecordRequestById:input_type -> ypb.GetUnfinishedTaskDetailByIdRequest
+	438,  // 950: ypb.Yak.DeleteSimpleDetectUnfinishedTask:input_type -> ypb.DeleteUnfinishedTaskRequest
+	442,  // 951: ypb.Yak.RecoverSimpleDetectTask:input_type -> ypb.RecoverUnfinishedTaskRequest
+	9,    // 952: ypb.Yak.GetSimpleDetectUnfinishedTask:input_type -> ypb.Empty
+	430,  // 953: ypb.Yak.GetSimpleDetectUnfinishedTaskByUid:input_type -> ypb.GetExecBatchYakScriptUnfinishedTaskByUidRequest
+	430,  // 954: ypb.Yak.PopSimpleDetectUnfinishedTaskByUid:input_type -> ypb.GetExecBatchYakScriptUnfinishedTaskByUidRequest
+	431,  // 955: ypb.Yak.RecoverSimpleDetectUnfinishedTask:input_type -> ypb.RecoverExecBatchYakScriptUnfinishedTaskRequest
+	627,  // 956: ypb.Yak.QueryPorts:input_type -> ypb.QueryPortsRequest
+	626,  // 957: ypb.Yak.DeletePorts:input_type -> ypb.DeletePortsRequest
+	570,  // 958: ypb.Yak.QueryHosts:input_type -> ypb.QueryHostsRequest
+	571,  // 959: ypb.Yak.DeleteHosts:input_type -> ypb.DeleteHostsRequest
+	573,  // 960: ypb.Yak.QueryDomains:input_type -> ypb.QueryDomainsRequest
+	574,  // 961: ypb.Yak.DeleteDomains:input_type -> ypb.DeleteDomainsRequest
+	9,    // 962: ypb.Yak.QueryPortsGroup:input_type -> ypb.Empty
+	619,  // 963: ypb.Yak.UpdateFromYakitResource:input_type -> ypb.UpdateFromYakitResourceRequest
+	620,  // 964: ypb.Yak.UpdateFromGithub:input_type -> ypb.UpdateFromGithubRequest
+	607,  // 965: ypb.Yak.AddToMenu:input_type -> ypb.AddToMenuRequest
+	606,  // 966: ypb.Yak.RemoveFromMenu:input_type -> ypb.RemoveFromMenuRequest
+	605,  // 967: ypb.Yak.YakScriptIsInMenu:input_type -> ypb.YakScriptIsInMenuRequest
+	9,    // 968: ypb.Yak.GetAllMenuItem:input_type -> ypb.Empty
+	9,    // 969: ypb.Yak.DeleteAllMenuItem:input_type -> ypb.Empty
+	610,  // 970: ypb.Yak.ImportMenuItem:input_type -> ypb.ImportMenuItemRequest
+	9,    // 971: ypb.Yak.ExportMenuItem:input_type -> ypb.Empty
+	603,  // 972: ypb.Yak.GetMenuItemById:input_type -> ypb.GetMenuItemByIdRequest
+	599,  // 973: ypb.Yak.QueryGroupsByYakScriptId:input_type -> ypb.QueryGroupsByYakScriptIdRequest
+	608,  // 974: ypb.Yak.AddMenus:input_type -> ypb.AddMenuRequest
+	609,  // 975: ypb.Yak.QueryAllMenuItem:input_type -> ypb.QueryAllMenuItemRequest
+	609,  // 976: ypb.Yak.DeleteAllMenu:input_type -> ypb.QueryAllMenuItemRequest
+	612,  // 977: ypb.Yak.AddToNavigation:input_type -> ypb.AddToNavigationRequest
+	615,  // 978: ypb.Yak.GetAllNavigationItem:input_type -> ypb.GetAllNavigationRequest
+	615,  // 979: ypb.Yak.DeleteAllNavigation:input_type -> ypb.GetAllNavigationRequest
+	617,  // 980: ypb.Yak.AddOneNavigation:input_type -> ypb.AddOneNavigationRequest
+	618,  // 981: ypb.Yak.QueryNavigationGroups:input_type -> ypb.QueryNavigationGroupsRequest
+	597,  // 982: ypb.Yak.SaveMarkdownDocument:input_type -> ypb.SaveMarkdownDocumentRequest
+	596,  // 983: ypb.Yak.GetMarkdownDocument:input_type -> ypb.GetMarkdownDocumentRequest
+	596,  // 984: ypb.Yak.DeleteMarkdownDocument:input_type -> ypb.GetMarkdownDocumentRequest
+	588,  // 985: ypb.Yak.StartBasicCrawler:input_type -> ypb.StartBasicCrawlerRequest
+	9,    // 986: ypb.Yak.ViewBasicCrawlerCode:input_type -> ypb.Empty
+	587,  // 987: ypb.Yak.GenerateWebsiteTree:input_type -> ypb.GenerateWebsiteTreeRequest
+	584,  // 988: ypb.Yak.QueryYakScriptExecResult:input_type -> ypb.QueryYakScriptExecResultRequest
+	9,    // 989: ypb.Yak.QueryYakScriptNameInExecResult:input_type -> ypb.Empty
+	582,  // 990: ypb.Yak.DeleteYakScriptExecResult:input_type -> ypb.DeleteYakScriptExecResultRequest
+	9,    // 991: ypb.Yak.DeleteYakScriptExec:input_type -> ypb.Empty
+	566,  // 992: ypb.Yak.StartBrute:input_type -> ypb.StartBruteParams
+	9,    // 993: ypb.Yak.GetAvailableBruteTypes:input_type -> ypb.Empty
+	558,  // 994: ypb.Yak.GetTunnelServerExternalIP:input_type -> ypb.GetTunnelServerExternalIPParams
+	556,  // 995: ypb.Yak.VerifyTunnelServerDomain:input_type -> ypb.VerifyTunnelServerDomainParams
+	560,  // 996: ypb.Yak.StartFacades:input_type -> ypb.StartFacadesParams
+	563,  // 997: ypb.Yak.StartFacadesWithYsoObject:input_type -> ypb.StartFacadesWithYsoParams
+	561,  // 998: ypb.Yak.ApplyClassToFacades:input_type -> ypb.ApplyClassToFacadesParamsWithVerbose
+	502,  // 999: ypb.Yak.BytesToBase64:input_type -> ypb.BytesToBase64Request
+	534,  // 1000: ypb.Yak.ConfigGlobalReverse:input_type -> ypb.ConfigGlobalReverseParams
+	9,    // 1001: ypb.Yak.AvailableLocalAddr:input_type -> ypb.Empty
+	9,    // 1002: ypb.Yak.GetGlobalReverseServer:input_type -> ypb.Empty
+	539,  // 1003: ypb.Yak.QueryRisks:input_type -> ypb.QueryRisksRequest
+	536,  // 1004: ypb.Yak.QueryRisk:input_type -> ypb.QueryRiskRequest
+	535,  // 1005: ypb.Yak.DeleteRisk:input_type -> ypb.DeleteRiskRequest
+	9,    // 1006: ypb.Yak.QueryAvailableRiskType:input_type -> ypb.Empty
+	9,    // 1007: ypb.Yak.QueryAvailableRiskLevel:input_type -> ypb.Empty
+	9,    // 1008: ypb.Yak.QueryRiskTableStats:input_type -> ypb.Empty
+	9,    // 1009: ypb.Yak.ResetRiskTableStats:input_type -> ypb.Empty
+	9,    // 1010: ypb.Yak.QueryAvailableTarget:input_type -> ypb.Empty
+	541,  // 1011: ypb.Yak.QueryNewRisk:input_type -> ypb.QueryNewRiskRequest
+	547,  // 1012: ypb.Yak.NewRiskRead:input_type -> ypb.NewRiskReadRequest
+	548,  // 1013: ypb.Yak.UploadRiskToOnline:input_type -> ypb.UploadRiskToOnlineRequest
+	549,  // 1014: ypb.Yak.UploadRiskToOnlineBatch:input_type -> ypb.UploadRiskToOnlineBatchRequest
+	551,  // 1015: ypb.Yak.SetTagForRisk:input_type -> ypb.SetTagForRiskRequest
+	9,    // 1016: ypb.Yak.QueryRiskTags:input_type -> ypb.Empty
+	9,    // 1017: ypb.Yak.RiskFieldGroup:input_type -> ypb.Empty
+	548,  // 1018: ypb.Yak.RiskFeedbackToOnline:input_type -> ypb.UploadRiskToOnlineRequest
+	552,  // 1019: ypb.Yak.RisksFromOnline:input_type -> ypb.RisksFromOnlineRequest
+	554,  // 1020: ypb.Yak.BatchSetRiskTags:input_type -> ypb.BatchSetRiskTagsRequest
+	476,  // 1021: ypb.Yak.QueryReports:input_type -> ypb.QueryReportsRequest
+	473,  // 1022: ypb.Yak.QueryReport:input_type -> ypb.QueryReportRequest
+	474,  // 1023: ypb.Yak.DeleteReport:input_type -> ypb.DeleteReportRequest
+	9,    // 1024: ypb.Yak.QueryAvailableReportFrom:input_type -> ypb.Empty
+	581,  // 1025: ypb.Yak.DownloadReport:input_type -> ypb.DownloadReportRequest
+	9,    // 1026: ypb.Yak.GetAllYsoGadgetOptions:input_type -> ypb.Empty
+	496,  // 1027: ypb.Yak.GetAllYsoClassOptions:input_type -> ypb.YsoOptionsRequerstWithVerbose
+	496,  // 1028: ypb.Yak.GetAllYsoClassGeneraterOptions:input_type -> ypb.YsoOptionsRequerstWithVerbose
+	496,  // 1029: ypb.Yak.GenerateYsoCode:input_type -> ypb.YsoOptionsRequerstWithVerbose
+	496,  // 1030: ypb.Yak.GenerateYsoBytes:input_type -> ypb.YsoOptionsRequerstWithVerbose
+	498,  // 1031: ypb.Yak.YsoDump:input_type -> ypb.YsoBytesObject
+	516,  // 1032: ypb.Yak.CreateWebShell:input_type -> ypb.WebShell
+	524,  // 1033: ypb.Yak.DeleteWebShell:input_type -> ypb.DeleteWebShellRequest
+	516,  // 1034: ypb.Yak.UpdateWebShell:input_type -> ypb.WebShell
+	521,  // 1035: ypb.Yak.QueryWebShells:input_type -> ypb.QueryWebShellsRequest
+	519,  // 1036: ypb.Yak.Ping:input_type -> ypb.WebShellRequest
+	519,  // 1037: ypb.Yak.GetBasicInfo:input_type -> ypb.WebShellRequest
+	517,  // 1038: ypb.Yak.GenerateWebShell:input_type -> ypb.ShellGenerate
+	525,  // 1039: ypb.Yak.SetYakBridgeLogServer:input_type -> ypb.YakDNSLogBridgeAddr
+	9,    // 1040: ypb.Yak.GetCurrentYakBridgeLogServer:input_type -> ypb.Empty
+	525,  // 1041: ypb.Yak.RequireDNSLogDomain:input_type -> ypb.YakDNSLogBridgeAddr
+	526,  // 1042: ypb.Yak.RequireDNSLogDomainByScript:input_type -> ypb.RequireDNSLogDomainByScriptRequest
+	527,  // 1043: ypb.Yak.QueryDNSLogByToken:input_type -> ypb.QueryDNSLogByTokenRequest
+	526,  // 1044: ypb.Yak.QueryDNSLogTokenByScript:input_type -> ypb.RequireDNSLogDomainByScriptRequest
+	9,    // 1045: ypb.Yak.RequireICMPRandomLength:input_type -> ypb.Empty
+	504,  // 1046: ypb.Yak.QueryICMPTrigger:input_type -> ypb.QueryICMPTriggerRequest
+	9,    // 1047: ypb.Yak.RequireRandomPortToken:input_type -> ypb.Empty
+	482,  // 1048: ypb.Yak.QueryRandomPortTrigger:input_type -> ypb.QueryRandomPortTriggerRequest
+	9,    // 1049: ypb.Yak.QuerySupportedDnsLogPlatforms:input_type -> ypb.Empty
+	9,    // 1050: ypb.Yak.GetAvailableYakScriptTags:input_type -> ypb.Empty
+	9,    // 1051: ypb.Yak.ForceUpdateAvailableYakScriptTags:input_type -> ypb.Empty
+	468,  // 1052: ypb.Yak.ExecYakitPluginsByYakScriptFilter:input_type -> ypb.ExecYakitPluginsByYakScriptFilterRequest
+	469,  // 1053: ypb.Yak.GenerateYakCodeByPacket:input_type -> ypb.GenerateYakCodeByPacketRequest
+	470,  // 1054: ypb.Yak.GenerateCSRFPocByPacket:input_type -> ypb.GenerateCSRFPocByPacketRequest
+	9,    // 1055: ypb.Yak.ExportMITMReplacerRules:input_type -> ypb.Empty
+	466,  // 1056: ypb.Yak.ImportMITMReplacerRules:input_type -> ypb.ImportMITMReplacerRulesRequest
+	9,    // 1057: ypb.Yak.GetCurrentRules:input_type -> ypb.Empty
+	465,  // 1058: ypb.Yak.SetCurrentRules:input_type -> ypb.MITMContentReplacers
+	1035, // 1059: ypb.Yak.QueryMITMReplacerRules:input_type -> ypb.QueryMITMReplacerRulesRequest
+	9,    // 1060: ypb.Yak.DeduplicateMITMReplacerRules:input_type -> ypb.Empty
+	809,  // 1061: ypb.Yak.GenerateURL:input_type -> ypb.GenerateURLRequest
+	463,  // 1062: ypb.Yak.ExtractDataToFile:input_type -> ypb.ExtractDataToFileRequest
+	446,  // 1063: ypb.Yak.AutoDecode:input_type -> ypb.AutoDecodeRequest
+	9,    // 1064: ypb.Yak.GetSystemProxy:input_type -> ypb.Empty
+	428,  // 1065: ypb.Yak.SetSystemProxy:input_type -> ypb.SetSystemProxyRequest
+	424,  // 1066: ypb.Yak.GetKey:input_type -> ypb.GetKeyRequest
+	423,  // 1067: ypb.Yak.SetKey:input_type -> ypb.SetKeyRequest
+	424,  // 1068: ypb.Yak.DelKey:input_type -> ypb.GetKeyRequest
+	9,    // 1069: ypb.Yak.GetAllProcessEnvKey:input_type -> ypb.Empty
+	423,  // 1070: ypb.Yak.SetProcessEnvKey:input_type -> ypb.SetKeyRequest
+	424,  // 1071: ypb.Yak.GetProjectKey:input_type -> ypb.GetKeyRequest
+	423,  // 1072: ypb.Yak.SetProjectKey:input_type -> ypb.SetKeyRequest
+	9,    // 1073: ypb.Yak.GetOnlineProfile:input_type -> ypb.Empty
+	422,  // 1074: ypb.Yak.SetOnlineProfile:input_type -> ypb.OnlineProfile
+	411,  // 1075: ypb.Yak.DownloadOnlinePluginById:input_type -> ypb.DownloadOnlinePluginByIdRequest
+	412,  // 1076: ypb.Yak.DownloadOnlinePluginByIds:input_type -> ypb.DownloadOnlinePluginByIdsRequest
+	410,  // 1077: ypb.Yak.DownloadOnlinePluginAll:input_type -> ypb.DownloadOnlinePluginByTokenRequest
+	406,  // 1078: ypb.Yak.DeletePluginByUserID:input_type -> ypb.DeletePluginByUserIDRequest
+	9,    // 1079: ypb.Yak.DeleteAllLocalPlugins:input_type -> ypb.Empty
+	9,    // 1080: ypb.Yak.GetYakScriptTagsAndType:input_type -> ypb.Empty
+	408,  // 1081: ypb.Yak.DeleteLocalPluginsByWhere:input_type -> ypb.DeleteLocalPluginsByWhereRequest
+	415,  // 1082: ypb.Yak.DownloadOnlinePluginByScriptNames:input_type -> ypb.DownloadOnlinePluginByScriptNamesRequest
+	413,  // 1083: ypb.Yak.DownloadOnlinePlugins:input_type -> ypb.DownloadOnlinePluginsRequest
+	413,  // 1084: ypb.Yak.DownloadOnlinePluginBatch:input_type -> ypb.DownloadOnlinePluginsRequest
+	415,  // 1085: ypb.Yak.DownloadOnlinePluginByPluginName:input_type -> ypb.DownloadOnlinePluginByScriptNamesRequest
+	418,  // 1086: ypb.Yak.DownloadOnlinePluginByUUID:input_type -> ypb.DownloadOnlinePluginByUUIDRequest
+	419,  // 1087: ypb.Yak.QueryOnlinePlugins:input_type -> ypb.QueryOnlinePluginsRequest
+	383,  // 1088: ypb.Yak.ExecPacketScan:input_type -> ypb.ExecPacketScanRequest
+	9,    // 1089: ypb.Yak.GetEngineDefaultProxy:input_type -> ypb.Empty
+	382,  // 1090: ypb.Yak.SetEngineDefaultProxy:input_type -> ypb.DefaultProxyResult
+	9,    // 1091: ypb.Yak.GetMachineID:input_type -> ypb.Empty
+	9,    // 1092: ypb.Yak.GetLicense:input_type -> ypb.Empty
+	797,  // 1093: ypb.Yak.CheckLicense:input_type -> ypb.CheckLicenseRequest
+	358,  // 1094: ypb.Yak.GetRequestBodyByHTTPFlowID:input_type -> ypb.DownloadBodyByHTTPFlowIDRequest
+	358,  // 1095: ypb.Yak.GetResponseBodyByHTTPFlowID:input_type -> ypb.DownloadBodyByHTTPFlowIDRequest
+	357,  // 1096: ypb.Yak.GetHTTPPacketBody:input_type -> ypb.GetHTTPPacketBodyRequest
+	359,  // 1097: ypb.Yak.EncodeHTTPPacketContent:input_type -> ypb.EncodeHTTPPacketContentRequest
+	355,  // 1098: ypb.Yak.RegisterFacadesHTTP:input_type -> ypb.RegisterFacadesHTTPRequest
+	354,  // 1099: ypb.Yak.ResetAndInvalidUserData:input_type -> ypb.ResetAndInvalidUserDataRequest
+	351,  // 1100: ypb.Yak.CreateYaklangShell:input_type -> ypb.YaklangShellRequest
+	350,  // 1101: ypb.Yak.AttachCombinedOutput:input_type -> ypb.AttachCombinedOutputRequest
+	9,    // 1102: ypb.Yak.IsPrivilegedForNetRaw:input_type -> ypb.Empty
+	9,    // 1103: ypb.Yak.PromotePermissionForUserPcap:input_type -> ypb.Empty
+	344,  // 1104: ypb.Yak.SetCurrentProject:input_type -> ypb.SetCurrentProjectRequest
+	9,    // 1105: ypb.Yak.GetCurrentProject:input_type -> ypb.Empty
+	345,  // 1106: ypb.Yak.GetCurrentProjectEx:input_type -> ypb.GetCurrentProjectExRequest
+	341,  // 1107: ypb.Yak.GetProjects:input_type -> ypb.GetProjectsRequest
+	339,  // 1108: ypb.Yak.NewProject:input_type -> ypb.NewProjectRequest
+	339,  // 1109: ypb.Yak.UpdateProject:input_type -> ypb.NewProjectRequest
+	338,  // 1110: ypb.Yak.IsProjectNameValid:input_type -> ypb.IsProjectNameValidRequest
+	337,  // 1111: ypb.Yak.RemoveProject:input_type -> ypb.RemoveProjectRequest
+	346,  // 1112: ypb.Yak.DeleteProject:input_type -> ypb.DeleteProjectRequest
+	9,    // 1113: ypb.Yak.GetDefaultProject:input_type -> ypb.Empty
+	347,  // 1114: ypb.Yak.GetDefaultProjectEx:input_type -> ypb.GetDefaultProjectExRequest
+	348,  // 1115: ypb.Yak.QueryProjectDetail:input_type -> ypb.QueryProjectDetailRequest
+	9,    // 1116: ypb.Yak.GetTemporaryProject:input_type -> ypb.Empty
+	349,  // 1117: ypb.Yak.GetTemporaryProjectEx:input_type -> ypb.GetTemporaryProjectExRequest
+	1148, // 1118: ypb.Yak.SaveTemporaryProjectAsProject:input_type -> ypb.SaveTemporaryProjectAsProjectRequest
+	333,  // 1119: ypb.Yak.ExportProject:input_type -> ypb.ExportProjectRequest
+	335,  // 1120: ypb.Yak.ImportProject:input_type -> ypb.ImportProjectRequest
+	9,    // 1121: ypb.Yak.MigrateLegacyDatabase:input_type -> ypb.Empty
+	323,  // 1122: ypb.Yak.QueryMITMRuleExtractedData:input_type -> ypb.QueryMITMRuleExtractedDataRequest
+	330,  // 1123: ypb.Yak.QueryMITMExtractedAggregate:input_type -> ypb.QueryMITMExtractedAggregateRequest
+	325,  // 1124: ypb.Yak.ExportMITMRuleExtractedData:input_type -> ypb.ExportMITMRuleExtractedDataRequest
+	327,  // 1125: ypb.Yak.DeleteMITMRuleExtractedData:input_type -> ypb.DeleteMITMRuleExtractedDataRequest
+	328,  // 1126: ypb.Yak.DeduplicateMITMRuleExtractedData:input_type -> ypb.DeduplicateMITMRuleExtractedDataRequest
+	307,  // 1127: ypb.Yak.ImportChaosMakerRules:input_type -> ypb.ImportChaosMakerRulesRequest
+	315,  // 1128: ypb.Yak.QueryChaosMakerRule:input_type -> ypb.QueryChaosMakerRuleRequest
+	314,  // 1129: ypb.Yak.DeleteChaosMakerRuleByID:input_type -> ypb.DeleteChaosMakerRuleByIDRequest
+	311,  // 1130: ypb.Yak.ExecuteChaosMakerRule:input_type -> ypb.ExecuteChaosMakerRuleRequest
+	309,  // 1131: ypb.Yak.IsRemoteAddrAvailable:input_type -> ypb.IsRemoteAddrAvailableRequest
+	309,  // 1132: ypb.Yak.ConnectVulinboxAgent:input_type -> ypb.IsRemoteAddrAvailableRequest
+	275,  // 1133: ypb.Yak.GetRegisteredVulinboxAgent:input_type -> ypb.GetRegisteredAgentRequest
+	274,  // 1134: ypb.Yak.DisconnectVulinboxAgent:input_type -> ypb.DisconnectVulinboxAgentRequest
+	320,  // 1135: ypb.Yak.IsCVEDatabaseReady:input_type -> ypb.IsCVEDatabaseReadyRequest
+	318,  // 1136: ypb.Yak.UpdateCVEDatabase:input_type -> ypb.UpdateCVEDatabaseRequest
+	317,  // 1137: ypb.Yak.ExportsProfileDatabase:input_type -> ypb.ExportsProfileDatabaseRequest
+	316,  // 1138: ypb.Yak.ImportsProfileDatabase:input_type -> ypb.ImportsProfileDatabaseRequest
+	300,  // 1139: ypb.Yak.QueryCVE:input_type -> ypb.QueryCVERequest
+	299,  // 1140: ypb.Yak.GetCVE:input_type -> ypb.GetCVERequest
+	305,  // 1141: ypb.Yak.SaveTextToTemporalFile:input_type -> ypb.SaveTextToTemporalFileRequest
+	297,  // 1142: ypb.Yak.IsScrecorderReady:input_type -> ypb.IsScrecorderReadyRequest
+	296,  // 1143: ypb.Yak.InstallScrecorder:input_type -> ypb.InstallScrecorderRequest
+	295,  // 1144: ypb.Yak.StartScrecorder:input_type -> ypb.StartScrecorderRequest
+	290,  // 1145: ypb.Yak.QueryScreenRecorders:input_type -> ypb.QueryScreenRecorderRequest
+	290,  // 1146: ypb.Yak.DeleteScreenRecorders:input_type -> ypb.QueryScreenRecorderRequest
+	291,  // 1147: ypb.Yak.UploadScreenRecorders:input_type -> ypb.UploadScreenRecorderRequest
+	292,  // 1148: ypb.Yak.GetOneScreenRecorders:input_type -> ypb.GetOneScreenRecorderRequest
+	293,  // 1149: ypb.Yak.UpdateScreenRecorders:input_type -> ypb.UpdateScreenRecorderRequest
+	280,  // 1150: ypb.Yak.IsVulinboxReady:input_type -> ypb.IsVulinboxReadyRequest
+	282,  // 1151: ypb.Yak.InstallVulinbox:input_type -> ypb.InstallVulinboxRequest
+	283,  // 1152: ypb.Yak.StartVulinbox:input_type -> ypb.StartVulinboxRequest
+	284,  // 1153: ypb.Yak.GenQualityInspectionReport:input_type -> ypb.GenQualityInspectionReportRequest
+	288,  // 1154: ypb.Yak.HTTPRequestBuilder:input_type -> ypb.HTTPRequestBuilderParams
+	285,  // 1155: ypb.Yak.DebugPlugin:input_type -> ypb.DebugPluginRequest
+	277,  // 1156: ypb.Yak.SmokingEvaluatePlugin:input_type -> ypb.SmokingEvaluatePluginRequest
+	807,  // 1157: ypb.Yak.SmokingEvaluatePluginBatch:input_type -> ypb.SmokingEvaluatePluginBatchRequest
+	9,    // 1158: ypb.Yak.GetSystemDefaultDnsServers:input_type -> ypb.Empty
+	272,  // 1159: ypb.Yak.DiagnoseNetwork:input_type -> ypb.DiagnoseNetworkRequest
+	257,  // 1160: ypb.Yak.DiagnoseNetworkDNS:input_type -> ypb.DiagnoseNetworkDNSRequest
+	814,  // 1161: ypb.Yak.TraceRoute:input_type -> ypb.TraceRouteRequest
+	259,  // 1162: ypb.Yak.GetGlobalNetworkConfig:input_type -> ypb.GetGlobalNetworkConfigRequest
+	262,  // 1163: ypb.Yak.SetGlobalNetworkConfig:input_type -> ypb.GlobalNetworkConfig
+	258,  // 1164: ypb.Yak.ResetGlobalNetworkConfig:input_type -> ypb.ResetGlobalNetworkConfigRequest
+	9,    // 1165: ypb.Yak.GetGlobalProxyRulesConfig:input_type -> ypb.Empty
+	269,  // 1166: ypb.Yak.SetGlobalProxyRulesConfig:input_type -> ypb.SetGlobalProxyRulesConfigRequest
+	265,  // 1167: ypb.Yak.CheckProxyAlive:input_type -> ypb.CheckProxyAliveRequest
+	260,  // 1168: ypb.Yak.ValidP12PassWord:input_type -> ypb.ValidP12PassWordRequest
+	251,  // 1169: ypb.Yak.RequestYakURL:input_type -> ypb.RequestYakURLParams
+	1099, // 1170: ypb.Yak.ExecuteBrowserExtensionTask:input_type -> ypb.BrowserExtensionTaskRequest
+	832,  // 1171: ypb.Yak.ReadFile:input_type -> ypb.ReadFileRequest
+	9,    // 1172: ypb.Yak.GetCHeadersDir:input_type -> ypb.Empty
+	9,    // 1173: ypb.Yak.ListCHeaders:input_type -> ypb.Empty
+	837,  // 1174: ypb.Yak.ListCHeaderEntries:input_type -> ypb.ListCHeaderEntriesRequest
+	840,  // 1175: ypb.Yak.ImportCHeaderPack:input_type -> ypb.ImportCHeaderPackRequest
+	841,  // 1176: ypb.Yak.DeleteCHeaderPack:input_type -> ypb.DeleteCHeaderPackRequest
+	842,  // 1177: ypb.Yak.PreviewCHeaderFile:input_type -> ypb.PreviewCHeaderFileRequest
+	844,  // 1178: ypb.Yak.DownloadOfficialCHeaders:input_type -> ypb.DownloadOfficialCHeadersRequest
+	237,  // 1179: ypb.Yak.GetPcapMetadata:input_type -> ypb.PcapMetadataRequest
+	248,  // 1180: ypb.Yak.PcapX:input_type -> ypb.PcapXRequest
+	247,  // 1181: ypb.Yak.QueryTrafficSession:input_type -> ypb.QueryTrafficSessionRequest
+	239,  // 1182: ypb.Yak.QueryTrafficPacket:input_type -> ypb.QueryTrafficPacketRequest
+	240,  // 1183: ypb.Yak.QueryTrafficTCPReassembled:input_type -> ypb.QueryTrafficTCPReassembledRequest
+	812,  // 1184: ypb.Yak.ParseTraffic:input_type -> ypb.ParseTrafficRequest
+	1121, // 1185: ypb.Yak.ImportPCAPFile:input_type -> ypb.ImportPCAPFileRequest
+	1124, // 1186: ypb.Yak.QueryPCAPDatabase:input_type -> ypb.QueryPCAPDatabaseRequest
+	1128, // 1187: ypb.Yak.QueryPCAPPackets:input_type -> ypb.QueryPCAPPacketsRequest
+	1135, // 1188: ypb.Yak.GetPCAPPacketDetail:input_type -> ypb.GetPCAPPacketDetailRequest
+	1137, // 1189: ypb.Yak.ReadPCAPBytes:input_type -> ypb.ReadPCAPBytesRequest
+	1139, // 1190: ypb.Yak.ExportPCAPData:input_type -> ypb.ExportPCAPDataRequest
+	1141, // 1191: ypb.Yak.DeletePCAPDatabase:input_type -> ypb.DeletePCAPDatabaseRequest
+	235,  // 1192: ypb.Yak.DuplexConnection:input_type -> ypb.DuplexConnectionRequest
+	234,  // 1193: ypb.Yak.HybridScan:input_type -> ypb.HybridScanRequest
+	228,  // 1194: ypb.Yak.QueryHybridScanTask:input_type -> ypb.QueryHybridScanTaskRequest
+	225,  // 1195: ypb.Yak.DeleteHybridScanTask:input_type -> ypb.DeleteHybridScanTaskRequest
+	222,  // 1196: ypb.Yak.GetSpaceEngineStatus:input_type -> ypb.GetSpaceEngineStatusRequest
+	221,  // 1197: ypb.Yak.GetSpaceEngineAccountStatus:input_type -> ypb.GetSpaceEngineAccountStatusRequest
+	271,  // 1198: ypb.Yak.GetSpaceEngineAccountStatusV2:input_type -> ypb.ThirdPartyApplicationConfig
+	224,  // 1199: ypb.Yak.FetchPortAssetFromSpaceEngine:input_type -> ypb.FetchPortAssetFromSpaceEngineRequest
+	816,  // 1200: ypb.Yak.EvaluateExpression:input_type -> ypb.EvaluateExpressionRequest
+	818,  // 1201: ypb.Yak.EvaluateMultiExpression:input_type -> ypb.EvaluateMultiExpressionRequest
+	9,    // 1202: ypb.Yak.GetThirdPartyAppConfigTemplate:input_type -> ypb.Empty
+	9,    // 1203: ypb.Yak.CheckHahValidAiConfig:input_type -> ypb.Empty
+	1001, // 1204: ypb.Yak.ListAiModel:input_type -> ypb.ListAiModelRequest
+	1004, // 1205: ypb.Yak.AIConfigHealthCheck:input_type -> ypb.AIConfigHealthCheckRequest
+	1006, // 1206: ypb.Yak.ProbeReasoningEffort:input_type -> ypb.ProbeReasoningEffortRequest
+	1115, // 1207: ypb.Yak.ProbeModelVision:input_type -> ypb.ProbeModelVisionRequest
+	9,    // 1208: ypb.Yak.GetAIGlobalConfig:input_type -> ypb.Empty
+	1017, // 1209: ypb.Yak.SetAIGlobalConfig:input_type -> ypb.AIGlobalConfig
+	9,    // 1210: ypb.Yak.ListAIProviders:input_type -> ypb.Empty
+	1010, // 1211: ypb.Yak.QueryAIProvider:input_type -> ypb.QueryAIProvidersRequest
+	1013, // 1212: ypb.Yak.UpsertAIProvider:input_type -> ypb.UpsertAIProviderRequest
+	1015, // 1213: ypb.Yak.DeleteAIProvider:input_type -> ypb.DeleteAIProviderRequest
+	9,    // 1214: ypb.Yak.GetAIThirdPartyAppConfigTemplate:input_type -> ypb.Empty
+	823,  // 1215: ypb.Yak.GetApiKeyByOnline:input_type -> ypb.GetApiKeyByOnlineRequest
+	825,  // 1216: ypb.Yak.UpdateApiKey:input_type -> ypb.UpdateApiKeyRequest
+	826,  // 1217: ypb.Yak.GetFingerprint:input_type -> ypb.GetFingerprintRequest
+	828,  // 1218: ypb.Yak.AddFingerprint:input_type -> ypb.AddFingerprintRequest
+	830,  // 1219: ypb.Yak.ModifyFingerprint:input_type -> ypb.ModifyFingerprintRequest
+	854,  // 1220: ypb.Yak.QueryFingerprint:input_type -> ypb.QueryFingerprintRequest
+	856,  // 1221: ypb.Yak.DeleteFingerprint:input_type -> ypb.DeleteFingerprintRequest
+	858,  // 1222: ypb.Yak.UpdateFingerprint:input_type -> ypb.UpdateFingerprintRequest
+	857,  // 1223: ypb.Yak.CreateFingerprint:input_type -> ypb.CreateFingerprintRequest
+	9,    // 1224: ypb.Yak.RecoverBuiltinFingerprint:input_type -> ypb.Empty
+	859,  // 1225: ypb.Yak.CreateFingerprintGroup:input_type -> ypb.FingerprintGroup
+	9,    // 1226: ypb.Yak.GetAllFingerprintGroup:input_type -> ypb.Empty
+	861,  // 1227: ypb.Yak.RenameFingerprintGroup:input_type -> ypb.RenameFingerprintGroupRequest
+	862,  // 1228: ypb.Yak.DeleteFingerprintGroup:input_type -> ypb.DeleteFingerprintGroupRequest
+	863,  // 1229: ypb.Yak.BatchUpdateFingerprintToGroup:input_type -> ypb.BatchUpdateFingerprintToGroupRequest
+	864,  // 1230: ypb.Yak.GetFingerprintGroupSetByFilter:input_type -> ypb.GetFingerprintGroupSetRequest
+	865,  // 1231: ypb.Yak.ExportFingerprint:input_type -> ypb.ExportFingerprintRequest
+	866,  // 1232: ypb.Yak.ImportFingerprint:input_type -> ypb.ImportFingerprintRequest
+	846,  // 1233: ypb.Yak.GetReverseShellProgramList:input_type -> ypb.GetReverseShellProgramListRequest
+	848,  // 1234: ypb.Yak.GenerateReverseShellCommand:input_type -> ypb.GenerateReverseShellCommandRequest
+	868,  // 1235: ypb.Yak.QuerySyntaxFlowRule:input_type -> ypb.QuerySyntaxFlowRuleRequest
+	883,  // 1236: ypb.Yak.CreateSyntaxFlowRule:input_type -> ypb.CreateSyntaxFlowRuleRequest
+	883,  // 1237: ypb.Yak.CreateSyntaxFlowRuleEx:input_type -> ypb.CreateSyntaxFlowRuleRequest
+	885,  // 1238: ypb.Yak.UpdateSyntaxFlowRule:input_type -> ypb.UpdateSyntaxFlowRuleRequest
+	885,  // 1239: ypb.Yak.UpdateSyntaxFlowRuleEx:input_type -> ypb.UpdateSyntaxFlowRuleRequest
+	888,  // 1240: ypb.Yak.DeleteSyntaxFlowRule:input_type -> ypb.DeleteSyntaxFlowRuleRequest
+	889,  // 1241: ypb.Yak.CheckSyntaxFlowRuleUpdate:input_type -> ypb.CheckSyntaxFlowRuleUpdateRequest
+	891,  // 1242: ypb.Yak.ApplySyntaxFlowRuleUpdate:input_type -> ypb.ApplySyntaxFlowRuleUpdateRequest
+	895,  // 1243: ypb.Yak.QuerySyntaxFlowRuleGroup:input_type -> ypb.QuerySyntaxFlowRuleGroupRequest
+	902,  // 1244: ypb.Yak.DeleteSyntaxFlowRuleGroup:input_type -> ypb.DeleteSyntaxFlowRuleGroupRequest
+	897,  // 1245: ypb.Yak.CreateSyntaxFlowRuleGroup:input_type -> ypb.CreateSyntaxFlowGroupRequest
+	898,  // 1246: ypb.Yak.UpdateSyntaxFlowRuleGroup:input_type -> ypb.UpdateSyntaxFlowRuleGroupRequest
+	899,  // 1247: ypb.Yak.UpdateSyntaxFlowRuleAndGroup:input_type -> ypb.UpdateSyntaxFlowRuleAndGroupRequest
+	900,  // 1248: ypb.Yak.QuerySyntaxFlowSameGroup:input_type -> ypb.QuerySyntaxFlowSameGroupRequest
+	903,  // 1249: ypb.Yak.SyntaxFlowRuleToOnline:input_type -> ypb.SyntaxFlowRuleToOnlineRequest
+	905,  // 1250: ypb.Yak.DownloadSyntaxFlowRule:input_type -> ypb.DownloadSyntaxFlowRuleRequest
+	906,  // 1251: ypb.Yak.SyntaxFlowScan:input_type -> ypb.SyntaxFlowScanRequest
+	907,  // 1252: ypb.Yak.QuerySyntaxFlowScanTask:input_type -> ypb.QuerySyntaxFlowScanTaskRequest
+	911,  // 1253: ypb.Yak.DeleteSyntaxFlowScanTask:input_type -> ypb.DeleteSyntaxFlowScanTaskRequest
+	915,  // 1254: ypb.Yak.QuerySyntaxFlowResult:input_type -> ypb.QuerySyntaxFlowResultRequest
+	918,  // 1255: ypb.Yak.DeleteSyntaxFlowResult:input_type -> ypb.DeleteSyntaxFlowResultRequest
+	879,  // 1256: ypb.Yak.QuerySSAPrograms:input_type -> ypb.QuerySSAProgramRequest
+	880,  // 1257: ypb.Yak.UpdateSSAProgram:input_type -> ypb.UpdateSSAProgramRequest
+	881,  // 1258: ypb.Yak.DeleteSSAPrograms:input_type -> ypb.DeleteSSAProgramRequest
+	932,  // 1259: ypb.Yak.QuerySSARisks:input_type -> ypb.QuerySSARisksRequest
+	934,  // 1260: ypb.Yak.QueryNewSSARisks:input_type -> ypb.QueryNewSSARisksRequest
+	936,  // 1261: ypb.Yak.DeleteSSARisks:input_type -> ypb.DeleteSSARisksRequest
+	937,  // 1262: ypb.Yak.UpdateSSARiskTags:input_type -> ypb.UpdateSSARiskTagsRequest
+	9,    // 1263: ypb.Yak.GetSSARiskFieldGroup:input_type -> ypb.Empty
+	938,  // 1264: ypb.Yak.GetSSARiskFieldGroupEx:input_type -> ypb.GetSSARiskFieldGroupRequest
+	940,  // 1265: ypb.Yak.NewSSARiskRead:input_type -> ypb.NewSSARiskReadRequest
+	942,  // 1266: ypb.Yak.ExportSSARisk:input_type -> ypb.ExportSSARiskRequest
+	944,  // 1267: ypb.Yak.ImportSSARisk:input_type -> ypb.ImportSSARiskRequest
+	875,  // 1268: ypb.Yak.SSARiskDiff:input_type -> ypb.SSARiskDiffRequest
+	949,  // 1269: ypb.Yak.CreateSSARiskDisposals:input_type -> ypb.CreateSSARiskDisposalsRequest
+	951,  // 1270: ypb.Yak.QuerySSARiskDisposals:input_type -> ypb.QuerySSARiskDisposalsRequest
+	953,  // 1271: ypb.Yak.UpdateSSARiskDisposals:input_type -> ypb.UpdateSSARiskDisposalsRequest
+	955,  // 1272: ypb.Yak.DeleteSSARiskDisposals:input_type -> ypb.DeleteSSARiskDisposalsRequest
+	957,  // 1273: ypb.Yak.GetSSARiskDisposal:input_type -> ypb.GetSSARiskDisposalRequest
+	946,  // 1274: ypb.Yak.SSARiskFeedbackToOnline:input_type -> ypb.SSARiskFeedbackToOnlineRequest
+	1041, // 1275: ypb.Yak.GenerateSSAReport:input_type -> ypb.GenerateSSAReportRequest
+	1048, // 1276: ypb.Yak.CreateSSAProject:input_type -> ypb.CreateSSAProjectRequest
+	1050, // 1277: ypb.Yak.UpdateSSAProject:input_type -> ypb.UpdateSSAProjectRequest
+	1052, // 1278: ypb.Yak.DeleteSSAProject:input_type -> ypb.DeleteSSAProjectRequest
+	1054, // 1279: ypb.Yak.QuerySSAProject:input_type -> ypb.QuerySSAProjectRequest
+	1056, // 1280: ypb.Yak.MigrateSSAProject:input_type -> ypb.MigrateSSAProjectRequest
+	1058, // 1281: ypb.Yak.GetSSAWorkbenchDashboard:input_type -> ypb.GetSSAWorkbenchDashboardRequest
+	9,    // 1282: ypb.Yak.GetAllPluginEnv:input_type -> ypb.Empty
+	920,  // 1283: ypb.Yak.QueryPluginEnv:input_type -> ypb.QueryPluginEnvRequest
+	921,  // 1284: ypb.Yak.CreatePluginEnv:input_type -> ypb.PluginEnvData
+	921,  // 1285: ypb.Yak.SetPluginEnv:input_type -> ypb.PluginEnvData
+	922,  // 1286: ypb.Yak.DeletePluginEnv:input_type -> ypb.DeletePluginEnvRequest
+	923,  // 1287: ypb.Yak.GetAllFuzztagInfo:input_type -> ypb.GetAllFuzztagInfoRequest
+	927,  // 1288: ypb.Yak.GenerateFuzztag:input_type -> ypb.GenerateFuzztagRequest
+	959,  // 1289: ypb.Yak.ExportSyntaxFlows:input_type -> ypb.ExportSyntaxFlowsRequest
+	960,  // 1290: ypb.Yak.ImportSyntaxFlows:input_type -> ypb.ImportSyntaxFlowsRequest
+	962,  // 1291: ypb.Yak.CreateHotPatchTemplate:input_type -> ypb.HotPatchTemplate
+	965,  // 1292: ypb.Yak.DeleteHotPatchTemplate:input_type -> ypb.DeleteHotPatchTemplateRequest
+	964,  // 1293: ypb.Yak.UpdateHotPatchTemplate:input_type -> ypb.UpdateHotPatchTemplateRequest
+	963,  // 1294: ypb.Yak.QueryHotPatchTemplate:input_type -> ypb.HotPatchTemplateRequest
+	970,  // 1295: ypb.Yak.QueryHotPatchTemplateList:input_type -> ypb.QueryHotPatchTemplateListRequest
+	9,    // 1296: ypb.Yak.GetHotPatchTemplateTags:input_type -> ypb.Empty
+	9,    // 1297: ypb.Yak.GetGlobalHotPatchConfig:input_type -> ypb.Empty
+	975,  // 1298: ypb.Yak.SetGlobalHotPatchConfig:input_type -> ypb.SetGlobalHotPatchConfigRequest
+	9,    // 1299: ypb.Yak.ResetGlobalHotPatchConfig:input_type -> ypb.Empty
+	976,  // 1300: ypb.Yak.GroupTableColumn:input_type -> ypb.GroupTableColumnRequest
+	978,  // 1301: ypb.Yak.UploadHotPatchTemplateToOnline:input_type -> ypb.UploadHotPatchTemplateToOnlineRequest
+	979,  // 1302: ypb.Yak.DownloadHotPatchTemplate:input_type -> ypb.DownloadHotPatchTemplateRequest
+	980,  // 1303: ypb.Yak.ExportHotPatchTemplateStream:input_type -> ypb.ExportHotPatchTemplateStreamRequest
+	981,  // 1304: ypb.Yak.ImportHotPatchTemplateStream:input_type -> ypb.ImportHotPatchTemplateStreamRequest
+	774,  // 1305: ypb.Yak.SetMITMHijackFilter:input_type -> ypb.SetMITMFilterRequest
+	9,    // 1306: ypb.Yak.GetMITMHijackFilter:input_type -> ypb.Empty
+	9,    // 1307: ypb.Yak.ResetMITMHijackFilter:input_type -> ypb.Empty
+	982,  // 1308: ypb.Yak.ExportHTTPFlowStream:input_type -> ypb.ExportHTTPFlowStreamRequest
+	984,  // 1309: ypb.Yak.ImportHTTPFlowStream:input_type -> ypb.ImportHTTPFlowStreamRequest
+	989,  // 1310: ypb.Yak.CreateNote:input_type -> ypb.CreateNoteRequest
+	991,  // 1311: ypb.Yak.UpdateNote:input_type -> ypb.UpdateNoteRequest
+	992,  // 1312: ypb.Yak.DeleteNote:input_type -> ypb.DeleteNoteRequest
+	993,  // 1313: ypb.Yak.QueryNote:input_type -> ypb.QueryNoteRequest
+	995,  // 1314: ypb.Yak.SearchNoteContent:input_type -> ypb.SearchNoteContentRequest
+	997,  // 1315: ypb.Yak.ImportNote:input_type -> ypb.ImportNoteRequest
+	999,  // 1316: ypb.Yak.ExportNote:input_type -> ypb.ExportNoteRequest
+	152,  // 1317: ypb.Yak.StartAIReAct:input_type -> ypb.AIInputEvent
+	1107, // 1318: ypb.Yak.ReadAIImage:input_type -> ypb.AIImageRequest
+	152,  // 1319: ypb.Yak.StartAITask:input_type -> ypb.AIInputEvent
+	164,  // 1320: ypb.Yak.QueryAITask:input_type -> ypb.AITaskQueryRequest
+	166,  // 1321: ypb.Yak.DeleteAITask:input_type -> ypb.AITaskDeleteRequest
+	161,  // 1322: ypb.Yak.QueryAIEvent:input_type -> ypb.AIEventQueryRequest
+	163,  // 1323: ypb.Yak.DeleteAIEvent:input_type -> ypb.AIEventDeleteRequest
+	172,  // 1324: ypb.Yak.QueryAISession:input_type -> ypb.QueryAISessionRequest
+	174,  // 1325: ypb.Yak.QueryAICommandRuleHit:input_type -> ypb.QueryAICommandRuleHitRequest
+	177,  // 1326: ypb.Yak.UpdateAISessionTitle:input_type -> ypb.UpdateAISessionTitleRequest
+	178,  // 1327: ypb.Yak.UpdateAISessionIMMeta:input_type -> ypb.UpdateAISessionIMMetaRequest
+	181,  // 1328: ypb.Yak.DeleteAISession:input_type -> ypb.DeleteAISessionRequest
+	167,  // 1329: ypb.Yak.GetRandomAIMaterials:input_type -> ypb.GetRandomAIMaterialsRequest
+	206,  // 1330: ypb.Yak.ExportAILogs:input_type -> ypb.ExportAILogsRequest
+	185,  // 1331: ypb.Yak.CreateAIReActSchedule:input_type -> ypb.CreateAIReActScheduleRequest
+	186,  // 1332: ypb.Yak.UpdateAIReActSchedule:input_type -> ypb.UpdateAIReActScheduleRequest
+	187,  // 1333: ypb.Yak.DeleteAIReActSchedule:input_type -> ypb.DeleteAIReActScheduleRequest
+	188,  // 1334: ypb.Yak.GetAIReActSchedule:input_type -> ypb.GetAIReActScheduleRequest
+	190,  // 1335: ypb.Yak.QueryAIReActSchedules:input_type -> ypb.QueryAIReActSchedulesRequest
+	192,  // 1336: ypb.Yak.SetAIReActScheduleEnabled:input_type -> ypb.SetAIReActScheduleEnabledRequest
+	193,  // 1337: ypb.Yak.PreviewAIReActScheduleTimes:input_type -> ypb.PreviewAIReActScheduleTimesRequest
+	195,  // 1338: ypb.Yak.RunAIReActScheduleNow:input_type -> ypb.RunAIReActScheduleNowRequest
+	210,  // 1339: ypb.Yak.CreateAIMemoryEntity:input_type -> ypb.CreateAIMemoryEntityRequest
+	211,  // 1340: ypb.Yak.UpdateAIMemoryEntity:input_type -> ypb.AIMemoryEntity
+	216,  // 1341: ypb.Yak.DeleteAIMemoryEntity:input_type -> ypb.DeleteAIMemoryEntityRequest
+	215,  // 1342: ypb.Yak.GetAIMemoryEntity:input_type -> ypb.GetAIMemoryEntityRequest
+	213,  // 1343: ypb.Yak.QueryAIMemoryEntity:input_type -> ypb.QueryAIMemoryEntityRequest
+	217,  // 1344: ypb.Yak.CountAIMemoryEntityTags:input_type -> ypb.CountAIMemoryEntityTagsRequest
+	154,  // 1345: ypb.Yak.StartAITriage:input_type -> ypb.AITriageInputEvent
+	197,  // 1346: ypb.Yak.CreateAIForge:input_type -> ypb.AIForge
+	197,  // 1347: ypb.Yak.UpdateAIForge:input_type -> ypb.AIForge
+	196,  // 1348: ypb.Yak.DeleteAIForge:input_type -> ypb.AIForgeFilter
+	198,  // 1349: ypb.Yak.QueryAIForge:input_type -> ypb.QueryAIForgeRequest
+	202,  // 1350: ypb.Yak.GetAIForge:input_type -> ypb.GetAIForgeRequest
+	200,  // 1351: ypb.Yak.ExportAIForge:input_type -> ypb.ExportAIForgeRequest
+	201,  // 1352: ypb.Yak.ImportAIForge:input_type -> ypb.ImportAIForgeRequest
+	204,  // 1353: ypb.Yak.QueryAIFocus:input_type -> ypb.QueryAIFocusRequest
+	219,  // 1354: ypb.Yak.StartMcpServer:input_type -> ypb.StartMcpServerRequest
+	9,    // 1355: ypb.Yak.GetToolSetList:input_type -> ypb.Empty
+	147,  // 1356: ypb.Yak.GetAIToolList:input_type -> ypb.GetAIToolListRequest
+	1109, // 1357: ypb.Yak.QueryAITool:input_type -> ypb.QueryAIToolRequest
+	141,  // 1358: ypb.Yak.DeleteAITool:input_type -> ypb.DeleteAIToolRequest
+	138,  // 1359: ypb.Yak.SaveAITool:input_type -> ypb.SaveAIToolRequest
+	138,  // 1360: ypb.Yak.SaveAIToolV2:input_type -> ypb.SaveAIToolRequest
+	140,  // 1361: ypb.Yak.UpdateAITool:input_type -> ypb.UpdateAIToolRequest
+	142,  // 1362: ypb.Yak.ToggleAIToolFavorite:input_type -> ypb.ToggleAIToolFavoriteRequest
+	136,  // 1363: ypb.Yak.AIToolGenerateMetadata:input_type -> ypb.AIToolGenerateMetadataRequest
+	148,  // 1364: ypb.Yak.ExportAITool:input_type -> ypb.ExportAIToolRequest
+	149,  // 1365: ypb.Yak.ImportAITool:input_type -> ypb.ImportAIToolRequest
+	9,    // 1366: ypb.Yak.IsLlamaServerReady:input_type -> ypb.Empty
+	1019, // 1367: ypb.Yak.IsLocalModelReady:input_type -> ypb.IsLocalModelReadyRequest
+	1021, // 1368: ypb.Yak.InstallLlamaServer:input_type -> ypb.InstallLlamaServerRequest
+	1022, // 1369: ypb.Yak.StartLocalModel:input_type -> ypb.StartLocalModelRequest
+	86,   // 1370: ypb.Yak.StopLocalModel:input_type -> ypb.StopLocalModelRequest
+	1023, // 1371: ypb.Yak.DownloadLocalModel:input_type -> ypb.DownloadLocalModelRequest
+	9,    // 1372: ypb.Yak.GetSupportedLocalModels:input_type -> ypb.Empty
+	84,   // 1373: ypb.Yak.AddLocalModel:input_type -> ypb.AddLocalModelRequest
+	85,   // 1374: ypb.Yak.DeleteLocalModel:input_type -> ypb.DeleteLocalModelRequest
+	83,   // 1375: ypb.Yak.UpdateLocalModel:input_type -> ypb.UpdateLocalModelRequest
+	9,    // 1376: ypb.Yak.GetAllStartedLocalModels:input_type -> ypb.Empty
+	82,   // 1377: ypb.Yak.ClearAllModels:input_type -> ypb.ClearAllModelsRequest
+	130,  // 1378: ypb.Yak.IsSearchVectorDatabaseReady:input_type -> ypb.IsSearchVectorDatabaseReadyRequest
+	132,  // 1379: ypb.Yak.InitSearchVectorDatabase:input_type -> ypb.InitSearchVectorDatabaseRequest
+	9,    // 1380: ypb.Yak.GetAllVectorStoreCollections:input_type -> ypb.Empty
+	127,  // 1381: ypb.Yak.GetAllVectorStoreCollectionsWithFilter:input_type -> ypb.GetAllVectorStoreCollectionsWithFilterRequest
+	117,  // 1382: ypb.Yak.DeleteSearchVectorDatabase:input_type -> ypb.DeleteSearchVectorDatabaseRequest
+	126,  // 1383: ypb.Yak.UpdateVectorStoreCollection:input_type -> ypb.UpdateVectorStoreCollectionRequest
+	120,  // 1384: ypb.Yak.ListVectorStoreEntries:input_type -> ypb.ListVectorStoreEntriesRequest
+	121,  // 1385: ypb.Yak.CreateVectorStoreEntry:input_type -> ypb.CreateVectorStoreEntryRequest
+	124,  // 1386: ypb.Yak.GetDocumentByVectorStoreEntryID:input_type -> ypb.GetDocumentByVectorStoreEntryIDRequest
+	9,    // 1387: ypb.Yak.ListThirdPartyBinary:input_type -> ypb.Empty
+	90,   // 1388: ypb.Yak.InstallThirdPartyBinary:input_type -> ypb.InstallThirdPartyBinaryRequest
+	91,   // 1389: ypb.Yak.UninstallThirdPartyBinary:input_type -> ypb.UninstallThirdPartyBinaryRequest
+	92,   // 1390: ypb.Yak.IsThirdPartyBinaryReady:input_type -> ypb.IsThirdPartyBinaryReadyRequest
+	94,   // 1391: ypb.Yak.StartThirdPartyBinary:input_type -> ypb.StartThirdPartyBinaryRequest
+	1038, // 1392: ypb.Yak.PluginTrace:input_type -> ypb.PluginTraceRequest
+	9,    // 1393: ypb.Yak.GetKnowledgeBaseNameList:input_type -> ypb.Empty
+	102,  // 1394: ypb.Yak.GetKnowledgeBase:input_type -> ypb.GetKnowledgeBaseRequest
+	1112, // 1395: ypb.Yak.QueryKnowledgeBase:input_type -> ypb.QueryKnowledgeBaseRequest
+	9,    // 1396: ypb.Yak.GetKnowledgeBaseTypeList:input_type -> ypb.Empty
+	116,  // 1397: ypb.Yak.DeleteKnowledgeBase:input_type -> ypb.DeleteKnowledgeBaseRequest
+	105,  // 1398: ypb.Yak.CreateKnowledgeBase:input_type -> ypb.CreateKnowledgeBaseRequest
+	43,   // 1399: ypb.Yak.CreateKnowledgeBaseV2:input_type -> ypb.CreateKnowledgeBaseV2Request
+	106,  // 1400: ypb.Yak.UpdateKnowledgeBase:input_type -> ypb.UpdateKnowledgeBaseRequest
+	107,  // 1401: ypb.Yak.DeleteKnowledgeBaseEntry:input_type -> ypb.DeleteKnowledgeBaseEntryRequest
+	113,  // 1402: ypb.Yak.CreateKnowledgeBaseEntry:input_type -> ypb.CreateKnowledgeBaseEntryRequest
+	114,  // 1403: ypb.Yak.UpdateKnowledgeBaseEntry:input_type -> ypb.UpdateKnowledgeBaseEntryRequest
+	109,  // 1404: ypb.Yak.SearchKnowledgeBaseEntry:input_type -> ypb.SearchKnowledgeBaseEntryRequest
+	110,  // 1405: ypb.Yak.QueryKnowledgeBaseByAI:input_type -> ypb.QueryKnowledgeBaseByAIRequest
+	98,   // 1406: ypb.Yak.BuildVectorIndexForKnowledgeBase:input_type -> ypb.BuildVectorIndexForKnowledgeBaseRequest
+	97,   // 1407: ypb.Yak.BuildVectorIndexForKnowledgeBaseEntry:input_type -> ypb.BuildVectorIndexForKnowledgeBaseEntryRequest
+	95,   // 1408: ypb.Yak.GenerateQuestionIndexForKnowledgeBase:input_type -> ypb.GenerateQuestionIndexForKnowledgeBaseRequest
+	9,    // 1409: ypb.Yak.ListEntityRepository:input_type -> ypb.Empty
+	68,   // 1410: ypb.Yak.QueryEntity:input_type -> ypb.QueryEntityRequest
+	66,   // 1411: ypb.Yak.CreateEntity:input_type -> ypb.Entity
+	66,   // 1412: ypb.Yak.UpdateEntity:input_type -> ypb.Entity
+	70,   // 1413: ypb.Yak.DeleteEntity:input_type -> ypb.DeleteEntityRequest
+	73,   // 1414: ypb.Yak.QueryRelationship:input_type -> ypb.QueryRelationshipRequest
+	71,   // 1415: ypb.Yak.CreateRelationship:input_type -> ypb.Relationship
+	71,   // 1416: ypb.Yak.UpdateRelationship:input_type -> ypb.Relationship
+	75,   // 1417: ypb.Yak.DeleteRelationship:input_type -> ypb.DeleteRelationshipRequest
+	76,   // 1418: ypb.Yak.QuerySubERM:input_type -> ypb.QuerySubERMRequest
+	78,   // 1419: ypb.Yak.GenerateERMDot:input_type -> ypb.GenerateERMDotRequest
+	45,   // 1420: ypb.Yak.ExportKnowledgeBase:input_type -> ypb.ExportKnowledgeBaseRequest
+	46,   // 1421: ypb.Yak.ImportKnowledgeBase:input_type -> ypb.ImportKnowledgeBaseRequest
+	50,   // 1422: ypb.Yak.AddMCPServer:input_type -> ypb.AddMCPServerRequest
+	51,   // 1423: ypb.Yak.DeleteMCPServer:input_type -> ypb.DeleteMCPServerRequest
+	52,   // 1424: ypb.Yak.UpdateMCPServer:input_type -> ypb.UpdateMCPServerRequest
+	54,   // 1425: ypb.Yak.GetAllMCPServers:input_type -> ypb.GetAllMCPServersRequest
+	53,   // 1426: ypb.Yak.UpdateMCPServerToolConfig:input_type -> ypb.UpdateMCPServerToolConfigRequest
+	60,   // 1427: ypb.Yak.GetMCPToolList:input_type -> ypb.GetMCPToolListRequest
+	63,   // 1428: ypb.Yak.GetMCPToolDetail:input_type -> ypb.GetMCPToolDetailRequest
+	62,   // 1429: ypb.Yak.SetMCPToolEnabled:input_type -> ypb.SetMCPToolEnabledRequest
+	1072, // 1430: ypb.Yak.QueryMCPToolCallHistory:input_type -> ypb.QueryMCPToolCallHistoryRequest
+	1076, // 1431: ypb.Yak.GetMCPToolCallHistoryDetail:input_type -> ypb.GetMCPToolCallHistoryDetailRequest
+	1077, // 1432: ypb.Yak.DeleteMCPToolCallHistory:input_type -> ypb.DeleteMCPToolCallHistoryRequest
+	48,   // 1433: ypb.Yak.RAGCollectionSearch:input_type -> ypb.RAGCollectionSearchRequest
+	42,   // 1434: ypb.Yak.DownloadRAGs:input_type -> ypb.DownloadRAGsRequest
+	20,   // 1435: ypb.Yak.SaveIMBot:input_type -> ypb.SaveIMBotRequest
+	22,   // 1436: ypb.Yak.ListIMBots:input_type -> ypb.ListIMBotRequest
+	24,   // 1437: ypb.Yak.DeleteIMBot:input_type -> ypb.DeleteIMBotRequest
+	26,   // 1438: ypb.Yak.TestIMBot:input_type -> ypb.TestIMBotRequest
+	28,   // 1439: ypb.Yak.StartIMOnboarding:input_type -> ypb.StartIMOnboardingRequest
+	31,   // 1440: ypb.Yak.StartIMControl:input_type -> ypb.StartIMControlRequest
+	33,   // 1441: ypb.Yak.StopIMControl:input_type -> ypb.StopIMControlRequest
+	35,   // 1442: ypb.Yak.SubscribeIMControlState:input_type -> ypb.SubscribeIMControlStateRequest
+	40,   // 1443: ypb.Yak.UpdateIMControlConfig:input_type -> ypb.UpdateIMControlConfigRequest
+	1068, // 1444: ypb.Yak.SubscribeHTTPFlows:input_type -> ypb.SubscribeHTTPFlowsRequest
+	9,    // 1445: ypb.Yak.GetAIReActRecommendedSkills:input_type -> ypb.Empty
+	1080, // 1446: ypb.Yak.UpdateAIReActRecommendedSkill:input_type -> ypb.UpdateAIReActRecommendedSkillRequest
+	1081, // 1447: ypb.Yak.ResetAIReActRecommendedSkill:input_type -> ypb.ResetAIReActRecommendedSkillRequest
+	1090, // 1448: ypb.Yak.QueryContextMenuActions:input_type -> ypb.QueryContextMenuActionsRequest
+	1093, // 1449: ypb.Yak.SetContextMenuActionBinding:input_type -> ypb.SetContextMenuActionBindingRequest
+	1094, // 1450: ypb.Yak.ExecuteContextMenuAction:input_type -> ypb.ExecuteContextMenuActionRequest
+	1097, // 1451: ypb.Yak.UploadToTemporaryFile:input_type -> ypb.UploadToTemporaryFileRequest
+	1102, // 1452: ypb.Yak.GetAISessionCurrentResources:input_type -> ypb.GetAISessionCurrentResourcesRequest
+	1117, // 1453: ypb.Yak.GetAIModelContext:input_type -> ypb.GetAIModelContextRequest
+	1118, // 1454: ypb.Yak.SetAIModelContext:input_type -> ypb.SetAIModelContextRequest
+	1143, // 1455: ypb.Yak.CreateAIWorkSpace:input_type -> ypb.AIWorkSpace
+	1143, // 1456: ypb.Yak.UpdateAIWorkSpace:input_type -> ypb.AIWorkSpace
+	1147, // 1457: ypb.Yak.DeleteAIWorkSpace:input_type -> ypb.DeleteAIWorkSpaceRequest
+	1145, // 1458: ypb.Yak.QueryAIWorkSpace:input_type -> ypb.QueryAIWorkSpaceRequest
+	10,   // 1459: ypb.Yak.Version:output_type -> ypb.VersionResponse
+	11,   // 1460: ypb.Yak.YakVersionAtLeast:output_type -> ypb.GeneralResponse
+	788,  // 1461: ypb.Yak.Echo:output_type -> ypb.EchoResposne
+	790,  // 1462: ypb.Yak.Handshake:output_type -> ypb.HandshakeResponse
+	18,   // 1463: ypb.Yak.VerifySystemCertificate:output_type -> ypb.VerifySystemCertificateResponse
+	11,   // 1464: ypb.Yak.InstallMITMCertificate:output_type -> ypb.GeneralResponse
+	783,  // 1465: ypb.Yak.MITM:output_type -> ypb.MITMResponse
+	775,  // 1466: ypb.Yak.SetMITMFilter:output_type -> ypb.SetMITMFilterResponse
+	774,  // 1467: ypb.Yak.GetMITMFilter:output_type -> ypb.SetMITMFilterRequest
+	774,  // 1468: ypb.Yak.ResetMITMFilter:output_type -> ypb.SetMITMFilterRequest
+	486,  // 1469: ypb.Yak.DownloadMITMCert:output_type -> ypb.MITMCert
+	486,  // 1470: ypb.Yak.DownloadMITMGMCert:output_type -> ypb.MITMCert
+	1030, // 1471: ypb.Yak.WatchProcessConnection:output_type -> ypb.WatchProcessResponse
+	1032, // 1472: ypb.Yak.MITMV2:output_type -> ypb.MITMV2Response
+	1086, // 1473: ypb.Yak.GetMITMDiagnostics:output_type -> ypb.GetMITMDiagnosticsResponse
+	792,  // 1474: ypb.Yak.OpenPort:output_type -> ypb.Output
+	795,  // 1475: ypb.Yak.Exec:output_type -> ypb.ExecResult
+	699,  // 1476: ypb.Yak.QueryExecHistory:output_type -> ypb.ExecHistoryRecordResponse
+	9,    // 1477: ypb.Yak.RemoveExecHistory:output_type -> ypb.Empty
+	9,    // 1478: ypb.Yak.SavePluginExecutionHistory:output_type -> ypb.Empty
+	702,  // 1479: ypb.Yak.GetPluginExecutionUsageRanking:output_type -> ypb.PluginExecutionUsageRankingResponse
+	9,    // 1480: ypb.Yak.LoadNucleiTemplates:output_type -> ypb.Empty
+	795,  // 1481: ypb.Yak.AutoUpdateYakModule:output_type -> ypb.ExecResult
+	795,  // 1482: ypb.Yak.ExecYakScript:output_type -> ypb.ExecResult
+	14,   // 1483: ypb.Yak.ExecBatchYakScript:output_type -> ypb.ExecBatchYakScriptResult
+	434,  // 1484: ypb.Yak.GetExecBatchYakScriptUnfinishedTask:output_type -> ypb.GetExecBatchYakScriptUnfinishedTaskResponse
+	13,   // 1485: ypb.Yak.GetExecBatchYakScriptUnfinishedTaskByUid:output_type -> ypb.ExecBatchYakScriptRequest
+	13,   // 1486: ypb.Yak.PopExecBatchYakScriptUnfinishedTaskByUid:output_type -> ypb.ExecBatchYakScriptRequest
+	14,   // 1487: ypb.Yak.RecoverExecBatchYakScriptUnfinishedTask:output_type -> ypb.ExecBatchYakScriptResult
+	656,  // 1488: ypb.Yak.QueryYakScript:output_type -> ypb.QueryYakScriptResponse
+	658,  // 1489: ypb.Yak.QueryYakScriptByYakScriptName:output_type -> ypb.YakScript
+	658,  // 1490: ypb.Yak.SaveYakScript:output_type -> ypb.YakScript
+	9,    // 1491: ypb.Yak.DeleteYakScript:output_type -> ypb.Empty
+	658,  // 1492: ypb.Yak.GetYakScriptById:output_type -> ypb.YakScript
+	658,  // 1493: ypb.Yak.GetYakScriptByName:output_type -> ypb.YakScript
+	658,  // 1494: ypb.Yak.GetYakScriptByOnlineID:output_type -> ypb.YakScript
+	9,    // 1495: ypb.Yak.IgnoreYakScript:output_type -> ypb.Empty
+	9,    // 1496: ypb.Yak.UnIgnoreYakScript:output_type -> ypb.Empty
+	594,  // 1497: ypb.Yak.ExportYakScript:output_type -> ypb.ExportYakScriptResponse
+	795,  // 1498: ypb.Yak.ExportYakScriptStream:output_type -> ypb.ExecResult
+	795,  // 1499: ypb.Yak.ImportYakScriptStream:output_type -> ypb.ExecResult
+	795,  // 1500: ypb.Yak.ExecutePacketYakScript:output_type -> ypb.ExecResult
+	14,   // 1501: ypb.Yak.ExecuteBatchPacketYakScript:output_type -> ypb.ExecBatchYakScriptResult
+	450,  // 1502: ypb.Yak.GetYakScriptTags:output_type -> ypb.GetYakScriptTagsResponse
+	453,  // 1503: ypb.Yak.QueryYakScriptLocalAndUser:output_type -> ypb.QueryYakScriptLocalAndUserResponse
+	453,  // 1504: ypb.Yak.QueryYakScriptByOnlineGroup:output_type -> ypb.QueryYakScriptLocalAndUserResponse
+	453,  // 1505: ypb.Yak.QueryYakScriptLocalAll:output_type -> ypb.QueryYakScriptLocalAndUserResponse
+	457,  // 1506: ypb.Yak.QueryYakScriptByNames:output_type -> ypb.QueryYakScriptByNamesResponse
+	458,  // 1507: ypb.Yak.QueryYakScriptByIsCore:output_type -> ypb.QueryYakScriptByIsCoreResponse
+	460,  // 1508: ypb.Yak.QueryYakScriptRiskDetailByCWE:output_type -> ypb.QueryYakScriptRiskDetailByCWEResponse
+	461,  // 1509: ypb.Yak.YakScriptRiskTypeList:output_type -> ypb.YakScriptRiskTypeListResponse
+	658,  // 1510: ypb.Yak.SaveNewYakScript:output_type -> ypb.YakScript
+	662,  // 1511: ypb.Yak.SaveYakScriptToOnline:output_type -> ypb.SaveYakScriptToOnlineResponse
+	665,  // 1512: ypb.Yak.ExportLocalYakScript:output_type -> ypb.ExportLocalYakScriptResponse
+	666,  // 1513: ypb.Yak.ExportLocalYakScriptStream:output_type -> ypb.ExportYakScriptLocalResponse
+	668,  // 1514: ypb.Yak.ImportYakScript:output_type -> ypb.ImportYakScriptResult
+	9,    // 1515: ypb.Yak.SetYakScriptSkipUpdate:output_type -> ypb.Empty
+	670,  // 1516: ypb.Yak.QueryYakScriptSkipUpdate:output_type -> ypb.QueryYakScriptSkipUpdateResponse
+	672,  // 1517: ypb.Yak.QueryYakScriptGroup:output_type -> ypb.QueryYakScriptGroupResponse
+	9,    // 1518: ypb.Yak.SaveYakScriptGroup:output_type -> ypb.Empty
+	9,    // 1519: ypb.Yak.RenameYakScriptGroup:output_type -> ypb.Empty
+	9,    // 1520: ypb.Yak.DeleteYakScriptGroup:output_type -> ypb.Empty
+	677,  // 1521: ypb.Yak.GetYakScriptGroup:output_type -> ypb.GetYakScriptGroupResponse
+	9,    // 1522: ypb.Yak.ResetYakScriptGroup:output_type -> ypb.Empty
+	9,    // 1523: ypb.Yak.SetGroup:output_type -> ypb.Empty
+	761,  // 1524: ypb.Yak.GetHTTPFlowByHash:output_type -> ypb.HTTPFlow
+	761,  // 1525: ypb.Yak.GetHTTPFlowById:output_type -> ypb.HTTPFlow
+	764,  // 1526: ypb.Yak.GetHTTPFlowBodyById:output_type -> ypb.GetHTTPFlowBodyByIdResponse
+	760,  // 1527: ypb.Yak.GetHTTPFlowByIds:output_type -> ypb.HTTPFlows
+	765,  // 1528: ypb.Yak.QueryHTTPFlows:output_type -> ypb.QueryHTTPFlowResponse
+	9,    // 1529: ypb.Yak.DeleteHTTPFlows:output_type -> ypb.Empty
+	9,    // 1530: ypb.Yak.SetTagForHTTPFlow:output_type -> ypb.Empty
+	758,  // 1531: ypb.Yak.QueryHTTPFlowsIds:output_type -> ypb.QueryHTTPFlowsIdsResponse
+	767,  // 1532: ypb.Yak.HTTPFlowsFieldGroup:output_type -> ypb.HTTPFlowsFieldGroupResponse
+	769,  // 1533: ypb.Yak.HTTPFlowsShare:output_type -> ypb.HTTPFlowsShareResponse
+	9,    // 1534: ypb.Yak.HTTPFlowsExtract:output_type -> ypb.Empty
+	800,  // 1535: ypb.Yak.GetHTTPFlowBare:output_type -> ypb.HTTPFlowBareResponse
+	765,  // 1536: ypb.Yak.ExportHTTPFlows:output_type -> ypb.QueryHTTPFlowResponse
+	9,    // 1537: ypb.Yak.HTTPFlowsToOnline:output_type -> ypb.Empty
+	755,  // 1538: ypb.Yak.QueryHTTPFlowsProcessNames:output_type -> ypb.QueryHTTPFlowsProcessNamesResponse
+	743,  // 1539: ypb.Yak.HTTPFlowsToOnlineBatch:output_type -> ypb.HTTPFlowsToOnlineBatchResponse
+	745,  // 1540: ypb.Yak.HTTPFlowsFromOnline:output_type -> ypb.HTTPFlowsFromOnlineProgress
+	747,  // 1541: ypb.Yak.BatchSetHTTPFlowIssueFields:output_type -> ypb.BatchSetHTTPFlowIssueFieldsResponse
+	751,  // 1542: ypb.Yak.AnalyzeHTTPFlow:output_type -> ypb.AnalyzeHTTPFlowResponse
+	729,  // 1543: ypb.Yak.ExtractUrl:output_type -> ypb.ExtractedUrl
+	509,  // 1544: ypb.Yak.GetHistoryHTTPFuzzerTask:output_type -> ypb.HistoryHTTPFuzzerTaskDetail
+	511,  // 1545: ypb.Yak.QueryHistoryHTTPFuzzerTask:output_type -> ypb.HistoryHTTPFuzzerTasks
+	512,  // 1546: ypb.Yak.QueryHistoryHTTPFuzzerTaskEx:output_type -> ypb.HistoryHTTPFuzzerTasksResponse
+	9,    // 1547: ypb.Yak.DeleteHistoryHTTPFuzzerTask:output_type -> ypb.Empty
+	1105, // 1548: ypb.Yak.FetchHTTPPreviewResource:output_type -> ypb.HTTPPreviewResourceResponse
+	731,  // 1549: ypb.Yak.HTTPFuzzer:output_type -> ypb.FuzzerResponse
+	730,  // 1550: ypb.Yak.HTTPFuzzerSequence:output_type -> ypb.FuzzerSequenceResponse
+	723,  // 1551: ypb.Yak.HTTPFuzzerGroup:output_type -> ypb.GroupHTTPFuzzerResponse
+	718,  // 1552: ypb.Yak.PreloadHTTPFuzzerParams:output_type -> ypb.PreloadHTTPFuzzerParamsResponse
+	711,  // 1553: ypb.Yak.RenderVariables:output_type -> ypb.RenderVariablesResponse
+	713,  // 1554: ypb.Yak.MatchHTTPResponse:output_type -> ypb.MatchHTTPResponseResult
+	715,  // 1555: ypb.Yak.ExtractHTTPResponse:output_type -> ypb.ExtractHTTPResponseResult
+	731,  // 1556: ypb.Yak.RedirectRequest:output_type -> ypb.FuzzerResponse
+	569,  // 1557: ypb.Yak.HTTPRequestMutate:output_type -> ypb.MutateResult
+	569,  // 1558: ypb.Yak.HTTPResponseMutate:output_type -> ypb.MutateResult
+	444,  // 1559: ypb.Yak.FixUploadPacket:output_type -> ypb.FixUploadPacketResponse
+	445,  // 1560: ypb.Yak.IsMultipartFormDataRequest:output_type -> ypb.IsMultipartFormDataRequestResult
+	374,  // 1561: ypb.Yak.GenerateExtractRule:output_type -> ypb.GenerateExtractRuleResponse
+	362,  // 1562: ypb.Yak.ExtractData:output_type -> ypb.ExtractDataResponse
+	802,  // 1563: ypb.Yak.ImportHTTPFuzzerTaskFromYaml:output_type -> ypb.ImportHTTPFuzzerTaskFromYamlResponse
+	804,  // 1564: ypb.Yak.ExportHTTPFuzzerTaskToYaml:output_type -> ypb.ExportHTTPFuzzerTaskToYamlResponse
+	806,  // 1565: ypb.Yak.RenderHTTPFuzzerPacket:output_type -> ypb.RenderHTTPFuzzerPacketResponse
+	9,    // 1566: ypb.Yak.SaveFuzzerLabel:output_type -> ypb.Empty
+	364,  // 1567: ypb.Yak.QueryFuzzerLabel:output_type -> ypb.QueryFuzzerLabelResponse
+	9,    // 1568: ypb.Yak.DeleteFuzzerLabel:output_type -> ypb.Empty
+	850,  // 1569: ypb.Yak.SaveFuzzerConfig:output_type -> ypb.DbOperateMessage
+	369,  // 1570: ypb.Yak.QueryFuzzerConfig:output_type -> ypb.QueryFuzzerConfigResponse
+	850,  // 1571: ypb.Yak.DeleteFuzzerConfig:output_type -> ypb.DbOperateMessage
+	377,  // 1572: ypb.Yak.QueryHTTPFuzzerResponseByTaskId:output_type -> ypb.QueryHTTPFuzzerResponseByTaskIdResponse
+	381,  // 1573: ypb.Yak.CreateWebsocketFuzzer:output_type -> ypb.ClientWebsocketResponse
+	772,  // 1574: ypb.Yak.QueryWebsocketFlowByHTTPFlowWebsocketHash:output_type -> ypb.WebsocketFlows
+	9,    // 1575: ypb.Yak.DeleteWebsocketFlowByHTTPFlowWebsocketHash:output_type -> ypb.Empty
+	9,    // 1576: ypb.Yak.DeleteWebsocketFlowAll:output_type -> ypb.Empty
+	761,  // 1577: ypb.Yak.ConvertFuzzerResponseToHTTPFlow:output_type -> ypb.HTTPFlow
+	705,  // 1578: ypb.Yak.StringFuzzer:output_type -> ypb.StringFuzzerResponse
+	708,  // 1579: ypb.Yak.HTTPRequestAnalyzer:output_type -> ypb.HTTPRequestAnalysis
+	9,    // 1580: ypb.Yak.CreateSnippet:output_type -> ypb.Empty
+	9,    // 1581: ypb.Yak.UpdateSnippet:output_type -> ypb.Empty
+	9,    // 1582: ypb.Yak.DeleteSnippets:output_type -> ypb.Empty
+	686,  // 1583: ypb.Yak.QuerySnippets:output_type -> ypb.SnippetsResponse
+	694,  // 1584: ypb.Yak.Codec:output_type -> ypb.CodecResponse
+	694,  // 1585: ypb.Yak.NewCodec:output_type -> ypb.CodecResponse
+	695,  // 1586: ypb.Yak.GetAllCodecMethods:output_type -> ypb.CodecMethods
+	9,    // 1587: ypb.Yak.SaveCodecFlow:output_type -> ypb.Empty
+	9,    // 1588: ypb.Yak.UpdateCodecFlow:output_type -> ypb.Empty
+	9,    // 1589: ypb.Yak.DeleteCodecFlow:output_type -> ypb.Empty
+	693,  // 1590: ypb.Yak.GetAllCodecFlow:output_type -> ypb.GetCodecFlowResponse
+	256,  // 1591: ypb.Yak.PacketPrettifyHelper:output_type -> ypb.PacketPrettifyHelperResponse
+	649,  // 1592: ypb.Yak.QueryPayload:output_type -> ypb.QueryPayloadResponse
+	647,  // 1593: ypb.Yak.QueryPayloadFromFile:output_type -> ypb.QueryPayloadFromFileResponse
+	9,    // 1594: ypb.Yak.DeletePayloadByFolder:output_type -> ypb.Empty
+	9,    // 1595: ypb.Yak.DeletePayloadByGroup:output_type -> ypb.Empty
+	9,    // 1596: ypb.Yak.DeletePayload:output_type -> ypb.Empty
+	9,    // 1597: ypb.Yak.SavePayload:output_type -> ypb.Empty
+	401,  // 1598: ypb.Yak.SavePayloadStream:output_type -> ypb.SavePayloadProgress
+	401,  // 1599: ypb.Yak.SavePayloadToFileStream:output_type -> ypb.SavePayloadProgress
+	401,  // 1600: ypb.Yak.SaveLargePayloadToFileStream:output_type -> ypb.SavePayloadProgress
+	9,    // 1601: ypb.Yak.RenamePayloadFolder:output_type -> ypb.Empty
+	9,    // 1602: ypb.Yak.RenamePayloadGroup:output_type -> ypb.Empty
+	9,    // 1603: ypb.Yak.UpdatePayload:output_type -> ypb.Empty
+	9,    // 1604: ypb.Yak.UpdatePayloadToFile:output_type -> ypb.Empty
+	9,    // 1605: ypb.Yak.BackUpOrCopyPayloads:output_type -> ypb.Empty
+	638,  // 1606: ypb.Yak.GetAllPayloadGroup:output_type -> ypb.GetAllPayloadGroupResponse
+	9,    // 1607: ypb.Yak.UpdateAllPayloadGroup:output_type -> ypb.Empty
+	652,  // 1608: ypb.Yak.GetAllPayload:output_type -> ypb.GetAllPayloadResponse
+	653,  // 1609: ypb.Yak.GetAllPayloadFromFile:output_type -> ypb.GetAllPayloadFromFileResponse
+	652,  // 1610: ypb.Yak.ExportAllPayload:output_type -> ypb.GetAllPayloadResponse
+	652,  // 1611: ypb.Yak.ExportAllPayloadFromFile:output_type -> ypb.GetAllPayloadResponse
+	9,    // 1612: ypb.Yak.CreatePayloadFolder:output_type -> ypb.Empty
+	401,  // 1613: ypb.Yak.RemoveDuplicatePayloads:output_type -> ypb.SavePayloadProgress
+	401,  // 1614: ypb.Yak.CoverPayloadGroupToDatabase:output_type -> ypb.SavePayloadProgress
+	401,  // 1615: ypb.Yak.ConvertPayloadGroupToDatabase:output_type -> ypb.SavePayloadProgress
+	401,  // 1616: ypb.Yak.MigratePayloads:output_type -> ypb.SavePayloadProgress
+	652,  // 1617: ypb.Yak.ExportPayloadBatch:output_type -> ypb.GetAllPayloadResponse
+	405,  // 1618: ypb.Yak.UploadPayloadToOnline:output_type -> ypb.DownloadProgress
+	405,  // 1619: ypb.Yak.DownloadPayload:output_type -> ypb.DownloadProgress
+	652,  // 1620: ypb.Yak.ExportPayloadDBAndFile:output_type -> ypb.GetAllPayloadResponse
+	630,  // 1621: ypb.Yak.GetYakitCompletionRaw:output_type -> ypb.YakitCompletionRawResponse
+	634,  // 1622: ypb.Yak.GetYakVMBuildInMethodCompletion:output_type -> ypb.GetYakVMBuildInMethodCompletionResponse
+	400,  // 1623: ypb.Yak.StaticAnalyzeError:output_type -> ypb.StaticAnalyzeErrorResponse
+	398,  // 1624: ypb.Yak.YaklangCompileAndFormat:output_type -> ypb.YaklangCompileAndFormatResponse
+	389,  // 1625: ypb.Yak.YaklangLanguageSuggestion:output_type -> ypb.YaklangLanguageSuggestionResponse
+	390,  // 1626: ypb.Yak.YaklangLanguageFind:output_type -> ypb.YaklangLanguageFindResponse
+	389,  // 1627: ypb.Yak.FuzzTagSuggestion:output_type -> ypb.YaklangLanguageSuggestionResponse
+	391,  // 1628: ypb.Yak.YaklangInspectInformation:output_type -> ypb.YaklangInspectInformationResponse
+	394,  // 1629: ypb.Yak.YaklangGetCliCodeFromDatabase:output_type -> ypb.YaklangGetCliCodeFromDatabaseResponse
+	792,  // 1630: ypb.Yak.YaklangTerminal:output_type -> ypb.Output
+	795,  // 1631: ypb.Yak.PortScan:output_type -> ypb.ExecResult
+	621,  // 1632: ypb.Yak.ViewPortScanCode:output_type -> ypb.SimpleScript
+	795,  // 1633: ypb.Yak.SimpleDetect:output_type -> ypb.ExecResult
+	9,    // 1634: ypb.Yak.SaveCancelSimpleDetect:output_type -> ypb.Empty
+	795,  // 1635: ypb.Yak.SimpleDetectCreatReport:output_type -> ypb.ExecResult
+	440,  // 1636: ypb.Yak.QuerySimpleDetectUnfinishedTask:output_type -> ypb.QueryUnfinishedTaskResponse
+	623,  // 1637: ypb.Yak.GetSimpleDetectRecordRequestById:output_type -> ypb.RecordPortScanRequest
+	9,    // 1638: ypb.Yak.DeleteSimpleDetectUnfinishedTask:output_type -> ypb.Empty
+	795,  // 1639: ypb.Yak.RecoverSimpleDetectTask:output_type -> ypb.ExecResult
+	435,  // 1640: ypb.Yak.GetSimpleDetectUnfinishedTask:output_type -> ypb.GetSimpleDetectUnfinishedTaskResponse
+	623,  // 1641: ypb.Yak.GetSimpleDetectUnfinishedTaskByUid:output_type -> ypb.RecordPortScanRequest
+	623,  // 1642: ypb.Yak.PopSimpleDetectUnfinishedTaskByUid:output_type -> ypb.RecordPortScanRequest
+	795,  // 1643: ypb.Yak.RecoverSimpleDetectUnfinishedTask:output_type -> ypb.ExecResult
+	628,  // 1644: ypb.Yak.QueryPorts:output_type -> ypb.QueryPortsResponse
+	9,    // 1645: ypb.Yak.DeletePorts:output_type -> ypb.Empty
+	572,  // 1646: ypb.Yak.QueryHosts:output_type -> ypb.QueryHostsResponse
+	9,    // 1647: ypb.Yak.DeleteHosts:output_type -> ypb.Empty
+	575,  // 1648: ypb.Yak.QueryDomains:output_type -> ypb.QueryDomainsResponse
+	9,    // 1649: ypb.Yak.DeleteDomains:output_type -> ypb.Empty
+	577,  // 1650: ypb.Yak.QueryPortsGroup:output_type -> ypb.QueryPortsGroupResponse
+	9,    // 1651: ypb.Yak.UpdateFromYakitResource:output_type -> ypb.Empty
+	9,    // 1652: ypb.Yak.UpdateFromGithub:output_type -> ypb.Empty
+	9,    // 1653: ypb.Yak.AddToMenu:output_type -> ypb.Empty
+	9,    // 1654: ypb.Yak.RemoveFromMenu:output_type -> ypb.Empty
+	9,    // 1655: ypb.Yak.YakScriptIsInMenu:output_type -> ypb.Empty
+	604,  // 1656: ypb.Yak.GetAllMenuItem:output_type -> ypb.MenuByGroup
+	9,    // 1657: ypb.Yak.DeleteAllMenuItem:output_type -> ypb.Empty
+	9,    // 1658: ypb.Yak.ImportMenuItem:output_type -> ypb.Empty
+	611,  // 1659: ypb.Yak.ExportMenuItem:output_type -> ypb.ExportMenuItemResult
+	600,  // 1660: ypb.Yak.GetMenuItemById:output_type -> ypb.MenuItem
+	598,  // 1661: ypb.Yak.QueryGroupsByYakScriptId:output_type -> ypb.GroupNames
+	9,    // 1662: ypb.Yak.AddMenus:output_type -> ypb.Empty
+	604,  // 1663: ypb.Yak.QueryAllMenuItem:output_type -> ypb.MenuByGroup
+	9,    // 1664: ypb.Yak.DeleteAllMenu:output_type -> ypb.Empty
+	9,    // 1665: ypb.Yak.AddToNavigation:output_type -> ypb.Empty
+	616,  // 1666: ypb.Yak.GetAllNavigationItem:output_type -> ypb.GetAllNavigationItemResponse
+	9,    // 1667: ypb.Yak.DeleteAllNavigation:output_type -> ypb.Empty
+	9,    // 1668: ypb.Yak.AddOneNavigation:output_type -> ypb.Empty
+	598,  // 1669: ypb.Yak.QueryNavigationGroups:output_type -> ypb.GroupNames
+	9,    // 1670: ypb.Yak.SaveMarkdownDocument:output_type -> ypb.Empty
+	595,  // 1671: ypb.Yak.GetMarkdownDocument:output_type -> ypb.GetMarkdownDocumentResponse
+	9,    // 1672: ypb.Yak.DeleteMarkdownDocument:output_type -> ypb.Empty
+	795,  // 1673: ypb.Yak.StartBasicCrawler:output_type -> ypb.ExecResult
+	621,  // 1674: ypb.Yak.ViewBasicCrawlerCode:output_type -> ypb.SimpleScript
+	586,  // 1675: ypb.Yak.GenerateWebsiteTree:output_type -> ypb.GenerateWebsiteTreeResponse
+	585,  // 1676: ypb.Yak.QueryYakScriptExecResult:output_type -> ypb.QueryYakScriptExecResultResponse
+	583,  // 1677: ypb.Yak.QueryYakScriptNameInExecResult:output_type -> ypb.YakScriptNames
+	9,    // 1678: ypb.Yak.DeleteYakScriptExecResult:output_type -> ypb.Empty
+	9,    // 1679: ypb.Yak.DeleteYakScriptExec:output_type -> ypb.Empty
+	795,  // 1680: ypb.Yak.StartBrute:output_type -> ypb.ExecResult
+	565,  // 1681: ypb.Yak.GetAvailableBruteTypes:output_type -> ypb.GetAvailableBruteTypesResponse
+	559,  // 1682: ypb.Yak.GetTunnelServerExternalIP:output_type -> ypb.GetTunnelServerExternalIPResponse
+	557,  // 1683: ypb.Yak.VerifyTunnelServerDomain:output_type -> ypb.VerifyTunnelServerDomainResponse
+	795,  // 1684: ypb.Yak.StartFacades:output_type -> ypb.ExecResult
+	795,  // 1685: ypb.Yak.StartFacadesWithYsoObject:output_type -> ypb.ExecResult
+	9,    // 1686: ypb.Yak.ApplyClassToFacades:output_type -> ypb.Empty
+	503,  // 1687: ypb.Yak.BytesToBase64:output_type -> ypb.BytesToBase64Response
+	9,    // 1688: ypb.Yak.ConfigGlobalReverse:output_type -> ypb.Empty
+	532,  // 1689: ypb.Yak.AvailableLocalAddr:output_type -> ypb.AvailableLocalAddrResponse
+	531,  // 1690: ypb.Yak.GetGlobalReverseServer:output_type -> ypb.GetGlobalReverseServerResponse
+	540,  // 1691: ypb.Yak.QueryRisks:output_type -> ypb.QueryRisksResponse
+	538,  // 1692: ypb.Yak.QueryRisk:output_type -> ypb.Risk
+	9,    // 1693: ypb.Yak.DeleteRisk:output_type -> ypb.Empty
+	488,  // 1694: ypb.Yak.QueryAvailableRiskType:output_type -> ypb.Fields
+	488,  // 1695: ypb.Yak.QueryAvailableRiskLevel:output_type -> ypb.Fields
+	485,  // 1696: ypb.Yak.QueryRiskTableStats:output_type -> ypb.RiskTableStats
+	9,    // 1697: ypb.Yak.ResetRiskTableStats:output_type -> ypb.Empty
+	488,  // 1698: ypb.Yak.QueryAvailableTarget:output_type -> ypb.Fields
+	542,  // 1699: ypb.Yak.QueryNewRisk:output_type -> ypb.QueryNewRiskResponse
+	9,    // 1700: ypb.Yak.NewRiskRead:output_type -> ypb.Empty
+	9,    // 1701: ypb.Yak.UploadRiskToOnline:output_type -> ypb.Empty
+	550,  // 1702: ypb.Yak.UploadRiskToOnlineBatch:output_type -> ypb.UploadRiskToOnlineBatchResponse
+	9,    // 1703: ypb.Yak.SetTagForRisk:output_type -> ypb.Empty
+	543,  // 1704: ypb.Yak.QueryRiskTags:output_type -> ypb.QueryRiskTagsResponse
+	544,  // 1705: ypb.Yak.RiskFieldGroup:output_type -> ypb.RiskFieldGroupResponse
+	9,    // 1706: ypb.Yak.RiskFeedbackToOnline:output_type -> ypb.Empty
+	553,  // 1707: ypb.Yak.RisksFromOnline:output_type -> ypb.RisksFromOnlineProgress
+	555,  // 1708: ypb.Yak.BatchSetRiskTags:output_type -> ypb.BatchSetRiskTagsResponse
+	475,  // 1709: ypb.Yak.QueryReports:output_type -> ypb.QueryReportsResponse
+	477,  // 1710: ypb.Yak.QueryReport:output_type -> ypb.Report
+	9,    // 1711: ypb.Yak.DeleteReport:output_type -> ypb.Empty
+	488,  // 1712: ypb.Yak.QueryAvailableReportFrom:output_type -> ypb.Fields
+	9,    // 1713: ypb.Yak.DownloadReport:output_type -> ypb.Empty
+	490,  // 1714: ypb.Yak.GetAllYsoGadgetOptions:output_type -> ypb.YsoOptionsWithVerbose
+	490,  // 1715: ypb.Yak.GetAllYsoClassOptions:output_type -> ypb.YsoOptionsWithVerbose
+	493,  // 1716: ypb.Yak.GetAllYsoClassGeneraterOptions:output_type -> ypb.YsoClassOptionsResponseWithVerbose
+	500,  // 1717: ypb.Yak.GenerateYsoCode:output_type -> ypb.YsoCodeResponse
+	501,  // 1718: ypb.Yak.GenerateYsoBytes:output_type -> ypb.YsoBytesResponse
+	499,  // 1719: ypb.Yak.YsoDump:output_type -> ypb.YsoDumpResponse
+	516,  // 1720: ypb.Yak.CreateWebShell:output_type -> ypb.WebShell
+	9,    // 1721: ypb.Yak.DeleteWebShell:output_type -> ypb.Empty
+	516,  // 1722: ypb.Yak.UpdateWebShell:output_type -> ypb.WebShell
+	522,  // 1723: ypb.Yak.QueryWebShells:output_type -> ypb.QueryWebShellsResponse
+	520,  // 1724: ypb.Yak.Ping:output_type -> ypb.WebShellResponse
+	520,  // 1725: ypb.Yak.GetBasicInfo:output_type -> ypb.WebShellResponse
+	520,  // 1726: ypb.Yak.GenerateWebShell:output_type -> ypb.WebShellResponse
+	9,    // 1727: ypb.Yak.SetYakBridgeLogServer:output_type -> ypb.Empty
+	525,  // 1728: ypb.Yak.GetCurrentYakBridgeLogServer:output_type -> ypb.YakDNSLogBridgeAddr
+	530,  // 1729: ypb.Yak.RequireDNSLogDomain:output_type -> ypb.DNSLogRootDomain
+	530,  // 1730: ypb.Yak.RequireDNSLogDomainByScript:output_type -> ypb.DNSLogRootDomain
+	528,  // 1731: ypb.Yak.QueryDNSLogByToken:output_type -> ypb.QueryDNSLogByTokenResponse
+	528,  // 1732: ypb.Yak.QueryDNSLogTokenByScript:output_type -> ypb.QueryDNSLogByTokenResponse
+	480,  // 1733: ypb.Yak.RequireICMPRandomLength:output_type -> ypb.RequireICMPRandomLengthResponse
+	505,  // 1734: ypb.Yak.QueryICMPTrigger:output_type -> ypb.QueryICMPTriggerResponse
+	483,  // 1735: ypb.Yak.RequireRandomPortToken:output_type -> ypb.RandomPortInfo
+	481,  // 1736: ypb.Yak.QueryRandomPortTrigger:output_type -> ypb.RandomPortTriggerNotification
+	506,  // 1737: ypb.Yak.QuerySupportedDnsLogPlatforms:output_type -> ypb.QuerySupportedDnsLogPlatformsResponse
+	488,  // 1738: ypb.Yak.GetAvailableYakScriptTags:output_type -> ypb.Fields
+	9,    // 1739: ypb.Yak.ForceUpdateAvailableYakScriptTags:output_type -> ypb.Empty
+	795,  // 1740: ypb.Yak.ExecYakitPluginsByYakScriptFilter:output_type -> ypb.ExecResult
+	472,  // 1741: ypb.Yak.GenerateYakCodeByPacket:output_type -> ypb.GenerateYakCodeByPacketResponse
+	471,  // 1742: ypb.Yak.GenerateCSRFPocByPacket:output_type -> ypb.GenerateCSRFPocByPacketResponse
+	467,  // 1743: ypb.Yak.ExportMITMReplacerRules:output_type -> ypb.ExportMITMReplacerRulesResponse
+	9,    // 1744: ypb.Yak.ImportMITMReplacerRules:output_type -> ypb.Empty
+	465,  // 1745: ypb.Yak.GetCurrentRules:output_type -> ypb.MITMContentReplacers
+	9,    // 1746: ypb.Yak.SetCurrentRules:output_type -> ypb.Empty
+	1036, // 1747: ypb.Yak.QueryMITMReplacerRules:output_type -> ypb.QueryMITMReplacerRulesResponse
+	850,  // 1748: ypb.Yak.DeduplicateMITMReplacerRules:output_type -> ypb.DbOperateMessage
+	810,  // 1749: ypb.Yak.GenerateURL:output_type -> ypb.GenerateURLResponse
+	449,  // 1750: ypb.Yak.ExtractDataToFile:output_type -> ypb.ExtractDataToFileResult
+	448,  // 1751: ypb.Yak.AutoDecode:output_type -> ypb.AutoDecodeResponse
+	429,  // 1752: ypb.Yak.GetSystemProxy:output_type -> ypb.GetSystemProxyResult
+	9,    // 1753: ypb.Yak.SetSystemProxy:output_type -> ypb.Empty
+	425,  // 1754: ypb.Yak.GetKey:output_type -> ypb.GetKeyResult
+	9,    // 1755: ypb.Yak.SetKey:output_type -> ypb.Empty
+	9,    // 1756: ypb.Yak.DelKey:output_type -> ypb.Empty
+	427,  // 1757: ypb.Yak.GetAllProcessEnvKey:output_type -> ypb.GetProcessEnvKeyResult
+	9,    // 1758: ypb.Yak.SetProcessEnvKey:output_type -> ypb.Empty
+	425,  // 1759: ypb.Yak.GetProjectKey:output_type -> ypb.GetKeyResult
+	9,    // 1760: ypb.Yak.SetProjectKey:output_type -> ypb.Empty
+	422,  // 1761: ypb.Yak.GetOnlineProfile:output_type -> ypb.OnlineProfile
+	9,    // 1762: ypb.Yak.SetOnlineProfile:output_type -> ypb.Empty
+	9,    // 1763: ypb.Yak.DownloadOnlinePluginById:output_type -> ypb.Empty
+	9,    // 1764: ypb.Yak.DownloadOnlinePluginByIds:output_type -> ypb.Empty
+	409,  // 1765: ypb.Yak.DownloadOnlinePluginAll:output_type -> ypb.DownloadOnlinePluginProgress
+	9,    // 1766: ypb.Yak.DeletePluginByUserID:output_type -> ypb.Empty
+	9,    // 1767: ypb.Yak.DeleteAllLocalPlugins:output_type -> ypb.Empty
+	680,  // 1768: ypb.Yak.GetYakScriptTagsAndType:output_type -> ypb.GetYakScriptTagsAndTypeResponse
+	9,    // 1769: ypb.Yak.DeleteLocalPluginsByWhere:output_type -> ypb.Empty
+	416,  // 1770: ypb.Yak.DownloadOnlinePluginByScriptNames:output_type -> ypb.DownloadOnlinePluginByScriptNamesResponse
+	409,  // 1771: ypb.Yak.DownloadOnlinePlugins:output_type -> ypb.DownloadOnlinePluginProgress
+	9,    // 1772: ypb.Yak.DownloadOnlinePluginBatch:output_type -> ypb.Empty
+	416,  // 1773: ypb.Yak.DownloadOnlinePluginByPluginName:output_type -> ypb.DownloadOnlinePluginByScriptNamesResponse
+	658,  // 1774: ypb.Yak.DownloadOnlinePluginByUUID:output_type -> ypb.YakScript
+	420,  // 1775: ypb.Yak.QueryOnlinePlugins:output_type -> ypb.QueryOnlinePluginsResponse
+	795,  // 1776: ypb.Yak.ExecPacketScan:output_type -> ypb.ExecResult
+	382,  // 1777: ypb.Yak.GetEngineDefaultProxy:output_type -> ypb.DefaultProxyResult
+	9,    // 1778: ypb.Yak.SetEngineDefaultProxy:output_type -> ypb.Empty
+	375,  // 1779: ypb.Yak.GetMachineID:output_type -> ypb.GetMachineIDResponse
+	796,  // 1780: ypb.Yak.GetLicense:output_type -> ypb.GetLicenseResponse
+	9,    // 1781: ypb.Yak.CheckLicense:output_type -> ypb.Empty
+	361,  // 1782: ypb.Yak.GetRequestBodyByHTTPFlowID:output_type -> ypb.Bytes
+	361,  // 1783: ypb.Yak.GetResponseBodyByHTTPFlowID:output_type -> ypb.Bytes
+	361,  // 1784: ypb.Yak.GetHTTPPacketBody:output_type -> ypb.Bytes
+	360,  // 1785: ypb.Yak.EncodeHTTPPacketContent:output_type -> ypb.EncodeHTTPPacketContentResponse
+	356,  // 1786: ypb.Yak.RegisterFacadesHTTP:output_type -> ypb.RegisterFacadesHTTPResponse
+	9,    // 1787: ypb.Yak.ResetAndInvalidUserData:output_type -> ypb.Empty
+	353,  // 1788: ypb.Yak.CreateYaklangShell:output_type -> ypb.YaklangShellResponse
+	795,  // 1789: ypb.Yak.AttachCombinedOutput:output_type -> ypb.ExecResult
+	336,  // 1790: ypb.Yak.IsPrivilegedForNetRaw:output_type -> ypb.IsPrivilegedForNetRawResponse
+	9,    // 1791: ypb.Yak.PromotePermissionForUserPcap:output_type -> ypb.Empty
+	9,    // 1792: ypb.Yak.SetCurrentProject:output_type -> ypb.Empty
+	342,  // 1793: ypb.Yak.GetCurrentProject:output_type -> ypb.ProjectDescription
+	342,  // 1794: ypb.Yak.GetCurrentProjectEx:output_type -> ypb.ProjectDescription
+	343,  // 1795: ypb.Yak.GetProjects:output_type -> ypb.GetProjectsResponse
+	340,  // 1796: ypb.Yak.NewProject:output_type -> ypb.NewProjectResponse
+	340,  // 1797: ypb.Yak.UpdateProject:output_type -> ypb.NewProjectResponse
+	9,    // 1798: ypb.Yak.IsProjectNameValid:output_type -> ypb.Empty
+	9,    // 1799: ypb.Yak.RemoveProject:output_type -> ypb.Empty
+	9,    // 1800: ypb.Yak.DeleteProject:output_type -> ypb.Empty
+	342,  // 1801: ypb.Yak.GetDefaultProject:output_type -> ypb.ProjectDescription
+	342,  // 1802: ypb.Yak.GetDefaultProjectEx:output_type -> ypb.ProjectDescription
+	342,  // 1803: ypb.Yak.QueryProjectDetail:output_type -> ypb.ProjectDescription
+	342,  // 1804: ypb.Yak.GetTemporaryProject:output_type -> ypb.ProjectDescription
+	342,  // 1805: ypb.Yak.GetTemporaryProjectEx:output_type -> ypb.ProjectDescription
+	342,  // 1806: ypb.Yak.SaveTemporaryProjectAsProject:output_type -> ypb.ProjectDescription
+	334,  // 1807: ypb.Yak.ExportProject:output_type -> ypb.ProjectIOProgress
+	334,  // 1808: ypb.Yak.ImportProject:output_type -> ypb.ProjectIOProgress
+	9,    // 1809: ypb.Yak.MigrateLegacyDatabase:output_type -> ypb.Empty
+	322,  // 1810: ypb.Yak.QueryMITMRuleExtractedData:output_type -> ypb.QueryMITMRuleExtractedDataResponse
+	332,  // 1811: ypb.Yak.QueryMITMExtractedAggregate:output_type -> ypb.QueryMITMExtractedAggregateResponse
+	326,  // 1812: ypb.Yak.ExportMITMRuleExtractedData:output_type -> ypb.ExportMITMRuleExtractedDataResponse
+	9,    // 1813: ypb.Yak.DeleteMITMRuleExtractedData:output_type -> ypb.Empty
+	329,  // 1814: ypb.Yak.DeduplicateMITMRuleExtractedData:output_type -> ypb.DeduplicateMITMRuleExtractedDataResponse
+	9,    // 1815: ypb.Yak.ImportChaosMakerRules:output_type -> ypb.Empty
+	313,  // 1816: ypb.Yak.QueryChaosMakerRule:output_type -> ypb.QueryChaosMakerRuleResponse
+	9,    // 1817: ypb.Yak.DeleteChaosMakerRuleByID:output_type -> ypb.Empty
+	795,  // 1818: ypb.Yak.ExecuteChaosMakerRule:output_type -> ypb.ExecResult
+	310,  // 1819: ypb.Yak.IsRemoteAddrAvailable:output_type -> ypb.IsRemoteAddrAvailableResponse
+	310,  // 1820: ypb.Yak.ConnectVulinboxAgent:output_type -> ypb.IsRemoteAddrAvailableResponse
+	276,  // 1821: ypb.Yak.GetRegisteredVulinboxAgent:output_type -> ypb.GetRegisteredAgentResponse
+	9,    // 1822: ypb.Yak.DisconnectVulinboxAgent:output_type -> ypb.Empty
+	319,  // 1823: ypb.Yak.IsCVEDatabaseReady:output_type -> ypb.IsCVEDatabaseReadyResponse
+	795,  // 1824: ypb.Yak.UpdateCVEDatabase:output_type -> ypb.ExecResult
+	795,  // 1825: ypb.Yak.ExportsProfileDatabase:output_type -> ypb.ExecResult
+	795,  // 1826: ypb.Yak.ImportsProfileDatabase:output_type -> ypb.ExecResult
+	304,  // 1827: ypb.Yak.QueryCVE:output_type -> ypb.QueryCVEResponse
+	302,  // 1828: ypb.Yak.GetCVE:output_type -> ypb.CVEDetailEx
+	306,  // 1829: ypb.Yak.SaveTextToTemporalFile:output_type -> ypb.SaveTextToTemporalFileResponse
+	298,  // 1830: ypb.Yak.IsScrecorderReady:output_type -> ypb.IsScrecorderReadyResponse
+	795,  // 1831: ypb.Yak.InstallScrecorder:output_type -> ypb.ExecResult
+	795,  // 1832: ypb.Yak.StartScrecorder:output_type -> ypb.ExecResult
+	294,  // 1833: ypb.Yak.QueryScreenRecorders:output_type -> ypb.QueryScreenRecorderResponse
+	9,    // 1834: ypb.Yak.DeleteScreenRecorders:output_type -> ypb.Empty
+	9,    // 1835: ypb.Yak.UploadScreenRecorders:output_type -> ypb.Empty
+	289,  // 1836: ypb.Yak.GetOneScreenRecorders:output_type -> ypb.ScreenRecorder
+	9,    // 1837: ypb.Yak.UpdateScreenRecorders:output_type -> ypb.Empty
+	281,  // 1838: ypb.Yak.IsVulinboxReady:output_type -> ypb.IsVulinboxReadyResponse
+	795,  // 1839: ypb.Yak.InstallVulinbox:output_type -> ypb.ExecResult
+	795,  // 1840: ypb.Yak.StartVulinbox:output_type -> ypb.ExecResult
+	795,  // 1841: ypb.Yak.GenQualityInspectionReport:output_type -> ypb.ExecResult
+	287,  // 1842: ypb.Yak.HTTPRequestBuilder:output_type -> ypb.HTTPRequestBuilderResponse
+	795,  // 1843: ypb.Yak.DebugPlugin:output_type -> ypb.ExecResult
+	279,  // 1844: ypb.Yak.SmokingEvaluatePlugin:output_type -> ypb.SmokingEvaluatePluginResponse
+	808,  // 1845: ypb.Yak.SmokingEvaluatePluginBatch:output_type -> ypb.SmokingEvaluatePluginBatchResponse
+	798,  // 1846: ypb.Yak.GetSystemDefaultDnsServers:output_type -> ypb.DefaultDnsServerResponse
+	273,  // 1847: ypb.Yak.DiagnoseNetwork:output_type -> ypb.DiagnoseNetworkResponse
+	273,  // 1848: ypb.Yak.DiagnoseNetworkDNS:output_type -> ypb.DiagnoseNetworkResponse
+	815,  // 1849: ypb.Yak.TraceRoute:output_type -> ypb.TraceRouteResponse
+	262,  // 1850: ypb.Yak.GetGlobalNetworkConfig:output_type -> ypb.GlobalNetworkConfig
+	9,    // 1851: ypb.Yak.SetGlobalNetworkConfig:output_type -> ypb.Empty
+	9,    // 1852: ypb.Yak.ResetGlobalNetworkConfig:output_type -> ypb.Empty
+	268,  // 1853: ypb.Yak.GetGlobalProxyRulesConfig:output_type -> ypb.GlobalProxyRulesConfig
+	9,    // 1854: ypb.Yak.SetGlobalProxyRulesConfig:output_type -> ypb.Empty
+	266,  // 1855: ypb.Yak.CheckProxyAlive:output_type -> ypb.CheckProxyAliveResponse
+	261,  // 1856: ypb.Yak.ValidP12PassWord:output_type -> ypb.ValidP12PassWordResponse
+	254,  // 1857: ypb.Yak.RequestYakURL:output_type -> ypb.RequestYakURLResponse
+	1100, // 1858: ypb.Yak.ExecuteBrowserExtensionTask:output_type -> ypb.BrowserExtensionTaskEvent
+	833,  // 1859: ypb.Yak.ReadFile:output_type -> ypb.ReadFileResponse
+	834,  // 1860: ypb.Yak.GetCHeadersDir:output_type -> ypb.GetCHeadersDirResponse
+	836,  // 1861: ypb.Yak.ListCHeaders:output_type -> ypb.ListCHeadersResponse
+	839,  // 1862: ypb.Yak.ListCHeaderEntries:output_type -> ypb.ListCHeaderEntriesResponse
+	11,   // 1863: ypb.Yak.ImportCHeaderPack:output_type -> ypb.GeneralResponse
+	11,   // 1864: ypb.Yak.DeleteCHeaderPack:output_type -> ypb.GeneralResponse
+	843,  // 1865: ypb.Yak.PreviewCHeaderFile:output_type -> ypb.PreviewCHeaderFileResponse
+	845,  // 1866: ypb.Yak.DownloadOfficialCHeaders:output_type -> ypb.DownloadOfficialCHeadersResponse
+	238,  // 1867: ypb.Yak.GetPcapMetadata:output_type -> ypb.PcapMetadata
+	250,  // 1868: ypb.Yak.PcapX:output_type -> ypb.PcapXResponse
+	242,  // 1869: ypb.Yak.QueryTrafficSession:output_type -> ypb.QueryTrafficSessionResponse
+	244,  // 1870: ypb.Yak.QueryTrafficPacket:output_type -> ypb.QueryTrafficPacketResponse
+	246,  // 1871: ypb.Yak.QueryTrafficTCPReassembled:output_type -> ypb.QueryTrafficTCPReassembledResponse
+	813,  // 1872: ypb.Yak.ParseTraffic:output_type -> ypb.ParseTrafficResponse
+	1122, // 1873: ypb.Yak.ImportPCAPFile:output_type -> ypb.ImportPCAPFileResponse
+	1125, // 1874: ypb.Yak.QueryPCAPDatabase:output_type -> ypb.QueryPCAPDatabaseResponse
+	1129, // 1875: ypb.Yak.QueryPCAPPackets:output_type -> ypb.QueryPCAPPacketsResponse
+	1136, // 1876: ypb.Yak.GetPCAPPacketDetail:output_type -> ypb.PCAPPacketDetail
+	1138, // 1877: ypb.Yak.ReadPCAPBytes:output_type -> ypb.ReadPCAPBytesResponse
+	1140, // 1878: ypb.Yak.ExportPCAPData:output_type -> ypb.ExportPCAPDataResponse
+	1142, // 1879: ypb.Yak.DeletePCAPDatabase:output_type -> ypb.DeletePCAPDatabaseResponse
+	236,  // 1880: ypb.Yak.DuplexConnection:output_type -> ypb.DuplexConnectionResponse
+	230,  // 1881: ypb.Yak.HybridScan:output_type -> ypb.HybridScanResponse
+	227,  // 1882: ypb.Yak.QueryHybridScanTask:output_type -> ypb.QueryHybridScanTaskResponse
+	9,    // 1883: ypb.Yak.DeleteHybridScanTask:output_type -> ypb.Empty
+	223,  // 1884: ypb.Yak.GetSpaceEngineStatus:output_type -> ypb.SpaceEngineStatus
+	223,  // 1885: ypb.Yak.GetSpaceEngineAccountStatus:output_type -> ypb.SpaceEngineStatus
+	223,  // 1886: ypb.Yak.GetSpaceEngineAccountStatusV2:output_type -> ypb.SpaceEngineStatus
+	795,  // 1887: ypb.Yak.FetchPortAssetFromSpaceEngine:output_type -> ypb.ExecResult
+	817,  // 1888: ypb.Yak.EvaluateExpression:output_type -> ypb.EvaluateExpressionResponse
+	819,  // 1889: ypb.Yak.EvaluateMultiExpression:output_type -> ypb.EvaluateMultiExpressionResponse
+	822,  // 1890: ypb.Yak.GetThirdPartyAppConfigTemplate:output_type -> ypb.GetThirdPartyAppConfigTemplateResponse
+	11,   // 1891: ypb.Yak.CheckHahValidAiConfig:output_type -> ypb.GeneralResponse
+	1002, // 1892: ypb.Yak.ListAiModel:output_type -> ypb.ListAiModelResponse
+	1005, // 1893: ypb.Yak.AIConfigHealthCheck:output_type -> ypb.AIConfigHealthCheckResponse
+	1007, // 1894: ypb.Yak.ProbeReasoningEffort:output_type -> ypb.ProbeReasoningEffortResponse
+	1116, // 1895: ypb.Yak.ProbeModelVision:output_type -> ypb.ProbeModelVisionResponse
+	1017, // 1896: ypb.Yak.GetAIGlobalConfig:output_type -> ypb.AIGlobalConfig
+	9,    // 1897: ypb.Yak.SetAIGlobalConfig:output_type -> ypb.Empty
+	1012, // 1898: ypb.Yak.ListAIProviders:output_type -> ypb.ListAIProvidersResponse
+	1011, // 1899: ypb.Yak.QueryAIProvider:output_type -> ypb.QueryAIProvidersResponse
+	1014, // 1900: ypb.Yak.UpsertAIProvider:output_type -> ypb.UpsertAIProviderResponse
+	9,    // 1901: ypb.Yak.DeleteAIProvider:output_type -> ypb.Empty
+	822,  // 1902: ypb.Yak.GetAIThirdPartyAppConfigTemplate:output_type -> ypb.GetThirdPartyAppConfigTemplateResponse
+	824,  // 1903: ypb.Yak.GetApiKeyByOnline:output_type -> ypb.GetApiKeyByOnlineResponse
+	9,    // 1904: ypb.Yak.UpdateApiKey:output_type -> ypb.Empty
+	827,  // 1905: ypb.Yak.GetFingerprint:output_type -> ypb.GetFingerprintResponse
+	829,  // 1906: ypb.Yak.AddFingerprint:output_type -> ypb.AddFingerprintResponse
+	831,  // 1907: ypb.Yak.ModifyFingerprint:output_type -> ypb.ModifyFingerprintResponse
+	855,  // 1908: ypb.Yak.QueryFingerprint:output_type -> ypb.QueryFingerprintResponse
+	850,  // 1909: ypb.Yak.DeleteFingerprint:output_type -> ypb.DbOperateMessage
+	850,  // 1910: ypb.Yak.UpdateFingerprint:output_type -> ypb.DbOperateMessage
+	850,  // 1911: ypb.Yak.CreateFingerprint:output_type -> ypb.DbOperateMessage
+	850,  // 1912: ypb.Yak.RecoverBuiltinFingerprint:output_type -> ypb.DbOperateMessage
+	850,  // 1913: ypb.Yak.CreateFingerprintGroup:output_type -> ypb.DbOperateMessage
+	860,  // 1914: ypb.Yak.GetAllFingerprintGroup:output_type -> ypb.FingerprintGroups
+	850,  // 1915: ypb.Yak.RenameFingerprintGroup:output_type -> ypb.DbOperateMessage
+	850,  // 1916: ypb.Yak.DeleteFingerprintGroup:output_type -> ypb.DbOperateMessage
+	850,  // 1917: ypb.Yak.BatchUpdateFingerprintToGroup:output_type -> ypb.DbOperateMessage
+	860,  // 1918: ypb.Yak.GetFingerprintGroupSetByFilter:output_type -> ypb.FingerprintGroups
+	867,  // 1919: ypb.Yak.ExportFingerprint:output_type -> ypb.DataTransferProgress
+	867,  // 1920: ypb.Yak.ImportFingerprint:output_type -> ypb.DataTransferProgress
+	847,  // 1921: ypb.Yak.GetReverseShellProgramList:output_type -> ypb.GetReverseShellProgramListResponse
+	849,  // 1922: ypb.Yak.GenerateReverseShellCommand:output_type -> ypb.GenerateReverseShellCommandResponse
+	887,  // 1923: ypb.Yak.QuerySyntaxFlowRule:output_type -> ypb.QuerySyntaxFlowRuleResponse
+	850,  // 1924: ypb.Yak.CreateSyntaxFlowRule:output_type -> ypb.DbOperateMessage
+	884,  // 1925: ypb.Yak.CreateSyntaxFlowRuleEx:output_type -> ypb.CreateSyntaxFlowRuleResponse
+	850,  // 1926: ypb.Yak.UpdateSyntaxFlowRule:output_type -> ypb.DbOperateMessage
+	886,  // 1927: ypb.Yak.UpdateSyntaxFlowRuleEx:output_type -> ypb.UpdateSyntaxFlowRuleResponse
+	850,  // 1928: ypb.Yak.DeleteSyntaxFlowRule:output_type -> ypb.DbOperateMessage
+	890,  // 1929: ypb.Yak.CheckSyntaxFlowRuleUpdate:output_type -> ypb.CheckSyntaxFlowRuleUpdateResponse
+	892,  // 1930: ypb.Yak.ApplySyntaxFlowRuleUpdate:output_type -> ypb.ApplySyntaxFlowRuleUpdateResponse
+	896,  // 1931: ypb.Yak.QuerySyntaxFlowRuleGroup:output_type -> ypb.QuerySyntaxFlowRuleGroupResponse
+	850,  // 1932: ypb.Yak.DeleteSyntaxFlowRuleGroup:output_type -> ypb.DbOperateMessage
+	850,  // 1933: ypb.Yak.CreateSyntaxFlowRuleGroup:output_type -> ypb.DbOperateMessage
+	850,  // 1934: ypb.Yak.UpdateSyntaxFlowRuleGroup:output_type -> ypb.DbOperateMessage
+	850,  // 1935: ypb.Yak.UpdateSyntaxFlowRuleAndGroup:output_type -> ypb.DbOperateMessage
+	901,  // 1936: ypb.Yak.QuerySyntaxFlowSameGroup:output_type -> ypb.QuerySyntaxFlowSameGroupResponse
+	904,  // 1937: ypb.Yak.SyntaxFlowRuleToOnline:output_type -> ypb.SyntaxFlowRuleOnlineProgress
+	904,  // 1938: ypb.Yak.DownloadSyntaxFlowRule:output_type -> ypb.SyntaxFlowRuleOnlineProgress
+	912,  // 1939: ypb.Yak.SyntaxFlowScan:output_type -> ypb.SyntaxFlowScanResponse
+	909,  // 1940: ypb.Yak.QuerySyntaxFlowScanTask:output_type -> ypb.QuerySyntaxFlowScanTaskResponse
+	850,  // 1941: ypb.Yak.DeleteSyntaxFlowScanTask:output_type -> ypb.DbOperateMessage
+	916,  // 1942: ypb.Yak.QuerySyntaxFlowResult:output_type -> ypb.QuerySyntaxFlowResultResponse
+	919,  // 1943: ypb.Yak.DeleteSyntaxFlowResult:output_type -> ypb.DeleteSyntaxFlowResultResponse
+	882,  // 1944: ypb.Yak.QuerySSAPrograms:output_type -> ypb.QuerySSAProgramResponse
+	850,  // 1945: ypb.Yak.UpdateSSAProgram:output_type -> ypb.DbOperateMessage
+	850,  // 1946: ypb.Yak.DeleteSSAPrograms:output_type -> ypb.DbOperateMessage
+	933,  // 1947: ypb.Yak.QuerySSARisks:output_type -> ypb.QuerySSARisksResponse
+	935,  // 1948: ypb.Yak.QueryNewSSARisks:output_type -> ypb.QueryNewSSARisksResponse
+	850,  // 1949: ypb.Yak.DeleteSSARisks:output_type -> ypb.DbOperateMessage
+	850,  // 1950: ypb.Yak.UpdateSSARiskTags:output_type -> ypb.DbOperateMessage
+	939,  // 1951: ypb.Yak.GetSSARiskFieldGroup:output_type -> ypb.SSARiskFieldGroupResponse
+	939,  // 1952: ypb.Yak.GetSSARiskFieldGroupEx:output_type -> ypb.SSARiskFieldGroupResponse
+	941,  // 1953: ypb.Yak.NewSSARiskRead:output_type -> ypb.NewSSARiskReadResponse
+	943,  // 1954: ypb.Yak.ExportSSARisk:output_type -> ypb.ExportSSARiskResponse
+	945,  // 1955: ypb.Yak.ImportSSARisk:output_type -> ypb.ImportSSARiskResponse
+	876,  // 1956: ypb.Yak.SSARiskDiff:output_type -> ypb.SSARiskDiffResponse
+	950,  // 1957: ypb.Yak.CreateSSARiskDisposals:output_type -> ypb.CreateSSARiskDisposalsResponse
+	952,  // 1958: ypb.Yak.QuerySSARiskDisposals:output_type -> ypb.QuerySSARiskDisposalsResponse
+	954,  // 1959: ypb.Yak.UpdateSSARiskDisposals:output_type -> ypb.UpdateSSARiskDisposalsResponse
+	956,  // 1960: ypb.Yak.DeleteSSARiskDisposals:output_type -> ypb.DeleteSSARiskDisposalsResponse
+	958,  // 1961: ypb.Yak.GetSSARiskDisposal:output_type -> ypb.GetSSARiskDisposalResponse
+	9,    // 1962: ypb.Yak.SSARiskFeedbackToOnline:output_type -> ypb.Empty
+	1042, // 1963: ypb.Yak.GenerateSSAReport:output_type -> ypb.GenerateSSAReportResponse
+	1049, // 1964: ypb.Yak.CreateSSAProject:output_type -> ypb.CreateSSAProjectResponse
+	1051, // 1965: ypb.Yak.UpdateSSAProject:output_type -> ypb.UpdateSSAProjectResponse
+	1053, // 1966: ypb.Yak.DeleteSSAProject:output_type -> ypb.DeleteSSAProjectResponse
+	1055, // 1967: ypb.Yak.QuerySSAProject:output_type -> ypb.QuerySSAProjectResponse
+	1057, // 1968: ypb.Yak.MigrateSSAProject:output_type -> ypb.MigrateSSAProjectResponse
+	1064, // 1969: ypb.Yak.GetSSAWorkbenchDashboard:output_type -> ypb.GetSSAWorkbenchDashboardResponse
+	921,  // 1970: ypb.Yak.GetAllPluginEnv:output_type -> ypb.PluginEnvData
+	921,  // 1971: ypb.Yak.QueryPluginEnv:output_type -> ypb.PluginEnvData
+	9,    // 1972: ypb.Yak.CreatePluginEnv:output_type -> ypb.Empty
+	9,    // 1973: ypb.Yak.SetPluginEnv:output_type -> ypb.Empty
+	9,    // 1974: ypb.Yak.DeletePluginEnv:output_type -> ypb.Empty
+	924,  // 1975: ypb.Yak.GetAllFuzztagInfo:output_type -> ypb.GetAllFuzztagInfoResponse
+	928,  // 1976: ypb.Yak.GenerateFuzztag:output_type -> ypb.GenerateFuzztagResponse
+	961,  // 1977: ypb.Yak.ExportSyntaxFlows:output_type -> ypb.SyntaxflowsProgress
+	961,  // 1978: ypb.Yak.ImportSyntaxFlows:output_type -> ypb.SyntaxflowsProgress
+	966,  // 1979: ypb.Yak.CreateHotPatchTemplate:output_type -> ypb.CreateHotPatchTemplateResponse
+	967,  // 1980: ypb.Yak.DeleteHotPatchTemplate:output_type -> ypb.DeleteHotPatchTemplateResponse
+	968,  // 1981: ypb.Yak.UpdateHotPatchTemplate:output_type -> ypb.UpdateHotPatchTemplateResponse
+	969,  // 1982: ypb.Yak.QueryHotPatchTemplate:output_type -> ypb.QueryHotPatchTemplateResponse
+	971,  // 1983: ypb.Yak.QueryHotPatchTemplateList:output_type -> ypb.QueryHotPatchTemplateListResponse
+	972,  // 1984: ypb.Yak.GetHotPatchTemplateTags:output_type -> ypb.GetHotPatchTemplateTagsResponse
+	974,  // 1985: ypb.Yak.GetGlobalHotPatchConfig:output_type -> ypb.GlobalHotPatchConfig
+	974,  // 1986: ypb.Yak.SetGlobalHotPatchConfig:output_type -> ypb.GlobalHotPatchConfig
+	974,  // 1987: ypb.Yak.ResetGlobalHotPatchConfig:output_type -> ypb.GlobalHotPatchConfig
+	977,  // 1988: ypb.Yak.GroupTableColumn:output_type -> ypb.GroupTableColumnResponse
+	9,    // 1989: ypb.Yak.UploadHotPatchTemplateToOnline:output_type -> ypb.Empty
+	9,    // 1990: ypb.Yak.DownloadHotPatchTemplate:output_type -> ypb.Empty
+	795,  // 1991: ypb.Yak.ExportHotPatchTemplateStream:output_type -> ypb.ExecResult
+	795,  // 1992: ypb.Yak.ImportHotPatchTemplateStream:output_type -> ypb.ExecResult
+	775,  // 1993: ypb.Yak.SetMITMHijackFilter:output_type -> ypb.SetMITMFilterResponse
+	774,  // 1994: ypb.Yak.GetMITMHijackFilter:output_type -> ypb.SetMITMFilterRequest
+	774,  // 1995: ypb.Yak.ResetMITMHijackFilter:output_type -> ypb.SetMITMFilterRequest
+	983,  // 1996: ypb.Yak.ExportHTTPFlowStream:output_type -> ypb.ExportHTTPFlowStreamResponse
+	985,  // 1997: ypb.Yak.ImportHTTPFlowStream:output_type -> ypb.ImportHTTPFlowStreamResponse
+	990,  // 1998: ypb.Yak.CreateNote:output_type -> ypb.CreateNoteResponse
+	850,  // 1999: ypb.Yak.UpdateNote:output_type -> ypb.DbOperateMessage
+	850,  // 2000: ypb.Yak.DeleteNote:output_type -> ypb.DbOperateMessage
+	994,  // 2001: ypb.Yak.QueryNote:output_type -> ypb.QueryNoteResponse
+	996,  // 2002: ypb.Yak.SearchNoteContent:output_type -> ypb.SearchNoteContentResponse
+	998,  // 2003: ypb.Yak.ImportNote:output_type -> ypb.ImportNoteResponse
+	1000, // 2004: ypb.Yak.ExportNote:output_type -> ypb.ExportNoteResponse
+	150,  // 2005: ypb.Yak.StartAIReAct:output_type -> ypb.AIOutputEvent
+	1108, // 2006: ypb.Yak.ReadAIImage:output_type -> ypb.AIImageResponse
+	150,  // 2007: ypb.Yak.StartAITask:output_type -> ypb.AIOutputEvent
+	165,  // 2008: ypb.Yak.QueryAITask:output_type -> ypb.AITaskQueryResponse
+	850,  // 2009: ypb.Yak.DeleteAITask:output_type -> ypb.DbOperateMessage
+	162,  // 2010: ypb.Yak.QueryAIEvent:output_type -> ypb.AIEventQueryResponse
+	850,  // 2011: ypb.Yak.DeleteAIEvent:output_type -> ypb.DbOperateMessage
+	173,  // 2012: ypb.Yak.QueryAISession:output_type -> ypb.QueryAISessionResponse
+	176,  // 2013: ypb.Yak.QueryAICommandRuleHit:output_type -> ypb.QueryAICommandRuleHitResponse
+	850,  // 2014: ypb.Yak.UpdateAISessionTitle:output_type -> ypb.DbOperateMessage
+	850,  // 2015: ypb.Yak.UpdateAISessionIMMeta:output_type -> ypb.DbOperateMessage
+	850,  // 2016: ypb.Yak.DeleteAISession:output_type -> ypb.DbOperateMessage
+	168,  // 2017: ypb.Yak.GetRandomAIMaterials:output_type -> ypb.GetRandomAIMaterialsResponse
+	207,  // 2018: ypb.Yak.ExportAILogs:output_type -> ypb.ExportAILogsResponse
+	184,  // 2019: ypb.Yak.CreateAIReActSchedule:output_type -> ypb.AIReActSchedule
+	184,  // 2020: ypb.Yak.UpdateAIReActSchedule:output_type -> ypb.AIReActSchedule
+	850,  // 2021: ypb.Yak.DeleteAIReActSchedule:output_type -> ypb.DbOperateMessage
+	184,  // 2022: ypb.Yak.GetAIReActSchedule:output_type -> ypb.AIReActSchedule
+	191,  // 2023: ypb.Yak.QueryAIReActSchedules:output_type -> ypb.QueryAIReActSchedulesResponse
+	184,  // 2024: ypb.Yak.SetAIReActScheduleEnabled:output_type -> ypb.AIReActSchedule
+	194,  // 2025: ypb.Yak.PreviewAIReActScheduleTimes:output_type -> ypb.PreviewAIReActScheduleTimesResponse
+	9,    // 2026: ypb.Yak.RunAIReActScheduleNow:output_type -> ypb.Empty
+	9,    // 2027: ypb.Yak.CreateAIMemoryEntity:output_type -> ypb.Empty
+	850,  // 2028: ypb.Yak.UpdateAIMemoryEntity:output_type -> ypb.DbOperateMessage
+	850,  // 2029: ypb.Yak.DeleteAIMemoryEntity:output_type -> ypb.DbOperateMessage
+	211,  // 2030: ypb.Yak.GetAIMemoryEntity:output_type -> ypb.AIMemoryEntity
+	214,  // 2031: ypb.Yak.QueryAIMemoryEntity:output_type -> ypb.QueryAIMemoryEntityResponse
+	218,  // 2032: ypb.Yak.CountAIMemoryEntityTags:output_type -> ypb.CountAIMemoryEntityTagsResponse
+	150,  // 2033: ypb.Yak.StartAITriage:output_type -> ypb.AIOutputEvent
+	850,  // 2034: ypb.Yak.CreateAIForge:output_type -> ypb.DbOperateMessage
+	850,  // 2035: ypb.Yak.UpdateAIForge:output_type -> ypb.DbOperateMessage
+	850,  // 2036: ypb.Yak.DeleteAIForge:output_type -> ypb.DbOperateMessage
+	199,  // 2037: ypb.Yak.QueryAIForge:output_type -> ypb.QueryAIForgeResponse
+	197,  // 2038: ypb.Yak.GetAIForge:output_type -> ypb.AIForge
+	47,   // 2039: ypb.Yak.ExportAIForge:output_type -> ypb.GeneralProgress
+	47,   // 2040: ypb.Yak.ImportAIForge:output_type -> ypb.GeneralProgress
+	205,  // 2041: ypb.Yak.QueryAIFocus:output_type -> ypb.QueryAIFocusResponse
+	220,  // 2042: ypb.Yak.StartMcpServer:output_type -> ypb.StartMcpServerResponse
+	133,  // 2043: ypb.Yak.GetToolSetList:output_type -> ypb.GetToolSetListResponse
+	146,  // 2044: ypb.Yak.GetAIToolList:output_type -> ypb.GetAIToolListResponse
+	1110, // 2045: ypb.Yak.QueryAITool:output_type -> ypb.QueryAIToolResponse
+	850,  // 2046: ypb.Yak.DeleteAITool:output_type -> ypb.DbOperateMessage
+	850,  // 2047: ypb.Yak.SaveAITool:output_type -> ypb.DbOperateMessage
+	139,  // 2048: ypb.Yak.SaveAIToolV2:output_type -> ypb.SaveAIToolV2Response
+	850,  // 2049: ypb.Yak.UpdateAITool:output_type -> ypb.DbOperateMessage
+	143,  // 2050: ypb.Yak.ToggleAIToolFavorite:output_type -> ypb.ToggleAIToolFavoriteResponse
+	137,  // 2051: ypb.Yak.AIToolGenerateMetadata:output_type -> ypb.AIToolGenerateMetadataResponse
+	47,   // 2052: ypb.Yak.ExportAITool:output_type -> ypb.GeneralProgress
+	47,   // 2053: ypb.Yak.ImportAITool:output_type -> ypb.GeneralProgress
+	1018, // 2054: ypb.Yak.IsLlamaServerReady:output_type -> ypb.IsLlamaServerReadyResponse
+	1020, // 2055: ypb.Yak.IsLocalModelReady:output_type -> ypb.IsLocalModelReadyResponse
+	795,  // 2056: ypb.Yak.InstallLlamaServer:output_type -> ypb.ExecResult
+	795,  // 2057: ypb.Yak.StartLocalModel:output_type -> ypb.ExecResult
+	11,   // 2058: ypb.Yak.StopLocalModel:output_type -> ypb.GeneralResponse
+	795,  // 2059: ypb.Yak.DownloadLocalModel:output_type -> ypb.ExecResult
+	1025, // 2060: ypb.Yak.GetSupportedLocalModels:output_type -> ypb.GetSupportedLocalModelsResponse
+	11,   // 2061: ypb.Yak.AddLocalModel:output_type -> ypb.GeneralResponse
+	11,   // 2062: ypb.Yak.DeleteLocalModel:output_type -> ypb.GeneralResponse
+	11,   // 2063: ypb.Yak.UpdateLocalModel:output_type -> ypb.GeneralResponse
+	81,   // 2064: ypb.Yak.GetAllStartedLocalModels:output_type -> ypb.GetAllStartedLocalModelsResponse
+	11,   // 2065: ypb.Yak.ClearAllModels:output_type -> ypb.GeneralResponse
+	131,  // 2066: ypb.Yak.IsSearchVectorDatabaseReady:output_type -> ypb.IsSearchVectorDatabaseReadyResponse
+	795,  // 2067: ypb.Yak.InitSearchVectorDatabase:output_type -> ypb.ExecResult
+	129,  // 2068: ypb.Yak.GetAllVectorStoreCollections:output_type -> ypb.GetAllVectorStoreCollectionsResponse
+	128,  // 2069: ypb.Yak.GetAllVectorStoreCollectionsWithFilter:output_type -> ypb.GetAllVectorStoreCollectionsWithFilterResponse
+	11,   // 2070: ypb.Yak.DeleteSearchVectorDatabase:output_type -> ypb.GeneralResponse
+	11,   // 2071: ypb.Yak.UpdateVectorStoreCollection:output_type -> ypb.GeneralResponse
+	123,  // 2072: ypb.Yak.ListVectorStoreEntries:output_type -> ypb.ListVectorStoreEntriesResponse
+	11,   // 2073: ypb.Yak.CreateVectorStoreEntry:output_type -> ypb.GeneralResponse
+	125,  // 2074: ypb.Yak.GetDocumentByVectorStoreEntryID:output_type -> ypb.GetDocumentByVectorStoreEntryIDResponse
+	89,   // 2075: ypb.Yak.ListThirdPartyBinary:output_type -> ypb.ListThirdPartyBinaryResponse
+	795,  // 2076: ypb.Yak.InstallThirdPartyBinary:output_type -> ypb.ExecResult
+	11,   // 2077: ypb.Yak.UninstallThirdPartyBinary:output_type -> ypb.GeneralResponse
+	93,   // 2078: ypb.Yak.IsThirdPartyBinaryReady:output_type -> ypb.IsThirdPartyBinaryReadyResponse
+	795,  // 2079: ypb.Yak.StartThirdPartyBinary:output_type -> ypb.ExecResult
+	1039, // 2080: ypb.Yak.PluginTrace:output_type -> ypb.PluginTraceResponse
+	99,   // 2081: ypb.Yak.GetKnowledgeBaseNameList:output_type -> ypb.GetKnowledgeBaseNameListResponse
+	104,  // 2082: ypb.Yak.GetKnowledgeBase:output_type -> ypb.GetKnowledgeBaseResponse
+	1113, // 2083: ypb.Yak.QueryKnowledgeBase:output_type -> ypb.QueryKnowledgeBaseResponse
+	101,  // 2084: ypb.Yak.GetKnowledgeBaseTypeList:output_type -> ypb.GetKnowledgeBaseTypeListResponse
+	11,   // 2085: ypb.Yak.DeleteKnowledgeBase:output_type -> ypb.GeneralResponse
+	11,   // 2086: ypb.Yak.CreateKnowledgeBase:output_type -> ypb.GeneralResponse
+	44,   // 2087: ypb.Yak.CreateKnowledgeBaseV2:output_type -> ypb.CreateKnowledgeBaseV2Response
+	11,   // 2088: ypb.Yak.UpdateKnowledgeBase:output_type -> ypb.GeneralResponse
+	11,   // 2089: ypb.Yak.DeleteKnowledgeBaseEntry:output_type -> ypb.GeneralResponse
+	11,   // 2090: ypb.Yak.CreateKnowledgeBaseEntry:output_type -> ypb.GeneralResponse
+	11,   // 2091: ypb.Yak.UpdateKnowledgeBaseEntry:output_type -> ypb.GeneralResponse
+	112,  // 2092: ypb.Yak.SearchKnowledgeBaseEntry:output_type -> ypb.SearchKnowledgeBaseEntryResponse
+	111,  // 2093: ypb.Yak.QueryKnowledgeBaseByAI:output_type -> ypb.QueryKnowledgeBaseByAIResponse
+	11,   // 2094: ypb.Yak.BuildVectorIndexForKnowledgeBase:output_type -> ypb.GeneralResponse
+	11,   // 2095: ypb.Yak.BuildVectorIndexForKnowledgeBaseEntry:output_type -> ypb.GeneralResponse
+	96,   // 2096: ypb.Yak.GenerateQuestionIndexForKnowledgeBase:output_type -> ypb.GenerateQuestionIndexForKnowledgeBaseResponse
+	65,   // 2097: ypb.Yak.ListEntityRepository:output_type -> ypb.ListEntityRepositoryResponse
+	69,   // 2098: ypb.Yak.QueryEntity:output_type -> ypb.QueryEntityResponse
+	850,  // 2099: ypb.Yak.CreateEntity:output_type -> ypb.DbOperateMessage
+	850,  // 2100: ypb.Yak.UpdateEntity:output_type -> ypb.DbOperateMessage
+	850,  // 2101: ypb.Yak.DeleteEntity:output_type -> ypb.DbOperateMessage
+	74,   // 2102: ypb.Yak.QueryRelationship:output_type -> ypb.QueryRelationshipResponse
+	850,  // 2103: ypb.Yak.CreateRelationship:output_type -> ypb.DbOperateMessage
+	850,  // 2104: ypb.Yak.UpdateRelationship:output_type -> ypb.DbOperateMessage
+	850,  // 2105: ypb.Yak.DeleteRelationship:output_type -> ypb.DbOperateMessage
+	77,   // 2106: ypb.Yak.QuerySubERM:output_type -> ypb.QuerySubERMResponse
+	79,   // 2107: ypb.Yak.GenerateERMDot:output_type -> ypb.GenerateERMDotResponse
+	47,   // 2108: ypb.Yak.ExportKnowledgeBase:output_type -> ypb.GeneralProgress
+	47,   // 2109: ypb.Yak.ImportKnowledgeBase:output_type -> ypb.GeneralProgress
+	11,   // 2110: ypb.Yak.AddMCPServer:output_type -> ypb.GeneralResponse
+	11,   // 2111: ypb.Yak.DeleteMCPServer:output_type -> ypb.GeneralResponse
+	11,   // 2112: ypb.Yak.UpdateMCPServer:output_type -> ypb.GeneralResponse
+	58,   // 2113: ypb.Yak.GetAllMCPServers:output_type -> ypb.GetAllMCPServersResponse
+	11,   // 2114: ypb.Yak.UpdateMCPServerToolConfig:output_type -> ypb.GeneralResponse
+	61,   // 2115: ypb.Yak.GetMCPToolList:output_type -> ypb.GetMCPToolListResponse
+	59,   // 2116: ypb.Yak.GetMCPToolDetail:output_type -> ypb.MCPClientToolConfig
+	11,   // 2117: ypb.Yak.SetMCPToolEnabled:output_type -> ypb.GeneralResponse
+	1075, // 2118: ypb.Yak.QueryMCPToolCallHistory:output_type -> ypb.QueryMCPToolCallHistoryResponse
+	1073, // 2119: ypb.Yak.GetMCPToolCallHistoryDetail:output_type -> ypb.MCPToolCallHistory
+	9,    // 2120: ypb.Yak.DeleteMCPToolCallHistory:output_type -> ypb.Empty
+	49,   // 2121: ypb.Yak.RAGCollectionSearch:output_type -> ypb.RAGCollectionSearchResponse
+	795,  // 2122: ypb.Yak.DownloadRAGs:output_type -> ypb.ExecResult
+	21,   // 2123: ypb.Yak.SaveIMBot:output_type -> ypb.SaveIMBotResponse
+	23,   // 2124: ypb.Yak.ListIMBots:output_type -> ypb.ListIMBotResponse
+	25,   // 2125: ypb.Yak.DeleteIMBot:output_type -> ypb.DeleteIMBotResponse
+	27,   // 2126: ypb.Yak.TestIMBot:output_type -> ypb.TestIMBotResponse
+	29,   // 2127: ypb.Yak.StartIMOnboarding:output_type -> ypb.IMOnboardingEvent
+	32,   // 2128: ypb.Yak.StartIMControl:output_type -> ypb.StartIMControlResponse
+	34,   // 2129: ypb.Yak.StopIMControl:output_type -> ypb.StopIMControlResponse
+	36,   // 2130: ypb.Yak.SubscribeIMControlState:output_type -> ypb.IMControlStateEvent
+	41,   // 2131: ypb.Yak.UpdateIMControlConfig:output_type -> ypb.UpdateIMControlConfigResponse
+	1071, // 2132: ypb.Yak.SubscribeHTTPFlows:output_type -> ypb.HTTPFlowLiveEvent
+	1079, // 2133: ypb.Yak.GetAIReActRecommendedSkills:output_type -> ypb.GetAIReActRecommendedSkillsResponse
+	1078, // 2134: ypb.Yak.UpdateAIReActRecommendedSkill:output_type -> ypb.AIReActRecommendedSkill
+	1078, // 2135: ypb.Yak.ResetAIReActRecommendedSkill:output_type -> ypb.AIReActRecommendedSkill
+	1091, // 2136: ypb.Yak.QueryContextMenuActions:output_type -> ypb.QueryContextMenuActionsResponse
+	1092, // 2137: ypb.Yak.SetContextMenuActionBinding:output_type -> ypb.ContextMenuAction
+	1096, // 2138: ypb.Yak.ExecuteContextMenuAction:output_type -> ypb.ContextMenuActionEvent
+	1098, // 2139: ypb.Yak.UploadToTemporaryFile:output_type -> ypb.UploadToTemporaryFileResponse
+	1103, // 2140: ypb.Yak.GetAISessionCurrentResources:output_type -> ypb.GetAISessionCurrentResourcesResponse
+	1119, // 2141: ypb.Yak.GetAIModelContext:output_type -> ypb.AIModelContextResponse
+	1119, // 2142: ypb.Yak.SetAIModelContext:output_type -> ypb.AIModelContextResponse
+	850,  // 2143: ypb.Yak.CreateAIWorkSpace:output_type -> ypb.DbOperateMessage
+	850,  // 2144: ypb.Yak.UpdateAIWorkSpace:output_type -> ypb.DbOperateMessage
+	850,  // 2145: ypb.Yak.DeleteAIWorkSpace:output_type -> ypb.DbOperateMessage
+	1146, // 2146: ypb.Yak.QueryAIWorkSpace:output_type -> ypb.QueryAIWorkSpaceResponse
+	1459, // [1459:2147] is the sub-list for method output_type
+	771,  // [771:1459] is the sub-list for method input_type
+	771,  // [771:771] is the sub-list for extension type_name
+	771,  // [771:771] is the sub-list for extension extendee
+	0,    // [0:771] is the sub-list for field type_name
 }
 
 func init() { file_yakgrpc_proto_init() }
@@ -95811,22 +95897,23 @@ func file_yakgrpc_proto_init() {
 	file_yakgrpc_proto_msgTypes[148].OneofWrappers = []any{}
 	file_yakgrpc_proto_msgTypes[262].OneofWrappers = []any{}
 	file_yakgrpc_proto_msgTypes[729].OneofWrappers = []any{}
-	file_yakgrpc_proto_msgTypes[1006].OneofWrappers = []any{}
-	file_yakgrpc_proto_msgTypes[1096].OneofWrappers = []any{}
-	file_yakgrpc_proto_msgTypes[1106].OneofWrappers = []any{}
-	file_yakgrpc_proto_msgTypes[1108].OneofWrappers = []any{}
-	file_yakgrpc_proto_msgTypes[1116].OneofWrappers = []any{}
+	file_yakgrpc_proto_msgTypes[994].OneofWrappers = []any{}
+	file_yakgrpc_proto_msgTypes[1007].OneofWrappers = []any{}
+	file_yakgrpc_proto_msgTypes[1097].OneofWrappers = []any{}
+	file_yakgrpc_proto_msgTypes[1107].OneofWrappers = []any{}
+	file_yakgrpc_proto_msgTypes[1109].OneofWrappers = []any{}
 	file_yakgrpc_proto_msgTypes[1117].OneofWrappers = []any{}
 	file_yakgrpc_proto_msgTypes[1118].OneofWrappers = []any{}
 	file_yakgrpc_proto_msgTypes[1119].OneofWrappers = []any{}
-	file_yakgrpc_proto_msgTypes[1121].OneofWrappers = []any{}
+	file_yakgrpc_proto_msgTypes[1120].OneofWrappers = []any{}
+	file_yakgrpc_proto_msgTypes[1122].OneofWrappers = []any{}
 	type x struct{}
 	out := protoimpl.TypeBuilder{
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_yakgrpc_proto_rawDesc), len(file_yakgrpc_proto_rawDesc)),
 			NumEnums:      9,
-			NumMessages:   1149,
+			NumMessages:   1150,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

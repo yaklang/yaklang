@@ -7,6 +7,7 @@ import (
 
 func TestBuildListAiModelGRPCRequest_WithStructuredConfig(t *testing.T) {
 	req, err := buildListAiModelGRPCRequest(map[string]any{
+		"IncludeCapabilities": true,
 		"config": map[string]any{
 			"Type":   "openai",
 			"APIKey": "test-key",
@@ -19,6 +20,9 @@ func TestBuildListAiModelGRPCRequest_WithStructuredConfig(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatalf("build request failed: %v", err)
+	}
+	if req.GetIncludeCapabilities() {
+		t.Fatal("model list over HTTP must keep the legacy response")
 	}
 
 	var cfg map[string]any

@@ -137,3 +137,68 @@ func TestListAiModelCachesImageMetadataForLegacySave(t *testing.T) {
 	require.Nil(t, saved.IntelligentModels[0].SupportsImageToolCalling)
 	require.EqualValues(t, 1, requests.Load(), "saving reuses the same provider's catalog")
 }
+
+func TestListAiModelIncludesSavedCapabilitiesForTheRequestedConnection(t *testing.T) {
+	providerServer := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet || r.URL.Path != "/v1/models" {
+			t.Errorf("unexpected provider request: %s %s", r.Method, r.URL.Path)
+			w.WriteHeader(http.StatusBadRequest)
+			return
+		}
+		_, _ = fmt.Fprint(w, `{"data":[{"id":"vision"},{"id":"text"},{"id":"other-connection","input_modalities":["image"]}]}`)
+	}))
+	defer providerServer.Close()
+
+	db, err := utils.CreateTempTestDatabaseInMemory()
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, db.Close()) })
+	require.NoError(t, db.AutoMigrate(&schema.GeneralStorage{}).Error)
+	provider := &ypb.ThirdPartyApplicationConfig{
+		Type:    "custom",
+		APIKey:  "test-key",
+		BaseURL: providerServer.URL + "/v1/chat/completions",
+		Headers: []*ypb.KVPair{{Key: "X-Tenant", Value: "first"}},
+	}
+	otherProvider := proto.Clone(provider).(*ypb.ThirdPartyApplicationConfig)
+	otherProvider.Headers[0].Value = "second"
+	_, err = yakit.SetAIGlobalConfig(db, &ypb.AIGlobalConfig{
+		IntelligentModels: []*ypb.AIModelConfig{
+			{ModelName: "other-connection", Provider: otherProvider, SupportsImageInput: proto.Bool(true)},
+		},
+		LightweightModels: []*ypb.AIModelConfig{
+			{ModelName: "text", Provider: provider, SupportsImageInput: proto.Bool(false)},
+		},
+		VisionModels: []*ypb.AIModelConfig{
+			{ModelName: "vision", Provider: provider, SupportsImageInput: proto.Bool(true), SupportsImageToolCalling: proto.Bool(false)},
+		},
+	})
+	require.NoError(t, err)
+	config, err := json.Marshal(map[string]any{
+		"Type": "custom", "api_key": provider.APIKey, "base_url": provider.BaseURL, "Headers": provider.Headers,
+	})
+	require.NoError(t, err)
+	client := newTestRPCClient(t, &Server{profileDatabase: db})
+	ctx := context.Background()
+
+	legacy, err := client.ListAiModel(ctx, &ypb.ListAiModelRequest{Config: string(config)})
+	require.NoError(t, err)
+	body, err := json.Marshal(legacy)
+	require.NoError(t, err)
+	require.JSONEq(t, `{"ModelName":["vision","text","other-connection"]}`, string(body))
+
+	response, err := client.ListAiModel(ctx, &ypb.ListAiModelRequest{
+		Config: string(config), IncludeCapabilities: true,
+	})
+	require.NoError(t, err)
+	require.Equal(t, legacy.GetModelName(), response.GetModelName())
+	items := response.GetModels()
+	require.Len(t, items, 3)
+	require.Equal(t, "vision", items[0].GetModelName())
+	require.Equal(t, proto.Bool(true), items[0].SupportsImageInput)
+	require.Equal(t, proto.Bool(false), items[0].SupportsImageToolCalling)
+	require.Equal(t, "text", items[1].GetModelName())
+	require.Equal(t, proto.Bool(false), items[1].SupportsImageInput)
+	require.Equal(t, "other-connection", items[2].GetModelName())
+	require.Nil(t, items[2].SupportsImageInput)
+	require.Nil(t, items[2].SupportsImageToolCalling)
+}
