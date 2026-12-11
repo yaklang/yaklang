@@ -115,6 +115,16 @@ func GetAIGlobalConfig(db *gorm.DB) (*ypb.AIGlobalConfig, error) {
 }
 
 func SetAIGlobalConfig(db *gorm.DB, cfg *ypb.AIGlobalConfig, discovered ...map[*ypb.AIModelConfig]bool) (*ypb.AIGlobalConfig, error) {
+	return saveAIGlobalConfig(db, cfg, true, discovered)
+}
+
+// SaveStartupAIGlobalConfig persists the routing configuration during startup.
+// Built-in vision defaults are resolved without creating capability history.
+func SaveStartupAIGlobalConfig(db *gorm.DB, cfg *ypb.AIGlobalConfig) (*ypb.AIGlobalConfig, error) {
+	return saveAIGlobalConfig(db, cfg, false, nil)
+}
+
+func saveAIGlobalConfig(db *gorm.DB, cfg *ypb.AIGlobalConfig, persistVisionHistory bool, discovered []map[*ypb.AIModelConfig]bool) (*ypb.AIGlobalConfig, error) {
 	if db == nil {
 		return nil, utils.Error("no set database")
 	}
@@ -157,8 +167,12 @@ func SetAIGlobalConfig(db *gorm.DB, cfg *ypb.AIGlobalConfig, discovered ...map[*
 		return nil, tx.Error
 	}
 	defer tx.Rollback()
-	if err := syncModelVision(tx, cfg, previous, discovered); err != nil {
-		return nil, err
+	if persistVisionHistory {
+		if err := syncModelVision(tx, cfg, previous, discovered); err != nil {
+			return nil, err
+		}
+	} else {
+		applyConfiguredModelVisionDefaults(cfg)
 	}
 	ensureModelContextOwners(cfg)
 	data, err := json.Marshal(cfg)

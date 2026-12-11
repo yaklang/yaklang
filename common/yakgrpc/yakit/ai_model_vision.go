@@ -127,23 +127,30 @@ func syncModelVision(tx *gorm.DB, cfg, previous *ypb.AIGlobalConfig, discovered 
 			capabilities[name] = explicit.withFallback(capabilities[name])
 		}
 		for _, model := range models {
-			capability := capabilities[model.GetModelName()]
+			name := model.GetModelName()
+			capability := capabilities[name]
 			model.SupportsImageInput = capability.ImageInput
 			model.SupportsImageToolCalling = capability.ImageToolCalling
 			applyBuiltinModelVision(model)
 			if model.SupportsImageInput == nil {
 				for _, results := range discovered {
 					if supported, ok := results[model]; ok {
-						model.SupportsImageInput = proto.Bool(supported)
+						capability.ImageInput = proto.Bool(supported)
+						model.SupportsImageInput = capability.ImageInput
 						break
 					}
 				}
 			}
-			if model.SupportsImageInput != nil && !model.GetSupportsImageInput() {
-				model.SupportsImageToolCalling = proto.Bool(false)
+			if capability.ImageInput != nil && !*capability.ImageInput {
+				capability.ImageToolCalling = proto.Bool(false)
+				model.SupportsImageToolCalling = capability.ImageToolCalling
+			}
+			// Keep observed or migrated results. The defaults applied to the
+			// active config above can be recomputed on every read.
+			if capability.ImageInput != nil || capability.ImageToolCalling != nil {
+				capabilities[name] = capability
 			}
 		}
-		maps.Copy(capabilities, visionCapabilitiesByName(models))
 		if !reflect.DeepEqual(before, capabilities) {
 			raw, err := json.Marshal(capabilities)
 			if err != nil {

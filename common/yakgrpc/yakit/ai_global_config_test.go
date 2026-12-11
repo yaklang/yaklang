@@ -659,3 +659,17 @@ func TestListAIModelVisionUsesBuiltinCapabilitiesForUnselectedModels(t *testing.
 		require.Nil(t, item.SupportsImageToolCalling)
 	}
 }
+
+func TestSetAIGlobalConfigDoesNotRecordInferredBuiltinVision(t *testing.T) {
+	db := setupAIGlobalConfigTestDB(t)
+	provider := DefaultAIBalanceProviderConfig()
+	cfg := &ypb.AIGlobalConfig{IntelligentModels: []*ypb.AIModelConfig{
+		{ModelName: "memfit-standard-free", Provider: provider},
+	}}
+	saved, err := SetAIGlobalConfig(db, cfg)
+	require.NoError(t, err)
+	require.True(t, saved.GetIntelligentModels()[0].GetSupportsImageInput())
+	require.True(t, saved.GetIntelligentModels()[0].GetSupportsImageToolCalling())
+	_, err = GetKeyModel(db, modelVisionConnectionKey(provider))
+	require.ErrorIs(t, err, gorm.ErrRecordNotFound)
+}
