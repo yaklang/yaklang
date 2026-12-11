@@ -26,14 +26,33 @@ func (x *Index) Add(addr uint64) {
 }
 
 // Flush merges pending addresses into the sorted slice and deduplicates it.
+// Only the batch is sorted: re-sorting the accumulated slice made discovery
+// quadratic on images with hundreds of thousands of functions.
 func (x *Index) Flush() {
 	if len(x.pending) == 0 {
 		return
 	}
-	x.sorted = append(x.sorted, x.pending...)
+	slices.Sort(x.pending)
+	merged := make([]uint64, 0, len(x.sorted)+len(x.pending))
+	left, right := 0, 0
+	for left < len(x.sorted) && right < len(x.pending) {
+		switch {
+		case x.sorted[left] < x.pending[right]:
+			merged = append(merged, x.sorted[left])
+			left++
+		case x.pending[right] < x.sorted[left]:
+			merged = append(merged, x.pending[right])
+			right++
+		default:
+			merged = append(merged, x.sorted[left])
+			left++
+			right++
+		}
+	}
+	merged = append(merged, x.sorted[left:]...)
+	merged = append(merged, x.pending[right:]...)
+	x.sorted = merged
 	x.pending = x.pending[:0]
-	slices.Sort(x.sorted)
-	x.sorted = slices.Compact(x.sorted)
 }
 
 // Next returns the smallest indexed address strictly greater than addr, or 0
