@@ -5114,8 +5114,8 @@
   {
     "rule_id": "ssa-java-system-set-property",
     "rule_name": "数据流：Java System.setProperty 接受外部值",
-    "hash": "4a47c6a8f040d01df67c39a0ef3e5bb95ce80a5125ca1c02fa974ea41049dc2b",
-    "version": "20261210.0001"
+    "hash": "7f0c7277e9fa21e3acafc2fc3f0b27d8b7f30326aa326cb01b56f8fbb5a6bbe0",
+    "version": "20261211.0001"
   },
   {
     "rule_id": "ssa-js-regexp-from-input",

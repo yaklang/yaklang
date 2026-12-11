@@ -19,8 +19,8 @@ security-misconfiguration
 进程级安全配置被请求改掉之后，后续流量可能走错误的代理、加载意外的提供者，或把日志写到攻击者指定的位置。
 
 ### 检测方式
-这条规则使用 ssa 模式。只有实参本身来自另一次调用时告警，常量字符串不报。直接传入的函数参数也不在本次匹配范围内。
-只匹配 `java.lang.System` 上的 `setProperty` 调用，而且实参本身来自另一次调用。其他对象的 `setProperty`（局部 `Properties`、配置对象等）不报。常量值不报，直接传入的形参也不报。
+这条规则使用 ssa 模式。实参只要不是编译期常量就会进入数据流检查：调用返回值、字符串拼接、phi/局部变量都可以。只有能回溯到 servlet / Spring MVC 请求参数时才告警，常量、内部调用和运维 CLI 参数不报。
+只匹配 `java.lang.System` 上的 `setProperty` 调用；其他对象的 `setProperty`（局部 `Properties`、配置对象等）不报。
 同一检查还有 source（源码正则）。它们描述同一个问题，命中条件不同，修复时看实际告警来自哪一条。
 
 ### 参考
@@ -39,6 +39,14 @@ SOLUTION
 class Bad { void c(javax.servlet.http.HttpServletRequest req) { System.setProperty("app.mode", req.getParameter("mode")); } }
 
 POS
+	"file://bad_concat.java": <<<POS
+class BadConcat {
+  void c(javax.servlet.http.HttpServletRequest req) {
+    String value = req.getParameter("mode") + "-suffix";
+    System.setProperty("app.mode", value);
+  }
+}
+POS
 	"safefile://ok.java": <<<NEG
 class Conf { void setProperty(String key, String value) {} }
 
@@ -46,6 +54,7 @@ class Ok {
   void c() { System.setProperty("app.mode", "prod"); }
   void other(Conf conf) { conf.setProperty("app.mode", factory()); }
   void local(java.util.Properties props) { props.setProperty("app.mode", buildValue()); }
+  void concat() { String v = factory() + "xx"; System.setProperty("app.mode", v); }
   static String factory() { return "x"; }
   static String buildValue() { return "y"; }
 }
@@ -61,7 +70,7 @@ NEG
 // getter 返回值和普通内部调用不报。
 <include('java-servlet-param')> as $source;
 <include('java-spring-mvc-param')> as $source;
-System.setProperty?{<typeName>?{have:'java.lang'}}(*?{opcode: call} as $dyn) as $call
+System.setProperty?{<typeName>?{have:'java.lang'}}(*?{!opcode: const} as $dyn) as $call
 $dyn?{<self> #{until: `* & $source`}-> & $source} as $hit
 alert $hit for {
 	level: "low",
