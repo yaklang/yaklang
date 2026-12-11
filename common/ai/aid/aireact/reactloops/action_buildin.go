@@ -104,7 +104,14 @@ var loopAction_Finish = &LoopAction{
 			operator.Continue()
 			return
 		}
-		// Gate 3: Acceptance criteria — after every host hard gate passes, ask the
+		// Gate 3: In Plan mode with manual review, a plan that the model
+		// presented as submitted must exist in the planning system. A text-only
+		// plan is not a successful submission; the host turns it into a real
+		// plan request so the review card and failure state stay truthful.
+		if loop.tryHostSubmitPlanForPlanClaim(loop.Get("directly_answer_payload"), operator) {
+			return
+		}
+		// Gate 4: Acceptance criteria — after every host hard gate passes, ask the
 		// main model for one dedicated acceptance decision using the same context.
 		if loop.armGoalAcceptanceReview() {
 			msg := fmt.Sprintf(`【必须执行 Goal 验收】再次调用 finish 前，必须依据当前上下文中已有的目标、计划、工具调用和真实结果，逐项核对以下验收标准：
@@ -216,6 +223,13 @@ var loopAction_DirectlyAnswer = &LoopAction{
 			TimelineAssistantOutputLabel,
 			utils.PrefixLines(payload, "  | "),
 		))
+		// A delivered plan that was never handed to the planning system must
+		// not end the turn as if it were submitted. This runs after delivery so
+		// the model's own text is preserved, then the host creates the real
+		// plan review or a visible planning failure.
+		if loop.tryHostSubmitPlanForPlanClaim(payload, operator) {
+			return
+		}
 		DirectlyAnswerContinue(loop, action, operator)
 	},
 }

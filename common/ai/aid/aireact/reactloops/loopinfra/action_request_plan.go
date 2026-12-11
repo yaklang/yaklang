@@ -9,7 +9,7 @@ import (
 	"github.com/yaklang/yaklang/common/schema"
 )
 
-const requestPlanDescription = `Request a multi-step plan for a complex task. Your responsibility ends at submitting the plan need—the planning system produces a plan for user review. Do not execute plan steps yourself; the user approves whether and when to run it. To revise an existing plan, call this action again; in plan_request_payload describe only the new plan requirements (not as a modification diff). Do not use directly_answer to acknowledge plan changes.`
+const requestPlanDescription = `Request a multi-step plan for a complex task. Your responsibility ends at submitting the plan need—the planning system produces a plan for user review. Do not execute plan steps yourself; the user approves whether and when to run it. To revise an existing plan, call this action again; in plan_request_payload describe only the new plan requirements (not as a modification diff). Do not use directly_answer to acknowledge plan changes. When the user explicitly asks to submit a plan for approval, wait for approval, or not execute before approval, this action is mandatory: never present that plan in directly_answer or ordinary content, because a text plan does not create an approval card and is not a submitted plan.`
 
 var requestPlanOutputExamples = `
 # request_plan_and_execution 使用说明
@@ -165,6 +165,9 @@ func handleRequestPlanAction(loop *reactloops.ReActLoop, action *aicommon.Action
 
 	// The runtime owns engine selection, detached approval and execution.
 	// The default loop must never construct the legacy plan sub-loop.
+	// Record the attempt before the call: a failed submission already owns its
+	// failure event and must not be retried by the host plan guard.
+	loop.Set(reactloops.LoopVarPlanReviewRequested, true)
 	if err := invoker.PlanAndExecute(task.GetContext(), rewriteQuery); err != nil {
 		operator.Fail(err)
 		return
