@@ -2,6 +2,7 @@ package browsertools
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"time"
@@ -105,11 +106,13 @@ func callAgentCapability(
 
 	ticker := time.NewTicker(handoffPollInterval)
 	defer ticker.Stop()
+	var interrupted error
 	for event.State == "waiting_for_user" {
 		select {
 		case <-ctx.Done():
-			cancelContext, cancel := context.WithTimeout(context.Background(), 2*time.Second)
-			_, _ = CallCapability(
+			interrupted = ctx.Err()
+			cancelContext, cancel := context.WithTimeout(context.WithoutCancel(ctx), 2*time.Second)
+			result, err = CallCapability(
 				cancelContext,
 				caller,
 				deviceID,
@@ -119,24 +122,38 @@ func callAgentCapability(
 				2*time.Second,
 				false,
 			)
+			if err != nil {
+				// The user may already have resolved it on the device.
+				result, err = CallCapability(cancelContext, caller, deviceID, Target{}, "browser.handoff.status", aitool.InvokeParams{}, 2*time.Second, false)
+			} else if envelope, ok := result.(map[string]any); ok && envelope["handoff"] != nil {
+				result = envelope["handoff"]
+			}
 			cancel()
-			return nil, ctx.Err()
 		case <-ticker.C:
+			result, err = CallCapability(
+				ctx, caller, deviceID, Target{}, "browser.handoff.status", aitool.InvokeParams{}, ReadTimeout, false,
+			)
+			if err != nil && ctx.Err() != nil {
+				continue // Complete cancellation if it interrupted this status request.
+			}
 		}
-		result, err = CallCapability(
-			ctx, caller, deviceID, Target{}, "browser.handoff.status", aitool.InvokeParams{}, ReadTimeout, false,
-		)
 		if err != nil {
-			return nil, err
+			return nil, errors.Join(interrupted, err)
 		}
 		next, valid := handoffEvent(result, deviceID, runtimeConfig.RuntimeID)
 		if !valid || next.HandoffID != event.HandoffID {
-			return nil, fmt.Errorf("browser handoff state no longer matches request %q", event.HandoffID)
+			return nil, errors.Join(interrupted, fmt.Errorf("browser handoff state no longer matches request %q", event.HandoffID))
+		}
+		if interrupted != nil && next.State != "completed" && next.State != "cancelled" {
+			return nil, errors.Join(interrupted, fmt.Errorf("device did not confirm a terminal state for handoff %q", event.HandoffID))
 		}
 		event = next
 	}
 	if err := emitHandoffEvent(runtimeConfig, event); err != nil {
-		return nil, fmt.Errorf("emit completed browser handoff UI event: %w", err)
+		return nil, errors.Join(interrupted, fmt.Errorf("emit completed browser handoff UI event: %w", err))
+	}
+	if interrupted != nil {
+		return nil, interrupted
 	}
 	return result, nil
 }
