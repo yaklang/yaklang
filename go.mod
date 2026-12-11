@@ -107,6 +107,7 @@ require (
 	github.com/yaklang/gorm v1.9.18-0.20261027075104-00c777df9a43
 	github.com/yaklang/javajive v1.3.1
 	github.com/yaklang/pcap v1.0.7-0.20261013042911-fa4332334a4a
+	github.com/yaklang/secvec v0.2.7
 	github.com/ysmood/gson v0.7.3
 	github.com/ysmood/leakless v0.9.0
 	go.uber.org/atomic v1.7.0
