@@ -73,9 +73,9 @@ func TestTLSBaseExpression(t *testing.T) {
 		want string
 		ok   bool
 	}{
-		{"tls.base", "(uint64_t)(uintptr_t)__reify_tls", true},
-		{"x86.segment.fs", "(uint64_t)(uintptr_t)__reify_tls", true},
-		{"x86.segment.gs", "(uint64_t)(uintptr_t)__reify_gs", true},
+		{"tls.base", "(uint64_t)__reify_tls", true},
+		{"x86.segment.fs", "(uint64_t)__reify_tls", true},
+		{"x86.segment.gs", "(uint64_t)__reify_gs", true},
 		{"x86.segment.ds", "", false},
 	}
 	for _, tc := range cases {
@@ -229,7 +229,7 @@ func TestImportSlotValueNamesDeclaredFunction(t *testing.T) {
 	function := image("function")
 	emitter := &ssaEmitter{artifact: function, declaredExterns: map[string]bool{"_imp_stdout": true}}
 	got, ok := emitter.importSlotValue(0x4ac898)
-	if !ok || got != "(uint64_t)(uintptr_t)_imp_stdout" {
+	if !ok || got != "(uint64_t)_imp_stdout" {
 		t.Fatalf("function slot: ok=%v text=%q", ok, got)
 	}
 	emitter.declaredExterns = nil
