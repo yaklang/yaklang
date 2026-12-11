@@ -27,17 +27,24 @@ func createTempFileWithContent(t *testing.T, prefix, content string) string {
 	return tmp.Name()
 }
 
-// runGrep executes the grep tool with given params and returns stdout string.
-func runGrep(t *testing.T, params aitool.InvokeParams) string {
+// runGrepWithErr executes the grep tool and returns stdout, stderr, and any execution error.
+func runGrepWithErr(t *testing.T, params aitool.InvokeParams) (string, string, error) {
 	t.Helper()
 	grepTool := getGrepToolFromEmbed(t)
 	stdout := bytes.NewBuffer(nil)
 	stderr := bytes.NewBuffer(nil)
 	_, err := grepTool.Callback(context.Background(), params, nil, stdout, stderr)
+	return stdout.String(), stderr.String(), err
+}
+
+// runGrep executes the grep tool with given params and returns stdout string.
+func runGrep(t *testing.T, params aitool.InvokeParams) string {
+	t.Helper()
+	stdoutStr, _, err := runGrepWithErr(t, params)
 	if err != nil {
 		t.Fatalf("grep tool execution failed: %v", err)
 	}
-	return stdout.String()
+	return stdoutStr
 }
 
 // TestGrepTool_DefaultModeIsRegexp verifies that when pattern-mode is NOT provided,
@@ -72,104 +79,77 @@ line4: db.Exec("DELETE FROM users")
 	t.Log("OK: default pattern-mode is regexp, regex patterns work without explicit mode")
 }
 
-// TestGrepTool_RegexpAutoFallback verifies that when pattern-mode is default (regexp)
-// and the pattern is not a valid regex (e.g., "exec(" with unbalanced parenthesis),
-// grep auto-falls back to substring matching instead of failing.
-func TestGrepTool_RegexpAutoFallback(t *testing.T) {
-	content := `line1: exec("ls")
-line2: some text
-line3: exec("whoami")
-line4: execute_something()
+// TestGrepTool_InvalidRegexpFailsExplicitly verifies that invalid regex patterns
+// (including unsupported PCRE lookahead like (?!...) and unbalanced parens like "exec(")
+// fail loudly with a non-nil error in ALL regexp modes (default, regexp, re, regex)
+// instead of silently falling back to literal substring or returning "No matches found".
+func TestGrepTool_InvalidRegexpFailsExplicitly(t *testing.T) {
+	content := `Req(legacy): bad label
+Rsp(legacy): bad label
+exec("ls")
 `
-	tmpPath := createTempFileWithContent(t, "grep_autofallback_*.go", content)
+	tmpPath := createTempFileWithContent(t, "grep_invalid_regexp_*.txt", content)
 
-	// "exec(" is NOT a valid regex (unbalanced parenthesis), but in auto-fallback mode
-	// it should be treated as a literal substring
-	stdoutStr := runGrep(t, aitool.InvokeParams{
-		"path":    tmpPath,
-		"pattern": "exec(",
-	})
-	t.Logf("stdout:\n%s", stdoutStr)
-
-	if strings.Contains(stdoutStr, "No matches found") || strings.Contains(stdoutStr, "matched 0 results") {
-		t.Fatalf("BUG: auto-fallback should treat invalid regex 'exec(' as literal substring.\n"+
-			"Expected matches for literal 'exec(' but got 0.\nstdout:\n%s", stdoutStr)
+	cases := []struct {
+		name    string
+		pattern string
+	}{
+		{name: "pcre_negative_lookahead", pattern: `Req(?!：)|Rsp(?!：)`},
+		{name: "unbalanced_paren", pattern: `exec(`},
 	}
-	// "exec(" appears on line1 and line3 (and line4 has "execute_something()" which also contains "exec(")
-	// Actually line4 does NOT contain "exec(" — "execute_something()" has "e(" not "exec("
-	// Wait: "execute_something()" does not contain "exec(" as a substring.
-	// So we expect exactly 2 matches: line1 and line3
-	if !strings.Contains(stdoutStr, "2 matches") {
-		t.Fatalf("expected 2 matches for literal 'exec(' via auto-fallback, got:\n%s", stdoutStr)
-	}
-	// Verify the auto-fallback warning appears in stdout (via yakit.Info)
-	if !strings.Contains(stdoutStr, "auto-fallback") {
-		t.Logf("WARNING: expected [auto-fallback] info message in stdout, but not found. "+
-			"This is non-critical if the fallback still works.\nstdout:\n%s", stdoutStr)
-	}
-	t.Log("OK: invalid regex auto-falls back to substr matching")
-}
+	modes := []string{"", "regexp", "re", "regex"}
 
-// TestGrepTool_ExplicitRegexpMode_NoFallback verifies that when pattern-mode is explicitly
-// set to "re" or "regex", an invalid regex pattern causes an error (no auto-fallback).
-func TestGrepTool_ExplicitRegexpMode_NoFallback(t *testing.T) {
-	content := `exec("ls")
-some text
-`
-	tmpPath := createTempFileWithContent(t, "grep_explicit_re_*.go", content)
-
-	for _, mode := range []string{"re", "regex"} {
-		t.Run("mode="+mode, func(t *testing.T) {
-			stdoutStr := runGrep(t, aitool.InvokeParams{
-				"path":         tmpPath,
-				"pattern":      "exec(",
-				"pattern-mode": mode,
-			})
-			t.Logf("stdout:\n%s", stdoutStr)
-
-			// In explicit mode, "exec(" is invalid regex and should NOT auto-fallback.
-			// The tool should report 0 matches or an error (via defer recover), NOT find results.
-			if strings.Contains(stdoutStr, "auto-fallback") {
-				t.Fatalf("BUG: explicit regexp mode '%s' should NOT auto-fallback, but [auto-fallback] message found.\nstdout:\n%s", mode, stdoutStr)
+	for _, tc := range cases {
+		for _, mode := range modes {
+			label := mode
+			if label == "" {
+				label = "default"
 			}
-			// With defer recover() in handleRegexp, the panic from re.Compile~
-			// is caught and the tool reports 0 matches (no crash).
-			if strings.Contains(stdoutStr, "exec(") && !strings.Contains(stdoutStr, "No matches found") && !strings.Contains(stdoutStr, "matched 0 results") {
-				// Check if it actually matched something — that would be wrong
-				if strings.Contains(stdoutStr, "matches") && !strings.Contains(stdoutStr, "0 matches") && !strings.Contains(stdoutStr, "matched 0") {
-					t.Fatalf("BUG: explicit regexp mode '%s' should fail on invalid regex 'exec(', but got matches.\nstdout:\n%s", mode, stdoutStr)
+			t.Run(tc.name+"/mode="+label, func(t *testing.T) {
+				params := aitool.InvokeParams{
+					"path":    tmpPath,
+					"pattern": tc.pattern,
 				}
-			}
-			t.Logf("OK: explicit regexp mode '%s' does not auto-fallback for invalid regex", mode)
-		})
+				if mode != "" {
+					params["pattern-mode"] = mode
+				}
+				stdoutStr, _, err := runGrepWithErr(t, params)
+				if err == nil {
+					t.Fatalf("expected compile error for invalid regexp %q in mode %q, but succeeded.\nstdout:\n%s", tc.pattern, label, stdoutStr)
+				}
+				if !strings.Contains(err.Error(), "invalid regexp pattern") {
+					t.Fatalf("expected error to mention 'invalid regexp pattern', got: %v", err)
+				}
+				if !strings.Contains(err.Error(), "RE2") || !strings.Contains(err.Error(), "substr") {
+					t.Fatalf("expected error to mention RE2 and substr hint, got: %v", err)
+				}
+				if strings.Contains(stdoutStr, "No matches found") || strings.Contains(stdoutStr, "matched 0") {
+					t.Fatalf("invalid regexp must NOT emit misleading 0-match output.\nstdout:\n%s", stdoutStr)
+				}
+			})
+		}
 	}
 }
 
-// TestGrepTool_FilesWithMatchesMode_AutoFallback verifies that the auto-fallback
-// mechanism also works in files_with_matches output mode.
-func TestGrepTool_FilesWithMatchesMode_AutoFallback(t *testing.T) {
+// TestGrepTool_FilesWithMatchesMode_InvalidRegexpFailsExplicitly verifies that
+// files_with_matches mode also fails explicitly on invalid regexp instead of returning 0 files.
+func TestGrepTool_FilesWithMatchesMode_InvalidRegexpFailsExplicitly(t *testing.T) {
 	content := `eval("code")
 safe_function()
-eval("more code")
 `
-	tmpPath := createTempFileWithContent(t, "grep_fwm_fallback_*.go", content)
+	tmpPath := createTempFileWithContent(t, "grep_fwm_invalid_*.go", content)
 
-	// "eval(" is invalid regex, files_with_matches mode
-	stdoutStr := runGrep(t, aitool.InvokeParams{
+	stdoutStr, _, err := runGrepWithErr(t, aitool.InvokeParams{
 		"path":        tmpPath,
 		"pattern":     "eval(",
 		"output-mode": "files_with_matches",
 	})
-	t.Logf("stdout:\n%s", stdoutStr)
-
-	if strings.Contains(stdoutStr, "No files matched") || strings.Contains(stdoutStr, "matched 0 files") {
-		t.Fatalf("BUG: auto-fallback should work in files_with_matches mode too.\n"+
-			"Expected the file to be listed as a match for literal 'eval('.\nstdout:\n%s", stdoutStr)
+	if err == nil {
+		t.Fatalf("expected compile error for invalid regexp 'eval(' in files_with_matches mode, got stdout:\n%s", stdoutStr)
 	}
-	if !strings.Contains(stdoutStr, "1 files matched") {
-		t.Fatalf("expected 1 file matched for literal 'eval(' in files_with_matches mode, got:\n%s", stdoutStr)
+	if strings.Contains(stdoutStr, "No files matched") || strings.Contains(stdoutStr, "matched 0") {
+		t.Fatalf("invalid regexp must NOT emit misleading 0-file output.\nstdout:\n%s", stdoutStr)
 	}
-	t.Log("OK: auto-fallback works in files_with_matches mode")
 }
 
 // TestGrepTool_SubstrModeUnaffectedByRegexpDefault verifies that explicitly setting
@@ -252,42 +232,142 @@ func notAHandler(x int) {}
 	t.Log("OK: valid regex in default mode works correctly without fallback")
 }
 
-// TestGrepTool_MultiplePatterns_MixedValidity verifies that when using comma-separated
-// patterns in default mode, each pattern is independently evaluated:
-// valid regex patterns use regexp matching, invalid ones fall back to substr.
-func TestGrepTool_MultiplePatterns_MixedValidity(t *testing.T) {
+// TestGrepTool_MultiplePatterns_CommaSeparatedAndQuantifiers verifies:
+// 1. Multiple valid comma-separated regex patterns each match.
+// 2. If any subpattern is invalid regex, the whole call fails loudly instead of silent fallback.
+// 3. Commas inside regex quantifiers {m,n} or character classes [a,b] are NOT split.
+func TestGrepTool_MultiplePatterns_CommaSeparatedAndQuantifiers(t *testing.T) {
 	content := `os.Exec("cmd")
 os.exec("cmd")
 system("cmd")
-system(cmd)
+ip=10.20.30.40
+pair=a,b
 `
 	tmpPath := createTempFileWithContent(t, "grep_multi_pattern_*.go", content)
 
-	// `os\.Exec` is valid regex (matches "os.Exec"), `system(` is invalid regex
+	// 1. Multiple valid comma-separated regex patterns
 	stdoutStr := runGrep(t, aitool.InvokeParams{
+		"path":    tmpPath,
+		"pattern": `os\.Exec,system\(`,
+	})
+	if !strings.Contains(stdoutStr, "2 matches") || !strings.Contains(stdoutStr, "os.Exec") || !strings.Contains(stdoutStr, "system(") {
+		t.Fatalf("expected 2 matches for 'os\\.Exec,system\\(', got:\n%s", stdoutStr)
+	}
+
+	// 2. Mixed valid + invalid comma-separated regex fails explicitly
+	_, _, err := runGrepWithErr(t, aitool.InvokeParams{
 		"path":    tmpPath,
 		"pattern": `os\.Exec,system(`,
 	})
-	t.Logf("stdout:\n%s", stdoutStr)
+	if err == nil {
+		t.Fatalf("expected error when one of comma-separated regex patterns is invalid")
+	}
 
-	// os\.Exec should match line 1 (regexp: matches literal "os.Exec")
-	// system( should auto-fallback to substr and match lines 3 and 4
-	// Total: 3 matches
-	if strings.Contains(stdoutStr, "No matches found") {
-		t.Fatalf("BUG: mixed patterns should find matches, got none.\nstdout:\n%s", stdoutStr)
+	// 3. Quantifier {1,3} must NOT be split on comma
+	stdoutQuant := runGrep(t, aitool.InvokeParams{
+		"path":    tmpPath,
+		"pattern": `\d{1,3}\.\d{1,3}\.\d{1,3}\.\d{1,3}`,
+	})
+	if !strings.Contains(stdoutQuant, "10.20.30.40") {
+		t.Fatalf("expected quantifier regex with comma to match IP address, got:\n%s", stdoutQuant)
 	}
-	if !strings.Contains(stdoutStr, "os.Exec") {
-		t.Fatalf("expected match for 'os.Exec' via regexp pattern, got:\n%s", stdoutStr)
+
+	// 4. Character class [a,b] must NOT be split on comma
+	stdoutClass := runGrep(t, aitool.InvokeParams{
+		"path":    tmpPath,
+		"pattern": `pair=[a,b]{3}`,
+	})
+	if !strings.Contains(stdoutClass, "pair=a,b") {
+		t.Fatalf("expected character class regex with comma to match 'pair=a,b', got:\n%s", stdoutClass)
 	}
-	if !strings.Contains(stdoutStr, "system(") {
-		t.Fatalf("expected match for 'system(' via auto-fallback substr, got:\n%s", stdoutStr)
+}
+
+// TestGrepTool_InvalidParamsFailExplicitly verifies invalid pattern-mode, limit, offset,
+// and missing paths fail loudly instead of silently returning 0 matches.
+func TestGrepTool_InvalidParamsFailExplicitly(t *testing.T) {
+	tmpPath := createTempFileWithContent(t, "grep_invalid_params_*.txt", "hello world\n")
+
+	invalidCases := []struct {
+		name   string
+		params aitool.InvokeParams
+	}{
+		{
+			name:   "unknown_pattern_mode",
+			params: aitool.InvokeParams{"path": tmpPath, "pattern": "hello", "pattern-mode": "pcre"},
+		},
+		{
+			name:   "zero_limit",
+			params: aitool.InvokeParams{"path": tmpPath, "pattern": "hello", "limit": 0},
+		},
+		{
+			name:   "negative_limit",
+			params: aitool.InvokeParams{"path": tmpPath, "pattern": "hello", "limit": -5},
+		},
+		{
+			name:   "negative_offset",
+			params: aitool.InvokeParams{"path": tmpPath, "pattern": "hello", "offset": -1},
+		},
 	}
-	t.Log("OK: mixed-validity comma-separated patterns each handled correctly")
+
+	for _, tc := range invalidCases {
+		t.Run(tc.name, func(t *testing.T) {
+			stdoutStr, _, err := runGrepWithErr(t, tc.params)
+			if err == nil {
+				t.Fatalf("expected invocation error for case %s, but succeeded.\nstdout:\n%s", tc.name, stdoutStr)
+			}
+		})
+	}
+
+	t.Run("nonexistent_path_is_execution_failure", func(t *testing.T) {
+		grepTool := getGrepToolFromEmbed(t)
+		res, err := grepTool.InvokeWithParams(aitool.InvokeParams{
+			"path":    tmpPath + "_does_not_exist",
+			"pattern": "hello",
+		})
+		if err != nil {
+			t.Fatalf("expected execution failure (protocol completed) for nonexistent path, got invocation err: %v", err)
+		}
+		if res == nil || !res.Success {
+			t.Fatalf("expected protocol completion for nonexistent path, got: %+v", res)
+		}
+		status, detail := res.GetExecutionStatus()
+		if status != aitool.ToolExecutionStatusFailed {
+			t.Fatalf("expected execution_status=failed for nonexistent path, got %q (detail=%q)", status, detail)
+		}
+		timeline := res.String()
+		if strings.Contains(timeline, "No matches found") || strings.Contains(timeline, "matched 0") {
+			t.Fatalf("nonexistent path must NOT emit misleading 0-match output:\n%s", timeline)
+		}
+	})
+}
+
+// TestGrepTool_TruncationNotice verifies that hitting limit emits an explicit [TRUNCATED]
+// notice so callers do not confuse a capped scan with complete results.
+func TestGrepTool_TruncationNotice(t *testing.T) {
+	content := "hit 1\nhit 2\nhit 3\nhit 4\nhit 5\n"
+	tmpPath := createTempFileWithContent(t, "grep_trunc_*.txt", content)
+
+	truncatedOut := runGrep(t, aitool.InvokeParams{
+		"path":    tmpPath,
+		"pattern": `hit \d`,
+		"limit":   3,
+	})
+	if !strings.Contains(truncatedOut, "[TRUNCATED]") {
+		t.Fatalf("expected [TRUNCATED] notice when limit is hit, got:\n%s", truncatedOut)
+	}
+
+	completeOut := runGrep(t, aitool.InvokeParams{
+		"path":    tmpPath,
+		"pattern": `hit \d`,
+		"limit":   10,
+	})
+	if strings.Contains(completeOut, "[TRUNCATED]") {
+		t.Fatalf("did not expect [TRUNCATED] notice when all matches fit within limit, got:\n%s", completeOut)
+	}
 }
 
 // TestGrepTool_DefaultMode_SimplePattern_WorksLikeBashGrep verifies that simple
-// literal patterns (no regex metacharacters) work correctly in default regexp mode,
-// behaving identically to bash `grep 'pattern' file`.
+// literal patterns (and valid regex patterns) work in default regexp mode.
 func TestGrepTool_DefaultMode_SimplePattern_WorksLikeBashGrep(t *testing.T) {
 	var sb strings.Builder
 	for i := 1; i <= 100; i++ {
@@ -301,21 +381,16 @@ func TestGrepTool_DefaultMode_SimplePattern_WorksLikeBashGrep(t *testing.T) {
 
 	tmpPath := createTempFileWithContent(t, "grep_simple_pattern_*.go", sb.String())
 
-	// No pattern-mode, simple literal pattern
 	stdoutStr := runGrep(t, aitool.InvokeParams{
 		"path":    tmpPath,
-		"pattern": "func main()",
+		"pattern": "func main",
 	})
 	t.Logf("stdout:\n%s", stdoutStr)
 
-	// "func main()" contains metacharacters "(" and ")" but as a regex it's invalid.
-	// Auto-fallback should treat it as literal substring and find the match.
 	if strings.Contains(stdoutStr, "No matches found") || strings.Contains(stdoutStr, "matched 0") {
-		t.Fatalf("BUG: simple pattern 'func main()' should be found via auto-fallback.\n"+
-			"Bash grep would find it too.\nstdout:\n%s", stdoutStr)
+		t.Fatalf("BUG: simple pattern 'func main' should match in default mode.\nstdout:\n%s", stdoutStr)
 	}
 	if !strings.Contains(stdoutStr, "1 matches") {
-		t.Fatalf("expected exactly 1 match for 'func main()', got:\n%s", stdoutStr)
+		t.Fatalf("expected exactly 1 match for 'func main', got:\n%s", stdoutStr)
 	}
-	t.Log("OK: simple pattern with metacharacters works via auto-fallback, like bash grep")
 }

@@ -110,7 +110,11 @@ wg = sync.NewWaitGroup()
 wg.Add()
 go func{
     defer wg.Done()
-    defer recover()
+    defer func {
+        if r := recover(); r != nil {
+            yakit.Error("DNS[NS] query failed for %v: %v", target, r)
+        }
+    }
     count := 0
     for i in dns.QueryNS(target /*type: string*/, dns.timeout(5)) {
         count++
@@ -123,7 +127,11 @@ go func{
 wg.Add()
 go func{
     defer wg.Done()
-    defer recover()
+    defer func {
+        if r := recover(); r != nil {
+            yakit.Error("DNS[A/AAAA] query failed for %v: %v", target, r)
+        }
+    }
     count := 0
     for i in dns.QueryIPAll(target /*type: string*/, dns.timeout(5)) {
         output("A/AAAA", target, i)
@@ -136,7 +144,11 @@ go func{
 wg.Add()
 go func{
     defer wg.Done()
-    defer recover()
+    defer func {
+        if r := recover(); r != nil {
+            yakit.Error("DNS[AXFR] query failed for %v: %v", target, r)
+        }
+    }
     count := 0
     for i in dns.QuertAxfr(target /*type: string*/, dns.timeout(5)) {
         output("AXFR", target, i)
@@ -147,7 +159,11 @@ go func{
 wg.Add()
 go func{
     defer wg.Done()
-    defer recover()
+    defer func {
+        if r := recover(); r != nil {
+            yakit.Error("DNS[TXT] query failed for %v: %v", target, r)
+        }
+    }
     count := 0
     for i in dns.QueryTXT(target /*type: string*/, dns.timeout(5)) {
         output("TXT", target, i)

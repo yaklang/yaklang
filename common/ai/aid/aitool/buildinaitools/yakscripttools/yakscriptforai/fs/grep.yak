@@ -27,23 +27,19 @@ Optional Parameters:
                               Use this mode when you need to discover WHICH files contain a pattern
                               rather than the exact matching lines.
   pattern-mode    (string)  Controls how the pattern string is interpreted. Accepted values:
-                            - "" or "regexp" (default): Golang-style regular expression, same as
-                              bash grep. If the pattern fails to compile as a valid regex, the tool
-                              automatically falls back to case-sensitive substring matching and
-                              emits a warning. This means simple literal patterns like "exec(" work
-                              correctly even in the default mode.
-                            - "substr": force case-sensitive substring matching.
-                              The pattern is always treated as a literal string (regex metacharacters
-                              have no special meaning).
-                            - "isubstr" or "isubstring": case-insensitive substring matching.
-                              Both the file content and the pattern are lowercased before comparison.
-                            - "re" / "regex": explicit regexp mode (same as default, but without
-                              automatic fallback — compile errors are reported as failures).
-  limit           (int)     Maximum number of matched results to return.
+                            - "" or "regexp" / "re" / "regex" (default): strict Golang RE2 regular
+                              expression (multiline mode `(?m)` enabled). Invalid regexp syntax
+                              (including unsupported PCRE features such as lookahead/lookbehind
+                              `(?=`, `(?!`, `(?<=`, `(?<!` or backreferences `\1`) fails immediately
+                              with an error instead of falling back or returning 0 matches.
+                            - "substr": force case-sensitive literal substring matching.
+                              Regex metacharacters have no special meaning.
+                            - "isubstr" or "isubstring": case-insensitive literal substring matching.
+  limit           (int)     Maximum number of matched results to return (must be > 0, or omit / -1 for default).
                             Default: 50 for "content" mode, 200 for "files_with_matches" mode.
                             In "content" mode: limits the number of matching occurrences.
                             In "files_with_matches" mode: limits the number of files returned.
-                            The search stops early once this many results (after offset) are collected.
+                            When the limit is reached, the output explicitly reports [TRUNCATED].
   offset          (int)     Skip the first N matches before collecting results. Default: 0.
                             Useful for paginating through large result sets.
   file-size-max   (int)     Maximum file size in bytes. Files larger than this are skipped entirely.
@@ -118,8 +114,8 @@ yakit.AutoInitYakit()
 pathName := cli.String("path", cli.setHelp("the filepath(s) you want to check, use comma ',' to separate multiple paths"), cli.setRequired(true))
 pattern := cli.String("pattern", cli.setHelp("target text you want to grep, use comma ',' as split"), cli.setRequired(true))
 outputModeRaw := cli.String("output-mode", cli.setHelp("output mode: 'content' (default) returns matched text like grep -oE; 'files_with_matches'/'files' returns only file paths with match counts"), cli.setDefault("content"))
-matchMode = cli.String("pattern-mode", cli.setHelp("one of [regexp/substr/isubstr] set match mode: 1. regexp (default) for Golang-style regex, auto-fallback to substr on compile error; 2. substr for CaseSensitive-SubString; 3. isubstr for CaseInsensitive-SubString"), cli.setDefault("regexp"))
-maxResult := cli.Int("limit", cli.setHelp("max results to return; default 50 for content mode, 200 for files_with_matches mode. Set to -1 to use mode-specific default."),  cli.setDefault(-1))
+matchMode = cli.String("pattern-mode", cli.setHelp("one of [regexp/re/regex/substr/isubstr] set match mode: 1. regexp/re/regex (default) for strict Golang RE2 regex (fails on compile error, no silent fallback); 2. substr for CaseSensitive-SubString; 3. isubstr for CaseInsensitive-SubString"), cli.setDefault("regexp"))
+maxResult := cli.Int("limit", cli.setHelp("max results to return (must be > 0; omit or pass -1 for mode default: 50 for content mode, 200 for files_with_matches mode)"),  cli.setDefault(-1))
 offsetResultCount := cli.Int("offset", cli.setHelp("skip how many first match"), cli.setDefault(0))
 fileSizeLimit = cli.Int("file-size-max", cli.setHelp("limit for file size, if the file is too large, stop it auto"), cli.setDefault(1000 * 1000 * 1000 * 2)) // 2G
 contextBuffer := cli.Int("context-buffer", cli.setHelp("Show (or display) a certain number of bytes of context around the matching text, default 0 is for not show"), cli.setDefault(0))
@@ -133,12 +129,146 @@ cli.check()
 // Parse output mode
 filesOnlyMode = str.ToLower(str.TrimSpace(outputModeRaw)) in ["files_with_matches", "files", "files-with-matches"]
 
-// Apply mode-specific default limit
-if maxResult <= 0 {
+// Validate offset and limit
+if offsetResultCount < 0 {
+    die(sprintf("invalid offset %d: must be >= 0", offsetResultCount))
+}
+if maxResult == -1 {
     if filesOnlyMode {
         maxResult = 200
     } else {
         maxResult = 50
+    }
+} else if maxResult <= 0 {
+    die(sprintf("invalid limit %d: must be > 0 (omit limit or pass -1 for default: 50 in content mode, 200 in files_with_matches mode)", maxResult))
+}
+
+// Validate pattern-mode strictly (no silent fallback on unknown modes or invalid regex)
+normalizedMode = str.ToLower(str.TrimSpace(matchMode))
+isRegexp = false
+isCaseInsensitiveSubstr = false
+switch normalizedMode {
+case "", "regexp", "re", "regex":
+    isRegexp = true
+case "substr", "substring":
+    isRegexp = false
+case "isubstr", "isubstring":
+    isRegexp = false
+    isCaseInsensitiveSubstr = true
+default:
+    die(sprintf("invalid pattern-mode %q: must be one of [regexp, re, regex, substr, isubstr]", matchMode))
+}
+
+// splitPatterns splits comma-separated patterns.
+// In regexp mode, commas inside regex quantifiers {m,n}, character classes [...],
+// groups (...), or escaped as \, are preserved instead of breaking the expression.
+splitPatterns = (rawPattern, regexpMode) => {
+    if !regexpMode {
+        parts = str.Split(rawPattern, ",")
+        res = []
+        for item in parts {
+            if item != "" {
+                res = append(res, item)
+            }
+        }
+        return res
+    }
+    res = []
+    segStart = 0
+    escaped = false
+    inClass = false
+    classStart = -1
+    braceDepth = 0
+    parenDepth = 0
+    n = len(rawPattern)
+    for i := 0; i < n; i++ {
+        ch = rawPattern[i:i+1]
+        if escaped {
+            escaped = false
+            continue
+        }
+        if ch == "\\" {
+            escaped = true
+            continue
+        }
+        if inClass {
+            isLeadingClose = (i == classStart + 1) || (i == classStart + 2 && rawPattern[classStart+1:classStart+2] == "^")
+            if ch == "]" && !isLeadingClose {
+                inClass = false
+            }
+            continue
+        }
+        if ch == "[" {
+            inClass = true
+            classStart = i
+            continue
+        }
+        if ch == "{" {
+            braceDepth++
+            continue
+        }
+        if ch == "}" && braceDepth > 0 {
+            braceDepth--
+            continue
+        }
+        if ch == "(" {
+            parenDepth++
+            continue
+        }
+        if ch == ")" && parenDepth > 0 {
+            parenDepth--
+            continue
+        }
+        if ch == "," && braceDepth == 0 && parenDepth == 0 {
+            part = rawPattern[segStart:i]
+            if part != "" {
+                res = append(res, part)
+            }
+            segStart = i + 1
+        }
+    }
+    if segStart < n {
+        part = rawPattern[segStart:n]
+        if part != "" {
+            res = append(res, part)
+        }
+    }
+    return res
+}
+
+if pattern == "" {
+    die("pattern must not be empty")
+}
+
+rawSubpatterns = splitPatterns(pattern, isRegexp)
+if len(rawSubpatterns) == 0 {
+    die("pattern must not be empty")
+}
+
+// Pre-compile all patterns once before scanning any file so compile errors fail loudly
+// instead of silently degrading into 0 matches.
+compiledPatterns = []
+for subp in rawSubpatterns {
+    if isRegexp {
+        compileTarget = subp
+        if !str.HasPrefix(compileTarget, "(?m)") {
+            compileTarget = "(?m)" + compileTarget
+        }
+        compiled, err = re.Compile(compileTarget)
+        if err != nil {
+            die(sprintf("invalid regexp pattern %q: %v. Note: grep uses Go RE2 syntax (no lookahead/lookbehind like (?= / (?! / (?<= / (?<! and no backreferences like \\1). Rewrite as valid RE2 regexp, or pass pattern-mode=\"substr\" / \"isubstr\" for literal matching.", subp, err))
+        }
+        compiledPatterns = append(compiledPatterns, compiled)
+    } else {
+        quoted = re.QuoteMeta(subp)
+        if isCaseInsensitiveSubstr {
+            quoted = "(?i)" + quoted
+        }
+        compiled, err = re.Compile(quoted)
+        if err != nil {
+            die(sprintf("failed to compile literal pattern %q: %v", subp, err))
+        }
+        compiledPatterns = append(compiledPatterns, compiled)
     }
 }
 
@@ -246,16 +376,11 @@ for p in pathList {
 }
 
 if len(validPaths) == 0 {
-    yakit.Info("no valid file or directory found")
+    yakit.Error("no valid file or directory found for path: %s", pathName)
     return
 }
 
 multipleFiles := len(validPaths) > 1
-
-if pattern == "" {
-    yakit.Info("grep target not right")
-    return
-}
 
 // Print start info
 yakit.Info("=== Start Grep ===")
@@ -292,17 +417,27 @@ fileMatchTotalScanned = 0   // total files that had at least one match (before o
 // per-file match counter for files_with_matches mode; reset per file
 currentFileMatchCount = 0
 
+truncated = false
+readFailed = false
+
 defer func{
+    if readFailed && count <= 0 && len(fileMatchResults) <= 0 {
+        return
+    }
     yakit.Info("=== Grep Finished ===")
     if filesOnlyMode {
         if len(fileMatchResults) <= 0 {
             yakit.Info("pattern [%v] matched 0 files", pattern)
+        } else if truncated {
+            yakit.Info("pattern [%v] matched at least %v files (truncated at limit=%v, showed %v)", pattern, fileMatchTotalScanned, maxResult, len(fileMatchResults))
         } else {
             yakit.Info("pattern [%v] matched in %v files (showed %v)", pattern, fileMatchTotalScanned, len(fileMatchResults))
         }
     } else {
         if count <= 0 {
             yakit.Info("pattern [%v] matched 0 results", pattern)
+        } else if truncated {
+            yakit.Info("pattern [%v] matched at least %v results (truncated at limit=%v, showed %v)", pattern, count, maxResult, min(count - offsetResultCount, maxResult))
         } else {
             yakit.Info("pattern [%v] matched %v results (showed %v)", pattern, count, min(count - offsetResultCount, maxResult))
         }
@@ -452,6 +587,7 @@ output = (targetFile, offset, offsetEnd, rawContent, matchedText, lineNo) => {
 
     if count > (maxResult + offsetResultCount) {
         end = true
+        truncated = true
         return
     }
 
@@ -518,33 +654,11 @@ outputPlainMatch = (targetFile, lineNo, matchedText) => {
 
     if count > (maxResult + offsetResultCount) {
         end = true
+        truncated = true
         return
     }
 
     findRes = append(findRes, "%v:%v: %v" % [targetFile, lineNo, matchedText])
-}
-
-isRegexp = str.ToLower(matchMode) in ["regexp", "re", "regex", ""]
-isExplicitRegexp = str.ToLower(matchMode) in ["re", "regex"]
-isAutoFallbackRegexp = !isExplicitRegexp && isRegexp
-
-// tryCompileRegexp attempts to compile a pattern as regexp.
-// In auto-fallback mode (default), returns (nil, false) on compile error so caller can fall back to substr.
-// In explicit regexp mode ("re"/"regex"), panics on error (handled by defer recover in callers).
-tryCompileRegexp = (subpattern) => {
-    subp = subpattern
-    if !str.HasPrefix(subp, "(?m)") {
-        subp = "(?m)" + subp
-    }
-    if isAutoFallbackRegexp {
-        compiled, err = re.Compile(subp)
-        if err != nil {
-            yakit.Info("[auto-fallback] pattern %q is not valid regexp (%v), treating as literal substring", subpattern, err)
-            return nil, false
-        }
-        return compiled, true
-    }
-    return re.Compile(subp)~, true
 }
 
 scanMatchesTextOnly = (patternRe, targetFile, content) => {
@@ -599,64 +713,14 @@ scanMatches = (patternRe, targetFile, content, rawContent) => {
     scanMatchesWithContext(patternRe, targetFile, content, rawContent)
 }
 
-handleRegexp = (subpattern, targetFile, content, rawContent) => {
-    defer recover()
-    subpatternRe, ok := tryCompileRegexp(subpattern)
-    if !ok || subpatternRe == nil {
-        handle(subpattern, targetFile, content, rawContent)
-        return
-    }
-    scanMatches(subpatternRe, targetFile, content, rawContent)
-}
-
-handle = (patternSubstr, targetFile, content, rawContent) => {
-    workingContent = content
-    switch str.ToLower(matchMode){
-    case "isubstr", "isubstring":
-        workingContent = str.ToLower(workingContent)
-        patternSubstr = str.ToLower(patternSubstr)
-    }
-
-    defer recover()
-    patternRe := re.Compile(re.QuoteMeta(patternSubstr))~
-    scanMatches(patternRe, targetFile, workingContent, rawContent)
-}
-
-
 // checkFileHasMatch checks whether a file contains any match and returns the total match count.
 // Used by files_with_matches mode. Returns 0 if no match found.
 checkFileHasMatch = (targetFile, fileContentStr) => {
     matchTotal = 0
-    allpattern := str.Split(pattern, ",")
-    for subPatternItem in allpattern {
-        workingContent = fileContentStr
-        if isRegexp {
-            defer recover()
-            patternRe, ok := tryCompileRegexp(subPatternItem)
-            if !ok || patternRe == nil {
-                switch str.ToLower(matchMode){
-                case "isubstr", "isubstring":
-                    workingContent = str.ToLower(workingContent)
-                    subPatternItem = str.ToLower(subPatternItem)
-                }
-                patternRe = re.Compile(re.QuoteMeta(subPatternItem))~
-            }
-            allMatches = patternRe.FindAllStringIndex(workingContent, -1)
-            if allMatches != nil {
-                matchTotal += len(allMatches)
-            }
-        } else {
-            switch str.ToLower(matchMode){
-            case "isubstr", "isubstring":
-                workingContent = str.ToLower(workingContent)
-                subPatternItem = str.ToLower(subPatternItem)
-            }
-            defer recover()
-            patternRe := re.Compile(re.QuoteMeta(subPatternItem))~
-            allMatches = patternRe.FindAllStringIndex(workingContent, -1)
-            if allMatches != nil {
-                matchTotal += len(allMatches)
-            }
+    for patternRe in compiledPatterns {
+        allMatches = patternRe.FindAllStringIndex(fileContentStr, -1)
+        if allMatches != nil {
+            matchTotal += len(allMatches)
         }
     }
     return matchTotal
@@ -680,6 +744,7 @@ recordFileMatch = (targetFile, matchCount) => {
 
     if fileMatchCount >= maxResult {
         end = true
+        truncated = true
         return true
     }
 
@@ -694,6 +759,7 @@ recordFileMatch = (targetFile, matchCount) => {
 
     if fileMatchCount >= maxResult {
         end = true
+        truncated = true
         return true
     }
     return false
@@ -701,14 +767,9 @@ recordFileMatch = (targetFile, matchCount) => {
 
 // processSingleFile processes one file in content mode (original behavior)
 processSingleFile = (targetFile, fileContentStr, fileContent) => {
-    allpattern := str.Split(pattern, ",")
-    for subPatternItem in allpattern {
+    for patternRe in compiledPatterns {
         if end { return }
-        if isRegexp {
-            handleRegexp(subPatternItem, targetFile, fileContentStr, fileContent)
-        } else {
-            handle(subPatternItem, targetFile, fileContentStr, fileContent)
-        }
+        scanMatches(patternRe, targetFile, fileContentStr, fileContent)
     }
 }
 
@@ -716,7 +777,6 @@ processSingleFile = (targetFile, fileContentStr, fileContent) => {
 processPath = (singlePath) => {
     if file.IsDir(singlePath) {
         filesys.Recursive(singlePath, filesys.onFileStat((fileToCheck, info) => {
-            defer recover()
             if end { return }
 
             // Skip filtered paths (exclude/include name + extension filters)
@@ -726,7 +786,10 @@ processPath = (singlePath) => {
                 return
             }
 
-            fileContent := file.ReadFile(fileToCheck)~
+            fileContent, readErr := file.ReadFile(fileToCheck)
+            if readErr != nil {
+                return
+            }
             fileContentStr := string(fileContent)
 
             if filesOnlyMode {
@@ -739,7 +802,12 @@ processPath = (singlePath) => {
             }
         }))
     } else {
-        fileContent := file.ReadFile(singlePath)~
+        fileContent, readErr := file.ReadFile(singlePath)
+        if readErr != nil {
+            readFailed = true
+            yakit.Error("failed to read file %s: %v", singlePath, readErr)
+            return
+        }
         fileContentStr := string(fileContent)
 
         if filesOnlyMode {
@@ -784,6 +852,9 @@ if filesOnlyMode {
         if fileMatchTotalScanned > len(fileMatchResults) + offsetResultCount {
             yakit.Info("(total files with matches: at least %d, showing %d after offset %d)", fileMatchTotalScanned, len(fileMatchResults), offsetResultCount)
         }
+        if truncated {
+            yakit.Info("[TRUNCATED] Reached limit=%d files (offset=%d); scan stopped early and more matching files may exist. Increase limit or use offset=%d to check remaining files.", maxResult, offsetResultCount, offsetResultCount + len(fileMatchResults))
+        }
         yakit.Info("=== End of Grep Files ===")
 
         println(sprintf("=== Grep Files: %d files matched (pattern: %s) ===", len(fileMatchResults), pattern))
@@ -797,8 +868,11 @@ if filesOnlyMode {
         if fileMatchTotalScanned > len(fileMatchResults) + offsetResultCount {
             println(sprintf("(total files with matches: at least %d, showing %d after offset %d)", fileMatchTotalScanned, len(fileMatchResults), offsetResultCount))
         }
+        if truncated {
+            println(sprintf("[TRUNCATED] Reached limit=%d files (offset=%d); scan stopped early and more matching files may exist. Increase limit or use offset=%d to check remaining files.", maxResult, offsetResultCount, offsetResultCount + len(fileMatchResults)))
+        }
         println("=== End of Grep Files ===")
-    } else {
+    } else if !readFailed {
         println(sprintf("No files matched for pattern: %s", pattern))
     }
 
@@ -824,6 +898,9 @@ if filesOnlyMode {
         if len(findRes) > maxStdoutResults {
             summaryText += sprintf("\n... (%d more matches not shown)", len(findRes) - maxStdoutResults)
         }
+        if truncated {
+            summaryText += sprintf("\n[TRUNCATED] Reached limit=%d (offset=%d); scan stopped early and more matches exist. Increase limit or use offset=%d to inspect remaining matches.", maxResult, offsetResultCount, offsetResultCount + len(findRes))
+        }
         summaryText += "\n=== End of Grep Results ==="
         yakit.Info("%s", summaryText)
 
@@ -836,6 +913,9 @@ if filesOnlyMode {
         if len(findRes) > maxStdoutResults {
             println(sprintf("... (%d more matches not shown, use offset to paginate)", len(findRes) - maxStdoutResults))
         }
+        if truncated {
+            println(sprintf("[TRUNCATED] Reached limit=%d (offset=%d); scan stopped early and more matches exist. Increase limit or use offset=%d to inspect remaining matches.", maxResult, offsetResultCount, offsetResultCount + len(findRes)))
+        }
         println("=== End of Grep Results ===")
     } else if count > offsetResultCount {
         shownCount = min(count - offsetResultCount, maxResult)
@@ -843,7 +923,7 @@ if filesOnlyMode {
         println(sprintf("=== Grep Results: %d matches (pattern: %s) ===", shownCount, pattern))
         println(sprintf("Matched %d results. Use context-buffer > 0 if you need surrounding text excerpts.", shownCount))
         println("=== End of Grep Results ===")
-    } else {
+    } else if !readFailed {
         println(sprintf("No matches found for pattern: %s", pattern))
     }
 

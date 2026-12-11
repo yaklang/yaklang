@@ -210,6 +210,18 @@ normalizedPatternMode = str.TrimSpace(str.ToLower(patternMode))
 if normalizedPatternMode == "" {
     normalizedPatternMode = "glob"
 }
+var compiledPatternRe
+switch normalizedPatternMode {
+case "re", "regex", "regexp":
+    compiled, err = re.Compile(pattern)
+    if err != nil {
+        die(sprintf("invalid regexp pattern %q: %v. Note: find_file uses Go RE2 syntax (no lookahead/lookbehind like (?= / (?! / (?<= / (?<! and no backreferences like \\1). Rewrite as valid RE2 regexp, or use pattern-type=\"glob\" / \"substr\".", pattern, err))
+    }
+    compiledPatternRe = compiled
+case "g", "glob", "global", "substr", "substring":
+default:
+    die(sprintf("invalid pattern-type %q: must be one of [glob, substr, regexp]", patternMode))
+}
 
 // Parse exclude name list
 excludeNames = {}
@@ -329,7 +341,7 @@ walkErr = filesys.Recursive(dirname, filesys.onStatEx((isDir, name, info, stop) 
     matched = false
     switch normalizedPatternMode {
     case "re", "regex", "regexp":
-        matched = str.MatchAllOfRegexp(name, pattern)
+        matched = compiledPatternRe.MatchString(name)
     case "g", "glob", "global":
         basename = str.ReplaceAll(name, "\\", "/")
         slashIdx = str.LastIndex(basename, "/")

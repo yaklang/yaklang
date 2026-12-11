@@ -423,17 +423,22 @@ func grepCallback(params aitool.InvokeParams, stdout io.Writer, stderr io.Writer
 	// 编译正则表达式
 	var patternRe *regexp.Regexp
 	var err error
-	switch strings.ToLower(patternMode) {
-	case "regexp":
+	switch strings.ToLower(strings.TrimSpace(patternMode)) {
+	case "regexp", "re", "regex":
 		patternRe, err = regexp.Compile(pattern)
 		if err != nil {
-			result["error"] = fmt.Sprintf("无效的正则表达式: %s", pattern)
-			return result, nil
+			errMsg := fmt.Sprintf("无效的正则表达式 %q: %v (Go RE2 不支持 lookahead/lookbehind 如 (?= / (?! / (?<= / (?<! 或反向引用 \\1；请改写为 RE2 正则或使用 pattern_mode=\"substr\"/\"isubstr\")", pattern, err)
+			stderr.Write([]byte(errMsg + "\n"))
+			return nil, utils.Errorf("%s", errMsg)
 		}
-	case "isubstr":
+	case "isubstr", "isubstring":
 		patternRe = regexp.MustCompile("(?i)" + regexp.QuoteMeta(pattern))
-	default: // substr
+	case "", "substr", "substring":
 		patternRe = regexp.MustCompile(regexp.QuoteMeta(pattern))
+	default:
+		errMsg := fmt.Sprintf("无效的 pattern_mode %q: 支持 regexp / re / regex / substr / isubstr", patternMode)
+		stderr.Write([]byte(errMsg + "\n"))
+		return nil, utils.Errorf("%s", errMsg)
 	}
 
 	// 文件名匹配函数
