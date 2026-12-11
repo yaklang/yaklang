@@ -1070,8 +1070,8 @@
   {
     "rule_id": "2672e2d2-77c4-44a4-8685-816fdf55f72d",
     "rule_name": "数据流：检测 Java 反射调用安全漏洞（getClass() 和 getMethod()）",
-    "hash": "969422123210e2e6f7d15b943e2140f4f026ddb661a9043b428c3fe01b82b86e",
-    "version": "20261203.0001"
+    "hash": "b34466f8667c130f363191bda628721e6a0be8d11b8ab9105226c0631134d4b0",
+    "version": "20261211.0001"
   },
   {
     "rule_id": "ed4ad93d-071c-467f-b688-259938c261d9",
@@ -3536,8 +3536,8 @@
   {
     "rule_id": "a4a0c7a9-2cbb-4e57-8ea2-78d2e7845f41",
     "rule_name": "数据流：检测Java动态Spring表达式求值",
-    "hash": "d5bf251b838a77d1364d5e906c4be5e069369c2c7fd5a3180db04598717d02b2",
-    "version": "20261112.0001"
+    "hash": "5cc087f4b83af582b322c08a50cf4e724e793a4fd74c5355f5573adcde5c55c8",
+    "version": "20261211.0001"
   },
   {
     "rule_id": "a83071d3-8a3d-4dd0-bfc6-d579e8ef8e6e",
