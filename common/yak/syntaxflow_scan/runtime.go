@@ -95,19 +95,21 @@ func (m *scanManager) StartQuerySF(startIndex ...int64) (retErr error) {
 	override := m.explicitScanConcurrency()
 	if override > 0 {
 		log.Infof(
-			"[ssa-budget] stage=scan concurrency=%d formula=%d reason=%s override=%d ir=%d lines=%d rules=%d tasks=%d mem_budget=%s ir_bytes=%s slot=%s headroom=%.2f policy=%d",
+			"[ssa-budget] stage=scan concurrency=%d formula=%d reason=%s override=%d ir=%d lines=%d rules=%d tasks=%d mem_budget=%s heap_budget=%s gomemlimit=%s ir_bytes=%s slot=%s headroom=%.2f policy=%d",
 			override, decision.Concurrency, decision.Reason, override,
 			decision.IRCount, decision.Lines, len(m.ruleCosts), decision.Tasks,
-			utils.ByteSize(uint64(decision.MemoryBytes)), utils.ByteSize(uint64(decision.IRBytes)),
+			utils.ByteSize(uint64(decision.MemoryBytes)), utils.ByteSize(uint64(decision.HeapBudgetBytes)),
+			utils.ByteSize(uint64(decision.MemoryLimitBytes)), utils.ByteSize(uint64(decision.IRBytes)),
 			utils.ByteSize(uint64(decision.SlotBytes)), decision.Headroom, decision.PolicyVersion,
 		)
 		concurrency = override
 	} else {
 		log.Infof(
-			"[ssa-budget] stage=scan concurrency=%d reason=%s ir=%d lines=%d rules=%d tasks=%d mem_budget=%s ir_bytes=%s slot=%s headroom=%.2f policy=%d",
+			"[ssa-budget] stage=scan concurrency=%d reason=%s ir=%d lines=%d rules=%d tasks=%d mem_budget=%s heap_budget=%s gomemlimit=%s ir_bytes=%s slot=%s headroom=%.2f policy=%d",
 			decision.Concurrency, decision.Reason,
 			decision.IRCount, decision.Lines, len(m.ruleCosts), decision.Tasks,
-			utils.ByteSize(uint64(decision.MemoryBytes)), utils.ByteSize(uint64(decision.IRBytes)),
+			utils.ByteSize(uint64(decision.MemoryBytes)), utils.ByteSize(uint64(decision.HeapBudgetBytes)),
+			utils.ByteSize(uint64(decision.MemoryLimitBytes)), utils.ByteSize(uint64(decision.IRBytes)),
 			utils.ByteSize(uint64(decision.SlotBytes)), decision.Headroom, decision.PolicyVersion,
 		)
 	}

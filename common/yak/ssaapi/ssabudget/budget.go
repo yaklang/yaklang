@@ -88,12 +88,14 @@ type RuleCost struct {
 }
 
 // Machine is the capacity available to this process. MemoryBytes is the usable
-// budget (already reduced for the OS/cgroup reserve), not raw host RAM.
+// cgroup/host budget (already reduced for the OS/cgroup reserve), not raw host
+// RAM.
 type Machine struct {
 	MemoryBytes int64
 	CPUCount    int
 	GOGC        int
-	// MemoryLimitBytes is the current GOMEMLIMIT. Zero means unset.
+	// MemoryLimitBytes is the current GOMEMLIMIT soft heap limit. Zero means
+	// unset. It caps the heap budget; it does not change GC headroom.
 	MemoryLimitBytes int64
 }
 
@@ -115,17 +117,21 @@ type Workload struct {
 
 // Decision is the resolved concurrency plus the inputs that explain it.
 type Decision struct {
-	Concurrency   int
-	MemoryBytes   int64
-	IRCount       int64
-	IRBytes       int64
-	Lines         int64
-	Tasks         int
-	RuleBytes     int64
-	SlotBytes     int64
-	Headroom      float64
-	Reason        string
-	PolicyVersion int
+	Concurrency int
+	MemoryBytes int64
+	// HeapBudgetBytes is the effective budget for live IR + rule working sets
+	// after the process baseline and GOMEMLIMIT are applied.
+	HeapBudgetBytes  int64
+	MemoryLimitBytes int64
+	IRCount          int64
+	IRBytes          int64
+	Lines            int64
+	Tasks            int
+	RuleBytes        int64
+	SlotBytes        int64
+	Headroom         float64
+	Reason           string
+	PolicyVersion    int
 }
 
 // Current reports this process's capacity and GC settings. Scan and compile
@@ -164,11 +170,12 @@ func Resolve(m Machine, w Workload) Decision {
 	}
 
 	d := Decision{
-		Concurrency:   cpuBound,
-		MemoryBytes:   m.MemoryBytes,
-		Lines:         w.Lines,
-		PolicyVersion: PolicyVersion,
-		Reason:        "cpu",
+		Concurrency:      cpuBound,
+		MemoryBytes:      m.MemoryBytes,
+		MemoryLimitBytes: m.MemoryLimitBytes,
+		Lines:            w.Lines,
+		PolicyVersion:    PolicyVersion,
+		Reason:           "cpu",
 	}
 
 	if w.Stage == StageCompile {
@@ -179,6 +186,7 @@ func Resolve(m Machine, w Workload) Decision {
 			slot = defaultSlotBytes
 		}
 		d.SlotBytes = slot
+		d.HeapBudgetBytes = m.MemoryBytes
 		if m.MemoryBytes > 0 {
 			if n := int(m.MemoryBytes / slot); n < d.Concurrency {
 				d.Concurrency = n
@@ -212,15 +220,44 @@ func Resolve(m Machine, w Workload) Decision {
 	d.SlotBytes = slot
 	d.Headroom = headroom(m)
 
-	if m.MemoryBytes <= 0 {
+	// GOMEMLIMIT is a Go heap soft limit, not an RSS cap. Treat it as an
+	// upper bound on the heap budget: a tighter limit must never increase the
+	// worker count by reducing GC headroom.
+	heapBudget := int64(0)
+	hasMemory := false
+	switch {
+	case m.MemoryBytes > 0:
+		heapBudget = m.MemoryBytes - ProcessBaselineBytes
+		if heapBudget < 0 {
+			heapBudget = 0
+		}
+		hasMemory = true
+	case m.MemoryLimitBytes > 0:
+		// The cgroup/host budget is unknown, but the Go soft limit still
+		// gives a usable heap budget.
+		heapBudget = m.MemoryLimitBytes
+		hasMemory = true
+	}
+	if m.MemoryLimitBytes > 0 && m.MemoryLimitBytes < heapBudget {
+		heapBudget = m.MemoryLimitBytes
+	}
+	d.HeapBudgetBytes = heapBudget
+
+	if !hasMemory {
 		// CPU-only fallback. Keep the decision explicit so a caller can tell an
 		// unknown machine from a small one.
 		d.Reason = "memory-unknown"
 	} else {
-		avail := m.MemoryBytes - ProcessBaselineBytes - d.IRBytes
+		avail := heapBudget - d.IRBytes
 		if avail <= 0 {
 			d.Concurrency = 1
-			d.Reason = "ir-exceeds-budget"
+			if m.MemoryLimitBytes > 0 && d.IRBytes >= m.MemoryLimitBytes {
+				// The soft limit cannot even hold the estimated resident IR;
+				// report the limit rather than the cgroup budget.
+				d.Reason = "gomemlimit-below-ir"
+			} else {
+				d.Reason = "ir-exceeds-budget"
+			}
 		} else {
 			n := int(float64(avail) / (d.Headroom * float64(slot)))
 			if n < 1 {
@@ -392,11 +429,9 @@ func classBytes(class RuleClass) int64 {
 }
 
 func headroom(m Machine) float64 {
-	if m.MemoryLimitBytes > 0 {
-		// A finite GOMEMLIMIT makes the heap shrink close to the limit instead
-		// of growing to 2x live memory.
-		return 1.15
-	}
+	// GOMEMLIMIT is handled by capping the heap budget in Resolve. Reducing
+	// this multiplier when a limit is set would increase concurrency, which is
+	// the opposite of what a tighter limit should do.
 	if m.GOGC > 0 {
 		h := 1 + float64(m.GOGC)/100
 		if h < 1.15 {

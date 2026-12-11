@@ -234,15 +234,66 @@ func TestResolveCapsAtMaxConcurrency(t *testing.T) {
 	require.Equal(t, MaxConcurrency, d.Concurrency)
 }
 
-func TestResolveGOMEMLIMITNarrowsHeadroom(t *testing.T) {
+func TestResolveGOMEMLIMITNeverIncreasesConcurrency(t *testing.T) {
 	base := Machine{MemoryBytes: 21 * gib, CPUCount: 12}
-	withLimit := base
-	withLimit.MemoryLimitBytes = 12 * gib
-
 	w := Workload{Stage: StageScan, IRCount: 3_975_502, Rules: ruleSet(34*gib/10, 1, 9)}
-	require.Equal(t, 2.0, Resolve(base, w).Headroom)
-	require.Equal(t, 1.15, Resolve(withLimit, w).Headroom)
-	require.GreaterOrEqual(t, Resolve(withLimit, w).Concurrency, Resolve(base, w).Concurrency)
+	unset := Resolve(base, w)
+	require.Equal(t, 2, unset.Concurrency)
+	require.Equal(t, int64(21*gib-ProcessBaselineBytes), unset.HeapBudgetBytes)
+	require.Equal(t, 2.0, unset.Headroom)
+
+	cases := []struct {
+		limit  int64
+		want   int
+		reason string
+	}{
+		// A limit below the estimated resident IR cannot buy workers.
+		{limit: 1 << 20, want: 1, reason: "gomemlimit-below-ir"},
+		{limit: 4 * gib, want: 1, reason: "gomemlimit-below-ir"},
+		// Above IR but below the cgroup heap budget: fewer workers, not more.
+		{limit: 8 * gib, want: 1, reason: "memory"},
+		{limit: 16 * gib, want: 1, reason: "memory"},
+		{limit: 20 * gib, want: 2, reason: "memory"},
+		// At or above the cgroup heap budget the limit is a no-op.
+		{limit: 24 * gib, want: 2, reason: "memory"},
+		{limit: 32 * gib, want: 2, reason: "memory"},
+	}
+	for _, tc := range cases {
+		m := base
+		m.MemoryLimitBytes = tc.limit
+		d := Resolve(m, w)
+		require.Equal(t, tc.want, d.Concurrency, "limit=%d", tc.limit)
+		require.Equal(t, tc.reason, d.Reason, "limit=%d", tc.limit)
+		require.Equal(t, 2.0, d.Headroom, "limit must not relax GC headroom")
+		require.LessOrEqual(t, d.Concurrency, unset.Concurrency, "limit=%d", tc.limit)
+	}
+}
+
+func TestResolveGOMEMLIMITMonotonic(t *testing.T) {
+	base := Machine{MemoryBytes: 21 * gib, CPUCount: 12}
+	w := Workload{Stage: StageScan, IRCount: 3_975_502, Rules: ruleSet(34*gib/10, 1, 9)}
+
+	prev := 0
+	for _, limit := range []int64{1 << 20, 4 * gib, 8 * gib, 12 * gib, 16 * gib, 20 * gib, 24 * gib, 32 * gib} {
+		m := base
+		m.MemoryLimitBytes = limit
+		d := Resolve(m, w)
+		require.GreaterOrEqual(t, d.Concurrency, prev, "limit=%d", limit)
+		prev = d.Concurrency
+	}
+	require.LessOrEqual(t, prev, Resolve(base, w).Concurrency,
+		"unset must be an upper bound for every finite limit")
+}
+
+func TestResolveGOMEMLIMITUsedWhenMemoryUnknown(t *testing.T) {
+	d := Resolve(Machine{CPUCount: 12, MemoryLimitBytes: 16 * gib}, Workload{
+		Stage:   StageScan,
+		IRCount: 3_975_502,
+		Rules:   ruleSet(34*gib/10, 1, 9),
+	})
+	require.Equal(t, int64(16*gib), d.HeapBudgetBytes)
+	require.Equal(t, "memory", d.Reason)
+	require.Equal(t, 1, d.Concurrency)
 }
 
 func TestP90RuleCostRetainsHeavyTail(t *testing.T) {
