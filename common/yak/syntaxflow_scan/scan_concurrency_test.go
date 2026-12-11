@@ -26,6 +26,23 @@ func (t *scanBudgetTarget) TotalLines() int                 { return t.lines }
 func (t *scanBudgetTarget) GetLanguage() ssaconfig.Language { return t.language }
 func (t *scanBudgetTarget) GetProgramName() string          { return "budget-target" }
 
+// scanBudgetSSATarget marks a compiled/overlay target. It can impute IR from
+// its own language when the database-loaded program has no resident cache.
+type scanBudgetSSATarget struct {
+	*scanBudgetTarget
+}
+
+func (t *scanBudgetSSATarget) EstimatedIRCount() int {
+	if t.ir > 0 {
+		return t.ir
+	}
+	return int(float64(t.lines) * ssabudget.Density(string(t.language)))
+}
+
+func scanSSATarget(ir, lines int, language ssaconfig.Language) *scanBudgetSSATarget {
+	return &scanBudgetSSATarget{&scanBudgetTarget{ir: ir, lines: lines, language: language}}
+}
+
 func scanBudgetRules(heavy int64, heavyCount, lightCount int) []ssabudget.RuleCost {
 	rules := make([]ssabudget.RuleCost, 0, heavyCount+lightCount)
 	for i := 0; i < heavyCount; i++ {
@@ -47,8 +64,8 @@ func TestScanWorkloadAggregatesEveryTarget(t *testing.T) {
 		ruleCosts:  scanBudgetRules(34*scanTestGiB/10, 1, 9),
 	}
 	targets := []ssaapi.SyntaxFlowQueryInstance{
-		&scanBudgetTarget{ir: 3_975_502, lines: 1_482_045, language: ssaconfig.PHP},
-		&scanBudgetTarget{ir: 1_000_000, lines: 400_000, language: ssaconfig.PHP},
+		scanSSATarget(3_975_502, 1_482_045, ssaconfig.PHP),
+		scanSSATarget(1_000_000, 400_000, ssaconfig.PHP),
 	}
 	w := m.scanWorkload(targets)
 	require.Equal(t, int64(4_975_502), w.IRCount)
@@ -75,7 +92,7 @@ func TestScanBudgetGoldenProjects(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			m := &scanManager{rulesCount: int64(len(tt.rules)), ruleCosts: tt.rules}
 			w := m.scanWorkload([]ssaapi.SyntaxFlowQueryInstance{
-				&scanBudgetTarget{ir: tt.ir, lines: 1_000_000, language: ssaconfig.JAVA},
+				scanSSATarget(tt.ir, 1_000_000, ssaconfig.JAVA),
 			})
 			d := ssabudget.Resolve(scanBudgetMachine(), w)
 			require.Equal(t, tt.want, d.Concurrency)
@@ -106,9 +123,58 @@ func TestScanBudgetDoesNotHardCodePHPFour(t *testing.T) {
 	// small IR/rules footprint the formula must allow the CPU bound instead.
 	m := &scanManager{rulesCount: 5, ruleCosts: scanBudgetRules(600<<20, 0, 5)}
 	w := m.scanWorkload([]ssaapi.SyntaxFlowQueryInstance{
-		&scanBudgetTarget{ir: 100_000, lines: 1_500_000, language: ssaconfig.PHP},
+		scanSSATarget(100_000, 1_500_000, ssaconfig.PHP),
 	})
 	d := ssabudget.Resolve(scanBudgetMachine(), w)
 	require.NotEqual(t, 4, d.Concurrency)
 	require.Equal(t, 5, d.Concurrency, "five tasks bound the result")
+}
+
+func TestScanWorkloadImputesUnknownSSATargetsPerLanguage(t *testing.T) {
+	m := &scanManager{rulesCount: 5, ruleCosts: scanBudgetRules(2*scanTestGiB, 5, 0)}
+	known := scanSSATarget(100_000, 100_000, ssaconfig.JAVA)
+	unknownPHP := scanSSATarget(0, 5_000_000, ssaconfig.PHP)
+
+	w := m.scanWorkload([]ssaapi.SyntaxFlowQueryInstance{known, unknownPHP})
+	phpIR := int64(float64(5_000_000) * ssabudget.Density(string(ssaconfig.PHP)))
+	require.Equal(t, int64(100_000)+phpIR, w.IRCount)
+	require.Equal(t, int64(5_100_000), w.Lines)
+
+	// Target order must not change the total.
+	reversed := m.scanWorkload([]ssaapi.SyntaxFlowQueryInstance{unknownPHP, known})
+	require.Equal(t, w.IRCount, reversed.IRCount)
+	require.Equal(t, w.Lines, reversed.Lines)
+
+	d := ssabudget.Resolve(ssabudget.Machine{MemoryBytes: 24 * scanTestGiB, CPUCount: 12}, w)
+	require.Equal(t, 1, d.Concurrency)
+
+	// A small known target alone fits five workers; the unknown PHP target must
+	// not disappear from the budget just because another target reported IR.
+	onlyKnown := m.scanWorkload([]ssaapi.SyntaxFlowQueryInstance{known})
+	require.Equal(t, 5, ssabudget.Resolve(ssabudget.Machine{MemoryBytes: 24 * scanTestGiB, CPUCount: 12}, onlyKnown).Concurrency)
+	require.Greater(t, 5, d.Concurrency)
+}
+
+func TestScanWorkloadSourceOnlyDoesNotReserveIR(t *testing.T) {
+	m := &scanManager{rulesCount: 5, ruleCosts: scanBudgetRules(600<<20, 0, 5)}
+	// SourceQueryTarget has no IR cache and does not implement irEstimator.
+	source := &scanBudgetTarget{lines: 5_000_000, language: ssaconfig.PHP}
+
+	w := m.scanWorkload([]ssaapi.SyntaxFlowQueryInstance{source})
+	require.Zero(t, w.IRCount)
+	require.Zero(t, w.Lines)
+
+	d := ssabudget.Resolve(ssabudget.Machine{MemoryBytes: 24 * scanTestGiB, CPUCount: 12}, w)
+	require.Equal(t, 5, d.Concurrency)
+	require.Equal(t, "tasks", d.Reason)
+}
+
+func TestScanWorkloadMixedSourceAndSSA(t *testing.T) {
+	m := &scanManager{rulesCount: 2, ruleCosts: scanBudgetRules(600<<20, 0, 2)}
+	source := &scanBudgetTarget{lines: 4_000_000, language: ssaconfig.PHP}
+	ssaTarget := scanSSATarget(0, 1_000_000, ssaconfig.JAVA)
+
+	w := m.scanWorkload([]ssaapi.SyntaxFlowQueryInstance{source, ssaTarget})
+	require.Equal(t, int64(float64(1_000_000)*ssabudget.Density(string(ssaconfig.JAVA))), w.IRCount)
+	require.Equal(t, int64(1_000_000), w.Lines, "source-only lines must not be priced as resident IR")
 }

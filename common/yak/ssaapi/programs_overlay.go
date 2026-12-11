@@ -91,6 +91,24 @@ func (o *ProgramOverLay) TotalLines() int {
 	return total
 }
 
+// EstimatedIRCount prices each layer independently, so a base with resident IR
+// cannot hide a database-loaded diff layer (or vice versa).
+func (o *ProgramOverLay) EstimatedIRCount() int {
+	if o == nil {
+		return 0
+	}
+	total := 0
+	if o.Base != nil {
+		total += o.Base.EstimatedIRCount()
+	}
+	for _, layer := range o.Diff {
+		if layer != nil && layer.Program != nil {
+			total += layer.Program.EstimatedIRCount()
+		}
+	}
+	return total
+}
+
 // topProgram returns the newest diff program, or Base when Diff is empty.
 func (p *ProgramOverLay) topProgram() *Program {
 	if p == nil {

@@ -22,6 +22,7 @@ import (
 	"github.com/yaklang/yaklang/common/utils/memorybudget"
 	"github.com/yaklang/yaklang/common/yak/ssa"
 	"github.com/yaklang/yaklang/common/yak/ssa/ssadb"
+	"github.com/yaklang/yaklang/common/yak/ssaapi/ssabudget"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 )
 
@@ -221,6 +222,27 @@ func (p *Program) IRCount() int {
 		return persisted
 	}
 	return resident
+}
+
+// EstimatedIRCount returns the measured IR when available, otherwise
+// lines×density for this program's language. Database-loaded programs have no
+// resident cache but do have LineCount, so callers must not let them contribute
+// zero to a multi-target scan budget.
+func (p *Program) EstimatedIRCount() int {
+	if ir := p.IRCount(); ir > 0 {
+		return ir
+	}
+	lines := p.TotalLines()
+	if lines <= 0 {
+		return 0
+	}
+	language := ""
+	if p.Program != nil && p.Program.Language != "" {
+		language = string(p.Program.Language)
+	} else if p.irProgram != nil {
+		language = string(p.irProgram.Language)
+	}
+	return int(float64(lines) * ssabudget.Density(language))
 }
 
 func (p *Program) GetProgramKind() ssadb.ProgramKind {

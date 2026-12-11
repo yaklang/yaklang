@@ -564,6 +564,13 @@ type lineCounter interface {
 	TotalLines() int
 }
 
+// irEstimator is implemented by compiled programs and overlays. It returns a
+// per-target IR estimate (lines×language density) when the exact cache is gone,
+// so one small target with a count cannot hide a large database-loaded target.
+type irEstimator interface {
+	EstimatedIRCount() int
+}
+
 // resolveScanConcurrency sums project size across every target and prices the
 // rule set once. The result is a scalar worker count; it deliberately does not
 // sample runtime memory.
@@ -588,11 +595,16 @@ func (m *scanManager) scanWorkload(targets []ssaapi.SyntaxFlowQueryInstance) ssa
 		if utils.IsNil(target) {
 			continue
 		}
-		if counter, ok := target.(irCounter); ok {
+		if estimator, ok := target.(irEstimator); ok {
+			// Impute per target, using that target's own language, before
+			// summing. Source-only targets do not implement this interface and
+			// therefore never reserve resident IR.
+			workload.IRCount += int64(estimator.EstimatedIRCount())
+			if counter, ok := target.(lineCounter); ok {
+				workload.Lines += int64(counter.TotalLines())
+			}
+		} else if counter, ok := target.(irCounter); ok {
 			workload.IRCount += int64(counter.IRCount())
-		}
-		if counter, ok := target.(lineCounter); ok {
-			workload.Lines += int64(counter.TotalLines())
 		}
 		if workload.Language == "" {
 			workload.Language = string(target.GetLanguage())
