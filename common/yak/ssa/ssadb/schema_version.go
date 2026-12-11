@@ -19,7 +19,11 @@ import (
 // Bump it whenever SSAProjectTables, an IR index or an IR column type changes.
 // A store that keeps an older version then runs AutoMigrate, the patches and
 // the schema version write once, and every later open skips them again.
-const currentIRSchemaVersion = 2
+//
+// Version 3 adds ir_programs.compile_state (main's interrupted-build marker)
+// to the stores version 2 created here. Without the bump those stores skip
+// AutoMigrate and every program write fails on the missing column.
+const currentIRSchemaVersion = 3
 
 // irSchemaVersionKey is the project_general_storages row holding the version.
 // The table is already registered for the SSA store, so no new table is needed.
