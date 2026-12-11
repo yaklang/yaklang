@@ -23,7 +23,13 @@ import (
 // Version 3 adds ir_programs.compile_state (main's interrupted-build marker)
 // to the stores version 2 created here. Without the bump those stores skip
 // AutoMigrate and every program write fails on the missing column.
-const currentIRSchemaVersion = 3
+//
+// Version 4 widens every bounded TEXT column in the IR tables to LONGTEXT.
+// Version 3 stores were created by a seven-column list that missed
+// ir_programs.extra_file, ir_codes.pointer and ir_codes.object_member_pairs;
+// without the bump those stores skip the patch and a large program keeps
+// failing with Error 1406 on its first big flush.
+const currentIRSchemaVersion = 4
 
 // irSchemaVersionKey is the project_general_storages row holding the version.
 // The table is already registered for the SSA store, so no new table is needed.

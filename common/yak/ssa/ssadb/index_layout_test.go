@@ -103,3 +103,42 @@ func TestRequiredKeyFailsFastOnDuplicateRows(t *testing.T) {
 		require.EqualValues(t, 2, count, "a blocked key must not delete a row")
 	})
 }
+
+// A store written by the previous engine can hold the same derived memory fact
+// more than once, because the old write path had no conflict target. Those
+// duplicates would block the required unique key and make the store unopenable;
+// the migration collapses them first, keeping exactly one row per key.
+func TestLegacyMemFactDuplicatesAreCollapsed(t *testing.T) {
+	db := setupA2LoaderDB(t)
+	require.NoError(t, db.AutoMigrate(&IrMemObject{}, &IrMemOp{}, &IrAliasEdge{}).Error)
+
+	for i := 0; i < 3; i++ {
+		require.NoError(t, db.Create(&IrMemObject{ProgramName: "p", ObjectID: 7, FuncID: int64(i)}).Error)
+	}
+	for i := 0; i < 2; i++ {
+		require.NoError(t, db.Create(&IrMemOp{ProgramName: "p", SiteID: 9, OpKind: 1, ArgOrdinal: 1}).Error)
+	}
+	for i := 0; i < 4; i++ {
+		require.NoError(t, db.Create(&IrAliasEdge{ProgramName: "p", DstID: 1, SrcID: 2, EdgeKind: 1}).Error)
+	}
+
+	require.NoError(t, dedupeIRMemFacts(db))
+	ensureIRIndexesForTest(t, db)
+
+	for _, tc := range []struct {
+		model any
+		index string
+		rows  int64
+	}{
+		{&IrMemObject{}, uxIrMemObjectsProgObj, 1},
+		{&IrMemOp{}, uxIrMemOpsProgSiteOrd, 1},
+		{&IrAliasEdge{}, uxIrAliasEdgesProgEdge, 1},
+	} {
+		var count int64
+		require.NoError(t, db.Model(tc.model).Count(&count).Error)
+		require.EqualValues(t, tc.rows, count, "%s: one row per key must remain", tc.index)
+	}
+	require.True(t, hasNamedIndex(db, TableIrMemObjects, uxIrMemObjectsProgObj))
+	require.True(t, hasNamedIndex(db, TableIrMemOps, uxIrMemOpsProgSiteOrd))
+	require.True(t, hasNamedIndex(db, TableIrAliasEdges, uxIrAliasEdgesProgEdge))
+}
