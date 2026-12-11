@@ -436,8 +436,14 @@ type recovery struct {
 	callMemo     map[int64]resolveResult
 	valueCache   map[int64]valueResult
 	resolveReady bool
-	paramsByRoot map[int64][]int64
-	paramsRoots  int
+	// resolves counts value resolutions; resolveExhausted latches the budget.
+	resolves         int
+	resolveExhausted bool
+	// deferredStores keeps the stores whose target did not resolve while the
+	// index was being built. They are retried once every index exists.
+	deferredStores []*ssadb.IrMemOp
+	paramsByRoot   map[int64][]int64
+	paramsRoots    int
 }
 
 type paramStoreKey struct {
@@ -769,35 +775,46 @@ func (r *recovery) index() error {
 		return r.stopErr
 	}
 	r.indexAbsoluteAddresses()
+	// Index the loads before the store pass: a store target may walk a load,
+	// and its fact row must be known before the walk reads it.
 	for i, op := range r.ops {
 		if i&255 == 0 && !r.checkContext() {
 			break
 		}
-		if op == nil {
-			continue
-		}
-		switch ssadb.MemOpKind(op.OpKind) {
-		case ssadb.MemOpLoad:
-			if op.Flags&int64(ssadb.MemOpFlagVector) == 0 {
-				r.loads[op.SiteID] = op
-			}
-		case ssadb.MemOpStore:
-			if op.AuxValueID <= 0 {
-				continue
-			}
-			if slot, ok := r.resolveID(op.TargetID, 0); ok && (slot.offset < 0 || r.frames[slot.base]) {
-				key := slotKey{base: slot.base, offset: slot.offset}
-				r.slotStore[key] = append(r.slotStore[key], op)
-			} else if ok && slot.offset == 0 && op.FuncID > 0 {
-				// The same pass that proves a store also records it by the
-				// function that owns the store. indexOutStores used to rescan
-				// every op for every call, which made the index quadratic on a
-				// large image.
-				key := paramStoreKey{function: op.FuncID, parameter: slot.base}
-				r.paramStores[key] = append(r.paramStores[key], op.AuxValueID)
-			}
+		if op != nil && ssadb.MemOpKind(op.OpKind) == ssadb.MemOpLoad && op.Flags&int64(ssadb.MemOpFlagVector) == 0 {
+			r.loads[op.SiteID] = op
 		}
 	}
+	if r.stopErr != nil {
+		return r.stopErr
+	}
+	for i, op := range r.ops {
+		if i&255 == 0 && !r.checkContext() {
+			break
+		}
+		if op == nil || ssadb.MemOpKind(op.OpKind) != ssadb.MemOpStore || op.AuxValueID <= 0 {
+			continue
+		}
+		slot, ok := r.resolveID(op.TargetID, 0)
+		if !ok {
+			r.deferredStores = append(r.deferredStores, op)
+			continue
+		}
+		if slot.offset < 0 || r.frames[slot.base] {
+			key := slotKey{base: slot.base, offset: slot.offset}
+			r.slotStore[key] = append(r.slotStore[key], op)
+		} else if slot.offset == 0 && op.FuncID > 0 {
+			// The same pass that proves a store also records it by the
+			// function that owns the store. indexOutStores used to rescan
+			// every op for every call, which made the index quadratic on a
+			// large image.
+			key := paramStoreKey{function: op.FuncID, parameter: slot.base}
+			r.paramStores[key] = append(r.paramStores[key], op.AuxValueID)
+		}
+	}
+	// The store pass cached answers computed against a slot index that was
+	// still growing. Drop them before the call index resolves arguments.
+	r.resolveCache = make(map[int64]resolveResult)
 	if r.stopErr != nil {
 		return r.stopErr
 	}
@@ -812,6 +829,38 @@ func (r *recovery) index() error {
 		})
 	}
 	r.indexCalls()
+	if r.stopErr != nil {
+		return r.stopErr
+	}
+	// Retry stores whose target did not resolve while the index was
+	// incomplete. Every index they read exists now.
+	if len(r.deferredStores) > 0 {
+		for _, op := range r.deferredStores {
+			if !r.tick() {
+				break
+			}
+			slot, ok := r.resolveID(op.TargetID, 0)
+			if !ok {
+				continue
+			}
+			if slot.offset < 0 || r.frames[slot.base] {
+				key := slotKey{base: slot.base, offset: slot.offset}
+				r.slotStore[key] = append(r.slotStore[key], op)
+			} else if slot.offset == 0 && op.FuncID > 0 {
+				key := paramStoreKey{function: op.FuncID, parameter: slot.base}
+				r.paramStores[key] = append(r.paramStores[key], op.AuxValueID)
+			}
+		}
+		r.deferredStores = nil
+		for _, stores := range r.slotStore {
+			sort.SliceStable(stores, func(i, j int) bool {
+				if stores[i].FuncID != stores[j].FuncID {
+					return stores[i].FuncID < stores[j].FuncID
+				}
+				return stores[i].InstOrder < stores[j].InstOrder
+			})
+		}
+	}
 	if r.stopErr != nil {
 		return r.stopErr
 	}
@@ -2284,6 +2333,9 @@ func (r *recovery) resolveID(id int64, depth int) (address, bool) {
 			}
 		}
 	}
+	if !r.beginResolve() {
+		return address{}, false
+	}
 	clearCallMemo := depth == 0 && !r.resolveReady
 	if clearCallMemo {
 		defer func() { r.callMemo = nil }()
@@ -2300,6 +2352,31 @@ func (r *recovery) resolveID(id int64, depth int) (address, bool) {
 		}
 	}
 	return resolved, ok
+}
+
+// beginResolve advances the resolution counter. A canceled context stops the
+// walk; an exhausted resolve budget marks the run partial and stops it. Both
+// return false, so callers fall back to "no shared object" instead of running
+// without a limit.
+func (r *recovery) beginResolve() bool {
+	if r.stopErr != nil || r.resolveExhausted {
+		return false
+	}
+	if r.ctx != nil {
+		select {
+		case <-r.ctx.Done():
+			r.stopErr = r.ctx.Err()
+			return false
+		default:
+		}
+	}
+	if r.options.MaxResolves > 0 && r.resolves >= r.options.MaxResolves {
+		r.resolveExhausted = true
+		r.markPartial("structs_resolve_budget", "recovery stopped after the value resolution budget")
+		return false
+	}
+	r.resolves++
+	return true
 }
 
 func (r *recovery) resolveIDUncached(id int64, depth int) (address, bool) {
