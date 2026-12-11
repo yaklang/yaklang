@@ -795,6 +795,7 @@ func (s *cStructurer) emitIndentedInst(indent string, fn func()) {
 }
 
 func (s *cStructurer) emitBlockBodyStmts(block *ssa.BasicBlock, indent string) (term ssa.Instruction, terminatedByBranchExit bool) {
+	s.e.curBlock = block.GetId()
 	s.e.activeStorePlan = s.e.buildBlockStoreCoalescePlan(block)
 	defer func() { s.e.activeStorePlan = nil }()
 
@@ -822,6 +823,7 @@ func (s *cStructurer) emitBlockBodyStmts(block *ssa.BasicBlock, indent string) (
 		}
 		switch inst := instruction.(type) {
 		case *ssa.If, *ssa.Jump, *ssa.Switch, *ssa.Return:
+			s.emitIndentedInst(indent, func() { s.e.flushHoisted(block) })
 			return inst, terminatedByBranchExit
 		case ssa.Value:
 			s.e.lineNotes = s.e.lineNotes[:0]
@@ -850,6 +852,7 @@ func (s *cStructurer) emitBlockBodyStmts(block *ssa.BasicBlock, indent string) (
 			s.e.markSource(start, s.e.out.Len(), id)
 		}
 	}
+	s.emitIndentedInst(indent, func() { s.e.flushHoisted(block) })
 	return nil, terminatedByBranchExit
 }
 
