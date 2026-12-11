@@ -120,15 +120,15 @@ func (p *Project) runFlight(ctx context.Context, fn *Function, f *flight, key fl
 			result, err = p.renderSourceFromParsed(ctx, artifact, *fn, parsed)
 		}
 	} else {
-		if target != LayerSource {
-			artifact, release, acqErr := p.acquireArtifact(ctx)
-			if acqErr != nil {
-				p.finishFlight(f, key, acqErr)
-				return acqErr
-			}
-			defer release()
-			request.Artifact = artifact
+		// Every layer decodes from the one shared image. A source render that
+		// opens the binary itself re-parses 100MB+ of image once per function.
+		artifact, release, acqErr := p.acquireArtifact(ctx)
+		if acqErr != nil {
+			p.finishFlight(f, key, acqErr)
+			return acqErr
 		}
+		defer release()
+		request.Artifact = artifact
 		result, err = p.options.analyzer.Analyze(ctx, request)
 	}
 	if err == nil {

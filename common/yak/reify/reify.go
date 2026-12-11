@@ -108,6 +108,9 @@ type Result struct {
 	Related []RelatedFunction
 	// Plan records the explicit MODE-01 execution plan used for this lift.
 	Plan *ExecutionPlan
+	// ArtifactBorrowed reports that the artifact came from WithArtifact, so
+	// Close leaves it open for the next lift.
+	ArtifactBorrowed bool
 }
 
 // RelatedFunction is one caller, callee or class method of a focused lift.
@@ -129,7 +132,7 @@ func (r *Result) Close() error {
 		}
 		_ = r.Program.Close()
 	}
-	if r.Artifact == nil {
+	if r.Artifact == nil || r.ArtifactBorrowed {
 		return nil
 	}
 	return r.Artifact.Close()
@@ -237,6 +240,10 @@ type Config struct {
 	Fast bool
 	// Progress receives periodic batch progress updates during LiftStream and Save.
 	Progress func(ProgressInfo)
+	// Artifact is an already-open image. Lift decodes it instead of opening Path
+	// and leaves it open for the caller: one artifact serves every function of
+	// an image, so a 100MB+ binary is parsed once rather than once per function.
+	Artifact *core.Artifact
 }
 
 // ProgressInfo reports batch progress during LiftStream or Save.
@@ -443,6 +450,13 @@ func WithProgress(fn func(ProgressInfo)) Option {
 	return func(config *Config) { config.Progress = fn }
 }
 
+// WithArtifact lifts an already-open image instead of opening Path. The
+// artifact stays open: the caller shares it across lifts and closes it. Path is
+// still used for error messages and is not read.
+func WithArtifact(artifact *core.Artifact) Option {
+	return func(config *Config) { config.Artifact = artifact }
+}
+
 // resolveFormat validates a forced format name against the register.
 func resolveFormat(name string) (core.Format, error) {
 	if name == "" {
@@ -555,11 +569,16 @@ func Lift(ctx context.Context, path string, options ...Option) (*Result, error) 
 	if err != nil {
 		return nil, err
 	}
-	artifact, err := loader.Default.OpenFileAs(ctx, path, format, buildLoadOptions(settings))
-	if err != nil {
-		return nil, err
+	artifact := settings.Artifact
+	borrowed := artifact != nil
+	if artifact == nil {
+		opened, err := loader.Default.OpenFileAs(ctx, path, format, buildLoadOptions(settings))
+		if err != nil {
+			return nil, err
+		}
+		artifact = opened
 	}
-	result := &Result{Mode: settings.Mode, Artifact: artifact, Parser: ParserInfo(artifact)}
+	result := &Result{Mode: settings.Mode, Artifact: artifact, Parser: ParserInfo(artifact), ArtifactBorrowed: borrowed}
 	plan := buildExecutionPlan(settings, false, false)
 	result.Plan = &plan
 	if len(plan.Diagnostics) > 0 {
