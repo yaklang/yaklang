@@ -117,6 +117,22 @@ func (w *aiToolOutputWriter) Write(data []byte) (int, error) {
 	return w.writer.Write(data)
 }
 
+// extractYakitErrorLog returns the error message when result is a yakit.Error log entry.
+func extractYakitErrorLog(result *ypb.ExecResult) string {
+	if result == nil || !result.IsMessage {
+		return ""
+	}
+	var yakitMsg yaklib.YakitMessage
+	if err := json.Unmarshal(result.Message, &yakitMsg); err != nil || yakitMsg.Type != "log" {
+		return ""
+	}
+	var logInfo yaklib.YakitLog
+	if err := json.Unmarshal(yakitMsg.Content, &logInfo); err != nil || logInfo.Level != "error" {
+		return ""
+	}
+	return strings.TrimSpace(logInfo.Data)
+}
+
 func yakTool2AITool(aitools []*schema.AIYakTool, invokeForgeHandle bool) []*aitool.Tool {
 	tools := []*aitool.Tool{}
 	for _, aiTool := range aitools {
@@ -154,7 +170,14 @@ func yakTool2AITool(aitools []*schema.AIYakTool, invokeForgeHandle bool) []*aito
 					runtimeFeedBacker = runtimeConfig.FeedBacker
 				}
 
+				var yakitErrMu sync.Mutex
+				var yakitErrors []string
 				yakitClient := yaklib.NewVirtualYakitClientWithRuntimeID(func(result *ypb.ExecResult) error {
+					if errMsg := extractYakitErrorLog(result); errMsg != "" {
+						yakitErrMu.Lock()
+						yakitErrors = append(yakitErrors, errMsg)
+						yakitErrMu.Unlock()
+					}
 					if ret := yaklib.ConvertExecResultIntoAIToolCallStdoutLog(result, aiTool.EnableAIOutputLog == 2); ret != "" {
 						stdout.Write([]byte(ret + "\n"))
 					}
@@ -262,12 +285,21 @@ func yakTool2AITool(aitools []*schema.AIYakTool, invokeForgeHandle bool) []*aito
 				// to lowercase `result`: many scripts use that name as a loop-local
 				// value, especially concurrent HTTP batches.
 				if executedEngine != nil {
-					if result, ok := executedEngine.GetVar("RESULT"); ok {
+					if result, ok := executedEngine.GetVar("RESULT"); ok && result != nil {
 						return result, nil
 					}
 					if invokeForgeHandle {
 						return invokeForgeToolHandler(ctx, executedEngine, params)
 					}
+				}
+				yakitErrMu.Lock()
+				errSnapshot := append([]string(nil), yakitErrors...)
+				yakitErrMu.Unlock()
+				if len(errSnapshot) > 0 {
+					return map[string]any{
+						"operation_status": "error",
+						"error":            strings.Join(errSnapshot, "; "),
+					}, nil
 				}
 				return nil, nil
 			}))

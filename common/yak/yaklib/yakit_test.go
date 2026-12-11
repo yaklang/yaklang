@@ -158,11 +158,17 @@ func TestConvertExecResultIntoAIToolCallStdoutLog_AIOutputOnly(t *testing.T) {
 	infoLogStr := utils.RandString(20)
 	client.YakitInfo(infoLogStr)
 
+	errLogStr := utils.RandString(20)
+	client.YakitError(errLogStr)
+
 	joined := strings.Join(outputs, "\n")
 	if !strings.Contains(joined, aiOuptputStr) {
 		t.Fatalf("expected AIOutput content to be shown, got: %s", joined)
 	}
 	if strings.Contains(joined, infoLogStr) {
 		t.Fatalf("expected non AIOutput logs to be hidden in AIOutput mode, got: %s", joined)
+	}
+	if !strings.Contains(joined, errLogStr) {
+		t.Fatalf("expected error logs to remain visible in AIOutput mode, got: %s", joined)
 	}
 }

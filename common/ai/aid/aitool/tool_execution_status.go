@@ -1,6 +1,7 @@
 package aitool
 
 import (
+	"encoding/json"
 	"fmt"
 	"strings"
 
@@ -18,12 +19,28 @@ const (
 	ToolExecutionStatusFailed    ToolExecutionStatus = "failed"
 )
 
+// FreezeExecutionStatus captures the structured execution verdict on the
+// ToolResult before canonicalization overwrites Data with a text preview.
+func (t *ToolResult) FreezeExecutionStatus() {
+	if t == nil {
+		return
+	}
+	status, detail := t.GetExecutionStatus()
+	if status != "" && status != ToolExecutionStatusUnknown {
+		t.ExecutionStatus = status
+		t.ExecutionStatusDetail = detail
+	}
+}
+
 // GetExecutionStatus classifies only explicit, machine-readable outcome
 // fields. Arbitrary tool results (including HTTP status codes) stay unknown so
 // the task verifier can decide whether the observed result satisfies the goal.
 func (t *ToolResult) GetExecutionStatus() (ToolExecutionStatus, string) {
 	if t == nil || !t.Success {
 		return ToolExecutionStatusUnknown, ""
+	}
+	if t.ExecutionStatus != "" && t.ExecutionStatus != ToolExecutionStatusUnknown {
+		return t.ExecutionStatus, t.ExecutionStatusDetail
 	}
 
 	result := t.Data
@@ -35,6 +52,10 @@ func (t *ToolResult) GetExecutionStatus() (ToolExecutionStatus, string) {
 		result = value.Result
 	case ToolExecutionResult:
 		result = value.Result
+	case string:
+		if parsed := parseCanonicalResultJSONFields(value); len(parsed) > 0 {
+			result = parsed
+		}
 	default:
 		if envelope := utils.InterfaceToGeneralMap(t.Data); len(envelope) > 0 {
 			if semanticResult, ok := envelope["result"]; ok {
@@ -77,6 +98,9 @@ func (t *ToolResult) GetExecutionStatus() (ToolExecutionStatus, string) {
 			return ToolExecutionStatusSucceeded, executionStatusDetail(fields, "operation", "operation_status", "session")
 		}
 	}
+	if errMsg, ok := fields["error"].(string); ok && strings.TrimSpace(errMsg) != "" {
+		return ToolExecutionStatusFailed, executionStatusDetail(fields, "error")
+	}
 	return ToolExecutionStatusUnknown, ""
 }
 
@@ -112,4 +136,28 @@ func executionStatusDetail(fields map[string]any, keys ...string) string {
 		parts = append(parts, fmt.Sprintf("%s=%s", key, text))
 	}
 	return strings.Join(parts, "; ")
+}
+
+// parseCanonicalResultJSONFields extracts a JSON object from a canonicalized
+// "RESULT:\n{...}\n\nOBSERVATIONS:\n..." preview string as a backward-compatible
+// fallback for replayed checkpoints created before FreezeExecutionStatus.
+func parseCanonicalResultJSONFields(data string) map[string]any {
+	if !strings.HasPrefix(data, "RESULT:\n") {
+		return nil
+	}
+	body := strings.TrimPrefix(data, "RESULT:\n")
+	for _, sep := range []string{"\n\nOBSERVATIONS:\n", "\n\nARTIFACT:\n", "\n\nHINT:\n"} {
+		if idx := strings.Index(body, sep); idx >= 0 {
+			body = body[:idx]
+		}
+	}
+	body = strings.TrimSpace(body)
+	if !strings.HasPrefix(body, "{") {
+		return nil
+	}
+	var fields map[string]any
+	if err := json.Unmarshal([]byte(body), &fields); err != nil {
+		return nil
+	}
+	return fields
 }
