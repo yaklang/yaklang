@@ -49,6 +49,16 @@ const (
 	SYNC_TYPE_EXECUTE_DETACHED_PLAN     = "execute_detached_plan"
 )
 
+// Queue control failures return a stable code on the command's sync ID so the
+// client can explain the real outcome. A task that already left the queue has
+// been consumed by the queue processor and can no longer be removed; this must
+// not look like a retryable transport failure.
+const (
+	QueueControlErrorInvalidRequest      = "queue_control_invalid_request"
+	QueueControlErrorTaskNotFound        = "queue_control_task_not_found"
+	QueueControlErrorTaskAlreadyConsumed = "queue_control_task_already_consumed"
+)
+
 // ReactTaskItem 表示ReAct任务队列中的单个任务
 type ReactTaskItem struct {
 	ID        string                 // 任务唯一标识

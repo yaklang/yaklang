@@ -91,11 +91,12 @@ type taskDequeueHook func(task aicommon.AIStatefulTask, reason string)
 
 // TaskQueue 任务队列结构
 type TaskQueue struct {
-	mutex        sync.RWMutex
-	queue        *list.List        // 使用链表实现队列
-	dequeueHooks []taskDequeueHook // 取消入队钩子集合
-	enqueueHook  []taskEnqueueHook // 预处理钩子集合
-	queueName    string            // 队列名称，用于日志记录
+	mutex          sync.RWMutex
+	queue          *list.List        // 使用链表实现队列
+	dequeueHooks   []taskDequeueHook // 取消入队钩子集合
+	enqueueHook    []taskEnqueueHook // 预处理钩子集合
+	queueName      string            // 队列名称，用于日志记录
+	dequeuedTaskID string            // GetFirst 已摘除、尚未发布到 RuntimeTasks 的任务
 }
 
 // NewTaskQueue 创建新的任务队列
@@ -160,6 +161,10 @@ func (tq *TaskQueue) GetFirst() aicommon.AIStatefulTask {
 
 	task := front.Value.(aicommon.AIStatefulTask)
 	tq.queue.Remove(front)
+	// Publish the hand-off marker in the same critical section that removes the
+	// task. A concurrent queue control must be able to tell that this task was
+	// claimed even while dequeue hooks run and before RuntimeTasks publishes it.
+	tq.dequeuedTaskID = task.GetId()
 	tq.mutex.Unlock()
 
 	// The task must be removed atomically, but hooks must run after releasing the
@@ -168,14 +173,43 @@ func (tq *TaskQueue) GetFirst() aicommon.AIStatefulTask {
 	shouldDequeue, err := tq.executeDequeueHooks(task, "normal")
 	if err != nil {
 		log.Errorf("Task dequeue hook failed: %v", err)
+		tq.FinishDequeueHandoff(task.GetId())
 		return nil
 	}
 	if !shouldDequeue {
+		tq.FinishDequeueHandoff(task.GetId())
 		return nil
 	}
 
 	log.Debugf("Task queue [%s]: dequeued task [%s]", tq.queueName, task.GetId())
 	return task
+}
+
+// IsTaskInDequeueHandoff reports whether GetFirst has removed the task from the
+// queue and it has not yet been published to RuntimeTasks. Queue controls use
+// this to distinguish a consumed task from an unknown identifier even while
+// dequeue hooks are still running.
+func (tq *TaskQueue) IsTaskInDequeueHandoff(taskID string) bool {
+	if tq == nil || taskID == "" {
+		return false
+	}
+	tq.mutex.RLock()
+	defer tq.mutex.RUnlock()
+	return tq.dequeuedTaskID == taskID
+}
+
+// FinishDequeueHandoff clears the marker once the dequeued task is visible to
+// the runtime. Clearing after runtime publication keeps control failures
+// race-free: they see either the marker or the runtime task.
+func (tq *TaskQueue) FinishDequeueHandoff(taskID string) {
+	if tq == nil {
+		return
+	}
+	tq.mutex.Lock()
+	defer tq.mutex.Unlock()
+	if tq.dequeuedTaskID == taskID {
+		tq.dequeuedTaskID = ""
+	}
 }
 
 // Append 将任务添加到队列末尾

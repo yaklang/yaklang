@@ -282,24 +282,9 @@ func (r *ReAct) HandleSyncTypeCancelTaskEvent(event *ypb.AIInputEvent) error {
 
 func (r *ReAct) HandleSyncTypeReactJumpQueueEvent(event *ypb.AIInputEvent) error {
 	// 插队任务：将指定 task_id 的任务移动到队列最前面，并取消当前任务
-	var targetTaskId string
-
-	// 从 SyncJsonInput 中解析 task_id
-	if event.SyncJsonInput != "" {
-		var params map[string]interface{}
-		if err := json.Unmarshal([]byte(event.SyncJsonInput), &params); err != nil {
-			r.EmitError("failed to parse jump queue parameters: %v", err)
-			return nil
-		}
-
-		if taskId, ok := params["task_id"].(string); ok && taskId != "" {
-			targetTaskId = taskId
-		} else {
-			r.EmitError("task_id is required for jump queue operation")
-			return nil
-		}
-	} else {
-		r.EmitError("SyncJsonInput is required for jump queue operation")
+	targetTaskId, err := parseQueueControlTaskID(event)
+	if err != nil {
+		r.emitQueueControlFailure(event, err, QueueControlErrorInvalidRequest)
 		return nil
 	}
 
@@ -308,7 +293,8 @@ func (r *ReAct) HandleSyncTypeReactJumpQueueEvent(event *ypb.AIInputEvent) error
 	// 尝试将指定任务移动到队列最前面
 	taskMoved := r.taskQueue.MoveTaskToFirst(targetTaskId)
 	if !taskMoved {
-		r.EmitError("task %s not found in queue, cannot jump queue", targetTaskId)
+		code, failure := r.queueControlTargetFailure("jump it to the front", targetTaskId)
+		r.emitQueueControlFailure(event, failure, code)
 		return nil
 	}
 
@@ -398,26 +384,63 @@ func (r *ReAct) HandleSyncTypeReactCancelCurrentTaskEvent(event *ypb.AIInputEven
 	return nil
 }
 
+// parseQueueControlTaskID extracts the required target task_id from a queue
+// control request.
+func parseQueueControlTaskID(event *ypb.AIInputEvent) (string, error) {
+	if event.SyncJsonInput == "" {
+		return "", errors.New("SyncJsonInput is required for queue control operation")
+	}
+	var params map[string]interface{}
+	if err := json.Unmarshal([]byte(event.SyncJsonInput), &params); err != nil {
+		return "", fmt.Errorf("failed to parse queue control parameters: %v", err)
+	}
+	taskID, _ := params["task_id"].(string)
+	if taskID == "" {
+		return "", errors.New("task_id is required for queue control operation")
+	}
+	return taskID, nil
+}
+
+// findQueueControlRuntimeTask reports whether the target already left the queue
+// and is owned by the runtime. Queue controls must answer on the command's sync
+// ID either way; the client needs to distinguish a consumed message from an
+// unknown identifier.
+func (r *ReAct) findQueueControlRuntimeTask(taskID string) aicommon.AIStatefulTask {
+	for _, task := range r.GetRuntimeTasks() {
+		if task != nil && task.GetId() == taskID {
+			return task
+		}
+	}
+	return nil
+}
+
+func (r *ReAct) queueControlTargetFailure(operation, taskID string) (string, error) {
+	if r.taskQueue.IsTaskInDequeueHandoff(taskID) {
+		return QueueControlErrorTaskAlreadyConsumed, fmt.Errorf("task %s is already running; cannot %s", taskID, operation)
+	}
+	if task := r.findQueueControlRuntimeTask(taskID); task != nil {
+		return QueueControlErrorTaskAlreadyConsumed, fmt.Errorf("task %s is already running; cannot %s", taskID, operation)
+	}
+	return QueueControlErrorTaskNotFound, fmt.Errorf("task %s is not in the queue; cannot %s", taskID, operation)
+}
+
+// emitQueueControlFailure answers a lost queue control on its own sync ID and
+// carries the authoritative queue snapshot, so the client can clear a stale
+// row and report the real outcome instead of timing out.
+func (r *ReAct) emitQueueControlFailure(event *ypb.AIInputEvent, err error, code string) {
+	payload := r.GetQueueInfo()
+	payload["success"] = false
+	payload["error"] = err.Error()
+	payload["error_code"] = code
+	log.Warnf("queue control failed: %v (code=%s)", err, code)
+	_, _ = r.EmitSyncEvent(SYNC_TYPE_QUEUE_INFO, payload, event.SyncID)
+}
+
 func (r *ReAct) HandleSyncTypeReactRemoveTaskEvent(event *ypb.AIInputEvent) error {
 	// 移除任务：从队列中移除指定 task_id 的任务
-	var targetTaskId string
-
-	// 从 SyncJsonInput 中解析 task_id
-	if event.SyncJsonInput != "" {
-		var params map[string]interface{}
-		if err := json.Unmarshal([]byte(event.SyncJsonInput), &params); err != nil {
-			r.EmitError("failed to parse remove task parameters: %v", err)
-			return nil
-		}
-
-		if taskId, ok := params["task_id"].(string); ok && taskId != "" {
-			targetTaskId = taskId
-		} else {
-			r.EmitError("task_id is required for remove task operation")
-			return nil
-		}
-	} else {
-		r.EmitError("SyncJsonInput is required for remove task operation")
+	targetTaskId, err := parseQueueControlTaskID(event)
+	if err != nil {
+		r.emitQueueControlFailure(event, err, QueueControlErrorInvalidRequest)
 		return nil
 	}
 
@@ -426,7 +449,8 @@ func (r *ReAct) HandleSyncTypeReactRemoveTaskEvent(event *ypb.AIInputEvent) erro
 	// 尝试从队列中移除指定任务
 	taskRemoved := r.taskQueue.RemoveTask(targetTaskId)
 	if !taskRemoved {
-		r.EmitError("task %s not found in queue, cannot remove", targetTaskId)
+		code, failure := r.queueControlTargetFailure("remove it", targetTaskId)
+		r.emitQueueControlFailure(event, failure, code)
 		return nil
 	}
 

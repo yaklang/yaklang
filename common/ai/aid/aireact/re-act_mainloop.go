@@ -124,6 +124,9 @@ func (r *ReAct) processReActFromQueue() {
 	}
 
 	r.AddRuntimeTask(nextTask)
+	// RuntimeTasks now owns the task, so a queue control that failed to find it
+	// in the queue can classify it as consumed without the hand-off marker.
+	r.taskQueue.FinishDequeueHandoff(nextTask.GetId())
 	r.setCurrentTask(nextTask)
 	r.persistTaskUserInput(nextTask)
 	nextTask.SetStatus(aicommon.AITaskState_Processing)
