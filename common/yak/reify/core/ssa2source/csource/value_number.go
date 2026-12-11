@@ -100,7 +100,9 @@ type valueOccurrence struct {
 // place. A group in several blocks is computed once in the nearest common
 // dominator, which must not itself contain an occurrence.
 func (e *ssaEmitter) planValueNumbering() {
-	e.aliasIDs = make(map[int64]int64)
+	if e.aliasIDs == nil {
+		e.aliasIDs = make(map[int64]int64)
+	}
 	e.hoistedIDs = make(map[int64]bool)
 	e.hoisted = make(map[int64][]*ssa.Value)
 	e.dedupPairs = 0
@@ -352,11 +354,37 @@ func (e *ssaEmitter) aliasText(value ssa.Value) (string, bool) {
 	if value == nil {
 		return "", false
 	}
-	anchor, ok := e.aliasIDs[value.GetId()]
-	if !ok {
+	id := value.GetId()
+	if _, ok := e.aliasIDs[id]; !ok {
 		return "", false
 	}
-	return e.valueName(anchor), true
+	if e.resolving[id] {
+		return "", false
+	}
+	e.resolving[id] = true
+	defer delete(e.resolving, id)
+	anchor := e.resolveAlias(id)
+	if anchor == id {
+		return "", false
+	}
+	if e.named[anchor] {
+		return e.valueName(anchor), true
+	}
+	if _, bound := e.paramNames[anchor]; bound {
+		return e.valueName(anchor), true
+	}
+	if e.valueName(anchor) == "frame" {
+		return "frame", true
+	}
+	anchorValue, ok := e.fn.GetValueById(anchor)
+	if !ok || anchorValue == nil {
+		return "", false
+	}
+	text := e.valueExpression(anchorValue, 0)
+	if text == "" {
+		return "", false
+	}
+	return text, true
 }
 
 // cseEntry is one emitted expression a later statement can reuse.
