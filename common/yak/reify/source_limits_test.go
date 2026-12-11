@@ -95,7 +95,10 @@ func TestSourceCodeOnlyDropsInlineData(t *testing.T) {
 	require.NoError(t, err)
 	defer code.Close()
 	require.Contains(t, code.Source, "data omitted")
-	require.NotContains(t, code.Source, ", 0x")
+	// A byte row of an inline initializer starts with an indented 0xNN,
+	// field. A numeric call argument may also follow a comma, so the check
+	// only rejects the row itself.
+	require.NotRegexp(t, `(?m)^\s+0x[0-9a-fA-F]{2},`, code.Source)
 	// Round-5 G8: the note replaces the declaration. A code-only unit must not
 	// carry the array, only a comment naming its address and size.
 	require.NotContains(t, code.Source, "static uint8_t __reify_data_")
