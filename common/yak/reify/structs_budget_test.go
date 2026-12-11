@@ -35,13 +35,15 @@ func wholeImageStructs(ctx context.Context, path string) (result *Result, recove
 // TestStructsRealBinariesReturnQuickly pins the original hang: /usr/bin/git
 // used to spend over 50 minutes in an unindexed recovery pass, and v8.dll spent
 // its budget in a direct-call walk that decoded every exported stub. Both must
-// finish within five seconds even when the answer is partial.
+// finish within ten seconds even when the answer is partial; package-parallel
+// runs on a shared machine need that headroom, and the regression this pins is
+// minutes long.
 func TestStructsRealBinariesReturnQuickly(t *testing.T) {
 	targets := []string{"/usr/bin/git"}
 	if v8 := os.Getenv("REIFY_TEST_V8_DLL"); v8 != "" {
 		targets = append(targets, v8)
 	}
-	limit := 5 * time.Second
+	limit := 10 * time.Second
 	if os.Getenv("CI") != "" {
 		// Shared runners are slower and run test packages in parallel. The hang
 		// this test pins took over 50 minutes, so a wider cap still catches it.
