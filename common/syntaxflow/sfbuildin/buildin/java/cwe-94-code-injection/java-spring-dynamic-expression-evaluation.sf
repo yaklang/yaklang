@@ -13,7 +13,12 @@ desc(
 - `pathToExpression(dynamicPath)`
 - `evaluateExpression(dynamicExpr)`
 
-它不依赖具体 CVE 或项目名，而是直接识别“方法实参中的运行时参数进入 Spring 表达式求值”的代码模式。
+它不依赖具体 CVE 或项目名，而是直接识别“请求数据进入 Spring 表达式求值”的代码模式。
+
+### 检测方式
+表达式参数必须能回溯到 servlet / Spring MVC 请求参数才告警。方法形参、常量、
+`System.getProperty` 等配置绑定和框架内部构造的表达式不报警——它们是否可控
+取决于调用方，交给人工审计。
 DESC
 	rule_id: "a4a0c7a9-2cbb-4e57-8ea2-78d2e7845f41"
 	solution: <<<SOLUTION
@@ -28,13 +33,18 @@ SOLUTION
 REFERENCE
 )
 
-parseExpression(*<slice(start=1)>?{opcode:param && !have:this} as $dynamicParseExpr);
-pathToExpression(*?{opcode:param && !have:this} as $dynamicPathExpr);
-evaluateExpression(*?{opcode:param && !have:this} as $dynamicEvalExpr);
+// 只有请求数据流入表达式入口才报。方法形参、配置绑定和内部 helper 的字符串
+// 是否可控取决于调用方，属于审计项而不是直接漏洞。
+<include('java-servlet-param')> as $source;
+<include('java-spring-mvc-param')> as $source;
+parseExpression(*<slice(start=1)> as $parseExpr);
+pathToExpression(* as $pathExpr);
+evaluateExpression(* as $evalExpr);
 
-$dynamicParseExpr + $dynamicPathExpr + $dynamicEvalExpr as $risk;
+$parseExpr + $pathExpr + $evalExpr as $exprArgs;
+$exprArgs?{!opcode: const}?{<self> #{until: `* & $source`}-> & $source} as $hit
 
-alert $risk for {
+alert $hit for {
 	title: "Detect Dynamic Spring Expression Evaluation",
 	title_zh: "检测Java动态Spring表达式求值",
 	level: "high",
@@ -65,24 +75,27 @@ desc(
 	lang: java
 	alert_min: 2
 	'file://dynamic-parse.java': <<<CODE
+import javax.servlet.http.HttpServletRequest;
 import org.springframework.expression.ExpressionParser;
 import org.springframework.expression.spel.standard.SpelExpressionParser;
 
 class DynamicParseExpression {
-    Object bad(String expression, Object root) {
+    Object bad(HttpServletRequest request, Object root) {
+        String expression = request.getParameter("expression");
         ExpressionParser parser = new SpelExpressionParser();
         return parser.parseExpression(expression).getValue(root);
     }
 }
 CODE
 	'file://dynamic-path.java': <<<CODE
+import javax.servlet.http.HttpServletRequest;
 import org.springframework.expression.Expression;
 
 class DynamicPatchPathExpression {
     private final Expression spelExpression;
 
-    DynamicPatchPathExpression(String path) {
-        this.spelExpression = pathToExpression(path);
+    DynamicPatchPathExpression(HttpServletRequest request) {
+        this.spelExpression = pathToExpression(request.getParameter("path"));
     }
 
     private Expression pathToExpression(String path) {
@@ -121,6 +134,18 @@ class SafeParseExpression {
     Object safe(Object root) {
         ExpressionParser parser = new SpelExpressionParser();
         return parser.parseExpression("'static'").getValue(root);
+    }
+}
+CODE
+	"safefile://config-expression.java": <<<CODE
+import org.springframework.expression.ExpressionParser;
+import org.springframework.expression.spel.standard.SpelExpressionParser;
+
+class ConfigExpression {
+    // 配置项不是请求数据，是否可控取决于部署方，不按 SpEL 注入上报。
+    Object safe(Object root) {
+        ExpressionParser parser = new SpelExpressionParser();
+        return parser.parseExpression(System.getProperty("app.expression")).getValue(root);
     }
 }
 CODE
