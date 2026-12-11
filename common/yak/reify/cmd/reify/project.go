@@ -384,7 +384,7 @@ func runSaveSSA(args []string) error {
 	started := time.Now()
 	var result *reify.SaveResult
 	if *all {
-		result, err = project.SaveSSA(context.Background(), handle.Binary().SourcePath, name, options...)
+		result, err = handle.SaveSSAAll(context.Background(), name, options...)
 		if err == nil {
 			err = handle.RecordSSADBLink(context.Background(), "unit:program", result.ProgramName, "ssair")
 		}
