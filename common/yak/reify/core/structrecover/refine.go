@@ -5,7 +5,7 @@ import "sort"
 // refine applies the probabilistic/constraint pass. It folds runs of equally
 // spaced accesses into array fields, links pointer fields to the aggregate they
 // address, and marks overlapping layouts as unions.
-func refine(structs []*Struct, pointerSize int64) {
+func refine(structs []*Struct, pointerSize int64, stop func() bool) {
 	byMember := make(map[int64]*Struct)
 	for _, candidate := range structs {
 		for _, member := range candidate.Members {
@@ -13,6 +13,9 @@ func refine(structs []*Struct, pointerSize int64) {
 		}
 	}
 	for _, candidate := range structs {
+		if stop != nil && stop() {
+			return
+		}
 		// A C++ class instance is an object, not an array base. Its sparse
 		// offsets come from different methods, so a stride found across them
 		// is a coincidence.
@@ -35,7 +38,7 @@ func refine(structs []*Struct, pointerSize int64) {
 			if candidate.inductionStride > 0 {
 				candidate.Fields, elemStride = trimUnrolledInduction(candidate.Fields, candidate.inductionStride, pointerSize)
 			}
-			candidate.Fields = trimArrayBase(candidate.Fields, pointerSize)
+			candidate.Fields = trimArrayBase(candidate.Fields, pointerSize, stop)
 		}
 		if !hasVector {
 			candidate.Fields = splitOverlaps(candidate.Fields)
@@ -298,7 +301,7 @@ func trimUnrolledInduction(fields []Field, stride, pointerSize int64) ([]Field, 
 // share a prefix; keeping the element prefix removes the later elements from
 // the element type. A stride below three pointers is too small to distinguish
 // an array element from a normal member.
-func trimArrayBase(fields []Field, pointerSize int64) []Field {
+func trimArrayBase(fields []Field, pointerSize int64, stop func() bool) []Field {
 	if len(fields) < 3 || pointerSize <= 0 {
 		return fields
 	}
@@ -338,9 +341,14 @@ func trimArrayBase(fields []Field, pointerSize int64) []Field {
 	// strideState holds repeat count (>0) or -1 when any matching pair has a
 	// different field size (which invalidates that stride).
 	strideState := make(map[int64]int)
+	steps := 0
 	for i := 0; i < len(entries); i++ {
 		base := entries[i]
 		for j := i + 1; j < len(entries); j++ {
+			steps++
+			if steps&255 == 0 && stop != nil && stop() {
+				return fields
+			}
 			stride := entries[j].offset - base.offset
 			if stride < minStride {
 				continue

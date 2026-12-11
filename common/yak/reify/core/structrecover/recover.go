@@ -666,6 +666,21 @@ func (r *recovery) applyAllocSizes(layouts []*Struct) {
 	}
 }
 
+// stopped reports whether the run must stop. Pure helpers call it between
+// chunks, so a canceled context does not wait for a whole refinement pass.
+func (r *recovery) stopped() bool {
+	if r.stopErr != nil {
+		return true
+	}
+	if r.ctx != nil {
+		if err := r.ctx.Err(); err != nil {
+			r.stopErr = err
+			return true
+		}
+	}
+	return false
+}
+
 // tick advances the shared work counter. It stops at a context cancellation
 // or the op budget so a bounded run finishes instead of scanning a whole image.
 func (r *recovery) tick() bool {
@@ -3720,7 +3735,7 @@ func (r *recovery) build() []*Struct {
 		}
 		result = append(result, candidate)
 	}
-	refine(result, r.options.PointerSize)
+	refine(result, r.options.PointerSize, r.stopped)
 	sort.SliceStable(result, func(i, j int) bool {
 		if result[i].Score != result[j].Score {
 			return result[i].Score > result[j].Score

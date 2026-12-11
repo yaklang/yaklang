@@ -33,7 +33,7 @@ func TestRefineKeepsVectorWords(t *testing.T) {
 		{Offset: 16, Size: 8, Kind: KindInt, vector: true},
 		{Offset: 24, Size: 8, Kind: KindInt, vector: true},
 	}}
-	refine([]*Struct{layout}, 8)
+	refine([]*Struct{layout}, 8, nil)
 	if len(layout.Fields) != 4 {
 		t.Fatalf("vector words folded: %+v", layout.Fields)
 	}
@@ -51,7 +51,7 @@ func TestScalarRunStillFoldsIntoArray(t *testing.T) {
 		{Offset: 16, Size: 8, Kind: KindInt},
 		{Offset: 24, Size: 8, Kind: KindInt},
 	}}
-	refine([]*Struct{layout}, 8)
+	refine([]*Struct{layout}, 8, nil)
 	if len(layout.Fields) != 1 || layout.Fields[0].Kind != KindArray {
 		t.Fatalf("scalar run = %+v, want one array", layout.Fields)
 	}
