@@ -62,7 +62,7 @@ func TestELFSymbolsFromSystemBinary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	image, _, _, _, _, err := inspectELF(reader)
+	image, _, _, _, _, err := inspectELF(reader, core.LoadOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -133,7 +133,7 @@ func TestSystemELFWithoutOSABIReportsLinux(t *testing.T) {
 			file.Close()
 			t.Fatal(err)
 		}
-		_, target, _, _, _, err := inspectELF(reader)
+		_, target, _, _, _, err := inspectELF(reader, core.LoadOptions{})
 		file.Close()
 		if err != nil {
 			t.Fatalf("%s: %v", path, err)

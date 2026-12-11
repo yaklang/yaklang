@@ -26,7 +26,7 @@ func (Loader) Description() string      { return core.FormatDescription(core.For
 func (Loader) Match(prefix []byte) bool { return core.CheckFormat(prefix) == core.FormatELF }
 
 func (Loader) Check(r *core.ByteReader) (*core.CheckResult, error) {
-	image, target, _, diagnostics, _, err := inspectELF(r)
+	image, target, _, diagnostics, _, err := inspectELF(r, core.LoadOptions{})
 	if err != nil {
 		return nil, err
 	}
@@ -34,7 +34,15 @@ func (Loader) Check(r *core.ByteReader) (*core.CheckResult, error) {
 }
 
 func (Loader) Load(ctx context.Context, r *core.ByteReader) (*core.Artifact, error) {
-	image, target, hints, diagnostics, debug, err := inspectELF(r)
+	return Loader{}.LoadProfile(ctx, r, core.LoadOptions{})
+}
+
+// LoadProfile opens the image with the requested parse depth. A lite profile
+// keeps the headers, sections and boundary hints but skips the symbol table,
+// relocation sections and DWARF, which is where a large stripped Go image
+// spends most of its open time.
+func (Loader) LoadProfile(ctx context.Context, r *core.ByteReader, options core.LoadOptions) (*core.Artifact, error) {
+	image, target, hints, diagnostics, debug, err := inspectELF(r, options)
 	if err != nil {
 		return nil, err
 	}
@@ -47,7 +55,7 @@ func (Loader) Load(ctx context.Context, r *core.ByteReader) (*core.Artifact, err
 	return artifact, nil
 }
 
-func inspectELF(reader *core.ByteReader) (*core.Image, core.Target, *core.BoundaryHints, []core.Diagnostic, *dwarf.Data, error) {
+func inspectELF(reader *core.ByteReader, options core.LoadOptions) (*core.Image, core.Target, *core.BoundaryHints, []core.Diagnostic, *dwarf.Data, error) {
 	file, err := elf.NewFile(reader)
 	if err != nil {
 		return nil, core.Target{}, nil, nil, nil, err
@@ -133,15 +141,26 @@ func inspectELF(reader *core.ByteReader) (*core.Image, core.Target, *core.Bounda
 	}
 	// A relocatable symbol value is relative to its section, so the loader adds
 	// the section base that the layout above assigned.
-	relocations := relativeRelocations(file)
-	descriptors := ppc64Descriptors(file, relocations, sectionBases)
-	parseELFSymbols(file, image, sectionBases, file.Type == elf.ET_REL, descriptors)
-	hints := parseELFHints(file, image, sectionBases)
-	// A PowerPC ELFv1 call reaches the function descriptor; the symbol lookup needs
-	// the code address it holds.
-	hints.OpdDescriptors = descriptors
+	var relocations []core.Relocation
+	var descriptors map[uint64]uint64
+	if !options.SkipRelocations {
+		relocations = relativeRelocations(file)
+	}
+	if !options.SkipSymbols {
+		if !options.SkipRelocations {
+			descriptors = ppc64Descriptors(file, relocations, sectionBases)
+		}
+		parseELFSymbols(file, image, sectionBases, file.Type == elf.ET_REL, descriptors)
+	}
+	var hints *core.BoundaryHints
+	if !options.SkipHints {
+		hints = parseELFHints(file, image, sectionBases)
+		// A PowerPC ELFv1 call reaches the function descriptor; the symbol lookup needs
+		// the code address it holds.
+		hints.OpdDescriptors = descriptors
+	}
 	image.Relocations = relocations
-	if file.Type == elf.ET_REL {
+	if file.Type == elf.ET_REL && !options.SkipRelocations {
 		// A relocatable object leaves a call displacement zero and names the callee
 		// only in the relocation. Recording the symbol here is what keeps a call
 		// from resolving to the next instruction of the same section.
@@ -149,7 +168,10 @@ func inspectELF(reader *core.ByteReader) (*core.Image, core.Target, *core.Bounda
 	}
 	// Debug information is optional. A stripped image or one built without -g
 	// has no .debug_info, so the error is not a load failure.
-	debug, _ := file.DWARF()
+	var debug *dwarf.Data
+	if !options.SkipDebug {
+		debug, _ = file.DWARF()
+	}
 	return image, target, hints, nil, debug, nil
 }
 

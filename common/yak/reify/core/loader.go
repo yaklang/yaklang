@@ -34,3 +34,22 @@ type Loader interface {
 	Check(*ByteReader) (*CheckResult, error)
 	Load(context.Context, *ByteReader) (*Artifact, error)
 }
+
+// LoadOptions selects how much a loader parses. The zero value is the full
+// profile: symbols, relocations, boundary hints and debug information.
+// A caller that only needs the container header and the section map asks for
+// the lite profile; an image is then opened without reading .symtab, .rela.*
+// or DWARF.
+type LoadOptions struct {
+	SkipSymbols     bool
+	SkipRelocations bool
+	SkipHints       bool
+	SkipDebug       bool
+	SkipLanguage    bool
+}
+
+// ProfileLoader is a loader that accepts LoadOptions. A loader that does not
+// implement it is always called through Load.
+type ProfileLoader interface {
+	LoadProfile(context.Context, *ByteReader, LoadOptions) (*Artifact, error)
+}
