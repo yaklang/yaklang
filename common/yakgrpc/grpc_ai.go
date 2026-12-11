@@ -17,6 +17,7 @@ import (
 	"github.com/yaklang/yaklang/common/ai/aispec"
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/utils/lowhttp"
+	"github.com/yaklang/yaklang/common/yakgrpc/yakit"
 	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
 	"google.golang.org/protobuf/proto"
 )
@@ -58,6 +59,12 @@ func (s *Server) ListAiModel(ctx context.Context, req *ypb.ListAiModelRequest) (
 	rsp := &ypb.ListAiModelResponse{}
 	for _, model := range models {
 		rsp.ModelName = append(rsp.ModelName, model.Id)
+	}
+	if req.GetIncludeCapabilities() && len(rsp.ModelName) != 0 {
+		items, err := yakit.ListAIModelVision(s.GetProfileDatabase(), config, rsp.ModelName)
+		if err == nil {
+			rsp.Models = items
+		}
 	}
 	return rsp, nil
 }

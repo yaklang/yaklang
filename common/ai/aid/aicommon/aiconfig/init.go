@@ -60,8 +60,8 @@ func EnsureConfigLoaded() {
 		source = "built-in defaults"
 	}
 
-	ensureTierModelConfigsAvailable(cfg)                        // ensure config base avail model
-	if _, err := yakit.SetAIGlobalConfig(db, cfg); err != nil { // set it to database
+	ensureTierModelConfigsAvailable(cfg)
+	if _, err := yakit.SaveStartupAIGlobalConfig(db, cfg); err != nil {
 		log.Warnf("failed to persist ai global config from %s: %v", source, err)
 	}
 	if err := yakit.ApplyAIGlobalConfig(db, cfg); err != nil { // set to consts

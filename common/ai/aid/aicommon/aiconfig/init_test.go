@@ -9,6 +9,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/yaklang/yaklang/common/consts"
+	"github.com/yaklang/yaklang/common/schema"
 	"github.com/yaklang/yaklang/common/utils/configtest"
 	"github.com/yaklang/yaklang/common/yakgrpc/yakit"
 	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
@@ -225,12 +226,19 @@ func TestEnsureConfigLoaded_NoConfig_LoadsDefaults(t *testing.T) {
 	assert.NotEmpty(t, cfg.LightweightConfigs)
 	assert.NotEmpty(t, cfg.VisionConfigs)
 
-	dbCfg, err := yakit.GetAIGlobalConfig(consts.GetGormProfileDatabase())
+	db := consts.GetGormProfileDatabase()
+	dbCfg, err := yakit.GetAIGlobalConfig(db)
 	require.NoError(t, err)
 	require.NotNil(t, dbCfg)
 	assert.True(t, dbCfg.Enabled)
+	require.True(t, dbCfg.GetIntelligentModels()[0].GetSupportsImageInput())
 
-	providers, err := yakit.ListAIProviders(consts.GetGormProfileDatabase())
+	var visionRecords int64
+	require.NoError(t, db.Unscoped().Model(&schema.GeneralStorage{}).
+		Where("key LIKE ?", `"ai-model-vision:%`).Count(&visionRecords).Error)
+	require.Zero(t, visionRecords, "startup must not write independent vision records")
+
+	providers, err := yakit.ListAIProviders(db)
 	require.NoError(t, err)
 	assert.NotEmpty(t, providers)
 	assert.Equal(t, "aibalance", providers[0].GetConfig().GetType())

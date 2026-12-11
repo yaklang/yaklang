@@ -7,6 +7,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"github.com/yaklang/gorm"
+	"github.com/yaklang/yaklang/common/ai/aispec"
 	"github.com/yaklang/yaklang/common/consts"
 	"github.com/yaklang/yaklang/common/schema"
 	"github.com/yaklang/yaklang/common/utils"
@@ -633,4 +634,66 @@ func TestSetAIGlobalConfigPreservesVisionCapabilitiesForLegacyClient(t *testing.
 	require.NoError(t, err)
 	assert.Nil(t, saved.IntelligentModels[0].SupportsImageInput)
 	assert.Nil(t, saved.IntelligentModels[0].SupportsImageToolCalling)
+}
+
+func TestListAIModelVisionUsesBuiltinCapabilitiesForUnselectedModels(t *testing.T) {
+	db := setupAIGlobalConfigTestDB(t)
+	connection := &aispec.AIConfig{Type: "aibalance", BaseURL: "https://" + aiProviderDefaultDomain + "/v1"}
+	names := []string{"memfit-light-free", "memfit-standard-free", "memfit-vision-free", "unknown"}
+	items, err := ListAIModelVision(db, connection, names)
+	require.NoError(t, err)
+	require.Len(t, items, len(names))
+	for _, item := range items[:2] {
+		require.Equal(t, proto.Bool(true), item.SupportsImageInput)
+		require.Equal(t, proto.Bool(true), item.SupportsImageToolCalling)
+	}
+	require.Equal(t, proto.Bool(true), items[2].SupportsImageInput)
+	require.Nil(t, items[2].SupportsImageToolCalling)
+	require.Nil(t, items[3].SupportsImageInput)
+
+	connection.BaseURL = "https://other.example.test/v1"
+	items, err = ListAIModelVision(db, connection, names)
+	require.NoError(t, err)
+	for _, item := range items {
+		require.Nil(t, item.SupportsImageInput)
+		require.Nil(t, item.SupportsImageToolCalling)
+	}
+}
+
+func TestSetAIGlobalConfigDoesNotRecordInferredBuiltinVision(t *testing.T) {
+	db := setupAIGlobalConfigTestDB(t)
+	provider := DefaultAIBalanceProviderConfig()
+	cfg := &ypb.AIGlobalConfig{IntelligentModels: []*ypb.AIModelConfig{
+		{ModelName: "memfit-standard-free", Provider: provider},
+	}}
+	saved, err := SetAIGlobalConfig(db, cfg)
+	require.NoError(t, err)
+	require.True(t, saved.GetIntelligentModels()[0].GetSupportsImageInput())
+	require.True(t, saved.GetIntelligentModels()[0].GetSupportsImageToolCalling())
+	_, err = GetKeyModel(db, modelVisionConnectionKey(provider))
+	require.ErrorIs(t, err, gorm.ErrRecordNotFound)
+
+	saved, err = GetAIGlobalConfig(db)
+	require.NoError(t, err)
+	saved.NetworkDebug = true
+	_, err = SetAIGlobalConfig(db, saved)
+	require.NoError(t, err)
+	_, err = GetKeyModel(db, modelVisionConnectionKey(provider))
+	require.ErrorIs(t, err, gorm.ErrRecordNotFound, "saving unrelated settings must not create a vision record from defaults")
+
+	model := saved.GetIntelligentModels()[0]
+	model.SupportsImageInput = proto.Bool(false)
+	_, err = SetAIGlobalConfig(db, saved)
+	require.NoError(t, err)
+	history, err := readModelVision(db, modelVisionConnectionKey(provider))
+	require.NoError(t, err)
+	require.Equal(t, proto.Bool(false), history[model.GetModelName()].ImageInput)
+
+	model.SupportsImageInput = proto.Bool(true)
+	model.SupportsImageToolCalling = proto.Bool(true)
+	_, err = SetAIGlobalConfig(db, saved)
+	require.NoError(t, err)
+	history, err = readModelVision(db, modelVisionConnectionKey(provider))
+	require.NoError(t, err)
+	require.Equal(t, proto.Bool(true), history[model.GetModelName()].ImageInput, "a new probe may confirm the built-in capability again")
 }
