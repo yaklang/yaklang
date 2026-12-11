@@ -38,7 +38,9 @@ var (
 
 func SetLanguage(lang ssaconfig.Language, build ...ssa.CreateBuilder) {
 	if len(build) > 0 {
-		ssaapi.LanguageBuilderCreater[lang] = build[0]
+		ssaapi.LanguageBuilderCreater[lang] = []ssaapi.LanguageBuilder{
+			{Kind: ssaapi.LanguageKindSource, Builder: build[0]},
+		}
 	}
 	languageOption = ssaapi.WithLanguage(lang)
 	language = lang

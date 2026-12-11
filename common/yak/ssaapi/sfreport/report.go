@@ -51,6 +51,10 @@ type Report struct {
 
 	ProgramName string             `json:"program_name"`
 	ProgramLang ssaconfig.Language `json:"program_lang"`
+	// Coverage records how much of each input produced a program.
+	// An input whose member failed is partial: the members that converted are
+	// still scanned, and the failed count and reasons say what was left out.
+	Coverage []ssaconfig.InputCoverage `json:"coverage,omitempty"`
 	// fileCountDerived and lineCountDerived mark counts computed from the
 	// accumulated File list because no scan snapshot supplied them. They do
 	// not override counts that came from a scan result.
@@ -136,6 +140,23 @@ func (r *Report) SetProgramName(programName string) {
 
 func (r *Report) SetProgramLang(lang ssaconfig.Language) {
 	r.ProgramLang = lang
+}
+
+// SetCoverage stores the per-input coverage in the report
+// metadata so a reader of the exported document can tell a complete input
+// from a partially read one.
+func (r *Report) SetCoverage(coverage []ssaconfig.InputCoverage) {
+	if r == nil {
+		return
+	}
+	r.mu.Lock()
+	r.Coverage = append([]ssaconfig.InputCoverage(nil), coverage...)
+	r.dirty = true
+	flush := r.writer != nil && r.shouldFlushLocked()
+	r.mu.Unlock()
+	if flush {
+		r.flusherFor().submit(r.writeJSONSnapshot)
+	}
 }
 
 func (r *Report) SetDescription(description string) {

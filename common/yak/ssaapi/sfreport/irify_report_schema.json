@@ -38,6 +38,13 @@
             "type": "string",
             "description": "被分析程序的主要编程语言。"
         },
+        "coverage": {
+            "type": "array",
+            "description": "每个编译输入的覆盖情况。源码目录、归档或可执行文件各一项；partial 为 true 表示只扫描了部分成员。",
+            "items": {
+                "$ref": "#/$defs/coverage"
+            }
+        },
         "description": {
             "type": "string",
             "description": "关于本次扫描或程序的描述信息。"
@@ -88,6 +95,51 @@
         }
     },
     "$defs": {
+        "coverage": {
+            "type": "object",
+            "description": "一个编译输入的覆盖记录。scanned 为成功读取并参与扫描的成员数，excluded 为主动排除的成员数（如 module-info），failed 为未能产出可扫描源码的成员数。",
+            "required": [
+                "input",
+                "language",
+                "scanned",
+                "excluded",
+                "failed",
+                "partial"
+            ],
+            "properties": {
+                "input": {
+                    "type": "string",
+                    "description": "被扫描的输入路径（源码目录、归档或可执行文件）。"
+                },
+                "language": {
+                    "type": "string",
+                    "description": "处理该输入的语言或前端（例如 java、jar、binary）。"
+                },
+                "scanned": {
+                    "type": "integer",
+                    "description": "成功转换（含降级）并参与扫描的成员数；只返回 fallback 注释的成员不计入。"
+                },
+                "excluded": {
+                    "type": "integer",
+                    "description": "主动排除、不属于失败范围的成员数。"
+                },
+                "failed": {
+                    "type": "integer",
+                    "description": "未能产出可扫描源码、因而未参与扫描的成员数（读取/转换失败或只有 fallback 注释）。"
+                },
+                "reasons": {
+                    "type": "array",
+                    "description": "失败成员及降级成员的说明，便于定位遗漏或降级内容。",
+                    "items": {
+                        "type": "string"
+                    }
+                },
+                "partial": {
+                    "type": "boolean",
+                    "description": "为 true 表示该输入有失败或降级成员，只完成了部分覆盖；成功成员的结果仍然保留在报告中。"
+                }
+            }
+        },
         "rule": {
             "type": "object",
             "description": "定义一个扫描规则。",

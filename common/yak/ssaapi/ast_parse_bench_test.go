@@ -70,7 +70,10 @@ func TestFrontendParseASTSmoke(t *testing.T) {
 			}
 		})
 	}
-	for language := range ssaapi.LanguageBuilderCreater {
+	// Only source frontends parse source text; a language registered solely as a
+	// binary form (jar, binary) has no AST fixture to cover.
+	for _, frontend := range ssaapi.LanguageFrontends(ssaapi.LanguageKindSource) {
+		language := ssaconfig.CanonicalLanguage(frontend.Language)
 		require.True(t, covered[language], "missing AST fixture for %s", language)
 	}
 	t.Run("legacy_js", func(t *testing.T) {

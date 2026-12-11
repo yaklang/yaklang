@@ -13,7 +13,7 @@ import (
 // through it, mirroring how the engine drives partition + dependencies.
 func buildPlanForLanguage(t *testing.T, lang ssaconfig.Language, fs filesys_interface.FileSystem, files []string) *UnitPlan {
 	t.Helper()
-	create, ok := LanguageBuilderCreater[lang]
+	create, ok := BuilderCreatorFor(lang)
 	require.True(t, ok, "no builder registered for language %v", lang)
 	return buildCompileUnitPlan(create(), lang, fs, files)
 }
