@@ -1,6 +1,7 @@
 package lowir2ssa
 
 import (
+	"context"
 	"strings"
 
 	"github.com/yaklang/yaklang/common/yak/reify/core"
@@ -41,8 +42,8 @@ func (c *converter) planMergePhis(function core.Function) {
 	}
 	c.predsOf = preds
 	entry := function.Blocks[0].ID
-	c.idom = dominators(entry, preds, succs)
-	frontier := dominanceFrontier(preds, c.idom)
+	c.idom = dominators(c.ctx, entry, preds, succs)
+	frontier := dominanceFrontier(c.ctx, preds, c.idom)
 	defs := make(map[string][]core.BlockID)
 	// order keeps the registers in the order the function first writes them, which
 	// fixes phi identifiers without sorting on every walk.
@@ -83,6 +84,9 @@ func (c *converter) insertMergePhi(key string, defs []core.BlockID, frontier map
 	inserted := make(map[core.BlockID]bool)
 	work := append([]core.BlockID(nil), defs...)
 	for len(work) > 0 {
+		if c.ctx.Err() != nil {
+			return
+		}
 		blockID := work[0]
 		work = work[1:]
 		for _, join := range frontier[blockID] {
@@ -273,7 +277,7 @@ func appendUniqueBlock(list []core.BlockID, value core.BlockID) []core.BlockID {
 
 // dominators computes the immediate dominator of every reachable block with the
 // iterative algorithm, which only needs a reverse postorder.
-func dominators(entry core.BlockID, preds, succs map[core.BlockID][]core.BlockID) map[core.BlockID]core.BlockID {
+func dominators(ctx context.Context, entry core.BlockID, preds, succs map[core.BlockID][]core.BlockID) map[core.BlockID]core.BlockID {
 	order := reversePostorder(entry, succs)
 	position := make(map[core.BlockID]int, len(order))
 	for index, id := range order {
@@ -303,6 +307,9 @@ func dominators(entry core.BlockID, preds, succs map[core.BlockID][]core.BlockID
 	for changed {
 		changed = false
 		for _, id := range order {
+			if ctx.Err() != nil {
+				return nil
+			}
 			if id == entry {
 				continue
 			}
@@ -355,9 +362,12 @@ func reversePostorder(entry core.BlockID, succs map[core.BlockID][]core.BlockID)
 
 // dominanceFrontier returns, for every block, the join points its definitions
 // reach.
-func dominanceFrontier(preds map[core.BlockID][]core.BlockID, idom map[core.BlockID]core.BlockID) map[core.BlockID][]core.BlockID {
+func dominanceFrontier(ctx context.Context, preds map[core.BlockID][]core.BlockID, idom map[core.BlockID]core.BlockID) map[core.BlockID][]core.BlockID {
 	frontier := make(map[core.BlockID][]core.BlockID)
 	for id, blockPreds := range preds {
+		if ctx.Err() != nil {
+			return nil
+		}
 		if len(blockPreds) < 2 {
 			continue
 		}

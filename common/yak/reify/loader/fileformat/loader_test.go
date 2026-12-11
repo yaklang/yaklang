@@ -199,6 +199,10 @@ func TestFormatLoaderEntryPointsAndZeroFill(t *testing.T) {
 	if entry, present := elfArtifact.Image.EntryPoint(); !present || entry != 0x400000 {
 		t.Fatal("ELF entry point lost")
 	}
+	if !elfArtifact.Image.Sections[0].Alloc || elfArtifact.Image.Sections[2].Alloc {
+		t.Fatalf("ELF allocation flags: .text alloc=%v .shstrtab alloc=%v",
+			elfArtifact.Image.Sections[0].Alloc, elfArtifact.Image.Sections[2].Alloc)
+	}
 	if section := elfArtifact.Image.Sections[1]; section.FileSize != 0 || section.MemorySize != 0x1000 {
 		t.Fatalf("ELF NOBITS treated as file data: %+v", section)
 	}
@@ -295,5 +299,121 @@ func TestFormatLoaderMatch(t *testing.T) {
 		if got := tc.loader.Match(tc.prefix); got != tc.want {
 			t.Fatalf("%s.Match(%x) = %v, want %v", tc.loader.Name(), tc.prefix, got, tc.want)
 		}
+	}
+}
+
+// elf64LinuxNoteFixture is elf64Fixture with a GNU ABI-tag note and no OSABI
+// value. Linux toolchains leave OSABI as ELFOSABI_NONE and record the target OS
+// in the note instead.
+func elf64LinuxNoteFixture(t *testing.T) []byte {
+	t.Helper()
+	raw := make([]byte, 0x280)
+	names := "\x00.text\x00.bss\x00.shstrtab\x00.note.ABI-tag\x00"
+	copy(raw[0x90:], names)
+	var ident [elf.EI_NIDENT]byte
+	copy(ident[:], []byte{0x7f, 'E', 'L', 'F', byte(elf.ELFCLASS64), byte(elf.ELFDATA2LSB), byte(elf.EV_CURRENT)})
+	header := elf.Header64{
+		Ident: ident, Type: uint16(elf.ET_EXEC), Machine: uint16(elf.EM_X86_64), Version: uint32(elf.EV_CURRENT),
+		Entry: 0x400000, Ehsize: 64, Shoff: 0x100, Shentsize: 64, Shnum: 5, Shstrndx: 3,
+	}
+	var buffer bytes.Buffer
+	writeValue(t, &buffer, binary.LittleEndian, header)
+	copy(raw, buffer.Bytes())
+	buffer.Reset()
+	sections := []elf.Section64{
+		{},
+		{Name: uint32(strings.Index(names, ".text")), Type: uint32(elf.SHT_PROGBITS), Flags: uint64(elf.SHF_ALLOC | elf.SHF_EXECINSTR), Addr: 0x400000, Off: 0x80, Size: 4},
+		{Name: uint32(strings.Index(names, ".bss")), Type: uint32(elf.SHT_NOBITS), Flags: uint64(elf.SHF_ALLOC | elf.SHF_WRITE), Addr: 0x401000, Off: 0x280, Size: 0x1000},
+		{Name: uint32(strings.Index(names, ".shstrtab")), Type: uint32(elf.SHT_STRTAB), Off: 0x90, Size: uint64(len(names))},
+		{Name: uint32(strings.Index(names, ".note.ABI-tag")), Type: uint32(elf.SHT_NOTE), Flags: uint64(elf.SHF_ALLOC), Addr: 0x400240, Off: 0x240, Size: 32},
+	}
+	writeValue(t, &buffer, binary.LittleEndian, sections)
+	copy(raw[0x100:], buffer.Bytes())
+	note := make([]byte, 32)
+	binary.LittleEndian.PutUint32(note[0:], 4)  // name size
+	binary.LittleEndian.PutUint32(note[4:], 16) // descriptor size
+	binary.LittleEndian.PutUint32(note[8:], 1)  // NT_GNU_ABI_TAG
+	copy(note[12:], "GNU\x00")
+	binary.LittleEndian.PutUint32(note[16:], 0) // ELF_NOTE_OS_LINUX
+	binary.LittleEndian.PutUint32(note[20:], 4)
+	binary.LittleEndian.PutUint32(note[24:], 4)
+	copy(raw[0x240:], note)
+	return raw
+}
+
+func TestELFNoteABITagIdentifiesLinux(t *testing.T) {
+	artifact, err := loadFixture(t, elfloader.Loader{}, elf64LinuxNoteFixture(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if artifact.Target.ABI != "ELFOSABI_NONE" {
+		t.Fatalf("fixture ABI = %q, want ELFOSABI_NONE", artifact.Target.ABI)
+	}
+	if artifact.Target.OS != core.OSLinux {
+		t.Fatalf("OS = %q, want %q from the GNU ABI-tag note", artifact.Target.OS, core.OSLinux)
+	}
+}
+
+// elf64InterpFixture is a System V ABI shared object with no GNU note. Its only
+// OS marker is PT_INTERP, the path the kernel runs to load the image.
+func elf64InterpFixture(t *testing.T) []byte {
+	t.Helper()
+	raw := make([]byte, 0x280)
+	names := "\x00.text\x00.bss\x00.shstrtab\x00"
+	copy(raw[0x200:], names)
+	interp := "/lib64/ld-linux-x86-64.so.2\x00"
+	copy(raw[0x80:], interp)
+	var ident [elf.EI_NIDENT]byte
+	copy(ident[:], []byte{0x7f, 'E', 'L', 'F', byte(elf.ELFCLASS64), byte(elf.ELFDATA2LSB), byte(elf.EV_CURRENT)})
+	header := elf.Header64{
+		Ident: ident, Type: uint16(elf.ET_DYN), Machine: uint16(elf.EM_X86_64), Version: uint32(elf.EV_CURRENT),
+		Entry: 0x1000, Ehsize: 64, Phoff: 0x40, Phentsize: 56, Phnum: 1,
+		Shoff: 0x100, Shentsize: 64, Shnum: 4, Shstrndx: 3,
+	}
+	var buffer bytes.Buffer
+	writeValue(t, &buffer, binary.LittleEndian, header)
+	copy(raw, buffer.Bytes())
+	buffer.Reset()
+	writeValue(t, &buffer, binary.LittleEndian, elf.Prog64{
+		Type: uint32(elf.PT_INTERP), Flags: uint32(elf.PF_R), Off: 0x80, Vaddr: 0x400080,
+		Filesz: uint64(len(interp)), Memsz: uint64(len(interp)), Align: 1,
+	})
+	copy(raw[0x40:], buffer.Bytes())
+	buffer.Reset()
+	sections := []elf.Section64{
+		{},
+		{Name: uint32(strings.Index(names, ".text")), Type: uint32(elf.SHT_PROGBITS), Flags: uint64(elf.SHF_ALLOC | elf.SHF_EXECINSTR), Addr: 0x4000c0, Off: 0xc0, Size: 4},
+		{Name: uint32(strings.Index(names, ".bss")), Type: uint32(elf.SHT_NOBITS), Flags: uint64(elf.SHF_ALLOC | elf.SHF_WRITE), Addr: 0x401000, Off: 0x280, Size: 0x1000},
+		{Name: uint32(strings.Index(names, ".shstrtab")), Type: uint32(elf.SHT_STRTAB), Off: 0x200, Size: uint64(len(names))},
+	}
+	writeValue(t, &buffer, binary.LittleEndian, sections)
+	copy(raw[0x100:], buffer.Bytes())
+	return raw
+}
+
+// TestFormatLoaderTargetOS covers the OS fact each loader must expose. ELF
+// leaves OSABI at ELFOSABI_NONE, so the note and PT_INTERP fallbacks carry the
+// answer; PE and Mach-O name their OS in the container itself.
+func TestFormatLoaderTargetOS(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		loader core.Loader
+		raw    []byte
+		want   core.OperatingSystem
+	}{
+		{"elf GNU ABI note", elfloader.Loader{}, elf64LinuxNoteFixture(t), core.OSLinux},
+		{"elf PT_INTERP", elfloader.Loader{}, elf64InterpFixture(t), core.OSLinux},
+		{"pe", peloader.Loader{}, peFixture(t, true), core.OSWindows},
+		{"macho", macholoader.Loader{}, macho64Fixture(t), core.OSDarwin},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			artifact, err := loadFixture(t, tc.loader, tc.raw)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if artifact.Target.OS != tc.want {
+				t.Fatalf("OS = %q, want %q", artifact.Target.OS, tc.want)
+			}
+		})
 	}
 }

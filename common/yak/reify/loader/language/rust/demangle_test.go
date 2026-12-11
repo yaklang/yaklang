@@ -66,6 +66,15 @@ func TestIsMangledRequiresRustHashForLegacy(t *testing.T) {
 	if !IsMangled("__RNvCs15kBYyAo9fc_7mycrate3add") {
 		t.Fatal("Mach-O v0 name rejected")
 	}
+	// MSVC run-time names also start with _R. Only the RFC 2603 prefixes are
+	// Rust v0, so _RTC_Initialize must not be reported as an undecoded Rust
+	// symbol on a C++ binary.
+	if IsMangled("_RTC_Initialize") {
+		t.Fatal("MSVC run-time name accepted as Rust")
+	}
+	if IsMangled("_Rxx") {
+		t.Fatal("unknown v0 prefix accepted as Rust")
+	}
 }
 
 func TestExpandPunycode(t *testing.T) {

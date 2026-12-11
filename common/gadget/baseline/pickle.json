@@ -1,0 +1,65 @@
+{
+  "language": "pickle",
+  "source_commit": "149b9aefa7128da5e71f339aa1e5a34d64d7060d",
+  "go_version": "1.22.12",
+  "generated_at": "2026-12-10T09:55:26Z",
+  "cases": [
+    {
+      "name": "CreateOSSystem",
+      "args": {
+        "cmd": "id"
+      },
+      "size": 26,
+      "sha256": "d5542784261507a8025c3088b2d9500a28366bc4673e0a994237d77a7c2dbdc5"
+    },
+    {
+      "name": "CreateNTSystem",
+      "args": {
+        "cmd": "id"
+      },
+      "size": 23,
+      "sha256": "a14eb08dfc8f2dd8c85d14da8796b801d1e279ad4377f3f4bf2fab4564b22dcd"
+    },
+    {
+      "name": "CreateExec",
+      "args": {
+        "code": "import os;os.system('id')"
+      },
+      "size": 50,
+      "sha256": "9b034eb284acce28adf723046978c3e506b2cf93d4af2d310a7b06cc0fdfd318"
+    },
+    {
+      "name": "CreateEval",
+      "args": {
+        "code": "__import__('os').system('id')"
+      },
+      "size": 54,
+      "sha256": "acabc78015cb8117bf321b8fa1add3259181b060c4ad7a2231df2344f4c38612"
+    },
+    {
+      "name": "CreateSubprocessPopen",
+      "args": {
+        "args": [
+          "id",
+          "-a"
+        ]
+      },
+      "size": 40,
+      "sha256": "5c19cb6bc5fd3fcd370acb604cad5ba702d4044284214b7f339e71b205182cbd"
+    },
+    {
+      "name": "custom",
+      "args": {
+        "args": [
+          "a,b",
+          " c ",
+          ""
+        ],
+        "attr": "system",
+        "module": "os"
+      },
+      "size": 37,
+      "sha256": "0838fca3ce3237c11dbf62ade2b8c6171c8969bb48a493ebaf3f0db497951109"
+    }
+  ]
+}

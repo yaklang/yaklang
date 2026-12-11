@@ -219,6 +219,7 @@ func (m *Model) loadRecovered(artifact *core.Artifact, ir *core.LowIR, program *
 	}
 	var entries []*installed
 	byObject := make(map[int64]*CType)
+	usedStructNames := make(map[string]bool)
 	for index, candidate := range result.Structs {
 		if candidate == nil || candidate.Stack || candidate.Union || len(candidate.Fields) == 0 {
 			continue
@@ -226,7 +227,7 @@ func (m *Model) loadRecovered(artifact *core.Artifact, ir *core.LowIR, program *
 		if len(candidate.Fields) < 2 && candidate.Fields[0].Kind != structrecover.KindPointer {
 			continue
 		}
-		name := fmt.Sprintf("recovered_%d", index+1)
+		name := recoveredStructName(candidate, index+1, usedStructNames)
 		typ := &CType{Kind: TypeStruct, Name: name, Size: candidate.Size}
 		entries = append(entries, &installed{
 			candidate:  candidate,
@@ -247,7 +248,7 @@ func (m *Model) loadRecovered(artifact *core.Artifact, ir *core.LowIR, program *
 				)
 			}
 			entry.structDef.Fields = append(entry.structDef.Fields, Field{
-				Name:   fmt.Sprintf("field_%d", field.Offset),
+				Name:   recoveredFieldName(field, typ),
 				Offset: field.Offset,
 				Size:   field.End() - field.Offset,
 				Type:   typ,
@@ -284,6 +285,7 @@ func (m *Model) loadRecovered(artifact *core.Artifact, ir *core.LowIR, program *
 
 func (m *Model) loadRecoveredStack(stack []*structrecover.StackVar, byObject map[int64]*CType, p *platform) {
 	next := 0
+	usedStackNames := make(map[string]bool)
 	for _, variable := range stack {
 		if variable == nil || variable.Size <= 0 {
 			continue
@@ -291,12 +293,16 @@ func (m *Model) loadRecoveredStack(stack []*structrecover.StackVar, byObject map
 		entry := &RecoveredStackLocal{Offset: variable.Offset, Size: variable.Size, Aggregate: variable.Aggregate}
 		if variable.Aggregate && len(variable.Fields) > 0 {
 			next++
-			name := fmt.Sprintf("recovered_stack_%d", next)
+			name := fmt.Sprintf("recovered_stack_0x%x", variable.Size)
+			if usedStackNames[name] {
+				name = fmt.Sprintf("%s_%d", name, next)
+			}
+			usedStackNames[name] = true
 			def := &StructDef{Name: name, Size: variable.Size}
 			for _, field := range variable.Fields {
 				typ := m.recoveredFieldType(field, byObject, p)
 				def.Fields = append(def.Fields, Field{
-					Name:   fmt.Sprintf("field_%d", field.Offset),
+					Name:   fmt.Sprintf("field_0x%x_%s", field.Offset, fieldTypeSuffix(typ)),
 					Offset: field.Offset,
 					Size:   field.End() - field.Offset,
 					Type:   typ,
@@ -316,6 +322,98 @@ func (m *Model) loadRecoveredStack(stack []*structrecover.StackVar, byObject map
 		}
 		m.RecoveredStack[variable.FuncID] = append(m.RecoveredStack[variable.FuncID], entry)
 	}
+}
+
+// recoveredStructName names a layout from its recovered class or allocation
+// symbol. A layout without one is named by its size, so two runs over one
+// image produce the same name and a caller can map an offset to a struct.
+// Collisions get a numeric suffix; the layout itself never changes.
+func recoveredStructName(candidate *structrecover.Struct, index int, used map[string]bool) string {
+	base := ""
+	if candidate != nil {
+		base = sanitizeCIdentifier(candidate.Name)
+	}
+	if base == "" && candidate != nil {
+		base = fmt.Sprintf("recovered_0x%x", candidate.Size)
+	}
+	if base == "" {
+		base = fmt.Sprintf("recovered_%d", index)
+	}
+	name := base
+	for suffix := 2; used[name]; suffix++ {
+		name = fmt.Sprintf("%s_%d", base, suffix)
+	}
+	used[name] = true
+	return name
+}
+
+// recoveredFieldName keeps a DWARF name when one exists and otherwise encodes
+// the offset plus the storage class: field_0x220_u64, field_0x80_char_ptr,
+// field_0x18_sub. Two structs can share an offset, but no field name hides
+// whether it is a pointer, an integer or an aggregate.
+func recoveredFieldName(field structrecover.Field, typ *CType) string {
+	if name := sanitizeCIdentifier(field.Name); name != "" {
+		return name
+	}
+	return fmt.Sprintf("field_0x%x_%s", field.Offset, fieldTypeSuffix(typ))
+}
+
+// fieldTypeSuffix is the short storage-class tag in a generated field name.
+func fieldTypeSuffix(typ *CType) string {
+	if typ == nil {
+		return "v"
+	}
+	switch typ.Kind {
+	case TypePointer:
+		if typ.Elem != nil && typ.Elem.Kind == TypeChar {
+			return "char_ptr"
+		}
+		return "ptr"
+	case TypeArray:
+		return "arr"
+	case TypeStruct:
+		return "sub"
+	case TypeChar:
+		return "char"
+	case TypeFloat:
+		if typ.Bits > 0 {
+			return fmt.Sprintf("f%d", typ.Bits)
+		}
+		return "float"
+	case TypeInt, TypeUInt:
+		bits := typ.Bits
+		if bits == 0 {
+			bits = typ.Size * 8
+		}
+		sign := "i"
+		if typ.Kind == TypeUInt || !typ.Signed {
+			sign = "u"
+		}
+		return fmt.Sprintf("%s%d", sign, bits)
+	}
+	return "v"
+}
+
+// sanitizeCIdentifier turns a symbol or DWARF name into a C identifier. An
+// empty result means no usable name.
+func sanitizeCIdentifier(name string) string {
+	var b strings.Builder
+	for _, r := range name {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r >= '0' && r <= '9', r == '_':
+			b.WriteRune(r)
+		default:
+			b.WriteByte('_')
+		}
+	}
+	result := strings.Trim(b.String(), "_")
+	if result == "" {
+		return ""
+	}
+	if result[0] >= '0' && result[0] <= '9' {
+		result = "s_" + result
+	}
+	return result
 }
 
 func scalarType(size int64) *CType {
@@ -349,7 +447,7 @@ func (m *Model) installNestedStruct(name string, nested *structrecover.Struct, b
 			typ = m.installNestedStruct(name+"_"+fmt.Sprint(field.Offset), field.Nested, byObject, p)
 		}
 		def.Fields = append(def.Fields, Field{
-			Name:   fmt.Sprintf("field_%d", field.Offset),
+			Name:   recoveredFieldName(field, typ),
 			Offset: field.Offset,
 			Size:   field.End() - field.Offset,
 			Type:   typ,
@@ -810,18 +908,18 @@ func (l *dwarfLoader) structType(value *dwarf.StructType, offset dwarf.Offset) *
 	l.building[offset] = true
 	used := make(map[string]bool, len(value.Field))
 	for _, field := range value.Field {
+		fieldType := l.convert(field.Type, 0)
 		fieldName := sanitize(field.Name)
 		// Go blank fields share the name "_", which C rejects. Give every
-		// member a unique name so the declaration compiles.
+		// member a unique name in the same vocabulary as recovered layouts.
 		if fieldName == "" || fieldName == "_" || used[fieldName] {
-			base := fmt.Sprintf("field_%d", field.ByteOffset)
+			base := fmt.Sprintf("field_0x%x_%s", field.ByteOffset, fieldTypeSuffix(fieldType))
 			fieldName = base
 			for suffix := 2; used[fieldName]; suffix++ {
 				fieldName = fmt.Sprintf("%s_%d", base, suffix)
 			}
 		}
 		used[fieldName] = true
-		fieldType := l.convert(field.Type, 0)
 		size := fieldType.Size
 		if size <= 0 {
 			size = int64(field.Type.Size())
@@ -916,13 +1014,17 @@ func (p *platform) fallbackExterns() map[string][]*Local {
 		"calloc":  {{Name: "count", Type: size()}, {Name: "size", Type: size()}},
 		"realloc": {{Name: "ptr", Type: voidPointer()}, {Name: "size", Type: size()}},
 		"free":    {{Name: "ptr", Type: voidPointer()}},
-		"printf":  {{Name: "format", Type: charPointer()}},
-		"puts":    {{Name: "text", Type: charPointer()}},
-		"strncmp": {{Name: "left", Type: charPointer()}, {Name: "right", Type: charPointer()}, {Name: "count", Type: size()}},
-		"strcmp":  {{Name: "left", Type: charPointer()}, {Name: "right", Type: charPointer()}},
-		"strncpy": {{Name: "dst", Type: charPointer()}, {Name: "src", Type: charPointer()}, {Name: "count", Type: size()}},
-		"memcpy":  {{Name: "dst", Type: voidPointer()}, {Name: "src", Type: voidPointer()}, {Name: "count", Type: size()}},
-		"memset":  {{Name: "dst", Type: voidPointer()}, {Name: "value", Type: unsignedType(4)}, {Name: "count", Type: size()}},
+		// A zero-parameter entry is not the same as an unknown function: the
+		// call has to drop the registers the lifted code still names.
+		"abort":            {},
+		"__stack_chk_fail": {},
+		"printf":           {{Name: "format", Type: charPointer()}},
+		"puts":             {{Name: "text", Type: charPointer()}},
+		"strncmp":          {{Name: "left", Type: charPointer()}, {Name: "right", Type: charPointer()}, {Name: "count", Type: size()}},
+		"strcmp":           {{Name: "left", Type: charPointer()}, {Name: "right", Type: charPointer()}},
+		"strncpy":          {{Name: "dst", Type: charPointer()}, {Name: "src", Type: charPointer()}, {Name: "count", Type: size()}},
+		"memcpy":           {{Name: "dst", Type: voidPointer()}, {Name: "src", Type: voidPointer()}, {Name: "count", Type: size()}},
+		"memset":           {{Name: "dst", Type: voidPointer()}, {Name: "value", Type: unsignedType(4)}, {Name: "count", Type: size()}},
 	}
 }
 

@@ -245,6 +245,7 @@ var headerExterns = map[string]bool{
 	"memcpy": true, "memmove": true, "memset": true,
 	"strcmp": true, "strncmp": true, "strncpy": true,
 	"strlen": true, "strcpy": true, "strcat": true,
+	"strerror": true, "strstr": true, "strchr": true, "strrchr": true, "strtok": true,
 	"abort": true, "exit": true, "_exit": true,
 	"perror": true, "srand": true, "syslog": true,
 	"__stack_chk_fail": true,
@@ -278,7 +279,7 @@ func (e *emitter) structDef(def *StructDef) {
 			fmt.Fprintf(&e.out, "    uint8_t __pad_%d[%d];\n", index, field.Offset-cursor)
 		}
 		if field.Name == "" {
-			field.Name = fmt.Sprintf("field_%d", index)
+			field.Name = fmt.Sprintf("field_0x%x_%s", field.Offset, fieldTypeSuffix(field.Type))
 		}
 		fmt.Fprintf(&e.out, "    %s;\n", Declare(field.Type, field.Name))
 		if field.Offset >= cursor {

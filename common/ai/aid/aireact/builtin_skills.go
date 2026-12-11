@@ -17,7 +17,7 @@ import (
 	"github.com/yaklang/yaklang/common/yakgrpc/yakit"
 )
 
-//go:generate gzip-embed -cache --source ./skills --gz skills.tar.gz --root-path --no-embed
+//go:generate gzip-embed -cache --source ./skills --gz skills.xor --root-path --no-embed
 
 var builtinSkillsFS fi.FileSystem
 

@@ -8,11 +8,11 @@ import (
 	"github.com/yaklang/yaklang/common/utils/resources_monitor"
 )
 
-//go:embed buildinforge.tar.gz
+//go:embed buildinforge.xor
 var buildInForge embed.FS
 
 func InitEmbedFS() {
-	buildInForgeFS = resources_monitor.NewGzipResourceMonitor(&buildInForge, "buildinforge.tar.gz", "buildinforge")
+	buildInForgeFS = resources_monitor.NewGzipResourceMonitor(&buildInForge, "buildinforge.xor", "buildinforge")
 }
 
 func init() {

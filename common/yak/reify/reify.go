@@ -15,6 +15,7 @@ import (
 	"github.com/yaklang/yaklang/common/yak/reify/core/lowir2ssa"
 	lowirpass "github.com/yaklang/yaklang/common/yak/reify/core/lowir2ssa/pass"
 	"github.com/yaklang/yaklang/common/yak/reify/core/ssa2source"
+	"github.com/yaklang/yaklang/common/yak/reify/core/ssa2source/csource"
 	ssapass "github.com/yaklang/yaklang/common/yak/reify/core/ssa2source/pass"
 	sym "github.com/yaklang/yaklang/common/yak/reify/core/symbol"
 	"github.com/yaklang/yaklang/common/yak/reify/loader"
@@ -69,16 +70,23 @@ func ParseAsmSyntax(raw string) (core.AsmSyntax, error) {
 
 // Result is one completed lift.
 type Result struct {
-	Mode          Mode
-	Artifact      *core.Artifact
-	Parser        *core.ParserInfo
-	Region        core.Region
-	Assembly      string
-	Instructions  int
-	IR            *core.LowIR
-	SSAIR         string
-	Source        string
-	Diagnostics   []core.Diagnostic
+	Mode         Mode
+	Artifact     *core.Artifact
+	Parser       *core.ParserInfo
+	Region       core.Region
+	Summary      *SourceSummary
+	Assembly     string
+	Instructions int
+	// Lines maps each assembly text line to the machine instruction it renders.
+	Lines       []core.DisassemblyLine
+	IR          *core.LowIR
+	SSAIR       string
+	Source      string
+	Diagnostics []core.Diagnostic
+	// Partial reports that the render resolved a value approximately, such as a
+	// member chain that closes into a cycle. The result is still usable.
+	Partial       bool
+	Incomplete    []core.IncompleteFunction
 	BoundaryStats *core.BoundaryStats
 	Functions     int
 	Blocks        int
@@ -89,6 +97,22 @@ type Result struct {
 	Program *ssa.Program
 	// ProgramName is the name given to the SSA program, when one was requested.
 	ProgramName string
+	// Data holds the data blobs an external-data source render left out.
+	Data []csource.DataBlobOutput
+	// SourceMap maps every line of Source to the LowIR instructions that
+	// produced it. It is empty for modes that do not render source.
+	SourceMap []core.SourceMapLine
+	// Related lists callers, callees or class methods as metadata. A focused
+	// lift never parses these functions; the caller asks for one explicitly.
+	Related []RelatedFunction
+}
+
+// RelatedFunction is one caller, callee or class method of a focused lift.
+// Relation is caller, callee or class_method.
+type RelatedFunction struct {
+	Address  uint64 `json:"address"`
+	Name     string `json:"name"`
+	Relation string `json:"relation"`
 }
 
 // Close releases the input opened by Lift.
@@ -109,6 +133,18 @@ type Config struct {
 	Address     string
 	Size        string
 	Function    string
+	// StrictBoundary keeps a heuristic boundary's scanned size instead of
+	// extending it to the next trusted start.
+	MaxInstructions int
+	SourceSummary   bool
+	StrictBoundary  bool
+	CodeOnly        bool
+	// MaxFunctions bounds a whole-image SSA lift. Zero selects the default
+	// for ModeSSAIR; a negative value disables the bound.
+	MaxFunctions int
+	// MaxScanBytes bounds the declared code bytes of a whole-image SSA lift.
+	// Zero selects the default for ModeSSAIR; a negative value disables it.
+	MaxScanBytes int64
 	// Callees appends the direct callees of Function to the lifted program.
 	Callees bool
 	// Callers appends the functions that directly call Function. A caller
@@ -121,6 +157,10 @@ type Config struct {
 	// ClassScopeLimit bounds the methods a class-scope lift appends. Zero uses
 	// the default.
 	ClassScopeLimit int
+	// RelatedOnly reports callers, callees and class methods as metadata
+	// instead of parsing their bodies. The reify CLI sets it so --func stays a
+	// one-function parse.
+	RelatedOnly bool
 	// ProgramName names the generated YakSSA program.
 	ProgramName string
 	// CacheKind selects the program cache. The default keeps the SSA in memory;
@@ -134,6 +174,30 @@ type Config struct {
 	DiscardIR bool
 	// SkipText skips SSAIR/Source text rendering when callers only query Program.
 	SkipText bool
+	// SkipSymbols opens an image without its symbol table. A caller that only
+	// reads sections and bytes does not pay for .symtab/.dynsym.
+	SkipSymbols bool
+	// SkipRelocations opens an image without relocation sections.
+	SkipRelocations bool
+	// SkipHints skips boundary hints such as .eh_frame. A caller that only reads
+	// bytes does not need them; a section report does, because hints decide
+	// which sections count as executable.
+	SkipHints bool
+	// SkipDebug skips DWARF.
+	SkipDebug bool
+	// SkipLanguageDetect skips the language heuristics.
+	SkipLanguageDetect bool
+	// ExternalData renders data sections as extern declarations and returns
+	// their bytes in Result.Data instead of inlining them.
+	ExternalData bool
+	// InlineDataLimit is the maximum total initialized data bytes to inline
+	// in ModeSource. Zero disables automatic externalization.
+	InlineDataLimit uint64
+	// LineAddresses appends the first machine address of every rendered source
+	// line as a C comment.
+	LineAddresses bool
+	// NoExterns omits the fixed include/extern prelude from a source render.
+	NoExterns bool
 	// Workers bounds parallel batch workers in LiftStream/Save (<=0 picks default).
 	Workers int
 	// BatchSize bounds functions decoded per streaming/save batch (<=0 picks default).
@@ -189,6 +253,18 @@ func WithAddress(address, size string) Option {
 // WithFunction limits decoding to one recovered function.
 func WithFunction(name string) Option { return func(config *Config) { config.Function = name } }
 
+// WithStrictBoundary disables extension of a heuristic function boundary.
+func WithStrictBoundary() Option { return func(config *Config) { config.StrictBoundary = true } }
+
+// WithScanLimits sets the whole-image SSA decode budget explicitly. A
+// negative value disables the corresponding bound.
+func WithScanLimits(maxFunctions int, maxBytes int64) Option {
+	return func(config *Config) {
+		config.MaxFunctions = maxFunctions
+		config.MaxScanBytes = maxBytes
+	}
+}
+
 // WithCallees appends the direct callees of WithFunction to the program. The
 // flag is ignored without a function selection.
 func WithCallees(enabled bool) Option { return func(config *Config) { config.Callees = enabled } }
@@ -200,6 +276,10 @@ func WithCallers(enabled bool) Option { return func(config *Config) { config.Cal
 // The mangled class scope proves each method's arg0 is a this value of that
 // class, so the extra bodies observe the same layout.
 func WithClassScope(enabled bool) Option { return func(config *Config) { config.ClassScope = enabled } }
+
+// WithRelatedOnly keeps --callees/--callers/--class-scope metadata-only. A
+// programmatic caller that wants the bodies appended leaves it false.
+func WithRelatedOnly() Option { return func(config *Config) { config.RelatedOnly = true } }
 
 // WithClassScopeLimit bounds the class-scope expansion.
 func WithClassScopeLimit(limit int) Option {
@@ -233,6 +313,49 @@ func WithDiscardIR() Option {
 // WithSkipText skips SSAIR and source text rendering in Lift.
 func WithSkipText() Option {
 	return func(config *Config) { config.SkipText = true }
+}
+
+// WithSkipSymbols opens an image without parsing its symbol table.
+func WithSkipSymbols() Option {
+	return func(config *Config) { config.SkipSymbols = true }
+}
+
+// WithSkipRelocations opens an image without parsing relocation sections.
+func WithSkipRelocations() Option {
+	return func(config *Config) { config.SkipRelocations = true }
+}
+
+// WithSkipHints opens an image without boundary hints (.eh_frame, PLT).
+func WithSkipHints() Option {
+	return func(config *Config) { config.SkipHints = true }
+}
+
+// WithSkipDebug opens an image without DWARF.
+func WithSkipDebug() Option {
+	return func(config *Config) { config.SkipDebug = true }
+}
+
+// WithSkipLanguageDetect skips the language heuristics.
+func WithSkipLanguageDetect() Option {
+	return func(config *Config) { config.SkipLanguageDetect = true }
+}
+
+// DefaultInlineDataLimit bounds raw initializer bytes, not the length of the C functions.
+const DefaultInlineDataLimit = 64 << 10
+
+// WithInlineData forces self-contained C, including data larger than the default limit.
+func WithInlineData() Option {
+	return func(config *Config) { config.ExternalData, config.InlineDataLimit = false, 0 }
+}
+
+// WithExternalData moves data-section bytes out of the rendered source.
+func WithExternalData() Option {
+	return func(config *Config) { config.ExternalData = true }
+}
+
+// WithNoExterns omits the fixed include/extern prelude of a source render.
+func WithNoExterns() Option {
+	return func(config *Config) { config.NoExterns = true }
 }
 
 // WithWorkers sets the worker concurrency for LiftStream and Save.
@@ -275,7 +398,7 @@ func resolveFormat(name string) (core.Format, error) {
 }
 
 func config(options []Option) Config {
-	result := Config{Mode: ModeASM, AsmSyntax: core.AsmSyntaxIntel}
+	result := Config{Mode: ModeASM, AsmSyntax: core.AsmSyntaxIntel, InlineDataLimit: DefaultInlineDataLimit}
 	for _, option := range options {
 		option(&result)
 	}
@@ -306,7 +429,13 @@ func Inspect(ctx context.Context, path string, options ...Option) (*core.Artifac
 	if err != nil {
 		return nil, nil, err
 	}
-	artifact, err := loader.Default.OpenFileAs(ctx, path, format)
+	artifact, err := loader.Default.OpenFileAs(ctx, path, format, core.LoadOptions{
+		SkipSymbols:     settings.SkipSymbols,
+		SkipRelocations: settings.SkipRelocations,
+		SkipHints:       settings.SkipHints,
+		SkipDebug:       settings.SkipDebug,
+		SkipLanguage:    settings.SkipLanguageDetect,
+	})
 	if err != nil {
 		return nil, nil, err
 	}
@@ -326,8 +455,29 @@ func ParserInfo(artifact *core.Artifact) *core.ParserInfo {
 }
 
 // Lift loads path and runs the requested representation layers.
+const (
+	// defaultLiftMaxFunctions and defaultLiftMaxBytes bound any whole-image
+	// decode: asm, LowIR, SSAIR or source. A whole-image answer needs a
+	// representative sample, not every function: unbounded, a 6k-function
+	// binary spends minutes decoding before a caller sees the first row.
+	defaultLiftMaxFunctions = 512
+	defaultLiftMaxBytes     = 512 << 10
+)
+
+// Lift loads path and runs the requested representation layers.
 func Lift(ctx context.Context, path string, options ...Option) (*Result, error) {
 	settings := config(options)
+	if settings.MaxInstructions < 0 {
+		return nil, fmt.Errorf("lift: max-insns must not be negative")
+	}
+	if settings.Function == "" && settings.Address == "" && settings.Section == "" {
+		if settings.MaxFunctions == 0 {
+			settings.MaxFunctions = defaultLiftMaxFunctions
+		}
+		if settings.MaxScanBytes == 0 {
+			settings.MaxScanBytes = defaultLiftMaxBytes
+		}
+	}
 	if settings.Size != "" && settings.Address == "" {
 		return nil, fmt.Errorf("lift: --size requires --address")
 	}
@@ -358,7 +508,14 @@ func Lift(ctx context.Context, path string, options ...Option) (*Result, error) 
 		}
 		result.Assembly = disassembly.Text
 		result.Instructions = disassembly.Instructions
+		result.Lines = disassembly.Lines
 		result.Diagnostics = disassembly.Diagnostics
+		result.Incomplete = disassembly.Incomplete
+		result.BoundaryStats = &disassembly.BoundaryStats
+		if disassembly.BoundaryStats.Truncated > 0 {
+			result.Partial = true
+			result.Incomplete = append(result.Incomplete, core.IncompleteFunction{Error: "scan budget: the decoded program is a sample of the image"})
+		}
 		result.Region = displayRegion(artifact, settings)
 		ok = true
 		return result, nil
@@ -369,7 +526,9 @@ func Lift(ctx context.Context, path string, options ...Option) (*Result, error) 
 		return nil, err
 	}
 	if settings.Callers && settings.Function != "" {
-		if err := expandCallers(ctx, artifact, settings.Function, parsed); err != nil {
+		if settings.RelatedOnly {
+			result.Related = append(result.Related, collectCallers(ctx, artifact, settings.Function)...)
+		} else if err := expandCallers(ctx, artifact, settings.Function, parsed); err != nil {
 			return nil, err
 		}
 	}
@@ -377,17 +536,32 @@ func Lift(ctx context.Context, path string, options ...Option) (*Result, error) 
 	// here call helpers that observe the same object (profiler start-up, key
 	// detail), and those helpers only join when their caller is present.
 	if settings.ClassScope && settings.Function != "" {
-		if err := expandClassScope(ctx, artifact, settings.Function, settings.ClassScopeLimit, parsed); err != nil {
+		if settings.RelatedOnly {
+			result.Related = append(result.Related, collectClassScope(artifact, settings.Function, settings.ClassScopeLimit, parsed)...)
+		} else if err := expandClassScope(ctx, artifact, settings.Function, settings.ClassScopeLimit, parsed); err != nil {
 			return nil, err
 		}
 	}
 	if settings.Callees && settings.Function != "" {
-		if err := expandCallees(ctx, artifact, parsed); err != nil {
+		if settings.RelatedOnly {
+			result.Related = append(result.Related, collectCallees(artifact, parsed)...)
+		} else if err := expandCallees(ctx, artifact, parsed); err != nil {
 			return nil, err
+		}
+	}
+	if settings.Mode == ModeSource || settings.Mode == ModeAll || settings.Mode == ModeSSAIR {
+		summarized, err := sourceBudget(ctx, result, parsed, settings)
+		if err != nil {
+			return nil, err
+		}
+		if summarized {
+			ok = true
+			return result, nil
 		}
 	}
 	result.IR = parsed.IR
 	result.Assembly = parsed.Assembly
+	result.Incomplete = parsed.Incomplete
 	result.BoundaryStats = &parsed.BoundaryStats
 	result.Region = boundariesRegion(parsed.Boundaries)
 	if result.Region.Size == 0 {
@@ -399,6 +573,10 @@ func Lift(ctx context.Context, path string, options ...Option) (*Result, error) 
 	result.Instructions = countInstructions(parsed.IR)
 	result.Values = countValues(parsed.IR)
 	result.Diagnostics = append(result.Diagnostics, parsed.Diagnostics...)
+	if parsed.BoundaryStats.Truncated > 0 {
+		result.Partial = true
+		result.Incomplete = append(result.Incomplete, core.IncompleteFunction{Error: "scan budget: the decoded program is a prefix of the image"})
+	}
 
 	if settings.Mode == ModeLowIR {
 		ok = true
@@ -429,7 +607,7 @@ func Lift(ctx context.Context, path string, options ...Option) (*Result, error) 
 	if settings.CacheKind != 0 {
 		convertOptions = append(convertOptions, lowir2ssa.WithProgramCache(settings.CacheKind))
 	}
-	converted, err := lowir2ssa.Convert(ctx, parsed.IR, convertOptions...)
+	converted, err := compileSingleBatch(ctx, artifact, parsed.IR, settings.SSAPasses, convertOptions)
 	if err != nil {
 		return nil, err
 	}
@@ -448,22 +626,33 @@ func Lift(ctx context.Context, path string, options ...Option) (*Result, error) 
 	result.Diagnostics = append(result.Diagnostics, converted.Diagnostics...)
 	result.Program = converted.Program
 	result.ProgramName = converted.Program.GetProgramName()
+	if err := applySSAPasses(converted.Program, artifact, settings.SSAPasses); err != nil {
+		return nil, err
+	}
+	ssa2source.AnnotateArtifact(converted.Program, artifact)
 	if settings.Mode == ModeSource || settings.Mode == ModeAll {
-		source, err := ssa2source.Render(ctx, converted.Program, artifact, converted.Machine)
+		renderOptions := ssa2source.RenderOptions{
+			ExternalData: settings.ExternalData, CodeOnly: settings.CodeOnly,
+			LineAddresses: settings.LineAddresses, NoExterns: settings.NoExterns,
+		}
+		if settings.Mode == ModeSource {
+			renderOptions.InlineDataLimit = settings.InlineDataLimit
+		}
+		rendered, err := ssa2source.RenderDetailed(ctx, converted.Program, artifact, converted.Machine, renderOptions)
 		if err != nil {
 			return nil, err
 		}
-		result.Source = source
+		result.Source = rendered.Text
+		result.Data = rendered.Data
+		result.SourceMap = rendered.SourceMap
+		result.Diagnostics = append(result.Diagnostics, rendered.Diagnostics...)
+		result.Partial = result.Partial || rendered.Partial
 		result.Functions = sourceFunctions
 		if settings.Mode == ModeSource {
 			ok = true
 			return result, nil
 		}
 	}
-	if err := applySSAPasses(converted.Program, artifact, settings.SSAPasses); err != nil {
-		return nil, err
-	}
-	ssa2source.AnnotateArtifact(converted.Program, artifact)
 	if !settings.SkipText && (settings.Mode == ModeSSAIR || settings.Mode == ModeAll) {
 		result.SSAIR = lowir2ssa.Text(converted.Program)
 	}
@@ -489,6 +678,19 @@ func buildASMOptions(artifact *core.Artifact, settings Config) ([]asm2lowir.Opti
 	}
 	if settings.Mode == ModeAll {
 		asmOptions = append(asmOptions, asm2lowir.WithAssembly())
+	}
+	if settings.StrictBoundary {
+		asmOptions = append(asmOptions, asm2lowir.WithStrictBoundary())
+	}
+	maxFunctions, maxBytes := settings.MaxFunctions, uint64(0)
+	if settings.MaxScanBytes > 0 {
+		maxBytes = uint64(settings.MaxScanBytes)
+	}
+	if maxFunctions < 0 {
+		maxFunctions = 0
+	}
+	if maxFunctions > 0 || maxBytes > 0 {
+		asmOptions = append(asmOptions, asm2lowir.WithScanBudget(maxFunctions, maxBytes))
 	}
 	return asmOptions, nil
 }
@@ -560,16 +762,60 @@ func WriteBoundaryStats(w io.Writer, stats *core.BoundaryStats) {
 		stats.Symbol, stats.EHFrame, stats.FunctionStart, stats.InitArray, stats.PLT, stats.Entry, stats.Call, stats.Scan, stats.Duplicates)
 }
 
+// functionExtentAt resolves an address to the function body that contains it.
+// It prefers a symbol extent and falls back to the next known function start.
+// --size remains the way to select an arbitrary range.
+func functionExtentAt(artifact *core.Artifact, address uint64) (uint64, bool) {
+	if artifact == nil || artifact.Image == nil {
+		return 0, false
+	}
+	best := uint64(0)
+	for _, symbol := range artifact.Image.Symbols {
+		if symbol.Imported || symbol.Kind != sym.SymbolFunction || symbol.Size == 0 {
+			continue
+		}
+		end := symbol.Address + symbol.Size
+		if address < symbol.Address || address >= end {
+			continue
+		}
+		extent := end - address
+		if extent > 0 && (best == 0 || extent < best) {
+			best = extent
+		}
+	}
+	if best > 0 {
+		return best, true
+	}
+	starts := artifact.Hints.FunctionStarts
+	next := uint64(0)
+	for _, start := range starts {
+		if start > address && (next == 0 || start < next) {
+			next = start
+		}
+	}
+	if next > address {
+		return next - address, true
+	}
+	return 0, false
+}
+
 func addressRegion(artifact *core.Artifact, addressText, sizeText string) (core.Region, error) {
 	if address, err := strconv.ParseUint(addressText, 0, 64); err == nil {
+		var size uint64
 		if sizeText == "" {
-			return core.Region{}, fmt.Errorf("lift: --address requires --size")
+			resolved, ok := functionExtentAt(artifact, address)
+			if !ok {
+				return core.Region{}, fmt.Errorf("lift: --address requires --size (no function boundary contains 0x%x)", address)
+			}
+			size = resolved
+		} else {
+			parsed, err := strconv.ParseUint(sizeText, 0, 64)
+			if err != nil {
+				return core.Region{}, fmt.Errorf("invalid --size %q", sizeText)
+			}
+			size = parsed
 		}
-		size, err := strconv.ParseUint(sizeText, 0, 64)
-		if err != nil {
-			return core.Region{}, fmt.Errorf("invalid --size %q", sizeText)
-		}
-		return artifact.RegionAt(address, size)
+		return artifact.ExecutableRegionAt(address, size)
 	}
 	name := strings.TrimPrefix(addressText, "0x")
 	if artifact.Image == nil {
@@ -605,7 +851,7 @@ func addressRegion(artifact *core.Artifact, addressText, sizeText string) (core.
 		if size == 0 {
 			return core.Region{}, fmt.Errorf("function %q has an empty range", name)
 		}
-		return artifact.RegionAt(address, size)
+		return artifact.ExecutableRegionAt(address, size)
 	}
 	return core.Region{}, fmt.Errorf("symbol %q does not exist", name)
 }
@@ -716,7 +962,7 @@ func sectionRegion(artifact *core.Artifact, section string) (core.Region, error)
 		if candidate.FileSize == 0 {
 			return core.Region{}, fmt.Errorf("lift: section %q has no file data", section)
 		}
-		return artifact.RegionAt(candidate.VirtualAddress, candidate.FileSize)
+		return artifact.ExecutableRegionAt(candidate.VirtualAddress, candidate.FileSize)
 	}
 	return core.Region{}, fmt.Errorf("lift: section %q not found", section)
 }
@@ -791,6 +1037,14 @@ func pointerReader(artifact *core.Artifact) func(uint64, uint16) (uint64, bool) 
 		width := int(size / 8)
 		if width != 4 && width != 8 {
 			return 0, false
+		}
+		// An IAT slot holds an ILT RVA before the loader runs. That RVA is not
+		// a function address; keep the slot itself so the renderer can join it
+		// to the import name.
+		if artifact.Image.IATSlots != nil {
+			if _, ok := artifact.Image.IATSlots[address]; ok {
+				return address, true
+			}
 		}
 		// A relative relocation writes this slot before the program runs, and the
 		// file holds zero there. The relocated value is the one the program reads.

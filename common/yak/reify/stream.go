@@ -47,6 +47,14 @@ type funcBatch struct {
 	codeBytes uint64
 }
 
+type ssaBatchStats struct {
+	funcs    int
+	srcFuncs int
+	blocks   int
+	insts    int
+	values   int
+}
+
 func buildBatches(boundaries []core.FunctionBoundary, explicitBatchSize, defaultMaxFuncs int, defaultMaxBytes uint64) []funcBatch {
 	if len(boundaries) == 0 {
 		return nil
@@ -589,6 +597,39 @@ func streamLowIR(ctx context.Context, w io.Writer, emitHeader func() error, arti
 	return nil
 }
 
+// compileSingleBatch converts an already-decoded unit and runs its SSA passes
+// once. Lift (including focused C source) and the single-batch stream use this
+// path without a whole-image summary. Rendering stays with the caller: stream
+// pseudocode and C source have different contracts.
+func compileSingleBatch(ctx context.Context, artifact *core.Artifact, ir *core.LowIR, passes []string, options []lowir2ssa.Option) (*lowir2ssa.Result, error) {
+	conv, err := lowir2ssa.Convert(ctx, ir, options...)
+	if err != nil {
+		return nil, err
+	}
+	if err := applySSAPasses(conv.Program, artifact, passes); err != nil {
+		if cache := conv.Program.Cache; cache != nil && !cache.IsClosed() {
+			cache.CloseWithoutSave()
+		}
+		return nil, err
+	}
+	ssa2source.AnnotateArtifact(conv.Program, artifact)
+	return conv, nil
+}
+
+// lowIRBatchStats records the counts Pass 2 reports for a prefetched batch.
+func lowIRBatchStats(ir *core.LowIR) ssaBatchStats {
+	if ir == nil {
+		return ssaBatchStats{}
+	}
+	return ssaBatchStats{
+		funcs:    len(ir.Functions),
+		srcFuncs: countSourceFunctions(ir),
+		blocks:   countBlocks(ir),
+		insts:    countInstructions(ir),
+		values:   countValues(ir),
+	}
+}
+
 func streamSSAOrSource(ctx context.Context, w io.Writer, emitHeader func() error, artifact *core.Artifact, boundaries []core.FunctionBoundary, asmOptions []asm2lowir.Option, settings Config, workers int, res *StreamResult) error {
 	batches := buildBatches(boundaries, settings.BatchSize, defaultSSABatchSize, defaultSSABatchMaxBytes)
 	totalBatches := len(batches)
@@ -614,16 +655,11 @@ func streamSSAOrSource(ctx context.Context, w io.Writer, emitHeader func() error
 		} else {
 			res.Functions = len(parsed.IR.Functions)
 		}
-		conv, err := lowir2ssa.Convert(ctx, parsed.IR, baseConvertOpts...)
-		parsed = nil
+		conv, err := compileSingleBatch(ctx, artifact, parsed.IR, settings.SSAPasses, baseConvertOpts)
 		if err != nil {
 			return err
 		}
 		res.Diagnostics = append(res.Diagnostics, conv.Diagnostics...)
-		if err := applySSAPasses(conv.Program, artifact, settings.SSAPasses); err != nil {
-			return err
-		}
-		ssa2source.AnnotateArtifact(conv.Program, artifact)
 		if err := emitHeader(); err != nil {
 			return err
 		}
@@ -634,6 +670,18 @@ func streamSSAOrSource(ctx context.Context, w io.Writer, emitHeader func() error
 	}
 
 	var summary *ssapass.ProgramSummary
+	var prefetched []*lowir2ssa.Result
+	var prefetchedStats []ssaBatchStats
+	var prefetchedDiagnostics [][]core.Diagnostic
+	var prefetchSlots chan struct{}
+	var prefetchReady []chan struct{}
+	var prefetchDone chan struct{}
+	var prefetchErr error
+	var prefetchWG sync.WaitGroup
+	prefetchWindow := 16
+	if workers >= 4 {
+		prefetchWindow = 32
+	}
 	if !settings.Fast && ssapass.HasInterproceduralPass(settings.SSAPasses) {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -643,6 +691,50 @@ func streamSSAOrSource(ctx context.Context, w io.Writer, emitHeader func() error
 				return err
 			}
 		}
+		prefetched = make([]*lowir2ssa.Result, len(batches))
+		prefetchedStats = make([]ssaBatchStats, len(batches))
+		prefetchedDiagnostics = make([][]core.Diagnostic, len(batches))
+		prefetchSlots = make(chan struct{}, prefetchWindow)
+		prefetchReady = make([]chan struct{}, len(batches))
+		prefetchDone = make(chan struct{})
+		for i := range prefetchReady {
+			prefetchReady[i] = make(chan struct{})
+		}
+		prefetchWG.Add(1)
+		go func() {
+			defer prefetchWG.Done()
+			fail := func(err error) {
+				prefetchErr = err
+				close(prefetchDone)
+			}
+			for b := range batches {
+				select {
+				case prefetchSlots <- struct{}{}:
+				case <-ctx.Done():
+					fail(ctx.Err())
+					return
+				}
+				parsed, err := asm2lowir.ParseBatch(ctx, artifact, boundaries, batches[b].start, batches[b].end, core.FunctionID(batches[b].start+1), asmOptions...)
+				if err != nil {
+					fail(err)
+					return
+				}
+				prefetchedDiagnostics[b] = append([]core.Diagnostic(nil), parsed.Diagnostics...)
+				if len(parsed.IR.Functions) == 0 {
+					close(prefetchReady[b])
+					<-prefetchSlots
+					continue
+				}
+				prefetchedStats[b] = lowIRBatchStats(parsed.IR)
+				conv, err := lowir2ssa.Convert(ctx, parsed.IR, baseConvertOpts...)
+				if err != nil {
+					fail(err)
+					return
+				}
+				prefetched[b] = conv
+				close(prefetchReady[b])
+			}
+		}()
 		summaryBatches := buildBatches(boundaries, settings.BatchSize, defaultSummaryBatchSize, defaultSummaryBatchMaxBytes)
 		var err error
 		summary, err = buildProgramSummary(ctx, artifact, boundaries, summaryBatches, asmOptions, baseConvertOpts, workers, settings.Progress)
@@ -680,29 +772,58 @@ func streamSSAOrSource(ctx context.Context, w io.Writer, emitHeader func() error
 		diagnostics []core.Diagnostic
 	}
 
-	err := runOrderedBatches(ctx, batches, workers, maxOrderedWindow, heavyBatchBytesThreshold,
+	orderedWindow := maxOrderedWindow
+	if prefetched != nil {
+		orderedWindow = prefetchWindow
+	}
+	err := runOrderedBatches(ctx, batches, workers, orderedWindow, heavyBatchBytesThreshold,
 		func(batchCtx context.Context, b int) (*renderedBatch, error) {
 			batch := batches[b]
-			parsed, err := asm2lowir.ParseBatch(batchCtx, artifact, boundaries, batch.start, batch.end, core.FunctionID(batch.start+1), asmOptions...)
-			if err != nil {
-				return nil, err
+			chunk := &renderedBatch{}
+			var conv *lowir2ssa.Result
+			if prefetched != nil {
+				select {
+				case <-prefetchReady[b]:
+				case <-prefetchDone:
+					return nil, prefetchErr
+				}
+				if prefetched[b] == nil {
+					chunk.diagnostics = append([]core.Diagnostic(nil), prefetchedDiagnostics[b]...)
+					return chunk, nil
+				}
+				conv = prefetched[b]
+				prefetched[b] = nil
+				<-prefetchSlots
+				chunk.diagnostics = append([]core.Diagnostic(nil), prefetchedDiagnostics[b]...)
+				stats := prefetchedStats[b]
+				chunk.funcs = stats.funcs
+				chunk.srcFuncs = stats.srcFuncs
+				chunk.blocks = stats.blocks
+				chunk.insts = stats.insts
+				chunk.values = stats.values
 			}
-			chunk := &renderedBatch{diagnostics: parsed.Diagnostics}
-			if len(parsed.IR.Functions) == 0 {
-				return chunk, nil
-			}
-			chunk.funcs = len(parsed.IR.Functions)
-			chunk.srcFuncs = countSourceFunctions(parsed.IR)
-			chunk.blocks = countBlocks(parsed.IR)
-			chunk.insts = countInstructions(parsed.IR)
-			chunk.values = countValues(parsed.IR)
+			if conv == nil {
+				parsed, err := asm2lowir.ParseBatch(batchCtx, artifact, boundaries, batch.start, batch.end, core.FunctionID(batch.start+1), asmOptions...)
+				if err != nil {
+					return nil, err
+				}
+				chunk.diagnostics = parsed.Diagnostics
+				if len(parsed.IR.Functions) == 0 {
+					return chunk, nil
+				}
+				chunk.funcs = len(parsed.IR.Functions)
+				chunk.srcFuncs = countSourceFunctions(parsed.IR)
+				chunk.blocks = countBlocks(parsed.IR)
+				chunk.insts = countInstructions(parsed.IR)
+				chunk.values = countValues(parsed.IR)
 
-			conv, err := lowir2ssa.Convert(batchCtx, parsed.IR, baseConvertOpts...)
-			parsed = nil
-			if err != nil {
-				return nil, err
+				conv, err = lowir2ssa.Convert(batchCtx, parsed.IR, baseConvertOpts...)
+				parsed = nil
+				if err != nil {
+					return nil, err
+				}
+				chunk.diagnostics = append(chunk.diagnostics, conv.Diagnostics...)
 			}
-			chunk.diagnostics = append(chunk.diagnostics, conv.Diagnostics...)
 
 			var funcs []*ssa.Function
 			var batchExterns []string
@@ -783,6 +904,10 @@ func streamSSAOrSource(ctx context.Context, w io.Writer, emitHeader func() error
 	)
 	if err != nil {
 		return err
+	}
+	prefetchWG.Wait()
+	if prefetchErr != nil {
+		return prefetchErr
 	}
 	if res.Functions == 0 && res.Blocks == 0 {
 		return fmt.Errorf("no instructions recovered from function boundaries")
@@ -934,7 +1059,6 @@ func buildProgramSummary(ctx context.Context, artifact *core.Artifact, boundarie
 					continue
 				}
 				conv, err := lowir2ssa.Convert(runCtx, parsed.IR, baseConvertOpts...)
-				parsed = nil
 				if err != nil {
 					if isHeavy {
 						<-heavySem

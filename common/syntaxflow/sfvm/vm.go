@@ -213,6 +213,15 @@ func (frame *SFFrame) Feed(i Values, opt ...Option) (*SFFrameResult, error) {
 		o(frame.config)
 	}
 	err := frame.exec(i)
+	// exec flushes at entry, so these stacks hold only this feed's values.
+	// Clearing them lets the fed graph be collected before the next unit feeds
+	// the same frame; Stack.Free also drops the `last` link that otherwise
+	// pinned the final anchor scope.
+	frame.stack.Free()
+	frame.conditionStack.Free()
+	frame.anchorScope.Free()
+	frame.errorSkipStack.Free()
+	frame.popStack.Free()
 	frame.result.rule = frame.rule
 	return frame.result, err
 }

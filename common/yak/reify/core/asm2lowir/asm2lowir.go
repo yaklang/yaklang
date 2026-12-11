@@ -6,7 +6,9 @@ package asm2lowir
 import (
 	"context"
 	"fmt"
+	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/yaklang/yaklang/common/yak/reify/core"
@@ -18,6 +20,7 @@ type Result struct {
 	IR            *core.LowIR
 	Assembly      string
 	Diagnostics   []core.Diagnostic
+	Incomplete    []core.IncompleteFunction
 	Boundaries    []core.FunctionBoundary
 	BoundaryStats core.BoundaryStats
 }
@@ -31,6 +34,16 @@ type Config struct {
 	Exact        bool
 	WithAssembly bool
 	Syntax       core.AsmSyntax
+	// StrictBoundary keeps a hint boundary's discovered size instead of
+	// extending it to the next trusted boundary or executable section end.
+	StrictBoundary bool
+	// MaxFunctions bounds the boundaries a whole-image decode considers. A
+	// bounded decode keeps the lowest addresses and reports the rest as
+	// truncated. Zero is unlimited.
+	MaxFunctions int
+	// MaxBytes bounds the total declared code bytes of a whole-image decode.
+	// Zero is unlimited.
+	MaxBytes uint64
 }
 
 // Option customizes Parse.
@@ -51,8 +64,25 @@ func WithAll() Option { return func(config *Config) { config.All = true } }
 // WithExact decodes one region as exactly one function.
 func WithExact() Option { return func(config *Config) { config.Exact = true } }
 
+// WithStrictBoundary keeps a heuristic boundary size. The default extends a
+// hint boundary to the next trusted start so a tail-scan hit does not cut a
+// function short.
+func WithStrictBoundary() Option {
+	return func(config *Config) { config.StrictBoundary = true }
+}
+
 // WithAssembly collects decoded assembly text in the same pass.
 func WithAssembly() Option { return func(config *Config) { config.WithAssembly = true } }
+
+// WithScanBudget bounds a whole-image decode by function count and code bytes.
+// A bounded decode samples function starts across the image and marks the rest
+// truncated.
+func WithScanBudget(maxFunctions int, maxBytes uint64) Option {
+	return func(config *Config) {
+		config.MaxFunctions = maxFunctions
+		config.MaxBytes = maxBytes
+	}
+}
 
 // WithAsmSyntax selects the assembly dialect.
 func WithAsmSyntax(syntax core.AsmSyntax) Option {
@@ -140,6 +170,13 @@ func ParseBatch(ctx context.Context, artifact *core.Artifact, boundaries []core.
 
 func parseRange(ctx context.Context, artifact *core.Artifact, config Config, boundaries []core.FunctionBoundary, start, end int, nextID core.FunctionID, stats core.BoundaryStats, includeLanguageNotes bool) (*Result, error) {
 	result := &Result{Boundaries: boundaries[start:end], BoundaryStats: stats}
+	if stats.Truncated > 0 {
+		result.Diagnostics = append(result.Diagnostics, core.Diagnostic{
+			Code: "function-budget",
+			Message: fmt.Sprintf("scan budget kept %d function starts and skipped %d; the decoded program is partial",
+				len(boundaries), stats.Truncated),
+		})
+	}
 	if includeLanguageNotes && artifact.Language != nil {
 		for _, note := range artifact.Language.Notes {
 			result.Diagnostics = append(result.Diagnostics, core.Diagnostic{Code: "language-limit", Message: note})
@@ -151,6 +188,16 @@ func parseRange(ctx context.Context, artifact *core.Artifact, config Config, bou
 		boundary := boundaries[index]
 		if err := ctx.Err(); err != nil {
 			return nil, err
+		}
+		if boundary.Extended {
+			result.Diagnostics = append(result.Diagnostics, boundaryExtensionDiagnostic(boundary))
+		}
+		if boundary.Synthesized {
+			result.Diagnostics = append(result.Diagnostics, core.Diagnostic{
+				Code: "boundary-synthesized",
+				Message: fmt.Sprintf("0x%x was not a recovered function start; decoded from the address with a heuristic %d-byte extent",
+					boundary.Address, boundary.Size),
+			})
 		}
 		size := boundaryRange(artifact, boundaries, index)
 		if size == 0 {
@@ -168,18 +215,56 @@ func parseRange(ctx context.Context, artifact *core.Artifact, config Config, bou
 			})
 			continue
 		}
-		reader, err := artifact.RegionReader(region)
-		if err != nil {
-			return nil, err
+		var reader *core.ByteReader
+		var parsed *core.ParseResult
+		for attempt := 0; ; attempt++ {
+			reader, err = artifact.RegionReader(region)
+			if err != nil {
+				return nil, err
+			}
+			parsed, err = parseFunctionSafely(ctx, artifact.Parser, core.ParseRequest{
+				Target:       targetForBoundary(artifact.Target, boundary),
+				Address:      region.Address,
+				Reader:       reader,
+				Syntax:       config.Syntax,
+				WithAssembly: config.WithAssembly,
+				Relocations:  regionRelocations(artifact, region),
+			})
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			if err != nil || parsed == nil || config.Function == "" || config.StrictBoundary || attempt >= 2 {
+				break
+			}
+			// A decoded body can end at a branch whose target sits past the
+			// declared extent. That is a silent prefix, not a complete body.
+			target, ok := outwardBranchTarget(parsed.Diagnostics, boundary.Address+size)
+			if !ok || target <= boundary.Address+size || target-boundary.Address > maxSelectedFunctionBytes {
+				break
+			}
+			if isTrustedBoundaryStart(artifact, boundaries, target) {
+				// A tail call to another recovered function is not part of
+				// this body.
+				break
+			}
+			newSize := target + 16 - boundary.Address
+			if newSize <= size || newSize > maxSelectedFunctionBytes {
+				break
+			}
+			result.Diagnostics = append(result.Diagnostics, core.Diagnostic{
+				Code: "boundary-extent-repaired",
+				Message: fmt.Sprintf("0x%x ends at 0x%x but branches to 0x%x; extended the extent from %d to %d bytes",
+					boundary.Address, boundary.Address+size, target, size, newSize),
+			})
+			boundaries[index].OriginalSize = size
+			boundaries[index].Size = newSize
+			boundaries[index].Extended = true
+			size = newSize
+			region, err = boundaryRegion(artifact, config.Region, boundary.Address, size)
+			if err != nil {
+				break
+			}
 		}
-		parsed, err := parseFunctionSafely(ctx, artifact.Parser, core.ParseRequest{
-			Target:       targetForBoundary(artifact.Target, boundary),
-			Address:      region.Address,
-			Reader:       reader,
-			Syntax:       config.Syntax,
-			WithAssembly: config.WithAssembly,
-			Relocations:  regionRelocations(artifact, region),
-		})
 		if err != nil {
 			// One undecodable function must not discard the whole image. Real
 			// binaries interleave literal pools, jump tables and padding with
@@ -188,6 +273,7 @@ func parseRange(ctx context.Context, artifact *core.Artifact, config Config, bou
 				Code:    "function-parse-error",
 				Message: fmt.Sprintf("function at 0x%x could not be decoded: %v", boundary.Address, err),
 			})
+			result.Incomplete = append(result.Incomplete, core.IncompleteFunction{Address: boundary.Address, Name: boundary.Name, Error: err.Error()})
 			continue
 		}
 		if parsed == nil || parsed.IR == nil {
@@ -195,6 +281,7 @@ func parseRange(ctx context.Context, artifact *core.Artifact, config Config, bou
 				Code:    "function-empty",
 				Message: fmt.Sprintf("parser %s returned no LowIR for 0x%x", artifact.Parser.Name(), boundary.Address),
 			})
+			result.Incomplete = append(result.Incomplete, core.IncompleteFunction{Address: boundary.Address, Name: boundary.Name, Error: "parser returned no LowIR"})
 			continue
 		}
 		if facts := languageFacts(artifact, boundary, parsed.IR); facts != nil {
@@ -213,6 +300,9 @@ func parseRange(ctx context.Context, artifact *core.Artifact, config Config, bou
 				function.Name = boundary.Name
 			}
 		}
+		for functionIndex := range parsed.IR.Functions {
+			annotateInstructionSource(&parsed.IR.Functions[functionIndex], reader, region)
+		}
 		if result.IR.Frame.StackPointer == "" {
 			// Without the facts a pass cannot name the stack and frame registers,
 			// cannot find the stack guard, and cannot bind the argument and return
@@ -223,7 +313,7 @@ func parseRange(ctx context.Context, artifact *core.Artifact, config Config, bou
 		}
 		result.IR.Functions = append(result.IR.Functions, parsed.IR.Functions...)
 		assembly.WriteString(parsed.Assembly)
-		result.Diagnostics = append(result.Diagnostics, parsed.Diagnostics...)
+		result.Diagnostics = append(result.Diagnostics, annotateBranchOwners(parsed.Diagnostics, boundaries)...)
 	}
 	result.Assembly = assembly.String()
 	// The global pointer base is a symbol address, and only the artifact knows it.
@@ -235,6 +325,59 @@ func parseRange(ctx context.Context, artifact *core.Artifact, config Config, bou
 	annotateSymbols(artifact, result.IR)
 	fillFunctionNames(result.IR)
 	return result, nil
+}
+
+// outwardBranchTarget returns the farthest branch target that a decode
+// reported as falling outside its region. The parser keeps the diagnostic even
+// though it cannot materialize the block, so this is the reliable signal that
+// the declared extent is a prefix.
+func outwardBranchTarget(diagnostics []core.Diagnostic, end uint64) (uint64, bool) {
+	var target uint64
+	found := false
+	for _, diagnostic := range diagnostics {
+		if diagnostic.Code != "block-falls-off-region" && diagnostic.Code != "branch-target-outside" {
+			continue
+		}
+		for _, match := range branchTargetAddress.FindAllStringSubmatch(diagnostic.Message, -1) {
+			value, err := strconv.ParseUint(strings.TrimPrefix(match[1], "0x"), 16, 64)
+			if err != nil || value <= end {
+				continue
+			}
+			if !found || value > target {
+				target = value
+				found = true
+			}
+		}
+	}
+	return target, found
+}
+
+// isTrustedBoundaryStart reports that address is a metadata-backed function
+// start. A direct jump there is a tail call, not a missing block. A selected
+// function is decoded with a one-element boundary slice, so the image symbol
+// table and the format's function-start list are consulted as well.
+func isTrustedBoundaryStart(artifact *core.Artifact, boundaries []core.FunctionBoundary, address uint64) bool {
+	for _, boundary := range boundaries {
+		if boundary.Address == address && boundary.Confidence == core.BoundaryTrusted && boundary.Size > 0 {
+			return true
+		}
+	}
+	if artifact == nil {
+		return false
+	}
+	if artifact.Image != nil {
+		if entry, ok := artifact.Image.SymbolAt(address); ok && entry.Kind == sym.SymbolFunction && !entry.Imported {
+			return true
+		}
+	}
+	if artifact.Hints != nil {
+		for _, start := range artifact.Hints.FunctionStarts {
+			if start == address {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // regionRelocations returns the relocations that rewrite bytes inside one
@@ -290,10 +433,136 @@ func languageFacts(artifact *core.Artifact, boundary core.FunctionBoundary, ir *
 	return &facts
 }
 
+// annotateInstructionSource assigns stable IDs and the machine bytes of every
+// file-backed instruction. Bytes are copied into one flat buffer per function,
+// so a function with thousands of instructions allocates once, not once per
+// instruction. A parser that does not report a size leaves the instruction
+// without bytes instead of guessing a width.
+func annotateInstructionSource(function *core.Function, reader *core.ByteReader, region core.Region) {
+	if function == nil {
+		return
+	}
+	next := core.InstructionID(0)
+	var data []byte
+	var flat []byte
+	failed := false
+	for blockIndex := range function.Blocks {
+		instructions := function.Blocks[blockIndex].Instructions
+		for instructionIndex := range instructions {
+			instruction := &instructions[instructionIndex]
+			next++
+			instruction.ID = next
+			if instruction.Size == 0 || reader == nil || failed || region.Size == 0 {
+				continue
+			}
+			if instruction.Address < region.Address {
+				continue
+			}
+			delta := instruction.Address - region.Address
+			width := uint64(instruction.Size)
+			if delta+width > region.Size {
+				continue
+			}
+			if data == nil {
+				buffer := make([]byte, region.Size)
+				if _, err := reader.ReadAt(buffer, 0); err != nil {
+					failed = true
+					continue
+				}
+				data = buffer
+			}
+			instruction.FileOffset = region.Offset + delta
+			start := len(flat)
+			flat = append(flat, data[delta:delta+width]...)
+			instruction.Bytes = flat[start:len(flat):len(flat)]
+		}
+	}
+}
+
+// truncateBoundaries keeps a deterministic sample of the boundaries that fit a
+// decode budget. The boundary list is address sorted, so the sample is stable
+// across runs.
+func truncateBoundaries(boundaries []core.FunctionBoundary, maxFunctions int, maxBytes uint64) ([]core.FunctionBoundary, int) {
+	if maxFunctions <= 0 && maxBytes == 0 {
+		return boundaries, 0
+	}
+	// A small image keeps every boundary, including a one-instruction thunk:
+	// a budget must not change a result that already fits.
+	var totalBytes uint64
+	for _, boundary := range boundaries {
+		totalBytes += boundary.Size
+	}
+	if (maxFunctions <= 0 || len(boundaries) <= maxFunctions) && (maxBytes <= 0 || totalBytes <= maxBytes) {
+		return boundaries, 0
+	}
+	// A budgeted scan skips thunks and one-instruction symbol stubs first. On
+	// a PE image with tens of thousands of exports the low addresses are all
+	// stubs, and keeping them would spend the whole budget without decoding a
+	// single function body.
+	const minBudgetedFunctionBytes = 32
+	eligible := make([]core.FunctionBoundary, 0, len(boundaries))
+	skipped := 0
+	for _, boundary := range boundaries {
+		if boundary.Size < minBudgetedFunctionBytes {
+			skipped++
+			continue
+		}
+		eligible = append(eligible, boundary)
+	}
+	limit := len(eligible)
+	if maxFunctions > 0 && limit > maxFunctions {
+		limit = maxFunctions
+	}
+	sampleAt := func(index, count int) core.FunctionBoundary {
+		if count >= len(eligible) {
+			return eligible[index]
+		}
+		return eligible[index*len(eligible)/count]
+	}
+	if maxBytes > 0 && limit > 1 {
+		// Size the sample to the byte budget before taking it, so a byte cap
+		// does not cut the high addresses and leave a startup-code prefix.
+		var total uint64
+		for index := 0; index < limit; index++ {
+			total += sampleAt(index, limit).Size
+		}
+		if total > maxBytes {
+			scaled := int(uint64(limit) * maxBytes / total)
+			if scaled < 1 {
+				scaled = 1
+			}
+			limit = scaled
+		}
+	}
+	kept := make([]core.FunctionBoundary, 0, limit)
+	var bytes uint64
+	for index := 0; index < limit; index++ {
+		// A budgeted sample spans the whole image instead of stopping at the
+		// startup code. A contiguous prefix of a large PE is all runtime
+		// plumbing; struct evidence lives throughout the text section.
+		boundary := sampleAt(index, limit)
+		if maxBytes > 0 && len(kept) > 0 && bytes+boundary.Size > maxBytes {
+			break
+		}
+		bytes += boundary.Size
+		kept = append(kept, boundary)
+	}
+	truncated := len(boundaries) - len(kept)
+	if truncated <= skipped {
+		// The size filter, not the budget, dropped these: they are stubs and
+		// do not make the decoded program partial.
+		truncated = 0
+	}
+	return kept, truncated
+}
+
 func discover(artifact *core.Artifact, config Config) ([]core.FunctionBoundary, core.BoundaryStats, error) {
 	hints := core.BoundaryHints{}
 	if artifact.Hints != nil {
 		hints = *artifact.Hints
+	}
+	if config.MaxFunctions > 0 || config.MaxBytes > 0 {
+		hints.Budgeted = true
 	}
 	if config.Function != "" {
 		explicitSize := uint64(0)
@@ -318,8 +587,25 @@ func discover(artifact *core.Artifact, config Config) ([]core.FunctionBoundary, 
 		boundaries, stats := discoverWithParser(artifact, hints)
 		for _, boundary := range boundaries {
 			if boundary.Name == config.Function || boundaryNameMatches(boundary, config.Function) {
+				boundary = resolveSelectedBoundary(artifact, boundaries, boundary, config.StrictBoundary)
 				return []core.FunctionBoundary{boundary}, stats, nil
 			}
+		}
+		// A call to an unnamed function carries an address. The synthetic name
+		// sub_0x<addr> is what the LowIR uses, so resolve it against the
+		// boundaries the parser already discovered.
+		if address, ok := syntheticFunctionAddress(config.Function); ok {
+			for _, boundary := range boundaries {
+				if boundary.Address != address {
+					continue
+				}
+				boundary = resolveSelectedBoundary(artifact, boundaries, boundary, config.StrictBoundary)
+				return []core.FunctionBoundary{boundary}, stats, nil
+			}
+			// The caller named a concrete address that discovery did not
+			// classify. Decode from it with a heuristic extent and say so;
+			// returning an empty body hides a real function.
+			return []core.FunctionBoundary{synthesizeBoundary(artifact, boundaries, address, config.Function)}, stats, nil
 		}
 		boundary, err := functionBoundary(artifact, config.Function)
 		if err != nil {
@@ -332,9 +618,12 @@ func discover(artifact *core.Artifact, config Config) ([]core.FunctionBoundary, 
 				if existing.Mode != "" {
 					boundary.Mode = existing.Mode
 				}
-				if existing.Size > 0 && (boundary.Size == 0 || explicitSize == 0) {
+				if existing.Size > 0 && explicitSize == 0 {
 					boundary.Size = existing.Size
 				}
+				boundary.Source = existing.Source
+				boundary.Confidence = existing.Confidence
+				boundary = resolveSelectedBoundary(artifact, boundaries, boundary, config.StrictBoundary)
 				return []core.FunctionBoundary{boundary}, stats, nil
 			}
 		}
@@ -343,14 +632,14 @@ func discover(artifact *core.Artifact, config Config) ([]core.FunctionBoundary, 
 	if config.Region != nil {
 		region := *config.Region
 		if config.Exact {
-			return []core.FunctionBoundary{{Address: region.Address, Size: region.Size, Source: core.BoundaryScan}}, core.BoundaryStats{}, nil
+			return []core.FunctionBoundary{{Address: region.Address, Size: region.Size, Source: core.BoundaryScan, Confidence: core.BoundaryHint}}, core.BoundaryStats{}, nil
 		}
 		boundaries, stats := discoverWithParser(artifact, hints)
 		filtered := filterBoundaries(boundaries, region)
 		if len(filtered) > 0 {
 			return filtered, stats, nil
 		}
-		return []core.FunctionBoundary{{Address: region.Address, Size: region.Size, Source: core.BoundaryScan}}, stats, nil
+		return []core.FunctionBoundary{{Address: region.Address, Size: region.Size, Source: core.BoundaryScan, Confidence: core.BoundaryHint}}, stats, nil
 	}
 	if config.Section != "" {
 		region, err := sectionRegion(artifact, config.Section)
@@ -361,11 +650,13 @@ func discover(artifact *core.Artifact, config Config) ([]core.FunctionBoundary, 
 		if filtered := filterBoundaries(boundaries, region); len(filtered) > 0 {
 			return filtered, stats, nil
 		}
-		return []core.FunctionBoundary{{Address: region.Address, Size: region.Size, Source: core.BoundaryScan}}, stats, nil
+		return []core.FunctionBoundary{{Address: region.Address, Size: region.Size, Source: core.BoundaryScan, Confidence: core.BoundaryHint}}, stats, nil
 	}
 	if config.All {
 		boundaries, stats := discoverWithParser(artifact, hints)
 		if len(boundaries) > 0 {
+			boundaries, truncated := truncateBoundaries(boundaries, config.MaxFunctions, config.MaxBytes)
+			stats.Truncated += truncated
 			return boundaries, stats, nil
 		}
 		return execSectionBoundaries(artifact), core.BoundaryStats{}, nil
@@ -389,13 +680,204 @@ func parseFunctionSafely(ctx context.Context, parser core.Parser, request core.P
 func discoverWithParser(artifact *core.Artifact, hints core.BoundaryHints) ([]core.FunctionBoundary, core.BoundaryStats) {
 	discoverer, ok := artifact.Parser.(core.BoundaryDiscoverer)
 	if !ok {
-		return symbolBoundaries(artifact), core.BoundaryStats{}
+		boundaries := symbolBoundaries(artifact)
+		clipPLTOverlaps(boundaries)
+		annotateBoundaries(boundaries)
+		return boundaries, core.BoundaryStats{}
 	}
 	result, err := discoverer.DiscoverBoundaries(artifact.Reader, hints, artifact.Image)
 	if err != nil {
-		return symbolBoundaries(artifact), core.BoundaryStats{}
+		boundaries := symbolBoundaries(artifact)
+		clipPLTOverlaps(boundaries)
+		annotateBoundaries(boundaries)
+		return boundaries, core.BoundaryStats{}
 	}
+	clipPLTOverlaps(result.Functions)
+	annotateBoundaries(result.Functions)
 	return result.Functions, result.Stats
+}
+
+// clipPLTOverlaps stops a range at the first PLT stub inside it. A linker can
+// emit one CFI record for a whole .plt section, but every stub is a separate
+// trampoline; reporting the enclosing range as one function hides the stubs
+// and makes the function table overlap.
+func clipPLTOverlaps(boundaries []core.FunctionBoundary) {
+	var starts []uint64
+	for _, boundary := range boundaries {
+		if boundary.Source == core.BoundaryPLT && boundary.Size > 0 {
+			starts = append(starts, boundary.Address)
+		}
+	}
+	if len(starts) == 0 {
+		return
+	}
+	sort.Slice(starts, func(i, j int) bool { return starts[i] < starts[j] })
+	for index := range boundaries {
+		boundary := &boundaries[index]
+		if boundary.Source == core.BoundaryPLT || boundary.Size == 0 {
+			continue
+		}
+		end := boundary.Address + boundary.Size
+		for _, start := range starts {
+			if start <= boundary.Address {
+				continue
+			}
+			if start >= end {
+				break
+			}
+			boundary.Size = start - boundary.Address
+			break
+		}
+	}
+}
+
+// annotateBoundaries fills the confidence class from the discovery source. A
+// parser reports the source; the class is a core policy so every architecture
+// agrees on which starts are exact.
+func annotateBoundaries(boundaries []core.FunctionBoundary) {
+	for index := range boundaries {
+		boundaries[index].Confidence = core.ConfidenceForSource(boundaries[index].Source)
+	}
+}
+
+// resolveSelectedBoundary gives one selected boundary a concrete size. A size
+// the boundary scanner already measured is authoritative: growing it to the
+// next start appends a neighbour to the decoded body. A zero size falls back
+// to the next discovered start, then to the hint-extension rule.
+func resolveSelectedBoundary(artifact *core.Artifact, boundaries []core.FunctionBoundary, boundary core.FunctionBoundary, strict bool) core.FunctionBoundary {
+	if boundary.Size > 0 {
+		return boundary
+	}
+	if next, ok := nextBoundaryStart(boundaries, boundary.Address); ok {
+		boundary.Size = next - boundary.Address
+		return boundary
+	}
+	return extendHintBoundary(artifact, boundaries, boundary, strict)
+}
+
+// nextBoundaryStart returns the closest discovered start above address.
+func nextBoundaryStart(boundaries []core.FunctionBoundary, address uint64) (uint64, bool) {
+	var next uint64
+	found := false
+	for _, other := range boundaries {
+		if other.Address <= address {
+			continue
+		}
+		if !found || other.Address < next {
+			next = other.Address
+			found = true
+		}
+	}
+	return next, found
+}
+
+// nextTrustedStart returns the closest metadata-backed start above address. A
+// call-target or scan hit inside a function must not end the function early.
+func nextTrustedStart(boundaries []core.FunctionBoundary, address uint64) (uint64, bool) {
+	var next uint64
+	found := false
+	for _, other := range boundaries {
+		if other.Address <= address || other.Confidence != core.BoundaryTrusted || other.Size == 0 {
+			continue
+		}
+		if !found || other.Address < next {
+			next = other.Address
+			found = true
+		}
+	}
+	return next, found
+}
+
+// synthesizeBoundary turns a selected address that discovery missed into a
+// decodable range. The extent stops at the next trusted start, the executable
+// section end, or maxSelectedFunctionBytes, whichever comes first.
+func synthesizeBoundary(artifact *core.Artifact, boundaries []core.FunctionBoundary, address uint64, name string) core.FunctionBoundary {
+	end := executableEnd(artifact, address)
+	if next, ok := nextTrustedStart(boundaries, address); ok && (end == 0 || next < end) {
+		end = next
+	}
+	capped := false
+	switch {
+	case end == 0:
+		end = address + 0x100
+	case end > address+maxSelectedFunctionBytes:
+		end = address + maxSelectedFunctionBytes
+		capped = true
+	}
+	if end <= address {
+		end = address + 0x100
+	}
+	return core.FunctionBoundary{
+		Address:         address,
+		Size:            end - address,
+		Name:            name,
+		Source:          core.BoundaryScan,
+		Confidence:      core.BoundaryHint,
+		Synthesized:     true,
+		ExtensionCapped: capped,
+	}
+}
+
+// extendHintBoundary grows a heuristic start to the next trusted start or the
+// executable section end. A tail-scan hit can name the middle of a function;
+// its scanned size is a lower bound, not the function size.
+// maxHintExtension bounds how far a heuristic start may grow when no trusted
+// end exists. A stripped image can have hundreds of megabytes between symbols;
+// claiming all of it would hide the real function in one giant body.
+const maxHintExtension = 0x1000
+
+// maxSelectedFunctionBytes bounds the extent synthesized for a selected
+// address. A 64 KiB body is far larger than a real function; the cap keeps a
+// wrong address from decoding a whole section.
+const maxSelectedFunctionBytes = 0x10000
+
+func extendHintBoundary(artifact *core.Artifact, boundaries []core.FunctionBoundary, boundary core.FunctionBoundary, strict bool) core.FunctionBoundary {
+	if strict || boundary.Confidence != core.BoundaryHint {
+		return boundary
+	}
+	limit := executableEnd(artifact, boundary.Address)
+	if limit == 0 {
+		return boundary
+	}
+	end := limit
+	for _, other := range boundaries {
+		if other.Address <= boundary.Address {
+			continue
+		}
+		if other.Confidence != core.BoundaryTrusted {
+			continue
+		}
+		if other.Address < end {
+			end = other.Address
+		}
+		break
+	}
+	capped := false
+	if end > boundary.Address+maxHintExtension {
+		end = boundary.Address + maxHintExtension
+		capped = true
+	}
+	if end <= boundary.Address || end == boundary.Address+boundary.Size {
+		return boundary
+	}
+	boundary.OriginalSize = boundary.Size
+	boundary.Size = end - boundary.Address
+	boundary.Extended = true
+	boundary.ExtensionCapped = capped
+	return boundary
+}
+
+// executableEnd returns the end of the executable region that contains address.
+func executableEnd(artifact *core.Artifact, address uint64) uint64 {
+	if artifact == nil || artifact.Hints == nil {
+		return 0
+	}
+	for _, region := range artifact.Hints.ExecSections {
+		if address >= region.Address && address-region.Address < region.Size {
+			return region.Address + region.Size
+		}
+	}
+	return 0
 }
 
 func symbolBoundaries(artifact *core.Artifact) []core.FunctionBoundary {
@@ -413,14 +895,50 @@ func symbolBoundaries(artifact *core.Artifact) []core.FunctionBoundary {
 			size = inferredFunctionSize(artifact, symbol, address)
 		}
 		result = append(result, core.FunctionBoundary{
-			Address: address,
-			Size:    size,
-			Name:    symbol.Name,
-			Source:  core.BoundarySymbol,
-			Mode:    symbolMode(artifact.Target.Architecture, symbol.Address),
+			Address:    address,
+			Size:       size,
+			Name:       symbol.Name,
+			Source:     core.BoundarySymbol,
+			Confidence: core.BoundaryTrusted,
+			Mode:       symbolMode(artifact.Target.Architecture, symbol.Address),
 		})
 	}
 	return result
+}
+
+// SymbolBoundaries returns the boundaries the symbol table proves, without
+// decoding any instruction. A caller that only needs to name a reference hit
+// uses this instead of Discover: Discover walks every executable byte, which
+// costs seconds on a large image, while the symbol table is already in memory.
+func SymbolBoundaries(artifact *core.Artifact) []core.FunctionBoundary {
+	boundaries := symbolBoundaries(artifact)
+	clipPLTOverlaps(boundaries)
+	annotateBoundaries(boundaries)
+	return NormalizeBoundaries(boundaries)
+}
+
+// NormalizeBoundaries sorts by address and keeps one entry per address. A
+// duplicate address keeps the widest size, so a range lookup cannot stop at a
+// zero-size alias. A caller that merges boundaries from several sources calls
+// it last.
+func NormalizeBoundaries(boundaries []core.FunctionBoundary) []core.FunctionBoundary {
+	if len(boundaries) == 0 {
+		return boundaries
+	}
+	sort.SliceStable(boundaries, func(i, j int) bool {
+		if boundaries[i].Address != boundaries[j].Address {
+			return boundaries[i].Address < boundaries[j].Address
+		}
+		return boundaries[i].Size > boundaries[j].Size
+	})
+	kept := boundaries[:0]
+	for _, boundary := range boundaries {
+		if n := len(kept); n > 0 && kept[n-1].Address == boundary.Address {
+			continue
+		}
+		kept = append(kept, boundary)
+	}
+	return kept
 }
 
 func execSectionBoundaries(artifact *core.Artifact) []core.FunctionBoundary {
@@ -429,7 +947,7 @@ func execSectionBoundaries(artifact *core.Artifact) []core.FunctionBoundary {
 		return result
 	}
 	for _, region := range artifact.Hints.ExecSections {
-		result = append(result, core.FunctionBoundary{Address: region.Address, Size: region.Size, Source: core.BoundaryScan})
+		result = append(result, core.FunctionBoundary{Address: region.Address, Size: region.Size, Source: core.BoundaryScan, Confidence: core.BoundaryHint})
 	}
 	return result
 }
@@ -521,11 +1039,12 @@ func functionBoundary(artifact *core.Artifact, name string) (core.FunctionBounda
 			size = inferredFunctionSize(artifact, symbol, address)
 		}
 		return core.FunctionBoundary{
-			Address: address,
-			Size:    size,
-			Name:    symbol.Name,
-			Source:  core.BoundarySymbol,
-			Mode:    symbolMode(artifact.Target.Architecture, symbol.Address),
+			Address:    address,
+			Size:       size,
+			Name:       symbol.Name,
+			Source:     core.BoundarySymbol,
+			Confidence: core.BoundaryTrusted,
+			Mode:       symbolMode(artifact.Target.Architecture, symbol.Address),
 		}, nil
 	}
 	if entry, ok := artifact.Image.SymbolByName(name); ok && entry.Kind == sym.SymbolFunction {
@@ -558,6 +1077,42 @@ func sectionRegion(artifact *core.Artifact, name string) (core.Region, error) {
 	return core.Region{}, fmt.Errorf("asm2lowir: section %q not found", name)
 }
 
+var branchTargetAddress = regexp.MustCompile(`targets (0x[0-9a-fA-F]+)`)
+
+// annotateBranchOwners adds the recovered function that contains an
+// out-of-region branch target. A target that is not inside a known boundary
+// keeps the original diagnostic unchanged.
+func annotateBranchOwners(diagnostics []core.Diagnostic, boundaries []core.FunctionBoundary) []core.Diagnostic {
+	if len(diagnostics) == 0 || len(boundaries) == 0 {
+		return diagnostics
+	}
+	result := make([]core.Diagnostic, 0, len(diagnostics))
+	for _, diagnostic := range diagnostics {
+		if diagnostic.Code != "branch-target-outside-region" {
+			result = append(result, diagnostic)
+			continue
+		}
+		match := branchTargetAddress.FindStringSubmatch(diagnostic.Message)
+		if len(match) != 2 {
+			result = append(result, diagnostic)
+			continue
+		}
+		target, err := strconv.ParseUint(match[1][2:], 16, 64)
+		if err != nil {
+			result = append(result, diagnostic)
+			continue
+		}
+		for _, boundary := range boundaries {
+			if target >= boundary.Address && target < boundary.Address+boundary.Size {
+				diagnostic.Message += fmt.Sprintf("; owner=%s (0x%x)", boundary.Name, boundary.Address)
+				break
+			}
+		}
+		result = append(result, diagnostic)
+	}
+	return result
+}
+
 func filterCrossFunctionDiagnostics(diagnostics []core.Diagnostic) []core.Diagnostic {
 	filtered := make([]core.Diagnostic, 0, len(diagnostics))
 	for _, diagnostic := range diagnostics {
@@ -569,6 +1124,24 @@ func filterCrossFunctionDiagnostics(diagnostics []core.Diagnostic) []core.Diagno
 		}
 	}
 	return filtered
+}
+
+// syntheticFunctionAddress parses the name the LowIR gives an unnamed call
+// target. It accepts both sub_0x<addr> and a bare hexadecimal address, with an
+// optional leading @ (the display form used by --func @0xADDR).
+func syntheticFunctionAddress(name string) (uint64, bool) {
+	name = strings.TrimPrefix(name, "@")
+	name = strings.TrimPrefix(name, "sub_")
+	base := 10
+	if strings.HasPrefix(name, "0x") || strings.HasPrefix(name, "0X") {
+		name = name[2:]
+		base = 16
+	}
+	address, err := strconv.ParseUint(name, base, 64)
+	if err != nil || address == 0 {
+		return 0, false
+	}
+	return address, true
 }
 
 func fillFunctionNames(ir *core.LowIR) {
@@ -596,13 +1169,21 @@ func Disassemble(ctx context.Context, artifact *core.Artifact, options ...Option
 		return nil, fmt.Errorf("parser %s: %w", artifact.Parser.Name(), err)
 	}
 	config := settings(options)
-	boundaries, _, err := discover(artifact, config)
+	boundaries, stats, err := discover(artifact, config)
 	if err != nil {
 		return nil, err
 	}
 	dis, err := disassembleRange(ctx, artifact, disassembler, config, boundaries, 0, len(boundaries))
 	if err != nil {
 		return nil, err
+	}
+	dis.BoundaryStats = stats
+	if stats.Truncated > 0 {
+		dis.Diagnostics = append(dis.Diagnostics, core.Diagnostic{
+			Code: "function-budget",
+			Message: fmt.Sprintf("scan budget kept %d function starts and skipped %d; the decoded program is partial",
+				len(boundaries), stats.Truncated),
+		})
 	}
 	if dis.Instructions == 0 {
 		return nil, fmt.Errorf("no instructions recovered from function boundaries")
@@ -647,10 +1228,15 @@ func DisassembleBatch(ctx context.Context, artifact *core.Artifact, boundaries [
 
 func disassembleRange(ctx context.Context, artifact *core.Artifact, disassembler core.Disassembler, config Config, boundaries []core.FunctionBoundary, start, end int) (*core.Disassembly, error) {
 	var text strings.Builder
+	var lines []core.DisassemblyLine
 	total := 0
 	diagnostics := make([]core.Diagnostic, 0)
+	incomplete := make([]core.IncompleteFunction, 0)
 	for index := start; index < end; index++ {
 		boundary := boundaries[index]
+		if boundary.Extended {
+			diagnostics = append(diagnostics, boundaryExtensionDiagnostic(boundary))
+		}
 		size := boundaryRange(artifact, boundaries, index)
 		region, err := boundaryRegion(artifact, config.Region, boundary.Address, size)
 		if err != nil {
@@ -661,23 +1247,76 @@ func disassembleRange(ctx context.Context, artifact *core.Artifact, disassembler
 		if err != nil {
 			return nil, err
 		}
-		result, err := disassembler.Disassemble(ctx, core.ParseRequest{
+		result, err := disassembleFunctionSafely(ctx, disassembler, core.ParseRequest{
 			Target:  targetForBoundary(artifact.Target, boundary),
 			Address: region.Address,
 			Reader:  reader,
 			Syntax:  config.Syntax,
 		})
-		if err != nil {
+		if err := ctx.Err(); err != nil {
 			return nil, err
+		}
+		if err != nil {
+			// A boundary can land on a literal pool or padding. Keep the rest of
+			// the image and report the one function that failed.
+			diagnostics = append(diagnostics, core.Diagnostic{
+				Code:    "function-parse-error",
+				Message: fmt.Sprintf("function at 0x%x could not be decoded: %v", boundary.Address, err),
+			})
+			incomplete = append(incomplete, core.IncompleteFunction{Address: boundary.Address, Name: boundary.Name, Error: err.Error()})
+			continue
 		}
 		if result == nil {
 			continue
 		}
+		lines = append(lines, annotateDisassemblyLines(result.Lines, boundary, region)...)
 		text.WriteString(result.Text)
 		total += result.Instructions
-		diagnostics = append(diagnostics, result.Diagnostics...)
+		diagnostics = append(diagnostics, annotateBranchOwners(result.Diagnostics, boundaries)...)
 	}
-	return &core.Disassembly{Text: text.String(), Instructions: total, Diagnostics: diagnostics}, nil
+	return &core.Disassembly{Text: text.String(), Instructions: total, Lines: lines, Diagnostics: diagnostics, Incomplete: incomplete}, nil
+}
+
+// annotateDisassemblyLines resolves the file offset of each rendered line. The
+// parser owns the bytes and the width; only the caller that opened the image
+// knows where the region starts in the file.
+func annotateDisassemblyLines(lines []core.DisassemblyLine, boundary core.FunctionBoundary, region core.Region) []core.DisassemblyLine {
+	for index := range lines {
+		line := &lines[index]
+		line.Function = boundary.Name
+		if line.Address < region.Address {
+			continue
+		}
+		delta := line.Address - region.Address
+		if delta+uint64(line.Size) > region.Size {
+			continue
+		}
+		line.FileOffset = region.Offset + delta
+	}
+	return lines
+}
+
+func boundaryExtensionDiagnostic(boundary core.FunctionBoundary) core.Diagnostic {
+	code := "boundary-extended"
+	if boundary.ExtensionCapped {
+		code = "boundary-extension-capped"
+	}
+	return core.Diagnostic{
+		Code: code,
+		Message: fmt.Sprintf("function at 0x%x extended from 0x%x to 0x%x bytes (source %s, capped=%v)",
+			boundary.Address, boundary.OriginalSize, boundary.Size, boundary.Source, boundary.ExtensionCapped),
+	}
+}
+
+// disassembleFunctionSafely turns a parser panic into a per-function error.
+func disassembleFunctionSafely(ctx context.Context, disassembler core.Disassembler, request core.ParseRequest) (result *core.Disassembly, err error) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			result = nil
+			err = fmt.Errorf("disassembler panicked: %v", recovered)
+		}
+	}()
+	return disassembler.Disassemble(ctx, request)
 }
 
 // A single ARM image can contain functions in both ARM and Thumb mode.

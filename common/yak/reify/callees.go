@@ -195,45 +195,19 @@ func expandCallers(ctx context.Context, artifact *core.Artifact, focus string, p
 	if artifact == nil || artifact.Image == nil || artifact.Reader == nil || parsed == nil || parsed.IR == nil || focus == "" {
 		return nil
 	}
-	entry, ok := artifact.Image.SymbolByName(focus)
-	if !ok || entry.Address == 0 {
-		return nil
-	}
-	target := entry.Address
-	source := artifact.Reader.Source()
 	var callers []string
 	seen := make(map[string]bool)
-	for _, section := range artifact.Image.Sections {
-		if section.FileSize == 0 {
+	target := uint64(0)
+	if entry, ok := artifact.Image.SymbolByName(focus); ok {
+		target = entry.Address
+	}
+	for _, edge := range callerEdges(ctx, artifact, focus) {
+		name := edge.CallerName
+		if name == "" || seen[name] {
 			continue
 		}
-		data := make([]byte, section.FileSize)
-		if _, err := source.ReadAt(data, int64(section.FileOffset)); err != nil {
-			continue
-		}
-		for index := 0; index+5 <= len(data); index++ {
-			if data[index] != 0xE8 {
-				continue
-			}
-			relative := int64(int32(binary.LittleEndian.Uint32(data[index+1:])))
-			site := section.VirtualAddress + uint64(index)
-			if int64(site)+5+relative != int64(target) {
-				continue
-			}
-			symbol, ok := artifact.Image.SymbolAt(site)
-			if !ok || symbol.Address == 0 {
-				continue
-			}
-			name := symbol.Mangled
-			if name == "" {
-				name = symbol.Name
-			}
-			if name == "" || seen[name] {
-				continue
-			}
-			seen[name] = true
-			callers = append(callers, name)
-		}
+		seen[name] = true
+		callers = append(callers, name)
 	}
 	// A virtual call is `call *disp(%reg)`: the displacement is the vtable
 	// slot of the target. The vtable tables name the exact slot, so an
@@ -451,7 +425,8 @@ func expandCallees(ctx context.Context, artifact *core.Artifact, parsed *asm2low
 	}
 	retried := make(map[string]bool)
 	parsedCallees := make(map[string]*asm2lowir.Result)
-	for len(queue) > 0 && len(seen) < maxCalleeFunctions {
+	included := 0
+	for len(queue) > 0 && included < maxCalleeFunctions {
 		name := queue[0]
 		queue = queue[1:]
 		if name == "" || seen[name] {
@@ -475,6 +450,10 @@ func expandCallees(ctx context.Context, artifact *core.Artifact, parsed *asm2low
 		// deeper.
 		storesArgument := argumentUse(callee.IR)
 		received := owned[name]
+		if callee != nil && len(callee.IR.Functions) > 0 && callee.IR.Functions[0].Boundary == core.BoundaryPLT {
+			seen[name] = true
+			continue
+		}
 		include := frameTargets[name] || globalTargets[name] || returnsPointer(callee.IR) || writesGlobal(callee.IR) || (storesArgument && ownsAny(received))
 		if !include && ownsAny(received) {
 			include = forwardsToArgumentStore(ctx, artifact, callee.IR, received, parsedCallees)
@@ -490,6 +469,7 @@ func expandCallees(ctx context.Context, artifact *core.Artifact, parsed *asm2low
 			continue
 		}
 		seen[name] = true
+		included++
 		level := depth[name]
 		mergeLowIR(parsed.IR, callee.IR)
 		for target, positions := range ownedArgumentCalls(callee.IR, received) {
@@ -694,13 +674,14 @@ func callTargetNames(ir *core.LowIR) []string {
 	for _, function := range ir.Functions {
 		for _, block := range function.Blocks {
 			for _, instruction := range block.Instructions {
-				if instruction.Kind != core.OpCall {
+				if instruction.Kind != core.OpCall || len(instruction.Operands) == 0 {
 					continue
 				}
-				for _, operand := range instruction.Operands {
-					if operand.Kind == core.OperandSymbol && operand.Name != "" {
-						names = append(names, operand.Name)
-					}
+				// Only the first operand is the callee. A constant argument
+				// must never become a synthetic function target.
+				operand := instruction.Operands[0]
+				if operand.Kind == core.OperandSymbol && operand.Name != "" {
+					names = append(names, operand.Name)
 				}
 			}
 		}
@@ -1333,4 +1314,151 @@ func literalInt64(literal []byte) int64 {
 	var buffer [8]byte
 	copy(buffer[:], literal)
 	return int64(binary.LittleEndian.Uint64(buffer[:]))
+}
+
+// collectCallers lists direct call sites without decoding the caller bodies.
+// A focused lift must stay one function; a caller is metadata, not a second
+// parse. The call sites come from the decoder, not from a raw byte scan: an
+// address-size prefixed call (67 e8) is still a call.
+func collectCallers(ctx context.Context, artifact *core.Artifact, focus string) []RelatedFunction {
+	var result []RelatedFunction
+	seen := make(map[string]bool)
+	for _, edge := range callerEdges(ctx, artifact, focus) {
+		name := edge.CallerName
+		if name == "" || seen[name] {
+			continue
+		}
+		seen[name] = true
+		result = append(result, RelatedFunction{Address: edge.Caller, Name: name, Relation: "caller"})
+	}
+	return result
+}
+
+// callerEdges returns the decoded call sites that target focus. A parser that
+// cannot scan references yields no edges; the caller treats callers as
+// metadata, so a missing scan is not a lift failure.
+func callerEdges(ctx context.Context, artifact *core.Artifact, focus string) []CallEdge {
+	edges, err := CallGraph(ctx, artifact, CallGraphOptions{Focus: focus, Depth: 1, Reverse: true})
+	if err != nil {
+		return nil
+	}
+	return edges
+}
+
+// collectCallees lists the direct callees already named by the parsed body.
+func collectCallees(artifact *core.Artifact, parsed *asm2lowir.Result) []RelatedFunction {
+	if artifact == nil || parsed == nil || parsed.IR == nil {
+		return nil
+	}
+	var result []RelatedFunction
+	seen := make(map[string]bool)
+	for _, name := range callTargetNames(parsed.IR) {
+		if name == "" || seen[name] {
+			continue
+		}
+		item, ok := relatedByName(artifact, name, "callee")
+		if !ok {
+			continue
+		}
+		seen[name] = true
+		result = append(result, item)
+	}
+	return result
+}
+
+// collectClassScope lists class methods and related free functions without
+// parsing them. RTTI supplies the base walk; a class without RTTI contributes
+// only its own symbols.
+func collectClassScope(artifact *core.Artifact, focus string, limit int, parsed *asm2lowir.Result) []RelatedFunction {
+	if artifact == nil || artifact.Image == nil {
+		return nil
+	}
+	class := symbol.ClassScope(focus)
+	if class == "" {
+		return nil
+	}
+	if limit <= 0 {
+		limit = maxClassFunctions
+	}
+	wanted := map[string]bool{class: true}
+	hierarchy := make(map[string][]core.ClassBase)
+	frontier := []string{class}
+	for depth := 0; depth < maxClassDepth && len(frontier) > 0; depth++ {
+		var next []string
+		for _, current := range frontier {
+			for _, base := range structrecover.ClassBases(artifact, current) {
+				if base.Class == "" || base.Class == current {
+					continue
+				}
+				hierarchy[current] = appendClassBase(hierarchy[current], core.ClassBase{Class: base.Class, Offset: base.Offset})
+				if wanted[base.Class] {
+					continue
+				}
+				wanted[base.Class] = true
+				next = append(next, base.Class)
+			}
+		}
+		frontier = next
+	}
+	if parsed != nil && parsed.IR != nil {
+		parsed.IR.ClassBases = hierarchy
+	}
+	knownClasses := symbol.KnownClassScopes(artifact.Image.Symbols)
+	var result []RelatedFunction
+	added := 0
+	for _, entry := range artifact.Image.Symbols {
+		if added >= limit {
+			break
+		}
+		name := entry.Mangled
+		if name == "" {
+			name = entry.Name
+		}
+		if name == "" || entry.Address == 0 {
+			continue
+		}
+		if entry.Kind != "" && entry.Kind != symbol.SymbolFunction {
+			continue
+		}
+		if !wanted[symbol.ClassScope(name)] && !takesClassPointer(name, wanted, knownClasses) {
+			continue
+		}
+		result = append(result, RelatedFunction{Address: entry.Address, Name: name, Relation: "class_method"})
+		added++
+	}
+	return result
+}
+
+func relatedAtSite(artifact *core.Artifact, address uint64, relation string) (RelatedFunction, bool) {
+	symbol, ok := artifact.Image.SymbolAt(address)
+	if !ok || symbol.Address == 0 {
+		return RelatedFunction{}, false
+	}
+	name := symbol.Mangled
+	if name == "" {
+		name = symbol.Name
+	}
+	if name == "" {
+		name = fmt.Sprintf("sub_0x%x", symbol.Address)
+	}
+	return RelatedFunction{Address: symbol.Address, Name: name, Relation: relation}, true
+}
+
+func relatedByName(artifact *core.Artifact, name, relation string) (RelatedFunction, bool) {
+	if artifact == nil || artifact.Image == nil {
+		return RelatedFunction{}, false
+	}
+	entry, ok := artifact.Image.SymbolByName(name)
+	if ok && entry.Address != 0 {
+		return RelatedFunction{Address: entry.Address, Name: name, Relation: relation}, true
+	}
+	for _, candidate := range artifact.Image.Symbols {
+		if candidate.Address == 0 {
+			continue
+		}
+		if candidate.Name == name || candidate.Mangled == name {
+			return RelatedFunction{Address: candidate.Address, Name: name, Relation: relation}, true
+		}
+	}
+	return RelatedFunction{Name: name, Relation: relation}, true
 }

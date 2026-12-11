@@ -1,6 +1,7 @@
 package pass
 
 import (
+	"context"
 	"fmt"
 	"sync"
 
@@ -73,7 +74,15 @@ func All() []Pass {
 
 // Apply runs the named passes in the given order.
 func Apply(function *core.Function, facts core.ArchFacts, names ...string) error {
+	return ApplyContext(context.Background(), function, facts, names...)
+}
+
+// ApplyContext stops the pipeline at a pass boundary on cancellation.
+func ApplyContext(ctx context.Context, function *core.Function, facts core.ArchFacts, names ...string) error {
 	for _, name := range names {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		pass, ok := Get(name)
 		if !ok {
 			return fmt.Errorf("unknown LowIR pass %q", name)
@@ -82,7 +91,7 @@ func Apply(function *core.Function, facts core.ArchFacts, names ...string) error
 			return fmt.Errorf("LowIR pass %s: %w", name, err)
 		}
 	}
-	return nil
+	return ctx.Err()
 }
 
 func init() {

@@ -108,6 +108,30 @@ func (c *ProgramCache) DebugDB() {
 	c.db = c.db.Debug()
 }
 
+// HoldCompileUnitSideEffects keeps caller-visible effects resident until the
+// batch barrier without disabling automatic spill for ordinary instructions.
+// Releasing the hold restores TTL tracking for them: a skipped eviction also
+// drops the key from the tracking set, so it must be re-tracked explicitly.
+func (c *ProgramCache) HoldCompileUnitSideEffects(hold bool) {
+	if c == nil || c.instructions == nil || c.instructions.writer == nil {
+		return
+	}
+	store := c.instructions
+	if !store.holdUnitSideEffects.Swap(hold) || hold {
+		return
+	}
+	ids := make([]int64, 0, 64)
+	store.writer.ForEach(func(id int64, inst Instruction) bool {
+		if inst != nil && inst.GetOpcode() == SSAOpcodeSideEffect {
+			ids = append(ids, id)
+		}
+		return true
+	})
+	if len(ids) > 0 {
+		store.writer.Track(ids)
+	}
+}
+
 func (c *ProgramCache) DisableInstructionSpill() {
 	if c == nil || !c.HaveDatabaseBackend() || c.instructions == nil {
 		return
@@ -415,7 +439,15 @@ func (c *ProgramCache) SaveToDatabase(cb ...func(int)) error {
 	if err == nil && c.program != nil && c.program.compileConfig != nil {
 		ctx := c.program.compileConfig.GetContext()
 		if shard := ssadb.ProgramShardFromContext(ctx, progName); shard != nil {
+			// Publish seals the shard and flips the program row to finished in
+			// the same transaction that exposes the new generation.
 			err = shard.Publish(ctx, c.program.GetIrProgram())
+		} else if progName != "" {
+			// Without a shard the row is the only generation marker. Flip it
+			// last: an interrupted compile must stay identifiable as compiling.
+			if stateErr := ssadb.UpdateProgramCompileState(progName, ssadb.CompileStateFinished); stateErr != nil {
+				log.Errorf("[ssa-ir-cache-save] program=%s mark compile finished failed: %v", progName, stateErr)
+			}
 		}
 	}
 	log.Infof("[ssa-ir-cache-save] program=%s SaveToDatabase finished, err=%v", progName, err)

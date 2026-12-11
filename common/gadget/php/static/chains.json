@@ -1,0 +1,1428 @@
+[
+  {
+    "name": "LaravelRCE1",
+    "plan": "pl-0001",
+    "aliases": [
+      "Laravel/RCE1"
+    ],
+    "family": "Laravel",
+    "desc": "Laravel 5.4.27 PendingBroadcast -> Faker\\Generator (__destruct)",
+    "params": [
+      {
+        "name": "function",
+        "desc": "PHP callback function name",
+        "kind": "string",
+        "required": true
+      },
+      {
+        "name": "parameter",
+        "desc": "Argument passed to the callback",
+        "kind": "string",
+        "required": true
+      }
+    ],
+    "go_params": [
+      "function",
+      "parameter"
+    ]
+  },
+  {
+    "name": "LaravelRCE2",
+    "plan": "pl-0002",
+    "aliases": [
+      "Laravel/RCE2"
+    ],
+    "family": "Laravel",
+    "desc": "Laravel 5.4.0-8.6.9 PendingBroadcast -> Events\\Dispatcher (__destruct)",
+    "params": [
+      {
+        "name": "function",
+        "desc": "PHP callback function name",
+        "kind": "string",
+        "required": true
+      },
+      {
+        "name": "parameter",
+        "desc": "Argument passed to the callback",
+        "kind": "string",
+        "required": true
+      }
+    ],
+    "go_params": [
+      "function",
+      "parameter"
+    ]
+  },
+  {
+    "name": "LaravelRCE3",
+    "plan": "pl-0003",
+    "aliases": [
+      "Laravel/RCE3"
+    ],
+    "family": "Laravel",
+    "desc": "Laravel 5.5.0-5.8.35 PendingBroadcast -> Notifications\\ChannelManager (__destruct)",
+    "params": [
+      {
+        "name": "function",
+        "desc": "PHP callback function name",
+        "kind": "string",
+        "required": true
+      },
+      {
+        "name": "parameter",
+        "desc": "Argument passed to the callback",
+        "kind": "string",
+        "required": true
+      }
+    ],
+    "go_params": [
+      "function",
+      "parameter"
+    ]
+  },
+  {
+    "name": "LaravelRCE4",
+    "plan": "pl-0004",
+    "aliases": [
+      "Laravel/RCE4"
+    ],
+    "family": "Laravel",
+    "desc": "Laravel 5.4.0-8.6.9 PendingBroadcast -> Validation\\Validator extensions (__destruct)",
+    "params": [
+      {
+        "name": "function",
+        "desc": "PHP callback function name",
+        "kind": "string",
+        "required": true
+      },
+      {
+        "name": "parameter",
+        "desc": "Argument passed to the callback",
+        "kind": "string",
+        "required": true
+      }
+    ],
+    "go_params": [
+      "function",
+      "parameter"
+    ]
+  },
+  {
+    "name": "LaravelRCE5",
+    "plan": "pl-0005",
+    "aliases": [
+      "Laravel/RCE5"
+    ],
+    "family": "Laravel",
+    "desc": "Laravel 5.8.30 PendingBroadcast -> Mockery EvalLoader PHPCode (__destruct)",
+    "params": [
+      {
+        "name": "code",
+        "desc": "Raw PHP code to evaluate",
+        "kind": "string",
+        "required": true
+      }
+    ],
+    "go_params": [
+      "code"
+    ]
+  },
+  {
+    "name": "LaravelRCE6",
+    "plan": "pl-0006",
+    "aliases": [
+      "Laravel/RCE6"
+    ],
+    "family": "Laravel",
+    "desc": "Laravel 5.5-5.8.35 MessageBag -> PendingBroadcast PHPCode (__destruct)",
+    "params": [
+      {
+        "name": "code",
+        "desc": "Raw PHP code to evaluate",
+        "kind": "string",
+        "required": true
+      }
+    ],
+    "go_params": [
+      "code"
+    ]
+  },
+  {
+    "name": "LaravelRCE7",
+    "plan": "pl-0007",
+    "aliases": [
+      "Laravel/RCE7"
+    ],
+    "family": "Laravel",
+    "desc": "Laravel <=8.16.1 PendingBroadcast -> Bus\\Dispatcher queueResolver (__destruct)",
+    "params": [
+      {
+        "name": "function",
+        "desc": "PHP callback function name",
+        "kind": "string",
+        "required": true
+      },
+      {
+        "name": "parameter",
+        "desc": "Argument passed to the callback",
+        "kind": "string",
+        "required": true
+      }
+    ],
+    "go_params": [
+      "function",
+      "parameter"
+    ]
+  },
+  {
+    "name": "LaravelRCE8",
+    "plan": "pl-0008",
+    "aliases": [
+      "Laravel/RCE8"
+    ],
+    "family": "Laravel",
+    "desc": "Laravel 7.0.0-8.6.9 FileCookieJar -> RequiredIf -> LazyOption (__destruct)",
+    "params": [
+      {
+        "name": "function",
+        "desc": "PHP callback function name",
+        "kind": "string",
+        "required": true
+      },
+      {
+        "name": "parameter",
+        "desc": "Argument passed to the callback",
+        "kind": "string",
+        "required": true
+      }
+    ],
+    "go_params": [
+      "function",
+      "parameter"
+    ]
+  },
+  {
+    "name": "LaravelRCE9",
+    "plan": "pl-0009",
+    "aliases": [
+      "Laravel/RCE9"
+    ],
+    "family": "Laravel",
+    "desc": "Laravel 5.4.0-9.1.8 PendingBroadcast -> Bus\\Dispatcher BroadcastEvent (__destruct)",
+    "params": [
+      {
+        "name": "function",
+        "desc": "PHP callback function name",
+        "kind": "string",
+        "required": true
+      },
+      {
+        "name": "parameter",
+        "desc": "Argument passed to the callback",
+        "kind": "string",
+        "required": true
+      }
+    ],
+    "go_params": [
+      "function",
+      "parameter"
+    ]
+  },
+  {
+    "name": "LaravelRCE10",
+    "plan": "pl-0010",
+    "aliases": [
+      "Laravel/RCE10"
+    ],
+    "family": "Laravel",
+    "desc": "Laravel 5.6.0-9.1.8 RequiredIf -> Auth\\RequestGuard (__toString)",
+    "params": [
+      {
+        "name": "function",
+        "desc": "PHP callback function name",
+        "kind": "string",
+        "required": true
+      },
+      {
+        "name": "parameter",
+        "desc": "Argument passed to the callback",
+        "kind": "string",
+        "required": true
+      }
+    ],
+    "go_params": [
+      "function",
+      "parameter"
+    ]
+  },
+  {
+    "name": "LaravelRCE11",
+    "plan": "pl-0011",
+    "aliases": [
+      "Laravel/RCE11"
+    ],
+    "family": "Laravel",
+    "desc": "Laravel 5.4.0-9.1.8 SMimePart -> PendingBroadcast with reference binding (__destruct)",
+    "params": [
+      {
+        "name": "function",
+        "desc": "PHP callback function name",
+        "kind": "string",
+        "required": true
+      },
+      {
+        "name": "parameter",
+        "desc": "Argument passed to the callback",
+        "kind": "string",
+        "required": true
+      }
+    ],
+    "go_params": [
+      "function",
+      "parameter"
+    ]
+  },
+  {
+    "name": "LaravelRCE12",
+    "plan": "pl-0012",
+    "aliases": [
+      "Laravel/RCE12"
+    ],
+    "family": "Laravel",
+    "desc": "Laravel 5.8.35/7.0.0/9.3.10 RollbarHandler -> LazyOption (__destruct)",
+    "params": [
+      {
+        "name": "function",
+        "desc": "PHP callback function name",
+        "kind": "string",
+        "required": true
+      },
+      {
+        "name": "parameter",
+        "desc": "Argument passed to the callback",
+        "kind": "string",
+        "required": true
+      }
+    ],
+    "go_params": [
+      "function",
+      "parameter"
+    ]
+  },
+  {
+    "name": "LaravelRCE13",
+    "plan": "pl-0013",
+    "aliases": [
+      "Laravel/RCE13"
+    ],
+    "family": "Laravel",
+    "desc": "Laravel 5.3.0-9.5.1 DatabaseManager extensions (__destruct)",
+    "params": [
+      {
+        "name": "function",
+        "desc": "PHP callback function name",
+        "kind": "string",
+        "required": true
+      },
+      {
+        "name": "parameter",
+        "desc": "Argument passed to the callback",
+        "kind": "string",
+        "required": true
+      }
+    ],
+    "go_params": [
+      "function",
+      "parameter"
+    ]
+  },
+  {
+    "name": "LaravelRCE14",
+    "plan": "pl-0014",
+    "aliases": [
+      "Laravel/RCE14"
+    ],
+    "family": "Laravel",
+    "desc": "Laravel 5.3.0-9.5.1 Faker\\ValidGenerator (__destruct)",
+    "params": [
+      {
+        "name": "function",
+        "desc": "PHP callback function name",
+        "kind": "string",
+        "required": true
+      },
+      {
+        "name": "parameter",
+        "desc": "Argument passed to the callback",
+        "kind": "string",
+        "required": true
+      }
+    ],
+    "go_params": [
+      "function",
+      "parameter"
+    ]
+  },
+  {
+    "name": "LaravelRCE15",
+    "plan": "pl-0015",
+    "aliases": [
+      "Laravel/RCE15"
+    ],
+    "family": "Laravel",
+    "desc": "Laravel 5.5.0-9.5.1 QueueManager connectors -> RequestGuard (__destruct)",
+    "params": [
+      {
+        "name": "function",
+        "desc": "PHP callback function name",
+        "kind": "string",
+        "required": true
+      },
+      {
+        "name": "parameter",
+        "desc": "Argument passed to the callback",
+        "kind": "string",
+        "required": true
+      }
+    ],
+    "go_params": [
+      "function",
+      "parameter"
+    ]
+  },
+  {
+    "name": "LaravelRCE16",
+    "plan": "pl-0016",
+    "aliases": [
+      "Laravel/RCE16"
+    ],
+    "family": "Laravel",
+    "desc": "Laravel 5.6.0-9.5.1 RotatingFileHandler -> RequiredIf -> RequestGuard (__destruct)",
+    "params": [
+      {
+        "name": "function",
+        "desc": "PHP callback function name",
+        "kind": "string",
+        "required": true
+      },
+      {
+        "name": "parameter",
+        "desc": "Argument passed to the callback",
+        "kind": "string",
+        "required": true
+      }
+    ],
+    "go_params": [
+      "function",
+      "parameter"
+    ]
+  },
+  {
+    "name": "LaravelRCE17",
+    "plan": "pl-0017",
+    "aliases": [
+      "Laravel/RCE17"
+    ],
+    "family": "Laravel",
+    "desc": "Laravel 10.31.0 PendingSingletonResourceRegistration -> DatabaseManager (__destruct)",
+    "params": [
+      {
+        "name": "function",
+        "desc": "PHP callback function name",
+        "kind": "string",
+        "required": true
+      },
+      {
+        "name": "parameter",
+        "desc": "Argument passed to the callback",
+        "kind": "string",
+        "required": true
+      }
+    ],
+    "go_params": [
+      "function",
+      "parameter"
+    ]
+  },
+  {
+    "name": "LaravelRCE18",
+    "plan": "pl-0018",
+    "aliases": [
+      "Laravel/RCE18"
+    ],
+    "family": "Laravel",
+    "desc": "Laravel 10.31.0 FileCookieJar -> PHPUnit MockTrait PHPCode (__destruct)",
+    "params": [
+      {
+        "name": "code",
+        "desc": "Raw PHP code to evaluate",
+        "kind": "string",
+        "required": true
+      }
+    ],
+    "go_params": [
+      "code"
+    ]
+  },
+  {
+    "name": "LaravelRCE19",
+    "plan": "pl-0019",
+    "aliases": [
+      "Laravel/RCE19"
+    ],
+    "family": "Laravel",
+    "desc": "Laravel 10.34 Sleep -> Prompts\\Terminal command injection (__destruct)",
+    "params": [
+      {
+        "name": "command",
+        "desc": "Shell command to execute",
+        "kind": "string",
+        "required": true
+      }
+    ],
+    "go_params": [
+      "command"
+    ]
+  },
+  {
+    "name": "LaravelRCE20",
+    "plan": "pl-0020",
+    "aliases": [
+      "Laravel/RCE20"
+    ],
+    "family": "Laravel",
+    "desc": "Laravel 5.6-10.x PendingResourceRegistration -> RequiredIf -> RequestGuard (__destruct)",
+    "params": [
+      {
+        "name": "function",
+        "desc": "PHP callback function name",
+        "kind": "string",
+        "required": true
+      },
+      {
+        "name": "parameter",
+        "desc": "Argument passed to the callback",
+        "kind": "string",
+        "required": true
+      }
+    ],
+    "go_params": [
+      "function",
+      "parameter"
+    ]
+  },
+  {
+    "name": "LaravelRCE21",
+    "plan": "pl-0021",
+    "aliases": [
+      "Laravel/RCE21"
+    ],
+    "family": "Laravel",
+    "desc": "Laravel 5.1 Swift DiskKeyCache -> Faker\\ValidGenerator (__destruct)",
+    "params": [
+      {
+        "name": "function",
+        "desc": "PHP callback function name",
+        "kind": "string",
+        "required": true
+      },
+      {
+        "name": "parameter",
+        "desc": "Argument passed to the callback",
+        "kind": "string",
+        "required": true
+      }
+    ],
+    "go_params": [
+      "function",
+      "parameter"
+    ]
+  },
+  {
+    "name": "LaravelRCE22",
+    "plan": "pl-0022",
+    "aliases": [
+      "Laravel/RCE22"
+    ],
+    "family": "Laravel",
+    "desc": "Laravel 10.0.0-11.34.2 PendingBroadcast -> CommonMark Environment (__destruct)",
+    "params": [
+      {
+        "name": "function",
+        "desc": "PHP callback function name",
+        "kind": "string",
+        "required": true
+      },
+      {
+        "name": "parameter",
+        "desc": "Argument passed to the callback",
+        "kind": "string",
+        "required": true
+      }
+    ],
+    "go_params": [
+      "function",
+      "parameter"
+    ]
+  },
+  {
+    "name": "SymfonyRCE1",
+    "plan": "pl-0023",
+    "aliases": [
+      "Symfony/RCE1"
+    ],
+    "family": "Symfony",
+    "desc": "Symfony 3.1.0-3.4.34 ApcuAdapter proc_open (__destruct)",
+    "params": [
+      {
+        "name": "command",
+        "desc": "Shell command to execute",
+        "kind": "string",
+        "required": true
+      }
+    ],
+    "go_params": [
+      "command"
+    ]
+  },
+  {
+    "name": "SymfonyRCE2",
+    "plan": "pl-0024",
+    "aliases": [
+      "Symfony/RCE2"
+    ],
+    "family": "Symfony",
+    "desc": "Symfony 2.3.42-2.6 ProcessPipes -> PhpEngine PHPCode (__destruct)",
+    "params": [
+      {
+        "name": "code",
+        "desc": "Raw PHP code to evaluate",
+        "kind": "string",
+        "required": true
+      }
+    ],
+    "go_params": [
+      "code"
+    ]
+  },
+  {
+    "name": "SymfonyRCE3",
+    "plan": "pl-0025",
+    "aliases": [
+      "Symfony/RCE3"
+    ],
+    "family": "Symfony",
+    "desc": "Symfony 2.6-2.8.32 WindowsPipes -> PhpEngine PHPCode (__destruct)",
+    "params": [
+      {
+        "name": "code",
+        "desc": "Raw PHP code to evaluate",
+        "kind": "string",
+        "required": true
+      }
+    ],
+    "go_params": [
+      "code"
+    ]
+  },
+  {
+    "name": "SymfonyRCE4",
+    "plan": "pl-0026",
+    "aliases": [
+      "Symfony/RCE4"
+    ],
+    "family": "Symfony",
+    "desc": "Symfony 3.4/4.2/4.3 TagAwareAdapter -> ProxyAdapter (__destruct)",
+    "params": [
+      {
+        "name": "function",
+        "desc": "PHP callback function name",
+        "kind": "string",
+        "required": true
+      },
+      {
+        "name": "parameter",
+        "desc": "Argument passed to the callback",
+        "kind": "string",
+        "required": true
+      }
+    ],
+    "go_params": [
+      "function",
+      "parameter"
+    ]
+  },
+  {
+    "name": "SymfonyRCE5",
+    "plan": "pl-0027",
+    "aliases": [
+      "Symfony/RCE5"
+    ],
+    "family": "Symfony",
+    "desc": "Symfony 5.2 DumpDataCollector -> NullAdapter (__destruct)",
+    "params": [
+      {
+        "name": "function",
+        "desc": "PHP callback function name",
+        "kind": "string",
+        "required": true
+      },
+      {
+        "name": "parameter",
+        "desc": "Argument passed to the callback",
+        "kind": "string",
+        "required": true
+      }
+    ],
+    "go_params": [
+      "function",
+      "parameter"
+    ]
+  },
+  {
+    "name": "SymfonyRCE6",
+    "plan": "pl-0028",
+    "aliases": [
+      "Symfony/RCE6"
+    ],
+    "family": "Symfony",
+    "desc": "Symfony 3.4/4.0-4.1.13 ImportConfigurator -> PhpArrayAdapter proc_open (__destruct)",
+    "params": [
+      {
+        "name": "command",
+        "desc": "Shell command to execute",
+        "kind": "string",
+        "required": true
+      }
+    ],
+    "go_params": [
+      "command"
+    ]
+  },
+  {
+    "name": "SymfonyRCE7",
+    "plan": "pl-0029",
+    "aliases": [
+      "Symfony/RCE7"
+    ],
+    "family": "Symfony",
+    "desc": "Symfony 3.2-4.3 TagAwareAdapter getTagsByKey (__destruct)",
+    "params": [
+      {
+        "name": "function",
+        "desc": "PHP callback function name",
+        "kind": "string",
+        "required": true
+      },
+      {
+        "name": "parameter",
+        "desc": "Argument passed to the callback",
+        "kind": "string",
+        "required": true
+      }
+    ],
+    "go_params": [
+      "function",
+      "parameter"
+    ]
+  },
+  {
+    "name": "SymfonyRCE8",
+    "plan": "pl-0030",
+    "aliases": [
+      "Symfony/RCE8"
+    ],
+    "family": "Symfony",
+    "desc": "Symfony 3.4-5.2.1 AliasConfigurator -> Router CustomFilterIterator (__destruct)",
+    "params": [
+      {
+        "name": "function",
+        "desc": "PHP callback function name",
+        "kind": "string",
+        "required": true
+      },
+      {
+        "name": "parameter",
+        "desc": "Argument passed to the callback",
+        "kind": "string",
+        "required": true
+      }
+    ],
+    "go_params": [
+      "function",
+      "parameter"
+    ]
+  },
+  {
+    "name": "SymfonyRCE9",
+    "plan": "pl-0031",
+    "aliases": [
+      "Symfony/RCE9"
+    ],
+    "family": "Symfony",
+    "desc": "Symfony 2.6-4.4.18 WindowsPipes -> SortableIterator -> ArrayObject (__destruct)",
+    "params": [
+      {
+        "name": "function",
+        "desc": "PHP callback function name",
+        "kind": "string",
+        "required": true
+      },
+      {
+        "name": "parameter",
+        "desc": "Argument passed to the callback",
+        "kind": "string",
+        "required": true
+      }
+    ],
+    "go_params": [
+      "function",
+      "parameter"
+    ]
+  },
+  {
+    "name": "SymfonyRCE10",
+    "plan": "pl-0032",
+    "aliases": [
+      "Symfony/RCE10"
+    ],
+    "family": "Symfony",
+    "desc": "Symfony 2.0.4-5.4.24 BrowserKit Response -> SortableIterator (__toString)",
+    "params": [
+      {
+        "name": "function",
+        "desc": "PHP callback function name",
+        "kind": "string",
+        "required": true
+      },
+      {
+        "name": "parameter",
+        "desc": "Argument passed to the callback",
+        "kind": "string",
+        "required": true
+      }
+    ],
+    "go_params": [
+      "function",
+      "parameter"
+    ]
+  },
+  {
+    "name": "SymfonyRCE11",
+    "plan": "pl-0033",
+    "aliases": [
+      "Symfony/RCE11"
+    ],
+    "family": "Symfony",
+    "desc": "Symfony 2.0.4-5.4.24 AnonymousToken -> ConstraintViolationList -> SortableIterator (__destruct)",
+    "params": [
+      {
+        "name": "function",
+        "desc": "PHP callback function name",
+        "kind": "string",
+        "required": true
+      },
+      {
+        "name": "parameter",
+        "desc": "Argument passed to the callback",
+        "kind": "string",
+        "required": true
+      }
+    ],
+    "go_params": [
+      "function",
+      "parameter"
+    ]
+  },
+  {
+    "name": "SymfonyRCE12",
+    "plan": "pl-0034",
+    "aliases": [
+      "Symfony/RCE12"
+    ],
+    "family": "Symfony",
+    "desc": "Symfony 1.3-1.5 DiskKeyCache -> sfOutputEscaperArrayDecorator (__destruct)",
+    "params": [
+      {
+        "name": "function",
+        "desc": "PHP callback function name",
+        "kind": "string",
+        "required": true
+      },
+      {
+        "name": "parameter",
+        "desc": "Argument passed to the callback",
+        "kind": "string",
+        "required": true
+      }
+    ],
+    "go_params": [
+      "function",
+      "parameter"
+    ]
+  },
+  {
+    "name": "SymfonyRCE13",
+    "plan": "pl-0035",
+    "aliases": [
+      "Symfony/RCE13"
+    ],
+    "family": "Symfony",
+    "desc": "Symfony 1.2 sfDoctrinePager -> sfOutputEscaperArrayDecorator (Serializable)",
+    "params": [
+      {
+        "name": "function",
+        "desc": "PHP callback function name",
+        "kind": "string",
+        "required": true
+      },
+      {
+        "name": "parameter",
+        "desc": "Argument passed to the callback",
+        "kind": "string",
+        "required": true
+      }
+    ],
+    "go_params": [
+      "function",
+      "parameter"
+    ]
+  },
+  {
+    "name": "SymfonyRCE14",
+    "plan": "pl-0036",
+    "aliases": [
+      "Symfony/RCE14"
+    ],
+    "family": "Symfony",
+    "desc": "Symfony 1.2 PropelDateTime -> sfOutputEscaperObjectDecorator (__wakeup)",
+    "params": [
+      {
+        "name": "function",
+        "desc": "PHP callback function name",
+        "kind": "string",
+        "required": true
+      },
+      {
+        "name": "parameter",
+        "desc": "Argument passed to the callback",
+        "kind": "string",
+        "required": true
+      },
+      {
+        "name": "timestamp",
+        "desc": "Unix timestamp for the generated record (0 => now)",
+        "kind": "int64",
+        "required": false
+      }
+    ],
+    "go_params": [
+      "function",
+      "parameter",
+      "when"
+    ]
+  },
+  {
+    "name": "SymfonyRCE15",
+    "plan": "pl-0037",
+    "aliases": [
+      "Symfony/RCE15"
+    ],
+    "family": "Symfony",
+    "desc": "Symfony 1.0-1.1.9 MySQLiTableInfo -> sfOutputEscaperArrayDecorator (__wakeup)",
+    "params": [
+      {
+        "name": "function",
+        "desc": "PHP callback function name",
+        "kind": "string",
+        "required": true
+      },
+      {
+        "name": "parameter",
+        "desc": "Argument passed to the callback",
+        "kind": "string",
+        "required": true
+      }
+    ],
+    "go_params": [
+      "function",
+      "parameter"
+    ]
+  },
+  {
+    "name": "SymfonyRCE16",
+    "plan": "pl-0038",
+    "aliases": [
+      "Symfony/RCE16"
+    ],
+    "family": "Symfony",
+    "desc": "Symfony 1.1-1.5.18 sfNamespacedParameterHolder -> sfOutputEscaperArrayDecorator (Serializable)",
+    "params": [
+      {
+        "name": "function",
+        "desc": "PHP callback function name",
+        "kind": "string",
+        "required": true
+      },
+      {
+        "name": "parameter",
+        "desc": "Argument passed to the callback",
+        "kind": "string",
+        "required": true
+      }
+    ],
+    "go_params": [
+      "function",
+      "parameter"
+    ]
+  },
+  {
+    "name": "MonologRCE1",
+    "plan": "pl-0039",
+    "aliases": [
+      "Monolog/RCE1"
+    ],
+    "family": "Monolog",
+    "desc": "Monolog 1.4.1-2.7.0 SyslogUdpHandler -> BufferHandler protected socket (__destruct)",
+    "params": [
+      {
+        "name": "function",
+        "desc": "PHP callback function name",
+        "kind": "string",
+        "required": true
+      },
+      {
+        "name": "parameter",
+        "desc": "Argument passed to the callback",
+        "kind": "string",
+        "required": true
+      }
+    ],
+    "go_params": [
+      "function",
+      "parameter"
+    ]
+  },
+  {
+    "name": "MonologRCE2",
+    "plan": "pl-0040",
+    "aliases": [
+      "Monolog/RCE2"
+    ],
+    "family": "Monolog",
+    "desc": "Monolog 1.4.1-2.7.0 SyslogUdpHandler -> BufferHandler public socket (__destruct)",
+    "params": [
+      {
+        "name": "function",
+        "desc": "PHP callback function name",
+        "kind": "string",
+        "required": true
+      },
+      {
+        "name": "parameter",
+        "desc": "Argument passed to the callback",
+        "kind": "string",
+        "required": true
+      }
+    ],
+    "go_params": [
+      "function",
+      "parameter"
+    ]
+  },
+  {
+    "name": "MonologRCE3",
+    "plan": "pl-0041",
+    "aliases": [
+      "Monolog/RCE3"
+    ],
+    "family": "Monolog",
+    "desc": "Monolog 1.1.0-1.10.0 BufferHandler -> NativeMailerHandler (__destruct)",
+    "params": [
+      {
+        "name": "function",
+        "desc": "PHP callback function name",
+        "kind": "string",
+        "required": true
+      },
+      {
+        "name": "parameter",
+        "desc": "Argument passed to the callback",
+        "kind": "string",
+        "required": true
+      }
+    ],
+    "go_params": [
+      "function",
+      "parameter"
+    ]
+  },
+  {
+    "name": "MonologRCE4",
+    "plan": "pl-0042",
+    "aliases": [
+      "Monolog/RCE4"
+    ],
+    "family": "Monolog",
+    "desc": "Monolog <=2.4.4 NativeMailerHandler exim4 command injection (__destruct)",
+    "params": [
+      {
+        "name": "command",
+        "desc": "Shell command to execute",
+        "kind": "string",
+        "required": true
+      }
+    ],
+    "go_params": [
+      "command"
+    ]
+  },
+  {
+    "name": "MonologRCE5",
+    "plan": "pl-0043",
+    "aliases": [
+      "Monolog/RCE5"
+    ],
+    "family": "Monolog",
+    "desc": "Monolog 1.25-2.7.0 FingersCrossedHandler -> GroupHandler (__destruct)",
+    "params": [
+      {
+        "name": "function",
+        "desc": "PHP callback function name",
+        "kind": "string",
+        "required": true
+      },
+      {
+        "name": "parameter",
+        "desc": "Argument passed to the callback",
+        "kind": "string",
+        "required": true
+      }
+    ],
+    "go_params": [
+      "function",
+      "parameter"
+    ]
+  },
+  {
+    "name": "MonologRCE6",
+    "plan": "pl-0044",
+    "aliases": [
+      "Monolog/RCE6"
+    ],
+    "family": "Monolog",
+    "desc": "Monolog 1.10.0-2.7.0 FingersCrossedHandler -> BufferHandler (__destruct)",
+    "params": [
+      {
+        "name": "function",
+        "desc": "PHP callback function name",
+        "kind": "string",
+        "required": true
+      },
+      {
+        "name": "parameter",
+        "desc": "Argument passed to the callback",
+        "kind": "string",
+        "required": true
+      }
+    ],
+    "go_params": [
+      "function",
+      "parameter"
+    ]
+  },
+  {
+    "name": "MonologRCE7",
+    "plan": "pl-0045",
+    "aliases": [
+      "Monolog/RCE7"
+    ],
+    "family": "Monolog",
+    "desc": "Monolog 1.10.0-2.7.0 self-referencing FingersCrossedHandler (__destruct)",
+    "params": [
+      {
+        "name": "function",
+        "desc": "PHP callback function name",
+        "kind": "string",
+        "required": true
+      },
+      {
+        "name": "parameter",
+        "desc": "Argument passed to the callback",
+        "kind": "string",
+        "required": true
+      }
+    ],
+    "go_params": [
+      "function",
+      "parameter"
+    ]
+  },
+  {
+    "name": "MonologRCE8",
+    "plan": "pl-0046",
+    "aliases": [
+      "Monolog/RCE8"
+    ],
+    "family": "Monolog",
+    "desc": "Monolog 3.0.0-3.1.0 GroupHandler -> BufferHandler -> LogRecord enum (__destruct)",
+    "params": [
+      {
+        "name": "function",
+        "desc": "PHP callback function name",
+        "kind": "string",
+        "required": true
+      },
+      {
+        "name": "parameter",
+        "desc": "Argument passed to the callback",
+        "kind": "string",
+        "required": true
+      }
+    ],
+    "go_params": [
+      "function",
+      "parameter"
+    ]
+  },
+  {
+    "name": "MonologRCE9",
+    "plan": "pl-0047",
+    "aliases": [
+      "Monolog/RCE9"
+    ],
+    "family": "Monolog",
+    "desc": "Monolog 3.0.0-3.1.0 FingersCrossedHandler -> LogRecord enum (__destruct)",
+    "params": [
+      {
+        "name": "function",
+        "desc": "PHP callback function name",
+        "kind": "string",
+        "required": true
+      },
+      {
+        "name": "parameter",
+        "desc": "Argument passed to the callback",
+        "kind": "string",
+        "required": true
+      }
+    ],
+    "go_params": [
+      "function",
+      "parameter"
+    ]
+  },
+  {
+    "name": "MonologFW1",
+    "plan": "pl-0048",
+    "aliases": [
+      "Monolog/FW1"
+    ],
+    "family": "Monolog",
+    "desc": "Monolog 3.0.0-3.1.0 GroupHandler -> DeduplicationHandler file write (__destruct)",
+    "params": [
+      {
+        "name": "remote-path",
+        "desc": "Remote file path to write",
+        "kind": "string",
+        "required": true
+      },
+      {
+        "name": "data",
+        "desc": "Bytes to write to the remote file",
+        "kind": "bytes",
+        "required": true
+      },
+      {
+        "name": "timestamp",
+        "desc": "Unix timestamp for the log record (0 => now)",
+        "kind": "int64",
+        "required": false
+      }
+    ],
+    "go_params": [
+      "remotePath",
+      "data",
+      "when"
+    ]
+  },
+  {
+    "name": "WordPressRCE1",
+    "plan": "pl-0049",
+    "aliases": [
+      "WordPress/RCE1"
+    ],
+    "family": "WordPress",
+    "desc": "WordPress <=6.3.1 WP_Theme -> WP_Block_List -> WpOrg\\Requests (__toString)",
+    "params": [
+      {
+        "name": "function",
+        "desc": "PHP callback function name",
+        "kind": "string",
+        "required": true
+      },
+      {
+        "name": "parameter",
+        "desc": "Argument passed to the callback",
+        "kind": "string",
+        "required": true
+      }
+    ],
+    "go_params": [
+      "function",
+      "parameter"
+    ]
+  },
+  {
+    "name": "WordPressRCE2",
+    "plan": "pl-0050",
+    "aliases": [
+      "WordPress/RCE2"
+    ],
+    "family": "WordPress",
+    "desc": "WordPress 6.4.0-6.4.1 WP_HTML_Token on_destroy callback (__destruct)",
+    "params": [
+      {
+        "name": "function",
+        "desc": "PHP callback function name",
+        "kind": "string",
+        "required": true
+      },
+      {
+        "name": "parameter",
+        "desc": "Argument passed to the callback",
+        "kind": "string",
+        "required": true
+      }
+    ],
+    "go_params": [
+      "function",
+      "parameter"
+    ]
+  },
+  {
+    "name": "Magento2FD1",
+    "plan": "pl-0051",
+    "aliases": [
+      "Magento2/FD1"
+    ],
+    "family": "Magento2",
+    "desc": "Magento2 all versions RemoteStorage Image file delete (__destruct)",
+    "params": [
+      {
+        "name": "remote-path",
+        "desc": "Remote file path",
+        "kind": "string",
+        "required": true
+      }
+    ],
+    "go_params": [
+      "remotePath"
+    ]
+  },
+  {
+    "name": "Magento2FD2",
+    "plan": "pl-0052",
+    "aliases": [
+      "Magento2/FD2"
+    ],
+    "family": "Magento2",
+    "desc": "Magento2 all versions RemoteStorage TmpFileCopier file delete (__destruct)",
+    "params": [
+      {
+        "name": "remote-path",
+        "desc": "Remote file path",
+        "kind": "string",
+        "required": true
+      }
+    ],
+    "go_params": [
+      "remotePath"
+    ]
+  },
+  {
+    "name": "DoctrineRCE1",
+    "plan": "pl-0053",
+    "aliases": [
+      "Doctrine/RCE1"
+    ],
+    "family": "Doctrine",
+    "desc": "Doctrine 1.5.1-2.7.2 CacheAdapter + MockFileSessionStorage PHPCode (__destruct)",
+    "params": [
+      {
+        "name": "code",
+        "desc": "Raw PHP code to evaluate",
+        "kind": "string",
+        "required": true
+      }
+    ],
+    "go_params": [
+      "code"
+    ]
+  },
+  {
+    "name": "DoctrineRCE2",
+    "plan": "pl-0054",
+    "aliases": [
+      "Doctrine/RCE2"
+    ],
+    "family": "Doctrine",
+    "desc": "Doctrine 1.11.0-2.3.2 CacheAdapter -> RedisProxy -> SchemaAssetsFilterManager (__destruct)",
+    "params": [
+      {
+        "name": "function",
+        "desc": "PHP callback function name",
+        "kind": "string",
+        "required": true
+      },
+      {
+        "name": "parameter",
+        "desc": "Argument passed to the callback",
+        "kind": "string",
+        "required": true
+      }
+    ],
+    "go_params": [
+      "function",
+      "parameter"
+    ]
+  },
+  {
+    "name": "GuzzleRCE1",
+    "plan": "pl-0055",
+    "aliases": [
+      "Guzzle/RCE1"
+    ],
+    "family": "Guzzle",
+    "desc": "Guzzle 6.0.0-6.3.2 FnStream -> HandlerStack resolve (__destruct)",
+    "params": [
+      {
+        "name": "function",
+        "desc": "PHP callback function name",
+        "kind": "string",
+        "required": true
+      },
+      {
+        "name": "parameter",
+        "desc": "Argument passed to the callback",
+        "kind": "string",
+        "required": true
+      }
+    ],
+    "go_params": [
+      "function",
+      "parameter"
+    ]
+  },
+  {
+    "name": "GuzzleINFO1",
+    "plan": "pl-0056",
+    "aliases": [
+      "Guzzle/INFO1"
+    ],
+    "family": "Guzzle",
+    "desc": "Guzzle 6.0.0-6.3.2 FnStream phpinfo (__destruct)",
+    "params": null,
+    "go_params": []
+  }
+]

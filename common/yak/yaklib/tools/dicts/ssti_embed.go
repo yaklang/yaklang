@@ -1,4 +1,4 @@
-//go:generate gzip-embed -cache --source ./static --gz static.tar.gz --xor-key yaklang-dicts-v1 --no-embed
+//go:generate gzip-embed -cache --source ./static --gz static.xor --xor-key yaklang-dicts-v1 --no-embed
 package dicts
 
 import (
@@ -10,11 +10,11 @@ import (
 
 const sstiXorKey = "yaklang-dicts-v1"
 
-//go:embed static.tar.gz
+//go:embed static.xor
 var sstiEncFS embed.FS
 
 var sstiFS = func() *gzip_embed.PreprocessingEmbed {
-	ins, err := gzip_embed.NewPreprocessingEmbedWithXORKey(&sstiEncFS, "static.tar.gz", true, []byte(sstiXorKey))
+	ins, err := gzip_embed.NewPreprocessingEmbedWithXORKey(&sstiEncFS, "static.xor", true, []byte(sstiXorKey))
 	if err != nil {
 		panic(err)
 	}

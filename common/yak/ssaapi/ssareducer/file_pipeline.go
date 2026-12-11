@@ -12,7 +12,6 @@ import (
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/utils/filesys/filesys_interface"
 	"github.com/yaklang/yaklang/common/utils/memedit"
-	"github.com/yaklang/yaklang/common/utils/pipeline"
 	"github.com/yaklang/yaklang/common/yak/ssa"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 )
@@ -156,7 +155,6 @@ func FilesHandler(
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	bufSize := pipeInitBufSize(len(paths), concurrency)
 	concurrency = effectivePipeConcurrency(concurrency)
 
 	readFile := func(path string) *FileContent {
@@ -219,32 +217,62 @@ func FilesHandler(
 		return fileContent
 	}
 
-	readPipe := pipeline.NewBoundedPipe[string, *FileContent](
-		ctx,
-		bufSize,
-		func(path string) (*FileContent, error) {
-			return readFile(path), nil
-		},
-		concurrency,
-	)
-	readPipe.FeedSlice(paths)
-
+	// Parse concurrently but deliver ASTs in sorted path order.  PreHandler
+	// registers globals and imports while it consumes this stream; letting
+	// completion order decide that order made the persisted IR depend on
+	// goroutine scheduling.  A chunk keeps memory bounded by the AST window
+	// while preserving full parallelism inside the chunk.
 	window := astBuildWindowSize(concurrency, astBuildWindowOverride)
 	parseConcurrency := window
 	if parseConcurrency < 1 {
 		parseConcurrency = 1
 	}
-	// Unbuffered channels bound in-flight parsed AST count to the window.
-	parseBufSize := 0
-	parsePipe := pipeline.NewBoundedPipeWithStore[*FileContent, *FileContent](
-		ctx,
-		parseBufSize,
-		func(fileContent *FileContent, store *utils.SafeMap[any]) (*FileContent, error) {
-			return parseFile(fileContent, store), nil
-		},
-		initWorker,
-		parseConcurrency,
-	)
-	parsePipe.FeedChannel(readPipe.Out())
-	return parsePipe.Out()
+	workers := concurrency
+	if workers > parseConcurrency {
+		workers = parseConcurrency
+	}
+	if workers < 1 {
+		workers = 1
+	}
+
+	// Callers hand us a dependency-ordered file list (topological compile
+	// units, then sorted files).  Preserve that order; sorting here would put
+	// an importer before the package it embeds and break field resolution.
+	sortedPaths := paths
+	out := make(chan *FileContent)
+	go func() {
+		defer close(out)
+		var store *utils.SafeMap[any]
+		if initWorker != nil {
+			store = initWorker()
+		}
+		for start := 0; start < len(sortedPaths); start += parseConcurrency {
+			end := start + parseConcurrency
+			if end > len(sortedPaths) {
+				end = len(sortedPaths)
+			}
+			chunk := sortedPaths[start:end]
+			results := make([]*FileContent, len(chunk))
+			var wg sync.WaitGroup
+			sem := make(chan struct{}, workers)
+			for i, path := range chunk {
+				wg.Add(1)
+				go func(i int, path string) {
+					defer wg.Done()
+					sem <- struct{}{}
+					defer func() { <-sem }()
+					results[i] = parseFile(readFile(path), store)
+				}(i, path)
+			}
+			wg.Wait()
+			for _, fc := range results {
+				select {
+				case out <- fc:
+				case <-ctx.Done():
+					return
+				}
+			}
+		}
+	}()
+	return out
 }

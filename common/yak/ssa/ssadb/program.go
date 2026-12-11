@@ -1,7 +1,9 @@
 package ssadb
 
 import (
+	"context"
 	"errors"
+	"strings"
 
 	"github.com/yaklang/gorm"
 	"github.com/yaklang/yaklang/common/utils"
@@ -13,6 +15,18 @@ type ProgramKind string
 const (
 	Application ProgramKind = "application"
 	Library                 = "library"
+)
+
+// CompileState describes whether a program row belongs to a build that
+// finished. A compile creates the row as compiling before any IR is written
+// and flips it to finished only after the IR and its metadata are durable, so
+// a reader that finds compiling holds a partial program: the rows written so
+// far are usable, but the declaration set may be incomplete.
+type CompileState string
+
+const (
+	CompileStateCompiling CompileState = "compiling"
+	CompileStateFinished  CompileState = "finished"
 )
 
 type IrProgram struct {
@@ -41,6 +55,11 @@ type IrProgram struct {
 	UpStream StringSlice `json:"up_stream_programs" gorm:"type:text"`
 	// down-stream program is the program that depends on this program
 	DownStream StringSlice `json:"down_stream_programs" gorm:"type:text"`
+
+	// CompileState is "compiling" while a build is running and "finished"
+	// after the IR and metadata are durable. Rows written before the column
+	// existed are empty; EffectiveCompileState reads those as finished.
+	CompileState string `json:"compile_state" gorm:"column:compile_state;type:varchar(32);not null;default:'';index"`
 
 	// this  program  contain this file
 	FileList  StringMap `json:"file_list" gorm:"type:text"`
@@ -81,6 +100,120 @@ func (*IrProgram) TableName() string {
 	return TableIrPrograms
 }
 
+// EffectiveCompileState normalizes legacy rows. A database written before the
+// compile_state column existed only contains programs whose compile finished,
+// so an empty value reads as finished.
+func (i *IrProgram) EffectiveCompileState() CompileState {
+	if i == nil {
+		return ""
+	}
+	switch state := CompileState(i.CompileState); state {
+	case CompileStateCompiling, CompileStateFinished:
+		return state
+	default:
+		return CompileStateFinished
+	}
+}
+
+// IsCompileComplete reports whether every declaration and IR row of the
+// program was written. A partial program still answers queries but may miss
+// functions that had not finished when the compile stopped.
+func (i *IrProgram) IsCompileComplete() bool {
+	return i.EffectiveCompileState() == CompileStateFinished
+}
+
+// EnsureProgramCompiling creates the program row as compiling when no row with
+// this name exists. An existing row keeps its state: the previous generation of
+// a recompile stays readable as finished until ResetProgramForCompile commits
+// the boundary that replaces it.
+func EnsureProgramCompiling(name string, kind ProgramKind) error {
+	if strings.TrimSpace(name) == "" {
+		return utils.Errorf("program name is empty")
+	}
+	db := GetDB()
+	if db == nil {
+		return utils.Errorf("SSA IR database is not configured")
+	}
+	row := &IrProgram{
+		ProgramName:  name,
+		ProgramKind:  kind,
+		CompileState: string(CompileStateCompiling),
+	}
+	return db.OnConflictDoNothing("program_name").Create(row).Error
+}
+
+// ResetProgramForCompile removes what the previous generation of name wrote
+// and marks the row compiling in one transaction. A full rebuild under an
+// existing name must cross this boundary atomically: a reader either sees the
+// old IR with its finished state, or no IR with the row already compiling.
+// Splitting the two writes leaves a window where the IR is gone but the row
+// still claims a complete program, and a crash in that window is permanent.
+//
+// A shard generation is detached in the same transaction and its file is
+// retired after the commit.
+func ResetProgramForCompile(ctx context.Context, db *gorm.DB, name string, kind ProgramKind) error {
+	if err := validateProgramDeletion(db, name); err != nil {
+		return err
+	}
+	ref, err := programShardReference(db, name)
+	if err != nil {
+		return err
+	}
+	if ref != "" {
+		return resetShardedProgramForCompile(db, name, ref)
+	}
+	if !isSQLiteDB(db) {
+		return db.Transaction(func(tx *gorm.DB) error {
+			return resetCatalogProgram(tx, name, kind)
+		})
+	}
+	return WithSQLiteBulkDelete(ctx, db, func(tx *gorm.DB) error {
+		return resetCatalogProgram(tx, name, kind)
+	})
+}
+
+func resetCatalogProgram(tx *gorm.DB, name string, kind ProgramKind) error {
+	return errors.Join(
+		deleteProgramCodeOnly(tx, name),
+		deleteProgramAuditResult(tx, name),
+		markProgramCompiling(tx, name, kind),
+	)
+}
+
+// markProgramCompiling creates the row when the name is new and otherwise
+// flips its state. Both run in the caller's transaction.
+func markProgramCompiling(tx *gorm.DB, name string, kind ProgramKind) error {
+	result := tx.Model(&IrProgram{}).
+		Where("program_name = ?", name).
+		UpdateColumn("compile_state", string(CompileStateCompiling))
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected > 0 {
+		return nil
+	}
+	return tx.Create(&IrProgram{
+		ProgramName:  name,
+		ProgramKind:  kind,
+		CompileState: string(CompileStateCompiling),
+	}).Error
+}
+
+// UpdateProgramCompileState records the compile state of an existing program.
+// A missing row is not an error: memory-mode compiles and tests own no row.
+func UpdateProgramCompileState(name string, state CompileState) error {
+	if strings.TrimSpace(name) == "" {
+		return utils.Errorf("program name is empty")
+	}
+	db := GetDB()
+	if db == nil {
+		return utils.Errorf("SSA IR database is not configured")
+	}
+	return db.Model(&IrProgram{}).
+		Where("program_name = ?", name).
+		UpdateColumn("compile_state", string(state)).Error
+}
+
 // IsIncrementalKind reports whether this row belongs to an incremental
 // compilation series (overlay chain head, diff layer, or base layer).
 func (i *IrProgram) IsIncrementalKind() bool {
@@ -104,9 +237,10 @@ func (i *IrProgram) HasSavedOverlayLayers() bool {
 func CreateProgramWithError(name, version string, kind ProgramKind) (*IrProgram, error) {
 	db := GetDB().Model(&IrProgram{})
 	out := &IrProgram{
-		ProgramName: name,
-		Version:     version,
-		ProgramKind: kind,
+		ProgramName:  name,
+		Version:      version,
+		ProgramKind:  kind,
+		CompileState: string(CompileStateCompiling),
 	}
 	if err := db.Save(out).Error; err != nil {
 		return nil, err

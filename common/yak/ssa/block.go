@@ -264,6 +264,8 @@ func (b *BasicBlock) SetConditionFromValue(v Value, source string) {
 		return
 	}
 	defer b.markPersistenceDirty()
+	b.conditionMu.Lock()
+	defer b.conditionMu.Unlock()
 	// Do not assign b.Condition here: that field is owned by ssa4analyze.BlockCondition
 	// (merged reachability formula). Early ids break getCondition(), which ANDs edgeCond
 	// with GetValueById(from.Condition) and can call NewBinOp with a nil operand when the
@@ -286,6 +288,8 @@ func (b *BasicBlock) SetConditionInstID(instID int64) {
 		return
 	}
 	defer b.markPersistenceDirty()
+	b.conditionMu.Lock()
+	defer b.conditionMu.Unlock()
 	b.ConditionInst = instID
 }
 
@@ -293,6 +297,8 @@ func (b *BasicBlock) GetConditionValues() []int64 {
 	if b == nil {
 		return nil
 	}
+	b.conditionMu.Lock()
+	defer b.conditionMu.Unlock()
 	if len(b.ConditionValues) > 0 {
 		out := make([]int64, 0, len(b.ConditionValues))
 		for _, id := range b.ConditionValues {
@@ -312,12 +318,19 @@ func (b *BasicBlock) BlockConditionSummary() BlockConditionSummary {
 	if b == nil {
 		return BlockConditionSummary{}
 	}
-	meta := map[string]any{}
+	b.conditionMu.Lock()
+	meta := make(map[string]any, len(b.ConditionMeta))
 	for k, v := range b.ConditionMeta {
 		meta[k] = v
 	}
-	vals := b.GetConditionValues()
+	vals := make([]int64, 0, len(b.ConditionValues))
+	for _, id := range b.ConditionValues {
+		if id > 0 {
+			vals = append(vals, id)
+		}
+	}
 	instID := b.ConditionInst
+	b.conditionMu.Unlock()
 	if instID <= 0 && len(vals) > 0 {
 		instID = vals[0]
 	}

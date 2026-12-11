@@ -6,6 +6,7 @@ import (
 	"debug/elf"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -787,7 +788,7 @@ func TestCLIRecoversStructs(t *testing.T) {
 	if len(report.Structs) == 0 {
 		t.Fatalf("no structures recovered:\n%s", out)
 	}
-	if !strings.Contains(report.StructCSource, "struct struct_") {
+	if !strings.Contains(report.StructCSource, "struct recovered_") {
 		t.Fatalf("C declarations are missing:\n%s", report.StructCSource)
 	}
 }
@@ -821,7 +822,7 @@ func TestCLILiftIncludesStructures(t *testing.T) {
 	if status != 0 || errOut != "" {
 		t.Fatalf("lift --c: %d %s", status, errOut)
 	}
-	if !strings.Contains(out, "struct struct_") || strings.Contains(out, "Scope:") {
+	if !strings.Contains(out, "struct recovered_") || strings.Contains(out, "Scope:") {
 		t.Fatalf("--c output is not a declaration list:\n%s", out)
 	}
 	status, out, errOut = runCLI("lift", "--mode", "ssair", "--no-structs", binary)
@@ -834,4 +835,410 @@ func TestCLILiftIncludesStructures(t *testing.T) {
 	if status, _, _ := runCLI("structs", binary); status != 2 {
 		t.Fatalf("structs command still exists: %d", status)
 	}
+}
+
+// buildCallsFixture compiles a small non-PIE binary with a known call chain:
+// main -> combine -> leaf_add/leaf_mul, which is enough to check one hop, two
+// hops and the reverse direction.
+func buildCallsFixture(t *testing.T) string {
+	t.Helper()
+	if _, err := exec.LookPath("gcc"); err != nil {
+		t.Skip("gcc is not installed")
+	}
+	dir := t.TempDir()
+	src := filepath.Join(dir, "calls.c")
+	err := os.WriteFile(src, []byte(`
+#include <stdio.h>
+int leaf_add(int a, int b) { return a + b; }
+int leaf_mul(int a, int b) { return a * b; }
+int combine(int x) { return leaf_add(leaf_mul(x, 2), 3); }
+int main(void) { printf("%d\n", combine(5)); return 0; }
+`), 0o644)
+	require.NoError(t, err)
+	bin := filepath.Join(dir, "calls")
+	if runtime.GOOS == "windows" {
+		bin += ".exe"
+	}
+	cmd := exec.Command("gcc", "-O0", "-fno-pie", "-no-pie", "-fno-stack-protector", "-o", bin, src)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Skipf("cannot compile test binary: %v\n%s", err, out)
+	}
+	return bin
+}
+
+type callsCLIReport struct {
+	Scope   string           `json:"scope"`
+	Focus   string           `json:"focus"`
+	Depth   int              `json:"depth"`
+	Reverse bool             `json:"reverse"`
+	Edges   []reify.CallEdge `json:"edges"`
+	Error   string           `json:"error"`
+}
+
+func decodeCalls(t *testing.T, out string) callsCLIReport {
+	t.Helper()
+	var report callsCLIReport
+	require.NoError(t, json.Unmarshal([]byte(out), &report), out)
+	return report
+}
+
+func calleeNames(edges []reify.CallEdge) []string {
+	names := make([]string, 0, len(edges))
+	for _, edge := range edges {
+		names = append(names, edge.CalleeName)
+	}
+	return names
+}
+
+func TestCLICallsGraphDepthAllAndReverse(t *testing.T) {
+	bin := buildCallsFixture(t)
+	code, out, errOut := runCLI("calls", "--json", "--func", "main", bin)
+	require.Equal(t, 0, code, errOut)
+	one := decodeCalls(t, out)
+	require.Equal(t, "calls", one.Scope)
+	require.Equal(t, "main", one.Focus)
+	require.Equal(t, 1, one.Depth)
+	require.Contains(t, calleeNames(one.Edges), "combine")
+	require.NotContains(t, calleeNames(one.Edges), "leaf_add", "one hop must not include grandchildren")
+
+	code, out, errOut = runCLI("calls", "--json", "--func", "main", "--depth", "2", bin)
+	require.Equal(t, 0, code, errOut)
+	two := decodeCalls(t, out)
+	require.Contains(t, calleeNames(two.Edges), "leaf_add")
+	require.Contains(t, calleeNames(two.Edges), "leaf_mul")
+
+	code, out, errOut = runCLI("calls", "--json", "--all", bin)
+	require.Equal(t, 0, code, errOut)
+	all := decodeCalls(t, out)
+	require.Greater(t, len(all.Edges), len(two.Edges))
+	require.Contains(t, calleeNames(all.Edges), "leaf_add")
+
+	code, out, errOut = runCLI("calls", "--json", "--func", "combine", "--reverse", bin)
+	require.Equal(t, 0, code, errOut)
+	reverse := decodeCalls(t, out)
+	require.True(t, reverse.Reverse)
+	require.Len(t, reverse.Edges, 1)
+	require.Equal(t, "main", reverse.Edges[0].CallerName)
+
+	// An empty result is a list, not null.
+	code, out, errOut = runCLI("calls", "--json", "--func", "leaf_add", bin)
+	require.Equal(t, 0, code, errOut)
+	require.Contains(t, out, "\"edges\": []")
+}
+
+func TestCLIDynamicReachability(t *testing.T) {
+	bin := buildCallsFixture(t)
+	code, out, errOut := runCLI("dynamic", "--json", "--reachability", bin)
+	require.Equal(t, 0, code, errOut)
+	var report struct {
+		Scope   string                     `json:"scope"`
+		Imports []reify.ImportReachability `json:"imports"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(out), &report), out)
+	require.Equal(t, "dynamic", report.Scope)
+	require.NotEmpty(t, report.Imports)
+	reached := ""
+	for _, entry := range report.Imports {
+		if entry.Name == "printf" {
+			require.True(t, entry.Reachable, "printf is called by the fixture")
+			require.NotZero(t, entry.PLT)
+			require.NotZero(t, entry.Caller)
+			reached = entry.CallerName
+		}
+	}
+	require.NotEmpty(t, reached, "printf must be in the import table")
+	code, out, errOut = runCLI("dynamic", "--json", "--reachability", "--unreachable", bin)
+	require.Equal(t, 0, code, errOut)
+	require.NotContains(t, out, "\"name\": \"printf\"", "printf is filtered out")
+}
+
+func TestCLILiftSourceDataMode(t *testing.T) {
+	bin := buildCallsFixture(t)
+	for _, tc := range []struct{ mode, decl string }{{"auto", "static"}, {"inline", "static"}, {"external", "extern"}} {
+		code, out, errOut := runCLI("lift", "--raw", "--mode", "source", "--func", "main", "--data", tc.mode, bin)
+		require.Equal(t, 0, code, errOut)
+		require.Contains(t, out, tc.decl+" uint8_t __reify_data_")
+	}
+	code, _, _ := runCLI("lift", "--mode", "source", "--data", "invalid", bin)
+	require.Equal(t, 2, code)
+}
+
+func TestCLILiftCodeOnly(t *testing.T) {
+	bin := buildCallsFixture(t)
+	code, out, errOut := runCLI("lift", "--raw", "--mode", "source", "--func", "main", "--code-only", bin)
+	require.Equal(t, 0, code, errOut)
+	require.Contains(t, out, "data omitted")
+	require.NotContains(t, out, ", 0x")
+	code, out, errOut = runCLI("lift", "--raw", "--mode", "source", "--func", "main", bin)
+	require.Equal(t, 0, code, errOut)
+	require.Contains(t, out, "0x", "the default render still carries data bytes")
+	require.Greater(t, len(out), 0)
+}
+
+func buildSwitchFixture(t *testing.T, flags ...string) string {
+	t.Helper()
+	if _, err := exec.LookPath("gcc"); err != nil {
+		t.Skip("gcc is not installed")
+	}
+	dir := t.TempDir()
+	src := filepath.Join(dir, "switch.c")
+	err := os.WriteFile(src, []byte(`
+#include <stdio.h>
+__attribute__((noinline)) static int f0(int x){ return x*3; }
+__attribute__((noinline)) static int f1(int x){ return x+7; }
+__attribute__((noinline)) static int f2(int x){ return x-9; }
+__attribute__((noinline)) static int f3(int x){ return x^5; }
+__attribute__((noinline)) static int f4(int x){ return x*11; }
+__attribute__((noinline)) static int f5(int x){ return x/2; }
+int pick(int x) {
+    switch (x) {
+    case 0: return f0(x);
+    case 1: return f1(x);
+    case 2: return f2(x);
+    case 3: return f3(x);
+    case 4: return f4(x);
+    case 5: return f5(x);
+    default: return -1;
+    }
+}
+int main(int argc, char **argv) { printf("%d\n", pick(argc)); return 0; }
+`), 0o644)
+	require.NoError(t, err)
+	bin := filepath.Join(dir, "switch")
+	if runtime.GOOS == "windows" {
+		bin += ".exe"
+	}
+	args := append(append([]string{"-O2"}, flags...), "-o", bin, src)
+	if out, err := exec.Command("gcc", args...).CombinedOutput(); err != nil {
+		t.Skipf("cannot compile test binary: %v\n%s", err, out)
+	}
+	return bin
+}
+
+// TestCLITablesCommand checks the table command end to end: the JSON envelope
+// must carry the base and every target, not just a count.
+func TestCLITablesCommand(t *testing.T) {
+	bin := buildSwitchFixture(t, "-fno-pie", "-no-pie")
+	code, out, errOut := runCLI("tables", "--json", "--func", "pick", bin)
+	require.Equal(t, 0, code, errOut)
+	var report struct {
+		Scope  string `json:"scope"`
+		Tables []struct {
+			Site      uint64   `json:"site"`
+			Base      uint64   `json:"base"`
+			EntrySize int      `json:"entry_size"`
+			Relative  bool     `json:"relative"`
+			Entries   []uint64 `json:"entries"`
+		} `json:"tables"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(out), &report))
+	require.Equal(t, "tables", report.Scope)
+	require.Len(t, report.Tables, 1)
+	require.NotZero(t, report.Tables[0].Base)
+	require.Equal(t, 8, report.Tables[0].EntrySize)
+	require.False(t, report.Tables[0].Relative)
+	require.Len(t, report.Tables[0].Entries, 6)
+
+	code, out, errOut = runCLI("tables", "--json", bin)
+	require.Equal(t, 0, code, errOut)
+	require.NoError(t, json.Unmarshal([]byte(out), &report))
+	require.NotEmpty(t, report.Tables, "the whole-image scan finds the same table")
+}
+
+func buildFormatFixture(t *testing.T) string {
+	t.Helper()
+	if _, err := exec.LookPath("gcc"); err != nil {
+		t.Skip("gcc is not installed")
+	}
+	dir := t.TempDir()
+	src := filepath.Join(dir, "format.c")
+	err := os.WriteFile(src, []byte(`
+#include <stdio.h>
+int main(void) {
+    char buf[64];
+    snprintf(buf, sizeof buf, "%s=%d", "alpha", 42);
+    printf("hello %s\n", "alpha");
+    return 0;
+}
+`), 0o644)
+	require.NoError(t, err)
+	bin := filepath.Join(dir, "format")
+	if runtime.GOOS == "windows" {
+		bin += ".exe"
+	}
+	cmd := exec.Command("gcc", "-O0", "-fno-pie", "-no-pie", "-fno-stack-protector", "-o", bin, src)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Skipf("cannot compile test binary: %v\n%s", err, out)
+	}
+	return bin
+}
+
+// TestCLIFormatsCommand checks the format view end to end: the expansion and
+// the built command must reach the JSON envelope.
+func TestCLIFormatsCommand(t *testing.T) {
+	bin := buildFormatFixture(t)
+	code, out, errOut := runCLI("formats", "--json", "--func", "main", bin)
+	require.Equal(t, 0, code, errOut)
+	var report struct {
+		Scope string `json:"scope"`
+		Calls []struct {
+			CalleeName   string `json:"callee_name"`
+			Format       string `json:"format"`
+			Expansion    string `json:"format_expansion"`
+			BuiltCommand string `json:"built_command"`
+			Arguments    []struct {
+				Directive string `json:"directive"`
+				Text      string `json:"text"`
+				Value     uint64 `json:"value"`
+				Resolved  bool   `json:"resolved"`
+			} `json:"arguments"`
+		} `json:"calls"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(out), &report))
+	require.Equal(t, "formats", report.Scope)
+	require.Len(t, report.Calls, 2)
+	var snprintfCall int = -1
+	for index, call := range report.Calls {
+		if call.CalleeName == "snprintf" {
+			snprintfCall = index
+		}
+	}
+	require.GreaterOrEqual(t, snprintfCall, 0)
+	call := report.Calls[snprintfCall]
+	require.Equal(t, "%s=%d", call.Format)
+	require.Equal(t, "alpha=42", call.Expansion)
+	require.Equal(t, "alpha=42", call.BuiltCommand)
+	require.Len(t, call.Arguments, 2)
+	require.Equal(t, "alpha", call.Arguments[0].Text)
+	require.True(t, call.Arguments[0].Resolved)
+	require.Equal(t, uint64(42), call.Arguments[1].Value)
+
+	code, out, errOut = runCLI("formats", bin)
+	require.Equal(t, 0, code, errOut)
+	require.Contains(t, out, "alpha=42")
+}
+
+func buildConfigFixture(t *testing.T) string {
+	t.Helper()
+	if _, err := exec.LookPath("gcc"); err != nil {
+		t.Skip("gcc is not installed")
+	}
+	dir := t.TempDir()
+	src := filepath.Join(dir, "config.c")
+	err := os.WriteFile(src, []byte(`
+#include <stdio.h>
+#include <stdlib.h>
+static int load_file(const char *path) {
+    FILE *fp = fopen(path, "r");
+    if (!fp) return -1;
+    fclose(fp);
+    return 0;
+}
+int config_system(void) {
+    const char *override = getenv("APP_CONFIG_SYSTEM");
+    if (override) return load_file(override);
+    return load_file("/etc/app.conf");
+}
+int config_global(void) {
+    const char *override = getenv("APP_CONFIG_GLOBAL");
+    if (override) return load_file(override);
+    return load_file("~/.apprc");
+}
+int main(void) { config_system(); config_global(); return 0; }
+`), 0o644)
+	require.NoError(t, err)
+	bin := filepath.Join(dir, "config")
+	if runtime.GOOS == "windows" {
+		bin += ".exe"
+	}
+	cmd := exec.Command("gcc", "-O0", "-fno-pie", "-no-pie", "-fno-stack-protector", "-o", bin, src)
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Skipf("cannot compile test binary: %v\n%s", err, out)
+	}
+	return bin
+}
+
+// TestCLIConfigStack checks the configuration stack view: the file, the
+// function that reads it and the overriding variable all reach the output.
+func TestCLIConfigStack(t *testing.T) {
+	bin := buildConfigFixture(t)
+	code, out, errOut := runCLI("config", "--stack", "--json", bin)
+	require.Equal(t, 0, code, errOut)
+	var report struct {
+		Scope   string `json:"scope"`
+		Sources []struct {
+			Rank         int      `json:"rank"`
+			Path         string   `json:"path"`
+			Scope        string   `json:"scope"`
+			FunctionName string   `json:"function_name"`
+			Env          []string `json:"env"`
+		} `json:"sources"`
+		Note string `json:"note"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(out), &report))
+	require.Equal(t, "config", report.Scope)
+	require.Len(t, report.Sources, 2)
+	require.Equal(t, "/etc/app.conf", report.Sources[0].Path)
+	require.Equal(t, "system", report.Sources[0].Scope)
+	require.Equal(t, "config_system", report.Sources[0].FunctionName)
+	require.Equal(t, []string{"APP_CONFIG_SYSTEM"}, report.Sources[0].Env)
+	require.Equal(t, "~/.apprc", report.Sources[1].Path)
+	require.Equal(t, []string{"APP_CONFIG_GLOBAL"}, report.Sources[1].Env)
+	require.NotEmpty(t, report.Note)
+
+	code, out, errOut = runCLI("config", "--stack", bin)
+	require.Equal(t, 0, code, errOut)
+	require.Contains(t, out, "/etc/app.conf")
+	require.Contains(t, out, "APP_CONFIG_SYSTEM")
+}
+
+// TestCLICallsFocusByBareAddress pins round-5 G1: a focused query by bare
+// address must resolve the enclosing function and return its calls, not an
+// empty list. The address comes from the fixture's own symbol table; a system
+// binary moves between distributions, which made a pinned address empty on CI.
+func TestCLICallsFocusByBareAddress(t *testing.T) {
+	bin := buildCallsFixture(t)
+	artifact, _, err := reify.Inspect(context.Background(), bin)
+	require.NoError(t, err)
+	address := uint64(0)
+	for _, symbol := range artifact.Image.Symbols {
+		if symbol.Name == "combine" && symbol.Address != 0 {
+			address = symbol.Address
+			break
+		}
+	}
+	artifact.Close()
+	require.NotZero(t, address, "the fixture must carry a combine symbol")
+
+	code, out, errOut := runCLI("calls", "--func", fmt.Sprintf("0x%x", address), "--json", bin)
+	require.Equal(t, 0, code, errOut)
+	report := decodeCalls(t, out)
+	require.NotNil(t, report.Edges)
+	require.Len(t, report.Edges, 2)
+	names := make(map[string]bool, len(report.Edges))
+	for _, edge := range report.Edges {
+		require.Equal(t, address, edge.Caller)
+		require.False(t, edge.Indirect)
+		names[edge.CalleeName] = true
+	}
+	require.Equal(t, map[string]bool{"leaf_add": true, "leaf_mul": true}, names)
+}
+
+// TestCLICallsEmptyResultIsList checks that a function without direct calls
+// returns an empty list and still reports coverage.
+func TestCLICallsEmptyResultIsList(t *testing.T) {
+	bin := buildFormatFixture(t)
+	code, out, errOut := runCLI("calls", "--func", "main", "--json", bin)
+	require.Equal(t, 0, code, errOut)
+	var report struct {
+		Edges    []json.RawMessage `json:"edges"`
+		Coverage struct {
+			Refs      int  `json:"refs"`
+			Truncated bool `json:"truncated"`
+		} `json:"coverage"`
+	}
+	require.NoError(t, json.Unmarshal([]byte(out), &report))
+	require.NotNil(t, report.Edges)
+	require.Greater(t, report.Coverage.Refs, 0)
+	require.False(t, report.Coverage.Truncated)
 }

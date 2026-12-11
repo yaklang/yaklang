@@ -78,9 +78,16 @@ func (i *importDeclareItem) copyValuesFrom(src map[string]Value) {
 	maps.Copy(i.val, src)
 }
 
+// importRepair is one deferred repair of an imported placeholder. It returns
+// true once the repair is settled, and false when the imported library has not
+// published its export yet: in that case the repair stays queued and the next
+// drain retries it, because the export may only appear when the upstream
+// library's own deferred work runs.
+type importRepair func() bool
+
 // appendFixImportCallback registers one deferred repair. Callbacks are
 // appended by import functions on prehandler goroutines and drained later.
-func (p *Program) appendFixImportCallback(fn func()) {
+func (p *Program) appendFixImportCallback(fn importRepair) {
 	if p == nil || fn == nil {
 		return
 	}
@@ -89,17 +96,36 @@ func (p *Program) appendFixImportCallback(fn func()) {
 	p.fixImportCallback = append(p.fixImportCallback, fn)
 }
 
-// snapshotFixImportCallbacks copies the callback list so a drain never holds
-// the lock while callbacks run and import functions append more work.
-func (p *Program) snapshotFixImportCallbacks() []func() {
+// takeFixImportCallbacks removes and returns the pending repair callbacks so a
+// drain never holds the lock while callbacks run. Taking the list, rather than
+// copying it, also makes each repair run exactly once per attempt: a snapshot
+// lets two drains execute the same callback and replace the same fake import
+// value concurrently. Callbacks that report "not ready" are re-queued by the
+// drain.
+func (p *Program) takeFixImportCallbacks() []importRepair {
 	if p == nil {
 		return nil
 	}
-	p.fixImportMu.RLock()
-	defer p.fixImportMu.RUnlock()
-	callbacks := make([]func(), len(p.fixImportCallback))
-	copy(callbacks, p.fixImportCallback)
+	p.fixImportMu.Lock()
+	defer p.fixImportMu.Unlock()
+	callbacks := p.fixImportCallback
+	p.fixImportCallback = nil
 	return callbacks
+}
+
+// requeueFixImportCallbacks puts repairs whose export was not ready back in
+// front of the queue, so they run again in declaration order before any repair
+// registered after them.
+func (p *Program) requeueFixImportCallbacks(callbacks []importRepair) {
+	if p == nil || len(callbacks) == 0 {
+		return
+	}
+	p.fixImportMu.Lock()
+	defer p.fixImportMu.Unlock()
+	merged := make([]importRepair, 0, len(callbacks)+len(p.fixImportCallback))
+	merged = append(merged, callbacks...)
+	merged = append(merged, p.fixImportCallback...)
+	p.fixImportCallback = merged
 }
 
 func readImportDecl(p *Program, get func(*importDeclareItem) bool) {
@@ -237,13 +263,28 @@ func (p *Program) ImportValueFromLib(lib *Program, names ...string) error {
 	for _, name := range names {
 		value := fakeImportValue(lib, name)
 		pkg.setValue(name, value)
-		p.appendFixImportCallback(func() {
-			if real := lib.GetExportValue(name); real != nil {
-				if value != nil && value != real {
-					ReplaceAllValue(value, real)
-				}
-				pkg.setValue(name, real)
+		p.appendFixImportCallback(func() bool {
+			real := lib.GetExportValue(name)
+			if real == nil {
+				// The library has not published this export yet. Keep the
+				// placeholder and let the next drain retry: publishing may
+				// happen when the upstream library's deferred work runs, which
+				// can be after this importer was drained.
+				return false
 			}
+			if real == value {
+				// The export is still the value this import bound. A concrete
+				// export needs no repair; an Undefined placeholder (the one
+				// fakeImportValue materialized, or a frontend's unresolved
+				// symbol) may still be overwritten by the real export later, so
+				// keep watching it instead of dropping the repair.
+				return !value.IsUndefined()
+			}
+			if value != nil {
+				ReplaceAllValue(value, real)
+			}
+			pkg.setValue(name, real)
+			return true
 		})
 	}
 	return err
@@ -273,7 +314,7 @@ func (p *Program) ImportTypeStaticAll(lib *Program, classname string) error {
 		return err
 	}
 	blueprint.Build()
-	p.appendFixImportCallback(func() {
+	p.appendFixImportCallback(func() bool {
 		//fix
 		blueprint.StaticMember.ForEach(func(s string, values []Value) bool {
 			if len(values) > 0 {
@@ -284,6 +325,8 @@ func (p *Program) ImportTypeStaticAll(lib *Program, classname string) error {
 		for s, function := range blueprint.StaticMethod {
 			pkg.setValue(s, function)
 		}
+		// The blueprint is already built, so the static members are final.
+		return true
 	})
 	blueprint.StaticMember.ForEach(func(s string, values []Value) bool {
 		if len(values) > 0 {
@@ -302,7 +345,7 @@ func (p *Program) ImportTypeStaticMemberFromLib(lib *Program, clsName string, na
 		return err
 	}
 	build := func(blueprint *Blueprint, name string) {
-		p.appendFixImportCallback(func() {
+		p.appendFixImportCallback(func() bool {
 			blueprint.StaticMember.ForEach(func(s string, values []Value) bool {
 				if name == s && len(values) > 0 {
 					pkg.setValue(s, values[len(values)-1])
@@ -314,6 +357,8 @@ func (p *Program) ImportTypeStaticMemberFromLib(lib *Program, clsName string, na
 					pkg.setValue(s, function)
 				}
 			}
+			// The blueprint is already built, so the static members are final.
+			return true
 		})
 		blueprint.StaticMember.ForEach(func(s string, values []Value) bool {
 			if name == s && len(values) > 0 {

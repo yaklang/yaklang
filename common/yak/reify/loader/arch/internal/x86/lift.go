@@ -11,11 +11,14 @@ import (
 )
 
 type lifter struct {
-	profile      Profile
-	blockIDs     map[uint64]core.BlockID
-	diagnostics  *diagnostics
-	nextValue    core.ValueID
-	values       []core.ValueType
+	profile        Profile
+	blockIDs       map[uint64]core.BlockID
+	diagnostics    *diagnostics
+	nextValue      core.ValueID
+	values         []core.ValueType
+	currentAddress uint64
+	currentSize    uint32
+
 	instructions []core.Instruction
 	variadic     bool
 	// pushedPC is the address a call-to-next-instruction pushed, and
@@ -54,6 +57,7 @@ func liftFunction(profile Profile, target core.Target, functionBody function, id
 	for i := range blocks {
 		totalInsts += len(blocks[i].instructions)
 	}
+	function.MachineInstructions = totalInsts
 	valCap := totalInsts*3 + 1
 	if valCap < 16 {
 		valCap = 16
@@ -108,6 +112,7 @@ func variadicSetup(ins instruction) bool {
 }
 
 func (l *lifter) lift(ins instruction) {
+	l.currentAddress, l.currentSize = ins.address, uint32(ins.size)
 	if variadicSetup(ins) {
 		l.variadic = true
 	}
@@ -892,6 +897,7 @@ func (l *lifter) branch(ins instruction) {
 }
 
 func (l *lifter) call(ins instruction) {
+	var operand core.Operand
 	if target, ok := directTarget(ins); ok {
 		if target == ins.address+uint64(ins.size) && l.pcThunks[ins.address] {
 			// A call to the next instruction is how position-independent code
@@ -901,37 +907,23 @@ func (l *lifter) call(ins instruction) {
 			l.hasPushedPC = true
 			return
 		}
-		instruction := core.Instruction{
-			Kind:     core.OpCall,
-			Operands: []core.Operand{l.pointerOperand(target)},
-			Effects:  core.EffectCall | core.EffectMayTrap | core.EffectUnknown,
-			Variadic: l.variadic,
-			Address:  ins.address,
+		operand = l.pointerOperand(target)
+	} else {
+		args := args(ins)
+		if len(args) != 1 {
+			l.unsupported(ins)
+			return
 		}
-		l.variadic = false
-		l.instructions = append(l.instructions, instruction)
-		return
+		value, ok := l.readSource(ins, args[0], l.profile.Bits)
+		if !ok {
+			l.unsupported(ins)
+			return
+		}
+		operand = l.value(l.pointerFrom(ins.address, value))
 	}
-	args := args(ins)
-	if len(args) != 1 {
-		l.unsupported(ins)
-		return
-	}
-	value, ok := l.readSource(ins, args[0], l.profile.Bits)
-	if !ok {
-		l.unsupported(ins)
-		return
-	}
-	value = l.pointerFrom(ins.address, value)
-	instruction := core.Instruction{
-		Kind:     core.OpCall,
-		Operands: []core.Operand{l.value(value)},
-		Effects:  core.EffectCall | core.EffectMayTrap | core.EffectUnknown,
-		Variadic: l.variadic,
-		Address:  ins.address,
-	}
+	l.emit(core.OpCall, []core.Operand{operand}, nil, nil, core.EffectCall|core.EffectMayTrap|core.EffectUnknown, ins.address)
+	l.instructions[len(l.instructions)-1].Variadic = l.variadic
 	l.variadic = false
-	l.instructions = append(l.instructions, instruction)
 }
 
 func (l *lifter) setCondition(ins instruction) {
@@ -1286,6 +1278,10 @@ func (l *lifter) newValue(kind core.TypeKind, bits uint16) core.Value {
 }
 
 func (l *lifter) emit(kind core.Opcode, operands []core.Operand, results []core.Value, targets []core.BlockID, effects core.Effect, address uint64) {
+	size := uint32(0)
+	if address == l.currentAddress {
+		size = l.currentSize
+	}
 	l.instructions = append(l.instructions, core.Instruction{
 		Kind:     kind,
 		Operands: operands,
@@ -1293,6 +1289,7 @@ func (l *lifter) emit(kind core.Opcode, operands []core.Operand, results []core.
 		Targets:  targets,
 		Effects:  effects,
 		Address:  address,
+		Size:     size,
 	})
 }
 

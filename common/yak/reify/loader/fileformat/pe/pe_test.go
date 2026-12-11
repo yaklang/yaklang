@@ -334,6 +334,9 @@ func TestLoadPEImports(t *testing.T) {
 	if !found {
 		t.Fatalf("import not recovered: %+v", artifact.Image.Symbols)
 	}
+	if artifact.Image.IAT == nil || artifact.Image.IAT.Address != fixtureBase+fixtureImportRVA+0x60 {
+		t.Fatalf("IAT = %+v", artifact.Image.IAT)
+	}
 }
 
 func TestLoadPEMissingOptionalHeaderIsRejected(t *testing.T) {
@@ -420,4 +423,48 @@ func peWithSymbol(t *testing.T, name string, value uint32) []byte {
 	binary.LittleEndian.PutUint32(raw[0x84+8:], uint32(offset))
 	binary.LittleEndian.PutUint32(raw[0x84+12:], 1)
 	return raw
+}
+
+func TestPEParsesBaseRelocationsAndPDB(t *testing.T) {
+	raw := fixture(t, fixtureOptions{})
+	// The optional header starts after the 4-byte signature and the 20-byte
+	// COFF header. DataDirectory begins at optional offset 112.
+	optional := 0x80 + 4 + 20
+	setDirectory := func(index int, rva, size uint32) {
+		offset := optional + 112 + index*8
+		binary.LittleEndian.PutUint32(raw[offset:], rva)
+		binary.LittleEndian.PutUint32(raw[offset+4:], size)
+	}
+	// .edata is unused without exports, so it holds the reloc and debug data.
+	const relocRVA, relocFile = 0x2100, 0x600
+	binary.LittleEndian.PutUint32(raw[relocFile:], fixtureTextRVA) // page RVA
+	binary.LittleEndian.PutUint32(raw[relocFile+4:], 12)           // block size
+	binary.LittleEndian.PutUint16(raw[relocFile+8:], 10<<12|0x10)  // DIR64 at +0x10
+	binary.LittleEndian.PutUint16(raw[relocFile+10:], 0)           // ABSOLUTE padding
+	setDirectory(5, relocRVA, 12)
+
+	const debugRVA, debugFile = 0x2140, 0x640
+	const codeViewRVA, codeViewFile = 0x2180, 0x680
+	binary.LittleEndian.PutUint32(raw[debugFile+12:], 2)  // IMAGE_DEBUG_TYPE_CODEVIEW
+	binary.LittleEndian.PutUint32(raw[debugFile+16:], 64) // SizeOfData
+	binary.LittleEndian.PutUint32(raw[debugFile+20:], codeViewRVA)
+	binary.LittleEndian.PutUint32(raw[debugFile+24:], codeViewFile)
+	copy(raw[codeViewFile:], "RSDS")
+	copy(raw[codeViewFile+24:], "C:\\demo.pdb\x00")
+	setDirectory(6, debugRVA, 28)
+
+	artifact, err := Loader{}.Load(context.Background(), newReader(t, raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if artifact.Image.PDBPath != `C:\demo.pdb` {
+		t.Fatalf("PDB path = %q", artifact.Image.PDBPath)
+	}
+	if len(artifact.Image.Relocations) != 1 {
+		t.Fatalf("relocations = %+v", artifact.Image.Relocations)
+	}
+	relocation := artifact.Image.Relocations[0]
+	if relocation.Address != fixtureBase+fixtureTextRVA+0x10 || relocation.Type != "IMAGE_REL_BASED_DIR64" {
+		t.Fatalf("relocation = %+v", relocation)
+	}
 }

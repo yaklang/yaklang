@@ -8,7 +8,7 @@ import (
 	"github.com/yaklang/yaklang/common/utils/gzip_embed"
 )
 
-//go:embed static.tar.gz
+//go:embed static.xor
 var staticFSArchive embed.FS
 
 // Decode and decompress on first access, then reuse resident contents.
@@ -16,7 +16,7 @@ var staticFS *gzip_embed.PreprocessingEmbed
 
 func init() {
 	var err error
-	staticFS, err = gzip_embed.NewPreprocessingEmbed(&staticFSArchive, "static.tar.gz")
+	staticFS, err = gzip_embed.NewPreprocessingEmbed(&staticFSArchive, "static.xor")
 	if err != nil {
 		panic(err)
 	}

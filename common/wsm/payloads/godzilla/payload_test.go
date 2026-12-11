@@ -8,7 +8,7 @@ import (
 	"github.com/stretchr/testify/assert"
 )
 
-// TestGodzillaPayloadParity 保证统一 payloads.tar.gz 还原出来的 payload 与重构前
+// TestGodzillaPayloadParity 保证统一 payloads.xor 还原出来的 payload 与重构前
 // 内联在代码里的常量完全一致（期望值取自 main 分支上原始常量字节的 sha256）。
 func TestGodzillaPayloadParity(t *testing.T) {
 	cases := []struct {

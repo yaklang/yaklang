@@ -1,6 +1,7 @@
 package structrecover
 
 import (
+	"context"
 	"fmt"
 	"math"
 	"sort"
@@ -56,6 +57,29 @@ type Options struct {
 	// nonzero offset leaves no secondary or construction vtable, so the layout
 	// rejects the base edge.
 	VTableInfo func(class string) VTableInfo
+	// Context cancels a long recovery. The next checkpoint returns the
+	// context error; no partial layouts are returned for a canceled run.
+	Context context.Context
+	// MaxObjects bounds the number of distinct objects considered. 0 is
+	// unlimited. The run reports Partial when the bound truncates evidence.
+	MaxObjects int
+	// MaxOps bounds the number of memory fact rows processed. 0 is unlimited.
+	MaxOps int
+	// MaxDepth bounds pointer and address recursion. 0 uses 32.
+	MaxDepth int
+}
+
+// Budget bounds one recovery run. A zero field is unlimited.
+type Budget struct {
+	MaxObjects int
+	MaxOps     int
+	MaxDepth   int
+}
+
+// Diagnostic reports one reason a run is partial.
+type Diagnostic struct {
+	Code    string `json:"code"`
+	Message string `json:"message"`
 }
 
 // RelocationHint records an address whose value is a relocated object address.
@@ -153,6 +177,24 @@ func WithRelocationHints(hints []RelocationHint) Option {
 	}
 }
 
+// WithContext cancels recovery at the next checkpoint.
+func WithContext(ctx context.Context) Option {
+	return func(options *Options) {
+		options.Context = ctx
+	}
+}
+
+// WithBudget bounds the objects, memory fact rows and recursion depth one run
+// may use. A bounded run returns partial layouts with diagnostics instead of
+// running without a limit.
+func WithBudget(budget Budget) Option {
+	return func(options *Options) {
+		options.MaxObjects = budget.MaxObjects
+		options.MaxOps = budget.MaxOps
+		options.MaxDepth = budget.MaxDepth
+	}
+}
+
 func WithStack(enabled bool) Option {
 	return func(options *Options) {
 		options.Stack = enabled
@@ -194,6 +236,7 @@ type objectEvidence struct {
 	conflicts int
 	fields    map[int64]*fieldEvidence
 	arrays    map[int64]*arrayEvidence
+	funcs     map[int64]bool
 }
 
 // Result is one recovery run: the layouts and the mapping from SSA values to
@@ -207,13 +250,19 @@ type Result struct {
 	// LoadResults are values produced by a memory read. A loaded pointer field
 	// points at its own object, not at the aggregate that holds the field.
 	LoadResults map[int64]bool `json:"load_results,omitempty"`
+	// Partial reports that a budget stopped the run before it considered all
+	// evidence. The layouts below are still valid for the evidence they saw.
+	Partial bool `json:"partial,omitempty"`
+	// Diagnostics explains why the run is partial.
+	Diagnostics []Diagnostic `json:"diagnostics,omitempty"`
 }
 
 // unionFind groups base values that point at the same object. A parameter and
 // the argument it receives are one object; every edge of a phi that selects a
 // pointer is one object too.
 type unionFind struct {
-	parent map[int64]int64
+	parent  map[int64]int64
+	version int
 }
 
 func newUnionFind() *unionFind {
@@ -244,6 +293,7 @@ func (u *unionFind) union(left, right int64) {
 		left, right = right, left
 	}
 	u.parent[right] = left
+	u.version++
 }
 
 type recovery struct {
@@ -333,6 +383,48 @@ type recovery struct {
 	// locals in one frame do not share an expression, which keeps them from
 	// naming a base subobject.
 	paramChains map[parameterGroupKey]map[int64]bool
+	// paramStores maps a function and parameter to the values stored through
+	// it. It is built once; resolving every op for every call made the index
+	// quadratic.
+	paramStores map[paramStoreKey][]int64
+	// absoluteWidths records the first observed store width for one raw
+	// absolute address. splitAlignedRuns reads it instead of scanning all ops.
+	absoluteWidths map[uint64]int64
+	// relocationByAddress maps a slot or target address to its relocated
+	// value in O(1). Placement used to scan every hint twice per constant.
+	relocationByAddress map[uint64]uint64
+	relocationTargets   []uint64
+	relocationSlots     map[uint64]uint64
+	// ctx and partial track cancellation and truncation.
+	ctx         context.Context
+	partial     bool
+	diagnostics []Diagnostic
+	opsSeen     int
+	stopErr     error
+	overflow    *objectEvidence
+	// resolveCache and valueCache memoize the two lookups every collector
+	// repeats. valueOf used to fall back to a scan of every function for one
+	// id, and resolveID re-walked the same cast and phi chains per op.
+	resolveCache map[int64]resolveResult
+	valueCache   map[int64]valueResult
+	resolveReady bool
+	paramsByRoot map[int64][]int64
+	paramsRoots  int
+}
+
+type paramStoreKey struct {
+	function  int64
+	parameter int64
+}
+
+type resolveResult struct {
+	address address
+	ok      bool
+}
+
+type valueResult struct {
+	function *ssa.Function
+	value    ssa.Value
 }
 
 type slotKey struct {
@@ -383,51 +475,66 @@ func RecoverDetailed(program *ssa.Program, options ...Option) (*Result, error) {
 		}
 	}
 	r := &recovery{
-		program:        program,
-		options:        settings,
-		loads:          make(map[int64]*ssadb.IrMemOp),
-		slotStore:      make(map[slotKey][]*ssadb.IrMemOp),
-		objects:        make(map[int64]*objectEvidence),
-		bases:          make(map[int64]bool),
-		baseOf:         make(map[int64]int64),
-		uf:             newUnionFind(),
-		paramArgs:      make(map[int64][]int64),
-		paramGroups:    make(map[parameterGroupKey][]int64),
-		paramChains:    make(map[parameterGroupKey]map[int64]bool),
-		origins:        make(map[int64]int64),
-		nextOrigin:     originFirst,
-		callReturns:    make(map[int64][]int64),
-		aliasStores:    make(map[slotKey][]int64),
-		absoluteBases:  make(map[uint64]int64),
-		absoluteStart:  make(map[int64]uint64),
-		frames:         make(map[int64]bool),
-		params:         make(map[int64]bool),
-		fixedBases:     make(map[int64]bool),
-		classBaseCache: make(map[string][]ClassBase),
-		callSiteBases:  make(map[string]map[string]map[int64]bool),
-		callArity:      make(map[string]int),
-		typeInfoCache:  make(map[string]bool),
-		vtableCache:    make(map[string]VTableInfo),
-		phiMergedBases: make(map[int64]bool),
-		usedLoads:      make(map[int64]bool),
-		stack:          make(map[stackKey]*objectEvidence),
-		stringValues:   make(map[int64]bool),
-		stringAddrs:    make(map[fieldRef]bool),
-		functionFields: make(map[fieldRef]bool),
-		siteField:      make(map[int64]fieldRef),
-		pointerTarget:  make(map[fieldRef]int64),
-		visiting:       make(map[int64]bool),
-		bodies:         make(map[string]*ssa.Function),
-		heapSizes:      make(map[int64]int64),
-		heapObjects:    make(map[int64]bool),
+		program:             program,
+		options:             settings,
+		loads:               make(map[int64]*ssadb.IrMemOp),
+		slotStore:           make(map[slotKey][]*ssadb.IrMemOp),
+		objects:             make(map[int64]*objectEvidence),
+		bases:               make(map[int64]bool),
+		baseOf:              make(map[int64]int64),
+		uf:                  newUnionFind(),
+		paramArgs:           make(map[int64][]int64),
+		paramGroups:         make(map[parameterGroupKey][]int64),
+		paramChains:         make(map[parameterGroupKey]map[int64]bool),
+		origins:             make(map[int64]int64),
+		nextOrigin:          originFirst,
+		callReturns:         make(map[int64][]int64),
+		aliasStores:         make(map[slotKey][]int64),
+		absoluteBases:       make(map[uint64]int64),
+		absoluteStart:       make(map[int64]uint64),
+		frames:              make(map[int64]bool),
+		params:              make(map[int64]bool),
+		fixedBases:          make(map[int64]bool),
+		classBaseCache:      make(map[string][]ClassBase),
+		callSiteBases:       make(map[string]map[string]map[int64]bool),
+		callArity:           make(map[string]int),
+		typeInfoCache:       make(map[string]bool),
+		vtableCache:         make(map[string]VTableInfo),
+		phiMergedBases:      make(map[int64]bool),
+		usedLoads:           make(map[int64]bool),
+		stack:               make(map[stackKey]*objectEvidence),
+		stringValues:        make(map[int64]bool),
+		stringAddrs:         make(map[fieldRef]bool),
+		functionFields:      make(map[fieldRef]bool),
+		siteField:           make(map[int64]fieldRef),
+		pointerTarget:       make(map[fieldRef]int64),
+		visiting:            make(map[int64]bool),
+		bodies:              make(map[string]*ssa.Function),
+		heapSizes:           make(map[int64]int64),
+		heapObjects:         make(map[int64]bool),
+		paramStores:         make(map[paramStoreKey][]int64),
+		absoluteWidths:      make(map[uint64]int64),
+		relocationByAddress: make(map[uint64]uint64),
+		relocationSlots:     make(map[uint64]uint64),
+		ctx:                 settings.Context,
+		resolveCache:        make(map[int64]resolveResult),
+		valueCache:          make(map[int64]valueResult),
 	}
-	r.index()
+	if err := r.index(); err != nil {
+		return nil, err
+	}
 	r.collect()
+	if r.stopErr != nil {
+		return nil, r.stopErr
+	}
 	r.collectEscapes()
 	layouts := r.build()
+	if r.stopErr != nil {
+		return nil, r.stopErr
+	}
 	r.refineFieldTypes(layouts)
 	r.detectFlavors(layouts)
-	layouts = filterInteriorOnly(layouts)
+	layouts = r.filterInteriorOnly(layouts)
 	// The Environment table only names and sizes observed fields, so it runs
 	// before nesting and a named member is never hidden inside a guessed
 	// aggregate. The fileinfo and commit tables build nested declarations and
@@ -442,13 +549,47 @@ func RecoverDetailed(program *ssa.Program, options ...Option) (*Result, error) {
 	for id := range r.loads {
 		loadResults[id] = true
 	}
+	r.attachFunctions(layouts)
 	return &Result{
 		Structs:      layouts,
 		Stack:        r.buildStack(),
 		BaseOf:       r.baseOf,
 		StringValues: r.stringValues,
 		LoadResults:  loadResults,
+		Partial:      r.partial,
+		Diagnostics:  r.diagnostics,
 	}, nil
+}
+
+// attachFunctions maps the SSA function ids behind each member back to names.
+// Members are internal ids; a caller needs the function list to act on a layout.
+func (r *recovery) attachFunctions(structs []*Struct) {
+	if r.program == nil || r.program.Funcs == nil {
+		return
+	}
+	names := make(map[int64]string)
+	r.program.Funcs.ForEach(func(_ string, function *ssa.Function) bool {
+		if function != nil {
+			names[function.GetId()] = function.GetName()
+		}
+		return true
+	})
+	for _, layout := range structs {
+		seen := make(map[string]bool)
+		for _, member := range layout.Members {
+			evidence := r.objects[member]
+			if evidence == nil {
+				continue
+			}
+			for id := range evidence.funcs {
+				if name := names[id]; name != "" && !seen[name] {
+					seen[name] = true
+					layout.Functions = append(layout.Functions, name)
+				}
+			}
+		}
+		sort.Strings(layout.Functions)
+	}
 }
 
 // applyAllocSizes completes a layout with the allocation capacity it came
@@ -487,9 +628,43 @@ func (r *recovery) applyAllocSizes(layouts []*Struct) {
 	}
 }
 
+// tick advances the shared work counter. It stops at a context cancellation
+// or the op budget so a bounded run finishes instead of scanning a whole image.
+func (r *recovery) tick() bool {
+	if r.stopErr != nil {
+		return false
+	}
+	if r.ctx != nil {
+		select {
+		case <-r.ctx.Done():
+			r.stopErr = r.ctx.Err()
+			return false
+		default:
+		}
+	}
+	if r.options.MaxOps > 0 && r.opsSeen >= r.options.MaxOps {
+		r.markPartial("structs_op_budget", "recovery stopped after the memory fact row budget")
+		return false
+	}
+	r.opsSeen++
+	return true
+}
+
+// markPartial records one truncation reason once.
+func (r *recovery) markPartial(code, message string) {
+	r.partial = true
+	for _, diagnostic := range r.diagnostics {
+		if diagnostic.Code == code {
+			return
+		}
+	}
+	r.diagnostics = append(r.diagnostics, Diagnostic{Code: code, Message: message})
+}
+
 // index records the fact rows recovery needs by id.
-func (r *recovery) index() {
+func (r *recovery) index() error {
 	r.ops = r.program.MemFacts().AllOps()
+	r.indexRelocations()
 	r.indexHeapSizes()
 	// Build the body index before any ForEach over the function set. A nested
 	// ForEach on the ordered map would stop at the caller's current position and
@@ -499,8 +674,33 @@ func (r *recovery) index() {
 	// before any this lookup runs. A first lookup must see the same answer as
 	// every later one, so the scan cannot be lazy.
 	r.ensureClassScopes()
+	for _, op := range r.ops {
+		if !r.tick() {
+			break
+		}
+		if op != nil && ssadb.MemOpKind(op.OpKind) == ssadb.MemOpStore && op.Flags&int64(ssadb.MemOpFlagRawAddress) != 0 {
+			if address, ok := r.constantAddress(op.TargetID); ok {
+				if _, exists := r.absoluteWidths[address]; !exists {
+					width := op.ByteWidth
+					if width <= 0 {
+						width = 1
+					}
+					if width > 64 {
+						width = 64
+					}
+					r.absoluteWidths[address] = width
+				}
+			}
+		}
+	}
+	if r.stopErr != nil {
+		return r.stopErr
+	}
 	r.indexAbsoluteAddresses()
 	for _, op := range r.ops {
+		if !r.tick() {
+			break
+		}
 		if op == nil {
 			continue
 		}
@@ -514,10 +714,23 @@ func (r *recovery) index() {
 			if slot, ok := r.resolveID(op.TargetID, 0); ok && slot.offset < 0 {
 				key := slotKey{base: slot.base, offset: slot.offset}
 				r.slotStore[key] = append(r.slotStore[key], op)
+			} else if ok && slot.offset == 0 && op.FuncID > 0 {
+				// The same pass that proves a store also records it by the
+				// function that owns the store. indexOutStores used to rescan
+				// every op for every call, which made the index quadratic on a
+				// large image.
+				key := paramStoreKey{function: op.FuncID, parameter: slot.base}
+				r.paramStores[key] = append(r.paramStores[key], op.AuxValueID)
 			}
 		}
 	}
+	if r.stopErr != nil {
+		return r.stopErr
+	}
 	r.indexCalls()
+	if r.stopErr != nil {
+		return r.stopErr
+	}
 	for _, stores := range r.slotStore {
 		sort.SliceStable(stores, func(i, j int) bool {
 			if stores[i].FuncID != stores[j].FuncID {
@@ -526,6 +739,37 @@ func (r *recovery) index() {
 			return stores[i].InstOrder < stores[j].InstOrder
 		})
 	}
+	// The index is stable now: every load, call return and absolute base is
+	// known, so top-level resolutions can be reused across collectors.
+	r.resolveReady = true
+	return nil
+}
+
+// indexRelocations builds the constant-time relocation lookup. A large image
+// has thousands of hints, and resolving every address by scanning the hint
+// slice cost a linear pass per absolute store.
+func (r *recovery) indexRelocations() {
+	if len(r.options.RelocationHints) == 0 {
+		return
+	}
+	seen := make(map[uint64]bool, len(r.options.RelocationHints))
+	for _, hint := range r.options.RelocationHints {
+		if hint.Value == 0 {
+			continue
+		}
+		r.relocationSlots[hint.Address] = hint.Value
+		if _, exists := r.relocationByAddress[hint.Address]; !exists {
+			r.relocationByAddress[hint.Address] = hint.Value
+		}
+		if _, exists := r.relocationByAddress[hint.Value]; !exists {
+			r.relocationByAddress[hint.Value] = hint.Value
+		}
+		if !seen[hint.Value] {
+			seen[hint.Value] = true
+			r.relocationTargets = append(r.relocationTargets, hint.Value)
+		}
+	}
+	sort.Slice(r.relocationTargets, func(i, j int) bool { return r.relocationTargets[i] < r.relocationTargets[j] })
 }
 
 // indexAbsoluteAddresses groups raw absolute stores into inferred objects when
@@ -540,6 +784,9 @@ func (r *recovery) indexAbsoluteAddresses() {
 	}
 	var samples []sample
 	for _, op := range r.ops {
+		if !r.tick() {
+			return
+		}
 		if op == nil || op.Flags&int64(ssadb.MemOpFlagRawAddress) == 0 || op.OpKind != int64(ssadb.MemOpStore) {
 			continue
 		}
@@ -554,6 +801,9 @@ func (r *recovery) indexAbsoluteAddresses() {
 		if width > 64 {
 			width = 64
 		}
+		if _, exists := r.absoluteWidths[address]; !exists {
+			r.absoluteWidths[address] = width
+		}
 		samples = append(samples, sample{address: address, width: width})
 	}
 	if len(samples) == 0 {
@@ -561,36 +811,32 @@ func (r *recovery) indexAbsoluteAddresses() {
 	}
 	sort.Slice(samples, func(i, j int) bool { return samples[i].address < samples[j].address })
 	const maxGap = 32
-	clusterStart := samples[0].address
-	clusterEnd := samples[0].address + uint64(samples[0].width)
-	for _, item := range samples[1:] {
-		if item.address > clusterEnd+maxGap {
-			key := -int64(clusterStart) - 1
-			r.absoluteStart[key] = clusterStart
-			for _, member := range samples {
-				if member.address >= clusterStart && member.address < clusterEnd+maxGap {
-					if _, exists := r.absoluteBases[member.address]; !exists {
-						r.absoluteBases[member.address] = key
-					}
-				}
-			}
-			clusterStart = item.address
-			clusterEnd = item.address + uint64(item.width)
-			continue
-		}
-		if end := item.address + uint64(item.width); end > clusterEnd {
-			clusterEnd = end
-		}
-	}
-	key := -int64(clusterStart) - 1
-	r.absoluteStart[key] = clusterStart
-	for _, member := range samples {
-		if member.address >= clusterStart && member.address < clusterEnd+maxGap {
+	flush := func(start uint64, members []sample) {
+		key := -int64(start) - 1
+		r.absoluteStart[key] = start
+		for _, member := range members {
 			if _, exists := r.absoluteBases[member.address]; !exists {
 				r.absoluteBases[member.address] = key
 			}
 		}
 	}
+	clusterStart := samples[0].address
+	clusterEnd := samples[0].address + uint64(samples[0].width)
+	members := []sample{samples[0]}
+	for _, item := range samples[1:] {
+		if item.address > clusterEnd+maxGap {
+			flush(clusterStart, members)
+			clusterStart = item.address
+			clusterEnd = item.address + uint64(item.width)
+			members = []sample{item}
+			continue
+		}
+		members = append(members, item)
+		if end := item.address + uint64(item.width); end > clusterEnd {
+			clusterEnd = end
+		}
+	}
+	flush(clusterStart, members)
 	r.splitRelocationClusters()
 	r.splitAlignedRuns()
 }
@@ -600,38 +846,23 @@ func (r *recovery) indexAbsoluteAddresses() {
 // object, and a sample at or after a target belongs to that target until the
 // next target. This is stronger than address adjacency alone.
 func (r *recovery) splitRelocationClusters() {
-	if len(r.options.RelocationHints) == 0 {
+	if len(r.relocationTargets) == 0 {
 		return
 	}
-	targets := make([]uint64, 0, len(r.options.RelocationHints))
-	seen := make(map[uint64]bool)
-	slots := make(map[uint64]uint64)
-	for _, hint := range r.options.RelocationHints {
-		if hint.Value == 0 {
-			continue
-		}
-		slots[hint.Address] = hint.Value
-		if !seen[hint.Value] {
-			seen[hint.Value] = true
-			targets = append(targets, hint.Value)
-		}
-	}
-	if len(targets) == 0 {
-		return
-	}
-	sort.Slice(targets, func(i, j int) bool { return targets[i] < targets[j] })
 	// A sample at a slot belongs to the slot's target. A regular sample belongs
 	// to the last target at or before it, and only when that target is within
 	// the same synthetic cluster.
 	for address := range r.absoluteBases {
-		base, ok := slots[address]
+		if !r.tick() {
+			return
+		}
+		base, ok := r.relocationSlots[address]
 		if !ok {
-			for _, target := range targets {
-				if target <= address {
-					base = target
-				} else {
-					break
-				}
+			pos := sort.Search(len(r.relocationTargets), func(index int) bool {
+				return r.relocationTargets[index] > address
+			})
+			if pos > 0 {
+				base = r.relocationTargets[pos-1]
 			}
 		}
 		if base == 0 {
@@ -648,18 +879,11 @@ func (r *recovery) splitRelocationClusters() {
 // object base. It is separate from AddressBase because a relocation value may
 // have no symbol name, especially after strip-all.
 func (r *recovery) relocationBase(address uint64) (uint64, bool) {
-	if len(r.options.RelocationHints) == 0 {
+	if len(r.relocationByAddress) == 0 {
 		return 0, false
 	}
-	for _, hint := range r.options.RelocationHints {
-		if hint.Value == 0 {
-			continue
-		}
-		if address == hint.Address || address == hint.Value {
-			return hint.Value, true
-		}
-	}
-	return 0, false
+	value, ok := r.relocationByAddress[address]
+	return value, ok && value != 0
 }
 
 // splitAlignedRuns separates a wide leading store from a following aligned run
@@ -668,13 +892,20 @@ func (r *recovery) relocationBase(address uint64) (uint64, bool) {
 // cluster merges both. An 8-byte aligned narrow run is a strong object boundary
 // and keeps the pair fields relative to the pair, not to the preceding pointer.
 func (r *recovery) splitAlignedRuns() {
+	// Group the members once. The previous loop restarted the scan of every
+	// absolute address for every cluster, which is quadratic on a stripped
+	// image with many synthetic objects.
+	byKey := make(map[int64][]uint64)
+	for address, key := range r.absoluteBases {
+		byKey[key] = append(byKey[key], address)
+	}
+	keys := make([]int64, 0, len(r.absoluteStart))
 	for key := range r.absoluteStart {
-		var members []uint64
-		for address, memberKey := range r.absoluteBases {
-			if memberKey == key {
-				members = append(members, address)
-			}
-		}
+		keys = append(keys, key)
+	}
+	sort.Slice(keys, func(i, j int) bool { return keys[i] < keys[j] })
+	for _, key := range keys {
+		members := byKey[key]
 		if len(members) < 3 {
 			continue
 		}
@@ -700,19 +931,7 @@ func (r *recovery) splitAlignedRuns() {
 }
 
 func (r *recovery) absoluteWidth(address uint64) int64 {
-	for _, op := range r.ops {
-		if op == nil || op.Flags&int64(ssadb.MemOpFlagRawAddress) == 0 || op.OpKind != int64(ssadb.MemOpStore) {
-			continue
-		}
-		candidate, ok := r.constantAddress(op.TargetID)
-		if !ok || candidate != address {
-			continue
-		}
-		if op.ByteWidth > 0 {
-			return op.ByteWidth
-		}
-	}
-	return 0
+	return r.absoluteWidths[address]
 }
 
 func (r *recovery) constantAddress(id int64) (uint64, bool) {
@@ -752,6 +971,9 @@ func (r *recovery) constantValue(id int64, depth int) (ssa.Value, bool) {
 func (r *recovery) indexCalls() {
 	var pending []parameterArgument
 	r.program.Funcs.ForEach(func(_ string, fn *ssa.Function) bool {
+		if !r.tick() {
+			return false
+		}
 		if fn == nil {
 			return true
 		}
@@ -1197,7 +1419,7 @@ func (r *recovery) groupParameter(paramID, argumentID int64) {
 // different object, not a subobject.
 func (r *recovery) addressChain(id int64, base int64, depth int) map[int64]bool {
 	chain := make(map[int64]bool)
-	if depth > 8 || id <= 0 {
+	if depth > r.recursionLimit(8) || id <= 0 {
 		return chain
 	}
 	_, value := r.valueOf(id)
@@ -1243,22 +1465,11 @@ func (r *recovery) indexOutStores(call *ssa.Call, target *ssa.Function) {
 	if call == nil || target == nil {
 		return
 	}
-	paramStores := make(map[int64][]int64)
-	for _, op := range r.ops {
-		if op == nil || ssadb.MemOpKind(op.OpKind) != ssadb.MemOpStore || op.AuxValueID <= 0 {
-			continue
-		}
-		slot, ok := r.resolveID(op.TargetID, 0)
-		if !ok || slot.offset != 0 || !r.isParam(target, slot.base) {
-			continue
-		}
-		paramStores[slot.base] = append(paramStores[slot.base], op.AuxValueID)
-	}
 	for index, paramID := range target.Params {
 		if index >= len(call.Args) {
 			break
 		}
-		values := paramStores[paramID]
+		values := r.paramStores[paramStoreKey{function: target.GetId(), parameter: paramID}]
 		if len(values) == 0 {
 			continue
 		}
@@ -1302,6 +1513,9 @@ func (r *recovery) isParam(function *ssa.Function, id int64) bool {
 // collect turns access rows into field evidence.
 func (r *recovery) collect() {
 	for _, op := range r.ops {
+		if !r.tick() {
+			return
+		}
 		if op == nil {
 			continue
 		}
@@ -1576,6 +1790,9 @@ func mergeObjectEvidence(into, from *objectEvidence) {
 func (r *recovery) collectCallArrays() {
 	names := map[string]bool{"memcpy": true, "memset": true, "strncpy": true, "strcpy": true, "snprintf": true}
 	r.program.Funcs.ForEach(func(_ string, fn *ssa.Function) bool {
+		if !r.tick() {
+			return false
+		}
 		if fn == nil {
 			return true
 		}
@@ -1678,6 +1895,9 @@ func (r *recovery) collectAccess(op *ssadb.IrMemOp, kind ssadb.MemOpKind) {
 		field.read = true
 	}
 	evidence.hits++
+	if op.FuncID != 0 {
+		evidence.funcs[op.FuncID] = true
+	}
 	if kind == ssadb.MemOpLoad && op.SiteID > 0 {
 		r.siteField[op.SiteID] = fieldRef{base: addr.base, offset: addr.offset}
 	}
@@ -1751,6 +1971,9 @@ func (r *recovery) collectIndex(op *ssadb.IrMemOp) {
 		array.count = count
 	}
 	evidence.hits++
+	if op.FuncID != 0 {
+		evidence.funcs[op.FuncID] = true
+	}
 	field := evidence.field(start)
 	field.hits++
 	field.size = mergeSize(field.size, stride)
@@ -1809,14 +2032,30 @@ func (r *recovery) typeWidth(id int64) int64 {
 
 func (r *recovery) object(id int64) *objectEvidence {
 	evidence := r.objects[id]
-	if evidence == nil {
-		evidence = &objectEvidence{
-			object: id,
-			fields: make(map[int64]*fieldEvidence),
-			arrays: make(map[int64]*arrayEvidence),
-		}
-		r.objects[id] = evidence
+	if evidence != nil {
+		return evidence
 	}
+	if r.options.MaxObjects > 0 && len(r.objects) >= r.options.MaxObjects {
+		// Keep the work bounded. The overflow view is not stored, so it
+		// never becomes a candidate; the diagnostic explains the truncation.
+		r.markPartial("structs_object_budget", "recovery stopped after the candidate object budget")
+		if r.overflow == nil {
+			r.overflow = &objectEvidence{
+				object: id,
+				fields: make(map[int64]*fieldEvidence),
+				arrays: make(map[int64]*arrayEvidence),
+				funcs:  make(map[int64]bool),
+			}
+		}
+		return r.overflow
+	}
+	evidence = &objectEvidence{
+		object: id,
+		fields: make(map[int64]*fieldEvidence),
+		arrays: make(map[int64]*arrayEvidence),
+		funcs:  make(map[int64]bool),
+	}
+	r.objects[id] = evidence
 	return evidence
 }
 
@@ -1836,11 +2075,42 @@ func mergeSize(current, next int64) int64 {
 	return current
 }
 
+// recursionLimit applies the configured depth cap without lowering the
+// historical defaults of a particular traversal.
+func (r *recovery) recursionLimit(fallback int) int {
+	if r.options.MaxDepth > 0 && r.options.MaxDepth < fallback {
+		return r.options.MaxDepth
+	}
+	return fallback
+}
+
 // resolveID resolves an SSA value to the object a byte address belongs to and
 // its displacement. Casts and copies are transparent; adds with a constant
 // move the displacement; a load follows the store that filled its slot.
 func (r *recovery) resolveID(id int64, depth int) (address, bool) {
-	if id <= 0 || depth > 32 {
+	// The result for one value is stable once the index is complete, so a
+	// chain is walked once and reused by every op that names any of its
+	// members. A node already on the resolve stack is a cycle: it must return
+	// the cycle marker again, so it is neither read from nor written to the
+	// cache.
+	cycle := r.visiting[id]
+	if !cycle && r.resolveReady {
+		if cached, ok := r.resolveCache[id]; ok {
+			if cached.ok {
+				cached.address.base = r.uf.find(cached.address.base)
+			}
+			return cached.address, cached.ok
+		}
+	}
+	resolved, ok := r.resolveIDUncached(id, depth)
+	if !cycle && r.resolveReady {
+		r.resolveCache[id] = resolveResult{address: resolved, ok: ok}
+	}
+	return resolved, ok
+}
+
+func (r *recovery) resolveIDUncached(id int64, depth int) (address, bool) {
+	if id <= 0 || depth > r.recursionLimit(32) {
 		return address{}, false
 	}
 	if r.visiting[id] {
@@ -2081,11 +2351,19 @@ func (r *recovery) constValue(id int64, depth int) (int64, bool) {
 }
 
 func (r *recovery) valueOf(id int64) (*ssa.Function, ssa.Value) {
+	if r.valueCache != nil {
+		if cached, ok := r.valueCache[id]; ok {
+			return cached.function, cached.value
+		}
+	}
 	// Instruction ids live in the program cache, so every function returns the
 	// same value for an id. The owner is the value's own function: taking the
 	// first function that answers attributes every value to the wrong body.
 	if instruction, ok := r.program.GetInstructionById(id); ok {
 		if value, ok := ssa.ToValue(instruction); ok && value != nil {
+			if r.valueCache != nil {
+				r.valueCache[id] = valueResult{function: value.GetFunc(), value: value}
+			}
 			return value.GetFunc(), value
 		}
 	}
@@ -2101,7 +2379,13 @@ func (r *recovery) valueOf(id int64) (*ssa.Function, ssa.Value) {
 		return true
 	})
 	if found == nil {
+		if r.valueCache != nil {
+			r.valueCache[id] = valueResult{}
+		}
 		return nil, nil
+	}
+	if r.valueCache != nil {
+		r.valueCache[id] = valueResult{function: found.GetFunc(), value: found}
 	}
 	return found.GetFunc(), found
 }
@@ -2145,15 +2429,58 @@ func constInt(value ssa.Value) (int64, bool) {
 	return raw, true
 }
 
+// heapCapacity returns the smallest known allocation capacity among the heap
+// instances in members. A layout that covers several allocations must fit all
+// of them, so the smallest capacity bounds its fields. A view with no known
+// heap instance reports zero.
+func (r *recovery) heapCapacity(members []int64) int64 {
+	capacity := int64(0)
+	for _, member := range members {
+		size, ok := r.heapSizes[member]
+		if !ok {
+			continue
+		}
+		if capacity == 0 || size < capacity {
+			capacity = size
+		}
+	}
+	return capacity
+}
+
+// mergeFitsAllocations reports whether folding two views keeps every observed
+// field inside the allocation capacity that either view proves. Shape overlap
+// alone does not prove two views describe one object; a field past the
+// allocator's size proves they do not.
+func (r *recovery) mergeFitsAllocations(left, right *Struct) bool {
+	end := int64(0)
+	for _, layout := range []*Struct{left, right} {
+		for _, field := range layout.Fields {
+			if field.End() > end {
+				end = field.End()
+			}
+		}
+	}
+	for _, layout := range []*Struct{left, right} {
+		if capacity := r.heapCapacity(layout.Members); capacity > 0 && end > capacity {
+			return false
+		}
+	}
+	return true
+}
+
 // filterInteriorOnly drops a layout whose fields all start after offset zero.
 // Such a view is a frame, argument or absolute-address slot, not a declaration:
 // C cannot express a member that starts before offset zero. A layout with an
 // offset-zero member is kept, even when it also has a conflicting union member.
+// A heap-bounded view is the exception: the allocation fixes offset zero even
+// when no access names it, so its observed offsets stay a real object view.
 //
 // A sparse layout above 256 bytes is an absolute-address or string/table view
 // unless array intervals cover a quarter of its span. The array coverage check
 // removes multi-megabyte and 100 KiB noise without hiding a real large array.
-func filterInteriorOnly(layouts []*Struct) []*Struct {
+// A heap-bounded layout is kept without the array check: the allocator, not an
+// inferred cluster, bounds its extent.
+func (r *recovery) filterInteriorOnly(layouts []*Struct) []*Struct {
 	const maxSparseSpan = 1 << 8
 	result := layouts[:0]
 	for _, layout := range layouts {
@@ -2161,6 +2488,12 @@ func filterInteriorOnly(layouts []*Struct) []*Struct {
 			continue
 		}
 		if !layout.Stack && !layout.Interior {
+			// The allocation capacity fixes the object start even when no
+			// access names offset zero, and it bounds how sparse the view may
+			// be. A view inside its allocation is a real object, not address
+			// noise; the declaration pads the unobserved prefix.
+			capacity := r.heapCapacity(layout.Members)
+			heapBounded := capacity > 0 && layout.Size <= capacity
 			hasZero := false
 			for _, field := range layout.Fields {
 				if field.Offset == 0 {
@@ -2175,6 +2508,8 @@ func filterInteriorOnly(layouts []*Struct) []*Struct {
 				if layout.methodClass != "" {
 					layout.Fragment = true
 					result = append(result, layout)
+				} else if heapBounded {
+					result = append(result, layout)
 				}
 				continue
 			}
@@ -2188,9 +2523,11 @@ func filterInteriorOnly(layouts []*Struct) []*Struct {
 			// A very sparse byte view is a string/table fragment, not a C
 			// aggregate. Keep large layouts that carry several real members.
 			if layout.Size > maxSparseSpan && len(layout.Fields) <= 3 && !hasArray {
-				continue
+				if !heapBounded {
+					continue
+				}
 			}
-			if layout.Size > maxSparseSpan {
+			if layout.Size > maxSparseSpan && !heapBounded {
 				// A real large aggregate is dominated by its array field. A
 				// small array followed by a far-away byte is an absolute-address
 				// view, not one declaration. Sum the array intervals so two tiny
@@ -2844,7 +3181,14 @@ func (r *recovery) build() []*Struct {
 		ids = append(ids, id)
 	}
 	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	if r.options.MaxObjects > 0 && len(ids) > r.options.MaxObjects {
+		ids = ids[:r.options.MaxObjects]
+		r.markPartial("structs_object_budget", "recovery stopped after the candidate object budget")
+	}
 	for _, id := range ids {
+		if !r.tick() {
+			break
+		}
 		evidence := r.objects[id]
 		if len(evidence.fields) == 0 || evidence.hits < r.options.MinHits {
 			continue
@@ -2921,6 +3265,14 @@ func (r *recovery) build() []*Struct {
 				continue
 			}
 			if !compatibleLayouts(existing, candidate) {
+				continue
+			}
+			// A heap allocation has a fixed extent. Two views that share an
+			// offset are not one type when the union would place a field past
+			// the capacity of an allocation either view covers: the extra
+			// offset belongs to another object (for example a static table
+			// reached through an absolute address).
+			if !r.mergeFitsAllocations(existing, candidate) {
 				continue
 			}
 			// A partial view may extend a type only when the two views are not
@@ -3368,6 +3720,21 @@ func (r *recovery) vtableAccepts(derived, base string, offset int64) bool {
 	return info.BaseOffsets[offset]
 }
 
+// paramsAt returns the parameter ids unioned into one root. The previous
+// lookup walked every parameter per candidate, which is quadratic on an image
+// with many functions; the index is rebuilt when a union changes a root.
+func (r *recovery) paramsAt(root int64) []int64 {
+	if r.paramsByRoot == nil || r.paramsRoots != r.uf.version {
+		r.paramsByRoot = make(map[int64][]int64, len(r.params))
+		for param := range r.params {
+			group := r.uf.find(param)
+			r.paramsByRoot[group] = append(r.paramsByRoot[group], param)
+		}
+		r.paramsRoots = r.uf.version
+	}
+	return r.paramsByRoot[root]
+}
+
 // thisClassOf reports the class scope of a view that is the first parameter of
 // a mangled C++ method. Other parameters and free functions have no this class.
 func (r *recovery) thisClassOf(layout *Struct) (string, bool) {
@@ -3392,10 +3759,7 @@ func (r *recovery) thisClassOf(layout *Struct) (string, bool) {
 	// its own. The parameters unioned into the object still name the class.
 	classes := make(map[string]bool)
 	root := r.uf.find(id)
-	for param := range r.params {
-		if r.uf.find(param) != root {
-			continue
-		}
+	for _, param := range r.paramsAt(root) {
 		if class, ok := r.thisClassOfID(param); ok {
 			classes[class] = true
 		}

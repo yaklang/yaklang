@@ -162,9 +162,12 @@ func QuerySyntaxflow(opt ...QueryOption) (*SyntaxFlowResult, error) {
 	for _, o := range opt {
 		o(config)
 	}
+	// Read the callback once. Looking it up per opcode captured the whole query
+	// config (and with it the frame and program) inside the closure.
+	processCallback := config.Config.GetSyntaxFlowProcessCallback()
 	process := func(f float64, msg string) {
-		if callBack := config.Config.GetSyntaxFlowProcessCallback(); callBack != nil {
-			callBack(f, msg)
+		if processCallback != nil {
+			processCallback(f, msg)
 		}
 	}
 	process(0, "start query syntaxflow")

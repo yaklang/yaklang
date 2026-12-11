@@ -68,6 +68,7 @@ import (
 	"github.com/yaklang/yaklang/common/crawlerx"
 	"github.com/yaklang/yaklang/common/cve"
 	"github.com/yaklang/yaklang/common/facades"
+	gadgetexports "github.com/yaklang/yaklang/common/gadget/exports"
 	"github.com/yaklang/yaklang/common/iiop"
 	"github.com/yaklang/yaklang/common/ja3"
 	"github.com/yaklang/yaklang/common/log"
@@ -276,8 +277,8 @@ func initYaklangLib() {
 	// 辅助函数库
 	yaklang.Import("x", yaklib.FunkExports)
 
-	// java 反序列化生成
-	yaklang.Import("yso", yso.Exports)
+	// java 反序列化生成 + php/pickle/dotnet payload 入口（yso.php / yso.pickle / yso.dotnet）
+	yaklang.Import("yso", gadgetexports.Merge(yso.Exports))
 	yaklang.Import("facades", facades.FacadesExports)
 
 	// t3反序列化利用

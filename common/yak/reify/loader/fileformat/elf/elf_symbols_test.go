@@ -62,7 +62,7 @@ func TestELFSymbolsFromSystemBinary(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	image, _, _, _, _, err := inspectELF(reader)
+	image, _, _, _, _, err := inspectELF(reader, core.LoadOptions{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,6 +111,38 @@ func TestPLTStubOffsets(t *testing.T) {
 			if !ok || got != want {
 				t.Errorf("%v index %d = %#x (ok=%v), want %#x", testCase.machine, index, got, ok, want)
 			}
+		}
+	}
+}
+
+// TestSystemELFWithoutOSABIReportsLinux guards the common Linux layout: OSABI
+// is ELFOSABI_NONE and only the GNU ABI-tag note names the target OS.
+func TestSystemELFWithoutOSABIReportsLinux(t *testing.T) {
+	for _, path := range []string{"/bin/true", "/bin/ls"} {
+		file, err := os.Open(path)
+		if err != nil {
+			t.Skipf("%s unavailable: %v", path, err)
+		}
+		info, err := file.Stat()
+		if err != nil {
+			file.Close()
+			t.Fatal(err)
+		}
+		reader, err := core.NewByteReader(path, file, info.Size())
+		if err != nil {
+			file.Close()
+			t.Fatal(err)
+		}
+		_, target, _, _, _, err := inspectELF(reader, core.LoadOptions{})
+		file.Close()
+		if err != nil {
+			t.Fatalf("%s: %v", path, err)
+		}
+		if target.ABI != "ELFOSABI_NONE" {
+			continue
+		}
+		if target.OS != core.OSLinux {
+			t.Fatalf("%s: OS = %q, want %q", path, target.OS, core.OSLinux)
 		}
 	}
 }

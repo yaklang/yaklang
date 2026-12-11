@@ -827,7 +827,7 @@ func (lz *LazyInstruction) GetVariable(n string) *Variable {
 		lz.variable = utils.NewSafeMapWithKey[string, *Variable]()
 	})
 	v, _ := lz.variable.GetOrLoad(n, func() (*Variable, error) {
-		v := getVariableFromDBIn(lz.prog.databaseDB(), lz.id, n, lz.programName)
+		v := newDatabaseVariable(lz.prog.Cache, lz.id, n, lz.programName)
 		v.Assign(lz)
 		RestoreVariableFinish(v)
 		return v, nil

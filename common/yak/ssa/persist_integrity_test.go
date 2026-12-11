@@ -94,8 +94,11 @@ func TestPersistIntegrity_DBCountMatchesCompile(t *testing.T) {
 	prog.Cache.FlushCompileUnit("unit-1")
 	prog.Cache.FlushCompileUnit("unit-2")
 
-	// Track total before SaveToDatabase
-	totalBefore := int64(prog.Cache.CountInstruction() + int(prog.Cache.InstructionPersistedCount()))
+	// Track total before SaveToDatabase. A checkpointed declaration stays
+	// resident after its row is durable, so resident+persisted would count it
+	// twice; the persistence stats are the documented split.
+	stats := prog.Cache.instructions.PersistenceStats()
+	totalBefore := stats.UniquePersisted + stats.RemainingDirty
 	require.Greater(t, totalBefore, int64(0), "should have instructions")
 
 	// SaveToDatabase

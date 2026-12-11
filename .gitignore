@@ -62,11 +62,11 @@ common/xlic/*.gzip
 *.a
 
 # gzip_embed generated archives (built by scripts/workflows, do not commit)
-common/ai/aid/aitool/buildinaitools/yakscripttools/*.tar.gz
-common/ai/aiforge/*.tar.gz
-common/coreplugin/*.tar.gz
-common/syntaxflow/sfbuildin/*.tar.gz
-common/yso/resources/*.tar.gz
+common/ai/aid/aitool/buildinaitools/yakscripttools/*.xor
+common/ai/aiforge/*.xor
+common/coreplugin/*.xor
+common/syntaxflow/sfbuildin/*.xor
+common/yso/resources/*.xor
 common/yak/ssa2llvm/runtime/embed/*.tar.gz
 common/yak/ssa2llvm/runtime/embed/ssa2llvm-runtime/
 
@@ -101,13 +101,13 @@ CLAUDE.md
 /go.work.sum
 
 # gzip_embed assets generated before release builds
-/embed/resources.tar.gz
-/common/crep/static.tar.gz
-/common/thirdparty_bin/config.tar.gz
-/common/syntaxflow/sfbuildin/standards/mappings.tar.gz
-/common/syntaxflow/sfdb/rule_versions.tar.gz
-/common/ai/aid/aireact/skills.tar.gz
-/common/ai/aid/aicommon/promptloader/prompts.tar.gz
+/embed/resources.xor
+/common/crep/static.xor
+/common/thirdparty_bin/config.xor
+/common/syntaxflow/sfbuildin/standards/mappings.xor
+/common/syntaxflow/sfdb/rule_versions.xor
+/common/ai/aid/aireact/skills.xor
+/common/ai/aid/aicommon/promptloader/prompts.xor
 
 # Optional historical audit workspace restored from testdata/live-audit.zip.
 /common/yak/cmd/yakcmds/shark-cli/testdata/live-audit/

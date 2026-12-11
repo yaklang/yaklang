@@ -24,8 +24,10 @@ func disassemble(ctx context.Context, profile Profile, request core.ParseRequest
 	end := request.Address + uint64(request.Reader.Size())
 	functions, blockIDs := buildFunctions(profile, decoded, request.Address, end, diagnostics)
 	_ = liftFunctions(profile, request.Target, functions, blockIDs, diagnostics)
+	text := renderAssembly(decoded, request.Target.ByteOrder)
 	return &core.Disassembly{
-		Text:         renderAssembly(decoded, request.Target.ByteOrder),
+		Text:         text,
+		Lines:        disassemblyLines(text, decoded, request.Target.ByteOrder),
 		Instructions: len(decoded),
 		Diagnostics:  diagnostics.finish(),
 	}, nil
@@ -74,4 +76,29 @@ func mnemonicText(ins instruction) string {
 		return strings.Replace(text, "bcctr 20,", "bctr", 1)
 	}
 	return text
+}
+
+// disassemblyLines pairs each rendered line with the decoded instruction.
+func disassemblyLines(text string, decoded []instruction, order core.ByteOrder) []core.DisassemblyLine {
+	lines := core.SplitTextLines(text)
+	out := make([]core.DisassemblyLine, 0, len(decoded))
+	var buffer [4]byte
+	byteOrder := coreByteOrder(order)
+	for index, ins := range decoded {
+		line := core.DisassemblyLine{Address: ins.address, Size: uint32(ins.size)}
+		if index < len(lines) {
+			line.Text = lines[index]
+		}
+		byteOrder.PutUint32(buffer[:], ins.raw)
+		line.Bytes = append([]byte(nil), buffer[:ins.size]...)
+		out = append(out, line)
+	}
+	return out
+}
+
+func coreByteOrder(order core.ByteOrder) binary.ByteOrder {
+	if order == core.LittleEndian {
+		return binary.LittleEndian
+	}
+	return binary.BigEndian
 }

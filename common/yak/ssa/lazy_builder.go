@@ -135,10 +135,7 @@ func (p *Program) drainLazyBuilders() {
 }
 
 func (p *Program) LazyBuild() {
-	p.drainLazyBuilders()
-	for _, f := range p.snapshotFixImportCallbacks() {
-		f()
-	}
+	drainProgramLazy(p)
 	function := p.GetFunction(string(MainFunctionName), "")
 	if function != nil {
 		function.Finish()
@@ -254,9 +251,72 @@ func drainProgramLazy(p *Program) {
 	if p == nil {
 		return
 	}
+	// Compile units share upstream library Programs, so two goroutines can
+	// drain the same Program concurrently. Serialize the whole drain: lazy
+	// builders mutate function/blueprint state, and import repairs mutate the
+	// same SSA instructions. Callbacks must not re-enter drainProgramLazy on
+	// this Program; they only read imported values and replace instructions.
+	p.lazyDrainMu.Lock()
+	defer p.lazyDrainMu.Unlock()
 	p.drainLazyBuilders()
-	for _, f := range p.snapshotFixImportCallbacks() {
-		f()
+	p.drainImportRepairs()
+}
+
+// drainImportRepairs runs the pending import repairs and re-queues the ones
+// whose export the imported library has not published yet. A repair that is
+// not ready is not lost: the next drain retries it. The caller holds
+// p.lazyDrainMu, so this Program never runs its own repairs twice at once.
+func (p *Program) drainImportRepairs() {
+	callbacks := p.takeFixImportCallbacks()
+	if len(callbacks) == 0 {
+		return
+	}
+	// fakeImportValue caches the placeholder on the imported library, so
+	// importers in different Programs can share one fake value and its users.
+	// Serialize repairs across the Application; otherwise two callbacks replace
+	// the same value and mutate the same Call.Binding map at once.
+	owner := p.GetApplication()
+	if owner == nil {
+		owner = p
+	}
+	pending := runImportRepairs(owner, callbacks)
+	p.requeueFixImportCallbacks(pending)
+}
+
+// runImportRepairs executes callbacks under the Application repair lock and
+// returns the ones that are not settled yet. The lock is released on panic so a
+// broken repair cannot wedge every later drain.
+func runImportRepairs(owner *Program, callbacks []importRepair) (pending []importRepair) {
+	if owner == nil {
+		return nil
+	}
+	owner.importRepairMu.Lock()
+	defer owner.importRepairMu.Unlock()
+	for _, f := range callbacks {
+		if f != nil && !f() {
+			pending = append(pending, f)
+		}
+	}
+	return pending
+}
+
+// finalizeImportRepairs is the last chance for import repairs. It retries the
+// repairs that were not ready during the compile, then drops the ones the
+// dependency graph never satisfied: those imports genuinely have no export and
+// must not keep retrying on every later drain.
+func (p *Program) finalizeImportRepairs() {
+	if p == nil {
+		return
+	}
+	p.lazyDrainMu.Lock()
+	defer p.lazyDrainMu.Unlock()
+	p.drainImportRepairs()
+	p.fixImportMu.Lock()
+	unresolved := len(p.fixImportCallback)
+	p.fixImportCallback = nil
+	p.fixImportMu.Unlock()
+	if unresolved > 0 {
+		log.Debugf("program %s: %d imported values have no export after finish", p.GetProgramName(), unresolved)
 	}
 }
 

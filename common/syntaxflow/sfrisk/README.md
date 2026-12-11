@@ -39,7 +39,7 @@ go test ./common/syntaxflow/sfrisk -count=1
 go test ./common/schema -run '^TestSSARiskTaxonomyPreservesRawValueAndHash$' -count=1
 go test ./common/syntaxflow/sfdb -run '^TestRuleExportEmbedsTaxonomyAndRemainsImportCompatible$' -count=1
 go test ./common/syntaxflow/sfbuildin -run '^TestBuiltinRiskTypeTaxonomy$' -count=1
-go run ./common/utils/gzip_embed/gzip-embed -cache --source ./common/syntaxflow/sfbuildin/buildin --gz ./common/syntaxflow/sfbuildin/buildin.tar.gz --no-embed
+go run ./common/utils/gzip_embed/gzip-embed -cache --source ./common/syntaxflow/sfbuildin/buildin --gz ./common/syntaxflow/sfbuildin/buildin.xor --no-embed
 go test -tags gzip_embed ./common/syntaxflow/sfbuildin -run '^TestBuiltinRiskTypeTaxonomy$' -count=1
 ```
 

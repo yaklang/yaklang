@@ -608,7 +608,7 @@ func (a *anValue) GetVariable(name string) *Variable {
 		if prog != nil {
 			programName = prog.GetProgramName()
 		}
-		v := getVariableFromDBIn(prog.databaseDB(), a.GetId(), name, programName)
+		v := newDatabaseVariable(a.getProgramCache(), a.GetId(), name, programName)
 		RestoreVariableFinish(v)
 		a.AddVariable(v)
 		return v

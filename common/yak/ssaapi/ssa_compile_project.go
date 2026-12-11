@@ -221,8 +221,10 @@ func (c *Config) compileMode() compileMode {
 // recompiling the same program twice in the risk-disposal inheritance test;
 // mirrors the delete-then-insert contract documented in SaveIrOffsetBatch).
 // forced (an explicit recompile) always clears; a plain compile only clears
-// when the program already exists in the database.
-func (c *Config) cleanupProgramBeforeCompile(programName string, forced bool) error {
+// when the program already exists in the database. markCompiling writes the
+// new state in the same transaction as the delete, so a reader never observes
+// missing IR on a row that still claims finished.
+func (c *Config) cleanupProgramBeforeCompile(programName string, forced, markCompiling bool) error {
 	stage := "recompile project, delete old data"
 	if !forced {
 		if programName == "" {
@@ -234,7 +236,13 @@ func (c *Config) cleanupProgramBeforeCompile(programName string, forced bool) er
 		stage = "recompile project, delete old data for existing program"
 	}
 	c.Processf(0, "%s...", stage)
-	if err := ssadb.DeleteProgramIrCodeForCompile(c.ctx, ssadb.GetDB(), programName); err != nil {
+	var err error
+	if markCompiling {
+		err = ssadb.ResetProgramForCompile(c.ctx, ssadb.GetDB(), programName, ssadb.Application)
+	} else {
+		err = ssadb.DeleteProgramIrCodeForCompile(c.ctx, ssadb.GetDB(), programName)
+	}
+	if err != nil {
 		return utils.Wrap(err, "failed to clear old IR data before compile")
 	}
 	ProgramCache.Remove(programName)
@@ -345,20 +353,39 @@ func (c *Config) parseProject() (progs Programs, err error) {
 		return nil, err
 	}
 	defer release()
+	catalogIR := !memoryOnly && build == nil && !c.GetCompileAstOnly()
+	if catalogIR {
+		// A sharded build publishes atomically: the generation is invisible
+		// until Publish seals it, so there is no partial state to mark. Without
+		// a shard the IR rows land in the catalog the reader queries, and the
+		// row must say compiling until the metadata is durable. Ast-only
+		// compiles own no IR, so they keep whatever state the row had.
+		if stateErr := ssadb.EnsureProgramCompiling(programNameToDelete, ssadb.Application); stateErr != nil {
+			log.Warnf("ensure compiling state for program %s failed: %v", programNameToDelete, stateErr)
+		}
+	}
 	var suspendedIndexes []string
+	// programCleared records that this build crossed the replacement
+	// boundary: the old generation is gone and the row belongs to this
+	// build. Only then may the failure path delete the program by name. A
+	// failed boundary transaction leaves the previous generation intact, and
+	// deleting it here would destroy data this build never wrote.
+	programCleared := false
 	defer func() {
 		c.Cleanup()
 
+		ownsProgram := build == nil && !memoryOnly && programNameToDelete != "" &&
+			(mode != compileModeFull || programCleared)
 		if r := recover(); r != nil {
 			err = utils.Errorf("compile panic: %v", r)
 			log.Errorf("compile panic: %v", r)
 			utils.PrintCurrentGoroutineRuntimeStack()
-			if build == nil && !memoryOnly && programNameToDelete != "" {
+			if ownsProgram {
 				log.Infof("cleaning up program data due to panic: %s", programNameToDelete)
 				ssadb.DeleteProgram(ssadb.GetDB(), programNameToDelete)
 			}
 		} else if err != nil {
-			if build == nil && !memoryOnly && programNameToDelete != "" {
+			if ownsProgram {
 				log.Infof("cleaning up program data due to error: %s", programNameToDelete)
 				ssadb.DeleteProgram(ssadb.GetDB(), programNameToDelete)
 			}
@@ -388,11 +415,12 @@ func (c *Config) parseProject() (progs Programs, err error) {
 		if c.GetCompileReCompile() {
 			c.Processf(0, "recompile incremental project, keep base program...")
 		}
-	} else if !memoryOnly && build == nil {
-		err := c.cleanupProgramBeforeCompile(programName, c.GetCompileReCompile())
+	} else if !memoryOnly && build == nil && !c.GetCompileAstOnly() {
+		err := c.cleanupProgramBeforeCompile(programName, c.GetCompileReCompile(), catalogIR)
 		if err != nil {
 			return nil, err
 		}
+		programCleared = true
 	}
 
 	if !memoryOnly && build == nil {
@@ -1088,6 +1116,13 @@ func createDeleteOnlyProgram(ctx context.Context, programName string, projectID 
 		irProg = &ssadb.IrProgram{
 			ProgramName: programName,
 			ProgramKind: ssadb.Application,
+		}
+	}
+	// A delete-only program owns no IR, so it is complete as soon as it exists.
+	irProg.CompileState = string(ssadb.CompileStateFinished)
+	if irProg.ID > 0 {
+		if err := ssadb.UpdateProgramWithError(irProg); err != nil {
+			log.Errorf("mark delete-only program finished failed: name=%s err=%v", irProg.ProgramName, err)
 		}
 	}
 	if projectID > 0 {

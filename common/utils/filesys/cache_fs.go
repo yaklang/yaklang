@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -352,9 +354,67 @@ func (s *FileCache) notify(name string, data []byte) {
 	}
 }
 
+// prefetchConfig holds the optional prepare-stage guards. The package has no
+// environment knowledge: the compile layer reads its knobs and passes them as
+// options, so filesys stays usable outside SSA.
+type prefetchConfig struct {
+	slowRead       time.Duration
+	fileTimeout    time.Duration
+	patrolPeriod   time.Duration
+	prepareTimeout time.Duration
+}
+
+func defaultPrefetchConfig() prefetchConfig {
+	return prefetchConfig{
+		slowRead:     5 * time.Second,
+		fileTimeout:  30 * time.Second,
+		patrolPeriod: 30 * time.Second,
+	}
+}
+
+// PrefetchOption overrides one prepare-stage guard.
+type PrefetchOption func(*prefetchConfig)
+
+// WithPrefetchSlowRead logs every read slower than d. A non-positive value
+// disables the log.
+func WithPrefetchSlowRead(d time.Duration) PrefetchOption {
+	return func(c *prefetchConfig) { c.slowRead = d }
+}
+
+// WithPrefetchFileTimeout logs an error for every read slower than d. A
+// non-positive value disables the check.
+func WithPrefetchFileTimeout(d time.Duration) PrefetchOption {
+	return func(c *prefetchConfig) { c.fileTimeout = d }
+}
+
+// WithPrefetchPatrolPeriod reports in-flight reads every d. A non-positive
+// value disables the patrol.
+func WithPrefetchPatrolPeriod(d time.Duration) PrefetchOption {
+	return func(c *prefetchConfig) { c.patrolPeriod = d }
+}
+
+// WithPrefetchPrepareTimeout bounds the whole stage with d. A non-positive
+// value leaves the stage unbounded.
+func WithPrefetchPrepareTimeout(d time.Duration) PrefetchOption {
+	return func(c *prefetchConfig) { c.prepareTimeout = d }
+}
+
 // Prefetch loads every path through the cache with workers. Individual read
 // failures are logged and counted; only a cancelled context stops the walk.
-func (s *FileCache) Prefetch(ctx context.Context, base fi.FileSystem, paths []string, workers int, onProgress func(done, total int)) error {
+//
+// Large Java projects decompile hundreds of thousands of classes here. One
+// pathological class used to leave the stage silent for over an hour, so this
+// loop reports three things:
+//   - every read slower than WithPrefetchSlowRead (default 5s);
+//   - every read slower than WithPrefetchFileTimeout (default 30s) as an
+//     error that carries the file path;
+//   - an in-flight snapshot every WithPrefetchPatrolPeriod (default 30s) with
+//     the three oldest files, so a stuck set is visible while it runs.
+//
+// WithPrefetchPrepareTimeout (default disabled) bounds the whole stage. When it
+// fires, workers stop taking new files and the call returns the deadline
+// error; in-flight reads still finish, so no goroutine is abandoned.
+func (s *FileCache) Prefetch(ctx context.Context, base fi.FileSystem, paths []string, workers int, onProgress func(done, total int), opts ...PrefetchOption) error {
 	if s == nil || base == nil || len(paths) == 0 {
 		return nil
 	}
@@ -368,12 +428,76 @@ func (s *FileCache) Prefetch(ctx context.Context, base fi.FileSystem, paths []st
 	if workers > len(paths) {
 		workers = len(paths)
 	}
+
+	config := defaultPrefetchConfig()
+	for _, opt := range opts {
+		if opt != nil {
+			opt(&config)
+		}
+	}
+	slowThreshold := config.slowRead
+	fileTimeout := config.fileTimeout
+	patrolPeriod := config.patrolPeriod
+	prepareTimeout := config.prepareTimeout
+	if prepareTimeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, prepareTimeout)
+		defer cancel()
+	}
+
 	var (
 		done     atomic.Int64
 		firstErr error
 		errOnce  sync.Once
 		wg       sync.WaitGroup
 	)
+	var inflightMu sync.Mutex
+	inflight := make(map[string]time.Time, workers)
+	patrolStop := make(chan struct{})
+	var patrolWG sync.WaitGroup
+	if patrolPeriod > 0 {
+		patrolWG.Add(1)
+		go func() {
+			defer patrolWG.Done()
+			ticker := time.NewTicker(patrolPeriod)
+			defer ticker.Stop()
+			for {
+				select {
+				case <-patrolStop:
+					return
+				case now := <-ticker.C:
+					type inflightRow struct {
+						path    string
+						elapsed time.Duration
+					}
+					inflightMu.Lock()
+					rows := make([]inflightRow, 0, len(inflight))
+					for path, started := range inflight {
+						rows = append(rows, inflightRow{path: path, elapsed: now.Sub(started)})
+					}
+					inflightMu.Unlock()
+					if len(rows) == 0 {
+						continue
+					}
+					sort.Slice(rows, func(i, j int) bool { return rows[i].elapsed > rows[j].elapsed })
+					if len(rows) > 3 {
+						rows = rows[:3]
+					}
+					parts := make([]string, 0, len(rows))
+					for _, row := range rows {
+						parts = append(parts, fmt.Sprintf("%s=%v", row.path, row.elapsed.Round(time.Second)))
+					}
+					log.Warnf("[ssa-compile] prepare in-flight done=%d/%d workers=%d top3: %s",
+						done.Load(), len(paths), workers, strings.Join(parts, ", "))
+				}
+			}
+		}()
+	}
+	defer func() {
+		close(patrolStop)
+		patrolWG.Wait()
+	}()
+
 	index := make(chan int)
 	for i := 0; i < workers; i++ {
 		wg.Add(1)
@@ -387,10 +511,31 @@ func (s *FileCache) Prefetch(ctx context.Context, base fi.FileSystem, paths []st
 				path := paths[idx]
 				if _, ok, _ := s.lookup(path); ok {
 					s.hits.Add(1)
-				} else if _, err := s.ReadFile(base, path); err != nil {
-					log.Warnf("[file-cache] read %s failed: %v", path, err)
 				} else {
-					s.prefetched.Add(1)
+					started := time.Now()
+					inflightMu.Lock()
+					inflight[path] = started
+					inflightMu.Unlock()
+					_, errRead := s.ReadFile(base, path)
+					cost := time.Since(started)
+					inflightMu.Lock()
+					delete(inflight, path)
+					inflightMu.Unlock()
+					switch {
+					case errRead != nil:
+						log.Warnf("[file-cache] read %s failed: %v", path, errRead)
+					case slowThreshold > 0 && cost >= slowThreshold:
+						// Slow enough to explain a stalled stage: keep the path
+						// so the next profile is not needed to find the file.
+						log.Warnf("[ssa-compile] slow decompile %s cost=%v", path, cost.Round(time.Millisecond))
+						s.prefetched.Add(1)
+					default:
+						s.prefetched.Add(1)
+					}
+					if fileTimeout > 0 && cost >= fileTimeout {
+						log.Errorf("[ssa-compile] decompile exceeded file timeout=%v: %s cost=%v (cooperative cancel unavailable; read completed)",
+							fileTimeout, path, cost.Round(time.Millisecond))
+					}
 				}
 				if onProgress != nil {
 					onProgress(int(done.Add(1)), len(paths))
@@ -409,6 +554,11 @@ func (s *FileCache) Prefetch(ctx context.Context, base fi.FileSystem, paths []st
 	}
 	close(index)
 	wg.Wait()
+	if prepareTimeout > 0 {
+		if err := ctx.Err(); err != nil {
+			log.Errorf("[ssa-compile] prepare stage hit prepare timeout=%v; remaining files were skipped", prepareTimeout)
+		}
+	}
 	return firstErr
 }
 

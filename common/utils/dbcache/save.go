@@ -61,6 +61,13 @@ type SaveStats struct {
 	MaxEnqueueBlock   time.Duration
 	SaveTimeTotal     time.Duration
 	MaxSaveTime       time.Duration
+	// Dropped counts items accepted by Save that never reached a batch because
+	// the saver context had ended. Pending excludes them, so Dropped explains a
+	// Pending that fell back to zero after cancellation.
+	Dropped int64
+	// DropLogEvents counts the rate-limited drop log lines. It is bounded by the
+	// log interval, never by the number of dropped items.
+	DropLogEvents int64
 }
 
 func (s SaveStats) AvgBatchSize() float64 {
@@ -72,12 +79,14 @@ func (s SaveStats) AvgBatchSize() float64 {
 
 func (s SaveStats) String() string {
 	return fmt.Sprintf(
-		"pending=%d pending_max=%d batch_count=%d avg_batch=%.2f max_batch=%d enqueue_block_total=%s enqueue_block_max=%s save_loop_time=%s save_loop_max=%s",
+		"pending=%d pending_max=%d batch_count=%d avg_batch=%.2f max_batch=%d dropped=%d drop_logs=%d enqueue_block_total=%s enqueue_block_max=%s save_loop_time=%s save_loop_max=%s",
 		s.Pending,
 		s.MaxPending,
 		s.BatchCount,
 		s.AvgBatchSize(),
 		s.MaxBatchSize,
+		s.Dropped,
+		s.DropLogEvents,
 		s.EnqueueBlockTotal,
 		s.MaxEnqueueBlock,
 		s.SaveTimeTotal,
@@ -95,6 +104,68 @@ type saveMetrics struct {
 	maxEnqueueBlock   atomic.Int64
 	saveTimeTotal     atomic.Int64
 	maxSaveTime       atomic.Int64
+
+	dropped         atomic.Int64
+	dropLogEvents   atomic.Int64
+	dropLogMark     atomic.Int64
+	lastDropLogNano atomic.Int64
+}
+
+// dropLogInterval bounds the drop log rate. A closed saver can reject millions
+// of items; one line per second keeps the total visible without flooding.
+var dropLogInterval = time.Second
+
+// recordDrop counts an item that will never be persisted. Pending is not
+// touched: an item rejected before it entered the buffer was never counted
+// there.
+func (m *saveMetrics) recordDrop(count int64) {
+	if count > 0 {
+		m.dropped.Add(count)
+	}
+}
+
+// settleDropped counts items that already passed recordEnqueue, so Pending
+// counted them, but will never reach a batch. Pending is clamped at zero
+// because a batch can settle the same item concurrently.
+func (m *saveMetrics) settleDropped(count int64) {
+	if count <= 0 {
+		return
+	}
+	m.dropped.Add(count)
+	for {
+		pending := m.pending.Load()
+		if pending <= 0 {
+			return
+		}
+		delta := count
+		if delta > pending {
+			delta = pending
+		}
+		if m.pending.CompareAndSwap(pending, pending-delta) {
+			return
+		}
+	}
+}
+
+// beginDropLogWindow admits one drop log per interval and reports how many
+// items were dropped since the previously admitted line.
+func (m *saveMetrics) beginDropLogWindow(nowNano int64) (int64, bool) {
+	last := m.lastDropLogNano.Load()
+	if last != 0 && nowNano-last < int64(dropLogInterval) {
+		return 0, false
+	}
+	if !m.lastDropLogNano.CompareAndSwap(last, nowNano) {
+		return 0, false
+	}
+	total := m.dropped.Load()
+	mark := m.dropLogMark.Load()
+	m.dropLogMark.Store(total)
+	m.dropLogEvents.Add(1)
+	delta := total - mark
+	if delta < 0 {
+		delta = total
+	}
+	return delta, true
 }
 
 func (m *saveMetrics) recordEnqueue(blockCost time.Duration) {
@@ -131,6 +202,8 @@ func (m *saveMetrics) snapshot() SaveStats {
 		MaxEnqueueBlock:   time.Duration(m.maxEnqueueBlock.Load()),
 		SaveTimeTotal:     time.Duration(m.saveTimeTotal.Load()),
 		MaxSaveTime:       time.Duration(m.maxSaveTime.Load()),
+		Dropped:           m.dropped.Load(),
+		DropLogEvents:     m.dropLogEvents.Load(),
 	}
 }
 
@@ -332,13 +405,22 @@ func (s *Save[T]) SaveWithResult(item T) bool {
 	if utils.IsNil(item) {
 		return true
 	}
+	// Reject items for a closed saver before touching the buffer. Close closes
+	// the input channel; checking the context first makes the drop path
+	// deterministic instead of leaving it to a random select between a free
+	// slot and a cancelled context.
+	select {
+	case <-s.ctx.Done():
+		s.dropItem()
+		return false
+	default:
+	}
 	start := time.Now()
 	s.queued.Add(1)
 	if !s.buffer.FeedWithDone(item, s.ctx.Done()) {
 		s.queued.Add(-1)
 		// A producer outlived its saver. Report the dropped row.
-		log.Errorf("dbcache save dropped item (%s): saver closed or canceled, buf=%d queued=%d",
-			s.config.name, s.buffer.BufLen(), s.queued.Load())
+		s.dropItem()
 		return false
 	}
 	blockCost := time.Since(start)
@@ -349,6 +431,19 @@ func (s *Save[T]) SaveWithResult(item T) bool {
 		)
 	}
 	return true
+}
+
+// dropItem counts one rejected item and logs at most once per
+// dropLogInterval. Without the rate limit a cancelled saver logs one line per
+// doomed item, which on a large scan is millions of lines.
+func (s *Save[T]) dropItem() {
+	s.metrics.recordDrop(1)
+	dropped, ok := s.metrics.beginDropLogWindow(time.Now().UnixNano())
+	if !ok {
+		return
+	}
+	log.Errorf("dbcache save dropped %d items (%s): saver context done, dropped_total=%d buf=%d queued=%d",
+		dropped, s.config.name, s.metrics.dropped.Load(), s.buffer.BufLen(), s.queued.Load())
 }
 
 // Flush synchronously persists all items queued so far and returns once they
@@ -477,4 +572,19 @@ func (s *Save[T]) recordedErr() error {
 		return *p
 	}
 	return nil
+}
+
+// Failed reports whether the first save callback already failed. Once set, the
+// saver settles new requests without re-entering the callback, so a barrier
+// that keeps waiting for pending work after a failure can never make progress.
+func (s *Save[T]) Failed() bool {
+	return s != nil && s.failed.Load()
+}
+
+// Err returns the first save error, or nil.
+func (s *Save[T]) Err() error {
+	if s == nil {
+		return nil
+	}
+	return s.recordedErr()
 }

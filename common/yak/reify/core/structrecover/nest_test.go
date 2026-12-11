@@ -44,7 +44,7 @@ func TestNestStatLayout(t *testing.T) {
 		}
 	}
 	source := RenderC([]*Struct{layout})
-	if !strings.Contains(source, "} field_24;") || !strings.Contains(source, "int64_t field_56[5];") {
+	if !strings.Contains(source, "} field_0x18_sub;") || !strings.Contains(source, "int64_t field_0x38_arr[5];") {
 		t.Fatalf("nested C rendering missing:\n%s", source)
 	}
 }

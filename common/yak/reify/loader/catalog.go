@@ -202,7 +202,7 @@ func (c *Catalog) OpenFile(ctx context.Context, path string) (*core.Artifact, er
 
 // OpenFileAs loads a regular file with a forced format. An empty format selects
 // the loader from the magic bytes.
-func (c *Catalog) OpenFileAs(ctx context.Context, path string, forced core.Format) (*core.Artifact, error) {
+func (c *Catalog) OpenFileAs(ctx context.Context, path string, forced core.Format, options ...core.LoadOptions) (*core.Artifact, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -210,7 +210,7 @@ func (c *Catalog) OpenFileAs(ctx context.Context, path string, forced core.Forma
 	if err != nil {
 		return nil, err
 	}
-	artifact, err := c.OpenAs(ctx, path, file, size, forced)
+	artifact, err := c.OpenAs(ctx, path, file, size, forced, options...)
 	if err != nil {
 		_ = file.Close()
 		return nil, err
@@ -227,9 +227,13 @@ func (c *Catalog) Open(ctx context.Context, name string, src io.ReaderAt, size i
 }
 
 // OpenAs loads a borrowed source with a forced format.
-func (c *Catalog) OpenAs(ctx context.Context, name string, src io.ReaderAt, size int64, forced core.Format) (*core.Artifact, error) {
+func (c *Catalog) OpenAs(ctx context.Context, name string, src io.ReaderAt, size int64, forced core.Format, options ...core.LoadOptions) (*core.Artifact, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
+	}
+	profile := core.LoadOptions{}
+	if len(options) > 0 {
+		profile = options[0]
 	}
 	reader, err := core.NewByteReader(name, src, size)
 	if err != nil {
@@ -239,7 +243,16 @@ func (c *Catalog) OpenAs(ctx context.Context, name string, src io.ReaderAt, size
 	if err != nil {
 		return nil, err
 	}
-	artifact, err := loader.Load(ctx, reader)
+	var artifact *core.Artifact
+	if profile != (core.LoadOptions{}) {
+		if profiled, ok := loader.(core.ProfileLoader); ok {
+			artifact, err = profiled.LoadProfile(ctx, reader, profile)
+		} else {
+			artifact, err = loader.Load(ctx, reader)
+		}
+	} else {
+		artifact, err = loader.Load(ctx, reader)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("loader %s: %w", loader.Name(), err)
 	}
@@ -261,7 +274,9 @@ func (c *Catalog) OpenAs(ctx context.Context, name string, src io.ReaderAt, size
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
-	language.Inspect(artifact)
+	if !profile.SkipLanguage {
+		language.Inspect(artifact)
+	}
 	return artifact, nil
 }
 

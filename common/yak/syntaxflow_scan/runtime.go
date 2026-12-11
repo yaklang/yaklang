@@ -5,6 +5,9 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"runtime"
+	"strconv"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -78,11 +81,15 @@ func (m *scanManager) StartQuerySF(startIndex ...int64) (retErr error) {
 
 	var errs error
 	var taskIndex atomic.Int64
+	// An explicit concurrency always wins. Otherwise the pool is sized from a
+	// memory budget instead of a constant: a rule keeps its own visited set and
+	// anchors, and the marginal cost of one more lane is measurable, so the
+	// budget decides how many lanes fit next to the live IR graph.
 	var concurrency int
-	if m.Config.GetScanConcurrency() <= 0 {
-		concurrency = 5
-	} else {
+	if m.Config.HasScanConcurrency() {
 		concurrency = int(m.Config.GetScanConcurrency())
+	} else {
+		concurrency = adaptiveScanConcurrency()
 	}
 	swg := utils.NewSizedWaitGroup(concurrency)
 	defer swg.Wait()
@@ -530,4 +537,66 @@ func (m *scanManager) logScanPerformance(totalDuration time.Duration, enableRule
 	}
 	table := diagnostics.FormatSimpleTable("Scan Summary", summaryData)
 	log.Info("\n" + table)
+}
+
+// The rule worker pool is sized from memory. The two constants come from a
+// serial analyze run on ekp (4,559,444 IR rows; see
+// /mnt/data/work/scan-memory-route-a/VERIFY.md): one extra concurrent rule adds
+// 189 MiB of RSS at p95, and the heaviest dataflow rule observed took 1.6 GiB,
+// so the pool keeps one heavy-rule reserve on top of the lanes.
+const (
+	scanMemoryBudgetDefault     = int64(12) << 30
+	scanRuleWorkingSetDefault   = int64(192) << 20
+	scanRuleHeavyReserveDefault = int64(1536) << 20
+)
+
+// adaptiveScanConcurrency returns how many rules may run at once within the
+// memory budget. Budget, per-lane working set and heavy-rule reserve are
+// overridable so an operator can retune without a rebuild:
+//
+//	YAK_SCAN_MEMORY_BUDGET=12GiB
+//	YAK_SCAN_RULE_WORKING_SET_MB=192
+//	YAK_SCAN_RULE_RESERVE_MB=1536
+func adaptiveScanConcurrency() int {
+	cores := runtime.GOMAXPROCS(0)
+	if cores < 1 {
+		cores = 1
+	}
+	budget := scanMemoryBudgetDefault
+	if raw := strings.TrimSpace(os.Getenv("YAK_SCAN_MEMORY_BUDGET")); raw != "" {
+		if parsed, err := utils.ToBytes(raw); err == nil && parsed > 0 {
+			budget = int64(parsed)
+		}
+	}
+	lane := envMegabytes("YAK_SCAN_RULE_WORKING_SET_MB", scanRuleWorkingSetDefault)
+	reserve := envMegabytes("YAK_SCAN_RULE_RESERVE_MB", scanRuleHeavyReserveDefault)
+
+	var stats runtime.MemStats
+	runtime.ReadMemStats(&stats)
+	live := int64(stats.HeapAlloc)
+	workers := 1
+	if usable := budget - live - reserve; usable > 0 && lane > 0 {
+		workers = int(usable / lane)
+	}
+	if workers < 1 {
+		workers = 1
+	}
+	if workers > cores {
+		workers = cores
+	}
+	log.Infof("[code-scan] rule concurrency=%d (budget=%dMiB live-heap=%dMiB lane=%dMiB reserve=%dMiB cores=%d)",
+		workers, budget>>20, live>>20, lane>>20, reserve>>20, cores)
+	return workers
+}
+
+func envMegabytes(name string, fallback int64) int64 {
+	raw := strings.TrimSpace(os.Getenv(name))
+	if raw == "" {
+		return fallback
+	}
+	value, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || value <= 0 {
+		return fallback
+	}
+	return value << 20
 }

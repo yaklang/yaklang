@@ -330,6 +330,7 @@ Use `@e1` as the `target` for click/fill operations.
    - Common causes: SPA frameworks, Shadow DOM, iframes, dynamically loaded content
 10. **Prefer JavaScript for login/form pages**: A single `eval` call that fills form fields and clicks submit is more efficient and reliable than multiple separate fill/click calls, especially on dynamic pages.
 11. **SPA timing: eval returns 0 elements too**: If `eval` also returns 0 elements (e.g. `totalElements: 0`), the SPA hasn't finished rendering yet. Use `wait wait-type=ms wait-value=3000` then retry eval. Do NOT spin -- wait first, then retry ONCE. If still 0, the page may use iframes or Shadow DOM.
+12. **Handle native dialogs with the same session**: If a tool result returns `dialog_open`, first run `op=handle_dialog` on the same `session` with `action=accept|dismiss` (pass the prompt text in `value`) to dismiss or answer the native dialog, then continue `eval` or other operations. A captured alert is only evidence of page behavior; it does not by itself prove a vulnerability.
 
 ---
 
@@ -343,6 +344,7 @@ Use `@e1` as the `target` for click/fill operations.
 | "click @eN failed" | Ref invalidated or not found | Re-snapshot and use fresh refs |
 | "fill @eN failed" | Element not fillable | Verify target is an input/textarea |
 | "navigate failed" | Network error or timeout | Check URL and increase timeout |
+| `dialog_open` | Native JS alert/confirm/prompt blocks the page | Run `op=handle_dialog` on the same `session` with `action=accept\|dismiss` and the prompt text in `value`, then continue `eval` or the next operation. A captured alert is page-behavior evidence, not proof of a vulnerability. |
 
 ---
 

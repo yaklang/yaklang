@@ -118,7 +118,10 @@ func Convert(ctx context.Context, ir *core.LowIR, options ...Option) (*Result, e
 	for _, option := range options {
 		option(&settings)
 	}
-	cfg, err := ssaconfig.New(ssaconfig.ModeSSACompile, ssaconfig.WithSetProgramName(settings.ProgramName))
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	cfg, err := ssaconfig.New(ssaconfig.ModeSSACompile, ssaconfig.WithSetProgramName(settings.ProgramName), ssaconfig.WithContext(ctx))
 	if err != nil {
 		return nil, fmt.Errorf("lowir2ssa: invalid program config: %w", err)
 	}
@@ -128,6 +131,9 @@ func Convert(ctx context.Context, ir *core.LowIR, options ...Option) (*Result, e
 	}
 	_, machine, diagnostics, err := convertInto(ctx, program, ir, settings)
 	if err != nil {
+		if program.Cache != nil {
+			program.Cache.CloseWithoutSave()
+		}
 		return nil, err
 	}
 	return &Result{Program: program, Machine: machine, Diagnostics: diagnostics}, nil
@@ -223,7 +229,7 @@ func convertInto(ctx context.Context, program *ssa.Program, ir *core.LowIR, sett
 		}
 		function := ir.Functions[index]
 		facts := ir.FactsFor(function)
-		if err := pass.Apply(&function, facts, names...); err != nil {
+		if err := pass.ApplyContext(ctx, &function, facts, names...); err != nil {
 			return nil, nil, nil, err
 		}
 		converter.facts = facts
@@ -305,19 +311,25 @@ func writesPointer(program *ssa.Program, function *ssa.Function) bool {
 			sites[instructionID] = true
 		}
 	}
-	for _, op := range program.MemFacts().AllOps() {
+	// Walk the function bucket in place. Copying it (OpsByFunc) allocates one
+	// row per operation and turned a whole-image conversion into gigabytes of
+	// garbage; the predicate can stop at the first pointer store.
+	found := false
+	program.MemFacts().ForEachOpByFunc(function.GetId(), func(op *ssadb.IrMemOp) bool {
 		if op == nil || !sites[op.SiteID] || ssadb.MemOpKind(op.OpKind) != ssadb.MemOpStore || op.AuxValueID <= 0 {
-			continue
+			return true
 		}
 		value, ok := function.GetValueById(op.AuxValueID)
 		if !ok || value == nil || value.GetType() == nil {
-			continue
-		}
-		if strings.Contains(value.GetType().String(), "ptr") {
 			return true
 		}
-	}
-	return false
+		if strings.Contains(value.GetType().String(), "ptr") {
+			found = true
+			return false
+		}
+		return true
+	})
+	return found
 }
 
 func returnsVoid(function *ssa.Function) bool {
@@ -346,6 +358,20 @@ func relinkCallees(program *ssa.Program, functions []*ssa.Function, names []stri
 			bodies[names[index]] = function
 		}
 	}
+	// A hot callee is examined once: every predicate either walks the body or
+	// queries the fact store.
+	pointerCache := make(map[int64]bool)
+	writesCache := make(map[int64]bool)
+	voidCache := make(map[int64]bool)
+	memo := func(cache map[int64]bool, body *ssa.Function, compute func(*ssa.Function) bool) bool {
+		id := body.GetId()
+		if value, ok := cache[id]; ok {
+			return value
+		}
+		value := compute(body)
+		cache[id] = value
+		return value
+	}
 	for _, function := range functions {
 		for _, blockID := range function.Blocks {
 			block, ok := function.GetBasicBlockByID(blockID)
@@ -366,7 +392,9 @@ func relinkCallees(program *ssa.Program, functions []*ssa.Function, names []stri
 					continue
 				}
 				if body := bodies[target.GetName()]; body != nil && body != target {
-					if returnsPointer(body) || writesPointer(program, body) || (returnsVoid(body) && len(body.Params) > 0) {
+					if memo(pointerCache, body, returnsPointer) ||
+						memo(writesCache, body, func(body *ssa.Function) bool { return writesPointer(program, body) }) ||
+						(memo(voidCache, body, returnsVoid) && len(body.Params) > 0) {
 						call.Method = body.GetId()
 					}
 				}
@@ -440,10 +468,13 @@ type converter struct {
 	// mergePhis holds the join phis of a block keyed by the register key, and
 	// blockOut holds the value a block leaves in each register. mergePhiOrder
 	// keeps the creation order of those phis.
-	mergePhis       map[core.BlockID]map[string]*ssa.Phi
-	mergePhiOrder   map[core.BlockID][]string
-	blockOut        map[core.BlockID]map[string]ssa.Value
-	lowirBySSA      map[int64]core.BlockID
+	mergePhis     map[core.BlockID]map[string]*ssa.Phi
+	mergePhiOrder map[core.BlockID][]string
+	blockOut      map[core.BlockID]map[string]ssa.Value
+	lowirBySSA    map[int64]core.BlockID
+	// sourceByAddress resolves an instruction a pass rewrote or duplicated.
+	// The rewrite keeps the address but may drop the ID, size or bytes.
+	sourceByAddress map[uint64]core.InstructionLocation
 	convertedBlocks map[core.BlockID]bool
 	domOutCache     map[domRegKey]ssa.Value
 	idom            map[core.BlockID]core.BlockID
@@ -530,6 +561,9 @@ func (c *converter) convertFunction(function core.Function) error {
 	c.resetFunctionState()
 
 	for index, block := range function.Blocks {
+		if err := c.ctx.Err(); err != nil {
+			return err
+		}
 		var ssaBlock *ssa.BasicBlock
 		if index == 0 {
 			ssaBlock = c.entry
@@ -557,6 +591,19 @@ func (c *converter) convertFunction(function core.Function) error {
 			}
 		}
 	}
+	if c.machine != nil {
+		c.sourceByAddress = make(map[uint64]core.InstructionLocation, len(function.Blocks)*4)
+		for _, block := range function.Blocks {
+			for _, instruction := range block.Instructions {
+				if instruction.ID == 0 || instruction.Size == 0 || len(instruction.Bytes) == 0 {
+					continue
+				}
+				if _, ok := c.sourceByAddress[instruction.Address]; !ok {
+					c.sourceByAddress[instruction.Address] = core.LocationOf(instruction)
+				}
+			}
+		}
+	}
 	c.markLoopHeaders(function)
 	c.collectLoopCarried(function)
 	c.bindParameters()
@@ -568,6 +615,9 @@ func (c *converter) convertFunction(function core.Function) error {
 		c.convertedBlocks[block.ID] = true
 	}
 	c.fillMergePhis()
+	if err := c.ctx.Err(); err != nil {
+		return err
+	}
 	c.sortStackParams()
 	ssaFunction.Finish()
 	if c.machine != nil {
@@ -687,6 +737,9 @@ func (c *converter) collectLoopCarried(function core.Function) {
 		loaded := make(map[string]bool)
 		stored := make(map[string]bool)
 		for index := position; index <= last; index++ {
+			if c.ctx.Err() != nil {
+				return
+			}
 			for _, instruction := range function.Blocks[index].Instructions {
 				switch instruction.Kind {
 				case core.OpLoad:
@@ -814,7 +867,19 @@ func (c *converter) convertBlock(block core.Block) error {
 		if err := c.ctx.Err(); err != nil {
 			return err
 		}
+		before := len(ssaBlock.Insts)
 		c.convertInstruction(instruction)
+		if c.machine != nil {
+			location := core.LocationOf(instruction)
+			if location.ID == 0 || location.Size == 0 || len(location.Bytes) == 0 {
+				location = c.sourceByAddress[instruction.Address]
+			}
+			if location.ID != 0 && location.Size > 0 {
+				for _, id := range ssaBlock.Insts[before:] {
+					c.machine.InstructionSource[id] = location
+				}
+			}
+		}
 		if c.machine != nil {
 			// A memory effect is placed after the last SSA value the
 			// instruction produced, so the renderer keeps the machine order.
@@ -1462,6 +1527,21 @@ func (c *converter) emitIntrinsic(instruction core.Instruction) {
 			return
 		}
 	}
+	// A segment base is not an integer. Keep its name as a symbolic marker and
+	// add the lowir offset, so the renderer can print the segment base instead
+	// of the string length an opaque string-to-number cast would produce.
+	if name == core.TLSBaseIntrinsic || strings.HasPrefix(name, "x86.segment.") {
+		var marker ssa.Value = c.newConstant(name, c.typeFor(instruction.Results[0].Type))
+		if len(instruction.Operands) >= 2 && instruction.Operands[1].Kind == core.OperandValue {
+			if offset := c.operandValue(instruction.Operands[1]); offset != nil {
+				if sum := c.builder.EmitBinOp(ssa.OpAdd, marker, offset); sum != nil {
+					marker = sum
+				}
+			}
+		}
+		c.setResult(instruction, marker)
+		return
+	}
 	if lowered, ok := c.lowerIntrinsic(name, instruction); ok {
 		keepType := lowered.GetType()
 		c.setResult(instruction, lowered)
@@ -1956,12 +2036,17 @@ func (c *converter) recordStoreFact(operand core.Operand, value ssa.Value, ancho
 	if rawAddress {
 		flags |= int64(ssadb.MemOpFlagRawAddress)
 	}
-	c.program.MemFacts().RecordOp(ssadb.IrMemOp{
-		SiteID:     value.GetId(),
-		FuncID:     funcID,
-		BlockID:    blockID,
-		InstOrder:  instOrder,
-		OpKind:     int64(ssadb.MemOpStore),
+	facts := c.program.MemFacts()
+	facts.RecordOp(ssadb.IrMemOp{
+		SiteID:    value.GetId(),
+		FuncID:    funcID,
+		BlockID:   blockID,
+		InstOrder: instOrder,
+		OpKind:    int64(ssadb.MemOpStore),
+		// One store value can be written to several offsets (a register
+		// reused for two members). The op key is (site, kind, ordinal), so
+		// the ordinal must name the store site, not the stored value.
+		ArgOrdinal: facts.NextOpOrdinal(value.GetId(), ssadb.MemOpStore),
 		TargetID:   address.GetId(),
 		AuxValueID: value.GetId(),
 		ByteWidth:  width,
@@ -2496,14 +2581,277 @@ func (c *converter) emitJump(instruction core.Instruction) {
 			return
 		}
 	}
-	// An indirect jump has no static successor. End the block without inventing
-	// a call or a fake target.
-	if len(instruction.Operands) > 0 {
+	// A jump with no block in this function is a tail call, but only for an
+	// unconditional jump. A conditional branch whose target left the region
+	// keeps its condition and must not become a call.
+	if instruction.Kind != core.OpJump {
+		c.addDiagnostic("lowir2ssa-incomplete-branch", fmt.Sprintf("branch at 0x%x has no resolved target", instruction.Address))
 		c.builder.EmitReturn(nil)
 		return
 	}
+	// A direct jump names the callee; an indirect jump names the register or
+	// memory slot. Both transfer the current arguments and return the result.
+	// A target inside this function is a missing block, not a tail call.
+	if len(instruction.Operands) > 0 {
+		if address, ok := operandAddress(instruction.Operands[0]); ok && c.sourceFunction.Size > 0 &&
+			address >= c.sourceFunction.Address && address < c.sourceFunction.Address+c.sourceFunction.Size {
+			c.addDiagnostic("lowir2ssa-incomplete-jump", fmt.Sprintf("jump at 0x%x targets 0x%x inside the function but has no block", instruction.Address, address))
+			c.builder.EmitReturn(nil)
+			return
+		}
+		// A switch dispatches through a table of targets. The target is not a
+		// callee, and filling it with the current parameters produces a call
+		// with the function's whole argument list. Keep the dispatch visible
+		// as a diagnostic until the switch can be reconstructed.
+		if c.jumpTableTarget(instruction.Operands[0]) {
+			c.addDiagnostic("lowir2ssa-jump-table", fmt.Sprintf("jump at 0x%x is an unresolved jump-table dispatch", instruction.Address))
+			c.builder.EmitReturn(nil)
+			return
+		}
+		if target := c.tailTarget(instruction.Operands[0]); target != nil {
+			c.emitTailCall(instruction, target)
+			return
+		}
+	}
 	c.addDiagnostic("lowir2ssa-incomplete-jump", fmt.Sprintf("jump at 0x%x has no resolved target", instruction.Address))
 	c.builder.EmitReturn(nil)
+}
+
+// jumpTableTarget reports an indirect target that comes from a scaled table
+// access, the shape a switch compiler emits. It follows copies, casts and
+// register reads, but only through the data path; a plain load from a GOT slot
+// or a vtable slot is not a jump table.
+func (c *converter) jumpTableTarget(operand core.Operand) bool {
+	if operand.Kind != core.OperandValue {
+		return false
+	}
+	return c.isJumpTableValue(operand.Value, 0)
+}
+
+func (c *converter) isJumpTableValue(id core.ValueID, depth int) bool {
+	if id == 0 || depth > 16 {
+		return false
+	}
+	instruction, ok := c.defs[id]
+	if !ok {
+		return false
+	}
+	switch instruction.Kind {
+	case core.OpCopy, core.OpSignExtend, core.OpZeroExtend, core.OpTruncate:
+		for _, operand := range instruction.Operands {
+			if operand.Kind == core.OperandValue && c.isJumpTableValue(operand.Value, depth+1) {
+				return true
+			}
+		}
+	case core.OpReadRegister:
+		if register, ok := c.readRegisterName(instruction); ok {
+			if write, ok := c.lastRegisterWrite(instruction, register); ok {
+				return c.isJumpTableValue(write, depth+1)
+			}
+		}
+	case core.OpLoad:
+		if len(instruction.Operands) > 0 {
+			return c.hasScaledTableAddress(instruction.Operands[0], depth+1)
+		}
+	case core.OpAdd:
+		if c.hasScaledTableAddress(core.Operand{Kind: core.OperandValue, Value: id}, depth+1) {
+			return true
+		}
+		for _, operand := range instruction.Operands {
+			if operand.Kind == core.OperandValue && c.isJumpTableValue(operand.Value, depth+1) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (c *converter) hasScaledTableAddress(operand core.Operand, depth int) bool {
+	if operand.Kind != core.OperandValue || depth > 16 {
+		return false
+	}
+	instruction, ok := c.defs[operand.Value]
+	if !ok {
+		return false
+	}
+	switch instruction.Kind {
+	case core.OpCopy, core.OpSignExtend, core.OpZeroExtend, core.OpTruncate:
+		for _, item := range instruction.Operands {
+			if item.Kind == core.OperandValue && c.hasScaledTableAddress(item, depth+1) {
+				return true
+			}
+		}
+	case core.OpReadRegister:
+		if register, ok := c.readRegisterName(instruction); ok {
+			if write, ok := c.lastRegisterWrite(instruction, register); ok {
+				return c.hasScaledTableAddress(core.Operand{Kind: core.OperandValue, Value: write}, depth+1)
+			}
+		}
+	case core.OpAdd:
+		for _, item := range instruction.Operands {
+			if item.Kind == core.OperandValue && c.scaledIndex(item.Value, depth+1) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func (c *converter) scaledIndex(id core.ValueID, depth int) bool {
+	if id == 0 || depth > 16 {
+		return false
+	}
+	instruction, ok := c.defs[id]
+	if !ok {
+		return false
+	}
+	switch instruction.Kind {
+	case core.OpCopy, core.OpSignExtend, core.OpZeroExtend, core.OpTruncate:
+		for _, operand := range instruction.Operands {
+			if operand.Kind == core.OperandValue && c.scaledIndex(operand.Value, depth+1) {
+				return true
+			}
+		}
+	case core.OpMul:
+		constants := 0
+		for _, operand := range instruction.Operands {
+			if c.isConstantOperand(operand) {
+				constants++
+			}
+		}
+		return constants == 1
+	case core.OpShl:
+		if len(instruction.Operands) >= 2 && c.isConstantOperand(instruction.Operands[1]) {
+			shift := c.constantOperandValue(instruction.Operands[1])
+			return shift >= 1 && shift <= 4
+		}
+	}
+	return false
+}
+
+func (c *converter) isConstantOperand(operand core.Operand) bool {
+	if operand.Kind == core.OperandConstant {
+		return true
+	}
+	if operand.Kind != core.OperandValue {
+		return false
+	}
+	definition, ok := c.defs[operand.Value]
+	return ok && definition.Kind == core.OpConstant
+}
+
+func (c *converter) constantOperandValue(operand core.Operand) uint64 {
+	if operand.Kind == core.OperandConstant {
+		return literalUint64(operand.Literal)
+	}
+	if operand.Kind == core.OperandValue {
+		if definition, ok := c.defs[operand.Value]; ok && definition.Kind == core.OpConstant && len(definition.Operands) > 0 {
+			return c.constantOperandValue(definition.Operands[0])
+		}
+	}
+	return 0
+}
+
+func (c *converter) readRegisterName(instruction core.Instruction) (string, bool) {
+	if len(instruction.Operands) == 0 {
+		return "", false
+	}
+	view := c.registerView(instruction.Operands[0].Name, instruction.Operands[0].Type.Bits)
+	return view.canonical, view.canonical != ""
+}
+
+// lastRegisterWrite finds the write that reaches a read at instruction. Blocks
+// are converted out of order, so the answer is the latest write by address
+// before the read, not the last write visited by the converter.
+func (c *converter) lastRegisterWrite(read core.Instruction, register string) (core.ValueID, bool) {
+	var (
+		best   core.Instruction
+		result core.ValueID
+		found  bool
+	)
+	for _, block := range c.sourceFunction.Blocks {
+		for _, instruction := range block.Instructions {
+			if instruction.Kind != core.OpWriteRegister || len(instruction.Operands) < 2 {
+				continue
+			}
+			// A write at the same address follows the read in the same
+			// instruction, so it is not the value the read observes.
+			if instruction.Address >= read.Address {
+				continue
+			}
+			view := c.registerView(instruction.Operands[0].Name, instruction.Operands[0].Type.Bits)
+			if view.canonical != register {
+				continue
+			}
+			if !found || instruction.Address >= best.Address {
+				best, result, found = instruction, instruction.Operands[1].Value, true
+			}
+		}
+	}
+	return result, found && result != 0
+}
+
+// operandAddress reads the literal address of a constant operand.
+func operandAddress(operand core.Operand) (uint64, bool) {
+	if operand.Kind != core.OperandConstant {
+		return 0, false
+	}
+	return literalUint64(operand.Literal), true
+}
+
+// tailTarget resolves the target of a tail jump. A direct jump carries a
+// pointer constant (or a symbol); an indirect jump carries a value.
+func (c *converter) tailTarget(operand core.Operand) ssa.Value {
+	switch operand.Kind {
+	case core.OperandSymbol:
+		return c.externFunction(operand.Name)
+	case core.OperandConstant:
+		return c.externFunction(fmt.Sprintf("sub_0x%x", literalUint64(operand.Literal)))
+	default:
+		return c.operandValue(operand)
+	}
+}
+
+// functionArguments returns the current function parameters as SSA values. A
+// tail call forwards them when the jump itself did not write argument
+// registers.
+func (c *converter) functionArguments() []ssa.Value {
+	if c.function == nil {
+		return nil
+	}
+	args := make([]ssa.Value, 0, len(c.function.Params))
+	for _, id := range c.function.Params {
+		if value, ok := c.function.GetValueById(id); ok && value != nil {
+			args = append(args, value)
+		}
+	}
+	return args
+}
+
+func (c *converter) emitTailCall(instruction core.Instruction, target ssa.Value) {
+	if target == nil {
+		c.addDiagnostic("lowir2ssa-tail-call", fmt.Sprintf("tail call at 0x%x has no target", instruction.Address))
+		c.builder.EmitReturn(nil)
+		return
+	}
+	args := c.captureArguments()
+	if c.facts.Registers.StackArguments {
+		args = append(args, c.stackArguments()...)
+		c.stackStores = c.stackStores[:0]
+	}
+	if len(args) == 0 {
+		args = c.functionArguments()
+	}
+	call := c.builder.EmitCall(c.builder.NewCall(target, args))
+	if call == nil {
+		c.addDiagnostic("lowir2ssa-tail-call", fmt.Sprintf("builder dropped the tail call at 0x%x", instruction.Address))
+		c.builder.EmitReturn(nil)
+		return
+	}
+	c.setResult(instruction, call)
+	c.markCallMemory(target, call, args)
+	c.applyCallMemoryEffects(target, call, args)
+	c.builder.EmitReturn([]ssa.Value{call})
 }
 
 func (c *converter) emitBranch(instruction core.Instruction) {

@@ -46,22 +46,26 @@ type structScanState struct {
 	riskCB     func(*schema.SSARisk)
 	// onRisk is the scan's callbacks. When set, each finding is handed to them
 	// and this compile does not write the risk row.
-	onRisk       []func(*schema.SSARisk, ...func(*gorm.DB) error)
-	taskID       string
-	timeout      time.Duration
-	workLimit    int64
-	includeLimit *int64
-	budgets      map[*schema.SyntaxFlowRule]*structRuleBudget
-	errs         []error
-	mu           sync.Mutex
-	results      []*SyntaxFlowResult
-	saveReady    bool
-	saveToDB     bool
-	saves        sync.WaitGroup
-	ranHashes    map[string]struct{}
-	ruleStats    map[string]*structRuleStat
-	skipped      bool
-	skipReason   string
+	onRisk []func(*schema.SSARisk, ...func(*gorm.DB) error)
+	// retainResults keeps each stored result's symbol table. A scan whose
+	// result callback reads variables sets it; otherwise results detach per
+	// unit so the compile does not pin one execution graph per rule and unit.
+	retainResults bool
+	taskID        string
+	timeout       time.Duration
+	workLimit     int64
+	includeLimit  *int64
+	budgets       map[*schema.SyntaxFlowRule]*structRuleBudget
+	errs          []error
+	mu            sync.Mutex
+	results       []*SyntaxFlowResult
+	saveReady     bool
+	saveToDB      bool
+	saves         sync.WaitGroup
+	ranHashes     map[string]struct{}
+	ruleStats     map[string]*structRuleStat
+	skipped       bool
+	skipReason    string
 }
 
 // WithStructIncludeWorkLimit forwards the scan's independent include limit
@@ -663,32 +667,59 @@ func (s *structScanState) keepResults(found []*SyntaxFlowResult) {
 	if s == nil || len(found) == 0 {
 		return
 	}
-	if len(s.onRisk) > 0 || !s.saveToDB {
+	if len(s.onRisk) == 0 {
+		if !s.saveToDB {
+			s.mu.Lock()
+			s.results = append(s.results, found...)
+			s.mu.Unlock()
+			return
+		}
+		s.saves.Add(1)
+		go func() {
+			defer s.saves.Done()
+			for _, res := range found {
+				if res == nil {
+					continue
+				}
+				if _, err := res.Save(schema.SFResultKindScan, s.taskID); err != nil {
+					log.Warnf("[struct_scan] persist result failed: %v", err)
+					s.addErr(err)
+					continue
+				}
+				res.memResult = nil
+				res.symbol = make(map[string]Values)
+				res.unName = nil
+			}
+			s.mu.Lock()
+			s.results = append(s.results, found...)
+			s.mu.Unlock()
+		}()
+		return
+	}
+
+	if s.retainResults {
+		// A result callback reads variables, not only their counts. Keep the
+		// graph until emitStructResults has handed the result over; the scan
+		// detaches it right after the callback returns.
 		s.mu.Lock()
 		s.results = append(s.results, found...)
 		s.mu.Unlock()
 		return
 	}
-	s.saves.Add(1)
-	go func() {
-		defer s.saves.Done()
-		for _, res := range found {
-			if res == nil {
-				continue
-			}
-			if _, err := res.Save(schema.SFResultKindScan, s.taskID); err != nil {
-				log.Warnf("[struct_scan] persist result failed: %v", err)
-				s.addErr(err)
-				continue
-			}
-			res.memResult = nil
-			res.symbol = make(map[string]Values)
-			res.unName = nil
+
+	// The scan already streamed every risk, so the execution graph is dead
+	// weight: one result per rule and unit pinned its frame, symbol table and
+	// fed values for the rest of the compile. Detach every result, but keep it:
+	// the scan result callback still reads the alert values, and a result that
+	// matched nothing is cheap once its graph is gone.
+	for _, res := range found {
+		if res != nil {
+			res.DetachExecutionGraph()
 		}
-		s.mu.Lock()
-		s.results = append(s.results, found...)
-		s.mu.Unlock()
-	}()
+	}
+	s.mu.Lock()
+	s.results = append(s.results, found...)
+	s.mu.Unlock()
 }
 
 func (s *structScanState) addErr(err error) {

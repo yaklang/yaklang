@@ -6,6 +6,7 @@ import (
 	"debug/elf"
 	"encoding/binary"
 	"fmt"
+	"strings"
 
 	"github.com/yaklang/yaklang/common/yak/reify/core"
 	sym "github.com/yaklang/yaklang/common/yak/reify/core/symbol"
@@ -25,7 +26,7 @@ func (Loader) Description() string      { return core.FormatDescription(core.For
 func (Loader) Match(prefix []byte) bool { return core.CheckFormat(prefix) == core.FormatELF }
 
 func (Loader) Check(r *core.ByteReader) (*core.CheckResult, error) {
-	image, target, _, diagnostics, _, err := inspectELF(r)
+	image, target, _, diagnostics, _, err := inspectELF(r, core.LoadOptions{})
 	if err != nil {
 		return nil, err
 	}
@@ -33,7 +34,15 @@ func (Loader) Check(r *core.ByteReader) (*core.CheckResult, error) {
 }
 
 func (Loader) Load(ctx context.Context, r *core.ByteReader) (*core.Artifact, error) {
-	image, target, hints, diagnostics, debug, err := inspectELF(r)
+	return Loader{}.LoadProfile(ctx, r, core.LoadOptions{})
+}
+
+// LoadProfile opens the image with the requested parse depth. A lite profile
+// keeps the headers, sections and boundary hints but skips the symbol table,
+// relocation sections and DWARF, which is where a large stripped Go image
+// spends most of its open time.
+func (Loader) LoadProfile(ctx context.Context, r *core.ByteReader, options core.LoadOptions) (*core.Artifact, error) {
+	image, target, hints, diagnostics, debug, err := inspectELF(r, options)
 	if err != nil {
 		return nil, err
 	}
@@ -46,7 +55,7 @@ func (Loader) Load(ctx context.Context, r *core.ByteReader) (*core.Artifact, err
 	return artifact, nil
 }
 
-func inspectELF(reader *core.ByteReader) (*core.Image, core.Target, *core.BoundaryHints, []core.Diagnostic, *dwarf.Data, error) {
+func inspectELF(reader *core.ByteReader, options core.LoadOptions) (*core.Image, core.Target, *core.BoundaryHints, []core.Diagnostic, *dwarf.Data, error) {
 	file, err := elf.NewFile(reader)
 	if err != nil {
 		return nil, core.Target{}, nil, nil, nil, err
@@ -56,8 +65,14 @@ func inspectELF(reader *core.ByteReader) (*core.Image, core.Target, *core.Bounda
 	if file.Class == elf.ELFCLASS64 {
 		bits = 64
 	}
+	os := elfOS(file.OSABI)
+	if os == core.OSUnknown && file.OSABI == elf.ELFOSABI_NONE {
+		// Linux toolchains leave OSABI as ELFOSABI_NONE and record the target
+		// OS in a GNU note or in the program interpreter instead.
+		os = inferELFOS(file)
+	}
 	target := core.Target{
-		OS:           elfOS(file.OSABI),
+		OS:           os,
 		Architecture: elfArchitecture(file.Machine, bits),
 		Bits:         bits,
 		ByteOrder:    core.ByteOrderOf(file.ByteOrder),
@@ -71,6 +86,9 @@ func inspectELF(reader *core.ByteReader) (*core.Image, core.Target, *core.Bounda
 		target.Mode = armMode(file)
 	}
 	image := &core.Image{ObjectType: file.Type.String(), Sections: make([]core.Section, 0, len(file.Sections))}
+	if libraries, err := file.ImportedLibraries(); err == nil {
+		image.DynamicLibraries = libraries
+	}
 	// A relocatable object carries no assigned addresses; the sections are laid
 	// out from this base so each range stays distinct.
 	relocatableBase := uint64(0)
@@ -106,20 +124,43 @@ func inspectELF(reader *core.ByteReader) (*core.Image, core.Target, *core.Bounda
 			VirtualAddress: address,
 			MemorySize:     section.Size,
 			Flags:          uint64(section.Flags),
+			Type:           uint32(section.Type),
+			EntSize:        section.Entsize,
+			Link:           section.Link,
+			Info:           section.Info,
 			Writable:       section.Flags&elf.SHF_WRITE != 0,
+			Alloc:          section.Flags&elf.SHF_ALLOC != 0,
+		})
+	}
+	for _, program := range file.Progs {
+		image.ProgramHeaders = append(image.ProgramHeaders, core.ProgramHeader{
+			Type: uint32(program.Type), Flags: uint32(program.Flags), Offset: program.Off,
+			Vaddr: program.Vaddr, Paddr: program.Paddr, FileSize: program.Filesz,
+			MemSize: program.Memsz, Align: program.Align,
 		})
 	}
 	// A relocatable symbol value is relative to its section, so the loader adds
 	// the section base that the layout above assigned.
-	relocations := relativeRelocations(file)
-	descriptors := ppc64Descriptors(file, relocations, sectionBases)
-	parseELFSymbols(file, image, sectionBases, file.Type == elf.ET_REL, descriptors)
-	hints := parseELFHints(file, image, sectionBases)
-	// A PowerPC ELFv1 call reaches the function descriptor; the symbol lookup needs
-	// the code address it holds.
-	hints.OpdDescriptors = descriptors
+	var relocations []core.Relocation
+	var descriptors map[uint64]uint64
+	if !options.SkipRelocations {
+		relocations = relativeRelocations(file)
+	}
+	if !options.SkipSymbols {
+		if !options.SkipRelocations {
+			descriptors = ppc64Descriptors(file, relocations, sectionBases)
+		}
+		parseELFSymbols(file, image, sectionBases, file.Type == elf.ET_REL, descriptors)
+	}
+	var hints *core.BoundaryHints
+	if !options.SkipHints {
+		hints = parseELFHints(file, image, sectionBases)
+		// A PowerPC ELFv1 call reaches the function descriptor; the symbol lookup needs
+		// the code address it holds.
+		hints.OpdDescriptors = descriptors
+	}
 	image.Relocations = relocations
-	if file.Type == elf.ET_REL {
+	if file.Type == elf.ET_REL && !options.SkipRelocations {
 		// A relocatable object leaves a call displacement zero and names the callee
 		// only in the relocation. Recording the symbol here is what keeps a call
 		// from resolving to the next instruction of the same section.
@@ -127,14 +168,18 @@ func inspectELF(reader *core.ByteReader) (*core.Image, core.Target, *core.Bounda
 	}
 	// Debug information is optional. A stripped image or one built without -g
 	// has no .debug_info, so the error is not a load failure.
-	debug, _ := file.DWARF()
+	var debug *dwarf.Data
+	if !options.SkipDebug {
+		debug, _ = file.DWARF()
+	}
 	return image, target, hints, nil, debug, nil
 }
 
 type elfRelocation struct {
-	offset   uint64
-	symIndex uint32
-	addend   uint64
+	offset    uint64
+	symIndex  uint32
+	typeValue uint32
+	addend    uint64
 }
 
 // parseELFSymbols reads the static symbol table. When relocatable is true the
@@ -252,6 +297,7 @@ func relocatableCodeRelocations(file *elf.File, bases map[elf.SectionIndex]uint6
 			result = append(result, core.Relocation{
 				Address: base + entry.offset,
 				Value:   value,
+				Type:    elfRelocationTypeName(file.Machine, entry.typeValue),
 				Symbol:  symbol.Name,
 			})
 		}
@@ -288,14 +334,18 @@ func parseRelocationSection(file *elf.File, section *elf.Section) []elfRelocatio
 		entry := elfRelocation{}
 		switch file.Class {
 		case elf.ELFCLASS64:
+			info := file.ByteOrder.Uint64(data[offset+8:])
 			entry.offset = file.ByteOrder.Uint64(data[offset:])
-			entry.symIndex = elf.R_SYM64(file.ByteOrder.Uint64(data[offset+8:]))
+			entry.symIndex = elf.R_SYM64(info)
+			entry.typeValue = elf.R_TYPE64(info)
 			if hasAddend {
 				entry.addend = file.ByteOrder.Uint64(data[offset+16:])
 			}
 		case elf.ELFCLASS32:
+			info := file.ByteOrder.Uint32(data[offset+4:])
 			entry.offset = uint64(file.ByteOrder.Uint32(data[offset:]))
-			entry.symIndex = elf.R_SYM32(file.ByteOrder.Uint32(data[offset+4:]))
+			entry.symIndex = elf.R_SYM32(info)
+			entry.typeValue = elf.R_TYPE32(info)
 			if hasAddend {
 				entry.addend = uint64(file.ByteOrder.Uint32(data[offset+8:]))
 			}
@@ -325,7 +375,7 @@ func parseELFSymbols(file *elf.File, image *core.Image, bases map[elf.SectionInd
 				continue
 			}
 			if symbol.Section == elf.SHN_UNDEF {
-				add(sym.Symbol{Name: symbol.Name, Kind: elfSymbolKind(symbol), Imported: true, Library: symbol.Library})
+				add(sym.Symbol{Name: symbol.Name, Kind: elfSymbolKind(symbol), Imported: true, Library: symbol.Library, Source: sym.SourceSymtab})
 				continue
 			}
 			if symbol.Value == 0 && !relocatable {
@@ -352,6 +402,7 @@ func parseELFSymbols(file *elf.File, image *core.Image, bases map[elf.SectionInd
 				Size:    symbol.Size,
 				Kind:    elfSymbolKind(symbol),
 				Library: symbol.Library,
+				Source:  sym.SourceSymtab,
 			})
 		}
 	}
@@ -365,7 +416,7 @@ func parseELFSymbols(file *elf.File, image *core.Image, bases map[elf.SectionInd
 			continue
 		}
 		if symbol.Section == elf.SHN_UNDEF {
-			add(sym.Symbol{Name: symbol.Name, Kind: elfSymbolKind(symbol), Imported: true, Library: symbol.Library})
+			add(sym.Symbol{Name: symbol.Name, Kind: elfSymbolKind(symbol), Imported: true, Dynamic: true, Library: symbol.Library, Source: sym.SourceDynsym})
 			continue
 		}
 		if symbol.Value == 0 {
@@ -376,7 +427,9 @@ func parseELFSymbols(file *elf.File, image *core.Image, bases map[elf.SectionInd
 			Address: symbol.Value,
 			Size:    symbol.Size,
 			Kind:    elfSymbolKind(symbol),
+			Dynamic: true,
 			Library: symbol.Library,
+			Source:  sym.SourceDynsym,
 		})
 	}
 
@@ -403,6 +456,7 @@ func parseELFSymbols(file *elf.File, image *core.Image, bases map[elf.SectionInd
 				Kind:     kind,
 				Imported: true,
 				Library:  symbol.Library,
+				Source:   sym.SourceRelocation,
 			})
 			if !set.plt {
 				continue
@@ -418,6 +472,7 @@ func parseELFSymbols(file *elf.File, image *core.Image, bases map[elf.SectionInd
 				Kind:     sym.SymbolFunction,
 				Imported: true,
 				Library:  symbol.Library,
+				Source:   sym.SourcePLT,
 			})
 		}
 	}
@@ -458,18 +513,22 @@ func elfRelocations(file *elf.File, relaName, relName string) []elfRelocation {
 	for offset := uint64(0); offset+entrySize <= uint64(len(data)); offset += entrySize {
 		switch file.Class {
 		case elf.ELFCLASS64:
+			info := file.ByteOrder.Uint64(data[offset+8:])
 			entry := elfRelocation{
-				offset:   file.ByteOrder.Uint64(data[offset:]),
-				symIndex: elf.R_SYM64(file.ByteOrder.Uint64(data[offset+8:])),
+				offset:    file.ByteOrder.Uint64(data[offset:]),
+				symIndex:  elf.R_SYM64(info),
+				typeValue: elf.R_TYPE64(info),
 			}
 			if hasAddend {
 				entry.addend = file.ByteOrder.Uint64(data[offset+16:])
 			}
 			result = append(result, entry)
 		case elf.ELFCLASS32:
+			info := file.ByteOrder.Uint32(data[offset+4:])
 			entry := elfRelocation{
-				offset:   uint64(file.ByteOrder.Uint32(data[offset:])),
-				symIndex: elf.R_SYM32(file.ByteOrder.Uint32(data[offset+4:])),
+				offset:    uint64(file.ByteOrder.Uint32(data[offset:])),
+				symIndex:  elf.R_SYM32(info),
+				typeValue: elf.R_TYPE32(info),
 			}
 			if hasAddend {
 				entry.addend = uint64(file.ByteOrder.Uint32(data[offset+8:]))
@@ -664,6 +723,93 @@ func elfOS(abi elf.OSABI) core.OperatingSystem {
 	}
 }
 
+// inferELFOS reads the OS markers Linux toolchains emit when OSABI stays
+// ELFOSABI_NONE. A GNU ABI-tag note names the OS outright. Otherwise an
+// executable or shared object with a program interpreter is a Linux user-space
+// image: the interpreter path is only present when the kernel is asked to load
+// a dynamic loader. Relocatable objects and core files have neither marker, so
+// they stay unknown rather than being assumed to target the host OS.
+func inferELFOS(file *elf.File) core.OperatingSystem {
+	for _, section := range file.Sections {
+		if section.Name != ".note.ABI-tag" {
+			continue
+		}
+		data, err := section.Data()
+		if err != nil {
+			continue
+		}
+		if os, ok := gnuABITagOS(data, file.ByteOrder); ok {
+			return os
+		}
+	}
+	if file.Type != elf.ET_EXEC && file.Type != elf.ET_DYN {
+		return core.OSUnknown
+	}
+	if elfInterpreter(file) != "" {
+		return core.OSLinux
+	}
+	return core.OSUnknown
+}
+
+// elfInterpreter returns the PT_INTERP string, falling back to the .interp
+// section when the program header table was stripped.
+func elfInterpreter(file *elf.File) string {
+	for _, prog := range file.Progs {
+		if prog.Type != elf.PT_INTERP || prog.Filesz == 0 {
+			continue
+		}
+		size := prog.Filesz
+		if size > 4096 {
+			size = 4096
+		}
+		data := make([]byte, size)
+		if _, err := prog.ReadAt(data, 0); err == nil {
+			return strings.TrimRight(string(data), "\x00")
+		}
+	}
+	if section := file.Section(".interp"); section != nil {
+		if data, err := section.Data(); err == nil {
+			return strings.TrimRight(string(data), "\x00")
+		}
+	}
+	return ""
+}
+
+// gnuABITagOS parses the notes in a .note.ABI-tag section and returns the OS
+// named by NT_GNU_ABI_TAG. A valid note with an OS this package cannot map
+// returns (OSUnknown, true): the note is authoritative, so the interpreter
+// must not override it. A malformed note returns ok=false so the caller can
+// try the next marker.
+func gnuABITagOS(data []byte, order binary.ByteOrder) (core.OperatingSystem, bool) {
+	const ntGNUABITag = 1
+	for len(data) >= 12 {
+		namesz := uint64(order.Uint32(data[0:4]))
+		descsz := uint64(order.Uint32(data[4:8]))
+		typ := order.Uint32(data[8:12])
+		nameEnd := (12 + namesz + 3) &^ 3
+		descStart := nameEnd
+		descEnd := (descStart + descsz + 3) &^ 3
+		if nameEnd > uint64(len(data)) || descEnd > uint64(len(data)) {
+			return core.OSUnknown, false
+		}
+		name := strings.TrimRight(string(data[12:nameEnd]), "\x00")
+		if typ == ntGNUABITag && name == "GNU" && descsz >= 16 {
+			switch order.Uint32(data[descStart : descStart+4]) {
+			case 0:
+				return core.OSLinux, true
+			case 2:
+				return core.OSSolaris, true
+			case 3:
+				return core.OSFreeBSD, true
+			default:
+				return core.OSUnknown, true
+			}
+		}
+		data = data[descEnd:]
+	}
+	return core.OSUnknown, false
+}
+
 // ELFArchitecture exposes the machine mapping for tests and callers.
 func ELFArchitecture(machine elf.Machine, bits int) core.Architecture {
 	return elfArchitecture(machine, bits)
@@ -815,20 +961,164 @@ func elfRelocationTargets(file *elf.File) map[uint64]uint64 {
 func relativeRelocations(file *elf.File) []core.Relocation {
 	var result []core.Relocation
 	dynamicSymbols, _ := file.DynamicSymbols()
-	for _, relocation := range elfRelocations(file, ".rela.dyn", ".rel.dyn") {
-		entry := core.Relocation{Address: relocation.offset, Value: relocation.addend}
-		if relocation.symIndex != 0 && int(relocation.symIndex) <= len(dynamicSymbols) {
-			symbol := dynamicSymbols[relocation.symIndex-1]
-			entry.Symbol = symbol.Name
-			if symbol.Section == elf.SHN_UNDEF {
-				// The loader resolves an imported symbol; its addend is not
-				// an address this image can name.
-				entry.Value = 0
-			} else {
-				entry.Value += symbol.Value
+	for _, pair := range [][2]string{{".rela.dyn", ".rel.dyn"}, {".rela.plt", ".rel.plt"}} {
+		for _, relocation := range elfRelocations(file, pair[0], pair[1]) {
+			entry := core.Relocation{Address: relocation.offset, Value: relocation.addend, Type: elfRelocationTypeName(file.Machine, relocation.typeValue)}
+			if relocation.symIndex != 0 && int(relocation.symIndex) <= len(dynamicSymbols) {
+				symbol := dynamicSymbols[relocation.symIndex-1]
+				entry.Symbol = symbol.Name
+				if symbol.Section == elf.SHN_UNDEF {
+					// The loader resolves an imported symbol; its addend is not
+					// an address this image can name.
+					entry.Value = 0
+				} else {
+					entry.Value += symbol.Value
+				}
 			}
+			result = append(result, entry)
 		}
-		result = append(result, entry)
+	}
+	result = append(result, relrRelocations(file)...)
+	return result
+}
+
+// relrRelocations decodes SHT_RELR (DT_RELR) entries. A RELR stream stores
+// either a direct address (low bit clear) or a bitmap (low bit set) whose bits
+// select consecutive 8-byte slots after the previous address. The addend is
+// the value already present in the slot, so reading the image bytes recovers
+// the pointer a relative relocation would write.
+func relrRelocations(file *elf.File) []core.Relocation {
+	section := file.Section(".relr.dyn")
+	if section == nil || section.Type != elf.SectionType(19) || section.Size == 0 {
+		return nil
+	}
+	data, err := section.Data()
+	if err != nil || len(data) < 8 {
+		return nil
+	}
+	entrySize := uint64(8)
+	if file.Class == elf.ELFCLASS32 {
+		entrySize = 4
+	}
+	readWord := func(offset uint64) uint64 {
+		if offset+entrySize > uint64(len(data)) {
+			return 0
+		}
+		if entrySize == 4 {
+			return uint64(file.ByteOrder.Uint32(data[offset:]))
+		}
+		return file.ByteOrder.Uint64(data[offset:])
+	}
+	readSlot := func(address uint64) uint64 {
+		for index := range file.Sections {
+			candidate := file.Sections[index]
+			if candidate.Type == elf.SHT_NOBITS || candidate.Addr == 0 {
+				continue
+			}
+			if address < candidate.Addr || address+8 > candidate.Addr+candidate.Size {
+				continue
+			}
+			sectionData, readErr := candidate.Data()
+			if readErr != nil {
+				return 0
+			}
+			offset := address - candidate.Addr
+			if offset+8 > uint64(len(sectionData)) {
+				return 0
+			}
+			return file.ByteOrder.Uint64(sectionData[offset:])
+		}
+		return 0
+	}
+	var result []core.Relocation
+	add := func(address uint64) {
+		if address == 0 {
+			return
+		}
+		result = append(result, core.Relocation{
+			Address: address, Value: readSlot(address),
+			Type: elfRelocationTypeName(file.Machine, 8),
+		})
+	}
+	var next uint64
+	for offset := uint64(0); offset+entrySize <= uint64(len(data)); offset += entrySize {
+		word := readWord(offset)
+		if word&1 == 0 {
+			next = word
+			add(next)
+			next += 8
+			continue
+		}
+		for bit := uint64(0); bit < 63; bit++ {
+			if word&(uint64(1)<<(bit+1)) == 0 {
+				continue
+			}
+			add(next + bit*8)
+		}
+		next += 63 * 8
 	}
 	return result
+}
+
+// elfRelocationTypeName maps the common x86-64 and AArch64 relocation types to
+// their readelf spelling. Other machines fall back to a numeric type so a
+// caller can still group entries.
+func elfRelocationTypeName(machine elf.Machine, value uint32) string {
+	switch machine {
+	case elf.EM_X86_64:
+		switch value {
+		case 0:
+			return "R_X86_64_NONE"
+		case 1:
+			return "R_X86_64_64"
+		case 2:
+			return "R_X86_64_PC32"
+		case 4:
+			return "R_X86_64_PLT32"
+		case 5:
+			return "R_X86_64_COPY"
+		case 6:
+			return "R_X86_64_GLOB_DAT"
+		case 7:
+			return "R_X86_64_JUMP_SLOT"
+		case 8:
+			return "R_X86_64_RELATIVE"
+		case 9:
+			return "R_X86_64_GOTPCREL"
+		case 10:
+			return "R_X86_64_32"
+		case 11:
+			return "R_X86_64_32S"
+		case 16:
+			return "R_X86_64_DTPMOD64"
+		case 17:
+			return "R_X86_64_DTPOFF64"
+		case 18:
+			return "R_X86_64_TPOFF64"
+		case 36:
+			return "R_X86_64_TLSDESC"
+		case 37:
+			return "R_X86_64_IRELATIVE"
+		}
+	case elf.EM_AARCH64:
+		switch value {
+		case 0:
+			return "R_AARCH64_NONE"
+		case 257:
+			return "R_AARCH64_ABS64"
+		case 258:
+			return "R_AARCH64_ABS32"
+		case 1024:
+			return "R_AARCH64_COPY"
+		case 1025:
+			return "R_AARCH64_GLOB_DAT"
+		case 1026:
+			return "R_AARCH64_JUMP_SLOT"
+		case 1027:
+			return "R_AARCH64_RELATIVE"
+		case 1032:
+			return "R_AARCH64_IRELATIVE"
+		}
+	}
+	return fmt.Sprintf("R_%d", value)
 }

@@ -242,14 +242,14 @@ type ReExportInfo struct {
 
 // both instruction and value
 type Program struct {
-	mapsOnce             sync.Once
-	memFactOnce          sync.Once
-	fallbackMemFacts     *MemFactStore
-	variableRanges       *utils.SafeMapWithKey[*memedit.MemEditor, *utils.SafeMapWithKey[variableRangePosition, *memedit.Range]]
+	mapsOnce         sync.Once
+	memFactOnce      sync.Once
+	fallbackMemFacts *MemFactStore
+	variableRanges   *utils.SafeMapWithKey[*memedit.MemEditor, *utils.SafeMapWithKey[variableRangePosition, *memedit.Range]]
 	// keyConsts shares one detached constant per key text across every resident
 	// ObjectType; see Program.DetachObjectTypeKeys.
-	keyConsts  map[any]*ConstInst
-	keyConstMu sync.Mutex
+	keyConsts            map[any]*ConstInst
+	keyConstMu           sync.Mutex
 	compileDiagnosticsMu sync.Mutex
 	compileDiagnostics   CompileDiagnostics
 	// project
@@ -295,6 +295,12 @@ type Program struct {
 	// import-cycle guards, include ATN pools) so all caches are reclaimed
 	// when the Program is garbage collected.
 	AnalysisCache sync.Map
+
+	// placeholderConstants interns range-less placeholder constants across all
+	// builders of this program.  Builder-local pools lost the key constants
+	// whenever a long-lived function's builder was recreated, which persisted
+	// duplicate Const rows for the same imported export name.
+	placeholderConstants atomic.Pointer[utils.SafeMapWithKey[placeholderConstantKey, placeholderConstant]]
 
 	// TODO: this four map should need????!
 	editorStackMu sync.RWMutex
@@ -413,9 +419,19 @@ type Program struct {
 
 	PkgName string
 	// fixImportMu guards fixImportCallback. Import functions append from
-	// prehandler goroutines while lazy builds run the callbacks.
+	// prehandler goroutines while lazy builds run the callbacks. A repair
+	// returns false when its export is not published yet and is then re-queued
+	// for the next drain.
 	fixImportMu       sync.RWMutex
-	fixImportCallback []func()
+	fixImportCallback []importRepair
+	// lazyDrainMu serializes drainProgramLazy. Compile units share upstream
+	// library Programs, so several goroutines can drain the same Program at
+	// once; the drain both mutates lazy builders and runs import repairs.
+	lazyDrainMu sync.Mutex
+	// importRepairMu serializes import repairs across the Application.
+	// fakeImportValue caches the placeholder on the imported library, so
+	// importers in different Programs can share one value and its users.
+	importRepairMu sync.Mutex
 
 	// Project Config
 	ProjectConfig map[string]*ProjectConfig
@@ -614,6 +630,13 @@ type BasicBlock struct {
 	// for build
 	ScopeTable ScopeIF
 	finish     bool // if emitJump finish!
+	// conditionMu guards ConditionInst, ConditionValues and ConditionMeta. A
+	// body enqueued twice (a lazy builder drained while the same declaration
+	// is built inline) reaches SetConditionFromValue on the same block from
+	// two goroutines, and the persistence marshal reads the same fields. The
+	// mutex travels with the block, so parallel builds of different blocks
+	// never contend.
+	conditionMu sync.Mutex
 	// scopeRestored marks a ScopeTable reconstructed from a DB reload. Such a
 	// placeholder may be replaced by SetScope when the deferred build reaches
 	// the block; without this flag SetScope would treat the placeholder as a

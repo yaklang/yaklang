@@ -921,43 +921,27 @@ func (b *astbuilder) buildFunctionDeclFront(fun *gol.FunctionDeclContext) {
 		if block, ok := capturedFun.Block().(*gol.BlockContext); ok {
 			b.buildBlock(block, true)
 		}
+		if funcName == goInitFunctionName {
+			// init() assigns package globals; publish those values into the
+			// shared blueprint after the body is built, while the function
+			// scope is still active.  Doing this once here replaces the old
+			// synchronous init build in the pre-handler.
+			if prog := b.GetProgram(); prog != nil && prog.GlobalVariablesBlueprint != nil {
+				for _, name := range prog.GlobalVariablesBlueprint.StaticMember.Keys() {
+					if name == "" {
+						continue
+					}
+					if v := b.PeekValue(name); v != nil {
+						_ = b.TryUpdateGlobalVariableByName(name, v)
+					}
+				}
+			}
+		}
 		b.Finish()
 		b.FunctionBuilder = b.PopFunction()
 
 	}, false)
 
-	if funcName == goInitFunctionName {
-		// Build global variables BEFORE the init() block body is compiled.
-		// buildBlock(true) calls LoadGlobalVariable() which restores globals
-		// into the current scope from StaticMember. Building first ensures
-		// the values are available when init() references them.
-		if prog := b.GetProgram(); prog != nil && prog.GlobalVariablesBlueprint != nil {
-			prog.GlobalVariablesBlueprint.Build()
-		}
-		if block, ok := fun.Block().(*gol.BlockContext); ok {
-			b.buildBlock(block, true)
-		}
-		// After the init() block is compiled, update global variables that
-		// are visible in this function scope. Iterate registered names from
-		// StaticMember directly (O(1) per name) instead of GetLastWinsMemberPairs
-		// which resolved every member pair via resolveLinkedValue (O(N²)).
-		if prog := b.GetProgram(); prog != nil && prog.GlobalVariablesBlueprint != nil {
-			for _, name := range prog.GlobalVariablesBlueprint.StaticMember.Keys() {
-				if name == "" {
-					continue
-				}
-				// Use PeekValue (with closure support) instead of
-				// PeekValueInThisFunction. In DB mode, PeekValueInThisFunction
-				// may fail to find the variable if the current block's scope
-				// doesn't directly contain it (e.g. after block transitions).
-				// PeekValue searches parent scopes and closure free values,
-				// ensuring init() updates to globals are correctly propagated.
-				if v := b.PeekValue(name); v != nil {
-					_ = b.TryUpdateGlobalVariableByName(name, v)
-				}
-			}
-		}
-	}
 }
 
 func (b *astbuilder) getReceiver(stmt *gol.ReceiverContext) []string {

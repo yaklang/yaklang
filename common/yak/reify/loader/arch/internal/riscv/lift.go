@@ -12,11 +12,14 @@ import (
 // lifter converts one function body into LowIR. Registers are explicit reads and
 // writes; the RISC-V ABI keeps x0 at zero and x2 as the stack pointer.
 type lifter struct {
-	profile      Profile
-	blockIDs     map[uint64]core.BlockID
-	diagnostics  *diagnostics
-	nextValue    core.ValueID
-	values       map[core.ValueID]core.ValueType
+	profile        Profile
+	blockIDs       map[uint64]core.BlockID
+	diagnostics    *diagnostics
+	nextValue      core.ValueID
+	values         map[core.ValueID]core.ValueType
+	currentAddress uint64
+	currentSize    uint32
+
 	instructions []core.Instruction
 }
 
@@ -41,6 +44,7 @@ func liftFunction(profile Profile, body function, id core.FunctionID, blockIDs m
 		values:      make(map[core.ValueID]core.ValueType),
 	}
 	for index, current := range body.blocks {
+		result.MachineInstructions += len(current.instructions)
 		lifter.instructions = make([]core.Instruction, 0, len(current.instructions)*2)
 		for _, ins := range current.instructions {
 			lifter.lift(ins)
@@ -64,6 +68,7 @@ func liftFunction(profile Profile, body function, id core.FunctionID, blockIDs m
 }
 
 func (l *lifter) lift(ins instruction) {
+	l.currentAddress, l.currentSize = ins.address, uint32(ins.size)
 	if ins.undefined {
 		l.emit(core.OpTrap, []core.Operand{symbolOperand("riscv.data")}, nil, nil, core.EffectMayTrap|core.EffectUnknown, ins.address)
 		return
@@ -100,6 +105,10 @@ func (l *lifter) lift(ins instruction) {
 // --- emission helpers -------------------------------------------------------
 
 func (l *lifter) emit(kind core.Opcode, operands []core.Operand, results []core.Value, targets []core.BlockID, effects core.Effect, address uint64) {
+	size := uint32(0)
+	if address == l.currentAddress {
+		size = l.currentSize
+	}
 	l.instructions = append(l.instructions, core.Instruction{
 		Kind:     kind,
 		Operands: operands,
@@ -107,6 +116,7 @@ func (l *lifter) emit(kind core.Opcode, operands []core.Operand, results []core.
 		Targets:  targets,
 		Effects:  effects,
 		Address:  address,
+		Size:     size,
 	})
 }
 

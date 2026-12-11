@@ -1,0 +1,9 @@
+{
+  "text_formatting_command_placeholder": "mspaint.exe",
+  "veeam_hint": "aaaaa",
+  "veeam_decrypted_key": "AAAA",
+  "soap_binary_literal": "Binary",
+  "viewstate_purpose_label": "WebForms.HiddenFieldPageStatePersister.ClientState",
+  "viewstate_template_source_prefix": "*TemplateSourceDirectory: ",
+  "viewstate_type_prefix": "Type: "
+}

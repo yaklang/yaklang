@@ -221,7 +221,7 @@ func (prog *Program) createSubProgram(name string, kind ssadb.ProgramKind, path 
 	}
 	subProg.Cache = prog.Cache
 	subProg.NameCache = prog.NameCache
-	subProg.fixImportCallback = make([]func(), 0)
+	subProg.fixImportCallback = make([]importRepair, 0)
 	if subProg.PkgName == "" {
 		subProg.PkgName = name
 	}
@@ -460,6 +460,52 @@ func (prog *Program) EachFunction(handler func(*Function)) {
 	})
 }
 
+// BuildInitFunctions builds every init function registered by the pre-handler
+// exactly once. Init bodies populate package globals that other functions read,
+// so they must run after the whole pre-handler pass and before unit bodies.
+// Building them per file during the pre-handler pass created duplicates. The
+// order within this pass is the registration order; compilation must not
+// depend on it.
+func (prog *Program) BuildInitFunctions() {
+	if prog == nil || utils.IsNil(prog) {
+		return
+	}
+	seen := make(map[*Program]struct{})
+	var funcs []*Function
+	var walk func(*Program)
+	walk = func(p *Program) {
+		if p == nil {
+			return
+		}
+		if _, ok := seen[p]; ok {
+			return
+		}
+		seen[p] = struct{}{}
+		p.Funcs.ForEach(func(_ string, f *Function) bool {
+			if f != nil && f.GetName() == "init" {
+				funcs = append(funcs, f)
+			}
+			return true
+		})
+		p.UpStream.ForEach(func(_ string, up *Program) bool {
+			walk(up)
+			return true
+		})
+	}
+	walk(prog)
+	if prog.GlobalVariablesBlueprint != nil {
+		prog.GlobalVariablesBlueprint.Build()
+	}
+	for p := range seen {
+		if p.GlobalVariablesBlueprint != nil {
+			p.GlobalVariablesBlueprint.Build()
+		}
+	}
+	for _, f := range funcs {
+		f.Build()
+	}
+}
+
 func (prog *Program) Finish() {
 	if prog == nil || utils.IsNil(prog) {
 		return
@@ -481,6 +527,11 @@ func (prog *Program) Finish() {
 	for _, child := range children {
 		child.Finish()
 	}
+	// An upstream library publishes its exports only when its own deferred work
+	// runs, and Finish above builds children after this program's LazyBuild. So
+	// repairs that were not ready then get one last attempt now that the
+	// dependency graph is final; the ones still unresolved are dropped.
+	prog.finalizeImportRepairs()
 }
 
 // SearchIndexAndOffsetByOffset binary-searches the sorted offset slice. The

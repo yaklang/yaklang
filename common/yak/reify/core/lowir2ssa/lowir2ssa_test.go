@@ -285,3 +285,105 @@ block b8 @ 0x2030
 		}
 	}
 }
+
+// TestWritesPointerStaysInFunctionScope pins the fact that a pointer store in
+// one function must not mark another function as writing pointers. The relink
+// decision uses this predicate per candidate callee.
+func TestWritesPointerStaysInFunctionScope(t *testing.T) {
+	ir, err := lowirtext.Parse(strings.Join([]string{
+		"target: linux/amd64 (64-bit, little-endian)",
+		"frame: sp=rsp fp=rbp flags=rflags saved=rbp,rbx,r12,r13,r14,r15 growth=-1",
+		"registers: naming=x86 width=64 flags=rflags flags_width=64 args=rdi,rsi,rdx,rcx,r8,r9 return=rax",
+		"function store_ptr @ 0x4000",
+		"block b1 @ 0x4000",
+		"  0x4000  v1:ptr64 = constant 0x10",
+		"  0x4001  store v1, v1 [write_memory]",
+		"  0x4002  return",
+		"function store_int @ 0x5000",
+		"block b1 @ 0x5000",
+		"  0x5000  v1:ptr64 = constant 0x20",
+		"  0x5001  v2:i64 = constant 0x2",
+		"  0x5002  store v1, v2 [write_memory]",
+		"  0x5003  return",
+	}, "\n"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := Convert(context.Background(), ir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	functions := make(map[string]*ssa.Function)
+	result.Program.Funcs.ForEach(func(name string, fn *ssa.Function) bool {
+		if fn != nil && !fn.IsExtern() {
+			functions[name] = fn
+		}
+		return true
+	})
+	pointerStore := functions["store_ptr"]
+	intStore := functions["store_int"]
+	if pointerStore == nil || intStore == nil {
+		t.Fatalf("converted functions missing: %v", functions)
+	}
+	if !writesPointer(result.Program, pointerStore) {
+		t.Fatal("store_ptr writes a pointer value but was not detected")
+	}
+	if writesPointer(result.Program, intStore) {
+		t.Fatal("store_int writes only an integer but inherited a pointer store")
+	}
+}
+
+func TestTailJumpBecomesCall(t *testing.T) {
+	ir := &core.LowIR{Functions: []core.Function{
+		{Name: "f", Address: 0x1000, Blocks: []core.Block{{ID: 1, Instructions: []core.Instruction{
+			{Kind: core.OpJump, Address: 0x1000, Operands: []core.Operand{{Kind: core.OperandConstant, Literal: []byte{0x20, 0x10, 0, 0, 0, 0, 0, 0}}}},
+		}}}},
+		{Name: "g", Address: 0x1020, Blocks: []core.Block{{ID: 2, Instructions: []core.Instruction{{Kind: core.OpReturn, Address: 0x1020}}}}},
+	}}
+	result, err := Convert(context.Background(), ir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := Text(result.Program)
+	if !strings.Contains(text, "sub_0x1020") || !strings.Contains(text, "call") {
+		t.Fatalf("tail jump did not become a call:\n%s", text)
+	}
+}
+
+func TestJumpTableDispatchIsNotTailCall(t *testing.T) {
+	// rax = table[index] + base; jmp rax. The target is a switch arm, not a
+	// callee, and must not inherit the six AMD64 argument registers.
+	value := func(id core.ValueID) core.Operand { return core.Operand{Kind: core.OperandValue, Value: id} }
+	result := func(id core.ValueID) []core.Value { return []core.Value{{ID: id}} }
+	ir := &core.LowIR{Functions: []core.Function{{
+		Name: "switch", Address: 0x1000, Size: 0x100,
+		Blocks: []core.Block{{ID: 1, Instructions: []core.Instruction{
+			{Kind: core.OpReadRegister, Address: 0x1000, Operands: []core.Operand{{Kind: core.OperandRegister, Name: "rcx"}}, Results: result(1)},
+			{Kind: core.OpConstant, Address: 0x1000, Operands: []core.Operand{{Kind: core.OperandConstant, Literal: []byte{4}}}, Results: result(2)},
+			{Kind: core.OpMul, Address: 0x1000, Operands: []core.Operand{value(1), value(2)}, Results: result(3)},
+			{Kind: core.OpConstant, Address: 0x1000, Operands: []core.Operand{{Kind: core.OperandConstant, Literal: []byte{0x00, 0x20}}}, Results: result(4)},
+			{Kind: core.OpAdd, Address: 0x1000, Operands: []core.Operand{value(4), value(3)}, Results: result(5)},
+			{Kind: core.OpLoad, Address: 0x1000, Operands: []core.Operand{value(5)}, Results: result(6)},
+			{Kind: core.OpSignExtend, Address: 0x1000, Operands: []core.Operand{value(6)}, Results: result(7)},
+			{Kind: core.OpReadRegister, Address: 0x1000, Operands: []core.Operand{{Kind: core.OperandRegister, Name: "rbx"}}, Results: result(8)},
+			{Kind: core.OpAdd, Address: 0x1000, Operands: []core.Operand{value(7), value(8)}, Results: result(9)},
+			{Kind: core.OpWriteRegister, Address: 0x1004, Operands: []core.Operand{{Kind: core.OperandRegister, Name: "rax"}, value(9)}},
+			{Kind: core.OpReadRegister, Address: 0x1008, Operands: []core.Operand{{Kind: core.OperandRegister, Name: "rax"}}, Results: result(10)},
+			{Kind: core.OpCopy, Address: 0x1008, Operands: []core.Operand{value(10)}, Results: result(11)},
+			{Kind: core.OpJump, Address: 0x1008, Operands: []core.Operand{value(11)}},
+		}}},
+	}}}
+	converted, err := Convert(context.Background(), ir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, diagnostic := range converted.Diagnostics {
+		if diagnostic.Code == "lowir2ssa-jump-table" {
+			if strings.Contains(Text(converted.Program), "sub_0x") {
+				t.Fatalf("jump table became a call:\n%s", Text(converted.Program))
+			}
+			return
+		}
+	}
+	t.Fatalf("missing jump-table diagnostic: %+v", converted.Diagnostics)
+}

@@ -31,13 +31,29 @@ func annotateFunctionWithArtifact(function *ssa.Function, artifact *core.Artifac
 	if function == nil || function.IsExtern() {
 		return
 	}
+	// One walk per function feeds every block. Asking the fact store per block
+	// copied the whole function bucket once per block, which is quadratic for
+	// large functions.
+	var storesByBlock map[int64][]*ssadb.IrMemOp
+	if artifact != nil {
+		if prog := function.GetProgram(); prog != nil {
+			storesByBlock = make(map[int64][]*ssadb.IrMemOp)
+			prog.MemFacts().ForEachOpByFunc(function.GetId(), func(op *ssadb.IrMemOp) bool {
+				if op == nil || op.OpKind != int64(ssadb.MemOpStore) || ssadb.MemOpFlags(op.Flags)&ssadb.MemOpFlagRawAddress != 0 {
+					return true
+				}
+				storesByBlock[op.BlockID] = append(storesByBlock[op.BlockID], op)
+				return true
+			})
+		}
+	}
 	for _, blockID := range function.Blocks {
 		block, ok := function.GetBasicBlockByID(blockID)
 		if !ok || block == nil {
 			continue
 		}
 		if artifact != nil {
-			annotateBlockSemanticPatterns(function, block, artifact)
+			annotateBlockSemanticPatterns(function, block, artifact, storesByBlock[block.GetId()])
 		}
 		for _, instructionID := range block.Insts {
 			annotateInstructionAddresses(function, instructionID, stringAt, symbolAt, artifact)
@@ -147,7 +163,7 @@ func decodeLanguageStringDescriptor(artifact *core.Artifact, address uint64) (st
 	return text, true
 }
 
-func annotateBlockSemanticPatterns(function *ssa.Function, block *ssa.BasicBlock, artifact *core.Artifact) {
+func annotateBlockSemanticPatterns(function *ssa.Function, block *ssa.BasicBlock, artifact *core.Artifact, memStores []*ssadb.IrMemOp) {
 	type storeRecord struct {
 		inst   *ssa.BinOp
 		baseID int64
@@ -177,8 +193,8 @@ func annotateBlockSemanticPatterns(function *ssa.Function, block *ssa.BasicBlock
 
 	prog := function.GetProgram()
 	if prog != nil {
-		for _, op := range prog.MemFacts().OpsByFunc(function.GetId()) {
-			if op == nil || op.OpKind != int64(ssadb.MemOpStore) || op.BlockID != block.GetId() || ssadb.MemOpFlags(op.Flags)&ssadb.MemOpFlagRawAddress != 0 {
+		for _, op := range memStores {
+			if op == nil || op.BlockID != block.GetId() {
 				continue
 			}
 			baseID, off := decomposeAddressValue(prog, op.TargetID)

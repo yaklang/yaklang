@@ -325,3 +325,24 @@ func TestReleasePreparationCachesPreservesCachedContent(t *testing.T) {
 	require.Equal(t, first, again)
 	require.Equal(t, 1, base.readCount("a/B.java"), "released scratch must not force sources to be produced twice")
 }
+
+// TestFileCachePrefetchPrepareTimeout verifies that a prepare timeout stops
+// the stage from taking new files and returns the deadline error. The two
+// in-flight reads are allowed to finish, so the worker pool is not abandoned.
+func TestFileCachePrefetchPrepareTimeout(t *testing.T) {
+	list := []string{"a/1.class", "a/2.class", "a/3.class", "a/4.class",
+		"a/5.class", "a/6.class", "a/7.class", "a/8.class"}
+	base := seedSourceFS(t, list...)
+	base.delay = 50 * time.Millisecond
+	s := NewFileCache()
+
+	err := s.Prefetch(context.Background(), base, list, 2, nil,
+		WithPrefetchPrepareTimeout(60*time.Millisecond),
+		WithPrefetchPatrolPeriod(20*time.Millisecond),
+		WithPrefetchSlowRead(10*time.Millisecond),
+		WithPrefetchFileTimeout(15*time.Millisecond),
+	)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.Less(t, base.totalReads(), len(list),
+		"the deadline must stop new files from being dispatched")
+}

@@ -14,6 +14,26 @@ const (
 	BoundaryScan          BoundarySource = "scan"
 )
 
+// BoundaryConfidence states how much a boundary can be trusted as a function
+// start. Metadata sources (symbol, .eh_frame, LC_FUNCTION_STARTS/PDATA) are
+// exact; a call target, PLT stub, init pointer or tail-scan hit is a hint.
+type BoundaryConfidence string
+
+const (
+	BoundaryTrusted BoundaryConfidence = "trusted"
+	BoundaryHint    BoundaryConfidence = "hint"
+)
+
+// ConfidenceForSource maps a discovery source to its confidence class.
+func ConfidenceForSource(source BoundarySource) BoundaryConfidence {
+	switch source {
+	case BoundarySymbol, BoundaryEHFrame, BoundaryFunctionStart:
+		return BoundaryTrusted
+	default:
+		return BoundaryHint
+	}
+}
+
 // FunctionBoundary is one recovered function range. Size is resolved after all
 // sources have been merged; a zero size means the range ends at the next
 // discovered boundary or the executable section end.
@@ -22,10 +42,24 @@ type FunctionBoundary struct {
 	Size    uint64         `json:"size,omitempty"`
 	Name    string         `json:"name,omitempty"`
 	Source  BoundarySource `json:"source"`
+	// Confidence separates a metadata-backed start from a heuristic hint.
+	Confidence BoundaryConfidence `json:"confidence,omitempty"`
+	// OriginalSize records the size before a hint boundary was extended to the
+	// next trusted boundary. Zero means the size was not extended.
+	OriginalSize uint64 `json:"original_size,omitempty"`
+	// Extended reports that the size was extended past the scanned hint.
+	Extended bool `json:"extended,omitempty"`
+	// ExtensionCapped reports that no trusted end existed within the maximum
+	// extension, so the size stopped at that maximum instead of the section end.
+	ExtensionCapped bool `json:"extension_capped,omitempty"`
 	// Mode names the instruction-set execution mode this function uses. ARM
 	// carries both the ARM and the Thumb encoding in one image, so the mode is
 	// a property of the function, not of the image.
 	Mode string `json:"mode,omitempty"`
+	// Synthesized marks a selected address that was not a recovered boundary.
+	// The decoder starts there anyway and reports a heuristic extent instead
+	// of returning an empty body.
+	Synthesized bool `json:"synthesized,omitempty"`
 }
 
 // BoundaryStats reports discovery counts. Duplicates is the number of
@@ -40,6 +74,9 @@ type BoundaryStats struct {
 	Call          int `json:"call_target"`
 	Scan          int `json:"scan"`
 	Duplicates    int `json:"duplicates"`
+	// Truncated counts recovered boundaries a scan budget dropped. A non-zero
+	// value means the decoded program is a prefix of the image, not all of it.
+	Truncated int `json:"truncated,omitempty"`
 }
 
 // BoundaryHints carries format facts that help an architecture parser find
@@ -47,6 +84,12 @@ type BoundaryStats struct {
 type BoundaryHints struct {
 	// ExecSections lists file-backed executable ranges in image addresses.
 	ExecSections []Region
+
+	// Budgeted asks the discoverer to skip the direct-call walk that refines
+	// every sized function. A bounded whole-image scan does not need a complete
+	// call-target set, and the walk dominates discovery on an image with tens
+	// of thousands of symbols.
+	Budgeted bool
 
 	// OpdDescriptors maps a PowerPC ELFv1 function descriptor to the code address
 	// it holds. A call reaches the descriptor, and the symbol names the code.

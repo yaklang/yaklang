@@ -43,17 +43,19 @@ func TestDetectAndRecover(t *testing.T) {
 	}
 }
 
-func TestCommentOnlyIsLikelyAndRecoversNothing(t *testing.T) {
+func TestCommentOnlyDoesNotDetect(t *testing.T) {
 	comment := []byte("GCC version\x00rustc version 1.97.1 (8bab26f4f 2026-07-14)\x00")
 	r, err := core.NewByteReader("comment", bytes.NewReader(comment), int64(len(comment)))
 	if err != nil {
 		t.Fatal(err)
 	}
-	a := artifact(t, core.Section{Name: ".comment", FileSize: uint64(len(comment))})
+	a := artifact(t, core.Section{Name: ".comment", FileOffset: 0, FileSize: uint64(len(comment))})
 	a.Reader = r
-	report := Rust{}.Detect(a)
-	if report == nil || report.Confidence != core.ConfidenceLikely || report.Runtime != "rustc version 1.97.1 (8bab26f4f 2026-07-14)" {
-		t.Fatalf("report = %+v", report)
+	if report := (Rust{}).Detect(a); report != nil {
+		t.Fatalf("a linked Rust object must not claim the host image: %+v", report)
+	}
+	if version, ok := CompilerVersion(a); !ok || version != "rustc version 1.97.1 (8bab26f4f 2026-07-14)" {
+		t.Fatalf("compiler version = %q, %v", version, ok)
 	}
 	if recovered, err := (Rust{}).Recover(a); err != nil || len(recovered) != 0 {
 		t.Fatalf("recovered = %+v, %v", recovered, err)

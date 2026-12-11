@@ -1,6 +1,7 @@
 package pe
 
 import (
+	"bytes"
 	"context"
 	"debug/dwarf"
 	"debug/pe"
@@ -52,7 +53,7 @@ func peSignaturePlausible(prefix []byte) bool {
 }
 
 func (Loader) Check(r *core.ByteReader) (*core.CheckResult, error) {
-	image, target, _, diagnostics, _, err := inspectPE(r)
+	image, target, _, diagnostics, _, err := inspectPE(r, core.LoadOptions{})
 	if err != nil {
 		return nil, err
 	}
@@ -60,7 +61,15 @@ func (Loader) Check(r *core.ByteReader) (*core.CheckResult, error) {
 }
 
 func (Loader) Load(ctx context.Context, r *core.ByteReader) (*core.Artifact, error) {
-	image, target, hints, diagnostics, debug, err := inspectPE(r)
+	return Loader{}.LoadProfile(ctx, r, core.LoadOptions{})
+}
+
+// LoadProfile opens the image with the requested parse depth. A lite profile
+// skips COFF symbols, exports, base relocations and debug sections; headers,
+// sections, imports and the exception table stay so extraction and search keep
+// the same addresses.
+func (Loader) LoadProfile(ctx context.Context, r *core.ByteReader, options core.LoadOptions) (*core.Artifact, error) {
+	image, target, hints, diagnostics, debug, err := inspectPE(r, options)
 	if err != nil {
 		return nil, err
 	}
@@ -73,7 +82,7 @@ func (Loader) Load(ctx context.Context, r *core.ByteReader) (*core.Artifact, err
 	return artifact, nil
 }
 
-func inspectPE(reader *core.ByteReader) (*core.Image, core.Target, *core.BoundaryHints, []core.Diagnostic, *dwarf.Data, error) {
+func inspectPE(reader *core.ByteReader, options core.LoadOptions) (*core.Image, core.Target, *core.BoundaryHints, []core.Diagnostic, *dwarf.Data, error) {
 	file, err := pe.NewFile(reader)
 	if err != nil {
 		return nil, core.Target{}, nil, nil, nil, err
@@ -134,6 +143,7 @@ func inspectPE(reader *core.ByteReader) (*core.Image, core.Target, *core.Boundar
 			MemorySize:     memorySize,
 			Flags:          uint64(section.Characteristics),
 			Writable:       section.Characteristics&pe.IMAGE_SCN_MEM_WRITE != 0,
+			Alloc:          section.VirtualAddress != 0,
 		})
 		if section.Size == 0 {
 			continue
@@ -146,8 +156,10 @@ func inspectPE(reader *core.ByteReader) (*core.Image, core.Target, *core.Boundar
 			})
 		}
 	}
-	parsePECOFFSymbols(file, image)
-	parsePEExports(reader, file, image, directories, image.Base)
+	if !options.SkipSymbols {
+		parsePECOFFSymbols(file, image)
+		parsePEExports(reader, file, image, directories, image.Base)
+	}
 	parsePEExceptionTable(reader, file, &target, image, directories, hints)
 	if len(image.Symbols) > 0 {
 		seen := make(map[uint64]bool, len(image.Symbols))
@@ -161,7 +173,15 @@ func inspectPE(reader *core.ByteReader) (*core.Image, core.Target, *core.Boundar
 	}
 	hints.FunctionStarts = uniqueAddresses(hints.FunctionStarts)
 	parsePEImports(reader, file, image, directories, target.Bits == 64)
-	return image, target, hints, nil, dwarfSections(file), nil
+	deriveIAT(image, directories, target.Bits == 64)
+	if !options.SkipRelocations {
+		parsePERelocations(reader, file, image, directories)
+	}
+	if !options.SkipDebug {
+		parsePEDebug(reader, file, image, directories)
+		return image, target, hints, nil, dwarfSections(file), nil
+	}
+	return image, target, hints, nil, nil, nil
 }
 
 // dwarfSections collects the debug sections a PE image carries. Go's debug/pe
@@ -353,10 +373,153 @@ func parsePEExceptionTable(reader *core.ByteReader, file *pe.File, target *core.
 	}
 }
 
+// parsePERelocations records base relocations from the .reloc directory. A
+// loader relocation rewrites one pointer-width field; the address is the image
+// virtual address that the entry patches.
+func parsePERelocations(reader *core.ByteReader, file *pe.File, image *core.Image, directories []pe.DataDirectory) {
+	const baseRelocDirectory = 5
+	if len(directories) <= baseRelocDirectory {
+		return
+	}
+	directory := directories[baseRelocDirectory]
+	if directory.VirtualAddress == 0 || directory.Size < 8 {
+		return
+	}
+	const maxRelocBytes = 32 << 20
+	readLen := directory.Size
+	if readLen > maxRelocBytes {
+		readLen = maxRelocBytes
+	}
+	data, err := peReadRVA(reader, file, directory.VirtualAddress, readLen)
+	if err != nil || len(data) < 8 {
+		return
+	}
+	order := binary.LittleEndian
+	for offset := 0; offset+8 <= len(data); {
+		pageRVA := order.Uint32(data[offset:])
+		blockSize := int(order.Uint32(data[offset+4:]))
+		if blockSize < 8 || offset+blockSize > len(data) {
+			break
+		}
+		for entry := offset + 8; entry+2 <= offset+blockSize; entry += 2 {
+			value := order.Uint16(data[entry:])
+			kind := value >> 12
+			if kind == 0 { // IMAGE_REL_BASED_ABSOLUTE is padding.
+				continue
+			}
+			address := image.Base + uint64(pageRVA) + uint64(value&0xfff)
+			image.Relocations = append(image.Relocations, core.Relocation{
+				Address: address,
+				Type:    peRelocationTypeName(kind),
+			})
+		}
+		offset += blockSize
+	}
+}
+
+func peRelocationTypeName(kind uint16) string {
+	switch kind {
+	case 1:
+		return "IMAGE_REL_BASED_HIGH"
+	case 2:
+		return "IMAGE_REL_BASED_LOW"
+	case 3:
+		return "IMAGE_REL_BASED_HIGHLOW"
+	case 4:
+		return "IMAGE_REL_BASED_HIGHADJ"
+	case 5:
+		return "IMAGE_REL_BASED_MIPS_JMPADDR"
+	case 7:
+		return "IMAGE_REL_BASED_THUMB_MOV32"
+	case 9:
+		return "IMAGE_REL_BASED_MIPS_JMPADDR16"
+	case 10:
+		return "IMAGE_REL_BASED_DIR64"
+	default:
+		return fmt.Sprintf("IMAGE_REL_BASED_%d", kind)
+	}
+}
+
+// parsePEDebug reads the CodeView record from the PE debug directory and keeps
+// its PDB path. A PE image names its PDB only in this record; the path is not
+// a section and has no virtual address of its own.
+func parsePEDebug(reader *core.ByteReader, file *pe.File, image *core.Image, directories []pe.DataDirectory) {
+	const debugDirectory = 6
+	if len(directories) <= debugDirectory {
+		return
+	}
+	directory := directories[debugDirectory]
+	if directory.VirtualAddress == 0 || directory.Size < 28 {
+		return
+	}
+	const maxDebugEntries = 64
+	data, err := peReadRVA(reader, file, directory.VirtualAddress, directory.Size)
+	if err != nil || len(data) < 28 {
+		return
+	}
+	order := binary.LittleEndian
+	for offset, entries := 0, 0; offset+28 <= len(data) && entries < maxDebugEntries; offset, entries = offset+28, entries+1 {
+		kind := order.Uint32(data[offset+12:])
+		size := order.Uint32(data[offset+16:])
+		address := order.Uint32(data[offset+20:])
+		if kind != 2 || size < 4 || address == 0 { // IMAGE_DEBUG_TYPE_CODEVIEW
+			continue
+		}
+		if size > 4096 {
+			size = 4096
+		}
+		record, err := peReadRVA(reader, file, address, size)
+		if err != nil || len(record) < 8 {
+			continue
+		}
+		path := pdbPathFromCodeView(record)
+		if path != "" {
+			image.PDBPath = path
+			return
+		}
+	}
+}
+
+// pdbPathFromCodeView decodes the RSDS and NB10 CodeView layouts. Both end in
+// a NUL-terminated UTF-8 path after a fixed header.
+func pdbPathFromCodeView(record []byte) string {
+	if len(record) < 8 {
+		return ""
+	}
+	var start int
+	switch string(record[:4]) {
+	case "RSDS":
+		start = 4 + 16 + 4 // GUID and age
+	case "NB10":
+		start = 4 + 4 + 4 + 4 // offset, signature, age
+	default:
+		return ""
+	}
+	if start >= len(record) {
+		return ""
+	}
+	path := record[start:]
+	if end := bytes.IndexByte(path, 0); end >= 0 {
+		path = path[:end]
+	}
+	text := strings.TrimSpace(string(path))
+	if text == "" {
+		return ""
+	}
+	for _, value := range []byte(text) {
+		if value < 0x20 || value > 0x7e {
+			return ""
+		}
+	}
+	return text
+}
+
 // parsePEImports reads the PE import directory directly from bounded RVA slices,
 // avoiding stdlib pe.File.ImportedSymbols which reads the entire containing
 // section (often >100 MB .rdata) into memory once per imported DLL.
 func parsePEImports(reader *core.ByteReader, file *pe.File, image *core.Image, directories []pe.DataDirectory, isPE64 bool) {
+	image.IAT = nil
+
 	if len(directories) <= pe.IMAGE_DIRECTORY_ENTRY_IMPORT {
 		return
 	}
@@ -387,6 +550,8 @@ func parsePEImports(reader *core.ByteReader, file *pe.File, image *core.Image, d
 		thunkBuf [thunkChunkSize]byte
 		strBuf   [512]byte
 		total    int
+		iatMin   uint32
+		iatMax   uint32
 	)
 	descriptors := 0
 	for off := 0; off+20 <= len(dirData) && descriptors < maxImportDLLs; off += 20 {
@@ -405,6 +570,7 @@ func parsePEImports(reader *core.ByteReader, file *pe.File, image *core.Image, d
 		if origFirstThunk == 0 || nameRVA == 0 {
 			continue
 		}
+		_ = firstThunk
 		dll, err := peReadCString(reader, file, nameRVA, strBuf[:])
 		if err != nil || dll == "" {
 			continue
@@ -442,9 +608,28 @@ func parsePEImports(reader *core.ByteReader, file *pe.File, image *core.Image, d
 				if entry > math.MaxUint32-2 {
 					continue
 				}
+				iatSlot := curRVA + uint32(i)
+				if firstThunk != 0 {
+					// OriginalFirstThunk names the ILT; the loader writes the
+					// resolved address into FirstThunk. That second slot is the
+					// one a call through the IAT reads.
+					iatSlot = firstThunk + (curRVA - origFirstThunk) + uint32(i)
+				}
+				if iatMin == 0 || iatSlot < iatMin {
+					iatMin = iatSlot
+				}
+				if iatMax == 0 || iatSlot+step > iatMax {
+					iatMax = iatSlot + step
+				}
 				fn, err := peReadCString(reader, file, uint32(entry)+2, strBuf[:])
 				if err != nil || fn == "" {
 					continue
+				}
+				if firstThunk != 0 {
+					if image.IATSlots == nil {
+						image.IATSlots = make(map[uint64]string)
+					}
+					image.IATSlots[image.Base+uint64(iatSlot)] = fn
 				}
 				image.Symbols = append(image.Symbols, sym.Symbol{
 					Name:     fn,
@@ -460,6 +645,24 @@ func parsePEImports(reader *core.ByteReader, file *pe.File, image *core.Image, d
 			curRVA += uint32(usable)
 		}
 	}
+	if total > 0 && iatMin != 0 && iatMax > iatMin {
+		image.IAT = &core.IATInfo{Address: image.Base + uint64(iatMin), Size: uint64(iatMax - iatMin), Source: "import_descriptor"}
+	}
+}
+
+// deriveIAT prefers data directory 12. A PE that leaves it at zero still has a
+// usable range when its import descriptors name FirstThunk slots; that range
+// is what the loader actually fills.
+func deriveIAT(image *core.Image, directories []pe.DataDirectory, isPE64 bool) {
+	const iatDirectory = 12
+	if len(directories) > iatDirectory {
+		directory := directories[iatDirectory]
+		if directory.VirtualAddress != 0 && directory.Size != 0 {
+			image.IAT = &core.IATInfo{Address: image.Base + uint64(directory.VirtualAddress), Size: uint64(directory.Size), Source: "data_directory"}
+			return
+		}
+	}
+	_ = isPE64
 }
 
 // uniqueAddresses removes duplicates while keeping the first occurrence.
@@ -547,7 +750,10 @@ func peArchitecture(machine uint16) core.Architecture {
 
 func peOS(subsystem uint16) core.OperatingSystem {
 	switch subsystem {
-	case pe.IMAGE_SUBSYSTEM_NATIVE, pe.IMAGE_SUBSYSTEM_WINDOWS_GUI,
+	// IMAGE_SUBSYSTEM_UNKNOWN (0) means the linker did not name an execution
+	// environment. The image is still a Windows PE container, so treat it as
+	// Windows instead of losing the only OS fact the loader has.
+	case 0, pe.IMAGE_SUBSYSTEM_NATIVE, pe.IMAGE_SUBSYSTEM_WINDOWS_GUI,
 		pe.IMAGE_SUBSYSTEM_WINDOWS_CUI, pe.IMAGE_SUBSYSTEM_NATIVE_WINDOWS,
 		pe.IMAGE_SUBSYSTEM_WINDOWS_CE_GUI, pe.IMAGE_SUBSYSTEM_WINDOWS_BOOT_APPLICATION:
 		return core.OSWindows

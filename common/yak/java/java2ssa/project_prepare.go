@@ -24,6 +24,7 @@ import (
 	jspparser "github.com/yaklang/yaklang/common/yak/java/jsp/parser"
 	tj "github.com/yaklang/yaklang/common/yak/java/template2java"
 	"github.com/yaklang/yaklang/common/yak/ssa"
+	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 	tl "github.com/yaklang/yaklang/common/yak/templateLanguage"
 )
 
@@ -40,9 +41,29 @@ import (
 // the rest belongs to planning and IR. Bytes over the limit go to the
 // preparation's private directory instead of failing the compile.
 func defaultPrepareMemoryLimit() int64 {
-	limit := memorybudget.Usable() / 2
+	limit := prepareSourceCacheLimit(memorybudget.Usable() / 2)
 	if limit < 256<<20 {
 		limit = 256 << 20
+	}
+	return limit
+}
+
+// prepareCacheMemoryLimitDefault caps the prepared-source cache. Preparation
+// peaks early and the cache is closed once compilation starts, so a cache sized
+// from the compile heap budget (half of usable RAM) only inflated the peak.
+// YAK_SSA_PREPARE_CACHE_LIMIT overrides the cap with a byte size.
+const prepareCacheMemoryLimitDefault = int64(512) << 20
+
+// prepareSourceCacheLimit bounds the bytes retained for prepared sources. The
+// compile memory limit is a heap budget, not a source-cache budget.
+func prepareSourceCacheLimit(limit int64) int64 {
+	if raw := strings.TrimSpace(os.Getenv("YAK_SSA_PREPARE_CACHE_LIMIT")); raw != "" {
+		if parsed, err := utils.ToBytes(raw); err == nil && parsed > 0 {
+			return int64(parsed)
+		}
+	}
+	if limit <= 0 || limit > prepareCacheMemoryLimitDefault {
+		return prepareCacheMemoryLimitDefault
 	}
 	return limit
 }
@@ -163,7 +184,8 @@ func (p *preparedSources) Prefetch(ctx context.Context, base fi.FileSystem, path
 	if p == nil {
 		return nil
 	}
-	return p.cache.Prefetch(ctx, base, paths, workers, onProgress)
+	return p.cache.Prefetch(ctx, base, paths, workers, onProgress,
+		ssaconfig.PrefetchTuningFromEnv().Options()...)
 }
 
 // prepare walks the expanded filesystem once and produces every source the
@@ -246,27 +268,24 @@ func (p *preparedSources) prepare(base fi.FileSystem, opts ssa.ProjectPrepareOpt
 		opts.Progress(float64(n)/float64(total), fmt.Sprintf("%s (%d/%d)", label, n, total))
 	}
 
-	// Classes inside one archive are consecutive after the walk. A worker window
-	// then sits inside a single archive; round-robin puts several in flight.
-	sources = stripeByArchive(sources)
-	var prep sync.WaitGroup
+	// Source prefetch releases archive caches after every window. No other
+	// reader may overlap that phase-boundary release, so templates run after
+	// the prefetch instead of concurrently with it.
 	var archiveSeconds float64
 	var prefetchErrors int64
 	var templateSeconds, templateTranslation, templateJava float64
 	var templateErrors int64
 	if len(sources) > 0 {
-		prep.Add(1)
-		go func() {
-			defer prep.Done()
-			archiveStarted := time.Now()
-			if err := p.cache.Prefetch(ctx, base, sources, workers, func(_, _ int) {
+		archiveStarted := time.Now()
+		tuning := ssaconfig.PrefetchTuningFromEnv()
+		if err := p.cache.PrefetchByArchive(ctx, base, sources, workers,
+			tuning.ArchiveWindow, filesys.ArchiveGroupKey, func(_, _ int) {
 				report("[f0_prepare] decompile sources")
-			}); err != nil {
-				prefetchErrors++
-				log.Warnf("[ssa-compile] java source prepare prefetch: %v", err)
-			}
-			archiveSeconds = time.Since(archiveStarted).Seconds()
-		}()
+			}, tuning.Options()...); err != nil {
+			prefetchErrors++
+			log.Warnf("[ssa-compile] java source prepare prefetch: %v", err)
+		}
+		archiveSeconds = time.Since(archiveStarted).Seconds()
 	}
 	templateWorkers := workers / 4
 	if templateWorkers < 1 {
@@ -276,15 +295,10 @@ func (p *preparedSources) prepare(base fi.FileSystem, opts ssa.ProjectPrepareOpt
 		templateWorkers = 8
 	}
 	if len(templates) > 0 {
-		prep.Add(1)
-		go func() {
-			defer prep.Done()
-			templatesStarted := time.Now()
-			templateTranslation, templateJava, templateErrors = p.prepareTemplates(ctx, base, templates, templateWorkers, report)
-			templateSeconds = time.Since(templatesStarted).Seconds()
-		}()
+		templatesStarted := time.Now()
+		templateTranslation, templateJava, templateErrors = p.prepareTemplates(ctx, base, templates, templateWorkers, report)
+		templateSeconds = time.Since(templatesStarted).Seconds()
 	}
-	prep.Wait()
 	timings.ArchivePrepareSeconds = archiveSeconds
 	timings.WalkErrors += prefetchErrors
 	timings.TemplatePrepareSeconds = templateSeconds
@@ -546,60 +560,6 @@ func prepareWorkers(compileConcurrency int) int {
 	return workers
 }
 
-// archiveGroupKey is the archive that owns path. Nested archives use the
-// innermost jar/war/ear/zip. A loose class or page is its own group.
-func archiveGroupKey(path string) string {
-	normalized := strings.ToLower(strings.ReplaceAll(path, "\\", "/"))
-	best := -1
-	extLen := 0
-	for _, ext := range []string{".jar/", ".war/", ".ear/", ".par/", ".zip/"} {
-		if i := strings.LastIndex(normalized, ext); i > best {
-			best = i
-			extLen = len(ext) - 1
-		}
-	}
-	if best < 0 {
-		return path
-	}
-	return normalized[:best+extLen]
-}
-
-// stripeByArchive round-robins paths across archives.
-func stripeByArchive(paths []string) []string {
-	if len(paths) < 2 {
-		return paths
-	}
-	groups := make(map[string][]string)
-	order := make([]string, 0)
-	for _, path := range paths {
-		key := archiveGroupKey(path)
-		if _, ok := groups[key]; !ok {
-			order = append(order, key)
-		}
-		groups[key] = append(groups[key], path)
-	}
-	if len(order) < 2 {
-		return paths
-	}
-	out := make([]string, 0, len(paths))
-	for {
-		advanced := false
-		for _, key := range order {
-			group := groups[key]
-			if len(group) == 0 {
-				continue
-			}
-			out = append(out, group[0])
-			groups[key] = group[1:]
-			advanced = true
-		}
-		if !advanced {
-			break
-		}
-	}
-	return out
-}
-
 // jspJavaForSSAWithTiming translates a page and proves the result parses as
 // Java. The grammar-based translation is preferred; the linear fallback covers
 // pages the grammar rejects but Java can still parse.
@@ -718,7 +678,7 @@ func (s *SSABuilder) PrepareProject(fsys fi.FileSystem, opts ssa.ProjectPrepareO
 	if fsys == nil {
 		return nil, utils.Errorf("prepare java project: nil filesystem")
 	}
-	sources := newPreparedSources(s, opts.MemoryLimit, "")
+	sources := newPreparedSources(s, prepareSourceCacheLimit(opts.MemoryLimit), "")
 	timings := sources.prepare(fsys, opts)
 	sources.mu.Lock()
 	sources.timings = timings

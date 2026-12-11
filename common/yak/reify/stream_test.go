@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"sort"
 	"strings"
 	"testing"
 
@@ -272,4 +273,32 @@ func TestLiftStreamAndSaveFastWithProgress(t *testing.T) {
 	calls, ok := matched.GetSFResult().SymbolTable.Get("call")
 	require.True(t, ok)
 	require.NotEmpty(t, calls)
+}
+
+// TestLiftStreamPrefetchWorkersMatch checks that the Pass 2 prefetch pipeline
+// produces the same lines for one worker and four. Both runs use the summary
+// and the same batch boundaries, so only scheduling changes.
+func TestLiftStreamPrefetchWorkersMatch(t *testing.T) {
+	bin := buildMultiFunctionTestBinary(t)
+	textSection := ".text"
+	if runtime.GOOS == "darwin" {
+		textSection = "__TEXT,__text"
+	}
+	render := func(workers int) string {
+		var buf bytes.Buffer
+		_, err := reify.LiftStream(context.Background(), bin, &buf,
+			reify.WithMode(reify.ModeSource),
+			reify.WithSection(textSection),
+			reify.WithBatchSize(2),
+			reify.WithWorkers(workers),
+		)
+		require.NoError(t, err)
+		return buf.String()
+	}
+	lines := func(text string) []string {
+		out := strings.Split(strings.TrimSpace(text), "\n")
+		sort.Strings(out)
+		return out
+	}
+	require.Equal(t, lines(render(1)), lines(render(4)))
 }

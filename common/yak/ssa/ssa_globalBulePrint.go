@@ -103,6 +103,14 @@ func (b *FunctionBuilder) LoadGlobalVariable() {
 		return
 	}
 
+	if b.resolveGlobalOnDemand() {
+		// The frontend resolves package globals from StaticMember at the point
+		// of use. Copying every global into every function made each closure
+		// capture hundreds of FreeValues and merge them into Phi/SideEffect
+		// rows at every branch.
+		return
+	}
+
 	// Build ensures all AddGlobalVariable lazy builders have executed.
 	prog.GlobalVariablesBlueprint.Build()
 

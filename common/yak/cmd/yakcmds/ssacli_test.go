@@ -5,12 +5,15 @@ package yakcmds_test
 import (
 	"archive/zip"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+	"github.com/yaklang/yaklang/common/consts"
 	"github.com/yaklang/yaklang/common/log"
 	"github.com/yaklang/yaklang/common/urfavecli"
 	"github.com/yaklang/yaklang/common/yak/cmd/yakcmds"
@@ -409,4 +412,75 @@ func TestSSACompileAstOnlyFailsOnSyntaxError(t *testing.T) {
 	})
 	require.Error(t, err)
 	require.Contains(t, err.Error(), "parse")
+}
+
+// ssa-compile has no struct rules, so it runs with spill=auto. This regression
+// forces aggressive TTL eviction with a config file: reloads must not turn
+// ir_sources lookups into a query storm, and db.log must stay small.
+func TestSSACompileAutoSpillKeepsSourceLookupsBounded(t *testing.T) {
+	srcDir := t.TempDir()
+	for i := 0; i < 6; i++ {
+		var b strings.Builder
+		b.WriteString("package demo\n\nvar shared int\n\n")
+		for j := 0; j < 20; j++ {
+			fmt.Fprintf(&b, "func helper_%d_%d(x int) int {\n\tshared = x + %d\n\treturn shared\n}\n\n", i, j, j)
+		}
+		require.NoError(t, os.WriteFile(
+			filepath.Join(srcDir, fmt.Sprintf("file_%d.go", i)), []byte(b.String()), 0o644))
+	}
+
+	programName := "auto-spill-" + uuid.NewString()
+	homeDir := t.TempDir()
+	t.Setenv("YAKIT_HOME", homeDir)
+	debugDir := filepath.Join(t.TempDir(), "debug")
+	databasePath := filepath.Join(t.TempDir(), "ssadb.db")
+	configPath := filepath.Join(t.TempDir(), "compile.json")
+	configJSON := fmt.Sprintf(`{
+  "CodeSource": {"kind": "local", "local_file": %q},
+  "BaseInfo": {"program_names": [%q]},
+  "SSACompile": {"compile_ir_cache_ttl": 5000000, "compile_ir_cache_max": 8}
+}`, srcDir, programName)
+	require.NoError(t, os.WriteFile(configPath, []byte(configJSON), 0o644))
+
+	previousDB := ssadb.GetDB()
+	previousRaw := consts.SSA_PROJECT_DB_RAW
+	previousDialect := consts.SSA_PROJECT_DB_DIALECT
+	t.Cleanup(func() {
+		ssadb.SetDB(previousDB)
+		consts.SSA_PROJECT_DB_RAW = previousRaw
+		consts.SSA_PROJECT_DB_DIALECT = previousDialect
+	})
+
+	app := cli.NewApp()
+	addCommands(app, yakcmds.SSACompilerCommands...)
+	err := app.Run([]string{
+		"yak", "ssa-compile",
+		"-t", srcDir,
+		"-p", programName,
+		"-c", configPath,
+		"--database", databasePath,
+		"--debug", debugDir,
+		"--pprof",
+	})
+	require.NoError(t, err)
+
+	statsFiles, err := filepath.Glob(filepath.Join(debugDir, "db-stats", "*.db.json"))
+	require.NoError(t, err)
+	require.NotEmpty(t, statsFiles, "pprof collector must record db stats")
+	var queries, queryErrors int64
+	for _, file := range statsFiles {
+		raw, readErr := os.ReadFile(file)
+		require.NoError(t, readErr)
+		var stats ssadb.DBOpStats
+		require.NoError(t, json.Unmarshal(raw, &stats))
+		queries += stats.Ops[ssadb.DBOpQuery].Count
+		queryErrors += stats.Ops[ssadb.DBOpQuery].ErrorCount
+	}
+	t.Logf("ssa-compile spill=auto: query=%d query_errors=%d stats_files=%d", queries, queryErrors, len(statsFiles))
+	require.Positive(t, queries)
+	require.Less(t, queryErrors, int64(5000), "source reloads must not become record-not-found traffic")
+
+	logInfo, err := os.Stat(filepath.Join(debugDir, "db.log"))
+	require.NoError(t, err)
+	require.Less(t, logInfo.Size(), int64(8<<20), "db.log must stay diagnostic-sized")
 }

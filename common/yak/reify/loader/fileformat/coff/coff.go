@@ -172,6 +172,7 @@ func (Loader) Load(ctx context.Context, reader *core.ByteReader) (*core.Artifact
 			MemorySize:     size,
 			Flags:          uint64(characteristics),
 			Writable:       characteristics&sectionWrite != 0,
+			Alloc:          address != 0,
 		})
 		if raw, err := reader.Bytes(fileOffset, size); err == nil {
 			if key, ok := debugSectionKey(name); ok && len(raw) > 0 {

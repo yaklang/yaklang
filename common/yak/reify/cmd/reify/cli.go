@@ -21,6 +21,7 @@ import (
 	"github.com/yaklang/yaklang/common/yak/reify"
 	"github.com/yaklang/yaklang/common/yak/reify/core"
 	"github.com/yaklang/yaklang/common/yak/reify/core/lowirtext"
+	"github.com/yaklang/yaklang/common/yak/reify/project"
 	"github.com/yaklang/yaklang/common/yak/ssa"
 	"github.com/yaklang/yaklang/common/yak/ssa/ssadb"
 	"github.com/yaklang/yaklang/common/yak/ssaapi"
@@ -61,8 +62,12 @@ func newCLIApp(env *commandEnv) *cli.App {
 			Name:      "inspect",
 			Usage:     "Load headers and display the artifact, target and sections",
 			ArgsUsage: "<file>",
-			Flags:     outputFlags(),
-			Action:    env.inspect,
+			Flags: []cli.Flag{
+				jsonFlag(),
+				formatFlag(),
+				cli.StringFlag{Name: "store", Usage: "Use a persistent project store; print file info and the first function page"},
+			},
+			Action: env.inspect,
 		},
 		{
 			Name:      "check",
@@ -70,6 +75,66 @@ func newCLIApp(env *commandEnv) *cli.App {
 			ArgsUsage: "<file>",
 			Flags:     outputFlags(),
 			Action:    env.check,
+		},
+		{
+			Name:      "calls",
+			Usage:     "List decoded direct call edges for one function or the whole image",
+			ArgsUsage: "<file>",
+			Flags: []cli.Flag{
+				jsonFlag(),
+				cli.StringFlag{Name: "func", Usage: "Select one function by name, sub_0xADDR or @0xADDR"},
+				cli.StringFlag{Name: "addr", Usage: "Select one function by address"},
+				cli.IntFlag{Name: "depth", Value: 1, Usage: "Hops from the focus; 0 walks every hop"},
+				cli.BoolFlag{Name: "reverse", Usage: "List callers instead of callees"},
+				cli.BoolFlag{Name: "all", Usage: "List every edge in one pass"},
+				formatFlag(),
+			},
+			Action: env.calls,
+		},
+		{
+			Name:      "config",
+			Usage:     "List the configuration files and the overrides the binary reads",
+			ArgsUsage: "<file>",
+			Flags: []cli.Flag{
+				jsonFlag(),
+				cli.BoolFlag{Name: "stack", Usage: "Report the configuration stack"},
+				formatFlag(),
+			},
+			Action: env.config,
+		},
+		{
+			Name:      "formats",
+			Usage:     "Pair printf-family calls with their format string and argument values",
+			ArgsUsage: "<file>",
+			Flags: []cli.Flag{
+				jsonFlag(),
+				cli.StringFlag{Name: "func", Usage: "Scan one function by name, sub_0xADDR or @0xADDR"},
+				formatFlag(),
+			},
+			Action: env.formats,
+		},
+		{
+			Name:      "tables",
+			Usage:     "Recover switch dispatch tables, their base and their targets",
+			ArgsUsage: "<file>",
+			Flags: []cli.Flag{
+				jsonFlag(),
+				cli.StringFlag{Name: "func", Usage: "Scan one function by name, sub_0xADDR or @0xADDR"},
+				formatFlag(),
+			},
+			Action: env.tables,
+		},
+		{
+			Name:      "dynamic",
+			Usage:     "List imported libraries and symbols; --reachability joins them with the call graph",
+			ArgsUsage: "<file>",
+			Flags: []cli.Flag{
+				jsonFlag(),
+				cli.BoolFlag{Name: "reachability", Usage: "Report which imported functions are called, and from where"},
+				cli.BoolFlag{Name: "unreachable", Usage: "With --reachability, list only imports without a call"},
+				formatFlag(),
+			},
+			Action: env.dynamic,
 		},
 		{
 			Name:      "strings",
@@ -101,6 +166,8 @@ func newCLIApp(env *commandEnv) *cli.App {
 				cli.BoolFlag{Name: "fast", Usage: "Skip whole-program inter-procedural pre-pass for faster streaming"},
 				cli.BoolFlag{Name: "callees", Usage: "Append direct callees of --func to the program"},
 				cli.BoolFlag{Name: "callers", Usage: "Append direct callers of --func to the program"},
+				cli.StringFlag{Name: "data", Value: "auto", Usage: "Source data: auto (external above 64 KiB of initializer bytes), inline or external"},
+				cli.BoolFlag{Name: "code-only", Usage: "Source: replace every data initializer with a one-line note"},
 				cli.BoolFlag{Name: "class-scope", Usage: "Append every method of --func's C++ class and of its base classes"},
 				cli.IntFlag{Name: "class-scope-limit", Usage: "Bound the number of class-scope methods"},
 				cli.BoolFlag{Name: "no-structs", Usage: "Skip aggregate recovery and keep the streaming path"},
@@ -108,6 +175,7 @@ func newCLIApp(env *commandEnv) *cli.App {
 				cli.IntFlag{Name: "min-fields", Value: 2, Usage: "Smallest recovered field count"},
 				cli.StringFlag{Name: "language", Usage: "Source language hint: c, cpp, golang or rust"},
 				formatFlag(),
+				cli.StringFlag{Name: "store", Usage: "Use a persistent project store; lift one function and cache its layers"},
 			},
 			Action: env.lift,
 		},
@@ -151,6 +219,7 @@ func newCLIApp(env *commandEnv) *cli.App {
 			},
 			Action: env.audit,
 		},
+		projectCommand,
 	}
 	for index := range app.Commands {
 		app.Commands[index].OnUsageError = usageErrorHandler
@@ -225,6 +294,9 @@ func (e *commandEnv) parsers(c *cli.Context) error {
 func (e *commandEnv) inspect(c *cli.Context) error {
 	if c.NArg() != 1 {
 		return cli.NewExitError("inspect requires exactly one file", 2)
+	}
+	if strings.TrimSpace(c.String("store")) != "" {
+		return e.inspectProject(c)
 	}
 	var options []reify.Option
 	if c.IsSet("format") {
@@ -475,6 +547,9 @@ func liftOptions(c *cli.Context, mode reify.Mode) ([]reify.Option, error) {
 	if c.Bool("callers") {
 		options = append(options, reify.WithCallers(true))
 	}
+	if c.Bool("code-only") {
+		options = append(options, reify.WithCodeOnly())
+	}
 	if c.Bool("class-scope") {
 		options = append(options, reify.WithClassScope(true))
 	}
@@ -596,6 +671,9 @@ func (e *commandEnv) lift(c *cli.Context) error {
 	if err != nil {
 		return cli.NewExitError(err, 2)
 	}
+	if strings.TrimSpace(c.String("store")) != "" {
+		return e.liftProject(c, mode)
+	}
 	hasProgram := mode == reify.ModeSSAIR || mode == reify.ModeSource || mode == reify.ModeAll
 	if c.Bool("c") && !hasProgram {
 		// Declarations need the SSA program; the default asm mode has none.
@@ -612,6 +690,15 @@ func (e *commandEnv) lift(c *cli.Context) error {
 	options, err := liftOptions(c, mode)
 	if err != nil {
 		return err
+	}
+	switch c.String("data") {
+	case "auto":
+	case "inline":
+		options = append(options, reify.WithInlineData())
+	case "external":
+		options = append(options, reify.WithExternalData())
+	default:
+		return cli.NewExitError("--data must be auto, inline or external", 2)
 	}
 	// The source renderer and aggregate recovery need the whole program, and
 	// callee expansion happens after the full LowIR parse, so none can stream.
@@ -682,6 +769,7 @@ func (e *commandEnv) lift(c *cli.Context) error {
 		SSAIR:         result.SSAIR,
 		Source:        result.Source,
 		Diagnostics:   result.Diagnostics,
+		Partial:       result.Partial,
 		BoundaryStats: result.BoundaryStats,
 	}
 	var layouts *recoveredLayouts
@@ -693,6 +781,10 @@ func (e *commandEnv) lift(c *cli.Context) error {
 		report.Structs = layouts.Structs
 		report.Stack = layouts.Stack
 		report.StructCSource = renderLayouts(layouts)
+		report.Partial = report.Partial || layouts.Partial
+		for _, diagnostic := range layouts.Diagnostics {
+			report.Diagnostics = append(report.Diagnostics, core.Diagnostic{Code: diagnostic.Code, Message: diagnostic.Message})
+		}
 	}
 	if c.Bool("json") {
 		return writeJSON(e.stdout, report)
@@ -714,6 +806,70 @@ func (e *commandEnv) lift(c *cli.Context) error {
 		return err
 	}
 	return bw.Flush()
+}
+
+func (e *commandEnv) inspectProject(c *cli.Context) error {
+	store, err := project.OpenStore(c.String("store"))
+	if err != nil {
+		return err
+	}
+	handle, err := store.Import(e.ctx, c.Args().First())
+	if err != nil {
+		return err
+	}
+	defer handle.Close()
+	page, err := handle.Overview(e.ctx)
+	if err != nil {
+		return err
+	}
+	if c.Bool("json") {
+		return writeJSON(e.stdout, page)
+	}
+	fmt.Fprintf(e.stdout, "Project: %s\n", page.TargetID)
+	fmt.Fprintf(e.stdout, "Binary:  %s (%d bytes)\n", page.Binary.SourcePath, page.Binary.SourceSize)
+	fmt.Fprintf(e.stdout, "Format:  %s %s/%s %d-bit %s\n", page.Binary.Format, page.Binary.OS,
+		page.Binary.Architecture, page.Binary.Bits, page.Binary.ByteOrder)
+	fmt.Fprintf(e.stdout, "Sections: %d\n", len(page.Sections))
+	fmt.Fprintln(e.stdout, "Functions:")
+	for _, unit := range page.Units {
+		fmt.Fprintf(e.stdout, "  %s  %s  %d bytes\n", unit.UnitID, unit.Name, unit.Size)
+	}
+	fmt.Fprintf(e.stdout, "Page: offset=%d limit=%d returned=%d has_more=%v\n", page.Page.Offset,
+		page.Page.Limit, page.Page.Returned, page.Page.HasMore)
+	return nil
+}
+
+func (e *commandEnv) liftProject(c *cli.Context, mode reify.Mode) error {
+	ref := strings.TrimSpace(c.String("func"))
+	if ref == "" {
+		ref = strings.TrimSpace(c.String("address"))
+	}
+	if ref == "" {
+		return cli.NewExitError("--store needs --func or --address to select one function", 2)
+	}
+	if c.String("func") != "" && c.String("address") != "" {
+		return cli.NewExitError("--func cannot be combined with --address", 2)
+	}
+	if strings.TrimSpace(c.String("size")) != "" || c.IsSet("section") {
+		return cli.NewExitError("--store supports one function, not --size or --section", 2)
+	}
+	store, err := project.OpenStore(c.String("store"))
+	if err != nil {
+		return err
+	}
+	handle, err := store.Import(e.ctx, c.Args().First())
+	if err != nil {
+		return err
+	}
+	defer handle.Close()
+	result, err := handle.Lift(e.ctx, ref, project.LiftMode(mode))
+	if err != nil {
+		return err
+	}
+	if c.Bool("json") {
+		return writeJSON(e.stdout, result)
+	}
+	return writeLiftResult(e.stdout, result)
 }
 
 func ttyProgress(w io.Writer) (reify.Option, func()) {
@@ -808,6 +964,9 @@ func writeLiftText(w io.Writer, result *reify.Result, layouts *recoveredLayouts)
 		fmt.Fprintf(w, "Region: address=0x%x size=%d\n", result.Region.Address, result.Region.Size)
 		fmt.Fprintf(w, "Functions: %d\n", result.Functions)
 		fmt.Fprintf(w, "Diagnostics: %d\n", len(result.Diagnostics))
+		if result.Partial {
+			fmt.Fprintf(w, "Status: partial\n")
+		}
 		reify.WriteBoundaryStats(w, result.BoundaryStats)
 		body := result.Source
 		if result.Mode == reify.ModeSSAIR {
@@ -852,4 +1011,358 @@ func writeLiftText(w io.Writer, result *reify.Result, layouts *recoveredLayouts)
 		fmt.Fprintf(w, "Note [%s]: %s\n", diagnostic.Code, diagnostic.Message)
 	}
 	return nil
+}
+
+// callsReport is the JSON body of the calls command. Edges is always a list, so
+// a function without calls serializes as [] rather than null.
+type configReport struct {
+	Scope   string             `json:"scope"`
+	File    string             `json:"file"`
+	Sources []reify.ConfigPath `json:"sources"`
+	Note    string             `json:"note"`
+}
+
+// config prints the configuration stack. Rank orders the first code reference,
+// which is what the binary shows; Env names the override the same function
+// reads, and that is the precedence evidence the report carries.
+func (e *commandEnv) config(c *cli.Context) error {
+	if c.NArg() != 1 {
+		return cli.NewExitError("config requires exactly one file", 2)
+	}
+	var options []reify.Option
+	if c.IsSet("format") {
+		options = append(options, reify.WithFormat(c.String("format")))
+	}
+	artifact, _, err := reify.Inspect(e.ctx, c.Args().First(), options...)
+	if err != nil {
+		return cli.NewExitError(err, 1)
+	}
+	defer func() { _ = artifact.Close() }()
+	sources, err := reify.ConfigPaths(e.ctx, artifact)
+	if err != nil {
+		return cli.NewExitError(err, 1)
+	}
+	if sources == nil {
+		sources = []reify.ConfigPath{}
+	}
+	note := "Rank is the first code reference; Env names the override the same function reads."
+	if c.Bool("json") {
+		return writeJSON(e.stdout, configReport{
+			Scope: "config", File: artifact.Origin.Name, Sources: sources, Note: note,
+		})
+	}
+	var text bytes.Buffer
+	fmt.Fprintf(&text, "Scope: %s configuration sources\n", artifact.Target.Architecture)
+	fmt.Fprintf(&text, "Sources: %d\n", len(sources))
+	w := tabwriter.NewWriter(&text, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(w, "RANK\tSCOPE\tPATH\tENV\tFUNCTION\tREFS")
+	for _, source := range sources {
+		fmt.Fprintf(w, "%d\t%s\t%s\t%s\t%s\t%d\n", source.Rank, source.Scope, source.Path,
+			strings.Join(source.Env, ","), functionLabel(source.Function, source.FunctionName), source.References)
+	}
+	if err := w.Flush(); err != nil {
+		return err
+	}
+	fmt.Fprintf(&text, "Note: %s\n", note)
+	_, err = e.stdout.Write(text.Bytes())
+	return err
+}
+
+type formatsReport struct {
+	Scope string             `json:"scope"`
+	File  string             `json:"file"`
+	Func  string             `json:"func,omitempty"`
+	Calls []reify.FormatCall `json:"calls"`
+}
+
+// formats resolves the printf-family calls. BuiltCommand carries the string a
+// buffer-writing call produces, which is what a command-construction review
+// needs.
+func (e *commandEnv) formats(c *cli.Context) error {
+	if c.NArg() != 1 {
+		return cli.NewExitError("formats requires exactly one file", 2)
+	}
+	var options []reify.Option
+	if c.IsSet("format") {
+		options = append(options, reify.WithFormat(c.String("format")))
+	}
+	artifact, _, err := reify.Inspect(e.ctx, c.Args().First(), options...)
+	if err != nil {
+		return cli.NewExitError(err, 1)
+	}
+	defer func() { _ = artifact.Close() }()
+	var names []string
+	if name := c.String("func"); name != "" {
+		names = append(names, name)
+	}
+	calls, err := reify.FormatCalls(e.ctx, artifact, names...)
+	if err != nil {
+		return cli.NewExitError(err, 1)
+	}
+	if calls == nil {
+		calls = []reify.FormatCall{}
+	}
+	if c.Bool("json") {
+		return writeJSON(e.stdout, formatsReport{
+			Scope: "formats", File: artifact.Origin.Name, Func: c.String("func"), Calls: calls,
+		})
+	}
+	var text bytes.Buffer
+	fmt.Fprintf(&text, "Scope: %s format calls\n", artifact.Target.Architecture)
+	fmt.Fprintf(&text, "Calls: %d\n", len(calls))
+	w := tabwriter.NewWriter(&text, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(w, "SITE\tFUNCTION\tCALLEE\tFORMAT\tEXPANSION")
+	for _, call := range calls {
+		fmt.Fprintf(w, "0x%x\t%s\t%s\t%s\t%s\n", call.Site,
+			functionLabel(call.Function, call.FunctionName), call.CalleeName,
+			strconv.Quote(call.Format), call.Expansion)
+	}
+	if err := w.Flush(); err != nil {
+		return err
+	}
+	_, err = e.stdout.Write(text.Bytes())
+	return err
+}
+
+type tablesReport struct {
+	Scope  string            `json:"scope"`
+	File   string            `json:"file"`
+	Func   string            `json:"func,omitempty"`
+	Tables []reify.JumpTable `json:"tables"`
+}
+
+// tables recovers the switch dispatch tables. Without --func the whole image is
+// scanned, which is the "find the table base" mode; with --func only that
+// function is decoded.
+func (e *commandEnv) tables(c *cli.Context) error {
+	if c.NArg() != 1 {
+		return cli.NewExitError("tables requires exactly one file", 2)
+	}
+	var options []reify.Option
+	if c.IsSet("format") {
+		options = append(options, reify.WithFormat(c.String("format")))
+	}
+	artifact, _, err := reify.Inspect(e.ctx, c.Args().First(), options...)
+	if err != nil {
+		return cli.NewExitError(err, 1)
+	}
+	defer func() { _ = artifact.Close() }()
+	var names []string
+	if name := c.String("func"); name != "" {
+		names = append(names, name)
+	}
+	tables, err := reify.JumpTables(e.ctx, artifact, names...)
+	if err != nil {
+		return cli.NewExitError(err, 1)
+	}
+	if tables == nil {
+		tables = []reify.JumpTable{}
+	}
+	if c.Bool("json") {
+		return writeJSON(e.stdout, tablesReport{
+			Scope: "tables", File: artifact.Origin.Name, Func: c.String("func"), Tables: tables,
+		})
+	}
+	var text bytes.Buffer
+	fmt.Fprintf(&text, "Scope: %s dispatch tables"+"\n", artifact.Target.Architecture)
+	fmt.Fprintf(&text, "Tables: %d\n", len(tables))
+	w := tabwriter.NewWriter(&text, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(w, "SITE\tFUNCTION\tBASE\tENTRY\tFORM\tTARGETS")
+	for _, table := range tables {
+		form := "absolute"
+		if table.Relative {
+			form = "relative"
+		}
+		targets := make([]string, 0, len(table.Entries))
+		for _, target := range table.Entries {
+			targets = append(targets, fmt.Sprintf("0x%x", target))
+		}
+		fmt.Fprintf(w, "0x%x\t%s\t0x%x\t%d\t%s\t%s\n", table.Site,
+			functionLabel(table.Function, table.FunctionName), table.Base, table.EntrySize, form,
+			strings.Join(targets, " "))
+	}
+	if err := w.Flush(); err != nil {
+		return err
+	}
+	_, err = e.stdout.Write(text.Bytes())
+	return err
+}
+
+type callsReport struct {
+	Scope    string                   `json:"scope"`
+	File     string                   `json:"file"`
+	Focus    string                   `json:"focus,omitempty"`
+	Address  uint64                   `json:"address,omitempty"`
+	Depth    int                      `json:"depth,omitempty"`
+	Reverse  bool                     `json:"reverse,omitempty"`
+	Edges    []reify.CallEdge         `json:"edges"`
+	Coverage *reify.CallGraphCoverage `json:"coverage"`
+}
+
+func (e *commandEnv) calls(c *cli.Context) error {
+	if c.NArg() != 1 {
+		return cli.NewExitError("calls requires exactly one file", 2)
+	}
+	focus := strings.TrimSpace(c.String("func"))
+	if address := strings.TrimSpace(c.String("addr")); address != "" {
+		if focus != "" {
+			return cli.NewExitError("calls accepts --func or --addr, not both", 2)
+		}
+		focus = address
+	}
+	all := c.Bool("all")
+	if all && focus != "" {
+		return cli.NewExitError("calls accepts --all or a focus, not both", 2)
+	}
+	if !all && focus == "" {
+		return cli.NewExitError("calls requires --func, --addr or --all", 2)
+	}
+	depth := c.Int("depth")
+	if depth < 0 {
+		return cli.NewExitError("calls: --depth must not be negative", 2)
+	}
+	if !c.IsSet("depth") {
+		// Direct calls are the answer a caller expects; --depth 0 asks for
+		// every reachable hop explicitly.
+		depth = 1
+	}
+	var options []reify.Option
+	if c.IsSet("format") {
+		options = append(options, reify.WithFormat(c.String("format")))
+	}
+	artifact, _, err := reify.Inspect(e.ctx, c.Args().First(), options...)
+	if err != nil {
+		return cli.NewExitError(err, 1)
+	}
+	defer func() { _ = artifact.Close() }()
+	detailed, err := reify.CallGraphDetailed(e.ctx, artifact, reify.CallGraphOptions{
+		Focus: focus, Depth: depth, All: all, Reverse: c.Bool("reverse"),
+	})
+	if err != nil {
+		return cli.NewExitError(err, 1)
+	}
+	edges := detailed.Edges
+	if edges == nil {
+		edges = []reify.CallEdge{}
+	}
+	coverage := detailed.Coverage
+	report := callsReport{
+		Scope: "calls", File: artifact.Origin.Name, Focus: focus, Depth: depth,
+		Reverse: c.Bool("reverse"), Edges: edges, Coverage: &coverage,
+	}
+	if len(edges) > 0 {
+		report.Address = edges[0].Caller
+		if c.Bool("reverse") {
+			report.Address = edges[0].Callee
+		}
+	}
+	if c.Bool("json") {
+		return writeJSON(e.stdout, report)
+	}
+	var text bytes.Buffer
+	fmt.Fprintf(&text, "Scope: %s calls (%s)\n", artifact.Target.Architecture, directionName(c.Bool("reverse")))
+	if all {
+		fmt.Fprintln(&text, "Focus: every function")
+	} else {
+		fmt.Fprintf(&text, "Focus: %s\nDepth: %d\n", focus, depth)
+	}
+	fmt.Fprintf(&text, "Edges: %d\n", len(edges))
+	fmt.Fprintf(&text, "Coverage: functions=%d refs=%d truncated=%t\n", coverage.Functions, coverage.Refs, coverage.Truncated)
+	if len(edges) == 0 && coverage.Truncated {
+		fmt.Fprintln(&text, "Note: the reference scan was truncated; this empty result is not proof of no calls.")
+	}
+	w := tabwriter.NewWriter(&text, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(w, "SITE\tCALLER\tCALLEE\tINSTRUCTION")
+	for _, edge := range edges {
+		fmt.Fprintf(w, "0x%x\t%s\t%s\t%s\n", edge.Site, functionLabel(edge.Caller, edge.CallerName), functionLabel(edge.Callee, edge.CalleeName), edge.Instruction)
+	}
+	if err := w.Flush(); err != nil {
+		return err
+	}
+	_, err = e.stdout.Write(text.Bytes())
+	return err
+}
+
+func directionName(reverse bool) string {
+	if reverse {
+		return "callers"
+	}
+	return "callees"
+}
+
+func functionLabel(address uint64, name string) string {
+	if name == "" {
+		return fmt.Sprintf("sub_0x%x", address)
+	}
+	return name
+}
+
+// dynamicReport inlines the metadata report so its fields stay at the top
+// level, next to the scope marker every command emits.
+type dynamicReport struct {
+	Scope string `json:"scope"`
+	reify.DynamicInfo
+}
+
+func (e *commandEnv) dynamic(c *cli.Context) error {
+	if c.NArg() != 1 {
+		return cli.NewExitError("dynamic requires exactly one file", 2)
+	}
+	if c.Bool("unreachable") && !c.Bool("reachability") {
+		return cli.NewExitError("dynamic: --unreachable requires --reachability", 2)
+	}
+	var options []reify.Option
+	if c.IsSet("format") {
+		options = append(options, reify.WithFormat(c.String("format")))
+	}
+	artifact, _, err := reify.Inspect(e.ctx, c.Args().First(), options...)
+	if err != nil {
+		return cli.NewExitError(err, 1)
+	}
+	defer func() { _ = artifact.Close() }()
+	info := reify.DynamicFromArtifact(artifact)
+	if !c.Bool("reachability") {
+		if c.Bool("json") {
+			return writeJSON(e.stdout, dynamicReport{Scope: "dynamic", DynamicInfo: info})
+		}
+		fmt.Fprintf(e.stdout, "Scope: dynamic (%s)\n", artifact.Target.Architecture)
+		fmt.Fprintf(e.stdout, "Libraries: %d\n", len(info.Libraries))
+		for _, library := range info.Libraries {
+			fmt.Fprintf(e.stdout, "  %s\n", library)
+		}
+		fmt.Fprintf(e.stdout, "Symbols: %d\n", len(info.Symbols))
+		return nil
+	}
+	entries, err := reify.DynamicReachability(e.ctx, artifact)
+	if err != nil {
+		return cli.NewExitError(err, 1)
+	}
+	if c.Bool("unreachable") {
+		filtered := make([]reify.ImportReachability, 0, len(entries))
+		for _, entry := range entries {
+			if !entry.Reachable {
+				filtered = append(filtered, entry)
+			}
+		}
+		entries = filtered
+	}
+	option := "all"
+	if c.Bool("unreachable") {
+		option = "unreachable"
+	}
+	if c.Bool("json") {
+		return writeJSON(e.stdout, struct {
+			Scope   string                     `json:"scope"`
+			Option  string                     `json:"option"`
+			Imports []reify.ImportReachability `json:"imports"`
+		}{Scope: "dynamic", Option: option, Imports: entries})
+	}
+	fmt.Fprintf(e.stdout, "Scope: dynamic reachability (%s) option=%s\n", artifact.Target.Architecture, option)
+	fmt.Fprintf(e.stdout, "Imports: %d\n", len(entries))
+	w := tabwriter.NewWriter(e.stdout, 0, 4, 2, ' ', 0)
+	fmt.Fprintln(w, "REACHABLE\tNAME\tPLT\tCALLER\tSITES")
+	for _, entry := range entries {
+		fmt.Fprintf(w, "%t\t%s\t0x%x\t%s\t%d\n", entry.Reachable, entry.Name, entry.PLT, functionLabel(entry.Caller, entry.CallerName), entry.CallSites)
+	}
+	return w.Flush()
 }

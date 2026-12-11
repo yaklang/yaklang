@@ -121,3 +121,30 @@ func TestConstSearchSurvivesSecondaryIndexSuspension(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, before, after)
 }
+
+// Reloading a variable during a write-mode compile resolves its source by
+// hash. Sources are not flushed until the batch barrier, so the hash index has
+// to survive suspension; otherwise every reload scans ir_sources.
+func TestSuspendSecondaryIndexesKeepsSourceHashIndex(t *testing.T) {
+	db := setupA2LoaderDB(t)
+	require.NoError(t, db.AutoMigrate(&IrSource{}).Error)
+
+	sqliteMaster := func() string {
+		var ddl string
+		require.NoError(t, db.DB().QueryRow(
+			`SELECT COALESCE(sql,'') FROM sqlite_master WHERE type='index' AND tbl_name=? AND sql LIKE '%source_code_hash%'`,
+			TableIrSources,
+		).Scan(&ddl))
+		return ddl
+	}
+	before := sqliteMaster()
+	require.Contains(t, before, "source_code_hash")
+
+	ddls, err := SuspendSecondaryIndexes(db)
+	require.NoError(t, err)
+	require.NotEmpty(t, ddls)
+	require.Equal(t, before, sqliteMaster(), "the source hash index must stay during a compile write")
+
+	require.NoError(t, RestoreSecondaryIndexes(db, ddls))
+	require.Equal(t, before, sqliteMaster())
+}

@@ -28,17 +28,17 @@ on:
         required: false
         type: choice
         options:
-          - on
-          - off
-        default: on
+          - "on"
+          - "off"
+        default: "on"
       inlining_profile:
         description: "Tiered-inlining -gcflags profile (on, off)"
         required: false
         type: choice
         options:
-          - on
-          - off
-        default: on
+          - "on"
+          - "off"
+        default: "on"
   push:
     tags:
       - "v*"
@@ -427,12 +427,12 @@ jobs:
           GZIP_EMBED="$(bash scripts/build-gzip-embed.sh)"
           export GZIP_EMBED
           bash scripts/generate-compressed-assets.sh
-          "$GZIP_EMBED" -cache --source ./common/ai/aid/aitool/buildinaitools/yakscripttools/yakscriptforai --gz ./common/ai/aid/aitool/buildinaitools/yakscripttools/yakscriptforai.tar.gz --no-embed
-          "$GZIP_EMBED" -cache --source ./common/ai/aid/aireact/skills --gz ./common/ai/aid/aireact/skills.tar.gz --root-path --no-embed
-          "$GZIP_EMBED" -cache --source ./common/yso/resources/static --gz ./common/yso/resources/static.tar.gz --xor-key yaklang-yso-v1 --no-embed --root-path
-          "$GZIP_EMBED" -cache --source ./common/coreplugin/base-yak-plugin --gz ./common/coreplugin/base-yak-plugin.tar.gz --root-path --no-embed
-          "$GZIP_EMBED" -cache --source ./common/syntaxflow/sfbuildin/buildin --gz ./common/syntaxflow/sfbuildin/buildin.tar.gz --root-path --no-embed
-          "$GZIP_EMBED" -cache --source ./common/ai/aiforge/buildinforge --gz ./common/ai/aiforge/buildinforge.tar.gz --root-path --no-embed
+          "$GZIP_EMBED" -cache --source ./common/ai/aid/aitool/buildinaitools/yakscripttools/yakscriptforai --gz ./common/ai/aid/aitool/buildinaitools/yakscripttools/yakscriptforai.xor --no-embed
+          "$GZIP_EMBED" -cache --source ./common/ai/aid/aireact/skills --gz ./common/ai/aid/aireact/skills.xor --root-path --no-embed
+          "$GZIP_EMBED" -cache --source ./common/yso/resources/static --gz ./common/yso/resources/static.xor --xor-key yaklang-yso-v1 --no-embed --root-path
+          "$GZIP_EMBED" -cache --source ./common/coreplugin/base-yak-plugin --gz ./common/coreplugin/base-yak-plugin.xor --root-path --no-embed
+          "$GZIP_EMBED" -cache --source ./common/syntaxflow/sfbuildin/buildin --gz ./common/syntaxflow/sfbuildin/buildin.xor --root-path --no-embed
+          "$GZIP_EMBED" -cache --source ./common/ai/aiforge/buildinforge --gz ./common/ai/aiforge/buildinforge.xor --root-path --no-embed
 
       - name: Initialize License Machine
         shell: bash

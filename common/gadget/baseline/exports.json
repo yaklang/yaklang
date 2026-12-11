@@ -1,0 +1,1768 @@
+{
+  "source_commit": "149b9aefa7128da5e71f339aa1e5a34d64d7060d",
+  "go_version": "1.22.12",
+  "generated_at": "2026-12-10T09:55:26Z",
+  "languages": {
+    "dotnet": [
+      {
+        "name": "BinaryFormatter",
+        "kind": "value",
+        "type": "string",
+        "value": "BinaryFormatter"
+      },
+      {
+        "name": "CreateAxHostStateDLL",
+        "kind": "func",
+        "type": "func([]uint8, string) (string, bool)",
+        "params": [
+          "[]uint8",
+          "string"
+        ],
+        "param_names": [
+          "dllBytes",
+          "formatter"
+        ],
+        "results": [
+          "string",
+          "bool"
+        ]
+      },
+      {
+        "name": "CreateClaimsPrincipal",
+        "kind": "func",
+        "type": "func(string, string, string) (string, bool)",
+        "params": [
+          "string",
+          "string",
+          "string"
+        ],
+        "param_names": [
+          "program",
+          "args",
+          "formatter"
+        ],
+        "results": [
+          "string",
+          "bool"
+        ]
+      },
+      {
+        "name": "CreateDLLReflection",
+        "kind": "func",
+        "type": "func([]uint8, string) (string, bool)",
+        "params": [
+          "[]uint8",
+          "string"
+        ],
+        "param_names": [
+          "dllBytes",
+          "formatter"
+        ],
+        "results": [
+          "string",
+          "bool"
+        ]
+      },
+      {
+        "name": "CreateDataSet",
+        "kind": "func",
+        "type": "func(string, string, string) (string, bool)",
+        "params": [
+          "string",
+          "string",
+          "string"
+        ],
+        "param_names": [
+          "program",
+          "args",
+          "formatter"
+        ],
+        "results": [
+          "string",
+          "bool"
+        ]
+      },
+      {
+        "name": "CreateDataSetTypeSpoof",
+        "kind": "func",
+        "type": "func(string, string, string) (string, bool)",
+        "params": [
+          "string",
+          "string",
+          "string"
+        ],
+        "param_names": [
+          "program",
+          "args",
+          "formatter"
+        ],
+        "results": [
+          "string",
+          "bool"
+        ]
+      },
+      {
+        "name": "CreateDataSetXMLDiffGram",
+        "kind": "func",
+        "type": "func(string) (string, bool)",
+        "params": [
+          "string"
+        ],
+        "param_names": [
+          "payloadIn"
+        ],
+        "results": [
+          "string",
+          "bool"
+        ]
+      },
+      {
+        "name": "CreateObjectDataProvider",
+        "kind": "func",
+        "type": "func(string, string, string) (string, bool)",
+        "params": [
+          "string",
+          "string",
+          "string"
+        ],
+        "param_names": [
+          "program",
+          "args",
+          "formatter"
+        ],
+        "results": [
+          "string",
+          "bool"
+        ]
+      },
+      {
+        "name": "CreateObjectRef",
+        "kind": "func",
+        "type": "func(string, string) (string, bool)",
+        "params": [
+          "string",
+          "string"
+        ],
+        "param_names": [
+          "url",
+          "formatter"
+        ],
+        "results": [
+          "string",
+          "bool"
+        ]
+      },
+      {
+        "name": "CreateTextFormattingRunProperties",
+        "kind": "func",
+        "type": "func(string, string, string) (string, bool)",
+        "params": [
+          "string",
+          "string",
+          "string"
+        ],
+        "param_names": [
+          "program",
+          "args",
+          "formatter"
+        ],
+        "results": [
+          "string",
+          "bool"
+        ]
+      },
+      {
+        "name": "CreateTypeConfuseDelegate",
+        "kind": "func",
+        "type": "func(string, string, string) (string, bool)",
+        "params": [
+          "string",
+          "string",
+          "string"
+        ],
+        "param_names": [
+          "program",
+          "args",
+          "formatter"
+        ],
+        "results": [
+          "string",
+          "bool"
+        ]
+      },
+      {
+        "name": "CreateVeeamCryptoKeyInfo",
+        "kind": "func",
+        "type": "func(string, string) (string, bool)",
+        "params": [
+          "string",
+          "string"
+        ],
+        "param_names": [
+          "url",
+          "formatter"
+        ],
+        "results": [
+          "string",
+          "bool"
+        ]
+      },
+      {
+        "name": "CreateViewstatePayload",
+        "kind": "func",
+        "type": "func(string, string, string) (string, bool)",
+        "params": [
+          "string",
+          "string",
+          "string"
+        ],
+        "param_names": [
+          "payloadData",
+          "machineKey",
+          "generator"
+        ],
+        "results": [
+          "string",
+          "bool"
+        ]
+      },
+      {
+        "name": "CreateWindowsIdentity",
+        "kind": "func",
+        "type": "func(string, string, string) (string, bool)",
+        "params": [
+          "string",
+          "string",
+          "string"
+        ],
+        "param_names": [
+          "program",
+          "args",
+          "formatter"
+        ],
+        "results": [
+          "string",
+          "bool"
+        ]
+      },
+      {
+        "name": "DeriveKeys",
+        "kind": "func",
+        "type": "func(string, string, string) ([]uint8, []uint8, bool)",
+        "params": [
+          "string",
+          "string",
+          "string"
+        ],
+        "param_names": [
+          "decryptionKeyHex",
+          "validationKeyHex",
+          "webPath"
+        ],
+        "results": [
+          "[]uint8",
+          "[]uint8",
+          "bool"
+        ]
+      },
+      {
+        "name": "EncryptViewState",
+        "kind": "func",
+        "type": "func([]uint8, []uint8, []uint8, string, string) ([]uint8, bool)",
+        "params": [
+          "[]uint8",
+          "[]uint8",
+          "[]uint8",
+          "string",
+          "string"
+        ],
+        "param_names": [
+          "plaintext",
+          "encryptionKey",
+          "validationKey",
+          "validationAlg",
+          "encryptionAlg"
+        ],
+        "results": [
+          "[]uint8",
+          "bool"
+        ]
+      },
+      {
+        "name": "FormatLOS",
+        "kind": "func",
+        "type": "func(string) string",
+        "params": [
+          "string"
+        ],
+        "param_names": [
+          "input"
+        ],
+        "results": [
+          "string"
+        ]
+      },
+      {
+        "name": "GenerateViewstateHMAC",
+        "kind": "func",
+        "type": "func(string, string, string) (string, bool)",
+        "params": [
+          "string",
+          "string",
+          "string"
+        ],
+        "param_names": [
+          "data",
+          "algo",
+          "hexKey"
+        ],
+        "results": [
+          "string",
+          "bool"
+        ]
+      },
+      {
+        "name": "LOSFormatter",
+        "kind": "value",
+        "type": "string",
+        "value": "LOSFormatter"
+      },
+      {
+        "name": "Protect",
+        "kind": "func",
+        "type": "func(string, string, string, string, string, []uint8) (string, bool)",
+        "params": [
+          "string",
+          "string",
+          "string",
+          "string",
+          "string",
+          "[]uint8"
+        ],
+        "param_names": [
+          "decryptionKeyHex",
+          "validationKeyHex",
+          "validationAlg",
+          "encryptionAlg",
+          "webPath",
+          "payload"
+        ],
+        "results": [
+          "string",
+          "bool"
+        ]
+      },
+      {
+        "name": "ReadGadget",
+        "kind": "func",
+        "type": "func(string, string) ([]uint8, error)",
+        "params": [
+          "string",
+          "string"
+        ],
+        "param_names": [
+          "gadgetName",
+          "formatter"
+        ],
+        "results": [
+          "[]uint8",
+          "error"
+        ]
+      },
+      {
+        "name": "SOAPFormatter",
+        "kind": "value",
+        "type": "string",
+        "value": "SOAPFormatter"
+      },
+      {
+        "name": "SOAPFormatterWithExceptions",
+        "kind": "value",
+        "type": "string",
+        "value": "SOAPFormatterWithExceptions"
+      }
+    ],
+    "php": [
+      {
+        "name": "ArrayOf",
+        "kind": "func",
+        "type": "func(...php.ArrayEntry) php.Node",
+        "params": [
+          "[]php.ArrayEntry"
+        ],
+        "param_names": [
+          "entries"
+        ],
+        "results": [
+          "php.Node"
+        ]
+      },
+      {
+        "name": "Bool",
+        "kind": "func",
+        "type": "func(bool) php.Node",
+        "params": [
+          "bool"
+        ],
+        "param_names": [
+          "v"
+        ],
+        "results": [
+          "php.Node"
+        ]
+      },
+      {
+        "name": "Custom",
+        "kind": "func",
+        "type": "func(string, []uint8) php.Node",
+        "params": [
+          "string",
+          "[]uint8"
+        ],
+        "param_names": [
+          "class",
+          "payload"
+        ],
+        "results": [
+          "php.Node"
+        ]
+      },
+      {
+        "name": "DoctrineRCE1",
+        "kind": "func",
+        "type": "func(string) []uint8",
+        "params": [
+          "string"
+        ],
+        "param_names": [
+          "code"
+        ],
+        "results": [
+          "[]uint8"
+        ]
+      },
+      {
+        "name": "DoctrineRCE2",
+        "kind": "func",
+        "type": "func(string, string) []uint8",
+        "params": [
+          "string",
+          "string"
+        ],
+        "param_names": [
+          "function",
+          "parameter"
+        ],
+        "results": [
+          "[]uint8"
+        ]
+      },
+      {
+        "name": "Enum",
+        "kind": "func",
+        "type": "func(string, string) php.Node",
+        "params": [
+          "string",
+          "string"
+        ],
+        "param_names": [
+          "class",
+          "kase"
+        ],
+        "results": [
+          "php.Node"
+        ]
+      },
+      {
+        "name": "Float",
+        "kind": "func",
+        "type": "func(float64) php.Node",
+        "params": [
+          "float64"
+        ],
+        "param_names": [
+          "f"
+        ],
+        "results": [
+          "php.Node"
+        ]
+      },
+      {
+        "name": "GuzzleINFO1",
+        "kind": "func",
+        "type": "func() []uint8",
+        "results": [
+          "[]uint8"
+        ]
+      },
+      {
+        "name": "GuzzleRCE1",
+        "kind": "func",
+        "type": "func(string, string) []uint8",
+        "params": [
+          "string",
+          "string"
+        ],
+        "param_names": [
+          "function",
+          "parameter"
+        ],
+        "results": [
+          "[]uint8"
+        ]
+      },
+      {
+        "name": "Int",
+        "kind": "func",
+        "type": "func(int) php.Node",
+        "params": [
+          "int"
+        ],
+        "param_names": [
+          "n"
+        ],
+        "results": [
+          "php.Node"
+        ]
+      },
+      {
+        "name": "LaravelRCE1",
+        "kind": "func",
+        "type": "func(string, string) []uint8",
+        "params": [
+          "string",
+          "string"
+        ],
+        "param_names": [
+          "function",
+          "parameter"
+        ],
+        "results": [
+          "[]uint8"
+        ]
+      },
+      {
+        "name": "LaravelRCE10",
+        "kind": "func",
+        "type": "func(string, string) []uint8",
+        "params": [
+          "string",
+          "string"
+        ],
+        "param_names": [
+          "function",
+          "parameter"
+        ],
+        "results": [
+          "[]uint8"
+        ]
+      },
+      {
+        "name": "LaravelRCE11",
+        "kind": "func",
+        "type": "func(string, string) []uint8",
+        "params": [
+          "string",
+          "string"
+        ],
+        "param_names": [
+          "function",
+          "parameter"
+        ],
+        "results": [
+          "[]uint8"
+        ]
+      },
+      {
+        "name": "LaravelRCE12",
+        "kind": "func",
+        "type": "func(string, string) []uint8",
+        "params": [
+          "string",
+          "string"
+        ],
+        "param_names": [
+          "function",
+          "parameter"
+        ],
+        "results": [
+          "[]uint8"
+        ]
+      },
+      {
+        "name": "LaravelRCE13",
+        "kind": "func",
+        "type": "func(string, string) []uint8",
+        "params": [
+          "string",
+          "string"
+        ],
+        "param_names": [
+          "function",
+          "parameter"
+        ],
+        "results": [
+          "[]uint8"
+        ]
+      },
+      {
+        "name": "LaravelRCE14",
+        "kind": "func",
+        "type": "func(string, string) []uint8",
+        "params": [
+          "string",
+          "string"
+        ],
+        "param_names": [
+          "function",
+          "parameter"
+        ],
+        "results": [
+          "[]uint8"
+        ]
+      },
+      {
+        "name": "LaravelRCE15",
+        "kind": "func",
+        "type": "func(string, string) []uint8",
+        "params": [
+          "string",
+          "string"
+        ],
+        "param_names": [
+          "function",
+          "parameter"
+        ],
+        "results": [
+          "[]uint8"
+        ]
+      },
+      {
+        "name": "LaravelRCE16",
+        "kind": "func",
+        "type": "func(string, string) []uint8",
+        "params": [
+          "string",
+          "string"
+        ],
+        "param_names": [
+          "function",
+          "parameter"
+        ],
+        "results": [
+          "[]uint8"
+        ]
+      },
+      {
+        "name": "LaravelRCE17",
+        "kind": "func",
+        "type": "func(string, string) []uint8",
+        "params": [
+          "string",
+          "string"
+        ],
+        "param_names": [
+          "function",
+          "parameter"
+        ],
+        "results": [
+          "[]uint8"
+        ]
+      },
+      {
+        "name": "LaravelRCE18",
+        "kind": "func",
+        "type": "func(string) []uint8",
+        "params": [
+          "string"
+        ],
+        "param_names": [
+          "code"
+        ],
+        "results": [
+          "[]uint8"
+        ]
+      },
+      {
+        "name": "LaravelRCE19",
+        "kind": "func",
+        "type": "func(string) []uint8",
+        "params": [
+          "string"
+        ],
+        "param_names": [
+          "command"
+        ],
+        "results": [
+          "[]uint8"
+        ]
+      },
+      {
+        "name": "LaravelRCE2",
+        "kind": "func",
+        "type": "func(string, string) []uint8",
+        "params": [
+          "string",
+          "string"
+        ],
+        "param_names": [
+          "function",
+          "parameter"
+        ],
+        "results": [
+          "[]uint8"
+        ]
+      },
+      {
+        "name": "LaravelRCE20",
+        "kind": "func",
+        "type": "func(string, string) []uint8",
+        "params": [
+          "string",
+          "string"
+        ],
+        "param_names": [
+          "function",
+          "parameter"
+        ],
+        "results": [
+          "[]uint8"
+        ]
+      },
+      {
+        "name": "LaravelRCE21",
+        "kind": "func",
+        "type": "func(string, string) []uint8",
+        "params": [
+          "string",
+          "string"
+        ],
+        "param_names": [
+          "function",
+          "parameter"
+        ],
+        "results": [
+          "[]uint8"
+        ]
+      },
+      {
+        "name": "LaravelRCE22",
+        "kind": "func",
+        "type": "func(string, string) []uint8",
+        "params": [
+          "string",
+          "string"
+        ],
+        "param_names": [
+          "function",
+          "parameter"
+        ],
+        "results": [
+          "[]uint8"
+        ]
+      },
+      {
+        "name": "LaravelRCE3",
+        "kind": "func",
+        "type": "func(string, string) []uint8",
+        "params": [
+          "string",
+          "string"
+        ],
+        "param_names": [
+          "function",
+          "parameter"
+        ],
+        "results": [
+          "[]uint8"
+        ]
+      },
+      {
+        "name": "LaravelRCE4",
+        "kind": "func",
+        "type": "func(string, string) []uint8",
+        "params": [
+          "string",
+          "string"
+        ],
+        "param_names": [
+          "function",
+          "parameter"
+        ],
+        "results": [
+          "[]uint8"
+        ]
+      },
+      {
+        "name": "LaravelRCE5",
+        "kind": "func",
+        "type": "func(string) []uint8",
+        "params": [
+          "string"
+        ],
+        "param_names": [
+          "code"
+        ],
+        "results": [
+          "[]uint8"
+        ]
+      },
+      {
+        "name": "LaravelRCE6",
+        "kind": "func",
+        "type": "func(string) []uint8",
+        "params": [
+          "string"
+        ],
+        "param_names": [
+          "code"
+        ],
+        "results": [
+          "[]uint8"
+        ]
+      },
+      {
+        "name": "LaravelRCE7",
+        "kind": "func",
+        "type": "func(string, string) []uint8",
+        "params": [
+          "string",
+          "string"
+        ],
+        "param_names": [
+          "function",
+          "parameter"
+        ],
+        "results": [
+          "[]uint8"
+        ]
+      },
+      {
+        "name": "LaravelRCE8",
+        "kind": "func",
+        "type": "func(string, string) []uint8",
+        "params": [
+          "string",
+          "string"
+        ],
+        "param_names": [
+          "function",
+          "parameter"
+        ],
+        "results": [
+          "[]uint8"
+        ]
+      },
+      {
+        "name": "LaravelRCE9",
+        "kind": "func",
+        "type": "func(string, string) []uint8",
+        "params": [
+          "string",
+          "string"
+        ],
+        "param_names": [
+          "function",
+          "parameter"
+        ],
+        "results": [
+          "[]uint8"
+        ]
+      },
+      {
+        "name": "Magento2FD1",
+        "kind": "func",
+        "type": "func(string) []uint8",
+        "params": [
+          "string"
+        ],
+        "param_names": [
+          "remotePath"
+        ],
+        "results": [
+          "[]uint8"
+        ]
+      },
+      {
+        "name": "Magento2FD2",
+        "kind": "func",
+        "type": "func(string) []uint8",
+        "params": [
+          "string"
+        ],
+        "param_names": [
+          "remotePath"
+        ],
+        "results": [
+          "[]uint8"
+        ]
+      },
+      {
+        "name": "MonologFW1",
+        "kind": "func",
+        "type": "func(string, string, time.Time) []uint8",
+        "params": [
+          "string",
+          "string",
+          "time.Time"
+        ],
+        "param_names": [
+          "remotePath",
+          "data",
+          "when"
+        ],
+        "results": [
+          "[]uint8"
+        ]
+      },
+      {
+        "name": "MonologRCE1",
+        "kind": "func",
+        "type": "func(string, string) []uint8",
+        "params": [
+          "string",
+          "string"
+        ],
+        "param_names": [
+          "function",
+          "parameter"
+        ],
+        "results": [
+          "[]uint8"
+        ]
+      },
+      {
+        "name": "MonologRCE2",
+        "kind": "func",
+        "type": "func(string, string) []uint8",
+        "params": [
+          "string",
+          "string"
+        ],
+        "param_names": [
+          "function",
+          "parameter"
+        ],
+        "results": [
+          "[]uint8"
+        ]
+      },
+      {
+        "name": "MonologRCE3",
+        "kind": "func",
+        "type": "func(string, string) []uint8",
+        "params": [
+          "string",
+          "string"
+        ],
+        "param_names": [
+          "function",
+          "parameter"
+        ],
+        "results": [
+          "[]uint8"
+        ]
+      },
+      {
+        "name": "MonologRCE4",
+        "kind": "func",
+        "type": "func(string) []uint8",
+        "params": [
+          "string"
+        ],
+        "param_names": [
+          "command"
+        ],
+        "results": [
+          "[]uint8"
+        ]
+      },
+      {
+        "name": "MonologRCE5",
+        "kind": "func",
+        "type": "func(string, string) []uint8",
+        "params": [
+          "string",
+          "string"
+        ],
+        "param_names": [
+          "function",
+          "parameter"
+        ],
+        "results": [
+          "[]uint8"
+        ]
+      },
+      {
+        "name": "MonologRCE6",
+        "kind": "func",
+        "type": "func(string, string) []uint8",
+        "params": [
+          "string",
+          "string"
+        ],
+        "param_names": [
+          "function",
+          "parameter"
+        ],
+        "results": [
+          "[]uint8"
+        ]
+      },
+      {
+        "name": "MonologRCE7",
+        "kind": "func",
+        "type": "func(string, string) []uint8",
+        "params": [
+          "string",
+          "string"
+        ],
+        "param_names": [
+          "function",
+          "parameter"
+        ],
+        "results": [
+          "[]uint8"
+        ]
+      },
+      {
+        "name": "MonologRCE8",
+        "kind": "func",
+        "type": "func(string, string) []uint8",
+        "params": [
+          "string",
+          "string"
+        ],
+        "param_names": [
+          "function",
+          "parameter"
+        ],
+        "results": [
+          "[]uint8"
+        ]
+      },
+      {
+        "name": "MonologRCE9",
+        "kind": "func",
+        "type": "func(string, string) []uint8",
+        "params": [
+          "string",
+          "string"
+        ],
+        "param_names": [
+          "function",
+          "parameter"
+        ],
+        "results": [
+          "[]uint8"
+        ]
+      },
+      {
+        "name": "Null",
+        "kind": "func",
+        "type": "func() php.Node",
+        "results": [
+          "php.Node"
+        ]
+      },
+      {
+        "name": "Object",
+        "kind": "func",
+        "type": "func(string, ...php.Prop) php.Node",
+        "params": [
+          "string",
+          "[]php.Prop"
+        ],
+        "param_names": [
+          "class",
+          "props"
+        ],
+        "results": [
+          "php.Node"
+        ]
+      },
+      {
+        "name": "Private",
+        "kind": "func",
+        "type": "func(string, string) string",
+        "params": [
+          "string",
+          "string"
+        ],
+        "param_names": [
+          "class",
+          "name"
+        ],
+        "results": [
+          "string"
+        ]
+      },
+      {
+        "name": "Protected",
+        "kind": "func",
+        "type": "func(string) string",
+        "params": [
+          "string"
+        ],
+        "param_names": [
+          "name"
+        ],
+        "results": [
+          "string"
+        ]
+      },
+      {
+        "name": "Ref",
+        "kind": "func",
+        "type": "func(int) php.Node",
+        "params": [
+          "int"
+        ],
+        "param_names": [
+          "idx"
+        ],
+        "results": [
+          "php.Node"
+        ]
+      },
+      {
+        "name": "RefBinding",
+        "kind": "func",
+        "type": "func(int) php.Node",
+        "params": [
+          "int"
+        ],
+        "param_names": [
+          "idx"
+        ],
+        "results": [
+          "php.Node"
+        ]
+      },
+      {
+        "name": "Str",
+        "kind": "func",
+        "type": "func(string) php.Node",
+        "params": [
+          "string"
+        ],
+        "param_names": [
+          "s"
+        ],
+        "results": [
+          "php.Node"
+        ]
+      },
+      {
+        "name": "SymfonyRCE1",
+        "kind": "func",
+        "type": "func(string) []uint8",
+        "params": [
+          "string"
+        ],
+        "param_names": [
+          "command"
+        ],
+        "results": [
+          "[]uint8"
+        ]
+      },
+      {
+        "name": "SymfonyRCE10",
+        "kind": "func",
+        "type": "func(string, string) []uint8",
+        "params": [
+          "string",
+          "string"
+        ],
+        "param_names": [
+          "function",
+          "parameter"
+        ],
+        "results": [
+          "[]uint8"
+        ]
+      },
+      {
+        "name": "SymfonyRCE11",
+        "kind": "func",
+        "type": "func(string, string) []uint8",
+        "params": [
+          "string",
+          "string"
+        ],
+        "param_names": [
+          "function",
+          "parameter"
+        ],
+        "results": [
+          "[]uint8"
+        ]
+      },
+      {
+        "name": "SymfonyRCE12",
+        "kind": "func",
+        "type": "func(string, string) []uint8",
+        "params": [
+          "string",
+          "string"
+        ],
+        "param_names": [
+          "function",
+          "parameter"
+        ],
+        "results": [
+          "[]uint8"
+        ]
+      },
+      {
+        "name": "SymfonyRCE13",
+        "kind": "func",
+        "type": "func(string, string) []uint8",
+        "params": [
+          "string",
+          "string"
+        ],
+        "param_names": [
+          "function",
+          "parameter"
+        ],
+        "results": [
+          "[]uint8"
+        ]
+      },
+      {
+        "name": "SymfonyRCE14",
+        "kind": "func",
+        "type": "func(string, string, time.Time) []uint8",
+        "params": [
+          "string",
+          "string",
+          "time.Time"
+        ],
+        "param_names": [
+          "function",
+          "parameter",
+          "when"
+        ],
+        "results": [
+          "[]uint8"
+        ]
+      },
+      {
+        "name": "SymfonyRCE15",
+        "kind": "func",
+        "type": "func(string, string) []uint8",
+        "params": [
+          "string",
+          "string"
+        ],
+        "param_names": [
+          "function",
+          "parameter"
+        ],
+        "results": [
+          "[]uint8"
+        ]
+      },
+      {
+        "name": "SymfonyRCE16",
+        "kind": "func",
+        "type": "func(string, string) []uint8",
+        "params": [
+          "string",
+          "string"
+        ],
+        "param_names": [
+          "function",
+          "parameter"
+        ],
+        "results": [
+          "[]uint8"
+        ]
+      },
+      {
+        "name": "SymfonyRCE2",
+        "kind": "func",
+        "type": "func(string) []uint8",
+        "params": [
+          "string"
+        ],
+        "param_names": [
+          "code"
+        ],
+        "results": [
+          "[]uint8"
+        ]
+      },
+      {
+        "name": "SymfonyRCE3",
+        "kind": "func",
+        "type": "func(string) []uint8",
+        "params": [
+          "string"
+        ],
+        "param_names": [
+          "code"
+        ],
+        "results": [
+          "[]uint8"
+        ]
+      },
+      {
+        "name": "SymfonyRCE4",
+        "kind": "func",
+        "type": "func(string, string) []uint8",
+        "params": [
+          "string",
+          "string"
+        ],
+        "param_names": [
+          "function",
+          "parameter"
+        ],
+        "results": [
+          "[]uint8"
+        ]
+      },
+      {
+        "name": "SymfonyRCE5",
+        "kind": "func",
+        "type": "func(string, string) []uint8",
+        "params": [
+          "string",
+          "string"
+        ],
+        "param_names": [
+          "function",
+          "parameter"
+        ],
+        "results": [
+          "[]uint8"
+        ]
+      },
+      {
+        "name": "SymfonyRCE6",
+        "kind": "func",
+        "type": "func(string) []uint8",
+        "params": [
+          "string"
+        ],
+        "param_names": [
+          "command"
+        ],
+        "results": [
+          "[]uint8"
+        ]
+      },
+      {
+        "name": "SymfonyRCE7",
+        "kind": "func",
+        "type": "func(string, string) []uint8",
+        "params": [
+          "string",
+          "string"
+        ],
+        "param_names": [
+          "function",
+          "parameter"
+        ],
+        "results": [
+          "[]uint8"
+        ]
+      },
+      {
+        "name": "SymfonyRCE8",
+        "kind": "func",
+        "type": "func(string, string) []uint8",
+        "params": [
+          "string",
+          "string"
+        ],
+        "param_names": [
+          "function",
+          "parameter"
+        ],
+        "results": [
+          "[]uint8"
+        ]
+      },
+      {
+        "name": "SymfonyRCE9",
+        "kind": "func",
+        "type": "func(string, string) []uint8",
+        "params": [
+          "string",
+          "string"
+        ],
+        "param_names": [
+          "function",
+          "parameter"
+        ],
+        "results": [
+          "[]uint8"
+        ]
+      },
+      {
+        "name": "WordPressRCE1",
+        "kind": "func",
+        "type": "func(string, string) []uint8",
+        "params": [
+          "string",
+          "string"
+        ],
+        "param_names": [
+          "function",
+          "parameter"
+        ],
+        "results": [
+          "[]uint8"
+        ]
+      },
+      {
+        "name": "WordPressRCE2",
+        "kind": "func",
+        "type": "func(string, string) []uint8",
+        "params": [
+          "string",
+          "string"
+        ],
+        "param_names": [
+          "function",
+          "parameter"
+        ],
+        "results": [
+          "[]uint8"
+        ]
+      }
+    ],
+    "pickle": [
+      {
+        "name": "BinBytes",
+        "kind": "func",
+        "type": "func([]uint8) ([]uint8, bool)",
+        "params": [
+          "[]uint8"
+        ],
+        "param_names": [
+          "b"
+        ],
+        "results": [
+          "[]uint8",
+          "bool"
+        ]
+      },
+      {
+        "name": "BinUnicode",
+        "kind": "func",
+        "type": "func(string) ([]uint8, bool)",
+        "params": [
+          "string"
+        ],
+        "param_names": [
+          "s"
+        ],
+        "results": [
+          "[]uint8",
+          "bool"
+        ]
+      },
+      {
+        "name": "Bool",
+        "kind": "func",
+        "type": "func(bool) pickle.Fragment",
+        "params": [
+          "bool"
+        ],
+        "param_names": [
+          "b"
+        ],
+        "results": [
+          "pickle.Fragment"
+        ]
+      },
+      {
+        "name": "Build",
+        "kind": "func",
+        "type": "func(pickle.Fragment, pickle.Fragment) pickle.Fragment",
+        "params": [
+          "pickle.Fragment",
+          "pickle.Fragment"
+        ],
+        "param_names": [
+          "obj",
+          "state"
+        ],
+        "results": [
+          "pickle.Fragment"
+        ]
+      },
+      {
+        "name": "Call",
+        "kind": "func",
+        "type": "func(string, string, ...pickle.Fragment) pickle.Fragment",
+        "params": [
+          "string",
+          "string",
+          "[]pickle.Fragment"
+        ],
+        "param_names": [
+          "module",
+          "attr",
+          "args"
+        ],
+        "results": [
+          "pickle.Fragment"
+        ]
+      },
+      {
+        "name": "CreateEval",
+        "kind": "func",
+        "type": "func(string) ([]uint8, bool)",
+        "params": [
+          "string"
+        ],
+        "param_names": [
+          "expr"
+        ],
+        "results": [
+          "[]uint8",
+          "bool"
+        ]
+      },
+      {
+        "name": "CreateExec",
+        "kind": "func",
+        "type": "func(string) ([]uint8, bool)",
+        "params": [
+          "string"
+        ],
+        "param_names": [
+          "code"
+        ],
+        "results": [
+          "[]uint8",
+          "bool"
+        ]
+      },
+      {
+        "name": "CreateNTSystem",
+        "kind": "func",
+        "type": "func(string) ([]uint8, bool)",
+        "params": [
+          "string"
+        ],
+        "param_names": [
+          "cmd"
+        ],
+        "results": [
+          "[]uint8",
+          "bool"
+        ]
+      },
+      {
+        "name": "CreateOSSystem",
+        "kind": "func",
+        "type": "func(string) ([]uint8, bool)",
+        "params": [
+          "string"
+        ],
+        "param_names": [
+          "cmd"
+        ],
+        "results": [
+          "[]uint8",
+          "bool"
+        ]
+      },
+      {
+        "name": "CreateSubprocessPopen",
+        "kind": "func",
+        "type": "func([]string) ([]uint8, bool)",
+        "params": [
+          "[]string"
+        ],
+        "param_names": [
+          "argv"
+        ],
+        "results": [
+          "[]uint8",
+          "bool"
+        ]
+      },
+      {
+        "name": "DictOf",
+        "kind": "func",
+        "type": "func(...pickle.DictEntry) pickle.Fragment",
+        "params": [
+          "[]pickle.DictEntry"
+        ],
+        "param_names": [
+          "entries"
+        ],
+        "results": [
+          "pickle.Fragment"
+        ]
+      },
+      {
+        "name": "Disassemble",
+        "kind": "func",
+        "type": "func([]uint8) ([]pickle.Op, error)",
+        "params": [
+          "[]uint8"
+        ],
+        "param_names": [
+          "data"
+        ],
+        "results": [
+          "[]pickle.Op",
+          "error"
+        ]
+      },
+      {
+        "name": "Dump",
+        "kind": "func",
+        "type": "func(pickle.Fragment) []uint8",
+        "params": [
+          "pickle.Fragment"
+        ],
+        "param_names": [
+          "top"
+        ],
+        "results": [
+          "[]uint8"
+        ]
+      },
+      {
+        "name": "Global",
+        "kind": "func",
+        "type": "func(string, string) []uint8",
+        "params": [
+          "string",
+          "string"
+        ],
+        "param_names": [
+          "module",
+          "attr"
+        ],
+        "results": [
+          "[]uint8"
+        ]
+      },
+      {
+        "name": "Int",
+        "kind": "func",
+        "type": "func(int32) pickle.Fragment",
+        "params": [
+          "int32"
+        ],
+        "param_names": [
+          "n"
+        ],
+        "results": [
+          "pickle.Fragment"
+        ]
+      },
+      {
+        "name": "ListOf",
+        "kind": "func",
+        "type": "func(...pickle.Fragment) pickle.Fragment",
+        "params": [
+          "[]pickle.Fragment"
+        ],
+        "param_names": [
+          "elems"
+        ],
+        "results": [
+          "pickle.Fragment"
+        ]
+      },
+      {
+        "name": "Method",
+        "kind": "func",
+        "type": "func(pickle.Fragment, string, ...pickle.Fragment) (pickle.Fragment, bool)",
+        "params": [
+          "pickle.Fragment",
+          "string",
+          "[]pickle.Fragment"
+        ],
+        "param_names": [
+          "obj",
+          "name",
+          "args"
+        ],
+        "results": [
+          "pickle.Fragment",
+          "bool"
+        ]
+      },
+      {
+        "name": "None",
+        "kind": "func",
+        "type": "func() pickle.Fragment",
+        "results": [
+          "pickle.Fragment"
+        ]
+      },
+      {
+        "name": "ShortBinBytes",
+        "kind": "func",
+        "type": "func([]uint8) ([]uint8, bool)",
+        "params": [
+          "[]uint8"
+        ],
+        "param_names": [
+          "b"
+        ],
+        "results": [
+          "[]uint8",
+          "bool"
+        ]
+      },
+      {
+        "name": "ShortBinUnicode",
+        "kind": "func",
+        "type": "func(string) ([]uint8, bool)",
+        "params": [
+          "string"
+        ],
+        "param_names": [
+          "s"
+        ],
+        "results": [
+          "[]uint8",
+          "bool"
+        ]
+      },
+      {
+        "name": "Str",
+        "kind": "func",
+        "type": "func(string) (pickle.Fragment, bool)",
+        "params": [
+          "string"
+        ],
+        "param_names": [
+          "s"
+        ],
+        "results": [
+          "pickle.Fragment",
+          "bool"
+        ]
+      },
+      {
+        "name": "TupleOf",
+        "kind": "func",
+        "type": "func(...pickle.Fragment) pickle.Fragment",
+        "params": [
+          "[]pickle.Fragment"
+        ],
+        "param_names": [
+          "elems"
+        ],
+        "results": [
+          "pickle.Fragment"
+        ]
+      }
+    ]
+  }
+}

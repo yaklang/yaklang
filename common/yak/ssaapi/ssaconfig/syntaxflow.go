@@ -160,6 +160,13 @@ func (c *Config) GetScanMemory() bool {
 	return c.SyntaxFlow.Memory
 }
 
+// HasScanConcurrency reports whether scan concurrency was set explicitly.
+// GetScanConcurrency falls back to DefaultCPUConcurrency, so a nonzero value
+// alone cannot distinguish a caller's choice from that default.
+func (c *Config) HasScanConcurrency() bool {
+	return c != nil && c.SyntaxFlowScan != nil && c.SyntaxFlowScan.Concurrency > 0
+}
+
 func (c *Config) GetScanConcurrency() uint32 {
 	if c == nil || c.SyntaxFlowScan == nil || c.SyntaxFlowScan.Concurrency == 0 {
 		return uint32(DefaultCPUConcurrency())

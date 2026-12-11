@@ -12,7 +12,7 @@ func TestHeuristicNamer(t *testing.T) {
 	if err := (HeuristicNamer{}).Name(context.Background(), structs); err != nil {
 		t.Fatal(err)
 	}
-	if structs[0].Name != "struct_1" || structs[0].Fields[1].Name != "field_8" {
+	if structs[0].Name != "recovered_0x0" || structs[0].Fields[1].Name != "field_0x8_v" {
 		t.Fatalf("names = %q %q", structs[0].Name, structs[0].Fields[1].Name)
 	}
 }
@@ -122,7 +122,7 @@ func TestRenderCExactUnionMembers(t *testing.T) {
 	if !strings.Contains(source, "uint8_t raw_0[8]; /* union: 0:int32_t, 0:int64_t */") {
 		t.Fatalf("exact union comment missing:\n%s", source)
 	}
-	if !strings.Contains(source, "int32_t field_16;") {
+	if !strings.Contains(source, "int32_t field_0x10_i32;") {
 		t.Fatalf("field after union missing:\n%s", source)
 	}
 }
@@ -146,9 +146,9 @@ func TestUnnamedFieldsKeepLayout(t *testing.T) {
 		offset int64
 		size   int64
 	}{
-		{"field_0", 0, 4},
-		{"field_4", 4, 8},
-		{"field_16", 16, 4},
+		{"field_0x0_i32", 0, 4},
+		{"field_0x4_i64", 4, 8},
+		{"field_0x10_i32", 16, 4},
 	} {
 		field := structs[0].Fields[index]
 		if field.Name != want.name || field.Offset != want.offset || field.Size != want.size {
@@ -157,10 +157,10 @@ func TestUnnamedFieldsKeepLayout(t *testing.T) {
 	}
 	source := RenderC(structs)
 	for _, want := range []string{
-		"int32_t field_0;",
-		"int64_t field_4;",
+		"int32_t field_0x0_i32;",
+		"int64_t field_0x4_i64;",
 		"uint8_t pad_12[4];",
-		"int32_t field_16;",
+		"int32_t field_0x10_i32;",
 	} {
 		if !strings.Contains(source, want) {
 			t.Fatalf("unnamed layout lacks %q:\n%s", want, source)

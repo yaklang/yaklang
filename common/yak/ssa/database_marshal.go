@@ -140,15 +140,28 @@ func marshalExtraInformation(raw Instruction) map[string]any {
 		params["block_preds"] = fetchIds(ret.Preds)
 		params["block_succs"] = fetchIds(ret.Succs)
 		params["block_can_be_reached"] = ret.canBeReached
+		// The compile may still update these three fields from another
+		// goroutine while the block is written. Copy them under the block's
+		// condition lock: SetConditionFromValue/SetConditionInstID take the
+		// same shard, and json.Marshal later runs on the copy, not on the
+		// live map.
+		ret.conditionMu.Lock()
 		if ret.ConditionInst > 0 {
 			params["block_condition_inst"] = ret.ConditionInst
 		}
 		if len(ret.ConditionValues) > 0 {
-			params["block_condition_values"] = fetchIds(ret.ConditionValues)
+			values := make([]int64, len(ret.ConditionValues))
+			copy(values, ret.ConditionValues)
+			params["block_condition_values"] = fetchIds(values)
 		}
 		if len(ret.ConditionMeta) > 0 {
-			params["block_condition_meta"] = ret.ConditionMeta
+			meta := make(map[string]any, len(ret.ConditionMeta))
+			for k, v := range ret.ConditionMeta {
+				meta[k] = v
+			}
+			params["block_condition_meta"] = meta
 		}
+		ret.conditionMu.Unlock()
 		if ret.Condition > 0 {
 			if ret.Condition > 0 {
 				params["block_condition"] = ret.Condition
@@ -532,13 +545,11 @@ func unmarshalExtraInformation(cache *ProgramCache, inst Instruction, ir *ssadb.
 			ret.FreeValues = make(map[*Variable]int64)
 		}
 		progName := ""
-		var prog *Program
 		if cache != nil && cache.program != nil {
-			prog = cache.program
-			progName = prog.GetProgramName()
+			progName = cache.program.GetProgramName()
 		}
 		for k, v := range free_values {
-			variable := getVariableFromDBIn(prog.databaseDB(), v, k, progName)
+			variable := newDatabaseVariable(cache, v, k, progName)
 			RestoreVariableFinish(variable)
 			ret.FreeValues[variable] = v
 		}

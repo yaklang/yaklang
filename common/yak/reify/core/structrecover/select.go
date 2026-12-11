@@ -20,18 +20,77 @@ type HeuristicNamer struct{}
 
 // Name implements Namer.
 func (HeuristicNamer) Name(_ context.Context, structs []*Struct) error {
-	for index, candidate := range structs {
+	used := make(map[string]bool, len(structs))
+	for _, candidate := range structs {
 		if candidate.Name == "" {
-			candidate.Name = fmt.Sprintf("struct_%d", index+1)
-		}
-		for fieldIndex := range candidate.Fields {
-			field := &candidate.Fields[fieldIndex]
-			if field.Name == "" {
-				field.Name = fmt.Sprintf("field_%d", field.Offset)
+			base := fmt.Sprintf("recovered_0x%x", candidate.Size)
+			name := base
+			for suffix := 2; used[name]; suffix++ {
+				name = fmt.Sprintf("%s_%d", base, suffix)
 			}
+			used[name] = true
+			candidate.Name = name
+		} else {
+			used[candidate.Name] = true
 		}
+		nameHeuristicFields(candidate)
 	}
 	return nil
+}
+
+func nameHeuristicFields(candidate *Struct) {
+	if candidate == nil {
+		return
+	}
+	for fieldIndex := range candidate.Fields {
+		field := &candidate.Fields[fieldIndex]
+		if field.Name == "" {
+			field.Name = fmt.Sprintf("field_0x%x_%s", field.Offset, heuristicFieldSuffix(field))
+		}
+		nameHeuristicFields(field.Nested)
+	}
+	for fieldIndex := range candidate.UnionMembers {
+		field := &candidate.UnionMembers[fieldIndex]
+		if field.Name == "" {
+			field.Name = fmt.Sprintf("field_0x%x_%s", field.Offset, heuristicFieldSuffix(field))
+		}
+		nameHeuristicFields(field.Nested)
+	}
+}
+
+// heuristicFieldSuffix encodes the storage class in a generated field name.
+// It uses the same vocabulary as the pseudo-C renderer: u32, i64, ptr,
+// char_ptr, arr, sub, f32 or v.
+func heuristicFieldSuffix(field *Field) string {
+	if field == nil {
+		return "v"
+	}
+	bits := field.Size * 8
+	switch field.Kind {
+	case KindPointer:
+		if field.CharPointer {
+			return "char_ptr"
+		}
+		return "ptr"
+	case KindArray:
+		if field.Char {
+			return "char"
+		}
+		return "arr"
+	case KindStruct:
+		return "sub"
+	case KindFloat:
+		if bits > 0 {
+			return fmt.Sprintf("f%d", bits)
+		}
+		return "float"
+	case KindUInt:
+		return fmt.Sprintf("u%d", bits)
+	case KindInt:
+		return fmt.Sprintf("i%d", bits)
+	default:
+		return "v"
+	}
 }
 
 // ChatFunc sends a prompt and returns the model answer.

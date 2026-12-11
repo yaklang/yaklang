@@ -22,6 +22,11 @@ const (
 // Symbol source values record which structure supplied a name. An empty source
 // means the container's own symbol table.
 const (
+	SourceSymtab       = "symtab"
+	SourceDynsym       = "dynsym"
+	SourceRelocation   = "relocation"
+	SourcePLT          = "plt"
+	SourceDebuglink    = "debuglink"
 	SourcePCLNTab      = "pclntab"
 	SourceRustDemangle = "rust-demangle"
 )
@@ -70,10 +75,25 @@ type Symbol struct {
 	Size       uint64     `json:"size,omitempty"`
 	Kind       SymbolKind `json:"kind"`
 	Imported   bool       `json:"imported,omitempty"`
+	Dynamic    bool       `json:"dynamic,omitempty"`
 	Library    string     `json:"library,omitempty"`
 	Source     string     `json:"source,omitempty"`
 	Convention Convention `json:"convention,omitempty"`
 	Identity   *Identity  `json:"identity,omitempty"`
+}
+
+// DemangledName returns the readable form of an encoded C++ symbol. ok is
+// false when the name is not an Itanium-encoded C++ name or demangling leaves
+// it unchanged, so a caller can keep the original as the display name.
+func DemangledName(name string) (string, bool) {
+	if name == "" || !cpp.Encoded(name) {
+		return "", false
+	}
+	text := cpp.Demangle(name)
+	if text == "" || text == name {
+		return "", false
+	}
+	return text, true
 }
 
 // At returns the symbol at address. An exact address match wins; a symbol with

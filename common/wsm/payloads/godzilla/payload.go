@@ -7,7 +7,7 @@ import (
 	"github.com/yaklang/yaklang/common/wsm/payloads"
 )
 
-// hexPayload 从统一的 payloads.tar.gz 中还原 payload 并转换为 hex。
+// hexPayload 从统一的 payloads.xor 中还原 payload 并转换为 hex。
 func hexPayload(name string) string {
 	data, err := payloads.ReadGodzillaPayload(name)
 	if err != nil {

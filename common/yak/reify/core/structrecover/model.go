@@ -92,15 +92,19 @@ func (f Field) End() int64 {
 
 // Struct is one recovered aggregate layout.
 type Struct struct {
-	Name       string  `json:"name,omitempty"`
-	Size       int64   `json:"size"`
-	Fields     []Field `json:"fields"`
-	Members    []int64 `json:"members,omitempty"`
-	Hits       int     `json:"hits"`
-	Conflicts  int     `json:"conflicts,omitempty"`
-	Score      float64 `json:"score"`
-	Confidence float64 `json:"confidence"`
-	Union      bool    `json:"union,omitempty"`
+	Name    string  `json:"name,omitempty"`
+	Size    int64   `json:"size"`
+	Fields  []Field `json:"fields"`
+	Members []int64 `json:"members,omitempty"`
+	// Functions lists the recovered function names whose accesses produced this
+	// layout. Members are internal SSA ids; this is the reverse lookup a caller
+	// can act on.
+	Functions  []string `json:"functions,omitempty"`
+	Hits       int      `json:"hits"`
+	Conflicts  int      `json:"conflicts,omitempty"`
+	Score      float64  `json:"score"`
+	Confidence float64  `json:"confidence"`
+	Union      bool     `json:"union,omitempty"`
 	// UnionMembers keeps the narrower or differently typed accesses that
 	// conflict at one offset. Fields holds the widest span.
 	UnionMembers []Field `json:"union_members,omitempty"`

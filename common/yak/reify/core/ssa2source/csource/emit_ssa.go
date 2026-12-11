@@ -3,27 +3,83 @@ package csource
 import (
 	"context"
 	"fmt"
+	"hash/fnv"
 	"math/big"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 
 	"github.com/yaklang/yaklang/common/yak/reify/core"
 	"github.com/yaklang/yaklang/common/yak/reify/core/ssamachine"
+	"github.com/yaklang/yaklang/common/yak/reify/loader/language/cpp"
 	"github.com/yaklang/yaklang/common/yak/ssa"
 	"github.com/yaklang/yaklang/common/yak/ssa/ssadb"
 )
+
+// RenderOptions controls data-section handling.
+type RenderOptions struct {
+	// ExternalData writes an extern declaration instead of a byte array. The
+	// bytes are returned in RenderedSource.Data so the caller can save them.
+	ExternalData bool
+	// CodeOnly replaces every data initializer with a one-line note. The code
+	// stays complete; the bytes are not rendered.
+	CodeOnly bool
+	// InlineDataLimit switches the unit to external data when the combined
+	// initializer payload exceeds this many bytes. Zero keeps explicit modes.
+	InlineDataLimit uint64
+	// LineAddresses appends the first machine address of each emitted line as a
+	// C comment. It is off by default so the source stays compilable and stable.
+	LineAddresses bool
+	// NoExterns omits the fixed include/extern prelude. A caller that reads one
+	// function body does not need forty repeated lines of it.
+	NoExterns bool
+}
+
+// DataBlobOutput is one data section the rendered source refers to.
+type DataBlobOutput struct {
+	Name    string
+	Base    uint64
+	Size    uint64
+	Section string
+	Bytes   []byte
+}
+
+// RenderedSource is one source render plus the data blobs it externalized.
+// Partial reports that a value could not be resolved exactly, such as a member
+// chain that closes into a cycle; Diagnostics names each such place.
+type RenderedSource struct {
+	Text        string
+	Data        []DataBlobOutput
+	Diagnostics []core.Diagnostic
+	Partial     bool
+	// SourceMap maps every rendered line to the LowIR instructions that
+	// produced it.
+	SourceMap []core.SourceMapLine
+}
 
 // RenderSSA renders a YakSSA program as a compilable C translation unit. The
 // SSA carries the values and control flow; machine carries the memory effects
 // and frame layout the conversion folded away. Debug information supplies
 // structure layouts, local names and function signatures.
 func RenderSSA(ctx context.Context, program *ssa.Program, artifact *core.Artifact, machine *ssamachine.Machine) (string, error) {
+	rendered, err := RenderSSAWithOptions(ctx, program, artifact, machine, RenderOptions{})
+	if err != nil {
+		return "", err
+	}
+	return rendered.Text, nil
+}
+
+// RenderSSAWithOptions is RenderSSA with explicit data handling.
+func RenderSSAWithOptions(ctx context.Context, program *ssa.Program, artifact *core.Artifact, machine *ssamachine.Machine, options RenderOptions) (*RenderedSource, error) {
 	if program == nil {
-		return "", fmt.Errorf("csource: nil SSA program")
+		return nil, fmt.Errorf("csource: nil SSA program")
 	}
 	if machine == nil {
-		return "", fmt.Errorf("csource: nil machine model")
+		return nil, fmt.Errorf("csource: nil machine model")
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	ir := syntheticIR(machine)
 	p := newPlatform(artifact, ir)
@@ -35,9 +91,11 @@ func RenderSSA(ctx context.Context, program *ssa.Program, artifact *core.Artifac
 		machine:  machine,
 		p:        p,
 		model:    model,
-		data:     newSSAData(artifact),
+		data:     newSSAData(artifact, options.ExternalData && !options.CodeOnly),
 		names:    make(map[string]int),
 	}
+	e.data.codeOnly = options.CodeOnly
+	e.noExterns = options.NoExterns
 	e.functions = e.selectFunctions()
 	e.selected = make(map[string]bool, len(e.functions))
 	e.functionByName = make(map[string]*ssa.Function, len(e.functions))
@@ -45,16 +103,45 @@ func RenderSSA(ctx context.Context, program *ssa.Program, artifact *core.Artifac
 		e.selected[function.GetName()] = true
 		e.functionByName[function.GetName()] = function
 	}
+	e.assignCNames()
+	e.collectCallSignatures()
 	e.collectData()
+	// Decide after coalescing, before emitting any initializer text. A BSS
+	// declaration has no byte rows and does not consume the inline budget.
+	if limit := options.InlineDataLimit; limit > 0 && !e.data.external && !e.data.codeOnly {
+		if size := e.data.initializerBytes(); size > limit {
+			e.data.external = true
+			message := fmt.Sprintf("%d initializer bytes exceed the %d-byte inline limit; using external data. To save the blobs, use --data external --save PATH.", size, limit)
+			e.diags = append(e.diags, core.Diagnostic{Code: "source-data-external", Message: message})
+			fmt.Fprintf(&e.out, "/* reify: %s */\n", message)
+		}
+	}
 	e.header()
 	for _, function := range e.functions {
 		if err := ctx.Err(); err != nil {
-			return "", err
+			return nil, err
 		}
 		e.function(function)
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 	}
 	e.wrapper()
-	return e.out.String(), nil
+	text := e.out.String()
+	sourceMap := buildSourceMap(text, e.sourceRanges)
+	text, sourceMap = annotateIntegerSemantics(text, sourceMap, e.data.blobs, e.artifact)
+	if options.LineAddresses {
+		text, sourceMap = annotateSourceLineAddresses(text, sourceMap)
+	}
+	rendered := &RenderedSource{Text: text, Diagnostics: e.diags, Partial: e.partial, SourceMap: sourceMap}
+	if e.data.external {
+		for _, blob := range e.data.blobs {
+			rendered.Data = append(rendered.Data, DataBlobOutput{
+				Name: blob.name, Base: blob.base, Size: blob.size, Section: blob.section, Bytes: blob.bytes,
+			})
+		}
+	}
+	return rendered, nil
 }
 
 func syntheticIR(machine *ssamachine.Machine) *core.LowIR {
@@ -71,19 +158,31 @@ func syntheticIR(machine *ssamachine.Machine) *core.LowIR {
 }
 
 type ssaEmitter struct {
-	ctx      context.Context
-	program  *ssa.Program
-	artifact *core.Artifact
-	machine  *ssamachine.Machine
-	p        *platform
-	model    *Model
-	data     *ssaData
-	out      strings.Builder
-	diags    []core.Diagnostic
+	ctx             context.Context
+	program         *ssa.Program
+	artifact        *core.Artifact
+	machine         *ssamachine.Machine
+	p               *platform
+	model           *Model
+	data            *ssaData
+	out             strings.Builder
+	diags           []core.Diagnostic
+	lineNotes       []string
+	importNames     map[uint64]string
+	importKinds     map[string]string
+	declaredExterns map[string]bool
 
 	functions      []*ssa.Function
 	selected       map[string]bool
 	functionByName map[string]*ssa.Function
+	cNames         map[string]string
+	recoveredCache map[recoveredLookup]int64
+	activePhi      map[int64]bool
+	callParams     map[string][]*Local
+
+	partial     bool
+	noExterns   bool
+	memberDiags map[string]bool
 
 	fn            *ssa.Function
 	dfn           *Function
@@ -102,9 +201,20 @@ type ssaEmitter struct {
 	pointerAlias  map[int64]*ssaLocal
 	effects       map[int64][]*ssamachine.Effect
 	startEffect   []*ssamachine.Effect
+	startEmitted  bool
 	blocks        map[int64]*ssa.BasicBlock
 	predIndex     map[int64]map[int64]int
 	names         map[string]int
+
+	sourceRanges []sourceRange
+}
+
+// sourceRange records the output bytes one SSA instruction wrote. The range is
+// resolved to line numbers after the whole program has been rendered.
+type sourceRange struct {
+	start  int
+	end    int
+	origin core.InstructionLocation
 }
 
 // ssaLocal is a DWARF local resolved to the entry-stack-pointer offset.
@@ -238,10 +348,15 @@ func (e *ssaEmitter) collectData() {
 			collect(effect.Value)
 		}
 	}
+	e.data.coalesce()
 }
 
 func (e *ssaEmitter) header() {
 	e.out.WriteString("/* Generated by reify from LowIR SSA. */\n")
+	if e.noExterns {
+		e.emitDataDeclarations()
+		return
+	}
 	e.out.WriteString("#include <stdalign.h>\n")
 	e.out.WriteString("#include <stdbool.h>\n")
 	e.out.WriteString("#include <stddef.h>\n")
@@ -277,7 +392,18 @@ func (e *ssaEmitter) header() {
 	e.out.WriteString("long labs(long);\n")
 	e.out.WriteString("long long llabs(long long);\n")
 	e.out.WriteString("#include <string.h>\n")
-	e.out.WriteString("extern void __stack_chk_fail(void);\n\n")
+	e.out.WriteString("extern void __stack_chk_fail(void);\n")
+	// Segment-relative accesses read a thread or processor base this
+	// translation unit does not own. The arrays keep the displacement
+	// visible as an offset from a named base instead of an absolute address.
+	e.out.WriteString("static uint8_t __reify_tls[65536] __attribute__((unused));\n")
+	e.out.WriteString("static uint8_t __reify_gs[65536] __attribute__((unused));\n\n")
+	e.emitDataDeclarations()
+}
+
+// emitDataDeclarations renders the structures and initializers the functions
+// refer to, without the fixed prelude.
+func (e *ssaEmitter) emitDataDeclarations() {
 	for _, name := range e.model.Order {
 		e.structDef(e.model.Structs[name])
 	}
@@ -286,6 +412,7 @@ func (e *ssaEmitter) header() {
 	}
 	for _, function := range e.functions {
 		ret, params, name := e.signature(function)
+		fmt.Fprintf(&e.out, "/* ABI %s */\n", e.abiComment(ret, params))
 		fmt.Fprintf(&e.out, "static %s %s(%s);\n", CTypeName(ret), name, e.paramDecls(params))
 	}
 	e.externPrototypes()
@@ -308,7 +435,7 @@ func (e *ssaEmitter) structDef(def *StructDef) {
 		}
 		name := field.Name
 		if name == "" {
-			name = fmt.Sprintf("field_%d", index)
+			name = fmt.Sprintf("field_0x%x_%s", field.Offset, fieldTypeSuffix(field.Type))
 		}
 		fmt.Fprintf(&e.out, "    %s;\n", Declare(field.Type, name))
 		if field.Offset >= cursor {
@@ -321,8 +448,41 @@ func (e *ssaEmitter) structDef(def *StructDef) {
 	fmt.Fprintf(&e.out, "};\n\n")
 }
 
+// abiComment names the calling convention, each argument's register or stack
+// slot and width, and the return register. The analyses need the register map
+// to tell a call with rcx/rdx/r8 from a no-argument call.
+func (e *ssaEmitter) abiComment(ret *CType, params []*Local) string {
+	arguments := make([]string, 0, len(params))
+	stack := e.p.pointerSize
+	for index, param := range params {
+		kind := fieldTypeSuffix(param.Type)
+		if index < len(e.p.arguments) {
+			arguments = append(arguments, fmt.Sprintf("%s(%s)", e.p.arguments[index], kind))
+			continue
+		}
+		arguments = append(arguments, fmt.Sprintf("stack+0x%x(%s)", stack, kind))
+		size := param.Type.SizeBytes()
+		if size < e.p.pointerSize {
+			size = e.p.pointerSize
+		}
+		stack += size
+	}
+	if len(arguments) == 0 {
+		arguments = []string{"none"}
+	}
+	register, kind := "none", "void"
+	if ret != nil && ret.Kind != TypeVoid {
+		register = e.p.returnRegister
+		if register == "" {
+			register = "ret"
+		}
+		kind = fieldTypeSuffix(ret)
+	}
+	return fmt.Sprintf("%s: args %s; return %s(%s)", e.p.abiLabel(), strings.Join(arguments, ", "), register, kind)
+}
+
 func (e *ssaEmitter) signature(function *ssa.Function) (*CType, []*Local, string) {
-	name := "reify_" + sanitize(function.GetName())
+	name := e.cFunctionName(function.GetName())
 	description := e.modelFunction(function.GetName())
 	goABI := e.artifact != nil && e.artifact.Language != nil && e.artifact.Language.Language == core.LanguageGo
 	if description == nil || !e.model.HasDWARF || goABI {
@@ -342,7 +502,11 @@ func (e *ssaEmitter) signature(function *ssa.Function) (*CType, []*Local, string
 }
 
 func (e *ssaEmitter) ssaParams(function *ssa.Function) []*Local {
-	params := make([]*Local, 0, len(function.Params))
+	type keptParam struct {
+		local *Local
+		value ssa.Value
+	}
+	kept := make([]keptParam, 0, len(function.Params))
 	for _, id := range function.Params {
 		value, ok := function.GetValueById(id)
 		if !ok || value == nil {
@@ -355,9 +519,96 @@ func (e *ssaEmitter) ssaParams(function *ssa.Function) []*Local {
 		if recovered := e.model.Recovered[value.GetId()]; recovered != nil {
 			typ = recovered
 		}
-		params = append(params, &Local{Name: fmt.Sprintf("p%d", len(params)), Type: typ})
+		kept = append(kept, keptParam{
+			local: &Local{Name: fmt.Sprintf("p%d", len(kept)), Type: typ},
+			value: value,
+		})
+	}
+	// The LowIR materialises the full integer argument register file even
+	// when the function never reads the tail. Those parameters are invisible
+	// to the body and only make the prototype look like a six-argument
+	// function. Keep every parameter that has a user, plus any gap before a
+	// used one; do not shift later argument registers. A parameter with a
+	// concrete type stays even when the SSA value has no direct user: at -O0
+	// the body reads its stack slot, and only the unknown (any) tail is
+	// padding.
+	if !strings.Contains(function.GetVerboseName(), "boundary: plt") && !functionIsVariadic(function) {
+		used := make([]int, len(kept))
+		for index := range kept {
+			if !parameterIsUnused(kept[index].value) {
+				used[index] = 1
+			}
+		}
+		kept = kept[:trimTrailingUnusedParams(used)]
+	}
+	params := make([]*Local, 0, len(kept))
+	for _, param := range kept {
+		param.local.Name = fmt.Sprintf("p%d", len(params))
+		params = append(params, param.local)
 	}
 	return params
+}
+
+// parameterIsUnused reports whether the parameter is an argument-register
+// placeholder. A user only counts when it is not a phi that feeds no real
+// instruction: the register file creates phi chains that read an otherwise
+// dead tail argument.
+func parameterIsUnused(value ssa.Value) bool {
+	if value == nil {
+		return true
+	}
+	if valueHasLiveUse(value, map[int64]bool{}, 0) {
+		return false
+	}
+	// Without a live use, a concrete type could still mean the body reads the
+	// value through its stack slot, so keep it.
+	typ := value.GetType()
+	return typ == nil || typ.GetTypeKind() == ssa.AnyTypeKind
+}
+
+// valueHasLiveUse reports whether any user outside a phi chain reads value.
+// visited stops a phi cycle from being followed forever; a cycle alone is not
+// a use.
+func valueHasLiveUse(value ssa.Value, visited map[int64]bool, depth int) bool {
+	if value == nil || depth > 12 {
+		return depth > 12
+	}
+	id := value.GetId()
+	if visited[id] {
+		return false
+	}
+	visited[id] = true
+	for _, user := range value.GetUsers() {
+		if phi, ok := user.(*ssa.Phi); ok {
+			if valueHasLiveUse(phi, visited, depth+1) {
+				return true
+			}
+			continue
+		}
+		return true
+	}
+	return false
+}
+
+// trimTrailingUnusedParams returns the length of the prefix that ends at the
+// last used parameter. Interior unused parameters stay in place because they
+// still occupy their argument register.
+func trimTrailingUnusedParams(users []int) int {
+	count := len(users)
+	for count > 0 && users[count-1] == 0 {
+		count--
+	}
+	return count
+}
+
+func functionIsVariadic(function *ssa.Function) bool {
+	if function == nil {
+		return false
+	}
+	if typ, ok := function.GetType().(*ssa.FunctionType); ok && typ != nil {
+		return typ.IsVariadic
+	}
+	return false
 }
 
 func (e *ssaEmitter) ssaReturnType(function *ssa.Function) *CType {
@@ -424,8 +675,172 @@ func (e *ssaEmitter) modelExtern(name string) *Function {
 	return nil
 }
 
+// emittedName maps a symbol name to the identifier the generated C uses. Only
+// PE and COFF prefix a C symbol with an underscore; an ELF name such as _Znwm
+// or _start is the real symbol, so stripping the prefix would call a different
+// function and break demangling.
+func (e *ssaEmitter) emittedName(name string) string {
+	display := name
+	if e.artifact != nil && (e.artifact.Format == core.FormatPE || e.artifact.Format == core.FormatCOFF) {
+		display = debugName(name)
+	}
+	if !validIdentifier(display) {
+		// A PE import may be an MSVC decorated name such as
+		// ?SetPrintStackTrace@base@v8@@YAXP6AXXZ@Z. It is not a C identifier;
+		// the import comment keeps the original spelling.
+		display = sanitize(display)
+	}
+	return display
+}
+
+// assignCNames gives every selected function one stable C spelling. The
+// mangled name is demangled once, so a C++ method reads as its source name
+// instead of reify__ZN...; a collision gets a short name hash.
+func (e *ssaEmitter) assignCNames() {
+	e.cNames = make(map[string]string, len(e.functions))
+	used := make(map[string]bool, len(e.functions))
+	for _, function := range e.functions {
+		if function == nil {
+			continue
+		}
+		name := function.GetName()
+		cname := cFunctionName(name)
+		if used[cname] {
+			hash := fnv.New32a()
+			_, _ = hash.Write([]byte(name))
+			cname = fmt.Sprintf("%s_%08x", cname, hash.Sum32())
+		}
+		for used[cname] {
+			cname += "_"
+		}
+		used[cname] = true
+		e.cNames[name] = cname
+	}
+}
+
+// cFunctionName spells a function as a C identifier. It demangles when the
+// name is an Itanium encoding, then sanitizes punctuation that C rejects.
+func cFunctionName(name string) string {
+	display := name
+	demangled := false
+	if decoded := cpp.Demangle(name); decoded != "" && decoded != name {
+		// Demangling spells scope separators as ::, and sanitize turns each
+		// colon into an underscore. Collapsing the run keeps the identifier
+		// out of the double-underscore namespace C reserves.
+		display = strings.ReplaceAll(decoded, "::", "_")
+		demangled = true
+	}
+	result := "reify_" + sanitize(display)
+	if demangled {
+		for strings.Contains(result, "__") {
+			result = strings.ReplaceAll(result, "__", "_")
+		}
+	}
+	return result
+}
+
+// cFunctionName returns the name the emitter assigned to a selected function.
+// A function outside the selection falls back to the same spelling rule, so a
+// call and its declaration cannot disagree.
+func (e *ssaEmitter) cFunctionName(name string) string {
+	if cname := e.cNames[name]; cname != "" {
+		return cname
+	}
+	return cFunctionName(name)
+}
+
+// collectCallSignatures records the argument count and types of every call to
+// a callee whose body the renderer does not select. The call site is the only
+// evidence left for that prototype; without it a helper is declared as an
+// empty uint64_t f(), which hides the values the caller passes.
+func (e *ssaEmitter) collectCallSignatures() {
+	e.callParams = make(map[string][]*Local)
+	e.program.Funcs.ForEach(func(_ string, function *ssa.Function) bool {
+		if function == nil || function.IsExtern() {
+			return true
+		}
+		for _, blockID := range function.Blocks {
+			block, ok := function.GetBasicBlockByID(blockID)
+			if !ok || block == nil {
+				continue
+			}
+			for _, id := range block.Insts {
+				value, ok := function.GetValueById(id)
+				if !ok || value == nil {
+					continue
+				}
+				call, ok := ssa.ToCall(value)
+				if !ok || call == nil || strings.Contains(call.GetVerboseName(), "variadic") {
+					continue
+				}
+				callee, ok := call.GetValueById(call.Method)
+				if !ok || callee == nil {
+					continue
+				}
+				name := callee.GetName()
+				if name == "" || e.selected[name] || e.knownExtern(name) {
+					continue
+				}
+				params := make([]*Local, 0, len(call.Args))
+				for _, argID := range call.Args {
+					arg, ok := call.GetValueById(argID)
+					if !ok || arg == nil {
+						continue
+					}
+					typ := e.cType(arg.GetType())
+					if typ == nil {
+						typ = unsignedType(8)
+					}
+					if typ.Kind == TypeArray {
+						typ = &CType{Kind: TypePointer, Elem: typ.Elem, Size: e.p.pointerSize}
+					}
+					params = append(params, &Local{Name: fmt.Sprintf("p%d", len(params)), Type: typ})
+				}
+				if existing, ok := e.callParams[name]; ok {
+					e.callParams[name] = mergeCallParams(existing, params)
+				} else {
+					e.callParams[name] = params
+				}
+			}
+		}
+		return true
+	})
+}
+
+// mergeCallParams joins two observations of one callee prototype. A differing
+// type at a position becomes an integer placeholder; the call site still casts
+// its argument, so the declaration stays valid C.
+func mergeCallParams(left, right []*Local) []*Local {
+	count := len(left)
+	if len(right) > count {
+		count = len(right)
+	}
+	result := make([]*Local, count)
+	for index := 0; index < count; index++ {
+		switch {
+		case index >= len(left):
+			result[index] = right[index]
+		case index >= len(right):
+			result[index] = left[index]
+		case CTypeName(left[index].Type) == CTypeName(right[index].Type):
+			result[index] = left[index]
+		default:
+			result[index] = &Local{Name: fmt.Sprintf("p%d", index), Type: unsignedType(8)}
+		}
+	}
+	return result
+}
+
 func (e *ssaEmitter) externPrototypes() {
 	seen := make(map[string]bool)
+	defer func() { e.declaredExterns = seen }()
+	for _, name := range e.importedSlotNames() {
+		if name == "" || seen[name] || e.selected[name] {
+			continue
+		}
+		seen[name] = true
+		fmt.Fprintf(&e.out, "uint64_t %s();\n", name)
+	}
 	e.program.Funcs.ForEach(func(_ string, function *ssa.Function) bool {
 		if function == nil {
 			return true
@@ -448,7 +863,7 @@ func (e *ssaEmitter) externPrototypes() {
 				if !ok || callee == nil {
 					continue
 				}
-				name := debugName(callee.GetName())
+				name := e.emittedName(callee.GetName())
 				if name == "" || seen[name] || headerExterns[name] || e.selected[name] {
 					continue
 				}
@@ -459,6 +874,14 @@ func (e *ssaEmitter) externPrototypes() {
 					continue
 				}
 				seen[name] = true
+				if params, ok := e.callParams[callee.GetName()]; ok {
+					decls := e.paramDecls(params)
+					if decls == "" {
+						decls = "void"
+					}
+					fmt.Fprintf(&e.out, "uint64_t %s(%s);\n", name, decls)
+					continue
+				}
 				fmt.Fprintf(&e.out, "uint64_t %s();\n", name)
 			}
 		}
@@ -484,6 +907,8 @@ func (e *ssaEmitter) wrapper() {
 
 func (e *ssaEmitter) function(function *ssa.Function) {
 	e.fn = function
+	e.recoveredCache = nil
+	e.activePhi = nil
 	e.dfn = e.modelFunction(function.GetName())
 	e.frame = e.machine.Frames[function]
 	e.frameID++
@@ -498,6 +923,7 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 	e.names = make(map[string]int)
 	e.effects = make(map[int64][]*ssamachine.Effect)
 	e.startEffect = nil
+	e.startEmitted = false
 	e.blocks = make(map[int64]*ssa.BasicBlock)
 	e.predIndex = make(map[int64]map[int64]int)
 	e.locals = nil
@@ -511,6 +937,7 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 	e.collectValues()
 	e.frameSize = e.frameBytes()
 
+	fmt.Fprintf(&e.out, "/* ABI %s */\n", e.abiComment(ret, params))
 	fmt.Fprintf(&e.out, "static %s %s(%s) {\n", CTypeName(ret), name, e.paramDecls(params))
 	if e.frameSize > 0 {
 		fmt.Fprintf(&e.out, "    uint8_t __reify_frame_%d[%d] = {0};\n", e.frameID, e.frameSize)
@@ -522,6 +949,7 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 		}
 		fmt.Fprintf(&e.out, "    %s = {0};\n", Declare(local.Local.Type, local.Name))
 	}
+	declarations := make([]string, 0, len(e.valueOrder()))
 	for _, id := range e.valueOrder() {
 		if e.declared[id] {
 			continue
@@ -542,8 +970,11 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 			}
 		}
 		typ := e.valueType(id)
-		fmt.Fprintf(&e.out, "    %s;\n", Declare(typ, e.valueName(id)))
+		declarations = append(declarations, Declare(typ, e.valueName(id)))
 		e.declared[id] = true
+	}
+	for _, declaration := range declarationLines(declarations) {
+		fmt.Fprintf(&e.out, "    %s\n", declaration)
 	}
 	e.out.WriteString("\n")
 	for _, blockID := range function.Blocks {
@@ -557,6 +988,36 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 		e.block(block)
 	}
 	e.out.WriteString("}\n\n")
+}
+
+// declarationLines groups temporaries that share a C type. One declaration per
+// line turns a large function into a wall of text; C accepts a comma-separated
+// declarator list, so each type occupies one line.
+func declarationLines(declarations []string) []string {
+	order := make([]string, 0, len(declarations))
+	groups := make(map[string][]string, len(declarations))
+	for _, declaration := range declarations {
+		prefix := declarationTypePrefix(declaration)
+		name := strings.TrimPrefix(declaration, prefix)
+		if _, ok := groups[prefix]; !ok {
+			order = append(order, prefix)
+		}
+		groups[prefix] = append(groups[prefix], name)
+	}
+	lines := make([]string, 0, len(order))
+	for _, prefix := range order {
+		lines = append(lines, prefix+strings.Join(groups[prefix], ", ")+";")
+	}
+	return lines
+}
+
+// declarationTypePrefix splits "void *v3" into "void *". The declarator list
+// repeats the type, so the prefix must end at the name.
+func declarationTypePrefix(declaration string) string {
+	if index := strings.LastIndex(declaration, " "); index >= 0 {
+		return declaration[:index+1]
+	}
+	return declaration
 }
 
 func (e *ssaEmitter) bindParams(params []*Local) {
@@ -674,12 +1135,23 @@ func (e *ssaEmitter) castScalarPointer(base string, typ *CType) string {
 			continue
 		}
 		slot := local.Local.Type
-		if slot != nil && (slot.Kind == TypePointer || slot.Kind == TypeStruct) {
+		if slot != nil && slot.Kind == TypePointer {
 			return base
+		}
+		if slot != nil && slot.Kind == TypeStruct {
+			// The local holds the aggregate itself, so its address is the
+			// pointer the member access needs.
+			return "(&" + base + ")"
 		}
 		return fmt.Sprintf("((%s)(uintptr_t)(%s))", CTypeName(typ), base)
 	}
-	return base
+	if e.namedPointer(base) {
+		return base
+	}
+	// A generated value is declared from its SSA type, which is usually an
+	// integer. Cast it at the member access instead of changing a declaration
+	// other uses depend on.
+	return fmt.Sprintf("((%s)(uintptr_t)(%s))", CTypeName(typ), base)
 }
 
 func (e *ssaEmitter) localAt(offset int64) *ssaLocal {
@@ -975,32 +1447,48 @@ func (e *ssaEmitter) uniqueLocal(name string) string {
 
 func (e *ssaEmitter) block(block *ssa.BasicBlock) {
 	fmt.Fprintf(&e.out, "L_%s: ;\n", sanitize(block.GetName()))
-	for _, effect := range e.startEffect {
-		e.effect(effect)
+	// An effect anchored at the entry has no preceding value; it belongs to
+	// the function prologue, not to every block. Repeating it at each label
+	// emits the same load hundreds of times and lets a later block overwrite
+	// the value an earlier block already used.
+	if !e.startEmitted {
+		for _, effect := range e.startEffect {
+			e.effect(effect)
+		}
+		e.startEmitted = true
 	}
 	for _, id := range block.Insts {
+		if e.ctx.Err() != nil {
+			return
+		}
 		instruction, ok := e.fn.GetInstructionById(id)
 		if !ok || instruction == nil {
 			continue
 		}
-		if ifInstruction, ok := instruction.(*ssa.If); ok {
-			e.branch(block, ifInstruction)
-			return
-		}
-		if jump, ok := instruction.(*ssa.Jump); ok {
-			e.jump(block, jump)
-			return
-		}
-		if ret, ok := instruction.(*ssa.Return); ok {
-			e.returnValue(ret)
-			return
-		}
-		value, ok := instruction.(ssa.Value)
-		if !ok {
-			continue
-		}
-		e.emitValue(value)
-		e.emitEffects(id)
+		e.lineNotes = e.lineNotes[:0]
+		start := e.out.Len()
+		func() {
+			if ifInstruction, ok := instruction.(*ssa.If); ok {
+				e.branch(block, ifInstruction)
+				return
+			}
+			if jump, ok := instruction.(*ssa.Jump); ok {
+				e.jump(block, jump)
+				return
+			}
+			if ret, ok := instruction.(*ssa.Return); ok {
+				e.returnValue(ret)
+				return
+			}
+			value, ok := instruction.(ssa.Value)
+			if !ok {
+				return
+			}
+			e.emitValue(value)
+			e.emitEffects(id)
+		}()
+		e.flushLineNotes()
+		e.markSource(start, e.out.Len(), id)
 	}
 	if e.signatureReturnVoid() {
 		e.out.WriteString("    return;\n")
@@ -1035,8 +1523,60 @@ func (e *ssaEmitter) emitValue(value ssa.Value) bool {
 	if expression == "" {
 		return false
 	}
+	if pureDeadValue(value, expression) {
+		// Nothing reads the value and the expression has no effect. The
+		// declaration only makes a large function harder to read.
+		return false
+	}
+	if cast, ok := value.(*ssa.TypeCast); ok && len(value.GetUsers()) == 1 && len(expression) <= 160 {
+		// A cast is pure and this one has a single user. Naming the use site
+		// with the cast text removes a temporary without duplicating work. The
+		// use must follow the definition in the same block, or the inlined
+		// text would reference a name before its declaration.
+		user := value.GetUsers()[0]
+		if sameBlockAfterDefinition(cast.GetBlock(), id, user.GetId()) {
+			e.valueNames[id] = expression
+			return false
+		}
+	}
 	fmt.Fprintf(&e.out, "    %s = (%s)(%s);\n", e.valueName(id), CTypeName(e.valueType(id)), expression)
 	return true
+}
+
+// sameBlockAfterDefinition reports that useID comes after defID in block's
+// instruction list.
+func sameBlockAfterDefinition(block *ssa.BasicBlock, defID, useID int64) bool {
+	if block == nil {
+		return false
+	}
+	seenDefinition := false
+	for _, id := range block.Insts {
+		if id == defID {
+			seenDefinition = true
+			continue
+		}
+		if id == useID {
+			return seenDefinition
+		}
+	}
+	return false
+}
+
+// pureDeadValue reports a value nothing reads whose expression has no effect.
+// A division or modulo stays even when dead: dropping it would change whether
+// the generated C traps.
+func pureDeadValue(value ssa.Value, expression string) bool {
+	if value == nil || len(value.GetUsers()) != 0 {
+		return false
+	}
+	if strings.ContainsAny(expression, "/%") {
+		return false
+	}
+	switch value.(type) {
+	case *ssa.BinOp, *ssa.UnOp, *ssa.TypeCast:
+		return true
+	}
+	return false
 }
 
 func (e *ssaEmitter) emitEffects(id int64) {
@@ -1133,13 +1673,15 @@ func (e *ssaEmitter) expression(value ssa.Value) string {
 	if _, ok := value.(*ssa.Call); ok {
 		return e.valueName(value.GetId())
 	}
-	info := e.analyze(value, 0)
-	pointerLike := isPointerSSA(value.GetType()) || (!info.failed && info.base == "frame" && info.local != nil)
-	if pointerLike {
-		switch value.(type) {
-		case *ssa.Parameter, *ssa.Call, *ssa.Phi, *ssa.Undefined, *ssa.ConstInst:
-		default:
-			if text, ok := e.addressExpression(value); ok {
+	// A phi or parameter is emitted by name and a constant as a literal.
+	// Following their incoming SSA edges cannot affect that spelling, but for
+	// a loop phi it can traverse the same address graph at every use site.
+	switch value.(type) {
+	case *ssa.Parameter, *ssa.Phi, *ssa.Undefined, *ssa.ConstInst:
+	default:
+		info := e.analyze(value, 0)
+		if isPointerSSA(value.GetType()) || (!info.failed && info.base == "frame" && info.local != nil) {
+			if text, ok := e.addressExpression(value, info); ok {
 				return text
 			}
 		}
@@ -1165,9 +1707,27 @@ func (e *ssaEmitter) expression(value ssa.Value) string {
 	if binop, ok := ssa.ToBinOp(value); ok {
 		left, _ := e.fn.GetValueById(binop.X)
 		right, _ := e.fn.GetValueById(binop.Y)
+		if binop.X == binop.Y {
+			switch binop.Op {
+			case ssa.OpAnd, ssa.OpOr:
+				return e.expression(left)
+			case ssa.OpXor, ssa.OpSub, ssa.OpAndNot:
+				return "0"
+			}
+		}
 		operator := binaryOperator(binop.Op)
 		leftText := e.expression(left)
 		rightText := e.expression(right)
+		// The two operands can be different SSA ids with the same spelling
+		// after casts, as in (v ^ (uint64_t)v). Fold the text as well.
+		if leftText == rightText {
+			switch binop.Op {
+			case ssa.OpAnd, ssa.OpOr:
+				return leftText
+			case ssa.OpXor, ssa.OpSub, ssa.OpAndNot:
+				return "0"
+			}
+		}
 		switch binop.Op {
 		case ssa.OpAdd, ssa.OpSub:
 			// LowIR adds byte offsets. Cast pointer operands to a byte
@@ -1177,6 +1737,24 @@ func (e *ssaEmitter) expression(value ssa.Value) string {
 			}
 			if isPointerSSA(right.GetType()) {
 				rightText = fmt.Sprintf("((uint8_t *)(uintptr_t)(%s))", rightText)
+			}
+			// A 32-bit subtraction is carried as an unsigned constant. Render
+			// it as a subtraction instead of adding 4294963200.
+			leftMagnitude, leftNegative := negativeConstant(left)
+			rightMagnitude, rightNegative := negativeConstant(right)
+			if binop.Op == ssa.OpAdd {
+				switch {
+				case leftNegative && rightNegative:
+					return fmt.Sprintf("(-0x%xULL)", leftMagnitude+rightMagnitude)
+				case leftNegative:
+					return fmt.Sprintf("(0x%xULL - %s)", leftMagnitude, rightText)
+				case rightNegative:
+					return fmt.Sprintf("(%s - 0x%xULL)", leftText, rightMagnitude)
+				}
+			} else if rightNegative {
+				return fmt.Sprintf("(%s + 0x%xULL)", leftText, rightMagnitude)
+			} else if leftNegative {
+				return fmt.Sprintf("(-0x%xULL - %s)", leftMagnitude, rightText)
 			}
 		case ssa.OpAnd, ssa.OpOr, ssa.OpXor, ssa.OpShl, ssa.OpShr:
 			leftText = fmt.Sprintf("((uint64_t)(uintptr_t)(%s))", leftText)
@@ -1216,12 +1794,29 @@ func (e *ssaEmitter) expression(value ssa.Value) string {
 	return e.valueName(value.GetId())
 }
 
+// fitArguments makes a call match the prototype. A known function with zero
+// parameters still has a lifted call that names the registers, so those
+// arguments have to be dropped rather than printed.
+func fitArguments(args []string, params []*Local, variadic bool) []string {
+	if variadic {
+		return args
+	}
+	if len(args) > len(params) {
+		args = args[:len(params)]
+	}
+	for len(args) < len(params) {
+		args = append(args, "0")
+	}
+	return args
+}
+
 func (e *ssaEmitter) call(call *ssa.Call) string {
 	callee, ok := call.GetValueById(call.Method)
 	if !ok || callee == nil {
 		return "0"
 	}
 	name := callee.GetName()
+	rawName := name
 	args := make([]string, 0, len(call.Args))
 	for _, id := range call.Args {
 		value, ok := call.GetValueById(id)
@@ -1232,11 +1827,14 @@ func (e *ssaEmitter) call(call *ssa.Call) string {
 		switch value.(type) {
 		case *ssa.Parameter, *ssa.Call, *ssa.Phi, *ssa.Undefined, *ssa.ConstInst:
 		default:
-			if address, ok := e.addressExpression(value); ok {
+			if address, ok := e.addressExpression(value, e.analyze(value, 0)); ok {
 				text = address
 			}
 		}
 		args = append(args, text)
+	}
+	if _, isFunction := callee.(*ssa.Function); !isFunction {
+		return e.indirectCall(call, callee, args)
 	}
 	if function, ok := callee.(*ssa.Function); ok && e.selected[function.GetName()] && !e.knownExtern(function.GetName()) {
 		if canonical := e.functionByName[function.GetName()]; canonical != nil {
@@ -1254,13 +1852,13 @@ func (e *ssaEmitter) call(call *ssa.Call) string {
 				args[index] = fmt.Sprintf("(%s)(%s)", CTypeName(params[index].Type), args[index])
 			}
 		}
-		callText := fmt.Sprintf("reify_%s(%s)", sanitize(function.GetName()), strings.Join(args, ", "))
+		callText := fmt.Sprintf("%s(%s)", e.cFunctionName(function.GetName()), strings.Join(args, ", "))
 		if ret.Kind == TypeVoid {
 			return fmt.Sprintf("((void)(%s), 0)", callText)
 		}
 		return callText
 	}
-	name = debugName(name)
+	name = e.emittedName(name)
 	// A Go or Rust symbol contains dots, slashes and generic brackets. C only
 	// accepts identifier characters, so the call and its prototype share the
 	// sanitized spelling.
@@ -1278,16 +1876,18 @@ func (e *ssaEmitter) call(call *ssa.Call) string {
 	if isVariadic(base) && len(args) > 0 {
 		args[0] = fmt.Sprintf("(char *)(%s)", args[0])
 	}
-	if description != nil && len(description.Params) > 0 {
-		if !isVariadic(base) && len(args) > len(description.Params) {
-			args = args[:len(description.Params)]
-		}
-		for len(args) < len(description.Params) {
-			args = append(args, "0")
-		}
+	if description != nil {
+		args = fitArguments(args, description.Params, isVariadic(base))
 		for index := range args {
 			if index < len(description.Params) {
 				args[index] = fmt.Sprintf("(%s)(%s)", CTypeName(description.Params[index].Type), args[index])
+			}
+		}
+	} else if params, ok := e.callParams[rawName]; ok {
+		args = fitArguments(args, params, isVariadic(base))
+		for index := range args {
+			if index < len(params) {
+				args[index] = fmt.Sprintf("(%s)(%s)", CTypeName(params[index].Type), args[index])
 			}
 		}
 	}
@@ -1296,6 +1896,261 @@ func (e *ssaEmitter) call(call *ssa.Call) string {
 		return fmt.Sprintf("((void)(%s), 0)", callText)
 	}
 	return callText
+}
+
+// indirectCall renders a call through a register or a memory slot. The callee
+// value is not a function symbol, so C needs a function-pointer cast. A GOT
+// slot that a relocation names is rendered as the imported function and keeps
+// the import name in a comment.
+func (e *ssaEmitter) indirectCall(call *ssa.Call, callee ssa.Value, args []string) string {
+	address, hasAddress := e.calleeAddress(callee)
+	if hasAddress {
+		if name := e.importNameAt(address); name != "" {
+			e.noteLine("import " + name)
+			return fmt.Sprintf("%s(%s)", e.emittedName(name), strings.Join(args, ", "))
+		}
+	}
+	info := e.analyze(callee, 0)
+	if info.base == "" && info.disp == 0 {
+		if target := e.loadTarget(e.unwrapCasts(callee)); target != nil {
+			info = e.analyze(target, 0)
+		}
+	}
+	slot := ""
+	switch {
+	case info.base != "" && info.disp != 0:
+		slot = fmt.Sprintf("[%s+0x%x]", info.base, uint64(info.disp))
+	case info.base != "":
+		slot = "[" + info.base + "]"
+	case info.isAbsolute:
+		slot = fmt.Sprintf("0x%x", info.absolute)
+	case hasAddress:
+		slot = fmt.Sprintf("0x%x", address)
+	}
+	if slot == "" {
+		// The call target is often a cast or copy of the load result, while
+		// the slot lives on the load effect's address. Render that address
+		// before falling back to the value name.
+		candidate := e.unwrapCasts(callee)
+		if effect := e.loadResults[candidate.GetId()]; effect != nil && effect.Address != nil {
+			slot = indirectSlotFromExpression(e.expression(effect.Address))
+		}
+	}
+	if slot == "" {
+		slot = indirectSlotFromExpression(e.expression(e.unwrapCasts(callee)))
+	}
+	if slot != "" {
+		e.noteLine("indirect " + slot)
+	}
+	returnType := "uint64_t"
+	if typ := e.cType(call.GetType()); typ != nil && typ.Kind != TypeVoid {
+		returnType = CTypeName(typ)
+	}
+	target := e.expression(callee)
+	return fmt.Sprintf("((%s (*)())(uintptr_t)(%s))(%s)", returnType, target, strings.Join(args, ", "))
+}
+
+var indirectSlotPattern = regexp.MustCompile(`\((\w+)\)\)+(?: \+ 0x([0-9a-fA-F]+))?`)
+
+// unwrapCasts drops the type casts a load result carries before the memory
+// fact lookup. A vtable call is cast to a function pointer, so the load marker
+// is behind at least one cast.
+func (e *ssaEmitter) unwrapCasts(value ssa.Value) ssa.Value {
+	for depth := 0; depth < 8 && value != nil; depth++ {
+		cast, ok := ssa.ToTypeCast(value)
+		if !ok {
+			return value
+		}
+		inner, ok := e.fn.GetValueById(cast.Value)
+		if !ok || inner == nil {
+			return value
+		}
+		value = inner
+	}
+	return value
+}
+
+// indirectSlotFromExpression recovers a vtable slot from the rendered address
+// expression. The SSA value behind an indirect call is a load, so the slot is
+// only visible in the byte-offset arithmetic.
+func indirectSlotFromExpression(text string) string {
+	match := indirectSlotPattern.FindStringSubmatch(text)
+	if len(match) != 3 || match[1] == "" {
+		return ""
+	}
+	if match[2] == "" {
+		return "[" + match[1] + "]"
+	}
+	return fmt.Sprintf("[%s+0x%s]", match[1], strings.ToLower(match[2]))
+}
+
+// loadTarget returns the address expression a memory-read marker loaded from.
+// LowIR records the load target in the memory facts, not on the SSA value.
+func (e *ssaEmitter) loadTarget(value ssa.Value) ssa.Value {
+	if value == nil || e.fn == nil {
+		return nil
+	}
+	program := e.fn.GetProgram()
+	if program == nil || program.MemFacts() == nil {
+		return nil
+	}
+	for _, op := range program.MemFacts().OpsBySite(value.GetId()) {
+		if op == nil || op.OpKind != int64(ssadb.MemOpLoad) || op.TargetID == 0 {
+			continue
+		}
+		if target, ok := e.fn.GetValueById(op.TargetID); ok {
+			return target
+		}
+	}
+	return nil
+}
+
+// calleeAddress recovers a constant slot address from a load chain. A GOT call
+// is a load from an absolute address; the relocation at that address names the
+// import.
+func (e *ssaEmitter) calleeAddress(callee ssa.Value) (uint64, bool) {
+	for depth := 0; depth < 8 && callee != nil; depth++ {
+		if constant, ok := ssa.ToConstInst(callee); ok {
+			return constAddress(constant)
+		}
+		if cast, ok := ssa.ToTypeCast(callee); ok {
+			inner, ok := e.fn.GetValueById(cast.Value)
+			if !ok || inner == nil {
+				break
+			}
+			callee = inner
+			continue
+		}
+		if _, ok := ssa.ToUndefined(callee); ok {
+			if program := e.fn.GetProgram(); program != nil && program.MemFacts() != nil {
+				for _, op := range program.MemFacts().OpsBySite(callee.GetId()) {
+					if op == nil || op.OpKind != int64(ssadb.MemOpLoad) || op.TargetID == 0 {
+						continue
+					}
+					target, ok := e.fn.GetValueById(op.TargetID)
+					if ok && target != nil {
+						if address, ok := e.calleeAddress(target); ok {
+							return address, true
+						}
+					}
+				}
+			}
+		}
+		info := e.analyze(callee, 0)
+		if info.isAbsolute && info.absolute != 0 {
+			return info.absolute, true
+		}
+		break
+	}
+	return 0, false
+}
+
+// importNameAt maps a GOT/IAT slot to its imported symbol. Relocations are
+// authoritative; a loader that also records the slot on the symbol covers PE.
+func (e *ssaEmitter) importNameAt(address uint64) string {
+	if address == 0 || e.artifact == nil || e.artifact.Image == nil {
+		return ""
+	}
+	if e.importNames == nil {
+		e.importNames = make(map[uint64]string)
+		e.importKinds = make(map[string]string)
+		for slot, name := range e.artifact.Image.IATSlots {
+			if slot != 0 && name != "" {
+				e.importNames[slot] = name
+			}
+		}
+		for _, symbol := range e.artifact.Image.Symbols {
+			if symbol.Imported && symbol.Name != "" {
+				e.importKinds[symbol.Name] = string(symbol.Kind)
+			}
+			if symbol.Imported && symbol.Address != 0 && symbol.Name != "" {
+				e.importNames[symbol.Address] = symbol.Name
+			}
+		}
+		for _, relocation := range e.artifact.Image.Relocations {
+			if relocation.Address != 0 && relocation.Symbol != "" {
+				e.importNames[relocation.Address] = relocation.Symbol
+			}
+		}
+	}
+	return e.importNames[address]
+}
+
+// importedSlotNames lists imported functions the program loads as data: a
+// GOT/IAT slot read into a register. The prototype has to exist before the
+// body names the symbol, and a call-only scan misses an indirect call whose
+// target is resolved at render time.
+func (e *ssaEmitter) importedSlotNames() []string {
+	if e.machine == nil || e.artifact == nil || e.artifact.Image == nil {
+		return nil
+	}
+	names := make(map[string]bool)
+	for _, effects := range e.machine.Effects {
+		for _, effect := range effects {
+			if effect.Kind != ssamachine.Load || effect.Address == nil {
+				continue
+			}
+			address, ok := constantLoadAddress(effect.Address)
+			if !ok {
+				continue
+			}
+			name := e.importNameAt(address)
+			if name == "" || e.importKinds[name] != "function" {
+				continue
+			}
+			if cname := e.emittedName(name); cname != "" && !headerExterns[cname] {
+				names[cname] = true
+			}
+		}
+	}
+	list := make([]string, 0, len(names))
+	for name := range names {
+		list = append(list, name)
+	}
+	sort.Strings(list)
+	return list
+}
+
+// constantLoadAddress unwraps casts around a constant load address.
+func constantLoadAddress(value ssa.Value) (uint64, bool) {
+	for depth := 0; depth < 8 && value != nil; depth++ {
+		if constant, ok := ssa.ToConstInst(value); ok {
+			return constAddress(constant)
+		}
+		cast, ok := ssa.ToTypeCast(value)
+		if !ok {
+			return 0, false
+		}
+		fn := value.GetFunc()
+		if fn == nil {
+			return 0, false
+		}
+		inner, ok := fn.GetValueById(cast.Value)
+		if !ok || inner == nil {
+			return 0, false
+		}
+		value = inner
+	}
+	return 0, false
+}
+
+// importSlotValue renders a load from a GOT/IAT slot as the imported
+// function, not the slot's file bytes. A position-independent image leaves
+// zero in the slot; the dynamic loader writes the resolved address, so
+// "*(int64_t*)0x4ac898" states neither the symbol nor its address. The
+// replacement is only safe when the name is a function and its prototype is
+// already in the unit; otherwise the literal stays.
+func (e *ssaEmitter) importSlotValue(address uint64) (string, bool) {
+	name := e.importNameAt(address)
+	if name == "" || e.importKinds[name] != "function" {
+		return "", false
+	}
+	cname := e.emittedName(name)
+	if !e.declaredExterns[cname] && !headerExterns[cname] {
+		// <string.h> and the fixed prelude already declare these names.
+		return "", false
+	}
+	return fmt.Sprintf("(uint64_t)(uintptr_t)%s", cname), true
 }
 
 func (e *ssaEmitter) effect(effect *ssamachine.Effect) {
@@ -1326,6 +2181,11 @@ func (e *ssaEmitter) effect(effect *ssamachine.Effect) {
 		}
 		value := e.lvalue(info, typ)
 		targetType := e.lvalueType(info, typ)
+		if info.isAbsolute && (targetType == nil || (targetType.Kind != TypeStruct && targetType.Kind != TypeArray)) {
+			if imported, ok := e.importSlotValue(info.absolute); ok {
+				value = imported
+			}
+		}
 		if targetType != nil && (targetType.Kind == TypeStruct || targetType.Kind == TypeArray) {
 			value = fmt.Sprintf("(*(%s *)(&(%s)))", CTypeName(typ), value)
 		}
@@ -1450,6 +2310,9 @@ func (e *ssaEmitter) constantExpression(constant *ssa.ConstInst) string {
 		}
 		return "0"
 	case string:
+		if expr, ok := tlsBaseExpression(value); ok {
+			return expr
+		}
 		if strings.HasPrefix(value, "load:") {
 			if effect := e.loadResultByMarker(constant.GetId()); effect != nil && effect.Result != nil {
 				return e.valueName(effect.Result.GetId())
@@ -1490,7 +2353,83 @@ func (e *ssaEmitter) constantExpression(constant *ssa.ConstInst) string {
 	return "0"
 }
 
+// tlsBaseExpression names a segment base the lifter recorded. The generated
+// program has no thread pointer of its own, so the base is a zeroed array and
+// the lowir offset is the displacement into it.
+func tlsBaseExpression(name string) (string, bool) {
+	switch name {
+	case core.TLSBaseIntrinsic, "x86.segment.fs":
+		return "(uint64_t)(uintptr_t)__reify_tls", true
+	case "x86.segment.gs":
+		return "(uint64_t)(uintptr_t)__reify_gs", true
+	default:
+		return "", false
+	}
+}
+
+// negativeConstant reports a constant that represents a negative number: a
+// signed value below zero, or a 32-bit unsigned value with the high bit set.
+// The second form is how a u32 subtraction survives into a 64-bit add.
+func negativeConstant(value ssa.Value) (uint64, bool) {
+	if value == nil {
+		return 0, false
+	}
+	constant, ok := ssa.ToConstInst(value)
+	if !ok {
+		return 0, false
+	}
+	switch raw := constant.GetRawValue().(type) {
+	case int:
+		if raw < 0 {
+			return uint64(-raw), true
+		}
+		if uint64(raw) >= 1<<31 && uint64(raw) < 1<<32 {
+			return uint64(1<<32) - uint64(raw), true
+		}
+	case int8:
+		if raw < 0 {
+			return uint64(-int64(raw)), true
+		}
+	case int16:
+		if raw < 0 {
+			return uint64(-int64(raw)), true
+		}
+	case int32:
+		if raw < 0 {
+			return uint64(-int64(raw)), true
+		}
+	case int64:
+		if raw < 0 {
+			return uint64(-raw), true
+		}
+		if uint64(raw) >= 1<<31 && uint64(raw) < 1<<32 {
+			return uint64(1<<32) - uint64(raw), true
+		}
+	case uint32:
+		if raw >= 1<<31 {
+			return uint64(1<<32) - uint64(raw), true
+		}
+	case uint:
+		if uint64(raw) >= 1<<31 && uint64(raw) < 1<<32 {
+			return uint64(1<<32) - uint64(raw), true
+		}
+	case uint64:
+		if raw >= 1<<31 && raw < 1<<32 {
+			return uint64(1<<32) - raw, true
+		}
+	}
+	return 0, false
+}
+
 func (e *ssaEmitter) integerExpression(value uint64, constant *ssa.ConstInst) string {
+	// A constant that points at a printable, NUL-terminated string is a string
+	// reference in the source, not an opaque data offset. Render the literal so
+	// a reader does not have to resolve __reify_data_N + offset by hand.
+	if e.artifact != nil {
+		if text, ok := e.artifact.StringAt(value, 256); ok && len(text) >= 2 {
+			return strconv.Quote(text)
+		}
+	}
 	if blob, offset, ok := e.data.ensure(value); ok {
 		return e.data.text(blob, offset)
 	}
@@ -1597,18 +2536,32 @@ type addressInfo struct {
 	id int64
 }
 
+type recoveredLookup struct {
+	id    int64
+	depth int
+}
+
 // recoveredID finds the value behind a cast or constant offset whose recovered
 // type applies to the address. A call argument such as &head->name has no memory
 // op of its own, but the load of head does.
-func (e *ssaEmitter) recoveredID(value ssa.Value, depth int) int64 {
-	if value == nil || depth > 8 {
+func (e *ssaEmitter) recoveredID(value ssa.Value, depth int) (result int64) {
+	if value == nil || depth > 8 || e.model == nil || len(e.model.Recovered) == 0 || (e.ctx != nil && e.ctx.Err() != nil) {
 		return 0
 	}
-	if e.model != nil && e.model.Recovered != nil {
-		if _, ok := e.model.Recovered[value.GetId()]; ok {
-			return value.GetId()
-		}
+	id := value.GetId()
+	if _, ok := e.model.Recovered[id]; ok {
+		return id
 	}
+	// A phi may reference itself on many incoming edges. Depth alone bounds
+	// stack use, not work. Cache misses too, at the same remaining depth.
+	k := recoveredLookup{id, depth}
+	if hit, ok := e.recoveredCache[k]; ok {
+		return hit
+	}
+	if e.recoveredCache == nil {
+		e.recoveredCache = make(map[recoveredLookup]int64)
+	}
+	defer func() { e.recoveredCache[k] = result }()
 	if cast, ok := ssa.ToTypeCast(value); ok {
 		if inner, ok := e.fn.GetValueById(cast.Value); ok {
 			return e.recoveredID(inner, depth+1)
@@ -1662,7 +2615,7 @@ func (e *ssaEmitter) analyze(value ssa.Value, depth int) addressInfo {
 }
 
 func (e *ssaEmitter) analyzeRaw(value ssa.Value, depth int) addressInfo {
-	if value == nil || depth > 16 {
+	if value == nil || depth > 16 || (e.ctx != nil && e.ctx.Err() != nil) {
 		return addressInfo{failed: true}
 	}
 	if cast, ok := ssa.ToTypeCast(value); ok {
@@ -1686,6 +2639,15 @@ func (e *ssaEmitter) analyzeRaw(value ssa.Value, depth int) addressInfo {
 		return e.withRecoveredType(addressInfo{base: local.Name, baseType: local.Local.Type}, value.GetId())
 	}
 	if phi, ok := ssa.ToPhi(value); ok {
+		id := phi.GetId()
+		if e.activePhi[id] {
+			return addressInfo{failed: true}
+		}
+		if e.activePhi == nil {
+			e.activePhi = make(map[int64]bool)
+		}
+		e.activePhi[id] = true
+		defer delete(e.activePhi, id)
 		var first addressInfo
 		for index, edgeID := range phi.Edge {
 			edge, ok := phi.GetValueById(edgeID)
@@ -1882,6 +2844,40 @@ func expressionText(value ssa.Value) string {
 	return value.GetName()
 }
 
+// declaredType reports the C type a rendered name was declared with. A name
+// that is not a parameter or a known local has no declaration.
+func (e *ssaEmitter) declaredType(name string) *CType {
+	for _, local := range e.locals {
+		if local.Name == name || local.Local.Name == name {
+			return local.Local.Type
+		}
+	}
+	for _, param := range e.params {
+		if param.Name == name {
+			return param.Type
+		}
+	}
+	for id, rendered := range e.valueNames {
+		if rendered == name {
+			return e.valueTypes[id]
+		}
+	}
+	return nil
+}
+
+// indexText renders an array index. Type inference can mark a loop counter as
+// a pointer when the same value is also compared with a pointer-like constant;
+// a C array subscript still has to be an integer.
+func (e *ssaEmitter) indexText(index string) string {
+	if index == "" {
+		return index
+	}
+	if typ := e.declaredType(index); typ != nil && (typ.Kind == TypePointer || typ.Kind == TypeArray || typ.Kind == TypeVoid) {
+		return fmt.Sprintf("((uint64_t)(uintptr_t)(%s))", index)
+	}
+	return index
+}
+
 func (e *ssaEmitter) valueLocal(value ssa.Value) *ssaLocal {
 	if value == nil {
 		return nil
@@ -1905,10 +2901,28 @@ func (e *ssaEmitter) valueLocal(value ssa.Value) *ssaLocal {
 
 // lvalue renders the storage an effect addresses. A stack slot resolved to a
 // DWARF local is the local itself. A pointer value addresses its pointee.
+// noteLine records a fact about the statement being rendered. The comment is
+// written after the statement, so a nested expression stays valid C.
+func (e *ssaEmitter) noteLine(note string) {
+	for _, existing := range e.lineNotes {
+		if existing == note {
+			return
+		}
+	}
+	e.lineNotes = append(e.lineNotes, note)
+}
+
+func (e *ssaEmitter) flushLineNotes() {
+	if len(e.lineNotes) > 0 {
+		e.out.WriteString("    /* " + strings.Join(e.lineNotes, "; ") + " */\n")
+		e.lineNotes = e.lineNotes[:0]
+	}
+}
+
 func (e *ssaEmitter) lvalue(info addressInfo, fallback *CType) string {
 	if info.isAbsolute {
 		if blob, offset, ok := e.data.ensure(info.absolute); ok {
-			address := fmt.Sprintf("(%s + %d)", blob.name, offset)
+			address := e.data.pointerExpr(blob, offset)
 			return fmt.Sprintf("(*(%s *)(uintptr_t)%s)", CTypeName(fallback), address)
 		}
 		return fmt.Sprintf("(*(%s *)(uintptr_t)0x%xULL)", CTypeName(fallback), info.absolute)
@@ -1938,7 +2952,7 @@ func (e *ssaEmitter) lvalue(info addressInfo, fallback *CType) string {
 				elemSize = 1
 			}
 			if info.index != "" {
-				text = fmt.Sprintf("%s[%s]", text, info.index)
+				text = fmt.Sprintf("%s[%s]", text, e.indexText(info.index))
 			} else {
 				text = fmt.Sprintf("%s[%d]", text, relative/elemSize)
 				relative %= elemSize
@@ -1954,8 +2968,7 @@ func (e *ssaEmitter) lvalue(info addressInfo, fallback *CType) string {
 				resultType = resolved
 			}
 		} else if relative != 0 {
-			address := info.disp
-			return fmt.Sprintf("(*(%s *)(uintptr_t)(frame + %d))", CTypeName(fallback), address)
+			return fmt.Sprintf("(*(%s *)(uintptr_t)%s)", CTypeName(fallback), offsetExpression("frame", info.disp))
 		}
 		_ = resultType
 		return text
@@ -1973,14 +2986,13 @@ func (e *ssaEmitter) lvalue(info addressInfo, fallback *CType) string {
 	}
 	if info.index != "" {
 		if typ == nil || (typ.Kind != TypePointer && typ.Kind != TypeArray) {
-			scaled := info.index
+			scaled := e.indexText(info.index)
 			if info.stride > 1 {
-				scaled = fmt.Sprintf("((%s) * %d)", info.index, info.stride)
+				scaled = fmt.Sprintf("((%s) * %d)", e.indexText(info.index), info.stride)
+				e.noteLine(fmt.Sprintf("stride 0x%x", info.stride))
 			}
 			address := fmt.Sprintf("(%s + (%s))", base, scaled)
-			if info.disp != 0 {
-				address = fmt.Sprintf("(%s + %d)", address, info.disp)
-			}
+			address = offsetExpression(address, info.disp)
 			return fmt.Sprintf("(*(%s *)(uintptr_t)%s)", CTypeName(fallback), address)
 		}
 		indexedBase := base
@@ -1994,7 +3006,12 @@ func (e *ssaEmitter) lvalue(info addressInfo, fallback *CType) string {
 			}
 			indexedBase = fmt.Sprintf("((%s)(uintptr_t)(%s))", cast, base)
 		}
-		text := fmt.Sprintf("%s[%s]", indexedBase, info.index)
+		if typ != nil && typ.Elem != nil {
+			if size := typ.Elem.SizeBytes(); size > 1 {
+				e.noteLine(fmt.Sprintf("stride 0x%x", size))
+			}
+		}
+		text := fmt.Sprintf("%s[%s]", indexedBase, e.indexText(info.index))
 		elem := elemType(typ)
 		if suffix, resolved, ok := e.resolveMember(elem, info.disp); ok {
 			text += suffix
@@ -2014,6 +3031,14 @@ func (e *ssaEmitter) lvalue(info addressInfo, fallback *CType) string {
 				return fmt.Sprintf("(*(%s *)(uintptr_t)(%s))", CTypeName(fallback), base)
 			}
 			if typ.Kind == TypePointer {
+				// The declaration of the base may be less specific than the type
+				// the member was resolved on, for example a parameter that the
+				// signature declares void * while the layout is a recovered
+				// struct. Cast only when the declaration differs, so named
+				// pointers keep their readable form.
+				if declared := e.declaredType(base); declared == nil || CTypeName(declared) != CTypeName(typ) {
+					return fmt.Sprintf("((%s)(uintptr_t)(%s))->%s", CTypeName(typ), base, strings.TrimPrefix(suffix, "."))
+				}
 				return base + "->" + strings.TrimPrefix(suffix, ".")
 			}
 			if strings.HasPrefix(suffix, "[") {
@@ -2021,10 +3046,7 @@ func (e *ssaEmitter) lvalue(info addressInfo, fallback *CType) string {
 			}
 			return fmt.Sprintf("%s[0]%s", base, suffix)
 		}
-		address := base
-		if info.disp != 0 {
-			address = fmt.Sprintf("((uint8_t *)(uintptr_t)(%s) + %d)", base, info.disp)
-		}
+		address := offsetExpression(fmt.Sprintf("((uint8_t *)(uintptr_t)(%s))", base), info.disp)
 		return fmt.Sprintf("(*(%s *)(uintptr_t)(%s))", CTypeName(fallback), address)
 	}
 	if typ != nil && typ.Kind == TypeStruct {
@@ -2035,7 +3057,20 @@ func (e *ssaEmitter) lvalue(info addressInfo, fallback *CType) string {
 	if info.disp == 0 {
 		return fmt.Sprintf("(*(%s *)(uintptr_t)(%s))", CTypeName(fallback), base)
 	}
-	return fmt.Sprintf("(*(%s *)(uintptr_t)((uint8_t *)(uintptr_t)(%s) + %d))", CTypeName(fallback), base, info.disp)
+	return fmt.Sprintf("(*(%s *)(uintptr_t)%s)", CTypeName(fallback), offsetExpression(fmt.Sprintf("((uint8_t *)(uintptr_t)(%s))", base), info.disp))
+}
+
+// offsetExpression renders a signed displacement. A negative value becomes a
+// subtraction, so the generated C does not show "+ -4096".
+func offsetExpression(base string, displacement int64) string {
+	switch {
+	case displacement == 0:
+		return base
+	case displacement < 0:
+		return fmt.Sprintf("(%s - 0x%x)", base, uint64(-displacement))
+	default:
+		return fmt.Sprintf("(%s + 0x%x)", base, uint64(displacement))
+	}
 }
 
 func (e *ssaEmitter) lvalueType(info addressInfo, fallback *CType) *CType {
@@ -2109,13 +3144,41 @@ func elemType(typ *CType) *CType {
 	return typ
 }
 
+// maxMemberDepth bounds a member chain. A recovered type graph can nest a
+// pointer, an array and a structure arbitrarily, so the depth is capped next to
+// the cycle check.
+const maxMemberDepth = 32
+
+// memberStep is one (type, offset) pair on the member path. A repeat means the
+// type graph closes into a cycle and the walk must stop.
+type memberStep struct {
+	typ      *CType
+	relative int64
+}
+
 // resolveMember renders a struct field or an array element at a byte offset.
 func (e *ssaEmitter) resolveMember(typ *CType, relative int64) (string, *CType, bool) {
+	return e.resolveMemberFrom(typ, relative, nil)
+}
+
+func (e *ssaEmitter) resolveMemberFrom(typ *CType, relative int64, path []memberStep) (string, *CType, bool) {
 	if typ == nil {
 		return "", nil, false
 	}
+	for _, step := range path {
+		if step.typ == typ && step.relative == relative {
+			e.memberDiagnostic("member_cycle", typ, relative)
+			return "", typ, true
+		}
+	}
+	if len(path) >= maxMemberDepth {
+		e.memberDiagnostic("member_depth", typ, relative)
+		return "", typ, true
+	}
+	// Full slice expression: a sibling branch must not overwrite the path.
+	path = append(path[:len(path):len(path)], memberStep{typ: typ, relative: relative})
 	if typ.Kind == TypePointer || typ.Kind == TypeArray {
-		return e.resolveMember(typ.Elem, relative)
+		return e.resolveMemberFrom(typ.Elem, relative, path)
 	}
 	if typ.Kind != TypeStruct {
 		if relative == 0 {
@@ -2130,7 +3193,7 @@ func (e *ssaEmitter) resolveMember(typ *CType, relative int64) (string, *CType, 
 		inside := relative - field.Offset
 		name := field.Name
 		if name == "" {
-			name = fmt.Sprintf("field_%x", field.Offset)
+			name = fmt.Sprintf("field_0x%x_%s", field.Offset, fieldTypeSuffix(field.Type))
 		}
 		if inside == 0 {
 			return "." + name, field.Type, true
@@ -2142,18 +3205,64 @@ func (e *ssaEmitter) resolveMember(typ *CType, relative int64) (string, *CType, 
 				index := inside / size
 				rest := inside % size
 				suffix := fmt.Sprintf(".%s[%d]", name, index)
-				if nested, resolved, ok := e.resolveMember(element, rest); ok {
+				if nested, resolved, ok := e.resolveMemberFrom(element, rest, path); ok {
 					return suffix + nested, resolved, true
 				}
 				return suffix, element, true
 			}
 		}
-		if nested, resolved, ok := e.resolveMember(field.Type, inside); ok {
+		if nested, resolved, ok := e.resolveMemberFrom(field.Type, inside, path); ok {
 			return "." + name + nested, resolved, true
 		}
 		return "." + name, field.Type, true
 	}
 	return "", nil, false
+}
+
+// memberTypeLabel names a type for a diagnostic. The element walk stops at
+// depth 2: a cyclic type must not make the message recurse.
+func memberTypeLabel(typ *CType, depth int) string {
+	if typ == nil {
+		return "type"
+	}
+	if typ.Name != "" || depth >= 2 {
+		if typ.Name != "" {
+			return typ.Name
+		}
+		return "nested"
+	}
+	switch typ.Kind {
+	case TypePointer:
+		return "pointer(" + memberTypeLabel(typ.Elem, depth+1) + ")"
+	case TypeArray:
+		return "array(" + memberTypeLabel(typ.Elem, depth+1) + ")"
+	case TypeStruct:
+		return "struct"
+	}
+	return fmt.Sprintf("kind_%d", typ.Kind)
+}
+
+// memberDiagnostic records one unresolved member chain. The message is recorded
+// once per (type, offset) so a repeated access cannot flood the report.
+func (e *ssaEmitter) memberDiagnostic(code string, typ *CType, relative int64) {
+	e.partial = true
+	if e.memberDiags == nil {
+		e.memberDiags = make(map[string]bool)
+	}
+	label := memberTypeLabel(typ, 0)
+	reason := "the recovered type graph closes into a cycle"
+	if code == "member_depth" {
+		reason = fmt.Sprintf("the member chain exceeds %d steps", maxMemberDepth)
+	}
+	key := fmt.Sprintf("%s:%s:%x", code, label, relative)
+	if e.memberDiags[key] {
+		return
+	}
+	e.memberDiags[key] = true
+	e.diags = append(e.diags, core.Diagnostic{
+		Code:    code,
+		Message: fmt.Sprintf("member chain stopped at %s offset %#x: %s", label, relative, reason),
+	})
 }
 
 func (e *ssaEmitter) isParamName(name string) bool {
@@ -2188,17 +3297,24 @@ func (e *ssaEmitter) resolveMemberType(typ *CType, relative int64) (*CType, bool
 
 type ssaData struct {
 	artifact *core.Artifact
+	external bool
+	// codeOnly keeps the symbol names but omits the initializer bytes. The
+	// rendered unit documents the addresses without carrying the data.
+	codeOnly bool
 	blobs    []*dataBlob
 	index    map[uint64]int
 }
 
-func newSSAData(artifact *core.Artifact) *ssaData {
-	return &ssaData{artifact: artifact, index: make(map[uint64]int)}
+func newSSAData(artifact *core.Artifact, external bool) *ssaData {
+	return &ssaData{artifact: artifact, external: external, index: make(map[uint64]int)}
 }
 
 func (d *ssaData) ensure(address uint64) (*dataBlob, uint64, bool) {
 	if d == nil || address == 0 || d.artifact == nil || d.artifact.Image == nil {
 		return nil, 0, false
+	}
+	if blob, offset, ok := d.containing(address); ok {
+		return blob, offset, true
 	}
 	if d.inExecutable(address) {
 		return nil, 0, false
@@ -2209,29 +3325,126 @@ func (d *ssaData) ensure(address uint64) (*dataBlob, uint64, bool) {
 	}
 	base := section.VirtualAddress
 	size := section.MemorySize
+	sized := false
 	if symbol, ok := d.artifact.Image.SymbolAt(address); ok {
 		if symbol.Kind == symbolKindObject && symbol.Size > 0 && symbol.Address != 0 {
 			base = symbol.Address
 			size = symbol.Size
+			sized = true
 		}
 	}
 	if size == 0 || address < base || address-base >= size {
 		return nil, 0, false
 	}
+	// A read-only section is a pool of unrelated objects. Recovering its
+	// prefix would emit up to a megabyte for one string constant, so anchor the
+	// blob at the reference instead.
+	if !sized && !section.Writable && size > maxDataBlob {
+		var ok bool
+		base, size, ok = dataWindowRange(address, section.VirtualAddress, section.MemorySize)
+		if !ok {
+			return nil, 0, false
+		}
+	}
 	if size > maxDataBlob {
 		size = maxDataBlob
 	}
 	if address-base >= size {
-		return nil, 0, false
+		// A symbol-sized object or a writable section larger than the bound
+		// still has a reference past the recovered prefix.
+		var ok bool
+		base, size, ok = dataWindowRange(address, section.VirtualAddress, section.MemorySize)
+		if !ok {
+			return nil, 0, false
+		}
 	}
 	if existing, ok := d.index[base]; ok {
 		return d.blobs[existing], address - base, true
 	}
-	blob := &dataBlob{name: fmt.Sprintf("__reify_data_%d", len(d.blobs)), base: base, size: size}
-	blob.bytes = d.read(base, size)
+	blob := &dataBlob{name: fmt.Sprintf("__reify_data_%d", len(d.blobs)), base: base, size: size, section: section.Name}
+	if !d.codeOnly {
+		blob.bytes = d.read(base, size)
+	}
 	d.index[base] = len(d.blobs)
 	d.blobs = append(d.blobs, blob)
 	return blob, address - base, true
+}
+
+// containing returns the blob whose recovered bytes cover address. After
+// coalesce the covering blob can start before the aligned window of address, so
+// a lookup by window base is not enough.
+func (d *ssaData) containing(address uint64) (*dataBlob, uint64, bool) {
+	for _, blob := range d.blobs {
+		if address >= blob.base && address-blob.base < blob.size {
+			return blob, address - blob.base, true
+		}
+	}
+	return nil, 0, false
+}
+
+// coalesce joins windows that cover adjacent or nearby addresses of one data
+// section. Sparse references to a large table otherwise produce separate
+// arrays, and a base-plus-index access crosses from the first array into
+// memory that the C translation unit does not define.
+func (d *ssaData) coalesce() {
+	if len(d.blobs) < 2 {
+		d.reindex()
+		return
+	}
+	sort.Slice(d.blobs, func(i, j int) bool { return d.blobs[i].base < d.blobs[j].base })
+	merged := make([]*dataBlob, 0, len(d.blobs))
+	for _, blob := range d.blobs {
+		if len(merged) > 0 {
+			last := merged[len(merged)-1]
+			lastEnd := last.base + last.size
+			if d.sameSection(last, blob) && blob.base <= lastEnd+dataMergeGap {
+				end := lastEnd
+				if blob.base+blob.size > end {
+					end = blob.base + blob.size
+				}
+				if end-last.base <= maxDataBlob {
+					// Read the whole span so unreferenced entries in the gap
+					// keep their image bytes. Without an artifact (unit tests)
+					// the two windows are concatenated.
+					var combined []byte
+					if d.artifact != nil {
+						combined = d.read(last.base, end-last.base)
+					} else {
+						combined = make([]byte, end-last.base)
+						copy(combined, last.bytes)
+						copy(combined[blob.base-last.base:], blob.bytes)
+					}
+					last.size = end - last.base
+					last.bytes = combined
+					continue
+				}
+			}
+		}
+		merged = append(merged, blob)
+	}
+	d.blobs = merged
+	d.reindex()
+}
+
+// sameSection keeps a merge inside one section. The recovered bytes are read
+// through one section, so joining two sections would zero the second half.
+func (d *ssaData) sameSection(left, right *dataBlob) bool {
+	if d.artifact == nil || d.artifact.Image == nil {
+		return true
+	}
+	leftSection, leftOK := d.artifact.Image.SectionAt(left.base)
+	rightSection, rightOK := d.artifact.Image.SectionAt(right.base)
+	if !leftOK || !rightOK {
+		return false
+	}
+	return leftSection.VirtualAddress == rightSection.VirtualAddress
+}
+
+func (d *ssaData) reindex() {
+	d.index = make(map[uint64]int, len(d.blobs))
+	for index, blob := range d.blobs {
+		d.index[blob.base] = index
+	}
 }
 
 func (d *ssaData) read(base, size uint64) []byte {
@@ -2272,21 +3485,60 @@ func (d *ssaData) inExecutable(address uint64) bool {
 }
 
 func (d *ssaData) text(blob *dataBlob, offset uint64) string {
+	if d.codeOnly {
+		// No array is declared, so the address is the literal itself.
+		return fmt.Sprintf("(uint64_t)(uintptr_t)0x%xULL", blob.base+offset)
+	}
 	if offset == 0 {
 		return "(uint64_t)(uintptr_t)" + blob.name
 	}
 	return fmt.Sprintf("(uint64_t)(uintptr_t)(%s + %d)", blob.name, offset)
 }
 
-func (d *ssaData) definition(out *strings.Builder, blob *dataBlob) {
-	nonzero := false
+// pointerExpr renders a byte pointer into a blob for a cast or an address
+// arithmetic. A code-only unit has no declaration, so it prints the address.
+func (d *ssaData) pointerExpr(blob *dataBlob, offset uint64) string {
+	if d.codeOnly {
+		return fmt.Sprintf("0x%xULL", blob.base+offset)
+	}
+	if offset == 0 {
+		return blob.name
+	}
+	return fmt.Sprintf("(%s + %d)", blob.name, offset)
+}
+
+func hasInitializer(blob *dataBlob) bool {
 	for _, value := range blob.bytes {
 		if value != 0 {
-			nonzero = true
-			break
+			return true
 		}
 	}
-	if !nonzero {
+	return false
+}
+
+func (d *ssaData) initializerBytes() uint64 {
+	var total uint64
+	for _, blob := range d.blobs {
+		if hasInitializer(blob) {
+			total += uint64(len(blob.bytes))
+		}
+	}
+	return total
+}
+
+func (d *ssaData) definition(out *strings.Builder, blob *dataBlob) {
+	if d.external {
+		fmt.Fprintf(out, "extern uint8_t %s[]; /* base 0x%x size 0x%x section %s */\n", blob.name, blob.base, blob.size, blob.section)
+		return
+	}
+	if d.codeOnly {
+		// Round-5 G8: a code-only unit carries no data symbol at all. The note
+		// keeps the address and the size, and every reference prints the
+		// address as a literal instead of the array name.
+		fmt.Fprintf(out, "/* data omitted: 0x%x bytes at 0x%x in %s */\n", blob.size, blob.base, blob.section)
+		return
+	}
+	if !hasInitializer(blob) {
 		fmt.Fprintf(out, "static uint8_t %s[%d];\n", blob.name, blob.size)
 		return
 	}
@@ -2361,8 +3613,7 @@ func isPointerSSA(typ ssa.Type) bool {
 	return strings.HasPrefix(typ.String(), "ptr") || typ.GetTypeKind() == ssa.PointerKind
 }
 
-func (e *ssaEmitter) addressExpression(value ssa.Value) (string, bool) {
-	info := e.analyze(value, 0)
+func (e *ssaEmitter) addressExpression(value ssa.Value, info addressInfo) (string, bool) {
 	if info.failed {
 		return "", false
 	}
@@ -2383,4 +3634,202 @@ func (e *ssaEmitter) addressExpression(value ssa.Value) (string, bool) {
 	typ := e.valueType(value.GetId())
 	lvalue := e.lvalue(info, typ)
 	return "(&(" + lvalue + "))", true
+}
+
+// markSource records the bytes one SSA instruction wrote. A line that renders
+// several instructions keeps every origin, in emission order.
+func (e *ssaEmitter) markSource(start, end int, id int64) {
+	if end <= start || e.machine == nil {
+		return
+	}
+	origin, ok := e.machine.InstructionSource[id]
+	if !ok || origin.ID == 0 {
+		return
+	}
+	e.sourceRanges = append(e.sourceRanges, sourceRange{start: start, end: end, origin: origin})
+}
+
+var (
+	fourCCConstant = regexp.MustCompile(`0x([0-9a-fA-F]{8})(?:ULL)?`)
+	dataBlobUse    = regexp.MustCompile(`__reify_data_(\d+)(?: \+ (\d+))?`)
+	indexedUse     = regexp.MustCompile(`<<|\*|\[`)
+)
+
+// annotateIntegerSemantics appends two comments that a reader needs to decode
+// the integer expression: a printable 4CC and the absolute address of a data
+// table that is used with an index. Comments go at the end of the line, so the
+// expression stays valid C.
+func annotateIntegerSemantics(text string, sourceMap []core.SourceMapLine, blobs []*dataBlob, artifact *core.Artifact) (string, []core.SourceMapLine) {
+	if len(sourceMap) == 0 {
+		return text, sourceMap
+	}
+	byteOrder := core.LittleEndian
+	if artifact != nil {
+		byteOrder = artifact.Target.ByteOrder
+	}
+	blobByName := make(map[string]*dataBlob, len(blobs))
+	for _, blob := range blobs {
+		if blob != nil {
+			blobByName[blob.name] = blob
+		}
+	}
+	lines := make([]string, len(sourceMap))
+	for index := range sourceMap {
+		line := &sourceMap[index]
+		lineText := line.Text
+		var notes []string
+		seen := make(map[string]bool)
+
+		for _, match := range fourCCConstant.FindAllStringSubmatch(lineText, -1) {
+			value, err := strconv.ParseUint(match[1], 16, 32)
+			if err != nil {
+				continue
+			}
+			raw := []byte{byte(value), byte(value >> 8), byte(value >> 16), byte(value >> 24)}
+			if byteOrder == core.BigEndian {
+				raw[0], raw[3] = raw[3], raw[0]
+				raw[1], raw[2] = raw[2], raw[1]
+			}
+			printable := true
+			for _, b := range raw {
+				if b < 0x20 || b > 0x7e {
+					printable = false
+					break
+				}
+			}
+			if !printable {
+				continue
+			}
+			note := fmt.Sprintf(`4CC "%s"`, string(raw))
+			if !seen[note] {
+				seen[note] = true
+				notes = append(notes, note)
+			}
+		}
+
+		declaration := strings.HasPrefix(strings.TrimSpace(lineText), "static ") || strings.HasPrefix(strings.TrimSpace(lineText), "extern ")
+		if !declaration && indexedUse.MatchString(lineText) {
+			for _, match := range dataBlobUse.FindAllStringSubmatch(lineText, -1) {
+				blob := blobByName["__reify_data_"+match[1]]
+				if blob == nil {
+					continue
+				}
+				offset := uint64(0)
+				if match[2] != "" {
+					if parsed, err := strconv.ParseUint(match[2], 10, 64); err == nil {
+						offset = parsed
+					}
+				}
+				note := fmt.Sprintf("table 0x%x %s", blob.base+offset, blob.section)
+				if !seen[note] {
+					seen[note] = true
+					notes = append(notes, note)
+				}
+			}
+		}
+
+		if len(notes) > 0 {
+			suffix := "  /* " + strings.Join(notes, "; ") + " */"
+			lineText += suffix
+			line.Text += suffix
+		}
+		lines[index] = lineText
+	}
+	annotated := strings.Join(lines, "\n")
+	if strings.HasSuffix(text, "\n") {
+		annotated += "\n"
+	}
+	return annotated, sourceMap
+}
+
+// annotateSourceLineAddresses appends the first machine address of a rendered
+// line as a C comment. Every line keeps its number, so the source map still
+// answers trace --line.
+func annotateSourceLineAddresses(text string, sourceMap []core.SourceMapLine) (string, []core.SourceMapLine) {
+	if len(sourceMap) == 0 {
+		return text, sourceMap
+	}
+	lines := make([]string, len(sourceMap))
+	for index := range sourceMap {
+		line := &sourceMap[index]
+		lines[index] = line.Text
+		if len(line.Instructions) == 0 {
+			continue
+		}
+		address := line.Instructions[0].Address
+		if address == 0 {
+			continue
+		}
+		suffix := fmt.Sprintf("  // 0x%x", address)
+		lines[index] += suffix
+		line.Text += suffix
+	}
+	annotated := strings.Join(lines, "\n")
+	if strings.HasSuffix(text, "\n") {
+		annotated += "\n"
+	}
+	return annotated, sourceMap
+}
+
+// buildSourceMap resolves byte ranges to rendered line numbers. Every line is
+// present, including syntax-only lines whose instruction set is empty.
+func buildSourceMap(text string, ranges []sourceRange) []core.SourceMapLine {
+	if len(ranges) == 0 {
+		return nil
+	}
+	lineStarts := []int{0}
+	for index := 0; index < len(text); index++ {
+		if text[index] == '\n' {
+			lineStarts = append(lineStarts, index+1)
+		}
+	}
+	if n := len(lineStarts); n > 0 && lineStarts[n-1] == len(text) {
+		lineStarts = lineStarts[:n-1]
+	}
+	if len(lineStarts) == 0 {
+		return nil
+	}
+	lines := make([]core.SourceMapLine, len(lineStarts))
+	seen := make([]map[uint64]bool, len(lineStarts))
+	trailingNewline := len(text) > 0 && text[len(text)-1] == '\n'
+	for index, start := range lineStarts {
+		end := len(text)
+		if index+1 < len(lineStarts) {
+			end = lineStarts[index+1] - 1
+		} else if trailingNewline {
+			end = len(text) - 1
+		}
+		lines[index] = core.SourceMapLine{
+			Line:         index + 1,
+			Text:         text[start:end],
+			Instructions: []core.InstructionLocation{},
+		}
+	}
+	lineAt := func(offset int) int {
+		return sort.Search(len(lineStarts), func(index int) bool { return lineStarts[index] > offset }) - 1
+	}
+	for _, item := range ranges {
+		if item.end <= item.start || item.origin.ID == 0 {
+			continue
+		}
+		first := lineAt(item.start)
+		last := lineAt(item.end - 1)
+		if first < 0 {
+			first = 0
+		}
+		if last >= len(lines) {
+			last = len(lines) - 1
+		}
+		for index := first; index <= last; index++ {
+			if seen[index] == nil {
+				seen[index] = make(map[uint64]bool)
+			}
+			if seen[index][uint64(item.origin.ID)] {
+				continue
+			}
+			seen[index][uint64(item.origin.ID)] = true
+			lines[index].Instructions = append(lines[index].Instructions, item.origin)
+		}
+	}
+	return lines
 }

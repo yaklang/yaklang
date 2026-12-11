@@ -2,6 +2,7 @@ package riscv
 
 import (
 	"context"
+	"encoding/binary"
 	"fmt"
 	"strings"
 
@@ -23,8 +24,10 @@ func disassemble(ctx context.Context, profile Profile, request core.ParseRequest
 	end := request.Address + uint64(request.Reader.Size())
 	functions, blockIDs := buildFunctions(profile, decoded, request.Address, end, diagnostics)
 	_ = liftFunctions(profile, request.Target, functions, blockIDs, diagnostics)
+	text := renderAssembly(decoded)
 	return &core.Disassembly{
-		Text:         renderAssembly(decoded),
+		Text:         text,
+		Lines:        disassemblyLines(text, decoded),
 		Instructions: len(decoded),
 		Diagnostics:  diagnostics.finish(),
 	}, nil
@@ -51,4 +54,21 @@ func formatInstruction(raw uint32, size int) string {
 	default:
 		return fmt.Sprintf("%02x %02x %02x %02x", byte(raw), byte(raw>>8), byte(raw>>16), byte(raw>>24))
 	}
+}
+
+// disassemblyLines pairs each rendered line with the decoded instruction.
+func disassemblyLines(text string, decoded []instruction) []core.DisassemblyLine {
+	lines := core.SplitTextLines(text)
+	out := make([]core.DisassemblyLine, 0, len(decoded))
+	var buffer [4]byte
+	for index, ins := range decoded {
+		line := core.DisassemblyLine{Address: ins.address, Size: uint32(ins.size)}
+		if index < len(lines) {
+			line.Text = lines[index]
+		}
+		binary.LittleEndian.PutUint32(buffer[:], ins.raw)
+		line.Bytes = append([]byte(nil), buffer[:ins.size]...)
+		out = append(out, line)
+	}
+	return out
 }

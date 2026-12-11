@@ -12,6 +12,7 @@ import (
 	"runtime"
 	"strings"
 	"sync"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/yaklang/gorm"
@@ -280,6 +281,10 @@ func (s *ProgramShard) Publish(ctx context.Context, row *IrProgram) error {
 			row.Model = old.Model
 		}
 		row.IrDBPath = s.relative
+		// The new generation replaces the old one in the same transaction.
+		// Only after the shard file is sealed and linked may a reader treat
+		// the program as complete.
+		row.CompileState = string(CompileStateFinished)
 		if err := ctx.Err(); err != nil {
 			return err
 		}
@@ -289,6 +294,8 @@ func (s *ProgramShard) Publish(ctx context.Context, row *IrProgram) error {
 		_ = discardShard(s.path)
 		return err
 	}
+	// The catalog now points at a shard this process can read.
+	invalidateSourceDirectory()
 	s.published = true
 	if retired != "" {
 		if err := retireShard(retired); err != nil {
@@ -822,10 +829,58 @@ func deleteShardedProgram(db *gorm.DB, name string, removeRow bool) (bool, error
 	return true, retireShard(path)
 }
 
+// resetShardedProgramForCompile detaches the shard generation and marks the
+// row compiling in one transaction, then retires the file. The catalog row is
+// the only generation marker a reader can see, so it must never advertise a
+// finished program after the IR file was detached.
+func resetShardedProgramForCompile(db *gorm.DB, name, ref string) error {
+	path, err := managedShardPath(db, ref)
+	if err != nil {
+		return err
+	}
+	err = db.Transaction(func(tx *gorm.DB) error {
+		if err := deleteProgramAuditResult(tx, name); err != nil {
+			return err
+		}
+		result := tx.Model(&IrProgram{}).
+			Where("program_name=? AND ir_db_path=?", name, ref).
+			UpdateColumns(map[string]any{
+				"ir_db_path":    "",
+				"compile_state": string(CompileStateCompiling),
+			})
+		if result.Error != nil {
+			return result.Error
+		}
+		if result.RowsAffected != 1 {
+			return fmt.Errorf("shard generation changed while resetting %q", name)
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	forgetProgramCaches(name)
+	return retireShard(path)
+}
+
 type shardSourceLocation struct{ program, ref string }
 type sourceDirectory struct {
 	byHash, byName map[string]shardSourceLocation
 	loaded         map[shardSourceLocation]bool
+	// shardlessUntil bounds a negative shard answer. A compile publishes its
+	// shard through this process and invalidates directly; the TTL covers a
+	// catalog another process can publish into.
+	shardlessUntil time.Time
+}
+
+const sourceDirectoryShardlessTTL = 2 * time.Second
+
+func newSourceDirectory() *sourceDirectory {
+	return &sourceDirectory{
+		byHash: make(map[string]shardSourceLocation),
+		byName: make(map[string]shardSourceLocation),
+		loaded: make(map[shardSourceLocation]bool),
+	}
 }
 
 var sourceDirectories = struct {
@@ -848,6 +903,16 @@ func shardForSource(catalog *gorm.DB, hash, file string) (*gorm.DB, error) {
 	}
 	if err != nil {
 		return nil, err
+	}
+	// A catalog with no shard is the common case for single-database
+	// compiles. Remember it per catalog file so an unresolved hash does not
+	// repeat the ir_programs scan. Publishing or deleting a shard clears the
+	// directory (invalidateSourceDirectory).
+	sourceDirectories.Lock()
+	shardless := sourceDirectories.catalogs[key] != nil && time.Now().Before(sourceDirectories.catalogs[key].shardlessUntil)
+	sourceDirectories.Unlock()
+	if shardless {
+		return nil, gorm.ErrRecordNotFound
 	}
 	find := func(index *sourceDirectory) (shardSourceLocation, bool) {
 		if index == nil {
@@ -880,11 +945,22 @@ func shardForSource(catalog *gorm.DB, hash, file string) (*gorm.DB, error) {
 		}
 		return nil, err
 	}
+	if len(programs) == 0 {
+		sourceDirectories.Lock()
+		index := sourceDirectories.catalogs[key]
+		if index == nil {
+			index = newSourceDirectory()
+			sourceDirectories.catalogs[key] = index
+		}
+		index.shardlessUntil = time.Now().Add(sourceDirectoryShardlessTTL)
+		sourceDirectories.Unlock()
+		return nil, gorm.ErrRecordNotFound
+	}
 	sourceDirectories.Lock()
 	defer sourceDirectories.Unlock()
 	index := sourceDirectories.catalogs[key]
 	if index == nil {
-		index = &sourceDirectory{make(map[string]shardSourceLocation), make(map[string]shardSourceLocation), make(map[shardSourceLocation]bool)}
+		index = newSourceDirectory()
 		sourceDirectories.catalogs[key] = index
 	}
 	for _, p := range programs {

@@ -409,6 +409,17 @@ func (s *sourceStore) EditorCount() int {
 	return len(s.editors)
 }
 
+// residentEditor never falls through to SQLite: the offset reader owns the
+// single database fallback for files outside the current compile batch.
+func (s *sourceStore) residentEditor(hash string) *memedit.MemEditor {
+	if s == nil || hash == "" {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.editors[hash]
+}
+
 func (s *sourceStore) GetEditorByHash(hash string) (*memedit.MemEditor, bool) {
 	if s == nil || hash == "" {
 		return nil, false

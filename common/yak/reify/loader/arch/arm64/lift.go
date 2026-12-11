@@ -10,10 +10,13 @@ import (
 )
 
 type lifter struct {
-	blockIDs     map[uint64]core.BlockID
-	diagnostics  *diagnostics
-	nextValue    core.ValueID
-	values       map[core.ValueID]core.ValueType
+	blockIDs       map[uint64]core.BlockID
+	diagnostics    *diagnostics
+	nextValue      core.ValueID
+	values         map[core.ValueID]core.ValueType
+	currentAddress uint64
+	currentSize    uint32
+
 	instructions []core.Instruction
 }
 
@@ -33,6 +36,7 @@ func liftFunction(body function, id core.FunctionID, blockIDs map[uint64]core.Bl
 	}
 	lifter := &lifter{blockIDs: blockIDs, diagnostics: diagnostics, values: make(map[core.ValueID]core.ValueType)}
 	for index, current := range body.blocks {
+		result.MachineInstructions += len(current.instructions)
 		lifter.instructions = make([]core.Instruction, 0, len(current.instructions)*2)
 		for _, ins := range current.instructions {
 			lifter.lift(ins)
@@ -69,6 +73,7 @@ func symbolOperand(name string) core.Operand {
 }
 
 func (l *lifter) lift(ins instruction) {
+	l.currentAddress, l.currentSize = ins.address, uint32(ins.size)
 	if ins.undefined {
 		l.emit(core.OpTrap, []core.Operand{symbolOperand(fmt.Sprintf("arm64.udf%#x", ins.immediate))}, nil, nil, core.EffectMayTrap|core.EffectUnknown, ins.address)
 		return
@@ -282,6 +287,10 @@ func (l *lifter) rawOperand(ins instruction, index int, arg arm64asm.Arg) (core.
 // --- emission helpers -------------------------------------------------------
 
 func (l *lifter) emit(kind core.Opcode, operands []core.Operand, results []core.Value, targets []core.BlockID, effects core.Effect, address uint64) {
+	size := uint32(0)
+	if address == l.currentAddress {
+		size = l.currentSize
+	}
 	l.instructions = append(l.instructions, core.Instruction{
 		Kind:     kind,
 		Operands: operands,
@@ -289,6 +298,7 @@ func (l *lifter) emit(kind core.Opcode, operands []core.Operand, results []core.
 		Targets:  targets,
 		Effects:  effects,
 		Address:  address,
+		Size:     size,
 	})
 }
 

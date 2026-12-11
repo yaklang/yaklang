@@ -161,6 +161,9 @@ func ScanProject(ctx context.Context, opts ...ssaconfig.Option) (result ProjectR
 	// own mode. This keeps per-stage metrics authoritative without Legion
 	// re-deriving them from job chains.
 	userResultCallback := cfg.resultCallback
+	// Stage accounting needs only rule names and risk counts. Only an external
+	// callback needs the complete symbol table until compile returns.
+	retainStructValues := userResultCallback != nil
 	cfg.resultCallback = func(result *ScanResult) {
 		if result != nil && result.Result != nil {
 			stage := resultModeStage(result)
@@ -310,7 +313,7 @@ func ScanProject(ctx context.Context, opts ...ssaconfig.Option) (result ProjectR
 			}
 			var compileOpts []ssaconfig.Option
 			if wantReview {
-				compileOpts = structCompileOptions(cfg)
+				compileOpts = structCompileOptions(cfg, retainStructValues)
 			}
 			compileOpts = append(compileOpts, ssaapi.WithProcess(func(msg string, process float64) {
 				process = (float64(languageIndex) + process) / float64(len(compileConfigs))
@@ -379,7 +382,7 @@ func ScanProject(ctx context.Context, opts ...ssaconfig.Option) (result ProjectR
 				}
 			}
 			if wantReview && err == nil {
-				emitStructResults(cfg, prog)
+				emitStructResults(cfg, prog, retainStructValues)
 				recorder.observeStruct(prog)
 				emit(StageReview, float64(languageIndex+1)/float64(len(compileConfigs)), mergeStageInfo(scaleInfoFromRecorder(recorder), structRuleProcessInfo(prog)))
 				ranStructStage = true
@@ -685,7 +688,7 @@ func retargetCodeSourceToCollectedDir(cfg *Config, dir string) error {
 	)
 }
 
-func emitStructResults(cfg *Config, prog *ssaapi.Program) {
+func emitStructResults(cfg *Config, prog *ssaapi.Program, retained bool) {
 	if cfg == nil || cfg.resultCallback == nil || prog == nil {
 		return
 	}
@@ -693,9 +696,11 @@ func emitStructResults(cfg *Config, prog *ssaapi.Program) {
 		if res == nil {
 			continue
 		}
-		// Struct rules run inside compile. Their risks already went to the scan
-		// callback. This only keeps the stage metrics.
 		cfg.resultCallback(&ScanResult{Status: "executing", Result: res})
+		if retained {
+			// Summary-only results were already detached inside their unit.
+			res.DetachExecutionGraph()
+		}
 	}
 }
 
@@ -941,10 +946,11 @@ func loadNamedPrograms(cfg *Config) error {
 	return nil
 }
 
-func structCompileOptions(cfg *Config) []ssaconfig.Option {
+func structCompileOptions(cfg *Config, retainValues bool) []ssaconfig.Option {
 	opts := []ssaconfig.Option{
 		ssaapi.WithStructRuleWorkLimit(cfg.GetScanRuleWorkLimit()),
 		ssaapi.WithStructIncludeWorkLimit(cfg.GetScanIncludeWorkLimit()),
+		ssaapi.WithStructResultsRetained(retainValues),
 	}
 	// Compile-time struct rules hand each risk to the scan. The compile does
 	// not receive the runtime; the callback submits into its collect.
@@ -1171,7 +1177,9 @@ func sharedScanCallbackOptions(cfg *Config) []ssaconfig.Option {
 	opts = append(opts, copySyntaxFlowRuleOptions(cfg)...)
 	opts = append(opts, ssaconfig.WithSyntaxFlowMemory(cfg.GetSyntaxFlowMemory()),
 		ssaconfig.WithSyntaxFlowResultKind(cfg.GetSyntaxFlowResultKind()))
-	if cfg.GetScanConcurrency() > 0 {
+	if cfg.HasScanConcurrency() {
+		// Copying the fallback (CPU count) here would turn an unset concurrency
+		// into an explicit one and defeat the memory-budget sizing downstream.
 		opts = append(opts, ssaconfig.WithScanConcurrency(cfg.GetScanConcurrency()))
 	}
 	// Nested stages rebuild their config, including the rule and library budget policy.

@@ -452,9 +452,9 @@ func (c *Config) parseProjectWithFSUnits(
 	}
 	// Struct opcode queries enumerate live instructions. TTL/capacity eviction
 	// must not remove the completed batch before its semantic scan sees it.
-	holdSCCIR := envFlagEnabled(compileUnitHoldSCCIREnv) || structScanOn
+	holdSSAIR := envFlagEnabled(compileUnitHoldSSAIREnv) || structScanOn
 	spillMode := "auto"
-	if holdSCCIR {
+	if holdSSAIR {
 		spillMode = "held"
 	}
 	cacheMode := "none"
@@ -516,8 +516,10 @@ func (c *Config) parseProjectWithFSUnits(
 		prefetchedFiles := c.GetFileHandler(filesystem, batchFiles, preHandlerFileSet)
 		prog.SetPreHandler(true)
 		compilePhase = "f1_units"
-		if holdSCCIR && prog.Cache != nil {
+		if holdSSAIR {
 			prog.Cache.DisableInstructionSpill()
+		} else {
+			prog.Cache.HoldCompileUnitSideEffects(true)
 		}
 		unitKeys := batch.unitKeys
 		if compileUnitLogEnabled() {
@@ -564,6 +566,10 @@ func (c *Config) parseProjectWithFSUnits(
 			return nil, ErrContextCancel
 		}
 		if c.GetCompileAstOnly() {
+			prog.Cache.HoldCompileUnitSideEffects(false)
+			if holdSSAIR {
+				prog.Cache.EnableInstructionSpill()
+			}
 			continue
 		}
 		if language := c.LanguageBuilder; language != nil {
@@ -583,9 +589,6 @@ func (c *Config) parseProjectWithFSUnits(
 			log.Infof("[ssa-compile] batch=%d deferred-kind=%v cost=%v", batchIndex+1, kind, time.Since(phaseStart))
 		}
 		prog.SetPreHandler(false)
-		if holdSCCIR && !structScanOn && prog.Cache != nil {
-			prog.Cache.EnableInstructionSpill()
-		}
 		compilePhase = "f3_unit_build"
 		unitBuildStart := time.Now()
 		flushThreshold := flushCompileUnitThreshold()
@@ -602,7 +605,7 @@ func (c *Config) parseProjectWithFSUnits(
 				return !c.isStop()
 			},
 			func(unitKey string) bool {
-				if structScanOn {
+				if holdSSAIR {
 					return !c.isStop()
 				}
 				if !isIncremental && prog.Cache != nil && !flushedUnits[unitKey] {
@@ -631,18 +634,12 @@ func (c *Config) parseProjectWithFSUnits(
 		if c.isStop() {
 			return nil, ErrContextCancel
 		}
-		// A single-batch project has no future declarations to add to the
-		// application entry functions. Finish their lazy top-level work before
-		// the struct scan observes resident instructions.
-		if structScanOn && len(batches) == 1 {
-			prog.Finish()
-		}
 		if structScanOn && structProgAPI == nil {
 			structProgAPI = NewProgram(prog, c)
 		}
 		cleanup := compileBatchCleanup{
 			config: c, program: prog, apiProgram: structProgAPI,
-			batch: batch, unitKeys: unitKeys, structScan: structScanOn,
+			batch: batch, unitKeys: unitKeys, structScan: structScanOn, holdSSAIR: holdSSAIR,
 			incremental: isIncremental, batchIndex: batchIndex,
 			batchCount: len(batches), buildStarted: unitBuildStart,
 			loadProgress: loadProcess, reportProgress: reportProcess,

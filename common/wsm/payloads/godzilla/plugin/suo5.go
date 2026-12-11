@@ -1,4 +1,4 @@
-//go:generate gzip-embed -cache --source ./static --gz static.tar.gz --xor-key yaklang-plugin-v1 --no-embed
+//go:generate gzip-embed -cache --source ./static --gz static.xor --xor-key yaklang-plugin-v1 --no-embed
 package plugin
 
 import (
@@ -10,11 +10,11 @@ import (
 
 const pluginXorKey = "yaklang-plugin-v1"
 
-//go:embed static.tar.gz
+//go:embed static.xor
 var pluginEncFS embed.FS
 
 var pluginFS = func() *gzip_embed.PreprocessingEmbed {
-	ins, err := gzip_embed.NewPreprocessingEmbedWithXORKey(&pluginEncFS, "static.tar.gz", true, []byte(pluginXorKey))
+	ins, err := gzip_embed.NewPreprocessingEmbedWithXORKey(&pluginEncFS, "static.xor", true, []byte(pluginXorKey))
 	if err != nil {
 		panic(err)
 	}
