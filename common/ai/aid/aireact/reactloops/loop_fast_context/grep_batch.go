@@ -184,6 +184,19 @@ func runGrepBatch(
 				mu.Unlock()
 				return
 			}
+			if toolResult != nil {
+				if status, detail := toolResult.GetExecutionStatus(); status == aitool.ToolExecutionStatusFailed {
+					execFail := utils.Errorf("%s", detail)
+					errMsg := fmt.Sprintf("%s pattern=%q: %s", search.ID, search.Params.GetString("pattern"), detail)
+					mu.Lock()
+					result.ExecErrors = append(result.ExecErrors, errMsg)
+					if result.FirstFatal == nil {
+						result.FirstFatal = execFail
+					}
+					mu.Unlock()
+					return
+				}
+			}
 
 			paths := parseGrepFilesWithMatchesOutput(toolOutputString(toolResult.Data))
 			added := mergePathsIntoFileIndex(loop, paths...)
