@@ -1,0 +1,3435 @@
+{
+  "schema": "dotnet-nrbf-plan",
+  "version": 1,
+  "plans": {
+    "dn-nrbf-51c2": {
+      "kind": "nrbf",
+      "records": [
+        {
+          "kind": "SerializationHeader",
+          "root_id": 1,
+          "header_id": -1
+        },
+        {
+          "kind": "BinaryLibrary",
+          "id": 2,
+          "library": {
+            "ident": "library",
+            "key": "system"
+          }
+        },
+        {
+          "kind": "ClassWithMembersAndTypes",
+          "class_id": 1,
+          "name": {
+            "format": "sorted_set",
+            "args": [
+              {
+                "concat": [
+                  {
+                    "format": "system_string_prefix",
+                    "args": []
+                  },
+                  {
+                    "ident": "library",
+                    "key": "mscorlib"
+                  }
+                ]
+              }
+            ]
+          },
+          "member_names": [
+            {
+              "ident": "member",
+              "key": "count"
+            },
+            {
+              "ident": "member",
+              "key": "comparer"
+            },
+            {
+              "ident": "member",
+              "key": "version_title"
+            },
+            {
+              "ident": "member",
+              "key": "items_list"
+            }
+          ],
+          "member_types": [
+            "Primitive",
+            "SystemClass",
+            "Primitive",
+            "StringArray"
+          ],
+          "additional": [
+            {
+              "primitive": "Int32"
+            },
+            {
+              "format": "comparison_comparer",
+              "args": [
+                {
+                  "concat": [
+                    {
+                      "format": "system_string_prefix",
+                      "args": []
+                    },
+                    {
+                      "ident": "library",
+                      "key": "mscorlib"
+                    }
+                  ]
+                }
+              ]
+            },
+            {
+              "primitive": "Int32"
+            }
+          ],
+          "library_id": 2,
+          "member_values": [
+            2,
+            {
+              "kind": "MemberReference",
+              "ref": 3
+            },
+            2,
+            {
+              "kind": "MemberReference",
+              "ref": 4
+            }
+          ]
+        },
+        {
+          "kind": "SystemClassWithMembersAndTypes",
+          "class_id": 3,
+          "name": {
+            "format": "comparison_comparer",
+            "args": [
+              {
+                "concat": [
+                  {
+                    "format": "system_string_prefix",
+                    "args": []
+                  },
+                  {
+                    "ident": "library",
+                    "key": "mscorlib"
+                  }
+                ]
+              }
+            ]
+          },
+          "member_names": [
+            {
+              "ident": "member",
+              "key": "comparison"
+            }
+          ],
+          "member_types": [
+            "SystemClass"
+          ],
+          "additional": [
+            {
+              "ident": "class",
+              "key": "delegate_serialization_holder"
+            }
+          ],
+          "member_values": [
+            {
+              "kind": "MemberReference",
+              "ref": 5
+            }
+          ]
+        },
+        {
+          "kind": "ArraySingleString",
+          "object_id": 4,
+          "members": [
+            {
+              "kind": "BinaryObjectString",
+              "object_id": 6,
+              "value": {
+                "param": "program_arg"
+              }
+            },
+            {
+              "kind": "BinaryObjectString",
+              "object_id": 7,
+              "value": {
+                "param": "program"
+              }
+            }
+          ],
+          "count": 2
+        },
+        {
+          "kind": "SystemClassWithMembersAndTypes",
+          "class_id": 5,
+          "name": {
+            "ident": "class",
+            "key": "delegate_serialization_holder"
+          },
+          "member_names": [
+            {
+              "ident": "member",
+              "key": "delegate"
+            },
+            {
+              "ident": "member",
+              "key": "method0"
+            },
+            {
+              "ident": "member",
+              "key": "method1"
+            }
+          ],
+          "member_types": [
+            "SystemClass",
+            "SystemClass",
+            "SystemClass"
+          ],
+          "additional": [
+            {
+              "ident": "class",
+              "key": "delegate_entry_class"
+            },
+            {
+              "ident": "class",
+              "key": "member_info_holder_class"
+            },
+            {
+              "ident": "class",
+              "key": "member_info_holder_class"
+            }
+          ],
+          "member_values": [
+            {
+              "kind": "MemberReference",
+              "ref": 8
+            },
+            {
+              "kind": "MemberReference",
+              "ref": 9
+            },
+            {
+              "kind": "MemberReference",
+              "ref": 10
+            }
+          ]
+        },
+        {
+          "kind": "SystemClassWithMembersAndTypes",
+          "class_id": 8,
+          "name": {
+            "ident": "class",
+            "key": "delegate_entry_class"
+          },
+          "member_names": [
+            {
+              "ident": "member",
+              "key": "type"
+            },
+            {
+              "ident": "member",
+              "key": "assembly"
+            },
+            {
+              "ident": "member",
+              "key": "target"
+            },
+            {
+              "ident": "member",
+              "key": "target_type_assembly"
+            },
+            {
+              "ident": "member",
+              "key": "target_type_name"
+            },
+            {
+              "ident": "member",
+              "key": "method_name"
+            },
+            {
+              "ident": "member",
+              "key": "delegate_entry"
+            }
+          ],
+          "member_types": [
+            "String",
+            "String",
+            "Object",
+            "String",
+            "String",
+            "String",
+            "SystemClass"
+          ],
+          "additional": [
+            {
+              "ident": "class",
+              "key": "delegate_entry_class"
+            }
+          ],
+          "member_values": [
+            {
+              "kind": "BinaryObjectString",
+              "object_id": 11,
+              "value": {
+                "format": "func3",
+                "args": [
+                  {
+                    "concat": [
+                      {
+                        "format": "system_string_prefix",
+                        "args": []
+                      },
+                      {
+                        "ident": "library",
+                        "key": "mscorlib"
+                      }
+                    ]
+                  },
+                  {
+                    "concat": [
+                      {
+                        "format": "system_string_prefix",
+                        "args": []
+                      },
+                      {
+                        "ident": "library",
+                        "key": "mscorlib"
+                      }
+                    ]
+                  },
+                  {
+                    "concat": [
+                      {
+                        "format": "process_prefix",
+                        "args": []
+                      },
+                      {
+                        "ident": "library",
+                        "key": "system"
+                      }
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "kind": "BinaryObjectString",
+              "object_id": 12,
+              "value": {
+                "ident": "library",
+                "key": "mscorlib"
+              }
+            },
+            {
+              "kind": "ObjectNull"
+            },
+            {
+              "kind": "BinaryObjectString",
+              "object_id": 13,
+              "value": {
+                "ident": "library",
+                "key": "system"
+              }
+            },
+            {
+              "kind": "BinaryObjectString",
+              "object_id": 14,
+              "value": {
+                "ident": "class",
+                "key": "process"
+              }
+            },
+            {
+              "kind": "BinaryObjectString",
+              "object_id": 15,
+              "value": {
+                "ident": "member",
+                "key": "start"
+              }
+            },
+            {
+              "kind": "MemberReference",
+              "ref": 16
+            }
+          ]
+        },
+        {
+          "kind": "SystemClassWithMembersAndTypes",
+          "class_id": 9,
+          "name": {
+            "ident": "class",
+            "key": "member_info_holder_class"
+          },
+          "member_names": [
+            {
+              "ident": "member",
+              "key": "name"
+            },
+            {
+              "ident": "member",
+              "key": "assembly_name"
+            },
+            {
+              "ident": "member",
+              "key": "class_name"
+            },
+            {
+              "ident": "member",
+              "key": "signature"
+            },
+            {
+              "ident": "member",
+              "key": "signature2"
+            },
+            {
+              "ident": "member",
+              "key": "member_type"
+            },
+            {
+              "ident": "member",
+              "key": "generic_arguments"
+            }
+          ],
+          "member_types": [
+            "String",
+            "String",
+            "String",
+            "String",
+            "String",
+            "Primitive",
+            "SystemClass"
+          ],
+          "additional": [
+            {
+              "primitive": "Int32"
+            },
+            {
+              "ident": "class",
+              "key": "type_array"
+            }
+          ],
+          "member_values": [
+            {
+              "kind": "MemberReference",
+              "ref": 15
+            },
+            {
+              "kind": "MemberReference",
+              "ref": 13
+            },
+            {
+              "kind": "MemberReference",
+              "ref": 14
+            },
+            {
+              "kind": "BinaryObjectString",
+              "object_id": 20,
+              "value": {
+                "ident": "class",
+                "key": "process_start_signature"
+              }
+            },
+            {
+              "kind": "BinaryObjectString",
+              "object_id": 21,
+              "value": {
+                "ident": "class",
+                "key": "process_start_signature"
+              }
+            },
+            8,
+            {
+              "kind": "ObjectNull"
+            }
+          ]
+        },
+        {
+          "kind": "ClassWithId",
+          "object_id": 10,
+          "metadata_id": 9,
+          "member_values": [
+            {
+              "kind": "BinaryObjectString",
+              "object_id": 22,
+              "value": {
+                "ident": "member",
+                "key": "compare"
+              }
+            },
+            {
+              "kind": "MemberReference",
+              "ref": 12
+            },
+            {
+              "kind": "BinaryObjectString",
+              "object_id": 24,
+              "value": {
+                "ident": "class",
+                "key": "string"
+              }
+            },
+            {
+              "kind": "BinaryObjectString",
+              "object_id": 25,
+              "value": {
+                "ident": "class",
+                "key": "int32_compare_signature_short"
+              }
+            },
+            {
+              "kind": "BinaryObjectString",
+              "object_id": 26,
+              "value": {
+                "ident": "class",
+                "key": "int32_compare_signature"
+              }
+            },
+            8,
+            {
+              "kind": "ObjectNull"
+            }
+          ]
+        },
+        {
+          "kind": "ClassWithId",
+          "object_id": 16,
+          "metadata_id": 8,
+          "member_values": [
+            {
+              "kind": "BinaryObjectString",
+              "object_id": 27,
+              "value": {
+                "format": "comparison",
+                "args": [
+                  {
+                    "concat": [
+                      {
+                        "format": "system_string_prefix",
+                        "args": []
+                      },
+                      {
+                        "ident": "library",
+                        "key": "mscorlib"
+                      }
+                    ]
+                  }
+                ]
+              }
+            },
+            {
+              "kind": "MemberReference",
+              "ref": 12
+            },
+            {
+              "kind": "ObjectNull"
+            },
+            {
+              "kind": "MemberReference",
+              "ref": 12
+            },
+            {
+              "kind": "MemberReference",
+              "ref": 24
+            },
+            {
+              "kind": "MemberReference",
+              "ref": 22
+            },
+            {
+              "kind": "ObjectNull"
+            }
+          ]
+        }
+      ]
+    },
+    "dn-nrbf-7a10": {
+      "kind": "nrbf",
+      "records": [
+        {
+          "kind": "SerializationHeader",
+          "root_id": 1,
+          "header_id": -1
+        },
+        {
+          "kind": "BinaryLibrary",
+          "id": 2,
+          "library": {
+            "ident": "library",
+            "key": "microsoft_powershell_editor"
+          }
+        },
+        {
+          "kind": "ClassWithMembersAndTypes",
+          "class_id": 1,
+          "name": {
+            "ident": "class",
+            "key": "text_formatting_run_properties"
+          },
+          "member_names": [
+            {
+              "ident": "member",
+              "key": "foreground_brush"
+            }
+          ],
+          "member_types": [
+            "String"
+          ],
+          "additional": [],
+          "library_id": 2,
+          "member_values": [
+            {
+              "kind": "BinaryObjectString",
+              "object_id": 3,
+              "value": {
+                "template": "text_formatting_run_properties.xaml.tmpl",
+                "vars": {
+                  "program": {
+                    "param": "program"
+                  },
+                  "args": {
+                    "param": "program_arg"
+                  }
+                },
+                "validate_xml": true
+              }
+            }
+          ],
+          "soap": true
+        }
+      ]
+    },
+    "dn-nrbf-2b74": {
+      "kind": "nrbf",
+      "records": [
+        {
+          "kind": "SerializationHeader",
+          "root_id": 1,
+          "header_id": -1
+        },
+        {
+          "kind": "SystemClassWithMembersAndTypes",
+          "class_id": 1,
+          "name": {
+            "ident": "class",
+            "key": "windows_identity"
+          },
+          "member_names": [
+            {
+              "ident": "member",
+              "key": "claims_identity_actor"
+            }
+          ],
+          "member_types": [
+            "String"
+          ],
+          "additional": [],
+          "member_values": [
+            {
+              "kind": "BinaryObjectString",
+              "object_id": 2,
+              "value": {
+                "base64": {
+                  "plan": "dn-nrbf-51c2",
+                  "encoding": "raw"
+                }
+              }
+            }
+          ],
+          "soap": true
+        }
+      ]
+    },
+    "dn-nrbf-9e31": {
+      "kind": "nrbf",
+      "records": [
+        {
+          "kind": "SerializationHeader",
+          "root_id": 1,
+          "header_id": -1
+        },
+        {
+          "kind": "SystemClassWithMembersAndTypes",
+          "class_id": 1,
+          "name": {
+            "ident": "class",
+            "key": "claims_principal"
+          },
+          "member_names": [
+            {
+              "ident": "member",
+              "key": "serialized_claims_identities"
+            }
+          ],
+          "member_types": [
+            "String"
+          ],
+          "additional": [],
+          "member_values": [
+            {
+              "kind": "BinaryObjectString",
+              "object_id": 5,
+              "value": {
+                "base64": {
+                  "plan": "dn-nrbf-51c2",
+                  "encoding": "raw"
+                }
+              }
+            }
+          ],
+          "soap": true
+        }
+      ]
+    },
+    "dn-json-4c08": {
+      "kind": "json",
+      "value": {
+        "kind": "object",
+        "entries": [
+          [
+            {
+              "ident": "member",
+              "key": "json_type"
+            },
+            {
+              "ident": "class",
+              "key": "object_data_provider_assemblyqualified"
+            }
+          ],
+          [
+            {
+              "ident": "member",
+              "key": "method_name_title"
+            },
+            {
+              "ident": "member",
+              "key": "start"
+            }
+          ],
+          [
+            {
+              "ident": "member",
+              "key": "method_parameters"
+            },
+            {
+              "kind": "object",
+              "entries": [
+                [
+                  {
+                    "ident": "member",
+                    "key": "json_type"
+                  },
+                  {
+                    "ident": "class",
+                    "key": "array_list"
+                  }
+                ],
+                [
+                  {
+                    "ident": "member",
+                    "key": "json_values"
+                  },
+                  {
+                    "kind": "array",
+                    "items": [
+                      {
+                        "param": "program"
+                      },
+                      {
+                        "param": "program_arg"
+                      }
+                    ]
+                  }
+                ]
+              ]
+            }
+          ],
+          [
+            {
+              "ident": "member",
+              "key": "object_instance"
+            },
+            {
+              "kind": "object",
+              "entries": [
+                [
+                  {
+                    "ident": "member",
+                    "key": "json_type"
+                  },
+                  {
+                    "ident": "class",
+                    "key": "process_assemblyqualified"
+                  }
+                ]
+              ]
+            }
+          ]
+        ]
+      }
+    },
+    "dn-nrbf-1d96": {
+      "kind": "nrbf",
+      "records": [
+        {
+          "kind": "SerializationHeader",
+          "root_id": 1,
+          "header_id": -1
+        },
+        {
+          "kind": "BinaryLibrary",
+          "id": 2,
+          "library": {
+            "ident": "library",
+            "key": "system_data"
+          }
+        },
+        {
+          "kind": "ClassWithMembersAndTypes",
+          "class_id": 1,
+          "name": {
+            "ident": "class",
+            "key": "dataset"
+          },
+          "member_names": [
+            {
+              "ident": "member",
+              "key": "dataset_remoting_format"
+            },
+            {
+              "ident": "member",
+              "key": "dataset_name"
+            },
+            {
+              "ident": "member",
+              "key": "dataset_namespace"
+            },
+            {
+              "ident": "member",
+              "key": "dataset_prefix"
+            },
+            {
+              "ident": "member",
+              "key": "dataset_case_sensitive"
+            },
+            {
+              "ident": "member",
+              "key": "dataset_locale_lcid"
+            },
+            {
+              "ident": "member",
+              "key": "dataset_enforce_constraints"
+            },
+            {
+              "ident": "member",
+              "key": "dataset_extended_properties"
+            },
+            {
+              "ident": "member",
+              "key": "dataset_tables_count"
+            },
+            {
+              "ident": "member",
+              "key": "dataset_tables_0"
+            }
+          ],
+          "member_types": [
+            "Class",
+            "String",
+            "String",
+            "String",
+            "Primitive",
+            "Primitive",
+            "Primitive",
+            "Object",
+            "Primitive",
+            "PrimitiveArray"
+          ],
+          "additional": [
+            {
+              "class_type": {
+                "name": {
+                  "ident": "class",
+                  "key": "serialization_format"
+                },
+                "library_id": 2
+              }
+            },
+            {
+              "primitive": "Boolean"
+            },
+            {
+              "primitive": "Int32"
+            },
+            {
+              "primitive": "Boolean"
+            },
+            {
+              "primitive": "Int32"
+            },
+            {
+              "primitive": "Byte"
+            }
+          ],
+          "library_id": 2,
+          "member_values": [
+            {
+              "kind": "ClassWithMembersAndTypes",
+              "class_id": -3,
+              "name": {
+                "ident": "class",
+                "key": "serialization_format"
+              },
+              "member_names": [
+                {
+                  "ident": "member",
+                  "key": "value_field"
+                }
+              ],
+              "member_types": [
+                "Primitive"
+              ],
+              "additional": [
+                {
+                  "primitive": "Int32"
+                }
+              ],
+              "library_id": 2,
+              "member_values": [
+                1
+              ]
+            },
+            {
+              "kind": "BinaryObjectString",
+              "object_id": 4,
+              "value": ""
+            },
+            {
+              "kind": "MemberReference",
+              "ref": 4
+            },
+            {
+              "kind": "MemberReference",
+              "ref": 4
+            },
+            false,
+            1033,
+            false,
+            {
+              "kind": "ObjectNull"
+            },
+            1,
+            {
+              "kind": "MemberReference",
+              "ref": 5
+            }
+          ],
+          "soap": true
+        },
+        {
+          "kind": "ArraySinglePrimitive",
+          "object_id": 5,
+          "primitive": "Byte",
+          "members": {
+            "plan": "dn-nrbf-7a10",
+            "encoding": "raw"
+          },
+          "soap": true
+        }
+      ]
+    },
+    "dn-nrbf-6f25": {
+      "kind": "nrbf",
+      "records": [
+        {
+          "kind": "SerializationHeader",
+          "root_id": 1,
+          "header_id": -1
+        },
+        {
+          "kind": "BinaryLibrary",
+          "id": 2,
+          "library": {
+            "ident": "library",
+            "key": "mscorlib_short"
+          }
+        },
+        {
+          "kind": "BinaryLibrary",
+          "id": 3,
+          "library": {
+            "ident": "library",
+            "key": "system_data"
+          }
+        },
+        {
+          "kind": "ClassWithMembersAndTypes",
+          "class_id": 1,
+          "name": {
+            "ident": "class",
+            "key": "dataset_spoof_class"
+          },
+          "member_names": [
+            {
+              "ident": "member",
+              "key": "dataset_remoting_format"
+            },
+            {
+              "ident": "member",
+              "key": "dataset_name"
+            },
+            {
+              "ident": "member",
+              "key": "dataset_namespace"
+            },
+            {
+              "ident": "member",
+              "key": "dataset_prefix"
+            },
+            {
+              "ident": "member",
+              "key": "dataset_case_sensitive"
+            },
+            {
+              "ident": "member",
+              "key": "dataset_locale_lcid"
+            },
+            {
+              "ident": "member",
+              "key": "dataset_enforce_constraints"
+            },
+            {
+              "ident": "member",
+              "key": "dataset_extended_properties"
+            },
+            {
+              "ident": "member",
+              "key": "dataset_tables_count"
+            },
+            {
+              "ident": "member",
+              "key": "dataset_tables_0"
+            }
+          ],
+          "member_types": [
+            "Class",
+            "String",
+            "String",
+            "String",
+            "Primitive",
+            "Primitive",
+            "Primitive",
+            "Object",
+            "Primitive",
+            "PrimitiveArray"
+          ],
+          "additional": [
+            {
+              "class_type": {
+                "name": {
+                  "ident": "class",
+                  "key": "serialization_format"
+                },
+                "library_id": 3
+              }
+            },
+            {
+              "primitive": "Boolean"
+            },
+            {
+              "primitive": "Int32"
+            },
+            {
+              "primitive": "Boolean"
+            },
+            {
+              "primitive": "Int32"
+            },
+            {
+              "primitive": "Byte"
+            }
+          ],
+          "library_id": 2,
+          "member_values": [
+            {
+              "kind": "ClassWithMembersAndTypes",
+              "class_id": -4,
+              "name": {
+                "ident": "class",
+                "key": "serialization_format"
+              },
+              "member_names": [
+                {
+                  "ident": "member",
+                  "key": "value_field"
+                }
+              ],
+              "member_types": [
+                "Primitive"
+              ],
+              "additional": [
+                {
+                  "primitive": "Int32"
+                }
+              ],
+              "library_id": 3,
+              "member_values": [
+                1
+              ]
+            },
+            {
+              "kind": "BinaryObjectString",
+              "object_id": 5,
+              "value": ""
+            },
+            {
+              "kind": "MemberReference",
+              "ref": 5
+            },
+            {
+              "kind": "MemberReference",
+              "ref": 5
+            },
+            false,
+            1033,
+            false,
+            {
+              "kind": "ObjectNull"
+            },
+            1,
+            {
+              "kind": "MemberReference",
+              "ref": 6
+            }
+          ]
+        },
+        {
+          "kind": "ArraySinglePrimitive",
+          "object_id": 6,
+          "primitive": "Byte",
+          "members": {
+            "plan": "dn-nrbf-7a10",
+            "encoding": "raw"
+          }
+        }
+      ]
+    },
+    "dn-nrbf-8b47": {
+      "kind": "nrbf",
+      "locals": {
+        "name0": {
+          "randomLetters": {
+            "min": 7,
+            "max": 7
+          }
+        },
+        "name1": {
+          "randomLetters": {
+            "min": 5,
+            "max": 5
+          }
+        },
+        "name2": {
+          "randomLetters": {
+            "min": 5,
+            "max": 5
+          }
+        }
+      },
+      "records": [
+        {
+          "kind": "SerializationHeader",
+          "root_id": 1,
+          "header_id": -1
+        },
+        {
+          "kind": "BinaryLibrary",
+          "id": 2,
+          "library": {
+            "ident": "library",
+            "key": "system_data"
+          }
+        },
+        {
+          "kind": "ClassWithMembersAndTypes",
+          "class_id": 1,
+          "name": {
+            "ident": "class",
+            "key": "dataset"
+          },
+          "member_names": [
+            {
+              "ident": "member",
+              "key": "xml_schema"
+            },
+            {
+              "ident": "member",
+              "key": "xml_diff_gram"
+            }
+          ],
+          "member_types": [
+            "String",
+            "String"
+          ],
+          "additional": [],
+          "library_id": 2,
+          "member_values": [
+            {
+              "kind": "BinaryObjectString",
+              "object_id": 3,
+              "value": {
+                "template": "dataset_xml_schema.tmpl",
+                "vars": {
+                  "name0": {
+                    "param": "name0"
+                  },
+                  "name1": {
+                    "param": "name1"
+                  },
+                  "name2": {
+                    "param": "name2"
+                  }
+                }
+              }
+            },
+            {
+              "kind": "BinaryObjectString",
+              "object_id": 4,
+              "value": {
+                "template": "dataset_xml_diffgram.tmpl",
+                "vars": {
+                  "name0": {
+                    "param": "name0"
+                  },
+                  "name1": {
+                    "param": "name1"
+                  },
+                  "name2": {
+                    "param": "name2"
+                  },
+                  "payload": {
+                    "base64": {
+                      "param": "payload"
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "dn-nrbf-0a53": {
+      "kind": "nrbf",
+      "records": [
+        {
+          "kind": "SerializationHeader",
+          "root_id": 1,
+          "header_id": -1
+        },
+        {
+          "kind": "SystemClassWithMembersAndTypes",
+          "class_id": 1,
+          "name": {
+            "ident": "class",
+            "key": "exception"
+          },
+          "member_names": [
+            {
+              "ident": "member",
+              "key": "class_name"
+            }
+          ],
+          "member_types": [
+            "SystemClass"
+          ],
+          "additional": [
+            {
+              "ident": "class",
+              "key": "obj_ref"
+            }
+          ],
+          "member_values": [
+            {
+              "kind": "MemberReference",
+              "ref": 2
+            }
+          ]
+        },
+        {
+          "kind": "SystemClassWithMembersAndTypes",
+          "class_id": 2,
+          "name": {
+            "ident": "class",
+            "key": "obj_ref"
+          },
+          "member_names": [
+            {
+              "ident": "member",
+              "key": "url"
+            }
+          ],
+          "member_types": [
+            "String"
+          ],
+          "additional": [],
+          "member_values": [
+            {
+              "kind": "BinaryObjectString",
+              "object_id": 3,
+              "value": {
+                "param": "url"
+              }
+            }
+          ]
+        }
+      ]
+    },
+    "dn-nrbf-c714": {
+      "kind": "nrbf",
+      "records": [
+        {
+          "kind": "SerializationHeader",
+          "root_id": 1,
+          "header_id": -1
+        },
+        {
+          "kind": "BinaryLibrary",
+          "id": 2,
+          "library": {
+            "ident": "library",
+            "key": "veeam_backup_model"
+          }
+        },
+        {
+          "kind": "ClassWithMembersAndTypes",
+          "class_id": 1,
+          "name": {
+            "ident": "class",
+            "key": "veeam_crypto_key_info"
+          },
+          "member_names": [
+            {
+              "ident": "member",
+              "key": "id"
+            },
+            {
+              "ident": "member",
+              "key": "key_set_id"
+            },
+            {
+              "ident": "member",
+              "key": "key_type"
+            },
+            {
+              "ident": "member",
+              "key": "hint"
+            },
+            {
+              "ident": "member",
+              "key": "decrypted_key_value"
+            },
+            {
+              "ident": "member",
+              "key": "locale_lcid"
+            },
+            {
+              "ident": "member",
+              "key": "modification_date_utc"
+            },
+            {
+              "ident": "member",
+              "key": "crypto_alg"
+            },
+            {
+              "ident": "member",
+              "key": "repair_recs"
+            }
+          ],
+          "member_types": [
+            "SystemClass",
+            "Object",
+            "Primitive",
+            "String",
+            "String",
+            "Primitive",
+            "Primitive",
+            "Primitive",
+            "StringArray"
+          ],
+          "additional": [
+            {
+              "ident": "class",
+              "key": "guid"
+            },
+            {
+              "primitive": "Int32"
+            },
+            {
+              "primitive": "Int32"
+            },
+            {
+              "primitive": "DateTime"
+            },
+            {
+              "primitive": "Int32"
+            }
+          ],
+          "library_id": 2,
+          "member_values": [
+            {
+              "kind": "SystemClassWithMembersAndTypes",
+              "class_id": -3,
+              "name": {
+                "ident": "class",
+                "key": "guid"
+              },
+              "member_names": [
+                {
+                  "ident": "member",
+                  "key": "guid_a"
+                },
+                {
+                  "ident": "member",
+                  "key": "guid_b"
+                },
+                {
+                  "ident": "member",
+                  "key": "guid_c"
+                },
+                {
+                  "ident": "member",
+                  "key": "guid_d"
+                },
+                {
+                  "ident": "member",
+                  "key": "guid_e"
+                },
+                {
+                  "ident": "member",
+                  "key": "guid_f"
+                },
+                {
+                  "ident": "member",
+                  "key": "guid_g"
+                },
+                {
+                  "ident": "member",
+                  "key": "guid_h"
+                },
+                {
+                  "ident": "member",
+                  "key": "guid_i"
+                },
+                {
+                  "ident": "member",
+                  "key": "guid_j"
+                },
+                {
+                  "ident": "member",
+                  "key": "guid_k"
+                }
+              ],
+              "member_types": [
+                "Primitive",
+                "Primitive",
+                "Primitive",
+                "Primitive",
+                "Primitive",
+                "Primitive",
+                "Primitive",
+                "Primitive",
+                "Primitive",
+                "Primitive",
+                "Primitive"
+              ],
+              "additional": [
+                {
+                  "primitive": "Int32"
+                },
+                {
+                  "primitive": "Int16"
+                },
+                {
+                  "primitive": "Int16"
+                },
+                {
+                  "primitive": "Byte"
+                },
+                {
+                  "primitive": "Byte"
+                },
+                {
+                  "primitive": "Byte"
+                },
+                {
+                  "primitive": "Byte"
+                },
+                {
+                  "primitive": "Byte"
+                },
+                {
+                  "primitive": "Byte"
+                },
+                {
+                  "primitive": "Byte"
+                },
+                {
+                  "primitive": "Byte"
+                }
+              ],
+              "member_values": [
+                {
+                  "kind": "primitive",
+                  "type": "Int32",
+                  "value": -1356456226
+                },
+                {
+                  "kind": "primitive",
+                  "type": "Int16",
+                  "value": -16401
+                },
+                {
+                  "kind": "primitive",
+                  "type": "Int16",
+                  "value": 20306
+                },
+                {
+                  "kind": "primitive",
+                  "type": "Byte",
+                  "value": 151
+                },
+                {
+                  "kind": "primitive",
+                  "type": "Byte",
+                  "value": 15
+                },
+                {
+                  "kind": "primitive",
+                  "type": "Byte",
+                  "value": 127
+                },
+                {
+                  "kind": "primitive",
+                  "type": "Byte",
+                  "value": 254
+                },
+                {
+                  "kind": "primitive",
+                  "type": "Byte",
+                  "value": 28
+                },
+                {
+                  "kind": "primitive",
+                  "type": "Byte",
+                  "value": 28
+                },
+                {
+                  "kind": "primitive",
+                  "type": "Byte",
+                  "value": 121
+                },
+                {
+                  "kind": "primitive",
+                  "type": "Byte",
+                  "value": 39
+                }
+              ]
+            },
+            {
+              "kind": "ObjectNull"
+            },
+            1,
+            {
+              "kind": "BinaryObjectString",
+              "object_id": 4,
+              "value": {
+                "ident": "value",
+                "key": "veeam_hint"
+              }
+            },
+            {
+              "kind": "BinaryObjectString",
+              "object_id": 5,
+              "value": {
+                "ident": "value",
+                "key": "veeam_decrypted_key"
+              }
+            },
+            1033,
+            {
+              "kind": "rawHex",
+              "hex": "0000000000000000"
+            },
+            1,
+            {
+              "kind": "MemberReference",
+              "ref": 6
+            }
+          ]
+        },
+        {
+          "kind": "ArraySingleString",
+          "object_id": 6,
+          "members": [
+            {
+              "kind": "BinaryObjectString",
+              "object_id": 7,
+              "value": {
+                "base64": {
+                  "plan": "dn-nrbf-0a53",
+                  "encoding": "raw"
+                }
+              }
+            }
+          ],
+          "count": 1
+        }
+      ]
+    },
+    "dn-nrbf-3e88": {
+      "kind": "nrbf",
+      "records": [
+        {
+          "kind": "SerializationHeader",
+          "root_id": 1,
+          "header_id": -1
+        },
+        {
+          "kind": "SystemClassWithMembersAndTypes",
+          "class_id": 1,
+          "name": {
+            "ident": "class",
+            "key": "list_object"
+          },
+          "member_names": [
+            {
+              "ident": "member",
+              "key": "items"
+            },
+            {
+              "ident": "member",
+              "key": "size"
+            },
+            {
+              "ident": "member",
+              "key": "version"
+            }
+          ],
+          "member_types": [
+            "ObjectArray",
+            "Primitive",
+            "Primitive"
+          ],
+          "additional": [
+            {
+              "primitive": "Int32"
+            },
+            {
+              "primitive": "Int32"
+            }
+          ],
+          "member_values": [
+            {
+              "kind": "MemberReference",
+              "ref": 2
+            },
+            {
+              "kind": "primitive",
+              "type": "Int32",
+              "value": 10
+            },
+            {
+              "kind": "primitive",
+              "type": "Int32",
+              "value": 10
+            }
+          ]
+        },
+        {
+          "kind": "ArraySingleObject",
+          "object_id": 2,
+          "members": [
+            {
+              "kind": "MemberReference",
+              "ref": 3
+            },
+            {
+              "kind": "MemberReference",
+              "ref": 4
+            },
+            {
+              "kind": "MemberReference",
+              "ref": 5
+            },
+            {
+              "kind": "MemberReference",
+              "ref": 6
+            },
+            {
+              "kind": "MemberReference",
+              "ref": 7
+            },
+            {
+              "kind": "MemberReference",
+              "ref": 8
+            },
+            {
+              "kind": "MemberReference",
+              "ref": 9
+            },
+            {
+              "kind": "MemberReference",
+              "ref": 10
+            },
+            {
+              "kind": "MemberReference",
+              "ref": 11
+            },
+            {
+              "kind": "MemberReference",
+              "ref": 12
+            },
+            {
+              "kind": "ObjectNullMultiple256",
+              "count": 6
+            },
+            {
+              "kind": "BinaryArray",
+              "object_id": 3,
+              "array_type": 1,
+              "rank": 1,
+              "lengths": [
+                1
+              ],
+              "type": "PrimitiveArray",
+              "additional": [
+                {
+                  "primitive": "Byte"
+                }
+              ]
+            },
+            {
+              "kind": "MemberReference",
+              "ref": 13
+            },
+            {
+              "kind": "BinaryLibrary",
+              "id": 14,
+              "library": {
+                "ident": "library",
+                "key": "system_workflow_componentmodel"
+              }
+            },
+            {
+              "kind": "ClassWithMembersAndTypes",
+              "class_id": 4,
+              "name": {
+                "ident": "class",
+                "key": "activity_surrogate_object_ref"
+              },
+              "member_names": [
+                {
+                  "ident": "member",
+                  "key": "type"
+                },
+                {
+                  "ident": "member",
+                  "key": "member_datas"
+                }
+              ],
+              "member_types": [
+                "SystemClass",
+                "ObjectArray"
+              ],
+              "additional": [
+                {
+                  "ident": "class",
+                  "key": "unity_serialization_holder"
+                }
+              ],
+              "library_id": 14,
+              "member_values": [
+                {
+                  "kind": "MemberReference",
+                  "ref": 15
+                },
+                {
+                  "kind": "MemberReference",
+                  "ref": 16
+                }
+              ]
+            },
+            {
+              "kind": "ClassWithId",
+              "object_id": 5,
+              "metadata_id": 4,
+              "member_values": [
+                {
+                  "kind": "MemberReference",
+                  "ref": 17
+                },
+                {
+                  "kind": "MemberReference",
+                  "ref": 18
+                }
+              ]
+            }
+          ],
+          "count": 16
+        },
+        {
+          "kind": "ClassWithId",
+          "object_id": 6,
+          "metadata_id": 4,
+          "member_values": [
+            {
+              "kind": "MemberReference",
+              "ref": 19
+            },
+            {
+              "kind": "MemberReference",
+              "ref": 20
+            }
+          ]
+        },
+        {
+          "kind": "ClassWithId",
+          "object_id": 7,
+          "metadata_id": 4,
+          "member_values": [
+            {
+              "kind": "MemberReference",
+              "ref": 21
+            },
+            {
+              "kind": "MemberReference",
+              "ref": 22
+            }
+          ]
+        },
+        {
+          "kind": "ClassWithId",
+          "object_id": 8,
+          "metadata_id": 4,
+          "member_values": [
+            {
+              "kind": "MemberReference",
+              "ref": 23
+            },
+            {
+              "kind": "MemberReference",
+              "ref": 24
+            }
+          ]
+        },
+        {
+          "kind": "ClassWithId",
+          "object_id": 9,
+          "metadata_id": 4,
+          "member_values": [
+            {
+              "kind": "MemberReference",
+              "ref": 25
+            },
+            {
+              "kind": "MemberReference",
+              "ref": 26
+            }
+          ]
+        },
+        {
+          "kind": "ClassWithId",
+          "object_id": 10,
+          "metadata_id": 4,
+          "member_values": [
+            {
+              "kind": "MemberReference",
+              "ref": 27
+            },
+            {
+              "kind": "MemberReference",
+              "ref": 28
+            }
+          ]
+        },
+        {
+          "kind": "ClassWithId",
+          "object_id": 11,
+          "metadata_id": 4,
+          "member_values": [
+            {
+              "kind": "MemberReference",
+              "ref": 29
+            },
+            {
+              "kind": "MemberReference",
+              "ref": 30
+            }
+          ]
+        },
+        {
+          "kind": "SystemClassWithMembersAndTypes",
+          "class_id": 12,
+          "name": {
+            "ident": "class",
+            "key": "hashtable"
+          },
+          "member_names": [
+            {
+              "ident": "member",
+              "key": "load_factor"
+            },
+            {
+              "ident": "member",
+              "key": "version_title"
+            },
+            {
+              "ident": "member",
+              "key": "comparer"
+            },
+            {
+              "ident": "member",
+              "key": "hash_code_provider"
+            },
+            {
+              "ident": "member",
+              "key": "hash_size"
+            },
+            {
+              "ident": "member",
+              "key": "keys"
+            },
+            {
+              "ident": "member",
+              "key": "values"
+            }
+          ],
+          "member_types": [
+            "Primitive",
+            "Primitive",
+            "SystemClass",
+            "SystemClass",
+            "Primitive",
+            "ObjectArray",
+            "ObjectArray"
+          ],
+          "additional": [
+            {
+              "primitive": "Single"
+            },
+            {
+              "primitive": "Int32"
+            },
+            {
+              "ident": "class",
+              "key": "icomparer"
+            },
+            {
+              "ident": "class",
+              "key": "ihashcodeprovider"
+            },
+            {
+              "primitive": "Int32"
+            }
+          ],
+          "member_values": [
+            {
+              "kind": "rawHex",
+              "hex": "ec51383f"
+            },
+            2,
+            {
+              "kind": "ObjectNull"
+            },
+            {
+              "kind": "ObjectNull"
+            },
+            3,
+            {
+              "kind": "MemberReference",
+              "ref": 31
+            },
+            {
+              "kind": "MemberReference",
+              "ref": 32
+            }
+          ]
+        },
+        {
+          "kind": "ArraySinglePrimitive",
+          "object_id": 13,
+          "primitive": "Byte",
+          "members": {
+            "param": "data"
+          }
+        },
+        {
+          "kind": "SystemClassWithMembersAndTypes",
+          "class_id": 15,
+          "name": {
+            "ident": "class",
+            "key": "unity_serialization_holder"
+          },
+          "member_names": [
+            {
+              "ident": "member",
+              "key": "data"
+            },
+            {
+              "ident": "member",
+              "key": "unity_type"
+            },
+            {
+              "ident": "member",
+              "key": "assembly_name"
+            }
+          ],
+          "member_types": [
+            "String",
+            "Primitive",
+            "String"
+          ],
+          "additional": [
+            {
+              "primitive": "Int32"
+            }
+          ],
+          "member_values": [
+            {
+              "kind": "BinaryObjectString",
+              "object_id": 33,
+              "value": {
+                "ident": "class",
+                "key": "linq_where_select_bytes_to_assembly"
+              }
+            },
+            {
+              "kind": "primitive",
+              "type": "Int32",
+              "value": 4
+            },
+            {
+              "kind": "BinaryObjectString",
+              "object_id": 34,
+              "value": {
+                "ident": "library",
+                "key": "system_core"
+              }
+            }
+          ]
+        },
+        {
+          "kind": "ArraySingleObject",
+          "object_id": 16,
+          "members": [
+            {
+              "kind": "MemberReference",
+              "ref": 3
+            },
+            {
+              "kind": "ObjectNull"
+            },
+            {
+              "kind": "MemberReference",
+              "ref": 36
+            },
+            {
+              "kind": "ObjectNull"
+            },
+            {
+              "kind": "MemberPrimitiveTyped",
+              "primitive": "Int32",
+              "value": 0
+            },
+            {
+              "kind": "ObjectNull"
+            },
+            {
+              "kind": "MemberPrimitiveTyped",
+              "primitive": "Int32",
+              "value": 1
+            }
+          ],
+          "count": 7
+        },
+        {
+          "kind": "ClassWithId",
+          "object_id": 17,
+          "metadata_id": 15,
+          "member_values": [
+            {
+              "kind": "BinaryObjectString",
+              "object_id": 37,
+              "value": {
+                "ident": "class",
+                "key": "linq_where_select_assembly_to_enumerable"
+              }
+            },
+            4,
+            {
+              "kind": "MemberReference",
+              "ref": 34
+            }
+          ]
+        },
+        {
+          "kind": "ArraySingleObject",
+          "object_id": 18,
+          "members": [
+            {
+              "kind": "MemberReference",
+              "ref": 4
+            },
+            {
+              "kind": "ObjectNull"
+            },
+            {
+              "kind": "MemberReference",
+              "ref": 40
+            },
+            {
+              "kind": "ObjectNull"
+            },
+            {
+              "kind": "MemberPrimitiveTyped",
+              "primitive": "Int32",
+              "value": 0
+            },
+            {
+              "kind": "ObjectNull"
+            },
+            {
+              "kind": "MemberPrimitiveTyped",
+              "primitive": "Int32",
+              "value": 1
+            }
+          ],
+          "count": 7
+        },
+        {
+          "kind": "ClassWithId",
+          "object_id": 19,
+          "metadata_id": 15,
+          "member_values": [
+            {
+              "kind": "BinaryObjectString",
+              "object_id": 41,
+              "value": {
+                "ident": "class",
+                "key": "linq_where_select_enumerable_to_enumerator"
+              }
+            },
+            4,
+            {
+              "kind": "MemberReference",
+              "ref": 34
+            }
+          ]
+        },
+        {
+          "kind": "ArraySingleObject",
+          "object_id": 20,
+          "members": [
+            {
+              "kind": "MemberReference",
+              "ref": 5
+            },
+            {
+              "kind": "ObjectNull"
+            },
+            {
+              "kind": "MemberReference",
+              "ref": 44
+            },
+            {
+              "kind": "ObjectNull"
+            },
+            {
+              "kind": "MemberPrimitiveTyped",
+              "primitive": "Int32",
+              "value": 0
+            },
+            {
+              "kind": "ObjectNull"
+            },
+            {
+              "kind": "MemberPrimitiveTyped",
+              "primitive": "Int32",
+              "value": 1
+            }
+          ],
+          "count": 7
+        },
+        {
+          "kind": "ClassWithId",
+          "object_id": 21,
+          "metadata_id": 15,
+          "member_values": [
+            {
+              "kind": "BinaryObjectString",
+              "object_id": 45,
+              "value": {
+                "ident": "class",
+                "key": "linq_where_select_enumerator_to_type"
+              }
+            },
+            4,
+            {
+              "kind": "MemberReference",
+              "ref": 34
+            }
+          ]
+        },
+        {
+          "kind": "ArraySingleObject",
+          "object_id": 22,
+          "members": [
+            {
+              "kind": "MemberReference",
+              "ref": 6
+            },
+            {
+              "kind": "MemberReference",
+              "ref": 48
+            },
+            {
+              "kind": "MemberReference",
+              "ref": 49
+            },
+            {
+              "kind": "ObjectNull"
+            },
+            {
+              "kind": "MemberPrimitiveTyped",
+              "primitive": "Int32",
+              "value": 0
+            },
+            {
+              "kind": "ObjectNull"
+            },
+            {
+              "kind": "MemberPrimitiveTyped",
+              "primitive": "Int32",
+              "value": 1
+            }
+          ],
+          "count": 7
+        },
+        {
+          "kind": "ClassWithId",
+          "object_id": 23,
+          "metadata_id": 15,
+          "member_values": [
+            {
+              "kind": "BinaryObjectString",
+              "object_id": 50,
+              "value": {
+                "ident": "class",
+                "key": "linq_where_select_type_to_object"
+              }
+            },
+            4,
+            {
+              "kind": "MemberReference",
+              "ref": 34
+            }
+          ]
+        },
+        {
+          "kind": "ArraySingleObject",
+          "object_id": 24,
+          "members": [
+            {
+              "kind": "MemberReference",
+              "ref": 7
+            },
+            {
+              "kind": "ObjectNull"
+            },
+            {
+              "kind": "MemberReference",
+              "ref": 53
+            },
+            {
+              "kind": "ObjectNull"
+            },
+            {
+              "kind": "MemberPrimitiveTyped",
+              "primitive": "Int32",
+              "value": 0
+            },
+            {
+              "kind": "ObjectNull"
+            },
+            {
+              "kind": "MemberPrimitiveTyped",
+              "primitive": "Int32",
+              "value": 1
+            }
+          ],
+          "count": 7
+        },
+        {
+          "kind": "ClassWithId",
+          "object_id": 25,
+          "metadata_id": 15,
+          "member_values": [
+            {
+              "kind": "BinaryObjectString",
+              "object_id": 54,
+              "value": {
+                "ident": "class",
+                "key": "paged_data_source"
+              }
+            },
+            4,
+            {
+              "kind": "BinaryObjectString",
+              "object_id": 55,
+              "value": {
+                "ident": "library",
+                "key": "system_web"
+              }
+            }
+          ]
+        },
+        {
+          "kind": "ArraySingleObject",
+          "object_id": 26,
+          "members": [
+            {
+              "kind": "MemberReference",
+              "ref": 8
+            },
+            {
+              "kind": "MemberPrimitiveTyped",
+              "primitive": "Int32",
+              "value": 0
+            },
+            {
+              "kind": "MemberPrimitiveTyped",
+              "primitive": "Int32",
+              "value": 10
+            },
+            {
+              "kind": "MemberPrimitiveTyped",
+              "primitive": "Boolean",
+              "value": 0
+            },
+            {
+              "kind": "MemberPrimitiveTyped",
+              "primitive": "Boolean",
+              "value": 0
+            },
+            {
+              "kind": "MemberPrimitiveTyped",
+              "primitive": "Boolean",
+              "value": 0
+            },
+            {
+              "kind": "MemberPrimitiveTyped",
+              "primitive": "Int32",
+              "value": 0
+            }
+          ],
+          "count": 7
+        },
+        {
+          "kind": "ClassWithId",
+          "object_id": 27,
+          "metadata_id": 15,
+          "member_values": [
+            {
+              "kind": "BinaryObjectString",
+              "object_id": 57,
+              "value": {
+                "ident": "class",
+                "key": "designer_verb"
+              }
+            },
+            4,
+            {
+              "kind": "BinaryObjectString",
+              "object_id": 58,
+              "value": {
+                "ident": "library",
+                "key": "system"
+              }
+            }
+          ]
+        },
+        {
+          "kind": "ArraySingleObject",
+          "object_id": 28,
+          "members": [
+            {
+              "kind": "ObjectNullMultiple256",
+              "count": 2
+            },
+            {
+              "kind": "MemberReference",
+              "ref": 59
+            },
+            {
+              "kind": "MemberPrimitiveTyped",
+              "primitive": "Int32",
+              "value": 3
+            },
+            {
+              "kind": "MemberReference",
+              "ref": 11
+            },
+            {
+              "kind": "ClassWithId",
+              "object_id": 29,
+              "metadata_id": 15,
+              "member_values": [
+                {
+                  "kind": "BinaryObjectString",
+                  "object_id": 61,
+                  "value": {
+                    "ident": "class",
+                    "key": "aggregate_dictionary"
+                  }
+                },
+                4,
+                {
+                  "kind": "BinaryObjectString",
+                  "object_id": 62,
+                  "value": {
+                    "ident": "library",
+                    "key": "mscorlib"
+                  }
+                }
+              ]
+            }
+          ],
+          "count": 5
+        },
+        {
+          "kind": "ArraySingleObject",
+          "object_id": 30,
+          "members": [
+            {
+              "kind": "MemberReference",
+              "ref": 9
+            }
+          ],
+          "count": 1
+        },
+        {
+          "kind": "ArraySingleObject",
+          "object_id": 31,
+          "members": [
+            {
+              "kind": "MemberReference",
+              "ref": 10
+            },
+            {
+              "kind": "MemberReference",
+              "ref": 10
+            }
+          ],
+          "count": 2
+        },
+        {
+          "kind": "ArraySingleObject",
+          "object_id": 32,
+          "members": [
+            {
+              "kind": "BinaryObjectString",
+              "object_id": 65,
+              "value": ""
+            },
+            {
+              "kind": "MemberReference",
+              "ref": 65
+            }
+          ],
+          "count": 2
+        },
+        {
+          "kind": "SystemClassWithMembersAndTypes",
+          "class_id": 36,
+          "name": {
+            "ident": "class",
+            "key": "delegate_serialization_holder"
+          },
+          "member_names": [
+            {
+              "ident": "member",
+              "key": "delegate"
+            },
+            {
+              "ident": "member",
+              "key": "method0"
+            }
+          ],
+          "member_types": [
+            "SystemClass",
+            "SystemClass"
+          ],
+          "additional": [
+            {
+              "ident": "class",
+              "key": "delegate_entry_class"
+            },
+            {
+              "ident": "class",
+              "key": "member_info_holder_class"
+            }
+          ],
+          "member_values": [
+            {
+              "kind": "MemberReference",
+              "ref": 66
+            },
+            {
+              "kind": "MemberReference",
+              "ref": 67
+            }
+          ]
+        },
+        {
+          "kind": "ClassWithId",
+          "object_id": 40,
+          "metadata_id": 36,
+          "member_values": [
+            {
+              "kind": "MemberReference",
+              "ref": 68
+            },
+            {
+              "kind": "MemberReference",
+              "ref": 69
+            }
+          ]
+        },
+        {
+          "kind": "ClassWithId",
+          "object_id": 44,
+          "metadata_id": 36,
+          "member_values": [
+            {
+              "kind": "MemberReference",
+              "ref": 70
+            },
+            {
+              "kind": "MemberReference",
+              "ref": 71
+            }
+          ]
+        },
+        {
+          "kind": "ClassWithId",
+          "object_id": 48,
+          "metadata_id": 36,
+          "member_values": [
+            {
+              "kind": "MemberReference",
+              "ref": 72
+            },
+            {
+              "kind": "MemberReference",
+              "ref": 73
+            }
+          ]
+        },
+        {
+          "kind": "ClassWithId",
+          "object_id": 49,
+          "metadata_id": 36,
+          "member_values": [
+            {
+              "kind": "MemberReference",
+              "ref": 74
+            },
+            {
+              "kind": "MemberReference",
+              "ref": 75
+            }
+          ]
+        },
+        {
+          "kind": "ClassWithId",
+          "object_id": 53,
+          "metadata_id": 36,
+          "member_values": [
+            {
+              "kind": "MemberReference",
+              "ref": 76
+            },
+            {
+              "kind": "MemberReference",
+              "ref": 77
+            }
+          ]
+        },
+        {
+          "kind": "ClassWithId",
+          "object_id": 59,
+          "metadata_id": 4,
+          "member_values": [
+            {
+              "kind": "MemberReference",
+              "ref": 78
+            },
+            {
+              "kind": "MemberReference",
+              "ref": 79
+            }
+          ]
+        },
+        {
+          "kind": "SystemClassWithMembersAndTypes",
+          "class_id": 66,
+          "name": {
+            "ident": "class",
+            "key": "delegate_entry_class"
+          },
+          "member_names": [
+            {
+              "ident": "member",
+              "key": "type"
+            },
+            {
+              "ident": "member",
+              "key": "assembly"
+            },
+            {
+              "ident": "member",
+              "key": "target"
+            },
+            {
+              "ident": "member",
+              "key": "target_type_assembly"
+            },
+            {
+              "ident": "member",
+              "key": "target_type_name"
+            },
+            {
+              "ident": "member",
+              "key": "method_name"
+            },
+            {
+              "ident": "member",
+              "key": "delegate_entry"
+            }
+          ],
+          "member_types": [
+            "String",
+            "String",
+            "Object",
+            "String",
+            "String",
+            "String",
+            "SystemClass"
+          ],
+          "additional": [
+            {
+              "ident": "class",
+              "key": "delegate_entry_class"
+            }
+          ],
+          "member_values": [
+            {
+              "kind": "BinaryObjectString",
+              "object_id": 80,
+              "value": {
+                "ident": "class",
+                "key": "func2_bytes_to_assembly"
+              }
+            },
+            {
+              "kind": "MemberReference",
+              "ref": 62
+            },
+            {
+              "kind": "ObjectNull"
+            },
+            {
+              "kind": "MemberReference",
+              "ref": 62
+            },
+            {
+              "kind": "BinaryObjectString",
+              "object_id": 82,
+              "value": {
+                "ident": "class",
+                "key": "assembly"
+              }
+            },
+            {
+              "kind": "BinaryObjectString",
+              "object_id": 83,
+              "value": "Load"
+            },
+            {
+              "kind": "ObjectNull"
+            }
+          ]
+        },
+        {
+          "kind": "SystemClassWithMembersAndTypes",
+          "class_id": 67,
+          "name": {
+            "ident": "class",
+            "key": "member_info_holder_class"
+          },
+          "member_names": [
+            {
+              "ident": "member",
+              "key": "name"
+            },
+            {
+              "ident": "member",
+              "key": "assembly_name"
+            },
+            {
+              "ident": "member",
+              "key": "class_name"
+            },
+            {
+              "ident": "member",
+              "key": "signature"
+            },
+            {
+              "ident": "member",
+              "key": "signature2"
+            },
+            {
+              "ident": "member",
+              "key": "member_type"
+            },
+            {
+              "ident": "member",
+              "key": "generic_arguments"
+            }
+          ],
+          "member_types": [
+            "String",
+            "String",
+            "String",
+            "String",
+            "String",
+            "Primitive",
+            "SystemClass"
+          ],
+          "additional": [
+            {
+              "primitive": "Int32"
+            },
+            {
+              "ident": "class",
+              "key": "type_array"
+            }
+          ],
+          "member_values": [
+            {
+              "kind": "MemberReference",
+              "ref": 83
+            },
+            {
+              "kind": "MemberReference",
+              "ref": 62
+            },
+            {
+              "kind": "MemberReference",
+              "ref": 82
+            },
+            {
+              "kind": "BinaryObjectString",
+              "object_id": 86,
+              "value": {
+                "ident": "class",
+                "key": "assembly_load_signature_short"
+              }
+            },
+            {
+              "kind": "BinaryObjectString",
+              "object_id": 87,
+              "value": {
+                "ident": "class",
+                "key": "assembly_load_signature"
+              }
+            },
+            8,
+            {
+              "kind": "ObjectNull"
+            }
+          ]
+        },
+        {
+          "kind": "ClassWithId",
+          "object_id": 68,
+          "metadata_id": 66,
+          "member_values": [
+            {
+              "kind": "BinaryObjectString",
+              "object_id": 88,
+              "value": {
+                "ident": "class",
+                "key": "func2_assembly_to_enumerable"
+              }
+            },
+            {
+              "kind": "MemberReference",
+              "ref": 62
+            },
+            {
+              "kind": "ObjectNull"
+            },
+            {
+              "kind": "MemberReference",
+              "ref": 62
+            },
+            {
+              "kind": "MemberReference",
+              "ref": 82
+            },
+            {
+              "kind": "BinaryObjectString",
+              "object_id": 91,
+              "value": {
+                "ident": "member",
+                "key": "get_types"
+              }
+            },
+            {
+              "kind": "ObjectNull"
+            }
+          ]
+        },
+        {
+          "kind": "ClassWithId",
+          "object_id": 69,
+          "metadata_id": 67,
+          "member_values": [
+            {
+              "kind": "MemberReference",
+              "ref": 91
+            },
+            {
+              "kind": "MemberReference",
+              "ref": 62
+            },
+            {
+              "kind": "MemberReference",
+              "ref": 82
+            },
+            {
+              "kind": "BinaryObjectString",
+              "object_id": 94,
+              "value": {
+                "ident": "class",
+                "key": "type_array_gettypes_signature"
+              }
+            },
+            {
+              "kind": "BinaryObjectString",
+              "object_id": 95,
+              "value": {
+                "ident": "class",
+                "key": "type_array_gettypes_signature"
+              }
+            },
+            8,
+            {
+              "kind": "ObjectNull"
+            }
+          ]
+        },
+        {
+          "kind": "ClassWithId",
+          "object_id": 70,
+          "metadata_id": 66,
+          "member_values": [
+            {
+              "kind": "BinaryObjectString",
+              "object_id": 96,
+              "value": {
+                "ident": "class",
+                "key": "func2_enumerable_to_enumerator"
+              }
+            },
+            {
+              "kind": "MemberReference",
+              "ref": 62
+            },
+            {
+              "kind": "ObjectNull"
+            },
+            {
+              "kind": "MemberReference",
+              "ref": 62
+            },
+            {
+              "kind": "BinaryObjectString",
+              "object_id": 98,
+              "value": {
+                "ident": "class",
+                "key": "ienumerable_type"
+              }
+            },
+            {
+              "kind": "BinaryObjectString",
+              "object_id": 99,
+              "value": {
+                "ident": "member",
+                "key": "get_enumerator"
+              }
+            },
+            {
+              "kind": "ObjectNull"
+            }
+          ]
+        },
+        {
+          "kind": "ClassWithId",
+          "object_id": 71,
+          "metadata_id": 67,
+          "member_values": [
+            {
+              "kind": "MemberReference",
+              "ref": 99
+            },
+            {
+              "kind": "MemberReference",
+              "ref": 62
+            },
+            {
+              "kind": "MemberReference",
+              "ref": 98
+            },
+            {
+              "kind": "BinaryObjectString",
+              "object_id": 102,
+              "value": {
+                "ident": "class",
+                "key": "ienumerator_type_get_enumerator_simple"
+              }
+            },
+            {
+              "kind": "BinaryObjectString",
+              "object_id": 103,
+              "value": {
+                "ident": "class",
+                "key": "ienumerator_type_get_enumerator"
+              }
+            },
+            8,
+            {
+              "kind": "ObjectNull"
+            }
+          ]
+        },
+        {
+          "kind": "ClassWithId",
+          "object_id": 72,
+          "metadata_id": 66,
+          "member_values": [
+            {
+              "kind": "BinaryObjectString",
+              "object_id": 104,
+              "value": {
+                "ident": "class",
+                "key": "func2_enumerator_to_boolean"
+              }
+            },
+            {
+              "kind": "MemberReference",
+              "ref": 62
+            },
+            {
+              "kind": "ObjectNull"
+            },
+            {
+              "kind": "MemberReference",
+              "ref": 62
+            },
+            {
+              "kind": "BinaryObjectString",
+              "object_id": 106,
+              "value": {
+                "ident": "class",
+                "key": "ienumerator"
+              }
+            },
+            {
+              "kind": "BinaryObjectString",
+              "object_id": 107,
+              "value": {
+                "ident": "member",
+                "key": "move_next"
+              }
+            },
+            {
+              "kind": "ObjectNull"
+            }
+          ]
+        },
+        {
+          "kind": "ClassWithId",
+          "object_id": 73,
+          "metadata_id": 67,
+          "member_values": [
+            {
+              "kind": "MemberReference",
+              "ref": 107
+            },
+            {
+              "kind": "MemberReference",
+              "ref": 62
+            },
+            {
+              "kind": "MemberReference",
+              "ref": 106
+            },
+            {
+              "kind": "BinaryObjectString",
+              "object_id": 110,
+              "value": "Boolean MoveNext()"
+            },
+            {
+              "kind": "BinaryObjectString",
+              "object_id": 111,
+              "value": {
+                "ident": "class",
+                "key": "boolean_movenext_signature"
+              }
+            },
+            8,
+            {
+              "kind": "ObjectNull"
+            }
+          ]
+        },
+        {
+          "kind": "ClassWithId",
+          "object_id": 74,
+          "metadata_id": 66,
+          "member_values": [
+            {
+              "kind": "BinaryObjectString",
+              "object_id": 112,
+              "value": {
+                "ident": "class",
+                "key": "func2_enumerator_to_type"
+              }
+            },
+            {
+              "kind": "MemberReference",
+              "ref": 62
+            },
+            {
+              "kind": "ObjectNull"
+            },
+            {
+              "kind": "MemberReference",
+              "ref": 62
+            },
+            {
+              "kind": "BinaryObjectString",
+              "object_id": 114,
+              "value": {
+                "ident": "class",
+                "key": "ienumerator_type"
+              }
+            },
+            {
+              "kind": "BinaryObjectString",
+              "object_id": 115,
+              "value": {
+                "ident": "member",
+                "key": "get_current"
+              }
+            },
+            {
+              "kind": "ObjectNull"
+            }
+          ]
+        },
+        {
+          "kind": "ClassWithId",
+          "object_id": 75,
+          "metadata_id": 67,
+          "member_values": [
+            {
+              "kind": "MemberReference",
+              "ref": 115
+            },
+            {
+              "kind": "MemberReference",
+              "ref": 62
+            },
+            {
+              "kind": "MemberReference",
+              "ref": 114
+            },
+            {
+              "kind": "BinaryObjectString",
+              "object_id": 118,
+              "value": {
+                "ident": "class",
+                "key": "type_get_current_signature"
+              }
+            },
+            {
+              "kind": "BinaryObjectString",
+              "object_id": 119,
+              "value": {
+                "ident": "class",
+                "key": "type_get_current_signature"
+              }
+            },
+            8,
+            {
+              "kind": "ObjectNull"
+            }
+          ]
+        },
+        {
+          "kind": "ClassWithId",
+          "object_id": 76,
+          "metadata_id": 66,
+          "member_values": [
+            {
+              "kind": "BinaryObjectString",
+              "object_id": 120,
+              "value": {
+                "ident": "class",
+                "key": "func2_type_to_object"
+              }
+            },
+            {
+              "kind": "MemberReference",
+              "ref": 62
+            },
+            {
+              "kind": "ObjectNull"
+            },
+            {
+              "kind": "MemberReference",
+              "ref": 62
+            },
+            {
+              "kind": "BinaryObjectString",
+              "object_id": 122,
+              "value": {
+                "ident": "class",
+                "key": "activator"
+              }
+            },
+            {
+              "kind": "BinaryObjectString",
+              "object_id": 123,
+              "value": {
+                "ident": "member",
+                "key": "create_instance"
+              }
+            },
+            {
+              "kind": "ObjectNull"
+            }
+          ]
+        },
+        {
+          "kind": "ClassWithId",
+          "object_id": 77,
+          "metadata_id": 67,
+          "member_values": [
+            {
+              "kind": "MemberReference",
+              "ref": 123
+            },
+            {
+              "kind": "MemberReference",
+              "ref": 62
+            },
+            {
+              "kind": "MemberReference",
+              "ref": 122
+            },
+            {
+              "kind": "BinaryObjectString",
+              "object_id": 126,
+              "value": {
+                "ident": "class",
+                "key": "object_createinstance_signature"
+              }
+            },
+            {
+              "kind": "BinaryObjectString",
+              "object_id": 127,
+              "value": {
+                "ident": "class",
+                "key": "object_createinstance_signature"
+              }
+            },
+            8,
+            {
+              "kind": "ObjectNull"
+            }
+          ]
+        },
+        {
+          "kind": "ClassWithId",
+          "object_id": 78,
+          "metadata_id": 15,
+          "member_values": [
+            {
+              "kind": "BinaryObjectString",
+              "object_id": 128,
+              "value": {
+                "ident": "class",
+                "key": "command_id"
+              }
+            },
+            4,
+            {
+              "kind": "MemberReference",
+              "ref": 58
+            }
+          ]
+        },
+        {
+          "kind": "ArraySingleObject",
+          "object_id": 79,
+          "members": [
+            {
+              "kind": "MemberReference",
+              "ref": 130
+            },
+            {
+              "kind": "MemberPrimitiveTyped",
+              "primitive": "Int32",
+              "value": 8192
+            }
+          ],
+          "count": 2
+        },
+        {
+          "kind": "SystemClassWithMembersAndTypes",
+          "class_id": 130,
+          "name": {
+            "ident": "class",
+            "key": "guid"
+          },
+          "member_names": [
+            {
+              "ident": "member",
+              "key": "guid_a"
+            },
+            {
+              "ident": "member",
+              "key": "guid_b"
+            },
+            {
+              "ident": "member",
+              "key": "guid_c"
+            },
+            {
+              "ident": "member",
+              "key": "guid_d"
+            },
+            {
+              "ident": "member",
+              "key": "guid_e"
+            },
+            {
+              "ident": "member",
+              "key": "guid_f"
+            },
+            {
+              "ident": "member",
+              "key": "guid_g"
+            },
+            {
+              "ident": "member",
+              "key": "guid_h"
+            },
+            {
+              "ident": "member",
+              "key": "guid_i"
+            },
+            {
+              "ident": "member",
+              "key": "guid_j"
+            },
+            {
+              "ident": "member",
+              "key": "guid_k"
+            }
+          ],
+          "member_types": [
+            "Primitive",
+            "Primitive",
+            "Primitive",
+            "Primitive",
+            "Primitive",
+            "Primitive",
+            "Primitive",
+            "Primitive",
+            "Primitive",
+            "Primitive",
+            "Primitive"
+          ],
+          "additional": [
+            {
+              "primitive": "Int32"
+            },
+            {
+              "primitive": "Int16"
+            },
+            {
+              "primitive": "Int16"
+            },
+            {
+              "primitive": "Byte"
+            },
+            {
+              "primitive": "Byte"
+            },
+            {
+              "primitive": "Byte"
+            },
+            {
+              "primitive": "Byte"
+            },
+            {
+              "primitive": "Byte"
+            },
+            {
+              "primitive": "Byte"
+            },
+            {
+              "primitive": "Byte"
+            },
+            {
+              "primitive": "Byte"
+            }
+          ],
+          "member_values": [
+            {
+              "kind": "primitive",
+              "type": "Int32",
+              "value": 1959924499
+            },
+            {
+              "kind": "primitive",
+              "type": "Int16",
+              "value": 10990
+            },
+            {
+              "kind": "primitive",
+              "type": "Int16",
+              "value": 4561
+            },
+            {
+              "kind": "primitive",
+              "type": "Byte",
+              "value": 139
+            },
+            {
+              "kind": "primitive",
+              "type": "Byte",
+              "value": 251
+            },
+            {
+              "kind": "primitive",
+              "type": "Byte",
+              "value": 0
+            },
+            {
+              "kind": "primitive",
+              "type": "Byte",
+              "value": 160
+            },
+            {
+              "kind": "primitive",
+              "type": "Byte",
+              "value": 201
+            },
+            {
+              "kind": "primitive",
+              "type": "Byte",
+              "value": 15
+            },
+            {
+              "kind": "primitive",
+              "type": "Byte",
+              "value": 38
+            },
+            {
+              "kind": "primitive",
+              "type": "Byte",
+              "value": 247
+            }
+          ]
+        }
+      ]
+    },
+    "dn-nrbf-b620": {
+      "kind": "nrbf",
+      "records": [
+        {
+          "kind": "SerializationHeader",
+          "root_id": 1,
+          "header_id": -1
+        },
+        {
+          "kind": "BinaryLibrary",
+          "id": 2,
+          "library": {
+            "ident": "library",
+            "key": "system_windows_forms"
+          }
+        },
+        {
+          "kind": "ClassWithMembersAndTypes",
+          "class_id": 1,
+          "name": {
+            "ident": "class",
+            "key": "axhost_state"
+          },
+          "member_names": [
+            {
+              "ident": "member",
+              "key": "property_bag_binary"
+            }
+          ],
+          "member_types": [
+            "PrimitiveArray"
+          ],
+          "additional": [
+            {
+              "primitive": "Byte"
+            }
+          ],
+          "library_id": 2,
+          "member_values": [
+            {
+              "kind": "MemberReference",
+              "ref": 3
+            }
+          ]
+        },
+        {
+          "kind": "ArraySinglePrimitive",
+          "object_id": 3,
+          "primitive": "Byte",
+          "members": {
+            "plan": "dn-nrbf-3e88",
+            "encoding": "raw"
+          }
+        }
+      ]
+    }
+  }
+}
