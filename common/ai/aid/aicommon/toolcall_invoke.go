@@ -552,6 +552,7 @@ func (a *ToolCaller) invoke(
 		setRiskSelectionScope(statefulTask)
 		if config, ok := c.(*Config); ok && config.UIQuestionsEnabled() {
 			runtimeCfg.RequestQuestion = func(ctx context.Context, request interaction.QuestionRequest) (*interaction.Submission, error) {
+				request.ReplyTo.ToolCallID = a.callToolId
 				return config.requestToolQuestion(ctx, statefulTask.GetId(), request)
 			}
 		}

@@ -55,6 +55,7 @@ func TestToolQuestionReturnsValidatedSubmission(t *testing.T) {
 			var q interaction.QuestionRequest
 			require.NoError(t, json.Unmarshal(event.Content, &q))
 			require.Equal(t, "blocking", q.Mode)
+			require.Equal(t, interaction.ReplyToTool, q.ReplyTo.Kind)
 			require.Equal(t, "task", q.TaskID)
 			require.Equal(t, "pending", q.State)
 			select {

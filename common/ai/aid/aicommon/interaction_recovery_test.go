@@ -60,3 +60,66 @@ func TestUIUnknownProtocolFallsBackAndCachedCapabilitiesAreNotReused(t *testing.
 	require.NoError(t, WithClientUI("")(cfg))
 	require.False(t, cfg.UIQuestionsEnabled())
 }
+
+func TestQuestionRecoveryPreservesRecipient(t *testing.T) {
+	db, err := utils.CreateTempTestDatabaseInMemory()
+	require.NoError(t, err)
+	t.Cleanup(func() { db.Close() })
+	require.NoError(t, db.AutoMigrate(&schema.AiOutputEvent{}).Error)
+	cfg := NewTestConfig(context.Background(), WithPersistentSessionId("recipients"),
+		WithClientUI(`{"protocol":"memfit.ui/1","questions":true}`))
+	cfg.BaseCheckpointableStorage = NewCheckpointableStorageWithDB("runtime", db)
+	for _, tc := range []struct{ id, mode, recipient, state string }{
+		{"legacy-blocking", "blocking", "", "pending"},
+		{"legacy-async", "async", "", "pending"},
+		{"legacy-completed", "blocking", "", "submitted"},
+		{"orphaned-tool", "blocking", interaction.ReplyToTool, "pending"},
+		{"conversation", "blocking", interaction.ReplyToConversation, "pending"},
+	} {
+		q := interaction.QuestionRequest{ID: tc.id, Mode: tc.mode, State: tc.state, Form: clarificationForm(t),
+			ReplyTo: interaction.QuestionRecipient{Kind: tc.recipient}}
+		require.NoError(t, db.Create(&schema.AiOutputEvent{SessionId: "recipients", Type: "ui_question", Content: utils.Jsonify(q)}).Error)
+	}
+	require.NoError(t, cfg.RestoreUIInteractions())
+	questions := cfg.UISession().questions
+	require.Equal(t, "cancelled", questions["legacy-blocking"].Request.State)
+	require.Equal(t, "cancelled", questions["orphaned-tool"].Request.State)
+	require.Equal(t, "pending", questions["legacy-async"].Request.State)
+	require.Equal(t, "pending", questions["conversation"].Request.State)
+	require.Equal(t, "submitted", questions["legacy-completed"].Request.State)
+}
+
+func TestToolReceiptRestoredWithoutPublishingAnswers(t *testing.T) {
+	db, err := utils.CreateTempTestDatabaseInMemory()
+	require.NoError(t, err)
+	t.Cleanup(func() { db.Close() })
+	require.NoError(t, db.AutoMigrate(&schema.AiOutputEvent{}).Error)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	events := make(chan *schema.AiOutputEvent, 16)
+	client := WithClientUI(`{"protocol":"memfit.ui/1","questions":true}`)
+	live := NewTestConfig(ctx, client, WithEventHandler(func(e *schema.AiOutputEvent) { events <- e }))
+	form := clarificationForm(t)
+	done := make(chan error, 1)
+	go func() {
+		_, err := live.requestToolQuestion(ctx, "task", interaction.QuestionRequest{Form: form})
+		done <- err
+	}()
+	snapshot := func() *schema.AiOutputEvent {
+		return waitForOutputEvent(t, events, func(e *schema.AiOutputEvent) bool { return e.Type == "ui_question" })
+	}
+	var pending questionSnapshot
+	require.NoError(t, json.Unmarshal(snapshot().Content, &pending))
+	submission := interaction.Submission{ID: "submit", Source: "questionnaire", RequestID: pending.ID, Values: map[string]any{"count": 3}}
+	input := func() *ypb.AIInputEvent { return &ypb.AIInputEvent{UserInteraction: string(utils.Jsonify(submission))} }
+	require.NoError(t, live.AcceptQuestionAnswer(input(), nil))
+	require.NoError(t, <-done)
+	terminal := snapshot()
+	require.NotContains(t, string(terminal.Content), `"values":`)
+	require.NoError(t, db.Create(&schema.AiOutputEvent{SessionId: "receipt", Type: terminal.Type, Content: terminal.Content}).Error)
+	restored := NewTestConfig(ctx, client, WithPersistentSessionId("receipt"))
+	restored.BaseCheckpointableStorage = NewCheckpointableStorageWithDB("reopened", db)
+	require.NoError(t, restored.AcceptQuestionAnswer(input(), nil))
+	submission.Values["count"] = 4
+	require.ErrorContains(t, restored.AcceptQuestionAnswer(input(), nil), "different answers")
+}
