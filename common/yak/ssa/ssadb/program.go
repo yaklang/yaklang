@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/yaklang/gorm"
+	"github.com/yaklang/yaklang/common/schema"
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 )
@@ -162,7 +163,7 @@ func ResetProgramForCompile(ctx context.Context, db *gorm.DB, name string, kind 
 	if ref != "" {
 		return resetShardedProgramForCompile(db, name, ref)
 	}
-	if !isSQLiteDB(db) {
+	if !schema.IsSQLite(db) {
 		return db.Transaction(func(tx *gorm.DB) error {
 			return resetCatalogProgram(tx, name, kind)
 		})
