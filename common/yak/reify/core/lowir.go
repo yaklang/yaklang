@@ -65,6 +65,7 @@ type Block struct {
 type FunctionID uint64
 type BlockID uint64
 type ValueID uint64
+
 // InstructionID identifies one decoded LowIR instruction inside its function.
 // It is assigned from the function entry in block order and never changes when
 // later passes remove or reorder instructions.

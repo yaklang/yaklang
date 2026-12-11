@@ -6,6 +6,7 @@ import (
 	"debug/elf"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -1191,46 +1192,36 @@ func TestCLIConfigStack(t *testing.T) {
 	require.Contains(t, out, "APP_CONFIG_SYSTEM")
 }
 
-// TestCLICallsFocusByAddressMatchesDisasm pins round-5 G1: a focused query by
-// bare address must return the direct calls disasm prints, not an empty list.
-func TestCLICallsFocusByAddressMatchesDisasm(t *testing.T) {
-	if _, err := os.Stat("/usr/bin/git"); err != nil {
-		t.Skip("/usr/bin/git is not installed")
-	}
-	code, out, errOut := runCLI("calls", "--func", "0x1ceb30", "--json", "/usr/bin/git")
-	require.Equal(t, 0, code, errOut)
-	var report struct {
-		Edges []struct {
-			Caller uint64 `json:"caller"`
-			Site   uint64 `json:"site"`
-			Callee uint64 `json:"callee"`
-		} `json:"edges"`
-		Coverage struct {
-			Refs      int  `json:"refs"`
-			Functions int  `json:"functions"`
-			Edges     int  `json:"edges"`
-			Truncated bool `json:"truncated"`
-		} `json:"coverage"`
-	}
-	require.NoError(t, json.Unmarshal([]byte(out), &report))
-	require.NotNil(t, report.Edges)
-	// disasm prints four direct calls and two calls through a GOT slot here.
-	require.Len(t, report.Edges, 6)
-	require.Greater(t, report.Coverage.Refs, 100000, "coverage must come from an uncapped scan")
-	require.False(t, report.Coverage.Truncated)
-	want := map[uint64]bool{0x1d6960: true, 0x1cea00: true, 0x1ce710: true, 0x399830: true}
-	indirect := 0
-	for _, edge := range report.Edges {
-		require.Equal(t, uint64(0x1ceb30), edge.Caller)
-		if edge.Callee == 0 {
-			indirect++
-			continue
+// TestCLICallsFocusByBareAddress pins round-5 G1: a focused query by bare
+// address must resolve the enclosing function and return its calls, not an
+// empty list. The address comes from the fixture's own symbol table; a system
+// binary moves between distributions, which made a pinned address empty on CI.
+func TestCLICallsFocusByBareAddress(t *testing.T) {
+	bin := buildCallsFixture(t)
+	artifact, _, err := reify.Inspect(context.Background(), bin)
+	require.NoError(t, err)
+	address := uint64(0)
+	for _, symbol := range artifact.Image.Symbols {
+		if symbol.Name == "combine" && symbol.Address != 0 {
+			address = symbol.Address
+			break
 		}
-		require.True(t, want[edge.Callee], "unexpected callee 0x%x", edge.Callee)
-		delete(want, edge.Callee)
 	}
-	require.Equal(t, 2, indirect, "the two GOT calls must stay indirect")
-	require.Empty(t, want)
+	artifact.Close()
+	require.NotZero(t, address, "the fixture must carry a combine symbol")
+
+	code, out, errOut := runCLI("calls", "--func", fmt.Sprintf("0x%x", address), "--json", bin)
+	require.Equal(t, 0, code, errOut)
+	report := decodeCalls(t, out)
+	require.NotNil(t, report.Edges)
+	require.Len(t, report.Edges, 2)
+	names := make(map[string]bool, len(report.Edges))
+	for _, edge := range report.Edges {
+		require.Equal(t, address, edge.Caller)
+		require.False(t, edge.Indirect)
+		names[edge.CalleeName] = true
+	}
+	require.Equal(t, map[string]bool{"leaf_add": true, "leaf_mul": true}, names)
 }
 
 // TestCLICallsEmptyResultIsList checks that a function without direct calls

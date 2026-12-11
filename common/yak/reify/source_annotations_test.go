@@ -103,13 +103,29 @@ int main(void) { struct V v = {{0}}; v.f = 0; return callv(&v, 1, 2); }
 }
 
 func TestSourceTailCallKeepsImport(t *testing.T) {
-	if _, err := os.Stat("/usr/bin/git"); err != nil {
-		t.Skip("uses /usr/bin/git")
+	if runtime.GOARCH != "amd64" || runtime.GOOS != "linux" {
+		t.Skip("the fixture uses the x86-64 GOT form")
 	}
-	result, err := reify.Lift(context.Background(), "/usr/bin/git",
-		reify.WithMode(reify.ModeSource), reify.WithFunction("0x1d41f0"))
+	gcc, err := exec.LookPath("gcc")
+	if err != nil {
+		t.Skip("gcc is not installed")
+	}
+	dir := t.TempDir()
+	src, bin := filepath.Join(dir, "tail.c"), filepath.Join(dir, "tail")
+	code := `#include <stdio.h>
+int wrapper(const char *s) { return puts(s); }
+int main(int argc, char *argv[]) { return wrapper(argc > 1 ? argv[1] : "x"); }
+`
+	require.NoError(t, os.WriteFile(src, []byte(code), 0o600))
+	// -fno-plt turns the tail call into a jump through the GOT slot, which is
+	// the form a tail call to an import takes in the binaries this test targets.
+	if out, err := exec.Command(gcc, "-O2", "-fno-plt", "-fno-pie", "-no-pie", src, "-o", bin).CombinedOutput(); err != nil {
+		t.Skipf("cannot compile the fixture: %v\n%s", err, out)
+	}
+	result, err := reify.Lift(context.Background(), bin,
+		reify.WithMode(reify.ModeSource), reify.WithFunction("wrapper"))
 	require.NoError(t, err)
 	defer func() { _ = result.Close() }()
-	require.Contains(t, result.Source, "__fprintf_chk(")
-	require.Contains(t, result.Source, "import __fprintf_chk")
+	require.Contains(t, result.Source, "puts(")
+	require.Contains(t, result.Source, "import puts")
 }
