@@ -358,7 +358,12 @@ func (s *boundaryScanner) walkFunction(start, limit uint64) (uint64, []uint64) {
 	visited := s.visited
 	calls := s.calls[:0]
 	maxEnd := start
+	steps := 0
 	for len(work) > 0 {
+		steps++
+		if steps&0xfff == 0 && s.hints.Err() != nil {
+			break
+		}
 		address := work[len(work)-1]
 		work = work[:len(work)-1]
 		if address < start || address >= limit || visited[address] {

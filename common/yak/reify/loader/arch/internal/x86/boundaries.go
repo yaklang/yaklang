@@ -186,9 +186,30 @@ func (s *boundaryScanner) flushAddrs() {
 	if len(s.pending) == 0 {
 		return
 	}
-	s.sortedAddrs = append(s.sortedAddrs, s.pending...)
+	// Sort only the new batch and merge it. Re-sorting the whole slice on
+	// every flush is quadratic: a 460k-function image spent most of its
+	// discovery time in this sort.
+	sort.Slice(s.pending, func(i, j int) bool { return s.pending[i] < s.pending[j] })
+	merged := make([]uint64, 0, len(s.sortedAddrs)+len(s.pending))
+	left, right := 0, 0
+	for left < len(s.sortedAddrs) && right < len(s.pending) {
+		switch {
+		case s.sortedAddrs[left] < s.pending[right]:
+			merged = append(merged, s.sortedAddrs[left])
+			left++
+		case s.pending[right] < s.sortedAddrs[left]:
+			merged = append(merged, s.pending[right])
+			right++
+		default:
+			merged = append(merged, s.sortedAddrs[left])
+			left++
+			right++
+		}
+	}
+	merged = append(merged, s.sortedAddrs[left:]...)
+	merged = append(merged, s.pending[right:]...)
+	s.sortedAddrs = merged
 	s.pending = s.pending[:0]
-	sort.Slice(s.sortedAddrs, func(i, j int) bool { return s.sortedAddrs[i] < s.sortedAddrs[j] })
 }
 
 func (s *boundaryScanner) addSymbols() {
