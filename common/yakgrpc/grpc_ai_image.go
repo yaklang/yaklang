@@ -60,13 +60,18 @@ type sessionAIImage struct {
 }
 
 func (s *Server) findSessionAIImage(ctx context.Context, sessionID, scope, imageID string) (*sessionAIImage, error) {
+	var firstCatalogErr error
 	findInWorkspace := func(workdir string) (*sessionAIImage, error) {
 		if err := ctx.Err(); err != nil {
 			return nil, err
 		}
 		store, err := aimedia.OpenCatalog(aicommon.ImageCatalogDirectory(workdir, scope))
 		if err != nil {
-			return nil, err
+			// An unreadable index only rules out this workspace.
+			if firstCatalogErr == nil {
+				firstCatalogErr = err
+			}
+			return nil, nil
 		}
 		owner := store.Owner()
 		if owner != "" && owner != sessionID {
@@ -99,14 +104,14 @@ func (s *Server) findSessionAIImage(ctx context.Context, sessionID, scope, image
 
 	// A reconnected session may have a newer runtime with an empty or different
 	// workspace. Retained previews still belong to the session that produced them.
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
 	var workdirs []string
 	if err := s.GetProjectDatabase().Model(&schema.AIAgentRuntime{}).
 		Where("persistent_session = ? AND work_dir <> ''", sessionID).
 		Group("work_dir").Order("MAX(id) DESC").Pluck("work_dir", &workdirs).Error; err != nil {
 		return nil, err
-	}
-	if liveWorkdir == "" && len(workdirs) == 0 {
-		return nil, fmt.Errorf("session image workspace is unavailable")
 	}
 	for _, workdir := range workdirs {
 		if workdir == liveWorkdir {
@@ -115,6 +120,15 @@ func (s *Server) findSessionAIImage(ctx context.Context, sessionID, scope, image
 		if resource, err := findInWorkspace(workdir); err != nil || resource != nil {
 			return resource, err
 		}
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	if firstCatalogErr != nil {
+		return nil, firstCatalogErr
+	}
+	if liveWorkdir == "" && len(workdirs) == 0 {
+		return nil, fmt.Errorf("session image workspace is unavailable")
 	}
 	return nil, fmt.Errorf("image is not visible in this session")
 }

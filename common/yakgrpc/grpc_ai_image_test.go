@@ -12,10 +12,19 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/yaklang/yaklang/common/ai/aid/aicommon"
 	"github.com/yaklang/yaklang/common/ai/aid/aimedia"
+	"github.com/yaklang/yaklang/common/ai/aid/aireact/sessionruntime"
+	"github.com/yaklang/yaklang/common/ai/aid/reactservice"
 	"github.com/yaklang/yaklang/common/schema"
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
 )
+
+type imageReadTestRuntime struct {
+	sessionruntime.ReActSessionRuntime
+	workdir string
+}
+
+func (r imageReadTestRuntime) ImageWorkDirForSession(string) string { return r.workdir }
 
 func TestReadAIImageSessionIsolationRecoveryAndVariants(t *testing.T) {
 	ctx := context.Background()
@@ -56,9 +65,47 @@ func TestReadAIImageSessionIsolationRecoveryAndVariants(t *testing.T) {
 	require.ErrorContains(t, err, "not visible")
 	child, err := store.Fork(ctx, aicommon.ImageCatalogDirectory(workdir, "child-scope"))
 	require.NoError(t, err)
+	_, err = server.ReadAIImage(ctx, &ypb.AIImageRequest{SessionID: "session-a", Scope: "child-scope", ImageID: o.ID})
+	require.ErrorContains(t, err, "not visible")
 	require.NoError(t, child.BindOwner("session-a"))
 	_, err = server.ReadAIImage(ctx, &ypb.AIImageRequest{SessionID: "session-a", Scope: "child-scope", ImageID: o.ID})
 	require.NoError(t, err)
+
+	for _, source := range []string{"live", "recorded"} {
+		t.Run("unreadable "+source+" catalog", func(t *testing.T) {
+			newDir := t.TempDir()
+			indexDir := aicommon.ImageCatalogDirectory(newDir, "session-a")
+			require.NoError(t, os.MkdirAll(indexDir, 0700))
+			indexFile := filepath.Join(indexDir, "index.json")
+			require.NoError(t, os.WriteFile(indexFile, []byte("{"), 0600))
+
+			reader := &Server{projectDatabase: db}
+			if source == "live" {
+				reader.reActService = reactservice.New(reader.GetProjectDatabase, reactservice.WithRuntime(imageReadTestRuntime{workdir: newDir}))
+			} else {
+				require.NoError(t, db.Create(&schema.AIAgentRuntime{Uuid: "newest", PersistentSession: "session-a", WorkDir: newDir}).Error)
+			}
+			req := &ypb.AIImageRequest{SessionID: "session-a", ImageID: o.ID, Variant: "original"}
+			recovered, err := reader.ReadAIImage(ctx, req)
+			require.NoError(t, err)
+			require.Equal(t, raw.Bytes(), recovered.Data)
+
+			_, err = reader.ReadAIImage(ctx, &ypb.AIImageRequest{SessionID: "session-a", ImageID: "missing"})
+			require.ErrorContains(t, err, "invalid image resource index")
+			cancelled, cancel := context.WithCancel(ctx)
+			cancel()
+			_, err = reader.ReadAIImage(cancelled, req)
+			require.ErrorIs(t, err, context.Canceled)
+
+			require.NoError(t, os.Remove(indexFile))
+			foreign, err := aimedia.OpenCatalog(indexDir)
+			require.NoError(t, err)
+			require.NoError(t, foreign.BindOwner("session-b"))
+			_, err = reader.ReadAIImage(ctx, req)
+			require.ErrorContains(t, err, "different session")
+		})
+	}
+
 	require.NoError(t, os.Remove(o.Image.Path))
 	_, err = server.ReadAIImage(ctx, &ypb.AIImageRequest{SessionID: "session-a", ImageID: o.ID})
 	require.Error(t, err, "a cached thumbnail must not hide a missing original")
