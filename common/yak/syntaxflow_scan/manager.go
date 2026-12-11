@@ -628,7 +628,17 @@ func ruleCostsFromRules(rules []*schema.SyntaxFlowRule) []ssabudget.RuleCost {
 		if rule == nil {
 			continue
 		}
-		costs = append(costs, ssabudget.CostForRule(rule.RuleName, string(rule.Mode)))
+		// Task-local/raw rules may not carry a database RuleName. Their title
+		// still identifies the same rule family, so use it before falling back
+		// to the class default.
+		name := rule.RuleName
+		if name == "" {
+			name = rule.Title
+		}
+		if name == "" {
+			name = rule.TitleZh
+		}
+		costs = append(costs, ssabudget.CostForRule(name, string(rule.Mode)))
 	}
 	return costs
 }

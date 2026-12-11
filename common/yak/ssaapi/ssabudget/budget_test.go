@@ -41,9 +41,9 @@ func TestResolveGoldenProjects(t *testing.T) {
 			// moodle: one PHP XSS rule dominates ten active rules.
 			name:    "moodle",
 			ir:      3_975_502,
-			rules:   ruleSet(34*gib/10, 1, 9),
-			wantMin: 2,
-			wantMax: 2,
+			rules:   ruleSet(12*gib, 1, 9),
+			wantMin: 1,
+			wantMax: 1,
 			reason:  "memory",
 		},
 		{
@@ -317,8 +317,10 @@ func TestCostForRule(t *testing.T) {
 	require.Equal(t, RuleDataflowHeavy, CostForRule("检测SQL注入", "ssa").Class)
 	require.Equal(t, RuleSource, CostForRule("某规则", "source").Class)
 	require.Equal(t, RuleStruct, CostForRule("某规则", "struct").Class)
-	require.Equal(t, int64(34*gib/10), CostForRule("数据流：检测PHP XSS漏洞", "ssa").Bytes)
+	require.Equal(t, int64(12*gib), CostForRule("数据流：检测PHP XSS漏洞", "ssa").Bytes)
+	require.Equal(t, int64(12*gib), CostForRule("数据流：检测PHP跨站脚本漏洞", "ssa").Bytes)
 	require.Equal(t, int64(12*gib), CostForRule("Java Servlet XSS", "ssa").Bytes)
+	require.Equal(t, int64(12*gib), CostForRule("数据流：检测Java Servlet跨站脚本漏洞", "ssa").Bytes)
 	require.Equal(t, int64(2*gib), CostForRule("检测PHP ThinkPHP SQL注入漏洞", "ssa").Bytes)
 	require.Equal(t, RuleUnknown, CostForRule("某规则", "").Class)
 }

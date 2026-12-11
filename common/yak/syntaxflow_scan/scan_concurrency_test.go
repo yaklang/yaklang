@@ -5,6 +5,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 
+	"github.com/yaklang/yaklang/common/schema"
 	"github.com/yaklang/yaklang/common/yak/ssaapi"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssabudget"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
@@ -83,7 +84,7 @@ func TestScanBudgetGoldenProjects(t *testing.T) {
 		want   int
 		reason string
 	}{
-		{name: "moodle", ir: 3_975_502, rules: scanBudgetRules(34*scanTestGiB/10, 1, 9), want: 2, reason: "memory"},
+		{name: "moodle", ir: 3_975_502, rules: scanBudgetRules(12*scanTestGiB, 1, 9), want: 1, reason: "memory"},
 		{name: "ambari", ir: 11_298_591, rules: scanBudgetRules(22*scanTestGiB/10, 1, 10), want: 1, reason: "memory"},
 		{name: "dotcms", ir: 3_265_495, rules: scanBudgetRules(12*scanTestGiB, 1, 1), want: 1, reason: "memory"},
 		{name: "joomla", ir: 894_428, rules: scanBudgetRules(600<<20, 0, 11), want: 11, reason: "cpu"},
@@ -177,4 +178,14 @@ func TestScanWorkloadMixedSourceAndSSA(t *testing.T) {
 	w := m.scanWorkload([]ssaapi.SyntaxFlowQueryInstance{source, ssaTarget})
 	require.Equal(t, int64(float64(1_000_000)*ssabudget.Density(string(ssaconfig.JAVA))), w.IRCount)
 	require.Equal(t, int64(1_000_000), w.Lines, "source-only lines must not be priced as resident IR")
+}
+
+func TestRuleCostsFromRulesUsesLocalizedTitleFallback(t *testing.T) {
+	costs := ruleCostsFromRules([]*schema.SyntaxFlowRule{
+		{TitleZh: "数据流：检测PHP跨站脚本漏洞", Mode: "ssa"},
+		{Title: "Java Servlet XSS", Mode: "ssa"},
+	})
+	require.Len(t, costs, 2)
+	require.Equal(t, int64(12*scanTestGiB), costs[0].Bytes)
+	require.Equal(t, int64(12*scanTestGiB), costs[1].Bytes)
 }

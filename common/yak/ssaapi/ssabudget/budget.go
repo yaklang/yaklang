@@ -396,11 +396,20 @@ func CostForRule(name, mode string) RuleCost {
 	}
 
 	cost := RuleCost{Name: name, Class: class}
+	// Builtin titles are localized, so the family match must accept both the
+	// English CWE name (xss) and the Chinese title (跨站脚本). Matching only the
+	// English token silently priced the two heaviest rules as generic dataflow
+	// and admitted one extra worker on moodle/dotCMS.
+	isXSS := strings.Contains(lowerName, "xss") || strings.Contains(lowerName, "跨站脚本")
 	switch {
-	case strings.Contains(lowerName, "java") && strings.Contains(lowerName, "servlet") && strings.Contains(lowerName, "xss"):
+	case strings.Contains(lowerName, "java") && strings.Contains(lowerName, "servlet") && isXSS:
 		cost.Bytes = 12 << 30
-	case strings.Contains(lowerName, "php") && strings.Contains(lowerName, "xss"):
-		cost.Bytes = 34 << 30 / 10 // 3.4 GiB
+	case strings.Contains(lowerName, "php") && isXSS:
+		// moodle (1.48M PHP lines) still exceeded a 24 GiB cgroup with two
+		// concurrent PHP XSS/dataflow rules. Price the include-heavy family at
+		// the same ceiling as Java Servlet XSS instead of the older 3.4 GiB
+		// estimate, which admitted the second worker.
+		cost.Bytes = 12 << 30
 	case strings.Contains(lowerName, "ambari"):
 		cost.Bytes = 22 << 30 / 10 // 2.2 GiB
 	case strings.Contains(lowerName, "thinkphp") && strings.Contains(lowerName, "sql"):
