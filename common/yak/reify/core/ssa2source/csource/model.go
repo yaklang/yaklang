@@ -8,6 +8,7 @@
 package csource
 
 import (
+	"context"
 	"debug/dwarf"
 	"encoding/binary"
 	"fmt"
@@ -130,7 +131,7 @@ type RecoveredStackLocal struct {
 // LoadModel builds the type model. DWARF is used when present. Without it the
 // model still names functions and stack slots by their machine role, but
 // structure and local names are synthesized.
-func LoadModel(artifact *core.Artifact, ir *core.LowIR, p *platform, program *ssa.Program) *Model {
+func LoadModel(ctx context.Context, artifact *core.Artifact, ir *core.LowIR, p *platform, program *ssa.Program) *Model {
 	model := &Model{
 		Structs:        make(map[string]*StructDef),
 		Functions:      make(map[string]*Function),
@@ -152,7 +153,7 @@ func LoadModel(artifact *core.Artifact, ir *core.LowIR, p *platform, program *ss
 		if language == "go" {
 			language = "golang"
 		}
-		model.loadRecovered(artifact, ir, program, p, language)
+		model.loadRecovered(ctx, artifact, ir, program, p, language)
 	}
 	model.finishOrder()
 	return model
@@ -160,13 +161,18 @@ func LoadModel(artifact *core.Artifact, ir *core.LowIR, p *platform, program *ss
 
 // loadRecovered installs the aggregate layouts recovered from memory facts.
 // A candidate is usable only when it has no overlapping members.
-func (m *Model) loadRecovered(artifact *core.Artifact, ir *core.LowIR, program *ssa.Program, p *platform, language string) {
+func (m *Model) loadRecovered(ctx context.Context, artifact *core.Artifact, ir *core.LowIR, program *ssa.Program, p *platform, language string) {
 	if program == nil || p == nil {
 		return
 	}
+	// A render is a command-line path too: bound the recovery and let the
+	// caller cancel it. Without a context a signal waited for the recovery
+	// to finish, which is minutes on a large function.
 	options := []structrecover.Option{
 		structrecover.WithPointerSize(p.pointerSize),
 		structrecover.WithLanguage(language),
+		structrecover.WithContext(ctx),
+		structrecover.WithBudget(structrecover.DefaultBudget()),
 	}
 	if artifact != nil && artifact.Image != nil {
 		image := artifact.Image
