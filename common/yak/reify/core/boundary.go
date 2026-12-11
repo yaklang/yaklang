@@ -84,9 +84,10 @@ type BoundaryStats struct {
 // BoundaryHints carries format facts that help an architecture parser find
 // function boundaries. Loaders fill it; they never decode instructions.
 type BoundaryHints struct {
-	// Context optionally bounds boundary discovery. When canceled, discoverers
-	// stop scanning and return ctx.Err() instead of spinning until completion.
-	Context context.Context
+	// Context cancels a long boundary scan between functions and during the
+	// tail scan. A canceled scan returns the context error; asm2lowir then
+	// falls back to symbol boundaries and the caller aborts.
+	Context context.Context `json:"-"`
 
 	// ByteOrder is the target's byte order when known by the loader.
 	ByteOrder ByteOrder
@@ -99,6 +100,14 @@ type BoundaryHints struct {
 	// call-target set, and the walk dominates discovery on an image with tens
 	// of thousands of symbols.
 	Budgeted bool
+
+	// MetadataOnly asks the discoverer to skip every instruction scan (the
+	// direct-call walk and the tail scan) and return only boundaries the file
+	// metadata proves: symbols, .eh_frame, function starts, init arrays, PLT
+	// stubs and the entry. A caller that resolves one known start uses this to
+	// avoid walking a whole image for a single function, then falls back to a
+	// full discovery when the metadata does not contain the address.
+	MetadataOnly bool
 
 	// OpdDescriptors maps a PowerPC ELFv1 function descriptor to the code address
 	// it holds. A call reaches the descriptor, and the symbol names the code.
@@ -133,6 +142,14 @@ type BoundaryHints struct {
 	// Cortex-M firmware) so boundary discovery does not fall back to ARM mode
 	// when symbol addresses are normalized even addresses.
 	DefaultMode string
+}
+
+// Err reports why a scan must stop. Nil when no context was supplied.
+func (hints BoundaryHints) Err() error {
+	if hints.Context == nil {
+		return nil
+	}
+	return hints.Context.Err()
 }
 
 // ModeRegion is one address range with a fixed execution mode.

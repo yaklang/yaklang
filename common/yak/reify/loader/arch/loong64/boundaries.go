@@ -372,6 +372,11 @@ func (s *boundaryScanner) addTailScan() {
 func (s *boundaryScanner) scanGap(start, end uint64) {
 	padding := true
 	for address := start; address+8 <= end; {
+		if address&0xfff == 0 {
+			if err := s.hints.Err(); err != nil {
+				return
+			}
+		}
 		inst, size, ok := s.decode(address)
 		if !ok {
 			padding = true
