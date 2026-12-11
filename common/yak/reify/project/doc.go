@@ -6,5 +6,5 @@
 // changes. A rendered source view is optional and cached on demand.
 //
 // The on-disk schema, lazy-loading boundaries, invalidation rules, and measured
-// costs are documented in docs/reify-binary-project-store.md.
+// costs are documented in common/yak/reify/docs/binary-project-store.md.
 package project
