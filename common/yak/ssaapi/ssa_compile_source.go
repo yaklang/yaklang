@@ -10,6 +10,7 @@ import (
 	"github.com/yaklang/yaklang/common/utils/filesys"
 	fi "github.com/yaklang/yaklang/common/utils/filesys/filesys_interface"
 	"github.com/yaklang/yaklang/common/yak/ssa"
+	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 )
 
 // This file ties one prepared-source view to one compile. The language frontend
@@ -154,12 +155,13 @@ func (c *Config) prefetchCompileSources(
 		}
 		reportProcess(p, fmt.Sprintf("[%s] decompile sources(%d/%d)", "f0_materialize", done, total))
 	}
+	tuning := ssaconfig.PrefetchTuningFromEnv()
 	if prefetcher, ok := sources.(interface {
-		Prefetch(ctx context.Context, base fi.FileSystem, paths []string, workers int, onProgress func(done, total int)) error
-		PrefetchByArchive(ctx context.Context, base fi.FileSystem, paths []string, workers, window int, keyOf func(string) string, onProgress func(done, total int)) error
+		Prefetch(ctx context.Context, base fi.FileSystem, paths []string, workers int, onProgress func(done, total int), opts ...filesys.PrefetchOption) error
+		PrefetchByArchive(ctx context.Context, base fi.FileSystem, paths []string, workers, window int, keyOf func(string) string, onProgress func(done, total int), opts ...filesys.PrefetchOption) error
 	}); ok {
 		if err := prefetcher.PrefetchByArchive(c.GetContext(), filesystem, files, workers,
-			filesys.ArchiveWindow(), filesys.ArchiveGroupKey, report); err != nil {
+			tuning.ArchiveWindow, filesys.ArchiveGroupKey, report, tuning.Options()...); err != nil {
 			log.Warnf("[ssa-compile] source prefetch interrupted: %v", err)
 		}
 	}

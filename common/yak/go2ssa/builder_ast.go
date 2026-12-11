@@ -2,7 +2,6 @@ package go2ssa
 
 import (
 	"fmt"
-	"sort"
 	"strings"
 	"unicode"
 
@@ -21,13 +20,11 @@ func (b *astbuilder) build(ast *gol.SourceFileContext) {
 
 	var exportHandler = func() {
 		lib := b.GetProgram()
-		structs := b.GetStructAll()
-		for _, structName := range sortedKeys(structs) {
-			lib.SetExportType(structName, structs[structName])
+		for structName, structType := range b.GetStructAll() {
+			lib.SetExportType(structName, structType)
 		}
-		aliases := b.GetAliasAll()
-		for _, aliasName := range sortedKeys(aliases) {
-			lib.SetExportType(aliasName, aliases[aliasName])
+		for aliasName, aliasType := range b.GetAliasAll() {
+			lib.SetExportType(aliasName, aliasType)
 		}
 		b.GetProgram().Funcs.ForEach(func(funcName string, funcValue *ssa.Function) bool {
 			// Receiver methods belong to their receiver's method set, never to the
@@ -49,10 +46,9 @@ func (b *astbuilder) build(ast *gol.SourceFileContext) {
 			}
 			return true
 		})
-		globals := b.GetGlobalVariables()
-		for _, globalName := range sortedKeys(globals) {
+		for globalName, globalValue := range b.GetGlobalVariables() {
 			if goExportedName(globalName) {
-				lib.SetExportValue(globalName, globals[globalName])
+				lib.SetExportValue(globalName, globalValue)
 			}
 		}
 	}
@@ -219,9 +215,7 @@ func (b *astbuilder) build(ast *gol.SourceFileContext) {
 			}
 		}
 
-		structs := b.GetStructAll()
-		for _, n := range sortedKeys(structs) {
-			s := structs[n]
+		for n, s := range b.GetStructAll() {
 			if i, ok := s.(*ssa.InterfaceType); ok {
 				bp := b.GetBluePrint(n)
 				if bp == nil {
@@ -247,9 +241,7 @@ func (b *astbuilder) build(ast *gol.SourceFileContext) {
 						return
 					}
 
-					structs := b.GetStructAll()
-					for _, typeName := range sortedKeys(structs) {
-						t := structs[typeName]
+					for typeName, t := range b.GetStructAll() {
 						if t.GetTypeKind() == ssa.InterfaceTypeKind || !hasGoInterfaceMethods(t, i) {
 							continue
 						}
@@ -389,13 +381,7 @@ func goExportedName(name string) bool {
 }
 
 func (b *astbuilder) handleImportPackage() {
-	ids := make([]string, 0, len(b.importMap))
-	for id := range b.importMap {
-		ids = append(ids, id)
-	}
-	sort.Strings(ids)
-	for _, id := range ids {
-		info := b.importMap[id]
+	for id, info := range b.importMap {
 		ex := ssa.NewExternLib(id, b.FunctionBuilder, nil)
 		ex.LibraryName = info.Name
 		ex.SetExtern(true)
@@ -444,21 +430,16 @@ func (b *astbuilder) registerGoImportBinding(alias, libName string) {
 		if current, ok := importer.ReadImportValue(capturedAlias); ok && !utils.IsNil(current) {
 			namespace = current
 		}
-		exportNames := lib.ExportValue.Keys()
-		sort.Strings(exportNames)
-		for _, name := range exportNames {
-			value, ok := lib.ExportValue.Get(name)
-			if !ok || value == nil {
-				continue
-			}
+		lib.ExportValue.ForEach(func(name string, value ssa.Value) bool {
 			if !goExportedName(name) {
-				continue
+				return true
 			}
 			if _, bound := ssa.GetLatestMemberByKeyString(namespace, name); bound {
-				continue
+				return true
 			}
 			ssa.BindMemberRelation(namespace, value, b.EmitConstInstPlaceholder(name))
-		}
+			return true
+		})
 	})
 }
 

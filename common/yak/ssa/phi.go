@@ -46,9 +46,8 @@ func SpinHandle(name string, phiValue, header, latch Value) map[string]Value {
 			ReplaceAllValue(phiValue, header)
 			DeleteInst(phiValue)
 
-			replaced := ReplaceMemberCall(phiValue, header)
-			for _, name := range sortedStringKeys(replaced) {
-				ret[name] = replaced[name]
+			for name, v := range ReplaceMemberCall(phiValue, header) {
+				ret[name] = v
 			}
 
 			var CreatePhi func(Value)
@@ -92,8 +91,8 @@ func SpinHandle(name string, phiValue, header, latch Value) map[string]Value {
 
 			CreatePhi(header)
 
-			for _, n := range sortedStringKeys(retT) {
-				ret[n] = retT[n]
+			for n, r := range retT {
+				ret[n] = r
 			}
 
 			ret[name] = header
@@ -121,9 +120,8 @@ func SpinHandle(name string, phiValue, header, latch Value) map[string]Value {
 				// 因此替换时跳过 phi2，并手动从 phiValue 的 users 中移除 phi2。
 				ReplaceValue(phiValue, phi2, func(i Instruction) bool { return i == phi2 })
 				phiValue.RemoveUser(phi2)
-				replaced := ReplaceMemberCall(phiValue, phi2)
-				for _, name := range sortedStringKeys(replaced) {
-					ret[name] = replaced[name]
+				for name, v := range ReplaceMemberCall(phiValue, phi2) {
+					ret[name] = v
 				}
 				// for _, ptr := range phi.GetPointer() {
 				// 	Point(phi2, ptr)
@@ -207,39 +205,8 @@ func generatePhi(builder *FunctionBuilder, block *BasicBlock, cfgEntryBlock Valu
 				t = t2
 			}
 		default:
-			// import the or type; map iteration order decides OrType member order
-			merged := lo.Keys(typeMerge)
-			slices.SortFunc(merged, func(a, b Type) int {
-				if a == b {
-					return 0
-				}
-				if a == nil {
-					return -1
-				}
-				if b == nil {
-					return 1
-				}
-				if ar, br := a.RawString(), b.RawString(); ar != br {
-					if ar < br {
-						return -1
-					}
-					return 1
-				}
-				if as, bs := a.String(), b.String(); as != bs {
-					if as < bs {
-						return -1
-					}
-					return 1
-				}
-				if a.GetId() < b.GetId() {
-					return -1
-				}
-				if a.GetId() > b.GetId() {
-					return 1
-				}
-				return 0
-			})
-			t = NewOrType(merged...)
+			// import the or type
+			t = NewOrType(lo.Keys(typeMerge)...)
 		}
 		phi := builder.EmitPhi(name, vs)
 		phi.SetType(t)

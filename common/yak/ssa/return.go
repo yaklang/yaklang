@@ -6,41 +6,6 @@ import (
 	"golang.org/x/exp/slices"
 )
 
-func compareVariable(a, b *Variable) int {
-	if a == b {
-		return 0
-	}
-	if a == nil {
-		return -1
-	}
-	if b == nil {
-		return 1
-	}
-	if an, bn := a.GetName(), b.GetName(); an != bn {
-		if an < bn {
-			return -1
-		}
-		return 1
-	}
-	if a.GetId() < b.GetId() {
-		return -1
-	}
-	if a.GetId() > b.GetId() {
-		return 1
-	}
-	return 0
-}
-
-func sesFromVariables(m map[*Variable]*FunctionSideEffect, vars []*Variable) []*FunctionSideEffect {
-	out := make([]*FunctionSideEffect, 0, len(vars))
-	for _, v := range vars {
-		if se := m[v]; se != nil {
-			out = append(out, se)
-		}
-	}
-	return out
-}
-
 func normalizeReturnedMemberEffect(value Value) (Value, SideEffectKind) {
 	if value == nil {
 		return nil, NormalSideEffect
@@ -366,20 +331,15 @@ func (f *Function) Finish() {
 		return ToParameterMember(inst)
 	})
 	result := make(map[*Variable]*Parameter)
-	freeVars := make([]*Variable, 0, len(f.FreeValues))
-	for n := range f.FreeValues {
-		freeVars = append(freeVars, n)
-	}
-	slices.SortFunc(freeVars, compareVariable)
-	for _, n := range freeVars {
-		p, ok := f.GetValueById(f.FreeValues[n])
+	for n, p := range f.FreeValues {
+		p, ok := f.GetValueById(p)
 		if !ok {
 			continue
 		}
 		if param, ok := ToParameter(p); ok {
 			result[n] = param
 		} else {
-			log.Warnf("free value %s is not a parameter", n.GetName())
+			log.Warnf("free value %s is not a parameter", n)
 		}
 	}
 	f.typeMu.Lock()
@@ -390,23 +350,12 @@ func (f *Function) Finish() {
 	tmpSideEffects := make(map[*Variable]*FunctionSideEffect)
 
 	for _, seReturn := range f.SideEffectsReturn {
-		keys := make([]*Variable, 0, len(seReturn))
-		for v := range seReturn {
-			keys = append(keys, v)
-		}
-		slices.SortFunc(keys, compareVariable)
-		for _, v := range keys {
-			tmpSideEffects[v] = seReturn[v]
+		for v, se := range seReturn {
+			tmpSideEffects[v] = se
 		}
 	}
 
-	effectVars := make([]*Variable, 0, len(tmpSideEffects))
-	for v := range tmpSideEffects {
-		effectVars = append(effectVars, v)
-	}
-	slices.SortFunc(effectVars, compareVariable)
-	for _, variable := range effectVars {
-		tse := tmpSideEffects[variable]
+	for variable, tse := range tmpSideEffects {
 		vs := []Value{}
 		for _, ses := range f.SideEffectsReturn {
 			if value, ok := ses[variable]; ok {
@@ -424,7 +373,7 @@ func (f *Function) Finish() {
 		}
 	}
 
-	for _, se := range sesFromVariables(tmpSideEffects, effectVars) {
+	for _, se := range tmpSideEffects {
 		modifyValue, ok := f.GetValueById(se.Modify)
 		if ok && modifyValue.GetBlock() != nil {
 			scope := modifyValue.GetBlock().ScopeTable
@@ -463,22 +412,7 @@ func (f *Function) Finish() {
 			if result.GetType().GetTypeKind() != ClassBluePrintTypeKind {
 				continue
 			}
-			memberKeys := make([]Value, 0, len(result.GetAllMember()))
-			for key := range result.GetAllMember() {
-				memberKeys = append(memberKeys, key)
-			}
-			slices.SortFunc(memberKeys, func(a, b Value) int {
-				an, bn := getMemberVerboseName(result, a), getMemberVerboseName(result, b)
-				if an != bn {
-					if an < bn {
-						return -1
-					}
-					return 1
-				}
-				return int(a.GetId() - b.GetId())
-			})
-			for _, key := range memberKeys {
-				value := result.GetAllMember()[key]
+			for key, value := range result.GetAllMember() {
 				if value == nil {
 					continue
 				}

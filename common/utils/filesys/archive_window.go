@@ -2,13 +2,15 @@ package filesys
 
 import (
 	"context"
-	"os"
-	"strconv"
 	"strings"
 
 	"github.com/yaklang/yaklang/common/log"
 	fi "github.com/yaklang/yaklang/common/utils/filesys/filesys_interface"
 )
+
+// DefaultArchiveWindow is the archive group count one prepare batch opens when
+// the caller does not choose a window.
+const DefaultArchiveWindow = 16
 
 // archiveLooseKey groups paths that do not live inside an archive. They share
 // one batch: a loose .class does not open a JAR, so there is nothing to release
@@ -35,22 +37,6 @@ func ArchiveGroupKey(path string) string {
 	return normalized[:best+extLen]
 }
 
-// ArchiveWindow returns how many archive groups one prepare batch may open at
-// once. YAK_SSA_ARCHIVE_WINDOW overrides the default of 16; an invalid or
-// non-positive value keeps the default so a typo cannot disable the bound.
-func ArchiveWindow() int {
-	const def = 16
-	raw := strings.TrimSpace(os.Getenv("YAK_SSA_ARCHIVE_WINDOW"))
-	if raw == "" {
-		return def
-	}
-	n, err := strconv.Atoi(raw)
-	if err != nil || n <= 0 {
-		return def
-	}
-	return n
-}
-
 // PrefetchByArchive loads paths in bounded archive batches. Paths are grouped
 // by keyOf (ArchiveGroupKey for Java sources), at most window groups are read
 // at a time, and ReleasePreparationCaches runs after every batch. A project
@@ -68,6 +54,7 @@ func (s *FileCache) PrefetchByArchive(
 	window int,
 	keyOf func(string) string,
 	onProgress func(done, total int),
+	opts ...PrefetchOption,
 ) error {
 	if s == nil || base == nil || len(paths) == 0 {
 		return nil
@@ -92,7 +79,7 @@ func (s *FileCache) PrefetchByArchive(
 		groups[key] = append(groups[key], path)
 	}
 	if len(order) <= 1 {
-		return s.Prefetch(ctx, base, paths, workers, onProgress)
+		return s.Prefetch(ctx, base, paths, workers, onProgress, opts...)
 	}
 
 	var doneBefore int
@@ -114,7 +101,7 @@ func (s *FileCache) PrefetchByArchive(
 			if onProgress != nil {
 				onProgress(doneBefore+done, len(paths))
 			}
-		}); err != nil {
+		}, opts...); err != nil {
 			ReleasePreparationCaches(base)
 			return err
 		}

@@ -14,7 +14,7 @@ import (
 // path (no per-unit flush, resident IR).
 const (
 	compileUnitLegacyEnv        = "YAK_SSA_COMPILE_UNIT_LEGACY"
-	compileUnitHoldSCCIREnv     = "YAK_SSA_COMPILE_UNIT_HOLD_SCC_IR"
+	compileUnitHoldSSAIREnv      = "YAK_SSA_COMPILE_UNIT_HOLD_SSA_IR"
 	compileUnitBatchMinFilesEnv = "YAK_SSA_COMPILE_UNIT_BATCH_MIN_FILES"
 	compileUnitBatchMinBytesEnv = "YAK_SSA_COMPILE_UNIT_BATCH_MIN_BYTES"
 	compileUnitBatchMaxFilesEnv = "YAK_SSA_COMPILE_UNIT_BATCH_MAX_FILES"

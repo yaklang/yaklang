@@ -430,6 +430,68 @@ alert $call`,
 	require.Greater(t, alerts, 0)
 }
 
+// Observe the results at compile return, before ScanProject delivers them. A
+// check only after the callback would see detached results in both cases.
+func TestScanProjectStructResultRetention(t *testing.T) {
+	dir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(dir, "App.java"), []byte(`class App { void run() { System.out.println("marker"); } }`), 0o644))
+	for _, tc := range []struct {
+		name string
+		full bool
+	}{{"metrics only", false}, {"external callback", true}} {
+		t.Run(tc.name, func(t *testing.T) {
+			orig := syntaxflow_scan.CompileProject
+			t.Cleanup(func() { syntaxflow_scan.CompileProject = orig })
+			var atCompile *ssaapi.SyntaxFlowResult
+			syntaxflow_scan.CompileProject = func(ctx context.Context, cfg *ssaconfig.Config, extra ...ssaconfig.Option) (*ssaapi.Program, error) {
+				prog, err := syntaxflow_scan.CompileProjectDefault(ctx, cfg, extra...)
+				require.NoError(t, err)
+				results := prog.StructScanResults()
+				require.Len(t, results, 1)
+				atCompile = results[0]
+				require.Len(t, atCompile.GetValues("hit"), 1)
+				require.Equal(t, tc.full, len(atCompile.GetValues("args")) != 0, "non-alert values at the compile boundary")
+				return prog, nil
+			}
+			opts := []ssaconfig.Option{
+				ssaconfig.WithCodeSourceKind(ssaconfig.CodeSourceLocal), ssaconfig.WithCodeSourceLocalFile(dir),
+				ssaconfig.WithProjectLanguage(ssaconfig.JAVA), ssaconfig.WithSetProgramName(uuid.NewString()),
+				ssaconfig.WithCompileMemoryCompile(true), syntaxflow_scan.WithMode(syntaxflow_scan.StructMode),
+				ssaconfig.WithRuleInput(&ypb.SyntaxFlowRuleInput{Language: "java", Content: `desc(mode: "struct", language: java, title: "retention")
+System.out.println(* as $args)
+$args?{opcode: const} as $hit
+alert $hit`}),
+			}
+			calls := 0
+			if tc.full {
+				opts = append(opts, syntaxflow_scan.WithScanResultCallback(func(sr *syntaxflow_scan.ScanResult) {
+					require.Same(t, atCompile, sr.Result)
+					args := sr.Result.GetValues("args")
+					require.NotEmpty(t, args)
+					require.Equal(t, len(args), sr.Result.GetValueCount("args"))
+					calls++
+				}))
+			}
+			r, err := syntaxflow_scan.ScanProject(context.Background(), opts...)
+			require.NoError(t, err)
+			require.True(t, r.Succeeded)
+			require.NotNil(t, atCompile)
+			require.Empty(t, atCompile.GetValues("args"))
+			if tc.full {
+				require.Equal(t, 1, calls)
+			} else {
+				require.Zero(t, calls)
+			}
+			require.Contains(t, stageNames(r), string(syntaxflow_scan.StageReview))
+			for _, stage := range r.Stages {
+				if stage.Stage == syntaxflow_scan.StageReview {
+					require.EqualValues(t, 1, stage.RiskCount)
+				}
+			}
+		})
+	}
+}
+
 func TestScanProjectFromJSON_UsesConfigBlob(t *testing.T) {
 	dir := t.TempDir()
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "main.yak"), []byte("key = \"AKIAIOSFODNN7EXAMPLE\"\n"), 0o644))

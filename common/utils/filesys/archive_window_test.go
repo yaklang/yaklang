@@ -49,11 +49,6 @@ func TestPrefetchByArchiveReleasesPerWindow(t *testing.T) {
 	require.Equal(t, 2, base.releases)
 }
 
-func TestArchiveWindowDefaultAndOverride(t *testing.T) {
-	t.Setenv("YAK_SSA_ARCHIVE_WINDOW", "")
-	require.Equal(t, 16, ArchiveWindow())
-	t.Setenv("YAK_SSA_ARCHIVE_WINDOW", "4")
-	require.Equal(t, 4, ArchiveWindow())
-	t.Setenv("YAK_SSA_ARCHIVE_WINDOW", "bad")
-	require.Equal(t, 16, ArchiveWindow())
+func TestArchiveWindowDefault(t *testing.T) {
+	require.Equal(t, 16, DefaultArchiveWindow)
 }

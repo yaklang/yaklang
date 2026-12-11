@@ -305,16 +305,9 @@ func SearchVariable(db *gorm.DB, ctx context.Context, progName string, cache *Na
 
 // SearchVariableWithExcludeFiles searches variables, supports excluding specified files
 func SearchVariableWithExcludeFiles(db *gorm.DB, ctx context.Context, progName string, cache *NameCache, compareMode CompareMode, matchMod MatchMode, value string, excludeFiles []string) <-chan *IrCode {
-	return SearchVariableWithExcludeFilesUsingCache(db, ctx, progName, cache, compareMode, matchMod, value, excludeFiles, nil)
-}
-
-// SearchVariableWithExcludeFilesUsingCache is SearchVariableWithExcludeFiles
-// with a caller-owned hash→path cache. Rules of one program pass the program
-// cache so a source path is resolved once for the whole scan.
-func SearchVariableWithExcludeFilesUsingCache(db *gorm.DB, ctx context.Context, progName string, cache *NameCache, compareMode CompareMode, matchMod MatchMode, value string, excludeFiles []string, pathCache *FilePathCacheMemo) <-chan *IrCode {
 	var result <-chan *IrCode
 	_ = diagnostics.TrackLow("ssadb.SearchVariableWithExcludeFiles", func() error {
-		result = searchVariableWithFileFilter(db, ctx, progName, cache, compareMode, matchMod, value, excludeFiles, nil, pathCache)
+		result = searchVariableWithFileFilter(db, ctx, progName, cache, compareMode, matchMod, value, excludeFiles, nil)
 		return nil
 	})
 	return result
@@ -322,21 +315,15 @@ func SearchVariableWithExcludeFilesUsingCache(db *gorm.DB, ctx context.Context, 
 
 // SearchVariableWithIncludeFiles searches variables, keeping only results from includeFiles.
 func SearchVariableWithIncludeFiles(db *gorm.DB, ctx context.Context, progName string, cache *NameCache, compareMode CompareMode, matchMod MatchMode, value string, includeFiles []string) <-chan *IrCode {
-	return SearchVariableWithIncludeFilesUsingCache(db, ctx, progName, cache, compareMode, matchMod, value, includeFiles, nil)
-}
-
-// SearchVariableWithIncludeFilesUsingCache is SearchVariableWithIncludeFiles
-// with a caller-owned hash→path cache.
-func SearchVariableWithIncludeFilesUsingCache(db *gorm.DB, ctx context.Context, progName string, cache *NameCache, compareMode CompareMode, matchMod MatchMode, value string, includeFiles []string, pathCache *FilePathCacheMemo) <-chan *IrCode {
 	var result <-chan *IrCode
 	_ = diagnostics.TrackLow("ssadb.SearchVariableWithIncludeFiles", func() error {
-		result = searchVariableWithFileFilter(db, ctx, progName, cache, compareMode, matchMod, value, nil, includeFiles, pathCache)
+		result = searchVariableWithFileFilter(db, ctx, progName, cache, compareMode, matchMod, value, nil, includeFiles)
 		return nil
 	})
 	return result
 }
 
-func searchVariableWithFileFilter(db *gorm.DB, ctx context.Context, progName string, cache *NameCache, compareMode CompareMode, matchMod MatchMode, value string, excludeFiles, includeFiles []string, pathCache *FilePathCacheMemo) <-chan *IrCode {
+func searchVariableWithFileFilter(db *gorm.DB, ctx context.Context, progName string, cache *NameCache, compareMode CompareMode, matchMod MatchMode, value string, excludeFiles, includeFiles []string) <-chan *IrCode {
 	if compareMode == GlobCompare {
 		value = glob.Glob2Regex(value)
 		compareMode = RegexpCompare
@@ -351,7 +338,7 @@ func searchVariableWithFileFilter(db *gorm.DB, ctx context.Context, progName str
 		} else if len(excludeFiles) > 0 {
 			mode = FileFilterExclude
 		}
-		return FilterIrCodeChanWithCache(ctx, ch, files, mode, progName, pathCache)
+		return FilterIrCodeChan(ctx, ch, files, mode, progName)
 	}
 
 	if matchMod&ConstType != 0 {

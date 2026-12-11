@@ -145,8 +145,7 @@ func marshalExtraInformation(raw Instruction) map[string]any {
 		// condition lock: SetConditionFromValue/SetConditionInstID take the
 		// same shard, and json.Marshal later runs on the copy, not on the
 		// live map.
-		condMu := conditionMetaLock(ret.GetId())
-		condMu.Lock()
+		ret.conditionMu.Lock()
 		if ret.ConditionInst > 0 {
 			params["block_condition_inst"] = ret.ConditionInst
 		}
@@ -162,7 +161,7 @@ func marshalExtraInformation(raw Instruction) map[string]any {
 			}
 			params["block_condition_meta"] = meta
 		}
-		condMu.Unlock()
+		ret.conditionMu.Unlock()
 		if ret.Condition > 0 {
 			if ret.Condition > 0 {
 				params["block_condition"] = ret.Condition
