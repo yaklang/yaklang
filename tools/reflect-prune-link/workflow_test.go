@@ -264,3 +264,66 @@ func TestReleaseWorkflowsRunReflectPruneLinkTests(t *testing.T) {
 		}
 	}
 }
+
+// TestReleaseWorkflowOnOffInputsAreQuoted guards against YAML 1.1 boolean
+// coercion in GitHub Actions: unquoted `on` / `off` scalars in workflow
+// `options:` or `default:` are parsed as `true` / `false`, causing
+// workflow_dispatch HTTP 422 rejections and breaking default validation.
+func TestReleaseWorkflowOnOffInputsAreQuoted(t *testing.T) {
+	assertQuotedOnOff := func(t *testing.T, path string, n *yaml.Node, field string) {
+		t.Helper()
+		if n == nil || n.Kind != yaml.ScalarNode {
+			return
+		}
+		lower := strings.ToLower(strings.TrimSpace(n.Value))
+		if lower != "on" && lower != "off" {
+			return
+		}
+		if n.Style&(yaml.DoubleQuotedStyle|yaml.SingleQuotedStyle) == 0 {
+			t.Errorf("%s:%d: %s scalar %q must be quoted so GitHub Actions YAML 1.1 does not coerce it to a boolean", path, n.Line, field, n.Value)
+		}
+	}
+
+	for _, path := range []string{
+		"../../.github/workflows/reuse-build.yml",
+		"../../.github/workflows/exp-cross-build.yml",
+	} {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var root yaml.Node
+		if err := yaml.Unmarshal(data, &root); err != nil {
+			t.Fatalf("parse %s: %v", path, err)
+		}
+		var walk func(n *yaml.Node, parentKey string)
+		walk = func(n *yaml.Node, parentKey string) {
+			if n == nil {
+				return
+			}
+			switch n.Kind {
+			case yaml.DocumentNode:
+				for _, c := range n.Content {
+					walk(c, "")
+				}
+			case yaml.MappingNode:
+				for i := 0; i+1 < len(n.Content); i += 2 {
+					k := n.Content[i].Value
+					v := n.Content[i+1]
+					if k == "default" {
+						assertQuotedOnOff(t, path, v, "default")
+					}
+					walk(v, k)
+				}
+			case yaml.SequenceNode:
+				for _, c := range n.Content {
+					if parentKey == "options" {
+						assertQuotedOnOff(t, path, c, "options")
+					}
+					walk(c, parentKey)
+				}
+			}
+		}
+		walk(&root, "")
+	}
+}

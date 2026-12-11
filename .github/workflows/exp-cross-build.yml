@@ -28,17 +28,17 @@ on:
         required: false
         type: choice
         options:
-          - on
-          - off
-        default: on
+          - "on"
+          - "off"
+        default: "on"
       inlining_profile:
         description: "Tiered-inlining -gcflags profile (on, off)"
         required: false
         type: choice
         options:
-          - on
-          - off
-        default: on
+          - "on"
+          - "off"
+        default: "on"
   push:
     tags:
       - "v*"
