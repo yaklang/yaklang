@@ -61,6 +61,23 @@ func TestUIUnknownProtocolFallsBackAndCachedCapabilitiesAreNotReused(t *testing.
 	require.False(t, cfg.UIQuestionsEnabled())
 }
 
+func TestUIHandoffTerminalPersistsAfterSessionCancellation(t *testing.T) {
+	db, err := utils.CreateTempTestDatabaseInMemory()
+	require.NoError(t, err)
+	t.Cleanup(func() { db.Close() })
+	require.NoError(t, db.AutoMigrate(&schema.AiOutputEvent{}).Error)
+	ctx, cancel := context.WithCancel(context.Background())
+	config := NewTestConfig(ctx, WithPersistentSessionId("handoff"))
+	config.BaseCheckpointableStorage = NewCheckpointableStorageWithDB("handoff", db)
+	cancel()
+	_, err = config.EmitJSON(schema.EVENT_TYPE_BROWSER_HANDOFF, "browser", map[string]any{"state": "cancelled"})
+	require.NoError(t, err)
+	rows, err := db.Model(&schema.AiOutputEvent{}).Where("session_id = ? AND type = ?", "handoff", schema.EVENT_TYPE_BROWSER_HANDOFF).Rows()
+	require.NoError(t, err)
+	defer rows.Close()
+	require.True(t, rows.Next())
+}
+
 func TestQuestionRecoveryPreservesRecipient(t *testing.T) {
 	db, err := utils.CreateTempTestDatabaseInMemory()
 	require.NoError(t, err)
@@ -72,6 +89,8 @@ func TestQuestionRecoveryPreservesRecipient(t *testing.T) {
 	for _, tc := range []struct{ id, mode, recipient, state string }{
 		{"legacy-blocking", "blocking", "", "pending"},
 		{"legacy-async", "async", "", "pending"},
+		{"legacy-expired", "async", "", "expired"},
+		{"unknown-mode", "", "", "pending"},
 		{"legacy-completed", "blocking", "", "submitted"},
 		{"orphaned-tool", "blocking", interaction.ReplyToTool, "pending"},
 		{"conversation", "blocking", interaction.ReplyToConversation, "pending"},
@@ -85,6 +104,9 @@ func TestQuestionRecoveryPreservesRecipient(t *testing.T) {
 	require.Equal(t, "cancelled", questions["legacy-blocking"].Request.State)
 	require.Equal(t, "cancelled", questions["orphaned-tool"].Request.State)
 	require.Equal(t, "pending", questions["legacy-async"].Request.State)
+	require.Equal(t, interaction.ReplyToConversation, questions["legacy-async"].Request.ReplyTo.Kind)
+	require.Equal(t, interaction.ReplyToConversation, questions["legacy-expired"].Request.ReplyTo.Kind)
+	require.Equal(t, "cancelled", questions["unknown-mode"].Request.State)
 	require.Equal(t, "pending", questions["conversation"].Request.State)
 	require.Equal(t, "submitted", questions["legacy-completed"].Request.State)
 }
@@ -98,7 +120,8 @@ func TestToolReceiptRestoredWithoutPublishingAnswers(t *testing.T) {
 	defer cancel()
 	events := make(chan *schema.AiOutputEvent, 16)
 	client := WithClientUI(`{"protocol":"memfit.ui/1","questions":true}`)
-	live := NewTestConfig(ctx, client, WithEventHandler(func(e *schema.AiOutputEvent) { events <- e }))
+	live := NewTestConfig(ctx, client, WithPersistentSessionId("receipt"), WithEventHandler(func(e *schema.AiOutputEvent) { events <- e }))
+	live.BaseCheckpointableStorage = NewCheckpointableStorageWithDB("live", db)
 	form := clarificationForm(t)
 	done := make(chan error, 1)
 	go func() {
@@ -112,11 +135,16 @@ func TestToolReceiptRestoredWithoutPublishingAnswers(t *testing.T) {
 	require.NoError(t, json.Unmarshal(snapshot().Content, &pending))
 	submission := interaction.Submission{ID: "submit", Source: "questionnaire", RequestID: pending.ID, Values: map[string]any{"count": 3}}
 	input := func() *ypb.AIInputEvent { return &ypb.AIInputEvent{UserInteraction: string(utils.Jsonify(submission))} }
+	table := db.NewScope(&schema.AiOutputEvent{}).TableName()
+	require.NoError(t, db.Exec("CREATE TRIGGER fail_question BEFORE INSERT ON "+table+
+		" WHEN NEW.type = 'ui_question' BEGIN SELECT RAISE(FAIL, 'journal unavailable'); END").Error)
+	require.ErrorContains(t, live.AcceptQuestionAnswer(input(), nil), "journal unavailable")
+	require.Empty(t, done)
+	require.NoError(t, db.Exec("DROP TRIGGER fail_question").Error)
 	require.NoError(t, live.AcceptQuestionAnswer(input(), nil))
 	require.NoError(t, <-done)
 	terminal := snapshot()
 	require.NotContains(t, string(terminal.Content), `"values":`)
-	require.NoError(t, db.Create(&schema.AiOutputEvent{SessionId: "receipt", Type: terminal.Type, Content: terminal.Content}).Error)
 	restored := NewTestConfig(ctx, client, WithPersistentSessionId("receipt"))
 	restored.BaseCheckpointableStorage = NewCheckpointableStorageWithDB("reopened", db)
 	require.NoError(t, restored.AcceptQuestionAnswer(input(), nil))

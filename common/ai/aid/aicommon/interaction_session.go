@@ -184,14 +184,17 @@ func (c *Config) RestoreUIInteractions() error {
 		}
 	}
 	for _, q := range s.questions {
-		if q.Request.State != "pending" {
+		if q.Request.State != "pending" && q.Request.State != "expired" {
 			continue
 		}
 		kind := q.Request.ReplyTo.Kind
 		// Old blocking questions have no durable recipient. Only conversation
 		// questions could run asynchronously.
-		ambiguous := kind == "" && q.Request.Mode == "blocking"
-		if ambiguous || (kind != "" && kind != interaction.ReplyToConversation) {
+		if kind == "" && q.Request.Mode == "async" {
+			q.Request.ReplyTo.Kind = interaction.ReplyToConversation
+			continue
+		}
+		if kind != interaction.ReplyToConversation {
 			q.Request.State, q.Request.Deadline = "cancelled", 0
 			if err := c.emitQuestion(q); err != nil {
 				return err
@@ -375,33 +378,32 @@ func (c *Config) UpdateQuestion(id, operation string) error {
 	if q.Request.State == "submitted" || q.Request.State == "skipped" || q.Request.State == "cancelled" {
 		return nil
 	}
+	next := *q
 	switch operation {
 	case "touch":
-		q.Request.Touched = true
-		q.Request.Deadline = 0
-		if q.Request.State == "expired" {
-			q.Request.State = "pending"
-		}
-		if q.timer != nil {
-			q.timer.Stop()
+		next.Request.Touched = true
+		next.Request.Deadline = 0
+		if next.Request.State == "expired" {
+			next.Request.State = "pending"
 		}
 	case "expire":
 		if q.Request.State != "pending" || q.Request.Touched || q.Request.Deadline == 0 || time.Now().UnixMilli() < q.Request.Deadline {
 			return nil
 		}
-		q.Request.State = "expired"
+		next.Request.State = "expired"
 	case "skip":
-		q.Request.State = "skipped"
+		next.Request.State = "skipped"
 	case "cancel":
-		q.Request.State = "cancelled"
+		next.Request.State = "cancelled"
 	default:
 		return fmt.Errorf("unknown question operation %q", operation)
 	}
-	if q.Request.State != "pending" && q.timer != nil {
-		q.timer.Stop()
-	}
-	if err := c.emitQuestion(q); err != nil {
+	if err := c.emitQuestion(&next); err != nil {
 		return err
+	}
+	*q = next
+	if (q.Request.State != "pending" || operation == "touch") && q.timer != nil {
+		q.timer.Stop()
 	}
 	if q.Request.State != "pending" && q.done != nil {
 		close(q.done)
@@ -478,6 +480,9 @@ func (c *Config) AcceptQuestionAnswer(event *ypb.AIInputEvent, deliver func(stri
 	if q.Request.State == "skipped" || q.Request.State == "cancelled" {
 		return fmt.Errorf("question is already closed")
 	}
+	if q.Request.ReplyTo.Kind != interaction.ReplyToConversation && q.Request.ReplyTo.Kind != interaction.ReplyToTool {
+		return fmt.Errorf("unknown question recipient")
+	}
 	var text string
 	var err error
 	if q.Request.Form != nil {
@@ -540,7 +545,11 @@ func (c *Config) AcceptQuestionAnswer(event *ypb.AIInputEvent, deliver func(stri
 	}
 	if q.receipt == nil {
 		if err := c.emitQuestion(q); err != nil {
-			return err
+			// A conversation reply already admitted as a user message owns its
+			// receipt. Recovery can reconstruct this secondary snapshot.
+			if _, accepted := s.receipts[receipt.ID]; !accepted {
+				return err
+			}
 		}
 	}
 	s.receipts[receipt.ID] = key
