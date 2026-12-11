@@ -270,6 +270,9 @@ type ssaEmitter struct {
 	cppEHDescCode      string
 	activeStorePlan    *storeCoalescePlan
 	unfoldPureIDs      []int64
+	addrWalks          int
+	addrBudgetDiag     bool
+	exprFoldDiag       bool
 
 	partial        bool
 	noExterns      bool
@@ -2817,6 +2820,7 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 	e.clearAnalyzeCache()
 	e.activePhi = nil
 	e.phiStack = nil
+	e.addrWalks = 0
 	e.dfn = e.modelFunction(function.GetName())
 	e.frame = e.machine.Frames[function]
 	e.frameID++
@@ -4961,6 +4965,21 @@ func (e *ssaEmitter) valueExpression(value ssa.Value, depth int) string {
 	if value == nil {
 		return "0"
 	}
+	// One nested expression is inlined once per use site, so a chain that
+	// wraps the same value at every level renders megabytes on one line. Past
+	// the depth or the size budget the chain is folded into a placeholder and
+	// the render is marked partial instead.
+	if depth >= maxInlineExprDepth {
+		return e.foldedExpression(value, "depth")
+	}
+	text := e.expressionBody(value, depth)
+	if len(text) > maxInlineExprBytes {
+		return e.foldedExpression(value, "width")
+	}
+	return text
+}
+
+func (e *ssaEmitter) expressionBody(value ssa.Value, depth int) string {
 	if e.loadResultIDs[value.GetId()] {
 		return e.valueName(value.GetId())
 	}
@@ -7564,6 +7583,22 @@ type phiAnalyzeFrame struct {
 	memo map[recoveredLookup]phiAnalyzeMemo
 }
 
+// foldedExpression replaces one over-long inline expression. The placeholder
+// is a plain zero: it is a valid integer, pointer or float constant, so the
+// statement still compiles while the report says the value was not resolved.
+func (e *ssaEmitter) foldedExpression(value ssa.Value, reason string) string {
+	if !e.exprFoldDiag {
+		e.exprFoldDiag = true
+		e.partial = true
+		message := fmt.Sprintf("%s: nested expression folded at depth %d", e.fn.GetName(), maxInlineExprDepth)
+		if reason == "width" {
+			message = fmt.Sprintf("%s: nested expression folded at %d bytes", e.fn.GetName(), maxInlineExprBytes)
+		}
+		e.diags = append(e.diags, core.Diagnostic{Code: "expression-folded", Message: message})
+	}
+	return "0 /* reify: nested expression folded */"
+}
+
 func (e *ssaEmitter) clearAnalyzeCache() {
 	if e.denseLen > 0 {
 		e.analyzeGen++
@@ -7875,6 +7910,18 @@ func (e *ssaEmitter) popPhiFrame(id int64, myIdx int, cycleMask uint64) uint64 {
 }
 
 func (e *ssaEmitter) analyzeRawCompute(value ssa.Value, id int64, depth int) (result addressInfo, cycleMask uint64, maskOverflow bool, height int, depthHit bool) {
+	if e.addrWalks >= maxAddrWalks {
+		if !e.addrBudgetDiag {
+			e.addrBudgetDiag = true
+			e.partial = true
+			e.diags = append(e.diags, core.Diagnostic{
+				Code:    "address-walk-budget",
+				Message: fmt.Sprintf("%s: address walk stopped after %d steps; the rest of the body renders by name", e.fn.GetName(), maxAddrWalks),
+			})
+		}
+		return addressInfo{failed: true}, 0, false, 0, false
+	}
+	e.addrWalks++
 	if cast, ok := ssa.ToTypeCast(value); ok {
 		inner, ok := e.getValue(cast.Value)
 		if !ok || inner == nil {
@@ -8737,6 +8784,21 @@ func elemType(typ *CType) *CType {
 // pointer, an array and a structure arbitrarily, so the depth is capped next to
 // the cycle check.
 const maxMemberDepth = 32
+
+const (
+	// maxInlineExprDepth bounds how many levels of one expression the renderer
+	// inlines. A cast chain that wraps a value at every level otherwise grows
+	// exponentially: one 490-byte function rendered 4 MB on a 160 KB line.
+	maxInlineExprDepth = 64
+	// maxInlineExprBytes bounds the text of one inlined expression. Depth alone
+	// does not bound a chain that reproduces the same sub-expression at every
+	// level, so the rendered text is capped as well.
+	maxInlineExprBytes = 1280
+	// maxAddrWalks bounds the address walks of one function. Each walk is a
+	// memoized graph search; the budget stops a pathological graph instead of
+	// letting it run for minutes.
+	maxAddrWalks = 200000
+)
 
 // memberStep is one (type, offset) pair on the member path. A repeat means the
 // type graph closes into a cycle and the walk must stop.
