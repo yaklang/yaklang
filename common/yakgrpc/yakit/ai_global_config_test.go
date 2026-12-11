@@ -672,4 +672,28 @@ func TestSetAIGlobalConfigDoesNotRecordInferredBuiltinVision(t *testing.T) {
 	require.True(t, saved.GetIntelligentModels()[0].GetSupportsImageToolCalling())
 	_, err = GetKeyModel(db, modelVisionConnectionKey(provider))
 	require.ErrorIs(t, err, gorm.ErrRecordNotFound)
+
+	saved, err = GetAIGlobalConfig(db)
+	require.NoError(t, err)
+	saved.NetworkDebug = true
+	_, err = SetAIGlobalConfig(db, saved)
+	require.NoError(t, err)
+	_, err = GetKeyModel(db, modelVisionConnectionKey(provider))
+	require.ErrorIs(t, err, gorm.ErrRecordNotFound, "saving unrelated settings must not create a vision record from defaults")
+
+	model := saved.GetIntelligentModels()[0]
+	model.SupportsImageInput = proto.Bool(false)
+	_, err = SetAIGlobalConfig(db, saved)
+	require.NoError(t, err)
+	history, err := readModelVision(db, modelVisionConnectionKey(provider))
+	require.NoError(t, err)
+	require.Equal(t, proto.Bool(false), history[model.GetModelName()].ImageInput)
+
+	model.SupportsImageInput = proto.Bool(true)
+	model.SupportsImageToolCalling = proto.Bool(true)
+	_, err = SetAIGlobalConfig(db, saved)
+	require.NoError(t, err)
+	history, err = readModelVision(db, modelVisionConnectionKey(provider))
+	require.NoError(t, err)
+	require.Equal(t, proto.Bool(true), history[model.GetModelName()].ImageInput, "a new probe may confirm the built-in capability again")
 }

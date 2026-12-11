@@ -151,6 +151,24 @@ func syncModelVision(tx *gorm.DB, cfg, previous *ypb.AIGlobalConfig, discovered 
 				capabilities[name] = capability
 			}
 		}
+		// Built-in flags can also round-trip through an existing config or the
+		// model-list response. Preserve independent records and results that
+		// cannot be recovered from the built-in rule.
+		for _, model := range slices.Concat(previousModels[key], models) {
+			name := model.GetModelName()
+			capability, hasResult := capabilities[name]
+			if _, saved := before[name]; saved || !hasResult {
+				continue
+			}
+			builtin := &ypb.AIModelConfig{ModelName: name, Provider: model.GetProvider()}
+			applyBuiltinModelVision(builtin)
+			defaults := modelVisionCapability{
+				ImageInput: builtin.SupportsImageInput, ImageToolCalling: builtin.SupportsImageToolCalling,
+			}
+			if reflect.DeepEqual(capability.withFallback(defaults), defaults) {
+				delete(capabilities, name)
+			}
+		}
 		if !reflect.DeepEqual(before, capabilities) {
 			raw, err := json.Marshal(capabilities)
 			if err != nil {
