@@ -5,6 +5,7 @@ import (
 )
 
 func init() {
+	reactloops.RegisterAction(manageWorkspaceAction)
 	reactloops.RegisterAction(loadUIComponentsAction)
 	reactloops.RegisterAction(searchUIComponentsAction)
 	reactloops.RegisterAction(renderUIAction)

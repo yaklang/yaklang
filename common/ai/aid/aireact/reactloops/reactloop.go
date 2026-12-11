@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"fmt"
 	"runtime"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -902,6 +903,12 @@ func NewReActLoop(name string, invoker aicommon.AIInvokeRuntime, options ...ReAc
 	if _, ok := r.actions.Get(schema.AI_REACT_LOOP_ACTION_LOAD_CAPABILITY); !ok {
 		if loadCap := optionalRegisteredLoopAction(schema.AI_REACT_LOOP_ACTION_LOAD_CAPABILITY, "optional capability discovery"); loadCap != nil {
 			r.actions.Set(loadCap.ActionType, loadCap)
+		}
+	}
+
+	if cfg, ok := r.GetConfig().(*aicommon.Config); ok && strings.TrimSpace(cfg.PersistentSessionId) != "" {
+		if action := optionalRegisteredLoopAction("manage_workspace", "persistent session workspace management"); action != nil {
+			r.actions.Set(action.ActionType, action)
 		}
 	}
 

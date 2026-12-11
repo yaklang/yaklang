@@ -34,9 +34,8 @@ type AISession struct {
 	Snapshot string `json:"snapshot" gorm:"column:snapshot;type:text"`
 
 	// WorkSpaceID is the AI workspace (ai_workspaces_v1.id) this session runs in.
-	// It is set once when the session starts (the requested id, else the default
-	// workspace) and is immutable afterwards, so a running session can never
-	// switch workspace.
+	// Start/attach cannot change an existing binding. Explicit workspace creation
+	// may move an unbound session into its new dedicated workspace.
 	WorkSpaceID int64 `json:"work_space_id" gorm:"column:work_space_id;index"`
 }
 

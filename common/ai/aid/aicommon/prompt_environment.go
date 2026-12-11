@@ -8,8 +8,8 @@ import (
 
 var environmentPromptTemplate = promptloader.MustLoad("mainloop/environment.txt")
 
-// EnvironmentContext renders non-workspace coordinates: the runtime platform
-// and the session artifact bin. It contains no workspace paths.
+// EnvironmentContext renders the platform and stable artifacts/fallback path.
+// Workspace sources live in Timeline.
 func (m *PromptMaterials) EnvironmentContext() string {
 	if m == nil || strings.TrimSpace(m.OSArch+m.AIArtifactsDir) == "" {
 		return ""

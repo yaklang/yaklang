@@ -2,4 +2,4 @@
 
 {{ if .OSArch }}OS/Arch: {{ .OSArch }}
 {{ end }}{{ if .AIArtifactsDir }}AI Artifacts dir: {{ .AIArtifactsDir }}
-该目录是系统管理的产物垃圾桶，只用于保存本次会话的产物；它不是工作区目录，也不作为默认读取来源。{{ end }}
+本会话的产物目录；未绑定 Workspace 或工作区目录为空时，也作为默认工作目录和相对路径基准。有工作区目录时，默认使用 Timeline 最新目录列表的首项。{{ end }}

@@ -11161,7 +11161,7 @@ type AIStartParams struct {
 	// AIWorkSpaceId selects the workspace only when a new session is created.
 	// The durable binding is the AISession.WorkSpaceId column; an existing
 	// session ignores this field, and it is never persisted into start_params.
-	// When omitted the new session binds to the default workspace.
+	// When omitted the new session remains unbound (WorkSpaceId = 0).
 	WorkSpaceId int64 `protobuf:"varint,57,opt,name=WorkSpaceId,proto3" json:"WorkSpaceId,omitempty"`
 	// 为 true 时只禁用内置 Bash SyntaxFlow 规则，用户自定义规则仍然生效。
 	// 未设置时继承 AIGlobalConfig.DisableBuiltinSyntaxFlowRules。
@@ -12397,10 +12397,12 @@ type AISessionFilter struct {
 	// 匹配 ai_sessions_v1.im_source JSON 内的 platform 字段。
 	Platform []string `protobuf:"bytes,4,rep,name=Platform,proto3" json:"Platform,omitempty"`
 	// 按会话绑定的 AI 工作空间筛选（OR，与其他条件 AND 组合）；
-	// 匹配 ai_sessions_v1.work_space_id 列。未启动过的会话该列为 0，不会命中。
-	WorkSpaceId   []int64 `protobuf:"varint,5,rep,packed,name=WorkSpaceId,proto3" json:"WorkSpaceId,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	// 匹配 ai_sessions_v1.work_space_id 列；只接受正数 ID。
+	WorkSpaceId []int64 `protobuf:"varint,5,rep,packed,name=WorkSpaceId,proto3" json:"WorkSpaceId,omitempty"`
+	// 仅查询未绑定工作区的会话（work_space_id 为 0 或 NULL）；与其他条件 AND 组合。
+	OnlyUnboundWorkspace bool `protobuf:"varint,6,opt,name=OnlyUnboundWorkspace,proto3" json:"OnlyUnboundWorkspace,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
 }
 
 func (x *AISessionFilter) Reset() {
@@ -12466,6 +12468,13 @@ func (x *AISessionFilter) GetWorkSpaceId() []int64 {
 		return x.WorkSpaceId
 	}
 	return nil
+}
+
+func (x *AISessionFilter) GetOnlyUnboundWorkspace() bool {
+	if x != nil {
+		return x.OnlyUnboundWorkspace
+	}
+	return false
 }
 
 type AISession struct {
@@ -13198,9 +13207,11 @@ type DeleteAISessionFilter struct {
 	Platform []string `protobuf:"bytes,5,rep,name=Platform,proto3" json:"Platform,omitempty"`
 	// 删除绑定到指定 AI 工作空间的会话（OR，可与 SessionID / 时间范围 AND 组合）；
 	// 匹配 ai_sessions_v1.work_space_id 列。
-	WorkSpaceId   []int64 `protobuf:"varint,6,rep,packed,name=WorkSpaceId,proto3" json:"WorkSpaceId,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	WorkSpaceId []int64 `protobuf:"varint,6,rep,packed,name=WorkSpaceId,proto3" json:"WorkSpaceId,omitempty"`
+	// 仅删除未绑定工作区的会话；与其他条件 AND 组合。
+	OnlyUnboundWorkspace bool `protobuf:"varint,7,opt,name=OnlyUnboundWorkspace,proto3" json:"OnlyUnboundWorkspace,omitempty"`
+	unknownFields        protoimpl.UnknownFields
+	sizeCache            protoimpl.SizeCache
 }
 
 func (x *DeleteAISessionFilter) Reset() {
@@ -13273,6 +13284,13 @@ func (x *DeleteAISessionFilter) GetWorkSpaceId() []int64 {
 		return x.WorkSpaceId
 	}
 	return nil
+}
+
+func (x *DeleteAISessionFilter) GetOnlyUnboundWorkspace() bool {
+	if x != nil {
+		return x.OnlyUnboundWorkspace
+	}
+	return false
 }
 
 type DeleteAISessionRequest struct {
@@ -83675,12 +83693,14 @@ func (x *DeletePCAPDatabaseResponse) GetCleanupError() string {
 // as their working space. Directories are only hints for the agent; deleting
 // the workspace never deletes files on disk.
 type AIWorkSpace struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Id            int64                  `protobuf:"varint,1,opt,name=Id,proto3" json:"Id,omitempty"`
-	Name          string                 `protobuf:"bytes,2,opt,name=Name,proto3" json:"Name,omitempty"`               // unique workspace name
-	Directories   []string               `protobuf:"bytes,3,rep,name=Directories,proto3" json:"Directories,omitempty"` // absolute local directories associated with the workspace
-	CreatedAt     int64                  `protobuf:"varint,4,opt,name=CreatedAt,proto3" json:"CreatedAt,omitempty"`
-	UpdatedAt     int64                  `protobuf:"varint,5,opt,name=UpdatedAt,proto3" json:"UpdatedAt,omitempty"`
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Id    int64                  `protobuf:"varint,1,opt,name=Id,proto3" json:"Id,omitempty"`
+	Name  string                 `protobuf:"bytes,2,opt,name=Name,proto3" json:"Name,omitempty"` // unique workspace name
+	// Ordered absolute local directories. The first directory is primary.
+	// An empty list keeps the workspace; sessions use their own working directory.
+	Directories   []string `protobuf:"bytes,3,rep,name=Directories,proto3" json:"Directories,omitempty"`
+	CreatedAt     int64    `protobuf:"varint,4,opt,name=CreatedAt,proto3" json:"CreatedAt,omitempty"`
+	UpdatedAt     int64    `protobuf:"varint,5,opt,name=UpdatedAt,proto3" json:"UpdatedAt,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -83926,7 +83946,7 @@ func (x *QueryAIWorkSpaceResponse) GetTotal() int64 {
 type DeleteAIWorkSpaceRequest struct {
 	state  protoimpl.MessageState `protogen:"open.v1"`
 	Filter *AIWorkSpaceFilter     `protobuf:"bytes,1,opt,name=Filter,proto3" json:"Filter,omitempty"`
-	// KeepAISessions keeps the AI sessions bound to the removed workspaces.
+	// KeepAISessions preserves and unbinds the sessions of the removed workspaces.
 	// Defaults to false: those sessions are deleted together with the workspace.
 	KeepAISessions bool `protobuf:"varint,2,opt,name=KeepAISessions,proto3" json:"KeepAISessions,omitempty"`
 	unknownFields  protoimpl.UnknownFields
@@ -85093,13 +85113,14 @@ const file_yakgrpc_proto_rawDesc = "" +
 	"\x04Name\x18\x02 \x01(\tR\x04Name\x12\x10\n" +
 	"\x03Seq\x18\x03 \x01(\x03R\x03Seq\x12\x1c\n" +
 	"\tUserInput\x18\x04 \x01(\tR\tUserInput\x12\x1c\n" +
-	"\tForgeName\x18\x05 \x01(\tR\tForgeName\"\x9f\x01\n" +
+	"\tForgeName\x18\x05 \x01(\tR\tForgeName\"\xd3\x01\n" +
 	"\x0fAISessionFilter\x12\x1c\n" +
 	"\tSessionID\x18\x01 \x03(\tR\tSessionID\x12\x18\n" +
 	"\aKeyword\x18\x02 \x01(\tR\aKeyword\x12\x16\n" +
 	"\x06Source\x18\x03 \x03(\tR\x06Source\x12\x1a\n" +
 	"\bPlatform\x18\x04 \x03(\tR\bPlatform\x12 \n" +
-	"\vWorkSpaceId\x18\x05 \x03(\x03R\vWorkSpaceId\"\xca\x03\n" +
+	"\vWorkSpaceId\x18\x05 \x03(\x03R\vWorkSpaceId\x122\n" +
+	"\x14OnlyUnboundWorkspace\x18\x06 \x01(\bR\x14OnlyUnboundWorkspace\"\xca\x03\n" +
 	"\tAISession\x12\x0e\n" +
 	"\x02Id\x18\x01 \x01(\x03R\x02Id\x12\x1c\n" +
 	"\tSessionID\x18\x02 \x01(\tR\tSessionID\x12\x14\n" +
@@ -85169,14 +85190,15 @@ const file_yakgrpc_proto_rawDesc = "" +
 	"\n" +
 	"SenderName\x18\x04 \x01(\tR\n" +
 	"SenderName\x12\x1a\n" +
-	"\bThreadID\x18\x05 \x01(\tR\bThreadID\"\xdd\x01\n" +
+	"\bThreadID\x18\x05 \x01(\tR\bThreadID\"\x91\x02\n" +
 	"\x15DeleteAISessionFilter\x12\x1c\n" +
 	"\tSessionID\x18\x01 \x03(\tR\tSessionID\x12&\n" +
 	"\x0eAfterTimestamp\x18\x02 \x01(\x03R\x0eAfterTimestamp\x12(\n" +
 	"\x0fBeforeTimestamp\x18\x03 \x01(\x03R\x0fBeforeTimestamp\x12\x16\n" +
 	"\x06Source\x18\x04 \x03(\tR\x06Source\x12\x1a\n" +
 	"\bPlatform\x18\x05 \x03(\tR\bPlatform\x12 \n" +
-	"\vWorkSpaceId\x18\x06 \x03(\x03R\vWorkSpaceId\"j\n" +
+	"\vWorkSpaceId\x18\x06 \x03(\x03R\vWorkSpaceId\x122\n" +
+	"\x14OnlyUnboundWorkspace\x18\a \x01(\bR\x14OnlyUnboundWorkspace\"j\n" +
 	"\x16DeleteAISessionRequest\x122\n" +
 	"\x06Filter\x18\x01 \x01(\v2\x1a.ypb.DeleteAISessionFilterR\x06Filter\x12\x1c\n" +
 	"\tDeleteAll\x18\x02 \x01(\bR\tDeleteAll\"a\n" +

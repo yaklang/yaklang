@@ -8,7 +8,6 @@ import (
 	_ "github.com/mattn/go-sqlite3"
 	"github.com/stretchr/testify/require"
 	"github.com/yaklang/gorm"
-	"github.com/yaklang/yaklang/common/consts"
 	"github.com/yaklang/yaklang/common/schema"
 	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
 )
@@ -113,12 +112,12 @@ func TestAIWorkSpaceNameMustBeUnique(t *testing.T) {
 	require.Error(t, UpdateAIWorkSpace(db, update))
 }
 
-func TestAIWorkSpaceCreateRequiresNameAndDirectories(t *testing.T) {
+func TestAIWorkSpaceCreateRequiresNameAndAllowsEmptyDirectories(t *testing.T) {
 	db := newAIWorkSpaceTestDB(t)
 
 	require.Error(t, CreateAIWorkSpace(db, newAIWorkSpace("", t.TempDir())))
-	require.Error(t, CreateAIWorkSpace(db, newAIWorkSpace("missing-dir")))
-	require.Error(t, CreateAIWorkSpace(db, newAIWorkSpace("empty-dir", "", "  ")))
+	require.NoError(t, CreateAIWorkSpace(db, newAIWorkSpace("missing-dir")))
+	require.NoError(t, CreateAIWorkSpace(db, newAIWorkSpace("empty-dir", "", "  ")))
 }
 
 func TestAIWorkSpaceUpdateRequiresID(t *testing.T) {
@@ -127,53 +126,76 @@ func TestAIWorkSpaceUpdateRequiresID(t *testing.T) {
 	require.Error(t, UpdateAIWorkSpace(db, newAIWorkSpace("no-id", t.TempDir())))
 }
 
-func TestEnsureDefaultAIWorkSpace(t *testing.T) {
+func TestAIWorkSpaceDefaultNameIsOrdinary(t *testing.T) {
 	db := newAIWorkSpaceTestDB(t)
-
-	first, err := EnsureDefaultAIWorkSpace(db)
+	workspace := newAIWorkSpace("default", t.TempDir())
+	require.NoError(t, CreateAIWorkSpace(db, workspace))
+	workspace.SetDirectories([]string{t.TempDir()})
+	require.NoError(t, UpdateAIWorkSpace(db, workspace))
+	count, err := DeleteAIWorkSpace(db, &ypb.AIWorkSpaceFilter{Id: []int64{int64(workspace.ID)}})
 	require.NoError(t, err)
-	require.NotZero(t, first.ID)
-	require.Equal(t, DefaultAIWorkSpaceName, first.Name)
-	expectedDir := filepath.Join(consts.GetDefaultYakitBaseDir(), DefaultAIWorkSpaceDirName)
-	require.Equal(t, []string{expectedDir}, first.GetDirectories())
-	_, err = os.Stat(expectedDir)
-	require.NoError(t, err)
-
-	second, err := EnsureDefaultAIWorkSpace(db)
-	require.NoError(t, err)
-	require.Equal(t, first.ID, second.ID)
-	var count int64
-	require.NoError(t, db.Model(&schema.AIWorkSpace{}).Where("name = ?", DefaultAIWorkSpaceName).Count(&count).Error)
 	require.EqualValues(t, 1, count)
 }
 
-func TestDeleteAIWorkSpaceRejectsDefault(t *testing.T) {
+func TestAIWorkSpaceMissingBindingCleanupIsConditional(t *testing.T) {
+	project, profile := newAIWorkSpaceTestDB(t), newAIWorkSpaceTestDB(t)
+	require.NoError(t, project.AutoMigrate(&schema.AISession{}).Error)
+	workspace := newAIWorkSpace("default", "/legacy")
+	require.NoError(t, CreateAIWorkSpace(profile, workspace))
+	session := &schema.AISession{SessionID: "ordinary-default", WorkSpaceID: int64(workspace.ID)}
+	require.NoError(t, project.Create(session).Error)
+	id, err := ClearMissingAIWorkSpaceBinding(project, profile, session.SessionID, session.WorkSpaceID)
+	require.NoError(t, err)
+	require.Equal(t, session.WorkSpaceID, id)
+	// A stale cleanup must not overwrite a concurrent binding.
+	id, err = ClearMissingAIWorkSpaceBinding(project, profile, session.SessionID, session.WorkSpaceID+100)
+	require.NoError(t, err)
+	require.Equal(t, session.WorkSpaceID, id)
+	// Database errors cannot be mistaken for a missing workspace.
+	broken := profile.New().Table("missing_workspace_table")
+	_, err = ClearMissingAIWorkSpaceBinding(project, broken, session.SessionID, session.WorkSpaceID)
+	require.Error(t, err)
+	stored, err := GetAISessionMetaBySessionID(project, session.SessionID)
+	require.NoError(t, err)
+	require.Equal(t, session.WorkSpaceID, stored.WorkSpaceID)
+	require.NoError(t, profile.Unscoped().Delete(workspace).Error)
+	id, err = ClearMissingAIWorkSpaceBinding(project, profile, session.SessionID, session.WorkSpaceID)
+	require.NoError(t, err)
+	require.Zero(t, id)
+	stored, err = GetAISessionMetaBySessionID(project, session.SessionID)
+	require.NoError(t, err)
+	require.Zero(t, stored.WorkSpaceID)
+}
+
+// Model hooks run inside GORM's statement transaction. Even if a listener
+// consumes that hint early, the CRUD caller must wake it again after the write.
+func TestAIWorkSpaceCRUDRechecksAfterWrite(t *testing.T) {
 	db := newAIWorkSpaceTestDB(t)
-
-	defaultWorkspace, err := EnsureDefaultAIWorkSpace(db)
-	require.NoError(t, err)
-	other := newAIWorkSpace("other-workspace", t.TempDir())
-	require.NoError(t, CreateAIWorkSpace(db, other))
-
-	// A filter that matches the default workspace must be rejected before any
-	// row is removed, including mixed filters.
-	_, err = QueryAIWorkSpaceIDsForDelete(db, &ypb.AIWorkSpaceFilter{Id: []int64{int64(defaultWorkspace.ID)}})
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "default")
-
-	_, err = DeleteAIWorkSpace(db, &ypb.AIWorkSpaceFilter{Name: []string{DefaultAIWorkSpaceName}})
-	require.Error(t, err)
-
-	_, err = DeleteAIWorkSpace(db, &ypb.AIWorkSpaceFilter{
-		Id: []int64{int64(defaultWorkspace.ID), int64(other.ID)},
+	workspace := newAIWorkSpace("hook-order", "/before")
+	require.NoError(t, CreateAIWorkSpace(db, workspace))
+	changes, unsubscribe := schema.SubscribeAIWorkSpaceChanges()
+	t.Cleanup(unsubscribe)
+	hookConsumed := false
+	db.Callback().Update().After("gorm:after_update").Register("test:consume_workspace_hint", func(scope *gorm.Scope) {
+		select {
+		case <-changes:
+			hookConsumed = true
+		default:
+		}
 	})
-	require.Error(t, err)
-	_, data, err := QueryAIWorkSpace(db, &ypb.AIWorkSpaceFilter{Id: []int64{int64(other.ID)}}, nil)
-	require.NoError(t, err)
-	require.Len(t, data, 1, "a rejected mixed delete must not remove other workspaces")
-
-	// Non-default workspaces still delete normally.
-	count, err := DeleteAIWorkSpace(db, &ypb.AIWorkSpaceFilter{Id: []int64{int64(other.ID)}})
-	require.NoError(t, err)
-	require.EqualValues(t, 1, count)
+	workspace.SetDirectories([]string{"/after"})
+	require.NoError(t, UpdateAIWorkSpace(db, workspace))
+	require.True(t, hookConsumed)
+	select {
+	case <-changes:
+		require.Equal(t, []string{"/after"}, queryAIWorkSpaceByID(t, db, workspace.ID).GetDirectories())
+	default:
+		t.Fatal("successful writes must leave a refresh hint even if the model-hook hint was consumed")
+	}
+	require.NoError(t, UpdateAIWorkSpace(db, workspace))
+	select {
+	case <-changes:
+		t.Fatal("no-op updates must not wake readers")
+	default:
+	}
 }

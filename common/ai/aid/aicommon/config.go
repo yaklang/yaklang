@@ -177,17 +177,19 @@ type Config struct {
 	SessionTitle       string
 	SessionPromptState *SessionPromptState
 	ImageInput         *ypb.AIImageInputConfig
-	// AIWorkSpaceID binds the session to one AI workspace for its lifetime.
-	// Directory updates are applied as Timeline deltas; identity is immutable.
-	AIWorkSpaceID int64
+	// AIWorkSpaceID is the session binding. Use GetAIWorkSpaceID at runtime;
+	// explicit workspace creation may replace an unbound session once.
+	AIWorkSpaceID      int64
+	aiWorkSpaceStateMu sync.Mutex
 
-	// Session-owned workspace monitor. It listens to committed GORM writes on the
-	// profile database and never depends on CRUD/gRPC or the ReAct session runtime.
+	// Session-owned workspace monitor. It listens to workspace model hooks and
+	// reloads profile data independently of the ReAct session runtime.
 	aiWorkSpaceMonitorMu          sync.Mutex
 	aiWorkSpaceMonitorCancel      context.CancelFunc
 	aiWorkSpaceMonitorDone        chan struct{}
 	aiWorkSpaceMonitorUnsubscribe func()
 	aiWorkSpaceMonitorDB          func() *gorm.DB
+	aiWorkSpaceSessionDB          func() *gorm.DB
 
 	// memory triage id
 	MemoryTriageId string
@@ -4142,7 +4144,7 @@ func (c *Config) SetWorkDir(path string) {
 // Resolution order:
 //  1. workDir (lowercase, set by ensureWorkDirectory via SetWorkDir)
 //  2. Workdir (capital W, propagated from parent via ConvertConfigToOptions/WithWorkdir)
-//  3. Fallback: create {DatabaseRecordID}_session_{date}_{shortUuid(5)}
+//  3. Fallback: create aispace/YYYY-MM-DD/{DatabaseRecordID}_session_{uuid}
 //
 // Normal flow: ensureWorkDirectory(userInput) will preemptively set both workDir and Workdir.
 // In P&E mode, child configs receive Workdir from parent via ConvertConfigToOptions.
@@ -4164,16 +4166,11 @@ func (c *Config) GetOrCreateWorkDir() string {
 	}
 
 	c.workDirOnce.Do(func() {
-		shortUuid := c.Id
-		if len(shortUuid) > 5 {
-			shortUuid = shortUuid[:5]
-		}
-		folderName := fmt.Sprintf("%d_session_%s_%s",
+		folderName := fmt.Sprintf("%d_session_%s",
 			c.DatabaseRecordID,
-			time.Now().Format("20060102"),
-			shortUuid,
+			uuid.NewString(),
 		)
-		dirPath := consts.TempAIDir(folderName)
+		dirPath := consts.TempAIDir(time.Now().Format("2006-01-02"), folderName)
 		c.workDirMu.Lock()
 		if c.workDir == "" {
 			c.workDir = dirPath
@@ -4620,8 +4617,14 @@ func convertConfigToOptions(i *Config, inheritHotPatch bool) []ConfigOption {
 	// Disable tool use flag
 	opts = append(opts, WithDisableToolUse(i.DisableToolUse))
 	opts = append(opts, WithImageInput(i.GetImageInputConfig()))
-	if i.AIWorkSpaceID > 0 {
-		opts = append(opts, WithAIWorkSpaceID(i.AIWorkSpaceID))
+	if workspaceID := i.GetAIWorkSpaceID(); workspaceID > 0 {
+		opts = append(opts, WithAIWorkSpaceID(workspaceID))
+	}
+	if i.aiWorkSpaceMonitorDB != nil {
+		opts = append(opts, WithAIWorkSpaceMonitorDB(i.aiWorkSpaceMonitorDB))
+	}
+	if i.aiWorkSpaceSessionDB != nil {
+		opts = append(opts, WithAIWorkSpaceSessionDB(i.aiWorkSpaceSessionDB))
 	}
 	opts = append(opts, WithDisableCommandSecurityRules(i.GetDisableCommandSecurityRules()))
 	opts = append(opts, WithDisableBuiltinSyntaxFlowRules(i.GetDisableBuiltinSyntaxFlowRules()))

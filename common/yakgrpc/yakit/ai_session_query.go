@@ -121,6 +121,9 @@ func FilterAISessionMeta(db *gorm.DB, filter *ypb.AISessionFilter) *gorm.DB {
 	if filter == nil {
 		return db
 	}
+	if filter.GetOnlyUnboundWorkspace() {
+		db = db.Where("COALESCE(work_space_id, 0) = 0")
+	}
 
 	db = bizhelper.ExactQueryStringArrayOr(db, "session_id", filter.GetSessionID())
 	if filter.GetKeyword() != "" {
@@ -215,7 +218,10 @@ func QueryAISessionIDsForDelete(db *gorm.DB, filter *ypb.DeleteAISessionFilter, 
 		if len(workSpaceIDs) > 0 {
 			query = applyAISessionWorkSpaceFilter(query, workSpaceIDs)
 		}
-		if len(sessionIDs) == 0 && filter.GetAfterTimestamp() <= 0 && filter.GetBeforeTimestamp() <= 0 && len(sources) == 0 && len(platforms) == 0 && len(workSpaceIDs) == 0 {
+		if filter.GetOnlyUnboundWorkspace() {
+			query = query.Where("COALESCE(work_space_id, 0) = 0")
+		}
+		if len(sessionIDs) == 0 && filter.GetAfterTimestamp() <= 0 && filter.GetBeforeTimestamp() <= 0 && len(sources) == 0 && len(platforms) == 0 && len(workSpaceIDs) == 0 && !filter.GetOnlyUnboundWorkspace() {
 			return nil, utils.Errorf("at least one filter condition is required")
 		}
 	}

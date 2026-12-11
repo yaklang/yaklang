@@ -34,6 +34,10 @@ func (r *ReActLoop) actionAllowed(name string) bool {
 		return false
 	}
 	switch name {
+	case "manage_workspace":
+		// This gate is shared by action inventory, schemas and execution lookup.
+		task := r.GetCurrentTask()
+		return !r.IsSubAgent() && (task == nil || !task.IsSubAgent())
 	case "ask_for_clarification":
 		return r.CheckClarificationAllowed(true) == nil
 	case "ask_for_clarification_async":

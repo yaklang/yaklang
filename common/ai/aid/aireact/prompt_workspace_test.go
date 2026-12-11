@@ -16,8 +16,8 @@ import (
 )
 
 // The environment block must stay a small, stable coordinate block. It is
-// explicitly not a workspace root: workspace directories come only from the
-// timeline AI workspace state.
+// independent of workspace sources: their live configuration comes from Timeline,
+// while this block provides the stable session artifacts/fallback path.
 func TestPromptEnvironmentStableAcrossDynamicChanges(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -44,10 +44,11 @@ func TestPromptEnvironmentStableAcrossDynamicChanges(t *testing.T) {
 	}
 	require.Contains(t, environmentBlock, "OS/Arch:")
 	require.Contains(t, environmentBlock, "AI Artifacts dir: "+artifacts)
-	require.Contains(t, environmentBlock, "产物垃圾桶")
+	require.Contains(t, first.Prompt, "AI Artifacts dir 保存工具输出")
+	require.Contains(t, first.Prompt, "不会自动切换工具进程的 cwd")
 	require.NotContains(t, environmentBlock, wd)
 	require.NotContains(t, environmentBlock, "# Workspace Context")
-	require.NotContains(t, environmentBlock, "working dir")
+	require.NotContains(t, environmentBlock, "\nworking dir:")
 	require.Less(t, ytoken.CalcTokenCount(environmentBlock), 300, "environment block must remain small")
 	t.Logf("environment: %d bytes, %d local tokens", len(environmentBlock), ytoken.CalcTokenCount(environmentBlock))
 	require.NoDirExists(t, artifacts, "prompt rendering must not create artifacts")
@@ -67,7 +68,7 @@ func TestPromptEnvironmentStableAcrossDynamicChanges(t *testing.T) {
 	require.Equal(t, 0, strings.Count(second.Prompt, "# AI Artifacts"))
 	require.Contains(t, second.Prompt, "OS/Arch:")
 	require.Contains(t, second.Prompt, "AI Artifacts dir: "+artifacts)
-	require.NotContains(t, second.Prompt, "working dir")
+	require.NotContains(t, second.Prompt, "\nworking dir:")
 	require.Equal(t, 1, strings.Count(second.Prompt, "# Current Time"))
 	require.NoDirExists(t, artifacts)
 	openAt := strings.Index(first.Prompt, "# Timeline Memory (Open Tail)")
@@ -125,7 +126,6 @@ func TestPromptEnvironmentConfiguredPathIsReadOnly(t *testing.T) {
 		require.Contains(t, text, "# Environment")
 		require.Contains(t, text, "OS/Arch: darwin/arm64")
 		require.Contains(t, text, "AI Artifacts dir: "+path)
-		require.Contains(t, text, "产物垃圾桶")
 		require.NotContains(t, text, "working dir")
 		require.NotContains(t, text, "# Workspace Context")
 		require.NotContains(t, text, "# Runtime")

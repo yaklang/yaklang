@@ -61,6 +61,15 @@ func (s *Server) DeleteAIWorkSpace(ctx context.Context, req *ypb.DeleteAIWorkSpa
 		}
 	}
 
+	// Detach first: if the project write fails, keep the workspace so the
+	// original delete filter can be retried without leaving dangling bindings.
+	if req.GetKeepAISessions() && len(workspaceIDs) > 0 {
+		if err := s.GetProjectDatabase().Model(&schema.AISession{}).
+			Where("work_space_id IN (?)", workspaceIDs).UpdateColumn("work_space_id", 0).Error; err != nil {
+			return nil, err
+		}
+		schema.NotifyAIWorkSpaceChanged()
+	}
 	count, err := yakit.DeleteAIWorkSpaceByIDs(s.GetProfileDatabase(), workspaceIDs)
 	if err != nil {
 		return nil, err

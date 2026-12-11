@@ -25,7 +25,8 @@ type AIWorkSpaceSnapshot struct {
 }
 
 // NormalizeAIWorkSpaceSnapshot trims and de-duplicates a snapshot and returns
-// directories in stable order. The workspace itself is only a prompt hint, so
+// directories in caller order: the first directory is the primary directory.
+// The workspace itself is only a prompt hint, so
 // paths are not required to exist.
 func NormalizeAIWorkSpaceSnapshot(in *AIWorkSpaceSnapshot) *AIWorkSpaceSnapshot {
 	if in == nil || in.ID <= 0 {
@@ -33,8 +34,9 @@ func NormalizeAIWorkSpaceSnapshot(in *AIWorkSpaceSnapshot) *AIWorkSpaceSnapshot 
 	}
 	name := strings.NewReplacer("\r", " ", "\n", " ").Replace(strings.TrimSpace(in.Name))
 	out := &AIWorkSpaceSnapshot{
-		ID:   in.ID,
-		Name: strings.Join(strings.Fields(name), " "),
+		ID:          in.ID,
+		Name:        strings.Join(strings.Fields(name), " "),
+		Directories: make([]string, 0, len(in.Directories)),
 	}
 	seen := make(map[string]struct{}, len(in.Directories))
 	for _, directory := range in.Directories {
@@ -48,8 +50,7 @@ func NormalizeAIWorkSpaceSnapshot(in *AIWorkSpaceSnapshot) *AIWorkSpaceSnapshot 
 		seen[directory] = struct{}{}
 		out.Directories = append(out.Directories, directory)
 	}
-	sort.Strings(out.Directories)
-	if out.Name == "" || len(out.Directories) == 0 {
+	if out.Name == "" {
 		return nil
 	}
 	return out
@@ -60,7 +61,7 @@ func cloneAIWorkSpaceSnapshot(in *AIWorkSpaceSnapshot) *AIWorkSpaceSnapshot {
 		return nil
 	}
 	out := *in
-	out.Directories = append([]string(nil), in.Directories...)
+	out.Directories = append([]string{}, in.Directories...)
 	return &out
 }
 
@@ -106,7 +107,7 @@ func decodeAIWorkSpaceTimelinePayload(op *PromotableTimelineItem) (*aiWorkSpaceT
 	if err := json.Unmarshal([]byte(op.Payload), &payload); err != nil {
 		return nil, false
 	}
-	if payload.WorkspaceID <= 0 || strings.TrimSpace(payload.Name) == "" || len(payload.Directories) == 0 {
+	if payload.WorkspaceID <= 0 || strings.TrimSpace(payload.Name) == "" {
 		return nil, false
 	}
 	return &payload, true
@@ -172,8 +173,8 @@ func (m *Timeline) ApplyAIWorkSpaceSnapshot(timelineID int64, snapshot *AIWorkSp
 
 	current := m.CurrentAIWorkSpaceSnapshot()
 	if current != nil && current.ID != snapshot.ID {
-		// A session is bound to one workspace for its entire lifetime. Never
-		// silently switch identity through an update notification.
+		// Never silently switch identity through an update notification.
+		// Explicit creation clears the stale workspace state before applying this.
 		return false
 	}
 	if aiWorkSpaceSnapshotEqual(current, snapshot) {
@@ -250,7 +251,7 @@ func timelineAIWorkSpaceOpenPrompt(op *PromotableTimelineItem) string {
 	}
 	nonce := StablePromptNonce("ai-workspace-open", fmt.Sprint(op.ID))
 	if op.Operation == TimelinePromotedOperationDelete {
-		return fmt.Sprintf("<|AI_WORKSPACE_DELTA_%s|>\n[workspace_delta]\nworkspace: %s\n[TOMBSTONE] 该工作区已删除；本会话不会切换到其他工作区。\n<|AI_WORKSPACE_DELTA_END_%s|>",
+		return fmt.Sprintf("<|AI_WORKSPACE_DELTA_%s|>\n[workspace_delta]\nworkspace: %s\n[TOMBSTONE] 该工作区已从本会话上下文移除；本会话不会切换到其他工作区，除非显式创建并绑定新工作区。\n<|AI_WORKSPACE_DELTA_END_%s|>",
 			nonce, op.Key, nonce)
 	}
 	payload, ok := decodeAIWorkSpaceTimelinePayload(op)
@@ -265,20 +266,24 @@ func timelineAIWorkSpaceOpenPrompt(op *PromotableTimelineItem) string {
 	} else {
 		fmt.Fprintf(&buf, "<|AI_WORKSPACE_DELTA_%s|>\n", nonce)
 		buf.WriteString("[workspace_delta]\n")
+		buf.WriteString("This snapshot replaces earlier workspace directory state, including the frozen base; use the latest snapshot.\n")
 	}
 	fmt.Fprintf(&buf, "workspace: %s (id: %d)\n", payload.Name, payload.WorkspaceID)
 	if len(payload.Directories) > 0 {
 		fmt.Fprintf(&buf, "primary directory: %s\n", payload.Directories[0])
+	} else {
+		buf.WriteString("primary directory: none\ndirectories: []\nWorkspace remains bound. Use the AI Artifacts dir from Environment as the default working path; previous workspace paths no longer apply.\n")
 	}
 	if payload.RenamedFrom != "" {
 		fmt.Fprintf(&buf, "renamed_from: %s\n", payload.RenamedFrom)
 	}
-	if payload.Initial {
+	if len(payload.Directories) > 0 {
 		buf.WriteString("directories:\n")
 		for _, directory := range payload.Directories {
 			fmt.Fprintf(&buf, "- %s\n", directory)
 		}
-	} else {
+	}
+	if !payload.Initial {
 		if len(payload.Added) > 0 {
 			buf.WriteString("added directories:\n")
 			for _, directory := range payload.Added {
@@ -291,8 +296,8 @@ func timelineAIWorkSpaceOpenPrompt(op *PromotableTimelineItem) string {
 				fmt.Fprintf(&buf, "- %s\n", directory)
 			}
 		}
-		if len(payload.Added) == 0 && len(payload.Removed) == 0 && payload.RenamedFrom == "" {
-			buf.WriteString("state refreshed; directory set unchanged.\n")
+		if len(payload.Directories) > 0 && len(payload.Added) == 0 && len(payload.Removed) == 0 && payload.RenamedFrom == "" {
+			buf.WriteString("directory order updated.\n")
 		}
 	}
 	if payload.Initial {
@@ -308,16 +313,20 @@ func timelineAIWorkSpaceOpenPrompt(op *PromotableTimelineItem) string {
 }
 
 func renderAIWorkSpaceCleanStatePayload(payload *aiWorkSpaceTimelinePayload, nonce string) string {
-	if payload == nil || payload.WorkspaceID <= 0 || strings.TrimSpace(payload.Name) == "" || len(payload.Directories) == 0 {
+	if payload == nil || payload.WorkspaceID <= 0 || strings.TrimSpace(payload.Name) == "" {
 		return ""
 	}
 	var buf strings.Builder
 	fmt.Fprintf(&buf, "<|AI_WORKSPACE_CONTEXT_%s|>\n", nonce)
 	buf.WriteString("== Frozen AI Workspace State (from Timeline) ==\n")
-	buf.WriteString("If Timeline Open contains a newer workspace_delta, apply it to this base state.\n")
+	buf.WriteString("If Timeline Open contains a newer workspace_delta, use its complete directory state instead of this base state.\n")
 	fmt.Fprintf(&buf, "workspace: %s (id: %d)\n", payload.Name, payload.WorkspaceID)
-	fmt.Fprintf(&buf, "primary directory: %s\n", payload.Directories[0])
-	buf.WriteString("directories:\n")
+	if len(payload.Directories) > 0 {
+		fmt.Fprintf(&buf, "primary directory: %s\n", payload.Directories[0])
+		buf.WriteString("directories:\n")
+	} else {
+		buf.WriteString("primary directory: none\ndirectories: []\nWorkspace remains bound. Use the AI Artifacts dir from Environment as the default working path; previous workspace paths no longer apply.\n")
+	}
 	for _, directory := range payload.Directories {
 		fmt.Fprintf(&buf, "- %s\n", directory)
 	}
@@ -326,7 +335,7 @@ func renderAIWorkSpaceCleanStatePayload(payload *aiWorkSpaceTimelinePayload, non
 }
 
 // aiWorkSpaceCompressionText supplies compression with the current clean state,
-// not the small Open delta. A workspace change is state replacement, so old
+// not the Open change history. A workspace change is state replacement, so old
 // deltas must never be concatenated into compression input.
 func aiWorkSpaceCompressionText(op *PromotableTimelineItem) string {
 	payload, ok := decodeAIWorkSpaceTimelinePayload(op)

@@ -54,7 +54,7 @@ func TestAIWorkSpaceTimelineInitialDeltaAndFreezeCompaction(t *testing.T) {
 	require.Contains(t, blocks.Open, "/c")
 	require.Contains(t, blocks.Open, "removed directories")
 	require.Contains(t, blocks.Open, "/a")
-	require.NotContains(t, blocks.Open, "/b\n- /c", "the full state belongs to the frozen clean block")
+	require.Contains(t, blocks.Open, "directories:\n- /b\n- /c", "each delta must convey the complete current order")
 
 	require.Equal(t, []string{"/b", "/c"}, tl.CurrentAIWorkSpaceSnapshot().Directories)
 
@@ -75,6 +75,59 @@ func TestAIWorkSpaceTimelineInitialDeltaAndFreezeCompaction(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, blocks.AIWorkSpaceContext, RenderTimelineFrozenOpen(restored).AIWorkSpaceContext)
 	require.Equal(t, []string{"/b", "/c"}, restored.CurrentAIWorkSpaceSnapshot().Directories)
+}
+
+func TestAIWorkSpaceTimelinePreservesPrimaryDirectory(t *testing.T) {
+	tl := NewTimeline(nil, nil)
+	initial := newAIWorkSpaceTestSnapshot(7, "workspace", " /z-primary ", "/a-other", "/z-primary", " ")
+	require.Equal(t, []string{"/z-primary", "/a-other"}, initial.Directories)
+	require.True(t, tl.ApplyAIWorkSpaceSnapshot(1, initial))
+	require.Contains(t, RenderTimelineFrozenOpen(tl).Open, "primary directory: /z-primary")
+	tl.FreezeAll()
+	require.Contains(t, RenderTimelineFrozenOpen(tl).AIWorkSpaceContext, "primary directory: /z-primary")
+
+	// Changing only the order must still change the primary directory.
+	require.True(t, tl.ApplyAIWorkSpaceSnapshot(2, newAIWorkSpaceTestSnapshot(7, "workspace", "/a-other", "/z-primary")))
+	require.Contains(t, RenderTimelineFrozenOpen(tl).Open, "primary directory: /a-other")
+	tl.FreezeAll()
+	raw, err := MarshalTimeline(tl)
+	require.NoError(t, err)
+	restored, err := UnmarshalTimeline(raw)
+	require.NoError(t, err)
+	require.Equal(t, []string{"/a-other", "/z-primary"}, restored.CurrentAIWorkSpaceSnapshot().Directories)
+	require.Contains(t, RenderTimelineFrozenOpen(restored).AIWorkSpaceContext, "primary directory: /a-other")
+}
+
+func TestAIWorkSpaceTimelineEmptyDirectoriesRemainBound(t *testing.T) {
+	tl := NewTimeline(nil, nil)
+	empty := newAIWorkSpaceTestSnapshot(7, "empty-workspace")
+	require.NotNil(t, empty)
+	require.True(t, tl.ApplyAIWorkSpaceSnapshot(1, empty))
+	require.NotContains(t, RenderTimelineFrozenOpen(tl).Open, "[INVALID]")
+	require.Contains(t, RenderTimelineFrozenOpen(tl).Open, "Use the AI Artifacts dir from Environment")
+	require.True(t, tl.ApplyAIWorkSpaceSnapshot(2, newAIWorkSpaceTestSnapshot(7, "empty-workspace", "/retired-root")))
+	tl.FreezeAll()
+	require.True(t, tl.ApplyAIWorkSpaceSnapshot(3, empty))
+	require.NotNil(t, tl.CurrentAIWorkSpaceSnapshot(), "empty directories must not unbind the session")
+	require.Empty(t, tl.CurrentAIWorkSpaceSnapshot().Directories)
+	require.Contains(t, RenderTimelineFrozenOpen(tl).Open, "primary directory: none")
+	tl.FreezeAll()
+	raw, err := MarshalTimeline(tl)
+	require.NoError(t, err)
+	restored, err := UnmarshalTimeline(raw)
+	require.NoError(t, err)
+	require.Equal(t, empty, restored.CurrentAIWorkSpaceSnapshot())
+	context := RenderTimelineFrozenOpen(restored).AIWorkSpaceContext
+	require.Contains(t, context, "empty-workspace")
+	require.Contains(t, context, "directories: []")
+	require.Contains(t, context, "Use the AI Artifacts dir from Environment")
+	require.NotContains(t, context, "/retired-root")
+	snapshot, err := restored.captureCompressionSnapshot()
+	require.NoError(t, err)
+	require.Contains(t, snapshot.ExactText, "directories: []")
+	require.NotContains(t, snapshot.ExactText, "/retired-root")
+	require.True(t, restored.ApplyAIWorkSpaceSnapshot(4, newAIWorkSpaceTestSnapshot(7, "empty-workspace", "/new-root")))
+	require.Equal(t, []string{"/new-root"}, restored.CurrentAIWorkSpaceSnapshot().Directories)
 }
 
 func TestAIWorkSpaceTimelineRenameAndIdentityIsImmutable(t *testing.T) {
@@ -135,8 +188,11 @@ func TestHighStaticContainsAIWorkspaceReadWritePolicy(t *testing.T) {
 		require.Contains(t, text, "工作区边界")
 		require.Contains(t, text, "默认的读取和写入目的地")
 		require.Contains(t, text, "primary directory")
-		require.Contains(t, text, "产物垃圾桶")
+		require.Contains(t, text, "AI Artifacts dir 保存工具输出")
 		require.Contains(t, text, "workspace_delta")
+		require.Contains(t, text, "不会自动切换工具进程的 cwd")
+		require.Contains(t, text, "相对路径转换为绝对路径")
+		require.Contains(t, text, "不删除磁盘文件或撤销访问权限")
 		require.NotContains(t, text, strings.Repeat("x", 32), "high-static must not embed workspace-specific data")
 	}
 }
@@ -164,7 +220,7 @@ func TestAIWorkSpaceFlowsThroughSharedPromptMaterials(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, highStatic, "默认的读取和写入目的地")
 	require.Contains(t, highStatic, "primary directory")
-	require.Contains(t, highStatic, "产物垃圾桶")
+	require.Contains(t, highStatic, "AI Artifacts dir 保存工具输出")
 	require.NotContains(t, highStatic, "prompt-workspace")
 	require.NotContains(t, highStatic, "/prompt/a")
 }

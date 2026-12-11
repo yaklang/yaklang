@@ -100,6 +100,41 @@ func TestGRPCMUSTPASS_AIWorkSpace_BaseCRUD(t *testing.T) {
 	}
 }
 
+func TestGRPCMUSTPASS_AIWorkSpaceOrderedDirectories(t *testing.T) {
+	client, err := NewLocalClientWithTempDatabase(t)
+	require.NoError(t, err)
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	primary, secondary := t.TempDir(), t.TempDir()
+	name := "ordered-" + uuid.NewString()
+	created, err := client.CreateAIWorkSpace(ctx, &ypb.AIWorkSpace{Name: name})
+	require.NoError(t, err)
+	require.Empty(t, queryAIWorkSpaceByID(t, ctx, client, created.GetCreateID()).GetDirectories())
+	for _, directories := range [][]string{
+		{primary, secondary, primary}, // first occurrence wins
+		{secondary, primary},          // promote to primary by reordering
+		{primary},                     // removing primary promotes the next
+		{},                            // clear without deleting the workspace
+		{secondary},                   // repopulate the same workspace
+	} {
+		_, err = client.UpdateAIWorkSpace(ctx, &ypb.AIWorkSpace{Id: created.GetCreateID(), Name: name, Directories: directories})
+		require.NoError(t, err)
+		workspace := queryAIWorkSpaceByID(t, ctx, client, created.GetCreateID())
+		expected := directories
+		if len(expected) == 3 {
+			expected = expected[:2]
+		}
+		if len(expected) == 0 {
+			require.Empty(t, workspace.GetDirectories())
+		} else {
+			require.Equal(t, expected, workspace.GetDirectories())
+		}
+	}
+	for _, directory := range []string{primary, secondary} {
+		require.DirExists(t, directory, "removing directory references must not remove disk content")
+	}
+}
+
 func createAIWorkSpaceForDeleteTest(t *testing.T, client ypb.YakClient, ctx context.Context, name string) int64 {
 	t.Helper()
 	resp, err := client.CreateAIWorkSpace(ctx, &ypb.AIWorkSpace{
@@ -180,27 +215,22 @@ func TestGRPCMUSTPASS_AIWorkSpace_DeleteKeepsSessions(t *testing.T) {
 
 	_, sessions, err := yakit.QueryAISessionMetaPaging(projectDB, &ypb.AISessionFilter{SessionID: []string{sessionID}}, nil)
 	require.NoError(t, err)
-	require.Len(t, sessions, 1, "KeepAISessions must leave bound sessions untouched")
+	require.Len(t, sessions, 1, "KeepAISessions must preserve sessions")
+	require.Zero(t, sessions[0].WorkSpaceID)
 }
 
-func TestGRPCMUSTPASS_AIWorkSpace_DeleteRejectsDefault(t *testing.T) {
-	client, server, err := NewLocalClientAndServerWithTempDatabase(t)
+func TestGRPCMUSTPASS_AIWorkSpace_DefaultNameIsOrdinary(t *testing.T) {
+	client, _, err := NewLocalClientAndServerWithTempDatabase(t)
 	require.NoError(t, err)
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 
-	defaultWorkspace, err := yakit.EnsureDefaultAIWorkSpace(server.GetProfileDatabase())
-	require.NoError(t, err)
-
+	id := createAIWorkSpaceForDeleteTest(t, client, ctx, "default")
 	_, err = client.DeleteAIWorkSpace(ctx, &ypb.DeleteAIWorkSpaceRequest{
-		Filter: &ypb.AIWorkSpaceFilter{Id: []int64{int64(defaultWorkspace.ID)}},
-	})
-	require.Error(t, err)
-	require.Contains(t, err.Error(), "default")
-
-	stillThere, err := client.QueryAIWorkSpace(ctx, &ypb.QueryAIWorkSpaceRequest{
-		Filter: &ypb.AIWorkSpaceFilter{Id: []int64{int64(defaultWorkspace.ID)}},
+		Filter: &ypb.AIWorkSpaceFilter{Id: []int64{id}},
 	})
 	require.NoError(t, err)
-	require.Len(t, stillThere.GetData(), 1, "default workspace must survive a rejected delete")
+	remaining, err := client.QueryAIWorkSpace(ctx, &ypb.QueryAIWorkSpaceRequest{})
+	require.NoError(t, err)
+	require.Empty(t, remaining.Data)
 }

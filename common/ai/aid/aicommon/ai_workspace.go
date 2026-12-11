@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync/atomic"
 
 	"github.com/yaklang/gorm"
 	"github.com/yaklang/yaklang/common/consts"
@@ -12,9 +13,8 @@ import (
 	"github.com/yaklang/yaklang/common/yakgrpc/yakit"
 )
 
-// WithAIWorkSpaceID binds a session config to an AI workspace. The identity is
-// immutable for the life of the session; only the workspace directory set may
-// change through Timeline deltas.
+// WithAIWorkSpaceID initializes the session workspace binding. Runtime changes
+// must use ManageAIWorkSpace so the durable binding and Timeline stay in sync.
 func WithAIWorkSpaceID(id int64) ConfigOption {
 	return func(c *Config) error {
 		if c == nil {
@@ -23,9 +23,16 @@ func WithAIWorkSpaceID(id int64) ConfigOption {
 		if id < 0 {
 			id = 0
 		}
-		c.AIWorkSpaceID = id
+		atomic.StoreInt64(&c.AIWorkSpaceID, id)
 		return nil
 	}
+}
+
+func (c *Config) GetAIWorkSpaceID() int64 {
+	if c == nil {
+		return 0
+	}
+	return atomic.LoadInt64(&c.AIWorkSpaceID)
 }
 
 // WithAIWorkSpaceMonitorDB injects the profile database used by the workspace
@@ -41,9 +48,20 @@ func WithAIWorkSpaceMonitorDB(db func() *gorm.DB) ConfigOption {
 	}
 }
 
+// WithAIWorkSpaceSessionDB supplies the project database owning the session's
+// durable workspace binding. Embedded runtimes may use a non-global database.
+func WithAIWorkSpaceSessionDB(db func() *gorm.DB) ConfigOption {
+	return func(c *Config) error {
+		if c != nil {
+			c.aiWorkSpaceSessionDB = db
+		}
+		return nil
+	}
+}
+
 // StartAIWorkSpaceMonitor attaches a GORM-hook-backed monitor to this config.
 // It loads the current workspace once, then reloads it when the profile DB
-// reports a committed AI workspace write. Starting twice is a no-op. All
+// reports an AI workspace write. Starting twice is a no-op. All
 // Timeline mutations still flow through the same structured workspace delta
 // path as the initial bind.
 func (c *Config) StartAIWorkSpaceMonitor() bool {
@@ -54,23 +72,11 @@ func (c *Config) StartAIWorkSpaceMonitor() bool {
 	if dbProvider == nil {
 		dbProvider = consts.GetGormProfileDatabase
 	}
-	if c.AIWorkSpaceID <= 0 {
-		// Sessions with a durable identity or an explicitly injected profile DB
-		// receive the default workspace. Pure ephemeral helper runtimes without
-		// either do not create profile-DB rows.
-		if strings.TrimSpace(c.PersistentSessionId) == "" && c.aiWorkSpaceMonitorDB == nil {
-			return false
-		}
-		c.AIWorkSpaceID = yakit.ResolveAISessionWorkSpaceID(c.GetDB(), dbProvider(), c.PersistentSessionId, 0)
-		if c.AIWorkSpaceID <= 0 {
-			return false
-		}
-		if db, sessionID := c.GetDB(), strings.TrimSpace(c.PersistentSessionId); db != nil && sessionID != "" {
-			if err := yakit.BindAISessionWorkSpace(db, sessionID, c.AIWorkSpaceID); err != nil {
-				log.Warnf("persist AI session workspace binding failed: %v", err)
-			}
-		}
+	if c.GetAIWorkSpaceID() <= 0 && strings.TrimSpace(c.PersistentSessionId) == "" && c.aiWorkSpaceMonitorDB == nil {
+		return false
 	}
+	// Persistent unbound sessions must keep watching so explicit creation can
+	// attach a workspace later. Starting a monitor never creates or binds one.
 	c.aiWorkSpaceMonitorMu.Lock()
 	if c.aiWorkSpaceMonitorCancel != nil {
 		c.aiWorkSpaceMonitorMu.Unlock()
@@ -129,22 +135,32 @@ func (c *Config) StopAIWorkSpaceMonitor() {
 }
 
 func (c *Config) refreshAIWorkSpaceFromDB(dbProvider func() *gorm.DB) {
-	if c == nil || c.Timeline == nil || c.AIWorkSpaceID <= 0 || dbProvider == nil {
+	if c == nil || c.Timeline == nil || dbProvider == nil {
+		return
+	}
+	c.aiWorkSpaceStateMu.Lock()
+	defer c.aiWorkSpaceStateMu.Unlock()
+	if err := c.syncAIWorkSpaceBinding(); err != nil {
+		log.Debugf("sync AI workspace binding failed: %v", err)
+		return
+	}
+	workspaceID := c.GetAIWorkSpaceID()
+	if workspaceID <= 0 {
 		return
 	}
 	db := dbProvider()
 	if db == nil {
 		return
 	}
-	workspace, err := yakit.GetAIWorkSpaceByID(db, c.AIWorkSpaceID)
+	workspace, err := yakit.GetAIWorkSpaceByID(db, workspaceID)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			if c.Timeline.ClearAIWorkSpace(c.AcquireId(), c.AIWorkSpaceID) {
+			if c.Timeline.ClearAIWorkSpace(c.AcquireId(), workspaceID) {
 				c.saveAIWorkSpaceTimeline()
 			}
 			return
 		}
-		log.Debugf("AI workspace monitor load %d failed: %v", c.AIWorkSpaceID, err)
+		log.Debugf("AI workspace monitor load %d failed: %v", workspaceID, err)
 		return
 	}
 	snapshot := &AIWorkSpaceSnapshot{

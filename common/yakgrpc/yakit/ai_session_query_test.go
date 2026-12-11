@@ -11,6 +11,39 @@ import (
 	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
 )
 
+func TestAISessionUnboundWorkspaceFilters(t *testing.T) {
+	db := newAIWorkSpaceTestDB(t)
+	require.NoError(t, db.AutoMigrate(&schema.AISession{}).Error)
+	for _, session := range []*schema.AISession{
+		{SessionID: "zero", Source: "cli"},
+		{SessionID: "null", Source: "ide"},
+		{SessionID: "bound", Source: "cli", WorkSpaceID: 7},
+	} {
+		require.NoError(t, db.Create(session).Error)
+	}
+	require.NoError(t, db.Model(&schema.AISession{}).Where("session_id = ?", "null").UpdateColumn("work_space_id", nil).Error)
+	query := func(filter *ypb.AISessionFilter) []string {
+		var ids []string
+		require.NoError(t, FilterAISessionMeta(db, filter).Pluck("session_id", &ids).Error)
+		return ids
+	}
+	require.ElementsMatch(t, []string{"zero", "null", "bound"}, query(nil))
+	require.ElementsMatch(t, []string{"zero", "null"}, query(&ypb.AISessionFilter{OnlyUnboundWorkspace: true}))
+	require.Equal(t, []string{"zero"}, query(&ypb.AISessionFilter{OnlyUnboundWorkspace: true, Source: []string{"cli"}}))
+	require.Empty(t, query(&ypb.AISessionFilter{OnlyUnboundWorkspace: true, WorkSpaceId: []int64{7}}))
+	ids, err := QueryAISessionIDsForDelete(db, &ypb.DeleteAISessionFilter{OnlyUnboundWorkspace: true}, false)
+	require.NoError(t, err)
+	require.ElementsMatch(t, []string{"zero", "null"}, ids)
+	ids, err = QueryAISessionIDsForDelete(db, &ypb.DeleteAISessionFilter{OnlyUnboundWorkspace: true, SessionID: []string{"null", "bound"}}, false)
+	require.NoError(t, err)
+	require.Equal(t, []string{"null"}, ids)
+	ids, err = QueryAISessionIDsForDelete(db, &ypb.DeleteAISessionFilter{OnlyUnboundWorkspace: true, WorkSpaceId: []int64{7}}, false)
+	require.NoError(t, err)
+	require.Empty(t, ids)
+	_, err = QueryAISessionIDsForDelete(db, &ypb.DeleteAISessionFilter{WorkSpaceId: []int64{0, -1}}, false)
+	require.ErrorContains(t, err, "at least one filter condition is required")
+}
+
 // TestApplyAISessionPlatformFilter verifies the platform filter narrows IM
 // sessions by the platform stored inside the im_source JSON column, and is
 // a no-op when no platforms are provided.

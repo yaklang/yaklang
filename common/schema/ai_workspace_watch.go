@@ -2,9 +2,8 @@ package schema
 
 import "sync"
 
-// AI workspace writes use model hooks, matching HTTPFlow/Risk/YakScript. The
-// hooks only wake process-local monitors; monitors reload the row so events
-// never carry authoritative workspace state.
+// AI workspace writes wake process-local monitors through model hooks. Monitors
+// reload the row, so events never carry authoritative workspace state.
 type aiWorkSpaceChangeHub struct {
 	mu        sync.Mutex
 	nextID    uint64
@@ -48,12 +47,19 @@ func (h *aiWorkSpaceChangeHub) publish() {
 	}
 }
 
-// SubscribeAIWorkSpaceChanges returns a coalescing wakeup channel for committed
-// or in-flight AI workspace writes. Callers must reload the workspace row.
+// SubscribeAIWorkSpaceChanges returns a coalescing wakeup channel for
+// AI workspace writes. Callers must reload the workspace row.
 func SubscribeAIWorkSpaceChanges() (<-chan struct{}, func()) {
 	return aiWorkSpaceChanges.subscribe()
 }
 
-func notifyAIWorkSpaceChanged() {
+// AIWorkSpaceBroadcastType invalidates the frontend workspace catalog and bindings.
+const AIWorkSpaceBroadcastType = "ai_workspace"
+
+// NotifyAIWorkSpaceChanged wakes readers; notifications are hints, never state.
+// CRUD entry points also call this after successful writes. Callers owning an
+// explicit transaction must notify after Commit, since model hooks run inside it.
+func NotifyAIWorkSpaceChanged() {
 	aiWorkSpaceChanges.publish()
+	broadcastData.Call(AIWorkSpaceBroadcastType, map[string]string{"action": "changed"})
 }

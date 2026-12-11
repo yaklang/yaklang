@@ -16,7 +16,9 @@ type AIWorkSpace struct {
 
 	Name string `json:"name" gorm:"unique_index;not null"`
 	// Directories is a JSON-encoded []string. Keeping it as text avoids an
-	// additional join table while the workspace is only an agent hint.
+	// additional join table while the workspace is only an agent hint. The first
+	// directory is primary; an empty list leaves sessions using their own workdir.
+	// Callers must preserve the order.
 	Directories string `json:"directories" gorm:"type:text;not null"`
 }
 
@@ -25,17 +27,17 @@ func (a *AIWorkSpace) TableName() string {
 }
 
 func (a *AIWorkSpace) AfterCreate(tx *gorm.DB) error {
-	notifyAIWorkSpaceChanged()
+	NotifyAIWorkSpaceChanged()
 	return nil
 }
 
 func (a *AIWorkSpace) AfterUpdate(tx *gorm.DB) error {
-	notifyAIWorkSpaceChanged()
+	NotifyAIWorkSpaceChanged()
 	return nil
 }
 
 func (a *AIWorkSpace) AfterDelete(tx *gorm.DB) error {
-	notifyAIWorkSpaceChanged()
+	NotifyAIWorkSpaceChanged()
 	return nil
 }
 
