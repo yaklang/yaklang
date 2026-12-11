@@ -185,3 +185,71 @@ func (e *ssaEmitter) resolveAlias(id int64) int64 {
 	}
 	return id
 }
+
+// planPureCopies aliases a value whose assignment is exactly another value's
+// name. Such a cast carries no conversion: the declared type already equals the
+// source type, so every use can read the source directly and the copy's
+// statement and declaration disappear.
+func (e *ssaEmitter) planPureCopies() {
+	for _, blockID := range e.fn.Blocks {
+		block, ok := e.fn.GetBasicBlockByID(blockID)
+		if !ok || block == nil {
+			continue
+		}
+		for _, id := range block.Insts {
+			if !e.named[id] || e.aliasIDs[id] != 0 || e.deadPhis[id] || e.loadResultIDs[id] {
+				// A load result is written by its memory effect; aliasing the
+				// name would leave the effect assigning an undeclared variable.
+				continue
+			}
+			cast, ok := ssa.ToTypeCast(e.instructionValue(id))
+			if !ok {
+				continue
+			}
+			inner, ok := e.fn.GetValueById(cast.Value)
+			if !ok || inner == nil {
+				continue
+			}
+			if _, isConstant := inner.(*ssa.ConstInst); isConstant {
+				// vX = 0 is not a copy of a value.
+				continue
+			}
+			// The rendered right side must be just the inner name, and the C
+			// types must match exactly; a width or signedness conversion would
+			// change every use if the name were substituted.
+			if !sameCType(e.valueType(id), e.exprCType(inner)) {
+				continue
+			}
+			if !sameCType(e.cType(e.instructionValue(id).GetType()), e.cType(inner.GetType())) {
+				continue
+			}
+			if !e.textNamesValue(inner) {
+				continue
+			}
+			anchor := e.resolveAlias(inner.GetId())
+			if anchor == id {
+				continue
+			}
+			e.aliasIDs[id] = anchor
+			e.named[id] = false
+		}
+	}
+}
+
+// textNamesValue reports that expression renders inner as a bare name.
+func (e *ssaEmitter) textNamesValue(inner ssa.Value) bool {
+	if inner == nil {
+		return false
+	}
+	id := inner.GetId()
+	if _, aliased := e.aliasIDs[id]; aliased {
+		return true
+	}
+	if e.named[id] {
+		return true
+	}
+	if _, bound := e.paramNames[id]; bound {
+		return true
+	}
+	return e.valueName(id) == "frame"
+}
