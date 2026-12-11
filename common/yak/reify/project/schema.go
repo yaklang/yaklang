@@ -219,7 +219,7 @@ CREATE TABLE IF NOT EXISTS lowir_calls (
 CREATE INDEX IF NOT EXISTS idx_lowir_calls_artifact ON lowir_calls(artifact_id, target);
 
 -- Optional rendered views (source today). This is the v1 extension point for
--- other derived text such as SSAIR; see docs/reify-binary-project-store.md.
+-- other derived text such as SSAIR; see common/yak/reify/docs/binary-project-store.md.
 CREATE TABLE IF NOT EXISTS derived_views (
     id               INTEGER PRIMARY KEY,
     function_id      INTEGER NOT NULL REFERENCES functions(id) ON DELETE CASCADE,
