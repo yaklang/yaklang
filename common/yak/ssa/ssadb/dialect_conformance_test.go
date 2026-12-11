@@ -181,21 +181,13 @@ func runSSAConformance(t *testing.T, db *gorm.DB, backend string) {
 		// patchIrSourceQuotedCode logs a warning instead of failing the open;
 		// assert the column type so the ALTER TABLE is actually covered.
 		require.Equal(t, "longtext", dataType)
-		// Source-derived strings above MySQL's 64 KiB TEXT limit must not
-		// abort instruction persistence. The migration widens every column
-		// that can hold a long constant, a type body or call metadata.
-		for _, column := range []struct{ table, name string }{
-			{TableIrCodes, "string"},
-			{TableIrCodes, "readable_name"},
-			{TableIrCodes, "extra_information"},
-			{TableIrConstPool, "string"},
-			{TableIrTypes, "string"},
-			{TableIrTypes, "extra_information"},
-		} {
-			columnType, ok := tableColumnType(db, column.table, column.name)
-			require.True(t, ok, "%s: tableColumnType could not find %s.%s", backend, column.table, column.name)
-			require.Equal(t, "longtext", columnType, "%s: %s.%s must hold source text larger than 64 KiB", backend, column.table, column.name)
-		}
+		// Every bounded TEXT column can overflow: the columns whose content
+		// grows with the program (serialized relations, extra_file, source
+		// copies) are not a fixed set. Assert none survive rather than
+		// checking a hand-maintained subset.
+		remaining, err := mysqlBoundedTextColumns(db, irLongTextTables)
+		require.NoError(t, err)
+		require.Empty(t, remaining, "%s: bounded TEXT columns must be widened to LONGTEXT: %v", backend, remaining)
 	}
 
 	if backend == "sqlite" || backend == "postgres" {
@@ -381,6 +373,37 @@ func runSSAConformance(t *testing.T, db *gorm.DB, backend string) {
 	require.NotNil(t, largeType)
 	require.Equal(t, largeText, largeType.String)
 	require.Equal(t, largeText, largeType.ExtraInformation)
+
+	// The bounded TEXT columns are not limited to source text: every serialized
+	// relation grows with the program. 20k int64 values are far more than
+	// 64 KiB of JSON and used to abort the flush on MySQL (Error 1406) for
+	// Apache OFBiz. Program metadata carries the file index the same way.
+	bigPointer := make(Int64Slice, 0, 20000)
+	for i := 0; i < 20000; i++ {
+		bigPointer = append(bigPointer, int64(i))
+	}
+	bigPairs := make(Int64Map, 0, 20000)
+	for i := 0; i < 20000; i++ {
+		bigPairs = append(bigPairs, item[int64]{int64(i), int64(i + 1)})
+	}
+	require.NoError(t, SaveIrCodeBatch(db, []*IrCode{{
+		ProgramName:       program,
+		CodeID:            4,
+		Opcode:            1,
+		Pointer:           bigPointer,
+		ObjectMemberPairs: bigPairs,
+	}}))
+	relationCode := nativeGetIrCodeItemById(db, program, 4)
+	require.NotNil(t, relationCode)
+	require.Len(t, relationCode.Pointer, len(bigPointer))
+	require.Len(t, relationCode.ObjectMemberPairs, len(bigPairs))
+
+	var metadataProgram IrProgram
+	require.NoError(t, db.Where("program_name = ?", program).First(&metadataProgram).Error)
+	metadataProgram.ExtraFile = StringMap{"big": strings.Repeat("z", 70*1024)}
+	require.NoError(t, db.Save(&metadataProgram).Error)
+	require.NoError(t, db.Where("program_name = ?", program).First(&metadataProgram).Error)
+	require.Len(t, metadataProgram.ExtraFile["big"], 70*1024)
 
 	// Name pool: reserveNamePoolID issues the quoted MAX(name_id) query.
 	cache := NewNameCache(program, true)

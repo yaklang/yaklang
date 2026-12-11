@@ -3,6 +3,7 @@ package ssadb
 import (
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -61,6 +62,11 @@ func init() {
 		Write:   writeIRSchemaVersion,
 	})
 	schema.RegisterDatabasePatchChecked(schema.KEY_SCHEMA_SSA_DATABASE, ensureMySQLLongTextColumns)
+	// Memory facts are derived from the IR and written again by every compile.
+	// Stores written by the previous engine can hold rows the old write path
+	// inserted more than once; collapse them before the required unique key is
+	// installed, or every such store fails to open.
+	schema.RegisterDatabasePatchChecked(schema.KEY_SCHEMA_SSA_DATABASE, dedupeIRMemFacts)
 	// A table without its upsert conflict target cannot accept writes at all,
 	// so a missing key is reported through ErrRequiredSchemaPatch and the open
 	// fails instead of leaving a database that breaks late in a compile.
@@ -71,81 +77,173 @@ func init() {
 	EnsureDBOpCallbacks(nil)
 }
 
-// irLongTextColumns are the MySQL columns that hold compiler-rendered text.
+// irLongTextTables are the MySQL tables that hold compiler-rendered content.
 // GORM turns a `type:text` tag into MySQL TEXT (65,535 bytes, dialect_mysql.go
 // DataTypeOf), and MySQL in strict mode rejects a longer value with
-// `Error 1406 (22001): Data too long for column 'string' at row N`. One
-// rejected row aborts the whole instruction flush, so each entry errs on the
-// side of LONGTEXT; a short value still fits in the row and stays inline.
-// Each entry names the writer that can put a long value into the column.
-var irLongTextColumns = []struct{ table, column, source string }{
-	// Source-derived strings: a minified file or a vendored bundle.
-	{TableIrSources, "quoted_code", "copy of the source text"},
-	// Legacy inline const text. New rows cap the inline copy at
-	// IrCodeInlineConstStringLimit (512 B, code.go) and intern the full text
-	// into ir_const_pool_v1, but rows written by older binaries carry the whole
-	// literal here.
-	{TableIrCodes, "string", "legacy inline const text"},
-	// Rendered disassembly. The codec no longer writes it
-	// (database_cache_instruction_codec.go keeps the assignment commented out),
-	// but legacy rows carry it and native reads still load it.
-	{TableIrCodes, "readable_name", "legacy rendered disassembly"},
-	// Per-instruction JSON: function free values, side-effect names and
-	// member-call metadata (database_marshal.go marshalExtraInformation).
-	{TableIrCodes, "extra_information", "per-instruction JSON"},
-	// A constant's full text, interned without a length cap
-	// (const_table.go InternIrConst). A source literal or an embedded resource
-	// can exceed 64 KiB; the dialect conformance test writes one.
-	{TableIrConstPool, "string", "const text"},
-	// Rendered type text (type_persistence_snapshot.go sets it from typ.String(),
-	// which expands parameter and member types).
-	{TableIrTypes, "string", "rendered type text"},
-	// Type metadata JSON: name, kind, parents, interfaces, container.
-	{TableIrTypes, "extra_information", "type metadata JSON"},
+// `Error 1406 (22001): Data too long for column ...`; one rejected row aborts
+// the whole instruction flush.
+//
+// A hand-maintained column list kept missing writers: compiling Apache OFBiz
+// (19,743 files) overflowed ir_programs.extra_file, ir_codes.pointer and
+// ir_codes.object_member_pairs, none of which the original seven-column list
+// covered. Every text column in these tables can grow with the program
+// (serialized []int64 relations, JSON metadata, source copies), so the patch
+// widens all of them instead of tracking individual writers.
+var irLongTextTables = []string{
+	TableIrPrograms,
+	TableIrSources,
+	TableIrCodes,
+	TableIrConsts,
+	TableIrConstPool,
+	TableIrTypes,
+	TableIrOffsets,
+	TableIrIndices,
+	TableIrNamePool,
+	TableIrMemObjects,
+	TableIrMemOps,
+	TableIrAliasEdges,
+	TableAuditResults,
+	TableAuditNodes,
+	TableAuditEdges,
 }
 
-// ensureMySQLLongTextColumns widens every irLongTextColumns entry to LONGTEXT
-// with one catalog read, so a store that needs the patch pays one
-// information_schema query instead of one per column. SQLite and PostgreSQL
-// TEXT are unbounded, so this is MySQL-only. The failure is reported, not
-// fatal: the store still reads and writes short values, and the schema version
-// stays unmarked so the next open retries the widening.
+// boundedMySQLTextTypes are MySQL's text types smaller than LONGTEXT: TEXT is
+// 65,535 bytes, and tinytext/mediumtext are bounded as well.
+var boundedMySQLTextTypes = []string{"text", "tinytext", "mediumtext"}
+
+// mysqlBoundedTextColumns returns the (table, column) pairs in tables whose
+// type is one of MySQL's bounded text types. One catalog read covers every
+// table, so an upgraded store pays a single query instead of one per column.
+func mysqlBoundedTextColumns(db *gorm.DB, tables []string) ([][2]string, error) {
+	tablePlaceholders := strings.TrimSuffix(strings.Repeat("?, ", len(tables)), ", ")
+	typePlaceholders := strings.TrimSuffix(strings.Repeat("?, ", len(boundedMySQLTextTypes)), ", ")
+	args := make([]any, 0, len(tables)+len(boundedMySQLTextTypes))
+	for _, table := range tables {
+		args = append(args, table)
+	}
+	for _, dataType := range boundedMySQLTextTypes {
+		args = append(args, dataType)
+	}
+	rows, err := nativeQueryContextDB(db, nil,
+		`SELECT TABLE_NAME, COLUMN_NAME FROM information_schema.COLUMNS
+		 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN (`+tablePlaceholders+`)
+		 AND DATA_TYPE IN (`+typePlaceholders+`)`, args...)
+	if err != nil {
+		return nil, fmt.Errorf("read column types before widening to LONGTEXT: %w", err)
+	}
+	defer rows.Close()
+	var columns [][2]string
+	for rows.Next() {
+		var table, column string
+		if err := rows.Scan(&table, &column); err != nil {
+			return nil, fmt.Errorf("read column types before widening to LONGTEXT: %w", err)
+		}
+		columns = append(columns, [2]string{table, column})
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("read column types before widening to LONGTEXT: %w", err)
+	}
+	return columns, nil
+}
+
+// ensureMySQLLongTextColumns widens every bounded text column in
+// irLongTextTables to LONGTEXT. SQLite and PostgreSQL TEXT are unbounded, so
+// this is MySQL-only. The failure is reported, not fatal: the store still reads
+// and writes short values, and the schema version stays unmarked so the next
+// open retries the widening.
 func ensureMySQLLongTextColumns(db *gorm.DB) error {
 	if dialectOf(db) != sqlDialectMySQL {
 		return nil
 	}
-	rows, err := nativeQueryContextDB(db, nil,
-		`SELECT TABLE_NAME, COLUMN_NAME, DATA_TYPE FROM information_schema.COLUMNS
-		 WHERE TABLE_SCHEMA = DATABASE() AND TABLE_NAME IN (?, ?, ?, ?)`,
-		TableIrSources, TableIrCodes, TableIrConstPool, TableIrTypes)
+	columns, err := mysqlBoundedTextColumns(db, irLongTextTables)
 	if err != nil {
-		return fmt.Errorf("read column types before widening to LONGTEXT: %w", err)
+		return err
 	}
-	defer rows.Close()
-	present := map[string]string{}
-	for rows.Next() {
-		var table, column, dataType string
-		if err := rows.Scan(&table, &column, &dataType); err != nil {
-			return fmt.Errorf("read column types before widening to LONGTEXT: %w", err)
+	// Group the columns by table and widen them in one ALTER. MySQL copies the
+	// table for a TEXT -> LONGTEXT change, so one statement per column would
+	// rebuild ir_codes once per relation column; an OFBiz-sized store
+	// (4 GB ir_codes) would pay ~20 full rebuilds during a single upgrade.
+	byTable := map[string][]string{}
+	tables := make([]string, 0, len(columns))
+	for _, column := range columns {
+		if _, ok := byTable[column[0]]; !ok {
+			tables = append(tables, column[0])
 		}
-		present[strings.ToLower(table+"."+column)] = strings.ToLower(dataType)
+		byTable[column[0]] = append(byTable[column[0]], column[1])
 	}
-	if err := rows.Err(); err != nil {
-		return fmt.Errorf("read column types before widening to LONGTEXT: %w", err)
+	sort.Strings(tables)
+	var failures []error
+	for _, table := range tables {
+		names := byTable[table]
+		sort.Strings(names)
+		clauses := make([]string, 0, len(names))
+		for _, name := range names {
+			clauses = append(clauses, "MODIFY COLUMN "+QuoteIdent(db, name)+" LONGTEXT")
+		}
+		ddl := "ALTER TABLE " + QuoteIdent(db, table) + " " + strings.Join(clauses, ", ")
+		if err := nativeExec(db, ddl); err != nil {
+			failures = append(failures, fmt.Errorf("widen %s text columns to LONGTEXT: %w", table, err))
+			continue
+		}
+		log.Infof("MySQL: %s text columns changed to LONGTEXT: %s", table, strings.Join(names, ", "))
+	}
+	return errors.Join(failures...)
+}
+
+// irMemFactUniqueKeys names the derived memory-fact tables and the key their
+// required unique index enforces. Every row is a compiler fact, so a key means
+// the same fact; duplicates are an artifact of the legacy append-only write
+// path, not user data.
+var irMemFactUniqueKeys = []struct {
+	table string
+	keys  []string
+}{
+	{TableIrMemObjects, []string{"program_name", "object_id"}},
+	{TableIrMemOps, []string{"program_name", "site_id", "op_kind", "arg_ordinal"}},
+	{TableIrAliasEdges, []string{"program_name", "dst_id", "src_id", "edge_kind", "const_offset"}},
+}
+
+// dedupeIRMemFacts collapses duplicate rows in the derived memory-fact tables.
+//
+// Before the upsert path existed the engine inserted mem facts without a
+// conflict target, so a store written by main can hold the same
+// (program_name, object_id) more than once: compiling the 8 MB xxl-job project
+// with main produces 2,098 object rows for 1,986 distinct keys. The PR makes
+// these keys required, and a required key that cannot be built refuses the open;
+// without this step every such store is unopenable after the upgrade.
+//
+// The rows are derived: the next compile rewrites them through the upsert
+// path, and MemFactsSchemaVersion already makes readers treat a program without
+// the current fact version as uncovered. The IR tables (ir_types_v2,
+// ir_offsets_v2) keep the stricter rule and are never deduplicated here.
+func dedupeIRMemFacts(db *gorm.DB) error {
+	if db == nil || db.Dialect() == nil {
+		return nil
 	}
 	var failures []error
-	for _, item := range irLongTextColumns {
-		current, ok := present[strings.ToLower(item.table+"."+item.column)]
-		if !ok || current == "longtext" {
+	for _, target := range irMemFactUniqueKeys {
+		if !db.HasTable(target.table) {
 			continue
 		}
-		ddl := "ALTER TABLE " + QuoteIdent(db, item.table) +
-			" MODIFY COLUMN " + QuoteIdent(db, item.column) + " LONGTEXT"
-		if err := nativeExec(db, ddl); err != nil {
-			failures = append(failures, fmt.Errorf("widen %s.%s to LONGTEXT: %w", item.table, item.column, err))
+		groupBy := make([]string, 0, len(target.keys))
+		for _, key := range target.keys {
+			groupBy = append(groupBy, QuoteIdent(db, key))
+		}
+		// The derived table wraps the aggregate because MySQL refuses to delete
+		// from a table the subquery reads; SQLite and PostgreSQL accept it too.
+		query := "DELETE FROM " + QuoteIdent(db, target.table) +
+			" WHERE " + QuoteIdent(db, "id") + " NOT IN (" +
+			"SELECT keep_id FROM (SELECT MAX(" + QuoteIdent(db, "id") + ") AS keep_id" +
+			" FROM " + QuoteIdent(db, target.table) +
+			" GROUP BY " + strings.Join(groupBy, ", ") + ") AS keepers)"
+		result := db.Exec(query)
+		if result.Error != nil {
+			failures = append(failures, fmt.Errorf("collapse duplicate %s rows: %w", target.table, result.Error))
 			continue
 		}
-		log.Infof("MySQL: %s.%s column type changed to LONGTEXT (%s)", item.table, item.column, item.source)
+		if result.RowsAffected > 0 {
+			log.Infof("SSA database: collapsed %d duplicate rows in %s before installing its unique key", result.RowsAffected, target.table)
+		}
 	}
 	return errors.Join(failures...)
 }
