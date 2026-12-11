@@ -50,7 +50,7 @@ yakit.Info("[write_file] start writing file: %s", filename)
 
 // 检查文件是否已存在
 if file.IsExisted(filename) && !overwrite {
-    yakit.Info("[write_file] file already exists and force=false: %s", filename)
+    yakit.Error("[write_file] file already exists and force=false: %s (pass force=true to overwrite or use modify_file for partial edits)", filename)
     return
 }
 
@@ -61,7 +61,7 @@ if dir != "" && !file.IsExisted(dir) {
     yakit.Info("[write_file] parent directory does not exist, creating: %s", dir)
     err := file.MkdirAll(dir)
     if err != nil {
-        yakit.Info("[write_file] failed to create parent directory: %s, reason: %v", dir, err)
+        yakit.Error("[write_file] failed to create parent directory: %s, reason: %v", dir, err)
         return
     }
     createdDir = true
@@ -91,12 +91,12 @@ if file.IsExisted(filename) {
 // 写入文件内容
 err := file.Save(filename, content)
 if err != nil {
-    yakit.Info("[write_file] failed to write file: %s, reason: %v", filename, err)
+    yakit.Error("[write_file] failed to write file: %s, reason: %v", filename, err)
     if createdDir {
         yakit.Info("[write_file] attempting rollback by removing created directory: %s", dir)
         rollbackErr := file.Remove(dir)
         if rollbackErr != nil {
-            yakit.Info("[write_file] rollback failed, could not remove directory: %s, reason: %v", dir, rollbackErr)
+            yakit.Error("[write_file] rollback failed, could not remove directory: %s, reason: %v", dir, rollbackErr)
         } else {
             yakit.Info("[write_file] rollback success, removed directory: %s", dir)
         }

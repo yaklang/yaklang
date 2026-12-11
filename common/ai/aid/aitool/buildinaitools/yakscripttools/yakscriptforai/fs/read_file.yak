@@ -144,7 +144,7 @@ lineSize := cli.Int("line-size", cli.setRequired(false), cli.setHelp("the max co
 cli.check()
 
 if !file.IsExisted(t) {
-    yakit.Warn("%v is not existed. Pass an absolute path such as /abs/path/to/file instead of test.txt or ./test.txt. Use find_file or grep to locate the correct path before calling read_file.", t)
+    yakit.Error("%v is not existed. Pass an absolute path such as /abs/path/to/file instead of test.txt or ./test.txt. Use find_file or grep to locate the correct path before calling read_file.", t)
     return
 }
 

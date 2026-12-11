@@ -48,9 +48,9 @@ limit = cli.Int("limit", cli.setRequired(true), cli.setDefault(100), cli.setHelp
 offset = cli.Int("offset", cli.setRequired(true), cli.setDefault(0), cli.setHelp("if the zip if too large(have many files), change offset and chunk to view partially"))
 cli.check()
 
-if limit < 0 {
-    limit = 100
-    yakit.Info("limit cannot be zero, auto set to 100")
+if limit <= 0 {
+    yakit.Error("invalid limit %v: must be > 0", limit)
+    return
 }
 
 if offset < 0 {
@@ -66,7 +66,11 @@ err = zip.Recursive(zipfile, (isDir, name, info) => {
 
     m.Lock()
     defer m.Unlock()
-    defer recover()
+    defer func {
+        if r := recover(); r != nil {
+            yakit.Error("ZIP entry error (%v): %v", name, r)
+        }
+    }
     count++
     if count < offset {
         return

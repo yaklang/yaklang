@@ -1,0 +1,944 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>AI 工具错误反馈与检查基线实施方案</title>
+  <style>
+    :root {
+      --bg: #f8fafc;
+      --surface: #ffffff;
+      --surface-soft: #f1f5f9;
+      --border: #e2e8f0;
+      --text: #0f172a;
+      --text-muted: #475569;
+      --text-subtle: #64748b;
+      --accent: #2563eb;
+      --accent-soft: #eff6ff;
+      --danger: #dc2626;
+      --danger-soft: #fef2f2;
+      --danger-border: #fecaca;
+      --warn: #d97706;
+      --warn-soft: #fffbeb;
+      --warn-border: #fde68a;
+      --ok: #059669;
+      --ok-soft: #ecfdf5;
+      --ok-border: #a7f3d0;
+      --purple: #7c3aed;
+      --purple-soft: #f5f3ff;
+      --code-bg: #0f172a;
+      --code-text: #e2e8f0;
+      --radius: 12px;
+      --shadow: 0 1px 3px rgba(15, 23, 42, 0.06), 0 4px 14px rgba(15, 23, 42, 0.04);
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      font-family: -apple-system, BlinkMacSystemFont, "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", "Segoe UI", Roboto, sans-serif;
+      background: var(--bg);
+      color: var(--text);
+      line-height: 1.68;
+      font-size: 15px;
+    }
+
+    .topbar {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      background: rgba(255, 255, 255, 0.9);
+      backdrop-filter: blur(10px);
+      border-bottom: 1px solid var(--border);
+    }
+    .topbar-inner {
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 12px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+    .brand {
+      font-weight: 700;
+      font-size: 14px;
+      color: var(--text);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .brand-dot {
+      width: 10px;
+      height: 10px;
+      border-radius: 50%;
+      background: linear-gradient(135deg, #2563eb, #059669);
+    }
+    .nav {
+      display: flex;
+      gap: 16px;
+      flex-wrap: wrap;
+    }
+    .nav a {
+      text-decoration: none;
+      color: var(--text-muted);
+      font-size: 13px;
+      font-weight: 500;
+      padding: 4px 8px;
+      border-radius: 6px;
+      transition: background 0.15s, color 0.15s;
+    }
+    .nav a:hover {
+      background: var(--surface-soft);
+      color: var(--accent);
+    }
+
+    .container {
+      max-width: 1120px;
+      margin: 0 auto;
+      padding: 32px 24px 80px;
+    }
+
+    .hero {
+      background: linear-gradient(135deg, #0f172a 0%, #1e293b 65%, #1e3a8a 100%);
+      color: #f8fafc;
+      border-radius: 16px;
+      padding: 36px 40px;
+      box-shadow: 0 10px 30px rgba(15, 23, 42, 0.14);
+      margin-bottom: 28px;
+    }
+    .hero-badge {
+      display: inline-block;
+      font-size: 12px;
+      font-weight: 600;
+      letter-spacing: 0.04em;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: rgba(59, 130, 246, 0.25);
+      border: 1px solid rgba(147, 197, 253, 0.35);
+      color: #bfdbfe;
+      margin-bottom: 14px;
+    }
+    .hero h1 {
+      margin: 0 0 10px;
+      font-size: 28px;
+      line-height: 1.25;
+      letter-spacing: -0.01em;
+    }
+    .hero p {
+      margin: 0;
+      color: #cbd5e1;
+      max-width: 820px;
+      font-size: 15px;
+    }
+
+    .kpi-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 14px;
+      margin-top: 24px;
+    }
+    .kpi {
+      background: rgba(255, 255, 255, 0.07);
+      border: 1px solid rgba(255, 255, 255, 0.12);
+      border-radius: 10px;
+      padding: 14px 16px;
+    }
+    .kpi-val {
+      font-size: 22px;
+      font-weight: 700;
+      color: #ffffff;
+      line-height: 1.2;
+    }
+    .kpi-label {
+      margin-top: 4px;
+      font-size: 12px;
+      color: #cbd5e1;
+    }
+
+    section {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      padding: 28px 32px;
+      margin-bottom: 24px;
+      box-shadow: var(--shadow);
+    }
+    .section-kicker {
+      font-size: 12px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.06em;
+      color: var(--accent);
+      margin-bottom: 6px;
+    }
+    h2 {
+      margin: 0 0 14px;
+      font-size: 21px;
+      line-height: 1.3;
+      color: var(--text);
+    }
+    h3 {
+      margin: 22px 0 10px;
+      font-size: 16px;
+      color: var(--text);
+    }
+    p { margin: 0 0 12px; color: var(--text-muted); }
+
+    .svg-card {
+      background: #fcfdff;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 16px;
+      margin: 18px 0;
+      overflow-x: auto;
+    }
+    .svg-card svg {
+      display: block;
+      margin: 0 auto;
+      max-width: 100%;
+      height: auto;
+    }
+    .svg-caption {
+      text-align: center;
+      font-size: 12.5px;
+      color: var(--text-subtle);
+      margin-top: 10px;
+    }
+
+    .card-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+      gap: 14px;
+      margin-top: 14px;
+    }
+    .mini-card {
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 16px;
+      background: #ffffff;
+    }
+    .mini-card.danger { background: var(--danger-soft); border-color: var(--danger-border); }
+    .mini-card.warn { background: var(--warn-soft); border-color: var(--warn-border); }
+    .mini-card.ok { background: var(--ok-soft); border-color: var(--ok-border); }
+    .mini-card.info { background: var(--accent-soft); border-color: #bfdbfe; }
+    .mini-card h4 {
+      margin: 0 0 8px;
+      font-size: 14.5px;
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    .mini-card p, .mini-card li {
+      font-size: 13.5px;
+      color: #334155;
+      margin: 0 0 6px;
+    }
+    .mini-card ul {
+      margin: 6px 0 0;
+      padding-left: 18px;
+    }
+
+    .pill {
+      display: inline-block;
+      font-size: 11.5px;
+      font-weight: 600;
+      padding: 2px 8px;
+      border-radius: 999px;
+      vertical-align: middle;
+      white-space: nowrap;
+    }
+    .pill-red { background: #fee2e2; color: #b91c1c; }
+    .pill-amber { background: #fef3c7; color: #b45309; }
+    .pill-green { background: #d1fae5; color: #047857; }
+    .pill-blue { background: #dbeafe; color: #1d4ed8; }
+    .pill-purple { background: #ede9fe; color: #6d28d9; }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      margin: 14px 0;
+      font-size: 13.5px;
+    }
+    th, td {
+      text-align: left;
+      padding: 10px 12px;
+      border-bottom: 1px solid var(--border);
+      vertical-align: top;
+    }
+    th {
+      background: var(--surface-soft);
+      font-weight: 600;
+      color: var(--text);
+      white-space: nowrap;
+    }
+    tr:hover td { background: #fafcff; }
+
+    code {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      font-size: 12.5px;
+      background: var(--surface-soft);
+      color: #0f172a;
+      padding: 1.5px 5px;
+      border-radius: 5px;
+      border: 1px solid #e2e8f0;
+    }
+    pre {
+      margin: 12px 0;
+      background: var(--code-bg);
+      color: var(--code-text);
+      padding: 16px 18px;
+      border-radius: 10px;
+      overflow-x: auto;
+      font-size: 12.5px;
+      line-height: 1.55;
+    }
+    pre code {
+      background: transparent;
+      border: none;
+      color: inherit;
+      padding: 0;
+    }
+
+    .compare-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 16px;
+      margin-top: 12px;
+    }
+    .callout {
+      border-left: 4px solid var(--accent);
+      background: var(--accent-soft);
+      padding: 12px 16px;
+      border-radius: 0 8px 8px 0;
+      margin: 14px 0;
+      font-size: 13.5px;
+      color: #1e3a8a;
+    }
+
+    .checklist {
+      list-style: none;
+      padding: 0;
+      margin: 12px 0 0;
+      display: grid;
+      gap: 10px;
+    }
+    .checklist li {
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      padding: 10px 14px;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      background: #fcfdff;
+      font-size: 13.5px;
+      color: #334155;
+    }
+    .check-icon {
+      flex-shrink: 0;
+      width: 20px;
+      height: 20px;
+      border-radius: 50%;
+      background: #dcfce7;
+      color: #15803d;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 12px;
+      font-weight: 700;
+      margin-top: 2px;
+    }
+
+    footer {
+      text-align: center;
+      color: var(--text-subtle);
+      font-size: 12.5px;
+      margin-top: 32px;
+    }
+
+    @media (max-width: 820px) {
+      .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .compare-grid { grid-template-columns: 1fr; }
+      section { padding: 20px; }
+      .hero { padding: 24px; }
+    }
+  </style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="topbar-inner">
+    <div class="brand">
+      <span class="brand-dot"></span>
+      <span>AI 工具错误反馈与检查基线实施方案</span>
+    </div>
+    <nav class="nav">
+      <a href="#problem">问题与根因</a>
+      <a href="#taxonomy">调用失败 vs 执行失败</a>
+      <a href="#architecture">全链路架构</a>
+      <a href="#changes">落地改动</a>
+      <a href="#baseline">CI 检查基线</a>
+      <a href="#guide">开发规范</a>
+    </nav>
+  </div>
+</header>
+
+<main class="container">
+
+  <div class="hero">
+    <span class="hero-badge">ARCHITECTURE &amp; GUARDRAIL SPEC</span>
+    <h1>AI 工具错误反馈机制与自动化检查基线</h1>
+    <p>
+      彻底消除工具静默假阴性（如非法正则回退成 0 命中、裸 <code>defer recover()</code> 吞错、<code>yakit.Error</code> 状态丢失），
+      并在全链路中清晰拆分<strong>工具调用失败（Invocation Failure）</strong>与<strong>工具执行失败（Execution Failure）</strong>，
+      同时通过静态扫描与运行时契约测试固化为永久性 CI 门禁。
+    </p>
+    <div class="kpi-grid">
+      <div class="kpi">
+        <div class="kpi-val">77 + Go</div>
+        <div class="kpi-label">全量排查内置 .yak 与 Go 原生工具</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-val">45+ 工具</div>
+        <div class="kpi-label">框架层一次性接通 execution_status=failed</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-val">3 类语义</div>
+        <div class="kpi-label">调用失败 / 执行失败 / 正常空结果严格分流</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-val">4 + 4 基线</div>
+        <div class="kpi-label">4 条静态扫描门禁 + 4 组运行时契约测试</div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Section 1: Problem & Root Cause -->
+  <section id="problem">
+    <div class="section-kicker">01 / Problem &amp; Root Cause</div>
+    <h2>为什么工具问题之前无法正确反馈给 AI？</h2>
+    <p>
+      最初从线上反馈日志暴露的是 <code>grep.yak</code> 收到 PCRE 负向前瞻 <code>Req(?!：)|Rsp(?!：)</code> 时静默降级为字面子串并返回 <code>No matches found</code>（假阴性），导致 AI 误判“全文 0 残留”。
+      顺着工具执行与反馈链路做全仓库排查后，发现这是由 <strong>5 类系统性盲区</strong>共同造成的。
+    </p>
+
+    <div class="svg-card">
+      <svg viewBox="0 0 960 330" width="960" height="330" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif">
+        <defs>
+          <marker id="arr-red" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#dc2626"/>
+          </marker>
+          <marker id="arr-green" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#059669"/>
+          </marker>
+        </defs>
+
+        <!-- BEFORE lane -->
+        <rect x="16" y="14" width="928" height="138" rx="12" fill="#fef2f2" stroke="#fecaca" stroke-width="1.5"/>
+        <rect x="28" y="26" width="84" height="24" rx="12" fill="#dc2626"/>
+        <text x="70" y="42" text-anchor="middle" fill="#fff" font-size="12" font-weight="700">修复前</text>
+        <text x="124" y="42" fill="#991b1b" font-size="13" font-weight="600">错误被吞或丢失状态 → AI 误把失败当“0 残留 / 执行成功”</text>
+
+        <rect x="32" y="64" width="166" height="68" rx="8" fill="#fff" stroke="#fca5a5"/>
+        <text x="115" y="88" text-anchor="middle" fill="#0f172a" font-size="12.5" font-weight="600">AI 发起工具调用</text>
+        <text x="115" y="108" text-anchor="middle" fill="#b91c1c" font-size="11.5">grep("Req(?!：)")</text>
+        <text x="115" y="123" text-anchor="middle" fill="#64748b" font-size="10.5">或 modify_file 找不到文件</text>
+
+        <line x1="198" y1="98" x2="232" y2="98" stroke="#dc2626" stroke-width="2" marker-end="url(#arr-red)"/>
+
+        <rect x="236" y="64" width="196" height="68" rx="8" fill="#fff" stroke="#fca5a5"/>
+        <text x="334" y="86" text-anchor="middle" fill="#991b1b" font-size="12.5" font-weight="600">工具静默降级 / 吞错</text>
+        <text x="334" y="104" text-anchor="middle" fill="#475569" font-size="11">auto-fallback 变字面搜索</text>
+        <text x="334" y="120" text-anchor="middle" fill="#475569" font-size="11">defer recover() / yakit.Error+return</text>
+
+        <line x1="432" y1="98" x2="466" y2="98" stroke="#dc2626" stroke-width="2" marker-end="url(#arr-red)"/>
+
+        <rect x="470" y="64" width="212" height="68" rx="8" fill="#fff" stroke="#fca5a5"/>
+        <text x="576" y="86" text-anchor="middle" fill="#991b1b" font-size="12.5" font-weight="600">框架返回“伪成功”</text>
+        <text x="576" y="104" text-anchor="middle" fill="#475569" font-size="11">Success=true, Error=""</text>
+        <text x="576" y="120" text-anchor="middle" fill="#475569" font-size="11">execution_status: unknown / 0 命中</text>
+
+        <line x1="682" y1="98" x2="716" y2="98" stroke="#dc2626" stroke-width="2" marker-end="url(#arr-red)"/>
+
+        <rect x="720" y="64" width="208" height="68" rx="8" fill="#fee2e2" stroke="#f87171"/>
+        <text x="824" y="88" text-anchor="middle" fill="#7f1d1d" font-size="12.5" font-weight="700">假阴性污染决策</text>
+        <text x="824" y="106" text-anchor="middle" fill="#991b1b" font-size="11">无失败反馈、误标编辑完成</text>
+        <text x="824" y="122" text-anchor="middle" fill="#991b1b" font-size="11">AI 写入“0 残留”并结束任务</text>
+
+        <!-- AFTER lane -->
+        <rect x="16" y="172" width="928" height="142" rx="12" fill="#ecfdf5" stroke="#a7f3d0" stroke-width="1.5"/>
+        <rect x="28" y="184" width="84" height="24" rx="12" fill="#059669"/>
+        <text x="70" y="200" text-anchor="middle" fill="#fff" font-size="12" font-weight="700">修复后</text>
+        <text x="124" y="200" fill="#065f46" font-size="13" font-weight="600">前置严格校验 + 框架状态桥接 + 语义分流 → 确定性信号直达 AI</text>
+
+        <rect x="32" y="222" width="166" height="72" rx="8" fill="#fff" stroke="#6ee7b7"/>
+        <text x="115" y="246" text-anchor="middle" fill="#0f172a" font-size="12.5" font-weight="600">AI 发起工具调用</text>
+        <text x="115" y="265" text-anchor="middle" fill="#047857" font-size="11.5">非法正则 / 参数错</text>
+        <text x="115" y="281" text-anchor="middle" fill="#b45309" font-size="11.5">或目标文件不存在</text>
+
+        <line x1="198" y1="258" x2="232" y2="258" stroke="#059669" stroke-width="2" marker-end="url(#arr-green)"/>
+
+        <rect x="236" y="222" width="196" height="72" rx="8" fill="#fff" stroke="#6ee7b7"/>
+        <text x="334" y="244" text-anchor="middle" fill="#065f46" font-size="12.5" font-weight="600">前置校验 + 显式报错</text>
+        <text x="334" y="263" text-anchor="middle" fill="#475569" font-size="11">语法错: 扫描前直接 die()</text>
+        <text x="334" y="280" text-anchor="middle" fill="#475569" font-size="11">运行错: yakit.Error / RESULT</text>
+
+        <line x1="432" y1="258" x2="466" y2="258" stroke="#059669" stroke-width="2" marker-end="url(#arr-green)"/>
+
+        <rect x="470" y="222" width="212" height="72" rx="8" fill="#fff" stroke="#6ee7b7"/>
+        <text x="576" y="244" text-anchor="middle" fill="#065f46" font-size="12.5" font-weight="600">框架精准分类</text>
+        <text x="576" y="263" text-anchor="middle" fill="#b91c1c" font-size="11">调用失败 → protocol_error</text>
+        <text x="576" y="280" text-anchor="middle" fill="#b45309" font-size="11">执行失败 → execution_status: failed</text>
+
+        <line x1="682" y1="258" x2="716" y2="258" stroke="#059669" stroke-width="2" marker-end="url(#arr-green)"/>
+
+        <rect x="720" y="222" width="208" height="72" rx="8" fill="#d1fae5" stroke="#34d399"/>
+        <text x="824" y="245" text-anchor="middle" fill="#064e3b" font-size="12.5" font-weight="700">精准引导下一步</text>
+        <text x="824" y="264" text-anchor="middle" fill="#065f46" font-size="11">调用失败: 改 Schema/正则重试</text>
+        <text x="824" y="281" text-anchor="middle" fill="#065f46" font-size="11">执行失败: 调整策略不盲目重试</text>
+      </svg>
+      <div class="svg-caption">图 1：修复前后的工具失败信号传导路径对比</div>
+    </div>
+
+    <div class="card-grid">
+      <div class="mini-card danger">
+        <h4><span class="pill pill-red">盲区 1</span> 正则静默降级与吞错</h4>
+        <p><code>grep.yak</code> 默认 <code>regexp</code> 走 <code>auto-fallback</code> 变字面子串；连显式 <code>re/regex</code> 也被 <code>defer recover()</code> 吞掉 panic。<code>find_file.yak</code> 与 <code>ssa-grep</code> 同样存在非法正则/未知模式静默返回 0 命中。</p>
+      </div>
+      <div class="mini-card danger">
+        <h4><span class="pill pill-red">盲区 2</span> 45 个工具 <code>yakit.Error</code> 掉状态</h4>
+        <p>45 个内置 <code>.yak</code> 工具报错时写 <code>yakit.Error(...); return</code>，未设 <code>RESULT</code> 也未 <code>die</code>，框架只能看到 <code>execution_status: unknown</code>，无任何失败反馈。</p>
+      </div>
+      <div class="mini-card warn">
+        <h4><span class="pill pill-amber">盲区 3</span> <code>AIOutput</code> 模式吃掉错误日志</h4>
+        <p><code>yakit.go</code> 在 <code>onlyAIOutput=true</code> 时过滤所有非 <code>ai-output</code> 日志，连 <code>level=="error"</code> 都会被直接丢弃，AI 看不到报错。</p>
+      </div>
+      <div class="mini-card warn">
+        <h4><span class="pill pill-amber">盲区 4</span> 顶层 <code>error</code> 字段未纳入状态判定</h4>
+        <p>Go 原生工具（如 <code>ssa_tools.go</code>）和 <code>exec_fuzztag.yak</code> 返回 <code>{"error": "..."}</code>，但 <code>GetExecutionStatus()</code> 未检查该字段，一直判为 <code>unknown</code>。</p>
+      </div>
+      <div class="mini-card info">
+        <h4><span class="pill pill-blue">盲区 5</span> 调用失败与执行失败混为一谈</h4>
+        <p><code>loopinfra</code> 对执行失败复用了 <code>directToolRetryFeedback</code>（喊“调用失败，按 Schema 修正参数重试”），还把失败编辑工具误标为已完成。</p>
+      </div>
+      <div class="mini-card info">
+        <h4><span class="pill pill-blue">盲区 6</span> 隐蔽吞错与截断不提示</h4>
+        <p><code>write_file.yak</code> 失败仅打 <code>yakit.Info</code>；<code>dig/zip_viewer/tree</code> 含裸 <code>defer recover()</code>；<code>grep.yak</code> 逗号切碎 <code>{1,3}</code>、触及 <code>limit</code> 无 <code>[TRUNCATED]</code> 提示。</p>
+      </div>
+    </div>
+  </section>
+
+  <!-- Section 2: Invocation vs Execution Failure -->
+  <section id="taxonomy">
+    <div class="section-kicker">02 / Semantic Boundary</div>
+    <h2>核心设计：严格区分「调用失败」「执行失败」「正常空结果」</h2>
+    <p>
+      工具出错不能一刀切。参数/语法写错需要 AI <strong>对照 Schema 修正后重调</strong>；但命令退出码非 0、目标文件不存在、网络不通或 <code>force=false</code> 拒写，是<strong>调用完全合法但外部执行失败</strong>，如果提示 AI“调用失败请改 Schema”，反而会诱发原地盲目重试。
+    </p>
+
+    <div class="svg-card">
+      <svg viewBox="0 0 960 400" width="960" height="400" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif">
+        <defs>
+          <marker id="arr-slate" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#475569"/>
+          </marker>
+          <marker id="arr-r2" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#dc2626"/>
+          </marker>
+          <marker id="arr-a2" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#d97706"/>
+          </marker>
+          <marker id="arr-g2" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#059669"/>
+          </marker>
+        </defs>
+
+        <!-- Entry node -->
+        <rect x="360" y="14" width="240" height="44" rx="22" fill="#0f172a"/>
+        <text x="480" y="41" text-anchor="middle" fill="#fff" font-size="13.5" font-weight="700">AI 发起工具调用请求</text>
+
+        <line x1="480" y1="58" x2="480" y2="88" stroke="#475569" stroke-width="2" marker-end="url(#arr-slate)"/>
+
+        <!-- Decision 1 -->
+        <rect x="295" y="92" width="370" height="48" rx="10" fill="#eff6ff" stroke="#3b82f6" stroke-width="1.5"/>
+        <text x="480" y="113" text-anchor="middle" fill="#1e3a8a" font-size="13" font-weight="700">第 1 关：调用协议 / 参数 / 语法是否合法？</text>
+        <text x="480" y="131" text-anchor="middle" fill="#475569" font-size="11">工具存在、JSON/Schema 合法、正则可编译、枚举/limit/offset 合法、VM 无异常</text>
+
+        <!-- Left branch: Invocation Failure -->
+        <path d="M 295 116 L 165 116 L 165 228" fill="none" stroke="#dc2626" stroke-width="2" marker-end="url(#arr-r2)"/>
+        <rect x="178" y="102" width="84" height="22" rx="11" fill="#fee2e2"/>
+        <text x="220" y="117" text-anchor="middle" fill="#b91c1c" font-size="11.5" font-weight="700">否（不通过）</text>
+
+        <!-- Down to Decision 2 -->
+        <line x1="480" y1="140" x2="480" y2="176" stroke="#059669" stroke-width="2" marker-end="url(#arr-g2)"/>
+        <rect x="492" y="146" width="84" height="22" rx="11" fill="#d1fae5"/>
+        <text x="534" y="161" text-anchor="middle" fill="#047857" font-size="11.5" font-weight="700">是（进入执行）</text>
+
+        <!-- Decision 2 -->
+        <rect x="330" y="180" width="360" height="44" rx="10" fill="#f8fafc" stroke="#64748b" stroke-width="1.5"/>
+        <text x="510" y="200" text-anchor="middle" fill="#0f172a" font-size="13" font-weight="700">第 2 关：外部世界目标操作是否执行失败？</text>
+        <text x="510" y="216" text-anchor="middle" fill="#64748b" font-size="11">非零退出码 / 路径不存在 / 拒写 / 网络错误 / 弹窗阻塞 / 权限不足</text>
+
+        <!-- Branch to Execution Failure -->
+        <line x1="480" y1="224" x2="480" y2="256" stroke="#d97706" stroke-width="2" marker-end="url(#arr-a2)"/>
+        <rect x="422" y="229" width="48" height="20" rx="10" fill="#fef3c7"/>
+        <text x="446" y="243" text-anchor="middle" fill="#b45309" font-size="11" font-weight="700">失败</text>
+
+        <!-- Branch to Normal / Empty -->
+        <path d="M 690 202 L 795 202 L 795 256" fill="none" stroke="#059669" stroke-width="2" marker-end="url(#arr-g2)"/>
+        <rect x="708" y="188" width="68" height="22" rx="11" fill="#d1fae5"/>
+        <text x="742" y="203" text-anchor="middle" fill="#047857" font-size="11.5" font-weight="700">正常完成</text>
+
+        <!-- Card 1: Invocation Failure -->
+        <rect x="20" y="232" width="290" height="154" rx="12" fill="#fef2f2" stroke="#f87171" stroke-width="1.8"/>
+        <rect x="34" y="244" width="128" height="24" rx="6" fill="#dc2626"/>
+        <text x="98" y="260" text-anchor="middle" fill="#fff" font-size="12" font-weight="700">① 工具调用失败</text>
+        <text x="172" y="260" fill="#991b1b" font-size="11" font-weight="600">Invocation Failure</text>
+        <text x="34" y="286" fill="#334155" font-size="11.5">• 信号：die() / err != nil / protocol_error</text>
+        <text x="34" y="304" fill="#334155" font-size="11.5">• 状态：Success = false</text>
+        <text x="34" y="322" fill="#334155" font-size="11.5">• 反馈：directToolRetryFeedback</text>
+        <text x="34" y="340" fill="#334155" font-size="11.5">• 动作：注入 Schema 到 CACHE_TOOL_CALL</text>
+        <text x="34" y="358" fill="#991b1b" font-size="11.5" font-weight="600">• 指导：修正参数/正则语法后重调</text>
+        <text x="34" y="375" fill="#64748b" font-size="10.5">例：grep("Req(?!：)"), limit=0, mode="pcre"</text>
+
+        <!-- Card 2: Execution Failure -->
+        <rect x="335" y="260" width="290" height="126" rx="12" fill="#fffbeb" stroke="#f59e0b" stroke-width="1.8"/>
+        <rect x="349" y="272" width="128" height="24" rx="6" fill="#d97706"/>
+        <text x="413" y="288" text-anchor="middle" fill="#fff" font-size="12" font-weight="700">② 工具执行失败</text>
+        <text x="487" y="288" fill="#92400e" font-size="11" font-weight="600">Execution Failure</text>
+        <text x="349" y="312" fill="#334155" font-size="11.5">• 信号：yakit.Error / RESULT 失败字段</text>
+        <text x="349" y="329" fill="#334155" font-size="11.5">• 状态：Success=true + execution_status=failed</text>
+        <text x="349" y="346" fill="#334155" font-size="11.5">• 反馈：directToolExecutionFailedFeedback</text>
+        <text x="349" y="363" fill="#92400e" font-size="11.5" font-weight="600">• 指导：不改 Schema 盲试，调整策略/前置条件</text>
+        <text x="349" y="378" fill="#64748b" font-size="10.5">例：路径不存在, force=false, exit_code=1</text>
+
+        <!-- Card 3: Normal / Empty -->
+        <rect x="650" y="260" width="290" height="126" rx="12" fill="#ecfdf5" stroke="#10b981" stroke-width="1.8"/>
+        <rect x="664" y="272" width="142" height="24" rx="6" fill="#059669"/>
+        <text x="735" y="288" text-anchor="middle" fill="#fff" font-size="12" font-weight="700">③ 正常结果 / 空结果</text>
+        <text x="814" y="288" fill="#065f46" font-size="11" font-weight="600">Normal / Empty</text>
+        <text x="664" y="312" fill="#334155" font-size="11.5">• 信号：正常 stdout / RESULT（无 error）</text>
+        <text x="664" y="329" fill="#334155" font-size="11.5">• 状态：Success=true + succeeded / unknown</text>
+        <text x="664" y="346" fill="#334155" font-size="11.5">• 反馈：无失败重试提示，正常推进</text>
+        <text x="664" y="363" fill="#065f46" font-size="11.5" font-weight="600">• 副作用：允许 MarkEditBeforeExecutionCompleted</text>
+        <text x="664" y="378" fill="#64748b" font-size="10.5">例：合法正则 0 命中, brute 无弱口令</text>
+      </svg>
+      <div class="svg-caption">图 2：工具结果的双关卡三态分类模型</div>
+    </div>
+
+    <h3>AI 实际收到的反馈文案对比</h3>
+    <div class="compare-grid">
+      <div>
+        <div style="font-weight: 700; font-size: 13.5px; color: var(--danger); margin-bottom: 6px;">调用失败 → <code>directToolRetryFeedback</code></div>
+        <pre><code>工具 "grep" 调用失败。
+reason: invalid regexp pattern "Req(?!：)|Rsp(?!：)": error parsing regexp: invalid or unsupported Perl syntax: `(?!`. Note: grep uses Go RE2 syntax ...
+retry: 完整 Schema 已放入 CACHE_TOOL_CALL；按定义修正完整参数，不要重复加载或委托其他模型生成参数。先检查工具执行结果及副作用，只重试尚未完成的操作，避免重复执行。修正后继续 directly_call_tool 完成本任务，不要等待用户说继续。</code></pre>
+      </div>
+      <div>
+        <div style="font-weight: 700; font-size: 13.5px; color: var(--warn); margin-bottom: 6px;">执行失败 → <code>directToolExecutionFailedFeedback</code></div>
+        <pre><code>工具 "write_file" 已完成调用并执行，但目标操作未成功（execution_status=failed）。
+reason: operation_status=error; error=[write_file] file already exists and force=false: /abs/report.md (pass force=true to overwrite or use modify_file for partial edits)
+next: 这不是调用协议或 Schema 错误；请结合观测结果调整策略、处理前置条件（如路径/权限/覆盖选项/弹窗/网络）或改用其他工具，避免使用相同参数盲目重试。</code></pre>
+      </div>
+    </div>
+  </section>
+
+  <!-- Section 3: End-to-End Architecture -->
+  <section id="architecture">
+    <div class="section-kicker">03 / End-to-End Architecture</div>
+    <h2>全链路打通架构（5 层协同）</h2>
+    <p>
+      本方案没有暴力逐个重写 45 个老工具，而是在 <strong>Yak 运行时桥接层</strong>与<strong>语义状态判定层</strong>做统一适配，让既有 <code>yakit.Error(...)</code> 工具与 Go 原生工具自动接入 <code>ToolExecutionStatusFailed</code> 通道，同时保护 <code>bash</code> / <code>use_browser</code> / <code>do_http_request</code> 等已有结构化 <code>RESULT</code> 契约的工具不受干扰。
+    </p>
+
+    <div class="svg-card">
+      <svg viewBox="0 0 960 520" width="960" height="520" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif">
+        <defs>
+          <marker id="arr-b" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#2563eb"/>
+          </marker>
+          <marker id="arr-d" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+            <path d="M 0 1 L 10 5 L 0 9 z" fill="#64748b"/>
+          </marker>
+        </defs>
+
+        <!-- Layer 1 -->
+        <rect x="20" y="14" width="920" height="84" rx="10" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5"/>
+        <text x="36" y="36" fill="#0f172a" font-size="12.5" font-weight="700">L1 工具实现层（77 个内置 .yak 工具 + Go 原生工具）</text>
+        <rect x="36" y="46" width="278" height="40" rx="6" fill="#fff" stroke="#f87171"/>
+        <text x="175" y="63" text-anchor="middle" fill="#991b1b" font-size="11.5" font-weight="600">入参/语法非法 → die() / return err</text>
+        <text x="175" y="79" text-anchor="middle" fill="#64748b" font-size="10.5">grep / find_file / ssa-grep（前置预编译）</text>
+
+        <rect x="334" y="46" width="290" height="40" rx="6" fill="#fff" stroke="#fbbf24"/>
+        <text x="479" y="63" text-anchor="middle" fill="#92400e" font-size="11.5" font-weight="600">运行时错误 → yakit.Error() + return</text>
+        <text x="479" y="79" text-anchor="middle" fill="#64748b" font-size="10.5">45+ 工具（write/modify/read/find/grep/git/doc）</text>
+
+        <rect x="644" y="46" width="280" height="40" rx="6" fill="#fff" stroke="#60a5fa"/>
+        <text x="784" y="63" text-anchor="middle" fill="#1e40af" font-size="11.5" font-weight="600">结构化 RESULT（自带语义字段）</text>
+        <text x="784" y="79" text-anchor="middle" fill="#64748b" font-size="10.5">bash / use_browser / do_http_request / ssa / fuzztag</text>
+
+        <line x1="175" y1="98" x2="175" y2="122" stroke="#64748b" stroke-width="1.8" marker-end="url(#arr-d)"/>
+        <line x1="479" y1="98" x2="479" y2="122" stroke="#2563eb" stroke-width="1.8" marker-end="url(#arr-b)"/>
+        <line x1="784" y1="98" x2="784" y2="122" stroke="#64748b" stroke-width="1.8" marker-end="url(#arr-d)"/>
+
+        <!-- Layer 2 -->
+        <rect x="20" y="126" width="920" height="86" rx="10" fill="#eff6ff" stroke="#93c5fd" stroke-width="1.5"/>
+        <text x="36" y="148" fill="#1e3a8a" font-size="12.5" font-weight="700">L2 运行时捕获与桥接层（common/yak/aiagent.go &amp; common/yak/yaklib/yakit.go）</text>
+
+        <rect x="36" y="158" width="420" height="42" rx="6" fill="#fff" stroke="#60a5fa"/>
+        <text x="246" y="175" text-anchor="middle" fill="#0f172a" font-size="11.5" font-weight="600">yakitClient 捕获 level=="error" → extractYakitErrorLog()</text>
+        <text x="246" y="191" text-anchor="middle" fill="#475569" font-size="10.5">无 err 且未显式设置 RESULT 时，自动补回 {"operation_status":"error","error":"..."}</text>
+
+        <rect x="476" y="158" width="448" height="42" rx="6" fill="#fff" stroke="#60a5fa"/>
+        <text x="700" y="175" text-anchor="middle" fill="#0f172a" font-size="11.5" font-weight="600">ConvertExecResultIntoAIToolCallStdoutLog(..., onlyAIOutput=true)</text>
+        <text x="700" y="191" text-anchor="middle" fill="#475569" font-size="10.5">AIOutput 模式下显式放行 level=="error"（输出 [error] ...），绝不吞错</text>
+
+        <line x1="480" y1="212" x2="480" y2="236" stroke="#2563eb" stroke-width="2" marker-end="url(#arr-b)"/>
+
+        <!-- Layer 3 -->
+        <rect x="20" y="240" width="920" height="74" rx="10" fill="#f5f3ff" stroke="#c4b5fd" stroke-width="1.5"/>
+        <text x="36" y="262" fill="#5b21b6" font-size="12.5" font-weight="700">L3 语义状态分类层（common/ai/aid/aitool/tool_execution_status.go）</text>
+        <rect x="36" y="272" width="888" height="30" rx="6" fill="#fff" stroke="#a78bfa"/>
+        <text x="480" y="291" text-anchor="middle" fill="#334155" font-size="11.5">
+          GetExecutionStatus() 判定：timed_out · exit_code_accepted · transport_error · process_error · operation_status ·
+          <tspan fill="#6d28d9" font-weight="700">顶层非空 string error（新增）</tspan>
+        </text>
+
+        <line x1="480" y1="314" x2="480" y2="338" stroke="#2563eb" stroke-width="2" marker-end="url(#arr-b)"/>
+
+        <!-- Layer 4 -->
+        <rect x="20" y="342" width="920" height="62" rx="10" fill="#f8fafc" stroke="#cbd5e1" stroke-width="1.5"/>
+        <text x="36" y="364" fill="#0f172a" font-size="12.5" font-weight="700">L4 Timeline 渲染层（common/ai/aid/aitool/tool_invoke_result.go）</text>
+        <text x="36" y="387" fill="#475569" font-size="11.5">
+          DumpTimelineItem() 置顶输出 <tspan font-weight="700" fill="#b45309">execution_status: failed</tspan> / <tspan font-weight="700" fill="#b91c1c">protocol_error: ...</tspan>，即便结果被压缩（ShrinkResult）失败状态依然保留
+        </text>
+
+        <line x1="250" y1="404" x2="250" y2="428" stroke="#64748b" stroke-width="1.8" marker-end="url(#arr-d)"/>
+        <line x1="710" y1="404" x2="710" y2="428" stroke="#2563eb" stroke-width="1.8" marker-end="url(#arr-b)"/>
+
+        <!-- Layer 5 -->
+        <rect x="20" y="432" width="920" height="76" rx="10" fill="#ecfdf5" stroke="#6ee7b7" stroke-width="1.5"/>
+        <text x="36" y="454" fill="#065f46" font-size="12.5" font-weight="700">L5 ReAct 反馈与副作用控制层（loopinfra &amp; loop_fast_context）</text>
+
+        <rect x="36" y="464" width="430" height="32" rx="6" fill="#fff" stroke="#34d399"/>
+        <text x="251" y="484" text-anchor="middle" fill="#0f172a" font-size="11">tool_call_common / tool_batch_action：调用失败走 Retry，执行失败走 ExecutionFailed</text>
+
+        <rect x="486" y="464" width="438" height="32" rx="6" fill="#fff" stroke="#34d399"/>
+        <text x="705" y="484" text-anchor="middle" fill="#0f172a" font-size="11">副作用解耦：执行失败不标 MarkEditCompleted；loop_fast_context 透传 failed</text>
+      </svg>
+      <div class="svg-caption">图 3：从工具源码到 AI Timeline / Feedback 的 5 层错误反馈全链路</div>
+    </div>
+
+    <div class="callout">
+      <strong>为什么这套桥接设计零破坏？</strong>
+      在 <code>common/yak/aiagent.go</code> 中，只有当脚本正常退出（<code>err == nil</code>）且<strong>未设置非空 <code>RESULT</code></strong> 且发出了 <code>yakit.Error</code> 时，才合成 <code>{"operation_status":"error","error":"..."}</code>。
+      这样：① 所有既有单测中 <code>Callback</code> 返回 <code>err == nil</code> 且检查 stdout 的断言全部兼容；② <code>bash</code> / <code>use_browser</code> / <code>do_http_request</code> 等已定义 <code>RESULT</code> 结构的工具保持原样不被覆盖；③ 45 个遗留工具无需逐一改写即刻获得一等失败状态。
+    </div>
+  </section>
+
+  <!-- Section 4: Detailed Changes -->
+  <section id="changes">
+    <div class="section-kicker">04 / Implementation Inventory</div>
+    <h2>各模块落地改动清单</h2>
+
+    <h3>A. 框架链路层</h3>
+    <table>
+      <thead>
+        <tr>
+          <th style="width: 34%;">文件</th>
+          <th style="width: 16%;">层次</th>
+          <th>改动内容与作用</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>common/yak/aiagent.go</code></td>
+          <td><span class="pill pill-blue">Yak 桥接</span></td>
+          <td>新增 <code>extractYakitErrorLog</code> 监听 <code>yakit.Error</code>；脚本无 <code>err</code> 且未设置 <code>RESULT</code> 时自动返回 <code>{"operation_status":"error","error":"..."}</code>，将 45+ 个老工具接入 <code>ToolExecutionStatusFailed</code>。</td>
+        </tr>
+        <tr>
+          <td><code>common/yak/yaklib/yakit.go</code></td>
+          <td><span class="pill pill-blue">日志透传</span></td>
+          <td><code>ConvertExecResultIntoAIToolCallStdoutLog(..., onlyAIOutput=true)</code> 中显式放行 <code>level == "error"</code>，防止 <code>AIOutput</code> 模式静默吞掉报错。</td>
+        </tr>
+        <tr>
+          <td><code>common/ai/aid/aitool/tool_invoke_result.go</code><br><code>common/ai/aid/aitool/tool_execution_status.go</code><br><code>common/ai/aid/aicommon/toolcall_artifact.go</code></td>
+          <td><span class="pill pill-purple">状态判定与冻结</span></td>
+          <td><code>GetExecutionStatus()</code> 新增顶层非空字符串 <code>fields["error"]</code> 判定（覆盖 <code>ssa_tools.go</code> / <code>exec_fuzztag.yak</code>）与规范化 JSON 兜底；在 <code>ToolResult</code> 上新增 <code>ExecutionStatus</code> 冻结字段与 <code>FreezeExecutionStatus()</code>，在 <code>toolcall_artifact.go</code> 将 <code>Data</code> 改写为规范化文本预览前冻结执行状态，确保真实链路中 <code>execution_status=failed</code> 不丢失。</td>
+        </tr>
+        <tr>
+          <td><code>common/ai/aid/aireact/reactloops/loopinfra/tool_call_common.go</code></td>
+          <td><span class="pill pill-green">单调反馈</span></td>
+          <td>新增 <code>directToolExecutionFailedFeedback</code> 与 <code>directToolRetryFeedback</code> 严格拆离；执行失败时发 <code>tool.failed</code> 状态且不触发 <code>MarkEditBeforeExecutionCompleted</code>。</td>
+        </tr>
+        <tr>
+          <td><code>common/ai/aid/aireact/reactloops/loopinfra/tool_batch_action.go</code></td>
+          <td><span class="pill pill-green">批调反馈</span></td>
+          <td>批量执行分别按调用失败 / 执行失败生成对应反馈；解耦 <code>RecordRecentlyUsedTool</code>（协议完成即可缓存）与 <code>MarkEditBeforeExecutionCompleted</code>（执行未失败才标记）。</td>
+        </tr>
+        <tr>
+          <td><code>common/ai/aid/aireact/reactloops/loop_fast_context/action_search.go</code><br><code>common/ai/aid/aireact/reactloops/loop_fast_context/grep_batch.go</code></td>
+          <td><span class="pill pill-green">专注模式</span></td>
+          <td>检查 <code>result.GetExecutionStatus() == ToolExecutionStatusFailed</code>，向 AI 透传错误详情，不再静默汇报 <code>+0 new paths</code>。</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <h3>B. 工具实现层</h3>
+    <table>
+      <thead>
+        <tr>
+          <th style="width: 34%;">工具文件</th>
+          <th style="width: 18%;">失败归类</th>
+          <th>修复详情</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td><code>.../yakscriptforai/fs/grep.yak</code></td>
+          <td><span class="pill pill-red">调用</span> + <span class="pill pill-amber">执行</span></td>
+          <td>
+            ① 删除 <code>auto-fallback</code> 与所有吞错的 <code>defer recover()</code>；扫描前统一校验 <code>pattern-mode</code>、<code>limit/offset</code> 并一次性预编译正则，非法语法/参数在 <code>defer</code> 前直接 <code>die()</code>（调用失败）；<br>
+            ② 路径不存在与单文件读失败走 <code>yakit.Error</code> + <code>return</code> 且不输出 <code>No matches found</code>（执行失败）；<br>
+            ③ 新增 <code>splitPatterns</code> 保护 <code>{m,n}</code> / <code>[...]</code> / <code>(...)</code> / <code>\,</code>；触及 <code>limit</code> 显式输出 <code>[TRUNCATED]</code>。
+          </td>
+        </tr>
+        <tr>
+          <td><code>.../yakscriptforai/fs/find_file.yak</code></td>
+          <td><span class="pill pill-red">调用</span> + <span class="pill pill-amber">执行</span></td>
+          <td>扫描前校验 <code>pattern-type</code> 并预编译 <code>re.Compile(pattern)</code>，非法正则直接 <code>die()</code>（调用失败）；目录不存在保持 <code>yakit.Error</code>（执行失败）。</td>
+        </tr>
+        <tr>
+          <td><code>.../buildinaitools/ssatools/ssa_tools.go</code></td>
+          <td><span class="pill pill-red">调用</span> + <span class="pill pill-amber">执行</span></td>
+          <td><code>ssa-grep</code> 支持 <code>regexp/re/regex</code>，非法正则与未知 <code>pattern_mode</code> 返回 <code>nil, err</code>（调用失败，带 RE2 提示）；项目/文件不存在保持 <code>result["error"]</code>（执行失败）。</td>
+        </tr>
+        <tr>
+          <td><code>.../yakscriptforai/fs/write_file.yak</code><br><code>.../yakscriptforai/fs/read_file.yak</code><br><code>.../yakscriptforai/git/git-head.yak</code></td>
+          <td><span class="pill pill-amber">执行失败</span></td>
+          <td><code>write_file</code> 拒写/建目录/写入/回滚失败由 <code>yakit.Info</code> 改为 <code>yakit.Error</code>；<code>read_file</code> 文件不存在与 <code>git-head</code> 空提交哈希由 <code>yakit.Warn</code> 改为 <code>yakit.Error</code>，统一上报 <code>execution_status=failed</code>。</td>
+        </tr>
+        <tr>
+          <td><code>.../yakscriptforai/dns/dig.yak</code><br><code>.../yakscriptforai/zip/zip_viewer.yak</code><br><code>.../yakscriptforai/fs/tree.yak</code></td>
+          <td><span class="pill pill-amber">执行失败</span></td>
+          <td>全部清除裸 <code>defer recover()</code>，改为捕获 panic 后通过 <code>yakit.Error</code> / <code>yakit.Warn</code> 上报；修复 <code>zip_viewer.yak</code> <code>limit &lt;= 0</code> 校验错误。</td>
+        </tr>
+        <tr>
+          <td><code>.../yakscriptforai/pentest/brute.yak</code></td>
+          <td><span class="pill pill-green">正常空结果</span></td>
+          <td>将“内置字典跑完未发现弱口令”从 <code>yakit.Error</code> 改回 <code>yakit.Info</code>，避免正常阴性结果被误判为执行失败。</td>
+        </tr>
+      </tbody>
+    </table>
+  </section>
+
+  <!-- Section 5: Automated CI Baseline -->
+  <section id="baseline">
+    <div class="section-kicker">05 / Permanent CI Guardrail</div>
+    <h2>防复发机制：双层自动化检查基线</h2>
+    <p>
+      单靠规范文档或人工 Review 很难防止后续新增工具再次踩坑。我们在 <code>yakscripttools/test/tool_error_feedback_baseline_test.go</code> 建立了与现有 <code>TestSSAParse</code>、<code>TestBusinessToolUsages...</code> 并列的<strong>永久性 CI 基线</strong>，分为静态扫描门禁和运行时契约门禁两层。
+    </p>
+
+    <div class="svg-card">
+      <svg viewBox="0 0 960 320" width="960" height="320" xmlns="http://www.w3.org/2000/svg" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Microsoft YaHei', sans-serif">
+        <!-- Left column: Static Baseline -->
+        <rect x="20" y="16" width="446" height="288" rx="12" fill="#f8fafc" stroke="#3b82f6" stroke-width="1.6"/>
+        <rect x="36" y="30" width="166" height="26" rx="13" fill="#2563eb"/>
+        <text x="119" y="47" text-anchor="middle" fill="#fff" font-size="12" font-weight="700">第一道：全量静态扫描门禁</text>
+        <text x="212" y="47" fill="#1e3a8a" font-size="11.5" font-weight="600">自动遍历全部 77+ .yak 文件</text>
+
+        <rect x="36" y="70" width="414" height="46" rx="8" fill="#fff" stroke="#bfdbfe"/>
+        <text x="50" y="89" fill="#0f172a" font-size="12" font-weight="700">规则 1：禁止静默正则 auto-fallback</text>
+        <text x="50" y="106" fill="#64748b" font-size="11">拦截 [auto-fallback] / isAutoFallbackRegexp，强制编译失败即 die()</text>
+
+        <rect x="36" y="126" width="414" height="46" rx="8" fill="#fff" stroke="#bfdbfe"/>
+        <text x="50" y="145" fill="#0f172a" font-size="12" font-weight="700">规则 2：禁止裸 defer recover()</text>
+        <text x="50" y="162" fill="#64748b" font-size="11">拦截未绑定、未上报异常的 recover()（含 defer func { recover() }）</text>
+
+        <rect x="36" y="182" width="414" height="46" rx="8" fill="#fff" stroke="#bfdbfe"/>
+        <text x="50" y="201" fill="#0f172a" font-size="12" font-weight="700">规则 3：禁止未校验动态正则</text>
+        <text x="50" y="218" fill="#64748b" font-size="11">拦截变量直接传入 MatchAllOfRegexp/MatchAnyOfRegexp，要求先 re.Compile</text>
+
+        <rect x="36" y="238" width="414" height="46" rx="8" fill="#fff" stroke="#bfdbfe"/>
+        <text x="50" y="257" fill="#0f172a" font-size="12" font-weight="700">规则 4：禁止 yakit.Info/Warn 报错后直接 return</text>
+        <text x="50" y="274" fill="#64748b" font-size="11">拦截含 failed/invalid/does not exist 的 Info/Warn 早退，要求改走 yakit.Error/die</text>
+
+        <!-- Right column: Runtime Contract -->
+        <rect x="494" y="16" width="446" height="288" rx="12" fill="#f8fafc" stroke="#059669" stroke-width="1.6"/>
+        <rect x="510" y="30" width="166" height="26" rx="13" fill="#059669"/>
+        <text x="593" y="47" text-anchor="middle" fill="#fff" font-size="12" font-weight="700">第二道：运行时契约门禁</text>
+        <text x="686" y="47" fill="#065f46" font-size="11.5" font-weight="600">真实跑 VM 与 ReAct 回调</text>
+
+        <rect x="510" y="70" width="414" height="46" rx="8" fill="#fff" stroke="#a7f3d0"/>
+        <text x="524" y="89" fill="#0f172a" font-size="12" font-weight="700">契约 A：yakit.Error &amp; AIOutput 桥接</text>
+        <text x="524" y="106" fill="#64748b" font-size="11">无 RESULT 的 yakit.Error → execution_status: failed；AIOutput 不丢 [error]</text>
+
+        <rect x="510" y="126" width="414" height="46" rx="8" fill="#fff" stroke="#a7f3d0"/>
+        <text x="524" y="145" fill="#0f172a" font-size="12" font-weight="700">契约 B：核心文件工具执行失败状态</text>
+        <text x="524" y="162" fill="#64748b" font-size="11">write_file 拒写、read/find/modify/grep 缺失路径均上报 execution_status=failed</text>
+
+        <rect x="510" y="182" width="414" height="46" rx="8" fill="#fff" stroke="#a7f3d0"/>
+        <text x="524" y="201" fill="#0f172a" font-size="12" font-weight="700">契约 C：搜索工具统一拒绝非法正则</text>
+        <text x="524" y="218" fill="#64748b" font-size="11">grep / find_file / ssa-grep 对 Req(?!：) 和未知 mode 均报调用失败，绝不输出 0 命中</text>
+
+        <rect x="510" y="238" width="414" height="46" rx="8" fill="#fff" stroke="#a7f3d0"/>
+        <text x="524" y="257" fill="#0f172a" font-size="12" font-weight="700">契约 D：调用失败 vs 执行失败反馈分流</text>
+        <text x="524" y="274" fill="#64748b" font-size="11">loopinfra 单调与批调验证两者文案隔离，执行失败不出现“调用失败/改 Schema”</text>
+      </svg>
+      <div class="svg-caption">图 4：双层自动化防回归检查基线（位于 tool_error_feedback_baseline_test.go 与 loopinfra 测试）</div>
+    </div>
+
+    <h3>验证命令</h3>
+    <pre><code># 1. 框架与反馈分流单测
+go test ./common/ai/aid/aitool/ \
+        ./common/ai/aid/aireact/reactloops/loopinfra/ \
+        ./common/ai/aid/aireact/reactloops/loop_fast_context/
+
+# 2. AIOutput 模式下 error 透传单测
+go test -v ./common/yak/yaklib/ -run "Test.*ConvertExecResultIntoAIToolCallStdoutLog"
+
+# 3. Yak 静态分析全量校验
+go test -v ./common/ai/aid/aitool/buildinaitools/yakscripttools/ -run "TestSSAParse"
+
+# 4. 全量错误反馈静态基线 + 运行时契约 + 工具单测
+go test -v ./common/ai/aid/aitool/buildinaitools/yakscripttools/test/ \
+        -run "TestBuiltinYakTools_ErrorFeedbackStaticBaseline|TestToolErrorFeedback_|TestGrepTool|TestFindFile|TestWriteFile|TestTree|TestBrowserFeedbackOperationStatus$|TestBusinessToolUsagesKeepActionAndParameterProtocolsSeparate"</code></pre>
+  </section>
+
+  <!-- Section 6: Developer Checklist -->
+  <section id="guide">
+    <div class="section-kicker">06 / Developer Guidelines</div>
+    <h2>后续新增 / 修改 AI 工具的 5 条铁律</h2>
+    <ul class="checklist">
+      <li>
+        <span class="check-icon">1</span>
+        <div><strong>参数/语法非法走调用失败</strong>：入参缺失、枚举未知、<code>limit/offset</code> 越界、正则编译失败，必须在真正干活之前 <code>die(...)</code>（Yak）或 <code>return nil, err</code>（Go），绝不静默降级或输出“0 命中”。</div>
+      </li>
+      <li>
+        <span class="check-icon">2</span>
+        <div><strong>外部执行出错走执行失败</strong>：目标不存在、权限不足、网络/超时失败、<code>force=false</code> 拒写，使用 <code>yakit.Error(...)</code>（简单脚本）或在 <code>RESULT</code> 中返回显式失败字段（<code>operation_status="error"</code> / <code>exit_code_accepted=false</code> / <code>transport_error</code> / 非空字符串 <code>error</code>）。</div>
+      </li>
+      <li>
+        <span class="check-icon">3</span>
+        <div><strong>正常阴性结果不要用 <code>yakit.Error</code></strong>：合法查询命中 0 条、字典未检出弱口令属于正常观测，用 <code>yakit.Info</code> 或结构化空数组返回，避免误触发执行失败。</div>
+      </li>
+      <li>
+        <span class="check-icon">4</span>
+        <div><strong>绝不静默吞异常、绝不静默截断</strong>：禁止裸 <code>defer recover()</code>；任何受 <code>limit</code> 限制而提前终止扫描的工具，必须在 stdout 明确标注 <code>[TRUNCATED]</code> 与分页续读方式。</div>
+      </li>
+      <li>
+        <span class="check-icon">5</span>
+        <div><strong>提交前必跑基线测试</strong>：每次新增或修改工具，运行 <code>TestSSAParse</code>、<code>TestBuiltinYakTools_ErrorFeedbackStaticBaseline</code> 与 <code>TestToolErrorFeedback_*</code>，确保静态与运行时契约全绿。</div>
+      </li>
+    </ul>
+  </section>
+
+  <footer>
+    文档路径：<code>docs/design/tool-error-feedback-architecture.html</code> · 覆盖范围：Yak 内置工具、Go 原生工具、<code>aitool</code>、<code>yaklib</code>、<code>loopinfra</code>、<code>loop_fast_context</code>
+  </footer>
+</main>
+
+</body>
+</html>

@@ -39,6 +39,13 @@ type ToolResult struct {
 
 	CallExpectations string `json:"call_expectations,omitempty"`
 
+	// ExecutionStatus / ExecutionStatusDetail preserve the structured execution
+	// verdict across Data canonicalization (when artifact finalization replaces
+	// Data with a bounded "RESULT:/OBSERVATIONS:/ARTIFACT:" preview string) and
+	// checkpoint replay.
+	ExecutionStatus       ToolExecutionStatus `json:"execution_status,omitempty"`
+	ExecutionStatusDetail string              `json:"execution_status_detail,omitempty"`
+
 	// OmitParamsInTimeline indicates that the params have already been emitted as
 	// a dedicated timeline item (for example [DIRECT_CALL_PARAMS]) and should not
 	// be duplicated when this result is rendered into the timeline.
