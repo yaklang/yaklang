@@ -65,15 +65,26 @@ type Options struct {
 	MaxObjects int
 	// MaxOps bounds the number of memory fact rows processed. 0 is unlimited.
 	MaxOps int
+	// MaxResolves bounds the number of value resolutions, the recursive graph
+	// walks behind every memory fact row. One store target can name a phi tree
+	// with many paths, so a row count does not bound the work. 0 is unlimited.
+	MaxResolves int
 	// MaxDepth bounds pointer and address recursion. 0 uses 32.
 	MaxDepth int
 }
 
 // Budget bounds one recovery run. A zero field is unlimited.
 type Budget struct {
-	MaxObjects int
-	MaxOps     int
-	MaxDepth   int
+	MaxObjects  int
+	MaxOps      int
+	MaxResolves int
+	MaxDepth    int
+}
+
+// DefaultBudget is the bound a command-line recovery starts from. A whole image
+// can name every function body, so the limits keep the answer partial and fast.
+func DefaultBudget() Budget {
+	return Budget{MaxObjects: 8192, MaxOps: 500000, MaxResolves: 2000000, MaxDepth: 32}
 }
 
 // Diagnostic reports one reason a run is partial.
@@ -191,6 +202,7 @@ func WithBudget(budget Budget) Option {
 	return func(options *Options) {
 		options.MaxObjects = budget.MaxObjects
 		options.MaxOps = budget.MaxOps
+		options.MaxResolves = budget.MaxResolves
 		options.MaxDepth = budget.MaxDepth
 	}
 }
