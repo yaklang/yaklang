@@ -21,10 +21,11 @@ func SaveSSA(ctx context.Context, path, stagedName string, options ...reify.Opti
 	return reify.Save(ctx, path, stagedName, options...)
 }
 
-// SaveSSAForFunction is the per-function bridge to ssadb. It lifts only the
-// resolved function region, writes SSAIR through reify.Save (which uses ssadb),
-// and records the program/unit link in ssadb_links. The project database keeps
-// metadata and the link, never a second copy of SSAIR.
+// SaveSSAForFunction is the per-function bridge to ssadb. It verifies the
+// project source through one open handle, lifts only the resolved function
+// region from that handle, writes SSAIR through reify.SaveArtifact, and records
+// the program/unit link in ssadb_links. The project database keeps metadata and
+// the link, never a second copy of SSAIR.
 func (p *Project) SaveSSAForFunction(ctx context.Context, ref, stagedName string, options ...reify.Option) (*reify.SaveResult, error) {
 	if p.readOnly {
 		return nil, ErrReadOnly
@@ -39,10 +40,18 @@ func (p *Project) SaveSSAForFunction(ctx context.Context, ref, stagedName string
 	if function.Size == 0 {
 		return nil, queryError("function", "%s has no bounded range", function.Name)
 	}
+	artifact, closeSource, err := p.openVerifiedSource(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer closeSource()
+	if err := checkExecutableRange(artifact, function.Address, function.Size); err != nil {
+		return nil, err
+	}
 	options = append(options,
 		reify.WithAddress(fmt.Sprintf("0x%x", function.Address), fmt.Sprintf("0x%x", function.Size)),
 	)
-	result, err := reify.Save(ctx, p.binary.SourcePath, stagedName, options...)
+	result, err := reify.SaveArtifact(ctx, artifact, stagedName, options...)
 	if err != nil {
 		return nil, err
 	}
@@ -50,6 +59,24 @@ func (p *Project) SaveSSAForFunction(ctx context.Context, ref, stagedName string
 		return nil, err
 	}
 	return result, nil
+}
+
+// SaveSSAAll saves every function in the project's binary. It uses the same
+// verified source handle as the per-function export, so a file replaced after
+// import is refused instead of being written under the old project id.
+func (p *Project) SaveSSAAll(ctx context.Context, stagedName string, options ...reify.Option) (*reify.SaveResult, error) {
+	if p.readOnly {
+		return nil, ErrReadOnly
+	}
+	if stagedName == "" {
+		return nil, queryError("staged", "must not be empty")
+	}
+	artifact, closeSource, err := p.openVerifiedSource(ctx)
+	if err != nil {
+		return nil, err
+	}
+	defer closeSource()
+	return reify.SaveArtifact(ctx, artifact, stagedName, options...)
 }
 
 // RecordSSADBLink records a program-level ssadb association (for --all).

@@ -269,6 +269,27 @@ func LiftStream(ctx context.Context, path string, w io.Writer, options ...Option
 // each finished batch into stagedName in ssadb and releasing its bodies before
 // starting the next batch.
 func Save(ctx context.Context, path, stagedName string, options ...Option) (*SaveResult, error) {
+	settings := config(options)
+	format, err := resolveFormat(settings.Format)
+	if err != nil {
+		return nil, err
+	}
+	artifact, err := loader.Default.OpenFileAs(ctx, path, format)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = artifact.Close() }()
+	return SaveArtifact(ctx, artifact, stagedName, options...)
+}
+
+// SaveArtifact saves SSA for an artifact the caller already opened. The
+// artifact must stay open for the duration of the call, and the caller keeps
+// ownership: SaveArtifact never reopens the source path. This is the entry
+// point for callers that verified a file fingerprint through an open handle.
+func SaveArtifact(ctx context.Context, artifact *core.Artifact, stagedName string, options ...Option) (*SaveResult, error) {
+	if artifact == nil {
+		return nil, fmt.Errorf("save: nil artifact")
+	}
 	if stagedName == "" {
 		return nil, fmt.Errorf("save: empty staged program name")
 	}
@@ -279,15 +300,15 @@ func Save(ctx context.Context, path, stagedName string, options ...Option) (*Sav
 	if err := validateSSAPasses(settings.SSAPasses); err != nil {
 		return nil, err
 	}
-	format, err := resolveFormat(settings.Format)
-	if err != nil {
-		return nil, err
+	if settings.Format != "" {
+		format, err := resolveFormat(settings.Format)
+		if err != nil {
+			return nil, err
+		}
+		if artifact.Format != format {
+			return nil, fmt.Errorf("save: artifact format %s does not match forced format %s", artifact.Format, format)
+		}
 	}
-	artifact, err := loader.Default.OpenFileAs(ctx, path, format)
-	if err != nil {
-		return nil, err
-	}
-	defer func() { _ = artifact.Close() }()
 
 	asmOptions, err := buildASMOptions(artifact, settings)
 	if err != nil {
