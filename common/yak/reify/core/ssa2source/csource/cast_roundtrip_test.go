@@ -24,3 +24,31 @@ func TestIntegerStorageKeepsOnlyFinalConversion(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func TestMaskedRegisterAddress(t *testing.T) {
+	dst, ptr := unsignedType(8), voidPointerCType()
+	for _, mask := range []string{"0xff", "0xffff", "0xffffffff"} {
+		bits := "((uint64_t)(v1) & " + mask + "ULL)"
+		text := "((uint8_t *)(" + bits + "))"
+		if got := assignText(dst, ptr, text); got != bits {
+			t.Fatalf("lost masked bits: %s", got)
+		}
+		if got := assignText(ptr, ptr, text); got != text {
+			t.Fatalf("changed a pointer assignment: %s", got)
+		}
+	}
+	for _, text := range []string{
+		"((uint8_t *)(v1))",
+		"((uint8_t *)((v1 & 0xffULL))) + ((uint8_t *)((v2 & 0xffULL)))",
+		"((uint8_t *)((v1 & 0xffULL))) + 1",
+		`((uint8_t *)((f("(") & 0xffULL)))`,
+	} {
+		if _, ok := maskedRegister(text); ok {
+			t.Fatalf("accepted %q", text)
+		}
+	}
+	ptr.Size = 4
+	if got := assignText(dst, ptr, "((uint8_t *)((v1 & 0xffULL)))"); !strings.Contains(got, "(uint8_t *)") {
+		t.Fatalf("lost the narrowing pointer conversion: %s", got)
+	}
+}

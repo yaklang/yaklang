@@ -114,3 +114,53 @@ func (e *ssaEmitter) zeroExtendedText(value ssa.Value, text string) (string, boo
 	}
 	return fmt.Sprintf("(%s & 0x%xULL)", inner, (uint64(1)<<t.Bits)-1), true
 }
+
+// A register may be truncated, widened and then merged into a phi. Its
+// original high bits are irrelevant when every consumer discards them.
+func (e *ssaEmitter) onlyLowBitsRead(id, width int64) bool {
+	queue := []int64{id}
+	budget := maxInlineExprDepth // Stay conservative on cycles and large merges.
+	for len(queue) != 0 {
+		current := queue[0]
+		queue = queue[1:]
+		budget -= len(e.live[current])
+		if len(e.live[current]) == 0 || budget < 0 {
+			return false
+		}
+		for _, use := range e.live[current] {
+			if use.effect {
+				return false
+			}
+			user, _ := e.fn.GetInstructionById(use.at)
+			switch u := user.(type) {
+			case *ssa.BinOp:
+				if u.Op != ssa.OpAnd || u.X != current {
+					return false
+				}
+				mask, _ := u.GetValueById(u.Y)
+				if n := maskWidth(mask); n == 0 || n > width {
+					return false
+				}
+				continue
+			case *ssa.TypeCast:
+				typ := e.cType(u.GetType())
+				if integerCType(typ) && typ.Bits <= width {
+					continue
+				}
+				if !integerCType(typ) && !pointerCType(typ) {
+					return false
+				}
+			case *ssa.Phi:
+			default:
+				return false
+			}
+			queue = append(queue, use.at)
+		}
+	}
+	return true
+}
+
+func (e *ssaEmitter) addressNeedsWidth(v ssa.Value) bool {
+	t := e.cType(v.GetType())
+	return integerCType(t) && t.Bits < e.p.pointerSize*8 && !e.onlyLowBitsRead(v.GetId(), t.Bits)
+}
