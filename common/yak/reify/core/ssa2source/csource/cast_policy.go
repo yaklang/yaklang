@@ -236,6 +236,16 @@ func (e *ssaEmitter) callReturnCType(call *ssa.Call) *CType {
 	if description := e.modelExtern(name); description != nil && description.Return != nil {
 		return description.Return
 	}
+	if headerExterns[name] {
+		// The header declares the real type; the assignment keeps its cast.
+		return nil
+	}
+	if _, ok := callee.(*ssa.Function); ok {
+		// externPrototypes declares every other callee as `uint64_t name()`.
+		// Returning that type keeps the assignment from adding a cast the
+		// prototype already states.
+		return unsignedType(8)
+	}
 	return nil
 }
 
