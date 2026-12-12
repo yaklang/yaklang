@@ -181,13 +181,18 @@ func (e *ssaEmitter) armsFit(trueSet, falseSet map[int64]bool, inSeq map[int64]b
 func (e *ssaEmitter) emitIfElse(block *ssa.BasicBlock, ifInstruction *ssa.If, conditionValue ssa.Value, join int64, trueSet, falseSet map[int64]bool) {
 	condition := e.expression(conditionValue)
 	header := e.body.Len()
-	if len(trueSet) == 0 && len(falseSet) == 0 {
+	// An arm that is the join itself has nothing to run: only its copies stay.
+	// A folded return also has an empty set, but it states a return, so the
+	// empty arm still belongs in the braces.
+	trueJoins := ifInstruction.True == join
+	falseJoins := ifInstruction.False == join
+	if trueJoins && falseJoins {
 		for _, line := range e.edgeCopyLines(block.GetId(), join) {
 			e.writeStatement(line)
 		}
 		return
 	}
-	if len(trueSet) == 0 {
+	if trueJoins {
 		e.writeStatement(e.pad() + "if (!(" + condition + ")) {")
 		e.flushLineNotes()
 		e.markSource(header, e.body.Len(), ifInstruction.GetId())
@@ -199,7 +204,7 @@ func (e *ssaEmitter) emitIfElse(block *ssa.BasicBlock, ifInstruction *ssa.If, co
 	e.flushLineNotes()
 	e.markSource(header, e.body.Len(), ifInstruction.GetId())
 	e.emitArm(block, ifInstruction.True, join, trueSet)
-	if len(falseSet) == 0 {
+	if falseJoins {
 		e.writeStatement(e.pad() + "}")
 		return
 	}
@@ -430,7 +435,12 @@ func (e *ssaEmitter) armRegion(start, branch, join int64) (map[int64]bool, bool)
 		if id == join || set[id] {
 			continue
 		}
-		if e.emitted[id] || e.tailReturn[id] {
+		if e.tailReturn[id] {
+			// A fixed return needs no block: the edge that reaches it states
+			// the return, so the arm closes there.
+			continue
+		}
+		if e.emitted[id] {
 			return nil, false
 		}
 		block, ok := e.blocks[id]
@@ -451,7 +461,7 @@ func (e *ssaEmitter) armRegion(start, branch, join int64) (map[int64]bool, bool)
 			return nil, false
 		}
 		for _, succ := range e.successorsInEmission(block) {
-			if succ == join || set[succ] {
+			if succ == join || set[succ] || e.tailReturn[succ] {
 				continue
 			}
 			return nil, false
