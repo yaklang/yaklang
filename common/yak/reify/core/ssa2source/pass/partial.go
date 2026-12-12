@@ -2,66 +2,90 @@ package pass
 
 import "github.com/yaklang/yaklang/common/yak/ssa"
 
-// SimplifyPartialWrites removes the `old & ~0xff | low & 0xff` merge that is
-// produced by a byte register write followed by a zero-extension. The low-byte
-// value is the actual result of that sequence.
+// SimplifyPartialWrites folds low-byte reads of a partial register write.
+// Wider reads still need the old high bits and the new byte's mask.
 func SimplifyPartialWrites(program *ssa.Program) int {
 	if program == nil {
 		return 0
 	}
 	replaced := 0
 	program.Funcs.ForEach(func(_ string, function *ssa.Function) bool {
-		if function == nil || function.IsExtern() {
-			return true
-		}
-		for _, blockID := range function.Blocks {
-			block, ok := function.GetBasicBlockByID(blockID)
-			if !ok || block == nil {
-				continue
-			}
-			for _, instructionID := range block.Insts {
-				instruction, ok := function.GetInstructionById(instructionID)
-				if !ok || instruction == nil {
-					continue
-				}
-				or, ok := instruction.(*ssa.BinOp)
-				if !ok || or == nil || or.Op != ssa.OpOr {
-					continue
-				}
-				left, right := orBinOpValue(or, or.X), orBinOpValue(or, or.Y)
-				if left == nil || right == nil {
-					continue
-				}
-				var high, low *ssa.BinOp
-				if isMaskedOr(or, left, right) {
-					high, low = left, right
-				} else if isMaskedOr(or, right, left) {
-					high, low = right, left
-				}
-				if high == nil || low == nil || low.X == 0 {
-					continue
-				}
-				// Only drop the `old & ~0xff` high part when it is provably zero
-				// (e.g. a small constant with no bits above byte 0) or every user
-				// of `or` truncates/masks the result to <= 8 bits.
-				if !highBitsKnownZero(or, high.X) && !allUsersTruncateToByte(or) {
-					continue
-				}
-				// Replace with `low` (`src & 0xff`), not unmasked `low.X`, unless
-				// `low.X` is already provably 8-bit wide.
-				var replacement ssa.Value = low
-				if src, ok := or.GetValueById(low.X); ok && src != nil && isByteWideValue(src) {
-					replacement = src
-				}
-				ssa.ReplaceValue(or, replacement, func(instruction ssa.Instruction) bool {
-					return instruction == or
-				})
-				replaced++
-			}
-		}
+		replaced += simplifyPartialWrites(function)
 		return true
 	})
 	return replaced
+}
+
+func simplifyPartialWrites(fn *ssa.Function) int {
+	if fn == nil || fn.IsExtern() {
+		return 0
+	}
+	replaced := 0
+	for _, blockID := range fn.Blocks {
+		block, ok := fn.GetBasicBlockByID(blockID)
+		if !ok || block == nil {
+			continue
+		}
+		for _, id := range block.Insts {
+			instruction, _ := fn.GetInstructionById(id)
+			or, ok := instruction.(*ssa.BinOp)
+			if !ok || or == nil || or.Op != ssa.OpOr {
+				continue
+			}
+			high, low := orBinOpValue(or, or.X), orBinOpValue(or, or.Y)
+			if isMaskedOr(or, low, high) {
+				high, low = low, high
+			} else if !isMaskedOr(or, high, low) {
+				continue
+			}
+			if foldByteMerge(or, high, low) {
+				replaced++
+			}
+		}
+	}
+	return replaced
+}
+
+func foldByteMerge(or, high, low *ssa.BinOp) bool {
+	old, _ := or.GetValueById(high.X)
+	if highBytesZero(old) && len(or.GetUsers()) != 0 {
+		ssa.ReplaceValue(or, low, func(ssa.Instruction) bool { return false })
+		return true
+	}
+
+	// The same merge can feed a byte read and a full register read.
+	// Redirect only the byte read, leaving the register binding intact.
+	var reads []*ssa.TypeCast
+	for _, user := range or.GetUsers() {
+		cast, ok := user.(*ssa.TypeCast)
+		if !ok || cast.Value != or.GetId() || cast.GetType() == nil {
+			continue
+		}
+		switch cast.GetType().String() {
+		case "i8", "int8", "uint8":
+			reads = append(reads, cast)
+		}
+	}
+	for _, cast := range reads {
+		cast.ReplaceValue(or, low)
+		or.RemoveUser(cast)
+		low.AddUser(cast)
+	}
+	return len(reads) != 0
+}
+
+func highBytesZero(value ssa.Value) bool {
+	if c, ok := ssa.ToConstInst(value); ok && c != nil {
+		n, ok := constAddress(c)
+		return ok && n <= 0xff
+	}
+	// A 32-bit register clear is commonly widened to an i64 zero.
+	if cast, ok := ssa.ToTypeCast(value); ok && isIntegerSSAType(cast.GetType()) {
+		inner, _ := cast.GetValueById(cast.Value)
+		c, _ := ssa.ToConstInst(inner)
+		return isZeroConstant(c)
+	}
+	return false
 }
 
 func orBinOpValue(instruction ssa.Instruction, id int64) *ssa.BinOp {
@@ -84,28 +108,12 @@ func isMask255(instruction ssa.Instruction, id int64) bool {
 	if !ok || value == nil {
 		return false
 	}
-	if cast, ok := ssa.ToTypeCast(value); ok && cast != nil {
-		value, ok = cast.GetValueById(cast.Value)
-		if !ok || value == nil {
-			return false
-		}
-	}
 	constant, ok := ssa.ToConstInst(value)
 	if !ok || constant == nil {
 		return false
 	}
-	switch raw := constant.GetRawValue().(type) {
-	case int:
-		return raw == 255
-	case int64:
-		return raw == 255
-	case uint64:
-		return raw == 255
-	case uint32:
-		return raw == 255
-	default:
-		return false
-	}
+	mask, ok := constAddress(constant)
+	return ok && mask == 255
 }
 
 func isByteWideType(typ ssa.Type) bool {

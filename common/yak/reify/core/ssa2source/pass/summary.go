@@ -314,7 +314,9 @@ func (s *ProgramSummary) ApplyFunctions(functions []*ssa.Function, stringAt func
 		case "refine-return-types":
 			s.refineReturnTypesOn(functions)
 		case "simplify-partial-writes":
-			simplifyPartialWritesOn(functions)
+			for _, fn := range functions {
+				simplifyPartialWrites(fn)
+			}
 		case "redefine-type-value":
 			s.redefineTypeValueOn(functions, stringAt)
 		default:
@@ -558,50 +560,6 @@ func inferTypesOn(functions []*ssa.Function, sharedReturnsPtr func(string) bool)
 	}
 	localPtrs := make(map[string]bool, len(funcs))
 	runInferRounds(funcs, localPtrs, sharedReturnsPtr)
-}
-
-func simplifyPartialWritesOn(functions []*ssa.Function) {
-	for _, function := range functions {
-		if function == nil || function.IsExtern() {
-			continue
-		}
-		for _, blockID := range function.Blocks {
-			block, ok := function.GetBasicBlockByID(blockID)
-			if !ok || block == nil {
-				continue
-			}
-			for _, instructionID := range block.Insts {
-				instruction, ok := function.GetInstructionById(instructionID)
-				if !ok || instruction == nil {
-					continue
-				}
-				or, ok := instruction.(*ssa.BinOp)
-				if !ok || or == nil || or.Op != ssa.OpOr {
-					continue
-				}
-				left, right := orBinOpValue(or, or.X), orBinOpValue(or, or.Y)
-				if left == nil || right == nil {
-					continue
-				}
-				var low *ssa.BinOp
-				if isMaskedOr(or, left, right) {
-					low = right
-				} else if isMaskedOr(or, right, left) {
-					low = left
-				}
-				if low == nil || low.X == 0 {
-					continue
-				}
-				source, ok := or.GetValueById(low.X)
-				if !ok || source == nil {
-					continue
-				}
-				ssa.ReplaceValue(or, source, func(instruction ssa.Instruction) bool {
-					return instruction == or
-				})
-			}
-		}
-	}
 }
 
 // returnDependentCallIDs traces backwards from ret.Results through Add/Sub/Phi/TypeCast
