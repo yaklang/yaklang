@@ -356,6 +356,13 @@ func (e *ssaEmitter) edgeNameIsFree(block *ssa.BasicBlock, phiID int64, index in
 		if !e.blockDominates(otherBlock.GetId(), pred.GetId()) || e.blockDominates(block.GetId(), otherBlock.GetId()) {
 			return false
 		}
+		// Both phis are defined together before reaching the branch.
+		// Their copies must not write the same variable on entry.
+		for _, id := range otherBlock.Phis {
+			if id != incoming && e.phiEdgeNames[id] == phiID {
+				return false
+			}
+		}
 		if e.deadPhis[other.GetId()] || e.aliasIDs[other.GetId()] != 0 {
 			return false
 		}

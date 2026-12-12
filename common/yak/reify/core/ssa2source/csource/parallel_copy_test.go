@@ -125,3 +125,41 @@ func TestEntryPhiUseRequiresExclusiveTransfer(t *testing.T) {
 		}
 	}
 }
+
+func TestParallelPhisSelectedAfterBranch(t *testing.T) {
+	// Both values reach b4 together. Lowering the select splits the block.
+	// Assigning both inputs to the result variable loses the first.
+	const blocks = `block b1 @ 0x1000
+  0x1000  v1:i64 = read_register %rdi
+  0x1001  v2:i64 = constant 0x1
+  0x1002  v3:i64 = and v1, v2
+  0x1003  branch v3 -> b2, b3
+block b2 @ 0x1004
+  0x1004  v4:i64 = constant 0x11
+  0x1005  v5:i64 = constant 0x12
+  0x1006  write_register %rbx, v4
+  0x1007  write_register %rcx, v5
+  0x1008  jump -> b4
+block b3 @ 0x1009
+  0x1009  v6:i64 = constant 0x21
+  0x100a  v7:i64 = constant 0x22
+  0x100b  write_register %rbx, v6
+  0x100c  write_register %rcx, v7
+  0x100d  jump -> b4
+block b4 @ 0x100e
+  0x100e  v8:i64 = constant 0x2
+  0x100f  v9:i64 = and v1, v8
+  0x1010  v10:i64 = read_register %rbx
+  0x1011  v11:i64 = read_register %rcx
+  0x1012  v12:i64 = select v9, v10, v11
+  0x1013  jump -> b5
+block b5 @ 0x1014
+  0x1014  v13:i64 = add v12, v2
+  0x1015  return v13`
+	checkWordCases(t, []wordCase{
+		{"pick00", blocks, 0, 0x23},
+		{"pick01", blocks, 1, 0x13},
+		{"pick10", blocks, 2, 0x22},
+		{"pick11", blocks, 3, 0x12},
+	})
+}
