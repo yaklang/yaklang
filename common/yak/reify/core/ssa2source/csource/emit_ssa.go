@@ -246,6 +246,9 @@ type ssaEmitter struct {
 	importKinds     map[string]string
 	declaredExterns map[string]bool
 	externDecls     map[string]string
+	// declNameTypes is the C type each variable name is declared with in the
+	// pass being emitted.
+	declNameTypes map[string]*CType
 	// integerViews holds values the body reads only as integers.
 	integerViews map[int64]bool
 	// paramViews holds parameters every reader casts to an integer.
@@ -4548,6 +4551,9 @@ func (e *ssaEmitter) valueName(id int64) string {
 }
 
 func (e *ssaEmitter) valueType(id int64) *CType {
+	if canonical, ok := e.aliasIDs[id]; ok && canonical != 0 && canonical != id {
+		return e.valueType(canonical)
+	}
 	if pointee, ok := e.derefViews[id]; ok {
 		return &CType{Kind: TypePointer, Bits: 64, Size: 8, Alias: pointee + " *"}
 	}
@@ -4708,6 +4714,29 @@ const (
 	maxFrameExtentBytes = int64(256 << 10) // 256 KiB sane stack frame ceiling (safe under 1 MiB Windows + ASan stacks)
 	maxFrameAboveBytes  = int64(64 << 10)  // 64 KiB ceiling for caller stack arguments / shadow space above frame
 )
+
+func (e *ssaEmitter) declaredTypeFor(name string, id int64) *CType {
+	if typ, ok := e.declNameTypes[name]; ok {
+		return typ
+	}
+	return e.valueType(id)
+}
+
+func parseValueName(name string) (int64, bool) {
+	if len(name) < 2 || name[0] != 'v' {
+		return 0, false
+	}
+	for _, digit := range name[1:] {
+		if digit < '0' || digit > '9' {
+			return 0, false
+		}
+	}
+	id, err := strconv.ParseInt(name[1:], 10, 64)
+	if err != nil {
+		return 0, false
+	}
+	return id, true
+}
 
 func (e *ssaEmitter) frameExtents() (below, above int64) {
 	below = int64(64)
@@ -9133,6 +9162,10 @@ func expressionText(value ssa.Value) string {
 // declaredType reports the C type a rendered name was declared with. A name
 // that is not a parameter or a known local has no declaration.
 func (e *ssaEmitter) declaredType(name string) *CType {
+	if typ, ok := e.declNameTypes[name]; ok {
+		// The declaration of this pass states one type per spelling.
+		return typ
+	}
 	for _, local := range e.locals {
 		if local.Name == name || local.Local.Name == name {
 			return local.Local.Type
@@ -9143,21 +9176,18 @@ func (e *ssaEmitter) declaredType(name string) *CType {
 			return param.Type
 		}
 	}
-	if e.nameToID != nil {
-		if id, ok := e.nameToID[name]; ok {
-			return e.lookupCachedType(id)
+	for id, written := range e.written {
+		if written == name {
+			return e.valueType(id)
 		}
 	}
-	if len(name) > 1 && name[0] == 'v' {
-		if id, err := strconv.ParseInt(name[1:], 10, 64); err == nil {
-			if typ := e.lookupCachedType(id); typ != nil {
-				return typ
-			}
-		}
+	if id, ok := parseValueName(name); ok && e.named[id] && e.valueNames[id] == "" {
+		// The default spelling names the value itself.
+		return e.valueType(id)
 	}
 	for id, rendered := range e.valueNames {
 		if rendered == name {
-			return e.lookupCachedType(id)
+			return e.valueType(id)
 		}
 	}
 	return nil

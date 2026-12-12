@@ -266,18 +266,26 @@ func (e *ssaEmitter) definitionCType(value ssa.Value) *CType {
 	if value == nil {
 		return nil
 	}
+	if canonical, ok := e.aliasIDs[value.GetId()]; ok && canonical != 0 && canonical != value.GetId() {
+		// The text is the alias name, so the type is the one that name has.
+		return e.valueType(canonical)
+	}
 	switch typed := value.(type) {
+	case *ssa.Call:
+		if e.inlineIDs[typed.GetId()] {
+			// The text is the call expression, which carries the return type
+			// the callee's declaration states.
+			if typ := e.callReturnCType(typed); typ != nil {
+				return typ
+			}
+		}
+		return e.valueType(typed.GetId())
 	case *ssa.TypeCast:
 		return e.cType(typed.GetType())
 	case *ssa.BinOp:
-		if (typed.Op == ssa.OpAdd || typed.Op == ssa.OpSub) && (e.pointerOperand(typed.X) || e.pointerOperand(typed.Y)) {
-			// This emitter performs pointer-typed additions and subtractions in
-			// uintptr_t arithmetic, so the rendered expression is an integer.
-			return unsignedType(int64(e.p.pointerSize))
-		}
-		return e.valueType(value.GetId())
+		return e.binOpTextCType(typed)
 	case *ssa.UnOp:
-		return e.cType(typed.GetType())
+		return e.unOpTextCType(typed)
 	case *ssa.Parameter:
 		if typ := e.paramCType[typed.GetId()]; typ != nil {
 			return typ
@@ -287,6 +295,87 @@ func (e *ssaEmitter) definitionCType(value ssa.Value) *CType {
 		return e.constCType(typed)
 	}
 	return e.valueType(value.GetId())
+}
+
+// binOpTextCType reports the C type of the text a binary operation renders.
+// It has to follow the renderer, not the SSA type: a bitwise operation over a
+// pointer is written as 64-bit integer arithmetic, and a comparison always
+// yields a C int, so a destination reached by that text needs the conversion
+// the declaration states.
+func (e *ssaEmitter) binOpTextCType(binop *ssa.BinOp) *CType {
+	left, _ := e.fn.GetValueById(binop.X)
+	right, _ := e.fn.GetValueById(binop.Y)
+	leftPointer := e.renderedPointer(left)
+	rightPointer := e.renderedPointer(right)
+	switch binop.Op {
+	case ssa.OpAdd:
+		if leftPointer && rightPointer {
+			// Two addresses added as 64-bit numbers.
+			return unsignedType(8)
+		}
+		if leftPointer || rightPointer {
+			// Byte offset arithmetic reads and writes a byte pointer. Keeping
+			// that type is also what makes a caller cast the sum to the
+			// pointer type the callee's parameter states.
+			return e.bytePointerType()
+		}
+	case ssa.OpSub:
+		if leftPointer && rightPointer {
+			// A difference of addresses is a byte count, an integer.
+			return signedType(8)
+		}
+		if leftPointer {
+			return e.bytePointerType()
+		}
+		if rightPointer {
+			// An integer minus an address is written as 64-bit arithmetic.
+			return unsignedType(8)
+		}
+	case ssa.OpAnd, ssa.OpOr, ssa.OpXor, ssa.OpAndNot, ssa.OpShl, ssa.OpShr:
+		// The renderer states the 64-bit integer its operands are taken as.
+		return unsignedType(8)
+	}
+	switch binaryOperator(binop.Op) {
+	case "==", "!=", "<", ">", "<=", ">=":
+		return &CType{Kind: TypeInt, Bits: 32, Size: 4}
+	}
+	return e.cType(binop.GetType())
+}
+
+// unOpTextCType reports the C type of the text a unary operation renders.
+func (e *ssaEmitter) unOpTextCType(unop *ssa.UnOp) *CType {
+	switch unop.Op {
+	case ssa.OpNeg:
+		return signedType(8)
+	case ssa.OpBitwiseNot:
+		return unsignedType(8)
+	}
+	return e.cType(unop.GetType())
+}
+
+// renderedPointer reports that the text the emitter writes for value is a C
+// pointer. The SSA type is not enough: the same value renders as integer
+// arithmetic when a reader asks for a 64-bit integer, and two addresses added
+// write a number.
+func (e *ssaEmitter) renderedPointer(value ssa.Value) bool {
+	if value == nil {
+		return false
+	}
+	typ := e.exprCType(value)
+	return typ != nil && (typ.Kind == TypePointer || typ.Kind == TypeArray)
+}
+
+// integerOperandText turns a pointer operand into the 64-bit integer the
+// operation works on. C does not convert a pointer implicitly, so the cast
+// states the bit pattern the arithmetic reads.
+func (e *ssaEmitter) integerOperandText(value ssa.Value, text string) string {
+	if !e.renderedPointer(value) {
+		return text
+	}
+	if strings.HasPrefix(text, "(uint64_t)(") {
+		return text
+	}
+	return "(uint64_t)(" + text + ")"
 }
 
 // pointerOperand reports that the operand is an SSA pointer.
@@ -534,7 +623,127 @@ func derefText(pointee *CType, address string) string {
 // the access is a plain dereference and the cast goes away.
 func (e *ssaEmitter) derefAddress(pointee *CType, address string) string {
 	if pointee != nil && validIdentifier(address) && e.derefPointees[address] == CTypeName(pointee) {
-		return "(*" + address + ")"
+		// The plain form is only valid while the declaration really has the
+		// pointee pointer type. A view can name a different type (or a name can
+		// be reused), and then the cast is what makes the access well formed.
+		declared := e.declaredType(address)
+		if sameCType(declared, &CType{Kind: TypePointer, Elem: pointee, Bits: 64, Size: 8}) {
+			return "(*" + address + ")"
+		}
 	}
 	return derefText(pointee, address)
+}
+
+// repairAssignment states the conversion C requires between a variable and the
+// value assigned to it. The declaration of the pass is the authority: a pointer
+// cannot take an integer and an integer cannot take a pointer without a cast,
+// whatever the type inferred for the value said. Only the pointer/integer
+// boundary is repaired, because that is the one C never converts implicitly.
+func (e *ssaEmitter) repairAssignment(text string) string {
+	equal := strings.Index(text, " = ")
+	if equal < 0 || !strings.HasSuffix(text, ";") {
+		return text
+	}
+	target := strings.TrimSpace(text[:equal])
+	if !validIdentifier(target) {
+		return text
+	}
+	to := e.declaredType(target)
+	if to == nil {
+		return text
+	}
+	right := strings.TrimSpace(text[equal+3 : len(text)-1])
+	from := e.textCType(right)
+	if from == nil || implicitConversion(to, from) {
+		return text
+	}
+	return text[:equal+3] + assignText(to, from, right) + ";"
+}
+
+// textCType answers the C type of a rendered expression when the text states
+// it: a declared name, an explicit cast, a comparison, or a dereference written
+// with its pointee type. Anything else stays unknown and the statement keeps
+// the text the emitter produced.
+func (e *ssaEmitter) textCType(text string) *CType {
+	if text == "" {
+		return nil
+	}
+	if validIdentifier(text) {
+		return e.declaredType(text)
+	}
+	widened := strings.TrimLeft(text, "(")
+	for _, name := range integerCastNames {
+		if strings.HasPrefix(widened, name+")(") {
+			return unsignedType(8)
+		}
+	}
+	if typ, ok := pointerCastTextCType(text); ok {
+		return typ
+	}
+	if comparisonResult(text) {
+		return &CType{Kind: TypeInt, Bits: 32, Size: 4}
+	}
+	return nil
+}
+
+// integerCastNames lists the integer spellings the renderer puts in front of a
+// value it widens or narrows.
+var integerCastNames = []string{
+	"uint64_t", "int64_t", "uintptr_t", "uint32_t", "int32_t",
+	"uint16_t", "int16_t", "uint8_t", "int8_t", "bool",
+}
+
+// pointerCastTextCType recognises the leading cast of a pointer expression.
+// The renderer writes ((void *)(TEXT)) or ((struct name *)(TEXT)), and the
+// pointee text never contains a parenthesis, so the first " *)(" separates the
+// type from the operand.
+func pointerCastTextCType(text string) (*CType, bool) {
+	var trimmed string
+	switch {
+	case strings.HasPrefix(text, "(("):
+		trimmed = text[2:]
+	case strings.HasPrefix(text, "("):
+		trimmed = text[1:]
+	default:
+		return nil, false
+	}
+	if trimmed == "" || !isTypeStart(trimmed[0]) {
+		return nil, false
+	}
+	at := strings.Index(trimmed, " *)(")
+	if at < 0 {
+		if at = strings.Index(trimmed, " *)"); at < 0 {
+			return nil, false
+		}
+	}
+	return &CType{Kind: TypePointer, Bits: 64, Size: 8}, true
+}
+
+func isTypeStart(ch byte) bool {
+	return ch == '_' || ch >= 'a' && ch <= 'z' || ch >= 'A' && ch <= 'Z'
+}
+
+// comparisonResult reports a parenthesised comparison, which C evaluates to an
+// int. The operator has to sit at the outermost level of the expression so a
+// comparison nested inside an operand does not count.
+func comparisonResult(text string) bool {
+	if !strings.HasPrefix(text, "(") {
+		return false
+	}
+	depth := 0
+	for index := 0; index < len(text); index++ {
+		switch ch := text[index]; ch {
+		case '(':
+			depth++
+		case ')':
+			if depth--; depth < 0 {
+				return false
+			}
+		case '=', '!', '<', '>':
+			if depth == 1 {
+				return true
+			}
+		}
+	}
+	return false
 }

@@ -88,6 +88,7 @@ func breakPoint(text string, limit int) int {
 
 // writeStatement writes one line, wrapped when it is too wide.
 func (e *ssaEmitter) writeStatement(text string) {
+	text = e.repairAssignment(text)
 	if isSelfAssignment(text) {
 		return
 	}

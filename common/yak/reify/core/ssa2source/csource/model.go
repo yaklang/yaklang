@@ -1620,6 +1620,9 @@ func Declare(t *CType, name string) string {
 	case TypeArray:
 		return Declare(t.Elem, name+"["+strconv.FormatInt(t.Len, 10)+"]")
 	case TypePointer:
+		if t.Alias != "" {
+			return t.Alias + name
+		}
 		if t.Elem != nil && t.Elem.Kind == TypeFunc {
 			return "void *" + name
 		}
