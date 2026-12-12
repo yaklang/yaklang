@@ -5,9 +5,12 @@ import "strings"
 // A nested if can join its parent only when it is the entire arm and
 // neither has an else. Match the emitter's own unwrapped headers and
 // closing lines. Braces inside expressions and comments are not delimiters.
-func singleArms(lines []string) map[int]int {
+// Record which closing braces can fall through, including those of else
+// arms. Closing a loop instead returns to the header.
+func conditionalEnds(lines []string) (map[int]int, []bool) {
 	open := make(map[int]int)
 	closeAt := make(map[int]int)
+	closesIf := make([]bool, len(lines))
 	for i, line := range lines {
 		text := strings.TrimLeft(line, " ")
 		indent := len(line) - len(text)
@@ -15,15 +18,18 @@ func singleArms(lines []string) map[int]int {
 		case strings.HasPrefix(text, "if (") && strings.HasSuffix(text, ") {\n"):
 			open[indent] = i
 		case strings.HasPrefix(text, "} else "):
-			delete(open, indent)
+			open[indent] = -1
 		case text == "}\n":
 			if start, ok := open[indent]; ok {
-				closeAt[start] = i
+				closesIf[i] = true
+				if start >= 0 {
+					closeAt[start] = i
+				}
 				delete(open, indent)
 			}
 		}
 	}
-	return closeAt
+	return closeAt, closesIf
 }
 
 func (e *ssaEmitter) joinConditions(firstRange int) {
@@ -32,7 +38,7 @@ func (e *ssaEmitter) joinConditions(firstRange int) {
 		return
 	}
 	lines := strings.SplitAfter(body, "\n")
-	closeAt := singleArms(lines)
+	closeAt, _ := conditionalEnds(lines)
 	drop := make(map[int]bool)
 	var edits []textEdit
 	offset, indent := 0, 0
