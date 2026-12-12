@@ -126,6 +126,7 @@ func RenderSSAWithOptions(ctx context.Context, program *ssa.Program, artifact *c
 		e.functionByName[function.GetName()] = function
 	}
 	e.assignCNames()
+	e.planParamViews()
 	e.collectCallSignatures()
 	e.collectData()
 	e.initImportNames()
@@ -1582,6 +1583,8 @@ func (e *ssaEmitter) ssaParams(function *ssa.Function) []*Local {
 		typ := e.cType(value.GetType())
 		if recovered := e.model.Recovered[value.GetId()]; recovered != nil {
 			typ = recovered
+		} else if e.paramViews[id] {
+			typ = integerViewType()
 		} else if e.isPointerUsed32(function, value.GetId()) && typ != nil && (typ.Kind == TypeUInt || typ.Kind == TypeInt) {
 			typ = e.p.pointerType()
 		}
@@ -1823,11 +1826,7 @@ func (e *ssaEmitter) paramDecls(params []*Local) string {
 		if !validIdentifier(name) {
 			name = "p" + strconv.Itoa(index)
 		}
-		typ := param.Type
-		if e.fn != nil && index < len(e.fn.Params) && e.paramViews[e.fn.Params[index]] {
-			typ = integerViewType()
-		}
-		parts = append(parts, Declare(typ, name))
+		parts = append(parts, Declare(param.Type, name))
 	}
 	return strings.Join(parts, ", ")
 }
@@ -2034,6 +2033,9 @@ func (e *ssaEmitter) collectCallSignatures() {
 						continue
 					}
 					typ := e.cType(arg.GetType())
+					if e.paramViews[argID] {
+						typ = integerViewType()
+					}
 					// A shared register can look like an address at another
 					// use. Preserve the declared width of this argument.
 					if index < len(definition.Params) {
@@ -3311,7 +3313,6 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 	e.pointerViews = make(map[int64]bool)
 	e.derefPointees = make(map[string]string)
 	e.derefViews = make(map[int64]string)
-	e.paramViews = make(map[int64]bool)
 
 	ret, params, name := e.signature(function)
 	e.params = params
@@ -5420,9 +5421,9 @@ func (e *ssaEmitter) emitBlockContents(block *ssa.BasicBlock) ssa.Instruction {
 		}
 		e.startEmitted = true
 	}
-	e.emitEffects(block.GetId())
+	copiedStore := e.emitEffects(block.GetId(), block.Insts)
 	var terminator ssa.Instruction
-	for _, id := range block.Insts {
+	for i, id := range block.Insts {
 		if e.ctx.Err() != nil {
 			return nil
 		}
@@ -5447,7 +5448,11 @@ func (e *ssaEmitter) emitBlockContents(block *ssa.BasicBlock) ssa.Instruction {
 		start := e.body.Len()
 		if value, ok := instruction.(ssa.Value); ok {
 			e.emitValue(value)
-			e.emitEffects(id)
+			if id == copiedStore {
+				copiedStore = 0
+			} else if len(e.effects[id]) != 0 {
+				copiedStore = e.emitEffects(id, block.Insts[i+1:])
+			}
 		}
 		e.flushLineNotes()
 		e.markSource(start, e.body.Len(), id)
@@ -5691,10 +5696,23 @@ func (e *ssaEmitter) emitValue(value ssa.Value) bool {
 	return true
 }
 
-func (e *ssaEmitter) emitEffects(id int64) {
-	for _, effect := range e.effects[id] {
+// A scalar copy consumes two effects. Return the second anchor so the
+// block still visits its SSA value but does not repeat the store.
+func (e *ssaEmitter) emitEffects(id int64, following ...[]int64) int64 {
+	effects := e.effects[id]
+	if len(effects) == 1 && effects[0].Kind == ssamachine.Load {
+		var next []int64
+		if len(following) > 0 {
+			next = following[0]
+		}
+		if store := e.emitScalarMove(effects[0], next); store != 0 {
+			return store
+		}
+	}
+	for _, effect := range effects {
 		e.effect(effect)
 	}
+	return 0
 }
 
 func (e *ssaEmitter) emitUnresolvedBranch(indent, reason string) {
@@ -6364,8 +6382,10 @@ func (e *ssaEmitter) expressionBody(value ssa.Value, depth int) string {
 					leftText = fmt.Sprintf("((uintptr_t)(intptr_t)(int32_t)(%s))", leftText)
 					rightText = fmt.Sprintf("((uintptr_t)(%s))", rightText)
 				} else {
-					leftText = fmt.Sprintf("((uintptr_t)(%s))", leftText)
-					if _, rightConst := ssa.ToConstInst(right); !(binop.Op == ssa.OpAdd && rightConst) {
+					if !e.paramViews[binop.X] {
+						leftText = fmt.Sprintf("((uintptr_t)(%s))", leftText)
+					}
+					if _, rightConst := ssa.ToConstInst(right); !(binop.Op == ssa.OpAdd && rightConst) && !e.paramViews[binop.Y] {
 						rightText = fmt.Sprintf("((uintptr_t)(%s))", rightText)
 					}
 				}
