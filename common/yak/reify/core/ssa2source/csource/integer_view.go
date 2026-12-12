@@ -317,6 +317,7 @@ func (e *ssaEmitter) resetEmissionPass(sourceRanges int) {
 	e.lineNotes = nil
 	e.pendingSource = nil
 	e.startEmitted = false
+	e.edgeTemps = e.edgeTemps[:0]
 	e.planDeclNameTypes()
 	if len(e.sourceRanges) > sourceRanges {
 		e.sourceRanges = e.sourceRanges[:sourceRanges]

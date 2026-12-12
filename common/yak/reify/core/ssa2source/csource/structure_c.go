@@ -742,6 +742,23 @@ func (s *cStructurer) writePhiCopies(indent string, copies []phiCopy) {
 		}
 		return
 	}
+	simple := true
+	for _, c := range copies {
+		if c.isVec {
+			simple = false
+			break
+		}
+	}
+	if simple {
+		moves := make([]edgeMove, 0, len(copies))
+		for _, c := range copies {
+			moves = append(moves, edgeMove{dst: c.lhs, rhs: c.expr})
+		}
+		for _, line := range s.e.parallelCopies(moves) {
+			fmt.Fprintf(&s.e.out, "%s%s\n", baseIndent, line)
+		}
+		return
+	}
 	s.e.out.WriteString(baseIndent + "{\n")
 	for i, c := range copies {
 		if c.isVec {
@@ -1240,7 +1257,7 @@ func (s *cStructurer) emitLoop(lp *cLoopInfo, stop int64, outerCtx *cLoopScope, 
 			}
 		}
 	}
-	if ifInst, condExpr, clean := s.isCleanHeaderBlock(header); clean && condExpr != "0" && len(lp.blocks) > 1 && !innerExitsFollow {
+	if ifInst, condExpr, clean := s.isCleanHeaderBlock(header); clean && condExpr != "0" && len(lp.blocks) > 1 && len(header.Phis) == 0 && !innerExitsFollow {
 		tBlk, _ := s.e.getBlock(ifInst.True)
 		fBlk, _ := s.e.getBlock(ifInst.False)
 		tIn := false

@@ -13,6 +13,11 @@ type phiCopySite struct {
 	source string
 }
 
+// Only a constant displacement of the compiler-generated frame is pure.
+// Loads, indexed addresses and calls must remain observable.
+var frameAddressRHS = regexp.MustCompile(`^\(frame - 0x[0-9a-f]+\)$`)
+var slotReadRHS = regexp.MustCompile(`^\(void \*\)\((slot_[0-9a-f]+)\)$`)
+
 var simpleCopyRHS = regexp.MustCompile(`^(?:([vp][0-9]+)|0|0x[0-9a-fA-F]+ULL|"(?:[^"\\\r\n]|\\.)*")$`)
 
 func copyScalar(t *CType) bool {
@@ -23,11 +28,23 @@ func copyScalar(t *CType) bool {
 // Record complete statements as they are written, before line wrapping can
 // make part of another expression look like a standalone assignment.
 func (e *ssaEmitter) notePhiCopy(start int, text string) {
-	if len(e.phiValues) == 0 || !strings.HasSuffix(text, ";") {
+	e.recordCopySite(start, e.body.Len(), text)
+}
+
+func (e *ssaEmitter) recordCopySite(start, end int, text string) {
+	if !strings.HasSuffix(text, ";") {
 		return
 	}
 	target, rhs, ok := strings.Cut(strings.TrimSpace(text[:len(text)-1]), " = ")
 	if !ok {
+		return
+	}
+	if (strings.Contains(target, "(frame - ") || strings.Contains(target, "(frame)) - ") || strings.Contains(target, "((frame)) - ")) &&
+		e.isParamName(strings.TrimSpace(rhs)) {
+		e.copySites = append(e.copySites, phiCopySite{
+			textEdit: textEdit{start: start, end: end},
+			target:   "frame",
+		})
 		return
 	}
 	_, ok = parseValueName(target)
@@ -42,28 +59,55 @@ func (e *ssaEmitter) notePhiCopy(start int, text string) {
 			}
 		}
 	}
-	match := simpleCopyRHS.FindStringSubmatch(rhs)
-	if match == nil {
+	var source string
+	if e.frameUsed && e.frameSize > 0 && frameAddressRHS.MatchString(rhs) {
+		source = "frame"
+	} else if match := slotReadRHS.FindStringSubmatch(rhs); match != nil {
+		source = match[1]
+	} else if match := simpleCopyRHS.FindStringSubmatch(rhs); match != nil && len(e.phiValues) != 0 {
+		source = match[1]
+	} else {
 		return
 	}
-	source := match[1]
-	if source != "" && !copyScalar(e.declNameTypes[source]) {
+	if source != "" && source != "frame" && !copyScalar(e.declNameTypes[source]) {
 		return
 	}
 	e.copySites = append(e.copySites, phiCopySite{
-		textEdit: textEdit{start: start, end: e.body.Len()},
+		textEdit: textEdit{start: start, end: end},
 		target:   target, source: source,
 	})
+}
+
+// collectBodyCopySites records assignment statements after the body has been
+// assembled into e.body, where production rendering did not see them live.
+func (e *ssaEmitter) collectBodyCopySites() {
+	if len(e.copySites) != 0 {
+		return
+	}
+	text := e.body.String()
+	for start := 0; start < len(text); {
+		end := strings.IndexByte(text[start:], '\n')
+		if end < 0 {
+			end = len(text)
+		} else {
+			end += start + 1
+		}
+		line := strings.TrimSpace(text[start:end])
+		if line != "" && strings.Contains(line, " = ") {
+			e.recordCopySite(start, end, line)
+		}
+		start = end
+	}
 }
 
 // A name used outside these pure copies is live on every path. Propagating
 // backwards along copies retains every possible writer, including loop
 // latches. A group whose values only feed one another can disappear together.
-func (e *ssaEmitter) stripDeadPhiCopies(firstRange int) {
+func (e *ssaEmitter) stripDeadPhiCopies(firstRange int) []sourceRange {
 	if len(e.copySites) == 0 {
-		return
+		return nil
 	}
-	targets := make(map[string]bool)
+	targets := map[string]bool{"frame": true}
 	for id, name := range e.written {
 		if e.phiValues[id] {
 			targets[name] = true
@@ -72,6 +116,13 @@ func (e *ssaEmitter) stripDeadPhiCopies(firstRange int) {
 	body := e.body.String()
 	deps := make(map[string][]string)
 	edits := make([]textEdit, 0, len(e.copySites))
+	for _, site := range e.copySites {
+		// An unused frame address or slot read can disappear even if its
+		// temporary was never coalesced with a phi.
+		if site.source == "frame" || strings.HasPrefix(site.source, "slot_") {
+			targets[site.target] = true
+		}
+	}
 	for _, site := range e.copySites {
 		if !targets[site.target] {
 			continue
@@ -96,11 +147,22 @@ func (e *ssaEmitter) stripDeadPhiCopies(firstRange int) {
 			}
 		}
 	}
+	var frameOrigins []sourceRange
 	edits = edits[:0]
 	for _, site := range e.copySites {
 		if targets[site.target] && !live[site.target] {
 			edits = append(edits, site.textEdit)
+			// Keep the frame setup traceable on the declaration that now
+			// supplies the base for the remaining accesses.
+			if site.source == "frame" && live["frame"] {
+				for _, item := range e.sourceRanges[firstRange:] {
+					if item.start >= site.start && item.end <= site.end && item.end > item.start {
+						frameOrigins = append(frameOrigins, item)
+					}
+				}
+			}
 		}
 	}
 	e.editBody(firstRange, edits)
+	return frameOrigins
 }
