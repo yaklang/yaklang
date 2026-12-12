@@ -32,6 +32,7 @@ func (e *ssaEmitter) branchCondition(value ssa.Value, negate bool) string {
 }
 
 func (e *ssaEmitter) comparison(op ssa.BinaryOpcode, left, right ssa.Value, depth int, negate bool) string {
+	left, right = e.comparisonLoad(left, right), e.comparisonLoad(right, left)
 	a, b := e.expressionAt(left, depth+1), e.expressionAt(right, depth+1)
 	if e.isVec128Value(left) {
 		a = vecComparisonOperand(a, right, e)
@@ -125,4 +126,66 @@ func comparisonText(op ssa.BinaryOpcode, a, b string, negate, integers bool) str
 		}
 	}
 	return a + " " + operator + " " + b
+}
+
+// A comparison with a nonnegative integer can use an unsigned load
+// directly if its stored value already fits the narrowed operand.
+func (e *ssaEmitter) comparisonLoad(v, other ssa.Value) ssa.Value {
+	cast, ok := ssa.ToTypeCast(v)
+	if !ok || !e.inlineIDs[v.GetId()] || e.aliasIDs[v.GetId()] != 0 {
+		return v
+	}
+	t := e.cType(cast.GetType())
+	if t.Kind != TypeUInt || t.Bits >= 64 {
+		return v
+	}
+	if n, ok := constInt(other); !ok || n < 0 || e.renderedPointer(other) {
+		return v
+	}
+	base := e.lowBitsSource(v, t.Bits)
+	budget := maxInlineExprDepth
+	if base != v && e.unsignedLoadFits(base, t.Bits, &budget) {
+		return base
+	}
+	return v
+}
+
+// A register width alone says nothing about its upper bits. Follow
+// unsigned copies through every incoming edge and check the actual
+// loaded C type, which can differ from the memory effect's type.
+func (e *ssaEmitter) unsignedLoadFits(v ssa.Value, bits int64, budget *int) bool {
+	if v == nil || *budget <= 0 || e.aliasIDs[v.GetId()] != 0 {
+		return false
+	}
+	*budget--
+	if t := e.exprCType(v); t == nil || t.Kind != TypeUInt {
+		return false
+	}
+	if load := e.loadResults[v.GetId()]; load != nil {
+		if load.Signed || load.Width == 0 || int64(load.Width) > bits || load.Address == nil ||
+			e.deadLoads[v.GetId()] || e.paramNames[v.GetId()] != "" {
+			return false
+		}
+		info := e.analyze(load.Address, 0)
+		if info.failed || info.isAbsolute {
+			return false
+		}
+		t := e.lvalueType(info, e.effectType(load))
+		return t != nil && t.Kind == TypeUInt && t.Bits <= bits
+	}
+	if cast, ok := ssa.ToTypeCast(v); ok && e.cType(cast.GetType()).Kind == TypeUInt {
+		input, _ := e.fn.GetValueById(cast.Value)
+		return e.unsignedLoadFits(input, bits, budget)
+	}
+	phi, ok := ssa.ToPhi(v)
+	if !ok || len(phi.Edge) == 0 {
+		return false
+	}
+	for _, id := range phi.Edge {
+		input, _ := e.fn.GetValueById(id)
+		if !e.unsignedLoadFits(input, bits, budget) {
+			return false
+		}
+	}
+	return true
 }
