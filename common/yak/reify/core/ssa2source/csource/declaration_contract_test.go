@@ -83,3 +83,23 @@ func TestMemberAccessUsesDeclaredStructPointer(t *testing.T) {
 		})
 	}
 }
+
+func TestNarrowPointerRegisterAtAddressWidth(t *testing.T) {
+	p := &CType{Kind: TypePointer, Size: 8}
+	for _, tc := range []struct {
+		width int64
+		to    *CType
+		want  string
+	}{
+		{8, signedType(4), "(int32_t)(uintptr_t)(p0)"},
+		{8, unsignedType(1), "(uint8_t)(uintptr_t)(p0)"},
+		{8, unsignedType(8), "(uint64_t)(p0)"},
+		{4, unsignedType(4), "(uint32_t)(p0)"},
+		{4, unsignedType(2), "(uint16_t)(uintptr_t)(p0)"},
+	} {
+		p.Size = tc.width
+		if got := explicitCastText(tc.to, p, "p0"); got != tc.want {
+			t.Errorf("pointer size %d: got %s, want %s", tc.width, got, tc.want)
+		}
+	}
+}

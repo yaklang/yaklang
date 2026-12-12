@@ -145,6 +145,11 @@ func (e *ssaEmitter) zeroExtendedText(value ssa.Value, text string) (string, boo
 	if !ok || strings.ContainsAny(arg, `"'`) {
 		return "", false
 	}
+	// A pointer is first converted to its address width. The 64-bit
+	// operand conversion below performs that step for the masked form.
+	if e.p != nil && e.p.pointerSize == 8 {
+		arg = strings.TrimPrefix(arg, "(uintptr_t)")
+	}
 	inner := stripOuterParens(arg)
 	if inner == arg || inner == "" {
 		return "", false
