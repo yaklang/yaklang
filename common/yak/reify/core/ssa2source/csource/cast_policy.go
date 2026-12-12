@@ -526,3 +526,13 @@ func derefText(pointee *CType, address string) string {
 	}
 	return "(*(" + CTypeName(pointee) + " *)(" + address + "))"
 }
+
+// derefAddress renders a dereference whose address is a name. A name the body
+// only ever dereferences with one pointee type is declared as that pointer, so
+// the access is a plain dereference and the cast goes away.
+func (e *ssaEmitter) derefAddress(pointee *CType, address string) string {
+	if pointee != nil && validIdentifier(address) && e.derefPointees[address] == CTypeName(pointee) {
+		return "(*" + address + ")"
+	}
+	return derefText(pointee, address)
+}
