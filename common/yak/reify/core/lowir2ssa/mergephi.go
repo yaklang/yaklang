@@ -2,6 +2,7 @@ package lowir2ssa
 
 import (
 	"context"
+	"slices"
 	"strings"
 
 	"github.com/yaklang/yaklang/common/yak/reify/core"
@@ -673,6 +674,11 @@ func dominanceFrontier(ctx context.Context, preds map[core.BlockID][]core.BlockI
 		if len(list) > 0 {
 			frontier[idOf[i]] = list
 		}
+	}
+	// The predecessor map has no iteration order. Each list determines
+	// the order in which register phis acquire their SSA identifiers.
+	for _, joins := range frontier {
+		slices.Sort(joins)
 	}
 	return frontier
 }
