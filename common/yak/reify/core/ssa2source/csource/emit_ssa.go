@@ -3295,6 +3295,7 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 	e.savedFrameSlot = e.detectSavedFramePointerSlot()
 	e.collectValues()
 	e.planInlining()
+	e.planCallLoads()
 	e.preserveCallOrder()
 	e.planPhiCoalescing()
 	e.planPureCopies()
@@ -6534,6 +6535,14 @@ func (e *ssaEmitter) call(call *ssa.Call) string {
 			continue
 		}
 		text := e.expression(value)
+		if e.inlineLoads[id] {
+			// A narrow lvalue loses the conversion performed by the
+			// temporary, especially when the callee has no prototype.
+			typ := e.valueType(id)
+			args = append(args, castExpr(typ, text))
+			argTypes = append(argTypes, typ)
+			continue
+		}
 		switch value.(type) {
 		case *ssa.Parameter, *ssa.Call, *ssa.Phi, *ssa.Undefined, *ssa.ConstInst:
 		default:

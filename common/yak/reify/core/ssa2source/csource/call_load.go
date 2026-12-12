@@ -1,0 +1,69 @@
+package csource
+
+import "github.com/yaklang/yaklang/common/yak/ssa"
+
+// A direct call with one argument has no other argument or function
+// expression that can run before the load. Keep the load separate if it
+// would cross another memory access, a call or a possible trap.
+func (e *ssaEmitter) planCallLoads() {
+	for id, fx := range e.loadResults {
+		reads := e.live[id]
+		if len(reads) != 1 || reads[0].effect || reads[0].edge {
+			continue
+		}
+		reader, _ := e.fn.GetInstructionById(reads[0].at)
+		call, ok := reader.(*ssa.Call)
+		if !ok {
+			continue
+		}
+		target, _ := call.GetValueById(call.Method)
+		_, direct := target.(*ssa.Function)
+		args := e.renderedArgs(call)
+		if direct && len(args) == 1 && args[0] == id && fx.After != nil && fx.Address != nil &&
+			e.loadBeforeCall(e.blocks[reads[0].block], fx.After.GetId(), reads[0].at) {
+			info := e.analyze(fx.Address, 0)
+			if !info.failed {
+				if text, ok := e.loadText(info, e.effectType(fx), fx); ok && len(text) <= 80 {
+					e.inlineLoads[id] = true
+					e.named[id] = false
+					delete(e.written, id)
+					continue
+				}
+			}
+		}
+		// The branch/return planner may already have selected the load
+		// through a call whose result is itself returned.
+		if e.inlineLoads[id] {
+			delete(e.inlineLoads, id)
+			e.named[id] = true
+			e.written[id] = e.valueName(id)
+		}
+	}
+}
+
+func (e *ssaEmitter) loadBeforeCall(block *ssa.BasicBlock, anchor, call int64) bool {
+	if block == nil || len(e.effects[anchor]) != 1 {
+		return false
+	}
+	active := false
+	for _, id := range block.Insts {
+		if id == call {
+			return active
+		}
+		if id == anchor {
+			active = true
+			continue
+		}
+		if !active {
+			continue
+		}
+		if len(e.effects[id]) != 0 {
+			return false
+		}
+		v, ok := e.fn.GetValueById(id)
+		if !ok || v == nil || !inlineCandidate(v) {
+			return false
+		}
+	}
+	return false
+}
