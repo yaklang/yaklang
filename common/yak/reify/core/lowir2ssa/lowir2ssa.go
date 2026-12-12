@@ -925,6 +925,8 @@ type converter struct {
 	flags          map[int64]flagInfo
 	arguments      uint32
 	argRegBit      map[string]uint32
+	localArgs      int
+	inputArgs      []argumentState
 	loopHeaders    map[core.BlockID]bool
 	loopPhis       map[core.BlockID]map[string]*ssa.Phi
 	// loopPhiOrder lists the phis of a header in creation order, which decides
@@ -1242,6 +1244,7 @@ func (c *converter) convertFunction(function core.Function) error {
 			return err
 		}
 	}
+	inputs := c.argumentInputs(function)
 	for blockIdx := range view.Blocks {
 		if blockIdx&63 == 0 && c.ctx != nil {
 			if err := c.ctx.Err(); err != nil {
@@ -1249,6 +1252,7 @@ func (c *converter) convertFunction(function core.Function) error {
 			}
 		}
 		block := &view.Blocks[blockIdx]
+		c.enterArgumentState(block.ID, inputs)
 		if err := c.convertBlock(block); err != nil {
 			return err
 		}
@@ -1338,6 +1342,9 @@ func (c *converter) resetFunctionState() {
 	c.flags = resetMap(c.flags)
 	c.arguments = 0
 	c.xmmArguments = 0
+	c.localArgs = 0
+	c.inputArgs = nil
+	c.calledInPath = false
 	c.loopHeaders = resetMap(c.loopHeaders)
 	c.loopPhis = resetMap(c.loopPhis)
 	c.loopPhiOrder = resetMap(c.loopPhiOrder)
@@ -2168,9 +2175,7 @@ func (c *converter) convertBlock(block *core.Block) error {
 	c.builder.CurrentBlock = ssaBlock
 	c.anchor = nil
 	c.retLive = c.initialBlockRetLive(block.ID)
-	c.arguments = c.initialBlockArguments(block.ID)
 	c.xmmArguments = c.initialBlockXMMArguments(block.ID)
-	c.calledInPath = c.initialBlockCalled(block.ID)
 	c.enterBlockMemory(block.ID)
 	clear(c.win64StackArgs)
 
@@ -2779,6 +2784,9 @@ func (c *converter) emitRegisterWrite(instruction core.Instruction) {
 	if bit, ok := c.argRegBit[view.canonical]; ok {
 		c.arguments |= bit
 	}
+	if i := c.argumentIndex(view.canonical); i >= 0 {
+		c.localArgs = max(c.localArgs, i+1)
+	}
 	if idx, ok := fpArgRegIndex(c.facts.Registers, view.canonical); ok {
 		c.xmmArguments |= uint8(1) << uint(idx)
 	}
@@ -3029,8 +3037,8 @@ func (c *converter) emitCall(instruction core.Instruction) {
 		}
 	}
 	args := c.operandValues(instruction.Operands[1:])
-	if !c.calledInPath && operand.Kind == core.OperandSymbol && len(args) == 0 {
-		c.forwardCallInputs(operand.Name)
+	if !c.calledInPath && (operand.Kind == core.OperandSymbol || operand.Kind == core.OperandConstant) && len(args) == 0 {
+		c.forwardCallInputs(calleeName)
 	}
 	c.calledInPath = true
 	args = append(args, c.captureArguments(calleeName)...)
@@ -3150,34 +3158,26 @@ func (c *converter) hasArgumentBit(name string) bool {
 // registers on a direct call-free path from entry.
 func (c *converter) forwardCallInputs(callee string) {
 	names := c.argumentRegisters()
-	if len(names) == 0 || len(c.sourceFunction.Blocks) == 0 || len(c.predsOf[c.sourceFunction.Blocks[0].ID]) != 0 || c.hasArgumentBit(names[0]) {
+	if len(names) == 0 || len(c.sourceFunction.Blocks) == 0 || c.hasArgumentBit(names[0]) {
 		return
 	}
 	def, known := funcdefs.Lookup(callee)
 	unary := known && !def.Variadic && len(def.Params) == 1 && !def.Params[0].Type.IsVoid()
-	if !unary && (len(names) < 2 || !c.hasArgumentBit(names[1])) {
+	last := len(names) - 1
+	for last > 0 && !c.hasArgumentBit(names[last]) {
+		last--
+	}
+	if !unary && (last == 0 || known && !def.Variadic && last >= len(def.Params)) {
 		return
 	}
-	if len(c.sourceFunction.Blocks) == 0 {
-		return
-	}
-	entryBlock := c.sourceFunction.Blocks[0].ID
-	for id := c.current; id != entryBlock; {
-		preds := c.predsOf[id]
-		if len(preds) != 1 || preds[0] == id {
+	path := map[core.BlockID]bool{c.current: true}
+	for id := c.current; c.blocks[id] != c.entry; {
+		parent := c.idom[id]
+		if parent == 0 || parent == id || !c.isConverted(parent) {
 			return
 		}
-		pred := preds[0]
-		if pred == entryBlock {
-			break
-		}
-		if c.idom[id] != pred || !c.convertedBlocks[pred] {
-			return
-		}
-		if c.getBlockCalled(pred) {
-			return
-		}
-		id = pred
+		id = parent
+		path[id] = true
 	}
 	// With a known unary prototype there is no later argument write
 	// to reveal the forwarded first parameter.
@@ -3188,19 +3188,23 @@ func (c *converter) forwardCallInputs(callee string) {
 		}
 		return
 	}
-	last := len(names) - 1
-	for last > 0 && !c.hasArgumentBit(names[last]) {
-		last--
-	}
 	for i, name := range names[:last] {
 		if c.hasArgumentBit(name) {
 			continue
 		}
 		value := c.outgoingRegisterValue(c.current, "reg:"+name)
 		if value == nil || i >= len(c.function.Params) || value.GetId() != c.function.Params[i] {
-			break
+			return
 		}
-		used := len(value.GetUsers()) != 0
+		// A parameter can be read without an SSA user when it is
+		// copied to another argument register.
+		used := known && !def.Variadic && last+1 == len(def.Params)
+		for _, user := range value.GetUsers() {
+			if block := user.GetBlock(); block != nil && path[c.lowirBySSA[block.GetId()]] {
+				used = true
+				break
+			}
+		}
 		for _, other := range names[i+1 : last+1] {
 			if c.hasArgumentBit(other) && c.outgoingRegisterValue(c.current, "reg:"+other) == value {
 				used = true
@@ -3208,13 +3212,17 @@ func (c *converter) forwardCallInputs(callee string) {
 			}
 		}
 		if !used {
-			break
+			return
 		}
+	}
+	// Commit the forwarded prefix only when every gap is supported.
+	for _, name := range names[:last] {
 		c.arguments |= c.argumentBitFor(name)
 	}
 }
 
 func (c *converter) captureArguments(calleeName string) []ssa.Value {
+	c.localArgs = 0
 	if args, ok := c.captureSpecialABICall(calleeName); ok {
 		return args
 	}
@@ -3276,6 +3284,7 @@ func (c *converter) captureArguments(calleeName string) []ssa.Value {
 		}
 	}
 	if count == 0 && (c.isWin64ABI() || c.facts.Registers.StackArguments || c.xmmArguments == 0) {
+		c.clearUnconsumedAfterCall(calleeName, names, 0)
 		c.xmmArguments = 0
 		return nil
 	}
@@ -7568,13 +7577,20 @@ func (c *converter) emitTailCall(instruction core.Instruction, target ssa.Value)
 		c.builder.EmitReturn(nil)
 		return
 	}
-	args := c.captureTailArguments(target.GetName())
+	local := c.localArgs
+	args := c.captureArguments(target.GetName())
+	// A tail jump can follow arithmetic in earlier blocks. If the caller
+	// prepares a prefix at the jump, earlier registers already consumed
+	// as intermediate values are not evidence for a longer argument list.
+	for local > 0 && len(args) > local && len(args) <= len(c.inputArgs) && c.inputArgs[len(args)-1] == argumentConsumed {
+		args = args[:len(args)-1]
+	}
 	if c.facts.Registers.StackArguments {
 		args = append(args, c.stackArguments()...)
 		c.stackStores = c.stackStores[:0]
 	}
 	clear(c.win64StackArgs)
-	if fa := c.functionArguments(); len(args) == 0 || len(fa) > len(args) {
+	if fa := c.functionArguments(); len(args) == 0 {
 		args = fa
 	}
 	call := c.builder.EmitCall(c.builder.NewCall(target, args))
