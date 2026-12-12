@@ -548,3 +548,99 @@ func (e *ssaEmitter) textNamesValue(inner ssa.Value) bool {
 	}
 	return e.valueName(id) == "frame"
 }
+
+// planTemporaryReuse gives a value the name of an earlier value in the same
+// block when their live ranges do not touch. A name that is dead before the
+// next definition starts is free: C scope is the whole function, so reusing it
+// removes one declaration without moving any statement. Only values read
+// exclusively from this block qualify, so a branch or an edge never observes a
+// name after it has been overwritten.
+func (e *ssaEmitter) planTemporaryReuse() {
+	e.reusedNames = 0
+	for _, blockID := range e.fn.Blocks {
+		block, ok := e.fn.GetBasicBlockByID(blockID)
+		if !ok || block == nil {
+			continue
+		}
+		position := make(map[int64]int, len(block.Insts))
+		for index, id := range block.Insts {
+			position[id] = index
+		}
+		type live struct {
+			end  int
+			name string
+		}
+		free := make(map[string][]live)
+		for index, id := range block.Insts {
+			if !e.named[id] || e.aliasIDs[id] != 0 || e.deadPhis[id] || e.inlineIDs[id] {
+				continue
+			}
+			if _, isPhi := e.instructionValue(id).(*ssa.Phi); isPhi {
+				continue
+			}
+			value, ok := e.fn.GetValueById(id)
+			if !ok || value == nil {
+				continue
+			}
+			if _, isParam := value.(*ssa.Parameter); isParam {
+				continue
+			}
+			if e.phiEdgeNames[id] != 0 {
+				continue
+			}
+			end := index
+			inside := true
+			for _, user := range value.GetUsers() {
+				if user == nil {
+					inside = false
+					break
+				}
+				use, ok := position[user.GetId()]
+				if !ok {
+					inside = false
+					break
+				}
+				if use > end {
+					end = use
+				}
+			}
+			if !inside {
+				continue
+			}
+			for anchor, effects := range e.effects {
+				anchorPosition, ok := position[anchor]
+				if !ok {
+					continue
+				}
+				for _, effect := range effects {
+					if effect.Value != nil && effect.Value.GetId() == id {
+						if anchorPosition > end {
+							end = anchorPosition
+						}
+					}
+					if effect.Address != nil && effect.Address.GetId() == id {
+						if anchorPosition > end {
+							end = anchorPosition
+						}
+					}
+				}
+			}
+			key := CTypeName(e.valueType(id))
+			var picked string
+			for _, candidate := range free[key] {
+				if candidate.end < index {
+					picked = candidate.name
+					break
+				}
+			}
+			if picked != "" {
+				e.valueNames[id] = picked
+				e.reusedNames++
+			}
+			free[key] = append(free[key], live{end: end, name: e.valueName(id)})
+		}
+	}
+	if e.reusedNames > 0 {
+		e.resetAddrCache()
+	}
+}
