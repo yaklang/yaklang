@@ -2,6 +2,7 @@ package csource
 
 import (
 	"regexp"
+	"strconv"
 	"strings"
 )
 
@@ -15,6 +16,16 @@ var conditionalAssignment = regexp.MustCompile(
 func (e *ssaEmitter) canSelect(dst *CType, a, b string) bool {
 	if dst == nil || dst.Alias != "" {
 		return false
+	}
+	if dst.Kind == TypePointer && dst.Elem != nil && dst.Elem.Kind == TypeChar {
+		literal := func(s string) bool {
+			if !strings.HasPrefix(s, `"`) {
+				return false
+			}
+			_, err := strconv.Unquote(s)
+			return err == nil
+		}
+		return literal(a) && literal(b)
 	}
 	exact := func(s string) bool {
 		if t := e.declNameTypes[s]; t != nil {

@@ -401,6 +401,7 @@ type ssaEmitter struct {
 	effects              map[int64][]*ssamachine.Effect
 	blockStartEffects    map[int64][]*ssamachine.Effect
 	overlappingFrameOps  map[*ssamachine.Effect]bool
+	byteNames            map[*ssamachine.ByteValue]string
 	startEffect          []*ssamachine.Effect
 	startEmitted         bool
 	blocks               map[int64]*ssa.BasicBlock
@@ -3277,6 +3278,7 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 	e.pointerAlias = reuseMap(e.pointerAlias, 0)
 	e.names = reuseMap(e.names, 0)
 	e.effects = reuseMap(e.effects, 0)
+	e.byteNames = nil
 	e.blockStartEffects = reuseMap(e.blockStartEffects, 0)
 	e.overlappingFrameOps = reuseMap(e.overlappingFrameOps, 0)
 	e.startEffect = nil
@@ -3436,6 +3438,7 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 		}
 		emittedDecl = true
 	}
+	e.writeByteDeclarations(bodyIdentifiers(bodyText))
 	type tempDecl struct {
 		id       int64
 		custom   string // non-empty when not a plain "v<id>" simple scalar decl
@@ -4393,6 +4396,12 @@ func (e *ssaEmitter) collectPointerAliases() {
 func (e *ssaEmitter) collectEffects() {
 	for i := range e.machine.Effects[e.fn] {
 		effect := &e.machine.Effects[e.fn][i]
+		if effect.Bytes != nil && effect.Kind == ssamachine.Load {
+			if e.byteNames == nil {
+				e.byteNames = make(map[*ssamachine.ByteValue]string)
+			}
+			e.byteNames[effect.Bytes] = e.uniqueLocal(fmt.Sprintf("bytes_%d", len(e.byteNames)+1))
+		}
 		if effect.Address != nil {
 			e.effectUsedIDs[effect.Address.GetId()] = true
 		}
@@ -4723,6 +4732,8 @@ func (e *ssaEmitter) valueType(id int64) *CType {
 					typ = local.Local.Type
 				} else if e.isPointerUsed32(e.fn, id) && typ != nil && (typ.Kind == TypeUInt || typ.Kind == TypeInt) && typ.Bits <= 32 {
 					typ = e.p.pointerType()
+				} else if isTemporaryValue(value) && integerCType(typ) && typ.Size == e.p.pointerSize && e.stringPhi(value) {
+					typ = e.bytePointerType()
 				} else if isTemporaryValue(value) && integerCType(typ) && e.loadResultIDs[id] {
 					typ = unsignedType(8)
 				}
@@ -4753,6 +4764,8 @@ func (e *ssaEmitter) valueType(id int64) *CType {
 			typ = local.Local.Type
 		} else if isTemporaryValue(value) {
 			switch {
+			case integerCType(typ) && typ.Size == e.p.pointerSize && e.stringPhi(value):
+				typ = e.bytePointerType()
 			case integerCType(typ):
 				// LowIR computes every integer in a 64-bit register. Declaring
 				// the carrier at that width keeps each operation in 64-bit
@@ -7759,6 +7772,10 @@ func (e *ssaEmitter) effect(effect *ssamachine.Effect) {
 		}
 	}
 	info := e.analyze(effect.Address, 0)
+	if effect.Bytes != nil {
+		e.emitByteMove(effect, info)
+		return
+	}
 	if info.failed {
 		return
 	}
@@ -8609,6 +8626,35 @@ func negativeConstantForWidth(value ssa.Value, opBits int) (uint64, bool) {
 
 func negativeConstant(value ssa.Value) (uint64, bool) {
 	return negativeConstantForWidth(value, 32)
+}
+
+func (e *ssaEmitter) literalAt(address uint64) (string, bool) {
+	text, ok := e.artifact.StringAt(address, 256)
+	return text, ok && len(text) >= 2
+}
+
+// A merge of literal addresses has the same C type as each input. Require
+// every edge to resolve, including edges from blocks emitted later.
+func (e *ssaEmitter) stringPhi(value ssa.Value) bool {
+	phi, ok := ssa.ToPhi(value)
+	if !ok || len(phi.Edge) < 2 {
+		return false
+	}
+	for _, id := range phi.Edge {
+		input, _ := e.fn.GetValueById(id)
+		constant, ok := ssa.ToConstInst(input)
+		if !ok {
+			return false
+		}
+		address, ok := constAddress(constant)
+		if !ok {
+			return false
+		}
+		if _, ok := e.literalAt(address); !ok {
+			return false
+		}
+	}
+	return true
 }
 
 func (e *ssaEmitter) integerExpression(value uint64, constant *ssa.ConstInst) string {

@@ -71,7 +71,7 @@ func (e *ssaEmitter) markLiveValues() liveUses {
 		}
 	}
 	for _, fx := range e.machine.Effects[e.fn] {
-		if fx.Kind == ssamachine.Store {
+		if fx.Kind == ssamachine.Store || fx.Bytes != nil {
 			u := site(&fx)
 			if fx.Address != nil {
 				use(fx.Address.GetId(), u)

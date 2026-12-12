@@ -2175,6 +2175,10 @@ func (c *converter) convertBlock(block *core.Block) error {
 	clear(c.win64StackArgs)
 
 	c.prepareLoopPhis(block.ID)
+	var moves map[int]*vectorMove
+	if c.machine != nil && c.facts.Registers.Naming == core.RegisterNamingX86 {
+		moves = c.vectorMoves(block.Instructions)
+	}
 	for instIdx := range block.Instructions {
 		instruction := &block.Instructions[instIdx]
 		if err := c.ctx.Err(); err != nil {
@@ -2183,6 +2187,9 @@ func (c *converter) convertBlock(block *core.Block) error {
 		}
 		c.currentInstIdx = instIdx
 		before := len(ssaBlock.Insts)
+		if move, ok := moves[instIdx]; ok {
+			c.recordVectorMove(*instruction, move)
+		}
 		c.convertInstruction(*instruction)
 		if c.machine != nil && !c.skipInstructionSource {
 			location := core.LocationOf(*instruction)
