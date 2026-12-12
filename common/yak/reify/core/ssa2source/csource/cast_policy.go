@@ -127,10 +127,29 @@ func assignText(to, from *CType, text string) string {
 	if to == nil {
 		return text
 	}
-	if implicitConversion(to, from) {
+	if implicitConversion(to, from) || alreadyCasted(to, text) {
 		return text
 	}
 	return "(" + CTypeName(to) + ")(" + text + ")"
+}
+
+// alreadyCasted reports that text is spelled as the same cast already. A member
+// access re-wraps its base with the type its layout was resolved on, and the
+// base of a nested access is exactly that cast.
+func alreadyCasted(to *CType, text string) bool {
+	if to == nil {
+		return false
+	}
+	name := CTypeName(to)
+	return strings.HasPrefix(text, "(("+name+")(") || strings.HasPrefix(text, "("+name+")(")
+}
+
+// castExpr wraps text with a C cast unless it already carries that type.
+func castExpr(to *CType, text string) string {
+	if alreadyCasted(to, text) {
+		return text
+	}
+	return "((" + CTypeName(to) + ")(" + text + "))"
 }
 
 // isTemporaryValue reports a generated 64-bit value: an instruction result, a
@@ -437,5 +456,10 @@ func splitDerefText(text string) (string, bool) {
 }
 
 func derefText(pointee *CType, address string) string {
+	if alreadyCasted(&CType{Kind: TypePointer, Elem: pointee, Bits: 64, Size: 8}, address) {
+		// The address already has the pointee pointer type; one dereference is
+		// the whole access.
+		return "(*(" + address + "))"
+	}
 	return "(*(" + CTypeName(pointee) + " *)(" + address + "))"
 }
