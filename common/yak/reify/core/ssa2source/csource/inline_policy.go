@@ -257,11 +257,6 @@ func (e *ssaEmitter) planInlining() {
 		}
 	}()
 	for id := range e.loadResultIDs {
-		if e.loadFeedsOwnStore(id) {
-			e.named[id] = false
-			e.inlineLoads[id] = true
-			continue
-		}
 		value, _ := e.fn.GetValueById(id)
 		users := 0
 		if value != nil {
@@ -274,108 +269,6 @@ func (e *ssaEmitter) planInlining() {
 			e.written[id] = e.valueName(id)
 		}
 	}
-}
-
-// loadFeedsOwnStore reports that nothing reads the load result except the store
-// the compiler emits right after the load. The read then renders inside that
-// store: both address expressions are pure, so evaluating them in either order
-// gives the same bytes, and the result keeps no name.
-func (e *ssaEmitter) loadFeedsOwnStore(id int64) bool {
-	effect := e.loadResults[id]
-	if effect == nil || effect.Address == nil || effect.Result == nil || effect.After == nil {
-		return false
-	}
-	if _, isParam := e.paramNames[id]; isParam {
-		return false
-	}
-	if _, isParam := effect.Result.(*ssa.Parameter); isParam {
-		return false
-	}
-	info := e.analyze(effect.Address, 0)
-	if info.failed {
-		return false
-	}
-	if info.base == "frame" && e.frame.FPSet && info.disp == e.frame.FP && effect.Width == uint16(e.p.pointerSize*8) {
-		return false
-	}
-	value, ok := e.fn.GetValueById(id)
-	if !ok || value == nil {
-		return false
-	}
-	anchor := effect.After.GetId()
-	if users := value.GetUsers(); len(users) == 1 && users[0] != nil {
-		// The read renders in the statement that follows the load. Both
-		// address expressions are pure, and no other statement runs in
-		// between, so the bytes read are the same.
-		block := effect.Block
-		if block == nil {
-			block = users[0].GetBlock()
-		}
-		if block == nil {
-			return false
-		}
-		position := -1
-		for index, instructionID := range block.Insts {
-			if instructionID == anchor {
-				position = index
-				break
-			}
-		}
-		if position < 0 || position+1 >= len(block.Insts) || block.Insts[position+1] != users[0].GetId() {
-			return false
-		}
-		if e.effectReferencesValue(id, anchor) != 1 {
-			return false
-		}
-		return true
-	}
-	if len(value.GetUsers()) != 0 {
-		return false
-	}
-	stores := 0
-	for _, other := range e.effects[anchor] {
-		if other.Kind != ssamachine.Store || other.Value == nil || other.Value.GetId() != id {
-			continue
-		}
-		stores++
-	}
-	if stores != 1 {
-		return false
-	}
-	for effectAnchor, effects := range e.effects {
-		for _, other := range effects {
-			if effectAnchor == anchor && other.Kind == ssamachine.Store && other.Value != nil && other.Value.GetId() == id {
-				continue
-			}
-			if other.Value != nil && other.Value.GetId() == id {
-				return false
-			}
-			if other.Address != nil && other.Address.GetId() == id {
-				return false
-			}
-			if other.Result != nil && other.Result.GetId() == id && other.Kind != ssamachine.Load {
-				return false
-			}
-		}
-	}
-	for _, other := range e.startEffect {
-		if other.Value != nil && other.Value.GetId() == id {
-			return false
-		}
-	}
-	return true
-}
-
-// effectReferencesValue counts the effects anchored at anchor that take the
-// value as their stored value.
-func (e *ssaEmitter) effectReferencesValue(id, anchor int64) int {
-	count := 0
-	for _, effect := range e.effects[anchor] {
-		if effect.Value != nil && effect.Value.GetId() == id && effect.Kind == ssamachine.Store {
-			count++
-		}
-	}
-	return count
 }
 
 // callIsBare reports that nothing reads the call result: no SSA user and no

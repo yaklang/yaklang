@@ -282,7 +282,32 @@ func (e *ssaEmitter) edgeNameIsFree(block *ssa.BasicBlock, phiID int64, index in
 		return false
 	}
 	switch typed := value.(type) {
-	case *ssa.ConstInst, *ssa.Phi, *ssa.Parameter, *ssa.Undefined, *ssa.Function, *ssa.ExternLib:
+	case *ssa.Phi:
+		// Another phi may write this phi's variable when the merge above
+		// cannot read it first: the other phi's block dominates the edge and
+		// this phi's block does not dominate that block. Its edge copies then
+		// fill this variable, and this phi's copy of it becomes a no-op.
+		other := typed
+		otherBlock := other.GetBlock()
+		if otherBlock == nil || otherBlock.GetId() == block.GetId() {
+			return false
+		}
+		if !e.blockDominates(otherBlock.GetId(), pred.GetId()) || e.blockDominates(block.GetId(), otherBlock.GetId()) {
+			return false
+		}
+		if e.deadPhis[other.GetId()] || e.aliasIDs[other.GetId()] != 0 {
+			return false
+		}
+		for _, otherEdge := range other.Edge {
+			if e.resolveAlias(otherEdge) == phiID {
+				return false
+			}
+		}
+		if !sameCType(e.valueType(phiID), e.valueType(other.GetId())) {
+			return false
+		}
+		return true
+	case *ssa.ConstInst, *ssa.Parameter, *ssa.Undefined, *ssa.Function, *ssa.ExternLib:
 		return false
 	default:
 		_ = typed
