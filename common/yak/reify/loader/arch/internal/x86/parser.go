@@ -14,17 +14,23 @@ import (
 const maxDiagnostics = 64
 
 type diagnostics struct {
-	profile Profile
-	items   []core.Diagnostic
-	dropped int
+	profile        Profile
+	items          []core.Diagnostic
+	dropped        int
+	droppedPartial bool
 }
 
 func (d *diagnostics) add(code, message string) {
-	if len(d.items) < maxDiagnostics || diag.Unbounded(code) {
-		d.items = append(d.items, core.Diagnostic{Code: code, Message: message})
+	d.report(core.Diagnostic{Code: code, Message: message})
+}
+
+func (d *diagnostics) report(item core.Diagnostic) {
+	if len(d.items) < maxDiagnostics || diag.Unbounded(item.Code) {
+		d.items = append(d.items, item)
 		return
 	}
 	d.dropped++
+	d.droppedPartial = d.droppedPartial || item.Partial
 }
 
 func (d *diagnostics) finish() []core.Diagnostic {
@@ -33,6 +39,7 @@ func (d *diagnostics) finish() []core.Diagnostic {
 	}
 	return append(d.items, core.Diagnostic{
 		Code:    "diagnostics-truncated",
+		Partial: d.droppedPartial,
 		Message: "further " + d.profile.Name + " diagnostics were omitted",
 	})
 }
