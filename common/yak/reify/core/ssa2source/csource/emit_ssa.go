@@ -3339,6 +3339,7 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 	e.stripUnusedLabels(rangeStart)
 	e.mergeGotoArms(rangeStart)
 	e.directPhiWrites(rangeStart)
+	e.selectAssignments(rangeStart)
 	e.joinConditions(rangeStart)
 	e.compactGuards(rangeStart)
 	bodyText = e.body.String()
