@@ -36,6 +36,14 @@ var cFunctions = map[string]Definition{
 		Name: "memcpy", Params: []Param{param("destination", ptrType), param("source", ptrType), param("num", sizeType)},
 		Return: ptrType,
 	},
+	"__memcpy_chk": {
+		Name: "__memcpy_chk", Params: []Param{param("destination", ptrType), param("source", ptrType), param("num", sizeType), param("destlen", sizeType)},
+		Return: ptrType,
+	},
+	"_obstack_free": {
+		Name: "_obstack_free", Params: []Param{param("obstack", ptrType), param("object", ptrType)},
+		Return: voidType,
+	},
 	"memmove": {
 		Name: "memmove", Params: []Param{param("destination", ptrType), param("source", ptrType), param("num", sizeType)},
 		Return: ptrType,
