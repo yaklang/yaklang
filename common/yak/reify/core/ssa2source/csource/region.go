@@ -35,14 +35,23 @@ func (e *ssaEmitter) emitStructuredBody() {
 // sequence ends. exit is the block the body falls out to, or 0 for the
 // function body.
 func (e *ssaEmitter) emitSequence(seq []int64, exit int64) {
-	e.emitSequenceWith(seq, exit, 0, 0)
+	var header, target int64
+	if n := len(e.regions); n != 0 {
+		parent := e.regions[n-1]
+		header, target = parent.loopHeader, parent.breakTarget
+	}
+	e.emitSequenceWith(seq, exit, header, target)
 }
 
 // emitSequenceWith is emitSequence for a loop body: a jump to loopHeader keeps
 // the loop running and one to breakTarget leaves it.
 func (e *ssaEmitter) emitSequenceWith(seq []int64, exit, loopHeader, breakTarget int64) {
 	e.regions = append(e.regions, &region{seq: seq, exit: exit, loopHeader: loopHeader, breakTarget: breakTarget})
-	defer func() { e.regions = e.regions[:len(e.regions)-1] }()
+	depth := e.indent
+	defer func() {
+		e.regions = e.regions[:len(e.regions)-1]
+		e.indent = depth
+	}()
 	e.indent = len(e.regions) - 1
 	for index := 0; index < len(seq); index++ {
 		if e.ctx.Err() != nil {
@@ -56,11 +65,8 @@ func (e *ssaEmitter) emitSequenceWith(seq []int64, exit, loopHeader, breakTarget
 		if !ok || block == nil {
 			continue
 		}
-		if e.isLoopHeader(id) {
-			if next, ok := e.emitStructuredLoop(block, seq, index, exit); ok {
-				index = next
-				continue
-			}
+		if id != loopHeader && e.emitStructuredLoop(id, seq[index:], exit) {
+			continue
 		}
 		e.emitted[id] = true
 		current := e.regions[len(e.regions)-1]
@@ -338,7 +344,7 @@ func (e *ssaEmitter) emitRunningArm(block *ssa.BasicBlock, ifInstruction *ssa.If
 	e.flushLineNotes()
 	e.markSource(header, e.body.Len(), ifInstruction.GetId())
 	e.indent++
-	e.emitSequenceWith(seqCopy, ifInstruction.True, 0, 0)
+	e.emitSequence(seqCopy, ifInstruction.True)
 	e.indent--
 	e.writeStatement(e.pad() + "}")
 	return true
@@ -380,34 +386,22 @@ func (e *ssaEmitter) ownedRegion(start, branch, other int64, inSeq map[int64]boo
 	return region, true
 }
 
-// isLoopHeader reports a block with a back edge that it dominates.
-func (e *ssaEmitter) isLoopHeader(id int64) bool {
-	return len(e.latchesOf(id)) != 0
-}
-
 // latchesOf lists the blocks with a back edge to header.
 func (e *ssaEmitter) latchesOf(header int64) []int64 {
 	var latches []int64
-	for _, id := range e.fn.Blocks {
-		block, ok := e.blocks[id]
-		if !ok || block == nil || id == header {
-			continue
-		}
-		for _, succ := range e.successorsInEmission(block) {
-			if succ == header && e.blockDominates(header, id) {
-				latches = append(latches, id)
-				break
-			}
+	for _, id := range e.predecessorsOf(header) {
+		if e.blockDominates(header, id) {
+			latches = append(latches, id)
 		}
 	}
 	return latches
 }
 
-// naturalLoop is the set of blocks that repeat with the latch: the header plus
-// every block that reaches the latch without passing the header.
-func (e *ssaEmitter) naturalLoop(header, latch int64) map[int64]bool {
+// All latches of a header share a loop. Walk their predecessors up to the
+// header, including the single-block case where the latch is the header.
+func (e *ssaEmitter) naturalLoop(header int64, latches []int64) map[int64]bool {
 	body := map[int64]bool{header: true}
-	stack := []int64{latch}
+	stack := latches
 	for len(stack) > 0 {
 		id := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
@@ -428,50 +422,35 @@ func (e *ssaEmitter) naturalLoop(header, latch int64) map[int64]bool {
 // the end of the brace body and the exit that follows the body becomes break.
 // A loop may leave in several directions; a break cannot name an arbitrary
 // target, so those edges keep the jump they already had.
-func (e *ssaEmitter) emitStructuredLoop(block *ssa.BasicBlock, seq []int64, index int, exit int64) (int, bool) {
-	header := block.GetId()
+func (e *ssaEmitter) emitStructuredLoop(header int64, seq []int64, exit int64) bool {
 	latches := e.latchesOf(header)
-	if len(latches) != 1 {
-		return 0, false
+	if len(latches) == 0 {
+		return false
 	}
-	body := e.naturalLoop(header, latches[0])
-	if len(body) < 2 {
-		return 0, false
-	}
-	positions := make(map[int64]int, len(seq))
-	for position, id := range seq {
-		positions[id] = position
-	}
-	end := index
-	for id := range body {
-		position, ok := positions[id]
-		if !ok || e.emitted[id] || e.tailReturn[id] {
-			return 0, false
-		}
-		if position > end {
-			end = position
-		}
-	}
-	for position := index; position <= end; position++ {
-		if !body[seq[position]] {
-			return 0, false
-		}
-	}
-	breakTarget := exit
-	if end+1 < len(seq) {
-		breakTarget = seq[end+1]
-	}
-	if breakTarget == 0 {
-		return 0, false
-	}
+	body := e.naturalLoop(header, latches)
+	// Only the loop members move into the braces. An interleaved exit
+	// stays in the enclosing sequence, immediately after the loop.
 	loopSeq := make([]int64, 0, len(body))
-	for position := index; position <= end; position++ {
-		loopSeq = append(loopSeq, seq[position])
+	breakTarget := exit
+	foundExit := false
+	for _, id := range seq {
+		if e.emitted[id] || e.tailReturn[id] {
+			continue
+		}
+		if body[id] {
+			loopSeq = append(loopSeq, id)
+		} else if !foundExit {
+			breakTarget = id
+			foundExit = true
+		}
+	}
+	if len(loopSeq) != len(body) {
+		return false
 	}
 	e.writeStatement(e.pad() + "while (1) {")
 	e.emitSequenceWith(loopSeq, 0, header, breakTarget)
 	e.writeStatement(e.pad() + "}")
-	return end, true
+	return true
 }
 
 // emitArm writes one arm of a structured branch: the copies the arm's block
