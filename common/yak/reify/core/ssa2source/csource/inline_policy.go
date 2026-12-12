@@ -48,6 +48,9 @@ func (e *ssaEmitter) planInlining() {
 	// are not SSA users of anything, so a phi that only feeds an effect still
 	// has to exist.
 	e.referencedIDs = make(map[int64]bool)
+	if e.written == nil {
+		e.written = make(map[int64]string)
+	}
 	// A self-comparison folds to a constant and never renders its operand.
 	foldedRefs := make(map[int64]int)
 	for _, blockID := range e.fn.Blocks {
@@ -97,6 +100,15 @@ func (e *ssaEmitter) planInlining() {
 				continue
 			}
 			for _, edgeID := range phi.Edge {
+				incoming, ok := e.fn.GetValueById(edgeID)
+				if !ok || incoming == nil {
+					continue
+				}
+				if _, isUndefined := incoming.(*ssa.Undefined); isUndefined && !e.loadResultIDs[edgeID] {
+					// The copy renders the literal 0. Naming the placeholder
+					// would declare a variable no statement assigns.
+					continue
+				}
 				effectRefs[edgeID] = true
 			}
 		}
@@ -195,6 +207,11 @@ func (e *ssaEmitter) planInlining() {
 		// but only a read or a memory use makes a declaration necessary.
 		if _, bound := e.paramNames[id]; !bound {
 			e.named[id] = len(value.GetUsers())-foldedRefs[id] > 0 || effectRefs[id]
+			if e.named[id] {
+				// Its producer is external: preserve the ABI live-in even when
+				// it is absent from both the signature and the block's writes.
+				e.written[id] = e.valueName(id)
+			}
 		}
 	}
 	// A load result is assigned by its memory effect. When that effect is
@@ -234,6 +251,11 @@ func (e *ssaEmitter) planInlining() {
 			users = len(value.GetUsers()) - foldedRefs[id]
 		}
 		e.named[id] = emittedLoads[id] || users > 0
+		if e.named[id] {
+			// A declared load result must have a declaration even when its
+			// effect is skipped here: the reads still render its name.
+			e.written[id] = e.valueName(id)
+		}
 	}
 }
 
