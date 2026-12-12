@@ -246,6 +246,8 @@ type ssaEmitter struct {
 	importKinds     map[string]string
 	declaredExterns map[string]bool
 	externDecls     map[string]string
+	absoluteUses    map[absoluteAccess]int
+	absoluteNames   map[absoluteAccess]string
 	// declNameTypes is the C type each variable name is declared with in the
 	// pass being emitted.
 	declNameTypes map[string]*CType
@@ -3273,6 +3275,8 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 	e.valueTypes = reuseMap(e.valueTypes, 0)
 	e.constIntCache = reuseMap(e.constIntCache, 0)
 	e.constIntActive = reuseMap(e.constIntActive, 0)
+	e.absoluteNames = nil
+	e.absoluteUses = nil
 	e.written = make(map[int64]string)
 	e.body.Reset()
 	e.phiEdgeNames = make(map[int64]int64)
@@ -3347,6 +3351,9 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 	// TypeCasts into e.valueNames; clear it so block emission never reads stale names.
 	e.clearAnalyzeCache()
 	e.planDeclNameTypes()
+	if e.data != nil && e.data.codeOnly {
+		e.absoluteUses = make(map[absoluteAccess]int)
+	}
 
 	rangeStart := len(e.sourceRanges)
 	plannedPairs := e.dedupPairs
@@ -3418,6 +3425,14 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 			customNames = make(map[string]bool, 1)
 		}
 		customNames[e.frameStorage] = true
+	}
+	if len(e.absoluteNames) > 0 {
+		if customNames == nil {
+			customNames = make(map[string]bool, len(e.absoluteNames))
+		}
+		for _, name := range e.absoluteNames {
+			customNames[name] = true
+		}
 	}
 	usedDense, usedNames := collectUsedIdentifiersFast(bodyText, e.denseBase, e.denseLen, customNames)
 	isUsedIdent := func(name string) bool {
@@ -3627,6 +3642,10 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 			continue
 		}
 		e.out.WriteString("    " + declaration + ";\n")
+		emittedDecl = true
+	}
+	e.writeAbsoluteViews(usedNames)
+	if len(e.absoluteNames) != 0 {
 		emittedDecl = true
 	}
 	if emittedDecl {
@@ -10020,6 +10039,11 @@ func (e *ssaEmitter) lvalue(info addressInfo, fallback *CType) string {
 			absAddr = uint64(uint32(absAddr))
 		}
 		if e.data != nil {
+			if blob, offset, ok := e.data.ensure(absAddr); ok && e.data.codeOnly && offset < blob.size {
+				if name, ok := e.absoluteElement(absAddr, blob.size-offset, fallback); ok {
+					return name
+				}
+			}
 			if blob, offset, ok := e.data.ensureReadable(absAddr); ok {
 				address := e.data.pointerExpr(blob, offset)
 				if info.index != "" {
@@ -10031,7 +10055,7 @@ func (e *ssaEmitter) lvalue(info addressInfo, fallback *CType) string {
 		if info.index != "" {
 			return fmt.Sprintf("(*(%s *)((uintptr_t)0x%xULL + (uintptr_t)((%s) * %d)))", CTypeName(fallback), absAddr, e.indexText(info.index), info.stride)
 		}
-		return fmt.Sprintf("(*(%s *)((uintptr_t)(0x%xULL)))", CTypeName(fallback), absAddr)
+		return fmt.Sprintf("(*((%s *)(0x%xULL)))", CTypeName(fallback), absAddr)
 	}
 	if info.local != nil {
 		local := info.local

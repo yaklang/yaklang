@@ -20,6 +20,21 @@ L_null: ;
     tail();
 `
 
+func TestCrossedArmsWithCompoundLiteral(t *testing.T) {
+	const store = "memcpy(v1, (struct node *[]){ v2 }, sizeof v2);"
+	e := &ssaEmitter{}
+	e.body.WriteString(strings.Replace(crossedBody, "consume(v1);", store, 1))
+	e.joinCrossedArms(0)
+	if s := e.body.String(); strings.Contains(s, "goto ") || strings.Count(s, store) != 1 || !strings.Contains(s, "if (v1 != 0) {\n        "+store) {
+		t.Fatal(s)
+	}
+	for _, s := range []string{"{ call(); }", "consume((void *[]){ v1, v2 });\n", "consume((void *[]){ v2 );\n", "consume((T[]){ v2 }{});\n"} {
+		if !armHasBlock(s) {
+			t.Errorf("unexpected initializer: %s", s)
+		}
+	}
+}
+
 func TestCrossedArmsReuseTheSelectedValue(t *testing.T) {
 	const want = `    if (flag()) {
         v1 = a();

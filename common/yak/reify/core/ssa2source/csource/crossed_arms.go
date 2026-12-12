@@ -7,6 +7,18 @@ import (
 
 var scalarJump = regexp.MustCompile(`^if \(([vp][0-9]+) (==|!=) ([vp][0-9]+|0|0x[0-9a-fA-F]+ULL)\) goto (L_[A-Za-z0-9_]+);\n$`)
 
+// A single object initializer inside a call is part of its expression.
+// Do not confuse its braces with a change in block scope.
+func armHasBlock(line string) bool {
+	before, rest, open := strings.Cut(line, "{")
+	if !open {
+		return strings.Contains(line, "}")
+	}
+	init, tail, closed := strings.Cut(rest, "}")
+	return !closed || !strings.HasSuffix(before, "[])") || strings.ContainsAny(before, "}\"'") ||
+		!validIdentifier(strings.TrimSpace(init)) || strings.ContainsAny(tail, "{}\"'") || !strings.HasSuffix(tail, ");\n")
+}
+
 // Read a nonempty, straight-line section. Leave other guards, labels,
 // nested blocks and any wrapped statements in their original scopes.
 func plainArmEnd(lines []string, start int, indent string) int {
@@ -14,7 +26,7 @@ func plainArmEnd(lines []string, start int, indent string) int {
 	for at < len(lines) {
 		s, ok := strings.CutPrefix(lines[at], indent)
 		if !ok || strings.HasPrefix(s, " ") || !strings.HasSuffix(s, ";\n") ||
-			strings.ContainsAny(s[:len(s)-2], ";{}:") || strings.HasPrefix(s, "if (") || terminalArmLine(s) {
+			strings.ContainsAny(s[:len(s)-2], ";:") || armHasBlock(s) || strings.HasPrefix(s, "if (") || terminalArmLine(s) {
 			break
 		}
 		at++

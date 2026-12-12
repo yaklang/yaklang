@@ -4,6 +4,26 @@ import (
 	"testing"
 )
 
+func TestUnalignedRecordLink(t *testing.T) {
+	ptr := voidPointerCType()
+	record := &CType{Kind: TypeStruct, Name: "node"}
+	e := &ssaEmitter{p: &platform{pointerSize: 8}, declNameTypes: map[string]*CType{
+		"next": {Kind: TypePointer, Size: 8, Elem: record}, "dst": ptr,
+	}}
+	info := addressInfo{base: "dst", baseType: ptr, disp: 1}
+	want := "memcpy((dst + 0x1), (struct node *[]){ next }, sizeof next);"
+	if got, ok := e.rawPointerStore(info, "next", 64); !ok || got != want {
+		t.Fatalf("record link: %s", got)
+	}
+	if _, ok := e.rawPointerStore(info, "next", 32); ok {
+		t.Fatal("overwrote a partial link")
+	}
+	record.Name = ""
+	if _, ok := e.rawPointerStore(info, "next", 64); ok {
+		t.Fatal("emitted unnamed record")
+	}
+}
+
 func TestRawPointerStorePreservesTypedAndPartialWrites(t *testing.T) {
 	ptr := voidPointerCType()
 	e := &ssaEmitter{
