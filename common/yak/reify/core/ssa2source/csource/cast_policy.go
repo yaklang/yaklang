@@ -364,7 +364,15 @@ func (e *ssaEmitter) definitionCType(value ssa.Value) *CType {
 		}
 		return e.materializedType(typed.GetId())
 	case *ssa.TypeCast:
-		return e.cType(typed.GetType())
+		target := e.cType(typed.GetType())
+		// expressionBody elides the cast of a comparison. Its value fits,
+		// but a shift still needs the width of the actual C operand.
+		if integerCType(target) {
+			if base, ok := e.fn.GetValueById(typed.Value); ok && integerComparison(base) {
+				return e.exprCType(base)
+			}
+		}
+		return target
 	case *ssa.BinOp:
 		return e.binOpTextCType(typed)
 	case *ssa.UnOp:
@@ -645,10 +653,6 @@ func (e *ssaEmitter) uint64Text(value ssa.Value, text string) string {
 	if typ != nil {
 		switch {
 		case typ.Kind == TypeUInt && typ.Bits >= 64:
-			return text
-		case typ.Kind == TypeBool:
-			// A comparison already yields 0 or 1 in the 64-bit expression
-			// that consumes it.
 			return text
 		case typ.Kind == TypePointer || typ.Kind == TypeArray:
 			return "(uint64_t)(" + e.pointerBits(text) + ")"

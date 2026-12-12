@@ -3318,7 +3318,7 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 	e.planParameterPhis()
 	e.resetAddrCache()
 	e.planCallLoads()
-	e.preserveCallOrder()
+	e.preserveEffectOrder()
 	e.planPhiCoalescing()
 	e.planPureCopies()
 	e.planValueNumbering()
@@ -9309,6 +9309,13 @@ func (e *ssaEmitter) analyzeRawTracked(value ssa.Value, depth int) (result addre
 		}
 	}
 	result, cycleMask, maskOverflow, height, depthHit = e.analyzeRawCompute(value, id, depth)
+	if result.isAbsolute && result.disp != 0 {
+		result.absolute += uint64(result.disp)
+		result.disp = 0
+		if e.p != nil && e.p.pointerSize > 0 && e.p.pointerSize < 8 {
+			result.absolute &= (uint64(1) << (8 * e.p.pointerSize)) - 1
+		}
+	}
 	if e.fn != nil && (e.ctx == nil || e.ctx.Err() == nil) {
 		if cycleMask == 0 && !maskOverflow {
 			if !depthHit {
@@ -9892,20 +9899,22 @@ func (e *ssaEmitter) flushLineNotes() {
 func (e *ssaEmitter) lvalue(info addressInfo, fallback *CType) string {
 	if info.isAbsolute {
 		absAddr := info.absolute + uint64(info.disp)
-		if e.p.bits == 32 {
+		if e.p != nil && e.p.bits == 32 {
 			absAddr = uint64(uint32(absAddr))
 		}
-		if blob, offset, ok := e.data.ensureReadable(absAddr); ok {
-			address := e.data.pointerExpr(blob, offset)
-			if info.index != "" {
-				return fmt.Sprintf("(*(%s *)((uintptr_t)%s + (uintptr_t)((%s) * %d)))", CTypeName(fallback), address, e.indexText(info.index), info.stride)
+		if e.data != nil {
+			if blob, offset, ok := e.data.ensureReadable(absAddr); ok {
+				address := e.data.pointerExpr(blob, offset)
+				if info.index != "" {
+					return fmt.Sprintf("(*(%s *)((uintptr_t)%s + (uintptr_t)((%s) * %d)))", CTypeName(fallback), address, e.indexText(info.index), info.stride)
+				}
+				return fmt.Sprintf("(*(%s *)(uintptr_t)%s)", CTypeName(fallback), address)
 			}
-			return fmt.Sprintf("(*(%s *)(uintptr_t)%s)", CTypeName(fallback), address)
 		}
 		if info.index != "" {
 			return fmt.Sprintf("(*(%s *)((uintptr_t)0x%xULL + (uintptr_t)((%s) * %d)))", CTypeName(fallback), absAddr, e.indexText(info.index), info.stride)
 		}
-		return fmt.Sprintf("(*(%s *)(uintptr_t)0x%xULL)", CTypeName(fallback), absAddr)
+		return fmt.Sprintf("(*(%s *)((uintptr_t)(0x%xULL)))", CTypeName(fallback), absAddr)
 	}
 	if info.local != nil {
 		local := info.local
