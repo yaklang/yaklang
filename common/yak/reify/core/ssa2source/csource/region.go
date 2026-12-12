@@ -1,6 +1,8 @@
 package csource
 
 import (
+	"strings"
+
 	"github.com/yaklang/yaklang/common/yak/ssa"
 )
 
@@ -88,11 +90,29 @@ func (e *ssaEmitter) planTransfer(from *ssa.BasicBlock, to int64, scope region) 
 			continue
 		}
 		if text, ok := e.tailReturnText(target); ok {
-			return blockTransfer{copies: lines, jump: text}
+			if len(lines) > 0 {
+				ret, _, _ := e.signature(e.fn)
+				return e.returnTransfer(lines, text, ret)
+			}
+			return blockTransfer{jump: text}
 		}
 		break
 	}
 	return blockTransfer{copies: lines, jump: e.transfer(to, scope)}
+}
+
+// The last copy on a returning edge has no later reader. When its
+// destination has the function's exact return type, the return performs
+// the same conversion and the right-hand side still runs exactly once.
+func (e *ssaEmitter) returnTransfer(lines []string, jump string, ret *CType) blockTransfer {
+	last := len(lines) - 1
+	name, rhs, ok := strings.Cut(lines[last], " = ")
+	typ := e.declNameTypes[name]
+	if _, temp := parseValueName(name); ok && temp && jump == "return "+name+";" &&
+		!e.isParamName(name) && copyScalar(typ) && copyScalar(ret) && Declare(typ, "") == Declare(ret, "") {
+		return blockTransfer{copies: lines[:last], jump: "return " + rhs}
+	}
+	return blockTransfer{copies: lines, jump: jump}
 }
 
 func (e *ssaEmitter) emitTransfer(edge blockTransfer) {
