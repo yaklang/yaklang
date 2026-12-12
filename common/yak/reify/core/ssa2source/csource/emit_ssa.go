@@ -3315,6 +3315,7 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 	// frameExtents populates analyzeCache before emitValue may inline single-use
 	// TypeCasts into e.valueNames; clear it so block emission never reads stale names.
 	e.clearAnalyzeCache()
+	e.planDeclNameTypes()
 
 	rangeStart := len(e.sourceRanges)
 	var bodyBuf bytes.Buffer
@@ -7749,6 +7750,13 @@ func (e *ssaEmitter) effect(effect *ssamachine.Effect) {
 	value := e.expression(effect.Value)
 	target := e.lvalue(info, typ)
 	targetType := e.lvalueType(info, typ)
+	if targetType == typ || (targetType != nil && typ != nil && targetType.Kind == typ.Kind &&
+		targetType.Bits == typ.Bits && targetType.Size == typ.Size) {
+		if text, ok := e.rawPointerStore(info, value, effect.Width); ok {
+			e.writeStatement(e.pad() + text)
+			return
+		}
+	}
 	if targetType != nil && targetType.Kind != TypeVoid {
 		value = e.assignmentText(effect.Value, targetType)
 	}
