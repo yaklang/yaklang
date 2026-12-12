@@ -6241,15 +6241,14 @@ func (e *ssaEmitter) expressionBody(value ssa.Value, depth int) string {
 					rightText = fmt.Sprintf("((uintptr_t)(%s))", rightText)
 				}
 			}
-			// Only interpret unsigned 32-bit values in [0x80000000, 0xffffffff]
-			// as negative displacements for 32-bit operations, never for 64-bit
-			// arithmetic (which would corrupt 64-bit constants like 0x9e3779b9ULL).
-			opBits := 64
-			if resT := e.cType(binop.GetType()); resT != nil && resT.Bits > 0 && resT.Bits <= 32 {
-				opBits = int(resT.Bits)
+			// Interpret the sign bit at the operation width. In a 64-bit
+			// addition 0xffffffff is a positive offset, not minus one.
+			bits := int64(64)
+			if resT := e.cType(binop.GetType()); resT != nil && resT.Bits > 0 {
+				bits = resT.Bits
 			}
-			leftMagnitude, leftNegative := negativeConstantForWidth(left, opBits)
-			rightMagnitude, rightNegative := negativeConstantForWidth(right, opBits)
+			leftMagnitude, leftNegative := negativeConstant(left, bits)
+			rightMagnitude, rightNegative := negativeConstant(right, bits)
 			if binop.Op == ssa.OpAdd {
 				switch {
 				case leftNegative && rightNegative:
@@ -8624,8 +8623,20 @@ func negativeConstantForWidth(value ssa.Value, opBits int) (uint64, bool) {
 	return 0, false
 }
 
-func negativeConstant(value ssa.Value) (uint64, bool) {
-	return negativeConstantForWidth(value, 32)
+func negativeConstant(value ssa.Value, widths ...int64) (uint64, bool) {
+	raw, ok := constInt(value)
+	if !ok {
+		return 0, false
+	}
+	bits := int64(32)
+	if len(widths) > 0 {
+		bits = widths[0]
+	}
+	n := signedConstant(uint64(raw), int(bits))
+	if n >= 0 {
+		return 0, false
+	}
+	return -uint64(n), true
 }
 
 func (e *ssaEmitter) literalAt(address uint64) (string, bool) {
@@ -9292,6 +9303,21 @@ func (e *ssaEmitter) analyzeRawCompute(value ssa.Value, id int64, depth int) (re
 		if !ok || inner == nil {
 			return addressInfo{failed: true}, 0, false, 0, false
 		}
+		// Carry the actual bit pattern into address arithmetic. Looking
+		// through a narrowing cast would recover the pre-truncation base.
+		if e.addressNeedsWidth(value) {
+			text := e.valueOrExprText(value)
+			if text == "" {
+				return addressInfo{failed: true}, 0, false, 0, false
+			}
+			if folded, ok := e.zeroExtendedText(value, text); ok {
+				return addressInfo{base: folded, baseType: unsignedType(8)}, 0, false, 0, false
+			}
+			if typ := e.exprCType(value); integerCType(typ) && typ.Bits < e.p.pointerSize*8 {
+				text = "(uintptr_t)(" + text + ")"
+			}
+			return addressInfo{base: text, baseType: unsignedType(e.p.pointerSize)}, 0, false, 0, false
+		}
 		ptrBits := int64(e.p.bits)
 		if ptrBits == 0 {
 			ptrBits = 64
@@ -9636,6 +9662,9 @@ func (e *ssaEmitter) indexInfo(value ssa.Value) (string, int64, bool) {
 	if cast, ok := ssa.ToTypeCast(value); ok {
 		inner, ok := e.getValue(cast.Value)
 		if !ok || inner == nil {
+			return "", 0, false
+		}
+		if e.addressNeedsWidth(cast) {
 			return "", 0, false
 		}
 		return e.indexInfo(inner)
@@ -11132,7 +11161,7 @@ func (e *ssaEmitter) addressExpression(value ssa.Value, info addressInfo) (strin
 			if typ != nil && typ.Kind == TypePointer && typ.Elem != nil && typ.Elem.Kind != TypeVoid {
 				return "(" + CTypeName(typ) + ")(" + address + ")", true
 			}
-			if info.base == "frame" || pointerCType(info.baseType) {
+			if info.base == "frame" || pointerCType(info.baseType) || isVoidPointerCType(e.declaredType(address)) {
 				return address, true
 			}
 			return "((uint8_t *)(" + address + "))", true

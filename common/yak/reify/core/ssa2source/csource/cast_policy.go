@@ -169,6 +169,26 @@ func castText(typ *CType, from *CType, text string) string {
 	return "(" + CTypeName(typ) + ")(" + text + ")"
 }
 
+// Address recovery can briefly render a masked register as a byte pointer.
+// Keep the mask when a 64-bit pointer is immediately read as an integer.
+// Only accept the complete form produced by addressExpression.
+func maskedRegister(text string) (string, bool) {
+	inner, ok := strings.CutPrefix(text, "((uint8_t *)(")
+	if !ok || strings.ContainsAny(inner, `"'`) {
+		return "", false
+	}
+	inner, ok = strings.CutSuffix(inner, "))")
+	if !ok || stripOuterParens(inner) == inner {
+		return "", false
+	}
+	for _, mask := range []string{" & 0xffULL)", " & 0xffffULL)", " & 0xffffffffULL)"} {
+		if strings.HasSuffix(inner, mask) {
+			return inner, true
+		}
+	}
+	return "", false
+}
+
 // assignText renders the value of one assignment expression. An implicit
 // conversion performs the same conversion a cast would, so the cast is only
 // kept where C does not convert implicitly: pointer to integer, integer to
@@ -176,6 +196,11 @@ func castText(typ *CType, from *CType, text string) string {
 func assignText(to, from *CType, text string) string {
 	if to == nil {
 		return text
+	}
+	if integerCType(to) && from != nil && from.Kind == TypePointer && from.Size == 8 {
+		if inner, ok := maskedRegister(text); ok {
+			return inner
+		}
 	}
 	if pointerCType(to) && text == "(void *)(0)" {
 		return "0"
@@ -451,6 +476,11 @@ func (e *ssaEmitter) pointerBits(text string) string {
 func (e *ssaEmitter) integerOperandText(value ssa.Value, text string) string {
 	if !e.renderedPointer(value) {
 		return text
+	}
+	if e.p != nil && e.p.pointerSize == 8 {
+		if inner, ok := maskedRegister(text); ok {
+			return inner
+		}
 	}
 	if strings.HasPrefix(text, "(uint64_t)(") {
 		return text
