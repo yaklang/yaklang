@@ -13,11 +13,10 @@ import (
 )
 
 type phiCopy struct {
-	lhs          string
-	typ          string
-	expr         string
-	isVec        bool
-	needsUintptr bool
+	lhs   string
+	typ   string
+	expr  string
+	isVec bool
 }
 
 func isScalarIntType(t *CType) bool {
@@ -648,7 +647,7 @@ func (s *cStructurer) collectEdgeCopies(from, to *ssa.BasicBlock) ([]phiCopy, bo
 			} else if s.e.isVec128Value(incoming) {
 				expr = fmt.Sprintf("((%s).u64[0])", expr)
 			} else {
-				expr = assignText(phiType, s.e.exprCType(incoming), s.e.assignmentText(incoming, phiType))
+				expr = s.e.edgeCopyText(phiID, incoming)
 				if cached, ok := s.e.cachedExpression(expr, phiType); ok {
 					expr = cached
 				}
@@ -657,11 +656,10 @@ func (s *cStructurer) collectEdgeCopies(from, to *ssa.BasicBlock) ([]phiCopy, bo
 				continue
 			}
 			copies = append(copies, phiCopy{
-				lhs:          lhs,
-				typ:          CTypeName(phiType),
-				expr:         expr,
-				isVec:        isVec,
-				needsUintptr: !isVec && s.e.needsUintptrBridge(phiType, incoming),
+				lhs:   s.e.assignmentName(phiID),
+				typ:   CTypeName(phiType),
+				expr:  expr,
+				isVec: isVec,
 			})
 		}
 	}
@@ -677,8 +675,6 @@ func (s *cStructurer) writePhiCopies(indent string, copies []phiCopy) {
 		c := copies[0]
 		if c.isVec {
 			fmt.Fprintf(&s.e.out, "%s%s = %s;\n", baseIndent, c.lhs, c.expr)
-		} else if c.needsUintptr {
-			fmt.Fprintf(&s.e.out, "%s%s = (%s)(uintptr_t)(%s);\n", baseIndent, c.lhs, c.typ, c.expr)
 		} else {
 			fmt.Fprintf(&s.e.out, "%s%s = (%s)(%s);\n", baseIndent, c.lhs, c.typ, c.expr)
 		}
@@ -688,8 +684,6 @@ func (s *cStructurer) writePhiCopies(indent string, copies []phiCopy) {
 	for i, c := range copies {
 		if c.isVec {
 			fmt.Fprintf(&s.e.out, "%s    %s __phi_%d = %s;\n", baseIndent, c.typ, i, c.expr)
-		} else if c.needsUintptr {
-			fmt.Fprintf(&s.e.out, "%s    %s __phi_%d = (%s)(uintptr_t)(%s);\n", baseIndent, c.typ, i, c.typ, c.expr)
 		} else {
 			fmt.Fprintf(&s.e.out, "%s    %s __phi_%d = (%s)(%s);\n", baseIndent, c.typ, i, c.typ, c.expr)
 		}

@@ -38,17 +38,7 @@ func (e *ssaEmitter) planPhiCoalescing() {
 			if !ok || len(phi.Edge) == 0 {
 				continue
 			}
-			anchor := e.resolveAlias(phi.Edge[0])
-			if anchor == phiID {
-				continue
-			}
-			same := true
-			for _, edge := range phi.Edge {
-				if e.resolveAlias(edge) != anchor {
-					same = false
-					break
-				}
-			}
+			anchor, same := e.phiAnchor(phi, phiID)
 			if same {
 				candidates = append(candidates, candidate{from: phiID, to: anchor})
 			}
@@ -83,17 +73,7 @@ func (e *ssaEmitter) planPhiCoalescing() {
 			if !ok || len(phi.Edge) == 0 {
 				continue
 			}
-			anchor := e.resolveAlias(phi.Edge[0])
-			if anchor == phiID {
-				continue
-			}
-			same := true
-			for _, edge := range phi.Edge {
-				if e.resolveAlias(edge) != anchor {
-					same = false
-					break
-				}
-			}
+			anchor, same := e.phiAnchor(phi, phiID)
 			if !same {
 				continue
 			}
@@ -142,6 +122,75 @@ func (e *ssaEmitter) planPhiCoalescing() {
 			e.named[id] = false
 		}
 	}
+}
+
+// phiAnchor reports the incoming value every edge selects, when every path
+// selects the same rendered value: one C variable of the phi's type, or one
+// literal. The phi then names nothing of its own, so its declaration and its
+// edge copies disappear. A value that only renders as an expression is left
+// alone; inlining it at several use sites would repeat the computation.
+func (e *ssaEmitter) phiAnchor(phi *ssa.Phi, phiID int64) (int64, bool) {
+	if phi == nil || len(phi.Edge) == 0 {
+		return 0, false
+	}
+	first := e.resolveAlias(phi.Edge[0])
+	if first == 0 || first == phiID {
+		return 0, false
+	}
+	sameID := true
+	for _, edge := range phi.Edge {
+		if e.resolveAlias(edge) != first {
+			sameID = false
+			break
+		}
+	}
+	if sameID {
+		// Every edge already names one SSA value: the copies carry nothing.
+		return first, true
+	}
+	anchor, ok := e.fn.GetValueById(first)
+	if !ok || anchor == nil {
+		return 0, false
+	}
+	if !e.stableEdgeValue(phiID, anchor) {
+		return 0, false
+	}
+	text := e.edgeCopyText(phiID, anchor)
+	if text == "" {
+		return 0, false
+	}
+	for _, edge := range phi.Edge[1:] {
+		id := e.resolveAlias(edge)
+		if id == phiID || id == first {
+			continue
+		}
+		value, ok := e.fn.GetValueById(id)
+		if !ok || value == nil || !e.stableEdgeValue(phiID, value) {
+			return 0, false
+		}
+		if e.edgeCopyText(phiID, value) != text {
+			return 0, false
+		}
+	}
+	return first, true
+}
+
+// stableEdgeValue reports that the value's edge copy renders as one name or
+// one literal, so aliasing the phi to it cannot duplicate an expression.
+func (e *ssaEmitter) stableEdgeValue(phiID int64, value ssa.Value) bool {
+	if value == nil {
+		return false
+	}
+	switch value.(type) {
+	case *ssa.ConstInst, *ssa.Undefined:
+		return true
+	}
+	if !e.textNamesValue(value) {
+		return false
+	}
+	// The xref copies the value with assignmentText, which drops the cast
+	// when the types agree. Only then does the use site see the same value.
+	return sameCType(e.valueType(phiID), e.exprCType(value))
 }
 
 // instructionValue returns the SSA value of an instruction id, or nil.

@@ -90,6 +90,13 @@ func breakPoint(text string, limit int) int {
 func (e *ssaEmitter) writeStatement(text string) {
 	for _, line := range wrapStatement(text) {
 		e.out.WriteString(line)
-		e.out.WriteString("\n")
+		e.out.WriteByte('\n')
+	}
+}
+
+func writeWrapped(out *strings.Builder, text string) {
+	for _, line := range wrapStatement(text) {
+		out.WriteString(line)
+		out.WriteByte('\n')
 	}
 }

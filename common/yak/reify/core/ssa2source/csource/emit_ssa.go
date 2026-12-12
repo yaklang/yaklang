@@ -285,39 +285,43 @@ type ssaEmitter struct {
 	hasVec128      bool
 	usedVecHelpers map[string]bool
 
-	fn                   *ssa.Function
-	dfn                  *Function
-	savedFrameSlot       bool
-	frame                ssamachine.Frame
-	frameSize            int64
-	frameAbove           int64
-	frameID              int
-	params               []*Local
-	paramNames           map[int64]string
-	paramCType           map[int64]*CType
-	inlineIDs            map[int64]bool
-	deadPhis             map[int64]bool
-	named                map[int64]bool
-	aliasIDs             map[int64]int64
-	hoistedIDs           map[int64]bool
-	hoisted              map[int64][]*ssa.Value
-	keyCache             map[int64]string
-	cseValues            map[string]cseEntry
-	dominators           map[int64]map[int64]bool
-	curBlock             int64
-	dedupPairs           int
-	activeExpr           map[int64]int
-	resolving            map[int64]bool
-	blockNext            map[int64]int64
-	blockRefs            map[int64]bool
-	referencedIDs        map[int64]bool
-	frameUsed            bool
-	locals               []*ssaLocal
-	valueNames           map[int64]string
-	nameToID             map[string]int64
-	valCache             map[int64]ssa.Value
-	instCache            map[int64]ssa.Instruction
-	valueTypes           map[int64]*CType
+	fn             *ssa.Function
+	dfn            *Function
+	savedFrameSlot bool
+	frame          ssamachine.Frame
+	frameSize      int64
+	frameAbove     int64
+	frameID        int
+	params         []*Local
+	paramNames     map[int64]string
+	paramCType     map[int64]*CType
+	inlineIDs      map[int64]bool
+	deadPhis       map[int64]bool
+	named          map[int64]bool
+	aliasIDs       map[int64]int64
+	hoistedIDs     map[int64]bool
+	hoisted        map[int64][]*ssa.Value
+	keyCache       map[int64]string
+	cseValues      map[string]cseEntry
+	dominators     map[int64]map[int64]bool
+	curBlock       int64
+	dedupPairs     int
+	activeExpr     map[int64]int
+	resolving      map[int64]bool
+	blockNext      map[int64]int64
+	blockRefs      map[int64]bool
+	referencedIDs  map[int64]bool
+	frameUsed      bool
+	locals         []*ssaLocal
+	valueNames     map[int64]string
+	nameToID       map[string]int64
+	valCache       map[int64]ssa.Value
+	instCache      map[int64]ssa.Instruction
+	valueTypes     map[int64]*CType
+	// Collect assignment targets while emitting the body once. SSA use lists
+	// do not include writes performed by an edge transfer or a memory effect.
+	written              map[int64]string
+	body                 strings.Builder
 	denseBase            int64
 	denseLen             int64
 	valSlots             []ssa.Value
@@ -3151,6 +3155,8 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 	e.valueTypes = reuseMap(e.valueTypes, 0)
 	e.constIntCache = reuseMap(e.constIntCache, 0)
 	e.constIntActive = reuseMap(e.constIntActive, 0)
+	e.written = make(map[int64]string)
+	e.body.Reset()
 	e.collectedIDs = e.collectedIDs[:0]
 	e.initDenseCaches()
 	e.declared = reuseMap(e.declared, 0)
@@ -4570,6 +4576,34 @@ func (e *ssaEmitter) lookupCachedType(id int64) *CType {
 	return e.valueTypes[id]
 }
 
+// assignmentName is called only after deciding to emit an assignment. Save
+// the spelling now: single-use casts may acquire expression text later.
+func (e *ssaEmitter) assignmentName(id int64) string {
+	name := e.valueName(id)
+	if e.written == nil {
+		e.written = make(map[int64]string)
+	}
+	e.written[id] = name
+	return name
+}
+
+func (e *ssaEmitter) edgeCopyText(phiID int64, incoming ssa.Value) string {
+	if incoming == nil {
+		return ""
+	}
+	destination := e.valueType(phiID)
+	var text string
+	if e.named[incoming.GetId()] {
+		text = e.valueName(incoming.GetId())
+	} else {
+		text = e.assignmentText(incoming, destination)
+	}
+	if e.needsUintptrBridge(destination, incoming) {
+		return fmt.Sprintf("(%s)(uintptr_t)(%s)", CTypeName(destination), text)
+	}
+	return assignText(destination, e.exprCType(incoming), text)
+}
+
 func (e *ssaEmitter) valueOrder() []int64 {
 	ids := make([]int64, 0, len(e.collectedIDs)+len(e.valueNames)+len(e.loadResultIDs))
 	ids = append(ids, e.collectedIDs...)
@@ -4926,7 +4960,7 @@ func (e *ssaEmitter) flushHoisted(block *ssa.BasicBlock) {
 		if cached, ok := e.cachedExpression(expression, e.valueType(id)); ok {
 			expression = cached
 		}
-		e.writeStatement(fmt.Sprintf("    %s = %s;", e.valueName(id), assignText(e.valueType(id), e.exprCType(value), expression)))
+		e.writeStatement(fmt.Sprintf("    %s = %s;", e.assignmentName(id), assignText(e.valueType(id), e.exprCType(value), expression)))
 		e.rememberExpression(expression, value)
 	}
 }
@@ -5028,7 +5062,7 @@ func (e *ssaEmitter) emitValue(value ssa.Value) bool {
 		e.out.WriteString(";\n")
 		return true
 	}
-	e.writeStatement(fmt.Sprintf("    %s = %s;", e.valueName(id), assignText(dstType, e.exprCType(value), expression)))
+	e.writeStatement(fmt.Sprintf("    %s = %s;", e.assignmentName(id), assignText(dstType, e.exprCType(value), expression)))
 	return true
 }
 
@@ -5304,11 +5338,7 @@ func (e *ssaEmitter) edge(from, to *ssa.BasicBlock) {
 			} else if e.isVec128Value(incoming) {
 				expr = fmt.Sprintf("((%s).u64[0])", expr)
 			} else {
-				if e.needsUintptrBridge(phiType, incoming) {
-					expr = fmt.Sprintf("(%s)(uintptr_t)(%s)", CTypeName(phiType), expr)
-				} else {
-					expr = assignText(phiType, e.exprCType(incoming), e.assignmentText(incoming, phiType))
-				}
+				expr = e.edgeCopyText(phiID, incoming)
 				if cached, ok := e.cachedExpression(expr, phiType); ok {
 					expr = cached
 				}
@@ -5319,7 +5349,7 @@ func (e *ssaEmitter) edge(from, to *ssa.BasicBlock) {
 				continue
 			}
 			copies = append(copies, phiCopy{
-				lhs:   lhs,
+				lhs:   e.assignmentName(phiID),
 				typ:   CTypeName(phiType),
 				expr:  expr,
 				isVec: isVec,
@@ -7259,10 +7289,10 @@ func (e *ssaEmitter) effect(effect *ssamachine.Effect) {
 		if resType != nil && from != nil &&
 			((resType.Kind == TypePointer && isScalarIntType(from)) ||
 				(isScalarIntType(resType) && from.Kind == TypePointer)) {
-			fmt.Fprintf(&e.out, "    %s = (%s)(uintptr_t)(%s);\n", e.valueName(effect.Result.GetId()), CTypeName(resType), value)
+			fmt.Fprintf(&e.out, "    %s = (%s)(uintptr_t)(%s);\n", e.assignmentName(effect.Result.GetId()), CTypeName(resType), value)
 			return
 		}
-		e.writeStatement(fmt.Sprintf("    %s = %s;", e.valueName(effect.Result.GetId()), assignText(resType, from, value)))
+		e.writeStatement(fmt.Sprintf("    %s = %s;", e.assignmentName(effect.Result.GetId()), assignText(resType, from, value)))
 		return
 	}
 	if effect.Value == nil {
