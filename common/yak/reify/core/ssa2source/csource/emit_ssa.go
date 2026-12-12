@@ -325,6 +325,7 @@ type ssaEmitter struct {
 	// phiEdgeNames maps an incoming value to the phi whose variable it now
 	// writes; the value keeps its statement and loses its own name.
 	phiEdgeNames map[int64]int64
+	reusedNames  int
 	// bareCalls holds calls whose result nothing reads; only the call itself
 	// is emitted, with no assignment and no declaration.
 	bareCalls map[int64]bool
