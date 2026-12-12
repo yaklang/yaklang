@@ -161,18 +161,28 @@ func callArgText(to, from *CType, text string) string {
 // cast is kept when the value's own source type would not convert implicitly,
 // as in an integer that came from a pointer.
 func (e *ssaEmitter) assignmentText(value ssa.Value, destination *CType) string {
-	// The cast policy belongs in valueExpression: dropping an outer cast here
-	// is only safe when the temporary is guaranteed to stay declared. With the
-	// main emitter's single-use inlining, that guarantee does not hold, so keep
-	// the rendered expression intact and let the assignment helper decide
-	// whether an implicit conversion is enough.
-	return e.valueExpression(value, 0)
+	if e.readsComputedName(value) {
+		return e.valueName(value.GetId())
+	}
+	return e.definitionText(value, destination)
+}
+
+// definitionText expands this value, not a name for its as-yet unwritten result.
+func (e *ssaEmitter) definitionText(value ssa.Value, destination *CType) string {
+	return e.expandExpression(value, 0)
 }
 
 // exprCType reports the C type of the text e.expression renders for value. A
 // parameter and a local keep the type their declaration uses, which may be a
 // DWARF type that is narrower or wider than the SSA value type.
 func (e *ssaEmitter) exprCType(value ssa.Value) *CType {
+	if e.readsComputedName(value) {
+		return e.valueType(value.GetId())
+	}
+	return e.definitionCType(value)
+}
+
+func (e *ssaEmitter) definitionCType(value ssa.Value) *CType {
 	if value == nil {
 		return nil
 	}
