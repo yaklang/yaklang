@@ -1258,9 +1258,12 @@ func (p *platform) buildFallbackExterns() map[string][]*Local {
 	longType := func() *CType { return signedType(p.pointerSize) }
 	return map[string][]*Local{
 		// <stdlib.h> prelude prototypes
-		"malloc":   {{Name: "size", Type: size()}},
-		"calloc":   {{Name: "count", Type: size()}, {Name: "size", Type: size()}},
-		"realloc":  {{Name: "ptr", Type: voidPointer()}, {Name: "size", Type: size()}},
+		"malloc":  {{Name: "size", Type: size()}},
+		"calloc":  {{Name: "count", Type: size()}, {Name: "size", Type: size()}},
+		"realloc": {{Name: "ptr", Type: voidPointer()}, {Name: "size", Type: size()}},
+		"reallocarray": {
+			{Name: "ptr", Type: voidPointer()}, {Name: "count", Type: size()}, {Name: "size", Type: size()},
+		},
 		"free":     {{Name: "ptr", Type: voidPointer()}},
 		"abort":    {},
 		"exit":     {{Name: "code", Type: i32()}},

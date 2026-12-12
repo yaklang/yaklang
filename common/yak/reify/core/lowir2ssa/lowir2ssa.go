@@ -920,6 +920,7 @@ type converter struct {
 	funcNameByAddr map[uint64]string
 	flags          map[int64]flagInfo
 	arguments      uint32
+	seenCall       bool
 	argRegBit      map[string]uint32
 	loopHeaders    map[core.BlockID]bool
 	loopPhis       map[core.BlockID]map[string]*ssa.Phi
@@ -1324,6 +1325,7 @@ func (c *converter) resetFunctionState() {
 	c.functions = resetMap(c.functions)
 	c.flags = resetMap(c.flags)
 	c.arguments = 0
+	c.seenCall = false
 	c.xmmArguments = 0
 	c.loopHeaders = resetMap(c.loopHeaders)
 	c.loopPhis = resetMap(c.loopPhis)
@@ -2989,6 +2991,10 @@ func (c *converter) emitCall(instruction core.Instruction) {
 		}
 	}
 	args := c.operandValues(instruction.Operands[1:])
+	if !c.seenCall && operand.Kind == core.OperandSymbol && len(args) == 0 {
+		c.forwardCallInputs()
+	}
+	c.seenCall = true
 	args = append(args, c.captureArguments(calleeName)...)
 	if c.facts.Registers.StackArguments {
 		// Prefer exact [esp+off] slot matching when the callee expects 64-bit
@@ -3088,6 +3094,69 @@ func (c *converter) stackArguments() []ssa.Value {
 		args = append(args, c.stackStores[len(c.stackStores)-1-index])
 	}
 	return args
+}
+
+func (c *converter) argumentBitFor(name string) uint32 {
+	if bit, ok := c.argRegBit[name]; ok {
+		return bit
+	}
+	canon := c.registerView(name, 0).canonical
+	return c.argRegBit[canon]
+}
+
+func (c *converter) hasArgumentBit(name string) bool {
+	return c.arguments&c.argumentBitFor(name) != 0
+}
+
+// forwardCallInputs retains used parameters still in their original argument
+// registers on a direct call-free path from entry.
+func (c *converter) forwardCallInputs() {
+	names := c.argumentRegisters()
+	if len(names) < 2 || c.hasArgumentBit(names[0]) || !c.hasArgumentBit(names[1]) {
+		return
+	}
+	if len(c.sourceFunction.Blocks) == 0 {
+		return
+	}
+	entryBlock := c.sourceFunction.Blocks[0].ID
+	for id := c.current; id != entryBlock; {
+		preds := c.predsOf[id]
+		if len(preds) != 1 || preds[0] == id {
+			return
+		}
+		pred := preds[0]
+		if pred == entryBlock {
+			break
+		}
+		if c.idom[id] != pred || !c.convertedBlocks[pred] {
+			return
+		}
+		id = pred
+	}
+	last := len(names) - 1
+	for last > 0 && !c.hasArgumentBit(names[last]) {
+		last--
+	}
+	for i, name := range names[:last] {
+		if c.hasArgumentBit(name) {
+			continue
+		}
+		value := c.outgoingRegisterValue(c.current, "reg:"+name)
+		if value == nil || i >= len(c.function.Params) || value.GetId() != c.function.Params[i] {
+			break
+		}
+		used := len(value.GetUsers()) != 0
+		for _, other := range names[i+1 : last+1] {
+			if c.hasArgumentBit(other) && c.outgoingRegisterValue(c.current, "reg:"+other) == value {
+				used = true
+				break
+			}
+		}
+		if !used {
+			break
+		}
+		c.arguments |= c.argumentBitFor(name)
+	}
 }
 
 func (c *converter) captureArguments(calleeName string) []ssa.Value {
