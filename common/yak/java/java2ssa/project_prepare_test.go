@@ -8,9 +8,33 @@ import (
 	"github.com/stretchr/testify/require"
 	"github.com/yaklang/antlr/v4"
 	"github.com/yaklang/yaklang/common/utils/filesys"
+	"github.com/yaklang/yaklang/common/utils/memedit"
 	jspparser "github.com/yaklang/yaklang/common/yak/java/jsp/parser"
+	tj "github.com/yaklang/yaklang/common/yak/java/template2java"
 	"github.com/yaklang/yaklang/common/yak/ssa"
 )
+
+func TestPreparedJSPWithSharedBasenameBuildsJavaOnce(t *testing.T) {
+	prog := newJavaUnitTestProgram(t, "jsp-project")
+	fb := prog.GetAndCreateFunctionBuilder("", string(ssa.MainFunctionName))
+	frontend := CreateBuilder().(*SSABuilder)
+	vf := filesys.NewVirtualFs()
+	for _, path := range []string{"a/index.jsp", "b/index.jsp"} {
+		info, err := tj.ConvertTemplateToJava(tj.JSP, "<html>"+path+"</html>", path)
+		require.NoError(t, err)
+		prog.SetTemplate(path, info)
+	}
+	page := "b/index.jsp"
+	editor := prog.CreateEditor([]byte(prog.GetTemplate(page).GetContent()), page)
+	require.NotEqual(t, page, editor.GetUrl())
+	var built *memedit.MemEditor
+	prog.Build = func(_ ssa.FrontAST, src *memedit.MemEditor, _ *ssa.FunctionBuilder) error {
+		built = src
+		return nil
+	}
+	require.NoError(t, frontend.PreHandlerProject(vf, nil, fb, editor))
+	require.Same(t, editor, built, "the generated servlet must not be converted as another JSP")
+}
 
 // TestPrepareReleasesJSPRuntimeBeforePrehandler is the memory boundary: JSP
 // prediction state is scratch for generating the source tree. Once that Java

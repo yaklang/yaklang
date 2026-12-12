@@ -75,7 +75,12 @@ func (s *SSABuilder) PreHandlerProject(fileSystem fi.FileSystem, ast ssa.FrontAS
 		// ranges on the program. A registered page is already generated Java;
 		// parsing it again as JSP would reject the compilation unit. The state
 		// lives on the program, not in a marker searched in the text.
-		if prog.TryGetTemplate(path) != nil {
+		// Preparation keys pages by filesystem path. GetUrl includes the
+		// program name, and a basename lookup cannot distinguish two index.jsp
+		// files. A miss here would feed generated Java back to the JSP parser.
+		filePath := editor.GetFilePath()
+		if prog.GetTemplate(strings.TrimPrefix(filePath, "/")) != nil ||
+			prog.GetTemplate(filePath) != nil || prog.TryGetTemplate(path) != nil {
 			src := editor.GetSourceCode()
 			parseCache, releaseCache := prog.BorrowIncludeAntlrCacheForSource(s, len(src))
 			ast, err := s.ParseAST(src, parseCache)
