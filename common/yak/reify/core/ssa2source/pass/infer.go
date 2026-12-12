@@ -593,11 +593,39 @@ func storedRegisterValue(value ssa.Value) bool {
 	return false
 }
 
+// The low bits of a constant offset depend only on the same low bits of
+// its input. A store or any full-width consumer makes that proof invalid.
+func lowRegisterMask(input ssa.Value, op *ssa.BinOp) (uint64, bool) {
+	if op.X != input.GetId() || isPointerType(op.GetType()) {
+		return 0, false
+	}
+	c, ok := valueByID(op, op.Y).(*ssa.ConstInst)
+	if !ok || isPointerType(c.GetType()) {
+		return 0, false
+	}
+	if op.Op == ssa.OpAnd {
+		return constAddress(c)
+	}
+	if (op.Op != ssa.OpAdd && op.Op != ssa.OpSub) || storedRegisterValue(op) {
+		return 0, false
+	}
+	width := 0
+	for _, user := range op.GetUsers() {
+		cast, ok := user.(*ssa.TypeCast)
+		if !ok || narrowIntegerWidth(cast.GetType()) < 8 {
+			return 0, false
+		}
+		width = max(width, narrowIntegerWidth(cast.GetType()))
+	}
+	return (uint64(1) << width) - 1, width > 0
+}
+
 // A later pointer can share a register with an earlier scalar.
 // Follow register merges (including loop back edges) to rule out any use
 // of the merged value. Only live, direct low-bit reads establish a width.
 func narrowRegisterInput(input ssa.Value) ssa.Type {
 	var typ ssa.Type
+	var mask uint64
 	seen := map[int64]bool{}
 	queue := []ssa.Value{input}
 	for len(queue) > 0 {
@@ -615,6 +643,14 @@ func narrowRegisterInput(input ssa.Value) ssa.Type {
 				queue = append(queue, next)
 				continue
 			}
+			if op, ok := user.(*ssa.BinOp); ok && v == input {
+				bits, ok := lowRegisterMask(input, op)
+				if !ok {
+					return nil
+				}
+				mask |= bits
+				continue
+			}
 			cast, ok := user.(*ssa.TypeCast)
 			if !ok || narrowIntegerWidth(cast.GetType()) < 8 {
 				return nil
@@ -629,6 +665,10 @@ func narrowRegisterInput(input ssa.Value) ssa.Type {
 				typ = cast.GetType()
 			}
 		}
+	}
+	// A mask alone cannot determine the input type.
+	if mask>>narrowIntegerWidth(typ) != 0 {
+		return nil
 	}
 	return typ
 }
