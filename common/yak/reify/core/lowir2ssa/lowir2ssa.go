@@ -6107,15 +6107,23 @@ func (c *converter) tailTarget(operand core.Operand) ssa.Value {
 	}
 }
 
-// functionArguments returns the current function parameters as SSA values. A
-// tail call forwards them when the jump itself did not write argument
-// registers.
+// A tail jump can forward the first argument and replace later ones. Keep
+// every forwarded slot in place and use the register value at the jump for
+// each slot the wrapper rewrote.
 func (c *converter) functionArguments() []ssa.Value {
 	if c.function == nil {
 		return nil
 	}
 	args := make([]ssa.Value, 0, len(c.function.Params))
-	for _, id := range c.function.Params {
+	registers := c.argumentRegisters()
+	for index, id := range c.function.Params {
+		if index < len(registers) {
+			name := c.registerView(registers[index], 0).canonical
+			if value := c.outgoingRegisterValue(c.current, "reg:"+name); value != nil {
+				args = append(args, value)
+				continue
+			}
+		}
 		if value, ok := c.function.GetValueById(id); ok && value != nil {
 			args = append(args, value)
 		}
