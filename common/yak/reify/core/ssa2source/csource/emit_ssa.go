@@ -3226,6 +3226,7 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 	e.blocks = reuseMap(e.blocks, len(function.Blocks))
 	e.predIndex = reuseMap(e.predIndex, len(function.Blocks))
 	e.locals = nil
+	e.declNameTypes = nil
 	e.integerViews = make(map[int64]bool)
 	e.pointerViews = make(map[int64]bool)
 	e.derefPointees = make(map[string]string)
@@ -4126,6 +4127,7 @@ func (e *ssaEmitter) collectPointerAliases() {
 		if !ok || block == nil {
 			continue
 		}
+	phis:
 		for _, phiID := range block.Phis {
 			phi, ok := e.getValue(phiID)
 			if !ok || phi == nil {
@@ -4134,6 +4136,11 @@ func (e *ssaEmitter) collectPointerAliases() {
 			phiValue, ok := ssa.ToPhi(phi)
 			if !ok || phiValue == nil {
 				continue
+			}
+			for _, edgeID := range phiValue.Edge {
+				if edgeID != phiID && !pointerCType(e.valueType(edgeID)) {
+					continue phis
+				}
 			}
 			for _, edgeID := range phiValue.Edge {
 				edge, ok := e.getValue(edgeID)
@@ -4715,11 +4722,51 @@ const (
 	maxFrameAboveBytes  = int64(64 << 10)  // 64 KiB ceiling for caller stack arguments / shadow space above frame
 )
 
-func (e *ssaEmitter) declaredTypeFor(name string, id int64) *CType {
-	if typ, ok := e.declNameTypes[name]; ok {
-		return typ
+// writeTempDeclarations renders temporaries planned by the body pass.
+func (e *ssaEmitter) writeTempDeclarations() {
+	used := bodyIdentifiers(e.body.String())
+	ids := make([]int64, 0, len(e.written))
+	for id := range e.written {
+		ids = append(ids, id)
 	}
-	return e.valueType(id)
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	declared := make(map[string]bool, len(ids))
+	decls := make([]string, 0, len(ids))
+	for _, id := range ids {
+		name := e.written[id]
+		if name == "" || name == "frame" || e.isParamName(name) || declared[name] || !used[name] {
+			continue
+		}
+		declared[name] = true
+		typ := e.declaredType(name)
+		decls = append(decls, Declare(typ, name))
+	}
+	for _, declaration := range declarationLines(decls) {
+		for _, line := range wrapStatement("    " + declaration) {
+			e.out.WriteString(line)
+			e.out.WriteString("\n")
+		}
+	}
+}
+
+func bodyIdentifiers(body string) map[string]bool {
+	names := make(map[string]bool)
+	for i := 0; i < len(body); i++ {
+		c := body[i]
+		if c != '_' && !(c >= 'a' && c <= 'z') && !(c >= 'A' && c <= 'Z') {
+			continue
+		}
+		start := i
+		for i+1 < len(body) {
+			n := body[i+1]
+			if n != '_' && !(n >= 'a' && n <= 'z') && !(n >= 'A' && n <= 'Z') && !(n >= '0' && n <= '9') {
+				break
+			}
+			i++
+		}
+		names[body[start:i+1]] = true
+	}
+	return names
 }
 
 func parseValueName(name string) (int64, bool) {
@@ -9165,6 +9212,9 @@ func (e *ssaEmitter) declaredType(name string) *CType {
 	if typ, ok := e.declNameTypes[name]; ok {
 		// The declaration of this pass states one type per spelling.
 		return typ
+	}
+	if _, temporary := parseValueName(name); temporary && e.declNameTypes != nil {
+		return unsignedType(8)
 	}
 	for _, local := range e.locals {
 		if local.Name == name || local.Local.Name == name {

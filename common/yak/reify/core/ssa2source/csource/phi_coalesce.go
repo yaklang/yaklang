@@ -666,7 +666,9 @@ func (e *ssaEmitter) planTemporaryReuse() {
 			if _, isParam := value.(*ssa.Parameter); isParam {
 				continue
 			}
-			if e.phiEdgeNames[id] != 0 {
+			// A parameter's name and type belong to the signature. Even when
+			// a phi uses it, it is never a free temporary slot.
+			if e.phiEdgeNames[id] != 0 || e.isParamName(e.valueName(id)) {
 				continue
 			}
 			end := index
