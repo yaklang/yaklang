@@ -640,8 +640,40 @@ func pickFreeName(slots []*nameSlot, position, end int) (string, bool) {
 	return "", false
 }
 
+// A reader that is inlined consumes its operands at its last use. Work
+// backwards so an entire expression keeps those operands live until the
+// statement that evaluates it. A use outside the block, on an edge, or
+// in a movable load has no fixed local instruction at which to free a name.
+func (e *ssaEmitter) temporaryUseEnds(block *ssa.BasicBlock, position map[int64]int) []int {
+	ends := make([]int, len(block.Insts))
+	for i := len(block.Insts) - 1; i >= 0; i-- {
+		id := block.Insts[i]
+		end := i
+		for _, use := range e.live[id] {
+			at, ok := position[use.at]
+			if !ok || use.block != block.GetId() || use.edge || use.effect || at <= i || e.hoistedIDs[use.at] {
+				end = len(block.Insts)
+				break
+			}
+			if e.inlineIDs[use.at] || e.inlineLoads[use.at] {
+				at = ends[at]
+			}
+			if at > end {
+				end = at
+			}
+		}
+		ends[i] = end
+	}
+	return ends
+}
+
 func (e *ssaEmitter) planTemporaryReuse() {
 	e.reusedNames = 0
+	// The original use list omits readers redirected by value numbering.
+	anchors := make(map[int64]bool, len(e.aliasIDs))
+	for _, id := range e.aliasIDs {
+		anchors[id] = true
+	}
 	for _, blockID := range e.fn.Blocks {
 		block, ok := e.fn.GetBasicBlockByID(blockID)
 		if !ok || block == nil {
@@ -651,6 +683,7 @@ func (e *ssaEmitter) planTemporaryReuse() {
 		for index, id := range block.Insts {
 			position[id] = index
 		}
+		ends := e.temporaryUseEnds(block, position)
 		free := make(map[string][]*nameSlot)
 		for index, id := range block.Insts {
 			if !e.named[id] || e.aliasIDs[id] != 0 || e.deadPhis[id] || e.inlineIDs[id] {
@@ -671,42 +704,9 @@ func (e *ssaEmitter) planTemporaryReuse() {
 			if e.phiEdgeNames[id] != 0 || e.isParamName(e.valueName(id)) {
 				continue
 			}
-			end := index
-			inside := true
-			for _, user := range value.GetUsers() {
-				if user == nil {
-					inside = false
-					break
-				}
-				use, ok := position[user.GetId()]
-				if !ok {
-					inside = false
-					break
-				}
-				if use > end {
-					end = use
-				}
-			}
-			if !inside {
+			end := ends[index]
+			if end >= len(block.Insts) || anchors[id] || e.hoistedIDs[id] {
 				continue
-			}
-			for anchor, effects := range e.effects {
-				anchorPosition, ok := position[anchor]
-				if !ok {
-					continue
-				}
-				for _, effect := range effects {
-					if effect.Value != nil && effect.Value.GetId() == id {
-						if anchorPosition > end {
-							end = anchorPosition
-						}
-					}
-					if effect.Address != nil && effect.Address.GetId() == id {
-						if anchorPosition > end {
-							end = anchorPosition
-						}
-					}
-				}
 			}
 			key := CTypeName(e.valueType(id))
 			if name, ok := pickFreeName(free[key], index, end); ok {
