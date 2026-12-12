@@ -550,36 +550,57 @@ func (s *cStructurer) findNaturalLoops() {
 		}
 	}
 	for _, loop := range s.loopList {
-		// An exit may run a final assignment before reaching the same
-		// continuation as a direct break. Keep that private block in the loop
-		// so both paths can break, with their original edge copies intact.
-		for {
-			exits := make(map[int]bool)
-			for _, bi := range loop.blocks {
-				for _, si := range s.succsIdx[bi] {
-					if !loop.body[si] {
-						exits[si] = true
-					}
+		// Keep private exit paths (every incoming edge starts inside the loop)
+		// together with their shared continuation so multi-way exits can break
+		// from one loop instead of leaking labels and duplicated continuations.
+		incoming := make(map[int]int)
+		for _, bi := range loop.blocks {
+			for _, ti := range s.succsIdx[bi] {
+				if !loop.body[ti] {
+					incoming[ti]++
 				}
 			}
-			changed := false
-			for ti := range exits {
-				if loop.body[ti] || len(s.predsIdx[ti]) != 1 {
-					continue
-				}
-				pi := s.predsIdx[ti][0]
-				if !loop.body[pi] {
-					continue
-				}
-				outs := s.succsIdx[ti]
-				if len(outs) == 1 && exits[outs[0]] && !loop.body[outs[0]] {
+		}
+		var queue []int
+		paths := make(map[int]int)
+		for ti, n := range incoming {
+			if n != len(s.predsIdx[ti]) {
+				continue
+			}
+			queue = append(queue, ti)
+			if outs := s.succsIdx[ti]; len(outs) == 1 {
+				paths[outs[0]]++
+				if n == 1 && incoming[outs[0]] != 0 && !loop.body[ti] {
 					loop.body[ti] = true
 					loop.blocks = append(loop.blocks, ti)
-					changed = true
 				}
 			}
-			if !changed {
-				break
+		}
+		follow := 0
+		bestPaths := 1
+		for ti := 0; ti < s.n; ti++ {
+			if loop.body[ti] || paths[ti] <= bestPaths || paths[ti] != len(s.predsIdx[ti]) {
+				continue
+			}
+			follow = ti
+			bestPaths = paths[ti]
+		}
+		if follow != 0 {
+			for i := 0; i < len(queue); i++ {
+				bi := queue[i]
+				if !loop.body[bi] {
+					loop.body[bi] = true
+					loop.blocks = append(loop.blocks, bi)
+				}
+				for _, ti := range s.succsIdx[bi] {
+					if ti == follow || loop.body[ti] {
+						continue
+					}
+					incoming[ti]++
+					if incoming[ti] == len(s.predsIdx[ti]) && !containsInts(queue, ti) {
+						queue = append(queue, ti)
+					}
+				}
 			}
 		}
 		sort.Ints(loop.latches)
@@ -618,6 +639,15 @@ func (s *cStructurer) findNaturalLoops() {
 			}
 		}
 	}
+}
+
+func containsInts(list []int, value int) bool {
+	for _, item := range list {
+		if item == value {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *cStructurer) collectEdgeCopies(from, to *ssa.BasicBlock) ([]phiCopy, bool) {
@@ -1550,6 +1580,22 @@ func (s *cStructurer) emitIfStructured(block *ssa.BasicBlock, instruction *ssa.I
 	// Guarded early return / loop break / loop continue on one side -> flatten continuation without else!
 	tIsExit := s.isLoopEarlyExitTarget(trueBlock, loopCtx)
 	fIsExit := s.isLoopEarlyExitTarget(falseBlock, loopCtx)
+	if tIsExit && fIsExit && loopCtx != nil {
+		if trueBlock != nil && trueBlock.GetId() == loopCtx.headerID {
+			fmt.Fprintf(&s.e.out, "    %sif (%s) {\n", indent, condText)
+			s.emitEdgeJumpOrContinue(curBlock, trueBlock, indent+"    ", stop, loopCtx, false)
+			fmt.Fprintf(&s.e.out, "    %s}\n", indent)
+			term := s.emitEdgeJumpOrContinue(curBlock, falseBlock, indent, stop, loopCtx, false)
+			return nil, term
+		}
+		if falseBlock != nil && falseBlock.GetId() == loopCtx.headerID {
+			fmt.Fprintf(&s.e.out, "    %sif (%s) {\n", indent, negateConditionExpr(condText))
+			s.emitEdgeJumpOrContinue(curBlock, falseBlock, indent+"    ", stop, loopCtx, false)
+			fmt.Fprintf(&s.e.out, "    %s}\n", indent)
+			term := s.emitEdgeJumpOrContinue(curBlock, trueBlock, indent, stop, loopCtx, false)
+			return nil, term
+		}
+	}
 	if tIsExit != fIsExit && loopCtx != nil {
 		if tIsExit {
 			fmt.Fprintf(&s.e.out, "    %sif (%s) {\n", indent, condText)
@@ -1688,8 +1734,33 @@ func (s *cStructurer) isLoopEarlyExitTarget(target *ssa.BasicBlock, loopCtx *cLo
 	if loopCtx == nil || len(loopCtx.body) == 0 || target == nil {
 		return false
 	}
-	ti, ok := s.rpoIdx[target.GetId()]
-	return ok && !loopCtx.body[ti]
+	cur := target
+	for depth := 0; depth < 8 && cur != nil; depth++ {
+		ci, ok := s.rpoIdx[cur.GetId()]
+		if !ok {
+			return false
+		}
+		if cur.GetId() == loopCtx.headerID || !loopCtx.body[ci] {
+			return true
+		}
+		if len(cur.Insts) == 0 {
+			return false
+		}
+		last, ok := s.e.getInst(cur.Insts[len(cur.Insts)-1])
+		if !ok || last == nil {
+			return false
+		}
+		switch inst := last.(type) {
+		case *ssa.Return:
+			return true
+		case *ssa.Jump:
+			next, _ := s.e.getBlock(inst.To)
+			cur = next
+		default:
+			return false
+		}
+	}
+	return false
 }
 
 func (s *cStructurer) emitSwitchStructured(block *ssa.BasicBlock, instruction *ssa.Switch, stop int64, loopCtx *cLoopScope, indent string) (*ssa.BasicBlock, bool) {
