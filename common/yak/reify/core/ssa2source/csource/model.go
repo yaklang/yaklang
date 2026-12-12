@@ -49,6 +49,10 @@ type CType struct {
 	Bits   int64
 	Signed bool
 	Size   int64
+	// Alias is the spelling a declaration of this type uses. The integer view
+	// of an address names uintptr_t: the width and the meaning, in the one C
+	// type that states both.
+	Alias string
 	// Union reports a union definition for TypeStruct.
 	Union bool
 }
@@ -1550,6 +1554,9 @@ func (t *CType) SizeBytes() int64 {
 func CTypeName(t *CType) string {
 	if t == nil {
 		return "uint64_t"
+	}
+	if t.Alias != "" {
+		return t.Alias
 	}
 	switch t.Kind {
 	case TypeVoid:

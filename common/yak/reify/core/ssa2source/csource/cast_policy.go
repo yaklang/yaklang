@@ -172,10 +172,24 @@ func assignText(to, from *CType, text string) string {
 	if to == nil {
 		return text
 	}
+	if pointerCType(to) && isNullPointerLiteral(text) {
+		// 0 is a null pointer constant in C; the cast states nothing.
+		return text
+	}
 	if implicitConversion(to, from) || alreadyCasted(to, text) {
 		return text
 	}
 	return "(" + CTypeName(to) + ")(" + text + ")"
+}
+
+// isNullPointerLiteral reports the integer literal 0, with or without a
+// numeric suffix.
+func isNullPointerLiteral(text string) bool {
+	switch text {
+	case "0", "0ULL", "0UL", "0U", "0L":
+		return true
+	}
+	return false
 }
 
 // alreadyCasted reports that text is spelled as the same cast already. A member
