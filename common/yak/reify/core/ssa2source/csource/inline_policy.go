@@ -109,31 +109,45 @@ func (e *ssaEmitter) planSimpleLoadInlining() {
 			continue
 		}
 		uses := e.live[id]
-		if len(uses) != 1 || uses[0].edge || uses[0].effect {
+		if len(uses) != 1 || uses[0].effect || uses[0].edge {
 			continue
 		}
 		block := e.fnBlock(uses[0].block)
-		if block == nil || !e.inlineDistanceIsClear(block, fx.After.GetId(), uses[0].at) {
+		if block == nil {
 			continue
 		}
-		reader, ok := e.fn.GetInstructionById(uses[0].at)
-		if !ok || reader == nil {
-			continue
-		}
-		switch reader.(type) {
-		case *ssa.If, *ssa.Return:
-		default:
-			value, valueOK := reader.(ssa.Value)
-			if !valueOK || !e.readerChainBranches(value, 0) {
+		if uses[0].edge {
+			if !e.inlineDistanceIsClearEnd(block, fx.After.GetId()) {
 				continue
+			}
+		} else if !e.inlineDistanceIsClear(block, fx.After.GetId(), uses[0].at) {
+			continue
+		}
+		if !uses[0].edge {
+			reader, ok := e.fn.GetInstructionById(uses[0].at)
+			if !ok || reader == nil {
+				continue
+			}
+			switch reader.(type) {
+			case *ssa.If, *ssa.Return:
+			default:
+				value, valueOK := reader.(ssa.Value)
+				if !valueOK || !e.readerChainBranches(value, 0) {
+					continue
+				}
 			}
 		}
 		info := e.analyze(fx.Address, 0)
 		if info.failed {
+			println("inline reject", id, "analyze")
 			continue
 		}
 		text, ok := e.loadText(info, e.effectType(fx), fx)
+		// A pointer-typed load keeps its statement: inlined as a plain cast it
+		// loses the field type the recovered layout states, and every reader
+		// then needs its own cast.
 		if !ok || len(text) > 64 || strings.Contains(text, "(void *)") {
+			println("inline reject", id, "text", ok, len(text))
 			continue
 		}
 		e.inlineLoads[id] = true
@@ -153,6 +167,9 @@ func (e *ssaEmitter) fnBlock(id int64) *ssa.BasicBlock {
 // effect between them. A store in that gap would change what the deref reads,
 // so the load has to keep its own statement.
 func (e *ssaEmitter) inlineDistanceIsClear(block *ssa.BasicBlock, anchor, use int64) bool {
+	if use == 0 {
+		return e.inlineDistanceIsClearEnd(block, anchor)
+	}
 	started := false
 	for _, id := range block.Insts {
 		if id == anchor {
@@ -162,8 +179,36 @@ func (e *ssaEmitter) inlineDistanceIsClear(block *ssa.BasicBlock, anchor, use in
 		if id == use {
 			return started
 		}
-		if started && len(e.effects[id]) != 0 {
+		if started && e.writesMemory(id) {
 			return false
+		}
+	}
+	return false
+}
+
+// inlineDistanceIsClearEnd reports that no memory effect follows anchor in its
+// block, which is what a phi edge copy needs: the copy runs at the end of the
+// block, after every instruction.
+func (e *ssaEmitter) inlineDistanceIsClearEnd(block *ssa.BasicBlock, anchor int64) bool {
+	started := false
+	for _, id := range block.Insts {
+		if id == anchor {
+			started = true
+			continue
+		}
+		if started && e.writesMemory(id) {
+			return false
+		}
+	}
+	return started
+}
+
+// writesMemory reports a store anchored on the instruction. A load in the same
+// window does not change what the inlined deref reads.
+func (e *ssaEmitter) writesMemory(id int64) bool {
+	for _, effect := range e.effects[id] {
+		if effect != nil && effect.Kind == ssamachine.Store {
+			return true
 		}
 	}
 	return false
