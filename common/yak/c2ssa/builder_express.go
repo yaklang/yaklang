@@ -922,7 +922,9 @@ func (b *astbuilder) buildPostfixSuffix(ast *cparser.PostfixSuffixContext, right
 				file = e.GetFilename()
 			}
 			b.GetProgram().RecordCompileDiagnostic("file", file, "C call without a lowered callee")
-			right = b.EmitUndefined("")
+			// A macro-expanded member access may have no resolved target.
+			// Retain the call and its arguments with an explicit unknown callee.
+			right = b.EmitUndefined("unresolved-callee")
 		}
 		switch right.GetName() {
 		case "malloc", "calloc", "valloc", "memalign":

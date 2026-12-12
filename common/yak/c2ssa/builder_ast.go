@@ -1934,9 +1934,15 @@ func (b *astbuilder) buildSwitchStatement(ast *cparser.SelectionStatementContext
 
 	Switchbuilder.BuildCaseSize(len(casepList))
 	Switchbuilder.SetCase(func(i int) []ssa.Value {
-		var value ssa.Value
-		if e := casepList[i].Expression(); e != nil {
-			value, _ = b.buildExpression(e.(*cparser.ExpressionContext), false)
+		e := casepList[i].Expression()
+		if e == nil {
+			return nil
+		}
+		value, _ := b.buildExpression(e.(*cparser.ExpressionContext), false)
+		if utils.IsNil(value) {
+			// Keep the label and its body even when an expression such as
+			// sizeof("item") - 1 cannot be evaluated by this frontend.
+			value = b.EmitUndefined(e.GetText())
 		}
 		return ssa.Values{value}
 	})

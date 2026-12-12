@@ -150,6 +150,20 @@ int main() {
 }
 
 func TestBasic_Variable_Switch(t *testing.T) {
+	t.Run("unresolved sizeof label preserves the rest of the function", func(t *testing.T) {
+		test.CheckPrintlnValue(`
+int match(int n) {
+    switch (n) {
+    case sizeof("item") - 1:
+        println(41);
+        break;
+    }
+    println(42);
+    return 0;
+}
+		`, []string{"41", "42"}, t)
+	})
+
 	t.Run("simple switch", func(t *testing.T) {
 		test.CheckPrintlnValue(`
 #include <stdio.h>
