@@ -2757,6 +2757,7 @@ func (c *converter) extractRegister(value ssa.Value, view registerView) ssa.Valu
 // widenRegister types a 32-bit write as a 64-bit value. x86/ARM64 zero-extend
 // 32-bit register writes, so a signed 32-bit value is first normalized to
 // unsigned 32-bit before widening to 64-bit.
+// widenRegister zero-extends a 32-bit write to the full register.
 func (c *converter) widenRegister(value ssa.Value, view registerView) ssa.Value {
 	if view.canonicalBits == 0 || view.width == 0 || view.width >= view.canonicalBits {
 		return value
@@ -2764,6 +2765,15 @@ func (c *converter) widenRegister(value ssa.Value, view registerView) ssa.Value 
 	if view.width == 32 && view.shift == 0 {
 		if isSignedIntegerType(value.GetType()) {
 			value = c.normalizeUnsigned(value, 32)
+		}
+		// A register copy through a narrow view discards the high bits of
+		// the incoming argument. Preserve that operation even if the
+		// parameter's inferred type later changes.
+		if cast, ok := ssa.ToTypeCast(value); ok && cast.GetType() == c.typeFor(integerType(view.width)) {
+			src, _ := cast.GetValueById(cast.Value)
+			if param, ok := ssa.ToParameter(src); ok {
+				return c.typedBinOp(ssa.OpAnd, param, c.constantLiteral(view.mask()), integerType(view.canonicalBits))
+			}
 		}
 		return c.castType(value, c.typeFor(integerType(64)))
 	}
