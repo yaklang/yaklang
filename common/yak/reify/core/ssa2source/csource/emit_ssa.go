@@ -246,6 +246,12 @@ type ssaEmitter struct {
 	importKinds     map[string]string
 	declaredExterns map[string]bool
 	externDecls     map[string]string
+	// integerViews holds values the body reads only as integers.
+	integerViews map[int64]bool
+	// paramViews holds parameters every reader casts to an integer.
+	paramViews map[int64]bool
+	// pointerViews holds values every reader casts to a pointer.
+	pointerViews map[int64]bool
 
 	functions          []*ssa.Function
 	selected           map[string]bool
@@ -3209,6 +3215,7 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 	e.blocks = reuseMap(e.blocks, len(function.Blocks))
 	e.predIndex = reuseMap(e.predIndex, len(function.Blocks))
 	e.locals = nil
+	e.integerViews = make(map[int64]bool)
 
 	ret, params, name := e.signature(function)
 	e.params = params
@@ -10948,7 +10955,6 @@ func (e *ssaEmitter) bytePointerBase(base string, baseType *CType) string {
 	return "((uint8_t *)(" + base + "))"
 }
 
-
 // returnOnlyBlock reports a block whose only effect is its return. A return
 // can be preceded by the widening casts and literal loads LowIR inserts for
 // the ABI; they need no statement when the return folds into its predecessor.
@@ -10978,4 +10984,3 @@ func (e *ssaEmitter) returnOnlyBlock(block *ssa.BasicBlock) (*ssa.Return, bool) 
 	}
 	return nil, false
 }
-
