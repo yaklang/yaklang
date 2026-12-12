@@ -174,14 +174,35 @@ func (e *ssaEmitter) armsFit(trueSet, falseSet map[int64]bool, inSeq map[int64]b
 	return true
 }
 
-// emitIfElse writes the structured branch and both arms at the current depth.
+// emitIfElse writes the structured branch and its arms at the current depth.
+// An arm that has no block of its own only jumps to the join, so the branch
+// keeps the other arm alone: the condition flips instead of the braces
+// growing an empty half.
 func (e *ssaEmitter) emitIfElse(block *ssa.BasicBlock, ifInstruction *ssa.If, conditionValue ssa.Value, join int64, trueSet, falseSet map[int64]bool) {
 	condition := e.expression(conditionValue)
 	header := e.body.Len()
+	if len(trueSet) == 0 && len(falseSet) == 0 {
+		for _, line := range e.edgeCopyLines(block.GetId(), join) {
+			e.writeStatement(line)
+		}
+		return
+	}
+	if len(trueSet) == 0 {
+		e.writeStatement(e.pad() + "if (!(" + condition + ")) {")
+		e.flushLineNotes()
+		e.markSource(header, e.body.Len(), ifInstruction.GetId())
+		e.emitArm(block, ifInstruction.False, join, falseSet)
+		e.writeStatement(e.pad() + "}")
+		return
+	}
 	e.writeStatement(e.pad() + "if (" + condition + ") {")
 	e.flushLineNotes()
 	e.markSource(header, e.body.Len(), ifInstruction.GetId())
 	e.emitArm(block, ifInstruction.True, join, trueSet)
+	if len(falseSet) == 0 {
+		e.writeStatement(e.pad() + "}")
+		return
+	}
 	e.writeStatement(e.pad() + "} else {")
 	e.emitArm(block, ifInstruction.False, join, falseSet)
 	e.writeStatement(e.pad() + "}")
