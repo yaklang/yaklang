@@ -149,7 +149,97 @@ func (e *ssaEmitter) emitStructuredIf(block *ssa.BasicBlock, terminator ssa.Inst
 	if e.emitRunningArm(block, ifInstruction, conditionValue, seq, index, inSeq) {
 		return index, true
 	}
+	if join, ok := e.emitLeavingArm(block, ifInstruction, conditionValue, seq, index, inSeq); ok {
+		return join - 1, true
+	}
 	return 0, false
+}
+
+// emitLeavingArm writes the branch whose taken arm is printed right after it
+// and leaves. The arm becomes the body of the braces and the jump that skipped
+// it disappears; the other path falls out of the braces where it used to land.
+// The arm has to own the run between the branch and the join: every entry comes
+// from the branch or from the run itself, and nothing in the run jumps to the
+// join, because the join's copies follow the braces and a jump would step over
+// them.
+func (e *ssaEmitter) emitLeavingArm(block *ssa.BasicBlock, ifInstruction *ssa.If, conditionValue ssa.Value, seq []int64, index int, inSeq map[int64]bool) (int, bool) {
+	join := ifInstruction.False
+	if join == 0 || join == ifInstruction.True || !inSeq[join] {
+		return 0, false
+	}
+	position, run, ok := leavingArmRun(seq, index, block.GetId(), ifInstruction.True, join,
+		e.predecessorsOf,
+		func(id int64) []int64 {
+			target, found := e.blocks[id]
+			if !found || target == nil {
+				return nil
+			}
+			return e.successorsInEmission(target)
+		},
+		func(id int64) bool {
+			target, found := e.blocks[id]
+			return found && target != nil && !e.emitted[id] && !e.tailReturn[id]
+		})
+	if !ok {
+		return 0, false
+	}
+	set := make(map[int64]bool, len(run))
+	for _, id := range run {
+		set[id] = true
+	}
+	e.emitIfElse(block, ifInstruction, conditionValue, join, set, nil)
+	for _, line := range e.edgeCopyLines(block.GetId(), join) {
+		e.writeStatement(e.atDepth(e.pad(), line))
+	}
+	return position, true
+}
+
+// leavingArmRun returns the position of the join and the run the taken arm
+// owns. The run starts at the block printed right after the branch, stops at
+// the join, and every block in it is entered only from the branch or from an
+// earlier block of the run.
+func leavingArmRun(seq []int64, index int, branch, arm, join int64,
+	preds func(int64) []int64, succs func(int64) []int64, usable func(int64) bool) (int, []int64, bool) {
+	if index+1 >= len(seq) || seq[index+1] != arm {
+		return 0, nil, false
+	}
+	run := make([]int64, 0, 4)
+	inRun := make(map[int64]bool, 4)
+	position := index + 1
+	for ; position < len(seq); position++ {
+		id := seq[position]
+		if id == join {
+			break
+		}
+		if !usable(id) {
+			return 0, nil, false
+		}
+		for _, pred := range preds(id) {
+			if pred != branch && !inRun[pred] {
+				return 0, nil, false
+			}
+		}
+		for _, succ := range succs(id) {
+			if succ == join {
+				return 0, nil, false
+			}
+		}
+		run = append(run, id)
+		inRun[id] = true
+	}
+	if position >= len(seq) || seq[position] != join || len(run) == 0 {
+		return 0, nil, false
+	}
+	return position, run, true
+}
+
+// atDepth rewrites a line that edgeLines wrote one level deeper than pad.
+func (e *ssaEmitter) atDepth(pad, line string) string {
+	deeper := pad + "    "
+	if len(line) >= len(deeper) && line[:len(deeper)] == deeper {
+		return pad + line[len(deeper):]
+	}
+	return line
 }
 
 // armsFit checks that both arms are part of this sequence, do not overlap, and
