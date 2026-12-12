@@ -71,6 +71,8 @@ for _, lang := range langOrder {
 var scoreMap = map[string]int{}
 var markerMap = map[string]int{}
 var manifestMap = map[string]int{}
+var hasCSource = false
+var hasCppSource = false
 // javaArchiveCount 统计 jar/war 个数，只在没有任何语言得分时作为兜底判据。
 // 归档存在不等于项目正文就是 Java：webapp 里可能有成千上万个 .js，所以它
 // 不能压过源码计分。但一个只有 jar 的目录里，Java 是唯一能读这些文件的
@@ -393,6 +395,11 @@ func addLanguageScore(path) {
         return
     }
     lang = extToLanguage[ext]
+    if ext == "c" {
+        hasCSource = true
+    } else if ext in ["cpp", "cc", "cxx"] {
+        hasCppSource = true
+    }
     dw = getDirWeight(path)
     scoreMap[lang] = scoreMap[lang] + dw*ew
 }
@@ -488,6 +495,10 @@ func AutoParseLanguage() {
         }
     }
 
+    // CMakeLists.txt 和 .h 也用于 C++ 项目。没有 .c 时，C 前端没有可编译的单元。
+    if best == "c" && !hasCSource && hasCppSource {
+        best = "cpp"
+    }
     if bestScore != 0 {
         setLanguage(best)
     } else if javaArchiveCount > 0 {
