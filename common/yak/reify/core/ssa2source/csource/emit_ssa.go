@@ -3318,18 +3318,34 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 	e.planDeclNameTypes()
 
 	rangeStart := len(e.sourceRanges)
+	plannedPairs := e.dedupPairs
 	var bodyBuf bytes.Buffer
 	savedOut := e.out
 	e.out = bodyBuf
-	if nb := len(function.Blocks); nb >= 64 {
-		grow := nb * 384
-		if grow > 16<<20 {
-			grow = 16 << 20
+	renderBody := func() string {
+		e.out.Reset()
+		if nb := len(function.Blocks); nb >= 64 {
+			grow := nb * 384
+			if grow > 16<<20 {
+				grow = 16 << 20
+			}
+			e.out.Grow(grow)
 		}
-		e.out.Grow(grow)
+		e.structureFunction(function, rangeStart)
+		return e.out.String()
 	}
-	e.structureFunction(function, rangeStart)
-	bodyText := e.out.String()
+	bodyText := renderBody()
+	for round := 0; round < 6; round++ {
+		before := e.viewCount()
+		beforeNames := e.derefSignature()
+		e.planIntegerViews(bodyText)
+		if e.viewCount() == before && e.derefSignature() == beforeNames {
+			break
+		}
+		e.resetEmissionPass(rangeStart)
+		e.dedupPairs = plannedPairs
+		bodyText = renderBody()
+	}
 	bodyText = foldDirectJoinReturns(bodyText)
 	bodyText = foldTailReturnLabels(bodyText)
 	// Run the same final branch/label cleanup on the local body buffer so
@@ -5372,7 +5388,8 @@ func (e *ssaEmitter) flushHoisted(block *ssa.BasicBlock) {
 	if len(values) == 0 {
 		return
 	}
-	delete(e.hoisted, block.GetId())
+	// Each rendering of the body visits this block once. Keep its plan
+	// for later renderings, which must emit these definitions again.
 	sort.Slice(values, func(i, j int) bool { return (*values[i]).GetId() < (*values[j]).GetId() })
 	for _, pointer := range values {
 		value := *pointer
@@ -5381,14 +5398,14 @@ func (e *ssaEmitter) flushHoisted(block *ssa.BasicBlock) {
 			// Every reader was folded away after the hoist was planned.
 			continue
 		}
-		expression := e.assignmentText(value, e.valueType(id))
+		expression := e.definitionText(value, e.valueType(id))
 		if expression == "" {
 			continue
 		}
 		if cached, ok := e.cachedExpression(expression, e.valueType(id)); ok {
 			expression = cached
 		}
-		e.writeStatement(fmt.Sprintf("    %s = %s;", e.assignmentName(id), assignText(e.valueType(id), e.exprCType(value), expression)))
+		e.writeStatement(fmt.Sprintf("    %s = %s;", e.assignmentName(id), assignText(e.valueType(id), e.definitionCType(value), expression)))
 		e.rememberExpression(expression, value)
 	}
 }
@@ -6051,6 +6068,14 @@ func (e *ssaEmitter) expressionBody(value ssa.Value, depth int) string {
 			if binop.Op == ssa.OpAdd && integerSum(binop, leftRenderedPtr, rightRenderedPtr) {
 				leftText = e.integerOperandText(left, leftText)
 				rightText = e.integerOperandText(right, rightText)
+			} else if binop.Op == ssa.OpSub && leftRenderedPtr && rightRenderedPtr {
+				// The renderer already uses GNU C byte arithmetic for void *.
+				// Other pointee types must agree and have byte stride.
+				a, b := e.exprCType(left), e.exprCType(right)
+				if !isVoidPointerCType(a) || !isVoidPointerCType(b) || a.Alias != "" || b.Alias != "" {
+					leftText = "((uint8_t *)(" + leftText + "))"
+					rightText = "((uint8_t *)(" + rightText + "))"
+				}
 			} else if leftPtr || rightPtr {
 				// Perform pointer-typed additions and subtractions in uintptr_t
 				// (defined two's-complement modulo arithmetic in C) rather than
