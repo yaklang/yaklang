@@ -7837,6 +7837,12 @@ func (e *ssaEmitter) effect(effect *ssamachine.Effect) {
 	value := e.expression(effect.Value)
 	target := e.lvalue(info, typ)
 	targetType := e.lvalueType(info, typ)
+	// A recovered array member is resolved to its first element. A wider
+	// machine store must keep the array aggregate so it copies its own width
+	// instead of overwriting neighbours through one element.
+	if elemType := e.arrayStoreField(info, targetType, effect.Width); elemType != nil {
+		targetType = elemType
+	}
 	if targetType == typ || (targetType != nil && typ != nil && targetType.Kind == typ.Kind &&
 		targetType.Bits == typ.Bits && targetType.Size == typ.Size) {
 		if text, ok := e.rawPointerStore(info, value, effect.Width); ok {
@@ -7906,6 +7912,9 @@ func (e *ssaEmitter) effect(effect *ssamachine.Effect) {
 		}
 	}
 	if aggregate || (targetSize > 0 && width > int(targetSize)) {
+		if aggregate && targetSize > 0 && (width == 0 || int64(width) > targetSize) {
+			width = int(targetSize)
+		}
 		if width <= 0 && aggregate && targetType.SizeBytes() > 0 {
 			width = int(targetType.SizeBytes())
 		}
@@ -7964,7 +7973,7 @@ func (e *ssaEmitter) effect(effect *ssamachine.Effect) {
 			words := (width + 7) / 8
 			source = fmt.Sprintf("(const void *)&((uint64_t[%d]){ (uint64_t)(uintptr_t)(%s) })", words, value)
 		}
-		fmt.Fprintf(&e.out, "    memcpy((void *)&(%s), %s, %d);\n", target, source, width)
+		e.writeStatement(fmt.Sprintf("    memcpy((void *)&(%s), %s, %d);", target, source, width))
 		return
 	}
 	if targetType == nil || targetType.Kind == TypeVoid {
@@ -9879,6 +9888,44 @@ func offsetExpression(base string, displacement int64) string {
 	default:
 		return fmt.Sprintf("(%s + 0x%x)", base, uint64(displacement))
 	}
+}
+
+// arrayStoreField reports the array field when a recovered direct member is
+// written with a width other than its first element width.
+func (e *ssaEmitter) arrayStoreField(info addressInfo, targetType *CType, effectWidth uint16) *CType {
+	if targetType == nil || targetType.Kind == TypeArray || effectWidth == 0 {
+		return nil
+	}
+	var base *CType
+	if recovered := e.model.Recovered[info.id]; recovered != nil {
+		base = recovered
+	} else {
+		base = info.baseType
+	}
+	for base != nil && (base.Kind == TypePointer || base.Kind == TypeArray) {
+		base = base.Elem
+	}
+	if base == nil || base.Kind != TypeStruct || info.index != "" {
+		return nil
+	}
+	rel := info.disp
+	for _, field := range e.structFields(base) {
+		if rel < field.Offset || rel >= field.Offset+field.Size {
+			continue
+		}
+		if rel != field.Offset || field.Type == nil || field.Type.Kind != TypeArray || field.Type.Elem == nil {
+			return nil
+		}
+		elem := field.Type.Elem
+		if !integerCType(elem) || elem.Kind == TypeBool || targetType.SizeBytes() != elem.SizeBytes() {
+			return nil
+		}
+		if elem.SizeBytes()*8 == int64(effectWidth) {
+			return nil
+		}
+		return field.Type
+	}
+	return nil
 }
 
 func (e *ssaEmitter) lvalueType(info addressInfo, fallback *CType) *CType {

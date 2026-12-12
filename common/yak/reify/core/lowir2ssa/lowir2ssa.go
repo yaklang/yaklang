@@ -421,6 +421,7 @@ func convertInto(ctx context.Context, program *ssa.Program, ir *core.LowIR, sett
 		memoryReadIDs:              make(map[int64]bool),
 		scalarMemReadIDs:           make(map[int64]bool),
 		memoryValid:                make(map[string]bool),
+		memoryBlock:                make(map[string]core.BlockID),
 		memoryKind:                 make(map[string]memorySlotKind),
 		memorySlotVal:              make(map[string]ssa.Value),
 		memBlockOut:                make(map[core.BlockID]memState),
@@ -967,6 +968,9 @@ type converter struct {
 	// last store wrote. A store through a different address expression that may
 	// alias it clears the flag, so a later load keeps the reload.
 	memoryValid map[string]bool
+	// memoryBlock records the block of the latest non-indexed store. A load
+	// may only reuse it when that block dominates the load.
+	memoryBlock map[string]core.BlockID
 	memoryKind  map[string]memorySlotKind
 	// memoryCurrent holds the value of a slot whose last store stored a memory
 	// read. A read is an undefined value, and YakSSA deletes it when the slot's
@@ -1339,6 +1343,7 @@ func (c *converter) resetFunctionState() {
 	c.domOutCache = resetMap(c.domOutCache)
 	c.undefined = resetMap(c.undefined)
 	c.memoryValid = resetMap(c.memoryValid)
+	c.memoryBlock = resetMap(c.memoryBlock)
 	c.memoryKind = resetMap(c.memoryKind)
 	c.memoryCurrent = resetMap(c.memoryCurrent)
 	c.memorySlotVal = resetMap(c.memorySlotVal)
@@ -2464,9 +2469,9 @@ func (c *converter) emitBinOpWidth(op ssa.BinaryOpcode, left, right ssa.Value, b
 	return c.builder.EmitBinOp(op, left, right)
 }
 
-// A subregister read produces its own cast. Two such reads of the same
-// register version still clear the register when XORed together.
-func sameXorInput(left, right ssa.Value) bool {
+// A subregister read produces its own cast. Two such reads of the
+// same register version denote the same input to XOR or TEST.
+func sameRegisterInput(left, right ssa.Value) bool {
 	if left == nil || right == nil {
 		return false
 	}
@@ -2484,7 +2489,7 @@ func sameXorInput(left, right ssa.Value) bool {
 
 // foldBinOpWidth folds constants and register clears at the result width.
 func (c *converter) foldBinOpWidth(op ssa.BinaryOpcode, left, right ssa.Value, bits uint16) (ssa.Value, bool) {
-	if op == ssa.OpXor && sameXorInput(left, right) {
+	if op == ssa.OpXor && sameRegisterInput(left, right) {
 		return c.newConstant(int64(0), c.typeFor(integerType(bits))), true
 	}
 	value, ok := c.foldBinOp(op, left, right)
@@ -3676,6 +3681,32 @@ func arm64NZCVCondition(cc string, nzcv uint64) (bool, bool) {
 	return false, false
 }
 
+// A self-test of a subregister only examines those bits. Two reads of
+// the same register can produce separate casts of the same input. Test
+// that input once and keep the exact mask through later type refinement.
+func (c *converter) narrowSelfTest(cc string, left, right ssa.Value) ssa.Value {
+	if !sameRegisterInput(left, right) {
+		return nil
+	}
+	cond, ok := core.ParseCondition(cc)
+	if !ok || (cond.Op != core.CompareEQ && cond.Op != core.CompareNE) {
+		return nil
+	}
+	width := widthOfSSAType(left.GetType())
+	if width != 8 && width != 16 && width != 32 {
+		return nil
+	}
+	base := left
+	if cast, ok := ssa.ToTypeCast(left); ok {
+		base, ok = cast.GetValueById(cast.Value)
+		if !ok || base == nil {
+			return nil
+		}
+	}
+	mask := c.constantLiteral((uint64(1) << width) - 1)
+	return c.typedBinOp(ssa.OpAnd, base, mask, integerType(64))
+}
+
 func (c *converter) conditionValue(cc string, instruction core.Instruction) ssa.Value {
 	if cc == "" || len(instruction.Operands) < 2 || instruction.Operands[1].Kind != core.OperandValue {
 		return nil
@@ -3924,6 +3955,9 @@ func (c *converter) conditionFromFlagInfoDepth(cc string, info flagInfo, depth i
 		right := c.val(info.operands[1])
 		if left == nil || right == nil {
 			return nil
+		}
+		if subject := c.narrowSelfTest(cc, left, right); subject != nil {
+			return c.zeroCondition(cc, subject)
 		}
 		subject := c.builder.EmitBinOp(ssa.OpAnd, left, right)
 		if subject != nil {

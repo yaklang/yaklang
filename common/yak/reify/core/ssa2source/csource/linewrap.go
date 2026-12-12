@@ -92,7 +92,7 @@ func (e *ssaEmitter) writeStatement(text string) {
 	if isSelfAssignment(text) {
 		return
 	}
-	if e.fn == nil && len(e.phiValues) > 0 {
+	if e.fn == nil {
 		start := e.body.Len()
 		for _, line := range wrapStatement(text) {
 			e.body.WriteString(line)
