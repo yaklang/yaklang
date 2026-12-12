@@ -76,6 +76,12 @@ func (e *ssaEmitter) planInlining() {
 					e.inlineIDs[id] = true
 					continue
 				}
+				// One reader that runs after the call in the same block reads
+				// the result in place of a temporary.
+				if e.singleUseCallFits(v, uses, i, pos) {
+					e.inlineIDs[id] = true
+					continue
+				}
 			}
 			if inlineCandidate(v) && e.canInlineAtUses(v, i, pos, uses) {
 				e.inlineIDs[id] = true
@@ -103,6 +109,50 @@ func (e *ssaEmitter) planInlining() {
 		e.written[id] = e.valueName(id)
 	}
 	e.planSimpleLoadInlining()
+}
+
+// singleUseCallFits reports that the call has one reader, in the same block,
+// after the call, with no store between them. The call text then stands in the
+// reader, and no temporary holds the result.
+func (e *ssaEmitter) singleUseCallFits(call ssa.Value, uses []liveUse, index int, pos map[int64]int) bool {
+	if len(uses) != 1 || uses[0].edge || uses[0].effect {
+		return false
+	}
+	if block := call.GetBlock(); block == nil || block.GetId() != uses[0].block {
+		return false
+	}
+	at, found := pos[uses[0].at]
+	if !found || at <= index {
+		return false
+	}
+	for _, id := range e.blockInstructions(uses[0].block) {
+		position, ok := pos[id]
+		if !ok || position <= index || position >= at {
+			continue
+		}
+		if e.writesMemory(id) {
+			return false
+		}
+		instruction, ok := e.fn.GetInstructionById(id)
+		if !ok || instruction == nil {
+			continue
+		}
+		switch instruction.(type) {
+		case *ssa.Call, *ssa.Panic:
+			// The call would move behind another observable action.
+			return false
+		}
+	}
+	return true
+}
+
+// blockInstructions lists the instruction ids of a block in emission order.
+func (e *ssaEmitter) blockInstructions(blockID int64) []int64 {
+	block := e.fnBlock(blockID)
+	if block == nil {
+		return nil
+	}
+	return block.Insts
 }
 
 // tailCallUse reports that the single reader of the call is a return of its

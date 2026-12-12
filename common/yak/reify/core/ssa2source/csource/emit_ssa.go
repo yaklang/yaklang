@@ -330,6 +330,9 @@ type ssaEmitter struct {
 	// load results whose statement nothing reads.
 	live      liveUses
 	deadLoads map[int64]bool
+	// pendingSource holds the instructions whose text an inlined value puts
+	// on the statement being written, so the line keeps mapping to them.
+	pendingSource []int64
 	// placeholders holds undefined values that no load assigns.
 	placeholders map[int64]bool
 	// bareCalls holds calls whose result nothing reads; only the call itself
@@ -4994,6 +4997,10 @@ func (e *ssaEmitter) emitValue(value ssa.Value) bool {
 	}
 	if e.inlineIDs[id] {
 		// The value renders at its single use; no statement or declaration.
+		// The line that receives the text still names this instruction.
+		if _, call := value.(*ssa.Call); call {
+			e.pendingSource = append(e.pendingSource, id)
+		}
 		return false
 	}
 	if e.bareCalls[id] {
@@ -10350,6 +10357,14 @@ func (e *ssaEmitter) markSource(start, end int, id int64) {
 		return
 	}
 	e.sourceRanges = append(e.sourceRanges, sourceRange{start: start, end: end, origin: origin})
+	for _, pending := range e.pendingSource {
+		pendingOrigin, ok := e.machine.InstructionSource[pending]
+		if !ok || pendingOrigin.ID == 0 {
+			continue
+		}
+		e.sourceRanges = append(e.sourceRanges, sourceRange{start: start, end: end, origin: pendingOrigin})
+	}
+	e.pendingSource = nil
 }
 
 var (
