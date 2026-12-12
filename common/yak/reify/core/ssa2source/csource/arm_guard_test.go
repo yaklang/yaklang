@@ -22,6 +22,7 @@ func TestLeavingArmRunOwnsTheBlocksBetweenBranchAndJoin(t *testing.T) {
 		preds    map[int64][]int64
 		succs    map[int64][]int64
 		usable   func(int64) bool
+		bareJoin bool
 		want     []int64
 		position int
 	}{
@@ -50,6 +51,13 @@ func TestLeavingArmRunOwnsTheBlocksBetweenBranchAndJoin(t *testing.T) {
 			seq:  []int64{1, 2, 3, 4}, index: 0, arm: 2, join: 4,
 			preds: map[int64][]int64{2: {1}, 3: {2}},
 			succs: map[int64][]int64{2: {3}, 3: {4}},
+		},
+		{
+			name: "arm may enter a bare join",
+			seq:  []int64{1, 2, 3, 4}, index: 0, arm: 2, join: 4,
+			preds:    map[int64][]int64{2: {1}, 3: {2}},
+			succs:    map[int64][]int64{2: {3}, 3: {4}},
+			bareJoin: true, want: []int64{2, 3}, position: 3,
 		},
 		{
 			name: "run ends without reaching the join",
@@ -83,7 +91,7 @@ func TestLeavingArmRunOwnsTheBlocksBetweenBranchAndJoin(t *testing.T) {
 			usable = anything
 		}
 		preds, succs := graph(test.preds, test.succs)
-		position, run, ok := leavingArmRun(test.seq, test.index, test.seq[test.index], test.arm, test.join, preds, succs, usable)
+		position, run, ok := leavingArmRun(test.seq, test.index, test.seq[test.index], test.arm, test.join, test.bareJoin, preds, succs, usable)
 		if test.want == nil {
 			if ok {
 				t.Fatalf("%s: accepted run %v at %d, want rejection", test.name, run, position)
