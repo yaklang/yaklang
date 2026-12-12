@@ -3024,6 +3024,7 @@ func (c *converter) emitCall(instruction core.Instruction) {
 	if target == nil {
 		return
 	}
+	guardCFReplaced := false
 	// MSVC Control Flow Guard (/guard:cf) compiles indirect calls as
 	// `mov rax, fn_ptr; call [__guard_dispatch_icall_fptr]`. Replace the CFG
 	// dispatch pointer with the live target register so indirect calls remain
@@ -3033,15 +3034,41 @@ func (c *converter) emitCall(instruction core.Instruction) {
 			if cfgTarget := c.registerValue(c.registerView(retReg, 0)); cfgTarget != nil {
 				target = cfgTarget
 				calleeName = ""
+				guardCFReplaced = true
 			}
 		}
 	}
+	// Raw LowIR can call a parameter directly, without the pointer copy
+	// normally emitted by a lifter. Treat it as a machine address so the
+	// SSA call builder does not resolve it as a nested language callback.
+	if param, ok := target.(*ssa.Parameter); ok && !guardCFReplaced {
+		ptr := c.builder.EmitTypeCast(param, c.typeFor(core.ValueType{Kind: core.TypePointer, Bits: c.facts.Registers.Width}))
+		if ptr == nil {
+			return
+		}
+		target = ptr
+	}
+	directParams := false
+	if nested, ok := target.(*ssa.TypeCast); ok {
+		if inner, okInner := nested.GetValueById(nested.Value); okInner {
+			if _, isParam := inner.(*ssa.Parameter); isParam {
+				directParams = true
+			}
+		}
+	} else if _, isParam := target.(*ssa.Parameter); isParam {
+		directParams = true
+	}
 	args := c.operandValues(instruction.Operands[1:])
-	if !c.calledInPath && (operand.Kind == core.OperandSymbol || operand.Kind == core.OperandConstant) && len(args) == 0 {
-		c.forwardCallInputs(calleeName)
+	if !c.calledInPath && len(args) == 0 {
+		switch operand.Kind {
+		case core.OperandSymbol, core.OperandConstant:
+			c.forwardCallInputs(calleeName, c.argumentRegisters())
+		case core.OperandValue:
+			c.forwardCallInputs("", c.callbackRegisters(target))
+		}
 	}
 	c.calledInPath = true
-	args = append(args, c.captureArguments(calleeName)...)
+	args = append(args, c.captureArguments(calleeName, directParams)...)
 	if c.facts.Registers.StackArguments {
 		// Prefer exact [esp+off] slot matching when the callee expects 64-bit
 		// or floating-point cdecl arguments; otherwise use recent store order.
@@ -3154,10 +3181,31 @@ func (c *converter) hasArgumentBit(name string) bool {
 	return c.arguments&c.argumentBitFor(name) != 0
 }
 
-// forwardCallInputs retains used parameters still in their original argument
-// registers on a direct call-free path from entry.
-func (c *converter) forwardCallInputs(callee string) {
-	names := c.argumentRegisters()
+// A callback supplied just after a prepared argument prefix can leave the
+// first input unchanged. Require a local write to the last slot and no
+// other gaps. Neither the callback nor scratch registers beyond it belong
+// to the argument list.
+func (c *converter) callbackRegisters(target ssa.Value) []string {
+	names, n := c.argumentRegisters(), c.localArgs
+	if n < 2 || n >= len(names) || n >= len(c.function.Params) || c.hasArgumentBit(names[n]) {
+		return nil
+	}
+	cast, ok := ssa.ToTypeCast(target)
+	if !ok || cast.Value != c.function.Params[n] || cast.GetType() != c.typeFor(core.ValueType{Kind: core.TypePointer, Bits: c.facts.Registers.Width}) {
+		return nil
+	}
+	for _, name := range names[1:n] {
+		if !c.hasArgumentBit(name) {
+			return nil
+		}
+	}
+	return names[:n]
+}
+
+// Some calls pass the first argument unchanged and only write
+// later slots. Accept holes only for used parameters still in their
+// original registers on a call-free path from entry.
+func (c *converter) forwardCallInputs(callee string, names []string) {
 	if len(names) == 0 || len(c.sourceFunction.Blocks) == 0 || c.hasArgumentBit(names[0]) {
 		return
 	}
@@ -3226,7 +3274,7 @@ func (c *converter) forwardCallInputs(callee string) {
 	}
 }
 
-func (c *converter) captureArguments(calleeName string) []ssa.Value {
+func (c *converter) captureArguments(calleeName string, directPrefix ...bool) []ssa.Value {
 	c.localArgs = 0
 	if args, ok := c.captureSpecialABICall(calleeName); ok {
 		return args
@@ -3240,7 +3288,8 @@ func (c *converter) captureArguments(calleeName string) []ssa.Value {
 	// entry while higher argument registers (rdx/r8) are written, so include up to
 	// the highest written argument register.
 	count := 0
-	if calleeName == "" && !c.facts.Registers.StackArguments {
+	directOnly := len(directPrefix) > 0 && directPrefix[0]
+	if !directOnly && calleeName == "" && !c.facts.Registers.StackArguments {
 		maxWritten := -1
 		for i := range names {
 			if i < 32 && c.arguments&(uint32(1)<<uint(i)) != 0 {
