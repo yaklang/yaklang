@@ -39,6 +39,21 @@ func TestMacroStringifyEscapesAndCollapsesWhitespace(t *testing.T) {
 	require.Contains(t, out, `"a(\"x\", \"y\"), b"`)
 }
 
+func TestEmptyMacroArgument(t *testing.T) {
+	for _, tc := range []struct{ body, want string }{
+		{"__VA_ARGS__", "[]"},
+		{"f(__VA_ARGS__)", "[f()]"},
+		{"__VA_ARGS__ ## tail", "[tail]"},
+		{"head ## __VA_ARGS__", "[head]"},
+	} {
+		t.Run(tc.body, func(t *testing.T) {
+			out, err := ExpandFunctionMacros("#define M(...) " + tc.body + "\n[M()]\n")
+			require.NoError(t, err)
+			require.Contains(t, out, tc.want)
+		})
+	}
+}
+
 // TestMacroPasteAfterStringify covers #x##suffix: the paste must apply to the
 // string literal produced by #, not leave the ## behind.
 func TestMacroPasteAfterStringify(t *testing.T) {
