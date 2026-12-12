@@ -332,10 +332,10 @@ func (e *ssaEmitter) naturalLoop(header, latch int64) map[int64]bool {
 	return body
 }
 
-// emitStructuredLoop turns a single-exit natural loop into while (1): the back
-// edge becomes the end of the brace body and the exit becomes break. A loop
-// with more than one exit target keeps its jumps, because a break cannot name
-// an arbitrary target and the extra gotos would cost more than the loop saves.
+// emitStructuredLoop turns a natural loop into while (1): the back edge becomes
+// the end of the brace body and the exit that follows the body becomes break.
+// A loop may leave in several directions; a break cannot name an arbitrary
+// target, so those edges keep the jump they already had.
 func (e *ssaEmitter) emitStructuredLoop(block *ssa.BasicBlock, seq []int64, index int, exit int64) (int, bool) {
 	header := block.GetId()
 	latches := e.latchesOf(header)
@@ -371,20 +371,6 @@ func (e *ssaEmitter) emitStructuredLoop(block *ssa.BasicBlock, seq []int64, inde
 	}
 	if breakTarget == 0 {
 		return 0, false
-	}
-	// Single exit: every edge out of the body reaches the block after it, so
-	// each one is a break and no new goto appears.
-	for id := range body {
-		bodyBlock, ok := e.blocks[id]
-		if !ok || bodyBlock == nil {
-			return 0, false
-		}
-		for _, succ := range e.successorsInEmission(bodyBlock) {
-			if body[succ] || succ == breakTarget {
-				continue
-			}
-			return 0, false
-		}
 	}
 	loopSeq := make([]int64, 0, len(body))
 	for position := index; position <= end; position++ {
