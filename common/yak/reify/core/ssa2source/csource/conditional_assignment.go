@@ -31,6 +31,15 @@ func (e *ssaEmitter) canSelect(dst *CType, a, b string) bool {
 		if t := e.declNameTypes[s]; t != nil {
 			return CTypeName(t) == CTypeName(dst)
 		}
+		// Masking an integer name with a ULL literal already gives an
+		// unsigned word. A conditional with another integer operand
+		// preserves that operand's conversion to the 64-bit destination.
+		if dst.Kind == TypeUInt && dst.Bits == 64 {
+			if mask := lowMaskCopy.FindStringSubmatch(s); mask != nil {
+				t := e.declNameTypes[mask[1]]
+				return integerCType(t) && t.Alias == "" && t.Bits > 0 && t.Bits <= 64
+			}
+		}
 		return strings.HasPrefix(s, "("+CTypeName(dst)+")(")
 	}
 	if !exact(a) {
