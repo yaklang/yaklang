@@ -252,6 +252,10 @@ type ssaEmitter struct {
 	paramViews map[int64]bool
 	// pointerViews holds values every reader casts to a pointer.
 	pointerViews map[int64]bool
+	// derefPointees maps a value name to the one pointee type its dereferences use.
+	derefPointees map[string]string
+	// derefViews holds the values whose declaration takes the pointee type.
+	derefViews map[int64]string
 
 	functions          []*ssa.Function
 	selected           map[string]bool
@@ -3216,6 +3220,10 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 	e.predIndex = reuseMap(e.predIndex, len(function.Blocks))
 	e.locals = nil
 	e.integerViews = make(map[int64]bool)
+	e.pointerViews = make(map[int64]bool)
+	e.derefPointees = make(map[string]string)
+	e.derefViews = make(map[int64]string)
+	e.paramViews = make(map[int64]bool)
 
 	ret, params, name := e.signature(function)
 	e.params = params
@@ -4536,6 +4544,18 @@ func (e *ssaEmitter) valueName(id int64) string {
 }
 
 func (e *ssaEmitter) valueType(id int64) *CType {
+	if pointee, ok := e.derefViews[id]; ok {
+		return &CType{Kind: TypePointer, Bits: 64, Size: 8, Alias: pointee + " *"}
+	}
+	if e.paramViews[id] {
+		return integerViewType()
+	}
+	if e.pointerViews[id] {
+		return voidPointerCType()
+	}
+	if e.integerViews[id] {
+		return integerViewType()
+	}
 	if off := id - e.denseBase; uint64(off) < uint64(e.denseLen) {
 		if typ := e.typeSlots[off]; typ != nil {
 			return typ
