@@ -276,7 +276,7 @@ func containsBlockID(ids []int64, target int64) bool {
 // that block, and no other phi in the target block may take the phi as an
 // incoming edge, or it would read the new value instead of the previous one.
 func (e *ssaEmitter) planPhiEdgeNames() {
-	e.wordCallOrigins = nil
+	e.phiCallOrigins = nil
 	for _, blockID := range e.fn.Blocks {
 		block, ok := e.fn.GetBasicBlockByID(blockID)
 		if !ok || block == nil || len(block.Phis) == 0 {
@@ -302,17 +302,25 @@ func (e *ssaEmitter) planPhiEdgeNames() {
 				if _, taken := e.phiEdgeNames[incoming]; taken {
 					continue
 				}
-				if !e.edgeNameIsFree(block, phiID, index, incoming) {
+				dst := e.valueType(phiID)
+				callEdge := !sameCType(e.valueType(incoming), dst)
+				if charPointerType(dst) {
+					input, _ := e.fn.GetValueById(incoming)
+					_, call := ssa.ToCall(input)
+					callEdge = callEdge || call
+				}
+				if !e.edgeNameIsFree(block, phiID, index, incoming, callEdge) {
 					continue
 				}
-				if !sameCType(e.valueType(incoming), e.valueType(phiID)) {
-					// Both the declaration and call use the phi's word type.
-					e.integerViews[incoming] = true
-					if e.wordCallOrigins == nil {
-						e.wordCallOrigins = make(map[int64]int64)
+				if callEdge {
+					if !charPointerType(dst) {
+						e.integerViews[incoming] = true
+					}
+					if e.phiCallOrigins == nil {
+						e.phiCallOrigins = make(map[int64]int64)
 					}
 					pred := e.blocks[block.Preds[index]]
-					e.wordCallOrigins[incoming] = pred.Insts[len(pred.Insts)-1]
+					e.phiCallOrigins[incoming] = pred.Insts[len(pred.Insts)-1]
 				}
 				e.valueNames[incoming] = e.valueName(phiID)
 				e.phiEdgeNames[incoming] = phiID
@@ -326,7 +334,7 @@ func (e *ssaEmitter) planPhiEdgeNames() {
 
 // edgeNameIsFree reports whether incoming may write the phi's variable on the
 // edge block.Preds[index].
-func (e *ssaEmitter) edgeNameIsFree(block *ssa.BasicBlock, phiID int64, index int, incoming int64) bool {
+func (e *ssaEmitter) edgeNameIsFree(block *ssa.BasicBlock, phiID int64, index int, incoming int64, callEdge bool) bool {
 	if index < 0 || index >= len(block.Preds) {
 		return false
 	}
@@ -422,10 +430,9 @@ func (e *ssaEmitter) edgeNameIsFree(block *ssa.BasicBlock, phiID int64, index in
 			return false
 		}
 	}
-	if !sameCType(e.valueType(phiID), e.valueType(incoming)) {
-		// An inferred pointer carried only to a word phi needs no
-		// intermediate pointer if the emitted call already returns
-		// that same full-width word.
+	if callEdge {
+		// A direct call with a single edge reader can write its
+		// declared result directly to the destination.
 		call, ok := value.(*ssa.Call)
 		if !ok || definition.GetId() != pred.GetId() || e.p == nil || e.p.pointerSize != 8 ||
 			len(pred.Succs) != 1 || len(pred.Insts) == 0 {
@@ -436,9 +443,10 @@ func (e *ssaEmitter) edgeNameIsFree(block *ssa.BasicBlock, phiID int64, index in
 			return false
 		}
 		dst, src := e.valueType(phiID), e.valueType(incoming)
-		if dst == nil || dst.Kind != TypeUInt || dst.Bits != 64 || dst.Alias != "" ||
-			src == nil || src.Kind != TypePointer || src.SizeBytes() != 8 || src.Alias != "" ||
-			!sameCType(dst, e.callReturnCType(call)) {
+		result := e.callReturnCType(call)
+		word := dst != nil && dst.Kind == TypeUInt && dst.Bits == 64 && dst.Alias == "" && sameCType(dst, result)
+		text := charPointerType(dst) && charPointerType(src) && charPointerType(result)
+		if !(word || text) || src == nil || src.Kind != TypePointer || src.SizeBytes() != 8 || src.Alias != "" {
 			return false
 		}
 		uses := e.live[incoming]

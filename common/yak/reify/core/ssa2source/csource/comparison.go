@@ -32,6 +32,11 @@ func (e *ssaEmitter) branchCondition(value ssa.Value, negate bool) string {
 }
 
 func (e *ssaEmitter) comparison(op ssa.BinaryOpcode, left, right ssa.Value, depth int, negate bool) string {
+	if op == ssa.OpLtEq || op == ssa.OpGt {
+		if text, ok := e.maskEndpoints(left, right, depth, negate != (op == ssa.OpGt)); ok {
+			return text
+		}
+	}
 	left, right = e.comparisonLoad(left, right), e.comparisonLoad(right, left)
 	a, b := e.expressionAt(left, depth+1), e.expressionAt(right, depth+1)
 	if e.isVec128Value(left) {
@@ -189,3 +194,73 @@ func (e *ssaEmitter) unsignedLoadFits(v ssa.Value, bits int64, budget *int) bool
 	}
 	return true
 }
+
+
+// maskedIncrement finds ((local & signedMax) + 1) in the low bits.
+// Never evaluate a load or a function call twice for the two tests.
+func (e *ssaEmitter) maskedIncrement(v ssa.Value, width int64) *ssa.BinOp {
+	if width < 8 || width > 32 {
+		return nil
+	}
+	match := func(x ssa.Value, op ssa.BinaryOpcode, want int64) *ssa.BinOp {
+		b, ok := ssa.ToBinOp(e.lowBitsSource(x, width))
+		if !ok || b.Op != op || !e.inlineIDs[b.GetId()] || e.aliasIDs[b.GetId()] != 0 {
+			return nil
+		}
+		if t := e.cType(b.GetType()); t.Kind != TypeUInt || t.Bits < width {
+			return nil
+		}
+		y, _ := e.fn.GetValueById(b.Y)
+		if n, ok := constInt(y); !ok || n != want || e.renderedPointer(y) {
+			return nil
+		}
+		return b
+	}
+	sum := match(v, ssa.OpAdd, 1)
+	if sum == nil {
+		return nil
+	}
+	x, _ := e.fn.GetValueById(sum.X)
+	mask := match(x, ssa.OpAnd, 1<<(width-1)-1)
+	if mask == nil {
+		return nil
+	}
+	base, _ := e.fn.GetValueById(mask.X)
+	base = e.lowBitsSource(base, width-1)
+	if _, param := base.(*ssa.Parameter); !param && !e.readsComputedName(base) {
+		return nil
+	}
+	if !integerCType(e.exprCType(base)) {
+		return nil
+	}
+	return mask
+}
+
+// With the sign bit masked off, the signed increment is <= 1 only
+// for zero and the positive limit, which wraps to the negative limit.
+func (e *ssaEmitter) maskEndpoints(left, right ssa.Value, depth int, exclude bool) (string, bool) {
+	cast, ok := ssa.ToTypeCast(left)
+	if !ok || !e.inlineIDs[cast.GetId()] || e.aliasIDs[cast.GetId()] != 0 {
+		return "", false
+	}
+	if n, ok := constInt(right); !ok || n != 1 || !e.cType(right.GetType()).Signed {
+		return "", false
+	}
+	t := e.cType(left.GetType())
+	if t.Kind != TypeInt {
+		return "", false
+	}
+	inner, _ := e.fn.GetValueById(cast.Value)
+	mask := e.maskedIncrement(inner, t.Bits)
+	if mask == nil {
+		return "", false
+	}
+	e.pendingSource = append(e.pendingSource, cast.Value, mask.GetId())
+	text := e.expressionAt(mask, depth+1)
+	limit := int64(1)<<(t.Bits-1) - 1
+	if exclude {
+		return fmt.Sprintf("(%s != 0) && (%s != 0x%xULL)", text, text, limit), true
+	}
+	return fmt.Sprintf("(%s == 0) || (%s == 0x%xULL)", text, text, limit), true
+}
+

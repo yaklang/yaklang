@@ -125,6 +125,14 @@ func (e *ssaEmitter) directPhiWrites(firstRange int) {
 			pos := locs[len(locs)-1]
 			edits = append(edits, textEdit{start: pos, end: pos + len(src), text: dst})
 		} else {
+			// The definition now performs the copy. Keep its instruction
+			// together with the original value on that statement.
+			for i := firstRange; i < len(e.sourceRanges); i++ {
+				r := &e.sourceRanges[i]
+				if r.origin.ID != 0 && r.start >= off && r.end <= start && r.start < r.end {
+					r.start, r.end = locs[0], locs[0]+len(src)
+				}
+			}
 			edits = append(edits, textEdit{start: off, end: start})
 		}
 		// No later copy may rename a destination or introduce a removed source.
