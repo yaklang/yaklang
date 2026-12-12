@@ -5606,7 +5606,15 @@ func (e *ssaEmitter) emitValue(value ssa.Value) bool {
 		}
 		return false
 	}
-	if len(e.live[id]) == 0 && !expressionTraps(value) {
+	if len(e.live[id]) == 0 {
+		if !expressionTraps(value) {
+			return false
+		}
+		// Keep the operation at its original site without creating a
+		// temporary for an unused quotient or remainder.
+		if expr := e.definitionText(value, e.valueType(id)); expr != "" {
+			e.writeStatement(e.pad() + "(void)(" + stripOuterParens(expr) + ");")
+		}
 		return false
 	}
 	if _, aliased := e.aliasIDs[id]; aliased {
