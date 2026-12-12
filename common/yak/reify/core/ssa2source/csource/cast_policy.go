@@ -161,12 +161,26 @@ func redundantCast(to, from *CType) bool {
 	return false
 }
 
+// Widen narrow operands to the target address width before conversion.
+// In particular, do not cast a byte or word read directly to void *.
+func explicitCastText(to, from *CType, text string) string {
+	if integerCType(to) && from != nil && from.Kind == TypePointer && from.Size == 8 {
+		if inner, ok := maskedRegister(text); ok {
+			text = inner
+		}
+	}
+	if to != nil && to.Kind == TypePointer && integerCType(from) && from.Bits > 0 && from.Bits < to.Size*8 {
+		return "(" + CTypeName(to) + ")(uintptr_t)(" + text + ")"
+	}
+	return "(" + CTypeName(to) + ")(" + text + ")"
+}
+
 // castText wraps text in a cast to typ unless the text already has that type.
 func castText(typ *CType, from *CType, text string) string {
 	if redundantCast(typ, from) || constantCastFits(typ, text) {
 		return text
 	}
-	return "(" + CTypeName(typ) + ")(" + text + ")"
+	return explicitCastText(typ, from, text)
 }
 
 // Address recovery can briefly render a masked register as a byte pointer.
@@ -214,7 +228,7 @@ func assignText(to, from *CType, text string) string {
 		// an implicit conversion does.
 		return text
 	}
-	return "(" + CTypeName(to) + ")(" + text + ")"
+	return explicitCastText(to, from, text)
 }
 
 // isNullPointerLiteral reports the integer literal 0, with or without a
@@ -279,7 +293,7 @@ func (e *ssaEmitter) callArgText(to, from *CType, text string, value ssa.Value) 
 			}
 		}
 		if from == nil || !integerCType(from) || from.Bits >= to.Bits {
-			return "(" + CTypeName(to) + ")(" + text + ")"
+			return explicitCastText(to, from, text)
 		}
 	}
 	return assignText(to, from, text)
