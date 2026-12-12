@@ -258,11 +258,11 @@ func assignText(to, from *CType, text string) string {
 			return inner
 		}
 	}
-	if pointerCType(to) && text == "(void *)(0)" {
+	if (pointerCType(to) || integerCType(to)) && text == "(void *)(0)" {
 		return "0"
 	}
-	if pointerCType(to) && isNullPointerLiteral(text) {
-		// 0 is a null pointer constant in C; the cast states nothing.
+	if (pointerCType(to) || integerCType(to)) && isNullPointerLiteral(text) {
+		// Zero is valid for both an integer and a null pointer.
 		return text
 	}
 	if implicitConversion(to, from) || alreadyCasted(to, text) || constantCastFits(to, text) {
@@ -470,7 +470,7 @@ func (e *ssaEmitter) binOpTextCType(binop *ssa.BinOp) *CType {
 	rightPointer := e.renderedPointer(right)
 	switch binop.Op {
 	case ssa.OpAdd:
-		if !leftPointer && !rightPointer && (e.paramViews[binop.X] || e.paramViews[binop.Y]) && isPointerSSA(binop.GetType()) {
+		if !leftPointer && !rightPointer && (e.paramViews[binop.X] || e.paramViews[binop.Y] || e.integerViews[binop.GetId()]) && isPointerSSA(binop.GetType()) {
 			// A byte offset inferred from a pointer register still adds as
 			// an unsigned word even when the sum kept the SSA pointer type.
 			return unsignedType(8)

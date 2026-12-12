@@ -276,6 +276,7 @@ func containsBlockID(ids []int64, target int64) bool {
 // that block, and no other phi in the target block may take the phi as an
 // incoming edge, or it would read the new value instead of the previous one.
 func (e *ssaEmitter) planPhiEdgeNames() {
+	e.wordCallOrigins = nil
 	for _, blockID := range e.fn.Blocks {
 		block, ok := e.fn.GetBasicBlockByID(blockID)
 		if !ok || block == nil || len(block.Phis) == 0 {
@@ -303,6 +304,15 @@ func (e *ssaEmitter) planPhiEdgeNames() {
 				}
 				if !e.edgeNameIsFree(block, phiID, index, incoming) {
 					continue
+				}
+				if !sameCType(e.valueType(incoming), e.valueType(phiID)) {
+					// Both the declaration and call use the phi's word type.
+					e.integerViews[incoming] = true
+					if e.wordCallOrigins == nil {
+						e.wordCallOrigins = make(map[int64]int64)
+					}
+					pred := e.blocks[block.Preds[index]]
+					e.wordCallOrigins[incoming] = pred.Insts[len(pred.Insts)-1]
 				}
 				e.valueNames[incoming] = e.valueName(phiID)
 				e.phiEdgeNames[incoming] = phiID
@@ -413,7 +423,34 @@ func (e *ssaEmitter) edgeNameIsFree(block *ssa.BasicBlock, phiID int64, index in
 		}
 	}
 	if !sameCType(e.valueType(phiID), e.valueType(incoming)) {
-		return false
+		// An inferred pointer carried only to a word phi needs no
+		// intermediate pointer if the emitted call already returns
+		// that same full-width word.
+		call, ok := value.(*ssa.Call)
+		if !ok || definition.GetId() != pred.GetId() || e.p == nil || e.p.pointerSize != 8 ||
+			len(pred.Succs) != 1 || len(pred.Insts) == 0 {
+			return false
+		}
+		last, _ := e.fn.GetInstructionById(pred.Insts[len(pred.Insts)-1])
+		if _, ok := last.(*ssa.Jump); !ok {
+			return false
+		}
+		dst, src := e.valueType(phiID), e.valueType(incoming)
+		if dst == nil || dst.Kind != TypeUInt || dst.Bits != 64 || dst.Alias != "" ||
+			src == nil || src.Kind != TypePointer || src.SizeBytes() != 8 || src.Alias != "" ||
+			!sameCType(dst, e.callReturnCType(call)) {
+			return false
+		}
+		uses := e.live[incoming]
+		if len(uses) != 1 || !uses[0].edge || uses[0].at != phiID || uses[0].block != pred.GetId() {
+			return false
+		}
+		for _, user := range value.GetUsers() {
+			if user == nil || (user.GetId() != phiID && !e.deadPhis[user.GetId()]) {
+				return false
+			}
+		}
+		return !e.blockReadsAfter(pred, incoming, phiID)
 	}
 	// Every other reader has to run after the definition in the same block:
 	// it then reads the renamed variable at a point where it still holds this
