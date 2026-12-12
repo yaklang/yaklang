@@ -362,7 +362,10 @@ type ssaEmitter struct {
 	// phiEdgeNames maps an incoming value to the phi whose variable it now
 	// writes; the value keeps its statement and loses its own name.
 	phiEdgeNames map[int64]int64
-	reusedNames  int
+	// A word call that supplies the phi directly also carries the
+	// source of the edge copy it replaced.
+	wordCallOrigins map[int64]int64
+	reusedNames     int
 	// live holds every value an observable use reaches; deadLoads holds the
 	// load results whose statement nothing reads.
 	live      liveUses
@@ -3333,6 +3336,9 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 	// Value numbering turns several incoming values into one name; a phi that
 	// selects that name on every edge is degenerate now.
 	e.planPhiCoalescing()
+	e.planPhiEdgeNames()
+	e.planTemporaryReuse()
+	e.planIndexCounters()
 	e.planBlockLayout()
 	e.planFrame()
 	if e.p != nil && e.p.bits == 32 {
@@ -3351,11 +3357,11 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 	// frameExtents populates analyzeCache before emitValue may inline single-use
 	// TypeCasts into e.valueNames; clear it so block emission never reads stale names.
 	e.clearAnalyzeCache()
+	e.planNumericTemporaries()
 	e.planDeclNameTypes()
 	if e.data != nil && e.data.codeOnly {
 		e.absoluteUses = make(map[absoluteAccess]int)
 	}
-
 	rangeStart := len(e.sourceRanges)
 	plannedPairs := e.dedupPairs
 	var bodyBuf bytes.Buffer
@@ -5680,6 +5686,9 @@ func (e *ssaEmitter) emitValue(value ssa.Value) bool {
 		// The call text has the callee's return type, which can be a
 		// structure pointer even when the SSA names an integer carrier.
 		expression = assignText(e.materializedType(id), e.callReturnCType(call), e.call(call))
+		if jump := e.wordCallOrigins[id]; jump != 0 {
+			e.pendingSource = append(e.pendingSource, jump)
+		}
 	} else {
 		expression = assignText(e.valueType(id), e.definitionCType(value), e.definitionText(value, e.valueType(id)))
 	}
@@ -11302,6 +11311,12 @@ func (e *ssaEmitter) computePointerUsed32(function *ssa.Function) map[int64]bool
 
 func (e *ssaEmitter) isPointerOperand(val ssa.Value) bool {
 	if val == nil {
+		return false
+	}
+	if e.integerViews[val.GetId()] {
+		return false
+	}
+	if canonical := e.aliasIDs[val.GetId()]; canonical != 0 && e.integerViews[canonical] {
 		return false
 	}
 	if isPointerSSA(val.GetType()) {
