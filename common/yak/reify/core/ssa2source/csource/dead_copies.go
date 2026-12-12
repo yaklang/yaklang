@@ -17,6 +17,7 @@ type phiCopySite struct {
 // Loads, indexed addresses and calls must remain observable.
 var frameAddressRHS = regexp.MustCompile(`^\(frame - 0x[0-9a-f]+\)$`)
 var slotReadRHS = regexp.MustCompile(`^\(void \*\)\((slot_[0-9a-f]+)\)$`)
+var maskedSlotRHS = regexp.MustCompile(`^\(([vp][0-9]+) & 0x[0-9a-f]+ULL\)$`)
 
 var simpleCopyRHS = regexp.MustCompile(`^(?:([vp][0-9]+)|0|0x[0-9a-fA-F]+ULL|"(?:[^"\\\r\n]|\\.)*")$`)
 
@@ -48,7 +49,10 @@ func (e *ssaEmitter) recordCopySite(start, end int, text string) {
 		return
 	}
 	_, ok = parseValueName(target)
-	if !ok || !copyScalar(e.declNameTypes[target]) || e.isParamName(target) {
+	// Only the non-debug stack recovery creates these standalone scalar
+	// slots. An address taken anywhere in the body keeps all their writes.
+	slot := !ok && e.model != nil && !e.model.HasDWARF && strings.HasPrefix(target, "slot_")
+	if (!ok && !slot) || !copyScalar(e.declNameTypes[target]) || e.isParamName(target) {
 		return
 	}
 	if strings.HasPrefix(rhs, "(") && strings.HasSuffix(rhs, ")") {
@@ -64,7 +68,13 @@ func (e *ssaEmitter) recordCopySite(start, end int, text string) {
 		source = "frame"
 	} else if match := slotReadRHS.FindStringSubmatch(rhs); match != nil {
 		source = match[1]
-	} else if match := simpleCopyRHS.FindStringSubmatch(rhs); match != nil && len(e.phiValues) != 0 {
+	} else if match := simpleCopyRHS.FindStringSubmatch(rhs); match != nil && (slot || len(e.phiValues) != 0) {
+		source = match[1]
+	} else if slot {
+		match := maskedSlotRHS.FindStringSubmatch(rhs)
+		if match == nil || !integerCType(e.declNameTypes[match[1]]) {
+			return
+		}
 		source = match[1]
 	} else {
 		return
@@ -117,9 +127,14 @@ func (e *ssaEmitter) stripDeadPhiCopies(firstRange int) []sourceRange {
 	deps := make(map[string][]string)
 	edits := make([]textEdit, 0, len(e.copySites))
 	for _, site := range e.copySites {
-		// An unused frame address or slot read can disappear even if its
-		// temporary was never coalesced with a phi.
-		if site.source == "frame" || strings.HasPrefix(site.source, "slot_") {
+		// Keep every writer of a recovered slot together, even in a
+		// function without phis.
+		if strings.HasPrefix(site.target, "slot_") {
+			// A live frame pointer can escape without a temporary. Keep
+			// these stores even when the read uses no local name.
+			deps["frame"] = append(deps["frame"], site.target)
+			targets[site.target] = true
+		} else if site.source == "frame" || strings.HasPrefix(site.source, "slot_") {
 			targets[site.target] = true
 		}
 	}
