@@ -3372,6 +3372,7 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 	e.flattenElse(rangeStart)
 	e.shareJoin(rangeStart)
 	e.compactGuards(rangeStart)
+	e.joinCrossedArms(rangeStart)
 	bodyText = e.body.String()
 	e.body.Reset()
 	e.out = savedOut

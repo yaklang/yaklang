@@ -3164,10 +3164,15 @@ func (c *converter) forwardCallInputs(callee string) {
 	def, known := funcdefs.Lookup(callee)
 	unary := known && !def.Variadic && len(def.Params) == 1 && !def.Params[0].Type.IsVoid()
 	last := len(names) - 1
+	// Scratch registers beyond a fixed prototype say nothing about
+	// which of its arguments the caller passed unchanged.
+	if known && !def.Variadic {
+		last = min(last, len(def.Params)-1)
+	}
 	for last > 0 && !c.hasArgumentBit(names[last]) {
 		last--
 	}
-	if !unary && (last == 0 || known && !def.Variadic && last >= len(def.Params)) {
+	if !unary && last <= 0 {
 		return
 	}
 	path := map[core.BlockID]bool{c.current: true}
@@ -7578,8 +7583,12 @@ func (c *converter) emitTailCall(instruction core.Instruction, target ssa.Value)
 		return
 	}
 	local := c.localArgs
-	args := c.captureArguments(target.GetName())
-	// A tail jump can follow arithmetic in earlier blocks. If the caller
+	if local > 0 && len(instruction.Operands) > 0 && instruction.Operands[0].Kind == core.OperandSymbol {
+		if def, ok := funcdefs.Lookup(instruction.Operands[0].Name); ok {
+			local = max(local, len(def.Params))
+		}
+	}
+	args := c.captureArguments(target.GetName()) // A tail jump can follow arithmetic in earlier blocks. If the caller
 	// prepares a prefix at the jump, earlier registers already consumed
 	// as intermediate values are not evidence for a longer argument list.
 	for local > 0 && len(args) > local && len(args) <= len(c.inputArgs) && c.inputArgs[len(args)-1] == argumentConsumed {
