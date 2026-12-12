@@ -5347,6 +5347,14 @@ func (e *ssaEmitter) emitBlockContents(block *ssa.BasicBlock) ssa.Instruction {
 		if !ok || instruction == nil {
 			continue
 		}
+		if panicInst, ok := instruction.(*ssa.Panic); ok {
+			info, _ := e.fn.GetValueById(panicInst.Info)
+			if c, ok := info.(*ssa.ConstInst); ok && c.GetRawValue() == "noreturn" {
+				e.flushHoisted(block)
+				e.writeStatement(e.pad() + "__builtin_unreachable();")
+				return nil
+			}
+		}
 		if isTerminator(instruction) {
 			terminator = instruction
 			e.flushHoisted(block)
@@ -6169,8 +6177,14 @@ func (e *ssaEmitter) expressionBody(value ssa.Value, depth int) string {
 		if binop.Op == ssa.OpAnd {
 			if width := maskWidth(right); width > 0 {
 				left = e.lowBitsSource(left, width)
+				if text, ok := e.combinedMask(left, right, depth); ok {
+					return text
+				}
 			} else if width := maskWidth(left); width > 0 {
 				right = e.lowBitsSource(right, width)
+				if text, ok := e.combinedMask(right, left, depth); ok {
+					return text
+				}
 			}
 		}
 		operator := binaryOperator(binop.Op)

@@ -38,6 +38,40 @@ func maskWidth(mask ssa.Value) int64 {
 	return int64(bits.Len64(uint64(n)))
 }
 
+// Merge adjacent masks before printing the expression. Stop at a named
+// result so that no shared computation is evaluated a second time.
+func (e *ssaEmitter) combinedMask(v, mask ssa.Value, depth int) (string, bool) {
+	n, ok := constInt(mask)
+	if !ok || n <= 0 || e.renderedPointer(mask) {
+		return "", false
+	}
+	first := v
+	for i := 0; i < maxInlineExprDepth; i++ {
+		and, ok := ssa.ToBinOp(v)
+		if !ok || and.Op != ssa.OpAnd || !e.inlineIDs[and.GetId()] || e.aliasIDs[and.GetId()] != 0 {
+			break
+		}
+		rhs, _ := e.fn.GetValueById(and.Y)
+		m, ok := constInt(rhs)
+		if !ok || m <= 0 || e.renderedPointer(rhs) {
+			break
+		}
+		lhs, ok := e.fn.GetValueById(and.X)
+		if !ok || lhs == nil {
+			break
+		}
+		v, n = lhs, n&m
+	}
+	if first == v {
+		return "", false
+	}
+	if n != 0 {
+		v = e.lowBitsSource(v, int64(bits.Len64(uint64(n))))
+	}
+	text := e.integerOperandText(v, e.expressionAt(v, depth+1))
+	return fmt.Sprintf("(%s & 0x%xULL)", text, n), true
+}
+
 func maskFits(value ssa.Value, target *CType) bool {
 	op, ok := ssa.ToBinOp(value)
 	if !ok || op.Op != ssa.OpAnd || target == nil || target.Kind != TypeUInt {

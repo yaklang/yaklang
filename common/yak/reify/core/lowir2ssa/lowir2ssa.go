@@ -5319,8 +5319,8 @@ func (c *converter) emitLoad(instruction core.Instruction) {
 		}
 		return
 	}
-	// Reload: emit a fresh, site-unique memory read and machine Load effect.
-	frameSpill := c.classifyMemorySlot(key, address) == memorySlotFrame && !c.memWritten[key]
+	_, written := c.memorySlotMeta[key]
+	frameSpill := !written && c.classifyMemorySlot(key, address) == memorySlotFrame
 	read := c.emitMemoryRead(instruction, address, frameSpill)
 	c.setResult(instruction, read)
 	c.recordLoad(instruction, read)

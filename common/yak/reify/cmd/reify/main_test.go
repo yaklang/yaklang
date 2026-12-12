@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
@@ -509,7 +510,7 @@ func TestCLILiftsControlFlowExample(t *testing.T) {
 		}
 	}
 	accumulate := lift("accumulate")
-	for _, fragment := range []string{"reify_accumulate(", "0x4", "return "} {
+	for _, fragment := range []string{"reify_accumulate(", "classify(", "return "} {
 		if !strings.Contains(accumulate, fragment) {
 			t.Fatalf("accumulate lacks %q:\n%s", fragment, accumulate)
 		}
@@ -520,7 +521,8 @@ func TestCLILiftsControlFlowExample(t *testing.T) {
 		!strings.Contains(accumulate, "do {") && !strings.Contains(accumulate, "L_") {
 		t.Fatalf("accumulate lacks a loop:\n%s", accumulate)
 	}
-	if !strings.Contains(accumulate, "<= 0x4") && !strings.Contains(accumulate, "< 0x5") {
+	if !strings.Contains(accumulate, "<= 0x4") && !strings.Contains(accumulate, "<= 4") &&
+		!strings.Contains(accumulate, "< 0x5") && !strings.Contains(accumulate, "< 5") {
 		// Clang on arm64 can subtract five and compare the signed result to zero.
 		diff := regexp.MustCompile(`(?m)^\s*(v\d+) = v\d+ - 0x5;`).FindStringSubmatch(accumulate)
 		if len(diff) != 2 || !strings.Contains(accumulate, "while ((int32_t)"+diff[1]+" < 0x0)") {
@@ -531,6 +533,32 @@ func TestCLILiftsControlFlowExample(t *testing.T) {
 		if strings.Contains(source, "phi(") {
 			t.Fatalf("source keeps phi(:\n%s", source)
 		}
+	}
+	// Check the loop bound, arguments and returned sum without requiring
+	// a particular loop layout or spelling of its exit predicate.
+	const driver = `
+#include <stdlib.h>
+static unsigned calls;
+uint64_t classify(uint64_t x) {
+    if (calls >= 5 || x != calls * 4) exit(1);
+    ++calls;
+    return reify_classify(x);
+}
+int main(void) {
+    int32_t total = (int32_t)reify_accumulate();
+    return calls == 5 && total == -1 ? 0 : 2;
+}
+`
+	check := filepath.Join(directory, "check")
+	build := exec.Command("gcc", "-std=gnu11", "-O2", "-x", "c", "-", "-o", check)
+	build.Stdin = strings.NewReader(classify + "\n" + accumulate + "\n" + driver)
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("compile emitted C: %v\n%s\n%s\n%s", err, out, classify, accumulate)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	if out, err := exec.CommandContext(ctx, check).CombinedOutput(); err != nil {
+		t.Fatalf("execute emitted C: %v\n%s\n%s\n%s", err, out, classify, accumulate)
 	}
 }
 

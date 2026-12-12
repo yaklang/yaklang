@@ -894,6 +894,16 @@ func (s *cStructurer) emitBlockBodyStmts(block *ssa.BasicBlock, indent string) (
 			continue
 		}
 		switch inst := instruction.(type) {
+		case *ssa.Panic:
+			if info, okInfo := s.e.fn.GetValueById(inst.Info); okInfo {
+				if c, okConst := info.(*ssa.ConstInst); okConst && c.GetRawValue() == "noreturn" {
+					s.emitIndentedInst(indent, func() {
+						s.e.flushHoisted(block)
+						s.e.writeStatement("__builtin_unreachable();")
+					})
+					return nil, true
+				}
+			}
 		case *ssa.If, *ssa.Jump, *ssa.Switch, *ssa.Return:
 			s.emitIndentedInst(indent, func() { s.e.flushHoisted(block) })
 			return inst, terminatedByBranchExit
