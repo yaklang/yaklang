@@ -163,3 +163,33 @@ block b5 @ 0x1014
 		{"pick11", blocks, 3, 0x12},
 	})
 }
+
+func TestPhiInputLiveAfterSelect(t *testing.T) {
+	// An earlier merge holds the full length. A select caps the chunk
+	// but the subtraction must read both the length and the chunk.
+	const blocks = `block b1 @ 0x1000
+  0x1000  v1:i64 = read_register %rdi
+  0x1001  branch v1 -> b2, b3
+block b2 @ 0x1002
+  0x1002  v2:i64 = constant 0x201
+  0x1003  write_register %r13, v2
+  0x1004  jump -> b4
+block b3 @ 0x1005
+  0x1005  v3:i64 = constant 0x1ff
+  0x1006  write_register %r13, v3
+  0x1007  jump -> b4
+block b4 @ 0x1008
+  0x1008  v4:i64 = read_register %r13
+  0x1009  v5:i64 = constant 0x200
+  0x100a  v6:i64 = intrinsic @flags.cmp, v4, v5
+  0x100b  v7:i1 = intrinsic @cond.be, v6
+  0x100c  v8:i64 = select v7, v4, v5
+  0x100d  jump -> b5
+block b5 @ 0x100e
+  0x100e  v9:i64 = sub v4, v8
+  0x100f  return v9`
+	checkWordCases(t, []wordCase{
+		{"partial_chunk", blocks, 0, 0},
+		{"full_chunk", blocks, 1, 1},
+	})
+}

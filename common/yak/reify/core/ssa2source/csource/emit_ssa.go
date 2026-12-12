@@ -9974,64 +9974,7 @@ func (e *ssaEmitter) lvalue(info addressInfo, fallback *CType) string {
 		basePtrExpr = fmt.Sprintf("__reify_p32((uintptr_t)(%s))", base)
 	}
 	if info.index != "" {
-		elem := elemType(typ)
-		elemSize := int64(0)
-		if elem != nil {
-			elemSize = elem.SizeBytes()
-		}
-		strideMismatch := info.stride > 0 && elemSize > 0 && elemSize != info.stride
-		isVoidPtr := typ != nil && typ.Kind == TypePointer && (typ.Elem == nil || typ.Elem.Kind == TypeVoid)
-		if typ == nil || (typ.Kind != TypePointer && typ.Kind != TypeArray) || (isVoidPtr && info.stride > 0 && fallback != nil && fallback.SizeBytes() != info.stride) || strideMismatch {
-			scaled := e.indexText(info.index)
-			if info.stride > 1 {
-				scaled = fmt.Sprintf("((%s) * %d)", e.indexText(info.index), info.stride)
-				e.noteLine(fmt.Sprintf("stride 0x%x", info.stride))
-			}
-			address, ok := e.dataBaseOffset(base, info.disp, fmt.Sprintf("((uint64_t)(uintptr_t)(%s) + (%s))", base, scaled))
-			if !ok {
-				address = fmt.Sprintf("(%s + ((uintptr_t)(%s)))", basePtrExpr, scaled)
-				address = offsetExpression(address, info.disp)
-			}
-			return fmt.Sprintf("(*(%s *)(uintptr_t)%s)", CTypeName(fallback), address)
-		}
-		indexedBase := base
-		if typ.Kind == TypePointer && typ.Elem != nil && typ.Elem.Kind == TypeStruct {
-			if !e.declaredPointerMatches(base, typ) {
-				indexedBase = castExpr(typ, base)
-			}
-		} else if typ.Kind == TypePointer && (isVoidPtr || !e.namedPointer(base)) && indexedBase == base {
-			cast := CTypeName(typ)
-			if isVoidPtr {
-				cast = CTypeName(fallback) + " *"
-			}
-			indexedBase = fmt.Sprintf("((%s)%s)", cast, basePtrExpr)
-		}
-		if typ != nil && typ.Elem != nil {
-			if size := typ.Elem.SizeBytes(); size > 1 {
-				e.noteLine(fmt.Sprintf("stride 0x%x", size))
-			}
-		}
-		text := fmt.Sprintf("%s[%s]", indexedBase, e.indexText(info.index))
-		if suffix, resolved, ok := e.resolveMember(elem, info.disp); ok {
-			text += suffix
-			_ = resolved
-		} else if info.disp != 0 {
-			// Preserve nonzero displacement when the element type is scalar or has no matching member.
-			scaled := e.indexText(info.index)
-			stride := info.stride
-			if stride <= 0 && elemSize > 0 {
-				stride = elemSize
-			}
-			if stride > 1 {
-				scaled = fmt.Sprintf("((%s) * %d)", scaled, stride)
-			}
-			address, ok := e.dataBaseOffset(base, info.disp, fmt.Sprintf("((uint64_t)(uintptr_t)(%s) + (%s))", base, scaled))
-			if !ok {
-				address = offsetExpression(fmt.Sprintf("(%s + ((uintptr_t)(%s)))", basePtrExpr, scaled), info.disp)
-			}
-			return fmt.Sprintf("(*(%s *)(uintptr_t)%s)", CTypeName(fallback), address)
-		}
-		return text
+		return e.indexedLvalue(info, base, typ, fallback)
 	}
 	if typ != nil && (typ.Kind == TypePointer || typ.Kind == TypeArray) {
 		elem := elemType(typ)
@@ -10270,6 +10213,12 @@ func (e *ssaEmitter) lvalueType(info addressInfo, fallback *CType) *CType {
 	baseType := info.baseType
 	if recovered := e.model.Recovered[info.id]; recovered != nil {
 		baseType = recovered
+	}
+	if info.index != "" {
+		if _, member, ok := e.indexedMember(info, baseType, fallback); ok {
+			return member
+		}
+		return fallback
 	}
 	if baseType != nil {
 		if info.index != "" {
