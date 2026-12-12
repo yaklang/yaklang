@@ -88,7 +88,6 @@ func (e *ssaEmitter) planInlining() {
 			e.written[id] = e.valueName(id)
 		}
 	}
-	e.planSimpleLoadInlining()
 	for id := range e.loadResultIDs {
 		if len(e.live[id]) == 0 {
 			e.deadLoads[id] = true
@@ -97,47 +96,103 @@ func (e *ssaEmitter) planInlining() {
 		e.named[id] = true
 		e.written[id] = e.valueName(id)
 	}
+	e.planSimpleLoadInlining()
 }
 
-// planSimpleLoadInlining renders a short load at an adjacent if/return.
+// planSimpleLoadInlining renders a short load inside the branch or return that
+// reads it, so the deref takes the place of a temporary and its statement. The
+// reader may be the branch itself or one pure operation that the branch then
+// reads: the counter idiom loads, tests and branches.
 func (e *ssaEmitter) planSimpleLoadInlining() {
 	for id, fx := range e.loadResults {
-		if fx == nil || fx.Address == nil || fx.After == nil || len(e.live[id]) == 0 {
+		if fx == nil || fx.Address == nil || fx.After == nil {
 			continue
 		}
-		v, ok := e.fn.GetValueById(id)
-		if !ok || v == nil {
+		uses := e.live[id]
+		if len(uses) != 1 || uses[0].edge || uses[0].effect {
 			continue
 		}
-		users := v.GetUsers()
-		if len(users) != 1 || users[0] == nil {
+		block := e.fnBlock(uses[0].block)
+		if block == nil || !e.inlineDistanceIsClear(block, fx.After.GetId(), uses[0].at) {
 			continue
 		}
-		b := users[0].GetBlock()
-		if b == nil {
+		reader, ok := e.fn.GetInstructionById(uses[0].at)
+		if !ok || reader == nil {
 			continue
 		}
-		for i, inst := range b.Insts {
-			if inst != fx.After.GetId() || i+1 >= len(b.Insts) || b.Insts[i+1] != users[0].GetId() {
+		switch reader.(type) {
+		case *ssa.If, *ssa.Return:
+		default:
+			value, valueOK := reader.(ssa.Value)
+			if !valueOK || !e.readerChainBranches(value, 0) {
 				continue
 			}
-			switch users[0].(type) {
-			case *ssa.If, *ssa.Return:
-			default:
-				continue
-			}
-			info := e.analyze(fx.Address, 0)
-			if info.failed {
-				continue
-			}
-			text, ok := e.loadText(info, e.effectType(fx), fx)
-			if !ok || len(text) > 48 || strings.Contains(text, "(void *)") {
-				continue
-			}
-			e.inlineLoads[id] = true
-			e.named[id] = false
+		}
+		info := e.analyze(fx.Address, 0)
+		if info.failed {
+			continue
+		}
+		text, ok := e.loadText(info, e.effectType(fx), fx)
+		if !ok || len(text) > 64 || strings.Contains(text, "(void *)") {
+			continue
+		}
+		e.inlineLoads[id] = true
+		e.named[id] = false
+		delete(e.written, id)
+	}
+}
+
+func (e *ssaEmitter) fnBlock(id int64) *ssa.BasicBlock {
+	if block, ok := e.blocks[id]; ok {
+		return block
+	}
+	return nil
+}
+
+// inlineDistanceIsClear reports that use comes after anchor with no memory
+// effect between them. A store in that gap would change what the deref reads,
+// so the load has to keep its own statement.
+func (e *ssaEmitter) inlineDistanceIsClear(block *ssa.BasicBlock, anchor, use int64) bool {
+	started := false
+	for _, id := range block.Insts {
+		if id == anchor {
+			started = true
+			continue
+		}
+		if id == use {
+			return started
+		}
+		if started && len(e.effects[id]) != 0 {
+			return false
 		}
 	}
+	return false
+}
+
+// readerChainBranches reports that a single-use chain of pure operations from
+// value ends in an if or return: a refresh loop tests a loaded byte through a
+// mask and a comparison, and each link runs exactly once.
+func (e *ssaEmitter) readerChainBranches(value ssa.Value, depth int) bool {
+	if value == nil || depth > 3 {
+		return false
+	}
+	uses := e.live[value.GetId()]
+	if len(uses) != 1 || uses[0].edge || uses[0].effect {
+		return false
+	}
+	reader, ok := e.fn.GetInstructionById(uses[0].at)
+	if !ok || reader == nil {
+		return false
+	}
+	switch reader.(type) {
+	case *ssa.If, *ssa.Return:
+		return true
+	}
+	next, ok := reader.(ssa.Value)
+	if !ok || !inlineCandidate(next) {
+		return false
+	}
+	return e.readerChainBranches(next, depth+1)
 }
 
 func (e *ssaEmitter) blockDominates(from, to int64) bool {

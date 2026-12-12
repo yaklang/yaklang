@@ -7098,6 +7098,10 @@ func (e *ssaEmitter) effect(effect *ssamachine.Effect) {
 		if e.deadLoads[effect.Result.GetId()] {
 			return
 		}
+		if e.inlineLoads[effect.Result.GetId()] {
+			// The deref text stands in the branch or return that reads it.
+			return
+		}
 		if _, isParam := e.paramNames[effect.Result.GetId()]; isParam {
 			// The parameter already holds this value in C; the stack home is
 			// an artifact of the original ABI.
