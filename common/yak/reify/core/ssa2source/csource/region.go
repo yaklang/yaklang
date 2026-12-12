@@ -228,7 +228,9 @@ func (e *ssaEmitter) emitRunningArm(block *ssa.BasicBlock, ifInstruction *ssa.If
 
 // ownedRegion collects the blocks one arm owns: those reachable from start
 // whose every entry is the branch or another block of the arm. A block the
-// other arm can also reach is not owned, and the arm keeps its jump.
+// other arm can also reach is not owned, and the arm keeps its jump. The entry
+// check runs after the arm is complete: a predecessor that the arm reaches
+// later is still an entry from inside.
 func (e *ssaEmitter) ownedRegion(start, branch, other int64, inSeq map[int64]bool) (map[int64]bool, bool) {
 	region := make(map[int64]bool)
 	queue := []int64{start}
@@ -243,16 +245,18 @@ func (e *ssaEmitter) ownedRegion(start, branch, other int64, inSeq map[int64]boo
 			return nil, false
 		}
 		region[id] = true
-		for _, pred := range e.predecessorsOf(id) {
-			if pred != branch && !region[pred] && pred != other {
-				return nil, false
-			}
-		}
 		for _, succ := range e.successorsInEmission(block) {
 			if succ == other || region[succ] {
 				continue
 			}
 			queue = append(queue, succ)
+		}
+	}
+	for id := range region {
+		for _, pred := range e.predecessorsOf(id) {
+			if pred != branch && !region[pred] && pred != other {
+				return nil, false
+			}
 		}
 	}
 	return region, true
