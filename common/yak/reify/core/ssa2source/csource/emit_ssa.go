@@ -4010,6 +4010,12 @@ func (e *ssaEmitter) collectRecoveredLocals() {
 		if stack == nil || stack.Type == nil {
 			continue
 		}
+		// The settled stack pointer can also be an argument area base.
+		// A pointer to a standalone scalar cannot reach neighbouring slots
+		// when a later block pushes arguments below it.
+		if !stack.Aggregate && e.frame.SP < 0 && stack.Offset == e.frame.SP {
+			continue
+		}
 		slotSize := stack.Size
 		if slotSize <= 0 {
 			slotSize = stack.Type.SizeBytes()
@@ -11003,7 +11009,7 @@ func (e *ssaEmitter) addressExpression(value ssa.Value, info addressInfo) (strin
 			addr := offsetExpression(fmt.Sprintf("(((uintptr_t)(frame)) + ((uintptr_t)(%s)))", scaled), info.disp)
 			return fmt.Sprintf("((void *)(uintptr_t)%s)", addr), true
 		}
-		addr := offsetExpression("((uintptr_t)(frame))", info.disp)
+		addr := offsetExpression("frame", info.disp)
 		return fmt.Sprintf("((void *)(uintptr_t)%s)", addr), true
 	}
 	return "", false

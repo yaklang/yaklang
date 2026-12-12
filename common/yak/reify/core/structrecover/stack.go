@@ -241,11 +241,15 @@ func (r *recovery) buildStack() []*StackVar {
 	pointerSize := r.options.PointerSize
 	var result []*StackVar
 	covered := make(map[stackKey][]span)
+	unbounded := make(map[stackKey]int64)
 	for _, escape := range r.escapes {
 		key := stackKey{funcID: escape.funcID, base: escape.base}
 		size := r.escapedSize(escape)
 		if size <= 0 {
 			size = r.stackRun(key, escape.offset)
+		}
+		if size <= 0 && escape.offset < unbounded[key] {
+			unbounded[key] = escape.offset
 		}
 		if size < 2 || size > r.options.StackWindow {
 			continue
@@ -285,6 +289,12 @@ func (r *recovery) buildStack() []*StackVar {
 			}
 			entry := evidence.fields[offset]
 			if entry.size == 0 || entry.minSize != entry.size {
+				continue
+			}
+			// Without a layout the callee may observe any byte from the
+			// passed address upward. Do not split an overlapping slot off
+			// into a separate C object disconnected from the frame.
+			if first, ok := unbounded[key]; ok && offset+entry.size > first {
 				continue
 			}
 			if entry.size > 8 {
