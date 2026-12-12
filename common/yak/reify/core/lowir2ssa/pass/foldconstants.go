@@ -2,73 +2,126 @@ package pass
 
 import "github.com/yaklang/yaklang/common/yak/reify/core"
 
-// FoldConstants replaces an arithmetic operation whose operands are both
-// constants with the constant result.
-//
-// A target reaches its data through a chain an assembler writes in pieces: a
-// high half, a low half, and a base register that itself holds a known address.
-// Every step is a machine instruction, so the chain reaches the converter as
-// separate operations on constants. Folding it is what turns the chain into one
-// address, and only then can the renderer name the string or global it points at.
-//
-// A shift whose count is at least the operand width is left alone: the result
-// would be undefined and guessing is worse than keeping the expression.
+// FoldConstants collapses pure integer and address calculations and returns
+// the number of rewritten instructions. Block order need not be dominance
+// order. Revisit a user only when one of its inputs has become constant.
 func FoldConstants(function *core.Function) int {
 	if function == nil || len(function.Blocks) == 0 {
 		return 0
 	}
-	constants := make(map[core.ValueID]uint64)
-	foldedZero := foldZeroIdioms(function, constants)
-	for pass := 0; pass < 8; pass++ {
-		folded := 0
-		for blockIndex := range function.Blocks {
-			block := &function.Blocks[blockIndex]
-			for index := range block.Instructions {
-				instruction := &block.Instructions[index]
-				if len(instruction.Results) != 1 || len(instruction.Operands) == 0 {
+	foldedZero := foldZeroIdioms(function, make(map[core.ValueID]uint64))
+	known := make(map[core.ValueID]foldedValue)
+	users := make(map[core.ValueID][]*core.Instruction)
+	var ready []core.ValueID
+	for _, block := range function.Blocks {
+		for i := range block.Instructions {
+			ins := &block.Instructions[i]
+			if len(ins.Results) != 1 || ins.Effects != core.EffectNone || len(ins.Targets) != 0 {
+				continue
+			}
+			res := ins.Results[0]
+			bits := res.Type.Bits
+			if res.ID == 0 || bits == 0 || bits > 64 || (res.Type.Kind != core.TypeInteger && res.Type.Kind != core.TypePointer) {
+				continue
+			}
+			switch ins.Kind {
+			case core.OpConstant:
+				if len(ins.Operands) != 1 {
 					continue
 				}
-				if instruction.Kind == core.OpConstant {
-					if value, ok := constantLiteral(instruction.Operands[0]); ok {
-						constants[instruction.Results[0].ID] = value
-					}
+				op := ins.Operands[0]
+				if op.Kind != core.OperandConstant || len(op.Literal) == 0 || len(op.Literal) > 8 {
 					continue
 				}
-				// A copy of a constant is the constant. The lifters use a copy to
-				// give an address a pointer type, and a chain mixes both forms.
-				if instruction.Kind == core.OpCopy {
-					if value, ok := constants[instruction.Operands[0].Value]; ok {
-						foldToConstant(instruction, value)
-						constants[instruction.Results[0].ID] = value
-						folded++
-					}
+				known[res.ID] = foldedValue{literalUint64(op.Literal) & widthMask(bits), bits}
+				ready = append(ready, res.ID)
+				continue
+			case core.OpCopy:
+				if len(ins.Operands) != 1 || ins.Operands[0].Kind != core.OperandValue {
 					continue
 				}
-				if len(instruction.Operands) != 2 {
+			// Right shifts and division carry signedness into SSA. Leave
+			// both variants to emitOrderedBinary, which retains that type.
+			case core.OpAdd, core.OpSub, core.OpMul, core.OpShl, core.OpAnd, core.OpOr, core.OpXor:
+				if len(ins.Operands) != 2 || ins.Operands[0].Kind != core.OperandValue || ins.Operands[1].Kind != core.OperandValue {
 					continue
 				}
-				left, ok := constants[instruction.Operands[0].Value]
-				if !ok {
-					continue
-				}
-				right, ok := constants[instruction.Operands[1].Value]
-				if !ok {
-					continue
-				}
-				value, ok := foldKind(instruction.Kind, left, right, instruction.Results[0].Type.Bits)
-				if !ok {
-					continue
-				}
-				foldToConstant(instruction, value)
-				constants[instruction.Results[0].ID] = value
-				folded++
+			default:
+				continue
+			}
+			for _, op := range ins.Operands {
+				users[op.Value] = append(users[op.Value], ins)
 			}
 		}
-		if folded == 0 {
-			return foldedZero
+	}
+	folded := 0
+	for i := 0; i < len(ready); i++ {
+		for _, ins := range users[ready[i]] {
+			if ins.Kind == core.OpConstant {
+				continue
+			}
+			n, ok := foldValue(ins, known)
+			if !ok {
+				continue
+			}
+			res := ins.Results[0]
+			n &= widthMask(res.Type.Bits)
+			known[res.ID] = foldedValue{n, res.Type.Bits}
+			ready = append(ready, res.ID)
+			foldToConstant(ins, n)
+			folded++
 		}
 	}
-	return foldedZero
+	return folded + foldedZero
+}
+
+type foldedValue struct {
+	value uint64
+	bits  uint16
+}
+
+func widthMask(bits uint16) uint64 {
+	return (uint64(1) << bits) - 1
+}
+
+func foldValue(ins *core.Instruction, known map[core.ValueID]foldedValue) (uint64, bool) {
+	width := ins.Results[0].Type.Bits
+	x := known[ins.Operands[0].Value]
+	if x.bits != width {
+		return 0, false
+	}
+	if ins.Kind == core.OpCopy {
+		return x.value, true
+	}
+	y := known[ins.Operands[1].Value]
+	if y.bits == 0 {
+		return 0, false
+	}
+	left, right := x.value, y.value
+	if ins.Kind == core.OpShl {
+		if right >= uint64(width) {
+			return 0, false
+		}
+		return left << right, true
+	}
+	if y.bits != width {
+		return 0, false
+	}
+	switch ins.Kind {
+	case core.OpAdd:
+		return left + right, true
+	case core.OpSub:
+		return left - right, true
+	case core.OpMul:
+		return left * right, true
+	case core.OpAnd:
+		return left & right, true
+	case core.OpOr:
+		return left | right, true
+	case core.OpXor:
+		return left ^ right, true
+	}
+	return 0, false
 }
 
 // foldZeroIdioms rewrites hardware zeroing idioms (xor reg, reg; sub reg, reg)
@@ -170,65 +223,16 @@ func foldZeroIdioms(function *core.Function, constants map[core.ValueID]uint64) 
 	return total
 }
 
-// foldToConstant rewrites one instruction as a constant with the same result.
-func foldToConstant(instruction *core.Instruction, value uint64) {
-	result := instruction.Results[0]
-	*instruction = core.Instruction{
-		Kind:     core.OpConstant,
-		Operands: []core.Operand{{Kind: core.OperandConstant, Type: result.Type, Literal: constantBytes(value, result.Type.Bits)}},
-		Results:  []core.Value{result},
-		Effects:  core.EffectNone,
-		Address:  instruction.Address,
-	}
+// Keep the decoded ID, machine bytes, file offset and location. The
+// caller has already proved that this single-result operation is pure.
+func foldToConstant(ins *core.Instruction, value uint64) {
+	typ := ins.Results[0].Type
+	ins.Kind = core.OpConstant
+	ins.Operands = []core.Operand{{Kind: core.OperandConstant, Type: typ, Literal: constantBytes(value, typ.Bits)}}
 }
 
-// foldKind computes one operation on two constants.
-func foldKind(kind core.Opcode, left, right uint64, bits uint16) (uint64, bool) {
-	width := bits
-	if width == 0 || width > 64 {
-		width = 64
-	}
-	switch kind {
-	case core.OpAdd:
-		return left + right, true
-	case core.OpSub:
-		return left - right, true
-	case core.OpMul:
-		return left * right, true
-	case core.OpShl:
-		if right >= uint64(width) {
-			return 0, false
-		}
-		return left << right, true
-	case core.OpAnd:
-		return left & right, true
-	case core.OpOr:
-		return left | right, true
-	case core.OpXor:
-		return left ^ right, true
-	}
-	return 0, false
-}
-
-// constantLiteral reads the value of one constant operand.
-func constantLiteral(operand core.Operand) (uint64, bool) {
-	if operand.Kind != core.OperandConstant {
-		return 0, false
-	}
-	var value uint64
-	for index := len(operand.Literal) - 1; index >= 0; index-- {
-		value = value<<8 | uint64(operand.Literal[index])
-	}
-	return value, true
-}
-
-// literal renders one constant at the given width.
 func constantBytes(value uint64, bits uint16) []byte {
-	size := int(bits / 8)
-	if size == 0 || size > 8 {
-		size = 8
-	}
-	result := make([]byte, size)
+	result := make([]byte, (bits+7)/8)
 	for index := range result {
 		result[index] = byte(value >> (8 * index))
 	}
