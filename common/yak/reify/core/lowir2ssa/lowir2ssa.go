@@ -2196,6 +2196,9 @@ func (c *converter) convertBlock(block *core.Block) error {
 			c.recordVectorMove(*instruction, move)
 		}
 		c.convertInstruction(*instruction)
+		if instruction.Kind == core.OpCall {
+			c.checkCallOutputs(*instruction, block.Instructions[instIdx+1:])
+		}
 		if c.machine != nil && !c.skipInstructionSource {
 			location := core.LocationOf(*instruction)
 			if location.ID == 0 || location.Size == 0 || len(location.Bytes) == 0 {

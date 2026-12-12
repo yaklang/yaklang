@@ -18,6 +18,9 @@ type Origin struct {
 type Diagnostic struct {
 	Code    string `json:"code"`
 	Message string `json:"message"`
+	// Partial marks a missing value or effect in the result. Informational
+	// diagnostics such as a branch leaving a region need not set it.
+	Partial bool `json:"partial,omitempty"`
 }
 
 // Artifact is the result of loading one input. It owns the per-input ByteReader

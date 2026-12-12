@@ -805,6 +805,14 @@ func finishLiftFromParsed(ctx context.Context, artifact *core.Artifact, parsed *
 		}
 	}()
 	result.Diagnostics = append(result.Diagnostics, converted.Diagnostics...)
+	// Keep omissions from earlier stages visible even when the renderer
+	// can print every remaining SSA value.
+	for _, diagnostic := range result.Diagnostics {
+		if diagnostic.Partial {
+			result.Partial = true
+			break
+		}
+	}
 	result.Program = converted.Program
 	result.ProgramName = converted.Program.GetProgramName()
 	if settings.Mode == ModeSource || settings.Mode == ModeAll {

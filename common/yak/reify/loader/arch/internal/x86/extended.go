@@ -317,7 +317,11 @@ func (l *lifter) stringOperation(ins instruction) {
 	hasRep := hasActivePrefix(ins, x86asm.PrefixREP)
 	hasRepN := hasActivePrefix(ins, x86asm.PrefixREPN)
 	if hasRep && (spec.kind == "movs" || spec.kind == "stos") {
-		l.diagnostics.add("x86-rep-unmodeled", fmt.Sprintf("REP %s at 0x%x is opaque: repeated memory writes depend on the runtime count and DF", ins.inst.Op, ins.address))
+		l.diagnostics.report(core.Diagnostic{
+			Code:    "x86-rep-unmodeled",
+			Message: fmt.Sprintf("REP %s at 0x%x is opaque: repeated memory writes depend on the runtime count and DF", ins.inst.Op, ins.address),
+			Partial: true,
+		})
 	}
 
 	emitOpaqueFallback := func(diagReason string) {

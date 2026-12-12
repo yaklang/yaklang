@@ -47,3 +47,15 @@ func TestREPWriteDiagnostic(t *testing.T) {
 		}
 	}
 }
+
+func TestTruncatedREPDiagnosticKeepsPartial(t *testing.T) {
+	d := diagnostics{profile: Profile64()}
+	for i := 0; i < maxDiagnostics; i++ {
+		d.add("note", "earlier instruction")
+	}
+	d.report(core.Diagnostic{Code: "x86-rep-unmodeled", Partial: true})
+	items := d.finish()
+	if last := items[len(items)-1]; last.Code != "diagnostics-truncated" || !last.Partial {
+		t.Fatalf("lost partial marker: %+v", last)
+	}
+}
