@@ -34,6 +34,31 @@ func TestSourceModeAppliesSSAPasses(t *testing.T) {
 		t.Fatalf("build probe: %v\n%s", err, output)
 	}
 
+	// A successful pass is observable too. Use a per-run name because the
+	// registry persists across repeated tests in the same process.
+	calls := 0
+	counter := "test-source-once-" + filepath.Base(filepath.Dir(directory))
+	ssapass.Register(ssapass.Pass{
+		Name: counter,
+		Apply: func(*ssa.Program) error {
+			calls++
+			return nil
+		},
+	})
+	for _, mode := range []reify.Mode{reify.ModeSource, reify.ModeSSAIR, reify.ModeAll} {
+		calls = 0
+		result, err := reify.Lift(context.Background(), binary, reify.WithMode(mode), reify.WithSSAPasses(counter))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := result.Close(); err != nil {
+			t.Fatal(err)
+		}
+		if calls != 1 {
+			t.Errorf("%s applied one selected pass %d times", mode, calls)
+		}
+	}
+
 	const passName = "test-source-pass-order"
 	ssapass.Register(ssapass.Pass{
 		Name:        passName,
