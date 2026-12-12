@@ -883,6 +883,7 @@ func (s *cStructurer) emitBlockBodyStmts(block *ssa.BasicBlock, indent string) (
 		emitEff(effect)
 	}
 	var copiedStore int64
+	var foldedRemainder int64
 	if len(s.e.effects[block.GetId()]) != 0 {
 		s.emitIndentedInst(indent, func() {
 			copiedStore = s.e.emitEffects(block.GetId(), block.Insts)
@@ -911,10 +912,18 @@ func (s *cStructurer) emitBlockBodyStmts(block *ssa.BasicBlock, indent string) (
 			s.emitIndentedInst(indent, func() { s.e.flushHoisted(block) })
 			return inst, terminatedByBranchExit
 		case ssa.Value:
+			if id == foldedRemainder {
+				continue
+			}
 			s.e.lineNotes = s.e.lineNotes[:0]
 			start := s.e.out.Len()
 			s.emitIndentedInst(indent, func() {
-				s.e.emitValue(inst)
+				if s.e.emitValue(inst) && i+1 < len(block.Insts) {
+					if quot, ok := inst.(*ssa.BinOp); ok && quot.Op == ssa.OpDiv && s.e.pairedDeadRemainder(quot, block.Insts[i+1]) {
+						foldedRemainder = block.Insts[i+1]
+						s.e.pendingSource = append(s.e.pendingSource, foldedRemainder)
+					}
+				}
 				if id == copiedStore {
 					copiedStore = 0
 				} else if len(s.e.effects[id]) != 0 {

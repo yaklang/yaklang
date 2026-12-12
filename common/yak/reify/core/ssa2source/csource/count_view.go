@@ -25,6 +25,16 @@ func (e *ssaEmitter) planNumericTemporaries() {
 		case *ssa.BinOp:
 			if item.Op == ssa.OpAdd && integerSum(item, false, false) && e.unsignedArgument(id) {
 				e.integerViews[id] = true
+				// A private addend feeds the same carry-checked arithmetic.
+				// A dead pointer merge must not change its numeric view.
+				for _, arg := range []int64{item.X, item.Y} {
+					if e.inlineIDs[arg] && len(e.live[arg]) == 1 {
+						input, _ := e.fn.GetValueById(arg)
+						if op, ok := ssa.ToBinOp(input); ok && op.Op == ssa.OpAdd && isVoidPointerCType(e.valueType(arg)) {
+							e.integerViews[arg] = true
+						}
+					}
+				}
 			}
 		case *ssa.Phi:
 			if e.planNarrowMerge(item) {

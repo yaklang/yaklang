@@ -97,12 +97,13 @@ type Local struct {
 
 // Function is one recovered function signature.
 type Function struct {
-	Name    string
-	Return  *CType
-	Params  []*Local
-	Locals  []*Local
-	Address uint64
-	Extern  bool
+	Name     string
+	Return   *CType
+	Params   []*Local
+	Locals   []*Local
+	Address  uint64
+	Extern   bool
+	Variadic bool
 }
 
 // Model is the type and symbol information used to render C.
@@ -1236,6 +1237,7 @@ func (m *Model) loadFallback(ir *core.LowIR, p *platform) {
 	for name, params := range p.fallbackExterns() {
 		m.Externs[name] = &Function{Name: name, Extern: true, Params: params}
 	}
+	m.Externs["reallocarray"].Return = p.pointerType()
 }
 
 // fallbackExterns describes the C library calls the examples use when the input

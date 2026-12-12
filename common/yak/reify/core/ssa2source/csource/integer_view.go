@@ -413,6 +413,7 @@ func (e *ssaEmitter) planDeclNameTypes() {
 		}
 		e.declNameTypes[name] = typ
 	}
+	e.descriptorResults()
 }
 
 // callResultInt reports a value whose only definition is a call and whose

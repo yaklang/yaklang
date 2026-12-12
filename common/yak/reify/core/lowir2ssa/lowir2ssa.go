@@ -1040,6 +1040,7 @@ type converter struct {
 	xmmArguments               uint8
 	blockXMMArgs               map[core.BlockID]uint8
 	calledInPath               bool
+	callHadPrior               bool
 	blockCalled                map[core.BlockID]bool
 	win64StackArgs             map[int64]ssa.Value
 	cdeclSPArgs                map[int64]cdeclSPStore
@@ -3075,6 +3076,7 @@ func (c *converter) emitCall(instruction core.Instruction) {
 			c.forwardCallInputs("", c.callbackRegisters(target))
 		}
 	}
+	c.callHadPrior = c.calledInPath
 	c.calledInPath = true
 	args = append(args, c.captureArguments(calleeName, directParams)...)
 	if c.facts.Registers.StackArguments {
@@ -3220,12 +3222,16 @@ func (c *converter) forwardCallInputs(callee string, names []string) {
 	def, known := funcdefs.Lookup(callee)
 	unary := known && !def.Variadic && len(def.Params) == 1 && !def.Params[0].Type.IsVoid()
 	last := len(names) - 1
-	// Scratch registers beyond a fixed prototype say nothing about
-	// which of its arguments the caller passed unchanged.
+	// The final parameter can survive unchanged while the caller saves
+	// an exact copy in a scratch register beyond the fixed prototype.
+	saved := false
 	if known && !def.Variadic {
 		last = min(last, len(def.Params)-1)
+		if last > 0 && last+1 < len(names) && !c.hasArgumentBit(names[last]) {
+			saved = c.savedInput(names, last)
+		}
 	}
-	for last > 0 && !c.hasArgumentBit(names[last]) {
+	for last > 0 && !saved && !c.hasArgumentBit(names[last]) {
 		last--
 	}
 	if !unary && last <= 0 {
@@ -3280,6 +3286,26 @@ func (c *converter) forwardCallInputs(callee string, names []string) {
 	for _, name := range names[:last] {
 		c.arguments |= c.argumentBitFor(name)
 	}
+	if saved {
+		c.arguments |= c.argumentBitFor(names[last])
+		// End the captured prefix before any scratch register.
+		if last+1 < len(names) {
+			c.arguments &^= c.argumentBitFor(names[last+1])
+		}
+	}
+}
+
+func (c *converter) savedInput(names []string, index int) bool {
+	input := c.outgoingRegisterValue(c.current, "reg:"+names[index])
+	if input == nil || index >= len(c.function.Params) || input.GetId() != c.function.Params[index] {
+		return false
+	}
+	for _, scratch := range names[index+1:] {
+		if c.hasArgumentBit(scratch) && c.outgoingRegisterValue(c.current, "reg:"+scratch) == input {
+			return true
+		}
+	}
+	return false
 }
 
 func (c *converter) captureArguments(calleeName string, directPrefix ...bool) []ssa.Value {
@@ -3334,7 +3360,10 @@ func (c *converter) captureArguments(calleeName string, directPrefix ...bool) []
 		}
 	}
 	if !c.facts.Registers.StackArguments && calleeName != "" && !skipUnaryClobber {
-		minArgs := knownCalleeMinArgs(calleeName)
+		minArgs := 0
+		if _, known := funcdefs.Lookup(calleeName); !known {
+			minArgs = knownCalleeMinArgs(calleeName)
+		}
 		if ia := c.internalArity[calleeName]; ia > minArgs {
 			minArgs = ia
 		}
@@ -5773,7 +5802,7 @@ func (c *converter) recordStore(instruction core.Instruction, value ssa.Value) {
 	}
 	width, signed := c.valueWidth(value)
 	if width == 0 {
-		width = instruction.Operands[1].Type.Bits
+		width = c.operandWidth(instruction.Operands[1], 0)
 	}
 	c.machine.Add(c.function, ssamachine.Effect{
 		Block:    c.builder.CurrentBlock,
@@ -7645,6 +7674,7 @@ func (c *converter) emitTailCall(instruction core.Instruction, target ssa.Value)
 			local = max(local, len(def.Params))
 		}
 	}
+	c.callHadPrior = c.calledInPath
 	args := c.captureArguments(target.GetName()) // A tail jump can follow arithmetic in earlier blocks. If the caller
 	// prepares a prefix at the jump, earlier registers already consumed
 	// as intermediate values are not evidence for a longer argument list.
