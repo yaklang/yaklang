@@ -6175,6 +6175,15 @@ func (e *ssaEmitter) expressionBody(value ssa.Value, depth int) string {
 				return fmt.Sprintf("%s((uint%d_t)(%s), (uint%d_t)(%s))", hname, opBits, leftText, opBits, rightText)
 			}
 		case ssa.OpEq, ssa.OpNotEq, ssa.OpLt, ssa.OpLtEq, ssa.OpGt, ssa.OpGtEq:
+			if binop.Op == ssa.OpEq || binop.Op == ssa.OpNotEq {
+				// A null pointer constant or a compatible object pointer
+				// needs no conversion to an integer for equality.
+				a, b := e.exprCType(left), e.exprCType(right)
+				if isNullPointerLiteral(leftText) || isNullPointerLiteral(rightText) ||
+					(a != nil && b != nil && a.Kind == TypePointer && b.Kind == TypePointer && implicitConversion(a, b)) {
+					break
+				}
+			}
 			if leftPtr || rightPtr {
 				if e.isSignedOperand(left) || e.isSignedOperand(right) {
 					if leftPtr {
@@ -6184,12 +6193,8 @@ func (e *ssaEmitter) expressionBody(value ssa.Value, depth int) string {
 						rightText = fmt.Sprintf("((intptr_t)(%s))", rightText)
 					}
 				} else {
-					if leftPtr {
-						leftText = fmt.Sprintf("((uintptr_t)(%s))", leftText)
-					}
-					if rightPtr {
-						rightText = fmt.Sprintf("((uintptr_t)(%s))", rightText)
-					}
+					leftText = e.integerOperandText(left, leftText)
+					rightText = e.integerOperandText(right, rightText)
 				}
 			} else if binop.Op != ssa.OpEq && binop.Op != ssa.OpNotEq && (e.isSignedOperand(left) || e.isSignedOperand(right)) {
 				// Cast operands of a signed ordered comparison to the signed

@@ -550,6 +550,38 @@ func (s *cStructurer) findNaturalLoops() {
 		}
 	}
 	for _, loop := range s.loopList {
+		// An exit may run a final assignment before reaching the same
+		// continuation as a direct break. Keep that private block in the loop
+		// so both paths can break, with their original edge copies intact.
+		for {
+			exits := make(map[int]bool)
+			for _, bi := range loop.blocks {
+				for _, si := range s.succsIdx[bi] {
+					if !loop.body[si] {
+						exits[si] = true
+					}
+				}
+			}
+			changed := false
+			for ti := range exits {
+				if loop.body[ti] || len(s.predsIdx[ti]) != 1 {
+					continue
+				}
+				pi := s.predsIdx[ti][0]
+				if !loop.body[pi] {
+					continue
+				}
+				outs := s.succsIdx[ti]
+				if len(outs) == 1 && exits[outs[0]] && !loop.body[outs[0]] {
+					loop.body[ti] = true
+					loop.blocks = append(loop.blocks, ti)
+					changed = true
+				}
+			}
+			if !changed {
+				break
+			}
+		}
 		sort.Ints(loop.latches)
 		sort.Ints(loop.blocks)
 		for _, bi := range loop.blocks {
@@ -1167,7 +1199,18 @@ func (s *cStructurer) emitLoop(lp *cLoopInfo, stop int64, outerCtx *cLoopScope, 
 	// Check clean top-tested while (cond) loop when header has no side effects,
 	// one branch stays in the loop, the other exits to follow, and neither header
 	// edge has PHI copies.
-	if ifInst, condExpr, clean := s.isCleanHeaderBlock(header); clean && condExpr != "0" && len(lp.blocks) > 1 {
+	innerExitsFollow := false
+	for _, bi := range lp.blocks {
+		if bi == hi {
+			continue
+		}
+		for _, si := range s.succsIdx[bi] {
+			if !lp.body[si] && (lp.followID == 0 || s.rpo[si].GetId() == lp.followID) {
+				innerExitsFollow = true
+			}
+		}
+	}
+	if ifInst, condExpr, clean := s.isCleanHeaderBlock(header); clean && condExpr != "0" && len(lp.blocks) > 1 && !innerExitsFollow {
 		tBlk, _ := s.e.getBlock(ifInst.True)
 		fBlk, _ := s.e.getBlock(ifInst.False)
 		tIn := false
