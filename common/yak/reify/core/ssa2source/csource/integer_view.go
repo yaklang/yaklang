@@ -38,28 +38,17 @@ func (e *ssaEmitter) derefSignature() string {
 
 // viewCount reports how many declarations the votes have changed.
 func (e *ssaEmitter) viewCount() int {
-	return len(e.integerViews) + len(e.pointerViews) + len(e.derefViews) + len(e.paramViews)
+	return len(e.integerViews) + len(e.integerNames) + len(e.pointerViews) + len(e.derefViews) + len(e.paramViews)
 }
 
-// sharedValueNames reports the spellings more than one value writes. A view
-// is a statement about the variable, and a variable written by several values
-// has no single type to vote on; the declaration keeps what the value model
-// says and the readers state their own conversions.
+// sharedValueNames counts live definitions that write the same C variable.
+// A value-numbering alias merely reads the canonical name; it is not a write.
 func (e *ssaEmitter) sharedValueNames() map[string]bool {
-	counts := make(map[string]int, len(e.named)+len(e.aliasIDs))
-	for id, named := range e.named {
-		if !named {
-			continue
+	counts := make(map[string]int, len(e.written))
+	for id, name := range e.written {
+		if len(e.live[id]) != 0 && e.aliasIDs[id] == 0 {
+			counts[name]++
 		}
-		counts[e.valueName(id)]++
-	}
-	for id, canonical := range e.aliasIDs {
-		if canonical == 0 || canonical == id {
-			continue
-		}
-		// An alias writes the canonical variable, so the name has two
-		// writers even though only one of them owns the declaration.
-		counts[e.valueName(canonical)]++
 	}
 	shared := make(map[string]bool, len(counts))
 	for name, count := range counts {
@@ -90,7 +79,7 @@ func (e *ssaEmitter) planIntegerViews(body string) {
 		}
 		count.all++
 		switch {
-		case integerCastBefore(body, loc[0]):
+		case loc[1] < len(body) && body[loc[1]] == ')' && integerCastBefore(body, loc[0]):
 			count.integer++
 		case pointerCastAround(body, loc[0], loc[1]):
 			count.pointer++
@@ -101,10 +90,14 @@ func (e *ssaEmitter) planIntegerViews(body string) {
 	for id := range e.written {
 		name := e.written[id]
 		count := counts[name]
-		if count == nil || count.integer < 2 {
+		if count == nil || count.integer < 2 || count.integer <= count.writes {
+			// Converting many pointer writes costs more than the saved reads.
 			continue
 		}
 		if shared[name] {
+			if _, temporary := parseValueName(name); temporary && count.all == count.integer+count.writes && pointerCType(e.declNameTypes[name]) {
+				e.integerNames[name] = true
+			}
 			continue
 		}
 		if count.integer <= count.all-count.integer-count.writes {
@@ -393,7 +386,9 @@ func (e *ssaEmitter) planDeclNameTypes() {
 			continue
 		}
 		typ := e.valueType(id)
-		if pointee, ok := e.derefPointees[name]; ok {
+		if e.integerNames[name] {
+			typ = integerViewType()
+		} else if pointee, ok := e.derefPointees[name]; ok {
 			typ = &CType{Kind: TypePointer, Bits: 64, Size: 8, Alias: pointee + " *"}
 		}
 		e.declNameTypes[name] = typ
