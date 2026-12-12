@@ -110,6 +110,25 @@ func (e *ssaEmitter) loopRegion(id int64, order []int64, available map[int64]boo
 			return nil, 0
 		}
 	}
+	// An exit may run a final assignment before reaching the same
+	// continuation as a direct break. Keep that private block in the loop
+	// so both paths can break, with their original edge copies intact.
+	exits := make(map[int64]bool)
+	for b := range body {
+		for _, t := range e.successorsInEmission(e.blocks[b]) {
+			if !body[t] {
+				exits[t] = true
+			}
+		}
+	}
+	for t := range exits {
+		if !available[t] || len(e.predecessorsOf(t)) != 1 {
+			continue
+		}
+		if out := e.successorsInEmission(e.blocks[t]); len(out) == 1 && exits[out[0]] {
+			body[t] = true
+		}
+	}
 	seq := []int64{id}
 	var follow int64
 	hits := map[int64]int{}
