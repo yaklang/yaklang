@@ -35,6 +35,17 @@ main()
 	}, ssaapi.WithLanguage(ssaconfig.LUA), ssaapi.WithMemory())
 }
 
+func TestLuaChunkReturnDoesNotTerminateNextFile(t *testing.T) {
+	vf := filesys.NewVirtualFs()
+	vf.AddFile("a.lua", `return {}`)
+	vf.AddFile("b.lua", `factory("module")({enabled = true})
+println(42)`)
+	progs, err := ssaapi.ParseProjectWithFS(vf, ssaapi.WithLanguage(ssaconfig.LUA), ssaapi.WithMemory())
+	require.NoError(t, err)
+	require.Len(t, progs, 1)
+	require.NotEmpty(t, progs[0].Ref("println"))
+}
+
 func TestLuaProjectLocal(t *testing.T) {
 	vf := filesys.NewVirtualFs()
 	vf.AddFile("app.lua", `
