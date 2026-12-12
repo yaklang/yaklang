@@ -10,6 +10,7 @@ func TestSelectAssignments(t *testing.T) {
 		{"v2 = v1;", "v2 = (*((int32_t *)(g())));", "v2 = (f()) ? v1 : (*((int32_t *)(g())));"},
 		{"v2 = 0x8ULL;", "v2 = v1;", "v2 = (f()) ? 0x8ULL : v1;"},
 		{"v3 = (void *)(0x8ULL);", "v3 = v1;", ""},
+		{"v3 = (void *)(0x8ULL);", "v3 = p0;", "v3 = (f()) ? (void *)(0x8ULL) : p0;"},
 		{"v2 = v1;", "v4 = v1;", ""},
 		{"v2 = v1;", "v2 = g();", ""},
 		{"v2 = v1;", "v2 = v1;\n        g();", ""},

@@ -13,7 +13,7 @@ var conditionalAssignment = regexp.MustCompile(
 // One operand must already have the destination type. The other must
 // convert to it in the conditional just as it did in the assignment.
 func (e *ssaEmitter) canSelect(dst *CType, a, b string) bool {
-	if dst == nil || dst.Alias != "" || dst.Kind != TypeUInt || dst.Bits != 64 {
+	if dst == nil || dst.Alias != "" {
 		return false
 	}
 	exact := func(s string) bool {
@@ -27,6 +27,12 @@ func (e *ssaEmitter) canSelect(dst *CType, a, b string) bool {
 		if !exact(a) {
 			return false
 		}
+	}
+	if isVoidPointerCType(dst) {
+		return exact(b) || isNullPointerLiteral(b) || strings.HasPrefix(b, "(*((void * *)(")
+	}
+	if dst.Kind != TypeUInt || dst.Bits != 64 {
+		return false
 	}
 	if exact(b) || integerCType(e.declNameTypes[b]) || constantCastFits(dst, b) {
 		return true
