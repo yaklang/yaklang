@@ -302,25 +302,7 @@ func (b *astbuilder) buildPrimaryExpression(exp *gol.PrimaryExprContext, IslValu
 				args[0].DeleteMember(args[1])
 			}
 			if rv.GetName() == "make" {
-				rightv = b.InterfaceAddFieldBuild(0, func(i int) ssa.Value {
-					return b.EmitConstInst(0)
-				}, func(i int) ssa.Value {
-					return b.EmitConstInst(0)
-				})
-				if len(args) > 0 {
-					rightv.SetType(args[0].GetType())
-					count := int64(-1)
-					var sizeExpr ssa.Value
-					if len(args) > 1 {
-						sizeExpr = args[1]
-						if n, ok := ssa.EvalConstIntValue(args[1]); ok && n >= 0 {
-							count = n
-						}
-					}
-					ssa.MarkAggregateCapacity(rightv, count, sizeExpr)
-					b.trackChannel(rightv, count)
-				}
-				return rightv, nil
+				return b.buildMakeValue(args), nil
 			}
 			if len(args) == 1 && goBuiltin(rv, "close") {
 				b.closeChannel(args[0])
@@ -739,6 +721,36 @@ func (b *astbuilder) buildIndexExpression(arg *gol.IndexContext) ssa.Value {
 		rv, _ = b.buildExpression(exp.(*gol.ExpressionContext), false)
 	}
 	return rv
+}
+
+func (b *astbuilder) buildMakeValue(args []ssa.Value) ssa.Value {
+	// EmitTypeValue and EmitMakeWithoutType can both return typed nils
+	// after a block terminates. Do not dereference either placeholder.
+	if len(args) > 0 && utils.IsNil(args[0]) {
+		return b.EmitUndefined("make")
+	}
+	value := b.InterfaceAddFieldBuild(0, func(i int) ssa.Value {
+		return b.EmitConstInst(0)
+	}, func(i int) ssa.Value {
+		return b.EmitConstInst(0)
+	})
+	if value == nil {
+		return b.EmitUndefined("make")
+	}
+	if len(args) > 0 {
+		value.SetType(args[0].GetType())
+		count := int64(-1)
+		var sizeExpr ssa.Value
+		if len(args) > 1 && !utils.IsNil(args[1]) {
+			sizeExpr = args[1]
+			if n, ok := ssa.EvalConstIntValue(sizeExpr); ok && n >= 0 {
+				count = n
+			}
+		}
+		ssa.MarkAggregateCapacity(value, count, sizeExpr)
+		b.trackChannel(value, count)
+	}
+	return value
 }
 
 func (b *astbuilder) buildArgumentsExpression(arg *gol.ArgumentsContext) []ssa.Value {
