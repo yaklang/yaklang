@@ -52,3 +52,33 @@ func TestMaskedRegisterAddress(t *testing.T) {
 		t.Fatalf("lost the narrowing pointer conversion: %s", got)
 	}
 }
+
+func TestNarrowIntegerPointerConversion(t *testing.T) {
+	ptr := voidPointerCType()
+	for _, n := range []int64{1, 2, 4} {
+		for _, typ := range []*CType{signedType(n), unsignedType(n)} {
+			const want = "(void *)(uintptr_t)(v1)"
+			if got := assignText(ptr, typ, "v1"); got != want {
+				t.Fatalf("assigned %s as %s", CTypeName(typ), got)
+			}
+			if got := castText(ptr, typ, "v1"); got != want {
+				t.Fatalf("converted %s as %s", CTypeName(typ), got)
+			}
+		}
+	}
+	if got := assignText(ptr, unsignedType(8), "v1"); got != "(void *)(v1)" {
+		t.Fatalf("widened an existing address: %s", got)
+	}
+	if got := assignText(ptr, unsignedType(1), "0"); got != "0" {
+		t.Fatalf("widened a null pointer constant: %s", got)
+	}
+
+	const addr = "((uint8_t *)((v1 & 0xffffffffULL)))"
+	const want = "(int32_t)((v1 & 0xffffffffULL))"
+	if got := callArgText(signedType(4), ptr, addr); got != want {
+		t.Fatalf("argument lost the signed conversion: %s", got)
+	}
+	if got := castText(signedType(4), ptr, addr); got != want {
+		t.Fatalf("cast lost the signed conversion: %s", got)
+	}
+}

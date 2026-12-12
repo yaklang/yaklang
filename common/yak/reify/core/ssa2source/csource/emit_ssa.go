@@ -3370,6 +3370,7 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 	e.mergeCopyNames(rangeStart)
 	e.joinConditions(rangeStart)
 	e.flattenElse(rangeStart)
+	e.shareJoin(rangeStart)
 	e.compactGuards(rangeStart)
 	bodyText = e.body.String()
 	e.body.Reset()
@@ -6248,7 +6249,9 @@ func (e *ssaEmitter) expressionBody(value ssa.Value, depth int) string {
 					rightText = fmt.Sprintf("((uintptr_t)(%s))", rightText)
 				} else {
 					leftText = fmt.Sprintf("((uintptr_t)(%s))", leftText)
-					rightText = fmt.Sprintf("((uintptr_t)(%s))", rightText)
+					if _, rightConst := ssa.ToConstInst(right); !(binop.Op == ssa.OpAdd && rightConst) {
+						rightText = fmt.Sprintf("((uintptr_t)(%s))", rightText)
+					}
 				}
 			}
 			// Interpret the sign bit at the operation width. In a 64-bit
@@ -9186,6 +9189,15 @@ func (e *ssaEmitter) analyzeRaw(value ssa.Value, depth int) addressInfo {
 func (e *ssaEmitter) analyzeRawTracked(value ssa.Value, depth int) (result addressInfo, cycleMask uint64, maskOverflow bool, height int, depthHit bool) {
 	if value == nil || (e.ctx != nil && e.ctx.Err() != nil) {
 		return addressInfo{failed: true}, 0, false, 0, false
+	}
+	// A named, truncated address already contains the low bits. Read its
+	// declaration before consulting the cache used to expand its definition.
+	if depth > 0 && e.readsComputedName(value) && e.activeExpr[value.GetId()] == 0 {
+		if cast, ok := value.(*ssa.TypeCast); ok {
+			if inner, ok := cast.GetValueById(cast.Value); ok && inner != nil && e.addressNeedsWidth(inner) {
+				return addressInfo{base: e.valueName(value.GetId()), baseType: e.materializedType(value.GetId())}, 0, false, 0, false
+			}
+		}
 	}
 	if depth > 16 {
 		return addressInfo{failed: true}, 0, false, 0, true

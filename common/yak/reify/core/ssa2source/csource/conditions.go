@@ -14,7 +14,7 @@ func singleArms(lines []string) map[int]int {
 		switch {
 		case strings.HasPrefix(text, "if (") && strings.HasSuffix(text, ") {\n"):
 			open[indent] = i
-		case text == "} else {\n":
+		case strings.HasPrefix(text, "} else "):
 			delete(open, indent)
 		case text == "}\n":
 			if start, ok := open[indent]; ok {
