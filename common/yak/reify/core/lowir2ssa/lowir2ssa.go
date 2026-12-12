@@ -5876,12 +5876,7 @@ func (c *converter) fillLoopCarried(block core.Block) {
 					continue
 				}
 				rawKey := strings.TrimPrefix(key, "mem:")
-				var val ssa.Value
-				if slotVal := c.getMemorySlotVal(rawKey); slotVal != nil {
-					val = slotVal
-				} else {
-					val = c.variableByKey(key)
-				}
+				val := c.loopInput(key)
 				if val == nil {
 					continue
 				}
@@ -6067,6 +6062,19 @@ func (c *converter) variableFor(key string) *ssa.Variable {
 			raw = name
 		}
 		return c.memory[raw]
+	}
+	return nil
+}
+
+// Both the preheader and the latch need the value on their own path.
+// The last assignment in traversal order may come from a sibling exit,
+// which cannot supply an input to the next iteration.
+func (c *converter) loopInput(key string) ssa.Value {
+	if strings.HasPrefix(key, "reg:") {
+		return c.outgoingRegisterValue(c.current, key)
+	}
+	if slot, ok := strings.CutPrefix(key, "mem:"); ok && c.memoryValidAt(slot) {
+		return c.memorySlotValue(slot, c.variableFor(key))
 	}
 	return nil
 }
