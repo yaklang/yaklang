@@ -1,0 +1,108 @@
+package csource
+
+import (
+	"sort"
+	"strings"
+)
+
+// A saved result can go straight to its final destination if both variables
+// are ordinary scalar temporaries. Use the actual declaration spellings:
+// inlining, type selection and phi coalescing have all finished by now.
+func (e *ssaEmitter) copyTemporaries(lines []string) (map[string]string, map[string][]int) {
+	types := make(map[string]string)
+	for _, name := range e.written {
+		t := e.declNameTypes[name]
+		if _, ok := parseValueName(name); ok && copyScalar(t) && !e.isParamName(name) {
+			types[name] = Declare(t, "")
+		}
+	}
+	for _, local := range e.locals {
+		delete(types, local.Name)
+	}
+	// Do not touch names whose address might escape. Treat wrapped expressions,
+	// comments, fields and quoted text conservatively, even outside the interval.
+	uses := make(map[string][]int)
+	start := 0
+	wrapped := false
+	for _, line := range lines {
+		text := strings.TrimSpace(line)
+		continuation := wrapped
+		wrapped = !strings.HasSuffix(text, ";") && !strings.HasSuffix(text, "{") && !strings.HasSuffix(text, "}") && !strings.HasSuffix(text, "*/")
+		ambiguous := continuation || wrapped || strings.ContainsAny(line, "&\"'") || strings.Contains(line, "/*") || strings.Contains(line, "//")
+		for _, loc := range valueNamePattern.FindAllStringIndex(line, -1) {
+			name := line[loc[0]:loc[1]]
+			if types[name] == "" {
+				continue
+			}
+			if ambiguous || strings.HasSuffix(line[:loc[0]], ".") || strings.HasSuffix(line[:loc[0]], "->") {
+				delete(types, name)
+				continue
+			}
+			uses[name] = append(uses[name], start+loc[0])
+		}
+		start += len(line)
+	}
+	return types, uses
+}
+
+func straightStatement(text string) bool {
+	first, _, _ := strings.Cut(text, " ")
+	switch first {
+	case "if", "while", "for", "switch", "goto", "return", "return;", "break;", "continue;":
+		return false
+	}
+	return strings.HasSuffix(text, ";") && !strings.ContainsAny(text[:len(text)-1], ";{}:")
+}
+
+// directPhiWrites retains the definition and the evaluation order. Rewrite
+// intermediate readers only if the entire lifetime is straight-line code and
+// the destination does not appear before the final copy in that interval.
+func (e *ssaEmitter) directPhiWrites(firstRange int) {
+	if len(e.copySites) == 0 {
+		return
+	}
+	body := e.body.String()
+	lines := strings.SplitAfter(body, "\n")
+	types, uses := e.copyTemporaries(lines)
+	var edits []textEdit
+	targets := map[string]bool{}
+	start, segment := 0, 0
+	for _, line := range lines {
+		off := start
+		start += len(line)
+		text := strings.TrimSpace(line)
+		if strings.HasPrefix(text, "/*") && strings.HasSuffix(text, "*/") {
+			continue
+		}
+		if !straightStatement(text) {
+			segment = start
+			continue
+		}
+		dst, src, ok := strings.Cut(text[:len(text)-1], " = ")
+		if !ok || dst == src || types[src] == "" || types[src] != types[dst] || targets[src] {
+			continue
+		}
+		locs := uses[src]
+		if len(locs) < 2 || locs[0] < segment || locs[len(locs)-1] >= start {
+			continue
+		}
+		// First use must be the complete left-hand side, with no self read.
+		left := body[segment:locs[0]]
+		if strings.TrimSpace(left[strings.LastIndexByte(left, '\n')+1:]) != "" || !strings.HasPrefix(body[locs[0]:], src+" = ") || !strings.Contains(body[locs[0]:locs[1]], "\n") {
+			continue
+		}
+		idx := sort.SearchInts(uses[dst], locs[0])
+		if idx == len(uses[dst]) || uses[dst][idx] < off {
+			continue
+		}
+		for _, pos := range locs[:len(locs)-1] {
+			edits = append(edits, textEdit{start: pos, end: pos + len(src), text: dst})
+		}
+		edits = append(edits, textEdit{start: off, end: start})
+		// No later copy may rename a destination or introduce a removed source.
+		targets[dst] = true
+		delete(types, src)
+	}
+	sort.Slice(edits, func(i, j int) bool { return edits[i].start < edits[j].start })
+	e.editBody(firstRange, edits)
+}
