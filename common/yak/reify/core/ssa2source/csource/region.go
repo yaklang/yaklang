@@ -146,6 +146,9 @@ func (e *ssaEmitter) emitStructuredIf(block *ssa.BasicBlock, terminator ssa.Inst
 		e.emitIfElse(block, ifInstruction, conditionValue, join, trueSet, falseSet)
 		return position, true
 	}
+	if e.emitRunningArm(block, ifInstruction, conditionValue, seq, index, inSeq) {
+		return index, true
+	}
 	return 0, false
 }
 
@@ -182,6 +185,77 @@ func (e *ssaEmitter) emitIfElse(block *ssa.BasicBlock, ifInstruction *ssa.If, co
 	e.writeStatement(e.pad() + "} else {")
 	e.emitArm(block, ifInstruction.False, join, falseSet)
 	e.writeStatement(e.pad() + "}")
+}
+
+// emitRunningArm writes the branch whose taken arm leaves and whose other arm
+// runs on in place. The leaving arm becomes the body of a negated if and the
+// running arm follows the braces, so the jump the leaving arm used to carry
+// disappears. The arm owns its blocks: every entry comes from the branch, so
+// hoisting them in front of the running arm cannot reorder anything the other
+// path observes.
+func (e *ssaEmitter) emitRunningArm(block *ssa.BasicBlock, ifInstruction *ssa.If, conditionValue ssa.Value, seq []int64, index int, inSeq map[int64]bool) bool {
+	if index+1 >= len(seq) {
+		return false
+	}
+	if ifInstruction.True != seq[index+1] {
+		return false
+	}
+	region, ok := e.ownedRegion(ifInstruction.False, block.GetId(), ifInstruction.True, inSeq)
+	if !ok || len(region) == 0 {
+		return false
+	}
+	seqCopy := make([]int64, 0, len(region))
+	for _, id := range seq {
+		if region[id] {
+			seqCopy = append(seqCopy, id)
+		}
+	}
+	if len(seqCopy) != len(region) {
+		// A block of the arm lives outside this sequence; the flat form is the
+		// only one that keeps it.
+		return false
+	}
+	header := e.body.Len()
+	e.writeStatement(e.pad() + "if (!(" + e.expression(conditionValue) + ")) {")
+	e.flushLineNotes()
+	e.markSource(header, e.body.Len(), ifInstruction.GetId())
+	e.indent++
+	e.emitSequenceWith(seqCopy, ifInstruction.True, 0, 0)
+	e.indent--
+	e.writeStatement(e.pad() + "}")
+	return true
+}
+
+// ownedRegion collects the blocks one arm owns: those reachable from start
+// whose every entry is the branch or another block of the arm. A block the
+// other arm can also reach is not owned, and the arm keeps its jump.
+func (e *ssaEmitter) ownedRegion(start, branch, other int64, inSeq map[int64]bool) (map[int64]bool, bool) {
+	region := make(map[int64]bool)
+	queue := []int64{start}
+	for len(queue) > 0 {
+		id := queue[len(queue)-1]
+		queue = queue[:len(queue)-1]
+		if id == 0 || id == other || region[id] {
+			continue
+		}
+		block, ok := e.blocks[id]
+		if !ok || block == nil || e.emitted[id] || e.tailReturn[id] || !inSeq[id] {
+			return nil, false
+		}
+		region[id] = true
+		for _, pred := range e.predecessorsOf(id) {
+			if pred != branch && !region[pred] && pred != other {
+				return nil, false
+			}
+		}
+		for _, succ := range e.successorsInEmission(block) {
+			if succ == other || region[succ] {
+				continue
+			}
+			queue = append(queue, succ)
+		}
+	}
+	return region, true
 }
 
 // isLoopHeader reports a block with a back edge that it dominates.
