@@ -9,7 +9,7 @@ func TestMergeGotoArmsJoinsSameTarget(t *testing.T) {
 	body := "    if ((a == 1)) {\n        goto L_x;\n    }\n    if ((a == 2)) {\n        goto L_x;\n    }\n    if ((a == 3)) {\n        goto L_y;\n    }\n"
 	e := &ssaEmitter{}
 	e.body.WriteString(body)
-	e.mergeGotoArms()
+	e.mergeGotoArms(0)
 	text := e.body.String()
 	if !strings.Contains(text, "if ((a == 1) || (a == 2)) {") {
 		t.Fatalf("did not join the same-target branches:\n%s", text)

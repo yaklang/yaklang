@@ -102,14 +102,5 @@ func (e *ssaEmitter) stripDeadPhiCopies(firstRange int) {
 			edits = append(edits, site.textEdit)
 		}
 	}
-	if len(edits) == 0 {
-		return
-	}
-	e.body.Reset()
-	e.body.WriteString(applyTextEdits(body, edits))
-	for i := firstRange; i < len(e.sourceRanges); i++ {
-		r := &e.sourceRanges[i]
-		r.start = remapEdited(r.start, edits)
-		r.end = remapEdited(r.end, edits)
-	}
+	e.editBody(firstRange, edits)
 }
