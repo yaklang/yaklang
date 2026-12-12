@@ -131,7 +131,6 @@ func (e *ssaEmitter) emitBranch(block *ssa.BasicBlock, op *ssa.If, arms [2][]*fl
 		e.writeStatement(e.pad() + "return 0;")
 		return
 	}
-	cond := e.expression(v)
 	var edges [2]blockTransfer
 	var empty [2]bool
 	for j, t := range []int64{op.False, op.True} {
@@ -150,11 +149,9 @@ func (e *ssaEmitter) emitBranch(block *ssa.BasicBlock, op *ssa.If, arms [2][]*fl
 	}
 	start := e.body.Len()
 	if empty[0] && empty[1] {
-		e.writeStatement(e.pad() + "(void)(" + cond + ");")
+		e.writeStatement(e.pad() + "(void)(" + e.expression(v) + ");")
 	} else {
-		if first == 0 {
-			cond = "!(" + cond + ")"
-		}
+		cond := e.branchCondition(v, first == 0)
 		e.writeStatement(e.pad() + "if (" + cond + ") {")
 	}
 	e.flushLineNotes()
