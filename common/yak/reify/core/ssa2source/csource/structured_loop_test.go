@@ -17,7 +17,8 @@ func renderControlFlow(t *testing.T, blocks string) string {
 		t.Fatal(err)
 	}
 	ctx := context.Background()
-	result, err := lowir2ssa.Convert(ctx, ir, lowir2ssa.WithMachineModel())
+	// Preserve the fixture edges, especially shared return blocks.
+	result, err := lowir2ssa.Convert(ctx, ir, lowir2ssa.WithMachineModel(), lowir2ssa.WithLowIRPasses("reverse-postorder"))
 	if err != nil {
 		t.Fatal(err)
 	}
