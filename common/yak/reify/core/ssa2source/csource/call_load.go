@@ -41,6 +41,23 @@ func (e *ssaEmitter) planCallLoads() {
 	}
 }
 
+// A full-width pointer load already reads through the result type.
+// Keep the explicit conversion for a recovered field with a different
+// type, a local slot or a resolved import.
+func (e *ssaEmitter) inlinePointerArgument(id int64, typ *CType) bool {
+	fx := e.loadResults[id]
+	if typ == nil || typ.Kind != TypePointer || typ.Alias != "" || typ.Size != e.p.pointerSize ||
+		fx == nil || int64(fx.Width) != 8*typ.Size {
+		return false
+	}
+	info := e.analyze(fx.Address, 0)
+	if info.failed || info.local != nil || info.isAbsolute {
+		return false
+	}
+	from := e.lvalueType(info, typ)
+	return from != nil && from.Kind == TypePointer && CTypeName(from) == CTypeName(typ)
+}
+
 func (e *ssaEmitter) loadBeforeCall(block *ssa.BasicBlock, anchor, call int64) bool {
 	if block == nil || len(e.effects[anchor]) != 1 {
 		return false

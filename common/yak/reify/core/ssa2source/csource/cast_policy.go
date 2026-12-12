@@ -176,10 +176,8 @@ func explicitCastText(to, from *CType, text string) string {
 				}
 				return "(" + CTypeName(to) + ")(" + inner + ")"
 			}
-			if to.Bits == 32 && strings.HasPrefix(inner, "0x") && strings.HasSuffix(inner, "ULL") {
-				if _, err := strconv.ParseUint(inner[2:len(inner)-3], 16, 32); err == nil {
-					return strings.TrimSuffix(inner, "LL")
-				}
+			if literal, ok := literal32(to, inner); ok {
+				return literal
 			}
 		}
 		if inner, ok := castOperand(text, "(void *)(uintptr_t)"); ok && to.Bits == 64 {
@@ -199,8 +197,28 @@ func explicitCastText(to, from *CType, text string) string {
 	return "(" + CTypeName(to) + ")(" + text + ")"
 }
 
+// Use the literal's own 32-bit type when all its bits and its sign
+// already agree with the conversion. Keep out-of-range casts explicit.
+func literal32(to *CType, text string) (string, bool) {
+	if to == nil || to.Bits != 32 || (to.Kind != TypeInt && to.Kind != TypeUInt) ||
+		!strings.HasPrefix(text, "0x") || !strings.HasSuffix(text, "ULL") {
+		return "", false
+	}
+	n, err := strconv.ParseUint(text[2:len(text)-3], 16, 32)
+	if err != nil || (to.Signed && n > math.MaxInt32) {
+		return "", false
+	}
+	if to.Signed {
+		return strings.TrimSuffix(text, "ULL"), true
+	}
+	return strings.TrimSuffix(text, "LL"), true
+}
+
 // castText wraps text in a cast to typ unless the text already has that type.
 func castText(typ *CType, from *CType, text string) string {
+	if literal, ok := literal32(typ, text); ok {
+		return literal
+	}
 	if redundantCast(typ, from) || constantCastFits(typ, text) {
 		return text
 	}
@@ -295,6 +313,22 @@ func isTemporaryValue(value ssa.Value) bool {
 	return true
 }
 
+// A plain name uses its emitted declaration. The SSA type of an
+// address expression can instead describe the first element of an
+// array, even though the expression takes the address of the array.
+func (e *ssaEmitter) callArgument(to, from *CType, text string) string {
+	return e.callArgumentValue(to, from, text, nil)
+}
+
+func (e *ssaEmitter) callArgumentValue(to, from *CType, text string, value ssa.Value) string {
+	if to != nil && to.Kind == TypePointer && validIdentifier(text) {
+		if decl := e.declNameTypes[text]; decl != nil && decl.Kind == TypePointer && CTypeName(decl) == CTypeName(to) {
+			return text
+		}
+	}
+	return e.callArgText(to, from, text, value)
+}
+
 // callArgText renders one argument. A narrow integer parameter truncates the
 // argument, and the generated C states that truncation instead of relying on
 // the implicit conversion; every other conversion follows assignText.
@@ -306,15 +340,8 @@ func (e *ssaEmitter) callArgText(to, from *CType, text string, value ssa.Value) 
 		if sameCType(to, from) {
 			return text
 		}
-		if to.Bits == 32 && strings.HasPrefix(text, "0x") && strings.HasSuffix(text, "ULL") {
-			if n, err := strconv.ParseUint(text[2:len(text)-3], 16, 32); err == nil {
-				if to.Signed && n <= math.MaxInt32 {
-					return strings.TrimSuffix(text, "ULL")
-				}
-				if !to.Signed {
-					return strings.TrimSuffix(text, "LL")
-				}
-			}
+		if literal, ok := literal32(to, text); ok {
+			return literal
 		}
 		if from == nil || !integerCType(from) || from.Bits >= to.Bits {
 			return explicitCastText(to, from, text)
@@ -595,6 +622,12 @@ func (e *ssaEmitter) callReturnCType(call *ssa.Call) *CType {
 		return description.Return
 	}
 	if headerExterns[name] {
+		// Match the exact void * return in the emitted prototype. Other
+		// pointer-like library results can have a concrete pointee type.
+		switch name {
+		case "malloc", "calloc", "realloc", "memcpy", "memmove", "memset", "memchr":
+			return e.p.pointerType()
+		}
 		// A size_t result has the same width and signedness as the
 		// target's size type. Keep the cast for other header declarations.
 		if def, ok := symbol.Lookup(name); ok && def.Return.Kind == symbol.Size {

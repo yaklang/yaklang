@@ -18,6 +18,9 @@ func (e *ssaEmitter) emitStructuredBody() {
 	e.copySites = nil
 	clear(e.elementUses)
 	clear(e.frameAccesses[:])
+	for _, slot := range e.locals {
+		slot.spill.reads, slot.spill.writes = 0, 0
+	}
 	e.edgeTemps = e.edgeTemps[:0]
 	e.emitRegion(e.layout, region{})
 }
