@@ -596,7 +596,27 @@ func (s *structurer) emitRegionInternal(id int64, indent string, stop map[int64]
 	}
 }
 
+// A branch can take the place of a pure computation only if it is
+// the sole reader. Calls, memory operations and loop-carried values
+// need their own definition before the branch.
+func (s *structurer) inlineCondition(id int64) bool {
+	v, ok := s.function.GetValueById(id)
+	if !ok || v == nil {
+		return false
+	}
+	switch v.(type) {
+	case *ssa.BinOp, *ssa.UnOp:
+		return len(v.GetUsers()) == 1 && (s.rc == nil || (s.rc.phiRefs[id] == 0 && len(s.rc.memOpsBySite[id]) == 0))
+	}
+	return false
+}
+
 func (s *structurer) condExpr(inst ssa.Instruction, id int64) string {
+	if !s.inlineCondition(id) {
+		if v, ok := inst.GetValueById(id); ok && v != nil {
+			return s.valName(v)
+		}
+	}
 	if s.rc != nil {
 		return s.rc.conditionExpr(inst, id)
 	}
@@ -604,6 +624,9 @@ func (s *structurer) condExpr(inst ssa.Instruction, id int64) string {
 }
 
 func (s *structurer) negCond(inst ssa.Instruction, id int64) string {
+	if !s.inlineCondition(id) {
+		return "!(" + s.condExpr(inst, id) + ")"
+	}
 	if s.rc != nil {
 		return s.rc.negatedCond(inst, id)
 	}
@@ -1289,11 +1312,7 @@ func (s *structurer) emitLoopPhis(loop *loopInfo, header *ssa.BasicBlock, indent
 		lhs := assignName(phi)
 		if len(values) == 1 {
 			if !backEdge {
-				name := assignName(values[0])
-				if _, isConst := ssa.ToConstInst(values[0]); isConst || isZeroFoldedValue(values[0]) {
-					// A constant has no assignment line of its own, so it is written here.
-					name = s.valName(values[0])
-				}
+				name := s.valName(values[0])
 				if lhs != name {
 					assigns = append(assigns, phiAssign{lhs: lhs, rhs: name})
 				}
@@ -1387,7 +1406,7 @@ func (s *structurer) renderBlockInstructions(block *ssa.BasicBlock, indent strin
 		case *ssa.Jump, *ssa.If:
 			continue
 		}
-		if skipCondition != 0 && instruction.GetId() == skipCondition {
+		if skipCondition != 0 && instruction.GetId() == skipCondition && s.inlineCondition(skipCondition) {
 			continue
 		}
 		if ret, isRet := instruction.(*ssa.Return); isRet && ret != nil && len(ret.GetValues()) == 0 && lastWasNoreturn {

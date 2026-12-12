@@ -74,6 +74,7 @@ func TestLoadedPointerKeepsItsAddress(t *testing.T) {
 		model:         &Model{},
 		paramNames:    map[int64]string{1: "frame"},
 		valueNames:    map[int64]string{2: "v2"},
+		valueTypes:    map[int64]*CType{2: voidPointerCType()},
 		locals:        []*ssaLocal{{Name: "slot_8", Local: &Local{Type: signedType(8)}}},
 		loadResultIDs: map[int64]bool{2: true},
 		loadResults:   map[int64]*ssamachine.Effect{2: {Address: &frame, Result: &load}},
@@ -83,7 +84,8 @@ func TestLoadedPointerKeepsItsAddress(t *testing.T) {
 		t.Fatalf("dereference must use the materialized load: %s", got)
 	}
 	e.inlineLoads = map[int64]bool{2: true}
-	e.resetAddrCache()
+	// A new pass must recompute the address using the new load plan.
+	e.resetEmissionPass(0)
 	if got := e.lvalue(e.analyze(&load, 0), signedType(8)); !strings.Contains(got, "slot_8") {
 		t.Fatalf("inline load must still read the stack slot: %s", got)
 	}

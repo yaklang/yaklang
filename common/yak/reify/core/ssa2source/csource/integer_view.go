@@ -319,6 +319,8 @@ func (e *ssaEmitter) resetEmissionPass(sourceRanges int) {
 	e.startEmitted = false
 	e.edgeTemps = e.edgeTemps[:0]
 	e.planDeclNameTypes()
+	// Cached addresses include expression text from the old declarations.
+	e.resetAddrCache()
 	if len(e.sourceRanges) > sourceRanges {
 		e.sourceRanges = e.sourceRanges[:sourceRanges]
 	}
