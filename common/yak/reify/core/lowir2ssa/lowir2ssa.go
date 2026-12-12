@@ -935,6 +935,9 @@ type converter struct {
 	// loopCarried lists the memory keys a header carries, in the order the loop
 	// body first touches them.
 	loopCarried map[core.BlockID][]string
+	// A loop phi initially has just its entry value. Only look through
+	// that value for a frame register which the loop never writes.
+	loopFrameWrites map[core.BlockID]map[string]bool
 	// mergePhis holds the join phis of a block keyed by the register key, and
 	// blockOut holds the value a block leaves in each register. mergePhiOrder
 	// keeps the creation order of those phis.
@@ -1341,6 +1344,7 @@ func (c *converter) resetFunctionState() {
 	c.loopPhiDone = resetMap(c.loopPhiDone)
 	c.headerStore = resetMap(c.headerStore)
 	c.loopCarried = resetMap(c.loopCarried)
+	c.loopFrameWrites = resetMap(c.loopFrameWrites)
 	c.mergePhis = resetMap(c.mergePhis)
 	c.mergePhiOrder = resetMap(c.mergePhiOrder)
 	c.blockOut = resetMap(c.blockOut)
@@ -1468,6 +1472,8 @@ func (c *converter) collectLoopCarried(function core.Function) {
 			seen := make(map[string]bool)
 			loaded := make(map[string]bool)
 			stored := make(map[string]bool)
+			written := make(map[string]bool)
+			c.loopFrameWrites[blk.ID] = written
 			for _, memberID := range nl.BodyOrder {
 				if c.ctx != nil && c.ctx.Err() != nil {
 					return
@@ -1478,6 +1484,11 @@ func (c *converter) collectLoopCarried(function core.Function) {
 				}
 				for _, instruction := range member.Instructions {
 					switch instruction.Kind {
+					case core.OpWriteRegister:
+						reg := firstOperand(instruction.Operands)
+						if name := c.registerView(reg.Name, reg.Type.Bits).canonical; c.isFrameRegister(name) {
+							written["reg:"+name] = true
+						}
 					case core.OpLoad:
 						if len(instruction.Operands) > 0 {
 							key := c.valKey(instruction.Operands[0].Value)
@@ -1543,12 +1554,19 @@ func (c *converter) collectLoopCarried(function core.Function) {
 		seen := make(map[string]bool)
 		loaded := make(map[string]bool)
 		stored := make(map[string]bool)
+		written := make(map[string]bool)
+		c.loopFrameWrites[header] = written
 		for index := position; index <= last; index++ {
 			if c.ctx.Err() != nil {
 				return
 			}
 			for _, instruction := range function.Blocks[index].Instructions {
 				switch instruction.Kind {
+				case core.OpWriteRegister:
+					reg := firstOperand(instruction.Operands)
+					if name := c.registerView(reg.Name, reg.Type.Bits).canonical; c.isFrameRegister(name) {
+						written["reg:"+name] = true
+					}
 				case core.OpLoad:
 					if len(instruction.Operands) > 0 {
 						key := c.valKey(instruction.Operands[0].Value)
@@ -3989,6 +4007,36 @@ func (c *converter) conditionFromFlagInfoDepth(cc string, info flagInfo, depth i
 		if subject := c.narrowSelfTest(cc, left, right); subject != nil {
 			return c.zeroCondition(cc, subject)
 		}
+		// A signed test checks the sign bit of the original operand, not
+		// the top bit of the widened register that carries the expression.
+		width := widthOfSSAType(left.GetType())
+		if width == 8 || width == 16 || width == 32 {
+			cond, _ := core.ParseCondition(cc)
+			signCond := cond.Op == core.CompareSign || cond.Op == core.CompareNotSign
+			if sameRegisterInput(left, right) {
+				if !signCond {
+					return c.zeroCondition(cc, left)
+				}
+				subject := c.builder.EmitBinOp(ssa.OpAnd, left, right)
+				if subject != nil {
+					if lt := left.GetType(); lt != nil && widthOfSSAType(lt) > 0 {
+						subject.SetType(lt)
+					}
+					return c.zeroCondition(cc, subject)
+				}
+			}
+			if signCond {
+				subject := c.builder.EmitBinOp(ssa.OpAnd, left, right)
+				if subject != nil {
+					if lt := left.GetType(); lt != nil && widthOfSSAType(lt) > 0 {
+						subject.SetType(lt)
+					}
+					return c.zeroCondition(cc, subject)
+				}
+			}
+			subject := c.typedBinOp(ssa.OpAnd, left, right, integerType(width))
+			return c.zeroCondition(cc, subject)
+		}
 		subject := c.builder.EmitBinOp(ssa.OpAnd, left, right)
 		if subject != nil {
 			if lt := left.GetType(); lt != nil && widthOfSSAType(lt) > 0 {
@@ -5333,6 +5381,15 @@ func (c *converter) frameOffsetValueSeen(value ssa.Value, depth int, seen map[in
 	id := value.GetId()
 	if c.frameParam != nil && id == c.frameParam.GetId() {
 		return 0, true
+	}
+	if phi, ok := ssa.ToPhi(value); ok && len(phi.Edge) == 1 && phi.GetBlock() != nil {
+		header := c.lowirBySSA[phi.GetBlock().GetId()]
+		key := phi.GetName()
+		if writes := c.loopFrameWrites[header]; writes != nil && !writes[key] &&
+			c.loopPhis[header][key] == phi && c.isFrameRegister(strings.TrimPrefix(key, "reg:")) {
+			inner, _ := c.function.GetValueById(phi.Edge[0])
+			return c.frameOffsetValueSeen(inner, depth+1, seen)
+		}
 	}
 	if len(seen) == 0 && c.frameOffMemo != nil {
 		if cached, ok := c.frameOffMemo[id]; ok {

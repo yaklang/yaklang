@@ -6017,24 +6017,29 @@ func (e *ssaEmitter) expressionBody(value ssa.Value, depth int) string {
 			return "0"
 		}
 		target := e.cType(value.GetType())
-		// A load or a promotion can leave a chain of 64-bit integer casts
-		// over one value. Every step keeps the bit pattern, so the chain
-		// renders as one cast from the value at its bottom.
 		base := inner
-		if wideIntegerCType(target) {
-			for {
-				nested, ok := ssa.ToTypeCast(base)
-				if !ok || !wideIntegerCType(e.cType(base.GetType())) {
-					break
-				}
-				next, ok := e.getValue(nested.Value)
-				if !ok || next == nil || e.readsComputedName(base) {
-					break
-				}
-				base = next
+		if target.Kind == TypeInt || target.Kind == TypeUInt {
+			base = e.lowBitsSource(inner, target.Bits)
+		}
+		text := e.expressionAt(base, depth+1)
+		if target.Kind == TypeUInt && target.Bits == 64 {
+			if folded, ok := e.zeroExtendedText(base, text); ok {
+				return folded
 			}
 		}
-		text := e.operandExpression(base, depth+1)
+		if maskFits(base, target) && !e.renderedPointer(base) || integerComparison(base) && integerCType(target) {
+			return text
+		}
+		if !e.inlineIDs[value.GetId()] {
+			// The value is assigned to a declared temporary, so the
+			// declaration performs the conversion; a cast would only repeat
+			// it. An inlined value keeps its cast, because it sits inside a
+			// larger expression where the width decides the arithmetic.
+			declared := e.valueType(value.GetId())
+			if absorbsCast(declared, target, e.exprCType(base)) {
+				return text
+			}
+		}
 		if constant, ok := ssa.ToConstInst(base); ok {
 			if _, isString := constant.GetRawValue().(string); isString && !isPointerSSA(value.GetType()) {
 				// An unsupported operation leaves a symbolic marker. Casting
@@ -6081,6 +6086,13 @@ func (e *ssaEmitter) expressionBody(value ssa.Value, depth int) string {
 				return e.operandExpression(left, depth+1)
 			case ssa.OpXor, ssa.OpSub, ssa.OpAndNot:
 				return "0"
+			}
+		}
+		if binop.Op == ssa.OpAnd {
+			if width := maskWidth(right); width > 0 {
+				left = e.lowBitsSource(left, width)
+			} else if width := maskWidth(left); width > 0 {
+				right = e.lowBitsSource(right, width)
 			}
 		}
 		operator := binaryOperator(binop.Op)
@@ -6323,6 +6335,10 @@ func (e *ssaEmitter) expressionBody(value ssa.Value, depth int) string {
 						}
 						leftText = wrapSigned(left, leftText)
 						rightText = wrapSigned(right, rightText)
+						if binop.Op != ssa.OpEq && binop.Op != ssa.OpNotEq {
+							leftText = signedComparisonOperand(left, leftText)
+							rightText = signedComparisonOperand(right, rightText)
+						}
 					}
 				}
 			} else {
@@ -6462,8 +6478,13 @@ func (e *ssaEmitter) expressionBody(value ssa.Value, depth int) string {
 				}
 			}
 		case ssa.OpAnd, ssa.OpOr, ssa.OpXor:
-			leftText = e.bitwiseText(left, leftText)
-			rightText = e.bitwiseText(right, rightText)
+			// An unsigned word literal already widens the other operand.
+			if !strings.HasSuffix(rightText, "ULL") || !integerCType(e.exprCType(left)) {
+				leftText = e.bitwiseText(left, leftText)
+			}
+			if !strings.HasSuffix(leftText, "ULL") || !integerCType(e.exprCType(right)) {
+				rightText = e.bitwiseText(right, rightText)
+			}
 		case ssa.OpAndNot:
 			leftText = e.bitwiseText(left, leftText)
 			rightText = "(~" + e.uint64Text(right, rightText) + ")"
@@ -6595,15 +6616,15 @@ func (e *ssaEmitter) call(call *ssa.Call) string {
 		}
 		text := e.expression(value)
 		if e.inlineLoads[id] {
-			// A narrow lvalue loses the conversion performed by the
-			// temporary, especially when the callee has no prototype.
+			// A load may use a signed C lvalue for an unsigned machine
+			// read. Preserve the load width before any argument promotion.
 			typ := e.valueType(id)
+			if read := e.cType(value.GetType()); integerCType(typ) && integerCType(read) && read.Bits < typ.Bits {
+				typ = read
+			}
 			args = append(args, castExpr(typ, text))
 			argVals = append(argVals, value)
-			// The expression is already cast to the full register width.
-			// Report a narrower integer source so callArgText does not wrap
-			// a second truncation cast around it.
-			argTypes = append(argTypes, &CType{Kind: TypeUInt, Bits: 1, Size: 1})
+			argTypes = append(argTypes, typ)
 			continue
 		}
 		switch value.(type) {
@@ -8229,13 +8250,12 @@ func (e *ssaEmitter) cType(typ ssa.Type) *CType {
 			return &CType{Kind: TypeFloat, Bits: int64(bits), Size: int64(bits / 8)}
 		}
 		bits := typeBits(name, 64)
-		bytes := int64((bits + 7) / 8)
 		if isUnsignedSpelling(name) {
 			// lowir2ssa spells an unsigned integer iN and a signed one intN.
 			// Keeping the distinction here keeps the rendered C unsigned.
-			return unsignedType(bytes)
+			return unsignedType(int64((bits + 7) / 8))
 		}
-		return signedType(bytes)
+		return signedType(int64((bits + 7) / 8))
 	case ssa.AnyTypeKind, ssa.UndefinedTypeKind, ssa.NullTypeKind:
 		return unsignedType(e.p.pointerSize)
 	}
