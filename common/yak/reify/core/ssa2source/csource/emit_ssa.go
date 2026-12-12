@@ -7228,6 +7228,17 @@ func (e *ssaEmitter) importSlotValue(address uint64) (string, bool) {
 // type of the result. The statement form and the inlined form share it so the
 // two cannot drift apart.
 func (e *ssaEmitter) loadText(info addressInfo, typ *CType, effect *ssamachine.Effect) (string, bool) {
+	declared := e.valueType(effect.Result.GetId())
+	if declared == nil {
+		return "", false
+	}
+	if info.local == nil && pointerCType(declared) && integerCType(typ) &&
+		typ.Bits == e.p.pointerSize*8 && effect.Width == uint16(e.p.pointerSize*8) {
+		// The slot holds a pointer-sized value and the reader wants a pointer,
+		// so the read itself can be a pointer read. The bytes are the same and
+		// the reader already treats them as an address.
+		typ = declared
+	}
 	value := e.lvalue(info, typ)
 	targetType := e.lvalueType(info, typ)
 	from := targetType
@@ -7240,10 +7251,6 @@ func (e *ssaEmitter) loadText(info addressInfo, typ *CType, effect *ssamachine.E
 	if targetType != nil && (targetType.Kind == TypeStruct || targetType.Kind == TypeArray) {
 		value = fmt.Sprintf("(*(%s *)(&(%s)))", CTypeName(typ), value)
 		from = typ
-	}
-	declared := e.valueType(effect.Result.GetId())
-	if declared == nil {
-		return "", false
 	}
 	return assignText(declared, from, value), true
 }
