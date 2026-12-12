@@ -31,7 +31,11 @@ var cFunctions = map[string]Definition{
 	"malloc":  {Name: "malloc", Params: []Param{param("size", sizeType)}, Return: ptrType},
 	"calloc":  {Name: "calloc", Params: []Param{param("count", sizeType), param("size", sizeType)}, Return: ptrType},
 	"realloc": {Name: "realloc", Params: []Param{param("ptr", ptrType), param("size", sizeType)}, Return: ptrType},
-	"free":    {Name: "free", Params: []Param{param("ptr", ptrType)}, Return: voidType},
+	"reallocarray": {
+		Name: "reallocarray", Params: []Param{param("ptr", ptrType), param("count", sizeType), param("size", sizeType)},
+		Return: ptrType,
+	},
+	"free": {Name: "free", Params: []Param{param("ptr", ptrType)}, Return: voidType},
 	"memcpy": {
 		Name: "memcpy", Params: []Param{param("destination", ptrType), param("source", ptrType), param("num", sizeType)},
 		Return: ptrType,

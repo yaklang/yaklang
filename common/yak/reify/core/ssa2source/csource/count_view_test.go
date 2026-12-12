@@ -24,6 +24,19 @@ block b3 @ 0x1009
   0x100c  store v1, v6 [write_memory]
   0x100d  return v8`
 	code := renderControlFlow(t, merged)
+	if !strings.Contains(code, "size_t field_0x0_count;") || !strings.Contains(code, "void *reallocarray(void *, size_t, size_t);") {
+		t.Errorf("expected an allocation count and a typed allocator:\n%s", code)
+	}
+	conflict := strings.Replace(merged, "0x100d  return", "0x100c  store v1, v1 [write_memory]\n  0x100d  return", 1)
+	if code := renderControlFlow(t, conflict); strings.Contains(code, "field_0x0_count") {
+		t.Errorf("pointer write must prevent count inference:\n%s", code)
+	}
+	for _, use := range []string{"call @free, v3 [call]", "store v3, v2 [write_memory]"} {
+		mixed := strings.Replace(merged, "0x1003  write_register", "0x1002  "+use+"\n  0x1003  write_register", 1)
+		if code := renderControlFlow(t, mixed); strings.Contains(code, "field_0x0_count") {
+			t.Errorf("address use must prevent count inference:\n%s", code)
+		}
+	}
 	if !strings.Contains(code, "reallocarray(0, v") || strings.Contains(code, "(void *)((0x80ULL /") {
 		t.Errorf("expected a numeric count on both inputs:\n%s", code)
 	}

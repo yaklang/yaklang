@@ -127,6 +127,7 @@ func RenderSSAWithOptions(ctx context.Context, program *ssa.Program, artifact *c
 	}
 	e.assignCNames()
 	e.planParamViews()
+	e.planCountFields()
 	e.collectCallSignatures()
 	e.collectData()
 	e.initImportNames()
@@ -253,7 +254,10 @@ type ssaEmitter struct {
 	absoluteUses  map[absoluteAccess]int
 	absoluteNames map[absoluteAccess]string // declNameTypes is the C type each variable name is declared with in the
 	// pass being emitted.
-	declNameTypes map[string]*CType
+	declNameTypes    map[string]*CType
+	loopLocals       loopLocals
+	initializedTemps map[string]bool
+	savedInts        map[int64]string
 	// integerViews holds values the body reads only as integers.
 	integerViews map[int64]bool
 	// Shared temporary with exclusively integer readers.
@@ -933,6 +937,7 @@ var stdlibExterns = []struct{ name, decl string }{
 	{"malloc", "void *malloc(size_t);"},
 	{"calloc", "void *calloc(size_t, size_t);"},
 	{"realloc", "void *realloc(void *, size_t);"},
+	{"reallocarray", "void *reallocarray(void *, size_t, size_t);"},
 	{"free", "void free(void *);"},
 	{"abort", "void abort(void) __attribute__((__noreturn__));"},
 	{"exit", "void exit(int) __attribute__((__noreturn__));"},
@@ -987,6 +992,7 @@ func (e *ssaEmitter) header() {
 		used["calloc"], used["free"] = true, true
 	}
 	e.typedExterns = make(map[string]*Function)
+	e.declareDescriptorCalls(used)
 	if used["dcgettext"] && !e.selected["dcgettext"] && e.modelExtern("dcgettext") == nil {
 		text := e.bytePointerType()
 		e.declareExtern("dcgettext", "char *dcgettext(const char *, const char *, int);", text, text, text, signedType(4))
@@ -1645,6 +1651,9 @@ func (e *ssaEmitter) ssaParams(function *ssa.Function) []*Local {
 			}
 		}
 		kept = kept[:trimLen]
+		if len(kept) > 0 && e.noRegisterInputs(function) {
+			return nil
+		}
 	}
 	params := make([]*Local, 0, len(kept))
 	for _, param := range kept {
@@ -1676,6 +1685,42 @@ func (e *ssaEmitter) functionEffectDemand(function *ssa.Function) map[int64]uint
 		}
 	}
 	return demand
+}
+
+// A register-clearing idiom can leave two unused reads of its low half.
+// Drop the register file only if all inputs are untyped and every read
+// ends at a dead cast. Memory effects are not necessarily SSA users.
+func (e *ssaEmitter) noRegisterInputs(fn *ssa.Function) bool {
+	if e.model.HasDWARF || len(e.functions) != 1 || len(fn.GetUsers()) != 0 {
+		return false
+	}
+	ids := make(map[int64]bool)
+	for _, id := range fn.Params {
+		v, ok := fn.GetValueById(id)
+		if !ok || v == nil {
+			return false
+		}
+		if v.GetName() == "frame" || v.GetName() == "entry_rsp" {
+			continue
+		}
+		if t := v.GetType(); t != nil && t.GetTypeKind() != ssa.AnyTypeKind {
+			return false
+		}
+		ids[id] = true
+		for _, user := range v.GetUsers() {
+			cast, ok := user.(*ssa.TypeCast)
+			if !ok || len(cast.GetUsers()) != 0 {
+				return false
+			}
+			ids[cast.GetId()] = true
+		}
+	}
+	for _, fx := range e.machine.Effects[fn] {
+		if fx.Address != nil && ids[fx.Address.GetId()] || fx.Value != nil && ids[fx.Value.GetId()] {
+			return false
+		}
+	}
+	return true
 }
 
 // parameterIsUnused reports whether the parameter is an argument-register
@@ -1876,12 +1921,16 @@ func (e *ssaEmitter) initTypedExterns(used map[string]bool) {
 	if used == nil {
 		used = e.usedExternNames()
 	}
+	e.typedExterns = make(map[string]*Function)
+	e.declaredExterns = make(map[string]bool)
 	if used["dcgettext"] && !e.selected["dcgettext"] && e.modelExtern("dcgettext") == nil {
 		text := e.bytePointerType()
-		e.typedExterns = map[string]*Function{
-			"dcgettext": {Name: "dcgettext", Extern: true, Return: text, Params: []*Local{{Type: text}, {Type: text}, {Type: signedType(4)}}},
-		}
+		e.typedExterns["dcgettext"] = &Function{Name: "dcgettext", Extern: true, Return: text, Params: []*Local{{Type: text}, {Type: text}, {Type: signedType(4)}}}
 	}
+	savedOut := e.out
+	e.out = bytes.Buffer{}
+	e.declareDescriptorCalls(used)
+	e.out = savedOut
 }
 
 func (e *ssaEmitter) modelExtern(name string) *Function {
@@ -3447,6 +3496,12 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 	e.shareLoopCopies(rangeStart)
 	e.compactGuards(rangeStart)
 	e.joinCrossedArms(rangeStart)
+	e.loopLocals = e.recoverCountedLoop(rangeStart)
+	object := e.returnedStruct()
+	if object != "" {
+		e.selectFieldInitializers(rangeStart, object)
+	}
+	e.initializedTemps = e.initializeTemps(rangeStart, object != "")
 	bodyText = e.body.String()
 	e.body.Reset()
 	e.out = savedOut
@@ -3579,6 +3634,17 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 			continue
 		}
 		customName := e.valueNames[id]
+		if customName == "" {
+			customName = ""
+		}
+		if customName != "" && e.initializedTemps[customName] {
+			markDecl(id)
+			continue
+		}
+		if customName == "" && e.initializedTemps["v"+strconv.FormatInt(id, 10)] {
+			markDecl(id)
+			continue
+		}
 		if customName == "frame" || (customName != "" && e.isParamName(customName)) {
 			markDecl(id)
 			continue
@@ -3693,7 +3759,7 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 	if len(e.absoluteNames) != 0 {
 		emittedDecl = true
 	}
-	if emittedDecl {
+	if emittedDecl || len(e.initializedTemps) == 0 {
 		e.out.WriteString("\n")
 	}
 	if !e.skipSourceMap && rangeStart < len(e.sourceRanges) {
@@ -5007,6 +5073,39 @@ const (
 	maxFrameAboveBytes  = int64(64 << 10)  // 64 KiB ceiling for caller stack arguments / shadow space above frame
 )
 
+// Initialize temporaries at the first top-level assignment. A nested
+// assignment never declares a variable needed after that block.
+func (e *ssaEmitter) initializeTemps(firstRange int, constructing bool) map[string]bool {
+	if !constructing && len(e.typedExterns) == 0 {
+		return nil
+	}
+	body := e.body.String()
+	if strings.Contains(body, "goto ") || !constructing && strings.ContainsAny(body, "{}") {
+		return nil
+	}
+	seen := make(map[string]bool)
+	locals := make(map[string]bool)
+	var edits []textEdit
+	pos := 0
+	for _, line := range strings.SplitAfter(body, "\n") {
+		rest, indent := strings.CutPrefix(line, "    ")
+		name, rhs, assign := strings.Cut(rest, " = ")
+		_, temp := parseValueName(name)
+		if indent && assign && temp && !seen[name] && copyScalar(e.declNameTypes[name]) &&
+			!e.isParamName(name) && strings.HasSuffix(rhs, ";\n") && !bodyIdentifiers(rhs)[name] {
+			decl := Declare(e.declNameTypes[name], name)
+			if len(line)+len(decl)-len(name) <= maxSourceLine {
+				edits = append(edits, textEdit{start: pos + 4, end: pos + 4 + len(name), text: decl})
+				locals[name] = true
+			}
+		}
+		addIdentifiers(line, seen)
+		pos += len(line)
+	}
+	e.editBody(firstRange, edits)
+	return locals
+}
+
 // writeTempDeclarations renders temporaries planned by the body pass.
 func (e *ssaEmitter) writeTempDeclarations() {
 	used := bodyIdentifiers(e.body.String())
@@ -5016,6 +5115,12 @@ func (e *ssaEmitter) writeTempDeclarations() {
 	}
 	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
 	declared := make(map[string]bool, len(ids))
+	for name := range e.initializedTemps {
+		declared[name] = true
+	}
+	if e.loopLocals.counter != "" {
+		declared[e.loopLocals.counter] = true // scoped to the for statement
+	}
 	decls := make([]string, 0, len(ids))
 	for _, id := range ids {
 		name := e.written[id]
@@ -5024,7 +5129,11 @@ func (e *ssaEmitter) writeTempDeclarations() {
 		}
 		declared[name] = true
 		typ := e.declaredType(name)
-		decls = append(decls, Declare(typ, name))
+		decl := Declare(typ, name)
+		if name == e.loopLocals.zero {
+			decl += " = 0"
+		}
+		decls = append(decls, decl)
 	}
 	decls = append(decls, e.edgeTemps...)
 	for _, declaration := range declarationLines(decls) {
@@ -5471,6 +5580,7 @@ func (e *ssaEmitter) emitBlockContents(block *ssa.BasicBlock) ssa.Instruction {
 	}
 	copiedStore := e.emitEffects(block.GetId(), block.Insts)
 	var terminator ssa.Instruction
+	var foldedRemainder int64
 	for i, id := range block.Insts {
 		if e.ctx.Err() != nil {
 			return nil
@@ -5495,7 +5605,12 @@ func (e *ssaEmitter) emitBlockContents(block *ssa.BasicBlock) ssa.Instruction {
 		e.lineNotes = e.lineNotes[:0]
 		start := e.body.Len()
 		if value, ok := instruction.(ssa.Value); ok {
-			e.emitValue(value)
+			if id != foldedRemainder && e.emitValue(value) && i+1 < len(block.Insts) {
+				if quot, ok := value.(*ssa.BinOp); ok && quot.Op == ssa.OpDiv && e.pairedDeadRemainder(quot, block.Insts[i+1]) {
+					foldedRemainder = block.Insts[i+1]
+					e.pendingSource = append(e.pendingSource, foldedRemainder)
+				}
+			}
 			if id == copiedStore {
 				copiedStore = 0
 			} else if len(e.effects[id]) != 0 {
@@ -5506,6 +5621,22 @@ func (e *ssaEmitter) emitBlockContents(block *ssa.BasicBlock) ssa.Instruction {
 		e.markSource(start, e.body.Len(), id)
 	}
 	return terminator
+}
+
+// A single machine division produces both results. Once its quotient
+// has been emitted, evaluating an unused remainder repeats the same trap.
+// Without a common machine origin, keep both operations.
+func (e *ssaEmitter) pairedDeadRemainder(quot *ssa.BinOp, next int64) bool {
+	if len(e.live[next]) != 0 {
+		return false
+	}
+	a, b := e.machine.InstructionSource[quot.GetId()], e.machine.InstructionSource[next]
+	if a.ID == 0 || b.ID == 0 || a.Size == 0 || a.Address != b.Address || a.Size != b.Size {
+		return false
+	}
+	v, _ := e.fn.GetValueById(next)
+	rem, ok := ssa.ToBinOp(v)
+	return ok && rem.Op == ssa.OpMod && quot.X == rem.X && quot.Y == rem.Y
 }
 
 // planBlockLayout records the emission order and the blocks a goto targets.
@@ -6861,6 +6992,7 @@ func (e *ssaEmitter) directCallSignature(f *ssa.Function) (params []*Local, know
 	desc := e.modelExtern(name)
 	if desc != nil {
 		params, known = desc.Params, true
+		variadic = variadic || desc.Variadic
 		void = void || (desc.Return != nil && desc.Return.Kind == TypeVoid)
 	}
 	if len(params) == 0 {
@@ -7188,6 +7320,12 @@ func (e *ssaEmitter) call(call *ssa.Call) string {
 			return fmt.Sprintf("((void)(%s), 0)", callText)
 		}
 		return callText
+
+		f, _ := callee.(*ssa.Function)
+		_, _, variadic, _, callName := e.directCallSignature(f)
+		if variadic && isVariadic(debugName(callName)) && (!e.selected[f.GetName()] || e.knownExtern(f.GetName())) && len(args) > 0 {
+			args[0] = fmt.Sprintf("(char *)(%s)", args[0])
+		}
 	}
 	return e.emitExternalCall(rawName, args, argTypes, argVals, call.GetId())
 }
@@ -7218,7 +7356,7 @@ func (e *ssaEmitter) emitExternalCall(rawName string, args []string, argTypes []
 			description = csourceFuncFromDef(def, e.p)
 		}
 	}
-	variadic := isVariadic(base) || isVariadic(name) || (description != nil && funcdefIsVariadic(rawName, base))
+	variadic := isVariadic(base) || isVariadic(name) || (description != nil && (description.Variadic || funcdefIsVariadic(rawName, base)))
 	if description != nil {
 		args = fitArguments(args, description.Params, variadic)
 		for index := range args {
@@ -7231,7 +7369,7 @@ func (e *ssaEmitter) emitExternalCall(rawName string, args []string, argTypes []
 				if index < len(argVals) {
 					val = argVals[index]
 				}
-				args[index] = e.callArgumentValue(description.Params[index].Type, from, args[index], val)
+				args[index] = e.externArgumentValue(name, description.Params[index].Type, from, args[index], val)
 			}
 		}
 	} else if params, ok := e.callParams[rawName]; ok && !headerExterns[name] && !headerExterns[base] {
@@ -7328,8 +7466,10 @@ func funcdefIsVariadic(rawName, base string) bool {
 func (e *ssaEmitter) externArguments(name string, args []string, argTypes []*CType) []string {
 	base := debugName(name)
 	var params []*Local
+	variadic := false
 	if desc := e.modelExtern(name); desc != nil {
 		params = desc.Params
+		variadic = desc.Variadic
 	}
 	if len(params) == 0 {
 		params = e.callParams[name]
@@ -7340,7 +7480,7 @@ func (e *ssaEmitter) externArguments(name string, args []string, argTypes []*CTy
 	if len(params) == 0 || isVariadic(base) {
 		return args
 	}
-	args = fitArguments(args, params, false)
+	args = fitArguments(args, params, variadic)
 	for index := range args {
 		if index >= len(params) {
 			break
@@ -7361,6 +7501,16 @@ func (e *ssaEmitter) externArgument(name string, to, from *CType, text string) s
 func (e *ssaEmitter) externArgumentValue(name string, to, from *CType, text string, value ssa.Value) string {
 	if e.typedExterns[name] != nil && charPointerType(to) && text == "(char *)(0)" {
 		return "0"
+	}
+	// A prototyped int parameter already converts a word of the same width.
+	if e.typedExterns[name] != nil && sameCType(to, signedType(4)) {
+		src := text
+		if inner, ok := castOperand(text, "(int32_t)"); ok {
+			src = inner
+		}
+		if sameCType(e.declNameTypes[src], unsignedType(4)) {
+			return src
+		}
 	}
 	return e.callArgumentValue(to, from, text, value)
 }
@@ -8243,12 +8393,17 @@ func (e *ssaEmitter) effect(effect *ssamachine.Effect) {
 	}
 	if targetType == typ || (targetType != nil && typ != nil && targetType.Kind == typ.Kind &&
 		targetType.Bits == typ.Bits && targetType.Size == typ.Size) {
+		if saved := e.savedInt(effect); saved != "" {
+			value = saved
+		}
 		if text, ok := e.rawPointerStore(info, value, effect.Width); ok {
 			e.writeStatement(e.pad() + text)
 			return
 		}
 	}
-	if targetType != nil && targetType.Kind != TypeVoid {
+	if saved := e.savedInt(effect); saved != "" {
+		value = saved
+	} else if targetType != nil && targetType.Kind != TypeVoid {
 		value = e.assignmentText(effect.Value, targetType)
 	}
 	isImportedStore := false
@@ -8551,7 +8706,7 @@ func (e *ssaEmitter) effectType(effect *ssamachine.Effect) *CType {
 	if effect.Width > 0 {
 		// Effect widths are in bits; the type helpers take a byte size.
 		bytes := int64((effect.Width + 7) / 8)
-		if effect.Signed {
+		if effect.Signed || e.savedInt(effect) != "" {
 			return signedType(bytes)
 		}
 		return unsignedType(bytes)
