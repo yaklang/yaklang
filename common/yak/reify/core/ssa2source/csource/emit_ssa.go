@@ -3334,9 +3334,9 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 	// source ranges keep pointing at the emitted text.
 	e.body.Reset()
 	e.body.WriteString(bodyText)
-	e.mergeGotoArms()
-	e.stripUnusedLabels()
 	e.stripDeadPhiCopies(rangeStart)
+	e.stripUnusedLabels(rangeStart)
+	e.mergeGotoArms(rangeStart)
 	bodyText = e.body.String()
 	e.body.Reset()
 	e.out = savedOut

@@ -11,34 +11,19 @@ var (
 
 // stripUnusedLabels removes the label lines no goto names and keeps the source
 // ranges pointing at the same text.
-func (e *ssaEmitter) stripUnusedLabels() {
+func (e *ssaEmitter) stripUnusedLabels(firstRange int) {
 	body := e.body.String()
 	named := make(map[string]bool)
 	for _, match := range labelTargetPattern.FindAllStringSubmatch(body, -1) {
 		named[match[1]] = true
 	}
-	var removals [][2]int
-	var kept []byte
-	previous := 0
+	var edits []textEdit
 	for _, loc := range labelLinePattern.FindAllStringSubmatchIndex(body, -1) {
-		if named[body[loc[2]:loc[3]]] {
-			continue
+		if !named[body[loc[2]:loc[3]]] {
+			edits = append(edits, textEdit{start: loc[0], end: loc[1]})
 		}
-		kept = append(kept, body[previous:loc[0]]...)
-		removals = append(removals, [2]int{loc[0], loc[1]})
-		previous = loc[1]
 	}
-	if len(removals) == 0 {
-		return
-	}
-	kept = append(kept, body[previous:]...)
-	e.body.Reset()
-	e.body.WriteString(string(kept))
-	for index, item := range e.sourceRanges {
-		item.start = remapRemoved(item.start, removals)
-		item.end = remapRemoved(item.end, removals)
-		e.sourceRanges[index] = item
-	}
+	e.editBody(firstRange, edits)
 }
 
 // remapRemoved maps a byte offset of the old body onto the body with the

@@ -17,7 +17,7 @@ const maxMergedConditionLine = 180
 
 // mergeGotoArms folds each run of same-target one-arm branches into one branch
 // with a ||-joined condition, and keeps the source ranges on the same text.
-func (e *ssaEmitter) mergeGotoArms() {
+func (e *ssaEmitter) mergeGotoArms(firstRange int) {
 	body := e.body.String()
 	type arm struct {
 		start, end int
@@ -81,20 +81,25 @@ func (e *ssaEmitter) mergeGotoArms() {
 			start = stop
 		}
 	}
+	e.editBody(firstRange, edits)
+}
+
+// Body offsets start at zero for every function. Earlier ranges already
+// refer to the translation unit and must not move when this body changes.
+func (e *ssaEmitter) editBody(firstRange int, edits []textEdit) {
 	if len(edits) == 0 {
 		return
 	}
-	text := applyTextEdits(body, edits)
+	body := e.body.String()
 	e.body.Reset()
-	e.body.WriteString(text)
-	for index, item := range e.sourceRanges {
-		item.start = remapEdited(item.start, edits)
-		item.end = remapEdited(item.end, edits)
-		e.sourceRanges[index] = item
+	e.body.WriteString(applyTextEdits(body, edits))
+	for i := firstRange; i < len(e.sourceRanges); i++ {
+		r := &e.sourceRanges[i]
+		r.start = remapEdited(r.start, edits)
+		r.end = remapEdited(r.end, edits)
 	}
 }
 
-// textEdit replaces the bytes in [start, end) with text.
 type textEdit struct {
 	start, end int
 	text       string
