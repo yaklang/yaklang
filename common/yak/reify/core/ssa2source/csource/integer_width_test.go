@@ -81,3 +81,26 @@ func TestDirectPhiCopyWithMask(t *testing.T) {
 		t.Fatalf("the full value must reach the observer before truncation:\n%s", got)
 	}
 }
+
+func TestNestedMasksKeepAllObservedBits(t *testing.T) {
+	for _, tc := range []struct {
+		first, second, want string
+	}{
+		{"0xffffffff", "0xffffffff", "0xffffffff"},
+		{"0xffffffff", "0xff", "0xff"},
+		{"0xff", "0xffffffff", "0xff"},
+		{"0xfe", "0x7f", "0x7e"},
+		{"0x1", "0x2", "0x0"},
+	} {
+		body := renderControlFlow(t, fmt.Sprintf(`block b1 @ 0x1000
+  0x1000  v1:i64 = read_register %%rdi
+  0x1001  v2:i64 = constant %s
+  0x1002  v3:i64 = and v1, v2
+  0x1003  v4:i64 = constant %s
+  0x1004  v5:i64 = and v3, v4
+  0x1005  return v5`, tc.first, tc.second))
+		if strings.Count(body, " & ") != 1 || !strings.Contains(body, " & "+tc.want+"ULL") {
+			t.Fatalf("wrong nested mask %s then %s:\n%s", tc.first, tc.second, body)
+		}
+	}
+}

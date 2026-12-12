@@ -779,7 +779,11 @@ func finishLiftFromParsed(ctx context.Context, artifact *core.Artifact, parsed *
 			lowir2ssa.WithNativeSelect(true),
 		)
 	}
-	converted, err := compileSingleBatch(ctx, artifact, parsed.IR, settings.SSAPasses, convertOptions)
+	inputIR := parsed.IR
+	if settings.Function != "" && len(settings.LowIRPasses) == 0 {
+		inputIR = pruneNoreturnFallthrough(ctx, artifact, inputIR)
+	}
+	converted, err := compileSingleBatch(ctx, artifact, inputIR, settings.SSAPasses, convertOptions)
 	if err != nil {
 		return err
 	}
