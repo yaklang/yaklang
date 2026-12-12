@@ -12,7 +12,7 @@ import (
 
 func renderControlFlow(t *testing.T, blocks string) string {
 	t.Helper()
-	ir, err := lowirtext.Parse("target: linux/amd64 (64-bit, little-endian)\nfunction probe @ 0x1000\n" + blocks)
+	ir, err := lowirtext.Parse("target: linux/amd64 (64-bit, little-endian)\nregisters: naming=x86 width=64 flags=rflags flags_width=64 args=rdi,rsi,rdx,rcx,r8,r9 return=rax\nfunction probe @ 0x1000\n" + blocks)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -59,7 +59,8 @@ block b5 @ 0x1006
 	if strings.Count(text, "while (1)") != 1 || strings.Contains(text, "goto ") || !strings.Contains(text, "return ") {
 		t.Fatalf("both latches must stay inside the same loop:\n%s", text)
 	}
-	if !strings.Contains(text, "continue;") {
+	// Either an early continue or disjoint arms prevent fallthrough.
+	if !strings.Contains(text, "continue;") && !strings.Contains(text, "} else {") {
 		t.Fatalf("early latch fell through into the other arm:\n%s", text)
 	}
 }

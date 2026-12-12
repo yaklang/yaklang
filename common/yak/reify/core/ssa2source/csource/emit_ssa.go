@@ -325,6 +325,7 @@ type ssaEmitter struct {
 	resolving      map[int64]bool
 	blockNext      map[int64]int64
 	blockRefs      map[int64]bool
+	layout         []*flowBlock
 	// order is the block emission order used by the structured driver.
 	order []int64
 	// emitted marks the blocks the structured driver already wrote.
@@ -3189,6 +3190,7 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 	e.resolving = reuseMap(e.resolving, 0)
 	e.blockNext = nil
 	e.blockRefs = nil
+	e.layout = nil
 	e.order = nil
 	e.emitted = nil
 	e.regions = nil
@@ -3282,6 +3284,7 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 	}
 	e.structureFunction(function, rangeStart)
 	bodyText := e.out.String()
+	bodyText = foldDirectJoinReturns(bodyText)
 	// Run the same final branch/label cleanup on the local body buffer so
 	// source ranges keep pointing at the emitted text.
 	e.body.Reset()
@@ -4801,6 +4804,45 @@ func parseValueName(name string) (int64, bool) {
 	return id, true
 }
 
+func stripUint64OuterCast(expr string) string {
+	expr = strings.TrimSpace(expr)
+	for {
+		const pfx = "(uint64_t)("
+		if !strings.HasPrefix(expr, pfx) || !strings.HasSuffix(expr, ")") {
+			return expr
+		}
+		expr = expr[len(pfx) : len(expr)-1]
+	}
+}
+
+var directJoinReturnPattern = regexp.MustCompile(`(?ms)^    if \((.+)\) \{\n        (v[0-9]+) = (.+);\n    \} else \{\n        (v[0-9]+) = (.+);\n    \}\n    return (v[0-9]+);`)
+
+func foldDirectJoinReturns(body string) string {
+	matches := directJoinReturnPattern.FindAllStringSubmatchIndex(body, -1)
+	if len(matches) == 0 {
+		return body
+	}
+	var edits []textEdit
+	for _, m := range matches {
+		name := body[m[4]:m[5]]
+		if body[m[8]:m[9]] != name || body[m[12]:m[13]] != name {
+			continue
+		}
+		if strings.Count(body, name) != 3 {
+			continue
+		}
+		cond := body[m[2]:m[3]]
+		expr1 := stripUint64OuterCast(body[m[6]:m[7]])
+		expr2 := stripUint64OuterCast(body[m[10]:m[11]])
+		replacement := "    if (" + cond + ") {\n        return " + expr1 + ";\n    }\n    return " + expr2 + ";"
+		edits = append(edits, textEdit{start: m[0], end: m[1], text: replacement})
+	}
+	if len(edits) == 0 {
+		return body
+	}
+	return applyTextEdits(body, edits)
+}
+
 func (e *ssaEmitter) frameExtents() (below, above int64) {
 	below = int64(64)
 	above = int64(64) // reserve Win64 shadow/home space and positive stack slots above frame
@@ -5139,6 +5181,7 @@ func (e *ssaEmitter) planBlockLayout() {
 		}
 	}
 	e.planTailReturns()
+	e.layout = e.planRegion(e.planEmissionOrder(), 0)
 }
 
 // successorsInEmission lists successors in the order the branch prints them.
@@ -5205,21 +5248,6 @@ func (e *ssaEmitter) markEdge(from, to int64) {
 // isFallthrough reports that the target is the block emitted right after from.
 func (e *ssaEmitter) isFallthrough(from, to *ssa.BasicBlock) bool {
 	if from == nil || to == nil {
-		return false
-	}
-	if len(e.regions) != 0 {
-		current := e.regions[len(e.regions)-1]
-		if current.exit != 0 && to.GetId() == current.exit {
-			// The arm ends where the brace body ends; the join follows.
-			return true
-		}
-		for index := current.index + 1; index < len(current.seq); index++ {
-			id := current.seq[index]
-			if e.emitted[id] {
-				continue
-			}
-			return id == to.GetId()
-		}
 		return false
 	}
 	return e.blockNext[from.GetId()] == to.GetId()
@@ -5584,6 +5612,10 @@ func (e *ssaEmitter) edge(from, to *ssa.BasicBlock) {
 
 // edgeLines renders one block transfer: the phi copies this path needs, then
 // the jump unless the target is the block emitted next.
+func (e *ssaEmitter) edgeCopies(from, to *ssa.BasicBlock) []string {
+	return e.edgeLines(from, to)
+}
+
 func (e *ssaEmitter) edgeLines(from, to *ssa.BasicBlock) []string {
 	saved := e.out
 	var buf bytes.Buffer
@@ -6031,6 +6063,9 @@ func (e *ssaEmitter) expressionBody(value ssa.Value, depth int) string {
 				}
 				if isConst && uConst != 0 {
 					return fmt.Sprintf("(((uint%d_t)(%s)) %s ((uint%d_t)(%s)))", opBits, leftText, operator, opBits, rightText)
+				}
+				if !isConst && leftText != "" && rightText != "" {
+					return fmt.Sprintf("(%s %s %s)", leftText, operator, rightText)
 				}
 				hname := fmt.Sprintf("__reify_udiv%d", opBits)
 				if binop.Op == ssa.OpMod {

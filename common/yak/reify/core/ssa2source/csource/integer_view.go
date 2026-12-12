@@ -306,9 +306,6 @@ func (e *ssaEmitter) emitBodyWithIntegerViews() {
 // function, not for one pass.
 func (e *ssaEmitter) resetEmissionPass(sourceRanges int) {
 	e.body.Reset()
-	e.emitted = nil
-	e.regions = nil
-	e.runtimeLabels = nil
 	e.written = make(map[int64]string)
 	e.indent = 0
 	e.frameUsed = e.referencesFrame()
