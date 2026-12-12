@@ -5,6 +5,18 @@ import (
 	"testing"
 )
 
+func TestSharedViewCountsOnlyLiveWriters(t *testing.T) {
+	e := &ssaEmitter{
+		written:  map[int64]string{1: "v1", 2: "v1", 3: "v1", 4: "v4", 5: "v4"},
+		live:     map[int64][]liveUse{1: {{}}, 2: {{}}, 4: {{}}, 5: {{}}},
+		aliasIDs: map[int64]int64{2: 1},
+	}
+	got := e.sharedValueNames()
+	if got["v1"] || !got["v4"] {
+		t.Fatalf("dead and aliased definitions are not additional writers: %v", got)
+	}
+}
+
 func TestTempDeclarationUsesBodyPlan(t *testing.T) {
 	e := &ssaEmitter{
 		written:       map[int64]string{3: "v3", 8: "v3", 9: "v9"},

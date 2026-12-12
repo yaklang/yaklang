@@ -251,6 +251,8 @@ type ssaEmitter struct {
 	declNameTypes map[string]*CType
 	// integerViews holds values the body reads only as integers.
 	integerViews map[int64]bool
+	// Shared temporary with exclusively integer readers.
+	integerNames map[string]bool
 	// paramViews holds parameters every reader casts to an integer.
 	paramViews map[int64]bool
 	// pointerViews holds values every reader casts to a pointer.
@@ -3228,6 +3230,7 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 	e.locals = nil
 	e.declNameTypes = nil
 	e.integerViews = make(map[int64]bool)
+	e.integerNames = make(map[string]bool)
 	e.pointerViews = make(map[int64]bool)
 	e.derefPointees = make(map[string]string)
 	e.derefViews = make(map[int64]string)
