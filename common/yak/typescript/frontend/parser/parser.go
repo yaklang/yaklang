@@ -495,9 +495,11 @@ func (p *Parser) parseListIndex(kind ParsingContext, parseElement func(p *Parser
 	saveParsingContexts := p.parsingContexts
 	p.parsingContexts |= 1 << kind
 	list := make([]*ast.Node, 0, 16)
-	for i := 0; !p.isListTerminator(kind); i++ {
+	for !p.isListTerminator(kind) {
 		if p.isListElement(kind, false /*inErrorRecovery*/) {
-			elt := parseElement(p, i)
+			// Await spans index the emitted statements. Error recovery may
+			// consume several tokens without appending a statement.
+			elt := parseElement(p, len(list))
 			if len(p.reparseList) > 0 {
 				list = append(list, p.reparseList...)
 				p.reparseList = nil
