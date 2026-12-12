@@ -1,116 +1,85 @@
 package csource
 
-import "testing"
+import (
+	"context"
+	"strings"
+	"testing"
+)
 
-// A branch that only skips over the block printed next becomes braces: the arm
-// runs under the condition, and the other path falls out where it used to land.
-// The run is only accepted when it owns every block between the branch and the
-// join and nothing in it jumps to the join, because the join's copies follow
-// the braces.
-func TestLeavingArmRunOwnsTheBlocksBetweenBranchAndJoin(t *testing.T) {
-	graph := func(preds, succs map[int64][]int64) (func(int64) []int64, func(int64) []int64) {
-		return func(id int64) []int64 { return preds[id] },
-			func(id int64) []int64 { return succs[id] }
-	}
-	anything := func(int64) bool { return true }
-	cases := []struct {
-		name     string
-		seq      []int64
-		index    int
-		arm      int64
-		join     int64
-		preds    map[int64][]int64
-		succs    map[int64][]int64
-		usable   func(int64) bool
-		bareJoin bool
-		want     []int64
-		position int
-	}{
-		{
-			name: "two blocks leave together",
-			seq:  []int64{1, 2, 3, 4, 5}, index: 0, arm: 2, join: 4,
-			preds: map[int64][]int64{2: {1}, 3: {1, 2}, 4: {1}},
-			succs: map[int64][]int64{2: {3}, 3: {9}},
-			want:  []int64{2, 3}, position: 3,
-		},
-		{
-			name: "single block arm",
-			seq:  []int64{1, 2, 3}, index: 0, arm: 2, join: 3,
-			preds: map[int64][]int64{2: {1}, 3: {1}},
-			succs: map[int64][]int64{2: {7}},
-			want:  []int64{2}, position: 2,
-		},
-		{
-			name: "outside entry keeps the jump",
-			seq:  []int64{1, 2, 3, 4}, index: 0, arm: 2, join: 4,
-			preds: map[int64][]int64{2: {1}, 3: {6}},
-			succs: map[int64][]int64{2: {3}, 3: {9}},
-		},
-		{
-			name: "arm that enters the join would skip its copies",
-			seq:  []int64{1, 2, 3, 4}, index: 0, arm: 2, join: 4,
-			preds: map[int64][]int64{2: {1}, 3: {2}},
-			succs: map[int64][]int64{2: {3}, 3: {4}},
-		},
-		{
-			name: "arm may enter a bare join",
-			seq:  []int64{1, 2, 3, 4}, index: 0, arm: 2, join: 4,
-			preds:    map[int64][]int64{2: {1}, 3: {2}},
-			succs:    map[int64][]int64{2: {3}, 3: {4}},
-			bareJoin: true, want: []int64{2, 3}, position: 3,
-		},
-		{
-			name: "run ends without reaching the join",
-			seq:  []int64{1, 2, 3}, index: 0, arm: 2, join: 4,
-			preds: map[int64][]int64{2: {1}, 3: {2}},
-			succs: map[int64][]int64{2: {3}, 3: {9}},
-		},
-		{
-			name: "arm not printed next",
-			seq:  []int64{1, 3, 2, 4}, index: 0, arm: 2, join: 4,
-			preds: map[int64][]int64{2: {1}},
-			succs: map[int64][]int64{2: {9}},
-		},
-		{
-			name: "block already printed keeps the jump",
-			seq:  []int64{1, 2, 3, 4}, index: 0, arm: 2, join: 4,
-			preds:  map[int64][]int64{2: {1}, 3: {2}},
-			succs:  map[int64][]int64{2: {3}, 3: {9}},
-			usable: func(id int64) bool { return id != 3 },
-		},
-		{
-			name: "empty run keeps the jump",
-			seq:  []int64{1, 2, 3}, index: 0, arm: 2, join: 2,
-			preds: map[int64][]int64{2: {1}},
-			succs: map[int64][]int64{2: {9}},
-		},
-	}
-	for _, test := range cases {
-		usable := test.usable
-		if usable == nil {
-			usable = anything
+// A closed edge affects placement only. An arm must still start at the
+// target selected by that branch, and no block may be lost or duplicated.
+func TestRegionPreservesEntries(t *testing.T) {
+	test := func(edges [][]int64) {
+		t.Helper()
+		e := ssaEmitter{ctx: context.Background()}
+		var order []int64
+		units := make(map[int64]*fragment)
+		for i, out := range edges {
+			id := int64(i + 1)
+			order = append(order, id)
+			units[id] = &fragment{blocks: []*flowBlock{{id: id}}, out: append([]int64(nil), out...)}
 		}
-		preds, succs := graph(test.preds, test.succs)
-		position, run, ok := leavingArmRun(test.seq, test.index, test.seq[test.index], test.arm, test.join, test.bareJoin, preds, succs, usable)
-		if test.want == nil {
-			if ok {
-				t.Fatalf("%s: accepted run %v at %d, want rejection", test.name, run, position)
-			}
-			continue
+		seq := e.reduceRegion(order, units)
+		if len(seq) == 0 || seq[0].id != 1 {
+			t.Fatalf("entry moved for %v", edges)
 		}
-		if !ok {
-			t.Fatalf("%s: rejected, want run %v", test.name, test.want)
-		}
-		if position != test.position {
-			t.Fatalf("%s: join position %d, want %d", test.name, position, test.position)
-		}
-		if len(run) != len(test.want) {
-			t.Fatalf("%s: run %v, want %v", test.name, run, test.want)
-		}
-		for index := range run {
-			if run[index] != test.want[index] {
-				t.Fatalf("%s: run %v, want %v", test.name, run, test.want)
+		seen := map[int64]bool{}
+		var walk func([]*flowBlock)
+		walk = func(blocks []*flowBlock) {
+			for _, b := range blocks {
+				if seen[b.id] {
+					t.Fatalf("block %d repeated for %v", b.id, edges)
+				}
+				seen[b.id] = true
+				for j, arm := range b.arms {
+					if len(arm) == 0 {
+						continue
+					}
+					if out := edges[b.id-1]; len(out) != 2 || arm[0].id != out[j] {
+						t.Fatalf("block %d arm %d starts at %d for %v", b.id, j, arm[0].id, edges)
+					}
+					walk(arm)
+				}
 			}
 		}
+		walk(seq)
+		if len(seen) != len(edges) {
+			t.Fatalf("missing block in %v for %v", seen, edges)
+		}
+	}
+	// A leaving arm, an intervening block, an outside entry, a diamond
+	// with a direct arm, a shared tail, and a cycle with two entries.
+	test([][]int64{{2, 4}, {3}, {0}, {5}, nil})
+	test([][]int64{{2, 4}, {4}, {2}, nil})
+	test([][]int64{{3, 2}, {3}, {4}, nil})
+	test([][]int64{{2, 4}, {3, 4}, {5}, {5}, nil})
+	test([][]int64{{2, 3}, {3, 4}, {2, 4}, nil})
+	// All three-block forks, including self edges and terminal transfers.
+	for bits := 0; bits < 1<<12; bits++ {
+		var edges [][]int64
+		for i := 0; i < 3; i++ {
+			x := bits >> (4 * i)
+			edges = append(edges, []int64{int64(x & 3), int64((x >> 2) & 3)})
+		}
+		test(edges)
+	}
+}
+
+func TestDirectJoinKeepsItsOwnAssignments(t *testing.T) {
+	text := renderControlFlow(t, `block b1 @ 0x1000
+  0x1000  v1:i64 = read_register %rdi
+  0x1001  v2:i64 = constant 0xb
+  0x1002  write_register %rax, v2
+  0x1003  branch v1 -> b3, b2
+block b2 @ 0x1004
+  0x1004  v3:i64 = constant 0x16
+  0x1005  write_register %rax, v3
+  0x1006  jump -> b3
+block b3 @ 0x1007
+  0x1007  v4:i64 = read_register %rax
+  0x1008  return v4
+`)
+	if !strings.Contains(text, "if (p0) {\n        return 0xbULL;\n    }\n    return 0x16ULL;") {
+		t.Fatalf("the two edges must return their own value:\n%s", text)
 	}
 }

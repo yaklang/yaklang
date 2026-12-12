@@ -1164,7 +1164,7 @@ func (s *cStructurer) emitLoop(lp *cLoopInfo, stop int64, outerCtx *cLoopScope, 
 	// Check clean top-tested while (cond) loop when header has no side effects,
 	// one branch stays in the loop, the other exits to follow, and neither header
 	// edge has PHI copies.
-	if ifInst, condExpr, clean := s.isCleanHeaderBlock(header); clean && condExpr != "0" {
+	if ifInst, condExpr, clean := s.isCleanHeaderBlock(header); clean && condExpr != "0" && len(lp.blocks) > 1 {
 		tBlk, _ := s.e.getBlock(ifInst.True)
 		fBlk, _ := s.e.getBlock(ifInst.False)
 		tIn := false
@@ -1232,7 +1232,7 @@ func (s *cStructurer) emitLoop(lp *cLoopInfo, stop int64, outerCtx *cLoopScope, 
 						loopCond = negateConditionExpr(condExpr)
 					}
 					exitBlk, _ := s.e.getBlock(exitID)
-					if loopCond != "0" && !s.hasEdgeCopies(header, exitBlk) && s.canEmitDoWhileBackCopiesSafely(header, lp, condExpr) {
+					if len(lp.blocks) > 1 && loopCond != "0" && !s.hasEdgeCopies(header, exitBlk) && s.canEmitDoWhileBackCopiesSafely(header, lp, condExpr) {
 						copies, bad := s.collectEdgeCopies(header, header)
 						if !bad {
 							s.labelSlots = append(s.labelSlots, labelSlot{

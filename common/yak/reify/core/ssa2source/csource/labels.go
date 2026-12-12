@@ -2,11 +2,8 @@ package csource
 
 import "regexp"
 
-// planBlockLayout marks a label for every edge it expects to print a jump on.
-// A later decision — a fallthrough, a break, a folded return — can leave that
-// mark behind with no jump to it, and a label nothing names is a line that
-// says nothing. The body is final here, so the marks that stayed unclaimed are
-// exactly the labels to drop.
+// Label every block before rendering. A jump to a block that has already
+// been emitted needs its label just as much as a forward jump does.
 var (
 	labelLinePattern   = regexp.MustCompile(`(?m)^[ \t]*(L_[A-Za-z0-9_]+): ;[ \t]*\n`)
 	labelTargetPattern = regexp.MustCompile(`\bgoto (L_[A-Za-z0-9_]+);`)
