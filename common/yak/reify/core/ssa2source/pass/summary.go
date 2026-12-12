@@ -537,7 +537,7 @@ func applyFunctionDefineOn(functions []*ssa.Function) {
 				continue
 			}
 			value, ok := call.GetValueById(argID)
-			if !ok || value == nil {
+			if !ok || value == nil || preserveIntegerCast(value) {
 				continue
 			}
 			if _, isConst := ssa.ToConstInst(value); isConst {

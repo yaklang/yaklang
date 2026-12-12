@@ -345,6 +345,9 @@ func inferValueCachedWithBits(value ssa.Value, valByID map[int64]ssa.Value, loca
 			if setPointerWithBits(typed, ptrBits) {
 				changed = true
 			}
+			if inner, ok := typed.GetValueById(typed.Value); ok && inner != nil && setPointerWithBits(inner, ptrBits) {
+				changed = true
+			}
 		}
 	}
 	return changed
@@ -467,6 +470,81 @@ func canBePointerTypeWithBits(typ ssa.Type, ptrBits int) bool {
 	return true
 }
 
+func narrowIntegerWidth(typ ssa.Type) int {
+	if typ != nil {
+		switch typ.String() {
+		case "i1":
+			return 1
+		case "i8", "int8", "uint8":
+			return 8
+		case "i16", "int16", "uint16":
+			return 16
+		case "i32", "int32", "uint32":
+			return 32
+		}
+	}
+	return 0
+}
+
+// A truncation computes the low bits. Replacing its target type with the
+// parameter or pointer type changes all users, not just the call operand.
+func isIntegerTruncation(value ssa.Value) bool {
+	cast, ok := value.(*ssa.TypeCast)
+	if !ok {
+		return false
+	}
+	width := narrowIntegerWidth(cast.GetType())
+	if width == 0 {
+		return false
+	}
+	inner, ok := cast.GetValueById(cast.Value)
+	if !ok || inner == nil {
+		return true
+	}
+	// A register read may narrow the value immediately after widening it.
+	// This round trip, e.g. i32 -> i64 -> i32, removes no input bits.
+	if wide, ok := inner.(*ssa.TypeCast); ok && wide.GetType() != nil {
+		switch wide.GetType().String() {
+		case "i64", "int64", "uint64", "ptr64":
+			inner, ok = wide.GetValueById(wide.Value)
+			if !ok || inner == nil {
+				return true
+			}
+		}
+	}
+	from := narrowIntegerWidth(inner.GetType())
+	return from == 0 || from > width
+}
+
+// Keep explicit sign extension. For a register merge, also retain the
+// zero-extended copy of its low bits: other incoming values can be addresses
+// without making this offset an address.
+func isRegisterExtension(value ssa.Value) bool {
+	cast, ok := value.(*ssa.TypeCast)
+	if !ok || cast.GetType() == nil {
+		return false
+	}
+	inner, _ := cast.GetValueById(cast.Value)
+	if inner == nil || narrowIntegerWidth(inner.GetType()) == 0 {
+		return false
+	}
+	switch cast.GetType().String() {
+	case "int64":
+		return true
+	case "i64", "uint64":
+		if narrow, ok := inner.(*ssa.TypeCast); ok {
+			src, _ := narrow.GetValueById(narrow.Value)
+			_, merge := src.(*ssa.Phi)
+			return merge && isIntegerTruncation(inner)
+		}
+	}
+	return false
+}
+
+func preserveIntegerCast(value ssa.Value) bool {
+	return isIntegerTruncation(value) || isRegisterExtension(value)
+}
+
 func setPointer(value ssa.Value) bool {
 	return setPointerWithBits(value, 64)
 }
@@ -478,7 +556,13 @@ func setPointerSelfWithBits(value ssa.Value, ptrBits int) bool {
 	if _, isConst := ssa.ToConstInst(value); isConst {
 		return false
 	}
-	if isPointerType(value.GetType()) || !canBePointerTypeWithBits(value.GetType(), ptrBits) {
+	typeAllowed := canBePointerTypeWithBits(value.GetType(), ptrBits)
+	if !typeAllowed && ptrBits >= 64 && !preserveIntegerCast(value) {
+		if cast, ok := value.(*ssa.TypeCast); ok && cast != nil && narrowIntegerWidth(value.GetType()) == 32 {
+			typeAllowed = true
+		}
+	}
+	if isPointerType(value.GetType()) || !typeAllowed || preserveIntegerCast(value) {
 		return false
 	}
 	// Do not overwrite a narrow integer zero/sign extension (e.g. movzx r8d, r8b)
