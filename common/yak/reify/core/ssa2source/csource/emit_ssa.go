@@ -3369,6 +3369,7 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 	e.selectAssignments(rangeStart)
 	e.mergeCopyNames(rangeStart)
 	e.joinConditions(rangeStart)
+	e.flattenElse(rangeStart)
 	e.compactGuards(rangeStart)
 	bodyText = e.body.String()
 	e.body.Reset()
@@ -6196,6 +6197,15 @@ func (e *ssaEmitter) expressionBody(value ssa.Value, depth int) string {
 		if e.isVec128Value(right) {
 			rightText = vecBinopExtract(rightText, left)
 		}
+		if width := e.wrapWidth(binop); width != 0 {
+			// Widen before multiplication and left shift to avoid signed
+			// overflow when C promotes two small unsigned integers to int.
+			if binop.Op == ssa.OpShl || !strings.HasSuffix(rightText, "ULL") || e.renderedPointer(left) {
+				leftText = e.uint64Text(left, leftText)
+			}
+			rightText = e.integerOperandText(right, rightText)
+			return fmt.Sprintf("((%s %s %s) & 0x%xULL)", leftText, operator, rightText, uint64(1)<<width-1)
+		}
 		// The two operands can be different SSA ids with the same spelling
 		// after casts, as in (v ^ (uint64_t)v). Fold the text as well.
 		if leftText == rightText {
@@ -6563,7 +6573,7 @@ func (e *ssaEmitter) expressionBody(value ssa.Value, depth int) string {
 			leftText = e.bitwiseText(left, leftText)
 			rightText = "(~" + e.uint64Text(right, rightText) + ")"
 		default:
-			// Multiply, divide and modulo work on the integer
+			// Multiplication works on the integer
 			// that holds the value. A pointer operand has to state that 64-bit
 			// integer; the other operands keep the width C promotes them to.
 			leftText = e.integerOperandText(left, leftText)
