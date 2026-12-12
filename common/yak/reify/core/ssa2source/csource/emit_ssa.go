@@ -3168,7 +3168,6 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 	e.body.Reset()
 	e.phiEdgeNames = make(map[int64]int64)
 	e.bareCalls = make(map[int64]bool)
-	e.inlineLoads = make(map[int64]bool)
 	e.collectedIDs = e.collectedIDs[:0]
 	e.initDenseCaches()
 	e.declared = reuseMap(e.declared, 0)
