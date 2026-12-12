@@ -257,7 +257,7 @@ func (e *ssaEmitter) definitionText(value ssa.Value, destination *CType) string 
 // DWARF type that is narrower or wider than the SSA value type.
 func (e *ssaEmitter) exprCType(value ssa.Value) *CType {
 	if e.readsComputedName(value) {
-		return e.valueType(value.GetId())
+		return e.materializedType(value.GetId())
 	}
 	return e.definitionCType(value)
 }
@@ -268,7 +268,7 @@ func (e *ssaEmitter) definitionCType(value ssa.Value) *CType {
 	}
 	if canonical, ok := e.aliasIDs[value.GetId()]; ok && canonical != 0 && canonical != value.GetId() {
 		// The text is the alias name, so the type is the one that name has.
-		return e.valueType(canonical)
+		return e.materializedType(canonical)
 	}
 	switch typed := value.(type) {
 	case *ssa.Call:
@@ -278,8 +278,9 @@ func (e *ssaEmitter) definitionCType(value ssa.Value) *CType {
 			if typ := e.callReturnCType(typed); typ != nil {
 				return typ
 			}
+			return e.valueType(typed.GetId())
 		}
-		return e.valueType(typed.GetId())
+		return e.materializedType(typed.GetId())
 	case *ssa.TypeCast:
 		return e.cType(typed.GetType())
 	case *ssa.BinOp:
@@ -294,7 +295,7 @@ func (e *ssaEmitter) definitionCType(value ssa.Value) *CType {
 	case *ssa.ConstInst:
 		return e.constCType(typed)
 	}
-	return e.valueType(value.GetId())
+	return e.materializedType(value.GetId())
 }
 
 // Two addresses must be added as integers. The same applies when a sum
