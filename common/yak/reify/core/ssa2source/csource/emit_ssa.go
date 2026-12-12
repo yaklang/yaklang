@@ -4620,11 +4620,7 @@ func (e *ssaEmitter) assignmentName(id int64) string {
 }
 
 func (e *ssaEmitter) tailReturnText(block *ssa.BasicBlock) (string, bool) {
-	instruction, ok := e.fn.GetInstructionById(block.Insts[0])
-	if !ok || instruction == nil {
-		return "", false
-	}
-	ret, ok := instruction.(*ssa.Return)
+	ret, ok := e.returnOnlyBlock(block)
 	if !ok {
 		return "", false
 	}
@@ -5065,18 +5061,12 @@ func (e *ssaEmitter) planTailReturns() {
 			continue
 		}
 		block, ok := e.fn.GetBasicBlockByID(blockID)
-		if !ok || block == nil || len(block.Insts) != 1 {
+		if !ok || block == nil {
 			continue
 		}
-		instruction, ok := e.fn.GetInstructionById(block.Insts[0])
-		if !ok || instruction == nil {
-			continue
+		if ret, ok := e.returnOnlyBlock(block); ok && len(ret.Results) <= 1 {
+			e.tailReturn[blockID] = true
 		}
-		ret, ok := instruction.(*ssa.Return)
-		if !ok || len(ret.Results) > 1 {
-			continue
-		}
-		e.tailReturn[blockID] = true
 	}
 }
 
@@ -10957,3 +10947,35 @@ func (e *ssaEmitter) bytePointerBase(base string, baseType *CType) string {
 	}
 	return "((uint8_t *)(" + base + "))"
 }
+
+
+// returnOnlyBlock reports a block whose only effect is its return. A return
+// can be preceded by the widening casts and literal loads LowIR inserts for
+// the ABI; they need no statement when the return folds into its predecessor.
+func (e *ssaEmitter) returnOnlyBlock(block *ssa.BasicBlock) (*ssa.Return, bool) {
+	if block == nil || len(block.Insts) == 0 {
+		return nil, false
+	}
+	last := len(block.Insts) - 1
+	for i, id := range block.Insts {
+		if e.writesMemory(id) || e.loadResultIDs[id] {
+			return nil, false
+		}
+		instruction, ok := e.fn.GetInstructionById(id)
+		if !ok || instruction == nil {
+			return nil, false
+		}
+		if i == last {
+			ret, ok := instruction.(*ssa.Return)
+			return ret, ok
+		}
+		switch instruction.(type) {
+		case *ssa.TypeCast, *ssa.ConstInst:
+			// A cast or literal leaves only its value, which the return reads.
+		default:
+			return nil, false
+		}
+	}
+	return nil, false
+}
+
