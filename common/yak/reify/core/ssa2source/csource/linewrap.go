@@ -92,6 +92,15 @@ func (e *ssaEmitter) writeStatement(text string) {
 	if isSelfAssignment(text) {
 		return
 	}
+	if e.fn == nil && len(e.phiValues) > 0 {
+		start := e.body.Len()
+		for _, line := range wrapStatement(text) {
+			e.body.WriteString(line)
+			e.body.WriteByte('\n')
+		}
+		e.notePhiCopy(start, text)
+		return
+	}
 	for _, line := range wrapStatement(text) {
 		e.out.WriteString(line)
 		e.out.WriteByte('\n')

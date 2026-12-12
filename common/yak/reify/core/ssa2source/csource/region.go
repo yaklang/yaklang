@@ -26,6 +26,7 @@ type region struct {
 // emitStructuredBody renders every block of the function, nesting the regions
 // it can and leaving the rest as jumps.
 func (e *ssaEmitter) emitStructuredBody() {
+	e.copySites = nil
 	e.emitted = make(map[int64]bool, len(e.fn.Blocks))
 	e.regions = nil
 	e.emitSequence(append([]int64(nil), e.order...), 0)

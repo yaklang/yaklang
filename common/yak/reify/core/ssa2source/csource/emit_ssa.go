@@ -350,8 +350,9 @@ type ssaEmitter struct {
 	valueTypes    map[int64]*CType
 	// Collect assignment targets while emitting the body once. SSA use lists
 	// do not include writes performed by an edge transfer or a memory effect.
-	written map[int64]string
-	body    strings.Builder
+	written   map[int64]string
+	body      strings.Builder
+	copySites []phiCopySite
 	// phiEdgeNames maps an incoming value to the phi whose variable it now
 	// writes; the value keeps its statement and loses its own name.
 	phiEdgeNames map[int64]int64
@@ -3287,6 +3288,7 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 	e.body.WriteString(bodyText)
 	e.mergeGotoArms()
 	e.stripUnusedLabels()
+	e.stripDeadPhiCopies(rangeStart)
 	bodyText = e.body.String()
 	e.body.Reset()
 	e.out = savedOut
@@ -8949,7 +8951,7 @@ func (e *ssaEmitter) analyzeRawCompute(value ssa.Value, id int64, depth int) (re
 				hasFirst = true
 				continue
 			}
-			if info.base != first.base || info.raw != first.raw || info.disp != first.disp || info.index != first.index || info.isAbsolute != first.isAbsolute || info.absolute != first.absolute {
+			if info.base != first.base || info.raw != first.raw || info.disp != first.disp || info.index != first.index || info.stride != first.stride || info.isAbsolute != first.isAbsolute || info.absolute != first.absolute {
 				cycleMask = e.popPhiFrame(id, myIdx, cycleMask)
 				return e.phiFallbackInfo(value), cycleMask, maskOverflow, height, depthHit
 			}
@@ -11103,7 +11105,6 @@ func (e *ssaEmitter) returnOnlyBlock(block *ssa.BasicBlock) (*ssa.Return, bool) 
 	return nil, false
 }
 
-
 // sameAddress compares the address expressions before propagating one across
 // a phi. Load results live in raw, so equal offsets alone would turn a linked
 // list traversal into repeated reads of the first node.
@@ -11112,4 +11113,3 @@ func (a addressInfo) sameAddress(b addressInfo) bool {
 		a.index == b.index && a.stride == b.stride &&
 		a.isAbsolute == b.isAbsolute && a.absolute == b.absolute
 }
-
