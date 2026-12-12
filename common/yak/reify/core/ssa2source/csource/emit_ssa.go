@@ -310,6 +310,16 @@ type ssaEmitter struct {
 	resolving      map[int64]bool
 	blockNext      map[int64]int64
 	blockRefs      map[int64]bool
+	// emitted marks the blocks the structured driver already wrote.
+	emitted map[int64]bool
+	// regions is the brace stack of the structured driver.
+	regions []*region
+	// runtimeLabels marks a block a goto written during emission names.
+	runtimeLabels map[int64]bool
+	// preds caches the predecessor lists the structured driver reads.
+	preds map[int64][]int64
+	// indent is the brace depth the next statement is written at.
+	indent int
 	// tailReturn marks a block the renderer folds into the jumps that reach
 	// it: the block holds nothing but a return.
 	tailReturn    map[int64]bool
@@ -3157,6 +3167,11 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 	e.resolving = reuseMap(e.resolving, 0)
 	e.blockNext = nil
 	e.blockRefs = nil
+	e.emitted = nil
+	e.regions = nil
+	e.runtimeLabels = nil
+	e.preds = nil
+	e.indent = 0
 	e.tailReturn = nil
 	e.referencedIDs = nil
 	e.frameUsed = false
@@ -4914,6 +4929,53 @@ func (e *ssaEmitter) block(block *ssa.BasicBlock) {
 	}
 }
 
+func (e *ssaEmitter) pad() string {
+	if e.indent <= 0 {
+		return "    "
+	}
+	return strings.Repeat("    ", e.indent+1)
+}
+
+func (e *ssaEmitter) emitBlockContents(block *ssa.BasicBlock) ssa.Instruction {
+	if e.tailReturn[block.GetId()] {
+		return nil
+	}
+	e.curBlock = block.GetId()
+	if e.blockRefs[block.GetId()] || e.runtimeLabels[block.GetId()] {
+		e.writeStatement(fmt.Sprintf("L_%s: ;", sanitize(block.GetName())))
+	}
+	if !e.startEmitted {
+		for _, effect := range e.startEffect {
+			e.effect(effect)
+		}
+		e.startEmitted = true
+	}
+	var terminator ssa.Instruction
+	for _, id := range block.Insts {
+		if e.ctx.Err() != nil {
+			return nil
+		}
+		instruction, ok := e.fn.GetInstructionById(id)
+		if !ok || instruction == nil {
+			continue
+		}
+		if isTerminator(instruction) {
+			terminator = instruction
+			e.flushHoisted(block)
+			continue
+		}
+		e.lineNotes = e.lineNotes[:0]
+		start := e.body.Len()
+		if value, ok := instruction.(ssa.Value); ok {
+			e.emitValue(value)
+			e.emitEffects(id)
+		}
+		e.flushLineNotes()
+		e.markSource(start, e.body.Len(), id)
+	}
+	return terminator
+}
+
 // planBlockLayout records the emission order and the blocks a goto targets.
 // A jump to the block emitted next is a fallthrough and needs no goto; a block
 // no goto names needs no label.
@@ -5032,7 +5094,34 @@ func (e *ssaEmitter) isFallthrough(from, to *ssa.BasicBlock) bool {
 	if from == nil || to == nil {
 		return false
 	}
+	if len(e.regions) != 0 {
+		current := e.regions[len(e.regions)-1]
+		if current.exit != 0 && to.GetId() == current.exit {
+			// The arm ends where the brace body ends; the join follows.
+			return true
+		}
+		for index := current.index + 1; index < len(current.seq); index++ {
+			id := current.seq[index]
+			if e.emitted[id] {
+				continue
+			}
+			return id == to.GetId()
+		}
+		return false
+	}
 	return e.blockNext[from.GetId()] == to.GetId()
+}
+
+func (e *ssaEmitter) edgeLinesFor(from, to int64) []string {
+	fromBlock, ok := e.fn.GetBasicBlockByID(from)
+	if !ok || fromBlock == nil {
+		return nil
+	}
+	toBlock, ok := e.fn.GetBasicBlockByID(to)
+	if !ok || toBlock == nil {
+		return nil
+	}
+	return e.edgeLines(fromBlock, toBlock)
 }
 
 // isTerminator reports an instruction that ends its block.
