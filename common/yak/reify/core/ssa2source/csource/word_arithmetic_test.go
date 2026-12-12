@@ -95,3 +95,22 @@ func TestNarrowArithmeticWrapsBeforeExtension(t *testing.T) {
 	}
 	checkWordCases(t, cases)
 }
+
+func TestWidenBeforeShift(t *testing.T) {
+	checkWordCases(t, []wordCase{
+		{"flag_shift", `block b1 @ 0x1000
+  0x1000  v1:i64 = read_register %rdi
+  0x1001  v2:i64 = constant 0x7
+  0x1002  v3:i1 = eq v1, v2
+  0x1003  v4:i64 = zext v3
+  0x1004  v5:i64 = constant 0x28
+  0x1005  v6:i64 = shl v4, v5
+  0x1006  return v6`, 7, 1 << 40},
+		{"word_shift", `block b1 @ 0x1000
+  0x1000  v1:i32 = read_register %edi
+  0x1001  v2:i64 = zext v1
+  0x1002  v3:i64 = constant 0x28
+  0x1003  v4:i64 = shl v2, v3
+  0x1004  return v4`, 0xab, 0xab << 40},
+	})
+}
