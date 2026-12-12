@@ -109,6 +109,15 @@ function greet( {
 	}
 }
 
+func TestTopLevelAwaitAfterSkippedTokens(t *testing.T) {
+	sf := ParseSourceFile("mod.ts", "", "export {}; ) ) await(value); after();", core.ScriptTargetESNext, scanner.JSDocParsingModeParseNone)
+	assert.NotEmpty(t, sf.Diagnostics())
+	if assert.Len(t, sf.Statements.Nodes, 3) {
+		assert.Equal(t, ast.KindAwaitExpression, sf.Statements.Nodes[1].AsExpressionStatement().Expression.Kind)
+		assert.Equal(t, ast.KindCallExpression, sf.Statements.Nodes[2].AsExpressionStatement().Expression.Kind)
+	}
+}
+
 func TestParseMalformed_DoubleComma(t *testing.T) {
 	bad := `
 const person = { name: "Alice", age: 25,, city: "Paris" };
