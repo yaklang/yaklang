@@ -1532,7 +1532,7 @@ func (s *cStructurer) emitIfStructured(block *ssa.BasicBlock, instruction *ssa.I
 	}
 
 	// 2. Fold short-circuit && / || chains cleanly when RHS block is single-pred & pure.
-	condText := s.e.expression(condition)
+	condText := s.e.branchCondition(condition, false)
 	curBlock := block
 	curIf := instruction
 	for steps := 0; !s.megaCFG && steps < 8; steps++ {
@@ -1597,6 +1597,14 @@ func (s *cStructurer) emitIfStructured(block *ssa.BasicBlock, instruction *ssa.I
 	// Guarded early return / loop break / loop continue on one side -> flatten continuation without else!
 	tIsExit := s.isLoopEarlyExitTarget(trueBlock, loopCtx)
 	fIsExit := s.isLoopEarlyExitTarget(falseBlock, loopCtx)
+	if loopCtx == nil {
+		if !fIsExit && s.blockJumpsTo(trueBlock, falseBlock) && s.isDirectExitTarget(falseBlock) {
+			fIsExit = true
+		}
+		if !tIsExit && s.blockJumpsTo(falseBlock, trueBlock) && s.isDirectExitTarget(trueBlock) {
+			tIsExit = true
+		}
+	}
 	if tIsExit && fIsExit && loopCtx != nil {
 		if trueBlock != nil && trueBlock.GetId() == loopCtx.headerID {
 			fmt.Fprintf(&s.e.out, "    %sif (%s) {\n", indent, condText)
@@ -1613,15 +1621,23 @@ func (s *cStructurer) emitIfStructured(block *ssa.BasicBlock, instruction *ssa.I
 			return nil, term
 		}
 	}
-	if tIsExit != fIsExit && loopCtx != nil {
+	if tIsExit != fIsExit {
 		if tIsExit {
-			fmt.Fprintf(&s.e.out, "    %sif (%s) {\n", indent, condText)
+			guardCond := condText
+			if loopCtx == nil && curIf == instruction {
+				guardCond = s.e.branchCondition(condition, false)
+			}
+			fmt.Fprintf(&s.e.out, "    %sif (%s) {\n", indent, guardCond)
 			s.emitEdgeJumpOrContinue(curBlock, trueBlock, indent+"    ", stop, loopCtx, false)
 			fmt.Fprintf(&s.e.out, "    %s}\n", indent)
 			term := s.emitEdgeJumpOrContinue(curBlock, falseBlock, indent, stop, loopCtx, false)
 			return nil, term
 		}
-		fmt.Fprintf(&s.e.out, "    %sif (%s) {\n", indent, negateConditionExpr(condText))
+		guardCond := negateConditionExpr(condText)
+		if loopCtx == nil && curIf == instruction {
+			guardCond = s.e.branchCondition(condition, true)
+		}
+		fmt.Fprintf(&s.e.out, "    %sif (%s) {\n", indent, guardCond)
 		s.emitEdgeJumpOrContinue(curBlock, falseBlock, indent+"    ", stop, loopCtx, false)
 		fmt.Fprintf(&s.e.out, "    %s}\n", indent)
 		term := s.emitEdgeJumpOrContinue(curBlock, trueBlock, indent, stop, loopCtx, false)
@@ -1745,6 +1761,33 @@ func (s *cStructurer) continueAtMerge(ownerID, mergeID, stop int64, loopCtx *cLo
 		return nil, true
 	}
 	return nil, false
+}
+
+func (s *cStructurer) blockJumpsTo(block, target *ssa.BasicBlock) bool {
+	if block == nil || target == nil || len(block.Insts) == 0 {
+		return false
+	}
+	last, ok := s.e.getInst(block.Insts[len(block.Insts)-1])
+	if !ok || last == nil {
+		return false
+	}
+	jump, ok := last.(*ssa.Jump)
+	return ok && jump.To == target.GetId()
+}
+
+func (s *cStructurer) isDirectExitTarget(target *ssa.BasicBlock) bool {
+	if target == nil || len(target.Insts) == 0 {
+		return false
+	}
+	if ti, ok := s.rpoIdx[target.GetId()]; ok && (s.emitted[ti] || s.inProgress[ti]) {
+		return false
+	}
+	last, ok := s.e.getInst(target.Insts[len(target.Insts)-1])
+	if !ok || last == nil {
+		return false
+	}
+	_, isReturn := last.(*ssa.Return)
+	return isReturn
 }
 
 func (s *cStructurer) isLoopEarlyExitTarget(target *ssa.BasicBlock, loopCtx *cLoopScope) bool {

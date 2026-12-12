@@ -3310,7 +3310,7 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 	// selects that name on every edge is degenerate now.
 	e.planPhiCoalescing()
 	e.planBlockLayout()
-	e.frameUsed = e.referencesFrame()
+	e.planFrame()
 	if e.ctx != nil && e.ctx.Err() != nil {
 		return
 	}
@@ -3365,6 +3365,7 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 	e.mergeGotoArms(rangeStart)
 	e.directPhiWrites(rangeStart)
 	e.selectAssignments(rangeStart)
+	e.mergeCopyNames(rangeStart)
 	e.joinConditions(rangeStart)
 	e.compactGuards(rangeStart)
 	bodyText = e.body.String()
@@ -4993,6 +4994,64 @@ func foldDirectJoinReturns(body string) string {
 	return applyTextEdits(body, edits)
 }
 
+// Revisit frame addresses after phi coalescing. It can reveal a wider
+// access to what appeared to be a single narrow scalar during recovery.
+func (e *ssaEmitter) planFrame() {
+	e.resetAddrCache()
+	size := int64(64)
+	if e.frame.SP < 0 {
+		size = -e.frame.SP + 64
+	}
+	var raw map[*ssaLocal]bool
+	for _, effect := range e.machine.Effects[e.fn] {
+		info := e.analyzeRaw(effect.Address, 0)
+		if info.failed || info.base != "frame" || info.disp >= 0 {
+			continue
+		}
+		if want := -info.disp + 32; want > size {
+			size = want
+		}
+		if e.model.HasDWARF || info.index != "" || effect.Width == 0 {
+			continue
+		}
+		end := info.disp + (int64(effect.Width)+7)/8
+		for _, local := range e.locals {
+			width := local.Local.Size
+			if width <= 0 || end <= local.Offset || info.disp >= local.Offset+width {
+				continue
+			}
+			if info.disp == local.Offset && int64(effect.Width) == 8*width {
+				continue
+			}
+			// Preserve typed aggregates. Partial and overlapping scalar
+			// reads and writes must all refer to the same backing bytes.
+			if copyScalar(local.Local.Type) {
+				if raw == nil {
+					raw = make(map[*ssaLocal]bool)
+				}
+				raw[local] = true
+			}
+		}
+	}
+	if len(raw) != 0 {
+		kept := e.locals[:0]
+		for _, local := range e.locals {
+			if !raw[local] {
+				kept = append(kept, local)
+			}
+		}
+		e.locals = kept
+		for id, local := range e.pointerAlias {
+			if raw[local] {
+				delete(e.pointerAlias, id)
+			}
+		}
+		e.resetAddrCache()
+	}
+	e.frameSize = (size + 15) &^ 15
+	e.frameUsed = e.referencesFrame()
+}
+
 func (e *ssaEmitter) frameExtents() (below, above int64) {
 	below = int64(64)
 	above = int64(64) // reserve Win64 shadow/home space and positive stack slots above frame
@@ -6080,6 +6139,9 @@ func (e *ssaEmitter) expressionBody(value ssa.Value, depth int) string {
 	if binop, ok := ssa.ToBinOp(value); ok {
 		left, _ := e.getValue(binop.X)
 		right, _ := e.getValue(binop.Y)
+		if integerComparison(binop) {
+			return "(" + e.comparison(binop.Op, left, right, depth, false) + ")"
+		}
 		if binop.X == binop.Y {
 			switch binop.Op {
 			case ssa.OpAnd, ssa.OpOr:
@@ -6488,6 +6550,12 @@ func (e *ssaEmitter) expressionBody(value ssa.Value, depth int) string {
 		case ssa.OpAndNot:
 			leftText = e.bitwiseText(left, leftText)
 			rightText = "(~" + e.uint64Text(right, rightText) + ")"
+		default:
+			// Multiply, divide and modulo work on the integer
+			// that holds the value. A pointer operand has to state that 64-bit
+			// integer; the other operands keep the width C promotes them to.
+			leftText = e.integerOperandText(left, leftText)
+			rightText = e.integerOperandText(right, rightText)
 		}
 		expr := fmt.Sprintf("(%s %s %s)", leftText, operator, rightText)
 		switch binop.Op {
@@ -9211,6 +9279,18 @@ func (e *ssaEmitter) analyzeRawCompute(value ssa.Value, id int64, depth int) (re
 		return e.withRecoveredType(addressInfo{base: local.Name, baseType: local.Local.Type}, value.GetId()), 0, false, 0, false
 	}
 	if phi, ok := ssa.ToPhi(value); ok {
+		// A loop can feed the same frame pointer back through a chain of
+		// phis. Coalescing already proved the address invariant. Keep its
+		// displacement so reads in the loop see the same local as stores
+		// before the loop instead of dereferencing an unrelated raw slot.
+		if e.deadPhis[id] && e.aliasIDs[id] != 0 && e.fn != nil {
+			if anchor, ok := e.fn.GetValueById(e.resolveAlias(id)); ok && anchor != nil {
+				info := e.analyzeRaw(anchor, depth+1)
+				if !info.failed && info.base == "frame" && info.index == "" {
+					return info, 0, false, 0, false
+				}
+			}
+		}
 		myIdx := len(e.phiStack)
 		if e.activePhi == nil {
 			e.activePhi = make(map[int64]int)
