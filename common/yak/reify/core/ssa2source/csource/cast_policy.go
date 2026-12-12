@@ -297,6 +297,26 @@ func (e *ssaEmitter) definitionCType(value ssa.Value) *CType {
 	return e.valueType(value.GetId())
 }
 
+// Two addresses must be added as integers. The same applies when a sum
+// is compared with an addend for carry: C pointer addition can let the
+// optimizer discard the wraparound path.
+func integerSum(sum *ssa.BinOp, leftPointer, rightPointer bool) bool {
+	if leftPointer && rightPointer {
+		return true
+	}
+	if !leftPointer && !rightPointer && !isPointerSSA(sum.GetType()) {
+		return false
+	}
+	for _, user := range sum.GetUsers() {
+		cmp, ok := ssa.ToBinOp(user)
+		if ok && (cmp.Op == ssa.OpLt || cmp.Op == ssa.OpGtEq) &&
+			cmp.X == sum.GetId() && (cmp.Y == sum.X || cmp.Y == sum.Y) {
+			return true
+		}
+	}
+	return false
+}
+
 // binOpTextCType reports the C type of the text a binary operation renders.
 // It has to follow the renderer, not the SSA type: a bitwise operation over a
 // pointer is written as 64-bit integer arithmetic, and a comparison always
@@ -309,8 +329,7 @@ func (e *ssaEmitter) binOpTextCType(binop *ssa.BinOp) *CType {
 	rightPointer := e.renderedPointer(right)
 	switch binop.Op {
 	case ssa.OpAdd:
-		if leftPointer && rightPointer {
-			// Two addresses added as 64-bit numbers.
+		if integerSum(binop, leftPointer, rightPointer) {
 			return unsignedType(8)
 		}
 		if leftPointer || rightPointer {

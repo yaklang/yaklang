@@ -6006,7 +6006,12 @@ func (e *ssaEmitter) expressionBody(value ssa.Value, depth int) string {
 		rightPtr := e.isPointerOperand(right) || isPointerExprText(rightText)
 		switch binop.Op {
 		case ssa.OpAdd, ssa.OpSub:
-			if leftPtr || rightPtr {
+			leftRenderedPtr := e.renderedPointer(left)
+			rightRenderedPtr := e.renderedPointer(right)
+			if binop.Op == ssa.OpAdd && integerSum(binop, leftRenderedPtr, rightRenderedPtr) {
+				leftText = e.integerOperandText(left, leftText)
+				rightText = e.integerOperandText(right, rightText)
+			} else if leftPtr || rightPtr {
 				// Perform pointer-typed additions and subtractions in uintptr_t
 				// (defined two's-complement modulo arithmetic in C) rather than
 				// (uint8_t *)+offset, which invokes strict pointer-overflow /
