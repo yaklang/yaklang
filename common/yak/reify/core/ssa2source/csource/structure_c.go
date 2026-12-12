@@ -735,11 +735,7 @@ func (s *cStructurer) writePhiCopies(indent string, copies []phiCopy) {
 	baseIndent := "    " + indent
 	if len(copies) == 1 {
 		c := copies[0]
-		if c.isVec {
-			fmt.Fprintf(&s.e.out, "%s%s = %s;\n", baseIndent, c.lhs, c.expr)
-		} else {
-			fmt.Fprintf(&s.e.out, "%s%s = (%s)(%s);\n", baseIndent, c.lhs, c.typ, c.expr)
-		}
+		fmt.Fprintf(&s.e.out, "%s%s = %s;\n", baseIndent, c.lhs, c.expr)
 		return
 	}
 	simple := true

@@ -24,6 +24,13 @@ const (
 	Store
 )
 
+// ByteValue identifies bytes held between a load and one or more stores.
+// A known zero value has no source load. A nil pointer denotes an ordinary
+// scalar effect.
+type ByteValue struct {
+	Zero bool
+}
+
 // Effect is one memory access the SSA conversion folded into a variable or a
 // value. Block and After place it after the last SSA value emitted at that
 // point, and Sequence orders effects that share an anchor.
@@ -37,6 +44,7 @@ type Effect struct {
 	Result   ssa.Value
 	Width    uint16
 	Signed   bool
+	Bytes    *ByteValue
 }
 
 // Frame describes the call frame relative to the entry stack pointer. CFA is

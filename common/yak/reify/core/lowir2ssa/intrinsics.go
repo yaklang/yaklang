@@ -26,6 +26,8 @@ func simdMoveWidth(name string) (int64, bool) {
 
 // emitSIMDStore records the memory writes of a SIMD move. It returns false when
 // the instruction is a load (the memory operand is not first).
+func simdStoreWidth(name string) (int64, bool) { return simdMoveWidth(name) }
+
 func (c *converter) emitSIMDStore(instruction core.Instruction, width int64) bool {
 	if len(instruction.Operands) < 3 ||
 		instruction.Operands[1].Kind != core.OperandValue ||
