@@ -19,7 +19,7 @@ func (e *ssaEmitter) joinCandidates(block *ssa.BasicBlock, trueArm, falseArm int
 	reachTrue := e.reachableFrom(trueArm)
 	reachFalse := e.reachableFrom(falseArm)
 	var joins []int64
-	for _, id := range e.fn.Blocks {
+	for _, id := range e.order {
 		if id == block.GetId() {
 			continue
 		}

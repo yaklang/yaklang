@@ -28,7 +28,7 @@ type region struct {
 func (e *ssaEmitter) emitStructuredBody() {
 	e.emitted = make(map[int64]bool, len(e.fn.Blocks))
 	e.regions = nil
-	e.emitSequence(append([]int64(nil), e.fn.Blocks...), 0)
+	e.emitSequence(append([]int64(nil), e.order...), 0)
 }
 
 // emitSequence emits one brace body: the blocks of seq, in order, until the

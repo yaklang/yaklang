@@ -325,6 +325,8 @@ type ssaEmitter struct {
 	resolving      map[int64]bool
 	blockNext      map[int64]int64
 	blockRefs      map[int64]bool
+	// order is the block emission order used by the structured driver.
+	order []int64
 	// emitted marks the blocks the structured driver already wrote.
 	emitted map[int64]bool
 	// regions is the brace stack of the structured driver.
@@ -3186,6 +3188,7 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 	e.resolving = reuseMap(e.resolving, 0)
 	e.blockNext = nil
 	e.blockRefs = nil
+	e.order = nil
 	e.emitted = nil
 	e.regions = nil
 	e.runtimeLabels = nil
