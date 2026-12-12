@@ -5944,10 +5944,16 @@ func (e *ssaEmitter) expressionBody(value ssa.Value, depth int) string {
 	switch value.(type) {
 	case *ssa.Parameter, *ssa.Phi, *ssa.Undefined, *ssa.ConstInst:
 	default:
-		info := e.analyze(value, 0)
-		if isPointerSSA(value.GetType()) || (!info.failed && info.base == "frame" && info.local != nil) {
-			if text, ok := e.addressExpression(value, info); ok {
-				return text
+		// An integer expression can only spell an address here when it
+		// names a recovered stack local. With no locals there is nothing
+		// for the address walk to resolve, even through a long phi chain.
+		pointer := isPointerSSA(value.GetType())
+		if pointer || len(e.locals) != 0 {
+			info := e.analyze(value, 0)
+			if pointer || (!info.failed && info.base == "frame" && info.local != nil) {
+				if text, ok := e.addressExpression(value, info); ok {
+					return text
+				}
 			}
 		}
 	}
