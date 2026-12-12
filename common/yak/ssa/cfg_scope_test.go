@@ -4,7 +4,30 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"github.com/yaklang/yaklang/common/yak/ssa/ssautil"
 )
+
+type detachAfterHeadLookup struct {
+	ScopeIF
+	block *BasicBlock
+}
+
+func (s *detachAfterHeadLookup) GetHead() ssautil.ScopedVersionedTableIF[Value] {
+	head := s.ScopeIF.GetHead()
+	s.block.ScopeTable = nil
+	return head
+}
+
+func TestFreeValueKeepsHeadScopeAcrossBlockDetach(t *testing.T) {
+	prog := newDeferredBuildTestProgram(t, "free-value-head")
+	builder := prog.GetAndCreateFunctionBuilder("", string(MainFunctionName))
+	block := builder.CurrentBlock
+	head := block.ScopeTable.GetHead()
+	block.ScopeTable = &detachAfterHeadLookup{ScopeIF: block.ScopeTable, block: block}
+	param := builder.BuildFreeValue("captured")
+	require.NotNil(t, param)
+	require.Same(t, param, head.ReadValue("captured"))
+}
 
 func TestBuildSyntaxBlockRestoresMissingEntryScope(t *testing.T) {
 	prog := newDeferredBuildTestProgram(t, "missing-cfg-scope")

@@ -723,6 +723,10 @@ func (b *FunctionBuilder) createVariableEx(name string, isLocal bool, pos ...Can
 		log.Errorf("create variable %q: ScopeTable is nil (%s)", name, b.builderDebugContext())
 		return nil
 	}
+	return b.createVariableInScope(scope, name, isLocal, pos...)
+}
+
+func (b *FunctionBuilder) createVariableInScope(scope ScopeIF, name string, isLocal bool, pos ...CanStartStopToken) *Variable {
 	ret := scope.CreateVariable(name, isLocal)
 	variable := ret.(*Variable)
 
@@ -746,25 +750,8 @@ func (b *FunctionBuilder) CreateVariableHead(name string, pos ...CanStartStopTok
 }
 
 func (b *FunctionBuilder) CreateVariableHeadEx(name string, isLocal bool, pos ...CanStartStopToken) *Variable {
-	scope := b.CurrentBlock.ScopeTable
-	headScope := scope.GetHead()
-
-	ret := headScope.CreateVariable(name, isLocal)
-	variable := ret.(*Variable)
-
-	r := b.CurrentRange
-	if r == nil && len(pos) > 0 {
-		r = b.GetCurrentRange(pos[0])
-	}
-	if r != nil {
-		variable.SetDefRange(r)
-	}
-	// set offset variable for program
-	program := b.GetProgram()
-	if program != nil {
-		program.SetOffsetVariable(variable, b.CurrentRange)
-	}
-	return variable
+	b.CurrentBlock.restoreScopeIfMissing()
+	return b.createVariableInScope(b.CurrentBlock.ScopeTable.GetHead(), name, isLocal, pos...)
 }
 
 // // CreateLocalVariable create local variable
@@ -809,7 +796,9 @@ func (b *FunctionBuilder) BuildFreeValue(name string) *Parameter {
 	}
 
 	freeValue := NewParam(name, true, b)
-	v := b.CreateVariableHead(name)
+	// A block can lose its scope during a cache flush. Use the same lexical
+	// head for lookup, creation and assignment, even if the block detaches.
+	v := b.createVariableInScope(headScope, name, false)
 	headScope.AssignVariable(v, freeValue)
 	b.freeValueMap()[v] = freeValue.GetId()
 
