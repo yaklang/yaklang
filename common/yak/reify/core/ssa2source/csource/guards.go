@@ -2,6 +2,8 @@ package csource
 
 import "regexp"
 
+const maxGuardLine = 120
+
 // Only an exit without an else is a guard. Ignore wrapped expressions,
 // comments and labels; these need the original block for clarity.
 var shortExit = regexp.MustCompile(`(?m)^( *if \(.+\)) \{\n +((?:return(?: [^;\n]+)?|goto L_[A-Za-z0-9_]+|break|continue);)\n +\}\n`)
@@ -9,7 +11,7 @@ var shortExit = regexp.MustCompile(`(?m)^( *if \(.+\)) \{\n +((?:return(?: [^;\n
 func (e *ssaEmitter) compactGuards(firstRange int) {
 	var edits []textEdit
 	for _, pos := range shortExit.FindAllStringSubmatchIndex(e.body.String(), -1) {
-		if pos[3]-pos[2]+1+pos[5]-pos[4] > 120 {
+		if pos[3]-pos[2]+1+pos[5]-pos[4] > maxGuardLine {
 			continue
 		}
 		// Leave the condition and statement untouched. Each can have its

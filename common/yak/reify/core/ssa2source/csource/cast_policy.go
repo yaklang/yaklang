@@ -388,6 +388,9 @@ func integerSum(sum *ssa.BinOp, leftPointer, rightPointer bool) bool {
 // yields a C int, so a destination reached by that text needs the conversion
 // the declaration states.
 func (e *ssaEmitter) binOpTextCType(binop *ssa.BinOp) *CType {
+	if e.wrapWidth(binop) != 0 {
+		return unsignedType(8)
+	}
 	left, _ := e.fn.GetValueById(binop.X)
 	right, _ := e.fn.GetValueById(binop.Y)
 	leftPointer := e.renderedPointer(left)
@@ -421,7 +424,12 @@ func (e *ssaEmitter) binOpTextCType(binop *ssa.BinOp) *CType {
 		if isPointerSSA(binop.GetType()) || leftPointer || rightPointer {
 			return unsignedType(8)
 		}
-	case ssa.OpAnd, ssa.OpOr, ssa.OpXor, ssa.OpAndNot, ssa.OpShl, ssa.OpShr:
+	case ssa.OpShr:
+		if typ := e.cType(binop.GetType()); typ.Signed {
+			return typ
+		}
+		return unsignedType(8)
+	case ssa.OpAnd, ssa.OpOr, ssa.OpXor, ssa.OpAndNot, ssa.OpShl:
 		// The renderer states the 64-bit integer its operands are taken as.
 		return unsignedType(8)
 	}

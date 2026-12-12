@@ -81,6 +81,20 @@ func signedComparisonOperand(v ssa.Value, text string) string {
 	return text
 }
 
+// A signed operation can read a uint64_t temporary or a literal with a
+// ULL suffix. In both cases the C operand needs its signed type back.
+func (e *ssaEmitter) signedOperand(v ssa.Value, text string, typ *CType) string {
+	if n, ok := constInt(v); ok {
+		n = signedConstant(uint64(n), int(typ.Bits))
+		if n >= -2147483647 && n <= 2147483647 {
+			return strconv.FormatInt(n, 10)
+		}
+	} else if sameCType(e.exprCType(v), typ) {
+		return text
+	}
+	return "(" + CTypeName(typ) + ")(" + text + ")"
+}
+
 // A narrow unsigned value in a 64-bit register is its low bits, zero
 // extended. State that operation once instead of nested narrowing and
 // widening casts. Keep arithmetic on the carrier unsigned and 64 bits wide.
@@ -163,4 +177,19 @@ func (e *ssaEmitter) onlyLowBitsRead(id, width int64) bool {
 func (e *ssaEmitter) addressNeedsWidth(v ssa.Value) bool {
 	t := e.cType(v.GetType())
 	return integerCType(t) && t.Bits < e.p.pointerSize*8 && !e.onlyLowBitsRead(v.GetId(), t.Bits)
+}
+
+// Integer promotion can leave bits above a LowIR result's width. Preserve
+// the wrap before a wider reader (including a zero extension) observes it.
+func (e *ssaEmitter) wrapWidth(op *ssa.BinOp) int64 {
+	switch op.Op {
+	case ssa.OpAdd, ssa.OpSub, ssa.OpMul, ssa.OpShl:
+	default:
+		return 0
+	}
+	typ := e.cType(op.GetType())
+	if typ.Kind != TypeUInt || typ.Bits < 8 || typ.Bits >= 64 || e.onlyLowBitsRead(op.GetId(), typ.Bits) {
+		return 0
+	}
+	return typ.Bits
 }
