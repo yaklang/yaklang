@@ -166,6 +166,26 @@ func redundantCast(to, from *CType) bool {
 // narrow integer cannot represent every pointer even if the eventual
 // reader is interested only in the low register bits.
 func explicitCastText(to, from *CType, text string) string {
+	if to != nil && to.Kind == TypeUInt && from != nil && from.Kind == TypePointer && from.Size == 8 {
+		// A generated pointer view need not interrupt an unsigned
+		// register conversion. Keep the final width even for a narrow read.
+		if inner, ok := castOperand(text, "(void *)"); ok {
+			if to.Bits == 64 {
+				if strings.HasSuffix(inner, "ULL") && constantCastFits(to, inner) {
+					return inner
+				}
+				return "(" + CTypeName(to) + ")(" + inner + ")"
+			}
+			if to.Bits == 32 && strings.HasPrefix(inner, "0x") && strings.HasSuffix(inner, "ULL") {
+				if _, err := strconv.ParseUint(inner[2:len(inner)-3], 16, 32); err == nil {
+					return strings.TrimSuffix(inner, "LL")
+				}
+			}
+		}
+		if inner, ok := castOperand(text, "(void *)(uintptr_t)"); ok && to.Bits == 64 {
+			return "(uintptr_t)(" + inner + ")"
+		}
+	}
 	if integerCType(to) && from != nil && from.Kind == TypePointer {
 		if inner, ok := maskedRegister(text); ok && from.Size == 8 {
 			text = inner
@@ -490,6 +510,18 @@ func (e *ssaEmitter) renderedPointer(value ssa.Value) bool {
 	return typ != nil && (typ.Kind == TypePointer || typ.Kind == TypeArray)
 }
 
+// Only strip complete generated casts. A leading cast may instead
+// belong to the first operand of a longer expression.
+func castOperand(text, prefix string) (string, bool) {
+	operand, ok := strings.CutPrefix(text, prefix)
+	if !ok || !strings.HasPrefix(operand, "(") || !strings.HasSuffix(operand, ")") ||
+		strings.Contains(operand, "/*") || strings.Contains(operand, "//") || strings.ContainsAny(operand, `"'`) {
+		return "", false
+	}
+	inner := stripOuterParens(operand)
+	return inner, len(inner) < len(operand) && inner != ""
+}
+
 // A rendering pass can revise a pointer temporary to an integer. Keep
 // the final integer conversion, but skip a transient void pointer view
 // when the target pointer has the same width. Only peel a complete cast.
@@ -497,10 +529,8 @@ func (e *ssaEmitter) pointerBits(text string) string {
 	if e.p == nil || e.p.pointerSize != 8 {
 		return text
 	}
-	if operand, ok := strings.CutPrefix(text, "(void *)"); ok && !strings.ContainsAny(operand, "\"'") {
-		if inner := stripOuterParens(operand); len(inner) < len(operand) && inner != "" {
-			return inner
-		}
+	if inner, ok := castOperand(text, "(void *)"); ok {
+		return inner
 	}
 	return text
 }
@@ -520,7 +550,11 @@ func (e *ssaEmitter) integerOperandText(value ssa.Value, text string) string {
 	if strings.HasPrefix(text, "(uint64_t)(") {
 		return text
 	}
-	return "(uint64_t)(" + e.pointerBits(text) + ")"
+	inner := e.pointerBits(text)
+	if e.p != nil && e.p.pointerSize == 8 && strings.HasSuffix(inner, "ULL") && constantCastFits(unsignedType(8), inner) {
+		return inner
+	}
+	return "(uint64_t)(" + inner + ")"
 }
 
 // pointerOperand reports that the operand is an SSA pointer.
@@ -802,6 +836,22 @@ func (e *ssaEmitter) repairAssignment(text string) string {
 		return text
 	}
 	right := strings.TrimSpace(text[equal+3 : len(text)-1])
+	// A full-width integer view of a declared object pointer can flow
+	// straight to a void pointer. A narrower intermediate loses bits.
+	if isVoidPointerCType(to) && to.Alias == "" && to.Size == 8 && e.p != nil && e.p.pointerSize == 8 {
+		bits := e.pointerBits(right)
+		for _, prefix := range []string{"(uint64_t)", "(uintptr_t)", "(void *)(uintptr_t)"} {
+			name, ok := castOperand(bits, prefix)
+			if !ok || !validIdentifier(name) {
+				continue
+			}
+			original := e.declaredType(name)
+			if original != nil && original.Kind == TypePointer && original.Size == 8 && original.Alias == "" &&
+				(original.Elem == nil || original.Elem.Kind != TypeFunc) {
+				return text[:equal+3] + name + ";"
+			}
+		}
+	}
 	from := e.textCType(right)
 	// A recovered pointer can have a literal address on just one phi
 	// edge. The emitted integer literal needs a cast at that assignment.
@@ -834,7 +884,7 @@ func (e *ssaEmitter) textCType(text string) *CType {
 			return unsignedType(8)
 		}
 	}
-	if typ, ok := pointerCastTextCType(text); ok {
+	if typ, ok := e.pointerCastTextCType(text); ok {
 		return typ
 	}
 	if comparisonResult(text) {
@@ -854,7 +904,7 @@ var integerCastNames = []string{
 // The renderer writes ((void *)(TEXT)) or ((struct name *)(TEXT)), and the
 // pointee text never contains a parenthesis, so the first " *)(" separates the
 // type from the operand.
-func pointerCastTextCType(text string) (*CType, bool) {
+func (e *ssaEmitter) pointerCastTextCType(text string) (*CType, bool) {
 	var trimmed string
 	switch {
 	case strings.HasPrefix(text, "(("):
@@ -873,7 +923,14 @@ func pointerCastTextCType(text string) (*CType, bool) {
 			return nil, false
 		}
 	}
-	return &CType{Kind: TypePointer, Bits: 64, Size: 8}, true
+	// The cast identifies a pointer but does not state its width.
+	// Treat an unknown width conservatively during assignment repair.
+	typ := &CType{Kind: TypePointer}
+	if e.p != nil {
+		typ.Size = e.p.pointerSize
+		typ.Bits = typ.Size * 8
+	}
+	return typ, true
 }
 
 func isTypeStart(ch byte) bool {

@@ -6193,7 +6193,7 @@ func (e *ssaEmitter) expressionBody(value ssa.Value, depth int) string {
 			// it. An inlined value keeps its cast, because it sits inside a
 			// larger expression where the width decides the arithmetic.
 			declared := e.valueType(value.GetId())
-			if absorbsCast(declared, target, e.exprCType(base)) {
+			if absorbsCast(declared, target, e.exprCType(base)) || integerCType(declared) && e.shiftFits(base, target) {
 				return text
 			}
 		}
@@ -6261,6 +6261,15 @@ func (e *ssaEmitter) expressionBody(value ssa.Value, depth int) string {
 				}
 			}
 		}
+		arithChanged := false
+		if binop.Op == ssa.OpAdd || binop.Op == ssa.OpSub {
+			if t := e.cType(binop.GetType()); t.Kind == TypeUInt && t.Bits >= 8 && t.Bits < 64 &&
+				integerCType(e.exprCType(left)) && integerCType(e.exprCType(right)) {
+				left = e.lowArithmeticOperand(left, t.Bits)
+				right = e.lowArithmeticOperand(right, t.Bits)
+				arithChanged = left.GetId() != binop.X || right.GetId() != binop.Y
+			}
+		}
 		operator := binaryOperator(binop.Op)
 		leftText := e.operandExpression(left, depth+1)
 		rightText := e.operandExpression(right, depth+1)
@@ -6297,8 +6306,9 @@ func (e *ssaEmitter) expressionBody(value ssa.Value, depth int) string {
 			return fmt.Sprintf("((%s %s %s) & 0x%xULL)", leftText, operator, rightText, uint64(1)<<width-1)
 		}
 		// The two operands can be different SSA ids with the same spelling
-		// after casts, as in (v ^ (uint64_t)v). Fold the text as well.
-		if leftText == rightText {
+		// after casts, as in (v ^ (uint64_t)v). Do not fold two reads
+		// that only became textually equal after peeling their casts.
+		if leftText == rightText && !arithChanged {
 			switch binop.Op {
 			case ssa.OpAnd, ssa.OpOr:
 				return leftText

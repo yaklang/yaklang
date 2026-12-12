@@ -82,3 +82,54 @@ func TestNarrowIntegerPointerConversion(t *testing.T) {
 		t.Fatalf("cast lost the signed conversion: %s", got)
 	}
 }
+
+func TestRegisterPointerRoundTrip(t *testing.T) {
+	e := &ssaEmitter{p: &platform{pointerSize: 8}, declNameTypes: map[string]*CType{
+		"v1": voidPointerCType(), "p0": voidPointerCType(), "v2": unsignedType(8),
+		"v3": {Kind: TypePointer, Size: 8, Elem: signedType(4)},
+	}}
+	for _, text := range []string{
+		"v1 = (void *)((uint64_t)(p0));",
+		"v1 = (void *)((uintptr_t)(p0));",
+		"v1 = (void *)(uintptr_t)(p0);",
+	} {
+		if got := e.repairAssignment(text); got != "v1 = p0;" {
+			t.Errorf("unexpected pointer copy %s", got)
+		}
+	}
+	for _, text := range []string{
+		"v1 = (void *)((uint32_t)(p0));",
+		"v1 = (void *)((uint64_t)(v2));",
+		"v1 = (void *)((uint64_t)(p0) + 1);",
+		"v1 = (void *)((uint64_t)(f()));",
+		"v3 = (void *)((uint64_t)(p0));",
+	} {
+		if got := e.repairAssignment(text); got != text {
+			t.Errorf("lost conversion %s -> %s", text, got)
+		}
+	}
+}
+
+func TestPointerViewedAsRegister(t *testing.T) {
+	ptr := voidPointerCType()
+	for _, tc := range []struct {
+		to       *CType
+		in, want string
+	}{
+		{unsignedType(8), "(void *)(0x200ULL)", "0x200ULL"},
+		{unsignedType(4), "(void *)(0x28ULL)", "0x28U"},
+		{unsignedType(8), "(void *)((v1 >> 1))", "(uint64_t)((v1 >> 1))"},
+		{unsignedType(8), "(void *)(uintptr_t)((uint32_t)(v1))", "(uintptr_t)((uint32_t)(v1))"},
+		{unsignedType(4), "(void *)(0x100000000ULL)", "(uint32_t)(uintptr_t)((void *)(0x100000000ULL))"},
+		{signedType(4), "(void *)(0xffffffffULL)", "(int32_t)(uintptr_t)((void *)(0xffffffffULL))"},
+		{unsignedType(8), "(void *)(v1) + (v2)", "(uint64_t)((void *)(v1) + (v2))"},
+	} {
+		if got := callArgText(tc.to, ptr, tc.in); got != tc.want {
+			t.Errorf("%s: got %s, want %s", tc.in, got, tc.want)
+		}
+	}
+	ptr.Size = 4
+	if got := assignText(unsignedType(8), ptr, "(void *)(0x100000000ULL)"); !strings.Contains(got, "(void *)") {
+		t.Fatalf("elided pointer narrowing: %s", got)
+	}
+}

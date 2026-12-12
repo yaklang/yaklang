@@ -30,6 +30,21 @@ func (e *ssaEmitter) lowBitsSource(value ssa.Value, width int64) ssa.Value {
 	return value
 }
 
+// Addition and subtraction commute with truncation. wrapWidth masks the
+// result or proves only those bits are read. Keep a full unsigned operand
+// so C does not promote the operation to signed arithmetic.
+func (e *ssaEmitter) lowArithmeticOperand(v ssa.Value, width int64) ssa.Value {
+	base := e.lowBitsSource(v, width)
+	if base == v || e.inlineLoads[base.GetId()] || e.cType(v.GetType()).Kind != TypeUInt {
+		return v
+	}
+	// Preserve constant interpretation at the operation's own width.
+	if _, ok := ssa.ToConstInst(base); ok || !sameCType(e.exprCType(base), unsignedType(8)) {
+		return v
+	}
+	return base
+}
+
 func maskWidth(mask ssa.Value) int64 {
 	n, ok := constInt(mask)
 	if !ok || n <= 0 {
@@ -80,6 +95,29 @@ func maskFits(value ssa.Value, target *CType) bool {
 	r, _ := op.GetValueById(op.Y)
 	width := maskWidth(r)
 	return width > 0 && width <= target.Bits
+}
+
+// An unsigned right shift of a zero-extended word cannot introduce
+// high bits. Require the actual narrowing operation, not merely the
+// SSA width of a register that may still contain unrelated high bits.
+func (e *ssaEmitter) shiftFits(value ssa.Value, target *CType) bool {
+	op, ok := ssa.ToBinOp(value)
+	if !ok || op.Op != ssa.OpShr || target.Kind != TypeUInt || e.cType(op.GetType()).Kind != TypeUInt ||
+		e.readsComputedName(value) || e.aliasIDs[op.GetId()] != 0 {
+		return false
+	}
+	right, _ := e.fn.GetValueById(op.Y)
+	n, ok := constInt(right)
+	if !ok || n < 0 || n >= 64 || e.renderedPointer(right) {
+		return false
+	}
+	left, _ := e.fn.GetValueById(op.X)
+	cast, ok := ssa.ToTypeCast(left)
+	if !ok || e.readsComputedName(left) || e.aliasIDs[op.X] != 0 {
+		return false
+	}
+	t := e.cType(cast.GetType())
+	return t.Kind == TypeUInt && t.Bits > n && t.Bits-n <= target.Bits
 }
 
 func integerComparison(v ssa.Value) bool {
@@ -142,7 +180,16 @@ func (e *ssaEmitter) zeroExtendedText(value ssa.Value, text string) (string, boo
 		return "", false
 	}
 	arg, ok := strings.CutPrefix(text, "("+CTypeName(t)+")")
-	if !ok || strings.ContainsAny(arg, `"'`) {
+	if !ok {
+		// A fitting mask may already have replaced the narrowing cast.
+		// Its ULL literal supplies the word width needed by a shift.
+		base, _ := e.fn.GetValueById(cast.Value)
+		if e.aliasIDs[value.GetId()] == 0 && maskFits(base, t) && sameCType(e.exprCType(base), unsignedType(8)) {
+			return text, true
+		}
+		return "", false
+	}
+	if strings.ContainsAny(arg, `"'`) {
 		return "", false
 	}
 	// A pointer is first converted to its address width. The 64-bit
@@ -159,6 +206,9 @@ func (e *ssaEmitter) zeroExtendedText(value ssa.Value, text string) (string, boo
 	if base == nil {
 		return "", false
 	}
+	if e.shiftFits(base, t) {
+		return inner, true
+	}
 	// A named unsigned load is already held in a full-width temporary.
 	// Reuse it only when every live reader discards the high bits, so a
 	// register join can share its name without dropping a truncation.
@@ -170,10 +220,12 @@ func (e *ssaEmitter) zeroExtendedText(value ssa.Value, text string) (string, boo
 	if e.renderedPointer(base) {
 		inner = e.integerOperandText(base, inner)
 	}
-	if _, ok := constInt(base); ok {
-		return "", false
+	mask := uint64(1)<<t.Bits - 1
+	if n, ok := constInt(base); ok {
+		// Only a fitting, explicitly unsigned word can skip both casts.
+		return inner, uint64(n) <= mask && strings.HasSuffix(inner, "ULL")
 	}
-	return fmt.Sprintf("(%s & 0x%xULL)", inner, (uint64(1)<<t.Bits)-1), true
+	return fmt.Sprintf("(%s & 0x%xULL)", inner, mask), true
 }
 
 // A register may be truncated, widened and then merged into a phi. Its
