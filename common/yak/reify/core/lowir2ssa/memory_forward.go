@@ -403,6 +403,9 @@ func (c *converter) decideLoadForward(instruction core.Instruction, address core
 
 	// 3. Exact or covering valid slot forwarding (with endian-aware sub-word extraction).
 	if writeKey, val, storedWidth, byteOffset, found := c.findCoveringValidSlot(key, readDesc, width); found && val != nil {
+		if c.reusesLoadMarker(val) {
+			return loadDecision{Kind: loadReload, Reason: "load-marker-forward"}
+		}
 		if width > 0 && storedWidth > 0 && width > storedWidth {
 			return loadDecision{Kind: loadReload, Reason: "narrow-write-wide-read"}
 		}
@@ -455,7 +458,7 @@ func (c *converter) decideLoadForward(instruction core.Instruction, address core
 
 	// 4. Non-machine store-log fallback (only when not invalidated and exact width).
 	if c.machine == nil && !c.memoryInvalidatedAt(key) && !c.hasOverlappingWrite(readDesc, key) {
-		if value := c.memberValueForAddress(address, width); value != nil {
+		if value := c.memberValueForAddress(address, width); value != nil && !c.reusesLoadMarker(value) {
 			return loadDecision{
 				Kind:  loadForward,
 				Value: value,

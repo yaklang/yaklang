@@ -5112,6 +5112,24 @@ func (c *converter) addressMemoryKey(operand core.Operand) string {
 	return foldLongKey(fmt.Sprintf("add(%s,%x)", c.addressMemoryKey(base), delta))
 }
 
+// A machine load marker identifies one read and its position in the body.
+// Forwarding it through a spill, even inside register-width casts, would
+// give that value a second definition at the reload. Emit a fresh read so
+// the store still consumes the original value.
+func (c *converter) reusesLoadMarker(value ssa.Value) bool {
+	if c.machine == nil {
+		return false
+	}
+	for value != nil {
+		cast, ok := ssa.ToTypeCast(value)
+		if !ok {
+			return c.isMemoryRead(value)
+		}
+		value, _ = cast.GetValueById(cast.Value)
+	}
+	return false
+}
+
 func (c *converter) emitLoad(instruction core.Instruction) {
 	if len(instruction.Operands) == 0 {
 		return

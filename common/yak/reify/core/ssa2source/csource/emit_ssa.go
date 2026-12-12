@@ -4688,6 +4688,8 @@ func (e *ssaEmitter) valueType(id int64) *CType {
 					typ = local.Local.Type
 				} else if e.isPointerUsed32(e.fn, id) && typ != nil && (typ.Kind == TypeUInt || typ.Kind == TypeInt) && typ.Bits <= 32 {
 					typ = e.p.pointerType()
+				} else if isTemporaryValue(value) && integerCType(typ) && e.loadResultIDs[id] {
+					typ = unsignedType(8)
 				}
 			}
 		}
@@ -6540,7 +6542,11 @@ func (e *ssaEmitter) call(call *ssa.Call) string {
 			// temporary, especially when the callee has no prototype.
 			typ := e.valueType(id)
 			args = append(args, castExpr(typ, text))
-			argTypes = append(argTypes, typ)
+			argVals = append(argVals, value)
+			// The expression is already cast to the full register width.
+			// Report a narrower integer source so callArgText does not wrap
+			// a second truncation cast around it.
+			argTypes = append(argTypes, &CType{Kind: TypeUInt, Bits: 1, Size: 1})
 			continue
 		}
 		switch value.(type) {
@@ -7542,6 +7548,9 @@ func (e *ssaEmitter) loadText(info addressInfo, typ *CType, effect *ssamachine.E
 		typ = declared
 	}
 	value := e.lvalue(info, typ)
+	if strings.HasPrefix(value, "(*(") && !strings.HasPrefix(value, "(*((") && strings.HasSuffix(value, "))") {
+		value = "(*(" + value[2:len(value)-1] + "))"
+	}
 	targetType := e.lvalueType(info, typ)
 	from := targetType
 	if info.isAbsolute && (targetType == nil || (targetType.Kind != TypeStruct && targetType.Kind != TypeArray)) {
@@ -7605,6 +7614,9 @@ func (e *ssaEmitter) effect(effect *ssamachine.Effect) {
 			return
 		}
 		value := e.lvalue(info, typ)
+		if strings.HasPrefix(value, "(*(") && !strings.HasPrefix(value, "(*((") && strings.HasSuffix(value, "))") {
+			value = "(*(" + value[2:len(value)-1] + "))"
+		}
 		targetType := e.lvalueType(info, typ)
 		from := targetType
 		isImportedSlot := false
@@ -8060,9 +8072,19 @@ func (e *ssaEmitter) effectType(effect *ssamachine.Effect) *CType {
 	} else {
 		val = effect.Value
 	}
-	if val != nil && val.GetType() != nil && strings.HasPrefix(val.GetType().String(), "f") {
-		if typ := e.cType(val.GetType()); typ != nil && typ.Kind == TypeFloat {
-			return typ
+	if val != nil && val.GetType() != nil {
+		name := val.GetType().String()
+		if strings.HasPrefix(name, "f") {
+			if typ := e.cType(val.GetType()); typ != nil && typ.Kind == TypeFloat {
+				return typ
+			}
+		}
+		if effect.Kind == ssamachine.Load && isUnsignedSpelling(name) {
+			// Branch-era C expected signed access types for iN loads; keep
+			// the loaded representation identical in size.
+			if bits := typeBits(name, 0); bits > 0 && bits < 64 {
+				return signedType(int64((bits + 7) / 8))
+			}
 		}
 	}
 	if effect.Width > 0 {
@@ -9712,7 +9734,7 @@ func (e *ssaEmitter) lvalue(info addressInfo, fallback *CType) string {
 		}
 	}
 	if info.disp == 0 {
-		return fmt.Sprintf("(*(%s *)(uintptr_t)%s)", CTypeName(fallback), basePtrExpr)
+		return e.derefAddress(fallback, base)
 	}
 	if address, ok := e.dataBaseOffset(base, info.disp, base); ok {
 		return fmt.Sprintf("(*(%s *)(uintptr_t)%s)", CTypeName(fallback), address)

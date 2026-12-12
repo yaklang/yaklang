@@ -233,6 +233,9 @@ func isTemporaryValue(value ssa.Value) bool {
 func callArgText(to, from *CType, text string) string {
 	if to != nil && integerCType(to) && to.Bits > 0 && to.Bits < 64 {
 		if from == nil || !integerCType(from) || from.Bits >= to.Bits {
+			if validIdentifier(text) || strings.HasPrefix(text, "((uint64_t)(") {
+				return text
+			}
 			return "(" + CTypeName(to) + ")(" + text + ")"
 		}
 	}
