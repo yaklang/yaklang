@@ -269,13 +269,13 @@ func (e *ssaEmitter) edgeNameIsFree(block *ssa.BasicBlock, phiID int64, index in
 	// reader that runs before the edge, and it would.
 	for _, instructionID := range pred.Insts {
 		for _, effect := range e.effects[instructionID] {
-			if effect.Value != nil && effect.Value.GetId() == phiID {
-				return false
-			}
-			if effect.Address != nil && effect.Address.GetId() == phiID {
+			if e.expressionReads(effect.Value, phiID, 0) || e.expressionReads(effect.Address, phiID, 0) {
 				return false
 			}
 		}
+	}
+	if e.phiRenameBlocked(block, phiID) {
+		return false
 	}
 	value, ok := e.fn.GetValueById(incoming)
 	if !ok || value == nil {
@@ -375,37 +375,6 @@ func (e *ssaEmitter) edgeNameIsFree(block *ssa.BasicBlock, phiID int64, index in
 			return false
 		}
 	}
-	// A self edge keeps the phi's previous value. The renamed write would be
-	// that value instead, because the write is on the path to the edge.
-	if phiValue, ok := e.fn.GetValueById(phiID); ok && phiValue != nil {
-		if phi, isPhi := phiValue.(*ssa.Phi); isPhi {
-			for _, otherEdge := range phi.Edge {
-				if e.resolveAlias(otherEdge) == phiID {
-					return false
-				}
-			}
-		}
-	}
-	// Another phi in the target block would copy the renamed variable on this
-	// same edge and would read the new value instead of the previous one.
-	for _, otherID := range block.Phis {
-		if otherID == phiID {
-			continue
-		}
-		other, ok := e.fn.GetValueById(otherID)
-		if !ok || other == nil {
-			continue
-		}
-		otherPhi, ok := other.(*ssa.Phi)
-		if !ok {
-			continue
-		}
-		for _, otherEdge := range otherPhi.Edge {
-			if e.resolveAlias(otherEdge) == phiID {
-				return false
-			}
-		}
-	}
 	if e.blockReadsAfter(pred, incoming, phiID) {
 		return false
 	}
@@ -426,17 +395,115 @@ func (e *ssaEmitter) blockReadsAfter(block *ssa.BasicBlock, incoming, phiID int6
 		return true
 	}
 	for _, id := range block.Insts[position+1:] {
-		value := e.instructionValue(id)
-		if value == nil {
-			continue
-		}
-		for _, operand := range value.GetValues() {
-			if operand != nil && operand.GetId() == phiID {
+		for _, operand := range e.instructionReads(id) {
+			if e.expressionReads(operand, phiID, 0) {
 				return true
 			}
 		}
 	}
-	return block.Condition != 0 && block.Condition == phiID
+	if block.Condition != 0 {
+		if condition, ok := e.fn.GetValueById(block.Condition); ok && condition != nil {
+			if e.expressionReads(condition, phiID, 0) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// phiRenameBlocked reports a phi that cannot take another value's name: a self
+// edge keeps its previous value, and a sibling phi that copies this one on the
+// same edge would read the new value instead of the old one.
+func (e *ssaEmitter) phiRenameBlocked(block *ssa.BasicBlock, phiID int64) bool {
+	if phiValue, ok := e.fn.GetValueById(phiID); ok && phiValue != nil {
+		if phi, isPhi := phiValue.(*ssa.Phi); isPhi {
+			for _, edge := range phi.Edge {
+				if e.resolveAlias(edge) == phiID {
+					return true
+				}
+			}
+		}
+	}
+	for _, otherID := range block.Phis {
+		if otherID == phiID {
+			continue
+		}
+		other, ok := e.fn.GetValueById(otherID)
+		if !ok || other == nil {
+			continue
+		}
+		otherPhi, ok := other.(*ssa.Phi)
+		if !ok {
+			continue
+		}
+		for _, edge := range otherPhi.Edge {
+			if e.resolveAlias(edge) == phiID {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// expressionReads reports that rendering value spells target. A value that
+// renders as its own name hides its operands; an inlined value does not, so a
+// statement that inlines an increment reads the variable that increment writes.
+func (e *ssaEmitter) expressionReads(value ssa.Value, target int64, depth int) bool {
+	if value == nil || target == 0 {
+		return false
+	}
+	id := value.GetId()
+	if id == target || e.phiEdgeNames[id] == target {
+		return true
+	}
+	if depth > maxInlineNesting+2 {
+		// Too deep to prove otherwise: a read is the safe answer.
+		return true
+	}
+	if e.loadResultIDs[id] {
+		return false
+	}
+	switch value.(type) {
+	case *ssa.ConstInst, *ssa.Parameter, *ssa.Undefined, *ssa.Phi, *ssa.Function, *ssa.ExternLib:
+		return false
+	}
+	if e.named[id] && !e.inlineIDs[id] {
+		// The statement renders the name and nothing else.
+		return false
+	}
+	for _, operand := range value.GetValues() {
+		if e.expressionReads(operand, target, depth+1) {
+			return true
+		}
+	}
+	return false
+}
+
+// instructionReads returns the values an instruction reads. A branch keeps its
+// condition outside the value interface, and a later branch is exactly where a
+// renamed increment shows up.
+func (e *ssaEmitter) instructionReads(id int64) []ssa.Value {
+	instruction, ok := e.fn.GetInstructionById(id)
+	if !ok || instruction == nil {
+		return nil
+	}
+	switch typed := instruction.(type) {
+	case *ssa.If:
+		if condition, ok := e.fn.GetValueById(typed.Cond); ok && condition != nil {
+			return []ssa.Value{condition}
+		}
+		return nil
+	case *ssa.Switch:
+		if condition, ok := e.fn.GetValueById(typed.Cond); ok && condition != nil {
+			return []ssa.Value{condition}
+		}
+		return nil
+	}
+	value, ok := instruction.(ssa.Value)
+	if !ok || value == nil {
+		return nil
+	}
+	return value.GetValues()
 }
 
 // instructionValue returns the SSA value of an instruction id, or nil.
@@ -555,6 +622,24 @@ func (e *ssaEmitter) textNamesValue(inner ssa.Value) bool {
 // removes one declaration without moving any statement. Only values read
 // exclusively from this block qualify, so a branch or an edge never observes a
 // name after it has been overwritten.
+// nameSlot is a reusable C name and the last position that still reads it.
+type nameSlot struct {
+	end  int
+	name string
+}
+
+// pickFreeName returns a name that is dead at position and moves its end to the
+// new live end, so a later value cannot take a name that is still live.
+func pickFreeName(slots []*nameSlot, position, end int) (string, bool) {
+	for _, slot := range slots {
+		if slot.end < position {
+			slot.end = end
+			return slot.name, true
+		}
+	}
+	return "", false
+}
+
 func (e *ssaEmitter) planTemporaryReuse() {
 	e.reusedNames = 0
 	for _, blockID := range e.fn.Blocks {
@@ -566,11 +651,7 @@ func (e *ssaEmitter) planTemporaryReuse() {
 		for index, id := range block.Insts {
 			position[id] = index
 		}
-		type live struct {
-			end  int
-			name string
-		}
-		free := make(map[string][]live)
+		free := make(map[string][]*nameSlot)
 		for index, id := range block.Insts {
 			if !e.named[id] || e.aliasIDs[id] != 0 || e.deadPhis[id] || e.inlineIDs[id] {
 				continue
@@ -626,18 +707,12 @@ func (e *ssaEmitter) planTemporaryReuse() {
 				}
 			}
 			key := CTypeName(e.valueType(id))
-			var picked string
-			for _, candidate := range free[key] {
-				if candidate.end < index {
-					picked = candidate.name
-					break
-				}
-			}
-			if picked != "" {
-				e.valueNames[id] = picked
+			if name, ok := pickFreeName(free[key], index, end); ok {
+				e.valueNames[id] = name
 				e.reusedNames++
+				continue
 			}
-			free[key] = append(free[key], live{end: end, name: e.valueName(id)})
+			free[key] = append(free[key], &nameSlot{end: end, name: e.valueName(id)})
 		}
 	}
 	if e.reusedNames > 0 {
