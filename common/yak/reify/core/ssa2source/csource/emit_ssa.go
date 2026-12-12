@@ -3278,6 +3278,13 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 	}
 	e.structureFunction(function, rangeStart)
 	bodyText := e.out.String()
+	// Run the same final label cleanup on the local body buffer so source
+	// ranges keep pointing at the emitted text.
+	e.body.Reset()
+	e.body.WriteString(bodyText)
+	e.stripUnusedLabels()
+	bodyText = e.body.String()
+	e.body.Reset()
 	e.out = savedOut
 
 	var customNames map[string]bool
