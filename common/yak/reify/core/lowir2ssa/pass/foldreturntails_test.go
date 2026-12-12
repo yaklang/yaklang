@@ -220,5 +220,26 @@ func TestFoldReturnTailsPreservesFloatXMM0Return(t *testing.T) {
 	}
 	if len(last.Operands) != 0 {
 		t.Fatalf("float xmm0 return was overwritten with integer operand %+v", last.Operands)
+
+	}
+}
+
+func TestFoldReturnTailsKeepsObservablePaths(t *testing.T) {
+	for _, op := range []core.Instruction{
+		{Kind: core.OpStore, Operands: []core.Operand{register("rdi", 64), register("rax", 64)}},
+		{Kind: core.OpLoad, Effects: core.EffectVolatile},
+		{Kind: core.OpIntrinsic, Effects: core.EffectMayTrap},
+		{Kind: core.OpIntrinsic, Effects: core.EffectWriteMemory},
+	} {
+		fn := functionWithBlocks(
+			core.Block{ID: 1, Instructions: []core.Instruction{jumpTo(2, 0x1000)}},
+			core.Block{ID: 2, Instructions: []core.Instruction{{Kind: core.OpBranch, Targets: []core.BlockID{3, 4}}}},
+			core.Block{ID: 3, Instructions: []core.Instruction{op, returnWithRAX(0x1008)}},
+			core.Block{ID: 4, Instructions: []core.Instruction{returnWithRAX(0x100c)}},
+		)
+		FoldReturnTails(&fn, x86Facts())
+		if fn.Blocks[0].Instructions[0].Kind != core.OpJump {
+			t.Errorf("lost effect on one arm: %+v", op)
+		}
 	}
 }

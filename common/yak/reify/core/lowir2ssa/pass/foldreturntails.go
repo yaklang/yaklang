@@ -246,11 +246,11 @@ func blockHasObservableSideEffect(block core.Block) bool {
 		case core.OpReturn, core.OpJump, core.OpBranch, core.OpSwitch:
 			continue
 		case core.OpIntrinsic:
-			if instruction.Effects&(core.EffectWriteMemory|core.EffectCall|core.EffectMayTrap|core.EffectVolatile|core.EffectUnknown) != 0 {
+			if instruction.Effects&(core.EffectWriteMemory|core.EffectCall|core.EffectMayTrap|core.EffectVolatile|core.EffectAtomic|core.EffectUnknown) != 0 {
 				return true
 			}
 		default:
-			if instruction.Effects&(core.EffectWriteMemory|core.EffectCall|core.EffectMayTrap|core.EffectVolatile|core.EffectUnknown) != 0 {
+			if instruction.Effects&(core.EffectWriteMemory|core.EffectCall|core.EffectMayTrap|core.EffectVolatile|core.EffectAtomic|core.EffectUnknown) != 0 {
 				return true
 			}
 		}
