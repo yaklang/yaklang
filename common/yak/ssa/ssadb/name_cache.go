@@ -8,6 +8,8 @@ import (
 
 	"github.com/gobwas/glob"
 	"github.com/yaklang/gorm"
+	"github.com/yaklang/yaklang/common/schema"
+	"github.com/yaklang/yaklang/common/utils"
 )
 
 type NameCache struct {
@@ -275,7 +277,18 @@ func (c *NameCache) Flush() error {
 		c.Unlock()
 		return nil
 	}
-	if err := db.CreateInBatches(pending, 500).Error; err != nil {
+	// The index saver flushes names before opening its transaction. Give this
+	// separate write the same busy retry policy when an IR batch is committing.
+	insert := func(tx *gorm.DB) error {
+		return tx.CreateInBatches(pending, 500).Error
+	}
+	var err error
+	if _, inTx := db.CommonDB().(*sql.Tx); !inTx && schema.IsSQLite(db) {
+		err = utils.GormTransaction(db, insert)
+	} else {
+		err = insert(db)
+	}
+	if err != nil {
 		c.Lock()
 		c.pending = append(pending, c.pending...)
 		c.Unlock()

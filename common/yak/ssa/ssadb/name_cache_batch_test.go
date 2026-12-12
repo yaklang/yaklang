@@ -5,11 +5,36 @@ import (
 	"path/filepath"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"github.com/yaklang/gorm"
 	_ "github.com/yaklang/gorm/dialects/sqlite"
 )
+
+func TestNameCacheFlushRetriesBusyWriter(t *testing.T) {
+	db, err := gorm.Open("sqlite3", filepath.Join(t.TempDir(), "busy.db")+"?_busy_timeout=100&_txlock=immediate")
+	require.NoError(t, err)
+	defer db.Close()
+	require.NoError(t, db.AutoMigrate(&IrNamePool{}).Error)
+	cache := NewNameCacheWithDB("prog", db)
+	id := cache.GetID("pending")
+	require.NotZero(t, id)
+
+	writer := db.Begin()
+	require.NoError(t, writer.Error)
+	released := make(chan error, 1)
+	time.AfterFunc(300*time.Millisecond, func() { released <- writer.Commit().Error })
+	err = cache.Flush()
+	require.NoError(t, <-released)
+	require.NoError(t, err)
+	require.NoError(t, cache.Flush())
+	var rows []IrNamePool
+	require.NoError(t, db.Find(&rows).Error)
+	require.Len(t, rows, 1)
+	require.Equal(t, id, rows[0].NameID)
+	require.Equal(t, "pending", rows[0].Name)
+}
 
 func setupNameCacheFileDB(t *testing.T) (*gorm.DB, func()) {
 	t.Helper()
