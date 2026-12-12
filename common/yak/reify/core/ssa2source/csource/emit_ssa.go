@@ -11102,3 +11102,14 @@ func (e *ssaEmitter) returnOnlyBlock(block *ssa.BasicBlock) (*ssa.Return, bool) 
 	}
 	return nil, false
 }
+
+
+// sameAddress compares the address expressions before propagating one across
+// a phi. Load results live in raw, so equal offsets alone would turn a linked
+// list traversal into repeated reads of the first node.
+func (a addressInfo) sameAddress(b addressInfo) bool {
+	return a.base == b.base && a.raw == b.raw && a.disp == b.disp &&
+		a.index == b.index && a.stride == b.stride &&
+		a.isAbsolute == b.isAbsolute && a.absolute == b.absolute
+}
+
