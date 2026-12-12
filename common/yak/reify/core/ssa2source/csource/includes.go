@@ -6,24 +6,30 @@ import "regexp"
 // and no other. The preamble is written before the functions, so the choice is
 // made on the finished text: a header stays when one of its names appears.
 type headerUse struct {
-	header string
-	names  []string
+	header    string
+	names     []string
+	functions bool
 }
 
 var headerUses = []headerUse{
 	{header: "stdalign.h", names: []string{"alignas", "alignof"}},
 	{header: "stdbool.h", names: []string{"bool", "true", "false"}},
 	{header: "stddef.h", names: []string{"size_t", "ptrdiff_t", "max_align_t", "NULL", "wchar_t"}},
-	{header: "stdio.h", names: []string{
-		"FILE", "printf", "fprintf", "sprintf", "snprintf", "vprintf", "vfprintf",
+	// The extension functions below can be hidden by feature macros.
+	// Keep their existing fallback declarations when a header is retained.
+	{header: "stdio.h", names: []string{"FILE", "stdin", "stdout", "stderr", "fdopen", "fileno"}},
+	{header: "stdio.h", functions: true, names: []string{
+		"printf", "fprintf", "sprintf", "snprintf", "vprintf", "vfprintf",
+		"scanf", "fscanf", "sscanf",
 		"vsnprintf", "puts", "fputs", "fputc", "putc", "putchar", "getc", "getchar",
-		"fopen", "fdopen", "freopen", "fclose", "fread", "fwrite", "fflush", "fileno",
-		"perror", "fseek", "ftell", "setbuf", "setvbuf", "stdin", "stdout", "stderr",
+		"fopen", "freopen", "fclose", "fread", "fwrite", "fflush",
+		"perror", "fseek", "ftell", "setbuf", "setvbuf",
 	}},
-	{header: "string.h", names: []string{
-		"memcpy", "memmove", "memset", "memcmp", "memchr", "memrchr",
+	{header: "string.h", names: []string{"memrchr", "strdup", "strndup"}},
+	{header: "string.h", functions: true, names: []string{
+		"memcpy", "memmove", "memset", "memcmp", "memchr",
 		"strlen", "strcmp", "strncmp", "strcpy", "strncpy", "strcat", "strncat",
-		"strchr", "strrchr", "strstr", "strdup", "strndup", "strerror", "strtok",
+		"strchr", "strrchr", "strstr", "strerror", "strtok",
 		"strspn", "strcspn", "strpbrk", "strcoll", "strxfrm",
 	}},
 }

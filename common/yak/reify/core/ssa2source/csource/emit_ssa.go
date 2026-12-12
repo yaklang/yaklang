@@ -955,6 +955,16 @@ func (e *ssaEmitter) header() {
 	e.out.WriteString("#include <stdint.h>\n")
 	e.out.WriteString("#include <stdio.h>\n")
 	used := e.usedExternNames()
+	for _, use := range headerUses {
+		if !use.functions {
+			continue
+		}
+		for _, name := range use.names {
+			if used[name] {
+				e.declaredExterns[name] = true
+			}
+		}
+	}
 	// Runtime hooks and the test harness call these even when no selected
 	// function does, so the declaration must stay available.
 	used["exit"], used["_exit"], used["abort"] = true, true, true
