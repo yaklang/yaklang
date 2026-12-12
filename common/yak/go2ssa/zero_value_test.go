@@ -19,6 +19,14 @@ func zeroValueTestBuilder(t *testing.T) *astbuilder {
 	return &astbuilder{FunctionBuilder: builder}
 }
 
+func TestMakeWithMissingTypeValue(t *testing.T) {
+	b := zeroValueTestBuilder(t)
+	var typ *ssa.TypeValue
+	require.True(t, b.buildMakeValue([]ssa.Value{typ}).IsUndefined())
+	valid := b.EmitTypeValue(ssa.NewSliceType(ssa.CreateNumberType()))
+	require.Same(t, valid.GetType(), b.buildMakeValue([]ssa.Value{valid}).GetType())
+}
+
 func TestGoDefaultValueUnknownTypeDoesNotInventNumber(t *testing.T) {
 	for _, typ := range []ssa.Type{ssa.CreateAnyType(), ssa.NewBlueprint("ExternalState")} {
 		t.Run(typ.String(), func(t *testing.T) {
