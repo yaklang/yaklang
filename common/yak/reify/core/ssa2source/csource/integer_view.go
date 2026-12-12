@@ -41,6 +41,35 @@ func (e *ssaEmitter) viewCount() int {
 	return len(e.integerViews) + len(e.pointerViews) + len(e.derefViews) + len(e.paramViews)
 }
 
+// sharedValueNames reports the spellings more than one value writes. A view
+// is a statement about the variable, and a variable written by several values
+// has no single type to vote on; the declaration keeps what the value model
+// says and the readers state their own conversions.
+func (e *ssaEmitter) sharedValueNames() map[string]bool {
+	counts := make(map[string]int, len(e.named)+len(e.aliasIDs))
+	for id, named := range e.named {
+		if !named {
+			continue
+		}
+		counts[e.valueName(id)]++
+	}
+	for id, canonical := range e.aliasIDs {
+		if canonical == 0 || canonical == id {
+			continue
+		}
+		// An alias writes the canonical variable, so the name has two
+		// writers even though only one of them owns the declaration.
+		counts[e.valueName(canonical)]++
+	}
+	shared := make(map[string]bool, len(counts))
+	for name, count := range counts {
+		if count > 1 {
+			shared[name] = true
+		}
+	}
+	return shared
+}
+
 // planIntegerViews reads the body of a trial pass and notes the values whose
 // every occurrence is the operand of an integer cast. A pointer value that only
 // ever feeds integer arithmetic does not need a pointer declaration: declaring
@@ -51,6 +80,7 @@ func (e *ssaEmitter) planIntegerViews(body string) {
 		return
 	}
 	counts := make(map[string]*valueNameUse)
+	shared := e.sharedValueNames()
 	for _, loc := range valueNamePattern.FindAllStringIndex(body, -1) {
 		name := body[loc[0]:loc[1]]
 		count := counts[name]
@@ -74,6 +104,9 @@ func (e *ssaEmitter) planIntegerViews(body string) {
 		if count == nil || count.integer < 2 {
 			continue
 		}
+		if shared[name] {
+			continue
+		}
 		if count.integer <= count.all-count.integer-count.writes {
 			// A pointer read stays a cast per occurrence, so the integer view
 			// is only worth taking when the integer reads outnumber them.
@@ -84,8 +117,8 @@ func (e *ssaEmitter) planIntegerViews(body string) {
 		}
 		e.integerViews[id] = true
 	}
-	e.planDerefPointees(body, counts)
-	e.planPointerViews(counts)
+	e.planDerefPointees(body, counts, shared)
+	e.planPointerViews(counts, shared)
 	e.planParamViews(counts)
 	for id, name := range e.valueNames {
 		if pointee, ok := e.derefPointees[name]; ok {
@@ -97,7 +130,7 @@ func (e *ssaEmitter) planIntegerViews(body string) {
 // planDerefPointees declares a name as the pointer type its dereferences use.
 // A name the body only ever reads through one pointee type, and only ever
 // writes, does not need a cast per access: the declaration states the type.
-func (e *ssaEmitter) planDerefPointees(body string, counts map[string]*valueNameUse) {
+func (e *ssaEmitter) planDerefPointees(body string, counts map[string]*valueNameUse, shared map[string]bool) {
 	// The names a pass hands out shift when a vote changes the body, so this
 	// vote is derived again from every pass instead of accumulating.
 	e.derefPointees = make(map[string]string)
@@ -121,6 +154,9 @@ func (e *ssaEmitter) planDerefPointees(body string, counts map[string]*valueName
 		if count == nil || accesses[name] < 1 {
 			continue
 		}
+		if shared[name] {
+			continue
+		}
 		if other := count.all - accesses[name] - count.writes; other > 0 && accesses[name] < other {
 			// Every other occurrence becomes a cast on a pointer declaration,
 			// so the dereferences have to outnumber them.
@@ -133,8 +169,11 @@ func (e *ssaEmitter) planDerefPointees(body string, counts map[string]*valueName
 // planPointerViews takes the other direction: a value the body always casts to
 // a pointer does not need an integer declaration. The pointer type is what the
 // readers state, and an integer declaration would keep one cast per reader.
-func (e *ssaEmitter) planPointerViews(counts map[string]*valueNameUse) {
+func (e *ssaEmitter) planPointerViews(counts map[string]*valueNameUse, shared map[string]bool) {
 	for id := range e.written {
+		if shared[e.written[id]] {
+			continue
+		}
 		if _, dereferenced := e.derefPointees[e.written[id]]; dereferenced {
 			// The dereference states the pointee type; a void pointer would
 			// leave the access untyped.
@@ -249,10 +288,12 @@ func parseValueID(name string) (int64, bool) {
 // rerenders the same text.
 func (e *ssaEmitter) emitBodyWithIntegerViews() {
 	if len(e.blocks) == 0 || e.integerViews == nil {
+		e.planDeclNameTypes()
 		e.emitStructuredBody()
 		return
 	}
 	firstRange := len(e.sourceRanges)
+	e.planDeclNameTypes()
 	e.emitStructuredBody()
 	for round := 0; round < 6; round++ {
 		before := e.viewCount()
@@ -281,6 +322,7 @@ func (e *ssaEmitter) resetEmissionPass(sourceRanges int) {
 	e.lineNotes = nil
 	e.pendingSource = nil
 	e.startEmitted = false
+	e.planDeclNameTypes()
 	if len(e.sourceRanges) > sourceRanges {
 		e.sourceRanges = e.sourceRanges[:sourceRanges]
 	}
@@ -290,4 +332,66 @@ func (e *ssaEmitter) resetEmissionPass(sourceRanges int) {
 // pointer.
 func voidPointerCType() *CType {
 	return &CType{Kind: TypePointer, Bits: 64, Size: 8, Elem: &CType{Kind: TypeVoid}}
+}
+
+// planDeclNameTypes records the declaration type of every variable name for the
+// pass about to be emitted. writeTempDeclarations keeps one declaration per
+// spelling and the first value in block order owns it, so every other value
+// that writes the same spelling has to state that type at its assignment.
+func (e *ssaEmitter) planDeclNameTypes() {
+	e.declNameTypes = make(map[string]*CType, len(e.named)+len(e.params)+len(e.locals))
+	for _, param := range e.params {
+		if param != nil && param.Name != "" && param.Type != nil {
+			e.declNameTypes[param.Name] = param.Type
+		}
+	}
+	for _, local := range e.locals {
+		if local.Name != "" && local.Local.Type != nil {
+			e.declNameTypes[local.Name] = local.Local.Type
+		}
+	}
+	// Every value that can write a statement is a candidate owner of a
+	// spelling, so the plan covers the whole function instead of the values
+	// some earlier pass happened to name.
+	seen := make(map[int64]bool, len(e.named))
+	ids := make([]int64, 0, len(e.named))
+	add := func(id int64) {
+		if seen[id] {
+			return
+		}
+		seen[id] = true
+		ids = append(ids, id)
+	}
+	for id := range e.named {
+		add(id)
+	}
+	if e.fn != nil {
+		for _, blockID := range e.fn.Blocks {
+			block, ok := e.fn.GetBasicBlockByID(blockID)
+			if !ok || block == nil {
+				continue
+			}
+			for _, id := range block.Phis {
+				add(id)
+			}
+			for _, id := range block.Insts {
+				add(id)
+			}
+		}
+	}
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	for _, id := range ids {
+		name := e.valueName(id)
+		if name == "" || name == "0" || name == "frame" {
+			continue
+		}
+		if _, taken := e.declNameTypes[name]; taken {
+			continue
+		}
+		typ := e.valueType(id)
+		if pointee, ok := e.derefPointees[name]; ok {
+			typ = &CType{Kind: TypePointer, Bits: 64, Size: 8, Alias: pointee + " *"}
+		}
+		e.declNameTypes[name] = typ
+	}
 }
