@@ -331,6 +331,12 @@ func (e *ssaEmitter) binOpTextCType(binop *ssa.BinOp) *CType {
 			// An integer minus an address is written as 64-bit arithmetic.
 			return unsignedType(8)
 		}
+	case ssa.OpDiv, ssa.OpMod:
+		// A quotient or remainder used as an address can acquire the
+		// pointer type of a later phi. The C expression is still numeric.
+		if isPointerSSA(binop.GetType()) || leftPointer || rightPointer {
+			return unsignedType(8)
+		}
 	case ssa.OpAnd, ssa.OpOr, ssa.OpXor, ssa.OpAndNot, ssa.OpShl, ssa.OpShr:
 		// The renderer states the 64-bit integer its operands are taken as.
 		return unsignedType(8)
