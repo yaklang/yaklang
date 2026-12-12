@@ -41,7 +41,7 @@ func (e *ssaEmitter) viewCount() int {
 			spills++
 		}
 	}
-	return spills + len(e.integerViews) + len(e.integerNames) + len(e.pointerViews) + len(e.derefViews) + len(e.paramViews)
+	return spills + len(e.absoluteNames) + len(e.integerViews) + len(e.integerNames) + len(e.pointerViews) + len(e.derefViews) + len(e.paramViews)
 }
 
 // sharedValueNames counts live definitions that write the same C variable.
@@ -113,6 +113,7 @@ func (e *ssaEmitter) planIntegerViews(body string) {
 		}
 		e.integerViews[id] = true
 	}
+	e.planAbsoluteViews()
 	e.planPointerSpills(counts)
 	e.planDerefPointees(counts, shared)
 	e.planPointerViews(counts, shared)

@@ -10,7 +10,13 @@ func (e *ssaEmitter) rawPointerStore(info addressInfo, value string, bits uint16
 		return "", false
 	}
 	src := e.declNameTypes[value]
-	if !isVoidPointerCType(src) || src.Size != e.p.pointerSize || src.Alias != "" {
+	if src == nil || src.Kind != TypePointer || src.Size != e.p.pointerSize || src.Alias != "" {
+		return "", false
+	}
+	// A recovered record pointer can be saved in a link of unknown
+	// alignment. Snapshot its own representation without passing through
+	// an integer or changing the pointee type.
+	if !isVoidPointerCType(src) && (src.Elem.Kind != TypeStruct || src.Elem.Alias != "" || !validIdentifier(src.Elem.Name)) {
 		return "", false
 	}
 	if info.local != nil || info.isAbsolute || info.index != "" || !isVoidPointerCType(info.baseType) {
@@ -29,5 +35,5 @@ func (e *ssaEmitter) rawPointerStore(info addressInfo, value string, bits uint16
 			return "", false
 		}
 	}
-	return fmt.Sprintf("memcpy(%s, (void *[]){ %s }, sizeof %s);", offsetExpression(base, info.disp), value, value), true
+	return fmt.Sprintf("memcpy(%s, (%s[]){ %s }, sizeof %s);", offsetExpression(base, info.disp), CTypeName(src), value, value), true
 }
