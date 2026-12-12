@@ -3337,6 +3337,7 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 	e.stripDeadPhiCopies(rangeStart)
 	e.stripUnusedLabels(rangeStart)
 	e.mergeGotoArms(rangeStart)
+	e.compactGuards(rangeStart)
 	bodyText = e.body.String()
 	e.body.Reset()
 	e.out = savedOut
