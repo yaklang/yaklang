@@ -33,6 +33,7 @@ int main(void) {
 		{voidPointerCType(), 8, -8},
 		{voidPointerCType(), 16, 8},
 		{ptr, 8, 16},
+		{ptr, 8, -8},
 		{ptr, 16, 0},
 		{row, 16, 8},
 		{row, 8, 0},
@@ -47,6 +48,9 @@ int main(void) {
 		}
 		info := addressInfo{base: "v1", baseType: tc.base, index: "i", stride: tc.stride, disp: tc.disp}
 		expr := e.lvalue(info, word)
+		if tc.base == ptr && tc.stride == 8 && tc.disp == 16 && strings.Contains(expr, "*") {
+			t.Fatalf("unnecessary cast: %s", expr)
+		}
 		if !sameCType(e.lvalueType(info, word), word) {
 			t.Errorf("case %d: wrong result type for %s", k, expr)
 		}
@@ -70,5 +74,56 @@ int main(void) {
 		if err := exec.Command(exe).Run(); err != nil {
 			t.Errorf("%s: %v\n%s", opt, err, c.String())
 		}
+	}
+}
+
+func TestDeclaredElementDisplacement(t *testing.T) {
+	word := unsignedType(8)
+	ptr := &CType{Kind: TypePointer, Size: 8, Elem: word}
+	e := &ssaEmitter{p: &platform{pointerSize: 8}, model: &Model{}, declNameTypes: map[string]*CType{"p": ptr}}
+	info := addressInfo{base: "p", baseType: ptr}
+	for delta, want := range map[int64]string{-16: "p[-2]", 0: "(*p)", 8: "p[1]"} {
+		info.disp = delta
+		if got := e.lvalue(info, word); got != want {
+			t.Errorf("%d bytes: %q, want %s", delta, got, want)
+		}
+	}
+	info.disp = 4
+	info.baseType = voidPointerCType()
+	if got := e.lvalue(info, word); !strings.Contains(got, "uint8_t *") || !strings.Contains(got, "0x4") {
+		t.Fatalf("unaligned offset must stay in bytes: %s", got)
+	}
+	info.baseType = ptr
+	info.disp = 0
+	half := unsignedType(4)
+	if got := e.lvalue(info, half); !strings.Contains(got, "uint32_t *") || e.lvalueType(info, half) != half {
+		t.Fatalf("narrow load lost its access type: %s", got)
+	}
+	e.declNameTypes["p"] = voidPointerCType()
+	if got := e.lvalue(info, word); !strings.Contains(got, "uint64_t *") {
+		t.Fatalf("inferred pointer overrode declaration: %s", got)
+	}
+}
+
+// The trial pass must keep observing a load after the cast disappears.
+func TestLoadedAddressElementViews(t *testing.T) {
+	word := unsignedType(8)
+	e := &ssaEmitter{p: &platform{pointerSize: 8}, model: &Model{}, declNameTypes: map[string]*CType{"v8": voidPointerCType()}, written: map[int64]string{8: "v8"}, loadResultIDs: map[int64]bool{8: true}}
+	info := addressInfo{base: "v8", baseType: voidPointerCType(), disp: 16}
+	counts := map[string]*valueNameUse{"v8": {all: 2, writes: 1}}
+	for pass := 0; pass < 3; pass++ {
+		clear(e.elementUses)
+		expr := e.memoryLvalue(info, word)
+		e.planDerefPointees(counts, nil)
+		if e.derefPointees["v8"] != "uint64_t" || pass > 0 && expr != "v8[2]" {
+			t.Fatalf("pass %d: %s %v", pass, expr, e.derefPointees)
+		}
+		e.declNameTypes["v8"] = &CType{Kind: TypePointer, Size: 8, Alias: "uint64_t *"}
+	}
+	e.memoryLvalue(info, unsignedType(4))
+	counts["v8"].all++
+	e.planDerefPointees(counts, nil)
+	if len(e.derefPointees) != 0 {
+		t.Fatal("mixed-width reads changed the address type")
 	}
 }

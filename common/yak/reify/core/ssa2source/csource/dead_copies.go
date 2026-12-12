@@ -148,6 +148,10 @@ func (e *ssaEmitter) stripDeadPhiCopies(firstRange int) []sourceRange {
 		}
 	}
 	live := bodyIdentifiers(applyTextEdits(body, edits))
+	// An indexed access reads the same storage as the byte pointer.
+	if e.frameStorage != "" && live[e.frameStorage] {
+		live["frame"] = true
+	}
 	var todo []string
 	for target := range deps {
 		if live[target] {

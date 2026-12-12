@@ -260,8 +260,8 @@ type ssaEmitter struct {
 	// derefPointees maps a value name to the one pointee type its dereferences use.
 	derefPointees map[string]string
 	// derefViews holds the values whose declaration takes the pointee type.
-	derefViews map[int64]string
-
+	derefViews         map[int64]string
+	elementUses        map[string]elementUse
 	functions          []*ssa.Function
 	selected           map[string]bool
 	functionByName     map[string]*ssa.Function
@@ -305,6 +305,8 @@ type ssaEmitter struct {
 	savedFrameSlot bool
 	frame          ssamachine.Frame
 	frameSize      int64
+	frameStorage   string
+	frameAccesses  [len(frameViews)]bool
 	frameAbove     int64
 	frameID        int
 	params         []*Local
@@ -3327,6 +3329,11 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 	e.planPhiCoalescing()
 	e.planBlockLayout()
 	e.planFrame()
+	if e.p != nil && e.p.bits == 32 {
+		e.frameStorage = ""
+	} else {
+		e.frameStorage = e.uniqueLocal("frame_data")
+	}
 	if e.ctx != nil && e.ctx.Err() != nil {
 		return
 	}
@@ -3405,6 +3412,12 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 			}
 		}
 	}
+	if e.frameStorage != "" {
+		if customNames == nil {
+			customNames = make(map[string]bool, 1)
+		}
+		customNames[e.frameStorage] = true
+	}
 	usedDense, usedNames := collectUsedIdentifiersFast(bodyText, e.denseBase, e.denseLen, customNames)
 	isUsedIdent := func(name string) bool {
 		return usedNames[name]
@@ -3422,11 +3435,26 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 	fmt.Fprintf(&e.out, "static %s %s(%s) {\n", CTypeName(ret), name, e.paramDecls(params))
 	frameStart := e.out.Len()
 	emittedDecl := false
-	if e.frameSize > 0 && e.frameUsed {
+	if e.frameSize > 0 {
 		frameArrName := fmt.Sprintf("__reify_frame_%d", e.frameID)
-		if isUsedIdent("frame") || isUsedIdent(frameArrName) {
-			total := e.frameSize + e.frameAbove
-			if e.p.bits == 32 && !e.noExterns {
+		total := e.frameSize + e.frameAbove
+		usedFrame := isUsedIdent("frame")
+		usedArr := isUsedIdent(frameArrName)
+		usedStorage := e.frameStorage != "" && isUsedIdent(e.frameStorage)
+		if usedStorage {
+			fmt.Fprintf(&e.out, "    union { uint8_t bytes[%d];", total)
+			for i, view := range frameViews {
+				if i > 0 && e.frameAccesses[i] && view.width > 0 {
+					fmt.Fprintf(&e.out, " %s %s[%d];", view.declaration, view.field, total/view.width)
+				}
+			}
+			fmt.Fprintf(&e.out, " } %s = {0};\n", e.frameStorage)
+			if usedFrame {
+				fmt.Fprintf(&e.out, "    uint8_t *frame = %s.bytes + %d;\n", e.frameStorage, e.frameSize)
+			}
+			emittedDecl = true
+		} else if e.frameUsed && (usedFrame || usedArr) {
+			if e.p != nil && e.p.bits == 32 && !e.noExterns {
 				aligned := (total + 15) &^ 15
 				fmt.Fprintf(&e.out, "    __attribute__((cleanup(__reify_sp32_restore))) size_t __reify_sp_save_%d = __reify_sp32;\n", e.frameID)
 				fmt.Fprintf(&e.out, "    uint8_t %s_fb[%d];\n", frameArrName, total)
@@ -3434,7 +3462,7 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 				fmt.Fprintf(&e.out, "    if (%s != %s_fb) __reify_sp32 += %d;\n", frameArrName, frameArrName, aligned)
 				fmt.Fprintf(&e.out, "    memset(%s, 0, %d);\n", frameArrName, total)
 				fmt.Fprintf(&e.out, "    uint8_t *frame = %s + %d;\n", frameArrName, e.frameSize)
-			} else if e.p != nil && e.p.bits == 64 && isUsedIdent("frame") {
+			} else if e.p != nil && e.p.bits == 64 && usedFrame {
 				fmt.Fprintf(&e.out, "    uint8_t *frame = (uint8_t[%d]){0} + %d;\n", total, e.frameSize)
 			} else {
 				fmt.Fprintf(&e.out, "    uint8_t %s[%d] = {0};\n", frameArrName, total)
@@ -7808,7 +7836,7 @@ func (e *ssaEmitter) loadText(info addressInfo, typ *CType, effect *ssamachine.E
 		// the reader already treats them as an address.
 		typ = declared
 	}
-	value := e.lvalue(info, typ)
+	value := e.memoryLvalue(info, typ)
 	if strings.HasPrefix(value, "(*(") && !strings.HasPrefix(value, "(*((") && strings.HasSuffix(value, "))") {
 		value = "(*(" + value[2:len(value)-1] + "))"
 	}
@@ -8059,7 +8087,8 @@ func (e *ssaEmitter) effect(effect *ssamachine.Effect) {
 		return
 	}
 	value := e.expression(effect.Value)
-	target := e.lvalue(info, typ)
+	rawValue := value
+	target := e.memoryLvalue(info, typ)
 	targetType := e.lvalueType(info, typ)
 	// A recovered array member is resolved to its first element. A wider
 	// machine store must keep the array aggregate so it copies its own width
@@ -8238,7 +8267,24 @@ func (e *ssaEmitter) effect(effect *ssamachine.Effect) {
 		fmt.Fprintf(&e.out, "    %s = (%s)(uintptr_t)(%s);\n", target, CTypeName(targetType), value)
 		return
 	}
+	start := e.body.Len()
+	size := func() int {
+		if e.fn != nil {
+			return e.out.Len()
+		}
+		return e.body.Len()
+	}
+	if e.fn != nil {
+		start = e.out.Len()
+	}
 	e.writeStatement(fmt.Sprintf("    %s = %s;", target, assignText(targetType, e.exprCType(effect.Value), value)))
+	if _, param := effect.Value.(*ssa.Parameter); param && info.base == "frame" && info.disp < 0 &&
+		info.local == nil && info.index == "" && copyScalar(targetType) && e.isParamName(rawValue) {
+		e.copySites = append(e.copySites, phiCopySite{
+			textEdit: textEdit{start: start, end: size()},
+			target:   "frame",
+		})
+	}
 }
 
 func localRemainingBytes(info addressInfo) int64 {
@@ -9972,6 +10018,7 @@ func (e *ssaEmitter) lvalue(info addressInfo, fallback *CType) string {
 	}
 	base := info.base
 	typ := info.baseType
+	baseType := info.baseType
 	if recovered := e.model.Recovered[info.id]; recovered != nil {
 		typ = recovered
 	}
@@ -10001,6 +10048,16 @@ func (e *ssaEmitter) lvalue(info addressInfo, fallback *CType) string {
 	basePtrExpr := fmt.Sprintf("((uintptr_t)(%s))", base)
 	if e.p != nil && e.p.bits == 32 && !e.noExterns && base != "frame" && !strings.HasPrefix(base, "__reify_data_") {
 		basePtrExpr = fmt.Sprintf("__reify_p32((uintptr_t)(%s))", base)
+	}
+	if elem := elemType(typ); elem == nil || elem.Kind != TypeStruct && elem.Kind != TypeArray {
+		if text, ok := e.elementAccess(info, base, fallback); ok {
+			return text
+		}
+		// A byte fallback must also use the declared type. An inferred
+		// void pointer can now be declared as a pointer to wider elements.
+		if declared := e.declNameTypes[base]; declared != nil && declared.Kind == TypePointer {
+			baseType = declared
+		}
 	}
 	if info.index != "" {
 		return e.indexedLvalue(info, base, typ, fallback)
@@ -10042,14 +10099,11 @@ func (e *ssaEmitter) lvalue(info addressInfo, fallback *CType) string {
 			}
 			return fmt.Sprintf("%s[0]%s", base, suffix)
 		}
-		address, ok := e.dataBaseOffset(base, info.disp, base)
-		if !ok {
-			if info.disp == 0 && e.namedPointer(base) {
-				return e.derefAddress(fallback, base)
-			}
-			address = offsetExpression(basePtrExpr, info.disp)
+		if address, ok := e.dataBaseOffset(base, info.disp, base); ok {
+			return fmt.Sprintf("(*(%s *)(uintptr_t)(%s))", CTypeName(fallback), address)
 		}
-		return fmt.Sprintf("(*(%s *)(uintptr_t)(%s))", CTypeName(fallback), address)
+		address := offsetExpression(e.bytePointerBase(base, baseType), info.disp)
+		return e.derefAddress(fallback, address)
 	}
 	if typ != nil && typ.Kind == TypeStruct {
 		if suffix, _, ok := e.resolveMember(typ, info.disp); ok {
@@ -10243,6 +10297,11 @@ func (e *ssaEmitter) lvalueType(info addressInfo, fallback *CType) *CType {
 		}
 		if base != nil && base.Kind != TypeVoid {
 			return base
+		}
+	}
+	if info.index == "" && info.baseType != nil && (info.baseType.Kind == TypePointer || info.baseType.Kind == TypeArray) {
+		if elem := info.baseType.Elem; elem == nil || elem.Kind != TypeStruct && elem.Kind != TypeArray {
+			return fallback
 		}
 	}
 	baseType := info.baseType

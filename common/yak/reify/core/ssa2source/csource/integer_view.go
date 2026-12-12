@@ -18,9 +18,6 @@ type valueNameUse struct {
 
 var valueNamePattern = regexp.MustCompile(`\b(?:v[0-9]+|slot_[0-9a-f]+)\b`)
 
-// derefPattern matches a dereference of a bare name with one pointee type.
-var derefPattern = regexp.MustCompile(`\(\*\(\(([A-Za-z_][\w ]*?) \*\)\(((?:v[0-9]+|slot_[0-9a-f]+))\)\)\)`)
-
 // derefSignature spells the name-keyed vote. The names a pass hands out can
 // shift when a vote changes which values the body renders, so a stable count
 // alone does not mean the vote settled.
@@ -110,7 +107,7 @@ func (e *ssaEmitter) planIntegerViews(body string) {
 		}
 		e.integerViews[id] = true
 	}
-	e.planDerefPointees(body, counts, shared)
+	e.planDerefPointees(counts, shared)
 	e.planPointerViews(counts, shared)
 	e.planParamViews(counts)
 	for id, name := range e.valueNames {
@@ -120,42 +117,26 @@ func (e *ssaEmitter) planIntegerViews(body string) {
 	}
 }
 
-// planDerefPointees declares a name as the pointer type its dereferences use.
-// A name the body only ever reads through one pointee type, and only ever
-// writes, does not need a cast per access: the declaration states the type.
-func (e *ssaEmitter) planDerefPointees(body string, counts map[string]*valueNameUse, shared map[string]bool) {
-	// The names a pass hands out shift when a vote changes the body, so this
-	// vote is derived again from every pass instead of accumulating.
+// Infer a pointee for a loaded address only when all reads of the
+// resulting name are compatible memory accesses. Never change a shared
+// declaration or replace a concrete type from the model.
+func (e *ssaEmitter) planDerefPointees(counts map[string]*valueNameUse, shared map[string]bool) {
 	e.derefPointees = make(map[string]string)
 	e.derefViews = make(map[int64]string)
-	pointee := make(map[string]string)
-	accesses := make(map[string]int)
-	for _, match := range derefPattern.FindAllStringSubmatch(body, -1) {
-		name := match[2]
-		if previous, ok := pointee[name]; ok && previous != match[1] {
-			pointee[name] = ""
+	for id, name := range e.written {
+		if !e.loadResultIDs[id] || shared[name] {
 			continue
 		}
-		pointee[name] = match[1]
-		accesses[name]++
-	}
-	for name, typ := range pointee {
-		if typ == "" {
-			continue
-		}
+		use := e.elementUses[name]
 		count := counts[name]
-		if count == nil || accesses[name] < 1 {
+		if use.pointee == "" || count == nil || count.all-count.writes != use.count {
 			continue
 		}
-		if shared[name] {
+		decl := e.declNameTypes[name]
+		if decl != nil && decl.Kind == TypePointer && decl.Elem != nil && decl.Elem.Kind != TypeVoid {
 			continue
 		}
-		if other := count.all - accesses[name] - count.writes; other > 0 && accesses[name] < other {
-			// Every other occurrence becomes a cast on a pointer declaration,
-			// so the dereferences have to outnumber them.
-			continue
-		}
-		e.derefPointees[name] = typ
+		e.derefPointees[name] = use.pointee
 	}
 }
 
