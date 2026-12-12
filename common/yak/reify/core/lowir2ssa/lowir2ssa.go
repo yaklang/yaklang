@@ -422,6 +422,9 @@ func convertInto(ctx context.Context, program *ssa.Program, ir *core.LowIR, sett
 		scalarMemReadIDs:           make(map[int64]bool),
 		memoryValid:                make(map[string]bool),
 		memoryBlock:                make(map[string]core.BlockID),
+		memorySlotMeta:             make(map[string]memorySlotMeta),
+		escapedOffsets:             make(map[int64]bool),
+		frameEscapeAll:             false,
 		memoryKind:                 make(map[string]memorySlotKind),
 		memorySlotVal:              make(map[string]ssa.Value),
 		memBlockOut:                make(map[core.BlockID]memState),
@@ -970,8 +973,11 @@ type converter struct {
 	memoryValid map[string]bool
 	// memoryBlock records the block of the latest non-indexed store. A load
 	// may only reuse it when that block dominates the load.
-	memoryBlock map[string]core.BlockID
-	memoryKind  map[string]memorySlotKind
+	memoryBlock    map[string]core.BlockID
+	memorySlotMeta map[string]memorySlotMeta
+	escapedOffsets map[int64]bool
+	frameEscapeAll bool
+	memoryKind     map[string]memorySlotKind
 	// memoryCurrent holds the value of a slot whose last store stored a memory
 	// read. A read is an undefined value, and YakSSA deletes it when the slot's
 	// variable is overwritten, so the slot value lives here instead.
@@ -1344,6 +1350,9 @@ func (c *converter) resetFunctionState() {
 	c.undefined = resetMap(c.undefined)
 	c.memoryValid = resetMap(c.memoryValid)
 	c.memoryBlock = resetMap(c.memoryBlock)
+	c.memorySlotMeta = resetMap(c.memorySlotMeta)
+	c.escapedOffsets = resetMap(c.escapedOffsets)
+	c.frameEscapeAll = false
 	c.memoryKind = resetMap(c.memoryKind)
 	c.memoryCurrent = resetMap(c.memoryCurrent)
 	c.memorySlotVal = resetMap(c.memorySlotVal)
@@ -2996,7 +3005,7 @@ func (c *converter) emitCall(instruction core.Instruction) {
 	}
 	args := c.operandValues(instruction.Operands[1:])
 	if !c.calledInPath && operand.Kind == core.OperandSymbol && len(args) == 0 {
-		c.forwardCallInputs()
+		c.forwardCallInputs(operand.Name)
 	}
 	c.calledInPath = true
 	args = append(args, c.captureArguments(calleeName)...)
@@ -3114,9 +3123,14 @@ func (c *converter) hasArgumentBit(name string) bool {
 
 // forwardCallInputs retains used parameters still in their original argument
 // registers on a direct call-free path from entry.
-func (c *converter) forwardCallInputs() {
+func (c *converter) forwardCallInputs(callee string) {
 	names := c.argumentRegisters()
-	if len(names) < 2 || c.hasArgumentBit(names[0]) || !c.hasArgumentBit(names[1]) {
+	if len(names) == 0 || len(c.sourceFunction.Blocks) == 0 || len(c.predsOf[c.sourceFunction.Blocks[0].ID]) != 0 || c.hasArgumentBit(names[0]) {
+		return
+	}
+	def, known := funcdefs.Lookup(callee)
+	unary := known && !def.Variadic && len(def.Params) == 1 && !def.Params[0].Type.IsVoid()
+	if !unary && (len(names) < 2 || !c.hasArgumentBit(names[1])) {
 		return
 	}
 	if len(c.sourceFunction.Blocks) == 0 {
@@ -3139,6 +3153,15 @@ func (c *converter) forwardCallInputs() {
 			return
 		}
 		id = pred
+	}
+	// With a known unary prototype there is no later argument write
+	// to reveal the forwarded first parameter.
+	if unary {
+		value := c.outgoingRegisterValue(c.current, "reg:"+names[0])
+		if value != nil && len(c.function.Params) > 0 && value.GetId() == c.function.Params[0] {
+			c.arguments |= c.argumentBitFor(names[0])
+		}
+		return
 	}
 	last := len(names) - 1
 	for last > 0 && !c.hasArgumentBit(names[last]) {
@@ -3208,7 +3231,14 @@ func (c *converter) captureArguments(calleeName string) []ssa.Value {
 	// c.arguments[r0] is false even though r0 holds live parameter p0. Consult
 	// the known minimum arity and precomputed internal callee arity so the call
 	// receives the forwarded register values.
-	if !c.facts.Registers.StackArguments && calleeName != "" {
+	skipUnaryClobber := false
+	if c.calledInPath {
+		if def, known := funcdefs.Lookup(calleeName); known && !def.Variadic && len(def.Params) == 1 && !def.Params[0].Type.IsVoid() {
+			// A prior call may have clobbered the caller-saved argument register.
+			skipUnaryClobber = true
+		}
+	}
+	if !c.facts.Registers.StackArguments && calleeName != "" && !skipUnaryClobber {
 		minArgs := knownCalleeMinArgs(calleeName)
 		if ia := c.internalArity[calleeName]; ia > minArgs {
 			minArgs = ia
@@ -7498,6 +7528,7 @@ func (c *converter) emitTailCall(instruction core.Instruction, target ssa.Value)
 		return
 	}
 	c.setResult(instruction, call)
+	c.invalidateMemoryOnCall(args)
 	c.markCallMemory(target, call, args)
 	c.applyCallMemoryEffects(target, call, args)
 	c.builder.EmitReturn([]ssa.Value{call})
