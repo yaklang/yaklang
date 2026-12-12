@@ -193,6 +193,227 @@ func (e *ssaEmitter) stableEdgeValue(phiID int64, value ssa.Value) bool {
 	return sameCType(e.valueType(phiID), e.exprCType(value))
 }
 
+// containsBlockID reports that the block identifier appears in the list.
+func containsBlockID(ids []int64, target int64) bool {
+	for _, id := range ids {
+		if id == target {
+			return true
+		}
+	}
+	return false
+}
+
+// planPhiEdgeNames lets an incoming value define the phi's variable directly
+// when the phi is that value's only reader. The value keeps its statement, its
+// name becomes the phi's name, and the edge copy at the branch turns into a
+// self-assignment that emitEdgeCopies drops: one C name disappears and the copy
+// with it, without substituting a read anywhere else.
+//
+// The rewrite is safe only when the defining block has one successor (the phi's
+// block): no other path can then observe the renamed variable between the
+// definition and the merge. Nothing may read the phi after the definition in
+// that block, and no other phi in the target block may take the phi as an
+// incoming edge, or it would read the new value instead of the previous one.
+func (e *ssaEmitter) planPhiEdgeNames() {
+	for _, blockID := range e.fn.Blocks {
+		block, ok := e.fn.GetBasicBlockByID(blockID)
+		if !ok || block == nil || len(block.Phis) == 0 {
+			continue
+		}
+		for _, phiID := range block.Phis {
+			if e.deadPhis[phiID] || e.aliasIDs[phiID] != 0 || !e.named[phiID] {
+				continue
+			}
+			value, ok := e.fn.GetValueById(phiID)
+			if !ok || value == nil {
+				continue
+			}
+			phi, ok := value.(*ssa.Phi)
+			if !ok || len(phi.Edge) == 0 || len(block.Preds) != len(phi.Edge) {
+				continue
+			}
+			for index, edge := range phi.Edge {
+				incoming := e.resolveAlias(edge)
+				if incoming == 0 || incoming == phiID {
+					continue
+				}
+				if _, taken := e.phiEdgeNames[incoming]; taken {
+					continue
+				}
+				if !e.edgeNameIsFree(block, phiID, index, incoming) {
+					continue
+				}
+				e.valueNames[incoming] = e.valueName(phiID)
+				e.phiEdgeNames[incoming] = phiID
+			}
+		}
+	}
+	if len(e.phiEdgeNames) > 0 {
+		e.resetAddrCache()
+	}
+}
+
+// edgeNameIsFree reports whether incoming may write the phi's variable on the
+// edge block.Preds[index].
+func (e *ssaEmitter) edgeNameIsFree(block *ssa.BasicBlock, phiID int64, index int, incoming int64) bool {
+	if index < 0 || index >= len(block.Preds) {
+		return false
+	}
+	pred, ok := e.fn.GetBasicBlockByID(block.Preds[index])
+	if !ok || pred == nil || !containsBlockID(pred.Succs, block.GetId()) {
+		return false
+	}
+	// The phi's block dominates every read of the phi, and the phi is written
+	// again on each edge before those reads, so another successor of pred
+	// cannot observe the renamed variable. A memory effect in pred is the one
+	// reader that runs before the edge, and it would.
+	for _, instructionID := range pred.Insts {
+		for _, effect := range e.effects[instructionID] {
+			if effect.Value != nil && effect.Value.GetId() == phiID {
+				return false
+			}
+			if effect.Address != nil && effect.Address.GetId() == phiID {
+				return false
+			}
+		}
+	}
+	value, ok := e.fn.GetValueById(incoming)
+	if !ok || value == nil {
+		return false
+	}
+	switch typed := value.(type) {
+	case *ssa.ConstInst, *ssa.Phi, *ssa.Parameter, *ssa.Undefined, *ssa.Function, *ssa.ExternLib:
+		return false
+	default:
+		_ = typed
+	}
+	if e.loadResultIDs[incoming] {
+		return false
+	}
+	if e.inlineIDs[incoming] || !e.named[incoming] {
+		return false
+	}
+	if e.aliasIDs[incoming] != 0 || e.deadPhis[incoming] {
+		return false
+	}
+	definition := value.GetBlock()
+	if definition == nil {
+		return false
+	}
+	if definition.GetId() != pred.GetId() {
+		// A definition above the merge may write the phi's variable, but only
+		// when no read of the phi can happen on the way to the edge: the
+		// definition has to dominate the edge, and the phi's block must not
+		// dominate the definition, or the definition would sit inside the
+		// loop that reads the phi.
+		if !e.blockDominates(definition.GetId(), pred.GetId()) || e.blockDominates(block.GetId(), definition.GetId()) {
+			return false
+		}
+	}
+	if !sameCType(e.valueType(phiID), e.valueType(incoming)) {
+		return false
+	}
+	// Every other reader has to run after the definition in the same block:
+	// it then reads the renamed variable at a point where it still holds this
+	// value. A reader in a later block could see a phi redefinition instead.
+	position := -1
+	if definition.GetId() == pred.GetId() {
+		for index, id := range pred.Insts {
+			if id == incoming {
+				position = index
+				break
+			}
+		}
+		if position < 0 {
+			return false
+		}
+	}
+	for _, user := range value.GetUsers() {
+		if user == nil {
+			return false
+		}
+		if user.GetId() == phiID {
+			continue
+		}
+		userBlock := user.GetBlock()
+		if userBlock == nil || userBlock.GetId() != definition.GetId() || position < 0 {
+			return false
+		}
+		after := false
+		for _, id := range pred.Insts[position+1:] {
+			if id == user.GetId() {
+				after = true
+				break
+			}
+		}
+		if !after {
+			return false
+		}
+	}
+	// A self edge keeps the phi's previous value. The renamed write would be
+	// that value instead, because the write is on the path to the edge.
+	if phiValue, ok := e.fn.GetValueById(phiID); ok && phiValue != nil {
+		if phi, isPhi := phiValue.(*ssa.Phi); isPhi {
+			for _, otherEdge := range phi.Edge {
+				if e.resolveAlias(otherEdge) == phiID {
+					return false
+				}
+			}
+		}
+	}
+	// Another phi in the target block would copy the renamed variable on this
+	// same edge and would read the new value instead of the previous one.
+	for _, otherID := range block.Phis {
+		if otherID == phiID {
+			continue
+		}
+		other, ok := e.fn.GetValueById(otherID)
+		if !ok || other == nil {
+			continue
+		}
+		otherPhi, ok := other.(*ssa.Phi)
+		if !ok {
+			continue
+		}
+		for _, otherEdge := range otherPhi.Edge {
+			if e.resolveAlias(otherEdge) == phiID {
+				return false
+			}
+		}
+	}
+	if e.blockReadsAfter(pred, incoming, phiID) {
+		return false
+	}
+	return true
+}
+
+// blockReadsAfter reports a read of phiID in block after the instruction that
+// defines incoming.
+func (e *ssaEmitter) blockReadsAfter(block *ssa.BasicBlock, incoming, phiID int64) bool {
+	position := -1
+	for index, id := range block.Insts {
+		if id == incoming {
+			position = index
+			break
+		}
+	}
+	if position < 0 {
+		return true
+	}
+	for _, id := range block.Insts[position+1:] {
+		value := e.instructionValue(id)
+		if value == nil {
+			continue
+		}
+		for _, operand := range value.GetValues() {
+			if operand != nil && operand.GetId() == phiID {
+				return true
+			}
+		}
+	}
+	return block.Condition != 0 && block.Condition == phiID
+}
+
 // instructionValue returns the SSA value of an instruction id, or nil.
 func (e *ssaEmitter) instructionValue(id int64) ssa.Value {
 	instruction, ok := e.fn.GetInstructionById(id)

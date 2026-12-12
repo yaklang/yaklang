@@ -320,8 +320,17 @@ type ssaEmitter struct {
 	valueTypes     map[int64]*CType
 	// Collect assignment targets while emitting the body once. SSA use lists
 	// do not include writes performed by an edge transfer or a memory effect.
-	written              map[int64]string
-	body                 strings.Builder
+	written map[int64]string
+	body    strings.Builder
+	// phiEdgeNames maps an incoming value to the phi whose variable it now
+	// writes; the value keeps its statement and loses its own name.
+	phiEdgeNames map[int64]int64
+	// bareCalls holds calls whose result nothing reads; only the call itself
+	// is emitted, with no assignment and no declaration.
+	bareCalls map[int64]bool
+	// inlineLoads holds load results rendered inside the store that consumes
+	// them instead of through a named temporary.
+	inlineLoads          map[int64]bool
 	denseBase            int64
 	denseLen             int64
 	valSlots             []ssa.Value
@@ -3157,6 +3166,9 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 	e.constIntActive = reuseMap(e.constIntActive, 0)
 	e.written = make(map[int64]string)
 	e.body.Reset()
+	e.phiEdgeNames = make(map[int64]int64)
+	e.bareCalls = make(map[int64]bool)
+	e.inlineLoads = make(map[int64]bool)
 	e.collectedIDs = e.collectedIDs[:0]
 	e.initDenseCaches()
 	e.declared = reuseMap(e.declared, 0)
@@ -5562,7 +5574,10 @@ func (e *ssaEmitter) expressionBody(value ssa.Value, depth int) string {
 	if e.loadResultIDs[value.GetId()] {
 		return e.valueName(value.GetId())
 	}
-	if _, ok := value.(*ssa.Call); ok {
+	if call, ok := value.(*ssa.Call); ok {
+		if e.inlineIDs[value.GetId()] {
+			return e.call(call)
+		}
 		return e.valueName(value.GetId())
 	}
 	// A phi or parameter is emitted by name and a constant as a literal.
@@ -7083,6 +7098,34 @@ func (e *ssaEmitter) importSlotValue(address uint64) (string, bool) {
 		return "", false
 	}
 	return fmt.Sprintf("(uint64_t)%s", cname), true
+}
+
+// loadText renders the value a load effect reads, converted to the declared
+// type of the result. The statement form and the inlined form share it so the
+// two cannot drift apart.
+func (e *ssaEmitter) loadText(info addressInfo, typ *CType, effect *ssamachine.Effect) (string, bool) {
+	value := e.lvalue(info, typ)
+	targetType := e.lvalueType(info, typ)
+	from := targetType
+	if info.isAbsolute && (targetType == nil || (targetType.Kind != TypeStruct && targetType.Kind != TypeArray)) {
+		if imported, ok := e.importSlotValue(info.absolute); ok {
+			value = imported
+			from = &CType{Kind: TypeUInt, Bits: 64, Size: 8}
+		}
+	}
+	if targetType != nil && (targetType.Kind == TypeStruct || targetType.Kind == TypeArray) {
+		value = fmt.Sprintf("(*(%s *)(&(%s)))", CTypeName(typ), value)
+		from = typ
+	}
+	declared := e.valueType(effect.Result.GetId())
+	if declared == nil {
+		return "", false
+	}
+	return assignText(declared, from, value), true
+}
+
+func (e *ssaEmitter) resetAddrCache() {
+	e.clearAnalyzeCache()
 }
 
 func (e *ssaEmitter) effect(effect *ssamachine.Effect) {
