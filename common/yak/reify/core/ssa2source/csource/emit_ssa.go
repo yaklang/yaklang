@@ -2147,17 +2147,6 @@ func (e *ssaEmitter) externPrototypes() {
 				if ct := e.cType(call.GetType()); ct != nil && ct.Kind == TypeFloat {
 					retType = CTypeName(ct)
 				}
-				if !isCppRuntimeNoopShim(callee.GetName()) && !isCppRuntimeNoopShim(name) {
-					if params, ok := e.callParams[callee.GetName()]; ok {
-						paramDecl := e.paramDecls(params)
-						if paramDecl == "" {
-							paramDecl = "void"
-						}
-						fmt.Fprintf(&e.out, "%s %s(%s);\n", retType, name, paramDecl)
-						decls[name] = retType + "|" + paramDecl
-						continue
-					}
-				}
 				fmt.Fprintf(&e.out, "%s %s();\n", retType, name)
 				decls[name] = retType + "|"
 			}
