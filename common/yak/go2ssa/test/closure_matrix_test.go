@@ -7,6 +7,21 @@ import (
 )
 
 func TestClosureSideEffectMatrix(t *testing.T) {
+	t.Run("continue after a recursive function literal", func(t *testing.T) {
+		test.CheckPrintlnValue(`package main
+func main() {
+	var walk func(int)
+	walk = func(n int) {
+		if n > 0 {
+			walk(n - 1)
+		}
+	}
+	walk(2)
+	println(42)
+}
+`, []string{"42"}, t)
+	})
+
 	t.Run("basic captured variable write", func(t *testing.T) {
 		test.CheckPrintlnValue(`package main
 
