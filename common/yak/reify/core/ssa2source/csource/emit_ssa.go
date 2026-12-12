@@ -5580,6 +5580,15 @@ func (e *ssaEmitter) expressionBody(value ssa.Value, depth int) string {
 		return alias
 	}
 	if e.loadResultIDs[value.GetId()] {
+		if e.inlineLoads[value.GetId()] {
+			if effect := e.loadResults[value.GetId()]; effect != nil {
+				if info := e.analyze(effect.Address, 0); !info.failed {
+					if text, ok := e.loadText(info, e.effectType(effect), effect); ok {
+						return text
+					}
+				}
+			}
+		}
 		return e.valueName(value.GetId())
 	}
 	if call, ok := value.(*ssa.Call); ok {

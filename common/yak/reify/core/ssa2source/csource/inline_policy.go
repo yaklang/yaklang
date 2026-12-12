@@ -1,6 +1,8 @@
 package csource
 
 import (
+	"strings"
+
 	"github.com/yaklang/yaklang/common/yak/reify/core/ssamachine"
 	"github.com/yaklang/yaklang/common/yak/ssa"
 )
@@ -256,6 +258,7 @@ func (e *ssaEmitter) planInlining() {
 			e.referencedIDs[id] = true
 		}
 	}()
+	e.planSimpleLoadInlining()
 	for id := range e.loadResultIDs {
 		value, _ := e.fn.GetValueById(id)
 		users := 0
@@ -267,6 +270,72 @@ func (e *ssaEmitter) planInlining() {
 			// A declared load result must have a declaration even when its
 			// effect is skipped here: the reads still render its name.
 			e.written[id] = e.valueName(id)
+		}
+	}
+}
+
+// planSimpleLoadInlining renders a load inside the branch or the return that
+// reads it when the read is the statement right after the load and the load
+// text is short and carries no pointer cast. The address is then spelled twice
+// on adjacent lines, which is cheaper than a name and a declaration; a longer
+// or pointer-cast read would repeat a cast chain and raise the cast count.
+func (e *ssaEmitter) planSimpleLoadInlining() {
+	if e.inlineLoads == nil {
+		e.inlineLoads = make(map[int64]bool)
+	}
+	for _, blockID := range e.fn.Blocks {
+		block, ok := e.fn.GetBasicBlockByID(blockID)
+		if !ok || block == nil {
+			continue
+		}
+		position := make(map[int64]int, len(block.Insts))
+		for index, id := range block.Insts {
+			position[id] = index
+		}
+		for id, effect := range e.loadResults {
+			if effect == nil || effect.Address == nil || effect.After == nil || !e.live[id] {
+				continue
+			}
+			value, ok := e.fn.GetValueById(id)
+			if !ok || value == nil {
+				continue
+			}
+			users := value.GetUsers()
+			if len(users) != 1 || users[0] == nil {
+				continue
+			}
+			userID := users[0].GetId()
+			userBlock := users[0].GetBlock()
+			if userBlock == nil || userBlock.GetId() != block.GetId() {
+				continue
+			}
+			anchor, ok := position[effect.After.GetId()]
+			if !ok {
+				continue
+			}
+			use, ok := position[userID]
+			if !ok || use != anchor+1 {
+				continue
+			}
+			instruction, ok := e.fn.GetInstructionById(userID)
+			if !ok || instruction == nil {
+				continue
+			}
+			switch instruction.(type) {
+			case *ssa.If, *ssa.Return:
+			default:
+				continue
+			}
+			info := e.analyze(effect.Address, 0)
+			if info.failed {
+				continue
+			}
+			text, ok := e.loadText(info, e.effectType(effect), effect)
+			if !ok || len(text) > 48 || strings.Contains(text, "(void *)") {
+				continue
+			}
+			e.inlineLoads[id] = true
+			e.named[id] = false
 		}
 	}
 }
