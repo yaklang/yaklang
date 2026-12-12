@@ -563,11 +563,12 @@ func setPhiPointerInput(phi *ssa.Phi, value ssa.Value, ptrBits int) bool {
 	case *ssa.TypeCast:
 		// A zero-extended register can carry a byte or word until a
 		// narrow store. Keep the extension and its input integer-typed.
-		if v.GetType() != nil && v.GetType().String() == "i64" {
-			src := valueByID(v, v.Value)
-			if src != nil && narrowIntegerWidth(src.GetType()) > 0 && narrowRegisterInput(v) != nil {
-				return false
-			}
+		if registerZeroExtension(v) && narrowRegisterInput(v) != nil {
+			return false
+		}
+	case *ssa.Phi:
+		if mergedZeroExtensions(v) && narrowRegisterInput(v) != nil {
+			return false
 		}
 		if setPointerWithBits(value, ptrBits) {
 			return true
@@ -745,3 +746,28 @@ func isZeroConstant(constant *ssa.ConstInst) bool {
 		return false
 	}
 }
+
+
+func registerZeroExtension(value ssa.Value) bool {
+	cast, ok := value.(*ssa.TypeCast)
+	if !ok || cast.GetType() == nil || cast.GetType().String() != "i64" {
+		return false
+	}
+	src := valueByID(cast, cast.Value)
+	return src != nil && narrowIntegerWidth(src.GetType()) > 0
+}
+
+// A later register merge can reuse a scalar join as one of its inputs.
+// Check every incoming edge before treating that join like an extension.
+func mergedZeroExtensions(phi *ssa.Phi) bool {
+	if !strings.HasPrefix(phi.GetName(), "reg:") || len(phi.Edge) < 2 {
+		return false
+	}
+	for _, id := range phi.Edge {
+		if !registerZeroExtension(valueByID(phi, id)) {
+			return false
+		}
+	}
+	return true
+}
+
