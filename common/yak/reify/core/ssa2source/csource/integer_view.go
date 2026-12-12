@@ -6,6 +6,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/yaklang/yaklang/common/yak/ssa"
 )
 
 // valueNameUse counts the occurrences of one value name in a rendered body.
@@ -380,11 +382,32 @@ func (e *ssaEmitter) planDeclNameTypes() {
 			continue
 		}
 		typ := e.valueType(id)
-		if e.integerNames[name] {
+		if e.integerNames[name] || (integerCType(typ) && typ.Alias != "size_t" && e.p.pointerSize == 8 && callResultInt(e.fn, id)) {
 			typ = integerViewType()
 		} else if pointee, ok := e.derefPointees[name]; ok {
 			typ = &CType{Kind: TypePointer, Bits: 64, Size: 8, Alias: pointee + " *"}
 		}
 		e.declNameTypes[name] = typ
 	}
+}
+
+// callResultInt reports a value whose only definition is a call and whose
+// declared C type is a plain integer: a call returns a machine word, so the
+// temporary is spelled as one instead of an integer type the call never had.
+func callResultInt(fn *ssa.Function, id int64) bool {
+	if fn == nil {
+		return false
+	}
+	value, ok := fn.GetValueById(id)
+	if !ok || value == nil {
+		return false
+	}
+	if _, call := value.(*ssa.Call); !call {
+		return false
+	}
+	switch value.GetType().GetTypeKind() {
+	case ssa.NumberTypeKind:
+		return true
+	}
+	return false
 }
