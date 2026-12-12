@@ -886,6 +886,9 @@ func (c *Config) parseProjectWithFSLegacy(
 	c.Config.SetCompileProjectBytes(scanResult.HandlerBytes)
 	scanResult.Inputs.PlannedFiles = handlerTotal
 	emitCompileScale(processCallback, 0, scanResult)
+	if restoreLimit := c.constrainCompileUnits(nil); restoreLimit != nil {
+		defer restoreLimit()
+	}
 	if restoreGC := c.applyCompileProjectGCPercent(); restoreGC != nil {
 		defer restoreGC()
 	}
