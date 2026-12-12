@@ -7030,10 +7030,10 @@ func (e *ssaEmitter) call(call *ssa.Call) string {
 		}
 		return callText
 	}
-	return e.emitExternalCall(rawName, args, argTypes, argVals)
+	return e.emitExternalCall(rawName, args, argTypes, argVals, call.GetId())
 }
 
-func (e *ssaEmitter) emitExternalCall(rawName string, args []string, argTypes []*CType, argVals []ssa.Value) string {
+func (e *ssaEmitter) emitExternalCall(rawName string, args []string, argTypes []*CType, argVals []ssa.Value, callID int64) string {
 	if ehExpr, ok := e.emitSetjmpOrEHCall(rawName, args); ok {
 		return ehExpr
 	}
@@ -7104,7 +7104,7 @@ func (e *ssaEmitter) emitExternalCall(rawName string, args []string, argTypes []
 		args[0] = fmt.Sprintf("(char *)(uintptr_t)(%s)", args[0])
 	}
 	callText := fmt.Sprintf("%s(%s)", name, strings.Join(args, ", "))
-	if isVoidExtern(base) || isVoidExtern(name) || (description != nil && description.Return != nil && description.Return.Kind == TypeVoid) {
+	if (isVoidExtern(base) || isVoidExtern(name) || (description != nil && description.Return != nil && description.Return.Kind == TypeVoid)) && !(callID != 0 && e.bareCalls[callID]) {
 		return fmt.Sprintf("((void)(%s), 0)", callText)
 	}
 	return callText
@@ -7177,7 +7177,7 @@ func (e *ssaEmitter) indirectCall(call *ssa.Call, callee ssa.Value, args []strin
 	if hasAddress {
 		if name := e.importNameAt(address); name != "" {
 			e.noteLine("import " + name)
-			return e.emitExternalCall(name, args, nil, nil)
+			return e.emitExternalCall(name, args, nil, nil, 0)
 		}
 		if fn := e.funcValByAddr[address]; fn != nil && e.selected[fn.GetName()] && !e.knownExtern(fn.GetName()) {
 			ret, params, _ := e.signature(fn)

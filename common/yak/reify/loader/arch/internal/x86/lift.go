@@ -829,15 +829,20 @@ func (l *lifter) lea(ins instruction) {
 		l.unsupported(ins)
 		return
 	}
-	var address core.ValueID
-	if isPointerLikeLEAMem(memory) {
-		address = l.address(ins, memory)
-	} else {
-		address = l.leaArithmetic(ins, memory)
+	// A narrow LEA keeps only the low bits of the sum. Computing that
+	// sum does not dereference the base or prove it is a pointer.
+	// An address-size override can still make the whole address fit.
+	addrBits := uint16(ins.inst.AddrSize)
+	if addrBits == 0 {
+		addrBits = l.profile.Bits
 	}
-	if destinationBits != l.profile.Bits {
-		address = l.operation(ins, core.OpTruncate, []core.Operand{l.value(address)}, destinationBits, core.EffectNone)
-	}
+	asPointer := destinationBits >= addrBits || (memory.Base == 0 && memory.Index == 0)
+	address := l.effectiveAddress(ins, memory, asPointer)
+	// Address-size overrides wrap the entire sum. A wider destination
+	// receives the zero-extended address, never the carry from that sum.
+	lowBits := min(destinationBits, addrBits)
+	address = l.coerce(ins, address, l.profile.Bits, lowBits, false)
+	address = l.coerce(ins, address, lowBits, destinationBits, false)
 	l.writePlace(ins, destination, address)
 }
 
@@ -2172,8 +2177,21 @@ func (l *lifter) signedDisp(disp int64) int64 {
 	return int64(int32(uint32(disp)))
 }
 
-// RIP-relative displacements are relative to the end of the instruction.
 func (l *lifter) address(ins instruction, memory x86asm.Mem) core.ValueID {
+	return l.effectiveAddress(ins, memory, true)
+}
+
+// RIP-relative displacements are relative to the end of the instruction.
+func (l *lifter) effectiveAddress(ins instruction, memory x86asm.Mem, pointer bool) core.ValueID {
+	add := func(left, right core.ValueID) core.ValueID {
+		if pointer {
+			return l.addAddress(ins, left, right)
+		}
+		if left == 0 {
+			return right
+		}
+		return l.operation(ins, core.OpAdd, []core.Operand{l.value(left), l.value(right)}, l.profile.Bits, core.EffectNone)
+	}
 	var result core.ValueID
 	if memory.Base == x86asm.RIP {
 		if len(l.relocations) > 0 {
@@ -2198,7 +2216,7 @@ func (l *lifter) address(ins instruction, memory x86asm.Mem) core.ValueID {
 	} else if memory.Base != 0 {
 		base, ok := l.readAddressRegister(ins, memory.Base)
 		if ok {
-			result = l.pointerFrom(ins.address, base)
+			result = add(0, base)
 		}
 	}
 	if memory.Index != 0 && memory.Scale != 0 {
@@ -2208,12 +2226,12 @@ func (l *lifter) address(ins instruction, memory x86asm.Mem) core.ValueID {
 				scale := l.constant(ins.address, uint64(memory.Scale), 64)
 				index = l.operation(ins, core.OpMul, []core.Operand{l.value(index), l.value(scale)}, 64, core.EffectNone)
 			}
-			result = l.addAddress(ins, result, index)
+			result = add(result, index)
 		}
 	}
 	if memory.Base != x86asm.RIP && memory.Disp != 0 {
 		displacement := l.constant(ins.address, uint64(l.signedDisp(memory.Disp)), 64)
-		result = l.addAddress(ins, result, displacement)
+		result = add(result, displacement)
 	}
 	if result == 0 {
 		result = l.pointerConstant(ins.address, 0)
