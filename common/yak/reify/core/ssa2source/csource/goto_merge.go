@@ -1,0 +1,131 @@
+package csource
+
+import "regexp"
+
+// Consecutive one-arm branches that jump to the same label test a value for
+// several possible states and leave on a match. C's || evaluates left to right
+// and stops at the first true operand, so the run is one branch: the conditions
+// stay in order and a later one still does not run after a match.
+//
+// The merge only touches branches that print nothing but a jump, which is what
+// the pattern matches: any statement between them would fail to match.
+var gotoArmPattern = regexp.MustCompile(
+	`(?m)^([ \t]*)if \((.+)\) \{\n[ \t]*goto (L_[A-Za-z0-9_]+);\n[ \t]*\}\n`)
+
+// maxMergedConditionLine keeps the merged header inside the line width budget.
+const maxMergedConditionLine = 180
+
+// mergeGotoArms folds each run of same-target one-arm branches into one branch
+// with a ||-joined condition, and keeps the source ranges on the same text.
+func (e *ssaEmitter) mergeGotoArms() {
+	body := e.body.String()
+	type arm struct {
+		start, end int
+		indent     string
+		condition  string
+		target     string
+	}
+	var runs [][]arm
+	var current []arm
+	for _, loc := range gotoArmPattern.FindAllStringSubmatchIndex(body, -1) {
+		item := arm{
+			start:     loc[0],
+			end:       loc[1],
+			indent:    body[loc[2]:loc[3]],
+			condition: body[loc[4]:loc[5]],
+			target:    body[loc[6]:loc[7]],
+		}
+		last := len(current) - 1
+		if last >= 0 && current[last].end == item.start && current[last].target == item.target && current[last].indent == item.indent {
+			current = append(current, item)
+			continue
+		}
+		if len(current) > 1 {
+			runs = append(runs, current)
+		}
+		current = []arm{item}
+	}
+	if len(current) > 1 {
+		runs = append(runs, current)
+	}
+	if len(runs) == 0 {
+		return
+	}
+	var edits []textEdit
+	for _, run := range runs {
+		start := 0
+		for start < len(run)-1 {
+			// Grow the group while the joined header still fits one line.
+			width := len(run[start].indent) + len("if () {") + len(run[start].condition)
+			stop := start + 1
+			for stop < len(run) {
+				added := len(run[stop].condition) + len(" || ")
+				if width+added > maxMergedConditionLine-1 {
+					break
+				}
+				width += added
+				stop++
+			}
+			if stop-start < 2 {
+				start++
+				continue
+			}
+			joined := run[start].condition
+			for _, item := range run[start+1 : stop] {
+				joined += " || " + item.condition
+			}
+			replacement := run[start].indent + "if (" + joined + ") {\n" +
+				run[start].indent + "    goto " + run[start].target + ";\n" +
+				run[start].indent + "}\n"
+			edits = append(edits, textEdit{start: run[start].start, end: run[stop-1].end, text: replacement})
+			start = stop
+		}
+	}
+	if len(edits) == 0 {
+		return
+	}
+	text := applyTextEdits(body, edits)
+	e.body.Reset()
+	e.body.WriteString(text)
+	for index, item := range e.sourceRanges {
+		item.start = remapEdited(item.start, edits)
+		item.end = remapEdited(item.end, edits)
+		e.sourceRanges[index] = item
+	}
+}
+
+// textEdit replaces the bytes in [start, end) with text.
+type textEdit struct {
+	start, end int
+	text       string
+}
+
+// applyTextEdits rebuilds text with every edit applied; the edits are sorted
+// and do not overlap.
+func applyTextEdits(text string, edits []textEdit) string {
+	out := make([]byte, 0, len(text))
+	previous := 0
+	for _, edit := range edits {
+		out = append(out, text[previous:edit.start]...)
+		out = append(out, edit.text...)
+		previous = edit.end
+	}
+	return string(append(out, text[previous:]...))
+}
+
+// remapEdited maps a byte offset of the old text onto the edited text. An
+// offset inside a replaced region lands at the start of its replacement.
+func remapEdited(offset int, edits []textEdit) int {
+	delta := 0
+	for _, edit := range edits {
+		if offset >= edit.end {
+			delta += len(edit.text) - (edit.end - edit.start)
+			continue
+		}
+		if offset > edit.start {
+			return edit.start + delta
+		}
+		break
+	}
+	return offset + delta
+}
