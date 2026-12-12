@@ -167,7 +167,7 @@ func (e *ssaEmitter) emitLeavingArm(block *ssa.BasicBlock, ifInstruction *ssa.If
 	if join == 0 || join == ifInstruction.True || !inSeq[join] {
 		return 0, false
 	}
-	position, run, ok := leavingArmRun(seq, index, block.GetId(), ifInstruction.True, join,
+	position, run, ok := leavingArmRun(seq, index, block.GetId(), ifInstruction.True, join, len(e.edgeCopyLines(block.GetId(), join)) == 0,
 		e.predecessorsOf,
 		func(id int64) []int64 {
 			target, found := e.blocks[id]
@@ -178,7 +178,7 @@ func (e *ssaEmitter) emitLeavingArm(block *ssa.BasicBlock, ifInstruction *ssa.If
 		},
 		func(id int64) bool {
 			target, found := e.blocks[id]
-			return found && target != nil && !e.emitted[id] && !e.tailReturn[id]
+			return found && target != nil && !e.emitted[id]
 		})
 	if !ok {
 		return 0, false
@@ -197,8 +197,10 @@ func (e *ssaEmitter) emitLeavingArm(block *ssa.BasicBlock, ifInstruction *ssa.If
 // leavingArmRun returns the position of the join and the run the taken arm
 // owns. The run starts at the block printed right after the branch, stops at
 // the join, and every block in it is entered only from the branch or from an
-// earlier block of the run.
-func leavingArmRun(seq []int64, index int, branch, arm, join int64,
+// earlier block of the run. A run may jump to the join only when the join
+// needs no copies on that edge: the copies run after the braces, and a jump
+// would step over them.
+func leavingArmRun(seq []int64, index int, branch, arm, join int64, bareJoin bool,
 	preds func(int64) []int64, succs func(int64) []int64, usable func(int64) bool) (int, []int64, bool) {
 	if index+1 >= len(seq) || seq[index+1] != arm {
 		return 0, nil, false
@@ -220,7 +222,7 @@ func leavingArmRun(seq []int64, index int, branch, arm, join int64,
 			}
 		}
 		for _, succ := range succs(id) {
-			if succ == join {
+			if succ == join && !bareJoin {
 				return 0, nil, false
 			}
 		}
