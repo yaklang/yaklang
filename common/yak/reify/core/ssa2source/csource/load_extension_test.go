@@ -69,3 +69,39 @@ int main(void) {
 		}
 	}
 }
+
+func TestLoadExtensionAtRegisterJoin(t *testing.T) {
+	for _, tc := range []struct {
+		name, source, op, read, typ string
+		mask                        bool
+	}{
+		{"read low byte", "i8", "zext", "al", "i8", false},
+		{"read low word", "i16", "zext", "ax", "i16", false},
+		{"read full register", "i8", "zext", "rax", "i64", true},
+		{"retain truncation", "i64", "trunc", "rax", "i64", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			text := renderControlFlow(t, `block b1 @ 0x1000
+  0x1000  v1:ptr64 = read_register %rdi
+  0x1001  v2:`+tc.source+` = load v1 [read_memory]
+  0x1002  v3:i32 = `+tc.op+` v2
+  0x1003  write_register %eax, v3
+  0x1004  v4:i8 = read_register %al
+  0x1005  branch v4 -> b2, b3
+block b2 @ 0x1006
+  0x1006  v5:ptr64 = read_register %rsi
+  0x1007  v6:`+tc.source+` = load v5 [read_memory]
+  0x1008  v7:i32 = `+tc.op+` v6
+  0x1009  write_register %eax, v7
+  0x100a  jump -> b3
+block b3 @ 0x100b
+  0x100b  v8:`+tc.typ+` = read_register %`+tc.read+`
+  0x100c  return v8`)
+			load := "uint" + tc.source[1:] + "_t *)(p"
+			if !strings.Contains(text, load+"0)") || !strings.Contains(text, load+"1)") ||
+				strings.Contains(text, "& 0xffffffffULL") != tc.mask {
+				t.Fatalf("unexpected load or register conversion:\n%s", text)
+			}
+		})
+	}
+}

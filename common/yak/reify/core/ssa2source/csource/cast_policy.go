@@ -429,8 +429,9 @@ func (e *ssaEmitter) binOpTextCType(binop *ssa.BinOp) *CType {
 		if leftPointer {
 			return e.bytePointerType()
 		}
-		if rightPointer {
-			// An integer minus an address is written as 64-bit arithmetic.
+		if rightPointer || (e.integerViews[binop.X] && isPointerSSA(binop.GetType())) {
+			// An integer view of a pointer also makes subtraction numeric,
+			// even if a later phi gave the result an SSA pointer type.
 			return unsignedType(8)
 		}
 	case ssa.OpDiv, ssa.OpMod:

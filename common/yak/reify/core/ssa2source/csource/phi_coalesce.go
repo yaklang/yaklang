@@ -356,6 +356,15 @@ func (e *ssaEmitter) edgeNameIsFree(block *ssa.BasicBlock, phiID int64, index in
 		if !e.blockDominates(otherBlock.GetId(), pred.GetId()) || e.blockDominates(block.GetId(), otherBlock.GetId()) {
 			return false
 		}
+		// A different incoming edge can overwrite the earlier phi.
+		// Only reads in its defining block and this edge copy are
+		// known to precede the merge.
+		for _, read := range e.live[incoming] {
+			if read.block == otherBlock.GetId() || (read.edge && read.block == pred.GetId() && read.at == phiID) {
+				continue
+			}
+			return false
+		}
 		// Both phis are defined together before reaching the branch.
 		// Their copies must not write the same variable on entry.
 		for _, id := range otherBlock.Phis {
