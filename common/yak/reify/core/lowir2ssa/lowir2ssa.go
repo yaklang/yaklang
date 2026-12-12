@@ -2463,8 +2463,29 @@ func (c *converter) emitBinOpWidth(op ssa.BinaryOpcode, left, right ssa.Value, b
 	return c.builder.EmitBinOp(op, left, right)
 }
 
-// foldBinOpWidth computes one operation on two constants and truncates it.
+// A subregister read produces its own cast. Two such reads of the same
+// register version still clear the register when XORed together.
+func sameXorInput(left, right ssa.Value) bool {
+	if left == nil || right == nil {
+		return false
+	}
+	if left.GetId() > 0 && left.GetId() == right.GetId() {
+		return true
+	}
+	a, ok := ssa.ToTypeCast(left)
+	if !ok {
+		return false
+	}
+	b, ok := ssa.ToTypeCast(right)
+	return ok && a.Value > 0 && a.Value == b.Value && a.GetType() != nil &&
+		b.GetType() != nil && a.GetType().String() == b.GetType().String()
+}
+
+// foldBinOpWidth folds constants and register clears at the result width.
 func (c *converter) foldBinOpWidth(op ssa.BinaryOpcode, left, right ssa.Value, bits uint16) (ssa.Value, bool) {
+	if op == ssa.OpXor && sameXorInput(left, right) {
+		return c.newConstant(int64(0), c.typeFor(integerType(bits))), true
+	}
 	value, ok := c.foldBinOp(op, left, right)
 	if !ok {
 		return nil, false
