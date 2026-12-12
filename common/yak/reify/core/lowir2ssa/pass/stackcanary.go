@@ -775,7 +775,12 @@ func (s *canaryState) scanChecks() bool {
 			if !ok {
 				continue
 			}
-			for _, ref := range []instructionRef{{block: blockIndex, index: index}, flagsRef, conditionRef, branchRef} {
+			if branchRef.block == blockIndex && s.zeroReturnOnSuccess(block.Instructions[index:branchRef.index+1], okBlock) {
+				foldToConstant(instruction, 0)
+			} else {
+				s.markRemoved(blockIndex, index)
+			}
+			for _, ref := range []instructionRef{flagsRef, conditionRef, branchRef} {
 				s.markRemoved(ref.block, ref.index)
 			}
 			s.rewrites[branchRef] = okBlock
@@ -786,6 +791,43 @@ func (s *canaryState) scanChecks() bool {
 		}
 	}
 	return found
+}
+
+// A sub or xor can overwrite the return register just before a shared
+// epilogue. Keep that write when the surviving edge proves it is zero.
+// Otherwise the return would read a stale value from before the check.
+func (s *canaryState) zeroReturnOnSuccess(seq []core.Instruction, success core.BlockID) bool {
+	regs := s.facts.Registers
+	if regs.Return == "" || regs.Width == 0 || len(seq) != 7 {
+		return false
+	}
+	// Require the direct register write and flags chain, without other
+	// uses of the difference between its computation and the branch.
+	op, write, flags := seq[0], seq[1], seq[2]
+	cond, branch := seq[5], seq[6]
+	if (op.Kind != core.OpSub && op.Kind != core.OpXor) || len(op.Results) != 1 ||
+		op.Results[0].Type.Bits != regs.Width || write.Kind != core.OpWriteRegister || len(write.Operands) != 2 ||
+		write.Operands[1].Kind != core.OperandValue || write.Operands[1].Value != op.Results[0].ID {
+		return false
+	}
+	if flags.Kind != core.OpIntrinsic || len(flags.Operands) != 4 ||
+		flags.Operands[0].Name != core.FlagsIntrinsicPrefix+string(op.Kind) ||
+		flags.Operands[3].Kind != core.OperandValue || flags.Operands[3].Value != op.Results[0].ID ||
+		seq[3].Kind != core.OpWriteRegister || seq[4].Kind != core.OpReadRegister ||
+		cond.Kind != core.OpIntrinsic || len(cond.Operands) != 2 {
+		return false
+	}
+	cc, ok := core.ParseCondition(strings.TrimPrefix(cond.Operands[0].Name, core.ConditionIntrinsicPrefix))
+	if !ok || !(cc.Op == core.CompareEQ && branch.Targets[0] == success ||
+		cc.Op == core.CompareNE && branch.Targets[1] == success) {
+		return false
+	}
+	dest := write.Operands[0]
+	result := registerViewFor(s.facts, regs.Return, regs.Width)
+	tail := s.function.Blocks[s.blockIndex(success)]
+	return dest.Kind == core.OperandRegister && registerViewFor(s.facts, dest.Name, dest.Type.Bits) == result &&
+		isReturnEpilogue(tail) && !blockWritesReturnRegister(tail, s.facts, result) &&
+		returnsRegisterValue(tail, s.facts, result)
 }
 
 // scanFlagChecks handles comparisons that the lifter folds directly into a

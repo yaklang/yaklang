@@ -148,7 +148,7 @@ var cFunctions = map[string]Definition{
 	"labs":        {Name: "labs", Params: []Param{param("value", longType)}, Return: longType},
 	"strtoul":     {Name: "strtoul", Params: []Param{param("s", stringType), param("end", ptrType), param("base", intType)}, Return: sizeType},
 	"strtoll":     {Name: "strtoll", Params: []Param{param("s", stringType), param("end", ptrType), param("base", intType)}, Return: longType},
-	"strtoull":    {Name: "strtoull", Params: []Param{param("s", stringType), param("end", ptrType), param("base", intType)}, Return: sizeType},
+	"strtoull":    {Name: "strtoull", Params: []Param{param("s", stringType), param("end", ptrType), param("base", intType)}, Return: Type{Kind: UInt, Bits: 64}},
 	"strtod":      {Name: "strtod", Params: []Param{param("s", stringType), param("end", ptrType)}, Return: Type{Kind: Float, Bits: 64}},
 	"strtof":      {Name: "strtof", Params: []Param{param("s", stringType), param("end", ptrType)}, Return: Type{Kind: Float, Bits: 32}},
 	"mkstemp":     {Name: "mkstemp", Params: []Param{param("template", ptrType)}, Return: intType},

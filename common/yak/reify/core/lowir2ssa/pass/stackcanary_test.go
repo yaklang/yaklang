@@ -1,6 +1,7 @@
 package pass
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/yaklang/yaklang/common/yak/reify/core"
@@ -244,3 +245,53 @@ func TestRemoveStackCanaryGlobalGuard(t *testing.T) {
 		}
 	}
 }
+
+
+// A shared epilogue must observe the register written by the check.
+func TestCanaryComparisonRegisterOnSuccess(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		zero    bool
+		replace []string
+	}{
+		{"taken", true, nil},
+		{"fallthrough", true, []string{"cond.e", "cond.ne", "b3, b2", "b2, b3"}},
+		{"xor", true, []string{"sub v18", "xor v18", "flags.sub", "flags.xor"}},
+		{"nonzero", false, []string{"cond.e", "cond.ne"}},
+		{"ordered", false, []string{"cond.e", "cond.l"}},
+		{"other-result", false, []string{"v18, v22, v23", "v18, v23, v22"}},
+		{"different-register", false, []string{"write_register %rax, v23", "write_register %rcx, v23"}},
+		{"explicit-return", false, []string{"return [", "return %rdi ["}},
+		{"later-write", false, []string{"return [", "write_register %eax, v1 [write_register]\n  0x7022  return ["}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			src := strings.NewReplacer(tc.replace...).Replace(canaryLowIR)
+			if len(tc.replace) > 0 && src == canaryLowIR {
+				t.Fatal("fixture unchanged")
+			}
+			ir, err := lowirtext.Parse(src)
+			if err != nil {
+				t.Fatal(err)
+			}
+			fn := ir.Functions[0]
+			facts := amd64Facts
+			facts.Registers = x86Facts().Registers
+			RemoveStackCanary(&fn, facts)
+			zeros := map[core.ValueID]bool{}
+			wroteZero := false
+			for _, inst := range fn.Blocks[0].Instructions {
+				if inst.Kind == core.OpConstant {
+					op := inst.Operands[0]
+					zeros[inst.Results[0].ID] = op.Kind == core.OperandConstant && len(op.Literal) == 8 && literalUint64(op.Literal) == 0
+				}
+				if inst.Kind == core.OpWriteRegister && inst.Operands[0].Name == "rax" {
+					wroteZero = zeros[inst.Operands[1].Value]
+				}
+			}
+			if wroteZero != tc.zero {
+				t.Fatalf("wrote zero = %v, want %v", wroteZero, tc.zero)
+			}
+		})
+	}
+}
+

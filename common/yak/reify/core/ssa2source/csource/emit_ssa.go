@@ -4796,8 +4796,11 @@ func (e *ssaEmitter) valueType(id int64) *CType {
 				// LowIR computes every integer in a 64-bit register. Declaring
 				// the carrier at that width keeps each operation in 64-bit
 				// arithmetic, and the declaration performs the extension that
-				// the SSA cast nodes used to spell out.
-				typ = unsignedType(8)
+				// the SSA cast nodes used to spell out. Keep a target alias
+				// such as size_t when it already has that unsigned width.
+				if carrier := unsignedType(8); !sameCType(typ, carrier) {
+					typ = carrier
+				}
 			}
 		}
 	}
@@ -8361,6 +8364,11 @@ func (e *ssaEmitter) cType(typ ssa.Type) *CType {
 	case ssa.BooleanTypeKind:
 		return cTypeBool
 	case ssa.NumberTypeKind:
+		if name == "size_t" {
+			size := *unsignedType(e.p.pointerSize)
+			size.Alias = name
+			return &size
+		}
 		if strings.HasPrefix(name, "ptr") {
 			return e.p.pointerType()
 		}
@@ -8390,12 +8398,16 @@ func (e *ssaEmitter) cType(typ ssa.Type) *CType {
 	return unsignedType(e.p.pointerSize)
 }
 
-// isUnsignedSpelling reports the iN integer spelling used for unsigned values.
+// Unsigned values use iN in LowIR and uintN in symbol definitions.
 func isUnsignedSpelling(name string) bool {
-	if len(name) < 2 || name[0] != 'i' {
+	width, ok := strings.CutPrefix(name, "uint")
+	if !ok {
+		width, ok = strings.CutPrefix(name, "i")
+	}
+	if !ok || width == "" {
 		return false
 	}
-	for _, char := range name[1:] {
+	for _, char := range width {
 		if char < '0' || char > '9' {
 			return false
 		}
