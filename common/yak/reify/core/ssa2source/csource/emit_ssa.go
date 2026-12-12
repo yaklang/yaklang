@@ -310,14 +310,17 @@ type ssaEmitter struct {
 	resolving      map[int64]bool
 	blockNext      map[int64]int64
 	blockRefs      map[int64]bool
-	referencedIDs  map[int64]bool
-	frameUsed      bool
-	locals         []*ssaLocal
-	valueNames     map[int64]string
-	nameToID       map[string]int64
-	valCache       map[int64]ssa.Value
-	instCache      map[int64]ssa.Instruction
-	valueTypes     map[int64]*CType
+	// tailReturn marks a block the renderer folds into the jumps that reach
+	// it: the block holds nothing but a return.
+	tailReturn    map[int64]bool
+	referencedIDs map[int64]bool
+	frameUsed     bool
+	locals        []*ssaLocal
+	valueNames    map[int64]string
+	nameToID      map[string]int64
+	valCache      map[int64]ssa.Value
+	instCache     map[int64]ssa.Instruction
+	valueTypes    map[int64]*CType
 	// Collect assignment targets while emitting the body once. SSA use lists
 	// do not include writes performed by an edge transfer or a memory effect.
 	written map[int64]string
@@ -3154,6 +3157,7 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 	e.resolving = reuseMap(e.resolving, 0)
 	e.blockNext = nil
 	e.blockRefs = nil
+	e.tailReturn = nil
 	e.referencedIDs = nil
 	e.frameUsed = false
 	e.valueNames = reuseMap(e.valueNames, 0)
@@ -4600,6 +4604,34 @@ func (e *ssaEmitter) assignmentName(id int64) string {
 	return name
 }
 
+func (e *ssaEmitter) tailReturnText(block *ssa.BasicBlock) (string, bool) {
+	instruction, ok := e.fn.GetInstructionById(block.Insts[0])
+	if !ok || instruction == nil {
+		return "", false
+	}
+	ret, ok := instruction.(*ssa.Return)
+	if !ok {
+		return "", false
+	}
+	e.pendingSource = append(e.pendingSource, ret.GetId())
+	if e.signatureReturnVoid() {
+		return "return;", true
+	}
+	if len(ret.Results) == 0 {
+		return "return 0;", true
+	}
+	value, ok := e.fn.GetValueById(ret.Results[0])
+	if !ok || value == nil {
+		return "return 0;", true
+	}
+	retType, _, _ := e.signature(e.fn)
+	text := e.assignmentText(value, retType)
+	if retType.Kind == TypeStruct || retType.Kind == TypeArray {
+		return "return " + text + ";", true
+	}
+	return "return " + assignText(retType, e.exprCType(value), text) + ";", true
+}
+
 func (e *ssaEmitter) edgeCopyText(phiID int64, incoming ssa.Value) string {
 	if incoming == nil {
 		return ""
@@ -4797,6 +4829,9 @@ func (e *ssaEmitter) uniqueLocal(name string) string {
 }
 
 func (e *ssaEmitter) block(block *ssa.BasicBlock) {
+	if e.tailReturn[block.GetId()] {
+		return
+	}
 	e.curBlock = block.GetId()
 	e.activeStorePlan = e.buildBlockStoreCoalescePlan(block)
 	defer func() { e.activeStorePlan = nil }()
@@ -4921,6 +4956,65 @@ func (e *ssaEmitter) planBlockLayout() {
 				}
 			}
 		}
+	}
+	e.planTailReturns()
+}
+
+// successorsInEmission lists successors in the order the branch prints them.
+func (e *ssaEmitter) successorsInEmission(block *ssa.BasicBlock) []int64 {
+	for _, id := range block.Insts {
+		instruction, ok := e.fn.GetInstructionById(id)
+		if !ok || instruction == nil {
+			continue
+		}
+		switch typed := instruction.(type) {
+		case *ssa.If:
+			return []int64{typed.False, typed.True}
+		case *ssa.Jump:
+			return []int64{typed.To}
+		case *ssa.Return:
+			return nil
+		}
+	}
+	return nil
+}
+
+// planTailReturns marks blocks that hold nothing but a return and no fallthrough.
+func (e *ssaEmitter) planTailReturns() {
+	e.tailReturn = make(map[int64]bool)
+	fallthroughInto := make(map[int64]bool)
+	for _, blockID := range e.fn.Blocks {
+		block, ok := e.fn.GetBasicBlockByID(blockID)
+		if !ok || block == nil {
+			continue
+		}
+		next := e.blockNext[blockID]
+		if next == 0 {
+			continue
+		}
+		for _, successor := range e.successorsInEmission(block) {
+			if successor == next {
+				fallthroughInto[next] = true
+			}
+		}
+	}
+	for _, blockID := range e.fn.Blocks {
+		if blockID == e.fn.Blocks[0] || fallthroughInto[blockID] {
+			continue
+		}
+		block, ok := e.fn.GetBasicBlockByID(blockID)
+		if !ok || block == nil || len(block.Insts) != 1 {
+			continue
+		}
+		instruction, ok := e.fn.GetInstructionById(block.Insts[0])
+		if !ok || instruction == nil {
+			continue
+		}
+		ret, ok := instruction.(*ssa.Return)
+		if !ok || len(ret.Results) > 1 {
+			continue
+		}
+		e.tailReturn[blockID] = true
 	}
 }
 
@@ -5272,6 +5366,12 @@ func (e *ssaEmitter) edge(from, to *ssa.BasicBlock) {
 			e.writeStatement(fmt.Sprintf("            %s = __phi_%d;", c.lhs, i))
 		}
 		e.out.WriteString("        }\n")
+	}
+	if e.tailReturn[to.GetId()] {
+		if text, ok := e.tailReturnText(to); ok {
+			e.writeStatement("        " + text)
+			return
+		}
 	}
 	if e.isFallthrough(from, to) {
 		// Falling out of the block reaches the same label.
