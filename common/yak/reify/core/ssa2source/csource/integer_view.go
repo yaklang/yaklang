@@ -365,6 +365,10 @@ func (e *ssaEmitter) planDeclNameTypes() {
 	for id := range e.named {
 		add(id)
 	}
+	// Include operands that only the final declaration safety net sees.
+	for id := range e.valueNames {
+		add(id)
+	}
 	if e.fn != nil {
 		for _, blockID := range e.fn.Blocks {
 			block, ok := e.fn.GetBasicBlockByID(blockID)
