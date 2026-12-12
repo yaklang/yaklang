@@ -316,7 +316,6 @@ type ssaEmitter struct {
 	aliasIDs       map[int64]int64
 	hoistedIDs     map[int64]bool
 	hoisted        map[int64][]*ssa.Value
-	keyCache       map[int64]string
 	cseValues      map[string]cseEntry
 	dominators     map[int64]map[int64]bool
 	curBlock       int64
@@ -354,6 +353,7 @@ type ssaEmitter struct {
 	written   map[int64]string
 	body      strings.Builder
 	copySites []phiCopySite
+	edgeTemps []string
 	// phiEdgeNames maps an incoming value to the phi whose variable it now
 	// writes; the value keeps its statement and loses its own name.
 	phiEdgeNames map[int64]int64
@@ -3216,6 +3216,7 @@ func reuseMap[K comparable, V any](m map[K]V, hint int) map[K]V {
 
 func (e *ssaEmitter) function(function *ssa.Function) {
 	e.fn = function
+	e.edgeTemps = e.edgeTemps[:0]
 	e.savedFrameSlot = false
 	e.recoveredCache = nil
 	e.recoveredByID = nil
@@ -3231,7 +3232,6 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 	e.aliasIDs = nil
 	e.hoistedIDs = nil
 	e.hoisted = nil
-	e.keyCache = nil
 	e.cseValues = make(map[string]cseEntry)
 	e.dominators = nil
 	e.curBlock = 0
@@ -3359,7 +3359,8 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 	// source ranges keep pointing at the emitted text.
 	e.body.Reset()
 	e.body.WriteString(bodyText)
-	e.stripDeadPhiCopies(rangeStart)
+	e.collectBodyCopySites()
+	frameOrigins := e.stripDeadPhiCopies(rangeStart)
 	e.stripUnusedLabels(rangeStart)
 	e.mergeGotoArms(rangeStart)
 	e.directPhiWrites(rangeStart)
@@ -3399,6 +3400,7 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 
 	fmt.Fprintf(&e.out, "/* ABI %s */\n", e.abiComment(ret, params))
 	fmt.Fprintf(&e.out, "static %s %s(%s) {\n", CTypeName(ret), name, e.paramDecls(params))
+	frameStart := e.out.Len()
 	emittedDecl := false
 	if e.frameSize > 0 && e.frameUsed {
 		frameArrName := fmt.Sprintf("__reify_frame_%d", e.frameID)
@@ -3412,6 +3414,8 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 				fmt.Fprintf(&e.out, "    if (%s != %s_fb) __reify_sp32 += %d;\n", frameArrName, frameArrName, aligned)
 				fmt.Fprintf(&e.out, "    memset(%s, 0, %d);\n", frameArrName, total)
 				fmt.Fprintf(&e.out, "    uint8_t *frame = %s + %d;\n", frameArrName, e.frameSize)
+			} else if e.p != nil && e.p.bits == 64 && isUsedIdent("frame") {
+				fmt.Fprintf(&e.out, "    uint8_t *frame = (uint8_t[%d]){0} + %d;\n", total, e.frameSize)
 			} else {
 				fmt.Fprintf(&e.out, "    uint8_t %s[%d] = {0};\n", frameArrName, total)
 				fmt.Fprintf(&e.out, "    uint8_t *frame = %s + %d;\n", frameArrName, e.frameSize)
@@ -3419,6 +3423,7 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 			emittedDecl = true
 		}
 	}
+	frameEnd := e.out.Len()
 	for _, local := range e.locals {
 		if local.Name == "" || local.Local.Param || !isUsedIdent(local.Name) {
 			continue
@@ -3571,6 +3576,13 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 		}
 		e.out.WriteString(";\n")
 	}
+	for _, declaration := range e.edgeTemps {
+		if declaration == "" {
+			continue
+		}
+		e.out.WriteString("    " + declaration + ";\n")
+		emittedDecl = true
+	}
 	if emittedDecl {
 		e.out.WriteString("\n")
 	}
@@ -3579,6 +3591,12 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 		for i := rangeStart; i < len(e.sourceRanges); i++ {
 			e.sourceRanges[i].start += bodyOffset
 			e.sourceRanges[i].end += bodyOffset
+		}
+	}
+	if frameEnd > frameStart {
+		for _, item := range frameOrigins {
+			item.start, item.end = frameStart, frameEnd
+			e.sourceRanges = append(e.sourceRanges, item)
 		}
 	}
 	e.out.WriteString(bodyText)
@@ -4312,6 +4330,10 @@ func (e *ssaEmitter) collectPointerAliases() {
 		if info.local.Local.Type == nil || info.local.Local.Type.Kind != TypePointer {
 			continue
 		}
+		if _, param := effect.Value.(*ssa.Parameter); param {
+			// A later spill cannot replace reads that precede it.
+			continue
+		}
 		valID := effect.Value.GetId()
 		if _, exists := e.pointerAlias[valID]; exists {
 			continue
@@ -4849,6 +4871,7 @@ func (e *ssaEmitter) writeTempDeclarations() {
 		typ := e.declaredType(name)
 		decls = append(decls, Declare(typ, name))
 	}
+	decls = append(decls, e.edgeTemps...)
 	for _, declaration := range declarationLines(decls) {
 		for _, line := range wrapStatement("    " + declaration) {
 			e.out.WriteString(line)
@@ -4859,6 +4882,11 @@ func (e *ssaEmitter) writeTempDeclarations() {
 
 func bodyIdentifiers(body string) map[string]bool {
 	names := make(map[string]bool)
+	addIdentifiers(body, names)
+	return names
+}
+
+func addIdentifiers(body string, names map[string]bool) {
 	for i := 0; i < len(body); i++ {
 		c := body[i]
 		if c != '_' && !(c >= 'a' && c <= 'z') && !(c >= 'A' && c <= 'Z') {
@@ -4874,7 +4902,6 @@ func bodyIdentifiers(body string) map[string]bool {
 		}
 		names[body[start:i+1]] = true
 	}
-	return names
 }
 
 func parseValueName(name string) (int64, bool) {
@@ -5698,22 +5725,34 @@ func (e *ssaEmitter) edge(from, to *ssa.BasicBlock) {
 		c := copies[0]
 		e.writeStatement(fmt.Sprintf("        %s = %s;", c.lhs, c.expr))
 	} else if len(copies) > 1 {
-		// SSA phi nodes execute in parallel. Stage all right-hand sides into
-		// block-scoped temporaries before writing any destination so a cyclic
-		// or dependent update (e.g., a, b = b, a % b) never reads a clobbered value.
-		e.out.WriteString("        {\n")
-		for i, c := range copies {
+		simple := true
+		for _, c := range copies {
 			if c.isVec {
-				e.writeStatement(fmt.Sprintf("            %s __phi_%d = %s;", c.typ, i, c.expr))
-			} else {
-				e.writeStatement(fmt.Sprintf("            %s __phi_%d = %s;", c.typ, i, c.expr))
-
+				simple = false
+				break
 			}
 		}
-		for i, c := range copies {
-			e.writeStatement(fmt.Sprintf("            %s = __phi_%d;", c.lhs, i))
+		if simple {
+			moves := make([]edgeMove, 0, len(copies))
+			for _, c := range copies {
+				moves = append(moves, edgeMove{dst: c.lhs, rhs: c.expr})
+			}
+			for _, line := range e.parallelCopies(moves) {
+				e.writeStatement("        " + line)
+			}
+		} else {
+			// SSA phi nodes execute in parallel. Stage all right-hand sides into
+			// block-scoped temporaries before writing any destination so a cyclic
+			// or dependent update (e.g., a, b = b, a % b) never reads a clobbered value.
+			e.out.WriteString("        {\n")
+			for i, c := range copies {
+				e.writeStatement(fmt.Sprintf("            %s __phi_%d = %s;", c.typ, i, c.expr))
+			}
+			for i, c := range copies {
+				e.writeStatement(fmt.Sprintf("            %s = __phi_%d;", c.lhs, i))
+			}
+			e.out.WriteString("        }\n")
 		}
-		e.out.WriteString("        }\n")
 	}
 	if e.tailReturn[to.GetId()] {
 		if text, ok := e.tailReturnText(to); ok {
@@ -9371,7 +9410,12 @@ func (e *ssaEmitter) analyzeRawCompute(value ssa.Value, id int64, depth int) (re
 					info.baseType = e.p.pointerType()
 					info.disp = 0
 				} else if slot.local != nil && slot.local.Local.Type != nil {
-					info.base = slot.local.Name
+					// A materialized load from an inferred integer slot must
+					// use the loaded value. Only one incoming path may have
+					// written that slot. Keep typed locals for field access.
+					if !integerCType(slot.local.Local.Type) || e.inlineLoads[value.GetId()] {
+						info.base = slot.local.Name
+					}
 					info.baseType = slot.local.Local.Type
 				} else if slot.baseType != nil {
 					if member, ok := e.resolveMemberType(elemType(slot.baseType), slot.disp); ok && member != nil && member.Kind != TypeVoid {

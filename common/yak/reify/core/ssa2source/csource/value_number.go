@@ -2,7 +2,6 @@ package csource
 
 import (
 	"sort"
-	"strconv"
 	"strings"
 
 	"github.com/yaklang/yaklang/common/yak/ssa"
@@ -33,48 +32,73 @@ func numberedValue(value ssa.Value) bool {
 	return false
 }
 
-// numberKey identifies one computed value by its structure: the operation, the
-// canonical key of each operand and the type it is rendered with. Two values
-// whose intermediate SSA ids differ still hash equal when they compute the
-// same expression, which is the repeat this pass exists to fold.
-func (e *ssaEmitter) numberKey(value ssa.Value) string {
-	if value == nil {
-		return ""
+// A value number is the first SSA id for a distinct computation. Keeping
+// operand numbers in the key avoids expanding a shared subexpression once
+// per path through the graph. Leaves always keep their own identity.
+type computationKey struct {
+	kind        ssa.Opcode
+	operator    string
+	typ         string
+	left, right int64
+}
+
+type valueNumbers struct {
+	emitter *ssaEmitter
+	byID    map[int64]int64
+	byKey   map[computationKey]int64
+}
+
+func (e *ssaEmitter) newValueNumbers() *valueNumbers {
+	return &valueNumbers{emitter: e, byID: make(map[int64]int64), byKey: make(map[computationKey]int64)}
+}
+
+func (n *valueNumbers) operand(id int64) int64 {
+	if number, ok := n.byID[id]; ok {
+		return number
 	}
-	if key, ok := e.keyCache[value.GetId()]; ok {
-		return key
+	value, ok := n.emitter.fn.GetValueById(id)
+	if !ok || value == nil {
+		return 0
 	}
-	key := ""
-	switch typed := value.(type) {
+	return n.number(value)
+}
+
+func (n *valueNumbers) number(value ssa.Value) int64 {
+	id := value.GetId()
+	if number, ok := n.byID[id]; ok {
+		return number
+	}
+	// A cycle not broken by a phi or a missing operand must not be merged.
+	n.byID[id] = 0
+	key := computationKey{kind: value.GetOpcode()}
+	switch v := value.(type) {
 	case *ssa.TypeCast:
-		inner, ok := e.fn.GetValueById(typed.Value)
-		if !ok || inner == nil {
-			return ""
-		}
-		key = "C(" + e.numberKey(inner) + "):" + e.numberType(value)
+		key.left = n.operand(v.Value)
 	case *ssa.BinOp:
-		left, ok := e.fn.GetValueById(typed.X)
-		if !ok || left == nil {
-			return ""
+		key.operator = string(v.Op)
+		key.left = n.operand(v.X)
+		key.right = n.operand(v.Y)
+		if key.right == 0 {
+			return 0
 		}
-		right, ok := e.fn.GetValueById(typed.Y)
-		if !ok || right == nil {
-			return ""
-		}
-		key = "B(" + string(typed.Op) + "," + e.numberKey(left) + "," + e.numberKey(right) + "):" + e.numberType(value)
 	case *ssa.UnOp:
-		inner, ok := e.fn.GetValueById(typed.X)
-		if !ok || inner == nil {
-			return ""
-		}
-		key = "U(" + string(typed.Op) + "," + e.numberKey(inner) + "):" + e.numberType(value)
+		key.operator = string(v.Op)
+		key.left = n.operand(v.X)
 	default:
-		// A leaf keeps its identity: a parameter, a load result, a phi, a
-		// call or a constant is not interchangeable with another one.
-		key = "L" + strconv.FormatInt(value.GetId(), 10)
+		n.byID[id] = id
+		return id
 	}
-	e.keyCache[value.GetId()] = key
-	return key
+	if key.left == 0 {
+		return 0
+	}
+	key.typ = n.emitter.numberType(value)
+	number, found := n.byKey[key]
+	if !found {
+		number = id
+		n.byKey[key] = number
+	}
+	n.byID[id] = number
+	return number
 }
 
 // numberType is the target type part of a value-numbering key.
@@ -106,13 +130,13 @@ func (e *ssaEmitter) planValueNumbering() {
 	e.hoistedIDs = make(map[int64]bool)
 	e.hoisted = make(map[int64][]*ssa.Value)
 	e.dedupPairs = 0
-	e.keyCache = make(map[int64]string)
 	dominators := e.blockDominators()
 	e.dominators = dominators
 	if dominators == nil {
 		return
 	}
-	groups := make(map[string][]valueOccurrence)
+	numbers := e.newValueNumbers()
+	groups := make(map[int64][]valueOccurrence)
 	for _, blockID := range e.fn.Blocks {
 		block, ok := e.fn.GetBasicBlockByID(blockID)
 		if !ok || block == nil {
@@ -126,8 +150,8 @@ func (e *ssaEmitter) planValueNumbering() {
 			if e.loadResultIDs[id] || !e.named[id] || e.aliasIDs[id] != 0 {
 				continue
 			}
-			key := e.numberKey(value)
-			if key == "" {
+			key := numbers.number(value)
+			if key == 0 {
 				continue
 			}
 			groups[key] = append(groups[key], valueOccurrence{id: id, block: blockID, pos: pos})

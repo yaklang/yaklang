@@ -1,6 +1,10 @@
 package pass
 
-import "github.com/yaklang/yaklang/common/yak/reify/core"
+import (
+	"slices"
+
+	"github.com/yaklang/yaklang/common/yak/reify/core"
+)
 
 // RemoveStackFrame removes standard frame setup and teardown from one LowIR
 // function: callee-saved pushes, the frame-pointer move, stack allocation, the
@@ -89,8 +93,20 @@ func removeBlockFrames(function *core.Function, facts core.ArchFacts, removed ma
 		// inspect a small window instead of requiring contiguous groups.
 		// Never strip the prologue when the block uses FP, or on stack-argument
 		// ABIs (32-bit cdecl) when any block reads SP outside setup/teardown.
-		if blockUsesFrameBase(groups, frame, checkSP) || (blockIndex == 0 && checkSP && funcUsesStack) {
+		usesFrameBase := blockUsesFrameBase(groups, frame, checkSP)
+		if usesFrameBase || (blockIndex == 0 && checkSP && funcUsesStack) {
 			markReturnEpilogue(groups, frame, removed)
+			if !usesFrameBase && funcUsesStack && blockIndex == 0 {
+				window := len(groups)
+				if window > 8 {
+					window = 8
+				}
+				for index := 0; index < window; index++ {
+					if frameSetup(groups[index], frame) && frameHasCalleePush(groups[index], frame) {
+						markSavedRegisterStores(groups[index], frame, removed)
+					}
+				}
+			}
 			continue
 		}
 		window := len(groups)
@@ -140,6 +156,27 @@ func removeBlockFrames(function *core.Function, facts core.ArchFacts, removed ma
 			}
 			markFrameGroup(removed, group)
 			end--
+		}
+	}
+}
+
+// A single push can store saved registers and live arguments together.
+// Discard only direct spills of saved registers, leaving the other stores
+// and the stack pointer calculation intact.
+func markSavedRegisterStores(group frameGroup, frame core.FrameModel, removed map[instructionRef]bool) {
+	saved := frame.SavedRegisters()
+	for i, store := range group.insts {
+		if store.Kind != core.OpStore || store.Effects&(core.EffectVolatile|core.EffectAtomic) != 0 ||
+			len(store.Operands) < 2 || store.Operands[1].Kind != core.OperandValue {
+			continue
+		}
+		for j := 0; j < i; j++ {
+			read := group.insts[j]
+			if read.Kind == core.OpReadRegister && len(read.Operands) != 0 && len(read.Results) == 1 &&
+				read.Results[0].ID == store.Operands[1].Value && slices.Contains(saved, read.Operands[0].Name) {
+				removed[instructionRef{block: group.block, index: group.start + i}] = true
+				break
+			}
 		}
 	}
 }
