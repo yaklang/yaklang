@@ -920,7 +920,6 @@ type converter struct {
 	funcNameByAddr map[uint64]string
 	flags          map[int64]flagInfo
 	arguments      uint32
-	seenCall       bool
 	argRegBit      map[string]uint32
 	loopHeaders    map[core.BlockID]bool
 	loopPhis       map[core.BlockID]map[string]*ssa.Phi
@@ -1325,7 +1324,6 @@ func (c *converter) resetFunctionState() {
 	c.functions = resetMap(c.functions)
 	c.flags = resetMap(c.flags)
 	c.arguments = 0
-	c.seenCall = false
 	c.xmmArguments = 0
 	c.loopHeaders = resetMap(c.loopHeaders)
 	c.loopPhis = resetMap(c.loopPhis)
@@ -2992,10 +2990,10 @@ func (c *converter) emitCall(instruction core.Instruction) {
 		}
 	}
 	args := c.operandValues(instruction.Operands[1:])
-	if !c.seenCall && operand.Kind == core.OperandSymbol && len(args) == 0 {
+	if !c.calledInPath && operand.Kind == core.OperandSymbol && len(args) == 0 {
 		c.forwardCallInputs()
 	}
-	c.seenCall = true
+	c.calledInPath = true
 	args = append(args, c.captureArguments(calleeName)...)
 	if c.facts.Registers.StackArguments {
 		// Prefer exact [esp+off] slot matching when the callee expects 64-bit
@@ -3130,6 +3128,9 @@ func (c *converter) forwardCallInputs() {
 			break
 		}
 		if c.idom[id] != pred || !c.convertedBlocks[pred] {
+			return
+		}
+		if c.getBlockCalled(pred) {
 			return
 		}
 		id = pred
