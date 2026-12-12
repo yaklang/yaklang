@@ -44,6 +44,13 @@ func ApplyFunctionDefine(program *ssa.Program) int {
 			if _, isConst := ssa.ToConstInst(value); isConst {
 				continue
 			}
+			// A string prototype describes this use. Keep a shared address
+			// pointer-typed when it also feeds a register merge, so the
+			// string type and parameter name don't leak into sibling paths.
+			if param.Type.IsString() && sharedInputAddress(value) {
+				setPointer(value)
+				continue
+			}
 			value.SetType(ssaType(param.Type))
 			if parameter, ok := ssa.ToParameter(value); ok && parameter != nil && param.Type.IsString() && param.Name != "" {
 				parameter.SetName(param.Name)
@@ -51,6 +58,24 @@ func ApplyFunctionDefine(program *ssa.Program) int {
 		}
 	})
 	return matched
+}
+
+func sharedInputAddress(value ssa.Value) bool {
+	switch value.(type) {
+	case *ssa.Parameter:
+	case *ssa.ConstInst:
+		if !isPointerType(value.GetType()) {
+			return false
+		}
+	default:
+		return false
+	}
+	for _, user := range value.GetUsers() {
+		if _, ok := user.(*ssa.Phi); ok {
+			return true
+		}
+	}
+	return false
 }
 
 func definitionForCall(call *ssa.Call) (symbol.Definition, bool) {
