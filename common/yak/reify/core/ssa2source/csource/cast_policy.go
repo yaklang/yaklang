@@ -1,6 +1,8 @@
 package csource
 
 import (
+	"math"
+	"strconv"
 	"strings"
 
 	"github.com/yaklang/yaklang/common/yak/ssa"
@@ -94,11 +96,54 @@ func implicitConversion(to, from *CType) bool {
 
 // redundantCast reports that wrapping text of type from in a cast to to leaves
 // both the C type and the value unchanged.
+// constantCastFits reports a cast of an integer literal whose value the target
+// type already holds. The literal keeps its value and its width, so the cast
+// only restates what the digits say.
+func constantCastFits(typ *CType, text string) bool {
+	if typ == nil || !integerCType(typ) || typ.Bits < 64 {
+		return false
+	}
+	literal := strings.TrimSpace(text)
+	literal = strings.TrimPrefix(literal, "(")
+	literal = strings.TrimSuffix(literal, ")")
+	digits := strings.TrimSuffix(strings.TrimSuffix(literal, "ULL"), "UL")
+	if digits == literal && !strings.HasSuffix(literal, "U") {
+		return false
+	}
+	digits = strings.TrimSuffix(digits, "U")
+	if !strings.HasPrefix(digits, "0x") {
+		return false
+	}
+	value, err := strconv.ParseUint(digits[2:], 16, 64)
+	if err != nil {
+		return false
+	}
+	if typ.Signed && value > math.MaxInt64 {
+		// The literal would turn negative; the cast states that on purpose.
+		return false
+	}
+	return true
+}
+
 func redundantCast(to, from *CType) bool {
 	if to == nil || from == nil {
 		return false
 	}
 	if sameCType(to, from) {
+		return true
+	}
+	if from.Kind == TypeBool && integerCType(to) {
+		// A comparison is 0 or 1; widening it to an integer states nothing.
+		return true
+	}
+	if integerCType(to) && integerCType(from) && from.Bits < 32 && to.Bits >= 32 {
+		// C promotes a narrow integer to int before the wider operation, and
+		// that conversion already carries the value the cast would state.
+		return true
+	}
+	if integerCType(to) && integerCType(from) && from.Bits == 32 && to.Bits >= 32 && (from.Signed || !to.Signed) {
+		// A 32-bit signed value keeps its value through int, and an unsigned
+		// one widens to an unsigned target the same way.
 		return true
 	}
 	if pointerCType(to) && pointerCType(from) {
@@ -113,7 +158,7 @@ func redundantCast(to, from *CType) bool {
 
 // castText wraps text in a cast to typ unless the text already has that type.
 func castText(typ *CType, from *CType, text string) string {
-	if redundantCast(typ, from) {
+	if redundantCast(typ, from) || constantCastFits(typ, text) {
 		return text
 	}
 	return "(" + CTypeName(typ) + ")(" + text + ")"
@@ -353,6 +398,10 @@ func (e *ssaEmitter) uint64Text(value ssa.Value, text string) string {
 	if typ != nil {
 		switch {
 		case typ.Kind == TypeUInt && typ.Bits >= 64:
+			return text
+		case typ.Kind == TypeBool:
+			// A comparison already yields 0 or 1 in the 64-bit expression
+			// that consumes it.
 			return text
 		case typ.Kind == TypePointer || typ.Kind == TypeArray:
 			return "(uint64_t)(" + text + ")"
