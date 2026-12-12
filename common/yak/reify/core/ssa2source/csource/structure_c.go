@@ -807,6 +807,9 @@ func (s *cStructurer) emitBlockBodyStmts(block *ssa.BasicBlock, indent string) (
 	for _, effect := range s.e.blockStartEffects[block.GetId()] {
 		emitEff(effect)
 	}
+	for _, effect := range s.e.effects[block.GetId()] {
+		emitEff(effect)
+	}
 	for _, id := range block.Insts {
 		if s.e.ctx != nil && s.e.ctx.Err() != nil {
 			return nil, terminatedByBranchExit
@@ -1082,7 +1085,7 @@ func (s *cStructurer) isCleanHeaderBlock(block *ssa.BasicBlock) (*ssa.If, string
 	if !s.e.startEmitted && len(s.e.startEffect) > 0 {
 		return nil, "", false
 	}
-	if len(s.e.blockStartEffects[block.GetId()]) > 0 {
+	if len(s.e.blockStartEffects[block.GetId()]) > 0 || len(s.e.effects[block.GetId()]) > 0 {
 		return nil, "", false
 	}
 	if len(block.Phis) > 0 && len(s.predsIdx[s.rpoIdx[block.GetId()]]) == 1 {
@@ -1791,7 +1794,7 @@ func (s *cStructurer) tryEmitEqualityCascadeSwitch(block *ssa.BasicBlock, firstI
 			break
 		}
 		// Require zero side effects and zero non-local escaping values in cur.
-		clean := len(s.e.blockStartEffects[cur.GetId()]) == 0 && (s.e.startEmitted || len(s.e.startEffect) == 0)
+		clean := len(s.e.blockStartEffects[cur.GetId()]) == 0 && len(s.e.effects[cur.GetId()]) == 0 && (s.e.startEmitted || len(s.e.startEffect) == 0)
 		var nextIf *ssa.If
 		if clean {
 			for _, id := range cur.Insts[:len(cur.Insts)-1] {

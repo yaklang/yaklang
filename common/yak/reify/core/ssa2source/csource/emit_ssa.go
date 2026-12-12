@@ -4351,6 +4351,10 @@ func (e *ssaEmitter) collectEffects() {
 			if effect.Block == nil || afterBlk == nil || afterBlk.GetId() == effect.Block.GetId() {
 				anchor = effect.After.GetId()
 			}
+		} else if effect.Block != nil {
+			// A first instruction has no preceding value. Use the block
+			// itself so the access executes only on paths entering it.
+			anchor = effect.Block.GetId()
 		}
 		if anchor == 0 {
 			if effect.Block != nil {
@@ -5099,6 +5103,7 @@ func (e *ssaEmitter) block(block *ssa.BasicBlock) {
 	for _, effect := range e.blockStartEffects[block.GetId()] {
 		e.effect(effect)
 	}
+	e.emitEffects(block.GetId())
 	terminatedByBranchExit := false
 	for _, id := range block.Insts {
 		if e.ctx.Err() != nil {
@@ -5184,6 +5189,7 @@ func (e *ssaEmitter) emitBlockContents(block *ssa.BasicBlock) ssa.Instruction {
 		}
 		e.startEmitted = true
 	}
+	e.emitEffects(block.GetId())
 	var terminator ssa.Instruction
 	for _, id := range block.Insts {
 		if e.ctx.Err() != nil {
@@ -5634,7 +5640,7 @@ func (e *ssaEmitter) edge(from, to *ssa.BasicBlock) {
 					expr = cached
 				}
 			}
-			if lhs == expr {
+			if selfCastText(expr, lhs) {
 				// The phi copies itself on this path; the assignment says
 				// nothing and C would only read it back.
 				continue
@@ -5660,6 +5666,7 @@ func (e *ssaEmitter) edge(from, to *ssa.BasicBlock) {
 				e.writeStatement(fmt.Sprintf("            %s __phi_%d = %s;", c.typ, i, c.expr))
 			} else {
 				e.writeStatement(fmt.Sprintf("            %s __phi_%d = %s;", c.typ, i, c.expr))
+
 			}
 		}
 		for i, c := range copies {
@@ -5678,6 +5685,24 @@ func (e *ssaEmitter) edge(from, to *ssa.BasicBlock) {
 		return
 	}
 	e.writeStatement(fmt.Sprintf("        goto L_%s;", sanitize(to.GetName())))
+}
+
+// selfCastText reports an assignment whose value is the destination itself,
+// possibly behind a cast: `v = (T)(v)`.
+func selfCastText(text, name string) bool {
+	if text == name {
+		return true
+	}
+	for {
+		open := strings.Index(text, ")(")
+		if open < 0 || !strings.HasPrefix(text, "(") {
+			return false
+		}
+		if text[open+2:len(text)-1] != name || !strings.HasSuffix(text, ")") {
+			return false
+		}
+		return true
+	}
 }
 
 // edgeLines renders one block transfer: the phi copies this path needs, then
@@ -11186,7 +11211,7 @@ func (e *ssaEmitter) bytePointerBase(base string, baseType *CType) string {
 }
 
 func (e *ssaEmitter) silentTerminator(block *ssa.BasicBlock) ssa.Instruction {
-	if block == nil || len(e.hoisted[block.GetId()]) != 0 || len(block.Insts) == 0 {
+	if block == nil || len(e.hoisted[block.GetId()]) != 0 || len(block.Insts) == 0 || len(e.effects[block.GetId()]) != 0 {
 		return nil
 	}
 	last := len(block.Insts) - 1
