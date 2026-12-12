@@ -130,6 +130,131 @@ func (c *converter) isFixedFrameAddress(id core.ValueID, depth int, visiting map
 	return res
 }
 
+// memorySlotMeta records the frame offset of a slot when known.
+type memorySlotMeta struct {
+	offset    int64
+	width     int64
+	hasOffset bool
+}
+
+// noteFrameEscape records a frame address published to a callee or non-local
+// memory, so later calls invalidate only that slot.
+func (c *converter) noteFrameEscape(value ssa.Value) {
+	if value == nil || c.frameParam == nil {
+		return
+	}
+	if offset, ok := c.frameOffsetValue(value, 0); ok {
+		c.escapedOffsets[offset] = true
+		return
+	}
+	if c.mayContainFrameAddress(value, 0, make(map[int64]bool)) {
+		c.frameEscapeAll = true
+		return
+	}
+	if _, isPhi := value.(*ssa.Phi); isPhi && c.frameAddressEscapes {
+		// An unsealed phi has no edge list yet; the static escape scan is
+		// the remaining evidence that a frame address may flow here.
+		c.frameEscapeAll = true
+	}
+}
+
+func (c *converter) mayContainFrameAddress(value ssa.Value, depth int, seen map[int64]bool) bool {
+	if value == nil || depth > 12 {
+		return false
+	}
+	id := value.GetId()
+	if c.frameParam != nil && id == c.frameParam.GetId() {
+		return true
+	}
+	if id != 0 {
+		if seen[id] {
+			return false
+		}
+		seen[id] = true
+	}
+	if _, ok := c.frameOffsetValue(value, 0); ok {
+		return true
+	}
+	switch v := value.(type) {
+	case *ssa.TypeCast:
+		inner, _ := c.function.GetValueById(v.Value)
+		return c.mayContainFrameAddress(inner, depth+1, seen)
+	case *ssa.Phi:
+		for _, edge := range v.Edge {
+			inner, _ := c.function.GetValueById(edge)
+			if c.mayContainFrameAddress(inner, depth+1, seen) {
+				return true
+			}
+		}
+	case *ssa.BinOp:
+		left, _ := c.function.GetValueById(v.X)
+		right, _ := c.function.GetValueById(v.Y)
+		return c.mayContainFrameAddress(left, depth+1, seen) || c.mayContainFrameAddress(right, depth+1, seen)
+	case *ssa.UnOp:
+		inner, _ := c.function.GetValueById(v.X)
+		return c.mayContainFrameAddress(inner, depth+1, seen)
+	}
+	return false
+}
+
+func (c *converter) frameSlotSurvivesCall(key string) bool {
+	if c.frameEscapeAll {
+		return false
+	}
+	meta := c.memorySlotMeta[key]
+	if !meta.hasOffset {
+		return false
+	}
+	width := meta.width
+	if width <= 0 {
+		width = c.pointer
+	}
+	for offset := range c.escapedOffsets {
+		if offset >= meta.offset && offset < meta.offset+width {
+			return false
+		}
+	}
+	return true
+}
+
+// invalidateFrameMemory invalidates frame slots whose address escaped; an
+// untouched private spill survives a call.
+func (c *converter) invalidateFrameMemory() {
+	if c.indexedMemory {
+		var keys []string
+		var walk func(*pSlotNode)
+		walk = func(node *pSlotNode) {
+			if node == nil {
+				return
+			}
+			walk(node.left)
+			if node.entry.kind == memorySlotFrame && c.curMemSnap.isEntryValid(node.entry) {
+				keys = append(keys, node.key)
+			}
+			walk(node.right)
+		}
+		walk(c.curMemSnap.byKey)
+		for _, key := range keys {
+			if c.frameSlotSurvivesCall(key) {
+				continue
+			}
+			c.curMemSnap = c.curMemSnap.invalidateSlot(key, &c.memStats)
+			delete(c.memoryCurrent, key)
+		}
+		return
+	}
+	var keys []string
+	for key := range c.validFrame {
+		keys = append(keys, key)
+	}
+	for _, key := range keys {
+		if c.frameSlotSurvivesCall(key) {
+			continue
+		}
+		c.invalidateMemorySlot(key)
+	}
+}
+
 func memorySlotsMayAlias(key string, kind memorySlotKind, other string, otherKind memorySlotKind) bool {
 	if key == other {
 		return true
@@ -1051,20 +1176,12 @@ func (c *converter) invalidatePartition(kind memorySlotKind) {
 // invalidated, while local frame slots are invalidated whenever a frame-derived
 // address escapes to a call.
 func (c *converter) invalidateMemoryOnCall(args []ssa.Value) {
-	invFrame := c.frameAddressEscapes
-	if !invFrame {
-		for _, arg := range args {
-			if _, ok := c.frameOffsetValue(arg, 0); ok {
-				invFrame = true
-				break
-			}
-		}
+	for _, arg := range args {
+		c.noteFrameEscape(arg)
 	}
 	c.invalidatePartition(memorySlotOther)
 	c.invalidatePartition(memorySlotConstant)
-	if invFrame {
-		c.invalidatePartition(memorySlotFrame)
-	}
+	c.invalidateFrameMemory()
 }
 
 // leaveBlockMemory snapshots the memory forwarding state leaving blockID only
@@ -1120,8 +1237,8 @@ func (c *converter) leaveBlockMemory(blockID core.BlockID) {
 // invalidateOverlappingSlotsForUnknownValue invalidates any cached slot that
 // may overlap a store whose written value could not be resolved (MEM-03).
 func (c *converter) invalidateOverlappingSlotsForUnknownValue(key string, operand core.Operand, storeWidth int64) {
+	kind := c.classifyMemorySlot(key, operand)
 	if c.indexedMemory {
-		kind := c.classifyMemorySlot(key, operand)
 		iv := c.slotIntervalOf(kind, operand, storeWidth)
 		c.invalidateMemorySlot(key)
 		switch kind {
@@ -1159,7 +1276,6 @@ func (c *converter) invalidateOverlappingSlotsForUnknownValue(key string, operan
 		return
 	}
 	c.memBaseSnap = nil
-	kind := c.classifyMemorySlot(key, operand)
 	iv := c.slotIntervalOf(kind, operand, storeWidth)
 	c.invalidateMemorySlot(key)
 	switch kind {
@@ -1192,8 +1308,23 @@ func (c *converter) recordMemoryStore(key string, operand core.Operand, storeWid
 }
 
 func (c *converter) recordMemoryStoreWithVal(key string, operand core.Operand, storeWidth int64, val ssa.Value) {
+	kind := c.classifyMemorySlot(key, operand)
+	if kind == memorySlotFrame {
+		addr := c.operandValue(operand)
+		if offset, ok := c.frameOffsetValue(addr, 0); ok {
+			width := storeWidth
+			if width <= 0 {
+				width = c.pointer
+			}
+			c.memorySlotMeta[key] = memorySlotMeta{offset: offset, width: width, hasOffset: true}
+		} else {
+			c.memorySlotMeta[key] = memorySlotMeta{}
+		}
+	} else {
+		c.noteFrameEscape(val)
+		delete(c.memorySlotMeta, key)
+	}
 	if c.indexedMemory {
-		kind := c.classifyMemorySlot(key, operand)
 		iv := c.slotIntervalOf(kind, operand, storeWidth)
 		switch kind {
 		case memorySlotFrame:
@@ -1234,7 +1365,6 @@ func (c *converter) recordMemoryStoreWithVal(key string, operand core.Operand, s
 		return
 	}
 	c.memBaseSnap = nil
-	kind := c.classifyMemorySlot(key, operand)
 	iv := c.slotIntervalOf(kind, operand, storeWidth)
 	switch kind {
 	case memorySlotFrame:
