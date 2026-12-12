@@ -95,3 +95,28 @@ entry_0:
 		t.Fatalf("variadic value changed: %v", second)
 	}
 }
+
+func TestStringCallKeepsSharedAddress(t *testing.T) {
+	program := parseSSA(t, `extern puts
+caller
+type: () -> ptr64
+entry_0:
+    <ptr64> t1 = <ptr64> 0x402004
+    <any> t2 = call <any> puts (<ptr64> t1) binding[] member[]
+    ret <ptr64> t1`)
+	call := findCall(t, program, "puts")
+	arg, ok := call.GetValueById(call.Args[0])
+	if !ok {
+		t.Fatal("missing shared address")
+	}
+	phi := ssa.NewPhi(call.GetBlock(), "address")
+	phi.Edge = append(phi.Edge, arg.GetId())
+	arg.AddUser(phi)
+	ApplyFunctionDefine(program)
+	if got := arg.GetType().String(); got != "ptr64" {
+		t.Fatalf("changed merged pointer type to %s", got)
+	}
+	if n := RedefineTypeValue(program, WithStringAt(func(addr uint64) (string, bool) { return "abc", addr == 0x402004 })); n != 1 {
+		t.Fatal("string argument was not resolved at its call site")
+	}
+}
