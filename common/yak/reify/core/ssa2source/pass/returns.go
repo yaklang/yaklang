@@ -8,8 +8,8 @@ import (
 
 // MarkVoidReturns turns internal functions whose return value is not
 // observable into void functions. Explicit scalar/pointer returns are kept;
-// only an unused result produced by a load marker is treated as a spilled
-// register with no source-level return value.
+// an unused spill or the residual return register of a known void call
+// carries no source-level return value.
 func MarkVoidReturns(program *ssa.Program) int {
 	if program == nil {
 		return 0
@@ -112,8 +112,38 @@ func functionReturns(function *ssa.Function) []*ssa.Return {
 	return result
 }
 
+// A ret after a known external void call still reads the ABI return
+// register in LowIR. The callee cannot supply a source-level value.
+func voidCallResult(value ssa.Value) bool {
+	call, ok := value.(*ssa.Call)
+	if !ok || call == nil {
+		return false
+	}
+	method, ok := call.GetValueById(call.Method)
+	if !ok || method == nil {
+		return false
+	}
+	f, ok := ssa.ToFunction(method)
+	if !ok || f == nil || !f.IsExtern() {
+		return false
+	}
+	def, known := symbol.Lookup(f.GetName())
+	return known && def.Return.IsVoid()
+}
+
 func weakReturnValue(value ssa.Value) bool {
-	if value == nil {
+	if value == nil || voidCallResult(value) {
+		return true
+	}
+	// A shared epilogue can merge two such calls. A single real return
+	// value is sufficient to keep the result on every path.
+	if phi, ok := value.(*ssa.Phi); ok && len(phi.Edge) > 0 {
+		for _, id := range phi.Edge {
+			input, ok := phi.GetValueById(id)
+			if !ok || !voidCallResult(input) {
+				return false
+			}
+		}
 		return true
 	}
 	for depth := 0; depth < 8; depth++ {
