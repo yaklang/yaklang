@@ -35,7 +35,13 @@ func (e *ssaEmitter) derefSignature() string {
 
 // viewCount reports how many declarations the votes have changed.
 func (e *ssaEmitter) viewCount() int {
-	return len(e.integerViews) + len(e.integerNames) + len(e.pointerViews) + len(e.derefViews) + len(e.paramViews)
+	spills := 0
+	for _, slot := range e.locals {
+		if slot.spill.active {
+			spills++
+		}
+	}
+	return spills + len(e.integerViews) + len(e.integerNames) + len(e.pointerViews) + len(e.derefViews) + len(e.paramViews)
 }
 
 // sharedValueNames counts live definitions that write the same C variable.
@@ -107,6 +113,7 @@ func (e *ssaEmitter) planIntegerViews(body string) {
 		}
 		e.integerViews[id] = true
 	}
+	e.planPointerSpills(counts)
 	e.planDerefPointees(counts, shared)
 	e.planPointerViews(counts, shared)
 	e.planParamViews(counts)
@@ -326,7 +333,7 @@ func (e *ssaEmitter) planDeclNameTypes() {
 	}
 	for _, local := range e.locals {
 		if local.Name != "" && local.Local.Type != nil {
-			e.declNameTypes[local.Name] = local.Local.Type
+			e.declNameTypes[local.Name] = local.declarationType()
 		}
 	}
 	// Every value that can write a statement is a candidate owner of a

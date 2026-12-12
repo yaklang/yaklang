@@ -181,6 +181,13 @@ func (e *ssaEmitter) zeroExtendedText(value ssa.Value, text string) (string, boo
 	}
 	arg, ok := strings.CutPrefix(text, "("+CTypeName(t)+")")
 	if !ok {
+		// The narrowing cast may have become a U suffix. Widen the
+		// literal itself so the next shift still uses a full register.
+		if t.Bits == 32 && strings.HasPrefix(text, "0x") && strings.HasSuffix(text, "U") {
+			if _, err := strconv.ParseUint(text[2:len(text)-1], 16, 32); err == nil {
+				return text + "LL", true
+			}
+		}
 		// A fitting mask may already have replaced the narrowing cast.
 		// Its ULL literal supplies the word width needed by a shift.
 		base, _ := e.fn.GetValueById(cast.Value)

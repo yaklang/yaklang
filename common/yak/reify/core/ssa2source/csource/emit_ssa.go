@@ -428,6 +428,7 @@ type ssaLocal struct {
 	Offset    int64
 	AltOffset int64
 	HasAlt    bool
+	spill     pointerSpill
 }
 
 func (e *ssaEmitter) knownExtern(name string) bool {
@@ -3476,11 +3477,7 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 		if local.Name == "" || local.Local.Param || !isUsedIdent(local.Name) {
 			continue
 		}
-		if isAggregateCType(local.Local.Type) {
-			fmt.Fprintf(&e.out, "    %s = {0};\n", Declare(local.Local.Type, local.Name))
-		} else {
-			fmt.Fprintf(&e.out, "    %s = 0;\n", Declare(local.Local.Type, local.Name))
-		}
+		fmt.Fprintf(&e.out, "    %s = {0};\n", Declare(local.declarationType(), local.Name))
 		emittedDecl = true
 	}
 	e.writeByteDeclarations(bodyIdentifiers(bodyText))
@@ -6594,7 +6591,9 @@ func (e *ssaEmitter) expressionBody(value ssa.Value, depth int) string {
 						leftText = fmt.Sprintf("((int32_t)(%s))", leftText)
 					}
 				} else {
-					if leftPtr {
+					if lit, ok := widenShiftLiteral(leftText); ok {
+						leftText = lit
+					} else if leftPtr {
 						leftText = fmt.Sprintf("((uint32_t)(uintptr_t)(%s))", leftText)
 					} else if shiftBits < 32 {
 						leftText = fmt.Sprintf("((uint32_t)(uint%d_t)(%s))", shiftBits, leftText)
@@ -6685,7 +6684,8 @@ func (e *ssaEmitter) expressionBody(value ssa.Value, depth int) string {
 		switch binop.Op {
 		case ssa.OpAdd, ssa.OpSub, ssa.OpMul, ssa.OpShl:
 			if !leftPtr && !rightPtr {
-				if resType := e.cType(binop.GetType()); resType != nil && (resType.Kind == TypeUInt || resType.Kind == TypeInt) && resType.Bits > 0 && resType.Bits < 64 {
+				if resType := e.cType(binop.GetType()); resType != nil && (resType.Kind == TypeUInt || resType.Kind == TypeInt) && resType.Bits > 0 && resType.Bits < 64 &&
+					!e.onlyLowBitsRead(binop.GetId(), resType.Bits) {
 					expr = fmt.Sprintf("((%s)%s)", CTypeName(resType), expr)
 				}
 			}
@@ -6814,7 +6814,10 @@ func (e *ssaEmitter) call(call *ssa.Call) string {
 			if read := e.cType(value.GetType()); integerCType(typ) && integerCType(read) && read.Bits < typ.Bits {
 				typ = read
 			}
-			args = append(args, castExpr(typ, text))
+			if !e.inlinePointerArgument(id, typ) {
+				text = castExpr(typ, text)
+			}
+			args = append(args, text)
 			argVals = append(argVals, value)
 			argTypes = append(argTypes, typ)
 			continue
@@ -7052,7 +7055,7 @@ func (e *ssaEmitter) call(call *ssa.Call) string {
 		}
 	}
 	if _, isFunction := callee.(*ssa.Function); !isFunction {
-		return e.indirectCall(call, callee, args)
+		return e.indirectCall(call, callee, args, argTypes)
 	}
 	if function, ok := callee.(*ssa.Function); ok && e.selected[function.GetName()] && !e.knownExtern(function.GetName()) {
 		if _, hasOwn := e.cNamesByFn[function.GetId()]; !hasOwn {
@@ -7133,12 +7136,7 @@ func (e *ssaEmitter) emitExternalCall(rawName string, args []string, argTypes []
 				if index < len(argVals) {
 					val = argVals[index]
 				}
-				pt := description.Params[index].Type
-				if pt != nil && pt.Kind == TypePointer {
-					args[index] = fmt.Sprintf("(%s)%s", CTypeName(pt), e.wrapPtr32(args[index]))
-				} else {
-					args[index] = e.callArgText(pt, from, args[index], val)
-				}
+				args[index] = e.callArgumentValue(description.Params[index].Type, from, args[index], val)
 			}
 		}
 	} else if params, ok := e.callParams[rawName]; ok && !headerExterns[name] && !headerExterns[base] {
@@ -7153,12 +7151,7 @@ func (e *ssaEmitter) emitExternalCall(rawName string, args []string, argTypes []
 				if index < len(argVals) {
 					val = argVals[index]
 				}
-				pt := params[index].Type
-				if pt != nil && pt.Kind == TypePointer {
-					args[index] = fmt.Sprintf("(%s)%s", CTypeName(pt), e.wrapPtr32(args[index]))
-				} else {
-					args[index] = e.callArgText(pt, from, args[index], val)
-				}
+				args[index] = e.callArgumentValue(params[index].Type, from, args[index], val)
 			}
 		}
 	} else if variadic && len(args) > 0 {
@@ -7233,12 +7226,45 @@ func funcdefIsVariadic(rawName, base string) bool {
 // value is not a function symbol, so C needs a function-pointer cast. A GOT
 // slot that a relocation names is rendered as the imported function and keeps
 // the import name in a comment.
-func (e *ssaEmitter) indirectCall(call *ssa.Call, callee ssa.Value, args []string) string {
+// externArguments converts the arguments of a call whose callee is named by an
+// import entry rather than by a function value. The prototype comes from the
+// model, the platform fallback table or the other call sites; without it a
+// pointer-sized value would be passed to a parameter of another type.
+func (e *ssaEmitter) externArguments(name string, args []string, argTypes []*CType) []string {
+	base := debugName(name)
+	var params []*Local
+	if desc := e.modelExtern(name); desc != nil {
+		params = desc.Params
+	}
+	if len(params) == 0 {
+		params = e.callParams[name]
+	}
+	if len(params) == 0 {
+		params = e.p.fallbackExterns()[base]
+	}
+	if len(params) == 0 || isVariadic(base) {
+		return args
+	}
+	args = fitArguments(args, params, false)
+	for index := range args {
+		if index >= len(params) {
+			break
+		}
+		var from *CType
+		if index < len(argTypes) {
+			from = argTypes[index]
+		}
+		args[index] = e.callArgument(params[index].Type, from, args[index])
+	}
+	return args
+}
+
+func (e *ssaEmitter) indirectCall(call *ssa.Call, callee ssa.Value, args []string, argTypes []*CType) string {
 	address, hasAddress := e.calleeAddress(callee)
 	if hasAddress {
 		if name := e.importNameAt(address); name != "" {
 			e.noteLine("import " + name)
-			return e.emitExternalCall(name, args, nil, nil, 0)
+			return fmt.Sprintf("%s(%s)", e.emittedName(name), strings.Join(e.externArguments(name, args, argTypes), ", "))
 		}
 		if fn := e.funcValByAddr[address]; fn != nil && e.selected[fn.GetName()] && !e.knownExtern(fn.GetName()) {
 			ret, params, _ := e.signature(fn)
@@ -7846,6 +7872,9 @@ func (e *ssaEmitter) loadText(info addressInfo, typ *CType, effect *ssamachine.E
 		// the reader already treats them as an address.
 		typ = declared
 	}
+	if info.local != nil {
+		info.local.noteSpill(info, effect.Width, declared, false)
+	}
 	value := e.memoryLvalue(info, typ)
 	if strings.HasPrefix(value, "(*(") && !strings.HasPrefix(value, "(*((") && strings.HasSuffix(value, "))") {
 		value = "(*(" + value[2:len(value)-1] + "))"
@@ -8277,6 +8306,9 @@ func (e *ssaEmitter) effect(effect *ssamachine.Effect) {
 		fmt.Fprintf(&e.out, "    %s = (%s)(uintptr_t)(%s);\n", target, CTypeName(targetType), value)
 		return
 	}
+	if info.local != nil {
+		info.local.noteSpill(info, effect.Width, e.declNameTypes[rawValue], true)
+	}
 	start := e.body.Len()
 	size := func() int {
 		if e.fn != nil {
@@ -8697,11 +8729,32 @@ func tlsBaseExpression(name string) (string, bool) {
 	}
 }
 
+func widenShiftLiteral(text string) (string, bool) {
+	for {
+		if inner, ok := strings.CutPrefix(text, "((uint32_t)("); ok && strings.HasSuffix(inner, "))") {
+			text = inner[:len(inner)-2]
+			continue
+		}
+		if inner, ok := strings.CutPrefix(text, "(uint32_t)("); ok && strings.HasSuffix(inner, ")") {
+			text = inner[:len(inner)-1]
+			continue
+		}
+		break
+	}
+	if strings.HasPrefix(text, "0x") && strings.HasSuffix(text, "U") {
+		return strings.TrimSuffix(text, "U") + "ULL", true
+	}
+	return "", false
+}
+
 // uint64Cast avoids routing non-pointer 64-bit integers through (uintptr_t),
 // which would truncate high 32 bits when compiled on a 32-bit target (-m32).
 func uint64Cast(expr string, isPtr bool) string {
 	if isPtr {
 		return fmt.Sprintf("((uint64_t)(uintptr_t)(%s))", expr)
+	}
+	if strings.HasSuffix(expr, "ULL") {
+		return expr
 	}
 	return fmt.Sprintf("((uint64_t)(%s))", expr)
 }
@@ -10272,7 +10325,7 @@ func (e *ssaEmitter) lvalueType(info addressInfo, fallback *CType) *CType {
 	if info.local != nil {
 		local := info.local
 		relative := info.disp - local.Offset
-		base := local.Local.Type
+		base := local.declarationType()
 		if base != nil && base.Kind == TypePointer && relative == 0 && info.disp == local.Offset {
 			// The address is the pointer variable itself, not its pointee.
 			return base
