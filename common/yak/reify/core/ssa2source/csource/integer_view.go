@@ -132,10 +132,17 @@ func (e *ssaEmitter) planDerefPointees(counts map[string]*valueNameUse, shared m
 	e.derefPointees = make(map[string]string)
 	e.derefViews = make(map[int64]string)
 	for id, name := range e.written {
-		if !e.loadResultIDs[id] || shared[name] {
+		if shared[name] {
 			continue
 		}
 		use := e.elementUses[name]
+		if e.phiValues[id] && use.pointee != "" && use.count >= 1 {
+			e.planByteCursor(id, shared, use.pointee)
+			continue
+		}
+		if !e.loadResultIDs[id] {
+			continue
+		}
 		count := counts[name]
 		if use.pointee == "" || count == nil || count.all-count.writes != use.count {
 			continue
@@ -145,6 +152,51 @@ func (e *ssaEmitter) planDerefPointees(counts map[string]*valueNameUse, shared m
 			continue
 		}
 		e.derefPointees[name] = use.pointee
+	}
+}
+
+// Repeated byte accesses through a loop cursor establish its stride.
+// Give each private increment the same type so a backedge copy can
+// still use the cursor's declaration. Leave shared updates alone.
+func (e *ssaEmitter) planByteCursor(id int64, shared map[string]bool, pointee string) {
+	if e.model == nil || e.model.HasDWARF || e.p.pointerSize != 8 || !e.untypedPointer(id) {
+		return
+	}
+	phi, ok := ssa.ToPhi(e.instructionValue(id))
+	if !ok {
+		return
+	}
+	var steps []string
+	for _, edge := range phi.Edge {
+		op, ok := ssa.ToBinOp(e.instructionValue(edge))
+		if !ok || op.Op != ssa.OpAdd || op.X != id {
+			continue
+		}
+		n, ok := constInt(e.instructionValue(op.Y))
+		name := e.valueName(edge)
+		if !ok || n != 1 || shared[name] || e.aliasIDs[edge] != 0 || !e.untypedPointer(edge) || len(e.live[edge]) != 1 {
+			return
+		}
+		steps = append(steps, name)
+	}
+	if len(steps) == 0 {
+		return
+	}
+	e.derefPointees[e.valueName(id)] = pointee
+	e.derefViews[id] = pointee
+	if e.model != nil && e.model.Recovered != nil {
+		delete(e.model.Recovered, id)
+	}
+	for _, name := range steps {
+		e.derefPointees[name] = pointee
+	}
+	for _, edge := range phi.Edge {
+		if op, ok := ssa.ToBinOp(e.instructionValue(edge)); ok && op.Op == ssa.OpAdd && op.X == id {
+			e.derefViews[edge] = pointee
+			if e.model != nil && e.model.Recovered != nil {
+				delete(e.model.Recovered, edge)
+			}
+		}
 	}
 }
 

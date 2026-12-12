@@ -106,6 +106,7 @@ func (e *ssaEmitter) planInlining() {
 		e.named[id] = true
 		e.written[id] = e.valueName(id)
 	}
+	e.planLoopCounts()
 	e.planSimpleLoadInlining()
 }
 

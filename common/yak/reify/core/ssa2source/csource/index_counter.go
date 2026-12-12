@@ -28,6 +28,11 @@ func (e *ssaEmitter) planIndexCounters() {
 				continue
 			}
 			v, _ := e.fn.GetValueById(use.at)
+			// A composite index such as i + i*2 consumes both the
+			// copied base and the original counter.
+			if !use.effect && !use.edge && e.indexScale(v, id) {
+				continue
+			}
 			copy, ok := ssa.ToTypeCast(v)
 			if !ok || use.effect || !isPointerSSA(copy.GetType()) || e.cType(copy.GetType()).SizeBytes() != 8 || !e.inlineIDs[use.at] || e.aliasIDs[use.at] != 0 || !e.scaledIndex(use.at) {
 				copies = nil
@@ -82,24 +87,34 @@ func (e *ssaEmitter) indexStep(phi *ssa.Phi) int64 {
 	return 0
 }
 
+// The optional sum may feed several accesses. Each reader must
+// scale the index independently, without observing it as a pointer.
 func (e *ssaEmitter) scaledIndex(id int64) bool {
-	for depth := 0; depth <= 1; depth++ {
-		if len(e.live[id]) != 1 || e.live[id][0].effect {
-			return false
+	uses := e.live[id]
+	if len(uses) == 1 && !uses[0].effect && !uses[0].edge {
+		v, _ := e.fn.GetValueById(uses[0].at)
+		if op, ok := ssa.ToBinOp(v); ok && op.Op == ssa.OpAdd && op.X == id {
+			id = op.GetId()
+			uses = e.live[id]
 		}
-		v, _ := e.fn.GetValueById(e.live[id][0].at)
-		op, ok := ssa.ToBinOp(v)
-		if !ok || op.X != id {
-			return false
-		}
-		if op.Op != ssa.OpAdd {
-			stride, _ := e.fn.GetValueById(op.Y)
-			n, known := constInt(stride)
-			return known && n > 0 && (op.Op == ssa.OpMul || op.Op == ssa.OpShl)
-		}
-		id = op.GetId()
 	}
-	return false
+	for _, use := range uses {
+		v, _ := e.fn.GetValueById(use.at)
+		if use.effect || use.edge || !e.indexScale(v, id) {
+			return false
+		}
+	}
+	return len(uses) > 0
+}
+
+func (e *ssaEmitter) indexScale(v ssa.Value, id int64) bool {
+	op, ok := ssa.ToBinOp(v)
+	if !ok || op.X != id || (op.Op != ssa.OpMul && op.Op != ssa.OpShl) {
+		return false
+	}
+	stride, _ := e.fn.GetValueById(op.Y)
+	n, ok := constInt(stride)
+	return ok && n > 0
 }
 
 func counterType(t *CType) bool {

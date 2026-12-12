@@ -13,7 +13,7 @@ func (e *ssaEmitter) memoryLvalue(info addressInfo, access *CType) string {
 	if text, ok := e.frameElement(info, access); ok {
 		return text
 	}
-	if info.isAbsolute || info.local != nil || !integerCType(access) || access.Kind == TypeBool {
+	if info.isAbsolute || info.local != nil || (!integerCType(access) && !e.pointerArrayAccess(info, access)) || access.Kind == TypeBool {
 		return e.lvalue(info, access)
 	}
 	base := info.base
@@ -36,6 +36,24 @@ func (e *ssaEmitter) memoryLvalue(info addressInfo, access *CType) string {
 		e.elementUses[base] = use
 	}
 	return e.lvalue(info, access)
+}
+
+// An array of pointers needs a pointer-to-pointer declaration.
+// Leave recovered aggregates to the existing member lookup.
+func (e *ssaEmitter) pointerArrayAccess(info addressInfo, t *CType) bool {
+	if info.index == "" || info.disp < 0 || !isVoidPointerCType(t) || t.Alias != "" || e.p == nil || e.p.pointerSize != 8 ||
+		info.stride != e.p.pointerSize || t.SizeBytes() != info.stride {
+		return false
+	}
+	if e.model != nil && e.model.HasDWARF {
+		return false
+	}
+	base := info.baseType
+	if e.model != nil && e.model.Recovered[info.id] != nil {
+		base = e.model.Recovered[info.id]
+	}
+	elem := elemType(base)
+	return elem == nil || elem.Kind != TypeStruct && elem.Kind != TypeArray
 }
 
 // elementAccess converts byte offsets only when the emitted declaration

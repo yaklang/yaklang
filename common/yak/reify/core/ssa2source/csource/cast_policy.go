@@ -470,7 +470,9 @@ func (e *ssaEmitter) binOpTextCType(binop *ssa.BinOp) *CType {
 	rightPointer := e.renderedPointer(right)
 	switch binop.Op {
 	case ssa.OpAdd:
-		if !leftPointer && !rightPointer && (e.paramViews[binop.X] || e.paramViews[binop.Y] || e.integerViews[binop.GetId()]) && isPointerSSA(binop.GetType()) {
+		numeric := e.paramViews[binop.X] || e.paramViews[binop.Y] ||
+			e.integerViews[binop.GetId()] || e.integerViews[binop.X] || e.integerViews[binop.Y]
+		if numeric && !leftPointer && !rightPointer && isPointerSSA(binop.GetType()) {
 			// A byte offset inferred from a pointer register still adds as
 			// an unsigned word even when the sum kept the SSA pointer type.
 			return unsignedType(8)

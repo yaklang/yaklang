@@ -15,6 +15,8 @@ type region struct {
 }
 
 func (e *ssaEmitter) emitStructuredBody() {
+	// Planning renders trial expressions. Only body reads belong to its source map.
+	e.pendingSource = nil
 	e.copySites = nil
 	clear(e.elementUses)
 	clear(e.frameAccesses[:])
