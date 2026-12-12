@@ -17,6 +17,14 @@ func (b *singleFileBuilder) VisitChunk(raw luaparser.IChunkContext) {
 	if block == nil {
 		return
 	}
+	// Files in one directory share a unit builder. A top-level return ends
+	// only its Lua chunk. Start a new entry without a fallthrough edge.
+	if b.IsBlockFinish() {
+		entry := b.NewBasicBlock("entry")
+		entry.SetScope(ssa.NewScope(b.Function, b.GetProgram().GetProgramName()))
+		b.CurrentBlock = entry
+		b.IsReturn = false
+	}
 	// A function body can reference a global assigned later in the chunk.
 	// Local declarations, in contrast, are visible only after declaration.
 	b.chunkFunctions = make(map[string]struct{})
