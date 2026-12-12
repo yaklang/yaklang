@@ -1,0 +1,100 @@
+package pass
+
+import (
+	"testing"
+
+	"github.com/yaklang/yaklang/common/yak/ssa"
+)
+
+func TestInferPointerThroughIntegerCast(t *testing.T) {
+	for _, typ := range []string{"i1", "i8", "i16", "i32", "int8", "int16", "int32", "uint32", "i64"} {
+		t.Run(typ, func(t *testing.T) {
+			program := parseSSAForPass(t, `extern free
+caller <i64> (1) x
+type: (i64) -> void
+entry_0:
+    <`+typ+`> t1 = type_cast[`+typ+`] <i64> x
+    <ptr64> t2 = type_cast[ptr64] <`+typ+`> t1
+    <any> t3 = call <any> free (<ptr64> t2) binding[] member[]
+    ret`)
+			call := findCallForPass(t, program, "free")
+			outer, _ := call.GetValueById(call.Args[0])
+			inner, _ := call.GetValueById(outer.(*ssa.TypeCast).Value)
+			if got := inner.GetType().String(); got != typ {
+				t.Fatalf("input cast = %s, want %s", got, typ)
+			}
+			want := typ
+			if typ == "i64" {
+				want = "ptr64"
+			}
+			for range 2 {
+				InferTypes(program)
+				if got := inner.GetType().String(); got != want {
+					t.Fatalf("inner cast = %s, want %s", got, want)
+				}
+			}
+		})
+	}
+}
+
+func TestInferDirectNarrowArgument(t *testing.T) {
+	for _, target := range []string{"free", "puts", "malloc"} {
+		for _, mode := range []string{"infer", "program", "batch"} {
+			t.Run(mode+"/"+target, func(t *testing.T) {
+				program := parseSSAForPass(t, `extern `+target+`
+caller <i64> (1) x
+type: (i64) -> i8
+entry_0:
+    <i8> t1 = type_cast[i8] <i64> x
+    <any> t2 = call <any> `+target+` (<i8> t1) binding[] member[]
+    ret <i8> t1`)
+				call := findCallForPass(t, program, target)
+				cast, _ := call.GetValueById(call.Args[0])
+				switch mode {
+				case "infer":
+					InferTypes(program)
+				case "program":
+					ApplyFunctionDefine(program)
+					InferTypes(program)
+				case "batch":
+					fn := findFunctionForPass(t, program, "caller")
+					var s *ProgramSummary
+					if err := s.ApplyFunctions([]*ssa.Function{fn}, nil, "apply-function-define", "infer-types"); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if got := cast.GetType().String(); got != "i8" {
+					t.Fatalf("shared cast = %s, want i8", got)
+				}
+			})
+		}
+	}
+}
+
+func TestIntegerTruncationRegisterRoundTrip(t *testing.T) {
+	for _, tc := range []struct {
+		typ  string
+		want bool
+	}{
+		{"i8", true},
+		{"i16", true},
+		{"i32", false},
+	} {
+		t.Run(tc.typ, func(t *testing.T) {
+			program := parseSSAForPass(t, `extern free
+caller <i32> (1) x
+type: (i32) -> void
+entry_0:
+    <i64> t1 = type_cast[i64] <i32> x
+    <`+tc.typ+`> t2 = type_cast[`+tc.typ+`] <i64> t1
+    <any> t3 = call <any> free (<`+tc.typ+`> t2) binding[] member[]
+    ret`)
+			call := findCallForPass(t, program, "free")
+			cast, _ := call.GetValueById(call.Args[0])
+			InferTypes(program)
+			if got := cast.GetType().String(); (got == tc.typ) != tc.want {
+				t.Fatalf("cast after inference = %s, preserve truncation = %t", got, tc.want)
+			}
+		})
+	}
+}
