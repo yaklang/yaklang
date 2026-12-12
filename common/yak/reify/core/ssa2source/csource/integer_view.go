@@ -1,6 +1,7 @@
 package csource
 
 import (
+	"fmt"
 	"regexp"
 	"sort"
 	"strconv"
@@ -85,6 +86,7 @@ func (e *ssaEmitter) planIntegerViews(body string) {
 	}
 	e.planDerefPointees(body, counts)
 	e.planPointerViews(counts)
+	e.planParamViews(counts)
 	for id, name := range e.valueNames {
 		if pointee, ok := e.derefPointees[name]; ok {
 			e.derefViews[id] = pointee
@@ -119,7 +121,7 @@ func (e *ssaEmitter) planDerefPointees(body string, counts map[string]*valueName
 		if count == nil || accesses[name] < 1 {
 			continue
 		}
-		if other := count.all - accesses[name] - count.writes; other > 0 && accesses[name]*2 < 3*other {
+		if other := count.all - accesses[name] - count.writes; other > 0 && accesses[name] < other {
 			// Every other occurrence becomes a cast on a pointer declaration,
 			// so the dereferences have to outnumber them.
 			continue
@@ -142,7 +144,7 @@ func (e *ssaEmitter) planPointerViews(counts map[string]*valueNameUse) {
 		if count == nil || count.pointer < 1 {
 			continue
 		}
-		if other := count.all - count.pointer - count.writes; other > 0 && count.pointer*2 < 3*other {
+		if other := count.all - count.pointer - count.writes; other > 0 && count.pointer < other {
 			continue
 		}
 		if typ := e.valueType(id); typ == nil || !integerCType(typ) {
@@ -154,6 +156,32 @@ func (e *ssaEmitter) planPointerViews(counts map[string]*valueNameUse) {
 
 // pointerCastAround reports that a name is the whole operand of a pointer
 // cast: the reader already states the pointer type it wants.
+// planParamViews takes the parameters whose every occurrence is an integer
+// cast: the declaration states the pointer-sized integer, so the readers spell
+// nothing.
+func (e *ssaEmitter) planParamViews(counts map[string]*valueNameUse) {
+	if e.fn == nil {
+		return
+	}
+	for index, id := range e.fn.Params {
+		if index >= len(e.params) || e.params[index] == nil {
+			continue
+		}
+		name := e.params[index].Name
+		if !validIdentifier(name) {
+			name = fmt.Sprintf("p%d", index)
+		}
+		count := counts[name]
+		if count == nil || count.integer < 1 || count.all != count.integer {
+			continue
+		}
+		if !pointerCType(e.params[index].Type) {
+			continue
+		}
+		e.paramViews[id] = true
+	}
+}
+
 func pointerCastAround(body string, start, end int) bool {
 	if end >= len(body) || body[end] != ')' {
 		return false

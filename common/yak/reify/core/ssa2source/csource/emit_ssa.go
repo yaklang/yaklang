@@ -1791,7 +1791,11 @@ func (e *ssaEmitter) paramDecls(params []*Local) string {
 		if !validIdentifier(name) {
 			name = "p" + strconv.Itoa(index)
 		}
-		parts = append(parts, Declare(param.Type, name))
+		typ := param.Type
+		if e.fn != nil && index < len(e.fn.Params) && e.paramViews[e.fn.Params[index]] {
+			typ = integerViewType()
+		}
+		parts = append(parts, Declare(typ, name))
 	}
 	return strings.Join(parts, ", ")
 }

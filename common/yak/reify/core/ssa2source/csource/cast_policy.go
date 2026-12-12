@@ -176,7 +176,9 @@ func assignText(to, from *CType, text string) string {
 		// 0 is a null pointer constant in C; the cast states nothing.
 		return text
 	}
-	if implicitConversion(to, from) || alreadyCasted(to, text) {
+	if implicitConversion(to, from) || alreadyCasted(to, text) || constantCastFits(to, text) {
+		// A literal that fits the target converts without a cast, the same way
+		// an implicit conversion does.
 		return text
 	}
 	return "(" + CTypeName(to) + ")(" + text + ")"
@@ -226,7 +228,7 @@ func isTemporaryValue(value ssa.Value) bool {
 // argument, and the generated C states that truncation instead of relying on
 // the implicit conversion; every other conversion follows assignText.
 func callArgText(to, from *CType, text string) string {
-	if to != nil && integerCType(to) && to.Bits < 64 {
+	if to != nil && integerCType(to) && to.Bits > 0 && to.Bits < 64 {
 		if from == nil || !integerCType(from) || from.Bits >= to.Bits {
 			return "(" + CTypeName(to) + ")(" + text + ")"
 		}
