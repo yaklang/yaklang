@@ -4625,6 +4625,15 @@ func (e *ssaEmitter) valueName(id int64) string {
 	return "v" + strconv.FormatInt(id, 10)
 }
 
+// A call can return a pointer while its result is stored as an integer.
+// Both the writer and readers must use the type of that declaration.
+func (e *ssaEmitter) materializedType(id int64) *CType {
+	if typ := e.declNameTypes[e.valueName(id)]; typ != nil {
+		return typ
+	}
+	return e.valueType(id)
+}
+
 func (e *ssaEmitter) valueType(id int64) *CType {
 	if canonical, ok := e.aliasIDs[id]; ok && canonical != 0 && canonical != id {
 		return e.valueType(canonical)
@@ -5426,7 +5435,7 @@ func (e *ssaEmitter) emitValue(value ssa.Value) bool {
 	if call, ok := value.(*ssa.Call); ok {
 		// The call text has the callee's return type, which can be a
 		// structure pointer even when the SSA names an integer carrier.
-		expression = assignText(e.valueType(id), e.callReturnCType(call), e.call(call))
+		expression = assignText(e.materializedType(id), e.callReturnCType(call), e.call(call))
 	} else {
 		expression = assignText(e.valueType(id), e.definitionCType(value), e.definitionText(value, e.valueType(id)))
 	}
