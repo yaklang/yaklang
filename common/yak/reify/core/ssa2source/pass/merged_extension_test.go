@@ -9,10 +9,18 @@ import (
 func TestRegisterMergeOfZeroExtensions(t *testing.T) {
 	for _, tc := range []struct {
 		name, second, read, want string
+		nested                   bool
+		use                      string
 	}{
-		{"two narrow inputs", "i32", "i32", "i64"},
-		{"full input", "i64", "i32", "ptr64"},
-		{"address read", "i32", "ptr64", "ptr64"},
+		{"two narrow inputs", "i32", "i32", "i64", false, ""},
+		{"full input", "i64", "i32", "ptr64", false, ""},
+		{"address read", "i32", "ptr64", "ptr64", false, ""},
+		{"unused nested merge", "i32", "i8", "i64", true, ""},
+		{"mixed nested merge", "i64", "i8", "ptr64", true, ""},
+		{"stored exit", "i32", "i8", "ptr64", true, "exit"},
+		{"stored merge", "i32", "i8", "ptr64", true, "later"},
+		{"address at exit", "i32", "i8", "ptr64", true, "exit address"},
+		{"address after merge", "i32", "i8", "ptr64", true, "later address"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			program := parseSSAForPass(t, `probe <i32> (1) x, <`+tc.second+`> (2) y, <ptr64> (3) p
@@ -41,13 +49,31 @@ entry_0:
 			merged := join(a, b)
 			// A narrow store observes this join before the register is
 			// reused for an unrelated pointer at a second join.
-			read := ssa.NewTypeCast(ssa.NewBasicType(ssa.NumberTypeKind, tc.read), merged)
-			read.SetBlock(entry)
-			read.SetFunc(fn)
-			program.SetVirtualRegister(read)
-			read.AddVariable(ssa.NewVariable(1, "mem_1", true, nil).(*ssa.Variable))
-			merged.AddUser(read)
+			readFrom := func(merged *ssa.Phi, typ string) {
+				read := ssa.NewTypeCast(ssa.NewBasicType(ssa.NumberTypeKind, typ), merged)
+				read.SetBlock(entry)
+				read.SetFunc(fn)
+				program.SetVirtualRegister(read)
+				read.AddVariable(ssa.NewVariable(1, "mem_1", true, nil).(*ssa.Variable))
+				merged.AddUser(read)
+			}
+			readFrom(merged, tc.read)
+			// A second exit can merge the earlier loop value with
+			// another narrow load before the final pointer merge.
+			if tc.nested {
+				merged = join(merged, a)
+			}
 			later := join(merged, param(2))
+			switch tc.use {
+			case "exit":
+				merged.AddVariable(ssa.NewVariable(2, "mem_2", true, nil).(*ssa.Variable))
+			case "later":
+				later.AddVariable(ssa.NewVariable(2, "mem_2", true, nil).(*ssa.Variable))
+			case "exit address":
+				readFrom(merged, "ptr64")
+			case "later address":
+				readFrom(later, "ptr64")
+			}
 			for range 2 {
 				InferTypes(program)
 				if got := merged.GetType().String(); got != tc.want {
@@ -56,7 +82,7 @@ entry_0:
 				if tc.want == "i64" && (a.GetType().String() != "i64" || b.GetType().String() != "i64") {
 					t.Fatalf("extension types %s and %s", a.GetType(), b.GetType())
 				}
-				if !isPointerType(later.GetType()) {
+				if !isPointerType(later.GetType()) || !isPointerType(param(2).GetType()) {
 					t.Fatal("later merge lost the pointer")
 				}
 			}

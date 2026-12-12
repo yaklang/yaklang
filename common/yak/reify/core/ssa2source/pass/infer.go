@@ -577,7 +577,7 @@ func setPhiPointerInput(phi *ssa.Phi, value ssa.Value, ptrBits int) bool {
 		}
 		return false
 	case *ssa.Phi:
-		if mergedZeroExtensions(v) && narrowRegisterInput(v) != nil {
+		if unusedExtendedMerge(v, phi) || (mergedZeroExtensions(v) && narrowRegisterInput(v) != nil) {
 			return false
 		}
 		return setPointerWithBits(value, ptrBits)
@@ -770,3 +770,31 @@ func mergedZeroExtensions(phi *ssa.Phi) bool {
 	}
 	return true
 }
+
+
+// A dead register merge can combine a scalar exit value with an unrelated
+// pointer. Only ignore this edge for an unstored merge with no other users
+// and proven zero-extended inputs, including the preceding register join.
+func unusedExtendedMerge(input, merge *ssa.Phi) bool {
+	if merge.HasUsers() || storedRegisterValue(merge) || storedRegisterValue(input) ||
+		input.GetName() != merge.GetName() || len(input.Edge) < 2 ||
+		input.GetType() == nil || input.GetType().String() != "i64" {
+		return false
+	}
+	users := input.GetUsers()
+	if len(users) != 1 || users[0] != merge {
+		return false
+	}
+	for _, id := range input.Edge {
+		v := valueByID(input, id)
+		if registerZeroExtension(v) {
+			continue
+		}
+		p, ok := v.(*ssa.Phi)
+		if !ok || p.GetName() != input.GetName() || p.GetType() == nil || p.GetType().String() != "i64" || !mergedZeroExtensions(p) {
+			return false
+		}
+	}
+	return true
+}
+
