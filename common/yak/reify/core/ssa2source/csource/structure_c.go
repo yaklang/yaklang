@@ -882,10 +882,13 @@ func (s *cStructurer) emitBlockBodyStmts(block *ssa.BasicBlock, indent string) (
 	for _, effect := range s.e.blockStartEffects[block.GetId()] {
 		emitEff(effect)
 	}
-	for _, effect := range s.e.effects[block.GetId()] {
-		emitEff(effect)
+	var copiedStore int64
+	if len(s.e.effects[block.GetId()]) != 0 {
+		s.emitIndentedInst(indent, func() {
+			copiedStore = s.e.emitEffects(block.GetId(), block.Insts)
+		})
 	}
-	for _, id := range block.Insts {
+	for i, id := range block.Insts {
 		if s.e.ctx != nil && s.e.ctx.Err() != nil {
 			return nil, terminatedByBranchExit
 		}
@@ -912,7 +915,11 @@ func (s *cStructurer) emitBlockBodyStmts(block *ssa.BasicBlock, indent string) (
 			start := s.e.out.Len()
 			s.emitIndentedInst(indent, func() {
 				s.e.emitValue(inst)
-				s.e.emitEffects(id)
+				if id == copiedStore {
+					copiedStore = 0
+				} else if len(s.e.effects[id]) != 0 {
+					copiedStore = s.e.emitEffects(id, block.Insts[i+1:])
+				}
 				s.e.flushLineNotes()
 			})
 			s.e.markSource(start, s.e.out.Len(), id)
@@ -928,7 +935,11 @@ func (s *cStructurer) emitBlockBodyStmts(block *ssa.BasicBlock, indent string) (
 			s.e.lineNotes = s.e.lineNotes[:0]
 			start := s.e.out.Len()
 			s.emitIndentedInst(indent, func() {
-				s.e.emitEffects(id)
+				if id == copiedStore {
+					copiedStore = 0
+				} else if len(s.e.effects[id]) != 0 {
+					copiedStore = s.e.emitEffects(id, block.Insts[i+1:])
+				}
 				s.e.flushLineNotes()
 			})
 			s.e.markSource(start, s.e.out.Len(), id)
