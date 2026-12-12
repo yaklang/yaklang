@@ -51,6 +51,34 @@ export const [first, , { value: last }, ...tail] = arraySource();
 	}
 }
 
+func TestLocalNamedExportsDeclareAndResolveEachAlias(t *testing.T) {
+	code := `const x = 10, y = 20, z = 30; export { x as first, y, z as last };`
+	cfg, err := ssaconfig.New(ssaconfig.ModeSSACompile)
+	require.NoError(t, err)
+	prog := ssa.NewProgram(cfg, ssa.ProgramCacheMemory, ssa.Application, filesys.NewVirtualFs(), ".", 0)
+	fb := prog.GetAndCreateFunctionBuilder("", string(ssa.MainFunctionName))
+	editor := prog.CreateEditor([]byte(code), "named.ts")
+	fb.SetEditor(editor)
+	frontend := CreateBuilder()
+	frontend.InitHandler(fb)
+	defer frontend.Clearup()
+	tree, err := Frontend(code)
+	require.NoError(t, err)
+	prog.SetPreHandler(true)
+	require.NoError(t, frontend.BuildFromAST(tree, fb))
+	lib, _ := prog.GetLibrary(path.Join(editor.GetGlobalFolderPath(), editor.GetFilename()))
+	require.NotNil(t, lib)
+	require.ElementsMatch(t, []string{"first", "y", "last"}, lib.ExportValue.Keys())
+	for _, name := range lib.ExportValue.Keys() {
+		require.Equal(t, ssa.SSAOpcodeUndefined, lib.GetExportValue(name).GetOpcode())
+	}
+	prog.SetPreHandler(false)
+	require.NoError(t, frontend.BuildFromAST(tree, fb))
+	for name, want := range map[string]string{"first": "10", "y": "20", "last": "30"} {
+		require.Equal(t, want, lib.GetExportValue(name).String(), name)
+	}
+}
+
 func TestBindingPatternKeepsFileEditorAcrossPhases(t *testing.T) {
 	code := `export const { value: selected } = { value: 42 };`
 	cfg, err := ssaconfig.New(ssaconfig.ModeSSACompile)
