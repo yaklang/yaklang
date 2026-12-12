@@ -80,10 +80,17 @@ func (e *ssaEmitter) planTransfer(from *ssa.BasicBlock, to int64, scope region) 
 		return blockTransfer{jump: "return 0;"}
 	}
 	lines := e.edgeCopies(from, target)
-	if e.tailReturn[to] {
+	for e.tailReturn[to] {
+		if jump, ok := e.silentTerminator(target).(*ssa.Jump); ok {
+			next := e.blocks[jump.To]
+			lines = append(lines, e.edgeCopies(target, next)...)
+			target, to = next, jump.To
+			continue
+		}
 		if text, ok := e.tailReturnText(target); ok {
 			return blockTransfer{copies: lines, jump: text}
 		}
+		break
 	}
 	return blockTransfer{copies: lines, jump: e.transfer(to, scope)}
 }

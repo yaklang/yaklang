@@ -3329,6 +3329,7 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 	e.structureFunction(function, rangeStart)
 	bodyText := e.out.String()
 	bodyText = foldDirectJoinReturns(bodyText)
+	bodyText = foldTailReturnLabels(bodyText)
 	// Run the same final branch/label cleanup on the local body buffer so
 	// source ranges keep pointing at the emitted text.
 	e.body.Reset()
@@ -4861,6 +4862,34 @@ func stripUint64OuterCast(expr string) string {
 
 var directJoinReturnPattern = regexp.MustCompile(`(?ms)^    if \((.+)\) \{\n        (v[0-9]+) = (.+);\n    \} else \{\n        (v[0-9]+) = (.+);\n    \}\n    return (v[0-9]+);`)
 
+var tailReturnLabelPattern = regexp.MustCompile(`(?m)^L_([A-Za-z0-9_]+): ;\n    (return(?: [^;\n]+)?;)\n`)
+
+func foldTailReturnLabels(body string) string {
+	for {
+		m := tailReturnLabelPattern.FindStringSubmatchIndex(body)
+		if m == nil {
+			return body
+		}
+		name := body[m[2]:m[3]]
+		ret := body[m[4]:m[5]]
+		gotoPat := regexp.MustCompile(`(?m)^([ \t]*)goto L_` + regexp.QuoteMeta(name) + `;\n`)
+		if !gotoPat.MatchString(body) {
+			body = strings.Replace(body, "L_"+name+": ;", "/*keep*/L_"+name+": ;", 1)
+			continue
+		}
+		body = gotoPat.ReplaceAllString(body, "${1}"+ret+"\n")
+		loc := tailReturnLabelPattern.FindStringIndex(body)
+		if loc != nil {
+			candidate := body[loc[0]:loc[1]]
+			cm := tailReturnLabelPattern.FindStringSubmatch(candidate)
+			if cm != nil && !regexp.MustCompile(`goto L_`+regexp.QuoteMeta(cm[1])+`;`).MatchString(body) {
+				body = body[:loc[0]] + body[loc[1]:]
+				continue
+			}
+		}
+	}
+}
+
 func foldDirectJoinReturns(body string) string {
 	matches := directJoinReturnPattern.FindAllStringSubmatchIndex(body, -1)
 	if len(matches) == 0 {
@@ -5250,32 +5279,29 @@ func (e *ssaEmitter) successorsInEmission(block *ssa.BasicBlock) []int64 {
 // planTailReturns marks blocks that hold nothing but a return and no fallthrough.
 func (e *ssaEmitter) planTailReturns() {
 	e.tailReturn = make(map[int64]bool)
-	fallthroughInto := make(map[int64]bool)
-	for _, blockID := range e.fn.Blocks {
-		block, ok := e.fn.GetBasicBlockByID(blockID)
-		if !ok || block == nil {
+	var work []int64
+	for _, id := range e.fn.Blocks {
+		if id == e.fn.Blocks[0] {
 			continue
 		}
-		next := e.blockNext[blockID]
-		if next == 0 {
-			continue
-		}
-		for _, successor := range e.successorsInEmission(block) {
-			if successor == next {
-				fallthroughInto[next] = true
-			}
+		if ret, ok := e.returnOnlyBlock(e.blocks[id]); ok && len(ret.Results) <= 1 {
+			e.tailReturn[id] = true
+			work = append(work, id)
 		}
 	}
-	for _, blockID := range e.fn.Blocks {
-		if blockID == e.fn.Blocks[0] || fallthroughInto[blockID] {
-			continue
-		}
-		block, ok := e.fn.GetBasicBlockByID(blockID)
-		if !ok || block == nil {
-			continue
-		}
-		if ret, ok := e.returnOnlyBlock(block); ok && len(ret.Results) <= 1 {
-			e.tailReturn[blockID] = true
+	// A join can forward its phi values through a silent jump to the
+	// return. Collect such paths backwards so a cycle cannot qualify.
+	for len(work) > 0 {
+		to := work[len(work)-1]
+		work = work[:len(work)-1]
+		for _, id := range e.predecessorsOf(to) {
+			if e.tailReturn[id] || id == e.fn.Blocks[0] {
+				continue
+			}
+			if jump, ok := e.silentTerminator(e.blocks[id]).(*ssa.Jump); ok && jump.To == to {
+				e.tailReturn[id] = true
+				work = append(work, id)
+			}
 		}
 	}
 }
@@ -11154,34 +11180,64 @@ func (e *ssaEmitter) bytePointerBase(base string, baseType *CType) string {
 	return "((uint8_t *)(" + base + "))"
 }
 
+func (e *ssaEmitter) silentTerminator(block *ssa.BasicBlock) ssa.Instruction {
+	if block == nil || len(e.hoisted[block.GetId()]) != 0 || len(block.Insts) == 0 {
+		return nil
+	}
+	last := len(block.Insts) - 1
+	for i, id := range block.Insts {
+		instruction, ok := e.fn.GetInstructionById(id)
+		if !ok || instruction == nil {
+			return nil
+		}
+		if i == last {
+			return instruction
+		}
+		if e.writesMemory(id) {
+			return nil
+		}
+		for _, fx := range e.effects[id] {
+			if fx != nil && fx.Result != nil && !e.deadLoads[fx.Result.GetId()] && !e.inlineLoads[fx.Result.GetId()] {
+				return nil
+			}
+		}
+		if e.loadResultIDs[id] && !isUndefinedValue(instruction) {
+			return nil
+		}
+		if !e.silentValue(id) {
+			return nil
+		}
+		switch instruction.(type) {
+		case *ssa.BinOp, *ssa.UnOp, *ssa.TypeCast, *ssa.ConstInst, *ssa.Undefined,
+			*ssa.Parameter, *ssa.Phi, *ssa.Function, *ssa.ExternLib:
+		default:
+			return nil
+		}
+	}
+	return nil
+}
+
+func (e *ssaEmitter) silentValue(id int64) bool {
+	if e.aliasIDs[id] != 0 || e.inlineIDs[id] {
+		return true
+	}
+	return !e.named[id]
+}
+
+func isUndefinedValue(instruction ssa.Instruction) bool {
+	switch instruction.(type) {
+	case *ssa.Undefined:
+		return true
+	}
+	return false
+}
+
 // returnOnlyBlock reports a block whose only effect is its return. A return
 // can be preceded by the widening casts and literal loads LowIR inserts for
 // the ABI; they need no statement when the return folds into its predecessor.
 func (e *ssaEmitter) returnOnlyBlock(block *ssa.BasicBlock) (*ssa.Return, bool) {
-	if block == nil || len(block.Insts) == 0 {
-		return nil, false
-	}
-	last := len(block.Insts) - 1
-	for i, id := range block.Insts {
-		if e.writesMemory(id) || e.loadResultIDs[id] {
-			return nil, false
-		}
-		instruction, ok := e.fn.GetInstructionById(id)
-		if !ok || instruction == nil {
-			return nil, false
-		}
-		if i == last {
-			ret, ok := instruction.(*ssa.Return)
-			return ret, ok
-		}
-		switch instruction.(type) {
-		case *ssa.TypeCast, *ssa.ConstInst:
-			// A cast or literal leaves only its value, which the return reads.
-		default:
-			return nil, false
-		}
-	}
-	return nil, false
+	ret, ok := e.silentTerminator(block).(*ssa.Return)
+	return ret, ok
 }
 
 // sameAddress compares the address expressions before propagating one across
