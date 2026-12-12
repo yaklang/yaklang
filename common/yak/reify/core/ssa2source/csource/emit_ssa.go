@@ -3400,6 +3400,7 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 	e.joinConditions(rangeStart)
 	e.flattenElse(rangeStart)
 	e.shareJoin(rangeStart)
+	e.shareLoopCopies(rangeStart)
 	e.compactGuards(rangeStart)
 	e.joinCrossedArms(rangeStart)
 	bodyText = e.body.String()
