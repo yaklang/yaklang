@@ -6,7 +6,7 @@ import (
 	"strings"
 )
 
-var lowMaskCopy = regexp.MustCompile(`^\((v[0-9]+) & 0x(?:ff|ffff|ffffffff)ULL\)$`)
+var lowMaskCopy = regexp.MustCompile(`^\((v[0-9]+) & 0x(ff|ffff|ffffffff)ULL\)$`)
 
 // A bitwise AND with a numeric literal cannot take a local's address.
 func mayTakeAddress(line string) bool {
