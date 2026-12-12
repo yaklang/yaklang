@@ -138,6 +138,7 @@ func RenderSSAWithOptions(ctx context.Context, program *ssa.Program, artifact *c
 	// Render all function bodies and the wrapper into a temporary buffer before
 	// emitting the header so any late data blobs added via e.data.ensure() during
 	// function rendering are guaranteed to be declared in the header.
+	e.initTypedExterns(nil)
 	var bodyBuf bytes.Buffer
 	savedOut := e.out
 	e.out = bodyBuf
@@ -247,9 +248,10 @@ type ssaEmitter struct {
 	importKinds     map[string]string
 	declaredExterns map[string]bool
 	externDecls     map[string]string
-	absoluteUses    map[absoluteAccess]int
-	absoluteNames   map[absoluteAccess]string
-	// declNameTypes is the C type each variable name is declared with in the
+	// Only a printed prototype guarantees implicit conversion of fixed arguments.
+	typedExterns  map[string]*Function
+	absoluteUses  map[absoluteAccess]int
+	absoluteNames map[absoluteAccess]string // declNameTypes is the C type each variable name is declared with in the
 	// pass being emitted.
 	declNameTypes map[string]*CType
 	// integerViews holds values the body reads only as integers.
@@ -362,10 +364,10 @@ type ssaEmitter struct {
 	// phiEdgeNames maps an incoming value to the phi whose variable it now
 	// writes; the value keeps its statement and loses its own name.
 	phiEdgeNames map[int64]int64
-	// A word call that supplies the phi directly also carries the
+	// A call that supplies the phi directly also carries the
 	// source of the edge copy it replaced.
-	wordCallOrigins map[int64]int64
-	reusedNames     int
+	phiCallOrigins map[int64]int64
+	reusedNames    int
 	// live holds every value an observable use reaches; deadLoads holds the
 	// load results whose statement nothing reads.
 	live      liveUses
@@ -983,6 +985,11 @@ func (e *ssaEmitter) header() {
 	used["exit"], used["_exit"], used["abort"] = true, true, true
 	if e.usedCppEH {
 		used["calloc"], used["free"] = true, true
+	}
+	e.initTypedExterns(used)
+	if e.typedExterns["dcgettext"] != nil && !e.declaredExterns["dcgettext"] {
+		e.out.WriteString("char *dcgettext(const char *, const char *, int);\n")
+		e.declaredExterns["dcgettext"] = true
 	}
 	for _, entry := range stdlibExterns {
 		if !used[entry.name] && !used[e.emittedName(entry.name)] {
@@ -1847,6 +1854,21 @@ func (e *ssaEmitter) modelFunction(name string) *Function {
 	return nil
 }
 
+func (e *ssaEmitter) initTypedExterns(used map[string]bool) {
+	if e.typedExterns != nil {
+		return
+	}
+	if used == nil {
+		used = e.usedExternNames()
+	}
+	if used["dcgettext"] && !e.selected["dcgettext"] && e.modelExtern("dcgettext") == nil {
+		text := e.bytePointerType()
+		e.typedExterns = map[string]*Function{
+			"dcgettext": {Name: "dcgettext", Extern: true, Return: text, Params: []*Local{{Type: text}, {Type: text}, {Type: signedType(4)}}},
+		}
+	}
+}
+
 func (e *ssaEmitter) modelExtern(name string) *Function {
 	if function := e.model.Externs[name]; function != nil {
 		return function
@@ -1857,7 +1879,7 @@ func (e *ssaEmitter) modelExtern(name string) *Function {
 			return function
 		}
 	}
-	return nil
+	return e.typedExterns[name]
 }
 
 // emittedName maps a symbol name to the identifier the generated C uses. Only
@@ -4822,7 +4844,8 @@ func (e *ssaEmitter) valueType(id int64) *CType {
 					typ = local.Local.Type
 				} else if e.isPointerUsed32(e.fn, id) && typ != nil && (typ.Kind == TypeUInt || typ.Kind == TypeInt) && typ.Bits <= 32 {
 					typ = e.p.pointerType()
-				} else if isTemporaryValue(value) && integerCType(typ) && typ.Size == e.p.pointerSize && e.stringPhi(value) {
+				} else if isTemporaryValue(value) && (integerCType(typ) || isVoidPointerCType(typ)) && typ.Size == e.p.pointerSize &&
+					(e.stringPhi(value) || e.declaredStringCall(value)) {
 					typ = e.bytePointerType()
 				} else if isTemporaryValue(value) && integerCType(typ) && e.loadResultIDs[id] {
 					typ = unsignedType(8)
@@ -4854,7 +4877,7 @@ func (e *ssaEmitter) valueType(id int64) *CType {
 			typ = local.Local.Type
 		} else if isTemporaryValue(value) {
 			switch {
-			case integerCType(typ) && typ.Size == e.p.pointerSize && e.stringPhi(value):
+			case (integerCType(typ) || isVoidPointerCType(typ)) && typ.Size == e.p.pointerSize && (e.stringPhi(value) || e.declaredStringCall(value)):
 				typ = e.bytePointerType()
 			case integerCType(typ):
 				// LowIR computes every integer in a 64-bit register. Declaring
@@ -5686,7 +5709,7 @@ func (e *ssaEmitter) emitValue(value ssa.Value) bool {
 		// The call text has the callee's return type, which can be a
 		// structure pointer even when the SSA names an integer carrier.
 		expression = assignText(e.materializedType(id), e.callReturnCType(call), e.call(call))
-		if jump := e.wordCallOrigins[id]; jump != 0 {
+		if jump := e.phiCallOrigins[id]; jump != 0 {
 			e.pendingSource = append(e.pendingSource, jump)
 		}
 	} else {
@@ -6857,6 +6880,8 @@ func (e *ssaEmitter) call(call *ssa.Call) string {
 		}
 		text := e.expression(value)
 		if e.inlineLoads[id] {
+			// The inline load shares the call's statement and source range.
+			e.pendingSource = append(e.pendingSource, id)
 			// A load may use a signed C lvalue for an unsigned machine
 			// read. Preserve the load width before any argument promotion.
 			typ := e.valueType(id)
@@ -7200,7 +7225,7 @@ func (e *ssaEmitter) emitExternalCall(rawName string, args []string, argTypes []
 				if index < len(argVals) {
 					val = argVals[index]
 				}
-				args[index] = e.callArgumentValue(params[index].Type, from, args[index], val)
+				args[index] = e.externArgumentValue(name, params[index].Type, from, args[index], val)
 			}
 		}
 	} else if variadic && len(args) > 0 {
@@ -7303,9 +7328,20 @@ func (e *ssaEmitter) externArguments(name string, args []string, argTypes []*CTy
 		if index < len(argTypes) {
 			from = argTypes[index]
 		}
-		args[index] = e.callArgument(params[index].Type, from, args[index])
+		args[index] = e.externArgument(name, params[index].Type, from, args[index])
 	}
 	return args
+}
+
+func (e *ssaEmitter) externArgument(name string, to, from *CType, text string) string {
+	return e.externArgumentValue(name, to, from, text, nil)
+}
+
+func (e *ssaEmitter) externArgumentValue(name string, to, from *CType, text string, value ssa.Value) string {
+	if e.typedExterns[name] != nil && charPointerType(to) && text == "(char *)(0)" {
+		return "0"
+	}
+	return e.callArgumentValue(to, from, text, value)
 }
 
 func (e *ssaEmitter) indirectCall(call *ssa.Call, callee ssa.Value, args []string, argTypes []*CType) string {
@@ -8885,7 +8921,25 @@ func (e *ssaEmitter) literalAt(address uint64) (string, bool) {
 	return text, ok && len(text) >= 2
 }
 
-// A merge of literal addresses has the same C type as each input. Require
+func charPointerType(t *CType) bool {
+	return t != nil && t.Kind == TypePointer && t.Elem != nil && t.Elem.Kind == TypeChar && t.Alias == ""
+}
+
+func (e *ssaEmitter) declaredStringCall(value ssa.Value) bool {
+	call, ok := ssa.ToCall(value)
+	if !ok || len(e.typedExterns) == 0 {
+		return false
+	}
+	callee, _ := e.fn.GetValueById(call.Method)
+	f, ok := callee.(*ssa.Function)
+	if !ok {
+		return false
+	}
+	decl := e.typedExterns[e.emittedName(f.GetName())]
+	return decl != nil && charPointerType(decl.Return)
+}
+
+// A merge of string addresses has the same C type as each input. Require
 // every edge to resolve, including edges from blocks emitted later.
 func (e *ssaEmitter) stringPhi(value ssa.Value) bool {
 	phi, ok := ssa.ToPhi(value)
@@ -8894,6 +8948,9 @@ func (e *ssaEmitter) stringPhi(value ssa.Value) bool {
 	}
 	for _, id := range phi.Edge {
 		input, _ := e.fn.GetValueById(id)
+		if e.declaredStringCall(input) {
+			continue
+		}
 		constant, ok := ssa.ToConstInst(input)
 		if !ok {
 			return false

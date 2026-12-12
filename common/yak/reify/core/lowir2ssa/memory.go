@@ -1612,6 +1612,14 @@ func (c *converter) emitMemoryRead(instruction core.Instruction, address core.Op
 			read.SetType(typ)
 		}
 	}
+	// EmitUndefined inserts the load marker at the start of the
+	// block. The appended instructions scanned by convertBlock need
+	// not include it. The marker follows this read into inline uses.
+	if c.machine != nil {
+		if loc := c.sourceLocation(instruction); loc.ID != 0 && loc.Size > 0 {
+			c.machine.InstructionSource[read.GetId()] = loc
+		}
+	}
 	ssa.RecordMemoryRead(read, addressValue, typ, frameSpill)
 	c.markMemoryRead(read.GetId(), false)
 	// A 128-bit vector load (e.g., AArch64 LDR/LDUR qN) covers two 8-byte

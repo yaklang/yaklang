@@ -356,6 +356,18 @@ func (e *ssaEmitter) inlineShape(value ssa.Value, nesting int) (nodes, deepest i
 	case *ssa.UnOp:
 		children = []int64{v.X}
 	case *ssa.BinOp:
+		// A mask reading a saved integer elides intervening register casts.
+		// Keep the original budget for compound expressions and inlined loads.
+		if v.Op == ssa.OpAnd && e.inlineIDs[v.X] {
+			mask, _ := e.fn.GetValueById(v.Y)
+			if width := maskWidth(mask); width > 0 {
+				x, _ := e.fn.GetValueById(v.X)
+				base := e.lowBitsSource(x, width)
+				if e.readsComputedName(base) {
+					return nodes, deepest
+				}
+			}
+		}
 		children = []int64{v.X, v.Y}
 	}
 	for _, id := range children {

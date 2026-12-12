@@ -2165,6 +2165,14 @@ func (c *converter) finishBlockState(blockID core.BlockID) {
 	c.leaveBlockMemory(blockID)
 }
 
+func (c *converter) sourceLocation(instruction core.Instruction) core.InstructionLocation {
+	location := core.LocationOf(instruction)
+	if location.ID == 0 || location.Size == 0 || len(location.Bytes) == 0 {
+		return c.sourceByAddress[instruction.Address]
+	}
+	return location
+}
+
 func (c *converter) convertBlock(block *core.Block) error {
 	ssaBlock, ok := c.getBlock(block.ID)
 	if !ok {
@@ -2200,10 +2208,7 @@ func (c *converter) convertBlock(block *core.Block) error {
 			c.checkCallOutputs(*instruction, block.Instructions[instIdx+1:])
 		}
 		if c.machine != nil && !c.skipInstructionSource {
-			location := core.LocationOf(*instruction)
-			if location.ID == 0 || location.Size == 0 || len(location.Bytes) == 0 {
-				location = c.sourceByAddress[instruction.Address]
-			}
+			location := c.sourceLocation(*instruction)
 			if location.ID != 0 && location.Size > 0 {
 				for _, id := range ssaBlock.Insts[before:] {
 					c.machine.InstructionSource[id] = location

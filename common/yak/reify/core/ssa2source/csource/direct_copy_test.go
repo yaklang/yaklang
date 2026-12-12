@@ -41,6 +41,21 @@ func TestDirectPhiWriteKeepsOrderAndReaders(t *testing.T) {
 	}
 }
 
+func TestDirectPhiWriteRetainsCopyOrigin(t *testing.T) {
+	e := copyTestEmitter()
+	e.writeStatement("    v4 = produce();")
+	start := e.body.Len()
+	e.writeStatement("    v1 = v4;")
+	r := sourceRange{start: start, end: e.body.Len()}
+	r.origin.ID = 2
+	e.sourceRanges = []sourceRange{r}
+	e.directPhiWrites(0)
+	got := e.sourceRanges[0]
+	if body := e.body.String(); body != "    v1 = produce();\n" || body[got.start:got.end] != "v1" || got.origin.ID != 2 {
+		t.Fatalf("copy origin lost: %+v in %q", got, body)
+	}
+}
+
 func TestDirectPhiWriteKeepsIndependentNames(t *testing.T) {
 	for _, tc := range []struct{ name, before, between, after string }{
 		{"previous read", "observe(v4);", "", ""},
