@@ -655,6 +655,9 @@ func (e *ssaEmitter) buildBlockStoreCoalescePlan(block *ssa.BasicBlock) *storeCo
 	for _, eff := range e.blockStartEffects[block.GetId()] {
 		visitEffect(eff)
 	}
+	for _, eff := range e.effects[block.GetId()] {
+		visitEffect(eff)
+	}
 	for _, id := range block.Insts {
 		inst, ok := e.getInst(id)
 		if !ok || inst == nil {

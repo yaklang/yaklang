@@ -2143,6 +2143,7 @@ func (c *converter) convertBlock(block *core.Block) error {
 	c.calledInPath = c.initialBlockCalled(block.ID)
 	c.enterBlockMemory(block.ID)
 	clear(c.win64StackArgs)
+
 	c.prepareLoopPhis(block.ID)
 	for instIdx := range block.Instructions {
 		instruction := &block.Instructions[instIdx]
