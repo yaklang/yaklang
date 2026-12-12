@@ -5,6 +5,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/yaklang/yaklang/common/yak/reify/core/symbol"
 	"github.com/yaklang/yaklang/common/yak/ssa"
 )
 
@@ -548,7 +549,11 @@ func (e *ssaEmitter) callReturnCType(call *ssa.Call) *CType {
 		return description.Return
 	}
 	if headerExterns[name] {
-		// The header declares the real type; the assignment keeps its cast.
+		// A size_t result has the same width and signedness as the
+		// target's size type. Keep the cast for other header declarations.
+		if def, ok := symbol.Lookup(name); ok && def.Return.Kind == symbol.Size {
+			return unsignedType(e.p.pointerSize)
+		}
 		return nil
 	}
 	if _, ok := callee.(*ssa.Function); ok {
