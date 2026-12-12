@@ -1,9 +1,26 @@
 package csource
 
 import (
+	"regexp"
 	"sort"
 	"strings"
 )
+
+var lowMaskCopy = regexp.MustCompile(`^\((v[0-9]+) & 0x(?:ff|ffff|ffffffff)ULL\)$`)
+
+// A bitwise AND with a numeric literal cannot take a local's address.
+func mayTakeAddress(line string) bool {
+	for {
+		_, rest, ok := strings.Cut(line, "&")
+		if !ok {
+			return false
+		}
+		if !strings.HasPrefix(rest, " 0x") {
+			return true
+		}
+		line = rest
+	}
+}
 
 // A saved result can go straight to its final destination if both variables
 // are ordinary scalar temporaries. Use the actual declaration spellings:
@@ -28,7 +45,7 @@ func (e *ssaEmitter) copyTemporaries(lines []string) (map[string]string, map[str
 		text := strings.TrimSpace(line)
 		continuation := wrapped
 		wrapped = !strings.HasSuffix(text, ";") && !strings.HasSuffix(text, "{") && !strings.HasSuffix(text, "}") && !strings.HasSuffix(text, "*/")
-		ambiguous := continuation || wrapped || strings.ContainsAny(line, "&\"'") || strings.Contains(line, "/*") || strings.Contains(line, "//")
+		ambiguous := continuation || wrapped || mayTakeAddress(line) || strings.ContainsAny(line, "\"'") || strings.Contains(line, "/*") || strings.Contains(line, "//")
 		for _, loc := range valueNamePattern.FindAllStringIndex(line, -1) {
 			name := line[loc[0]:loc[1]]
 			if types[name] == "" {
@@ -79,6 +96,10 @@ func (e *ssaEmitter) directPhiWrites(firstRange int) {
 			continue
 		}
 		dst, src, ok := strings.Cut(text[:len(text)-1], " = ")
+		masked := false
+		if match := lowMaskCopy.FindStringSubmatch(src); match != nil {
+			src, masked = match[1], true
+		}
 		if !ok || dst == src || types[src] == "" || types[src] != types[dst] || targets[src] {
 			continue
 		}
@@ -98,7 +119,14 @@ func (e *ssaEmitter) directPhiWrites(firstRange int) {
 		for _, pos := range locs[:len(locs)-1] {
 			edits = append(edits, textEdit{start: pos, end: pos + len(src), text: dst})
 		}
-		edits = append(edits, textEdit{start: off, end: start})
+		if masked {
+			// Keep the truncation at the original statement. Earlier
+			// readers still need the unmasked value.
+			pos := locs[len(locs)-1]
+			edits = append(edits, textEdit{start: pos, end: pos + len(src), text: dst})
+		} else {
+			edits = append(edits, textEdit{start: off, end: start})
+		}
 		// No later copy may rename a destination or introduce a removed source.
 		targets[dst] = true
 		delete(types, src)

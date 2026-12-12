@@ -235,10 +235,20 @@ func (e *ssaEmitter) callArgText(to, from *CType, text string, value ssa.Value) 
 		return e.coerceExprToVec128(value, text)
 	}
 	if to != nil && integerCType(to) && to.Bits > 0 && to.Bits < 64 {
-		if from == nil || !integerCType(from) || from.Bits >= to.Bits {
-			if validIdentifier(text) || strings.HasPrefix(text, "((uint64_t)(") {
-				return text
+		if sameCType(to, from) {
+			return text
+		}
+		if to.Bits == 32 && strings.HasPrefix(text, "0x") && strings.HasSuffix(text, "ULL") {
+			if n, err := strconv.ParseUint(text[2:len(text)-3], 16, 32); err == nil {
+				if to.Signed && n <= math.MaxInt32 {
+					return strings.TrimSuffix(text, "ULL")
+				}
+				if !to.Signed {
+					return strings.TrimSuffix(text, "LL")
+				}
 			}
+		}
+		if from == nil || !integerCType(from) || from.Bits >= to.Bits {
 			return "(" + CTypeName(to) + ")(" + text + ")"
 		}
 	}
@@ -258,6 +268,21 @@ func (e *ssaEmitter) assignmentText(value ssa.Value, destination *CType) string 
 
 // definitionText expands this value, not a name for its as-yet unwritten result.
 func (e *ssaEmitter) definitionText(value ssa.Value, destination *CType) string {
+	if cast, ok := ssa.ToTypeCast(value); ok {
+		target := e.cType(value.GetType())
+		if inner, ok := e.fn.GetValueById(cast.Value); ok && inner != nil {
+			from := e.exprCType(inner)
+			if absorbsCast(destination, target, from) {
+				text := e.expressionAt(inner, 0)
+				if target.Kind == TypeUInt && target.Bits == 64 && destination.Bits == 64 {
+					if folded, ok := e.zeroExtendedText(inner, text); ok {
+						return folded
+					}
+				}
+				return text
+			}
+		}
+	}
 	return e.expandExpression(value, 0)
 }
 
@@ -549,6 +574,9 @@ func (e *ssaEmitter) uint64Text(value ssa.Value, text string) string {
 	if value == nil {
 		return text
 	}
+	if folded, ok := e.zeroExtendedText(value, text); ok {
+		return folded
+	}
 	typ := e.exprCType(value)
 	if typ != nil {
 		switch {
@@ -582,6 +610,9 @@ func wideIntegerCType(t *CType) bool {
 func (e *ssaEmitter) bitwiseText(value ssa.Value, text string) string {
 	if value == nil {
 		return text
+	}
+	if folded, ok := e.zeroExtendedText(value, text); ok {
+		return folded
 	}
 	typ := e.exprCType(value)
 	if typ != nil {
