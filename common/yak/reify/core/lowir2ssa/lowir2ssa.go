@@ -3941,6 +3941,13 @@ func (c *converter) conditionFromFlagInfoDepth(cc string, info flagInfo, depth i
 		}
 		return c.zeroCondition(cc, subject)
 	case "add":
+		if c.facts.Registers.Naming == core.RegisterNamingX86 {
+			if cond, okCond := core.ParseCondition(cc); okCond && !cond.Signed {
+				if res := c.x86AddUnsignedCondition(cond.Op, info); res != nil {
+					return res
+				}
+			}
+		}
 		if len(info.operands) >= 3 {
 			if cond, okCond := core.ParseCondition(cc); okCond {
 				lhs := c.val(info.operands[0])
@@ -4252,6 +4259,100 @@ func (c *converter) conditionFromFlagInfoDepth(cc string, info flagInfo, depth i
 		}
 		return c.zeroCondition(cc, subject)
 	}
+}
+
+// The x86 ADD carry bit is set when the wrapped sum is below an addend.
+// Compare at the instruction width even if C promotes a narrow addition.
+func (c *converter) x86AddUnsignedCondition(op core.CompareOp, info flagInfo) ssa.Value {
+	if len(info.operands) != 3 {
+		return nil
+	}
+	left, okLeft := c.getVal(info.operands[0])
+	sum, okSum := c.getVal(info.operands[2])
+	if !okLeft || !okSum || left == nil || sum == nil {
+		return nil
+	}
+	definition, okDef := c.defOf(info.operands[2])
+	if !okDef || definition == nil || len(definition.Results) != 1 {
+		return nil
+	}
+	bits := definition.Results[0].Type.Bits
+	if bits == 0 || bits > 64 {
+		return nil
+	}
+	var allConst func(ssa.Value) bool
+	allConst = func(v ssa.Value) bool {
+		if v == nil {
+			return false
+		}
+		if _, ok := ssa.ToConstInst(v); ok {
+			return true
+		}
+		if cast, ok := ssa.ToTypeCast(v); ok && cast != nil {
+			inner, _ := c.function.GetValueById(cast.Value)
+			return allConst(inner)
+		}
+		if bin, ok := ssa.ToBinOp(v); ok {
+			x, _ := c.function.GetValueById(bin.X)
+			y, _ := c.function.GetValueById(bin.Y)
+			return allConst(x) && allConst(y)
+		}
+		return false
+	}
+	if allConst(left) && allConst(sum) {
+		// Constant folding already narrows the generic path; keep its folded SSA.
+		return nil
+	}
+	maskNarrow := func(v ssa.Value) ssa.Value {
+		if bits >= 64 {
+			return v
+		}
+		u64 := integerType(64)
+		u64Type := c.typeFor(u64)
+		wide := func(x ssa.Value) ssa.Value {
+			x = c.unwrapCastsAndMask(x, bits)
+			if x.GetType() != nil && widthOfSSAType(x.GetType()) < 64 {
+				x = c.castType(x, u64Type)
+			}
+			return x
+		}
+		base := wide(v)
+		if bin, ok := ssa.ToBinOp(base); ok && bin.Op == ssa.OpAdd {
+			if x, okx := c.function.GetValueById(bin.X); okx && x != nil {
+				if y, oky := c.function.GetValueById(bin.Y); oky && y != nil {
+					base = c.typedBinOp(ssa.OpAdd, wide(x), wide(y), u64)
+				}
+			}
+		} else if orig, ok := ssa.ToBinOp(v); ok && orig.Op == ssa.OpAdd {
+			if x, okx := c.function.GetValueById(orig.X); okx && x != nil {
+				if y, oky := c.function.GetValueById(orig.Y); oky && y != nil {
+					base = c.typedBinOp(ssa.OpAdd, wide(x), wide(y), u64)
+				}
+			}
+		}
+		return c.typedBinOp(ssa.OpAnd, base, c.emitConstTyped((uint64(1)<<bits)-1, u64Type), u64)
+	}
+	sum = maskNarrow(sum)
+	switch op {
+	case core.CompareEQ:
+		return c.zeroCondition("e", sum)
+	case core.CompareNE:
+		return c.zeroCondition("ne", sum)
+	}
+	left = maskNarrow(left)
+	switch op {
+	case core.CompareLT:
+		return c.orderedCompareSource(ssa.OpLt, sum, left, false)
+	case core.CompareGE:
+		return c.orderedCompareSource(ssa.OpGtEq, sum, left, false)
+	case core.CompareLE: // CF || ZF
+		carry := c.orderedCompareSource(ssa.OpLt, sum, left, false)
+		return c.builder.EmitBinOp(ssa.OpOr, carry, c.zeroCondition("e", sum))
+	case core.CompareGT: // !CF && !ZF
+		noCarry := c.orderedCompareSource(ssa.OpGtEq, sum, left, false)
+		return c.builder.EmitBinOp(ssa.OpAnd, noCarry, c.zeroCondition("ne", sum))
+	}
+	return nil
 }
 
 // emitBinOp emits one binary operation, folding it when both operands are
