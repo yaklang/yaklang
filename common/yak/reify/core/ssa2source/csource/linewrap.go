@@ -88,10 +88,28 @@ func breakPoint(text string, limit int) int {
 
 // writeStatement writes one line, wrapped when it is too wide.
 func (e *ssaEmitter) writeStatement(text string) {
+	if isSelfAssignment(text) {
+		return
+	}
 	for _, line := range wrapStatement(text) {
 		e.out.WriteString(line)
 		e.out.WriteByte('\n')
 	}
+}
+
+// isSelfAssignment reports `name = name;` with nothing else on the line.
+func isSelfAssignment(text string) bool {
+	line := strings.TrimSpace(text)
+	if !strings.HasSuffix(line, ";") {
+		return false
+	}
+	line = strings.TrimSuffix(line, ";")
+	equal := strings.Index(line, " = ")
+	if equal <= 0 || strings.Contains(line[equal+3:], "=") {
+		return false
+	}
+	return strings.TrimSpace(line[:equal]) == strings.TrimSpace(line[equal+3:]) &&
+		validIdentifier(strings.TrimSpace(line[:equal]))
 }
 
 func writeWrapped(out *strings.Builder, text string) {
