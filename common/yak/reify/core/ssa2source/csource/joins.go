@@ -110,27 +110,9 @@ func (e *ssaEmitter) loopRegion(id int64, order []int64, available map[int64]boo
 			return nil, 0
 		}
 	}
-	// An exit may run a final assignment before reaching the same
-	// continuation as a direct break. Keep that private block in the loop
-	// so both paths can break, with their original edge copies intact.
-	exits := make(map[int64]bool)
-	for b := range body {
-		for _, t := range e.successorsInEmission(e.blocks[b]) {
-			if !body[t] {
-				exits[t] = true
-			}
-		}
-	}
-	for t := range exits {
-		if !available[t] || len(e.predecessorsOf(t)) != 1 {
-			continue
-		}
-		if out := e.successorsInEmission(e.blocks[t]); len(out) == 1 && exits[out[0]] {
-			body[t] = true
-		}
-	}
+	preferred := e.includePrivateExits(body, available, order)
 	seq := []int64{id}
-	var follow int64
+	follow := preferred
 	hits := map[int64]int{}
 	for _, b := range order {
 		if !body[b] {
@@ -140,6 +122,9 @@ func (e *ssaEmitter) loopRegion(id int64, order []int64, available map[int64]boo
 			seq = append(seq, b)
 		}
 		available[b] = false
+		if preferred != 0 {
+			continue
+		}
 		for _, t := range e.successorsInEmission(e.blocks[b]) {
 			if body[t] || e.tailReturn[t] {
 				continue
@@ -151,6 +136,63 @@ func (e *ssaEmitter) loopRegion(id int64, order []int64, available map[int64]boo
 		}
 	}
 	return seq, follow
+}
+
+// includePrivateExits keeps the last assignments on a loop's exit paths
+// before their shared break. A block is private when every incoming edge
+// starts inside the loop.
+func (e *ssaEmitter) includePrivateExits(body, available map[int64]bool, order []int64) int64 {
+	incoming := make(map[int64]int)
+	for b := range body {
+		for _, t := range e.successorsInEmission(e.blocks[b]) {
+			if !body[t] {
+				incoming[t]++
+			}
+		}
+	}
+	var queue []int64
+	paths := make(map[int64]int)
+	for t, n := range incoming {
+		if !available[t] || n != len(e.predecessorsOf(t)) {
+			continue
+		}
+		queue = append(queue, t)
+		if out := e.successorsInEmission(e.blocks[t]); len(out) == 1 {
+			paths[out[0]]++
+			if n == 1 && incoming[out[0]] != 0 {
+				// Another edge can already break directly to this continuation.
+				body[t] = true
+			}
+		}
+	}
+	// Prefer the largest group of private paths converging at one block.
+	// An outside entry disqualifies the join. Break ties in layout order.
+	var follow int64
+	for _, t := range order {
+		if paths[t] > 1 && paths[t] > paths[follow] && available[t] && !body[t] && paths[t] == len(e.predecessorsOf(t)) {
+			follow = t
+		}
+	}
+	if follow == 0 {
+		return 0
+	}
+	// Keep the common continuation after the loop. Grow through the other
+	// exits only after counting every predecessor, so neither a cycle nor
+	// a path reachable from outside the loop is taken into the body.
+	for i := 0; i < len(queue); i++ {
+		b := queue[i]
+		body[b] = true
+		for _, t := range e.successorsInEmission(e.blocks[b]) {
+			if t == follow || body[t] || !available[t] {
+				continue
+			}
+			incoming[t]++
+			if incoming[t] == len(e.predecessorsOf(t)) {
+				queue = append(queue, t)
+			}
+		}
+	}
+	return follow
 }
 
 // Reduce sequences and diamonds from the leaves up. A pass either removes a
