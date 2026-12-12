@@ -328,7 +328,7 @@ type ssaEmitter struct {
 	reusedNames  int
 	// live holds every value an observable use reaches; deadLoads holds the
 	// load results whose statement nothing reads.
-	live      map[int64]bool
+	live      liveUses
 	deadLoads map[int64]bool
 	// placeholders holds undefined values that no load assigns.
 	placeholders map[int64]bool
@@ -3177,6 +3177,7 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 	e.bareCalls = make(map[int64]bool)
 	e.deadLoads = make(map[int64]bool)
 	e.placeholders = make(map[int64]bool)
+	e.inlineLoads = make(map[int64]bool)
 	e.collectedIDs = e.collectedIDs[:0]
 	e.initDenseCaches()
 	e.declared = reuseMap(e.declared, 0)
@@ -5006,6 +5007,17 @@ func (e *ssaEmitter) emitValue(value ssa.Value) bool {
 		// The value renders at its single use; no statement or declaration.
 		return false
 	}
+	if e.bareCalls[id] {
+		if call, ok := value.(*ssa.Call); ok {
+			if text := e.call(call); text != "" {
+				e.writeStatement("    " + text + ";")
+			}
+		}
+		return false
+	}
+	if len(e.live[id]) == 0 && !expressionTraps(value) {
+		return false
+	}
 	if _, aliased := e.aliasIDs[id]; aliased {
 		// Value numbering folded this computation onto an earlier value.
 		return false
@@ -5016,154 +5028,23 @@ func (e *ssaEmitter) emitValue(value ssa.Value) bool {
 	}
 	var expression string
 	if call, ok := value.(*ssa.Call); ok {
-		expression = e.call(call)
-		calleeName := ""
-		if callee, ok := e.getValue(call.Method); ok && callee != nil {
-			calleeName = callee.GetName()
-		}
-		isStatementCall := calleeName == "__reify_v128_store" || calleeName == "__reify_external_branch" ||
-			calleeName == "__reify_unresolved_branch" || strings.HasPrefix(calleeName, "__reify_intrinsic_")
 		// The call text has the callee's return type, which can be a
 		// structure pointer even when the SSA names an integer carrier.
-		if !isStatementCall {
-			if ret := e.callReturnCType(call); ret == nil || ret.Kind != TypeVoid {
-				expression = assignText(e.valueType(id), ret, expression)
-			}
-		}
+		expression = assignText(e.valueType(id), e.callReturnCType(call), e.call(call))
 	} else {
-		expression = e.assignmentText(value, e.valueType(id))
+		expression = assignText(e.valueType(id), e.definitionCType(value), e.definitionText(value, e.valueType(id)))
 	}
 	if expression == "" {
 		return false
 	}
-	if call, ok := value.(*ssa.Call); ok {
-		if callee, ok := e.getValue(call.Method); ok && callee != nil {
-			cname := callee.GetName()
-			if cname == "__reify_v128_store" || cname == "__reify_external_branch" || cname == "__reify_unresolved_branch" || strings.HasPrefix(cname, "__reify_intrinsic_") {
-				e.writeStatement(fmt.Sprintf("    %s;", expression))
-				return true
-			}
+	if _, call := value.(*ssa.Call); !call && !expressionTraps(value) {
+		if cached, ok := e.cachedExpression(expression, e.valueType(id)); ok {
+			expression = cached
 		}
-	}
-	if cached, ok := e.cachedExpression(expression, e.valueType(id)); ok {
-		expression = cached
-	} else {
 		e.rememberExpression(expression, value)
 	}
-	if !e.effectUsedIDs[id] && pureDeadValue(value, expression) {
-		// Nothing reads the value and the expression has no effect. The
-		// declaration only makes a large function harder to read.
-		return false
-	}
-	if e.canInlinePureSingleUse(value, expression) {
-		user := value.GetUsers()[0]
-		inlined := expression
-		if _, isCast := value.(*ssa.TypeCast); !isCast && (!strings.HasPrefix(inlined, "(") || !strings.HasSuffix(inlined, ")")) {
-			inlined = "(" + inlined + ")"
-		}
-		e.setValueName(id, inlined)
-		if e.inlinedIDs == nil {
-			e.inlinedIDs = make(map[int64]bool)
-		}
-		e.inlinedIDs[id] = true
-		e.invalidateAnalyzeIDs(id, user.GetId())
-		return false
-	}
-	dstType := e.valueType(id)
-	if dstType != nil && dstType.Kind == TypeVec128 {
-		e.hasVec128 = true
-		if _, isCall := value.(*ssa.Call); !isCall && !e.isVec128Value(value) {
-			expression = e.coerceExprToVec128(value, expression)
-		}
-		e.out.WriteString("    ")
-		e.out.WriteString(e.valueName(id))
-		e.out.WriteString(" = ")
-		e.out.WriteString(expression)
-		e.out.WriteString(";\n")
-		return true
-	}
-	e.writeStatement(fmt.Sprintf("    %s = %s;", e.assignmentName(id), assignText(dstType, e.exprCType(value), expression)))
+	e.writeStatement(fmt.Sprintf("    %s = %s;", e.assignmentName(id), expression))
 	return true
-}
-
-func (e *ssaEmitter) canInlinePureSingleUse(value ssa.Value, expression string) bool {
-	if value == nil || expression == "" {
-		return false
-	}
-	id := value.GetId()
-	if e.effectUsedIDs[id] || e.loadResultIDs[id] || e.stmtValues[id] {
-		return false
-	}
-	users := value.GetUsers()
-	if len(users) != 1 || users[0] == nil {
-		return false
-	}
-	if cast, ok := value.(*ssa.TypeCast); ok {
-		return len(expression) <= 160 && sameBlockAfterDefinition(cast.GetBlock(), id, users[0].GetId())
-	}
-	if len(expression) > 120 || strings.ContainsAny(expression, "/%") || e.isVec128Value(value) {
-		return false
-	}
-	switch v := value.(type) {
-	case *ssa.BinOp, *ssa.UnOp:
-		return sameBlockAfterDefinition(value.GetBlock(), id, users[0].GetId())
-	case *ssa.Call:
-		if callee, ok := e.getValue(v.Method); ok && callee != nil {
-			switch callee.GetName() {
-			case "__reify_select", "__reify_fp_select", "__reify_fp_min", "__reify_fp_max",
-				"__reify_fp_sqrt64", "__reify_fp_sqrt32",
-				"__reify_fp_to_bits64", "__reify_fp_to_bits32", "__reify_fp_from_bits64", "__reify_fp_from_bits32":
-				return sameBlockAfterDefinition(v.GetBlock(), id, users[0].GetId())
-			}
-		}
-	}
-	return false
-}
-
-// sameBlockAfterDefinition reports that useID comes after defID in block's
-// instruction list.
-func sameBlockAfterDefinition(block *ssa.BasicBlock, defID, useID int64) bool {
-	if block == nil {
-		return false
-	}
-	seenDefinition := false
-	for _, id := range block.Insts {
-		if id == defID {
-			seenDefinition = true
-			continue
-		}
-		if id == useID {
-			return seenDefinition
-		}
-	}
-	return false
-}
-
-// pureDeadValue reports a value nothing reads whose expression has no effect.
-// A division or modulo stays even when dead: dropping it would change whether
-// the generated C traps.
-func pureDeadValue(value ssa.Value, expression string) bool {
-	if value == nil || len(value.GetUsers()) != 0 {
-		return false
-	}
-	if strings.ContainsAny(expression, "/%") {
-		return false
-	}
-	switch v := value.(type) {
-	case *ssa.BinOp, *ssa.UnOp, *ssa.TypeCast:
-		return true
-	case *ssa.Call:
-		if callee, ok := v.GetValueById(v.Method); ok && callee != nil {
-			switch callee.GetName() {
-			case "__reify_select", "__reify_fp_select", "__reify_fp_min", "__reify_fp_max",
-				"__reify_fp_sqrt64", "__reify_fp_sqrt32",
-				"__reify_fp_unordered", "__reify_fp_to_bits64", "__reify_fp_to_bits32",
-				"__reify_fp_from_bits64", "__reify_fp_from_bits32":
-				return true
-			}
-		}
-	}
-	return false
 }
 
 func (e *ssaEmitter) emitEffects(id int64) {
@@ -5521,37 +5402,37 @@ func (e *ssaEmitter) operandExpression(value ssa.Value, depth int) string {
 	}
 	id := value.GetId()
 	unfolding := len(e.unfoldPureIDs) > 0 && depth <= 12 && containsInt64(e.unfoldPureIDs, id)
-	if !unfolding && e.inlineIDs[id] {
-		return e.valueExpression(value, depth)
+	if unfolding {
+		return e.expandExpression(value, depth)
 	}
-	if !unfolding && e.aliasIDs != nil {
-		if _, aliased := e.aliasIDs[id]; aliased {
-			return e.valueExpression(value, depth)
-		}
-	}
-	if !unfolding && e.inlinedIDs[id] {
-		return e.valueNames[id]
-	}
-	if !unfolding && (e.loadResultIDs[id] || e.stmtValues[id]) {
-		return e.valueName(id)
-	}
-	if _, ok := value.(*ssa.Call); ok {
-		return e.valueName(id)
-	}
-	if depth > 8 && !unfolding {
-		if _, isConst := value.(*ssa.ConstInst); isConst {
-			return e.valueExpression(value, depth)
-		}
-		return e.valueName(id)
-	}
-	return e.valueExpression(value, depth)
+	return e.expressionAt(value, depth)
 }
 
 func isStringLiteral(text string) bool {
 	return len(text) >= 2 && text[0] == '"' && text[len(text)-1] == '"'
 }
 
+func (e *ssaEmitter) expressionAt(value ssa.Value, depth int) string {
+	if e.readsComputedName(value) {
+		return e.valueName(value.GetId())
+	}
+	return e.expandExpression(value, depth)
+}
+
+func (e *ssaEmitter) readsComputedName(value ssa.Value) bool {
+	switch value.(type) {
+	case *ssa.BinOp, *ssa.UnOp, *ssa.TypeCast:
+		id := value.GetId()
+		return e.named[id] && !e.inlineIDs[id] && e.aliasIDs[id] == 0
+	}
+	return false
+}
+
 func (e *ssaEmitter) valueExpression(value ssa.Value, depth int) string {
+	return e.expandExpression(value, depth)
+}
+
+func (e *ssaEmitter) expandExpression(value ssa.Value, depth int) string {
 	if value == nil {
 		return "0"
 	}
@@ -5630,7 +5511,7 @@ func (e *ssaEmitter) expressionBody(value ssa.Value, depth int) string {
 					break
 				}
 				next, ok := e.getValue(nested.Value)
-				if !ok || next == nil {
+				if !ok || next == nil || e.readsComputedName(base) {
 					break
 				}
 				base = next
@@ -6118,6 +5999,47 @@ func fitArguments(args []string, params []*Local, variadic bool) []string {
 	return args
 }
 
+// directCallSignature is the prototype used by both liveness and C emission.
+func (e *ssaEmitter) directCallSignature(f *ssa.Function) (params []*Local, known, variadic, void bool, name string) {
+	raw := f.GetName()
+	if e.selected[raw] && !e.knownExtern(raw) {
+		if canonical := e.functionByName[raw]; canonical != nil {
+			f = canonical
+		}
+		ret, params, cname := e.signature(f)
+		return params, true, isVariadic(raw), ret.Kind == TypeVoid, cname
+	}
+	name = e.emittedName(raw)
+	base := debugName(name)
+	variadic, void = isVariadic(base), isVoidExtern(base)
+	desc := e.modelExtern(name)
+	if desc != nil {
+		params, known = desc.Params, true
+		void = void || (desc.Return != nil && desc.Return.Kind == TypeVoid)
+	}
+	if len(params) == 0 {
+		if fallback := e.p.fallbackExterns()[base]; len(fallback) != 0 {
+			params, known = fallback, true
+		}
+	}
+	if !known {
+		params, known = e.callParams[raw]
+	}
+	return
+}
+
+func (e *ssaEmitter) renderedArgs(call *ssa.Call) []int64 {
+	if callee, ok := call.GetValueById(call.Method); ok {
+		if f, direct := callee.(*ssa.Function); direct {
+			p, known, variadic, _, _ := e.directCallSignature(f)
+			if known && !variadic && len(p) < len(call.Args) {
+				return call.Args[:len(p)]
+			}
+		}
+	}
+	return call.Args
+}
+
 func (e *ssaEmitter) call(call *ssa.Call) string {
 	callee, ok := e.getValue(call.Method)
 	if !ok || callee == nil {
@@ -6128,7 +6050,7 @@ func (e *ssaEmitter) call(call *ssa.Call) string {
 	args := make([]string, 0, len(call.Args))
 	argVals := make([]ssa.Value, 0, len(call.Args))
 	argTypes := make([]*CType, 0, len(call.Args))
-	for _, id := range call.Args {
+	for _, id := range e.renderedArgs(call) {
 		value, ok := e.getValue(id)
 		if !ok || value == nil {
 			continue
@@ -6137,7 +6059,7 @@ func (e *ssaEmitter) call(call *ssa.Call) string {
 		switch value.(type) {
 		case *ssa.Parameter, *ssa.Call, *ssa.Phi, *ssa.Undefined, *ssa.ConstInst:
 		default:
-			if address, ok := e.addressExpression(value, e.analyze(value, 0)); ok {
+			if address, ok := e.addressExpression(value, e.analyze(value, 0)); ok && !e.readsComputedName(value) {
 				text = address
 			}
 		}
@@ -7171,6 +7093,9 @@ func (e *ssaEmitter) effect(effect *ssamachine.Effect) {
 	typ := e.effectType(effect)
 	if effect.Kind == ssamachine.Load {
 		if effect.Result == nil || !isLoadMarker(effect.Result) {
+			return
+		}
+		if e.deadLoads[effect.Result.GetId()] {
 			return
 		}
 		if _, isParam := e.paramNames[effect.Result.GetId()]; isParam {
@@ -8757,7 +8682,7 @@ func (e *ssaEmitter) analyzeRawCompute(value ssa.Value, id int64, depth int) (re
 					}
 					return info, cm, ov, ch + 1, dh
 				}
-				return e.withRecoveredType(addressInfo{raw: e.valueName(value.GetId())}, value.GetId()), cm, ov, ch + 1, dh
+				return e.rawAddressText(value), cm, ov, ch + 1, dh
 			}
 			if binop.Op == ssa.OpAdd {
 				if constant, ok := constInt(left); ok {
@@ -8779,7 +8704,7 @@ func (e *ssaEmitter) analyzeRawCompute(value ssa.Value, id int64, depth int) (re
 						}
 						return info, cm, ov, ch + 1, dh
 					}
-					return e.withRecoveredType(addressInfo{raw: e.valueName(value.GetId())}, value.GetId()), cm, ov, ch + 1, dh
+					return e.rawAddressText(value), cm, ov, ch + 1, dh
 				}
 				if index, stride, ok := e.indexInfo(right); ok {
 					info, cm, ov, ch, dh := e.analyzeRawTracked(left, depth+1)
@@ -8787,7 +8712,7 @@ func (e *ssaEmitter) analyzeRawCompute(value ssa.Value, id int64, depth int) (re
 						info.index, info.stride = index, stride
 						return info, cm, ov, ch + 1, dh
 					}
-					return e.withRecoveredType(addressInfo{raw: e.valueName(value.GetId())}, value.GetId()), cm, ov, ch + 1, dh
+					return e.rawAddressText(value), cm, ov, ch + 1, dh
 				}
 				if index, stride, ok := e.indexInfo(left); ok {
 					info, cm, ov, ch, dh := e.analyzeRawTracked(right, depth+1)
@@ -8795,7 +8720,7 @@ func (e *ssaEmitter) analyzeRawCompute(value ssa.Value, id int64, depth int) (re
 						info.index, info.stride = index, stride
 						return info, cm, ov, ch + 1, dh
 					}
-					return e.withRecoveredType(addressInfo{raw: e.valueName(value.GetId())}, value.GetId()), cm, ov, ch + 1, dh
+					return e.rawAddressText(value), cm, ov, ch + 1, dh
 				}
 			}
 		case ssa.OpOr, ssa.OpXor:
@@ -8823,7 +8748,7 @@ func (e *ssaEmitter) analyzeRawCompute(value ssa.Value, id int64, depth int) (re
 				return addressInfo{index: index, stride: stride}, 0, false, 0, false
 			}
 		}
-		return e.withRecoveredType(addressInfo{raw: e.valueName(value.GetId())}, value.GetId()), 0, false, 0, false
+		return e.rawAddressText(value), 0, false, 0, false
 	}
 	if parameter, ok := ssa.ToParameter(value); ok {
 		if name, ok := e.paramNames[parameter.GetId()]; ok {
@@ -8900,7 +8825,15 @@ func (e *ssaEmitter) phiFallbackInfo(value ssa.Value) addressInfo {
 		}
 		return addressInfo{failed: true}
 	}
-	return e.withRecoveredType(addressInfo{raw: e.valueName(value.GetId())}, value.GetId())
+	return e.rawAddressText(value)
+}
+
+func (e *ssaEmitter) rawAddressText(value ssa.Value) addressInfo {
+	text := e.valueOrExprText(value)
+	if text == "" {
+		return addressInfo{failed: true}
+	}
+	return e.withRecoveredType(addressInfo{raw: text}, value.GetId())
 }
 
 func constInt(value ssa.Value) (int64, bool) {
