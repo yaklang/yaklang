@@ -66,6 +66,9 @@ func (b *astbuilder) buildFunctionLit(exp *gol.FunctionLitContext) ssa.Value {
 
 	{
 		recoverRange := b.SetRange(&exp.BaseParserRuleContext)
+		// Restore the lexical builder directly. Body construction can switch
+		// the active builder while resolving other deferred declarations.
+		outer := b.FunctionBuilder
 		b.FunctionBuilder = b.PushFunction(newFunc)
 		b.SupportClosure = true
 		b.SetForceCapture(true)
@@ -93,7 +96,7 @@ func (b *astbuilder) buildFunctionLit(exp *gol.FunctionLitContext) ssa.Value {
 		b.Finish()
 		b.SetForceCapture(false)
 		b.SupportClosure = false
-		b.FunctionBuilder = b.PopFunction()
+		b.FunctionBuilder = outer
 		if hitDefinedFunction {
 			b.MarkedFunctions = append(b.MarkedFunctions, newFunc)
 		}
