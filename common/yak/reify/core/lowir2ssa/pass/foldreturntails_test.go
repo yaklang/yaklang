@@ -92,7 +92,7 @@ func TestFoldReturnTailsReadsTheDeclaredReturnRegister(t *testing.T) {
 			{Kind: core.OpWriteRegister, Operands: []core.Operand{register("r3", 32), value(1, integer(32))}, Address: 0x1000},
 			jumpTo(2, 0x1000),
 		}},
-		core.Block{ID: 2, Address: 0x1004, Instructions: []core.Instruction{returnWithRAX(0x1004)}},
+		core.Block{ID: 2, Address: 0x1004, Instructions: []core.Instruction{{Kind: core.OpReturn, Address: 0x1004}}},
 	)
 	FoldReturnTails(&function, core.ArchFacts{Registers: core.RegisterModel{Naming: core.RegisterNamingPlain, Return: "r3", Width: 32}})
 	last := function.Blocks[0].Instructions[len(function.Blocks[0].Instructions)-1]
@@ -114,7 +114,7 @@ func TestFoldReturnTailsSkipsTailWritingNarrowReturnView(t *testing.T) {
 		core.Block{ID: 2, Address: 0x1004, Instructions: []core.Instruction{
 			{Kind: core.OpConstant, Results: []core.Value{{ID: 1, Type: integer(32)}}, Operands: []core.Operand{literal(7)}, Address: 0x1004},
 			{Kind: core.OpWriteRegister, Operands: []core.Operand{register("w0", 32), value(1, integer(32))}, Address: 0x1004},
-			returnWithRAX(0x1008),
+			{Kind: core.OpReturn, Address: 0x1008},
 		}},
 	)
 	FoldReturnTails(&function, core.ArchFacts{Registers: core.RegisterModel{Naming: core.RegisterNamingAArch64, Return: "x0", Width: 64}})
@@ -129,7 +129,7 @@ func TestFoldReturnTailsSkipsTailWritingNarrowReturnView(t *testing.T) {
 func TestFoldReturnTailsFoldsAArch64DirectTail(t *testing.T) {
 	function := functionWithBlocks(
 		core.Block{ID: 1, Address: 0x1000, Instructions: []core.Instruction{jumpTo(2, 0x1004)}},
-		core.Block{ID: 2, Address: 0x1004, Instructions: []core.Instruction{returnWithRAX(0x1004)}},
+		core.Block{ID: 2, Address: 0x1004, Instructions: []core.Instruction{{Kind: core.OpReturn, Address: 0x1004}}},
 	)
 	FoldReturnTails(&function, core.ArchFacts{Registers: core.RegisterModel{Naming: core.RegisterNamingAArch64, Return: "x0", Width: 64}})
 	last := function.Blocks[0].Instructions[len(function.Blocks[0].Instructions)-1]
