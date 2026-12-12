@@ -8263,13 +8263,6 @@ func (e *ssaEmitter) effectType(effect *ssamachine.Effect) *CType {
 				return typ
 			}
 		}
-		if effect.Kind == ssamachine.Load && isUnsignedSpelling(name) {
-			// Branch-era C expected signed access types for iN loads; keep
-			// the loaded representation identical in size.
-			if bits := typeBits(name, 0); bits > 0 && bits < 64 {
-				return signedType(int64((bits + 7) / 8))
-			}
-		}
 	}
 	if effect.Width > 0 {
 		// Effect widths are in bits; the type helpers take a byte size.

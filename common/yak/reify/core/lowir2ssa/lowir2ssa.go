@@ -5669,11 +5669,8 @@ func (c *converter) recordLoad(instruction core.Instruction, result ssa.Value) {
 		return
 	}
 	width, signed := c.valueWidth(result)
-	if width == 0 {
-		if len(instruction.Results) > 0 {
-			width = instruction.Results[0].Type.Bits
-			signed = false
-		}
+	if width == 0 && len(instruction.Results) > 0 {
+		width = instruction.Results[0].Type.Bits
 	}
 	c.machine.Add(c.function, ssamachine.Effect{
 		Block:    c.builder.CurrentBlock,
@@ -5699,7 +5696,6 @@ func (c *converter) recordStore(instruction core.Instruction, value ssa.Value) {
 	width, signed := c.valueWidth(value)
 	if width == 0 {
 		width = instruction.Operands[1].Type.Bits
-		signed = false
 	}
 	c.machine.Add(c.function, ssamachine.Effect{
 		Block:    c.builder.CurrentBlock,
@@ -5714,28 +5710,16 @@ func (c *converter) recordStore(instruction core.Instruction, value ssa.Value) {
 	c.effectSeq++
 }
 
-// valueWidth reads the bit width from the type name the converter assigned,
-// such as i32 or ptr64.
+// LowIR iN carries the raw bits. Only a signed operation chooses intN.
+// A signed load here would extend the sign bit before an explicit zext.
 func (c *converter) valueWidth(value ssa.Value) (uint16, bool) {
 	if value == nil {
 		return 0, false
 	}
-	name := ""
-	if typ := value.GetType(); typ != nil {
-		name = typ.String()
-	}
-	digits := 0
-	for _, r := range name {
-		if r >= '0' && r <= '9' {
-			digits = digits*10 + int(r-'0')
-		}
-	}
-	if digits == 0 {
-		return 0, false
-	}
-	// lowir2ssa spells unsigned integers iN and signed integers intN.
-	return uint16(digits), strings.HasPrefix(name, "int")
+	typ := value.GetType()
+	return widthOfSSAType(typ), isSignedIntegerType(typ)
 }
+
 func (c *converter) markHeaderStore(key string) {
 	if !c.loopHeaders[c.current] {
 		return

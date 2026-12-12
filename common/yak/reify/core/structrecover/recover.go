@@ -1688,32 +1688,17 @@ func (r *recovery) collect() {
 	r.collectCallArrays()
 	r.collectStringUses()
 	r.unify()
-	// A load whose result is used as an address produced a pointer field.
-	for base := range r.bases {
-		ref, ok := r.siteField[base]
-		if !ok {
+	// A field that supplies an address is a pointer, even if a cast or
+	// addition separated the load from the access.
+	for id, ref := range r.siteField {
+		if !r.bases[id] && !r.usedLoads[id] {
 			continue
 		}
 		if evidence := r.objects[ref.base]; evidence != nil {
 			if field := evidence.fields[ref.offset]; field != nil {
 				field.pointer = true
 			}
-			r.pointerTarget[ref] = r.uf.find(base)
-		}
-	}
-	// A heap load may not appear in r.bases when its value is only wrapped in
-	// a cast or an add. resolveID records every load it follows as address
-	// evidence, so mark those fields too.
-	for id := range r.usedLoads {
-		ref, ok := r.siteField[id]
-		if !ok {
-			continue
-		}
-		if evidence := r.objects[ref.base]; evidence != nil {
-			if field := evidence.fields[ref.offset]; field != nil {
-				field.pointer = true
-			}
-			r.pointerTarget[ref] = r.uf.find(id)
+			r.pointerTarget[ref] = r.selectPointerTarget(r.pointerTarget[ref], id)
 		}
 	}
 	// An indirect call target loaded from a field marks that field as a pointer
@@ -1763,6 +1748,34 @@ func (r *recovery) collect() {
 		}
 	}
 	r.collectSignedness()
+}
+
+// Several loads can come from one field. Keep explicit string uses, then
+// prefer a target with observed field accesses over a bare address. Break
+// ties by SSA id so the result is independent of map iteration.
+func (r *recovery) selectPointerTarget(current, id int64) int64 {
+	// String evidence is attached to the load. Aggregate evidence is
+	// attached to the representative of the alias group after unify.
+	if !r.stringValues[id] {
+		id = r.uf.find(id)
+	}
+	if current == 0 || current == id {
+		return id
+	}
+	rank := func(target int64) int {
+		if r.stringValues[target] {
+			return 2
+		}
+		if obj := r.objects[target]; obj != nil && len(obj.fields) > 0 {
+			return 1
+		}
+		return 0
+	}
+	a, b := rank(current), rank(id)
+	if b > a || b == a && id < current {
+		return id
+	}
+	return current
 }
 
 // collectSignedness attributes typed uses to the loaded field. A neutral
@@ -1935,12 +1948,6 @@ func (r *recovery) unify() {
 	for id := range r.bases {
 		r.baseOf[id] = r.uf.find(id)
 	}
-	targets := make(map[fieldRef]int64, len(r.pointerTarget))
-	for ref, target := range r.pointerTarget {
-		ref.base = r.uf.find(ref.base)
-		targets[ref] = r.uf.find(target)
-	}
-	r.pointerTarget = targets
 	if len(r.functionFields) > 0 {
 		funcs := make(map[fieldRef]bool, len(r.functionFields))
 		for ref, ok := range r.functionFields {
