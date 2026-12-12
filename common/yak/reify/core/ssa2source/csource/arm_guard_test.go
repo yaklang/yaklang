@@ -79,10 +79,7 @@ block b3 @ 0x1007
   0x1007  v4:i64 = read_register %rax
   0x1008  return v4
 `)
-	_, branches, ok := strings.Cut(text, "if (p0) {")
-	yes, no, split := strings.Cut(branches, "}")
-	if !ok || !split || !strings.Contains(yes, "0xbULL;") || !strings.Contains(yes, "return ") ||
-		!strings.Contains(no, "0x16ULL;") || !strings.Contains(no, "return ") {
+	if !strings.Contains(text, "if (p0) return 0xbULL;\n    return 0x16ULL;") {
 		t.Fatalf("the two edges must return their own value:\n%s", text)
 	}
 }
