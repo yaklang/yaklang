@@ -1,8 +1,6 @@
 package csource
 
 import (
-	"strings"
-
 	"github.com/yaklang/yaklang/common/yak/reify/core/ssamachine"
 	"github.com/yaklang/yaklang/common/yak/ssa"
 )
@@ -196,7 +194,13 @@ func (e *ssaEmitter) planSimpleLoadInlining() {
 		} else if !e.inlineDistanceIsClear(block, fx.After.GetId(), uses[0].at) {
 			continue
 		}
-		if !uses[0].edge {
+		switch {
+		case uses[0].edge:
+			// The copy runs at the end of its block.
+		case uses[0].effect:
+			// A store reads the value in its own statement; the deref text
+			// takes the place of the temporary there.
+		default:
 			reader, ok := e.fn.GetInstructionById(uses[0].at)
 			if !ok || reader == nil {
 				continue
@@ -216,10 +220,7 @@ func (e *ssaEmitter) planSimpleLoadInlining() {
 			continue
 		}
 		text, ok := e.loadText(info, e.effectType(fx), fx)
-		// A pointer-typed load keeps its statement: inlined as a plain cast it
-		// loses the field type the recovered layout states, and every reader
-		// then needs its own cast.
-		if !ok || len(text) > 64 || strings.Contains(text, "(void *)") {
+		if !ok || len(text) > 64 {
 			println("inline reject", id, "text", ok, len(text))
 			continue
 		}
