@@ -2,6 +2,79 @@ package csource
 
 import "fmt"
 
+type elementUse struct {
+	pointee string
+	count   int
+}
+
+// Record the actual accesses, even when the previous pass already
+// removed their casts. Merely forming an address does not read memory.
+func (e *ssaEmitter) memoryLvalue(info addressInfo, access *CType) string {
+	if text, ok := e.frameElement(info, access); ok {
+		return text
+	}
+	if info.isAbsolute || info.local != nil || !integerCType(access) || access.Kind == TypeBool {
+		return e.lvalue(info, access)
+	}
+	base := info.base
+	if base == "" {
+		base = info.raw
+	}
+	if _, ok := parseValueName(base); ok {
+		if e.elementUses == nil {
+			e.elementUses = make(map[string]elementUse)
+		}
+		use := e.elementUses[base]
+		typ := CTypeName(access)
+		width := access.SizeBytes()
+		aligned := width > 0 && info.disp%width == 0
+		if !aligned || info.index != "" && info.stride != width || use.count > 0 && use.pointee != typ {
+			typ = ""
+		}
+		use.pointee = typ
+		use.count++
+		e.elementUses[base] = use
+	}
+	return e.lvalue(info, access)
+}
+
+// elementAccess converts byte offsets only when the emitted declaration
+// and the memory operation agree on the element type. A recovered aggregate
+// still goes through member lookup, even when its first field has this width.
+func (e *ssaEmitter) elementAccess(info addressInfo, base string, access *CType) (string, bool) {
+	if access == nil || !validIdentifier(base) || (!integerCType(access) && access.Kind != TypePointer) {
+		return "", false
+	}
+	decl := e.declNameTypes[base]
+	if decl == nil || decl.Kind != TypePointer && decl.Kind != TypeArray {
+		return "", false
+	}
+	width := access.SizeBytes()
+	if width <= 0 || info.disp%width != 0 {
+		return "", false
+	}
+	if decl.Kind == TypeArray {
+		if decl.Elem == nil || decl.Elem.SizeBytes() != width || CTypeName(decl.Elem) != CTypeName(access) {
+			return "", false
+		}
+	} else if CTypeName(decl) != CTypeName(access)+" *" {
+		return "", false
+	}
+	offset := info.disp / width
+	if info.index != "" {
+		// Subtracting from an unsigned subscript can wrap before the
+		// pointer addition. Keep that case on the byte-address path.
+		if info.stride != width || offset < 0 {
+			return "", false
+		}
+		return fmt.Sprintf("%s[%s]", base, offsetExpression(e.indexText(info.index), offset)), true
+	}
+	if offset == 0 {
+		return "(*" + base + ")", true
+	}
+	return fmt.Sprintf("%s[%d]", base, offset), true
+}
+
 // An array subscript scales by the declared element size. Only use a
 // recovered field when it also accounts for the entire displacement.
 // Otherwise the memory operation determines the type of the access.

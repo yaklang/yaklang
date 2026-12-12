@@ -16,6 +16,8 @@ type region struct {
 
 func (e *ssaEmitter) emitStructuredBody() {
 	e.copySites = nil
+	clear(e.elementUses)
+	clear(e.frameAccesses[:])
 	e.edgeTemps = e.edgeTemps[:0]
 	e.emitRegion(e.layout, region{})
 }
