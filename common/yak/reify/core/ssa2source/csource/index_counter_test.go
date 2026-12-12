@@ -34,6 +34,18 @@ block b3 @ 0x1014
 	if !strings.Contains(text, " + p2)] = 0") || strings.Contains(text, "(uint64_t)(") {
 		t.Errorf("integer index retained pointer casts:\n%s", text)
 	}
+	// Two accesses share the scaled sum i + 2*i.
+	triple := strings.Replace(body, "v7:ptr64 = add v6, v3", `v16:i64 = constant 0x2
+  0x1008  v17:i64 = mul v5, v16
+  0x1008  v7:ptr64 = add v6, v17`, 1)
+	triple = strings.Replace(triple, "v12:i64 = constant", `v18:i64 = mul v7, v8
+  0x100e  v19:ptr64 = add v1, v18
+  0x100e  v20:ptr64 = add v19, v8
+  0x100e  store v20, v11 [write_memory]
+  0x100e  v12:i64 = constant`, 1)
+	if src := renderControlFlow(t, triple); strings.Contains(src, "(uint64_t)(") || strings.Count(src, " * 0x2ULL") != 2 {
+		t.Errorf("composite index gained pointer arithmetic:\n%s", src)
+	}
 	// A pointer supplied by the caller is not a zero-based index.
 	pointer := strings.Replace(body, "v4:i32 = constant 0x0", "v4:ptr64 = read_register %rcx", 1)
 	pointer = strings.Replace(pointer, "%ebx, v4", "%rbx, v4", 1)

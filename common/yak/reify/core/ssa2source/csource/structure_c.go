@@ -1519,10 +1519,12 @@ func (s *cStructurer) findBlockEndIf(block *ssa.BasicBlock) (*ssa.If, string, bo
 	if _, okC := s.e.evalConstBool(cond, 0); okC {
 		return nil, "", false
 	}
+	s.e.pendingSource = append(s.e.pendingSource, ifInst.GetId())
 	return ifInst, s.e.expression(cond), true
 }
 
 func (s *cStructurer) emitIfStructured(block *ssa.BasicBlock, instruction *ssa.If, stop int64, loopCtx *cLoopScope, indent string) (*ssa.BasicBlock, bool) {
+	s.e.pendingSource = append(s.e.pendingSource, instruction.GetId())
 	condition, ok := s.e.getValue(instruction.Cond)
 	if !ok || condition == nil {
 		s.e.emitUnresolvedBranch("    "+indent, "missing-condition")

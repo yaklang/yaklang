@@ -250,8 +250,8 @@ func TestImportSlotValueNamesDeclaredFunction(t *testing.T) {
 }
 
 func TestDeclarationLinesGroupByType(t *testing.T) {
-	got := declarationLines([]string{"uint64_t v1", "void *v2", "uint64_t v3", "char *v4"})
-	want := []string{"uint64_t v1, v3;", "void *v2;", "char *v4;"}
+	got := declarationLines([]string{"uint64_t v1", "void *v2", "uint64_t v3", "char *v4", "void * *v5", "void * *v6"})
+	want := []string{"uint64_t v1, v3;", "void *v2, **v5, **v6;", "char *v4;"}
 	if len(got) != len(want) {
 		t.Fatalf("lines=%q, want %q", got, want)
 	}

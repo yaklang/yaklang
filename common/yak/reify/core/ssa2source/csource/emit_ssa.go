@@ -986,10 +986,14 @@ func (e *ssaEmitter) header() {
 	if e.usedCppEH {
 		used["calloc"], used["free"] = true, true
 	}
-	e.initTypedExterns(used)
-	if e.typedExterns["dcgettext"] != nil && !e.declaredExterns["dcgettext"] {
-		e.out.WriteString("char *dcgettext(const char *, const char *, int);\n")
-		e.declaredExterns["dcgettext"] = true
+	e.typedExterns = make(map[string]*Function)
+	if used["dcgettext"] && !e.selected["dcgettext"] && e.modelExtern("dcgettext") == nil {
+		text := e.bytePointerType()
+		e.declareExtern("dcgettext", "char *dcgettext(const char *, const char *, int);", text, text, text, signedType(4))
+	}
+	if used["__memcpy_chk"] && !e.selected["__memcpy_chk"] {
+		ptr, size := e.p.pointerType(), unsignedType(e.p.pointerSize)
+		e.declareExtern("__memcpy_chk", "void *__memcpy_chk(void *, const void *, size_t, size_t);", ptr, ptr, ptr, size, size)
 	}
 	for _, entry := range stdlibExterns {
 		if !used[entry.name] && !used[e.emittedName(entry.name)] {
@@ -1123,6 +1127,17 @@ func (e *ssaEmitter) emitBranchExitHeader() {
 	e.out.WriteString("    abort();\n")
 	e.out.WriteString("}\n")
 	e.out.WriteString("#endif\n\n")
+}
+
+// Keep the printed prototype and the types used at calls together.
+func (e *ssaEmitter) declareExtern(name, prototype string, ret *CType, params ...*CType) {
+	fn := &Function{Name: name, Extern: true, Return: ret}
+	for _, typ := range params {
+		fn.Params = append(fn.Params, &Local{Type: typ})
+	}
+	e.out.WriteString(prototype + "\n")
+	e.declaredExterns[name] = true
+	e.typedExterns[name] = fn
 }
 
 // usedExternNames collects the external names the selected functions call,
@@ -3761,6 +3776,7 @@ func declarationLinesWithInit(declarations []string, initZero []bool) []string {
 	for i, declaration := range declarations {
 		prefix := declarationTypePrefix(declaration)
 		name := strings.TrimPrefix(declaration, prefix)
+		name = strings.ReplaceAll(name, "* ", "*")
 		if i < len(initZero) && initZero[i] {
 			name += " = {0}"
 		}
@@ -3776,9 +3792,12 @@ func declarationLinesWithInit(declarations []string, initZero []bool) []string {
 	return lines
 }
 
-// declarationTypePrefix splits "void *v3" into "void *". The declarator list
-// repeats the type, so the prefix must end at the name.
+// Every declarator owns all its stars, including spaced ones in
+// an inferred alias such as "void * *v3".
 func declarationTypePrefix(declaration string) string {
+	if star := strings.IndexByte(declaration, '*'); star >= 0 {
+		return declaration[:star]
+	}
 	if index := strings.LastIndex(declaration, " "); index >= 0 {
 		return declaration[:index+1]
 	}
@@ -6200,6 +6219,8 @@ func (e *ssaEmitter) expressionBody(value ssa.Value, depth int) string {
 			if effect := e.loadResults[value.GetId()]; effect != nil {
 				if info := e.analyze(effect.Address, 0); !info.failed {
 					if text, ok := e.loadText(info, e.effectType(effect), effect); ok {
+						// Attribute the read to the expression that actually consumes it.
+						e.pendingSource = append(e.pendingSource, value.GetId())
 						return text
 					}
 				}
@@ -6414,10 +6435,12 @@ func (e *ssaEmitter) expressionBody(value ssa.Value, depth int) string {
 					leftText = fmt.Sprintf("((uintptr_t)(intptr_t)(int32_t)(%s))", leftText)
 					rightText = fmt.Sprintf("((uintptr_t)(%s))", rightText)
 				} else {
-					if !e.paramViews[binop.X] {
+					skipLeft := left != nil && e.derefPointees[e.valueName(left.GetId())] == "uint8_t"
+					skipRight := right != nil && e.derefPointees[e.valueName(right.GetId())] == "uint8_t"
+					if !e.paramViews[binop.X] && !skipLeft {
 						leftText = fmt.Sprintf("((uintptr_t)(%s))", leftText)
 					}
-					if _, rightConst := ssa.ToConstInst(right); !(binop.Op == ssa.OpAdd && rightConst) && !e.paramViews[binop.Y] {
+					if _, rightConst := ssa.ToConstInst(right); !(binop.Op == ssa.OpAdd && rightConst) && !e.paramViews[binop.Y] && !skipRight {
 						rightText = fmt.Sprintf("((uintptr_t)(%s))", rightText)
 					}
 				}
@@ -6880,8 +6903,6 @@ func (e *ssaEmitter) call(call *ssa.Call) string {
 		}
 		text := e.expression(value)
 		if e.inlineLoads[id] {
-			// The inline load shares the call's statement and source range.
-			e.pendingSource = append(e.pendingSource, id)
 			// A load may use a signed C lvalue for an unsigned machine
 			// read. Preserve the load width before any argument promotion.
 			typ := e.valueType(id)
@@ -9436,7 +9457,28 @@ func (e *ssaEmitter) recoveredID(value ssa.Value, depth int) int64 {
 // withRecoveredType attaches the aggregate recovered for id, when one exists.
 // Debug information wins: the model records recovered layouts only when it has
 // no DWARF.
+func (e *ssaEmitter) recoveredTypeAt(info addressInfo) *CType {
+	base := info.base
+	if base == "" {
+		base = info.raw
+	}
+	if base != "" && e.derefPointees[base] != "" {
+		return nil
+	}
+	if e.model == nil {
+		return nil
+	}
+	return e.model.Recovered[info.id]
+}
+
 func (e *ssaEmitter) withRecoveredType(info addressInfo, id int64) addressInfo {
+	base := info.base
+	if base == "" {
+		base = info.raw
+	}
+	if base != "" && e.derefPointees[base] != "" {
+		return info
+	}
 	if e.model == nil || e.model.Recovered == nil {
 		return info
 	}
@@ -10148,7 +10190,7 @@ func (e *ssaEmitter) lvalue(info addressInfo, fallback *CType) string {
 		local := info.local
 		relative := info.disp - local.Offset
 		typ := local.Local.Type
-		if recovered := e.model.Recovered[info.id]; recovered != nil && typ != nil && typ.Kind == TypeInt {
+		if recovered := e.recoveredTypeAt(info); recovered != nil && typ != nil && typ.Kind == TypeInt {
 			typ = recovered
 			if typ.Kind == TypePointer && typ.Elem != nil && typ.Elem.Kind == TypeStruct {
 				cast := fmt.Sprintf("((%s)(uintptr_t)(%s))", CTypeName(typ), local.Name)
@@ -10193,7 +10235,7 @@ func (e *ssaEmitter) lvalue(info addressInfo, fallback *CType) string {
 	base := info.base
 	typ := info.baseType
 	baseType := info.baseType
-	if recovered := e.model.Recovered[info.id]; recovered != nil {
+	if recovered := e.recoveredTypeAt(info); recovered != nil {
 		typ = recovered
 	}
 	if base == "" {
@@ -10398,7 +10440,7 @@ func (e *ssaEmitter) arrayStoreField(info addressInfo, targetType *CType, effect
 		return nil
 	}
 	var base *CType
-	if recovered := e.model.Recovered[info.id]; recovered != nil {
+	if recovered := e.recoveredTypeAt(info); recovered != nil {
 		base = recovered
 	} else {
 		base = info.baseType
@@ -10479,7 +10521,7 @@ func (e *ssaEmitter) lvalueType(info addressInfo, fallback *CType) *CType {
 		}
 	}
 	baseType := info.baseType
-	if recovered := e.model.Recovered[info.id]; recovered != nil {
+	if recovered := e.recoveredTypeAt(info); recovered != nil {
 		baseType = recovered
 	}
 	if info.index != "" {
@@ -11491,6 +11533,14 @@ func (e *ssaEmitter) markSource(start, end int, id int64) {
 	}
 	origin, ok := e.machine.InstructionSource[id]
 	if !ok || origin.ID == 0 {
+		for _, pending := range e.pendingSource {
+			pendingOrigin, ok := e.machine.InstructionSource[pending]
+			if !ok || pendingOrigin.ID == 0 {
+				continue
+			}
+			e.sourceRanges = append(e.sourceRanges, sourceRange{start: start, end: end, origin: pendingOrigin})
+		}
+		e.pendingSource = nil
 		return
 	}
 	e.sourceRanges = append(e.sourceRanges, sourceRange{start: start, end: end, origin: origin})
