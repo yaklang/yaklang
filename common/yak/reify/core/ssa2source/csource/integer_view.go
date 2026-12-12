@@ -286,6 +286,7 @@ func (e *ssaEmitter) emitBodyWithIntegerViews() {
 		return
 	}
 	firstRange := len(e.sourceRanges)
+	plannedPairs := e.dedupPairs
 	e.planDeclNameTypes()
 	e.emitStructuredBody()
 	for round := 0; round < 6; round++ {
@@ -297,6 +298,7 @@ func (e *ssaEmitter) emitBodyWithIntegerViews() {
 			return
 		}
 		e.resetEmissionPass(firstRange)
+		e.dedupPairs = plannedPairs
 		e.emitStructuredBody()
 	}
 }
@@ -306,6 +308,9 @@ func (e *ssaEmitter) emitBodyWithIntegerViews() {
 // function, not for one pass.
 func (e *ssaEmitter) resetEmissionPass(sourceRanges int) {
 	e.body.Reset()
+	// Cached names refer to assignments in the discarded body. Reusing
+	// one at its own definition would turn the assignment into x = x.
+	clear(e.cseValues)
 	e.written = make(map[int64]string)
 	e.indent = 0
 	e.frameUsed = e.referencesFrame()

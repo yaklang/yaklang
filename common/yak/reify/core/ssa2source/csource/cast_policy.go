@@ -172,6 +172,9 @@ func assignText(to, from *CType, text string) string {
 	if to == nil {
 		return text
 	}
+	if pointerCType(to) && text == "(void *)(0)" {
+		return "0"
+	}
 	if pointerCType(to) && isNullPointerLiteral(text) {
 		// 0 is a null pointer constant in C; the cast states nothing.
 		return text
@@ -391,6 +394,21 @@ func (e *ssaEmitter) renderedPointer(value ssa.Value) bool {
 	return typ != nil && (typ.Kind == TypePointer || typ.Kind == TypeArray)
 }
 
+// A rendering pass can revise a pointer temporary to an integer. Keep
+// the final integer conversion, but skip a transient void pointer view
+// when the target pointer has the same width. Only peel a complete cast.
+func (e *ssaEmitter) pointerBits(text string) string {
+	if e.p == nil || e.p.pointerSize != 8 {
+		return text
+	}
+	if operand, ok := strings.CutPrefix(text, "(void *)"); ok && !strings.ContainsAny(operand, "\"'") {
+		if inner := stripOuterParens(operand); len(inner) < len(operand) && inner != "" {
+			return inner
+		}
+	}
+	return text
+}
+
 // integerOperandText turns a pointer operand into the 64-bit integer the
 // operation works on. C does not convert a pointer implicitly, so the cast
 // states the bit pattern the arithmetic reads.
@@ -401,7 +419,7 @@ func (e *ssaEmitter) integerOperandText(value ssa.Value, text string) string {
 	if strings.HasPrefix(text, "(uint64_t)(") {
 		return text
 	}
-	return "(uint64_t)(" + text + ")"
+	return "(uint64_t)(" + e.pointerBits(text) + ")"
 }
 
 // pointerOperand reports that the operand is an SSA pointer.
@@ -535,7 +553,7 @@ func (e *ssaEmitter) uint64Text(value ssa.Value, text string) string {
 			// that consumes it.
 			return text
 		case typ.Kind == TypePointer || typ.Kind == TypeArray:
-			return "(uint64_t)(" + text + ")"
+			return "(uint64_t)(" + e.pointerBits(text) + ")"
 		}
 	}
 	if _, isConstant := value.(*ssa.ConstInst); isConstant {
@@ -565,7 +583,7 @@ func (e *ssaEmitter) bitwiseText(value ssa.Value, text string) string {
 			return text
 		}
 		if typ.Kind == TypePointer || typ.Kind == TypeArray {
-			return "(uint64_t)(" + text + ")"
+			return "(uint64_t)(" + e.pointerBits(text) + ")"
 		}
 	}
 	if _, isConstant := value.(*ssa.ConstInst); isConstant {
@@ -687,6 +705,9 @@ func (e *ssaEmitter) repairAssignment(text string) string {
 	}
 	if from == nil || implicitConversion(to, from) {
 		return text
+	}
+	if wideIntegerCType(to) && from.Kind == TypePointer {
+		right = e.pointerBits(right)
 	}
 	return text[:equal+3] + assignText(to, from, right) + ";"
 }
