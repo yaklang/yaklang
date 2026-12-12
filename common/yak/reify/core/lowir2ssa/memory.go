@@ -1007,6 +1007,7 @@ func (c *converter) invalidateMemorySlot(key string) {
 	}
 	c.memBaseSnap = nil
 	c.memoryValid[key] = false
+	c.memoryBlock[key] = 0
 	delete(c.memorySlotVal, key)
 	delete(c.memoryCurrent, key)
 	delete(c.memorySlotWidth, key)
@@ -1036,6 +1037,7 @@ func (c *converter) invalidatePartition(kind memorySlotKind) {
 	}
 	for key := range set {
 		c.memoryValid[key] = false
+		c.memoryBlock[key] = 0
 		delete(c.memorySlotVal, key)
 		delete(c.memoryCurrent, key)
 		delete(c.memorySlotWidth, key)
@@ -1263,6 +1265,7 @@ func (c *converter) recordMemoryStoreWithVal(key string, operand core.Operand, s
 	}
 	c.memoryKind[key] = kind
 	c.memoryValid[key] = true
+	c.memoryBlock[key] = c.current
 	if c.memorySlotWidth == nil {
 		c.memorySlotWidth = make(map[string]int64)
 	}
@@ -1416,7 +1419,24 @@ func (c *converter) memoryValidAt(key string) bool {
 		return ok && e.valid
 	}
 	valid, ok := c.memoryValid[key]
-	return ok && valid
+	if !ok || !valid {
+		return false
+	}
+	store := c.memoryBlock[key]
+	if store == 0 {
+		return false
+	}
+	for block := c.current; block != 0; {
+		if block == store {
+			return true
+		}
+		parent := c.idom[block]
+		if parent == 0 || parent == block {
+			break
+		}
+		block = parent
+	}
+	return false
 }
 
 // memoryInvalidatedAt reports that a store through a may-aliasing address
@@ -1427,8 +1447,8 @@ func (c *converter) memoryInvalidatedAt(key string) bool {
 		e, ok := c.curMemSnap.lookup(key)
 		return ok && !e.valid
 	}
-	valid, ok := c.memoryValid[key]
-	return ok && !valid
+	_, stored := c.memoryBlock[key]
+	return stored && !c.memoryValidAt(key)
 }
 
 // emitMemoryRead materializes a memory read as a native SSA value plus a
