@@ -420,28 +420,28 @@ func (e *ssaEmitter) emitArm(from *ssa.BasicBlock, arm, join int64, set map[int6
 	e.emitSequence(seq, join)
 }
 
-// armRegion collects the blocks an arm runs before reaching the join. It fails
-// when the arm is not a closed region: an entry from outside, an exit that is
-// not the join, or a block already emitted elsewhere.
+// armRegion collects the blocks an arm owns. The rule is about entries, not
+// exits: every entry to the set comes from the branch or from another block of
+// the set, so the arm runs exactly when the branch takes it. An arm may leave
+// in several directions; each edge that leaves keeps its jump, and the jump is
+// no worse than the one the flat form printed.
+//
+// A block that is already in the text cannot join the arm, and neither can a
+// fixed return: the transfer states that return, so the arm closes there.
 func (e *ssaEmitter) armRegion(start, branch, join int64) (map[int64]bool, bool) {
 	set := make(map[int64]bool)
 	if start == join {
 		return set, true
 	}
+	if e.emitted[start] {
+		return nil, false
+	}
 	queue := []int64{start}
 	for len(queue) > 0 {
 		id := queue[len(queue)-1]
 		queue = queue[:len(queue)-1]
-		if id == join || set[id] {
+		if id == join || set[id] || e.emitted[id] || e.tailReturn[id] {
 			continue
-		}
-		if e.tailReturn[id] {
-			// A fixed return needs no block: the edge that reaches it states
-			// the return, so the arm closes there.
-			continue
-		}
-		if e.emitted[id] {
-			return nil, false
 		}
 		block, ok := e.blocks[id]
 		if !ok || block == nil {
@@ -449,23 +449,13 @@ func (e *ssaEmitter) armRegion(start, branch, join int64) (map[int64]bool, bool)
 		}
 		set[id] = true
 		for _, succ := range e.successorsInEmission(block) {
-			if succ == join || set[succ] {
+			if succ == join || set[succ] || e.emitted[succ] || e.tailReturn[succ] {
 				continue
 			}
 			queue = append(queue, succ)
 		}
 	}
 	for id := range set {
-		block, ok := e.blocks[id]
-		if !ok || block == nil {
-			return nil, false
-		}
-		for _, succ := range e.successorsInEmission(block) {
-			if succ == join || set[succ] || e.tailReturn[succ] {
-				continue
-			}
-			return nil, false
-		}
 		if id == start {
 			for _, pred := range e.predecessorsOf(id) {
 				if pred == branch || set[pred] {
