@@ -1,8 +1,69 @@
 package csource
 
 import (
+	"strings"
+
 	"github.com/yaklang/yaklang/common/yak/ssa"
 )
+
+// A saved parameter can itself be the loop variable. Reuse its name only
+// for a memory phi whose entry edge consumes the argument's last value.
+// A register cursor may advance while the original pointer stays live.
+func (e *ssaEmitter) planParameterPhis() {
+	if len(e.fn.Blocks) == 0 {
+		return
+	}
+	entry := e.blocks[e.fn.Blocks[0]]
+	if entry == nil || len(entry.Preds) != 0 {
+		return
+	}
+	for _, id := range e.fn.Params {
+		local := e.paramLocal(e.paramNames[id])
+		if local == nil {
+			continue
+		}
+		target := entryPhiUse(entry.GetId(), e.live[id])
+		if target == 0 {
+			continue
+		}
+		v, _ := e.fn.GetValueById(target)
+		phi, ok := ssa.ToPhi(v)
+		if !ok || phi == nil || !strings.HasPrefix(phi.GetName(), "mem:") {
+			continue
+		}
+		pointers := true
+		for _, edge := range phi.Edge {
+			if edge != target && !pointerCType(e.valueType(edge)) {
+				pointers = false
+				break
+			}
+		}
+		if pointers {
+			e.pointerAlias[target] = local
+			e.valueNames[target] = local.Name
+			e.valueTypes[target] = local.Local.Type
+		}
+	}
+}
+
+// An entry spill precedes the edge. Any other read can still need the
+// original value, including an incoming copy on a loop back edge.
+func entryPhiUse(entry int64, reads []liveUse) int64 {
+	var target int64
+	for _, read := range reads {
+		if read.block != entry {
+			return 0
+		}
+		if read.effect {
+			continue
+		}
+		if !read.edge || target != 0 {
+			return 0
+		}
+		target = read.at
+	}
+	return target
+}
 
 // A phi that selects the same value on every incoming edge is that value: the
 // phi and every edge copy of it carry no information. A cast whose text is the

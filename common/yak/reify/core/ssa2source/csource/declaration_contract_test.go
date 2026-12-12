@@ -44,3 +44,42 @@ func TestPointerAssignmentFromLiteralAddress(t *testing.T) {
 		}
 	}
 }
+
+func TestMemberAccessUsesDeclaredStructPointer(t *testing.T) {
+	row := &CType{Kind: TypePointer, Elem: &CType{Kind: TypeStruct, Name: "row", Size: 8}, Size: 8}
+	other := &CType{Kind: TypePointer, Elem: &CType{Kind: TypeStruct, Name: "other", Size: 8}, Size: 8}
+	for _, tc := range []struct {
+		name     string
+		declared *CType
+		want     string
+	}{
+		{"same", row, "v8"},
+		{"different", other, "((struct row *)(v8))"},
+		{"generic", voidPointerCType(), "((struct row *)(v8))"},
+		{"integer", unsignedType(8), "((struct row *)(v8))"},
+		{"unknown", nil, "((struct row *)(v8))"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			e := &ssaEmitter{
+				declNameTypes: map[string]*CType{"v8": tc.declared},
+				model: &Model{
+					Recovered: map[int64]*CType{8: row},
+					Structs:   map[string]*StructDef{"row": {Name: "row", Size: 8, Fields: []Field{{Name: "count", Type: unsignedType(8), Size: 8}}}},
+				},
+			}
+			info := addressInfo{id: 8, base: "v8", baseType: row}
+			if got := e.lvalue(info, unsignedType(8)); got != tc.want+"->count" {
+				t.Errorf("member on %s: %s", tc.name, got)
+			}
+			info.index = "1"
+			info.stride = 8
+			if got := e.lvalue(info, unsignedType(8)); got != tc.want+"[1].count" {
+				t.Errorf("indexed member on %s: %s", tc.name, got)
+			}
+			e.params = []*Local{{Name: "v8", Type: tc.declared}}
+			if got := e.lvalue(info, unsignedType(8)); got != tc.want+"[1].count" {
+				t.Errorf("indexed parameter on %s: %s", tc.name, got)
+			}
+		})
+	}
+}

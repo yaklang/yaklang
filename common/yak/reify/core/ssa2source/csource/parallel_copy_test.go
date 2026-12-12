@@ -80,3 +80,48 @@ func TestParallelCopyExpressions(t *testing.T) {
 		t.Fatalf("preserve expression order and the pointer declaration: %v %v", e.edgeTemps, lines)
 	}
 }
+
+func TestPointerLoopKeepsBaseArgument(t *testing.T) {
+	// The cursor starts at the argument, but the distance after the loop
+	// still uses the original pointer, even when the loop ran several times.
+	body := renderControlFlow(t, `block b1 @ 0x1000
+  0x1000  v1:ptr64 = read_register %rdi
+  0x1001  write_register %rbx, v1
+  0x1002  jump -> b2
+block b2 @ 0x1003
+  0x1003  v2:ptr64 = read_register %rbx
+  0x1004  v3:i64 = constant 0x1
+  0x1005  v4:ptr64 = add v2, v3
+  0x1006  write_register %rbx, v4
+  0x1007  v5:i8 = load v4 [read_memory]
+  0x1008  branch v5 -> b2, b3
+block b3 @ 0x1009
+  0x1009  v6:ptr64 = read_register %rbx
+  0x100a  v7:i64 = sub v6, v1
+  0x100b  return v7
+`)
+	if strings.Contains(body, "p0 = ") || !strings.Contains(body, " = p0;") || !strings.Contains(body, " - p0") {
+		t.Fatalf("cursor overwrote its base pointer:\n%s", body)
+	}
+}
+
+func TestEntryPhiUseRequiresExclusiveTransfer(t *testing.T) {
+	spill := liveUse{block: 1, at: 2, effect: true}
+	edge := liveUse{block: 1, at: 3, edge: true}
+	for _, tc := range []struct {
+		name  string
+		reads []liveUse
+		want  int64
+	}{
+		{"entry spill", []liveUse{spill, edge}, 3},
+		{"no transfer", []liveUse{spill}, 0},
+		{"later store", []liveUse{edge, {block: 2, at: 5, effect: true}}, 0},
+		{"other phi", []liveUse{edge, {block: 1, at: 4, edge: true}}, 0},
+		{"back edge", []liveUse{edge, {block: 2, at: 3, edge: true}}, 0},
+		{"other reader", []liveUse{edge, {block: 1, at: 2}}, 0},
+	} {
+		if got := entryPhiUse(1, tc.reads); got != tc.want {
+			t.Errorf("%s: got phi %d, want %d", tc.name, got, tc.want)
+		}
+	}
+}

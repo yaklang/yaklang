@@ -85,3 +85,66 @@ func TestShareJoinSkipsOtherPaths(t *testing.T) {
 		}
 	}
 }
+
+func TestShareJoinAcrossConditionalClosures(t *testing.T) {
+	body := `    if (a) {
+        x();
+    } else {
+        if (b) {
+            if (f() && g()) {
+                goto L_error;
+            }
+            store();
+            return result;
+        }
+    }
+L_error: ;
+    fail();
+`
+	want := `    if (a) {
+        x();
+    } else {
+        if (b) {
+            if (!(f() && g())) {
+                store();
+                return result;
+            }
+        }
+    }
+    fail();
+`
+	e := &ssaEmitter{}
+	e.body.WriteString(body)
+	parts := []string{"f() && g()", "store();", "return result;", "fail();"}
+	for _, part := range parts {
+		pos := strings.Index(body, part)
+		e.sourceRanges = append(e.sourceRanges, sourceRange{start: pos, end: pos + len(part)})
+	}
+	e.shareJoin(0)
+	got := e.body.String()
+	if got != want {
+		t.Fatal(got)
+	}
+	for i, r := range e.sourceRanges {
+		if got[r.start:r.end] != parts[i] {
+			t.Fatalf("lost %q in %q", parts[i], got)
+		}
+	}
+}
+
+func TestShareJoinRejectsLoopOrInterveningWork(t *testing.T) {
+	const guard = "        if (f()) {\n            goto L_error;\n        }\n        return answer();\n"
+	const label = "L_error: ;\n    fail();\n"
+	for _, body := range []string{
+		"    while (1) {\n" + guard + "    }\n" + label,
+		"    if (a) {\n" + guard + "    }\n    work();\n" + label,
+		"    if (a) {\n" + guard + "    } else {\n        work();\n    }\n" + label,
+	} {
+		e := &ssaEmitter{}
+		e.body.WriteString(body)
+		e.shareJoin(0)
+		if e.body.String() != body {
+			t.Fatal(e.body.String())
+		}
+	}
+}

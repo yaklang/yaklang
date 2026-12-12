@@ -165,20 +165,159 @@ func removeBlockFrames(function *core.Function, facts core.ArchFacts, removed ma
 // and the stack pointer calculation intact.
 func markSavedRegisterStores(group frameGroup, frame core.FrameModel, removed map[instructionRef]bool) {
 	saved := frame.SavedRegisters()
-	for i, store := range group.insts {
-		if store.Kind != core.OpStore || store.Effects&(core.EffectVolatile|core.EffectAtomic) != 0 ||
-			len(store.Operands) < 2 || store.Operands[1].Kind != core.OperandValue {
+	for i := range group.insts {
+		if name := storedRegister(group, i); name != "" && slices.Contains(saved, name) {
+			removed[instructionRef{block: group.block, index: group.start + i}] = true
+		}
+	}
+}
+
+func storedRegister(group frameGroup, i int) string {
+	store := group.insts[i]
+	if store.Kind != core.OpStore || store.Effects&(core.EffectVolatile|core.EffectAtomic) != 0 ||
+		len(store.Operands) != 2 || store.Operands[1].Kind != core.OperandValue {
+		return ""
+	}
+	for _, source := range group.insts[:i] {
+		if source.Kind == core.OpReadRegister && len(source.Operands) != 0 && len(source.Results) == 1 &&
+			source.Results[0].ID == store.Operands[1].Value {
+			return source.Operands[0].Name
+		}
+	}
+	return ""
+}
+
+// Use the same structural address comparison as the canary pass. A
+// restore of the same register from some other offset proves nothing.
+func spillAddress(group frameGroup, index int) string {
+	access := group.insts[index]
+	if len(access.Operands) == 0 || access.Operands[0].Kind != core.OperandValue {
+		return ""
+	}
+	defs := make(map[core.ValueID]core.Instruction)
+	for _, inst := range group.insts[:index] {
+		for _, result := range inst.Results {
+			defs[result.ID] = inst
+		}
+	}
+	return valueKey(defs, access.Operands[0].Value)
+}
+
+func reloadsSpill(groups []frameGroup, sp, name, slot string) bool {
+	for _, group := range groups {
+		if !frameHasLoad(group) || !frameReads(group, sp) || !frameWrites(group, name) {
 			continue
 		}
-		for j := 0; j < i; j++ {
-			read := group.insts[j]
-			if read.Kind == core.OpReadRegister && len(read.Operands) != 0 && len(read.Results) == 1 &&
-				read.Results[0].ID == store.Operands[1].Value && slices.Contains(saved, read.Operands[0].Name) {
-				removed[instructionRef{block: group.block, index: group.start + i}] = true
-				break
+		for i := range group.insts {
+			load := group.insts[i]
+			if load.Kind != core.OpLoad || load.Effects&(core.EffectVolatile|core.EffectAtomic) != 0 || i+1 >= len(group.insts) {
+				continue
+			}
+			// Some targets explicitly extend a loaded register before writing it.
+			next := group.insts[i+1]
+			if (next.Kind == core.OpSignExtend || next.Kind == core.OpZeroExtend) && i+2 < len(group.insts) &&
+				len(next.Operands) == 1 && len(load.Results) == 1 && next.Operands[0].Value == load.Results[0].ID {
+				load, next = next, group.insts[i+2]
+			}
+			if frameRegisterDestination(load, next) == name && slot != "" && spillAddress(group, i) == slot {
+				return true
 			}
 		}
 	}
+	return false
+}
+
+// Some targets spill saved registers with separate SP-relative stores.
+// An address addition alone is not a stack release. Require each stored
+// value to come directly from a saved register.
+func savedRegisterSpill(group frameGroup, frame core.FrameModel, scratch string, tail []frameGroup) bool {
+	if !frameHasStore(group) || !frameReads(group, frame.StackPointer) {
+		return false
+	}
+	saved := frame.SavedRegisters()
+	for i := range group.insts {
+		inst := group.insts[i]
+		switch inst.Kind {
+		case core.OpReadRegister, core.OpCopy, core.OpConstant, core.OpAdd, core.OpSub:
+		case core.OpStore:
+			name := storedRegister(group, i)
+			if name == "" || (scratch != "" && name != scratch) || (scratch == "" && !slices.Contains(saved, name)) ||
+				!reloadsSpill(tail, frame.StackPointer, name, spillAddress(group, i)) {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return true
+}
+
+// A link register may be saved and restored through a scratch register.
+// Match both moves, the spill and the reload before a bare return. Other
+// SP-relative accesses in the same block still require the allocation.
+func frameLinkSpill(groups []frameGroup, frame core.FrameModel) (int, int) {
+	n := len(groups)
+	if frame.ReturnAddress == "" || n < 5 {
+		return -1, -1
+	}
+	last := groups[n-1].insts
+	if len(last) != 1 || last[0].Kind != core.OpReturn || len(last[0].Operands) != 0 {
+		return -1, -1
+	}
+	from, tmp := frameMove(groups[0])
+	back, to := frameMove(groups[n-2])
+	if from != frame.ReturnAddress || to != from || tmp != back || tmp == "" ||
+		tmp == frame.StackPointer || tmp == frame.FramePointer || tmp == from {
+		return -1, -1
+	}
+	spill := 1
+	for spill < n-3 && frameSetup(groups[spill], frame) && !frameWrites(groups[spill], tmp) {
+		spill++
+	}
+	if spill >= n-3 || !savedRegisterSpill(groups[spill], frame, tmp, groups[n-3:n-2]) {
+		return -1, -1
+	}
+	reload := groups[n-3]
+	insts := reload.insts
+	if len(insts) < 3 || !frameReads(reload, frame.StackPointer) {
+		return -1, -1
+	}
+	for _, inst := range insts[:len(insts)-2] {
+		switch inst.Kind {
+		case core.OpReadRegister:
+			if len(inst.Operands) != 1 || inst.Operands[0].Name != frame.StackPointer {
+				return -1, -1
+			}
+		case core.OpCopy, core.OpConstant, core.OpAdd, core.OpSub:
+		default:
+			return -1, -1
+		}
+	}
+	load, write := insts[len(insts)-2], insts[len(insts)-1]
+	if load.Kind != core.OpLoad || load.Effects&(core.EffectVolatile|core.EffectAtomic) != 0 ||
+		frameRegisterDestination(load, write) != tmp {
+		return -1, -1
+	}
+	return spill, n - 3
+}
+
+func frameMove(group frameGroup) (string, string) {
+	if len(group.insts) != 2 {
+		return "", ""
+	}
+	read, write := group.insts[0], group.insts[1]
+	if read.Kind != core.OpReadRegister || len(read.Operands) != 1 {
+		return "", ""
+	}
+	return read.Operands[0].Name, frameRegisterDestination(read, write)
+}
+
+func frameRegisterDestination(read, write core.Instruction) string {
+	if len(read.Results) != 1 || write.Kind != core.OpWriteRegister || len(write.Operands) != 2 ||
+		write.Operands[1].Kind != core.OperandValue || write.Operands[1].Value != read.Results[0].ID {
+		return ""
+	}
+	return write.Operands[0].Name
 }
 
 func blockFrameGroups(function *core.Function, blockIndex int) []frameGroup {
@@ -257,20 +396,26 @@ func markReturnEpilogue(groups []frameGroup, frame core.FrameModel, removed map[
 }
 
 func blockUsesFrameBase(groups []frameGroup, frame core.FrameModel, checkSP bool) bool {
-	for index, group := range groups {
-		if frameNoise(group) || frameSetup(group, frame) || frameTeardown(group, frame) {
+	spill, reload := frameLinkSpill(groups, frame)
+	adjusted := false
+	for i, group := range groups {
+		if i == spill || i == reload || frameNoise(group) {
 			continue
 		}
-		if frameHasStore(group) && frameHasKind(group, core.OpAdd) && frameReads(group, frame.StackPointer) && frameReadsCalleeSaved(group, frame) {
+		if frameSetup(group, frame) || frameTeardown(group, frame) {
+			adjusted = adjusted || frameWrites(group, frame.StackPointer)
 			continue
 		}
+		// Only the prologue's separate register spills follow an adjustment.
+		// An access through the incoming stack pointer still uses the base.
+		if adjusted && savedRegisterSpill(group, frame, "", groups[i+1:]) {
+			continue
+		}
+		adjusted = false
 		if frame.FramePointer != "" && frameReads(group, frame.FramePointer) {
 			return true
 		}
 		if checkSP && frame.StackPointer != "" && frameReads(group, frame.StackPointer) {
-			if isLinkRegisterSpill(groups, index, frame) {
-				continue
-			}
 			return true
 		}
 	}

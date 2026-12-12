@@ -5,7 +5,7 @@ import "strings"
 // The other arm must be a straight-line sequence ending at exactly the
 // same jump or its label. Do not enclose nested control flow, labels or
 // wrapped statements. Declarations are emitted outside this body.
-func joinedArm(lines []string, start int, pad, jump string) int {
+func joinedArm(lines []string, closesIf []bool, start int, pad, jump string) int {
 	label := strings.TrimSuffix(strings.TrimPrefix(jump, "goto "), ";") + ": ;\n"
 	for i := start; i < len(lines); i++ {
 		line := lines[i]
@@ -15,8 +15,24 @@ func joinedArm(lines []string, start int, pad, jump string) int {
 		text := strings.TrimLeft(line, " ")
 		if len(line)-len(text) != len(pad) || len(line)-1+4 > maxSourceLine ||
 			!strings.HasSuffix(text, ";\n") || strings.Count(text, ";") != 1 ||
-			terminalArmLine(text) || strings.HasPrefix(text, "if (") || strings.HasPrefix(text, "L_") ||
+			strings.HasPrefix(text, "if (") || strings.HasPrefix(text, "L_") ||
 			(strings.ContainsAny(text, "{}") && !strings.HasPrefix(text, "memcpy(")) {
+			return -1
+		}
+		if terminalArmLine(text) {
+			// An early return can stay inside the opposite arm. The
+			// jumping path may then pass through closing if braces,
+			// but never through another statement or a loop back edge.
+			if !strings.HasPrefix(text, "return ") && text != "return;\n" {
+				return -1
+			}
+			j := i + 1
+			for j < len(lines) && closesIf[j] {
+				j++
+			}
+			if j < len(lines) && lines[j] == label {
+				return i + 1
+			}
 			return -1
 		}
 	}
@@ -32,7 +48,7 @@ func (e *ssaEmitter) shareJoin(firstRange int) {
 		return
 	}
 	lines := strings.SplitAfter(body, "\n")
-	closeAt := singleArms(lines)
+	closeAt, closesIf := conditionalEnds(lines)
 	offsets := make([]int, len(lines)+1)
 	for i, line := range lines {
 		offsets[i+1] = offsets[i] + len(line)
@@ -49,11 +65,11 @@ func (e *ssaEmitter) shareJoin(firstRange int) {
 			continue
 		}
 		pad := lines[start][:strings.Index(lines[start], "if (")]
-		join := joinedArm(lines, end+1, pad, jump)
+		join := joinedArm(lines, closesIf, end+1, pad, jump)
 		if join <= end+1 {
 			continue
 		}
-		fallthroughLabel := strings.HasPrefix(lines[join], "L_")
+		fallthroughLabel := closesIf[join] || strings.HasPrefix(lines[join], "L_")
 		left, right := end-1, join
 		for !fallthroughLabel && left > start+2 && right > end+2 && lines[left-1] == "    "+lines[right-1] {
 			name, expr, ok := strings.Cut(strings.TrimSpace(lines[left-1]), " = ")

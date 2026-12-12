@@ -3303,6 +3303,8 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 	e.savedFrameSlot = e.detectSavedFramePointerSlot()
 	e.collectValues()
 	e.planInlining()
+	e.planParameterPhis()
+	e.resetAddrCache()
 	e.planCallLoads()
 	e.preserveCallOrder()
 	e.planPhiCoalescing()
@@ -4093,6 +4095,27 @@ func (e *ssaEmitter) valueDependsOnFrameMemo(value ssa.Value, depth int, seen ma
 	return false
 }
 
+// A recovered type describes the access. Only the declaration tells us
+// whether a generated temporary already has the required pointer type.
+func (e *ssaEmitter) declaredPointerMatches(base string, typ *CType) bool {
+	if decl := e.declNameTypes[base]; decl != nil {
+		return decl.Kind == TypePointer && CTypeName(decl) == CTypeName(typ)
+	}
+	for _, local := range e.locals {
+		if local.Name == base || local.Local.Name == base {
+			decl := local.Local.Type
+			return decl != nil && decl.Kind == TypePointer && CTypeName(decl) == CTypeName(typ)
+		}
+	}
+	for _, param := range e.params {
+		if param.Name == base {
+			decl := param.Type
+			return decl != nil && decl.Kind == TypePointer && CTypeName(decl) == CTypeName(typ)
+		}
+	}
+	return false
+}
+
 // castScalarPointer adds an explicit cast when a recovered pointer type is
 // applied to a slot that C declared as an integer. The slot holds the pointer;
 // it is not itself a structure variable.
@@ -4115,7 +4138,7 @@ func (e *ssaEmitter) castScalarPointer(base string, typ *CType) string {
 		}
 		return fmt.Sprintf("((%s)(%s))", CTypeName(typ), base)
 	}
-	if e.namedPointer(base) {
+	if e.namedPointer(base) || e.declaredPointerMatches(base, typ) {
 		return base
 	}
 	// A generated value is declared from its SSA type, which is usually an
@@ -9960,10 +9983,11 @@ func (e *ssaEmitter) lvalue(info addressInfo, fallback *CType) string {
 			return fmt.Sprintf("(*(%s *)(uintptr_t)%s)", CTypeName(fallback), address)
 		}
 		indexedBase := base
-		if base == "frame" && typ.Kind == TypePointer && typ.Elem != nil && typ.Elem.Kind == TypeStruct {
-			indexedBase = fmt.Sprintf("((%s)(uintptr_t)(%s))", CTypeName(typ), base)
-		}
-		if typ.Kind == TypePointer && (isVoidPtr || !e.namedPointer(base)) && indexedBase == base {
+		if typ.Kind == TypePointer && typ.Elem != nil && typ.Elem.Kind == TypeStruct {
+			if !e.declaredPointerMatches(base, typ) {
+				indexedBase = castExpr(typ, base)
+			}
+		} else if typ.Kind == TypePointer && (isVoidPtr || !e.namedPointer(base)) && indexedBase == base {
 			cast := CTypeName(typ)
 			if isVoidPtr {
 				cast = CTypeName(fallback) + " *"
@@ -10000,6 +10024,7 @@ func (e *ssaEmitter) lvalue(info addressInfo, fallback *CType) string {
 	if typ != nil && (typ.Kind == TypePointer || typ.Kind == TypeArray) {
 		elem := elemType(typ)
 		if suffix, _, ok := e.resolveMember(elem, info.disp); ok {
+			originalBase := base
 			if base == "frame" && typ.Kind == TypePointer && elem != nil && elem.Kind == TypeStruct {
 				base = fmt.Sprintf("((%s)(uintptr_t)(%s))", CTypeName(typ), base)
 			} else {
@@ -10009,13 +10034,16 @@ func (e *ssaEmitter) lvalue(info addressInfo, fallback *CType) string {
 				return fmt.Sprintf("(*(%s *)(uintptr_t)%s)", CTypeName(fallback), basePtrExpr)
 			}
 			if typ.Kind == TypePointer {
+				if base != originalBase {
+					return base + "->" + strings.TrimPrefix(suffix, ".")
+				}
 				// The declaration of the base may be less specific than the type
 				// the member was resolved on, for example a parameter that the
 				// signature declares void * while the layout is a recovered
 				// struct. Cast only when the declaration differs, so named
 				// pointers keep their readable form.
 				if declared := e.declaredType(base); declared == nil || CTypeName(declared) != CTypeName(typ) {
-					return fmt.Sprintf("((%s)%s)->%s", CTypeName(typ), basePtrExpr, strings.TrimPrefix(suffix, "."))
+					return fmt.Sprintf("%s->%s", castExpr(typ, base), strings.TrimPrefix(suffix, "."))
 				}
 				if e.p != nil && e.p.bits == 32 && !e.noExterns && base != "frame" && !e.namedPointer(base) {
 					return fmt.Sprintf("((%s)%s)->%s", CTypeName(typ), basePtrExpr, strings.TrimPrefix(suffix, "."))
