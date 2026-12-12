@@ -18,6 +18,18 @@ func buildPlanForLanguage(t *testing.T, lang ssaconfig.Language, fs filesys_inte
 	return buildCompileUnitPlan(create(), lang, fs, files)
 }
 
+func TestCompileEmptyProjectWithoutLanguage(t *testing.T) {
+	for _, legacy := range []string{"0", "1"} {
+		t.Run("legacy="+legacy, func(t *testing.T) {
+			t.Setenv(compileUnitLegacyEnv, legacy)
+			fs := filesys.NewVirtualFs()
+			fs.AddFile("empty.go", "")
+			_, err := ParseProjectWithFS(fs, WithMemory())
+			require.ErrorIs(t, err, ErrNoFoundCompiledFile)
+		})
+	}
+}
+
 func TestCompileUnitPlanJavaTopoOrder(t *testing.T) {
 	vf := filesys.NewVirtualFs()
 	vf.AddFile("src/a/A.java", "package a;\nimport b.B;\nclass A { B b; }\n")

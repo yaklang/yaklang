@@ -320,6 +320,14 @@ func (c *Config) parseProjectWithFSUnits(
 		preHandlerTotal = handlerTotal
 		preHandlerFiles = handlerFiles
 	}
+	// With no explicit language, the first accepted file selects the
+	// builder. An empty tree has no builder to partition into units.
+	if handlerTotal == 0 && preHandlerTotal == 0 {
+		if c.isStop() {
+			return nil, ErrContextCancel
+		}
+		return nil, ErrNoFoundCompiledFile
+	}
 	calculateTime = time.Since(start)
 	// Tune GC for the scan-sized project before planning: dependency extraction
 	// reads every source, and that walk must not run with an untuned heap. After
@@ -441,9 +449,6 @@ func (c *Config) parseProjectWithFSUnits(
 
 	if c.isStop() {
 		return nil, ErrContextCancel
-	}
-	if (handlerTotal + preHandlerTotal) == 0 {
-		return nil, ErrNoFoundCompiledFile
 	}
 	prog.ProcessInfof("calculate total size of project finish preHandler(len:%d) build(len:%d)", preHandlerTotal, handlerTotal)
 	defer c.LanguageBuilder.Clearup()
