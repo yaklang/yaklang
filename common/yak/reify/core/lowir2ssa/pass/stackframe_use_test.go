@@ -69,3 +69,40 @@ block b2 @ 0x1003
 	}
 	t.Fatal("missing argument store consumed through the frame pointer")
 }
+
+func TestStackFramePreservesStackPointerBase(t *testing.T) {
+	for _, fp := range []string{"", "rbp"} {
+		frame := amd64Frame
+		frame.FramePointer = fp
+		ir, err := lowirtext.Parse(`target: linux/amd64 (64-bit, little-endian)
+function stack_copy @ 0x1000
+block b1 @ 0x1000
+  0x1000  v1:i64 = read_register %rsp
+  0x1000  v2:i64 = constant 0x28
+  0x1000  v3:i64 = sub v1, v2
+  0x1000  write_register %rsp, v3
+  0x1001  v4:ptr64 = read_register %rsp
+  0x1001  intrinsic @x86.movaps, v4, %xmm0
+  0x1002  v5:i64 = read_register %rsp
+  0x1002  v6:i64 = constant 0x28
+  0x1002  v7:i64 = add v5, v6
+  0x1002  write_register %rsp, v7
+  0x1003  return
+`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fn := ir.Functions[0]
+		RemoveStackFrame(&fn, core.ArchFacts{Frame: frame})
+		var setup, teardown bool
+		for _, ins := range fn.Blocks[0].Instructions {
+			if ins.Kind == core.OpWriteRegister && ins.Operands[0].Name == "rsp" {
+				setup = setup || ins.Address == 0x1000
+				teardown = teardown || ins.Address == 0x1002
+			}
+		}
+		if !setup || teardown {
+			t.Fatalf("frame pointer %q: setup = %v, teardown = %v", fp, setup, teardown)
+		}
+	}
+}

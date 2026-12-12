@@ -301,7 +301,11 @@ func trimUnrolledInduction(fields []Field, stride, pointerSize int64) ([]Field, 
 // share a prefix; keeping the element prefix removes the later elements from
 // the element type. A stride below three pointers is too small to distinguish
 // an array element from a normal member.
-func trimArrayBase(fields []Field, pointerSize int64, stop func() bool) []Field {
+func trimArrayBase(fields []Field, pointerSize int64, stops ...func() bool) []Field {
+	var stop func() bool
+	if len(stops) > 0 {
+		stop = stops[0]
+	}
 	if len(fields) < 3 || pointerSize <= 0 {
 		return fields
 	}

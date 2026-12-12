@@ -1492,6 +1492,7 @@ func (p *platform) buildFallbackExterns() map[string][]*Local {
 }
 
 func (m *Model) finishOrder() {
+	m.Order = m.Order[:0]
 	visited := make(map[string]bool)
 	var visit func(name string)
 	var visitType func(typ *CType)
@@ -1522,7 +1523,14 @@ func (m *Model) finishOrder() {
 			visitType(typ.Elem)
 		}
 	}
+	// Keep independent definitions stable while emitting dependencies
+	// before their users.
+	names := make([]string, 0, len(m.Structs))
 	for name := range m.Structs {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	for _, name := range names {
 		visit(name)
 	}
 }

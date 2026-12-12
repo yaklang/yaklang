@@ -136,6 +136,11 @@ func redundantCast(to, from *CType) bool {
 		// A comparison is 0 or 1; widening it to an integer states nothing.
 		return true
 	}
+	// A signed value can be negative. Dropping an unsigned conversion
+	// can change the next extension, e.g. (uint64_t)(uint32_t)(int8_t)-1.
+	if integerCType(from) && from.Signed && to.Kind == TypeUInt {
+		return false
+	}
 	if integerCType(to) && integerCType(from) && from.Bits < 32 && to.Bits >= 32 {
 		// C promotes a narrow integer to int before the wider operation, and
 		// that conversion already carries the value the cast would state.
