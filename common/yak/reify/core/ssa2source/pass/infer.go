@@ -326,13 +326,7 @@ func inferValueCachedWithBits(value ssa.Value, valByID map[int64]ssa.Value, loca
 				if item == nil {
 					continue
 				}
-				if _, isParam := item.(*ssa.Parameter); isParam {
-					continue
-				}
-				if valueHasScalarIntUser(item, ptrBits) {
-					continue
-				}
-				if setPointerSelfWithBits(item, ptrBits) {
+				if setPhiPointerInput(typed, item, ptrBits) {
 					changed = true
 				}
 			}
@@ -545,6 +539,100 @@ func preserveIntegerCast(value ssa.Value) bool {
 	return isIntegerTruncation(value) || isRegisterExtension(value)
 }
 
+func setPhiPointerInput(phi *ssa.Phi, value ssa.Value, ptrBits int) bool {
+	if value == nil || isPointerType(value.GetType()) {
+		return false
+	}
+	if !strings.HasPrefix(phi.GetName(), "reg:") {
+		return setPointerWithBits(value, ptrBits)
+	}
+	switch v := value.(type) {
+	case *ssa.Parameter:
+		if typ := narrowRegisterInput(v); typ != nil {
+			if v.GetType() != nil && v.GetType().String() == "any" {
+				v.SetType(typ)
+				return true
+			}
+			return false
+		}
+		if v.GetType() == nil || v.GetType().String() != "any" {
+			if valueHasScalarIntUser(v, ptrBits) {
+				return false
+			}
+		}
+	case *ssa.TypeCast:
+		// A zero-extended register can carry a byte or word until a
+		// narrow store. Keep the extension and its input integer-typed.
+		if v.GetType() != nil && v.GetType().String() == "i64" {
+			src := valueByID(v, v.Value)
+			if src != nil && narrowIntegerWidth(src.GetType()) > 0 && narrowRegisterInput(v) != nil {
+				return false
+			}
+		}
+		if setPointerWithBits(value, ptrBits) {
+			return true
+		}
+		// Address use wins over the generic extension guard when the cast
+		// result itself is a wide integer suitable for a pointer.
+		if ptrBits == 64 && !preserveIntegerCast(value) && value.GetType() != nil && canBePointerTypeWithBits(value.GetType(), 64) {
+			value.SetType(ssa.NewBasicType(ssa.NumberTypeKind, "ptr64"))
+			return true
+		}
+		return false
+	}
+	return setPointerWithBits(value, ptrBits)
+}
+
+// LowIR stores assign a memory variable. They do not create SSA users.
+func storedRegisterValue(value ssa.Value) bool {
+	for name := range value.GetAllVariables() {
+		if strings.HasPrefix(name, "mem_") {
+			return true
+		}
+	}
+	return false
+}
+
+// A later pointer can share a register with an earlier scalar.
+// Follow register merges (including loop back edges) to rule out any use
+// of the merged value. Only live, direct low-bit reads establish a width.
+func narrowRegisterInput(input ssa.Value) ssa.Type {
+	var typ ssa.Type
+	seen := map[int64]bool{}
+	queue := []ssa.Value{input}
+	for len(queue) > 0 {
+		v := queue[len(queue)-1]
+		queue = queue[:len(queue)-1]
+		if seen[v.GetId()] {
+			continue
+		}
+		seen[v.GetId()] = true
+		if storedRegisterValue(v) {
+			return nil
+		}
+		for _, user := range v.GetUsers() {
+			if next, ok := user.(*ssa.Phi); ok && strings.HasPrefix(next.GetName(), "reg:") {
+				queue = append(queue, next)
+				continue
+			}
+			cast, ok := user.(*ssa.TypeCast)
+			if !ok || narrowIntegerWidth(cast.GetType()) < 8 {
+				return nil
+			}
+			if !cast.HasUsers() && !storedRegisterValue(cast) {
+				continue
+			}
+			if v != input {
+				return nil
+			}
+			if narrowIntegerWidth(cast.GetType()) > narrowIntegerWidth(typ) {
+				typ = cast.GetType()
+			}
+		}
+	}
+	return typ
+}
+
 func setPointer(value ssa.Value) bool {
 	return setPointerWithBits(value, 64)
 }
@@ -586,9 +674,7 @@ func setPointerWithBits(value ssa.Value, ptrBits int) bool {
 	}
 	if phi, ok := ssa.ToPhi(value); ok && phi != nil {
 		for _, item := range phi.GetValues() {
-			if !valueHasScalarIntUser(item, ptrBits) {
-				setPointerWithBits(item, ptrBits)
-			}
+			setPhiPointerInput(phi, item, ptrBits)
 		}
 	}
 	return true
