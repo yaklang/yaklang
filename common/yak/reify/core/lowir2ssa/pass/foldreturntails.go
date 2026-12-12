@@ -39,17 +39,10 @@ func foldReturnTails(function *core.Function, facts core.ArchFacts) {
 		last := b.Instructions[len(b.Instructions)-1]
 		switch last.Kind {
 		case core.OpReturn:
-			// Never fold away a return block that returns an explicit computed
-			// OperandValue (e.g. `v = load A; return v`): replacing `jump target`
-			// with `return rax` would drop that value computation.
-			retOK := true
-			for _, op := range last.Operands {
-				if op.Kind == core.OperandValue {
-					retOK = false
-					break
-				}
-			}
-			if retOK && !blockWritesReturnRegister(b, facts, returnView) && !blockHasObservableSideEffect(b) {
+			// Keep explicit computed returns; only a same-view return-register
+			// read is equivalent to the synthesized register return.
+			if returnsRegisterValue(b, facts, returnView) &&
+				!blockWritesReturnRegister(b, facts, returnView) && !blockHasObservableSideEffect(b) {
 				blockEligible[b.ID] = true
 			}
 		case core.OpJump, core.OpBranch, core.OpSwitch:
@@ -192,6 +185,30 @@ func blockEndsWithFloatXMM0(block core.Block, facts core.ArchFacts, returnView r
 		}
 	}
 	return lastIsFP
+}
+
+// Folding synthesizes a single register return. A LowIR value can stand
+// for that register only if this tail reads the same view. An earlier read
+// could have captured a different value before control reached the tail.
+func returnsRegisterValue(block core.Block, facts core.ArchFacts, returnView registerView) bool {
+	last := block.Instructions[len(block.Instructions)-1]
+	if len(last.Operands) == 0 {
+		return true
+	}
+	if len(last.Operands) != 1 {
+		return false
+	}
+	op := last.Operands[0]
+	if op.Kind == core.OperandValue {
+		for _, read := range block.Instructions {
+			if read.Kind == core.OpReadRegister && len(read.Results) == 1 &&
+				read.Results[0].ID == op.Value && len(read.Operands) == 1 {
+				op = read.Operands[0]
+				break
+			}
+		}
+	}
+	return op.Kind == core.OperandRegister && registerViewFor(facts, op.Name, op.Type.Bits) == returnView
 }
 
 // blockWritesReturnRegister reports whether a block writes the value the
