@@ -22,6 +22,17 @@ func annotateSymbols(a *core.Artifact, ir *core.LowIR) {
 	if !hasSymbols && !hasRelocs && !hasIAT && !hasOPD {
 		return
 	}
+	var pltGOT *core.Section
+	if hasSymbols && hasRelocs && a.Reader != nil && a.Format == core.FormatELF &&
+		a.Target.Architecture == core.ArchAMD64 && a.Target.Bits == 64 {
+		for i := range a.Image.Sections {
+			section := &a.Image.Sections[i]
+			if section.Name == ".plt.got" && section.Alloc {
+				pltGOT = section
+				break
+			}
+		}
+	}
 	var definitions map[core.ValueID]*core.Instruction
 	for functionIndex := range ir.Functions {
 		function := &ir.Functions[functionIndex]
@@ -86,7 +97,11 @@ func annotateSymbols(a *core.Artifact, ir *core.LowIR) {
 					if !hasSymbols && !hasIAT {
 						continue
 					}
-					if name := functionSymbol(a, targetAddr); name != "" {
+					name := functionSymbol(a, targetAddr)
+					if name == "" && pltGOT != nil && callee.Type.Kind == core.TypePointer {
+						name = knownGOTPrototype(a, pltGOT, targetAddr)
+					}
+					if name != "" {
 						instruction.Operands[0] = core.Operand{Kind: core.OperandSymbol, Name: name}
 					}
 				case core.OperandValue:
@@ -354,4 +369,52 @@ func literalValue(literal []byte) uint64 {
 		return 0
 	}
 	return v
+}
+
+// knownGOTPrototype resolves a direct call through an unnamed AMD64 .plt.got
+// entry to a modeled libc function. Unlike .plt.sec these stubs have no
+// relocation index. The RIP-relative jump names the relocated slot instead.
+// Keep the original address when there is no signature to apply.
+func knownGOTPrototype(a *core.Artifact, section *core.Section, address uint64) string {
+	if address < section.VirtualAddress || (section.EntSize != 8 && section.EntSize != 16) {
+		return ""
+	}
+	off := address - section.VirtualAddress
+	if off >= section.FileSize || off%section.EntSize != 0 || section.EntSize > section.FileSize-off {
+		return ""
+	}
+	r, err := a.ExecutableRegionAt(address, section.EntSize)
+	if err != nil || r.Offset != section.FileOffset+off {
+		return ""
+	}
+	b, err := a.Reader.Bytes(r.Offset, r.Size)
+	if err != nil {
+		return ""
+	}
+	// GNU ld emits a plain or BND-prefixed jmpq, optionally after ENDBR64.
+	j := 0
+	if string(b[:4]) == "\xf3\x0f\x1e\xfa" {
+		j = 4
+	}
+	if b[j] == 0xf2 {
+		j++
+	}
+	if j+6 > len(b) || b[j] != 0xff || b[j+1] != 0x25 {
+		return ""
+	}
+	disp := int32(binary.LittleEndian.Uint32(b[j+2:]))
+	slot := address + uint64(j+6) + uint64(disp)
+	reloc, ok := a.Image.RelocationAt(slot)
+	if !ok || reloc.Type != "R_X86_64_GLOB_DAT" || reloc.Symbol == "" {
+		return ""
+	}
+	s, ok := a.Image.SymbolAt(slot)
+	if !ok || s.Address != slot || !s.Imported || s.Source != sym.SourceRelocation ||
+		s.Name != reloc.Symbol || s.Kind != sym.SymbolFunction || s.Library != "libc.so.6" {
+		return ""
+	}
+	if _, known := sym.Lookup(s.Name); !known {
+		return ""
+	}
+	return s.Name
 }
