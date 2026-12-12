@@ -70,6 +70,12 @@ func (e *ssaEmitter) planInlining() {
 					e.inlineIDs[id] = true
 					continue
 				}
+				// The only reader returns the result: the call is the return
+				// value, so no temporary states it.
+				if e.tailCallUse(v, uses) {
+					e.inlineIDs[id] = true
+					continue
+				}
 			}
 			if inlineCandidate(v) && e.canInlineAtUses(v, i, pos, uses) {
 				e.inlineIDs[id] = true
@@ -97,6 +103,23 @@ func (e *ssaEmitter) planInlining() {
 		e.written[id] = e.valueName(id)
 	}
 	e.planSimpleLoadInlining()
+}
+
+// tailCallUse reports that the single reader of the call is a return of its
+// result. The call then renders as the return value itself.
+func (e *ssaEmitter) tailCallUse(call ssa.Value, uses []liveUse) bool {
+	if len(uses) != 1 || uses[0].edge || uses[0].effect {
+		return false
+	}
+	instruction, ok := e.fn.GetInstructionById(uses[0].at)
+	if !ok || instruction == nil {
+		return false
+	}
+	ret, ok := instruction.(*ssa.Return)
+	if !ok || len(ret.Results) != 1 || ret.Results[0] != call.GetId() {
+		return false
+	}
+	return true
 }
 
 // planSimpleLoadInlining renders a short load inside the branch or return that
