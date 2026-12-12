@@ -31,3 +31,16 @@ func TestTempDeclarationUsesBodyPlan(t *testing.T) {
 		t.Fatalf("unplanned temporary: got %s", got)
 	}
 }
+
+func TestPointerAssignmentFromLiteralAddress(t *testing.T) {
+	e := &ssaEmitter{declNameTypes: map[string]*CType{"v1": {Kind: TypePointer, Bits: 64, Size: 8}}}
+	for in, want := range map[string]string{
+		"v1 = 0x1234ULL;": "v1 = (void *)(0x1234ULL);",
+		"v1 = 0;":         "v1 = 0;",
+		"v1 = 0x0ULL;":    "v1 = 0x0ULL;",
+	} {
+		if got := e.repairAssignment(in); got != want {
+			t.Errorf("repairAssignment(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

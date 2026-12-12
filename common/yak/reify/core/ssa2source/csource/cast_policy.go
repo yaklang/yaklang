@@ -188,7 +188,7 @@ func assignText(to, from *CType, text string) string {
 // numeric suffix.
 func isNullPointerLiteral(text string) bool {
 	switch text {
-	case "0", "0ULL", "0UL", "0U", "0L":
+	case "0", "0ULL", "0UL", "0U", "0L", "0x0ULL":
 		return true
 	}
 	return false
@@ -660,6 +660,11 @@ func (e *ssaEmitter) repairAssignment(text string) string {
 	}
 	right := strings.TrimSpace(text[equal+3 : len(text)-1])
 	from := e.textCType(right)
+	// A recovered pointer can have a literal address on just one phi
+	// edge. The emitted integer literal needs a cast at that assignment.
+	if from == nil && pointerCType(to) && constantCastFits(unsignedType(8), right) {
+		from = unsignedType(8)
+	}
 	if from == nil || implicitConversion(to, from) {
 		return text
 	}
