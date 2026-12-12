@@ -162,12 +162,15 @@ func redundantCast(to, from *CType) bool {
 	return false
 }
 
-// Widen narrow operands to the target address width before conversion.
-// In particular, do not cast a byte or word read directly to void *.
+// Cross the pointer boundary at full address width. In particular, a
+// narrow integer cannot represent every pointer even if the eventual
+// reader is interested only in the low register bits.
 func explicitCastText(to, from *CType, text string) string {
-	if integerCType(to) && from != nil && from.Kind == TypePointer && from.Size == 8 {
-		if inner, ok := maskedRegister(text); ok {
+	if integerCType(to) && from != nil && from.Kind == TypePointer {
+		if inner, ok := maskedRegister(text); ok && from.Size == 8 {
 			text = inner
+		} else if to.Kind != TypeBool && to.Bits > 0 && to.Bits < from.Size*8 {
+			return "(" + CTypeName(to) + ")(uintptr_t)(" + text + ")"
 		}
 	}
 	if to != nil && to.Kind == TypePointer && integerCType(from) && from.Bits > 0 && from.Bits < to.Size*8 {

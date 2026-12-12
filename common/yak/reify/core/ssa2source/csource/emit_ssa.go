@@ -2021,13 +2021,25 @@ func (e *ssaEmitter) collectCallSignatures() {
 				if name == "" || isInternalReifyHelper(name) || e.selected[name] || e.knownExtern(name) {
 					continue
 				}
+				definition, _ := symbol.Lookup(name)
 				params := make([]*Local, 0, len(call.Args))
-				for _, argID := range call.Args {
+				for index, argID := range call.Args {
 					arg, ok := call.GetValueById(argID)
 					if !ok || arg == nil {
 						continue
 					}
 					typ := e.cType(arg.GetType())
+					// A shared register can look like an address at another
+					// use. Preserve the declared width of this argument.
+					if index < len(definition.Params) {
+						param := definition.Params[index].Type
+						switch param.Kind {
+						case symbol.Int:
+							typ = signedType(int64(param.Bits / 8))
+						case symbol.UInt:
+							typ = unsignedType(int64(param.Bits / 8))
+						}
+					}
 					if typ == nil {
 						typ = unsignedType(8)
 					}
@@ -9986,6 +9998,9 @@ func (e *ssaEmitter) lvalue(info addressInfo, fallback *CType) string {
 				base = e.castScalarPointer(base, typ)
 			}
 			if suffix == "" {
+				if info.disp == 0 && e.namedPointer(base) {
+					return e.derefAddress(fallback, base)
+				}
 				return fmt.Sprintf("(*(%s *)(uintptr_t)%s)", CTypeName(fallback), basePtrExpr)
 			}
 			if typ.Kind == TypePointer {
@@ -10012,6 +10027,9 @@ func (e *ssaEmitter) lvalue(info addressInfo, fallback *CType) string {
 		}
 		address, ok := e.dataBaseOffset(base, info.disp, base)
 		if !ok {
+			if info.disp == 0 && e.namedPointer(base) {
+				return e.derefAddress(fallback, base)
+			}
 			address = offsetExpression(basePtrExpr, info.disp)
 		}
 		return fmt.Sprintf("(*(%s *)(uintptr_t)(%s))", CTypeName(fallback), address)

@@ -606,3 +606,15 @@ func TestAddendUsesResultWidth(t *testing.T) {
 		}
 	}
 }
+
+func TestDeclaredIntegerArgumentKeepsItsWidth(t *testing.T) {
+	text := renderControlFlow(t, `block b1 @ 0x1000
+  0x1000  v1:i64 = read_register %rdi
+  0x1001  v2:i64 = constant 0x100000002
+  0x1002  call @close, v1 [call]
+  0x1003  call @close, v2 [call]
+  0x1004  return v1`)
+	if strings.Count(text, "close((int32_t)(") != 2 || !strings.Contains(text, "return p0;") {
+		t.Fatalf("argument conversion must not narrow the other use:\n%s", text)
+	}
+}
