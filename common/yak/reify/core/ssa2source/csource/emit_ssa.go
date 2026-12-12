@@ -326,6 +326,12 @@ type ssaEmitter struct {
 	// writes; the value keeps its statement and loses its own name.
 	phiEdgeNames map[int64]int64
 	reusedNames  int
+	// live holds every value an observable use reaches; deadLoads holds the
+	// load results whose statement nothing reads.
+	live      map[int64]bool
+	deadLoads map[int64]bool
+	// placeholders holds undefined values that no load assigns.
+	placeholders map[int64]bool
 	// bareCalls holds calls whose result nothing reads; only the call itself
 	// is emitted, with no assignment and no declaration.
 	bareCalls map[int64]bool
@@ -3169,6 +3175,8 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 	e.body.Reset()
 	e.phiEdgeNames = make(map[int64]int64)
 	e.bareCalls = make(map[int64]bool)
+	e.deadLoads = make(map[int64]bool)
+	e.placeholders = make(map[int64]bool)
 	e.collectedIDs = e.collectedIDs[:0]
 	e.initDenseCaches()
 	e.declared = reuseMap(e.declared, 0)
