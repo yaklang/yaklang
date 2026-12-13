@@ -39,15 +39,29 @@ func instCoordinates(inst Instruction) (funcID, blockID, instOrder int64) {
 	return funcID, blockID, instOrder
 }
 
+type constIntMemoEntry struct {
+	val int64
+	ok  bool
+}
+
 // EvalConstIntValue attempts a bounded compile-time evaluation of integer and
 // sizeof expressions (e.g. `16`, `4 * sizeof(int)`, `1 << 10`).
 func EvalConstIntValue(v Value) (int64, bool) {
-	return evalConstIntDepth(v, 0)
+	if utils.IsNil(v) {
+		return 0, false
+	}
+	return evalConstIntDepth(v, 0, nil)
 }
 
-func evalConstIntDepth(v Value, depth int) (int64, bool) {
+func evalConstIntDepth(v Value, depth int, memo map[int64]constIntMemoEntry) (int64, bool) {
 	if utils.IsNil(v) || depth > 6 {
 		return 0, false
+	}
+	id := v.GetId()
+	if memo != nil && id != 0 {
+		if cached, ok := memo[id]; ok {
+			return cached.val, cached.ok
+		}
 	}
 	if c, ok := ToConstInst(v); ok && c != nil {
 		if raw := c.GetRawValue(); raw != nil {
@@ -96,53 +110,101 @@ func evalConstIntDepth(v Value, depth int) (int64, bool) {
 		}
 	}
 	if un, ok := ToUnOp(v); ok && un != nil {
+		if memo == nil {
+			memo = make(map[int64]constIntMemoEntry, 16)
+		}
 		sub, ok := un.GetValueById(un.X)
 		if !ok || sub == nil {
+			if id != 0 {
+				memo[id] = constIntMemoEntry{}
+			}
 			return 0, false
 		}
-		val, ok := evalConstIntDepth(sub, depth+1)
+		val, ok := evalConstIntDepth(sub, depth+1, memo)
 		if !ok {
+			if id != 0 {
+				memo[id] = constIntMemoEntry{}
+			}
 			return 0, false
 		}
+		var res int64
 		switch un.Op {
 		case OpSub:
-			return -val, true
+			res = -val
 		case OpPlus:
-			return val, true
+			res = val
+		default:
+			if id != 0 {
+				memo[id] = constIntMemoEntry{}
+			}
+			return 0, false
 		}
-		return 0, false
+		if id != 0 {
+			memo[id] = constIntMemoEntry{val: res, ok: true}
+		}
+		return res, true
 	}
 	if bin, ok := ToBinOp(v); ok && bin != nil {
+		if memo == nil {
+			memo = make(map[int64]constIntMemoEntry, 16)
+		}
 		xv, xok := bin.GetValueById(bin.X)
 		yv, yok := bin.GetValueById(bin.Y)
 		if !xok || !yok || xv == nil || yv == nil {
+			if id != 0 {
+				memo[id] = constIntMemoEntry{}
+			}
 			return 0, false
 		}
-		lv, lok := evalConstIntDepth(xv, depth+1)
-		rv, rok := evalConstIntDepth(yv, depth+1)
-		if !lok || !rok {
+		lv, lok := evalConstIntDepth(xv, depth+1, memo)
+		if !lok {
+			if id != 0 {
+				memo[id] = constIntMemoEntry{}
+			}
 			return 0, false
 		}
+		var rv int64
+		var rok bool
+		if bin.X == bin.Y {
+			rv, rok = lv, true
+		} else {
+			rv, rok = evalConstIntDepth(yv, depth+1, memo)
+		}
+		if !rok {
+			if id != 0 {
+				memo[id] = constIntMemoEntry{}
+			}
+			return 0, false
+		}
+		var res int64
+		valid := false
 		switch bin.Op {
 		case OpAdd:
-			return lv + rv, true
+			res, valid = lv+rv, true
 		case OpSub:
-			return lv - rv, true
+			res, valid = lv-rv, true
 		case OpMul:
-			return lv * rv, true
+			res, valid = lv*rv, true
 		case OpDiv:
 			if rv != 0 {
-				return lv / rv, true
+				res, valid = lv/rv, true
 			}
 		case OpShl:
 			if rv >= 0 && rv < 63 {
-				return lv << uint(rv), true
+				res, valid = lv<<uint(rv), true
 			}
 		case OpShr:
 			if rv >= 0 && rv < 63 {
-				return lv >> uint(rv), true
+				res, valid = lv>>uint(rv), true
 			}
 		}
+		if id != 0 {
+			memo[id] = constIntMemoEntry{val: res, ok: valid}
+		}
+		return res, valid
+	}
+	if memo != nil && id != 0 {
+		memo[id] = constIntMemoEntry{}
 	}
 	return 0, false
 }
