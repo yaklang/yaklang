@@ -243,6 +243,7 @@ type ssaEmitter struct {
 	model           *Model
 	data            *ssaData
 	inlineDataLimit uint64
+	differenceBases map[uint64]bool
 	out             bytes.Buffer
 	diags           []core.Diagnostic
 	lineNotes       []string
@@ -382,6 +383,7 @@ type ssaEmitter struct {
 	pendingSource []int64
 	// placeholders holds undefined values that no load assigns.
 	placeholders map[int64]bool
+	missingArgs  []Local
 	// bareCalls holds calls whose result nothing reads; only the call itself
 	// is emitted, with no assignment and no declaration.
 	bareCalls map[int64]bool
@@ -676,6 +678,20 @@ func (e *ssaEmitter) collectData() {
 			return
 		}
 		seen[value.GetId()] = true
+		// Address differences need one backing object. A string literal
+		// would copy only the first NUL-terminated element of a table
+		// and lose the identity of its other references.
+		if op, ok := value.(*ssa.BinOp); ok && op.Op == ssa.OpSub {
+			rhs, _ := op.GetValueById(op.Y)
+			if addr, ok := differenceBase(rhs); ok {
+				if _, ok := e.literalAt(addr); ok {
+					if e.differenceBases == nil {
+						e.differenceBases = make(map[uint64]bool)
+					}
+					e.differenceBases[addr] = true
+				}
+			}
+		}
 		if constant, ok := ssa.ToConstInst(value); ok {
 			if address, ok := constAddress(constant); ok && e.canConstantBeAddress(address, constant) {
 				e.data.ensure(address)
@@ -894,6 +910,12 @@ var stdlibExterns = []struct{ name, decl string }{
 	{"atol", "long atol(const char *);"},
 	{"atoll", "long long atoll(const char *);"},
 	{"getenv", "char *getenv(const char *);"},
+	// Extension prototypes may be hidden by the target header's feature macros.
+	{"strdup", "char *strdup(const char *);"},
+	{"strndup", "char *strndup(const char *, size_t);"},
+	{"strcasecmp", "int strcasecmp(const char *, const char *);"},
+	{"strcasestr", "char *strcasestr(const char *, const char *);"},
+	{"strlcpy", "size_t strlcpy(char *, const char *, size_t);"},
 	{"system", "int system(const char *);"},
 	{"qsort", "void qsort(void *, size_t, size_t, int (*)(const void *, const void *));"},
 	{"bsearch", "void *bsearch(const void *, const void *, size_t, size_t, int (*)(const void *, const void *));"},
@@ -3316,6 +3338,7 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 	e.bareCalls = make(map[int64]bool)
 	e.deadLoads = make(map[int64]bool)
 	e.placeholders = make(map[int64]bool)
+	e.missingArgs = nil
 	e.inlineLoads = make(map[int64]bool)
 	e.collectedIDs = e.collectedIDs[:0]
 	e.initDenseCaches()
@@ -3690,6 +3713,15 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 			}
 		}
 		e.out.WriteString(";\n")
+	}
+	seenMissing := make(map[string]bool, len(e.missingArgs))
+	for _, input := range e.missingArgs {
+		if input.Name == "" || seenMissing[input.Name] || !strings.Contains(bodyText, input.Name) {
+			continue
+		}
+		seenMissing[input.Name] = true
+		e.out.WriteString("    extern " + Declare(input.Type, input.Name) + ";\n")
+		emittedDecl = true
 	}
 	for _, declaration := range e.edgeTemps {
 		if declaration == "" {
@@ -5119,6 +5151,12 @@ func (e *ssaEmitter) writeTempDeclarations() {
 		declared[name] = true
 		decls = append(decls, Declare(e.declNameTypes[name], name))
 	}
+	for _, input := range e.missingArgs {
+		if used[input.Name] && !declared[input.Name] {
+			declared[input.Name] = true
+			decls = append(decls, "extern "+Declare(input.Type, input.Name))
+		}
+	}
 	decls = append(decls, e.edgeTemps...)
 	for _, declaration := range declarationLines(decls) {
 		for _, line := range wrapStatement("    " + declaration) {
@@ -6536,6 +6574,11 @@ func (e *ssaEmitter) expressionBody(value ssa.Value, depth int) string {
 				leftText = e.integerOperandText(left, leftText)
 				rightText = e.integerOperandText(right, rightText)
 			} else if binop.Op == ssa.OpSub && leftRenderedPtr && rightRenderedPtr {
+				if addr, ok := differenceBase(right); ok && e.differenceBases[addr] {
+					// The recovered cursor can come from another object.
+					// Compare the byte addresses as machine words.
+					return "(" + e.integerOperandText(left, leftText) + " - " + e.integerOperandText(right, rightText) + ")"
+				}
 				// The renderer already uses GNU C byte arithmetic for void *.
 				// Other pointee types must agree and have byte stride.
 				a, b := e.exprCType(left), e.exprCType(right)
@@ -7327,12 +7370,6 @@ func (e *ssaEmitter) call(call *ssa.Call) string {
 			return fmt.Sprintf("((void)(%s), 0)", callText)
 		}
 		return callText
-
-		f, _ := callee.(*ssa.Function)
-		_, _, variadic, _, callName := e.directCallSignature(f)
-		if variadic && isVariadic(debugName(callName)) && (!e.selected[f.GetName()] || e.knownExtern(f.GetName())) && len(args) > 0 {
-			args[0] = fmt.Sprintf("(char *)(%s)", args[0])
-		}
 	}
 	return e.emitExternalCall(rawName, args, argTypes, argVals, call.GetId())
 }
@@ -7364,49 +7401,23 @@ func (e *ssaEmitter) emitExternalCall(rawName string, args []string, argTypes []
 		}
 	}
 	variadic := isVariadic(base) || isVariadic(name) || (description != nil && (description.Variadic || funcdefIsVariadic(rawName, base)))
+	var call *ssa.Call
+	if v, ok := e.fn.GetValueById(callID); ok {
+		call, _ = ssa.ToCall(v)
+	}
+	var calleeFn *ssa.Function
+	if call != nil {
+		if v, ok := e.getValue(call.Method); ok {
+			calleeFn, _ = v.(*ssa.Function)
+		}
+	}
+	if call == nil {
+		call = &ssa.Call{}
+	}
 	if description != nil {
-		args = fitArguments(args, description.Params, variadic)
-		for index := range args {
-			if index < len(description.Params) {
-				var from *CType
-				if index < len(argTypes) {
-					from = argTypes[index]
-				}
-				var val ssa.Value
-				if index < len(argVals) {
-					val = argVals[index]
-				}
-				args[index] = e.externArgumentValue(name, description.Params[index].Type, from, args[index], val)
-			}
-		}
+		args = e.callArguments(call, calleeFn, name, description.Params, variadic, args, argTypes)
 	} else if params, ok := e.callParams[rawName]; ok && !headerExterns[name] && !headerExterns[base] {
-		var call *ssa.Call
-		if v, ok := e.fn.GetValueById(callID); ok {
-			call, _ = ssa.ToCall(v)
-		}
-		var f *ssa.Function
-		if call != nil {
-			if v, ok := e.getValue(call.Method); ok {
-				f, _ = v.(*ssa.Function)
-			}
-		}
-		args = fitArguments(args, params, variadic)
-		for index := range args {
-			if index < len(params) {
-				var from *CType
-				if index < len(argTypes) {
-					from = argTypes[index]
-				}
-				if call != nil && f != nil && e.inferredSizeArgument(call, f, index, params[index], from) {
-					continue
-				}
-				var val ssa.Value
-				if index < len(argVals) {
-					val = argVals[index]
-				}
-				args[index] = e.externArgumentValue(name, params[index].Type, from, args[index], val)
-			}
-		}
+		args = e.callArguments(call, calleeFn, name, params, variadic, args, argTypes)
 	} else if variadic && len(args) > 0 {
 		args[0] = fmt.Sprintf("(char *)(uintptr_t)(%s)", args[0])
 	}
@@ -7483,7 +7494,7 @@ func funcdefIsVariadic(rawName, base string) bool {
 // import entry rather than by a function value. The prototype comes from the
 // model, the platform fallback table or the other call sites; without it a
 // pointer-sized value would be passed to a parameter of another type.
-func (e *ssaEmitter) externArguments(name string, args []string, argTypes []*CType) []string {
+func (e *ssaEmitter) externArguments(call *ssa.Call, name string, args []string, argTypes []*CType) []string {
 	base := debugName(name)
 	var params []*Local
 	variadic := false
@@ -7500,6 +7511,10 @@ func (e *ssaEmitter) externArguments(name string, args []string, argTypes []*CTy
 	if len(params) == 0 || isVariadic(base) {
 		return args
 	}
+	return e.callArguments(call, nil, name, params, variadic, args, argTypes)
+}
+
+func (e *ssaEmitter) callArguments(call *ssa.Call, f *ssa.Function, name string, params []*Local, variadic bool, args []string, argTypes []*CType) []string {
 	args = fitArguments(args, params, variadic)
 	for index := range args {
 		if index >= len(params) {
@@ -7508,8 +7523,24 @@ func (e *ssaEmitter) externArguments(name string, args []string, argTypes []*CTy
 		var from *CType
 		if index < len(argTypes) {
 			from = argTypes[index]
+		} else if pointerCType(params[index].Type) && e.p.fallbackExterns()[debugName(name)] != nil {
+			// A partial entry may lose a register input before the call. Keep
+			// that pointer unresolved instead of fabricating a null argument.
+			input := Local{Name: fmt.Sprintf("reify_missing_arg_%d_%d", call.GetId(), index), Type: params[index].Type}
+			e.missingArgs = append(e.missingArgs, input)
+			args[index] = input.Name
+			continue
 		}
-		args[index] = e.externArgument(name, params[index].Type, from, args[index])
+		if f != nil && e.inferredSizeArgument(call, f, index, params[index], from) {
+			continue
+		}
+		var value ssa.Value
+		if call != nil && index < len(call.Args) {
+			if v, ok := call.GetValueById(call.Args[index]); ok {
+				value = v
+			}
+		}
+		args[index] = e.externArgumentValue(name, params[index].Type, from, args[index], value)
 	}
 	return args
 }
@@ -7540,7 +7571,12 @@ func (e *ssaEmitter) indirectCall(call *ssa.Call, callee ssa.Value, args []strin
 	if hasAddress {
 		if name := e.importNameAt(address); name != "" {
 			e.noteLine("import " + name)
-			return fmt.Sprintf("%s(%s)", e.emittedName(name), strings.Join(e.externArguments(name, args, argTypes), ", "))
+			rendered := e.emittedName(name)
+			text := fmt.Sprintf("%s(%s)", rendered, strings.Join(e.externArguments(call, name, args, argTypes), ", "))
+			if isVoidExtern(debugName(rendered)) && !e.bareCalls[call.GetId()] {
+				return fmt.Sprintf("((void)(%s), 0)", text)
+			}
+			return text
 		}
 		if fn := e.funcValByAddr[address]; fn != nil && e.selected[fn.GetName()] && !e.knownExtern(fn.GetName()) {
 			ret, params, _ := e.signature(fn)
@@ -9162,6 +9198,24 @@ func (e *ssaEmitter) stringPhi(value ssa.Value) bool {
 	return true
 }
 
+func differenceBase(v ssa.Value) (uint64, bool) {
+	// A loop-invariant register may reach the subtraction through a
+	// trivial merge. Do not infer a common base for a choice of objects.
+	if phi, ok := v.(*ssa.Phi); ok && len(phi.Edge) > 0 {
+		for _, id := range phi.Edge[1:] {
+			if id != phi.Edge[0] {
+				return 0, false
+			}
+		}
+		v, _ = phi.GetValueById(phi.Edge[0])
+	}
+	if cast, ok := v.(*ssa.TypeCast); ok && isPointerSSA(cast.GetType()) {
+		v, _ = cast.GetValueById(cast.Value)
+	}
+	c, _ := v.(*ssa.ConstInst)
+	return constAddress(c)
+}
+
 func (e *ssaEmitter) integerExpression(value uint64, constant *ssa.ConstInst) string {
 	// A folded float constant whose raw payload remained an integer bit pattern
 	// must render as its IEEE-754 floating-point value, never as raw integer bits.
@@ -9172,6 +9226,12 @@ func (e *ssaEmitter) integerExpression(value uint64, constant *ssa.ConstInst) st
 		case "f64":
 			return formatFloat64(math.Float64frombits(value))
 		}
+	}
+	if e.differenceBases[value] {
+		if blob, offset, ok := e.data.ensure(value); ok {
+			return "(void *)" + e.data.pointerExpr(blob, offset)
+		}
+		return fmt.Sprintf("(void *)(0x%xULL)", value)
 	}
 	// A constant that points at a printable, NUL-terminated string is a string
 	// reference in the source, not an opaque data offset. Render the literal so

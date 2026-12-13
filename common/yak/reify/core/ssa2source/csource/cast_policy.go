@@ -729,6 +729,9 @@ func (e *ssaEmitter) constCType(constant *ssa.ConstInst) *CType {
 // numericConstCType answers the C type of a numeric literal that may render as
 // an address rather than as a number.
 func (e *ssaEmitter) numericConstCType(value uint64) *CType {
+	if e.differenceBases[value] {
+		return e.p.pointerType()
+	}
 	if _, ok := e.literalAt(value); ok {
 		return e.bytePointerType()
 	}

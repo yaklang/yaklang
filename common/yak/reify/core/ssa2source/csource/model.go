@@ -1238,6 +1238,15 @@ func (m *Model) loadFallback(ir *core.LowIR, p *platform) {
 		m.Externs[name] = &Function{Name: name, Extern: true, Params: params}
 	}
 	m.Externs["reallocarray"].Return = p.pointerType()
+	for _, name := range []string{"strdup", "strndup", "strchr", "strrchr", "strcasestr"} {
+		m.Externs[name].Return = &CType{Kind: TypePointer, Elem: &CType{Kind: TypeChar}, Size: p.pointerSize}
+	}
+	for _, name := range []string{"strcmp", "strncmp", "strcasecmp", "memcmp", "fflush", "setvbuf"} {
+		m.Externs[name].Return = signedType(4)
+	}
+	for _, name := range []string{"strlcpy", "fread", "fwrite"} {
+		m.Externs[name].Return = unsignedType(p.pointerSize)
+	}
 }
 
 // fallbackExterns describes the C library calls the examples use when the input
@@ -1255,6 +1264,9 @@ func (p *platform) fallbackExterns() map[string][]*Local {
 func (p *platform) newFallbackExterns() map[string][]*Local {
 	charPointer := func() *CType { return &CType{Kind: TypePointer, Elem: &CType{Kind: TypeChar}, Size: p.pointerSize} }
 	voidPointer := func() *CType { return p.pointerType() }
+	stream := func() *CType {
+		return &CType{Kind: TypePointer, Elem: &CType{Kind: TypeStruct, Name: "FILE"}, Alias: "FILE *", Size: p.pointerSize}
+	}
 	size := func() *CType { return unsignedType(p.pointerSize) }
 	i32 := func() *CType { return signedType(4) }
 	u32 := func() *CType { return unsignedType(4) }
@@ -1331,9 +1343,9 @@ func (p *platform) newFallbackExterns() map[string][]*Local {
 		"fopen":       {{Name: "path", Type: charPointer()}, {Name: "mode", Type: charPointer()}},
 		"_wfopen":     {{Name: "path", Type: voidPointer()}, {Name: "mode", Type: voidPointer()}},
 		"fclose":      {{Name: "stream", Type: voidPointer()}},
-		"fread":       {{Name: "ptr", Type: voidPointer()}, {Name: "size", Type: size()}, {Name: "nmemb", Type: size()}, {Name: "stream", Type: voidPointer()}},
-		"fwrite":      {{Name: "ptr", Type: voidPointer()}, {Name: "size", Type: size()}, {Name: "nmemb", Type: size()}, {Name: "stream", Type: voidPointer()}},
-		"fflush":      {{Name: "stream", Type: voidPointer()}},
+		"fread":       {{Name: "buf", Type: voidPointer()}, {Name: "size", Type: size()}, {Name: "count", Type: size()}, {Name: "stream", Type: stream()}},
+		"fwrite":      {{Name: "buf", Type: voidPointer()}, {Name: "size", Type: size()}, {Name: "count", Type: size()}, {Name: "stream", Type: stream()}},
+		"fflush":      {{Name: "stream", Type: stream()}},
 		"fseek":       {{Name: "stream", Type: voidPointer()}, {Name: "off", Type: longType()}, {Name: "whence", Type: i32()}},
 		"ftell":       {{Name: "stream", Type: voidPointer()}},
 		"rewind":      {{Name: "stream", Type: voidPointer()}},
@@ -1344,7 +1356,7 @@ func (p *platform) newFallbackExterns() map[string][]*Local {
 		"rename":      {{Name: "oldpath", Type: charPointer()}, {Name: "newpath", Type: charPointer()}},
 		"tmpfile":     {},
 		"setbuf":      {{Name: "stream", Type: voidPointer()}, {Name: "buf", Type: charPointer()}},
-		"setvbuf":     {{Name: "stream", Type: voidPointer()}, {Name: "buf", Type: charPointer()}, {Name: "mode", Type: i32()}, {Name: "size", Type: size()}},
+		"setvbuf":     {{Name: "stream", Type: stream()}, {Name: "buf", Type: charPointer()}, {Name: "mode", Type: signedType(4)}, {Name: "size", Type: size()}},
 		"perror":      {{Name: "s", Type: charPointer()}},
 		"fileno":      {{Name: "stream", Type: voidPointer()}},
 		"_fileno":     {{Name: "stream", Type: voidPointer()}},
@@ -1393,7 +1405,7 @@ func (p *platform) newFallbackExterns() map[string][]*Local {
 		"memmove":   {{Name: "dst", Type: voidPointer()}, {Name: "src", Type: voidPointer()}, {Name: "count", Type: size()}},
 		"memcmp":    {{Name: "left", Type: voidPointer()}, {Name: "right", Type: voidPointer()}, {Name: "count", Type: size()}},
 		"memchr":    {{Name: "ptr", Type: voidPointer()}, {Name: "ch", Type: i32()}, {Name: "count", Type: size()}},
-		"memset":    {{Name: "dst", Type: voidPointer()}, {Name: "value", Type: u32()}, {Name: "count", Type: size()}},
+		"memset":    {{Name: "dst", Type: voidPointer()}, {Name: "value", Type: signedType(4)}, {Name: "count", Type: size()}},
 		"wcslen":    {{Name: "s", Type: voidPointer()}},
 		"wcscmp":    {{Name: "left", Type: voidPointer()}, {Name: "right", Type: voidPointer()}},
 		"wcsncmp":   {{Name: "left", Type: voidPointer()}, {Name: "right", Type: voidPointer()}, {Name: "count", Type: size()}},
@@ -1491,6 +1503,7 @@ func (p *platform) newFallbackExterns() map[string][]*Local {
 		"memccpy":                     {{Name: "dst", Type: voidPointer()}, {Name: "src", Type: voidPointer()}, {Name: "ch", Type: i32()}, {Name: "count", Type: size()}},
 		"_memccpy":                    {{Name: "dst", Type: voidPointer()}, {Name: "src", Type: voidPointer()}, {Name: "ch", Type: i32()}, {Name: "count", Type: size()}},
 		"strcasecmp":                  {{Name: "left", Type: charPointer()}, {Name: "right", Type: charPointer()}},
+		"strcasestr":                  {{Name: "haystack", Type: charPointer()}, {Name: "needle", Type: charPointer()}},
 		"strncasecmp":                 {{Name: "left", Type: charPointer()}, {Name: "right", Type: charPointer()}, {Name: "count", Type: size()}},
 	}
 }
