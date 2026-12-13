@@ -1,8 +1,11 @@
 package reify
 
 import (
+	"bytes"
 	"context"
+	"fmt"
 	"io"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -41,5 +44,47 @@ func TestStreamPrefetchStopsOnWriteError(t *testing.T) {
 	require.Greater(t, len(parser.seen), len(bounds))
 	for len(parser.seen) > 0 {
 		require.ErrorIs(t, (<-parser.seen).Err(), context.Canceled)
+	}
+}
+
+type batchCountParser struct {
+	core.Parser
+	mu     sync.Mutex
+	counts map[uint64]int
+}
+
+func (p *batchCountParser) Parse(ctx context.Context, req core.ParseRequest) (*core.ParseResult, error) {
+	p.mu.Lock()
+	p.counts[req.Address]++
+	p.mu.Unlock()
+	return p.Parser.Parse(ctx, req)
+}
+
+func TestStreamPreparesEachBatchOncePerPass(t *testing.T) {
+	// More boundaries than prefetch slots, with one instruction per batch.
+	var bounds []core.FunctionBoundary
+	for i := 6; i <= 32; i++ {
+		bounds = append(bounds, core.FunctionBoundary{Address: 0x1000 + uint64(i), Size: 1, Name: fmt.Sprintf("f%d", i)})
+	}
+	var want string
+	for _, workers := range []int{1, 2, 4} {
+		artifact := prefixedCallArtifact(t)
+		p := &batchCountParser{Parser: artifact.Parser, counts: make(map[uint64]int)}
+		artifact.Parser = p
+		var out bytes.Buffer
+		var result StreamResult
+		err := streamSSAOrSource(context.Background(), &out, func() error { return nil }, artifact, bounds, nil,
+			config([]Option{WithMode(ModeSource), WithBatchSize(1)}), workers, &result)
+		require.NoError(t, err)
+		require.Len(t, p.counts, len(bounds))
+		for _, bound := range bounds {
+			require.Equal(t, 2, p.counts[bound.Address])
+		}
+		require.NotEmpty(t, out.String())
+		if workers == 1 {
+			want = out.String()
+		} else {
+			require.Equal(t, want, out.String())
+		}
 	}
 }
