@@ -200,27 +200,35 @@ func ReachingConstant(value Value) (*ConstInst, bool) {
 	if !ok || c == nil || c.ConstType != ConstTypeNormal || c.IsExtern() || valueCapturedByClosure(value) {
 		return nil, false
 	}
-	if !c.IsMember() {
-		return c, true
-	}
-	// Fresh literal containers can supply a constant before the container
-	// reaches an operation that could write to it or retain an alias.
-	owners := c.GetObjectKeyPairs()
-	if len(owners) != 1 {
-		return nil, false
-	}
-	object, key := owners[0].Object, owners[0].Key
-	if object.GetOpcode() != SSAOpcodeMake || object.IsExtern() || object.IsMember() ||
-		object.GetBlock() != c.GetBlock() || object.HasUsers() || valueCapturedByClosure(object) {
-		return nil, false
-	}
-	for _, pair := range object.GetMemberPairs() {
-		if _, known := ToConstInst(pair.Key); !known {
+	// A literal nested in a fresh container is still known only if every
+	// owner along the path is unambiguous and has not escaped. Bound the walk
+	// for recursive containers and adversarially deep expressions.
+	var child Value = c
+	for depth := 0; child.IsMember(); depth++ {
+		if depth >= 16 {
 			return nil, false
 		}
+		owners := child.GetObjectKeyPairs()
+		if len(owners) != 1 {
+			return nil, false
+		}
+		object, key := owners[0].Object, owners[0].Key
+		if object.GetOpcode() != SSAOpcodeMake || object.IsExtern() ||
+			object.GetBlock() != c.GetBlock() || object.HasUsers() || valueCapturedByClosure(object) {
+			return nil, false
+		}
+		for _, pair := range object.GetMemberPairs() {
+			if _, known := ToConstInst(pair.Key); !known {
+				return nil, false
+			}
+		}
+		current, ok := GetLatestMemberByKey(object, key)
+		if !ok || current != child {
+			return nil, false
+		}
+		child = object
 	}
-	current, ok := GetLatestMemberByKey(object, key)
-	return c, ok && current == c
+	return c, true
 }
 
 // foldableShift reports whether a shift count can be folded. Go requires a
