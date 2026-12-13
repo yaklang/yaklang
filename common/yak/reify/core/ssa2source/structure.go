@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/yaklang/yaklang/common/yak/reify/core/ssa2source/internal/dominance"
 	"github.com/yaklang/yaklang/common/yak/ssa"
 )
 
@@ -22,10 +23,8 @@ type structurer struct {
 	order             []int64
 	succs             map[int64][]int64
 	preds             map[int64][]int64
-	domIndex          map[int64]int
-	domEntry          []int
-	domExit           []int
-	ipdom             map[int64]int64
+	dom               *dominance.Tree
+	post              *dominance.Tree
 	loops             map[int64]*loopInfo
 	loopHeaders       map[int64]bool
 	loopExit          int64
@@ -56,7 +55,6 @@ func newStructurerWithCtx(function *ssa.Function, rc *renderCtx) *structurer {
 		order:              make([]int64, 0, len(function.Blocks)),
 		succs:              make(map[int64][]int64, len(function.Blocks)),
 		preds:              make(map[int64][]int64, len(function.Blocks)),
-		ipdom:              make(map[int64]int64, len(function.Blocks)),
 		loops:              make(map[int64]*loopInfo),
 		loopHeaders:        make(map[int64]bool),
 		printedMergePhi:    make(map[int64]bool),
@@ -127,152 +125,9 @@ func blockSuccessors(block *ssa.BasicBlock) []int64 {
 	}
 }
 
-// computeIterativeDominators runs Cooper-Harvey-Kennedy on nodes[0..n-1] in
-// reverse postorder (where node 0 is the root), reading predecessors via preds(rpoIdx).
-func computeIterativeDominators(n int, preds func(rpoIdx int) []int) []int {
-	idom := make([]int, n)
-	for i := range idom {
-		idom[i] = -1
-	}
-	if n == 0 {
-		return idom
-	}
-	idom[0] = 0
-	intersect := func(b1, b2 int) int {
-		f1, f2 := b1, b2
-		steps := 0
-		maxSteps := n*2 + 8
-		for f1 != f2 {
-			for f1 > f2 {
-				next := idom[f1]
-				if next < 0 || next >= f1 {
-					return 0
-				}
-				f1 = next
-				steps++
-				if steps > maxSteps {
-					return 0
-				}
-			}
-			for f2 > f1 {
-				next := idom[f2]
-				if next < 0 || next >= f2 {
-					return 0
-				}
-				f2 = next
-				steps++
-				if steps > maxSteps {
-					return 0
-				}
-			}
-		}
-		return f1
-	}
-	maxIters := n*2 + 16
-	for iter, changed := 0, true; changed && iter < maxIters; iter++ {
-		changed = false
-		for i := 1; i < n; i++ {
-			newIdom := -1
-			for _, p := range preds(i) {
-				if p < 0 || idom[p] < 0 {
-					continue
-				}
-				if newIdom < 0 {
-					newIdom = p
-				} else {
-					newIdom = intersect(p, newIdom)
-				}
-			}
-			if newIdom >= 0 && idom[i] != newIdom {
-				idom[i] = newIdom
-				changed = true
-			}
-		}
-	}
-	return idom
-}
-
-func reversePostorderIDs(entry int64, blocks map[int64]*ssa.BasicBlock, adj func(int64) []int64) []int64 {
-	type frame struct {
-		id  int64
-		pos int
-	}
-	visited := make(map[int64]bool, len(blocks))
-	post := make([]int64, 0, len(blocks))
-	visited[entry] = true
-	stack := []frame{{id: entry}}
-	for len(stack) > 0 {
-		top := &stack[len(stack)-1]
-		nbrs := adj(top.id)
-		if top.pos < len(nbrs) {
-			next := nbrs[top.pos]
-			top.pos++
-			if !visited[next] {
-				if _, ok := blocks[next]; ok {
-					visited[next] = true
-					stack = append(stack, frame{id: next})
-				}
-			}
-			continue
-		}
-		post = append(post, top.id)
-		stack = stack[:len(stack)-1]
-	}
-	for i, j := 0, len(post)-1; i < j; i, j = i+1, j-1 {
-		post[i], post[j] = post[j], post[i]
-	}
-	return post
-}
-
 func (s *structurer) computeDominators() {
-	if len(s.order) == 0 {
-		return
-	}
-	rpo := reversePostorderIDs(s.order[0], s.blocks, func(id int64) []int64 { return s.succs[id] })
-	n := len(rpo)
-	s.domIndex = make(map[int64]int, n)
-	for i, id := range rpo {
-		s.domIndex[id] = i
-	}
-	idom := computeIterativeDominators(n, func(i int) []int {
-		ps := s.preds[rpo[i]]
-		out := make([]int, 0, len(ps))
-		for _, p := range ps {
-			if idx, ok := s.domIndex[p]; ok {
-				out = append(out, idx)
-			}
-		}
-		return out
-	})
-	children := make([][]int, n)
-	for i := 1; i < n; i++ {
-		if p := idom[i]; p >= 0 && p != i {
-			children[p] = append(children[p], i)
-		}
-	}
-	s.domEntry = make([]int, n)
-	s.domExit = make([]int, n)
-	type eulerFrame struct {
-		node int
-		pos  int
-	}
-	clock := 0
-	stack := []eulerFrame{{node: 0}}
-	clock++
-	s.domEntry[0] = clock
-	for len(stack) > 0 {
-		top := &stack[len(stack)-1]
-		if top.pos < len(children[top.node]) {
-			child := children[top.node][top.pos]
-			top.pos++
-			clock++
-			s.domEntry[child] = clock
-			stack = append(stack, eulerFrame{node: child})
-			continue
-		}
-		clock++
-		s.domExit[top.node] = clock
-		stack = stack[:len(stack)-1]
+	if len(s.order) > 0 {
+		s.dom = dominance.Build(s.order[0], s.order, func(id int64) []int64 { return s.preds[id] })
 	}
 }
 
@@ -280,68 +135,26 @@ func (s *structurer) computePostDominators() {
 	if len(s.order) == 0 {
 		return
 	}
-	const virtualExit = int64(0)
-	revBlocks := make(map[int64]*ssa.BasicBlock, len(s.blocks)+1)
-	for k, v := range s.blocks {
-		revBlocks[k] = v
-	}
-	revBlocks[virtualExit] = nil
-	var exitSuccs []int64
-	for _, id := range s.order {
-		hasMappedSucc := false
-		for _, succ := range s.succs[id] {
-			if _, ok := s.blocks[succ]; ok && succ != virtualExit {
-				hasMappedSucc = true
-				break
-			}
-		}
-		if !hasMappedSucc {
-			exitSuccs = append(exitSuccs, id)
-		}
-	}
-	rpo := reversePostorderIDs(virtualExit, revBlocks, func(id int64) []int64 {
+	const virtualExit int64 = 0
+	ids := make([]int64, 1, len(s.order)+1)
+	ids = append(ids, s.order...)
+	exits := []int64{virtualExit}
+	// In the reverse graph the virtual exit precedes all real exits.
+	s.post = dominance.Build(virtualExit, ids, func(id int64) []int64 {
 		if id == virtualExit {
-			return exitSuccs
+			return nil
 		}
-		return s.preds[id]
-	})
-	n := len(rpo)
-	rpoIdx := make(map[int64]int, n)
-	for i, id := range rpo {
-		rpoIdx[id] = i
-	}
-	ipdomIdx := computeIterativeDominators(n, func(i int) []int {
-		id := rpo[i]
-		succs := s.succs[id]
-		out := make([]int, 0, len(succs)+1)
-		hasMapped := false
-		for _, succ := range succs {
-			if idx, ok := rpoIdx[succ]; ok {
-				out = append(out, idx)
-				hasMapped = true
+		for _, to := range s.succs[id] {
+			if s.blocks[to] != nil {
+				return s.succs[id]
 			}
 		}
-		if !hasMapped && id != virtualExit {
-			out = append(out, 0)
-		}
-		return out
+		return exits
 	})
-	for i := 1; i < n; i++ {
-		if p := ipdomIdx[i]; p > 0 {
-			s.ipdom[rpo[i]] = rpo[p]
-		} else {
-			s.ipdom[rpo[i]] = 0
-		}
-	}
 }
 
 func (s *structurer) dominates(header, node int64) bool {
-	hi, okH := s.domIndex[header]
-	ni, okN := s.domIndex[node]
-	if !okH || !okN {
-		return false
-	}
-	return s.domEntry[hi] <= s.domEntry[ni] && s.domExit[ni] <= s.domExit[hi]
+	return s.dom.Dominates(header, node)
 }
 
 func (s *structurer) findLoops() {
@@ -650,7 +463,7 @@ func (s *structurer) valUsed(value ssa.Value) bool {
 func (s *structurer) emitIf(block *ssa.BasicBlock, instruction *ssa.If, indent string, stop map[int64]bool) {
 	condition := s.condExpr(instruction, instruction.Cond)
 	negCondition := s.negCond(instruction, instruction.Cond)
-	join := s.ipdom[block.GetId()]
+	join := s.post.Parent(block.GetId())
 	if join != 0 && join != block.GetId() && (stop[join] || s.emitted[join] || !s.reachesJoin(instruction.True, join, stop) || !s.reachesJoin(instruction.False, join, stop)) {
 		join = 0
 	}
@@ -769,7 +582,7 @@ func (s *structurer) emitIfChain(firstBlock *ssa.BasicBlock, firstIf *ssa.If, in
 			finalElsePredID = curBlockID
 			break
 		}
-		nextJoin := s.ipdom[nextID]
+		nextJoin := s.post.Parent(nextID)
 		if nextJoin != 0 && nextJoin != nextID && nextJoin != outerJoin && !branchStop[nextJoin] && !s.emitted[nextJoin] &&
 			s.reachesJoin(nextIf.True, nextJoin, branchStop) && s.reachesJoin(nextIf.False, nextJoin, branchStop) {
 			finalElseID = nextID

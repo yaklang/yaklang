@@ -204,3 +204,21 @@ block b1 @ 0x1000
 		t.Fatalf("PowerPC frame with LR spill removed only %d instructions, want >= 4", removed)
 	}
 }
+
+func TestRemoveStackFramePreservesSharedInstructions(t *testing.T) {
+	fn := stackAllocationFunction(t)
+	original := fn.Blocks[0].Instructions
+	// The read in the teardown group is also used by another block.
+	fn.Blocks = append(fn.Blocks, core.Block{ID: 2, Instructions: original[6:7:7]})
+	if removed := RemoveStackFrame(&fn, core.ArchFacts{Frame: amd64Frame}); removed != 4 {
+		t.Fatalf("removed %d instructions, want 4", removed)
+	}
+	if len(fn.Blocks[1].Instructions) != 1 || fn.Blocks[1].Instructions[0].Kind != core.OpReadRegister {
+		t.Fatal("lost shared register read")
+	}
+	for i, inst := range original {
+		if inst.Effects&core.EffectFrameRestore != 0 {
+			t.Fatalf("wrote frame-restore flag to shared instruction %d", i)
+		}
+	}
+}

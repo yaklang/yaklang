@@ -51,11 +51,15 @@ func RemoveStackFrame(function *core.Function, facts core.ArchFacts) int {
 	return len(removed)
 }
 
+// Groups are read-only views of contiguous instructions at one address.
+// The block is rewritten only after all groups have been inspected.
 type frameGroup struct {
-	address uint64
-	block   int
-	start   int
-	insts   []core.Instruction
+	block, start int
+	instructions []core.Instruction
+}
+
+func (g frameGroup) ref(i int) instructionRef {
+	return instructionRef{block: g.block, index: g.start + i}
 }
 
 // removeBlockFrames trims frame setup and teardown at every block boundary, so
@@ -165,7 +169,7 @@ func removeBlockFrames(function *core.Function, facts core.ArchFacts, removed ma
 // and the stack pointer calculation intact.
 func markSavedRegisterStores(group frameGroup, frame core.FrameModel, removed map[instructionRef]bool) {
 	saved := frame.SavedRegisters()
-	for i := range group.insts {
+	for i := range group.instructions {
 		if name := storedRegister(group, i); name != "" && slices.Contains(saved, name) {
 			removed[instructionRef{block: group.block, index: group.start + i}] = true
 		}
@@ -173,12 +177,12 @@ func markSavedRegisterStores(group frameGroup, frame core.FrameModel, removed ma
 }
 
 func storedRegister(group frameGroup, i int) string {
-	store := group.insts[i]
+	store := group.instructions[i]
 	if store.Kind != core.OpStore || store.Effects&(core.EffectVolatile|core.EffectAtomic) != 0 ||
 		len(store.Operands) != 2 || store.Operands[1].Kind != core.OperandValue {
 		return ""
 	}
-	for _, source := range group.insts[:i] {
+	for _, source := range group.instructions[:i] {
 		if source.Kind == core.OpReadRegister && len(source.Operands) != 0 && len(source.Results) == 1 &&
 			source.Results[0].ID == store.Operands[1].Value {
 			return source.Operands[0].Name
@@ -190,13 +194,13 @@ func storedRegister(group frameGroup, i int) string {
 // Use the same structural address comparison as the canary pass. A
 // restore of the same register from some other offset proves nothing.
 func spillAddress(group frameGroup, index int) string {
-	access := group.insts[index]
+	access := group.instructions[index]
 	if len(access.Operands) == 0 || access.Operands[0].Kind != core.OperandValue {
 		return ""
 	}
 	defs := make(map[core.ValueID]*core.Instruction)
-	for i := range group.insts[:index] {
-		item := &group.insts[i]
+	for i := range group.instructions[:index] {
+		item := &group.instructions[i]
 		for _, result := range item.Results {
 			defs[result.ID] = item
 		}
@@ -209,16 +213,16 @@ func reloadsSpill(groups []frameGroup, sp, name, slot string) bool {
 		if !frameHasLoad(group) || !frameReads(group, sp) || !frameWrites(group, name) {
 			continue
 		}
-		for i := range group.insts {
-			load := group.insts[i]
-			if load.Kind != core.OpLoad || load.Effects&(core.EffectVolatile|core.EffectAtomic) != 0 || i+1 >= len(group.insts) {
+		for i := range group.instructions {
+			load := group.instructions[i]
+			if load.Kind != core.OpLoad || load.Effects&(core.EffectVolatile|core.EffectAtomic) != 0 || i+1 >= len(group.instructions) {
 				continue
 			}
 			// Some targets explicitly extend a loaded register before writing it.
-			next := group.insts[i+1]
-			if (next.Kind == core.OpSignExtend || next.Kind == core.OpZeroExtend) && i+2 < len(group.insts) &&
+			next := group.instructions[i+1]
+			if (next.Kind == core.OpSignExtend || next.Kind == core.OpZeroExtend) && i+2 < len(group.instructions) &&
 				len(next.Operands) == 1 && len(load.Results) == 1 && next.Operands[0].Value == load.Results[0].ID {
-				load, next = next, group.insts[i+2]
+				load, next = next, group.instructions[i+2]
 			}
 			if frameRegisterDestination(load, next) == name && slot != "" && spillAddress(group, i) == slot {
 				return true
@@ -236,8 +240,8 @@ func savedRegisterSpill(group frameGroup, frame core.FrameModel, scratch string,
 		return false
 	}
 	saved := frame.SavedRegisters()
-	for i := range group.insts {
-		inst := group.insts[i]
+	for i := range group.instructions {
+		inst := group.instructions[i]
 		switch inst.Kind {
 		case core.OpReadRegister, core.OpCopy, core.OpConstant, core.OpAdd, core.OpSub:
 		case core.OpStore:
@@ -261,7 +265,7 @@ func frameLinkSpill(groups []frameGroup, frame core.FrameModel) (int, int) {
 	if frame.ReturnAddress == "" || n < 5 {
 		return -1, -1
 	}
-	last := groups[n-1].insts
+	last := groups[n-1].instructions
 	if len(last) != 1 || last[0].Kind != core.OpReturn || len(last[0].Operands) != 0 {
 		return -1, -1
 	}
@@ -279,7 +283,7 @@ func frameLinkSpill(groups []frameGroup, frame core.FrameModel) (int, int) {
 		return -1, -1
 	}
 	reload := groups[n-3]
-	insts := reload.insts
+	insts := reload.instructions
 	if len(insts) < 3 || !frameReads(reload, frame.StackPointer) {
 		return -1, -1
 	}
@@ -303,10 +307,10 @@ func frameLinkSpill(groups []frameGroup, frame core.FrameModel) (int, int) {
 }
 
 func frameMove(group frameGroup) (string, string) {
-	if len(group.insts) != 2 {
+	if len(group.instructions) != 2 {
 		return "", ""
 	}
-	read, write := group.insts[0], group.insts[1]
+	read, write := group.instructions[0], group.instructions[1]
 	if read.Kind != core.OpReadRegister || len(read.Operands) != 1 {
 		return "", ""
 	}
@@ -327,32 +331,20 @@ func blockFrameGroups(function *core.Function, blockIndex int) []frameGroup {
 		return nil
 	}
 	groupCount := 1
-	prevAddr := insts[0].Address
-	for index := 1; index < len(insts); index++ {
-		if insts[index].Address != prevAddr {
+	for i := 1; i < len(insts); i++ {
+		if insts[i].Address != insts[i-1].Address {
 			groupCount++
-			prevAddr = insts[index].Address
 		}
 	}
 	groups := make([]frameGroup, 0, groupCount)
 	start := 0
-	for index := 1; index < len(insts); index++ {
-		if insts[index].Address != insts[start].Address {
-			groups = append(groups, frameGroup{
-				address: insts[start].Address,
-				block:   blockIndex,
-				start:   start,
-				insts:   insts[start:index:index],
-			})
-			start = index
+	for end := 1; end <= len(insts); end++ {
+		if end < len(insts) && insts[end].Address == insts[start].Address {
+			continue
 		}
+		groups = append(groups, frameGroup{block: blockIndex, start: start, instructions: insts[start:end:end]})
+		start = end
 	}
-	groups = append(groups, frameGroup{
-		address: insts[start].Address,
-		block:   blockIndex,
-		start:   start,
-		insts:   insts[start:len(insts):len(insts)],
-	})
 	return groups
 }
 
@@ -467,9 +459,9 @@ func isLinkRegisterSpill(groups []frameGroup, index int, frame core.FrameModel) 
 
 func frameReadRegisters(group frameGroup) []string {
 	var regs []string
-	for i := range group.insts {
-		if group.insts[i].Kind == core.OpReadRegister && len(group.insts[i].Operands) > 0 {
-			regs = append(regs, group.insts[i].Operands[0].Name)
+	for i := range group.instructions {
+		if group.instructions[i].Kind == core.OpReadRegister && len(group.instructions[i].Operands) > 0 {
+			regs = append(regs, group.instructions[i].Operands[0].Name)
 		}
 	}
 	return regs
@@ -477,9 +469,9 @@ func frameReadRegisters(group frameGroup) []string {
 
 func frameWrittenRegisters(group frameGroup) []string {
 	var regs []string
-	for i := range group.insts {
-		if group.insts[i].Kind == core.OpWriteRegister && len(group.insts[i].Operands) > 0 {
-			regs = append(regs, group.insts[i].Operands[0].Name)
+	for i := range group.instructions {
+		if group.instructions[i].Kind == core.OpWriteRegister && len(group.instructions[i].Operands) > 0 {
+			regs = append(regs, group.instructions[i].Operands[0].Name)
 		}
 	}
 	return regs
@@ -497,10 +489,10 @@ func frameHasFramePointer(group frameGroup, frame core.FrameModel) bool {
 }
 
 func frameNoise(group frameGroup) bool {
-	if len(group.insts) != 1 {
+	if len(group.instructions) != 1 {
 		return false
 	}
-	instruction := group.insts[0]
+	instruction := group.instructions[0]
 	if instruction.Kind == core.OpNop {
 		return true
 	}
@@ -509,8 +501,8 @@ func frameNoise(group frameGroup) bool {
 }
 
 func frameTerminator(group frameGroup) bool {
-	for i := range group.insts {
-		if group.insts[i].Kind == core.OpReturn || group.insts[i].Kind == core.OpTrap {
+	for i := range group.instructions {
+		if group.instructions[i].Kind == core.OpReturn || group.instructions[i].Kind == core.OpTrap {
 			return true
 		}
 	}
@@ -543,8 +535,8 @@ func frameTeardown(group frameGroup, frame core.FrameModel) bool {
 }
 
 func frameWrites(group frameGroup, name string) bool {
-	for i := range group.insts {
-		instruction := &group.insts[i]
+	for i := range group.instructions {
+		instruction := &group.instructions[i]
 		if instruction.Kind != core.OpWriteRegister || len(instruction.Operands) == 0 {
 			continue
 		}
@@ -556,8 +548,8 @@ func frameWrites(group frameGroup, name string) bool {
 }
 
 func frameReads(group frameGroup, name string) bool {
-	for i := range group.insts {
-		instruction := &group.insts[i]
+	for i := range group.instructions {
+		instruction := &group.instructions[i]
 		if instruction.Kind != core.OpReadRegister || len(instruction.Operands) == 0 {
 			continue
 		}
@@ -594,8 +586,8 @@ func frameWritesCalleeSaved(group frameGroup, frame core.FrameModel) bool {
 // compute the new stack pointer with a flag-setting subtract.
 func frameWritesOnlyStack(group frameGroup, frame core.FrameModel) bool {
 	wroteStack := false
-	for i := range group.insts {
-		instruction := &group.insts[i]
+	for i := range group.instructions {
+		instruction := &group.instructions[i]
 		if instruction.Kind != core.OpWriteRegister || len(instruction.Operands) == 0 {
 			continue
 		}
@@ -612,8 +604,8 @@ func frameWritesOnlyStack(group frameGroup, frame core.FrameModel) bool {
 }
 
 func frameHasKind(group frameGroup, kind core.Opcode) bool {
-	for i := range group.insts {
-		if group.insts[i].Kind == kind {
+	for i := range group.instructions {
+		if group.instructions[i].Kind == kind {
 			return true
 		}
 	}
@@ -629,20 +621,12 @@ func markFrameGroup(removed map[instructionRef]bool, group frameGroup) {
 	// and the return recorded for it carries the same address. Removing the
 	// whole group would delete the terminator and leave the block without a
 	// return, so the terminator always survives.
-	for i := range group.insts {
-		if group.insts[i].Kind == core.OpReturn || group.insts[i].Kind == core.OpTrap {
+	for i := range group.instructions {
+		if group.instructions[i].Kind == core.OpReturn || group.instructions[i].Kind == core.OpTrap {
 			continue
 		}
 		removed[instructionRef{block: group.block, index: group.start + i}] = true
 	}
-}
-
-func countFrameInstructions(function *core.Function) int {
-	total := 0
-	for blockIndex := range function.Blocks {
-		total += len(function.Blocks[blockIndex].Instructions)
-	}
-	return total
 }
 
 // RemoveFrame is the registry entry point for stack-frame removal.

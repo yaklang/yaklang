@@ -1,6 +1,7 @@
 package csource
 
 import (
+	"github.com/yaklang/yaklang/common/yak/reify/core/ssa2source/internal/dominance"
 	"github.com/yaklang/yaklang/common/yak/reify/core/ssamachine"
 	"github.com/yaklang/yaklang/common/yak/ssa"
 )
@@ -28,7 +29,14 @@ func (e *ssaEmitter) planInlining() {
 	e.inlineIDs = make(map[int64]bool)
 	e.deadPhis = make(map[int64]bool)
 	e.named = make(map[int64]bool)
-	e.dominators = e.blockDominators()
+	if e.fn.EnterBlock != 0 && e.blocks[e.fn.EnterBlock] != nil {
+		e.dominators = dominance.Build(e.fn.EnterBlock, e.fn.Blocks, func(id int64) []int64 {
+			if b := e.blocks[id]; b != nil {
+				return b.Preds
+			}
+			return nil
+		})
+	}
 	e.live = e.markLiveValues()
 	for _, bid := range e.fn.Blocks {
 		b := e.blocks[bid]
@@ -314,7 +322,7 @@ func (e *ssaEmitter) readerChainBranches(value ssa.Value, depth int) bool {
 }
 
 func (e *ssaEmitter) blockDominates(from, to int64) bool {
-	return from == to || e.dominators[to][from]
+	return from == to || e.dominators.Dominates(from, to)
 }
 
 // A phi changes at an edge; expanding an expression in another block can
