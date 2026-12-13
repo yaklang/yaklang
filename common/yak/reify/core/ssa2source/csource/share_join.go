@@ -118,3 +118,67 @@ func (e *ssaEmitter) shareJoin(firstRange int) {
 		e.stripUnusedLabels(firstRange)
 	}
 }
+
+// If one arm only assigns the same scalar as the end of the other,
+// keep a single copy after the branch. Keep every intervening effect.
+func (e *ssaEmitter) shareTrailingCopy(firstRange int) {
+	body := e.body.String()
+	if e.model == nil || e.model.HasDWARF || !strings.Contains(body, "} else {\n") {
+		return
+	}
+	lines := strings.SplitAfter(body, "\n")
+	offsets := make([]int, len(lines)+1)
+	for i, line := range lines {
+		offsets[i+1] = offsets[i] + len(line)
+	}
+	var edits []textEdit
+	for i := 0; i+5 < len(lines); i++ {
+		head := strings.TrimLeft(lines[i], " ")
+		if !strings.HasPrefix(head, "if (") || !strings.HasSuffix(head, ") {\n") {
+			continue
+		}
+		condition := strings.TrimSuffix(strings.TrimPrefix(head, "if ("), ") {\n")
+		lhs, test, ok := strings.Cut(condition, " == ")
+		if _, value := parseValueName(lhs); !ok || !value || (test != "0" && !frameAddressRHS.MatchString(test)) {
+			continue
+		}
+		pad := lines[i][:len(lines[i])-len(head)]
+		if lines[i+2] != pad+"} else {\n" {
+			continue
+		}
+		target, rhs, ok := strings.Cut(strings.TrimSuffix(strings.TrimSpace(lines[i+1]), ";"), " = ")
+		if _, v := parseValueName(target); !v || !ok || !copyScalar(e.declNameTypes[target]) || !maskedSlotRHS.MatchString(rhs) {
+			continue
+		}
+		j := i + 3
+		for j < len(lines) && strings.HasPrefix(lines[j], pad+"    ") {
+			// The emitter uses a compound literal for a pointer spill.
+			// Only a complete memcpy statement may contain braces.
+			text := strings.TrimSpace(lines[j])
+			spill := strings.HasPrefix(text, "memcpy(") && strings.HasSuffix(text, ");") && strings.Count(text, ";") == 1
+			if strings.Contains(text, ":") || (!spill && strings.ContainsAny(text, "{}")) {
+				break
+			}
+			j++
+		}
+		if j >= len(lines) || j <= i+4 || lines[j] != pad+"}\n" || lines[j-1] != lines[i+1] {
+			continue
+		}
+		for k := firstRange; k < len(e.sourceRanges); k++ {
+			r := &e.sourceRanges[k]
+			if r.start >= offsets[i+1] && r.end <= offsets[i+2] && r.start < r.end {
+				d := offsets[j-1] - offsets[i+1]
+				r.start += d
+				r.end += d
+			}
+		}
+		op := offsets[i] + len(pad) + len("if (") + len(lhs) + 1
+		edits = append(edits,
+			textEdit{op, op + 2, "!="},
+			textEdit{offsets[i+1], offsets[i+3], ""},
+			textEdit{offsets[j-1], offsets[j-1] + 4, pad + "}\n"},
+			textEdit{offsets[j], offsets[j+1], ""})
+		i = j
+	}
+	e.editBody(firstRange, edits)
+}

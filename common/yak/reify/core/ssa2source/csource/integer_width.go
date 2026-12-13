@@ -228,6 +228,17 @@ func (e *ssaEmitter) zeroExtendedText(value ssa.Value, text string) (string, boo
 		inner = e.integerOperandText(base, inner)
 	}
 	mask := uint64(1)<<t.Bits - 1
+	// A coalesced phi can hide an existing zero extension. Accept only
+	// an inline scalar expression with the very same unsigned mask.
+	if anchor := e.resolveAlias(base.GetId()); anchor != base.GetId() &&
+		e.aliasIDs[anchor] == 0 && !e.named[anchor] && maskedSlotRHS.MatchString(inner) &&
+		strings.HasSuffix(inner, fmt.Sprintf(" & 0x%xULL)", mask)) {
+		source, _ := e.fn.GetValueById(anchor)
+		if source != nil && !e.readsComputedName(source) && maskFits(source, t) &&
+			sameCType(e.exprCType(source), unsignedType(8)) {
+			return inner, true
+		}
+	}
 	if n, ok := constInt(base); ok {
 		// Only a fitting, explicitly unsigned word can skip both casts.
 		return inner, uint64(n) <= mask && strings.HasSuffix(inner, "ULL")

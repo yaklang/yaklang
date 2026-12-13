@@ -3476,8 +3476,10 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 	e.joinConditions(rangeStart)
 	e.flattenElse(rangeStart)
 	e.shareJoin(rangeStart)
+	e.shareTrailingCopy(rangeStart)
 	e.shareLoopCopies(rangeStart)
 	e.compactGuards(rangeStart)
+	e.guardedSteps(rangeStart)
 	e.joinCrossedArms(rangeStart)
 	e.loopLocals = e.recoverCountedLoop(rangeStart)
 	e.recoverPointerLoop(rangeStart)
@@ -3485,7 +3487,12 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 	if object != "" {
 		e.selectFieldInitializers(rangeStart, object)
 	}
+	e.defaultParameters(rangeStart)
+	if charPointerType(ret) || (isVoidPointerCType(ret) && ret.Alias == "") {
+		e.recoverStringBuffer(rangeStart)
+	}
 	e.initializedTemps = e.initializeTemps(rangeStart, object != "")
+	e.inlineFrameAddress(rangeStart)
 	bodyText = e.body.String()
 	e.body.Reset()
 	e.out = savedOut

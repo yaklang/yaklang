@@ -2,11 +2,13 @@ package csource
 
 import (
 	"fmt"
-	"github.com/yaklang/yaklang/common/yak/ssa"
+	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/yaklang/yaklang/common/yak/reify/core/ssamachine"
+	"github.com/yaklang/yaklang/common/yak/ssa"
 )
 
 // All views cover the same bytes. Do not split a stack slot that can be
@@ -227,4 +229,33 @@ func (e *ssaEmitter) savedCallUse(id int64) bool {
 	method, _ := call.GetValueById(call.Method)
 	_, direct := method.(*ssa.Function)
 	return direct
+}
+
+var frameDisplacement = regexp.MustCompile(`\(frame - 0x([0-9a-f]+)\)`)
+
+// When a frame already has typed views and one constant byte address,
+// point to that byte directly. This runs after escape and liveness checks.
+func (e *ssaEmitter) inlineFrameAddress(firstRange int) {
+	if !e.frameUsed || e.frameSize <= 0 || e.frameStorage == "" || e.model == nil || e.model.HasDWARF {
+		return
+	}
+	body := e.body.String()
+	m := frameDisplacement.FindStringSubmatchIndex(body)
+	if m == nil || !strings.Contains(body, e.frameStorage+".") || bodyIdentifiers(body[:m[0]] + " " + body[m[1]:])["frame"] {
+		return
+	}
+	n, err := strconv.ParseInt(body[m[2]:m[3]], 16, 64)
+	if err != nil || n > e.frameSize {
+		return
+	}
+	line := strings.LastIndexByte(body[:m[0]], '\n') + 1
+	end := strings.IndexByte(body[m[1]:], '\n')
+	if end < 0 || strings.ContainsAny(body[line:m[1]+end], "'\"") || strings.Contains(body[line:m[1]+end], "/*") {
+		return
+	}
+	replacement := fmt.Sprintf("(%s.bytes + %d)", e.frameStorage, e.frameSize-n)
+	if m[0]-line+len(replacement)+end > maxSourceLine {
+		return
+	}
+	e.editBody(firstRange, []textEdit{{m[0], m[1], replacement}})
 }

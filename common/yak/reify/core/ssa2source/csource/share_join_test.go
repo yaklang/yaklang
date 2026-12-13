@@ -148,3 +148,79 @@ func TestShareJoinRejectsLoopOrInterveningWork(t *testing.T) {
 		}
 	}
 }
+
+func TestShareTrailingCopy(t *testing.T) {
+	const assign = "v1 = (v2 & 0x7fULL);"
+	const body = `    if (v3 == 0) {
+        v1 = (v2 & 0x7fULL);
+    } else {
+        slot_20 = (v2 & 0x7fULL);
+        f();
+        v1 = (v2 & 0x7fULL);
+    }
+`
+	const want = `    if (v3 != 0) {
+        slot_20 = (v2 & 0x7fULL);
+        f();
+    }
+    v1 = (v2 & 0x7fULL);
+`
+	e := slotCopyEmitter()
+	e.body.WriteString(body)
+	for _, i := range []int{strings.Index(body, assign), strings.LastIndex(body, assign)} {
+		e.sourceRanges = append(e.sourceRanges, sourceRange{start: i, end: i + len(assign)})
+	}
+	e.shareTrailingCopy(0)
+	got := e.body.String()
+	if got != want {
+		t.Fatal(got)
+	}
+	for _, r := range e.sourceRanges {
+		if got[r.start:r.end] != assign {
+			t.Fatal(r)
+		}
+	}
+	for _, other := range []string{strings.Replace(body, "v3 == 0", "v3 && v4 == 0", 1), strings.Replace(body, "v2 &", "v3 &", 1), strings.Replace(body, "        f();", "L_middle: ;", 1)} {
+		e := slotCopyEmitter()
+		e.body.WriteString(other)
+		e.shareTrailingCopy(0)
+		if e.body.String() != other {
+			t.Fatal(e.body.String())
+		}
+	}
+}
+
+func TestShareTrailingCopyWithFrame(t *testing.T) {
+	const body = `    if (v3 == (frame - 0x18)) {
+        v1 = (v2 & 0xffffffffULL);
+    } else {
+        memcpy((frame - 0x20), (void *[]){ v3 }, sizeof v3);
+        free(v3);
+        v1 = (v2 & 0xffffffffULL);
+    }
+`
+	const want = `    if (v3 != (frame - 0x18)) {
+        memcpy((frame - 0x20), (void *[]){ v3 }, sizeof v3);
+        free(v3);
+    }
+    v1 = (v2 & 0xffffffffULL);
+`
+	for _, tc := range []struct{ from, to string }{
+		{"", ""},
+		{"(frame - 0x18)", "(frame - index)"},
+		{"(frame - 0x18)", "0 || v4 == 0"},
+		{"free(v3);", "if (v4) { free(v3); }"},
+	} {
+		e := slotCopyEmitter()
+		src := strings.Replace(body, tc.from, tc.to, 1)
+		e.body.WriteString(src)
+		e.shareTrailingCopy(0)
+		expected := src
+		if src == body {
+			expected = want
+		}
+		if got := e.body.String(); got != expected {
+			t.Fatal(got)
+		}
+	}
+}
