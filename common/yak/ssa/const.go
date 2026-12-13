@@ -81,6 +81,12 @@ func NewConst(i any, isPlaceHolder ...bool) *ConstInst {
 		placeHolder = isPlaceHolder[0]
 	}
 
+	ci := newConstInst(i, placeHolder)
+	ci.SetType(GetType(i))
+	return ci
+}
+
+func newConstInst(i any, placeHolder bool) *ConstInst {
 	c := newConstByMap(i)
 	if c == nil {
 		c = newConstCreate(i)
@@ -94,7 +100,6 @@ func NewConst(i any, isPlaceHolder ...bool) *ConstInst {
 	if placeHolder {
 		ci.ConstType = ConstTypePlaceholder
 	}
-	ci.SetType(GetType(i))
 	return ci
 }
 

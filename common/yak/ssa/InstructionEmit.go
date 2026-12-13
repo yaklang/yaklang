@@ -775,6 +775,25 @@ func (f *FunctionBuilder) emitConstInst(i any, isPlaceholder bool) *ConstInst {
 	return f.emitFreshConst(i, false)
 }
 
+// EmitConstInstWithBasicType emits a fresh literal whose scalar type is
+// already known to the frontend. A nil type requests normal inference.
+func (f *FunctionBuilder) EmitConstInstWithBasicType(i any, typ *BasicType) *ConstInst {
+	if typ == nil {
+		return f.EmitConstInst(i)
+	}
+	ci := newConstInst(i, false)
+	ci.SetTypeExact(typ)
+	f.emit(ci)
+	p := f.GetProgram()
+	p.AddConstInstruction(ci)
+	// SetVirtualRegister already registered the pending type locally.
+	// A library also registers it with its owning application.
+	if p.GetApplication() != p {
+		saveTypeWithValue(ci, typ)
+	}
+	return ci
+}
+
 func (f *FunctionBuilder) emitFreshConst(i any, isPlaceholder bool) *ConstInst {
 	ci := NewConst(i, isPlaceholder)
 	f.emit(ci)

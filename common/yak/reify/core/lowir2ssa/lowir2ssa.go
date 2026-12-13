@@ -2794,15 +2794,14 @@ func (c *converter) constantLiteral(value uint64) ssa.Value {
 }
 
 func (c *converter) newConstant(value any, typ ssa.Type) *ssa.ConstInst {
+	// A primitive in a memory-only application belongs to the value's
+	// own cache. Install it before emission, without a transient Go type.
+	if basic, ok := typ.(*ssa.BasicType); ok && c.localTypes {
+		return c.builder.EmitConstInstWithBasicType(value, basic)
+	}
 	constant := c.builder.EmitConstInst(value)
 	if typ != nil {
-		// Fresh constants have no pending type hooks. For a memory-only
-		// application the primitive type belongs to the value's own cache.
-		if _, basic := typ.(*ssa.BasicType); basic && c.localTypes {
-			constant.SetTypeExact(typ)
-		} else {
-			constant.SetType(typ)
-		}
+		constant.SetType(typ)
 	}
 	return constant
 }
