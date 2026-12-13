@@ -1234,7 +1234,7 @@ func (m *Model) loadFallback(ir *core.LowIR, p *platform) {
 	}
 	// A small table keeps the generated C compilable when a call target has no
 	// DWARF declaration.
-	for name, params := range p.fallbackExterns() {
+	for name, params := range p.newFallbackExterns() {
 		m.Externs[name] = &Function{Name: name, Extern: true, Params: params}
 	}
 	m.Externs["reallocarray"].Return = p.pointerType()
@@ -1245,12 +1245,14 @@ func (m *Model) loadFallback(ir *core.LowIR, p *platform) {
 // 32-bit ABI passes every argument in four bytes.
 func (p *platform) fallbackExterns() map[string][]*Local {
 	p.fallbackOnce.Do(func() {
-		p.fallbackCache = p.buildFallbackExterns()
+		p.fallbackCache = p.newFallbackExterns()
 	})
 	return p.fallbackCache
 }
 
-func (p *platform) buildFallbackExterns() map[string][]*Local {
+// The model owns mutable declarations. Keep them separate from lookups
+// used to fill gaps in a partial signature.
+func (p *platform) newFallbackExterns() map[string][]*Local {
 	charPointer := func() *CType { return &CType{Kind: TypePointer, Elem: &CType{Kind: TypeChar}, Size: p.pointerSize} }
 	voidPointer := func() *CType { return p.pointerType() }
 	size := func() *CType { return unsignedType(p.pointerSize) }

@@ -18,6 +18,7 @@ import (
 	"sync/atomic"
 
 	"github.com/yaklang/yaklang/common/yak/reify/core"
+	"github.com/yaklang/yaklang/common/yak/reify/core/ssa2source/internal/dominance"
 	"github.com/yaklang/yaklang/common/yak/reify/core/ssamachine"
 	"github.com/yaklang/yaklang/common/yak/reify/core/symbol"
 	"github.com/yaklang/yaklang/common/yak/reify/core/symbol/funcdefs"
@@ -328,7 +329,7 @@ type ssaEmitter struct {
 	hoistedIDs     map[int64]bool
 	hoisted        map[int64][]*ssa.Value
 	cseValues      map[string]cseEntry
-	dominators     map[int64]map[int64]bool
+	dominators     *dominance.Tree
 	curBlock       int64
 	dedupPairs     int
 	activeExpr     map[int64]int

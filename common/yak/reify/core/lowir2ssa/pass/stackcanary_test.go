@@ -316,7 +316,13 @@ func TestCanaryDeadCodeDependencies(t *testing.T) {
 		core.Block{ID: 3, Instructions: []core.Instruction{inst(7, 7, 8), inst(8, 8, 7)}},
 	)
 	state := newCanaryState(&fn, amd64Facts)
-	state.deadCodeElimination()
+	original := fn.Blocks[0].Instructions
+	state.deadCodeElimination(make([]bool, len(fn.Blocks)))
+	for i, inst := range original {
+		if inst.ID != core.InstructionID(i+1) {
+			t.Fatalf("rewrote shared instruction %d as %d", i, inst.ID)
+		}
+	}
 	for i, want := range [][]core.InstructionID{{2, 4}, {}, {7, 8}} {
 		got := fn.Blocks[i].Instructions
 		if len(got) != len(want) {

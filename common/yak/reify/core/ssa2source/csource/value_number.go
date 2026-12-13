@@ -130,9 +130,7 @@ func (e *ssaEmitter) planValueNumbering() {
 	e.hoistedIDs = make(map[int64]bool)
 	e.hoisted = make(map[int64][]*ssa.Value)
 	e.dedupPairs = 0
-	dominators := e.blockDominators()
-	e.dominators = dominators
-	if dominators == nil {
+	if e.dominators == nil {
 		return
 	}
 	numbers := e.newValueNumbers()
@@ -161,12 +159,12 @@ func (e *ssaEmitter) planValueNumbering() {
 		if len(occurrences) < 2 {
 			continue
 		}
-		e.mergeOccurrences(occurrences, dominators)
+		e.mergeOccurrences(occurrences)
 	}
 }
 
 // mergeOccurrences folds one group onto a single variable name.
-func (e *ssaEmitter) mergeOccurrences(occurrences []valueOccurrence, dominators map[int64]map[int64]bool) {
+func (e *ssaEmitter) mergeOccurrences(occurrences []valueOccurrence) {
 	sort.Slice(occurrences, func(i, j int) bool { return occurrences[i].id < occurrences[j].id })
 	first := occurrences[0]
 	sameBlock := true
@@ -184,7 +182,14 @@ func (e *ssaEmitter) mergeOccurrences(occurrences []valueOccurrence, dominators 
 		}
 		return
 	}
-	common := lcaBlocks(occurrences, dominators)
+	common := first.block
+	for _, occurrence := range occurrences[1:] {
+		var ok bool
+		common, ok = e.dominators.Common(common, occurrence.block)
+		if !ok {
+			return
+		}
+	}
 	if common == 0 {
 		return
 	}
@@ -197,7 +202,7 @@ func (e *ssaEmitter) mergeOccurrences(occurrences []valueOccurrence, dominators 
 		}
 	}
 	value, ok := e.fn.GetValueById(first.id)
-	if !ok || value == nil || !e.operandsDominate(value, common, dominators) {
+	if !ok || value == nil || !e.operandsDominate(value, common) {
 		return
 	}
 	e.hoistedIDs[first.id] = true
@@ -218,45 +223,9 @@ func (e *ssaEmitter) alias(id, canonical int64) {
 	e.dedupPairs++
 }
 
-// lcaBlocks returns the deepest block that dominates every occurrence, or 0
-// when the group has no reachable common dominator.
-func lcaBlocks(occurrences []valueOccurrence, dominators map[int64]map[int64]bool) int64 {
-	sets := make([]map[int64]bool, 0, len(occurrences))
-	for _, occurrence := range occurrences {
-		set := dominators[occurrence.block]
-		if set == nil {
-			return 0
-		}
-		sets = append(sets, set)
-	}
-	var best int64
-	bestDepth := -1
-	for candidate := range sets[0] {
-		present := true
-		for _, set := range sets[1:] {
-			if !set[candidate] {
-				present = false
-				break
-			}
-		}
-		if !present {
-			continue
-		}
-		depth := len(dominators[candidate])
-		if depth > bestDepth {
-			best, bestDepth = candidate, depth
-		}
-	}
-	return best
-}
-
 // operandsDominate reports that every operand of the value is available in the
 // block the value is hoisted to.
-func (e *ssaEmitter) operandsDominate(value ssa.Value, block int64, dominators map[int64]map[int64]bool) bool {
-	set := dominators[block]
-	if set == nil {
-		return false
-	}
+func (e *ssaEmitter) operandsDominate(value ssa.Value, block int64) bool {
 	for _, operand := range value.GetValues() {
 		if operand == nil {
 			continue
@@ -272,101 +241,7 @@ func (e *ssaEmitter) operandsDominate(value ssa.Value, block int64, dominators m
 		if def.GetId() == block {
 			continue
 		}
-		if !set[def.GetId()] {
-			return false
-		}
-	}
-	return true
-}
-
-// blockDominators computes the dominator set of every reachable block. The
-// answer is nil when the graph has no entry, so value numbering stays off
-// rather than risking a read of a value that was never written.
-func (e *ssaEmitter) blockDominators() map[int64]map[int64]bool {
-	entry := e.fn.EnterBlock
-	if entry == 0 {
-		return nil
-	}
-	ids := make([]int64, 0, len(e.fn.Blocks))
-	present := make(map[int64]bool, len(e.fn.Blocks))
-	for _, id := range e.fn.Blocks {
-		ids = append(ids, id)
-		present[id] = true
-	}
-	if !present[entry] {
-		return nil
-	}
-	dominators := make(map[int64]map[int64]bool, len(ids))
-	all := make(map[int64]bool, len(ids))
-	for _, id := range ids {
-		all[id] = true
-		if id == entry {
-			dominators[id] = map[int64]bool{entry: true}
-		} else {
-			dominators[id] = cloneSet(all)
-		}
-	}
-	changed := true
-	for round := 0; changed && round < len(ids)+2; round++ {
-		changed = false
-		for _, id := range ids {
-			if id == entry {
-				continue
-			}
-			block, ok := e.fn.GetBasicBlockByID(id)
-			if !ok || block == nil {
-				continue
-			}
-			var next map[int64]bool
-			for _, predID := range block.Preds {
-				predSet, ok := dominators[predID]
-				if !ok {
-					continue
-				}
-				if next == nil {
-					next = cloneSet(predSet)
-				} else {
-					next = intersectSet(next, predSet)
-				}
-			}
-			if next == nil {
-				// Unreachable block: it only dominates itself.
-				next = map[int64]bool{}
-			}
-			next[id] = true
-			if !sameSet(next, dominators[id]) {
-				dominators[id] = next
-				changed = true
-			}
-		}
-	}
-	return dominators
-}
-
-func cloneSet(source map[int64]bool) map[int64]bool {
-	out := make(map[int64]bool, len(source))
-	for key, value := range source {
-		out[key] = value
-	}
-	return out
-}
-
-func intersectSet(left, right map[int64]bool) map[int64]bool {
-	out := make(map[int64]bool, len(left))
-	for key := range left {
-		if right[key] {
-			out[key] = true
-		}
-	}
-	return out
-}
-
-func sameSet(left, right map[int64]bool) bool {
-	if len(left) != len(right) {
-		return false
-	}
-	for key := range left {
-		if !right[key] {
+		if !e.dominators.Dominates(def.GetId(), block) {
 			return false
 		}
 	}
@@ -429,11 +304,8 @@ func (e *ssaEmitter) cachedExpression(text string, target *CType) (string, bool)
 	if !ok {
 		return "", false
 	}
-	if entry.block != e.curBlock {
-		set := e.dominators[e.curBlock]
-		if set == nil || !set[entry.block] {
-			return "", false
-		}
+	if !e.blockDominates(entry.block, e.curBlock) {
+		return "", false
 	}
 	e.dedupPairs++
 	return assignText(target, entry.typ, entry.name), true
