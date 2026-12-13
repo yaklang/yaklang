@@ -763,6 +763,24 @@ type loopPhiRef struct {
 	phi *ssa.Phi
 }
 
+// Canonical names belong to one function's calling convention.
+// Resolve aliases once per function, including any local ABI override.
+type abiRegisters struct {
+	stack, frame, link string
+	args               []string
+}
+
+func (c *converter) resolveABIRegisters() {
+	f := c.facts.Frame
+	c.abi.stack = c.registerView(f.StackPointer, 0).canonical
+	c.abi.frame = c.registerView(f.FramePointer, 0).canonical
+	c.abi.link = c.registerView(f.ReturnAddress, 0).canonical
+	c.abi.args = c.abi.args[:0]
+	for _, name := range c.argumentRegisters() {
+		c.abi.args = append(c.abi.args, c.registerView(name, 0).canonical)
+	}
+}
+
 type fpMaskHalf struct {
 	cond    ssa.Value
 	val     ssa.Value
@@ -787,6 +805,7 @@ type denseBlockState struct {
 }
 
 type converter struct {
+	abi            abiRegisters
 	ctx            context.Context
 	program        *ssa.Program
 	diagnostics    []core.Diagnostic
@@ -1013,6 +1032,7 @@ func (c *converter) convertFunction(function core.Function) error {
 		c.addDiagnostic(diag.Code, diag.Message)
 	}
 	c.hasVecOps = functionHasVecOps(function)
+	c.resolveABIRegisters()
 
 	var maxBlockID core.BlockID
 	for i := range view.Blocks {
@@ -1473,10 +1493,7 @@ func (c *converter) bindParameters() {
 		c.current = c.sourceFunction.Blocks[0].ID
 	}
 	c.builder.CurrentBlock = c.entry
-	stackPointer := ""
-	if sp := c.facts.Frame.StackPointer; sp != "" {
-		stackPointer = c.registerView(sp, 0).canonical
-	}
+	stackPointer := c.abi.stack
 	for _, name := range c.entryRegisters() {
 		parameterName := "entry_" + name
 		if stackPointer != "" && c.registerView(name, 0).canonical == stackPointer {
@@ -2446,10 +2463,10 @@ func (c *converter) emitRegisterRead(instruction core.Instruction) {
 		// a later cdecl call must not treat the store as one.
 		c.frameValues[value] = true
 	}
-	if view.canonical == c.registerView(c.facts.Frame.StackPointer, 0).canonical {
+	if view.canonical == c.abi.stack {
 		c.spDerived[value] = true
 	}
-	if framePointer := c.facts.Frame.FramePointer; framePointer != "" && view.canonical == c.registerView(framePointer, 0).canonical {
+	if view.canonical == c.abi.frame {
 		c.frameDerived[value] = true
 	}
 	if view.narrow() {
@@ -3193,6 +3210,19 @@ func (c *converter) isArgumentRegister(name string) bool {
 		}
 	}
 	return false
+}
+
+// argumentIndex returns the position of a register in the target ABI.
+func (c *converter) argumentIndex(name string) int {
+	if name == "" {
+		return -1
+	}
+	for i, candidate := range c.abi.args {
+		if candidate == name {
+			return i
+		}
+	}
+	return -1
 }
 
 // externFunction supplies a target for a direct call. The stub has no body and
@@ -8525,16 +8555,7 @@ func (c *converter) rememberStackStore(instruction core.Instruction) {
 
 // isFrameRegister reports whether one register belongs to the call frame.
 func (c *converter) isFrameRegister(name string) bool {
-	if name == "" {
-		return false
-	}
-	frame := c.facts.Frame
-	for _, candidate := range []string{frame.StackPointer, frame.FramePointer, frame.ReturnAddress} {
-		if candidate != "" && c.registerView(candidate, 0).canonical == name {
-			return true
-		}
-	}
-	return false
+	return name != "" && (name == c.abi.stack || name == c.abi.frame || name == c.abi.link)
 }
 
 // isStackDerived reports whether one binary operation combines a stack-derived
