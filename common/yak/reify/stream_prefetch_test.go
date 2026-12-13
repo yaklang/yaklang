@@ -128,3 +128,44 @@ func TestStreamSummaryHandoff(t *testing.T) {
 	err := streamSSAOrSource(context.Background(), io.Discard, func() error { return nil }, prefixedCallArtifact(t), bounds, nil, settings, 1, &StreamResult{})
 	require.ErrorContains(t, err, "unknown LowIR pass")
 }
+
+func TestSummaryPartHandoff(t *testing.T) {
+	bounds := []core.FunctionBoundary{{Size: summaryPartBytes}, {Size: 1}, {Size: ^uint64(0)}, {Size: 4}, {Size: 5}}
+	require.Equal(t, []funcBatch{{0, 1, summaryPartBytes}, {1, 2, 1}, {2, 3, ^uint64(0)}, {3, 5, 9}}, buildBatches(bounds, 0, len(bounds), summaryPartBytes))
+	ctx := context.Background()
+	ready := make(chan summaryInput, 4)
+	ready <- summaryInput{}
+	ready <- summaryInput{last: true}
+	ready <- summaryInput{last: true}
+	var done []int
+	summary, err := collectPrefetchedSummary(ctx, 2, ready, func(p ProgressInfo) { done = append(done, p.Completed) })
+	require.NoError(t, err)
+	require.NotNil(t, summary)
+	require.Equal(t, []int{1, 2}, done)
+	ready <- summaryInput{}
+	ready <- summaryInput{err: io.ErrUnexpectedEOF}
+	_, err = collectPrefetchedSummary(ctx, 1, ready, nil)
+	require.ErrorIs(t, err, io.ErrUnexpectedEOF)
+}
+
+func TestSummaryPartsMatchWholeBatch(t *testing.T) {
+	ctx := context.Background()
+	artifact := prefixedCallArtifact(t)
+	bounds := []core.FunctionBoundary{{Address: 0x1000, Size: 6, Name: "f"}, {Address: 0x1020, Size: 1, Name: "g"}}
+	batches := buildBatches(bounds, 0, 2, 0)
+	want, err := buildProgramSummary(ctx, artifact, bounds, batches, nil, nil, 1, nil)
+	require.NoError(t, err)
+	ready := make(chan summaryInput, 2)
+	require.NoError(t, prefetchSummary(ctx, artifact, bounds, batches, nil, nil, 1, ready))
+	require.Len(t, ready, 2)
+	done := 0
+	got, err := collectPrefetchedSummary(ctx, 1, ready, func(p ProgressInfo) {
+		done++
+		require.Equal(t, 1, p.Completed)
+		require.Equal(t, 1, p.Total)
+	})
+	require.NoError(t, err)
+	require.Equal(t, 1, done)
+	require.Equal(t, want, got)
+	require.Empty(t, ready)
+}
