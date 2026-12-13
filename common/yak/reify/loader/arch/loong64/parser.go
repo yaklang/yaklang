@@ -14,6 +14,7 @@ var (
 	_ core.Parser             = Parser{}
 	_ core.Disassembler       = Parser{}
 	_ core.BoundaryDiscoverer = Parser{}
+	_ core.XrefScanner        = Parser{}
 )
 
 // registers describes LoongArch register naming and the argument registers.
