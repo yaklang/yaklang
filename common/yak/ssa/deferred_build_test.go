@@ -10,7 +10,7 @@ import (
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 )
 
-func newDeferredBuildTestProgram(t *testing.T, programName string) *Program {
+func newDeferredBuildTestProgram(t testing.TB, programName string) *Program {
 	t.Helper()
 
 	cfg, err := ssaconfig.New(ssaconfig.ModeSSACompile, ssaconfig.WithSetProgramName(programName))
