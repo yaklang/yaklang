@@ -38,10 +38,16 @@ func MatchFileFilter(root *sfvm.PatternRoot, pathPattern, matchType string, para
 		if len(patterns) < 2 {
 			return nil, utils.Error("sfpattern: pattern_regex_not requires at least one positive and one negative pattern")
 		}
+		if profile := cSourceProfile(paramMap); profile != "" {
+			return matchCSource(root, pathPattern, profile, patterns, true)
+		}
 		return matchRegexpWithNegatives(root, pathPattern, patterns[0], patterns[1:])
 	}
 	switch strings.ToLower(matchType) {
 	case "regexp", "re", "pattern_regex", "pattern-regex", "":
+		if profile := cSourceProfile(paramMap); profile != "" {
+			return matchCSource(root, pathPattern, profile, patterns, false)
+		}
 		return matchRegexp(root, pathPattern, patterns)
 	default:
 		return nil, utils.Errorf("sfpattern: unsupported match type %q (use regexp)", matchType)
@@ -123,19 +129,21 @@ func filterNegativeHits(root *sfvm.PatternRoot, pathPattern string, positive str
 		}
 		negRanges := negativeMatcher(content)
 		for _, h := range fileHits {
-			overlap := false
-			for _, nr := range negRanges {
-				if h.Start < nr.End && nr.Start < h.End {
-					overlap = true
-					break
-				}
-			}
-			if !overlap {
+			if !overlapsNegative(h.Start, h.End, negRanges) {
 				keptHits = append(keptHits, h)
 			}
 		}
 	}
 	return keptHits, nil
+}
+
+func overlapsNegative(start, end int, negatives []byteIndex) bool {
+	for _, nr := range negatives {
+		if start < nr.End && nr.Start < end {
+			return true
+		}
+	}
+	return false
 }
 
 func noNegativeMatchError(positive string) error {
