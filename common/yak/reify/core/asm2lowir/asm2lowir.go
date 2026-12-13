@@ -5,6 +5,7 @@ package asm2lowir
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"regexp"
 	"sort"
@@ -47,6 +48,8 @@ type Config struct {
 	// RawIndirectJumps preserves indirect jumps in LowIR without rewriting
 	// resolved jump tables into branch chains.
 	RawIndirectJumps bool
+	// Context optionally cancels boundary discovery inside Discover/Parse.
+	Context context.Context
 }
 
 // Option customizes Parse.
@@ -98,6 +101,11 @@ func WithRawIndirectJumps() Option {
 	return func(config *Config) { config.RawIndirectJumps = true }
 }
 
+// WithContext supplies a cancellation context for Discover and Parse.
+func WithContext(ctx context.Context) Option {
+	return func(config *Config) { config.Context = ctx }
+}
+
 func settings(options []Option) Config {
 	var result Config
 	for _, option := range options {
@@ -111,7 +119,21 @@ func Discover(artifact *core.Artifact, options ...Option) ([]core.FunctionBounda
 	if artifact == nil {
 		return nil, core.BoundaryStats{}, fmt.Errorf("asm2lowir: nil artifact")
 	}
-	return discover(artifact, settings(options))
+	cfg := settings(options)
+	return discover(cfg.Context, artifact, cfg)
+}
+
+// DiscoverContext resolves function boundaries and stops promptly when ctx is
+// canceled.
+func DiscoverContext(ctx context.Context, artifact *core.Artifact, options ...Option) ([]core.FunctionBoundary, core.BoundaryStats, error) {
+	if artifact == nil {
+		return nil, core.BoundaryStats{}, fmt.Errorf("asm2lowir: nil artifact")
+	}
+	cfg := settings(options)
+	if ctx != nil {
+		cfg.Context = ctx
+	}
+	return discover(cfg.Context, artifact, cfg)
 }
 
 // Parse decodes machine code into LowIR. Core only defines data; the parser
@@ -127,7 +149,10 @@ func Parse(ctx context.Context, artifact *core.Artifact, options ...Option) (*Re
 		return nil, fmt.Errorf("parser %s: %w", artifact.Parser.Name(), err)
 	}
 	config := settings(options)
-	boundaries, stats, err := discover(artifact, config)
+	if ctx != nil {
+		config.Context = ctx
+	}
+	boundaries, stats, err := discover(config.Context, artifact, config)
 	if err != nil {
 		return nil, err
 	}
@@ -567,10 +592,18 @@ func truncateBoundaries(boundaries []core.FunctionBoundary, maxFunctions int, ma
 	return kept, truncated
 }
 
-func discover(artifact *core.Artifact, config Config) ([]core.FunctionBoundary, core.BoundaryStats, error) {
+func discover(ctx context.Context, artifact *core.Artifact, config Config) ([]core.FunctionBoundary, core.BoundaryStats, error) {
+	if ctx != nil {
+		if err := ctx.Err(); err != nil {
+			return nil, core.BoundaryStats{}, err
+		}
+	}
 	hints := core.BoundaryHints{}
 	if artifact.Hints != nil {
 		hints = *artifact.Hints
+	}
+	if ctx != nil {
+		hints.Context = ctx
 	}
 	if config.MaxFunctions > 0 || config.MaxBytes > 0 {
 		hints.Budgeted = true
@@ -595,7 +628,10 @@ func discover(artifact *core.Artifact, config Config) ([]core.FunctionBoundary, 
 		// address and the execution mode, which a bare symbol value does not: on
 		// ARM a Thumb symbol is stored with the low bit set, and decoding from that
 		// address would start half an instruction early.
-		boundaries, stats := discoverWithParser(artifact, hints)
+		boundaries, stats, err := discoverWithParser(artifact, hints)
+		if err != nil {
+			return nil, core.BoundaryStats{}, err
+		}
 		for _, boundary := range boundaries {
 			if boundary.Name == config.Function || boundaryNameMatches(boundary, config.Function) {
 				boundary = resolveSelectedBoundary(artifact, boundaries, boundary, config.StrictBoundary)
@@ -645,7 +681,10 @@ func discover(artifact *core.Artifact, config Config) ([]core.FunctionBoundary, 
 		if config.Exact {
 			return []core.FunctionBoundary{{Address: region.Address, Size: region.Size, Source: core.BoundaryScan, Confidence: core.BoundaryHint}}, core.BoundaryStats{}, nil
 		}
-		boundaries, stats := discoverWithParser(artifact, hints)
+		boundaries, stats, err := discoverWithParser(artifact, hints)
+		if err != nil {
+			return nil, core.BoundaryStats{}, err
+		}
 		filtered := filterBoundaries(boundaries, region)
 		if len(filtered) > 0 {
 			return filtered, stats, nil
@@ -657,14 +696,20 @@ func discover(artifact *core.Artifact, config Config) ([]core.FunctionBoundary, 
 		if err != nil {
 			return nil, core.BoundaryStats{}, err
 		}
-		boundaries, stats := discoverWithParser(artifact, hints)
+		boundaries, stats, err := discoverWithParser(artifact, hints)
+		if err != nil {
+			return nil, core.BoundaryStats{}, err
+		}
 		if filtered := filterBoundaries(boundaries, region); len(filtered) > 0 {
 			return filtered, stats, nil
 		}
 		return []core.FunctionBoundary{{Address: region.Address, Size: region.Size, Source: core.BoundaryScan, Confidence: core.BoundaryHint}}, stats, nil
 	}
 	if config.All {
-		boundaries, stats := discoverWithParser(artifact, hints)
+		boundaries, stats, err := discoverWithParser(artifact, hints)
+		if err != nil {
+			return nil, core.BoundaryStats{}, err
+		}
 		if len(boundaries) > 0 {
 			boundaries, truncated := truncateBoundaries(boundaries, config.MaxFunctions, config.MaxBytes)
 			stats.Truncated += truncated
@@ -712,24 +757,27 @@ func parseFunctionSafely(ctx context.Context, parser core.Parser, request core.P
 	return parser.Parse(ctx, request)
 }
 
-func discoverWithParser(artifact *core.Artifact, hints core.BoundaryHints) ([]core.FunctionBoundary, core.BoundaryStats) {
+func discoverWithParser(artifact *core.Artifact, hints core.BoundaryHints) ([]core.FunctionBoundary, core.BoundaryStats, error) {
 	discoverer, ok := artifact.Parser.(core.BoundaryDiscoverer)
 	if !ok {
 		boundaries := symbolBoundaries(artifact)
 		clipPLTOverlaps(boundaries)
 		annotateBoundaries(boundaries)
-		return boundaries, core.BoundaryStats{}
+		return boundaries, core.BoundaryStats{}, nil
 	}
 	result, err := discoverer.DiscoverBoundaries(artifact.Reader, hints, artifact.Image)
 	if err != nil {
+		if errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+			return nil, core.BoundaryStats{}, err
+		}
 		boundaries := symbolBoundaries(artifact)
 		clipPLTOverlaps(boundaries)
 		annotateBoundaries(boundaries)
-		return boundaries, core.BoundaryStats{}
+		return boundaries, core.BoundaryStats{}, nil
 	}
 	clipPLTOverlaps(result.Functions)
 	annotateBoundaries(result.Functions)
-	return result.Functions, result.Stats
+	return result.Functions, result.Stats, nil
 }
 
 // clipPLTOverlaps stops a range at the first PLT stub inside it. A linker can
@@ -753,15 +801,9 @@ func clipPLTOverlaps(boundaries []core.FunctionBoundary) {
 			continue
 		}
 		end := boundary.Address + boundary.Size
-		for _, start := range starts {
-			if start <= boundary.Address {
-				continue
-			}
-			if start >= end {
-				break
-			}
-			boundary.Size = start - boundary.Address
-			break
+		pos := sort.Search(len(starts), func(i int) bool { return starts[i] > boundary.Address })
+		if pos < len(starts) && starts[pos] < end {
+			boundary.Size = starts[pos] - boundary.Address
 		}
 	}
 }
@@ -1204,7 +1246,10 @@ func Disassemble(ctx context.Context, artifact *core.Artifact, options ...Option
 		return nil, fmt.Errorf("parser %s: %w", artifact.Parser.Name(), err)
 	}
 	config := settings(options)
-	boundaries, stats, err := discover(artifact, config)
+	if ctx != nil {
+		config.Context = ctx
+	}
+	boundaries, stats, err := discover(config.Context, artifact, config)
 	if err != nil {
 		return nil, err
 	}

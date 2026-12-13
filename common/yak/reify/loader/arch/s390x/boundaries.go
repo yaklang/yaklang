@@ -45,6 +45,11 @@ func discoverBoundaries(reader *core.ByteReader, hints core.BoundaryHints, image
 	if reader == nil || image == nil || len(hints.ExecSections) == 0 {
 		return core.BoundaryResult{}, nil
 	}
+	if hints.Context != nil {
+		if err := hints.Context.Err(); err != nil {
+			return core.BoundaryResult{}, err
+		}
+	}
 	scanner := &boundaryScanner{
 		reader:  reader,
 		hints:   hints,
@@ -60,7 +65,16 @@ func discoverBoundaries(reader *core.ByteReader, hints core.BoundaryHints, image
 	if entry := image.Entry; entry != nil {
 		scanner.add(*entry, 0, "", core.BoundaryEntry, priorityEntry)
 	}
-	scanner.walkDirectCalls()
+	if !hints.Budgeted {
+		if err := scanner.walkDirectCalls(); err != nil {
+			return core.BoundaryResult{}, err
+		}
+	}
+	if hints.Context != nil {
+		if err := hints.Context.Err(); err != nil {
+			return core.BoundaryResult{}, err
+		}
+	}
 	scanner.finishRanges()
 	scanner.addTailScan()
 	scanner.finishRanges()
@@ -209,16 +223,20 @@ func (s *boundaryScanner) nextBoundary(address uint64) uint64 {
 	return next
 }
 
-func (s *boundaryScanner) walkDirectCalls() {
+func (s *boundaryScanner) walkDirectCalls() error {
 	queue := make([]uint64, 0, len(s.entries))
 	for address := range s.entries {
 		queue = append(queue, address)
 	}
 	sort.Slice(queue, func(i, j int) bool { return queue[i] < queue[j] })
 	processed := make(map[uint64]bool)
-	for len(queue) > 0 {
-		start := queue[0]
-		queue = queue[1:]
+	for head := 0; head < len(queue); head++ {
+		if head&63 == 0 && s.hints.Context != nil {
+			if err := s.hints.Context.Err(); err != nil {
+				return err
+			}
+		}
+		start := queue[head]
 		if processed[start] {
 			continue
 		}
@@ -249,6 +267,7 @@ func (s *boundaryScanner) walkDirectCalls() {
 			}
 		}
 	}
+	return nil
 }
 
 func (s *boundaryScanner) walkFunction(start, limit uint64) (uint64, []uint64) {

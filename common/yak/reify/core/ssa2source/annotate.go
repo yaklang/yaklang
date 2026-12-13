@@ -1,6 +1,7 @@
 package ssa2source
 
 import (
+	"context"
 	"fmt"
 	"unicode"
 	"unicode/utf8"
@@ -113,14 +114,28 @@ func AnnotateFunctions(functions []*ssa.Function, artifact *core.Artifact) {
 
 // AnnotateArtifact attaches string and symbol comments using an Artifact.
 func AnnotateArtifact(program *ssa.Program, artifact *core.Artifact) {
+	_ = AnnotateArtifactContext(context.Background(), program, artifact)
+}
+
+// AnnotateArtifactContext attaches string and symbol comments using an
+// Artifact and aborts between functions when ctx is canceled.
+func AnnotateArtifactContext(ctx context.Context, program *ssa.Program, artifact *core.Artifact) error {
 	if program == nil || artifact == nil {
-		return
+		return nil
 	}
 	stringAt, symbolAt := artifactLookupFuncs(artifact)
+	var stopErr error
 	program.Funcs.ForEach(func(_ string, function *ssa.Function) bool {
+		if ctx != nil {
+			if err := ctx.Err(); err != nil {
+				stopErr = err
+				return false
+			}
+		}
 		annotateFunctionWithArtifact(function, artifact, stringAt, symbolAt)
 		return true
 	})
+	return stopErr
 }
 
 func artifactLookupFuncs(artifact *core.Artifact) (func(uint64) (string, bool), func(uint64) (string, bool)) {

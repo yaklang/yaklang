@@ -527,6 +527,29 @@ func (p *Project) RunWorker(ctx context.Context, once bool) error {
 	if _, err := p.RecoverJobs(ctx); err != nil {
 		return err
 	}
+	timer := time.NewTimer(200 * time.Millisecond)
+	defer timer.Stop()
+	if !timer.Stop() {
+		select {
+		case <-timer.C:
+		default:
+		}
+	}
+	sleepBackoff := func(d time.Duration) bool {
+		timer.Reset(d)
+		select {
+		case <-ctx.Done():
+			if !timer.Stop() {
+				select {
+				case <-timer.C:
+				default:
+				}
+			}
+			return false
+		case <-timer.C:
+			return true
+		}
+	}
 	for {
 		if err := ctx.Err(); err != nil {
 			return nil
@@ -539,14 +562,18 @@ func (p *Project) RunWorker(ctx context.Context, once bool) error {
 			if once {
 				return nil
 			}
-			select {
-			case <-ctx.Done():
+			if !sleepBackoff(200 * time.Millisecond) {
 				return nil
-			case <-time.After(200 * time.Millisecond):
 			}
 			continue
 		}
-		if err := p.runJob(ctx, jobID); err != nil && !errors.Is(err, ErrJobConflict) {
+		if err := p.runJob(ctx, jobID); err != nil {
+			if errors.Is(err, ErrJobConflict) {
+				// Avoid spinning CPU at 100% when another worker holds the claim.
+				if !sleepBackoff(50 * time.Millisecond) {
+					return nil
+				}
+			}
 			// A failed job is recorded; keep serving the queue.
 			continue
 		}

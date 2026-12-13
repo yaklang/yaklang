@@ -389,7 +389,8 @@ func (c *converter) planMemoryJoins(function core.Function) {
 				// store to key with no intervening join invalidation.
 				node := pred
 				foundStore := false
-				for {
+				maxDomSteps := len(c.idom) + 2
+				for steps := 0; steps <= maxDomSteps; steps++ {
 					if stores[node] {
 						foundStore = true
 						break

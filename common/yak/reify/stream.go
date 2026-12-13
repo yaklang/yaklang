@@ -10,6 +10,7 @@ import (
 	"sort"
 	"sync"
 
+	"github.com/yaklang/yaklang/common/utils/filesys"
 	"github.com/yaklang/yaklang/common/yak/reify/core"
 	"github.com/yaklang/yaklang/common/yak/reify/core/asm2lowir"
 	"github.com/yaklang/yaklang/common/yak/reify/core/lowir2ssa"
@@ -184,7 +185,7 @@ func LiftStream(ctx context.Context, path string, w io.Writer, options ...Option
 	if err != nil {
 		return nil, err
 	}
-	boundaries, stats, err := asm2lowir.Discover(artifact, asmOptions...)
+	boundaries, stats, err := asm2lowir.DiscoverContext(ctx, artifact, asmOptions...)
 	if err != nil {
 		return nil, err
 	}
@@ -293,7 +294,7 @@ func Save(ctx context.Context, path, stagedName string, options ...Option) (*Sav
 	if err != nil {
 		return nil, err
 	}
-	boundaries, stats, err := asm2lowir.Discover(artifact, asmOptions...)
+	boundaries, stats, err := asm2lowir.DiscoverContext(ctx, artifact, asmOptions...)
 	if err != nil {
 		return nil, err
 	}
@@ -325,6 +326,7 @@ func Save(ctx context.Context, path, stagedName string, options ...Option) (*Sav
 	cfg, err := ssaconfig.New(
 		ssaconfig.ModeSSACompile,
 		ssaconfig.WithSetProgramName(stagedName),
+		ssaconfig.WithContext(ctx),
 	)
 	if err != nil {
 		return nil, fmt.Errorf("save: invalid program config: %w", err)
@@ -337,7 +339,7 @@ func Save(ctx context.Context, path, stagedName string, options ...Option) (*Sav
 	if projectBytes > 0 {
 		cfg.SetCompileProjectBytes(projectBytes)
 	}
-	program := ssa.NewProgram(cfg, ssa.ProgramCacheDBWrite, ssa.Application, nil, "", 0)
+	program := ssa.NewProgram(cfg, ssa.ProgramCacheDBWrite, ssa.Application, &filesys.LocalFs{}, "", 0)
 	program.Language = ssaconfig.C
 
 	saved := false
@@ -427,7 +429,7 @@ func Save(ctx context.Context, path, stagedName string, options ...Option) (*Sav
 		res.Diagnostics = append(res.Diagnostics, convDiags...)
 
 		if totalBatches == 1 && summary == nil {
-			if err := applySSAPasses(program, artifact, settings.SSAPasses); err != nil {
+			if err := applySSAPasses(ctx, program, artifact, settings.SSAPasses); err != nil {
 				program.Cache.EnableInstructionSpill()
 				program.EndCompileUnit()
 				return nil, err
@@ -606,13 +608,18 @@ func compileSingleBatch(ctx context.Context, artifact *core.Artifact, ir *core.L
 	if err != nil {
 		return nil, err
 	}
-	if err := applySSAPasses(conv.Program, artifact, passes); err != nil {
+	if err := applySSAPasses(ctx, conv.Program, artifact, passes); err != nil {
 		if cache := conv.Program.Cache; cache != nil && !cache.IsClosed() {
 			cache.CloseWithoutSave()
 		}
 		return nil, err
 	}
-	ssa2source.AnnotateArtifact(conv.Program, artifact)
+	if err := ssa2source.AnnotateArtifactContext(ctx, conv.Program, artifact); err != nil {
+		if cache := conv.Program.Cache; cache != nil && !cache.IsClosed() {
+			cache.CloseWithoutSave()
+		}
+		return nil, err
+	}
 	return conv, nil
 }
 
@@ -659,6 +666,11 @@ func streamSSAOrSource(ctx context.Context, w io.Writer, emitHeader func() error
 		if err != nil {
 			return err
 		}
+		defer func() {
+			if conv.Program != nil && conv.Program.Cache != nil && !conv.Program.Cache.IsClosed() {
+				conv.Program.Cache.CloseWithoutSave()
+			}
+		}()
 		res.Diagnostics = append(res.Diagnostics, conv.Diagnostics...)
 		if err := emitHeader(); err != nil {
 			return err
@@ -700,7 +712,18 @@ func streamSSAOrSource(ctx context.Context, w io.Writer, emitHeader func() error
 		for i := range prefetchReady {
 			prefetchReady[i] = make(chan struct{})
 		}
+		prefetchCtx, cancelPrefetch := context.WithCancel(ctx)
 		prefetchWG.Add(1)
+		defer func() {
+			cancelPrefetch()
+			prefetchWG.Wait()
+			for i, p := range prefetched {
+				if p != nil && p.Program != nil && p.Program.Cache != nil && !p.Program.Cache.IsClosed() {
+					p.Program.Cache.CloseWithoutSave()
+				}
+				prefetched[i] = nil
+			}
+		}()
 		go func() {
 			defer prefetchWG.Done()
 			fail := func(err error) {
@@ -710,11 +733,11 @@ func streamSSAOrSource(ctx context.Context, w io.Writer, emitHeader func() error
 			for b := range batches {
 				select {
 				case prefetchSlots <- struct{}{}:
-				case <-ctx.Done():
-					fail(ctx.Err())
+				case <-prefetchCtx.Done():
+					fail(prefetchCtx.Err())
 					return
 				}
-				parsed, err := asm2lowir.ParseBatch(ctx, artifact, boundaries, batches[b].start, batches[b].end, core.FunctionID(batches[b].start+1), asmOptions...)
+				parsed, err := asm2lowir.ParseBatch(prefetchCtx, artifact, boundaries, batches[b].start, batches[b].end, core.FunctionID(batches[b].start+1), asmOptions...)
 				if err != nil {
 					fail(err)
 					return
@@ -726,7 +749,7 @@ func streamSSAOrSource(ctx context.Context, w io.Writer, emitHeader func() error
 					continue
 				}
 				prefetchedStats[b] = lowIRBatchStats(parsed.IR)
-				conv, err := lowir2ssa.Convert(ctx, parsed.IR, baseConvertOpts...)
+				conv, err := lowir2ssa.Convert(prefetchCtx, parsed.IR, baseConvertOpts...)
 				if err != nil {
 					fail(err)
 					return
@@ -786,6 +809,8 @@ func streamSSAOrSource(ctx context.Context, w io.Writer, emitHeader func() error
 				case <-prefetchReady[b]:
 				case <-prefetchDone:
 					return nil, prefetchErr
+				case <-batchCtx.Done():
+					return nil, batchCtx.Err()
 				}
 				if prefetched[b] == nil {
 					chunk.diagnostics = append([]core.Diagnostic(nil), prefetchedDiagnostics[b]...)
@@ -824,6 +849,11 @@ func streamSSAOrSource(ctx context.Context, w io.Writer, emitHeader func() error
 				}
 				chunk.diagnostics = append(chunk.diagnostics, conv.Diagnostics...)
 			}
+			defer func() {
+				if conv != nil && conv.Program != nil && conv.Program.Cache != nil && !conv.Program.Cache.IsClosed() {
+					conv.Program.Cache.CloseWithoutSave()
+				}
+			}()
 
 			var funcs []*ssa.Function
 			var batchExterns []string
@@ -854,6 +884,10 @@ func streamSSAOrSource(ctx context.Context, w io.Writer, emitHeader func() error
 
 			buf := acquireBatchBuf()
 			for _, fn := range funcs {
+				if err := batchCtx.Err(); err != nil {
+					releaseBatchBuf(buf)
+					return nil, err
+				}
 				if settings.Mode == ModeSSAIR {
 					if err := ssairtext.FormatTo(buf, fn); err != nil {
 						releaseBatchBuf(buf)
@@ -1068,6 +1102,9 @@ func buildProgramSummary(ctx context.Context, artifact *core.Artifact, boundarie
 				}
 				local := ssapass.NewProgramSummary()
 				local.CollectProgram(conv.Program)
+				if conv.Program != nil && conv.Program.Cache != nil && !conv.Program.Cache.IsClosed() {
+					conv.Program.Cache.CloseWithoutSave()
+				}
 				conv = nil
 				if isHeavy {
 					<-heavySem

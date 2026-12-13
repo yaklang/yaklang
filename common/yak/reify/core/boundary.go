@@ -1,5 +1,7 @@
 package core
 
+import "context"
+
 // BoundarySource identifies how a function boundary was discovered.
 type BoundarySource string
 
@@ -82,6 +84,10 @@ type BoundaryStats struct {
 // BoundaryHints carries format facts that help an architecture parser find
 // function boundaries. Loaders fill it; they never decode instructions.
 type BoundaryHints struct {
+	// Context optionally bounds boundary discovery. When canceled, discoverers
+	// stop scanning and return ctx.Err() instead of spinning until completion.
+	Context context.Context
+
 	// ExecSections lists file-backed executable ranges in image addresses.
 	ExecSections []Region
 
@@ -143,4 +149,10 @@ type BoundaryResult struct {
 // code region into functions implement it; asm2lowir calls it before parsing.
 type BoundaryDiscoverer interface {
 	DiscoverBoundaries(reader *ByteReader, hints BoundaryHints, image *Image) (BoundaryResult, error)
+}
+
+// ContextBoundaryDiscoverer is an optional Parser capability that accepts a
+// cancellation context directly for boundary discovery.
+type ContextBoundaryDiscoverer interface {
+	DiscoverBoundariesWithContext(ctx context.Context, reader *ByteReader, hints BoundaryHints, image *Image) (BoundaryResult, error)
 }

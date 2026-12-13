@@ -105,7 +105,7 @@ func ResolveEntryInArtifact(ctx context.Context, artifact *core.Artifact) (*Entr
 		}, nil
 	}
 	entry := *artifact.Image.Entry
-	boundaries, _, err := asm2lowir.Discover(artifact, asm2lowir.WithAll())
+	boundaries, _, err := asm2lowir.DiscoverContext(ctx, artifact, asm2lowir.WithAll())
 	if err != nil {
 		return nil, err
 	}

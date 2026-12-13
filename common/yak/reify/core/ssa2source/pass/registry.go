@@ -1,6 +1,7 @@
 package pass
 
 import (
+	"context"
 	"fmt"
 	"sync"
 
@@ -53,7 +54,18 @@ func ApplySelected(program *ssa.Program, names ...string) error {
 // ApplySelectedWith runs named SSA passes and supplies the string lookup used
 // by the type-redefinition pass.
 func ApplySelectedWith(program *ssa.Program, stringAt func(uint64) (string, bool), names ...string) error {
+	return ApplySelectedWithContext(context.Background(), program, stringAt, names...)
+}
+
+// ApplySelectedWithContext runs named SSA passes and aborts promptly between
+// passes when ctx is canceled.
+func ApplySelectedWithContext(ctx context.Context, program *ssa.Program, stringAt func(uint64) (string, bool), names ...string) error {
 	for _, name := range names {
+		if ctx != nil {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+		}
 		if name == "redefine-type-value" {
 			var options []Option
 			if stringAt != nil {

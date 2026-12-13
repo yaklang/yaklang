@@ -7,6 +7,7 @@ import (
 	"hash/fnv"
 	"math"
 	"math/big"
+	"math/bits"
 	"regexp"
 	"sort"
 	"strconv"
@@ -191,15 +192,18 @@ type ssaEmitter struct {
 	importKinds     map[string]string
 	declaredExterns map[string]bool
 
-	functions      []*ssa.Function
-	selected       map[string]bool
-	functionByName map[string]*ssa.Function
-	cNames         map[string]string
-	funcByAddr     map[uint64]string
-	recoveredCache map[recoveredLookup]int64
-	analyzeCache   map[recoveredLookup]addressInfo
-	activePhi      map[int64]bool
-	callParams     map[string][]*Local
+	functions         []*ssa.Function
+	selected          map[string]bool
+	functionByName    map[string]*ssa.Function
+	cNames            map[string]string
+	funcByAddr        map[uint64]string
+	recoveredCache    map[recoveredLookup]int64
+	analyzeCache      map[int64]cachedAnalyze
+	analyzeDepthCache map[recoveredLookup]addressInfo
+	sigCache          map[int64]cachedSignature
+	activePhi         map[int64]int
+	phiStack          []phiAnalyzeFrame
+	callParams        map[string][]*Local
 
 	partial        bool
 	noExterns      bool
@@ -489,7 +493,10 @@ func (e *ssaEmitter) emitDataRelocations() {
 	dataRelocs := make(map[blobPair][]offPair)
 	var fnRelocs []fnReloc
 	seenAddr := make(map[uint64]bool)
-	for _, rel := range e.artifact.Image.Relocations {
+	for idx, rel := range e.artifact.Image.Relocations {
+		if idx&4095 == 0 && e.ctx != nil && e.ctx.Err() != nil {
+			return
+		}
 		if rel.Address < minBlobAddr || rel.Address >= maxBlobAddr || seenAddr[rel.Address] {
 			continue
 		}
@@ -647,7 +654,29 @@ func (e *ssaEmitter) abiComment(ret *CType, params []*Local) string {
 	return fmt.Sprintf("%s: args %s; return %s(%s)", e.p.abiLabel(), strings.Join(arguments, ", "), register, kind)
 }
 
+type cachedSignature struct {
+	ret    *CType
+	params []*Local
+	name   string
+}
+
 func (e *ssaEmitter) signature(function *ssa.Function) (*CType, []*Local, string) {
+	if function != nil && e.sigCache != nil {
+		if cached, ok := e.sigCache[function.GetId()]; ok {
+			return cached.ret, cached.params, cached.name
+		}
+	}
+	ret, params, name := e.computeSignature(function)
+	if function != nil {
+		if e.sigCache == nil {
+			e.sigCache = make(map[int64]cachedSignature, len(e.functions)+4)
+		}
+		e.sigCache[function.GetId()] = cachedSignature{ret: ret, params: params, name: name}
+	}
+	return ret, params, name
+}
+
+func (e *ssaEmitter) computeSignature(function *ssa.Function) (*CType, []*Local, string) {
 	name := e.cFunctionName(function.GetName())
 	description := e.modelFunction(function.GetName())
 	goABI := e.artifact != nil && e.artifact.Language != nil && e.artifact.Language.Language == core.LanguageGo
@@ -1119,8 +1148,9 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 	e.fn = function
 	e.savedFrameSlot = false
 	e.recoveredCache = nil
-	e.analyzeCache = nil
+	e.clearAnalyzeCache()
 	e.activePhi = nil
+	e.phiStack = nil
 	e.dfn = e.modelFunction(function.GetName())
 	e.frame = e.machine.Frames[function]
 	e.frameID++
@@ -1150,11 +1180,11 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 	e.collectEffects()
 	e.savedFrameSlot = e.detectSavedFramePointerSlot()
 	e.collectValues()
-	e.analyzeCache = nil
+	e.clearAnalyzeCache()
 	e.frameSize, e.frameAbove = e.frameExtents()
 	// frameExtents populates analyzeCache before emitValue may inline single-use
 	// TypeCasts into e.valueNames; clear it so block emission never reads stale names.
-	e.analyzeCache = nil
+	e.clearAnalyzeCache()
 
 	fmt.Fprintf(&e.out, "/* ABI %s */\n", e.abiComment(ret, params))
 	fmt.Fprintf(&e.out, "static %s %s(%s) {\n", CTypeName(ret), name, e.paramDecls(params))
@@ -1371,6 +1401,7 @@ func (e *ssaEmitter) localOffset(base string, offset int64) (int64, bool) {
 }
 
 func (e *ssaEmitter) hasAliasedFrameAccess() bool {
+	noFrame := make(map[int64]int)
 	if e.machine != nil {
 		for _, eff := range e.machine.Effects[e.fn] {
 			if eff.Address == nil {
@@ -1378,7 +1409,7 @@ func (e *ssaEmitter) hasAliasedFrameAccess() bool {
 			}
 			info := e.analyzeRaw(eff.Address, 0)
 			if !info.failed && info.base == "frame" && info.index != "" {
-				e.analyzeCache = nil
+				e.clearAnalyzeCache()
 				return true
 			}
 			// A memory effect through a non-direct frame pointer (such as a
@@ -1386,12 +1417,12 @@ func (e *ssaEmitter) hasAliasedFrameAccess() bool {
 			// frame-pointer phis) accesses __reify_frame directly; promoting
 			// scalar/struct slots into standalone C locals would split those
 			// accesses across two distinct objects.
-			if (info.failed || info.base != "frame") && e.valueDependsOnFrame(eff.Address, 0, nil) {
-				e.analyzeCache = nil
+			if (info.failed || info.base != "frame") && e.valueDependsOnFrameMemo(eff.Address, 0, nil, noFrame) {
+				e.clearAnalyzeCache()
 				return true
 			}
 		}
-		e.analyzeCache = nil
+		e.clearAnalyzeCache()
 	}
 	if e.fn != nil {
 		for _, blockID := range e.fn.Blocks {
@@ -1413,7 +1444,7 @@ func (e *ssaEmitter) hasAliasedFrameAccess() bool {
 					continue
 				}
 				if cname := callee.GetName(); cname == "__reify_v128_load" || cname == "__reify_v128_store" {
-					if addrVal, ok := call.GetValueById(call.Args[0]); ok && e.valueDependsOnFrame(addrVal, 0, nil) {
+					if addrVal, ok := call.GetValueById(call.Args[0]); ok && e.valueDependsOnFrameMemo(addrVal, 0, nil, noFrame) {
 						return true
 					}
 				}
@@ -1448,12 +1479,21 @@ func (e *ssaEmitter) collectRecoveredLocals() {
 }
 
 func (e *ssaEmitter) valueDependsOnFrame(value ssa.Value, depth int, seen map[int64]bool) bool {
+	return e.valueDependsOnFrameMemo(value, depth, seen, nil)
+}
+
+func (e *ssaEmitter) valueDependsOnFrameMemo(value ssa.Value, depth int, seen map[int64]bool, noFrame map[int64]int) bool {
 	if value == nil || depth > 12 {
 		return false
 	}
 	id := value.GetId()
 	if seen[id] {
 		return false
+	}
+	if noFrame != nil {
+		if minDepth, ok := noFrame[id]; ok && depth >= minDepth {
+			return false
+		}
 	}
 	if param, ok := value.(*ssa.Parameter); ok {
 		return param.GetName() == "frame"
@@ -1464,22 +1504,29 @@ func (e *ssaEmitter) valueDependsOnFrame(value ssa.Value, depth int, seen map[in
 	seen[id] = true
 	if cast, ok := ssa.ToTypeCast(value); ok {
 		if inner, ok := e.fn.GetValueById(cast.Value); ok {
-			return e.valueDependsOnFrame(inner, depth+1, seen)
+			if e.valueDependsOnFrameMemo(inner, depth+1, seen, noFrame) {
+				return true
+			}
 		}
 	}
 	if binop, ok := ssa.ToBinOp(value); ok {
-		if left, ok := e.fn.GetValueById(binop.X); ok && e.valueDependsOnFrame(left, depth+1, seen) {
+		if left, ok := e.fn.GetValueById(binop.X); ok && e.valueDependsOnFrameMemo(left, depth+1, seen, noFrame) {
 			return true
 		}
-		if right, ok := e.fn.GetValueById(binop.Y); ok && e.valueDependsOnFrame(right, depth+1, seen) {
+		if right, ok := e.fn.GetValueById(binop.Y); ok && e.valueDependsOnFrameMemo(right, depth+1, seen, noFrame) {
 			return true
 		}
 	}
 	if phi, ok := ssa.ToPhi(value); ok {
 		for _, edgeID := range phi.Edge {
-			if edge, ok := e.fn.GetValueById(edgeID); ok && e.valueDependsOnFrame(edge, depth+1, seen) {
+			if edge, ok := e.fn.GetValueById(edgeID); ok && e.valueDependsOnFrameMemo(edge, depth+1, seen, noFrame) {
 				return true
 			}
+		}
+	}
+	if noFrame != nil {
+		if prev, ok := noFrame[id]; !ok || depth < prev {
+			noFrame[id] = depth
 		}
 	}
 	return false
@@ -2092,7 +2139,9 @@ func (e *ssaEmitter) emitValue(value ssa.Value) bool {
 		user := value.GetUsers()[0]
 		if sameBlockAfterDefinition(cast.GetBlock(), id, user.GetId()) {
 			e.valueNames[id] = expression
-			e.analyzeCache = nil
+			if e.isAnalyzeCached(id) {
+				e.clearAnalyzeCache()
+			}
 			return false
 		}
 	}
@@ -3040,6 +3089,9 @@ func (e *ssaEmitter) importedSlotNames() []string {
 	// declaration before its first use.
 	savedFn := e.fn
 	savedAnalyze := e.analyzeCache
+	savedAnalyzeDepth := e.analyzeDepthCache
+	savedActivePhi := e.activePhi
+	savedPhiStack := e.phiStack
 	savedRecovered := e.recoveredCache
 	savedValueTypes := e.valueTypes
 	savedValueNames := e.valueNames
@@ -3048,7 +3100,9 @@ func (e *ssaEmitter) importedSlotNames() []string {
 			continue
 		}
 		e.fn = function
-		e.analyzeCache = nil
+		e.clearAnalyzeCache()
+		e.activePhi = nil
+		e.phiStack = nil
 		e.recoveredCache = nil
 		e.valueTypes = make(map[int64]*CType)
 		e.valueNames = make(map[int64]string)
@@ -3083,6 +3137,9 @@ func (e *ssaEmitter) importedSlotNames() []string {
 	}
 	e.fn = savedFn
 	e.analyzeCache = savedAnalyze
+	e.analyzeDepthCache = savedAnalyzeDepth
+	e.activePhi = savedActivePhi
+	e.phiStack = savedPhiStack
 	e.recoveredCache = savedRecovered
 	e.valueTypes = savedValueTypes
 	e.valueNames = savedValueNames
@@ -3710,6 +3767,40 @@ type recoveredLookup struct {
 	depth int
 }
 
+type cachedAnalyze struct {
+	info   addressInfo
+	height int
+}
+
+type phiAnalyzeMemo struct {
+	info      addressInfo
+	cycleMask uint32
+	height    int
+	depthHit  bool
+}
+
+type phiAnalyzeFrame struct {
+	id   int64
+	memo map[recoveredLookup]phiAnalyzeMemo
+}
+
+func (e *ssaEmitter) clearAnalyzeCache() {
+	e.analyzeCache = nil
+	e.analyzeDepthCache = nil
+}
+
+func (e *ssaEmitter) isAnalyzeCached(id int64) bool {
+	if _, ok := e.analyzeCache[id]; ok {
+		return true
+	}
+	for k := range e.analyzeDepthCache {
+		if k.id == id {
+			return true
+		}
+	}
+	return false
+}
+
 // recoveredID finds the value behind a cast or constant offset whose recovered
 // type applies to the address. A call argument such as &head->name has no memory
 // op of its own, but the load of head does.
@@ -3722,7 +3813,8 @@ func (e *ssaEmitter) recoveredID(value ssa.Value, depth int) (result int64) {
 		return id
 	}
 	// A phi may reference itself on many incoming edges. Depth alone bounds
-	// stack use, not work. Cache misses too, at the same remaining depth.
+	// stack use, not work. Pre-seed with 0 before recursing so self-cycles stop
+	// immediately instead of walking to the depth bound.
 	k := recoveredLookup{id, depth}
 	if hit, ok := e.recoveredCache[k]; ok {
 		return hit
@@ -3730,6 +3822,7 @@ func (e *ssaEmitter) recoveredID(value ssa.Value, depth int) (result int64) {
 	if e.recoveredCache == nil {
 		e.recoveredCache = make(map[recoveredLookup]int64)
 	}
+	e.recoveredCache[k] = 0
 	defer func() { e.recoveredCache[k] = result }()
 	if cast, ok := ssa.ToTypeCast(value); ok {
 		if inner, ok := e.fn.GetValueById(cast.Value); ok {
@@ -3746,8 +3839,13 @@ func (e *ssaEmitter) recoveredID(value ssa.Value, depth int) (result int64) {
 		}
 	}
 	if phi, ok := ssa.ToPhi(value); ok {
-		for _, id := range phi.Edge {
-			if inner, ok := e.fn.GetValueById(id); ok {
+		var prev int64
+		for i, edgeID := range phi.Edge {
+			if i > 0 && edgeID == prev {
+				continue
+			}
+			prev = edgeID
+			if inner, ok := e.fn.GetValueById(edgeID); ok {
 				if found := e.recoveredID(inner, depth+1); found != 0 {
 					return found
 				}
@@ -3770,8 +3868,7 @@ func (e *ssaEmitter) withRecoveredType(info addressInfo, id int64) addressInfo {
 	return info
 }
 
-func (e *ssaEmitter) analyze(value ssa.Value, depth int) addressInfo {
-	info := e.analyzeRaw(value, depth)
+func (e *ssaEmitter) finishAnalyze(value ssa.Value, info addressInfo) addressInfo {
 	if info.id == 0 && value != nil {
 		info.id = e.recoveredID(value, 0)
 	}
@@ -3787,32 +3884,94 @@ func (e *ssaEmitter) analyze(value ssa.Value, depth int) addressInfo {
 	return info
 }
 
-func (e *ssaEmitter) analyzeRaw(value ssa.Value, depth int) (result addressInfo) {
-	if value == nil || depth > 16 || (e.ctx != nil && e.ctx.Err() != nil) {
-		return addressInfo{failed: true}
+func (e *ssaEmitter) analyze(value ssa.Value, depth int) addressInfo {
+	return e.finishAnalyze(value, e.analyzeRaw(value, depth))
+}
+
+func (e *ssaEmitter) analyzeRaw(value ssa.Value, depth int) addressInfo {
+	info, _, _, _, _ := e.analyzeRawTracked(value, depth)
+	return info
+}
+
+func (e *ssaEmitter) analyzeRawTracked(value ssa.Value, depth int) (result addressInfo, cycleMask uint32, anyCycle bool, height int, depthHit bool) {
+	if value == nil || (e.ctx != nil && e.ctx.Err() != nil) {
+		return addressInfo{failed: true}, 0, false, 0, false
+	}
+	if depth > 16 {
+		return addressInfo{failed: true}, 0, false, 0, true
 	}
 	id := value.GetId()
-	cacheable := len(e.activePhi) == 0 && e.fn != nil
-	cacheKey := recoveredLookup{id, depth}
-	if cacheable && e.analyzeCache != nil {
-		if hit, ok := e.analyzeCache[cacheKey]; ok {
-			return hit
-		}
+	if idx, active := e.activePhi[id]; active {
+		return addressInfo{failed: true}, uint32(1) << idx, true, 0, false
 	}
-	if cacheable {
+	if e.fn != nil {
+		if entry, ok := e.analyzeCache[id]; ok && depth+entry.height <= 16 {
+			return entry.info, 0, false, entry.height, false
+		}
+		cacheKey := recoveredLookup{id, depth}
+		if hit, ok := e.analyzeDepthCache[cacheKey]; ok {
+			return hit, 0, false, 0, true
+		}
+		for i := len(e.phiStack) - 1; i >= 0; i-- {
+			if m, ok := e.phiStack[i].memo[cacheKey]; ok {
+				return m.info, m.cycleMask, true, m.height, m.depthHit
+			}
+		}
 		defer func() {
-			if len(e.activePhi) == 0 {
-				if e.analyzeCache == nil {
-					e.analyzeCache = make(map[recoveredLookup]addressInfo)
+			if e.ctx != nil && e.ctx.Err() != nil {
+				return
+			}
+			if cycleMask == 0 && !anyCycle {
+				if !depthHit {
+					if e.analyzeCache == nil {
+						e.analyzeCache = make(map[int64]cachedAnalyze)
+					}
+					e.analyzeCache[id] = cachedAnalyze{info: result, height: height}
+				} else {
+					if e.analyzeDepthCache == nil {
+						e.analyzeDepthCache = make(map[recoveredLookup]addressInfo)
+					}
+					e.analyzeDepthCache[cacheKey] = result
 				}
-				e.analyzeCache[cacheKey] = result
+				return
+			}
+			var targetIdx int
+			if cycleMask != 0 {
+				targetIdx = bits.Len32(cycleMask) - 1
+			} else if len(e.phiStack) > 0 {
+				targetIdx = len(e.phiStack) - 1
+			} else {
+				return
+			}
+			if targetIdx >= 0 && targetIdx < len(e.phiStack) {
+				if e.phiStack[targetIdx].memo == nil {
+					e.phiStack[targetIdx].memo = make(map[recoveredLookup]phiAnalyzeMemo)
+				}
+				e.phiStack[targetIdx].memo[cacheKey] = phiAnalyzeMemo{
+					info:      result,
+					cycleMask: cycleMask,
+					height:    height,
+					depthHit:  depthHit,
+				}
 			}
 		}()
+	}
+	mergeChild := func(cm uint32, ac bool, ch int, dh bool) {
+		cycleMask |= cm
+		if ac {
+			anyCycle = true
+		}
+		if ch+1 > height {
+			height = ch + 1
+		}
+		if dh {
+			depthHit = true
+		}
 	}
 	if cast, ok := ssa.ToTypeCast(value); ok {
 		inner, ok := cast.GetValueById(cast.Value)
 		if !ok || inner == nil {
-			return addressInfo{failed: true}
+			return addressInfo{failed: true}, cycleMask, anyCycle, height, depthHit
 		}
 		ptrBits := int64(e.p.bits)
 		if ptrBits == 0 {
@@ -3822,52 +3981,77 @@ func (e *ssaEmitter) analyzeRaw(value ssa.Value, depth int) (result addressInfo)
 		innerType := e.cType(inner.GetType())
 		if (dstType != nil && dstType.Kind != TypePointer && dstType.Bits > 0 && dstType.Bits < ptrBits) ||
 			(innerType != nil && innerType.Kind != TypePointer && innerType.Bits > 0 && innerType.Bits < ptrBits) {
-			return addressInfo{failed: true}
+			return addressInfo{failed: true}, cycleMask, anyCycle, height, depthHit
 		}
-		info := e.analyzeRaw(inner, depth+1)
+		info, cm, ac, ch, dh := e.analyzeRawTracked(inner, depth+1)
+		mergeChild(cm, ac, ch, dh)
 		if info.baseType == nil {
 			info.baseType = dstType
 		}
-		return info
+		return info, cycleMask, anyCycle, height, depthHit
 	}
 	if constant, ok := ssa.ToConstInst(value); ok {
 		if address, ok := constAddress(constant); ok {
-			return addressInfo{absolute: address, isAbsolute: true}
+			return addressInfo{absolute: address, isAbsolute: true}, 0, false, 0, false
 		}
-		return addressInfo{raw: e.constantExpression(constant)}
+		return addressInfo{raw: e.constantExpression(constant)}, 0, false, 0, false
 	}
 	if local := e.pointerAlias[value.GetId()]; local != nil {
-		return e.withRecoveredType(addressInfo{base: local.Name, baseType: local.Local.Type}, value.GetId())
+		return e.withRecoveredType(addressInfo{base: local.Name, baseType: local.Local.Type}, value.GetId()), 0, false, 0, false
 	}
 	if phi, ok := ssa.ToPhi(value); ok {
-		id := phi.GetId()
-		if e.activePhi[id] {
-			return addressInfo{failed: true}
-		}
+		myIdx := len(e.phiStack)
 		if e.activePhi == nil {
-			e.activePhi = make(map[int64]bool)
+			e.activePhi = make(map[int64]int)
 		}
-		e.activePhi[id] = true
-		defer delete(e.activePhi, id)
+		e.activePhi[id] = myIdx
+		e.phiStack = append(e.phiStack, phiAnalyzeFrame{id: id})
+		defer func() {
+			myBit := uint32(1) << myIdx
+			if cycleMask&myBit != 0 {
+				anyCycle = true
+				cycleMask &^= myBit
+			}
+			delete(e.activePhi, id)
+			e.phiStack = e.phiStack[:myIdx]
+		}()
 		var first addressInfo
+		var seenEdges map[int64]struct{}
+		if len(phi.Edge) > 4 {
+			seenEdges = make(map[int64]struct{}, len(phi.Edge))
+		}
+		var prevEdgeID int64
+		hasFirst := false
 		for index, edgeID := range phi.Edge {
+			if index > 0 && edgeID == prevEdgeID {
+				continue
+			}
+			prevEdgeID = edgeID
+			if seenEdges != nil {
+				if _, dup := seenEdges[edgeID]; dup {
+					continue
+				}
+				seenEdges[edgeID] = struct{}{}
+			}
 			edge, ok := phi.GetValueById(edgeID)
 			if !ok || edge == nil {
-				return e.withRecoveredType(addressInfo{raw: e.valueName(value.GetId()), baseType: e.valueTypes[value.GetId()]}, value.GetId())
+				return e.withRecoveredType(addressInfo{raw: e.valueName(value.GetId()), baseType: e.valueTypes[value.GetId()]}, value.GetId()), cycleMask, anyCycle, height, depthHit
 			}
-			info := e.analyzeRaw(edge, depth+1)
+			info, cm, ac, ch, dh := e.analyzeRawTracked(edge, depth+1)
+			mergeChild(cm, ac, ch, dh)
 			if info.failed {
-				return e.withRecoveredType(addressInfo{raw: e.valueName(value.GetId()), baseType: e.valueTypes[value.GetId()]}, value.GetId())
+				return e.withRecoveredType(addressInfo{raw: e.valueName(value.GetId()), baseType: e.valueTypes[value.GetId()]}, value.GetId()), cycleMask, anyCycle, height, depthHit
 			}
-			if index == 0 {
+			if !hasFirst {
 				first = info
+				hasFirst = true
 				continue
 			}
 			if info.base != first.base || info.raw != first.raw || info.disp != first.disp || info.index != first.index || info.isAbsolute != first.isAbsolute || info.absolute != first.absolute {
-				return e.withRecoveredType(addressInfo{raw: e.valueName(value.GetId()), baseType: e.valueTypes[value.GetId()]}, value.GetId())
+				return e.withRecoveredType(addressInfo{raw: e.valueName(value.GetId()), baseType: e.valueTypes[value.GetId()]}, value.GetId()), cycleMask, anyCycle, height, depthHit
 			}
 		}
-		return e.withRecoveredType(first, value.GetId())
+		return e.withRecoveredType(first, value.GetId()), cycleMask, anyCycle, height, depthHit
 	}
 	if binop, ok := ssa.ToBinOp(value); ok {
 		left, _ := e.fn.GetValueById(binop.X)
@@ -3875,7 +4059,8 @@ func (e *ssaEmitter) analyzeRaw(value ssa.Value, depth int) (result addressInfo)
 		switch binop.Op {
 		case ssa.OpAdd, ssa.OpSub:
 			if constant, ok := constInt(right); ok {
-				info := e.analyzeRaw(left, depth+1)
+				info, cm, ac, ch, dh := e.analyzeRawTracked(left, depth+1)
+				mergeChild(cm, ac, ch, dh)
 				if !info.failed {
 					if e.p.bits == 32 && info.base != "" {
 						constant = int64(int32(uint32(constant)))
@@ -3888,12 +4073,13 @@ func (e *ssaEmitter) analyzeRaw(value ssa.Value, depth int) (result addressInfo)
 					if e.p.bits == 32 && info.base != "" && !info.isAbsolute {
 						info.disp = int64(int32(info.disp))
 					}
-					return info
+					return info, cycleMask, anyCycle, height, depthHit
 				}
 			}
 			if binop.Op == ssa.OpAdd {
 				if constant, ok := constInt(left); ok {
-					info := e.analyzeRaw(right, depth+1)
+					info, cm, ac, ch, dh := e.analyzeRawTracked(right, depth+1)
+					mergeChild(cm, ac, ch, dh)
 					if !info.failed {
 						if e.p.bits == 32 && info.base != "" {
 							constant = int64(int32(uint32(constant)))
@@ -3902,21 +4088,23 @@ func (e *ssaEmitter) analyzeRaw(value ssa.Value, depth int) (result addressInfo)
 						if e.p.bits == 32 && info.base != "" && !info.isAbsolute {
 							info.disp = int64(int32(info.disp))
 						}
-						return info
+						return info, cycleMask, anyCycle, height, depthHit
 					}
 				}
 				if index, stride, ok := e.indexInfo(right); ok {
-					info := e.analyzeRaw(left, depth+1)
+					info, cm, ac, ch, dh := e.analyzeRawTracked(left, depth+1)
+					mergeChild(cm, ac, ch, dh)
 					if !info.failed && !info.isAbsolute && info.index == "" {
 						info.index, info.stride = index, stride
-						return info
+						return info, cycleMask, anyCycle, height, depthHit
 					}
 				}
 				if index, stride, ok := e.indexInfo(left); ok {
-					info := e.analyzeRaw(right, depth+1)
+					info, cm, ac, ch, dh := e.analyzeRawTracked(right, depth+1)
+					mergeChild(cm, ac, ch, dh)
 					if !info.failed && !info.isAbsolute && info.index == "" {
 						info.index, info.stride = index, stride
-						return info
+						return info, cycleMask, anyCycle, height, depthHit
 					}
 				}
 			}
@@ -3925,13 +4113,19 @@ func (e *ssaEmitter) analyzeRaw(value ssa.Value, depth int) (result addressInfo)
 			// `or dst, src, src` (PPC `mr`), or `xor dst, src, 0`. Unwrap identity
 			// moves so frame-pointer aliases (`move $fp, $sp`) resolve to `frame`.
 			if binop.Op == ssa.OpOr && binop.X == binop.Y {
-				return e.analyzeRaw(left, depth+1)
+				info, cm, ac, ch, dh := e.analyzeRawTracked(left, depth+1)
+				mergeChild(cm, ac, ch, dh)
+				return info, cycleMask, anyCycle, height, depthHit
 			}
 			if constant, ok := constInt(right); ok && constant == 0 {
-				return e.analyzeRaw(left, depth+1)
+				info, cm, ac, ch, dh := e.analyzeRawTracked(left, depth+1)
+				mergeChild(cm, ac, ch, dh)
+				return info, cycleMask, anyCycle, height, depthHit
 			}
 			if constant, ok := constInt(left); ok && constant == 0 {
-				return e.analyzeRaw(right, depth+1)
+				info, cm, ac, ch, dh := e.analyzeRawTracked(right, depth+1)
+				mergeChild(cm, ac, ch, dh)
+				return info, cycleMask, anyCycle, height, depthHit
 			}
 		case ssa.OpShl, ssa.OpMul:
 			if index, stride, ok := e.indexInfo(value); ok {
@@ -3939,31 +4133,31 @@ func (e *ssaEmitter) analyzeRaw(value ssa.Value, depth int) (result addressInfo)
 				// (index * stride), not an independent base pointer. Setting
 				// raw here caused lvalue() to fall back to base=raw and emit
 				// (raw + (index * stride)), doubling the scaled index.
-				return addressInfo{index: index, stride: stride}
+				return addressInfo{index: index, stride: stride}, cycleMask, anyCycle, height, depthHit
 			}
 		}
-		return e.withRecoveredType(addressInfo{raw: e.valueName(value.GetId())}, value.GetId())
+		return e.withRecoveredType(addressInfo{raw: e.valueName(value.GetId())}, value.GetId()), cycleMask, anyCycle, height, depthHit
 	}
 	if parameter, ok := ssa.ToParameter(value); ok {
 		if name, ok := e.paramNames[parameter.GetId()]; ok {
 			if name == "frame" {
-				return addressInfo{base: "frame", baseType: e.p.pointerType()}
+				return addressInfo{base: "frame", baseType: e.p.pointerType()}, 0, false, 0, false
 			}
 			if name == "0" {
-				return addressInfo{raw: "0"}
+				return addressInfo{raw: "0"}, 0, false, 0, false
 			}
 			if e.dfn != nil {
 				for _, param := range e.dfn.Params {
 					if param.Name == name {
-						return addressInfo{base: name, baseType: param.Type}
+						return addressInfo{base: name, baseType: param.Type}, 0, false, 0, false
 					}
 				}
 			}
-			return e.withRecoveredType(addressInfo{base: name, baseType: e.cType(value.GetType())}, value.GetId())
+			return e.withRecoveredType(addressInfo{base: name, baseType: e.cType(value.GetType())}, value.GetId()), 0, false, 0, false
 		}
 	}
 	if value.GetName() == "frame" || value.GetName() == "entry_rsp" {
-		return addressInfo{base: "frame", baseType: e.p.pointerType()}
+		return addressInfo{base: "frame", baseType: e.p.pointerType()}, 0, false, 0, false
 	}
 	if _, ok := ssa.ToUndefined(value); ok {
 		// A memory read is an undefined value too, but the load effect assigns
@@ -3975,7 +4169,9 @@ func (e *ssaEmitter) analyzeRaw(value ssa.Value, depth int) (result addressInfo)
 			// A load from a structure member takes the member type, so that a
 			// char** field stays char** instead of becoming the owning object.
 			if effect := e.loadResults[value.GetId()]; effect != nil && effect.Address != nil {
-				slot := e.analyze(effect.Address, depth+1)
+				rawSlot, cm, ac, ch, dh := e.analyzeRawTracked(effect.Address, depth+1)
+				mergeChild(cm, ac, ch, dh)
+				slot := e.finishAnalyze(effect.Address, rawSlot)
 				if e.savedFrameSlot && slot.local == nil && slot.base == "frame" && slot.disp == -e.p.pointerSize {
 					// The saved frame pointer at the top slot is the frame
 					// itself; keeping its -8 displacement shifts every local.
@@ -3991,14 +4187,14 @@ func (e *ssaEmitter) analyzeRaw(value ssa.Value, depth int) (result addressInfo)
 					}
 				}
 			}
-			return info
+			return info, cycleMask, anyCycle, height, depthHit
 		}
-		return addressInfo{raw: "0"}
+		return addressInfo{raw: "0"}, 0, false, 0, false
 	}
 	if local := e.pointerAlias[value.GetId()]; local != nil {
-		return e.withRecoveredType(addressInfo{base: local.Name, baseType: local.Local.Type}, value.GetId())
+		return e.withRecoveredType(addressInfo{base: local.Name, baseType: local.Local.Type}, value.GetId()), 0, false, 0, false
 	}
-	return e.withRecoveredType(addressInfo{base: e.valueName(value.GetId()), baseType: e.cType(value.GetType())}, value.GetId())
+	return e.withRecoveredType(addressInfo{base: e.valueName(value.GetId()), baseType: e.cType(value.GetType())}, value.GetId()), 0, false, 0, false
 }
 
 func constInt(value ssa.Value) (int64, bool) {

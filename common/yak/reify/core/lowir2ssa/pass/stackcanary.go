@@ -553,33 +553,91 @@ func (s *canaryState) markWritesOfCanaryValues() {
 }
 
 func (s *canaryState) deadCodeElimination() {
-	for {
-		used := make(map[core.ValueID]bool)
-		for blockIndex := range s.function.Blocks {
-			for _, instruction := range s.function.Blocks[blockIndex].Instructions {
-				for _, operand := range instruction.Operands {
-					if operand.Kind == core.OperandValue {
-						used[operand.Value] = true
+	if s.function == nil || len(s.function.Blocks) == 0 {
+		return
+	}
+	totalInsts := 0
+	var maxVal core.ValueID
+	for _, block := range s.function.Blocks {
+		totalInsts += len(block.Instructions)
+		for _, inst := range block.Instructions {
+			for _, res := range inst.Results {
+				if res.ID > maxVal {
+					maxVal = res.ID
+				}
+			}
+			for _, op := range inst.Operands {
+				if op.Kind == core.OperandValue && op.Value > maxVal {
+					maxVal = op.Value
+				}
+			}
+		}
+	}
+	if totalInsts == 0 {
+		return
+	}
+	uses := make([]int32, int(maxVal)+1)
+	deadBuf := make([]bool, totalInsts)
+	dead := make([][]bool, len(s.function.Blocks))
+	off := 0
+	for bi, block := range s.function.Blocks {
+		dead[bi] = deadBuf[off : off+len(block.Instructions)]
+		off += len(block.Instructions)
+		for _, inst := range block.Instructions {
+			for _, op := range inst.Operands {
+				if op.Kind == core.OperandValue && op.Value > 0 && op.Value <= maxVal {
+					uses[op.Value]++
+				}
+			}
+		}
+	}
+	anyRemoved := false
+	for changed := true; changed; {
+		changed = false
+		for bi := len(s.function.Blocks) - 1; bi >= 0; bi-- {
+			insts := s.function.Blocks[bi].Instructions
+			for ii := len(insts) - 1; ii >= 0; ii-- {
+				if dead[bi][ii] {
+					continue
+				}
+				inst := insts[ii]
+				if !removableWhenUnused(inst) {
+					continue
+				}
+				used := false
+				for _, res := range inst.Results {
+					if res.ID > 0 && res.ID <= maxVal && uses[res.ID] > 0 {
+						used = true
+						break
+					}
+				}
+				if used {
+					continue
+				}
+				dead[bi][ii] = true
+				changed = true
+				anyRemoved = true
+				for _, op := range inst.Operands {
+					if op.Kind == core.OperandValue && op.Value > 0 && op.Value <= maxVal {
+						uses[op.Value]--
 					}
 				}
 			}
 		}
-		changed := false
-		for blockIndex := range s.function.Blocks {
-			block := &s.function.Blocks[blockIndex]
-			instructions := make([]core.Instruction, 0, len(block.Instructions))
-			for _, instruction := range block.Instructions {
-				if removableWhenUnused(instruction) && !hasUsedResult(instruction, used) {
-					changed = true
-					continue
-				}
-				instructions = append(instructions, instruction)
+	}
+	if !anyRemoved {
+		return
+	}
+	for bi := range s.function.Blocks {
+		insts := s.function.Blocks[bi].Instructions
+		kept := insts[:0]
+		for ii, inst := range insts {
+			if dead[bi][ii] {
+				continue
 			}
-			block.Instructions = instructions
+			kept = append(kept, inst)
 		}
-		if !changed {
-			return
-		}
+		s.function.Blocks[bi].Instructions = kept
 	}
 }
 
@@ -604,15 +662,6 @@ func baseAddressIntrinsic(instruction core.Instruction) bool {
 	}
 	name := instruction.Operands[0].Name
 	return name == core.TLSBaseIntrinsic || name == core.CanaryIntrinsic
-}
-
-func hasUsedResult(instruction core.Instruction, used map[core.ValueID]bool) bool {
-	for _, result := range instruction.Results {
-		if used[result.ID] {
-			return true
-		}
-	}
-	return false
 }
 
 func (s *canaryState) removeUnreachable() {

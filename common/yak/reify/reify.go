@@ -117,7 +117,13 @@ type RelatedFunction struct {
 
 // Close releases the input opened by Lift.
 func (r *Result) Close() error {
-	if r == nil || r.Artifact == nil {
+	if r == nil {
+		return nil
+	}
+	if r.Program != nil && r.Program.Cache != nil && !r.Program.Cache.IsClosed() {
+		r.Program.Cache.CloseWithoutSave()
+	}
+	if r.Artifact == nil {
 		return nil
 	}
 	return r.Artifact.Close()
@@ -633,10 +639,6 @@ func Lift(ctx context.Context, path string, options ...Option) (*Result, error) 
 	result.Diagnostics = append(result.Diagnostics, converted.Diagnostics...)
 	result.Program = converted.Program
 	result.ProgramName = converted.Program.GetProgramName()
-	if err := applySSAPasses(converted.Program, artifact, settings.SSAPasses); err != nil {
-		return nil, err
-	}
-	ssa2source.AnnotateArtifact(converted.Program, artifact)
 	if settings.Mode == ModeSource || settings.Mode == ModeAll {
 		renderOptions := ssa2source.RenderOptions{
 			ExternalData: settings.ExternalData, CodeOnly: settings.CodeOnly,
@@ -720,13 +722,12 @@ func stringAtFunc(artifact *core.Artifact) func(uint64) (string, bool) {
 	return func(address uint64) (string, bool) { return artifact.StringAt(address, 128) }
 }
 
-func applySSAPasses(program *ssa.Program, artifact *core.Artifact, selected []string) error {
+func applySSAPasses(ctx context.Context, program *ssa.Program, artifact *core.Artifact, selected []string) error {
 	stringAt := stringAtFunc(artifact)
 	if len(selected) > 0 {
-		return ssapass.ApplySelectedWith(program, stringAt, selected...)
+		return ssapass.ApplySelectedWithContext(ctx, program, stringAt, selected...)
 	}
-	ssapass.ApplyDefault(program, stringAt)
-	return nil
+	return ssapass.ApplyDefaultContext(ctx, program, stringAt)
 }
 
 // WriteLanguage formats recovered language metadata into w.

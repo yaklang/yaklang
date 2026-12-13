@@ -32,7 +32,7 @@ func Demangle(name string) string {
 	if strings.HasPrefix(candidate, "__Z") {
 		candidate = candidate[1:]
 	}
-	return demangle.Filter(candidate)
+	return demangle.Filter(candidate, demangle.MaxLength(16))
 }
 
 // Encoded reports whether a name is an encoding this layer recognizes. The

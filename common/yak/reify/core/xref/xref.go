@@ -209,7 +209,7 @@ func Scan(ctx context.Context, artifact *core.Artifact, options Options) (*Resul
 			return nil, err
 		}
 		emit("boundaries", 0, 0, 0, true)
-		discovered, _, err := asm2lowir.Discover(artifact, asm2lowir.WithAll())
+		discovered, _, err := asm2lowir.DiscoverContext(ctx, artifact, asm2lowir.WithAll())
 		if err == nil {
 			boundaries = discovered
 		}

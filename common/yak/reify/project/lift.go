@@ -552,7 +552,10 @@ func (p *Project) WaitJob(ctx context.Context, jobID string, interval time.Durat
 		if next > 500*time.Millisecond {
 			next = 500 * time.Millisecond
 		}
-		interval = next
+		if next != interval {
+			interval = next
+			ticker.Reset(interval)
+		}
 		select {
 		case <-ctx.Done():
 			return handle, ctx.Err()

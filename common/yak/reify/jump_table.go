@@ -78,7 +78,7 @@ func lowIRFunctionsWithOptions(ctx context.Context, artifact *core.Artifact, nam
 		}
 		return functions, registers, nil
 	}
-	boundaries, _, err := asm2lowir.Discover(artifact, asm2lowir.WithAll())
+	boundaries, _, err := asm2lowir.DiscoverContext(ctx, artifact, asm2lowir.WithAll())
 	if err != nil {
 		return nil, registers, err
 	}
