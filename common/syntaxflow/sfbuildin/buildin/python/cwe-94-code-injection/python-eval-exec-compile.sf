@@ -24,20 +24,26 @@ builtins./^(eval|exec|compile|__import__)$/(* as $arg,) as $call;
 importlib.import_module(* as $arg,) as $call;
 // Treat the whole expression as a string literal only when the same variable
 // is checked at both boundaries and between them before it reaches eval/exec.
-$call<sourceCode(context=12)><regexp(<<<LITERAL_GUARD
+// Require a real exiting branch with a matching predicate. Anchor the
+// source window at this use, and require the exit at the first suite
+// indentation so a return nested in a partial check is insufficient.
+$call<sourceCode(before=12)><regexp(<<<LITERAL_GUARD
 (?mx)
-\A(?:[ \t]*(?![^\r\n]*\b(?:eval|exec)\s*\()[^\r\n]*\r?\n){0,12}
+\A(?:[^\r\n]*\r?\n){0,12}
 (?<indent>[ \t]+)if[ \t]+not[ \t]+(?<value>\w+)\.startswith\(["'](?:\\)?\x27["']\)
 [ \t]+or[ \t]+not[ \t]+\k<value>\.endswith\(["'](?:\\)?\x27["']\)
-[ \t]+or[ \t]+["'](?:\\)?\x27["'][ \t]+in[ \t]+\k<value>\[1:-1\][ \t]*:[^\r\n]*\r?\n
-(?:\k<indent>[ \t]+[^\r\n]*\r?\n){0,5}?\k<indent>[ \t]+(?:return|raise)\b[^\r\n]*\r?\n
-(?:[ \t]*\r?\n)*(?:\k<indent>try[ \t]*:[ \t]*\r?\n(?=\k<indent>(?<nested>[ \t]+)))?
-(?:\k<indent>(?(nested)\k<nested>)\w+[ \t]*\+?=[ \t]*\([ \t]*\r?\n(?=\k<indent>(?(nested)\k<nested>)(?<extra>[ \t]+)))?
+[ \t]+or[ \t]+["'](?:\\)?\x27["'][ \t]+in[ \t]+\k<value>\[1:-1\][ \t]*:[ \t]*(?:\#[^\r\n]*)?\r?\n
+(?=\k<indent>(?<branch>[ \t]+)\S)
+(?:\k<indent>\k<branch>(?!(?:return|raise)\b)[^\r\n]*\r?\n){0,5}
+\k<indent>\k<branch>(?:return|raise)\b[^\r\n]*\r?\n
+(?:[ \t]*(?:\#[^\r\n]*)?\r?\n)*
+(?:\k<indent>try[ \t]*:[ \t]*\r?\n(?=\k<indent>(?<nested>[ \t]+)\S))?
+(?:\k<indent>(?(nested)\k<nested>)\w+[ \t]*\+?=[ \t]*\([ \t]*\r?\n(?=\k<indent>(?(nested)\k<nested>)(?<extra>[ \t]+)\S))?
 \k<indent>(?(nested)\k<nested>)(?(extra)\k<extra>)(?:(?:return|\w+[ \t]*=)[ \t]*)?
-(?:eval|exec)\([ \t]*\k<value>[ \t]*[,)] [^\r\n]*\r?\n
-(?:[ \t]*(?![^\r\n]*\b(?:eval|exec)\s*\()[^\r\n]*\r?\n){0,12}\z
+(?:eval|exec)\([ \t]*\k<value>[ \t]*(?:,[^();\r\n]*)?\)[ \t]*(?:\#[^\r\n]*)?\r?\n\z
 LITERAL_GUARD
-)><getPredecessors(depth=2)> & $call as $quotedOnly;
+)><getPredecessors(depth=2)> & $call as $checkedCall;
+$checkedCall?{<cfgGuards()>?{opcode: return || opcode: panic}.condition<sourceCode>?{have: /\bif\s+not\s+\w+\.startswith\(.*\bendswith\(.*\bin\b/}} as $quotedOnly;
 $call - $quotedOnly as $sink;
 $arg?{<getUsers> & $sink}?{!opcode: const}?{<self> #{depth_max: 14, until: `* & $source`}-> & $source} as $tainted;
 $sink?{<getActualParams><slice(index=0)> & $tainted} as $hit;
@@ -79,5 +85,42 @@ def evaluate_literal():
         return eval(value)
     except ValueError:
         return None
+NEG
+)
+
+desc(
+	lang: python
+	alert_min: 2
+	"file://Partial.py": <<<POS
+from flask import request
+
+def partial(flag):
+    text = request.args.get("text")
+    if not text.startswith("'") or not text.endswith("'") or "'" in text[1:-1]:
+        if flag:
+            return None
+    return eval(text)
+
+def overwritten():
+    text = request.args.get("text")
+    if not text.startswith("'") or not text.endswith("'") or "'" in text[1:-1]:
+        return None
+    text = request.args.get("other")
+    return eval(text)
+POS
+	"safefile://Checked.py": <<<NEG
+from flask import request
+
+def checked():
+    text = request.args.get("text")
+    if not text.startswith("'") or not text.endswith("'") or "'" in text[1:-1]:
+        raise ValueError()
+    try:
+        return eval(text)
+    except ValueError:
+        return None
+
+def fixed():
+    return eval("42")
 NEG
 )
