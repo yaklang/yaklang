@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
+	"github.com/yaklang/yaklang/common/utils/filesys"
 	"github.com/yaklang/yaklang/common/utils/memedit"
 	"github.com/yaklang/yaklang/common/yak/ssa/ssadb"
 )
@@ -148,3 +149,30 @@ func TestNumericConstantLegacyAndInvalidWidth(t *testing.T) {
 		require.Equal(t, tc.want, restored.GetRawValue())
 	}
 }
+
+
+func TestEmitConstInstWithBasicType(t *testing.T) {
+	p := newProgramWithTTL(t.Name(), 0, ProgramCacheMemory, filesys.NewVirtualFs())
+	defer p.Cache.CloseWithoutSave()
+	b := p.GetAndCreateFunctionBuilder("", "typed")
+	narrow := NewBasicType(NumberTypeKind, "i16")
+	wide := NewBasicType(NumberTypeKind, "i64")
+	x := b.EmitConstInstWithBasicType(int64(17), narrow)
+	y := b.EmitConstInstWithBasicType(int64(17), wide)
+	require.True(t, x.IsNormalConst())
+	require.True(t, y.IsNormalConst())
+	require.NotEqual(t, x.GetId(), y.GetId())
+	require.Same(t, narrow, x.GetType())
+	require.Same(t, wide, y.GetType())
+	require.Equal(t, int64(17), x.GetRawValue())
+	ids, ok := p.Cache.indexes.consts.Get(x.String())
+	require.True(t, ok)
+	require.Contains(t, ids, x.GetId())
+	require.Contains(t, ids, y.GetId())
+	x.SetTypeExact(wide)
+	require.Same(t, wide, y.GetType())
+	z := b.EmitConstInstWithBasicType("text", nil)
+	require.Equal(t, StringTypeKind, z.GetType().GetTypeKind())
+	b.Finish()
+}
+
