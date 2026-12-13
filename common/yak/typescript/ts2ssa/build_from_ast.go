@@ -48,6 +48,7 @@ func (b *builder) VisitSourceFile(sourcefile *ast.SourceFile) interface{} {
 		if lib == nil {
 			lib = prog.NewLibrary(fileUrl, []string{fileUrl})
 		}
+		prog.RegisterUnitFileLibrary(lib)
 
 		lib.PushEditor(sourceEditor)
 
