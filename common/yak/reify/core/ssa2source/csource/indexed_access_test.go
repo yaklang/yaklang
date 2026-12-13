@@ -105,6 +105,26 @@ func TestDeclaredElementDisplacement(t *testing.T) {
 	}
 }
 
+func TestByteAccessThroughWiderPointer(t *testing.T) {
+	e := &ssaEmitter{p: &platform{pointerSize: 8}, model: &Model{}}
+	info := addressInfo{base: "(p + i)", baseType: &CType{Kind: TypePointer, Size: 8, Elem: unsignedType(8)}}
+	for _, offset := range []int64{-1, 3} {
+		info.disp = offset
+		if got, want := e.lvalue(info, unsignedType(1)), fmt.Sprintf("((uint8_t *)((p + i)))[%d]", offset); got != want {
+			t.Errorf("byte offset %d: %s, want %s", offset, got, want)
+		}
+		for _, typ := range []*CType{signedType(1), unsignedType(4)} {
+			if got := e.lvalue(info, typ); !strings.Contains(got, "("+CTypeName(typ)+" *)") {
+				t.Errorf("lost %s access at offset %d: %s", CTypeName(typ), offset, got)
+			}
+		}
+	}
+	info.disp = -1 << 63
+	if got := e.lvalue(info, unsignedType(1)); !strings.Contains(got, " - 0x8000000000000000") {
+		t.Errorf("lost displacement at signed limit: %s", got)
+	}
+}
+
 // The trial pass must keep observing a load after the cast disappears.
 func TestLoadedAddressElementViews(t *testing.T) {
 	word := unsignedType(8)

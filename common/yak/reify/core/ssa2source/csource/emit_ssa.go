@@ -3497,6 +3497,7 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 	e.compactGuards(rangeStart)
 	e.joinCrossedArms(rangeStart)
 	e.loopLocals = e.recoverCountedLoop(rangeStart)
+	e.recoverPointerLoop(rangeStart)
 	object := e.returnedStruct()
 	if object != "" {
 		e.selectFieldInitializers(rangeStart, object)
@@ -10526,8 +10527,7 @@ func (e *ssaEmitter) lvalue(info addressInfo, fallback *CType) string {
 		if address, ok := e.dataBaseOffset(base, info.disp, base); ok {
 			return fmt.Sprintf("(*(%s *)(uintptr_t)(%s))", CTypeName(fallback), address)
 		}
-		address := offsetExpression(e.bytePointerBase(base, baseType), info.disp)
-		return e.derefAddress(fallback, address)
+		return e.displacedAccess(base, baseType, fallback, info.disp)
 	}
 	if typ != nil && typ.Kind == TypeStruct {
 		if suffix, _, ok := e.resolveMember(typ, info.disp); ok {
@@ -10540,7 +10540,18 @@ func (e *ssaEmitter) lvalue(info addressInfo, fallback *CType) string {
 	if address, ok := e.dataBaseOffset(base, info.disp, base); ok {
 		return fmt.Sprintf("(*(%s *)(uintptr_t)%s)", CTypeName(fallback), address)
 	}
-	return fmt.Sprintf("(*(%s *)(uintptr_t)%s)", CTypeName(fallback), offsetExpression(basePtrExpr, info.disp))
+	return e.displacedAccess(base, baseType, fallback, info.disp)
+}
+
+// The byte cast already supplies the pointee of a byte access. Index
+// that pointer directly. Keep subtraction for the one displacement
+// whose magnitude does not fit a signed decimal literal.
+func (e *ssaEmitter) displacedAccess(base string, baseType, access *CType, disp int64) string {
+	pointer := e.bytePointerBase(base, baseType)
+	if pointer != base && disp != -1<<63 && CTypeName(access) == "uint8_t" {
+		return fmt.Sprintf("%s[%d]", pointer, disp)
+	}
+	return e.derefAddress(access, offsetExpression(pointer, disp))
 }
 
 // dataBaseOffset relocates a constant image displacement in base+disp accesses
