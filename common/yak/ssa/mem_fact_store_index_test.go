@@ -119,3 +119,48 @@ func TestMemFactStoreForEachOpByFuncVisitsInPlace(t *testing.T) {
 		return true
 	})
 }
+
+func TestMemFactStoreLateIndexesSeeReplacements(t *testing.T) {
+	store := newMemFactStore(ProgramCacheMemory, "late-index", nil)
+	edge := ssadb.IrAliasEdge{DstID: 20, SrcID: 30, EdgeKind: int64(ssadb.AliasEdgePtrOffset), FuncID: 1}
+	store.RecordAliasEdge(edge)
+	kind := int64(ssadb.MemOpLoad)
+	store.RecordOp(memTestOp(20, kind, 0, 50, 1))
+	require.Len(t, store.OpsByFunc(1), 1)
+	// A site or function lookup during conversion should not materialize
+	// the analysis indexes.
+	require.Nil(t, store.edgesByDst)
+	require.Nil(t, store.opsByKind)
+	require.Nil(t, store.opsByTarget)
+	store.RecordOp(memTestOp(20, kind, 0, 60, 2))
+	store.RecordOp(memTestOp(10, kind, 0, 60, 2))
+	edge.FuncID = 2
+	store.RecordAliasEdge(edge)
+	require.Empty(t, store.AliasEdgesByFunc(1))
+	require.Len(t, store.AliasEdgesByFunc(2), 1)
+	require.Empty(t, store.OpsByTarget(50))
+	ops := store.OpsByTarget(60)
+	require.Len(t, ops, 2)
+	require.EqualValues(t, 10, ops[0].SiteID)
+	require.EqualValues(t, 20, ops[1].SiteID)
+	require.Len(t, store.OpsByKinds(ssadb.MemOpLoad), 2)
+	require.Empty(t, store.OpsByFunc(1))
+	require.Len(t, store.OpsByFunc(2), 2)
+	store.RecordOp(memTestOp(10, kind, 0, 70, 3))
+	require.Len(t, store.OpsByTarget(60), 1)
+	require.Len(t, store.OpsByTarget(70), 1)
+	require.Len(t, store.OpsByKinds(ssadb.MemOpLoad), 2)
+}
+
+func TestMemFactStoreIndependentFirstLookup(t *testing.T) {
+	store := newMemFactStore(ProgramCacheMemory, "edges-first", nil)
+	store.RecordAliasEdge(ssadb.IrAliasEdge{DstID: 20, SrcID: 30, EdgeKind: int64(ssadb.AliasEdgePtrOffset)})
+	require.Len(t, store.AliasEdgesBySrc(30), 1)
+	store.RecordOp(memTestOp(1, int64(ssadb.MemOpLoad), 0, 50, 1))
+	require.Len(t, store.OpsByKinds(ssadb.MemOpLoad), 1)
+	store.RecordOp(memTestOp(1, int64(ssadb.MemOpLoad), 0, 51, 2))
+	require.Empty(t, store.OpsByFunc(1))
+	require.Empty(t, store.OpsByTarget(50))
+	require.Len(t, store.OpsByTarget(51), 1)
+	require.Len(t, store.OpsBySite(1), 1)
+}
