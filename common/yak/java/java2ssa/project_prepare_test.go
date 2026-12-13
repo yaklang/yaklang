@@ -14,6 +14,34 @@ import (
 	"github.com/yaklang/yaklang/common/yak/ssa"
 )
 
+func TestPreparedJSPBuildsMethodsInResourceBatch(t *testing.T) {
+	for _, page := range []string{"web/public/index.jsp", "index.jspx"} {
+		t.Run(page, func(t *testing.T) {
+			prog := newJavaUnitTestProgram(t, "jsp-batch")
+			prog.SetConcurrentUnitBuild(true)
+			frontend := CreateBuilder().(*SSABuilder)
+			vf := filesys.NewVirtualFs()
+			info, err := tj.ConvertTemplateToJava(tj.JSP, "<html>page</html>", page)
+			require.NoError(t, err)
+			vf.AddFile(page, info.GetContent())
+			prog.CompileUnits = frontend.PartitionCompileUnits(vf, []string{page})
+			require.Len(t, prog.CompileUnits, 1)
+			key := prog.CompileUnits[0].Key
+			require.True(t, strings.HasPrefix(key, "resource:"))
+			require.Same(t, prog, prog.EnsureLibraryForCompileUnit(key))
+
+			name := info.GetPkgName()
+			lib := prog.NewLibrary(name, strings.Split(name, "."))
+			built := 0
+			lib.NewFunction(info.GetTemplateServerName()).AddLazyBuilder(func() { built++ })
+			for _, owner := range prog.ProgramsForCompileUnit(key) {
+				owner.LazyBuildCurrentProgram()
+			}
+			require.Equal(t, 1, built, "the resource batch must drain the generated package")
+		})
+	}
+}
+
 func TestPreparedJSPWithSharedBasenameBuildsJavaOnce(t *testing.T) {
 	prog := newJavaUnitTestProgram(t, "jsp-project")
 	fb := prog.GetAndCreateFunctionBuilder("", string(ssa.MainFunctionName))

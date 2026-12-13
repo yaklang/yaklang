@@ -137,6 +137,12 @@ func (t *JavaTemplate) Finish() {
 	t.append("}}")
 }
 
+// TemplatePackageName lets the compile planner identify the generated
+// library without reading or translating the page again.
+func TemplatePackageName(filePath string) string {
+	return validatePackagePath(filepath.Dir(filePath))
+}
+
 func CreateJavaTemplate(filePath string) (*JavaTemplate, error) {
 	if filePath == "" {
 		return nil, utils.Errorf("filePath is empty")
@@ -147,7 +153,7 @@ func CreateJavaTemplate(filePath string) (*JavaTemplate, error) {
 		currentLine: 1,
 	}
 	t.className = validateClassName(filepath.Base(filePath))
-	t.pkgName = validatePackagePath(filepath.Dir(filePath))
+	t.pkgName = TemplatePackageName(filePath)
 	t.generateTemplate()
 	return t, nil
 }
