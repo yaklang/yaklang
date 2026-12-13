@@ -27,7 +27,7 @@ importlib.import_module(* as $arg,) as $call;
 // Require a real exiting branch with a matching predicate. Anchor the
 // source window at this use, and require the exit at the first suite
 // indentation so a return nested in a partial check is insufficient.
-$call?{<cfgGuards()>?{opcode: return || opcode: panic}.condition<sourceCode>?{have: /\bif\s+not\s+\w+\.startswith\(.*\bendswith\(.*\bin\b/}}<sourceCode(before=12)><regexp(<<<LITERAL_GUARD
+$call<sourceCode(before=12)><regexp(<<<LITERAL_GUARD
 (?mx)
 \A(?:[^\r\n]*\r?\n){0,12}
 (?<indent>[ \t]+)if[ \t]+not[ \t]+(?<value>\w+)\.startswith\(["'](?:\\)?\x27["']\)
@@ -42,7 +42,8 @@ $call?{<cfgGuards()>?{opcode: return || opcode: panic}.condition<sourceCode>?{ha
 \k<indent>(?(nested)\k<nested>)(?(extra)\k<extra>)(?:(?:return|\w+[ \t]*=)[ \t]*)?
 (?:eval|exec)\([ \t]*\k<value>[ \t]*(?:,[^();\r\n]*)?\)[ \t]*(?:\#[^\r\n]*)?\r?\n\z
 LITERAL_GUARD
-)><getPredecessors(depth=2)> & $call as $quotedOnly;
+)><getPredecessors(depth=2)> & $call as $checkedCall;
+$checkedCall?{<cfgGuards()>?{opcode: return || opcode: panic}.condition<sourceCode>?{have: /\bif\s+not\s+\w+\.startswith\(.*\bendswith\(.*\bin\b/}} as $quotedOnly;
 $call - $quotedOnly as $sink;
 $arg?{<getUsers> & $sink}?{!opcode: const}?{<self> #{depth_max: 14, until: `* & $source`}-> & $source} as $tainted;
 $sink?{<getActualParams><slice(index=0)> & $tainted} as $hit;

@@ -55,7 +55,7 @@ XPATH_LITERAL
 // Require a real exiting branch with a matching predicate. Anchor the
 // source window at this use, and require the exit at the first suite
 // indentation so a return nested in a partial check is insufficient.
-$literal?{<cfgGuards()>?{opcode: return || opcode: panic}.condition<sourceCode>?{have: /\bif[ \t]+(?:"\x27"|\x27\\\x27\x27)[ \t]+in\b/}}<sourceCode(before=9)><regexp(<<<XPATH_GUARD
+$literal<sourceCode(before=9)><regexp(<<<XPATH_GUARD
 (?mx)
 \A(?:[^\r\n]*\r?\n){0,9}
 (?<indent>[ \t]+)if[ \t]+(?:"\x27"|\x27\\\x27\x27)[ \t]+in[ \t]+(?<value>\w+)[ \t]*:[ \t]*\r?\n
@@ -69,7 +69,8 @@ $literal?{<cfgGuards()>?{opcode: return || opcode: panic}.condition<sourceCode>?
 \bf(?<quote>"""|\x27\x27\x27|"|\x27)[^\r\n{}]*\x27\{[ \t]*\k<value>[ \t]*\}(?:\\)?\x27
 [^\r\n{}]*\k<quote>[ \t]*\)?[ \t]*(?:\#[^\r\n]*)?\r?\n\z
 XPATH_GUARD
-)><getPredecessors(depth=2)> & $literal as $validatedLiteral;
+)><getPredecessors(depth=2)> & $literal as $checkedLiteral;
+$checkedLiteral?{<cfgGuards()>?{opcode: return || opcode: panic}.condition<sourceCode>?{have: /\bif[ \t]+(?:"\x27"|\x27\\\x27\x27)[ \t]+in\b/}} as $validatedLiteral;
 $arg - $escapedLiteral - $validatedLiteral as $candidate;
 $candidate?{!opcode: const}?{<self> #{depth_max: 14, until: `* & $source`}-> & $source} as $tainted;
 $methodCall?{<getActualParams><slice(index=1)> & $tainted} as $hit;
