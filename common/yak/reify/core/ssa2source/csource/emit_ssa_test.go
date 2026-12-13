@@ -1,11 +1,14 @@
 package csource
 
 import (
+	"context"
 	"math"
 	"strings"
 	"testing"
 
 	"github.com/yaklang/yaklang/common/yak/reify/core"
+	"github.com/yaklang/yaklang/common/yak/reify/core/lowir2ssa"
+	"github.com/yaklang/yaklang/common/yak/reify/core/lowirtext"
 	"github.com/yaklang/yaklang/common/yak/reify/core/symbol"
 	"github.com/yaklang/yaklang/common/yak/ssa"
 )
@@ -322,5 +325,225 @@ func TestSanitizeReservedMSVCKeywordsAndAnnexKExterns(t *testing.T) {
 		if !headerStructs[st] {
 			t.Fatalf("headerStructs missing CRT struct %q", st)
 		}
+	}
+}
+
+func TestDeclarationLinesWithInitZeroesRequestedLocals(t *testing.T) {
+	got := declarationLinesWithInit(
+		[]string{"uint64_t v1", "void *v2", "uint64_t v3"},
+		[]bool{true, false, true},
+	)
+	want := []string{"uint64_t v1 = {0}, v3 = {0};", "void *v2;"}
+	if len(got) != len(want) {
+		t.Fatalf("lines=%q, want %q", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Fatalf("line %d = %q, want %q", i, got[i], want[i])
+		}
+	}
+}
+
+func TestPointerAddSubAvoidsPointerOverflowUB(t *testing.T) {
+	// Verify pointer-typed OpAdd/OpSub renders defined uintptr_t arithmetic
+	// rather than `(uint8_t *)(uintptr_t)(X) +/- Y` (which triggers Clang -O1
+	// pointer-overflow / null-pointer UB when a `void *`-typed register holds an
+	// integer such as `len - 16` in zlib adler32_z/crc32_z).
+	lowir := strings.Join([]string{
+		"target: windows/amd64 (64-bit, little-endian)",
+		"frame: sp=rsp fp=rbp flags=rflags saved=rbp growth=-1",
+		"registers: naming=x86 width=64 flags=rflags flags_width=64 args=rcx,rdx,r8,r9 return=rax",
+		"function ptr_sub_load @ 0x140001000",
+		"block b1 @ 0x140001000",
+		"  0x140001000  v1:ptr64 = read_register %rcx [read_register]",
+		"  0x140001001  v2:i64 = read_register %rdx [read_register]",
+		"  0x140001002  v3:ptr64 = sub v1, v2",
+		"  0x140001003  v4:i64 = load v3 [read_memory]",
+		"  0x140001004  return v4",
+	}, "\n")
+	ir, err := lowirtext.Parse(lowir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := lowir2ssa.Convert(context.Background(), ir, lowir2ssa.WithMachineModel())
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := RenderSSAWithOptions(context.Background(), res.Program, nil, res.Machine, RenderOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out.Text, "(uint8_t *)") {
+		t.Fatalf("pointer subtraction emitted UB `(uint8_t *)` pointer arithmetic:\n%s", out.Text)
+	}
+	if !strings.Contains(out.Text, "uintptr_t") {
+		t.Fatalf("expected uintptr_t arithmetic in rendered C:\n%s", out.Text)
+	}
+}
+
+func TestValueDependsOnFrameDetectsPhiDerivedFramePointer(t *testing.T) {
+	ctx := context.Background()
+	lowir := strings.Join([]string{
+		"target: windows/amd64 (64-bit, little-endian)",
+		"frame: sp=rsp fp=rbp flags=rflags saved=rbp growth=-1",
+		"registers: naming=x86 width=64 flags=rflags flags_width=64 args=rcx,rdx,r8,r9 return=rax",
+		"function aliased_frame @ 0x140001000",
+		"block b1 @ 0x140001000",
+		"  0x140001000  v1:i64 = read_register %rsp",
+		"  0x140001001  v2:i64 = constant 0x40",
+		"  0x140001002  v3:i64 = sub v1, v2",
+		"  0x140001003  write_register %rsp, v3",
+		"  0x140001004  write_register %rbx, v3",
+		"  0x140001005  jump -> b2",
+		"block b2 @ 0x140001010",
+		"  0x140001010  v4:ptr64 = read_register %rbx",
+		"  0x140001011  v5:i32 = load v4",
+		"  0x140001012  v6:i64 = constant 0x4",
+		"  0x140001013  v7:ptr64 = add v4, v6",
+		"  0x140001014  write_register %rbx, v7",
+		"  0x140001015  v8:i64 = read_register %rcx",
+		"  0x140001016  v9:i64 = constant 0x1",
+		"  0x140001017  v10:i64 = sub v8, v9",
+		"  0x140001018  write_register %rcx, v10",
+		"  0x140001019  v11:i64 = constant 0x0",
+		"  0x14000101a  v12:i1 = neq v10, v11",
+		"  0x14000101b  branch v12 -> b2, b3",
+		"block b3 @ 0x140001030",
+		"  0x140001030  v13:i64 = read_register %rsp",
+		"  0x140001031  v14:i32 = load v13",
+		"  0x140001032  return v14",
+	}, "\n")
+	ir, err := lowirtext.Parse(lowir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := lowir2ssa.Convert(ctx, ir, lowir2ssa.WithMachineModel())
+	if err != nil {
+		t.Fatal(err)
+	}
+	fn := res.Program.GetFunction("aliased_frame", "")
+	if fn == nil {
+		t.Fatal("missing aliased_frame SSA function")
+	}
+	emitter := &ssaEmitter{fn: fn}
+	foundPhiDependingOnFrame := false
+	for _, blockID := range fn.Blocks {
+		block, ok := fn.GetBasicBlockByID(blockID)
+		if !ok {
+			continue
+		}
+		for _, phiID := range block.Phis {
+			v, ok := fn.GetValueById(phiID)
+			if !ok {
+				continue
+			}
+			if _, ok := ssa.ToPhi(v); ok && emitter.valueDependsOnFrame(v, 0, nil) {
+				foundPhiDependingOnFrame = true
+				break
+			}
+		}
+		if foundPhiDependingOnFrame {
+			break
+		}
+	}
+	if !foundPhiDependingOnFrame {
+		t.Fatal("expected valueDependsOnFrame to detect loop Phi derived from frame pointer")
+	}
+}
+
+func TestLoadFromFrameMinus8DoesNotAliasFrameWhenLocalStored(t *testing.T) {
+	// Leaf Win64 -O0 function without `push rbp`: `sub rsp, 0x28` puts the first
+	// spilled argument `p0` at `[rsp+0x20]` == `frame - 0x8`. Loading `frame - 8`
+	// and indexing it MUST dereference the loaded variable, NOT `frame`.
+	lowir := strings.Join([]string{
+		"target: windows/amd64 (64-bit, little-endian)",
+		"frame: sp=rsp fp=rbp flags=rflags saved=rbp growth=-1",
+		"registers: naming=x86 width=64 flags=rflags flags_width=64 args=rcx,rdx,r8,r9 return=rax",
+		"function store_at_minus8 @ 0x140001000",
+		"block b1 @ 0x140001000",
+		"  0x140001000  v1:i64 = read_register %rsp",
+		"  0x140001000  v2:i64 = constant 0x28",
+		"  0x140001000  v3:i64 = sub v1, v2",
+		"  0x140001000  write_register %rsp, v3",
+		"  0x140001004  v4:ptr64 = read_register %rcx",
+		"  0x140001004  v5:i64 = constant 0x20",
+		"  0x140001004  v6:ptr64 = add v3, v5",
+		"  0x140001004  store v6, v4",
+		"  0x140001008  v7:i8 = constant 0x7f",
+		"  0x140001008  store v4, v7",
+		"  0x14000100c  v8:ptr64 = load v6",
+		"  0x140001010  v9:i64 = read_register %rdx",
+		"  0x140001010  v10:ptr64 = add v8, v9",
+		"  0x140001010  v11:i8 = load v10",
+		"  0x140001014  v12:i64 = zext v11",
+		"  0x140001014  return v12",
+	}, "\n")
+	ir, err := lowirtext.Parse(lowir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := lowir2ssa.Convert(context.Background(), ir, lowir2ssa.WithMachineModel())
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := RenderSSAWithOptions(context.Background(), res.Program, nil, res.Machine, RenderOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The final indexed load (v8 + p1) must NEVER replace v8 with `frame`.
+	if strings.Contains(out.Text, "frame)) + ((uintptr_t)(p1") || strings.Contains(out.Text, "(frame)))) + ((uintptr_t)(p1") {
+		t.Fatalf("load from [frame-0x8] was misidentified as saved frame pointer:\n%s", out.Text)
+	}
+}
+
+func TestReturnFloatConstInPointerFunctionDoesNotEmitInvalidCast(t *testing.T) {
+	// Ensure returning a float constant/value from a pointer-returning function
+	// (e.g. ffmpeg::av_packet_alloc returning 0.0) uses a valid union+uintptr_t
+	// conversion instead of invalid C `(void *)(0.0)`.
+	fn := &ssa.Function{}
+	emitter := &ssaEmitter{
+		fn:            fn,
+		valueNames:    map[int64]string{},
+		valueTypes:    map[int64]*CType{},
+		loadResultIDs: map[int64]bool{},
+		stmtValues:    map[int64]bool{},
+		model:         &Model{Recovered: map[int64]*CType{}},
+		p:             &platform{pointerSize: 8},
+	}
+	c := ssa.NewConst(float64(0.0))
+	if got := emitter.constantExpression(c); got != "0.0" {
+		t.Fatalf("constantExpression(0.0) = %q, want 0.0", got)
+	}
+	// Direct returnValue check via synthetic LowIR returning float64 from pointer-typed function.
+	lowir := strings.Join([]string{
+		"target: windows/amd64 (64-bit, little-endian)",
+		"frame: sp=rsp fp=rbp flags=rflags saved=rbp growth=-1",
+		"registers: naming=x86 width=64 flags=rflags flags_width=64 args=rcx,rdx,r8,r9 return=rax",
+		"function ret_ptr_or_zero @ 0x140001000",
+		"block b1 @ 0x140001000",
+		"  0x140001000  v1:ptr64 = read_register %rcx",
+		"  0x140001004  v2:i64 = constant 0x0",
+		"  0x140001004  v3:i1 = eq v1, v2",
+		"  0x140001008  branch v3 -> b2, b3",
+		"block b2 @ 0x140001010",
+		"  0x140001010  v4:f64 = constant 0x0",
+		"  0x140001014  return v4",
+		"block b3 @ 0x140001020",
+		"  0x140001020  return v1",
+	}, "\n")
+	ir, err := lowirtext.Parse(lowir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := lowir2ssa.Convert(context.Background(), ir, lowir2ssa.WithMachineModel())
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := RenderSSAWithOptions(context.Background(), res.Program, nil, res.Machine, RenderOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out.Text, "(void *)(0.0)") {
+		t.Fatalf("emitted invalid C cast `(void *)(0.0)`:\n%s", out.Text)
 	}
 }

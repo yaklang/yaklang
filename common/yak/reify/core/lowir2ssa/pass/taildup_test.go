@@ -77,3 +77,26 @@ func TestDuplicateReturnBlocksIgnoresSinglePredecessor(t *testing.T) {
 		t.Fatal("single-predecessor epilogue was copied")
 	}
 }
+
+func TestDuplicateReturnBlocksKeepsEpilogueWithBranchPredecessor(t *testing.T) {
+	// Block 4 is reached via both a conditional branch (block 1) and unconditional
+	// jumps (blocks 2 and 3). Block 4 MUST remain in function.Blocks so block 1's
+	// OpBranch target never becomes dangling.
+	function := functionWithBlocks(
+		core.Block{ID: 1, Address: 0x1000, Instructions: []core.Instruction{{Kind: core.OpBranch, Targets: []core.BlockID{2, 4}, Address: 0x1000}}},
+		core.Block{ID: 2, Address: 0x1001, Instructions: []core.Instruction{jumpTo(4, 0x1001)}},
+		core.Block{ID: 3, Address: 0x1002, Instructions: []core.Instruction{jumpTo(4, 0x1002)}},
+		returnBlock(4, 0x1003),
+	)
+	DuplicateReturnBlocks(&function)
+	found4 := false
+	for _, b := range function.Blocks {
+		if b.ID == 4 {
+			found4 = true
+			break
+		}
+	}
+	if !found4 {
+		t.Fatalf("epilogue block 4 was deleted despite OpBranch predecessor in block 1")
+	}
+}

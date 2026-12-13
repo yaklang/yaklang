@@ -1,6 +1,7 @@
 package lowir2ssa
 
 import (
+	"math/bits"
 	"strings"
 
 	"github.com/yaklang/yaklang/common/yak/reify/core"
@@ -149,6 +150,14 @@ func (c *converter) lowerIntrinsic(name string, instruction core.Instruction) (s
 		return c.lowerX86Div(instruction, true, false)
 	case "x86.idiv.rem":
 		return c.lowerX86Div(instruction, true, true)
+	case "x86.mul.lo":
+		return c.lowerWideMul(instruction, false, false)
+	case "x86.mul.hi", "arm64.umulh", "riscv.mulhu":
+		return c.lowerWideMul(instruction, false, true)
+	case "x86.imul.lo":
+		return c.lowerWideMul(instruction, true, false)
+	case "x86.imul.hi", "arm64.smulh", "riscv.mulh":
+		return c.lowerWideMul(instruction, true, true)
 	case "arm64.ubfx", "arm64.ubfiz", "arm64.sbfx", "arm64.sbfiz":
 		return c.lowerARM64Bitfield(name, instruction)
 	case "ppc.rldic", "ppc.rldicr", "ppc.rldicl":
@@ -427,6 +436,175 @@ func (c *converter) lowerX86Div(instruction core.Instruction, signed, remainder 
 	return res, true
 }
 
+// lowerWideMul lowers widening multiplication intrinsics (such as x86 1-operand
+// MUL/IMUL producing rdx:rax for compiler magic-multiplier division). For 64-bit
+// high products it emits an exact, overflow-free 32-bit split schoolbook product
+// in portable 64-bit SSA arithmetic so YakSSA and C99 require no 128-bit type.
+func (c *converter) lowerWideMul(instruction core.Instruction, signed, high bool) (ssa.Value, bool) {
+	if len(instruction.Operands) < 3 {
+		return nil, false
+	}
+	width := c.intrinsicBits(instruction)
+	if width == 0 || width > 64 || (width&(width-1)) != 0 {
+		return nil, false
+	}
+	left := c.operandValue(instruction.Operands[1])
+	right := c.operandValue(instruction.Operands[2])
+	if c.isUnresolvedValue(left) || c.isUnresolvedValue(right) {
+		return nil, false
+	}
+
+	uType := integerType(width)
+	ssaUType := c.typeFor(uType)
+	u64Type := integerType(64)
+	ssaU64Type := c.typeFor(u64Type)
+
+	// Constant fold when both operands are known integers.
+	if lc, okL := constIntegerValue(c.unwrapCastsAndMask(left, width)); okL {
+		if rc, okR := constIntegerValue(c.unwrapCastsAndMask(right, width)); okR {
+			var out uint64
+			if width < 64 {
+				mask := (uint64(1) << width) - 1
+				if signed {
+					la := truncateSigned(lc, width)
+					rb := truncateSigned(rc, width)
+					prod := la * rb
+					if high {
+						out = uint64(prod>>width) & mask
+					} else {
+						out = uint64(prod) & mask
+					}
+				} else {
+					prod := (uint64(lc) & mask) * (uint64(rc) & mask)
+					if high {
+						out = (prod >> width) & mask
+					} else {
+						out = prod & mask
+					}
+				}
+			} else {
+				hi, lo := bits.Mul64(uint64(lc), uint64(rc))
+				if high {
+					if signed {
+						if lc < 0 {
+							hi -= uint64(rc)
+						}
+						if rc < 0 {
+							hi -= uint64(lc)
+						}
+					}
+					out = hi
+				} else {
+					out = lo
+				}
+			}
+			if signed {
+				res := c.builder.EmitConstInst(truncateSigned(int64(out), width))
+				if res != nil {
+					res.SetType(c.signedTypeFor(width))
+				}
+				return res, res != nil
+			}
+			return c.emitConstTyped(out, ssaUType), true
+		}
+	}
+
+	if !high {
+		var l, r ssa.Value
+		if signed {
+			l, r = c.normalizeSigned(left, width), c.normalizeSigned(right, width)
+			res := c.builder.EmitBinOp(ssa.OpMul, l, r)
+			if res != nil {
+				res.SetType(c.signedTypeFor(width))
+			}
+			return res, res != nil
+		}
+		l, r = c.normalizeUnsigned(left, width), c.normalizeUnsigned(right, width)
+		res := c.typedBinOp(ssa.OpMul, l, r, uType)
+		if width < 64 {
+			res = c.emitMasked(res, width)
+		}
+		return res, res != nil
+	}
+
+	// Narrow high product (8/16/32-bit): widen to 64-bit, multiply, shift right by width.
+	if width < 64 {
+		if signed {
+			s64Type := c.signedTypeFor(64)
+			l := c.castType(c.normalizeSigned(left, width), s64Type)
+			r := c.castType(c.normalizeSigned(right, width), s64Type)
+			prod := c.builder.EmitBinOp(ssa.OpMul, l, r)
+			if prod == nil {
+				return nil, false
+			}
+			prod.SetType(s64Type)
+			shifted := c.builder.EmitBinOp(ssa.OpShr, prod, c.emitConstTyped(uint64(width), s64Type))
+			if shifted == nil {
+				return nil, false
+			}
+			shifted.SetType(s64Type)
+			res := c.castType(shifted, c.signedTypeFor(width))
+			return res, res != nil
+		}
+		l := c.castType(c.normalizeUnsigned(left, width), ssaU64Type)
+		r := c.castType(c.normalizeUnsigned(right, width), ssaU64Type)
+		prod := c.typedBinOp(ssa.OpMul, l, r, u64Type)
+		shifted := c.typedBinOp(ssa.OpShr, prod, c.emitConstTyped(uint64(width), ssaU64Type), u64Type)
+		res := c.castType(c.emitMasked(shifted, width), ssaUType)
+		return res, res != nil
+	}
+
+	// 64x64 -> high 64 bits via exact overflow-free 32-bit split:
+	//   a = 2^32*a1 + a0, b = 2^32*b1 + b0
+	//   p0 = a0*b0, p1 = a0*b1, p2 = a1*b0, p3 = a1*b1
+	//   mid = (p0 >> 32) + (p1 & 0xffffffff) + (p2 & 0xffffffff)
+	//   umulhi = p3 + (p1 >> 32) + (p2 >> 32) + (mid >> 32)
+	a := c.normalizeUnsigned(left, 64)
+	b := c.normalizeUnsigned(right, 64)
+	mask32 := c.emitConstTyped(0xffffffff, ssaU64Type)
+	sh32 := c.emitConstTyped(32, ssaU64Type)
+	aLo := c.typedBinOp(ssa.OpAnd, a, mask32, u64Type)
+	aHi := c.typedBinOp(ssa.OpShr, a, sh32, u64Type)
+	bLo := c.typedBinOp(ssa.OpAnd, b, mask32, u64Type)
+	bHi := c.typedBinOp(ssa.OpShr, b, sh32, u64Type)
+	p0 := c.typedBinOp(ssa.OpMul, aLo, bLo, u64Type)
+	p1 := c.typedBinOp(ssa.OpMul, aLo, bHi, u64Type)
+	p2 := c.typedBinOp(ssa.OpMul, aHi, bLo, u64Type)
+	p3 := c.typedBinOp(ssa.OpMul, aHi, bHi, u64Type)
+	p0Hi := c.typedBinOp(ssa.OpShr, p0, sh32, u64Type)
+	p1Lo := c.typedBinOp(ssa.OpAnd, p1, mask32, u64Type)
+	p2Lo := c.typedBinOp(ssa.OpAnd, p2, mask32, u64Type)
+	mid := c.typedBinOp(ssa.OpAdd, c.typedBinOp(ssa.OpAdd, p0Hi, p1Lo, u64Type), p2Lo, u64Type)
+	p1Hi := c.typedBinOp(ssa.OpShr, p1, sh32, u64Type)
+	p2Hi := c.typedBinOp(ssa.OpShr, p2, sh32, u64Type)
+	midHi := c.typedBinOp(ssa.OpShr, mid, sh32, u64Type)
+	hi := c.typedBinOp(ssa.OpAdd, c.typedBinOp(ssa.OpAdd, p3, p1Hi, u64Type), c.typedBinOp(ssa.OpAdd, p2Hi, midHi, u64Type), u64Type)
+	if hi == nil {
+		return nil, false
+	}
+	if !signed {
+		return hi, true
+	}
+	// Signed high product: smulhi(a, b) = umulhi(a, b) - (((int64)a >> 63) & b) - (((int64)b >> 63) & a).
+	s64Type := c.signedTypeFor(64)
+	sh63 := c.emitConstTyped(63, s64Type)
+	aSign := c.builder.EmitBinOp(ssa.OpShr, c.normalizeSigned(left, 64), sh63)
+	bSign := c.builder.EmitBinOp(ssa.OpShr, c.normalizeSigned(right, 64), sh63)
+	if aSign == nil || bSign == nil {
+		return nil, false
+	}
+	aSign.SetType(s64Type)
+	bSign.SetType(s64Type)
+	adjA := c.typedBinOp(ssa.OpAnd, c.castType(aSign, ssaU64Type), b, u64Type)
+	adjB := c.typedBinOp(ssa.OpAnd, c.castType(bSign, ssaU64Type), a, u64Type)
+	shi := c.typedBinOp(ssa.OpSub, c.typedBinOp(ssa.OpSub, hi, adjA, u64Type), adjB, u64Type)
+	if shi == nil {
+		return nil, false
+	}
+	shi.SetType(s64Type)
+	return shi, true
+}
+
 func (c *converter) unwrapCastsAndMask(v ssa.Value, bits uint16) ssa.Value {
 	fn := c.function
 	for depth := 0; depth < 8 && v != nil; depth++ {
@@ -506,6 +684,23 @@ func (c *converter) isZeroConstantValue(v ssa.Value, bits uint16) bool {
 func (c *converter) isSignExtensionOf(high, low ssa.Value, bits uint16) bool {
 	if bits < 2 {
 		return false
+	}
+	// Constant dividend check: compilers emit `xor edx, edx; idiv` (instead of
+	// `cdq; idiv`) whenever the dividend is a non-negative constant such as
+	// INT_MAX (0x7fffffff), or `mov edx, -1` for a negative constant.
+	if lc, okL := ssa.ToConstInst(c.unwrapCastsAndMask(c.unwrapPartialInsert(low), bits)); okL {
+		if sv, okS := signedConstant(lc, bits); okS {
+			if sv >= 0 && c.isZeroConstantValue(high, bits) {
+				return true
+			}
+			if sv < 0 {
+				if hc, okH := ssa.ToConstInst(c.unwrapCastsAndMask(c.unwrapPartialInsert(high), bits)); okH {
+					if hv, okHV := signedConstant(hc, bits); okHV && hv == -1 {
+						return true
+					}
+				}
+			}
+		}
 	}
 	h := c.unwrapCastsAndMask(c.unwrapPartialInsert(high), bits)
 	shiftBin, ok := ssa.ToBinOp(h)

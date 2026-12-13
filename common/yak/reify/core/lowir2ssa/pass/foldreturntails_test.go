@@ -202,3 +202,23 @@ func TestFoldReturnTailsCrossArchSkipsTailWritingReturn(t *testing.T) {
 		}
 	}
 }
+
+func TestFoldReturnTailsPreservesFloatXMM0Return(t *testing.T) {
+	f64 := core.ValueType{Kind: core.TypeFloat, Bits: 64}
+	function := functionWithBlocks(
+		core.Block{ID: 1, Address: 0x1000, Instructions: []core.Instruction{
+			{Kind: core.OpReadRegister, Results: []core.Value{{ID: 1, Type: f64}}, Operands: []core.Operand{{Kind: core.OperandRegister, Name: "xmm1", Type: f64}}, Address: 0x1000},
+			{Kind: core.OpWriteRegister, Operands: []core.Operand{{Kind: core.OperandRegister, Name: "xmm0", Type: f64}, {Kind: core.OperandValue, Value: core.ValueID(1), Type: f64}}, Address: 0x1004},
+			jumpTo(2, 0x1008),
+		}},
+		core.Block{ID: 2, Address: 0x100c, Instructions: []core.Instruction{{Kind: core.OpReturn, Address: 0x100c}}},
+	)
+	FoldReturnTails(&function, x86Facts())
+	last := function.Blocks[0].Instructions[len(function.Blocks[0].Instructions)-1]
+	if last.Kind != core.OpReturn {
+		t.Fatalf("float tail was not folded to return: %s", last.Kind)
+	}
+	if len(last.Operands) != 0 {
+		t.Fatalf("float xmm0 return was overwritten with integer operand %+v", last.Operands)
+	}
+}

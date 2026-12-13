@@ -963,14 +963,29 @@ func (c *converter) bindParameters() {
 	c.stackParamStart = len(c.function.Params)
 }
 
-// detectEntryFloatArgs scans the function's entry block (and blocks before any
-// write to an XMM register) for scalar float reads of xmm0..xmm7.
+// detectEntryFloatArgs scans the function for XMM argument registers (xmm0..xmm3
+// on Win64, xmm0..xmm7 on SysV AMD64) that are read before being written.
+// Accepts both typed scalar float reads (addsd/mulsd/movsd) and register-copy
+// reads (movapd/movaps), preferring any explicit scalar float width observed.
 func (c *converter) detectEntryFloatArgs() map[string]core.ValueType {
 	if c.facts.Registers.Naming != core.RegisterNamingX86 {
 		return nil
 	}
+	argRegs := c.argumentRegisters()
+	maxReg := 7
+	if len(argRegs) == 4 && strings.EqualFold(argRegs[0], "rcx") {
+		maxReg = 3
+	}
+	isXMMArg := func(lower string) bool {
+		if !strings.HasPrefix(lower, "xmm") || len(lower) != 4 {
+			return false
+		}
+		d := lower[3]
+		return d >= '0' && int(d-'0') <= maxReg
+	}
 	written := make(map[string]bool)
 	live := make(map[string]core.ValueType)
+	fallback := make(map[string]bool)
 	for _, block := range c.sourceFunction.Blocks {
 		for _, inst := range block.Instructions {
 			switch inst.Kind {
@@ -980,13 +995,17 @@ func (c *converter) detectEntryFloatArgs() map[string]core.ValueType {
 				}
 				op := inst.Operands[0]
 				lower := strings.ToLower(op.Name)
-				if !strings.HasPrefix(lower, "xmm") || written[lower] {
+				if !isXMMArg(lower) || written[lower] {
 					continue
 				}
 				if op.Type.Kind == core.TypeFloat {
 					if _, exists := live[lower]; !exists {
 						live[lower] = op.Type
 					}
+				} else {
+					// Record reads such as `movapd xmm10, xmm2` before written,
+					// so mixed Win64 int+float signatures still discover xmm2/xmm3.
+					fallback[lower] = true
 				}
 			case core.OpWriteRegister:
 				if len(inst.Operands) == 0 {
@@ -999,7 +1018,50 @@ func (c *converter) detectEntryFloatArgs() map[string]core.ValueType {
 			}
 		}
 	}
+	// Only promote non-float XMM reads (like movapd reg-to-reg) when the function
+	// actually performs floating-point arithmetic, avoiding false positives on
+	// pure integer SIMD/memcpy functions that use xmm0..xmm3 as byte scratch.
+	if len(fallback) > 0 && c.functionHasFloatOps() {
+		defaultBits := uint16(64)
+		for _, ft := range live {
+			if ft.Bits == 32 || ft.Bits == 64 {
+				defaultBits = ft.Bits
+				break
+			}
+		}
+		for reg := range fallback {
+			if _, exists := live[reg]; !exists {
+				live[reg] = core.ValueType{Kind: core.TypeFloat, Bits: defaultBits}
+			}
+		}
+	}
 	return live
+}
+
+func (c *converter) functionHasFloatOps() bool {
+	for _, block := range c.sourceFunction.Blocks {
+		for _, inst := range block.Instructions {
+			switch inst.Kind {
+			case core.OpReadRegister, core.OpWriteRegister:
+				continue
+			case core.OpIntrinsic:
+				if len(inst.Operands) > 0 && (inst.Operands[0].Name == "fp.to_bits" || inst.Operands[0].Name == "fp.from_bits") {
+					continue
+				}
+			}
+			for _, res := range inst.Results {
+				if res.Type.Kind == core.TypeFloat {
+					return true
+				}
+			}
+			for _, op := range inst.Operands {
+				if op.Type.Kind == core.TypeFloat {
+					return true
+				}
+			}
+		}
+	}
+	return false
 }
 
 // detectEntryIntArgs reports which canonical integer argument registers are read
@@ -1420,6 +1482,12 @@ func (c *converter) emitRegisterRead(instruction core.Instruction) {
 			var value ssa.Value = phi
 			if view.narrow() {
 				value = c.extractRegister(value, view)
+			}
+			if strings.HasPrefix(view.canonical, "xmm") && len(instruction.Results) > 0 && instruction.Results[0].Type.Kind != core.TypeFloat {
+				if vt := value.GetType(); isFloatSSAType(vt) || (vt != nil && vt.GetTypeKind() == ssa.BooleanTypeKind) || c.fpMasks[value.GetId()] != nil {
+					c.values[instruction.Results[0].ID] = value
+					return
+				}
 			}
 			c.setResult(instruction, value)
 			return
@@ -2021,7 +2089,45 @@ func (c *converter) conditionValue(cc string, instruction core.Instruction) ssa.
 			return nil
 		}
 		subject := c.builder.EmitBinOp(ssa.OpAnd, left, right)
+		if subject != nil {
+			if lt := left.GetType(); lt != nil && widthOfSSAType(lt) > 0 {
+				subject.SetType(lt)
+			} else if rt := right.GetType(); rt != nil && widthOfSSAType(rt) > 0 {
+				subject.SetType(rt)
+			}
+		}
 		return c.zeroCondition(cc, subject)
+	case "bt":
+		if len(info.operands) < 2 {
+			return nil
+		}
+		val := c.values[info.operands[0]]
+		idx := c.values[info.operands[1]]
+		if val == nil || idx == nil {
+			return nil
+		}
+		cond, ok := core.ParseCondition(cc)
+		if !ok || cond.Signed || (cond.Op != core.CompareLT && cond.Op != core.CompareGE) {
+			return nil
+		}
+		bits := uint16(64)
+		if w, okW := c.valueWidth(val); okW && w > 0 && w <= 64 {
+			bits = w
+		}
+		uType := integerType(bits)
+		ssaUType := c.typeFor(uType)
+		uVal := c.normalizeUnsigned(val, bits)
+		uIdx := c.normalizeUnsigned(idx, bits)
+		maskedIdx := c.typedBinOp(ssa.OpAnd, uIdx, c.emitConstTyped(uint64(bits-1), ssaUType), uType)
+		shifted := c.typedBinOp(ssa.OpShr, uVal, maskedIdx, uType)
+		bit := c.typedBinOp(ssa.OpAnd, shifted, c.emitConstTyped(1, ssaUType), uType)
+		zero := c.emitConstTyped(0, ssaUType)
+		if cond.Op == core.CompareLT {
+			// CF == 1 (jb / jc / jnae)
+			return c.builder.EmitBinOp(ssa.OpNotEq, bit, zero)
+		}
+		// CF == 0 (jae / jnb / jnc)
+		return c.builder.EmitBinOp(ssa.OpEq, bit, zero)
 	case "neg":
 		if len(info.operands) == 0 {
 			return nil
@@ -2184,7 +2290,11 @@ func (c *converter) zeroCondition(cc string, subject ssa.Value) ssa.Value {
 	if !ok {
 		return nil
 	}
-	zero := c.newConstant(int64(0), c.typeFor(integerType(64)))
+	bits := widthOfSSAType(subject.GetType())
+	if bits == 0 {
+		bits = 64
+	}
+	zero := c.newConstant(int64(0), c.typeFor(integerType(bits)))
 	switch condition.Op {
 	case core.CompareEQ:
 		return c.builder.EmitBinOp(ssa.OpEq, subject, zero)
@@ -2598,7 +2708,11 @@ func (c *converter) emitLoad(instruction core.Instruction) {
 		width = int64((instruction.Results[0].Type.Bits + 7) / 8)
 	}
 	if index, ok := c.stackArgumentIndex(instruction.Operands[0], width); ok {
-		parameter := c.stackArgumentParam(index)
+		var resType core.ValueType
+		if len(instruction.Results) > 0 {
+			resType = instruction.Results[0].Type
+		}
+		parameter := c.stackArgumentParam(index, resType)
 		c.setResult(instruction, parameter)
 		c.recordLoad(instruction, parameter)
 		return
@@ -2682,29 +2796,71 @@ func (c *converter) emitLoad(instruction core.Instruction) {
 	c.recordLoad(instruction, read)
 }
 
-// stackArgumentIndex reports the cdecl argument slot a frame-relative address
-// names. The return address occupies c.pointer bytes, then arguments follow in
-// slots as wide as the load. The width matters on 16-bit x86, where cdecl slots
-// are word sized, and on .code16gcc code, where 32-bit loads use dword slots.
+// stackArgumentIndex reports the stack-passed argument slot a frame-relative
+// address names. Supports:
+//   - 32-bit/16-bit cdecl (StackArguments == true): slots start at entry_rsp + pointerSize
+//   - Win64 (rcx, rdx, r8, r9): 5th+ args start after return address + 32-byte home space (entry_rsp + 0x28)
+//   - SysV AMD64 (rdi, rsi, rdx, rcx, r8, r9): 7th+ args start at entry_rsp + 0x08
+//   - AArch64 (x0..x7): 9th+ args start at entry_sp + 0x00 (LR is in x30)
 func (c *converter) stackArgumentIndex(address core.Operand, width int64) (int64, bool) {
-	if !c.facts.Registers.StackArguments || c.frameParam == nil || c.pointer <= 0 || width <= 0 {
+	if c.frameParam == nil || c.pointer <= 0 || width <= 0 {
 		return 0, false
 	}
 	value := c.operandValue(address)
 	offset, ok := c.frameOffsetValue(value, 0)
-	if !ok || offset < c.pointer {
+	if !ok {
 		return 0, false
 	}
-	if (offset-c.pointer)%width != 0 {
+	if c.facts.Registers.StackArguments {
+		if offset < c.pointer {
+			return 0, false
+		}
+		if (offset-c.pointer)%width != 0 {
+			return 0, false
+		}
+		return (offset - c.pointer) / width, true
+	}
+	// 64-bit register-ABI stack overflow arguments live strictly at non-negative
+	// entry-SP offsets above the return address (and Win64 shadow space) and
+	// are never written by the callee before being read.
+	argRegs := c.argumentRegisters()
+	var baseOffset int64
+	var slotSize int64 = c.pointer
+	switch {
+	case len(argRegs) == 4 && strings.EqualFold(argRegs[0], "rcx") && c.pointer == 8:
+		// Win64: +0x00 return address, +0x08..+0x27 shadow home space, +0x28.. 5th+ args.
+		baseOffset = 0x28
+	case len(argRegs) == 6 && strings.EqualFold(argRegs[0], "rdi") && c.pointer == 8:
+		// SysV AMD64: +0x00 return address, +0x08.. 7th+ args.
+		baseOffset = 0x08
+	case c.facts.Registers.Naming == core.RegisterNamingAArch64 && len(argRegs) == 8 && c.pointer == 8:
+		// AArch64: LR is in x30, 9th+ args start at entry_sp + 0x00.
+		baseOffset = 0x00
+	default:
 		return 0, false
 	}
-	return (offset - c.pointer) / width, true
+	if offset < baseOffset || (offset-baseOffset)%slotSize != 0 {
+		return 0, false
+	}
+	slot := (offset - baseOffset) / slotSize
+	if slot < 0 || slot >= 16 {
+		return 0, false
+	}
+	key := c.addressMemoryKey(address)
+	if c.memWritten[key] {
+		return 0, false
+	}
+	return slot, true
 }
 
 // frameOffsetValue resolves an SSA value to a byte offset from the entry stack
 // pointer. Casts and copies are transparent; a constant add or subtract shifts
 // the offset.
 func (c *converter) frameOffsetValue(value ssa.Value, depth int) (int64, bool) {
+	return c.frameOffsetValueSeen(value, depth, nil)
+}
+
+func (c *converter) frameOffsetValueSeen(value ssa.Value, depth int, seen map[int64]bool) (int64, bool) {
 	if value == nil || depth > 12 {
 		return 0, false
 	}
@@ -2713,12 +2869,44 @@ func (c *converter) frameOffsetValue(value ssa.Value, depth int) (int64, bool) {
 	}
 	if cast, ok := ssa.ToTypeCast(value); ok {
 		inner, _ := c.function.GetValueById(cast.Value)
-		return c.frameOffsetValue(inner, depth+1)
+		return c.frameOffsetValueSeen(inner, depth+1, seen)
+	}
+	if phi, ok := ssa.ToPhi(value); ok && len(phi.Edge) > 0 {
+		id := phi.GetId()
+		if seen[id] {
+			return 0, false
+		}
+		nextSeen := make(map[int64]bool, len(seen)+1)
+		for k, v := range seen {
+			nextSeen[k] = v
+		}
+		nextSeen[id] = true
+		var common int64
+		hasCommon := false
+		for _, edgeID := range phi.Edge {
+			if edgeID == id || nextSeen[edgeID] {
+				continue
+			}
+			edgeVal, _ := c.function.GetValueById(edgeID)
+			off, ok := c.frameOffsetValueSeen(edgeVal, depth+1, nextSeen)
+			if !ok {
+				return 0, false
+			}
+			if hasCommon && off != common {
+				return 0, false
+			}
+			common = off
+			hasCommon = true
+		}
+		if hasCommon {
+			return common, true
+		}
+		return 0, false
 	}
 	if binop, ok := ssa.ToBinOp(value); ok {
 		left, _ := c.function.GetValueById(binop.X)
 		right, _ := c.function.GetValueById(binop.Y)
-		if base, ok := c.frameOffsetValue(left, depth+1); ok {
+		if base, ok := c.frameOffsetValueSeen(left, depth+1, seen); ok {
 			if delta, ok := constIntegerValue(right); ok {
 				if binop.Op == ssa.OpSub {
 					delta = -delta
@@ -2729,7 +2917,7 @@ func (c *converter) frameOffsetValue(value ssa.Value, depth int) (int64, bool) {
 			}
 		}
 		if binop.Op == ssa.OpAdd {
-			if base, ok := c.frameOffsetValue(right, depth+1); ok {
+			if base, ok := c.frameOffsetValueSeen(right, depth+1, seen); ok {
 				if delta, ok := constIntegerValue(left); ok {
 					return base + delta, true
 				}
@@ -2747,32 +2935,44 @@ func constIntegerValue(value ssa.Value) (int64, bool) {
 	return constInteger(constant)
 }
 
-// stackArgumentParam creates the parameter for one cdecl argument slot. The
-// caller of a later stack argument still names the earlier ones, so the
+// stackArgumentParam creates the parameter for one stack-passed argument slot.
+// The caller of a later stack argument still names the earlier ones, so the
 // parameters are sorted by slot before the function is finished.
-func (c *converter) stackArgumentParam(index int64) ssa.Value {
+func (c *converter) stackArgumentParam(index int64, resType core.ValueType) ssa.Value {
 	// Every earlier slot is still passed by the caller, so fill the gap. A
 	// callee that reads only arg2 must not turn the first stack value into p0.
 	for slot := int64(0); slot < index; slot++ {
 		if _, ok := c.stackArgParams[slot]; !ok {
-			c.newStackArgParam(slot)
+			c.newStackArgParam(slot, core.ValueType{})
 		}
 	}
 	if parameter, ok := c.stackArgParams[index]; ok {
+		if resType.Kind == core.TypeFloat {
+			if p, okP := parameter.(*ssa.Parameter); okP && !isFloatSSAType(p.GetType()) {
+				p.SetType(c.typeFor(resType))
+			}
+		}
 		return parameter
 	}
-	return c.newStackArgParam(index)
+	return c.newStackArgParam(index, resType)
 }
 
-func (c *converter) newStackArgParam(index int64) ssa.Value {
+func (c *converter) newStackArgParam(index int64, resType core.ValueType) ssa.Value {
 	current := c.builder.CurrentBlock
 	c.builder.CurrentBlock = c.entry
-	parameter := ssa.NewParam(fmt.Sprintf("arg%d", index), false, c.builder)
+	ordinal := int(index)
+	if !c.facts.Registers.StackArguments {
+		ordinal += len(c.argumentRegisters())
+	}
+	parameter := ssa.NewParam(fmt.Sprintf("arg%d", ordinal), false, c.builder)
 	c.builder.CurrentBlock = current
 	if parameter == nil {
 		return nil
 	}
-	parameter.FormalParameterIndex = int(index)
+	parameter.FormalParameterIndex = ordinal
+	if resType.Kind == core.TypeFloat {
+		parameter.SetType(c.typeFor(resType))
+	}
 	c.function.Params = append(c.function.Params, parameter.GetId())
 	ssa.MarkObjectFact(parameter, ssadb.MemObjectParam, -1, 0, 0)
 	c.stackArgParams[index] = parameter
@@ -2953,6 +3153,24 @@ func (c *converter) loopPhi(key string, variable *ssa.Variable) *ssa.Phi {
 	if strings.HasPrefix(key, "mem:") {
 		rawKey := strings.TrimPrefix(key, "mem:")
 		current = c.memorySlotVal[rawKey]
+	} else if strings.HasPrefix(key, "reg:") {
+		// Resolve the loop-entry value from converted incoming predecessors or
+		// the immediate dominator rather than variable.GetValue(), which holds
+		// whichever unrelated block (such as an early-return epilogue) was
+		// converted most recently in reverse postorder.
+		for _, pred := range c.predsOf[c.current] {
+			if pred != c.current && c.convertedBlocks[pred] {
+				if v := c.outgoingRegisterValue(pred, key); v != nil {
+					current = v
+					break
+				}
+			}
+		}
+		if current == nil {
+			if idom, ok := c.idom[c.current]; ok && idom != 0 && idom != c.current {
+				current = c.outgoingRegisterValue(idom, key)
+			}
+		}
 	}
 	if current == nil && variable != nil {
 		current = variable.GetValue()
@@ -3000,7 +3218,16 @@ func (c *converter) fillLoopCarried(block core.Block) {
 				if c.loopPhiDone[phi.GetId()] {
 					continue
 				}
-				value := c.variableByKey(key)
+				var value ssa.Value
+				if strings.HasPrefix(key, "reg:") {
+					// Resolve the backedge value via the dominator chain from
+					// this block rather than variable.GetValue(), which holds
+					// whichever unrelated sibling block was converted most
+					// recently in reverse postorder.
+					value = c.outgoingRegisterValue(block.ID, key)
+				} else {
+					value = c.variableByKey(key)
+				}
 				if value == nil || value.GetId() == phi.GetId() {
 					c.loopPhiDone[phi.GetId()] = true
 					continue
@@ -3599,6 +3826,42 @@ func (c *converter) emitFPIntrinsic(name string, instruction core.Instruction) b
 			callee = "__reify_fp_max"
 		}
 		call := c.builder.EmitCall(c.builder.NewCall(c.externFunction(callee), []ssa.Value{left, right}))
+		if call == nil {
+			return false
+		}
+		c.setResult(instruction, call)
+		return true
+	case "fp.to_bits":
+		if len(instruction.Operands) < 2 || len(instruction.Results) == 0 {
+			return false
+		}
+		src := c.operandValue(instruction.Operands[1])
+		if src == nil {
+			return false
+		}
+		callee := "__reify_fp_to_bits64"
+		if instruction.Results[0].Type.Bits == 32 {
+			callee = "__reify_fp_to_bits32"
+		}
+		call := c.builder.EmitCall(c.builder.NewCall(c.externFunction(callee), []ssa.Value{src}))
+		if call == nil {
+			return false
+		}
+		c.setResult(instruction, call)
+		return true
+	case "fp.from_bits":
+		if len(instruction.Operands) < 2 || len(instruction.Results) == 0 {
+			return false
+		}
+		src := c.operandValue(instruction.Operands[1])
+		if src == nil {
+			return false
+		}
+		callee := "__reify_fp_from_bits64"
+		if instruction.Results[0].Type.Bits == 32 {
+			callee = "__reify_fp_from_bits32"
+		}
+		call := c.builder.EmitCall(c.builder.NewCall(c.externFunction(callee), []ssa.Value{src}))
 		if call == nil {
 			return false
 		}

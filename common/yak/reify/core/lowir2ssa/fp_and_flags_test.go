@@ -147,3 +147,252 @@ func TestX86ConstantPoolFloatAndXorpdDecompileToC(t *testing.T) {
 		t.Fatalf("expected exact IEEE-754 sign-bit xor mask in C source:\n%s", src)
 	}
 }
+
+func TestX86Test32BitSignedConditionPreservesWidth(t *testing.T) {
+	// Win64: int is_neg(int32_t x):
+	//   test ecx, ecx
+	//   js   neg
+	//   xor  eax, eax
+	//   ret
+	// neg:
+	//   mov  eax, 1
+	//   ret
+	code := []byte{
+		0x85, 0xc9, // test ecx, ecx
+		0x78, 0x03, // js +3 -> offset 7
+		0x31, 0xc0, // xor eax, eax
+		0xc3,                   // ret
+		0xb8, 0x01, 0x00, 0x00, 0x00, // mov eax, 1
+		0xc3, // ret
+	}
+	reader, err := core.NewByteReader("is_neg32", bytes.NewReader(code), int64(len(code)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := (amd64.Parser{}).Parse(context.Background(), core.ParseRequest{
+		Target:  core.Target{OS: core.OSWindows, Architecture: core.ArchAMD64, Bits: 64, ByteOrder: core.LittleEndian},
+		Address: 0x140001000,
+		Reader:  reader,
+	})
+	if err != nil {
+		t.Fatalf("amd64.Parse failed: %v", err)
+	}
+	parsed.IR.Functions[0].Name = "is_neg32"
+	res, err := lowir2ssa.Convert(context.Background(), parsed.IR, lowir2ssa.WithMachineModel())
+	if err != nil {
+		t.Fatalf("lowir2ssa.Convert failed: %v", err)
+	}
+	src, err := csource.RenderSSA(context.Background(), res.Program, nil, res.Machine)
+	if err != nil {
+		t.Fatalf("csource.RenderSSA failed: %v", err)
+	}
+	if !strings.Contains(src, "int32_t") {
+		t.Fatalf("32-bit `test ecx, ecx; js` widened to 64-bit signed comparison (always false for u32):\n%s", src)
+	}
+}
+
+func TestX86BitTestFlagCondition(t *testing.T) {
+	// Win64: int bit_is_set(uint32_t mask, uint32_t bit):
+	//   bt  ecx, edx
+	//   jb  yes
+	//   xor eax, eax
+	//   ret
+	// yes:
+	//   mov eax, 1
+	//   ret
+	code := []byte{
+		0x0f, 0xa3, 0xd1, // bt ecx, edx
+		0x72, 0x03, // jb +3
+		0x31, 0xc0, // xor eax, eax
+		0xc3,                         // ret
+		0xb8, 0x01, 0x00, 0x00, 0x00, // mov eax, 1
+		0xc3, // ret
+	}
+	reader, err := core.NewByteReader("bit_is_set", bytes.NewReader(code), int64(len(code)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := (amd64.Parser{}).Parse(context.Background(), core.ParseRequest{
+		Target:  core.Target{OS: core.OSWindows, Architecture: core.ArchAMD64, Bits: 64, ByteOrder: core.LittleEndian},
+		Address: 0x140001100,
+		Reader:  reader,
+	})
+	if err != nil {
+		t.Fatalf("amd64.Parse failed: %v", err)
+	}
+	parsed.IR.Functions[0].Name = "bit_is_set"
+	res, err := lowir2ssa.Convert(context.Background(), parsed.IR, lowir2ssa.WithMachineModel())
+	if err != nil {
+		t.Fatalf("lowir2ssa.Convert failed: %v", err)
+	}
+	src, err := csource.RenderSSA(context.Background(), res.Program, nil, res.Machine)
+	if err != nil {
+		t.Fatalf("csource.RenderSSA failed: %v", err)
+	}
+	if strings.Contains(src, "flags") || strings.Contains(src, "x86.bt") {
+		t.Fatalf("bt carry check left opaque flags in C output:\n%s", src)
+	}
+	if !strings.Contains(src, ">>") || (!strings.Contains(src, "& 1") && !strings.Contains(src, "0x1ULL")) {
+		t.Fatalf("expected lowered bit-test shift-and-mask expression, got:\n%s", src)
+	}
+}
+
+func TestX86MovqGprXmmBitcastNegationAndIntMovdNoFalseFP(t *testing.T) {
+	// Clang -O0 double negation via movq rax, xmm0; btc/xor rax, sign; movq xmm0, rax; ret.
+	code := []byte{
+		0x66, 0x48, 0x0f, 0x7e, 0xc0, // movq rax, xmm0
+		0x48, 0xb9, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x80, // movabs rcx, 0x8000000000000000
+		0x48, 0x31, 0xc8, // xor rax, rcx
+		0x66, 0x48, 0x0f, 0x6e, 0xc0, // movq xmm0, rax
+		0xc3, // ret
+	}
+	reader, err := core.NewByteReader("neg_f64_movq", bytes.NewReader(code), int64(len(code)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := (amd64.Parser{}).Parse(context.Background(), core.ParseRequest{
+		Target:  core.Target{OS: core.OSWindows, Architecture: core.ArchAMD64, Bits: 64, ByteOrder: core.LittleEndian},
+		Address: 0x140001200,
+		Reader:  reader,
+	})
+	if err != nil {
+		t.Fatalf("amd64.Parse failed: %v", err)
+	}
+	parsed.IR.Functions[0].Name = "neg_f64_movq"
+	res, err := lowir2ssa.Convert(context.Background(), parsed.IR, lowir2ssa.WithMachineModel())
+	if err != nil {
+		t.Fatalf("lowir2ssa.Convert failed: %v", err)
+	}
+	src, err := csource.RenderSSA(context.Background(), res.Program, nil, res.Machine)
+	if err != nil {
+		t.Fatalf("csource.RenderSSA failed: %v", err)
+	}
+	if strings.Contains(src, "__reify_fp_to_bits") || strings.Contains(src, "__reify_fp_from_bits") {
+		t.Fatalf("internal __reify_fp_to/from_bits leaked into C source:\n%s", src)
+	}
+	if !strings.Contains(src, "union { double d; uint64_t u; }") {
+		t.Fatalf("expected IEEE-754 union bitcast in C source:\n%s", src)
+	}
+
+	// Integer function using `movd xmm2, edx` must NOT fabricate a double parameter.
+	intCode := []byte{
+		0x66, 0x0f, 0x6e, 0xd2, // movd xmm2, edx
+		0x66, 0x0f, 0x7e, 0xd0, // movd eax, xmm2
+		0x01, 0xc8, // add eax, ecx
+		0xc3, // ret
+	}
+	intReader, err := core.NewByteReader("int_movd", bytes.NewReader(intCode), int64(len(intCode)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	intParsed, err := (amd64.Parser{}).Parse(context.Background(), core.ParseRequest{
+		Target:  core.Target{OS: core.OSWindows, Architecture: core.ArchAMD64, Bits: 64, ByteOrder: core.LittleEndian},
+		Address: 0x140001300,
+		Reader:  intReader,
+	})
+	if err != nil {
+		t.Fatalf("amd64.Parse failed: %v", err)
+	}
+	intParsed.IR.Functions[0].Name = "int_movd"
+	intRes, err := lowir2ssa.Convert(context.Background(), intParsed.IR, lowir2ssa.WithMachineModel())
+	if err != nil {
+		t.Fatalf("lowir2ssa.Convert failed: %v", err)
+	}
+	intSrc, err := csource.RenderSSA(context.Background(), intRes.Program, nil, intRes.Machine)
+	if err != nil {
+		t.Fatalf("csource.RenderSSA failed: %v", err)
+	}
+	if strings.Contains(intSrc, "double p") || strings.Contains(intSrc, "float p") {
+		t.Fatalf("integer movd falsely triggered float parameter signature:\n%s", intSrc)
+	}
+}
+
+func TestWin64StackArgumentRecoveryAndSiblingLoopIsolation(t *testing.T) {
+	// Win64 5-argument sum: p0..p3 in rcx,rdx,r8,r9 + p4 at [rsp+0x28].
+	//   mov eax, ecx
+	//   add eax, edx
+	//   add eax, r8d
+	//   add eax, r9d
+	//   add eax, [rsp+0x28]
+	//   ret
+	code := []byte{
+		0x89, 0xc8, // mov eax, ecx
+		0x01, 0xd0, // add eax, edx
+		0x44, 0x01, 0xc0, // add eax, r8d
+		0x44, 0x01, 0xc8, // add eax, r9d
+		0x03, 0x44, 0x24, 0x28, // add eax, [rsp+0x28]
+		0xc3, // ret
+	}
+	reader, err := core.NewByteReader("sum5", bytes.NewReader(code), int64(len(code)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	parsed, err := (amd64.Parser{}).Parse(context.Background(), core.ParseRequest{
+		Target:  core.Target{OS: core.OSWindows, Architecture: core.ArchAMD64, Bits: 64, ByteOrder: core.LittleEndian},
+		Address: 0x140001400,
+		Reader:  reader,
+	})
+	if err != nil {
+		t.Fatalf("amd64.Parse failed: %v", err)
+	}
+	parsed.IR.Functions[0].Name = "sum5"
+	res, err := lowir2ssa.Convert(context.Background(), parsed.IR, lowir2ssa.WithMachineModel())
+	if err != nil {
+		t.Fatalf("lowir2ssa.Convert failed: %v", err)
+	}
+	src, err := csource.RenderSSA(context.Background(), res.Program, nil, res.Machine)
+	if err != nil {
+		t.Fatalf("csource.RenderSSA failed: %v", err)
+	}
+	if !strings.Contains(src, "uint32_t p4)") || !strings.Contains(src, "+ p4)") {
+		t.Fatalf("expected 5th Win64 stack argument p4 to be recovered and added, got:\n%s", src)
+	}
+
+	// Two sibling loops both updating eax must not leak loop1's backedge value
+	// into loop2's phi backedge (fillLoopCarried outgoingRegisterValue isolation).
+	//   xor eax, eax       ; acc = 0
+	// loop1:
+	//   add eax, 1
+	//   dec ecx
+	//   jne loop1
+	// loop2:
+	//   add eax, 2
+	//   dec edx
+	//   jne loop2
+	//   ret
+	loopCode := []byte{
+		0x31, 0xc0, // xor eax, eax
+		0x83, 0xc0, 0x01, // loop1: add eax, 1
+		0xff, 0xc9, // dec ecx
+		0x75, 0xf9, // jne loop1 (-7)
+		0x83, 0xc0, 0x02, // loop2: add eax, 2
+		0xff, 0xca, // dec edx
+		0x75, 0xf9, // jne loop2 (-7)
+		0xc3, // ret
+	}
+	loopReader, err := core.NewByteReader("two_loops", bytes.NewReader(loopCode), int64(len(loopCode)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	loopParsed, err := (amd64.Parser{}).Parse(context.Background(), core.ParseRequest{
+		Target:  core.Target{OS: core.OSWindows, Architecture: core.ArchAMD64, Bits: 64, ByteOrder: core.LittleEndian},
+		Address: 0x140001500,
+		Reader:  loopReader,
+	})
+	if err != nil {
+		t.Fatalf("amd64.Parse failed: %v", err)
+	}
+	loopParsed.IR.Functions[0].Name = "two_loops"
+	loopRes, err := lowir2ssa.Convert(context.Background(), loopParsed.IR, lowir2ssa.WithMachineModel())
+	if err != nil {
+		t.Fatalf("lowir2ssa.Convert failed: %v", err)
+	}
+	loopSrc, err := csource.RenderSSA(context.Background(), loopRes.Program, nil, loopRes.Machine)
+	if err != nil {
+		t.Fatalf("csource.RenderSSA failed: %v", err)
+	}
+	if (!strings.Contains(loopSrc, "+ 1") && !strings.Contains(loopSrc, "+ 0x1ULL")) ||
+		(!strings.Contains(loopSrc, "+ 2") && !strings.Contains(loopSrc, "+ 0x2ULL")) {
+		t.Fatalf("sibling loops lost independent increments (+ 1 / + 2):\n%s", loopSrc)
+	}
+}

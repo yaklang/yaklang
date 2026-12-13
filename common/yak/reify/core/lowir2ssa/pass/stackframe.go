@@ -58,7 +58,11 @@ type frameGroupInstruction struct {
 // functions recovered inside one linear scan also lose their frames.
 func removeBlockFrames(function *core.Function, facts core.ArchFacts, removed map[instructionRef]bool) {
 	frame := facts.Frame
-	checkSP := facts.Registers.StackArguments
+	// Preserve prologue stack adjustments on EVERY architecture whenever the
+	// function body reads SP outside setup/teardown (e.g. Win64/SysV/ARM64
+	// stack arguments or [rsp+K] spills). Stripping pushes or `sub rsp, N`
+	// shifts every subsequent [rsp+K] address by the removed prologue size.
+	checkSP := frame.StackPointer != ""
 	hasPred := make(map[core.BlockID]bool, len(function.Blocks))
 	for _, block := range function.Blocks {
 		for _, inst := range block.Instructions {
@@ -224,18 +228,86 @@ func functionUsesFrameBase(function *core.Function, frame core.FrameModel, check
 }
 
 func blockUsesFrameBase(groups []frameGroup, frame core.FrameModel, checkSP bool) bool {
-	for _, group := range groups {
+	for index, group := range groups {
 		if frameNoise(group) || frameSetup(group, frame) || frameTeardown(group, frame) {
+			continue
+		}
+		if frameHasStore(group) && frameHasKind(group, core.OpAdd) && frameReads(group, frame.StackPointer) && frameReadsCalleeSaved(group, frame) {
 			continue
 		}
 		if frame.FramePointer != "" && frameReads(group, frame.FramePointer) {
 			return true
 		}
 		if checkSP && frame.StackPointer != "" && frameReads(group, frame.StackPointer) {
+			if isLinkRegisterSpill(groups, index, frame) {
+				continue
+			}
 			return true
 		}
 	}
 	return false
+}
+
+// isLinkRegisterSpill reports whether groups[index] is a link-register
+// save/restore through a scratch register (such as PowerPC `mflr r0; stwu; stw
+// r0, 16(r1)` / `lwz r0, 16(r1); mtlr r0`), which is part of the ABI call frame
+// rather than a function-body stack access.
+func isLinkRegisterSpill(groups []frameGroup, index int, frame core.FrameModel) bool {
+	if frame.ReturnAddress == "" {
+		return false
+	}
+	group := groups[index]
+	if frameHasStore(group) {
+		for _, reg := range frameReadRegisters(group) {
+			if reg == frame.StackPointer {
+				continue
+			}
+			if reg == frame.ReturnAddress {
+				return true
+			}
+			for prev := index - 1; prev >= 0 && prev >= index-3; prev-- {
+				if frameWrites(groups[prev], reg) && frameReads(groups[prev], frame.ReturnAddress) {
+					return true
+				}
+			}
+		}
+	}
+	if frameHasLoad(group) {
+		for _, reg := range frameWrittenRegisters(group) {
+			if reg == frame.StackPointer {
+				continue
+			}
+			if reg == frame.ReturnAddress {
+				return true
+			}
+			for next := index + 1; next < len(groups) && next <= index+3; next++ {
+				if frameWrites(groups[next], frame.ReturnAddress) && frameReads(groups[next], reg) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func frameReadRegisters(group frameGroup) []string {
+	var regs []string
+	for _, item := range group.instructions {
+		if item.instruction.Kind == core.OpReadRegister && len(item.instruction.Operands) > 0 {
+			regs = append(regs, item.instruction.Operands[0].Name)
+		}
+	}
+	return regs
+}
+
+func frameWrittenRegisters(group frameGroup) []string {
+	var regs []string
+	for _, item := range group.instructions {
+		if item.instruction.Kind == core.OpWriteRegister && len(item.instruction.Operands) > 0 {
+			regs = append(regs, item.instruction.Operands[0].Name)
+		}
+	}
+	return regs
 }
 
 func frameHasCalleePush(group frameGroup, frame core.FrameModel) bool {
@@ -346,17 +418,22 @@ func frameWritesCalleeSaved(group frameGroup, frame core.FrameModel) bool {
 // pointer. A flag update may accompany the adjustment, because some targets
 // compute the new stack pointer with a flag-setting subtract.
 func frameWritesOnlyStack(group frameGroup, frame core.FrameModel) bool {
+	wroteStack := false
 	for _, item := range group.instructions {
 		instruction := item.instruction
 		if instruction.Kind != core.OpWriteRegister || len(instruction.Operands) == 0 {
 			continue
 		}
 		name := instruction.Operands[0].Name
-		if name != frame.StackPointer && name != frame.Flags {
+		if name == frame.StackPointer {
+			wroteStack = true
+			continue
+		}
+		if name != frame.Flags {
 			return false
 		}
 	}
-	return true
+	return wroteStack
 }
 
 func frameHasKind(group frameGroup, kind core.Opcode) bool {
