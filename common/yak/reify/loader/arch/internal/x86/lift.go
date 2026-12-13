@@ -172,6 +172,9 @@ func (l *lifter) lift(ins instruction) {
 		if (ins.inst.Op == x86asm.MOVAPS || ins.inst.Op == x86asm.MOVAPD || ins.inst.Op == x86asm.MOVUPS || ins.inst.Op == x86asm.MOVUPD) && l.liftXMMRegMove(ins) {
 			return
 		}
+		if (ins.inst.Op == x86asm.MOVQ || ins.inst.Op == x86asm.MOVD) && l.liftXMMGPRBitcast(ins) {
+			return
+		}
 		if isVectorOpcode(ins.inst) {
 			l.vectorOperation(ins)
 			return

@@ -25,7 +25,11 @@ func duplicateReturnBlocks(function *core.Function) {
 				instructions := predecessor.Instructions
 				predecessor.Instructions = append(instructions[:len(instructions)-1], epilogue...)
 			}
-			function.Blocks = append(function.Blocks[:returnIndex], function.Blocks[returnIndex+1:]...)
+			// Only remove the shared epilogue block if no other block (for
+			// example a conditional OpBranch early-return check) still targets it.
+			if !hasRemainingPredecessor(function, block.ID) {
+				function.Blocks = append(function.Blocks[:returnIndex], function.Blocks[returnIndex+1:]...)
+			}
 			changed = true
 			break
 		}
@@ -65,6 +69,22 @@ func jumpPredecessors(function *core.Function, target core.BlockID) []*core.Bloc
 		result = append(result, block)
 	}
 	return result
+}
+
+func hasRemainingPredecessor(function *core.Function, target core.BlockID) bool {
+	for index := range function.Blocks {
+		block := &function.Blocks[index]
+		if block.ID == target || len(block.Instructions) == 0 {
+			continue
+		}
+		last := block.Instructions[len(block.Instructions)-1]
+		for _, succ := range last.Targets {
+			if succ == target {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // DuplicateReturnBlocks is the exported pass entry point.

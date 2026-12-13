@@ -105,17 +105,18 @@ func (l *lifter) liftXMMRegMove(ins instruction) bool {
 	return false
 }
 
-// liftXMMRIPBitwise lifts XORPD/ANDPD/ORPD/XORPS/ANDPS/ORPS with a RIP-relative
-// constant-pool mask operand (e.g. `xorpd xmm0, [rip+signmask]`) as scalar FP
-// bitwise operations so lowir2ssa lowers them to IEEE-754 bitcast ops.
+// liftXMMRIPBitwise lifts XORPD/ANDPD/ORPD/XORPS/ANDPS/ORPS with either a
+// RIP-relative constant-pool mask operand (e.g. `xorpd xmm0, [rip+signmask]`)
+// or a second XMM register holding a hoisted mask (e.g. `movapd xmm6, [rip+mask];
+// xorpd xmm11, xmm6`) as scalar FP bitwise operations so lowir2ssa lowers them
+// to IEEE-754 bitcast ops without losing float types or -0.0 sign bits.
 func (l *lifter) liftXMMRIPBitwise(ins instruction) bool {
 	a := args(ins)
 	if len(a) != 2 {
 		return false
 	}
 	dstName, _, okD := l.vectorRegisterOperand(a[0])
-	mem, okM := a[1].(x86asm.Mem)
-	if !okD || !okM || mem.Base != x86asm.RIP || mem.Index != 0 {
+	if !okD {
 		return false
 	}
 	bits := uint16(32)
@@ -134,6 +135,17 @@ func (l *lifter) liftXMMRIPBitwise(ins instruction) bool {
 	case x86asm.ORPS:
 		bits, kind = 32, core.OpOr
 	default:
+		return false
+	}
+	if srcName, _, okS := l.vectorRegisterOperand(a[1]); okS && srcName != dstName && (ins.inst.Op == x86asm.XORPD || ins.inst.Op == x86asm.XORPS) {
+		left := l.readFloatRegister(ins.address, dstName, bits)
+		right := l.readFloatRegister(ins.address, srcName, bits)
+		result := l.operation(ins, kind, []core.Operand{l.value(left), l.value(right)}, bits, core.EffectNone)
+		l.writeFloatRegister(ins.address, dstName, bits, result)
+		return true
+	}
+	mem, okM := a[1].(x86asm.Mem)
+	if !okM || mem.Base != x86asm.RIP || mem.Index != 0 {
 		return false
 	}
 	left := l.readFloatRegister(ins.address, dstName, bits)
@@ -391,4 +403,54 @@ func (l *lifter) scalarFPConvert(ins instruction, srcKind core.TypeKind, srcBits
 	l.emit(core.OpIntrinsic, []core.Operand{symbolOperand("fp.cvt.si"), l.value(srcVal)}, []core.Value{res}, nil, core.EffectNone, ins.address)
 	l.writePlace(ins, dstPlace, res.ID)
 	return true
+}
+
+// liftXMMGPRBitcast lifts MOVQ/MOVD transfers between scalar XMM lanes and
+// GPRs (e.g. Clang -O0 floating-point negation `movq rax, xmm0; xor rax, sign;
+// movq xmm0, rax`) into explicit IEEE-754 bitcast intrinsics.
+func (l *lifter) liftXMMGPRBitcast(ins instruction) bool {
+	a := args(ins)
+	if len(a) != 2 {
+		return false
+	}
+	bits := uint16(64)
+	if ins.inst.Op == x86asm.MOVD {
+		bits = 32
+	}
+	// Case 1: MOVQ/MOVD GPR, XMM (float bits -> integer GPR)
+	if srcXMM, _, okS := l.vectorRegisterOperand(a[1]); okS && isGPRDestination(a[0]) {
+		if _, _, dstIsVec := l.vectorRegisterOperand(a[0]); !dstIsVec {
+			dstBits := l.argBits(ins, a[0], bits)
+			if dstBits != bits {
+				return false
+			}
+			dstPlace, ok := l.place(ins, a[0], bits)
+			if !ok {
+				return false
+			}
+			srcVal := l.readFloatRegister(ins.address, srcXMM, bits)
+			res := l.newValue(core.TypeInteger, bits)
+			l.emit(core.OpIntrinsic, []core.Operand{symbolOperand("fp.to_bits"), l.value(srcVal)}, []core.Value{res}, nil, core.EffectNone, ins.address)
+			l.writePlace(ins, dstPlace, res.ID)
+			return true
+		}
+	}
+	// Case 2: MOVQ/MOVD XMM, GPR (integer GPR -> float bits)
+	if dstXMM, _, okD := l.vectorRegisterOperand(a[0]); okD && isGPRDestination(a[1]) {
+		if _, _, srcIsVec := l.vectorRegisterOperand(a[1]); !srcIsVec {
+			srcBits := l.argBits(ins, a[1], bits)
+			if srcBits != bits {
+				return false
+			}
+			srcVal, ok := l.readSource(ins, a[1], bits)
+			if !ok {
+				return false
+			}
+			res := l.newValue(core.TypeFloat, bits)
+			l.emit(core.OpIntrinsic, []core.Operand{symbolOperand("fp.from_bits"), l.value(srcVal)}, []core.Value{res}, nil, core.EffectNone, ins.address)
+			l.writeFloatRegister(ins.address, dstXMM, bits, res.ID)
+			return true
+		}
+	}
+	return false
 }

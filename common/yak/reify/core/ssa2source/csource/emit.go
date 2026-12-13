@@ -256,6 +256,7 @@ var headerExterns = map[string]bool{
 	"remove": true, "rename": true, "tmpfile": true, "setbuf": true, "setvbuf": true,
 	"perror": true, "fileno": true, "_fileno": true,
 	"_vscprintf": true, "_vscwprintf": true,
+	"__acrt_iob_func": true, "__iob_func": true,
 	// <stdlib.h> prelude prototypes
 	"malloc": true, "calloc": true, "realloc": true, "free": true,
 	"abort": true, "exit": true, "_exit": true,
@@ -265,9 +266,10 @@ var headerExterns = map[string]bool{
 	"rand": true, "srand": true, "abs": true, "labs": true, "llabs": true,
 	// <string.h>
 	"memcpy": true, "memcpy_s": true, "memmove": true, "memmove_s": true,
-	"memset": true, "memcmp": true, "memchr": true,
+	"memset": true, "memcmp": true, "memchr": true, "memccpy": true, "_memccpy": true,
 	"strcmp": true, "strncmp": true, "strncpy": true, "strncpy_s": true,
 	"strncat": true, "strncat_s": true,
+	"strcasecmp": true, "strncasecmp": true,
 	"stricmp": true, "_stricmp": true, "strnicmp": true, "_strnicmp": true,
 	"strlen": true, "strnlen": true, "strcpy": true, "strcpy_s": true,
 	"strcat": true, "strcat_s": true,
@@ -314,6 +316,7 @@ var headerStructs = map[string]bool{
 	"_IO_wide_data":            true,
 	"__sFILE":                  true,
 	"__sbuf":                   true,
+	"_exception":               true,
 }
 
 func (e *emitter) structDef(def *StructDef) {

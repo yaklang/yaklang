@@ -112,3 +112,95 @@ var amd64Frame = core.FrameModel{
 	CalleeSaved:  []string{"rbp", "rbx", "r12", "r13", "r14", "r15"},
 	StackGrowth:  -1,
 }
+
+func TestRemoveStackFramePreservesPrologueWhenBodyReadsSP(t *testing.T) {
+	// Win64 function allocates 0x28 bytes and reads a stack argument at [rsp+0x50].
+	// Removing `sub rsp, 0x28` would corrupt the stack-arg offset, so prologue
+	// setup MUST be preserved.
+	const irText = `target: windows/amd64 (64-bit, little-endian)
+function stack_arg_reader @ 0x9200
+block b1 @ 0x9200
+  0x9200  v1:i64 = read_register %rsp
+  0x9200  v2:i64 = constant 0x28
+  0x9200  v3:i64 = sub v1, v2
+  0x9200  write_register %rsp, v3
+  0x9204  v4:i64 = read_register %rsp
+  0x9204  v5:i64 = constant 0x50
+  0x9204  v6:i64 = add v4, v5
+  0x9204  v7:ptr64 = copy v6
+  0x9204  v8:i64 = load v7
+  0x9204  write_register %rax, v8
+  0x920c  v9:i64 = read_register %rsp
+  0x920c  v10:i64 = constant 0x28
+  0x920c  v11:i64 = add v9, v10
+  0x920c  write_register %rsp, v11
+  0x9210  return
+`
+	ir, err := lowirtext.Parse(irText)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fn := ir.Functions[0]
+	RemoveStackFrame(&fn, core.ArchFacts{Frame: amd64Frame})
+	hasPrologueSub := false
+	for _, ins := range fn.Blocks[0].Instructions {
+		if ins.Address == 0x9200 && ins.Kind == core.OpSub {
+			hasPrologueSub = true
+		}
+	}
+	if !hasPrologueSub {
+		t.Fatal("prologue `sub rsp, 0x28` was stripped even though body reads [rsp+0x50]")
+	}
+}
+
+func TestRemoveStackFrameStripsPPCLinkRegisterSpill(t *testing.T) {
+	// PowerPC prologue saves lr via r0 (`mflr r0; stw r0, 16(r1); stwu r1, -32(r1)`)
+	// and restores it in the epilogue (`addi r1, r1, 32; lwz r0, 16(r1); mtlr r0`).
+	// Those LR spills must not trick checkSP into keeping the whole frame.
+	ppcFrame := core.FrameModel{
+		StackPointer:  "r1",
+		FramePointer:  "r31",
+		ReturnAddress: "lr",
+		CalleeSaved:   []string{"r31"},
+		StackGrowth:   -1,
+	}
+	const irText = `target: linux/ppc (32-bit, big-endian)
+function ppc_lr_spill @ 0x1000
+block b1 @ 0x1000
+  0x1000  v1:i32 = read_register %lr
+  0x1000  write_register %r0, v1
+  0x1004  v2:i32 = read_register %r1
+  0x1004  v3:i32 = constant 0x10
+  0x1004  v4:i32 = add v2, v3
+  0x1004  v5:ptr32 = copy v4
+  0x1004  v6:i32 = read_register %r0
+  0x1004  store v5, v6
+  0x1008  v7:i32 = read_register %r1
+  0x1008  v8:i32 = constant 0x20
+  0x1008  v9:i32 = sub v7, v8
+  0x1008  write_register %r1, v9
+  0x100c  v10:i32 = constant 0x2a
+  0x100c  write_register %r3, v10
+  0x1010  v11:i32 = read_register %r1
+  0x1010  v12:i32 = constant 0x20
+  0x1010  v13:i32 = add v11, v12
+  0x1010  write_register %r1, v13
+  0x1014  v14:i32 = read_register %r1
+  0x1014  v15:i32 = constant 0x10
+  0x1014  v16:i32 = add v14, v15
+  0x1014  v17:ptr32 = copy v16
+  0x1014  v18:i32 = load v17
+  0x1014  write_register %r0, v18
+  0x1018  v19:i32 = read_register %r0
+  0x1018  write_register %lr, v19
+  0x101c  return
+`
+	ir, err := lowirtext.Parse(irText)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fn := ir.Functions[0]
+	if removed := RemoveStackFrame(&fn, core.ArchFacts{Frame: ppcFrame}); removed < 4 {
+		t.Fatalf("PowerPC frame with LR spill removed only %d instructions, want >= 4", removed)
+	}
+}

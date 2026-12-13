@@ -271,3 +271,82 @@ block b1 @ 0x1000
 		t.Fatalf("expected strlen call to forward entry argument arg0/p0, got:\n%s", src)
 	}
 }
+
+func TestLowerWideMulIntrinsicsAndConstFold(t *testing.T) {
+	// Verify x86.mul.hi, x86.imul.hi, arm64.umulh, arm64.smulh, riscv.mulhu/mulh
+	// lower into overflow-free arithmetic (no opaque intrinsics left) and fold constants.
+	x86Text := x86Header + `function wide_mul_x86 @ 0x1000
+block b1 @ 0x1000
+  0x1000  v1:i64 = read_register %rdi
+  0x1001  v2:i64 = read_register %rsi
+  0x1002  v3:i64 = intrinsic @x86.mul.hi, v1, v2
+  0x1003  v4:i64 = intrinsic @x86.imul.hi, v1, v2
+  0x1004  v5:i64 = constant 0x100000000
+  0x1005  v6:i64 = constant 0x300000000
+  0x1006  v7:i64 = intrinsic @x86.mul.hi, v5, v6
+  0x1007  v8:i64 = add v3, v4
+  0x1008  v9:i64 = add v8, v7
+  0x1009  return v9`
+	ssair, src, _ := convertAndRender(t, x86Text)
+	for _, op := range []string{"x86.mul.hi", "x86.imul.hi"} {
+		if strings.Contains(ssair, op) || strings.Contains(src, op) {
+			t.Fatalf("%s remained opaque:\n%s\n%s", op, ssair, src)
+		}
+	}
+	// Constant hi64(0x100000000 * 0x300000000) == 3.
+	if !strings.Contains(src, "0x3") && !strings.Contains(src, "+ 3") && !strings.Contains(ssair, "const(3)") {
+		t.Fatalf("constant x86.mul.hi did not fold to 3:\n%s\n%s", ssair, src)
+	}
+
+	armText := arm64Header + `function wide_mul_arm64 @ 0x2000
+block b1 @ 0x2000
+  0x2000  v1:i64 = read_register %x0
+  0x2001  v2:i64 = read_register %x1
+  0x2002  v3:i64 = intrinsic @arm64.umulh, v1, v2
+  0x2003  v4:i64 = intrinsic @arm64.smulh, v1, v2
+  0x2004  v5:i64 = add v3, v4
+  0x2005  return v5`
+	armSSA, armSrc, _ := convertAndRender(t, armText)
+	for _, op := range []string{"arm64.umulh", "arm64.smulh"} {
+		if strings.Contains(armSSA, op) || strings.Contains(armSrc, op) {
+			t.Fatalf("%s remained opaque:\n%s\n%s", op, armSSA, armSrc)
+		}
+	}
+
+	rvText := `target: linux/riscv64 (64-bit, little-endian)
+frame: sp=x2 fp=x8 link=x1 saved=x8,x9 growth=-1
+registers: naming=plain width=64 args=x10,x11,x12,x13 return=x10
+function wide_mul_rv @ 0x3000
+block b1 @ 0x3000
+  0x3000  v1:i64 = read_register %x10
+  0x3001  v2:i64 = read_register %x11
+  0x3002  v3:i64 = intrinsic @riscv.mulhu, v1, v2
+  0x3003  v4:i64 = intrinsic @riscv.mulh, v1, v2
+  0x3004  v5:i64 = add v3, v4
+  0x3005  return v5`
+	rvSSA, rvSrc, _ := convertAndRender(t, rvText)
+	for _, op := range []string{"riscv.mulhu", "riscv.mulh"} {
+		if strings.Contains(rvSSA, op) || strings.Contains(rvSrc, op) {
+			t.Fatalf("%s remained opaque:\n%s\n%s", op, rvSSA, rvSrc)
+		}
+	}
+}
+
+func TestLowerX86IdivConstantNonNegativeDividend(t *testing.T) {
+	// Compiler idiom from ffmpeg.dll::av_samples_get_buffer_size:
+	//   mov eax, 0x7fffffff; xor edx, edx; idiv ecx
+	irText := x86Header + `function idiv_const_pos @ 0x1000
+block b1 @ 0x1000
+  0x1000  v1:i32 = constant 0x0
+  0x1001  v2:i32 = constant 0x7fffffff
+  0x1002  v3:i32 = read_register %ecx
+  0x1003  v4:i32 = intrinsic @x86.idiv.quot, v1, v2, v3
+  0x1004  return v4`
+	ssair, src, _ := convertAndRender(t, irText)
+	if strings.Contains(ssair, "x86.idiv.quot") || strings.Contains(src, "x86.idiv.quot") {
+		t.Fatalf("constant non-negative x86.idiv.quot stayed opaque:\n%s\n%s", ssair, src)
+	}
+	if !strings.Contains(src, "/") {
+		t.Fatalf("expected division operator in C output:\n%s", src)
+	}
+}

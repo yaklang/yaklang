@@ -77,16 +77,51 @@ func foldReturnTails(function *core.Function, facts core.ArchFacts) {
 		if !isReturnLike(target) || hasBackEdge(target, blocks) {
 			continue
 		}
-		block.Instructions[len(block.Instructions)-1] = core.Instruction{
-			Kind: core.OpReturn,
-			Operands: []core.Operand{{
+		var retOps []core.Operand
+		if !blockEndsWithFloatXMM0(*block, facts, returnView) {
+			retOps = []core.Operand{{
 				Kind: core.OperandRegister,
 				Name: returnRegister,
 				Type: core.ValueType{Kind: core.TypeInteger, Bits: returnBits},
-			}},
-			Address: last.Address,
+			}}
+		}
+		block.Instructions[len(block.Instructions)-1] = core.Instruction{
+			Kind:     core.OpReturn,
+			Operands: retOps,
+			Address:  last.Address,
 		}
 	}
+}
+
+// blockEndsWithFloatXMM0 reports whether block writes a scalar float value to
+// xmm0 after its last write (if any) to the integer return register. In that
+// case, emitting a bare OpReturn lets lowir2ssa select xmm0 via shouldReturnXMM0
+// rather than hardcoding the integer return register.
+func blockEndsWithFloatXMM0(block core.Block, facts core.ArchFacts, returnView registerView) bool {
+	if facts.Registers.Naming != core.RegisterNamingX86 {
+		return false
+	}
+	lastIsFP := false
+	for _, instruction := range block.Instructions {
+		if instruction.Kind == core.OpCall {
+			lastIsFP = false
+			continue
+		}
+		if instruction.Kind != core.OpWriteRegister || len(instruction.Operands) == 0 {
+			continue
+		}
+		operand := instruction.Operands[0]
+		if operand.Kind != core.OperandRegister {
+			continue
+		}
+		canonical := registerViewFor(facts, operand.Name, operand.Type.Bits).canonical
+		if canonical == "xmm0" && operand.Type.Kind == core.TypeFloat {
+			lastIsFP = true
+		} else if returnView.canonical != "" && canonical == returnView.canonical {
+			lastIsFP = false
+		}
+	}
+	return lastIsFP
 }
 
 // blockWritesReturnRegister reports whether a block writes the value the
