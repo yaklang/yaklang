@@ -68,11 +68,7 @@ func (l *ScalaLexerBase) checkNextToken() {
 		l.regionStack = append(l.regionStack, scalaRegionInParens)
 		l.addPendingToken(l.curToken)
 	case ScalaLexerCOMMA:
-		for len(l.regionStack) > 0 && l.peekRegion() == scalaRegionIndented {
-			l.popIndent()
-			l.createAndAddPendingToken(ScalaLexerDEDENT, antlr.TokenDefaultChannel, "<DEDENT>", l.curToken)
-		}
-		l.addPendingToken(l.curToken)
+		l.handleComma()
 	case ScalaLexerRPAREN, ScalaLexerRBRACKET:
 		for len(l.regionStack) > 0 && l.peekRegion() == scalaRegionIndented {
 			l.popIndent()
@@ -107,6 +103,49 @@ func (l *ScalaLexerBase) setCurrentAndFollowingTokens() {
 		l.ffgToken = l.curToken
 	} else {
 		l.ffgToken = l.BaseLexer.NextToken()
+	}
+}
+
+// Only a comma inside an argument list can close the indentation
+// region of an argument. In particular, enum cases and val bindings
+// separated by commas do not close their enclosing template.
+func (l *ScalaLexerBase) handleComma() {
+	outer := len(l.regionStack) - 1
+	for outer >= 0 && l.regionStack[outer] == scalaRegionIndented {
+		outer--
+	}
+	if outer >= 0 && l.regionStack[outer] == scalaRegionInParens {
+		for l.peekRegion() == scalaRegionIndented {
+			l.popIndent()
+			l.createAndAddPendingToken(ScalaLexerDEDENT, antlr.TokenDefaultChannel, "<DEDENT>", l.curToken)
+		}
+	}
+	// SIP-27 allows the final separator before a closing delimiter on
+	// a later line. Preserve the token and source offsets as trivia.
+	comma := l.curToken
+	previous := l.lastNonHiddenType
+	pos := len(l.pendingTokens)
+	l.addPendingToken(comma)
+	switch previous {
+	case ScalaLexerCOMMA, ScalaLexerLPAREN, ScalaLexerLBRACKET, ScalaLexerLBRACE:
+		return
+	}
+	if l.peekRegion() != scalaRegionInParens && l.peekRegion() != scalaRegionInBraces {
+		return
+	}
+	for l.ffgToken.GetTokenType() == ScalaLexerWS || l.ffgToken.GetTokenType() == ScalaLexerNEWLINE {
+		l.setCurrentAndFollowingTokens()
+		if l.curToken.GetTokenType() == ScalaLexerNEWLINE {
+			l.handleNewlineToken()
+		} else {
+			l.addPendingToken(l.curToken)
+		}
+	}
+	switch l.ffgToken.GetTokenType() {
+	case ScalaLexerRPAREN, ScalaLexerRBRACKET, ScalaLexerRBRACE:
+		if l.ffgToken.GetLine() > comma.GetLine() {
+			l.pendingTokens[pos] = cloneScalaTokenWithChannel(comma, antlr.TokenHiddenChannel)
+		}
 	}
 }
 

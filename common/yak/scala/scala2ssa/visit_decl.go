@@ -23,7 +23,9 @@ func (b *singleFileBuilder) visitTopStats(raw scalaparser.ITopStatsContext) {
 	if !ok || stats == nil {
 		return
 	}
-	for _, rawStat := range stats.AllTopStat() {
+	list := stats.AllTopStat()
+	defer declareExtensions(b, list)()
+	for _, rawStat := range list {
 		stat, ok := rawStat.(*scalaparser.TopStatContext)
 		if !ok || stat == nil {
 			continue
@@ -41,6 +43,8 @@ func (b *singleFileBuilder) visitTopStat(stat *scalaparser.TopStatContext) {
 	}
 	if stat.Def_() != nil {
 		b.visitDef(stat.Def_())
+	} else if ext := stat.Extension_(); ext != nil {
+		b.visitExtension(ext)
 	}
 }
 
@@ -57,7 +61,7 @@ func (b *singleFileBuilder) visitDef(raw scalaparser.IDef_Context) {
 	case def.TmplDef() != nil:
 		b.visitTmplDef(def.TmplDef())
 	}
-	// TODO(ssa-scala): given/using and extension-method definitions are not lowered here.
+	// TODO(ssa-scala): given/using definitions are not lowered here.
 }
 
 func (b *singleFileBuilder) visitPatDef(raw scalaparser.IPatDefContext) {
@@ -136,21 +140,41 @@ func scalaInfixPatternName(raw scalaparser.IInfixPatternContext) string {
 }
 
 func (b *singleFileBuilder) visitDefDef(raw scalaparser.IDefDefContext) {
+	name, fn := b.buildDefDef(raw, nil)
+	if fn == nil {
+		return
+	}
+	b.AssignVariable(b.CreateVariable(name), fn)
+	b.GetProgram().SetExportValue(name, fn)
+	b.AddGlobalVariable(name, func() ssa.Value { return fn })
+}
+
+func (b *singleFileBuilder) buildDefDef(raw scalaparser.IDefDefContext, extension *extensionMethod) (string, *ssa.Function) {
 	def, ok := raw.(*scalaparser.DefDefContext)
 	if !ok || def == nil || def.DefSig() == nil {
-		return
+		return "", nil
 	}
 	sig, ok := def.DefSig().(*scalaparser.DefSigContext)
 	if !ok || sig == nil || sig.Id() == nil {
-		return
+		return "", nil
 	}
 	name := sig.Id().GetText()
-	fn := b.NewFunc(name)
+	restore := b.SetRange(def)
+	defer restore()
+	var fn *ssa.Function
+	if extension != nil {
+		fn = extension.fn
+	} else {
+		fn = b.NewFunc(name)
+	}
 	previous := b.FunctionBuilder
 	b.FunctionBuilder = b.PushFunction(fn)
 	b.LoadGlobalVariable()
 	for fieldName, fieldValue := range b.classFields {
 		b.AssignVariable(b.CreateVariable(fieldName), fieldValue)
+	}
+	if extension != nil {
+		b.addParameter(extension.receiver)
 	}
 	if clauses := sig.DefParamClauses(); clauses != nil {
 		b.addDefParamClauses(clauses)
@@ -167,9 +191,7 @@ func (b *singleFileBuilder) visitDefDef(raw scalaparser.IDefDefContext) {
 	b.Finish()
 	b.FunctionBuilder = b.PopFunction()
 	b.FunctionBuilder = previous
-	b.AssignVariable(b.CreateVariable(name), fn)
-	b.GetProgram().SetExportValue(name, fn)
-	b.AddGlobalVariable(name, func() ssa.Value { return fn })
+	return name, fn
 }
 
 func (b *singleFileBuilder) addDefParamClauses(raw scalaparser.IDefParamClausesContext) {
@@ -199,7 +221,7 @@ func (b *singleFileBuilder) addDefParamClauses(raw scalaparser.IDefParamClausesC
 			if !ok || parameter == nil || parameter.Id() == nil {
 				continue
 			}
-			b.NewParam(parameter.Id().GetText())
+			b.addParameter(parameter)
 		}
 	}
 }
@@ -219,7 +241,7 @@ func (b *singleFileBuilder) visitTmplDef(raw scalaparser.ITmplDefContext) {
 			b.visitTemplate(object.Template())
 		}
 	case tmpl.EnumDef() != nil:
-		// enum bodies are not lowered yet
+		b.visitEnum(tmpl.EnumDef())
 	}
 }
 
@@ -235,16 +257,96 @@ func (b *singleFileBuilder) visitTemplate(raw scalaparser.ITemplateContext) {
 	previousFields := b.classFields
 	b.classFields = make(map[string]ssa.Value)
 	defer func() { b.classFields = previousFields }()
-	for _, rawStat := range body.AllTemplateStat() {
-		stat, ok := rawStat.(*scalaparser.TemplateStatContext)
-		if !ok || stat == nil {
+	stats := body.AllTemplateStat()
+	defer declareExtensions(b, stats)()
+	for _, rawStat := range stats {
+		b.visitTemplateStat(rawStat)
+	}
+}
+
+func (b *singleFileBuilder) visitTemplateStat(stat scalaparser.ITemplateStatContext) {
+	if stat == nil {
+		return
+	}
+	if stat.Def_() != nil {
+		b.visitDef(stat.Def_())
+	} else if ext := stat.Extension_(); ext != nil {
+		b.visitExtension(ext)
+	} else if stat.Expr1() != nil {
+		b.VisitExpr1(stat.Expr1())
+	}
+}
+
+// Singleton cases are distinct objects. Parameterized cases occupy an
+// ordinal too, but their constructors do not denote singleton values.
+func (b *singleFileBuilder) visitEnum(def scalaparser.IEnumDefContext) {
+	if def == nil || def.Id() == nil || def.EnumBody() == nil {
+		return
+	}
+	restore := b.SetRange(def)
+	defer restore()
+	companion := b.EmitEmptyContainer()
+	b.assignPatDefName(def.Id().GetText(), companion)
+	previous := b.classFields
+	b.classFields = make(map[string]ssa.Value)
+	defer func() { b.classFields = previous }()
+	var cases []ssa.Value
+	ordinal := 0
+	addCase := func(id scalaparser.IIdContext) {
+		if id == nil {
+			return
+		}
+		restore := b.SetRange(id)
+		defer restore()
+		value := b.EmitEmptyContainer()
+		name := id.GetText()
+		b.AssignVariable(b.CreateMemberCallVariable(companion, b.EmitConstInst(name)), value)
+		b.AssignVariable(b.CreateMemberCallVariable(value, b.EmitConstInst("ordinal")), b.EmitConstInst(ordinal))
+		cases = append(cases, value)
+		b.classFields[name] = value
+		ordinal++
+	}
+	stats := def.EnumBody().AllEnumStat()
+	for _, stat := range stats {
+		if b.IsStop() {
+			return
+		}
+		variant := stat.EnumCase()
+		if variant == nil {
 			continue
 		}
-		if stat.Def_() != nil {
-			b.visitDef(stat.Def_())
-		} else if stat.Expr1() != nil {
-			b.VisitExpr1(stat.Expr1())
+		if names := variant.Ids(); names != nil {
+			for _, id := range names.AllId() {
+				addCase(id)
+			}
+		} else if constr := variant.ClassConstr(); constr != nil && constr.GetText() != "" {
+			ordinal++
+		} else {
+			addCase(variant.Id())
 		}
+	}
+	// Compile each shared method once and attach it to the singleton
+	// receivers. Do not publish an unqualified function in the outer scope.
+	for _, stat := range stats {
+		if b.IsStop() {
+			return
+		}
+		member := stat.TemplateStat()
+		if member == nil {
+			continue
+		}
+		if d := member.Def_(); d != nil && d.DefDef() != nil {
+			restore := b.SetRange(d)
+			name, fn := b.buildDefDef(d.DefDef(), nil)
+			if fn != nil {
+				for _, receiver := range cases {
+					b.AssignVariable(b.CreateMemberCallVariable(receiver, b.EmitConstInst(name)), fn)
+				}
+			}
+			restore()
+			continue
+		}
+		b.visitTemplateStat(member)
 	}
 }
 
@@ -264,6 +366,7 @@ func (b *singleFileBuilder) visitBlockResult(raw scalaparser.IBlockContext) ssa.
 	}
 	var result ssa.Value
 	stats := block.AllBlockStat()
+	defer declareExtensions(b, stats)()
 	for index, rawStat := range stats {
 		stat, ok := rawStat.(*scalaparser.BlockStatContext)
 		if !ok || stat == nil {
@@ -271,6 +374,9 @@ func (b *singleFileBuilder) visitBlockResult(raw scalaparser.IBlockContext) ssa.
 		}
 		if stat.Def_() != nil {
 			b.visitDef(stat.Def_())
+			result = nil
+		} else if ext := stat.Extension_(); ext != nil {
+			b.visitExtension(ext)
 			result = nil
 		} else if stat.Expr1() != nil {
 			if index == len(stats)-1 && !b.suppressValueBlock {

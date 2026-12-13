@@ -88,4 +88,6 @@ type singleFileBuilder struct {
 	classFields        map[string]ssa.Value
 	suppressValueBlock bool
 	indexed            ssa.IndexedCollections
+	extensions         *extensionScope
+	parameterTypes     map[int64]string
 }
