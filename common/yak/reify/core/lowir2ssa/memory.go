@@ -1493,7 +1493,11 @@ func (c *converter) emitMemoryRead(instruction core.Instruction, address core.Op
 	if len(instruction.Results) > 0 {
 		rawBits = instruction.Results[0].Type.Bits
 		typ = c.typeFor(instruction.Results[0].Type)
-		read.SetType(typ)
+		if c.localTypes {
+			read.SetTypeExact(typ)
+		} else {
+			read.SetType(typ)
+		}
 	}
 	ssa.RecordMemoryRead(read, addressValue, typ, frameSpill)
 	c.markMemoryRead(read.GetId(), false)

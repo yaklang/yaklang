@@ -147,7 +147,7 @@ func (c *converter) normalizeSigned(value ssa.Value, bits uint16) ssa.Value {
 			return folded
 		}
 	}
-	if isSignedIntegerType(value.GetType()) && (bits == 0 || widthOfSSAType(value.GetType()) == bits) {
+	if current := value.GetType(); isSignedIntegerType(current) && (bits == 0 || widthOfSSAType(current) == bits) {
 		return value
 	}
 	return c.castType(value, c.signedTypeFor(bits))
@@ -169,7 +169,7 @@ func (c *converter) normalizeUnsigned(value ssa.Value, bits uint16) ssa.Value {
 			return folded
 		}
 	}
-	if !isSignedIntegerType(value.GetType()) && (bits == 0 || widthOfSSAType(value.GetType()) == bits) {
+	if current := value.GetType(); !isSignedIntegerType(current) && (bits == 0 || widthOfSSAType(current) == bits) {
 		return value
 	}
 	return c.castType(value, c.typeFor(integerType(bits)))

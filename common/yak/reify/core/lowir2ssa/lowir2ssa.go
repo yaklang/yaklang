@@ -321,6 +321,7 @@ func convertInto(ctx context.Context, program *ssa.Program, ir *core.LowIR, sett
 		win64StackArgs:             make(map[int64]ssa.Value),
 		cdeclSPArgs:                make(map[int64]cdeclSPStore),
 		types:                      make(map[core.ValueType]ssa.Type, 16),
+		localTypes:                 program.DatabaseKind == ssa.ProgramCacheMemory && program.GetApplication() == program,
 		signedTypes:                make(map[uint16]ssa.Type, 8),
 		blocks:                     make(map[core.BlockID]*ssa.BasicBlock),
 		variables:                  make(map[string]*ssa.Variable),
@@ -841,7 +842,9 @@ type converter struct {
 	regLive               *regLiveness
 	lastPhiOptStats       PhiSimplifyStats
 	current               core.BlockID
+	localTypes            bool
 	types                 map[core.ValueType]ssa.Type
+	integerTypes          [65]ssa.Type
 	signedTypes           map[uint16]ssa.Type
 	undefined             map[string]ssa.Value
 	memoryReadIDs         map[int64]bool
@@ -2773,7 +2776,7 @@ func (c *converter) castType(value ssa.Value, typ ssa.Type) ssa.Value {
 	if value == nil || typ == nil {
 		return value
 	}
-	if value.GetType() != nil && value.GetType().String() == typ.String() {
+	if current := value.GetType(); current != nil && current.String() == typ.String() {
 		return value
 	}
 	cast := c.builder.EmitTypeCast(value, typ)
@@ -2793,7 +2796,13 @@ func (c *converter) constantLiteral(value uint64) ssa.Value {
 func (c *converter) newConstant(value any, typ ssa.Type) *ssa.ConstInst {
 	constant := c.builder.EmitConstInst(value)
 	if typ != nil {
-		constant.SetType(typ)
+		// Fresh constants have no pending type hooks. For a memory-only
+		// application the primitive type belongs to the value's own cache.
+		if _, basic := typ.(*ssa.BasicType); basic && c.localTypes {
+			constant.SetTypeExact(typ)
+		} else {
+			constant.SetType(typ)
+		}
 	}
 	return constant
 }
@@ -7974,6 +7983,16 @@ func (c *converter) coerceType(value ssa.Value, results []core.Value) ssa.Value 
 }
 
 func (c *converter) typeFor(valueType core.ValueType) ssa.Type {
+	// Integer widths up to a machine word account for most type lookups.
+	if valueType.Kind == core.TypeInteger && valueType.Bits > 0 && valueType.Bits < uint16(len(c.integerTypes)) {
+		bits := valueType.Bits
+		if typ := c.integerTypes[bits]; typ != nil {
+			return typ
+		}
+		typ := ssa.NewBasicType(ssa.NumberTypeKind, fmt.Sprintf("i%d", bits))
+		c.integerTypes[bits] = typ
+		return typ
+	}
 	if typ, ok := c.types[valueType]; ok {
 		return typ
 	}
