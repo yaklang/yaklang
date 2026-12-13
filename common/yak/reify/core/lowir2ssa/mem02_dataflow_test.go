@@ -45,14 +45,12 @@ func TestMem02ReachableEdgeDataflowAndFixedPoint(t *testing.T) {
 			ctx:     ctx,
 			pointer: 8,
 			facts:   amd64LowIR(fn).Facts(),
-			defs:    make(map[core.ValueID]*core.Instruction),
-			values:  make(map[core.ValueID]ssa.Value),
 		}
 		for i := range fn.Blocks {
 			for j := range fn.Blocks[i].Instructions {
 				inst := &fn.Blocks[i].Instructions[j]
 				for _, r := range inst.Results {
-					conv.defs[r.ID] = inst
+					conv.defs.set(r.ID, inst)
 				}
 			}
 		}
@@ -163,14 +161,12 @@ func TestMem02ReachableEdgeDataflowAndFixedPoint(t *testing.T) {
 			ctx:     ctx,
 			pointer: 8,
 			facts:   amd64LowIR(fn).Facts(),
-			defs:    make(map[core.ValueID]*core.Instruction),
-			values:  make(map[core.ValueID]ssa.Value),
 		}
 		for i := range fn.Blocks {
 			for j := range fn.Blocks[i].Instructions {
 				inst := &fn.Blocks[i].Instructions[j]
 				for _, r := range inst.Results {
-					conv.defs[r.ID] = inst
+					conv.defs.set(r.ID, inst)
 				}
 			}
 		}

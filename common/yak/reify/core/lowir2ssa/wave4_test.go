@@ -402,13 +402,12 @@ block b4 @ 0x1050
 		facts:     ir.Facts(),
 		pointer:   4,
 		byteOrder: core.BigEndian,
-		defs:      make(map[core.ValueID]*core.Instruction),
 	}
 	for bi := range rawFn.Blocks {
 		for ii := range rawFn.Blocks[bi].Instructions {
 			inst := &rawFn.Blocks[bi].Instructions[ii]
 			for _, r := range inst.Results {
-				conv.defs[r.ID] = inst
+				conv.defs.set(r.ID, inst)
 			}
 		}
 	}

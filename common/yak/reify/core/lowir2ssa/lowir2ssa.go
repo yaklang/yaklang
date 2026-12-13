@@ -323,8 +323,6 @@ func convertInto(ctx context.Context, program *ssa.Program, ir *core.LowIR, sett
 		types:                      make(map[core.ValueType]ssa.Type, 16),
 		signedTypes:                make(map[uint16]ssa.Type, 8),
 		blocks:                     make(map[core.BlockID]*ssa.BasicBlock),
-		values:                     make(map[core.ValueID]ssa.Value),
-		defs:                       make(map[core.ValueID]*core.Instruction),
 		variables:                  make(map[string]*ssa.Variable),
 		memory:                     make(map[string]*ssa.Variable),
 		memoryNames:                make(map[string]string),
@@ -797,10 +795,9 @@ type converter struct {
 	blocks         map[core.BlockID]*ssa.BasicBlock
 	blockSlots     []denseBlockState
 	blockOrder     []core.BlockID
-	values         map[core.ValueID]ssa.Value
-	valSlots       []ssa.Value
-	defs           map[core.ValueID]*core.Instruction
-	defSlots       []*core.Instruction
+	values         valueIndex[ssa.Value]
+	defs           valueIndex[*core.Instruction]
+	valueKeyMemo   map[valueKeyCacheKey]string
 	variables      map[string]*ssa.Variable
 	memory         map[string]*ssa.Variable
 	memoryNames    map[string]string
@@ -847,7 +844,6 @@ type converter struct {
 	types                 map[core.ValueType]ssa.Type
 	signedTypes           map[uint16]ssa.Type
 	undefined             map[string]ssa.Value
-	keyer                 *valueKeyer
 	memoryReadIDs         map[int64]bool
 	scalarMemReadIDs      map[int64]bool
 	facts                 core.ArchFacts
@@ -1060,40 +1056,7 @@ func (c *converter) convertFunction(function core.Function) error {
 			c.lowirBySSA[ssaBlock.GetId()] = block.ID
 		}
 	}
-	var maxValID core.ValueID
-	for idx := range view.Blocks {
-		if idx&255 == 0 && c.ctx != nil {
-			if err := c.ctx.Err(); err != nil {
-				return err
-			}
-		}
-		insts := view.Blocks[idx].Instructions
-		for j := range insts {
-			for _, result := range insts[j].Results {
-				if result.ID > maxValID {
-					maxValID = result.ID
-				}
-			}
-		}
-	}
-	if maxValID > 0 && maxValID < 2_000_000 {
-		n := int(maxValID) + 1
-		if cap(c.defSlots) >= n && cap(c.defSlots) <= n*4+4096 {
-			c.defSlots = c.defSlots[:n]
-			clear(c.defSlots)
-		} else {
-			c.defSlots = make([]*core.Instruction, n)
-		}
-		if cap(c.valSlots) >= n && cap(c.valSlots) <= n*4+4096 {
-			c.valSlots = c.valSlots[:n]
-			clear(c.valSlots)
-		} else {
-			c.valSlots = make([]ssa.Value, n)
-		}
-	} else {
-		c.defSlots = nil
-		c.valSlots = nil
-	}
+	c.indexDefinitions(view.Blocks)
 	if c.argRegBit == nil && len(c.facts.Registers.Arguments) > 0 {
 		c.argRegBit = make(map[string]uint32, len(c.facts.Registers.Arguments)*2)
 		for i, arg := range c.facts.Registers.Arguments {
@@ -1106,28 +1069,6 @@ func (c *converter) convertFunction(function core.Function) error {
 				c.argRegBit[canon] |= bit
 			}
 		}
-	}
-	for idx := range view.Blocks {
-		if idx&255 == 0 && c.ctx != nil {
-			if err := c.ctx.Err(); err != nil {
-				return err
-			}
-		}
-		insts := view.Blocks[idx].Instructions
-		for j := range insts {
-			inst := &insts[j]
-			for _, result := range inst.Results {
-				if int(result.ID) >= 0 && int(result.ID) < len(c.defSlots) {
-					c.defSlots[result.ID] = inst
-				} else {
-					c.defs[result.ID] = inst
-				}
-			}
-		}
-	}
-	if c.keyer != nil {
-		c.keyer.defSlots = c.defSlots
-		c.keyer.defs = c.defs
 	}
 	if c.machine != nil && !c.skipInstructionSource {
 		c.sourceByAddress = make(map[uint64]core.InstructionLocation, len(function.Blocks)*4)
@@ -1221,11 +1162,17 @@ func (c *converter) convertFunction(function core.Function) error {
 // Passes have finished editing the blocks. Borrow their instructions
 // read-only until resetFunctionState clears the index for the next function.
 func (c *converter) indexDefinitions(blocks []core.Block) {
+	size := 1
+	for i := range blocks {
+		size += len(blocks[i].Instructions)
+	}
+	c.defs.reserve(size)
+	c.values.reserve(size)
 	for _, block := range blocks {
 		for i := range block.Instructions {
 			instruction := &block.Instructions[i]
 			for _, result := range instruction.Results {
-				c.defs[result.ID] = instruction
+				c.defs.set(result.ID, instruction)
 			}
 		}
 	}
@@ -1250,19 +1197,9 @@ func (c *converter) resetFunctionState() {
 	c.blocks = resetMap(c.blocks)
 	c.blockSlots = c.blockSlots[:0]
 	c.blockOrder = c.blockOrder[:0]
-	c.values = resetMap(c.values)
-	c.valSlots = c.valSlots[:0]
-	c.defs = resetMap(c.defs)
-	c.defSlots = c.defSlots[:0]
-	if c.keyer == nil {
-		c.keyer = newValueKeyerPtr(c.defs, c.defSlots)
-	} else {
-		c.keyer.defs = c.defs
-		c.keyer.defSlots = c.defSlots
-		clear(c.keyer.memo)
-	}
-	c.memoryReadIDs = resetMap(c.memoryReadIDs)
-	c.scalarMemReadIDs = resetMap(c.scalarMemReadIDs)
+	c.values.reset()
+	c.defs.reset()
+	clear(c.valueKeyMemo)
 	c.variables = resetMap(c.variables)
 	c.memory = resetMap(c.memory)
 	c.memoryNames = resetMap(c.memoryNames)
@@ -1995,27 +1932,16 @@ func (c *converter) returnRegister() string {
 }
 
 func (c *converter) getVal(id core.ValueID) (ssa.Value, bool) {
-	if id > 0 && int(id) < len(c.valSlots) {
-		v := c.valSlots[id]
-		return v, v != nil
-	}
-	v, ok := c.values[id]
-	return v, ok && v != nil
+	v := c.values.get(id)
+	return v, v != nil
 }
 
 func (c *converter) val(id core.ValueID) ssa.Value {
-	if id > 0 && int(id) < len(c.valSlots) {
-		return c.valSlots[id]
-	}
-	return c.values[id]
+	return c.values.get(id)
 }
 
 func (c *converter) setVal(id core.ValueID, v ssa.Value) {
-	if id > 0 && int(id) < len(c.valSlots) {
-		c.valSlots[id] = v
-		return
-	}
-	c.values[id] = v
+	c.values.set(id, v)
 }
 
 func (c *converter) getBlock(id core.BlockID) (*ssa.BasicBlock, bool) {
@@ -2756,10 +2682,7 @@ func isARMRegister(name string) bool {
 }
 
 func (c *converter) valKey(id core.ValueID) string {
-	if c.keyer == nil {
-		c.keyer = newValueKeyerPtr(c.defs, c.defSlots)
-	}
-	return c.keyer.key(id)
+	return c.valueKey(id)
 }
 
 func (c *converter) markMemoryRead(id int64, vector bool) {
@@ -5869,12 +5792,8 @@ func (c *converter) hasRelocSymbolAddress(operand core.Operand, depth int) bool 
 }
 
 func (c *converter) defOf(id core.ValueID) (*core.Instruction, bool) {
-	if int(id) >= 0 && int(id) < len(c.defSlots) {
-		inst := c.defSlots[id]
-		return inst, inst != nil
-	}
-	inst, ok := c.defs[id]
-	return inst, ok && inst != nil
+	inst := c.defs.get(id)
+	return inst, inst != nil
 }
 
 func (c *converter) isJumpTableValue(id core.ValueID, depth int) bool {
