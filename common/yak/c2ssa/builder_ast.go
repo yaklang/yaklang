@@ -149,27 +149,49 @@ func (b *astbuilder) buildFunctionOrDeclaration(ast *cparser.FunctionOrDeclarati
 	}
 }
 
+// For a definition R f(T *arg) the grammar can consume "R f" as the
+// declaration specifier and parse "(T *arg)" as a parenthesized declarator.
+// In that case the inner identifier names the parameter, not the function.
+func (b *astbuilder) pointerParamDefinition(ds cparser.IDeclarationSpecifierContext, decl *cparser.DeclaratorContext) (string, ssa.Type, ssa.Type) {
+	if ds == nil || ds.Identifier() == nil || ds.TypeSpecifier() == nil || ds.TypeSpecifier().TypedefName() == nil {
+		return "", nil, nil
+	}
+	d := decl.DirectDeclarator()
+	if d == nil || d.Pointer() == nil || d.Identifier(0) == nil || d.DirectDeclarator() == nil || len(d.AllDeclaratorSuffix()) != 0 {
+		return "", nil, nil
+	}
+	resolve := func(name string) ssa.Type {
+		if typ := b.typedefs[name]; typ != nil {
+			return typ
+		}
+		return ssa.CreateAnyType()
+	}
+	return ds.TypeSpecifier().TypedefName().GetText(), resolve(ds.Identifier().GetText()), declaredPointerType(resolve(d.Identifier(0).GetText()), d.Pointer())
+}
+
 func (b *astbuilder) buildFunctionFromDeclarator(
 	ds cparser.IDeclarationSpecifierContext,
 	de cparser.IDeclaratorContext,
 	dl cparser.IDeclarationListContext,
 	body cparser.ICompoundStatementContext,
 ) {
-	var retType ssa.Type
 	var paramTypes ssa.Types
-	if ds != nil {
-		if spec, ok := ds.(*cparser.DeclarationSpecifierContext); ok {
-			retType = b.buildDeclarationSpecifier(spec)
-		}
-	}
 	decl, ok := de.(*cparser.DeclaratorContext)
 	if !ok || decl == nil {
 		return
 	}
-	_, base, _ := b.buildDeclarator(decl, FUNC_KIND)
-	newFunc, isFn := ssa.ToFunction(base)
-	if !isFn {
-		return
+	name, retType, pointerParam := b.pointerParamDefinition(ds, decl)
+	var newFunc *ssa.Function
+	if name != "" {
+		newFunc = b.NewFunc(name)
+	} else {
+		if spec, ok := ds.(*cparser.DeclarationSpecifierContext); ok {
+			retType = b.buildDeclarationSpecifier(spec)
+		}
+		_, base, _ := b.buildDeclarator(decl, FUNC_KIND)
+		if newFunc, ok = ssa.ToFunction(base); !ok {
+			return
+		}
 	}
 	funcName := newFunc.GetName()
 	hitDefinedFunction := false
@@ -214,7 +236,15 @@ func (b *astbuilder) buildFunctionFromDeclarator(
 		}()
 		b.FunctionBuilder = b.PushFunction(newFunc)
 		b.SupportClosure = false
-		_, _, paramTypes = b.buildDeclarator(capturedDecl, FUNC_KIND)
+		if pointerParam != nil {
+			_, param, _ := b.buildDeclarator(capturedDecl, PARAM_KIND)
+			if !utils.IsNil(param) {
+				param.SetType(pointerParam)
+				paramTypes = ssa.Types{pointerParam}
+			}
+		} else {
+			_, _, paramTypes = b.buildDeclarator(capturedDecl, FUNC_KIND)
+		}
 		handleFunctionType(b.Function)
 		if hitDefinedFunction {
 			b.MarkedFunctions = append(b.MarkedFunctions, newFunc)

@@ -389,3 +389,15 @@ int main() {
 		}, t)
 	})
 }
+
+func TestCFunctionPointerWithTypedefResult(t *testing.T) {
+	test.CheckPrintlnValue(`
+typedef int Reading;
+Reading sample(Reading *out) { return 42; }
+int main(void) {
+    Reading (*read_value)(Reading *) = sample;
+    println(read_value(0));
+    return 0;
+}
+`, []string{"Function-sample(0)"}, t)
+}

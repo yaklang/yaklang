@@ -5,11 +5,8 @@ import (
 	"github.com/yaklang/yaklang/common/yak/ssa"
 )
 
-// Retain each fixed array dimension, not just the product of all bounds.
-// Declarator expressions have already been visited: never reevaluate a VLA
-// bound to obtain its type. An unknown or omitted extent stays unspecified.
-func declaredObjectType(typ ssa.Type, decl *cparser.DeclaratorContext) ssa.Type {
-	if pointer := decl.Pointer(); pointer != nil {
+func declaredPointerType(typ ssa.Type, pointer cparser.IPointerContext) ssa.Type {
+	if pointer != nil {
 		for range pointer.AllPointerPart() {
 			p := ssa.NewPointerType()
 			p.SetName("Pointer")
@@ -17,6 +14,14 @@ func declaredObjectType(typ ssa.Type, decl *cparser.DeclaratorContext) ssa.Type 
 			typ = p
 		}
 	}
+	return typ
+}
+
+// Retain each fixed array dimension, not just the product of all bounds.
+// Declarator expressions have already been visited: never reevaluate a VLA
+// bound to obtain its type. An unknown or omitted extent stays unspecified.
+func declaredObjectType(typ ssa.Type, decl *cparser.DeclaratorContext) ssa.Type {
+	typ = declaredPointerType(typ, decl.Pointer())
 	if direct := decl.DirectDeclarator(); direct != nil {
 		suffixes := direct.AllDeclaratorSuffix()
 		for i := len(suffixes) - 1; i >= 0; i-- {

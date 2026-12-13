@@ -86,6 +86,9 @@ func (b *singleFileBuilder) typeFromText(text string) ssa.Type {
 	for i := 0; i < 8; i++ {
 		alias, ok := b.typeAliases[text]
 		if !ok {
+			alias, ok = b.usingDeclarations[text]
+		}
+		if !ok {
 			break
 		}
 		text = normalizeTypeText(alias)
