@@ -5135,6 +5135,44 @@ func (e *ssaEmitter) writeTempDeclarations() {
 		}
 		decls = append(decls, decl)
 	}
+	// Safety net: a renderer can spell a name the planning passes never
+	// registered, for example an undefined placeholder behind a cast or a load
+	// whose statement was dropped. The body is the authority on what is read,
+	// so anything it mentions and the declarations do not cover is declared
+	// here. Keep these names after the planned declarations, in SSA ID
+	// order, so map iteration cannot change the output or its wrapping.
+	type fallbackName struct {
+		id   int64
+		name string
+	}
+	var fallback []fallbackName
+	for name := range used {
+		if declared[name] || name == "frame" || e.isParamName(name) {
+			continue
+		}
+		if id, ok := parseValueName(name); ok {
+			fallback = append(fallback, fallbackName{id, name})
+		}
+	}
+	sort.Slice(fallback, func(i, j int) bool {
+		if fallback[i].id == fallback[j].id {
+			return fallback[i].name < fallback[j].name
+		}
+		return fallback[i].id < fallback[j].id
+	})
+	for _, entry := range fallback {
+		name := entry.name
+		value, ok := e.fn.GetValueById(entry.id)
+		if !ok || value == nil {
+			continue
+		}
+		switch value.(type) {
+		case *ssa.Function, *ssa.ExternLib:
+			continue
+		}
+		declared[name] = true
+		decls = append(decls, Declare(e.declNameTypes[name], name))
+	}
 	decls = append(decls, e.edgeTemps...)
 	for _, declaration := range declarationLines(decls) {
 		for _, line := range wrapStatement("    " + declaration) {
@@ -10239,6 +10277,11 @@ func (e *ssaEmitter) declaredType(name string) *CType {
 			return param.Type
 		}
 	}
+	// A compound expression has no declaration of its own. Let callers
+	// inspect its operands without scanning every SSA name first.
+	if !validIdentifier(name) {
+		return nil
+	}
 	for id, written := range e.written {
 		if written == name {
 			return e.valueType(id)
@@ -10268,6 +10311,16 @@ func (e *ssaEmitter) indexText(index string) string {
 	}
 	if typ := e.declaredType(index); typ != nil && (typ.Kind == TypePointer || typ.Kind == TypeArray || typ.Kind == TypeVoid) {
 		return fmt.Sprintf("((uint64_t)(%s))", index)
+	}
+	if !validIdentifier(index) {
+		for id, rendered := range e.valueNames {
+			if rendered != index {
+				continue
+			}
+			if typ := e.valueType(id); typ != nil && (typ.Kind == TypePointer || typ.Kind == TypeArray || typ.Kind == TypeVoid) {
+				return fmt.Sprintf("((uint64_t)(%s))", index)
+			}
+		}
 	}
 	if !validIdentifier(index) && strings.Contains(index, "*)") {
 		return fmt.Sprintf("((uint64_t)(uintptr_t)(%s))", index)
