@@ -19,6 +19,8 @@ func disassemble(ctx context.Context, profile Profile, request core.ParseRequest
 		return nil, fmt.Errorf("%s: empty code region", profile.Name)
 	}
 	diagnostics := &diagnostics{profile: profile}
+	scratch := parseBuffers.Get().(*parseScratch)
+	defer scratch.release()
 	prog, err := decodeReachable(ctx, profile, request, diagnostics, true)
 	if err != nil {
 		return nil, err
@@ -42,7 +44,7 @@ func disassemble(ctx context.Context, profile Profile, request core.ParseRequest
 	// Assembly and LowIR are two views of the same decode-and-lift pipeline.
 	// Report lift diagnostics in both modes so a region cannot look clean only
 	// because the caller asked for text.
-	if _, err := liftFunctions(ctx, profile, request.Target, functions, blockIDs, prog, request, diagnostics); err != nil {
+	if _, err := liftFunctionsWithScratch(ctx, scratch, profile, request.Target, functions, blockIDs, prog, request, diagnostics); err != nil {
 		return nil, err
 	}
 	text := renderAssembly(profile, prog.decoded, request.Syntax)

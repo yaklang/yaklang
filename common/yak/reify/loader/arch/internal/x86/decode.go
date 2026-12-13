@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"sort"
+	"sync"
 
 	"golang.org/x/arch/x86/x86asm"
 
@@ -55,11 +56,49 @@ type decodedProgram struct {
 	regionEnd       uint64
 }
 
+// Each parser request owns its scratch until both lifting and assembly
+// rendering finish. No slices into these buffers may escape in the result.
+type parseScratch struct {
+	chunk    [4096]byte
+	decoded  []instruction
+	expanded []core.Instruction
+	values   []core.ValueType
+}
+
+var parseBuffers = sync.Pool{New: func() any { return new(parseScratch) }}
+
+// Keep bounded capacity per request. Shorter blocks can leave references
+// beyond the final length of the expansion buffer, so clear its entire tail.
+func (s *parseScratch) reset() {
+	if cap(s.decoded) > 2048 {
+		s.decoded = nil
+	}
+	if cap(s.expanded) > 512 {
+		s.expanded = nil
+	}
+	if cap(s.values) > 8192 {
+		s.values = nil
+	}
+	clear(s.decoded)
+	clear(s.expanded[:cap(s.expanded)])
+	clear(s.values)
+	s.decoded = s.decoded[:0]
+	s.expanded = s.expanded[:0]
+	s.values = s.values[:0]
+}
+
+func (s *parseScratch) release() {
+	s.reset()
+	parseBuffers.Put(s)
+}
+
 func parse(ctx context.Context, profile Profile, request core.ParseRequest) (*core.ParseResult, error) {
 	if request.Reader == nil || request.Reader.Size() == 0 {
 		return nil, fmt.Errorf("%s: empty code region", profile.Name)
 	}
 	diagnostics := &diagnostics{profile: profile}
+	scratch := parseBuffers.Get().(*parseScratch)
+	defer scratch.release()
 	prog, err := decodeReachable(ctx, profile, request, diagnostics, request.WithAssembly)
 	if err != nil {
 		return nil, err
@@ -87,7 +126,7 @@ func parse(ctx context.Context, profile Profile, request core.ParseRequest) (*co
 	if err != nil {
 		return nil, err
 	}
-	ir, err := liftFunctions(ctx, profile, request.Target, functions, blockIDs, prog, request, diagnostics)
+	ir, err := liftFunctionsWithScratch(ctx, scratch, profile, request.Target, functions, blockIDs, prog, request, diagnostics)
 	if err != nil {
 		return nil, err
 	}

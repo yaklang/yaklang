@@ -73,6 +73,10 @@ type place struct {
 }
 
 func liftFunctions(ctx context.Context, profile Profile, target core.Target, functions []function, blockIDs map[uint64]core.BlockID, prog *decodedProgram, request core.ParseRequest, diagnostics *diagnostics) (*core.LowIR, error) {
+	return liftFunctionsWithScratch(ctx, nil, profile, target, functions, blockIDs, prog, request, diagnostics)
+}
+
+func liftFunctionsWithScratch(ctx context.Context, scratch *parseScratch, profile Profile, target core.Target, functions []function, blockIDs map[uint64]core.BlockID, prog *decodedProgram, request core.ParseRequest, diagnostics *diagnostics) (*core.LowIR, error) {
 	ir := &core.LowIR{Target: target, Frame: profile.FrameFor(target), Registers: profile.RegistersFor(target), Canary: profile.Canary}
 	var relocIdx *relocIndex
 	if len(request.Relocations) > 0 && useRelocIndex.Load() {
@@ -84,7 +88,7 @@ func liftFunctions(ctx context.Context, profile Profile, target core.Target, fun
 				return nil, err
 			}
 		}
-		fn, err := liftFunction(ctx, profile, target, functionBody, core.FunctionID(index+1), blockIDs, prog, request, relocIdx, diagnostics)
+		fn, err := liftFunctionWithScratch(ctx, scratch, profile, target, functionBody, core.FunctionID(index+1), blockIDs, prog, request, relocIdx, diagnostics)
 		if err != nil {
 			return nil, err
 		}
@@ -93,7 +97,25 @@ func liftFunctions(ctx context.Context, profile Profile, target core.Target, fun
 	return ir, nil
 }
 
+func (s *parseScratch) liftFunctions(profile Profile, target core.Target, functions []function, blockIDs map[uint64]core.BlockID, diagnostics *diagnostics) *core.LowIR {
+	ir := &core.LowIR{Target: target, Frame: profile.FrameFor(target), Registers: profile.RegistersFor(target), Canary: profile.Canary}
+	for index, functionBody := range functions {
+		fn, _ := liftFunctionWithScratch(context.Background(), s, profile, target, functionBody, core.FunctionID(index+1), blockIDs, nil, core.ParseRequest{}, nil, diagnostics)
+		ir.Functions = append(ir.Functions, fn)
+	}
+	return ir
+}
+
+func (s *parseScratch) liftFunction(profile Profile, target core.Target, functionBody function, id core.FunctionID, blockIDs map[uint64]core.BlockID, diagnostics *diagnostics) core.Function {
+	fn, _ := liftFunctionWithScratch(context.Background(), s, profile, target, functionBody, id, blockIDs, nil, core.ParseRequest{}, nil, diagnostics)
+	return fn
+}
+
 func liftFunction(ctx context.Context, profile Profile, target core.Target, functionBody function, id core.FunctionID, blockIDs map[uint64]core.BlockID, prog *decodedProgram, request core.ParseRequest, relocIdx *relocIndex, diagnostics *diagnostics) (core.Function, error) {
+	return liftFunctionWithScratch(ctx, nil, profile, target, functionBody, id, blockIDs, prog, request, relocIdx, diagnostics)
+}
+
+func liftFunctionWithScratch(ctx context.Context, scratch *parseScratch, profile Profile, target core.Target, functionBody function, id core.FunctionID, blockIDs map[uint64]core.BlockID, prog *decodedProgram, request core.ParseRequest, relocIdx *relocIndex, diagnostics *diagnostics) (core.Function, error) {
 	blocks := functionBody.blocks
 	function := core.Function{
 		ID:      id,
@@ -182,11 +204,21 @@ func liftFunction(ctx context.Context, profile Profile, target core.Target, func
 			}
 		}
 	}
+	values := make([]core.ValueType, 1, valCap)
+	var scratchInstructions []core.Instruction
+	if scratch != nil {
+		if cap(scratch.values) < valCap {
+			scratch.values = make([]core.ValueType, 1, valCap)
+		}
+		values = scratch.values[:1]
+		scratchInstructions = scratch.expanded
+	}
 	lifter := &lifter{
 		profile:           profile,
 		blockIDs:          blockIDs,
 		diagnostics:       diagnostics,
-		values:            make([]core.ValueType, 1, valCap),
+		values:            values,
+		instructions:      scratchInstructions,
 		jumpTables:        jumpTables,
 		constRegJumps:     constRegJumps,
 		skipTableLoadAddr: skipTableLoadAddr,
@@ -270,6 +302,12 @@ func liftFunction(ctx context.Context, profile Profile, target core.Target, func
 		if len(lifter.extraBlocks) > 0 {
 			function.Blocks = append(function.Blocks, lifter.extraBlocks...)
 		}
+	}
+	if scratch != nil {
+		if len(blocks) > 1 {
+			scratch.expanded = lifter.instructions
+		}
+		scratch.values = lifter.values
 	}
 	return function, nil
 }
