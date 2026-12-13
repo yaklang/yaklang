@@ -6,6 +6,7 @@ import (
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/utils/memedit"
 	"github.com/yaklang/yaklang/common/yak/ssa/ssautil"
+	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 )
 
 type Variable struct {
@@ -258,7 +259,7 @@ func GetFristLocalVariableFromScope(scope ScopeIF, name string) *Variable {
 //   - a loop condition resolves to the spin phi of the condition scope while
 //     the local copy sits in the enclosing header scope, so preferring the copy
 //     would freeze the condition at the pre-loop value.
-func preferLocalVariable(ret, local *Variable) bool {
+func preferLocalVariable(ret, local *Variable, lang ssaconfig.Language) bool {
 	if ret == nil || local == nil {
 		return false
 	}
@@ -269,10 +270,15 @@ func preferLocalVariable(ret, local *Variable) bool {
 	if scopeRet.Compare(scopeLocal) || scopeLocal.Compare(scopeRet) {
 		return false
 	}
-	if v := ret.GetValue(); v != nil {
-		if _, isPhi := ToPhi(v); isPhi {
-			return false
-		}
+	// Preserve each frontend's existing handling of cross-scope phis.
+	// In C only the unfinished loop header lacks incoming edges.
+	switch lang {
+	case ssaconfig.Yak:
+		_, isPhi := ToPhi(ret.GetValue())
+		return !isPhi
+	case ssaconfig.C:
+		phi, isPhi := ToPhi(ret.GetValue())
+		return !isPhi || len(phi.Edge) != 0
 	}
 	return true
 }
