@@ -10,6 +10,38 @@ import (
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 )
 
+func TestClassPrehandlerKeepsDefaultExportsAndAccessorSignatures(t *testing.T) {
+	for _, tc := range []struct{ source, export, method string }{
+		{"export default class extends Base { render() {} }", "default", "render"},
+		{"export declare class Reader { get size(): number; }", "Reader", "size"},
+		{"export abstract class Writer { abstract set size(value: number); }", "Writer", "size"},
+	} {
+		t.Run(tc.export, func(t *testing.T) {
+			cfg, err := ssaconfig.New(ssaconfig.ModeSSACompile)
+			require.NoError(t, err)
+			prog := ssa.NewProgram(cfg, ssa.ProgramCacheMemory, ssa.Application, filesys.NewVirtualFs(), ".", 0)
+			fb := prog.GetAndCreateFunctionBuilder("", string(ssa.MainFunctionName))
+			editor := prog.CreateEditor([]byte(tc.source), "classes.ts")
+			fb.SetEditor(editor)
+			frontend := CreateBuilder()
+			frontend.InitHandler(fb)
+			defer frontend.Clearup()
+			tree, err := Frontend(tc.source)
+			require.NoError(t, err)
+			prog.SetPreHandler(true)
+			require.NotPanics(t, func() { require.NoError(t, frontend.BuildFromAST(tree, fb)) })
+			lib, _ := prog.GetLibrary(path.Join(editor.GetGlobalFolderPath(), editor.GetFilename()))
+			require.NotNil(t, lib)
+			typ, ok := lib.GetExportType(tc.export)
+			require.True(t, ok)
+			require.IsType(t, &ssa.Blueprint{}, typ)
+			class := typ.(*ssa.Blueprint)
+			require.NotEmpty(t, class.Name)
+			require.NotNil(t, class.NormalMethod[tc.method])
+		})
+	}
+}
+
 func TestBindingPatternPrehandlerDeclaresExportsWithoutEvaluating(t *testing.T) {
 	code := `
 export const { [key()]: renamed = fallback(), nested: { leaf }, ...rest } = source();
