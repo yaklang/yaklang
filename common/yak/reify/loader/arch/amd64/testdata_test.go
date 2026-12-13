@@ -439,7 +439,7 @@ func TestAMD64NewlyLiftedInstructions(t *testing.T) {
 		{"mul", []byte{0x48, 0xf7, 0xe1, 0xc3}, "x86.mul.lo"},
 		{"div", []byte{0x48, 0xf7, 0xf1, 0xc3}, "x86.div.quot"},
 		{"idiv", []byte{0x48, 0xf7, 0xf9, 0xc3}, "x86.idiv.rem"},
-		{"punpcklqdq", []byte{0x66, 0x0f, 0x6c, 0xc1, 0xc3}, "x86.punpcklqdq"},
+		{"punpcklqdq", []byte{0x66, 0x0f, 0x6c, 0xc1, 0xc3}, "vec.punpckl.i64"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			result := parseAMD64At(t, 0xf000, tc.code)
@@ -580,7 +580,10 @@ func TestAMD64VectorMovesAndBitwiseOps(t *testing.T) {
 			return false
 		}
 		definition, ok := valueDefinition(result.IR, instruction.Operands[1].Value)
-		return ok && definition.Kind == core.OpXor
+		if !ok {
+			return false
+		}
+		return definition.Kind == core.OpXor || (definition.Kind == core.OpIntrinsic && len(definition.Operands) > 0 && definition.Operands[0].Name == "vec.xor")
 	})
 	if !ok {
 		t.Fatal("xmm0 xor was not lowered")

@@ -269,7 +269,7 @@ func canBePointerType(typ ssa.Type) bool {
 		return false
 	case ssa.NumberTypeKind:
 		name := typ.String()
-		if strings.HasPrefix(name, "f") {
+		if strings.HasPrefix(name, "f") || name == "v128" {
 			return false
 		}
 		switch name {

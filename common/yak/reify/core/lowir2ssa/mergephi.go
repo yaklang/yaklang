@@ -202,7 +202,9 @@ func (c *converter) fillMergePhis() {
 				if value == nil {
 					break
 				}
-				if edgeType == nil || (edgeType.GetTypeKind() == ssa.UndefinedTypeKind && value.GetType() != nil && value.GetType().GetTypeKind() != ssa.UndefinedTypeKind) || (!isFloatSSAType(edgeType) && isFloatSSAType(value.GetType())) {
+				if edgeType == nil || (edgeType.GetTypeKind() == ssa.UndefinedTypeKind && value.GetType() != nil && value.GetType().GetTypeKind() != ssa.UndefinedTypeKind) ||
+					(!isVec128SSAType(edgeType) && isVec128SSAType(value.GetType())) ||
+					(!isVec128SSAType(edgeType) && !isFloatSSAType(edgeType) && isFloatSSAType(value.GetType())) {
 					edgeType = value.GetType()
 				}
 				edge = append(edge, value.GetId())
