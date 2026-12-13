@@ -412,3 +412,64 @@ func TestPythonBufferForwardingSize(t *testing.T) {
 	require.Positive(t, count)
 	require.Less(t, count, int64(64*depth))
 }
+
+func TestPythonBoundedEdgesObservedFlow(t *testing.T) {
+	// The seeds meet at join at different distances. Reversing their order
+	// must not change which seed can reach finish in two steps.
+	for _, first := range []string{"far", "near"} {
+		t.Run(first, func(t *testing.T) {
+			setup := "a = seed(1)\nb = seed(2)"
+			if first == "near" {
+				setup = "b = seed(2)\na = seed(1)"
+			}
+			checkPythonPrograms(t, setup+`
+p = relay(a)
+q = join(b,p)
+finish(q)
+other(stop(a))
+
+def fn():
+    return produce()
+`, func(t *testing.T, p *ssaapi.Program) {
+				res, err := p.SyntaxFlowWithError(`
+seed() as $seeds
+finish() as $end
+other() as $other
+stop() as $stop
+relay() as $relay
+join() as $join
+$seeds<getUsers(maxDepth=2)> as $bothLayers
+$seeds<getUsers(depth=2)> as $secondLayer
+$bothLayers & $relay as $first
+$secondLayer & $relay as $notSecond
+$seeds?{<getUsers(maxDepth=2)> & $end} as $close
+$seeds?{<getUsers(maxDepth=3)> & $end} as $either
+$seeds?{<getUsers(maxDepth=2)> & $end} as $closeAgain
+$seeds<getUsers(maxDepth=3, exclude=$stop)> as $unblocked
+$unblocked & $end as $reachable
+$unblocked & $stop as $boundary
+$unblocked & $other as $beyond
+$end<getOperands(maxDepth=2)> & $seeds as $backTwo
+$end<getOperands(maxDepth=3)> & $seeds as $backThree
+$end<getOperands(maxDepth=3, exclude=$join)> & $seeds as $cut
+$bothLayers & $join as $shared
+$stop<getUsers(maxDepth=2, exclude=$stop)> as $excludedRoot
+produce() as $produce
+$produce<getUsers>?{opcode: return}<getOperands> & $produce as $returned
+`)
+				require.NoError(t, err)
+				require.Empty(t, res.GetErrors())
+				for name, n := range map[string]int{
+					"seeds": 2, "first": 1, "notSecond": 0,
+					"close": 1, "closeAgain": 1, "either": 2,
+					"reachable": 1, "boundary": 0, "beyond": 0,
+					"backTwo": 1, "backThree": 2, "cut": 0,
+					"shared": 1, "excludedRoot": 0, "returned": 1,
+				} {
+					require.Len(t, res.GetValues(name), n, name)
+				}
+				require.Equal(t, res.GetValues("backTwo")[0].GetId(), res.GetValues("close")[0].GetId())
+			})
+		})
+	}
+}

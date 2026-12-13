@@ -184,7 +184,8 @@ const (
 
 	NativeCall_GetFullFileName = "getFullFileName"
 
-	NativeCall_GetUsers = "getUsers"
+	NativeCall_GetUsers    = "getUsers"
+	NativeCall_GetOperands = "getOperands"
 
 	NativeCall_GetPredecessors = "getPredecessors"
 
@@ -514,7 +515,13 @@ func init() {
 		}
 		return true, filterSFVMValuesByStructBound(structBoundFromConfig(frame.GetConfig()), result), nil
 	}), nc_desc("获取实际参数"))
+	registerNativeCall(NativeCall_GetOperands, nc_func(func(v sfvm.Values, frame *sfvm.SFFrame, params *sfvm.NativeCallActualParams) (bool, sfvm.Values, error) {
+		return walkDirectEdges(v, frame, params, NativeCall_GetOperands)
+	}), nc_desc("沿 SSA 操作数查找值，maxDepth 返回范围内各层，exclude 排除指定集合及其后续路径"))
 	registerNativeCall(NativeCall_GetUsers, nc_func(func(v sfvm.Values, frame *sfvm.SFFrame, params *sfvm.NativeCallActualParams) (bool, sfvm.Values, error) {
+		if params.Existed("maxDepth") || params.Existed("exclude") {
+			return walkDirectEdges(v, frame, params, NativeCall_GetUsers)
+		}
 		requestedDepth := params.GetInt(0, "depth")
 		steps := requestedDepth
 		if steps <= 0 {
@@ -547,7 +554,7 @@ func init() {
 			return false, nil, nil
 		}
 		return true, current, nil
-	}), nc_desc("获取值的Users"))
+	}), nc_desc("获取使用该值的指令。depth 返回指定层，maxDepth 返回范围内各层，exclude 排除指定集合及其后续路径"))
 
 	// NativeCall_GetPredecessors is used to get the predecessors of a value
 	// <getPredecessors()> =  <getPredecessors(1)>

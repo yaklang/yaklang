@@ -60,18 +60,8 @@ $htmlTuple<getMemberByKey(key="0")> as $htmlBody;
 // confirmation below. Inspecting every call in a project can dominate this
 // rule even when there are very few HTTP responses.
 $htmlBody + $returned?{opcode: binop || opcode: call} as $responses;
-$responses #> as $op1;
-$op1 #> as $op2;
-$op2 #> as $op3;
-$op3 #> as $op4;
-$op4 #> as $op5;
-$op5 #> as $op6;
-$op6 #> as $op7;
-$op7 #> as $op8;
-$op8 #> as $op9;
-$op9 #> as $op10;
-$responses + $op1 + $op2 + $op3 + $op4 + $op5 + $op6 + $op7 + $op8 + $op9 + $op10 as $operands;
-$operands?{opcode: call} as $calls;
+$responses<getOperands(maxDepth=10)>?{opcode: call} as $calls;
+$responses?{opcode: call} as $calls;
 $calls<getCallee> as $callees;
 // Check the origin of an escape alias or len. A user method with
 // the same short name may simply pass through its argument.
@@ -83,23 +73,11 @@ $callees?{opcode: undefined && have: /(^|\-)(html|markupsafe|django\.utils\.html
 flask./^(render_template|jsonify|redirect)$/() as $safe;
 // Bound forward propagation so unrelated response construction cannot fan out
 // into a whole-program backward traversal. Stop at context-appropriate escaping.
-$source<getUsers> - $safe as $flow;
-$flow<getUsers> - $safe as $step;
-$flow + $step as $flow;
-$step<getUsers> - $safe as $step3;
-$flow + $step3 as $flow;
-$step3<getUsers> - $safe as $step4;
-$flow + $step4 as $flow;
-$step4<getUsers> - $safe as $step5;
-$flow + $step5 as $flow;
-$step5<getUsers> - $safe as $step6;
-$flow + $step6 as $flow;
-$step6<getUsers> - $safe as $step7;
-$flow + $step7 as $flow;
-$step7<getUsers> - $safe as $step8;
+$source<getUsers(maxDepth=8, exclude=$safe)> as $requestUsers;
 $returned - $response as $implicitBody;
-$source + $flow + $step8 as $requestData;
-$implicitBody & $requestData - $nonHtml - $safe as $direct;
+$implicitBody & $source as $matchingBody;
+$implicitBody & $requestUsers as $matchingBody;
+$matchingBody - $nonHtml - $safe as $direct;
 // Explicit HTTP constructors have a single body operand, so a short backward
 // walk can recover subscript and call-return flows at those sinks.
 $source + $safe as $stop;
