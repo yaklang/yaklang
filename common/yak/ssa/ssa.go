@@ -427,6 +427,8 @@ type Program struct {
 	// library Programs, so several goroutines can drain the same Program at
 	// once; the drain both mutates lazy builders and runs import repairs.
 	lazyDrainMu sync.Mutex
+	// A nested include can re-enter this program through another file builder.
+	lazyDrainOwner atomic.Uint64
 	// importRepairMu serializes import repairs across the Application.
 	// fakeImportValue caches the placeholder on the imported library, so
 	// importers in different Programs can share one value and its users.
