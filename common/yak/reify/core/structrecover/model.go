@@ -135,6 +135,9 @@ type Struct struct {
 	// class is the Itanium class scope of the C++ methods whose arg0 this view
 	// came from. It is internal state and is never serialized.
 	class string
+	// inductionStride is the positive byte stride observed on a loop-induction
+	// pointer phi for this object. It is internal state and is never serialized.
+	inductionStride int64
 }
 
 // Signature identifies a layout by its field shape, ignoring names, widths of

@@ -34,6 +34,9 @@ func ClassBases(artifact *core.Artifact, class string) []ClassBase {
 	image := artifact.Image
 	info, ok := image.SymbolByName("_ZTI" + suffix)
 	if !ok || info.Address == 0 {
+		info, ok = image.SymbolByName("__ZTI" + suffix)
+	}
+	if !ok || info.Address == 0 {
 		return nil
 	}
 	vtable, ok := readPointer(artifact, info.Address)
@@ -52,14 +55,29 @@ func ClassBases(artifact *core.Artifact, class string) []ClassBase {
 		if class, ok := classFromTypeInfo(image, base); ok {
 			return []ClassBase{{Class: class}}
 		}
+	case kindName == "":
+		// Structural fallback when the typeinfo vtable points at an unnamed
+		// slot (e.g., stripped static libc++/libstdc++): check whether the
+		// layout matches __vmi_class_type_info or __si_class_type_info.
+		if count, ok := readUint32(artifact, info.Address+20); ok && count >= 1 && count <= 16 {
+			if firstBase, ok := readPointer(artifact, info.Address+24); ok && isTypeInfoPointer(image, firstBase) {
+				if bases := classBasesMultiple(artifact, info.Address, class); len(bases) > 0 {
+					return bases
+				}
+			}
+		}
+		if base, ok := readPointer(artifact, info.Address+16); ok {
+			if cls, ok := classFromTypeInfo(image, base); ok {
+				return []ClassBase{{Class: cls}}
+			}
+		}
 	}
 	// __class_type_info: the class has no base.
 	return nil
 }
 
 // typeInfoKindName names the RTTI record kind. The kind vtable may live in
-// libstdc++, where the word is only a relocation target; the relocation symbol
-// then carries the name.
+// libstdc++/libc++, where the word is a relocation target or a PE IAT slot.
 func typeInfoKindName(artifact *core.Artifact, info, vtable uint64) string {
 	if relocation, ok := artifact.Image.RelocationAt(info); ok && relocation.Symbol != "" {
 		return relocation.Symbol
@@ -67,14 +85,26 @@ func typeInfoKindName(artifact *core.Artifact, info, vtable uint64) string {
 	if vtable == 0 {
 		return ""
 	}
-	entry, ok := artifact.Image.SymbolAt(vtable)
-	if !ok {
-		return ""
+	if artifact.Image.IATSlots != nil {
+		for _, candidate := range []uint64{vtable, vtable - 16, vtable - 8} {
+			if name := artifact.Image.IATSlots[candidate]; name != "" {
+				return name
+			}
+		}
 	}
-	if entry.Mangled != "" {
-		return entry.Mangled
+	for _, candidate := range []uint64{vtable, vtable - 16} {
+		entry, ok := artifact.Image.SymbolAt(candidate)
+		if !ok {
+			continue
+		}
+		if entry.Mangled != "" {
+			return entry.Mangled
+		}
+		if entry.Name != "" {
+			return entry.Name
+		}
 	}
-	return entry.Name
+	return ""
 }
 
 // classBasesMultiple decodes the base array of a __vmi_class_type_info. A

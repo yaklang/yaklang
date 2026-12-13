@@ -44,13 +44,8 @@ func (r *recovery) collectStringUses() {
 				if !ok || call == nil {
 					continue
 				}
-				if method, ok := fn.GetValueById(call.Method); ok && method != nil {
-					if ref, ok := r.siteField[method.GetId()]; ok {
-						r.functionFields[ref] = true
-						// A function pointer is a pointer even when the only
-						// use is the indirect call.
-						r.bases[method.GetId()] = true
-					}
+				if call.Method > 0 {
+					r.markFunctionField(call.Method, 0)
 				}
 				callee, ok := fn.GetValueById(call.Method)
 				if !ok || callee == nil {
@@ -78,6 +73,26 @@ func (r *recovery) collectStringUses() {
 		}
 		return true
 	})
+}
+
+func (r *recovery) markFunctionField(id int64, depth int) {
+	if id == 0 || depth > 4 {
+		return
+	}
+	if ref, ok := r.siteField[id]; ok {
+		r.functionFields[ref] = true
+		// A function pointer is a pointer even when the only
+		// use is the indirect call.
+		r.bases[id] = true
+		return
+	}
+	_, value := r.valueOf(id)
+	if value == nil {
+		return
+	}
+	if cast, ok := ssa.ToTypeCast(value); ok {
+		r.markFunctionField(cast.Value, depth+1)
+	}
 }
 
 func (r *recovery) markString(id int64, depth int) {
@@ -128,7 +143,7 @@ func (r *recovery) refineFieldTypes(layouts []*Struct) {
 				if r.stringValues[field.PointerTo] {
 					field.CharPointer = true
 				}
-				if r.functionFields[fieldRef{base: base, offset: field.Offset}] {
+				if hasMemberFieldRef(r.functionFields, layout.Members, field.Offset) {
 					field.FunctionPointer = true
 				}
 				field.PointerDepth = r.pointerDepth(base, layout, field, 1)
@@ -137,13 +152,22 @@ func (r *recovery) refineFieldTypes(layouts []*Struct) {
 				}
 			case KindArray:
 				if field.Size == 1 && field.Count >= 2 {
-					if r.stringAddrs[fieldRef{base: base, offset: field.Offset}] {
+					if hasMemberFieldRef(r.stringAddrs, layout.Members, field.Offset) {
 						field.Char = true
 					}
 				}
 			}
 		}
 	}
+}
+
+func hasMemberFieldRef(refs map[fieldRef]bool, members []int64, offset int64) bool {
+	for _, member := range members {
+		if refs[fieldRef{base: member, offset: offset}] {
+			return true
+		}
+	}
+	return false
 }
 
 // chainIsString reports whether a pointer target chain reaches a value used

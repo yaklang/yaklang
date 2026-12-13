@@ -8,15 +8,15 @@ import (
 	"github.com/yaklang/yaklang/common/yak/ssa/ssadb"
 )
 
-// simdStoreWidth returns the byte width of a SIMD move that stores to memory.
-// The names are the decoder spellings the generic lifter preserves.
-func simdStoreWidth(name string) (int64, bool) {
+// simdMoveWidth returns the byte width of a SIMD move that loads from or stores
+// to memory. The names are the decoder spellings the generic lifter preserves.
+func simdMoveWidth(name string) (int64, bool) {
 	switch name {
-	case "x86.movups", "x86.movdqu", "x86.movaps", "x86.movapd":
+	case "x86.movups", "x86.movupd", "x86.movdqu", "x86.movdqa", "x86.movaps", "x86.movapd":
 		return 16, true
-	case "x86.movsd_xmm", "x86.movlps", "x86.movhps", "x86.movq_xmm":
+	case "x86.movsd_xmm", "x86.movlps", "x86.movhps", "x86.movq_xmm", "x86.movq":
 		return 8, true
-	case "x86.movss_xmm", "x86.movd_xmm":
+	case "x86.movss_xmm", "x86.movd_xmm", "x86.movd":
 		return 4, true
 	}
 	return 0, false
@@ -37,7 +37,35 @@ func (c *converter) emitSIMDStore(instruction core.Instruction, width int64) boo
 	// The layout needs the written byte ranges, so split the vector into
 	// machine-word stores. A 16-byte zero fill covers two words; a member
 	// table can then split each word at the member boundaries.
-	for offset := int64(0); offset < width; offset += 8 {
+	c.recordVectorChunks(address, width, true)
+	return true
+}
+
+// emitSIMDLoad records the memory reads of a SIMD move from memory into a
+// vector register. The intrinsic still defines its opaque register result.
+func (c *converter) emitSIMDLoad(instruction core.Instruction, width int64) bool {
+	if len(instruction.Operands) < 3 ||
+		instruction.Operands[1].Kind != core.OperandRegister ||
+		instruction.Operands[2].Kind != core.OperandValue {
+		return false
+	}
+	address := c.operandValue(instruction.Operands[2])
+	if address == nil {
+		return false
+	}
+	c.recordVectorChunks(address, width, false)
+	return true
+}
+
+func (c *converter) recordVectorChunks(address ssa.Value, width int64, isStore bool) {
+	c.recordVectorChunksFrom(address, 0, width, isStore)
+}
+
+func (c *converter) recordVectorChunksFrom(address ssa.Value, startOffset, width int64, isStore bool) {
+	if address == nil || width <= startOffset {
+		return
+	}
+	for offset := startOffset; offset < width; offset += 8 {
 		target := address
 		if offset > 0 {
 			delta := c.builder.EmitConstInst(offset)
@@ -53,9 +81,12 @@ func (c *converter) emitSIMDStore(instruction core.Instruction, width int64) boo
 		if chunk > 8 {
 			chunk = 8
 		}
-		c.recordSIMDStore(target, chunk)
+		if isStore {
+			c.recordSIMDStore(target, chunk)
+		} else {
+			c.recordSIMDLoad(target, chunk)
+		}
 	}
-	return true
 }
 
 func (c *converter) recordSIMDStore(target ssa.Value, width int64) {
@@ -63,15 +94,36 @@ func (c *converter) recordSIMDStore(target ssa.Value, width int64) {
 		return
 	}
 	funcID, blockID, instOrder := ssa.InstructionCoordinates(c.anchor)
-	c.program.MemFacts().RecordOp(ssadb.IrMemOp{
-		SiteID:    target.GetId(),
-		FuncID:    funcID,
-		BlockID:   blockID,
-		InstOrder: instOrder,
-		OpKind:    int64(ssadb.MemOpStore),
-		TargetID:  target.GetId(),
-		ByteWidth: width,
-		Flags:     int64(ssadb.MemOpFlagIsWrite | ssadb.MemOpFlagVector),
+	facts := c.program.MemFacts()
+	facts.RecordOp(ssadb.IrMemOp{
+		SiteID:     target.GetId(),
+		FuncID:     funcID,
+		BlockID:    blockID,
+		InstOrder:  instOrder,
+		OpKind:     int64(ssadb.MemOpStore),
+		ArgOrdinal: facts.NextOpOrdinal(target.GetId(), ssadb.MemOpStore),
+		TargetID:   target.GetId(),
+		ByteWidth:  width,
+		Flags:      int64(ssadb.MemOpFlagIsWrite | ssadb.MemOpFlagVector),
+	})
+}
+
+func (c *converter) recordSIMDLoad(target ssa.Value, width int64) {
+	if target == nil {
+		return
+	}
+	funcID, blockID, instOrder := ssa.InstructionCoordinates(c.anchor)
+	facts := c.program.MemFacts()
+	facts.RecordOp(ssadb.IrMemOp{
+		SiteID:     target.GetId(),
+		FuncID:     funcID,
+		BlockID:    blockID,
+		InstOrder:  instOrder,
+		OpKind:     int64(ssadb.MemOpLoad),
+		ArgOrdinal: facts.NextOpOrdinal(target.GetId(), ssadb.MemOpLoad),
+		TargetID:   target.GetId(),
+		ByteWidth:  width,
+		Flags:      int64(ssadb.MemOpFlagVector),
 	})
 }
 

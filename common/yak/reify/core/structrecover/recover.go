@@ -320,9 +320,12 @@ type recovery struct {
 	usedLoads      map[int64]bool
 	stack          map[stackKey]*objectEvidence
 	escapes        []escapeCall
-	stringValues   map[int64]bool
-	stringAddrs    map[fieldRef]bool
-	functionFields map[fieldRef]bool
+	stringValues     map[int64]bool
+	stringAddrs      map[fieldRef]bool
+	functionFields   map[fieldRef]bool
+	recursiveLoads   map[int64]int64
+	callArgParams    []parameterArgument
+	inductionStrides map[int64]int64
 	// classBaseCache memoizes the RTTI base-class lookup. The resolver reads
 	// image bytes, so the recovery does not call it once per candidate.
 	classBaseCache map[string][]ClassBase
@@ -507,6 +510,8 @@ func RecoverDetailed(program *ssa.Program, options ...Option) (*Result, error) {
 		stringValues:        make(map[int64]bool),
 		stringAddrs:         make(map[fieldRef]bool),
 		functionFields:      make(map[fieldRef]bool),
+		recursiveLoads:      make(map[int64]int64),
+		inductionStrides:    make(map[int64]int64),
 		siteField:           make(map[int64]fieldRef),
 		pointerTarget:       make(map[fieldRef]int64),
 		visiting:            make(map[int64]bool),
@@ -715,12 +720,14 @@ func (r *recovery) index() error {
 		}
 		switch ssadb.MemOpKind(op.OpKind) {
 		case ssadb.MemOpLoad:
-			r.loads[op.SiteID] = op
+			if op.Flags&int64(ssadb.MemOpFlagVector) == 0 {
+				r.loads[op.SiteID] = op
+			}
 		case ssadb.MemOpStore:
 			if op.AuxValueID <= 0 {
 				continue
 			}
-			if slot, ok := r.resolveID(op.TargetID, 0); ok && slot.offset < 0 {
+			if slot, ok := r.resolveID(op.TargetID, 0); ok && (slot.offset < 0 || r.frames[slot.base]) {
 				key := slotKey{base: slot.base, offset: slot.offset}
 				r.slotStore[key] = append(r.slotStore[key], op)
 			} else if ok && slot.offset == 0 && op.FuncID > 0 {
@@ -1065,6 +1072,7 @@ func (r *recovery) indexCalls() {
 	// All loads, slot stores, call returns and out-parameter aliases are now
 	// populated, so joinArguments and later index passes can reuse resolutions.
 	r.resolveReady = true
+	r.callArgParams = append(r.callArgParams, pending...)
 	// A helper that only forwards its parameter reaches the caller object one
 	// call later, so the join runs to a fixed point instead of depending on the
 	// order the function set happens to have.
@@ -1568,7 +1576,7 @@ func (r *recovery) collect() {
 			if field := evidence.fields[ref.offset]; field != nil {
 				field.pointer = true
 			}
-			r.pointerTarget[ref] = base
+			r.pointerTarget[ref] = r.uf.find(base)
 		}
 	}
 	// A heap load may not appear in r.bases when its value is only wrapped in
@@ -1583,7 +1591,50 @@ func (r *recovery) collect() {
 			if field := evidence.fields[ref.offset]; field != nil {
 				field.pointer = true
 			}
-			r.pointerTarget[ref] = id
+			r.pointerTarget[ref] = r.uf.find(id)
+		}
+	}
+	// An indirect call target loaded from a field marks that field as a pointer
+	// even if the load was wrapped in a cast or unified into another base.
+	for ref := range r.functionFields {
+		if evidence := r.objects[ref.base]; evidence != nil {
+			if field := evidence.fields[ref.offset]; field != nil {
+				field.pointer = true
+			}
+		}
+	}
+	// A load fed back into a loop phi traversal (p = p->next) points to the
+	// same aggregate type as the phi base.
+	for loadID, targetBase := range r.recursiveLoads {
+		ref, ok := r.siteField[loadID]
+		if !ok {
+			continue
+		}
+		target := r.uf.find(targetBase)
+		if evidence := r.objects[ref.base]; evidence != nil && r.objects[target] != nil {
+			if field := evidence.fields[ref.offset]; field != nil {
+				field.pointer = true
+			}
+			r.pointerTarget[ref] = target
+		}
+	}
+	// A loaded field passed directly to a callee whose parameter is an object
+	// (for example, recursive sum_tree(node->left)) points to that object.
+	for _, pair := range r.callArgParams {
+		loadID := r.unwrapCasts(pair.argument, 4)
+		ref, ok := r.siteField[loadID]
+		if !ok {
+			continue
+		}
+		target := r.uf.find(pair.param)
+		if target == 0 || r.objects[target] == nil {
+			continue
+		}
+		if evidence := r.objects[ref.base]; evidence != nil {
+			if field := evidence.fields[ref.offset]; field != nil {
+				field.pointer = true
+			}
+			r.pointerTarget[ref] = target
 		}
 	}
 	r.collectSignedness()
@@ -1765,6 +1816,36 @@ func (r *recovery) unify() {
 		targets[ref] = r.uf.find(target)
 	}
 	r.pointerTarget = targets
+	if len(r.functionFields) > 0 {
+		funcs := make(map[fieldRef]bool, len(r.functionFields))
+		for ref, ok := range r.functionFields {
+			if ok {
+				ref.base = r.uf.find(ref.base)
+				funcs[ref] = true
+			}
+		}
+		r.functionFields = funcs
+	}
+	if len(r.stringAddrs) > 0 {
+		strs := make(map[fieldRef]bool, len(r.stringAddrs))
+		for ref, ok := range r.stringAddrs {
+			if ok {
+				ref.base = r.uf.find(ref.base)
+				strs[ref] = true
+			}
+		}
+		r.stringAddrs = strs
+	}
+	if len(r.inductionStrides) > 0 {
+		strides := make(map[int64]int64, len(r.inductionStrides))
+		for id, stride := range r.inductionStrides {
+			root := r.uf.find(id)
+			if existing := strides[root]; existing == 0 || (stride > 0 && stride < existing) {
+				strides[root] = stride
+			}
+		}
+		r.inductionStrides = strides
+	}
 }
 
 func mergeObjectEvidence(into, from *objectEvidence) {
@@ -1784,6 +1865,7 @@ func mergeObjectEvidence(into, from *objectEvidence) {
 		existing.read = existing.read || field.read
 		existing.write = existing.write || field.write
 		existing.pointer = existing.pointer || field.pointer
+		existing.vector = existing.vector || field.vector
 	}
 	for offset, array := range from.arrays {
 		if existing := into.arrays[offset]; existing != nil {
@@ -1912,7 +1994,7 @@ func (r *recovery) collectAccess(op *ssadb.IrMemOp, kind ssadb.MemOpKind) {
 	if op.FuncID != 0 {
 		evidence.funcs[op.FuncID] = true
 	}
-	if kind == ssadb.MemOpLoad && op.SiteID > 0 {
+	if kind == ssadb.MemOpLoad && op.SiteID > 0 && op.Flags&int64(ssadb.MemOpFlagVector) == 0 {
 		r.siteField[op.SiteID] = fieldRef{base: addr.base, offset: addr.offset}
 	}
 }
@@ -2229,17 +2311,35 @@ func (r *recovery) resolveIDUncached(id int64, depth int) (address, bool) {
 		// A phi of one object is that object: every predecessor must name the
 		// same address. A branch-merged or spilled this keeps its class
 		// identity this way; a phi of two different objects stays its own base.
+		// Also recognize two canonical loop-pointer shapes:
+		//  1) recursive pointer traversal: phi(base, load[phi + off])
+		//  2) biased strided induction:    phi(base + K, phi + stride)
 		var first address
 		firstSet := false
 		consistent := true
+		var recursiveEdges []int64
+		var stepStride int64
 		for _, edge := range phi.Edge {
 			if r.phiEdgeWithoutObject(id, edge) {
+				continue
+			}
+			if loadID, ok := r.recursivePhiLoad(id, edge, depth+1); ok {
+				recursiveEdges = append(recursiveEdges, loadID)
 				continue
 			}
 			inner, ok := r.resolveID(edge, depth+1)
 			if !ok {
 				consistent = false
 				break
+			}
+			if inner.base == id && inner.offset > 0 {
+				if stepStride == 0 {
+					stepStride = inner.offset
+				} else if stepStride != inner.offset {
+					consistent = false
+					break
+				}
+				continue
 			}
 			if !firstSet {
 				first = inner
@@ -2253,9 +2353,27 @@ func (r *recovery) resolveIDUncached(id int64, depth int) (address, bool) {
 		}
 		// Union only a consistent merge: an inconsistent one must not pull
 		// unrelated parameters into one origin.
-		if consistent && firstSet {
+		if consistent && firstSet && len(recursiveEdges) == 0 && stepStride == 0 {
 			r.uf.union(id, first.base)
 			r.baseOf[id] = first.base
+			return first, true
+		}
+		if consistent && firstSet && len(recursiveEdges) > 0 && stepStride == 0 && first.offset == 0 && !r.frames[first.base] {
+			r.uf.union(id, first.base)
+			r.baseOf[id] = first.base
+			for _, loadID := range recursiveEdges {
+				r.recursiveLoads[loadID] = first.base
+			}
+			return first, true
+		}
+		if consistent && firstSet && stepStride > 0 && len(recursiveEdges) == 0 && first.offset >= 0 && first.offset < stepStride && !r.frames[first.base] {
+			if first.offset == 0 {
+				r.uf.union(id, first.base)
+			}
+			r.baseOf[id] = first.base
+			if existing := r.inductionStrides[first.base]; existing == 0 || stepStride < existing {
+				r.inductionStrides[first.base] = stepStride
+			}
 			return first, true
 		}
 		if len(phi.Edge) > 1 {
@@ -2296,7 +2414,7 @@ func (r *recovery) resolveIDUncached(id int64, depth int) (address, bool) {
 	if _, ok := ssa.ToUndefined(value); ok {
 		if load := r.loads[id]; load != nil {
 			r.usedLoads[id] = true
-			if slot, ok := r.resolveID(load.TargetID, depth+1); ok && slot.offset < 0 {
+			if slot, ok := r.resolveID(load.TargetID, depth+1); ok && (slot.offset < 0 || r.frames[slot.base]) {
 				if stored, ok := r.storedValue(slot, load); ok {
 					if resolved, ok := r.resolveID(stored, depth+1); ok {
 						r.uf.union(id, resolved.base)
@@ -2314,6 +2432,42 @@ func (r *recovery) resolveIDUncached(id int64, depth int) (address, bool) {
 	}
 	r.bases[id] = true
 	return address{base: id, ok: true}, true
+}
+
+// unwrapCasts strips up to maxDepth TypeCast wrappers from an SSA value id.
+func (r *recovery) unwrapCasts(id int64, maxDepth int) int64 {
+	for depth := 0; depth < maxDepth && id > 0; depth++ {
+		_, value := r.valueOf(id)
+		if value == nil {
+			break
+		}
+		cast, ok := ssa.ToTypeCast(value)
+		if !ok || cast == nil || cast.Value <= 0 {
+			break
+		}
+		id = cast.Value
+	}
+	return id
+}
+
+// recursivePhiLoad reports whether edge is a load through phiID (at a
+// non-negative field offset), indicating a linked-structure traversal such as
+// p = p->next.
+func (r *recovery) recursivePhiLoad(phiID, edge int64, depth int) (int64, bool) {
+	loadID := r.unwrapCasts(edge, 4)
+	load := r.loads[loadID]
+	if load == nil || load.TargetID <= 0 {
+		return 0, false
+	}
+	targetID := r.unwrapCasts(load.TargetID, 4)
+	if targetID == phiID {
+		return loadID, true
+	}
+	target, ok := r.resolveID(targetID, depth)
+	if !ok || target.base != phiID || target.offset < 0 {
+		return 0, false
+	}
+	return loadID, true
 }
 
 // phiEdgeWithoutObject reports whether one phi operand names no object a
@@ -3326,6 +3480,7 @@ func (r *recovery) build() []*Struct {
 		// start and can join the shape merge as usual.
 		candidate.Fragment = (r.phiMergedBases[id] || r.inconsistentPhi(id)) && len(candidate.Fields) > 0 && candidate.Fields[0].Offset > 0
 		candidate.FixedBase = r.fixedBases[id]
+		candidate.inductionStride = r.inductionStrides[id]
 		candidate.Hits = evidence.hits
 		candidate.Conflicts = evidence.conflicts
 		candidate.Confidence = confidence(candidate.Hits, candidate.Conflicts)
@@ -4412,6 +4567,7 @@ func mergeEvidence(into, from *Struct) {
 		field := &into.Fields[position]
 		field.Read = field.Read || other.Read
 		field.Write = field.Write || other.Write
+		field.vector = field.vector || other.vector
 		field.Hits += other.Hits
 		field.unsignedHits += other.unsignedHits
 		field.signedHits += other.signedHits
@@ -4436,6 +4592,9 @@ func mergeEvidence(into, from *Struct) {
 		}
 	}
 	into.Union = into.Union || from.Union
+	if from.inductionStride > 0 && (into.inductionStride == 0 || from.inductionStride < into.inductionStride) {
+		into.inductionStride = from.inductionStride
+	}
 	seenUnion := make(map[string]bool, len(into.UnionMembers))
 	for _, member := range into.UnionMembers {
 		seenUnion[memberLayoutKey(member)] = true

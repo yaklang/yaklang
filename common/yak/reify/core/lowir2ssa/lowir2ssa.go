@@ -1580,7 +1580,7 @@ func (c *converter) isMemoryRead(value ssa.Value) bool {
 		return false
 	}
 	for _, op := range c.program.MemFacts().OpsBySite(value.GetId()) {
-		if op != nil && op.OpKind == int64(ssadb.MemOpLoad) {
+		if op != nil && op.OpKind == int64(ssadb.MemOpLoad) && op.Flags&int64(ssadb.MemOpFlagVector) == 0 {
 			return true
 		}
 	}
@@ -1823,10 +1823,14 @@ func (c *converter) emitIntrinsic(instruction core.Instruction) {
 	if len(instruction.Operands) > 0 && instruction.Operands[0].Kind == core.OperandSymbol {
 		name = instruction.Operands[0].Name
 	}
-	// A SIMD move to memory is a store: the generic lifter keeps it as an
-	// intrinsic with no result, so without this the written field is invisible.
-	if width, ok := simdStoreWidth(name); ok && c.emitSIMDStore(instruction, width) {
-		return
+	// A SIMD move to or from memory carries struct-field byte-range evidence:
+	// the generic lifter keeps it as an intrinsic, so without this the
+	// accessed fields are invisible to struct recovery.
+	if width, ok := simdMoveWidth(name); ok {
+		if c.emitSIMDStore(instruction, width) {
+			return
+		}
+		c.emitSIMDLoad(instruction, width)
 	}
 	if len(instruction.Results) == 0 {
 		return
@@ -2426,9 +2430,9 @@ func (c *converter) recordStoreFact(operand core.Operand, value ssa.Value, ancho
 	})
 }
 
-func (c *converter) memberValueForAddress(operand core.Operand) ssa.Value {
+func (c *converter) memberValueForAddress(operand core.Operand, loadWidth int64) ssa.Value {
 	address := c.operandValue(operand)
-	if address == nil {
+	if address == nil || c.derivedFromMemoryRead(address, 0) {
 		return nil
 	}
 	places := c.program.ResolvePlaces(address.GetId())
@@ -2446,9 +2450,45 @@ func (c *converter) memberValueForAddress(operand core.Operand) ssa.Value {
 		if !ok || value == nil || value.GetId() == address.GetId() {
 			continue
 		}
+		if loadWidth > 0 {
+			if storedWidth := ssa.ComputeTypeByteWidth(value.GetType()); storedWidth > 0 && storedWidth != loadWidth {
+				continue
+			}
+		}
 		return value
 	}
 	return nil
+}
+
+// derivedFromMemoryRead reports whether address is (or offsets from) a value
+// produced by a memory load. ResolvePlaces follows AliasEdgeReference back to
+// the pointer's own storage slot (e.g. a stack spill), so folding a load
+// through that pointer would confuse *p with the spill slot that held p.
+func (c *converter) derivedFromMemoryRead(value ssa.Value, depth int) bool {
+	if value == nil || depth > 8 || c.program == nil {
+		return false
+	}
+	for _, op := range c.program.MemFacts().OpsBySite(value.GetId()) {
+		if op != nil && op.OpKind == int64(ssadb.MemOpLoad) {
+			return true
+		}
+	}
+	if cast, ok := ssa.ToTypeCast(value); ok && cast != nil {
+		if inner, exists := c.function.GetValueById(cast.Value); exists {
+			return c.derivedFromMemoryRead(inner, depth+1)
+		}
+	}
+	if bin, ok := ssa.ToBinOp(value); ok && bin != nil && (bin.Op == ssa.OpAdd || bin.Op == ssa.OpSub) {
+		if left, exists := c.function.GetValueById(bin.X); exists && c.derivedFromMemoryRead(left, depth+1) {
+			return true
+		}
+		if bin.Op == ssa.OpAdd {
+			if right, exists := c.function.GetValueById(bin.Y); exists && c.derivedFromMemoryRead(right, depth+1) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (c *converter) addressMemoryKey(operand core.Operand) string {
@@ -2538,7 +2578,7 @@ func (c *converter) emitLoad(instruction core.Instruction) {
 	// pointer can match a store through another instance of the same type. A C
 	// renderer has to write the access back, so it does not fold here.
 	if c.machine == nil && !c.memoryInvalidatedAt(key) {
-		if value := c.memberValueForAddress(instruction.Operands[0]); value != nil {
+		if value := c.memberValueForAddress(instruction.Operands[0], width); value != nil {
 			ssa.RecordMemoryRead(value, c.operandValue(instruction.Operands[0]), value.GetType(), false)
 			c.setResult(instruction, value)
 			c.recordLoad(instruction, value)
@@ -2699,6 +2739,11 @@ func (c *converter) emitStore(instruction core.Instruction) {
 	c.memorySlotVal[key] = value
 	c.recordMemoryStore(key, address)
 	c.recordStoreFact(address, value, c.builder.EmitConstInst(int64(0)))
+	if bits := c.operandWidth(instruction.Operands[1], 0); bits > 64 {
+		if addrVal := c.operandValue(address); addrVal != nil {
+			c.recordVectorChunksFrom(addrVal, 8, int64((bits+7)/8), true)
+		}
+	}
 	// The machine side table keeps the stored value and the address wide enough
 	// for the C renderer, which cannot read them back from the SSA value.
 	c.recordStore(instruction, value)
