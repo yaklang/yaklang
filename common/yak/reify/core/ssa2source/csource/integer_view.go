@@ -256,7 +256,7 @@ func assignedAt(body string, end int) bool {
 }
 
 // integerCastPattern matches the cast the integer view renders.
-var integerCastPattern = regexp.MustCompile(`\((?:u?int(?:8|16|32|64|128)_t|uintptr_t)\)\($`)
+var integerCastPattern = regexp.MustCompile(`\((?:u?int(?:8|16|32|64|128)_t)\)\($`)
 
 // integerCastBefore reports that the text at start is the operand of an
 // integer cast: the reader converts the value to an integer, so the value can
@@ -328,7 +328,6 @@ func (e *ssaEmitter) resetEmissionPass(sourceRanges int) {
 	clear(e.cseValues)
 	e.written = make(map[int64]string)
 	e.indent = 0
-	e.frameUsed = e.referencesFrame()
 	e.lineNotes = nil
 	e.pendingSource = nil
 	e.startEmitted = false

@@ -822,65 +822,6 @@ func (e *ssaEmitter) pruneDeadDeclarations() {
 	}
 }
 
-// referencesFrame reports that the rendered body spells the frame base. The
-// two frame declarations are the only untyped locals of the prologue, so a
-// function that never reads the frame does not pay for them.
-func (e *ssaEmitter) referencesFrame() bool {
-	if e.fn == nil {
-		return false
-	}
-	usesFrame := func(value ssa.Value) bool {
-		if value == nil {
-			return false
-		}
-		if e.paramNames[value.GetId()] == "frame" && len(value.GetUsers()) > 0 {
-			return true
-		}
-		info := e.analyze(value, 0)
-		if info.failed || info.base != "frame" {
-			return false
-		}
-		// A recovered stack local renders by its own name; a displacement
-		// from the frame is what spells "frame".
-		return info.local == nil || info.disp != info.local.Offset
-	}
-	for _, blockID := range e.fn.Blocks {
-		block, ok := e.fn.GetBasicBlockByID(blockID)
-		if !ok || block == nil {
-			continue
-		}
-		for _, id := range block.Phis {
-			value, ok := e.fn.GetValueById(id)
-			if !ok || !usesFrame(value) {
-				continue
-			}
-			return true
-		}
-		for _, id := range block.Insts {
-			value, ok := e.fn.GetValueById(id)
-			if !ok || value == nil {
-				continue
-			}
-			if usesFrame(value) {
-				return true
-			}
-			for _, operand := range value.GetValues() {
-				if usesFrame(operand) {
-					return true
-				}
-			}
-		}
-	}
-	if e.machine != nil {
-		for _, effect := range e.machine.Effects[e.fn] {
-			if usesFrame(effect.Address) || usesFrame(effect.Value) {
-				return true
-			}
-		}
-	}
-	return false
-}
-
 // needsPrototype reports that a selected function is called from a function
 // defined before it. A definition declares its own name, and a recursive call
 // inside the body is after the declarator, so no other prototype is needed.
@@ -3884,6 +3825,9 @@ func (e *ssaEmitter) bindParams(params []*Local) {
 	for _, value := range values {
 		name := value.GetName()
 		if name == "frame" || name == "entry_rsp" {
+			// This binding survives an exhausted address walk. The
+			// prologue still checks that the emitted body uses it.
+			e.frameUsed = true
 			e.paramNames[value.GetId()] = "frame"
 			e.paramCType[value.GetId()] = e.p.pointerType()
 			continue
@@ -5302,7 +5246,11 @@ func (e *ssaEmitter) planFrame() {
 	var raw map[*ssaLocal]bool
 	for _, effect := range e.machine.Effects[e.fn] {
 		info := e.analyzeRaw(effect.Address, 0)
-		if info.failed || info.base != "frame" || info.disp >= 0 {
+		if info.failed || info.base != "frame" {
+			continue
+		}
+		e.frameUsed = true
+		if info.disp >= 0 {
 			continue
 		}
 		if want := -info.disp + 32; want > size {
@@ -5346,7 +5294,6 @@ func (e *ssaEmitter) planFrame() {
 		e.resetAddrCache()
 	}
 	e.frameSize = (size + 15) &^ 15
-	e.frameUsed = e.referencesFrame()
 }
 
 func (e *ssaEmitter) frameExtents() (below, above int64) {
@@ -6522,6 +6469,10 @@ func (e *ssaEmitter) expressionBody(value ssa.Value, depth int) string {
 		}
 		arithChanged := false
 		if binop.Op == ssa.OpAdd || binop.Op == ssa.OpSub {
+			left, _ = e.offsetOperand(left)
+			if binop.Op == ssa.OpAdd {
+				right, _ = e.offsetOperand(right)
+			}
 			if t := e.cType(binop.GetType()); t.Kind == TypeUInt && t.Bits >= 8 && t.Bits < 64 &&
 				integerCType(e.exprCType(left)) && integerCType(e.exprCType(right)) {
 				left = e.lowArithmeticOperand(left, t.Bits)
@@ -6575,8 +6526,8 @@ func (e *ssaEmitter) expressionBody(value ssa.Value, depth int) string {
 				return "0"
 			}
 		}
-		leftPtr := e.isPointerOperand(left) || isPointerExprText(leftText)
-		rightPtr := e.isPointerOperand(right) || isPointerExprText(rightText)
+		leftPtr := e.renderedPointer(left) || isPointerExprText(leftText)
+		rightPtr := e.renderedPointer(right) || isPointerExprText(rightText)
 		switch binop.Op {
 		case ssa.OpAdd, ssa.OpSub:
 			leftRenderedPtr := e.renderedPointer(left)
@@ -7058,6 +7009,22 @@ func (e *ssaEmitter) renderedArgs(call *ssa.Call) []int64 {
 	return call.Args
 }
 
+// An unprototyped call may infer a pointer parameter from the same SSA
+// argument it is about to render. Keep full-width inline arithmetic
+// numeric in that case. Declared parameters still take precedence.
+func (e *ssaEmitter) inferredSizeArgument(call *ssa.Call, f *ssa.Function, index int, param *Local, from *CType) bool {
+	if from == nil || from.Kind != TypeUInt || from.Bits != 64 || e.p.pointerSize != 8 || !isVoidPointerCType(param.Type) {
+		return false
+	}
+	inferred := e.callParams[f.GetName()]
+	if index >= len(inferred) || inferred[index] != param || index >= len(call.Args) {
+		return false
+	}
+	arg, _ := call.GetValueById(call.Args[index])
+	op, ok := arg.(*ssa.BinOp)
+	return ok && !e.readsComputedName(op) && (op.Op == ssa.OpAdd || op.Op == ssa.OpSub || op.Op == ssa.OpMul)
+}
+
 func (e *ssaEmitter) call(call *ssa.Call) string {
 	callee, ok := e.getValue(call.Method)
 	if !ok || callee == nil {
@@ -7413,12 +7380,25 @@ func (e *ssaEmitter) emitExternalCall(rawName string, args []string, argTypes []
 			}
 		}
 	} else if params, ok := e.callParams[rawName]; ok && !headerExterns[name] && !headerExterns[base] {
+		var call *ssa.Call
+		if v, ok := e.fn.GetValueById(callID); ok {
+			call, _ = ssa.ToCall(v)
+		}
+		var f *ssa.Function
+		if call != nil {
+			if v, ok := e.getValue(call.Method); ok {
+				f, _ = v.(*ssa.Function)
+			}
+		}
 		args = fitArguments(args, params, variadic)
 		for index := range args {
 			if index < len(params) {
 				var from *CType
 				if index < len(argTypes) {
 					from = argTypes[index]
+				}
+				if call != nil && f != nil && e.inferredSizeArgument(call, f, index, params[index], from) {
+					continue
 				}
 				var val ssa.Value
 				if index < len(argVals) {
@@ -10692,8 +10672,17 @@ func (e *ssaEmitter) arrayStoreField(info addressInfo, targetType *CType, effect
 }
 
 func (e *ssaEmitter) lvalueType(info addressInfo, fallback *CType) *CType {
+	// Absolute accesses dereference the requested type directly. No
+	// recovered member is selected by the corresponding lvalue.
 	if info.isAbsolute {
 		return fallback
+	}
+	if info.local == nil && info.id != 0 {
+		if recovered := e.recoveredTypeAt(info); recovered != nil {
+			// The member text is resolved on the recovered type, so the store
+			// has to convert to the type the same member access declares.
+			info.baseType = recovered
+		}
 	}
 	if info.local != nil {
 		local := info.local
@@ -10767,15 +10756,8 @@ func (e *ssaEmitter) lvalueType(info addressInfo, fallback *CType) *CType {
 			if suffixType, ok := e.resolveMemberType(elem, info.disp); ok && suffixType.Kind != TypeVoid {
 				return suffixType
 			}
-			if info.disp != 0 {
-				return fallback
-			}
-			if isVoidPtr {
-				return fallback
-			}
-			if elem != nil && elem.Kind != TypeVoid {
-				return elem
-			}
+			// No member covers this displacement. lvalue dereferences
+			// the byte address using the actual access type.
 			return fallback
 		}
 		if baseType.Kind == TypePointer || baseType.Kind == TypeArray {

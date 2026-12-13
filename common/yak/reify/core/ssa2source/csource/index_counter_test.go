@@ -46,6 +46,28 @@ block b3 @ 0x1014
 	if src := renderControlFlow(t, triple); strings.Contains(src, "(uint64_t)(") || strings.Count(src, " * 0x2ULL") != 2 {
 		t.Errorf("composite index gained pointer arithmetic:\n%s", src)
 	}
+	// A saved element offset can inherit a pointer type from the sum.
+	// Adding the counter must not perform pointer arithmetic.
+	loaded := strings.Replace(body, "v3:i64 = read_register %rdx", `v16:ptr64 = read_register %rdx
+  0x1002  v3:ptr64 = load v16 [read_memory]`, 1)
+	if src := renderControlFlow(t, loaded); strings.Contains(src, "void *v") || strings.Contains(src, "(uint64_t)(") || !strings.Contains(src, "[(v") {
+		t.Errorf("offset used as a pointer:\n%s", src)
+	}
+	// Other readers can require the incoming pointer. A product that is
+	// stored as data is not a scaled address, even when its stride matches.
+	for _, change := range [][2]string{
+		{"return", "return v3"},
+		{"return", "call @observe, v3 [call]\n  0x1015  return"},
+		{"store v10, v11", "store v1, v9"},
+	} {
+		if src := renderControlFlow(t, strings.Replace(loaded, change[0], change[1], 1)); !strings.Contains(src, "void *v") {
+			t.Errorf("lost pointer with %s:\n%s", change[1], src)
+		}
+	}
+	narrow := strings.Replace(loaded, "v3:ptr64 = load", "v3:i32 = load", 1)
+	if src := renderControlFlow(t, narrow); !strings.Contains(src, "uint32_t *") {
+		t.Errorf("narrow load changed width:\n%s", src)
+	}
 	// A pointer supplied by the caller is not a zero-based index.
 	pointer := strings.Replace(body, "v4:i32 = constant 0x0", "v4:ptr64 = read_register %rcx", 1)
 	pointer = strings.Replace(pointer, "%ebx, v4", "%rbx, v4", 1)

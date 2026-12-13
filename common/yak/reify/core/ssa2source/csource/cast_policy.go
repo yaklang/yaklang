@@ -455,6 +455,22 @@ func integerSum(sum *ssa.BinOp, leftPointer, rightPointer bool) bool {
 	return false
 }
 
+// A size computed in a general register can pass through a pointer
+// reinterpretation before the final displacement is added. Keep the
+// arithmetic unsigned until a consumer actually needs an address.
+func (e *ssaEmitter) offsetOperand(v ssa.Value) (ssa.Value, bool) {
+	cast, ok := v.(*ssa.TypeCast)
+	if ok && e.inlineIDs[cast.GetId()] && e.p.pointerSize == 8 && isPointerSSA(cast.GetType()) {
+		inner, _ := e.fn.GetValueById(cast.Value)
+		if _, ok := inner.(*ssa.BinOp); ok {
+			if t := e.exprCType(inner); t != nil && t.Kind == TypeUInt && t.Bits == 64 {
+				return inner, false
+			}
+		}
+	}
+	return v, e.renderedPointer(v)
+}
+
 // binOpTextCType reports the C type of the text a binary operation renders.
 // It has to follow the renderer, not the SSA type: a bitwise operation over a
 // pointer is written as 64-bit integer arithmetic, and a comparison always
@@ -466,17 +482,37 @@ func (e *ssaEmitter) binOpTextCType(binop *ssa.BinOp) *CType {
 	}
 	left, _ := e.fn.GetValueById(binop.X)
 	right, _ := e.fn.GetValueById(binop.Y)
-	leftPointer := e.renderedPointer(left)
-	rightPointer := e.renderedPointer(right)
+	var leftPointer, rightPointer bool
 	switch binop.Op {
 	case ssa.OpAdd:
-		numeric := e.paramViews[binop.X] || e.paramViews[binop.Y] ||
-			e.integerViews[binop.GetId()] || e.integerViews[binop.X] || e.integerViews[binop.Y]
-		if numeric && !leftPointer && !rightPointer && isPointerSSA(binop.GetType()) {
-			// A byte offset inferred from a pointer register still adds as
-			// an unsigned word even when the sum kept the SSA pointer type.
-			return unsignedType(8)
+		left, leftPointer = e.offsetOperand(left)
+		right, rightPointer = e.offsetOperand(right)
+	case ssa.OpSub:
+		left, leftPointer = e.offsetOperand(left)
+		rightPointer = e.renderedPointer(right)
+	default:
+		leftPointer = e.renderedPointer(left)
+		rightPointer = e.renderedPointer(right)
+	}
+	if (binop.Op == ssa.OpAdd || binop.Op == ssa.OpSub) &&
+		!leftPointer && !rightPointer && isPointerSSA(binop.GetType()) {
+		// Address recovery can turn an integer register plus a constant
+		// into an explicit address. Other integer operands stay numeric,
+		// even if a later phi gave their result a pointer type.
+		_, rhsConstant := constInt(right)
+		_, lhsConstant := constInt(left)
+		if e.paramNames[binop.X] == "frame" || e.paramNames[binop.Y] == "frame" {
+			return e.bytePointerType()
 		}
+		if rhsConstant || (lhsConstant && binop.Op == ssa.OpAdd) {
+			if info := e.analyzeRaw(binop, 0); !info.failed && !info.isAbsolute && info.base != "" {
+				return e.cType(binop.GetType())
+			}
+		}
+		return unsignedType(8)
+	}
+	switch binop.Op {
+	case ssa.OpAdd:
 		if integerSum(binop, leftPointer, rightPointer) {
 			return unsignedType(8)
 		}
@@ -494,13 +530,11 @@ func (e *ssaEmitter) binOpTextCType(binop *ssa.BinOp) *CType {
 		if leftPointer {
 			return e.bytePointerType()
 		}
-		if rightPointer || (e.integerViews[binop.X] && isPointerSSA(binop.GetType())) {
-			// An integer view of a pointer also makes subtraction numeric,
-			// even if a later phi gave the result an SSA pointer type.
+		if rightPointer {
 			return unsignedType(8)
 		}
-	case ssa.OpDiv, ssa.OpMod:
-		// A quotient or remainder used as an address can acquire the
+	case ssa.OpMul, ssa.OpDiv, ssa.OpMod:
+		// A product, quotient or remainder used as an address can acquire the
 		// pointer type of a later phi. The C expression is still numeric.
 		if isPointerSSA(binop.GetType()) || leftPointer || rightPointer {
 			return unsignedType(8)

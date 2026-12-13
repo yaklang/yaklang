@@ -76,3 +76,37 @@ func TestLoopFramePhiUsesSharedStorage(t *testing.T) {
 		t.Fatalf("overlapping access did not stay in the frame: %+v", got)
 	}
 }
+
+// A fallback expression may still name the entry stack pointer after
+// address analysis reaches its limit, even with no surviving stack load.
+func TestBoundFrameSurvivesAddressBudget(t *testing.T) {
+	ctx := context.Background()
+	ir := &core.LowIR{Functions: []core.Function{{Name: "entry", Blocks: []core.Block{{
+		ID: 1, Instructions: []core.Instruction{{Kind: core.OpReturn}},
+	}}}}}
+	result, err := lowir2ssa.Convert(ctx, ir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fn := result.Program.GetFunction("entry", "")
+	v := ssa.NewUndefined("entry_rsp")
+	v.SetFunc(fn)
+	result.Program.SetVirtualRegister(v)
+	fn.Params = append(fn.Params, v.GetId())
+	e := &ssaEmitter{
+		ctx: ctx, fn: fn, p: &platform{pointerSize: 8}, model: &Model{},
+		machine: &ssamachine.Machine{}, frame: ssamachine.Frame{SP: -488},
+		paramNames: map[int64]string{}, paramCType: map[int64]*CType{},
+		addrWalks: maxAddrWalks,
+	}
+	e.bindParams(nil)
+	e.planFrame()
+	e.writeFrame(bodyIdentifiers("return 0;"))
+	if e.out.Len() != 0 {
+		t.Fatal("unused frame declared")
+	}
+	e.writeFrame(bodyIdentifiers("return frame - 0x1e8ULL;"))
+	if got := e.out.String(); got != "    uint8_t *frame = (uint8_t[560]){0} + 560;\n" {
+		t.Fatalf("missing or undersized frame: %q", got)
+	}
+}
