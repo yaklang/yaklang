@@ -112,6 +112,28 @@ int has_srp = 1;
 	require.NotContains(t, out, "has_srp")
 }
 
+func TestPreprocessTUSkippedIncludeLines(t *testing.T) {
+	for _, file := range []string{"main.c", "main.cpp"} {
+		t.Run(file, func(t *testing.T) {
+			fs := filesys.NewVirtualFs()
+			fs.AddFile("values.h", "#define COUNT 7")
+			project := BuildProject(fs, PreprocessConfig{
+				SkipSystemIncludes:   true,
+				InlineProjectHeaders: file == "main.cpp",
+				ExternalIncludeDirs:  []string{},
+			})
+			src := "#include <missing.h>\r\n" +
+				"#include \"values.h\"\r\n" +
+				"int size = COUNT;\r\n" +
+				"#include \"values.h\"\r\n" +
+				"int count = COUNT;\r\n"
+			got, err := project.PreprocessTU(file, src)
+			require.NoError(t, err)
+			require.Equal(t, "\n\nint size = 7;\n\nint count = 7;\n", got)
+		})
+	}
+}
+
 func TestMacroEnv_IncludeSilentlyDropped(t *testing.T) {
 	fs := filesys.NewVirtualFs()
 	require.NoError(t, fs.WriteFile("include/a.h", []byte("#define A 1\n"), 0o644))
