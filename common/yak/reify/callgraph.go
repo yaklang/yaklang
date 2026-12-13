@@ -72,7 +72,7 @@ func isTailJump(text string) bool {
 		return false
 	}
 	switch fields[0] {
-	case "jmp", "jmpq", "ljmp":
+	case "jmp", "jmpq", "ljmp", "b":
 		return true
 	default:
 		return false

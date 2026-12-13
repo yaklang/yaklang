@@ -14,6 +14,7 @@ type Parser struct{}
 var (
 	_ core.Parser       = Parser{}
 	_ core.Disassembler = Parser{}
+	_ core.XrefScanner  = Parser{}
 )
 
 // registers describes AAPCS64 register naming and the argument registers.
