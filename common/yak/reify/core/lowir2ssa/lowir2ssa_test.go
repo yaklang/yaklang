@@ -387,3 +387,38 @@ func TestJumpTableDispatchIsNotTailCall(t *testing.T) {
 	}
 	t.Fatalf("missing jump-table diagnostic: %+v", converted.Diagnostics)
 }
+
+func TestPrepareBatchMatchesConvert(t *testing.T) {
+	ctx := context.Background()
+	for _, tc := range loadLowIRCases(t) {
+		t.Run(tc.Name, func(t *testing.T) {
+			parse := func() *core.LowIR {
+				ir, err := lowirtext.Parse(strings.Join(tc.LowIR, "\n"))
+				if err != nil {
+					t.Fatal(err)
+				}
+				return ir
+			}
+			for _, options := range [][]Option{{WithConsumeIR()}, {WithMachineModel()}, {WithLowIRPasses("fold-constants")}} {
+				want, err := Convert(ctx, parse(), options...)
+				if err != nil {
+					t.Fatal(err)
+				}
+				ir := parse()
+				finish, err := PrepareBatch(ctx, ir, options...)
+				if err != nil {
+					t.Fatal(err)
+				}
+				got, err := finish(ctx)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if Text(got.Program) != Text(want.Program) || (want.Machine == nil) != (got.Machine == nil) {
+					t.Fatal("prepared SSA differs from direct conversion")
+				}
+				want.Program.Cache.CloseWithoutSave()
+				got.Program.Cache.CloseWithoutSave()
+			}
+		})
+	}
+}

@@ -197,13 +197,49 @@ func WithProgramName(name string) Option {
 	}
 }
 
-// Convert converts LowIR into a YakSSA program. It does not execute the input.
-func Convert(ctx context.Context, ir *core.LowIR, options ...Option) (*Result, error) {
+// BatchConversion finishes a prepared LowIR batch on the consuming worker.
+// Call it once. The producer relinquishes ownership of the IR at handoff.
+type BatchConversion func(context.Context) (*Result, error)
+
+// PrepareBatch normalizes an exclusively owned batch before SSA construction.
+// This lets stream decoding run ahead without buffering a second SSA program.
+func PrepareBatch(ctx context.Context, ir *core.LowIR, options ...Option) (BatchConversion, error) {
+	settings, err := conversionOptions(ctx, ir, options)
+	if err != nil {
+		return nil, err
+	}
+	names := settings.passNames()
+	for i := range ir.Functions {
+		fn := &ir.Functions[i]
+		if err := pass.ApplyContext(ctx, fn, ir.FactsFor(*fn), names...); err != nil {
+			return nil, err
+		}
+	}
+	return func(ctx context.Context) (*Result, error) {
+		return convert(ctx, ir, settings, true)
+	}, nil
+}
+
+func (settings Options) passNames() []string {
+	names := settings.LowIRPasses
+	if len(names) == 0 {
+		if settings.MachineModel {
+			// The source renderer addresses locals through the frame the
+			// prologue establishes, so the frame must survive the pipeline.
+			names = pass.MachineNames()
+		} else {
+			names = pass.DefaultNames()
+		}
+	}
+	return names
+}
+
+func conversionOptions(ctx context.Context, ir *core.LowIR, options []Option) (Options, error) {
 	if ir == nil {
-		return nil, fmt.Errorf("lowir2ssa: nil LowIR")
+		return Options{}, fmt.Errorf("lowir2ssa: nil LowIR")
 	}
 	if len(ir.Functions) == 0 {
-		return nil, fmt.Errorf("lowir2ssa: LowIR has no functions")
+		return Options{}, fmt.Errorf("lowir2ssa: LowIR has no functions")
 	}
 	settings := Options{
 		ProgramName:   "reify-lowir",
@@ -219,6 +255,22 @@ func Convert(ctx context.Context, ir *core.LowIR, options ...Option) (*Result, e
 		ctx = context.Background()
 	}
 	if err := ctx.Err(); err != nil {
+		return Options{}, err
+	}
+	return settings, nil
+}
+
+// Convert converts LowIR into a YakSSA program. It does not execute the input.
+func Convert(ctx context.Context, ir *core.LowIR, options ...Option) (*Result, error) {
+	settings, err := conversionOptions(ctx, ir, options)
+	if err != nil {
+		return nil, err
+	}
+	return convert(ctx, ir, settings, false)
+}
+
+func convert(ctx context.Context, ir *core.LowIR, settings Options, normalized bool) (*Result, error) {
+	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
 	cfg, err := ssaconfig.New(ssaconfig.ModeSSACompile, ssaconfig.WithSetProgramName(settings.ProgramName), ssaconfig.WithContext(ctx))
@@ -229,7 +281,7 @@ func Convert(ctx context.Context, ir *core.LowIR, options ...Option) (*Result, e
 	if settings.Language != "" {
 		program.Language = settings.Language
 	}
-	_, machine, diagnostics, err := convertInto(ctx, program, ir, settings)
+	_, machine, diagnostics, err := convertInto(ctx, program, ir, settings, normalized)
 	if err != nil {
 		if program.Cache != nil {
 			program.Cache.CloseWithoutSave()
@@ -265,11 +317,11 @@ func ConvertInto(ctx context.Context, program *ssa.Program, ir *core.LowIR, opti
 	for _, option := range options {
 		option(&settings)
 	}
-	converted, _, diagnostics, err := convertInto(ctx, program, ir, settings)
+	converted, _, diagnostics, err := convertInto(ctx, program, ir, settings, false)
 	return converted, diagnostics, err
 }
 
-func convertInto(ctx context.Context, program *ssa.Program, ir *core.LowIR, settings Options) ([]*ssa.Function, *ssamachine.Machine, []core.Diagnostic, error) {
+func convertInto(ctx context.Context, program *ssa.Program, ir *core.LowIR, settings Options, normalized bool) ([]*ssa.Function, *ssamachine.Machine, []core.Diagnostic, error) {
 	var machine *ssamachine.Machine
 	if settings.MachineModel {
 		machine = ssamachine.New(ir.Target, ir.Facts())
@@ -366,16 +418,7 @@ func convertInto(ctx context.Context, program *ssa.Program, ir *core.LowIR, sett
 		diagnostics:                make([]core.Diagnostic, 0),
 		stageObserver:              settings.StageObserver,
 	}
-	names := settings.LowIRPasses
-	if len(names) == 0 {
-		if settings.MachineModel {
-			// The source renderer addresses locals through the frame the
-			// prologue establishes, so the frame must survive the pipeline.
-			names = pass.MachineNames()
-		} else {
-			names = pass.DefaultNames()
-		}
-	}
+	names := settings.passNames()
 	fnAddrs := make(map[uint64]bool, len(ir.Functions))
 	for _, fn := range ir.Functions {
 		if fn.Address != 0 {
@@ -486,29 +529,31 @@ func convertInto(ctx context.Context, program *ssa.Program, ir *core.LowIR, sett
 		if len(function.Exceptions) > 0 {
 			function = converter.lowerExceptions(function)
 		}
-		if converter.stageObserver != nil {
-			converter.emitStageSnapshot(StageInitialLowIR, "", function)
-			for _, passName := range names {
-				if settings.NativeSelect && passName == "split-select" {
-					_ = pass.SplitSelectWithOptions(&function, pass.SplitSelectOptions{DeferPureSelect: true})
-				} else if err := pass.ApplyContext(ctx, &function, facts, passName); err != nil {
+		if !normalized {
+			if converter.stageObserver != nil {
+				converter.emitStageSnapshot(StageInitialLowIR, "", function)
+				for _, passName := range names {
+					if settings.NativeSelect && passName == "split-select" {
+						_ = pass.SplitSelectWithOptions(&function, pass.SplitSelectOptions{DeferPureSelect: true})
+					} else if err := pass.ApplyContext(ctx, &function, facts, passName); err != nil {
+						return nil, nil, nil, err
+					}
+					converter.emitStageSnapshot(StageAfterPass, passName, function)
+				}
+			} else if settings.NativeSelect {
+				for _, passName := range names {
+					if passName == "split-select" {
+						_ = pass.SplitSelectWithOptions(&function, pass.SplitSelectOptions{DeferPureSelect: true})
+						continue
+					}
+					if err := pass.ApplyContext(ctx, &function, facts, passName); err != nil {
+						return nil, nil, nil, err
+					}
+				}
+			} else {
+				if err := pass.ApplyContext(ctx, &function, facts, names...); err != nil {
 					return nil, nil, nil, err
 				}
-				converter.emitStageSnapshot(StageAfterPass, passName, function)
-			}
-		} else if settings.NativeSelect {
-			for _, passName := range names {
-				if passName == "split-select" {
-					_ = pass.SplitSelectWithOptions(&function, pass.SplitSelectOptions{DeferPureSelect: true})
-					continue
-				}
-				if err := pass.ApplyContext(ctx, &function, facts, passName); err != nil {
-					return nil, nil, nil, err
-				}
-			}
-		} else {
-			if err := pass.ApplyContext(ctx, &function, facts, names...); err != nil {
-				return nil, nil, nil, err
 			}
 		}
 		converter.facts = facts

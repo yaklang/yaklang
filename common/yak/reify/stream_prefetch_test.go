@@ -88,3 +88,43 @@ func TestStreamPreparesEachBatchOncePerPass(t *testing.T) {
 		}
 	}
 }
+
+func TestStreamSummaryHandoff(t *testing.T) {
+	var bounds []core.FunctionBoundary
+	for i := 6; i <= 32; i++ {
+		bounds = append(bounds, core.FunctionBoundary{Address: 0x1000 + uint64(i), Size: 1, Name: fmt.Sprintf("f%d", i)})
+	}
+	for _, stop := range []int{0, 1, len(bounds)} {
+		t.Run(fmt.Sprintf("cancel-after-%d", stop), func(t *testing.T) {
+			ctx, cancel := context.WithCancel(context.Background())
+			defer cancel()
+			count := 0
+			progress := func(p ProgressInfo) {
+				if p.Phase != "summary" {
+					return
+				}
+				count++
+				require.Equal(t, count, p.Completed)
+				require.Equal(t, len(bounds), p.Total)
+				if count == stop {
+					cancel()
+				}
+			}
+			settings := config([]Option{WithMode(ModeSource), WithBatchSize(1), WithProgress(progress)})
+			var out bytes.Buffer
+			err := streamSSAOrSource(ctx, &out, func() error { return nil }, prefixedCallArtifact(t), bounds, nil, settings, 1, &StreamResult{})
+			if stop == 0 {
+				require.NoError(t, err)
+				require.Equal(t, len(bounds), count)
+				require.NotEmpty(t, out.String())
+			} else {
+				require.ErrorIs(t, err, context.Canceled)
+				require.Equal(t, stop, count)
+				require.Empty(t, out.String())
+			}
+		})
+	}
+	settings := config([]Option{WithMode(ModeSource), WithBatchSize(1), WithLowIRPasses("invalid-test-pass")})
+	err := streamSSAOrSource(context.Background(), io.Discard, func() error { return nil }, prefixedCallArtifact(t), bounds, nil, settings, 1, &StreamResult{})
+	require.ErrorContains(t, err, "unknown LowIR pass")
+}
