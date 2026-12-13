@@ -4,7 +4,6 @@ import (
 	"sort"
 	"sync"
 
-	"github.com/google/uuid"
 	"github.com/yaklang/yaklang/common/utils"
 	"go.uber.org/atomic"
 )
@@ -22,11 +21,8 @@ type LazyBuilder struct {
 
 // NewLazyBuilder 创建一个新的 LazyBuilder 实例
 func NewLazyBuilder(name string) *LazyBuilder {
-	lz := &LazyBuilder{
-		_lazybuild_name: name + "||" + uuid.NewString(),
-		tasks:           make([]lazyTask, 0),
-	}
-	return lz
+	// The name is diagnostic only. Deferred work is keyed by its task ID.
+	return &LazyBuilder{_lazybuild_name: name}
 }
 
 // Add 添加一个延迟执行的任务。

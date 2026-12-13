@@ -18,7 +18,7 @@ func TestDataflowChargesInstructionOncePerCallContext(t *testing.T) {
 	otherDescent := NewAnalyzeContext(WithExclusiveWorkBudget(budget))
 	require.False(t, otherDescent.exceedsWorkBudget(value))
 	require.EqualValues(t, 1, budget.Visited())
-	analysis.crossProcessStack.Push("different-call")
+	analysis.crossProcessStack.Push(crossProcessEdge{1, 2, 3, 4})
 	require.False(t, analysis.exceedsWorkBudget(value))
 	require.EqualValues(t, 2, budget.Visited())
 	require.True(t, analysis.exceedsWorkBudget(program.Ref("y")[0]))

@@ -128,32 +128,24 @@ func (v *Value) storedInstruction() ssa.Instruction {
 	return v.innerUser
 }
 
-func (v Value) getUser() ssa.User {
-	if utils.IsNil(v) {
-		log.Errorf("ssaapi.Value: getUser on nil value")
+func (v *Value) getUser() ssa.User {
+	if v == nil || v.innerUser == nil {
 		return nil
 	}
-	if v.innerUser != nil {
-		if user, ok := ssa.ToUser(v.innerUser.Self()); ok {
-			v.innerUser = user
-		}
-		return v.innerUser
+	if resolved, ok := ssa.ToUser(v.innerUser.Self()); ok {
+		return resolved
 	}
-	return nil
+	return v.innerUser
 }
 
-func (v Value) getValue() ssa.Value {
-	if utils.IsNil(v) {
-		log.Errorf("ssaapi.Value: getValue on nil value")
+func (v *Value) getValue() ssa.Value {
+	if v == nil || v.innerValue == nil {
 		return nil
 	}
-	if v.innerValue != nil {
-		if value, ok := ssa.ToValue(v.innerValue.Self()); ok {
-			v.innerValue = value
-		}
-		return v.innerValue
+	if resolved, ok := ssa.ToValue(v.innerValue.Self()); ok {
+		return resolved
 	}
-	return nil
+	return v.innerValue
 }
 
 func (v *Value) hasDependOn(target *Value) bool {

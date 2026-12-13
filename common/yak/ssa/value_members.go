@@ -7,6 +7,21 @@ import (
 	"github.com/yaklang/yaklang/common/yak/ssa/ssadb"
 )
 
+// Only objects and their members need these lists. Keep the first pair in
+// the same allocation as its list, since most lists never get a second pair.
+// Both stores and their caches are protected by the value's relationsMu.
+type memberRelations struct {
+	pairs    []memberPairRecord
+	first    [1]memberPairRecord
+	resolved *resolvedMemberPairs
+}
+
+type ownerRelations struct {
+	pairs []ownerPairRecord
+	first [1]ownerPairRecord
+	index map[ownerPairRecord]struct{}
+}
+
 type resolvedMemberPairs struct {
 	source []memberPairRecord
 	latest []MemberPair
@@ -20,13 +35,19 @@ func (n *anValue) snapshotMemberPairs() []memberPairRecord {
 	}
 	n.relationsMu.Lock()
 	defer n.relationsMu.Unlock()
-	return n.memberPairs
+	if n.members == nil {
+		return nil
+	}
+	return n.members.pairs
 }
 
 func (n *anValue) snapshotOwnerPairs() []ownerPairRecord {
 	n.relationsMu.Lock()
 	defer n.relationsMu.Unlock()
-	return n.ownerPairs
+	if n.owners == nil {
+		return nil
+	}
+	return n.owners.pairs
 }
 
 func (n *anValue) appendMemberPairIDs(keyID, memberID int64) {
@@ -36,10 +57,16 @@ func (n *anValue) appendMemberPairIDs(keyID, memberID int64) {
 	n.relationsMu.Lock()
 	defer n.relationsMu.Unlock()
 	pair := memberPairRecord{key: keyID, member: memberID}
-	if len(n.memberPairs) > 0 && n.memberPairs[len(n.memberPairs)-1] == pair {
+	if n.members == nil {
+		n.members = new(memberRelations)
+		n.members.pairs = n.members.first[:0]
+	}
+	m := n.members
+	if len(m.pairs) > 0 && m.pairs[len(m.pairs)-1] == pair {
 		return
 	}
-	n.memberPairs = append(n.memberPairs, pair)
+	m.pairs = append(m.pairs, pair)
+	m.resolved = nil
 	n.markPersistenceDirty()
 }
 
@@ -50,36 +77,30 @@ func (n *anValue) appendOwnerPairIDs(objectID, keyID int64) {
 	n.relationsMu.Lock()
 	defer n.relationsMu.Unlock()
 	pair := ownerPairRecord{object: objectID, key: keyID}
-	if len(n.ownerPairs) > 0 && n.ownerPairs[len(n.ownerPairs)-1] == pair {
+	if n.owners == nil {
+		n.owners = new(ownerRelations)
+		n.owners.pairs = n.owners.first[:0]
+	}
+	owners := n.owners
+	if len(owners.pairs) > 0 && owners.pairs[len(owners.pairs)-1] == pair {
 		return
 	}
-	if n.ownerPairSet != nil {
-		if _, ok := n.ownerPairSet[pair]; ok {
+	if owners.index != nil {
+		if _, ok := owners.index[pair]; ok {
 			return
 		}
-		n.ownerPairSet[pair] = struct{}{}
-		n.ownerPairs = append(n.ownerPairs, pair)
-		n.markPersistenceDirty()
+		owners.index[pair] = struct{}{}
+	} else if slices.Contains(owners.pairs, pair) {
 		return
 	}
-	for _, existed := range n.ownerPairs {
-		if existed == pair {
-			return
+	owners.pairs = append(owners.pairs, pair)
+	if owners.index == nil && len(owners.pairs) >= relationIndexBuildThreshold {
+		owners.index = make(map[ownerPairRecord]struct{}, len(owners.pairs))
+		for _, p := range owners.pairs {
+			owners.index[p] = struct{}{}
 		}
 	}
-	n.ownerPairs = append(n.ownerPairs, pair)
 	n.markPersistenceDirty()
-	if len(n.ownerPairs) >= relationIndexBuildThreshold {
-		n.rebuildOwnerPairSetLocked()
-	}
-}
-
-// rebuildOwnerPairSetLocked indexes the current owner pairs. Caller holds relationsMu.
-func (n *anValue) rebuildOwnerPairSetLocked() {
-	n.ownerPairSet = make(map[ownerPairRecord]struct{}, len(n.ownerPairs))
-	for _, pair := range n.ownerPairs {
-		n.ownerPairSet[pair] = struct{}{}
-	}
 }
 
 func (n *anValue) memberPairMatchesKey(pair memberPairRecord, key Value) bool {
@@ -132,7 +153,11 @@ func (n *anValue) DeleteMember(k Value) {
 	}
 	n.relationsMu.Lock()
 	defer n.relationsMu.Unlock()
-	n.memberPairs = slices.DeleteFunc(slices.Clone(n.memberPairs), func(pair memberPairRecord) bool {
+	if n.members == nil {
+		return
+	}
+	n.members.resolved = nil
+	n.members.pairs = slices.DeleteFunc(slices.Clone(n.members.pairs), func(pair memberPairRecord) bool {
 		return remove[pair.key]
 	})
 	n.markPersistenceDirty()
@@ -356,11 +381,12 @@ func (n *anValue) lastWinsMemberPairs() []MemberPair {
 		return lastWinsMemberPairs(n.GetMemberPairs())
 	}
 	n.relationsMu.Lock()
-	source, cached := n.memberPairs, n.readMembers
-	n.relationsMu.Unlock()
-	if len(source) == 0 {
+	if n.members == nil || len(n.members.pairs) == 0 {
+		n.relationsMu.Unlock()
 		return nil
 	}
+	source, cached := n.members.pairs, n.members.resolved
+	n.relationsMu.Unlock()
 	if cached != nil && len(cached.source) == len(source) && &cached.source[0] == &source[0] {
 		return slices.Clone(cached.latest)
 	}
@@ -370,8 +396,8 @@ func (n *anValue) lastWinsMemberPairs() []MemberPair {
 	// while the database reads are in progress.
 	latest := lastWinsMemberPairs(n.resolveMemberPairs(source))
 	n.relationsMu.Lock()
-	if len(n.memberPairs) == len(source) && &n.memberPairs[0] == &source[0] {
-		n.readMembers = &resolvedMemberPairs{source: source, latest: slices.Clone(latest)}
+	if m := n.members; m != nil && len(m.pairs) == len(source) && &m.pairs[0] == &source[0] {
+		m.resolved = &resolvedMemberPairs{source: source, latest: slices.Clone(latest)}
 	}
 	n.relationsMu.Unlock()
 	return latest

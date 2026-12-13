@@ -448,3 +448,26 @@ func TestCompileGCPercentScopesRestoreOutOfOrder(t *testing.T) {
 	restoreSecond()
 	require.Equal(t, 8, debug.SetGCPercent(8))
 }
+
+type sizedAntlrAnalyzer struct {
+	fakeAntlrAnalyzer
+	sizes []int64
+}
+
+func (f *sizedAntlrAnalyzer) GetAntlrCacheForProject(n int64) *ssa.AntlrCache {
+	f.sizes = append(f.sizes, n)
+	return newTestAntlrCache()
+}
+
+func TestAntlrASTParseWorker_ProjectSizeAcrossGenerations(t *testing.T) {
+	analyzer := &sizedAntlrAnalyzer{}
+	parser := &antlrASTParseWorker{language: analyzer, projectBytes: 25000, resetEveryFiles: 2}
+	for _, name := range []string{"a.test", "b.test", "c.test"} {
+		_, err := parser.parseFileAST(name, "small file")
+		require.NoError(t, err)
+	}
+	require.Equal(t, []int64{25000, 25000}, analyzer.sizes)
+	unknown := &antlrASTParseWorker{language: analyzer}
+	require.NotNil(t, unknown.loadWorkerCache())
+	require.Len(t, analyzer.sizes, 2)
+}

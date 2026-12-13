@@ -86,6 +86,16 @@ func TestEmbeddedSeedDFA(t *testing.T) {
 			want := astDecisionTreeResult(baseline, err)
 			require.NotEmpty(t, want.TreeSHA256)
 
+			if provider, ok := builder.(interface {
+				GetAntlrCacheForProject(int64) *ssa.AntlrCache
+			}); ok {
+				small := provider.GetAntlrCacheForProject(int64(len(fixture.source)))
+				require.NotNil(t, small)
+				require.False(t, slices.ContainsFunc(small.ParserDfaCache, func(dfa *antlr.DFA) bool { return dfa.Len() > 0 }))
+				tree, err := builder.ParseAST(fixture.source, small)
+				require.Equal(t, want, astDecisionTreeResult(tree, err))
+			}
+
 			shared := builder.GetAntlrCache()
 			fresh := builder.GetAntlrCache()
 			require.Same(t, grammar.lexer(), shared.LexerATN)

@@ -66,3 +66,15 @@ func TestSnapshotsValidateATNFingerprints(t *testing.T) {
 		})
 	}
 }
+
+func TestSeedSelectionByProjectBytes(t *testing.T) {
+	require.Same(t, &CSharp, CSharp.ForProject(1))
+	for _, seed := range []*Snapshot{&C, &CPP, &Go, &Java, &Kotlin, &Rust} {
+		require.Positive(t, seed.smallProjectBytes)
+		require.Nil(t, seed.ForProject(1))
+		require.Nil(t, seed.ForProject(seed.smallProjectBytes))
+		require.Same(t, seed, seed.ForProject(0))
+		require.Same(t, seed, seed.ForProject(-1))
+		require.Same(t, seed, seed.ForProject(seed.smallProjectBytes+1))
+	}
+}

@@ -40,9 +40,7 @@ var decompiledAnonymousClassMissingCommaThis = regexp.MustCompile(`}[ \t]*(this\
 var decompiledAnonymousClassMissingCommaNew = regexp.MustCompile(`}[ \t]*(new\s+[A-Za-z_$])`)
 var decompiledMergeLambdaMissingComma = regexp.MustCompile(`}[ \t]*\(([A-Za-z_$][A-Za-z0-9_$]*\s*,\s*[A-Za-z_$][A-Za-z0-9_$]*)\)[ \t]*->`)
 var decompiledBareCallablePlaceholder = regexp.MustCompile(`,\s*\(\s*\)\s*([,)])`)
-var decompiledNullIdentifierAssign = regexp.MustCompile(`\bnull\b(\s*=)`)
-var decompiledNullIdentifierDot = regexp.MustCompile(`\bnull\b(\s*\.)`)
-var decompiledNullIdentifierPlus = regexp.MustCompile(`\bnull\b(\s*\+)`)
+var decompiledNullIdentifier = regexp.MustCompile(`\bnull\b(\s*[=.+])`)
 var decompiledSyntheticOuterThisAssign = regexp.MustCompile(`(?m)^([ \t]*)[A-Za-z_$][A-Za-z0-9_$.<>]*\.this\s*=\s*[A-Za-z_$][A-Za-z0-9_$.<>]*\.this;`)
 var decompiledDuplicateAssignmentTemps = regexp.MustCompile(`(?m)^([ \t]*)[A-Za-z_$][A-Za-z0-9_$.<>\[\]]*\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*([A-Za-z_$][A-Za-z0-9_$.]*)\s*,\s*([A-Za-z_$][A-Za-z0-9_$]*)\s*=\s*([A-Za-z_$][A-Za-z0-9_$.]*)\s*=\s*(.+);\s*$`)
 
@@ -50,17 +48,31 @@ var javaRecordPatternCaseRegexp = regexp.MustCompile(`(?m)(case\s+[A-Za-z_][\w$.
 
 // NormalizeDecompiledJava rewrites recoverable decompiler-output quirks into grammar-legal forms.
 func NormalizeDecompiledJava(src string) string {
-	src = decompiledEmptyCallablePlaceholder.ReplaceAllString(src, "(__yak_decompiled_placeholder__)")
-	src = decompiledAnonymousClassMissingCommaNull.ReplaceAllString(src, "}, null)")
-	src = decompiledAnonymousClassMissingCommaCast.ReplaceAllString(src, "}, ($1)$2")
-	src = decompiledAnonymousClassMissingCommaThis.ReplaceAllString(src, "}, $1")
-	src = decompiledAnonymousClassMissingCommaNew.ReplaceAllString(src, "}, $1")
-	src = decompiledMergeLambdaMissingComma.ReplaceAllString(src, "}, ($1) ->")
-	src = decompiledBareCallablePlaceholder.ReplaceAllString(src, ", __yak_decompiled_placeholder__$1")
-	src = decompiledNullIdentifierAssign.ReplaceAllString(src, "__yak_decompiled_null__$1")
-	src = decompiledNullIdentifierDot.ReplaceAllString(src, "__yak_decompiled_null__$1")
-	src = decompiledNullIdentifierPlus.ReplaceAllString(src, "__yak_decompiled_null__$1")
-	src = decompiledSyntheticOuterThisAssign.ReplaceAllString(src, "${1}this.this$$0 = this$$0;")
+	// ReplaceAllString copies the whole file even on a miss. The repairs
+	// are rare in source projects, so probe before materializing a copy.
+	replace := func(pattern *regexp.Regexp, replacement string) {
+		if pattern.MatchString(src) {
+			src = pattern.ReplaceAllString(src, replacement)
+		}
+	}
+	replace(decompiledEmptyCallablePlaceholder, "(__yak_decompiled_placeholder__)")
+	if strings.Contains(src, "}") {
+		replace(decompiledAnonymousClassMissingCommaNull, "}, null)")
+		replace(decompiledAnonymousClassMissingCommaCast, "}, ($1)$2")
+		replace(decompiledAnonymousClassMissingCommaThis, "}, $1")
+		replace(decompiledAnonymousClassMissingCommaNew, "}, $1")
+		replace(decompiledMergeLambdaMissingComma, "}, ($1) ->")
+	}
+	replace(decompiledBareCallablePlaceholder, ", __yak_decompiled_placeholder__$1")
+	if strings.Contains(src, "null") {
+		replace(decompiledNullIdentifier, "__yak_decompiled_null__$1")
+	}
+	if strings.Contains(src, ".this") {
+		replace(decompiledSyntheticOuterThisAssign, "${1}this.this$$0 = this$$0;")
+	}
+	if !strings.Contains(src, ",") || !decompiledDuplicateAssignmentTemps.MatchString(src) {
+		return src
+	}
 	src = decompiledDuplicateAssignmentTemps.ReplaceAllStringFunc(src, func(match string) string {
 		parts := decompiledDuplicateAssignmentTemps.FindStringSubmatch(match)
 		if len(parts) != 7 {

@@ -302,9 +302,8 @@ type Program struct {
 	// duplicate Const rows for the same imported export name.
 	placeholderConstants atomic.Pointer[utils.SafeMapWithKey[placeholderConstantKey, placeholderConstant]]
 
-	// TODO: this four map should need????!
 	editorStackMu sync.RWMutex
-	editorStack   *omap.OrderedMap[string, *memedit.MemEditor]
+	editorStack   []*memedit.MemEditor
 	fileListMu    sync.Mutex
 	// libraryCreateMu serializes publication of a named library.
 	// Hold it only until UpStream is updated. Do not call Emit, fake import,
@@ -345,7 +344,7 @@ type Program struct {
 
 	finished           bool
 	deferredBuildsMu   sync.Mutex
-	deferredBuilds     *omap.OrderedMap[string, *deferredBuildTask]
+	deferredBuilds     *deferredBuildQueue
 	deferredBuildTotal int
 	// compileUnitContexts maps the registering goroutine to its unit key.
 	// Values are immutable strings; EndCompileUnit removes the worker's entry.

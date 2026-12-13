@@ -918,7 +918,7 @@ func (lz *LazyInstruction) FlatOccultation() []Value {
 		if utils.IsNil(i) {
 			return
 		}
-		for _, vId := range i.occultation {
+		for _, vId := range i.snapshotLinks().occultation {
 			if _, ok := visited[vId]; ok {
 				continue
 			}

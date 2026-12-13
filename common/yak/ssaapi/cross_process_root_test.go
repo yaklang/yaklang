@@ -21,10 +21,11 @@ func TestCrossProcessRollbackKeepsRootActive(t *testing.T) {
 func TestCrossProcessRollbackRestoresNestedFrame(t *testing.T) {
 	manager := newAnalysisManager()
 	inner := newIntraProcess()
-	manager.crossProcessStack.Push("callee")
-	manager.crossProcessMap.Set("callee", inner)
+	edge := crossProcessEdge{1, 2, 3, 4}
+	manager.crossProcessStack.Push(edge)
+	manager.crossProcessMap[edge] = inner
 	restore := manager.rollbackCrossProcess()
-	require.Equal(t, emptyStackHash, manager.crossProcessStack.Peek())
+	require.Equal(t, crossProcessEdge{}, manager.crossProcessStack.Peek())
 	_, ok := manager.getCurrentIntraProcess()
 	require.True(t, ok)
 	restore()
