@@ -23,6 +23,7 @@ func CreateBuilder() ssa.Builder {
 	builder.WithLanguageConfigOpts(
 		ssa.WithLanguageConfigBind(true),
 		ssa.WithLanguageConfigVirtualImport(true),
+		ssa.WithLanguageConfigResolveGlobalOnDemand(true),
 		ssa.WithLanguageBuilder(builder),
 	)
 	return builder
