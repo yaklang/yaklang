@@ -108,7 +108,11 @@ func (s *SSABuilder) FilterParseAST(path string) bool {
 }
 
 func (s *SSABuilder) GetAntlrCache() *ssa.AntlrCache {
-	return seeddfa.NewCache(gol.GetGoLexerATN(), gol.GetGoParserATN(), gol.GetGoParserSerializedATN(), &seeddfa.Go)
+	return s.GetAntlrCacheForProject(0)
+}
+
+func (s *SSABuilder) GetAntlrCacheForProject(sourceBytes int64) *ssa.AntlrCache {
+	return seeddfa.NewCache(gol.GetGoLexerATN(), gol.GetGoParserATN(), gol.GetGoParserSerializedATN(), seeddfa.Go.ForProject(sourceBytes))
 }
 
 func (s *SSABuilder) ParseAST(src string, cache *ssa.AntlrCache) (ssa.FrontAST, error) {

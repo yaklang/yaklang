@@ -1,0 +1,114 @@
+package ssa
+
+import (
+	"sync"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+	"github.com/yaklang/yaklang/common/yak/ssa/ssadb"
+)
+
+func TestValueConcurrentOptionalStorage(t *testing.T) {
+	v := NewValue()
+	require.Nil(t, v.getVariablesMap())
+	require.Nil(t, v.getMaskMap())
+	require.Empty(t, v.snapshotLinks())
+	require.Nil(t, v.links)
+	var wg sync.WaitGroup
+	var masks [16]*valueMaskMap
+	var variables [16]*valueVariableMap
+	for i := range masks {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			peer := &Call{}
+			peer.initValue()
+			peer.SetId(int64(i + 1))
+			_ = v.getVariablesMap()
+			_ = v.getMaskMap()
+			masks[i] = v.getMaskMap(true)
+			variables[i] = v.getVariablesMap(true)
+			v.SetReference(peer)
+			v.AddPointer(peer)
+			v.AddOccultation(peer)
+			_ = v.snapshotLinks()
+		}(i)
+	}
+	wg.Wait()
+	for i := range masks {
+		require.Same(t, masks[0], masks[i])
+		require.Same(t, variables[0], variables[i])
+	}
+	before := v.snapshotLinks()
+	require.Len(t, before.pointer, len(masks))
+	require.ElementsMatch(t, before.pointer, before.occultation)
+	require.Contains(t, before.pointer, before.reference)
+	peer := &Call{}
+	peer.initValue()
+	peer.SetId(42)
+	v.AddPointer(peer)
+	v.AddOccultation(peer)
+	v.SetReference(peer)
+	require.NotContains(t, before.pointer, int64(42))
+	require.NotContains(t, before.occultation, int64(42))
+	require.NotEqual(t, int64(42), before.reference)
+}
+
+func TestValueLinksPersistAfterRelease(t *testing.T) {
+	prog := newResidentDeltaProgram(t)
+	b := prog.GetAndCreateFunctionBuilder("", "links")
+	left, right := b.EmitUndefined("left"), b.EmitUndefined("right")
+	value := b.EmitBinOp(OpAdd, left, right)
+	b.Finish()
+	store := prog.Cache.instructions
+	require.NoError(t, store.residentCache.Flush(false))
+	value.SetReference(left)
+	value.AddPointer(right)
+	value.AddOccultation(right)
+	value.AddOccultation(left)
+	require.NoError(t, store.Close(nil))
+	row := ssadb.GetIrCodeItemById(ssadb.GetDB(), prog.Name, value.GetId())
+	require.NotNil(t, row)
+	require.Equal(t, left.GetId(), row.Point)
+	require.Equal(t, []int64{right.GetId()}, []int64(row.Pointer))
+	require.Equal(t, []int64{right.GetId(), left.GetId()}, []int64(row.Occulatation))
+	loaded, err := NewLazyInstructionFromIrCode(row, prog)
+	require.NoError(t, err)
+	bin, ok := ToBinOp(loaded)
+	require.True(t, ok)
+	require.Equal(t, value.getAnValue().snapshotLinks(), bin.snapshotLinks())
+}
+
+func TestDeferGuardStartsEmptyAndPreservesFirstInstruction(t *testing.T) {
+	var v anInstruction
+	_, _, ok := v.DeferGuard()
+	require.False(t, ok)
+	v.MarkDeferGuard(7, 0)
+	v.MarkDeferGuard(-1, 9)
+	block, after, ok := v.DeferGuard()
+	require.True(t, ok)
+	require.EqualValues(t, 7, block)
+	require.Zero(t, after)
+	v.MarkDeferGuard(8, 20)
+	block, after, ok = v.DeferGuard()
+	require.True(t, ok)
+	require.EqualValues(t, 8, block)
+	require.EqualValues(t, 20, after)
+}
+
+func TestFullTypeNamesEmptyStoreAndRewrite(t *testing.T) {
+	var n orderedTypeNames
+	require.Nil(t, n.list())
+	require.False(t, n.set(nil))
+	require.False(t, n.add(""))
+	require.Nil(t, n.store.Load())
+	n.rewrite(func(before []string) []string {
+		require.Empty(t, before)
+		return []string{"first"}
+	})
+	require.Equal(t, []string{"first"}, n.list())
+	require.EqualValues(t, 1, n.generation())
+	require.True(t, n.set(nil))
+	require.Empty(t, n.list())
+	require.EqualValues(t, 2, n.generation())
+}

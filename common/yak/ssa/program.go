@@ -2,6 +2,7 @@ package ssa
 
 import (
 	"path/filepath"
+	"slices"
 	"sort"
 	"strings"
 
@@ -76,7 +77,6 @@ func newProgram(
 		Funcs:                   omap.NewEmptyOrderedMap[string, *Function](),
 		Blueprint:               omap.NewEmptyOrderedMap[string, *Blueprint](),
 		BlueprintStack:          utils.NewStack[*Blueprint](),
-		editorStack:             omap.NewOrderedMap(make(map[string]*memedit.MemEditor)),
 		FileList:                make(map[string]string),
 		LineCount:               0,
 		cacheExternInstance:     make(map[string]Value),
@@ -90,7 +90,6 @@ func newProgram(
 		CurrentIncludingStack:   utils.NewStack[string](),
 		config:                  NewLanguageConfig(),
 		compileConfig:           cfg,
-		deferredBuilds:          omap.NewEmptyOrderedMap[string, *deferredBuildTask](),
 	}
 
 	prog.GlobalVariablesBlueprint = NewBlueprint("__GlobalVariables__")
@@ -148,7 +147,6 @@ func NewTmpProgram(ProgramName string) *Program {
 		Funcs:                   omap.NewEmptyOrderedMap[string, *Function](),
 		Blueprint:               omap.NewEmptyOrderedMap[string, *Blueprint](),
 		BlueprintStack:          utils.NewStack[*Blueprint](),
-		editorStack:             omap.NewOrderedMap(make(map[string]*memedit.MemEditor)),
 		FileList:                make(map[string]string),
 		LineCount:               0,
 		cacheExternInstance:     make(map[string]Value),
@@ -162,7 +160,6 @@ func NewTmpProgram(ProgramName string) *Program {
 		CurrentIncludingStack:   utils.NewStack[string](),
 		config:                  NewLanguageConfig(),
 		NameCache:               ssadb.NewNameCache(ProgramName, false),
-		deferredBuilds:          omap.NewEmptyOrderedMap[string, *deferredBuildTask](),
 	}
 	prog.Application = prog
 	prog.DatabaseKind = ProgramCacheMemory
@@ -201,9 +198,8 @@ func (prog *Program) createSubProgram(name string, kind ssadb.ProgramKind, path 
 	subProg.LineCount = fileOwner.LineCount
 	fileOwner.fileListMu.Unlock()
 	prog.editorStackMu.RLock()
-	subProg.editorStack = prog.editorStack.Copy()
+	subProg.editorStack = slices.Clone(prog.editorStack)
 	prog.editorStackMu.RUnlock()
-	// subProg.editorStack = prog.editorStack
 	subProg.externType = prog.externType
 	subProg.externMethodBuilder = prog.externMethodBuilder
 	subProg.externBuildValueHandler = prog.externBuildValueHandler
@@ -646,7 +642,7 @@ func (p *Program) GetIncludeFileNum() int {
 
 func (p *Program) PushEditor(e *memedit.MemEditor) {
 	p.editorStackMu.Lock()
-	omap.Push(p.editorStack, e)
+	p.editorStack = append(p.editorStack, e)
 	p.editorStackMu.Unlock()
 	if !p.PreHandler() {
 		p.SetEditor(e.GetUrl(), e)
@@ -655,23 +651,22 @@ func (p *Program) PushEditor(e *memedit.MemEditor) {
 func (p *Program) GetCurrentEditor() *memedit.MemEditor {
 	p.editorStackMu.RLock()
 	defer p.editorStackMu.RUnlock()
-	if p.editorStack == nil || p.editorStack.Len() <= 0 {
+	if len(p.editorStack) == 0 {
 		return nil
 	}
-	_, v, ok := omap.Last(p.editorStack)
-	if !ok {
-		return nil
-	}
-	return v
+	return p.editorStack[len(p.editorStack)-1]
 }
 
 func (p *Program) PopEditor(save bool) {
 	p.editorStackMu.Lock()
-	if p.editorStack == nil || p.editorStack.Len() <= 0 {
+	if len(p.editorStack) == 0 {
 		p.editorStackMu.Unlock()
 		return
 	}
-	e := omap.Pop(p.editorStack)
+	last := len(p.editorStack) - 1
+	e := p.editorStack[last]
+	p.editorStack[last] = nil
+	p.editorStack = p.editorStack[:last]
 	p.editorStackMu.Unlock()
 	if save && e != nil {
 		owner := p

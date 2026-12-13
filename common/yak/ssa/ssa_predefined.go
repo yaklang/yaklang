@@ -39,13 +39,15 @@ type anInstruction struct {
 	// point and runs the deferred instruction only when the slot is set.
 	// An SSA value cannot record that the surrounding block actually ran:
 	// a constant is folded, and the defer block does not see a phi for it.
-	deferGuarded    bool
-	deferGuardBlock int64
-	deferGuardAfter int64
+	guard atomic.Pointer[deferGuard]
 
 	// str               string
 	// readableName      string
 	// readableNameShort string
+}
+
+type deferGuard struct {
+	block, after int64
 }
 
 var _ Instruction = (*anInstruction)(nil)
@@ -88,17 +90,17 @@ func (i *anInstruction) MarkDeferGuard(blockID, afterInst int64) {
 	if i == nil || blockID <= 0 {
 		return
 	}
-	i.deferGuarded = true
-	i.deferGuardBlock = blockID
-	i.deferGuardAfter = afterInst
+	i.guard.Store(&deferGuard{block: blockID, after: afterInst})
 }
 
 // DeferGuard reports where a deferred instruction was registered.
 func (i *anInstruction) DeferGuard() (blockID, afterInst int64, ok bool) {
-	if i == nil || !i.deferGuarded || i.deferGuardBlock <= 0 {
-		return 0, 0, false
+	if i != nil {
+		if g := i.guard.Load(); g != nil {
+			return g.block, g.after, true
+		}
 	}
-	return i.deferGuardBlock, i.deferGuardAfter, true
+	return 0, 0, false
 }
 
 func (i *anInstruction) IsUndefined() bool {
@@ -399,7 +401,7 @@ type ownerPairRecord struct {
 
 type anValue struct {
 	// Own the base state in the same allocation. Values must not be copied
-	// after use (relationsMu and sync.Once fields already prohibit copying).
+	// after use (relationsMu and atomic fields prohibit copying).
 	anInstruction
 
 	typId       int64
@@ -410,25 +412,12 @@ type anValue struct {
 	// duplicate check in AddUser degenerates to O(n^2) on project-sized inputs.
 	userSet map[int64]struct{}
 
-	memberPairs []memberPairRecord
-	ownerPairs  []ownerPairRecord
-	// ownerPairSet mirrors ownerPairs for the same reason: every member access
-	// appends one owner pair and the duplicate scan used to be linear.
-	ownerPairSet map[ownerPairRecord]struct{}
-	readMembers  *resolvedMemberPairs
+	members *memberRelations
+	owners  *ownerRelations
 
-	variables     *valueVariableMap // ordered, usually one or two entries
-	variablesOnce sync.Once
-
-	// mask is a map, key is variable name, value is variable value
-	// it record the variable is masked by closure function or some scope changed
-	mask     *valueMaskMap
-	maskOnce sync.Once
-
-	pointer   []int64 // the pointer is point to this value
-	reference int64   // the value is pointed by this value
-
-	occultation []int64
+	variables atomic.Pointer[valueVariableMap] // ordered, usually one or two entries
+	mask      atomic.Pointer[valueMaskMap]     // values hidden by a closure or scope change
+	links     *valueLinks                      // protected by relationsMu
 
 	// capturedByClosure is set while compiling, when this value is the
 	// current value of a variable a nested function captures. Const folding
@@ -581,17 +570,24 @@ func (n *anValue) getProgramCache() *ProgramCache {
 	return nil
 }
 
+// loadOrInit publishes a zero-value store once. The pointer is never cleared.
+// Read-only queries need only Load, including during concurrent first writes.
+func loadOrInit[T any](slot *atomic.Pointer[T]) *T {
+	if current := slot.Load(); current != nil {
+		return current
+	}
+	store := new(T)
+	if slot.CompareAndSwap(nil, store) {
+		return store
+	}
+	return slot.Load()
+}
+
 func (a *anValue) getVariablesMap(create ...bool) *valueVariableMap {
-	shouldCreate := false
-	if len(create) > 0 {
-		shouldCreate = create[0]
+	if len(create) > 0 && create[0] {
+		return loadOrInit(&a.variables)
 	}
-	if a.variables == nil && shouldCreate {
-		a.variablesOnce.Do(func() {
-			a.variables = new(valueVariableMap)
-		})
-	}
-	return a.variables
+	return a.variables.Load()
 }
 
 //go:noinline
@@ -655,16 +651,10 @@ func (a *anValue) AddVariable(v *Variable) {
 }
 
 func (i *anValue) getMaskMap(create ...bool) *valueMaskMap {
-	shouldCreate := false
-	if len(create) > 0 {
-		shouldCreate = create[0]
+	if len(create) > 0 && create[0] {
+		return loadOrInit(&i.mask)
 	}
-	if i.mask == nil && shouldCreate {
-		i.maskOnce.Do(func() {
-			i.mask = new(valueMaskMap)
-		})
-	}
-	return i.mask
+	return i.mask.Load()
 }
 
 func (i *anValue) AddMask(v Value) {
@@ -689,44 +679,69 @@ func (i *anValue) Masked() bool {
 	return maskMap.Len() != 0
 }
 
+// Most values have none of these edges. Keep the slice headers and
+// reference together on the first edge, outside the common value layout.
+type valueLinks struct {
+	pointer     []int64
+	reference   int64
+	occultation []int64
+}
+
+func (i *anValue) linksLocked() *valueLinks {
+	if i.links == nil {
+		i.links = new(valueLinks)
+	}
+	return i.links
+}
+
+// Published slice prefixes are immutable. Writers append under relationsMu,
+// so readers can resolve IDs after releasing the lock.
+func (i *anValue) snapshotLinks() valueLinks {
+	i.relationsMu.Lock()
+	defer i.relationsMu.Unlock()
+	if i.links == nil {
+		return valueLinks{}
+	}
+	return *i.links
+}
+
 func (i *anValue) SetReference(v Value) {
 	id := v.GetId()
 	i.relationsMu.Lock()
-	i.reference = id
+	i.linksLocked().reference = id
 	i.relationsMu.Unlock()
 	i.markPersistenceDirty()
 }
 
 func (i *anValue) GetReference() Value {
-	i.relationsMu.Lock()
-	id := i.reference
-	i.relationsMu.Unlock()
-	ref, _ := i.GetValueById(id)
+	ref, _ := i.GetValueById(i.snapshotLinks().reference)
 	return ref
 }
 
 func (i *anValue) AddPointer(v Value) {
 	id := v.GetId()
 	i.relationsMu.Lock()
-	i.pointer = append(i.pointer, id)
+	links := i.linksLocked()
+	links.pointer = append(links.pointer, id)
 	i.relationsMu.Unlock()
 	i.markPersistenceDirty()
 }
 
 func (i *anValue) GetPointer() Values {
-	i.relationsMu.Lock()
-	ids := i.pointer
-	i.relationsMu.Unlock()
-	return i.GetValuesByIDs(ids)
+	return i.GetValuesByIDs(i.snapshotLinks().pointer)
 }
 
 func (i *anValue) AddOccultation(p Value) {
-	i.occultation = append(i.occultation, p.GetId())
+	id := p.GetId()
+	i.relationsMu.Lock()
+	links := i.linksLocked()
+	links.occultation = append(links.occultation, id)
+	i.relationsMu.Unlock()
 	i.markPersistenceDirty()
 }
 
 func (i *anValue) GetOccultation() []Value {
-	return i.GetValuesByIDs(i.occultation)
+	return i.GetValuesByIDs(i.snapshotLinks().occultation)
 }
 
 // flatOccultationMaxValues bounds one FlatOccultation walk. The walk follows
@@ -746,7 +761,7 @@ func (i *anValue) FlatOccultation() []Value {
 	// that only add new phis, where the transitive closure would be huge.
 	visited := make(map[int64]struct{}, 8)
 	handler = func(i *anValue) {
-		for _, id := range i.occultation {
+		for _, id := range i.snapshotLinks().occultation {
 			if _, ok := visited[id]; ok {
 				continue
 			}

@@ -1,8 +1,9 @@
 package ssa
 
 import (
+	"slices"
+
 	"github.com/yaklang/yaklang/common/utils/memedit"
-	"github.com/yaklang/yaklang/common/utils/omap"
 )
 
 type DeferredBuildKind string
@@ -41,11 +42,47 @@ func newDeferredBuildTask(kind DeferredBuildKind, name string, unitKey string, w
 	return task
 }
 
-func (t *deferredBuildTask) release() {
-	if t == nil {
+// All queue state is protected by Program.deferredBuildsMu. Registrations
+// append in order, including work registered by a running task. A drain can
+// then discover new work by scanning just the suffix since its last cursor.
+// Retiring a task drops its closure immediately and leaves the order stable
+// until the last concurrent drain finishes.
+type deferredBuildQueue struct {
+	pending map[string]*deferredBuildTask
+	order   []*deferredBuildTask
+	drains  int
+}
+
+func (q *deferredBuildQueue) Get(id string) (*deferredBuildTask, bool) {
+	task, ok := q.pending[id]
+	return task, ok
+}
+
+func (app *Program) finishDeferredDrain(q *deferredBuildQueue) {
+	app.deferredBuildsMu.Lock()
+	defer app.deferredBuildsMu.Unlock()
+	q.drains--
+	if q.drains != 0 {
 		return
 	}
-	t.LazyBuilder = nil
+	if len(q.pending) == 0 {
+		app.deferredBuilds = nil
+		return
+	}
+	// Full drains keep completed IDs reserved until the pass ends. As in
+	// the original queue, later tasks cannot re-register earlier work.
+	q.order = slices.DeleteFunc(q.order, func(t *deferredBuildTask) bool {
+		if t.LazyBuilder != nil {
+			return false
+		}
+		if q.pending[t.id] == t {
+			delete(q.pending, t.id)
+		}
+		return true
+	})
+	if len(q.pending) == 0 {
+		app.deferredBuilds = nil
+	}
 }
 
 func (prog *Program) registerDeferredBuildTask(task *deferredBuildTask) *deferredBuildTask {
@@ -59,12 +96,13 @@ func (prog *Program) registerDeferredBuildTask(task *deferredBuildTask) *deferre
 	app.deferredBuildsMu.Lock()
 	defer app.deferredBuildsMu.Unlock()
 	if app.deferredBuilds == nil {
-		app.deferredBuilds = omap.NewEmptyOrderedMap[string, *deferredBuildTask]()
+		app.deferredBuilds = &deferredBuildQueue{pending: make(map[string]*deferredBuildTask)}
 	}
 	if existing, ok := app.deferredBuilds.Get(task.id); ok {
 		return existing
 	}
-	app.deferredBuilds.Set(task.id, task)
+	app.deferredBuilds.pending[task.id] = task
+	app.deferredBuilds.order = append(app.deferredBuilds.order, task)
 	app.deferredBuildTotal++
 	return task
 }
@@ -118,60 +156,7 @@ func (prog *Program) DeferredBuildCount() int {
 }
 
 func (prog *Program) RunDeferredBuildsWithCallback(afterEach func(index int, total int) bool) bool {
-	if prog == nil {
-		return true
-	}
-	app := prog.GetApplication()
-	if app == nil {
-		app = prog
-	}
-	index := 0
-	for {
-		app.deferredBuildsMu.Lock()
-		if app.deferredBuilds == nil {
-			app.deferredBuildsMu.Unlock()
-			return true
-		}
-		total := app.deferredBuilds.Len()
-		if index >= total {
-			app.deferredBuildsMu.Unlock()
-			break
-		}
-		task, ok := omap.GetByIndex(app.deferredBuilds, index)
-		app.deferredBuildsMu.Unlock()
-		if !ok || task == nil {
-			index++
-			continue
-		}
-		task.Build()
-		task.release()
-		if afterEach != nil {
-			app.deferredBuildsMu.Lock()
-			if app.deferredBuilds != nil && app.deferredBuilds.Len() > total {
-				total = app.deferredBuilds.Len()
-			}
-			app.deferredBuildsMu.Unlock()
-			if !afterEach(index+1, total) {
-				return false
-			}
-		}
-		index++
-	}
-	app.releaseDeferredBuildTasks()
-	return true
-}
-
-func (prog *Program) releaseDeferredBuildTasks() {
-	if prog == nil {
-		return
-	}
-	app := prog.GetApplication()
-	if app == nil {
-		app = prog
-	}
-	app.deferredBuildsMu.Lock()
-	app.deferredBuilds = nil
-	app.deferredBuildsMu.Unlock()
+	return prog.drainDeferredBuilds(nil, afterEach, nil, nil)
 }
 
 // RunDeferredBuildsForUnits 只执行归属给定编译单元的延迟构建任务，执行后从队列移除。
@@ -222,10 +207,6 @@ func (prog *Program) runDeferredBuildsForUnits(
 	if prog == nil || len(unitKeys) == 0 {
 		return true
 	}
-	app := prog.GetApplication()
-	if app == nil {
-		app = prog
-	}
 	units := make(map[string]struct{}, len(unitKeys))
 	for _, unitKey := range unitKeys {
 		if unitKey != "" {
@@ -236,97 +217,122 @@ func (prog *Program) runDeferredBuildsForUnits(
 		return true
 	}
 
+	return prog.drainDeferredBuilds(units, afterEach, afterUnit, match)
+}
+
+// A nil unit set drains the whole program, including tasks registered
+// outside any compile unit. A filtered drain restores each task's unit.
+func (prog *Program) drainDeferredBuilds(
+	units map[string]struct{},
+	afterEach func(index int, total int) bool,
+	afterUnit func(unitKey string) bool,
+	match func(*deferredBuildTask) bool,
+) bool {
+	if prog == nil {
+		return true
+	}
+	app := prog.GetApplication()
+	if app == nil {
+		app = prog
+	}
 	app.deferredBuildsMu.Lock()
-	if app.deferredBuilds == nil {
+	q := app.deferredBuilds
+	if q == nil {
 		app.deferredBuildsMu.Unlock()
 		return true
 	}
+	q.drains++
+	defer app.finishDeferredDrain(q)
 
-	// Count tasks per unit and total, in a single pass over the keys.
-	total := 0
 	unitRemaining := make(map[string]int, len(units))
-	keys := app.deferredBuilds.Keys()
-	queue := make([]string, 0, len(keys))
-	queued := make(map[string]struct{}, len(keys))
-	for _, id := range keys {
-		task, ok := app.deferredBuilds.Get(id)
-		if !ok || task == nil {
-			continue
+	queued := make(map[string]struct{})
+	var ready []*deferredBuildTask
+	cursor := 0
+	// Called with the queue lock held. A completed ID may be registered
+	// again, but must not be run twice during the same drain.
+	scan := func() {
+		for _, task := range q.order[cursor:] {
+			if task.LazyBuilder == nil || q.pending[task.id] != task {
+				continue
+			}
+			if _, selected := units[task.unitKey]; units != nil && !selected {
+				continue
+			}
+			if match != nil && !match(task) {
+				continue
+			}
+			if units != nil {
+				if _, seen := queued[task.id]; seen {
+					continue
+				}
+				queued[task.id] = struct{}{}
+			}
+			ready = append(ready, task)
+			if afterUnit != nil {
+				unitRemaining[task.unitKey]++
+			}
 		}
-		if _, match := units[task.unitKey]; !match {
-			continue
-		}
-		if match != nil && !match(task) {
-			continue
-		}
-		total++
-		unitRemaining[task.unitKey]++
-		queue = append(queue, id)
-		queued[id] = struct{}{}
+		cursor = len(q.order)
 	}
+	scan()
 	app.deferredBuildsMu.Unlock()
 
+	// This drain and all its callbacks run synchronously on one goroutine.
+	// Read its ID once, rather than walking its stack three times per task.
+	var worker uint64
+	if units != nil && len(ready) > 0 {
+		worker = currentGoroutineID()
+	}
 	completed := 0
-	for len(queue) > 0 {
-		id := queue[0]
-		queue = queue[1:]
+	for next := 0; next < len(ready); next++ {
+		task := ready[next]
 		app.deferredBuildsMu.Lock()
-		task, ok := app.deferredBuilds.Get(id)
+		// Claim under the lock, then allow nested registrations and
+		// independent unit drains to proceed while the builder runs.
+		builder := task.LazyBuilder
+		task.LazyBuilder = nil
 		app.deferredBuildsMu.Unlock()
-		if !ok || task == nil {
+		if builder == nil {
 			continue
 		}
-		if _, match := units[task.unitKey]; !match {
-			continue
+		if units == nil {
+			builder.Build()
+		} else {
+			func() {
+				previous, found := app.compileUnitContexts.Swap(worker, task.unitKey)
+				if found {
+					defer app.compileUnitContexts.Store(worker, previous)
+				} else {
+					defer app.compileUnitContexts.Delete(worker)
+				}
+				builder.Build()
+			}()
 		}
-		// Restore only this goroutine's registration context. A task may visit
-		// another library or register more work, but must not overwrite a
-		// concurrent worker's context. Restore even if the task panics.
-		func() {
-			previousUnit := app.CurrentCompileUnit()
-			if task.unitKey != "" {
-				app.BeginCompileUnit(task.unitKey)
-			}
-			defer app.BeginCompileUnit(previousUnit)
-			task.Build()
-		}()
-		task.release()
 		app.deferredBuildsMu.Lock()
-		app.deferredBuilds.Delete(id)
-		var newcomers []string
-		for _, nid := range app.deferredBuilds.Keys() {
-			if _, seen := queued[nid]; seen {
-				continue
-			}
-			ntask, ok := app.deferredBuilds.Get(nid)
-			if !ok || ntask == nil {
-				continue
-			}
-			if _, match := units[ntask.unitKey]; !match {
-				continue
-			}
-			if match != nil && !match(ntask) {
-				continue
-			}
-			queued[nid] = struct{}{}
-			newcomers = append(newcomers, nid)
-			total++
-			unitRemaining[ntask.unitKey]++
+		if units != nil {
+			delete(q.pending, task.id)
 		}
+		scan()
 		app.deferredBuildsMu.Unlock()
-		queue = append(queue, newcomers...)
 		completed++
 		if afterEach != nil {
-			if !afterEach(completed, total) {
+			if !afterEach(completed, len(ready)) {
 				return false
+			}
+			// An unfiltered drain also accepts registrations made by the
+			// progress callback after its last scheduled task.
+			if units == nil && next+1 == len(ready) {
+				app.deferredBuildsMu.Lock()
+				scan()
+				app.deferredBuildsMu.Unlock()
 			}
 		}
 		// Per-unit completion: decrement this unit's remaining count.
 		// When it reaches zero, all tasks for this unit are done.
-		unitKey := task.unitKey
-		unitRemaining[unitKey]--
-		if unitRemaining[unitKey] <= 0 && afterUnit != nil {
-			if !afterUnit(unitKey) {
+		if afterUnit != nil {
+			unitKey := task.unitKey
+			unitRemaining[unitKey]--
+			if unitRemaining[unitKey] == 0 && !afterUnit(unitKey) {
 				return false
 			}
 		}
