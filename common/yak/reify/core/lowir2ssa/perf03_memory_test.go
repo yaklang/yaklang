@@ -312,13 +312,12 @@ func compareDataflowExact(t *testing.T, fn core.Function) {
 			pointer:       8,
 			byteOrder:     core.LittleEndian,
 			indexedMemory: indexed,
-			defs:          make(map[core.ValueID]*core.Instruction),
 		}
 		for bi := range fn.Blocks {
 			for ii := range fn.Blocks[bi].Instructions {
 				inst := &fn.Blocks[bi].Instructions[ii]
 				for _, r := range inst.Results {
-					conv.defs[r.ID] = inst
+					conv.defs.set(r.ID, inst)
 				}
 			}
 		}
@@ -434,12 +433,12 @@ func TestPerf03R1vsR10ReverseRegDepNoSubstringCollision(t *testing.T) {
 
 	// Explicitly check extractAddrBaseRegs returns ["r10"], NOT "r1".
 	ir := amd64LowIR(fn)
-	conv := &converter{facts: ir.Facts(), defs: make(map[core.ValueID]*core.Instruction)}
+	conv := &converter{facts: ir.Facts(), defs: valueIndex[*core.Instruction]{}}
 	for bi := range fn.Blocks {
 		for ii := range fn.Blocks[bi].Instructions {
 			inst := &fn.Blocks[bi].Instructions[ii]
 			for _, r := range inst.Results {
-				conv.defs[r.ID] = inst
+				conv.defs.set(r.ID, inst)
 			}
 		}
 	}
@@ -460,13 +459,12 @@ func TestPerf03AsymptoticScaling(t *testing.T) {
 			pointer:       8,
 			byteOrder:     core.LittleEndian,
 			indexedMemory: true,
-			defs:          make(map[core.ValueID]*core.Instruction),
 		}
 		for bi := range fn.Blocks {
 			for ii := range fn.Blocks[bi].Instructions {
 				inst := &fn.Blocks[bi].Instructions[ii]
 				for _, r := range inst.Results {
-					conv.defs[r.ID] = inst
+					conv.defs.set(r.ID, inst)
 				}
 			}
 		}
@@ -507,13 +505,12 @@ func TestPerf03AsymptoticScaling(t *testing.T) {
 			pointer:       8,
 			byteOrder:     core.LittleEndian,
 			indexedMemory: true,
-			defs:          make(map[core.ValueID]*core.Instruction),
 		}
 		for bi := range fn.Blocks {
 			for ii := range fn.Blocks[bi].Instructions {
 				inst := &fn.Blocks[bi].Instructions[ii]
 				for _, r := range inst.Results {
-					conv.defs[r.ID] = inst
+					conv.defs.set(r.ID, inst)
 				}
 			}
 		}
@@ -539,12 +536,12 @@ func TestPerf03AsymptoticScaling(t *testing.T) {
 func runMemoryDFBench(b *testing.B, fn core.Function, indexed bool) {
 	ctx := context.Background()
 	ir := amd64LowIR(fn)
-	defs := make(map[core.ValueID]*core.Instruction)
+	var defs valueIndex[*core.Instruction]
 	for bi := range fn.Blocks {
 		for ii := range fn.Blocks[bi].Instructions {
 			inst := &fn.Blocks[bi].Instructions[ii]
 			for _, r := range inst.Results {
-				defs[r.ID] = inst
+				defs.set(r.ID, inst)
 			}
 		}
 	}

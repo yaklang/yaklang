@@ -3,59 +3,18 @@ package lowir2ssa
 import (
 	"fmt"
 	"hash/fnv"
+	"slices"
+	"strconv"
 
 	"github.com/yaklang/yaklang/common/yak/reify/core"
 )
 
+type valueKeyCacheKey struct {
+	id    core.ValueID
+	depth uint8
+}
+
 const maxValueKeyLen = 256
-
-// valueKey builds a stable structural key for a value. Memory loads and stores
-// use it to share one variable when they address the same constant, register or
-// address expression.
-func valueKey(defs map[core.ValueID]*core.Instruction, id core.ValueID) string {
-	return newValueKeyerPtr(defs, nil).key(id)
-}
-
-type valueKeyer struct {
-	defs     map[core.ValueID]*core.Instruction
-	defSlots []*core.Instruction
-	memo     map[core.ValueID]string
-}
-
-func newValueKeyerPtr(defs map[core.ValueID]*core.Instruction, defSlots []*core.Instruction) *valueKeyer {
-	return &valueKeyer{defs: defs, defSlots: defSlots, memo: make(map[core.ValueID]string)}
-}
-
-func (k *valueKeyer) defOf(id core.ValueID) (*core.Instruction, bool) {
-	if int(id) >= 0 && int(id) < len(k.defSlots) {
-		inst := k.defSlots[id]
-		return inst, inst != nil
-	}
-	inst, ok := k.defs[id]
-	return inst, ok && inst != nil
-}
-
-func (k *valueKeyer) key(id core.ValueID) string {
-	if cached, ok := k.memo[id]; ok {
-		return cached
-	}
-	return k.keyDepth(id, 0, make(map[core.ValueID]bool))
-}
-
-func (k *valueKeyer) operandKey(op core.Operand, depth int, visiting map[core.ValueID]bool) string {
-	switch op.Kind {
-	case core.OperandConstant:
-		return fmt.Sprintf("const:%x", literalUint64(op.Literal))
-	case core.OperandRegister:
-		return "reg:" + op.Name
-	case core.OperandSymbol:
-		return "sym:" + op.Name
-	case core.OperandValue:
-		return k.keyDepth(op.Value, depth+1, visiting)
-	default:
-		return fmt.Sprintf("v%d", op.Value)
-	}
-}
 
 func foldLongKey(s string) string {
 	if len(s) <= maxValueKeyLen {
@@ -66,73 +25,97 @@ func foldLongKey(s string) string {
 	return fmt.Sprintf("h:%016x", h.Sum64())
 }
 
-func (k *valueKeyer) keyDepth(id core.ValueID, depth int, visiting map[core.ValueID]bool) string {
-	if cached, ok := k.memo[id]; ok {
-		return cached
+// valueKey builds a stable structural key for a value. Memory loads and stores
+// use it to share one variable when they address the same constant, register or
+// address expression.
+func (c *converter) valueKey(id core.ValueID) string {
+	// The root and sixteen nested operands fit on the active path. Each
+	// recursive call extends its own prefix, so siblings can share a value.
+	path := make([]core.ValueID, 0, 17)
+	buf, _ := c.appendValueKey(make([]byte, 0, 64), id, path)
+	return string(buf)
+}
+
+func (c *converter) appendValueKey(dst []byte, id core.ValueID, path []core.ValueID) ([]byte, bool) {
+	if len(path) > 16 {
+		return strconv.AppendUint(append(dst, 'v'), uint64(id), 10), false
 	}
-	if depth > 16 || visiting[id] {
-		return fmt.Sprintf("v%d", id)
+	if slices.Contains(path, id) {
+		return strconv.AppendUint(append(dst, 'v'), uint64(id), 10), true
 	}
-	instruction, ok := k.defOf(id)
-	if !ok {
-		return fmt.Sprintf("v%d", id)
+	cacheKey := valueKeyCacheKey{id: id, depth: uint8(len(path))}
+	if c.valueKeyMemo != nil {
+		if cached, ok := c.valueKeyMemo[cacheKey]; ok {
+			return append(dst, cached...), false
+		}
 	}
-	visiting[id] = true
-	defer delete(visiting, id)
-	var out string
+	instruction := c.defs.get(id)
+	if instruction == nil {
+		return strconv.AppendUint(append(dst, 'v'), uint64(id), 10), false
+	}
+	start := len(dst)
+	path = append(path, id)
+	ops := instruction.Operands
+	cyclic := false
 	switch instruction.Kind {
 	case core.OpConstant:
-		if len(instruction.Operands) == 0 {
-			out = ""
-		} else {
-			out = fmt.Sprintf("const:%x", literalUint64(instruction.Operands[0].Literal))
+		if len(ops) == 0 {
+			return dst, false
 		}
+		dst = strconv.AppendUint(append(dst, "const:"...), literalUint64(ops[0].Literal), 16)
 	case core.OpCopy:
-		if len(instruction.Operands) == 0 {
-			out = ""
-		} else {
-			out = k.operandKey(instruction.Operands[0], depth, visiting)
+		if len(ops) != 0 {
+			dst, cyclic = c.appendValueKey(dst, ops[0].Value, path)
 		}
-	case core.OpAdd:
-		if len(instruction.Operands) < 2 {
-			out = ""
-		} else {
-			out = foldLongKey(fmt.Sprintf("add(%s,%s)",
-				k.operandKey(instruction.Operands[0], depth, visiting),
-				k.operandKey(instruction.Operands[1], depth, visiting)))
+	case core.OpAdd, core.OpSub:
+		// A frame-relative slot can be computed as either base + offset or
+		// base - offset. Keep the operator in the key for both forms.
+		if len(ops) < 2 {
+			break
 		}
-	case core.OpSub:
-		// A frame-relative address is built by subtracting the offset from the base,
-		// and a memory slot is identified by the expression that produces it. Without
-		// this case two accesses to the same slot look unrelated.
-		if len(instruction.Operands) < 2 {
-			out = ""
+		if instruction.Kind == core.OpAdd {
+			dst = append(dst, "add("...)
 		} else {
-			out = foldLongKey(fmt.Sprintf("sub(%s,%s)",
-				k.operandKey(instruction.Operands[0], depth, visiting),
-				k.operandKey(instruction.Operands[1], depth, visiting)))
+			dst = append(dst, "sub("...)
 		}
+		var cyc bool
+		dst, cyc = c.appendValueKey(dst, ops[0].Value, path)
+		cyclic = cyclic || cyc
+		dst, cyc = c.appendValueKey(append(dst, ','), ops[1].Value, path)
+		cyclic = cyclic || cyc
+		dst = append(dst, ')')
 	case core.OpReadRegister:
-		if len(instruction.Operands) == 0 {
-			out = ""
-		} else {
-			out = "reg:" + instruction.Operands[0].Name
+		if len(ops) != 0 {
+			dst = append(append(dst, "reg:"...), ops[0].Name...)
 		}
 	case core.OpIntrinsic:
-		if len(instruction.Operands) == 0 {
-			out = ""
-		} else {
-			key := "intrinsic:" + instruction.Operands[0].Name
-			for _, operand := range instruction.Operands[1:] {
-				if operand.Kind == core.OperandValue || operand.Kind == core.OperandConstant {
-					key += "(" + k.operandKey(operand, depth, visiting) + ")"
-				}
+		if len(ops) == 0 {
+			break
+		}
+		dst = append(dst, "intrinsic:"...)
+		dst = append(dst, ops[0].Name...)
+		for _, operand := range ops[1:] {
+			if operand.Kind == core.OperandValue {
+				dst = append(dst, '(')
+				var cyc bool
+				dst, cyc = c.appendValueKey(dst, operand.Value, path)
+				cyclic = cyclic || cyc
+				dst = append(dst, ')')
 			}
-			out = foldLongKey(key)
 		}
 	default:
-		out = fmt.Sprintf("v%d", id)
+		dst = strconv.AppendUint(append(dst, 'v'), uint64(id), 10)
 	}
-	k.memo[id] = out
-	return out
+	if !cyclic {
+		if len(dst)-start > maxValueKeyLen {
+			h := fnv.New64a()
+			_, _ = h.Write(dst[start:])
+			dst = append(dst[:start], fmt.Sprintf("h:%016x", h.Sum64())...)
+		}
+		if c.valueKeyMemo == nil {
+			c.valueKeyMemo = make(map[valueKeyCacheKey]string)
+		}
+		c.valueKeyMemo[cacheKey] = string(dst[start:])
+	}
+	return dst, cyclic
 }

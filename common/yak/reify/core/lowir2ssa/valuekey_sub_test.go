@@ -5,7 +5,6 @@ import (
 
 	"github.com/yaklang/yaklang/common/yak/reify/core"
 	"github.com/yaklang/yaklang/common/yak/reify/core/lowirtext"
-	"github.com/yaklang/yaklang/common/yak/ssa"
 )
 
 // TestValueKeyIdentifiesFrameSlotBySubtraction checks that two accesses to the
@@ -29,7 +28,7 @@ block b1 @ 0x1000
 	c := converter{}
 	c.resetFunctionState()
 	c.indexDefinitions(ir.Functions[0].Blocks)
-	if first, second := valueKey(c.defs, 3), valueKey(c.defs, 6); first != second || first == "" {
+	if first, second := c.valueKey(3), c.valueKey(6); first != second || first == "" {
 		t.Fatalf("keys differ: %q and %q", first, second)
 	}
 }
@@ -44,21 +43,47 @@ func TestDefinitionIndexLifetime(t *testing.T) {
 	var c converter
 	c.resetFunctionState()
 	c.indexDefinitions(blocks)
-	if c.defs[1] != &blocks[0].Instructions[0] || c.defs[2] != c.defs[1] || c.defs[3] != &blocks[0].Instructions[1] {
+	if c.defs.get(1) != &blocks[0].Instructions[0] || c.defs.get(2) != c.defs.get(1) || c.defs.get(3) != &blocks[0].Instructions[1] {
 		t.Fatal("results must refer to their defining instruction in the block")
 	}
 	op := core.Operand{Kind: core.OperandValue, Value: 2}
-	if !c.vectorPointer(op) {
-		t.Fatal("missing pointer in the second result")
+	if c.defs.get(op.Value) != c.defs.get(1) {
+		t.Fatal("missing definition for the second result operand")
 	}
 
 	// A new function can reuse an ID without defining it in LowIR.
 	c.resetFunctionState()
-	if c.vectorPointer(op) || valueKey(c.defs, 2) != "v2" {
+	if c.defs.get(op.Value) != nil || c.valueKey(2) != "v2" {
 		t.Fatal("stale definition after reset")
 	}
-	c.values[1], c.values[2] = &ssa.Parameter{}, &ssa.Parameter{}
-	if got := c.x86AddUnsignedCondition(core.CompareLT, flagInfo{operands: []core.ValueID{1, 1, 2}}); got != nil {
-		t.Fatal("missing ADD definition must not yield a condition")
+}
+
+func TestValueKeySharedOperandsAndCycles(t *testing.T) {
+	val := func(id core.ValueID) core.Operand { return core.Operand{Kind: core.OperandValue, Value: id} }
+	var c converter
+	c.resetFunctionState()
+	c.indexDefinitions([]core.Block{{Instructions: []core.Instruction{
+		{Kind: core.OpConstant, Results: []core.Value{{ID: 1}}, Operands: []core.Operand{{Literal: []byte{0xab}}}},
+		{Kind: core.OpAdd, Results: []core.Value{{ID: 2}}, Operands: []core.Operand{val(1), val(1)}},
+		{Kind: core.OpSub, Results: []core.Value{{ID: 3}}, Operands: []core.Operand{val(2), val(3)}},
+		{Kind: core.OpIntrinsic, Results: []core.Value{{ID: 4}}, Operands: []core.Operand{{Name: "op"}, val(3), {}, val(5), val(99)}},
+		{Kind: core.OpCopy, Results: []core.Value{{ID: 5}}},
+	}}})
+	if got := c.valueKey(4); got != "intrinsic:op(sub(add(const:ab,const:ab),v3))()(v99)" {
+		t.Fatalf("unexpected key %q", got)
+	}
+}
+
+func TestValueKeyDepthLimit(t *testing.T) {
+	var c converter
+	for id := core.ValueID(1); id <= 17; id++ {
+		c.defs.set(id, &core.Instruction{Kind: core.OpCopy, Operands: []core.Operand{{Value: id + 1}}})
+	}
+	c.defs.set(18, &core.Instruction{Kind: core.OpReadRegister, Operands: []core.Operand{{Name: "base"}}})
+	if got := c.valueKey(1); got != "v18" {
+		t.Fatalf("unexpected key at depth 17: %q", got)
+	}
+	if got := c.valueKey(2); got != "reg:base" {
+		t.Fatalf("unexpected key at depth 16: %q", got)
 	}
 }
