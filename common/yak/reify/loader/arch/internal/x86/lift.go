@@ -45,15 +45,15 @@ type place struct {
 	address core.ValueID
 }
 
-func liftFunctions(profile Profile, target core.Target, functions []function, blockIDs map[uint64]core.BlockID, jumpTables map[uint64]resolvedJumpTable, diagnostics *diagnostics) *core.LowIR {
-	ir := &core.LowIR{Target: target, Frame: profile.Frame(), Registers: profile.RegistersFor(target), Canary: profile.Canary}
+func liftFunctions(profile Profile, target core.Target, functions []function, blockIDs map[uint64]core.BlockID, jumpTables map[uint64]resolvedJumpTable, relocations []core.Relocation, diagnostics *diagnostics) *core.LowIR {
+	ir := &core.LowIR{Target: target, Frame: profile.FrameFor(target), Registers: profile.RegistersFor(target), Canary: profile.Canary}
 	for index, functionBody := range functions {
-		ir.Functions = append(ir.Functions, liftFunction(profile, target, functionBody, core.FunctionID(index+1), blockIDs, jumpTables, diagnostics))
+		ir.Functions = append(ir.Functions, liftFunction(profile, target, functionBody, core.FunctionID(index+1), blockIDs, jumpTables, relocations, diagnostics))
 	}
 	return ir
 }
 
-func liftFunction(profile Profile, target core.Target, functionBody function, id core.FunctionID, blockIDs map[uint64]core.BlockID, jumpTables map[uint64]resolvedJumpTable, diagnostics *diagnostics) core.Function {
+func liftFunction(profile Profile, target core.Target, functionBody function, id core.FunctionID, blockIDs map[uint64]core.BlockID, jumpTables map[uint64]resolvedJumpTable, relocations []core.Relocation, diagnostics *diagnostics) core.Function {
 	blocks := functionBody.blocks
 	function := core.Function{
 		ID:      id,
@@ -88,7 +88,7 @@ func liftFunction(profile Profile, target core.Target, functionBody function, id
 		capturedKeys: capturedKeys,
 		nextBlockID:  core.BlockID(len(blocks) + 1),
 	}
-	lifter.pcThunks = findPCThunks(blocks)
+	lifter.pcThunks = findPCThunks(blocks, relocations)
 	for index, block := range blocks {
 		lifter.instructions = make([]core.Instruction, 0, len(block.instructions)*2)
 		lifter.extraBlocks = nil
@@ -1256,10 +1256,13 @@ func (l *lifter) readSource(ins instruction, arg x86asm.Arg, bits uint16) (core.
 	}
 }
 
-// signedDisp sign-extends one displacement. The decoder reports a 32-bit field
-// zero-extended, so a negative offset arrives as a large positive number and an
-// address computed from it lands far past the image.
-func signedDisp(disp int64) int64 {
+// signedDisp sign-extends one displacement according to address mode width.
+// In 16-bit real mode a negative displacement such as [bp-4] arrives as 0xfffc
+// and must sign-extend from 16 bits rather than 32 bits.
+func (l *lifter) signedDisp(disp int64) int64 {
+	if l.profile.Mode == 16 {
+		return int64(int16(uint16(disp)))
+	}
 	return int64(int32(uint32(disp)))
 }
 
@@ -1267,7 +1270,7 @@ func signedDisp(disp int64) int64 {
 func (l *lifter) address(ins instruction, memory x86asm.Mem) core.ValueID {
 	var result core.ValueID
 	if memory.Base == x86asm.RIP {
-		result = l.pointerConstant(ins.address, ins.address+uint64(ins.size)+uint64(signedDisp(memory.Disp)))
+		result = l.pointerConstant(ins.address, ins.address+uint64(ins.size)+uint64(l.signedDisp(memory.Disp)))
 	} else if memory.Base != 0 {
 		base, ok := l.readAddressRegister(ins, memory.Base)
 		if ok {
@@ -1285,7 +1288,7 @@ func (l *lifter) address(ins instruction, memory x86asm.Mem) core.ValueID {
 		}
 	}
 	if memory.Base != x86asm.RIP && memory.Disp != 0 {
-		displacement := l.constant(ins.address, uint64(signedDisp(memory.Disp)), 64)
+		displacement := l.constant(ins.address, uint64(l.signedDisp(memory.Disp)), 64)
 		result = l.addAddress(ins, result, displacement)
 	}
 	if result == 0 {
@@ -1575,9 +1578,18 @@ func opAtAddress(blocks []block, target uint64) x86asm.Op {
 }
 
 // findPCThunks marks every call that pushes the address of the instruction after
-// it when that instruction pops the value back. A position-independent 32-bit
-// program reads its own address that way.
-func findPCThunks(blocks []block) map[uint64]bool {
+// it when that instruction pops the value back. Relocated calls inside unlinked
+// object files (.o/.obj) have raw encoding `E8 00 00 00 00` plus a relocation
+// record at ins.address+1 and must never be mistaken for a PIC PC thunk.
+func findPCThunks(blocks []block, relocations []core.Relocation) map[uint64]bool {
+	hasRelocIn := func(start, end uint64) bool {
+		for _, rel := range relocations {
+			if rel.Address >= start && rel.Address < end {
+				return true
+			}
+		}
+		return false
+	}
 	var result map[uint64]bool
 	for _, current := range blocks {
 		for _, ins := range current.instructions {
@@ -1586,6 +1598,9 @@ func findPCThunks(blocks []block) map[uint64]bool {
 			}
 			target, ok := directTarget(ins)
 			if !ok || target != ins.address+uint64(ins.size) {
+				continue
+			}
+			if len(relocations) > 0 && hasRelocIn(ins.address, ins.address+uint64(ins.size)) {
 				continue
 			}
 			if opAtAddress(blocks, target) == x86asm.POP {

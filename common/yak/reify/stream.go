@@ -344,8 +344,11 @@ func Save(ctx context.Context, path, stagedName string, options ...Option) (*Sav
 
 	saved := false
 	defer func() {
-		if !saved && program != nil && program.Cache != nil && !program.Cache.IsClosed() {
-			program.Cache.CloseWithoutSave()
+		if !saved && program != nil {
+			if program.Cache != nil && !program.Cache.IsClosed() {
+				program.Cache.CloseWithoutSave()
+			}
+			_ = program.Close()
 		}
 	}()
 

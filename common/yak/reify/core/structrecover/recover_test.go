@@ -296,7 +296,11 @@ func describe(structs []*Struct) string {
 	for index, candidate := range structs {
 		result += fmt.Sprintf("\n  #%d size=%d members=%v union=%v", index, candidate.Size, candidate.Members, candidate.Union)
 		for _, field := range candidate.Fields {
-			result += fmt.Sprintf(" [%d:%d:%s]", field.Offset, field.Size, field.Kind)
+			if field.Unsigned {
+				result += fmt.Sprintf(" [%d:%d:%s:u]", field.Offset, field.Size, field.Kind)
+			} else {
+				result += fmt.Sprintf(" [%d:%d:%s]", field.Offset, field.Size, field.Kind)
+			}
 		}
 	}
 	return result

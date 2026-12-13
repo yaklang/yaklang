@@ -128,7 +128,8 @@ func (p *Project) SSAIRJob(ctx context.Context, ref string) (*JobHandle, error) 
 func (p *Project) latestSSAIRJob(ctx context.Context, functionID int64) (*JobHandle, error) {
 	row := p.read.QueryRowContext(ctx, `SELECT `+jobColumns+` FROM parse_jobs
 		WHERE function_id = ? AND mode = 'ssair' AND state = 'succeeded'
-		ORDER BY id DESC LIMIT 1`, functionID)
+		  AND analyzer_version = ? AND loader_version = ?
+		ORDER BY id DESC LIMIT 1`, functionID, p.options.analyzerVersion, p.options.loaderVersion)
 	handle, err := scanJobHandle(row, p.projectID)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
@@ -148,6 +149,9 @@ func (p *Project) deleteView(ctx context.Context, functionID int64, view, option
 	if _, err := p.write.ExecContext(ctx, `DELETE FROM derived_views WHERE function_id = ? AND view = ? AND options_key = ?`,
 		functionID, view, optionsKey); err != nil {
 		return fmt.Errorf("reify project: drop %s view: %w", view, err)
+	}
+	if err := pruneOrphanPayloadBlobs(ctx, p.write); err != nil {
+		return err
 	}
 	return nil
 }

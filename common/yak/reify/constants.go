@@ -122,12 +122,19 @@ type ConstantSearchResult struct {
 
 // SearchConstants opens path and searches for one constant value.
 func SearchConstants(ctx context.Context, path string, request ConstantSearchRequest, options ...Option) (*ConstantSearchResult, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	artifact, _, err := Inspect(ctx, path, options...)
 	if err != nil {
 		return nil, err
 	}
 	defer artifact.Close()
-	return SearchConstantsFromArtifact(artifact, request), nil
+	result := SearchConstantsFromArtifactContext(ctx, artifact, request)
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	return result, nil
 }
 
 // SearchConstantsFromArtifact searches an already loaded image.
@@ -139,6 +146,9 @@ func SearchConstantsFromArtifact(artifact *core.Artifact, request ConstantSearch
 // cancellation channel. A regex scan over a large image can take long enough
 // that the caller must be able to stop it.
 func SearchConstantsFromArtifactContext(ctx context.Context, artifact *core.Artifact, request ConstantSearchRequest) *ConstantSearchResult {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	result := &ConstantSearchResult{Kind: request.Kind.String(), Value: request.Value}
 	if artifact == nil || artifact.Image == nil || artifact.Reader == nil {
 		result.Error = &ExtractError{Code: ExtractErrReadFailed, Message: "artifact has no image or reader"}

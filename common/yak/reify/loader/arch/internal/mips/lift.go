@@ -44,15 +44,15 @@ func liftFunction(profile Profile, body function, id core.FunctionID, blockIDs m
 	for index, current := range body.blocks {
 		result.MachineInstructions += len(current.instructions)
 		lifter.instructions = make([]core.Instruction, 0, len(current.instructions)*2)
-		// A MIPS branch or jump executes its delay slot before the transfer.
-		// The delay slot word sits after the branch in memory, so lift it first
-		// and the branch last; otherwise the block's terminator hides it.
+		// A MIPS branch or jump evaluates its condition or indirect target
+		// BEFORE the delay slot runs, executes the delay slot, and then
+		// transfers control. Lifting the delay slot before reading branch
+		// operands would let a delay slot clobber the tested register.
 		instructions := current.instructions
 		for position := 0; position < len(instructions); position++ {
 			ins := instructions[position]
 			if delaySlotApplies(ins.op) && position+1 < len(instructions) {
-				lifter.lift(instructions[position+1])
-				lifter.lift(ins)
+				lifter.liftWithDelaySlot(ins, instructions[position+1])
 				position++
 				continue
 			}
@@ -86,9 +86,6 @@ func (l *lifter) lift(ins instruction) {
 	switch {
 	case name == "nop" || name == "ssnop" || name == "ehb":
 		l.emit(core.OpNop, nil, nil, nil, core.EffectNone, ins.address)
-		return
-	case isReturn(name):
-		l.emit(core.OpReturn, nil, nil, nil, core.EffectMayTrap|core.EffectUnknown, ins.address)
 		return
 	case isCall(name):
 		l.call(ins)
@@ -289,7 +286,58 @@ func controlTransfer(kind core.Opcode) bool {
 // that executes before the control transfer. Calls have one too: a jal executes
 // the following word before the callee starts.
 func delaySlotApplies(name string) bool {
-	return isBranch(name) || isJump(name)
+	return isBranch(name) || isJump(name) || isCall(name)
+}
+
+// liftWithDelaySlot evaluates branch conditions or indirect targets BEFORE
+// lifting the delay slot, then executes the delay slot and finishes the
+// control transfer so delay-slot register overwrites cannot alter the branch.
+func (l *lifter) liftWithDelaySlot(ins, delay instruction) {
+	switch {
+	case isBranch(ins.op):
+		l.currentAddress, l.currentSize = ins.address, uint32(ins.size)
+		prepared, ok := l.prepareBranch(ins)
+		l.lift(delay)
+		l.currentAddress, l.currentSize = ins.address, uint32(ins.size)
+		if !ok {
+			l.unsupported(ins)
+			return
+		}
+		l.emitPreparedBranch(ins, prepared)
+	case ins.op == "jr" && len(ins.operands) > 0:
+		l.currentAddress, l.currentSize = ins.address, uint32(ins.size)
+		targetReg := registerName(ins.operands[0].register)
+		var pointer core.ValueID
+		isRet := targetReg == "ra"
+		if !isRet {
+			pointer = l.pointerFrom(ins.address, l.readRegister(ins.address, targetReg, l.profile.Bits))
+		}
+		l.lift(delay)
+		l.currentAddress, l.currentSize = ins.address, uint32(ins.size)
+		if isRet {
+			l.emit(core.OpReturn, nil, nil, nil, core.EffectMayTrap|core.EffectUnknown, ins.address)
+			return
+		}
+		l.emit(core.OpJump, []core.Operand{l.value(pointer)}, nil, nil, core.EffectUnknown, ins.address)
+	case ins.op == "jalr" && len(ins.operands) > 0:
+		l.currentAddress, l.currentSize = ins.address, uint32(ins.size)
+		destination := "ra"
+		target := ins.operands[0].register
+		if len(ins.operands) >= 2 {
+			destination = registerName(ins.operands[0].register)
+			target = ins.operands[1].register
+		}
+		pointer := l.pointerFrom(ins.address, l.readRegister(ins.address, registerName(target), l.profile.Bits))
+		l.lift(delay)
+		l.currentAddress, l.currentSize = ins.address, uint32(ins.size)
+		l.emit(core.OpCall, []core.Operand{l.value(pointer)}, nil, nil,
+			core.EffectCall|core.EffectMayTrap|core.EffectUnknown, ins.address)
+		retAddr := ins.address + uint64(ins.size) + delaySlotSize(ins.op)
+		l.writeRegister(ins.address, destination, l.profile.Bits, l.constant(ins.address, retAddr, l.profile.Bits))
+	default:
+		l.lift(delay)
+		l.lift(ins)
+	}
 }
 
 func containsBlock(blocks []core.BlockID, target core.BlockID) bool {

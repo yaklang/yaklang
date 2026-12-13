@@ -1,6 +1,7 @@
 package riscv
 
 import (
+	"encoding/binary"
 	"sort"
 
 	"golang.org/x/arch/riscv64/riscv64asm"
@@ -153,7 +154,11 @@ func (s *boundaryScanner) addSymbols() {
 }
 
 func (s *boundaryScanner) addEHFrame() {
-	for _, entry := range ehframe.Entries(s.hints.EHFrame, s.hints.EHFrameAddr) {
+	ptrSize := int(s.profile.Bits / 8)
+	if ptrSize != 4 && ptrSize != 8 {
+		ptrSize = 8
+	}
+	for _, entry := range ehframe.EntriesWithOrder(s.hints.EHFrame, s.hints.EHFrameAddr, binary.LittleEndian, ptrSize) {
 		s.add(entry.Location, entry.Range, "", core.BoundaryEHFrame, priorityEHFrame)
 	}
 }
@@ -295,18 +300,25 @@ func (s *boundaryScanner) walkFunction(start, limit uint64) (uint64, []uint64) {
 		}
 		name := opName(inst.Op)
 		switch {
-		case name == "jal" || name == "jalr" || name == "call":
+		case isCallInst(inst):
 			if target, ok := jumpTarget(inst, address, size); ok {
 				calls = append(calls, target)
 			}
 			work = append(work, end)
+		case name == "jal" || name == "j" || name == "c.j":
+			// Unconditional direct jump (jal with rd == x0, j, c.j): stay inside
+			// the current function when the target lies within [start, limit)
+			// instead of spawning a bogus call boundary or falling through.
+			if target, ok := jumpTarget(inst, address, size); ok && target >= start && target < limit {
+				work = append(work, target)
+			}
 		case isBranch(name):
 			if target, ok := jumpTarget(inst, address, size); ok && target >= start && target < limit {
 				work = append(work, target)
 			}
 			work = append(work, end)
-		case isTerminator(inst.Op):
-			// No successors inside this function.
+		case isTerminatorInst(inst):
+			// No successors inside this function (includes ret / jalr x0, 0(x1) / c.jr).
 		default:
 			work = append(work, end)
 		}

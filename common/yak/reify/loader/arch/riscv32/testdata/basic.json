@@ -316,7 +316,7 @@
       "block b1 @ 0x1f00",
       "  0x1f00  v1:i32 = read_register %x11 [read_register]",
       "  0x1f00  v2:i32 = read_register %x12 [read_register]",
-      "  0x1f00  v3:i32 = slt v1, v2",
+      "  0x1f00  v3:i32 = ult v1, v2",
       "  0x1f00  write_register %x10, v3 [write_register]",
       "  0x1f04  trap @region-end [may_trap, unknown]"
     ]

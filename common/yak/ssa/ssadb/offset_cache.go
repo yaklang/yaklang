@@ -73,8 +73,14 @@ func invalidateOffsetCache(programName string) {
 	if program == "" {
 		return
 	}
+	suffix := "\x00" + program
 	offsetCacheGenerationMu.Lock()
 	delete(offsetCacheGenerations, program)
+	for key := range offsetCacheGenerations {
+		if strings.HasSuffix(key, suffix) {
+			delete(offsetCacheGenerations, key)
+		}
+	}
 	offsetCacheGenerationMu.Unlock()
 }
 

@@ -140,12 +140,19 @@ func (Loader) Load(ctx context.Context, reader *core.ByteReader) (*core.Artifact
 	// longer than eight bytes.
 	names := readStringTable(reader, symbolOffset, symbolCount)
 	// A relocatable object gives every section address zero, because the linker
-	// assigns the addresses. The loader lays the sections out in file order so
-	// their ranges stay distinct, and records the base of each section so a
-	// symbol value, which is section relative, can be resolved.
+	// assigns the addresses. Lay sections out from a non-zero synthetic base so
+	// the first function does not sit at address 0 (which SymbolAt treats as
+	// absent) and their ranges stay distinct.
 	bases := make([]uint64, sections)
 	namesOf := make([]string, sections)
-	base := uint64(0)
+	sectionFlags := make([]uint32, sections)
+	type coffRelocSection struct {
+		base       uint64
+		relocOff   uint64
+		relocCount uint64
+	}
+	var relocSections []coffRelocSection
+	base := uint64(0x10000)
 	for index := 0; index < sections; index++ {
 		entry, err := reader.Bytes(tableOffset+uint64(index)*sectionHeaderSize, sectionHeaderSize)
 		if err != nil || len(entry) < sectionHeaderSize {
@@ -154,15 +161,19 @@ func (Loader) Load(ctx context.Context, reader *core.ByteReader) (*core.Artifact
 		name := sectionName(entry, names)
 		virtualSize := uint64(binary.LittleEndian.Uint32(entry[8:]))
 		address := uint64(binary.LittleEndian.Uint32(entry[12:]))
-		size := uint64(binary.LittleEndian.Uint32(entry[16:]))
+		rawSize := uint64(binary.LittleEndian.Uint32(entry[16:]))
 		fileOffset := uint64(binary.LittleEndian.Uint32(entry[20:]))
+		relocOff := uint64(binary.LittleEndian.Uint32(entry[24:]))
+		relocCount := uint64(binary.LittleEndian.Uint16(entry[32:]))
 		characteristics := binary.LittleEndian.Uint32(entry[36:])
-		if virtualSize != 0 {
+		size := rawSize
+		if virtualSize > size {
 			size = virtualSize
 		}
 		namesOf[index] = name
+		sectionFlags[index] = characteristics
 		if size == 0 {
-			// The section is BSS or a debug marker with no payload.
+			// The section is an empty marker with no payload.
 			continue
 		}
 		if address == 0 {
@@ -170,26 +181,39 @@ func (Loader) Load(ctx context.Context, reader *core.ByteReader) (*core.Artifact
 		}
 		base = address + ((size + 0xf) &^ 0xf)
 		bases[index] = address
+		fileSize := rawSize
+		// Uninitialized (.bss) sections carry PointerToRawData == 0 with a
+		// non-zero SizeOfRawData; they have no file-backed bytes.
+		if fileOffset == 0 || characteristics&0x00000080 != 0 {
+			fileSize = 0
+		}
 		image.Sections = append(image.Sections, core.Section{
 			Name:           name,
 			FileOffset:     fileOffset,
-			FileSize:       uint64(binary.LittleEndian.Uint32(entry[16:])),
+			FileSize:       fileSize,
 			VirtualAddress: address,
 			MemorySize:     size,
 			Flags:          uint64(characteristics),
 			Writable:       characteristics&sectionWrite != 0,
 			Alloc:          address != 0,
 		})
-		if raw, err := reader.Bytes(fileOffset, size); err == nil {
-			if key, ok := debugSectionKey(name); ok && len(raw) > 0 {
+		if key, ok := debugSectionKey(name); ok && fileSize > 0 {
+			if raw, err := reader.Bytes(fileOffset, fileSize); err == nil && len(raw) > 0 {
 				debugSections[key] = raw
 			}
 		}
-		if characteristics&(sectionCode|sectionExecute) != 0 {
+		if relocOff != 0 && relocCount > 0 {
+			relocSections = append(relocSections, coffRelocSection{
+				base:       address,
+				relocOff:   relocOff,
+				relocCount: relocCount,
+			})
+		}
+		if characteristics&(sectionCode|sectionExecute) != 0 && fileSize > 0 {
 			region := core.Region{
 				Address: address,
 				Offset:  fileOffset,
-				Size:    uint64(binary.LittleEndian.Uint32(entry[16:])),
+				Size:    fileSize,
 			}
 			hints.ExecSections = append(hints.ExecSections, region)
 			if mode != "" {
@@ -200,10 +224,35 @@ func (Loader) Load(ctx context.Context, reader *core.ByteReader) (*core.Artifact
 			}
 		}
 	}
+	var symbolNamesByIdx map[uint64]string
+	var symbolAddrsByIdx map[uint64]uint64
 	if symbolOffset != 0 && symbolCount > 0 {
-		symbols, starts := readSymbols(reader, symbolOffset, symbolCount, names, bases, namesOf, image.Sections)
+		symbols, starts, byIdxName, byIdxAddr := readSymbols(reader, symbolOffset, symbolCount, names, bases, namesOf, sectionFlags)
 		image.Symbols = append(image.Symbols, symbols...)
 		hints.FunctionStarts = append(hints.FunctionStarts, starts...)
+		symbolNamesByIdx = byIdxName
+		symbolAddrsByIdx = byIdxAddr
+	}
+	for _, rs := range relocSections {
+		const coffRelocSize = 10
+		if err := reader.CheckRange(rs.relocOff, rs.relocCount*coffRelocSize); err != nil {
+			continue
+		}
+		for i := uint64(0); i < rs.relocCount; i++ {
+			rec, err := reader.Bytes(rs.relocOff+i*coffRelocSize, coffRelocSize)
+			if err != nil || len(rec) < coffRelocSize {
+				break
+			}
+			rva := uint64(binary.LittleEndian.Uint32(rec[0:4]))
+			symIdx := uint64(binary.LittleEndian.Uint32(rec[4:8]))
+			rType := binary.LittleEndian.Uint16(rec[8:10])
+			image.Relocations = append(image.Relocations, core.Relocation{
+				Address: rs.base + rva,
+				Value:   symbolAddrsByIdx[symIdx],
+				Type:    fmt.Sprintf("COFF_%d", rType),
+				Symbol:  symbolNamesByIdx[symIdx],
+			})
+		}
 	}
 	if len(image.Sections) == 0 {
 		return nil, fmt.Errorf("coff: object has no section with a payload")
@@ -274,15 +323,26 @@ func sectionName(entry []byte, names []byte) string {
 // readSymbols reads the symbol table and returns the defined symbols together
 // with the start addresses of the functions. A symbol value is relative to its
 // section, so the section base is added.
-func readSymbols(reader *core.ByteReader, offset, count uint64, names []byte, bases []uint64, sectionNames []string, sections []core.Section) ([]sym.Symbol, []uint64) {
+func readSymbols(reader *core.ByteReader, offset, count uint64, names []byte, bases []uint64, sectionNames []string, sectionFlags []uint32) ([]sym.Symbol, []uint64, map[uint64]string, map[uint64]uint64) {
 	var result []sym.Symbol
 	var starts []uint64
+	byIdxName := make(map[uint64]string)
+	byIdxAddr := make(map[uint64]uint64)
 	for index := uint64(0); index < count; index++ {
 		entry, err := reader.Bytes(offset+index*symbolSize, symbolSize)
 		if err != nil || len(entry) < symbolSize {
 			break
 		}
+		symIdx := index
+		numAux := uint64(entry[17])
+		// Always advance past COFF auxiliary symbol records so they are never
+		// misinterpreted as primary symbol table entries.
+		index += numAux
+
 		name := symbolName(entry, names)
+		if name != "" {
+			byIdxName[symIdx] = name
+		}
 		value := uint64(binary.LittleEndian.Uint32(entry[8:]))
 		sectionNumber := int16(binary.LittleEndian.Uint16(entry[12:]))
 		storageClass := entry[16]
@@ -295,13 +355,14 @@ func readSymbols(reader *core.ByteReader, offset, count uint64, names []byte, ba
 		if sectionIndex < len(bases) {
 			address += bases[sectionIndex]
 		}
+		byIdxAddr[symIdx] = address
 		kind := sym.SymbolObject
 		if isSectionSymbol(entry, name, sectionIndex, sectionNames) {
 			// The section symbol names the section and carries its start, not a
 			// definition of its own.
 			continue
 		}
-		if isFunctionSymbol(entry, sectionIndex, sections) {
+		if isFunctionSymbol(entry, sectionIndex, sectionFlags) {
 			kind = sym.SymbolFunction
 			starts = append(starts, address)
 		}
@@ -311,7 +372,7 @@ func readSymbols(reader *core.ByteReader, offset, count uint64, names []byte, ba
 			Kind:    kind,
 		})
 	}
-	return result, starts
+	return result, starts, byIdxName, byIdxAddr
 }
 
 // isSectionSymbol reports whether one entry is the static symbol that names its
@@ -330,8 +391,8 @@ func isSectionSymbol(entry []byte, name string, sectionIndex int, sectionNames [
 // isFunctionSymbol reports whether one symbol table entry names a function. The
 // type field is zero in most object files, so the section decides: a symbol in a
 // code section is a function, and the section symbol itself is not.
-func isFunctionSymbol(entry []byte, sectionIndex int, sections []core.Section) bool {
-	if sectionIndex < 0 || sectionIndex >= len(sections) {
+func isFunctionSymbol(entry []byte, sectionIndex int, sectionFlags []uint32) bool {
+	if sectionIndex < 0 || sectionIndex >= len(sectionFlags) {
 		return false
 	}
 	symbolType := binary.LittleEndian.Uint16(entry[14:])
@@ -341,7 +402,7 @@ func isFunctionSymbol(entry []byte, sectionIndex int, sections []core.Section) b
 	if entry[16] == storageClassStatic {
 		return false
 	}
-	return sections[sectionIndex].Flags&(sectionCode|sectionExecute) != 0
+	return sectionFlags[sectionIndex]&(sectionCode|sectionExecute) != 0
 }
 
 // symbolName resolves one symbol name. A name of eight bytes or fewer is inline;

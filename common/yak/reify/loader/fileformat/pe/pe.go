@@ -42,6 +42,23 @@ func (Loader) Match(prefix []byte) bool {
 	return core.CheckFormat(prefix) == core.FormatMZ && peSignaturePlausible(prefix)
 }
 
+// MatchReader verifies the actual "PE\x00\x00" signature at e_lfanew even when
+// a custom DOS stub places e_lfanew past 0x1000.
+func (Loader) MatchReader(r *core.ByteReader, prefix []byte) bool {
+	if core.CheckFormat(prefix) != core.FormatMZ || len(prefix) < 0x40 {
+		return false
+	}
+	offset := uint64(binary.LittleEndian.Uint32(prefix[0x3c:]))
+	if offset < 0x40 || r == nil || offset+4 > uint64(r.Size()) {
+		return false
+	}
+	var sig [4]byte
+	if n, err := r.ReadAt(sig[:], int64(offset)); n < 4 || (err != nil && n < 4) {
+		return false
+	}
+	return sig[0] == 'P' && sig[1] == 'E' && sig[2] == 0 && sig[3] == 0
+}
+
 // peSignaturePlausible reports whether the DOS stub names a signature offset
 // that a PE image can occupy.
 func peSignaturePlausible(prefix []byte) bool {
@@ -49,7 +66,13 @@ func peSignaturePlausible(prefix []byte) bool {
 		return false
 	}
 	offset := int(binary.LittleEndian.Uint32(prefix[0x3c:]))
-	return offset >= 0x40 && offset < 0x1000
+	if offset < 0x40 {
+		return false
+	}
+	if offset+4 <= len(prefix) && prefix[offset] == 'P' && prefix[offset+1] == 'E' && prefix[offset+2] == 0 && prefix[offset+3] == 0 {
+		return true
+	}
+	return offset < 0x1000
 }
 
 func (Loader) Check(r *core.ByteReader) (*core.CheckResult, error) {

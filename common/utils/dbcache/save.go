@@ -46,8 +46,10 @@ type Save[T any] struct {
 	// already-queued batches from reaching saveToDB: Cache.handleSaveBatch
 	// uses it to settle those requests without re-entering the save callback,
 	// so every pending persist still settles exactly once.
-	failed atomic.Bool
-	queued atomic.Int64
+	failed    atomic.Bool
+	discard   atomic.Bool
+	closeOnce sync.Once
+	queued    atomic.Int64
 }
 
 // SaveStats is a compact debug snapshot of the async saver state.
@@ -347,7 +349,9 @@ func (s *Save[T]) processBuffer() {
 	for {
 		select {
 		case <-s.ctx.Done():
-			save(items)
+			if !s.discard.Load() {
+				save(items)
+			}
 			return
 		case req := <-s.flush:
 			// Synchronous flush: save the current batch, then drain
@@ -366,7 +370,9 @@ func (s *Save[T]) processBuffer() {
 					s.queued.Add(-1)
 					appendItem(item)
 				case <-s.ctx.Done():
-					save(items)
+					if !s.discard.Load() {
+						save(items)
+					}
 					req.errCh <- s.recordedErr()
 					return
 				}
@@ -378,10 +384,15 @@ func (s *Save[T]) processBuffer() {
 			req.errCh <- s.recordedErr()
 		case item, ok := <-s.buffer.OutputChannel():
 			if !ok {
-				save(items)
+				if !s.discard.Load() {
+					save(items)
+				}
 				return
 			}
 			s.queued.Add(-1)
+			if s.discard.Load() {
+				continue
+			}
 			appendItem(item)
 		case <-timer.C:
 			// Time's up, save whatever we have
@@ -416,6 +427,24 @@ func (s *Save[T]) SaveWithResult(item T) bool {
 	default:
 	}
 	start := time.Now()
+	if maxQ := s.config.maxQueued; maxQ > 0 && !s.failed.Load() && s.queued.Load() >= maxQ {
+		lowWater := maxQ / 2
+		ticker := time.NewTicker(2 * time.Millisecond)
+		for s.queued.Load() > lowWater && !s.failed.Load() {
+			select {
+			case <-s.ctx.Done():
+				ticker.Stop()
+				s.dropItem()
+				return false
+			case <-s.done:
+				ticker.Stop()
+				s.dropItem()
+				return false
+			case <-ticker.C:
+			}
+		}
+		ticker.Stop()
+	}
 	s.queued.Add(1)
 	if !s.buffer.FeedWithDone(item, s.ctx.Done()) {
 		s.queued.Add(-1)
@@ -500,13 +529,35 @@ func (s *Save[T]) Close() error {
 	if s == nil {
 		return nil
 	}
-	s.buffer.Close() // Close the buffer
-	s.wg.Wait()      // Wait for the background goroutine to finish
-	s.saveWG.Wait()
-	if s.cancel != nil {
-		s.cancel()
-	}
+	s.closeOnce.Do(func() {
+		s.buffer.Close() // Close the buffer
+		s.wg.Wait()      // Wait for the background goroutine to finish
+		s.saveWG.Wait()
+		if s.cancel != nil {
+			s.cancel()
+		}
+	})
 	return s.recordedErr()
+}
+
+// CloseWithoutSave stops the background saver goroutine immediately without
+// persisting buffered items. Safe to call multiple times or concurrently with Close.
+func (s *Save[T]) CloseWithoutSave() {
+	if s == nil {
+		return
+	}
+	s.discard.Store(true)
+	s.closeOnce.Do(func() {
+		// Close the unlimited channel BEFORE canceling ctx so processBuffer
+		// drains and discards any buffered items, letting chanx's forwarder
+		// goroutine exit cleanly without blocking forever on OutputChannel.
+		s.buffer.Close()
+		s.wg.Wait()
+		s.saveWG.Wait()
+		if s.cancel != nil {
+			s.cancel()
+		}
+	})
 }
 
 func (s *Save[T]) Stats() SaveStats {

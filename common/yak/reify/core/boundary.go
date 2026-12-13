@@ -88,6 +88,9 @@ type BoundaryHints struct {
 	// stop scanning and return ctx.Err() instead of spinning until completion.
 	Context context.Context
 
+	// ByteOrder is the target's byte order when known by the loader.
+	ByteOrder ByteOrder
+
 	// ExecSections lists file-backed executable ranges in image addresses.
 	ExecSections []Region
 

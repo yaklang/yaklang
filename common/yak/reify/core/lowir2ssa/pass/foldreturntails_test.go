@@ -61,7 +61,7 @@ func TestFoldReturnTailsSkipsTailWithReturningCall(t *testing.T) {
 	}
 }
 
-func TestFoldReturnTailsFoldsAfterNonReturningCall(t *testing.T) {
+func TestFoldReturnTailsPreservesNonReturningCall(t *testing.T) {
 	function := functionWithBlocks(
 		core.Block{ID: 1, Address: 0x1000, Instructions: []core.Instruction{jumpTo(2, 0x1000)}},
 		core.Block{ID: 2, Address: 0x1004, Instructions: []core.Instruction{
@@ -71,8 +71,8 @@ func TestFoldReturnTailsFoldsAfterNonReturningCall(t *testing.T) {
 	)
 	FoldReturnTails(&function, x86Facts())
 	last := function.Blocks[0].Instructions[len(function.Blocks[0].Instructions)-1]
-	if last.Kind != core.OpReturn {
-		t.Fatalf("tail after exit was not folded: %s", last.Kind)
+	if last.Kind != core.OpJump {
+		t.Fatalf("tail with non-returning call (exit/abort) must not be folded away: got %s", last.Kind)
 	}
 }
 

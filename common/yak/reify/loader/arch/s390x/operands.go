@@ -29,6 +29,56 @@ func (l *lifter) memory(ins instruction, base, index string, displacement int64)
 		return
 	}
 	switch {
+	case name == "stmg" || name == "stm" || name == "stmy" || name == "lmg" || name == "lm" || name == "lmy":
+		// Store/load multiple transfers the inclusive register range R1..R3
+		// (wrapping mod 16) to/from consecutive 8-byte (64-bit) or 4-byte
+		// (32-bit) slots starting at base+displacement.
+		var regArgs []s390xasm.Reg
+		for _, arg := range arguments {
+			if reg, isReg := arg.(s390xasm.Reg); isReg && reg >= s390xasm.R0 && reg <= s390xasm.R15 {
+				regArgs = append(regArgs, reg)
+				if len(regArgs) == 2 {
+					break
+				}
+			}
+		}
+		if len(regArgs) < 2 {
+			l.unsupported(ins)
+			return
+		}
+		startIdx := int(regArgs[0] - s390xasm.R0)
+		endIdx := int(regArgs[1] - s390xasm.R0)
+		stride := int64(8)
+		slotBits := uint16(64)
+		if name == "stm" || name == "stmy" || name == "lm" || name == "lmy" {
+			stride = 4
+			slotBits = 32
+		}
+		storing := isStore(name)
+		for step, r := 0, startIdx; step < 16; step++ {
+			regName, regBits, regOK := registerName(s390xasm.R0 + s390xasm.Reg(r))
+			if regOK {
+				slotPtr := l.addressFromBase(ins, base, index, displacement+int64(step)*stride)
+				if storing {
+					val := l.readRegister(ins.address, regName, regBits)
+					if slotBits < regBits {
+						val = l.operation(ins, core.OpTruncate, []core.Operand{l.value(val)}, slotBits, core.EffectNone)
+					}
+					l.storeValue(ins.address, slotPtr, val)
+				} else {
+					loaded := l.loadValue(ins.address, slotPtr, slotBits)
+					val := loaded
+					if slotBits < regBits {
+						val = l.operation(ins, core.OpZeroExtend, []core.Operand{l.value(loaded)}, regBits, core.EffectNone)
+					}
+					l.writeRegister(ins.address, regName, regBits, val)
+				}
+			}
+			if r == endIdx {
+				break
+			}
+			r = (r + 1) & 15
+		}
 	case isStore(name):
 		value, ok := l.storeSource(ins)
 		if !ok {

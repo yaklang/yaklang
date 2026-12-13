@@ -35,8 +35,9 @@ func ScanXrefs(ctx context.Context, profile Profile, request core.XrefRequest) (
 		return request.Targets[target]
 	}
 	address := request.Address
+	steps := 0
 	for offset := 0; offset < len(data); {
-		if offset&0xffff == 0 {
+		if steps&0x3fff == 0 {
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
@@ -44,6 +45,7 @@ func ScanXrefs(ctx context.Context, profile Profile, request core.XrefRequest) (
 				request.Progress(uint64(offset), uint64(len(data)))
 			}
 		}
+		steps++
 		available := len(data) - offset
 		if available > 15 {
 			available = 15

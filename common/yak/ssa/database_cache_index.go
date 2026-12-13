@@ -64,6 +64,17 @@ func newIndexStore(cfg *ssaconfig.Config, prog *Program, mode ProgramCacheKind, 
 		return store
 	}
 
+	saverOpts := []dbcache.Option{
+		dbcache.WithSaveSize(saveSize),
+		dbcache.WithSaveTimeout(saveTime),
+		dbcache.WithMaxQueued(int64(max(saveSize*32, 65536))),
+	}
+	if cfg != nil && cfg.GetContext() != nil {
+		saverOpts = append(saverOpts, dbcache.WithContext(cfg.GetContext()))
+	}
+	indexOpts := append(append([]dbcache.Option(nil), saverOpts...), dbcache.WithName("IrIndex"))
+	offsetOpts := append(append([]dbcache.Option(nil), saverOpts...), dbcache.WithName("IrOffset"))
+
 	store.indexSaver = dbcache.NewSave(func(indices []*ssadb.IrIndex) error {
 		// Async index batches can commit before the compile barrier. The name
 		// rows have to land first or the saved variable ids point at nothing.
@@ -78,11 +89,7 @@ func newIndexStore(cfg *ssaconfig.Config, prog *Program, mode ProgramCacheKind, 
 			})
 		}
 		return store.diagnosticsTrackErr("ssa.Database.SaveIrIndexBatch", saveStep)
-	},
-		dbcache.WithSaveSize(saveSize),
-		dbcache.WithSaveTimeout(saveTime),
-		dbcache.WithName("IrIndex"),
-	)
+	}, indexOpts...)
 	store.offsetSaver = dbcache.NewSave(func(offsets []*ssadb.IrOffset) error {
 		saveStep := func() error {
 			return utils.GormTransaction(db, func(tx *gorm.DB) error {
@@ -90,12 +97,24 @@ func newIndexStore(cfg *ssaconfig.Config, prog *Program, mode ProgramCacheKind, 
 			})
 		}
 		return store.diagnosticsTrackErr("ssa.Database.SaveIrOffsetBatch", saveStep)
-	},
-		dbcache.WithSaveSize(saveSize),
-		dbcache.WithSaveTimeout(saveTime),
-		dbcache.WithName("IrOffset"),
-	)
+	}, offsetOpts...)
 	return store
+}
+
+// CloseWithoutSave stops the index and offset background saver goroutines
+// without persisting buffered entries and breaks retained references.
+func (s *indexStore) CloseWithoutSave() {
+	if s == nil {
+		return
+	}
+	if s.indexSaver != nil {
+		s.indexSaver.CloseWithoutSave()
+	}
+	if s.offsetSaver != nil {
+		s.offsetSaver.CloseWithoutSave()
+	}
+	s.program = nil
+	s.db = nil
 }
 
 func (s *indexStore) Close() error {

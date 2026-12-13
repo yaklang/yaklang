@@ -90,14 +90,13 @@ func (p *Project) runFlight(ctx context.Context, fn *Function, f *flight, key fl
 		Layer:      target,
 	}
 	if target != LayerSource {
-		artifact, err := p.sourceArtifact(ctx)
+		artifact, release, err := p.acquireArtifact(ctx)
 		if err != nil {
 			p.finishFlight(f, key, err)
 			return err
 		}
+		defer release()
 		request.Artifact = artifact
-		p.artifactUse.Lock()
-		defer p.artifactUse.Unlock()
 	}
 	result, err := p.options.analyzer.Analyze(ctx, request)
 	if err == nil {
@@ -171,6 +170,9 @@ func (p *Project) persistAnalysis(ctx context.Context, fn *Function, result *Ana
 		if err := writeDerivedView(ctx, tx, p.binary.ID, fn.ID, p.options.analyzerVersion, p.options.loaderVersion, "source", "default", result.Source, result.SourceMap, result.Diagnostics, elapsedMillis); err != nil {
 			return err
 		}
+	}
+	if err := pruneOrphanPayloadBlobs(ctx, tx); err != nil {
+		return err
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("reify project: commit layer: %w", err)

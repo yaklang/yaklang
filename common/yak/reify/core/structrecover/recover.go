@@ -675,9 +675,28 @@ func (r *recovery) markPartial(code, message string) {
 	r.diagnostics = append(r.diagnostics, Diagnostic{Code: code, Message: message})
 }
 
+func (r *recovery) checkContext() bool {
+	if r.stopErr != nil {
+		return false
+	}
+	if r.ctx != nil {
+		select {
+		case <-r.ctx.Done():
+			r.stopErr = r.ctx.Err()
+			return false
+		default:
+		}
+	}
+	return true
+}
+
 // index records the fact rows recovery needs by id.
 func (r *recovery) index() error {
 	r.ops = r.program.MemFacts().AllOps()
+	if r.options.MaxOps > 0 && len(r.ops) > r.options.MaxOps {
+		r.ops = r.ops[:r.options.MaxOps]
+		r.markPartial("structs_op_budget", "recovery stopped after the memory fact row budget")
+	}
 	r.indexRelocations()
 	r.indexHeapSizes()
 	// Build the body index before any ForEach over the function set. A nested
@@ -688,8 +707,8 @@ func (r *recovery) index() error {
 	// before any this lookup runs. A first lookup must see the same answer as
 	// every later one, so the scan cannot be lazy.
 	r.ensureClassScopes()
-	for _, op := range r.ops {
-		if !r.tick() {
+	for i, op := range r.ops {
+		if i&255 == 0 && !r.checkContext() {
 			break
 		}
 		if op != nil && ssadb.MemOpKind(op.OpKind) == ssadb.MemOpStore && op.Flags&int64(ssadb.MemOpFlagRawAddress) != 0 {
@@ -711,8 +730,8 @@ func (r *recovery) index() error {
 		return r.stopErr
 	}
 	r.indexAbsoluteAddresses()
-	for _, op := range r.ops {
-		if !r.tick() {
+	for i, op := range r.ops {
+		if i&255 == 0 && !r.checkContext() {
 			break
 		}
 		if op == nil {
@@ -870,8 +889,8 @@ func (r *recovery) splitRelocationClusters() {
 	// A sample at a slot belongs to the slot's target. A regular sample belongs
 	// to the last target at or before it, and only when that target is within
 	// the same synthetic cluster.
-	for address := range r.absoluteBases {
-		if !r.tick() {
+	for address, oldKey := range r.absoluteBases {
+		if !r.checkContext() {
 			return
 		}
 		base, ok := r.relocationSlots[address]
@@ -880,7 +899,13 @@ func (r *recovery) splitRelocationClusters() {
 				return r.relocationTargets[index] > address
 			})
 			if pos > 0 {
-				base = r.relocationTargets[pos-1]
+				candidateBase := r.relocationTargets[pos-1]
+				// Only split within the same synthetic cluster; otherwise an
+				// unrelated global (for example in .bss past the last relocated
+				// symbol) would be swallowed into the previous cluster's object.
+				if clusterStart, hasStart := r.absoluteStart[oldKey]; !hasStart || candidateBase >= clusterStart {
+					base = candidateBase
+				}
 			}
 		}
 		if base == 0 {
@@ -1195,9 +1220,15 @@ type parameterArgument struct {
 // order.
 func (r *recovery) joinArguments(pending []parameterArgument) {
 	for len(pending) > 0 {
+		if !r.checkContext() {
+			return
+		}
 		remaining := pending[:0]
 		progress := false
-		for _, pair := range pending {
+		for i, pair := range pending {
+			if i&63 == 0 && !r.checkContext() {
+				return
+			}
 			if !r.mappableArgument(pair.argument) {
 				remaining = append(remaining, pair)
 				continue
@@ -2546,6 +2577,9 @@ func (r *recovery) constValue(id int64, depth int) (int64, bool) {
 }
 
 func (r *recovery) valueOf(id int64) (*ssa.Function, ssa.Value) {
+	if id <= 0 {
+		return nil, nil
+	}
 	if r.valueCache != nil {
 		if cached, ok := r.valueCache[id]; ok {
 			return cached.function, cached.value
@@ -2562,27 +2596,10 @@ func (r *recovery) valueOf(id int64) (*ssa.Function, ssa.Value) {
 			return value.GetFunc(), value
 		}
 	}
-	var found ssa.Value
-	r.program.Funcs.ForEach(func(_ string, fn *ssa.Function) bool {
-		if fn == nil {
-			return true
-		}
-		if value, ok := fn.GetValueById(id); ok && value != nil {
-			found = value
-			return false
-		}
-		return true
-	})
-	if found == nil {
-		if r.valueCache != nil {
-			r.valueCache[id] = valueResult{}
-		}
-		return nil, nil
-	}
 	if r.valueCache != nil {
-		r.valueCache[id] = valueResult{function: found.GetFunc(), value: found}
+		r.valueCache[id] = valueResult{}
 	}
-	return found.GetFunc(), found
+	return nil, nil
 }
 
 func constOf(value ssa.Value) (int64, bool) {
@@ -3539,15 +3556,41 @@ func (r *recovery) build() []*Struct {
 	}
 	candidates = trimmed
 	var merged []*Struct
+	// Index merged layouts by field offset so candidate merging only visits
+	// existing layouts that share at least one offset (compatibleLayouts
+	// requires matches > 0). Preserves exact first-match order via merged index.
+	byOffset := make(map[int64][]int, len(candidates)*2)
+	addMergedIndex := func(idx int, layout *Struct) {
+		for _, field := range layout.Fields {
+			byOffset[field.Offset] = append(byOffset[field.Offset], idx)
+		}
+	}
+	var seenStamp []int
+	stamp := 0
+	var bucketIndices []int
 	for _, candidate := range candidates {
 		if !r.tick() {
 			break
 		}
+		stamp++
+		bucketIndices = bucketIndices[:0]
+		for _, field := range candidate.Fields {
+			for _, idx := range byOffset[field.Offset] {
+				if seenStamp[idx] != stamp {
+					seenStamp[idx] = stamp
+					bucketIndices = append(bucketIndices, idx)
+				}
+			}
+		}
+		if len(bucketIndices) > 1 {
+			sort.Ints(bucketIndices)
+		}
 		placed := false
-		for mIdx, existing := range merged {
-			if mIdx&63 == 0 && !r.tick() {
+		for bi, mIdx := range bucketIndices {
+			if bi&63 == 0 && !r.tick() {
 				break
 			}
+			existing := merged[mIdx]
 			if existing.FixedBase && candidate.FixedBase && existing.Members[0] != candidate.Members[0] {
 				continue
 			}
@@ -3621,12 +3664,26 @@ func (r *recovery) build() []*Struct {
 				// The union holds one type but no single object identity any more.
 				existing.origin = originMixed
 			}
+			oldFieldCount := len(existing.Fields)
 			mergeEvidence(existing, candidate)
+			if len(existing.Fields) > oldFieldCount {
+				// Index any newly introduced offsets on existing.
+				for _, field := range candidate.Fields {
+					// Avoid duplicates in bucket list via quick tail check.
+					list := byOffset[field.Offset]
+					if len(list) == 0 || list[len(list)-1] != mIdx {
+						byOffset[field.Offset] = append(list, mIdx)
+					}
+				}
+			}
 			placed = true
 			break
 		}
 		if !placed {
+			newIdx := len(merged)
 			merged = append(merged, candidate)
+			seenStamp = append(seenStamp, 0)
+			addMergedIndex(newIdx, candidate)
 		}
 	}
 	result := merged[:0]
@@ -3737,26 +3794,90 @@ func (r *recovery) classRoots(candidates []*Struct) map[string]classRoot {
 		classes = append(classes, class)
 	}
 	sort.Strings(classes)
+	// Run one upward BFS per class in O(C * depth) instead of O(C^2) pairwise
+	// BFSes. ancestors[derived][base] records all offsets of base inside derived.
+	ancestors := make(map[string]map[string][]int64, len(classes))
+	type derivedEdge struct {
+		other   string
+		offsets []int64
+	}
+	derivedOf := make(map[string][]derivedEdge, len(classes))
+	if r.options.ClassBases != nil {
+		for _, derived := range classes {
+			if !r.checkContext() {
+				break
+			}
+			offsets := map[string][]int64{derived: {0}}
+			frontier := []string{derived}
+			for depth := 0; depth < 8 && len(frontier) > 0; depth++ {
+				var next []string
+				for _, current := range frontier {
+					for _, parent := range r.classBases(current) {
+						for _, baseOffset := range offsets[current] {
+							total := baseOffset + parent.Offset
+							if containsInt64(offsets[parent.Class], total) {
+								continue
+							}
+							offsets[parent.Class] = append(offsets[parent.Class], total)
+							next = append(next, parent.Class)
+						}
+					}
+				}
+				frontier = next
+			}
+			delete(offsets, derived)
+			// Typeinfo is authoritative. A leaf class named by RTTI has no bases,
+			// even when a call site passes the address of one of its members.
+			if !r.hasTypeInfo(derived) {
+				for baseClass, callOffsets := range r.callSiteBases[derived] {
+					if baseClass == derived || len(callOffsets) != 1 {
+						continue
+					}
+					for offset := range callOffsets {
+						if !containsInt64(offsets[baseClass], offset) {
+							offsets[baseClass] = append(offsets[baseClass], offset)
+						}
+					}
+				}
+			}
+			if len(offsets) == 0 {
+				continue
+			}
+			for base, offs := range offsets {
+				if len(offs) > 1 {
+					sort.Slice(offs, func(i, j int) bool { return offs[i] < offs[j] })
+					offsets[base] = offs
+				}
+			}
+			ancestors[derived] = offsets
+			for base, offs := range offsets {
+				if present[base] {
+					derivedOf[base] = append(derivedOf[base], derivedEdge{other: derived, offsets: offs})
+				}
+			}
+		}
+	}
+	classOffsetsBetween := func(derived, base string) []int64 {
+		if m := ancestors[derived]; m != nil {
+			return m[base]
+		}
+		return nil
+	}
 	roots := make(map[string]classRoot, len(classes))
 	for _, class := range classes {
 		derived := ""
 		var offset int64
 		ambiguous := false
-		for _, other := range classes {
-			if other == class {
-				continue
-			}
-			offsets := r.classOffsets(other, class)
-			if len(offsets) == 0 {
-				continue
-			}
+		for _, edge := range derivedOf[class] {
+			other := edge.other
+			offsets := edge.offsets
 			if len(offsets) > 1 {
 				ambiguous = true
 				break
 			}
 			// A hierarchy is acyclic: an edge in the reverse direction means
 			// the observations name each other, not a base and a derived.
-			if len(r.classOffsets(class, other)) > 0 {
+			if len(classOffsetsBetween(class, other)) > 0 {
 				ambiguous = true
 				break
 			}
@@ -3781,10 +3902,10 @@ func (r *recovery) classRoots(candidates []*Struct) map[string]classRoot {
 			// A chain like C : virtual B, B : virtual A has two derived
 			// classes for A, but one derives from the other. The more derived
 			// class owns the subobject; only unrelated classes are ambiguous.
-			if len(r.classOffsets(derived, other)) > 0 {
+			if len(classOffsetsBetween(derived, other)) > 0 {
 				continue
 			}
-			if len(r.classOffsets(other, derived)) > 0 {
+			if len(classOffsetsBetween(other, derived)) > 0 {
 				derived, offset = other, offsets[0]
 				continue
 			}
@@ -3805,6 +3926,15 @@ func (r *recovery) classRoots(candidates []*Struct) map[string]classRoot {
 		roots[class] = classRoot{class: class}
 	}
 	return roots
+}
+
+func containsInt64(list []int64, target int64) bool {
+	for _, value := range list {
+		if value == target {
+			return true
+		}
+	}
+	return false
 }
 
 // baseFits reports whether the observed derived layout can hold the base
@@ -4561,9 +4691,26 @@ func compatibleLayouts(left, right *Struct) bool {
 }
 
 func overlappingField(fields []Field, field Field) bool {
-	for _, other := range fields {
-		if field.Offset < other.End() && other.Offset < field.End() {
+	if len(fields) == 0 {
+		return false
+	}
+	// Fields are sorted by Offset; binary search for the first field at or past
+	// field.Offset, then check that field and the immediately preceding field.
+	pos := sort.Search(len(fields), func(i int) bool {
+		return fields[i].Offset >= field.Offset
+	})
+	if pos < len(fields) && fields[pos].Offset < field.End() {
+		return true
+	}
+	for i := pos - 1; i >= 0; i-- {
+		if field.Offset < fields[i].End() {
 			return true
+		}
+		// Non-overlapping sorted fields cannot extend past a predecessor whose
+		// end is already <= field.Offset unless an earlier wide field spans over it;
+		// stop once fields[i].Offset is further back than the max field size (64).
+		if field.Offset-fields[i].Offset > 64 {
+			break
 		}
 	}
 	return false

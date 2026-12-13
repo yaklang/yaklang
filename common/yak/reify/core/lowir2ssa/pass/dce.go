@@ -124,7 +124,7 @@ func DropDeadFlags(function *core.Function, facts core.ArchFacts) int {
 	deadBuf := make([]bool, totalInsts)
 	dead := make([][]bool, nBlocks)
 	offset := 0
-	uses := make([]int32, int(maxVal)+1)
+	uses := newValueUseCounter(maxVal, totalInsts)
 	for i, b := range function.Blocks {
 		nInst := len(b.Instructions)
 		dead[i] = deadBuf[offset : offset+nInst]
@@ -149,7 +149,7 @@ func DropDeadFlags(function *core.Function, facts core.ArchFacts) int {
 			}
 			for _, op := range inst.Operands {
 				if op.Kind == core.OperandValue && op.Value > 0 && op.Value <= maxVal {
-					uses[op.Value]++
+					uses.inc(op.Value)
 				}
 			}
 		}
@@ -161,14 +161,14 @@ func DropDeadFlags(function *core.Function, facts core.ArchFacts) int {
 		changed = false
 		for i, b := range function.Blocks {
 			for j, inst := range b.Instructions {
-				if dead[i][j] || !isDeadFlagIntrinsic(inst, uses, maxVal) {
+				if dead[i][j] || !isDeadFlagIntrinsic(inst, &uses, maxVal) {
 					continue
 				}
 				dead[i][j] = true
 				changed = true
 				for _, op := range inst.Operands {
 					if op.Kind == core.OperandValue && op.Value > 0 && op.Value <= maxVal {
-						uses[op.Value]--
+						uses.dec(op.Value)
 					}
 				}
 			}
@@ -232,7 +232,47 @@ func readsFlags(inst core.Instruction, isFlagsReg func(string) bool) bool {
 	return false
 }
 
-func isDeadFlagIntrinsic(inst core.Instruction, uses []int32, maxVal core.ValueID) bool {
+type valueUseCounter struct {
+	dense  []int32
+	sparse map[core.ValueID]int32
+}
+
+func newValueUseCounter(maxVal core.ValueID, totalInsts int) valueUseCounter {
+	limit := core.ValueID(totalInsts*8 + 1024)
+	if maxVal <= limit && maxVal < (1<<20) {
+		return valueUseCounter{dense: make([]int32, int(maxVal)+1)}
+	}
+	hint := totalInsts + 16
+	if hint > 4096 {
+		hint = 4096
+	}
+	return valueUseCounter{sparse: make(map[core.ValueID]int32, hint)}
+}
+
+func (c *valueUseCounter) inc(id core.ValueID) {
+	if c.dense != nil {
+		c.dense[id]++
+		return
+	}
+	c.sparse[id]++
+}
+
+func (c *valueUseCounter) dec(id core.ValueID) {
+	if c.dense != nil {
+		c.dense[id]--
+		return
+	}
+	c.sparse[id]--
+}
+
+func (c *valueUseCounter) get(id core.ValueID) int32 {
+	if c.dense != nil {
+		return c.dense[id]
+	}
+	return c.sparse[id]
+}
+
+func isDeadFlagIntrinsic(inst core.Instruction, uses *valueUseCounter, maxVal core.ValueID) bool {
 	if inst.Kind != core.OpIntrinsic || len(inst.Results) != 1 {
 		return false
 	}
@@ -246,5 +286,5 @@ func isDeadFlagIntrinsic(inst core.Instruction, uses []int32, maxVal core.ValueI
 	if id <= 0 || id > maxVal {
 		return true
 	}
-	return uses[id] <= 0
+	return uses.get(id) <= 0
 }

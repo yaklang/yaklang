@@ -93,11 +93,21 @@ func (p Profile) registers() core.RegisterModel {
 // names differ between the 32-bit and the 64-bit mode, which is the whole reason
 // a pass cannot hard-code one spelling.
 func (p Profile) Frame() core.FrameModel {
+	return p.FrameFor(core.Target{})
+}
+
+// FrameFor returns the OS-specific call frame model. On Windows x64, rsi and rdi
+// are callee-saved in addition to rbp, rbx and r12..r15.
+func (p Profile) FrameFor(target core.Target) core.FrameModel {
+	saved := p.CalleeSaved
+	if p.Mode == 64 && target.OS == core.OSWindows {
+		saved = []string{"rbp", "rbx", "rdi", "rsi", "r12", "r13", "r14", "r15"}
+	}
 	return core.FrameModel{
 		StackPointer: p.StackPointer,
 		FramePointer: p.StackFrame,
 		Flags:        p.Flags,
-		CalleeSaved:  p.CalleeSaved,
+		CalleeSaved:  saved,
 		StackGrowth:  -1,
 	}
 }

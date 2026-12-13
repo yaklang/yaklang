@@ -83,6 +83,9 @@ func expandClassScope(ctx context.Context, artifact *core.Artifact, focus string
 	added := 0
 	knownClasses := symbol.KnownClassScopes(artifact.Image.Symbols)
 	for _, entry := range artifact.Image.Symbols {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if added >= limit {
 			break
 		}
@@ -100,7 +103,14 @@ func expandClassScope(ctx context.Context, artifact *core.Artifact, focus string
 			continue
 		}
 		callee, err := asm2lowir.Parse(ctx, artifact, asm2lowir.WithFunction(name))
-		if err != nil || callee == nil || callee.IR == nil {
+		if err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			seen[name] = true
+			continue
+		}
+		if callee == nil || callee.IR == nil {
 			seen[name] = true
 			continue
 		}
@@ -122,11 +132,7 @@ func takesClassPointer(name string, classes map[string]bool, knownClasses map[st
 			return false
 		}
 	}
-	for arg := 0; arg < 8; arg++ {
-		spelling, ok := symbol.PointerParameter(name, fmt.Sprintf("arg%d", arg))
-		if !ok {
-			continue
-		}
+	for _, spelling := range symbol.PointerParameters(name, 8) {
 		for class := range classes {
 			if symbol.ClassSpelling(class) == spelling {
 				return true
@@ -160,8 +166,14 @@ func ctorClassBases(ctx context.Context, artifact *core.Artifact, class string, 
 		}
 		function := bodies[name]
 		if function == nil {
+			if ctx.Err() != nil {
+				return bases
+			}
 			parsedCtor, err := asm2lowir.Parse(ctx, artifact, asm2lowir.WithFunction(name))
 			if err != nil || parsedCtor == nil || len(parsedCtor.IR.Functions) == 0 {
+				if ctx.Err() != nil {
+					return bases
+				}
 				continue
 			}
 			function = &parsedCtor.IR.Functions[0]
@@ -221,11 +233,20 @@ func expandCallers(ctx context.Context, artifact *core.Artifact, focus string, p
 		callers = append(callers, name)
 	}
 	for index, name := range callers {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if index >= 16 {
 			break
 		}
 		caller, err := asm2lowir.Parse(ctx, artifact, asm2lowir.WithFunction(name))
-		if err != nil || caller == nil || caller.IR == nil {
+		if err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			continue
+		}
+		if caller == nil || caller.IR == nil {
 			continue
 		}
 		mergeLowIR(parsed.IR, caller.IR)
@@ -291,74 +312,116 @@ func virtualCallers(artifact *core.Artifact, target uint64) []string {
 	if len(slots) == 0 {
 		return nil
 	}
+	// Only x86/amd64 uses FF /2 indirect call encoding; skip non-x86 targets
+	// and scan executable sections in bounded 64 KiB chunks so debug sections
+	// and huge images are never copied into heap memory.
+	if artifact.Target.Architecture != core.ArchAMD64 && artifact.Target.Architecture != core.Arch386 {
+		return nil
+	}
+	var execRegions []core.Region
+	if artifact.Hints != nil && len(artifact.Hints.ExecSections) > 0 {
+		execRegions = artifact.Hints.ExecSections
+	} else {
+		for _, section := range artifact.Image.Sections {
+			sec := section
+			if sec.FileSize == 0 || !sectionExecutable(artifact, &sec) {
+				continue
+			}
+			execRegions = append(execRegions, core.Region{
+				Address: section.VirtualAddress,
+				Offset:  section.FileOffset,
+				Size:    section.FileSize,
+			})
+		}
+	}
 	var callers []string
 	seen := make(map[string]bool)
-	for _, section := range artifact.Image.Sections {
-		if section.FileSize == 0 {
+	const chunkSize = 64 << 10
+	const overlap = 16
+	buf := make([]byte, chunkSize+overlap)
+	for _, region := range execRegions {
+		if region.Size == 0 {
 			continue
 		}
-		data := make([]byte, section.FileSize)
-		if _, err := source.ReadAt(data, int64(section.FileOffset)); err != nil {
-			continue
-		}
-		for index := 0; index+2 < len(data); index++ {
-			if data[index] != 0xFF {
-				continue
+		for pos := uint64(0); pos < region.Size; {
+			readStart := pos
+			prefixOverlap := uint64(0)
+			if readStart >= overlap {
+				readStart -= overlap
+				prefixOverlap = overlap
 			}
-			modrm := data[index+1]
-			if (modrm>>3)&7 != 2 {
-				continue
+			avail := region.Size - readStart
+			readLen := avail
+			if readLen > uint64(len(buf)) {
+				readLen = uint64(len(buf))
 			}
-			mod := modrm >> 6
-			rm := modrm & 7
-			if mod != 3 && rm == 4 {
-				continue // SIB: stack or indexed base, not a vtable register.
+			n, err := source.ReadAt(buf[:int(readLen)], int64(region.Offset+readStart))
+			if n <= int(prefixOverlap) || (err != nil && n == 0) {
+				break
 			}
-			var displacement int32
-			switch mod {
-			case 0:
-				displacement = 0
-			case 3:
-				// `call *%reg`: the vtable load already named the slot, and
-				// the first virtual function sits at offset 0.
-				displacement = 0
-			case 1:
-				if index+3 > len(data) {
+			data := buf[:n]
+			scanEnd := n - 2
+			if readStart+uint64(n) < region.Size && scanEnd > int(prefixOverlap)+chunkSize {
+				scanEnd = int(prefixOverlap) + chunkSize
+			}
+			for index := int(prefixOverlap); index < scanEnd; index++ {
+				if data[index] != 0xFF {
 					continue
 				}
-				displacement = int32(int8(data[index+2]))
-			case 2:
-				if index+6 > len(data) {
+				modrm := data[index+1]
+				if (modrm>>3)&7 != 2 {
 					continue
 				}
-				displacement = int32(binary.LittleEndian.Uint32(data[index+2:]))
-			default:
-				continue
+				mod := modrm >> 6
+				rm := modrm & 7
+				if mod != 3 && rm == 4 {
+					continue // SIB: stack or indexed base, not a vtable register.
+				}
+				var displacement int32
+				switch mod {
+				case 0:
+					displacement = 0
+				case 3:
+					displacement = 0
+				case 1:
+					if index+3 > len(data) {
+						continue
+					}
+					displacement = int32(int8(data[index+2]))
+				case 2:
+					if index+6 > len(data) {
+						continue
+					}
+					displacement = int32(binary.LittleEndian.Uint32(data[index+2:]))
+				default:
+					continue
+				}
+				if !slots[displacement] {
+					continue
+				}
+				if !loadsVTablePointer(data, index, rm) {
+					continue
+				}
+				site := region.Address + readStart + uint64(index)
+				symbol, ok := artifact.Image.SymbolAt(site)
+				if !ok || symbol.Address == 0 {
+					continue
+				}
+				name := symbol.Mangled
+				if name == "" {
+					name = symbol.Name
+				}
+				if name == "" || seen[name] {
+					continue
+				}
+				seen[name] = true
+				callers = append(callers, name)
 			}
-			if !slots[displacement] {
-				continue
+			nextPos := readStart + uint64(n)
+			if nextPos >= region.Size {
+				break
 			}
-			// The dispatch loads the vtable pointer from the object first:
-			// `mov (%object), %reg; call *disp(%reg)`. A direct register call
-			// (`_start` calls __libc_start_main through %rax) has the same
-			// opcode but no vtable load.
-			if !loadsVTablePointer(data, index, rm) {
-				continue
-			}
-			site := section.VirtualAddress + uint64(index)
-			symbol, ok := artifact.Image.SymbolAt(site)
-			if !ok || symbol.Address == 0 {
-				continue
-			}
-			name := symbol.Mangled
-			if name == "" {
-				name = symbol.Name
-			}
-			if name == "" || seen[name] {
-				continue
-			}
-			seen[name] = true
-			callers = append(callers, name)
+			pos = readStart + prefixOverlap + chunkSize
 		}
 	}
 	return callers
@@ -427,6 +490,9 @@ func expandCallees(ctx context.Context, artifact *core.Artifact, parsed *asm2low
 	parsedCallees := make(map[string]*asm2lowir.Result)
 	included := 0
 	for len(queue) > 0 && included < maxCalleeFunctions {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		name := queue[0]
 		queue = queue[1:]
 		if name == "" || seen[name] {
@@ -436,7 +502,14 @@ func expandCallees(ctx context.Context, artifact *core.Artifact, parsed *asm2low
 		if !ok {
 			var err error
 			callee, err = asm2lowir.Parse(ctx, artifact, asm2lowir.WithFunction(name))
-			if err != nil || callee == nil || callee.IR == nil {
+			if err != nil {
+				if ctx.Err() != nil {
+					return ctx.Err()
+				}
+				seen[name] = true
+				continue
+			}
+			if callee == nil || callee.IR == nil {
 				seen[name] = true
 				continue
 			}
@@ -863,8 +936,17 @@ func expandBundleCallees(ctx context.Context, artifact *core.Artifact, parsed *a
 		if addr != 0 {
 			seenAddr[addr] = true
 		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		callee, err := asm2lowir.Parse(ctx, artifact, asm2lowir.WithFunction(name))
-		if err != nil || callee == nil || callee.IR == nil || len(callee.IR.Functions) == 0 {
+		if err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			continue
+		}
+		if callee == nil || callee.IR == nil || len(callee.IR.Functions) == 0 {
 			continue
 		}
 		fn := callee.IR.Functions[0]
@@ -915,35 +997,48 @@ func mergeLowIR(dst, src *core.LowIR) {
 	if dst == nil || src == nil {
 		return
 	}
-	var functionBase, blockBase, valueBase uint64
-	for _, function := range dst.Functions {
-		if uint64(function.ID) > functionBase {
-			functionBase = uint64(function.ID)
-		}
-		for _, block := range function.Blocks {
-			if uint64(block.ID) > blockBase {
-				blockBase = uint64(block.ID)
+	functionBase := uint64(dst.MaxFunctionID)
+	blockBase := uint64(dst.MaxBlockID)
+	valueBase := uint64(dst.MaxValueID)
+	if functionBase == 0 && blockBase == 0 && valueBase == 0 && len(dst.Functions) > 0 {
+		for _, function := range dst.Functions {
+			if uint64(function.ID) > functionBase {
+				functionBase = uint64(function.ID)
 			}
-			for _, instruction := range block.Instructions {
-				for _, result := range instruction.Results {
-					if uint64(result.ID) > valueBase {
-						valueBase = uint64(result.ID)
-					}
+			for _, block := range function.Blocks {
+				if uint64(block.ID) > blockBase {
+					blockBase = uint64(block.ID)
 				}
-				for _, operand := range instruction.Operands {
-					if operand.Kind == core.OperandValue && uint64(operand.Value) > valueBase {
-						valueBase = uint64(operand.Value)
+				for _, instruction := range block.Instructions {
+					for _, result := range instruction.Results {
+						if uint64(result.ID) > valueBase {
+							valueBase = uint64(result.ID)
+						}
+					}
+					for _, operand := range instruction.Operands {
+						if operand.Kind == core.OperandValue && uint64(operand.Value) > valueBase {
+							valueBase = uint64(operand.Value)
+						}
 					}
 				}
 			}
 		}
 	}
+	newFuncMax := functionBase
+	newBlockMax := blockBase
+	newValueMax := valueBase
 	for index := range src.Functions {
 		function := src.Functions[index]
 		function.ID += core.FunctionID(functionBase)
+		if uint64(function.ID) > newFuncMax {
+			newFuncMax = uint64(function.ID)
+		}
 		for blockIndex := range function.Blocks {
 			block := &function.Blocks[blockIndex]
 			block.ID += core.BlockID(blockBase)
+			if uint64(block.ID) > newBlockMax {
+				newBlockMax = uint64(block.ID)
+			}
 			for instructionIndex := range block.Instructions {
 				instruction := &block.Instructions[instructionIndex]
 				for targetIndex := range instruction.Targets {
@@ -952,15 +1047,24 @@ func mergeLowIR(dst, src *core.LowIR) {
 				for operandIndex := range instruction.Operands {
 					if instruction.Operands[operandIndex].Kind == core.OperandValue {
 						instruction.Operands[operandIndex].Value += core.ValueID(valueBase)
+						if uint64(instruction.Operands[operandIndex].Value) > newValueMax {
+							newValueMax = uint64(instruction.Operands[operandIndex].Value)
+						}
 					}
 				}
 				for resultIndex := range instruction.Results {
 					instruction.Results[resultIndex].ID += core.ValueID(valueBase)
+					if uint64(instruction.Results[resultIndex].ID) > newValueMax {
+						newValueMax = uint64(instruction.Results[resultIndex].ID)
+					}
 				}
 			}
 		}
 		dst.Functions = append(dst.Functions, function)
 	}
+	dst.MaxFunctionID = core.FunctionID(newFuncMax)
+	dst.MaxBlockID = core.BlockID(newBlockMax)
+	dst.MaxValueID = core.ValueID(newValueMax)
 }
 
 // frameCallTargets lists callees that receive a frame-derived argument. The
@@ -1297,6 +1401,9 @@ func forwardCalls(ir *core.LowIR) []forwardCall {
 // lost. parsed caches the speculative parses so the expansion queue reuses them.
 func forwardsToArgumentStore(ctx context.Context, artifact *core.Artifact, ir *core.LowIR, received []bool, parsed map[string]*asm2lowir.Result) bool {
 	for _, call := range forwardCalls(ir) {
+		if ctx.Err() != nil {
+			return false
+		}
 		if call.position >= len(received) || !received[call.position] {
 			continue
 		}
@@ -1304,6 +1411,9 @@ func forwardsToArgumentStore(ctx context.Context, artifact *core.Artifact, ir *c
 		if callee == nil {
 			next, err := asm2lowir.Parse(ctx, artifact, asm2lowir.WithFunction(call.target))
 			if err != nil || next == nil || next.IR == nil {
+				if ctx.Err() != nil {
+					return false
+				}
 				continue
 			}
 			parsed[call.target] = next

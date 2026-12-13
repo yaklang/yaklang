@@ -370,6 +370,28 @@ func (s *sourceStore) lookupPersistedHashes(hashes []string) ([]string, error) {
 	return existing, nil
 }
 
+func (s *sourceStore) CloseWithoutSave() {
+	if s == nil {
+		return
+	}
+	s.asyncMu.Lock()
+	s.closing = true
+	s.asyncRequested = false
+	done := s.asyncDone
+	s.asyncMu.Unlock()
+	if done != nil {
+		<-done
+	}
+	s.mu.Lock()
+	clear(s.payloads)
+	clear(s.persisted)
+	clear(s.editors)
+	clear(s.editorsByURL)
+	clear(s.visitedURLs)
+	clear(s.urlHashes)
+	s.mu.Unlock()
+}
+
 func (s *sourceStore) releaseEditors() {
 	if s == nil {
 		return

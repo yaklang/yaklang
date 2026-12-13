@@ -80,12 +80,28 @@ func isTailJump(text string) bool {
 }
 
 func insideSameFunction(boundaries []core.FunctionBoundary, caller, target uint64) bool {
-	for _, boundary := range boundaries {
-		if caller >= boundary.Address && caller < boundary.Address+boundary.Size {
-			return target >= boundary.Address && target < boundary.Address+boundary.Size
+	if len(boundaries) == 0 {
+		return false
+	}
+	pos := sort.Search(len(boundaries), func(i int) bool {
+		return boundaries[i].Address > caller
+	}) - 1
+	if pos < 0 {
+		return false
+	}
+	boundary := boundaries[pos]
+	end := boundary.Address + boundary.Size
+	if boundary.Size == 0 {
+		if pos+1 < len(boundaries) && boundaries[pos+1].Address > boundary.Address {
+			end = boundaries[pos+1].Address
+		} else {
+			return false
 		}
 	}
-	return false
+	if caller < boundary.Address || caller >= end {
+		return false
+	}
+	return target >= boundary.Address && target < end
 }
 
 func CallGraph(ctx context.Context, artifact *core.Artifact, options CallGraphOptions) ([]CallEdge, error) {
@@ -172,8 +188,13 @@ func importName(name string) string {
 
 func callEdges(artifact *core.Artifact, scan *xref.Result) []CallEdge {
 	edges := make([]CallEdge, 0, len(scan.Refs))
-	names := make(map[uint64]string, len(scan.Boundaries))
-	for _, boundary := range scan.Boundaries {
+	sortedBounds := make([]core.FunctionBoundary, len(scan.Boundaries))
+	copy(sortedBounds, scan.Boundaries)
+	sort.Slice(sortedBounds, func(i, j int) bool {
+		return sortedBounds[i].Address < sortedBounds[j].Address
+	})
+	names := make(map[uint64]string, len(sortedBounds))
+	for _, boundary := range sortedBounds {
 		if boundary.Name != "" {
 			names[boundary.Address] = boundary.Name
 		}
@@ -198,7 +219,7 @@ func callEdges(artifact *core.Artifact, scan *xref.Result) []CallEdge {
 			})
 			continue
 		}
-		if ref.Kind == core.XrefJump && isTailJump(ref.Instruction) && !garbageJumpTarget(ref.From, ref.To, ref.Size) && !insideSameFunction(scan.Boundaries, ref.FuncAddress, ref.To) {
+		if ref.Kind == core.XrefJump && isTailJump(ref.Instruction) && !garbageJumpTarget(ref.From, ref.To, ref.Size) && !insideSameFunction(sortedBounds, ref.FuncAddress, ref.To) {
 			edge := CallEdge{
 				Caller: ref.FuncAddress, CallerName: ref.FuncName, Site: ref.From,
 				Instruction: ref.Instruction, Kind: "tail_call", Callee: ref.To,

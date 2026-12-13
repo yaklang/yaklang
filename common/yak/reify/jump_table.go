@@ -35,30 +35,81 @@ type JumpTable struct {
 // executable range are kept; a table with fewer than two such targets is not a
 // dispatch table and is not reported.
 func JumpTables(ctx context.Context, artifact *core.Artifact, names ...string) ([]JumpTable, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if artifact == nil {
 		return nil, fmt.Errorf("jump tables: nil artifact")
 	}
 	if artifact.Parser == nil {
 		return nil, fmt.Errorf("jump tables: %w", core.ErrNoParser)
 	}
-	functions, registers, err := lowIRFunctionsWithOptions(ctx, artifact, names, asm2lowir.WithRawIndirectJumps())
+	var tables []JumpTable
+	err := forEachLowIRBatch(ctx, artifact, names, []asm2lowir.Option{asm2lowir.WithRawIndirectJumps()}, func(functions []core.Function, registers core.RegisterModel) error {
+		for _, function := range functions {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			tables = append(tables, functionJumpTables(artifact, registers, function)...)
+		}
+		return nil
+	})
 	if err != nil {
 		return nil, err
-	}
-	var tables []JumpTable
-	for _, function := range functions {
-		if err := ctx.Err(); err != nil {
-			return nil, err
-		}
-		tables = append(tables, functionJumpTables(artifact, registers, function)...)
 	}
 	sort.SliceStable(tables, func(i, j int) bool { return tables[i].Site < tables[j].Site })
 	return tables, nil
 }
 
+// forEachLowIRBatch decodes functions in bounded 64-function batches and invokes
+// fn on each batch immediately so full-binary analyses never retain every
+// decoded LowIR function in memory simultaneously.
+func forEachLowIRBatch(ctx context.Context, artifact *core.Artifact, names []string, extra []asm2lowir.Option, fn func([]core.Function, core.RegisterModel) error) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if len(names) > 0 {
+		for _, name := range names {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+			opts := append([]asm2lowir.Option{asm2lowir.WithFunction(name)}, extra...)
+			parsed, err := asm2lowir.Parse(ctx, artifact, opts...)
+			if err != nil {
+				return fmt.Errorf("lowir: %s: %w", name, err)
+			}
+			if err := fn(parsed.IR.Functions, parsed.IR.Registers); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
+	boundaries, _, err := asm2lowir.DiscoverContext(ctx, artifact, asm2lowir.WithAll())
+	if err != nil {
+		return err
+	}
+	const batch = 64
+	for start := 0; start < len(boundaries); start += batch {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		end := start + batch
+		if end > len(boundaries) {
+			end = len(boundaries)
+		}
+		parsed, err := asm2lowir.ParseBatch(ctx, artifact, boundaries, start, end, core.FunctionID(start+1), extra...)
+		if err != nil {
+			return err
+		}
+		if err := fn(parsed.IR.Functions, parsed.IR.Registers); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // lowIRFunctions decodes the requested functions. It is the shared entry point
-// for the analyses that walk LowIR directly. The batch path keeps the
-// memory ceiling low when the caller asks for every function.
+// for the analyses that walk LowIR directly.
 func lowIRFunctions(ctx context.Context, artifact *core.Artifact, names []string) ([]core.Function, core.RegisterModel, error) {
 	return lowIRFunctionsWithOptions(ctx, artifact, names)
 }
@@ -66,34 +117,13 @@ func lowIRFunctions(ctx context.Context, artifact *core.Artifact, names []string
 func lowIRFunctionsWithOptions(ctx context.Context, artifact *core.Artifact, names []string, extra ...asm2lowir.Option) ([]core.Function, core.RegisterModel, error) {
 	var functions []core.Function
 	registers := core.RegisterModel{}
-	if len(names) > 0 {
-		for _, name := range names {
-			opts := append([]asm2lowir.Option{asm2lowir.WithFunction(name)}, extra...)
-			parsed, err := asm2lowir.Parse(ctx, artifact, opts...)
-			if err != nil {
-				return nil, registers, fmt.Errorf("lowir: %s: %w", name, err)
-			}
-			functions = append(functions, parsed.IR.Functions...)
-			registers = parsed.IR.Registers
-		}
-		return functions, registers, nil
-	}
-	boundaries, _, err := asm2lowir.DiscoverContext(ctx, artifact, asm2lowir.WithAll())
+	err := forEachLowIRBatch(ctx, artifact, names, extra, func(batchFuncs []core.Function, batchRegs core.RegisterModel) error {
+		functions = append(functions, batchFuncs...)
+		registers = batchRegs
+		return nil
+	})
 	if err != nil {
 		return nil, registers, err
-	}
-	const batch = 64
-	for start := 0; start < len(boundaries); start += batch {
-		end := start + batch
-		if end > len(boundaries) {
-			end = len(boundaries)
-		}
-		parsed, err := asm2lowir.ParseBatch(ctx, artifact, boundaries, start, end, core.FunctionID(start+1), extra...)
-		if err != nil {
-			return nil, registers, err
-		}
-		functions = append(functions, parsed.IR.Functions...)
-		registers = parsed.IR.Registers
 	}
 	return functions, registers, nil
 }
@@ -171,16 +201,36 @@ func readJumpEntries(artifact *core.Artifact, table JumpTable, limit int) ([]uin
 			return entries, position < limit-1
 		}
 		var target uint64
-		if table.Relative {
-			if table.EntrySize == 4 {
-				target = uint64(int64(int32(order.Uint32(raw))) + int64(table.Base))
+		switch table.EntrySize {
+		case 1:
+			if table.Relative {
+				target = uint64(int64(int8(raw[0])) + int64(table.Base))
 			} else {
-				target = uint64(int64(order.Uint64(raw)) + int64(table.Base))
+				target = uint64(raw[0])
 			}
-		} else if table.EntrySize == 4 {
-			target = uint64(order.Uint32(raw))
-		} else {
-			target = order.Uint64(raw)
+		case 2:
+			v := order.Uint16(raw)
+			if table.Relative {
+				target = uint64(int64(int16(v)) + int64(table.Base))
+			} else {
+				target = uint64(v)
+			}
+		case 4:
+			v := order.Uint32(raw)
+			if table.Relative {
+				target = uint64(int64(int32(v)) + int64(table.Base))
+			} else {
+				target = uint64(v)
+			}
+		case 8:
+			v := order.Uint64(raw)
+			if table.Relative {
+				target = uint64(int64(v) + int64(table.Base))
+			} else {
+				target = v
+			}
+		default:
+			return entries, false
 		}
 		if _, err := artifact.ExecutableRegionAt(target, 1); err != nil {
 			return entries, false

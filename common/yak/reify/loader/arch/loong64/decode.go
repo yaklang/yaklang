@@ -97,7 +97,7 @@ func decodeInstructions(ctx context.Context, request core.ParseRequest, diagnost
 			address += 4
 			continue
 		}
-		dataRegion = isTerminator(nameOf(inst.Op))
+		dataRegion = isTerminatorInst(inst)
 		result = append(result, instruction{address: address, raw: raw, size: 4, inst: inst})
 		address += 4
 	}
@@ -126,7 +126,7 @@ func buildFunctions(decoded []instruction, start, end uint64, diagnostics *diagn
 		// fallthrough, so the instruction after it starts a new block; without
 		// this the branch and the instruction that follows it share one block and
 		// the second terminator is unreachable.
-		if isTerminator(name) || isBranch(name) {
+		if isTerminatorInst(ins.inst) || isBranch(name) {
 			starts[next] = true
 		}
 	}

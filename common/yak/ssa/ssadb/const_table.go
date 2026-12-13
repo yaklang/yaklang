@@ -491,9 +491,20 @@ func getIrConstValueCache(program string) *irConstValueCache {
 	return actual.(*irConstValueCache)
 }
 
-// DropIrConstValueCache forgets the loaded short values of one program.
+// DropIrConstValueCache forgets the loaded short values of one program,
+// including sharded generation-prefixed cache keys.
 func DropIrConstValueCache(program string) {
 	irConstValueCaches.Delete(program)
+	if program == "" {
+		return
+	}
+	suffix := "\x00" + program
+	irConstValueCaches.Range(func(key, _ any) bool {
+		if s, ok := key.(string); ok && strings.HasSuffix(s, suffix) {
+			irConstValueCaches.Delete(key)
+		}
+		return true
+	})
 }
 
 // preloadShortConsts reads every short const of one program in a single

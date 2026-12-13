@@ -18,6 +18,8 @@ type lifter struct {
 	values         map[core.ValueID]core.ValueType
 	currentAddress uint64
 	currentSize    uint32
+	nextBlockID    core.BlockID
+	extraBlocks    []core.Block
 
 	instructions []core.Instruction
 }
@@ -40,6 +42,7 @@ func liftFunction(body function, id core.FunctionID, blockIDs map[uint64]core.Bl
 		blockIDs:    blockIDs,
 		diagnostics: diagnostics,
 		values:      make(map[core.ValueID]core.ValueType),
+		nextBlockID: core.BlockID(len(body.blocks)),
 	}
 	for index, current := range body.blocks {
 		result.MachineInstructions += len(current.instructions)
@@ -62,6 +65,7 @@ func liftFunction(body function, id core.FunctionID, blockIDs map[uint64]core.Bl
 		}
 		result.Blocks = append(result.Blocks, core.Block{ID: core.BlockID(index + 1), Address: current.start, Instructions: lifter.instructions})
 	}
+	result.Blocks = append(result.Blocks, lifter.extraBlocks...)
 	return result
 }
 
@@ -90,9 +94,9 @@ func (l *lifter) lift(ins instruction) {
 	case isSystemLike(name):
 		l.system(ins)
 		return
-	case name == "br" || (name == "bcr" && isUnconditionalMask(ins)):
-		// br and the unconditional bcr share the encoding. A mask of zero is
-		// the "no branch" form, which is a no-op.
+	case name == "br" || name == "bcr":
+		// br and bcr share the encoding. A mask of zero is the "no branch"
+		// form (NOP); mask 15 is unconditional; masks 1..14 are conditional.
 		if isZeroMask(ins) {
 			l.emit(core.OpNop, nil, nil, nil, core.EffectNone, ins.address)
 			return
@@ -355,27 +359,45 @@ func containsBlock(blocks []core.BlockID, target core.BlockID) bool {
 
 // --- control flow -----------------------------------------------------------
 
-// call lifts the branch-and-save forms. The return address register is the
-// first operand; brasl writes the target into the second.
+// call lifts the branch-and-save forms. R1 is the link register; R2 (or the
+// PC-relative immediate for brasl/bras) is the call target.
 func (l *lifter) call(ins instruction) {
 	target, ok := branchTarget(ins.inst, ins.address, ins.size)
 	if !ok {
-		// A branch-and-save through a register: the target is in a register, so
-		// the call stays dynamic.
+		// Register branch-and-save (basr/balr/bassm R1, R2): R1 receives the
+		// return address and R2 holds the call target. When R2 is R0 no branch
+		// occurs — only the return address is captured into R1.
 		arguments := args(ins.inst)
+		var regs []s390xasm.Reg
 		for _, arg := range arguments {
-			register, isRegister := arg.(s390xasm.Reg)
-			if !isRegister {
-				continue
+			if register, isRegister := arg.(s390xasm.Reg); isRegister {
+				regs = append(regs, register)
 			}
-			name, bits, ok := registerName(register)
-			if !ok {
-				continue
+		}
+		if len(regs) >= 2 {
+			linkName, linkBits, linkOK := registerName(regs[0])
+			if regs[1] == s390xasm.R0 {
+				if linkOK {
+					l.writeRegister(ins.address, linkName, linkBits, l.constant(ins.address, ins.address+uint64(ins.size), linkBits))
+					return
+				}
 			}
-			value := l.pointerFrom(ins.address, l.readRegister(ins.address, name, bits))
-			l.emit(core.OpCall, []core.Operand{l.value(value)}, nil, nil,
-				core.EffectCall|core.EffectMayTrap|core.EffectUnknown, ins.address)
-			return
+			if targetName, targetBits, targetOK := registerName(regs[1]); targetOK {
+				value := l.pointerFrom(ins.address, l.readRegister(ins.address, targetName, targetBits))
+				l.emit(core.OpCall, []core.Operand{l.value(value)}, nil, nil,
+					core.EffectCall|core.EffectMayTrap|core.EffectUnknown, ins.address)
+				if linkOK {
+					l.writeRegister(ins.address, linkName, linkBits, l.constant(ins.address, ins.address+uint64(ins.size), linkBits))
+				}
+				return
+			}
+		} else if len(regs) == 1 {
+			if targetName, targetBits, targetOK := registerName(regs[0]); targetOK {
+				value := l.pointerFrom(ins.address, l.readRegister(ins.address, targetName, targetBits))
+				l.emit(core.OpCall, []core.Operand{l.value(value)}, nil, nil,
+					core.EffectCall|core.EffectMayTrap|core.EffectUnknown, ins.address)
+				return
+			}
 		}
 		l.unsupported(ins)
 		return
@@ -387,6 +409,10 @@ func (l *lifter) call(ins instruction) {
 // branch lifts a conditional branch. The mask operand selects the condition,
 // so the edge stays conditional.
 func (l *lifter) branch(ins instruction) {
+	if isZeroMask(ins) {
+		l.emit(core.OpNop, nil, nil, nil, core.EffectNone, ins.address)
+		return
+	}
 	target, ok := branchTarget(ins.inst, ins.address, ins.size)
 	if !ok {
 		l.unsupported(ins)
@@ -400,7 +426,8 @@ func (l *lifter) branch(ins instruction) {
 			l.emit(core.OpJump, nil, nil, []core.BlockID{block}, core.EffectNone, ins.address)
 			return
 		}
-		l.unsupported(ins)
+		// Unconditional jump outside the decoded region (e.g. jg tail call).
+		l.emit(core.OpJump, []core.Operand{pointerOperand(target)}, nil, nil, core.EffectUnknown, ins.address)
 		return
 	}
 	conditionValue := l.operation(ins, core.OpIntrinsic, []core.Operand{
@@ -421,12 +448,19 @@ func (l *lifter) branch(ins instruction) {
 	l.emit(core.OpBranch, []core.Operand{l.value(conditionValue)}, nil, targets, effects, ins.address)
 }
 
-// registerBranch lifts br and its conditional form. The target comes from a
-// register, so the edge stays dynamic.
+// registerBranch lifts br and its conditional form (bcr). The target comes from
+// a register; conditional bcr %r14 branches to a synthetic return block so the
+// fallthrough path stays intact.
 func (l *lifter) registerBranch(ins instruction) {
+	if isZeroMask(ins) {
+		l.emit(core.OpNop, nil, nil, nil, core.EffectNone, ins.address)
+		return
+	}
 	arguments := args(ins.inst)
-	// The condition mask comes first for bcr, so the register is the last one.
-	target := core.ValueID(0)
+	maskNum := maskOf(ins)
+	conditional := maskNum > 0 && maskNum < 15
+	targetName := ""
+	targetBits := uint16(0)
 	for _, arg := range arguments {
 		register, ok := arg.(s390xasm.Reg)
 		if !ok {
@@ -436,23 +470,54 @@ func (l *lifter) registerBranch(ins instruction) {
 		if !ok {
 			continue
 		}
-		if name == "r14" {
-			// br %r14 is the function epilogue.
-			l.emit(core.OpReturn, nil, nil, nil, core.EffectMayTrap|core.EffectUnknown, ins.address)
-			return
-		}
-		target = l.pointerFrom(ins.address, l.readRegister(ins.address, name, bits))
+		targetName, targetBits = name, bits
 	}
-	if target == 0 {
+	if targetName == "" {
 		l.unsupported(ins)
 		return
 	}
-	if isConditionalBranch(ins.inst) {
+	if targetName == "r14" {
+		if !conditional {
+			// Unconditional br %r14 / bcr 15, %r14 is the function epilogue.
+			l.emit(core.OpReturn, nil, nil, nil, core.EffectMayTrap|core.EffectUnknown, ins.address)
+			return
+		}
 		mask := l.conditionMask(ins)
 		conditionValue := l.operation(ins, core.OpIntrinsic, []core.Operand{
 			symbolOperand("cond." + conditionName(mask)), l.value(l.readRegister(ins.address, "cc", 2)),
 		}, 1, core.EffectReadRegister)
-		l.emit(core.OpBranch, []core.Operand{l.value(conditionValue), l.value(target)}, nil, nil, core.EffectUnknown, ins.address)
+		l.nextBlockID++
+		retBlockID := l.nextBlockID
+		l.extraBlocks = append(l.extraBlocks, core.Block{
+			ID:      retBlockID,
+			Address: ins.address,
+			Instructions: []core.Instruction{{
+				Kind:    core.OpReturn,
+				Effects: core.EffectMayTrap | core.EffectUnknown,
+				Address: ins.address,
+				Size:    uint32(ins.size),
+			}},
+		})
+		targets := []core.BlockID{retBlockID}
+		next := ins.address + uint64(ins.size)
+		if block, ok := l.blockIDs[next]; ok {
+			targets = append(targets, block)
+		}
+		l.emit(core.OpBranch, []core.Operand{l.value(conditionValue)}, nil, targets, core.EffectNone, ins.address)
+		return
+	}
+	target := l.pointerFrom(ins.address, l.readRegister(ins.address, targetName, targetBits))
+	if conditional {
+		mask := l.conditionMask(ins)
+		conditionValue := l.operation(ins, core.OpIntrinsic, []core.Operand{
+			symbolOperand("cond." + conditionName(mask)), l.value(l.readRegister(ins.address, "cc", 2)),
+		}, 1, core.EffectReadRegister)
+		var targets []core.BlockID
+		next := ins.address + uint64(ins.size)
+		if block, ok := l.blockIDs[next]; ok {
+			targets = append(targets, block)
+		}
+		l.emit(core.OpBranch, []core.Operand{l.value(conditionValue), l.value(target)}, nil, targets, core.EffectUnknown, ins.address)
 		return
 	}
 	l.emit(core.OpJump, []core.Operand{l.value(target)}, nil, nil, core.EffectUnknown, ins.address)
@@ -588,15 +653,64 @@ func (l *lifter) immediateForm(ins instruction) (core.ValueID, bool) {
 		bits = addressBits
 	}
 	switch name {
-	case "stgrl":
-		// The store-and-immediate forms write the register to memory; the
-		// addressing is handled by the memory path.
-		return 0, false
-	case "lghi", "lhi", "lgrl", "lgfrl", "llgfrl", "llghrl", "llgcrl", "lgbrl",
-		"lrl", "llhrl":
+	case "stgrl", "strl", "sthrl":
+		// PC-relative stores write the register to the PC-relative target address.
+		target, ok := pcRelativeTarget(ins.inst, ins.address)
+		if !ok || destination == "" {
+			return 0, false
+		}
+		pointer := l.pointerConstant(ins.address, target)
+		value := l.readRegister(ins.address, destination, bits)
+		switch name {
+		case "strl":
+			value = l.operation(ins, core.OpTruncate, []core.Operand{l.value(value)}, 32, core.EffectNone)
+		case "sthrl":
+			value = l.operation(ins, core.OpTruncate, []core.Operand{l.value(value)}, 16, core.EffectNone)
+		}
+		l.storeValue(ins.address, pointer, value)
+		return value, true
+	case "lghi", "lhi":
 		value, ok := l.immediateValue(ins, arguments, bits)
 		if !ok {
 			return 0, false
+		}
+		l.writeRegister(ins.address, destination, bits, value)
+		return value, true
+	case "lgrl", "lgfrl", "llgfrl", "llghrl", "llgcrl", "lgbrl",
+		"lrl", "lhrl", "llhrl":
+		// PC-relative memory loads: compute PC + 2*RI2 and emit OpLoad.
+		target, ok := pcRelativeTarget(ins.inst, ins.address)
+		if !ok || destination == "" {
+			return 0, false
+		}
+		pointer := l.pointerConstant(ins.address, target)
+		width := uint16(64)
+		signed := false
+		switch name {
+		case "lgfrl", "lrl":
+			width = 32
+			signed = name == "lgfrl"
+		case "llgfrl":
+			width = 32
+		case "lhrl":
+			width = 16
+			signed = true
+		case "llghrl", "llhrl":
+			width = 16
+		case "lgbrl":
+			width = 8
+			signed = true
+		case "llgcrl":
+			width = 8
+		}
+		loaded := l.loadValue(ins.address, pointer, width)
+		value := loaded
+		if width < bits {
+			kind := core.OpZeroExtend
+			if signed {
+				kind = core.OpSignExtend
+			}
+			value = l.operation(ins, kind, []core.Operand{l.value(loaded)}, bits, core.EffectNone)
 		}
 		l.writeRegister(ins.address, destination, bits, value)
 		return value, true

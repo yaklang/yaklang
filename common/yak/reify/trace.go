@@ -59,8 +59,11 @@ func TraceAddress(ctx context.Context, path string, address uint64) (*TraceResul
 // TraceAddressInArtifact is TraceAddress on an already-open image. A caller
 // that needs the image identity keeps one artifact instead of opening twice.
 func TraceAddressInArtifact(ctx context.Context, artifact *core.Artifact, address uint64) (*TraceResult, error) {
-	if artifact == nil {
-		return nil, fmt.Errorf("trace: nil artifact")
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if artifact == nil || artifact.Image == nil {
+		return nil, fmt.Errorf("trace: nil artifact or image")
 	}
 	section, ok := artifact.Image.SectionAt(address)
 	if !ok {

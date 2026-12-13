@@ -59,6 +59,21 @@ func isCall(name string) bool {
 	return trimmed(name) == "bl"
 }
 
+// isIndirectCall reports whether inst is a jirl with a non-zero link register
+// (e.g. jirl r1, rj, 0), which performs an indirect function call rather than
+// a return or tail jump.
+func isIndirectCall(inst loong64asm.Inst) bool {
+	if trimmed(nameOf(inst.Op)) != "jirl" {
+		return false
+	}
+	operands := args(inst)
+	if len(operands) == 0 {
+		return false
+	}
+	rd, _, ok := argRegister(operands[0])
+	return ok && !isZeroRegister(rd)
+}
+
 // isTerminator reports whether execution never falls through.
 func isTerminator(name string) bool {
 	switch trimmed(name) {
@@ -66,6 +81,20 @@ func isTerminator(name string) bool {
 		return true
 	}
 	return false
+}
+
+// isTerminatorInst reports whether inst ends control flow without falling
+// through. Indirect calls (jirl rd!=r0) and direct calls (bl) return to the
+// following instruction and therefore are not terminators.
+func isTerminatorInst(inst loong64asm.Inst) bool {
+	name := trimmed(nameOf(inst.Op))
+	if name == "jirl" {
+		return !isIndirectCall(inst)
+	}
+	if name == "bl" {
+		return false
+	}
+	return isTerminator(name)
 }
 
 // isSystemLike reports whether the mnemonic is a system operation.
@@ -113,9 +142,8 @@ func trimmed(name string) string {
 	return name
 }
 
-// branchTarget returns the static target of a branch or jump. The offset is a
-// byte count from the instruction address, encoded in the low sixteen bits of
-// the immediate, which the library reports shifted left by sixteen.
+// branchTarget returns the static target of a branch or jump. loong64asm's
+// OffsetSimm already carries the sign-extended byte displacement.
 func branchTarget(name string, operands []loong64asm.Arg, address uint64) (uint64, bool) {
 	if !isBranch(name) && !isJump(name) {
 		return 0, false
@@ -125,15 +153,7 @@ func branchTarget(name string, operands []loong64asm.Arg, address uint64) (uint6
 		if !ok {
 			continue
 		}
-		// The decoder reports the displacement in bytes, but not for every opcode:
-		// some forms scale it by sixty-four kilobytes. A displacement whose low
-		// sixteen bits are clear is the scaled form, and a real branch of that size
-		// does not occur inside one function.
-		value := int64(offset.Imm)
-		if value != 0 && value&0xffff == 0 {
-			value >>= 16
-		}
-		return address + uint64(value), true
+		return address + uint64(int64(offset.Imm)), true
 	}
 	return 0, false
 }

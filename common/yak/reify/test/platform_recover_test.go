@@ -64,6 +64,7 @@ func TestCrossPlatformStructRecovery(t *testing.T) {
 			if err != nil {
 				t.Fatalf("lift %s: %v", target.name, err)
 			}
+			defer func() { _ = result.Close() }()
 			source := result.Source
 			for _, want := range []string{
 				"struct Point {",
@@ -133,6 +134,7 @@ func TestCrossPlatformStructLayout(t *testing.T) {
 			if err != nil {
 				t.Fatalf("lift %s: %v", target.name, err)
 			}
+			defer func() { _ = result.Close() }()
 			recovered := filepath.Join(directory, target.name+".c")
 			if err := os.WriteFile(recovered, []byte(result.Source), 0o644); err != nil {
 				t.Fatal(err)
@@ -234,6 +236,7 @@ func TestCOFFObjectDebugInfo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	defer func() { _ = result.Close() }()
 	for _, want := range []string{"struct Point {", "struct Node {", "struct Node *next;"} {
 		if !strings.Contains(result.Source, want) {
 			t.Errorf("COFF recovered C lacks %q", want)

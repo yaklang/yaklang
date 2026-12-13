@@ -18,6 +18,13 @@ type ClassBase struct {
 	Offset int64
 }
 
+func ptrWidth(artifact *core.Artifact) uint64 {
+	if artifact != nil && artifact.Target.Bits == 32 {
+		return 4
+	}
+	return 8
+}
+
 // ClassBases returns the direct base classes of a C++ class from the RTTI
 // typeinfo the compiler emits for it. The typeinfo vtable names the RTTI kind,
 // so the parser never guesses between single and multiple inheritance. A binary
@@ -31,6 +38,7 @@ func ClassBases(artifact *core.Artifact, class string) []ClassBase {
 	if !ok {
 		return nil
 	}
+	pw := ptrWidth(artifact)
 	image := artifact.Image
 	info, ok := image.SymbolByName("_ZTI" + suffix)
 	if !ok || info.Address == 0 {
@@ -48,7 +56,7 @@ func ClassBases(artifact *core.Artifact, class string) []ClassBase {
 	case strings.Contains(kindName, "__vmi_class_type_info"):
 		return classBasesMultiple(artifact, info.Address, class)
 	case strings.Contains(kindName, "__si_class_type_info"):
-		base, ok := readPointer(artifact, info.Address+16)
+		base, ok := readPointer(artifact, info.Address+2*pw)
 		if !ok {
 			return nil
 		}
@@ -59,14 +67,15 @@ func ClassBases(artifact *core.Artifact, class string) []ClassBase {
 		// Structural fallback when the typeinfo vtable points at an unnamed
 		// slot (e.g., stripped static libc++/libstdc++): check whether the
 		// layout matches __vmi_class_type_info or __si_class_type_info.
-		if count, ok := readUint32(artifact, info.Address+20); ok && count >= 1 && count <= 16 {
-			if firstBase, ok := readPointer(artifact, info.Address+24); ok && isTypeInfoPointer(image, firstBase) {
+		// __vmi_class_type_info layout: vptr (pw), name (pw), flags (4), base_count (4), base_info[]
+		if count, ok := readUint32(artifact, info.Address+2*pw+4); ok && count >= 1 && count <= 16 {
+			if firstBase, ok := readPointer(artifact, info.Address+2*pw+8); ok && isTypeInfoPointer(image, firstBase) {
 				if bases := classBasesMultiple(artifact, info.Address, class); len(bases) > 0 {
 					return bases
 				}
 			}
 		}
-		if base, ok := readPointer(artifact, info.Address+16); ok {
+		if base, ok := readPointer(artifact, info.Address+2*pw); ok {
 			if cls, ok := classFromTypeInfo(image, base); ok {
 				return []ClassBase{{Class: cls}}
 			}
@@ -85,14 +94,15 @@ func typeInfoKindName(artifact *core.Artifact, info, vtable uint64) string {
 	if vtable == 0 {
 		return ""
 	}
+	pw := ptrWidth(artifact)
 	if artifact.Image.IATSlots != nil {
-		for _, candidate := range []uint64{vtable, vtable - 16, vtable - 8} {
+		for _, candidate := range []uint64{vtable, vtable - 2*pw, vtable - pw} {
 			if name := artifact.Image.IATSlots[candidate]; name != "" {
 				return name
 			}
 		}
 	}
-	for _, candidate := range []uint64{vtable, vtable - 16} {
+	for _, candidate := range []uint64{vtable, vtable - 2*pw} {
 		entry, ok := artifact.Image.SymbolAt(candidate)
 		if !ok {
 			continue
@@ -111,18 +121,19 @@ func typeInfoKindName(artifact *core.Artifact, info, vtable uint64) string {
 // virtual base stores its vtable offset, not its object offset; the vtable
 // entry named by that offset holds the byte offset from the complete object.
 func classBasesMultiple(artifact *core.Artifact, info uint64, class string) []ClassBase {
-	count, ok := readUint32(artifact, info+20)
+	pw := ptrWidth(artifact)
+	count, ok := readUint32(artifact, info+2*pw+4)
 	if !ok {
 		return nil
 	}
 	var bases []ClassBase
 	for index := uint64(0); index < uint64(count) && index < 64; index++ {
-		entry := info + 24 + index*16
+		entry := info + 2*pw + 8 + index*(2*pw)
 		base, ok := readPointer(artifact, entry)
 		if !ok {
 			continue
 		}
-		offsetFlags, ok := readPointer(artifact, entry+8)
+		offsetFlags, ok := readPointer(artifact, entry+pw)
 		if !ok {
 			continue
 		}
@@ -311,9 +322,16 @@ func readPointer(artifact *core.Artifact, address uint64) (uint64, bool) {
 	if relocation, ok := artifact.Image.RelocationAt(address); ok && relocation.Value != 0 {
 		return relocation.Value, true
 	}
-	data, ok := readImageBytes(artifact, address, 8)
+	pw := ptrWidth(artifact)
+	data, ok := readImageBytes(artifact, address, pw)
 	if !ok {
 		return 0, false
+	}
+	if pw == 4 {
+		if artifact.Target.ByteOrder == core.BigEndian {
+			return uint64(binary.BigEndian.Uint32(data)), true
+		}
+		return uint64(binary.LittleEndian.Uint32(data)), true
 	}
 	if artifact.Target.ByteOrder == core.BigEndian {
 		return binary.BigEndian.Uint64(data), true
@@ -424,16 +442,54 @@ type VTableInfo struct {
 	BaseOffsets map[int64]bool
 }
 
-// VTableInfoOf decodes the vtable evidence of a class. A secondary vtable
-// header starts with the negated offset-to-top word and then the typeinfo
-// pointer, or zero when the image has no RTTI. A construction vtable name
-// _ZTC<derived><offset>_<base> names the virtual base offset directly. The
-// evidence is available with -fno-rtti, where the typeinfo list is empty.
-func VTableInfoOf(artifact *core.Artifact, class string) VTableInfo {
-	info := VTableInfo{}
+// VTableIndex pre-indexes vtable, construction-vtable, VTT and thunk symbols
+// once in O(|S|) so per-class lookups never linearly re-scan the symbol table.
+type VTableIndex struct {
+	artifact *core.Artifact
+	ztc      []string
+	ztt      map[string]bool
+	thunks   []string
+}
+
+// NewVTableIndex builds a single-pass symbol index for VTableInfo lookups.
+func NewVTableIndex(artifact *core.Artifact) *VTableIndex {
+	idx := &VTableIndex{
+		artifact: artifact,
+		ztt:      make(map[string]bool),
+	}
 	if artifact == nil || artifact.Image == nil {
+		return idx
+	}
+	for i := range artifact.Image.Symbols {
+		entry := &artifact.Image.Symbols[i]
+		name := entry.Mangled
+		if name == "" {
+			name = entry.Name
+		}
+		if name == "" {
+			continue
+		}
+		switch {
+		case strings.HasPrefix(name, "_ZTC"), strings.HasPrefix(name, "__ZTC"):
+			idx.ztc = append(idx.ztc, name)
+		case strings.HasPrefix(name, "_ZTT"):
+			idx.ztt[name[4:]] = true
+		case strings.HasPrefix(name, "__ZTT"):
+			idx.ztt[name[5:]] = true
+		case strings.HasPrefix(name, "_ZTh"), strings.HasPrefix(name, "__ZTh"):
+			idx.thunks = append(idx.thunks, name)
+		}
+	}
+	return idx
+}
+
+// InfoOf returns the vtable evidence for class using the prebuilt symbol index.
+func (idx *VTableIndex) InfoOf(class string) VTableInfo {
+	info := VTableInfo{}
+	if idx == nil || idx.artifact == nil || idx.artifact.Image == nil {
 		return info
 	}
+	artifact := idx.artifact
 	suffix, ok := classTypeSuffix(class)
 	if !ok {
 		return info
@@ -451,41 +507,40 @@ func VTableInfoOf(artifact *core.Artifact, class string) VTableInfo {
 		info.Polymorphic = true
 	}
 	info.BaseOffsets = vtableBaseOffsets(artifact, vtable)
-	// A construction vtable names a virtual base and its offset, and a VTT
-	// exists only for a class with virtual bases. Both prove the class is
-	// polymorphic even when no _ZTV of its own exists.
-	for index := range artifact.Image.Symbols {
-		entry := &artifact.Image.Symbols[index]
-		name := entry.Mangled
-		if name == "" {
-			name = entry.Name
-		}
+	if idx.ztt[suffix] {
+		info.Polymorphic = true
+	}
+	for _, name := range idx.ztc {
 		for _, prefix := range []string{"_ZTC", "__ZTC"} {
 			if strings.HasPrefix(name, prefix+suffix) {
 				info.Polymorphic = true
 				if offset, ok := constructionVTableOffset(name[len(prefix)+len(suffix):]); ok {
 					info.BaseOffsets[offset] = true
 				}
-				continue
+				break
 			}
-			// A construction vtable of another class names this one as its
-			// base. The base has virtual methods but no _ZTV of its own, so
-			// only this suffix proves it is polymorphic.
 			if strings.HasSuffix(name, "_"+suffix) {
 				info.Polymorphic = true
+				break
 			}
 		}
-		for _, prefix := range []string{"_ZTT", "__ZTT"} {
-			if strings.HasPrefix(name, prefix+suffix) {
-				info.Polymorphic = true
-			}
-		}
+	}
+	for _, name := range idx.thunks {
 		if offset, ok := thunkOffset(name, body); ok {
 			info.Polymorphic = true
 			info.BaseOffsets[offset] = true
 		}
 	}
 	return info
+}
+
+// VTableInfoOf decodes the vtable evidence of a class. A secondary vtable
+// header starts with the negated offset-to-top word and then the typeinfo
+// pointer, or zero when the image has no RTTI. A construction vtable name
+// _ZTC<derived><offset>_<base> names the virtual base offset directly. The
+// evidence is available with -fno-rtti, where the typeinfo list is empty.
+func VTableInfoOf(artifact *core.Artifact, class string) VTableInfo {
+	return NewVTableIndex(artifact).InfoOf(class)
 }
 
 // vtableBaseOffsets scans a vtable for secondary tables and returns the
@@ -495,6 +550,7 @@ func vtableBaseOffsets(artifact *core.Artifact, vtable symbol.Symbol) map[int64]
 	if vtable.Address == 0 {
 		return offsets
 	}
+	pw := ptrWidth(artifact)
 	// The symbol size bounds the table when the format records it. A stripped
 	// size falls back to a fixed window; a word outside the table fails the
 	// typeinfo test below.
@@ -502,16 +558,21 @@ func vtableBaseOffsets(artifact *core.Artifact, vtable symbol.Symbol) map[int64]
 	if vtable.Size > 0 && vtable.Size <= 1<<16 {
 		size = vtable.Size
 	}
-	for index := uint64(0); index+16 <= size; index += 8 {
+	for index := uint64(0); index+2*pw <= size; index += pw {
 		word, ok := readPointer(artifact, vtable.Address+index)
 		if !ok {
 			continue
 		}
-		offset := -int64(word)
-		if offset <= 0 || offset >= 1<<20 || offset%8 != 0 {
+		var offset int64
+		if pw == 4 {
+			offset = -int64(int32(word))
+		} else {
+			offset = -int64(word)
+		}
+		if offset <= 0 || offset >= 1<<20 || offset%int64(pw) != 0 {
 			continue
 		}
-		next, ok := readPointer(artifact, vtable.Address+index+8)
+		next, ok := readPointer(artifact, vtable.Address+index+pw)
 		if !ok {
 			continue
 		}

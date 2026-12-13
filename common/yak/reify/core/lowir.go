@@ -25,6 +25,12 @@ type LowIR struct {
 	// typeinfo, so the constructor calls are the only base-class evidence; the
 	// recovery reads this map when the image resolver returns nothing.
 	ClassBases map[string][]ClassBase `json:"class_bases,omitempty"`
+
+	// Cached high-water IDs maintained incrementally during merges to avoid
+	// O(K^2 * M) full rescans across already-merged functions.
+	MaxFunctionID FunctionID `json:"-"`
+	MaxBlockID    BlockID    `json:"-"`
+	MaxValueID    ValueID    `json:"-"`
 }
 
 // ClassBase is one direct base class of a C++ class and the byte offset of

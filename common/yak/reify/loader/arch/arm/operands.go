@@ -28,7 +28,11 @@ func (l *lifter) source(ins instruction, arg armasm.Arg, bits uint16) (core.Valu
 		return l.applyShift(ins, value, shift, count), true
 	}
 	if offset, ok := pcRelative(arg); ok {
-		return l.pointerConstant(ins.address, ins.address+8+uint64(offset)), true
+		pcBias := uint64(8)
+		if ins.thumb {
+			pcBias = 4
+		}
+		return l.pointerConstant(ins.address, ins.address+pcBias+uint64(offset)), true
 	}
 	if base, index, shift, displacement, memory, ok := memoryAddress(arg); ok {
 		pointer := l.addressFromBase(ins, base, displacement)

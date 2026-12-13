@@ -227,8 +227,11 @@ func immediateValue(arg arm64asm.Arg) (uint64, bool) {
 	case arm64asm.Imm64:
 		return value.Imm, true
 	case arm64asm.ImmShift:
-		raw, _, ok := immediateShift(value)
-		return raw, ok
+		raw, shift, ok := immediateShift(value)
+		if !ok {
+			return 0, false
+		}
+		return raw << shift, true
 	default:
 		return 0, false
 	}
@@ -245,6 +248,55 @@ func parseNumber(text string) (uint64, error) {
 		return 0, err
 	}
 	return uint64(signed), nil
+}
+
+// memExtendAddress parses an ARM64 register-offset memory operand such as
+// `[X1, X2, LSL #3]`, `[X0, W1, SXTW #2]`, or `[X1, X2]`.
+func memExtendAddress(arg arm64asm.Arg) (base, index string, idxBits uint16, ext extension, shift uint8, ok bool) {
+	mem, isMem := arg.(arm64asm.MemExtend)
+	if !isMem {
+		return "", "", 0, extInvalid, 0, false
+	}
+	base, _, ok = registerSPName(mem.Base)
+	if !ok {
+		return "", "", 0, extInvalid, 0, false
+	}
+	text := mem.String()
+	open := strings.Index(text, "[")
+	close := strings.Index(text, "]")
+	if open < 0 || close < open {
+		return base, "", 0, extCopy, 0, true
+	}
+	parts := strings.Split(text[open+1:close], ",")
+	if len(parts) < 2 {
+		return base, "", 0, extCopy, 0, true
+	}
+	index, idxBits, ok = registerNameText(strings.TrimSpace(parts[1]))
+	if !ok {
+		return base, "", 0, extCopy, 0, true
+	}
+	ext = extCopy
+	shift = 0
+	if len(parts) >= 3 {
+		mod := strings.TrimSpace(parts[2])
+		name, amountText, hasAmount := strings.Cut(mod, "#")
+		if hasAmount {
+			if parsed, err := strconv.ParseUint(strings.TrimSpace(amountText), 10, 8); err == nil {
+				shift = uint8(parsed)
+			}
+		}
+		switch strings.ToUpper(strings.TrimSpace(name)) {
+		case "UXTW":
+			ext = extZero32
+		case "SXTW":
+			ext = extSign32
+		case "SXTX", "UXTX":
+			ext = extCopy
+		case "LSL":
+			ext = extShiftLeft
+		}
+	}
+	return base, index, idxBits, ext, shift, true
 }
 
 // memoryAddress returns the base register, the displacement and the addressing

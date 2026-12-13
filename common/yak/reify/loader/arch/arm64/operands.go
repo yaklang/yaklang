@@ -67,20 +67,55 @@ func laneMask(bits uint16) uint64 {
 	return (uint64(1) << bits) - 1
 }
 
-// orrMove recognizes the ORR alias that moves a register with an optional LSL.
+// orrMove recognizes the 3-operand ORR alias (`ORR Xd, XZR, Xm`) that moves a
+// register (optionally shifted) into Xd.
 func (l *lifter) orrMove(ins instruction) bool {
 	args := args(ins)
 	if len(args) != 3 {
 		return false
 	}
-	if _, ok := args[0].(arm64asm.RegSP); !ok {
+	dstName, dstBits, ok := argRegister(args[0])
+	if !ok {
 		return false
 	}
-	if zero, ok := args[1].(arm64asm.RegSP); !ok || arm64asm.Reg(zero) != arm64asm.XZR && arm64asm.Reg(zero) != arm64asm.WZR {
+	src1Name, _, ok := argRegister(args[1])
+	if !ok || !isZeroRegister(src1Name) {
 		return false
 	}
-	l.move(ins)
+	val, ok := l.readOperandArg(ins, args[2], dstBits, 0)
+	if !ok {
+		return false
+	}
+	l.writeRegister(ins.address, dstName, dstBits, val)
 	return true
+}
+
+func (l *lifter) liftLSE(ins instruction) {
+	raw := ins.raw
+	sizeBits := (raw >> 30) & 0x3
+	bits := uint16(32)
+	if sizeBits == 3 {
+		bits = 64
+	}
+	isCAS := raw&casClassMask == casClassValue
+	srcReg := sizedRegister(uint8((raw>>16)&0x1f), sizeBits)
+	dstReg := sizedRegister(uint8(raw&0x1f), sizeBits)
+	baseReg := registerText(uint8((raw >> 5) & 0x1f))
+	if isCAS {
+		// CAS <Ws>, <Wt>, [<Xn|SP>]: Rs (20:16) is compared AND receives the old value;
+		// Rt (4:0) is the new value to swap in.
+		srcReg, dstReg = dstReg, srcReg
+	}
+	basePtr := l.pointerFrom(ins.address, l.readRegister(ins.address, baseReg, 64))
+	srcVal := l.readRegister(ins.address, srcReg, bits)
+	operands := []core.Operand{symbolOperand(lseSymbol(ins.text)), l.value(basePtr), l.value(srcVal)}
+	if isCAS {
+		cmpVal := l.readRegister(ins.address, dstReg, bits)
+		operands = append(operands, l.value(cmpVal))
+	}
+	result := l.operation(ins, core.OpIntrinsic, operands, bits,
+		core.EffectReadMemory|core.EffectWriteMemory|core.EffectAtomic|core.EffectUnknown)
+	l.writeRegister(ins.address, dstReg, bits, result)
 }
 
 func (l *lifter) extend(ins instruction) {
@@ -156,9 +191,13 @@ func (l *lifter) binary(ins instruction, kind core.Opcode, flag string) {
 			right = l.operation(ins, core.OpShl, []core.Operand{l.value(right), l.value(count)}, bits, core.EffectNone)
 		}
 	}
+	switch ins.inst.Op {
+	case arm64asm.BIC, arm64asm.BICS, arm64asm.ORN, arm64asm.EON:
+		right = l.operation(ins, core.OpNot, []core.Operand{l.value(right)}, bits, core.EffectNone)
+	}
 	result := l.operation(ins, kind, []core.Operand{l.value(left), l.value(right)}, bits, core.EffectNone)
 	l.writeRegister(ins.address, destinationName, bits, result)
-	if flag != "" && (ins.inst.Op == arm64asm.ADDS || ins.inst.Op == arm64asm.SUBS || ins.inst.Op == arm64asm.ANDS) {
+	if flag != "" && (ins.inst.Op == arm64asm.ADDS || ins.inst.Op == arm64asm.SUBS || ins.inst.Op == arm64asm.ANDS || ins.inst.Op == arm64asm.BICS) {
 		l.setFlags(ins, flag, left, right, result)
 	}
 }
@@ -598,6 +637,20 @@ func (l *lifter) postUpdate(ins instruction, operand arm64asm.Arg) {
 }
 
 func (l *lifter) memoryOperand(ins instruction, operand arm64asm.Arg) core.ValueID {
+	if base, index, idxBits, ext, shift, ok := memExtendAddress(operand); ok {
+		basePtr := l.addressFromBase(ins, base, 0)
+		if index == "" {
+			return basePtr
+		}
+		idxVal := l.readRegister(ins.address, index, idxBits)
+		if ext == extCopy && idxBits < 64 {
+			idxVal = l.operation(ins, core.OpZeroExtend, []core.Operand{l.value(idxVal)}, 64, core.EffectNone)
+		}
+		if extended, okExt := l.extendValue(ins, idxVal, ext, shift, 64); okExt {
+			idxVal = extended
+		}
+		return l.addAddress(ins, basePtr, idxVal)
+	}
 	base, displacement, mode, ok := memoryAddress(operand)
 	if !ok {
 		return 0
@@ -682,9 +735,8 @@ func (l *lifter) source(ins instruction, arg arm64asm.Arg, bits uint16) (core.Va
 	if value, ok := immediateValue(arg); ok {
 		return l.constant(ins.address, value, bits), true
 	}
-	if base, displacement, mode, ok := memoryAddress(arg); ok {
-		pointer := l.addressFromBase(ins, base, displacement)
-		if mode == arm64asm.AddrPostIndex {
+	if pointer := l.memoryOperand(ins, arg); pointer != 0 {
+		if _, _, mode, ok := memoryAddress(arg); ok && mode == arm64asm.AddrPostIndex {
 			l.postUpdate(ins, arg)
 		}
 		return l.loadValue(ins.address, pointer, bits), true

@@ -14,7 +14,7 @@ func (l *lifter) arithmetic(ins instruction) (core.ValueID, bool) {
 	bits := l.profile.Bits
 
 	switch name {
-	case "lui":
+	case "lui", "c.lui":
 		// LUI writes the immediate shifted left by twelve.
 		if len(arguments) != 2 {
 			return 0, false
@@ -53,10 +53,10 @@ func (l *lifter) arithmetic(ins instruction) (core.ValueID, bool) {
 		value := l.pointerConstant(ins.address, ins.address+uint64(immediate)<<12)
 		l.writeRegister(ins.address, destination, bits, value)
 		return value, true
-	case "nop":
+	case "nop", "c.nop":
 		l.emit(core.OpNop, nil, nil, nil, core.EffectNone, ins.address)
 		return 0, true
-	case "mv", "li":
+	case "mv", "li", "c.mv", "c.li":
 		if len(arguments) != 2 {
 			return 0, false
 		}
@@ -70,6 +70,35 @@ func (l *lifter) arithmetic(ins instruction) (core.ValueID, bool) {
 		}
 		l.writeRegister(ins.address, destination, bits, value)
 		return value, true
+	case "c.addi16sp":
+		if len(arguments) < 1 {
+			return 0, false
+		}
+		immArg := arguments[len(arguments)-1]
+		imm, ok := l.readOperand(ins, immArg)
+		if !ok {
+			return 0, false
+		}
+		sp := l.readRegister(ins.address, "x2", bits)
+		result := l.operation(ins, core.OpAdd, []core.Operand{l.value(sp), l.value(imm)}, bits, core.EffectNone)
+		l.writeRegister(ins.address, "x2", bits, result)
+		return result, true
+	case "c.addi4spn":
+		if len(arguments) < 2 {
+			return 0, false
+		}
+		destination, _, ok := registerName(argRegister(arguments[0]))
+		if !ok {
+			return 0, false
+		}
+		imm, ok := l.readOperand(ins, arguments[len(arguments)-1])
+		if !ok {
+			return 0, false
+		}
+		sp := l.readRegister(ins.address, "x2", bits)
+		result := l.operation(ins, core.OpAdd, []core.Operand{l.value(sp), l.value(imm)}, bits, core.EffectNone)
+		l.writeRegister(ins.address, destination, bits, result)
+		return result, true
 	case "seqz", "snez", "sltz", "sgtz", "neg", "not", "negw", "sext.w":
 		return l.unaryPseudo(ins, arguments, name)
 	}
@@ -85,22 +114,55 @@ func (l *lifter) arithmetic(ins instruction) (core.ValueID, bool) {
 	if !ok {
 		return 0, false
 	}
-	left, ok := l.readOperand(ins, arguments[1])
-	if !ok {
-		return 0, false
-	}
-	var right core.ValueID
+	var left, right core.ValueID
 	if len(arguments) >= 3 {
+		left, ok = l.readOperand(ins, arguments[1])
+		if !ok {
+			return 0, false
+		}
 		right, ok = l.readOperand(ins, arguments[2])
 		if !ok {
 			return 0, false
 		}
 	} else {
-		right = left
+		// Two-operand compressed arithmetic (c.addi/c.add/c.sub/c.and/...) reads
+		// the destination register as the left operand and arguments[1] as right.
+		left = l.readRegister(ins.address, destination, bits)
+		right, ok = l.readOperand(ins, arguments[1])
+		if !ok {
+			return 0, false
+		}
 	}
-	result := l.operation(ins, kind, []core.Operand{l.value(left), l.value(right)}, bits, core.EffectNone)
+	opBits := bits
+	wordOp := bits == 64 && isWordArithmetic(name)
+	if wordOp {
+		opBits = 32
+		left = l.operation(ins, core.OpTruncate, []core.Operand{l.value(left)}, 32, core.EffectNone)
+		right = l.operation(ins, core.OpTruncate, []core.Operand{l.value(right)}, 32, core.EffectNone)
+	}
+	var result core.ValueID
+	if kind == core.OpIntrinsic {
+		result = l.operation(ins, core.OpIntrinsic, []core.Operand{
+			symbolOperand("riscv." + trimmed(name)), l.value(left), l.value(right),
+		}, opBits, core.EffectNone)
+	} else {
+		result = l.operation(ins, kind, []core.Operand{l.value(left), l.value(right)}, opBits, core.EffectNone)
+	}
+	if wordOp {
+		result = l.operation(ins, core.OpSignExtend, []core.Operand{l.value(result)}, bits, core.EffectNone)
+	}
 	l.writeRegister(ins.address, destination, bits, result)
 	return result, true
+}
+
+func isWordArithmetic(name string) bool {
+	switch trimmed(name) {
+	case "addw", "addiw", "subw", "sllw", "slliw", "srlw", "srliw", "sraw", "sraiw",
+		"mulw", "divw", "divuw", "remw", "remuw",
+		"c.addiw", "c.addw", "c.subw":
+		return true
+	}
+	return false
 }
 
 // unaryPseudo lifts the pseudo instructions the assembler emits for single
@@ -133,12 +195,25 @@ func (l *lifter) unaryPseudo(ins instruction, arguments []riscv64asm.Arg, name s
 	case "sgtz":
 		zero := l.constant(ins.address, 0, bits)
 		result = l.operation(ins, core.OpSLess, []core.Operand{l.value(zero), l.value(value)}, 1, core.EffectNone)
-	case "neg", "negw":
+	case "neg":
 		result = l.operation(ins, core.OpNeg, []core.Operand{l.value(value)}, bits, core.EffectNone)
+	case "negw":
+		if bits == 64 {
+			narrow := l.operation(ins, core.OpTruncate, []core.Operand{l.value(value)}, 32, core.EffectNone)
+			neg := l.operation(ins, core.OpNeg, []core.Operand{l.value(narrow)}, 32, core.EffectNone)
+			result = l.operation(ins, core.OpSignExtend, []core.Operand{l.value(neg)}, bits, core.EffectNone)
+		} else {
+			result = l.operation(ins, core.OpNeg, []core.Operand{l.value(value)}, bits, core.EffectNone)
+		}
 	case "not":
 		result = l.operation(ins, core.OpNot, []core.Operand{l.value(value)}, bits, core.EffectNone)
 	case "sext.w":
-		result = l.operation(ins, core.OpSignExtend, []core.Operand{l.value(value)}, bits, core.EffectNone)
+		if bits == 64 {
+			narrow := l.operation(ins, core.OpTruncate, []core.Operand{l.value(value)}, 32, core.EffectNone)
+			result = l.operation(ins, core.OpSignExtend, []core.Operand{l.value(narrow)}, bits, core.EffectNone)
+		} else {
+			result = value
+		}
 	default:
 		return 0, false
 	}
@@ -148,30 +223,34 @@ func (l *lifter) unaryPseudo(ins instruction, arguments []riscv64asm.Arg, name s
 
 func binaryOpcode(name string) (core.Opcode, bool) {
 	switch trimmed(name) {
-	case "add", "addi", "addw", "addiw", "add.uw":
+	case "add", "addi", "addw", "addiw", "add.uw", "c.add", "c.addi", "c.addw", "c.addiw":
 		return core.OpAdd, true
-	case "sub", "subw":
+	case "sub", "subw", "c.sub", "c.subw":
 		return core.OpSub, true
-	case "and", "andi":
+	case "and", "andi", "c.and", "c.andi":
 		return core.OpAnd, true
-	case "or", "ori":
+	case "or", "ori", "c.or":
 		return core.OpOr, true
-	case "xor", "xori":
+	case "xor", "xori", "c.xor":
 		return core.OpXor, true
-	case "sll", "slli", "sllw", "slliw":
+	case "sll", "slli", "sllw", "slliw", "c.slli":
 		return core.OpShl, true
-	case "srl", "srli", "srlw", "srliw":
+	case "srl", "srli", "srlw", "srliw", "c.srli":
 		return core.OpLShr, true
-	case "sra", "srai", "sraw", "sraiw":
+	case "sra", "srai", "sraw", "sraiw", "c.srai":
 		return core.OpAShr, true
 	case "mul", "mulw", "mulh", "mulhu", "mulhsu":
 		return core.OpMul, true
-	case "div", "divw", "divu", "divuw":
+	case "div", "divw":
 		return core.OpSDiv, true
+	case "divu", "divuw":
+		return core.OpUDiv, true
 	case "rem", "remw", "remu", "remuw":
 		return core.OpIntrinsic, true
-	case "slt", "slti", "sltu", "sltiu":
+	case "slt", "slti":
 		return core.OpSLess, true
+	case "sltu", "sltiu":
+		return core.OpULess, true
 	}
 	return "", false
 }
@@ -320,6 +399,12 @@ func (l *lifter) store(ins instruction) {
 // accessWidth returns the memory access width of one load or store.
 func accessWidth(op riscv64asm.Op, profile Profile) uint16 {
 	name := trimmed(opName(op))
+	switch name {
+	case "c.lwsp", "c.swsp", "c.flwsp", "c.fswsp":
+		return 32
+	case "c.ldsp", "c.sdsp", "c.fldsp", "c.fsdsp":
+		return 64
+	}
 	switch {
 	case len(name) >= 2 && name[len(name)-1] == 'b':
 		return 8
@@ -344,14 +429,14 @@ func floatWidth(op riscv64asm.Op, profile Profile) uint16 {
 
 func isSignExtendingLoad(name string) bool {
 	switch name {
-	case "lb", "lh", "lw", "ld":
+	case "lb", "lh", "lw", "ld", "c.lw", "c.ld", "c.lwsp", "c.ldsp":
 		return true
 	}
 	return false
 }
 
-// branch lifts one conditional branch. RISC-V compares two registers and jumps
-// to the immediate offset.
+// branch lifts one conditional branch. RISC-V compares two registers (or one
+// register against zero for pseudo/compressed forms) and jumps to the offset.
 func (l *lifter) branch(ins instruction) {
 	target, ok := branchTarget(ins)
 	if !ok {
@@ -369,28 +454,52 @@ func (l *lifter) branch(ins instruction) {
 		l.unsupported(ins)
 		return
 	}
-	right, ok := l.readOperand(ins, arguments[1])
-	if !ok {
-		l.unsupported(ins)
-		return
+	var right core.ValueID
+	switch name {
+	case "beqz", "bnez", "blez", "bgez", "bltz", "bgtz", "c.beqz", "c.bnez":
+		right = l.constant(ins.address, 0, l.profile.Bits)
+	default:
+		if len(arguments) < 3 {
+			l.unsupported(ins)
+			return
+		}
+		right, ok = l.readOperand(ins, arguments[1])
+		if !ok {
+			l.unsupported(ins)
+			return
+		}
 	}
 	kind := core.OpEqual
+	lhs, rhs := left, right
+	negated := false
 	switch name {
-	case "beq", "beqz":
+	case "beq", "beqz", "c.beqz":
 		kind = core.OpEqual
-	case "bne", "bnez":
+	case "bne", "bnez", "c.bnez":
 		kind = core.OpEqual
+		negated = true
 	case "blt", "bltz":
 		kind = core.OpSLess
 	case "bge", "bgez":
 		kind = core.OpSLess
+		negated = true
+	case "bgtz":
+		// left > 0  <=>  0 < left
+		kind = core.OpSLess
+		lhs, rhs = right, left
+	case "blez":
+		// left <= 0  <=>  !(0 < left)
+		kind = core.OpSLess
+		lhs, rhs = right, left
+		negated = true
 	case "bltu":
 		kind = core.OpULess
 	case "bgeu":
 		kind = core.OpULess
+		negated = true
 	}
-	condition := l.operation(ins, kind, []core.Operand{l.value(left), l.value(right)}, 1, core.EffectNone)
-	if name == "bne" || name == "bnez" || name == "bge" || name == "bgez" || name == "bgeu" {
+	condition := l.operation(ins, kind, []core.Operand{l.value(lhs), l.value(rhs)}, 1, core.EffectNone)
+	if negated {
 		condition = l.operation(ins, core.OpNot, []core.Operand{l.value(condition)}, 1, core.EffectNone)
 	}
 	targets := []core.BlockID{}
@@ -439,8 +548,60 @@ func (l *lifter) jumpOrCall(ins instruction) {
 		l.emit(core.OpCall, []core.Operand{pointerOperand(target, l.profile.Bits)}, nil, nil,
 			core.EffectCall|core.EffectMayTrap|core.EffectUnknown, ins.address)
 		l.writeRegister(ins.address, destination, l.profile.Bits, l.constant(ins.address, ins.address+uint64(ins.size), l.profile.Bits))
-	case "jalr", "c.jalr":
+	case "c.jalr":
 		if len(arguments) == 0 {
+			l.unsupported(ins)
+			return
+		}
+		base, _, ok := registerName(argRegister(arguments[0]))
+		if !ok || base == "" {
+			l.unsupported(ins)
+			return
+		}
+		pointer := l.addressFromBase(ins, base, 0)
+		l.emit(core.OpCall, []core.Operand{l.value(l.pointerFrom(ins.address, pointer))}, nil, nil,
+			core.EffectCall|core.EffectMayTrap|core.EffectUnknown, ins.address)
+		l.writeRegister(ins.address, "x1", l.profile.Bits, l.constant(ins.address, ins.address+uint64(ins.size), l.profile.Bits))
+	case "c.jr", "jr":
+		if len(arguments) == 0 {
+			l.unsupported(ins)
+			return
+		}
+		base, _, ok := registerName(argRegister(arguments[0]))
+		if !ok || base == "" {
+			l.unsupported(ins)
+			return
+		}
+		if base == "x1" {
+			l.emit(core.OpReturn, nil, nil, nil, core.EffectMayTrap|core.EffectUnknown, ins.address)
+			return
+		}
+		pointer := l.addressFromBase(ins, base, 0)
+		l.emit(core.OpJump, []core.Operand{l.value(l.pointerFrom(ins.address, pointer))}, nil, nil, core.EffectUnknown, ins.address)
+	case "j", "c.j", "tail":
+		target, ok := branchTarget(ins)
+		if !ok {
+			l.unsupported(ins)
+			return
+		}
+		if block, ok := l.blockIDs[target]; ok {
+			l.emit(core.OpJump, nil, nil, []core.BlockID{block}, core.EffectNone, ins.address)
+			return
+		}
+		l.emit(core.OpJump, []core.Operand{pointerOperand(target, l.profile.Bits)}, nil, nil, core.EffectUnknown, ins.address)
+	case "c.jal", "call":
+		target, ok := branchTarget(ins)
+		if !ok {
+			l.unsupported(ins)
+			return
+		}
+		l.emit(core.OpCall, []core.Operand{pointerOperand(target, l.profile.Bits)}, nil, nil,
+			core.EffectCall|core.EffectMayTrap|core.EffectUnknown, ins.address)
+		l.writeRegister(ins.address, "x1", l.profile.Bits, l.constant(ins.address, ins.address+uint64(ins.size), l.profile.Bits))
+	case "ret":
+		l.emit(core.OpReturn, nil, nil, nil, core.EffectMayTrap|core.EffectUnknown, ins.address)
+	case "jalr":
+		if len(arguments) < 2 {
 			l.unsupported(ins)
 			return
 		}

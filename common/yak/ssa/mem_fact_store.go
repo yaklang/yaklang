@@ -371,8 +371,30 @@ func (s *MemFactStore) RecordOp(row ssadb.IrMemOp) {
 			}
 			s.insertOpIndexLocked(&copied)
 		}
+	} else if s.mode == ProgramCacheDBWrite {
+		if s.opsBySite == nil {
+			s.opsBySite = make(map[int64][]*ssadb.IrMemOp)
+			s.opsByTarget = make(map[int64][]*ssadb.IrMemOp)
+		}
+		if previous != nil {
+			s.opsBySite[previous.SiteID] = removePtr(s.opsBySite[previous.SiteID], previous)
+			if previous.TargetID > 0 {
+				s.opsByTarget[previous.TargetID] = removePtr(s.opsByTarget[previous.TargetID], previous)
+			}
+		}
+		s.opsBySite[copied.SiteID] = append(s.opsBySite[copied.SiteID], &copied)
+		if copied.TargetID > 0 {
+			s.opsByTarget[copied.TargetID] = append(s.opsByTarget[copied.TargetID], &copied)
+		}
 	}
 	s.mu.Unlock()
+	if s.mode == ProgramCacheDBWrite && row.FuncID > 0 {
+		s.readMu.Lock()
+		if s.funcOpsCache != nil {
+			delete(s.funcOpsCache, row.FuncID)
+		}
+		s.readMu.Unlock()
+	}
 }
 
 // RecordAliasEdge inserts or updates one supplementary alias edge.
@@ -407,8 +429,32 @@ func (s *MemFactStore) RecordAliasEdge(row ssadb.IrAliasEdge) {
 			}
 			s.insertEdgeIndexLocked(&copied)
 		}
+	} else if s.mode == ProgramCacheDBWrite {
+		if s.edgesByDst == nil {
+			s.edgesByDst = make(map[int64][]*ssadb.IrAliasEdge)
+			s.edgesBySrc = make(map[int64][]*ssadb.IrAliasEdge)
+		}
+		if previous != nil {
+			s.edgesByDst[previous.DstID] = removePtr(s.edgesByDst[previous.DstID], previous)
+			s.edgesBySrc[previous.SrcID] = removePtr(s.edgesBySrc[previous.SrcID], previous)
+		}
+		s.edgesByDst[copied.DstID] = append(s.edgesByDst[copied.DstID], &copied)
+		s.edgesBySrc[copied.SrcID] = append(s.edgesBySrc[copied.SrcID], &copied)
 	}
 	s.mu.Unlock()
+	if s.mode == ProgramCacheDBWrite {
+		s.readMu.Lock()
+		if s.dstEdgeCache != nil {
+			delete(s.dstEdgeCache, row.DstID)
+		}
+		if s.srcEdgeCache != nil {
+			delete(s.srcEdgeCache, row.SrcID)
+		}
+		if s.funcEdgesCache != nil && row.FuncID > 0 {
+			delete(s.funcEdgesCache, row.FuncID)
+		}
+		s.readMu.Unlock()
+	}
 }
 
 // Flush persists all buffered rows in ProgramCacheDBWrite mode and clears the
@@ -418,6 +464,11 @@ func (s *MemFactStore) Flush() error {
 		return nil
 	}
 	s.mu.Lock()
+	s.stores = make(map[int64][]MemStoreRecord)
+	s.storesByFunc = make(map[int64][]MemStoreRecord)
+	s.storePos = make(map[int64]map[string]int)
+	s.storeFuncPos = make(map[int64]map[memStoreKey]int)
+	s.storesDirty = false
 	pendingObjs := s.objects
 	pendingOps := s.ops
 	pendingEdges := s.edges
@@ -428,6 +479,10 @@ func (s *MemFactStore) Flush() error {
 	s.objects = make(map[int64]*ssadb.IrMemObject)
 	s.ops = make(map[memOpKey]*ssadb.IrMemOp)
 	s.edges = make(map[aliasEdgeKey]*ssadb.IrAliasEdge)
+	s.opsBySite = nil
+	s.opsByTarget = nil
+	s.edgesByDst = nil
+	s.edgesBySrc = nil
 	s.mu.Unlock()
 
 	objSlice := make([]*ssadb.IrMemObject, 0, len(pendingObjs))
@@ -466,11 +521,25 @@ func (s *MemFactStore) Flush() error {
 		for k, v := range pendingOps {
 			if _, exists := s.ops[k]; !exists {
 				s.ops[k] = v
+				if s.opsBySite == nil {
+					s.opsBySite = make(map[int64][]*ssadb.IrMemOp)
+					s.opsByTarget = make(map[int64][]*ssadb.IrMemOp)
+				}
+				s.opsBySite[v.SiteID] = append(s.opsBySite[v.SiteID], v)
+				if v.TargetID > 0 {
+					s.opsByTarget[v.TargetID] = append(s.opsByTarget[v.TargetID], v)
+				}
 			}
 		}
 		for k, v := range pendingEdges {
 			if _, exists := s.edges[k]; !exists {
 				s.edges[k] = v
+				if s.edgesByDst == nil {
+					s.edgesByDst = make(map[int64][]*ssadb.IrAliasEdge)
+					s.edgesBySrc = make(map[int64][]*ssadb.IrAliasEdge)
+				}
+				s.edgesByDst[v.DstID] = append(s.edgesByDst[v.DstID], v)
+				s.edgesBySrc[v.SrcID] = append(s.edgesBySrc[v.SrcID], v)
 			}
 		}
 		s.mu.Unlock()
@@ -937,10 +1006,17 @@ func (s *MemFactStore) OpsByTarget(targetID int64) []*ssadb.IrMemOp {
 	}
 	dbRows := ssadb.QueryIrMemOpsByTarget(s.rawDB(), s.programName, targetID)
 	s.mu.RLock()
-	for _, op := range s.ops {
-		if op.TargetID == targetID {
+	if s.opsByTarget != nil {
+		for _, op := range s.opsByTarget[targetID] {
 			copied := *op
 			dbRows = append(dbRows, &copied)
+		}
+	} else {
+		for _, op := range s.ops {
+			if op.TargetID == targetID {
+				copied := *op
+				dbRows = append(dbRows, &copied)
+			}
 		}
 	}
 	s.mu.RUnlock()
@@ -966,10 +1042,17 @@ func (s *MemFactStore) OpsBySite(siteID int64) []*ssadb.IrMemOp {
 	}
 	dbRows := ssadb.QueryIrMemOpsBySite(s.rawDB(), s.programName, siteID)
 	s.mu.RLock()
-	for _, op := range s.ops {
-		if op.SiteID == siteID {
+	if s.opsBySite != nil {
+		for _, op := range s.opsBySite[siteID] {
 			copied := *op
 			dbRows = append(dbRows, &copied)
+		}
+	} else {
+		for _, op := range s.ops {
+			if op.SiteID == siteID {
+				copied := *op
+				dbRows = append(dbRows, &copied)
+			}
 		}
 	}
 	s.mu.RUnlock()
@@ -1005,10 +1088,17 @@ func (s *MemFactStore) AliasEdgesByDst(dstID int64) []*ssadb.IrAliasEdge {
 
 	dbRows := ssadb.QueryIrAliasEdgesByDst(s.rawDB(), s.programName, dstID)
 	s.mu.RLock()
-	for _, e := range s.edges {
-		if e.DstID == dstID {
+	if s.edgesByDst != nil {
+		for _, e := range s.edgesByDst[dstID] {
 			copied := *e
 			dbRows = append(dbRows, &copied)
+		}
+	} else {
+		for _, e := range s.edges {
+			if e.DstID == dstID {
+				copied := *e
+				dbRows = append(dbRows, &copied)
+			}
 		}
 	}
 	s.mu.RUnlock()
@@ -1051,10 +1141,17 @@ func (s *MemFactStore) AliasEdgesBySrc(srcID int64) []*ssadb.IrAliasEdge {
 
 	dbRows := ssadb.QueryIrAliasEdgesBySrc(s.rawDB(), s.programName, srcID)
 	s.mu.RLock()
-	for _, e := range s.edges {
-		if e.SrcID == srcID {
+	if s.edgesBySrc != nil {
+		for _, e := range s.edgesBySrc[srcID] {
 			copied := *e
 			dbRows = append(dbRows, &copied)
+		}
+	} else {
+		for _, e := range s.edges {
+			if e.SrcID == srcID {
+				copied := *e
+				dbRows = append(dbRows, &copied)
+			}
 		}
 	}
 	s.mu.RUnlock()

@@ -2,6 +2,7 @@ package arm
 
 import (
 	"context"
+	"encoding/binary"
 	"sort"
 
 	"golang.org/x/arch/arm/armasm"
@@ -196,7 +197,7 @@ func (s *boundaryScanner) addSymbols() {
 }
 
 func (s *boundaryScanner) addEHFrame() {
-	for _, entry := range ehframe.Entries(s.hints.EHFrame, s.hints.EHFrameAddr) {
+	for _, entry := range ehframe.EntriesWithOrder(s.hints.EHFrame, s.hints.EHFrameAddr, binary.LittleEndian, 4) {
 		s.add(entry.Location, entry.Range, "", core.BoundaryEHFrame, priorityEHFrame)
 	}
 }
@@ -406,8 +407,27 @@ func (s *boundaryScanner) walkFunction(start, limit uint64) (uint64, []uint64) {
 			if target, ok := staticTarget(inst, address); ok && target >= start && target < limit {
 				work = append(work, target)
 			}
+			// Conditional branches (B.cond where cond != AL/NV) also fall through.
+			if cond := condition(inst.Op); cond != "al" && cond != "nv" {
+				work = append(work, end)
+			}
+		case armasm.POP:
+			// POP {..., pc} returns from the function unless predicated.
+			isRet := false
+			if len(inst.Args) > 0 {
+				if list, ok := inst.Args[0].(armasm.RegList); ok && list&(1<<15) != 0 {
+					cond := condition(inst.Op)
+					isRet = cond == "al" || cond == "nv"
+				}
+			}
+			if !isRet {
+				work = append(work, end)
+			}
 		case armasm.BX, armasm.BKPT, armasm.SVC:
-			// No successors inside this function.
+			// Conditional BX/SVC also falls through.
+			if cond := condition(inst.Op); cond != "al" && cond != "nv" {
+				work = append(work, end)
+			}
 		default:
 			work = append(work, end)
 		}

@@ -32,20 +32,28 @@ func SimplifyPartialWrites(program *ssa.Program) int {
 				if left == nil || right == nil {
 					continue
 				}
-				var low *ssa.BinOp
+				var high, low *ssa.BinOp
 				if isMaskedOr(or, left, right) {
-					low = right
+					high, low = left, right
 				} else if isMaskedOr(or, right, left) {
-					low = left
+					high, low = right, left
 				}
-				if low == nil || low.X == 0 {
+				if high == nil || low == nil || low.X == 0 {
 					continue
 				}
-				source, ok := or.GetValueById(low.X)
-				if !ok || source == nil {
+				// Only drop the `old & ~0xff` high part when it is provably zero
+				// (e.g. a small constant with no bits above byte 0) or every user
+				// of `or` truncates/masks the result to <= 8 bits.
+				if !highBitsKnownZero(or, high.X) && !allUsersTruncateToByte(or) {
 					continue
 				}
-				ssa.ReplaceValue(or, source, func(instruction ssa.Instruction) bool {
+				// Replace with `low` (`src & 0xff`), not unmasked `low.X`, unless
+				// `low.X` is already provably 8-bit wide.
+				var replacement ssa.Value = low
+				if src, ok := or.GetValueById(low.X); ok && src != nil && isByteWideValue(src) {
+					replacement = src
+				}
+				ssa.ReplaceValue(or, replacement, func(instruction ssa.Instruction) bool {
 					return instruction == or
 				})
 				replaced++
@@ -98,4 +106,93 @@ func isMask255(instruction ssa.Instruction, id int64) bool {
 	default:
 		return false
 	}
+}
+
+func isByteWideType(typ ssa.Type) bool {
+	if typ == nil {
+		return false
+	}
+	switch typ.String() {
+	case "i8", "u8", "s8", "i1", "bool":
+		return true
+	}
+	return false
+}
+
+func isByteWideValue(v ssa.Value) bool {
+	if v == nil {
+		return false
+	}
+	return isByteWideType(v.GetType())
+}
+
+func highBitsKnownZero(instruction ssa.Instruction, id int64) bool {
+	value, ok := instruction.GetValueById(id)
+	if !ok || value == nil {
+		return false
+	}
+	if isByteWideValue(value) {
+		return true
+	}
+	if bin, ok := value.(*ssa.BinOp); ok && bin != nil && bin.Op == ssa.OpAnd && isMask255(bin, bin.Y) {
+		return true
+	}
+	if cast, ok := ssa.ToTypeCast(value); ok && cast != nil {
+		if isByteWideType(cast.GetType()) {
+			return true
+		}
+		if inner, ok := cast.GetValueById(cast.Value); ok && inner != nil {
+			value = inner
+		}
+	}
+	constant, ok := ssa.ToConstInst(value)
+	if !ok || constant == nil {
+		return false
+	}
+	switch raw := constant.GetRawValue().(type) {
+	case int:
+		return uint64(raw)&^uint64(0xff) == 0
+	case int8:
+		return raw >= 0
+	case int16:
+		return uint64(raw)&^uint64(0xff) == 0
+	case int32:
+		return uint64(raw)&^uint64(0xff) == 0
+	case int64:
+		return uint64(raw)&^uint64(0xff) == 0
+	case uint:
+		return uint64(raw)&^uint64(0xff) == 0
+	case uint8:
+		return true
+	case uint16:
+		return raw&^uint16(0xff) == 0
+	case uint32:
+		return raw&^uint32(0xff) == 0
+	case uint64:
+		return raw&^uint64(0xff) == 0
+	default:
+		return false
+	}
+}
+
+func allUsersTruncateToByte(or *ssa.BinOp) bool {
+	users := or.GetUsers()
+	if len(users) == 0 {
+		return false
+	}
+	for _, user := range users {
+		if user == nil {
+			continue
+		}
+		if cast, ok := ssa.ToTypeCast(user); ok && cast != nil && isByteWideType(cast.GetType()) {
+			continue
+		}
+		if bin, ok := user.(*ssa.BinOp); ok && bin != nil && bin.Op == ssa.OpAnd {
+			if (bin.X == or.GetId() && isMask255(bin, bin.Y)) || (bin.Y == or.GetId() && isMask255(bin, bin.X)) {
+				continue
+			}
+		}
+		return false
+	}
+	return true
 }

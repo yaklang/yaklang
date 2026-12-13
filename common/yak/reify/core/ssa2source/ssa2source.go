@@ -1379,28 +1379,43 @@ func renderInstructionAt(text *strings.Builder, instruction ssa.Instruction, ind
 }
 
 func conditionExpression(instruction ssa.Instruction, id int64) string {
-	if instruction == nil || id == 0 {
-		return "true"
-	}
-	value, ok := instruction.GetValueById(id)
-	if !ok || value == nil {
-		return fmt.Sprintf("v%d", id)
-	}
-	switch typed := value.(type) {
-	case *ssa.BinOp:
-		return binaryExpression(typed)
-	case *ssa.UnOp:
-		if typed.Op == ssa.OpNot {
-			if inverted, ok := invertedComparison(typed); ok {
-				return inverted
-			}
+	var castPrefix []ssa.Type
+	curInst := instruction
+	curID := id
+	for depth := 0; depth < 64; depth++ {
+		if curInst == nil || curID == 0 {
+			return wrapCasts(castPrefix, "true")
 		}
-		return unarySymbol(typed.Op) + valueNameByID(typed, typed.X)
-	case *ssa.TypeCast:
-		return cCast(typed.GetType(), conditionExpression(typed, typed.Value))
-	default:
-		return valueName(value)
+		value, ok := curInst.GetValueById(curID)
+		if !ok || value == nil {
+			return wrapCasts(castPrefix, fmt.Sprintf("v%d", curID))
+		}
+		switch typed := value.(type) {
+		case *ssa.BinOp:
+			return wrapCasts(castPrefix, binaryExpression(typed))
+		case *ssa.UnOp:
+			if typed.Op == ssa.OpNot {
+				if inverted, ok := invertedComparison(typed); ok {
+					return wrapCasts(castPrefix, inverted)
+				}
+			}
+			return wrapCasts(castPrefix, unarySymbol(typed.Op)+valueNameByID(typed, typed.X))
+		case *ssa.TypeCast:
+			castPrefix = append(castPrefix, typed.GetType())
+			curInst = typed
+			curID = typed.Value
+		default:
+			return wrapCasts(castPrefix, valueName(value))
+		}
 	}
+	return wrapCasts(castPrefix, fmt.Sprintf("v%d", curID))
+}
+
+func wrapCasts(casts []ssa.Type, expr string) string {
+	for i := len(casts) - 1; i >= 0; i-- {
+		expr = cCast(casts[i], expr)
+	}
+	return expr
 }
 
 func valueUsed(value ssa.Value) bool {
@@ -1411,42 +1426,46 @@ func valueUsedSeen(value ssa.Value, seen map[int64]bool) bool {
 	if value == nil {
 		return false
 	}
-	if holder, ok := value.(interface {
-		GetAllVariables() map[string]*ssa.Variable
-	}); ok && len(holder.GetAllVariables()) > 0 {
-		return true
+	if seen == nil {
+		seen = make(map[int64]bool)
 	}
-	node, ok := value.(ssa.Node)
-	if !ok || !node.HasUsers() {
-		return false
-	}
-	if seen[value.GetId()] {
-		return false
-	}
-	seen[value.GetId()] = true
-	for _, user := range node.GetUsers() {
-		switch typed := user.(type) {
-		case *ssa.BinOp:
-			if binaryFoldsAway(typed) {
-				continue
-			}
-			if valueUsedSeen(typed, seen) {
-				return true
-			}
-		case *ssa.UnOp:
-			if valueUsedSeen(typed, seen) {
-				return true
-			}
-		case *ssa.TypeCast:
-			if valueUsedSeen(typed, seen) {
-				return true
-			}
-		case *ssa.Phi:
-			if valueUsedSeen(typed, seen) {
-				return true
-			}
-		default:
+	stack := []ssa.Value{value}
+	for len(stack) > 0 {
+		cur := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if cur == nil {
+			continue
+		}
+		if holder, ok := cur.(interface {
+			GetAllVariables() map[string]*ssa.Variable
+		}); ok && len(holder.GetAllVariables()) > 0 {
 			return true
+		}
+		node, ok := cur.(ssa.Node)
+		if !ok || !node.HasUsers() {
+			continue
+		}
+		id := cur.GetId()
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		for _, user := range node.GetUsers() {
+			switch typed := user.(type) {
+			case *ssa.BinOp:
+				if binaryFoldsAway(typed) {
+					continue
+				}
+				stack = append(stack, typed)
+			case *ssa.UnOp:
+				stack = append(stack, typed)
+			case *ssa.TypeCast:
+				stack = append(stack, typed)
+			case *ssa.Phi:
+				stack = append(stack, typed)
+			default:
+				return true
+			}
 		}
 	}
 	return false

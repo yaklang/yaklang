@@ -1,6 +1,7 @@
 package loong64
 
 import (
+	"encoding/binary"
 	"sort"
 
 	"golang.org/x/arch/loong64/loong64asm"
@@ -149,7 +150,7 @@ func (s *boundaryScanner) addSymbols() {
 }
 
 func (s *boundaryScanner) addEHFrame() {
-	for _, entry := range ehframe.Entries(s.hints.EHFrame, s.hints.EHFrameAddr) {
+	for _, entry := range ehframe.EntriesWithOrder(s.hints.EHFrame, s.hints.EHFrameAddr, binary.LittleEndian, 8) {
 		s.add(entry.Location, entry.Range, "", core.BoundaryEHFrame, priorityEHFrame)
 	}
 }
@@ -291,9 +292,11 @@ func (s *boundaryScanner) walkFunction(start, limit uint64) (uint64, []uint64) {
 		}
 		name := nameOf(inst.Op)
 		switch {
-		case isCall(name):
-			if target, ok := branchTarget(name, args(inst), address); ok {
-				calls = append(calls, target)
+		case isCall(name) || isIndirectCall(inst):
+			if isCall(name) {
+				if target, ok := branchTarget(name, args(inst), address); ok {
+					calls = append(calls, target)
+				}
 			}
 			work = append(work, end)
 		case isBranch(name):
@@ -301,7 +304,11 @@ func (s *boundaryScanner) walkFunction(start, limit uint64) (uint64, []uint64) {
 				work = append(work, target)
 			}
 			work = append(work, end)
-		case isTerminator(name):
+		case trimmed(name) == "b":
+			if target, ok := branchTarget(name, args(inst), address); ok && target >= start && target < limit {
+				work = append(work, target)
+			}
+		case isTerminatorInst(inst):
 			// No successors inside this function.
 		default:
 			work = append(work, end)

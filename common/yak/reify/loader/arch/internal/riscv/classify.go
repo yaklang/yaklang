@@ -10,7 +10,8 @@ import (
 func isLoad(name string) bool {
 	// The exclusive loads keep their width suffix after trimming.
 	switch trimmed(name) {
-	case "lb", "lh", "lw", "ld", "lbu", "lhu", "lwu", "flw", "fld", "lr", "lr.w", "lr.d":
+	case "lb", "lh", "lw", "ld", "lbu", "lhu", "lwu", "flw", "fld", "lr", "lr.w", "lr.d",
+		"c.lw", "c.ld", "c.lwsp", "c.ldsp", "c.flw", "c.fld", "c.flwsp", "c.fldsp":
 		return true
 	}
 	return false
@@ -18,7 +19,8 @@ func isLoad(name string) bool {
 
 func isStore(name string) bool {
 	switch trimmed(name) {
-	case "sb", "sh", "sw", "sd", "fsw", "fsd", "sc", "sc.w", "sc.d":
+	case "sb", "sh", "sw", "sd", "fsw", "fsd", "sc", "sc.w", "sc.d",
+		"c.sw", "c.sd", "c.swsp", "c.sdsp", "c.fsw", "c.fsd", "c.fswsp", "c.fsdsp":
 		return true
 	}
 	return false
@@ -50,7 +52,8 @@ func trimmed(name string) string {
 func isBranch(name string) bool {
 	switch trimmed(name) {
 	case "beq", "bne", "blt", "bge", "bltu", "bgeu",
-		"beqz", "bnez", "blez", "bgez", "bltz", "bgtz":
+		"beqz", "bnez", "blez", "bgez", "bltz", "bgtz",
+		"c.beqz", "c.bnez":
 		return true
 	}
 	return false
@@ -66,19 +69,48 @@ func isJump(name string) bool {
 
 func isCall(op riscv64asm.Op) bool {
 	name := opName(op)
-	return name == "jal" || name == "jalr" || name == "call"
+	return name == "jal" || name == "jalr" || name == "call" || name == "c.jal" || name == "c.jalr"
+}
+
+// isCallInst distinguishes genuine calls (rd != x0, or c.jal/c.jalr/call) from
+// intra-function jumps (jal x0, offset / c.j) and returns (jalr x0, 0(x1) / c.jr).
+func isCallInst(inst riscv64asm.Inst) bool {
+	name := opName(inst.Op)
+	switch name {
+	case "call", "c.jal", "c.jalr":
+		return true
+	case "jal", "jalr":
+		if inst.Args[0] == nil {
+			return false
+		}
+		rd, _, ok := registerName(argRegister(inst.Args[0]))
+		return ok && rd != "" && rd != "x0"
+	default:
+		return false
+	}
 }
 
 func isTerminator(op riscv64asm.Op) bool {
 	name := opName(op)
 	switch name {
-	case "jal", "jalr", "j", "jr", "ret", "ecall", "ebreak", "mret", "sret", "uret", "c.ebreak":
+	case "jal", "jalr", "j", "jr", "c.j", "c.jr", "ret", "tail", "ecall", "ebreak", "mret", "sret", "uret", "c.ebreak":
 		return true
 	}
 	if isBranch(name) {
 		return true
 	}
 	return false
+}
+
+func isTerminatorInst(inst riscv64asm.Inst) bool {
+	name := opName(inst.Op)
+	switch name {
+	case "j", "jr", "c.j", "c.jr", "ret", "tail", "ecall", "ebreak", "mret", "sret", "uret", "c.ebreak":
+		return true
+	case "jal", "jalr":
+		return !isCallInst(inst)
+	}
+	return isBranch(name)
 }
 
 func isSystemLike(name string) bool {
@@ -94,11 +126,7 @@ func isFloat(name string) bool {
 	if len(name) < 2 {
 		return false
 	}
-	switch name[0] {
-	case 'f', 'c':
-		return true
-	}
-	return false
+	return name[0] == 'f'
 }
 
 // branchTarget returns the static target of a branch or jump. A zero offset is

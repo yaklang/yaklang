@@ -34,18 +34,27 @@ func reorderReversePostorder(function *core.Function) {
 	}
 	visited := make([]bool, len(function.Blocks))
 	postorder := make([]int, 0, len(function.Blocks))
-	var visit func(int)
-	visit = func(position int) {
-		if visited[position] {
-			return
-		}
-		visited[position] = true
-		for _, next := range successors[position] {
-			visit(next)
-		}
-		postorder = append(postorder, position)
+	type dfsFrame struct {
+		pos     int
+		nextIdx int
 	}
-	visit(0)
+	visited[0] = true
+	stack := []dfsFrame{{pos: 0, nextIdx: 0}}
+	for len(stack) > 0 {
+		top := &stack[len(stack)-1]
+		succs := successors[top.pos]
+		if top.nextIdx < len(succs) {
+			next := succs[top.nextIdx]
+			top.nextIdx++
+			if !visited[next] {
+				visited[next] = true
+				stack = append(stack, dfsFrame{pos: next, nextIdx: 0})
+			}
+			continue
+		}
+		postorder = append(postorder, top.pos)
+		stack = stack[:len(stack)-1]
+	}
 	blocks := make([]core.Block, 0, len(function.Blocks))
 	for index := len(postorder) - 1; index >= 0; index-- {
 		blocks = append(blocks, function.Blocks[postorder[index]])

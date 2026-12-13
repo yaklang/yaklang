@@ -26,7 +26,7 @@ func (Loader) Description() string      { return core.FormatDescription(core.For
 func (Loader) Match(prefix []byte) bool { return core.CheckFormat(prefix) == core.FormatELF }
 
 func (Loader) Check(r *core.ByteReader) (*core.CheckResult, error) {
-	image, target, _, diagnostics, _, err := inspectELF(r, core.LoadOptions{})
+	image, target, _, diagnostics, _, err := inspectELFContext(context.Background(), r, core.LoadOptions{})
 	if err != nil {
 		return nil, err
 	}
@@ -42,7 +42,10 @@ func (Loader) Load(ctx context.Context, r *core.ByteReader) (*core.Artifact, err
 // relocation sections and DWARF, which is where a large stripped Go image
 // spends most of its open time.
 func (Loader) LoadProfile(ctx context.Context, r *core.ByteReader, options core.LoadOptions) (*core.Artifact, error) {
-	image, target, hints, diagnostics, debug, err := inspectELF(r, options)
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	image, target, hints, diagnostics, debug, err := inspectELFContext(ctx, r, options)
 	if err != nil {
 		return nil, err
 	}
@@ -56,6 +59,10 @@ func (Loader) LoadProfile(ctx context.Context, r *core.ByteReader, options core.
 }
 
 func inspectELF(reader *core.ByteReader, options core.LoadOptions) (*core.Image, core.Target, *core.BoundaryHints, []core.Diagnostic, *dwarf.Data, error) {
+	return inspectELFContext(context.Background(), reader, options)
+}
+
+func inspectELFContext(ctx context.Context, reader *core.ByteReader, options core.LoadOptions) (*core.Image, core.Target, *core.BoundaryHints, []core.Diagnostic, *dwarf.Data, error) {
 	file, err := elf.NewFile(reader)
 	if err != nil {
 		return nil, core.Target{}, nil, nil, nil, err
@@ -89,9 +96,10 @@ func inspectELF(reader *core.ByteReader, options core.LoadOptions) (*core.Image,
 	if libraries, err := file.ImportedLibraries(); err == nil {
 		image.DynamicLibraries = libraries
 	}
-	// A relocatable object carries no assigned addresses; the sections are laid
-	// out from this base so each range stays distinct.
-	relocatableBase := uint64(0)
+	// A relocatable object carries no assigned addresses; lay sections out from
+	// a non-zero synthetic base so each range stays distinct and the first
+	// symbol does not land at address 0 (which SymbolAt treats as absent).
+	relocatableBase := uint64(0x10000)
 	if file.Entry != 0 {
 		entry := file.Entry
 		image.Entry = &entry
@@ -144,7 +152,7 @@ func inspectELF(reader *core.ByteReader, options core.LoadOptions) (*core.Image,
 	var relocations []core.Relocation
 	var descriptors map[uint64]uint64
 	if !options.SkipRelocations {
-		relocations = relativeRelocations(file)
+		relocations = relativeRelocations(ctx, file)
 	}
 	if !options.SkipSymbols {
 		if !options.SkipRelocations {
@@ -433,6 +441,10 @@ func parseELFSymbols(file *elf.File, image *core.Image, bases map[elf.SectionInd
 		})
 	}
 
+	var cachedARMPLT []uint64
+	if file.Machine == elf.EM_ARM {
+		cachedARMPLT = armPLTEntries(file)
+	}
 	for _, set := range []struct {
 		relocations []elfRelocation
 		plt         bool
@@ -449,10 +461,14 @@ func parseELFSymbols(file *elf.File, image *core.Image, bases map[elf.SectionInd
 				continue
 			}
 			kind := elfSymbolKind(symbol)
+			ptrSize := uint64(8)
+			if file.Class == elf.ELFCLASS32 {
+				ptrSize = 4
+			}
 			add(sym.Symbol{
 				Name:     symbol.Name,
 				Address:  relocation.offset,
-				Size:     8,
+				Size:     ptrSize,
 				Kind:     kind,
 				Imported: true,
 				Library:  symbol.Library,
@@ -461,7 +477,7 @@ func parseELFSymbols(file *elf.File, image *core.Image, bases map[elf.SectionInd
 			if !set.plt {
 				continue
 			}
-			pltAddress, ok := elfPLTAddress(file, index)
+			pltAddress, ok := elfPLTAddressCached(file, index, cachedARMPLT)
 			if !ok {
 				continue
 			}
@@ -542,6 +558,14 @@ func elfRelocations(file *elf.File, relaName, relName string) []elfRelocation {
 // elfPLTAddress maps a relocation index to its PLT stub. x86-64 reserves the
 // first .plt entry; .plt.sec, when present, has one entry per import.
 func elfPLTAddress(file *elf.File, index int) (uint64, bool) {
+	var armEntries []uint64
+	if file.Machine == elf.EM_ARM {
+		armEntries = armPLTEntries(file)
+	}
+	return elfPLTAddressCached(file, index, armEntries)
+}
+
+func elfPLTAddressCached(file *elf.File, index int, armEntries []uint64) (uint64, bool) {
 	// The stub size follows the relocation the architecture uses: sixteen bytes
 	// on x86, ARM64, RISC-V and LoongArch; twenty-four on PowerPC64; thirty-two
 	// on s390x; twelve on 32-bit ARM, which keeps a four-byte literal.
@@ -561,9 +585,9 @@ func elfPLTAddress(file *elf.File, index int) (uint64, bool) {
 		// The ARM PLT is not uniform: the linker inserts a four-byte Thumb
 		// trampoline where an import is only reachable through one. Reading the
 		// stub addresses out of the section is exact, a fixed stride is not.
-		if entries := armPLTEntries(file); entries != nil {
-			if index < len(entries) {
-				return entries[index], true
+		if armEntries != nil {
+			if index < len(armEntries) {
+				return armEntries[index], true
 			}
 			return 0, false
 		}
@@ -825,7 +849,14 @@ func LoaderArchitecture(machine elf.Machine, bits int) core.Architecture {
 // needs: executable ranges, .eh_frame, init/fini targets, PLT stubs and GOT
 // resolutions. It never decodes instructions.
 func parseELFHints(file *elf.File, image *core.Image, bases map[elf.SectionIndex]uint64) *core.BoundaryHints {
-	hints := &core.BoundaryHints{GOTRelocs: make(map[uint64]uint64)}
+	byteOrder := core.LittleEndian
+	if file.ByteOrder == binary.BigEndian {
+		byteOrder = core.BigEndian
+	}
+	hints := &core.BoundaryHints{
+		ByteOrder: byteOrder,
+		GOTRelocs: make(map[uint64]uint64),
+	}
 	if file.Machine == elf.EM_PPC64 && file.ByteOrder == binary.LittleEndian {
 		// ELFv2 keeps a local entry point eight bytes past the global one, and a
 		// local call targets it.
@@ -866,17 +897,26 @@ func parseELFHints(file *elf.File, image *core.Image, bases map[elf.SectionIndex
 	}
 
 	relocTargets := elfRelocationTargets(file)
+	wordSize := uint64(8)
+	if file.Class == elf.ELFCLASS32 {
+		wordSize = 4
+	}
 	for _, name := range []string{".init_array", ".fini_array"} {
 		section := file.Section(name)
-		if section == nil || section.FileSize < 8 {
+		if section == nil || section.FileSize < wordSize {
 			continue
 		}
 		data, err := section.Data()
 		if err != nil {
 			continue
 		}
-		for offset := uint64(0); offset+8 <= uint64(len(data)); offset += 8 {
-			address := file.ByteOrder.Uint64(data[offset:])
+		for offset := uint64(0); offset+wordSize <= uint64(len(data)); offset += wordSize {
+			var address uint64
+			if wordSize == 4 {
+				address = uint64(file.ByteOrder.Uint32(data[offset:]))
+			} else {
+				address = file.ByteOrder.Uint64(data[offset:])
+			}
 			if target, ok := relocTargets[section.Addr+offset]; ok {
 				address = target
 			}
@@ -886,6 +926,10 @@ func parseELFHints(file *elf.File, image *core.Image, bases map[elf.SectionIndex
 		}
 	}
 
+	var cachedARMPLT []uint64
+	if file.Machine == elf.EM_ARM {
+		cachedARMPLT = armPLTEntries(file)
+	}
 	dynamicSymbols, _ := file.DynamicSymbols()
 	for _, set := range []struct {
 		relocations []elfRelocation
@@ -903,7 +947,7 @@ func parseELFHints(file *elf.File, image *core.Image, bases map[elf.SectionIndex
 				continue
 			}
 			if set.plt {
-				if pltAddress, ok := elfPLTAddress(file, index); ok {
+				if pltAddress, ok := elfPLTAddressCached(file, index, cachedARMPLT); ok {
 					hints.PLTTargets = append(hints.PLTTargets, core.PLTEntry{Address: pltAddress, Name: symbol.Name})
 					hints.GOTRelocs[relocation.offset] = pltAddress
 				}
@@ -921,30 +965,22 @@ func parseELFHints(file *elf.File, image *core.Image, bases map[elf.SectionIndex
 func elfRelocationTargets(file *elf.File) map[uint64]uint64 {
 	result := make(map[uint64]uint64)
 	dynamicSymbols, _ := file.DynamicSymbols()
-	for _, name := range []string{".rela.dyn", ".rela.plt"} {
-		section := file.Section(name)
-		if section == nil {
-			continue
-		}
-		data, err := section.Data()
-		if err != nil {
-			continue
-		}
-		const entrySize = 24
-		for offset := 0; offset+entrySize <= len(data); offset += entrySize {
-			slot := file.ByteOrder.Uint64(data[offset:])
-			info := file.ByteOrder.Uint64(data[offset+8:])
-			addend := int64(file.ByteOrder.Uint64(data[offset+16:]))
-			symbolIndex := int(elf.R_SYM64(info))
-			target := addend
-			if symbolIndex > 0 && symbolIndex <= len(dynamicSymbols) {
-				symbol := dynamicSymbols[symbolIndex-1]
+	for _, pair := range [][2]string{{".rela.dyn", ".rel.dyn"}, {".rela.plt", ".rel.plt"}} {
+		for _, relocation := range elfRelocations(file, pair[0], pair[1]) {
+			var target int64
+			if file.Class == elf.ELFCLASS32 {
+				target = int64(int32(relocation.addend))
+			} else {
+				target = int64(relocation.addend)
+			}
+			if relocation.symIndex > 0 && int(relocation.symIndex) <= len(dynamicSymbols) {
+				symbol := dynamicSymbols[relocation.symIndex-1]
 				if symbol.Section != elf.SHN_UNDEF {
 					target += int64(symbol.Value)
 				}
 			}
 			if target > 0 {
-				result[slot] = uint64(target)
+				result[relocation.offset] = uint64(target)
 			}
 		}
 	}
@@ -958,7 +994,7 @@ func elfRelocationTargets(file *elf.File) map[uint64]uint64 {
 // the name is kept even when the address is only known at load time. A
 // position-independent image leaves zero in the file, so a reader that ignores
 // these entries sees an empty slot where a pointer is.
-func relativeRelocations(file *elf.File) []core.Relocation {
+func relativeRelocations(ctx context.Context, file *elf.File) []core.Relocation {
 	var result []core.Relocation
 	dynamicSymbols, _ := file.DynamicSymbols()
 	for _, pair := range [][2]string{{".rela.dyn", ".rel.dyn"}, {".rela.plt", ".rel.plt"}} {
@@ -978,28 +1014,29 @@ func relativeRelocations(file *elf.File) []core.Relocation {
 			result = append(result, entry)
 		}
 	}
-	result = append(result, relrRelocations(file)...)
+	result = append(result, relrRelocations(ctx, file)...)
 	return result
 }
 
 // relrRelocations decodes SHT_RELR (DT_RELR) entries. A RELR stream stores
 // either a direct address (low bit clear) or a bitmap (low bit set) whose bits
-// select consecutive 8-byte slots after the previous address. The addend is
+// select consecutive word-sized slots after the previous address. The addend is
 // the value already present in the slot, so reading the image bytes recovers
 // the pointer a relative relocation would write.
-func relrRelocations(file *elf.File) []core.Relocation {
+func relrRelocations(ctx context.Context, file *elf.File) []core.Relocation {
 	section := file.Section(".relr.dyn")
 	if section == nil || section.Type != elf.SectionType(19) || section.Size == 0 {
-		return nil
-	}
-	data, err := section.Data()
-	if err != nil || len(data) < 8 {
 		return nil
 	}
 	entrySize := uint64(8)
 	if file.Class == elf.ELFCLASS32 {
 		entrySize = 4
 	}
+	data, err := section.Data()
+	if err != nil || uint64(len(data)) < entrySize {
+		return nil
+	}
+	bitmapBits := entrySize*8 - 1 // 63 on ELF64, 31 on ELF32
 	readWord := func(offset uint64) uint64 {
 		if offset+entrySize > uint64(len(data)) {
 			return 0
@@ -1009,53 +1046,74 @@ func relrRelocations(file *elf.File) []core.Relocation {
 		}
 		return file.ByteOrder.Uint64(data[offset:])
 	}
-	readSlot := func(address uint64) uint64 {
-		for index := range file.Sections {
-			candidate := file.Sections[index]
-			if candidate.Type == elf.SHT_NOBITS || candidate.Addr == 0 {
-				continue
-			}
-			if address < candidate.Addr || address+8 > candidate.Addr+candidate.Size {
-				continue
-			}
-			sectionData, readErr := candidate.Data()
-			if readErr != nil {
-				return 0
-			}
-			offset := address - candidate.Addr
-			if offset+8 > uint64(len(sectionData)) {
-				return 0
-			}
-			return file.ByteOrder.Uint64(sectionData[offset:])
+	// Pre-collect file-backed allocatable sections once and read 4/8 bytes on the
+	// stack via ReadAt instead of calling candidate.Data() per slot (which would
+	// re-copy multi-megabyte .data.rel.ro sections tens of thousands of times).
+	var backed []*elf.Section
+	for _, s := range file.Sections {
+		if s.Type == elf.SHT_NOBITS || s.Addr == 0 || s.FileSize < entrySize {
+			continue
 		}
-		return 0
+		backed = append(backed, s)
+	}
+	var lastSec *elf.Section
+	readSlot := func(address uint64) uint64 {
+		var target *elf.Section
+		if lastSec != nil && address >= lastSec.Addr && address-lastSec.Addr+entrySize <= lastSec.FileSize {
+			target = lastSec
+		} else {
+			for _, candidate := range backed {
+				if address >= candidate.Addr && address-candidate.Addr+entrySize <= candidate.FileSize {
+					target = candidate
+					lastSec = candidate
+					break
+				}
+			}
+		}
+		if target == nil {
+			return 0
+		}
+		var slot [8]byte
+		off := int64(address - target.Addr)
+		n, readErr := target.ReadAt(slot[:entrySize], off)
+		if readErr != nil && uint64(n) < entrySize {
+			return 0
+		}
+		if entrySize == 4 {
+			return uint64(file.ByteOrder.Uint32(slot[:4]))
+		}
+		return file.ByteOrder.Uint64(slot[:8])
 	}
 	var result []core.Relocation
+	relType := elfRelocationTypeName(file.Machine, 8)
 	add := func(address uint64) {
 		if address == 0 {
 			return
 		}
 		result = append(result, core.Relocation{
 			Address: address, Value: readSlot(address),
-			Type: elfRelocationTypeName(file.Machine, 8),
+			Type: relType,
 		})
 	}
 	var next uint64
 	for offset := uint64(0); offset+entrySize <= uint64(len(data)); offset += entrySize {
+		if len(result)&4095 == 0 && ctx != nil && ctx.Err() != nil {
+			return result
+		}
 		word := readWord(offset)
 		if word&1 == 0 {
 			next = word
 			add(next)
-			next += 8
+			next += entrySize
 			continue
 		}
-		for bit := uint64(0); bit < 63; bit++ {
+		for bit := uint64(0); bit < bitmapBits; bit++ {
 			if word&(uint64(1)<<(bit+1)) == 0 {
 				continue
 			}
-			add(next + bit*8)
+			add(next + bit*entrySize)
 		}
-		next += 63 * 8
+		next += bitmapBits * entrySize
 	}
 	return result
 }

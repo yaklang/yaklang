@@ -20,6 +20,7 @@ type config struct {
 	saveTimeout     time.Duration
 	saveParallelism int
 	persistLimit    int
+	maxQueued       int64
 	// saveByteBudget flushes the current batch once another item would exceed
 	// it. saveByteSize and skipEviction are declared with the caller's own
 	// element type; the option closes over that type and erases it here, so the
@@ -110,6 +111,18 @@ func WithSaveByteBudget[T any](budget int, sizeOf func(T) int) Option {
 			}
 			return sizeOf(value)
 		}
+	}
+}
+
+// WithMaxQueued bounds the number of items waiting in Save's async buffer.
+// Producers briefly throttle while the queue exceeds limit until the saver
+// drains or its context is canceled. limit <= 0 disables backpressure.
+func WithMaxQueued(limit int64) Option {
+	return func(c *config) {
+		if limit < 0 {
+			limit = 0
+		}
+		c.maxQueued = limit
 	}
 }
 

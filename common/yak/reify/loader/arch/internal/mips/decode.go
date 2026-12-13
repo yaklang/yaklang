@@ -187,7 +187,7 @@ func buildFunctions(profile Profile, decoded []instruction, start, end uint64, d
 // transfer occupies in the same block. MIPS every branch and jump has a delay
 // slot; a trap-like terminator does not.
 func delaySlotSize(name string) uint64 {
-	if isBranch(name) || isJump(name) {
+	if isBranch(name) || isJump(name) || isCall(name) {
 		return 4
 	}
 	return 0

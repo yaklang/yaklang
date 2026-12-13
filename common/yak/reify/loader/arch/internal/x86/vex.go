@@ -190,12 +190,45 @@ func parseVector(mode int, code []byte) (*vectorEncoding, error) {
 	encoding.size = pos
 	encoding.store = vectorStore(mapID, opcode)
 	encoding.memory = mod != 3
+	if bmiName, isBMI := bmiIntegerName(mapID, opcode, pp, reg&7, evex); isBMI {
+		encoding.name = bmiName
+		gprBits := uint16(32)
+		if w && mode == 64 {
+			gprBits = 64
+		}
+		encoding.width = gprBits
+		// BLSR/BLSMSK/BLSI (map 2, 0xf3) use vvvv as destination and reg as opcode ext.
+		if mapID == 2 && opcode == 0xf3 {
+			encoding.dest = gprRegisterName(vvvv, gprBits)
+			if mod == 3 {
+				encoding.sources = append(encoding.sources, gprRegisterName(rm, gprBits))
+			}
+		} else {
+			encoding.dest = gprRegisterName(reg, gprBits)
+			if mapID == 2 && opcode == 0xf6 && pp == 3 {
+				// MULX r32a, r32b, r/m32: dest1=reg, dest2=vvvv, implicit src=edx/rdx.
+				encoding.sources = append(encoding.sources, gprRegisterName(vvvv, gprBits))
+				encoding.sources = append(encoding.sources, gprRegisterName(2, gprBits))
+			} else if mapID != 3 || opcode != 0xf0 {
+				// 3-operand BMI1/BMI2 (ANDN, BZHI, PEXT, PDEP, BEXTR, SHLX, SARX, SHRX)
+				// always use vvvv (including vvvv==0 -> eax/rax).
+				encoding.sources = append(encoding.sources, gprRegisterName(vvvv, gprBits))
+			}
+			if mod == 3 {
+				encoding.sources = append(encoding.sources, gprRegisterName(rm, gprBits))
+			}
+		}
+		return encoding, nil
+	}
 	encoding.dest = vectorRegisterName(reg, width)
 	if encoding.store {
 		// The store forms read ModRM.reg instead of writing it.
 		encoding.sources = append(encoding.sources, encoding.dest)
 	}
-	if vvvv != 0 {
+	// Include vvvv even when vvvv == 0 (xmm0/ymm0/zmm0) for non-move vector ops
+	// that use VEX.vvvv as a real source operand; pure 2-operand moves/loads/stores
+	// leave VEX.vvvv as 1111b (decoded 0).
+	if vvvv != 0 || vectorUsesVVVV(mapID, opcode) {
 		encoding.sources = append(encoding.sources, vectorRegisterName(vvvv, width))
 	}
 	if mod == 3 {
@@ -258,6 +291,94 @@ func vectorName(mapID int, opcode, pp int, w bool, evex bool) string {
 		return name
 	}
 	return fmt.Sprintf("vex.%d.%02x", mapID, opcode)
+}
+
+// bmiIntegerName recognizes VEX-encoded BMI1/BMI2 integer GPR instructions so
+// their operands are named as GPRs (eax..r15d / rax..r15) rather than xmm0..15.
+func bmiIntegerName(mapID int, opcode byte, pp, regExt int, evex bool) (string, bool) {
+	if evex {
+		return "", false
+	}
+	switch mapID {
+	case 2: // 0F 38
+		switch opcode {
+		case 0xf2:
+			if pp == 0 {
+				return "andn", true
+			}
+		case 0xf3:
+			if pp == 0 {
+				switch regExt {
+				case 1:
+					return "blsr", true
+				case 2:
+					return "blsmsk", true
+				case 3:
+					return "blsi", true
+				}
+			}
+		case 0xf5:
+			switch pp {
+			case 0:
+				return "bzhi", true
+			case 2:
+				return "pext", true
+			case 3:
+				return "pdep", true
+			}
+		case 0xf6:
+			if pp == 3 {
+				return "mulx", true
+			}
+		case 0xf7:
+			switch pp {
+			case 0:
+				return "bextr", true
+			case 1:
+				return "shlx", true
+			case 2:
+				return "sarx", true
+			case 3:
+				return "shrx", true
+			}
+		}
+	case 3: // 0F 3A
+		if opcode == 0xf0 && pp == 3 {
+			return "rorx", true
+		}
+	}
+	return "", false
+}
+
+func vectorUsesVVVV(mapID int, opcode byte) bool {
+	if mapID == 1 {
+		switch opcode {
+		case 0x10, 0x11, 0x28, 0x29, 0x2a, 0x2b, 0x2c, 0x2d, 0x2e, 0x2f,
+			0x50, 0x51, 0x52, 0x53, 0x5a, 0x5b, 0x6e, 0x6f, 0x70, 0x7e, 0x7f,
+			0xd7, 0xe6, 0xe7:
+			return false
+		}
+		return true
+	}
+	return false
+}
+
+var gprNames32 = [16]string{
+	"eax", "ecx", "edx", "ebx", "esp", "ebp", "esi", "edi",
+	"r8d", "r9d", "r10d", "r11d", "r12d", "r13d", "r14d", "r15d",
+}
+
+var gprNames64 = [16]string{
+	"rax", "rcx", "rdx", "rbx", "rsp", "rbp", "rsi", "rdi",
+	"r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15",
+}
+
+func gprRegisterName(index int, width uint16) string {
+	idx := index & 15
+	if width == 64 {
+		return gprNames64[idx]
+	}
+	return gprNames32[idx]
 }
 
 // vectorRegisterName returns the vector register name of one register index.

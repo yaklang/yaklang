@@ -24,8 +24,25 @@ func (l *lifter) load(ins instruction) {
 		l.unsupported(ins)
 		return
 	}
-	value := l.loadValue(ins.address, pointer, widthOf(nameOf(ins.inst.Op), bits))
+	op := nameOf(ins.inst.Op)
+	width := widthOf(op, bits)
+	value := l.loadValue(ins.address, pointer, width)
+	if width < bits {
+		ext := core.OpZeroExtend
+		if isSignExtendingLoad(op) {
+			ext = core.OpSignExtend
+		}
+		value = l.operation(ins, ext, []core.Operand{l.value(value)}, bits, core.EffectNone)
+	}
 	l.writeRegister(ins.address, destination, bits, value)
+}
+
+func isSignExtendingLoad(name string) bool {
+	switch name {
+	case "ld.b", "ld.h", "ld.w", "ldx.b", "ldx.h", "ldx.w":
+		return true
+	}
+	return false
 }
 
 // store lifts one store.
@@ -50,14 +67,39 @@ func (l *lifter) store(ins instruction) {
 }
 
 // memoryPointer builds the effective address of one load or store. LoongArch
-// writes the base register and then the displacement, so both come from the
-// operand list.
+// supports base + simm (ld.*/st.*) and base + index register (ldx.*/stx.*).
 func (l *lifter) memoryPointer(ins instruction, operands []loong64asm.Arg) (core.ValueID, bool) {
-	base, displacement, ok := memoryOperand(operands)
-	if !ok {
-		return 0, false
+	// First try immediate displacement form: [..., base, simm16].
+	for index := len(operands) - 1; index >= 1; index-- {
+		displacement, ok := operands[index].(loong64asm.Simm16)
+		if !ok {
+			continue
+		}
+		base, ok := operands[index-1].(loong64asm.Reg)
+		if !ok {
+			continue
+		}
+		baseName, _, ok := registerName(base)
+		if !ok {
+			continue
+		}
+		return l.addressFromBase(ins, baseName, int64(displacement.Imm)), true
 	}
-	return l.addressFromBase(ins, base, displacement), true
+	// Register-indexed form (ldx.*/stx.*): operands[1] = rj (base), operands[2] = rk (index).
+	if len(operands) >= 3 {
+		base, baseOK := operands[1].(loong64asm.Reg)
+		index, indexOK := operands[2].(loong64asm.Reg)
+		if baseOK && indexOK {
+			baseName, _, bOK := registerName(base)
+			indexName, _, iOK := registerName(index)
+			if bOK && iOK {
+				basePtr := l.pointerFrom(ins.address, l.readRegister(ins.address, baseName, addressBits))
+				idxVal := l.readRegister(ins.address, indexName, addressBits)
+				return l.addAddress(ins, basePtr, idxVal), true
+			}
+		}
+	}
+	return 0, false
 }
 
 // memoryOperand returns the base register and the displacement of one load or
@@ -316,7 +358,24 @@ func (l *lifter) arithmetic(ins instruction) (core.ValueID, bool) {
 	} else {
 		right = left
 	}
-	result := l.operation(ins, kind, []core.Operand{l.value(left), l.value(right)}, destinationBits, core.EffectNone)
+	var result core.ValueID
+	switch {
+	case name == "andn":
+		notRight := l.operation(ins, core.OpNot, []core.Operand{l.value(right)}, destinationBits, core.EffectNone)
+		result = l.operation(ins, core.OpAnd, []core.Operand{l.value(left), l.value(notRight)}, destinationBits, core.EffectNone)
+	case name == "orn":
+		notRight := l.operation(ins, core.OpNot, []core.Operand{l.value(right)}, destinationBits, core.EffectNone)
+		result = l.operation(ins, core.OpOr, []core.Operand{l.value(left), l.value(notRight)}, destinationBits, core.EffectNone)
+	case kind == core.OpIntrinsic:
+		result = l.operation(ins, core.OpIntrinsic, []core.Operand{
+			symbolOperand("loong64." + name), l.value(left), l.value(right),
+		}, destinationBits, core.EffectNone)
+	default:
+		result = l.operation(ins, kind, []core.Operand{l.value(left), l.value(right)}, destinationBits, core.EffectNone)
+		if name == "nor" {
+			result = l.operation(ins, core.OpNot, []core.Operand{l.value(result)}, destinationBits, core.EffectNone)
+		}
+	}
 	l.writeRegister(ins.address, destination, destinationBits, result)
 	return result, true
 }
@@ -379,15 +438,13 @@ func binaryOpcode(name string) (core.Opcode, bool) {
 		return core.OpMul, true
 	case "div.w", "div.d":
 		return core.OpSDiv, true
-	case "div.wu", "div.du", "mod.w", "mod.d":
+	case "div.wu", "div.du":
 		return core.OpUDiv, true
-	case "mod.wu", "mod.du":
-		return core.OpUDiv, true
+	case "mod.w", "mod.d", "mod.wu", "mod.du":
+		return core.OpIntrinsic, true
 	case "and", "andi":
 		return core.OpAnd, true
-	case "or", "ori":
-		return core.OpOr, true
-	case "nor":
+	case "or", "ori", "nor":
 		return core.OpOr, true
 	case "xor", "xori":
 		return core.OpXor, true
@@ -399,8 +456,10 @@ func binaryOpcode(name string) (core.Opcode, bool) {
 		return core.OpAShr, true
 	case "rotri.w", "rotri.d", "rotri.b", "rotri.h":
 		return core.OpIntrinsic, true
-	case "slt", "sltu", "slti", "sltui":
+	case "slt", "slti":
 		return core.OpSLess, true
+	case "sltu", "sltui":
+		return core.OpULess, true
 	case "alsl.w", "alsl.d", "alsl.wu", "bytepick.w", "bytepick.d",
 		"andn", "orn", "mulw.d.w", "mulw.d.wu":
 		return core.OpIntrinsic, true
