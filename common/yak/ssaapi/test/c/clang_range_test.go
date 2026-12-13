@@ -62,6 +62,7 @@ int main() {
 			ssa.ToConstInst)
 	})
 
+	// The entry file keeps a blank line for an include that emits no text.
 	t.Run("test macro with include", func(t *testing.T) {
 		headerCode := `
 #ifndef CONFIG_H
@@ -102,18 +103,18 @@ int main() {
 
 		max := results.GetValues("max")
 		check(t, max, []string{
-			"4:15 - 4:19: 1024"},
+			"5:15 - 5:19: 1024"},
 			ssa.ToConstInst)
 
 		min := results.GetValues("min")
 		check(t, min, []string{
-			"5:15 - 5:18: 128"},
+			"6:15 - 6:18: 128"},
 			ssa.ToConstInst)
 
 		result := results.GetValues("result")
 		check(t, result, []string{
-			"4:15 - 4:19: 1024",
-			"5:15 - 5:18: 128"},
+			"5:15 - 5:19: 1024",
+			"6:15 - 6:18: 128"},
 			ssa.ToConstInst)
 	})
 
@@ -164,13 +165,13 @@ int main() {
 
 		factor := results.GetValues("factor")
 		check(t, factor, []string{
-			"4:18 - 4:19: 4"},
+			"5:18 - 5:19: 4"},
 			ssa.ToConstInst)
 
 		size := results.GetValues("size")
 		check(t, size, []string{
-			"4:18 - 4:19: 4",
-			"5:16 - 5:18: 64"},
+			"5:18 - 5:19: 4",
+			"6:16 - 6:18: 64"},
 			ssa.ToConstInst)
 	})
 
@@ -224,9 +225,9 @@ int main() {
 
 		value := results.GetValues("value")
 		check(t, value, []string{
-			"4:17 - 4:19: 10",
-			"4:22 - 4:24: 20",
-			"4:27 - 4:28: 5"},
+			"5:17 - 5:19: 10",
+			"5:22 - 5:24: 20",
+			"5:27 - 5:28: 5"},
 			ssa.ToConstInst)
 	})
 
@@ -263,7 +264,7 @@ int main() {
 
 		value := results.GetValues("value")
 		check(t, value, []string{
-			"4:17 - 4:18: 7"},
+			"5:17 - 5:18: 7"},
 			ssa.ToConstInst)
 	})
 

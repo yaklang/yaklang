@@ -72,7 +72,14 @@ func (ctx *tuExpandCtx) expandSource(src, filePath string) []string {
 		}
 
 		if incPath, system, ok := ParseIncludePath(line); ok {
-			outLines = append(outLines, ctx.ingestInclude(incPath, system)...)
+			included := ctx.ingestInclude(incPath, system)
+			// Keep the entry file's line numbers when an include emits no
+			// text. Padding nested headers would shift the caller's lines.
+			if ctx.includeDepth == 0 && len(included) == 0 {
+				outLines = append(outLines, "")
+			} else {
+				outLines = append(outLines, included...)
+			}
 			continue
 		}
 
