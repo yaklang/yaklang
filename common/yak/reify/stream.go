@@ -760,6 +760,15 @@ func streamSSAOrSource(ctx context.Context, w io.Writer, emitHeader func() error
 			prefetched[i].ready = make(chan struct{})
 		}
 		prefetchCtx, cancelPrefetch := context.WithCancel(ctx)
+		summaryBatches := buildBatches(boundaries, settings.BatchSize, defaultSummaryBatchSize, defaultSummaryBatchMaxBytes)
+
+		// Use the existing prefetch worker to decode the next summary
+		// batch while the single SSA worker converts the current one.
+		// A rendezvous bounds lookahead to one LowIR batch.
+		var ahead chan summaryInput
+		if workers == 1 && len(summaryBatches) > 1 {
+			ahead = make(chan summaryInput)
+		}
 		prefetchWG.Add(1)
 		defer func() {
 			cancelPrefetch()
@@ -777,6 +786,13 @@ func streamSSAOrSource(ctx context.Context, w io.Writer, emitHeader func() error
 			fail := func(err error) {
 				prefetchErr = err
 				close(prefetchDone)
+			}
+
+			if ahead != nil {
+				if err := prefetchSummary(prefetchCtx, artifact, boundaries, summaryBatches, asmOptions, baseConvertOpts, ahead); err != nil {
+					fail(err)
+					return
+				}
 			}
 			for b := range batches {
 				select {
@@ -802,9 +818,13 @@ func streamSSAOrSource(ctx context.Context, w io.Writer, emitHeader func() error
 				}
 			}
 		}()
-		summaryBatches := buildBatches(boundaries, settings.BatchSize, defaultSummaryBatchSize, defaultSummaryBatchMaxBytes)
+
 		var err error
-		summary, err = buildProgramSummary(ctx, artifact, boundaries, summaryBatches, asmOptions, baseConvertOpts, workers, settings.Progress)
+		if ahead != nil {
+			summary, err = collectPrefetchedSummary(ctx, len(summaryBatches), ahead, settings.Progress)
+		} else {
+			summary, err = buildProgramSummary(ctx, artifact, boundaries, summaryBatches, asmOptions, baseConvertOpts, workers, settings.Progress)
+		}
 		if err != nil {
 			return err
 		}
@@ -1049,6 +1069,60 @@ func startSavePrefetch(ctx context.Context, artifact *core.Artifact, boundaries 
 		wg.Wait()
 	}
 	return ready, stop
+}
+
+type summaryInput struct {
+	convert lowir2ssa.BatchConversion
+	err     error
+}
+
+func prefetchSummary(ctx context.Context, artifact *core.Artifact, boundaries []core.FunctionBoundary, batches []funcBatch, asmOptions []asm2lowir.Option, options []lowir2ssa.Option, ready chan<- summaryInput) error {
+	for _, batch := range batches {
+		parsed, err := asm2lowir.ParseBatch(ctx, artifact, boundaries, batch.start, batch.end, core.FunctionID(batch.start+1), asmOptions...)
+		var convert lowir2ssa.BatchConversion
+		if err == nil && len(parsed.IR.Functions) > 0 {
+			convert, err = lowir2ssa.PrepareBatch(ctx, parsed.IR, options...)
+		}
+		select {
+		case ready <- summaryInput{convert: convert, err: err}:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func collectPrefetchedSummary(ctx context.Context, total int, ready <-chan summaryInput, progress func(ProgressInfo)) (*ssapass.ProgramSummary, error) {
+	summary := ssapass.NewProgramSummary()
+	for b := 0; b < total; b++ {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		case item := <-ready:
+			if item.err != nil {
+				return nil, item.err
+			}
+			if item.convert != nil {
+				conv, err := item.convert(ctx)
+				if err != nil {
+					return nil, err
+				}
+				summary.CollectProgram(conv.Program)
+			}
+		}
+		reportProgress(progress, "summary", b+1, total)
+	}
+	if err := ctx.Err(); err != nil {
+		return nil, err
+	}
+	summary.Finalize()
+	return summary, nil
 }
 
 func buildProgramSummary(ctx context.Context, artifact *core.Artifact, boundaries []core.FunctionBoundary, batches []funcBatch, asmOptions []asm2lowir.Option, baseConvertOpts []lowir2ssa.Option, workers int, progress func(ProgressInfo)) (*ssapass.ProgramSummary, error) {
