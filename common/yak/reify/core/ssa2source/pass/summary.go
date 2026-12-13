@@ -95,13 +95,12 @@ func (s *ProgramSummary) CollectFunctions(functions []*ssa.Function) {
 	if s == nil || len(functions) == 0 {
 		return
 	}
-	applyFunctionDefineOn(functions)
+	batch := collectSummaryBatch(functions)
+	applyFunctionDefineOn(batch)
 	inferTypesOn(functions, nil)
 
-	for _, fn := range functions {
-		if fn == nil || fn.IsExtern() {
-			continue
-		}
+	for _, item := range batch {
+		fn := item.fn
 		if fn.GetName() == "" {
 			continue
 		}
@@ -126,7 +125,7 @@ func (s *ProgramSummary) CollectFunctions(functions []*ssa.Function) {
 		}
 		fs.StringParams = paramMask
 
-		returns := functionReturns(fn)
+		returns := item.returns
 		if len(returns) == 0 {
 			fs.Flags &^= fsHasValue | fsAllInt
 		} else {
@@ -158,10 +157,10 @@ func (s *ProgramSummary) CollectFunctions(functions []*ssa.Function) {
 		// Record call usage, extern targets, and calls whose return value can
 		// flow into a Return value of fn (directly or via Add/Sub/Phi/TypeCast).
 		retPtrDepCalls := returnDependentCallIDs(returns)
-		eachCallInFunctions([]*ssa.Function{fn}, func(_ *ssa.Function, call *ssa.Call) {
+		for _, call := range item.calls {
 			calleeName := internalCallName(call)
 			if calleeName == "" {
-				return
+				continue
 			}
 			if callVal, ok := call.GetValueById(call.Method); ok && callVal != nil {
 				if calleeFn, ok := ssa.ToFunction(callVal); ok && calleeFn != nil && calleeFn.IsExtern() {
@@ -174,7 +173,7 @@ func (s *ProgramSummary) CollectFunctions(functions []*ssa.Function) {
 			if retPtrDepCalls[call.GetId()] {
 				s.PtrCallers[calleeName] = appendUniqueString(s.PtrCallers[calleeName], name)
 			}
-		})
+		}
 	}
 }
 
@@ -297,10 +296,17 @@ func (s *ProgramSummary) ApplyFunctions(functions []*ssa.Function, stringAt func
 	if s != nil && !s.finalized {
 		s.Finalize()
 	}
+	var batch summaryBatch
+	index := func() summaryBatch {
+		if batch == nil {
+			batch = collectSummaryBatch(functions)
+		}
+		return batch
+	}
 	for _, name := range names {
 		switch name {
 		case "apply-function-define":
-			applyFunctionDefineOn(functions)
+			applyFunctionDefineOn(index())
 		case "infer-types":
 			var sharedReturnsPtr func(string) bool
 			if s != nil {
@@ -308,17 +314,17 @@ func (s *ProgramSummary) ApplyFunctions(functions []*ssa.Function, stringAt func
 			}
 			inferTypesOn(functions, sharedReturnsPtr)
 		case "trim-internal-calls":
-			s.trimInternalCallsOn(functions)
+			s.trimInternalCallsOn(index())
 		case "mark-void-returns":
-			s.markVoidReturnsOn(functions)
+			s.markVoidReturnsOn(index())
 		case "refine-return-types":
-			s.refineReturnTypesOn(functions)
+			s.refineReturnTypesOn(index())
 		case "simplify-partial-writes":
 			for _, fn := range functions {
 				simplifyPartialWrites(fn)
 			}
 		case "redefine-type-value":
-			s.redefineTypeValueOn(functions, stringAt)
+			s.redefineTypeValueOn(index(), stringAt)
 		default:
 			return fmt.Errorf("unknown SSA pass %q", name)
 		}
@@ -326,16 +332,14 @@ func (s *ProgramSummary) ApplyFunctions(functions []*ssa.Function, stringAt func
 	return nil
 }
 
-func (s *ProgramSummary) trimInternalCallsOn(functions []*ssa.Function) {
+func (s *ProgramSummary) trimInternalCallsOn(batch summaryBatch) {
 	localArities := make(map[string]int)
 	if s == nil {
-		for _, fn := range functions {
-			if fn != nil && !fn.IsExtern() {
-				localArities[fn.GetName()] = usedArity(fn)
-			}
+		for _, item := range batch {
+			localArities[item.fn.GetName()] = usedArity(item.fn)
 		}
 	}
-	eachCallInFunctions(functions, func(_ *ssa.Function, call *ssa.Call) {
+	batch.eachCall(func(_ *ssa.Function, call *ssa.Call) {
 		name := internalCallName(call)
 		if name == "" {
 			return
@@ -365,41 +369,30 @@ func (s *ProgramSummary) trimInternalCallsOn(functions []*ssa.Function) {
 	})
 }
 
-func (s *ProgramSummary) markVoidReturnsOn(functions []*ssa.Function) {
+func (s *ProgramSummary) markVoidReturnsOn(batch summaryBatch) {
 	if s == nil {
 		return
 	}
-	for _, fn := range functions {
-		if fn == nil || fn.IsExtern() || !s.IsVoid(fn.GetName()) {
+	for _, item := range batch {
+		fn := item.fn
+		if !s.IsVoid(fn.GetName()) {
 			continue
 		}
-		for _, id := range fn.Blocks {
-			block, ok := fn.GetBasicBlockByID(id)
-			if !ok || block == nil {
-				continue
-			}
-			for _, instructionID := range block.Insts {
-				instruction, ok := fn.GetInstructionById(instructionID)
-				if !ok || instruction == nil {
-					continue
-				}
-				if ret, ok := instruction.(*ssa.Return); ok && ret != nil {
-					ret.Results = nil
-				}
-			}
+		for _, ret := range item.returns {
+			ret.Results = nil
 		}
 		if fn.Type != nil {
 			fn.Type.ReturnType = ssa.CreateNullType()
 		}
 	}
-	eachCallInFunctions(functions, func(_ *ssa.Function, call *ssa.Call) {
+	batch.eachCall(func(_ *ssa.Function, call *ssa.Call) {
 		if s.IsVoid(internalCallName(call)) {
 			call.SetType(ssa.CreateNullType())
 		}
 	})
 }
 
-func (s *ProgramSummary) refineReturnTypesOn(functions []*ssa.Function) {
+func (s *ProgramSummary) refineReturnTypesOn(batch summaryBatch) {
 	if s == nil {
 		return
 	}
@@ -417,8 +410,9 @@ func (s *ProgramSummary) refineReturnTypesOn(functions []*ssa.Function) {
 			return nil
 		}
 	}
-	for _, fn := range functions {
-		if fn == nil || fn.IsExtern() || fn.Type == nil {
+	for _, item := range batch {
+		fn := item.fn
+		if fn.Type == nil {
 			continue
 		}
 		if k := s.ReturnKind(fn.GetName()); k != retKindUnknown {
@@ -427,7 +421,7 @@ func (s *ProgramSummary) refineReturnTypesOn(functions []*ssa.Function) {
 			}
 		}
 	}
-	eachCallInFunctions(functions, func(_ *ssa.Function, call *ssa.Call) {
+	batch.eachCall(func(_ *ssa.Function, call *ssa.Call) {
 		if k := s.ReturnKind(internalCallName(call)); k != retKindUnknown {
 			if t := typeForKind(k); t != nil {
 				call.SetType(t)
@@ -436,11 +430,11 @@ func (s *ProgramSummary) refineReturnTypesOn(functions []*ssa.Function) {
 	})
 }
 
-func (s *ProgramSummary) redefineTypeValueOn(functions []*ssa.Function, stringAt func(uint64) (string, bool)) {
+func (s *ProgramSummary) redefineTypeValueOn(batch summaryBatch, stringAt func(uint64) (string, bool)) {
 	if stringAt == nil {
 		return
 	}
-	eachCallInFunctions(functions, func(function *ssa.Function, call *ssa.Call) {
+	batch.eachCall(func(function *ssa.Function, call *ssa.Call) {
 		definition, knownDefinition := definitionForCall(call)
 		name := internalCallName(call)
 		var mask uint16
@@ -483,11 +477,24 @@ func (s *ProgramSummary) redefineTypeValueOn(functions []*ssa.Function, stringAt
 	})
 }
 
-func eachCallInFunctions(functions []*ssa.Function, visit func(*ssa.Function, *ssa.Call)) {
+// The selected passes can rewrite types, arguments and results, but none
+// insert or remove calls or returns. Index those instructions once per batch
+// and read their current operands at each use.
+type summaryFunction struct {
+	fn      *ssa.Function
+	calls   []*ssa.Call
+	returns []*ssa.Return
+}
+
+type summaryBatch []summaryFunction
+
+func collectSummaryBatch(functions []*ssa.Function) summaryBatch {
+	batch := make(summaryBatch, 0, len(functions))
 	for _, function := range functions {
 		if function == nil || function.IsExtern() {
 			continue
 		}
+		item := summaryFunction{fn: function}
 		for _, blockID := range function.Blocks {
 			block, ok := function.GetBasicBlockByID(blockID)
 			if !ok || block == nil {
@@ -498,8 +505,11 @@ func eachCallInFunctions(functions []*ssa.Function, visit func(*ssa.Function, *s
 				if !ok || instruction == nil {
 					continue
 				}
+				if ret, ok := instruction.(*ssa.Return); ok && ret != nil {
+					item.returns = append(item.returns, ret)
+				}
 				if call, ok := ssa.ToCall(instruction); ok && call != nil {
-					visit(function, call)
+					item.calls = append(item.calls, call)
 				}
 			}
 			for _, instructionID := range block.Phis {
@@ -508,15 +518,25 @@ func eachCallInFunctions(functions []*ssa.Function, visit func(*ssa.Function, *s
 					continue
 				}
 				if call, ok := ssa.ToCall(instruction); ok && call != nil {
-					visit(function, call)
+					item.calls = append(item.calls, call)
 				}
 			}
+		}
+		batch = append(batch, item)
+	}
+	return batch
+}
+
+func (batch summaryBatch) eachCall(visit func(*ssa.Function, *ssa.Call)) {
+	for _, item := range batch {
+		for _, call := range item.calls {
+			visit(item.fn, call)
 		}
 	}
 }
 
-func applyFunctionDefineOn(functions []*ssa.Function) {
-	eachCallInFunctions(functions, func(_ *ssa.Function, call *ssa.Call) {
+func applyFunctionDefineOn(batch summaryBatch) {
+	batch.eachCall(func(_ *ssa.Function, call *ssa.Call) {
 		definition, ok := definitionForCall(call)
 		if !ok {
 			if isKnownVoidRuntimeSymbol(internalCallName(call)) {

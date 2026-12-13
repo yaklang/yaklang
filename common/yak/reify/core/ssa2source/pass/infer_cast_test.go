@@ -136,3 +136,24 @@ entry_0:
 		})
 	}
 }
+
+func TestInferRetriesPointerCastWithNonRetypableInput(t *testing.T) {
+	p := parseSSAForPass(t, `probe
+type: () -> void
+entry_0:
+    ret`)
+	fn := findFunctionForPass(t, p, "probe")
+	entry, _ := fn.GetBasicBlockByID(fn.Blocks[0])
+	// A block address is an SSA value, but BasicBlock.SetType is a no-op.
+	// The cast must not be considered resolved after the first attempt.
+	ptr := ssa.NewBasicType(ssa.NumberTypeKind, "ptr64")
+	cast := ssa.NewTypeCast(ptr, entry)
+	cast.SetBlock(entry)
+	cast.SetFunc(fn)
+	p.SetVirtualRegister(cast)
+	cast.SetType(ptr)
+	entry.Insts = append([]int64{cast.GetId()}, entry.Insts...)
+	if n := InferTypes(p); n < 2 {
+		t.Fatalf("unresolved cast was visited only %d times", n)
+	}
+}

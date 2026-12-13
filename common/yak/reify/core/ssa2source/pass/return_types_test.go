@@ -95,3 +95,41 @@ func findFunctionForPass(t *testing.T, program *ssa.Program, name string) *ssa.F
 	}
 	return found
 }
+
+func TestSummarySelectedPassesReadCurrentArguments(t *testing.T) {
+	p := parseSSAForPass(t, `sink <i64> (1) x
+type: (i64) -> i64
+entry_0:
+    ret <i64> x
+
+caller
+type: () -> void
+entry_0:
+    <any> t1 = call <any> sink (<i64> 4096, <i64> 8192) binding[] member[]
+    <any> t2 = call <any> sink (<i64> 12288, <i64> 16384) binding[] member[]
+    ret`)
+	sink := findFunctionForPass(t, p, "sink")
+	caller := findFunctionForPass(t, p, "caller")
+	summary := NewProgramSummary()
+	summary.Funcs["sink"] = FunctionSummary{Arity: 1, StringParams: 3}
+	var seen []uint64
+	lookup := func(addr uint64) (string, bool) {
+		seen = append(seen, addr)
+		return "", false
+	}
+	err := summary.ApplyFunctions([]*ssa.Function{nil, sink, caller}, lookup,
+		"trim-internal-calls", "mark-void-returns", "redefine-type-value")
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The lookup must follow instruction order and see the trimmed calls.
+	if len(seen) != 2 || seen[0] != 4096 || seen[1] != 12288 {
+		t.Fatalf("string lookups = %v, want [4096 12288]", seen)
+	}
+	if rets := functionReturns(sink); len(rets) != 1 || len(rets[0].Results) != 0 {
+		t.Fatal("expected a single void return")
+	}
+	if got := findCallForPass(t, p, "sink").GetType().String(); got != "null" {
+		t.Fatalf("void call type = %s, want null", got)
+	}
+}
