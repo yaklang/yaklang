@@ -141,6 +141,17 @@ func RenderSSAWithOptions(ctx context.Context, program *ssa.Program, artifact *c
 	// emitting the header so any late data blobs added via e.data.ensure() during
 	// function rendering are guaranteed to be declared in the header.
 	e.initTypedExterns(nil)
+	// The body pass needs the fallback signatures that return uint64_t
+	// before the header, which is emitted after all function bodies.
+	{
+		probe := *e
+		probe.out = bytes.Buffer{}
+		probe.declaredExterns = nil
+		probe.externDecls = nil
+		probe.wordExterns = nil
+		probe.externPrototypes()
+		e.wordExterns = append([]string(nil), probe.wordExterns...)
+	}
 	var bodyBuf bytes.Buffer
 	savedOut := e.out
 	e.out = bodyBuf
@@ -251,6 +262,7 @@ type ssaEmitter struct {
 	importKinds     map[string]string
 	declaredExterns map[string]bool
 	externDecls     map[string]string
+	wordExterns     []string // fallback declarations returning uint64_t
 	// Only a printed prototype guarantees implicit conversion of fixed arguments.
 	typedExterns  map[string]*Function
 	absoluteUses  map[absoluteAccess]int
@@ -2295,6 +2307,7 @@ func (e *ssaEmitter) externPrototypes() {
 			}
 		}
 	}
+	e.wordExterns = append(e.wordExterns[:0], unknown...)
 	writeExternDeclarations(&e.out, unknown)
 }
 
@@ -3455,6 +3468,7 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 	e.directPhiWrites(rangeStart)
 	e.selectAssignments(rangeStart)
 	e.mergeCopyNames(rangeStart)
+	e.recoverWordCopies(rangeStart)
 	e.joinConditions(rangeStart)
 	e.flattenElse(rangeStart)
 	e.shareJoin(rangeStart)
@@ -6574,9 +6588,7 @@ func (e *ssaEmitter) expressionBody(value ssa.Value, depth int) string {
 				leftText = e.integerOperandText(left, leftText)
 				rightText = e.integerOperandText(right, rightText)
 			} else if binop.Op == ssa.OpSub && leftRenderedPtr && rightRenderedPtr {
-				if addr, ok := differenceBase(right); ok && e.differenceBases[addr] {
-					// The recovered cursor can come from another object.
-					// Compare the byte addresses as machine words.
+				if e.wordDifference(right, leftText, rightText) {
 					return "(" + e.integerOperandText(left, leftText) + " - " + e.integerOperandText(right, rightText) + ")"
 				}
 				// The renderer already uses GNU C byte arithmetic for void *.
@@ -9198,6 +9210,20 @@ func (e *ssaEmitter) stringPhi(value ssa.Value) bool {
 	return true
 }
 
+// A recovered byte address can be a numeric offset viewed as a
+// pointer. Its difference from a separately recovered base is a
+// machine-word subtraction, not a distance within a single C array.
+func (e *ssaEmitter) wordDifference(right ssa.Value, leftText, rightText string) bool {
+	if addr, ok := differenceBase(right); ok && e.differenceBases[addr] {
+		return true
+	}
+	if _, ok := ssa.ToBinOp(right); ok && right != nil && isPointerSSA(right.GetType()) {
+		return true
+	}
+	const recovered = "((uint8_t *)("
+	return strings.HasPrefix(leftText, recovered) || strings.HasPrefix(rightText, recovered)
+}
+
 func differenceBase(v ssa.Value) (uint64, bool) {
 	// A loop-invariant register may reach the subtraction through a
 	// trivial merge. Do not infer a common base for a choice of objects.
@@ -10348,26 +10374,48 @@ func (e *ssaEmitter) indexText(index string) string {
 	if index == "" {
 		return index
 	}
-	if isPointerExprText(index) {
-		return fmt.Sprintf("((uint64_t)(uintptr_t)(%s))", index)
+	// Address recovery can put a byte-pointer cast around a masked
+	// register. The index needs the masked integer, even if no operand
+	// is declared as a pointer. Preserve any narrower pointer conversion.
+	if inner, ok := maskedRegister(index); ok {
+		if e.p != nil && e.p.pointerSize == 8 {
+			return inner
+		}
+		return fmt.Sprintf("((uintptr_t)(%s))", index)
 	}
 	if typ := e.declaredType(index); typ != nil && (typ.Kind == TypePointer || typ.Kind == TypeArray || typ.Kind == TypeVoid) {
 		return fmt.Sprintf("((uint64_t)(%s))", index)
 	}
-	if !validIdentifier(index) {
-		for id, rendered := range e.valueNames {
-			if rendered != index {
-				continue
-			}
-			if typ := e.valueType(id); typ != nil && (typ.Kind == TypePointer || typ.Kind == TypeArray || typ.Kind == TypeVoid) {
-				return fmt.Sprintf("((uint64_t)(%s))", index)
-			}
-		}
-	}
-	if !validIdentifier(index) && strings.Contains(index, "*)") {
-		return fmt.Sprintf("((uint64_t)(uintptr_t)(%s))", index)
+	if e.textReadsPointer(index) {
+		// An index computed from a pointer is an address difference; C needs
+		// the integer type spelled out.
+		return fmt.Sprintf("((uint64_t)(%s))", index)
 	}
 	return index
+}
+
+// textReadsPointer reports that an identifier the text mentions is declared as
+// a pointer. A compound expression has no single declaration, so the index
+// conversion asks about its operands.
+func (e *ssaEmitter) textReadsPointer(text string) bool {
+	for cursor := 0; cursor < len(text); cursor++ {
+		ch := text[cursor]
+		if ch != '_' && !(ch >= 'a' && ch <= 'z') && !(ch >= 'A' && ch <= 'Z') {
+			continue
+		}
+		start := cursor
+		for cursor < len(text) {
+			next := text[cursor]
+			if next != '_' && !(next >= 'a' && next <= 'z') && !(next >= 'A' && next <= 'Z') && !(next >= '0' && next <= '9') {
+				break
+			}
+			cursor++
+		}
+		if typ := e.declaredType(text[start:cursor]); typ != nil && (typ.Kind == TypePointer || typ.Kind == TypeArray || typ.Kind == TypeVoid) {
+			return true
+		}
+	}
+	return false
 }
 
 func (e *ssaEmitter) valueLocal(value ssa.Value) *ssaLocal {
@@ -10530,6 +10578,11 @@ func (e *ssaEmitter) lvalue(info addressInfo, fallback *CType) string {
 	}
 	if typ != nil && (typ.Kind == TypePointer || typ.Kind == TypeArray) {
 		elem := elemType(typ)
+		// A second pointer is the stored value, not an embedded
+		// structure. Looking through it would invent another load.
+		if elem != nil && elem.Kind == TypePointer {
+			return e.displacedAccess(base, baseType, fallback, info.disp)
+		}
 		if suffix, _, ok := e.resolveMember(elem, info.disp); ok {
 			originalBase := base
 			if base == "frame" && typ.Kind == TypePointer && elem != nil && elem.Kind == TypeStruct {
