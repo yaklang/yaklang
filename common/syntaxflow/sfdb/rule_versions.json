@@ -4424,8 +4424,8 @@
   {
     "rule_id": "struct-java-des-cipher",
     "rule_name": "结构匹配：Java DES 加密算法",
-    "hash": "44bdd282e5450154c3f8157195421d9021d6040b111b33e63bc3ce727f1d16e7",
-    "version": "20261203.0001"
+    "hash": "aab4d7359bad506d8ff63267a75a57e1f68c1e34fbb0fb3fd1390bcf97198408",
+    "version": "20261213.0001"
   },
   {
     "rule_id": "struct-java-desede-cipher",

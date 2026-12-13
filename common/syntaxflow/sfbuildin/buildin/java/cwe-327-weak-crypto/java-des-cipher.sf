@@ -18,26 +18,40 @@ weak-cryptographic-algorithm
 该用法属于已知危险 API 或弱密码学原语，若处理外部数据或用于安全场景，可能导致命令执行、代码执行、反序列化或机密性破坏。
 
 ### 检测方式
-结构扫描在编译单元内匹配真实调用，而不是注释或字符串字面量。
+按调用点的方法名匹配 Cipher.getInstance，检查第一个显式参数的算法名，避免跨包共享的类型声明影响匹配。
 DESC
 	solution: <<<SOLUTION
 ### 修复建议
 改用 AES-GCM 等现代认证加密。
 SOLUTION
-	alert_min: 1
-	"file://Crypt.java": <<<POS
+	alert_min: 3
+	"file://a/Crypt.java": <<<POS
+package a;
 import javax.crypto.Cipher;
 class Crypt {
-  void bad() throws Exception {
-    Cipher.getInstance("DES");
+  void init() throws Exception {
+    Cipher.getInstance("AES/GCM/NoPadding");
   }
 }
 POS
+	"file://b/Qualified.java": <<<QUAL
+package b;
+class Qualified {
+  void bad() throws Exception {
+    javax.crypto.Cipher.getInstance("DES");
+    javax.crypto.Cipher.getInstance("des/CBC/PKCS5Padding");
+    javax.crypto.Cipher.getInstance("DES/ECB/NoPadding", "provider");
+  }
+}
+QUAL
 	"safefile://CryptSafe.java": <<<NEG
 import javax.crypto.Cipher;
 class CryptSafe {
   void ok() throws Exception {
     Cipher.getInstance("AES/ECB/PKCS5Padding");
+    Cipher.getInstance("AES", "DES");
+    OtherCipher.getInstance("DES");
+    javax.crypto.KeyGenerator.getInstance("DES");
     Cipher.getInstance("DESede/ECB/PKCS5Padding");
     Cipher.getInstance("RC4");
     Cipher.getInstance("ARCFOUR");
@@ -53,7 +67,7 @@ class CryptSafe {
 NEG
 )
 
-Cipher.getInstance?(, *?{opcode: const && have: /^DES($|\/)/},) as $call
+.getInstance?{<name>?{have: /^(javax\.crypto\.)?Cipher\.getInstance$/}}?(, *?{opcode: const && have: /(?i)^DES($|\/)/},) as $call
 alert $call for {
 	level: "middle",
 	title: "Weak DES Cipher",
