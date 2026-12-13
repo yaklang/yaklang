@@ -95,6 +95,9 @@ func (e *ssaEmitter) planIntegerViews(body string) {
 	for id := range e.written {
 		name := e.written[id]
 		count := counts[name]
+		if count != nil && count.all == 2 && count.writes == 1 && count.integer <= 1 && !shared[name] {
+			e.planNarrowIntegerRead(id)
+		}
 		if count == nil || count.integer < 2 || count.integer <= count.writes {
 			// Converting many pointer writes costs more than the saved reads.
 			continue
@@ -561,4 +564,41 @@ func wordReadPrefix(before, tail string) string {
 		}
 	}
 	return ""
+}
+
+// A narrow load can inherit void * from a register copy. When the only
+// use is an inlined pointer cast read back as an integer, keep the
+// original load width and bypass just that pointer copy.
+func (e *ssaEmitter) planNarrowIntegerRead(id int64) {
+	fx := e.loadResults[id]
+	if fx == nil || fx.Bytes != nil || fx.Signed || (fx.Width != 8 && fx.Width != 16 && fx.Width != 32) || e.inlineLoads[id] || e.aliasIDs[id] != 0 {
+		return
+	}
+	uses := e.live[id]
+	if len(uses) != 1 || uses[0].effect || uses[0].edge || e.model == nil || e.model.HasDWARF || e.p.pointerSize != 8 || !e.untypedPointer(id) {
+		return
+	}
+	next := uses[0].at
+	copy, ok := ssa.ToTypeCast(e.instructionValue(next))
+	if !ok || copy.Value != id || !e.inlineIDs[next] || e.aliasIDs[next] != 0 || len(e.live[next]) != 1 || !isVoidPointerCType(e.cType(copy.GetType())) {
+		return
+	}
+	// Only forward a cast chain ending in a call argument. Pointer
+	// arithmetic and comparisons keep their original operands.
+	for depth, src := 0, next; depth < maxInlineExprDepth && len(e.live[src]) == 1; depth++ {
+		use := e.live[src][0]
+		if use.effect || use.edge {
+			return
+		}
+		value := e.instructionValue(use.at)
+		if call, ok := ssa.ToCall(value); ok && call.Method != src {
+			e.integerViews[id] = true
+			e.aliasIDs[next] = id
+			return
+		}
+		if cast, ok := ssa.ToTypeCast(value); !ok || cast.Value != src || !integerCType(e.cType(cast.GetType())) {
+			return
+		}
+		src = use.at
+	}
 }

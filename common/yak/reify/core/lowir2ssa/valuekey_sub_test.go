@@ -5,6 +5,7 @@ import (
 
 	"github.com/yaklang/yaklang/common/yak/reify/core"
 	"github.com/yaklang/yaklang/common/yak/reify/core/lowirtext"
+	"github.com/yaklang/yaklang/common/yak/ssa"
 )
 
 // TestValueKeyIdentifiesFrameSlotBySubtraction checks that two accesses to the
@@ -50,11 +51,19 @@ func TestDefinitionIndexLifetime(t *testing.T) {
 	if c.defs.get(op.Value) != c.defs.get(1) {
 		t.Fatal("missing definition for the second result operand")
 	}
+	if !c.vectorPointer(op) {
+		t.Fatal("missing pointer in the second result")
+	}
 
 	// A new function can reuse an ID without defining it in LowIR.
 	c.resetFunctionState()
-	if c.defs.get(op.Value) != nil || c.valueKey(2) != "v2" {
+	if c.defs.get(op.Value) != nil || c.vectorPointer(op) || c.valueKey(2) != "v2" {
 		t.Fatal("stale definition after reset")
+	}
+	c.values.set(1, &ssa.Parameter{})
+	c.values.set(2, &ssa.Parameter{})
+	if got := c.x86AddUnsignedCondition(core.CompareLT, flagInfo{operands: []core.ValueID{1, 1, 2}}); got != nil {
+		t.Fatal("missing ADD definition must not yield a condition")
 	}
 }
 
