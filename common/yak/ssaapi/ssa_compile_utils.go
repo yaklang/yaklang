@@ -368,7 +368,14 @@ func (c *Config) applyCompileProjectGCPercent() func() {
 	return restore
 }
 
+// Only frontends with an optional seed need the project size. Preserve the
+// existing cache factory for frontends that do not implement this interface.
+type projectAntlrCacheProvider interface {
+	GetAntlrCacheForProject(sourceBytes int64) *ssa.AntlrCache
+}
+
 type antlrASTParseWorker struct {
+	projectBytes    int64
 	language        ssa.PreHandlerAnalyzer
 	languageName    string
 	resetEveryFiles int
@@ -403,6 +410,7 @@ func newAntlrASTParseWorker(c *Config) *antlrASTParseWorker {
 	}
 	return &antlrASTParseWorker{
 		language:        c.LanguageBuilder,
+		projectBytes:    c.GetCompileProjectBytes(),
 		languageName:    string(c.GetLanguage()),
 		resetEveryFiles: resetEveryFiles,
 		resetEveryBytes: resetEveryBytes,
@@ -413,6 +421,9 @@ func newAntlrASTParseWorker(c *Config) *antlrASTParseWorker {
 func (p *antlrASTParseWorker) newWorkerCache() *ssa.AntlrCache {
 	if p == nil || p.language == nil || !ssa.WorkerAntlrCacheEnabled() {
 		return nil
+	}
+	if sized, ok := p.language.(projectAntlrCacheProvider); ok && p.projectBytes > 0 {
+		return sized.GetAntlrCacheForProject(p.projectBytes)
 	}
 	return p.language.GetAntlrCache()
 }

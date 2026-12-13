@@ -135,7 +135,11 @@ func (s *SSABuilder) WrapWithPreprocessedFS(fs fi.FileSystem, _ bool) fi.FileSys
 }
 
 func (s *SSABuilder) GetAntlrCache() *ssa.AntlrCache {
-	return seeddfa.NewCache(cppparser.GetCPPLexerATN(), cppparser.GetCPPParserATN(), cppparser.GetCPPParserSerializedATN(), &seeddfa.CPP)
+	return s.GetAntlrCacheForProject(0)
+}
+
+func (s *SSABuilder) GetAntlrCacheForProject(sourceBytes int64) *ssa.AntlrCache {
+	return seeddfa.NewCache(cppparser.GetCPPLexerATN(), cppparser.GetCPPParserATN(), cppparser.GetCPPParserSerializedATN(), seeddfa.CPP.ForProject(sourceBytes))
 }
 
 func (s *SSABuilder) ParseAST(src string, cache *ssa.AntlrCache) (ssa.FrontAST, error) {

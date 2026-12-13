@@ -40,9 +40,20 @@ import (
 // Snapshot keeps the decompressed seed for future cache generations. Import
 // validates the ATN fingerprint before installing any runtime state.
 type Snapshot struct {
-	compressed *string
-	once       sync.Once
-	raw        []byte
+	compressed        *string
+	smallProjectBytes int64
+	once              sync.Once
+	raw               []byte
+}
+
+// ForProject omits the cost of importing a large prediction table when
+// the whole source fits in a few KiB. The parser still gets its own ATN-backed
+// runtime caches. Unknown sizes, training and direct users keep the seed.
+func (s *Snapshot) ForProject(sourceBytes int64) *Snapshot {
+	if s != nil && sourceBytes > 0 && sourceBytes <= s.smallProjectBytes {
+		return nil
+	}
+	return s
 }
 
 func (s *Snapshot) apply(serializedATN []int32, cache *ssa.AntlrCache) {
@@ -82,12 +93,14 @@ var kotlin string
 //go:embed assets/rust.dfa.zst
 var rust string
 
+// C and C++ reach expensive decisions on smaller inputs. C# benefits from
+// its seed even on small projects. Limits cover whole projects, not files.
 var (
-	C      = Snapshot{compressed: &c}
-	CPP    = Snapshot{compressed: &cpp}
+	C      = Snapshot{compressed: &c, smallProjectBytes: 2 << 10}
+	CPP    = Snapshot{compressed: &cpp, smallProjectBytes: 2 << 10}
 	CSharp = Snapshot{compressed: &csharp}
-	Go     = Snapshot{compressed: &golang}
-	Java   = Snapshot{compressed: &java}
-	Kotlin = Snapshot{compressed: &kotlin}
-	Rust   = Snapshot{compressed: &rust}
+	Go     = Snapshot{compressed: &golang, smallProjectBytes: 8 << 10}
+	Java   = Snapshot{compressed: &java, smallProjectBytes: 8 << 10}
+	Kotlin = Snapshot{compressed: &kotlin, smallProjectBytes: 8 << 10}
+	Rust   = Snapshot{compressed: &rust, smallProjectBytes: 8 << 10}
 )

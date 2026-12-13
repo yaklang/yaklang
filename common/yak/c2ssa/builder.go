@@ -120,7 +120,11 @@ func (*SSABuilder) UsesDeferredFileBuild() bool {
 }
 
 func (s *SSABuilder) GetAntlrCache() *ssa.AntlrCache {
-	return seeddfa.NewCache(cparser.GetLexerATN(), cparser.GetParserATN(), cparser.GetParserSerializedATN(), &seeddfa.C)
+	return s.GetAntlrCacheForProject(0)
+}
+
+func (s *SSABuilder) GetAntlrCacheForProject(sourceBytes int64) *ssa.AntlrCache {
+	return seeddfa.NewCache(cparser.GetLexerATN(), cparser.GetParserATN(), cparser.GetParserSerializedATN(), seeddfa.C.ForProject(sourceBytes))
 }
 
 func (s *SSABuilder) FilterParseAST(path string) bool {
