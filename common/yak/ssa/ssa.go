@@ -338,6 +338,7 @@ type Program struct {
 
 	libraryFileMu         sync.RWMutex
 	LibraryFile           map[string][]string //library and file relation
+	unitFileLibraries     map[string][]*Program
 	CurrentIncludingStack *utils.Stack[string]
 
 	Cache *ProgramCache

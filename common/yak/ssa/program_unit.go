@@ -221,6 +221,26 @@ func (prog *Program) compileUnitByKey(unitKey string) *CompileUnit {
 	return nil
 }
 
+// RegisterUnitFileLibrary records a file module created by a directory's
+// prehandler. The directory owns the skeleton, but function bodies are
+// queued on the file module and must run before the same batch is flushed.
+func (prog *Program) RegisterUnitFileLibrary(lib *Program) {
+	if prog == nil || lib == nil || lib == prog {
+		return
+	}
+	key := prog.CurrentCompileUnit()
+	app := prog.GetApplication()
+	if key == "" || app == nil || lib == app {
+		return
+	}
+	app.libraryFileMu.Lock()
+	if app.unitFileLibraries == nil {
+		app.unitFileLibraries = make(map[string][]*Program)
+	}
+	app.unitFileLibraries[key] = append(app.unitFileLibraries[key], lib)
+	app.libraryFileMu.Unlock()
+}
+
 // ProgramsForCompileUnit returns every library this unit must build.
 // A Go directory that holds package foo and package foo_test owns both
 // libraries. Draining only the application (LibraryName empty) left every
@@ -236,7 +256,10 @@ func (prog *Program) ProgramsForCompileUnit(unitKey string) []*Program {
 	unit := app.compileUnitByKey(unitKey)
 	if unit == nil || !unit.DeclaredLibrary || len(unit.LibraryNames) == 0 {
 		if one := prog.ProgramForCompileUnit(unitKey); one != nil {
-			return []*Program{one}
+			app.libraryFileMu.RLock()
+			libraries := append([]*Program{one}, app.unitFileLibraries[unitKey]...)
+			app.libraryFileMu.RUnlock()
+			return libraries
 		}
 		return nil
 	}
