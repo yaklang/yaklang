@@ -151,13 +151,13 @@ func TestLoad(t *testing.T) {
 	if len(artifact.Image.Symbols) != 1 || artifact.Image.Symbols[0].Name != "main" {
 		t.Fatalf("symbols = %+v", artifact.Image.Symbols)
 	}
-	// The first function sits at the non-zero synthetic object base so SymbolAt
-	// can resolve it without colliding with the absent-address sentinel 0.
-	if len(artifact.Hints.FunctionStarts) != 1 || artifact.Hints.FunctionStarts[0] != 0x10000 {
+	// The first function sits at address 0 in a relocatable COFF object and
+	// SymbolAt(0) resolves it whenever section 0 is mapped.
+	if len(artifact.Hints.FunctionStarts) != 1 || artifact.Hints.FunctionStarts[0] != 0 {
 		t.Fatalf("function starts = %v", artifact.Hints.FunctionStarts)
 	}
-	if symAt, ok := artifact.Image.SymbolAt(0x10000); !ok || symAt.Name != "main" {
-		t.Fatalf("SymbolAt(0x10000) = (%+v, %v), want main", symAt, ok)
+	if symAt, ok := artifact.Image.SymbolAt(0); !ok || symAt.Name != "main" {
+		t.Fatalf("SymbolAt(0) = (%+v, %v), want main", symAt, ok)
 	}
 }
 
