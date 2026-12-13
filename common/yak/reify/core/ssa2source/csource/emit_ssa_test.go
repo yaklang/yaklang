@@ -547,3 +547,44 @@ func TestReturnFloatConstInPointerFunctionDoesNotEmitInvalidCast(t *testing.T) {
 		t.Fatalf("emitted invalid C cast `(void *)(0.0)`:\n%s", out.Text)
 	}
 }
+
+func TestMIPS32NegativeFrameOffsetStaysBounded(t *testing.T) {
+	// MIPS32 `addiu $sp, $sp, -48` lifts to `add sp, 0xffffffd0` (unsigned 32-bit
+	// two's complement). Both lowir2ssa and csource must sign-extend 32-bit frame
+	// displacements so __reify_frame stays ~160 bytes instead of 4 GiB.
+	lowir := strings.Join([]string{
+		"target: linux/mips (32-bit, big-endian)",
+		"frame: sp=sp fp=fp link=ra saved=fp,ra growth=-1",
+		"registers: naming=mips width=32 args=a0,a1,a2,a3 return=v0",
+		"function mips_frame @ 0x400400",
+		"block b1 @ 0x400400",
+		"  0x400400  v1:i32 = read_register %sp [read_register]",
+		"  0x400400  v2:i32 = constant 0xffffffd0",
+		"  0x400400  v3:i32 = add v1, v2",
+		"  0x400400  write_register %sp, v3 [write_register]",
+		"  0x400404  v4:i32 = read_register %a0 [read_register]",
+		"  0x400404  v5:i32 = constant 0x10",
+		"  0x400404  v6:ptr32 = add v3, v5",
+		"  0x400404  store v6, v4 [write_memory]",
+		"  0x400408  v7:i32 = load v6 [read_memory]",
+		"  0x40040c  return v7",
+	}, "\n")
+	ir, err := lowirtext.Parse(lowir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res, err := lowir2ssa.Convert(context.Background(), ir, lowir2ssa.WithMachineModel())
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, err := RenderSSAWithOptions(context.Background(), res.Program, nil, res.Machine, RenderOptions{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out.Text, "429496") {
+		t.Fatalf("MIPS32 frame overflowed to 4GiB:\n%s", out.Text)
+	}
+	if !strings.Contains(out.Text, "__reify_frame_1[") {
+		t.Fatalf("expected bounded __reify_frame_1:\n%s", out.Text)
+	}
+}

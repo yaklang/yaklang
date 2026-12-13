@@ -329,3 +329,24 @@ func TestNonNegativeFrameSpillRecovery(t *testing.T) {
 		t.Fatalf("unexpected fields: %+v", s.Fields)
 	}
 }
+
+func TestGlobalScalarFunctionPointerNotRecoveredAsStruct(t *testing.T) {
+	// ELF _init pattern: `mov rax, [0x403fe8]; call rax` loads a single scalar
+	// global function pointer (e.g. __gmon_start__@GOTPCREL). It must not be
+	// emitted as a bogus 1-field `struct recovered_0x8`.
+	res := recoverFromLowIR(t,
+		"target: linux/amd64 (64-bit, little-endian)",
+		"frame: sp=rsp fp=rbp flags=rflags saved=rbp growth=-1",
+		"registers: naming=x86 width=64 flags=rflags flags_width=64 args=rdi,rsi return=rax",
+		"function _init @ 0x401000",
+		"block b1 @ 0x401000",
+		"  0x401000  v1:ptr64 = constant 0x403fe8",
+		"  0x401004  v2:i64 = load v1 [read_memory]",
+		"  0x401008  v3:ptr64 = copy v2",
+		"  0x401009  call v3 [call]",
+		"  0x40100c  return",
+	)
+	if len(res.Structs) != 0 {
+		t.Fatalf("got %d structs for scalar global fn ptr, want 0: %+v", len(res.Structs), res.Structs)
+	}
+}

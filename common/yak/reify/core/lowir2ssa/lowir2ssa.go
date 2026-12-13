@@ -3053,18 +3053,32 @@ func (c *converter) frameOffsetValueSeen(value ssa.Value, depth int, seen map[in
 		right, _ := c.function.GetValueById(binop.Y)
 		if base, ok := c.frameOffsetValueSeen(left, depth+1, seen); ok {
 			if delta, ok := constIntegerValue(right); ok {
+				if c.pointer == 4 {
+					delta = int64(int32(uint32(delta)))
+				}
 				if binop.Op == ssa.OpSub {
 					delta = -delta
 				}
 				if binop.Op == ssa.OpAdd || binop.Op == ssa.OpSub {
-					return base + delta, true
+					off := base + delta
+					if c.pointer == 4 {
+						off = int64(int32(off))
+					}
+					return off, true
 				}
 			}
 		}
 		if binop.Op == ssa.OpAdd {
 			if base, ok := c.frameOffsetValueSeen(right, depth+1, seen); ok {
 				if delta, ok := constIntegerValue(left); ok {
-					return base + delta, true
+					if c.pointer == 4 {
+						delta = int64(int32(uint32(delta)))
+					}
+					off := base + delta
+					if c.pointer == 4 {
+						off = int64(int32(off))
+					}
+					return off, true
 				}
 			}
 		}

@@ -42,6 +42,10 @@ type ParseRequest struct {
 	// address (for example, read-only jump tables in .rdata/.rodata). Parsers
 	// degrade gracefully when it is nil.
 	ReadMemory func(address uint64, size int) ([]byte, bool)
+	// RawIndirectJumps keeps indirect switch jumps as LowIR OpJump instructions
+	// instead of lowering resolved jump tables into equality branch chains.
+	// Used by jump-table analyzers that inspect LowIR OpJump directly.
+	RawIndirectJumps bool
 }
 
 // AsmSyntax selects the textual assembly dialect. The empty value uses the

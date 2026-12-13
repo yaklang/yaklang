@@ -41,7 +41,7 @@ func JumpTables(ctx context.Context, artifact *core.Artifact, names ...string) (
 	if artifact.Parser == nil {
 		return nil, fmt.Errorf("jump tables: %w", core.ErrNoParser)
 	}
-	functions, registers, err := lowIRFunctions(ctx, artifact, names)
+	functions, registers, err := lowIRFunctionsWithOptions(ctx, artifact, names, asm2lowir.WithRawIndirectJumps())
 	if err != nil {
 		return nil, err
 	}
@@ -60,11 +60,16 @@ func JumpTables(ctx context.Context, artifact *core.Artifact, names ...string) (
 // for the analyses that walk LowIR directly. The batch path keeps the
 // memory ceiling low when the caller asks for every function.
 func lowIRFunctions(ctx context.Context, artifact *core.Artifact, names []string) ([]core.Function, core.RegisterModel, error) {
+	return lowIRFunctionsWithOptions(ctx, artifact, names)
+}
+
+func lowIRFunctionsWithOptions(ctx context.Context, artifact *core.Artifact, names []string, extra ...asm2lowir.Option) ([]core.Function, core.RegisterModel, error) {
 	var functions []core.Function
 	registers := core.RegisterModel{}
 	if len(names) > 0 {
 		for _, name := range names {
-			parsed, err := asm2lowir.Parse(ctx, artifact, asm2lowir.WithFunction(name))
+			opts := append([]asm2lowir.Option{asm2lowir.WithFunction(name)}, extra...)
+			parsed, err := asm2lowir.Parse(ctx, artifact, opts...)
 			if err != nil {
 				return nil, registers, fmt.Errorf("lowir: %s: %w", name, err)
 			}
@@ -83,7 +88,7 @@ func lowIRFunctions(ctx context.Context, artifact *core.Artifact, names []string
 		if end > len(boundaries) {
 			end = len(boundaries)
 		}
-		parsed, err := asm2lowir.ParseBatch(ctx, artifact, boundaries, start, end, core.FunctionID(start+1))
+		parsed, err := asm2lowir.ParseBatch(ctx, artifact, boundaries, start, end, core.FunctionID(start+1), extra...)
 		if err != nil {
 			return nil, registers, err
 		}

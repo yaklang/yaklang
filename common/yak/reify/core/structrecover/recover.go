@@ -297,29 +297,29 @@ func (u *unionFind) union(left, right int64) {
 }
 
 type recovery struct {
-	program        *ssa.Program
-	options        Options
-	ops            []*ssadb.IrMemOp
-	loads          map[int64]*ssadb.IrMemOp
-	slotStore      map[slotKey][]*ssadb.IrMemOp
-	objects        map[int64]*objectEvidence
-	bases          map[int64]bool
-	baseOf         map[int64]int64
-	uf             *unionFind
-	paramArgs      map[int64][]int64
-	paramGroups    map[parameterGroupKey][]int64
-	origins        map[int64]int64
-	nextOrigin     int64
-	callReturns    map[int64][]int64
-	aliasStores    map[slotKey][]int64
-	absoluteBases  map[uint64]int64
-	absoluteStart  map[int64]uint64
-	frames         map[int64]bool
-	params         map[int64]bool
-	fixedBases     map[int64]bool
-	usedLoads      map[int64]bool
-	stack          map[stackKey]*objectEvidence
-	escapes        []escapeCall
+	program          *ssa.Program
+	options          Options
+	ops              []*ssadb.IrMemOp
+	loads            map[int64]*ssadb.IrMemOp
+	slotStore        map[slotKey][]*ssadb.IrMemOp
+	objects          map[int64]*objectEvidence
+	bases            map[int64]bool
+	baseOf           map[int64]int64
+	uf               *unionFind
+	paramArgs        map[int64][]int64
+	paramGroups      map[parameterGroupKey][]int64
+	origins          map[int64]int64
+	nextOrigin       int64
+	callReturns      map[int64][]int64
+	aliasStores      map[slotKey][]int64
+	absoluteBases    map[uint64]int64
+	absoluteStart    map[int64]uint64
+	frames           map[int64]bool
+	params           map[int64]bool
+	fixedBases       map[int64]bool
+	usedLoads        map[int64]bool
+	stack            map[stackKey]*objectEvidence
+	escapes          []escapeCall
 	stringValues     map[int64]bool
 	stringAddrs      map[fieldRef]bool
 	functionFields   map[fieldRef]bool
@@ -1598,6 +1598,9 @@ func (r *recovery) collect() {
 	// even if the load was wrapped in a cast or unified into another base.
 	for ref := range r.functionFields {
 		if evidence := r.objects[ref.base]; evidence != nil {
+			if r.isAbsoluteBase(ref.base) && ref.offset == 0 && len(evidence.fields) <= 1 {
+				continue
+			}
 			if field := evidence.fields[ref.offset]; field != nil {
 				field.pointer = true
 			}
