@@ -60,3 +60,34 @@ func TestGetLineAndCharacterOfPositionCountsRunesOnMultibyteLines(t *testing.T) 
 	require.Equal(t, 1, lineNo)
 	require.Equal(t, 4, character)
 }
+
+func TestLongUnicodeLinePositions(t *testing.T) {
+	// First query ends inside a four-byte rune. Later queries must still
+	// count it once, including when the cache grows out of order.
+	prefix := "const n = 1;\n"
+	line := "\"" + strings.Repeat("a", 254) + "😀" + strings.Repeat("界🙂z", 400) + "\";"
+	source := prefix + line + "\n" + line
+	file := parser.ParseSourceFile("unicode.js", "", source, core.ScriptTargetES5, scanner.JSDocParsingModeParseNone)
+	for n, start := range []int{len(prefix), len(prefix) + len(line) + 1} {
+		check := func(offset int) {
+			t.Helper()
+			gotLine, gotChar := scanner.GetLineAndCharacterOfPosition(file, start+offset)
+			require.Equal(t, n+1, gotLine)
+			require.Equal(t, utf8.RuneCountInString(line[:offset]), gotChar, "byte %d", offset)
+		}
+		check(256)
+		for i := len(line); i >= 0; i-- {
+			check(i)
+		}
+	}
+}
+
+func BenchmarkLongUnicodeLinePosition(b *testing.B) {
+	source := "const s = \"字" + strings.Repeat("a", 1<<20) + "\";"
+	file := parser.ParseSourceFile("bundle.js", "", source, core.ScriptTargetES5, scanner.JSDocParsingModeParseNone)
+	b.ReportAllocs()
+	b.ResetTimer()
+	for i := 0; i < b.N; i++ {
+		scanner.GetLineAndCharacterOfPosition(file, len(source)-i%1024)
+	}
+}
