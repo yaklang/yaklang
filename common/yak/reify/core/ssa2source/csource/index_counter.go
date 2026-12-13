@@ -47,6 +47,13 @@ func (e *ssaEmitter) planIndexCounters() {
 		for _, copy := range copies {
 			e.aliasIDs[copy] = id
 		}
+		for _, copy := range copies {
+			if reads := e.live[copy]; len(reads) == 1 {
+				if sum, ok := ssa.ToBinOp(e.instructionValue(reads[0].at)); ok && sum.Op == ssa.OpAdd && sum.X == copy {
+					e.planIndexOffset(id, sum.Y)
+				}
+			}
+		}
 	}
 }
 
@@ -119,4 +126,69 @@ func (e *ssaEmitter) indexScale(v ssa.Value, id int64) bool {
 
 func counterType(t *CType) bool {
 	return isVoidPointerCType(t) || t != nil && t.Kind == TypeUInt && t.Bits == 64 && t.Alias == ""
+}
+
+// A saved starting index and its reloads supply the offset in
+// (counter + offset) * stride. Preserve full-width unsigned arithmetic.
+func (e *ssaEmitter) planIndexOffset(counter, start int64) {
+	if e.model == nil || e.model.HasDWARF {
+		return
+	}
+	seen := make(map[int64]bool)
+	work := []int64{start}
+	for len(work) > 0 {
+		id := work[0]
+		work = work[1:]
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		t := e.valueType(id)
+		if !counterType(t) || t.Alias != "" || t.SizeBytes() != 8 || e.aliasIDs[id] != 0 || e.paramNames[id] != "" || e.model.Recovered[id] != nil {
+			return
+		}
+		if phi, ok := ssa.ToPhi(e.instructionValue(id)); ok {
+			work = append(work, phi.Edge...)
+		} else if fx := e.loadResults[id]; fx == nil || fx.Width != 64 {
+			return
+		}
+		for _, read := range e.live[id] {
+			if read.effect {
+				return
+			}
+			if read.edge && e.phiValues[read.at] {
+				work = append(work, read.at)
+				continue
+			}
+			op, ok := ssa.ToBinOp(e.instructionValue(read.at))
+			if !ok || op.Op != ssa.OpAdd || op.Y != id || e.aliasIDs[op.X] != counter || !e.scaledAddressIndex(read.at) {
+				return
+			}
+		}
+	}
+	for id := range seen {
+		e.integerViews[id] = true
+	}
+}
+
+// Every scaled sum must feed a memory address. A product stored as
+// data or passed to a call does not establish the role of the addend.
+func (e *ssaEmitter) scaledAddressIndex(sum int64) bool {
+	for _, scale := range e.live[sum] {
+		bases := e.live[scale.at]
+		if scale.effect || scale.edge || !e.indexScale(e.instructionValue(scale.at), sum) || len(bases) != 1 {
+			return false
+		}
+		base := bases[0]
+		op, ok := ssa.ToBinOp(e.instructionValue(base.at))
+		reads := e.live[base.at]
+		if base.effect || base.edge || !ok || op.Op != ssa.OpAdd || len(reads) != 1 || !reads[0].effect {
+			return false
+		}
+		fx := e.effects[reads[0].at]
+		if len(fx) != 1 || fx[0].Address == nil || fx[0].Address.GetId() != base.at {
+			return false
+		}
+	}
+	return len(e.live[sum]) != 0
 }
