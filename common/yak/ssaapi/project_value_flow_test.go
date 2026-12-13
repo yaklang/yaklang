@@ -85,6 +85,35 @@ after(* #{until: "* & $first"}-> as $stale)
 	}
 }
 
+func TestPointerWritePreservesShadowedReassignment(t *testing.T) {
+	const code = `void run(void) {
+	int x = 1;
+	int *p = &x;
+	{
+		int x = 2;
+		x = 5;
+		*p = 3;
+		inner(x);
+		throughPointer(*p);
+	}
+	outer(x);
+}`
+	checkProjectValueFlow(t, ssaconfig.C, code, func(t *testing.T, p *ssaapi.Program) {
+		result, err := p.SyntaxFlowWithError(`
+inner(* as $inner)
+throughPointer(* as $throughPointer)
+outer(* as $outer)
+`)
+		require.NoError(t, err)
+		require.Empty(t, result.GetErrors())
+		for name, want := range map[string]string{"inner": "5", "throughPointer": "3", "outer": "3"} {
+			values := result.GetValues(name)
+			require.Len(t, values, 1, name)
+			require.Equal(t, want, values[0].String(), name)
+		}
+	})
+}
+
 func TestConstantBranchSourceSearch(t *testing.T) {
 	const code = `void run(int flag) {
 	int input = first();

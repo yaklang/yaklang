@@ -149,9 +149,12 @@ func (b *FunctionBuilder) readValueEx(
 	if ret := ReadVariableFromScopeAndParent(scope, name); ret != nil {
 		if local != nil && ret != local &&
 			ret.GetCaptured() != nil && local.GetCaptured() != nil &&
-			ret.GetCaptured().GetGlobalIndex() != local.GetCaptured().GetGlobalIndex() &&
-			preferLocalVariable(ret, local, b.GetLanguage()) {
-			ret = local
+			ret.GetCaptured().GetGlobalIndex() != local.GetCaptured().GetGlobalIndex() {
+			if ret.GetCross() {
+				ret = visibleAfterPointerWrite(scope, name, local)
+			} else if preferLocalVariable(ret, local, b.GetLanguage()) {
+				ret = local
+			}
 		}
 		if b.CurrentRange != nil {
 			ret.AddRange(b.CurrentRange, false)
