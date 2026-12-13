@@ -117,6 +117,77 @@ func (v *Value) projectedUsers(actx *AnalyzeContext, opt ...OperationOption) (Va
 	return vals, true
 }
 
+// SetDefault records both a direct use and a pointer to the formal. Following
+// that pointer's users directly bypasses argument binding, even at calls that
+// override the default. Retain other pointer edges, including free values.
+func (v *Value) bottomUseUsers() Values {
+	users := v.GetUsers()
+	for _, u := range users {
+		if !u.IsParameter() || !v.isDeclaredDefaultFor(u.getValue()) {
+			continue
+		}
+		raw := v.getValue()
+		uses := make(Values, 0, len(users))
+		appendUses := func(node ssa.Value) {
+			for _, user := range node.GetUsers() {
+				uses = append(uses, v.NewValue(user))
+			}
+		}
+		appendUses(raw)
+		for _, pointer := range raw.GetPointer() {
+			if !v.isDeclaredDefaultFor(pointer) {
+				appendUses(pointer)
+			}
+		}
+		return uses
+	}
+	return users
+}
+
+func (v *Value) isDeclaredDefaultFor(value ssa.Value) bool {
+	p, ok := ssa.ToParameter(value)
+	if !ok || p.IsFreeValue {
+		return false
+	}
+	d := p.GetDefault()
+	return d != nil && d.GetId() == v.GetId()
+}
+
+// A default expression belongs to the defining scope. Enter the callee at
+// each call omitting that argument, not at the expression that created it.
+// Explicit arguments (including defaults materialized for keyword alignment)
+// already have ordinary edges through Call.Args.
+func (v *Value) defaultArgumentUses(user *Value, actx *AnalyzeContext, opt ...OperationOption) (Values, bool) {
+	p, ok := ssa.ToParameter(user.getValue())
+	if !ok || p.FormalParameterIndex < 0 || !v.isDeclaredDefaultFor(p) || p.GetFunc() == nil {
+		return nil, false
+	}
+	calls := v.NewValue(p.GetFunc()).GetCalledBy()
+	if len(calls) == 0 {
+		return nil, false
+	}
+	var uses Values
+	for index, site := range calls {
+		if index >= dataflowValueLimit || actx.reachedDepthLimited {
+			break
+		}
+		call, ok := ssa.ToCall(site.getValue())
+		if !ok || p.FormalParameterIndex < len(call.Args) {
+			continue
+		}
+		func() {
+			// A synthetic stack entry supplies calling context only. The
+			// result is visited if and when a return uses this formal.
+			actx.pushCall(call)
+			defer actx.popCall()
+			actx.pushNode(site)
+			defer actx.popNode()
+			uses = append(uses, user.getBottomUses(actx, opt...)...)
+		}()
+	}
+	return uses, true
+}
+
 func (v *Value) visitUserFallback(actx *AnalyzeContext, opt ...OperationOption) Values {
 	var vals Values
 	if v.IsObject() {
@@ -190,11 +261,15 @@ users:
 			actx.popObject()
 		}
 	}
-	// log.Infof("current Value: %s", v)
-	users := v.GetUsers()
+	users := v.bottomUseUsers()
 	actx.traceUserFanout(len(users))
 	users.ForEach(func(value *Value) {
-		// log.Infof("value %s", value)
+		if value.IsParameter() {
+			if uses, handled := v.defaultArgumentUses(value, actx, opt...); handled {
+				vals = append(vals, uses...)
+				return
+			}
+		}
 		if ret := value.getBottomUses(actx, opt...); len(ret) > 0 {
 			vals = append(vals, ret...)
 		}
