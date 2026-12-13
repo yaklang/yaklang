@@ -71,7 +71,7 @@ func (Parser) DiscoverBoundaries(reader *core.ByteReader, hints core.BoundaryHin
 	scanner.addInitArrays()
 	scanner.addPLT()
 	if entry := image.Entry; entry != nil {
-		mode := "arm"
+		mode := scanner.modeFor(*entry &^ 1)
 		if *entry%2 == 1 {
 			mode = "thumb"
 		}
@@ -163,7 +163,7 @@ func (s *boundaryScanner) addSymbols() {
 		// ARM ELF marks Thumb code by setting the low bit of st_value, and the
 		// mapping symbols $a, $t and $d mark the start of an ARM, Thumb or data
 		// run. Both carry the mode in the low bit.
-		mode := "arm"
+		mode := s.modeFor(symbol.Address &^ 1)
 		if symbol.Address%2 == 1 {
 			mode = "thumb"
 		}

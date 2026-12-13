@@ -64,6 +64,26 @@ func thumb32LoadStoreMultiple(first, second uint16) (thumbInstruction, bool) {
 			memory.Mode = armasm.AddrLDM_WB
 		}
 		return thumb32Set(14, op, memory, armasm.RegList(list)), true
+	case first&0xfff0 == 0xe8d0 && (second&0xffe0 == 0xf000):
+		// Table Branch Byte / Halfword (A6.3.5):
+		//   e8d<Rn> f00<Rm> -> tbb [Rn, Rm]
+		//   e8d<Rn> f01<Rm> -> tbh [Rn, Rm, lsl #1]
+		rn := uint32(first & 0x0f)
+		rm := uint32(second & 0x0f)
+		if second&0x0010 != 0 {
+			return thumbInstruction{
+				size:       4,
+				text:       "tbh [" + registerText(rn) + ", " + registerText(rm) + ", lsl #1]",
+				opaque:     "tbh",
+				opaqueArgs: []armasm.Arg{armasm.Reg(rn), armasm.Reg(rm)},
+			}, true
+		}
+		return thumbInstruction{
+			size:       4,
+			text:       "tbb [" + registerText(rn) + ", " + registerText(rm) + "]",
+			opaque:     "tbb",
+			opaqueArgs: []armasm.Arg{armasm.Reg(rn), armasm.Reg(rm)},
+		}, true
 	case first&0x0040 != 0:
 		// LDRD and STRD: bit 8 is P, bit 7 is U, bit 5 is W and bit 4 is L.
 		// Bit 6 is set in this family and clear in the LDM and STM family.

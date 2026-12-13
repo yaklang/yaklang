@@ -106,6 +106,11 @@ func (Loader) Load(ctx context.Context, reader *core.ByteReader) (*core.Artifact
 	symbolCount := uint64(binary.LittleEndian.Uint32(header[12:]))
 	optionalSize := uint64(binary.LittleEndian.Uint16(header[16:]))
 
+	mode := ""
+	if machine == machineARMNT {
+		// PE/COFF IMAGE_FILE_MACHINE_ARMNT (0x01c4) is exclusively Thumb-2.
+		mode = "thumb"
+	}
 	target := core.Target{
 		OS:           core.OSWindows,
 		Architecture: architecture(machine),
@@ -113,6 +118,7 @@ func (Loader) Load(ctx context.Context, reader *core.ByteReader) (*core.Artifact
 		ByteOrder:    core.LittleEndian,
 		ABI:          "coff",
 		Machine:      machineName(machine),
+		Mode:         mode,
 	}
 	if target.Architecture == core.ArchUnknown {
 		return nil, fmt.Errorf("coff: unsupported machine 0x%04x", machine)
@@ -180,11 +186,18 @@ func (Loader) Load(ctx context.Context, reader *core.ByteReader) (*core.Artifact
 			}
 		}
 		if characteristics&(sectionCode|sectionExecute) != 0 {
-			hints.ExecSections = append(hints.ExecSections, core.Region{
+			region := core.Region{
 				Address: address,
 				Offset:  fileOffset,
 				Size:    uint64(binary.LittleEndian.Uint32(entry[16:])),
-			})
+			}
+			hints.ExecSections = append(hints.ExecSections, region)
+			if mode != "" {
+				hints.ModeRegions = append(hints.ModeRegions, core.ModeRegion{
+					Region: region,
+					Mode:   mode,
+				})
+			}
 		}
 	}
 	if symbolOffset != 0 && symbolCount > 0 {
