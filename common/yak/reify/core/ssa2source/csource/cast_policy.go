@@ -355,10 +355,38 @@ func (e *ssaEmitter) callArgText(to, from *CType, text string, value ssa.Value) 
 // cast is kept when the value's own source type would not convert implicitly,
 // as in an integer that came from a pointer.
 func (e *ssaEmitter) assignmentText(value ssa.Value, destination *CType) string {
+	if c, ok := value.(*ssa.ConstInst); ok && destination != nil && destination.Kind == TypePointer {
+		if text, ok := e.dataPointerAssignment(c, destination); ok {
+			return text
+		}
+	}
 	if e.readsComputedName(value) {
 		return e.valueName(value.GetId())
 	}
 	return e.definitionText(value, destination)
+}
+
+// Keep the data pointer when the destination is a pointer. The usual
+// register expression casts it to a uint64_t, which cannot be assigned
+// implicitly to a pointer field. String literals and difference bases
+// already render as addresses.
+func (e *ssaEmitter) dataPointerAssignment(c *ssa.ConstInst, destination *CType) (string, bool) {
+	addr, ok := constAddress(c)
+	if !ok || addr == 0 || e.differenceBases[addr] {
+		return "", false
+	}
+	if _, literal := e.literalAt(addr); literal {
+		return "", false
+	}
+	blob, offset, ok := e.data.ensure(addr)
+	if !ok {
+		return "", false
+	}
+	text := e.data.pointerExpr(blob, offset)
+	if e.data.codeOnly {
+		return assignText(destination, unsignedType(8), text), true
+	}
+	return text, true
 }
 
 // definitionText expands this value, not a name for its as-yet unwritten result.

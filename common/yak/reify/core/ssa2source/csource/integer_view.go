@@ -2,6 +2,7 @@ package csource
 
 import (
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -434,4 +435,130 @@ func callResultInt(fn *ssa.Function, id int64) bool {
 		return true
 	}
 	return false
+}
+
+// Copy coalescing can leave a register declared as a pointer even when
+// every remaining read converts it back to an unsigned machine word.
+// Check the final name, including assignments from different branches.
+func (e *ssaEmitter) recoverWordCopies(firstRange int) {
+	if e.p == nil || e.p.pointerSize != 8 || e.model == nil || e.model.HasDWARF {
+		return
+	}
+	body := e.body.String()
+	if !strings.Contains(body, " = (void *)(") {
+		return
+	}
+	type uses struct {
+		reads, writes int
+		reject        bool
+		edits         []textEdit
+	}
+	seen := make(map[string]*uses)
+	for _, loc := range valueNamePattern.FindAllStringIndex(body, -1) {
+		i, end := loc[0], loc[1]
+		name := body[i:end]
+		if name[0] != 'v' || !isVoidPointerCType(e.declNameTypes[name]) {
+			continue
+		}
+		u := seen[name]
+		if u == nil {
+			u = &uses{}
+			seen[name] = u
+		}
+		if u.reject {
+			continue
+		}
+		start := strings.LastIndexByte(body[:i], '\n') + 1
+		tail, _, _ := strings.Cut(body[end:], "\n")
+		line := body[start : end+len(tail)]
+		if strings.ContainsAny(line, "\"'") || strings.Contains(line, "/*") || strings.Contains(line, "//") {
+			u.reject = true
+			continue
+		}
+		if rhs, ok := strings.CutPrefix(tail, " = "); ok && strings.TrimSpace(body[start:i]) == "" {
+			edits, ok := e.wordCopyEdits(end+len(" = "), rhs)
+			if !ok {
+				u.reject = true
+				continue
+			}
+			u.edits = append(u.edits, edits...)
+			u.writes++
+			continue
+		}
+		prefix := wordReadPrefix(body[:i], tail)
+		readBefore := body[start : i-len(prefix)]
+		if prefix == "" || strings.Contains(readBefore, "(*") || strings.HasSuffix(readBefore, "*)") {
+			u.reject = true
+			continue
+		}
+		u.edits = append(u.edits, textEdit{start: i - len(prefix), end: end + 1, text: name})
+		u.reads++
+	}
+	var edits []textEdit
+	for name, u := range seen {
+		if u.reject || u.writes == 0 || u.reads < 2 {
+			continue
+		}
+		e.declNameTypes[name] = integerViewType()
+		for id, written := range e.written {
+			if written == name {
+				e.integerViews[id] = true
+			}
+		}
+		for id, rendered := range e.valueNames {
+			if rendered == name {
+				e.integerViews[id] = true
+			}
+		}
+		edits = append(edits, u.edits...)
+	}
+	sort.Slice(edits, func(i, j int) bool { return edits[i].start < edits[j].start })
+	e.editBody(firstRange, edits)
+}
+
+// Edit only the cast and its parentheses. Arguments can contain other
+// names with independent edits and source ranges.
+func (e *ssaEmitter) wordCopyEdits(start int, rhs string) ([]textEdit, bool) {
+	text, ok := strings.CutSuffix(rhs, ";")
+	if !ok {
+		return nil, false
+	}
+	const prefix = "(void *)"
+	end := start + len(prefix)
+	if _, ok := castOperand(text, prefix+"(uintptr_t)"); ok {
+		return []textEdit{{start: start, end: end}}, true
+	}
+	inner, ok := castOperand(text, prefix)
+	if !ok {
+		return nil, false
+	}
+	name, _, call := strings.Cut(inner, "(")
+	if !call || !validIdentifier(name) {
+		return nil, false
+	}
+	if _, ok := castOperand(inner, name); !ok && inner != name+"()" {
+		return nil, false
+	}
+	// Only the fallback declarations guarantee a uint64_t return here.
+	if slices.Contains(e.wordExterns, name) {
+		last := start + len(text) - 1
+		return []textEdit{{start: start, end: end + 1}, {start: last, end: last + 1}}, true
+	}
+	return []textEdit{{start: start, end: end, text: "(uintptr_t)"}}, true
+}
+
+// A postfix operator binds before the cast: (uint64_t)(v1)[i] converts
+// the element, not the address. Accept only known expression boundaries.
+func wordReadPrefix(before, tail string) string {
+	after, ok := strings.CutPrefix(tail, ")")
+	after = strings.TrimLeft(after, " \t")
+	if !ok || after == "" || !strings.ContainsRune(");,=&|!<>", rune(after[0])) {
+		return ""
+	}
+	for _, prefix := range []string{"(uint64_t)(", "(uintptr_t)("} {
+		if strings.HasSuffix(before, prefix) {
+			return prefix
+		}
+	}
+	return ""
 }
