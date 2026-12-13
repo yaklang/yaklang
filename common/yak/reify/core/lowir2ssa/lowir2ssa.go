@@ -4497,9 +4497,13 @@ func (c *converter) recordAddressPlace(operand core.Operand) {
 	if !ok || base == nil {
 		return
 	}
-	delta := int64(0)
-	if len(binOperands(c, bin)) > 1 {
-		delta = binOperands(c, bin)[1]
+	// Only the right operand contributes to the displacement. The
+	// left operand remains the base, even if it is itself constant.
+	var delta int64
+	if offset, ok := bin.GetValueById(bin.Y); ok && offset != nil {
+		if n, ok := ssa.EvalConstIntValue(offset); ok {
+			delta = n
+		}
 	}
 	if bin.Op == ssa.OpSub {
 		ssa.MarkObjectFact(value, ssadb.MemObjectStack, -1, 0, 0)
@@ -4507,23 +4511,6 @@ func (c *converter) recordAddressPlace(operand core.Operand) {
 		return
 	}
 	ssa.RecordPtrOffset(value, base, nil, delta, 1, true)
-}
-
-func binOperands(c *converter, bin *ssa.BinOp) [2]int64 {
-	var out [2]int64
-	if bin == nil {
-		return out
-	}
-	for index, id := range []int64{bin.X, bin.Y} {
-		value, ok := bin.GetValueById(id)
-		if !ok || value == nil {
-			continue
-		}
-		if raw, ok := ssa.EvalConstIntValue(value); ok {
-			out[index] = raw
-		}
-	}
-	return out
 }
 
 func (c *converter) emitWidthCast(instruction core.Instruction) {
@@ -4859,6 +4846,9 @@ func (c *converter) emitLoad(instruction core.Instruction) {
 // 32/64, MIPS O32/N64, PPC32/PPC64 ELFv1+ELFv2, and s390x).
 func (c *converter) stackArgumentIndex(address core.Operand, width int64) (slot int64, subOff int64, slotSize int64, ok bool) {
 	if c.frameParam == nil || c.pointer <= 0 || width <= 0 {
+		return 0, 0, 0, false
+	}
+	if address.Kind == core.OperandValue && c.values.get(address.Value) == nil {
 		return 0, 0, 0, false
 	}
 	value := c.operandValue(address)

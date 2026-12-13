@@ -1471,8 +1471,13 @@ func (c *converter) memoryInvalidatedAt(key string) bool {
 // emitMemoryRead materializes a memory read as a native SSA value plus a
 // relational fact. It deliberately emits no OpLoad/OpSpill instruction.
 func (c *converter) emitMemoryRead(instruction core.Instruction, address core.Operand, frameSpill bool) ssa.Value {
-	c.recordAddressPlace(address)
-	addressValue := c.val(address.Value)
+	addressValue := c.values.get(address.Value)
+	// emitLoad already recorded a defined address before checking for
+	// forwarded stores. Resolving other operands can emit new values or
+	// report a missing definition, so keep that work on the fallback path.
+	if address.Kind != core.OperandValue || addressValue == nil {
+		c.recordAddressPlace(address)
+	}
 	if addressValue == nil || (addressValue.IsUndefined() && !c.isMemoryRead(addressValue)) {
 		if len(instruction.Results) == 0 {
 			return nil
