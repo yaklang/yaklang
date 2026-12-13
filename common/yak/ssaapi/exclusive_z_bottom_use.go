@@ -55,6 +55,68 @@ func (v Values) GetBottomUses(opts ...OperationOption) Values {
 	return MergeValues(ret)
 }
 
+// projectedUsers selects the returned member corresponding to the source
+// currently being traced. Whole-result consumers and unresolved keys still
+// need the normal user walk. This also covers a direct return of another call.
+func (v *Value) projectedUsers(actx *AnalyzeContext, opt ...OperationOption) (Values, bool) {
+	var source, owner *Value
+	var multi *ssa.Return
+	if v.IsCall() {
+		prev := actx.nodeStack.PeekN(1)
+		if prev == nil || !prev.IsReturn() {
+			return nil, false
+		}
+		ret, ok := ssa.ToReturn(prev.getValue())
+		if !ok {
+			return nil, false
+		}
+		input := actx.nodeStack.PeekN(2)
+		if input == nil {
+			return nil, false
+		}
+		if len(ret.Results) > 1 {
+			multi, source = ret, input
+		} else if len(ret.Results) == 1 && ret.Results[0] == input.GetId() {
+			obj, _, member := actx.getCurrentObject()
+			if obj != nil && obj.IsMake() && (obj.GetId() == ret.Results[0] || input.IsCall()) {
+				owner, source = obj, member
+			}
+		}
+	} else if v.runtimeCtx != nil {
+		if nested, ok := v.GetContextValue(ANALYZE_RUNTIME_CTX_BOTTOMUSE_RETURNED_MEMBER); ok {
+			actx.foreachObjectStack(func(object, key, member *Value) bool {
+				if !ValueCompare(object, nested) {
+					return true
+				}
+				owner, source = object, member
+				return false
+			})
+		}
+	}
+	if source == nil {
+		return nil, false
+	}
+	var vals Values
+	for _, pair := range ssa.GetLastWinsMemberPairs(v.getValue()) {
+		if multi != nil {
+			if slot, ok := v.returnSlot(pair.Key, len(multi.Results)); ok && multi.Results[slot] != source.GetId() {
+				continue
+			}
+		} else if selected, ok := v.returnedMember(owner.getValue(), pair.Key); ok && selected.GetId() != source.GetId() {
+			continue
+		}
+		m := v.NewValue(pair.Member)
+		if source.IsMake() && m != nil && m.IsObject() {
+			m.SetContextValue(ANALYZE_RUNTIME_CTX_BOTTOMUSE_RETURNED_MEMBER, source)
+		}
+		if err := actx.pushObject(v, v.NewValue(pair.Key), m); err == nil {
+			vals = append(vals, m.getBottomUses(actx, opt...)...)
+			actx.popObject()
+		}
+	}
+	return vals, true
+}
+
 func (v *Value) visitUserFallback(actx *AnalyzeContext, opt ...OperationOption) Values {
 	var vals Values
 	if v.IsObject() {
@@ -63,10 +125,19 @@ func (v *Value) visitUserFallback(actx *AnalyzeContext, opt ...OperationOption) 
 		// sibling member is traced in turn and each of those traces can re-enter
 		// the object, which is what makes a wide type explode on a large project.
 		obj, key, member := actx.getCurrentObject()
+		if projected, ok := v.projectedUsers(actx, opt...); ok {
+			vals = append(vals, projected...)
+			goto users
+		}
 		if obj != nil && obj.GetId() == v.GetId() {
 			if matched := resolveKeyedMembers(v, key); len(matched) > 0 {
 				for _, m := range matched {
 					if utils.IsNil(m) || ValueCompare(m, member) {
+						continue
+					}
+					// Two concrete stores to one slot are independent. A
+					// later replacement is not a use of the previous value.
+					if v.IsMake() && isCollectionLikeValue(v) && key.GetConst() != nil && !m.IsUndefined() {
 						continue
 					}
 					if err := actx.pushObject(v, m.GetKey(), m); err != nil {
@@ -357,9 +428,6 @@ func (v *Value) getBottomUses(actx *AnalyzeContext, opt ...OperationOption) (res
 		function := inst.GetFunc()
 		if function == nil {
 			log.Errorf("BUG: (return instruction 's function is nil)")
-			log.Errorf("BUG: (return instruction 's function is nil)")
-			log.Errorf("BUG: (return instruction 's function is nil)")
-			log.Errorf("BUG: (return instruction 's function is nil)")
 			return nil
 		}
 		call := actx.getLastCauseCall(BottomUseAnalysis)
@@ -379,34 +447,9 @@ func (v *Value) getBottomUses(actx *AnalyzeContext, opt ...OperationOption) (res
 			// })
 			return vals
 		}
-		exists := make(map[int64]struct{})
-		exists[actx.nodeStack.PeekN(1).GetId()] = struct{}{}
-
-		getReturnIndex := -1
-		for index, result := range inst.Results {
-			if _, ok := exists[result]; ok {
-				getReturnIndex = index
-			}
-		}
-		if getReturnIndex != -1 {
-			members := call.GetMember(v.NewValue(ssa.NewConst(getReturnIndex)))
-			if members == nil {
-				// TODO:这个日志报太多了，先注释了，后面遇到问题再修一下
-				//log.Errorf("BUG: (return instruction 's member is nil),check it")
-			} else {
-				for i, member := range members {
-					if i == 0 {
-						actx.pushObject(call, member.GetKey(), member)
-					}
-					vals = append(vals, member.getBottomUses(actx, opt...)...)
-					actx.popObject()
-				}
-			}
-		}
-		if len(vals) == 0 {
-			vals = append(vals, v.NewValue(call.getValue()).getBottomUses(actx, opt...)...)
-		}
-		return vals
+		// Re-enter via the result so users of the entire result and
+		// individual projections can both be reached.
+		return v.NewValue(call.getValue()).getBottomUses(actx, opt...)
 	}
 	return v.visitUserFallback(actx, opt...)
 }
