@@ -2,6 +2,7 @@ package ssa
 
 import (
 	"sync"
+	"sync/atomic"
 
 	"github.com/yaklang/yaklang/common/utils"
 )
@@ -12,6 +13,10 @@ import (
 // containing not-yet-emitted values are checked until their IDs are assigned.
 // Every publication and lookup update holds the same lock.
 type blueprintMemberMap struct {
+	// A missing bit rules out an ID without taking the write lock. Bits are
+	// monotonic: collisions and old IDs merely cause an exact lookup in byID.
+	// A late ID can land in any slot, so pending values disable the shortcut.
+	idBits  atomic.Uint64
 	mu      sync.RWMutex
 	fields  map[string][]Value
 	byID    map[int64][]string
@@ -75,12 +80,15 @@ func (m *blueprintMemberMap) ForEach(fn func(string, []Value) bool) {
 
 func (m *blueprintMemberMap) addReference(name string, id int64) {
 	if id <= 0 {
+		m.idBits.Store(^uint64(0))
 		if m.pending == nil {
 			m.pending = make(map[string]struct{})
 		}
 		m.pending[name] = struct{}{}
 		return
 	}
+	// Writers already hold mu.
+	m.idBits.Store(m.idBits.Load() | blueprintIDBit(id))
 	if m.byID == nil {
 		m.byID = make(map[int64][]string)
 	}
@@ -148,11 +156,14 @@ func (m *blueprintMemberMap) append(name string, value Value) bool {
 	return true
 }
 
-func (m *blueprintMemberMap) replace(from, to Value) {
-	if m == nil || utils.IsNil(from) {
+func blueprintIDBit(id int64) uint64 {
+	return uint64(1) << (id & 63)
+}
+
+func (m *blueprintMemberMap) replaceID(fromID int64, to Value) {
+	if m == nil || m.idBits.Load()&blueprintIDBit(fromID) == 0 {
 		return
 	}
-	fromID := from.GetId()
 	m.mu.Lock()
 	defer m.mu.Unlock()
 

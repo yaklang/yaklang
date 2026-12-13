@@ -16,33 +16,28 @@ func ReplaceAllValue(v Value, to Value) {
 }
 
 func replaceBlueprintFieldReference(fields *blueprintMemberMap, from Value, to Value) {
-	fields.replace(from, to)
+	if !utils.IsNil(from) {
+		fields.replaceID(from.GetId(), to)
+	}
 }
 
 func replaceProgramBlueprintReference(prog *Program, from Value, to Value) {
-	if prog == nil {
+	if prog == nil || utils.IsNil(from) {
 		return
 	}
-
-	replaceBlueprint := func(blueprint *Blueprint) {
-		if blueprint == nil {
+	fromID := from.GetId()
+	replaceBlueprint := func(bp *Blueprint) {
+		if bp == nil {
 			return
 		}
-		replaceBlueprintFieldReference(blueprint.NormalMember, from, to)
-		replaceBlueprintFieldReference(blueprint.StaticMember, from, to)
-		replaceBlueprintFieldReference(blueprint.ConstValue, from, to)
+		bp.NormalMember.replaceID(fromID, to)
+		bp.StaticMember.replaceID(fromID, to)
+		bp.ConstValue.replaceID(fromID, to)
 	}
-
-	if prog.Blueprint != nil {
-		for _, name := range prog.Blueprint.Keys() {
-			blueprint, ok := prog.Blueprint.Get(name)
-			if !ok {
-				continue
-			}
-			replaceBlueprint(blueprint)
-		}
+	for _, name := range prog.Blueprint.Keys() {
+		bp, _ := prog.Blueprint.Get(name)
+		replaceBlueprint(bp)
 	}
-
 	replaceBlueprint(prog.GlobalVariablesBlueprint)
 }
 
