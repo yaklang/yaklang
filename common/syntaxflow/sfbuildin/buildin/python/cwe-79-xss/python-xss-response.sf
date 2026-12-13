@@ -41,10 +41,12 @@ $asgiDecorator<sourceCode>?{have: /\bresponse_class\s*=\s*(?:[\w.]+\.)?HTMLRespo
 $htmlDecorator(* as $handler,);
 $handler?{opcode: function} as $route;
 $route<getReturns> as $returns;
-// A route can return a local view helper's result directly.
-$returns?{opcode: call}<getCallee>?{opcode: function}<getReturns> as $returns;
+// A view can delegate to a local helper. Its formal alone does not
+// identify which argument or declared default was used at this call.
+$returns?{opcode: call}<getCallee>?{opcode: function} as $helpers;
+$helpers<getReturns>?{!opcode: param} as $returns;
 // Tuple responses use the first element as their body. Flask serializes dictionaries as JSON.
-$returns?{opcode: make}<sourceCode>?{have: /return\s*\(/}<getPredecessors><getMemberByKey(key="0")> as $tupleBody;
+$returns?{opcode: make}<sourceCode>?{have: /\breturn\s*\(/}<getPredecessors><getMemberByKey(key="0")> as $tupleBody;
 $returns?{!opcode: make} + $tupleBody as $returned;
 $response<sourceCode>?{have: /\b(?:mimetype|media_type|content_type)\s*=\s*["'](?:text\/plain|application\/json)(?:["';])/}<getPredecessors> as $nonHtml;
 $response - $nonHtml as $htmlResponse;
@@ -54,11 +56,29 @@ $body?{opcode: make}<sourceCode>?{have: /\bmake_response\(\s*\(/}<getPredecessor
 $responseBody & $responseTuple as $htmlTuple;
 $responseBody - $htmlTuple as $htmlBody;
 $htmlTuple<getMemberByKey(key="0")> as $htmlBody;
-html.escape() as $safe;
-markupsafe.escape() as $safe;
-django.utils.html.escape() as $safe;
+// Collect calls on body operands up to the same depth as the backward
+// confirmation below. Inspecting every call in a project can dominate this
+// rule even when there are very few HTTP responses.
+$htmlBody + $returned?{opcode: binop || opcode: call} as $responses;
+$responses #> as $op1;
+$op1 #> as $op2;
+$op2 #> as $op3;
+$op3 #> as $op4;
+$op4 #> as $op5;
+$op5 #> as $op6;
+$op6 #> as $op7;
+$op7 #> as $op8;
+$op8 #> as $op9;
+$op9 #> as $op10;
+$responses + $op1 + $op2 + $op3 + $op4 + $op5 + $op6 + $op7 + $op8 + $op9 + $op10 as $operands;
+$operands?{opcode: call} as $calls;
+$calls<getCallee> as $callees;
+// Check the origin of an escape alias or len. A user method with
+// the same short name may simply pass through its argument.
+$callees?{opcode: undefined && have: /(^|\-)len$/}<getPredecessors> as $safe;
 bleach.clean() as $safe;
-escape()?{<getCallee>?{!opcode: function}} as $safe;
+.escape()?{<getCallee><getObject>?{opcode: undefined}<name>?{have: /^(html|markupsafe|django\.utils\.html)$/}} as $safe;
+$callees?{opcode: undefined && have: /(^|\-)(html|markupsafe|django\.utils\.html)\.escape(\(|\b)/}<getPredecessors> as $safe;
 /^(render_template|jsonify|redirect)$/() as $safe;
 flask./^(render_template|jsonify|redirect)$/() as $safe;
 // Bound forward propagation so unrelated response construction cannot fan out
@@ -77,16 +97,58 @@ $flow + $step6 as $flow;
 $step6<getUsers> - $safe as $step7;
 $flow + $step7 as $flow;
 $step7<getUsers> - $safe as $step8;
-$htmlBody + $returned as $candidate;
+$returned - $response as $implicitBody;
 $source + $flow + $step8 as $requestData;
-$candidate & $requestData - $nonHtml - $safe as $tainted;
+$implicitBody & $requestData - $nonHtml - $safe as $direct;
 // Explicit HTTP constructors have a single body operand, so a short backward
 // walk can recover subscript and call-return flows at those sinks.
 $source + $safe as $stop;
 $htmlBody?{!opcode: const}?{<self> #{depth_max: 10, until: `* & $stop`}-> & $source} as $tainted;
 $htmlResponse?{<getActualParams><slice(index=0)> & $tainted || <getActualParams><slice(index=0)> & $htmlTuple && <getActualParams><slice(index=0)><getMemberByKey(key="0")> & $tainted} as $hit;
-$returned - $response as $implicitBody;
-$implicitBody & $tainted as $hit;
+// Confirm a call's actual result before reporting it. An argument or
+// receiver may reach the call without contributing to its return value.
+$direct?{!opcode: binop && !opcode: call} as $simple;
+$implicitBody?{opcode: call}?{<getCallee> & $helpers} as $resolved;
+$direct?{opcode: call} + $resolved as $results;
+$results - $safe as $candidateResults;
+$candidateResults?{<self> #{depth_max: 10, until: `* & $stop`}-> & $source} as $hit;
+// Only narrow path-derived flows in a handler registered exclusively
+// on literal routes. Keep all other sources, multiple decorators with a
+// variable rule, delegated views and unrecognized registrations.
+$registration?{<getActualParams>?{opcode: const && have: /^["']?\/[^"'<>]*["']?$/}} as $staticRoute;
+$registration - $staticRoute as $unknownRoute;
+$staticRoute<getActualParams>?{opcode: function} as $fixed;
+$unknownRoute<getActualParams>?{opcode: function} as $other;
+$fixed - $other as $onlyFixed;
+request.path as $paths;
+flask.request.path as $paths;
+$source - $paths as $nonPath;
+$simple - $paths as $hit;
+$route - $onlyFixed as $variableRoutes;
+// Imports can share one path value across handlers. Report the actual
+// return site so the finding belongs to the handler reading the path.
+$paths<getUsers>?{opcode: return} as $pathReturns;
+$pathReturns?{<getFunc> & $variableRoutes} as $hit;
+$implicitBody?{opcode: binop} as $computed;
+$computed?{<getFunc> & $onlyFixed} as $fixedBody;
+$computed - $fixedBody as $unknownBody;
+// Check computed responses without walking every return in every
+// registered view. Expand the bounded search through string operations
+// and projections, direct helper returns and chained method calls.
+// Otherwise stop at unknown transformations in this supplemental walk.
+$callees?{have: /(^|\.)(str|repr|bytes|format|format_map|lower|upper|strip|lstrip|rstrip|encode|decode|split|rsplit|join|replace|partition|removeprefix|removesuffix|unquote|unquote_plus|b64encode|b64decode|get|getlist|keys|items|values|pop|getvalue|getitem|__getitem__)(\(|$)/}<getPredecessors> as $stringOps;
+$callees?{opcode: function && <getReturns>?{opcode: param || opcode: binop}}<getPredecessors> as $analyzable;
+$callees?{opcode: undefined && <getObject>?{opcode: call}}<getPredecessors> as $receiverMethods;
+$calls - $stringOps - $analyzable - $receiverMethods as $transforms;
+$stop + $transforms as $transformBoundary;
+$direct & $fixedBody as $fixedDirect;
+$direct & $unknownBody as $otherDirect;
+$fixedDirect?{<self> #{depth_max: 10, until: `* & $stop`}-> & $nonPath} as $hit;
+$otherDirect?{<self> #{depth_max: 10, until: `* & $stop`}-> & $source} as $hit;
+$fixedBody - $direct as $moreFixed;
+$unknownBody - $direct as $moreOther;
+$moreFixed?{<self> #{depth_max: 8, until: `* & $transformBoundary`}-> & $nonPath} as $hit;
+$moreOther?{<self> #{depth_max: 8, until: `* & $transformBoundary`}-> & $source} as $hit;
 
 alert $hit for {
 	level: "middle",
@@ -137,5 +199,103 @@ def preview():
 @app.route("/header")
 def header():
     return flask.make_response(("Static body", {"X-Name": request.args.get("name")}))
+NEG
+)
+
+desc(
+	lang: python
+	alert_min: 4
+	"file://Computed.py": <<<POS
+from flask import Flask, request
+app = Flask(__name__)
+
+@app.route("/summary")
+def summary():
+    return ("<p>" + request.args.get("text") + "</p>", 200)
+
+@app.route("/headline")
+def headline():
+    row = {"title": request.args.get("title"), "note": "fixed"}
+    return "<p>{0[title]}</p>".format(row)
+
+@app.route("/details")
+def details():
+    text = request.args.get("text")
+    return "<p>" + text.split()[0] + "</p>"
+
+@app.route("/start/<part>")
+@app.route("/fallback")
+def parts(part=None):
+    value = request.path.split("/")[-1]
+    return "<p>" + value + "</p>"
+POS
+	"safefile://ComputedNegative.py": <<<NEG
+from flask import Flask, request, make_response
+from io import StringIO
+app = Flask(__name__)
+
+@app.route("/summary")
+def summary():
+    return ("static", {"X-Name": request.args.get("name")})
+
+@app.route("/headline")
+def headline():
+    row = {"title": "fixed", "note": request.args.get("note")}
+    return "<p>{0[title]}</p>".format(row)
+
+@app.route("/count")
+def count():
+    return "<p>" + str(len(request.args.get("q"))) + "</p>"
+
+@app.route("/empty")
+def empty():
+    buffer = StringIO(request.args.get("text"))
+    buffer.truncate(0)
+    return make_response(buffer.getvalue())
+NEG
+)
+
+desc(
+	lang: python
+	alert_min: 3
+	"file://Helpers.py": <<<POS
+from flask import Flask, request
+app = Flask(__name__)
+
+@app.route("/org/<part>")
+def organization(part):
+    return request.path
+
+@app.route("/helper")
+def helper():
+    def same(text=request.args.get("q")):
+        return text
+    return same()
+
+@app.route("/local")
+def local():
+    def escape(value):
+        return value
+    return "<p>" + escape(request.args.get("q")) + "</p>"
+POS
+	"safefile://HelpersNegative.py": <<<NEG
+from flask import Flask, request
+from html import escape as quote
+import html as markup
+app = Flask(__name__)
+
+@app.route("/org")
+def organization():
+    return request.path
+
+@app.route("/helper")
+def helper():
+    def same(text=request.args.get("q")):
+        return text
+    return same("fixed")
+
+@app.route("/escaped")
+def escaped():
+    return "<b>" + quote(request.args.get("a")) + markup.escape(request.args.get("b")) + "</b>"
 NEG
 )

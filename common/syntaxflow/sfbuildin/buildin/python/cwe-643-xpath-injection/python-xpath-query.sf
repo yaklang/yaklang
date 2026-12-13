@@ -25,7 +25,6 @@ $xpath?{!(<getObject> && !opcode: paramMember)}(* as $arg,) as $bareCall;
 lxml.etree.XPath(* as $arg,) as $bareCall;
 XPath(* as $arg,) as $bareCall;
 etree.XPath(* as $arg,) as $bareCall;
-XPath(* as $arg,) as $bareCall;
 elementpath.select(, * as $arg,) as $methodCall;
 
 // ElementTree-style find calls are XPath sinks on XML elements and trees.
@@ -41,9 +40,9 @@ $xmlFind(, * as $arg,) as $methodCall;
 // Keep matching when the same value controls the expression or another segment.
 $arg<sourceCode><regexp(<<<QUOTED_XPATH
 (?x)
-\A[^\r\n{}]*\bf(?<quote>"""|\x27\x27\x27|"|\x27)[^\r\n{}]*\x27\{
+\A[ \t]*(?:return[ \t]+|\w+[ \t]*=[ \t]*)?(?:(?:[\w.]+\.)?select\([ \t]*[\w.]+[ \t]*,[ \t]*|[\w.]+\([ \t]*)?\bf(?<quote>"""|\x27\x27\x27|"|\x27)[^\r\n{}]*\x27\{
 [ \t]*\w+\.replace\([ \t]*(?:"\x27"|\x27\\\x27\x27)[ \t]*,[ \t]*(?:"&apos;"|\x27&apos;\x27)[ \t]*\)[ \t]*
-\}(?:\\)?\x27[^\r\n{}]*\k<quote>[^\r\n{}]*\r?\n\z
+\}(?:\\)?\x27[^\r\n{}]*\k<quote>[ \t]*\)?[ \t]*(?:\#[^\r\n]*)?\r?\n\z
 QUOTED_XPATH
 )><getPredecessors(depth=2)> & $arg as $escapedLiteral;
 
@@ -53,17 +52,22 @@ $arg<sourceCode><regexp(<<<XPATH_LITERAL
 (?x)\A[^\r\n{}]*\bf(?<quote>"""|\x27\x27\x27|"|\x27)[^\r\n{}]*\x27\{[ \t]*\w+[ \t]*\}(?:\\)?\x27[^\r\n{}]*\k<quote>[^\r\n{}]*\r?\n\z
 XPATH_LITERAL
 )><getPredecessors(depth=2)> & $arg as $literal;
-$literal<sourceCode(context=9)><regexp(<<<XPATH_GUARD
+// Require a real exiting branch with a matching predicate. Anchor the
+// source window at this use, and require the exit at the first suite
+// indentation so a return nested in a partial check is insufficient.
+$literal?{<cfgGuards()>?{opcode: return || opcode: panic}.condition<sourceCode>?{have: /\bif[ \t]+(?:"\x27"|\x27\\\x27\x27)[ \t]+in\b/}}<sourceCode(before=9)><regexp(<<<XPATH_GUARD
 (?mx)
-\A(?: (?![^\r\n]*\bf["'][^\r\n]*\{)[^\r\n]*\r?\n){0,9}
+\A(?:[^\r\n]*\r?\n){0,9}
 (?<indent>[ \t]+)if[ \t]+(?:"\x27"|\x27\\\x27\x27)[ \t]+in[ \t]+(?<value>\w+)[ \t]*:[ \t]*\r?\n
-(?:\k<indent>[ \t]+(?!.*\b(?:return|raise)\b)[^\r\n]*\r?\n){0,5}
-\k<indent>[ \t]+(?:return|raise)\b[^\r\n]*\r?\n
-(?:[ \t]*\r?\n)*(?:\k<indent>try[ \t]*:[ \t]*\r?\n(?=\k<indent>(?<nested>[ \t]+)))?
-(?:\k<indent>(?(nested)\k<nested>)[ \t]*(?![^\r\n]*\b\k<value>\b|return\b|raise\b|\w+[ \t]*:)[^\r\n]*\r?\n){0,2}?
-\k<indent>(?(nested)\k<nested>)[^\r\n{}]*\bf(?<quote>"""|\x27\x27\x27|"|\x27)[^\r\n{}]*\x27\{[ \t]*\k<value>[ \t]*\}(?:\\)?\x27
-[^\r\n{}]*\k<quote>[^\r\n{}]*\r?\n
-(?: (?![^\r\n]*\bf["'][^\r\n]*\{)[^\r\n]*\r?\n){0,9}\z
+(?=\k<indent>(?<branch>[ \t]+)\S)
+(?:\k<indent>\k<branch>(?!(?:return|raise)\b)[^\r\n]*\r?\n){0,5}
+\k<indent>\k<branch>(?:return|raise)\b[^\r\n]*\r?\n
+(?:[ \t]*(?:\#[^\r\n]*)?\r?\n)*
+(?:\k<indent>try[ \t]*:[ \t]*\r?\n(?=\k<indent>(?<nested>[ \t]+)\S))?
+(?:\k<indent>(?(nested)\k<nested>)(?![^\r\n]*\b\k<value>\b|return\b|raise\b|\w+[ \t]*:)[^;\r\n]*\r?\n){0,2}?
+\k<indent>(?(nested)\k<nested>)(?:return[ \t]+|\w+[ \t]*=[ \t]*)?(?:(?:[\w.]+\.)?select\([ \t]*[\w.]+[ \t]*,[ \t]*|[\w.]+\([ \t]*)?
+\bf(?<quote>"""|\x27\x27\x27|"|\x27)[^\r\n{}]*\x27\{[ \t]*\k<value>[ \t]*\}(?:\\)?\x27
+[^\r\n{}]*\k<quote>[ \t]*\)?[ \t]*(?:\#[^\r\n]*)?\r?\n\z
 XPATH_GUARD
 )><getPredecessors(depth=2)> & $literal as $validatedLiteral;
 $arg - $escapedLiteral - $validatedLiteral as $candidate;
@@ -124,5 +128,53 @@ def find_guarded(root):
         return root.xpath(query)
     except ValueError:
         return []
+NEG
+)
+
+desc(
+	lang: python
+	alert_min: 3
+	"file://Partial.py": <<<POS
+from flask import request
+
+def partial(root, flag):
+    name = request.args.get("name")
+    if "'" in name:
+        if flag:
+            return []
+    return root.xpath(f"//tag[@id='{name}']")
+
+def another_part(root):
+    name = request.args.get("name")
+    extra = request.args.get("extra")
+    if "'" in name:
+        return []
+    return root.xpath(f"//tag[@id='{name}']" + extra)
+
+def quoted_text(root, flag):
+    name = request.args.get("name")
+    if not flag:
+        return []
+    note = """
+    if "'" in name:
+        return []
+    """
+    return root.xpath(f"//tag[@id='{name}']")
+POS
+	"safefile://Checked.py": <<<NEG
+import elementpath
+from flask import request
+
+def checked(root):
+    name = request.args.get("name")
+    if "'" in name:
+        raise ValueError()
+    try:
+        return elementpath.select(root, f"//tag[@id='{name}']")
+    except ValueError:
+        return []
+
+def another(root):
+    return root.xpath(f"//tag[@id='{42}']")
 NEG
 )
