@@ -86,11 +86,18 @@ func collectInferFunc(function *ssa.Function) inferFuncCache {
 		active:  true,
 	}
 	var seenCalls map[string]struct{}
+	blocks := make([]*ssa.BasicBlock, 0, len(function.Blocks))
+	count := 0
 	for _, blockID := range function.Blocks {
 		block, ok := function.GetBasicBlockByID(blockID)
 		if !ok || block == nil {
 			continue
 		}
+		count += len(block.Phis) + len(block.Insts)
+		blocks = append(blocks, block)
+	}
+	cf.vals = make([]ssa.Value, 0, count)
+	for _, block := range blocks {
 		for _, id := range block.Phis {
 			if instruction, ok := function.GetInstructionById(id); ok && instruction != nil {
 				if value, ok := ssa.ToValue(instruction); ok && value != nil {
@@ -204,12 +211,20 @@ func runInferRounds(funcs []inferFuncCache, localPtrs map[string]bool, sharedRet
 			if isPtr && markCachedReturnNulls(cf.rets, cf.valByID, cf.ptrBits) {
 				fnChanged = true
 			}
+			// Within inference a pointer stays a pointer. Retire only values whose
+			// propagation is complete, keeping the order of the remaining work.
+			pending := cf.vals[:0]
 			for _, value := range cf.vals {
-				if inferValueCachedWithBits(value, cf.valByID, localPtrs, sharedReturnsPtr, cf.ptrBits) {
+				updated, done := inferValueCachedWithBits(value, cf.valByID, localPtrs, sharedReturnsPtr, cf.ptrBits)
+				if !done {
+					pending = append(pending, value)
+				}
+				if updated {
 					fnChanged = true
 					changed++
 				}
 			}
+			cf.vals = pending
 			cf.active = fnChanged
 			if fnChanged {
 				roundChanged = true
@@ -246,19 +261,20 @@ func InferTypes(program *ssa.Program) int {
 }
 
 func inferValueWith(value ssa.Value, localPtrs map[string]bool, sharedReturnsPtr func(string) bool) bool {
-	return inferValueCachedWithBits(value, nil, localPtrs, sharedReturnsPtr, 64)
+	changed, _ := inferValueCachedWithBits(value, nil, localPtrs, sharedReturnsPtr, 64)
+	return changed
 }
 
 func inferValueCached(value ssa.Value, valByID map[int64]ssa.Value, localPtrs map[string]bool, sharedReturnsPtr func(string) bool) bool {
-	return inferValueCachedWithBits(value, valByID, localPtrs, sharedReturnsPtr, 64)
+	changed, _ := inferValueCachedWithBits(value, valByID, localPtrs, sharedReturnsPtr, 64)
+	return changed
 }
 
-func inferValueCachedWithBits(value ssa.Value, valByID map[int64]ssa.Value, localPtrs map[string]bool, sharedReturnsPtr func(string) bool, ptrBits int) bool {
-	changed := false
+func inferValueCachedWithBits(value ssa.Value, valByID map[int64]ssa.Value, localPtrs map[string]bool, sharedReturnsPtr func(string) bool, ptrBits int) (changed, done bool) {
 	switch typed := value.(type) {
 	case *ssa.Call:
 		if typed == nil {
-			return false
+			return false, false
 		}
 		name := ""
 		if callee := lookupInferValue(valByID, typed, typed.Method); callee != nil {
@@ -286,58 +302,75 @@ func inferValueCachedWithBits(value ssa.Value, valByID map[int64]ssa.Value, loca
 		}
 	case *ssa.BinOp:
 		if typed == nil {
-			return false
+			return false, false
 		}
 		if typed.Op == ssa.OpAdd || typed.Op == ssa.OpSub {
-			if !isPointerType(typed.GetType()) && canBePointerTypeWithBits(typed.GetType(), ptrBits) {
-				vx := lookupInferValue(valByID, typed, typed.X)
-				vy := lookupInferValue(valByID, typed, typed.Y)
-				vxPtr := vx != nil && isPointerType(vx.GetType())
-				vyPtr := vy != nil && isPointerType(vy.GetType())
-				promote := (typed.Op == ssa.OpAdd && (vxPtr != vyPtr)) || (typed.Op == ssa.OpSub && vxPtr && !vyPtr)
-				if promote && setPointerWithBits(typed, ptrBits) {
-					changed = true
+			vx := lookupInferValue(valByID, typed, typed.X)
+			vy := lookupInferValue(valByID, typed, typed.Y)
+			vxPtr := vx != nil && isPointerType(vx.GetType())
+			vyPtr := vy != nil && isPointerType(vy.GetType())
+			if vxPtr || vyPtr {
+				if !isPointerType(typed.GetType()) && canBePointerTypeWithBits(typed.GetType(), ptrBits) {
+					promote := (typed.Op == ssa.OpAdd && (vxPtr != vyPtr)) || (typed.Op == ssa.OpSub && vxPtr && !vyPtr)
+					if promote && setPointerWithBits(typed, ptrBits) {
+						changed = true
+					}
 				}
+				return changed, !changed
 			}
 		}
 	case *ssa.Phi:
 		if typed == nil {
-			return false
+			return false, false
 		}
 		pointer := isPointerType(typed.GetType())
 		if !pointer {
 			for _, edgeID := range typed.Edge {
 				if item := lookupInferValue(valByID, typed, edgeID); item != nil && isPointerType(item.GetType()) {
 					pointer = true
+					if setPointerWithBits(typed, ptrBits) {
+						changed = true
+					}
 					break
 				}
 			}
-		}
-		if pointer {
-			if setPointerSelfWithBits(typed, ptrBits) {
-				changed = true
+			if !changed {
+				return false, false
 			}
-			for _, edgeID := range typed.Edge {
-				item := lookupInferValue(valByID, typed, edgeID)
-				if item == nil {
-					continue
-				}
-				if setPhiPointerInput(typed, item, ptrBits) {
+		}
+		_ = pointer
+		done = true
+		for _, edgeID := range typed.Edge {
+			item := lookupInferValue(valByID, typed, edgeID)
+			if item == nil {
+				continue
+			}
+			if !isPointerType(item.GetType()) {
+				// Some integer inputs must stay integers. Their guards
+				// can change when other values gain pointer types.
+				done = false
+				if promotePhiInput(typed, item, ptrBits) {
 					changed = true
 				}
 			}
 		}
+		return changed, done
 	case *ssa.TypeCast:
 		if typed == nil {
-			return false
+			return false, false
 		}
 		if isPointerType(typed.GetType()) {
-			if inner, ok := typed.GetValueById(typed.Value); ok && inner != nil && setPointerWithBits(inner, ptrBits) {
-				changed = true
+			if inner, ok := typed.GetValueById(typed.Value); ok && inner != nil {
+				if isPointerType(inner.GetType()) {
+					return false, true
+				}
+				// Some SSA values reject a pointer assignment. Only retire
+				// this cast after observing a pointer on both sides.
+				return setPointerWithBits(inner, ptrBits), false
 			}
 		}
 	}
-	return changed
+	return changed, false
 }
 
 func valueHasScalarIntUser(value ssa.Value, ptrBits int) bool {
@@ -536,6 +569,11 @@ func setPhiPointerInput(phi *ssa.Phi, value ssa.Value, ptrBits int) bool {
 	if value == nil || isPointerType(value.GetType()) {
 		return false
 	}
+	return promotePhiInput(phi, value, ptrBits)
+}
+
+// promotePhiInput applies register-specific guards to a non-pointer input.
+func promotePhiInput(phi *ssa.Phi, value ssa.Value, ptrBits int) bool {
 	if !strings.HasPrefix(phi.GetName(), "reg:") {
 		return setPointerWithBits(value, ptrBits)
 	}
@@ -580,6 +618,9 @@ func setPhiPointerInput(phi *ssa.Phi, value ssa.Value, ptrBits int) bool {
 
 // LowIR stores assign a memory variable. They do not create SSA users.
 func storedRegisterValue(value ssa.Value) bool {
+	if value.GetLastVariable() == nil {
+		return false
+	}
 	for name := range value.GetAllVariables() {
 		if strings.HasPrefix(name, "mem_") {
 			return true
@@ -720,6 +761,12 @@ func isPointerType(typ ssa.Type) bool {
 		return false
 	}
 	name := typ.String()
+	switch name {
+	case "ptr64":
+		return true
+	case "i64", "i32", "i16", "i8", "i1", "any", "int64", "uint64":
+		return false
+	}
 	return strings.Contains(name, "ptr") || strings.Contains(name, "*")
 }
 
