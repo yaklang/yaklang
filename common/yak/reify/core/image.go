@@ -132,13 +132,14 @@ func (i *Image) ensureSymbolIndex() {
 		i.byName = make(map[string]int32, n)
 		var mangledCount int
 		var sizedCount int
+		_, zeroMapped := i.SectionAt(0)
 		var addrCount int
 		for idx := range i.Symbols {
 			entry := &i.Symbols[idx]
 			if entry.Mangled != "" {
 				mangledCount++
 			}
-			if !entry.Imported && entry.Address != 0 {
+			if !entry.Imported && (entry.Address != 0 || zeroMapped) {
 				addrCount++
 				if entry.Size > 0 {
 					sizedCount++
@@ -181,7 +182,7 @@ func (i *Image) ensureSymbolIndex() {
 					i.byMangled[entry.Mangled] = pos
 				}
 			}
-			if !entry.Imported && entry.Address != 0 {
+			if !entry.Imported && (entry.Address != 0 || zeroMapped) {
 				i.sortedAddrs = append(i.sortedAddrs, entry.Address)
 				if entry.Size > 0 {
 					i.sizedSymbols = append(i.sizedSymbols, pos)
@@ -437,9 +438,21 @@ func (i *Image) SymbolAt(address uint64) (symbol.Symbol, bool) {
 		return symbol.Symbol{}, false
 	}
 	i.ensureSymbolIndex()
-	if address != 0 {
-		if idx, ok := i.byAddressFirst[address]; ok {
+	if idx, ok := i.byAddressFirst[address]; ok {
+		if address != 0 {
 			return i.Symbols[idx], true
+		}
+		if _, mapped := i.SectionAt(0); mapped {
+			if !i.Symbols[idx].Imported {
+				return i.Symbols[idx], true
+			}
+			if i.byAddressExtra != nil {
+				for _, extraIdx := range i.byAddressExtra[0] {
+					if !i.Symbols[extraIdx].Imported {
+						return i.Symbols[extraIdx], true
+					}
+				}
+			}
 		}
 	}
 	pos := sort.Search(len(i.sizedSymbols), func(idx int) bool {

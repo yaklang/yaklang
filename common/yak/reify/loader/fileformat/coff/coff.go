@@ -140,9 +140,10 @@ func (Loader) Load(ctx context.Context, reader *core.ByteReader) (*core.Artifact
 	// longer than eight bytes.
 	names := readStringTable(reader, symbolOffset, symbolCount)
 	// A relocatable object gives every section address zero, because the linker
-	// assigns the addresses. Lay sections out from a non-zero synthetic base so
-	// the first function does not sit at address 0 (which SymbolAt treats as
-	// absent) and their ranges stay distinct.
+	// assigns the addresses. Lay the sections out in file order from address 0
+	// so their ranges stay distinct and record each section base for symbol and
+	// relocation resolution (core.Image.SymbolAt supports defined symbols at 0
+	// whenever section 0 is mapped).
 	bases := make([]uint64, sections)
 	namesOf := make([]string, sections)
 	sectionFlags := make([]uint32, sections)
@@ -152,7 +153,7 @@ func (Loader) Load(ctx context.Context, reader *core.ByteReader) (*core.Artifact
 		relocCount uint64
 	}
 	var relocSections []coffRelocSection
-	base := uint64(0x10000)
+	base := uint64(0)
 	for index := 0; index < sections; index++ {
 		entry, err := reader.Bytes(tableOffset+uint64(index)*sectionHeaderSize, sectionHeaderSize)
 		if err != nil || len(entry) < sectionHeaderSize {
