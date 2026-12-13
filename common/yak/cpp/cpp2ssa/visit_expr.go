@@ -395,9 +395,12 @@ func (b *singleFileBuilder) visitPostfixExpression(expression *cppparser.Postfix
 		base := b.visitPostfixExpression(expression.PostfixExpression().(*cppparser.PostfixExpressionContext))
 		switch {
 		case expression.LeftParen() != nil:
+			defer b.SetRange(expression)()
 			args := b.visitExpressionList(expression.ExpressionList())
 			if name := postfixCalleeName(expression); name != "" {
-				base = b.resolveCallableValue(name, len(args))
+				if resolved := b.resolveCallableValue(name, len(args)); !utils.IsNil(resolved) {
+					base = resolved
+				}
 			}
 			return b.EmitCall(b.NewCall(base, args))
 		case expression.LeftBracket() != nil:
@@ -629,7 +632,11 @@ func (b *singleFileBuilder) visitIdExpression(expression *cppparser.IdExpression
 	if expression == nil {
 		return b.EmitConstInstNil()
 	}
-	text := strings.TrimPrefix(expression.GetText(), "::")
+	return b.readIdentifier(expression.GetText())
+}
+
+func (b *singleFileBuilder) readIdentifier(name string) ssa.Value {
+	text := strings.TrimPrefix(name, "::")
 	if base, args := splitTemplateSpelling(text); len(args) > 0 {
 		// `twice<int>` names the template function twice; monomorphization is
 		// not performed, so resolve the base name.
@@ -654,10 +661,8 @@ func (b *singleFileBuilder) visitIdExpression(expression *cppparser.IdExpression
 		if value := b.GetProgram().GetExportValue(name); !utils.IsNil(value) {
 			return value
 		}
-		if blueprint := b.ensureClassBlueprint(strings.Join(scope, "::")); blueprint != nil && !utils.IsNil(blueprint.Container()) {
-			if value := b.ReadMemberCallValue(blueprint.Container(), b.EmitConstInst(name)); value != nil {
-				return value
-			}
+		if value := b.qualifiedMember(scope, name); !utils.IsNil(value) {
+			return value
 		}
 	}
 	for _, using := range b.usingNamespaces {
@@ -868,4 +873,39 @@ func postfixCalleeName(expression *cppparser.PostfixExpressionContext) string {
 		return ""
 	}
 	return text
+}
+
+func (b *singleFileBuilder) qualifiedMember(scope []string, name string) ssa.Value {
+	if bp := b.ensureClassBlueprint(strings.Join(scope, "::")); bp != nil && !utils.IsNil(bp.Container()) {
+		return b.ReadMemberCallValue(bp.Container(), b.EmitConstInst(name))
+	}
+	return nil
+}
+
+// Resolve an address-of wrapper only at a call site. Ordinary data pointers
+// must retain their identity and their address-taken relationship.
+func (b *singleFileBuilder) callTarget(value ssa.Value) ssa.Value {
+	if utils.IsNil(value) || value.GetType() == nil || value.GetType().GetTypeKind() != ssa.PointerKind {
+		return value
+	}
+	if _, ok := value.GetStringMember("@pointer"); !ok {
+		return value
+	}
+	if origin := b.GetOriginValue(value); !utils.IsNil(origin) {
+		if _, ok := ssa.ToFunction(origin); ok {
+			return origin
+		}
+		if name := origin.GetName(); isCppName(name) && origin.GetOpcode() == ssa.SSAOpcodeUndefined {
+			if fn, ok := ssa.ToFunction(b.GetProgram().GetExportValue(name)); ok {
+				return fn
+			}
+			member, scope := splitQualifiedName(name)
+			if len(scope) > 0 {
+				if target := b.qualifiedMember(scope, member); !utils.IsNil(target) {
+					return target
+				}
+			}
+		}
+	}
+	return value
 }

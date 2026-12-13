@@ -204,6 +204,7 @@ int use() {
 	use := funcBySymbol(t, progs[0], "use")
 	require.NotEmpty(t, callsTo(t, use, method), "-> call must target Service::handle")
 }
+
 // TestCppFunctionOverloadByArity asserts overloaded functions keep distinct
 // bodies and a call resolves to the definition with the matching arity.
 func TestCppFunctionOverloadByArity(t *testing.T) {
@@ -302,4 +303,61 @@ int use() {
 	require.NotNil(t, fn)
 	use := funcBySymbol(t, progs[0], "use")
 	require.NotEmpty(t, callsTo(t, use, fn), "twice<int>(3) must target twice")
+}
+
+// The grammar accepts the nested argument as a function declarator. The
+// recovered calls must still have distinct ranges and real argument edges.
+func TestCppNestedCallDeclarator(t *testing.T) {
+	p := compileCppProject(t, map[string]string{"demo.cpp": `int sample();
+int pass(int);
+void record(int);
+void update() {
+    record(
+        pass(
+            sample()));
+}
+`})[0]
+	fn := funcBySymbol(t, p, "update")
+	require.Len(t, callsIn(t, fn), 3)
+	var prev int64
+	for i, name := range []string{"sample", "pass", "record"} {
+		calls := callsTo(t, fn, funcBySymbol(t, p, name))
+		require.Len(t, calls, 1, name)
+		require.Equal(t, 7-i, calls[0].GetRange().GetStart().GetLine(), name)
+		if i > 0 {
+			require.Equal(t, []int64{prev}, calls[0].Args)
+		}
+		prev = calls[0].GetId()
+	}
+}
+
+func TestCppPointerCallAndTypeDeclaration(t *testing.T) {
+	p := compileCppProject(t, map[string]string{"demo.cpp": `int readValue(int input) { return input; }
+using Sample = int;
+int update(int v) {
+    Sample (count);
+    auto read = &readValue;
+    count = read(v);
+    return count;
+}
+`})[0]
+	fn := funcBySymbol(t, p, "update")
+	require.Len(t, callsIn(t, fn), 1)
+	calls := callsTo(t, fn, funcBySymbol(t, p, "readValue"))
+	require.Len(t, calls, 1)
+	require.Equal(t, []string{"Parameter-v"}, callArgStrings(t, fn, calls[0]))
+}
+
+func TestCppUsingDeclarationCall(t *testing.T) {
+	p := compileCppProject(t, map[string]string{"demo.cpp": `namespace metrics { void record(int n) {} }
+using metrics::record;
+void update(int input) {
+    record(input);
+}
+`})[0]
+	fn := funcBySymbol(t, p, "update")
+	calls := callsIn(t, fn)
+	require.Len(t, calls, 1)
+	require.Equal(t, []string{"Parameter-input"}, callArgStrings(t, fn, calls[0]))
+	require.Equal(t, 4, calls[0].GetRange().GetStart().GetLine())
 }

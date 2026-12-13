@@ -593,6 +593,40 @@ func (b *astbuilder) buildExpression(ast *cparser.ExpressionContext, isLeft bool
 	return b.EmitConstInst(0), b.CreateVariable("")
 }
 
+// With typedef names the grammar can read R (*f)(T *) = target as two
+// postfix calls. Such a call result is not an assignable C lvalue. Recover
+// the binding before lowering either suffix into a spurious call.
+func functionPointerBinding(cast *cparser.CastExpressionContext) string {
+	if cast.UnaryExpression() == nil {
+		return ""
+	}
+	post := cast.UnaryExpression().PostfixExpression()
+	if post == nil || post.PrimaryExpression() == nil || post.PrimaryExpression().Identifier() == nil {
+		return ""
+	}
+	parts := post.AllPostfixSuffix()
+	if len(parts) != 2 || parts[0].ArgumentExpressionList() == nil || parts[1].LeftParen() == nil {
+		return ""
+	}
+	args := parts[0].ArgumentExpressionList().AllMacroArgument()
+	if len(args) != 1 || args[0].Expression() == nil {
+		return ""
+	}
+	ptr := args[0].Expression()
+	if ptr.Star() == nil || ptr.Expression(0) == nil || ptr.Expression(0).CastExpression() == nil {
+		return ""
+	}
+	unary := ptr.Expression(0).CastExpression().UnaryExpression()
+	if unary == nil || unary.PostfixExpression() == nil {
+		return ""
+	}
+	name := unary.PostfixExpression().PrimaryExpression()
+	if name == nil || name.Identifier() == nil || ptr.GetText() != "*"+name.GetText() {
+		return ""
+	}
+	return name.GetText()
+}
+
 func (b *astbuilder) buildCoreExpression(ast *cparser.CoreExpressionContext) ssa.Value {
 	recoverRange := b.SetRange(&ast.BaseParserRuleContext)
 	defer recoverRange()
@@ -640,6 +674,13 @@ func (b *astbuilder) buildCoreExpression(ast *cparser.CoreExpressionContext) ssa
 		if e := ast.Expression(0); e != nil {
 			if assignPrefix.Star() != nil {
 				return b.applyAssignmentFromStarCast(castAST, op.(*cparser.AssignmentOperatorContext), e.(*cparser.ExpressionContext))
+			}
+			if op.GetText() == "=" {
+				if name := functionPointerBinding(castAST); name != "" {
+					value, _ := b.buildExpression(e.(*cparser.ExpressionContext), false)
+					b.AssignVariable(b.CreateLocalVariable(name), value)
+					return value
+				}
 			}
 			return b.applyAssignmentFromCast(castAST, op.(*cparser.AssignmentOperatorContext), e.(*cparser.ExpressionContext))
 		}

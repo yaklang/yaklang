@@ -179,11 +179,12 @@ var cppBuildIn = map[string]any{
 type singleFileBuilder struct {
 	*ssa.FunctionBuilder
 
-	namespace       []string
-	class           *ssa.Blueprint
-	typeAliases     map[string]string
-	templateTypes   map[string]ssa.Type
-	usingNamespaces []string
+	namespace         []string
+	class             *ssa.Blueprint
+	typeAliases       map[string]string
+	templateTypes     map[string]ssa.Type
+	usingNamespaces   []string
+	usingDeclarations map[string]string
 }
 
 func (b *singleFileBuilder) qualifiedName(name string) string {
