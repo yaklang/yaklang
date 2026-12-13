@@ -57,6 +57,12 @@ func DiscoverBoundaries(profile Profile, reader *core.ByteReader, hints core.Bou
 	return discoverBoundaries(profile, reader, hints, image)
 }
 
+// DiscoverBoundariesWithContext finds function starts and stops promptly when ctx is canceled.
+func DiscoverBoundariesWithContext(ctx context.Context, profile Profile, reader *core.ByteReader, hints core.BoundaryHints, image *core.Image) (core.BoundaryResult, error) {
+	hints.Context = ctx
+	return discoverBoundaries(profile, reader, hints, image)
+}
+
 // ExtractXrefs decodes direct references for one region.
 func ExtractXrefs(ctx context.Context, profile Profile, request core.XrefRequest) ([]core.Xref, error) {
 	return ScanXrefs(ctx, profile, request)

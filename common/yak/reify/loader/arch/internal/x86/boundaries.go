@@ -1,6 +1,7 @@
 package x86
 
 import (
+	"context"
 	"sort"
 
 	"golang.org/x/arch/x86/x86asm"
@@ -29,6 +30,7 @@ type boundary struct {
 }
 
 type boundaryScanner struct {
+	ctx         context.Context
 	profile     Profile
 	reader      *core.ByteReader
 	hints       core.BoundaryHints
@@ -40,14 +42,24 @@ type boundaryScanner struct {
 	chunkStart  uint64
 	chunkLen    uint64
 	chunkBuf    []byte
-	visited     map[uint64]bool
+	visitedBits []uint64
 	work        []uint64
 	calls       []uint64
 	processed   map[uint64]bool
 	stats       core.BoundaryStats
 }
 
-const scannerChunkSize = 1 << 20
+const (
+	scannerChunkSize     = 1 << 20
+	maxVisitedBitsetSpan = 65536
+)
+
+func (s *boundaryScanner) ctxErr() error {
+	if s.ctx == nil {
+		return nil
+	}
+	return s.ctx.Err()
+}
 
 // discoverBoundaries finds function starts using loader hints, symbols, entry,
 // direct calls and tail scanning. It does not build LowIR; asm2lowir uses the
@@ -56,13 +68,18 @@ func discoverBoundaries(profile Profile, reader *core.ByteReader, hints core.Bou
 	if reader == nil || image == nil || len(hints.ExecSections) == 0 {
 		return core.BoundaryResult{}, nil
 	}
+	if hints.Context != nil {
+		if err := hints.Context.Err(); err != nil {
+			return core.BoundaryResult{}, err
+		}
+	}
 	scanner := &boundaryScanner{
+		ctx:     hints.Context,
 		profile: profile,
 		reader:  reader,
 		hints:   hints,
 		image:   image,
 		entries: make(map[uint64]*boundary),
-		visited: make(map[uint64]bool, 64),
 	}
 	scanner.addSymbols()
 	scanner.addEHFrame()
@@ -73,20 +90,26 @@ func discoverBoundaries(profile Profile, reader *core.ByteReader, hints core.Bou
 		scanner.add(*entry, 0, "", core.BoundaryEntry, priorityEntry)
 	}
 	if !hints.Budgeted {
-		scanner.walkDirectCalls()
+		if err := scanner.walkDirectCalls(); err != nil {
+			return core.BoundaryResult{}, err
+		}
 	}
 	scanner.finishRanges()
 	beforeScan := len(scanner.entries)
-	scanner.addTailScan()
+	if err := scanner.addTailScan(); err != nil {
+		return core.BoundaryResult{}, err
+	}
 	if !hints.Budgeted && len(scanner.entries) > beforeScan {
-		scanner.walkDirectCalls()
+		if err := scanner.walkDirectCalls(); err != nil {
+			return core.BoundaryResult{}, err
+		}
 	}
 	scanner.finishRanges()
 	// Release temporary scan buffers before returning.
 	scanner.chunkBuf = nil
 	scanner.sortedAddrs = nil
 	scanner.pending = nil
-	scanner.visited = nil
+	scanner.visitedBits = nil
 	scanner.work = nil
 	scanner.calls = nil
 	scanner.processed = nil
@@ -250,7 +273,10 @@ func (s *boundaryScanner) readBytesAt(region *core.Region, address uint64, need 
 }
 
 func (s *boundaryScanner) decode(address uint64) (x86asm.Inst, bool) {
-	region := s.regionFor(address)
+	return s.decodeInRegion(s.regionFor(address), address)
+}
+
+func (s *boundaryScanner) decodeInRegion(region *core.Region, address uint64) (x86asm.Inst, bool) {
 	if region == nil {
 		return x86asm.Inst{}, false
 	}
@@ -290,7 +316,7 @@ func (s *boundaryScanner) nextBoundary(address uint64) uint64 {
 	return next
 }
 
-func (s *boundaryScanner) walkDirectCalls() {
+func (s *boundaryScanner) walkDirectCalls() error {
 	if s.processed == nil {
 		s.processed = make(map[uint64]bool, len(s.entries))
 	}
@@ -301,28 +327,35 @@ func (s *boundaryScanner) walkDirectCalls() {
 		}
 	}
 	sort.Slice(queue, func(i, j int) bool { return queue[i] < queue[j] })
-	for len(queue) > 0 {
-		start := queue[0]
-		queue = queue[1:]
+	for head := 0; head < len(queue); head++ {
+		if head&63 == 0 {
+			if err := s.ctxErr(); err != nil {
+				return err
+			}
+		}
+		start := queue[head]
 		if s.processed[start] {
 			continue
 		}
 		s.processed[start] = true
-		if s.regionFor(start) == nil {
+		region := s.regionFor(start)
+		if region == nil {
 			continue
 		}
 		limit := s.nextBoundary(start)
-		if entry, ok := s.entries[start]; ok && entry.Size > 0 {
+		entry := s.entries[start]
+		if entry != nil && entry.Size > 0 {
 			if end := start + entry.Size; end < limit {
 				limit = end
 			}
 		}
-		end, calls := s.walkFunction(start, limit)
-		if end > start {
-			if entry, ok := s.entries[start]; ok {
-				if entry.Size == 0 || end-start > entry.Size {
-					entry.Size = end - start
-				}
+		end, calls, err := s.walkFunction(region, start, limit)
+		if err != nil {
+			return err
+		}
+		if end > start && entry != nil {
+			if entry.Size == 0 || end-start > entry.Size {
+				entry.Size = end - start
 			}
 		}
 		for _, target := range calls {
@@ -334,31 +367,66 @@ func (s *boundaryScanner) walkDirectCalls() {
 			}
 		}
 	}
+	return nil
 }
 
 func (s *boundaryScanner) hasAuthoritativeStarts() bool {
 	return s.stats.Symbol > 0 || s.stats.EHFrame > 0 || s.stats.FunctionStart > 0
 }
 
-func (s *boundaryScanner) walkFunction(start, limit uint64) (uint64, []uint64) {
-	if s.visited == nil {
-		s.visited = make(map[uint64]bool, 64)
+func (s *boundaryScanner) walkFunction(region *core.Region, start, limit uint64) (uint64, []uint64, error) {
+	span := uint64(0)
+	if limit > start {
+		span = limit - start
+	}
+	useBitset := span > 0 && span <= maxVisitedBitsetSpan
+	var visitedBits []uint64
+	var visitedMap map[uint64]bool
+	if useBitset {
+		words := int((span + 63) / 64)
+		if cap(s.visitedBits) < words {
+			s.visitedBits = make([]uint64, words)
+		} else {
+			s.visitedBits = s.visitedBits[:words]
+			clear(s.visitedBits)
+		}
+		visitedBits = s.visitedBits
 	} else {
-		clear(s.visited)
+		visitedMap = make(map[uint64]bool, 128)
 	}
 	s.work = append(s.work[:0], start)
 	s.calls = s.calls[:0]
 	work := s.work
-	visited := s.visited
 	maxEnd := start
+	steps := 0
 	for len(work) > 0 {
+		steps++
+		if steps&255 == 0 {
+			if err := s.ctxErr(); err != nil {
+				s.work = work[:0]
+				return maxEnd, s.calls, err
+			}
+		}
 		address := work[len(work)-1]
 		work = work[:len(work)-1]
-		if address < start || address >= limit || visited[address] {
+		if address < start || address >= limit {
 			continue
 		}
-		visited[address] = true
-		inst, ok := s.decode(address)
+		if useBitset {
+			off := address - start
+			w := off >> 6
+			bit := uint64(1) << (off & 63)
+			if visitedBits[w]&bit != 0 {
+				continue
+			}
+			visitedBits[w] |= bit
+		} else {
+			if visitedMap[address] {
+				continue
+			}
+			visitedMap[address] = true
+		}
+		inst, ok := s.decodeInRegion(region, address)
 		if !ok {
 			continue
 		}
@@ -389,8 +457,8 @@ func (s *boundaryScanner) walkFunction(start, limit uint64) (uint64, []uint64) {
 				// unwind/symbol tables are absent or when the target has a
 				// recognizable function prologue.
 				if inst.Len >= 5 {
-					if region := s.regionFor(target); region != nil {
-						if !s.hasAuthoritativeStarts() || s.hasFunctionPrologue(region, target) {
+					if targetRegion := s.regionFor(target); targetRegion != nil {
+						if !s.hasAuthoritativeStarts() || s.hasFunctionPrologue(targetRegion, target) {
 							s.calls = append(s.calls, target)
 						}
 					}
@@ -416,7 +484,7 @@ func (s *boundaryScanner) walkFunction(start, limit uint64) (uint64, []uint64) {
 		work = append(work, next)
 	}
 	s.work = work[:0]
-	return maxEnd, s.calls
+	return maxEnd, s.calls, nil
 }
 
 func directX86Target(inst x86asm.Inst, address uint64) (uint64, bool) {
@@ -471,13 +539,16 @@ func (s *boundaryScanner) finishRanges() {
 	}
 }
 
-func (s *boundaryScanner) addTailScan() {
+func (s *boundaryScanner) addTailScan() error {
 	covered := make([]core.FunctionBoundary, 0, len(s.entries))
 	for _, entry := range s.entries {
 		covered = append(covered, entry.FunctionBoundary)
 	}
 	sort.Slice(covered, func(i, j int) bool { return covered[i].Address < covered[j].Address })
 	for _, region := range s.hints.ExecSections {
+		if err := s.ctxErr(); err != nil {
+			return err
+		}
 		start := region.Address
 		end := region.Address + region.Size
 		coveredInRegion := false
@@ -498,11 +569,18 @@ func (s *boundaryScanner) addTailScan() {
 		}
 		cursor := start
 		for index, function := range covered {
+			if index&255 == 0 {
+				if err := s.ctxErr(); err != nil {
+					return err
+				}
+			}
 			if function.Address < start || function.Address >= end {
 				continue
 			}
 			if function.Address > cursor {
-				s.scanGap(cursor, function.Address)
+				if err := s.scanGap(&region, cursor, function.Address); err != nil {
+					return err
+				}
 			}
 			funcEnd := function.Address + function.Size
 			if next := index + 1; next < len(covered) {
@@ -521,21 +599,32 @@ func (s *boundaryScanner) addTailScan() {
 			// a following prologue but no next known boundary. Rescan from
 			// its start so the prologue fallback can see that neighbor.
 			if function.Source == core.BoundaryScan && function.Address+function.Size >= end {
-				s.scanGap(function.Address, end)
+				if err := s.scanGap(&region, function.Address, end); err != nil {
+					return err
+				}
 			}
 		}
 		if cursor < end {
-			s.scanGap(cursor, end)
+			if err := s.scanGap(&region, cursor, end); err != nil {
+				return err
+			}
 		}
 	}
+	return nil
 }
 
-func (s *boundaryScanner) scanGap(start, end uint64) {
+func (s *boundaryScanner) scanGap(region *core.Region, start, end uint64) error {
+	if region == nil {
+		return nil
+	}
 	foundPrologue := false
+	steps := 0
 	for address := start; address < end; {
-		region := s.regionFor(address)
-		if region == nil {
-			return
+		steps++
+		if steps&4095 == 0 {
+			if err := s.ctxErr(); err != nil {
+				return err
+			}
 		}
 		if plen := s.prologueLen(region, address); plen > 0 {
 			if _, exists := s.entries[address]; !exists {
@@ -548,19 +637,21 @@ func (s *boundaryScanner) scanGap(start, end uint64) {
 		address++
 	}
 	if foundPrologue {
-		return
+		return nil
 	}
 	// A textual gap can contain a function whose prologue is absent. Add
 	// the first plausible 16-byte aligned start and stop; continuing would turn
 	// every 16-byte aligned instruction in its body into a function.
 	for address := start; address < end; {
-		region := s.regionFor(address)
-		if region == nil {
-			return
+		steps++
+		if steps&4095 == 0 {
+			if err := s.ctxErr(); err != nil {
+				return err
+			}
 		}
 		data := s.readBytesAt(region, address, 1)
 		if len(data) == 0 {
-			return
+			return nil
 		}
 		if data[0] == 0xcc || data[0] == 0x90 || data[0] == 0x00 {
 			address++
@@ -570,7 +661,7 @@ func (s *boundaryScanner) scanGap(start, end uint64) {
 			address++
 			continue
 		}
-		inst, ok := s.decode(address)
+		inst, ok := s.decodeInRegion(region, address)
 		if !ok || inst.Op == x86asm.NOP || inst.Op == x86asm.INT {
 			address++
 			continue
@@ -578,8 +669,9 @@ func (s *boundaryScanner) scanGap(start, end uint64) {
 		if _, exists := s.entries[address]; !exists {
 			s.add(address, 0, "", core.BoundaryScan, priorityScan)
 		}
-		return
+		return nil
 	}
+	return nil
 }
 
 // hasFunctionPrologue recognizes common function prologue markers on x86-64

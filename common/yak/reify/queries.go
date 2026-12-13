@@ -248,7 +248,11 @@ func scanSectionStrings(ctx context.Context, artifact *core.Artifact, section *c
 		var data []byte
 		cursor := base
 		cut := 0
+		const maxContiguousStringRun = 16 << 20
 		for {
+			if ctx.Err() != nil {
+				return result, true
+			}
 			limit := cursor + stringScanChunk
 			if limit > size {
 				limit = size
@@ -262,7 +266,7 @@ func scanSectionStrings(ctx context.Context, artifact *core.Artifact, section *c
 			data = append(data, window...)
 			cut = stringBreakCut(data, unit, order)
 			cursor = limit
-			if cut > 0 || cursor >= size {
+			if cut > 0 || cursor >= size || len(data) >= maxContiguousStringRun {
 				break
 			}
 		}
@@ -504,8 +508,10 @@ func Addr2LineFromArtifact(artifact *core.Artifact, address uint64) LineInfo {
 			break
 		}
 		if entry.Tag != dwarf.TagCompileUnit {
+			reader.SkipChildren()
 			continue
 		}
+		reader.SkipChildren()
 		lines, err := artifact.DWARF.LineReader(entry)
 		if err != nil || lines == nil {
 			continue

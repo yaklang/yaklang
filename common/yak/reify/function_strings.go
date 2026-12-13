@@ -55,7 +55,7 @@ func FunctionStringsFromArtifact(ctx context.Context, artifact *core.Artifact, o
 	if artifact == nil || artifact.Image == nil {
 		return nil, fmt.Errorf("function strings: nil artifact")
 	}
-	boundaries, _, err := asm2lowir.Discover(artifact, asm2lowir.WithAll())
+	boundaries, _, err := asm2lowir.DiscoverContext(ctx, artifact, asm2lowir.WithAll())
 	if err != nil {
 		return nil, fmt.Errorf("function strings: %w", err)
 	}

@@ -1272,6 +1272,9 @@ func (r *recovery) assignParameterOrigins() {
 		}
 	}
 	for changed := true; changed; {
+		if !r.tick() {
+			return
+		}
 		changed = false
 		for _, key := range keys {
 			for _, param := range r.paramGroups[key] {
@@ -3537,8 +3540,14 @@ func (r *recovery) build() []*Struct {
 	candidates = trimmed
 	var merged []*Struct
 	for _, candidate := range candidates {
+		if !r.tick() {
+			break
+		}
 		placed := false
-		for _, existing := range merged {
+		for mIdx, existing := range merged {
+			if mIdx&63 == 0 && !r.tick() {
+				break
+			}
 			if existing.FixedBase && candidate.FixedBase && existing.Members[0] != candidate.Members[0] {
 				continue
 			}
@@ -4386,23 +4395,47 @@ func (r *recovery) originOf(id int64) int64 {
 	return 0
 }
 
+// findFieldByOffset looks up offset in a sorted Fields slice without allocating
+// a temporary map. When duplicate offsets exist (union), it returns the last
+// matching entry to preserve map-overwrite semantics.
+func findFieldByOffset(fields []Field, offset int64) (Field, bool) {
+	lo, hi := 0, len(fields)
+	for lo < hi {
+		mid := int(uint(lo+hi) >> 1)
+		if fields[mid].Offset <= offset {
+			lo = mid + 1
+		} else {
+			hi = mid
+		}
+	}
+	if lo > 0 && fields[lo-1].Offset == offset {
+		return fields[lo-1], true
+	}
+	return Field{}, false
+}
+
 // fieldsCoveredBy reports whether every field of small has the same offset and
 // size in large. Such a view adds no byte range: folding it keeps all evidence.
 func fieldsCoveredBy(small, large *Struct) bool {
 	if small == nil || large == nil || len(small.Fields) == 0 {
 		return false
 	}
-	byOffset := make(map[int64]Field, len(large.Fields))
-	for _, field := range large.Fields {
-		byOffset[field.Offset] = field
-	}
 	for _, field := range small.Fields {
-		other, ok := byOffset[field.Offset]
+		other, ok := findFieldByOffset(large.Fields, field.Offset)
 		if !ok || other.Size != field.Size {
 			return false
 		}
 	}
 	return true
+}
+
+func containsMemberID(members []int64, target int64) bool {
+	for _, m := range members {
+		if m == target {
+			return true
+		}
+	}
+	return false
 }
 
 // compatibleLayouts reports whether two layouts can describe the same object.
@@ -4411,21 +4444,13 @@ func fieldsCoveredBy(small, large *Struct) bool {
 // relatedByPointer reports whether one layout points at a member of the other.
 // Such layouts describe different types even when their fields align.
 func relatedByPointer(left, right *Struct) bool {
-	members := func(s *Struct) map[int64]bool {
-		set := make(map[int64]bool, len(s.Members))
-		for _, member := range s.Members {
-			set[member] = true
-		}
-		return set
-	}
-	leftMembers, rightMembers := members(left), members(right)
 	for _, field := range left.Fields {
-		if field.Kind == KindPointer && field.PointerTo != 0 && rightMembers[field.PointerTo] {
+		if field.Kind == KindPointer && field.PointerTo != 0 && containsMemberID(right.Members, field.PointerTo) {
 			return true
 		}
 	}
 	for _, field := range right.Fields {
-		if field.Kind == KindPointer && field.PointerTo != 0 && leftMembers[field.PointerTo] {
+		if field.Kind == KindPointer && field.PointerTo != 0 && containsMemberID(left.Members, field.PointerTo) {
 			return true
 		}
 	}
@@ -4439,13 +4464,12 @@ func (r *recovery) samePointerDepths(left, right *Struct) bool {
 	if len(left.Members) == 0 || len(right.Members) == 0 {
 		return true
 	}
-	rightFields := make(map[int64]Field, len(right.Fields))
-	for _, field := range right.Fields {
-		rightFields[field.Offset] = field
-	}
 	for _, field := range left.Fields {
-		other, ok := rightFields[field.Offset]
-		if !ok || field.Kind != KindPointer || other.Kind != KindPointer {
+		if field.Kind != KindPointer {
+			continue
+		}
+		other, ok := findFieldByOffset(right.Fields, field.Offset)
+		if !ok || other.Kind != KindPointer {
 			continue
 		}
 		leftDepth := r.oneLevelPointerDepth(left, field.Offset)
@@ -4519,13 +4543,9 @@ func compatibleLayouts(left, right *Struct) bool {
 	if small.Size > 0 && large.Size > 0 && small.Size*4 < large.Size {
 		return false
 	}
-	byOffset := make(map[int64]Field, len(large.Fields))
-	for _, field := range large.Fields {
-		byOffset[field.Offset] = field
-	}
 	matches := 0
 	for _, field := range small.Fields {
-		other, ok := byOffset[field.Offset]
+		other, ok := findFieldByOffset(large.Fields, field.Offset)
 		if !ok {
 			if overlappingField(large.Fields, field) {
 				return false

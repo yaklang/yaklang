@@ -117,17 +117,36 @@ func computeIterativeDominators(n int, preds func(rpoIdx int) []int) []int {
 	idom[0] = 0
 	intersect := func(b1, b2 int) int {
 		f1, f2 := b1, b2
+		steps := 0
+		maxSteps := n*2 + 8
 		for f1 != f2 {
 			for f1 > f2 {
-				f1 = idom[f1]
+				next := idom[f1]
+				if next < 0 || next >= f1 {
+					return 0
+				}
+				f1 = next
+				steps++
+				if steps > maxSteps {
+					return 0
+				}
 			}
 			for f2 > f1 {
-				f2 = idom[f2]
+				next := idom[f2]
+				if next < 0 || next >= f2 {
+					return 0
+				}
+				f2 = next
+				steps++
+				if steps > maxSteps {
+					return 0
+				}
 			}
 		}
 		return f1
 	}
-	for changed := true; changed; {
+	maxIters := n*2 + 16
+	for iter, changed := 0, true; changed && iter < maxIters; iter++ {
 		changed = false
 		for i := 1; i < n; i++ {
 			newIdom := -1

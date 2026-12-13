@@ -18,6 +18,7 @@ import (
 	"strings"
 
 	"github.com/yaklang/yaklang/common/log"
+	"github.com/yaklang/yaklang/common/utils/filesys"
 	"github.com/yaklang/yaklang/common/yak/reify/core"
 	"github.com/yaklang/yaklang/common/yak/reify/core/lowir2ssa/pass"
 	"github.com/yaklang/yaklang/common/yak/reify/core/ssamachine"
@@ -136,7 +137,7 @@ func Convert(ctx context.Context, ir *core.LowIR, options ...Option) (*Result, e
 	if err != nil {
 		return nil, fmt.Errorf("lowir2ssa: invalid program config: %w", err)
 	}
-	program := ssa.NewProgram(cfg, settings.CacheKind, ssa.Application, nil, "", 0)
+	program := ssa.NewProgram(cfg, settings.CacheKind, ssa.Application, &filesys.LocalFs{}, "", 0)
 	if settings.Language != "" {
 		program.Language = settings.Language
 	}
@@ -253,7 +254,12 @@ func convertInto(ctx context.Context, program *ssa.Program, ir *core.LowIR, sett
 		}
 	}
 	frameCleanup := containsPass(names, "remove-stackframe")
-	for _, fn := range ir.Functions {
+	for idx, fn := range ir.Functions {
+		if idx&63 == 0 {
+			if err := ctx.Err(); err != nil {
+				return nil, nil, nil, err
+			}
+		}
 		regArity, totalArity := estimateFunctionArity(fn, ir.FactsFor(fn), pointer)
 		name := functionName(fn)
 		if fn.Address != 0 && name != "" {
@@ -701,7 +707,12 @@ func (c *converter) convertFunction(function core.Function) error {
 	c.bindParameters()
 	c.planMergePhis(function)
 	c.planMemoryJoins(function)
-	for _, block := range function.Blocks {
+	for blockIdx, block := range function.Blocks {
+		if blockIdx&63 == 0 && c.ctx != nil {
+			if err := c.ctx.Err(); err != nil {
+				return err
+			}
+		}
 		if err := c.convertBlock(block); err != nil {
 			return err
 		}

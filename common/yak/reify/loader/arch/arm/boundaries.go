@@ -1,6 +1,7 @@
 package arm
 
 import (
+	"context"
 	"sort"
 
 	"golang.org/x/arch/arm/armasm"
@@ -48,9 +49,19 @@ type boundaryScanner struct {
 // DiscoverBoundaries finds 32-bit ARM function starts. Format metadata, symbols,
 // .eh_frame, the entry point, direct BL targets and a prologue scan contribute
 // candidates. It never builds LowIR; asm2lowir calls Parse once per function.
+func (p Parser) DiscoverBoundariesWithContext(ctx context.Context, reader *core.ByteReader, hints core.BoundaryHints, image *core.Image) (core.BoundaryResult, error) {
+	hints.Context = ctx
+	return p.DiscoverBoundaries(reader, hints, image)
+}
+
 func (Parser) DiscoverBoundaries(reader *core.ByteReader, hints core.BoundaryHints, image *core.Image) (core.BoundaryResult, error) {
 	if reader == nil || image == nil || len(hints.ExecSections) == 0 {
 		return core.BoundaryResult{}, nil
+	}
+	if hints.Context != nil {
+		if err := hints.Context.Err(); err != nil {
+			return core.BoundaryResult{}, err
+		}
 	}
 	scanner := &boundaryScanner{
 		reader:  reader,
@@ -78,8 +89,17 @@ func (Parser) DiscoverBoundaries(reader *core.ByteReader, hints core.BoundaryHin
 		scanner.addWithMode(*entry, 0, "", core.BoundaryEntry, priorityEntry, mode)
 	}
 	scanner.markThumbFromSymbols()
-	scanner.walkDirectCalls()
-	scanner.walkThumbCalls()
+	if !hints.Budgeted {
+		if err := scanner.walkDirectCalls(); err != nil {
+			return core.BoundaryResult{}, err
+		}
+		scanner.walkThumbCalls()
+	}
+	if hints.Context != nil {
+		if err := hints.Context.Err(); err != nil {
+			return core.BoundaryResult{}, err
+		}
+	}
 	scanner.finishRanges()
 	scanner.addTailScan()
 	scanner.finishRanges()
@@ -249,16 +269,20 @@ func (s *boundaryScanner) nextBoundary(address uint64) uint64 {
 	return next
 }
 
-func (s *boundaryScanner) walkDirectCalls() {
+func (s *boundaryScanner) walkDirectCalls() error {
 	queue := make([]uint64, 0, len(s.entries))
 	for address := range s.entries {
 		queue = append(queue, address)
 	}
 	sort.Slice(queue, func(i, j int) bool { return queue[i] < queue[j] })
 	processed := make(map[uint64]bool)
-	for len(queue) > 0 {
-		start := queue[0]
-		queue = queue[1:]
+	for head := 0; head < len(queue); head++ {
+		if head&63 == 0 && s.hints.Context != nil {
+			if err := s.hints.Context.Err(); err != nil {
+				return err
+			}
+		}
+		start := queue[head]
 		if processed[start] {
 			continue
 		}
@@ -297,6 +321,7 @@ func (s *boundaryScanner) walkDirectCalls() {
 			}
 		}
 	}
+	return nil
 }
 
 func (s *boundaryScanner) rebuildSizedIndex() {

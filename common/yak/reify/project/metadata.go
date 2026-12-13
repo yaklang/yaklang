@@ -112,8 +112,10 @@ func extractMetadata(ctx context.Context, path string) (*metadata, error) {
 	// .eh_frame FDEs, and a PE keeps .pdata; Discover reads both. Merge them
 	// so `project analyze --func 0x...` can reach a function that has no
 	// dynamic symbol.
-	if boundaries, _, discoverErr := asm2lowir.Discover(artifact, asm2lowir.WithAll()); discoverErr == nil {
+	if boundaries, _, discoverErr := asm2lowir.DiscoverContext(ctx, artifact, asm2lowir.WithAll()); discoverErr == nil {
 		meta.functions = mergeBoundaryFunctions(meta.functions, boundaries, image)
+	} else if err := ctx.Err(); err != nil {
+		return nil, err
 	}
 	meta.binary.FunctionCount = int64(len(meta.functions))
 

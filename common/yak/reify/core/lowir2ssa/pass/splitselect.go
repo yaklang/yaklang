@@ -8,34 +8,42 @@ import "github.com/yaklang/yaklang/common/yak/reify/core"
 // conversion has no instruction for it, so the choice has to exist as control flow
 // before the conversion runs.
 func SplitSelect(function *core.Function) {
-	if function == nil {
+	if function == nil || len(function.Blocks) == 0 {
 		return
 	}
-	for {
-		rewritten := false
-		next := core.BlockID(0)
-		for _, block := range function.Blocks {
-			if block.ID > next {
-				next = block.ID
-			}
+	hasSelect := false
+	next := core.BlockID(0)
+	for _, block := range function.Blocks {
+		if block.ID > next {
+			next = block.ID
 		}
-		blocks := make([]core.Block, 0, len(function.Blocks))
-		for _, block := range function.Blocks {
-			head, arms, ok := splitOneSelect(block, next)
-			if !ok {
-				blocks = append(blocks, block)
-				continue
+		if !hasSelect {
+			for _, inst := range block.Instructions {
+				if inst.Kind == core.OpSelect && len(inst.Operands) >= 3 && len(inst.Results) == 1 {
+					hasSelect = true
+					break
+				}
 			}
-			rewritten = true
-			next += 3
-			blocks = append(blocks, head)
-			blocks = append(blocks, arms...)
-		}
-		function.Blocks = blocks
-		if !rewritten {
-			return
 		}
 	}
+	if !hasSelect {
+		return
+	}
+	blocks := make([]core.Block, 0, len(function.Blocks)+8)
+	for _, block := range function.Blocks {
+		cur := block
+		for {
+			head, arms, ok := splitOneSelect(cur, next)
+			if !ok {
+				blocks = append(blocks, cur)
+				break
+			}
+			next += 3
+			blocks = append(blocks, head, arms[0], arms[1])
+			cur = arms[2]
+		}
+	}
+	function.Blocks = blocks
 }
 
 // splitOneSelect splits one select out of a block. The block keeps its identity so

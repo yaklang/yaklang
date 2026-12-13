@@ -49,6 +49,10 @@ func (Parser) DiscoverBoundaries(reader *core.ByteReader, hints core.BoundaryHin
 	return internal.DiscoverBoundaries(profile(), reader, hints, image)
 }
 
+func (Parser) DiscoverBoundariesWithContext(ctx context.Context, reader *core.ByteReader, hints core.BoundaryHints, image *core.Image) (core.BoundaryResult, error) {
+	return internal.DiscoverBoundariesWithContext(ctx, profile(), reader, hints, image)
+}
+
 func (Parser) ScanXrefs(ctx context.Context, request core.XrefRequest) ([]core.Xref, error) {
 	return internal.ExtractXrefs(ctx, profile(), request)
 }

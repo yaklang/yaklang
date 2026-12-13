@@ -66,7 +66,7 @@ func TraceAddressInArtifact(ctx context.Context, artifact *core.Artifact, addres
 	if !ok {
 		return nil, fmt.Errorf("%w: address 0x%x is not in a section", ErrTraceUnmapped, address)
 	}
-	boundaries, _, err := asm2lowir.Discover(artifact, asm2lowir.WithAll())
+	boundaries, _, err := asm2lowir.DiscoverContext(ctx, artifact, asm2lowir.WithAll())
 	if err != nil {
 		return nil, err
 	}

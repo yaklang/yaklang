@@ -239,7 +239,8 @@ func (c *converter) outgoingRegisterValue(blockID core.BlockID, key string) ssa.
 	allConverted := true
 	node := blockID
 	var found ssa.Value
-	for {
+	maxSteps := len(c.idom) + 2
+	for steps := 0; steps <= maxSteps; steps++ {
 		if node != c.current {
 			if c.convertedBlocks[node] {
 				if cached, ok := c.domOutCache[domRegKey{block: node, key: key}]; ok {
@@ -302,26 +303,37 @@ func dominators(ctx context.Context, entry core.BlockID, preds, succs map[core.B
 	}
 	idom := map[core.BlockID]core.BlockID{entry: entry}
 	intersect := func(left, right core.BlockID) core.BlockID {
+		steps := 0
+		maxSteps := len(order)*2 + 8
 		for left != right {
 			for position[left] > position[right] {
 				next, ok := idom[left]
-				if !ok || next == left {
+				if !ok || next == left || position[next] >= position[left] {
 					return entry
 				}
 				left = next
+				steps++
+				if steps > maxSteps {
+					return entry
+				}
 			}
 			for position[right] > position[left] {
 				next, ok := idom[right]
-				if !ok || next == right {
+				if !ok || next == right || position[next] >= position[right] {
 					return entry
 				}
 				right = next
+				steps++
+				if steps > maxSteps {
+					return entry
+				}
 			}
 		}
 		return left
 	}
 	changed := true
-	for changed {
+	maxIters := len(order)*2 + 16
+	for iter := 0; changed && iter < maxIters; iter++ {
 		changed = false
 		for _, id := range order {
 			if ctx.Err() != nil {
@@ -357,20 +369,29 @@ func dominators(ctx context.Context, entry core.BlockID, preds, succs map[core.B
 }
 
 func reversePostorder(entry core.BlockID, succs map[core.BlockID][]core.BlockID) []core.BlockID {
-	var order []core.BlockID
-	visited := map[core.BlockID]bool{}
-	var visit func(core.BlockID)
-	visit = func(id core.BlockID) {
-		if visited[id] {
-			return
-		}
-		visited[id] = true
-		for _, next := range succs[id] {
-			visit(next)
-		}
-		order = append(order, id)
+	type frame struct {
+		id  core.BlockID
+		pos int
 	}
-	visit(entry)
+	visited := make(map[core.BlockID]bool, len(succs)+1)
+	order := make([]core.BlockID, 0, len(succs)+1)
+	visited[entry] = true
+	stack := []frame{{id: entry}}
+	for len(stack) > 0 {
+		top := &stack[len(stack)-1]
+		nbrs := succs[top.id]
+		if top.pos < len(nbrs) {
+			next := nbrs[top.pos]
+			top.pos++
+			if !visited[next] {
+				visited[next] = true
+				stack = append(stack, frame{id: next})
+			}
+			continue
+		}
+		order = append(order, top.id)
+		stack = stack[:len(stack)-1]
+	}
 	for left, right := 0, len(order)-1; left < right; left, right = left+1, right-1 {
 		order[left], order[right] = order[right], order[left]
 	}

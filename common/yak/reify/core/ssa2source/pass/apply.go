@@ -3,6 +3,7 @@
 package pass
 
 import (
+	"context"
 	"strings"
 
 	"github.com/yaklang/yaklang/common/yak/reify/core/symbol"
@@ -157,6 +158,12 @@ func eachCall(program *ssa.Program, visit func(*ssa.Function, *ssa.Call)) {
 // ApplyDefault runs the standard SSA preparation sequence.
 func ApplyDefault(program *ssa.Program, stringAt func(uint64) (string, bool)) {
 	_ = ApplySelectedWith(program, stringAt, DefaultNames()...)
+}
+
+// ApplyDefaultContext runs the standard SSA preparation pipeline and stops
+// between passes when ctx is canceled.
+func ApplyDefaultContext(ctx context.Context, program *ssa.Program, stringAt func(uint64) (string, bool)) error {
+	return ApplySelectedWithContext(ctx, program, stringAt, DefaultNames()...)
 }
 
 // DefaultNames returns the standard SSA preparation pipeline.

@@ -72,3 +72,8 @@ func (Parser) Disassemble(ctx context.Context, request core.ParseRequest) (*core
 func (Parser) DiscoverBoundaries(reader *core.ByteReader, hints core.BoundaryHints, image *core.Image) (core.BoundaryResult, error) {
 	return discoverBoundaries(reader, hints, image)
 }
+
+func (Parser) DiscoverBoundariesWithContext(ctx context.Context, reader *core.ByteReader, hints core.BoundaryHints, image *core.Image) (core.BoundaryResult, error) {
+	hints.Context = ctx
+	return discoverBoundaries(reader, hints, image)
+}
