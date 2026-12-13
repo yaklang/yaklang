@@ -218,8 +218,9 @@ func (r *recovery) detectFlavors(layouts []*Struct) {
 			}
 		}
 		// A class view is a C++ object; its first four words are not a PHP
-		// string header, even when the offsets line up.
-		if layout.class == "" && !vector && normalizeZendString(layout, r.options.PointerSize) {
+		// string header, even when the offsets line up. Require PHP/Zend
+		// provenance so arbitrary C structs are never truncated to zend_string.
+		if layout.class == "" && !vector && r.hasZendProvenance() && normalizeZendString(layout, r.options.PointerSize) {
 			continue
 		}
 		words := layout.Fields

@@ -80,7 +80,7 @@ func splitOverlaps(fields []Field) []Field {
 		changed := false
 		for outer := 0; outer < len(fields) && !changed; outer++ {
 			wide := fields[outer]
-			if wide.Size <= 1 {
+			if wide.Kind == KindArray || wide.Size <= 1 {
 				continue
 			}
 			for inner := 0; inner < len(fields); inner++ {
@@ -252,21 +252,54 @@ func trimArrayBase(fields []Field, pointerSize int64) []Field {
 	if int64(len(fields))*pointerSize >= maxOffset {
 		return fields
 	}
-	for stride := pointerSize * 3; stride*2 <= maxOffset; stride += pointerSize {
-		repeats := 0
-		valid := true
-		for offset, field := range byOffset {
-			next, ok := byOffset[offset+stride]
-			if !ok {
+	// Deduplicate by offset (matching byOffset semantics) and evaluate only
+	// strides that actually occur as differences between observed fields.
+	// Stepping stride from pointerSize*3 to maxOffset/2 by pointerSize is
+	// pseudo-polynomial in the offset magnitude and blows up on sparse objects
+	// with large displacements (e.g. PE64 image-base offsets).
+	type offsetEntry struct {
+		offset int64
+		size   int64
+	}
+	entries := make([]offsetEntry, 0, len(byOffset))
+	for offset, field := range byOffset {
+		entries = append(entries, offsetEntry{offset: offset, size: field.Size})
+	}
+	if len(entries) > 4096 {
+		return fields
+	}
+	sort.Slice(entries, func(i, j int) bool { return entries[i].offset < entries[j].offset })
+	minStride := pointerSize * 3
+	maxStride := maxOffset / 2
+	// strideState holds repeat count (>0) or -1 when any matching pair has a
+	// different field size (which invalidates that stride).
+	strideState := make(map[int64]int)
+	for i := 0; i < len(entries); i++ {
+		base := entries[i]
+		for j := i + 1; j < len(entries); j++ {
+			stride := entries[j].offset - base.offset
+			if stride < minStride {
 				continue
 			}
-			if next.Size != field.Size {
-				valid = false
+			if stride > maxStride {
 				break
 			}
-			repeats++
+			if stride%pointerSize != 0 {
+				continue
+			}
+			cur := strideState[stride]
+			if cur < 0 {
+				continue
+			}
+			if entries[j].size != base.size {
+				strideState[stride] = -1
+			} else {
+				strideState[stride] = cur + 1
+			}
 		}
-		if valid && repeats >= 2 {
+	}
+	for stride, count := range strideState {
+		if count >= 2 && stride > best {
 			best = stride
 		}
 	}
@@ -365,7 +398,7 @@ func splitTrailingByteArrays(fields []Field) []Field {
 	}
 	var result []Field
 	for _, field := range fields {
-		if field.Kind != KindArray || field.Size != 1 || field.Count < 2 || field.Char {
+		if field.Kind != KindArray || field.Size != 1 || field.Count < 2 || field.Count > 256 || field.Char {
 			result = append(result, field)
 			continue
 		}
