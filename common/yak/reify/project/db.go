@@ -25,7 +25,11 @@ const writerDSN = "_busy_timeout=10000&_foreign_keys=on&_journal_mode=WAL&_txloc
 const readerDSN = "_busy_timeout=10000&_foreign_keys=on&_cache_size=-4000&_query_only=true"
 
 func sqliteURI(path string) string {
-	return (&url.URL{Scheme: "file", Path: path}).String()
+	slashed := filepath.ToSlash(path)
+	if len(slashed) >= 2 && slashed[1] == ':' && ((slashed[0] >= 'A' && slashed[0] <= 'Z') || (slashed[0] >= 'a' && slashed[0] <= 'z')) {
+		slashed = "/" + slashed
+	}
+	return (&url.URL{Scheme: "file", Path: slashed}).String()
 }
 
 func openWriter(path string, syncFull bool) (*sql.DB, error) {
