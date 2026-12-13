@@ -19,9 +19,11 @@ func (b *singleFileBuilder) VisitCrate(raw rustparser.ICrateContext) {
 }
 
 type moduleScope struct {
-	parent    *moduleScope
-	children  map[string]*moduleScope
-	functions map[string]moduleFunction
+	parent     *moduleScope
+	children   map[string]*moduleScope
+	functions  map[string]moduleFunction
+	associated map[associatedOwner]*associatedScope
+	traits     map[string][]string
 }
 
 type moduleFunction struct {
@@ -49,12 +51,16 @@ func (b *singleFileBuilder) declareModule(parent *moduleScope, items []rustparse
 			scope.children[sub.Identifier().GetText()] = b.declareModule(scope, sub.AllItem())
 			continue
 		}
+		if vis.Implementation() != nil || vis.Trait_() != nil {
+			b.declareAssociated(scope, vis)
+			continue
+		}
 		decl := vis.Function_()
 		if decl == nil || decl.Identifier() == nil || decl.BlockExpression() == nil {
 			continue
 		}
 		name := decl.Identifier().GetText()
-		restore := b.SetRange(item)
+		restore := b.SetRange(decl)
 		scope.functions[name] = moduleFunction{decl, b.NewFunc(name)}
 		restore()
 	}
@@ -82,11 +88,14 @@ func (b *singleFileBuilder) visitItem(raw rustparser.IItemContext) {
 	defer recoverRange()
 
 	if vis := item.VisItem(); vis != nil {
-		b.visitVisItem(vis)
+		_, local := item.GetParent().(rustparser.IStatementContext)
+		b.visitVisItem(vis, local)
+	} else if macro := item.MacroItem(); macro != nil {
+		b.visitMacroItem(macro)
 	}
 }
 
-func (b *singleFileBuilder) visitVisItem(raw rustparser.IVisItemContext) {
+func (b *singleFileBuilder) visitVisItem(raw rustparser.IVisItemContext, local bool) {
 	item, ok := raw.(*rustparser.VisItemContext)
 	if !ok || item == nil {
 		return
@@ -99,11 +108,11 @@ func (b *singleFileBuilder) visitVisItem(raw rustparser.IVisItemContext) {
 	case item.UseDeclaration() != nil:
 		b.visitUse(item.UseDeclaration())
 	case item.ConstantItem() != nil:
-		b.visitConstant(item.ConstantItem())
+		b.visitConstant(item.ConstantItem(), associatedOwner{}, local)
 	case item.StaticItem() != nil:
 		b.visitStatic(item.StaticItem())
-	case item.Implementation() != nil:
-		b.visitImplementation(item.Implementation())
+	case item.Implementation() != nil || item.Trait_() != nil:
+		b.visitAssociated(item)
 	}
 }
 
@@ -122,8 +131,12 @@ func (b *singleFileBuilder) visitFunction(raw rustparser.IFunction_Context) {
 	}
 
 	var fn *ssa.Function
+	binding := name
 	if b.module != nil {
-		if entry := b.module.functions[name]; entry.decl == raw {
+		if group := b.module.associated[b.owner]; group != nil && group.methods[name].decl == raw {
+			fn = group.methods[name].fn
+			binding = b.owner.qualify(name)
+		} else if entry := b.module.functions[name]; entry.decl == raw {
 			fn = entry.fn
 		}
 	}
@@ -141,8 +154,12 @@ func (b *singleFileBuilder) visitFunction(raw rustparser.IFunction_Context) {
 	b.FunctionBuilder = b.PopFunction()
 	b.FunctionBuilder = previous
 
-	b.AssignVariable(b.CreateVariable(name), fn)
-	b.GetProgram().SetExportValue(name, fn)
+	b.AssignVariable(b.CreateVariable(binding), fn)
+	b.GetProgram().SetExportValue(binding, fn)
+	if binding != name {
+		// Index the short name for Ref without shadowing a module function.
+		b.GetProgram().SetInstructionWithName(name, fn)
+	}
 }
 
 func (b *singleFileBuilder) addFunctionParams(raw rustparser.IFunctionParametersContext) {
@@ -151,7 +168,7 @@ func (b *singleFileBuilder) addFunctionParams(raw rustparser.IFunctionParameters
 		return
 	}
 	if params.SelfParam() != nil {
-		b.NewParam("self")
+		b.rememberReceiver(b.NewParam("self", params.SelfParam()), b.owner.typ)
 	}
 	for _, rawParam := range params.AllFunctionParam() {
 		param, ok := rawParam.(*rustparser.FunctionParamContext)
@@ -171,7 +188,10 @@ func (b *singleFileBuilder) addFunctionParams(raw rustparser.IFunctionParameters
 			continue
 		}
 		if name := rustPatternName(p.Pattern()); name != "" {
-			b.NewParam(name)
+			v := b.NewParam(name, p)
+			if typ := p.Type_(); typ != nil {
+				b.rememberParameter(v, typ)
+			}
 		} else {
 			// Wildcards and destructuring patterns still consume one argument.
 			b.NewParam("_")
@@ -209,7 +229,7 @@ func (b *singleFileBuilder) visitUse(raw rustparser.IUseDeclarationContext) {
 	b.imports = append(b.imports, use.UseTree().GetText())
 }
 
-func (b *singleFileBuilder) visitConstant(raw rustparser.IConstantItemContext) {
+func (b *singleFileBuilder) visitConstant(raw rustparser.IConstantItemContext, owner associatedOwner, local bool) {
 	item, ok := raw.(*rustparser.ConstantItemContext)
 	if !ok || item == nil || item.Identifier() == nil {
 		return
@@ -221,9 +241,24 @@ func (b *singleFileBuilder) visitConstant(raw rustparser.IConstantItemContext) {
 			value = v
 		}
 	}
+	if local {
+		b.AssignVariable(b.CreateLocalVariable(name), value)
+		return
+	}
+	if b.module != nil && owner.typ != "" {
+		if group := b.module.associated[owner]; group != nil {
+			if group.constants == nil {
+				group.constants = make(map[string]ssa.Value)
+			}
+			group.constants[name] = value
+		}
+		name = owner.qualify(name)
+	}
 	b.AssignVariable(b.CreateVariable(name), value)
 	b.GetProgram().SetExportValue(name, value)
-	b.AddGlobalVariable(name, func() ssa.Value { return value })
+	if owner.typ == "" {
+		b.AddGlobalVariable(name, func() ssa.Value { return value })
+	}
 }
 
 func (b *singleFileBuilder) visitStatic(raw rustparser.IStaticItemContext) {
@@ -277,26 +312,4 @@ func rustPatternNoTopAltName(raw rustparser.IPatternNoTopAltContext) string {
 		return ""
 	}
 	return identifier.Identifier().GetText()
-}
-
-func (b *singleFileBuilder) visitImplementation(raw rustparser.IImplementationContext) {
-	impl, ok := raw.(*rustparser.ImplementationContext)
-	if !ok || impl == nil {
-		return
-	}
-	if inherent := impl.InherentImpl(); inherent != nil {
-		inherentImpl, ok := inherent.(*rustparser.InherentImplContext)
-		if !ok || inherentImpl == nil {
-			return
-		}
-		for _, rawItem := range inherentImpl.AllAssociatedItem() {
-			item, ok := rawItem.(*rustparser.AssociatedItemContext)
-			if !ok || item == nil {
-				continue
-			}
-			if item.Function_() != nil {
-				b.visitFunction(item.Function_())
-			}
-		}
-	}
 }
