@@ -137,6 +137,8 @@ func (c *converter) lowerIntrinsic(name string, instruction core.Instruction) (s
 		return c.lowerRotate(instruction, true)
 	case "x86.ror", "arm64.ror", "arm64.rorv":
 		return c.lowerRotate(instruction, false)
+	case "x86.bswap", "arm64.rev", "arm64.rev32", "arm64.rev16":
+		return c.lowerByteSwap(name, instruction)
 	case "arm64.extr":
 		return c.lowerARM64Extr(instruction)
 	case "x86.div.quot":
@@ -201,6 +203,82 @@ func (c *converter) lowerRotate(instruction core.Instruction, left bool) (ssa.Va
 		return nil, false
 	}
 	return c.emitRotate(val, count, bits, left)
+}
+
+func (c *converter) lowerByteSwap(name string, instruction core.Instruction) (ssa.Value, bool) {
+	if len(instruction.Operands) < 2 {
+		return nil, false
+	}
+	bits := c.intrinsicBits(instruction)
+	if bits != 16 && bits != 32 && bits != 64 {
+		return nil, false
+	}
+	val := c.operandValue(instruction.Operands[1])
+	if c.isUnresolvedValue(val) {
+		return nil, false
+	}
+	vtype := integerType(bits)
+	utyp := c.typeFor(vtype)
+	maskAll := uint64(0xffffffffffffffff)
+	if bits < 64 {
+		maskAll = (uint64(1) << bits) - 1
+	}
+
+	// Constant-fold exact byte reversals.
+	if rawInt, ok := constIntegerValue(val); ok {
+		x := uint64(rawInt) & maskAll
+		// Stage 1: swap adjacent bytes in every 16-bit halfword.
+		x = ((x & 0x00ff00ff00ff00ff) << 8) | ((x >> 8) & 0x00ff00ff00ff00ff)
+		x &= maskAll
+		if name != "arm64.rev16" && bits >= 32 {
+			// Stage 2: swap 16-bit halfwords in every 32-bit word.
+			x = ((x & 0x0000ffff0000ffff) << 16) | ((x >> 16) & 0x0000ffff0000ffff)
+			x &= maskAll
+		}
+		if name != "arm64.rev16" && name != "arm64.rev32" && bits == 64 {
+			// Stage 3: swap 32-bit words.
+			x = (x << 32) | (x >> 32)
+		}
+		return c.emitConstTyped(x&maskAll, utyp), true
+	}
+
+	cur := c.normalizeUnsigned(val, bits)
+	swapStage := func(x ssa.Value, mask uint64, shift uint64) ssa.Value {
+		m := c.emitConstTyped(mask&maskAll, utyp)
+		sh := c.emitConstTyped(shift, utyp)
+		lo := c.typedBinOp(ssa.OpShl, c.typedBinOp(ssa.OpAnd, x, m, vtype), sh, vtype)
+		hi := c.typedBinOp(ssa.OpAnd, c.typedBinOp(ssa.OpShr, x, sh, vtype), m, vtype)
+		return c.typedBinOp(ssa.OpOr, lo, hi, vtype)
+	}
+	// Stage 1: byte swap within 16-bit lanes.
+	cur = swapStage(cur, 0x00ff00ff00ff00ff, 8)
+	if cur == nil {
+		return nil, false
+	}
+	if name == "arm64.rev16" || bits == 16 {
+		return c.emitMasked(cur, bits), true
+	}
+	// Stage 2: halfword swap within 32-bit lanes.
+	if bits == 32 {
+		sh := c.emitConstTyped(16, utyp)
+		lo := c.typedBinOp(ssa.OpShl, cur, sh, vtype)
+		hi := c.typedBinOp(ssa.OpShr, cur, sh, vtype)
+		cur = c.typedBinOp(ssa.OpOr, lo, hi, vtype)
+		return c.emitMasked(cur, 32), cur != nil
+	}
+	cur = swapStage(cur, 0x0000ffff0000ffff, 16)
+	if cur == nil {
+		return nil, false
+	}
+	if name == "arm64.rev32" {
+		return cur, true
+	}
+	// Stage 3: swap 32-bit halves for 64-bit bswap/rev.
+	sh32 := c.emitConstTyped(32, utyp)
+	lo := c.typedBinOp(ssa.OpShl, cur, sh32, vtype)
+	hi := c.typedBinOp(ssa.OpShr, cur, sh32, vtype)
+	cur = c.typedBinOp(ssa.OpOr, lo, hi, vtype)
+	return cur, cur != nil
 }
 
 func (c *converter) lowerARM64Extr(instruction core.Instruction) (ssa.Value, bool) {

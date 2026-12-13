@@ -73,19 +73,76 @@ func (l *lifter) liftScalarFP(ins instruction) bool {
 }
 
 // liftXMMRegMove lifts reg-to-reg MOVAPS/MOVAPD/MOVUPS/MOVUPD as an explicit
-// register copy so SSA tracks XMM values across moves (e.g. cmpss mask copies).
+// register copy so SSA tracks XMM values across moves (e.g. cmpss mask copies),
+// and also lifts RIP-relative constant-pool loads (e.g. sign-bit masks for
+// negation/fabs) as typed scalar float loads.
 func (l *lifter) liftXMMRegMove(ins instruction) bool {
 	a := args(ins)
 	if len(a) != 2 {
 		return false
 	}
 	dstName, dstBits, okD := l.vectorRegisterOperand(a[0])
-	srcName, srcBits, okS := l.vectorRegisterOperand(a[1])
-	if !okD || !okS {
+	if !okD {
 		return false
 	}
-	val := l.readRegister(ins.address, srcName, srcBits)
-	l.writeRegister(ins.address, dstName, dstBits, val)
+	if srcName, srcBits, okS := l.vectorRegisterOperand(a[1]); okS {
+		val := l.readRegister(ins.address, srcName, srcBits)
+		l.writeRegister(ins.address, dstName, dstBits, val)
+		return true
+	}
+	if mem, okM := a[1].(x86asm.Mem); okM && mem.Base == x86asm.RIP && mem.Index == 0 {
+		bits := uint16(32)
+		if ins.inst.Op == x86asm.MOVAPD || ins.inst.Op == x86asm.MOVUPD {
+			bits = 64
+		}
+		val, okSrc := l.readScalarFPSource(ins, a[1], bits)
+		if !okSrc {
+			return false
+		}
+		l.writeFloatRegister(ins.address, dstName, bits, val)
+		return true
+	}
+	return false
+}
+
+// liftXMMRIPBitwise lifts XORPD/ANDPD/ORPD/XORPS/ANDPS/ORPS with a RIP-relative
+// constant-pool mask operand (e.g. `xorpd xmm0, [rip+signmask]`) as scalar FP
+// bitwise operations so lowir2ssa lowers them to IEEE-754 bitcast ops.
+func (l *lifter) liftXMMRIPBitwise(ins instruction) bool {
+	a := args(ins)
+	if len(a) != 2 {
+		return false
+	}
+	dstName, _, okD := l.vectorRegisterOperand(a[0])
+	mem, okM := a[1].(x86asm.Mem)
+	if !okD || !okM || mem.Base != x86asm.RIP || mem.Index != 0 {
+		return false
+	}
+	bits := uint16(32)
+	var kind core.Opcode
+	switch ins.inst.Op {
+	case x86asm.XORPD:
+		bits, kind = 64, core.OpXor
+	case x86asm.ANDPD:
+		bits, kind = 64, core.OpAnd
+	case x86asm.ORPD:
+		bits, kind = 64, core.OpOr
+	case x86asm.XORPS:
+		bits, kind = 32, core.OpXor
+	case x86asm.ANDPS:
+		bits, kind = 32, core.OpAnd
+	case x86asm.ORPS:
+		bits, kind = 32, core.OpOr
+	default:
+		return false
+	}
+	left := l.readFloatRegister(ins.address, dstName, bits)
+	right, okR := l.readScalarFPSource(ins, a[1], bits)
+	if !okR {
+		return false
+	}
+	result := l.operation(ins, kind, []core.Operand{l.value(left), l.value(right)}, bits, core.EffectNone)
+	l.writeFloatRegister(ins.address, dstName, bits, result)
 	return true
 }
 

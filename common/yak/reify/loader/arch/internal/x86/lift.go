@@ -242,6 +242,9 @@ func (l *lifter) lift(ins instruction) {
 		if (ins.inst.Op == x86asm.XORPS || ins.inst.Op == x86asm.XORPD) && l.liftXMMZeroIdiom(ins) {
 			return
 		}
+		if ins.inst.Op != x86asm.PXOR && l.liftXMMRIPBitwise(ins) {
+			return
+		}
 		l.vectorBinary(ins)
 	case x86asm.CMP:
 		l.compare(ins, "cmp")

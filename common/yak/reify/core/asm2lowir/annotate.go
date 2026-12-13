@@ -17,7 +17,8 @@ func annotateSymbols(a *core.Artifact, ir *core.LowIR) {
 	}
 	hasSymbols := len(a.Image.Symbols) > 0
 	hasRelocs := len(a.Image.Relocations) > 0
-	if !hasSymbols && !hasRelocs {
+	hasIAT := len(a.Image.IATSlots) > 0
+	if !hasSymbols && !hasRelocs && !hasIAT {
 		return
 	}
 	var definitions map[core.ValueID]*core.Instruction
@@ -42,7 +43,7 @@ func annotateSymbols(a *core.Artifact, ir *core.LowIR) {
 						continue
 					}
 				}
-				if !hasSymbols {
+				if !hasSymbols && !hasIAT {
 					continue
 				}
 				callee := instruction.Operands[0]
@@ -185,7 +186,95 @@ func functionSymbol(a *core.Artifact, address uint64) string {
 			return name
 		}
 	}
-	return symbolNameAt(a, address)
+	if name := symbolNameAt(a, address); name != "" {
+		return name
+	}
+	if a != nil && a.Image != nil && len(a.Image.IATSlots) > 0 {
+		if name := a.Image.IATSlots[address]; name != "" {
+			return name
+		}
+		if name := iatThunkSymbol(a, address); name != "" {
+			return name
+		}
+	}
+	return ""
+}
+
+// iatThunkSymbol resolves stripped PE IAT jump thunks (`jmp qword ptr [rip+disp]`,
+// `jmp dword ptr [abs32]`, or ARM64 `adrp x16; ldr x16, [x16, #off]; br x16`)
+// directly to the imported API name recorded in Image.IATSlots.
+func iatThunkSymbol(a *core.Artifact, address uint64) string {
+	if a == nil || a.Image == nil || a.Reader == nil || len(a.Image.IATSlots) == 0 {
+		return ""
+	}
+	section, ok := a.Image.SectionAt(address)
+	if !ok || address < section.VirtualAddress {
+		return ""
+	}
+	delta := address - section.VirtualAddress
+	if delta >= section.FileSize {
+		return ""
+	}
+	avail := section.FileSize - delta
+	if avail > 16 {
+		avail = 16
+	}
+	raw, err := a.Reader.Bytes(section.FileOffset+delta, avail)
+	if err != nil || len(raw) < 6 {
+		return ""
+	}
+	switch a.Target.Architecture {
+	case core.ArchAMD64:
+		// ff 25 <rel32> : jmp qword ptr [rip + rel32]
+		if raw[0] == 0xff && raw[1] == 0x25 {
+			disp := int32(binary.LittleEndian.Uint32(raw[2:6]))
+			slot := uint64(int64(address+6) + int64(disp))
+			if name := a.Image.IATSlots[slot]; name != "" {
+				return name
+			}
+		}
+		// 48 ff 25 <rel32> : REX.W jmp qword ptr [rip + rel32]
+		if len(raw) >= 7 && raw[0] == 0x48 && raw[1] == 0xff && raw[2] == 0x25 {
+			disp := int32(binary.LittleEndian.Uint32(raw[3:7]))
+			slot := uint64(int64(address+7) + int64(disp))
+			if name := a.Image.IATSlots[slot]; name != "" {
+				return name
+			}
+		}
+	case core.Arch386:
+		// ff 25 <abs32> : jmp dword ptr [abs32]
+		if raw[0] == 0xff && raw[1] == 0x25 {
+			slot := uint64(binary.LittleEndian.Uint32(raw[2:6]))
+			if name := a.Image.IATSlots[slot]; name != "" {
+				return name
+			}
+		}
+	case core.ArchARM64:
+		// adrp x16/x17, #page; ldr x16/x17, [x16/x17, #imm12*8]; br x16/x17
+		if len(raw) >= 12 {
+			i0 := binary.LittleEndian.Uint32(raw[0:4])
+			i1 := binary.LittleEndian.Uint32(raw[4:8])
+			i2 := binary.LittleEndian.Uint32(raw[8:12])
+			if (i0 & 0x9f000000) == 0x90000000 {
+				rd := i0 & 0x1f
+				if (i1&0xffc00000) == 0xf9400000 && ((i1>>5)&0x1f) == rd && (i1&0x1f) == rd &&
+					i2 == (0xd61f0000|(rd<<5)) {
+					immlo := (i0 >> 29) & 0x3
+					immhi := (i0 >> 5) & 0x7ffff
+					imm21 := int64((immhi << 2) | immlo)
+					if (imm21 & (1 << 20)) != 0 {
+						imm21 |= ^int64((1 << 21) - 1)
+					}
+					page := uint64(int64(address&^uint64(0xfff)) + imm21*4096)
+					off := uint64(((i1 >> 10) & 0xfff) * 8)
+					if name := a.Image.IATSlots[page+off]; name != "" {
+						return name
+					}
+				}
+			}
+		}
+	}
+	return ""
 }
 
 // symbolNameAt returns the function name defined exactly at one address.

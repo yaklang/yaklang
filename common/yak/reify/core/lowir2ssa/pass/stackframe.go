@@ -20,7 +20,7 @@ func RemoveStackFrame(function *core.Function, facts core.ArchFacts) int {
 		return 0
 	}
 	removed := make(map[instructionRef]bool)
-	removeBlockFrames(function, frame, removed)
+	removeBlockFrames(function, facts, removed)
 	if len(removed) == 0 {
 		return 0
 	}
@@ -56,7 +56,18 @@ type frameGroupInstruction struct {
 
 // removeBlockFrames trims frame setup and teardown at every block boundary, so
 // functions recovered inside one linear scan also lose their frames.
-func removeBlockFrames(function *core.Function, frame core.FrameModel, removed map[instructionRef]bool) {
+func removeBlockFrames(function *core.Function, facts core.ArchFacts, removed map[instructionRef]bool) {
+	frame := facts.Frame
+	checkSP := facts.Registers.StackArguments
+	hasPred := make(map[core.BlockID]bool, len(function.Blocks))
+	for _, block := range function.Blocks {
+		for _, inst := range block.Instructions {
+			for _, target := range inst.Targets {
+				hasPred[target] = true
+			}
+		}
+	}
+	funcUsesStack := functionUsesFrameBase(function, frame, checkSP)
 	for blockIndex := range function.Blocks {
 		groups := blockFrameGroups(function, blockIndex)
 		if len(groups) == 0 {
@@ -64,7 +75,9 @@ func removeBlockFrames(function *core.Function, frame core.FrameModel, removed m
 		}
 		// A prologue can be interleaved with unrelated setup instructions, so
 		// inspect a small window instead of requiring contiguous groups.
-		if blockUsesFrameBase(groups, frame) {
+		// Never strip the prologue when the block uses FP, or on stack-argument
+		// ABIs (32-bit cdecl) when any block reads SP outside setup/teardown.
+		if blockUsesFrameBase(groups, frame, checkSP) || (blockIndex == 0 && checkSP && funcUsesStack) {
 			markReturnEpilogue(groups, frame, removed)
 			continue
 		}
@@ -72,13 +85,23 @@ func removeBlockFrames(function *core.Function, frame core.FrameModel, removed m
 		if window > 8 {
 			window = 8
 		}
+		// Only consider prologue setup in entry blocks (block 0, a single-jump
+		// thunk target at block 1, or a root block with no CFG predecessors in a
+		// linear multi-function scan). Interior branch targets often begin with
+		// `push esi; call ...` on 32-bit cdecl, which are call arguments, not
+		// callee-saved prologue saves.
+		isEntryCandidate := blockIndex == 0 ||
+			(blockIndex == 1 && isSingleJumpTo(function.Blocks[0], function.Blocks[1].ID)) ||
+			!hasPred[function.Blocks[blockIndex].ID]
 		hasPrologue := blockIndex == 0 || (blockIndex == 1 && isSingleJumpTo(function.Blocks[0], function.Blocks[1].ID))
-		for index := 0; index < window && !hasPrologue; index++ {
-			if frameHasCalleePush(groups[index], frame) || frameHasFramePointer(groups[index], frame) {
-				hasPrologue = true
+		if isEntryCandidate {
+			for index := 0; index < window && !hasPrologue; index++ {
+				if frameHasCalleePush(groups[index], frame) || frameHasFramePointer(groups[index], frame) {
+					hasPrologue = true
+				}
 			}
 		}
-		if hasPrologue {
+		if hasPrologue && isEntryCandidate {
 			for index := 0; index < window; index++ {
 				if frameSetup(groups[index], frame) {
 					markFrameGroup(removed, groups[index])
@@ -190,15 +213,25 @@ func markReturnEpilogue(groups []frameGroup, frame core.FrameModel, removed map[
 	}
 }
 
-func blockUsesFrameBase(groups []frameGroup, frame core.FrameModel) bool {
-	if frame.FramePointer == "" {
-		return false
+func functionUsesFrameBase(function *core.Function, frame core.FrameModel, checkSP bool) bool {
+	for blockIndex := range function.Blocks {
+		groups := blockFrameGroups(function, blockIndex)
+		if blockUsesFrameBase(groups, frame, checkSP) {
+			return true
+		}
 	}
+	return false
+}
+
+func blockUsesFrameBase(groups []frameGroup, frame core.FrameModel, checkSP bool) bool {
 	for _, group := range groups {
 		if frameNoise(group) || frameSetup(group, frame) || frameTeardown(group, frame) {
 			continue
 		}
-		if frameReads(group, frame.FramePointer) {
+		if frame.FramePointer != "" && frameReads(group, frame.FramePointer) {
+			return true
+		}
+		if checkSP && frame.StackPointer != "" && frameReads(group, frame.StackPointer) {
 			return true
 		}
 	}

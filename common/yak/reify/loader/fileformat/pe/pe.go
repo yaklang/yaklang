@@ -343,16 +343,18 @@ func parsePEExceptionTable(reader *core.ByteReader, file *pe.File, target *core.
 	if err != nil {
 		return
 	}
-	existing := make(map[uint64]bool, len(image.Symbols))
-	for _, item := range image.Symbols {
+	existing := make(map[uint64]int, len(image.Symbols))
+	for index, item := range image.Symbols {
 		if item.Imported || item.Address == 0 {
 			continue
 		}
-		existing[item.Address] = true
+		if _, ok := existing[item.Address]; !ok {
+			existing[item.Address] = index
+		}
 	}
 	seen := make(map[uint64]bool, len(data)/int(entrySize))
 	for offset := 0; offset+int(entrySize) <= len(data); offset += int(entrySize) {
-		begin := uint32(binary.LittleEndian.Uint32(data[offset:]))
+		begin := binary.LittleEndian.Uint32(data[offset:])
 		if begin == 0 {
 			continue
 		}
@@ -361,12 +363,34 @@ func parsePEExceptionTable(reader *core.ByteReader, file *pe.File, target *core.
 			continue
 		}
 		seen[address] = true
+		var size uint64
+		if target.Architecture == core.ArchARM64 {
+			unwind := binary.LittleEndian.Uint32(data[offset+4:])
+			if unwind&0x3 != 0 {
+				// Packed ARM64 unwind record: FunctionLength in bits [12:2] (4-byte words).
+				size = uint64((unwind>>2)&0x7ff) * 4
+			} else if unwind != 0 {
+				if xdata, xerr := peReadRVA(reader, file, unwind, 4); xerr == nil && len(xdata) == 4 {
+					size = uint64(binary.LittleEndian.Uint32(xdata)&0x3ffff) * 4
+				}
+			}
+		} else {
+			end := binary.LittleEndian.Uint32(data[offset+4:])
+			if end > begin && uint64(end-begin) <= 16<<20 {
+				size = uint64(end - begin)
+			}
+		}
 		hints.FunctionStarts = append(hints.FunctionStarts, address)
-		if !existing[address] {
-			existing[address] = true
+		if idx, ok := existing[address]; ok {
+			if size > 0 && image.Symbols[idx].Size == 0 {
+				image.Symbols[idx].Size = size
+			}
+		} else {
+			existing[address] = len(image.Symbols)
 			image.Symbols = append(image.Symbols, sym.Symbol{
 				Name:    fmt.Sprintf("sub_0x%x", address),
 				Address: address,
+				Size:    size,
 				Kind:    sym.SymbolFunction,
 			})
 		}

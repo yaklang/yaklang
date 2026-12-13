@@ -1,6 +1,7 @@
 package csource
 
 import (
+	"math"
 	"strings"
 	"testing"
 
@@ -254,6 +255,72 @@ func TestDeclarationLinesGroupByType(t *testing.T) {
 	for index := range want {
 		if got[index] != want[index] {
 			t.Fatalf("line %d = %q, want %q", index, got[index], want[index])
+		}
+	}
+}
+
+func TestLvalueRelocatesDataSectionDispWithBase(t *testing.T) {
+	rdata := &core.Section{
+		Name:           ".rdata",
+		VirtualAddress: 0x140003000,
+		FileOffset:     0,
+		FileSize:       0x200,
+		MemorySize:     0x200,
+	}
+	artifact := &core.Artifact{
+		Image: &core.Image{Sections: []core.Section{*rdata}},
+	}
+	data := newSSAData(artifact, false)
+	data.blobs = []*dataBlob{{name: "__reify_data_0", base: 0x140003000, size: 0x200}}
+	data.reindex()
+	emitter := &ssaEmitter{
+		artifact: artifact,
+		data:     data,
+		model:    &Model{Recovered: map[int64]*CType{}},
+	}
+	got := emitter.lvalue(addressInfo{base: "v67", disp: 0x1400030d0}, unsignedType(1))
+	if !strings.Contains(got, "__reify_data_0") {
+		t.Fatalf("expected __reify_data_0 relocation for base+rdata disp, got %q", got)
+	}
+	if strings.Contains(got, "0x1400030d0") {
+		t.Fatalf("raw virtual address 0x1400030d0 leaked into lvalue: %q", got)
+	}
+}
+
+func TestFormatFloatLiteralsAndFPArgBits(t *testing.T) {
+	if got := formatFloat64(math.Float64frombits(0x8000000000000000)); got != "(-0.0)" {
+		t.Fatalf("formatFloat64(-0.0) = %q, want (-0.0)", got)
+	}
+	if got := formatFloat64(100.0); got != "100.0" {
+		t.Fatalf("formatFloat64(100.0) = %q, want 100.0", got)
+	}
+	if got := formatFloat32(math.Float32frombits(0x80000000)); got != "(-0.0f)" {
+		t.Fatalf("formatFloat32(-0.0f) = %q, want (-0.0f)", got)
+	}
+	if got := formatFloat32(1.0); got != "1.0f" {
+		t.Fatalf("formatFloat32(1.0f) = %q, want 1.0f", got)
+	}
+	// Preserve exact IEEE-754 quiet-NaN abs mask payload (0x7fffffffffffffff).
+	maskConst := ssa.NewConst(math.Float64frombits(0x7fffffffffffffff))
+	if got := fpArgBitsExpr(maskConst, "(0.0 / 0.0)", false); got != "0x7fffffffffffffffULL" {
+		t.Fatalf("fpArgBitsExpr(abs mask) = %q, want 0x7fffffffffffffffULL", got)
+	}
+}
+
+func TestSanitizeReservedMSVCKeywordsAndAnnexKExterns(t *testing.T) {
+	for _, kw := range []string{"__int8", "__int16", "__int32", "__int64", "__declspec"} {
+		if got := sanitize(kw); got == kw {
+			t.Fatalf("sanitize(%q) did not escape MSVC reserved keyword", kw)
+		}
+	}
+	for _, fn := range []string{"strncpy_s", "strcpy_s", "memcpy_s", "sprintf_s", "fopen_s"} {
+		if !headerExterns[fn] {
+			t.Fatalf("headerExterns missing Annex K function %q", fn)
+		}
+	}
+	for _, st := range []string{"localeinfo_struct", "_iobuf", "_IO_FILE"} {
+		if !headerStructs[st] {
+			t.Fatalf("headerStructs missing CRT struct %q", st)
 		}
 	}
 }

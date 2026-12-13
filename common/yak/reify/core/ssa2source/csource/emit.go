@@ -239,15 +239,48 @@ func (e *emitter) externPrototypes() {
 // one with a different signature is an error, so the generated file relies on
 // the include for them.
 var headerExterns = map[string]bool{
-	"printf": true, "fprintf": true, "sprintf": true, "snprintf": true,
-	"scanf": true, "fscanf": true, "sscanf": true, "puts": true,
+	// <stdio.h>
+	"printf": true, "fprintf": true, "sprintf": true, "snprintf": true, "_snprintf": true,
+	"sprintf_s": true, "vsprintf_s": true, "snprintf_s": true, "_snprintf_s": true,
+	"vsnprintf_s": true, "_vsnprintf_s": true, "swprintf_s": true, "vswprintf_s": true,
+	"vprintf": true, "vfprintf": true, "vsprintf": true, "vsnprintf": true, "_vsnprintf": true,
+	"vsnwprintf": true, "_vsnwprintf": true, "vswprintf": true, "_vswprintf": true,
+	"swprintf": true, "_swprintf": true, "fwprintf": true, "wprintf": true,
+	"scanf": true, "fscanf": true, "sscanf": true, "sscanf_s": true, "puts": true,
+	"fputs": true, "fputws": true, "fgets": true, "fgetws": true,
+	"fputc": true, "fgetc": true, "putc": true, "getc": true,
+	"putchar": true, "getchar": true, "ungetc": true,
+	"fopen": true, "fopen_s": true, "_wfopen": true, "fclose": true, "fread": true, "fwrite": true,
+	"fflush": true, "fseek": true, "ftell": true, "rewind": true,
+	"feof": true, "ferror": true, "clearerr": true,
+	"remove": true, "rename": true, "tmpfile": true, "setbuf": true, "setvbuf": true,
+	"perror": true, "fileno": true, "_fileno": true,
+	"_vscprintf": true, "_vscwprintf": true,
+	// <stdlib.h> prelude prototypes
 	"malloc": true, "calloc": true, "realloc": true, "free": true,
-	"memcpy": true, "memmove": true, "memset": true,
-	"strcmp": true, "strncmp": true, "strncpy": true,
-	"strlen": true, "strcpy": true, "strcat": true,
-	"strerror": true, "strstr": true, "strchr": true, "strrchr": true, "strtok": true,
 	"abort": true, "exit": true, "_exit": true,
-	"perror": true, "srand": true, "syslog": true,
+	"strtol": true, "strtoul": true, "strtoll": true, "strtoull": true,
+	"strtod": true, "strtof": true, "atoi": true, "atol": true, "atoll": true,
+	"getenv": true, "system": true, "qsort": true, "bsearch": true,
+	"rand": true, "srand": true, "abs": true, "labs": true, "llabs": true,
+	// <string.h>
+	"memcpy": true, "memcpy_s": true, "memmove": true, "memmove_s": true,
+	"memset": true, "memcmp": true, "memchr": true,
+	"strcmp": true, "strncmp": true, "strncpy": true, "strncpy_s": true,
+	"strncat": true, "strncat_s": true,
+	"stricmp": true, "_stricmp": true, "strnicmp": true, "_strnicmp": true,
+	"strlen": true, "strnlen": true, "strcpy": true, "strcpy_s": true,
+	"strcat": true, "strcat_s": true,
+	"strerror": true, "strstr": true, "strchr": true, "strrchr": true,
+	"strtok": true, "strtok_s": true,
+	"strcspn": true, "strspn": true, "strpbrk": true,
+	"strdup": true, "_strdup": true, "strupr": true, "_strupr": true, "strlwr": true, "_strlwr": true,
+	"wcslen": true, "wcscmp": true, "wcsncmp": true,
+	"wcscpy": true, "wcscpy_s": true, "wcsncpy": true, "wcsncpy_s": true,
+	"wcscat": true, "wcscat_s": true, "wcsncat": true, "wcsncat_s": true,
+	"wcschr": true, "wcsrchr": true, "wcsstr": true, "wcstok": true, "wcstok_s": true,
+	"wcsicmp": true, "_wcsicmp": true, "wcsnicmp": true, "_wcsnicmp": true,
+	// runtime
 	"__stack_chk_fail": true,
 }
 
@@ -264,8 +297,27 @@ func validIdentifier(name string) bool {
 	return true
 }
 
+// headerStructs lists C standard library / CRT internal struct tags already
+// defined by the included standard headers (<stdio.h>, <string.h>, <stddef.h>).
+// Re-emitting their DWARF definitions causes a redefinition error when compiling.
+var headerStructs = map[string]bool{
+	"localeinfo_struct":        true,
+	"threadlocaleinfostruct":   true,
+	"threadmbcinfostruct":      true,
+	"__crt_locale_data_public": true,
+	"__crt_locale_pointers":    true,
+	"_Mbstatet":                true,
+	"_iobuf":                   true,
+	"_IO_FILE":                 true,
+	"_IO_marker":               true,
+	"_IO_codecvt":              true,
+	"_IO_wide_data":            true,
+	"__sFILE":                  true,
+	"__sbuf":                   true,
+}
+
 func (e *emitter) structDef(def *StructDef) {
-	if def == nil {
+	if def == nil || headerStructs[def.Name] {
 		return
 	}
 	kind := "struct"
@@ -2189,7 +2241,8 @@ func (e *emitter) formatString(register string) string {
 
 func isVoidExtern(name string) bool {
 	switch name {
-	case "free", "__stack_chk_fail", "abort", "exit", "_exit", "perror", "srand":
+	case "free", "__stack_chk_fail", "abort", "exit", "_exit", "perror", "srand",
+		"rewind", "clearerr", "setbuf", "qsort":
 		return true
 	}
 	return false
@@ -2197,7 +2250,9 @@ func isVoidExtern(name string) bool {
 
 func isVariadic(name string) bool {
 	switch name {
-	case "printf", "fprintf", "sprintf", "snprintf", "scanf", "fscanf", "sscanf", "syslog":
+	case "printf", "fprintf", "sprintf", "snprintf", "_snprintf",
+		"swprintf", "_swprintf", "fwprintf", "wprintf",
+		"scanf", "fscanf", "sscanf", "syslog":
 		return true
 	}
 	return false
