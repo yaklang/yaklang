@@ -43,6 +43,7 @@ type boundaryScanner struct {
 	visited     map[uint64]bool
 	work        []uint64
 	calls       []uint64
+	processed   map[uint64]bool
 	stats       core.BoundaryStats
 }
 
@@ -75,7 +76,11 @@ func discoverBoundaries(profile Profile, reader *core.ByteReader, hints core.Bou
 		scanner.walkDirectCalls()
 	}
 	scanner.finishRanges()
+	beforeScan := len(scanner.entries)
 	scanner.addTailScan()
+	if !hints.Budgeted && len(scanner.entries) > beforeScan {
+		scanner.walkDirectCalls()
+	}
 	scanner.finishRanges()
 	// Release temporary scan buffers before returning.
 	scanner.chunkBuf = nil
@@ -84,6 +89,7 @@ func discoverBoundaries(profile Profile, reader *core.ByteReader, hints core.Bou
 	scanner.visited = nil
 	scanner.work = nil
 	scanner.calls = nil
+	scanner.processed = nil
 
 	functions := make([]core.FunctionBoundary, 0, len(scanner.entries))
 	for _, boundary := range scanner.entries {
@@ -285,19 +291,23 @@ func (s *boundaryScanner) nextBoundary(address uint64) uint64 {
 }
 
 func (s *boundaryScanner) walkDirectCalls() {
+	if s.processed == nil {
+		s.processed = make(map[uint64]bool, len(s.entries))
+	}
 	queue := make([]uint64, 0, len(s.entries))
 	for address := range s.entries {
-		queue = append(queue, address)
+		if !s.processed[address] {
+			queue = append(queue, address)
+		}
 	}
 	sort.Slice(queue, func(i, j int) bool { return queue[i] < queue[j] })
-	processed := make(map[uint64]bool)
 	for len(queue) > 0 {
 		start := queue[0]
 		queue = queue[1:]
-		if processed[start] {
+		if s.processed[start] {
 			continue
 		}
-		processed[start] = true
+		s.processed[start] = true
 		if s.regionFor(start) == nil {
 			continue
 		}
@@ -316,7 +326,7 @@ func (s *boundaryScanner) walkDirectCalls() {
 			}
 		}
 		for _, target := range calls {
-			if _, exists := s.entries[target]; exists || processed[target] {
+			if _, exists := s.entries[target]; exists || s.processed[target] {
 				continue
 			}
 			if s.add(target, 0, "", core.BoundaryCall, priorityCall) {
@@ -324,6 +334,10 @@ func (s *boundaryScanner) walkDirectCalls() {
 			}
 		}
 	}
+}
+
+func (s *boundaryScanner) hasAuthoritativeStarts() bool {
+	return s.stats.Symbol > 0 || s.stats.EHFrame > 0 || s.stats.FunctionStart > 0
 }
 
 func (s *boundaryScanner) walkFunction(start, limit uint64) (uint64, []uint64) {
@@ -368,6 +382,18 @@ func (s *boundaryScanner) walkFunction(start, limit uint64) (uint64, []uint64) {
 				if target >= start && target < limit {
 					work = append(work, target)
 					continue
+				}
+				// A near direct jump (E9 rel32) leaving [start, limit) into an
+				// executable section is a tail call (e.g. MSVC CRT entry
+				// jumping to __tmainCRTStartup). Follow it when authoritative
+				// unwind/symbol tables are absent or when the target has a
+				// recognizable function prologue.
+				if inst.Len >= 5 {
+					if region := s.regionFor(target); region != nil {
+						if !s.hasAuthoritativeStarts() || s.hasFunctionPrologue(region, target) {
+							s.calls = append(s.calls, target)
+						}
+					}
 				}
 				continue
 			}
@@ -424,7 +450,7 @@ func (s *boundaryScanner) finishRanges() {
 	s.flushAddrs()
 	for idx, address := range s.sortedAddrs {
 		entry := s.entries[address]
-		if entry == nil || entry.Size != 0 {
+		if entry == nil {
 			continue
 		}
 		var next uint64
@@ -438,7 +464,9 @@ func (s *boundaryScanner) finishRanges() {
 			}
 		}
 		if next > address {
-			entry.Size = next - address
+			if entry.Size == 0 || address+entry.Size > next {
+				entry.Size = next - address
+			}
 		}
 	}
 }
@@ -503,17 +531,32 @@ func (s *boundaryScanner) addTailScan() {
 }
 
 func (s *boundaryScanner) scanGap(start, end uint64) {
+	foundPrologue := false
 	for address := start; address < end; {
 		region := s.regionFor(address)
 		if region == nil {
 			return
 		}
-		if s.hasFunctionPrologue(region, address) {
+		if plen := s.prologueLen(region, address); plen > 0 {
 			if _, exists := s.entries[address]; !exists {
 				s.add(address, 0, "", core.BoundaryScan, priorityScan)
 			}
-			address += 16
+			foundPrologue = true
+			address += uint64(plen)
 			continue
+		}
+		address++
+	}
+	if foundPrologue {
+		return
+	}
+	// A textual gap can contain a function whose prologue is absent. Add
+	// the first plausible 16-byte aligned start and stop; continuing would turn
+	// every 16-byte aligned instruction in its body into a function.
+	for address := start; address < end; {
+		region := s.regionFor(address)
+		if region == nil {
+			return
 		}
 		data := s.readBytesAt(region, address, 1)
 		if len(data) == 0 {
@@ -535,23 +578,80 @@ func (s *boundaryScanner) scanGap(start, end uint64) {
 		if _, exists := s.entries[address]; !exists {
 			s.add(address, 0, "", core.BoundaryScan, priorityScan)
 		}
-		// A textual gap can contain a function whose prologue is absent. Add
-		// the first plausible start and stop; continuing would turn every
-		// 16-byte aligned instruction in its body into a function.
 		return
 	}
 }
 
-// hasFunctionPrologue recognizes the two prologue markers emitted by GCC and
-// Clang for x86-64: endbr64 (CET) and push rbp; mov rbp,rsp. The scanner only
-// uses this as a fallback for gaps not covered by .eh_frame or a symbol.
+// hasFunctionPrologue recognizes common function prologue markers on x86-64
+// and 32-bit x86 (CET endbr, standard frame prologues, MSVC 32-bit hotpatch
+// `mov edi, edi; push ebp; mov ebp, esp`, and MSVC 32-bit SEH prologues).
 func (s *boundaryScanner) hasFunctionPrologue(region *core.Region, address uint64) bool {
-	data := s.readBytesAt(region, address, 8)
+	return s.prologueLen(region, address) > 0
+}
+
+func (s *boundaryScanner) prologueLen(region *core.Region, address uint64) int {
+	data := s.readBytesAt(region, address, 12)
 	if len(data) >= 4 && data[0] == 0xf3 && data[1] == 0x0f && data[2] == 0x1e && (data[3] == 0xfa || data[3] == 0xfb) {
+		return 4
+	}
+	if s.profile.Mode == 64 {
+		if len(data) >= 4 && data[0] == 0x55 && data[1] == 0x48 && ((data[2] == 0x89 && data[3] == 0xe5) || (data[2] == 0x8b && data[3] == 0xec)) {
+			return 4
+		}
+		return 0
+	}
+	if s.profile.Mode == 32 {
+		// MSVC 32-bit hotpatch prologue: mov edi, edi; push ebp; mov ebp, esp.
+		if len(data) >= 5 && data[0] == 0x8b && data[1] == 0xff && data[2] == 0x55 &&
+			((data[3] == 0x8b && data[4] == 0xec) || (data[3] == 0x89 && data[4] == 0xe5)) {
+			return 5
+		}
+		if !s.isPlausible32BitBoundary(region, address) {
+			return 0
+		}
+		// Standard 32-bit frame prologue: push ebp; mov ebp, esp.
+		if len(data) >= 3 && data[0] == 0x55 && ((data[1] == 0x8b && data[2] == 0xec) || (data[1] == 0x89 && data[2] == 0xe5)) {
+			return 3
+		}
+		// MSVC 32-bit SEH prologue: push imm8; push imm32; call __SEH_prolog4.
+		if len(data) >= 12 && data[0] == 0x6a && data[2] == 0x68 && data[7] == 0xe8 {
+			rel := int32(uint32(data[8]) | uint32(data[9])<<8 | uint32(data[10])<<16 | uint32(data[11])<<24)
+			target := uint64(int64(address+12) + int64(rel))
+			if s.regionFor(target) != nil {
+				return 12
+			}
+		}
+		// Classic MSVC 32-bit SEH: push imm32; mov eax, fs:[0].
+		if len(data) >= 11 && data[0] == 0x68 && data[5] == 0x64 && data[6] == 0xa1 &&
+			data[7] == 0x00 && data[8] == 0x00 && data[9] == 0x00 && data[10] == 0x00 {
+			return 11
+		}
+	}
+	return 0
+}
+
+// isPlausible32BitBoundary reduces false positives for short 3-byte 32-bit
+// prologues inside merged .rdata/switch-tables by requiring alignment or a
+// preceding padding/terminator byte.
+func (s *boundaryScanner) isPlausible32BitBoundary(region *core.Region, address uint64) bool {
+	if address == region.Address || address%16 == 0 {
 		return true
 	}
-	if len(data) >= 4 && data[0] == 0x55 && data[1] == 0x48 && data[2] == 0x89 && data[3] == 0xe5 {
-		return true
+	if address > region.Address {
+		prev := s.readBytesAt(region, address-1, 1)
+		if len(prev) == 1 {
+			switch prev[0] {
+			case 0xcc, 0x90, 0x00, 0xc3:
+				return true
+			}
+		}
+	}
+	if address >= region.Address+3 {
+		prev3 := s.readBytesAt(region, address-3, 3)
+		if len(prev3) == 3 && prev3[0] == 0xc2 && prev3[2] == 0x00 {
+			// Preceded by `ret imm16` (stdcall epilogue, e.g. c2 08 00).
+			return true
+		}
 	}
 	return false
 }
