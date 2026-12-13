@@ -316,15 +316,27 @@ variable_reference
 pattern
     : negated_pattern
     | {p.IsDeclarationPatternAhead()}? declaration_pattern
-    | {p.IsConstantPatternAhead()}?    constant_pattern
     | var_pattern
+    | {p.IsConstantPatternAhead()}?    constant_pattern
     | {p.IsPositionalPatternAhead()}? positional_pattern
     | property_pattern
     | discard_pattern
+    | '(' pattern ')'
+    | relational_pattern
+    | type_
+    | pattern {p.GetTokenStream().LT(1).GetText() == "and"}? Simple_Identifier pattern
+    | pattern {p.GetTokenStream().LT(1).GetText() == "or"}? Simple_Identifier pattern
     ;
 
 negated_pattern
-    : 'not' (type_ | property_pattern | positional_pattern | unary_expression)
+    : 'not' ('(' pattern ')' | type_ | property_pattern | positional_pattern | relational_pattern | unary_expression)
+    ;
+
+relational_pattern
+    : '<' shift_expression
+    | '<=' shift_expression
+    | '>' shift_expression
+    | '>=' shift_expression
     ;
 
 // Source: §11.2.2 Declaration pattern
@@ -347,7 +359,10 @@ single_variable_designation
 
 // Source: §11.2.3 Constant pattern
 constant_pattern
-    : constant_expression
+    // Prefer the expression up to (but not including) an enclosing
+    // comparison or conditional operator, e.g. x is 1 or 2 && ready.
+    : shift_expression
+    | constant_expression
     ;
 
 // Source: §11.2.4 Var pattern
@@ -370,7 +385,7 @@ designations
 
 // Source: §11.2.5 Positional pattern
 positional_pattern
-    : type_? '(' subpatterns? ')' property_subpattern? simple_designation?
+    : type_? '(' subpatterns? ')' property_subpattern? ({p.IsPatternDesignationAhead()}? simple_designation)?
     ;
 
 subpatterns
@@ -384,7 +399,7 @@ subpattern
 
 // Source: §11.2.6 Property pattern
 property_pattern
-    : type_? property_subpattern simple_designation?
+    : type_? property_subpattern ({p.IsPatternDesignationAhead()}? simple_designation)?
     ;
 
 property_subpattern
@@ -944,7 +959,7 @@ relational_expression
     | relational_expression '>' shift_expression
     | relational_expression '<=' shift_expression
     | relational_expression '>=' shift_expression
-    | relational_expression 'is' type_
+    | relational_expression {p.GetTokenStream().LA(2) != CSharpParserKW_NOT}? 'is' type_
     | relational_expression 'is' pattern
     | relational_expression 'as' type_
     ;

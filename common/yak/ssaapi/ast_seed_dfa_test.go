@@ -230,7 +230,14 @@ func generateSeedDFAAssets(t *testing.T, out, benchRoot, reportPath string, lang
 				}
 			}
 			antlr.SetDecisionProfileEnabled(false)
-			raw := selectSeedDecisions(t, serialized, cache, antlr.SnapshotDecisionProfile())
+			budget := seedDFACompressedBudget
+			if fixture.language == ssaconfig.CSHARP {
+				// C# pattern alternatives share large prediction-context tables.
+				// Importing the long tail into each worker costs more than
+				// computing those decisions on demand in small projects.
+				budget = 16 * 1024
+			}
+			raw := selectSeedDecisions(t, serialized, cache, antlr.SnapshotDecisionProfile(), budget)
 			var gzipData, zstdData []byte
 			var gzipUS, zstdUS, importUS float64
 			if reportPath != "" {
@@ -241,7 +248,7 @@ func generateSeedDFAAssets(t *testing.T, out, benchRoot, reportPath string, lang
 				zstdData = zstdEncoder.EncodeAll(raw, nil)
 				require.NoError(t, zstdEncoder.Close())
 			}
-			require.LessOrEqual(t, len(zstdData), seedDFACompressedBudget)
+			require.LessOrEqual(t, len(zstdData), budget)
 			fresh := ssa.NewAntlrCacheFromATN(lexerATN, parserATN)
 			installed, err := antlr.ImportSeedDFA(serialized, fresh.ParserDfaCache, fresh.ParserPredictionContextCache, raw)
 			require.NoError(t, err)
@@ -282,7 +289,7 @@ func generateSeedDFAAssets(t *testing.T, out, benchRoot, reportPath string, lang
 	}
 }
 
-func selectSeedDecisions(t *testing.T, serialized []int32, cache *ssa.AntlrCache, profile []antlr.DecisionProfileStat) []byte {
+func selectSeedDecisions(t *testing.T, serialized []int32, cache *ssa.AntlrCache, profile []antlr.DecisionProfileStat, budget int) []byte {
 	t.Helper()
 	encoder, err := zstd.NewWriter(nil, zstd.WithEncoderLevel(zstd.SpeedBestCompression), zstd.WithEncoderConcurrency(1))
 	require.NoError(t, err)
@@ -293,7 +300,7 @@ func selectSeedDecisions(t *testing.T, serialized []int32, cache *ssa.AntlrCache
 		require.NoError(t, err)
 		return raw
 	}
-	if raw := export(cache.ParserDfaCache); len(encoder.EncodeAll(raw, nil)) <= seedDFACompressedBudget {
+	if raw := export(cache.ParserDfaCache); len(encoder.EncodeAll(raw, nil)) <= budget {
 		return raw
 	}
 
@@ -311,7 +318,7 @@ func selectSeedDecisions(t *testing.T, serialized []int32, cache *ssa.AntlrCache
 		selected[index] = cache.ParserDfaCache[index]
 		size := len(encoder.EncodeAll(export(selected), nil))
 		selected[index] = nil
-		if size <= seedDFACompressedBudget {
+		if size <= budget {
 			candidates = append(candidates, candidate{index, size, work})
 		}
 	}
@@ -329,7 +336,7 @@ func selectSeedDecisions(t *testing.T, serialized []int32, cache *ssa.AntlrCache
 	for _, decision := range candidates {
 		// Standalone decision sizes duplicate shared PredictionContext tables and
 		// zstd headers; allow 2x pre-pack headroom and trim exact combined size below.
-		if estimate+decision.size > 2*seedDFACompressedBudget {
+		if estimate+decision.size > 2*budget {
 			remaining = append(remaining, decision)
 			continue
 		}
@@ -339,7 +346,7 @@ func selectSeedDecisions(t *testing.T, serialized []int32, cache *ssa.AntlrCache
 	}
 	raw := export(selected)
 	size := len(encoder.EncodeAll(raw, nil))
-	for size > seedDFACompressedBudget {
+	for size > budget {
 		last := len(accepted) - 1
 		selected[accepted[last]] = nil
 		accepted = accepted[:last]
@@ -349,12 +356,12 @@ func selectSeedDecisions(t *testing.T, serialized []int32, cache *ssa.AntlrCache
 	// The decisions share tables and compress together. Use the remaining space
 	// for additional decisions when the combined seed fits.
 	for _, decision := range remaining {
-		if decision.size > 2*(seedDFACompressedBudget-size) {
+		if decision.size > 2*(budget-size) {
 			continue
 		}
 		selected[decision.index] = cache.ParserDfaCache[decision.index]
 		next := export(selected)
-		if nextSize := len(encoder.EncodeAll(next, nil)); nextSize <= seedDFACompressedBudget {
+		if nextSize := len(encoder.EncodeAll(next, nil)); nextSize <= budget {
 			raw, size = next, nextSize
 		} else {
 			selected[decision.index] = nil

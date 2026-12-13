@@ -30,15 +30,12 @@ var csharpSpecOnlyUnreachable = []string{
 // from `prog` but that this recognizer never constructs:
 // predicates (IsDelegateTypeName etc. — DeclareType is never called from PreScan),
 // inlining into primary_expression, or prediction preferring an overlapping alt
-// (invocation vs nameof, class_type vs 'dynamic'/'notnull', constant_pattern vs var_pattern).
+// (invocation vs nameof, class_type vs 'dynamic'/'notnull').
 // The coverage test fails if one of these starts being visited (remove it) or if a
 // new reachable alt is neither visited nor listed here.
 var csharpATNUnenteredAlts = []string{
 	"delegate_creation_expression#1",
 	"delegate_type#1",
-	"designation#1",
-	"designation#2",
-	"designations#1",
 	"discard_pattern#1",
 	"enum_type#1",
 	"member_access#3",
@@ -53,7 +50,6 @@ var csharpATNUnenteredAlts = []string{
 	"non_nullable_reference_type#2",
 	"non_nullable_reference_type#5",
 	"non_nullable_value_type#2",
-	"pattern#4",
 	"pattern#7",
 	"post_decrement_expression#1",
 	"post_increment_expression#1",
@@ -64,9 +60,7 @@ var csharpATNUnenteredAlts = []string{
 	"statement_expression#3",
 	"statement_expression#5",
 	"statement_expression#6",
-	"tuple_designation#1",
 	"tuple_expression#2",
-	"var_pattern#1",
 }
 
 func loadCSharpParserG4(t *testing.T) string {
