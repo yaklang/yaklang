@@ -149,3 +149,24 @@ func TestX86FlagsName(t *testing.T) {
 }
 
 var _ = core.ValueType{}
+
+func TestABIRegistersFollowFunctionFacts(t *testing.T) {
+	var c converter
+	c.facts.Frame = core.FrameModel{StackPointer: "esp", FramePointer: "ebp"}
+	c.facts.Registers = core.RegisterModel{Naming: core.RegisterNamingX86, Width: 32, Arguments: []string{"ecx", "edx", "cx"}}
+	c.resolveABIRegisters()
+	if !c.isFrameRegister("rsp") || !c.isFrameRegister("rbp") || c.isFrameRegister("") || c.argumentIndex("rcx") != 0 || c.argumentIndex("rdx") != 1 {
+		t.Fatalf("wrong x86 ABI: %+v", c.abi)
+	}
+	c.facts.Frame = core.FrameModel{StackPointer: "sp", ReturnAddress: "lr"}
+	c.facts.Registers = core.RegisterModel{Naming: core.RegisterNamingPlain, Width: 32, Arguments: []string{"r0"}}
+	c.resolveABIRegisters()
+	if !c.isFrameRegister("lr") || !c.isFrameRegister("sp") || c.isFrameRegister("rbp") || c.argumentIndex("rdx") != -1 || c.argumentIndex("r0") != 0 {
+		t.Fatalf("stale register from previous function: %+v", c.abi)
+	}
+	c.facts = core.ArchFacts{}
+	c.resolveABIRegisters()
+	if c.isFrameRegister("sp") || c.isFrameRegister("lr") || c.argumentIndex("r0") != -1 || c.argumentIndex("") != -1 {
+		t.Fatalf("expected no register arguments: %+v", c.abi)
+	}
+}
