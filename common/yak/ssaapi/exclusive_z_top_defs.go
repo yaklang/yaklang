@@ -130,10 +130,30 @@ func phiHasLiteralInputs(phi *ssa.Phi) bool {
 	return len(phi.Edge) > 0
 }
 
-func (a *AnalyzeContext) javaCallPhiInput(phi *ssa.Phi) ssa.Value {
+func (a *AnalyzeContext) selectedPhiInput(phi *ssa.Phi) ssa.Value {
 	if phi.SelectBranch <= 0 || len(phi.Edge) != 2 || phi.IsMember() {
 		return nil
 	}
+	branchInst, _ := phi.GetInstructionById(phi.SelectBranch)
+	branch, ok := ssa.ToIfInstruction(branchInst)
+	if !ok {
+		return nil
+	}
+	// Some frontends preserve both sides of a constant branch in the CFG.
+	// For a source search, follow only the feasible input of a two-way join.
+	// Leave named flags, members and unfiltered definition queries alone.
+	if a.config.UntilNode != nil {
+		if cond, ok := a.getResolvedValue(phi, branch.Cond); ok && ssa.IsConstInst(cond) &&
+			!cond.IsMember() && cond.GetLastVariable() == nil {
+			if truth, known := ssa.ConstantBoolean(cond); known {
+				return a.phiInputForTruth(phi, truth)
+			}
+		}
+	}
+	return a.javaCallPhiInput(phi, branch)
+}
+
+func (a *AnalyzeContext) javaCallPhiInput(phi *ssa.Phi, branch *ssa.If) ssa.Value {
 	entry := a.getLastCauseCall(TopDefAnalysis)
 	if entry == nil || entry.ParentProgram == nil || entry.ParentProgram.GetLanguage() != ssaconfig.JAVA {
 		return nil
@@ -151,11 +171,6 @@ func (a *AnalyzeContext) javaCallPhiInput(phi *ssa.Phi) ssa.Value {
 	}
 	function := phi.GetFunc()
 	if function == nil || utils.IsNil(callee) || callee.GetId() != function.GetId() {
-		return nil
-	}
-	branchInst, _ := phi.GetInstructionById(phi.SelectBranch)
-	branch, ok := ssa.ToIfInstruction(branchInst)
-	if !ok {
 		return nil
 	}
 	operand := func(id int64, integralCompare bool) (*ssa.ConstInst, bool) {
@@ -202,6 +217,10 @@ func (a *AnalyzeContext) javaCallPhiInput(phi *ssa.Phi) ssa.Value {
 	if !ok {
 		return nil
 	}
+	return a.phiInputForTruth(phi, truth)
+}
+
+func (a *AnalyzeContext) phiInputForTruth(phi *ssa.Phi, truth bool) ssa.Value {
 	index := 1
 	if truth {
 		index = 0
@@ -583,7 +602,7 @@ func (i *Value) getTopDefs(actx *AnalyzeContext, opt ...OperationOption) (result
 		}
 		return result
 	case *ssa.Phi:
-		if selected := actx.javaCallPhiInput(inst); selected != nil {
+		if selected := actx.selectedPhiInput(inst); selected != nil {
 			return i.NewValue(selected).getTopDefs(actx, opt...)
 		}
 		result := getMemberCall(i, inst, actx)

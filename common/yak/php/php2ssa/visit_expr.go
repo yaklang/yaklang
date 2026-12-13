@@ -2,6 +2,8 @@ package php2ssa
 
 import (
 	"fmt"
+	"math"
+	"strconv"
 	"strings"
 
 	"github.com/google/uuid"
@@ -1424,19 +1426,43 @@ func (y *builder) VisitArrayItemList(raw phpparser.IArrayItemListContext) ([][2]
 		return [][2]ssa.Value{}, 0
 	}
 
-	countIndex := 0
+	// An omitted key uses the next integer index. An explicit null key is
+	// still a key, and a sparse index is independent of the array length.
+	var next int64
+	known := true
 	var results [][2]ssa.Value
 	for _, a := range i.AllArrayItem() {
-
 		k, v := y.VisitArrayItem(a)
 		if utils.IsNil(k) {
-			k = y.EmitConstInstPlaceholder(countIndex)
-			countIndex++
+			if known {
+				k = y.EmitConstInstPlaceholder(next)
+				if next == math.MaxInt64 {
+					known = false
+				} else {
+					next++
+				}
+			} else {
+				k = y.EmitUndefined("array-index")
+			}
+		} else if c, ok := ssa.ToConstInst(k); ok {
+			index, numeric := c.Int64()
+			if text, ok := c.GetRawValue().(string); ok {
+				n, err := strconv.ParseInt(text, 10, 64)
+				index, numeric = n, err == nil && strconv.FormatInt(n, 10) == text
+			}
+			if numeric && index >= next {
+				if index == math.MaxInt64 {
+					known = false
+				} else {
+					next = index + 1
+				}
+			}
+		} else {
+			known = false
 		}
-		kv := [2]ssa.Value{k, v}
-		results = append(results, kv)
+		results = append(results, [2]ssa.Value{k, v})
 	}
-	return results, countIndex
+	return results, len(results)
 }
 
 func (y *builder) VisitArrayItem(raw phpparser.IArrayItemContext) (ssa.Value, ssa.Value) {
@@ -1456,13 +1482,13 @@ func (y *builder) VisitArrayItem(raw phpparser.IArrayItemContext) (ssa.Value, ss
 			chain := y.VisitChain(i.Chain())
 			return expr, chain
 		} else {
-			return y.EmitConstInstNil(), y.VisitChain(i.Chain())
+			return nil, y.VisitChain(i.Chain())
 		}
 	default:
 		if len(i.AllExpression()) == 2 {
 			return y.VisitExpression(i.Expression(0)), y.VisitExpression(i.Expression(1))
 		} else {
-			return y.EmitConstInstNil(), y.VisitExpression(i.Expression(0))
+			return nil, y.VisitExpression(i.Expression(0))
 		}
 	}
 }

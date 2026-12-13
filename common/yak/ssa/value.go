@@ -147,21 +147,10 @@ func (b *FunctionBuilder) readValueEx(
 	local := GetFristLocalVariableFromScopeAndParent(scope, name)
 
 	if ret := ReadVariableFromScopeAndParent(scope, name); ret != nil {
-		preferLocal := true
-		switch b.GetLanguage() {
-		case ssaconfig.Yak:
-			preferLocal = preferLocalVariable(ret, local)
-		case ssaconfig.C:
-			// While building a loop, its condition phi has no incoming
-			// edges yet. The enclosing local is the initial value, not the
-			// value of the current iteration (including in an array index).
-			if phi, ok := ToPhi(ret.GetValue()); ok && len(phi.Edge) == 0 {
-				preferLocal = false
-			}
-		}
-		if local != nil && preferLocal &&
+		if local != nil && ret != local &&
 			ret.GetCaptured() != nil && local.GetCaptured() != nil &&
-			ret.GetCaptured().GetGlobalIndex() != local.GetCaptured().GetGlobalIndex() {
+			ret.GetCaptured().GetGlobalIndex() != local.GetCaptured().GetGlobalIndex() &&
+			preferLocalVariable(ret, local, b.GetLanguage()) {
 			ret = local
 		}
 		if b.CurrentRange != nil {
