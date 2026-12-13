@@ -20,6 +20,19 @@ func TestAuditConcurrentImportWindowsFileLock(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open store: %v", err)
 	}
+	if !isStagingPrimaryPath("/tmp/a.sqlite.building.123.456.1", "/tmp/a.sqlite") {
+		t.Fatal("expected primary staging path to match")
+	}
+	for _, sidecar := range []string{
+		"/tmp/a.sqlite.building.123.456.1-journal",
+		"/tmp/a.sqlite.building.123.456.1-wal",
+		"/tmp/a.sqlite.building.123.456.1-shm",
+		"/tmp/a.sqlite.building.123.456.1.lock",
+	} {
+		if isStagingPrimaryPath(sidecar, "/tmp/a.sqlite") {
+			t.Fatalf("sidecar %s must not be treated as primary staging path", sidecar)
+		}
+	}
 	const workers = 4
 	var wg sync.WaitGroup
 	errs := make(chan error, workers)

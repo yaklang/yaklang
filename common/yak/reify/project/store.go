@@ -116,6 +116,8 @@ func (s *Store) Import(ctx context.Context, binaryPath string, opts ...Option) (
 
 	s.removeStaleStaging(dbPath)
 	staging := stagingPath(dbPath)
+	liveStaging.Store(staging, struct{}{})
+	defer liveStaging.Delete(staging)
 	// The staging lock lets a later import distinguish an active writer from
 	// an abandoned .building file left by SIGKILL. The kernel releases flock
 	// automatically when that process dies.
@@ -166,10 +168,34 @@ func (s *Store) Import(ctx context.Context, binaryPath string, opts ...Option) (
 // stagingPath returns a unique sibling of the final database. The suffix is
 // never a valid project path, so a crash leaves no file that OpenID can pick
 // up as a usable project.
-var stagingSeq atomic.Uint64
+var (
+	stagingSeq  atomic.Uint64
+	liveStaging sync.Map // map[string]struct{} of in-process active staging DB paths
+)
 
 func stagingPath(dbPath string) string {
 	return fmt.Sprintf("%s.building.%d.%d.%d", dbPath, os.Getpid(), time.Now().UnixNano(), stagingSeq.Add(1))
+}
+
+// isStagingPrimaryPath reports whether match is a primary staging database path
+// (<dbPath>.building.<pid>.<ts>[.<seq>]) rather than a lock file or SQLite
+// sidecar (-journal, -wal, -shm).
+func isStagingPrimaryPath(match, dbPath string) bool {
+	prefix := dbPath + ".building."
+	if !strings.HasPrefix(match, prefix) {
+		return false
+	}
+	suffix := match[len(prefix):]
+	if suffix == "" {
+		return false
+	}
+	for i := 0; i < len(suffix); i++ {
+		c := suffix[i]
+		if (c < '0' || c > '9') && c != '.' {
+			return false
+		}
+	}
+	return true
 }
 
 // publishStaging atomically publishes a complete database. Link fails when a
@@ -197,7 +223,7 @@ func checkpointAndClose(db *sql.DB) error {
 }
 
 func removeDatabaseFiles(path string) {
-	for _, suffix := range []string{"", "-wal", "-shm"} {
+	for _, suffix := range []string{"", "-wal", "-shm", "-journal"} {
 		_ = os.Remove(path + suffix)
 	}
 }
@@ -224,7 +250,10 @@ func (s *Store) removeStaleStaging(dbPath string) {
 		return
 	}
 	for _, match := range matches {
-		if strings.HasSuffix(match, ".lock") || strings.HasSuffix(match, "-wal") || strings.HasSuffix(match, "-shm") {
+		if !isStagingPrimaryPath(match, dbPath) {
+			continue
+		}
+		if _, active := liveStaging.Load(match); active {
 			continue
 		}
 		lockPath := match + ".lock"

@@ -5,8 +5,11 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 )
+
+var liveTemps sync.Map // map[string]struct{} of in-process active temp DB paths
 
 // OpenTemp imports a binary into a disposable project under <store>/tmp. The
 // caller must call CloseAndRemove when done. A lock file keeps a cleanup pass in
@@ -35,19 +38,23 @@ func (s *Store) OpenTemp(ctx context.Context, binaryPath string, opts ...Option)
 	s.removeStaleTemps()
 	name := fmt.Sprintf("%d-%d-%d-%s.sqlite", os.Getpid(), time.Now().UnixNano(), stagingSeq.Add(1), digest[:16])
 	dbPath := filepath.Join(tmpDir, name)
+	liveTemps.Store(dbPath, struct{}{})
 	lockPath := dbPath + ".lock"
 	lock, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
 	if err != nil {
+		liveTemps.Delete(dbPath)
 		return nil, fmt.Errorf("reify project: create temp lock: %w", err)
 	}
 	if err := lockFile(lock); err != nil {
 		lock.Close()
 		_ = os.Remove(lockPath)
+		liveTemps.Delete(dbPath)
 		return nil, err
 	}
 	cleanup := func() {
 		removeDatabaseFiles(dbPath)
 		_ = os.Remove(lockPath)
+		liveTemps.Delete(dbPath)
 	}
 	writer, err := createDatabase(dbPath, false)
 	if err != nil {
@@ -97,6 +104,7 @@ func (p *Project) CloseAndRemove() error {
 		p.tempLock = nil
 	}
 	_ = os.Remove(p.dbPath + ".lock")
+	liveTemps.Delete(p.dbPath)
 	if p.tempDir != "" {
 		_ = os.Remove(p.tempDir) // only succeeds when no other temp project is live
 	}
@@ -113,6 +121,9 @@ func (s *Store) removeStaleTemps() {
 		return
 	}
 	for _, match := range matches {
+		if _, active := liveTemps.Load(match); active {
+			continue
+		}
 		lockPath := match + ".lock"
 		lock, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
 		if err != nil {
