@@ -98,3 +98,41 @@ entry_0:
 		})
 	}
 }
+
+func TestInferMergedPointerInputs(t *testing.T) {
+	for _, mode := range []string{"known join", "last input", "integers only"} {
+		t.Run(mode, func(t *testing.T) {
+			p := parseSSAForPass(t, `probe <i64> (1) x, <i64> (2) y
+type: (i64, i64) -> void
+entry_0:
+    ret`)
+			fn := findFunctionForPass(t, p, "probe")
+			block, _ := fn.GetBasicBlockByID(fn.Blocks[0])
+			x, _ := fn.GetValueById(fn.Params[0])
+			y, _ := fn.GetValueById(fn.Params[1])
+			join := ssa.NewPhi(block, "merge")
+			join.Edge = []int64{x.GetId(), y.GetId()}
+			x.AddUser(join)
+			y.AddUser(join)
+			block.Phis = append(block.Phis, join.GetId())
+			ptr := ssa.NewBasicType(ssa.NumberTypeKind, "ptr64")
+			if mode == "known join" {
+				join.SetType(ptr)
+			} else if mode == "last input" {
+				y.SetType(ptr)
+			}
+			want := mode != "integers only"
+			if n := InferTypes(p); (n > 0) != want {
+				t.Fatalf("unexpected change count %d", n)
+			}
+			for _, v := range []ssa.Value{join, x, y} {
+				if isPointerType(v.GetType()) != want {
+					t.Fatalf("value %d type %v, want pointer %v", v.GetId(), v.GetType(), want)
+				}
+			}
+			if n := InferTypes(p); n != 0 {
+				t.Fatalf("second pass changed %d values", n)
+			}
+		})
+	}
+}
