@@ -43,7 +43,7 @@ func (e *ssaEmitter) viewCount() int {
 			spills++
 		}
 	}
-	return spills + len(e.absoluteNames) + len(e.integerViews) + len(e.integerNames) + len(e.pointerViews) + len(e.derefViews)
+	return spills + len(e.savedOrigins) + len(e.absoluteNames) + len(e.integerViews) + len(e.integerNames) + len(e.pointerViews) + len(e.derefViews)
 }
 
 // sharedValueNames counts live definitions that write the same C variable.
@@ -118,6 +118,7 @@ func (e *ssaEmitter) planIntegerViews(body string) {
 		}
 		e.integerViews[id] = true
 	}
+	e.planFrameArguments(body, counts, shared)
 	e.planAbsoluteViews()
 	e.planPointerSpills(counts)
 	e.planDerefPointees(counts, shared)
@@ -140,8 +141,8 @@ func (e *ssaEmitter) planDerefPointees(counts map[string]*valueNameUse, shared m
 			continue
 		}
 		use := e.elementUses[name]
-		if e.phiValues[id] && use.pointee != "" && use.count >= 1 {
-			e.planByteCursor(id, shared, use.pointee)
+		if e.phiValues[id] && use.anyPointee != "" && use.anyPointee != "!conflict" && use.count >= 1 {
+			e.planByteCursor(id, shared, use.anyPointee)
 			continue
 		}
 		if !e.loadResultIDs[id] {
@@ -526,6 +527,19 @@ func (e *ssaEmitter) wordCopyEdits(start int, rhs string) ([]textEdit, bool) {
 	if !ok {
 		return nil, false
 	}
+	// Address recovery can represent a negated, masked register as a
+	// byte pointer. The mask already gives the negation an unsigned word
+	// operand. Remove only its pointer wrapper, leaving inner edits disjoint.
+	const bytePointer = "(uint8_t *)"
+	if strings.HasPrefix(text, "("+bytePointer+"(") && strings.HasSuffix(text, "))") {
+		inner, ok := castOperand(stripOuterParens(text), bytePointer)
+		neg, negative := strings.CutPrefix(stripOuterParens(inner), "-")
+		if !ok || !negative || !maskedWord(neg) {
+			return nil, false
+		}
+		last := start + len(text) - 2
+		return []textEdit{{start: start, end: start + len(bytePointer) + 2}, {start: last, end: last + 2}}, true
+	}
 	const prefix = "(void *)"
 	end := start + len(prefix)
 	if _, ok := castOperand(text, prefix+"(uintptr_t)"); ok {
@@ -534,6 +548,10 @@ func (e *ssaEmitter) wordCopyEdits(start int, rhs string) ([]textEdit, bool) {
 	inner, ok := castOperand(text, prefix)
 	if !ok {
 		return nil, false
+	}
+	if constantCastFits(integerViewType(), inner) {
+		last := start + len(text) - 1
+		return []textEdit{{start: start, end: end + 1}, {start: last, end: last + 1}}, true
 	}
 	name, _, call := strings.Cut(inner, "(")
 	if !call || !validIdentifier(name) {

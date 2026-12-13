@@ -3,8 +3,9 @@ package csource
 import "fmt"
 
 type elementUse struct {
-	pointee string
-	count   int
+	pointee    string
+	count      int
+	anyPointee string
 }
 
 // Record the actual accesses, even when the previous pass already
@@ -28,6 +29,13 @@ func (e *ssaEmitter) memoryLvalue(info addressInfo, access *CType) string {
 		typ := CTypeName(access)
 		width := access.SizeBytes()
 		aligned := width > 0 && info.disp%width == 0
+		if aligned && !(info.index != "" && info.stride != width) {
+			if use.anyPointee == "" || use.anyPointee == typ {
+				use.anyPointee = typ
+			} else {
+				use.anyPointee = "!conflict"
+			}
+		}
 		if !aligned || info.index != "" && info.stride != width || use.count > 0 && use.pointee != typ {
 			typ = ""
 		}

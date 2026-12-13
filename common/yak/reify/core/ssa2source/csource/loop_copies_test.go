@@ -92,3 +92,68 @@ func TestLoopCopiesRejectChangedConditionsAndEffects(t *testing.T) {
 		}
 	}
 }
+
+func TestShareLoopSetup(t *testing.T) {
+	const src = `    if (v1 != 0x4ULL) {
+        v2 = p0;
+        v3 = v1;
+    } else {
+        v2 = p0;
+        while (1) {
+            v3 = next(v2);
+            if (v3 != 0x4ULL) break;
+        }
+    }
+    return v3;
+`
+	render := func(input string, narrow bool) *ssaEmitter {
+		e := copyTestEmitter()
+		e.model = &Model{}
+		if narrow {
+			e.declNameTypes["v3"] = unsignedType(4)
+		}
+		e.body.WriteString(input)
+		for _, text := range []string{"v1 != 0x4ULL", "v2 = p0;", "v3 = v1;", "v3 = next(v2)"} {
+			p := strings.LastIndex(input, text)
+			if p >= 0 {
+				e.sourceRanges = append(e.sourceRanges, sourceRange{start: p, end: p + len(text)})
+			}
+		}
+		e.shareLoopCopies(0)
+		return e
+	}
+	const want = `    v2 = p0;
+    v3 = v1;
+    if (v1 == 0x4ULL) {
+        while (1) {
+            v3 = next(v2);
+            if (v3 != 0x4ULL) break;
+        }
+    }
+    return v3;
+`
+	e := render(src, false)
+	if e.body.String() != want {
+		t.Fatalf("unexpected loop:\n%s", e.body.String())
+	}
+	for i, part := range []string{"v1 == 0x4ULL", "v2 = p0;", "v3 = v1;", "v3 = next(v2)"} {
+		r := e.sourceRanges[i]
+		if !strings.Contains(want[r.start:r.end], part) {
+			t.Errorf("lost source: %s", part)
+		}
+	}
+	for _, other := range []string{
+		strings.Replace(src, "next(v2)", "next(v3)", 1),
+		strings.Replace(src, "v2 = p0", "v2 = v1", 1),
+		strings.ReplaceAll(src, "v2 = p0", "v1 = p0"),
+		"    escape(&v3);\n" + src,
+		strings.Replace(src, "v3 = next(v2);", "consume(v2);", 1),
+	} {
+		if got := render(other, false).body.String(); got != other {
+			t.Errorf("changed unsafe setup:\n%s", got)
+		}
+	}
+	if got := render(src, true).body.String(); got != src {
+		t.Error("accepted a narrowing copy")
+	}
+}

@@ -234,15 +234,22 @@ func maskedRegister(text string) (string, bool) {
 		return "", false
 	}
 	inner, ok = strings.CutSuffix(inner, "))")
-	if !ok || stripOuterParens(inner) == inner {
+	if !ok || !maskedWord(inner) {
 		return "", false
+	}
+	return inner, true
+}
+
+func maskedWord(inner string) bool {
+	if stripOuterParens(inner) == inner {
+		return false
 	}
 	for _, mask := range []string{" & 0xffULL)", " & 0xffffULL)", " & 0xffffffffULL)"} {
 		if strings.HasSuffix(inner, mask) {
-			return inner, true
+			return true
 		}
 	}
-	return "", false
+	return false
 }
 
 // assignText renders the value of one assignment expression. An implicit

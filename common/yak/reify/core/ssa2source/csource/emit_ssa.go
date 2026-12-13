@@ -332,6 +332,8 @@ type ssaEmitter struct {
 	frameAccesses  [len(frameViews)]bool
 	frameAbove     int64
 	frameID        int
+	savedArgs      map[*ssamachine.Effect]bool
+	savedOrigins   map[int64][2]int64
 	params         []*Local
 	paramNames     map[int64]string
 	paramCType     map[int64]*CType
@@ -3350,6 +3352,8 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 	e.phiEdgeNames = make(map[int64]int64)
 	e.bareCalls = make(map[int64]bool)
 	e.deadLoads = make(map[int64]bool)
+	e.savedArgs = nil
+	e.savedOrigins = nil
 	e.placeholders = make(map[int64]bool)
 	e.missingArgs = nil
 	e.inlineLoads = make(map[int64]bool)
@@ -6381,6 +6385,10 @@ func (e *ssaEmitter) expressionBody(value ssa.Value, depth int) string {
 	e.activeExpr[value.GetId()]++
 	defer func() { e.activeExpr[value.GetId()]-- }()
 	if alias, ok := e.aliasText(value); ok {
+		// Attach the eliminated spill and reload to the argument use.
+		if origins, ok := e.savedOrigins[value.GetId()]; ok {
+			e.pendingSource = append(e.pendingSource, origins[0], origins[1])
+		}
 		// Coalesced or value-numbered onto an earlier name.
 		return alias
 	}
@@ -8223,7 +8231,7 @@ func (e *ssaEmitter) resetAddrCache() {
 }
 
 func (e *ssaEmitter) effect(effect *ssamachine.Effect) {
-	if effect == nil || effect.Address == nil {
+	if effect == nil || effect.Address == nil || e.savedArgs[effect] {
 		return
 	}
 	if e.activeStorePlan != nil {
@@ -8269,7 +8277,7 @@ func (e *ssaEmitter) effect(effect *ssamachine.Effect) {
 		if _, isParam := effect.Result.(*ssa.Parameter); isParam {
 			return
 		}
-		value := e.lvalue(info, typ)
+		value := e.memoryLvalue(info, typ)
 		if strings.HasPrefix(value, "(*(") && !strings.HasPrefix(value, "(*((") && strings.HasSuffix(value, "))") {
 			value = "(*(" + value[2:len(value)-1] + "))"
 		}
@@ -8301,7 +8309,8 @@ func (e *ssaEmitter) effect(effect *ssamachine.Effect) {
 		swapBE := e.isBigEndian() && info.local == nil && !isImportedSlot &&
 			(wantBytes == 2 || wantBytes == 4 || wantBytes == 8) &&
 			(resType == nil || (resType.Kind != TypeStruct && resType.Kind != TypeArray && resType.Kind != TypeVec128))
-		if e.overlappingFrameOps[effect] || e.maybeUnalignedAccess(info, wantBytes) {
+		typedFrame := info.base == "frame" && e.frameStorage != "" && strings.HasPrefix(value, e.frameStorage+".")
+		if !typedFrame && (e.overlappingFrameOps[effect] || e.maybeUnalignedAccess(info, wantBytes)) {
 			if rawAddr, ok := e.rawAddressExpr(info); ok {
 				loadTyp := typ
 				if resType != nil && resType.Kind == TypeFloat {
