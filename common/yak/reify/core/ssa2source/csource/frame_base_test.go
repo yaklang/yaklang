@@ -90,3 +90,102 @@ func TestLoadedPointerKeepsItsAddress(t *testing.T) {
 		t.Fatalf("inline load must still read the stack slot: %s", got)
 	}
 }
+
+// An unrelated write through %rdx keeps the machine load live. Only a
+// private argument home can ignore that potential alias in generated C.
+func TestForwardSavedArguments(t *testing.T) {
+	const ir = `target: linux/amd64 (64-bit, little-endian)
+frame: sp=rsp fp=rbp flags=rflags saved=rbp,rbx growth=-1
+registers: naming=x86 width=64 flags=rflags flags_width=64 args=rdi,rsi,rdx,rcx,r8,r9 return=rax
+function home @ 0x1000
+block b1 @ 0x1000
+  0x1000  v1:i64 = read_register %rsp
+  0x1001  v2:i64 = constant 0x28
+  0x1002  v3:ptr64 = sub v1, v2
+  0x1003  v4:i64 = read_register %rdi
+  0x1004  v5:i64 = read_register %rsi
+  0x1005  store v3, v4 [write_memory]
+  0x1006  jump -> b2
+block b2 @ 0x1007
+  0x1007  call @modify [call]
+  0x1007  v8:ptr64 = read_register %rdx
+  0x1007  store v8, v5 [write_memory]
+  0x1008  v6:i64 = load v3 [read_memory]
+  0x1009  call @observe, v5, v6 [call]
+  0x100a  return v5
+`
+	for _, tc := range []struct{ name, edit string }{
+		{"private", "call @modify [call]"},
+		{"escape", "call @modify, v3 [call]"},
+		{"duplicate", "call @modify [call]"},
+		{"backedge", "call @modify [call]"},
+		{"second-use", "call @modify [call]"},
+		{"overwrite", "store v3, v5 [write_memory]\n  0x1007  call @modify [call]"},
+		{"partial", "v7:i32 = constant 0x5\n  0x1007  store v3, v7 [write_memory]\n  0x1007  call @modify [call]"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := strings.Replace(ir, "call @modify [call]", tc.edit, 1)
+			if tc.name == "second-use" {
+				body = strings.Replace(body, "call @observe, v5, v6", "store v8, v6 [write_memory]\n  0x1009  call @observe, v5, v6", 1)
+			}
+			input, err := lowirtext.Parse(body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, block := range input.Functions[0].Blocks {
+				for i := range block.Instructions {
+					ins := &block.Instructions[i]
+					ins.ID, ins.Size, ins.Bytes = core.InstructionID(ins.Address), 1, []byte{0}
+				}
+			}
+			ctx := context.Background()
+			r, err := lowir2ssa.Convert(ctx, input, lowir2ssa.WithMachineModel())
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer r.Program.Cache.CloseWithoutSave()
+			if tc.name == "duplicate" || tc.name == "backedge" {
+				for fn, effects := range r.Machine.Effects {
+					if tc.name == "backedge" {
+						block, _ := fn.GetBasicBlockByID(fn.EnterBlock)
+						block.Preds = append(block.Preds, fn.EnterBlock)
+					} else {
+						for _, fx := range effects {
+							if fx.Kind == ssamachine.Load && fx.Result != nil && isLoadMarker(fx.Result) {
+								r.Machine.Effects[fn] = append(effects, fx)
+							}
+						}
+					}
+				}
+			}
+			result, err := RenderSSAWithOptions(ctx, r.Program, &core.Artifact{Format: core.FormatELF}, r.Machine, RenderOptions{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			text := result.Text
+			if tc.name == "private" {
+				origins := map[uint64]bool{}
+				for _, line := range result.SourceMap {
+					if strings.Contains(line.Text, "observe(p1, p0)") {
+						for _, ins := range line.Instructions {
+							origins[ins.Address] = true
+						}
+					}
+				}
+				// Loads and stores are mapped to their original SSA anchors. The
+				// entry store follows the address calculation at 0x1002.
+				if !origins[0x1002] || !origins[0x1008] || !origins[0x1009] {
+					t.Errorf("missing spill, reload or call origin: %v", origins)
+				}
+				if !strings.Contains(text, "observe(p1, p0);") || !strings.Contains(text, "return p1;") || strings.Contains(text, "frame_data") {
+					t.Fatalf("saved argument was not forwarded:\n%s", text)
+				}
+			} else if !strings.Contains(text, " = frame_data.u64[") || strings.Contains(text, "observe(p1, p0);") {
+				t.Fatalf("expected a fresh load after %s:\n%s", tc.name, text)
+			}
+			if !strings.Contains(text, " = p1;") || !strings.Contains(text, "modify(") {
+				t.Fatalf("lost intervening effects:\n%s", text)
+			}
+		})
+	}
+}

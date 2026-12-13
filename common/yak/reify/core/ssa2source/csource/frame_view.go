@@ -1,6 +1,13 @@
 package csource
 
-import "fmt"
+import (
+	"fmt"
+	"github.com/yaklang/yaklang/common/yak/ssa"
+	"slices"
+	"strings"
+
+	"github.com/yaklang/yaklang/common/yak/reify/core/ssamachine"
+)
 
 // All views cover the same bytes. Do not split a stack slot that can be
 // accessed at more than one width or whose address escapes through frame.
@@ -67,4 +74,157 @@ func (e *ssaEmitter) writeFrame(used map[string]bool) {
 	if used["frame"] {
 		fmt.Fprintf(&e.out, "    uint8_t *frame = %s.bytes + %d;\n", e.frameStorage, e.frameSize)
 	}
+}
+
+// Reject frames exposed through a byte pointer, including computed
+// addresses and escaped slots. Ignore dead copies of a frame address
+// only when every occurrence of their destination is a write.
+func (e *ssaEmitter) privateWordFrame(body string, counts map[string]*valueNameUse) bool {
+	if !e.frameUsed || e.frameStorage == "" || !strings.Contains(body, e.frameStorage+".u64[") {
+		return false
+	}
+	for i, used := range e.frameAccesses {
+		if used && frameViews[i].declaration != "uint64_t" {
+			return false
+		}
+	}
+	var ignored []textEdit
+	for _, site := range e.copySites {
+		if site.source == "frame" {
+			if n := counts[site.target]; n != nil && n.all == n.writes {
+				ignored = append(ignored, site.textEdit)
+			}
+		}
+	}
+	return !bodyIdentifiers(applyTextEdits(body, ignored))["frame"]
+}
+
+// The machine model keeps a reload after a store through an unknown
+// pointer. In the generated function a private frame cannot be reached
+// through that pointer. Require one aligned word store at entry and
+// replace only later reads of an unchanged argument of the same type.
+func (e *ssaEmitter) planFrameArguments(body string, counts map[string]*valueNameUse, shared map[string]bool) {
+	if e.savedArgs != nil || e.model == nil || e.model.HasDWARF || e.p.pointerSize != 8 || e.fn == nil || e.fn.EnterBlock == 0 ||
+		len(e.startEffect) != 0 || !e.privateWordFrame(body, counts) {
+		return
+	}
+	entry := e.blocks[e.fn.EnterBlock]
+	if entry == nil || len(entry.Preds) > 0 || strings.Contains(body, "&"+e.frameStorage) {
+		return
+	}
+	type home struct {
+		store    *ssamachine.Effect
+		loads    []int64
+		conflict bool
+	}
+	homes := make(map[int64]*home)
+	word := unsignedType(8)
+	for _, list := range e.effects {
+		for _, fx := range list {
+			// A marker must identify one read even when the other effect
+			// is outside the frame.
+			if fx.Kind == ssamachine.Load && fx.Result != nil {
+				if id := fx.Result.GetId(); e.loadResultIDs[id] && e.loadResults[id] != fx {
+					return
+				}
+			}
+			if fx.Address == nil {
+				continue
+			}
+			info := e.analyze(fx.Address, 0)
+			if info.failed {
+				return
+			}
+			if info.base != "frame" {
+				continue
+			}
+			if info.index != "" || fx.Bytes != nil || fx.Signed || fx.Width != 64 || info.disp%8 != 0 {
+				return
+			}
+			if info.local != nil || info.disp >= 0 || info.disp < -e.frameSize {
+				continue
+			}
+			h := homes[info.disp]
+			if h == nil {
+				h = &home{}
+				homes[info.disp] = h
+			}
+			if fx.Kind == ssamachine.Store {
+				if fx.Value == nil || fx.After == nil || fx.Block == nil || fx.Block.GetId() != e.fn.EnterBlock || h.store != nil {
+					h.conflict = true
+					continue
+				}
+				h.store = fx
+				continue
+			}
+			if fx.Result == nil || fx.Block == nil || fx.Block.GetId() == e.fn.EnterBlock {
+				h.conflict = true
+				continue
+			}
+			h.loads = append(h.loads, fx.Result.GetId())
+		}
+	}
+	e.savedArgs = make(map[*ssamachine.Effect]bool)
+	for _, h := range homes {
+		if h.conflict || h.store == nil || len(h.loads) == 0 {
+			continue
+		}
+		id := h.store.Value.GetId()
+		name := e.paramNames[id]
+		if e.aliasIDs[id] != 0 || !e.isParamName(name) || !sameCType(e.declNameTypes[name], word) || strings.Contains(body, " "+name+" = ") || strings.Contains(body, "&"+name) {
+			continue
+		}
+		for other, dst := range e.written {
+			if dst == name && other != id {
+				h.conflict = true
+			}
+		}
+		for _, load := range h.loads {
+			if load == id {
+				continue
+			}
+			dst := e.valueName(load)
+			if fx := e.loadResults[load]; fx == nil || fx.After == nil || e.deadLoads[load] || e.aliasIDs[load] != 0 || e.inlineLoads[load] ||
+				e.isParamName(dst) || shared[dst] || !e.savedCallUse(load) || !sameCType(e.declNameTypes[dst], word) {
+				h.conflict = true
+				break
+			}
+		}
+		if h.conflict {
+			continue
+		}
+		if e.savedOrigins == nil {
+			e.savedOrigins = make(map[int64][2]int64)
+		}
+		for _, load := range h.loads {
+			if load != id {
+				e.savedArgs[h.store] = true
+				e.savedOrigins[load] = [2]int64{h.store.After.GetId(), e.loadResults[load].After.GetId()}
+				e.deadLoads[load] = true
+				e.aliasIDs[load] = id
+			}
+		}
+	}
+}
+
+// Only a direct argument goes through the expression renderer, which
+// attaches both origins. Address analysis and phi copies can read a
+// materialized name directly, so keep their loads.
+func (e *ssaEmitter) savedCallUse(id int64) bool {
+	uses := e.live[id]
+	if len(uses) != 1 || uses[0].edge || uses[0].effect || e.pointerAlias[id] != nil {
+		return false
+	}
+	for _, target := range e.aliasIDs {
+		if target == id {
+			return false
+		}
+	}
+	call, ok := ssa.ToCall(e.instructionValue(uses[0].at))
+	if !ok || !slices.Contains(e.renderedArgs(call), id) {
+		return false
+	}
+	method, _ := call.GetValueById(call.Method)
+	_, direct := method.(*ssa.Function)
+	return direct
 }

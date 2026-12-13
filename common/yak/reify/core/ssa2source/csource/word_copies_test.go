@@ -30,6 +30,27 @@ func TestMergedWordCopies(t *testing.T) {
 	if got != want || CTypeName(typ) != "uintptr_t" {
 		t.Fatalf("unexpected word declaration %s:\n%s", CTypeName(typ), got)
 	}
+	// Mixed constants and negated low bits still represent a scalar when
+	// no read treats the merged register as an address.
+	const status = `    v1 = (void *)(0x10ULL);
+    v1 = ((uint8_t *)((-((uint64_t)(v2) & 0xffffffffULL))));
+    observe((uint32_t)(uintptr_t)(v1));
+    return ((uint64_t)(v1) & 0xffULL);
+`
+	const scalar = `    v1 = 0x10ULL;
+    v1 = (-((uint64_t)(v2) & 0xffffffffULL));
+    observe((uint32_t)v1);
+    return (v1 & 0xffULL);
+`
+	if got, typ := render(status, 8, false); got != scalar || CTypeName(typ) != "uintptr_t" {
+		t.Errorf("lost scalar word: %s", got)
+	}
+	for _, expr := range []string{"((uint8_t *)(p0))", "((uint8_t *)((-v2)))", "((uint8_t *)((-((uint64_t)(v2) & 0xffffffffULL)))) + (1)", "(void *)(0x10000000000000000ULL)"} {
+		body := strings.Replace(status, "(void *)(0x10ULL)", expr, 1)
+		if got, typ := render(body, 8, false); got != body || !isVoidPointerCType(typ) {
+			t.Errorf("changed an unproven word %s: %s", expr, got)
+		}
+	}
 	other := strings.Replace(input, "read_word", "read_ptr", 1)
 	if body, _ := render(other, 8, false); !strings.Contains(body, "v1 = (uintptr_t)(read_ptr(p0));") {
 		t.Fatalf("lost conversion of unknown call result: %s", body)

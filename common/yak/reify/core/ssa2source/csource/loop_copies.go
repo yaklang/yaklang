@@ -13,6 +13,7 @@ var loopCopy = regexp.MustCompile(`^(v[0-9]+) = ([vp][0-9]+);\n$`)
 // copies. Emit that sequence once, before the exit test. Only a comparison
 // of unmodified scalars may move past copies of ordinary scalar names.
 func (e *ssaEmitter) shareLoopCopies(firstRange int) {
+	e.shareLoopSetup(firstRange)
 	body := e.body.String()
 	if !strings.Contains(body, "break;") && !strings.Contains(body, "continue;") {
 		return
@@ -127,4 +128,95 @@ func (e *ssaEmitter) shareLoopCopies(firstRange int) {
 	}
 	e.editBody(firstRange, edits)
 	e.sourceRanges = append(e.sourceRanges, moved...)
+}
+
+var entryLoopTest = regexp.MustCompile(`^    if \(([vp][0-9]+)( (?:==|!=) (?:0|0x[0-9a-f]+ULL))\) \{\n$`)
+
+// An empty path can supply the initial value of a loop result. Copy
+// it once with the common setup when the first statement in the loop
+// overwrites that private result before reading it. Keep the original
+// bottom test and the unconditional loop.
+func (e *ssaEmitter) shareLoopSetup(firstRange int) {
+	body := e.body.String()
+	const loop = "        while (1) {\n"
+	if e.model == nil || e.model.HasDWARF || !strings.Contains(body, loop) {
+		return
+	}
+	lines := strings.SplitAfter(body, "\n")
+	offset := make([]int, len(lines)+1)
+	for i, line := range lines {
+		offset[i+1] = offset[i] + len(line)
+	}
+	for head, line := range lines {
+		m := entryLoopTest.FindStringSubmatch(line)
+		if m == nil {
+			continue
+		}
+		split := head + 1
+		for split < len(lines) && strings.HasPrefix(lines[split], "        ") && loopCopy.MatchString(strings.TrimPrefix(lines[split], "        ")) {
+			split++
+		}
+		if split <= head+2 || split >= len(lines) || lines[split] != "    } else {\n" {
+			continue
+		}
+		n := split - head - 2
+		start := split + 1 + n
+		if start+1 >= len(lines) || lines[start] != loop {
+			continue
+		}
+		seed := loopCopy.FindStringSubmatch(strings.TrimPrefix(lines[split-1], "        "))
+		dst, src := seed[1], seed[2]
+		t := e.declNameTypes[dst]
+		if src != m[1] || src == dst || !integerCType(t) || !copyScalar(t) || t.Alias != "" || !sameCType(t, e.declNameTypes[src]) ||
+			e.declNameTypes[src].Alias != "" || e.isParamName(dst) || !e.loopResultDeclared(dst) {
+			continue
+		}
+		for k := 0; k < n; k++ {
+			left, right := head+1+k, split+1+k
+			if lines[left] != lines[right] {
+				return
+			}
+			op := loopCopy.FindStringSubmatch(strings.TrimPrefix(lines[left], "        "))
+			if op[1] == src || op[1] == dst || !e.loopResultDeclared(op[1]) || !copyScalar(e.declNameTypes[op[1]]) || !copyScalar(e.declNameTypes[op[2]]) {
+				return
+			}
+		}
+		rhs, ok := strings.CutPrefix(lines[start+1], "            "+dst+" = ")
+		if !ok || bodyIdentifiers(rhs)[dst] || !straightStatement(strings.TrimSpace(lines[start+1])) {
+			continue
+		}
+		for rest := body; ; {
+			_, rest, ok = strings.Cut(rest, "&")
+			if !ok {
+				break
+			}
+			if strings.HasPrefix(strings.TrimLeft(rest, " (\n\t"), dst) {
+				return
+			}
+		}
+		op := " == "
+		if strings.HasPrefix(m[2], " == ") {
+			op = " != "
+		}
+		guard := "    if (" + src + op + m[2][4:] + ") {\n"
+		for j := firstRange; j < len(e.sourceRanges); j++ {
+			r := &e.sourceRanges[j]
+			if r.start >= r.end {
+				continue
+			}
+			if r.start >= offset[head] && r.end <= offset[head+1] {
+				r.start, r.end = offset[split], offset[start]
+			} else if r.start >= offset[split+1] && r.end <= offset[start] {
+				r.start -= offset[split+1] - offset[head+1]
+				r.end -= offset[split+1] - offset[head+1]
+			}
+		}
+		edits := []textEdit{{start: offset[head], end: offset[head+1]}}
+		for j := head + 1; j < split; j++ {
+			edits = append(edits, textEdit{start: offset[j], end: offset[j] + 4})
+		}
+		edits = append(edits, textEdit{start: offset[split], end: offset[start], text: guard})
+		e.editBody(firstRange, edits)
+		return
+	}
 }
