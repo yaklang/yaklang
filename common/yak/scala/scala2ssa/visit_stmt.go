@@ -156,13 +156,19 @@ func (b *singleFileBuilder) visitWhileExpr1(expr *scalaparser.Expr1Context) ssa.
 }
 
 func (b *singleFileBuilder) visitAssignExpr1(expr *scalaparser.Expr1Context) ssa.Value {
+	var base, key ssa.Value
+	if target := expr.PostfixExpr(); target != nil {
+		base, key = b.indexedTarget(target.InfixExpr())
+	}
 	var value ssa.Value = b.EmitConstInstNil()
 	if len(expr.AllExpr()) > 0 {
 		if v := b.visitExprValue(expr.Expr(0)); v != nil {
 			value = v
 		}
 	}
-	if expr.PostfixExpr() != nil {
+	if base != nil && key != nil {
+		b.indexed.Write(b.FunctionBuilder, base, key, value)
+	} else if expr.PostfixExpr() != nil {
 		target := expr.PostfixExpr().GetText()
 		if strings.HasPrefix(target, "this.") {
 			target = strings.TrimPrefix(target, "this.")
@@ -175,6 +181,39 @@ func (b *singleFileBuilder) visitAssignExpr1(expr *scalaparser.Expr1Context) ssa
 		}
 	}
 	return value
+}
+
+// v(i) = x desugars to an update, not to a variable named "v(i)".
+func (b *singleFileBuilder) indexedTarget(target scalaparser.IInfixExprContext) (ssa.Value, ssa.Value) {
+	if target == nil || target.PrefixExpr() == nil {
+		return nil, nil
+	}
+	simple := target.PrefixExpr().SimpleExpr()
+	if simple == nil || simple.SimpleExprPrimary() == nil {
+		return nil, nil
+	}
+	// Do not evaluate an arbitrary call twice when an overloaded compound
+	// assignment falls back to normal infix dispatch.
+	ref := simple.SimpleExprPrimary().SimpleRef()
+	if ref == nil || len(ref.AllId()) != 1 || !b.indexed.Contains(b.PeekValue(ref.Id(0).GetText())) {
+		return nil, nil
+	}
+	suffixes := simple.AllSimpleExprSuffix()
+	if len(suffixes) == 0 {
+		return nil, nil
+	}
+	last := len(suffixes) - 1
+	args := suffixes[last].ArgumentExprs()
+	if args == nil {
+		return nil, nil
+	}
+	base := b.visitSimpleExprParts(simple.SimpleExprPrimary(), suffixes[:last])
+	if b.indexed.Contains(base) {
+		if keys := b.visitArgumentExprs(args); len(keys) == 1 {
+			return base, keys[0]
+		}
+	}
+	return nil, nil
 }
 
 func (b *singleFileBuilder) visitForExpr(raw scalaparser.IForExprContext) {

@@ -204,11 +204,46 @@ func (b *singleFileBuilder) visitPath(raw rustparser.IPathExpressionContext) ssa
 	if name == "" {
 		return b.EmitUndefined("path")
 	}
+	if b.module != nil && path.GetStart().GetText() != "::" {
+		segments := path.PathInExpression().AllPathExprSegment()
+		if fn := b.module.resolve(segments[:len(segments)-1], name); fn != nil {
+			if len(segments) == 1 {
+				// Only unqualified paths can be shadowed by a local binding.
+				if value := b.PeekValue(name); value != nil {
+					return value
+				}
+			}
+			return fn
+		}
+	}
 	value := b.ReadValue(name)
 	if value == nil {
 		value = b.EmitUndefined(name)
 	}
 	return value
+}
+
+func (scope *moduleScope) resolve(prefix []rustparser.IPathExprSegmentContext, name string) *ssa.Function {
+	for _, segment := range prefix {
+		if segment == nil || segment.PathIdentSegment() == nil {
+			return nil
+		}
+		switch part := segment.PathIdentSegment().GetText(); part {
+		case "crate":
+			for scope.parent != nil {
+				scope = scope.parent
+			}
+		case "self":
+		case "super":
+			scope = scope.parent
+		default:
+			scope = scope.children[part]
+		}
+		if scope == nil {
+			return nil
+		}
+	}
+	return scope.functions[name].fn
 }
 
 func (b *singleFileBuilder) visitCall(ctx *rustparser.CallExpressionContext) ssa.Value {

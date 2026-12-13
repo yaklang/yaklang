@@ -112,15 +112,31 @@ func (b *singleFileBuilder) assignAssignable(raw kotlinparser.IAssignableExpress
 	if !ok || assignable == nil || assignable.PrefixUnaryExpression() == nil {
 		return
 	}
-	current := b.visitPrefixUnaryExpression(assignable.PrefixUnaryExpression())
-	if current == nil {
-		current = b.EmitConstInstNil()
-	}
 	op := ""
 	if operator != nil {
 		op = operator.GetText()
 	}
 	op = strings.TrimSuffix(op, "=")
+	prefix := assignable.PrefixUnaryExpression()
+	if postfix := prefix.PostfixUnaryExpression(); postfix != nil && len(prefix.AllUnaryPrefix()) == 0 {
+		suffixes := postfix.AllPostfixUnarySuffix()
+		if n := len(suffixes); n > 0 {
+			if index := suffixes[n-1].IndexingSuffix(); index != nil && len(index.AllExpression()) == 1 {
+				base := b.visitPostfixParts(postfix, suffixes[:n-1])
+				key := b.VisitExpression(index.Expression(0))
+				if !utils.IsNil(base) && !utils.IsNil(key) {
+					current := b.indexed.Read(b.FunctionBuilder, base, key)
+					result := b.EmitBinOp(kotlinBinaryOpcode(op), current, value)
+					b.indexed.Write(b.FunctionBuilder, base, key, result)
+				}
+				return
+			}
+		}
+	}
+	current := b.visitPrefixUnaryExpression(prefix)
+	if current == nil {
+		current = b.EmitConstInstNil()
+	}
 	result := b.EmitBinOp(kotlinBinaryOpcode(op), current, value)
 	b.AssignVariable(b.CreateVariable(assignable.PrefixUnaryExpression().GetText()), result)
 }
@@ -165,7 +181,7 @@ func (b *singleFileBuilder) assignSuffix(base ssa.Value, raw kotlinparser.IAssig
 			}
 			key := b.VisitExpression(index.Expression(0))
 			if key != nil {
-				b.AssignVariable(b.CreateMemberCallVariable(base, key), value)
+				b.indexed.Write(b.FunctionBuilder, base, key, value)
 			}
 		}
 	}

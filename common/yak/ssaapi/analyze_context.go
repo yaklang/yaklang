@@ -372,12 +372,96 @@ func (a *AnalyzeContext) boundCallable(callee ssa.Value, caller *ssa.Call) ssa.V
 		}
 		return nil
 	}
-	if parameter, ok := ssa.ToParameter(callee); ok && !parameter.IsFreeValue {
+	if parameter, ok := ssa.ToParameter(callee); ok {
+		if parameter.IsFreeValue {
+			if owner := parameter.GetFunc(); owner != nil && owner.GetId() == caller.Method {
+				value, _ := a.getResolvedValue(caller, caller.Binding[parameter.GetName()])
+				return value
+			}
+			return nil
+		}
 		index := parameter.FormalParameterIndex
 		if index >= 0 && index < len(caller.Args) {
 			value, _ := a.getResolvedValue(caller, caller.Args[index])
 			return value
 		}
+	}
+	return nil
+}
+
+// A search starting inside a callback's caller has no incoming call stack.
+// Refine the callee only when all visible uses are direct calls with the
+// same function argument. The boolean says whether uses supersede the
+// declaration's default. A nil target then means we must trace all arguments.
+func (a *AnalyzeContext) uniqueCallableArgument(parameter *ssa.Parameter) (*ssa.Function, bool) {
+	owner := parameter.GetFunc()
+	if owner == nil || !a.config.AllowIgnoreCallStack {
+		return nil, false
+	}
+	users, complete := owner.UsersWithinLimit(dataflowValueLimit)
+	if !complete {
+		return nil, true
+	}
+	if len(users) == 0 {
+		return nil, false
+	}
+	var target *ssa.Function
+	for _, user := range users {
+		call, ok := ssa.ToCall(user)
+		if !ok || call.Method != owner.GetId() {
+			return nil, true
+		}
+		fn, ok := ssa.ToFunction(a.boundCallable(parameter, call))
+		if !ok || (target != nil && target.GetId() != fn.GetId()) {
+			return nil, true
+		}
+		target = fn
+	}
+	return target, true
+}
+
+// resolveCallable selects the live binding of a callback before considering
+// a captured function's initial reference. For indirect self-recursion, trace
+// the arguments instead of entering the same body again.
+func (a *AnalyzeContext) resolveCallable(call *ssa.Call, value ssa.Value) *ssa.Function {
+	if direct, ok := ssa.ToFunction(value); ok {
+		return direct
+	}
+	parameter, formal := ssa.ToParameter(value)
+	if !formal {
+		if ref, ok := ssa.ToFunction(value.GetReference()); ok {
+			return ref
+		}
+	}
+	indirect := func(target *ssa.Function) *ssa.Function {
+		if target != nil {
+			if owner := call.GetFunc(); owner != nil && target.GetId() == owner.GetId() {
+				return nil
+			}
+		}
+		return target
+	}
+	if frame := a.getLastCauseCall(TopDefAnalysis); frame != nil {
+		if caller, ok := ssa.ToCall(frame.getValue()); ok {
+			if actual := a.boundCallable(value, caller); !utils.IsNil(actual) {
+				fn, _ := ssa.ToFunction(actual)
+				return indirect(fn)
+			}
+		}
+	} else if formal {
+		if fn, bound := a.uniqueCallableArgument(parameter); bound {
+			return indirect(fn)
+		}
+	}
+	if !formal {
+		return nil
+	}
+	if ref, ok := ssa.ToFunction(value.GetReference()); ok {
+		return indirect(ref)
+	}
+	if parameter.IsFreeValue {
+		fn, _ := ssa.ToFunction(parameter.GetDefault())
+		return indirect(fn)
 	}
 	return nil
 }

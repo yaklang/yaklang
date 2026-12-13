@@ -361,6 +361,9 @@ func (ab *astBuilder) buildArithm(expr syntax.ArithmExpr) ssa.Value {
 			return value
 		}
 	case *syntax.BinaryArithm:
+		if name, ok := ab.dynamicOps[e]; ok {
+			return ab.intrinsic("arith.dynamic", ab.buildArithm(e.X), ab.readOrCreate(name), ab.buildArithm(e.Y))
+		}
 		if e.Op == syntax.Assgn {
 			if name, ok := arithmeticVariableName(e.X); ok {
 				v := ab.buildArithm(e.Y)

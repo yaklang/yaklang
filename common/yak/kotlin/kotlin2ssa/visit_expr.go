@@ -278,12 +278,16 @@ func (b *singleFileBuilder) visitPostfixUnaryExpression(raw kotlinparser.IPostfi
 	if !ok || postfix == nil || postfix.PrimaryExpression() == nil {
 		return b.EmitConstInstNil()
 	}
+	return b.visitPostfixParts(postfix, postfix.AllPostfixUnarySuffix())
+}
+
+func (b *singleFileBuilder) visitPostfixParts(postfix kotlinparser.IPostfixUnaryExpressionContext, suffixes []kotlinparser.IPostfixUnarySuffixContext) ssa.Value {
 	value := b.visitPrimaryExpression(postfix.PrimaryExpression())
 	isThis := strings.HasPrefix(postfix.GetText(), "this.")
 	if primary, ok := postfix.PrimaryExpression().(*kotlinparser.PrimaryExpressionContext); ok && primary != nil {
 		isThis = isThis || primary.ThisExpression() != nil
 	}
-	for _, rawSuffix := range postfix.AllPostfixUnarySuffix() {
+	for _, rawSuffix := range suffixes {
 		suffix, ok := rawSuffix.(*kotlinparser.PostfixUnarySuffixContext)
 		if !ok || suffix == nil {
 			continue
@@ -294,14 +298,20 @@ func (b *singleFileBuilder) visitPostfixUnaryExpression(raw kotlinparser.IPostfi
 			if utils.IsNil(value) {
 				return nil
 			}
-			value = b.EmitCall(b.NewCall(value, args))
+			callee := value
+			value = b.EmitCall(b.NewCall(callee, args))
 			if utils.IsNil(value) {
 				return nil
+			}
+			if element := b.indexed.Accessor(b.FunctionBuilder, callee, args, "get", "set"); element != nil {
+				value = element
+			} else if callee.GetOpcode() == ssa.SSAOpcodeUndefined && !callee.IsMember() && kotlinIndexedFactory(callee.GetName()) {
+				b.bindCollectionElements(value, suffix.CallSuffix(), args)
 			}
 		case suffix.IndexingSuffix() != nil:
 			if index, ok := suffix.IndexingSuffix().(*kotlinparser.IndexingSuffixContext); ok && index != nil && len(index.AllExpression()) > 0 {
 				key := b.VisitExpression(index.Expression(0))
-				value = b.ReadMemberCallValue(value, key)
+				value = b.indexed.Read(b.FunctionBuilder, value, key)
 			}
 		case suffix.NavigationSuffix() != nil:
 			if nav, ok := suffix.NavigationSuffix().(*kotlinparser.NavigationSuffixContext); ok && nav != nil && nav.SimpleIdentifier() != nil {
@@ -330,6 +340,37 @@ func (b *singleFileBuilder) visitPostfixUnaryExpression(raw kotlinparser.IPostfi
 		return nil
 	}
 	return value
+}
+
+func kotlinIndexedFactory(name string) bool {
+	switch name {
+	case "arrayOf", "intArrayOf", "longArrayOf", "shortArrayOf", "byteArrayOf",
+		"booleanArrayOf", "charArrayOf", "floatArrayOf", "doubleArrayOf",
+		"uintArrayOf", "ulongArrayOf", "ushortArrayOf", "ubyteArrayOf",
+		"listOf", "mutableListOf", "arrayListOf":
+		return true
+	}
+	return false
+}
+
+// Preserve the call for rules targeting the factory. Known slots use the
+// same member variables as later reads and writes. A spread has unknown
+// length, so it and subsequent elements retain conservative call semantics.
+func (b *singleFileBuilder) bindCollectionElements(result ssa.Value, call kotlinparser.ICallSuffixContext, args []ssa.Value) {
+	if call.ValueArguments() == nil || call.AnnotatedLambda() != nil {
+		return
+	}
+	actual := call.ValueArguments().AllValueArgument()
+	if len(actual) != len(args) {
+		return
+	}
+	for i, arg := range actual {
+		if arg.MULT() != nil || arg.ASSIGNMENT() != nil {
+			b.indexed.Bind(b.FunctionBuilder, result, args[:i], false)
+			return
+		}
+	}
+	b.indexed.Bind(b.FunctionBuilder, result, args, true)
 }
 
 func (b *singleFileBuilder) visitCallSuffixArguments(raw kotlinparser.ICallSuffixContext) []ssa.Value {
@@ -368,6 +409,12 @@ func (b *singleFileBuilder) visitPrimaryExpression(raw kotlinparser.IPrimaryExpr
 		return b.EmitConstInst(strings.Trim(primary.StringLiteral().GetText(), "\""))
 	case primary.SimpleIdentifier() != nil:
 		return b.ReadValue(primary.SimpleIdentifier().GetText())
+	case primary.CallableReference() != nil:
+		ref := primary.CallableReference()
+		if ref.ReceiverType() == nil && ref.SimpleIdentifier() != nil {
+			return b.ReadValue(ref.SimpleIdentifier().GetText())
+		}
+		return b.EmitUndefined(ref.GetText())
 	case primary.CollectionLiteral() != nil:
 		return b.visitCollectionLiteral(primary.CollectionLiteral())
 	case primary.IfExpression() != nil:

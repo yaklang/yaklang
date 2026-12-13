@@ -299,13 +299,14 @@ declarationSpecifier
     // greedy Identifier+ would eat HANDLE and leave no typeSpecifier.
     // Do not prefix typeSpecifier with optional structOrUnion: that steals
     // `struct tag {` from structOrUnionSpecifier after SLL sees many `struct tag;`.
-    : Identifier (storageClassSpecifier | typeQualifier | functionSpecifier)* typeSpecifier typeQualifier*
-    | (storageClassSpecifier | typeQualifier | functionSpecifier)* (
+    // An alignment specifier can accompany a storage class and type. It
+    // cannot stand in for the type or qualify an individual pointer.
+    : Identifier (storageClassSpecifier | typeQualifier | functionSpecifier | alignmentSpecifier)* typeSpecifier (typeQualifier | alignmentSpecifier)*
+    | (storageClassSpecifier | typeQualifier | functionSpecifier | alignmentSpecifier)* (
         typeSpecifier
         | macroCallExpression
         | Identifier
-    ) typeQualifier*
-    | alignmentSpecifier
+    ) (typeQualifier | alignmentSpecifier)*
     ;
 
 initDeclaratorList
@@ -344,11 +345,9 @@ typeSpecifier
     | 'long'
     | 'long long' ('signed' | 'unsigned')? 'int'?
     | 'long' ('signed' | 'unsigned') 'int'?
-    | 'float'
-    | 'double'
-    | 'long double'
+    | ('float' | 'double' | 'long double') '_Complex'?
     | '_Bool'
-    | '_Complex'
+    | '_Complex' ('float' | 'double' | 'long double')?
     | '__m128'
     | '__m128d'
     | '__m128i'
@@ -400,7 +399,7 @@ structDeclaration
     ;
 
 specifierQualifierList
-    : (typeSpecifier | typeQualifier) specifierQualifierList?
+    : (typeSpecifier | typeQualifier | alignmentSpecifier) specifierQualifierList?
     ;
 
 structDeclaratorList

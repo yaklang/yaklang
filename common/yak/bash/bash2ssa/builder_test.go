@@ -45,3 +45,29 @@ func TestParseBashAST(t *testing.T) {
 	require.True(t, ok)
 	require.Equal(t, "bash", bashStmt.Args[0].Lit())
 }
+
+func TestBashArithmeticOperatorExpansion(t *testing.T) {
+	builder := CreateBuilder()
+	src := `for ((i=1; i*i $cmp n; i+=step)); do echo "$((i ${op} n))"; done`
+	raw, err := builder.ParseAST(src, nil)
+	require.NoError(t, err)
+	file, ok := raw.(*dynamicArithmeticFile)
+	require.True(t, ok)
+	require.Len(t, file.operators, 2)
+	for node, name := range file.operators {
+		require.Equal(t, map[string]string{"cmp": "$cmp", "op": "${op}"}[name], src[node.OpPos.Offset():node.Y.Pos().Offset()-1])
+	}
+
+	plain, err := builder.ParseAST(`echo "$((a * $factor))"`, nil)
+	require.NoError(t, err)
+	require.IsType(t, (*syntax.File)(nil), plain)
+	for _, malformed := range []string{
+		`for ((i=1; i $bad ; i++)); do :; done`,
+		`echo "$((1 $op 2))"; if`,
+		`echo "$((i ${op:-x} n))"`,
+		`echo "$((1 $a 2 $b 3 $c 4 $d 5 $e 6))"`,
+	} {
+		_, err := builder.ParseAST(malformed, nil)
+		require.Error(t, err, malformed)
+	}
+}

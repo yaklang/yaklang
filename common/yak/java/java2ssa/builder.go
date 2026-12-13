@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strings"
 
 	"github.com/yaklang/antlr/v4"
 	"github.com/yaklang/javajive/classparser"
@@ -193,6 +194,11 @@ func (b *singleFileBuilder) forkForLazyBuild() *singleFileBuilder {
 }
 
 func Frontend(src string, caches ...*ssa.AntlrCache) (javaparser.ICompilationUnitContext, error) {
+	// Treat a leading UTF-8 signature as whitespace. Keep its rune position
+	// so the original editor and the parser agree on first-line columns.
+	if strings.HasPrefix(src, "\uFEFF") {
+		src = " " + src[len("\uFEFF"):]
+	}
 	src = preprocessJavaUnicodeEscapes(src)
 	src = preprocessJavaRecordPatternSwitchCases(src)
 	src = normalizeDecompiledJava(src)

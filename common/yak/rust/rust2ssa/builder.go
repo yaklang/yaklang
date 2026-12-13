@@ -87,4 +87,5 @@ type singleFileBuilder struct {
 	*ssa.FunctionBuilder
 	imports []string
 	modules []string
+	module  *moduleScope
 }

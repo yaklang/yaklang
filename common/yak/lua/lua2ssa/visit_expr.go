@@ -328,7 +328,7 @@ func (b *singleFileBuilder) evalVar(raw luaparser.IVarContext) luaAccess {
 	access := luaAccess{}
 	if ctx.NAME() != nil {
 		access.name = ctx.NAME().GetText()
-		access.value = b.ReadValue(access.name)
+		access.value = b.readName(access.name)
 		if access.value == nil {
 			access.value = b.EmitUndefined(access.name)
 		}
@@ -339,6 +339,27 @@ func (b *singleFileBuilder) evalVar(raw luaparser.IVarContext) luaAccess {
 		access = b.applyVarSuffix(access, suffix)
 	}
 	return access
+}
+
+func (b *singleFileBuilder) readName(name string) ssa.Value {
+	// Chunk functions are upvalues, not immutable callees. Keep a default
+	// for isolated analysis and let the call site bind a reassigned function.
+	if b.functionDepth == 1 {
+		if local := b.PeekValueInThisFunction(name); local != nil {
+			return local
+		}
+		if fn, ok := ssa.ToFunction(b.PeekExternInRoot(name)); ok {
+			captured := b.BuildFreeValue(name)
+			captured.SetDefault(fn)
+			captured.SetType(fn.GetType())
+			fn.AddOccultation(captured)
+			return captured
+		}
+		if _, global := b.chunkFunctions[name]; global {
+			return b.BuildFreeValue(name)
+		}
+	}
+	return b.ReadValue(name)
 }
 
 func (b *singleFileBuilder) applyVarSuffix(access luaAccess, raw luaparser.IVarSuffixContext) luaAccess {
@@ -392,8 +413,19 @@ func (b *singleFileBuilder) assignAccess(access luaAccess, value ssa.Value) {
 		return
 	}
 	if access.name != "" {
-		b.AssignVariable(b.CreateVariable(access.name), value)
+		b.assignName(access.name, value)
 	}
+}
+
+// Reassignment updates the captured cell, while a new "local" declaration
+// starts a different cell even when the spelling is the same.
+func (b *singleFileBuilder) assignName(name string, value ssa.Value) {
+	previous := ssa.ReadVariableFromScope(b.CurrentBlock.ScopeTable, name)
+	variable := b.CreateVariable(name)
+	if previous != nil && variable != nil && variable != previous {
+		variable.SetCaptured(previous)
+	}
+	b.AssignVariable(variable, value)
 }
 
 func (b *singleFileBuilder) evalTable(raw luaparser.ITableconstructorContext) ssa.Value {

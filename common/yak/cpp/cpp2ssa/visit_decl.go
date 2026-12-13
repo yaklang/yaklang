@@ -160,7 +160,17 @@ func (b *singleFileBuilder) lowerCallShapedDeclaration(raw cppparser.IBlockDecla
 		argumentValue = b.evalDeclaratorExpression(inner)
 	}
 	if utils.IsNil(argumentValue) {
-		return false
+		// A sibling function used as a callback can be exported without
+		// having a binding in this body. Do not turn unknown types into calls.
+		name := parenthesizedDeclaratorIdentifier(init.Declarator())
+		if name == "" {
+			return false
+		}
+		fn, ok := ssa.ToFunction(b.resolveIdentifierValue(name))
+		if !ok {
+			return false
+		}
+		argumentValue = fn
 	}
 	b.EmitCall(b.NewCall(calleeValue, []ssa.Value{argumentValue}))
 	return true

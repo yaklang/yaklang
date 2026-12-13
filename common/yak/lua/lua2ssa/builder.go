@@ -88,5 +88,6 @@ func (s *SSABuilder) BuildFromAST(raw ssa.FrontAST, builder *ssa.FunctionBuilder
 
 type singleFileBuilder struct {
 	*ssa.FunctionBuilder
-	functionDepth int
+	functionDepth  int
+	chunkFunctions map[string]struct{}
 }

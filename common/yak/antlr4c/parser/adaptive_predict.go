@@ -31,7 +31,7 @@ func init() {
 	antlr4util.BindPredictionDecisions(predictionDispatch, atn, predictExternal, CParserRULE_externalDeclaration, antlr.ATNStateBlockStart, 7, 1, nil)
 	antlr4util.BindPredictionDecisions(predictionDispatch, atn, predictParameter, CParserRULE_parameterDeclaration, antlr.ATNStateBlockStart, 2, 1, antlr4util.PredictionStartsWith(CParserIdentifier))
 	antlr4util.BindPredictionDecisions(predictionDispatch, atn, predictDirectDeclarator, CParserRULE_directDeclarator, antlr.ATNStateBlockStart, 7, 1, nil)
-	antlr4util.BindPredictionDecisions(predictionDispatch, atn, predictSpecifier, CParserRULE_declarationSpecifier, antlr.ATNStateBlockStart, 3, 1, antlr4util.PredictionStartsWith(CParserAuto))
+	antlr4util.BindPredictionDecisions(predictionDispatch, atn, predictSpecifier, CParserRULE_declarationSpecifier, antlr.ATNStateBlockStart, 2, 1, antlr4util.PredictionStartsWith(CParserAuto))
 	antlr4util.BindPredictionDecisions(predictionDispatch, atn, predictCoreExpression, CParserRULE_coreExpression, antlr.ATNStateBlockStart, 3, 1, nil)
 	antlr4util.BindPredictionDecisions(predictionDispatch, atn, predictExpression, CParserRULE_expression, antlr.ATNStateBlockStart, 7, 1, nil)
 }

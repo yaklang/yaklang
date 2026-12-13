@@ -24,6 +24,17 @@ func (n *anValue) GetUsers() Users {
 	return n.GetUsersByIDs(ids)
 }
 
+// UsersWithinLimit resolves a full use list or declines before loading any
+// instructions. A truncated list cannot prove that a callback has one target.
+func (n *anValue) UsersWithinLimit(limit int) (Users, bool) {
+	ids := n.snapshotUserIDs()
+	if len(ids) > limit {
+		return nil, false
+	}
+	users := n.GetUsersByIDs(ids)
+	return users, len(users) == len(ids)
+}
+
 // Published prefixes are immutable: append writes beyond their length and
 // removal allocates a replacement. Readers can resolve IDs outside the lock
 // without copying the full use list on every traversal.

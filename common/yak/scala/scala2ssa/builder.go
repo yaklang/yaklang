@@ -87,4 +87,5 @@ type singleFileBuilder struct {
 	imports            []string
 	classFields        map[string]ssa.Value
 	suppressValueBlock bool
+	indexed            ssa.IndexedCollections
 }

@@ -80,12 +80,13 @@ fun main() {
 	})
 
 	t.Run("list index", func(t *testing.T) {
-		checkValuesContain(t, `
+		checkValues(t, `
 fun main() {
     val list = listOf(10, 20)
     println(list[0])
+    println(list[1])
 }
-`, "list", "0")
+`, "10", "20")
 	})
 
 	t.Run("when statement branches", func(t *testing.T) {

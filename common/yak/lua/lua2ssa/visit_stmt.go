@@ -13,7 +13,19 @@ func (b *singleFileBuilder) VisitChunk(raw luaparser.IChunkContext) {
 	if !ok || chunk == nil {
 		return
 	}
-	b.VisitBlock(chunk.Block())
+	block := chunk.Block()
+	if block == nil {
+		return
+	}
+	// A function body can reference a global assigned later in the chunk.
+	// Local declarations, in contrast, are visible only after declaration.
+	b.chunkFunctions = make(map[string]struct{})
+	for _, stat := range block.AllStat() {
+		if fn := stat.Funcname(); stat.Local() == nil && fn != nil && len(fn.AllNAME()) == 1 {
+			b.chunkFunctions[fn.NAME(0).GetText()] = struct{}{}
+		}
+	}
+	b.VisitBlock(block)
 }
 
 func (b *singleFileBuilder) VisitBlock(raw luaparser.IBlockContext) {
@@ -184,8 +196,7 @@ func (b *singleFileBuilder) bindFunctionName(raw luaparser.IFuncnameContext, fn 
 		names = append(names, n.GetText())
 	}
 	if len(names) == 1 {
-		variable := b.CreateVariable(names[0])
-		b.AssignVariable(variable, fn)
+		b.assignName(names[0], fn)
 		b.GetProgram().SetExportValue(names[0], fn)
 		return
 	}

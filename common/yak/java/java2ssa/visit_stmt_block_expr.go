@@ -190,8 +190,11 @@ func (y *singleFileBuilder) VisitExpression(raw javaparser.IExpressionContext) s
 		}
 		return y.EmitUndefined(raw.GetText())
 	case *javaparser.MethodReferenceExpressionContext:
-		// 处理方法引用表达式
-		// todo: 方法引用表达式
+		if ret.Expression() != nil && ret.Identifier() != nil {
+			if fn := y.staticMethodReference(ret.Expression().GetText(), ret.Identifier().GetText()); fn != nil {
+				return fn
+			}
+		}
 		return y.EmitUndefined(raw.GetText())
 	case *javaparser.ConstructorReferenceExpressionContext:
 		// 处理构造器引用表达式
@@ -724,6 +727,14 @@ func (y *singleFileBuilder) VisitMethodCall(raw javaparser.IMethodCallContext, o
 				recover()
 			}
 			return y.EmitCall(y.NewCall(fn, args))
+		}
+		// A functional interface's invocation passes only its explicit
+		// arguments to the callback. The receiver is the callback itself.
+		if _, ok := ssa.ToParameter(object); ok && methodName != "" && y.valueLambdaMethod(object.GetType()) == methodName {
+			if recover != nil {
+				recover()
+			}
+			return y.EmitCall(y.NewCall(object, args))
 		}
 
 		var (
@@ -2046,6 +2057,15 @@ func (y *singleFileBuilder) valueLambdaMethod(typ ssa.Type) string {
 		return "apply"
 	case "java.util.function.Predicate", "java.util.function.BiPredicate":
 		return "test"
+	case "java.util.function.IntUnaryOperator", "java.util.function.IntBinaryOperator",
+		"java.util.function.ToIntFunction", "java.util.function.ToIntBiFunction":
+		return "applyAsInt"
+	case "java.util.function.LongUnaryOperator", "java.util.function.LongBinaryOperator",
+		"java.util.function.ToLongFunction", "java.util.function.ToLongBiFunction":
+		return "applyAsLong"
+	case "java.util.function.DoubleUnaryOperator", "java.util.function.DoubleBinaryOperator",
+		"java.util.function.ToDoubleFunction", "java.util.function.ToDoubleBiFunction":
+		return "applyAsDouble"
 	case "java.util.function.Supplier":
 		return "get"
 	default:

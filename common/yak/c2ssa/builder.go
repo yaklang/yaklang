@@ -2,7 +2,9 @@ package c2ssa
 
 import (
 	"path/filepath"
+	"strings"
 
+	"github.com/yaklang/antlr/v4"
 	"github.com/yaklang/yaklang/common/log"
 	"github.com/yaklang/yaklang/common/utils"
 	fi "github.com/yaklang/yaklang/common/utils/filesys/filesys_interface"
@@ -174,11 +176,48 @@ func (b *astbuilder) emitMemberKey(key string) ssa.Value {
 }
 
 func Frontend(src string, cache *ssa.AntlrCache) (*cparser.CompilationUnitContext, error) {
+	tree, err := parseC(src, cache, nil)
+	// These header macros can also be legal identifiers. Retry with the
+	// standard spellings only if the unmodified translation unit failed.
+	if err != nil && (strings.Contains(src, "alignas") || strings.Contains(src, "alignof") || strings.Contains(src, "complex")) {
+		if fixed, retryErr := parseC(src, cache, func(s antlr.TokenSource) antlr.TokenSource {
+			return standardMacroTokens{s}
+		}); retryErr == nil {
+			return fixed, nil
+		}
+	}
+	return tree, err
+}
+
+// When <stdalign.h> or <complex.h> was unavailable, reclassify identifier
+// tokens alone. Keep source spelling, offsets, comments and strings intact.
+type standardMacroTokens struct{ antlr.TokenSource }
+
+func (s standardMacroTokens) NextToken() antlr.Token {
+	t := s.TokenSource.NextToken()
+	if t.GetTokenType() != cparser.CLexerIdentifier || t.GetStop()-t.GetStart()+1 != len("alignas") {
+		return t
+	}
+	var kind int
+	switch t.GetText() {
+	case "alignas":
+		kind = cparser.CLexerAlignas
+	case "alignof":
+		kind = cparser.CLexerAlignof
+	case "complex":
+		kind = cparser.CLexerComplex
+	default:
+		return t
+	}
+	return s.GetTokenFactory().Create(t.GetSource(), kind, t.GetText(), t.GetChannel(), t.GetStart(), t.GetStop(), t.GetLine(), t.GetColumn())
+}
+
+func parseC(src string, cache *ssa.AntlrCache, decorate func(antlr.TokenSource) antlr.TokenSource) (*cparser.CompilationUnitContext, error) {
 	return antlr4util.ParseASTWithSLLFirstAndLexerSetup(
 		src,
 		cparser.NewCLexer,
 		cparser.NewCParser,
-		nil,
+		decorate,
 		func(lexer *cparser.CLexer) { ssa.LexerSetAntlrCache(lexer, cache) },
 		func(parser *cparser.CParser) { cache.BindParser(parser) },
 		func(parser *cparser.CParser) *cparser.CompilationUnitContext {

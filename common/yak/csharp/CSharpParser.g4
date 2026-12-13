@@ -139,12 +139,14 @@ operator_or_punctuator
     | '&=' | '|=' | '^=' | '<<' | '<<=' | '=>' | '??=' | '..'
     ;
 
+// Keep '>' tokens separate so nested generic closers remain unambiguous.
+// C# 11 also supports the unsigned right shift and its compound assignment.
 right_shift
-    : '>'  '>'
+    : '>' '>' '>'?
     ;
 
 right_shift_assignment
-    : '>' '>='
+    : '>' '>'? '>='
     ;
 
 // Source: §7.8.1 General

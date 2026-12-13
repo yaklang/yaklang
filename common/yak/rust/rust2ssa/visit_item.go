@@ -13,7 +13,56 @@ func (b *singleFileBuilder) VisitCrate(raw rustparser.ICrateContext) {
 	if !ok || crate == nil {
 		return
 	}
-	for _, item := range crate.AllItem() {
+	items := crate.AllItem()
+	b.module = b.declareModule(nil, items)
+	b.visitModuleItems(items)
+}
+
+type moduleScope struct {
+	parent    *moduleScope
+	children  map[string]*moduleScope
+	functions map[string]moduleFunction
+}
+
+type moduleFunction struct {
+	decl rustparser.IFunction_Context
+	fn   *ssa.Function
+}
+
+// Rust allows forward references and recursion within a module. Declare the
+// functions once, before visiting their bodies. Keep the lookup local to this
+// module so an impl method or a sibling module cannot steal an unqualified call.
+func (b *singleFileBuilder) declareModule(parent *moduleScope, items []rustparser.IItemContext) *moduleScope {
+	scope := &moduleScope{parent: parent, functions: make(map[string]moduleFunction)}
+	for _, item := range items {
+		if b.IsStop() {
+			break
+		}
+		vis := item.VisItem()
+		if vis == nil {
+			continue
+		}
+		if sub := vis.Module(); sub != nil && sub.Identifier() != nil {
+			if scope.children == nil {
+				scope.children = make(map[string]*moduleScope)
+			}
+			scope.children[sub.Identifier().GetText()] = b.declareModule(scope, sub.AllItem())
+			continue
+		}
+		decl := vis.Function_()
+		if decl == nil || decl.Identifier() == nil || decl.BlockExpression() == nil {
+			continue
+		}
+		name := decl.Identifier().GetText()
+		restore := b.SetRange(item)
+		scope.functions[name] = moduleFunction{decl, b.NewFunc(name)}
+		restore()
+	}
+	return scope
+}
+
+func (b *singleFileBuilder) visitModuleItems(items []rustparser.IItemContext) {
+	for _, item := range items {
 		b.visitItem(item)
 		if b.IsStop() {
 			return
@@ -72,7 +121,15 @@ func (b *singleFileBuilder) visitFunction(raw rustparser.IFunction_Context) {
 		return
 	}
 
-	fn := b.NewFunc(name)
+	var fn *ssa.Function
+	if b.module != nil {
+		if entry := b.module.functions[name]; entry.decl == raw {
+			fn = entry.fn
+		}
+	}
+	if fn == nil {
+		fn = b.NewFunc(name)
+	}
 	previous := b.FunctionBuilder
 	b.FunctionBuilder = b.PushFunction(fn)
 	b.LoadGlobalVariable()
@@ -115,6 +172,9 @@ func (b *singleFileBuilder) addFunctionParams(raw rustparser.IFunctionParameters
 		}
 		if name := rustPatternName(p.Pattern()); name != "" {
 			b.NewParam(name)
+		} else {
+			// Wildcards and destructuring patterns still consume one argument.
+			b.NewParam("_")
 		}
 	}
 }
@@ -133,9 +193,12 @@ func (b *singleFileBuilder) visitModule(raw rustparser.IModuleContext) {
 		b.GetProgram().SetExportValue(name, b.EmitUndefined("mod "+name))
 		return
 	}
-	for _, item := range module.AllItem() {
-		b.visitItem(item)
+	parent := b.module
+	if parent != nil {
+		b.module = parent.children[name]
 	}
+	b.visitModuleItems(module.AllItem())
+	b.module = parent
 }
 
 func (b *singleFileBuilder) visitUse(raw rustparser.IUseDeclarationContext) {

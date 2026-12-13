@@ -201,3 +201,26 @@ int run() {
 `)
 	require.NotNil(t, program.GetFunction("run", ""))
 }
+
+func TestRestrictQualifiedParameters(t *testing.T) {
+	const src = `double sum(const double *__restrict__ data, double *__restrict out) {
+	const char *text = "__restrict";
+	int __restrict_count = 2;
+	return data[0] + out[0];
+}`
+	tree, err := Frontend(src)
+	require.NoError(t, err)
+	require.Contains(t, tree.GetText(), `"__restrict"`)
+	require.Contains(t, tree.GetText(), "__restrict_count")
+	_, p := lowerCpp(t, src)
+	fn, ok := p.Funcs.Get("sum")
+	require.True(t, ok)
+	require.Len(t, fn.Params, 2)
+	for i, want := range []string{"data", "out"} {
+		value, ok := fn.GetValueById(fn.Params[i])
+		require.True(t, ok)
+		require.Equal(t, want, value.GetName())
+	}
+	_, err = Frontend("int broken(int *__restrict__ p, ) { return 0; }")
+	require.Error(t, err)
+}

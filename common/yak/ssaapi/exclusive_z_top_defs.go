@@ -630,43 +630,9 @@ func (i *Value) getTopDefs(actx *AnalyzeContext, opt ...OperationOption) (result
 			return Values{i} // return self
 		}
 
-		fun, isFunc := ssa.ToFunction(calleeInst)
-		if !isFunc && calleeInst.GetReference() != nil {
-			fun, isFunc = ssa.ToFunction(calleeInst.GetReference())
-		}
-		if !isFunc {
-			if entry := actx.getLastCauseCall(TopDefAnalysis); entry != nil {
-				if caller, ok := ssa.ToCall(entry.getValue()); ok {
-					fun, isFunc = ssa.ToFunction(actx.boundCallable(calleeInst, caller))
-				}
-			}
-		}
-		// For FreeValue Parameter, check GetDefault() which may contain the actual function
-		// This handles cases like mutual recursion where the method is a captured variable
-		// But skip this for self-recursion (same function calling itself via FreeValue)
-		// because we want to track the arguments, not just the return values
-		if !isFunc {
-			if param, ok := ssa.ToParameter(calleeInst); ok && param.IsFreeValue {
-				if defVal := param.GetDefault(); defVal != nil {
-					if defFunc, ok := ssa.ToFunction(defVal); ok {
-						// Check if this is self-recursion by comparing the function
-						// where this call is made with the function being called
-						currentFunc := inst.GetFunc()
-						if currentFunc != nil && currentFunc.GetId() == defFunc.GetId() {
-							// Self-recursion: don't enter the function, let default branch handle it
-							// This ensures we track arguments like Undefined-a
-						} else {
-							// Mutual recursion or other cases: enter the function
-							fun = defFunc
-							isFunc = true
-						}
-					}
-				}
-			}
-		}
-
+		fun := actx.resolveCallable(inst, calleeInst)
 		switch {
-		case isFunc && !fun.IsExtern():
+		case fun != nil && !fun.IsExtern():
 			callee := i.NewValue(fun)
 			callee.SetContextValue(ANALYZE_RUNTIME_CTX_TOPDEF_CALL_ENTRY, i)
 			if objectContext := actx.CurrentObjectStack(); objectContext != nil && ValueCompare(objectContext.object, i) {

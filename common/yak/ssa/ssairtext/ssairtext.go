@@ -418,7 +418,7 @@ func isBinOpLine(text string) bool {
 	}
 	switch fields[2] {
 	case ssa.OpAdd, ssa.OpSub, ssa.OpMul, ssa.OpDiv, ssa.OpMod,
-		ssa.OpAnd, ssa.OpOr, ssa.OpXor, ssa.OpAndNot, ssa.OpShl, ssa.OpShr,
+		ssa.OpAnd, ssa.OpOr, ssa.OpXor, ssa.OpAndNot, ssa.OpShl, ssa.OpShr, ssa.OpUShr,
 		ssa.OpEq, ssa.OpNotEq, ssa.OpLt, ssa.OpGt, ssa.OpLtEq, ssa.OpGtEq:
 		return true
 	default:
