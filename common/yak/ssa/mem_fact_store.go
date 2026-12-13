@@ -58,11 +58,10 @@ type MemFactStore struct {
 	// pending rows or querying SQLite.
 	opOrdinals map[memOpOrdinalKey]int64
 
-	// Secondary indexes maintained only in ProgramCacheMemory mode for O(1) lookups.
-	// memIndexDirty marks that they still need their first build; rows recorded
-	// after that build are inserted in place by RecordOp/RecordAliasEdge.
-	memIndexDirty    bool
-	memIndexRebuilds int // full rebuild count; tests prove queries stay incremental
+	// Resident indexes are built on first use. Conversion typically only
+	// reads operations by site or function, not targets, kinds or aliases.
+	// Once built, each group is kept current under mu.
+	memIndexRebuilds int // number of full site/function index builds
 	opsBySite        map[int64][]*ssadb.IrMemOp
 	opsByTarget      map[int64][]*ssadb.IrMemOp
 	opsByFunc        map[int64][]*ssadb.IrMemOp
@@ -210,7 +209,6 @@ func (s *MemFactStore) TransitionToDBRead() {
 	s.edgesByDst = nil
 	s.edgesBySrc = nil
 	s.edgesByFunc = nil
-	s.memIndexDirty = false
 	// The compile-local store log references instruction IDs. It is not
 	// persisted, so release it when the program leaves the compile phase.
 	s.stores = nil
@@ -341,15 +339,11 @@ func (s *MemFactStore) RecordOp(row ssadb.IrMemOp) {
 		return
 	}
 	s.ops[key] = &copied
-	if s.mode == ProgramCacheMemory {
-		if s.memIndexDirty || s.opsBySite == nil {
-			s.memIndexDirty = true
-		} else {
-			if previous != nil {
-				s.removeOpIndexLocked(previous)
-			}
-			s.insertOpIndexLocked(&copied)
+	if s.mode == ProgramCacheMemory && s.opsBySite != nil {
+		if previous != nil {
+			s.removeOpIndexLocked(previous)
 		}
+		s.insertOpIndexLocked(&copied)
 	} else if s.mode == ProgramCacheDBWrite {
 		if s.opsBySite == nil {
 			s.opsBySite = make(map[int64][]*ssadb.IrMemOp)
@@ -399,15 +393,11 @@ func (s *MemFactStore) RecordAliasEdge(row ssadb.IrAliasEdge) {
 		return
 	}
 	s.edges[key] = &copied
-	if s.mode == ProgramCacheMemory {
-		if s.memIndexDirty || s.edgesByDst == nil {
-			s.memIndexDirty = true
-		} else {
-			if previous != nil {
-				s.removeEdgeIndexLocked(previous)
-			}
-			s.insertEdgeIndexLocked(&copied)
+	if s.mode == ProgramCacheMemory && s.edgesByDst != nil {
+		if previous != nil {
+			s.removeEdgeIndexLocked(previous)
 		}
+		s.insertEdgeIndexLocked(&copied)
 	} else if s.mode == ProgramCacheDBWrite {
 		if s.edgesByDst == nil {
 			s.edgesByDst = make(map[int64][]*ssadb.IrAliasEdge)
@@ -602,14 +592,17 @@ func aliasEdgeFuncLess(a, b *ssadb.IrAliasEdge) bool {
 }
 
 // insertOpIndexLocked adds one row to the secondary indexes. The caller holds
-// s.mu and the indexes must already be built.
+// s.mu and the site/function indexes must already be built.
 func (s *MemFactStore) insertOpIndexLocked(op *ssadb.IrMemOp) {
 	s.opsBySite[op.SiteID] = insertSorted(s.opsBySite[op.SiteID], op, memOpSiteLess)
-	if op.TargetID > 0 {
+	if s.opsByTarget != nil && op.TargetID > 0 {
 		s.opsByTarget[op.TargetID] = insertSorted(s.opsByTarget[op.TargetID], op, memOpBucketLess)
 	}
 	if op.FuncID > 0 {
 		s.opsByFunc[op.FuncID] = insertSorted(s.opsByFunc[op.FuncID], op, memOpBucketLess)
+	}
+	if s.opsByKind == nil {
+		return
 	}
 	kind := ssadb.MemOpKind(op.OpKind)
 	s.opsByKind[kind] = insertSorted(s.opsByKind[kind], op, memOpBucketLess)
@@ -617,11 +610,14 @@ func (s *MemFactStore) insertOpIndexLocked(op *ssadb.IrMemOp) {
 
 func (s *MemFactStore) removeOpIndexLocked(op *ssadb.IrMemOp) {
 	s.opsBySite[op.SiteID] = removePtr(s.opsBySite[op.SiteID], op)
-	if op.TargetID > 0 {
+	if s.opsByTarget != nil && op.TargetID > 0 {
 		s.opsByTarget[op.TargetID] = removePtr(s.opsByTarget[op.TargetID], op)
 	}
 	if op.FuncID > 0 {
 		s.opsByFunc[op.FuncID] = removePtr(s.opsByFunc[op.FuncID], op)
+	}
+	if s.opsByKind == nil {
+		return
 	}
 	kind := ssadb.MemOpKind(op.OpKind)
 	s.opsByKind[kind] = removePtr(s.opsByKind[kind], op)
@@ -643,42 +639,61 @@ func (s *MemFactStore) removeEdgeIndexLocked(edge *ssadb.IrAliasEdge) {
 	}
 }
 
-// ensureMemoryIndexesLocked rebuilds secondary lookup slices in ProgramCacheMemory mode.
-func (s *MemFactStore) ensureMemoryIndexesLocked() {
-	if !s.memIndexDirty {
+// Invalidate lazy memory indexes after a bulk instruction remap. The next
+// lookup rebuilds only the groups it needs.
+func (s *MemFactStore) invalidateMemoryIndexesLocked() {
+	s.opsBySite = nil
+	s.opsByTarget = nil
+	s.opsByFunc = nil
+	s.opsByKind = nil
+	s.edgesByDst = nil
+	s.edgesBySrc = nil
+	s.edgesByFunc = nil
+}
+
+// A target or kind lookup also needs the primary operation indexes
+// for subsequent updates. Do one traversal if both groups are new.
+func (s *MemFactStore) ensureOpIndexesLocked(needSecondary bool) {
+	primary := s.opsBySite == nil
+	secondary := needSecondary && s.opsByTarget == nil
+	if len(s.ops) == 0 || (!primary && !secondary) {
 		return
 	}
-	s.memIndexRebuilds++
-	s.opsBySite = make(map[int64][]*ssadb.IrMemOp)
-	s.opsByTarget = make(map[int64][]*ssadb.IrMemOp)
-	s.opsByFunc = make(map[int64][]*ssadb.IrMemOp)
-	s.opsByKind = make(map[ssadb.MemOpKind][]*ssadb.IrMemOp)
-
+	if primary {
+		s.memIndexRebuilds++
+		s.opsBySite = make(map[int64][]*ssadb.IrMemOp)
+		s.opsByFunc = make(map[int64][]*ssadb.IrMemOp)
+	}
+	if secondary {
+		s.opsByTarget = make(map[int64][]*ssadb.IrMemOp)
+		s.opsByKind = make(map[ssadb.MemOpKind][]*ssadb.IrMemOp)
+	}
 	allOps := make([]*ssadb.IrMemOp, 0, len(s.ops))
 	for _, op := range s.ops {
 		allOps = append(allOps, op)
 	}
-	sort.Slice(allOps, func(i, j int) bool {
-		if allOps[i].SiteID != allOps[j].SiteID {
-			return allOps[i].SiteID < allOps[j].SiteID
-		}
-		if allOps[i].OpKind != allOps[j].OpKind {
-			return allOps[i].OpKind < allOps[j].OpKind
-		}
-		return allOps[i].ArgOrdinal < allOps[j].ArgOrdinal
-	})
+	sort.Slice(allOps, func(i, j int) bool { return memOpBucketLess(allOps[i], allOps[j]) })
 	for _, op := range allOps {
-		s.opsBySite[op.SiteID] = append(s.opsBySite[op.SiteID], op)
-		if op.TargetID > 0 {
-			s.opsByTarget[op.TargetID] = append(s.opsByTarget[op.TargetID], op)
+		if primary {
+			s.opsBySite[op.SiteID] = append(s.opsBySite[op.SiteID], op)
+			if op.FuncID > 0 {
+				s.opsByFunc[op.FuncID] = append(s.opsByFunc[op.FuncID], op)
+			}
 		}
-		if op.FuncID > 0 {
-			s.opsByFunc[op.FuncID] = append(s.opsByFunc[op.FuncID], op)
+		if secondary {
+			if op.TargetID > 0 {
+				s.opsByTarget[op.TargetID] = append(s.opsByTarget[op.TargetID], op)
+			}
+			kind := ssadb.MemOpKind(op.OpKind)
+			s.opsByKind[kind] = append(s.opsByKind[kind], op)
 		}
-		kind := ssadb.MemOpKind(op.OpKind)
-		s.opsByKind[kind] = append(s.opsByKind[kind], op)
 	}
+}
 
+func (s *MemFactStore) ensureEdgeIndexesLocked() {
+	if s.edgesByDst != nil || len(s.edges) == 0 {
+		return
+	}
 	s.edgesByDst = make(map[int64][]*ssadb.IrAliasEdge)
 	s.edgesBySrc = make(map[int64][]*ssadb.IrAliasEdge)
 	s.edgesByFunc = make(map[int64][]*ssadb.IrAliasEdge)
@@ -686,18 +701,7 @@ func (s *MemFactStore) ensureMemoryIndexesLocked() {
 	for _, edge := range s.edges {
 		allEdges = append(allEdges, edge)
 	}
-	sort.Slice(allEdges, func(i, j int) bool {
-		if allEdges[i].DstID != allEdges[j].DstID {
-			return allEdges[i].DstID < allEdges[j].DstID
-		}
-		if allEdges[i].SrcID != allEdges[j].SrcID {
-			return allEdges[i].SrcID < allEdges[j].SrcID
-		}
-		if allEdges[i].ConstOffset != allEdges[j].ConstOffset {
-			return allEdges[i].ConstOffset < allEdges[j].ConstOffset
-		}
-		return allEdges[i].EdgeKind < allEdges[j].EdgeKind
-	})
+	sort.Slice(allEdges, func(i, j int) bool { return aliasEdgeFuncLess(allEdges[i], allEdges[j]) })
 	for _, edge := range allEdges {
 		s.edgesByDst[edge.DstID] = append(s.edgesByDst[edge.DstID], edge)
 		s.edgesBySrc[edge.SrcID] = append(s.edgesBySrc[edge.SrcID], edge)
@@ -705,7 +709,6 @@ func (s *MemFactStore) ensureMemoryIndexesLocked() {
 			s.edgesByFunc[edge.FuncID] = append(s.edgesByFunc[edge.FuncID], edge)
 		}
 	}
-	s.memIndexDirty = false
 }
 
 // GetObject returns one memory object fact by objectID.
@@ -838,7 +841,7 @@ func (s *MemFactStore) OpsByKinds(kinds ...ssadb.MemOpKind) []*ssadb.IrMemOp {
 	}
 	if s.mode == ProgramCacheMemory {
 		s.mu.Lock()
-		s.ensureMemoryIndexesLocked()
+		s.ensureOpIndexesLocked(true)
 		var out []*ssadb.IrMemOp
 		for _, kind := range kinds {
 			for _, op := range s.opsByKind[kind] {
@@ -901,7 +904,7 @@ func (s *MemFactStore) OpsByFunc(funcID int64) []*ssadb.IrMemOp {
 	}
 	if s.mode == ProgramCacheMemory {
 		s.mu.Lock()
-		s.ensureMemoryIndexesLocked()
+		s.ensureOpIndexesLocked(false)
 		src := s.opsByFunc[funcID]
 		out := make([]*ssadb.IrMemOp, len(src))
 		for i, op := range src {
@@ -950,7 +953,7 @@ func (s *MemFactStore) ForEachOpByFunc(funcID int64, visit func(*ssadb.IrMemOp) 
 	}
 	if s.mode == ProgramCacheMemory {
 		s.mu.Lock()
-		s.ensureMemoryIndexesLocked()
+		s.ensureOpIndexesLocked(false)
 		for _, op := range s.opsByFunc[funcID] {
 			if !visit(op) {
 				break
@@ -973,7 +976,7 @@ func (s *MemFactStore) OpsByTarget(targetID int64) []*ssadb.IrMemOp {
 	}
 	if s.mode == ProgramCacheMemory {
 		s.mu.Lock()
-		s.ensureMemoryIndexesLocked()
+		s.ensureOpIndexesLocked(true)
 		src := s.opsByTarget[targetID]
 		out := make([]*ssadb.IrMemOp, len(src))
 		for i, op := range src {
@@ -1009,7 +1012,7 @@ func (s *MemFactStore) OpsBySite(siteID int64) []*ssadb.IrMemOp {
 	}
 	if s.mode == ProgramCacheMemory {
 		s.mu.Lock()
-		s.ensureMemoryIndexesLocked()
+		s.ensureOpIndexesLocked(false)
 		src := s.opsBySite[siteID]
 		out := make([]*ssadb.IrMemOp, len(src))
 		for i, op := range src {
@@ -1045,7 +1048,7 @@ func (s *MemFactStore) AliasEdgesByDst(dstID int64) []*ssadb.IrAliasEdge {
 	}
 	if s.mode == ProgramCacheMemory {
 		s.mu.Lock()
-		s.ensureMemoryIndexesLocked()
+		s.ensureEdgeIndexesLocked()
 		src := s.edgesByDst[dstID]
 		out := make([]*ssadb.IrAliasEdge, len(src))
 		for i, e := range src {
@@ -1098,7 +1101,7 @@ func (s *MemFactStore) AliasEdgesBySrc(srcID int64) []*ssadb.IrAliasEdge {
 	}
 	if s.mode == ProgramCacheMemory {
 		s.mu.Lock()
-		s.ensureMemoryIndexesLocked()
+		s.ensureEdgeIndexesLocked()
 		src := s.edgesBySrc[srcID]
 		out := make([]*ssadb.IrAliasEdge, len(src))
 		for i, e := range src {
@@ -1151,7 +1154,7 @@ func (s *MemFactStore) AliasEdgesByFunc(funcID int64) []*ssadb.IrAliasEdge {
 	}
 	if s.mode == ProgramCacheMemory {
 		s.mu.Lock()
-		s.ensureMemoryIndexesLocked()
+		s.ensureEdgeIndexesLocked()
 		src := s.edgesByFunc[funcID]
 		out := make([]*ssadb.IrAliasEdge, len(src))
 		for i, e := range src {
@@ -1504,7 +1507,7 @@ func (s *MemFactStore) remapInstructions(targets map[int64]int64) error {
 		for _, key := range keys {
 			row := *s.edges[key]
 			delete(s.edges, key)
-			s.memIndexDirty = true
+			s.invalidateMemoryIndexesLocked()
 			if source {
 				key.srcID = live(key.srcID)
 			} else {
@@ -1531,7 +1534,7 @@ func (s *MemFactStore) remapInstructions(targets map[int64]int64) error {
 		if site > 0 && (op.TargetID > 0 && target == 0 || op.AuxValueID > 0 && aux == 0) {
 			return fmt.Errorf("live memory operation %d lost its operand", site)
 		}
-		s.memIndexDirty = true
+		s.invalidateMemoryIndexesLocked()
 		delete(s.ops, key)
 		if site <= 0 {
 			continue
