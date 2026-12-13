@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"sort"
 	"sync"
+	"sync/atomic"
 
 	"github.com/yaklang/yaklang/common/utils/filesys"
 	"github.com/yaklang/yaklang/common/yak/reify/core"
@@ -706,16 +707,41 @@ func streamSSAOrSource(ctx context.Context, w io.Writer, emitHeader func() error
 	}
 
 	var summary *ssapass.ProgramSummary
-	var prefetched []*lowir2ssa.Result
-	var prefetchedStats []ssaBatchStats
-	var prefetchedDiagnostics [][]core.Diagnostic
+	type preparedBatch struct {
+		conv        *lowir2ssa.Result
+		stats       ssaBatchStats
+		diagnostics []core.Diagnostic
+	}
+	prepare := func(ctx context.Context, b int) (preparedBatch, error) {
+		batch := batches[b]
+		parsed, err := asm2lowir.ParseBatch(ctx, artifact, boundaries, batch.start, batch.end, core.FunctionID(batch.start+1), asmOptions...)
+		if err != nil {
+			return preparedBatch{}, err
+		}
+		item := preparedBatch{diagnostics: parsed.Diagnostics}
+		if len(parsed.IR.Functions) == 0 {
+			return item, nil
+		}
+		item.stats = lowIRBatchStats(parsed.IR)
+		item.conv, err = lowir2ssa.Convert(ctx, parsed.IR, baseConvertOpts...)
+		return item, err
+	}
+	type prefetchSlot struct {
+		claimed atomic.Bool
+		ready   chan struct{}
+		item    preparedBatch
+	}
+	var prefetched []prefetchSlot
 	var prefetchSlots chan struct{}
-	var prefetchReady []chan struct{}
 	var prefetchDone chan struct{}
 	var prefetchErr error
 	var prefetchWG sync.WaitGroup
 	prefetchWindow := 16
-	if workers >= 4 {
+	// One renderer rarely catches up with a long queue of converted SSA
+	// graphs. Keep a short head start while the summary is being collected.
+	if workers == 1 {
+		prefetchWindow = 4
+	} else if workers >= 4 {
 		prefetchWindow = 32
 	}
 	if !settings.Fast && ssapass.HasInterproceduralPass(settings.SSAPasses) {
@@ -727,25 +753,23 @@ func streamSSAOrSource(ctx context.Context, w io.Writer, emitHeader func() error
 				return err
 			}
 		}
-		prefetched = make([]*lowir2ssa.Result, len(batches))
-		prefetchedStats = make([]ssaBatchStats, len(batches))
-		prefetchedDiagnostics = make([][]core.Diagnostic, len(batches))
+		prefetched = make([]prefetchSlot, len(batches))
 		prefetchSlots = make(chan struct{}, prefetchWindow)
-		prefetchReady = make([]chan struct{}, len(batches))
 		prefetchDone = make(chan struct{})
-		for i := range prefetchReady {
-			prefetchReady[i] = make(chan struct{})
+		for i := range prefetched {
+			prefetched[i].ready = make(chan struct{})
 		}
 		prefetchCtx, cancelPrefetch := context.WithCancel(ctx)
 		prefetchWG.Add(1)
 		defer func() {
 			cancelPrefetch()
 			prefetchWG.Wait()
-			for i, p := range prefetched {
+			for i := range prefetched {
+				p := prefetched[i].item.conv
 				if p != nil && p.Program != nil && p.Program.Cache != nil && !p.Program.Cache.IsClosed() {
 					p.Program.Cache.CloseWithoutSave()
 				}
-				prefetched[i] = nil
+				prefetched[i].item.conv = nil
 			}
 		}()
 		go func() {
@@ -761,25 +785,21 @@ func streamSSAOrSource(ctx context.Context, w io.Writer, emitHeader func() error
 					fail(prefetchCtx.Err())
 					return
 				}
-				parsed, err := asm2lowir.ParseBatch(prefetchCtx, artifact, boundaries, batches[b].start, batches[b].end, core.FunctionID(batches[b].start+1), asmOptions...)
-				if err != nil {
-					fail(err)
-					return
-				}
-				prefetchedDiagnostics[b] = append([]core.Diagnostic(nil), parsed.Diagnostics...)
-				if len(parsed.IR.Functions) == 0 {
-					close(prefetchReady[b])
+				slot := &prefetched[b]
+				if !slot.claimed.CompareAndSwap(false, true) {
 					<-prefetchSlots
 					continue
 				}
-				prefetchedStats[b] = lowIRBatchStats(parsed.IR)
-				conv, err := lowir2ssa.Convert(prefetchCtx, parsed.IR, baseConvertOpts...)
+				item, err := prepare(prefetchCtx, b)
 				if err != nil {
 					fail(err)
 					return
 				}
-				prefetched[b] = conv
-				close(prefetchReady[b])
+				slot.item = item
+				close(slot.ready)
+				if item.conv == nil {
+					<-prefetchSlots
+				}
 			}
 		}()
 		summaryBatches := buildBatches(boundaries, settings.BatchSize, defaultSummaryBatchSize, defaultSummaryBatchMaxBytes)
@@ -809,13 +829,9 @@ func streamSSAOrSource(ctx context.Context, w io.Writer, emitHeader func() error
 	}
 
 	type renderedBatch struct {
-		body        *bytes.Buffer
-		externs     []string
-		funcs       int
-		srcFuncs    int
-		blocks      int
-		insts       int
-		values      int
+		body    *bytes.Buffer
+		externs []string
+		ssaBatchStats
 		diagnostics []core.Diagnostic
 	}
 
@@ -825,54 +841,42 @@ func streamSSAOrSource(ctx context.Context, w io.Writer, emitHeader func() error
 	}
 	err := runOrderedBatches(ctx, batches, workers, orderedWindow, heavyBatchBytesThreshold,
 		func(batchCtx context.Context, b int) (*renderedBatch, error) {
-			batch := batches[b]
-			chunk := &renderedBatch{}
-			var conv *lowir2ssa.Result
-			if prefetched != nil {
+			// If the producer is still converting an earlier batch, a free
+			// renderer can prepare its own. Keep the same worker limit and
+			// publish exactly one result for each batch, in input order.
+			var item preparedBatch
+			if prefetched != nil && !prefetched[b].claimed.CompareAndSwap(false, true) {
+				slot := &prefetched[b]
 				select {
 				case <-batchCtx.Done():
 					return nil, batchCtx.Err()
-				case <-prefetchReady[b]:
+				case <-slot.ready:
 				case <-prefetchDone:
 					return nil, prefetchErr
 				case <-batchCtx.Done():
 					return nil, batchCtx.Err()
 				}
-				if prefetched[b] == nil {
-					chunk.diagnostics = append([]core.Diagnostic(nil), prefetchedDiagnostics[b]...)
-					return chunk, nil
+				item = slot.item
+				slot.item = preparedBatch{}
+				if item.conv != nil {
+					<-prefetchSlots
 				}
-				conv = prefetched[b]
-				prefetched[b] = nil
-				<-prefetchSlots
-				chunk.diagnostics = append([]core.Diagnostic(nil), prefetchedDiagnostics[b]...)
-				stats := prefetchedStats[b]
-				chunk.funcs = stats.funcs
-				chunk.srcFuncs = stats.srcFuncs
-				chunk.blocks = stats.blocks
-				chunk.insts = stats.insts
-				chunk.values = stats.values
+			} else {
+				var err error
+				item, err = prepare(batchCtx, b)
+				if err != nil {
+					return nil, err
+				}
 			}
+			chunk := &renderedBatch{diagnostics: item.diagnostics}
+			conv := item.conv
 			if conv == nil {
-				parsed, err := asm2lowir.ParseBatch(batchCtx, artifact, boundaries, batch.start, batch.end, core.FunctionID(batch.start+1), asmOptions...)
-				if err != nil {
-					return nil, err
-				}
-				chunk.diagnostics = parsed.Diagnostics
-				if len(parsed.IR.Functions) == 0 {
-					return chunk, nil
-				}
-				chunk.funcs = len(parsed.IR.Functions)
-				chunk.srcFuncs = countSourceFunctions(parsed.IR)
-				chunk.blocks = countBlocks(parsed.IR)
-				chunk.insts = countInstructions(parsed.IR)
-				chunk.values = countValues(parsed.IR)
-
-				conv, err = lowir2ssa.Convert(batchCtx, parsed.IR, baseConvertOpts...)
-				parsed = nil
-				if err != nil {
-					return nil, err
-				}
+				return chunk, nil
+			}
+			chunk.ssaBatchStats = item.stats
+			// Preserve the diagnostic policy of the two-pass pipeline regardless
+			// of which goroutine happened to prepare this batch.
+			if prefetched == nil {
 				chunk.diagnostics = append(chunk.diagnostics, conv.Diagnostics...)
 			}
 			defer func() {
