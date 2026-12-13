@@ -2,22 +2,31 @@ package ssaapi
 
 import (
 	"github.com/yaklang/yaklang/common/utils"
-	"github.com/yaklang/yaklang/common/utils/omap"
 	"github.com/yaklang/yaklang/common/yak/ssa"
 )
 
-const emptyStackHash = "__EmptyStack__"
+// Only transitions between different functions get a frame, so the zero
+// edge uniquely identifies the root caller. Keep call sites in the key:
+// separate calls to the same function must get distinct visited sets.
+type crossProcessEdge struct {
+	fromFunc, toFunc int64
+	fromID, toID     int64
+}
+
+type objectVisit struct {
+	object, member, key int64
+}
 
 type intraProcess struct {
-	valueVisited  *omap.OrderedMap[int64, struct{}]  // valueId->struct{}
-	objectVisited *omap.OrderedMap[string, struct{}] // object hash -> struct{}
+	valueVisited  map[int64]struct{}
+	objectVisited map[objectVisit]struct{}
 }
 
 type processAnalysisManager struct {
-	// Use For Cross Process
-	// each process stack have an intra process
-	crossProcessStack *utils.Stack[string]
-	crossProcessMap   *omap.OrderedMap[string, *intraProcess]
+	// A descent owns its stacks and visited sets. Only membership is
+	// queried, ordering of the active frames comes from the stack.
+	crossProcessStack *utils.Stack[crossProcessEdge]
+	crossProcessMap   map[crossProcessEdge]*intraProcess
 	// Each time the value of top-def or bottom-use is called, it is a node.
 	nodeStack *utils.Stack[*Value]
 	// The value that leads to cross process occurrence
@@ -28,22 +37,19 @@ type processAnalysisManager struct {
 
 func newAnalysisManager() *processAnalysisManager {
 	c := &processAnalysisManager{
-		crossProcessStack: utils.NewStack[string](),
-		crossProcessMap:   omap.NewEmptyOrderedMap[string, *intraProcess](),
+		crossProcessStack: utils.NewStack[crossProcessEdge](),
+		crossProcessMap:   make(map[crossProcessEdge]*intraProcess),
 		nodeStack:         utils.NewStack[*Value](),
 		causeStack:        utils.NewStack[*Value](),
 	}
 	// init cross process stack status
-	c.crossProcessStack.Push(emptyStackHash)
-	c.crossProcessMap.Set(emptyStackHash, newIntraProcess())
+	c.crossProcessStack.Push(crossProcessEdge{})
+	c.crossProcessMap[crossProcessEdge{}] = newIntraProcess()
 	return c
 }
 
 func newIntraProcess() *intraProcess {
-	return &intraProcess{
-		valueVisited:  omap.NewOrderedMap(map[int64]struct{}{}),
-		objectVisited: omap.NewOrderedMap(map[string]struct{}{}),
-	}
+	return &intraProcess{}
 }
 
 func (p *processAnalysisManager) setRollBack() {
@@ -55,27 +61,22 @@ func (p *processAnalysisManager) setRollBack() {
 //   - shouldExit: true if a cross-process is required, false otherwise.
 //   - recoverCrossProcess: A function to recover the cross-process state if needed.
 func (c *processAnalysisManager) tryCrossProcess(v *Value) (shouldExit bool, recoverCrossProcess func()) {
-	if !c.needCrossProcess(v) {
+	edge, crosses := processTransition(c.peekNode(), v)
+	if !crosses {
 		return false, func() {}
 	}
-	if c.existCrossProcess(v) {
+	if _, active := c.crossProcessMap[edge]; active {
 		return true, func() {}
 	}
 	if c.needRollBack {
 		return false, c.rollbackCrossProcess()
 	}
-	intra := newIntraProcess()
-	hash := c.calcCrossProcessHash(v)
-	c.crossProcessStack.Push(hash)
-	c.crossProcessMap.Set(hash, intra)
-	//log.Infof("----> cross process")
+	c.crossProcessStack.Push(edge)
+	c.crossProcessMap[edge] = newIntraProcess()
 	c.pushCause(c.peekNode())
 	return false, func() {
-		// Recover Cross Process
 		c.causeStack.Pop()
-		hash = c.crossProcessStack.Pop()
-		c.crossProcessMap.Delete(hash)
-		//log.Infof("<----- recover cross process")
+		delete(c.crossProcessMap, c.crossProcessStack.Pop())
 	}
 }
 
@@ -83,7 +84,7 @@ func (c *processAnalysisManager) rollbackCrossProcess() func() {
 	// The sentinel represents analysis in the root caller, not a cross-call
 	// frame. There is no outer context to roll back to. Removing it makes
 	// every visit during the rollback window fail getCurrentIntraProcess.
-	if c.crossProcessStack.Len() == 1 && c.crossProcessStack.Peek() == emptyStackHash {
+	if c.crossProcessStack.Len() == 1 && c.crossProcessStack.Peek() == (crossProcessEdge{}) {
 		return func() {}
 	}
 	cause := c.popCause()
@@ -96,53 +97,28 @@ func (c *processAnalysisManager) rollbackCrossProcess() func() {
 			c.pushCause(cause)
 		}
 	}
-	hash := c.crossProcessStack.Pop()
-	// TODO(scan-log): emptyStackHash is the sentinel frame; it must always be restored on recover
-	// or getCurrentIntraProcess logs "cross process table is empty" during large-project scan.
-	var intra *intraProcess
-	if hash != "" {
-		intra, _ = c.crossProcessMap.Get(hash)
-		if hash != emptyStackHash {
-			c.crossProcessMap.Delete(hash)
-		}
-	}
+	edge := c.crossProcessStack.Pop()
+	intra := c.crossProcessMap[edge]
+	delete(c.crossProcessMap, edge)
 	return func() {
 		c.pushNode(node)
 		c.pushCause(cause)
-		if hash != "" {
-			c.crossProcessStack.Push(hash)
-			if intra != nil {
-				c.crossProcessMap.Set(hash, intra)
-			}
+		c.crossProcessStack.Push(edge)
+		if intra != nil {
+			c.crossProcessMap[edge] = intra
 		}
 	}
-}
-
-func (c *processAnalysisManager) needCrossProcess(v *Value) bool {
-	last := c.nodeStack.Peek()
-	if utils.IsNil(last) {
-		return false
-	}
-	return needCrossProcess(last, v)
-}
-
-func (c *processAnalysisManager) existCrossProcess(current *Value) bool {
-	if c.nodeStack.Len() == 0 || utils.IsNil(current) || utils.IsNil(current.getValue()) {
-		return false
-	}
-	hash := c.calcCrossProcessHash(current)
-	return c.crossProcessMap.Have(hash)
 }
 
 func (c *processAnalysisManager) getCurrentIntraProcess() (*intraProcess, bool) {
 	if c.crossProcessStack.Len() == 0 {
 		// TODO(scan-log): still possible if cross-process stack is corrupted; was common on
-		// Grav scan before rollbackCrossProcess restored emptyStackHash.
+		// Grav scan before rollbackCrossProcess restored the root frame.
 		log.Errorf("BUG:The cross process table is empty")
 		return nil, false
 	}
-	hash := c.crossProcessStack.Peek()
-	return c.crossProcessMap.Get(hash)
+	intra, ok := c.crossProcessMap[c.crossProcessStack.Peek()]
+	return intra, ok
 }
 
 // valueShould determines if a value should be processed.
@@ -155,12 +131,16 @@ func (c *processAnalysisManager) valueShould(v *Value) (bool, func()) {
 	if !ok {
 		return false, func() {}
 	}
-	if _, ok = intra.valueVisited.Get(v.GetId()); !ok {
+	id := v.GetId()
+	if _, seen := intra.valueVisited[id]; !seen {
+		if intra.valueVisited == nil {
+			intra.valueVisited = make(map[int64]struct{})
+		}
 		c.pushNode(v)
-		intra.valueVisited.Set(v.GetId(), struct{}{})
+		intra.valueVisited[id] = struct{}{}
 		return true, func() {
 			c.popNode()
-			intra.valueVisited.Delete(v.GetId())
+			delete(intra.valueVisited, id)
 		}
 	}
 	return false, func() {}
@@ -174,11 +154,14 @@ func (c *processAnalysisManager) objectShould(object, key, member *Value) (bool,
 	if utils.IsNil(object) || utils.IsNil(member) || utils.IsNil(key) {
 		return false, func() {}
 	}
-	hash := utils.CalcSha1(object.GetId(), member.GetId(), key.GetId())
-	if _, ok = intra.objectVisited.Get(hash); !ok {
-		intra.objectVisited.Set(hash, struct{}{})
+	visit := objectVisit{object.GetId(), member.GetId(), key.GetId()}
+	if _, seen := intra.objectVisited[visit]; !seen {
+		if intra.objectVisited == nil {
+			intra.objectVisited = make(map[objectVisit]struct{})
+		}
+		intra.objectVisited[visit] = struct{}{}
 		return true, func() {
-			intra.objectVisited.Delete(hash)
+			delete(intra.objectVisited, visit)
 		}
 	}
 	return false, func() {}
@@ -207,26 +190,28 @@ func (c *processAnalysisManager) getLastRecursiveNode() *Value {
 	return c.peekNNode(1)
 }
 
-func (c *processAnalysisManager) calcCrossProcessHash(v *Value) string {
-	if c == nil || c.nodeStack == nil {
-		return ""
+// Read the same enclosing function as GetFunction without allocating a new
+// analysis node or changing its UID. A missing function has ID -1.
+func enclosingFunctionID(v ssa.Value) int64 {
+	if fn := v.GetFunc(); fn != nil {
+		return fn.GetId()
 	}
-	if c.nodeStack.Len() < 1 {
-		return ""
-	}
-	last := c.nodeStack.Peek()
-	return calcCrossProcessHash(last, v)
+	return -1
 }
 
-// needCrossProcess determines whether a cross-process transition is required by comparing
-// the functions of two values (from and to). If either value or its associated node is nil,
-// it returns false. Otherwise, it checks if the IDs of the functions associated with the
-// two values are different, indicating a need for a cross-process transition.
-func needCrossProcess(from *Value, to *Value) bool {
-	if utils.IsNil(from) || utils.IsNil(from.getValue()) || utils.IsNil(to) || utils.IsNil(to.getValue()) {
-		return false
+func processTransition(from, to *Value) (crossProcessEdge, bool) {
+	if from == nil || to == nil {
+		return crossProcessEdge{}, false
 	}
-	return from.GetFunction().GetId() != to.GetFunction().GetId()
+	a, b := from.getValue(), to.getValue()
+	if utils.IsNil(a) || utils.IsNil(b) {
+		return crossProcessEdge{}, false
+	}
+	caller, callee := enclosingFunctionID(a), enclosingFunctionID(b)
+	if caller == callee {
+		return crossProcessEdge{}, false
+	}
+	return crossProcessEdge{caller, callee, from.GetId(), to.GetId()}, true
 }
 
 func (c *processAnalysisManager) Path() []*Value {
@@ -259,27 +244,4 @@ func (c *processAnalysisManager) peekCause() *Value {
 
 func (c *processAnalysisManager) pushCause(v *Value) {
 	c.causeStack.Push(v)
-}
-
-func calcCrossProcessHash(from *Value, to *Value) string {
-	var (
-		fromFuncId, toFuncId int64
-		fromId, toId         int64
-	)
-	if from == nil || from.getValue() == nil {
-		fromFuncId = -1
-		fromId = -1
-	} else {
-		fromId = from.GetId()
-		fromFuncId = from.GetFunction().GetId()
-	}
-	if to == nil || to.getValue() == nil {
-		toFuncId = -1
-		toId = -1
-	} else {
-		toFuncId = to.GetFunction().GetId()
-		toId = to.GetId()
-	}
-	hash := utils.CalcSha1(fromFuncId, toFuncId, fromId, toId)
-	return hash
 }
