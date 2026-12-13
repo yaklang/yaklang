@@ -1,6 +1,7 @@
 package java
 
 import (
+	"strconv"
 	"testing"
 
 	"github.com/yaklang/yaklang/common/yak/ssaapi"
@@ -71,4 +72,28 @@ func TestGetSourceCode(t *testing.T) {
 			"result": {"\"\\t\\t\\t\\tif (c){\\n\\t\\t\\t\\t\\tbb1;\\n\\t\\t\\t\\t}else {\\n\\t\\t\\t\\t\\tbb2;\\n\\t\\t\\t\\t}\\n\\t\\t\\t\\tprinln(a);\\n\\t\\t}\\n\""},
 		}, ssaapi.WithLanguage(ssaconfig.JAVA))
 
+}
+
+func TestGetSourceCodeWindows(t *testing.T) {
+	const code = `class Window {
+  void show() {
+    first();
+    selected();
+    last();
+  }
+}`
+	for _, tc := range []struct{ args, want string }{
+		{"before=1", "    first();\n    selected();\n"},
+		{"after=1", "    selected();\n    last();\n"},
+		{"context=1,after=0", "    first();\n    selected();\n"},
+		{"context=1,before=0", "    selected();\n    last();\n"},
+		{"before=64", "class Window {\n  void show() {\n    first();\n    selected();\n"},
+		{"after=64", "    selected();\n    last();\n  }\n}\n"},
+	} {
+		t.Run(tc.args, func(t *testing.T) {
+			ssatest.CheckSyntaxFlow(t, code, "selected()<sourceCode("+tc.args+")> as $result;", map[string][]string{
+				"result": {strconv.Quote(tc.want)},
+			}, ssaapi.WithLanguage(ssaconfig.JAVA))
+		})
+	}
 }
