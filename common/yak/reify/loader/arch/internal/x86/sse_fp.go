@@ -1,0 +1,337 @@
+package x86
+
+import (
+	"golang.org/x/arch/x86/x86asm"
+
+	"github.com/yaklang/yaklang/common/yak/reify/core"
+)
+
+// liftScalarFP lifts scalar SSE/SSE2 floating-point instructions into typed
+// float32/float64 LowIR operations so floating-point functions recover accurate
+// C types, arithmetic, comparisons, and Win64/SysV ABI signatures.
+func (l *lifter) liftScalarFP(ins instruction) bool {
+	op := ins.inst.Op
+	switch op {
+	case x86asm.MOVSS:
+		return l.scalarFPMove(ins, 32)
+	case x86asm.MOVSD, x86asm.MOVSD_XMM:
+		if !isVectorOpcode(ins.inst) {
+			return false
+		}
+		return l.scalarFPMove(ins, 64)
+	case x86asm.ADDSS:
+		return l.scalarFPBinary(ins, core.OpAdd, 32)
+	case x86asm.ADDSD:
+		return l.scalarFPBinary(ins, core.OpAdd, 64)
+	case x86asm.SUBSS:
+		return l.scalarFPBinary(ins, core.OpSub, 32)
+	case x86asm.SUBSD:
+		return l.scalarFPBinary(ins, core.OpSub, 64)
+	case x86asm.MULSS:
+		return l.scalarFPBinary(ins, core.OpMul, 32)
+	case x86asm.MULSD:
+		return l.scalarFPBinary(ins, core.OpMul, 64)
+	case x86asm.DIVSS:
+		return l.scalarFPBinary(ins, core.OpSDiv, 32)
+	case x86asm.DIVSD:
+		return l.scalarFPBinary(ins, core.OpSDiv, 64)
+	case x86asm.MINSS:
+		return l.scalarFPIntrinsicBinary(ins, "fp.min", 32)
+	case x86asm.MINSD:
+		return l.scalarFPIntrinsicBinary(ins, "fp.min", 64)
+	case x86asm.MAXSS:
+		return l.scalarFPIntrinsicBinary(ins, "fp.max", 32)
+	case x86asm.MAXSD:
+		return l.scalarFPIntrinsicBinary(ins, "fp.max", 64)
+	case x86asm.UCOMISS, x86asm.COMISS:
+		return l.scalarFPCompareFlags(ins, 32)
+	case x86asm.UCOMISD, x86asm.COMISD:
+		return l.scalarFPCompareFlags(ins, 64)
+	case x86asm.CMPSS:
+		return l.scalarFPCompareMask(ins, 32)
+	case x86asm.CMPSD, x86asm.CMPSD_XMM:
+		if !isVectorOpcode(ins.inst) {
+			return false
+		}
+		return l.scalarFPCompareMask(ins, 64)
+	case x86asm.ANDNPS, x86asm.ANDNPD:
+		return l.scalarFPAndNot(ins)
+	case x86asm.CVTSS2SD:
+		return l.scalarFPConvert(ins, core.TypeFloat, 32, core.TypeFloat, 64)
+	case x86asm.CVTSD2SS:
+		return l.scalarFPConvert(ins, core.TypeFloat, 64, core.TypeFloat, 32)
+	case x86asm.CVTSI2SS:
+		return l.scalarFPConvert(ins, core.TypeInteger, 0, core.TypeFloat, 32)
+	case x86asm.CVTSI2SD:
+		return l.scalarFPConvert(ins, core.TypeInteger, 0, core.TypeFloat, 64)
+	case x86asm.CVTTSS2SI, x86asm.CVTSS2SI:
+		return l.scalarFPConvert(ins, core.TypeFloat, 32, core.TypeInteger, 0)
+	case x86asm.CVTTSD2SI, x86asm.CVTSD2SI:
+		return l.scalarFPConvert(ins, core.TypeFloat, 64, core.TypeInteger, 0)
+	}
+	return false
+}
+
+// liftXMMRegMove lifts reg-to-reg MOVAPS/MOVAPD/MOVUPS/MOVUPD as an explicit
+// register copy so SSA tracks XMM values across moves (e.g. cmpss mask copies).
+func (l *lifter) liftXMMRegMove(ins instruction) bool {
+	a := args(ins)
+	if len(a) != 2 {
+		return false
+	}
+	dstName, dstBits, okD := l.vectorRegisterOperand(a[0])
+	srcName, srcBits, okS := l.vectorRegisterOperand(a[1])
+	if !okD || !okS {
+		return false
+	}
+	val := l.readRegister(ins.address, srcName, srcBits)
+	l.writeRegister(ins.address, dstName, dstBits, val)
+	return true
+}
+
+// liftXMMZeroIdiom lifts `xorps xmmN, xmmN` and `xorpd xmmN, xmmN` to float 0.0.
+func (l *lifter) liftXMMZeroIdiom(ins instruction) bool {
+	a := args(ins)
+	if len(a) != 2 {
+		return false
+	}
+	dstName, _, okD := l.vectorRegisterOperand(a[0])
+	srcName, _, okS := l.vectorRegisterOperand(a[1])
+	if !okD || !okS || dstName != srcName {
+		return false
+	}
+	bits := uint16(64)
+	zero := l.floatConstant(ins.address, 0, bits)
+	l.writeFloatRegister(ins.address, dstName, bits, zero)
+	return true
+}
+
+func (l *lifter) readFloatRegister(address uint64, name string, bits uint16) core.ValueID {
+	result := l.newValue(core.TypeFloat, bits)
+	l.emit(core.OpReadRegister, []core.Operand{{
+		Kind: core.OperandRegister,
+		Name: name,
+		Type: result.Type,
+	}}, []core.Value{result}, nil, core.EffectReadRegister, address)
+	return result.ID
+}
+
+func (l *lifter) writeFloatRegister(address uint64, name string, bits uint16, value core.ValueID) {
+	l.emit(core.OpWriteRegister, []core.Operand{{
+		Kind: core.OperandRegister,
+		Name: name,
+		Type: core.ValueType{Kind: core.TypeFloat, Bits: bits},
+	}, l.value(value)}, nil, nil, core.EffectWriteRegister, address)
+}
+
+func (l *lifter) floatConstant(address uint64, rawBits uint64, bits uint16) core.ValueID {
+	result := l.newValue(core.TypeFloat, bits)
+	l.emit(core.OpConstant, []core.Operand{{
+		Kind:    core.OperandConstant,
+		Type:    result.Type,
+		Literal: literal(rawBits, bits),
+	}}, []core.Value{result}, nil, core.EffectNone, address)
+	return result.ID
+}
+
+func (l *lifter) readScalarFPSource(ins instruction, arg x86asm.Arg, bits uint16) (core.ValueID, bool) {
+	if name, _, ok := l.vectorRegisterOperand(arg); ok {
+		return l.readFloatRegister(ins.address, name, bits), true
+	}
+	if mem, ok := arg.(x86asm.Mem); ok {
+		addr := l.address(ins, mem)
+		result := l.newValue(core.TypeFloat, bits)
+		l.emit(core.OpLoad, []core.Operand{l.value(addr)}, []core.Value{result}, nil, core.EffectReadMemory, ins.address)
+		return result.ID, true
+	}
+	return 0, false
+}
+
+func (l *lifter) scalarFPMove(ins instruction, bits uint16) bool {
+	a := args(ins)
+	if len(a) != 2 {
+		return false
+	}
+	if dstName, _, ok := l.vectorRegisterOperand(a[0]); ok {
+		val, okSrc := l.readScalarFPSource(ins, a[1], bits)
+		if !okSrc {
+			return false
+		}
+		l.writeFloatRegister(ins.address, dstName, bits, val)
+		return true
+	}
+	if mem, ok := a[0].(x86asm.Mem); ok {
+		srcName, _, okSrc := l.vectorRegisterOperand(a[1])
+		if !okSrc {
+			return false
+		}
+		addr := l.address(ins, mem)
+		val := l.readFloatRegister(ins.address, srcName, bits)
+		l.emit(core.OpStore, []core.Operand{l.value(addr), l.value(val)}, nil, nil, core.EffectWriteMemory, ins.address)
+		return true
+	}
+	return false
+}
+
+func (l *lifter) scalarFPBinary(ins instruction, kind core.Opcode, bits uint16) bool {
+	a := args(ins)
+	if len(a) != 2 {
+		return false
+	}
+	dstName, _, ok := l.vectorRegisterOperand(a[0])
+	if !ok {
+		return false
+	}
+	left := l.readFloatRegister(ins.address, dstName, bits)
+	right, ok := l.readScalarFPSource(ins, a[1], bits)
+	if !ok {
+		return false
+	}
+	result := l.newValue(core.TypeFloat, bits)
+	l.emit(kind, []core.Operand{l.value(left), l.value(right)}, []core.Value{result}, nil, core.EffectNone, ins.address)
+	l.writeFloatRegister(ins.address, dstName, bits, result.ID)
+	return true
+}
+
+func (l *lifter) scalarFPIntrinsicBinary(ins instruction, sym string, bits uint16) bool {
+	a := args(ins)
+	if len(a) != 2 {
+		return false
+	}
+	dstName, _, ok := l.vectorRegisterOperand(a[0])
+	if !ok {
+		return false
+	}
+	left := l.readFloatRegister(ins.address, dstName, bits)
+	right, ok := l.readScalarFPSource(ins, a[1], bits)
+	if !ok {
+		return false
+	}
+	result := l.newValue(core.TypeFloat, bits)
+	l.emit(core.OpIntrinsic, []core.Operand{symbolOperand(sym), l.value(left), l.value(right)}, []core.Value{result}, nil, core.EffectNone, ins.address)
+	l.writeFloatRegister(ins.address, dstName, bits, result.ID)
+	return true
+}
+
+func (l *lifter) scalarFPCompareFlags(ins instruction, bits uint16) bool {
+	a := args(ins)
+	if len(a) != 2 {
+		return false
+	}
+	left, okL := l.readScalarFPSource(ins, a[0], bits)
+	right, okR := l.readScalarFPSource(ins, a[1], bits)
+	if !okL || !okR {
+		return false
+	}
+	l.setFlags(ins, "fcmp", left, right)
+	return true
+}
+
+func (l *lifter) scalarFPCompareMask(ins instruction, bits uint16) bool {
+	a := args(ins)
+	if len(a) != 3 {
+		return false
+	}
+	dstName, _, ok := l.vectorRegisterOperand(a[0])
+	if !ok {
+		return false
+	}
+	imm, okImm := a[2].(x86asm.Imm)
+	if !okImm {
+		return false
+	}
+	pred := ""
+	switch imm & 7 {
+	case 0:
+		pred = "eq"
+	case 1:
+		pred = "lt"
+	case 2:
+		pred = "le"
+	case 4:
+		pred = "neq"
+	case 5:
+		pred = "nlt"
+	case 6:
+		pred = "nle"
+	default:
+		return false
+	}
+	left := l.readFloatRegister(ins.address, dstName, bits)
+	right, okR := l.readScalarFPSource(ins, a[1], bits)
+	if !okR {
+		return false
+	}
+	result := l.newValue(core.TypeFloat, bits)
+	l.emit(core.OpIntrinsic, []core.Operand{symbolOperand("fp.cmp." + pred), l.value(left), l.value(right)}, []core.Value{result}, nil, core.EffectNone, ins.address)
+	l.writeFloatRegister(ins.address, dstName, bits, result.ID)
+	return true
+}
+
+func (l *lifter) scalarFPAndNot(ins instruction) bool {
+	a := args(ins)
+	if len(a) != 2 {
+		return false
+	}
+	dstName, dstBits, okD := l.vectorRegisterOperand(a[0])
+	if !okD {
+		return false
+	}
+	left := l.readRegister(ins.address, dstName, dstBits)
+	var right core.ValueID
+	if srcName, srcBits, okS := l.vectorRegisterOperand(a[1]); okS {
+		right = l.readRegister(ins.address, srcName, srcBits)
+	} else if mem, okM := a[1].(x86asm.Mem); okM {
+		addr := l.address(ins, mem)
+		res := l.newValue(core.TypeInteger, dstBits)
+		l.emit(core.OpLoad, []core.Operand{l.value(addr)}, []core.Value{res}, nil, core.EffectReadMemory, ins.address)
+		right = res.ID
+	} else {
+		return false
+	}
+	result := l.newValue(core.TypeInteger, dstBits)
+	l.emit(core.OpIntrinsic, []core.Operand{symbolOperand("fp.andn"), l.value(left), l.value(right)}, []core.Value{result}, nil, core.EffectNone, ins.address)
+	l.writeRegister(ins.address, dstName, dstBits, result.ID)
+	return true
+}
+
+func (l *lifter) scalarFPConvert(ins instruction, srcKind core.TypeKind, srcBits uint16, dstKind core.TypeKind, dstBits uint16) bool {
+	a := args(ins)
+	if len(a) != 2 {
+		return false
+	}
+	var srcVal core.ValueID
+	if srcKind == core.TypeFloat {
+		var ok bool
+		srcVal, ok = l.readScalarFPSource(ins, a[1], srcBits)
+		if !ok {
+			return false
+		}
+	} else {
+		bits := l.argBits(ins, a[1], 32)
+		var ok bool
+		srcVal, ok = l.readSource(ins, a[1], bits)
+		if !ok {
+			return false
+		}
+	}
+	if dstKind == core.TypeFloat {
+		dstName, _, ok := l.vectorRegisterOperand(a[0])
+		if !ok {
+			return false
+		}
+		res := l.newValue(core.TypeFloat, dstBits)
+		l.emit(core.OpIntrinsic, []core.Operand{symbolOperand("fp.cvt"), l.value(srcVal)}, []core.Value{res}, nil, core.EffectNone, ins.address)
+		l.writeFloatRegister(ins.address, dstName, dstBits, res.ID)
+		return true
+	}
+	bits := l.argBits(ins, a[0], 32)
+	dstPlace, ok := l.place(ins, a[0], bits)
+	if !ok {
+		return false
+	}
+	res := l.newValue(core.TypeInteger, bits)
+	l.emit(core.OpIntrinsic, []core.Operand{symbolOperand("fp.cvt.si"), l.value(srcVal)}, []core.Value{res}, nil, core.EffectNone, ins.address)
+	l.writePlace(ins, dstPlace, res.ID)
+	return true
+}

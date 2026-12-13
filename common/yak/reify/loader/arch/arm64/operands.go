@@ -191,11 +191,12 @@ func (l *lifter) multiply(ins instruction) {
 			l.unsupported(ins)
 			return
 		}
-		kind := core.OpAdd
 		if ins.inst.Op == arm64asm.MSUB {
-			kind = core.OpSub
+			// AArch64 MSUB Xd, Xn, Xm, Xa computes Xa - (Xn * Xm).
+			result = l.operation(ins, core.OpSub, []core.Operand{l.value(addend), l.value(result)}, bits, core.EffectNone)
+		} else {
+			result = l.operation(ins, core.OpAdd, []core.Operand{l.value(result), l.value(addend)}, bits, core.EffectNone)
 		}
-		result = l.operation(ins, kind, []core.Operand{l.value(result), l.value(addend)}, bits, core.EffectNone)
 	}
 	l.writeRegister(ins.address, destinationName, bits, result)
 }
@@ -443,9 +444,11 @@ func (l *lifter) load(ins instruction) {
 	switch ins.inst.Op {
 	case arm64asm.LDRSW:
 		bits = 32
-	case arm64asm.LDRSB, arm64asm.LDRSH, arm64asm.LDURSB, arm64asm.LDURSH:
-		// The load reads one byte or halfword; the sign extension afterwards
-		// widens it to the destination register.
+	case arm64asm.LDRSB, arm64asm.LDRSH, arm64asm.LDURSB, arm64asm.LDURSH,
+		arm64asm.LDRB, arm64asm.LDURB, arm64asm.LDARB, arm64asm.LDAXRB,
+		arm64asm.LDRH, arm64asm.LDURH, arm64asm.LDARH, arm64asm.LDAXRH:
+		// Narrow loads read one byte or halfword; sign- or zero-extension
+		// widens the loaded value to the destination register.
 		bits = loadWidth(ins.inst.Op)
 	}
 	pointer := l.memoryOperand(ins, args[1])
@@ -464,17 +467,20 @@ func (l *lifter) load(ins instruction) {
 	switch ins.inst.Op {
 	case arm64asm.LDRSW, arm64asm.LDRSB, arm64asm.LDRSH, arm64asm.LDURSB, arm64asm.LDURSH:
 		value = l.operation(ins, core.OpSignExtend, []core.Operand{l.value(value)}, bitsFromRegister, core.EffectNone)
+	case arm64asm.LDRB, arm64asm.LDURB, arm64asm.LDARB, arm64asm.LDAXRB,
+		arm64asm.LDRH, arm64asm.LDURH, arm64asm.LDARH, arm64asm.LDAXRH:
+		value = l.operation(ins, core.OpZeroExtend, []core.Operand{l.value(value)}, bitsFromRegister, core.EffectNone)
 	}
 	l.writeRegister(ins.address, name, bitsFromRegister, value)
 	l.postUpdate(ins, args[1])
 }
 
-// loadWidth returns the memory access width of a sign-extending load.
+// loadWidth returns the memory access width of a narrow or sign-extending load.
 func loadWidth(op arm64asm.Op) uint16 {
 	switch op {
-	case arm64asm.LDRSB, arm64asm.LDURSB:
+	case arm64asm.LDRSB, arm64asm.LDURSB, arm64asm.LDRB, arm64asm.LDURB, arm64asm.LDARB, arm64asm.LDAXRB:
 		return 8
-	case arm64asm.LDRSH, arm64asm.LDURSH:
+	case arm64asm.LDRSH, arm64asm.LDURSH, arm64asm.LDRH, arm64asm.LDURH, arm64asm.LDARH, arm64asm.LDAXRH:
 		return 16
 	case arm64asm.LDRSW:
 		return 32
@@ -522,10 +528,10 @@ func (l *lifter) store(ins instruction) {
 		l.unsupported(ins)
 		return
 	}
-	if ins.inst.Op == arm64asm.STRB || ins.inst.Op == arm64asm.STURB {
+	if ins.inst.Op == arm64asm.STRB || ins.inst.Op == arm64asm.STURB || ins.inst.Op == arm64asm.STLRB {
 		value = l.operation(ins, core.OpTruncate, []core.Operand{l.value(value)}, 8, core.EffectNone)
 	}
-	if ins.inst.Op == arm64asm.STRH || ins.inst.Op == arm64asm.STURH {
+	if ins.inst.Op == arm64asm.STRH || ins.inst.Op == arm64asm.STURH || ins.inst.Op == arm64asm.STLRH {
 		value = l.operation(ins, core.OpTruncate, []core.Operand{l.value(value)}, 16, core.EffectNone)
 	}
 	pointer := l.memoryOperand(ins, args[1])

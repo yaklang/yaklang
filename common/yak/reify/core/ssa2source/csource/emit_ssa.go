@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"hash/fnv"
+	"math"
 	"math/big"
 	"regexp"
 	"sort"
@@ -188,6 +189,7 @@ type ssaEmitter struct {
 	dfn           *Function
 	frame         ssamachine.Frame
 	frameSize     int64
+	frameAbove    int64
 	frameID       int
 	params        []*Local
 	paramNames    map[int64]string
@@ -198,6 +200,7 @@ type ssaEmitter struct {
 	phiValues     map[int64]bool
 	loadResults   map[int64]*ssamachine.Effect
 	loadResultIDs map[int64]bool
+	effectUsedIDs map[int64]bool
 	pointerAlias  map[int64]*ssaLocal
 	effects       map[int64][]*ssamachine.Effect
 	startEffect   []*ssamachine.Effect
@@ -454,10 +457,15 @@ func (e *ssaEmitter) structDef(def *StructDef) {
 func (e *ssaEmitter) abiComment(ret *CType, params []*Local) string {
 	arguments := make([]string, 0, len(params))
 	stack := e.p.pointerSize
+	isWin64 := len(e.p.arguments) == 4 && strings.EqualFold(e.p.arguments[0], "rcx")
 	for index, param := range params {
 		kind := fieldTypeSuffix(param.Type)
 		if index < len(e.p.arguments) {
-			arguments = append(arguments, fmt.Sprintf("%s(%s)", e.p.arguments[index], kind))
+			reg := e.p.arguments[index]
+			if isWin64 && param.Type != nil && param.Type.Kind == TypeFloat {
+				reg = fmt.Sprintf("xmm%d", index)
+			}
+			arguments = append(arguments, fmt.Sprintf("%s(%s)", reg, kind))
 			continue
 		}
 		arguments = append(arguments, fmt.Sprintf("stack+0x%x(%s)", stack, kind))
@@ -473,6 +481,9 @@ func (e *ssaEmitter) abiComment(ret *CType, params []*Local) string {
 	register, kind := "none", "void"
 	if ret != nil && ret.Kind != TypeVoid {
 		register = e.p.returnRegister
+		if ret.Kind == TypeFloat && (register == "rax" || register == "eax") {
+			register = "xmm0"
+		}
 		if register == "" {
 			register = "ret"
 		}
@@ -533,9 +544,10 @@ func (e *ssaEmitter) ssaParams(function *ssa.Function) []*Local {
 	// the body reads its stack slot, and only the unknown (any) tail is
 	// padding.
 	if !strings.Contains(function.GetVerboseName(), "boundary: plt") && !functionIsVariadic(function) {
+		effectUsed := e.functionEffectValues(function)
 		used := make([]int, len(kept))
 		for index := range kept {
-			if !parameterIsUnused(kept[index].value) {
+			if !parameterIsUnused(kept[index].value, effectUsed) {
 				used[index] = 1
 			}
 		}
@@ -549,27 +561,41 @@ func (e *ssaEmitter) ssaParams(function *ssa.Function) []*Local {
 	return params
 }
 
+func (e *ssaEmitter) functionEffectValues(function *ssa.Function) map[int64]bool {
+	if e.machine == nil || function == nil {
+		return nil
+	}
+	effects := e.machine.Effects[function]
+	if len(effects) == 0 {
+		return nil
+	}
+	used := make(map[int64]bool, len(effects)*2)
+	for _, effect := range effects {
+		if effect.Address != nil {
+			used[effect.Address.GetId()] = true
+		}
+		if effect.Value != nil {
+			used[effect.Value.GetId()] = true
+		}
+	}
+	return used
+}
+
 // parameterIsUnused reports whether the parameter is an argument-register
 // placeholder. A user only counts when it is not a phi that feeds no real
-// instruction: the register file creates phi chains that read an otherwise
-// dead tail argument.
-func parameterIsUnused(value ssa.Value) bool {
+// instruction or machine memory effect: the register file creates phi chains
+// that read an otherwise dead tail argument.
+func parameterIsUnused(value ssa.Value, effectUsed map[int64]bool) bool {
 	if value == nil {
 		return true
 	}
-	if valueHasLiveUse(value, map[int64]bool{}, 0) {
-		return false
-	}
-	// Without a live use, a concrete type could still mean the body reads the
-	// value through its stack slot, so keep it.
-	typ := value.GetType()
-	return typ == nil || typ.GetTypeKind() == ssa.AnyTypeKind
+	return !valueHasLiveUse(value, effectUsed, map[int64]bool{}, 0)
 }
 
-// valueHasLiveUse reports whether any user outside a phi chain reads value.
-// visited stops a phi cycle from being followed forever; a cycle alone is not
-// a use.
-func valueHasLiveUse(value ssa.Value, visited map[int64]bool, depth int) bool {
+// valueHasLiveUse reports whether any real instruction or machine memory effect
+// outside a dead phi chain reads value. visited stops a phi cycle from being
+// followed forever; a cycle alone is not a use.
+func valueHasLiveUse(value ssa.Value, effectUsed map[int64]bool, visited map[int64]bool, depth int) bool {
 	if value == nil || depth > 12 {
 		return depth > 12
 	}
@@ -578,9 +604,12 @@ func valueHasLiveUse(value ssa.Value, visited map[int64]bool, depth int) bool {
 		return false
 	}
 	visited[id] = true
+	if effectUsed[id] {
+		return true
+	}
 	for _, user := range value.GetUsers() {
 		if phi, ok := user.(*ssa.Phi); ok {
-			if valueHasLiveUse(phi, visited, depth+1) {
+			if valueHasLiveUse(phi, effectUsed, visited, depth+1) {
 				return true
 			}
 			continue
@@ -778,7 +807,7 @@ func (e *ssaEmitter) collectCallSignatures() {
 					continue
 				}
 				name := callee.GetName()
-				if name == "" || e.selected[name] || e.knownExtern(name) {
+				if name == "" || strings.HasPrefix(name, "__reify_fp_") || e.selected[name] || e.knownExtern(name) {
 					continue
 				}
 				params := make([]*Local, 0, len(call.Args))
@@ -863,6 +892,9 @@ func (e *ssaEmitter) externPrototypes() {
 				if !ok || callee == nil {
 					continue
 				}
+				if strings.HasPrefix(callee.GetName(), "__reify_fp_") {
+					continue
+				}
 				name := e.emittedName(callee.GetName())
 				if name == "" || seen[name] || headerExterns[name] || e.selected[name] {
 					continue
@@ -919,6 +951,7 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 	e.phiValues = make(map[int64]bool)
 	e.loadResults = make(map[int64]*ssamachine.Effect)
 	e.loadResultIDs = make(map[int64]bool)
+	e.effectUsedIDs = make(map[int64]bool)
 	e.pointerAlias = make(map[int64]*ssaLocal)
 	e.names = make(map[string]int)
 	e.effects = make(map[int64][]*ssamachine.Effect)
@@ -935,12 +968,12 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 	e.collectPointerAliases()
 	e.collectEffects()
 	e.collectValues()
-	e.frameSize = e.frameBytes()
+	e.frameSize, e.frameAbove = e.frameExtents()
 
 	fmt.Fprintf(&e.out, "/* ABI %s */\n", e.abiComment(ret, params))
 	fmt.Fprintf(&e.out, "static %s %s(%s) {\n", CTypeName(ret), name, e.paramDecls(params))
 	if e.frameSize > 0 {
-		fmt.Fprintf(&e.out, "    uint8_t __reify_frame_%d[%d] = {0};\n", e.frameID, e.frameSize)
+		fmt.Fprintf(&e.out, "    uint8_t __reify_frame_%d[%d] = {0};\n", e.frameID, e.frameSize+e.frameAbove)
 		fmt.Fprintf(&e.out, "    uint8_t *frame = __reify_frame_%d + %d;\n", e.frameID, e.frameSize)
 	}
 	for _, local := range e.locals {
@@ -1205,8 +1238,6 @@ func (e *ssaEmitter) collectPointerAliases() {
 				if param, ok := edge.(*ssa.Parameter); ok {
 					if name, ok := e.paramNames[param.GetId()]; ok {
 						if local := e.paramLocal(name); local != nil {
-							e.pointerAlias[phiValue.GetId()] = local
-							e.valueNames[phiValue.GetId()] = name
 							e.valueTypes[phiValue.GetId()] = local.Local.Type
 							break
 						}
@@ -1249,6 +1280,12 @@ func (e *ssaEmitter) collectPointerAliases() {
 
 func (e *ssaEmitter) collectEffects() {
 	for _, effect := range e.machine.Effects[e.fn] {
+		if effect.Address != nil {
+			e.effectUsedIDs[effect.Address.GetId()] = true
+		}
+		if effect.Value != nil {
+			e.effectUsedIDs[effect.Value.GetId()] = true
+		}
 		if effect.Kind == ssamachine.Load && effect.Result != nil && isLoadMarker(effect.Result) {
 			e.loadResultIDs[effect.Result.GetId()] = true
 			e.loadResults[effect.Result.GetId()] = &effect
@@ -1409,28 +1446,39 @@ func (e *ssaEmitter) valueOrder() []int64 {
 	return ids
 }
 
-func (e *ssaEmitter) frameBytes() int64 {
-	size := int64(64)
+func (e *ssaEmitter) frameExtents() (below, above int64) {
+	below = int64(64)
+	above = int64(64) // reserve Win64 shadow/home space and positive stack slots above frame
 	if e.frame.SP < 0 {
-		size = -e.frame.SP + 64
+		below = -e.frame.SP + 64
+	}
+	update := func(effect *ssamachine.Effect) {
+		if effect == nil || effect.Address == nil {
+			return
+		}
+		info := e.analyze(effect.Address, 0)
+		if info.base != "frame" {
+			return
+		}
+		if info.disp < 0 {
+			if want := -info.disp + 32; want > below {
+				below = want
+			}
+		} else {
+			if want := info.disp + 32; want > above {
+				above = want
+			}
+		}
 	}
 	for _, effects := range e.effects {
 		for _, effect := range effects {
-			if info := e.analyze(effect.Address, 0); info.base == "frame" && info.disp < 0 {
-				if want := -info.disp + 32; want > size {
-					size = want
-				}
-			}
+			update(effect)
 		}
 	}
 	for _, effect := range e.startEffect {
-		if info := e.analyze(effect.Address, 0); info.base == "frame" && info.disp < 0 {
-			if want := -info.disp + 32; want > size {
-				size = want
-			}
-		}
+		update(effect)
 	}
-	return (size + 15) &^ 15
+	return (below + 15) &^ 15, (above + 15) &^ 15
 }
 
 func (e *ssaEmitter) uniqueLocal(name string) string {
@@ -1523,7 +1571,7 @@ func (e *ssaEmitter) emitValue(value ssa.Value) bool {
 	if expression == "" {
 		return false
 	}
-	if pureDeadValue(value, expression) {
+	if !e.effectUsedIDs[id] && pureDeadValue(value, expression) {
 		// Nothing reads the value and the expression has no effect. The
 		// declaration only makes a large function harder to read.
 		return false
@@ -1610,6 +1658,12 @@ func (e *ssaEmitter) edge(from, to *ssa.BasicBlock) {
 		e.out.WriteString("        return 0;\n")
 		return
 	}
+	type phiCopy struct {
+		lhs  string
+		typ  string
+		expr string
+	}
+	var copies []phiCopy
 	index, ok := e.predIndex[to.GetId()][from.GetId()]
 	if ok {
 		for _, phiID := range to.Phis {
@@ -1618,15 +1672,51 @@ func (e *ssaEmitter) edge(from, to *ssa.BasicBlock) {
 				continue
 			}
 			phi, ok := value.(*ssa.Phi)
-			if !ok || index >= len(phi.Edge) {
+			if !ok || len(phi.Edge) == 0 {
 				continue
 			}
-			incoming, ok := e.fn.GetValueById(phi.Edge[index])
+			edgeIndex := index
+			if edgeIndex >= len(phi.Edge) {
+				if len(phi.Edge) == 1 {
+					// A 1-edge loop phi carries an invariant value into a loop
+					// header with multiple predecessors; initialize it on every
+					// entry edge rather than only predecessor 0.
+					edgeIndex = 0
+				} else {
+					continue
+				}
+			}
+			incoming, ok := e.fn.GetValueById(phi.Edge[edgeIndex])
 			if !ok || incoming == nil {
 				continue
 			}
-			fmt.Fprintf(&e.out, "        %s = (%s)(%s);\n", e.valueName(phiID), CTypeName(e.valueType(phiID)), e.expression(incoming))
+			lhs := e.valueName(phiID)
+			expr := e.expression(incoming)
+			if lhs == expr {
+				continue
+			}
+			copies = append(copies, phiCopy{
+				lhs:  lhs,
+				typ:  CTypeName(e.valueType(phiID)),
+				expr: expr,
+			})
 		}
+	}
+	if len(copies) == 1 {
+		c := copies[0]
+		fmt.Fprintf(&e.out, "        %s = (%s)(%s);\n", c.lhs, c.typ, c.expr)
+	} else if len(copies) > 1 {
+		// SSA phi nodes execute in parallel. Stage all right-hand sides into
+		// block-scoped temporaries before writing any destination so a cyclic
+		// or dependent update (e.g., a, b = b, a % b) never reads a clobbered value.
+		e.out.WriteString("        {\n")
+		for i, c := range copies {
+			fmt.Fprintf(&e.out, "            %s __phi_%d = (%s)(%s);\n", c.typ, i, c.typ, c.expr)
+		}
+		for i, c := range copies {
+			fmt.Fprintf(&e.out, "            %s = __phi_%d;\n", c.lhs, i)
+		}
+		e.out.WriteString("        }\n")
 	}
 	fmt.Fprintf(&e.out, "        goto L_%s;\n", sanitize(to.GetName()))
 }
@@ -1728,15 +1818,24 @@ func (e *ssaEmitter) expression(value ssa.Value) string {
 				return "0"
 			}
 		}
+		leftPtr := e.isPointerOperand(left)
+		rightPtr := e.isPointerOperand(right)
 		switch binop.Op {
 		case ssa.OpAdd, ssa.OpSub:
-			// LowIR adds byte offsets. Cast pointer operands to a byte
-			// pointer so C does not scale the offset by the pointee size.
-			if isPointerSSA(left.GetType()) {
+			if leftPtr && rightPtr {
+				// Adding or subtracting two pointer-typed values at byte
+				// granularity must use integer arithmetic (C forbids ptr + ptr).
+				leftText = fmt.Sprintf("((uintptr_t)(%s))", leftText)
+				rightText = fmt.Sprintf("((uintptr_t)(%s))", rightText)
+			} else if leftPtr {
 				leftText = fmt.Sprintf("((uint8_t *)(uintptr_t)(%s))", leftText)
-			}
-			if isPointerSSA(right.GetType()) {
-				rightText = fmt.Sprintf("((uint8_t *)(uintptr_t)(%s))", rightText)
+			} else if rightPtr {
+				if binop.Op == ssa.OpSub {
+					leftText = fmt.Sprintf("((uintptr_t)(%s))", leftText)
+					rightText = fmt.Sprintf("((uintptr_t)(%s))", rightText)
+				} else {
+					rightText = fmt.Sprintf("((uint8_t *)(uintptr_t)(%s))", rightText)
+				}
 			}
 			// A 32-bit subtraction is carried as an unsigned constant. Render
 			// it as a subtraction instead of adding 4294963200.
@@ -1747,6 +1846,9 @@ func (e *ssaEmitter) expression(value ssa.Value) string {
 				case leftNegative && rightNegative:
 					return fmt.Sprintf("(-0x%xULL)", leftMagnitude+rightMagnitude)
 				case leftNegative:
+					if rightPtr {
+						return fmt.Sprintf("((uintptr_t)(%s) - 0x%xULL)", rightText, leftMagnitude)
+					}
 					return fmt.Sprintf("(0x%xULL - %s)", leftMagnitude, rightText)
 				case rightNegative:
 					return fmt.Sprintf("(%s - 0x%xULL)", leftText, rightMagnitude)
@@ -1754,24 +1856,97 @@ func (e *ssaEmitter) expression(value ssa.Value) string {
 			} else if rightNegative {
 				return fmt.Sprintf("(%s + 0x%xULL)", leftText, rightMagnitude)
 			} else if leftNegative {
+				if rightPtr {
+					return fmt.Sprintf("(-0x%xULL - (uintptr_t)(%s))", leftMagnitude, rightText)
+				}
 				return fmt.Sprintf("(-0x%xULL - %s)", leftMagnitude, rightText)
 			}
-		case ssa.OpAnd, ssa.OpOr, ssa.OpXor, ssa.OpShl, ssa.OpShr:
+		case ssa.OpMul, ssa.OpDiv, ssa.OpMod:
+			if leftPtr {
+				if e.isSignedOperand(right) {
+					leftText = fmt.Sprintf("((intptr_t)(%s))", leftText)
+				} else {
+					leftText = fmt.Sprintf("((uintptr_t)(%s))", leftText)
+				}
+			}
+			if rightPtr {
+				if e.isSignedOperand(left) {
+					rightText = fmt.Sprintf("((intptr_t)(%s))", rightText)
+				} else {
+					rightText = fmt.Sprintf("((uintptr_t)(%s))", rightText)
+				}
+			}
+		case ssa.OpEq, ssa.OpNotEq, ssa.OpLt, ssa.OpLtEq, ssa.OpGt, ssa.OpGtEq:
+			if leftPtr || rightPtr {
+				if e.isSignedOperand(left) || e.isSignedOperand(right) {
+					if leftPtr {
+						leftText = fmt.Sprintf("((intptr_t)(%s))", leftText)
+					}
+					if rightPtr {
+						rightText = fmt.Sprintf("((intptr_t)(%s))", rightText)
+					}
+				} else {
+					if leftPtr {
+						leftText = fmt.Sprintf("((uintptr_t)(%s))", leftText)
+					}
+					if rightPtr {
+						rightText = fmt.Sprintf("((uintptr_t)(%s))", rightText)
+					}
+				}
+			}
+		case ssa.OpShr:
+			if e.isSignedOperand(left) {
+				if leftPtr {
+					leftText = fmt.Sprintf("((intptr_t)(%s))", leftText)
+				} else {
+					leftText = fmt.Sprintf("((%s)(%s))", CTypeName(e.cType(left.GetType())), leftText)
+				}
+			} else {
+				leftCType := "uint64_t"
+				if left != nil && left.GetType() != nil && !leftPtr {
+					if bits := typeBits(left.GetType().String(), 64); bits > 0 && bits < 64 {
+						leftCType = CTypeName(unsignedType(int64((bits + 7) / 8)))
+					}
+				}
+				leftText = fmt.Sprintf("((%s)(uintptr_t)(%s))", leftCType, leftText)
+			}
+			rightText = fmt.Sprintf("((uint64_t)(uintptr_t)(%s))", rightText)
+		case ssa.OpAnd, ssa.OpOr, ssa.OpXor, ssa.OpShl:
 			leftText = fmt.Sprintf("((uint64_t)(uintptr_t)(%s))", leftText)
 			rightText = fmt.Sprintf("((uint64_t)(uintptr_t)(%s))", rightText)
 		case ssa.OpAndNot:
 			leftText = fmt.Sprintf("((uint64_t)(uintptr_t)(%s))", leftText)
 			rightText = fmt.Sprintf("(~((uint64_t)(uintptr_t)(%s)))", rightText)
 		}
-		return fmt.Sprintf("(%s %s %s)", leftText, operator, rightText)
+		expr := fmt.Sprintf("(%s %s %s)", leftText, operator, rightText)
+		switch binop.Op {
+		case ssa.OpAdd, ssa.OpSub, ssa.OpMul, ssa.OpShl:
+			if !leftPtr && !rightPtr {
+				if resType := e.cType(binop.GetType()); resType != nil && (resType.Kind == TypeUInt || resType.Kind == TypeInt) && resType.Bits > 0 && resType.Bits < 64 {
+					expr = fmt.Sprintf("((%s)%s)", CTypeName(resType), expr)
+				}
+			}
+		}
+		return expr
 	}
 	if unop, ok := ssa.ToUnOp(value); ok {
 		inner, _ := e.fn.GetValueById(unop.X)
 		switch unop.Op {
 		case ssa.OpNeg:
-			return "(-" + e.expression(inner) + ")"
+			innerText := e.expression(inner)
+			if e.isPointerOperand(inner) {
+				innerText = fmt.Sprintf("((uintptr_t)(%s))", innerText)
+			}
+			return "(-" + innerText + ")"
 		case ssa.OpBitwiseNot:
-			return "(~" + e.expression(inner) + ")"
+			innerText := e.expression(inner)
+			if isBooleanValue(value) || isBooleanValue(inner) {
+				return "(!(" + innerText + "))"
+			}
+			if e.isPointerOperand(inner) {
+				innerText = fmt.Sprintf("((uintptr_t)(%s))", innerText)
+			}
+			return "(~" + innerText + ")"
 		}
 		return e.expression(inner)
 	}
@@ -1832,6 +2007,20 @@ func (e *ssaEmitter) call(call *ssa.Call) string {
 			}
 		}
 		args = append(args, text)
+	}
+	switch rawName {
+	case "__reify_fp_min":
+		if len(args) >= 2 {
+			return fmt.Sprintf("((%s) < (%s) ? (%s) : (%s))", args[0], args[1], args[0], args[1])
+		}
+	case "__reify_fp_max":
+		if len(args) >= 2 {
+			return fmt.Sprintf("((%s) > (%s) ? (%s) : (%s))", args[0], args[1], args[0], args[1])
+		}
+	case "__reify_fp_select":
+		if len(args) >= 3 {
+			return fmt.Sprintf("((%s) ? (%s) : (%s))", args[0], args[1], args[2])
+		}
 	}
 	if _, isFunction := callee.(*ssa.Function); !isFunction {
 		return e.indirectCall(call, callee, args)
@@ -2226,6 +2415,17 @@ func (e *ssaEmitter) effect(effect *ssamachine.Effect) {
 }
 
 func (e *ssaEmitter) effectType(effect *ssamachine.Effect) *CType {
+	var val ssa.Value
+	if effect.Kind == ssamachine.Load {
+		val = effect.Result
+	} else {
+		val = effect.Value
+	}
+	if val != nil && val.GetType() != nil && strings.HasPrefix(val.GetType().String(), "f") {
+		if typ := e.cType(val.GetType()); typ != nil && typ.Kind == TypeFloat {
+			return typ
+		}
+	}
 	if effect.Width > 0 {
 		// Effect widths are in bits; the type helpers take a byte size.
 		bytes := int64((effect.Width + 7) / 8)
@@ -2241,7 +2441,7 @@ func (e *ssaEmitter) effectType(effect *ssamachine.Effect) *CType {
 
 func (e *ssaEmitter) cType(typ ssa.Type) *CType {
 	if typ == nil {
-		return unsignedType(int64(e.p.pointerSize * 8))
+		return unsignedType(e.p.pointerSize)
 	}
 	name := typ.String()
 	switch typ.GetTypeKind() {
@@ -2258,16 +2458,17 @@ func (e *ssaEmitter) cType(typ ssa.Type) *CType {
 			return &CType{Kind: TypeFloat, Bits: int64(bits), Size: int64(bits / 8)}
 		}
 		bits := typeBits(name, 64)
+		bytes := int64((bits + 7) / 8)
 		if isUnsignedSpelling(name) {
 			// lowir2ssa spells an unsigned integer iN and a signed one intN.
 			// Keeping the distinction here keeps the rendered C unsigned.
-			return unsignedType(int64(bits))
+			return unsignedType(bytes)
 		}
-		return signedType(int64(bits))
+		return signedType(bytes)
 	case ssa.AnyTypeKind, ssa.UndefinedTypeKind, ssa.NullTypeKind:
-		return unsignedType(int64(e.p.pointerSize * 8))
+		return unsignedType(e.p.pointerSize)
 	}
-	return unsignedType(int64(e.p.pointerSize * 8))
+	return unsignedType(e.p.pointerSize)
 }
 
 // isUnsignedSpelling reports the iN integer spelling used for unsigned values.
@@ -2346,8 +2547,27 @@ func (e *ssaEmitter) constantExpression(constant *ssa.ConstInst) string {
 		}
 		return "0"
 	case float32:
-		return strconv.FormatFloat(float64(value), 'g', -1, 32)
+		f := float64(value)
+		if math.IsNaN(f) {
+			return "(0.0f / 0.0f)"
+		}
+		if math.IsInf(f, 1) {
+			return "(1.0f / 0.0f)"
+		}
+		if math.IsInf(f, -1) {
+			return "(-1.0f / 0.0f)"
+		}
+		return strconv.FormatFloat(f, 'g', -1, 32)
 	case float64:
+		if math.IsNaN(value) {
+			return "(0.0 / 0.0)"
+		}
+		if math.IsInf(value, 1) {
+			return "(1.0 / 0.0)"
+		}
+		if math.IsInf(value, -1) {
+			return "(-1.0 / 0.0)"
+		}
 		return strconv.FormatFloat(value, 'g', -1, 64)
 	}
 	return "0"
@@ -2475,14 +2695,11 @@ func isLoadMarker(value ssa.Value) bool {
 		raw, _ := constant.GetRawValue().(string)
 		return strings.HasPrefix(raw, "load:")
 	}
-	if cast, ok := ssa.ToTypeCast(value); ok {
-		inner, ok := cast.GetValueById(cast.Value)
-		return ok && isLoadMarker(inner)
-	}
 	// A reify conversion materializes a memory read as an undefined value plus
 	// a memory fact. The fact alone is not enough: a folded read records its
 	// fact at the reused value, so only an undefined value stands for a read
-	// the renderer has to write back.
+	// the renderer has to write back. A TypeCast of a load marker is its own
+	// SSA cast instruction and must not be suppressed as a load marker.
 	if _, ok := ssa.ToUndefined(value); !ok {
 		return false
 	}
@@ -2879,6 +3096,9 @@ func (e *ssaEmitter) indexText(index string) string {
 	if typ := e.declaredType(index); typ != nil && (typ.Kind == TypePointer || typ.Kind == TypeArray || typ.Kind == TypeVoid) {
 		return fmt.Sprintf("((uint64_t)(uintptr_t)(%s))", index)
 	}
+	if !validIdentifier(index) && strings.Contains(index, "*)") {
+		return fmt.Sprintf("((uint64_t)(uintptr_t)(%s))", index)
+	}
 	return index
 }
 
@@ -3006,13 +3226,20 @@ func (e *ssaEmitter) lvalue(info addressInfo, fallback *CType) string {
 		return fmt.Sprintf("(*(%s *)(uintptr_t)0)", CTypeName(fallback))
 	}
 	if info.index != "" {
-		if typ == nil || (typ.Kind != TypePointer && typ.Kind != TypeArray) {
+		elem := elemType(typ)
+		elemSize := int64(0)
+		if elem != nil {
+			elemSize = elem.SizeBytes()
+		}
+		strideMismatch := info.stride > 0 && elemSize > 0 && elemSize != info.stride
+		isVoidPtr := typ != nil && typ.Kind == TypePointer && (typ.Elem == nil || typ.Elem.Kind == TypeVoid)
+		if typ == nil || (typ.Kind != TypePointer && typ.Kind != TypeArray) || (isVoidPtr && info.stride > 0 && fallback != nil && fallback.SizeBytes() != info.stride) || strideMismatch {
 			scaled := e.indexText(info.index)
 			if info.stride > 1 {
 				scaled = fmt.Sprintf("((%s) * %d)", e.indexText(info.index), info.stride)
 				e.noteLine(fmt.Sprintf("stride 0x%x", info.stride))
 			}
-			address := fmt.Sprintf("(%s + (%s))", base, scaled)
+			address := fmt.Sprintf("(((uint8_t *)(uintptr_t)(%s)) + (%s))", base, scaled)
 			address = offsetExpression(address, info.disp)
 			return fmt.Sprintf("(*(%s *)(uintptr_t)%s)", CTypeName(fallback), address)
 		}
@@ -3020,9 +3247,9 @@ func (e *ssaEmitter) lvalue(info addressInfo, fallback *CType) string {
 		if base == "frame" && typ.Kind == TypePointer && typ.Elem != nil && typ.Elem.Kind == TypeStruct {
 			indexedBase = fmt.Sprintf("((%s)(uintptr_t)(%s))", CTypeName(typ), base)
 		}
-		if typ.Kind == TypePointer && !e.namedPointer(base) && indexedBase == base {
+		if typ.Kind == TypePointer && (isVoidPtr || !e.namedPointer(base)) && indexedBase == base {
 			cast := CTypeName(typ)
-			if typ.Elem == nil || typ.Elem.Kind == TypeVoid {
+			if isVoidPtr {
 				cast = CTypeName(fallback) + " *"
 			}
 			indexedBase = fmt.Sprintf("((%s)(uintptr_t)(%s))", cast, base)
@@ -3033,10 +3260,21 @@ func (e *ssaEmitter) lvalue(info addressInfo, fallback *CType) string {
 			}
 		}
 		text := fmt.Sprintf("%s[%s]", indexedBase, e.indexText(info.index))
-		elem := elemType(typ)
 		if suffix, resolved, ok := e.resolveMember(elem, info.disp); ok {
 			text += suffix
 			_ = resolved
+		} else if info.disp != 0 {
+			// Preserve nonzero displacement when the element type is scalar or has no matching member.
+			scaled := e.indexText(info.index)
+			stride := info.stride
+			if stride <= 0 && elemSize > 0 {
+				stride = elemSize
+			}
+			if stride > 1 {
+				scaled = fmt.Sprintf("((%s) * %d)", scaled, stride)
+			}
+			address := offsetExpression(fmt.Sprintf("(((uint8_t *)(uintptr_t)(%s)) + (%s))", base, scaled), info.disp)
+			return fmt.Sprintf("(*(%s *)(uintptr_t)%s)", CTypeName(fallback), address)
 		}
 		return text
 	}
@@ -3591,6 +3829,8 @@ func binaryOperator(op ssa.BinaryOpcode) string {
 		return "*"
 	case ssa.OpDiv:
 		return "/"
+	case ssa.OpMod:
+		return "%"
 	case ssa.OpAnd, ssa.OpAndNot:
 		return "&"
 	case ssa.OpOr:
@@ -3632,6 +3872,57 @@ func isPointerSSA(typ ssa.Type) bool {
 		return false
 	}
 	return strings.HasPrefix(typ.String(), "ptr") || typ.GetTypeKind() == ssa.PointerKind
+}
+
+func (e *ssaEmitter) isPointerOperand(val ssa.Value) bool {
+	if val == nil {
+		return false
+	}
+	if isPointerSSA(val.GetType()) {
+		return true
+	}
+	if e.fn != nil {
+		if typ := e.valueType(val.GetId()); typ != nil && (typ.Kind == TypePointer || typ.Kind == TypeArray) {
+			return true
+		}
+	}
+	return false
+}
+
+func (e *ssaEmitter) isSignedOperand(val ssa.Value) bool {
+	if val == nil || val.GetType() == nil {
+		return false
+	}
+	if val.GetType().GetTypeKind() != ssa.NumberTypeKind {
+		return false
+	}
+	name := val.GetType().String()
+	if strings.HasPrefix(name, "ptr") || strings.HasPrefix(name, "f") || isUnsignedSpelling(name) {
+		return false
+	}
+	return true
+}
+
+func isBooleanValue(val ssa.Value) bool {
+	if val == nil {
+		return false
+	}
+	if typ := val.GetType(); typ != nil {
+		if typ.GetTypeKind() == ssa.BooleanTypeKind {
+			return true
+		}
+		name := typ.String()
+		if name == "i1" || name == "int1" || name == "bool" {
+			return true
+		}
+	}
+	if binop, ok := ssa.ToBinOp(val); ok {
+		switch binop.Op {
+		case ssa.OpEq, ssa.OpNotEq, ssa.OpLt, ssa.OpLtEq, ssa.OpGt, ssa.OpGtEq:
+			return true
+		}
+	}
+	return false
 }
 
 func (e *ssaEmitter) addressExpression(value ssa.Value, info addressInfo) (string, bool) {

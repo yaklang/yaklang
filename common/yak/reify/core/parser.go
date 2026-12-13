@@ -38,6 +38,10 @@ type ParseRequest struct {
 	// only in a relocation; a parser that reads such a displacement must
 	// consult this list, or every branch resolves to the next word.
 	Relocations []Relocation
+	// ReadMemory optionally reads bytes from the containing image at a virtual
+	// address (for example, read-only jump tables in .rdata/.rodata). Parsers
+	// degrade gracefully when it is nil.
+	ReadMemory func(address uint64, size int) ([]byte, bool)
 }
 
 // AsmSyntax selects the textual assembly dialect. The empty value uses the

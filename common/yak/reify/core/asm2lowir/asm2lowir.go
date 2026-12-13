@@ -229,6 +229,7 @@ func parseRange(ctx context.Context, artifact *core.Artifact, config Config, bou
 				Syntax:       config.Syntax,
 				WithAssembly: config.WithAssembly,
 				Relocations:  regionRelocations(artifact, region),
+				ReadMemory:   artifactMemoryReader(artifact),
 			})
 			if err := ctx.Err(); err != nil {
 				return nil, err
@@ -667,6 +668,30 @@ func discover(artifact *core.Artifact, config Config) ([]core.FunctionBoundary, 
 // parseFunctionSafely decodes one function. A malformed instruction stream can
 // index outside its operands before the parser reports an error; the recovery
 // turns that into a diagnostic for this function instead of aborting the image.
+func artifactMemoryReader(artifact *core.Artifact) func(address uint64, size int) ([]byte, bool) {
+	if artifact == nil || artifact.Image == nil || artifact.Reader == nil {
+		return nil
+	}
+	return func(address uint64, size int) ([]byte, bool) {
+		if size <= 0 {
+			return nil, false
+		}
+		section, ok := artifact.Image.SectionAt(address)
+		if !ok || section.VirtualAddress == 0 || section.FileSize == 0 {
+			return nil, false
+		}
+		delta := address - section.VirtualAddress
+		if delta >= section.FileSize || uint64(size) > section.FileSize-delta {
+			return nil, false
+		}
+		data, err := artifact.Reader.Bytes(section.FileOffset+delta, uint64(size))
+		if err != nil || len(data) < size {
+			return nil, false
+		}
+		return data, true
+	}
+}
+
 func parseFunctionSafely(ctx context.Context, parser core.Parser, request core.ParseRequest) (result *core.ParseResult, err error) {
 	defer func() {
 		if recovered := recover(); recovered != nil {

@@ -131,6 +131,10 @@ func (c *converter) emitMasked(value ssa.Value, bits uint16) ssa.Value {
 	return c.typedBinOp(ssa.OpAnd, c.normalizeUnsigned(value, bits), c.emitConstTyped(mask, utyp), integerType(bits))
 }
 
+func (c *converter) isUnresolvedValue(v ssa.Value) bool {
+	return v == nil || (v.IsUndefined() && !c.isMemoryRead(v))
+}
+
 func (c *converter) lowerRotate(instruction core.Instruction, left bool) (ssa.Value, bool) {
 	if len(instruction.Operands) < 3 {
 		return nil, false
@@ -141,7 +145,7 @@ func (c *converter) lowerRotate(instruction core.Instruction, left bool) (ssa.Va
 	}
 	val := c.operandValue(instruction.Operands[1])
 	count := c.operandValue(instruction.Operands[2])
-	if val == nil || count == nil || val.IsUndefined() || count.IsUndefined() {
+	if c.isUnresolvedValue(val) || c.isUnresolvedValue(count) {
 		return nil, false
 	}
 	return c.emitRotate(val, count, bits, left)
@@ -161,7 +165,7 @@ func (c *converter) lowerARM64Extr(instruction core.Instruction) (ssa.Value, boo
 	}
 	val := c.operandValue(instruction.Operands[1])
 	count := c.operandValue(instruction.Operands[3])
-	if val == nil || count == nil || val.IsUndefined() || count.IsUndefined() {
+	if c.isUnresolvedValue(val) || c.isUnresolvedValue(count) {
 		return nil, false
 	}
 	return c.emitRotate(val, count, bits, false)
@@ -248,7 +252,7 @@ func (c *converter) lowerX86Div(instruction core.Instruction, signed, remainder 
 	high := c.operandValue(instruction.Operands[1])
 	low := c.operandValue(instruction.Operands[2])
 	divisor := c.operandValue(instruction.Operands[3])
-	if high == nil || low == nil || divisor == nil || high.IsUndefined() || low.IsUndefined() || divisor.IsUndefined() {
+	if c.isUnresolvedValue(high) || c.isUnresolvedValue(low) || c.isUnresolvedValue(divisor) {
 		return nil, false
 	}
 	if signed {
@@ -357,6 +361,13 @@ func (c *converter) isZeroConstantValue(v ssa.Value, bits uint16) bool {
 			return num == 0
 		}
 	}
+	if bin, ok := ssa.ToBinOp(v); ok && (bin.Op == ssa.OpXor || bin.Op == ssa.OpSub) {
+		lv, okL := c.function.GetValueById(bin.X)
+		rv, okR := c.function.GetValueById(bin.Y)
+		if okL && okR && c.sameSourceValue(lv, rv, bits) {
+			return true
+		}
+	}
 	return false
 }
 
@@ -414,7 +425,7 @@ func (c *converter) lowerARM64Bitfield(name string, instruction core.Instruction
 	src := c.operandValue(instruction.Operands[1])
 	lsbVal := c.operandValue(instruction.Operands[2])
 	widthVal := c.operandValue(instruction.Operands[3])
-	if src == nil || lsbVal == nil || widthVal == nil || src.IsUndefined() {
+	if c.isUnresolvedValue(src) || lsbVal == nil || widthVal == nil {
 		return nil, false
 	}
 	lsbConst, okL := ssa.ToConstInst(lsbVal)
@@ -541,7 +552,7 @@ func (c *converter) lowerPPCRotate(name string, instruction core.Instruction) (s
 	val := c.operandValue(instruction.Operands[1])
 	shiftVal := c.operandValue(instruction.Operands[2])
 	boundVal := c.operandValue(instruction.Operands[3])
-	if val == nil || val.IsUndefined() || shiftVal == nil || boundVal == nil {
+	if c.isUnresolvedValue(val) || shiftVal == nil || boundVal == nil {
 		return nil, false
 	}
 	shiftConst, okShift := ssa.ToConstInst(shiftVal)

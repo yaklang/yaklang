@@ -42,9 +42,10 @@ func parse(ctx context.Context, profile Profile, request core.ParseRequest) (*co
 		}
 		return nil, fmt.Errorf("%s", message)
 	}
-	functions, blockIDs := buildFunctions(decoded, diagnostics)
+	jumpTables := resolveJumpTables(decoded, profile, request.ReadMemory)
+	functions, blockIDs := buildFunctions(decoded, diagnostics, jumpTables)
 	result := &core.ParseResult{
-		IR:          liftFunctions(profile, request.Target, functions, blockIDs, diagnostics),
+		IR:          liftFunctions(profile, request.Target, functions, blockIDs, jumpTables, diagnostics),
 		Diagnostics: diagnostics.finish(),
 	}
 	if request.WithAssembly {
@@ -151,7 +152,7 @@ func hasDecodedAddress(decoded []instruction, target uint64) bool {
 	return idx < len(decoded) && decoded[idx].address == target
 }
 
-func buildFunctions(decoded []instruction, diagnostics *diagnostics) ([]function, map[uint64]core.BlockID) {
+func buildFunctions(decoded []instruction, diagnostics *diagnostics, jumpTables map[uint64]resolvedJumpTable) ([]function, map[uint64]core.BlockID) {
 	if len(decoded) == 0 {
 		return nil, nil
 	}
@@ -189,6 +190,13 @@ func buildFunctions(decoded []instruction, diagnostics *diagnostics) ([]function
 		if instruction.inst.Op == x86asm.JMP {
 			if target, ok := directTarget(instruction); ok {
 				addStart(target, instruction.address)
+			} else if jt, ok := jumpTables[instruction.address]; ok {
+				for _, target := range jt.targets {
+					addStart(target, instruction.address)
+				}
+				if jt.defaultTarget != 0 {
+					addStart(jt.defaultTarget, instruction.address)
+				}
 			}
 			if hasNext {
 				starts[next] = true

@@ -204,10 +204,18 @@ func convertInto(ctx context.Context, program *ssa.Program, ir *core.LowIR, sett
 		undefined:       make(map[string]ssa.Value),
 		memoryValid:     make(map[string]bool),
 		memoryKind:      make(map[string]memorySlotKind),
+		memorySlotVal:   make(map[string]ssa.Value),
+		memBlockOut:     make(map[core.BlockID]memState),
+		memJoinInvalid:  make(map[core.BlockID]map[string]bool),
+		memJoinOther:    make(map[core.BlockID]bool),
+		memWritten:      make(map[string]bool),
 		frameValues:     make(map[ssa.Value]bool),
 		stackArgParams:  make(map[int64]ssa.Value),
 		spDerived:       make(map[ssa.Value]bool),
 		frameDerived:    make(map[ssa.Value]bool),
+		fpMasks:         make(map[int64]ssa.Value),
+		fpMaskHalves:    make(map[int64]fpMaskHalf),
+		blockRetLive:    make(map[core.BlockID]retLiveness),
 		diagnostics:     make([]core.Diagnostic, 0),
 	}
 	names := settings.LowIRPasses
@@ -437,6 +445,19 @@ type loopPhiRef struct {
 	phi *ssa.Phi
 }
 
+type fpMaskHalf struct {
+	cond    ssa.Value
+	val     ssa.Value
+	negated bool
+}
+
+type retLiveness struct {
+	xmm0IsFloat bool
+	xmm0Unread  bool
+	raxUnread   bool
+	lastIsFP    bool
+}
+
 type converter struct {
 	ctx         context.Context
 	program     *ssa.Program
@@ -479,6 +500,7 @@ type converter struct {
 	domOutCache     map[domRegKey]ssa.Value
 	idom            map[core.BlockID]core.BlockID
 	predsOf         map[core.BlockID][]core.BlockID
+	frontier        map[core.BlockID][]core.BlockID
 	current         core.BlockID
 	types           map[core.ValueType]ssa.Type
 	signedTypes     map[uint16]ssa.Type
@@ -492,7 +514,12 @@ type converter struct {
 	// memoryCurrent holds the value of a slot whose last store stored a memory
 	// read. A read is an undefined value, and YakSSA deletes it when the slot's
 	// variable is overwritten, so the slot value lives here instead.
-	memoryCurrent map[string]ssa.Value
+	memoryCurrent  map[string]ssa.Value
+	memorySlotVal  map[string]ssa.Value
+	memBlockOut    map[core.BlockID]memState
+	memJoinInvalid map[core.BlockID]map[string]bool
+	memJoinOther   map[core.BlockID]bool
+	memWritten     map[string]bool
 	// stackStores collects the values a cdecl caller stores for its arguments.
 	stackStores []ssa.Value
 	// frameParam is the entry stack pointer. A positive frame offset is a
@@ -519,10 +546,15 @@ type converter struct {
 	sourceFunction core.Function
 	// machine is the side table a C renderer reads. It is nil unless the
 	// conversion was asked for it.
-	machine   *ssamachine.Machine
-	anchor    ssa.Value
-	effectSeq int
-	pointer   int64
+	machine      *ssamachine.Machine
+	anchor       ssa.Value
+	effectSeq    int
+	pointer      int64
+	fpMasks      map[int64]ssa.Value
+	fpMaskHalves map[int64]fpMaskHalf
+	blockRetLive map[core.BlockID]retLiveness
+	retLive      retLiveness
+	hasFPArg0    bool
 }
 
 func (c *converter) convertFunction(function core.Function) error {
@@ -608,6 +640,7 @@ func (c *converter) convertFunction(function core.Function) error {
 	c.collectLoopCarried(function)
 	c.bindParameters()
 	c.planMergePhis(function)
+	c.planMemoryJoins(function)
 	for _, block := range function.Blocks {
 		if err := c.convertBlock(block); err != nil {
 			return err
@@ -673,6 +706,12 @@ func (c *converter) resetFunctionState() {
 	c.memoryValid = resetMap(c.memoryValid)
 	c.memoryKind = resetMap(c.memoryKind)
 	c.memoryCurrent = resetMap(c.memoryCurrent)
+	c.memorySlotVal = resetMap(c.memorySlotVal)
+	c.memBlockOut = resetMap(c.memBlockOut)
+	c.memJoinInvalid = resetMap(c.memJoinInvalid)
+	c.memJoinOther = resetMap(c.memJoinOther)
+	c.memWritten = resetMap(c.memWritten)
+	c.frontier = resetMap(c.frontier)
 	c.stackStores = c.stackStores[:0]
 	c.frameValues = resetMap(c.frameValues)
 	c.stackArgParams = resetMap(c.stackArgParams)
@@ -680,6 +719,11 @@ func (c *converter) resetFunctionState() {
 	c.stackParamStart = 0
 	c.spDerived = resetMap(c.spDerived)
 	c.frameDerived = resetMap(c.frameDerived)
+	c.fpMasks = resetMap(c.fpMasks)
+	c.fpMaskHalves = resetMap(c.fpMaskHalves)
+	c.blockRetLive = resetMap(c.blockRetLive)
+	c.retLive = retLiveness{}
+	c.hasFPArg0 = false
 	c.anchor = nil
 	c.effectSeq = 0
 }
@@ -777,6 +821,9 @@ func (c *converter) collectLoopCarried(function core.Function) {
 
 func (c *converter) prepareLoopPhis(blockID core.BlockID) {
 	for _, key := range c.loopCarried[blockID] {
+		if !c.memoryValidAt(key) {
+			continue
+		}
 		c.loopPhi("mem:"+key, c.memoryVariable(c.memoryName(key)))
 	}
 }
@@ -825,7 +872,14 @@ func (c *converter) bindParameters() {
 			c.assignRegister(name, value)
 		}
 	}
-	for index, name := range c.argumentRegisters() {
+	argRegs := c.argumentRegisters()
+	entryFloatArgs := c.detectEntryFloatArgs()
+	isWin64 := len(argRegs) == 4 && strings.EqualFold(argRegs[0], "rcx")
+	intUsed := map[string]bool{}
+	if len(entryFloatArgs) > 0 {
+		intUsed = c.detectEntryIntArgs(argRegs)
+	}
+	for index, name := range argRegs {
 		parameter := ssa.NewParam(fmt.Sprintf("arg%d", index), false, c.builder)
 		if parameter == nil {
 			continue
@@ -833,9 +887,155 @@ func (c *converter) bindParameters() {
 		parameter.FormalParameterIndex = index
 		c.function.Params = append(c.function.Params, parameter.GetId())
 		ssa.MarkObjectFact(parameter, ssadb.MemObjectParam, -1, 0, 0)
+		xmmName := fmt.Sprintf("xmm%d", index)
+		if isWin64 && !intUsed[c.registerView(name, 0).canonical] {
+			if ft, ok := entryFloatArgs[xmmName]; ok {
+				parameter.SetType(c.typeFor(ft))
+				c.assignRegister(xmmName, parameter)
+				if index == 0 {
+					c.hasFPArg0 = true
+				}
+				continue
+			}
+		}
 		c.assignRegister(name, parameter)
 	}
+	if !isWin64 && len(entryFloatArgs) > 0 && c.facts.Registers.Naming == core.RegisterNamingX86 {
+		// On SysV AMD64, floating-point arguments arrive in xmm0..xmm7 independently
+		// of the integer argument register file.
+		maxXMM := -1
+		for i := 0; i < 8; i++ {
+			if _, ok := entryFloatArgs[fmt.Sprintf("xmm%d", i)]; ok {
+				maxXMM = i
+			}
+		}
+		anyIntUsed := false
+		for _, used := range intUsed {
+			if used {
+				anyIntUsed = true
+				break
+			}
+		}
+		if maxXMM >= 0 && !anyIntUsed {
+			// Replace unused integer param list with float params so all-FP SysV
+			// functions have exact positional arity.
+			c.function.Params = c.function.Params[:0]
+			for i := 0; i <= maxXMM; i++ {
+				xmmName := fmt.Sprintf("xmm%d", i)
+				ft, ok := entryFloatArgs[xmmName]
+				if !ok {
+					ft = core.ValueType{Kind: core.TypeFloat, Bits: 64}
+				}
+				parameter := ssa.NewParam(fmt.Sprintf("arg%d", i), false, c.builder)
+				if parameter == nil {
+					continue
+				}
+				parameter.FormalParameterIndex = i
+				parameter.SetType(c.typeFor(ft))
+				c.function.Params = append(c.function.Params, parameter.GetId())
+				c.assignRegister(xmmName, parameter)
+				if i == 0 {
+					c.hasFPArg0 = true
+				}
+			}
+		} else if maxXMM >= 0 {
+			for i := 0; i <= maxXMM; i++ {
+				xmmName := fmt.Sprintf("xmm%d", i)
+				ft, ok := entryFloatArgs[xmmName]
+				if !ok {
+					continue
+				}
+				idx := len(c.function.Params)
+				parameter := ssa.NewParam(fmt.Sprintf("arg%d", idx), false, c.builder)
+				if parameter == nil {
+					continue
+				}
+				parameter.FormalParameterIndex = idx
+				parameter.SetType(c.typeFor(ft))
+				c.function.Params = append(c.function.Params, parameter.GetId())
+				c.assignRegister(xmmName, parameter)
+				if i == 0 {
+					c.hasFPArg0 = true
+				}
+			}
+		}
+	}
 	c.stackParamStart = len(c.function.Params)
+}
+
+// detectEntryFloatArgs scans the function's entry block (and blocks before any
+// write to an XMM register) for scalar float reads of xmm0..xmm7.
+func (c *converter) detectEntryFloatArgs() map[string]core.ValueType {
+	if c.facts.Registers.Naming != core.RegisterNamingX86 {
+		return nil
+	}
+	written := make(map[string]bool)
+	live := make(map[string]core.ValueType)
+	for _, block := range c.sourceFunction.Blocks {
+		for _, inst := range block.Instructions {
+			switch inst.Kind {
+			case core.OpReadRegister:
+				if len(inst.Operands) == 0 {
+					continue
+				}
+				op := inst.Operands[0]
+				lower := strings.ToLower(op.Name)
+				if !strings.HasPrefix(lower, "xmm") || written[lower] {
+					continue
+				}
+				if op.Type.Kind == core.TypeFloat {
+					if _, exists := live[lower]; !exists {
+						live[lower] = op.Type
+					}
+				}
+			case core.OpWriteRegister:
+				if len(inst.Operands) == 0 {
+					continue
+				}
+				lower := strings.ToLower(inst.Operands[0].Name)
+				if strings.HasPrefix(lower, "xmm") {
+					written[lower] = true
+				}
+			}
+		}
+	}
+	return live
+}
+
+// detectEntryIntArgs reports which canonical integer argument registers are read
+// before being written in the function.
+func (c *converter) detectEntryIntArgs(argRegs []string) map[string]bool {
+	want := make(map[string]bool, len(argRegs))
+	for _, name := range argRegs {
+		if canon := c.registerView(name, 0).canonical; canon != "" {
+			want[canon] = true
+		}
+	}
+	written := make(map[string]bool, len(argRegs))
+	live := make(map[string]bool, len(argRegs))
+	for _, block := range c.sourceFunction.Blocks {
+		for _, inst := range block.Instructions {
+			switch inst.Kind {
+			case core.OpReadRegister:
+				if len(inst.Operands) == 0 {
+					continue
+				}
+				canon := c.registerView(inst.Operands[0].Name, inst.Operands[0].Type.Bits).canonical
+				if want[canon] && !written[canon] {
+					live[canon] = true
+				}
+			case core.OpWriteRegister:
+				if len(inst.Operands) == 0 {
+					continue
+				}
+				canon := c.registerView(inst.Operands[0].Name, inst.Operands[0].Type.Bits).canonical
+				if want[canon] {
+					written[canon] = true
+				}
+			}
+		}
+	}
+	return live
 }
 
 // entryRegisters lists the frame registers that start with ABI-defined values.
@@ -862,6 +1062,12 @@ func (c *converter) convertBlock(block core.Block) error {
 	}
 	c.current = block.ID
 	c.builder.CurrentBlock = ssaBlock
+	c.retLive = c.initialBlockRetLive(block.ID)
+	defer func() {
+		c.blockRetLive[block.ID] = c.retLive
+	}()
+	c.enterBlockMemory(block.ID)
+	defer c.leaveBlockMemory(block.ID)
 	c.prepareLoopPhis(block.ID)
 	for _, instruction := range block.Instructions {
 		if err := c.ctx.Err(); err != nil {
@@ -946,7 +1152,11 @@ func (c *converter) convertInstruction(instruction core.Instruction) {
 	case core.OpUDiv:
 		c.emitOrderedBinary(instruction, ssa.OpDiv, false)
 	case core.OpSDiv:
-		c.emitOrderedBinary(instruction, ssa.OpDiv, true)
+		if len(instruction.Results) == 1 && instruction.Results[0].Type.Kind == core.TypeFloat {
+			c.emitBinary(instruction, ssa.OpDiv)
+		} else {
+			c.emitOrderedBinary(instruction, ssa.OpDiv, true)
+		}
 	case core.OpAnd:
 		c.emitBinary(instruction, ssa.OpAnd)
 	case core.OpOr:
@@ -992,6 +1202,14 @@ func (c *converter) convertInstruction(instruction core.Instruction) {
 	case core.OpReturn:
 		values := c.operandValues(instruction.Operands)
 		if len(values) == 0 {
+			if c.shouldReturnXMM0() {
+				xmmView := c.registerView("xmm0", 0)
+				if value := c.registerValue(xmmView); value != nil && (!value.IsUndefined() || c.isMemoryRead(value)) {
+					values = append(values, value)
+				}
+			}
+		}
+		if len(values) == 0 {
 			// The instruction names the architecture return register in the
 			// architecture spelling (eax on 32-bit x86). Register writes are
 			// stored under the canonical view, so the fallback has to normalize
@@ -1024,18 +1242,86 @@ func (c *converter) emitBinary(instruction core.Instruction, op ssa.BinaryOpcode
 		c.setResult(instruction, c.opaqueValue(string(instruction.Kind), instruction))
 		return
 	}
+	if len(instruction.Results) == 1 && instruction.Results[0].Type.Kind == core.TypeFloat {
+		result := c.builder.EmitBinOp(op, values[0], values[1])
+		c.setResult(instruction, result)
+		return
+	}
+	if op == ssa.OpAnd && values[0] != nil && values[1] != nil {
+		if cond, ok := c.fpMasks[values[0].GetId()]; ok {
+			marker := c.opaqueValue("fp.and", instruction)
+			if marker != nil {
+				c.fpMaskHalves[marker.GetId()] = fpMaskHalf{cond: cond, val: values[1], negated: false}
+			}
+			c.setResult(instruction, marker)
+			return
+		}
+		if cond, ok := c.fpMasks[values[1].GetId()]; ok {
+			marker := c.opaqueValue("fp.and", instruction)
+			if marker != nil {
+				c.fpMaskHalves[marker.GetId()] = fpMaskHalf{cond: cond, val: values[0], negated: false}
+			}
+			c.setResult(instruction, marker)
+			return
+		}
+	}
+	if op == ssa.OpOr && values[0] != nil && values[1] != nil {
+		h0, ok0 := c.fpMaskHalves[values[0].GetId()]
+		h1, ok1 := c.fpMaskHalves[values[1].GetId()]
+		if ok0 && ok1 && h0.cond != nil && h1.cond != nil && h0.cond.GetId() == h1.cond.GetId() && h0.negated != h1.negated {
+			trueVal, falseVal := h0.val, h1.val
+			if h0.negated {
+				trueVal, falseVal = h1.val, h0.val
+			}
+			sel := c.builder.EmitCall(c.builder.NewCall(c.externFunction("__reify_fp_select"), []ssa.Value{h0.cond, trueVal, falseVal}))
+			if sel != nil {
+				if trueVal != nil && isFloatSSAType(trueVal.GetType()) {
+					sel.SetType(trueVal.GetType())
+				} else if falseVal != nil && isFloatSSAType(falseVal.GetType()) {
+					sel.SetType(falseVal.GetType())
+				}
+				if len(instruction.Results) > 0 {
+					c.values[instruction.Results[0].ID] = sel
+				}
+				return
+			}
+		}
+	}
 	// Fold at the width the result declares: a 32-bit addition wraps at 32 bits,
 	// so a negative addend must not grow into the upper half.
 	bits := uint16(0)
 	if len(instruction.Results) == 1 {
 		bits = instruction.Results[0].Type.Bits
 	}
-	c.setResult(instruction, c.emitBinOpWidth(op, values[0], values[1], bits))
+	result := c.emitBinOpWidth(op, values[0], values[1], bits)
+	if len(values) >= 3 && (op == ssa.OpAdd || op == ssa.OpSub) && values[2] != nil {
+		if typ := values[2].GetType(); typ == nil || typ.GetTypeKind() != ssa.StringTypeKind {
+			carry := values[2]
+			if bits > 0 {
+				carry = c.castType(carry, c.typeFor(integerType(bits)))
+			}
+			result = c.emitBinOpWidth(op, result, carry, bits)
+		}
+	}
+	c.setResult(instruction, result)
 }
 
 // emitBinOpWidth folds one operation and truncates the result to the width the
 // instruction declares.
 func (c *converter) emitBinOpWidth(op ssa.BinaryOpcode, left, right ssa.Value, bits uint16) ssa.Value {
+	if left != nil && right != nil && left.GetId() == right.GetId() {
+		switch op {
+		case ssa.OpXor, ssa.OpSub:
+			if zero := c.builder.EmitConstInst(int64(0)); zero != nil {
+				if bits > 0 {
+					zero.SetType(c.typeFor(integerType(bits)))
+				}
+				return zero
+			}
+		case ssa.OpAnd, ssa.OpOr:
+			return left
+		}
+	}
 	if value, ok := c.foldBinOpWidth(op, left, right, bits); ok {
 		return value
 	}
@@ -1090,6 +1376,11 @@ func (c *converter) emitRegisterRead(instruction core.Instruction) {
 		c.setResult(instruction, c.opaqueValue("read_register", instruction))
 		return
 	}
+	if view.canonical == "xmm0" {
+		c.retLive.xmm0Unread = false
+	} else if ret := c.returnRegister(); ret != "" && view.canonical == c.registerView(ret, 0).canonical {
+		c.retLive.raxUnread = false
+	}
 	if c.loopHeaders[c.current] {
 		key := "reg:" + view.canonical
 		if phi := c.loopPhi(key, c.registerVariable(view.canonical)); phi != nil {
@@ -1120,6 +1411,15 @@ func (c *converter) emitRegisterRead(instruction core.Instruction) {
 	if view.narrow() {
 		value = c.extractRegister(value, view)
 	}
+	// Reading an XMM register via a vector move or bitwise op (e.g. movaps, andps,
+	// andnps) declares an integer 128-bit result type; preserve an existing scalar
+	// float or boolean mask type on the SSA value instead of clobbering it to i128.
+	if strings.HasPrefix(view.canonical, "xmm") && len(instruction.Results) > 0 && instruction.Results[0].Type.Kind != core.TypeFloat {
+		if vt := value.GetType(); isFloatSSAType(vt) || (vt != nil && vt.GetTypeKind() == ssa.BooleanTypeKind) || c.fpMasks[value.GetId()] != nil {
+			c.values[instruction.Results[0].ID] = value
+			return
+		}
+	}
 	c.setResult(instruction, value)
 }
 
@@ -1143,18 +1443,30 @@ func (c *converter) emitRegisterWrite(instruction core.Instruction) {
 		if current == nil {
 			current = c.undefinedValue(view.canonical)
 		}
-		mask := c.constantLiteral(view.mask())
-		cleared := c.typedBinOp(ssa.OpAndNot, current, mask, integerType(64))
-		if cleared == nil {
-			c.addDiagnostic("lowir2ssa-partial-write", fmt.Sprintf("cannot clear %s at 0x%x", view.canonical, instruction.Address))
-			return
+		if _, isParam := current.(*ssa.Parameter); isParam && !c.entryUpperBitsLive(view.canonical, view.width, view.shift) {
+			// Entry argument register's upper bits are never read before being
+			// overwritten (e.g. `mov dl, 1` using rdx as a local byte flag).
+			// Avoid pulling the unused ABI parameter into a partial-merge expression.
+			mask := c.constantLiteral(view.mask())
+			inserted := value
+			if view.shift > 0 {
+				inserted = c.typedBinOp(ssa.OpShl, inserted, c.constantLiteral(uint64(view.shift)), integerType(64))
+			}
+			value = c.typedBinOp(ssa.OpAnd, inserted, mask, integerType(64))
+		} else {
+			mask := c.constantLiteral(view.mask())
+			cleared := c.typedBinOp(ssa.OpAndNot, current, mask, integerType(64))
+			if cleared == nil {
+				c.addDiagnostic("lowir2ssa-partial-write", fmt.Sprintf("cannot clear %s at 0x%x", view.canonical, instruction.Address))
+				return
+			}
+			inserted := value
+			if view.shift > 0 {
+				inserted = c.typedBinOp(ssa.OpShl, inserted, c.constantLiteral(uint64(view.shift)), integerType(64))
+			}
+			inserted = c.typedBinOp(ssa.OpAnd, inserted, mask, integerType(64))
+			value = c.typedBinOp(ssa.OpOr, cleared, inserted, integerType(64))
 		}
-		inserted := value
-		if view.shift > 0 {
-			inserted = c.typedBinOp(ssa.OpShl, inserted, c.constantLiteral(uint64(view.shift)), integerType(64))
-		}
-		inserted = c.typedBinOp(ssa.OpAnd, inserted, mask, integerType(64))
-		value = c.typedBinOp(ssa.OpOr, cleared, inserted, integerType(64))
 	}
 	if value == nil {
 		return
@@ -1176,6 +1488,14 @@ func (c *converter) emitRegisterWrite(instruction core.Instruction) {
 		c.recordRegisterValue(view.canonical, value)
 	}
 	c.markHeaderStore("reg:" + view.canonical)
+	if view.canonical == "xmm0" && isFloatSSAType(value.GetType()) {
+		c.retLive.xmm0IsFloat = true
+		c.retLive.xmm0Unread = true
+		c.retLive.lastIsFP = true
+	} else if ret := c.returnRegister(); ret != "" && view.canonical == c.registerView(ret, 0).canonical {
+		c.retLive.raxUnread = true
+		c.retLive.lastIsFP = false
+	}
 	if c.isArgumentRegister(view.canonical) {
 		c.arguments[view.canonical] = true
 	}
@@ -1404,6 +1724,11 @@ func (c *converter) emitCall(instruction core.Instruction) {
 	c.applyCallMemoryEffects(target, call, args)
 	// AMD64 returns in rax, 386 in eax, ARM64 in x0 and ARM in r0.
 	c.assignRegister(c.returnRegister(), call)
+	c.retLive.raxUnread = true
+	c.retLive.lastIsFP = false
+	if retCanonical := c.registerView(c.returnRegister(), 0).canonical; retCanonical != "" {
+		c.markHeaderStore("reg:" + retCanonical)
+	}
 }
 
 // captureArguments reads the System V AMD64 integer argument registers that
@@ -1521,9 +1846,20 @@ func (c *converter) emitIntrinsic(instruction core.Instruction) {
 		}
 		return
 	}
+	if name == "x86.flag.cf" {
+		if condition := c.conditionValue("b", instruction); condition != nil {
+			c.setResult(instruction, condition)
+			return
+		}
+	}
 	if conditionCode, ok := conditionSymbolName(name); ok {
 		if condition := c.conditionValue(conditionCode, instruction); condition != nil {
 			c.setResult(instruction, condition)
+			return
+		}
+	}
+	if strings.HasPrefix(name, "fp.") {
+		if c.emitFPIntrinsic(name, instruction) {
 			return
 		}
 	}
@@ -1585,12 +1921,17 @@ func (c *converter) conditionValue(cc string, instruction core.Instruction) ssa.
 		return nil
 	}
 	switch info.name {
-	case "cmp", "cmn", "cmpwi", "cmpdi", "cmplwi", "cmpldi",
+	case "cmp", "sub", "cmn", "cmpwi", "cmpdi", "cmplwi", "cmpldi",
 		"cmpw", "cmpd", "cmplw", "cmpld":
 		if len(info.operands) < 2 {
 			return nil
 		}
 		return c.compareCondition(cc, info.operands[0], info.operands[1])
+	case "fcmp":
+		if len(info.operands) < 2 {
+			return nil
+		}
+		return c.floatCompareCondition(cc, info.operands[0], info.operands[1])
 	case "test", "tst":
 		if len(info.operands) < 2 {
 			return nil
@@ -1601,6 +1942,30 @@ func (c *converter) conditionValue(cc string, instruction core.Instruction) ssa.
 			return nil
 		}
 		subject := c.builder.EmitBinOp(ssa.OpAnd, left, right)
+		return c.zeroCondition(cc, subject)
+	case "neg":
+		if len(info.operands) == 0 {
+			return nil
+		}
+		if len(info.operands) == 1 {
+			// x86 unary NEG emits flags.neg(src); its flags reflect (-src), not src.
+			src := c.values[info.operands[0]]
+			if src == nil {
+				return nil
+			}
+			subject := c.builder.EmitUnOp(ssa.OpNeg, src)
+			if subject == nil {
+				return nil
+			}
+			if src.GetType() != nil {
+				subject.SetType(src.GetType())
+			}
+			return c.zeroCondition(cc, subject)
+		}
+		subject := c.values[info.operands[len(info.operands)-1]]
+		if subject == nil {
+			return nil
+		}
 		return c.zeroCondition(cc, subject)
 	default:
 		if len(info.operands) == 0 {
@@ -2163,7 +2528,9 @@ func (c *converter) emitLoad(instruction core.Instruction) {
 		if value := c.memorySlotValue(key, variable); value != nil {
 			ssa.RecordMemoryRead(value, c.operandValue(instruction.Operands[0]), value.GetType(), false)
 			c.setResult(instruction, value)
-			c.recordLoad(instruction, value)
+			if !c.isMemoryRead(value) {
+				c.recordLoad(instruction, value)
+			}
 			return
 		}
 	}
@@ -2179,9 +2546,9 @@ func (c *converter) emitLoad(instruction core.Instruction) {
 		}
 	}
 	// A slot inside the current frame holds the lifter's own scratch space, so a
-	// read of a slot no write filled is a spill that lost its value. Memory
-	// outside the frame belongs to the program and the read stands on its own.
-	frameSpill := c.classifyMemorySlot(key, address) == memorySlotFrame
+	// read of a slot no write filled is a spill that lost its value. A frame
+	// slot that the function wrote to is a real local variable, not a void spill.
+	frameSpill := c.classifyMemorySlot(key, address) == memorySlotFrame && !c.memWritten[key]
 	read := c.emitMemoryRead(instruction, address, frameSpill)
 	c.setResult(instruction, read)
 	c.recordLoad(instruction, read)
@@ -2328,6 +2695,8 @@ func (c *converter) emitStore(instruction core.Instruction) {
 			c.addDiagnostic("lowir2ssa-assignment", fmt.Sprintf("cannot assign %s: %v", variable.GetName(), err))
 		}
 	}
+	c.memWritten[key] = true
+	c.memorySlotVal[key] = value
 	c.recordMemoryStore(key, address)
 	c.recordStoreFact(address, value, c.builder.EmitConstInst(int64(0)))
 	// The machine side table keeps the stored value and the address wide enough
@@ -2359,7 +2728,7 @@ func (c *converter) recordLoad(instruction core.Instruction, result ssa.Value) {
 	if width == 0 {
 		if len(instruction.Results) > 0 {
 			width = instruction.Results[0].Type.Bits
-			signed = true
+			signed = false
 		}
 	}
 	c.machine.Add(c.function, ssamachine.Effect{
@@ -2386,7 +2755,7 @@ func (c *converter) recordStore(instruction core.Instruction, value ssa.Value) {
 	width, signed := c.valueWidth(value)
 	if width == 0 {
 		width = instruction.Operands[1].Type.Bits
-		signed = true
+		signed = false
 	}
 	c.machine.Add(c.function, ssamachine.Effect{
 		Block:    c.builder.CurrentBlock,
@@ -2420,7 +2789,8 @@ func (c *converter) valueWidth(value ssa.Value) (uint16, bool) {
 	if digits == 0 {
 		return 0, false
 	}
-	return uint16(digits), strings.HasPrefix(name, "i")
+	// lowir2ssa spells unsigned integers iN and signed integers intN.
+	return uint16(digits), strings.HasPrefix(name, "int")
 }
 func (c *converter) markHeaderStore(key string) {
 	if !c.loopHeaders[c.current] {
@@ -2447,7 +2817,11 @@ func (c *converter) loopPhi(key string, variable *ssa.Variable) *ssa.Phi {
 		}
 	}
 	var current ssa.Value
-	if variable != nil {
+	if strings.HasPrefix(key, "mem:") {
+		rawKey := strings.TrimPrefix(key, "mem:")
+		current = c.memorySlotVal[rawKey]
+	}
+	if current == nil && variable != nil {
 		current = variable.GetValue()
 	}
 	if current == nil {
@@ -2461,6 +2835,11 @@ func (c *converter) loopPhi(key string, variable *ssa.Variable) *ssa.Phi {
 	c.program.SetVirtualRegister(phi)
 	if variable != nil {
 		_ = variable.Assign(phi)
+	}
+	if strings.HasPrefix(key, "mem:") {
+		rawKey := strings.TrimPrefix(key, "mem:")
+		c.memorySlotVal[rawKey] = phi
+		c.memoryValid[rawKey] = true
 	}
 	if c.loopPhis[c.current] == nil {
 		c.loopPhis[c.current] = make(map[string]*ssa.Phi)
@@ -2535,6 +2914,9 @@ func (c *converter) variableByKey(key string) ssa.Value {
 // the variable because YakSSA deletes an undefined value when a variable is
 // overwritten, and a stored read would not outlive the next store.
 func (c *converter) memorySlotValue(key string, variable *ssa.Variable) ssa.Value {
+	if value := c.memorySlotVal[key]; value != nil {
+		return value
+	}
 	if value := c.memoryCurrent[key]; value != nil {
 		return value
 	}
@@ -2942,7 +3324,231 @@ func (c *converter) constValue(operand core.Operand) ssa.Value {
 		return c.builder.EmitConstInst("0x" + hex.EncodeToString(operand.Literal))
 	}
 	value := literalUint64(operand.Literal)
+	if operand.Type.Kind == core.TypeFloat {
+		if operand.Type.Bits == 32 {
+			return c.newConstant(math.Float32frombits(uint32(value)), c.typeFor(operand.Type))
+		}
+		return c.newConstant(math.Float64frombits(value), c.typeFor(operand.Type))
+	}
 	return c.newConstant(value, c.typeFor(operand.Type))
+}
+
+func isFloatSSAType(typ ssa.Type) bool {
+	if typ == nil {
+		return false
+	}
+	return typ.GetTypeKind() == ssa.NumberTypeKind && strings.HasPrefix(typ.String(), "f")
+}
+
+func (c *converter) initialBlockRetLive(blockID core.BlockID) retLiveness {
+	preds := c.predsOf[blockID]
+	if len(preds) == 0 {
+		if c.hasFPArg0 {
+			return retLiveness{xmm0IsFloat: true, xmm0Unread: true, lastIsFP: true}
+		}
+		return retLiveness{}
+	}
+	var merged retLiveness
+	saw := false
+	allLastFP := true
+	for _, pred := range preds {
+		if !c.convertedBlocks[pred] {
+			continue
+		}
+		p := c.blockRetLive[pred]
+		if !saw {
+			merged = p
+			allLastFP = p.lastIsFP
+			saw = true
+			continue
+		}
+		merged.xmm0IsFloat = merged.xmm0IsFloat || p.xmm0IsFloat
+		merged.xmm0Unread = merged.xmm0Unread || p.xmm0Unread
+		merged.raxUnread = merged.raxUnread || p.raxUnread
+		allLastFP = allLastFP && p.lastIsFP
+	}
+	if saw {
+		merged.lastIsFP = allLastFP
+		return merged
+	}
+	if idom, ok := c.idom[blockID]; ok && idom != 0 && idom != blockID && c.convertedBlocks[idom] {
+		return c.blockRetLive[idom]
+	}
+	return retLiveness{}
+}
+
+func (c *converter) shouldReturnXMM0() bool {
+	if !c.retLive.xmm0IsFloat {
+		return false
+	}
+	if c.retLive.xmm0Unread && !c.retLive.raxUnread {
+		return true
+	}
+	return c.retLive.lastIsFP
+}
+
+// entryUpperBitsLive reports whether any read of canonical in the function
+// observes bits outside [shift, shift+width) before a full-width (>=32-bit)
+// write overwrites the register.
+func (c *converter) entryUpperBitsLive(canonical string, width, shift uint16) bool {
+	if canonical == "" || width == 0 {
+		return true
+	}
+	writtenFull := false
+	for _, block := range c.sourceFunction.Blocks {
+		for _, inst := range block.Instructions {
+			switch inst.Kind {
+			case core.OpReadRegister:
+				if len(inst.Operands) == 0 || writtenFull {
+					continue
+				}
+				v := c.registerView(inst.Operands[0].Name, inst.Operands[0].Type.Bits)
+				if v.canonical != canonical {
+					continue
+				}
+				if v.width == 0 || v.width > width || v.shift != shift {
+					return true
+				}
+			case core.OpWriteRegister:
+				if len(inst.Operands) == 0 {
+					continue
+				}
+				v := c.registerView(inst.Operands[0].Name, inst.Operands[0].Type.Bits)
+				if v.canonical == canonical && !v.partial() {
+					writtenFull = true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func (c *converter) floatCompareCondition(cc string, leftID, rightID core.ValueID) ssa.Value {
+	left := c.values[leftID]
+	right := c.values[rightID]
+	if left == nil || right == nil {
+		return nil
+	}
+	condition, ok := core.ParseCondition(cc)
+	if !ok {
+		return nil
+	}
+	switch condition.Op {
+	case core.CompareEQ:
+		return c.builder.EmitBinOp(ssa.OpEq, left, right)
+	case core.CompareNE:
+		return c.builder.EmitBinOp(ssa.OpNotEq, left, right)
+	case core.CompareLT:
+		return c.builder.EmitBinOp(ssa.OpLt, left, right)
+	case core.CompareLE:
+		return c.builder.EmitBinOp(ssa.OpLtEq, left, right)
+	case core.CompareGT:
+		return c.builder.EmitBinOp(ssa.OpGt, left, right)
+	case core.CompareGE:
+		return c.builder.EmitBinOp(ssa.OpGtEq, left, right)
+	}
+	return nil
+}
+
+func (c *converter) emitFPIntrinsic(name string, instruction core.Instruction) bool {
+	switch name {
+	case "fp.min", "fp.max":
+		if len(instruction.Operands) < 3 {
+			return false
+		}
+		left := c.operandValue(instruction.Operands[1])
+		right := c.operandValue(instruction.Operands[2])
+		if left == nil || right == nil {
+			return false
+		}
+		callee := "__reify_fp_min"
+		if name == "fp.max" {
+			callee = "__reify_fp_max"
+		}
+		call := c.builder.EmitCall(c.builder.NewCall(c.externFunction(callee), []ssa.Value{left, right}))
+		if call == nil {
+			return false
+		}
+		c.setResult(instruction, call)
+		return true
+	case "fp.andn":
+		if len(instruction.Operands) < 3 {
+			return false
+		}
+		left := c.operandValue(instruction.Operands[1])
+		right := c.operandValue(instruction.Operands[2])
+		if left == nil || right == nil {
+			return false
+		}
+		if cond, ok := c.fpMasks[left.GetId()]; ok {
+			marker := c.opaqueValue("fp.andn", instruction)
+			if marker != nil {
+				c.fpMaskHalves[marker.GetId()] = fpMaskHalf{cond: cond, val: right, negated: true}
+			}
+			c.setResult(instruction, marker)
+			return true
+		}
+		return false
+	case "fp.cvt", "fp.cvt.si":
+		if len(instruction.Operands) < 2 || len(instruction.Results) == 0 {
+			return false
+		}
+		src := c.operandValue(instruction.Operands[1])
+		if src == nil {
+			return false
+		}
+		resType := instruction.Results[0].Type
+		var typ ssa.Type
+		if name == "fp.cvt.si" {
+			typ = c.signedTypeFor(resType.Bits)
+		} else {
+			typ = c.typeFor(resType)
+		}
+		cast := c.castType(src, typ)
+		if cast == nil {
+			return false
+		}
+		c.setResult(instruction, cast)
+		if name == "fp.cvt.si" && typ != nil {
+			cast.SetType(typ)
+		}
+		return true
+	}
+	if strings.HasPrefix(name, "fp.cmp.") {
+		if len(instruction.Operands) < 3 || len(instruction.Results) == 0 {
+			return false
+		}
+		left := c.operandValue(instruction.Operands[1])
+		right := c.operandValue(instruction.Operands[2])
+		if left == nil || right == nil {
+			return false
+		}
+		var op ssa.BinaryOpcode
+		switch strings.TrimPrefix(name, "fp.cmp.") {
+		case "eq":
+			op = ssa.OpEq
+		case "lt":
+			op = ssa.OpLt
+		case "le":
+			op = ssa.OpLtEq
+		case "neq":
+			op = ssa.OpNotEq
+		case "nlt":
+			op = ssa.OpGtEq
+		case "nle":
+			op = ssa.OpGt
+		default:
+			return false
+		}
+		cond := c.builder.EmitBinOp(op, left, right)
+		if cond == nil {
+			return false
+		}
+		c.fpMasks[cond.GetId()] = cond
+		c.values[instruction.Results[0].ID] = cond
+		return true
+	}
+	return false
 }
 
 // coerceType keeps a copy typed as its LowIR result. A copy between different
