@@ -542,9 +542,13 @@ func Lift(ctx context.Context, path string, options ...Option) (*Result, error) 
 			return nil, err
 		}
 	}
-	if settings.Callees && settings.Function != "" {
+	if settings.Callees && (settings.Function != "" || settings.Address != "") {
 		if settings.RelatedOnly {
 			result.Related = append(result.Related, collectCallees(artifact, parsed)...)
+		} else if settings.Mode == ModeSource {
+			if err := expandBundleCallees(ctx, artifact, parsed); err != nil {
+				return nil, err
+			}
 		} else if err := expandCallees(ctx, artifact, parsed); err != nil {
 			return nil, err
 		}
@@ -598,6 +602,9 @@ func Lift(ctx context.Context, path string, options ...Option) (*Result, error) 
 	// A load from a table of addresses names the object it points at, so the
 	// converter reads the table through the artifact.
 	convertOptions = append(convertOptions, lowir2ssa.WithPointerReader(pointerReader(artifact)))
+	if artifact.Image != nil && len(artifact.Image.GuardCFDispatches) > 0 {
+		convertOptions = append(convertOptions, lowir2ssa.WithGuardCFDispatch(artifact.Image.GuardCFDispatches...))
+	}
 	// A binary has no source language. Record C as the modeled language so the
 	// ir_programs row and language-aware rules have a stable value.
 	convertOptions = append(convertOptions, lowir2ssa.WithLanguage(ssaconfig.C))

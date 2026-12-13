@@ -345,8 +345,8 @@ func TestTailJumpBecomesCall(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := Text(result.Program)
-	if !strings.Contains(text, "sub_0x1020") || !strings.Contains(text, "call") {
-		t.Fatalf("tail jump did not become a call:\n%s", text)
+	if !strings.Contains(text, "call <any> g") {
+		t.Fatalf("tail jump did not resolve to bundled callee g:\n%s", text)
 	}
 }
 

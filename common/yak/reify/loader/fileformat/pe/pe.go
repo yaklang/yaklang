@@ -88,10 +88,16 @@ func inspectPE(reader *core.ByteReader, options core.LoadOptions) (*core.Image, 
 		return nil, core.Target{}, nil, nil, nil, err
 	}
 	defer file.Close()
+	mode := ""
+	if file.Machine == pe.IMAGE_FILE_MACHINE_ARMNT {
+		// Windows ARMNT (0x01c4) executes exclusively in Thumb-2 mode.
+		mode = "thumb"
+	}
 	target := core.Target{
 		Architecture: peArchitecture(file.Machine),
 		ByteOrder:    core.LittleEndian,
 		Machine:      fmt.Sprintf("0x%04x", file.Machine),
+		Mode:         mode,
 	}
 	image := &core.Image{Sections: make([]core.Section, 0, len(file.Sections))}
 	hints := &core.BoundaryHints{}
@@ -149,11 +155,18 @@ func inspectPE(reader *core.ByteReader, options core.LoadOptions) (*core.Image, 
 			continue
 		}
 		if section.Characteristics&peSectionCode != 0 || section.Characteristics&peSectionExecute != 0 {
-			hints.ExecSections = append(hints.ExecSections, core.Region{
+			region := core.Region{
 				Address: address,
 				Offset:  uint64(section.Offset),
 				Size:    uint64(section.Size),
-			})
+			}
+			hints.ExecSections = append(hints.ExecSections, region)
+			if target.Mode != "" {
+				hints.ModeRegions = append(hints.ModeRegions, core.ModeRegion{
+					Region: region,
+					Mode:   target.Mode,
+				})
+			}
 		}
 	}
 	if !options.SkipSymbols {
@@ -174,6 +187,7 @@ func inspectPE(reader *core.ByteReader, options core.LoadOptions) (*core.Image, 
 	hints.FunctionStarts = uniqueAddresses(hints.FunctionStarts)
 	parsePEImports(reader, file, image, directories, target.Bits == 64)
 	deriveIAT(image, directories, target.Bits == 64)
+	parsePELoadConfig(reader, file, image, directories, target.Bits == 64)
 	if !options.SkipRelocations {
 		parsePERelocations(reader, file, image, directories)
 	}
@@ -393,6 +407,62 @@ func parsePEExceptionTable(reader *core.ByteReader, file *pe.File, target *core.
 				Size:    size,
 				Kind:    sym.SymbolFunction,
 			})
+		}
+	}
+}
+
+// parsePELoadConfig reads GuardCFDispatchFunctionPointer from the PE Load
+// Config directory (entry 10) when present so indirect calls routed through
+// MSVC Control Flow Guard (`call [__guard_dispatch_icall_fptr]`) can be lifted
+// to direct calls on the target register (rax/eax).
+func parsePELoadConfig(reader *core.ByteReader, file *pe.File, image *core.Image, directories []pe.DataDirectory, isPE64 bool) {
+	const loadConfigDirectory = 10
+	if len(directories) <= loadConfigDirectory {
+		return
+	}
+	dir := directories[loadConfigDirectory]
+	if dir.VirtualAddress == 0 || dir.Size < 4 {
+		return
+	}
+	readLen := dir.Size
+	if readLen > 512 {
+		readLen = 512
+	}
+	data, err := peReadRVA(reader, file, dir.VirtualAddress, readLen)
+	if err != nil || len(data) < 4 {
+		return
+	}
+	structSize := binary.LittleEndian.Uint32(data[:4])
+	addDispatch := func(va uint64) {
+		if va == 0 {
+			return
+		}
+		for _, existing := range image.GuardCFDispatches {
+			if existing == va {
+				return
+			}
+		}
+		image.GuardCFDispatches = append(image.GuardCFDispatches, va)
+	}
+	if isPE64 {
+		// IMAGE_LOAD_CONFIG_DIRECTORY64:
+		//   0x78  GuardCFDispatchFunctionPointer
+		//   0x120 GuardXFGDispatchFunctionPointer
+		//   0x128 GuardXFGTableDispatchFunctionPointer
+		for _, off := range []uint32{0x78, 0x120, 0x128} {
+			if structSize >= off+8 && uint32(len(data)) >= off+8 {
+				addDispatch(binary.LittleEndian.Uint64(data[off:]))
+			}
+		}
+	} else {
+		// IMAGE_LOAD_CONFIG_DIRECTORY32:
+		//   0x4c GuardCFDispatchFunctionPointer
+		//   0xb4 GuardXFGDispatchFunctionPointer
+		//   0xb8 GuardXFGTableDispatchFunctionPointer
+		for _, off := range []uint32{0x4c, 0xb4, 0xb8} {
+			if structSize >= off+4 && uint32(len(data)) >= off+4 {
+				addDispatch(uint64(binary.LittleEndian.Uint32(data[off:])))
+			}
 		}
 	}
 }

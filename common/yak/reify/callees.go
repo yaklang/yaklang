@@ -669,6 +669,226 @@ func traceAbsoluteAddresses(function core.Function, kind core.Opcode) map[uint64
 	return found
 }
 
+const (
+	maxBundleCalleeFunctions = 96
+	maxBundleCalleeDepth     = 10
+)
+
+type bundleCallTarget struct {
+	name string
+	addr uint64
+}
+
+func inExecRegions(addr uint64, regions []core.Region) bool {
+	for _, r := range regions {
+		if addr >= r.Address && addr-r.Address < r.Size {
+			return true
+		}
+	}
+	return false
+}
+
+func directCallAndTailTargets(ir *core.LowIR, fnStarts map[uint64]bool, execRegions []core.Region) []bundleCallTarget {
+	if ir == nil {
+		return nil
+	}
+	var out []bundleCallTarget
+	for _, fn := range ir.Functions {
+		for _, blk := range fn.Blocks {
+			for _, inst := range blk.Instructions {
+				if len(inst.Operands) == 0 {
+					continue
+				}
+				switch inst.Kind {
+				case core.OpCall:
+					op := inst.Operands[0]
+					if op.Kind == core.OperandSymbol && op.Name != "" {
+						out = append(out, bundleCallTarget{name: op.Name})
+					} else if op.Kind == core.OperandConstant && len(op.Literal) > 0 {
+						if addr := bundleLiteralUint64(op.Literal); addr != 0 {
+							out = append(out, bundleCallTarget{addr: addr})
+						}
+					}
+				case core.OpJump:
+					if len(inst.Targets) != 0 {
+						continue
+					}
+					op := inst.Operands[0]
+					if op.Kind == core.OperandSymbol && op.Name != "" {
+						out = append(out, bundleCallTarget{name: op.Name})
+					} else if op.Kind == core.OperandConstant && len(op.Literal) > 0 {
+						addr := bundleLiteralUint64(op.Literal)
+						if addr == 0 {
+							continue
+						}
+						if fn.Size > 0 && addr >= fn.Address && addr < fn.Address+fn.Size {
+							continue
+						}
+						out = append(out, bundleCallTarget{addr: addr})
+					}
+				case core.OpConstant, core.OpStore, core.OpWriteRegister:
+					// Also bundle constant function-pointer arguments (e.g. bsearch/qsort
+					// comparators or callbacks) whose address matches a known function start
+					// or a pointer-typed code address outside the current function (Windows
+					// x64 leaf comparators omit .pdata entries).
+					isPtrRes := len(inst.Results) > 0 && inst.Results[0].Type.Kind == core.TypePointer
+					for _, op := range inst.Operands {
+						if op.Kind != core.OperandConstant || len(op.Literal) == 0 {
+							continue
+						}
+						addr := bundleLiteralUint64(op.Literal)
+						if addr == 0 {
+							continue
+						}
+						if fn.Size > 0 && addr >= fn.Address && addr < fn.Address+fn.Size {
+							continue
+						}
+						if fnStarts[addr] || (isPtrRes && inExecRegions(addr, execRegions)) {
+							out = append(out, bundleCallTarget{addr: addr})
+						}
+					}
+				}
+			}
+		}
+	}
+	return out
+}
+
+func bundleLiteralUint64(literal []byte) uint64 {
+	var buf [8]byte
+	copy(buf[:], literal)
+	return binary.LittleEndian.Uint64(buf[:])
+}
+
+func isImportJumpThunk(fn core.Function) bool {
+	if fn.Boundary == core.BoundaryPLT {
+		return true
+	}
+	if fn.MachineInstructions <= 1 && len(fn.Blocks) == 1 {
+		blk := fn.Blocks[0]
+		if len(blk.Instructions) > 0 {
+			last := blk.Instructions[len(blk.Instructions)-1]
+			if last.Kind == core.OpJump && len(last.Targets) == 0 && len(last.Operands) > 0 && last.Operands[0].Kind == core.OperandValue {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// expandBundleCallees transitively appends all direct internal callees and
+// tail-call targets to parsed.IR so single-function pseudo-C output is
+// self-contained and linkable without external stubs for internal helpers.
+func expandBundleCallees(ctx context.Context, artifact *core.Artifact, parsed *asm2lowir.Result) error {
+	if parsed == nil || parsed.IR == nil || artifact == nil || artifact.Image == nil {
+		return nil
+	}
+	seenName := make(map[string]bool)
+	seenAddr := make(map[uint64]bool)
+	for _, fn := range parsed.IR.Functions {
+		if fn.Name != "" {
+			seenName[fn.Name] = true
+		}
+		if fn.Address != 0 {
+			seenAddr[fn.Address] = true
+			seenName[fmt.Sprintf("sub_0x%x", fn.Address)] = true
+		}
+	}
+	fnStarts := make(map[uint64]bool)
+	var execRegions []core.Region
+	if artifact.Hints != nil {
+		execRegions = artifact.Hints.ExecSections
+		for _, addr := range artifact.Hints.FunctionStarts {
+			if addr != 0 {
+				fnStarts[addr] = true
+			}
+		}
+	}
+	for _, sym := range artifact.Image.Symbols {
+		if !sym.Imported && sym.Address != 0 && (sym.Kind == "" || sym.Kind == symbol.SymbolFunction) {
+			fnStarts[sym.Address] = true
+		}
+	}
+	type queueItem struct {
+		target bundleCallTarget
+		depth  int
+	}
+	var queue []queueItem
+	for _, t := range directCallAndTailTargets(parsed.IR, fnStarts, execRegions) {
+		queue = append(queue, queueItem{target: t, depth: 1})
+	}
+	included := 0
+	for len(queue) > 0 && included < maxBundleCalleeFunctions {
+		item := queue[0]
+		queue = queue[1:]
+		if item.depth > maxBundleCalleeDepth {
+			continue
+		}
+		name := item.target.name
+		addr := item.target.addr
+		if addr != 0 {
+			if seenAddr[addr] {
+				continue
+			}
+			if sym, ok := artifact.Image.SymbolAt(addr); ok && sym.Address == addr {
+				if sym.Imported {
+					seenAddr[addr] = true
+					continue
+				}
+				if sym.Name != "" && !strings.HasPrefix(sym.Name, "$") {
+					name = sym.Name
+				}
+			}
+			if name == "" {
+				name = fmt.Sprintf("sub_0x%x", addr)
+			}
+		}
+		if name == "" || seenName[name] {
+			continue
+		}
+		if sym, ok := artifact.Image.SymbolByName(name); ok {
+			if sym.Imported || sym.Address == 0 {
+				seenName[name] = true
+				continue
+			}
+			if addr == 0 {
+				addr = sym.Address
+			}
+		}
+		if addr != 0 && seenAddr[addr] {
+			seenName[name] = true
+			continue
+		}
+		seenName[name] = true
+		if addr != 0 {
+			seenAddr[addr] = true
+		}
+		callee, err := asm2lowir.Parse(ctx, artifact, asm2lowir.WithFunction(name))
+		if err != nil || callee == nil || callee.IR == nil || len(callee.IR.Functions) == 0 {
+			continue
+		}
+		fn := callee.IR.Functions[0]
+		if isImportJumpThunk(fn) {
+			continue
+		}
+		if fn.Address != 0 {
+			seenAddr[fn.Address] = true
+			seenName[fmt.Sprintf("sub_0x%x", fn.Address)] = true
+		}
+		if fn.Name != "" {
+			seenName[fn.Name] = true
+		}
+		mergeLowIR(parsed.IR, callee.IR)
+		included++
+		if item.depth < maxBundleCalleeDepth {
+			for _, nested := range directCallAndTailTargets(callee.IR, fnStarts, execRegions) {
+				queue = append(queue, queueItem{target: nested, depth: item.depth + 1})
+			}
+		}
+	}
+	return nil
+}
+
 func callTargetNames(ir *core.LowIR) []string {
 	var names []string
 	for _, function := range ir.Functions {

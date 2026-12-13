@@ -434,10 +434,12 @@ func (c *Call) handleCalleeFunction() {
 	if !ok { // for Test_SideEffect_Double_more
 		// Handle Parameter side effects
 		if param, ok := ToParameter(method); ok {
-			caller := param.GetFunc()
-			callee := caller.anValue.GetFunc()
-			caller.SideEffects = append(caller.SideEffects, callee.SideEffects...)
-			caller.markPersistenceDirty()
+			if caller := param.GetFunc(); caller != nil {
+				if callee := caller.anValue.GetFunc(); callee != nil {
+					caller.SideEffects = append(caller.SideEffects, callee.SideEffects...)
+					caller.markPersistenceDirty()
+				}
+			}
 		}
 
 		// Handle case where method is a Call instruction (e.g., f1() where f1 = f())

@@ -187,3 +187,17 @@ func TestSignedConstant(t *testing.T) {
 		}
 	}
 }
+
+// TestHeaderExternsHaveFallbackPrototypes ensures every standard C / CRT
+// function declared in the fixed prelude also has an explicit arity in
+// fallbackExterns() so stripped 32-bit cdecl callers never exceed the header
+// prototype's parameter count.
+func TestHeaderExternsHaveFallbackPrototypes(t *testing.T) {
+	p32 := testPlatform(t, core.Arch386, 32)
+	fb := p32.fallbackExterns()
+	for name := range headerExterns {
+		if _, ok := fb[name]; !ok {
+			t.Errorf("headerExterns[%q] is missing from fallbackExterns()", name)
+		}
+	}
+}
