@@ -1,0 +1,15 @@
+desc(
+    mode: "struct"
+    language: "cpp"
+    title: "AUTOSAR C++14 AP 19-03 A18-5-1 C 风格动态内存接口"
+    rule_id: "autosar-cpp14-19-03-a18-5-1"
+    version: "1.0.0"
+    type: audit
+    level: "info"
+)
+/^(malloc|calloc|realloc|free)$/?{opcode: undefined}() as $hit
+alert $hit for {
+    title: "AUTOSAR C++14 AP 19-03 A18-5-1 C 风格动态内存接口",
+    message: "复核 C 风格的分配与释放入口，含可解析的函数指针调用。",
+    level: "info",
+}

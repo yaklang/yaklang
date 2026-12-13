@@ -1,0 +1,15 @@
+desc(
+    mode: "struct"
+    language: "c"
+    title: "MISRA C:2012 21.10 标准时间日期函数"
+    version: "1.0.0"
+    type: audit
+    level: "info"
+    rule_id: "misra-c2012-21.10"
+)
+/^(time|clock|difftime|mktime|asctime|ctime|gmtime|localtime|strftime|timespec_get)$/() as $hit
+alert $hit for {
+    title: "MISRA C:2012 21.10 标准时间日期函数",
+    level: "info",
+    message: "检查标准时间函数调用，包括可解析的函数指针。类型与宏单独复核。",
+}

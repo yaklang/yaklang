@@ -1,0 +1,15 @@
+desc(
+    mode: "source"
+    language: "c"
+    title: "MISRA C:2012 15.1 跳转语句复核"
+    version: "1.0.0"
+    type: audit
+    level: "info"
+    rule_id: "misra-c2012-15.1"
+)
+${/\.(?:c|h)$/}.pattern_regex(/\bgoto\s+[A-Za-z_]\w*\s*;/, preprocess: "c") as $hit
+alert $hit for {
+    title: "MISRA C:2012 15.1 跳转语句复核",
+    level: "info",
+    message: "建议级规则，用于标记显式跳转。保留人工偏差评审。",
+}

@@ -1,0 +1,15 @@
+desc(
+    mode: "struct"
+    language: "cpp"
+    title: "AUTOSAR C++14 AP 19-03 M18-0-3 进程与环境库函数"
+    rule_id: "autosar-cpp14-19-03-m18-0-3"
+    version: "1.0.0"
+    type: audit
+    level: "info"
+)
+/^(abort|exit|getenv|system)$/?{opcode: undefined}() as $hit
+alert $hit for {
+    title: "AUTOSAR C++14 AP 19-03 M18-0-3 进程与环境库函数",
+    message: "识别受限的进程和环境函数名，需要区分实际标准库与同名业务方法。",
+    level: "info",
+}
