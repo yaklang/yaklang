@@ -122,7 +122,7 @@ func (*SSABuilder) CompileUnitDependencies(fs filesys_interface.FileSystem, unit
 			packageToKey[strings.TrimPrefix(unit.Key, "java:")] = unit.Key
 		}
 	}
-	templateFileToKey, templateBaseToKey := javaTemplateResourceIndexes(fs, units)
+	templates := javaTemplateResourceIndexes(fs, units)
 	var edges []ssa.UnitRef
 	for _, unit := range units {
 		for _, file := range unit.Files {
@@ -167,9 +167,12 @@ func (*SSABuilder) CompileUnitDependencies(fs filesys_interface.FileSystem, unit
 					}
 				}
 			}
+			if len(templates.names) == 0 {
+				continue
+			}
 			for _, match := range javaStringRe.FindAllStringSubmatch(src, -1) {
 				raw := javaUnquoteLight(match[1])
-				if to := resolveJavaTemplateResource(fs, templateFileToKey, templateBaseToKey, raw); to != "" && to != unit.Key {
+				if to := templates.resolve(fs, raw); to != "" && to != unit.Key {
 					edges = append(edges,
 						ssa.UnitRef{From: unit.Key, To: to, Kind: "template", Raw: raw},
 						ssa.UnitRef{From: to, To: unit.Key, Kind: "template-owner", Raw: raw},
@@ -272,7 +275,15 @@ func javaQualifiedReferences(source string) []string {
 	return refs
 }
 
-func javaTemplateResourceIndexes(fs filesys_interface.FileSystem, units []*ssa.CompileUnit) (map[string]string, map[string]string) {
+type javaTemplateIndex struct {
+	files, bases map[string]string
+	// Keep even ambiguous names. Two templates with the same basename may
+	// still be resolved by a qualified path or extension precedence.
+	names map[string]struct{}
+}
+
+func javaTemplateResourceIndexes(fs filesys_interface.FileSystem, units []*ssa.CompileUnit) javaTemplateIndex {
+	names := make(map[string]struct{})
 	fileIndex := ssa.NewUniqueStringIndex()
 	baseIndex := ssa.NewUniqueStringIndex()
 	for _, unit := range units {
@@ -287,28 +298,39 @@ func javaTemplateResourceIndexes(fs filesys_interface.FileSystem, units []*ssa.C
 			}
 			base := ssa.UnitBase(fs, normalized)
 			baseIndex.Add(base, unit.Key)
+			names[base] = struct{}{}
 			if stem := stripJavaTemplateExtension(base); stem != base {
 				baseIndex.Add(stem, unit.Key)
+				names[stem] = struct{}{}
+				// A suffix probe can match an indexed stem as well. For
+				// "card.html.ftl", probing "card" also tries "card.html".
+				names[stripJavaTemplateExtension(stem)] = struct{}{}
 			}
 		}
 	}
-	return fileIndex.Values(), baseIndex.Values()
+	return javaTemplateIndex{files: fileIndex.Values(), bases: baseIndex.Values(), names: names}
 }
 
-func resolveJavaTemplateResource(fs filesys_interface.FileSystem, fileToKey map[string]string, baseToKey map[string]string, raw string) string {
+func (index javaTemplateIndex) resolve(fs filesys_interface.FileSystem, raw string) string {
 	raw = strings.TrimSpace(strings.ReplaceAll(raw, "\\", "/"))
 	if raw == "" {
 		return ""
 	}
 	raw = stripResourceSuffix(raw)
 	trimmed := strings.TrimLeft(raw, "/")
+	// Candidate prefixes leave the last component unchanged. A trailing
+	// dot segment can instead resolve to an earlier component after cleaning.
+	base := ssa.UnitBase(fs, trimmed)
+	if _, possible := index.names[base]; !possible && base != "." && base != ".." {
+		return ""
+	}
 	candidates := javaTemplateResourceCandidates(fs, trimmed)
 	for _, candidate := range candidates {
-		if key := fileToKey[ssa.NormalizeUnitPath(fs, candidate)]; key != "" {
+		if key := index.files[ssa.NormalizeUnitPath(fs, candidate)]; key != "" {
 			return key
 		}
 	}
-	if key := baseToKey[ssa.UnitBase(fs, trimmed)]; key != "" {
+	if key := index.bases[base]; key != "" {
 		return key
 	}
 	return ""
