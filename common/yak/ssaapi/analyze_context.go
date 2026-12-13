@@ -466,6 +466,26 @@ func (a *AnalyzeContext) resolveCallable(call *ssa.Call, value ssa.Value) *ssa.F
 	return nil
 }
 
+// Resolving a captured callback adds a path through the callee body.
+// Preserve the call-site use of its argument as well, but only after
+// reaching the corresponding formal from a return. Linking all arguments
+// of an indirect call would reintroduce paths through ignored arguments.
+func (a *AnalyzeContext) saveCapturedArgument(called *Value, call *ssa.Call, arg *Value) {
+	if a.savedPathEdges >= maxSavedPathEdges {
+		return
+	}
+	method, ok := a.getResolvedValue(call, call.Method)
+	if !ok {
+		return
+	}
+	param, ok := ssa.ToParameter(method)
+	if !ok || !param.IsFreeValue {
+		return
+	}
+	saveDataflowPath(TopDefAnalysis, called, arg)
+	a.savedPathEdges++
+}
+
 func (a *AnalyzeContext) pushCall(call *ssa.Call) {
 	a.callStack.Push(call)
 }
