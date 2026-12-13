@@ -374,6 +374,7 @@ func (b *singleFileBuilder) emitTernary(cond ssa.Value, thenF, elseF func() ssa.
 	id := ssa.TernaryExpressionVariable
 	b.AssignVariable(b.CreateVariable(id), b.EmitValueOnlyDeclare(id))
 	ifb := b.CreateIfBuilder()
+	ifb.PruneConstantBranches = true
 	ifb.AppendItem(func() ssa.Value { return cond }, func() {
 		v := thenF()
 		if utils.IsNil(v) {
@@ -462,6 +463,16 @@ func (b *singleFileBuilder) VisitConditionalAnd(raw csharpparser.IConditional_an
 
 // binJump implements short-circuit && / || with a phi-merged temporary.
 func (b *singleFileBuilder) binJump(leftF, rightF func() ssa.Value, id string, and bool) ssa.Value {
+	left := leftF()
+	if known, ok := boolConstant(left); ok {
+		if known != and {
+			return left
+		}
+		if and {
+			b.bindPatternBindings(b.patternBindingsFor(left))
+		}
+		return rightF()
+	}
 	b.AssignVariable(b.CreateVariable(id), b.EmitValueOnlyDeclare(id))
 	ifb := b.CreateIfBuilder()
 	assignValue := func(v ssa.Value) {
@@ -475,7 +486,7 @@ func (b *singleFileBuilder) binJump(leftF, rightF func() ssa.Value, id string, a
 	}
 	var leftBindings, rightBindings []patternBinding
 	cond := func() ssa.Value {
-		v := leftF()
+		v := left
 		if and {
 			leftBindings = b.patternBindingsFor(v)
 		}
@@ -587,7 +598,17 @@ func (b *singleFileBuilder) VisitRelational(raw csharpparser.IRelational_express
 	case i.KW_AS() != nil:
 		return b.emitAsType(left, b.VisitType(i.Type_()))
 	}
-	right := b.VisitShift(i.Shift_expression())
+	return b.relationalComparison(i, left, b.VisitShift(i.Shift_expression()))
+}
+
+type relationalOperator interface {
+	TK_LT() antlr.TerminalNode
+	TK_GT() antlr.TerminalNode
+	TK_LT_EQ() antlr.TerminalNode
+	TK_GT_EQ() antlr.TerminalNode
+}
+
+func (b *singleFileBuilder) relationalComparison(i relationalOperator, left, right ssa.Value) ssa.Value {
 	switch {
 	case i.TK_LT() != nil:
 		return b.binOp(ssa.OpLt, left, right)

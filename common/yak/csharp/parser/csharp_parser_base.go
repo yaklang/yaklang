@@ -794,6 +794,22 @@ func (p *CSharpParserBase) IsClassBaseInterfaceList() bool { return p.classBaseT
 // IsClassBaseClassType returns true if LT(2) is not a known interface type.
 func (p *CSharpParserBase) IsClassBaseClassType() bool { return p.classBaseTypeCheck(false) }
 
+// A guard or logical pattern can follow a recursive pattern without
+// a designation. Keep contextual keywords available as variable names
+// when they are immediately followed by a pattern terminator.
+func (p *CSharpParserBase) IsPatternDesignationAhead() bool {
+	ts := p.GetTokenStream()
+	switch ts.LT(1).GetText() {
+	case "and", "or", "when":
+		switch ts.LT(2).GetText() {
+		case ")", "]", "}", ",", ";", "=>", ":", "&&", "||", "when":
+			return true
+		}
+		return false
+	}
+	return true
+}
+
 // IsDeclarationPatternAhead uses a heuristic token lookahead to check if a declaration pattern follows.
 // (Speculative parsing via NewCSharpParser(ts) is unsafe because BaseParser.SetInputStream calls reset()
 // which calls ts.Seek(0), corrupting the outer parser's stream position.)

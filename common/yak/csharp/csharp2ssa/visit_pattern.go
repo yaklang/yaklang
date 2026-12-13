@@ -86,9 +86,35 @@ func (b *singleFileBuilder) emitPatternMatchRaw(value ssa.Value, raw csharpparse
 	if utils.IsNil(value) {
 		value = b.EmitUndefined("subject")
 	}
+	if lhs := i.Pattern(0); lhs != nil {
+		left := b.emitPatternMatchRaw(value, lhs)
+		rhs := i.Pattern(1)
+		if rhs == nil {
+			return left
+		} // Parenthesized pattern.
+		if op := i.Simple_Identifier(); op != nil && op.GetText() == "and" {
+			return b.appendPatternResult(left, func() patternMatchResult { return b.emitPatternMatchRaw(value, rhs) })
+		}
+		// C# prohibits variable declarations in an or pattern. Both
+		// alternatives test the same, already evaluated, input value.
+		return patternMatchResult{condition: b.binJump(func() ssa.Value { return left.condition }, func() ssa.Value {
+			return b.emitPatternMatchRaw(value, rhs).condition
+		}, ssa.OrExpressionVariable, false)}
+	}
+	if rel := i.Relational_pattern(); rel != nil {
+		return patternMatchResult{condition: b.relationalComparison(rel, value, b.VisitShift(rel.Shift_expression()))}
+	}
+	if i.Type_() != nil {
+		return patternMatchResult{condition: b.emitIsType(value, b.VisitType(i.Type_()))}
+	}
 	if negated, ok := i.Negated_pattern().(*csharpparser.Negated_patternContext); ok {
 		var condition ssa.Value
 		switch {
+		case negated.Pattern() != nil:
+			condition = b.emitPatternMatchRaw(value, negated.Pattern()).condition
+		case negated.Relational_pattern() != nil:
+			rel := negated.Relational_pattern()
+			condition = b.relationalComparison(rel, value, b.VisitShift(rel.Shift_expression()))
 		case negated.Type_() != nil:
 			condition = b.emitIsType(value, b.VisitType(negated.Type_()))
 		case negated.Property_pattern() != nil:
@@ -118,11 +144,7 @@ func (b *singleFileBuilder) emitPatternMatchRaw(value ssa.Value, raw csharpparse
 	}
 	switch {
 	case i.Constant_pattern() != nil:
-		cp, _ := i.Constant_pattern().(*csharpparser.Constant_patternContext)
-		if cp == nil || cp.Constant_expression() == nil {
-			return patternMatchResult{condition: b.EmitConstInst(true)}
-		}
-		c := b.VisitExpression(cp.Constant_expression().Expression())
+		c := b.patternConstant(i.Constant_pattern())
 		if utils.IsNil(c) {
 			return patternMatchResult{condition: b.EmitConstInst(true)}
 		}
@@ -410,6 +432,9 @@ func patternDeclaresVariables(raw csharpparser.IPatternContext) bool {
 	if i == nil {
 		return false
 	}
+	if i.Pattern(0) != nil {
+		return patternDeclaresVariables(i.Pattern(0)) || patternDeclaresVariables(i.Pattern(1))
+	}
 	switch {
 	case i.Declaration_pattern() != nil:
 		dp, _ := i.Declaration_pattern().(*csharpparser.Declaration_patternContext)
@@ -591,6 +616,32 @@ func (b *singleFileBuilder) VisitSwitchExpression(raw csharpparser.ISwitch_expre
 		b.AssignVariable(b.CreateVariable(id), v)
 	}
 
+	assignDefault := func() {
+		if defaultArm != nil {
+			assignResult(defaultArm)
+			return
+		}
+		b.AssignVariable(b.CreateVariable(id), b.EmitUndefined(id))
+	}
+
+	// A constant subject can select an arm even for relational and
+	// compound patterns. Test in source order so that a true condition
+	// skips later guards and a false one never evaluates its result.
+	if ssa.IsConstInst(subject) && len(caseArms) != 0 {
+		cond := b.CreateIfBuilder()
+		cond.PruneConstantBranches = true
+		for _, arm := range caseArms {
+			cond.AppendItem(func() ssa.Value {
+				value, bindings := b.emitArmCondition(subject, arm.Pattern(), arm.Case_guard())
+				armBindings[arm] = bindings
+				return value
+			}, func() { assignResult(arm) })
+		}
+		cond.SetElse(assignDefault)
+		cond.Build()
+		return b.ReadValue(id)
+	}
+
 	sw := b.BuildSwitch()
 	sw.AutoBreak = true
 	if allConst {
@@ -611,15 +662,22 @@ func (b *singleFileBuilder) VisitSwitchExpression(raw csharpparser.ISwitch_expre
 	sw.BuildBody(func(idx int) {
 		assignResult(caseArms[idx])
 	})
-	if defaultArm != nil {
-		sw.BuildDefault(func() { assignResult(defaultArm) })
-	} else {
-		sw.BuildDefault(func() {
-			b.AssignVariable(b.CreateVariable(id), b.EmitUndefined(id))
-		})
-	}
+	sw.BuildDefault(assignDefault)
 	sw.Finish()
 	return b.ReadValue(id)
+}
+
+func (b *singleFileBuilder) patternConstant(cp csharpparser.IConstant_patternContext) ssa.Value {
+	if cp == nil {
+		return nil
+	}
+	if e := cp.Shift_expression(); e != nil {
+		return b.VisitShift(e)
+	}
+	if e := cp.Constant_expression(); e != nil {
+		return b.VisitExpression(e.Expression())
+	}
+	return nil
 }
 
 // emitPatternConstant evaluates a constant pattern to its value (for `switch (x) case C:`).
@@ -628,11 +686,7 @@ func (b *singleFileBuilder) emitPatternConstant(raw csharpparser.IPatternContext
 	if i == nil {
 		return b.EmitConstInst(true)
 	}
-	cp, _ := i.Constant_pattern().(*csharpparser.Constant_patternContext)
-	if cp == nil || cp.Constant_expression() == nil {
-		return b.EmitConstInst(true)
-	}
-	v := b.VisitExpression(cp.Constant_expression().Expression())
+	v := b.patternConstant(i.Constant_pattern())
 	if utils.IsNil(v) {
 		return b.EmitConstInst(true)
 	}
