@@ -5588,8 +5588,8 @@
   {
     "rule_id": "af8f2ca0-0cf3-418c-8bf6-d59a1c80e767",
     "rule_name": "Flask 响应包含未转义的请求数据",
-    "hash": "3fb7abd05f14654cb6461ce7e8c73edd82d20bab0bac7ba0e11378e782e1f45a",
-    "version": "20261206.0001"
+    "hash": "e324a6a2e600912b869118f28bddbb0620c0295bac76ae1060721710c1791411",
+    "version": "20261213.0001"
   },
   {
     "rule_id": "c1a6cf43-e697-443f-b7f2-26ea69b7f16c",
@@ -7634,14 +7634,14 @@
   {
     "rule_id": "struct-python-eval-exec-compile",
     "rule_name": "Python 请求数据进入 eval、exec 或 compile",
-    "hash": "51a222e6c1f4921af959c075485b5e18f54ce0013917f44cd32a4695883dd6f1",
-    "version": "20261207.0001"
+    "hash": "e6533815bb4d4ed6e3fd8d3a4609c914315b27300aa12cb5a03bab9513b18857",
+    "version": "20261213.0001"
   },
   {
     "rule_id": "struct-python-xpath-query",
     "rule_name": "Python 请求数据进入 XPath 表达式",
-    "hash": "8f467cfd040b50cb1de496d311ce1c9067cd462cd5afc23b041b4fe142b173df",
-    "version": "20261207.0001"
+    "hash": "6931356a29af71804ffbfef14097f6670e17ef7faabbac05d8a248ca34fdc0af",
+    "version": "20261213.0001"
   },
   {
     "rule_id": "bash-cloud-metadata",
