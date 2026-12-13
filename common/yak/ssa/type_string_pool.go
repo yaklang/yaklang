@@ -29,6 +29,10 @@ func internTypeStrings(typ Type, pool *ssadb.NameCache) {
 	default:
 		return
 	}
+	// Interning never introduces a new name. Leave unnamed types empty.
+	if names.store.Load() == nil {
+		return
+	}
 	names.rewrite(func(keys []string) []string {
 		var shared []string
 		for i, name := range keys {

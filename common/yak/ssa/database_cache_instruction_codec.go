@@ -272,8 +272,10 @@ func value2IrCode(inst Instruction, ir *ssadb.IrCode) {
 
 	// user
 	ir.Users = anValue.snapshotUserIDs()
-	// occulatation
-	ir.Occulatation = anValue.occultation
+	links := anValue.snapshotLinks()
+	ir.Occulatation = links.occultation
+	ir.Point = links.reference
+	ir.Pointer = links.pointer
 
 	// object
 	memberPairs := anValue.snapshotMemberPairs()
@@ -322,11 +324,6 @@ func value2IrCode(inst Instruction, ir *ssadb.IrCode) {
 		ir.MaskedCodes = append(ir.MaskedCodes, v)
 		return true
 	})
-
-	anValue.relationsMu.Lock()
-	ir.Point = anValue.reference
-	ir.Pointer = anValue.pointer
-	anValue.relationsMu.Unlock()
 
 	if inst.GetOpcode() == SSAOpcodeConstInst {
 		if constInst, ok := ToConstInst(inst); ok {
@@ -434,8 +431,12 @@ func (c *ProgramCache) valueFromIrCode(cache *ProgramCache, inst Instruction, ir
 	// next AddUser rebuilds it from this authoritative slice.
 	anValue.userSet = nil
 
-	//  occulatation
-	anValue.occultation = ir.Occulatation
+	anValue.links = nil
+	if ir.Point != 0 || len(ir.Pointer) != 0 || len(ir.Occulatation) != 0 {
+		anValue.links = &valueLinks{
+			reference: ir.Point, pointer: ir.Pointer, occultation: ir.Occulatation,
+		}
+	}
 
 	// object
 	if len(ir.ObjectMemberPairs) > 0 {
@@ -476,10 +477,6 @@ func (c *ProgramCache) valueFromIrCode(cache *ProgramCache, inst Instruction, ir
 	for _, m := range ir.MaskedCodes {
 		anValue.getMaskMap(true).Set(m, m)
 	}
-
-	// reference
-	anValue.pointer = ir.Pointer
-	anValue.reference = ir.Point
 
 	// type
 	value.SetIsFromDB(true)

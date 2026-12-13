@@ -202,13 +202,17 @@ func (e *ExternLib) ReplaceValue(v Value, to Value) {
 	fromID, toID := v.GetId(), to.GetId()
 	e.relationsMu.Lock()
 	defer e.relationsMu.Unlock()
-	pairs := append([]memberPairRecord(nil), e.memberPairs...)
+	if e.members == nil {
+		return
+	}
+	pairs := append([]memberPairRecord(nil), e.members.pairs...)
 	for index, pair := range pairs {
 		if pair.member == fromID {
 			pairs[index].member = toID
 		}
 	}
-	e.memberPairs = pairs
+	e.members.pairs = pairs
+	e.members.resolved = nil
 }
 
 // // ----------- param
