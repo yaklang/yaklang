@@ -89,6 +89,11 @@ type Image struct {
 	// A PE stores an ILT RVA in that slot before the loader writes the final
 	// address; resolving by slot keeps that RVA out of function pointers.
 	IATSlots map[uint64]string `json:"-"`
+	// GuardCFDispatches holds the VAs of Windows Control Flow Guard / eXtended
+	// Flow Guard indirect call dispatch pointers (GuardCFDispatchFunctionPointer,
+	// GuardXFGDispatchFunctionPointer, GuardXFGTableDispatchFunctionPointer).
+	// An indirect call `call [slot]` dispatches to the function pointer in rax/eax.
+	GuardCFDispatches []uint64 `json:"guard_cf_dispatches,omitempty"`
 
 	// Compact lazy indexes storing int32 indices into Symbols/Relocations so the
 	// index never duplicates full symbol.Symbol or Relocation values in memory.

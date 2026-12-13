@@ -175,6 +175,9 @@ func (l *lifter) lift(ins instruction) {
 		if (ins.inst.Op == x86asm.MOVQ || ins.inst.Op == x86asm.MOVD) && l.liftXMMGPRBitcast(ins) {
 			return
 		}
+		if l.liftIntSIMD(ins) {
+			return
+		}
 		if isVectorOpcode(ins.inst) {
 			l.vectorOperation(ins)
 			return
@@ -242,6 +245,9 @@ func (l *lifter) lift(ins instruction) {
 	case x86asm.XOR:
 		l.binary(ins, core.OpXor, "xor")
 	case x86asm.PXOR, x86asm.XORPS, x86asm.XORPD, x86asm.ANDPS, x86asm.ANDPD, x86asm.ORPS, x86asm.ORPD:
+		if ins.inst.Op == x86asm.PXOR && l.liftIntSIMD(ins) {
+			return
+		}
 		if (ins.inst.Op == x86asm.XORPS || ins.inst.Op == x86asm.XORPD) && l.liftXMMZeroIdiom(ins) {
 			return
 		}
@@ -271,6 +277,9 @@ func (l *lifter) lift(ins instruction) {
 	case x86asm.IDIV:
 		l.divide(ins, "idiv")
 	case x86asm.PUNPCKLQDQ:
+		if l.liftIntSIMD(ins) {
+			return
+		}
 		l.vectorIntrinsic(ins, "x86.punpcklqdq")
 	case x86asm.NEG:
 		l.unary(ins, core.OpNeg, "neg")
@@ -284,6 +293,10 @@ func (l *lifter) lift(ins instruction) {
 		l.shift(ins, core.OpLShr, "shr")
 	case x86asm.SAR:
 		l.shift(ins, core.OpAShr, "sar")
+	case x86asm.SHLD:
+		l.doubleShift(ins, true)
+	case x86asm.SHRD:
+		l.doubleShift(ins, false)
 	case x86asm.PUSH:
 		l.push(ins)
 	case x86asm.POP:
@@ -377,6 +390,8 @@ func (l *lifter) lift(ins instruction) {
 		case isX87Opcode(ins.inst):
 			l.x87Operation(ins)
 		case l.liftScalarFP(ins):
+			return
+		case l.liftIntSIMD(ins):
 			return
 		case isVectorOpcode(ins.inst):
 			l.vectorOperation(ins)
@@ -775,6 +790,85 @@ func (l *lifter) shift(ins instruction, kind core.Opcode, flag string) {
 	result := l.operation(ins, kind, []core.Operand{l.value(value), l.value(count)}, bits, core.EffectNone)
 	l.writePlace(ins, destination, result)
 	l.setFlags(ins, flag, value, count, result)
+}
+
+func (l *lifter) doubleShift(ins instruction, left bool) {
+	args := args(ins)
+	if len(args) != 3 || !isGPRDestination(args[0]) {
+		l.unsupported(ins)
+		return
+	}
+	bits := l.argBits(ins, args[0], l.profile.Bits)
+	if bits != 16 && bits != 32 && bits != 64 {
+		l.unsupported(ins)
+		return
+	}
+	destination, ok := l.place(ins, args[0], bits)
+	if !ok {
+		l.unsupported(ins)
+		return
+	}
+	dst, ok := l.readPlace(ins, destination)
+	if !ok {
+		l.unsupported(ins)
+		return
+	}
+	src, ok := l.readSource(ins, args[1], bits)
+	if !ok {
+		l.unsupported(ins)
+		return
+	}
+	count, ok := l.readSource(ins, args[2], bits)
+	if !ok {
+		l.unsupported(ins)
+		return
+	}
+	maskVal := uint64(31)
+	if bits == 64 {
+		maskVal = 63
+	}
+	var mainOp, fillOp core.Opcode
+	flagName := "shrd"
+	if left {
+		mainOp, fillOp = core.OpShl, core.OpLShr
+		flagName = "shld"
+	} else {
+		mainOp, fillOp = core.OpLShr, core.OpShl
+	}
+	if imm, okImm := args[2].(x86asm.Imm); okImm {
+		c := uint64(imm) & maskVal
+		if c == 0 {
+			l.writePlace(ins, destination, dst)
+			l.setFlags(ins, flagName, dst, count, dst)
+			return
+		}
+		if c < uint64(bits) {
+			cVal := l.constant(ins.address, c, bits)
+			rVal := l.constant(ins.address, uint64(bits)-c, bits)
+			hi := l.operation(ins, mainOp, []core.Operand{l.value(dst), l.value(cVal)}, bits, core.EffectNone)
+			lo := l.operation(ins, fillOp, []core.Operand{l.value(src), l.value(rVal)}, bits, core.EffectNone)
+			result := l.operation(ins, core.OpOr, []core.Operand{l.value(hi), l.value(lo)}, bits, core.EffectNone)
+			l.writePlace(ins, destination, result)
+			l.setFlags(ins, flagName, dst, count, result)
+			return
+		}
+	}
+	mask := l.constant(ins.address, maskVal, bits)
+	cnt := l.operation(ins, core.OpAnd, []core.Operand{l.value(count), l.value(mask)}, bits, core.EffectNone)
+	one := l.constant(ins.address, 1, bits)
+	wMinus1 := l.constant(ins.address, uint64(bits-1), bits)
+	rem := l.operation(ins, core.OpSub, []core.Operand{l.value(wMinus1), l.value(cnt)}, bits, core.EffectNone)
+	// Compute (dst OP cnt) | ((src FILL 1) FILL (bits - 1 - cnt)) so fill shifts
+	// stay strictly in [0, bits-1] when cnt != 0, then select dst when cnt == 0.
+	hi := l.operation(ins, mainOp, []core.Operand{l.value(dst), l.value(cnt)}, bits, core.EffectNone)
+	src1 := l.operation(ins, fillOp, []core.Operand{l.value(src), l.value(one)}, bits, core.EffectNone)
+	lo := l.operation(ins, fillOp, []core.Operand{l.value(src1), l.value(rem)}, bits, core.EffectNone)
+	combined := l.operation(ins, core.OpOr, []core.Operand{l.value(hi), l.value(lo)}, bits, core.EffectNone)
+	zero := l.constant(ins.address, 0, bits)
+	isZero := l.operation(ins, core.OpEqual, []core.Operand{l.value(cnt), l.value(zero)}, 1, core.EffectNone)
+	result := l.operation(ins, core.OpSelect, []core.Operand{l.value(isZero), l.value(dst), l.value(combined)}, bits, core.EffectNone)
+	l.writePlace(ins, destination, result)
+	l.setFlags(ins, flagName, dst, count, result)
 }
 
 func (l *lifter) push(ins instruction) {

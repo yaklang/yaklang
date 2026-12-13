@@ -139,6 +139,127 @@ type memState struct {
 	val   map[string]ssa.Value
 }
 
+// detectFrameAddressEscape reports whether function passes any stack/frame
+// address to a call (directly via an argument register or indirectly by storing
+// a non-bare frame address into memory, such as a cdecl stack argument or local
+// pointer variable). Prologue frame-pointer saves (`push rbp` / `[rbp-8] = rbp`)
+// are excluded so ordinary stack frames without escaping locals keep full slot
+// forwarding.
+func (c *converter) detectFrameAddressEscape(function core.Function) bool {
+	spCanon := ""
+	if sp := c.facts.Frame.StackPointer; sp != "" {
+		spCanon = c.registerView(sp, 0).canonical
+	}
+	fpCanon := ""
+	if fp := c.facts.Frame.FramePointer; fp != "" {
+		fpCanon = c.registerView(fp, 0).canonical
+	}
+	if spCanon == "" && fpCanon == "" {
+		return false
+	}
+	argCanons := make(map[string]bool)
+	for _, name := range c.argumentRegisters() {
+		if canon := c.registerView(name, 0).canonical; canon != "" {
+			argCanons[canon] = true
+		}
+	}
+	hasCall := false
+	for _, block := range function.Blocks {
+		for _, inst := range block.Instructions {
+			if inst.Kind == core.OpCall {
+				hasCall = true
+				break
+			}
+		}
+		if hasCall {
+			break
+		}
+	}
+	if !hasCall {
+		return false
+	}
+	for _, block := range function.Blocks {
+		frameReg := make(map[string]bool)
+		if spCanon != "" {
+			frameReg[spCanon] = true
+		}
+		if fpCanon != "" {
+			frameReg[fpCanon] = true
+		}
+		frameVal := make(map[core.ValueID]bool)
+		bareFP := make(map[core.ValueID]bool)
+		for _, inst := range block.Instructions {
+			switch inst.Kind {
+			case core.OpReadRegister:
+				if len(inst.Operands) == 0 || len(inst.Results) == 0 {
+					continue
+				}
+				canon := c.registerView(inst.Operands[0].Name, inst.Operands[0].Type.Bits).canonical
+				if frameReg[canon] {
+					id := inst.Results[0].ID
+					frameVal[id] = true
+					if canon == fpCanon && fpCanon != "" {
+						bareFP[id] = true
+					}
+				}
+			case core.OpCopy, core.OpZeroExtend, core.OpSignExtend:
+				if len(inst.Operands) > 0 && len(inst.Results) > 0 && inst.Operands[0].Kind == core.OperandValue {
+					src := inst.Operands[0].Value
+					if frameVal[src] {
+						dst := inst.Results[0].ID
+						frameVal[dst] = true
+						if bareFP[src] {
+							bareFP[dst] = true
+						}
+					}
+				}
+			case core.OpAdd, core.OpSub, core.OpAnd:
+				if len(inst.Operands) >= 2 && len(inst.Results) > 0 {
+					a, b := inst.Operands[0], inst.Operands[1]
+					if a.Kind == core.OperandValue && frameVal[a.Value] {
+						frameVal[inst.Results[0].ID] = true
+					} else if inst.Kind == core.OpAdd && b.Kind == core.OperandValue && frameVal[b.Value] {
+						frameVal[inst.Results[0].ID] = true
+					}
+				}
+			case core.OpWriteRegister:
+				if len(inst.Operands) < 2 {
+					continue
+				}
+				canon := c.registerView(inst.Operands[0].Name, inst.Operands[0].Type.Bits).canonical
+				isFrame := inst.Operands[1].Kind == core.OperandValue && frameVal[inst.Operands[1].Value]
+				if canon == spCanon || canon == fpCanon {
+					frameReg[canon] = true
+					continue
+				}
+				frameReg[canon] = isFrame
+				if isFrame && argCanons[canon] {
+					return true
+				}
+			case core.OpStore:
+				if len(inst.Operands) >= 2 && inst.Operands[1].Kind == core.OperandValue {
+					valID := inst.Operands[1].Value
+					if frameVal[valID] && !bareFP[valID] {
+						return true
+					}
+				}
+			case core.OpCall:
+				for _, op := range inst.Operands[1:] {
+					if op.Kind == core.OperandValue && frameVal[op.Value] {
+						return true
+					}
+				}
+				for arg := range argCanons {
+					if frameReg[arg] {
+						return true
+					}
+				}
+			}
+		}
+	}
+	return false
+}
+
 // planMemoryJoins computes which memory keys are invalidated at each CFG join
 // block (the iterated dominance frontier of blocks storing to that key) and
 // prunes loop-carried memory phis whose stores do not dominate every back edge.
@@ -146,19 +267,36 @@ func (c *converter) planMemoryJoins(function core.Function) {
 	if len(function.Blocks) == 0 {
 		return
 	}
+	c.frameAddressEscapes = c.detectFrameAddressEscape(function)
 	blockPos := make(map[core.BlockID]int, len(function.Blocks))
 	defs := make(map[string][]core.BlockID)
 	defSet := make(map[string]map[core.BlockID]bool)
+	keyKind := make(map[string]memorySlotKind)
 	var otherDefs []core.BlockID
 	otherDefSet := make(map[core.BlockID]bool)
+	var callBlocks []core.BlockID
+	callBlockSet := make(map[core.BlockID]bool)
 	for pos, block := range function.Blocks {
 		blockPos[block.ID] = pos
 		for _, inst := range block.Instructions {
+			if inst.Kind == core.OpCall {
+				if !callBlockSet[block.ID] {
+					callBlockSet[block.ID] = true
+					callBlocks = append(callBlocks, block.ID)
+				}
+				if !otherDefSet[block.ID] {
+					otherDefSet[block.ID] = true
+					otherDefs = append(otherDefs, block.ID)
+				}
+				continue
+			}
 			if inst.Kind != core.OpStore || len(inst.Operands) < 2 {
 				continue
 			}
 			key := c.addressMemoryKey(inst.Operands[0])
 			c.memWritten[key] = true
+			kind := c.classifyMemorySlot(key, inst.Operands[0])
+			keyKind[key] = kind
 			if defSet[key] == nil {
 				defSet[key] = make(map[core.BlockID]bool)
 			}
@@ -166,7 +304,7 @@ func (c *converter) planMemoryJoins(function core.Function) {
 				defSet[key][block.ID] = true
 				defs[key] = append(defs[key], block.ID)
 			}
-			if c.classifyMemorySlot(key, inst.Operands[0]) == memorySlotOther {
+			if kind == memorySlotOther {
 				if !otherDefSet[block.ID] {
 					otherDefSet[block.ID] = true
 					otherDefs = append(otherDefs, block.ID)
@@ -207,6 +345,11 @@ func (c *converter) planMemoryJoins(function core.Function) {
 	for join := range computeIDF(otherDefs) {
 		c.memJoinOther[join] = true
 	}
+	if c.frameAddressEscapes && len(callBlocks) > 0 {
+		for join := range computeIDF(callBlocks) {
+			c.memJoinFrame[join] = true
+		}
+	}
 
 	// Keep a loop-carried memory phi only when every back-edge predecessor of
 	// the loop header is unconditionally dominated inside the loop by a store
@@ -228,6 +371,14 @@ func (c *converter) planMemoryJoins(function core.Function) {
 		}
 		kept := keys[:0]
 		for _, key := range keys {
+			if kind, ok := keyKind[key]; ok {
+				if kind == memorySlotFrame && c.memJoinFrame[header] {
+					continue
+				}
+				if kind != memorySlotFrame && c.memJoinOther[header] {
+					continue
+				}
+			}
 			stores := defSet[key]
 			safe := len(stores) > 0
 			for _, pred := range backPreds {
@@ -304,11 +455,42 @@ func (c *converter) enterBlockMemory(blockID core.BlockID) {
 	}
 	if c.memJoinOther[blockID] {
 		for key, kind := range c.memoryKind {
-			if kind == memorySlotOther {
+			if kind == memorySlotOther || kind == memorySlotConstant {
 				c.memoryValid[key] = false
 				delete(c.memorySlotVal, key)
 			}
 		}
+	}
+	if c.memJoinFrame[blockID] {
+		for key, kind := range c.memoryKind {
+			if kind == memorySlotFrame {
+				c.memoryValid[key] = false
+				delete(c.memorySlotVal, key)
+			}
+		}
+	}
+}
+
+// invalidateMemoryOnCall clears cached memory slot values that an invoked
+// callee may mutate: globals/heap/pointer-addressed slots are always
+// invalidated, while local frame slots are invalidated whenever a frame-derived
+// address escapes to a call.
+func (c *converter) invalidateMemoryOnCall(args []ssa.Value) {
+	invFrame := c.frameAddressEscapes
+	if !invFrame {
+		for _, arg := range args {
+			if _, ok := c.frameOffsetValue(arg, 0); ok {
+				invFrame = true
+				break
+			}
+		}
+	}
+	for key, kind := range c.memoryKind {
+		if kind == memorySlotFrame && !invFrame {
+			continue
+		}
+		c.memoryValid[key] = false
+		delete(c.memorySlotVal, key)
 	}
 }
 

@@ -257,6 +257,8 @@ var headerExterns = map[string]bool{
 	"perror": true, "fileno": true, "_fileno": true,
 	"_vscprintf": true, "_vscwprintf": true,
 	"__acrt_iob_func": true, "__iob_func": true,
+	"__stdio_common_vfwprintf": true, "__stdio_common_vsnwprintf_s": true,
+	"unlink": true, "_unlink": true,
 	// <stdlib.h> prelude prototypes
 	"malloc": true, "calloc": true, "realloc": true, "free": true,
 	"abort": true, "exit": true, "_exit": true,
