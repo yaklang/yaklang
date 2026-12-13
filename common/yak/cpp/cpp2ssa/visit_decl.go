@@ -100,9 +100,8 @@ func (b *singleFileBuilder) visitBlockDeclaration(raw cppparser.IBlockDeclaratio
 // lowerCallShapedDeclaration rewrites the grammar's declaration reading of a
 // statement such as `println(value);`. The C++ grammar cannot tell `T (x);`
 // (a declaration) from `f(x);` (a call) without a symbol table, and ANTLR picks
-// the declaration alternative. When the spelled type is not a known type and
-// the declarator is exactly one parenthesized identifier, the statement is a
-// call and is lowered as one.
+// the declaration alternative. Resolve the callee before interpreting the
+// parenthesized declarator as an argument, including nested calls.
 func (b *singleFileBuilder) lowerCallShapedDeclaration(raw cppparser.IBlockDeclarationContext) bool {
 	block, ok := raw.(*cppparser.BlockDeclarationContext)
 	if !ok || block == nil || block.SimpleDeclaration() == nil {
@@ -119,7 +118,7 @@ func (b *singleFileBuilder) lowerCallShapedDeclaration(raw cppparser.IBlockDecla
 		return b.lowerCallInitializerDeclaration(declaration)
 	}
 	callee := strings.TrimSpace(declaration.DeclSpecifierSeq().GetText())
-	if !isPlainCppIdentifier(callee) || b.isKnownTypeSpelling(callee) {
+	if !isCppName(callee) {
 		return false
 	}
 	list, ok := declaration.InitDeclaratorList().(*cppparser.InitDeclaratorListContext)
@@ -127,9 +126,22 @@ func (b *singleFileBuilder) lowerCallShapedDeclaration(raw cppparser.IBlockDecla
 		return false
 	}
 	init, ok := list.AllInitDeclarator()[0].(*cppparser.InitDeclaratorContext)
-	if !ok || init == nil || init.Initializer() != nil || init.Declarator() == nil {
+	if !ok || init == nil || init.Declarator() == nil {
 		return false
 	}
+	if init.Initializer() != nil {
+		// The grammar can split ns::f(a,b) between a specifier "ns" and
+		// a declarator "::f" with a parenthesized initializer.
+		return b.lowerCallInitializerDeclaration(declaration)
+	}
+	if b.isKnownTypeSpelling(callee) {
+		return false
+	}
+	inner := parenthesizedDeclaratorInner(init.Declarator())
+	if inner == nil {
+		return false
+	}
+	defer b.SetRange(declaration)()
 	calleeValue := b.resolveCallableValue(callee, 1)
 	if utils.IsNil(calleeValue) {
 		return false
@@ -137,7 +149,12 @@ func (b *singleFileBuilder) lowerCallShapedDeclaration(raw cppparser.IBlockDecla
 	var argumentValue ssa.Value
 	if argument := parenthesizedDeclaratorIdentifier(init.Declarator()); argument != "" {
 		argumentValue = b.PeekValue(argument)
-	} else if inner := parenthesizedDeclaratorInner(init.Declarator()); inner != nil {
+		if utils.IsNil(argumentValue) && strings.Contains(callee, "::") && strings.ToUpper(argument) == argument {
+			// Constants from skipped system headers may be unresolved. Avoid
+			// turning an ordinary declaration such as ns::Type(x) into a call.
+			argumentValue = b.ReadValue(argument)
+		}
+	} else {
 		// `println(*p);` and `println(values[1]);` parse as declarations whose
 		// parenthesized declarator is an expression-shaped declarator.
 		argumentValue = b.evalDeclaratorExpression(inner)
@@ -169,6 +186,16 @@ func (b *singleFileBuilder) lowerCallInitializerDeclaration(declaration *cpppars
 	if name == "" {
 		return false
 	}
+	if prefix := declaration.DeclSpecifierSeq(); prefix != nil {
+		if !strings.HasPrefix(name, "::") || isBuiltinTypeSpelling(prefix.GetText()) {
+			return false
+		}
+		name = prefix.GetText() + name
+	}
+	if b.isKnownTypeSpelling(name) {
+		return false
+	}
+	defer b.SetRange(declaration)()
 	args := b.visitExpressionList(initializer.ExpressionList())
 	callee := b.resolveCallableValue(name, len(args))
 	if utils.IsNil(callee) {
@@ -201,7 +228,7 @@ func bareDeclaratorName(raw cppparser.IDeclaratorContext) string {
 		return ""
 	}
 	name := strings.TrimSpace(id.GetText())
-	if !isPlainCppIdentifier(name) {
+	if !isCppName(name) {
 		return ""
 	}
 	return name
@@ -241,6 +268,15 @@ func parenthesizedDeclaratorIdentifier(raw cppparser.IDeclaratorContext) string 
 	return name
 }
 
+func isCppName(name string) bool {
+	for _, part := range strings.Split(strings.TrimPrefix(name, "::"), "::") {
+		if !isPlainCppIdentifier(part) {
+			return false
+		}
+	}
+	return true
+}
+
 func isPlainCppIdentifier(text string) bool {
 	if text == "" {
 		return false
@@ -261,6 +297,12 @@ func isPlainCppIdentifier(text string) bool {
 // translation unit. It never creates a blueprint, so an unknown callee name is
 // not poisoned into a declaration on the next occurrence.
 func (b *singleFileBuilder) isKnownTypeSpelling(name string) bool {
+	if imported, ok := b.usingDeclarations[name]; ok {
+		name = imported
+	}
+	if strings.HasPrefix(name, "std::") && lookupStdlibType(strings.TrimPrefix(name, "std::")) != nil {
+		return true
+	}
 	if isBuiltinTypeSpelling(name) {
 		return true
 	}
@@ -545,7 +587,12 @@ func (b *singleFileBuilder) visitUsingDeclaration(raw cppparser.IUsingDeclaratio
 	if nested := declaration.NestedNameSpecifier(); nested != nil {
 		full = nested.GetText() + name
 	}
-	b.typeAliases[name] = full
+	// Unlike a typedef or an alias declaration, a using-declaration can
+	// also introduce a value (including a function).
+	if b.usingDeclarations == nil {
+		b.usingDeclarations = make(map[string]string)
+	}
+	b.usingDeclarations[name] = full
 }
 
 func (b *singleFileBuilder) visitAliasDeclaration(raw cppparser.IAliasDeclarationContext) {
@@ -1133,7 +1180,16 @@ func (b *singleFileBuilder) resolveCallableValue(name string, argCount int) ssa.
 	if match != nil {
 		return match
 	}
-	return value
+	if utils.IsNil(value) {
+		// A using-declaration may import a function from a skipped header.
+		if full := b.usingDeclarations[name]; strings.Contains(full, "::") {
+			name = full
+		}
+		if strings.Contains(name, "::") {
+			return b.readIdentifier(name)
+		}
+	}
+	return b.callTarget(value)
 }
 
 // parenthesizedDeclaratorInner returns the declarator inside a declarator that
@@ -1187,6 +1243,10 @@ func (b *singleFileBuilder) evalDeclaratorExpression(raw antlr.Tree) ssa.Value {
 		if node == nil {
 			return nil
 		}
+		if params := node.ParametersAndQualifiers(); params != nil && node.NoPointerDeclarator() != nil {
+			defer b.SetRange(node)()
+			return b.callFromDeclarator(node.NoPointerDeclarator().GetText(), params)
+		}
 		var value ssa.Value
 		switch {
 		case node.PointerDeclarator() != nil:
@@ -1203,4 +1263,50 @@ func (b *singleFileBuilder) evalDeclaratorExpression(raw antlr.Tree) ssa.Value {
 		return value
 	}
 	return nil
+}
+
+// In a call-shaped declaration the parser encodes f(g(x)) as a function
+// declarator for g with a parameter "type" x. Recover the call tree only
+// after the enclosing statement has been resolved to a call.
+func (b *singleFileBuilder) callFromDeclarator(name string, params cppparser.IParametersAndQualifiersContext) ssa.Value {
+	if !isCppName(name) || b.isKnownTypeSpelling(name) {
+		return nil
+	}
+	var args []ssa.Value
+	if clause := params.ParameterDeclarationClause(); clause != nil && clause.ParameterDeclarationList() != nil {
+		for _, param := range clause.ParameterDeclarationList().AllParameterDeclaration() {
+			if param.DeclSpecifierSeq() == nil || param.Declarator() != nil {
+				return nil
+			}
+			id := param.DeclSpecifierSeq().GetText()
+			if !isCppName(id) {
+				return nil
+			}
+			var arg ssa.Value
+			if abstract := param.AbstractDeclarator(); abstract != nil {
+				ptr := abstract.PointerAbstractDeclarator()
+				if ptr == nil || ptr.NoPointerAbstractDeclarator() == nil {
+					return nil
+				}
+				inner := ptr.NoPointerAbstractDeclarator().ParametersAndQualifiers(0)
+				if inner == nil {
+					return nil
+				}
+				restore := b.SetRange(param)
+				arg = b.callFromDeclarator(id, inner)
+				restore()
+			} else {
+				arg = b.readIdentifier(id)
+			}
+			if utils.IsNil(arg) {
+				return nil
+			}
+			args = append(args, arg)
+		}
+	}
+	callee := b.resolveCallableValue(name, len(args))
+	if utils.IsNil(callee) {
+		callee = b.readIdentifier(name)
+	}
+	return b.EmitCall(b.NewCall(callee, args))
 }
