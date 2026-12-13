@@ -30,7 +30,11 @@ func refine(structs []*Struct, pointerSize int64) {
 				break
 			}
 		}
+		elemStride := int64(0)
 		if candidate.class == "" && !candidate.Fragment && !partial && !hasVector {
+			if candidate.inductionStride > 0 {
+				candidate.Fields, elemStride = trimUnrolledInduction(candidate.Fields, candidate.inductionStride, pointerSize)
+			}
 			candidate.Fields = trimArrayBase(candidate.Fields, pointerSize)
 		}
 		if !hasVector {
@@ -66,6 +70,9 @@ func refine(structs []*Struct, pointerSize int64) {
 			if field.End() > candidate.Size {
 				candidate.Size = field.End()
 			}
+		}
+		if elemStride > candidate.Size && elemStride <= candidate.Size+pointerSize && pointerSize > 0 && elemStride%pointerSize == 0 {
+			candidate.Size = elemStride
 		}
 		_ = pointerSize
 	}
@@ -227,6 +234,63 @@ func overlapping(fields []Field) bool {
 		}
 	}
 	return false
+}
+
+// trimUnrolledInduction folds an unrolled array-of-structs loop back to one
+// element when a biased induction phi advances by a multiple of the element
+// stride (for example, 2x unrolling with stride 32 over a 16-byte struct).
+// It also returns the inferred element stride so trailing alignment padding is
+// preserved on the element size.
+func trimUnrolledInduction(fields []Field, stride, pointerSize int64) ([]Field, int64) {
+	if len(fields) < 2 || stride <= 0 || pointerSize <= 0 {
+		return fields, 0
+	}
+	byOffset := make(map[int64]Field, len(fields))
+	var maxEnd int64
+	for _, field := range fields {
+		byOffset[field.Offset] = field
+		if field.End() > maxEnd {
+			maxEnd = field.End()
+		}
+	}
+	for _, factor := range []int64{4, 2} {
+		if stride%factor != 0 {
+			continue
+		}
+		elem := stride / factor
+		if elem < pointerSize {
+			continue
+		}
+		repeated := false
+		matched := true
+		for _, field := range fields {
+			if field.Offset < elem {
+				continue
+			}
+			repeated = true
+			base, ok := byOffset[field.Offset%elem]
+			if !ok || base.Size != field.Size {
+				matched = false
+				break
+			}
+		}
+		if !repeated || !matched {
+			continue
+		}
+		var kept []Field
+		for _, field := range fields {
+			if field.Offset < elem {
+				kept = append(kept, field)
+			}
+		}
+		if len(kept) >= 2 {
+			return kept, elem
+		}
+	}
+	if maxEnd <= stride {
+		return fields, stride
+	}
+	return fields, 0
 }
 
 // trimArrayBase recognizes an array base whose later fields repeat the first

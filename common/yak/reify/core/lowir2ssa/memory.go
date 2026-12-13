@@ -379,10 +379,19 @@ func (c *converter) emitMemoryRead(instruction core.Instruction, address core.Op
 		return nil
 	}
 	var typ ssa.Type
+	var rawBits uint16
 	if len(instruction.Results) > 0 {
+		rawBits = instruction.Results[0].Type.Bits
 		typ = c.typeFor(instruction.Results[0].Type)
 		read.SetType(typ)
 	}
 	ssa.RecordMemoryRead(read, addressValue, typ, frameSpill)
+	// A 128-bit vector load (e.g., AArch64 LDR/LDUR qN) covers two 8-byte
+	// machine words. Record the trailing word(s) with MemOpFlagVector so
+	// struct recovery sees the full accessed byte span without distorting the
+	// scalar SSA value.
+	if !frameSpill && rawBits > 64 {
+		c.recordVectorChunksFrom(addressValue, 8, int64((rawBits+7)/8), false)
+	}
 	return read
 }
