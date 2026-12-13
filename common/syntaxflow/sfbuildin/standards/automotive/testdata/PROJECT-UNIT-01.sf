@@ -1,0 +1,18 @@
+desc(
+    mode: "ssa"
+    language: "cpp"
+    title: "PROJECT-UNIT-01 本地约定：显示读数的单位"
+    rule_id: "vehicle-lab-project-unit-01"
+    type: audit
+    level: "info"
+)
+*?{opcode: call} as $calls
+$calls?{<getCallee><name>?{have: /^readTicks$/}} as $ticks
+$calls?{<getCallee><name>?{have: /^displaySeconds$/}} as $display
+$display<getActualParams> as $arguments
+$arguments #{until: "* & $ticks", exclude: "*?{<getCallee><name>?{have: /^toSeconds$/}}"}-> as $hit
+alert $hit for {
+    title: "PROJECT-UNIT-01 本地约定：显示读数的单位",
+    message: "示范项目约定，原始计数在显示前应经 toSeconds 转换。没有对应的标准条款。",
+    level: "info",
+}

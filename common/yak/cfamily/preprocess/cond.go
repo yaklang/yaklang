@@ -16,7 +16,7 @@ type ConditionalStack struct {
 type condFrame struct {
 	parentActive bool
 	active       bool
-	elseSeen     bool
+	branchTaken  bool
 }
 
 func NewConditionalStack(env *MacroEnvironment, defs map[string]string) *ConditionalStack {
@@ -59,30 +59,25 @@ func (cs *ConditionalStack) HandleDirective(line string) (consumed bool, skipCon
 		cs.push(val)
 		return true, true
 	case "elif":
-		if len(cs.frames) == 0 {
+		if len(cs.frames) <= 1 {
 			return true, true
 		}
 		top := &cs.frames[len(cs.frames)-1]
-		// elif must not mark elseSeen: a following #else is still reachable
-		// when every earlier branch was false.
-		if !top.parentActive || top.active || top.elseSeen {
+		// Keep the history of the entire chain, even after skipping an elif.
+		if !top.parentActive || top.branchTaken {
 			top.active = false
 			return true, true
 		}
 		top.active = EvalPreprocessorCondition(DirectiveRest(line), cs.env, cs.global, cs.defs)
+		top.branchTaken = top.active
 		return true, true
 	case "else":
-		if len(cs.frames) == 0 {
+		if len(cs.frames) <= 1 {
 			return true, true
 		}
 		top := &cs.frames[len(cs.frames)-1]
-		if !top.parentActive {
-			top.active = false
-			top.elseSeen = true
-			return true, true
-		}
-		top.active = !top.elseSeen && !top.active
-		top.elseSeen = true
+		top.active = top.parentActive && !top.branchTaken
+		top.branchTaken = true
 		return true, true
 	case "endif":
 		if len(cs.frames) > 1 {
@@ -99,6 +94,7 @@ func (cs *ConditionalStack) push(active bool) {
 	cs.frames = append(cs.frames, condFrame{
 		parentActive: parentActive,
 		active:       parentActive && active,
+		branchTaken:  parentActive && active,
 	})
 }
 

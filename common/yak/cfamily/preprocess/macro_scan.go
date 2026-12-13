@@ -7,6 +7,7 @@ import (
 
 type macroScanState struct {
 	inBlockComment bool
+	rawEnd         string
 }
 
 // macroParenScan carries the balance and lexical state between logical lines.
@@ -144,6 +145,19 @@ func tokenizeMacroSourceWithState(src string, st *macroScanState) []macroToken {
 	var out []macroToken
 	i := 0
 	for i < len(src) {
+		// In a C++ raw string even quotes, comment delimiters and lines
+		// beginning with # belong to the string until its matching delimiter.
+		if st.rawEnd != "" {
+			j := strings.Index(src[i:], st.rawEnd)
+			if j < 0 {
+				out = append(out, macroToken{macroTokString, src[i:]})
+				return out
+			}
+			end := i + j + len(st.rawEnd)
+			out = append(out, macroToken{macroTokString, src[i:end]})
+			i, st.rawEnd = end, ""
+			continue
+		}
 		if st.inBlockComment {
 			j := strings.Index(src[i:], "*/")
 			if j < 0 {
@@ -187,6 +201,16 @@ func tokenizeMacroSourceWithState(src string, st *macroScanState) []macroToken {
 		c := src[i]
 		switch c {
 		case '"':
+			if len(out) > 0 && isRawStringPrefix(out[len(out)-1].text) {
+				// A raw delimiter contains at most sixteen d-chars.
+				if n := strings.IndexByte(src[i+1:], '('); n >= 0 && n <= 16 {
+					delim := src[i+1 : i+1+n]
+					if !strings.ContainsAny(delim, " )\\\t\v\f\r\n") {
+						st.rawEnd = ")" + delim + "\""
+						continue
+					}
+				}
+			}
 			start := i
 			i++
 			for i < len(src) {

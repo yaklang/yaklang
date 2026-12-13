@@ -1,0 +1,16 @@
+desc(
+    mode: "struct"
+    language: "c"
+    title: "MISRA C:2012 21.3 标准库动态内存接口"
+    version: "1.0.0"
+    type: audit
+    level: "info"
+    rule_id: "misra-c2012-21.3"
+)
+/^(malloc|calloc|realloc|free|aligned_alloc)$/() as $hit
+*<heapAlloc()> as $hit
+alert $hit for {
+    title: "MISRA C:2012 21.3 标准库动态内存接口",
+    level: "info",
+    message: "复核分配与释放调用以及前端记录的堆分配点，需核实实际分配器。",
+}
