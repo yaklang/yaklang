@@ -1084,7 +1084,9 @@ func (b *singleFileBuilder) VisitArguments(raw *pythonparser.ArgumentsContext, o
 	}
 	call := b.boundCall(obj, actual, nil)
 	b.bindConfigParserOption(obj, actual, call)
+	b.bindIOBuffer(obj, actual, call)
 	result := b.ensureDynamicValueType(b.EmitCall(call))
+	b.applyIOBufferEffects(obj, actual, call)
 	if !isReadOnlyExtern(obj) {
 		for _, arg := range args {
 			// A local Python helper may mutate a list through a parameter method.

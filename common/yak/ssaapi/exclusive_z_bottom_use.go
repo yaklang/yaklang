@@ -117,6 +117,30 @@ func (v *Value) projectedUsers(actx *AnalyzeContext, opt ...OperationOption) (Va
 	return vals, true
 }
 
+// A callee's write is shared by all its callers in the IR. When following
+// an argument, only return to the effect instantiated at the active site.
+func (v *Value) skipSiblingWrite(user *Value, actx *AnalyzeContext) bool {
+	effect, ok := ssa.ToSideEffect(user.getValue())
+	if !ok || effect.Value != v.GetId() {
+		return false
+	}
+	active := actx.getLastCauseCall(BottomUseAnalysis)
+	if active == nil {
+		return false
+	}
+	if active.GetId() == effect.CallSite {
+		// An instantiated write crosses back into the caller, as does a
+		// return. Restore its caller context before following the write
+		// through another layer of forwarding.
+		actx.setRollBack()
+		return false
+	}
+	site, _ := actx.getResolvedValue(effect, effect.CallSite)
+	current, hasCurrent := ssa.ToCall(active.getValue())
+	other, hasOther := ssa.ToCall(site)
+	return hasCurrent && hasOther && current.Method == other.Method
+}
+
 // SetDefault records both a direct use and a pointer to the formal. Following
 // that pointer's users directly bypasses argument binding, even at calls that
 // override the default. Retain other pointer edges, including free values.
@@ -264,6 +288,9 @@ users:
 	users := v.bottomUseUsers()
 	actx.traceUserFanout(len(users))
 	users.ForEach(func(value *Value) {
+		if value.IsSideEffect() && v.skipSiblingWrite(value, actx) {
+			return
+		}
 		if value.IsParameter() {
 			if uses, handled := v.defaultArgumentUses(value, actx, opt...); handled {
 				vals = append(vals, uses...)
@@ -363,6 +390,15 @@ func (v *Value) getBottomUses(actx *AnalyzeContext, opt ...OperationOption) (res
 	case *ssa.Phi:
 		return v.visitUserFallback(actx, opt...)
 	case *ssa.Call:
+		// A receiver may still reach the call, but only the explicit
+		// snapshot can flow through to consumers of its return value.
+		if id := inst.Binding[ssa.ModeledResultBinding]; id > 0 && id != inst.GetId() && !ValueCompare(v, actx.Self) {
+			if prev := actx.nodeStack.PeekN(1); prev != nil && prev.GetId() != id {
+				if value, ok := actx.getResolvedValue(inst, id); ok && value != nil {
+					return nil
+				}
+			}
+		}
 		method, ok := actx.getResolvedValue(inst, inst.Method)
 		if !ok || method == nil {
 			log.Infof("fallback: (call instruction 's method/func is not *Function) unknown caller, ")

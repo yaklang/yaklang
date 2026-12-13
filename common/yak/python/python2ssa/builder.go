@@ -206,6 +206,8 @@ type singleFileBuilder struct {
 	conditionalValues      uint64
 	comprehensionNames     map[string]string
 	signatures             map[*ssa.Function][]pythonParameter
+	bufferWrites           map[*ssa.Function][]bufferWrite
+	bufferSlots            map[int64]string
 	skeletonDefaults       map[pythonparser.IStmtContext][]pythonDefault
 	skeletonStmt           pythonparser.IStmtContext
 	// topLevelFuncShells maps each module-level funcdef AST node to its SSA function shell,
@@ -717,7 +719,7 @@ func (b *singleFileBuilder) bindImportedPlaceholder(bindingName, sourceName stri
 		return value
 	}
 	if imports := pythonImportPlaceholders(value.GetProgram()); imports != nil {
-		imports.Store(value.GetId(), struct{}{})
+		imports.Store(value.GetId(), sourceName)
 	}
 	b.AssignVariable(b.createVar(bindingName), value)
 	return value

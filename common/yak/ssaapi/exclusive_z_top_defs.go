@@ -657,7 +657,13 @@ func (i *Value) getTopDefs(actx *AnalyzeContext, opt ...OperationOption) (result
 			}
 			return callee.getTopDefs(actx, opt...)
 		default:
-
+			if id := inst.Binding[ssa.ModeledResultBinding]; id > 0 && id != inst.GetId() {
+				if value, ok := actx.getResolvedValue(inst, id); ok && value != nil {
+					if modeled := i.NewValue(value); modeled != nil {
+						return modeled.getTopDefs(actx, opt...)
+					}
+				}
+			}
 			callee := i.NewValue(calleeInst)
 			nodes := Values{callee}
 			for _, val := range inst.Args {
