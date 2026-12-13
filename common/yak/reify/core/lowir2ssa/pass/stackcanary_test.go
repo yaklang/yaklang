@@ -246,7 +246,6 @@ func TestRemoveStackCanaryGlobalGuard(t *testing.T) {
 	}
 }
 
-
 // A shared epilogue must observe the register written by the check.
 func TestCanaryComparisonRegisterOnSuccess(t *testing.T) {
 	for _, tc := range []struct {
@@ -295,3 +294,38 @@ func TestCanaryComparisonRegisterOnSuccess(t *testing.T) {
 	}
 }
 
+// Keep instruction identities and effects even for sparse IDs, repeated
+// operands, cycles and a producer later in the block list than its user.
+func TestCanaryDeadCodeDependencies(t *testing.T) {
+	const high core.ValueID = 1 << 60
+	inst := func(id core.InstructionID, result core.ValueID, uses ...core.ValueID) core.Instruction {
+		x := core.Instruction{ID: id, Kind: core.OpCopy, Results: []core.Value{{ID: result}}}
+		for _, v := range uses {
+			x.Operands = append(x.Operands, value(v, integer(64)))
+		}
+		return x
+	}
+	live := inst(2, high)
+	live.Results = append(live.Results, core.Value{ID: 3})
+	call := inst(4, 6, 3)
+	call.Kind = core.OpCall
+	call.Effects = core.EffectCall
+	fn := functionWithBlocks(
+		core.Block{ID: 1, Instructions: []core.Instruction{inst(1, 1, high+2, high+2), live, inst(3, 5, high), call}},
+		core.Block{ID: 2, Instructions: []core.Instruction{inst(5, high+1), inst(6, high+2, high+1)}},
+		core.Block{ID: 3, Instructions: []core.Instruction{inst(7, 7, 8), inst(8, 8, 7)}},
+	)
+	state := newCanaryState(&fn, amd64Facts)
+	state.deadCodeElimination()
+	for i, want := range [][]core.InstructionID{{2, 4}, {}, {7, 8}} {
+		got := fn.Blocks[i].Instructions
+		if len(got) != len(want) {
+			t.Fatalf("block %d has %d instructions, want %d", i, len(got), len(want))
+		}
+		for j, id := range want {
+			if got[j].ID != id {
+				t.Fatalf("block %d instruction %d got %d, want %d", i, j, got[j].ID, id)
+			}
+		}
+	}
+}
