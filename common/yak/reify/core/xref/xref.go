@@ -16,6 +16,7 @@ import (
 	"fmt"
 	"math"
 	"sort"
+	"strings"
 	"time"
 
 	"github.com/yaklang/yaklang/common/yak/reify/core"
@@ -428,6 +429,14 @@ regionLoop:
 		for _, section := range sections {
 			total += section.FileSize / width
 		}
+		var singleTarget uint64
+		hasSingle := len(targets) == 1
+		if hasSingle {
+			for t := range targets {
+				singleTarget = t
+			}
+		}
+		littleEndian := artifact.Target.ByteOrder != core.BigEndian
 		var done uint64
 		emit("data_pointers", 0, total, len(result.Refs), true)
 		for _, section := range sections {
@@ -438,10 +447,22 @@ regionLoop:
 			if err != nil {
 				continue
 			}
-			for offset := uint64(0); offset+width <= uint64(len(data)); offset += width {
-				value := readPointer(data[offset:offset+width], artifact.Target.ByteOrder)
+			limit := uint64(len(data))
+			for offset := uint64(0); offset+width <= limit; offset += width {
+				var value uint64
+				if littleEndian && width == 8 {
+					value = binary.LittleEndian.Uint64(data[offset:])
+				} else if littleEndian && width == 4 {
+					value = uint64(binary.LittleEndian.Uint32(data[offset:]))
+				} else {
+					value = readPointer(data[offset:offset+width], artifact.Target.ByteOrder)
+				}
 				done++
-				if !targets[value] {
+				if hasSingle {
+					if value != singleTarget {
+						continue
+					}
+				} else if !targets[value] {
 					continue
 				}
 				entry := Ref{
@@ -586,12 +607,32 @@ func dataSections(artifact *core.Artifact) []*core.Section {
 	}
 	for index := range artifact.Image.Sections {
 		section := &artifact.Image.Sections[index]
-		if section.FileSize == 0 || !section.Writable || executable[section.Name] {
+		if section.FileSize == 0 || section.VirtualAddress == 0 || executable[section.Name] {
+			continue
+		}
+		if isNonPointerDataSection(section.Name) {
 			continue
 		}
 		result = append(result, section)
 	}
 	return result
+}
+
+// isNonPointerDataSection skips unwind, resource, debug, relocation, and
+// symbol-string metadata sections that do not hold runtime data pointers.
+func isNonPointerDataSection(name string) bool {
+	lower := strings.ToLower(name)
+	switch lower {
+	case ".reloc", ".rsrc", ".pdata", ".xdata",
+		".eh_frame", ".eh_frame_hdr", ".comment",
+		".shstrtab", ".strtab", ".symtab", ".dynsym", ".dynstr",
+		".gnu.hash", ".hash", ".gnu.version", ".gnu.version_r":
+		return true
+	}
+	if strings.HasPrefix(lower, ".debug") || strings.HasPrefix(lower, ".note") || strings.HasPrefix(lower, ".zdebug") {
+		return true
+	}
+	return false
 }
 
 // boundaryAt returns the recovered function that contains address. Boundaries

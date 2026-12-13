@@ -204,3 +204,33 @@ func TestScanAttributesFromCallerBoundaries(t *testing.T) {
 	require.Equal(t, uint64(0x1000), result.Refs[0].FuncAddress)
 	require.Equal(t, 1, result.Stats.Boundaries)
 }
+
+func TestScanFindsReadOnlyDataPointers(t *testing.T) {
+	image := make([]byte, 0x300)
+	binary.LittleEndian.PutUint64(image[0x108:], 0x140004020)
+	reader, err := core.NewByteReader("rdata_fixture", bytesReaderAt(image), int64(len(image)))
+	require.NoError(t, err)
+	artifact := &core.Artifact{
+		Target: core.Target{Architecture: core.ArchARM64, Bits: 64, ByteOrder: core.LittleEndian},
+		Image: &core.Image{
+			Sections: []core.Section{
+				{Name: ".text", VirtualAddress: 0x140001000, FileOffset: 0, FileSize: 0x100, MemorySize: 0x100},
+				{Name: ".rdata", VirtualAddress: 0x140004000, FileOffset: 0x100, FileSize: 0x100, MemorySize: 0x100, Writable: false},
+				{Name: ".reloc", VirtualAddress: 0x140005000, FileOffset: 0x200, FileSize: 0x100, MemorySize: 0x100, Writable: false},
+			},
+		},
+		Hints:  &core.BoundaryHints{ExecSections: []core.Region{{Address: 0x140001000, Offset: 0, Size: 0x100}}},
+		Reader: reader,
+		Parser: fakeParser{},
+	}
+	result, err := Scan(context.Background(), artifact, Options{
+		Targets:             []uint64{0x140004020},
+		IncludeDataPointers: true,
+	})
+	require.NoError(t, err)
+	require.Len(t, result.Refs, 1)
+	require.Equal(t, uint64(0x140004008), result.Refs[0].From)
+	require.Equal(t, uint64(0x140004020), result.Refs[0].To)
+	require.Equal(t, ".rdata", result.Refs[0].Section)
+	require.Equal(t, RefTypeDataPointer, result.Refs[0].RefType)
+}
