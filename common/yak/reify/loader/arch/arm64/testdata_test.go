@@ -338,17 +338,27 @@ func TestARM64VectorInstructionIsOpaque(t *testing.T) {
 	code := words(
 		0x4e080d00, // dup v0.2d, x8
 		0x4f00e400, // movi v0.16b, #0
+		0x4e21d400, // fadd v0.4s, v0.4s, v1.4s (stays opaque)
 		0xd65f03c0, // ret
 	)
 	result := parseARM64At(t, 0x6000, code)
 	if got := diagnosticCount(result, "unsupported-instruction"); got != 0 {
 		t.Fatalf("vector instructions reported %d unsupported diagnostics", got)
 	}
-	intrinsic, ok := findInstruction(result.IR, core.OpIntrinsic, func(instruction core.Instruction) bool {
-		return len(instruction.Operands) > 0 && instruction.Operands[0].Name == "arm64.dup"
-	})
-	if !ok || len(intrinsic.Results) != 1 {
-		t.Fatalf("dup is not an opaque vector operation: %+v", intrinsic)
+	if _, ok := findInstruction(result.IR, core.OpIntrinsic, func(instruction core.Instruction) bool {
+		return len(instruction.Operands) > 0 && instruction.Operands[0].Name == "vec.splat.u64"
+	}); !ok {
+		t.Fatal("dup v0.2d, x8 did not emit vec.splat.u64")
+	}
+	if _, ok := findInstruction(result.IR, core.OpIntrinsic, func(instruction core.Instruction) bool {
+		return len(instruction.Operands) > 0 && instruction.Operands[0].Name == "vec.zero"
+	}); !ok {
+		t.Fatal("movi v0.16b, #0 did not emit vec.zero")
+	}
+	if _, ok := findInstruction(result.IR, core.OpIntrinsic, func(instruction core.Instruction) bool {
+		return len(instruction.Operands) > 0 && instruction.Operands[0].Name == "arm64.fadd"
+	}); !ok {
+		t.Fatal("fadd v0.4s did not remain an opaque vector operation")
 	}
 }
 

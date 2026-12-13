@@ -16,6 +16,7 @@ type lifter struct {
 	values         map[core.ValueID]core.ValueType
 	currentAddress uint64
 	currentSize    uint32
+	hasNEON        bool
 
 	instructions []core.Instruction
 }
@@ -34,7 +35,7 @@ func liftFunction(body function, id core.FunctionID, blockIDs map[uint64]core.Bl
 		Address: body.blocks[0].start,
 		Blocks:  make([]core.Block, 0, len(body.blocks)),
 	}
-	lifter := &lifter{blockIDs: blockIDs, diagnostics: diagnostics, values: make(map[core.ValueID]core.ValueType)}
+	lifter := &lifter{blockIDs: blockIDs, diagnostics: diagnostics, values: make(map[core.ValueID]core.ValueType), hasNEON: functionHasNEON(body)}
 	for index, current := range body.blocks {
 		result.MachineInstructions += len(current.instructions)
 		lifter.instructions = make([]core.Instruction, 0, len(current.instructions)*2)
@@ -90,6 +91,9 @@ func (l *lifter) lift(ins instruction) {
 		// ordering is not modeled, so the operation stays an intrinsic.
 		l.emit(core.OpIntrinsic, []core.Operand{symbolOperand(lseSymbol(ins.text))}, nil, nil,
 			core.EffectReadMemory|core.EffectWriteMemory|core.EffectAtomic|core.EffectUnknown, ins.address)
+		return
+	}
+	if l.hasVectorOperand(ins) && l.liftNEON(ins) {
 		return
 	}
 	switch ins.inst.Op {
