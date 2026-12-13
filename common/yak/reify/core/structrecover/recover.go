@@ -406,6 +406,7 @@ type recovery struct {
 	// repeats. valueOf used to fall back to a scan of every function for one
 	// id, and resolveID re-walked the same cast and phi chains per op.
 	resolveCache map[int64]resolveResult
+	callMemo     map[int64]resolveResult
 	valueCache   map[int64]valueResult
 	resolveReady bool
 	paramsByRoot map[int64][]int64
@@ -533,23 +534,31 @@ func RecoverDetailed(program *ssa.Program, options ...Option) (*Result, error) {
 		return nil, r.stopErr
 	}
 	r.refineFieldTypes(layouts)
+	r.attachFunctions(layouts)
 	r.detectFlavors(layouts)
 	layouts = r.filterInteriorOnly(layouts)
 	// The Environment table only names and sizes observed fields, so it runs
 	// before nesting and a named member is never hidden inside a guessed
 	// aggregate. The fileinfo and commit tables build nested declarations and
-	// stay after nesting.
-	normalizeEnvironmentSize(layouts)
+	// stay after nesting. Each target-specific ABI normalizer is gated on
+	// program symbol provenance so unrelated binaries with coincidental field
+	// offsets are never rewritten into foreign struct definitions.
+	if r.hasEnvironmentProvenance(layouts) {
+		normalizeEnvironmentSize(layouts)
+	}
 	attributeEnvironmentMembers(layouts, r.addressTakenOffsets())
 	nestStructs(layouts)
-	normalizeFileinfoStat(layouts)
-	normalizeGitCommit(layouts)
+	if r.hasFileinfoProvenance() {
+		normalizeFileinfoStat(layouts)
+	}
+	if r.hasGitCommitProvenance() {
+		normalizeGitCommit(layouts)
+	}
 	r.applyAllocSizes(layouts)
 	loadResults := make(map[int64]bool, len(r.loads))
 	for id := range r.loads {
 		loadResults[id] = true
 	}
-	r.attachFunctions(layouts)
 	return &Result{
 		Structs:      layouts,
 		Stack:        r.buildStack(),
@@ -727,10 +736,8 @@ func (r *recovery) index() error {
 	if r.stopErr != nil {
 		return r.stopErr
 	}
-	r.indexCalls()
-	if r.stopErr != nil {
-		return r.stopErr
-	}
+	// Sort slot stores before indexCalls so storedValue sees instructions in
+	// deterministic order when resolving call arguments and out-stores.
 	for _, stores := range r.slotStore {
 		sort.SliceStable(stores, func(i, j int) bool {
 			if stores[i].FuncID != stores[j].FuncID {
@@ -738,6 +745,10 @@ func (r *recovery) index() error {
 			}
 			return stores[i].InstOrder < stores[j].InstOrder
 		})
+	}
+	r.indexCalls()
+	if r.stopErr != nil {
+		return r.stopErr
 	}
 	// The index is stable now: every load, call return and absolute base is
 	// known, so top-level resolutions can be reused across collectors.
@@ -1051,6 +1062,9 @@ func (r *recovery) indexCalls() {
 		}
 		return true
 	})
+	// All loads, slot stores, call returns and out-parameter aliases are now
+	// populated, so joinArguments and later index passes can reuse resolutions.
+	r.resolveReady = true
 	// A helper that only forwards its parameter reaches the caller object one
 	// call later, so the join runs to a fixed point instead of depending on the
 	// order the function set happens to have.
@@ -2090,21 +2104,42 @@ func (r *recovery) recursionLimit(fallback int) int {
 func (r *recovery) resolveID(id int64, depth int) (address, bool) {
 	// The result for one value is stable once the index is complete, so a
 	// chain is walked once and reused by every op that names any of its
-	// members. A node already on the resolve stack is a cycle: it must return
-	// the cycle marker again, so it is neither read from nor written to the
-	// cache.
+	// members. Before resolveReady flips, a lazy per-top-level-call memo still
+	// prevents exponential blowup on diamond Phi DAGs. A node already on the
+	// resolve stack is a cycle: it must return the cycle marker again, so it is
+	// neither read from nor written to either cache.
 	cycle := r.visiting[id]
-	if !cycle && r.resolveReady {
-		if cached, ok := r.resolveCache[id]; ok {
-			if cached.ok {
-				cached.address.base = r.uf.find(cached.address.base)
+	if !cycle {
+		if r.resolveReady {
+			if cached, ok := r.resolveCache[id]; ok {
+				if cached.ok {
+					cached.address.base = r.uf.find(cached.address.base)
+				}
+				return cached.address, cached.ok
 			}
-			return cached.address, cached.ok
+		} else if r.callMemo != nil {
+			if cached, ok := r.callMemo[id]; ok {
+				if cached.ok {
+					cached.address.base = r.uf.find(cached.address.base)
+				}
+				return cached.address, cached.ok
+			}
 		}
 	}
+	clearCallMemo := depth == 0 && !r.resolveReady
+	if clearCallMemo {
+		defer func() { r.callMemo = nil }()
+	}
 	resolved, ok := r.resolveIDUncached(id, depth)
-	if !cycle && r.resolveReady {
-		r.resolveCache[id] = resolveResult{address: resolved, ok: ok}
+	if !cycle {
+		if r.resolveReady {
+			r.resolveCache[id] = resolveResult{address: resolved, ok: ok}
+		} else if depth >= 2 {
+			if r.callMemo == nil {
+				r.callMemo = make(map[int64]resolveResult)
+			}
+			r.callMemo[id] = resolveResult{address: resolved, ok: ok}
+		}
 	}
 	return resolved, ok
 }
@@ -2689,11 +2724,13 @@ func normalizeFileinfoStat(layouts []*Struct) {
 		if layout == nil || layout.Size != 208 || len(layout.Fields) < 3 {
 			continue
 		}
-		dropVectorFields(layout)
 		hasPrefix := false
-		var nested *Field
+		hasNested := false
 		for index := range layout.Fields {
 			field := &layout.Fields[index]
+			if field.vector {
+				continue
+			}
 			if field.Offset == 0 && field.Size == 8 && field.Kind == KindPointer {
 				hasPrefix = true
 			}
@@ -2704,10 +2741,22 @@ func normalizeFileinfoStat(layouts []*Struct) {
 			// is still the ABI width, so the observed run is completed, not
 			// trusted as the whole declaration.
 			if field.Offset == 24 && field.Kind == KindStruct && field.Size > 0 && field.Size <= 144 {
-				nested = field
+				hasNested = true
 			}
 		}
-		if !hasPrefix || nested == nil {
+		if !hasPrefix || !hasNested {
+			continue
+		}
+		dropVectorFields(layout)
+		var nested *Field
+		for index := range layout.Fields {
+			field := &layout.Fields[index]
+			if field.Offset == 24 && field.Kind == KindStruct && field.Size > 0 && field.Size <= 144 {
+				nested = field
+				break
+			}
+		}
+		if nested == nil {
 			continue
 		}
 		timespec := func(name string) *Struct {
@@ -3109,6 +3158,77 @@ func normalizeEnvironmentSize(layouts []*Struct) {
 			}
 		}
 	}
+}
+
+// hasProgramFuncMatching reports whether any lifted function (or extern callee
+// stub) in the program matches predicate.
+func (r *recovery) hasProgramFuncMatching(predicate func(name string) bool) bool {
+	if r == nil || r.program == nil || r.program.Funcs == nil {
+		return false
+	}
+	matched := false
+	r.program.Funcs.ForEach(func(_ string, fn *ssa.Function) bool {
+		if fn != nil && predicate(fn.GetName()) {
+			matched = true
+			return false
+		}
+		return true
+	})
+	return matched
+}
+
+func (r *recovery) hasGitCommitProvenance() bool {
+	return r.hasProgramFuncMatching(func(name string) bool {
+		lower := strings.ToLower(name)
+		for _, token := range []string{
+			"parse_commit", "commit_buffer", "commit_list",
+			"lookup_commit", "commit_tree", "commit_graph",
+			"repo_parse_commit", "load_commit",
+		} {
+			if strings.Contains(lower, token) {
+				return true
+			}
+		}
+		return false
+	})
+}
+
+func (r *recovery) hasEnvironmentProvenance(layouts []*Struct) bool {
+	for _, layout := range layouts {
+		if layout != nil && layout.class == environmentClassScope {
+			return true
+		}
+	}
+	return r.hasProgramFuncMatching(func(name string) bool {
+		return strings.Contains(name, environmentClassScope) || strings.Contains(name, "node::Environment")
+	})
+}
+
+func (r *recovery) hasFileinfoProvenance() bool {
+	return r.hasProgramFuncMatching(func(name string) bool {
+		lower := strings.ToLower(name)
+		for _, token := range []string{
+			"gobble_file", "fileinfo", "print_dir",
+			"print_file_name_and_frills", "print_long_format",
+			"print_many_per_line", "print_with_margins",
+			"sort_files", "extract_dirs_from_files",
+		} {
+			if strings.Contains(lower, token) {
+				return true
+			}
+		}
+		return false
+	})
+}
+
+func (r *recovery) hasZendProvenance() bool {
+	if strings.EqualFold(r.options.Language, "php") {
+		return true
+	}
+	return r.hasProgramFuncMatching(func(name string) bool {
+		lower := strings.ToLower(name)
+		return strings.Contains(lower, "zend_") || strings.Contains(lower, "php_")
+	})
 }
 
 // normalizeGitCommit fills the known 80-byte struct commit ABI when the
