@@ -1,0 +1,15 @@
+desc(
+    mode: "source"
+    language: "cpp"
+    title: "AUTOSAR C++14 AP 19-03 A6-6-1 显式跳转语句"
+    rule_id: "autosar-cpp14-19-03-a6-6-1"
+    version: "1.0.0"
+    type: audit
+    level: "info"
+)
+${/\.(?:cpp|cc|cxx|hpp|hxx|hh|h)$/}.pattern_regex(/\bgoto\s+[A-Za-z_]\w*\s*;/, preprocess: "cpp") as $hit
+alert $hit for {
+    title: "AUTOSAR C++14 AP 19-03 A6-6-1 显式跳转语句",
+    message: "复核有效代码中的 goto 语句，包括当前文件内的宏展开。",
+    level: "info",
+}

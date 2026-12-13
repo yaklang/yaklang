@@ -1,0 +1,15 @@
+desc(
+    mode: "source"
+    language: "cpp"
+    title: "AUTOSAR C++14 AP 19-03 A18-0-1 C 标准库头文件"
+    rule_id: "autosar-cpp14-19-03-a18-0-1"
+    version: "1.0.0"
+    type: audit
+    level: "info"
+)
+${/\.(?:cpp|cc|cxx|hpp|hxx|hh|h)$/}.pattern_regex(/(?m)^[ \t]*#[ \t]*include[ \t]*[<"](?:stdlib|stdio|string|time|math|stdint|stddef|assert|ctype|errno|float|limits|locale|signal|stdarg|wchar|wctype)\.h[>"]/, preprocess: "cpp") as $hit
+alert $hit for {
+    title: "AUTOSAR C++14 AP 19-03 A18-0-1 C 标准库头文件",
+    message: "检查直接或经本文件宏展开引用的 C 兼容头文件，需确认相应库设施的使用。",
+    level: "info",
+}

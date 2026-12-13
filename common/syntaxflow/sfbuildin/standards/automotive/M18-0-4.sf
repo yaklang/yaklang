@@ -1,0 +1,15 @@
+desc(
+    mode: "struct"
+    language: "cpp"
+    title: "AUTOSAR C++14 AP 19-03 M18-0-4 传统时间处理函数"
+    rule_id: "autosar-cpp14-19-03-m18-0-4"
+    version: "1.0.0"
+    type: audit
+    level: "info"
+)
+/^(time|clock|difftime|mktime|asctime|ctime|gmtime|localtime|strftime)$/?{opcode: undefined}() as $hit
+alert $hit for {
+    title: "AUTOSAR C++14 AP 19-03 M18-0-4 传统时间处理函数",
+    message: "覆盖列出的传统时间函数，确认调用指向标准库。",
+    level: "info",
+}

@@ -1,0 +1,16 @@
+desc(
+    mode: "struct"
+    language: "cpp"
+    title: "AUTOSAR C++14 AP 19-03 A18-0-2 数字转换的错误检查"
+    rule_id: "autosar-cpp14-19-03-a18-0-2"
+    version: "1.0.0"
+    type: audit
+    level: "info"
+)
+/^(atoi|atol|atof|atoll)$/?{opcode: undefined}() as $hit
+/^(strtol|strtoll|strtoul|strtoull|strtof|strtod|strtold)$/?{opcode: undefined}()?{<getActualParams><slice(index=1)>?{opcode: const && have: /^(nil|0)$/}} as $hit
+alert $hit for {
+    title: "AUTOSAR C++14 AP 19-03 A18-0-2 数字转换的错误检查",
+    message: "检查无明确错误返回的转换接口及丢弃结束指针的 strto 系列调用。其他错误处理路径需人工核实。",
+    level: "info",
+}

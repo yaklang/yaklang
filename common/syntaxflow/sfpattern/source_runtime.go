@@ -86,7 +86,7 @@ func NewSourceScanPlan(frames []*sfvm.SFFrame) (*SourceScanPlan, error) {
 			language = normalizeSourceLanguage(string(rule.Language))
 		}
 		for _, code := range frame.Codes {
-			if code.OpCode != sfvm.OpFileFilterReg || code.UnaryStr == "" {
+			if code.OpCode != sfvm.OpFileFilterReg || code.UnaryStr == "" || cSourceProfile(code.FileFilterMethodItem) != "" {
 				continue
 			}
 			key := directSearchKey(code.UnaryStr, code.FileFilterMethodItem, code.Values)
@@ -734,7 +734,7 @@ func (r *SourceScanRuntime) Matcher(ctx context.Context) sfvm.FileFilterFunc {
 		key := directSearchKey(path, params, patterns)
 		search, ok := r.plan.searches[key]
 		matchType = strings.ToLower(matchType)
-		if !ok || (matchType != "regexp" && matchType != "re" && matchType != "pattern_regex" && matchType != "pattern-regex" && matchType != "") {
+		if !ok || cSourceProfile(params) != "" || (matchType != "regexp" && matchType != "re" && matchType != "pattern_regex" && matchType != "pattern-regex" && matchType != "") {
 			return MatchFileFilter(root, path, matchType, params, patterns)
 		}
 		if err := r.Wait(ctx); err != nil {
