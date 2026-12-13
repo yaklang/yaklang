@@ -1,6 +1,10 @@
 package pass
 
-import "github.com/yaklang/yaklang/common/yak/reify/core"
+import (
+	"sync"
+
+	"github.com/yaklang/yaklang/common/yak/reify/core"
+)
 
 // FoldConstants collapses pure integer and address calculations and returns
 // the number of rewritten instructions. Block order need not be dominance
@@ -10,9 +14,17 @@ func FoldConstants(function *core.Function) int {
 		return 0
 	}
 	foldedZero := foldZeroIdioms(function, make(map[core.ValueID]uint64))
-	known := make(map[core.ValueID]foldedValue)
-	users := make(map[core.ValueID][]*core.Instruction)
-	var ready []core.ValueID
+	size := 1
+	for i := range function.Blocks {
+		size += len(function.Blocks[i].Instructions)
+	}
+	state := foldStates.Get().(*foldState)
+	defer state.release()
+	if cap(state.dense) < size {
+		state.dense = make([]foldSlot, size)
+	} else {
+		state.dense = state.dense[:size]
+	}
 	for _, block := range function.Blocks {
 		for i := range block.Instructions {
 			ins := &block.Instructions[i]
@@ -33,8 +45,8 @@ func FoldConstants(function *core.Function) int {
 				if op.Kind != core.OperandConstant || len(op.Literal) == 0 || len(op.Literal) > 8 {
 					continue
 				}
-				known[res.ID] = foldedValue{literalUint64(op.Literal) & widthMask(bits), bits}
-				ready = append(ready, res.ID)
+				state.slot(res.ID).foldedValue = foldedValue{literalUint64(op.Literal) & widthMask(bits), bits}
+				state.ready = append(state.ready, res.ID)
 				continue
 			case core.OpCopy:
 				if len(ins.Operands) != 1 || ins.Operands[0].Kind != core.OperandValue {
@@ -50,29 +62,94 @@ func FoldConstants(function *core.Function) int {
 				continue
 			}
 			for _, op := range ins.Operands {
-				users[op.Value] = append(users[op.Value], ins)
+				state.addUse(op.Value, ins)
 			}
 		}
 	}
 	folded := 0
-	for i := 0; i < len(ready); i++ {
-		for _, ins := range users[ready[i]] {
+	for i := 0; i < len(state.ready); i++ {
+		for u := state.slot(state.ready[i]).first; u != 0; u = state.uses[u-1].next {
+			ins := state.uses[u-1].ins
 			if ins.Kind == core.OpConstant {
 				continue
 			}
-			n, ok := foldValue(ins, known)
+			n, ok := foldValue(ins, state)
 			if !ok {
 				continue
 			}
 			res := ins.Results[0]
 			n &= widthMask(res.Type.Bits)
-			known[res.ID] = foldedValue{n, res.Type.Bits}
-			ready = append(ready, res.ID)
+			state.slot(res.ID).foldedValue = foldedValue{n, res.Type.Bits}
+			state.ready = append(state.ready, res.ID)
 			foldToConstant(ins, n)
 			folded++
 		}
 	}
 	return folded + foldedZero
+}
+
+// foldState belongs to one invocation of FoldConstants. IDs outside the
+// instruction count occur in imported IR and never determine slice sizes.
+type foldState struct {
+	dense  []foldSlot
+	sparse map[core.ValueID]*foldSlot
+	uses   []foldUse
+	ready  []core.ValueID
+}
+
+type foldSlot struct {
+	foldedValue
+	first, last int
+}
+
+type foldUse struct {
+	ins  *core.Instruction
+	next int
+}
+
+var foldStates = sync.Pool{New: func() any { return &foldState{} }}
+
+func (s *foldState) release() {
+	// Bound the storage kept by each worker after a large function.
+	const limit = 8192
+	if cap(s.dense) > limit || cap(s.uses) > 2*limit || cap(s.ready) > limit {
+		return
+	}
+	clear(s.dense)
+	clear(s.uses)
+	s.sparse = nil
+	s.uses = s.uses[:0]
+	s.ready = s.ready[:0]
+	foldStates.Put(s)
+}
+
+func (s *foldState) slot(id core.ValueID) *foldSlot {
+	if id < core.ValueID(len(s.dense)) {
+		return &s.dense[id]
+	}
+	if slot := s.sparse[id]; slot != nil {
+		return slot
+	}
+	if s.sparse == nil {
+		s.sparse = make(map[core.ValueID]*foldSlot)
+	}
+	slot := new(foldSlot)
+	s.sparse[id] = slot
+	return slot
+}
+
+// Keep each value's users in discovery order. One-based indices survive
+// growth of the shared slice and leave zero as the end of a chain.
+func (s *foldState) addUse(id core.ValueID, ins *core.Instruction) {
+	slot := s.slot(id)
+	s.uses = append(s.uses, foldUse{ins: ins})
+	index := len(s.uses)
+	if slot.first == 0 {
+		slot.first = index
+	} else {
+		s.uses[slot.last-1].next = index
+	}
+	slot.last = index
 }
 
 type foldedValue struct {
@@ -84,16 +161,16 @@ func widthMask(bits uint16) uint64 {
 	return (uint64(1) << bits) - 1
 }
 
-func foldValue(ins *core.Instruction, known map[core.ValueID]foldedValue) (uint64, bool) {
+func foldValue(ins *core.Instruction, state *foldState) (uint64, bool) {
 	width := ins.Results[0].Type.Bits
-	x := known[ins.Operands[0].Value]
+	x := state.slot(ins.Operands[0].Value)
 	if x.bits != width {
 		return 0, false
 	}
 	if ins.Kind == core.OpCopy {
 		return x.value, true
 	}
-	y := known[ins.Operands[1].Value]
+	y := state.slot(ins.Operands[1].Value)
 	if y.bits == 0 {
 		return 0, false
 	}

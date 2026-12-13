@@ -2,6 +2,7 @@ package pass
 
 import (
 	"bytes"
+	"math/rand"
 	"testing"
 
 	"github.com/yaklang/yaklang/common/yak/reify/core"
@@ -83,6 +84,69 @@ func TestFoldConstantsKeepsUnsupportedOperations(t *testing.T) {
 		}})
 		if count := FoldConstants(&fn); count != 0 {
 			t.Fatalf("%+v: folded %d unsafe operations", typ, count)
+		}
+	}
+}
+
+func TestFoldConstantsInShuffledOrder(t *testing.T) {
+	// Compute the expected bytes in dependency order, then shuffle before
+	// folding. Every other ID uses the sparse path, including MaxUint64.
+	rng := rand.New(rand.NewSource(17))
+	typ := integer(8)
+	id := func(i int) core.ValueID {
+		if i%2 == 0 {
+			return ^core.ValueID(i)
+		}
+		return core.ValueID(i)
+	}
+	for trial := 0; trial < 32; trial++ {
+		const count = 64
+		want := make(map[core.ValueID]byte, count)
+		instructions := make([]core.Instruction, count)
+		for i := range instructions {
+			if i < 2 {
+				want[id(i)] = byte(rng.Intn(256))
+				instructions[i] = foldInput(id(i), typ, want[id(i)])
+				continue
+			}
+			left, right := id(rng.Intn(i)), id(rng.Intn(i))
+			switch rng.Intn(3) {
+			case 0:
+				instructions[i] = foldOperation(id(i), typ, core.OpAdd, left, right)
+				want[id(i)] = want[left] + want[right]
+			case 1:
+				instructions[i] = foldOperation(id(i), typ, core.OpSub, left, right)
+				want[id(i)] = want[left] - want[right]
+			case 2:
+				instructions[i] = foldOperation(id(i), typ, core.OpCopy, left)
+				want[id(i)] = want[left]
+			}
+		}
+		rng.Shuffle(count, func(i, j int) { instructions[i], instructions[j] = instructions[j], instructions[i] })
+		fn := functionWithBlocks(core.Block{Instructions: instructions[:count/2]}, core.Block{Instructions: instructions[count/2:]})
+		if n := FoldConstants(&fn); n != count-2 {
+			t.Fatalf("trial %d folded %d operations", trial, n)
+		}
+		for _, ins := range instructions {
+			result := ins.Results[0].ID
+			if ins.Kind != core.OpConstant || !bytes.Equal(ins.Operands[0].Literal, []byte{want[result]}) {
+				t.Fatalf("trial %d: unexpected result for v%d: %+v", trial, result, ins)
+			}
+		}
+	}
+}
+
+func TestFoldConstantsDoesNotReuseInputs(t *testing.T) {
+	typ := integer(8)
+	high := ^core.ValueID(0)
+	for _, input := range []core.ValueID{1, high} {
+		first := functionWithBlocks(core.Block{Instructions: []core.Instruction{foldInput(input, typ, 7)}})
+		FoldConstants(&first)
+		second := functionWithBlocks(core.Block{Instructions: []core.Instruction{
+			foldInput(2, typ, 3), foldOperation(3, typ, core.OpAdd, 2, input),
+		}})
+		if n := FoldConstants(&second); n != 0 {
+			t.Fatalf("folded with stale input v%d", input)
 		}
 	}
 }
