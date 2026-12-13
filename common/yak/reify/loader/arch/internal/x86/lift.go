@@ -29,6 +29,13 @@ type lifter struct {
 	// counter. A call to the next instruction alone is not enough: the following
 	// instruction has to be the pop that consumes it.
 	pcThunks map[uint64]bool
+	// jumpTables holds resolved indirect switch jumps for this function.
+	jumpTables   map[uint64]resolvedJumpTable
+	captureIndex map[uint64]uint64
+	capturedKeys map[uint64]core.ValueID
+	nextBlockID  core.BlockID
+	extraBlocks  []core.Block
+	pendingMain  []core.Instruction
 }
 
 type place struct {
@@ -38,15 +45,15 @@ type place struct {
 	address core.ValueID
 }
 
-func liftFunctions(profile Profile, target core.Target, functions []function, blockIDs map[uint64]core.BlockID, diagnostics *diagnostics) *core.LowIR {
+func liftFunctions(profile Profile, target core.Target, functions []function, blockIDs map[uint64]core.BlockID, jumpTables map[uint64]resolvedJumpTable, diagnostics *diagnostics) *core.LowIR {
 	ir := &core.LowIR{Target: target, Frame: profile.Frame(), Registers: profile.RegistersFor(target), Canary: profile.Canary}
 	for index, functionBody := range functions {
-		ir.Functions = append(ir.Functions, liftFunction(profile, target, functionBody, core.FunctionID(index+1), blockIDs, diagnostics))
+		ir.Functions = append(ir.Functions, liftFunction(profile, target, functionBody, core.FunctionID(index+1), blockIDs, jumpTables, diagnostics))
 	}
 	return ir
 }
 
-func liftFunction(profile Profile, target core.Target, functionBody function, id core.FunctionID, blockIDs map[uint64]core.BlockID, diagnostics *diagnostics) core.Function {
+func liftFunction(profile Profile, target core.Target, functionBody function, id core.FunctionID, blockIDs map[uint64]core.BlockID, jumpTables map[uint64]resolvedJumpTable, diagnostics *diagnostics) core.Function {
 	blocks := functionBody.blocks
 	function := core.Function{
 		ID:      id,
@@ -62,15 +69,30 @@ func liftFunction(profile Profile, target core.Target, functionBody function, id
 	if valCap < 16 {
 		valCap = 16
 	}
+	var captureIndex map[uint64]uint64
+	var capturedKeys map[uint64]core.ValueID
+	if len(jumpTables) > 0 {
+		captureIndex = make(map[uint64]uint64, len(jumpTables))
+		capturedKeys = make(map[uint64]core.ValueID, len(jumpTables))
+		for jmpAddr, jt := range jumpTables {
+			captureIndex[jt.captureAddr] = jmpAddr
+		}
+	}
 	lifter := &lifter{
-		profile:     profile,
-		blockIDs:    blockIDs,
-		diagnostics: diagnostics,
-		values:      make([]core.ValueType, 1, valCap),
+		profile:      profile,
+		blockIDs:     blockIDs,
+		diagnostics:  diagnostics,
+		values:       make([]core.ValueType, 1, valCap),
+		jumpTables:   jumpTables,
+		captureIndex: captureIndex,
+		capturedKeys: capturedKeys,
+		nextBlockID:  core.BlockID(len(blocks) + 1),
 	}
 	lifter.pcThunks = findPCThunks(blocks)
 	for index, block := range blocks {
 		lifter.instructions = make([]core.Instruction, 0, len(block.instructions)*2)
+		lifter.extraBlocks = nil
+		lifter.pendingMain = nil
 		for _, instruction := range block.instructions {
 			lifter.lift(instruction)
 		}
@@ -89,6 +111,9 @@ func liftFunction(profile Profile, target core.Target, functionBody function, id
 			}
 		}
 		function.Blocks = append(function.Blocks, core.Block{ID: core.BlockID(index + 1), Address: block.start, Instructions: lifter.instructions})
+		if len(lifter.extraBlocks) > 0 {
+			function.Blocks = append(function.Blocks, lifter.extraBlocks...)
+		}
 	}
 	return function
 }
@@ -113,6 +138,13 @@ func variadicSetup(ins instruction) bool {
 
 func (l *lifter) lift(ins instruction) {
 	l.currentAddress, l.currentSize = ins.address, uint32(ins.size)
+	if jmpAddr, ok := l.captureIndex[ins.address]; ok {
+		if jt, hasJT := l.jumpTables[jmpAddr]; hasJT {
+			if name, bits, okReg := l.profile.register(jt.indexReg); okReg {
+				l.capturedKeys[jmpAddr] = l.readRegister(ins.address, name, bits)
+			}
+		}
+	}
 	if variadicSetup(ins) {
 		l.variadic = true
 	}
@@ -137,11 +169,19 @@ func (l *lifter) lift(ins instruction) {
 			l.stringOperation(ins)
 			return
 		}
+		if (ins.inst.Op == x86asm.MOVAPS || ins.inst.Op == x86asm.MOVAPD || ins.inst.Op == x86asm.MOVUPS || ins.inst.Op == x86asm.MOVUPD) && l.liftXMMRegMove(ins) {
+			return
+		}
 		if isVectorOpcode(ins.inst) {
 			l.vectorOperation(ins)
 			return
 		}
 		l.move(ins)
+	case x86asm.MOVSS:
+		if l.liftScalarFP(ins) {
+			return
+		}
+		l.vectorOperation(ins)
 	case x86asm.MOVZX:
 		l.extend(ins, core.OpZeroExtend)
 	case x86asm.MOVSX, x86asm.MOVSXD:
@@ -183,8 +223,14 @@ func (l *lifter) lift(ins instruction) {
 		x86asm.LODSB, x86asm.LODSW, x86asm.LODSQ,
 		x86asm.SCASB, x86asm.SCASW, x86asm.SCASQ,
 		x86asm.CMPSB, x86asm.CMPSW, x86asm.CMPSQ:
+		if ins.inst.Op == x86asm.MOVSD && l.liftScalarFP(ins) {
+			return
+		}
 		l.stringOperation(ins)
 	case x86asm.STOSD, x86asm.SCASD, x86asm.CMPSD:
+		if ins.inst.Op == x86asm.CMPSD && l.liftScalarFP(ins) {
+			return
+		}
 		l.stringOperation(ins)
 	case x86asm.AND:
 		l.binary(ins, core.OpAnd, "and")
@@ -193,6 +239,9 @@ func (l *lifter) lift(ins instruction) {
 	case x86asm.XOR:
 		l.binary(ins, core.OpXor, "xor")
 	case x86asm.PXOR, x86asm.XORPS, x86asm.XORPD, x86asm.ANDPS, x86asm.ANDPD, x86asm.ORPS, x86asm.ORPD:
+		if (ins.inst.Op == x86asm.XORPS || ins.inst.Op == x86asm.XORPD) && l.liftXMMZeroIdiom(ins) {
+			return
+		}
 		l.vectorBinary(ins)
 	case x86asm.CMP:
 		l.compare(ins, "cmp")
@@ -321,6 +370,8 @@ func (l *lifter) lift(ins instruction) {
 		switch {
 		case isX87Opcode(ins.inst):
 			l.x87Operation(ins)
+		case l.liftScalarFP(ins):
+			return
 		case isVectorOpcode(ins.inst):
 			l.vectorOperation(ins)
 		case strings.HasPrefix(name, "J") && name != "JMP":
@@ -856,6 +907,11 @@ func (l *lifter) jump(ins instruction) {
 		}
 		l.emit(core.OpJump, []core.Operand{l.pointerOperand(target)}, nil, nil, core.EffectUnknown, ins.address)
 		return
+	}
+	if jt, ok := l.jumpTables[ins.address]; ok {
+		if l.emitJumpTableDispatch(ins, jt) {
+			return
+		}
 	}
 	args := args(ins)
 	if len(args) != 1 {

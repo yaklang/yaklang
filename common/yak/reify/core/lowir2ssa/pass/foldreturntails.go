@@ -49,15 +49,15 @@ func foldReturnTails(function *core.Function, facts core.ArchFacts) {
 		// folding it reports the value of an argument instead of the result.
 		switch last.Kind {
 		case core.OpReturn:
-			result = !blockWritesReturnRegister(block, facts, returnView) && !blockHasReturningCall(block)
+			result = !blockWritesReturnRegister(block, facts, returnView) && !blockHasReturningCall(block) && !blockHasMemoryStore(block)
 		case core.OpJump:
-			if len(last.Targets) == 1 && !blockWritesReturnRegister(block, facts, returnView) && !blockHasReturningCall(block) {
+			if len(last.Targets) == 1 && !blockWritesReturnRegister(block, facts, returnView) && !blockHasReturningCall(block) && !blockHasMemoryStore(block) {
 				result = isReturnLike(last.Targets[0])
 			}
 		case core.OpBranch:
 			// A branch is only return-like when both arms reach a return without
 			// calling a function that may change the return value.
-			if len(last.Targets) == 2 && !blockWritesReturnRegister(block, facts, returnView) && !blockHasReturningCall(block) {
+			if len(last.Targets) == 2 && !blockWritesReturnRegister(block, facts, returnView) && !blockHasReturningCall(block) && !blockHasMemoryStore(block) {
 				result = isReturnLike(last.Targets[0]) && isReturnLike(last.Targets[1])
 			}
 		}
@@ -104,7 +104,17 @@ func blockWritesReturnRegister(block core.Block, facts core.ArchFacts, returnVie
 		if operand.Kind != core.OperandRegister {
 			continue
 		}
-		if registerViewFor(facts, operand.Name, operand.Type.Bits).canonical == returnView.canonical {
+		canonical := registerViewFor(facts, operand.Name, operand.Type.Bits).canonical
+		if canonical == returnView.canonical || canonical == "xmm0" {
+			return true
+		}
+	}
+	return false
+}
+
+func blockHasMemoryStore(block core.Block) bool {
+	for _, instruction := range block.Instructions {
+		if instruction.Kind == core.OpStore {
 			return true
 		}
 	}

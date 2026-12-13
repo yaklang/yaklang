@@ -130,6 +130,207 @@ func memorySlotsMayAlias(key string, kind memorySlotKind, other string, otherKin
 	return true
 }
 
+// memState snapshots the per-block memory forwarding table at the end of a
+// converted basic block so sibling branches never leak stores into each other
+// and join blocks invalidate slots modified on competing paths.
+type memState struct {
+	valid map[string]bool
+	kind  map[string]memorySlotKind
+	val   map[string]ssa.Value
+}
+
+// planMemoryJoins computes which memory keys are invalidated at each CFG join
+// block (the iterated dominance frontier of blocks storing to that key) and
+// prunes loop-carried memory phis whose stores do not dominate every back edge.
+func (c *converter) planMemoryJoins(function core.Function) {
+	if len(function.Blocks) == 0 {
+		return
+	}
+	blockPos := make(map[core.BlockID]int, len(function.Blocks))
+	defs := make(map[string][]core.BlockID)
+	defSet := make(map[string]map[core.BlockID]bool)
+	var otherDefs []core.BlockID
+	otherDefSet := make(map[core.BlockID]bool)
+	for pos, block := range function.Blocks {
+		blockPos[block.ID] = pos
+		for _, inst := range block.Instructions {
+			if inst.Kind != core.OpStore || len(inst.Operands) < 2 {
+				continue
+			}
+			key := c.addressMemoryKey(inst.Operands[0])
+			c.memWritten[key] = true
+			if defSet[key] == nil {
+				defSet[key] = make(map[core.BlockID]bool)
+			}
+			if !defSet[key][block.ID] {
+				defSet[key][block.ID] = true
+				defs[key] = append(defs[key], block.ID)
+			}
+			if c.classifyMemorySlot(key, inst.Operands[0]) == memorySlotOther {
+				if !otherDefSet[block.ID] {
+					otherDefSet[block.ID] = true
+					otherDefs = append(otherDefs, block.ID)
+				}
+			}
+		}
+	}
+	computeIDF := func(seed []core.BlockID) map[core.BlockID]bool {
+		inSeed := make(map[core.BlockID]bool, len(seed))
+		for _, id := range seed {
+			inSeed[id] = true
+		}
+		idf := make(map[core.BlockID]bool)
+		work := append([]core.BlockID(nil), seed...)
+		for len(work) > 0 {
+			b := work[0]
+			work = work[1:]
+			for _, join := range c.frontier[b] {
+				if idf[join] {
+					continue
+				}
+				idf[join] = true
+				if !inSeed[join] {
+					work = append(work, join)
+				}
+			}
+		}
+		return idf
+	}
+	for key, defBlocks := range defs {
+		for join := range computeIDF(defBlocks) {
+			if c.memJoinInvalid[join] == nil {
+				c.memJoinInvalid[join] = make(map[string]bool)
+			}
+			c.memJoinInvalid[join][key] = true
+		}
+	}
+	for join := range computeIDF(otherDefs) {
+		c.memJoinOther[join] = true
+	}
+
+	// Keep a loop-carried memory phi only when every back-edge predecessor of
+	// the loop header is unconditionally dominated inside the loop by a store
+	// to that key (with no competing conditional store reaching the back edge).
+	for header, keys := range c.loopCarried {
+		headerPos, ok := blockPos[header]
+		if !ok {
+			continue
+		}
+		var backPreds []core.BlockID
+		for _, pred := range c.predsOf[header] {
+			if pos, ok := blockPos[pred]; ok && pos >= headerPos {
+				backPreds = append(backPreds, pred)
+			}
+		}
+		if len(backPreds) == 0 {
+			delete(c.loopCarried, header)
+			continue
+		}
+		kept := keys[:0]
+		for _, key := range keys {
+			stores := defSet[key]
+			safe := len(stores) > 0
+			for _, pred := range backPreds {
+				if !safe {
+					break
+				}
+				// Walk up idom from pred to header looking for a dominating
+				// store to key with no intervening join invalidation.
+				node := pred
+				foundStore := false
+				for {
+					if stores[node] {
+						foundStore = true
+						break
+					}
+					if c.memJoinInvalid[node] != nil && c.memJoinInvalid[node][key] {
+						break
+					}
+					if node == header {
+						break
+					}
+					parent, hasDom := c.idom[node]
+					if !hasDom || parent == node || parent == 0 {
+						break
+					}
+					node = parent
+				}
+				if !foundStore {
+					safe = false
+				}
+			}
+			if safe {
+				kept = append(kept, key)
+				if inv := c.memJoinInvalid[header]; inv != nil {
+					delete(inv, key)
+				}
+			}
+		}
+		if len(kept) == 0 {
+			delete(c.loopCarried, header)
+		} else {
+			c.loopCarried[header] = kept
+		}
+	}
+}
+
+// enterBlockMemory initializes the converter's memory forwarding state for
+// blockID from its immediate dominator and clears any slots invalidated by
+// competing paths meeting at blockID.
+func (c *converter) enterBlockMemory(blockID core.BlockID) {
+	c.memoryValid = resetMap(c.memoryValid)
+	c.memoryKind = resetMap(c.memoryKind)
+	c.memoryCurrent = resetMap(c.memoryCurrent)
+	c.memorySlotVal = resetMap(c.memorySlotVal)
+
+	if dom, ok := c.idom[blockID]; ok && dom != blockID && c.convertedBlocks[dom] {
+		if snap, ok := c.memBlockOut[dom]; ok {
+			for k, v := range snap.valid {
+				c.memoryValid[k] = v
+			}
+			for k, v := range snap.kind {
+				c.memoryKind[k] = v
+			}
+			for k, v := range snap.val {
+				c.memorySlotVal[k] = v
+			}
+		}
+	}
+	if inv := c.memJoinInvalid[blockID]; len(inv) > 0 {
+		for key := range inv {
+			c.memoryValid[key] = false
+			delete(c.memorySlotVal, key)
+		}
+	}
+	if c.memJoinOther[blockID] {
+		for key, kind := range c.memoryKind {
+			if kind == memorySlotOther {
+				c.memoryValid[key] = false
+				delete(c.memorySlotVal, key)
+			}
+		}
+	}
+}
+
+// leaveBlockMemory snapshots the memory forwarding state leaving blockID.
+func (c *converter) leaveBlockMemory(blockID core.BlockID) {
+	snap := memState{
+		valid: make(map[string]bool, len(c.memoryValid)),
+		kind:  make(map[string]memorySlotKind, len(c.memoryKind)),
+		val:   make(map[string]ssa.Value, len(c.memorySlotVal)),
+	}
+	for k, v := range c.memoryValid {
+		snap.valid[k] = v
+	}
+	for k, v := range c.memoryKind {
+		snap.kind[k] = v
+	}
+	for k, v := range c.memorySlotVal {
+		snap.val[k] = v
+	}
+	c.memBlockOut[blockID] = snap
+}
+
 // recordMemoryStore marks the written slot as current and invalidates every slot
 // a later read can no longer trust. Without the invalidation a second store
 // through a different pointer would leave the first pointer's cached value in
@@ -142,6 +343,7 @@ func (c *converter) recordMemoryStore(key string, operand core.Operand) {
 		}
 		if memorySlotsMayAlias(key, kind, other, otherKind) {
 			c.memoryValid[other] = false
+			delete(c.memorySlotVal, other)
 		}
 	}
 	c.memoryKind[key] = kind

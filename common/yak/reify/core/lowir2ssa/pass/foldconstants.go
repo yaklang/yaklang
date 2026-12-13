@@ -18,6 +18,7 @@ func FoldConstants(function *core.Function) int {
 		return 0
 	}
 	constants := make(map[core.ValueID]uint64)
+	foldedZero := foldZeroIdioms(function, constants)
 	for pass := 0; pass < 8; pass++ {
 		folded := 0
 		for blockIndex := range function.Blocks {
@@ -25,6 +26,12 @@ func FoldConstants(function *core.Function) int {
 			for index := range block.Instructions {
 				instruction := &block.Instructions[index]
 				if len(instruction.Results) != 1 || len(instruction.Operands) == 0 {
+					continue
+				}
+				if instruction.Kind == core.OpConstant {
+					if value, ok := constantLiteral(instruction.Operands[0]); ok {
+						constants[instruction.Results[0].ID] = value
+					}
 					continue
 				}
 				// A copy of a constant is the constant. The lifters use a copy to
@@ -38,12 +45,6 @@ func FoldConstants(function *core.Function) int {
 					continue
 				}
 				if len(instruction.Operands) != 2 {
-					continue
-				}
-				if instruction.Kind == core.OpConstant {
-					if value, ok := constantLiteral(instruction.Operands[0]); ok {
-						constants[instruction.Results[0].ID] = value
-					}
 					continue
 				}
 				left, ok := constants[instruction.Operands[0].Value]
@@ -64,10 +65,109 @@ func FoldConstants(function *core.Function) int {
 			}
 		}
 		if folded == 0 {
-			return 0
+			return foldedZero
 		}
 	}
-	return 0
+	return foldedZero
+}
+
+// foldZeroIdioms rewrites hardware zeroing idioms (xor reg, reg; sub reg, reg)
+// to constant 0 and drops the now-dead read_register instructions so unused
+// registers are not turned into bogus function parameters and x86 div high
+// registers (xor edx, edx) are recognized as zero.
+func foldZeroIdioms(function *core.Function, constants map[core.ValueID]uint64) int {
+	type regRead struct {
+		reg     string
+		bits    uint16
+		address uint64
+	}
+	total := 0
+	for blockIndex := range function.Blocks {
+		block := &function.Blocks[blockIndex]
+		reads := make(map[core.ValueID]regRead)
+		deadReads := make(map[core.ValueID]bool)
+		replacements := make(map[core.ValueID]core.ValueID)
+		for index := range block.Instructions {
+			inst := &block.Instructions[index]
+			if inst.Kind == core.OpReadRegister && len(inst.Results) == 1 && len(inst.Operands) == 1 && inst.Operands[0].Kind == core.OperandRegister {
+				reads[inst.Results[0].ID] = regRead{
+					reg:     inst.Operands[0].Name,
+					bits:    inst.Results[0].Type.Bits,
+					address: inst.Address,
+				}
+				continue
+			}
+			if (inst.Kind == core.OpXor || inst.Kind == core.OpSub) && len(inst.Results) == 1 && len(inst.Operands) == 2 &&
+				inst.Operands[0].Kind == core.OperandValue && inst.Operands[1].Kind == core.OperandValue {
+				lhsID := inst.Operands[0].Value
+				rhsID := inst.Operands[1].Value
+				same := lhsID == rhsID
+				if !same {
+					lr, okL := reads[lhsID]
+					rr, okR := reads[rhsID]
+					if okL && okR && lr.reg == rr.reg && lr.bits == rr.bits && lr.address == inst.Address && rr.address == inst.Address {
+						same = true
+					}
+				}
+				if same {
+					resID := inst.Results[0].ID
+					foldToConstant(inst, 0)
+					constants[resID] = 0
+					if _, isRead := reads[lhsID]; isRead {
+						deadReads[lhsID] = true
+						replacements[lhsID] = resID
+					}
+					if _, isRead := reads[rhsID]; isRead {
+						deadReads[rhsID] = true
+						replacements[rhsID] = resID
+					}
+					total++
+				}
+			}
+		}
+		if len(deadReads) == 0 {
+			continue
+		}
+		// Redirect same-instruction flags.xor / flags.sub inputs to the zero constant.
+		for index := range block.Instructions {
+			inst := &block.Instructions[index]
+			if inst.Kind != core.OpIntrinsic || len(inst.Operands) < 2 || inst.Operands[0].Kind != core.OperandSymbol {
+				continue
+			}
+			sym := inst.Operands[0].Name
+			if sym != "flags.xor" && sym != "flags.sub" {
+				continue
+			}
+			for opIdx := 1; opIdx < len(inst.Operands); opIdx++ {
+				if inst.Operands[opIdx].Kind == core.OperandValue {
+					if repl, ok := replacements[inst.Operands[opIdx].Value]; ok {
+						inst.Operands[opIdx].Value = repl
+					}
+				}
+			}
+		}
+		// Keep any read_register that still has another live user.
+		for index := range block.Instructions {
+			inst := &block.Instructions[index]
+			for _, op := range inst.Operands {
+				if op.Kind == core.OperandValue && deadReads[op.Value] {
+					delete(deadReads, op.Value)
+				}
+			}
+		}
+		if len(deadReads) == 0 {
+			continue
+		}
+		kept := block.Instructions[:0]
+		for _, inst := range block.Instructions {
+			if inst.Kind == core.OpReadRegister && len(inst.Results) == 1 && deadReads[inst.Results[0].ID] {
+				continue
+			}
+			kept = append(kept, inst)
+		}
+		block.Instructions = kept
+	}
+	return total
 }
 
 // foldToConstant rewrites one instruction as a constant with the same result.
@@ -100,17 +200,6 @@ func foldKind(kind core.Opcode, left, right uint64, bits uint16) (uint64, bool) 
 			return 0, false
 		}
 		return left << right, true
-	case core.OpLShr:
-		if right >= uint64(width) {
-			return 0, false
-		}
-		return left >> right, true
-	case core.OpAShr:
-		if right >= uint64(width) {
-			return 0, false
-		}
-		shifted := int64(left) >> right
-		return uint64(shifted), true
 	case core.OpAnd:
 		return left & right, true
 	case core.OpOr:

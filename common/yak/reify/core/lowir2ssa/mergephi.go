@@ -44,12 +44,27 @@ func (c *converter) planMergePhis(function core.Function) {
 	entry := function.Blocks[0].ID
 	c.idom = dominators(c.ctx, entry, preds, succs)
 	frontier := dominanceFrontier(c.ctx, preds, c.idom)
+	c.frontier = frontier
 	defs := make(map[string][]core.BlockID)
 	// order keeps the registers in the order the function first writes them, which
 	// fixes phi identifiers without sorting on every walk.
 	var order []string
+	retCanonical := ""
+	if ret := c.returnRegister(); ret != "" {
+		retCanonical = c.registerView(ret, 0).canonical
+	}
 	for _, block := range function.Blocks {
 		for _, instruction := range block.Instructions {
+			if instruction.Kind == core.OpCall {
+				if retCanonical != "" {
+					key := "reg:" + retCanonical
+					if _, seen := defs[key]; !seen {
+						order = append(order, key)
+					}
+					defs[key] = appendUniqueBlock(defs[key], block.ID)
+				}
+				continue
+			}
 			if instruction.Kind != core.OpWriteRegister || len(instruction.Operands) == 0 {
 				continue
 			}
@@ -187,7 +202,7 @@ func (c *converter) fillMergePhis() {
 				if value == nil {
 					break
 				}
-				if edgeType == nil {
+				if edgeType == nil || (edgeType.GetTypeKind() == ssa.UndefinedTypeKind && value.GetType() != nil && value.GetType().GetTypeKind() != ssa.UndefinedTypeKind) || (!isFloatSSAType(edgeType) && isFloatSSAType(value.GetType())) {
 					edgeType = value.GetType()
 				}
 				edge = append(edge, value.GetId())

@@ -30,11 +30,12 @@ func disassemble(ctx context.Context, profile Profile, request core.ParseRequest
 		}
 		return nil, fmt.Errorf("%s", message)
 	}
-	functions, blockIDs := buildFunctions(decoded, diagnostics)
+	jumpTables := resolveJumpTables(decoded, profile, request.ReadMemory)
+	functions, blockIDs := buildFunctions(decoded, diagnostics, jumpTables)
 	// Assembly and LowIR are two views of the same decode-and-lift pipeline.
 	// Report lift diagnostics in both modes so a region cannot look clean only
 	// because the caller asked for text.
-	_ = liftFunctions(profile, request.Target, functions, blockIDs, diagnostics)
+	_ = liftFunctions(profile, request.Target, functions, blockIDs, jumpTables, diagnostics)
 	text := renderAssembly(profile, decoded, request.Syntax)
 	return &core.Disassembly{
 		Text:         text,

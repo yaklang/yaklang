@@ -353,8 +353,9 @@
       "  0x1d00  v2:ptr64 = copy v1",
       "  0x1d00  v3:i64 = constant 0x1",
       "  0x1d00  v4:i64 = add v2, v3",
-      "  0x1d00  v5:i32 = load v4 [read_memory]",
-      "  0x1d00  write_register %w0, v5 [write_register]",
+      "  0x1d00  v5:i8 = load v4 [read_memory]",
+      "  0x1d00  v6:i32 = zext v5",
+      "  0x1d00  write_register %w0, v6 [write_register]",
       "  0x1d04  trap @region-end [may_trap, unknown]"
     ]
   },

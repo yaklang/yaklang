@@ -260,9 +260,36 @@ func setZeroPointerByID(instruction ssa.Instruction, id int64) bool {
 	return setPointer(constant)
 }
 
-func setPointer(value ssa.Value) bool {
-	if value == nil || isPointerType(value.GetType()) {
+func canBePointerType(typ ssa.Type) bool {
+	if typ == nil {
+		return true
+	}
+	switch typ.GetTypeKind() {
+	case ssa.BooleanTypeKind:
 		return false
+	case ssa.NumberTypeKind:
+		name := typ.String()
+		if strings.HasPrefix(name, "f") {
+			return false
+		}
+		switch name {
+		case "i1", "i8", "i16", "int1", "int8", "int16":
+			return false
+		}
+	}
+	return true
+}
+
+func setPointer(value ssa.Value) bool {
+	if value == nil || isPointerType(value.GetType()) || !canBePointerType(value.GetType()) {
+		return false
+	}
+	// Do not overwrite a narrow integer zero/sign extension (e.g. movzx r8d, r8b)
+	// with ptr64: that erases the truncation/extension semantics of the cast.
+	if cast, ok := ssa.ToTypeCast(value); ok && cast != nil {
+		if inner, ok := cast.GetValueById(cast.Value); ok && inner != nil && !canBePointerType(inner.GetType()) {
+			return false
+		}
 	}
 	value.SetType(ssa.NewBasicType(ssa.NumberTypeKind, "ptr64"))
 	if phi, ok := ssa.ToPhi(value); ok && phi != nil {

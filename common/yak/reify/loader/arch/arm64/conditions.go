@@ -226,11 +226,12 @@ func (l *lifter) longMultiply(ins instruction) {
 			l.unsupported(ins)
 			return
 		}
-		kind := core.OpAdd
 		if ins.inst.Op == arm64asm.SMSUBL || ins.inst.Op == arm64asm.UMSUBL {
-			kind = core.OpSub
+			// AArch64 SMSUBL/UMSUBL Xd, Wn, Wm, Xa computes Xa - (Wn * Wm).
+			result = l.operation(ins, core.OpSub, []core.Operand{l.value(addend), l.value(result)}, bits, core.EffectNone)
+		} else {
+			result = l.operation(ins, core.OpAdd, []core.Operand{l.value(result), l.value(addend)}, bits, core.EffectNone)
 		}
-		result = l.operation(ins, kind, []core.Operand{l.value(result), l.value(addend)}, bits, core.EffectNone)
 	}
 	l.writeRegister(ins.address, destination, bits, result)
 }

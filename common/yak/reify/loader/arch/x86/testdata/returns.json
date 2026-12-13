@@ -26,7 +26,7 @@
       "c3 // ret"
     ],
     "source": [
-      "return v2;"
+      "return 0x0;"
     ],
     "lowir": [
       "target: linux/386 (32-bit, little-endian)",
