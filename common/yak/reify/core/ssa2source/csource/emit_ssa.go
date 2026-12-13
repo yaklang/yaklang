@@ -468,8 +468,16 @@ func (e *ssaEmitter) emitDataRelocations() {
 		order = binary.BigEndian
 	}
 	blobIdxByName := make(map[string]int, len(e.data.blobs))
+	minBlobAddr := ^uint64(0)
+	maxBlobAddr := uint64(0)
 	for i, blob := range e.data.blobs {
 		blobIdxByName[blob.name] = i
+		if blob.base < minBlobAddr {
+			minBlobAddr = blob.base
+		}
+		if end := blob.base + uint64(len(blob.bytes)); end > maxBlobAddr {
+			maxBlobAddr = end
+		}
 	}
 	type blobPair struct{ src, dst int }
 	type offPair struct{ srcOff, dstOff uint32 }
@@ -482,7 +490,7 @@ func (e *ssaEmitter) emitDataRelocations() {
 	var fnRelocs []fnReloc
 	seenAddr := make(map[uint64]bool)
 	for _, rel := range e.artifact.Image.Relocations {
-		if rel.Address == 0 || seenAddr[rel.Address] {
+		if rel.Address < minBlobAddr || rel.Address >= maxBlobAddr || seenAddr[rel.Address] {
 			continue
 		}
 		if rel.Type != "" &&

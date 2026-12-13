@@ -161,7 +161,7 @@ func TestX86Test32BitSignedConditionPreservesWidth(t *testing.T) {
 		0x85, 0xc9, // test ecx, ecx
 		0x78, 0x03, // js +3 -> offset 7
 		0x31, 0xc0, // xor eax, eax
-		0xc3,                   // ret
+		0xc3,                         // ret
 		0xb8, 0x01, 0x00, 0x00, 0x00, // mov eax, 1
 		0xc3, // ret
 	}
