@@ -417,7 +417,8 @@ func (b *singleFileBuilder) newDynamicPlaceholder(name string) ssa.Value {
 }
 
 func (b *singleFileBuilder) ensureDynamicValueType(value ssa.Value) ssa.Value {
-	if value == nil {
+	// EmitCall returns a nil *ssa.Call when the block has terminated.
+	if utils.IsNil(value) {
 		return nil
 	}
 	if value.GetType() == nil ||
@@ -429,7 +430,7 @@ func (b *singleFileBuilder) ensureDynamicValueType(value ssa.Value) ssa.Value {
 }
 
 func (b *singleFileBuilder) ensureDynamicObjectType(value ssa.Value) ssa.Value {
-	if value == nil {
+	if utils.IsNil(value) {
 		return nil
 	}
 	if value.GetType() == nil {
