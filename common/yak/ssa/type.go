@@ -2081,23 +2081,27 @@ func (c *OrType) GetTypes() Types {
 	out := make(Types, 0, len(c.types))
 	var primitives primitiveAlternatives
 	seen := make(map[Type]struct{})
-	var visit func(*OrType)
-	visit = func(node *OrType) {
-		for _, alt := range node.types {
-			if _, ok := seen[alt]; ok {
-				continue
+	stack := []Type{c}
+	for len(stack) > 0 {
+		last := len(stack) - 1
+		alt := stack[last]
+		stack = stack[:last]
+		if _, ok := seen[alt]; ok {
+			continue
+		}
+		seen[alt] = struct{}{}
+		if nested, ok := alt.(*OrType); ok {
+			if nested != nil {
+				for i := len(nested.types) - 1; i >= 0; i-- {
+					stack = append(stack, nested.types[i])
+				}
 			}
-			seen[alt] = struct{}{}
-			if nested, ok := alt.(*OrType); ok {
-				visit(nested)
-				continue
-			}
-			if !primitives.seen(alt) {
-				out = append(out, alt)
-			}
+			continue
+		}
+		if !primitives.seen(alt) {
+			out = append(out, alt)
 		}
 	}
-	visit(c)
 	return out
 }
 
