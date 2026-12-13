@@ -1218,6 +1218,19 @@ func (c *converter) convertFunction(function core.Function) error {
 	return nil
 }
 
+// Passes have finished editing the blocks. Borrow their instructions
+// read-only until resetFunctionState clears the index for the next function.
+func (c *converter) indexDefinitions(blocks []core.Block) {
+	for _, block := range blocks {
+		for i := range block.Instructions {
+			instruction := &block.Instructions[i]
+			for _, result := range instruction.Results {
+				c.defs[result.ID] = instruction
+			}
+		}
+	}
+}
+
 type domRegKey struct {
 	block core.BlockID
 	key   string
@@ -5806,8 +5819,8 @@ func (c *converter) isFunctionTableLoad(id core.ValueID, depth int) bool {
 			}
 		}
 	case core.OpReadRegister:
-		if register, ok := c.readRegisterName(*instruction); ok {
-			if write, ok := c.lastRegisterWrite(*instruction, register); ok {
+		if register, ok := c.readRegisterName(instruction); ok {
+			if write, ok := c.lastRegisterWrite(instruction, register); ok {
 				return c.isFunctionTableLoad(write, depth+1)
 			}
 		}
@@ -5846,8 +5859,8 @@ func (c *converter) hasRelocSymbolAddress(operand core.Operand, depth int) bool 
 			}
 		}
 	case core.OpReadRegister:
-		if register, ok := c.readRegisterName(*instruction); ok {
-			if write, ok := c.lastRegisterWrite(*instruction, register); ok {
+		if register, ok := c.readRegisterName(instruction); ok {
+			if write, ok := c.lastRegisterWrite(instruction, register); ok {
 				return c.hasRelocSymbolAddress(core.Operand{Kind: core.OperandValue, Value: write}, depth+1)
 			}
 		}
@@ -5880,8 +5893,8 @@ func (c *converter) isJumpTableValue(id core.ValueID, depth int) bool {
 			}
 		}
 	case core.OpReadRegister:
-		if register, ok := c.readRegisterName(*instruction); ok {
-			if write, ok := c.lastRegisterWrite(*instruction, register); ok {
+		if register, ok := c.readRegisterName(instruction); ok {
+			if write, ok := c.lastRegisterWrite(instruction, register); ok {
 				return c.isJumpTableValue(write, depth+1)
 			}
 		}
@@ -5918,8 +5931,8 @@ func (c *converter) hasScaledTableAddress(operand core.Operand, depth int) bool 
 			}
 		}
 	case core.OpReadRegister:
-		if register, ok := c.readRegisterName(*instruction); ok {
-			if write, ok := c.lastRegisterWrite(*instruction, register); ok {
+		if register, ok := c.readRegisterName(instruction); ok {
+			if write, ok := c.lastRegisterWrite(instruction, register); ok {
 				return c.hasScaledTableAddress(core.Operand{Kind: core.OperandValue, Value: write}, depth+1)
 			}
 		}
@@ -5988,7 +6001,7 @@ func (c *converter) constantOperandValue(operand core.Operand) uint64 {
 	return 0
 }
 
-func (c *converter) readRegisterName(instruction core.Instruction) (string, bool) {
+func (c *converter) readRegisterName(instruction *core.Instruction) (string, bool) {
 	if len(instruction.Operands) == 0 {
 		return "", false
 	}
@@ -5999,7 +6012,7 @@ func (c *converter) readRegisterName(instruction core.Instruction) (string, bool
 // lastRegisterWrite finds the write that reaches a read at instruction. Blocks
 // are converted out of order, so the answer is the latest write by address
 // before the read, not the last write visited by the converter.
-func (c *converter) lastRegisterWrite(read core.Instruction, register string) (core.ValueID, bool) {
+func (c *converter) lastRegisterWrite(read *core.Instruction, register string) (core.ValueID, bool) {
 	var (
 		best   core.Instruction
 		result core.ValueID

@@ -5,6 +5,7 @@ import (
 
 	"github.com/yaklang/yaklang/common/yak/reify/core"
 	"github.com/yaklang/yaklang/common/yak/reify/core/lowirtext"
+	"github.com/yaklang/yaklang/common/yak/ssa"
 )
 
 // TestValueKeyIdentifiesFrameSlotBySubtraction checks that two accesses to the
@@ -25,15 +26,39 @@ block b1 @ 0x1000
 	if err != nil {
 		t.Fatal(err)
 	}
-	defs := make(map[core.ValueID]core.Instruction)
-	for _, block := range ir.Functions[0].Blocks {
-		for _, instruction := range block.Instructions {
-			for _, result := range instruction.Results {
-				defs[result.ID] = instruction
-			}
-		}
-	}
-	if first, second := valueKey(defs, 3), valueKey(defs, 6); first != second || first == "" {
+	c := converter{}
+	c.resetFunctionState()
+	c.indexDefinitions(ir.Functions[0].Blocks)
+	if first, second := valueKey(c.defs, 3), valueKey(c.defs, 6); first != second || first == "" {
 		t.Fatalf("keys differ: %q and %q", first, second)
+	}
+}
+
+func TestDefinitionIndexLifetime(t *testing.T) {
+	blocks := []core.Block{
+		{Instructions: []core.Instruction{
+			{Results: []core.Value{{ID: 1}, {ID: 2, Type: core.ValueType{Kind: core.TypePointer}}}},
+			{Results: []core.Value{{ID: 3}}},
+		}},
+	}
+	var c converter
+	c.resetFunctionState()
+	c.indexDefinitions(blocks)
+	if c.defs[1] != &blocks[0].Instructions[0] || c.defs[2] != c.defs[1] || c.defs[3] != &blocks[0].Instructions[1] {
+		t.Fatal("results must refer to their defining instruction in the block")
+	}
+	op := core.Operand{Kind: core.OperandValue, Value: 2}
+	if !c.vectorPointer(op) {
+		t.Fatal("missing pointer in the second result")
+	}
+
+	// A new function can reuse an ID without defining it in LowIR.
+	c.resetFunctionState()
+	if c.vectorPointer(op) || valueKey(c.defs, 2) != "v2" {
+		t.Fatal("stale definition after reset")
+	}
+	c.values[1], c.values[2] = &ssa.Parameter{}, &ssa.Parameter{}
+	if got := c.x86AddUnsignedCondition(core.CompareLT, flagInfo{operands: []core.ValueID{1, 1, 2}}); got != nil {
+		t.Fatal("missing ADD definition must not yield a condition")
 	}
 }

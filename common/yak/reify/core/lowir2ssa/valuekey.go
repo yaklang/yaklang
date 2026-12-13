@@ -12,13 +12,8 @@ const maxValueKeyLen = 256
 // valueKey builds a stable structural key for a value. Memory loads and stores
 // use it to share one variable when they address the same constant, register or
 // address expression.
-func valueKey(defs map[core.ValueID]core.Instruction, id core.ValueID) string {
-	ptrDefs := make(map[core.ValueID]*core.Instruction, len(defs))
-	for k, v := range defs {
-		inst := v
-		ptrDefs[k] = &inst
-	}
-	return newValueKeyerPtr(ptrDefs, nil).key(id)
+func valueKey(defs map[core.ValueID]*core.Instruction, id core.ValueID) string {
+	return newValueKeyerPtr(defs, nil).key(id)
 }
 
 type valueKeyer struct {
