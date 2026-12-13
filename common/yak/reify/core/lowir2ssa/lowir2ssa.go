@@ -204,6 +204,24 @@ type BatchConversion func(context.Context) (*Result, error)
 // PrepareBatch normalizes an exclusively owned batch before SSA construction.
 // This lets stream decoding run ahead without buffering a second SSA program.
 func PrepareBatch(ctx context.Context, ir *core.LowIR, options ...Option) (BatchConversion, error) {
+	part, err := PreparePart(ctx, ir, options...)
+	if err != nil {
+		return nil, err
+	}
+	return func(ctx context.Context) (*Result, error) { return part.Convert(ctx, nil) }, nil
+}
+
+// PreparedPart owns normalized functions awaiting conversion. Parts of one
+// batch share the converter, so a forward call can reach a later part.
+type PreparedPart struct {
+	ir       *core.LowIR
+	settings Options
+}
+
+type nextPart func() (*PreparedPart, error)
+
+// PreparePart normalizes one nonempty part of an exclusively owned batch.
+func PreparePart(ctx context.Context, ir *core.LowIR, options ...Option) (*PreparedPart, error) {
 	settings, err := conversionOptions(ctx, ir, options)
 	if err != nil {
 		return nil, err
@@ -215,9 +233,18 @@ func PrepareBatch(ctx context.Context, ir *core.LowIR, options ...Option) (Batch
 			return nil, err
 		}
 	}
-	return func(ctx context.Context) (*Result, error) {
-		return convert(ctx, ir, settings, true)
-	}, nil
+
+	return &PreparedPart{ir: ir, settings: settings}, nil
+}
+
+// Convert builds one program in input order. The first part supplies the
+// program options. Subsequent parts must use the same target and passes.
+// A nil next or (nil, nil) ends the batch.
+func (p *PreparedPart) Convert(ctx context.Context, next func() (*PreparedPart, error)) (*Result, error) {
+	if p == nil || p.ir == nil {
+		return nil, fmt.Errorf("lowir2ssa: uninitialized part")
+	}
+	return convert(ctx, p.ir, p.settings, true, next)
 }
 
 func (settings Options) passNames() []string {
@@ -266,10 +293,10 @@ func Convert(ctx context.Context, ir *core.LowIR, options ...Option) (*Result, e
 	if err != nil {
 		return nil, err
 	}
-	return convert(ctx, ir, settings, false)
+	return convert(ctx, ir, settings, false, nil)
 }
 
-func convert(ctx context.Context, ir *core.LowIR, settings Options, normalized bool) (*Result, error) {
+func convert(ctx context.Context, ir *core.LowIR, settings Options, normalized bool, next nextPart) (*Result, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -281,7 +308,7 @@ func convert(ctx context.Context, ir *core.LowIR, settings Options, normalized b
 	if settings.Language != "" {
 		program.Language = settings.Language
 	}
-	_, machine, diagnostics, err := convertInto(ctx, program, ir, settings, normalized)
+	_, machine, diagnostics, err := convertInto(ctx, program, ir, settings, normalized, next)
 	if err != nil {
 		if program.Cache != nil {
 			program.Cache.CloseWithoutSave()
@@ -317,17 +344,14 @@ func ConvertInto(ctx context.Context, program *ssa.Program, ir *core.LowIR, opti
 	for _, option := range options {
 		option(&settings)
 	}
-	converted, _, diagnostics, err := convertInto(ctx, program, ir, settings, false)
+	converted, _, diagnostics, err := convertInto(ctx, program, ir, settings, false, nil)
 	return converted, diagnostics, err
 }
 
-func convertInto(ctx context.Context, program *ssa.Program, ir *core.LowIR, settings Options, normalized bool) ([]*ssa.Function, *ssamachine.Machine, []core.Diagnostic, error) {
+func convertInto(ctx context.Context, program *ssa.Program, ir *core.LowIR, settings Options, normalized bool, next nextPart) ([]*ssa.Function, *ssamachine.Machine, []core.Diagnostic, error) {
 	var machine *ssamachine.Machine
 	if settings.MachineModel {
 		machine = ssamachine.New(ir.Target, ir.Facts())
-		for _, function := range ir.Functions {
-			machine.Functions = append(machine.Functions, ssamachine.Function{Name: functionName(function), Address: function.Address})
-		}
 	}
 	pointer := int64(ir.Target.Bits) / 8
 	if pointer <= 0 && ir.Facts().Registers.Width > 0 {
@@ -520,63 +544,88 @@ func convertInto(ctx context.Context, program *ssa.Program, ir *core.LowIR, sett
 	propagateInterproceduralArity(ir, pointer, converter.funcNameByAddr, converter.callerContiguousArgs, converter.internalArity, converter.internalTotalArity)
 	converted := make([]*ssa.Function, 0, len(ir.Functions))
 	convertedNames := make([]string, 0, len(ir.Functions))
-	for index := range ir.Functions {
+	for {
+		for index := range ir.Functions {
+			if err := ctx.Err(); err != nil {
+				return nil, nil, nil, err
+			}
+			function := ir.Functions[index]
+			if machine != nil {
+				machine.Functions = append(machine.Functions, ssamachine.Function{Name: functionName(function), Address: function.Address})
+			}
+			facts := ir.FactsFor(function)
+			if len(function.Exceptions) > 0 {
+				function = converter.lowerExceptions(function)
+			}
+			if !normalized {
+				if converter.stageObserver != nil {
+					converter.emitStageSnapshot(StageInitialLowIR, "", function)
+					for _, passName := range names {
+						if settings.NativeSelect && passName == "split-select" {
+							_ = pass.SplitSelectWithOptions(&function, pass.SplitSelectOptions{DeferPureSelect: true})
+						} else if err := pass.ApplyContext(ctx, &function, facts, passName); err != nil {
+							return nil, nil, nil, err
+						}
+						converter.emitStageSnapshot(StageAfterPass, passName, function)
+					}
+				} else if settings.NativeSelect {
+					for _, passName := range names {
+						if passName == "split-select" {
+							_ = pass.SplitSelectWithOptions(&function, pass.SplitSelectOptions{DeferPureSelect: true})
+							continue
+						}
+						if err := pass.ApplyContext(ctx, &function, facts, passName); err != nil {
+							return nil, nil, nil, err
+						}
+					}
+				} else {
+					if err := pass.ApplyContext(ctx, &function, facts, names...); err != nil {
+						return nil, nil, nil, err
+					}
+				}
+			}
+			converter.facts = facts
+			function.FrameCleanup = frameCleanup
+			function.FrameKept = !frameCleanup
+			if err := convertFunctionSafely(converter, function); err != nil {
+				return nil, nil, nil, err
+			}
+			if converter.function != nil {
+				converted = append(converted, converter.function)
+				fnName := functionName(function)
+				convertedNames = append(convertedNames, fnName)
+				if n := len(converter.function.Params); n > converter.internalTotalArity[fnName] {
+					converter.internalTotalArity[fnName] = n
+					if function.Address != 0 {
+						converter.internalTotalArity[fmt.Sprintf("sub_0x%x", function.Address)] = n
+					}
+				}
+			}
+			if settings.ConsumeIR {
+				ir.Functions[index].Blocks = nil
+				ir.Functions[index].Facts = nil
+			}
+		}
+		if next == nil {
+			break
+		}
 		if err := ctx.Err(); err != nil {
 			return nil, nil, nil, err
 		}
-		function := ir.Functions[index]
-		facts := ir.FactsFor(function)
-		if len(function.Exceptions) > 0 {
-			function = converter.lowerExceptions(function)
-		}
-		if !normalized {
-			if converter.stageObserver != nil {
-				converter.emitStageSnapshot(StageInitialLowIR, "", function)
-				for _, passName := range names {
-					if settings.NativeSelect && passName == "split-select" {
-						_ = pass.SplitSelectWithOptions(&function, pass.SplitSelectOptions{DeferPureSelect: true})
-					} else if err := pass.ApplyContext(ctx, &function, facts, passName); err != nil {
-						return nil, nil, nil, err
-					}
-					converter.emitStageSnapshot(StageAfterPass, passName, function)
-				}
-			} else if settings.NativeSelect {
-				for _, passName := range names {
-					if passName == "split-select" {
-						_ = pass.SplitSelectWithOptions(&function, pass.SplitSelectOptions{DeferPureSelect: true})
-						continue
-					}
-					if err := pass.ApplyContext(ctx, &function, facts, passName); err != nil {
-						return nil, nil, nil, err
-					}
-				}
-			} else {
-				if err := pass.ApplyContext(ctx, &function, facts, names...); err != nil {
-					return nil, nil, nil, err
-				}
-			}
-		}
-		converter.facts = facts
-		function.FrameCleanup = frameCleanup
-		function.FrameKept = !frameCleanup
-		if err := convertFunctionSafely(converter, function); err != nil {
+		part, err := next()
+		if err != nil {
 			return nil, nil, nil, err
 		}
-		if converter.function != nil {
-			converted = append(converted, converter.function)
-			fnName := functionName(function)
-			convertedNames = append(convertedNames, fnName)
-			if n := len(converter.function.Params); n > converter.internalTotalArity[fnName] {
-				converter.internalTotalArity[fnName] = n
-				if function.Address != 0 {
-					converter.internalTotalArity[fmt.Sprintf("sub_0x%x", function.Address)] = n
-				}
-			}
+		if err := ctx.Err(); err != nil {
+			return nil, nil, nil, err
 		}
-		if settings.ConsumeIR {
-			ir.Functions[index].Blocks = nil
-			ir.Functions[index].Facts = nil
+		if part == nil {
+			break
 		}
+		if part.ir == nil || part.ir.Target != ir.Target || !slices.Equal(names, part.settings.passNames()) {
+			return nil, nil, nil, fmt.Errorf("lowir2ssa: incompatible batch part")
+		}
+		ir = part.ir
 	}
 	relinkCallees(ctx, program, converted, convertedNames)
 	if err := ctx.Err(); err != nil {
