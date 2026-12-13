@@ -13,6 +13,12 @@ import (
 	"golang.org/x/exp/slices"
 )
 
+// ModeledResultBinding carries the complete value dependency of a modeled
+// external call. Preserve the source callee and arguments for matching, but
+// do not treat every receiver input as part of the return value. It must be
+// omitted when the frontend only knows a partial dependency.
+const ModeledResultBinding = "@ssa.result"
+
 // VariadicArgsBinding names the call binding that carries the complete
 // positional vector for the final variadic formal parameter.
 //

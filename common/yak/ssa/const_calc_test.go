@@ -298,3 +298,48 @@ func TestCalcConstBinaryFoldsUnsignedTypes(t *testing.T) {
 	require.EqualValues(t, 0, CalcConstBinary(signed, NewConst(2), OpDiv).Number())
 	require.False(t, CalcConstBinary(signed, NewConst(0), OpGt).Boolean())
 }
+
+func TestReachingConstantNestedOwners(t *testing.T) {
+	for _, tc := range []struct {
+		name  string
+		alter func(b *FunctionBuilder, outer, inner Value)
+	}{
+		{"fresh", nil},
+		{"escaped root", func(b *FunctionBuilder, outer, inner Value) {
+			b.EmitCall(b.NewCall(b.EmitUndefined("consume"), []Value{outer}))
+		}},
+		{"escaped child", func(b *FunctionBuilder, outer, inner Value) {
+			b.EmitCall(b.NewCall(b.EmitUndefined("consume"), []Value{inner}))
+		}},
+		{"captured", func(b *FunctionBuilder, outer, inner Value) {
+			markCapturedByClosure(outer)
+		}},
+		{"dynamic key", func(b *FunctionBuilder, outer, inner Value) {
+			setMemberCallRelationship(outer, b.EmitUndefined("key"), b.EmitConstInst(0))
+		}},
+		{"multiple owners", func(b *FunctionBuilder, outer, inner Value) {
+			setMemberCallRelationship(b.EmitEmptyContainer(), b.EmitConstInst("other"), inner)
+		}},
+		{"cycle", func(b *FunctionBuilder, outer, inner Value) {
+			setMemberCallRelationship(inner, b.EmitConstInst("back"), outer)
+		}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			_, b := newTestBuilder(t)
+			outer, inner := b.EmitEmptyContainer(), b.EmitEmptyContainer()
+			literal := b.EmitConstInst(7)
+			setMemberCallRelationship(inner, b.EmitConstInst(0), literal)
+			setMemberCallRelationship(outer, b.EmitConstInst("items"), inner)
+			if tc.alter != nil {
+				tc.alter(b, outer, inner)
+			}
+			c, ok := ReachingConstant(literal)
+			if tc.alter == nil {
+				require.True(t, ok)
+				require.Same(t, literal, c)
+			} else {
+				require.False(t, ok)
+			}
+		})
+	}
+}

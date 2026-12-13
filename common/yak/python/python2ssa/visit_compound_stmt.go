@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	pythonparser "github.com/yaklang/yaklang/common/yak/python/parser"
 	"github.com/yaklang/yaklang/common/yak/ssa"
@@ -152,7 +153,7 @@ func (b *singleFileBuilder) extractLoopTargets(raw pythonparser.IExprlistContext
 	return targets
 }
 
-func (b *singleFileBuilder) undefinedLoopValue(name string) ssa.Value {
+func (b *singleFileBuilder) unboundLocal(name string) ssa.Value {
 	value := b.EmitUndefined(name)
 	if value != nil {
 		value.Kind = ssa.UndefinedValueValid
@@ -267,6 +268,28 @@ func (b *singleFileBuilder) assignLoopTargets(targets []loopAssignTarget, itemVa
 		return
 	}
 
+	b.unpackTargets(targets, itemValue)
+}
+
+func (b *singleFileBuilder) unpackValues(value ssa.Value) ([]ssa.Value, bool) {
+	if text, ok := constStringValue(value); ok {
+		n := utf8.RuneCountInString(text)
+		if n > 256 {
+			return nil, false
+		}
+		items := make([]ssa.Value, 0, n)
+		for _, r := range text {
+			items = append(items, b.EmitConstInst(string(r)))
+		}
+		return items, true
+	}
+	return b.extractStaticSequenceValues(value)
+}
+
+func (b *singleFileBuilder) unpackTargets(targets []loopAssignTarget, itemValue ssa.Value) {
+	if len(targets) == 0 || itemValue == nil {
+		return
+	}
 	starIndex := -1
 	for index, target := range targets {
 		if target.starred {
@@ -275,13 +298,13 @@ func (b *singleFileBuilder) assignLoopTargets(targets []loopAssignTarget, itemVa
 		}
 	}
 
-	if staticValues, ok := b.extractStaticSequenceValues(itemValue); ok {
+	if staticValues, ok := b.unpackValues(itemValue); ok {
 		if starIndex < 0 {
 			for index, target := range targets {
 				if index < len(staticValues) {
 					b.assignToTarget(target.assignTarget, staticValues[index])
 				} else {
-					b.assignToTarget(target.assignTarget, b.undefinedLoopValue(target.String()))
+					b.assignToTarget(target.assignTarget, b.unboundLocal(target.String()))
 				}
 			}
 			return
@@ -294,7 +317,7 @@ func (b *singleFileBuilder) assignLoopTargets(targets []loopAssignTarget, itemVa
 			if index < len(staticValues) {
 				b.assignToTarget(target.assignTarget, staticValues[index])
 			} else {
-				b.assignToTarget(target.assignTarget, b.undefinedLoopValue(target.String()))
+				b.assignToTarget(target.assignTarget, b.unboundLocal(target.String()))
 			}
 		}
 
@@ -306,7 +329,7 @@ func (b *singleFileBuilder) assignLoopTargets(targets []loopAssignTarget, itemVa
 		if restEnd < restStart {
 			restEnd = restStart
 		}
-		b.assignToTarget(targets[starIndex].assignTarget, b.buildSliceValueFromValues(staticValues[restStart:restEnd]))
+		b.assignToTarget(targets[starIndex].assignTarget, b.starredList(staticValues[restStart:restEnd]))
 
 		for offset := 0; offset < suffix; offset++ {
 			target := targets[starIndex+1+offset]
@@ -314,7 +337,7 @@ func (b *singleFileBuilder) assignLoopTargets(targets []loopAssignTarget, itemVa
 			if sourceIndex >= 0 && sourceIndex < len(staticValues) {
 				b.assignToTarget(target.assignTarget, staticValues[sourceIndex])
 			} else {
-				b.assignToTarget(target.assignTarget, b.undefinedLoopValue(target.String()))
+				b.assignToTarget(target.assignTarget, b.unboundLocal(target.String()))
 			}
 		}
 		return
@@ -324,7 +347,7 @@ func (b *singleFileBuilder) assignLoopTargets(targets []loopAssignTarget, itemVa
 		for index, target := range targets {
 			value := b.ReadMemberCallValue(itemValue, b.EmitConstInst(int64(index)))
 			if value == nil {
-				value = b.undefinedLoopValue(target.String())
+				value = b.unboundLocal(target.String())
 			}
 			b.assignToTarget(target.assignTarget, value)
 		}
@@ -335,26 +358,28 @@ func (b *singleFileBuilder) assignLoopTargets(targets []loopAssignTarget, itemVa
 		target := targets[index]
 		value := b.ReadMemberCallValue(itemValue, b.EmitConstInst(int64(index)))
 		if value == nil {
-			value = b.undefinedLoopValue(target.String())
+			value = b.unboundLocal(target.String())
 		}
 		b.assignToTarget(target.assignTarget, value)
 	}
 
-	if starIndex == len(targets)-1 {
-		var restValue ssa.Value = b.EmitMakeSlice(itemValue, b.EmitConstInst(int64(starIndex)), nil, nil)
-		if restValue == nil {
-			restValue = b.undefinedLoopValue(targets[starIndex].String())
-		}
-		b.assignToTarget(targets[starIndex].assignTarget, restValue)
-		return
+	// For a dynamic sequence, suffix offsets are relative to the end.
+	// Keep them symbolic until the callee or object shape is known.
+	var end ssa.Value
+	if suffix := len(targets) - 1 - starIndex; suffix > 0 {
+		end = b.EmitConstInst(int64(-suffix))
 	}
-
-	// Generic iterator fallback cannot yet recover exact suffix positions from an
-	// unknown iterable item shape. Keep compilation moving while leaving a clear
-	// TODO for richer symbolic destructuring.
-	b.assignToTarget(targets[starIndex].assignTarget, itemValue)
-	for index := starIndex + 1; index < len(targets); index++ {
-		b.assignToTarget(targets[index].assignTarget, b.undefinedLoopValue(targets[index].String()))
+	rest := itemValue
+	if slice := b.EmitMakeSlice(itemValue, b.EmitConstInst(int64(starIndex)), end, nil); slice != nil {
+		rest = slice
+	}
+	b.assignToTarget(targets[starIndex].assignTarget, rest)
+	for i := starIndex + 1; i < len(targets); i++ {
+		value := b.ReadMemberCallValue(itemValue, b.EmitConstInst(int64(i-len(targets))))
+		if value == nil {
+			value = b.unboundLocal(targets[i].String())
+		}
+		b.assignToTarget(targets[i].assignTarget, value)
 	}
 }
 
@@ -400,6 +425,7 @@ func (b *singleFileBuilder) VisitIfStmt(raw *pythonparser.If_stmtContext) interf
 			}
 			continue
 		}
+		b.prepareBranchBindings(raw)
 		ifBuilder := b.CreateIfBuilder()
 		ifBuilder.PruneConstantBranches = true
 		ifBuilder.AppendItem(func() ssa.Value { return value }, func() { b.VisitSuite(current.suite) })
@@ -781,38 +807,6 @@ func (b *singleFileBuilder) VisitTryStmt(raw *pythonparser.Try_stmtContext) inte
 	return nil
 }
 
-func (b *singleFileBuilder) isBareCapturePattern(testCtx *pythonparser.TestContext) bool {
-	if testCtx == nil {
-		return false
-	}
-	name := b.extractVariableName(testCtx)
-	if name == "" || testCtx.GetText() != name {
-		return false
-	}
-	switch name {
-	case "_", "True", "False", "None":
-		return false
-	default:
-		return true
-	}
-}
-
-func isSimpleIdentifierText(text string) bool {
-	if text == "" {
-		return false
-	}
-	for i, ch := range text {
-		if ch == '_' || (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') {
-			continue
-		}
-		if i > 0 && ch >= '0' && ch <= '9' {
-			continue
-		}
-		return false
-	}
-	return true
-}
-
 func isIdentifierString(text string) bool {
 	if text == "" {
 		return false
@@ -827,656 +821,6 @@ func isIdentifierString(text string) bool {
 		return false
 	}
 	return true
-}
-
-func splitTopLevelMatchAlternatives(text string) []string {
-	text = strings.TrimSpace(text)
-	if text == "" || !strings.Contains(text, "|") {
-		return nil
-	}
-
-	parts := make([]string, 0, 2)
-	start := 0
-	depth := 0
-	var quote rune
-
-	for index, ch := range text {
-		if quote != 0 {
-			if ch == quote {
-				quote = 0
-			}
-			continue
-		}
-
-		switch ch {
-		case '\'', '"':
-			quote = ch
-		case '(', '[', '{':
-			depth++
-		case ')', ']', '}':
-			if depth > 0 {
-				depth--
-			}
-		case '|':
-			if depth == 0 {
-				part := strings.TrimSpace(text[start:index])
-				if part != "" {
-					parts = append(parts, part)
-				}
-				start = index + 1
-			}
-		}
-	}
-
-	if len(parts) == 0 {
-		return nil
-	}
-
-	last := strings.TrimSpace(text[start:])
-	if last != "" {
-		parts = append(parts, last)
-	}
-	return parts
-}
-
-func (b *singleFileBuilder) buildMatchPatternValueFromText(text string) (ssa.Value, bool) {
-	text = strings.TrimSpace(text)
-	switch text {
-	case "":
-		return nil, false
-	case "_":
-		return nil, false
-	case "True":
-		return b.EmitConstInst(true), true
-	case "False":
-		return b.EmitConstInst(false), true
-	case "None":
-		return b.EmitConstInst(nil), true
-	}
-
-	if isSimpleIdentifierText(text) {
-		return nil, false
-	}
-
-	if unquoted, err := strconv.Unquote(text); err == nil {
-		return b.EmitConstInst(unquoted), true
-	}
-
-	cleanNumeric := strings.ReplaceAll(text, "_", "")
-	if integer, err := strconv.ParseInt(cleanNumeric, 10, 64); err == nil {
-		return b.EmitConstInst(integer), true
-	}
-	if floatValue, err := strconv.ParseFloat(cleanNumeric, 64); err == nil {
-		return b.EmitConstInst(floatValue), true
-	}
-
-	if value, ok := b.GetProgram().ReadImportValue(text); ok {
-		return value, true
-	}
-	if value := b.resolveWildcardImportName(text); value != nil {
-		return value, true
-	}
-	if value := b.PeekValueInThisFunction(text); value != nil {
-		return value, true
-	}
-
-	return nil, false
-}
-
-func staticValuesEqual(left, right ssa.Value) bool {
-	if left == nil || right == nil {
-		return false
-	}
-	if leftInst, lok := left.(ssa.Instruction); lok {
-		if rightInst, rok := right.(ssa.Instruction); rok {
-			if leftConst, lok := leftInst.(*ssa.ConstInst); lok {
-				if rightConst, rok := rightInst.(*ssa.ConstInst); rok {
-					return leftConst.String() == rightConst.String()
-				}
-			}
-		}
-	}
-	return left.String() == right.String()
-}
-
-func evaluateStaticMatchGuard(guard *pythonparser.TestContext, captures map[string]ssa.Value) (bool, bool) {
-	if guard == nil {
-		return true, true
-	}
-	text := strings.TrimSpace(guard.GetText())
-	if text == "" {
-		return true, true
-	}
-
-	if strings.HasSuffix(text, ".isidentifier()") {
-		name := strings.TrimSuffix(text, ".isidentifier()")
-		if captured, ok := captures[name]; ok {
-			if inst, ok := captured.(ssa.Instruction); ok {
-				if constInst, ok := inst.(*ssa.ConstInst); ok && constInst.IsString() {
-					return isIdentifierString(constInst.VarString()), true
-				}
-			}
-		}
-	}
-
-	if captured, ok := captures[text]; ok {
-		if inst, ok := captured.(ssa.Instruction); ok {
-			if constInst, ok := inst.(*ssa.ConstInst); ok {
-				if truthy, ok := staticConstTruthiness(constInst); ok {
-					return truthy, true
-				}
-			}
-		}
-	}
-
-	return false, false
-}
-
-func (b *singleFileBuilder) matchStaticSequenceCase(subjectValues []ssa.Value, raw *pythonparser.Case_clauseContext) (bool, map[string]ssa.Value, bool) {
-	if raw == nil {
-		return false, nil, false
-	}
-	patterns, guardTest, ok := extractCasePatternItems(raw)
-	if !ok || len(patterns) == 0 || len(raw.AllCOMMA()) == 0 {
-		return false, nil, false
-	}
-	starIndex := -1
-	for index, pattern := range patterns {
-		if pattern.star != nil {
-			starIndex = index
-			break
-		}
-	}
-
-	if starIndex < 0 && len(patterns) != len(subjectValues) {
-		return false, nil, true
-	}
-	if starIndex >= 0 && len(subjectValues) < len(patterns)-1 {
-		return false, nil, true
-	}
-
-	captures := make(map[string]ssa.Value)
-	matchItem := func(pattern matchCasePatternItem, subjectValue ssa.Value) (bool, bool) {
-		if pattern.test != nil {
-			text := strings.TrimSpace(pattern.test.GetText())
-			switch {
-			case text == "_":
-				return true, true
-			case b.isBareCapturePattern(pattern.test):
-				captures[text] = subjectValue
-				return true, true
-			case len(splitTopLevelMatchAlternatives(text)) > 1:
-				for _, alternative := range splitTopLevelMatchAlternatives(text) {
-					patternValue, ok := b.buildMatchPatternValueFromText(alternative)
-					if !ok || patternValue == nil {
-						return false, false
-					}
-					if staticValuesEqual(subjectValue, patternValue) {
-						return true, true
-					}
-				}
-				return false, true
-			default:
-				patternValue, ok := b.buildMatchPatternValueFromText(text)
-				if !ok || patternValue == nil {
-					return false, false
-				}
-				return staticValuesEqual(subjectValue, patternValue), true
-			}
-		}
-		if pattern.star != nil {
-			exprCtx, ok := pattern.star.Expr().(*pythonparser.ExprContext)
-			if !ok || exprCtx == nil {
-				return false, false
-			}
-			target := b.extractAssignTargetFromExpr(exprCtx)
-			if target.String() == "" || target.String() == "_" {
-				return true, true
-			}
-			captures[target.String()] = subjectValue
-			return true, true
-		}
-		return false, false
-	}
-
-	if starIndex < 0 {
-		for index, pattern := range patterns {
-			matched, handled := matchItem(pattern, subjectValues[index])
-			if !handled {
-				return false, nil, false
-			}
-			if !matched {
-				return false, nil, true
-			}
-		}
-	} else {
-		for index := 0; index < starIndex; index++ {
-			matched, handled := matchItem(patterns[index], subjectValues[index])
-			if !handled {
-				return false, nil, false
-			}
-			if !matched {
-				return false, nil, true
-			}
-		}
-		starSubject := b.buildSliceValueFromValues(subjectValues[starIndex : len(subjectValues)-(len(patterns)-starIndex-1)])
-		matched, handled := matchItem(patterns[starIndex], starSubject)
-		if !handled {
-			return false, nil, false
-		}
-		if !matched {
-			return false, nil, true
-		}
-		suffix := len(patterns) - starIndex - 1
-		for offset := 0; offset < suffix; offset++ {
-			subjectIndex := len(subjectValues) - suffix + offset
-			matched, handled := matchItem(patterns[starIndex+1+offset], subjectValues[subjectIndex])
-			if !handled {
-				return false, nil, false
-			}
-			if !matched {
-				return false, nil, true
-			}
-		}
-	}
-
-	if guardTest != nil {
-		if matched, ok := evaluateStaticMatchGuard(guardTest, captures); ok {
-			if !matched {
-				return false, nil, true
-			}
-		} else {
-			return false, nil, false
-		}
-	}
-
-	return true, captures, true
-}
-
-func (b *singleFileBuilder) bindMatchCaptures(captures map[string]ssa.Value) {
-	for name, value := range captures {
-		if name == "" || value == nil {
-			continue
-		}
-		b.AssignVariable(b.createVar(name), value)
-	}
-}
-
-type matchCasePatternItem struct {
-	test *pythonparser.TestContext
-	star *pythonparser.Star_exprContext
-}
-
-func collectCaseClauseTests(raw *pythonparser.Case_clauseContext) []pythonparser.ITestContext {
-	if raw == nil {
-		return nil
-	}
-	children := raw.GetChildren()
-	tests := make([]pythonparser.ITestContext, 0, len(children))
-	for _, child := range children {
-		if test, ok := child.(pythonparser.ITestContext); ok {
-			tests = append(tests, test)
-		}
-	}
-	return tests
-}
-
-func extractCasePatternItems(raw *pythonparser.Case_clauseContext) ([]matchCasePatternItem, *pythonparser.TestContext, bool) {
-	if raw == nil {
-		return nil, nil, false
-	}
-	patterns := raw.AllCase_pattern()
-	if len(patterns) == 0 {
-		return nil, nil, false
-	}
-
-	var guardTest *pythonparser.TestContext
-	allTests := collectCaseClauseTests(raw)
-	if raw.IF() != nil {
-		last, ok := allTests[len(allTests)-1].(*pythonparser.TestContext)
-		if !ok || last == nil {
-			return nil, nil, false
-		}
-		guardTest = last
-	}
-
-	results := make([]matchCasePatternItem, 0, len(patterns))
-	for _, pattern := range patterns {
-		patternCtx, ok := pattern.(*pythonparser.Case_patternContext)
-		if !ok || patternCtx == nil {
-			return nil, nil, false
-		}
-		if test := patternCtx.Test(); test != nil {
-			testCtx, ok := test.(*pythonparser.TestContext)
-			if !ok || testCtx == nil {
-				return nil, nil, false
-			}
-			results = append(results, matchCasePatternItem{test: testCtx})
-			continue
-		}
-		if star := patternCtx.Star_expr(); star != nil {
-			starCtx, ok := star.(*pythonparser.Star_exprContext)
-			if !ok || starCtx == nil {
-				return nil, nil, false
-			}
-			results = append(results, matchCasePatternItem{star: starCtx})
-			continue
-		}
-		return nil, nil, false
-	}
-	return results, guardTest, true
-}
-
-func (b *singleFileBuilder) buildDynamicSequenceCasePlan(subject ssa.Value, raw *pythonparser.Case_clauseContext) (ssa.Value, map[string]ssa.Value, *pythonparser.TestContext, bool) {
-	if subject == nil || raw == nil || len(raw.AllCOMMA()) == 0 {
-		return nil, nil, nil, false
-	}
-	patternItems, guardTest, ok := extractCasePatternItems(raw)
-	if !ok {
-		return nil, nil, nil, false
-	}
-
-	captures := make(map[string]ssa.Value)
-	var cond ssa.Value
-	appendCondition := func(nextCond ssa.Value) bool {
-		if nextCond == nil {
-			return false
-		}
-		if cond == nil {
-			cond = nextCond
-		} else {
-			cond = b.EmitBinOp(ssa.OpLogicAnd, cond, nextCond)
-		}
-		return cond != nil
-	}
-
-	starIndex := -1
-	for index, pattern := range patternItems {
-		if pattern.star != nil {
-			if starIndex >= 0 {
-				return nil, nil, nil, false
-			}
-			starIndex = index
-		}
-	}
-	if starIndex >= 0 && starIndex != len(patternItems)-1 {
-		// TODO(python): support dynamic sequence star-patterns with suffix items once
-		// we have a reliable dynamic length/index path for sequence subjects.
-		return nil, nil, nil, false
-	}
-
-	for index, pattern := range patternItems {
-		if pattern.star != nil {
-			exprCtx, ok := pattern.star.Expr().(*pythonparser.ExprContext)
-			if !ok || exprCtx == nil {
-				return nil, nil, nil, false
-			}
-			target := b.extractAssignTargetFromExpr(exprCtx)
-			if target.String() == "" || target.String() == "_" {
-				continue
-			}
-			restValue := b.EmitMakeSlice(subject, b.EmitConstInst(int64(index)), nil, nil)
-			if restValue == nil {
-				return nil, nil, nil, false
-			}
-			captures[target.String()] = restValue
-			continue
-		}
-		text := strings.TrimSpace(pattern.test.GetText())
-		subjectItem := b.ReadMemberCallValue(subject, b.EmitConstInst(int64(index)))
-		if subjectItem == nil {
-			subjectItem = b.undefinedLoopValue(fmt.Sprintf("match_item_%d", index))
-		}
-
-		switch {
-		case text == "_":
-			continue
-		case b.isBareCapturePattern(pattern.test):
-			captures[text] = subjectItem
-			continue
-		case len(splitTopLevelMatchAlternatives(text)) > 1:
-			var altCond ssa.Value
-			for _, alternative := range splitTopLevelMatchAlternatives(text) {
-				patternValue, ok := b.buildMatchPatternValueFromText(alternative)
-				if !ok || patternValue == nil {
-					return nil, nil, nil, false
-				}
-				candidate := b.EmitBinOp(ssa.OpEq, subjectItem, patternValue)
-				if candidate == nil {
-					return nil, nil, nil, false
-				}
-				if altCond == nil {
-					altCond = candidate
-				} else {
-					altCond = b.EmitBinOp(ssa.OpLogicOr, altCond, candidate)
-				}
-			}
-			if !appendCondition(altCond) {
-				return nil, nil, nil, false
-			}
-		default:
-			patternValue, ok := b.buildMatchPatternValueFromText(text)
-			if !ok || patternValue == nil {
-				return nil, nil, nil, false
-			}
-			if !appendCondition(b.EmitBinOp(ssa.OpEq, subjectItem, patternValue)) {
-				return nil, nil, nil, false
-			}
-		}
-	}
-
-	if cond == nil {
-		cond = b.EmitConstInst(true)
-	}
-	return cond, captures, guardTest, true
-}
-
-func (b *singleFileBuilder) buildMatchGuardChain(captures map[string]ssa.Value, guard *pythonparser.TestContext, suite pythonparser.ISuiteContext, fallback func()) {
-	b.bindMatchCaptures(captures)
-	if guard == nil {
-		if suite != nil {
-			b.VisitSuite(suite)
-		}
-		return
-	}
-
-	guardValue, ok := b.VisitTest(guard).(ssa.Value)
-	if !ok || guardValue == nil {
-		if fallback != nil {
-			fallback()
-		}
-		return
-	}
-	if constGuard, ok := guardValue.(*ssa.ConstInst); ok && constGuard.IsBoolean() {
-		if constGuard.Boolean() {
-			if suite != nil {
-				b.VisitSuite(suite)
-			}
-		} else if fallback != nil {
-			fallback()
-		}
-		return
-	}
-
-	guardBuilder := b.CreateIfBuilder()
-	guardBuilder.SetCondition(func() ssa.Value {
-		return guardValue
-	}, func() {
-		if suite != nil {
-			b.VisitSuite(suite)
-		}
-	})
-	if fallback != nil {
-		guardBuilder.SetElse(func() {
-			fallback()
-		})
-	}
-	guardBuilder.Build()
-}
-
-func (b *singleFileBuilder) buildDynamicMatchSequenceCases(subject ssa.Value, cases []*pythonparser.Case_clauseContext, index int) {
-	if index >= len(cases) {
-		return
-	}
-	caseCtx := cases[index]
-	if caseCtx == nil {
-		b.buildDynamicMatchSequenceCases(subject, cases, index+1)
-		return
-	}
-	suite := caseCtx.Suite()
-
-	patterns, guardTest, ok := extractCasePatternItems(caseCtx)
-	if ok && len(patterns) == 1 && patterns[0].test != nil && strings.TrimSpace(patterns[0].test.GetText()) == "_" {
-		b.buildMatchGuardChain(nil, guardTest, suite, func() {
-			b.buildDynamicMatchSequenceCases(subject, cases, index+1)
-		})
-		return
-	}
-
-	cond, captures, guard, handled := b.buildDynamicSequenceCasePlan(subject, caseCtx)
-	if !handled || cond == nil {
-		// Fallback for patterns we still do not model precisely: keep compiling the
-		// remaining branch bodies so the match statement does not disappear entirely.
-		for _, fallbackCase := range cases[index:] {
-			if fallbackCase == nil || fallbackCase.Suite() == nil {
-				continue
-			}
-			b.VisitSuite(fallbackCase.Suite())
-			if b.shouldStopStatementWalk() {
-				break
-			}
-		}
-		return
-	}
-
-	if constCond, ok := cond.(*ssa.ConstInst); ok && constCond.IsBoolean() {
-		if constCond.Boolean() {
-			b.buildMatchGuardChain(captures, guard, suite, func() {
-				b.buildDynamicMatchSequenceCases(subject, cases, index+1)
-			})
-		} else {
-			b.buildDynamicMatchSequenceCases(subject, cases, index+1)
-		}
-		return
-	}
-
-	ifBuilder := b.CreateIfBuilder()
-	condValue := cond
-	ifBuilder.SetCondition(func() ssa.Value {
-		return condValue
-	}, func() {
-		b.buildMatchGuardChain(captures, guard, suite, func() {
-			b.buildDynamicMatchSequenceCases(subject, cases, index+1)
-		})
-	})
-	ifBuilder.SetElse(func() {
-		b.buildDynamicMatchSequenceCases(subject, cases, index+1)
-	})
-	ifBuilder.Build()
-}
-
-func (b *singleFileBuilder) buildMatchCaseCondition(subject ssa.Value, raw *pythonparser.Case_clauseContext) (ssa.Value, bool, bool) {
-	if subject == nil || raw == nil {
-		return nil, false, false
-	}
-
-	tests := collectCaseClauseTests(raw)
-	if len(tests) == 0 {
-		return nil, false, false
-	}
-
-	patternTests := tests
-	var guardTest *pythonparser.TestContext
-	if raw.IF() != nil {
-		last, ok := tests[len(tests)-1].(*pythonparser.TestContext)
-		if !ok || last == nil {
-			return nil, false, false
-		}
-		guardTest = last
-		patternTests = tests[:len(tests)-1]
-	}
-
-	if len(raw.AllCOMMA()) > 0 {
-		return nil, false, false
-	}
-
-	var cond ssa.Value
-	wildcardOnly := false
-
-	appendPatternValue := func(patternValue ssa.Value) bool {
-		caseCond := b.EmitBinOp(ssa.OpEq, subject, patternValue)
-		if caseCond == nil {
-			return false
-		}
-		if cond == nil {
-			cond = caseCond
-		} else {
-			cond = b.EmitBinOp(ssa.OpLogicOr, cond, caseCond)
-		}
-		return cond != nil
-	}
-
-	for _, pattern := range patternTests {
-		testCtx, ok := pattern.(*pythonparser.TestContext)
-		if !ok || testCtx == nil {
-			return nil, false, false
-		}
-
-		text := testCtx.GetText()
-		if text == "_" {
-			wildcardOnly = true
-			cond = b.EmitConstInst(true)
-			break
-		}
-
-		if alternatives := splitTopLevelMatchAlternatives(text); len(alternatives) > 1 {
-			for _, alternative := range alternatives {
-				if alternative == "_" {
-					wildcardOnly = true
-					cond = b.EmitConstInst(true)
-					break
-				}
-				patternValue, ok := b.buildMatchPatternValueFromText(alternative)
-				if !ok || patternValue == nil {
-					return nil, false, false
-				}
-				if !appendPatternValue(patternValue) {
-					return nil, false, false
-				}
-			}
-			if wildcardOnly {
-				break
-			}
-			continue
-		}
-
-		if b.isBareCapturePattern(testCtx) {
-			return nil, false, false
-		}
-
-		patternValue, ok := b.VisitTest(testCtx).(ssa.Value)
-		if !ok || patternValue == nil {
-			return nil, false, false
-		}
-		if !appendPatternValue(patternValue) {
-			return nil, false, false
-		}
-	}
-
-	if cond == nil {
-		return nil, false, false
-	}
-
-	if guardTest != nil {
-		guardValue, ok := b.VisitTest(guardTest).(ssa.Value)
-		if !ok || guardValue == nil {
-			return nil, false, false
-		}
-		cond = b.EmitBinOp(ssa.OpLogicAnd, cond, guardValue)
-		wildcardOnly = false
-	}
-
-	return cond, wildcardOnly, true
 }
 
 func shouldBuildStaticCatch(control *tryControl, exceptCtx *pythonparser.Except_clauseContext, matched *bool) bool {
@@ -1562,157 +906,6 @@ func inferStaticRaisedTypeFromSuite(raw pythonparser.ISuiteContext) string {
 		}
 	}
 	return ""
-}
-
-// VisitMatchStmt visits a match_stmt node.
-func (b *singleFileBuilder) VisitMatchStmt(raw *pythonparser.Match_stmtContext) interface{} {
-	if b == nil || raw == nil || b.IsStop() {
-		return nil
-	}
-
-	recoverRange := b.SetRange(raw)
-	defer recoverRange()
-
-	testCtx, ok := raw.Test().(*pythonparser.TestContext)
-	if !ok || testCtx == nil {
-		return nil
-	}
-	subject, ok := b.VisitTest(testCtx).(ssa.Value)
-	if !ok || subject == nil {
-		return nil
-	}
-
-	caseClauses := raw.AllCase_clause()
-	if len(caseClauses) == 0 {
-		return nil
-	}
-
-	typedCases := make([]*pythonparser.Case_clauseContext, 0, len(caseClauses))
-	hasSequenceCase := false
-	for _, clause := range caseClauses {
-		caseCtx, ok := clause.(*pythonparser.Case_clauseContext)
-		if !ok || caseCtx == nil {
-			continue
-		}
-		typedCases = append(typedCases, caseCtx)
-		if len(caseCtx.AllCOMMA()) > 0 {
-			hasSequenceCase = true
-		}
-	}
-
-	if subjectValues, ok := b.extractStaticSequenceValues(subject); ok {
-		allHandled := true
-		for _, caseCtx := range typedCases {
-			if tests := collectCaseClauseTests(caseCtx); len(tests) == 1 {
-				if testCtx, ok := tests[0].(*pythonparser.TestContext); ok && testCtx != nil && strings.TrimSpace(testCtx.GetText()) == "_" {
-					if suite := caseCtx.Suite(); suite != nil {
-						b.VisitSuite(suite)
-					}
-					return nil
-				}
-			}
-			matched, captures, handled := b.matchStaticSequenceCase(subjectValues, caseCtx)
-			if !handled {
-				allHandled = false
-				continue
-			}
-			if matched {
-				b.bindMatchCaptures(captures)
-				if suite := caseCtx.Suite(); suite != nil {
-					b.VisitSuite(suite)
-				}
-				return nil
-			}
-		}
-		if allHandled {
-			return nil
-		}
-	}
-
-	if hasSequenceCase {
-		b.buildDynamicMatchSequenceCases(subject, typedCases, 0)
-		return nil
-	}
-
-	type matchCasePlan struct {
-		cond         ssa.Value
-		suite        pythonparser.ISuiteContext
-		wildcardOnly bool
-	}
-
-	simpleCases := make([]*pythonparser.Case_clauseContext, 0, len(typedCases))
-	for _, caseCtx := range typedCases {
-		if _, _, ok := b.buildMatchCaseCondition(subject, caseCtx); !ok {
-			// Fallback for richer sequence/capture patterns: still compile all suites so
-			// AST-to-SSA stays live until full structural pattern lowering is implemented.
-			for _, fallbackCtx := range typedCases {
-				if fallbackCtx == nil {
-					continue
-				}
-				if suite := fallbackCtx.Suite(); suite != nil {
-					b.VisitSuite(suite)
-					if b.shouldStopStatementWalk() {
-						break
-					}
-				}
-			}
-			return nil
-		}
-		simpleCases = append(simpleCases, caseCtx)
-	}
-
-	plans := make([]matchCasePlan, 0, len(simpleCases))
-	allConstant := true
-	for _, caseCtx := range simpleCases {
-		suite := caseCtx.Suite()
-		if suite == nil {
-			continue
-		}
-		cond, wildcardOnly, ok := b.buildMatchCaseCondition(subject, caseCtx)
-		if !ok || cond == nil {
-			continue
-		}
-		plans = append(plans, matchCasePlan{
-			cond:         cond,
-			suite:        suite,
-			wildcardOnly: wildcardOnly,
-		})
-		if constCond, ok := cond.(*ssa.ConstInst); !ok || !constCond.IsBoolean() {
-			allConstant = false
-		}
-	}
-
-	if allConstant {
-		for _, plan := range plans {
-			constCond, _ := plan.cond.(*ssa.ConstInst)
-			if constCond != nil && constCond.IsBoolean() && constCond.Boolean() {
-				b.VisitSuite(plan.suite)
-				return nil
-			}
-		}
-		return nil
-	}
-
-	ifBuilder := b.CreateIfBuilder()
-	for _, plan := range plans {
-		if plan.wildcardOnly {
-			ifBuilder.SetElse(func() {
-				b.VisitSuite(plan.suite)
-			})
-			break
-		}
-
-		condValue := plan.cond
-		suite := plan.suite
-		ifBuilder.SetCondition(func() ssa.Value {
-			return condValue
-		}, func() {
-			b.VisitSuite(suite)
-		})
-	}
-
-	ifBuilder.Build()
-	return nil
 }
 
 // VisitWithStmt visits a with_stmt node.
