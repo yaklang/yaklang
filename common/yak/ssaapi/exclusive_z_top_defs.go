@@ -3,7 +3,6 @@ package ssaapi
 import (
 	"cmp"
 	"context"
-	"fmt"
 	"reflect"
 	"slices"
 	"strings"
@@ -13,7 +12,6 @@ import (
 	"github.com/yaklang/yaklang/common/yak/ssa"
 	"github.com/yaklang/yaklang/common/yak/ssa/ssadb"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
-	"github.com/yaklang/yaklang/common/yak/yaklib/codec"
 )
 
 const objectAnalyzeLevel = 50
@@ -637,9 +635,20 @@ func (i *Value) getTopDefs(actx *AnalyzeContext, opt ...OperationOption) (result
 			callee.SetContextValue(ANALYZE_RUNTIME_CTX_TOPDEF_CALL_ENTRY, i)
 			if objectContext := actx.CurrentObjectStack(); objectContext != nil && ValueCompare(objectContext.object, i) {
 				callee.SetContextValue(ANALYZE_RUNTIME_CTX_TOPDEF_CALL_ENTRY_TRACE_INDEX, objectContext.key)
+			} else if i.runtimeCtx != nil {
+				if key, ok := i.GetContextValue(ANALYZE_RUNTIME_CTX_TOPDEF_CALL_ENTRY_TRACE_INDEX); ok {
+					callee.SetContextValue(ANALYZE_RUNTIME_CTX_TOPDEF_CALL_ENTRY_TRACE_INDEX, key)
+				}
 			}
 			return callee.getTopDefs(actx, opt...)
 		default:
+			if id := inst.Binding[ssa.ModeledResultBinding]; id > 0 && id != inst.GetId() {
+				if value, ok := actx.getResolvedValue(inst, id); ok && value != nil {
+					if modeled := i.NewValue(value); modeled != nil {
+						return modeled.getTopDefs(actx, opt...)
+					}
+				}
+			}
 			callee := i.NewValue(calleeInst)
 			nodes := Values{callee}
 			for _, val := range inst.Args {
@@ -674,101 +683,14 @@ func (i *Value) getTopDefs(actx *AnalyzeContext, opt ...OperationOption) (result
 		var vals Values
 		// handle return
 		returnIndex, traceIndexedReturn := i.GetContextValue(ANALYZE_RUNTIME_CTX_TOPDEF_CALL_ENTRY_TRACE_INDEX)
-		if traceIndexedReturn {
-			retIndexRaw := returnIndex.GetConstValue()
-			retIndexRawStr := fmt.Sprint(retIndexRaw)
-			if utils.IsValidInteger(retIndexRawStr) {
-				targetIdx := codec.Atoi(retIndexRawStr)
-				var traceRets Values
-				for _, retId := range inst.Return {
-					retInst, ok := actx.getResolvedValue(inst, retId)
-					if !ok {
-						continue
-					}
-					retIns, ok := ssa.ToReturn(retInst)
-					if !ok {
-						log.Warnf("BUG: %T is not *Return", retInst)
-						continue
-					}
-					for idx, traceId := range retIns.Results {
-						if idx == targetIdx {
-							traceVal, ok := actx.getResolvedValue(inst, traceId)
-							if ok && traceVal != nil {
-								topDefValue := i.NewValue(traceVal)
-								if topDefValue != nil {
-									traceRets = append(traceRets, topDefValue)
-								}
-							}
-						}
-					}
+		if traceIndexedReturn && returnIndex.GetConst() != nil {
+			selected := i.indexedReturns(actx, inst, returnIndex)
+			return lo.FlatMap(selected, func(item *Value, index int) []*Value {
+				if item == nil {
+					return nil
 				}
-				// Some frontends represent an out/ref fallback as call[index]. This
-				// is especially useful for a forward local-function call, whose body
-				// (and therefore pointer side effect) is completed only after the call
-				// instruction was emitted. Resolve that indexed member against the
-				// finished callee metadata at analysis time; this also survives a DB
-				// reload because FunctionType.SideEffects is serialized.
-				if functionType, ok := ssa.ToFunctionType(inst.GetType()); ok {
-					for _, sideEffect := range functionType.SideEffects {
-						if sideEffect == nil || sideEffect.Kind != ssa.PointerSideEffect ||
-							sideEffect.MemberCallKind != ssa.ParameterCall || sideEffect.MemberCallObjectIndex != targetIdx {
-							continue
-						}
-						if modified, ok := actx.getResolvedValue(inst, sideEffect.Modify); ok && !utils.IsNil(modified) {
-							traceRets = append(traceRets, i.NewValue(modified))
-						}
-					}
-				}
-				return lo.FlatMap(traceRets, func(item *Value, index int) []*Value {
-					if item == nil {
-						return nil
-					}
-					return item.getTopDefs(actx, opt...)
-				})
-			} else {
-				// string literal member
-				var traceRets Values
-				for _, retId := range inst.Return {
-					retInst, ok := actx.getResolvedValue(inst, retId)
-					if !ok {
-						continue
-					}
-					retIns, ok := ssa.ToReturn(retInst)
-					if !ok {
-						log.Warnf("BUG: %T is not *Return", retInst)
-						continue
-					}
-					for _, traceId := range retIns.Results {
-						traceValue, ok := actx.getResolvedValue(inst, traceId)
-						if !ok {
-							continue
-						}
-						val, ok := traceValue.GetStringMember(retIndexRawStr)
-						if ok && val != nil {
-							topDefValue := i.NewValue(val)
-							if topDefValue != nil {
-								traceRets = append(traceRets, topDefValue)
-							}
-							// trace mask ?
-							// TODO: use scope when scope can load from database
-							// if len(inst.Blocks) > 0 {
-							// 	name, ok := ssa.CombineMemberCallVariableName(traceValue, ssa.NewConst(retIndexRawStr))
-							// 	if ok {
-							// 		lastBlockRaw, _ := lo.Last(inst.Blocks)
-							// 		lastBlock, ok := inst.GetBasicBlockByID(lastBlockRaw)
-							// 		if ok && lastBlock != nil {
-							// 			variableInstance := lastBlock.ScopeTable.ReadVariable(name)
-							// 			_ = variableInstance.String()
-							// 		}
-							// 	}
-							// }
-						}
-					}
-				}
-				return lo.FlatMap(traceRets, func(item *Value, index int) []*Value {
-					return item.getTopDefs(actx, opt...)
-				})
-			}
+				return item.getTopDefs(actx, opt...)
+			})
 		}
 
 		handlerReturn := func(value *Value) {

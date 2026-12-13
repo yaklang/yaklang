@@ -1010,9 +1010,14 @@ func (b *singleFileBuilder) VisitArguments(raw *pythonparser.ArgumentsContext, o
 		if text, ok := constStringValue(args[0]); ok {
 			return b.EmitConstInst(int64(utf8.RuneCountInString(text)))
 		}
-		if _, ok := ssa.ToMake(args[0]); ok {
+		if seq, ok := ssa.ToMake(args[0]); ok {
 			if size := b.PeekValueInThisFunction(listLengthName(args[0])); size != nil {
 				return size
+			}
+			if typ := seq.GetType(); typ != nil && typ.GetTypeKind() == ssa.SliceTypeKind && seq.Len > 0 {
+				if size, ok := seq.GetValueById(seq.Len); ok {
+					return size
+				}
 			}
 		}
 	}
@@ -1079,7 +1084,9 @@ func (b *singleFileBuilder) VisitArguments(raw *pythonparser.ArgumentsContext, o
 	}
 	call := b.boundCall(obj, actual, nil)
 	b.bindConfigParserOption(obj, actual, call)
+	b.bindIOBuffer(obj, actual, call)
 	result := b.ensureDynamicValueType(b.EmitCall(call))
+	b.applyIOBufferEffects(obj, actual, call)
 	if !isReadOnlyExtern(obj) {
 		for _, arg := range args {
 			// A local Python helper may mutate a list through a parameter method.

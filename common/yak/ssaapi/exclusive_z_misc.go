@@ -37,6 +37,7 @@ type ContextID string
 var (
 	ANALYZE_RUNTIME_CTX_TOPDEF_CALL_ENTRY             ContextID = "call_entry"
 	ANALYZE_RUNTIME_CTX_TOPDEF_CALL_ENTRY_TRACE_INDEX ContextID = "call_entry_trace_idx"
+	ANALYZE_RUNTIME_CTX_BOTTOMUSE_RETURNED_MEMBER     ContextID = "returned_member"
 )
 
 func NewRuntimeContext() *omap.OrderedMap[ContextID, *Value] {

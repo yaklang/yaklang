@@ -12,8 +12,16 @@ func listLengthName(v ssa.Value) string {
 	return "$python.list.len." + strconv.FormatInt(v.GetId(), 10)
 }
 
-func (b *singleFileBuilder) pythonList(items []ssa.Value) ssa.Value {
+// A star target receives a fresh, mutable list even when the input was
+// a tuple or string. Track its length without fixing an element type.
+func (b *singleFileBuilder) starredList(items []ssa.Value) ssa.Value {
 	list := b.buildSliceValueFromValues(items)
+	b.AssignVariable(b.CreateVariableForce(listLengthName(list)), b.EmitConstInst(int64(len(items))))
+	return list
+}
+
+func (b *singleFileBuilder) pythonList(items []ssa.Value) ssa.Value {
+	list := b.starredList(items)
 	if len(items) > 0 {
 		numeric := true
 		for _, v := range items {
@@ -26,7 +34,6 @@ func (b *singleFileBuilder) pythonList(items []ssa.Value) ssa.Value {
 			list.SetType(ssa.NewSliceType(ssa.CreateNumberType()))
 		}
 	}
-	b.AssignVariable(b.CreateLocalVariable(listLengthName(list)), b.EmitConstInst(int64(len(items))))
 	return list
 }
 
@@ -163,7 +170,9 @@ func (b *singleFileBuilder) builtinListMutation(obj ssa.Value, method string, ca
 					next := b.ReadMemberCallValue(obj, b.EmitConstInst(i+1))
 					b.AssignVariable(b.CreateMemberCallVariable(obj, b.EmitConstInst(i)), next)
 				}
-				b.AssignVariable(b.CreateMemberCallVariable(obj, b.EmitConstInst(n-1)), b.EmitUndefined("deleted list item"))
+				deleted := b.EmitUndefined("deleted list item")
+				deleted.Kind = ssa.UndefinedDeletedMember
+				b.AssignVariable(b.CreateMemberCallVariable(obj, b.EmitConstInst(n-1)), deleted)
 				b.AssignVariable(b.CreateVariable(name), b.EmitConstInst(n-1))
 				return ret
 			}
@@ -172,6 +181,54 @@ func (b *singleFileBuilder) builtinListMutation(obj ssa.Value, method string, ca
 	effect := fallback()
 	b.invalidateListFacts(obj, effect, firstAffected)
 	return effect
+}
+
+// visitPythonSlice normalizes the bounds once for both strings and sequences.
+// The default stop for a negative step is before index zero. An explicit -1
+// instead denotes the last element. Do not visit any items on dynamic bounds.
+func visitPythonSlice(bounds [3]ssa.Value, size int, visit func(int)) bool {
+	read := func(v ssa.Value, def int64, index bool) (int64, bool) {
+		if v == nil {
+			return def, true
+		}
+		c, ok := ssa.ReachingConstant(v)
+		if !ok {
+			return 0, false
+		}
+		if c.GetRawValue() == nil {
+			return def, true
+		}
+		i, known := pythonInteger(c)
+		if index && i < 0 {
+			i += int64(size)
+		}
+		return i, known
+	}
+	step, ok := read(bounds[2], 1, false)
+	if !ok || step == 0 {
+		return false
+	}
+	n := int64(size)
+	lo, hi := int64(0), n
+	if step < 0 {
+		lo, hi = n-1, -1
+	}
+	bound := func(v ssa.Value, def int64) (int64, bool) {
+		i, known := read(v, def, true)
+		if step > 0 {
+			return min(n, max(0, i)), known
+		}
+		return min(n-1, max(-1, i)), known
+	}
+	start, startKnown := bound(bounds[0], lo)
+	end, endKnown := bound(bounds[1], hi)
+	if !startKnown || !endKnown {
+		return false
+	}
+	for i := start; i >= 0 && i < n && ((step > 0 && i < end) || (step < 0 && i > end)); i += step {
+		visit(int(i))
+	}
+	return true
 }
 
 func (b *singleFileBuilder) pythonSlice(obj ssa.Value, sub *pythonparser.SubscriptContext) ssa.Value {
@@ -188,37 +245,20 @@ func (b *singleFileBuilder) pythonSlice(obj ssa.Value, sub *pythonparser.Subscri
 	}
 	if text, ok := constStringValue(obj); ok {
 		runes := []rune(text)
-		n := int64(len(runes))
-		step := int64(1)
-		if bounds[2] != nil {
-			step, ok = constantInt(bounds[2])
+		var out strings.Builder
+		if visitPythonSlice(bounds, len(runes), func(i int) { out.WriteRune(runes[i]) }) {
+			return b.EmitConstInst(out.String())
 		}
-		if ok && step != 0 {
-			lo, hi := int64(0), n
-			if step < 0 {
-				lo, hi = n-1, -1
-			}
-			bound := func(v ssa.Value, def int64) (int64, bool) {
-				if v == nil {
-					return def, true
+	} else if typ := obj.GetType(); typ != nil && typ.GetTypeKind() == ssa.SliceTypeKind {
+		if items, known := b.extractStaticSequenceValues(obj); known {
+			var out []ssa.Value
+			if visitPythonSlice(bounds, len(items), func(i int) { out = append(out, items[i]) }) {
+				// Copy the container, but share the selected element values. Only
+				// list literals track mutable length. Tuples use immutable slices.
+				if b.PeekValueInThisFunction(listLengthName(obj)) != nil {
+					return b.pythonList(out)
 				}
-				i, known := constantInt(v)
-				if i < 0 {
-					i += n
-				}
-				if step > 0 {
-					return min(n, max(0, i)), known
-				}
-				return min(n-1, max(-1, i)), known
-			}
-			lo, lok := bound(bounds[0], lo)
-			hi, hok := bound(bounds[1], hi)
-			if lok && hok {
-				var out strings.Builder
-				for i := lo; i >= 0 && i < n && ((step > 0 && i < hi) || (step < 0 && i > hi)); i += step {
-					out.WriteRune(runes[i])
-				}
-				return b.EmitConstInst(out.String())
+				return b.buildSliceValueFromValues(out)
 			}
 		}
 	}
@@ -336,6 +376,44 @@ func (b *singleFileBuilder) builtinMethod(obj ssa.Value, method string, call *py
 	return nil, false
 }
 
+// Resolve only literal container lookups such as "{0[name]}" and
+// "{items[1][key]}". A custom __getitem__, a dynamic mapping or an
+// unsupported format expression must retain the original call.
+func (b *singleFileBuilder) formatSubscripts(value ssa.Value, suffix string) ssa.Value {
+	for depth := 0; suffix != ""; depth++ {
+		if depth >= 16 || !strings.HasPrefix(suffix, "[") {
+			return nil
+		}
+		part, rest, ok := strings.Cut(suffix[1:], "]")
+		if !ok || part == "" || strings.ContainsAny(part, "{}") {
+			return nil
+		}
+		suffix = rest
+		if _, ok := ssa.ToMake(value); !ok || value.GetType() == nil {
+			return nil
+		}
+		switch value.GetType().GetTypeKind() {
+		case ssa.SliceTypeKind, ssa.TupleTypeKind, ssa.MapTypeKind:
+		default:
+			return nil
+		}
+		var key ssa.Value
+		if idx, err := strconv.ParseUint(part, 10, 63); err == nil {
+			key = b.EmitConstInst(int64(idx))
+		} else {
+			key = b.EmitConstInst(part)
+		}
+		if _, ok := ssa.GetLatestMemberByKey(value, key); !ok {
+			return nil
+		}
+		value = b.ReadMemberCallValue(value, key)
+		if value == nil {
+			return nil
+		}
+	}
+	return value
+}
+
 // Lower plain replacement fields independently so unused arguments have no
 // data edge to the result. Complex format specifications retain the call.
 func (b *singleFileBuilder) simpleFormat(format string, raw pythonparser.IArglistContext, args []ssa.Value) ssa.Value {
@@ -378,6 +456,10 @@ func (b *singleFileBuilder) simpleFormat(format string, raw pythonparser.IArglis
 			return nil
 		}
 		field := format[1:end]
+		var suffix string
+		if bracket := strings.IndexByte(field, '['); bracket >= 0 {
+			field, suffix = field[:bracket], field[bracket:]
+		}
 		v := named[field]
 		index, err := strconv.Atoi(field)
 		if field == "" {
@@ -390,6 +472,12 @@ func (b *singleFileBuilder) simpleFormat(format string, raw pythonparser.IArglis
 		}
 		if v == nil {
 			return nil
+		}
+		if suffix != "" {
+			v = b.formatSubscripts(v, suffix)
+			if v == nil {
+				return nil
+			}
 		}
 		parts = append(parts, b.formatField(v, "", nil))
 		format = format[end+1:]

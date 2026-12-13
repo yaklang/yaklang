@@ -3,6 +3,8 @@ package python2ssa
 import (
 	"strings"
 
+	"github.com/yaklang/antlr/v4"
+
 	pythonparser "github.com/yaklang/yaklang/common/yak/python/parser"
 	"github.com/yaklang/yaklang/common/yak/ssa"
 )
@@ -89,48 +91,10 @@ func (b *singleFileBuilder) VisitAssignPart(left *pythonparser.Testlist_star_exp
 	return nil
 }
 
-// collectRightValues collects all right-hand side values from an assign_part.
-func (b *singleFileBuilder) collectRightValues(assignPart *pythonparser.Assign_partContext) []ssa.Value {
-	var rightValues []ssa.Value
-	for _, rightExpr := range assignPart.AllTestlist_star_expr() {
-		rightExprCtx, ok := rightExpr.(*pythonparser.Testlist_star_exprContext)
-		if !ok {
-			continue
-		}
-		if testlist := rightExprCtx.Testlist(); testlist != nil {
-			if testlistCtx, ok := testlist.(*pythonparser.TestlistContext); ok {
-				for _, test := range testlistCtx.AllTest() {
-					if testCtx, ok := test.(*pythonparser.TestContext); ok {
-						if v, ok := b.VisitTest(testCtx).(ssa.Value); ok {
-							rightValues = append(rightValues, v)
-						}
-					}
-				}
-			}
-		} else {
-			tests := rightExprCtx.AllTest()
-			if len(tests) > 0 {
-				for _, test := range tests {
-					if testCtx, ok := test.(*pythonparser.TestContext); ok {
-						if v, ok := b.VisitTest(testCtx).(ssa.Value); ok {
-							rightValues = append(rightValues, v)
-						}
-					}
-				}
-			} else {
-				if v, ok := b.VisitTestlistStarExpr(rightExprCtx).(ssa.Value); ok {
-					rightValues = append(rightValues, v)
-				}
-			}
-		}
-	}
-	return rightValues
-}
-
-// extractLeftTargets extracts left-hand side assignment targets from a testlist_star_expr.
-// Returns two slices: member variables (e.g., self.x) and plain variable names.
-// Each entry in memberVars corresponds to the matching index in the leftTests slice.
+// A deferred expression lets unpacking evaluate subscript targets in
+// assignment order (e.g. i, items[i] = ...), after the RHS is evaluated.
 type assignTarget struct {
+	expr      pythonparser.IExprContext
 	memberVar *ssa.Variable // non-nil when this is a member access (e.g. self.x)
 	varName   string        // plain variable name (e.g. x)
 }
@@ -212,6 +176,13 @@ func (b *singleFileBuilder) collectExprlistTargets(raw pythonparser.IExprlistCon
 
 // assignToTarget performs the actual SSA variable assignment for a single target.
 func (b *singleFileBuilder) assignToTarget(target assignTarget, value ssa.Value) {
+	if expr := target.expr; expr != nil {
+		if atom := expr.Atom(); atom != nil && expr.GetChildCount() == 1 && atom.Testlist_comp() != nil {
+			b.assignExpressionList(atom.Testlist_comp().GetChildren(), value, atom.OPEN_BRACKET() != nil)
+			return
+		}
+		target = b.extractAssignTargetFromExpr(expr)
+	}
 	if target.memberVar != nil {
 		b.AssignVariable(target.memberVar, value)
 	} else if target.varName != "" {
@@ -228,58 +199,91 @@ func (b *singleFileBuilder) assignToTarget(target assignTarget, value ssa.Value)
 	}
 }
 
+func assignmentChildren(list pythonparser.ITestlist_star_exprContext) []antlr.Tree {
+	if inner := list.Testlist(); inner != nil {
+		return inner.GetChildren()
+	}
+	return list.GetChildren()
+}
+
+// Evaluate the final expression list once. A trailing comma constructs a
+// tuple even for a single item. Intermediate targets in a chained assignment
+// are stores and must not be evaluated as extra source expressions.
+func (b *singleFileBuilder) assignmentValue(list pythonparser.ITestlist_star_exprContext) ssa.Value {
+	nodes := assignmentChildren(list)
+	var values []ssa.Value
+	dynamic := false
+	for _, node := range nodes {
+		switch item := node.(type) {
+		case *pythonparser.TestContext:
+			v, _ := b.VisitTest(item).(ssa.Value)
+			if len(nodes) == 1 {
+				return v
+			}
+			if v == nil {
+				return nil
+			}
+			values = append(values, v)
+		case *pythonparser.Star_exprContext:
+			expr, _ := item.Expr().(*pythonparser.ExprContext)
+			v, _ := b.VisitExpr(expr).(ssa.Value)
+			if v == nil {
+				return nil
+			}
+			if items, ok := b.unpackValues(v); ok {
+				values = append(values, items...)
+			} else {
+				dynamic = true
+				values = append(values, v)
+			}
+		}
+	}
+	if dynamic {
+		return b.EmitCall(b.NewCall(b.newDynamicPlaceholder("tuple"), values))
+	}
+	if len(nodes) == 0 {
+		return nil
+	}
+	return b.buildSliceValueFromValues(values)
+}
+
+func (b *singleFileBuilder) assignExpressionList(nodes []antlr.Tree, value ssa.Value, unpack bool) {
+	if !unpack && len(nodes) == 1 {
+		if t, ok := nodes[0].(pythonparser.ITestContext); ok {
+			b.assignToTarget(assignTarget{expr: testExpr(t)}, value)
+			return
+		}
+	}
+	var targets []loopAssignTarget
+	for _, node := range nodes {
+		switch item := node.(type) {
+		case pythonparser.ITestContext:
+			targets = append(targets, loopAssignTarget{assignTarget: assignTarget{expr: testExpr(item)}})
+		case pythonparser.IStar_exprContext:
+			targets = append(targets, loopAssignTarget{assignTarget: assignTarget{expr: item.Expr()}, starred: true})
+		}
+	}
+	b.unpackTargets(targets, value)
+}
+
 // VisitSimpleAssignment visits a simple assignment.
 func (b *singleFileBuilder) VisitSimpleAssignment(left *pythonparser.Testlist_star_exprContext, assignPart *pythonparser.Assign_partContext) interface{} {
 	if b == nil || left == nil || assignPart == nil || b.IsStop() {
 		return nil
 	}
-
-	recoverRange := b.SetRange(assignPart)
-	defer recoverRange()
-
-	rightExprs := assignPart.AllTestlist_star_expr()
-	if len(rightExprs) == 0 {
+	defer b.SetRange(assignPart)()
+	lists := assignPart.AllTestlist_star_expr()
+	if len(lists) == 0 {
 		return nil
 	}
-
-	rightValues := b.collectRightValues(assignPart)
-	targets := b.extractLeftTargets(left)
-
-	// Chain assignment: x = y = 10 (multiple ASSIGN tokens in assign_part)
-	if len(rightExprs) > 1 {
-		if len(rightValues) == 0 {
-			return nil
-		}
-		lastValue := rightValues[len(rightValues)-1]
-		// Assign to intermediate targets (indices 0..n-2 of rightExprs map to variables)
-		for i := 0; i < len(rightExprs)-1; i++ {
-			if rightExprCtx, ok := rightExprs[i].(*pythonparser.Testlist_star_exprContext); ok {
-				for _, interTarget := range b.extractLeftTargets(rightExprCtx) {
-					b.assignToTarget(interTarget, lastValue)
-				}
-			}
-		}
-		for _, target := range targets {
-			b.assignToTarget(target, lastValue)
-		}
+	value := b.assignmentValue(lists[len(lists)-1])
+	if value == nil {
 		return nil
 	}
-
-	if len(targets) == 0 || len(rightValues) == 0 {
-		return nil
+	b.assignExpressionList(assignmentChildren(left), value, false)
+	for _, target := range lists[:len(lists)-1] {
+		b.assignExpressionList(assignmentChildren(target), value, false)
 	}
-
-	if len(targets) == len(rightValues) {
-		for i, target := range targets {
-			b.assignToTarget(target, rightValues[i])
-		}
-	} else {
-		// Single RHS or count mismatch: assign first value to all targets
-		for _, target := range targets {
-			b.assignToTarget(target, rightValues[0])
-		}
-	}
-
 	return nil
 }
 
@@ -1002,8 +1006,10 @@ func (b *singleFileBuilder) VisitRaiseStmt(raw *pythonparser.Raise_stmtContext) 
 				control.lastRaisedType = inferRaisedTypeName(testCtx)
 			}
 		}
+		b.EmitPanic(raised)
+	} else {
+		b.EmitTerminatingPanic(raised)
 	}
-	b.EmitPanic(raised)
 	return raised
 }
 
@@ -1392,6 +1398,9 @@ func (b *singleFileBuilder) extractAssignTargetFromExpr(raw pythonparser.IExprCo
 }
 
 func (a assignTarget) String() string {
+	if a.expr != nil {
+		return a.expr.GetText()
+	}
 	if a.varName != "" {
 		return a.varName
 	}

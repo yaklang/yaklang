@@ -2,12 +2,14 @@ package ssaapi
 
 import (
 	"cmp"
+	"fmt"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/yak/ssa"
+	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 )
 
 // sortedMemberPairs keeps the shared recursion budget and result cap
@@ -166,4 +168,169 @@ func resolveKeyedMembers(object, key *Value) []*Value {
 		matched = append(matched, member)
 	}
 	return matched
+}
+
+// Synthetic tuple keys are stored inline. Existing JSON rows decode
+// them as float64 even if the frontend emitted an int. Only interpret a
+// placeholder as an index when the conversion is exact.
+func projectionIndex(key ssa.Value) (int64, bool) {
+	c, ok := ssa.ToConstInst(key)
+	if !ok {
+		return 0, false
+	}
+	if n, ok := c.Int64(); ok {
+		return n, true
+	}
+	if f, ok := c.GetRawValue().(float64); ok && c.ConstType == ssa.ConstTypePlaceholder &&
+		f > -(1<<53) && f < 1<<53 && f == float64(int64(f)) {
+		return int64(f), true
+	}
+	return 0, false
+}
+
+func (v *Value) returnSlot(key ssa.Value, count int) (int, bool) {
+	index, ok := projectionIndex(key)
+	if !ok {
+		return 0, false
+	}
+	if index < 0 && v.ParentProgram != nil && v.ParentProgram.GetLanguage() == ssaconfig.PYTHON {
+		index += int64(count)
+	}
+	return int(index), index >= 0 && index < int64(count)
+}
+
+// A single aggregate occupies one return slot but can have many
+// independent members. Resolve the member without conflating its index
+// with the slot number. Negative offsets from the end are Python-specific.
+func (v *Value) returnedMember(result, key ssa.Value) (ssa.Value, bool) {
+	seq, ok := ssa.ToMake(result)
+	if !ok {
+		return nil, false
+	}
+	if _, ok := ssa.ToConstInst(key); !ok {
+		return nil, false
+	}
+	index, numeric := projectionIndex(key)
+	if !numeric || index >= 0 || v.ParentProgram == nil || v.ParentProgram.GetLanguage() != ssaconfig.PYTHON ||
+		seq.GetType() == nil || seq.GetType().GetTypeKind() != ssa.SliceTypeKind {
+		return ssa.GetLatestMemberByKey(result, key)
+	}
+	// Make.Len describes the allocation. A list may have grown or
+	// shrunk before the return, so count from the last live element.
+	last := int64(-1)
+	for _, pair := range ssa.GetLastWinsMemberPairs(seq) {
+		if u, ok := ssa.ToUndefined(pair.Member); ok && u.Kind == ssa.UndefinedDeletedMember {
+			continue
+		}
+		if _, ok := ssa.ToConstInst(pair.Key); !ok {
+			return nil, false
+		}
+		if n, ok := projectionIndex(pair.Key); ok && n > last {
+			last = n
+		}
+	}
+	if last < 0 || last+index < -1 {
+		return nil, false
+	}
+	return ssa.GetLatestMemberByKeyString(result, strconv.FormatInt(last+index+1, 10))
+}
+
+// The object stack for f()[i][j] holds the read of f()[i] on top of
+// the read of its child. Only consume a child if the owners line up.
+func (v *Value) projectedReturn(actx *AnalyzeContext, result ssa.Value, key *Value) *Value {
+	if call, ok := ssa.ToCall(result); ok {
+		// Only forward the projection into a resolved wrapper. An opaque
+		// call has no return slots and would join unrelated arguments.
+		callee, _ := actx.getResolvedValue(call, call.Method)
+		if fn, ok := ssa.ToFunction(callee); ok && !fn.IsExtern() {
+			return v.NewValue(call).SetContextValue(ANALYZE_RUNTIME_CTX_TOPDEF_CALL_ENTRY_TRACE_INDEX, key)
+		}
+		return nil
+	}
+	selected, ok := v.returnedMember(result, key.getValue())
+	if !ok {
+		return nil
+	}
+	parent := actx.CurrentObjectStack()
+	for depth := 1; parent != nil && depth < actx._objectStack.Len() && selected.GetOpcode() == ssa.SSAOpcodeMake; depth++ {
+		child := actx._objectStack.PeekN(depth)
+		if child == nil || !ValueCompare(parent.member, child.object) {
+			break
+		}
+		next, ok := v.returnedMember(selected, child.key.getValue())
+		if !ok {
+			break
+		}
+		selected, parent = next, child
+	}
+	return v.NewValue(selected)
+}
+
+// indexedReturns handles both a call returning a collection and a call
+// returning several independent values. Propagate the same key into a
+// wrapper before falling back to positional results or named object fields.
+func (i *Value) indexedReturns(actx *AnalyzeContext, inst *ssa.Function, key *Value) Values {
+	raw, numeric := projectionIndex(key.getValue())
+	var name string
+	if !numeric {
+		name = fmt.Sprint(key.GetConstValue())
+	}
+	var traceRets Values
+	for _, retID := range inst.Return {
+		retInst, ok := actx.getResolvedValue(inst, retID)
+		if !ok {
+			continue
+		}
+		ret, ok := ssa.ToReturn(retInst)
+		if !ok {
+			continue
+		}
+		if len(ret.Results) == 1 {
+			if result, ok := actx.getResolvedValue(inst, ret.Results[0]); ok && result != nil {
+				if selected := i.projectedReturn(actx, result, key); selected != nil {
+					traceRets = append(traceRets, selected)
+					continue
+				}
+			}
+		}
+		if numeric {
+			if slot, ok := i.returnSlot(key.getValue(), len(ret.Results)); ok {
+				if val, ok := actx.getResolvedValue(inst, ret.Results[slot]); ok && val != nil {
+					traceRets = append(traceRets, i.NewValue(val))
+				}
+			}
+			continue
+		}
+		for _, id := range ret.Results {
+			result, ok := actx.getResolvedValue(inst, id)
+			if !ok || result == nil {
+				continue
+			}
+			if val, ok := result.GetStringMember(name); ok && val != nil {
+				traceRets = append(traceRets, i.NewValue(val))
+			}
+		}
+	}
+	if numeric {
+		targetIdx := int(raw)
+		// Some frontends represent an out/ref fallback as call[index]. This
+		// is especially useful for a forward local-function call, whose body
+		// (and therefore pointer side effect) is completed only after the call
+		// instruction was emitted. Resolve that indexed member against the
+		// finished callee metadata at analysis time; this also survives a DB
+		// reload because FunctionType.SideEffects is serialized.
+		if functionType, ok := ssa.ToFunctionType(inst.GetType()); ok {
+			for _, sideEffect := range functionType.SideEffects {
+				if sideEffect == nil || sideEffect.Kind != ssa.PointerSideEffect ||
+					sideEffect.MemberCallKind != ssa.ParameterCall || sideEffect.MemberCallObjectIndex != targetIdx {
+					continue
+				}
+				if modified, ok := actx.getResolvedValue(inst, sideEffect.Modify); ok && !utils.IsNil(modified) {
+					traceRets = append(traceRets, i.NewValue(modified))
+				}
+			}
+		}
+
+	}
+	return traceRets
 }
