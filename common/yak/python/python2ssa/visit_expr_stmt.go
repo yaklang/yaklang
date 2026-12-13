@@ -1006,8 +1006,10 @@ func (b *singleFileBuilder) VisitRaiseStmt(raw *pythonparser.Raise_stmtContext) 
 				control.lastRaisedType = inferRaisedTypeName(testCtx)
 			}
 		}
+		b.EmitPanic(raised)
+	} else {
+		b.EmitTerminatingPanic(raised)
 	}
-	b.EmitPanic(raised)
 	return raised
 }
 

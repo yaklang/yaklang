@@ -714,6 +714,17 @@ func (f *FunctionBuilder) EmitPanic(info Value) *Panic {
 	return p
 }
 
+// EmitTerminatingPanic ends the normal fallthrough path when the frontend
+// knows there is no local handler. Try builders still need EmitPanic so
+// they can connect the exceptional edges themselves.
+func (f *FunctionBuilder) EmitTerminatingPanic(info Value) *Panic {
+	inst := f.EmitPanic(info)
+	if inst != nil {
+		f.CurrentBlock.finish = true
+	}
+	return inst
+}
+
 func (f *FunctionBuilder) EmitRecover() *Recover {
 	if f.CurrentBlock.finish {
 		return nil
