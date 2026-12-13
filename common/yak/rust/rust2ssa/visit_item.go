@@ -175,7 +175,6 @@ func (b *singleFileBuilder) visitFunction(raw rustparser.IFunction_Context) {
 	}
 	previous := b.FunctionBuilder
 	b.FunctionBuilder = b.PushFunction(fn)
-	b.LoadGlobalVariable()
 	if params := fnCtx.FunctionParameters(); params != nil {
 		b.addFunctionParams(params)
 	}
@@ -293,11 +292,7 @@ func (b *singleFileBuilder) visitConstant(raw rustparser.IConstantItemContext, o
 		}
 		name = owner.qualify(name)
 	}
-	b.AssignVariable(b.CreateVariable(name), value)
-	b.GetProgram().SetExportValue(name, value)
-	if owner.typ == "" {
-		b.AddGlobalVariable(name, func() ssa.Value { return value })
-	}
+	b.registerGlobal(name, value)
 }
 
 func (b *singleFileBuilder) visitStatic(raw rustparser.IStaticItemContext) {
@@ -312,9 +307,16 @@ func (b *singleFileBuilder) visitStatic(raw rustparser.IStaticItemContext) {
 			value = v
 		}
 	}
+	b.registerGlobal(name, value)
+}
+
+func (b *singleFileBuilder) registerGlobal(name string, value ssa.Value) {
 	b.AssignVariable(b.CreateVariable(name), value)
-	b.GetProgram().SetExportValue(name, value)
-	b.AddGlobalVariable(name, func() ssa.Value { return value })
+	program := b.GetProgram()
+	program.SetExportValue(name, value)
+	// Rust has already built the initializer. Publish it before a closure
+	// can mistake its first reference for a capture from the parent scope.
+	program.GlobalVariablesBlueprint.RegisterStaticMember(name, value, false)
 }
 
 func rustPatternName(raw rustparser.IPatternContext) string {

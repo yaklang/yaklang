@@ -768,7 +768,6 @@ func (b *singleFileBuilder) visitClosure(raw rustparser.IClosureExpressionContex
 	b.FunctionBuilder = previous.PushFunction(fn)
 	b.SupportClosure = true
 	b.SetForceCapture(true)
-	b.LoadGlobalVariable()
 	if params := ctx.ClosureParameters(); params != nil {
 		if list, ok := params.(*rustparser.ClosureParametersContext); ok && list != nil {
 			for _, rawParam := range list.AllClosureParam() {
