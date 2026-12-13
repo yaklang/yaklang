@@ -841,13 +841,12 @@ func (i *Value) getTopDefs(actx *AnalyzeContext, opt ...OperationOption) (result
 		}
 		return result
 	case *ssa.Parameter:
-		getCalledByValue := func(called *Value, isInners ...bool) Values {
+		// A walk starting inside the callee has no return edge. In that
+		// case retain the direct formal-to-actual edge alone. Adding a
+		// caller here creates an unrelated path back into the function.
+		getCalledByValue := func(called *Value, throughReturn bool) Values {
 			if called == nil {
 				return nil
-			}
-			isInner := true
-			if len(isInners) > 0 {
-				isInner = isInners[0]
 			}
 			calledInstance, ok := ssa.ToCall(called.getValue())
 			if !ok {
@@ -859,7 +858,7 @@ func (i *Value) getTopDefs(actx *AnalyzeContext, opt ...OperationOption) (result
 			omittedDefault := false
 			if inst.IsFreeValue {
 				// free value
-				if binding, ok := calledInstance.Binding[inst.GetName()]; ok && isInner {
+				if binding, ok := calledInstance.Binding[inst.GetName()]; ok {
 					// Prefer call-site scope (same as formal parameters): binding id refers to
 					// the actual SSA value at the call, which may not resolve on inst alone.
 					// TODO(scan-log): binding id may not reload after split-compile flush (GetValueById miss).
@@ -940,6 +939,12 @@ func (i *Value) getTopDefs(actx *AnalyzeContext, opt ...OperationOption) (result
 			}
 			ret := traced.getTopDefs(actx, opt...)
 			if len(ret) > 0 {
+				if throughReturn && !inst.IsFreeValue && !omittedDefault {
+					// Direct calls already pass through the actual argument.
+					if owner := inst.GetCachedFunc(); owner == nil || owner.GetId() != calledInstance.Method {
+						actx.saveCapturedArgument(called, calledInstance, traced)
+					}
+				}
 				return ret
 			} else {
 				return Values{traced}
@@ -950,7 +955,7 @@ func (i *Value) getTopDefs(actx *AnalyzeContext, opt ...OperationOption) (result
 		called := actx.getLastCauseCall(TopDefAnalysis)
 		if called != nil {
 			actx.setRollBack()
-			calledByValue := getCalledByValue(called)
+			calledByValue := getCalledByValue(called, true)
 			vals = append(vals, calledByValue...)
 		}
 		// if not found in call stack, then find in called-by
@@ -962,7 +967,7 @@ func (i *Value) getTopDefs(actx *AnalyzeContext, opt ...OperationOption) (result
 						log.Warnf("Function %s CalledBy too many: %d", fun.StringForDataflowWarn(), len(call2fun))
 						break
 					}
-					val := getCalledByValue(call, true)
+					val := getCalledByValue(call, false)
 					vals = append(vals, val...)
 				}
 			}
