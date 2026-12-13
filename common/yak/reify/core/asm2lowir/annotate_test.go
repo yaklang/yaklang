@@ -1,6 +1,8 @@
 package asm2lowir
 
 import (
+	"bytes"
+	"encoding/binary"
 	"testing"
 
 	"github.com/yaklang/yaklang/common/yak/reify/core"
@@ -114,5 +116,60 @@ func TestMappingSymbolIsNeverACallTarget(t *testing.T) {
 
 	if got := ir.Functions[0].Blocks[0].Instructions[0].Operands[0]; got.Kind == core.OperandSymbol {
 		t.Fatalf("mapping symbol used as a call target: %+v", got)
+	}
+}
+
+func TestAnnotatePEIATSlotAndJumpThunk(t *testing.T) {
+	const (
+		textVA  = uint64(0x140001000)
+		thunkVA = uint64(0x140001040)
+		iatSlot = uint64(0x140005000)
+	)
+	raw := make([]byte, 0x100)
+	off := int(thunkVA - textVA)
+	// ff 25 <rel32> -> jmp qword ptr [rip + disp] targeting iatSlot
+	raw[off] = 0xff
+	raw[off+1] = 0x25
+	binary.LittleEndian.PutUint32(raw[off+2:off+6], uint32(int32(iatSlot-(thunkVA+6))))
+	reader, err := core.NewByteReader("pe.text", bytes.NewReader(raw), int64(len(raw)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	artifact := &core.Artifact{
+		Format: core.FormatPE,
+		Target: core.Target{OS: core.OSWindows, Architecture: core.ArchAMD64, Bits: 64, ByteOrder: core.LittleEndian},
+		Image: &core.Image{
+			Sections: []core.Section{{
+				Name:           ".text",
+				VirtualAddress: textVA,
+				FileOffset:     0,
+				FileSize:       uint64(len(raw)),
+				MemorySize:     uint64(len(raw)),
+			}},
+			IATSlots: map[uint64]string{
+				iatSlot: "IsDebuggerPresent",
+			},
+		},
+		Reader: reader,
+	}
+	const irText = `function caller @ 0x140001000
+block b1 @ 0x140001000
+  0x140001000  v1:ptr64 = constant 0x140005000
+  0x140001006  v2:i64 = load v1
+  0x140001008  call v2
+  0x14000100e  call 0x140001040
+  0x140001014  return
+`
+	ir, err := lowirtext.Parse(irText)
+	if err != nil {
+		t.Fatal(err)
+	}
+	annotateSymbols(artifact, ir)
+	insts := ir.Functions[0].Blocks[0].Instructions
+	if got := insts[2].Operands[0]; got.Kind != core.OperandSymbol || got.Name != "IsDebuggerPresent" {
+		t.Fatalf("direct IAT load call target = %+v, want IsDebuggerPresent", got)
+	}
+	if got := insts[3].Operands[0]; got.Kind != core.OperandSymbol || got.Name != "IsDebuggerPresent" {
+		t.Fatalf("IAT jump thunk call target = %+v, want IsDebuggerPresent", got)
 	}
 }

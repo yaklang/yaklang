@@ -426,35 +426,55 @@ func (l *lifter) coerce(ins instruction, value core.ValueID, from, to uint16, si
 }
 
 func (l *lifter) extendValue(ins instruction, value core.ValueID, kind extension, shift uint8, destinationBits uint16) (core.ValueID, bool) {
-	if shift != 0 {
-		count := l.constant(ins.address, uint64(shift), 64)
-		value = l.operation(ins, core.OpShl, []core.Operand{l.value(value), l.value(count)}, 64, core.EffectNone)
+	bits := destinationBits
+	if bits == 0 {
+		bits = 64
 	}
 	switch kind {
 	case extCopy:
+		if shift != 0 {
+			count := l.constant(ins.address, uint64(shift), bits)
+			value = l.operation(ins, core.OpShl, []core.Operand{l.value(value), l.value(count)}, bits, core.EffectNone)
+		}
 		return value, true
-	case extZero8:
-		return l.operation(ins, core.OpZeroExtend, []core.Operand{l.value(value)}, destinationBits, core.EffectNone), true
-	case extZero16:
-		return l.operation(ins, core.OpZeroExtend, []core.Operand{l.value(value)}, destinationBits, core.EffectNone), true
-	case extZero32:
-		return l.operation(ins, core.OpZeroExtend, []core.Operand{l.value(value)}, destinationBits, core.EffectNone), true
+	case extZero8, extZero16, extZero32:
+		extended := l.operation(ins, core.OpZeroExtend, []core.Operand{l.value(value)}, bits, core.EffectNone)
+		if shift != 0 {
+			count := l.constant(ins.address, uint64(shift), bits)
+			extended = l.operation(ins, core.OpShl, []core.Operand{l.value(extended), l.value(count)}, bits, core.EffectNone)
+		}
+		return extended, true
 	case extSign8, extSign16, extSign32:
-		return l.operation(ins, core.OpSignExtend, []core.Operand{l.value(value)}, destinationBits, core.EffectNone), true
+		extended := l.operation(ins, core.OpSignExtend, []core.Operand{l.value(value)}, bits, core.EffectNone)
+		if shift != 0 {
+			count := l.constant(ins.address, uint64(shift), bits)
+			extended = l.operation(ins, core.OpShl, []core.Operand{l.value(extended), l.value(count)}, bits, core.EffectNone)
+		}
+		return extended, true
 	case extShiftLeft:
-		return value, true
+		if shift == 0 {
+			return value, true
+		}
+		count := l.constant(ins.address, uint64(shift), bits)
+		return l.operation(ins, core.OpShl, []core.Operand{l.value(value), l.value(count)}, bits, core.EffectNone), true
 	case extShiftRight:
 		if shift == 0 {
 			return value, true
 		}
-		count := l.constant(ins.address, uint64(shift), 64)
-		return l.operation(ins, core.OpLShr, []core.Operand{l.value(value), l.value(count)}, 64, core.EffectNone), true
+		count := l.constant(ins.address, uint64(shift), bits)
+		return l.operation(ins, core.OpLShr, []core.Operand{l.value(value), l.value(count)}, bits, core.EffectNone), true
 	case extShiftArith:
 		if shift == 0 {
 			return value, true
 		}
-		count := l.constant(ins.address, uint64(shift), 64)
-		return l.operation(ins, core.OpAShr, []core.Operand{l.value(value), l.value(count)}, 64, core.EffectNone), true
+		count := l.constant(ins.address, uint64(shift), bits)
+		return l.operation(ins, core.OpAShr, []core.Operand{l.value(value), l.value(count)}, bits, core.EffectNone), true
+	case extRotate:
+		if shift == 0 {
+			return value, true
+		}
+		count := l.constant(ins.address, uint64(shift), bits)
+		return l.operation(ins, core.OpIntrinsic, []core.Operand{symbolOperand("arm64.ror"), l.value(value), l.value(count)}, bits, core.EffectNone), true
 	default:
 		return 0, false
 	}

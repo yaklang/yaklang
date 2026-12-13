@@ -216,3 +216,58 @@ block b1 @ 0x1000
 		t.Fatalf("SIMD store recorded widths %v, want two 8-byte stores", widths)
 	}
 }
+
+func TestLowerByteSwapIntrinsics(t *testing.T) {
+	irText := x86Header + `function bswap_test @ 0x1000
+block b1 @ 0x1000
+  0x1000  v1:i32 = read_register %edi
+  0x1001  v2:i32 = intrinsic @x86.bswap, v1
+  0x1002  v3:i64 = read_register %rsi
+  0x1003  v4:i64 = intrinsic @x86.bswap, v3
+  0x1004  v5:i32 = constant 0x12345678
+  0x1005  v6:i32 = intrinsic @x86.bswap, v5
+  0x1006  v7:i64 = zext v2
+  0x1007  v8:i64 = add v7, v4
+  0x1008  v9:i64 = zext v6
+  0x1009  v10:i64 = add v8, v9
+  0x100a  return v10`
+	ssair, src, _ := convertAndRender(t, irText)
+	if strings.Contains(ssair, "x86.bswap") || strings.Contains(src, "x86.bswap") {
+		t.Fatalf("x86.bswap remained opaque:\n%s\n%s", ssair, src)
+	}
+	// Constant bswap32(0x12345678) == 0x78563412 (2018915346).
+	if !strings.Contains(ssair, "2018915346") && !strings.Contains(src, "78563412") {
+		t.Fatalf("constant x86.bswap did not fold to 0x78563412:\n%s\n%s", ssair, src)
+	}
+
+	armText := arm64Header + `function rev_test @ 0x2000
+block b1 @ 0x2000
+  0x2000  v1:i64 = read_register %x0
+  0x2001  v2:i64 = intrinsic @arm64.rev, v1
+  0x2002  v3:i32 = read_register %w1
+  0x2003  v4:i32 = intrinsic @arm64.rev32, v3
+  0x2004  v5:i32 = intrinsic @arm64.rev16, v4
+  0x2005  v6:i64 = zext v5
+  0x2006  v7:i64 = add v2, v6
+  0x2007  return v7`
+	armSSA, armSrc, _ := convertAndRender(t, armText)
+	for _, op := range []string{"arm64.rev", "arm64.rev32", "arm64.rev16"} {
+		if strings.Contains(armSSA, op) || strings.Contains(armSrc, op) {
+			t.Fatalf("%s remained opaque:\n%s\n%s", op, armSSA, armSrc)
+		}
+	}
+}
+
+func TestCaptureArgumentsKnownArityFallback(t *testing.T) {
+	// Entry parameter rdi is forwarded directly to strlen without any local
+	// write to rdi in the caller. captureArguments must still capture rdi.
+	irText := x86Header + `function pass_to_strlen @ 0x1000
+block b1 @ 0x1000
+  0x1000  call @strlen
+  0x1005  v1:i64 = read_register %rax
+  0x1006  return v1`
+	_, src, _ := convertAndRender(t, irText)
+	if !strings.Contains(src, "strlen(arg0)") && !strings.Contains(src, "strlen(p0)") {
+		t.Fatalf("expected strlen call to forward entry argument arg0/p0, got:\n%s", src)
+	}
+}

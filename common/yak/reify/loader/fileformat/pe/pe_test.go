@@ -400,6 +400,20 @@ func TestPEManyPdataEntriesScaleCleanly(t *testing.T) {
 	// thousands of symbols + entries without quadratic degradation via a synthetic PE.
 	if artifact, err := (Loader{}).Load(context.Background(), newReader(t, raw)); err != nil || len(artifact.Hints.FunctionStarts) == 0 {
 		t.Fatalf("baseline unwind load failed: %v", err)
+	} else {
+		// Verify RUNTIME_FUNCTION EndAddress - BeginAddress populates exact symbol Size (0x40).
+		found := false
+		for _, item := range artifact.Image.Symbols {
+			if item.Address == fixtureBase+fixtureTextRVA {
+				found = true
+				if item.Size != 0x40 {
+					t.Fatalf("pdata symbol size at 0x%x = 0x%x, want 0x40", item.Address, item.Size)
+				}
+			}
+		}
+		if !found {
+			t.Fatalf("expected pdata symbol at 0x%x", fixtureBase+fixtureTextRVA)
+		}
 	}
 }
 

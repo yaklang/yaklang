@@ -190,11 +190,12 @@ func matchPICJumpTable(decoded []instruction, jmpIdx int, jmpCanon string, profi
 	}
 
 	// Step 3: find `lea base, [rip + disp]` (or absolute `[disp]`). Compilers
-	// frequently hoist `lea` before the loop header or range-check branch, so
-	// allow scanning past conditional jumps while stopping at calls/returns/jumps.
+	// frequently hoist `lea` before the VM/interpreter loop header (and across
+	// unconditional `jmp` entries into the loop), so scan up to 128 instructions
+	// backwards and stop only if `baseCanon` is clobbered.
 	leaIdx := -1
 	var tableAddr uint64
-	limit = loadIdx - 20
+	limit = loadIdx - 128
 	if limit < 0 {
 		limit = 0
 	}
@@ -220,7 +221,7 @@ func matchPICJumpTable(decoded []instruction, jmpIdx int, jmpCanon string, profi
 				}
 			}
 		}
-		if ins.inst.Op == x86asm.RET || ins.inst.Op == x86asm.CALL || ins.inst.Op == x86asm.JMP {
+		if insClobbersReg(ins, baseCanon) {
 			break
 		}
 	}
@@ -288,35 +289,34 @@ func matchIndirectLoadJumpTable(decoded []instruction, jmpIdx int, jmpCanon stri
 		}
 		if mem.Base != 0 && mem.Disp == 0 && int(mem.Scale) == int(profile.Bits/8) {
 			baseCanon := canonicalX86Reg(mem.Base)
-			// Look for lea base, [rip + disp]
-			for j := i - 1; j >= 0 && j >= i-6; j-- {
+			// Look for hoisted or nearby `lea base, [rip + disp]`.
+			for j := i - 1; j >= 0 && j >= i-128; j-- {
 				leaIns := decoded[j]
-				if isControlBoundary(leaIns.inst.Op) {
-					break
-				}
-				if leaIns.inst.Op != x86asm.LEA {
-					continue
-				}
-				la := args(leaIns)
-				if len(la) != 2 {
-					continue
-				}
-				ldst, ok1 := la[0].(x86asm.Reg)
-				lmem, ok2 := la[1].(x86asm.Mem)
-				if ok1 && ok2 && canonicalX86Reg(ldst) == baseCanon && lmem.Base == x86asm.RIP && lmem.Index == 0 {
-					tableAddr := uint64(int64(leaIns.address+uint64(leaIns.size)) + lmem.Disp)
-					bound, defTarget := findSwitchBound(decoded, j, isCodeTarget)
-					targets := readAbsoluteTargets(tableAddr, int(mem.Scale), bound, readMem, isCodeTarget)
-					if len(targets) >= 2 {
-						return resolvedJumpTable{
-							jmpAddr:       decoded[jmpIdx].address,
-							captureAddr:   ins.address,
-							indexReg:      mem.Index,
-							indexBits:     regBitWidth(profile, mem.Index),
-							targets:       targets,
-							defaultTarget: defTarget,
-						}, true
+				if leaIns.inst.Op == x86asm.LEA {
+					la := args(leaIns)
+					if len(la) == 2 {
+						ldst, ok1 := la[0].(x86asm.Reg)
+						lmem, ok2 := la[1].(x86asm.Mem)
+						if ok1 && ok2 && canonicalX86Reg(ldst) == baseCanon && lmem.Base == x86asm.RIP && lmem.Index == 0 {
+							tableAddr := uint64(int64(leaIns.address+uint64(leaIns.size)) + lmem.Disp)
+							bound, defTarget := findSwitchBound(decoded, i, isCodeTarget)
+							targets := readAbsoluteTargets(tableAddr, int(mem.Scale), bound, readMem, isCodeTarget)
+							if len(targets) >= 2 {
+								return resolvedJumpTable{
+									jmpAddr:       decoded[jmpIdx].address,
+									captureAddr:   ins.address,
+									indexReg:      mem.Index,
+									indexBits:     regBitWidth(profile, mem.Index),
+									targets:       targets,
+									defaultTarget: defTarget,
+								}, true
+							}
+							break
+						}
 					}
+				}
+				if insClobbersReg(leaIns, baseCanon) {
+					break
 				}
 			}
 		}
@@ -590,4 +590,36 @@ func (l *lifter) emitJumpTableDispatch(ins instruction, jt resolvedJumpTable) bo
 		l.pendingMain = nil
 	}
 	return true
+}
+
+// insClobbersReg reports whether ins overwrites canonical register canon (or is
+// a CALL when canon is caller-saved). Used while scanning backwards for a
+// hoisted jump-table base `lea base, [rip+disp]` across loop/case boundaries.
+func insClobbersReg(ins instruction, canon string) bool {
+	if canon == "" {
+		return false
+	}
+	op := ins.inst.Op
+	switch op {
+	case x86asm.CALL:
+		switch canon {
+		case "rbx", "rbp", "r12", "r13", "r14", "r15", "rsi", "rdi":
+			return false
+		default:
+			return true
+		}
+	case x86asm.CMP, x86asm.TEST, x86asm.PUSH, x86asm.JMP, x86asm.RET,
+		x86asm.JA, x86asm.JAE, x86asm.JB, x86asm.JBE, x86asm.JE, x86asm.JNE,
+		x86asm.JG, x86asm.JGE, x86asm.JL, x86asm.JLE, x86asm.JS, x86asm.JNS,
+		x86asm.JO, x86asm.JNO, x86asm.JP, x86asm.JNP, x86asm.NOP:
+		return false
+	}
+	a := args(ins)
+	if len(a) == 0 {
+		return false
+	}
+	if dst, ok := a[0].(x86asm.Reg); ok && canonicalX86Reg(dst) == canon {
+		return true
+	}
+	return false
 }

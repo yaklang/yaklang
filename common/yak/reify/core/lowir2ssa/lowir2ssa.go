@@ -1287,6 +1287,39 @@ func (c *converter) emitBinary(instruction core.Instruction, op ssa.BinaryOpcode
 			}
 		}
 	}
+	if (op == ssa.OpXor || op == ssa.OpAnd || op == ssa.OpOr) && values[0] != nil && values[1] != nil &&
+		(isFloatSSAType(values[0].GetType()) || isFloatSSAType(values[1].GetType())) {
+		// Bitwise SSE FP ops (e.g. xorpd sign-bit negation, andpd fabs mask)
+		// operate on raw IEEE-754 bits, not C integer casts of floating values.
+		fpType := values[0].GetType()
+		if !isFloatSSAType(fpType) {
+			fpType = values[1].GetType()
+		}
+		isF32 := fpType != nil && fpType.String() == "f32"
+		callee := "__reify_fp_xor64"
+		switch {
+		case op == ssa.OpXor && isF32:
+			callee = "__reify_fp_xor32"
+		case op == ssa.OpAnd && isF32:
+			callee = "__reify_fp_and32"
+		case op == ssa.OpAnd:
+			callee = "__reify_fp_and64"
+		case op == ssa.OpOr && isF32:
+			callee = "__reify_fp_or32"
+		case op == ssa.OpOr:
+			callee = "__reify_fp_or64"
+		}
+		call := c.builder.EmitCall(c.builder.NewCall(c.externFunction(callee), []ssa.Value{values[0], values[1]}))
+		if call != nil {
+			if fpType != nil {
+				call.SetType(fpType)
+			}
+			if len(instruction.Results) > 0 {
+				c.values[instruction.Results[0].ID] = call
+			}
+			return
+		}
+	}
 	// Fold at the width the result declares: a 32-bit addition wraps at 32 bits,
 	// so a negative addend must not grow into the upper half.
 	bits := uint16(0)
@@ -1688,11 +1721,13 @@ func (c *converter) emitCall(instruction core.Instruction) {
 		return
 	}
 	var target ssa.Value
+	calleeName := ""
 	operand := instruction.Operands[0]
 	switch operand.Kind {
 	case core.OperandConstant:
 		target = c.externFunction(fmt.Sprintf("sub_0x%x", literalUint64(operand.Literal)))
 	case core.OperandSymbol:
+		calleeName = operand.Name
 		target = c.externFunction(operand.Name)
 	default:
 		target = c.operandValue(operand)
@@ -1701,7 +1736,7 @@ func (c *converter) emitCall(instruction core.Instruction) {
 		return
 	}
 	args := c.operandValues(instruction.Operands[1:])
-	args = append(args, c.captureArguments()...)
+	args = append(args, c.captureArguments(calleeName)...)
 	if c.facts.Registers.StackArguments {
 		// The arguments are the values the caller stored just before the call,
 		// last store first.
@@ -1752,7 +1787,7 @@ func (c *converter) stackArguments() []ssa.Value {
 	return args
 }
 
-func (c *converter) captureArguments() []ssa.Value {
+func (c *converter) captureArguments(calleeName string) []ssa.Value {
 	names := c.argumentRegisters()
 	// Arguments are positional: the caller fills a prefix of the argument
 	// registers. A register written past a gap was written for something else, so
@@ -1763,6 +1798,18 @@ func (c *converter) captureArguments() []ssa.Value {
 			break
 		}
 		count++
+	}
+	// When a function forwards its own incoming argument registers directly to a
+	// known-arity callee without writing them first (e.g. `if (!s || strlen(s) != 16)`),
+	// c.arguments[r0] is false even though r0 holds live parameter p0. Consult
+	// the known minimum arity so the call receives the forwarded register values.
+	if !c.facts.Registers.StackArguments && calleeName != "" {
+		if minArgs := knownCalleeMinArgs(calleeName); minArgs > count {
+			if minArgs > len(names) {
+				minArgs = len(names)
+			}
+			count = minArgs
+		}
 	}
 	if count == 0 {
 		return nil
@@ -1777,6 +1824,34 @@ func (c *converter) captureArguments() []ssa.Value {
 		c.arguments[name] = false
 	}
 	return args
+}
+
+func knownCalleeMinArgs(name string) int {
+	base := strings.TrimPrefix(name, "__imp_")
+	if strings.HasPrefix(base, "_") && !strings.HasPrefix(base, "__") {
+		base = base[1:]
+	}
+	switch base {
+	case "strlen", "malloc", "free", "puts", "atoi", "atol", "atoll", "exit",
+		"fclose", "fflush", "ftell", "rewind", "feof", "ferror", "clearerr",
+		"remove", "perror", "fileno", "getenv", "system", "srand", "abs", "labs", "llabs",
+		"strdup", "strupr", "strlwr", "wcslen", "fgetc", "getc", "putchar",
+		"toupper", "tolower", "strerror":
+		return 1
+	case "strcmp", "strcpy", "strcat", "strchr", "strrchr", "strstr", "strtok",
+		"strcspn", "strspn", "strpbrk", "stricmp", "strnlen", "calloc", "realloc",
+		"fopen", "fputs", "fputc", "putc", "ungetc", "rename", "setbuf",
+		"strtod", "strtof", "fprintf", "sprintf", "wcscmp", "wcscpy", "wcscat",
+		"wcschr", "wcsrchr", "wcsstr", "wcsicmp", "fputws":
+		return 2
+	case "strncmp", "strncpy", "strncat", "strnicmp", "memcpy", "memmove", "memcmp",
+		"memchr", "memset", "strtol", "strtoul", "strtoll", "strtoull", "fgets",
+		"fgetws", "fseek", "snprintf", "wcsncmp", "wcsncpy", "wcsnicmp":
+		return 3
+	case "fread", "fwrite", "qsort", "setvbuf", "vsnprintf", "vsnwprintf":
+		return 4
+	}
+	return 0
 }
 
 // isArgumentRegister reports whether one register carries a call argument. The
@@ -2538,8 +2613,21 @@ func (c *converter) emitLoad(instruction core.Instruction) {
 				bits = c.facts.Registers.Width
 			}
 			if value, ok := c.pointerAt(address, bits); ok {
+				resType := instruction.Results[0].Type
+				if resType.Kind == core.TypeFloat {
+					var raw any
+					if resType.Bits == 32 {
+						raw = math.Float32frombits(uint32(value))
+					} else {
+						raw = math.Float64frombits(value)
+					}
+					if constant := c.newConstant(raw, c.typeFor(resType)); constant != nil {
+						c.setResult(instruction, constant)
+						return
+					}
+				}
 				if constant := c.builder.EmitConstInst(int64(value)); constant != nil {
-					constant.SetType(c.typeFor(instruction.Results[0].Type))
+					constant.SetType(c.typeFor(resType))
 					c.setResult(instruction, constant)
 					return
 				}
@@ -3261,7 +3349,7 @@ func (c *converter) emitTailCall(instruction core.Instruction, target ssa.Value)
 		c.builder.EmitReturn(nil)
 		return
 	}
-	args := c.captureArguments()
+	args := c.captureArguments(target.GetName())
 	if c.facts.Registers.StackArguments {
 		args = append(args, c.stackArguments()...)
 		c.stackStores = c.stackStores[:0]
