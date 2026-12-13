@@ -250,6 +250,24 @@ func GetFristLocalVariableFromScope(scope ScopeIF, name string) *Variable {
 	return findVariableFromScope(scope, name, true, true)
 }
 
+// A store through a pointer is recorded in the current scope even when it
+// targets a shadowed outer declaration. Skip such stores on a lexical read,
+// keeping any assignments made since the local declaration.
+func visibleAfterPointerWrite(scope ScopeIF, name string, local *Variable) *Variable {
+	owner := local.GetScope()
+	found := ssautil.FindVariableByName[Value](scope, name, false, func(v ssautil.VersionedIF[Value]) bool {
+		if !v.GetCross() || v.GetCaptured() == nil || owner == nil {
+			return true
+		}
+		target := v.GetCaptured().GetScope()
+		return target == nil || target.IsSameOrSubScope(owner)
+	})
+	if variable, ok := found.(*Variable); ok {
+		return variable
+	}
+	return local
+}
+
 // preferLocalVariable reports whether the first local variable found for a name
 // must override the version the scope lookup returned.
 //
