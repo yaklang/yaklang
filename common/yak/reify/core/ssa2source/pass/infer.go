@@ -300,10 +300,6 @@ func inferValueCachedWithBits(value ssa.Value, valByID map[int64]ssa.Value, loca
 				}
 			}
 		}
-	case *ssa.UnOp:
-		if typed == nil {
-			return false
-		}
 	case *ssa.Phi:
 		if typed == nil {
 			return false
@@ -336,9 +332,6 @@ func inferValueCachedWithBits(value ssa.Value, valByID map[int64]ssa.Value, loca
 			return false
 		}
 		if isPointerType(typed.GetType()) {
-			if setPointerWithBits(typed, ptrBits) {
-				changed = true
-			}
 			if inner, ok := typed.GetValueById(typed.Value); ok && inner != nil && setPointerWithBits(inner, ptrBits) {
 				changed = true
 			}
@@ -771,7 +764,6 @@ func mergedZeroExtensions(phi *ssa.Phi) bool {
 	return true
 }
 
-
 // A dead register merge can combine a scalar exit value with an unrelated
 // pointer. Only ignore this edge for an unstored merge with no other users
 // and proven zero-extended inputs, including the preceding register join.
@@ -797,4 +789,3 @@ func unusedExtendedMerge(input, merge *ssa.Phi) bool {
 	}
 	return true
 }
-
