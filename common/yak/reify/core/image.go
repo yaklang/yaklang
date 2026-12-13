@@ -2,6 +2,7 @@ package core
 
 import (
 	"sort"
+	"strings"
 	"sync"
 
 	"github.com/yaklang/yaklang/common/yak/reify/core/symbol"
@@ -332,7 +333,10 @@ func (i *Image) SymbolsAt(address uint64) []symbol.Symbol {
 
 // SymbolByName returns the first symbol with this name. A language layer keeps
 // the compiler-encoded name in Mangled, so a caller may pass either the display
-// name or the encoded one.
+// name or the encoded one. When an exact match does not exist and name has no
+// leading underscore, PE32/COFF and Mach-O C-ABI leading-underscore names
+// ("_" + name) and unique 32-bit stdcall names ("_" + name + "@<bytes>") are
+// tried as a fallback.
 func (i *Image) SymbolByName(name string) (symbol.Symbol, bool) {
 	if i == nil || name == "" {
 		return symbol.Symbol{}, false
@@ -346,7 +350,49 @@ func (i *Image) SymbolByName(name string) (symbol.Symbol, bool) {
 			return i.Symbols[idx], true
 		}
 	}
+	if !strings.HasPrefix(name, "_") {
+		prefixed := "_" + name
+		if idx, ok := i.byName[prefixed]; ok {
+			return i.Symbols[idx], true
+		}
+		if i.byMangled != nil {
+			if idx, ok := i.byMangled[prefixed]; ok {
+				return i.Symbols[idx], true
+			}
+		}
+		if sym, ok := i.uniqueStdcallSymbol(prefixed + "@"); ok {
+			return sym, true
+		}
+	}
 	return symbol.Symbol{}, false
+}
+
+func (i *Image) uniqueStdcallSymbol(prefix string) (symbol.Symbol, bool) {
+	var matched symbol.Symbol
+	found := false
+	for _, entry := range i.Symbols {
+		if !isStdcallDecoration(entry.Name, prefix) && !isStdcallDecoration(entry.Mangled, prefix) {
+			continue
+		}
+		if found && entry.Address != matched.Address {
+			return symbol.Symbol{}, false
+		}
+		matched = entry
+		found = true
+	}
+	return matched, found
+}
+
+func isStdcallDecoration(candidate, prefix string) bool {
+	if !strings.HasPrefix(candidate, prefix) || len(candidate) <= len(prefix) {
+		return false
+	}
+	for k := len(prefix); k < len(candidate); k++ {
+		if candidate[k] < '0' || candidate[k] > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // SymbolAt returns the symbol at address.

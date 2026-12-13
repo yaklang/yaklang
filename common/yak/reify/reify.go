@@ -821,10 +821,7 @@ func addressRegion(artifact *core.Artifact, addressText, sizeText string) (core.
 	if artifact.Image == nil {
 		return core.Region{}, fmt.Errorf("lift: artifact has no symbols")
 	}
-	for _, symbol := range artifact.Image.Symbols {
-		if !sym.MatchesName(symbol, name) {
-			continue
-		}
+	resolveSymbol := func(symbol sym.Symbol) (core.Region, error) {
 		if symbol.Imported {
 			return core.Region{}, fmt.Errorf("function %q has no local body", name)
 		}
@@ -852,6 +849,15 @@ func addressRegion(artifact *core.Artifact, addressText, sizeText string) (core.
 			return core.Region{}, fmt.Errorf("function %q has an empty range", name)
 		}
 		return artifact.ExecutableRegionAt(address, size)
+	}
+	for _, symbol := range artifact.Image.Symbols {
+		if !sym.MatchesName(symbol, name) {
+			continue
+		}
+		return resolveSymbol(symbol)
+	}
+	if fallback, ok := artifact.Image.SymbolByName(name); ok {
+		return resolveSymbol(fallback)
 	}
 	return core.Region{}, fmt.Errorf("symbol %q does not exist", name)
 }
