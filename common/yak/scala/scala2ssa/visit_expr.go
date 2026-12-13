@@ -181,12 +181,18 @@ func (b *singleFileBuilder) visitSimpleExprParts(primary scalaparser.ISimpleExpr
 			}
 		}
 	}
+	if call := b.extensionCall(value, nil, true); call != nil {
+		return call
+	}
 	return value
 }
 
 // An application v(i) is a read for an indexed collection and a call for
 // a function. Track the factory result itself so aliases keep that distinction.
 func (b *singleFileBuilder) applyCall(callee ssa.Value, args []ssa.Value) ssa.Value {
+	if call := b.extensionCall(callee, args, false); call != nil {
+		return call
+	}
 	call := b.EmitCall(b.NewCall(callee, args))
 	if call == nil {
 		return nil
