@@ -3912,6 +3912,19 @@ func (e *ssaEmitter) analyzeRaw(value ssa.Value, depth int) (result addressInfo)
 					}
 				}
 			}
+		case ssa.OpOr, ssa.OpXor:
+			// Register-to-register moves on MIPS/PPC/RISC-V lower to `or dst, src, 0`,
+			// `or dst, src, src` (PPC `mr`), or `xor dst, src, 0`. Unwrap identity
+			// moves so frame-pointer aliases (`move $fp, $sp`) resolve to `frame`.
+			if binop.Op == ssa.OpOr && binop.X == binop.Y {
+				return e.analyzeRaw(left, depth+1)
+			}
+			if constant, ok := constInt(right); ok && constant == 0 {
+				return e.analyzeRaw(left, depth+1)
+			}
+			if constant, ok := constInt(left); ok && constant == 0 {
+				return e.analyzeRaw(right, depth+1)
+			}
 		case ssa.OpShl, ssa.OpMul:
 			if index, stride, ok := e.indexInfo(value); ok {
 				// Leave raw empty: value is already the scaled index term
