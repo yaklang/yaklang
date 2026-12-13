@@ -44,6 +44,9 @@ type Config struct {
 	// MaxBytes bounds the total declared code bytes of a whole-image decode.
 	// Zero is unlimited.
 	MaxBytes uint64
+	// RawIndirectJumps preserves indirect jumps in LowIR without rewriting
+	// resolved jump tables into branch chains.
+	RawIndirectJumps bool
 }
 
 // Option customizes Parse.
@@ -87,6 +90,12 @@ func WithScanBudget(maxFunctions int, maxBytes uint64) Option {
 // WithAsmSyntax selects the assembly dialect.
 func WithAsmSyntax(syntax core.AsmSyntax) Option {
 	return func(config *Config) { config.Syntax = syntax }
+}
+
+// WithRawIndirectJumps keeps indirect switch jumps as raw LowIR OpJump
+// instructions so jump-table recovery passes can inspect them directly.
+func WithRawIndirectJumps() Option {
+	return func(config *Config) { config.RawIndirectJumps = true }
 }
 
 func settings(options []Option) Config {
@@ -223,13 +232,14 @@ func parseRange(ctx context.Context, artifact *core.Artifact, config Config, bou
 				return nil, err
 			}
 			parsed, err = parseFunctionSafely(ctx, artifact.Parser, core.ParseRequest{
-				Target:       targetForBoundary(artifact.Target, boundary),
-				Address:      region.Address,
-				Reader:       reader,
-				Syntax:       config.Syntax,
-				WithAssembly: config.WithAssembly,
-				Relocations:  regionRelocations(artifact, region),
-				ReadMemory:   artifactMemoryReader(artifact),
+				Target:           targetForBoundary(artifact.Target, boundary),
+				Address:          region.Address,
+				Reader:           reader,
+				Syntax:           config.Syntax,
+				WithAssembly:     config.WithAssembly,
+				Relocations:      regionRelocations(artifact, region),
+				ReadMemory:       artifactMemoryReader(artifact),
+				RawIndirectJumps: config.RawIndirectJumps,
 			})
 			if err := ctx.Err(); err != nil {
 				return nil, err

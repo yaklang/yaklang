@@ -75,11 +75,32 @@ func (r *recovery) collectStringUses() {
 	})
 }
 
+func (r *recovery) isAbsoluteBase(base int64) bool {
+	if base < 0 {
+		return true
+	}
+	_, value := r.valueOf(base)
+	if value == nil {
+		return false
+	}
+	_, ok := ssa.ToConstInst(value)
+	return ok
+}
+
 func (r *recovery) markFunctionField(id int64, depth int) {
 	if id == 0 || depth > 4 {
 		return
 	}
 	if ref, ok := r.siteField[id]; ok {
+		// A single-field absolute global slot (such as ELF _init's
+		// `__gmon_start__@GOTPCREL`) is a scalar global function pointer, not
+		// a struct; marking it as a pointer field creates a bogus 1-field
+		// `struct recovered_0x8` in every ELF binary.
+		if r.isAbsoluteBase(ref.base) && ref.offset == 0 {
+			if ev := r.objects[ref.base]; ev == nil || len(ev.fields) <= 1 {
+				return
+			}
+		}
 		r.functionFields[ref] = true
 		// A function pointer is a pointer even when the only
 		// use is the indirect call.

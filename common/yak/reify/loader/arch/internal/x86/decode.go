@@ -42,7 +42,10 @@ func parse(ctx context.Context, profile Profile, request core.ParseRequest) (*co
 		}
 		return nil, fmt.Errorf("%s", message)
 	}
-	jumpTables := resolveJumpTables(decoded, profile, request.ReadMemory)
+	var jumpTables map[uint64]resolvedJumpTable
+	if !request.RawIndirectJumps {
+		jumpTables = resolveJumpTables(decoded, profile, request.ReadMemory)
+	}
 	functions, blockIDs := buildFunctions(decoded, diagnostics, jumpTables)
 	result := &core.ParseResult{
 		IR:          liftFunctions(profile, request.Target, functions, blockIDs, jumpTables, diagnostics),

@@ -1537,6 +1537,80 @@ func (e *ssaEmitter) paramLocal(name string) *ssaLocal {
 }
 
 func (e *ssaEmitter) collectPointerAliases() {
+	type paramPhiCandidate struct {
+		phi   *ssa.Phi
+		local *ssaLocal
+		name  string
+	}
+	var entryBlockID int64
+	if len(e.fn.Blocks) > 0 {
+		entryBlockID = e.fn.Blocks[0]
+	}
+	effectUsed := make(map[int64]bool)
+	paramUsedNonEntry := make(map[int64]bool)
+	if e.machine != nil {
+		for _, eff := range e.machine.Effects[e.fn] {
+			if eff.Address != nil {
+				effectUsed[eff.Address.GetId()] = true
+				if eff.Block != nil && eff.Block.GetId() != entryBlockID {
+					paramUsedNonEntry[eff.Address.GetId()] = true
+				}
+			}
+			if eff.Value != nil {
+				effectUsed[eff.Value.GetId()] = true
+				if eff.Block != nil && eff.Block.GetId() != entryBlockID {
+					paramUsedNonEntry[eff.Value.GetId()] = true
+				}
+			}
+		}
+	}
+	phiHasLiveUse := func(phi *ssa.Phi) bool {
+		if phi == nil {
+			return false
+		}
+		if effectUsed[phi.GetId()] {
+			return true
+		}
+		for _, user := range phi.GetUsers() {
+			if user == nil {
+				continue
+			}
+			if _, isPhi := ssa.ToPhi(user); isPhi {
+				continue
+			}
+			return true
+		}
+		return false
+	}
+	instBlock := make(map[int64]int64)
+	for _, blockID := range e.fn.Blocks {
+		block, ok := e.fn.GetBasicBlockByID(blockID)
+		if !ok || block == nil {
+			continue
+		}
+		for _, id := range block.Insts {
+			instBlock[id] = blockID
+		}
+	}
+	paramSafeToAlias := func(param *ssa.Parameter) bool {
+		if param == nil || paramUsedNonEntry[param.GetId()] {
+			return false
+		}
+		for _, user := range param.GetUsers() {
+			if user == nil {
+				continue
+			}
+			if _, isPhi := ssa.ToPhi(user); isPhi {
+				continue
+			}
+			if blkID, ok := instBlock[user.GetId()]; ok && blkID == entryBlockID {
+				continue
+			}
+			return false
+		}
+		return true
+	}
+	paramCandidates := make(map[int64][]paramPhiCandidate)
 	for _, blockID := range e.fn.Blocks {
 		block, ok := e.fn.GetBasicBlockByID(blockID)
 		if !ok || block == nil {
@@ -1560,11 +1634,29 @@ func (e *ssaEmitter) collectPointerAliases() {
 					if name, ok := e.paramNames[param.GetId()]; ok {
 						if local := e.paramLocal(name); local != nil {
 							e.valueTypes[phiValue.GetId()] = local.Local.Type
+							if e.model.HasDWARF && phiHasLiveUse(phiValue) && paramSafeToAlias(param) {
+								paramCandidates[param.GetId()] = append(paramCandidates[param.GetId()], paramPhiCandidate{
+									phi:   phiValue,
+									local: local,
+									name:  name,
+								})
+							}
 							break
 						}
 					}
 				}
 			}
+		}
+	}
+	for _, cands := range paramCandidates {
+		// Alias a DWARF pointer parameter to its loop phi only when there is a
+		// single live-used phi for that parameter and no direct reads of the
+		// parameter outside the entry block, preventing parallel-phi clobbering
+		// while preserving readable names such as `head->next`.
+		if len(cands) == 1 {
+			c := cands[0]
+			e.pointerAlias[c.phi.GetId()] = c.local
+			e.valueNames[c.phi.GetId()] = c.name
 		}
 	}
 	var pointerLocals []*ssaLocal
@@ -2438,9 +2530,12 @@ func (e *ssaEmitter) valueExpression(value ssa.Value, depth int) string {
 					}
 				}
 			} else if binop.Op != ssa.OpEq && binop.Op != ssa.OpNotEq && (e.isSignedOperand(left) || e.isSignedOperand(right)) {
-				// Cast both operands of a signed ordered comparison to the signed
+				// Cast operands of a signed ordered comparison to the signed
 				// C integer type so an unsigned ULL constant literal on one side
 				// cannot trigger C99 unsigned 64-bit usual arithmetic conversion.
+				// Small non-negative integer constants [0, 0x7fffffff] emit plain
+				// signed hex literals (e.g. 0x4) without redundant casts, and
+				// already-cast expressions are not double-wrapped.
 				signedTyp := left.GetType()
 				if !e.isSignedOperand(left) {
 					signedTyp = right.GetType()
@@ -2448,8 +2543,19 @@ func (e *ssaEmitter) valueExpression(value ssa.Value, depth int) string {
 				if signedTyp != nil {
 					ct := CTypeName(e.cType(signedTyp))
 					if strings.HasPrefix(ct, "int") && strings.HasSuffix(ct, "_t") {
-						leftText = fmt.Sprintf("((%s)(%s))", ct, leftText)
-						rightText = fmt.Sprintf("((%s)(%s))", ct, rightText)
+						wrapSigned := func(val ssa.Value, text string) string {
+							if cval, ok := constInt(val); ok && cval >= 0 && cval <= 0x7fffffff &&
+								(ct == "int32_t" || ct == "int64_t") &&
+								(strings.HasSuffix(text, "ULL") || strings.HasPrefix(text, "0x") || text == "0") {
+								return fmt.Sprintf("0x%x", cval)
+							}
+							if strings.HasPrefix(text, "(("+ct+")(") || strings.HasPrefix(text, "("+ct+")") {
+								return text
+							}
+							return fmt.Sprintf("((%s)(%s))", ct, text)
+						}
+						leftText = wrapSigned(left, leftText)
+						rightText = wrapSigned(right, rightText)
 					}
 				}
 			}
@@ -3739,18 +3845,18 @@ func (e *ssaEmitter) analyzeRaw(value ssa.Value, depth int) (result addressInfo)
 		for index, edgeID := range phi.Edge {
 			edge, ok := phi.GetValueById(edgeID)
 			if !ok || edge == nil {
-				return e.withRecoveredType(addressInfo{raw: e.valueName(value.GetId())}, value.GetId())
+				return e.withRecoveredType(addressInfo{raw: e.valueName(value.GetId()), baseType: e.valueTypes[value.GetId()]}, value.GetId())
 			}
 			info := e.analyzeRaw(edge, depth+1)
 			if info.failed {
-				return e.withRecoveredType(addressInfo{raw: e.valueName(value.GetId())}, value.GetId())
+				return e.withRecoveredType(addressInfo{raw: e.valueName(value.GetId()), baseType: e.valueTypes[value.GetId()]}, value.GetId())
 			}
 			if index == 0 {
 				first = info
 				continue
 			}
 			if info.base != first.base || info.raw != first.raw || info.disp != first.disp || info.index != first.index || info.isAbsolute != first.isAbsolute || info.absolute != first.absolute {
-				return e.withRecoveredType(addressInfo{raw: e.valueName(value.GetId())}, value.GetId())
+				return e.withRecoveredType(addressInfo{raw: e.valueName(value.GetId()), baseType: e.valueTypes[value.GetId()]}, value.GetId())
 			}
 		}
 		return e.withRecoveredType(first, value.GetId())
@@ -3763,10 +3869,16 @@ func (e *ssaEmitter) analyzeRaw(value ssa.Value, depth int) (result addressInfo)
 			if constant, ok := constInt(right); ok {
 				info := e.analyzeRaw(left, depth+1)
 				if !info.failed {
+					if e.p.bits == 32 && info.base != "" {
+						constant = int64(int32(uint32(constant)))
+					}
 					if binop.Op == ssa.OpSub {
 						info.disp -= constant
 					} else {
 						info.disp += constant
+					}
+					if e.p.bits == 32 && info.base != "" && !info.isAbsolute {
+						info.disp = int64(int32(info.disp))
 					}
 					return info
 				}
@@ -3775,7 +3887,13 @@ func (e *ssaEmitter) analyzeRaw(value ssa.Value, depth int) (result addressInfo)
 				if constant, ok := constInt(left); ok {
 					info := e.analyzeRaw(right, depth+1)
 					if !info.failed {
+						if e.p.bits == 32 && info.base != "" {
+							constant = int64(int32(uint32(constant)))
+						}
 						info.disp += constant
+						if e.p.bits == 32 && info.base != "" && !info.isAbsolute {
+							info.disp = int64(int32(info.disp))
+						}
 						return info
 					}
 				}
