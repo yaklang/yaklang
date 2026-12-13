@@ -184,7 +184,8 @@ const (
 
 	NativeCall_GetFullFileName = "getFullFileName"
 
-	NativeCall_GetUsers = "getUsers"
+	NativeCall_GetUsers    = "getUsers"
+	NativeCall_GetOperands = "getOperands"
 
 	NativeCall_GetPredecessors = "getPredecessors"
 
@@ -514,7 +515,13 @@ func init() {
 		}
 		return true, filterSFVMValuesByStructBound(structBoundFromConfig(frame.GetConfig()), result), nil
 	}), nc_desc("获取实际参数"))
+	registerNativeCall(NativeCall_GetOperands, nc_func(func(v sfvm.Values, frame *sfvm.SFFrame, params *sfvm.NativeCallActualParams) (bool, sfvm.Values, error) {
+		return walkDirectEdges(v, frame, params, NativeCall_GetOperands)
+	}), nc_desc("沿 SSA 操作数查找值，maxDepth 返回范围内各层，exclude 排除指定集合及其后续路径"))
 	registerNativeCall(NativeCall_GetUsers, nc_func(func(v sfvm.Values, frame *sfvm.SFFrame, params *sfvm.NativeCallActualParams) (bool, sfvm.Values, error) {
+		if params.Existed("maxDepth") || params.Existed("exclude") {
+			return walkDirectEdges(v, frame, params, NativeCall_GetUsers)
+		}
 		requestedDepth := params.GetInt(0, "depth")
 		steps := requestedDepth
 		if steps <= 0 {
@@ -547,7 +554,7 @@ func init() {
 			return false, nil, nil
 		}
 		return true, current, nil
-	}), nc_desc("获取值的Users"))
+	}), nc_desc("获取使用该值的指令。depth 返回指定层，maxDepth 返回范围内各层，exclude 排除指定集合及其后续路径"))
 
 	// NativeCall_GetPredecessors is used to get the predecessors of a value
 	// <getPredecessors()> =  <getPredecessors(1)>
@@ -1669,7 +1676,7 @@ func init() {
 
 	// ---- CFG helpers (intra-procedural, stage-1) ----
 	registerNativeCall(NativeCall_GetCFG, nc_func(nativeCallGetCFG), nc_desc(`返回输入命中点所属基本块的 SSA Value（BasicBlock），作为 cfg* 系列 native call 的统一锚点；下游会自动扩展为内部 CfgCtx（func/block/inst）。`))
-	registerNativeCall(NativeCall_CFGGuards, nc_func(nativeCallCFGGuards), nc_desc(`CFG guard：链上 cfg 为 sink；链上可为 SSA value（隐式同 <getCfg>）或 CfgCtx。同函数内扫两路分支：头块须 CFG 可达 sink；若真分支不可达 sink 且假分支可达（或对称），则输出 GuardPredicateValue（截断侧 kind 在分支区域内扫 return/panic/break/continue）。若无此类分支则输出 kind=none 的合成 cfgGuard（便于过滤不断链）。String 形如 cfgGuard(...)。polarity/kind 见 GuardKind*。可用 ?{opcode: return} / ?{opcode: panic} / ?{opcode: jump} 作为 Kind 的别名过滤（对应 earlyReturn / earlyPanic / earlyBreak+earlyContinue）；建议替代 .kind?{have:"earlyReturn"}。可选参数：在 native 内写 <cfgGuards(opcode: return)> 或 <cfgGuards(return)>（首参等价于 opcode:），与链式 <cfgGuards()>?{opcode: return} 过滤一致；无参数时行为不变。详见 control_flow_limitations.md cfgGuards 一节。`))
+	registerNativeCall(NativeCall_CFGGuards, nc_func(nativeCallCFGGuards), nc_desc(`CFG guard：链上 cfg 为 sink；链上可为 SSA value（隐式同 <getCfg>）或 CfgCtx。同函数内扫两路分支：头块须 CFG 可达 sink；若真分支不可达 sink 且假分支可达（或对称），则输出 GuardPredicateValue（截断侧 kind 在分支区域内扫 return/panic/break/continue）。若无此类分支则输出 kind=none 的合成 cfgGuard（便于过滤不断链）。String 形如 cfgGuard(...)。polarity/kind 见 GuardKind*。.condition 读取条件对应的 SSA 值，合成守卫没有该字段。可用 ?{opcode: return} / ?{opcode: panic} / ?{opcode: jump} 作为 Kind 的别名过滤（对应 earlyReturn / earlyPanic / earlyBreak+earlyContinue）；建议替代 .kind?{have:"earlyReturn"}。可选参数：在 native 内写 <cfgGuards(opcode: return)> 或 <cfgGuards(return)>（首参等价于 opcode:），与链式 <cfgGuards()>?{opcode: return} 过滤一致；无参数时行为不变。详见 control_flow_limitations.md cfgGuards 一节。`))
 	registerNativeCall(NativeCall_CFGDominates, nc_func(nativeCallCFGDominates), nc_desc(`CFG 支配（必经 target）：从函数入口沿控制流到当前 cfg 是否必经 target cfg；等价于图论上 target 支配当前点（同函数内）。同基本块且当前点与 target 的 InstID 均落在该块 Insts 中时按指令序细化。链上可为 SSA value（隐式同 <getCfg>）或 CfgCtx。config：target="$var" 或 target: $var（target 可为 getCfg 结果或 SSA value）。`))
 	registerNativeCall(NativeCall_CFGPostDom, nc_func(nativeCallCFGPostDominates), nc_desc(`CFG 后支配（必经 target）：从当前 cfg 沿控制流走向函数出口是否必经 target cfg；等价于图论上 target 后支配当前点（同函数内，最小虚拟出口）。同基本块且当前点与 target 的 InstID 均落在该块 Insts 中时按指令序细化。链上可为 SSA value（隐式同 <getCfg>）或 CfgCtx。config：target="$var" 或 target: $var。`))
 	registerNativeCall(NativeCall_CFGReachable, nc_func(nativeCallCFGReachable), nc_desc(`CFG 可达性：当前 cfg 是否可达 target cfg。链上可为 SSA value（隐式同 <getCfg>）或 CfgCtx。config：target="$var" 或 target: $var（target 可为 getCfg 结果或 SSA value）；可选 icfg=true；可选 max_depth/max_nodes。`))

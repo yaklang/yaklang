@@ -2,6 +2,7 @@ package ssaapi
 
 import (
 	"github.com/yaklang/yaklang/common/syntaxflow/sfvm"
+	"github.com/yaklang/yaklang/common/utils/memedit"
 	"github.com/yaklang/yaklang/common/yak/ssa"
 )
 
@@ -92,9 +93,16 @@ func nativeCallOpCodes(v sfvm.Values, frame *sfvm.SFFrame, params *sfvm.NativeCa
 }
 
 func nativeCallSourceCode(v sfvm.Values, frame *sfvm.SFFrame, params *sfvm.NativeCallActualParams) (bool, sfvm.Values, error) {
-	context := params.GetInt("context")
-	if context == -1 {
-		context = 0
+	// Independent windows let a rule anchor a check at the instruction's
+	// last line without also matching an unrelated call below it. Each
+	// side defaults to the original symmetric context.
+	context := max(0, params.GetInt("context"))
+	before, after := params.GetInt("before"), params.GetInt("after")
+	if before < 0 {
+		before = context
+	}
+	if after < 0 {
+		after = context
 	}
 	var vals []sfvm.ValueOperator
 	prog, err := fetchProgram(v)
@@ -109,14 +117,24 @@ func nativeCallSourceCode(v sfvm.Values, frame *sfvm.SFFrame, params *sfvm.Nativ
 		}
 		var text string
 		r := val.GetRange()
-		if r != nil {
-			text = r.GetTextContext(context)
+		if r == nil || r.GetEditor() == nil {
+			return nil
+		}
+		if before == after {
+			text = r.GetTextContext(before)
+		} else {
+			editor := r.GetEditor()
+			lines := editor.GetLineCount()
+			first := max(1, r.GetStart().GetLine()-min(before, lines))
+			last := min(lines, r.GetEnd().GetLine()+min(after, lines))
+			text, _ = editor.GetContextAroundRange(memedit.NewPosition(first, 1), memedit.NewPosition(last, 1), 0)
 		}
 		if text == "" {
 			return nil
 		}
 		result := prog.NewConstValue(text, r)
 		result.AppendPredecessor(val, frame.WithPredecessorContext("source-code"))
+		sfvm.MergeAnchor(val, result)
 		vals = append(vals, result)
 		return nil
 	})

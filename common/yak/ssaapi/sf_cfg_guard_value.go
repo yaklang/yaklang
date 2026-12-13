@@ -25,7 +25,7 @@ const (
 // guardPredicatePublicKeys lists synthetic field names for KeyMatch / glob / regexp on cfgGuard.
 var guardPredicatePublicKeys = []string{
 	"kind", "polarity", "func_id", "guard_block_id", "sink_block_id",
-	"cond_inst_id", "cond_value_id", "text",
+	"cond_inst_id", "cond_value_id", "condition", "text",
 }
 
 // guardKindMatchesSSAOpcode maps cfgGuards Kind to SSA opcodes for ?{opcode: ...} filters
@@ -305,7 +305,7 @@ func (g *GuardPredicateValue) GetOpcode() string         { return "" }
 func (g *GuardPredicateValue) GetBinaryOperator() string { return "" }
 func (g *GuardPredicateValue) GetUnaryOperator() string  { return "" }
 
-func (g *GuardPredicateValue) fieldConstByKey(key string) (sfvm.ValueOperator, bool) {
+func (g *GuardPredicateValue) fieldByKey(key string) (sfvm.ValueOperator, bool) {
 	if g == nil || g.prog == nil {
 		return nil, false
 	}
@@ -324,6 +324,17 @@ func (g *GuardPredicateValue) fieldConstByKey(key string) (sfvm.ValueOperator, b
 		return g.prog.NewConstValue(g.CondInstID), true
 	case "cond_value_id":
 		return g.prog.NewConstValue(g.CondValueID), true
+	case "condition":
+		// Resolve the predicate on demand. A synthetic guard has no
+		// condition, and an unavailable instruction is not evidence.
+		if g.CondValueID <= 0 {
+			return nil, false
+		}
+		condition, err := g.prog.GetValueById(g.CondValueID)
+		if err != nil || condition == nil {
+			return nil, false
+		}
+		return condition, true
 	case "text":
 		if g.Text == "" {
 			return nil, false
@@ -338,7 +349,7 @@ func (g *GuardPredicateValue) ExactMatch(_ context.Context, mod ssadb.MatchMode,
 	if mod != ssadb.KeyMatch {
 		return false, sfvm.NewEmptyValues(), nil
 	}
-	if v, ok := g.fieldConstByKey(s); ok && v != nil && !v.IsEmpty() {
+	if v, ok := g.fieldByKey(s); ok && v != nil && !v.IsEmpty() {
 		sfvm.MergeAnchor(g, v)
 		return true, sfvm.ValuesOf(v), nil
 	}
@@ -354,7 +365,7 @@ func (g *GuardPredicateValue) matchPublicFieldsByKeyPred(mod ssadb.MatchMode, ke
 		if !keyOk(k) {
 			continue
 		}
-		if v, ok := g.fieldConstByKey(k); ok && v != nil && !v.IsEmpty() {
+		if v, ok := g.fieldByKey(k); ok && v != nil && !v.IsEmpty() {
 			sfvm.MergeAnchor(g, v)
 			out = append(out, v)
 		}
@@ -382,7 +393,7 @@ func (g *GuardPredicateValue) GetFields() (sfvm.Values, error) {
 	}
 	var fields []sfvm.ValueOperator
 	for _, k := range guardPredicatePublicKeys {
-		if v, ok := g.fieldConstByKey(k); ok && v != nil && !v.IsEmpty() {
+		if v, ok := g.fieldByKey(k); ok && v != nil && !v.IsEmpty() {
 			fields = append(fields, &GuardFieldValue{prog: g.prog, FieldKey: k, Val: v, anchorBits: g.anchorBits})
 		}
 	}

@@ -513,7 +513,8 @@ func computeCfgGuardsPredicates(prog *Program, fn *ssa.Function, sinkCtx *CfgCtx
 	if prog == nil || fn == nil || sinkCtx == nil || sinkCtx.IsEmpty() {
 		return nil
 	}
-	_ = getOrBuildDomCache(prog, sinkCtx.FuncID)
+	// The reachability checks below follow all edges and need neither
+	// dominators nor post-dominators. Let queries that use them build the cache.
 	loopExits, loopLatches := cfgGuardsLoopBreakContinueTargets(fn)
 	guards := make([]*GuardPredicateValue, 0, 8)
 	for _, bid := range fn.Blocks {
