@@ -276,6 +276,8 @@ func (p *Program) LazyBuildWithCheckpoint(checkpoint func()) {
 	// this Program; they only read imported values and replace instructions.
 	p.lazyDrainMu.Lock()
 	defer p.lazyDrainMu.Unlock()
+	p.lazyDrainOwner.Store(currentGoroutineID())
+	defer p.lazyDrainOwner.Store(0)
 	p.drainLazyBuilders(checkpoint)
 	p.drainImportRepairs()
 }

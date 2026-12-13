@@ -2,6 +2,7 @@ package ssa
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/require"
 	"github.com/yaklang/yaklang/common/utils/filesys"
@@ -34,6 +35,38 @@ func TestIncludeProgramInStack(t *testing.T) {
 	builder.includeStack.Push(subProg)
 	require.True(t, builder.includeProgramInStack(subProg))
 	require.False(t, builder.includeProgramInStack(prog))
+}
+
+func TestBuildFilePackageCycleAcrossBuilders(t *testing.T) {
+	prog, first := newPackageLoaderTestProgram(t)
+	other := prog.GetAndCreateFunctionBuilder("", "nested")
+	other.SetEditor(first.GetEditor())
+	path, loaded, err := prog.Loader.LoadFilePackage("b.php", false)
+	require.NoError(t, err)
+	hash := prog.CreateEditor([]byte(loaded.GetSourceCode()), path).GetPureSourceHash()
+	sub := prog.NewLibrary(hash, []string{"b.php"})
+	body := sub.GetAndCreateFunctionBuilder("", string(MainFunctionName))
+	body.SetEditor(loaded)
+	var nestedErr error
+	runs := 0
+	body.AddLazyBuilder(func() {
+		runs++
+		nestedErr = other.BuildFilePackage("b.php", false)
+	}, true)
+
+	done := make(chan error, 1)
+	go func() { done <- first.BuildFilePackage("b.php", false) }()
+	select {
+	case err := <-done:
+		require.NoError(t, err)
+	case <-time.After(3 * time.Second):
+		t.Fatal("cached include waited on its own lazy drain")
+	}
+	require.NoError(t, nestedErr)
+	require.Equal(t, 1, runs)
+	require.True(t, first.includeProgramInStack(sub))
+	require.False(t, other.includeProgramInStack(sub))
+	require.Zero(t, sub.lazyDrainOwner.Load())
 }
 
 func TestBuildFilePackageSkipsLazyBuildOnIncludeCycle(t *testing.T) {

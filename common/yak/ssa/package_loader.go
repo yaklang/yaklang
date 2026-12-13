@@ -86,7 +86,11 @@ func (b *FunctionBuilder) BuildIncludedProgram(filename string, once bool) (*Pro
 	subProg, exist := mainProgram.UpStream.Get(fileHash)
 	if exist {
 		log.Debugf("[INCLUDE] ✓ 缓存命中! 文件: %s (hash: %s) 从缓存读取，跳过编译", filename, fileHash)
-		if b.includeProgramInStack(subProg) {
+		// The caller pushes a file only after its lazy work finishes. A
+		// cycle spanning several builders can return here before that push.
+		// Only the owner may skip the drain. Other workers must still wait.
+		owner := subProg.lazyDrainOwner.Load()
+		if b.includeProgramInStack(subProg) || (owner != 0 && owner == currentGoroutineID()) {
 			log.Debugf("[INCLUDE] cycle detected for %s (hash: %s), skip LazyBuild", filename, fileHash)
 			return nil, nil
 		}
