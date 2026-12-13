@@ -77,3 +77,26 @@ int main(void) {
 		}
 	}
 }
+
+func TestInlineFrameAddress(t *testing.T) {
+	for _, tc := range []struct{ source, want string }{
+		{"read((frame - 0x8));", "read((stack.bytes + 56));"},
+		{"read((frame - 0x41));", ""},
+		{"read((frame - 0x8), frame);", ""},
+		{`print("(frame - 0x8)");`, ""},
+	} {
+		e := &ssaEmitter{model: &Model{}, frameSize: 64, frameStorage: "stack", frameUsed: true}
+		if tc.want == "" {
+			tc.want = tc.source
+		}
+		tail := "\n    return stack.u64[7];\n"
+		e.body.WriteString(tc.source + tail)
+		e.sourceRanges = []sourceRange{{start: 0, end: len(tc.source)}}
+		e.inlineFrameAddress(0)
+		got := e.body.String()
+		r := e.sourceRanges[0]
+		if got != tc.want+tail || got[r.start:r.end] != tc.want {
+			t.Fatal(got)
+		}
+	}
+}

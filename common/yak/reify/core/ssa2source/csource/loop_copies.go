@@ -220,3 +220,43 @@ func (e *ssaEmitter) shareLoopSetup(firstRange int) {
 		return
 	}
 }
+
+var guardedStep = regexp.MustCompile(`(?m)^( +)(v[0-9]+) = \((v[0-9]+) ([-+]) 0x1ULL\);\n( +)if \(([^;\n]+)\) (?:goto L_[A-Za-z0-9_]+|break|continue);\n( +)(v[0-9]+) = (v[0-9]+);\n`)
+
+// A branch may need the current index even though the next index was
+// already computed. Delay a private unsigned step until the fallthrough
+// copy. The guard cannot assign to the index or observe its address.
+func (e *ssaEmitter) guardedSteps(firstRange int) {
+	body := e.body.String()
+	if e.model == nil || e.model.HasDWARF || !strings.Contains(body, " 0x1ULL);\n") {
+		return
+	}
+	matches := guardedStep.FindAllStringSubmatchIndex(body, -1)
+	if len(matches) == 0 {
+		return
+	}
+	types, uses := e.copyTemporaries(strings.SplitAfter(body, "\n"))
+	var edits []textEdit
+	for _, m := range matches {
+		pad, temp, counter := body[m[2]:m[3]], body[m[4]:m[5]], body[m[6]:m[7]]
+		if pad != body[m[10]:m[11]] || pad != body[m[14]:m[15]] ||
+			counter != body[m[16]:m[17]] || temp != body[m[18]:m[19]] ||
+			!copyExpression(body[m[12]:m[13]]) {
+			continue
+		}
+		t := e.declNameTypes[counter]
+		if types[counter] == "" || types[counter] != types[temp] || len(uses[temp]) != 2 ||
+			t == nil || t.Kind != TypeUInt || t.Bits != 64 {
+			continue
+		}
+		step := counter + " = (" + counter + " " + body[m[8]:m[9]] + " 0x1ULL)"
+		for i := firstRange; i < len(e.sourceRanges); i++ {
+			r := &e.sourceRanges[i]
+			if r.start < r.end && (r.start >= m[0] && r.end <= m[10] || r.start >= m[14] && r.end <= m[1]) {
+				r.start, r.end = m[16], m[19]
+			}
+		}
+		edits = append(edits, textEdit{m[0], m[10], ""}, textEdit{m[16], m[19], step})
+	}
+	e.editBody(firstRange, edits)
+}

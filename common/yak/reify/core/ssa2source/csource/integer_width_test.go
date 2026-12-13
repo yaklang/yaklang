@@ -104,3 +104,30 @@ func TestNestedMasksKeepAllObservedBits(t *testing.T) {
 		}
 	}
 }
+
+func TestMaskThroughPhi(t *testing.T) {
+	for _, tc := range []struct{ source, width, want string }{
+		{"0xffffffff", "i32", "work((p0 & 0xffffffffULL))"},
+		{"0xffff", "i16", "work((p0 & 0xffffULL))"},
+		{"0x1ffffffff", "i32", "work(((p0 & 0x1ffffffffULL) & 0xffffffffULL))"},
+	} {
+		source := tc.source
+		body := renderControlFlow(t, `block b1 @ 0x1000
+  0x1000  v1:i64 = read_register %rdi
+  0x1001  v2:i64 = constant `+source+`
+  0x1002  v3:i64 = and v1, v2
+  0x1003  write_register %rdi, v3
+  0x1004  jump -> b2
+block b2 @ 0x1005
+  0x1005  v4:i64 = read_register %rdi
+  0x1006  v5:`+tc.width+` = trunc v4
+  0x1007  v6:i64 = zext v5
+  0x1008  v7:i64 = call @work, v6 [call]
+  0x1009  branch v7 -> b2, b3
+block b3 @ 0x100a
+  0x100a  return v7`)
+		if !strings.Contains(body, tc.want) {
+			t.Fatalf("unexpected mask after phi for %s:\n%s", tc.source, body)
+		}
+	}
+}

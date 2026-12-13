@@ -2,6 +2,7 @@ package csource
 
 import (
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -86,5 +87,55 @@ func (e *ssaEmitter) selectAssignments(firstRange int) {
 			textEdit{start: p[7], end: p[10], text: " : "},
 			textEdit{start: p[11] + 2, end: p[1]})
 	}
+	e.editBody(firstRange, edits)
+}
+
+// A top-level default selection can update a by-value parameter
+// directly. Without jumps it dominates subsequent uses. Require the
+// parameter to be private and its original value to be dead.
+var parameterDefault = regexp.MustCompile(`(?m)^    (v[0-9]+) = \((p[0-9]+) == 0\) \? (0x[0-9a-f]+ULL) : (p[0-9]+);\n`)
+var parameterUse = regexp.MustCompile(`\bp[0-9]+\b`)
+
+func (e *ssaEmitter) defaultParameters(firstRange int) {
+	body := e.body.String()
+	if e.model == nil || e.model.HasDWARF || !strings.Contains(body, " == 0) ? ") || strings.Contains(body, "goto ") {
+		return
+	}
+	matches := parameterDefault.FindAllStringSubmatchIndex(body, -1)
+	if len(matches) == 0 {
+		return
+	}
+	counts := map[string]int{}
+	for _, p := range parameterUse.FindAllString(body, -1) {
+		counts[p]++
+	}
+	types, uses := e.copyTemporaries(strings.SplitAfter(body, "\n"))
+	var edits []textEdit
+	for _, m := range matches {
+		name, param := body[m[2]:m[3]], body[m[4]:m[5]]
+		t := e.declNameTypes[param]
+		if param != body[m[8]:m[9]] || counts[param] != 2 || !e.isParamName(param) ||
+			!sameCType(t, unsignedType(8)) || t.Alias != "" || types[name] != Declare(t, "") {
+			continue
+		}
+		sites := uses[name]
+		if len(sites) != 2 || sites[0] != m[2] || sites[1] < m[1] || len(param) > len(name) {
+			continue
+		}
+		// Keep the comparison and literal. Map a copy on the unchanged path
+		// to the original parameter read in the comparison.
+		for i := firstRange; i < len(e.sourceRanges); i++ {
+			r := &e.sourceRanges[i]
+			if r.start >= m[7] && r.end <= m[9] && r.end > r.start {
+				r.start, r.end = m[4], m[5]
+			}
+		}
+		edits = append(edits,
+			textEdit{m[2], m[4] - 1, "if "},
+			textEdit{m[5] + len(" == 0)"), m[6], " " + param + " = "},
+			textEdit{m[7], m[9], ""},
+			textEdit{sites[1], sites[1] + len(name), param})
+	}
+	sort.Slice(edits, func(i, j int) bool { return edits[i].start < edits[j].start })
 	e.editBody(firstRange, edits)
 }

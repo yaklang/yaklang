@@ -157,3 +157,45 @@ func TestShareLoopSetup(t *testing.T) {
 		t.Error("accepted a narrowing copy")
 	}
 }
+
+func TestGuardedStep(t *testing.T) {
+	const before = `    v2 = (v1 - 0x1ULL);
+    if (p0[v1]) break;
+    v1 = v2;
+`
+	const after = `    if (p0[v1]) break;
+    v1 = (v1 - 0x1ULL);
+`
+	e := slotCopyEmitter()
+	e.body.WriteString(before)
+	for _, s := range []string{"v2 = (v1 - 0x1ULL)", "if (p0[v1]) break", "v1 = v2"} {
+		pos := strings.Index(before, s)
+		e.sourceRanges = append(e.sourceRanges, sourceRange{start: pos, end: pos + len(s)})
+	}
+	e.guardedSteps(0)
+	got := e.body.String()
+	if got != after {
+		t.Fatal(got)
+	}
+	for i, r := range e.sourceRanges {
+		want := "v1 = (v1 - 0x1ULL)"
+		if i == 1 {
+			want = "if (p0[v1]) break"
+		}
+		if got[r.start:r.end] != want {
+			t.Fatal(r)
+		}
+	}
+	for _, src := range []string{
+		before + "    read(v2);\n", "    save(&v1);\n" + before,
+		strings.Replace(before, "p0[v1]", "p0[v1++]", 1),
+		strings.Replace(before, "v1 = v2", "v3 = v2", 1),
+	} {
+		e := slotCopyEmitter()
+		e.body.WriteString(src)
+		e.guardedSteps(0)
+		if e.body.String() != src {
+			t.Fatal(e.body.String())
+		}
+	}
+}
