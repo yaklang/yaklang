@@ -590,6 +590,8 @@ type converter struct {
 	fixedFrameMemo      map[core.ValueID]bool
 	constCoreMemo       map[core.ValueID]bool
 	staticFrameMemo     map[core.ValueID]staticFrameResult
+	frameOffMemo        map[int64]frameOffMemoEntry
+	derivedMemMemo      map[int64]bool
 	flagJoinInvalid     map[core.BlockID]bool
 	loopMemBackOut      map[core.BlockID]map[string]ssa.Value
 	ownedSSAValues      map[int64]bool
@@ -816,6 +818,8 @@ func (c *converter) resetFunctionState() {
 	c.fixedFrameMemo = resetMap(c.fixedFrameMemo)
 	c.constCoreMemo = resetMap(c.constCoreMemo)
 	c.staticFrameMemo = resetMap(c.staticFrameMemo)
+	c.frameOffMemo = resetMap(c.frameOffMemo)
+	c.derivedMemMemo = resetMap(c.derivedMemMemo)
 	c.flagJoinInvalid = resetMap(c.flagJoinInvalid)
 	c.loopMemBackOut = resetMap(c.loopMemBackOut)
 	c.ownedSSAValues = resetMap(c.ownedSSAValues)
@@ -2877,25 +2881,34 @@ func (c *converter) derivedFromMemoryRead(value ssa.Value, depth int) bool {
 	if value == nil || depth > 8 || c.program == nil {
 		return false
 	}
-	if c.memoryReadIDs[value.GetId()] {
+	id := value.GetId()
+	if c.memoryReadIDs[id] {
 		return true
 	}
-	if cast, ok := ssa.ToTypeCast(value); ok && cast != nil {
-		if inner, exists := c.function.GetValueById(cast.Value); exists {
-			return c.derivedFromMemoryRead(inner, depth+1)
+	if c.derivedMemMemo != nil {
+		if cached, ok := c.derivedMemMemo[id]; ok {
+			return cached
 		}
 	}
-	if bin, ok := ssa.ToBinOp(value); ok && bin != nil && (bin.Op == ssa.OpAdd || bin.Op == ssa.OpSub) {
-		if left, exists := c.function.GetValueById(bin.X); exists && c.derivedFromMemoryRead(left, depth+1) {
-			return true
+	res := false
+	if cast, ok := ssa.ToTypeCast(value); ok && cast != nil {
+		if inner, exists := c.function.GetValueById(cast.Value); exists {
+			res = c.derivedFromMemoryRead(inner, depth+1)
 		}
-		if bin.Op == ssa.OpAdd {
+	} else if bin, ok := ssa.ToBinOp(value); ok && bin != nil && (bin.Op == ssa.OpAdd || bin.Op == ssa.OpSub) {
+		if left, exists := c.function.GetValueById(bin.X); exists && c.derivedFromMemoryRead(left, depth+1) {
+			res = true
+		} else if bin.Op == ssa.OpAdd && bin.Y != bin.X {
 			if right, exists := c.function.GetValueById(bin.Y); exists && c.derivedFromMemoryRead(right, depth+1) {
-				return true
+				res = true
 			}
 		}
 	}
-	return false
+	if c.derivedMemMemo == nil {
+		c.derivedMemMemo = make(map[int64]bool, 64)
+	}
+	c.derivedMemMemo[id] = res
+	return res
 }
 
 func (c *converter) addressMemoryKey(operand core.Operand) string {
@@ -3123,6 +3136,11 @@ func (c *converter) stackArgumentIndex(address core.Operand, width int64) (int64
 // frameOffsetValue resolves an SSA value to a byte offset from the entry stack
 // pointer. Casts and copies are transparent; a constant add or subtract shifts
 // the offset.
+type frameOffMemoEntry struct {
+	off int64
+	ok  bool
+}
+
 func (c *converter) frameOffsetValue(value ssa.Value, depth int) (int64, bool) {
 	return c.frameOffsetValueSeen(value, depth, nil)
 }
@@ -3131,12 +3149,27 @@ func (c *converter) frameOffsetValueSeen(value ssa.Value, depth int, seen map[in
 	if value == nil || depth > 12 {
 		return 0, false
 	}
-	if c.frameParam != nil && value.GetId() == c.frameParam.GetId() {
+	id := value.GetId()
+	if c.frameParam != nil && id == c.frameParam.GetId() {
 		return 0, true
+	}
+	if len(seen) == 0 && c.frameOffMemo != nil {
+		if cached, ok := c.frameOffMemo[id]; ok {
+			return cached.off, cached.ok
+		}
+	}
+	storeMemo := func(off int64, ok bool) (int64, bool) {
+		if len(seen) == 0 && id != 0 {
+			if c.frameOffMemo == nil {
+				c.frameOffMemo = make(map[int64]frameOffMemoEntry, 64)
+			}
+			c.frameOffMemo[id] = frameOffMemoEntry{off: off, ok: ok}
+		}
+		return off, ok
 	}
 	if cast, ok := ssa.ToTypeCast(value); ok {
 		inner, _ := c.function.GetValueById(cast.Value)
-		return c.frameOffsetValueSeen(inner, depth+1, seen)
+		return storeMemo(c.frameOffsetValueSeen(inner, depth+1, seen))
 	}
 	if phi, ok := ssa.ToPhi(value); ok && len(phi.Edge) > 0 {
 		id := phi.GetId()
@@ -3175,35 +3208,33 @@ func (c *converter) frameOffsetValueSeen(value ssa.Value, depth int, seen map[in
 		right, _ := c.function.GetValueById(binop.Y)
 		if binop.Op == ssa.OpOr || binop.Op == ssa.OpXor {
 			if binop.Op == ssa.OpOr && binop.X == binop.Y {
-				return c.frameOffsetValueSeen(left, depth+1, seen)
+				return storeMemo(c.frameOffsetValueSeen(left, depth+1, seen))
 			}
 			if delta, ok := constIntegerValue(right); ok && delta == 0 {
-				return c.frameOffsetValueSeen(left, depth+1, seen)
+				return storeMemo(c.frameOffsetValueSeen(left, depth+1, seen))
 			}
 			if delta, ok := constIntegerValue(left); ok && delta == 0 {
-				return c.frameOffsetValueSeen(right, depth+1, seen)
+				return storeMemo(c.frameOffsetValueSeen(right, depth+1, seen))
 			}
 		}
-		if base, ok := c.frameOffsetValueSeen(left, depth+1, seen); ok {
-			if delta, ok := constIntegerValue(right); ok {
+		if delta, ok := constIntegerValue(right); ok && (binop.Op == ssa.OpAdd || binop.Op == ssa.OpSub) {
+			if base, ok := c.frameOffsetValueSeen(left, depth+1, seen); ok {
 				if c.pointer == 4 {
 					delta = int64(int32(uint32(delta)))
 				}
 				if binop.Op == ssa.OpSub {
 					delta = -delta
 				}
-				if binop.Op == ssa.OpAdd || binop.Op == ssa.OpSub {
-					off := base + delta
-					if c.pointer == 4 {
-						off = int64(int32(off))
-					}
-					return off, true
+				off := base + delta
+				if c.pointer == 4 {
+					off = int64(int32(off))
 				}
+				return storeMemo(off, true)
 			}
 		}
-		if binop.Op == ssa.OpAdd {
-			if base, ok := c.frameOffsetValueSeen(right, depth+1, seen); ok {
-				if delta, ok := constIntegerValue(left); ok {
+		if binop.Op == ssa.OpAdd && binop.Y != binop.X {
+			if delta, ok := constIntegerValue(left); ok {
+				if base, ok := c.frameOffsetValueSeen(right, depth+1, seen); ok {
 					if c.pointer == 4 {
 						delta = int64(int32(uint32(delta)))
 					}
@@ -3211,12 +3242,12 @@ func (c *converter) frameOffsetValueSeen(value ssa.Value, depth int, seen map[in
 					if c.pointer == 4 {
 						off = int64(int32(off))
 					}
-					return off, true
+					return storeMemo(off, true)
 				}
 			}
 		}
 	}
-	return 0, false
+	return storeMemo(0, false)
 }
 
 func constIntegerValue(value ssa.Value) (int64, bool) {
