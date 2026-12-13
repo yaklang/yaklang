@@ -18,6 +18,7 @@ var (
 	_ core.Parser             = Parser{}
 	_ core.Disassembler       = Parser{}
 	_ core.BoundaryDiscoverer = Parser{}
+	_ core.XrefScanner        = Parser{}
 )
 
 // registers describes AAPCS register naming and the argument registers.
