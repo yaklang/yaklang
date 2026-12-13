@@ -56,7 +56,7 @@ func (b *singleFileBuilder) visitStatement(raw rustparser.IStatementContext) {
 	case statement.ExpressionStatement() != nil:
 		b.visitExpressionStatement(statement.ExpressionStatement())
 	case statement.MacroInvocationSemi() != nil:
-		return
+		b.visitMacroStatement(statement.MacroInvocationSemi())
 	}
 }
 

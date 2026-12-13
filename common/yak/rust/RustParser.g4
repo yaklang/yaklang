@@ -96,7 +96,7 @@ macroMatcher
 macroMatch
     : macroMatchToken+
     | macroMatcher
-    | DOLLAR (identifier | KW_SELFVALUE) COLON macroFragSpec
+    | DOLLAR (identifier | {p.GetTokenStream().LA(1) != RustParserKW_CRATE}? keyword) COLON macroFragSpec
     | DOLLAR LPAREN macroMatch+ RPAREN macroRepSep? macroRepOp
     ;
 

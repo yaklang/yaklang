@@ -89,7 +89,9 @@ func (s *SSABuilder) BuildFromAST(raw ssa.FrontAST, builder *ssa.FunctionBuilder
 
 type singleFileBuilder struct {
 	*ssa.FunctionBuilder
-	imports []string
-	modules []string
-	module  *moduleScope
+	imports   []string
+	modules   []string
+	module    *moduleScope
+	owner     associatedOwner
+	receivers map[int64]receiverType
 }

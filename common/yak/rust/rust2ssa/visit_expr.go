@@ -200,12 +200,27 @@ func (b *singleFileBuilder) visitPath(raw rustparser.IPathExpressionContext) ssa
 	if !ok || path == nil {
 		return b.EmitUndefined("path")
 	}
+	if q := path.QualifiedPathInExpression(); q != nil {
+		if v := b.qualifiedMember(q); v != nil {
+			return v
+		}
+		return b.EmitUndefined(q.GetText())
+	}
 	name := rustPathName(path)
 	if name == "" {
 		return b.EmitUndefined("path")
 	}
 	if b.module != nil && path.GetStart().GetText() != "::" {
 		segments := path.PathInExpression().AllPathExprSegment()
+		if len(segments) == 2 && segments[0].PathIdentSegment() != nil {
+			owner := segments[0].PathIdentSegment().GetText()
+			if owner == "Self" {
+				owner = b.owner.typ
+			}
+			if member := (receiverType{module: b.module, name: owner}).lookup(name, false); member != nil {
+				return member
+			}
+		}
 		if fn := b.module.resolve(segments[:len(segments)-1], name); fn != nil {
 			if len(segments) == 1 {
 				// Only unqualified paths can be shadowed by a local binding.
@@ -214,6 +229,9 @@ func (b *singleFileBuilder) visitPath(raw rustparser.IPathExpressionContext) ssa
 				}
 			}
 			return fn
+		}
+		if len(segments) > 1 && b.module.functions[name].fn != nil {
+			return b.EmitUndefined(path.GetText())
 		}
 	}
 	value := b.ReadValue(name)
@@ -280,21 +298,15 @@ func (b *singleFileBuilder) visitMethodCall(ctx *rustparser.MethodCallExpression
 	if ctx.PathExprSegment() != nil {
 		name = ctx.PathExprSegment().GetText()
 	}
-	method := b.ReadMemberCallMethod(receiver, b.EmitConstInst(name))
+	method := b.receivers[receiver.GetId()].lookup(name, true)
 	args := b.visitCallParams(ctx.CallParams())
+	if fn, ok := ssa.ToFunction(method); ok {
+		// Associated functions model self as their first formal parameter.
+		return b.EmitCall(b.NewCall(fn, append([]ssa.Value{receiver}, args...)))
+	}
+	method = b.ReadMemberCallMethod(receiver, b.EmitConstInst(name))
 	if method == nil {
 		method = b.EmitUndefined(name)
-	}
-	// Inherent impl methods are registered as plain functions with an
-	// explicit self parameter. Bind the receiver as the first argument so
-	// `self.field` resolves in the method body.
-	if _, ok := ssa.ToFunction(method); !ok {
-		if fn := b.ReadValue(name); fn != nil {
-			if _, isFn := ssa.ToFunction(fn); isFn {
-				method = fn
-				args = append([]ssa.Value{receiver}, args...)
-			}
-		}
 	}
 	return b.EmitCall(b.NewCall(method, args))
 }
@@ -506,27 +518,6 @@ func (b *singleFileBuilder) visitLoop(raw rustparser.ILoopExpressionContext) {
 		return
 	}
 	loop.Finish()
-}
-
-func (b *singleFileBuilder) visitMacro(raw rustparser.IMacroInvocationContext) ssa.Value {
-	macro, ok := raw.(*rustparser.MacroInvocationContext)
-	if !ok || macro == nil {
-		return nil
-	}
-	name := "macro"
-	if macro.SimplePath() != nil {
-		name = macro.SimplePath().GetText()
-	}
-	target := b.ReadValue(name)
-	if target == nil {
-		target = b.EmitUndefined(name)
-	}
-	// TODO(ssa-rust): macro token trees are kept as strings; expansion and hygiene are not modeled.
-	args := []ssa.Value{}
-	if macro.DelimTokenTree() != nil {
-		args = append(args, b.EmitConstInst(macro.DelimTokenTree().GetText()))
-	}
-	return b.EmitCall(b.NewCall(target, args))
 }
 
 func (b *singleFileBuilder) visitCallParams(raw rustparser.ICallParamsContext) []ssa.Value {
@@ -944,9 +935,15 @@ func (b *singleFileBuilder) visitStructExpression(raw rustparser.IStructExpressi
 	}
 	container := b.EmitEmptyContainer()
 	if unit := expression.StructExprUnit(); unit != nil {
+		if path := unit.PathInExpression(); path != nil {
+			b.rememberReceiver(container, path.GetText())
+		}
 		return container
 	}
 	if tuple, ok := expression.StructExprTuple().(*rustparser.StructExprTupleContext); ok && tuple != nil {
+		if path := tuple.PathInExpression(); path != nil {
+			b.rememberReceiver(container, path.GetText())
+		}
 		for index, rawExpr := range tuple.AllExpression() {
 			value := b.VisitExpression(rawExpr)
 			if value == nil {
@@ -958,6 +955,9 @@ func (b *singleFileBuilder) visitStructExpression(raw rustparser.IStructExpressi
 		return container
 	}
 	structExpr, ok := expression.StructExprStruct().(*rustparser.StructExprStructContext)
+	if ok && structExpr != nil && structExpr.PathInExpression() != nil {
+		b.rememberReceiver(container, structExpr.PathInExpression().GetText())
+	}
 	if !ok || structExpr == nil || structExpr.StructExprFields() == nil {
 		return container
 	}
