@@ -8,6 +8,7 @@ import (
 	"text/scanner"
 
 	"github.com/yaklang/yaklang/common/utils/filesys/filesys_interface"
+	"github.com/yaklang/yaklang/common/yak/java/template2java"
 	"github.com/yaklang/yaklang/common/yak/ssa"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 )
@@ -74,6 +75,16 @@ func (*SSABuilder) PartitionCompileUnits(fs filesys_interface.FileSystem, files 
 				if len(unit.Files) < javaMaxFilesPerUnit {
 					break
 				}
+			}
+		}
+		// Keep the resource key for template dependencies. The generated
+		// methods live in the directory's Java package. Without that owner
+		// their lazy builders retain the page ASTs until the final Finish.
+		if !unit.DeclaredLibrary {
+			switch strings.ToLower(fs.Ext(file)) {
+			case ".jsp", ".jspx":
+				unit.LibraryName = template2java.TemplatePackageName(file)
+				unit.DeclaredLibrary = true
 			}
 		}
 		unit.Files = append(unit.Files, file)
