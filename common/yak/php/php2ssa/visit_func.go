@@ -5,6 +5,18 @@ import (
 	"github.com/yaklang/yaklang/common/yak/ssa"
 )
 
+func (y *builder) callableName(id phpparser.ICallableIdentifierContext) string {
+	// Error recovery can leave a declaration without a name, for example
+	// when "function" was a property access inside a method body.
+	if id != nil {
+		if name := id.GetText(); name != "" {
+			return name
+		}
+	}
+	y.NewError(ssa.Warn, "php.declaration", "missing function or method name")
+	return ""
+}
+
 func (y *builder) VisitFunctionDeclaration(raw phpparser.IFunctionDeclarationContext) interface{} {
 	if y == nil || raw == nil || y.IsStop() {
 		return nil
@@ -24,7 +36,10 @@ func (y *builder) VisitFunctionDeclaration(raw phpparser.IFunctionDeclarationCon
 	//Ampersand 如果被设置了就是值引用
 	isRef := i.Ampersand() != nil
 	_ = isRef
-	funcName := i.CallableIdentifier().GetText()
+	funcName := y.callableName(i.CallableIdentifier())
+	if funcName == "" {
+		return nil
+	}
 	newFunction := y.NewFunc(funcName)
 	y.registerFunction(funcName, newFunction)
 	y.recordRefParams(newFunction, i.FormalParameterList())

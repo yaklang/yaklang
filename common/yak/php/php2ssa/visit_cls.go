@@ -333,11 +333,14 @@ func (y *builder) VisitClassStatement(raw phpparser.IClassStatementContext, clas
 		isRef := ret.Ampersand()
 		_ = isRef
 
-		var methodName string
-		if name := ret.CallableIdentifier(); name != nil {
-			methodName = name.GetText()
-		} else if kw := ret.MethodKeyword(); kw != nil {
-			methodName = kw.GetText()
+		methodName := y.callableName(ret.CallableIdentifier())
+		if methodName == "" {
+			if kw := ret.MethodKeyword(); kw != nil {
+				methodName = kw.GetText()
+			}
+		}
+		if methodName == "" {
+			return
 		}
 		funcName := fmt.Sprintf("%s_%s", class.Name, methodName)
 		newFunction := y.NewFunc(funcName)
