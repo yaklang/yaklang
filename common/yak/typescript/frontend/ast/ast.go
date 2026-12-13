@@ -9808,6 +9808,8 @@ type SourceFile struct {
 	// minified bundles whose single line is megabytes long.
 	asciiLineMu sync.Mutex
 	asciiLines  map[int]bool
+	// Also guarded by asciiLineMu. Only long non-ASCII lines need these.
+	lineRuneOffsets map[int][]runeOffset
 
 	// Fields set by document registry
 
@@ -9992,6 +9994,57 @@ func (node *SourceFile) IsASCIILine(line int) bool {
 	node.asciiLineMu.Unlock()
 	return ascii
 }
+
+type runeOffset struct {
+	bytes int
+	runes int
+}
+
+// LineCharacter counts runes up to a byte position. A single non-ASCII
+// character in a minified file defeats the ASCII shortcut for the whole
+// line. Cache counts at rune boundaries and scan only the remaining suffix.
+func (node *SourceFile) LineCharacter(line, start, pos int) int {
+	if node.IsASCIILine(line) {
+		return pos - start
+	}
+	const stride = 256
+	text := node.Text()[start:pos]
+	block := len(text) / stride
+	if block == 0 {
+		return utf8.RuneCountInString(text)
+	}
+	node.asciiLineMu.Lock()
+	points := node.lineRuneOffsets[line]
+	if len(points) < block {
+		if node.lineRuneOffsets == nil {
+			node.lineRuneOffsets = make(map[int][]runeOffset)
+		}
+		var point runeOffset
+		if len(points) > 0 {
+			point = points[len(points)-1]
+		}
+		// Decode from the complete text, even if the requested position
+		// splits a rune. Never cache a count based on a truncated prefix.
+		full := node.Text()[start:]
+		for len(points) < block {
+			limit := (len(points) + 1) * stride
+			for point.bytes < limit {
+				_, size := utf8.DecodeRuneInString(full[point.bytes:])
+				if point.bytes+size > limit {
+					break
+				}
+				point.bytes += size
+				point.runes++
+			}
+			points = append(points, point)
+		}
+		node.lineRuneOffsets[line] = points
+	}
+	point := points[block-1]
+	node.asciiLineMu.Unlock()
+	return point.runes + utf8.RuneCountInString(text[point.bytes:])
+}
+
 func (node *SourceFile) IsBound() bool {
 	return node.isBound.Load()
 }
