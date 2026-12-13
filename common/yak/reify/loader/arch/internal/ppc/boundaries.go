@@ -152,8 +152,19 @@ func (s *boundaryScanner) addSymbols() {
 	}
 }
 
+func (s *boundaryScanner) byteOrder() binary.ByteOrder {
+	if s.hints.ByteOrder == core.LittleEndian {
+		return binary.LittleEndian
+	}
+	return binary.BigEndian
+}
+
 func (s *boundaryScanner) addEHFrame() {
-	for _, entry := range ehframe.Entries(s.hints.EHFrame, s.hints.EHFrameAddr) {
+	ptrSize := int(s.profile.Bits / 8)
+	if ptrSize != 4 && ptrSize != 8 {
+		ptrSize = 8
+	}
+	for _, entry := range ehframe.EntriesWithOrder(s.hints.EHFrame, s.hints.EHFrameAddr, s.byteOrder(), ptrSize) {
 		s.add(entry.Location, entry.Range, "", core.BoundaryEHFrame, priorityEHFrame)
 	}
 }
@@ -205,11 +216,7 @@ func (s *boundaryScanner) decode(address uint64) (ppc64asm.Inst, int, bool) {
 	if offset+4 > uint64(len(data)) {
 		return ppc64asm.Inst{}, 0, false
 	}
-	order := binary.BigEndian
-	if s.profile.Bits == 0 {
-		order = binary.BigEndian
-	}
-	inst, err := ppc64asm.Decode(data[offset:], order)
+	inst, err := ppc64asm.Decode(data[offset:], s.byteOrder())
 	if err != nil || inst.Len <= 0 {
 		return ppc64asm.Inst{}, 0, false
 	}
@@ -309,8 +316,14 @@ func (s *boundaryScanner) walkFunction(start, limit uint64) (uint64, []uint64) {
 			if target, ok := staticTarget(inst, address); ok && target >= start && target < limit {
 				work = append(work, target)
 			}
+			if !isJump(name) && !unconditionalBranch(instruction{inst: inst}, name) {
+				work = append(work, end)
+			}
 		case isReturn(name):
-			// No successors inside this function.
+			// Conditional returns (beqlr, bnelr, etc.) fall through to end.
+			if name != "blr" && name != "blrl" && !unconditionalBranch(instruction{inst: inst}, name) {
+				work = append(work, end)
+			}
 		default:
 			work = append(work, end)
 		}

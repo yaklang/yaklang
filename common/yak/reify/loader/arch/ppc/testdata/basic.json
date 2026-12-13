@@ -83,7 +83,7 @@
       "block b1 @ 0x1200",
       "  0x1200  v1:i32 = read_register %r4 [read_register]",
       "  0x1200  v2:i32 = read_register %r5 [read_register]",
-      "  0x1200  v3:i32 = sub v1, v2",
+      "  0x1200  v3:i32 = sub v2, v1",
       "  0x1200  write_register %r3, v3 [write_register]",
       "  0x1204  trap @region-end [may_trap, unknown]"
     ]
@@ -189,7 +189,7 @@
       "block b1 @ 0x1800",
       "  0x1800  v1:i32 = read_register %r4 [read_register]",
       "  0x1800  v2:i32 = constant 0x2",
-      "  0x1800  v3:i32 = shl v1, v2",
+      "  0x1800  v3:i32 = ashr v1, v2",
       "  0x1800  write_register %r3, v3 [write_register]",
       "  0x1804  trap @region-end [may_trap, unknown]"
     ]

@@ -147,8 +147,19 @@ func (s *boundaryScanner) addSymbols() {
 	}
 }
 
+func (s *boundaryScanner) byteOrder() binary.ByteOrder {
+	if s.hints.ByteOrder == core.LittleEndian {
+		return binary.LittleEndian
+	}
+	return binary.BigEndian
+}
+
 func (s *boundaryScanner) addEHFrame() {
-	for _, entry := range ehframe.Entries(s.hints.EHFrame, s.hints.EHFrameAddr) {
+	ptrSize := int(s.profile.Bits / 8)
+	if ptrSize != 4 && ptrSize != 8 {
+		ptrSize = 8
+	}
+	for _, entry := range ehframe.EntriesWithOrder(s.hints.EHFrame, s.hints.EHFrameAddr, s.byteOrder(), ptrSize) {
 		s.add(entry.Location, entry.Range, "", core.BoundaryEHFrame, priorityEHFrame)
 	}
 }
@@ -200,11 +211,7 @@ func (s *boundaryScanner) decode(address uint64) (instruction, bool) {
 	if offset+4 > uint64(len(data)) {
 		return instruction{}, false
 	}
-	var byteOrder binary.ByteOrder = binary.BigEndian
-	if s.profile.Bits == 0 {
-		byteOrder = binary.BigEndian
-	}
-	raw := byteOrder.Uint32(data[offset:])
+	raw := s.byteOrder().Uint32(data[offset:])
 	decoded, ok := decodeWord(raw, s.profile)
 	if !ok {
 		return instruction{}, false
@@ -302,7 +309,16 @@ func (s *boundaryScanner) walkFunction(start, limit uint64) (uint64, []uint64) {
 				calls = append(calls, target)
 			}
 			work = append(work, end)
-		case isBranch(inst.op) || isJump(inst.op):
+		case isBranch(inst.op):
+			if target, ok := staticTarget(inst); ok && target >= start && target < limit {
+				work = append(work, target)
+			}
+			work = append(work, end)
+		case isJump(inst.op):
+			// Include the delay slot in the function extent.
+			if delayEnd := end + delaySlotSize(inst.op); delayEnd <= limit && delayEnd > maxEnd {
+				maxEnd = delayEnd
+			}
 			if target, ok := staticTarget(inst); ok && target >= start && target < limit {
 				work = append(work, target)
 			}
@@ -321,13 +337,13 @@ func staticTarget(inst instruction) (uint64, bool) {
 		return 0, false
 	}
 	last := inst.operands[len(inst.operands)-1]
-	if !isBranch(inst.op) && inst.op != "j" && inst.op != "jal" {
+	if !isBranch(inst.op) && inst.op != "j" && inst.op != "jal" && inst.op != "bal" {
 		return 0, false
 	}
 	if inst.op == "j" || inst.op == "jal" {
 		return uint64(last.immediat), true
 	}
-	return inst.address + uint64(last.immediat), true
+	return inst.address + 4 + uint64(last.immediat), true
 }
 
 func (s *boundaryScanner) finishRanges() {

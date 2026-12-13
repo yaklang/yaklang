@@ -24,45 +24,101 @@ func foldReturnTails(function *core.Function, facts core.ArchFacts) {
 	for _, block := range function.Blocks {
 		blocks[block.ID] = block
 	}
-	returnLike := make(map[core.BlockID]bool)
-	visiting := make(map[core.BlockID]bool)
 	returnView := registerViewFor(facts, returnRegister, returnBits)
-	var isReturnLike func(core.BlockID) bool
-	isReturnLike = func(id core.BlockID) bool {
-		if result, ok := returnLike[id]; ok {
-			return result
+
+	// Iterative 3-color DFS over blocks to determine which blocks are acyclic
+	// side-effect-free return tails. state: 0=unvisited, 1=visiting,
+	// 2=returnLike, 3=notReturnLike. Any cycle reachable from a block forces
+	// state 3, so every returnLike block is guaranteed acyclic in O(V+E).
+	state := make(map[core.BlockID]uint8, len(function.Blocks))
+	blockEligible := make(map[core.BlockID]bool, len(function.Blocks))
+	for _, b := range function.Blocks {
+		if len(b.Instructions) == 0 {
+			continue
 		}
-		if visiting[id] {
-			return false
-		}
-		block, ok := blocks[id]
-		if !ok || len(block.Instructions) == 0 {
-			return false
-		}
-		visiting[id] = true
-		defer delete(visiting, id)
-		last := block.Instructions[len(block.Instructions)-1]
-		result := false
-		// A tail that writes the return register is not a return tail: the write
-		// would be skipped and the function would return an earlier value. Clang
-		// -O0 emits such a shared epilogue (load the result slot into x0/w0), and
-		// folding it reports the value of an argument instead of the result.
+		last := b.Instructions[len(b.Instructions)-1]
 		switch last.Kind {
-		case core.OpReturn:
-			result = !blockWritesReturnRegister(block, facts, returnView) && !blockHasReturningCall(block) && !blockHasMemoryStore(block)
-		case core.OpJump:
-			if len(last.Targets) == 1 && !blockWritesReturnRegister(block, facts, returnView) && !blockHasReturningCall(block) && !blockHasMemoryStore(block) {
-				result = isReturnLike(last.Targets[0])
-			}
-		case core.OpBranch:
-			// A branch is only return-like when both arms reach a return without
-			// calling a function that may change the return value.
-			if len(last.Targets) == 2 && !blockWritesReturnRegister(block, facts, returnView) && !blockHasReturningCall(block) && !blockHasMemoryStore(block) {
-				result = isReturnLike(last.Targets[0]) && isReturnLike(last.Targets[1])
+		case core.OpReturn, core.OpJump, core.OpBranch:
+			if !blockWritesReturnRegister(b, facts, returnView) && !blockHasObservableSideEffect(b) {
+				blockEligible[b.ID] = true
 			}
 		}
-		returnLike[id] = result
-		return result
+	}
+	type dfsFrame struct {
+		id      core.BlockID
+		targets []core.BlockID
+		idx     int
+	}
+	isReturnLike := func(start core.BlockID) bool {
+		if st := state[start]; st != 0 {
+			return st == 2
+		}
+		stack := []dfsFrame{{id: start}}
+		for len(stack) > 0 {
+			top := &stack[len(stack)-1]
+			if st := state[top.id]; st == 0 {
+				if !blockEligible[top.id] {
+					state[top.id] = 3
+					stack = stack[:len(stack)-1]
+					continue
+				}
+				block := blocks[top.id]
+				last := block.Instructions[len(block.Instructions)-1]
+				switch last.Kind {
+				case core.OpReturn:
+					state[top.id] = 2
+					stack = stack[:len(stack)-1]
+					continue
+				case core.OpJump:
+					if len(last.Targets) != 1 {
+						state[top.id] = 3
+						stack = stack[:len(stack)-1]
+						continue
+					}
+					top.targets = last.Targets
+				case core.OpBranch:
+					if len(last.Targets) != 2 {
+						state[top.id] = 3
+						stack = stack[:len(stack)-1]
+						continue
+					}
+					top.targets = last.Targets
+				default:
+					state[top.id] = 3
+					stack = stack[:len(stack)-1]
+					continue
+				}
+				state[top.id] = 1
+			}
+			if top.idx < len(top.targets) {
+				next := top.targets[top.idx]
+				top.idx++
+				switch state[next] {
+				case 0:
+					stack = append(stack, dfsFrame{id: next})
+				case 1, 3:
+					// Cycle (back edge) or non-return-like successor.
+					state[top.id] = 3
+					stack = stack[:len(stack)-1]
+				}
+				continue
+			}
+			// All targets resolved to returnLike without cycles.
+			allOK := true
+			for _, t := range top.targets {
+				if state[t] != 2 {
+					allOK = false
+					break
+				}
+			}
+			if allOK {
+				state[top.id] = 2
+			} else {
+				state[top.id] = 3
+			}
+			stack = stack[:len(stack)-1]
+		}
+		return state[start] == 2
 	}
 	for index := range function.Blocks {
 		block := &function.Blocks[index]
@@ -74,7 +130,7 @@ func foldReturnTails(function *core.Function, facts core.ArchFacts) {
 			continue
 		}
 		target := last.Targets[0]
-		if !isReturnLike(target) || hasBackEdge(target, blocks) {
+		if !isReturnLike(target) {
 			continue
 		}
 		var retOps []core.Operand
@@ -147,72 +203,19 @@ func blockWritesReturnRegister(block core.Block, facts core.ArchFacts, returnVie
 	return false
 }
 
-func blockHasMemoryStore(block core.Block) bool {
+// blockHasObservableSideEffect reports whether a block performs any call
+// (including non-returning abort/exit/__assert_fail), trap, memory store, or
+// memory-writing intrinsic. Folding past any of these would drop observable
+// program behavior.
+func blockHasObservableSideEffect(block core.Block) bool {
 	for _, instruction := range block.Instructions {
-		if instruction.Kind == core.OpStore {
+		switch instruction.Kind {
+		case core.OpCall, core.OpTrap, core.OpStore:
 			return true
-		}
-	}
-	return false
-}
-
-func blockHasReturningCall(block core.Block) bool {
-	for _, instruction := range block.Instructions {
-		if instruction.Kind != core.OpCall || len(instruction.Operands) == 0 {
-			continue
-		}
-		operand := instruction.Operands[0]
-		if operand.Kind == core.OperandSymbol && nonReturningCall(operand.Name) {
-			continue
-		}
-		return true
-	}
-	return false
-}
-
-func nonReturningCall(name string) bool {
-	switch name {
-	case "__stack_chk_fail", "abort", "exit", "_exit", "__assert_fail", "__assert_perror_fail":
-		return true
-	default:
-		return false
-	}
-}
-
-func hasBackEdge(start core.BlockID, blocks map[core.BlockID]core.Block) bool {
-	visiting := make(map[core.BlockID]bool)
-	done := make(map[core.BlockID]bool)
-	var visit func(core.BlockID) bool
-	visit = func(id core.BlockID) bool {
-		if id == start {
-			return true
-		}
-		if visiting[id] || done[id] {
-			return false
-		}
-		block, ok := blocks[id]
-		if !ok || len(block.Instructions) == 0 {
-			return false
-		}
-		visiting[id] = true
-		defer delete(visiting, id)
-		last := block.Instructions[len(block.Instructions)-1]
-		for _, target := range last.Targets {
-			if visit(target) {
+		case core.OpIntrinsic:
+			if instruction.Effects&(core.EffectWriteMemory|core.EffectCall) != 0 {
 				return true
 			}
-		}
-		done[id] = true
-		return false
-	}
-	block, ok := blocks[start]
-	if !ok || len(block.Instructions) == 0 {
-		return false
-	}
-	visiting[start] = true
-	for _, target := range block.Instructions[len(block.Instructions)-1].Targets {
-		if visit(target) {
-			return true
 		}
 	}
 	return false

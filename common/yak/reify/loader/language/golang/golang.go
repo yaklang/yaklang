@@ -205,7 +205,40 @@ func (Golang) Recover(a *core.Artifact) ([]symbol.Symbol, error) {
 				if magic == 0xfffffff0 || magic == 0xfffffff1 {
 					syms, parseErr = parseGo118TableDirect(a, s, relOffset, order)
 				} else {
-					data, readErr := a.Reader.Bytes(s.FileOffset+relOffset, s.FileSize-relOffset)
+					// Pre-validate the 64-byte header before allocating the
+					// remaining section bytes so false-positive magic hits in
+					// large read-only sections never trigger giant copies.
+					avail := s.FileSize - relOffset
+					if avail < 16 {
+						continue
+					}
+					var hdr [64]byte
+					hdrLen := avail
+					if hdrLen > uint64(len(hdr)) {
+						hdrLen = uint64(len(hdr))
+					}
+					hn, herr := a.Reader.ReadAt(hdr[:int(hdrLen)], int64(s.FileOffset+relOffset))
+					if herr != nil && hn < 16 {
+						continue
+					}
+					ptr := int(hdr[7])
+					if hn < 8+ptr {
+						continue
+					}
+					var count uint64
+					if ptr == 4 {
+						count = uint64(order.Uint32(hdr[8:]))
+					} else {
+						count = order.Uint64(hdr[8:])
+					}
+					if count == 0 || count > avail/8 {
+						continue
+					}
+					readLen := avail
+					if readLen > maxNamedPclntabSize {
+						readLen = maxNamedPclntabSize
+					}
+					data, readErr := a.Reader.Bytes(s.FileOffset+relOffset, readLen)
 					if readErr != nil {
 						lastErr = readErr
 						continue

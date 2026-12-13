@@ -56,24 +56,32 @@ func (p ResolvedPlace) Contains(byteOffset, width int64) bool {
 	return byteOffset+width <= end
 }
 
+const maxResolvePlaceSteps = 512
+
 type placeWalkState struct {
 	visiting map[int64]struct{}
+	memo     map[int64][]ResolvedPlace
+	steps    int
 	results  []ResolvedPlace
 	seen     map[string]struct{}
 }
 
 // ResolvePlaces normalizes valueID to its abstract memory locations. The walk
 // follows SSA copies/phis, Member-SSA projections and the supplementary
-// AddrOf/FieldAddr/PtrOffset alias edges recorded by the frontends.
+// AddrOf/FieldAddr/PtrOffset/Reference alias edges recorded by the frontends.
 func (p *Program) ResolvePlaces(valueID int64) []ResolvedPlace {
 	if p == nil || valueID <= 0 {
 		return nil
 	}
 	state := &placeWalkState{
 		visiting: make(map[int64]struct{}),
+		memo:     make(map[int64][]ResolvedPlace),
 		seen:     make(map[string]struct{}),
 	}
-	p.resolvePlaceWalk(valueID, 0, 0, true, "", nil, state, 0)
+	basePlaces, _ := p.resolveBasePlaces(valueID, state, 0)
+	for _, place := range basePlaces {
+		p.addResolvedPlace(state, place)
+	}
 	out := state.results
 	sort.Slice(out, func(i, j int) bool {
 		if out[i].ObjectID != out[j].ObjectID {
@@ -100,9 +108,14 @@ func (p *Program) addResolvedPlace(state *placeWalkState, place ResolvedPlace) {
 	if state == nil || place.ObjectID <= 0 {
 		return
 	}
-	if place.End <= place.Start {
-		place.End = place.Start + 1
+	width := place.End - place.Start
+	if width <= 0 {
+		width = 1
 	}
+	if place.Start < 0 {
+		place.Start = 0
+	}
+	place.End = place.Start + width
 	key := strconv.FormatInt(place.ObjectID, 10) + ":" +
 		strconv.FormatInt(place.Start, 10) + ":" + strconv.FormatInt(place.End, 10) + ":" + place.Key
 	if _, ok := state.seen[key]; ok {
@@ -112,30 +125,90 @@ func (p *Program) addResolvedPlace(state *placeWalkState, place ResolvedPlace) {
 	state.results = append(state.results, place)
 }
 
-func (p *Program) resolvePlaceWalk(
-	valueID int64,
-	offset int64,
-	width int64,
-	exact bool,
-	key string,
-	path []string,
-	state *placeWalkState,
-	depth int,
-) {
+func isPointerDerivationEdge(kind ssadb.AliasEdgeKind) bool {
+	switch kind {
+	case ssadb.AliasEdgeAddrOf, ssadb.AliasEdgeFieldAddr, ssadb.AliasEdgePtrOffset, ssadb.AliasEdgeReference:
+		return true
+	default:
+		return false
+	}
+}
+
+func shiftResolvedPlace(base ResolvedPlace, delta, width int64, exact bool, key string, pathPrefix []string) ResolvedPlace {
+	start := base.Start + delta
+	w := width
+	if w <= 0 {
+		w = base.End - base.Start
+	}
+	if w <= 0 {
+		w = 1
+	}
+	mergedKey := key
+	if mergedKey == "" {
+		mergedKey = base.Key
+	}
+	var mergedPath []string
+	if len(base.Path) > 0 || len(pathPrefix) > 0 {
+		mergedPath = make([]string, 0, len(base.Path)+len(pathPrefix))
+		mergedPath = append(mergedPath, base.Path...)
+		mergedPath = append(mergedPath, pathPrefix...)
+	}
+	return ResolvedPlace{
+		ObjectID: base.ObjectID,
+		Start:    start,
+		End:      start + w,
+		Exact:    base.Exact && exact,
+		Key:      mergedKey,
+		Path:     mergedPath,
+	}
+}
+
+func dedupResolvedPlaces(in []ResolvedPlace) []ResolvedPlace {
+	if len(in) <= 1 {
+		return in
+	}
+	seen := make(map[string]struct{}, len(in))
+	out := make([]ResolvedPlace, 0, len(in))
+	for _, place := range in {
+		if place.ObjectID <= 0 {
+			continue
+		}
+		if place.End <= place.Start {
+			place.End = place.Start + 1
+		}
+		k := strconv.FormatInt(place.ObjectID, 10) + ":" +
+			strconv.FormatInt(place.Start, 10) + ":" + strconv.FormatInt(place.End, 10) + ":" + place.Key
+		if _, ok := seen[k]; ok {
+			continue
+		}
+		seen[k] = struct{}{}
+		out = append(out, place)
+	}
+	return out
+}
+
+func (p *Program) resolveBasePlaces(valueID int64, state *placeWalkState, depth int) ([]ResolvedPlace, bool) {
 	if valueID <= 0 || depth > 32 || state == nil {
-		return
+		return nil, false
+	}
+	if cached, ok := state.memo[valueID]; ok {
+		return cached, false
 	}
 	if _, ok := state.visiting[valueID]; ok {
-		return
+		return nil, true
+	}
+	state.steps++
+	if state.steps > maxResolvePlaceSteps {
+		return nil, true
 	}
 	state.visiting[valueID] = struct{}{}
 	defer delete(state.visiting, valueID)
 
-	if width <= 0 {
-		if inst, ok := p.GetInstructionById(valueID); ok && !utils.IsNil(inst) {
-			if v, ok := inst.(Value); ok && !utils.IsNil(v) && v.GetType() != nil {
-				width = ComputeTypeByteWidth(v.GetType())
-			}
+	width := int64(0)
+	inst, instOK := p.GetInstructionById(valueID)
+	if instOK && !utils.IsNil(inst) {
+		if v, ok := inst.(Value); ok && !utils.IsNil(v) && v.GetType() != nil {
+			width = ComputeTypeByteWidth(v.GetType())
 		}
 	}
 	if width <= 0 {
@@ -144,28 +217,26 @@ func (p *Program) resolvePlaceWalk(
 
 	store := p.MemFacts()
 	if obj, ok := store.GetObject(valueID); ok && obj != nil {
-		start := offset
-		if start < 0 {
-			start = 0
-		}
-		p.addResolvedPlace(state, ResolvedPlace{
+		res := []ResolvedPlace{{
 			ObjectID: valueID,
-			Start:    start,
-			End:      start + width,
-			Exact:    exact,
-			Key:      key,
-			Path:     append([]string(nil), path...),
-		})
-		return
+			Start:    0,
+			End:      width,
+			Exact:    true,
+		}}
+		state.memo[valueID] = res
+		return res, false
 	}
 
-	inst, ok := p.GetInstructionById(valueID)
-	if !ok || utils.IsNil(inst) {
-		return
+	if !instOK || utils.IsNil(inst) {
+		state.memo[valueID] = nil
+		return nil, false
 	}
+
 	if v, ok := inst.(Value); ok && !utils.IsNil(v) && v.IsMember() {
 		obj := v.GetObject()
 		objKey := v.GetKey()
+		var out []ResolvedPlace
+		hitCycle := false
 		if !utils.IsNil(obj) && obj.GetId() > 0 {
 			fieldName := ""
 			fieldOffset := int64(0)
@@ -180,34 +251,102 @@ func (p *Program) resolvePlaceWalk(
 					fieldWidth = f.Size
 				}
 			}
-			p.resolvePlaceWalk(obj.GetId(), offset+fieldOffset, fieldWidth, exact,
-				fieldName, append([]string{fieldName}, path...), state, depth+1)
+			sub, cyc := p.resolveBasePlaces(obj.GetId(), state, depth+1)
+			hitCycle = hitCycle || cyc
+			var pathSuffix []string
+			if fieldName != "" {
+				pathSuffix = []string{fieldName}
+			}
+			for _, bp := range sub {
+				out = append(out, shiftResolvedPlace(bp, fieldOffset, fieldWidth, true, fieldName, pathSuffix))
+			}
 		}
-		return
+		out = dedupResolvedPlaces(out)
+		if !hitCycle && state.steps <= maxResolvePlaceSteps {
+			state.memo[valueID] = out
+		}
+		return out, hitCycle
 	}
 
+	// Only follow pointer-derivation edges; AliasEdgeIndirectStore records a
+	// value written into memory (*p = arg1) and must never conflate p with arg1.
 	edges := store.AliasEdgesByDst(valueID)
+	var out []ResolvedPlace
+	handledPtrEdges := 0
+	hitCycle := false
 	for _, edge := range edges {
-		if edge == nil {
+		if edge == nil || !isPointerDerivationEdge(ssadb.AliasEdgeKind(edge.EdgeKind)) {
 			continue
 		}
-		edgeExact := exact && (ssadb.AliasEdgeFlags(edge.Flags)&ssadb.AliasEdgeFlagOffsetKnown) != 0
+		handledPtrEdges++
+		edgeExact := (ssadb.AliasEdgeFlags(edge.Flags) & ssadb.AliasEdgeFlagOffsetKnown) != 0
 		edgeWidth := edge.ByteWidth
 		if edgeWidth <= 0 {
 			edgeWidth = width
 		}
-		edgeKey := key
-		nextPath := path
+		var pathSuffix []string
 		if edge.FieldKey != "" {
-			edgeKey = edge.FieldKey
-			nextPath = append([]string{edge.FieldKey}, path...)
+			pathSuffix = []string{edge.FieldKey}
 		} else if edge.ConstOffset != 0 {
-			nextPath = append([]string{"@" + strconv.FormatInt(edge.ConstOffset, 10)}, path...)
+			pathSuffix = []string{"@" + strconv.FormatInt(edge.ConstOffset, 10)}
 		}
-		p.resolvePlaceWalk(edge.SrcID, offset+edge.ConstOffset, edgeWidth, edgeExact, edgeKey, nextPath, state, depth+1)
+		sub, cyc := p.resolveBasePlaces(edge.SrcID, state, depth+1)
+		hitCycle = hitCycle || cyc
+		for _, bp := range sub {
+			out = append(out, shiftResolvedPlace(bp, edge.ConstOffset, edgeWidth, edgeExact, edge.FieldKey, pathSuffix))
+		}
 	}
-	if len(edges) > 0 {
-		return
+	if handledPtrEdges > 0 {
+		out = dedupResolvedPlaces(out)
+		if !hitCycle && state.steps <= maxResolvePlaceSteps {
+			state.memo[valueID] = out
+		}
+		return out, hitCycle
+	}
+
+	// Handle BinOp BEFORE v.HasValues(): BinOp implements HasValues() by
+	// returning X and Y, which previously walked base at offset 0 (dropping
+	// delta!) AND then walked base again at offset+delta.
+	if bin, ok := ToBinOp(inst); ok && bin != nil {
+		base, delta, known := binPointerBase(bin)
+		if base > 0 {
+			sub, cyc := p.resolveBasePlaces(base, state, depth+1)
+			hitCycle = hitCycle || cyc
+			for _, bp := range sub {
+				out = append(out, shiftResolvedPlace(bp, delta, width, known, "", nil))
+			}
+		} else if bin.Op == OpAdd || bin.Op == OpSub {
+			// Dynamic pointer arithmetic (e.g. base + idx): follow non-constant
+			// operand(s) once with unknown offset so indexed accesses still map
+			// to their base object without doubling or polluting constant offsets.
+			if bin.X > 0 {
+				if xVal, xOK := bin.GetValueById(bin.X); xOK && !utils.IsNil(xVal) {
+					if _, isConst := EvalConstIntValue(xVal); !isConst {
+						sub, cyc := p.resolveBasePlaces(bin.X, state, depth+1)
+						hitCycle = hitCycle || cyc
+						for _, bp := range sub {
+							out = append(out, shiftResolvedPlace(bp, 0, width, false, "", nil))
+						}
+					}
+				}
+			}
+			if bin.Op == OpAdd && len(out) == 0 && bin.Y > 0 {
+				if yVal, yOK := bin.GetValueById(bin.Y); yOK && !utils.IsNil(yVal) {
+					if _, isConst := EvalConstIntValue(yVal); !isConst {
+						sub, cyc := p.resolveBasePlaces(bin.Y, state, depth+1)
+						hitCycle = hitCycle || cyc
+						for _, bp := range sub {
+							out = append(out, shiftResolvedPlace(bp, 0, width, false, "", nil))
+						}
+					}
+				}
+			}
+		}
+		out = dedupResolvedPlaces(out)
+		if !hitCycle && state.steps <= maxResolvePlaceSteps {
+			state.memo[valueID] = out
+		}
+		return out, hitCycle
 	}
 
 	if v, ok := inst.(Value); ok && !utils.IsNil(v) && v.HasValues() {
@@ -215,64 +354,75 @@ func (p *Program) resolvePlaceWalk(
 			if utils.IsNil(def) || def.GetId() <= 0 {
 				continue
 			}
-			p.resolvePlaceWalk(def.GetId(), offset, width, exact, key, path, state, depth+1)
+			sub, cyc := p.resolveBasePlaces(def.GetId(), state, depth+1)
+			hitCycle = hitCycle || cyc
+			for _, bp := range sub {
+				out = append(out, shiftResolvedPlace(bp, 0, width, true, "", nil))
+			}
 		}
-	}
-
-	if bin, ok := ToBinOp(inst); ok && bin != nil {
-		base, delta, known := binPointerBase(bin)
-		if base > 0 {
-			p.resolvePlaceWalk(base, offset+delta, width, exact && known, key, path, state, depth+1)
-		}
-		return
 	}
 
 	if param, ok := ToParameter(inst); ok && param != nil && !param.IsFreeValue {
-		start := offset
-		if start < 0 {
-			start = 0
-		}
-		p.addResolvedPlace(state, ResolvedPlace{
+		out = append(out, ResolvedPlace{
 			ObjectID: param.GetId(),
-			Start:    start,
-			End:      start + width,
-			Exact:    exact,
-			Key:      key,
-			Path:     append([]string(nil), path...),
+			Start:    0,
+			End:      width,
+			Exact:    true,
 		})
+	}
+
+	out = dedupResolvedPlaces(out)
+	if !hitCycle && state.steps <= maxResolvePlaceSteps {
+		state.memo[valueID] = out
+	}
+	return out, hitCycle
+}
+
+func isAddressLikeKind(kind TypeKind) bool {
+	switch kind {
+	case PointerKind, SliceTypeKind, StringTypeKind, NumberTypeKind, AnyTypeKind:
+		return true
+	default:
+		return false
 	}
 }
 
-// binPointerBase decomposes `base +/- constant` pointer arithmetic.
+// binPointerBase decomposes `base +/- constant` pointer arithmetic (including
+// integer-typed address arithmetic produced by binary frontends).
 func binPointerBase(bin *BinOp) (baseID int64, delta int64, known bool) {
 	if bin == nil || (bin.Op != OpAdd && bin.Op != OpSub) {
 		return 0, 0, false
 	}
-	base, ok := bin.GetValueById(bin.X)
-	if !ok || utils.IsNil(base) || base.GetType() == nil {
+	left, leftOK := bin.GetValueById(bin.X)
+	right, rightOK := bin.GetValueById(bin.Y)
+	if !leftOK || utils.IsNil(left) || !rightOK || utils.IsNil(right) {
 		return 0, 0, false
 	}
-	kind := base.GetType().GetTypeKind()
-	if kind != PointerKind && kind != SliceTypeKind && kind != StringTypeKind {
-		return 0, 0, false
+	if index, ok := EvalConstIntValue(right); ok {
+		if left.GetType() == nil || isAddressLikeKind(left.GetType().GetTypeKind()) {
+			stride, _ := resolveElementStride(left, nil)
+			if stride <= 0 {
+				stride = 1
+			}
+			delta = index * stride
+			if bin.Op == OpSub {
+				delta = -delta
+			}
+			return left.GetId(), delta, true
+		}
 	}
-	right, ok := bin.GetValueById(bin.Y)
-	if !ok || utils.IsNil(right) {
-		return 0, 0, false
+	if bin.Op == OpAdd {
+		if index, ok := EvalConstIntValue(left); ok {
+			if right.GetType() == nil || isAddressLikeKind(right.GetType().GetTypeKind()) {
+				stride, _ := resolveElementStride(right, nil)
+				if stride <= 0 {
+					stride = 1
+				}
+				return right.GetId(), index * stride, true
+			}
+		}
 	}
-	index, ok := EvalConstIntValue(right)
-	if !ok {
-		return 0, 0, false
-	}
-	stride, _ := resolveElementStride(base, nil)
-	if stride <= 0 {
-		stride = 1
-	}
-	delta = index * stride
-	if bin.Op == OpSub {
-		delta = -delta
-	}
-	return base.GetId(), delta, true
+	return 0, 0, false
 }
 
 // InstructionCoordinates exposes the (func, block, inst_order) of an

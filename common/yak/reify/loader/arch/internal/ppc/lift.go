@@ -32,6 +32,8 @@ type lifter struct {
 	values         map[core.ValueID]core.ValueType
 	currentAddress uint64
 	currentSize    uint32
+	nextBlockID    core.BlockID
+	extraBlocks    []core.Block
 
 	instructions []core.Instruction
 }
@@ -55,6 +57,7 @@ func liftFunction(profile Profile, body function, id core.FunctionID, blockIDs m
 		blockIDs:    blockIDs,
 		diagnostics: diagnostics,
 		values:      make(map[core.ValueID]core.ValueType),
+		nextBlockID: core.BlockID(len(body.blocks)),
 	}
 	for index, current := range body.blocks {
 		result.MachineInstructions += len(current.instructions)
@@ -81,6 +84,7 @@ func liftFunction(profile Profile, body function, id core.FunctionID, blockIDs m
 		}
 		result.Blocks = append(result.Blocks, core.Block{ID: core.BlockID(index + 1), Address: current.start, Instructions: lifter.instructions})
 	}
+	result.Blocks = append(result.Blocks, lifter.extraBlocks...)
 	return result
 }
 
@@ -121,7 +125,7 @@ func (l *lifter) lift(ins instruction) {
 	}
 	switch {
 	case isReturn(name):
-		l.emit(core.OpReturn, nil, nil, nil, core.EffectMayTrap|core.EffectUnknown, ins.address)
+		l.returnInstruction(ins, name)
 		return
 	case isIndirectBranch(name):
 		// The target comes from a register; keep it as an indirect transfer.

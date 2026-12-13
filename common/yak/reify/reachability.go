@@ -48,11 +48,15 @@ func DynamicReachability(ctx context.Context, artifact *core.Artifact) ([]Import
 	}
 	byName := map[string][]CallEdge{}
 	for _, edge := range edges {
-		if name := pltNames[edge.Callee]; name != "" {
-			byName[name] = append(byName[name], edge)
+		pltName := pltNames[edge.Callee]
+		if pltName != "" {
+			byName[pltName] = append(byName[pltName], edge)
 		}
 		if edge.CalleeName != "" {
-			byName[importName(edge.CalleeName)] = append(byName[importName(edge.CalleeName)], edge)
+			imp := importName(edge.CalleeName)
+			if imp != "" && imp != pltName {
+				byName[imp] = append(byName[imp], edge)
+			}
 		}
 	}
 	entries := make([]ImportReachability, 0)

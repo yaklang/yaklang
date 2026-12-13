@@ -48,7 +48,7 @@ func parse(ctx context.Context, profile Profile, request core.ParseRequest) (*co
 	}
 	functions, blockIDs := buildFunctions(decoded, diagnostics, jumpTables)
 	result := &core.ParseResult{
-		IR:          liftFunctions(profile, request.Target, functions, blockIDs, jumpTables, diagnostics),
+		IR:          liftFunctions(profile, request.Target, functions, blockIDs, jumpTables, request.Relocations, diagnostics),
 		Diagnostics: diagnostics.finish(),
 	}
 	if request.WithAssembly {

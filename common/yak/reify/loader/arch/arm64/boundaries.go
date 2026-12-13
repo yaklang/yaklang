@@ -160,7 +160,7 @@ func (s *boundaryScanner) addSymbols() {
 }
 
 func (s *boundaryScanner) addEHFrame() {
-	for _, entry := range ehframe.Entries(s.hints.EHFrame, s.hints.EHFrameAddr) {
+	for _, entry := range ehframe.EntriesWithOrder(s.hints.EHFrame, s.hints.EHFrameAddr, binary.LittleEndian, 8) {
 		s.add(entry.Location, entry.Range, "", core.BoundaryEHFrame, priorityEHFrame)
 	}
 }
@@ -313,6 +313,13 @@ func (s *boundaryScanner) walkFunction(start, limit uint64) (uint64, []uint64) {
 		case arm64asm.B:
 			if target, ok := branchTarget(inst, address); ok && target >= start && target < limit {
 				work = append(work, target)
+			}
+			// Conditional branch B.cond carries arm64asm.Cond in Args[0] and
+			// falls through to the next instruction when not taken.
+			if len(inst.Args) > 0 {
+				if _, isCond := inst.Args[0].(arm64asm.Cond); isCond {
+					work = append(work, end)
+				}
 			}
 		case arm64asm.CBZ, arm64asm.CBNZ, arm64asm.TBZ, arm64asm.TBNZ:
 			if target, ok := branchTarget(inst, address); ok && target >= start && target < limit {

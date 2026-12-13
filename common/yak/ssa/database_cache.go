@@ -174,9 +174,12 @@ func (c *ProgramCache) CloseWithoutSave() {
 	if c.instructions != nil {
 		c.instructions.CloseWithoutSave()
 	}
-	// Type/index/source stores don't have CloseWithoutSave, but nil-ing
-	// the references allows GC to reclaim the resident maps. This is safe
-	// because SaveToDatabase already persisted all data to the DB.
+	if c.indexes != nil {
+		c.indexes.CloseWithoutSave()
+	}
+	if c.sources != nil {
+		c.sources.CloseWithoutSave()
+	}
 	c.types = nil
 	c.indexes = nil
 	c.sources = nil
@@ -779,9 +782,15 @@ func (c *ProgramCache) CleanBaseline() {
 		c.cleanedPersistedCount = int64(c.InstructionPersistedCount())
 	}
 
-	// Close instruction store if not already closed
+	// Close instruction/index/source stores if not already closed
 	if c.instructions != nil && !c.instructions.IsClosed() {
 		c.instructions.CloseWithoutSave()
+	}
+	if c.indexes != nil {
+		c.indexes.CloseWithoutSave()
+	}
+	if c.sources != nil {
+		c.sources.CloseWithoutSave()
 	}
 
 	// Nil out all stores — allows GC to reclaim resident maps

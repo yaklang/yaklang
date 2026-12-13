@@ -102,8 +102,10 @@ func (l *lifter) bitScan(ins instruction, name string) {
 	}
 }
 
-// readModifyWrite lifts XADD and CMPXCHG. Both atomically combine a register
-// with memory, so the operation keeps both sides and reports the atomic effect.
+// readModifyWrite lifts XADD and CMPXCHG with complete architectural register
+// updates:
+//   - XADD dst, src: tmp = dst + src; src = old_dst; dst = tmp; flags = add(old_dst, src)
+//   - CMPXCHG dst, src: cmp(acc, old_dst); if equal { dst = src } else { acc = old_dst }
 func (l *lifter) readModifyWrite(ins instruction, name string) {
 	args := args(ins)
 	if len(args) != 2 {
@@ -116,6 +118,7 @@ func (l *lifter) readModifyWrite(ins instruction, name string) {
 		l.unsupported(ins)
 		return
 	}
+	sourcePlace, srcOK := l.place(ins, args[1], bits)
 	source, ok := l.readSource(ins, args[1], bits)
 	if !ok {
 		l.unsupported(ins)
@@ -130,11 +133,46 @@ func (l *lifter) readModifyWrite(ins instruction, name string) {
 	if !destination.memory {
 		effects = core.EffectAtomic
 	}
-	result := l.operation(ins, core.OpIntrinsic, []core.Operand{
-		symbolOperand("x86." + name), l.value(current), l.value(source),
-	}, bits, effects)
-	l.writePlace(ins, destination, result)
-	l.setFlags(ins, name, current, source, result)
+	switch name {
+	case "xadd":
+		sum := l.operation(ins, core.OpAdd, []core.Operand{l.value(current), l.value(source)}, bits, effects)
+		l.writePlace(ins, destination, sum)
+		if srcOK && !sourcePlace.memory {
+			l.writePlace(ins, sourcePlace, current)
+		}
+		l.setFlags(ins, "add", current, source, sum)
+	case "cmpxchg":
+		accName := l.accumulatorForBits(bits)
+		acc := l.readRegister(ins.address, accName, bits)
+		eq := l.operation(ins, core.OpEqual, []core.Operand{l.value(acc), l.value(current)}, 1, core.EffectNone)
+		nextDst := l.operation(ins, core.OpSelect, []core.Operand{l.value(eq), l.value(source), l.value(current)}, bits, effects)
+		l.writePlace(ins, destination, nextDst)
+		nextAcc := l.operation(ins, core.OpSelect, []core.Operand{l.value(eq), l.value(acc), l.value(current)}, bits, core.EffectNone)
+		l.writeRegister(ins.address, accName, bits, nextAcc)
+		l.setFlags(ins, "cmp", acc, current)
+	default:
+		result := l.operation(ins, core.OpIntrinsic, []core.Operand{
+			symbolOperand("x86." + name), l.value(current), l.value(source),
+		}, bits, effects)
+		l.writePlace(ins, destination, result)
+		l.setFlags(ins, name, current, source, result)
+	}
+}
+
+func (l *lifter) accumulatorForBits(bits uint16) string {
+	switch bits {
+	case 8:
+		return "al"
+	case 16:
+		return "ax"
+	case 32:
+		return "eax"
+	default:
+		if l.profile.Accumulator != "" {
+			return l.profile.Accumulator
+		}
+		return "rax"
+	}
 }
 
 // stringOperation lifts the REP-prefixed string moves and comparisons. The
@@ -310,16 +348,25 @@ func (l *lifter) bitModify(ins instruction, name string) {
 
 // timestamp lifts RDTSC, RDTSCP, RDPMC and CPUID. They read architectural
 // state into registers; the values are not modeled, so the operation stays an
-// intrinsic that writes the ABI-defined outputs.
+// intrinsic that writes all ABI-defined output registers.
 func (l *lifter) timestamp(ins instruction) {
 	name := "x86." + x86OpName(ins.inst.Op)
-	low := "eax"
-	high := "edx"
-	if ins.inst.Op == x86asm.CPUID {
-		low, high = "eax", "ebx"
+	var outputs []string
+	var inputs []core.Operand
+	inputs = append(inputs, symbolOperand(name))
+	switch ins.inst.Op {
+	case x86asm.CPUID:
+		leaf := l.readRegister(ins.address, "eax", 32)
+		subleaf := l.readRegister(ins.address, "ecx", 32)
+		inputs = append(inputs, l.value(leaf), l.value(subleaf))
+		outputs = []string{"eax", "ebx", "ecx", "edx"}
+	case x86asm.RDTSCP:
+		outputs = []string{"eax", "edx", "ecx"}
+	default:
+		outputs = []string{"eax", "edx"}
 	}
-	l.emit(core.OpIntrinsic, []core.Operand{symbolOperand(name)}, nil, nil, core.EffectUnknown|core.EffectReadRegister, ins.address)
-	for _, register := range []string{low, high} {
+	l.emit(core.OpIntrinsic, inputs, nil, nil, core.EffectUnknown|core.EffectReadRegister, ins.address)
+	for _, register := range outputs {
 		value := l.newValue(core.TypeInteger, 32)
 		l.emit(core.OpIntrinsic, []core.Operand{symbolOperand(name + "." + register)}, []core.Value{value}, nil, core.EffectWriteRegister|core.EffectUnknown, ins.address)
 		l.writeRegister(ins.address, register, 32, value.ID)

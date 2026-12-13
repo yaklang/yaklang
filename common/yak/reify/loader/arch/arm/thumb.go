@@ -249,6 +249,7 @@ func decodeThumbRegion(ctx context.Context, request core.ParseRequest, diagnosti
 			raw:        raw,
 			inst:       decoded.inst,
 			size:       size,
+			thumb:      true,
 			text:       decoded.text,
 			compare:    decoded.compare,
 			opaque:     decoded.opaque,

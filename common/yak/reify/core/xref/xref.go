@@ -144,6 +144,9 @@ type Options struct {
 
 // Scan finds direct references to the requested addresses.
 func Scan(ctx context.Context, artifact *core.Artifact, options Options) (*Result, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if artifact == nil {
 		return nil, fmt.Errorf("xref: nil artifact")
 	}
@@ -210,7 +213,11 @@ func Scan(ctx context.Context, artifact *core.Artifact, options Options) (*Resul
 		}
 		emit("boundaries", 0, 0, 0, true)
 		discovered, _, err := asm2lowir.DiscoverContext(ctx, artifact, asm2lowir.WithAll())
-		if err == nil {
+		if err != nil {
+			if ctx.Err() != nil {
+				return nil, ctx.Err()
+			}
+		} else {
 			boundaries = discovered
 		}
 		emit("boundaries", 1, 1, 0, true)
@@ -218,9 +225,14 @@ func Scan(ctx context.Context, artifact *core.Artifact, options Options) (*Resul
 		boundaries = options.Boundaries
 	}
 	result := &Result{Refs: make([]Ref, 0), Boundaries: boundaries}
-	seenFrom := make(map[uint64]bool)
+	type seenKey struct {
+		from uint64
+		to   uint64
+		kind core.XrefKind
+	}
+	seenRef := make(map[seenKey]bool)
 	add := func(entry Ref) bool {
-		if len(seenFrom) >= maxRefs {
+		if len(seenRef) >= maxRefs {
 			return false
 		}
 		if len(targets) > 0 && !targets[entry.To] {
@@ -229,10 +241,11 @@ func Scan(ctx context.Context, artifact *core.Artifact, options Options) (*Resul
 		if len(targets) == 0 && !mapped(artifact, entry.To) {
 			return true
 		}
-		if seenFrom[entry.From] {
+		k := seenKey{from: entry.From, to: entry.To, kind: entry.Kind}
+		if seenRef[k] {
 			return true
 		}
-		seenFrom[entry.From] = true
+		seenRef[k] = true
 		if entry.Section == "" {
 			entry.Section = sectionName(artifact, entry.From)
 		}
@@ -246,8 +259,12 @@ func Scan(ctx context.Context, artifact *core.Artifact, options Options) (*Resul
 	if len(targets) > 0 {
 		targetFilter = targets
 	}
+	var execSections []core.Region
+	if artifact.Hints != nil {
+		execSections = artifact.Hints.ExecSections
+	}
 	var totalExec uint64
-	for _, region := range artifact.Hints.ExecSections {
+	for _, region := range execSections {
 		totalExec += region.Size
 	}
 	var scannedExec uint64
@@ -255,7 +272,7 @@ func Scan(ctx context.Context, artifact *core.Artifact, options Options) (*Resul
 		totalExec = 0
 	}
 regionLoop:
-	for _, region := range artifact.Hints.ExecSections {
+	for _, region := range execSections {
 		if options.SkipInstructions {
 			break
 		}
@@ -302,6 +319,9 @@ regionLoop:
 			scannedExec += window.Size
 			emit("exec", scannedExec, totalExec, len(result.Refs), false)
 			if err != nil {
+				if ctx.Err() != nil {
+					return nil, ctx.Err()
+				}
 				result.Diagnostics = append(result.Diagnostics, core.Diagnostic{
 					Code:    "xref-scan",
 					Message: fmt.Sprintf("region 0x%x: %v", window.Address, err),

@@ -10,22 +10,21 @@ func DropUnreachable(function *core.Function) {
 	if function == nil || len(function.Blocks) == 0 {
 		return
 	}
-	at := make(map[core.BlockID]bool, len(function.Blocks))
-	for _, block := range function.Blocks {
-		at[block.ID] = true
+	byID := make(map[core.BlockID]*core.Block, len(function.Blocks))
+	for i := range function.Blocks {
+		byID[function.Blocks[i].ID] = &function.Blocks[i]
 	}
 	reachable := make(map[core.BlockID]bool, len(function.Blocks))
 	queue := []core.BlockID{function.Blocks[0].ID}
 	reachable[queue[0]] = true
-	for len(queue) > 0 {
-		id := queue[0]
-		queue = queue[1:]
-		block, ok := blockByID(function, id)
+	for head := 0; head < len(queue); head++ {
+		id := queue[head]
+		block, ok := byID[id]
 		if !ok {
 			continue
 		}
-		for _, target := range blockTargets(block) {
-			if reachable[target] || !at[target] {
+		for _, target := range blockTargets(*block) {
+			if reachable[target] || byID[target] == nil {
 				continue
 			}
 			reachable[target] = true
@@ -61,15 +60,6 @@ func DropUnreachable(function *core.Function) {
 			last.Operands = nil
 		}
 	}
-}
-
-func blockByID(function *core.Function, id core.BlockID) (core.Block, bool) {
-	for _, block := range function.Blocks {
-		if block.ID == id {
-			return block, true
-		}
-	}
-	return core.Block{}, false
 }
 
 func blockTargets(block core.Block) []core.BlockID {

@@ -211,31 +211,32 @@ type ssaEmitter struct {
 	hasVec128      bool
 	usedVecHelpers map[string]bool
 
-	fn             *ssa.Function
-	dfn            *Function
-	savedFrameSlot bool
-	frame          ssamachine.Frame
-	frameSize      int64
-	frameAbove     int64
-	frameID        int
-	params         []*Local
-	paramNames     map[int64]string
-	locals         []*ssaLocal
-	valueNames     map[int64]string
-	valueTypes     map[int64]*CType
-	declared       map[int64]bool
-	stmtValues     map[int64]bool
-	phiValues      map[int64]bool
-	loadResults    map[int64]*ssamachine.Effect
-	loadResultIDs  map[int64]bool
-	effectUsedIDs  map[int64]bool
-	pointerAlias   map[int64]*ssaLocal
-	effects        map[int64][]*ssamachine.Effect
-	startEffect    []*ssamachine.Effect
-	startEmitted   bool
-	blocks         map[int64]*ssa.BasicBlock
-	predIndex      map[int64]map[int64]int
-	names          map[string]int
+	fn                *ssa.Function
+	dfn               *Function
+	savedFrameSlot    bool
+	frame             ssamachine.Frame
+	frameSize         int64
+	frameAbove        int64
+	frameID           int
+	params            []*Local
+	paramNames        map[int64]string
+	locals            []*ssaLocal
+	valueNames        map[int64]string
+	valueTypes        map[int64]*CType
+	declared          map[int64]bool
+	stmtValues        map[int64]bool
+	phiValues         map[int64]bool
+	loadResults       map[int64]*ssamachine.Effect
+	loadResultIDs     map[int64]bool
+	effectUsedIDs     map[int64]bool
+	pointerAlias      map[int64]*ssaLocal
+	effects           map[int64][]*ssamachine.Effect
+	blockStartEffects map[int64][]*ssamachine.Effect
+	startEffect       []*ssamachine.Effect
+	startEmitted      bool
+	blocks            map[int64]*ssa.BasicBlock
+	predIndex         map[int64]map[int64]int
+	names             map[string]int
 
 	sourceRanges []sourceRange
 }
@@ -293,9 +294,49 @@ func (e *ssaEmitter) selectFunctions() []*ssa.Function {
 	if start == nil {
 		return ordered
 	}
+	byAddr := make(map[uint64]*ssa.Function, len(byName))
+	if e.machine != nil {
+		for _, meta := range e.machine.Functions {
+			if meta.Address != 0 && meta.Name != "" {
+				if target := byName[meta.Name]; target != nil {
+					byAddr[meta.Address] = target
+				}
+			}
+		}
+	}
+	if e.artifact != nil && e.artifact.Image != nil {
+		for _, sym := range e.artifact.Image.Symbols {
+			if sym.Address == 0 || sym.Name == "" {
+				continue
+			}
+			if target := byName[sym.Name]; target != nil {
+				if _, exists := byAddr[sym.Address]; !exists {
+					byAddr[sym.Address] = target
+				}
+			}
+		}
+	}
 	seen := make(map[*ssa.Function]bool)
 	var result []*ssa.Function
 	queue := []*ssa.Function{start}
+	enqueueConstTarget := func(val ssa.Value) {
+		if val == nil {
+			return
+		}
+		if fn, ok := val.(*ssa.Function); ok && fn != nil {
+			if target := byName[fn.GetName()]; target != nil && !seen[target] {
+				queue = append(queue, target)
+			}
+			return
+		}
+		if constant, ok := ssa.ToConstInst(val); ok && constant != nil {
+			if addr, ok := constAddress(constant); ok {
+				if target := byAddr[addr]; target != nil && !seen[target] {
+					queue = append(queue, target)
+				}
+			}
+		}
+	}
 	for len(queue) > 0 {
 		function := queue[0]
 		queue = queue[1:]
@@ -314,21 +355,25 @@ func (e *ssaEmitter) selectFunctions() []*ssa.Function {
 				if !ok || instruction == nil {
 					continue
 				}
-				call, ok := ssa.ToCall(instruction)
-				if !ok || call == nil {
-					continue
+				if call, ok := ssa.ToCall(instruction); ok && call != nil {
+					if callee, ok := call.GetValueById(call.Method); ok {
+						enqueueConstTarget(callee)
+					}
+					for _, argID := range call.Args {
+						if argVal, ok := call.GetValueById(argID); ok {
+							enqueueConstTarget(argVal)
+						}
+					}
 				}
-				callee, ok := call.GetValueById(call.Method)
-				if !ok {
-					continue
+				enqueueConstTarget(instruction)
+				for _, op := range instruction.GetValues() {
+					enqueueConstTarget(op)
 				}
-				calleeFunction, ok := callee.(*ssa.Function)
-				if !ok || calleeFunction == nil {
-					continue
-				}
-				if target := byName[calleeFunction.GetName()]; target != nil {
-					queue = append(queue, target)
-				}
+			}
+		}
+		if e.machine != nil {
+			for _, eff := range e.machine.Effects[function] {
+				enqueueConstTarget(eff.Value)
 			}
 		}
 	}
@@ -562,19 +607,23 @@ func (e *ssaEmitter) emitDataRelocations() {
 		}
 		e.out.WriteString("};\n")
 	}
+	slotType := "uint64_t"
+	if ptrSize == 4 {
+		slotType = "uint32_t"
+	}
 	e.out.WriteString("static __attribute__((constructor)) void __reify_relocate_data(void) {\n")
 	for idx, pair := range pairs {
 		srcName := e.data.blobs[pair.src].name
 		dstName := e.data.blobs[pair.dst].name
 		entries := dataRelocs[pair]
 		fmt.Fprintf(&e.out, "    for (size_t i = 0; i < %d; i++) {\n", len(entries))
-		fmt.Fprintf(&e.out, "        uintptr_t p = (uintptr_t)(%s + __reify_reloc_%d[i][1]);\n", dstName, idx)
+		fmt.Fprintf(&e.out, "        %s p = (%s)(uintptr_t)(%s + __reify_reloc_%d[i][1]);\n", slotType, slotType, dstName, idx)
 		fmt.Fprintf(&e.out, "        memcpy(%s + __reify_reloc_%d[i][0], &p, sizeof(p));\n", srcName, idx)
 		e.out.WriteString("    }\n")
 	}
 	for _, fr := range fnRelocs {
 		srcName := e.data.blobs[fr.srcIdx].name
-		fmt.Fprintf(&e.out, "    { uintptr_t p = (uintptr_t)(&%s); memcpy(%s + %du, &p, sizeof(p)); }\n", fr.cName, srcName, fr.srcOff)
+		fmt.Fprintf(&e.out, "    { %s p = (%s)(uintptr_t)(&%s); memcpy(%s + %du, &p, sizeof(p)); }\n", slotType, slotType, fr.cName, srcName, fr.srcOff)
 	}
 	e.out.WriteString("}\n")
 }
@@ -1166,6 +1215,7 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 	e.pointerAlias = make(map[int64]*ssaLocal)
 	e.names = make(map[string]int)
 	e.effects = make(map[int64][]*ssamachine.Effect)
+	e.blockStartEffects = make(map[int64][]*ssamachine.Effect)
 	e.startEffect = nil
 	e.startEmitted = false
 	e.blocks = make(map[int64]*ssa.BasicBlock)
@@ -1714,10 +1764,30 @@ func (e *ssaEmitter) collectPointerAliases() {
 			e.valueNames[c.phi.GetId()] = c.name
 		}
 	}
-	var pointerLocals []*ssaLocal
-	for _, local := range e.locals {
-		if local.Local.Type != nil && local.Local.Type.Kind == TypePointer {
-			pointerLocals = append(pointerLocals, local)
+	// Only bind a value to a pointer local when that local is written exactly
+	// once in the function and every use of the value occurs in the same block
+	// at/after the store (or is the store itself). Without single-def and
+	// ordering checks, `p = malloc(); p->x = 1; local = p;` would emit
+	// `local->x = 1;` while `local` is still NULL.
+	localStoreCount := make(map[*ssaLocal]int)
+	for _, effect := range e.machine.Effects[e.fn] {
+		if effect.Kind != ssamachine.Store || effect.Address == nil {
+			continue
+		}
+		info := e.analyze(effect.Address, 0)
+		if info.failed || info.local == nil || info.disp != info.local.Offset {
+			continue
+		}
+		localStoreCount[info.local]++
+	}
+	instPosInBlock := make(map[int64]int)
+	for _, blockID := range e.fn.Blocks {
+		blk, ok := e.fn.GetBasicBlockByID(blockID)
+		if !ok || blk == nil {
+			continue
+		}
+		for pos, id := range blk.Insts {
+			instPosInBlock[id] = pos
 		}
 	}
 	for _, effect := range e.machine.Effects[e.fn] {
@@ -1728,26 +1798,64 @@ func (e *ssaEmitter) collectPointerAliases() {
 		if info.failed || info.local == nil || info.disp != info.local.Offset {
 			continue
 		}
-		if info.local.Local.Type != nil && info.local.Local.Type.Kind == TypePointer {
-			if _, exists := e.pointerAlias[effect.Value.GetId()]; !exists {
-				e.pointerAlias[effect.Value.GetId()] = info.local
+		if localStoreCount[info.local] != 1 {
+			continue
+		}
+		if info.local.Local.Type == nil || info.local.Local.Type.Kind != TypePointer {
+			continue
+		}
+		valID := effect.Value.GetId()
+		if _, exists := e.pointerAlias[valID]; exists {
+			continue
+		}
+		// Ensure the store occurs immediately upon/after the definition without
+		// any dereference of valID preceding the store in the same block.
+		storeBlock := effect.Block
+		storePos := -1
+		if effect.After != nil {
+			if pos, ok := instPosInBlock[effect.After.GetId()]; ok {
+				storePos = pos
 			}
 		}
-	}
-	if len(pointerLocals) == 1 {
-		for _, effect := range e.machine.Effects[e.fn] {
-			if effect.Kind != ssamachine.Store || effect.Value == nil {
+		unsafeOrder := false
+		for _, other := range e.machine.Effects[e.fn] {
+			if other.Address == nil {
 				continue
 			}
-			if _, ok := ssa.ToCall(effect.Value); ok {
-				e.pointerAlias[effect.Value.GetId()] = pointerLocals[0]
+			if other.Address.GetId() == valID {
+				if storeBlock == nil || other.Block == nil || other.Block.GetId() != storeBlock.GetId() {
+					if other.Sequence < effect.Sequence {
+						unsafeOrder = true
+						break
+					}
+				} else if other.Sequence < effect.Sequence {
+					unsafeOrder = true
+					break
+				}
 			}
+		}
+		if !unsafeOrder && storeBlock != nil && storePos >= 0 {
+			for _, user := range effect.Value.GetUsers() {
+				if user == nil || user.GetBlock() == nil {
+					continue
+				}
+				if user.GetBlock().GetId() == storeBlock.GetId() {
+					if uPos, ok := instPosInBlock[user.GetId()]; ok && uPos <= storePos {
+						unsafeOrder = true
+						break
+					}
+				}
+			}
+		}
+		if !unsafeOrder {
+			e.pointerAlias[valID] = info.local
 		}
 	}
 }
 
 func (e *ssaEmitter) collectEffects() {
-	for _, effect := range e.machine.Effects[e.fn] {
+	for i := range e.machine.Effects[e.fn] {
+		effect := &e.machine.Effects[e.fn][i]
 		if effect.Address != nil {
 			e.effectUsedIDs[effect.Address.GetId()] = true
 		}
@@ -1756,16 +1864,20 @@ func (e *ssaEmitter) collectEffects() {
 		}
 		if effect.Kind == ssamachine.Load && effect.Result != nil && isLoadMarker(effect.Result) {
 			e.loadResultIDs[effect.Result.GetId()] = true
-			e.loadResults[effect.Result.GetId()] = &effect
+			e.loadResults[effect.Result.GetId()] = effect
 		}
 		anchor := int64(0)
 		if effect.After != nil {
 			anchor = effect.After.GetId()
 		}
 		if anchor == 0 {
-			e.startEffect = append(e.startEffect, &effect)
+			if effect.Block != nil {
+				e.blockStartEffects[effect.Block.GetId()] = append(e.blockStartEffects[effect.Block.GetId()], effect)
+			} else {
+				e.startEffect = append(e.startEffect, effect)
+			}
 		} else {
-			e.effects[anchor] = append(e.effects[anchor], &effect)
+			e.effects[anchor] = append(e.effects[anchor], effect)
 		}
 	}
 }
@@ -1867,7 +1979,7 @@ func (e *ssaEmitter) collectValues() {
 		}
 	}
 	seen := make(map[int64]bool, len(queue))
-	for len(queue) > 0 && len(seen) < 20000 {
+	for len(queue) > 0 {
 		id := queue[0]
 		queue = queue[1:]
 		if seen[id] {
@@ -1965,11 +2077,34 @@ func (e *ssaEmitter) valueOrder() []int64 {
 	return ids
 }
 
+const maxFrameExtentBytes = int64(16 << 20) // 16 MiB sane stack frame ceiling
+
 func (e *ssaEmitter) frameExtents() (below, above int64) {
 	below = int64(64)
 	above = int64(64) // reserve Win64 shadow/home space and positive stack slots above frame
-	if e.frame.SP < 0 {
+	if e.frame.SP < 0 && e.frame.SP > -maxFrameExtentBytes {
 		below = -e.frame.SP + 64
+	} else if e.frame.SP <= -maxFrameExtentBytes {
+		below = maxFrameExtentBytes
+	}
+	updateDisp := func(disp, pad int64) {
+		if disp < 0 {
+			if disp <= -maxFrameExtentBytes {
+				below = maxFrameExtentBytes
+				return
+			}
+			if want := -disp + pad; want > below {
+				below = want
+			}
+		} else {
+			if disp >= maxFrameExtentBytes {
+				above = maxFrameExtentBytes
+				return
+			}
+			if want := disp + pad; want > above {
+				above = want
+			}
+		}
 	}
 	update := func(effect *ssamachine.Effect) {
 		if effect == nil || effect.Address == nil {
@@ -1979,17 +2114,14 @@ func (e *ssaEmitter) frameExtents() (below, above int64) {
 		if info.base != "frame" {
 			return
 		}
-		if info.disp < 0 {
-			if want := -info.disp + 32; want > below {
-				below = want
-			}
-		} else {
-			if want := info.disp + 32; want > above {
-				above = want
-			}
-		}
+		updateDisp(info.disp, 32)
 	}
 	for _, effects := range e.effects {
+		for _, effect := range effects {
+			update(effect)
+		}
+	}
+	for _, effects := range e.blockStartEffects {
 		for _, effect := range effects {
 			update(effect)
 		}
@@ -2020,18 +2152,18 @@ func (e *ssaEmitter) frameExtents() (below, above int64) {
 					if addrVal, ok := call.GetValueById(call.Args[0]); ok && addrVal != nil {
 						info := e.analyze(addrVal, 0)
 						if info.base == "frame" {
-							if info.disp < 0 {
-								if want := -info.disp + 48; want > below {
-									below = want
-								}
-							} else if want := info.disp + 48; want > above {
-								above = want
-							}
+							updateDisp(info.disp, 48)
 						}
 					}
 				}
 			}
 		}
+	}
+	if below > maxFrameExtentBytes {
+		below = maxFrameExtentBytes
+	}
+	if above > maxFrameExtentBytes {
+		above = maxFrameExtentBytes
 	}
 	return (below + 15) &^ 15, (above + 15) &^ 15
 }
@@ -2050,15 +2182,17 @@ func (e *ssaEmitter) uniqueLocal(name string) string {
 
 func (e *ssaEmitter) block(block *ssa.BasicBlock) {
 	fmt.Fprintf(&e.out, "L_%s: ;\n", sanitize(block.GetName()))
-	// An effect anchored at the entry has no preceding value; it belongs to
-	// the function prologue, not to every block. Repeating it at each label
-	// emits the same load hundreds of times and lets a later block overwrite
-	// the value an earlier block already used.
+	// Emit block-less entry effects once at function entry, and emit each
+	// block's own unanchored effects strictly at the head of that block so a
+	// conditional store (`if (p) *p = v;`) is never hoisted past its guard.
 	if !e.startEmitted {
 		for _, effect := range e.startEffect {
 			e.effect(effect)
 		}
 		e.startEmitted = true
+	}
+	for _, effect := range e.blockStartEffects[block.GetId()] {
+		e.effect(effect)
 	}
 	for _, id := range block.Insts {
 		if e.ctx.Err() != nil {
@@ -2072,19 +2206,23 @@ func (e *ssaEmitter) block(block *ssa.BasicBlock) {
 		start := e.out.Len()
 		func() {
 			if ifInstruction, ok := instruction.(*ssa.If); ok {
+				e.emitEffects(id)
 				e.branch(block, ifInstruction)
 				return
 			}
 			if jump, ok := instruction.(*ssa.Jump); ok {
+				e.emitEffects(id)
 				e.jump(block, jump)
 				return
 			}
 			if ret, ok := instruction.(*ssa.Return); ok {
+				e.emitEffects(id)
 				e.returnValue(ret)
 				return
 			}
 			value, ok := instruction.(ssa.Value)
 			if !ok {
+				e.emitEffects(id)
 				return
 			}
 			e.emitValue(value)
@@ -2530,10 +2668,15 @@ func (e *ssaEmitter) valueExpression(value ssa.Value, depth int) string {
 				leftText = fmt.Sprintf("((uintptr_t)(%s))", leftText)
 				rightText = fmt.Sprintf("((uintptr_t)(%s))", rightText)
 			}
-			// A 32-bit subtraction is carried as an unsigned constant. Render
-			// it as a subtraction instead of adding 4294963200.
-			leftMagnitude, leftNegative := negativeConstant(left)
-			rightMagnitude, rightNegative := negativeConstant(right)
+			// Only interpret unsigned 32-bit values in [0x80000000, 0xffffffff]
+			// as negative displacements for 32-bit operations, never for 64-bit
+			// arithmetic (which would corrupt 64-bit constants like 0x9e3779b9ULL).
+			opBits := 64
+			if resT := e.cType(binop.GetType()); resT != nil && resT.Bits > 0 && resT.Bits <= 32 {
+				opBits = int(resT.Bits)
+			}
+			leftMagnitude, leftNegative := negativeConstantForWidth(left, opBits)
+			rightMagnitude, rightNegative := negativeConstantForWidth(right, opBits)
 			if binop.Op == ssa.OpAdd {
 				switch {
 				case leftNegative && rightNegative:
@@ -2542,7 +2685,7 @@ func (e *ssaEmitter) valueExpression(value ssa.Value, depth int) string {
 					if rightPtr {
 						return fmt.Sprintf("((uintptr_t)(%s) - 0x%xULL)", rightText, leftMagnitude)
 					}
-					return fmt.Sprintf("(0x%xULL - %s)", leftMagnitude, rightText)
+					return fmt.Sprintf("(%s - 0x%xULL)", rightText, leftMagnitude)
 				case rightNegative:
 					return fmt.Sprintf("(%s - 0x%xULL)", leftText, rightMagnitude)
 				}
@@ -2632,13 +2775,13 @@ func (e *ssaEmitter) valueExpression(value ssa.Value, depth int) string {
 				}
 				leftText = fmt.Sprintf("((%s)(uintptr_t)(%s))", leftCType, leftText)
 			}
-			rightText = fmt.Sprintf("((uint64_t)(uintptr_t)(%s))", rightText)
+			rightText = uint64Cast(rightText, rightPtr)
 		case ssa.OpAnd, ssa.OpOr, ssa.OpXor, ssa.OpShl:
-			leftText = fmt.Sprintf("((uint64_t)(uintptr_t)(%s))", leftText)
-			rightText = fmt.Sprintf("((uint64_t)(uintptr_t)(%s))", rightText)
+			leftText = uint64Cast(leftText, leftPtr)
+			rightText = uint64Cast(rightText, rightPtr)
 		case ssa.OpAndNot:
-			leftText = fmt.Sprintf("((uint64_t)(uintptr_t)(%s))", leftText)
-			rightText = fmt.Sprintf("(~((uint64_t)(uintptr_t)(%s)))", rightText)
+			leftText = uint64Cast(leftText, leftPtr)
+			rightText = fmt.Sprintf("(~%s)", uint64Cast(rightText, rightPtr))
 		}
 		expr := fmt.Sprintf("(%s %s %s)", leftText, operator, rightText)
 		switch binop.Op {
@@ -3563,10 +3706,20 @@ func tlsBaseExpression(name string) (string, bool) {
 	}
 }
 
-// negativeConstant reports a constant that represents a negative number: a
-// signed value below zero, or a 32-bit unsigned value with the high bit set.
-// The second form is how a u32 subtraction survives into a 64-bit add.
-func negativeConstant(value ssa.Value) (uint64, bool) {
+// uint64Cast avoids routing non-pointer 64-bit integers through (uintptr_t),
+// which would truncate high 32 bits when compiled on a 32-bit target (-m32).
+func uint64Cast(expr string, isPtr bool) string {
+	if isPtr {
+		return fmt.Sprintf("((uint64_t)(uintptr_t)(%s))", expr)
+	}
+	return fmt.Sprintf("((uint64_t)(%s))", expr)
+}
+
+// negativeConstantForWidth reports a constant representing a negative number.
+// Signed values below zero always fold; unsigned 32-bit values in
+// [0x80000000, 0xffffffff] only fold for <=32-bit operations so 64-bit
+// constants (such as 0x9e3779b9ULL) are never corrupted.
+func negativeConstantForWidth(value ssa.Value, opBits int) (uint64, bool) {
 	if value == nil {
 		return 0, false
 	}
@@ -3574,12 +3727,13 @@ func negativeConstant(value ssa.Value) (uint64, bool) {
 	if !ok {
 		return 0, false
 	}
+	allowU32Sign := opBits > 0 && opBits <= 32
 	switch raw := constant.GetRawValue().(type) {
 	case int:
 		if raw < 0 {
 			return uint64(-raw), true
 		}
-		if uint64(raw) >= 1<<31 && uint64(raw) < 1<<32 {
+		if allowU32Sign && uint64(raw) >= 1<<31 && uint64(raw) < 1<<32 {
 			return uint64(1<<32) - uint64(raw), true
 		}
 	case int8:
@@ -3598,23 +3752,27 @@ func negativeConstant(value ssa.Value) (uint64, bool) {
 		if raw < 0 {
 			return uint64(-raw), true
 		}
-		if uint64(raw) >= 1<<31 && uint64(raw) < 1<<32 {
+		if allowU32Sign && uint64(raw) >= 1<<31 && uint64(raw) < 1<<32 {
 			return uint64(1<<32) - uint64(raw), true
 		}
 	case uint32:
-		if raw >= 1<<31 {
+		if allowU32Sign && raw >= 1<<31 {
 			return uint64(1<<32) - uint64(raw), true
 		}
 	case uint:
-		if uint64(raw) >= 1<<31 && uint64(raw) < 1<<32 {
+		if allowU32Sign && uint64(raw) >= 1<<31 && uint64(raw) < 1<<32 {
 			return uint64(1<<32) - uint64(raw), true
 		}
 	case uint64:
-		if raw >= 1<<31 && raw < 1<<32 {
+		if allowU32Sign && raw >= 1<<31 && raw < 1<<32 {
 			return uint64(1<<32) - raw, true
 		}
 	}
 	return 0, false
+}
+
+func negativeConstant(value ssa.Value) (uint64, bool) {
+	return negativeConstantForWidth(value, 32)
 }
 
 func (e *ssaEmitter) integerExpression(value uint64, constant *ssa.ConstInst) string {
@@ -4801,6 +4959,7 @@ type ssaData struct {
 	codeOnly bool
 	blobs    []*dataBlob
 	index    map[uint64]int
+	sorted   bool
 }
 
 func newSSAData(artifact *core.Artifact, external bool) *ssaData {
@@ -4864,6 +5023,11 @@ func (d *ssaData) ensure(address uint64) (*dataBlob, uint64, bool) {
 		blob.bytes = d.read(base, size)
 	}
 	d.index[base] = len(d.blobs)
+	if len(d.blobs) > 0 && base < d.blobs[len(d.blobs)-1].base {
+		d.sorted = false
+	} else if len(d.blobs) == 0 {
+		d.sorted = true
+	}
 	d.blobs = append(d.blobs, blob)
 	return blob, address - base, true
 }
@@ -4872,6 +5036,18 @@ func (d *ssaData) ensure(address uint64) (*dataBlob, uint64, bool) {
 // coalesce the covering blob can start before the aligned window of address, so
 // a lookup by window base is not enough.
 func (d *ssaData) containing(address uint64) (*dataBlob, uint64, bool) {
+	if d.sorted && len(d.blobs) > 0 {
+		pos := sort.Search(len(d.blobs), func(i int) bool {
+			return d.blobs[i].base > address
+		}) - 1
+		if pos >= 0 {
+			blob := d.blobs[pos]
+			if address >= blob.base && address-blob.base < blob.size {
+				return blob, address - blob.base, true
+			}
+		}
+		return nil, 0, false
+	}
 	for _, blob := range d.blobs {
 		if address >= blob.base && address-blob.base < blob.size {
 			return blob, address - blob.base, true
@@ -4886,10 +5062,12 @@ func (d *ssaData) containing(address uint64) (*dataBlob, uint64, bool) {
 // memory that the C translation unit does not define.
 func (d *ssaData) coalesce() {
 	if len(d.blobs) < 2 {
+		d.sorted = true
 		d.reindex()
 		return
 	}
 	sort.Slice(d.blobs, func(i, j int) bool { return d.blobs[i].base < d.blobs[j].base })
+	d.sorted = true
 	merged := make([]*dataBlob, 0, len(d.blobs))
 	for _, blob := range d.blobs {
 		if len(merged) > 0 {

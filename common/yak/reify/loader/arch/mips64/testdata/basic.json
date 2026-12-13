@@ -152,8 +152,9 @@
       "block b1 @ 0x1600",
       "  0x1600  v1:i64 = read_register %a0 [read_register]",
       "  0x1600  v2:i64 = read_register %a1 [read_register]",
-      "  0x1600  v3:i64 = xor v1, v2",
-      "  0x1600  write_register %v0, v3 [write_register]",
+      "  0x1600  v3:i64 = or v1, v2",
+      "  0x1600  v4:i64 = not v3",
+      "  0x1600  write_register %v0, v4 [write_register]",
       "  0x1604  trap @region-end [may_trap, unknown]"
     ]
   },
@@ -330,7 +331,7 @@
       "block b1 @ 0x2000",
       "  0x2000  v1:i64 = read_register %a0 [read_register]",
       "  0x2000  v2:i64 = read_register %a1 [read_register]",
-      "  0x2000  v3:i64 = slt v1, v2",
+      "  0x2000  v3:i64 = ult v1, v2",
       "  0x2000  write_register %v0, v3 [write_register]",
       "  0x2004  trap @region-end [may_trap, unknown]"
     ]
@@ -398,7 +399,7 @@
       "function sub_0x2400 @ 0x2400",
       "block b1 @ 0x2400",
       "  0x2400  call 0x2404 [call, may_trap, unknown]",
-      "  0x2400  v1:i64 = constant 0x2404",
+      "  0x2400  v1:i64 = constant 0x2408",
       "  0x2400  write_register %ra, v1 [write_register]",
       "  0x2404  jump -> b2",
       "block b2 @ 0x2404",
@@ -416,10 +417,10 @@
       "target: linux/mips64 (64-bit, big-endian)",
       "function sub_0x2500 @ 0x2500",
       "block b1 @ 0x2500",
-      "  0x2504  nop",
       "  0x2500  v1:i64 = read_register %a0 [read_register]",
       "  0x2500  v2:i64 = read_register %a1 [read_register]",
       "  0x2500  v3:i1 = eq v1, v2",
+      "  0x2504  nop",
       "  0x2500  branch v3 [unknown]"
     ]
   },
@@ -433,11 +434,11 @@
       "target: linux/mips64 (64-bit, big-endian)",
       "function sub_0x2600 @ 0x2600",
       "block b1 @ 0x2600",
-      "  0x2604  nop",
       "  0x2600  v1:i64 = read_register %a0 [read_register]",
       "  0x2600  v2:i64 = read_register %a1 [read_register]",
       "  0x2600  v3:i1 = eq v1, v2",
       "  0x2600  v4:i1 = not v3",
+      "  0x2604  nop",
       "  0x2600  branch v4 [unknown]"
     ]
   },

@@ -138,8 +138,6 @@
       "  0x5004  call @printf [call, may_trap, unknown]",
       "  0x5004  v4:i64 = constant 0x5008",
       "  0x5004  write_register %x1, v4 [write_register]",
-      "  0x5008  jump -> b2",
-      "block b2 @ 0x5008",
       "  0x5008  v5:i64 = constant 0x0",
       "  0x5008  v6:i64 = constant 0x0",
       "  0x5008  v7:i64 = add v5, v6",

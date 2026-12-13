@@ -1,6 +1,7 @@
 package reify
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"math"
@@ -245,9 +246,9 @@ func ExtractFromArtifact(artifact *core.Artifact, request ExtractRequest) *Extra
 			}
 		}
 		result.Size = uint64(end)
-		result.RawBytes = data[:end]
-		result.StringValue = string(data[:end])
-		result.Encoding = encodingOf(data[:end])
+		result.RawBytes = bytes.Clone(data[:end])
+		result.StringValue = string(result.RawBytes)
+		result.Encoding = encodingOf(result.RawBytes)
 		if nul >= 0 {
 			// A terminator inside the available bytes completes the string even
 			// when the section ended before the max-byte cap.

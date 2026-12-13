@@ -138,21 +138,31 @@ func TestLiftArithmetic(t *testing.T) {
 
 // TestBranchTarget checks the PC-relative offset, which is a byte count.
 func TestBranchTarget(t *testing.T) {
-	// b .+0x10 : the decoder reports this form scaled by sixty-four kilobytes,
-	// while the call forms report bytes directly.
-	code := regionBytes(t, 0x50000004)
-	reader, _ := core.NewByteReader("test", bytes.NewReader(code), int64(len(code)))
-	decoded, err := decodeInstructions(context.Background(),
-		core.ParseRequest{Target: targetLoong64(), Address: 0x11000, Reader: reader}, &diagnostics{})
-	if err != nil {
-		t.Fatal(err)
+	// LoongArch I26 layout places offs[15:0] in bits [25:10] and offs[25:16] in
+	// bits [9:0]. Thus b .+0x10 (+4 words) encodes as 0x50001000, and a 64 KiB
+	// branch b .+0x10000 (+0x4000 words) encodes as 0x51000000.
+	cases := []struct {
+		word uint32
+		want uint64
+	}{
+		{word: 0x50001000, want: 0x11010},
+		{word: 0x51000000, want: 0x21000},
 	}
-	target, ok := branchTarget(nameOf(decoded[0].inst.Op), args(decoded[0].inst), 0x11000)
-	if !ok {
-		t.Fatal("no target")
-	}
-	if target != 0x11010 {
-		t.Fatalf("target = %#x, want %#x", target, 0x11010)
+	for _, tc := range cases {
+		code := regionBytes(t, tc.word)
+		reader, _ := core.NewByteReader("test", bytes.NewReader(code), int64(len(code)))
+		decoded, err := decodeInstructions(context.Background(),
+			core.ParseRequest{Target: targetLoong64(), Address: 0x11000, Reader: reader}, &diagnostics{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		target, ok := branchTarget(nameOf(decoded[0].inst.Op), args(decoded[0].inst), 0x11000)
+		if !ok {
+			t.Fatalf("word %#x: no target", tc.word)
+		}
+		if target != tc.want {
+			t.Fatalf("word %#x: target = %#x, want %#x", tc.word, target, tc.want)
+		}
 	}
 }
 

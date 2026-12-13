@@ -152,12 +152,12 @@ func buildFunctions(profile Profile, decoded []instruction, start, end uint64, d
 		if target, ok := branchTarget(ins); ok {
 			if target >= start && target < end {
 				starts[target] = true
-			} else if !isCall(ins.inst.Op) {
+			} else if !isCallInst(ins.inst) {
 				diagnostics.add("branch-target-outside-region",
 					fmt.Sprintf("control transfer at 0x%x targets 0x%x outside the decoded region", ins.address, target))
 			}
 		}
-		if isTerminator(ins.inst.Op) {
+		if isTerminatorInst(ins.inst) {
 			starts[next] = true
 		}
 	}

@@ -93,7 +93,7 @@ func (l *lifter) lift(ins instruction) {
 	case name == "maskeqz" || name == "masknez":
 		l.selectMask(ins, name)
 		return
-	case isCall(name):
+	case isCall(name) || isIndirectCall(ins.inst):
 		l.call(ins)
 		return
 	case isBranch(name):
@@ -308,9 +308,35 @@ var _ = strings.ToLower
 
 // --- control flow -----------------------------------------------------------
 
-// call lifts a call. LoongArch writes the return address into r1.
+// call lifts a direct (bl) or indirect (jirl rd!=r0) call. LoongArch writes
+// the return address into r1 (or rd for jirl).
 func (l *lifter) call(ins instruction) {
-	target, ok := branchTarget(nameOf(ins.inst.Op), args(ins.inst), ins.address)
+	name := nameOf(ins.inst.Op)
+	if trimmed(name) == "jirl" {
+		operands := args(ins.inst)
+		if len(operands) < 2 {
+			l.unsupported(ins)
+			return
+		}
+		rd, _, rdOK := argRegister(operands[0])
+		base, _, baseOK := argRegister(operands[1])
+		if !rdOK || !baseOK {
+			l.unsupported(ins)
+			return
+		}
+		disp := int64(0)
+		if len(operands) >= 3 {
+			if imm, ok := signedImmediate(operands[2]); ok {
+				disp = imm
+			}
+		}
+		pointer := l.pointerFrom(ins.address, l.addressFromBase(ins, base, disp))
+		l.emit(core.OpCall, []core.Operand{l.value(pointer)}, nil, nil,
+			core.EffectCall|core.EffectMayTrap|core.EffectUnknown, ins.address)
+		l.writeRegister(ins.address, rd, addressBits, l.constant(ins.address, ins.address+uint64(ins.size), addressBits))
+		return
+	}
+	target, ok := branchTarget(name, args(ins.inst), ins.address)
 	if !ok {
 		l.unsupported(ins)
 		return
@@ -404,8 +430,9 @@ func (l *lifter) condition(ins instruction, name string, operands []loong64asm.A
 	case "bgtz":
 		left, right = right, left
 	case "blez":
+		// left <= 0  <=>  !(0 < left)
 		left, right = right, left
-		negated = false
+		negated = true
 	}
 	result := l.operation(ins, kind, []core.Operand{l.value(left), l.value(right)}, 1, core.EffectNone)
 	if negated {
@@ -427,13 +454,19 @@ func (l *lifter) jump(ins instruction) {
 	}
 	if trimmed(name) == "jirl" {
 		operands := args(ins.inst)
-		if len(operands) >= 2 && isReturnRegister(operands[1]) {
+		disp := int64(0)
+		if len(operands) >= 3 {
+			if imm, ok := signedImmediate(operands[2]); ok {
+				disp = imm
+			}
+		}
+		if len(operands) >= 2 && isReturnRegister(operands[1]) && disp == 0 {
 			l.emit(core.OpReturn, nil, nil, nil, core.EffectMayTrap|core.EffectUnknown, ins.address)
 			return
 		}
 		if len(operands) >= 2 {
-			if value, ok := l.source(ins, operands[1], addressBits); ok {
-				pointer := l.pointerFrom(ins.address, value)
+			if base, _, ok := argRegister(operands[1]); ok {
+				pointer := l.pointerFrom(ins.address, l.addressFromBase(ins, base, disp))
 				l.emit(core.OpJump, []core.Operand{l.value(pointer)}, nil, nil, core.EffectUnknown, ins.address)
 				return
 			}

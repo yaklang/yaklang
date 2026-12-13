@@ -3,6 +3,7 @@ package ssadb
 import (
 	"context"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -88,15 +89,26 @@ func dropProgramRowCache[T any](parent *utils.CacheEx[*utils.CacheExWithKey[int6
 	if parent == nil {
 		return
 	}
-	if child, ok := parent.Get(name); ok && child != nil {
-		child.Close()
+	suffix := "\x00" + name
+	var keys []string
+	parent.ForEach(func(key string, _ *utils.CacheExWithKey[int64, T]) {
+		if key == name || strings.HasSuffix(key, suffix) {
+			keys = append(keys, key)
+		}
+	})
+	for _, key := range keys {
+		if child, ok := parent.Get(key); ok && child != nil {
+			child.Close()
+		}
+		parent.Delete(key)
 	}
-	parent.Delete(name)
 }
 
 func deleteCache(progName string) {
 	dropProgramRowCache(irCodeCaches(), progName)
 	dropProgramRowCache(irTypeCaches(), progName)
+	DropIrConstValueCache(progName)
+	dropIrCodeWriteCounter(progName)
 	invalidateOffsetCache(progName)
 	forgetOffsetCacheProgram(progName)
 }

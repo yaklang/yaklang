@@ -2,6 +2,7 @@ package x86
 
 import (
 	"context"
+	"encoding/binary"
 	"sort"
 
 	"golang.org/x/arch/x86/x86asm"
@@ -209,7 +210,11 @@ func (s *boundaryScanner) addFunctionStarts() {
 
 // addEHFrame inserts one boundary per FDE range. CFI is not executed.
 func (s *boundaryScanner) addEHFrame() {
-	for _, entry := range ehframe.Entries(s.hints.EHFrame, s.hints.EHFrameAddr) {
+	ptrSize := int(s.profile.Bits / 8)
+	if ptrSize != 4 && ptrSize != 8 {
+		ptrSize = 8
+	}
+	for _, entry := range ehframe.EntriesWithOrder(s.hints.EHFrame, s.hints.EHFrameAddr, binary.LittleEndian, ptrSize) {
 		s.add(entry.Location, entry.Range, "", core.BoundaryEHFrame, priorityEHFrame)
 	}
 }
@@ -286,6 +291,11 @@ func (s *boundaryScanner) decodeInRegion(region *core.Region, address uint64) (x
 	}
 	if len(data) >= 4 && data[0] == 0xf3 && data[1] == 0x0f && data[2] == 0x1e && (data[3] == 0xfa || data[3] == 0xfb) {
 		return x86asm.Inst{Op: x86asm.NOP, Len: 4}, true
+	}
+	if vectorPrefix(s.profile.Mode, data) {
+		if decoded, err := decodeVector(s.profile.Mode, data, address); err == nil && decoded.size > 0 {
+			return x86asm.Inst{Op: x86asm.NOP, Len: decoded.size}, true
+		}
 	}
 	inst, err := x86asm.Decode(data, s.profile.Mode)
 	if err != nil || inst.Len <= 0 {

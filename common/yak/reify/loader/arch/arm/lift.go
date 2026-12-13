@@ -296,7 +296,11 @@ func (l *lifter) rawOperand(ins instruction, index int, arg armasm.Arg) (core.Op
 		return l.value(l.addressFromBase(ins, base, offset)), true
 	}
 	if offset, ok := pcRelative(arg); ok {
-		return l.value(l.pointerConstant(ins.address, ins.address+8+uint64(offset))), true
+		pcBias := uint64(8)
+		if ins.thumb {
+			pcBias = 4
+		}
+		return l.value(l.pointerConstant(ins.address, ins.address+pcBias+uint64(offset))), true
 	}
 	return core.Operand{}, false
 }

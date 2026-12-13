@@ -126,6 +126,7 @@ func (c *converter) recordSIMDLoad(target ssa.Value, width int64) {
 		ByteWidth:  width,
 		Flags:      int64(ssadb.MemOpFlagVector),
 	})
+	c.markMemoryRead(target.GetId(), true)
 }
 
 // lowerIntrinsic translates architecture-specific data-processing intrinsics

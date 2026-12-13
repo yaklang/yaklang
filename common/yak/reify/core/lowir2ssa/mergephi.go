@@ -31,38 +31,72 @@ func (c *converter) planMergePhis(function core.Function) {
 	}
 	preds := make(map[core.BlockID][]core.BlockID, len(function.Blocks))
 	succs := make(map[core.BlockID][]core.BlockID, len(function.Blocks))
+	type edgePair struct{ from, to core.BlockID }
+	seenEdges := make(map[edgePair]struct{}, len(function.Blocks)*2)
 	for _, block := range function.Blocks {
 		for _, target := range blockSuccessors(block) {
 			if !known[target] {
 				continue
 			}
-			succs[block.ID] = appendUniqueBlock(succs[block.ID], target)
-			preds[target] = appendUniqueBlock(preds[target], block.ID)
+			ep := edgePair{from: block.ID, to: target}
+			if _, dup := seenEdges[ep]; dup {
+				continue
+			}
+			seenEdges[ep] = struct{}{}
+			succs[block.ID] = append(succs[block.ID], target)
+			preds[target] = append(preds[target], block.ID)
 		}
 	}
 	c.predsOf = preds
 	entry := function.Blocks[0].ID
 	c.idom = dominators(c.ctx, entry, preds, succs)
+	c.domChildRem = make(map[core.BlockID]int, len(c.idom))
+	for node, parent := range c.idom {
+		if node != parent && parent != 0 {
+			c.domChildRem[parent]++
+		}
+	}
 	frontier := dominanceFrontier(c.ctx, preds, c.idom)
 	c.frontier = frontier
-	defs := make(map[string][]core.BlockID)
 	// order keeps the registers in the order the function first writes them, which
 	// fixes phi identifiers without sorting on every walk.
 	var order []string
+	defs := make(map[string][]core.BlockID)
+	type defPair struct {
+		key string
+		id  core.BlockID
+	}
+	seenDefs := make(map[defPair]struct{})
+	addDef := func(key string, blockID core.BlockID) {
+		if _, seen := defs[key]; !seen {
+			order = append(order, key)
+		}
+		dp := defPair{key: key, id: blockID}
+		if _, dup := seenDefs[dp]; dup {
+			return
+		}
+		seenDefs[dp] = struct{}{}
+		defs[key] = append(defs[key], blockID)
+	}
 	retCanonical := ""
 	if ret := c.returnRegister(); ret != "" {
 		retCanonical = c.registerView(ret, 0).canonical
+	}
+	var flagDefs []core.BlockID
+	flagDefSeen := make(map[core.BlockID]bool)
+	addFlagDef := func(blockID core.BlockID) {
+		if !flagDefSeen[blockID] {
+			flagDefSeen[blockID] = true
+			flagDefs = append(flagDefs, blockID)
+		}
 	}
 	for _, block := range function.Blocks {
 		for _, instruction := range block.Instructions {
 			if instruction.Kind == core.OpCall {
 				if retCanonical != "" {
-					key := "reg:" + retCanonical
-					if _, seen := defs[key]; !seen {
-						order = append(order, key)
-					}
-					defs[key] = appendUniqueBlock(defs[key], block.ID)
+					addDef("reg:"+retCanonical, block.ID)
 				}
+				addFlagDef(block.ID)
 				continue
 			}
 			if instruction.Kind != core.OpWriteRegister || len(instruction.Operands) == 0 {
@@ -70,16 +104,37 @@ func (c *converter) planMergePhis(function core.Function) {
 			}
 			operand := instruction.Operands[0]
 			view := c.registerView(operand.Name, operand.Type.Bits)
-			if view.canonical == "" || c.isFlagsRegister(view.canonical) {
-				// A comparison result is bound to its own flag value, not merged as
-				// data: the condition read looks the comparison up by value id.
+			if view.canonical == "" {
 				continue
 			}
-			key := "reg:" + view.canonical
-			if _, seen := defs[key]; !seen {
-				order = append(order, key)
+			if c.isFlagsRegister(view.canonical) {
+				// A comparison result is bound to its own flag value, not merged as
+				// data: track its defining blocks so join blocks on the dominance
+				// frontier invalidate stale ancestor comparisons.
+				addFlagDef(block.ID)
+				continue
 			}
-			defs[key] = appendUniqueBlock(defs[key], block.ID)
+			addDef("reg:"+view.canonical, block.ID)
+		}
+	}
+	if len(flagDefs) > 0 {
+		work := append([]core.BlockID(nil), flagDefs...)
+		inSeed := flagDefSeen
+		for len(work) > 0 {
+			if c.ctx.Err() != nil {
+				break
+			}
+			b := work[0]
+			work = work[1:]
+			for _, join := range frontier[b] {
+				if c.flagJoinInvalid[join] {
+					continue
+				}
+				c.flagJoinInvalid[join] = true
+				if !inSeed[join] {
+					work = append(work, join)
+				}
+			}
 		}
 	}
 	// phi identifiers and the printed text follow that order, so nothing here
@@ -240,6 +295,7 @@ func (c *converter) outgoingRegisterValue(blockID core.BlockID, key string) ssa.
 	node := blockID
 	var found ssa.Value
 	maxSteps := len(c.idom) + 2
+	isFlagKey := strings.HasPrefix(key, "reg:") && c.isFlagsRegister(strings.TrimPrefix(key, "reg:"))
 	for steps := 0; steps <= maxSteps; steps++ {
 		if node != c.current {
 			if c.convertedBlocks[node] {
@@ -257,6 +313,12 @@ func (c *converter) outgoingRegisterValue(blockID core.BlockID, key string) ssa.
 				found = value
 				break
 			}
+		}
+		if isFlagKey && c.flagJoinInvalid[node] {
+			// A join block on the dominance frontier of competing flag-writing
+			// branches must not inherit a stale comparison from an ancestor above
+			// the branch.
+			break
 		}
 		if phis := c.mergePhis[node]; phis != nil {
 			if phi := phis[key]; phi != nil {
@@ -294,75 +356,95 @@ func appendUniqueBlock(list []core.BlockID, value core.BlockID) []core.BlockID {
 }
 
 // dominators computes the immediate dominator of every reachable block with the
-// iterative algorithm, which only needs a reverse postorder.
+// Cooper-Harvey-Kennedy iterative algorithm over dense 0..N-1 reverse-postorder
+// indices so large flattened CFGs run without per-step map lookups.
 func dominators(ctx context.Context, entry core.BlockID, preds, succs map[core.BlockID][]core.BlockID) map[core.BlockID]core.BlockID {
 	order := reversePostorder(entry, succs)
-	position := make(map[core.BlockID]int, len(order))
-	for index, id := range order {
-		position[id] = index
+	n := len(order)
+	if n == 0 {
+		return nil
 	}
-	idom := map[core.BlockID]core.BlockID{entry: entry}
-	intersect := func(left, right core.BlockID) core.BlockID {
+	posOf := make(map[core.BlockID]int, n)
+	for index, id := range order {
+		posOf[id] = index
+	}
+	predIdx := make([][]int, n)
+	for i, id := range order {
+		ps := preds[id]
+		if len(ps) == 0 {
+			continue
+		}
+		list := make([]int, 0, len(ps))
+		for _, p := range ps {
+			if pi, ok := posOf[p]; ok {
+				list = append(list, pi)
+			}
+		}
+		predIdx[i] = list
+	}
+	idomIdx := make([]int, n)
+	for i := range idomIdx {
+		idomIdx[i] = -1
+	}
+	idomIdx[0] = 0
+	maxSteps := n*2 + 8
+	intersect := func(a, b int) int {
 		steps := 0
-		maxSteps := len(order)*2 + 8
-		for left != right {
-			for position[left] > position[right] {
-				next, ok := idom[left]
-				if !ok || next == left || position[next] >= position[left] {
-					return entry
+		for a != b {
+			for a > b {
+				next := idomIdx[a]
+				if next < 0 || next >= a {
+					return 0
 				}
-				left = next
+				a = next
 				steps++
 				if steps > maxSteps {
-					return entry
+					return 0
 				}
 			}
-			for position[right] > position[left] {
-				next, ok := idom[right]
-				if !ok || next == right || position[next] >= position[right] {
-					return entry
+			for b > a {
+				next := idomIdx[b]
+				if next < 0 || next >= b {
+					return 0
 				}
-				right = next
+				b = next
 				steps++
 				if steps > maxSteps {
-					return entry
+					return 0
 				}
 			}
 		}
-		return left
+		return a
 	}
 	changed := true
-	maxIters := len(order)*2 + 16
+	maxIters := n*2 + 16
 	for iter := 0; changed && iter < maxIters; iter++ {
 		changed = false
-		for _, id := range order {
-			if ctx.Err() != nil {
+		for i := 1; i < n; i++ {
+			if i&255 == 0 && ctx.Err() != nil {
 				return nil
 			}
-			if id == entry {
-				continue
-			}
-			var candidate core.BlockID
-			for _, pred := range preds[id] {
-				if _, ok := position[pred]; !ok {
+			candidate := -1
+			for _, pi := range predIdx[i] {
+				if idomIdx[pi] < 0 {
 					continue
 				}
-				if _, known := idom[pred]; !known {
+				if candidate < 0 {
+					candidate = pi
 					continue
 				}
-				if candidate == 0 {
-					candidate = pred
-					continue
-				}
-				candidate = intersect(pred, candidate)
+				candidate = intersect(pi, candidate)
 			}
-			if candidate == 0 {
-				continue
-			}
-			if current, ok := idom[id]; !ok || current != candidate {
-				idom[id] = candidate
+			if candidate >= 0 && idomIdx[i] != candidate {
+				idomIdx[i] = candidate
 				changed = true
 			}
+		}
+	}
+	idom := make(map[core.BlockID]core.BlockID, n)
+	for i, id := range order {
+		if idomIdx[i] >= 0 {
+			idom[id] = order[idomIdx[i]]
 		}
 	}
 	return idom
@@ -399,33 +481,69 @@ func reversePostorder(entry core.BlockID, succs map[core.BlockID][]core.BlockID)
 }
 
 // dominanceFrontier returns, for every block, the join points its definitions
-// reach.
+// reach, using dense 0..N-1 indices and a timestamp array for O(1) dedup.
 func dominanceFrontier(ctx context.Context, preds map[core.BlockID][]core.BlockID, idom map[core.BlockID]core.BlockID) map[core.BlockID][]core.BlockID {
-	frontier := make(map[core.BlockID][]core.BlockID)
-	for id, blockPreds := range preds {
-		if ctx.Err() != nil {
-			return nil
+	n := len(idom)
+	if n == 0 {
+		return nil
+	}
+	idxOf := make(map[core.BlockID]int, n)
+	idOf := make([]core.BlockID, 0, n)
+	for id := range idom {
+		idxOf[id] = len(idOf)
+		idOf = append(idOf, id)
+	}
+	idomIdx := make([]int, n)
+	for i, id := range idOf {
+		if parent, ok := idom[id]; ok {
+			if pi, ok := idxOf[parent]; ok {
+				idomIdx[i] = pi
+			} else {
+				idomIdx[i] = i
+			}
+		} else {
+			idomIdx[i] = i
 		}
+	}
+	frontierIdx := make([][]core.BlockID, n)
+	seenStamp := make([]int, n)
+	stamp := 0
+	for id, blockPreds := range preds {
 		if len(blockPreds) < 2 {
 			continue
 		}
-		parent, ok := idom[id]
+		if stamp&255 == 0 && ctx.Err() != nil {
+			return nil
+		}
+		joinIdx, ok := idxOf[id]
 		if !ok {
 			continue
 		}
+		parentIdx := idomIdx[joinIdx]
+		stamp++
 		for _, pred := range blockPreds {
-			if _, reachable := idom[pred]; !reachable {
+			runner, reachable := idxOf[pred]
+			if !reachable {
 				continue
 			}
-			runner := pred
-			for runner != parent {
-				frontier[runner] = appendUniqueBlock(frontier[runner], id)
-				next, ok := idom[runner]
-				if !ok || next == runner {
+			for runner != parentIdx {
+				if seenStamp[runner] == stamp {
+					break
+				}
+				seenStamp[runner] = stamp
+				frontierIdx[runner] = append(frontierIdx[runner], id)
+				next := idomIdx[runner]
+				if next == runner {
 					break
 				}
 				runner = next
 			}
+		}
+	}
+	frontier := make(map[core.BlockID][]core.BlockID, n)
+	for i, list := range frontierIdx {
+		if len(list) > 0 {
+			frontier[idOf[i]] = list
 		}
 	}
 	return frontier

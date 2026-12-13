@@ -36,11 +36,20 @@ func (c *converter) classifyMemorySlot(key string, operand core.Operand) memoryS
 }
 
 func (c *converter) isConstantCoreValue(id core.ValueID, depth int, visiting map[core.ValueID]bool) bool {
+	if c.constCoreMemo != nil {
+		if cached, ok := c.constCoreMemo[id]; ok {
+			return cached
+		}
+	}
 	if depth > 16 || visiting[id] {
 		return false
 	}
 	if value, ok := c.values[id]; ok && value != nil {
 		if _, isConst := ssa.ToConstInst(value); isConst {
+			if c.constCoreMemo == nil {
+				c.constCoreMemo = make(map[core.ValueID]bool, 64)
+			}
+			c.constCoreMemo[id] = true
 			return true
 		}
 	}
@@ -49,22 +58,31 @@ func (c *converter) isConstantCoreValue(id core.ValueID, depth int, visiting map
 		return false
 	}
 	visiting[id] = true
-	defer delete(visiting, id)
+	res := false
 	switch def.Kind {
 	case core.OpConstant:
-		return true
+		res = true
 	case core.OpCopy:
-		return len(def.Operands) > 0 && def.Operands[0].Kind == core.OperandValue &&
+		res = len(def.Operands) > 0 && def.Operands[0].Kind == core.OperandValue &&
 			c.isConstantCoreValue(def.Operands[0].Value, depth+1, visiting)
-	default:
-		return false
 	}
+	delete(visiting, id)
+	if c.constCoreMemo == nil {
+		c.constCoreMemo = make(map[core.ValueID]bool, 64)
+	}
+	c.constCoreMemo[id] = res
+	return res
 }
 
 // isFixedFrameAddress reports whether id computes a constant offset from the
 // stack or frame pointer (for example rsp + 0x18). Indexed accesses such as
 // rsp + rdx + 0x18 return false so array/slice stores stay observable.
 func (c *converter) isFixedFrameAddress(id core.ValueID, depth int, visiting map[core.ValueID]bool) bool {
+	if c.fixedFrameMemo != nil {
+		if cached, ok := c.fixedFrameMemo[id]; ok {
+			return cached
+		}
+	}
 	if depth > 16 || visiting[id] {
 		return false
 	}
@@ -73,44 +91,43 @@ func (c *converter) isFixedFrameAddress(id core.ValueID, depth int, visiting map
 		return false
 	}
 	visiting[id] = true
-	defer delete(visiting, id)
+	res := false
 	switch def.Kind {
 	case core.OpReadRegister:
-		if len(def.Operands) == 0 {
-			return false
+		if len(def.Operands) > 0 {
+			canonical := c.registerView(def.Operands[0].Name, def.Operands[0].Type.Bits).canonical
+			if canonical != "" {
+				if canonical == c.registerView(c.facts.Frame.StackPointer, 0).canonical {
+					res = true
+				} else if fp := c.facts.Frame.FramePointer; fp != "" && canonical == c.registerView(fp, 0).canonical {
+					res = true
+				}
+			}
 		}
-		canonical := c.registerView(def.Operands[0].Name, def.Operands[0].Type.Bits).canonical
-		if canonical == "" {
-			return false
-		}
-		if canonical == c.registerView(c.facts.Frame.StackPointer, 0).canonical {
-			return true
-		}
-		if fp := c.facts.Frame.FramePointer; fp != "" && canonical == c.registerView(fp, 0).canonical {
-			return true
-		}
-		return false
 	case core.OpCopy:
-		return len(def.Operands) > 0 && def.Operands[0].Kind == core.OperandValue &&
+		res = len(def.Operands) > 0 && def.Operands[0].Kind == core.OperandValue &&
 			c.isFixedFrameAddress(def.Operands[0].Value, depth+1, visiting)
 	case core.OpAdd:
-		if len(def.Operands) < 2 || def.Operands[0].Kind != core.OperandValue || def.Operands[1].Kind != core.OperandValue {
-			return false
+		if len(def.Operands) >= 2 && def.Operands[0].Kind == core.OperandValue && def.Operands[1].Kind == core.OperandValue {
+			a, b := def.Operands[0].Value, def.Operands[1].Value
+			if c.isFixedFrameAddress(a, depth+1, visiting) && c.isConstantCoreValue(b, depth+1, visiting) {
+				res = true
+			} else if c.isFixedFrameAddress(b, depth+1, visiting) && c.isConstantCoreValue(a, depth+1, visiting) {
+				res = true
+			}
 		}
-		a, b := def.Operands[0].Value, def.Operands[1].Value
-		if c.isFixedFrameAddress(a, depth+1, visiting) && c.isConstantCoreValue(b, depth+1, visiting) {
-			return true
-		}
-		return c.isFixedFrameAddress(b, depth+1, visiting) && c.isConstantCoreValue(a, depth+1, visiting)
 	case core.OpSub, core.OpAnd:
-		if len(def.Operands) < 2 || def.Operands[0].Kind != core.OperandValue || def.Operands[1].Kind != core.OperandValue {
-			return false
+		if len(def.Operands) >= 2 && def.Operands[0].Kind == core.OperandValue && def.Operands[1].Kind == core.OperandValue {
+			res = c.isFixedFrameAddress(def.Operands[0].Value, depth+1, visiting) &&
+				c.isConstantCoreValue(def.Operands[1].Value, depth+1, visiting)
 		}
-		return c.isFixedFrameAddress(def.Operands[0].Value, depth+1, visiting) &&
-			c.isConstantCoreValue(def.Operands[1].Value, depth+1, visiting)
-	default:
-		return false
 	}
+	delete(visiting, id)
+	if c.fixedFrameMemo == nil {
+		c.fixedFrameMemo = make(map[core.ValueID]bool, 64)
+	}
+	c.fixedFrameMemo[id] = res
+	return res
 }
 
 func memorySlotsMayAlias(key string, kind memorySlotKind, other string, otherKind memorySlotKind) bool {
@@ -130,21 +147,146 @@ func memorySlotsMayAlias(key string, kind memorySlotKind, other string, otherKin
 	return true
 }
 
+// slotInterval records a normalized byte interval `[start, start+width)` on a
+// named base (`entry_sp`, `sp`, `fp`, or `const`) so partial overlaps such as
+// 8-byte `[rsp+0x10]` vs 4-byte `[rsp+0x14]` or `[rbp-0x10]` vs `[rsp+0x20]`
+// properly invalidate each other.
+type slotInterval struct {
+	base  string
+	start int64
+	width int64
+	known bool
+}
+
+func slotIntervalsMayOverlap(a, b slotInterval) bool {
+	if !a.known || !b.known || a.base == "" || a.base != b.base {
+		return true
+	}
+	wA := a.width
+	if wA <= 0 {
+		wA = 16
+	}
+	wB := b.width
+	if wB <= 0 {
+		wB = 16
+	}
+	return a.start < b.start+wB && b.start < a.start+wA
+}
+
+type staticFrameResult struct {
+	base string
+	off  int64
+	ok   bool
+}
+
+// resolveStaticFrameOffset decomposes a LowIR frame address chain into
+// (canonicalBaseReg, signedByteDelta) so `add(rbp, -16)` and `sub(rbp, 16)`
+// map to the exact same interval even when frameParam is unavailable.
+func (c *converter) resolveStaticFrameOffset(id core.ValueID, depth int, visiting map[core.ValueID]bool) (string, int64, bool) {
+	if c.staticFrameMemo != nil {
+		if cached, ok := c.staticFrameMemo[id]; ok {
+			return cached.base, cached.off, cached.ok
+		}
+	}
+	if depth > 16 || visiting[id] {
+		return "", 0, false
+	}
+	def, ok := c.defs[id]
+	if !ok {
+		return "", 0, false
+	}
+	visiting[id] = true
+	var res staticFrameResult
+	switch def.Kind {
+	case core.OpReadRegister:
+		if len(def.Operands) > 0 {
+			canon := c.registerView(def.Operands[0].Name, def.Operands[0].Type.Bits).canonical
+			if canon != "" {
+				if canon == c.registerView(c.facts.Frame.StackPointer, 0).canonical {
+					res = staticFrameResult{base: canon, ok: true}
+				} else if fp := c.facts.Frame.FramePointer; fp != "" && canon == c.registerView(fp, 0).canonical {
+					res = staticFrameResult{base: canon, ok: true}
+				}
+			}
+		}
+	case core.OpCopy:
+		if len(def.Operands) > 0 && def.Operands[0].Kind == core.OperandValue {
+			res.base, res.off, res.ok = c.resolveStaticFrameOffset(def.Operands[0].Value, depth+1, visiting)
+		}
+	case core.OpAdd:
+		if len(def.Operands) >= 2 && def.Operands[0].Kind == core.OperandValue && def.Operands[1].Kind == core.OperandValue {
+			if base, off, ok := c.resolveStaticFrameOffset(def.Operands[0].Value, depth+1, visiting); ok {
+				if imm, okImm := c.constantAddress(def.Operands[1].Value); okImm {
+					res = staticFrameResult{base: base, off: off + int64(imm), ok: true}
+				}
+			}
+			if !res.ok {
+				if base, off, ok := c.resolveStaticFrameOffset(def.Operands[1].Value, depth+1, visiting); ok {
+					if imm, okImm := c.constantAddress(def.Operands[0].Value); okImm {
+						res = staticFrameResult{base: base, off: off + int64(imm), ok: true}
+					}
+				}
+			}
+		}
+	case core.OpSub:
+		if len(def.Operands) >= 2 && def.Operands[0].Kind == core.OperandValue && def.Operands[1].Kind == core.OperandValue {
+			if base, off, ok := c.resolveStaticFrameOffset(def.Operands[0].Value, depth+1, visiting); ok {
+				if imm, okImm := c.constantAddress(def.Operands[1].Value); okImm {
+					res = staticFrameResult{base: base, off: off - int64(imm), ok: true}
+				}
+			}
+		}
+	}
+	delete(visiting, id)
+	if c.staticFrameMemo == nil {
+		c.staticFrameMemo = make(map[core.ValueID]staticFrameResult, 64)
+	}
+	c.staticFrameMemo[id] = res
+	return res.base, res.off, res.ok
+}
+
+func (c *converter) slotIntervalOf(kind memorySlotKind, operand core.Operand, width int64) slotInterval {
+	switch kind {
+	case memorySlotFrame:
+		if val := c.operandValue(operand); val != nil {
+			if off, ok := c.frameOffsetValue(val, 0); ok {
+				return slotInterval{base: "entry_sp", start: off, width: width, known: true}
+			}
+		}
+		if operand.Kind == core.OperandValue {
+			if base, off, ok := c.resolveStaticFrameOffset(operand.Value, 0, make(map[core.ValueID]bool)); ok {
+				return slotInterval{base: "reg:" + base, start: off, width: width, known: true}
+			}
+		}
+		return slotInterval{}
+	case memorySlotConstant:
+		if operand.Kind == core.OperandValue {
+			if addr, ok := c.constantAddress(operand.Value); ok {
+				return slotInterval{base: "const", start: int64(addr), width: width, known: true}
+			}
+		}
+		return slotInterval{}
+	default:
+		return slotInterval{}
+	}
+}
+
 // memState snapshots the per-block memory forwarding table at the end of a
 // converted basic block so sibling branches never leak stores into each other
 // and join blocks invalidate slots modified on competing paths.
 type memState struct {
-	valid map[string]bool
-	kind  map[string]memorySlotKind
-	val   map[string]ssa.Value
+	valid    map[string]bool
+	kind     map[string]memorySlotKind
+	val      map[string]ssa.Value
+	width    map[string]int64
+	interval map[string]slotInterval
 }
 
 // detectFrameAddressEscape reports whether function passes any stack/frame
 // address to a call (directly via an argument register or indirectly by storing
 // a non-bare frame address into memory, such as a cdecl stack argument or local
-// pointer variable). Prologue frame-pointer saves (`push rbp` / `[rbp-8] = rbp`)
-// are excluded so ordinary stack frames without escaping locals keep full slot
-// forwarding.
+// pointer variable). Propagates frame-derived registers across CFG edges via
+// fixed-point iteration so cross-block frame escapes are never missed.
 func (c *converter) detectFrameAddressEscape(function core.Function) bool {
 	spCanon := ""
 	if sp := c.facts.Frame.StackPointer; sp != "" {
@@ -164,31 +306,67 @@ func (c *converter) detectFrameAddressEscape(function core.Function) bool {
 		}
 	}
 	hasCall := false
-	for _, block := range function.Blocks {
+	blockByID := make(map[core.BlockID]int, len(function.Blocks))
+	succs := make([][]int, len(function.Blocks))
+	for i, block := range function.Blocks {
+		blockByID[block.ID] = i
 		for _, inst := range block.Instructions {
 			if inst.Kind == core.OpCall {
 				hasCall = true
-				break
 			}
-		}
-		if hasCall {
-			break
 		}
 	}
 	if !hasCall {
 		return false
 	}
-	for _, block := range function.Blocks {
-		frameReg := make(map[string]bool)
+	for i, block := range function.Blocks {
+		if len(block.Instructions) == 0 {
+			continue
+		}
+		last := block.Instructions[len(block.Instructions)-1]
+		for _, target := range last.Targets {
+			if dst, ok := blockByID[target]; ok {
+				succs[i] = append(succs[i], dst)
+			}
+		}
+	}
+
+	inReg := make([]map[string]bool, len(function.Blocks))
+	for i := range function.Blocks {
+		m := make(map[string]bool, 4)
 		if spCanon != "" {
-			frameReg[spCanon] = true
+			m[spCanon] = true
 		}
 		if fpCanon != "" {
-			frameReg[fpCanon] = true
+			m[fpCanon] = true
+		}
+		inReg[i] = m
+	}
+	inQueue := make([]bool, len(function.Blocks))
+	queue := make([]int, 0, len(function.Blocks))
+	for i := range function.Blocks {
+		queue = append(queue, i)
+		inQueue[i] = true
+	}
+	// Monotone union dataflow over registers holding frame-derived addresses.
+	// At most O(|B| * |Regs|) iterations; cap total visits defensively.
+	maxVisits := len(function.Blocks)*8 + 64
+	visits := 0
+	for len(queue) > 0 && visits < maxVisits {
+		visits++
+		bIdx := queue[0]
+		queue = queue[1:]
+		inQueue[bIdx] = false
+
+		frameReg := make(map[string]bool, len(inReg[bIdx])+2)
+		for k, v := range inReg[bIdx] {
+			if v {
+				frameReg[k] = true
+			}
 		}
 		frameVal := make(map[core.ValueID]bool)
 		bareFP := make(map[core.ValueID]bool)
-		for _, inst := range block.Instructions {
+		for _, inst := range function.Blocks[bIdx].Instructions {
 			switch inst.Kind {
 			case core.OpReadRegister:
 				if len(inst.Operands) == 0 || len(inst.Results) == 0 {
@@ -232,7 +410,11 @@ func (c *converter) detectFrameAddressEscape(function core.Function) bool {
 					frameReg[canon] = true
 					continue
 				}
-				frameReg[canon] = isFrame
+				if isFrame {
+					frameReg[canon] = true
+				} else {
+					delete(frameReg, canon)
+				}
 				if isFrame && argCanons[canon] {
 					return true
 				}
@@ -256,6 +438,19 @@ func (c *converter) detectFrameAddressEscape(function core.Function) bool {
 				}
 			}
 		}
+		for _, succIdx := range succs[bIdx] {
+			changed := false
+			for reg := range frameReg {
+				if !inReg[succIdx][reg] {
+					inReg[succIdx][reg] = true
+					changed = true
+				}
+			}
+			if changed && !inQueue[succIdx] {
+				inQueue[succIdx] = true
+				queue = append(queue, succIdx)
+			}
+		}
 	}
 	return false
 }
@@ -276,6 +471,8 @@ func (c *converter) planMemoryJoins(function core.Function) {
 	otherDefSet := make(map[core.BlockID]bool)
 	var callBlocks []core.BlockID
 	callBlockSet := make(map[core.BlockID]bool)
+	var vecStoreBlocks []core.BlockID
+	vecStoreSet := make(map[core.BlockID]bool)
 	for pos, block := range function.Blocks {
 		blockPos[block.ID] = pos
 		for _, inst := range block.Instructions {
@@ -283,6 +480,17 @@ func (c *converter) planMemoryJoins(function core.Function) {
 				if !callBlockSet[block.ID] {
 					callBlockSet[block.ID] = true
 					callBlocks = append(callBlocks, block.ID)
+				}
+				if !otherDefSet[block.ID] {
+					otherDefSet[block.ID] = true
+					otherDefs = append(otherDefs, block.ID)
+				}
+				continue
+			}
+			if inst.Kind == core.OpIntrinsic && len(inst.Operands) > 0 && inst.Operands[0].Kind == core.OperandSymbol && inst.Operands[0].Name == "vec.store128" {
+				if !vecStoreSet[block.ID] {
+					vecStoreSet[block.ID] = true
+					vecStoreBlocks = append(vecStoreBlocks, block.ID)
 				}
 				if !otherDefSet[block.ID] {
 					otherDefSet[block.ID] = true
@@ -347,6 +555,12 @@ func (c *converter) planMemoryJoins(function core.Function) {
 	}
 	if c.frameAddressEscapes && len(callBlocks) > 0 {
 		for join := range computeIDF(callBlocks) {
+			c.memJoinFrame[join] = true
+		}
+	}
+	if len(vecStoreBlocks) > 0 {
+		for join := range computeIDF(vecStoreBlocks) {
+			c.memJoinOther[join] = true
 			c.memJoinFrame[join] = true
 		}
 	}
@@ -434,6 +648,11 @@ func (c *converter) enterBlockMemory(blockID core.BlockID) {
 	c.memoryKind = resetMap(c.memoryKind)
 	c.memoryCurrent = resetMap(c.memoryCurrent)
 	c.memorySlotVal = resetMap(c.memorySlotVal)
+	c.memorySlotWidth = resetMap(c.memorySlotWidth)
+	c.memorySlotInterval = resetMap(c.memorySlotInterval)
+	c.validOther = resetMap(c.validOther)
+	c.validConst = resetMap(c.validConst)
+	c.validFrame = resetMap(c.validFrame)
 
 	if dom, ok := c.idom[blockID]; ok && dom != blockID && c.convertedBlocks[dom] {
 		if snap, ok := c.memBlockOut[dom]; ok {
@@ -442,33 +661,85 @@ func (c *converter) enterBlockMemory(blockID core.BlockID) {
 			}
 			for k, v := range snap.kind {
 				c.memoryKind[k] = v
+				if c.memoryValid[k] {
+					c.trackValidSlot(k, v)
+				}
 			}
 			for k, v := range snap.val {
 				c.memorySlotVal[k] = v
+			}
+			for k, v := range snap.width {
+				c.memorySlotWidth[k] = v
+			}
+			for k, v := range snap.interval {
+				c.memorySlotInterval[k] = v
+			}
+			if rem := c.domChildRem[dom]; rem > 0 {
+				if rem == 1 {
+					delete(c.memBlockOut, dom)
+					delete(c.domChildRem, dom)
+				} else {
+					c.domChildRem[dom] = rem - 1
+				}
 			}
 		}
 	}
 	if inv := c.memJoinInvalid[blockID]; len(inv) > 0 {
 		for key := range inv {
-			c.memoryValid[key] = false
-			delete(c.memorySlotVal, key)
+			c.invalidateMemorySlot(key)
 		}
 	}
 	if c.memJoinOther[blockID] {
-		for key, kind := range c.memoryKind {
-			if kind == memorySlotOther || kind == memorySlotConstant {
-				c.memoryValid[key] = false
-				delete(c.memorySlotVal, key)
-			}
-		}
+		c.invalidatePartition(memorySlotOther)
+		c.invalidatePartition(memorySlotConstant)
 	}
 	if c.memJoinFrame[blockID] {
-		for key, kind := range c.memoryKind {
-			if kind == memorySlotFrame {
-				c.memoryValid[key] = false
-				delete(c.memorySlotVal, key)
-			}
+		c.invalidatePartition(memorySlotFrame)
+	}
+}
+
+func (c *converter) trackValidSlot(key string, kind memorySlotKind) {
+	switch kind {
+	case memorySlotFrame:
+		if c.validFrame == nil {
+			c.validFrame = make(map[string]struct{})
 		}
+		c.validFrame[key] = struct{}{}
+	case memorySlotConstant:
+		if c.validConst == nil {
+			c.validConst = make(map[string]struct{})
+		}
+		c.validConst[key] = struct{}{}
+	default:
+		if c.validOther == nil {
+			c.validOther = make(map[string]struct{})
+		}
+		c.validOther[key] = struct{}{}
+	}
+}
+
+func (c *converter) invalidateMemorySlot(key string) {
+	c.memoryValid[key] = false
+	delete(c.memorySlotVal, key)
+	delete(c.validFrame, key)
+	delete(c.validConst, key)
+	delete(c.validOther, key)
+}
+
+func (c *converter) invalidatePartition(kind memorySlotKind) {
+	var set map[string]struct{}
+	switch kind {
+	case memorySlotFrame:
+		set = c.validFrame
+	case memorySlotConstant:
+		set = c.validConst
+	default:
+		set = c.validOther
+	}
+	for key := range set {
+		c.memoryValid[key] = false
+		delete(c.memorySlotVal, key)
+		delete(set, key)
 	}
 }
 
@@ -486,21 +757,25 @@ func (c *converter) invalidateMemoryOnCall(args []ssa.Value) {
 			}
 		}
 	}
-	for key, kind := range c.memoryKind {
-		if kind == memorySlotFrame && !invFrame {
-			continue
-		}
-		c.memoryValid[key] = false
-		delete(c.memorySlotVal, key)
+	c.invalidatePartition(memorySlotOther)
+	c.invalidatePartition(memorySlotConstant)
+	if invFrame {
+		c.invalidatePartition(memorySlotFrame)
 	}
 }
 
-// leaveBlockMemory snapshots the memory forwarding state leaving blockID.
+// leaveBlockMemory snapshots the memory forwarding state leaving blockID only
+// when blockID dominates at least one remaining child block.
 func (c *converter) leaveBlockMemory(blockID core.BlockID) {
+	if c.domChildRem[blockID] <= 0 {
+		return
+	}
 	snap := memState{
-		valid: make(map[string]bool, len(c.memoryValid)),
-		kind:  make(map[string]memorySlotKind, len(c.memoryKind)),
-		val:   make(map[string]ssa.Value, len(c.memorySlotVal)),
+		valid:    make(map[string]bool, len(c.memoryValid)),
+		kind:     make(map[string]memorySlotKind, len(c.memoryKind)),
+		val:      make(map[string]ssa.Value, len(c.memorySlotVal)),
+		width:    make(map[string]int64, len(c.memorySlotWidth)),
+		interval: make(map[string]slotInterval, len(c.memorySlotInterval)),
 	}
 	for k, v := range c.memoryValid {
 		snap.valid[k] = v
@@ -511,26 +786,59 @@ func (c *converter) leaveBlockMemory(blockID core.BlockID) {
 	for k, v := range c.memorySlotVal {
 		snap.val[k] = v
 	}
+	for k, v := range c.memorySlotWidth {
+		snap.width[k] = v
+	}
+	for k, v := range c.memorySlotInterval {
+		snap.interval[k] = v
+	}
 	c.memBlockOut[blockID] = snap
 }
 
 // recordMemoryStore marks the written slot as current and invalidates every slot
-// a later read can no longer trust. Without the invalidation a second store
-// through a different pointer would leave the first pointer's cached value in
-// place, and a reload through it would fold to a stale constant.
-func (c *converter) recordMemoryStore(key string, operand core.Operand) {
+// a later read can no longer trust, including partially overlapping byte ranges
+// within the same stack frame or constant address region.
+func (c *converter) recordMemoryStore(key string, operand core.Operand, storeWidth int64) {
 	kind := c.classifyMemorySlot(key, operand)
-	for other, otherKind := range c.memoryKind {
-		if other == key {
-			continue
+	iv := c.slotIntervalOf(kind, operand, storeWidth)
+	switch kind {
+	case memorySlotFrame:
+		c.invalidatePartition(memorySlotOther)
+		for otherKey := range c.validFrame {
+			if otherKey == key {
+				continue
+			}
+			if slotIntervalsMayOverlap(iv, c.memorySlotInterval[otherKey]) {
+				c.invalidateMemorySlot(otherKey)
+			}
 		}
-		if memorySlotsMayAlias(key, kind, other, otherKind) {
-			c.memoryValid[other] = false
-			delete(c.memorySlotVal, other)
+	case memorySlotConstant:
+		c.invalidatePartition(memorySlotOther)
+		for otherKey := range c.validConst {
+			if otherKey == key {
+				continue
+			}
+			if slotIntervalsMayOverlap(iv, c.memorySlotInterval[otherKey]) {
+				c.invalidateMemorySlot(otherKey)
+			}
 		}
+	default:
+		// An arbitrary pointer write may alias any currently valid slot.
+		c.invalidatePartition(memorySlotOther)
+		c.invalidatePartition(memorySlotConstant)
+		c.invalidatePartition(memorySlotFrame)
 	}
 	c.memoryKind[key] = kind
 	c.memoryValid[key] = true
+	if c.memorySlotWidth == nil {
+		c.memorySlotWidth = make(map[string]int64)
+	}
+	c.memorySlotWidth[key] = storeWidth
+	if c.memorySlotInterval == nil {
+		c.memorySlotInterval = make(map[string]slotInterval)
+	}
+	c.memorySlotInterval[key] = iv
+	c.trackValidSlot(key, kind)
 }
 
 func (c *converter) memoryValidAt(key string) bool {
@@ -569,6 +877,7 @@ func (c *converter) emitMemoryRead(instruction core.Instruction, address core.Op
 		read.SetType(typ)
 	}
 	ssa.RecordMemoryRead(read, addressValue, typ, frameSpill)
+	c.markMemoryRead(read.GetId(), false)
 	// A 128-bit vector load (e.g., AArch64 LDR/LDUR qN) covers two 8-byte
 	// machine words. Record the trailing word(s) with MemOpFlagVector so
 	// struct recovery sees the full accessed byte span without distorting the

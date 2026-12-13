@@ -211,7 +211,9 @@ func reachesOnlyMorestack(start core.BlockID, blockByID map[core.BlockID]int, bl
 func pruneDeadGuardInstructions(function *core.Function, guardIdx int, facts core.ArchFacts) {
 	guard := &function.Blocks[guardIdx]
 	maxVal := core.ValueID(0)
+	totalInsts := 0
 	for bi := range function.Blocks {
+		totalInsts += len(function.Blocks[bi].Instructions)
 		for _, inst := range function.Blocks[bi].Instructions {
 			for _, res := range inst.Results {
 				if res.ID > maxVal {
@@ -225,12 +227,12 @@ func pruneDeadGuardInstructions(function *core.Function, guardIdx int, facts cor
 			}
 		}
 	}
-	uses := make([]int32, int(maxVal)+1)
+	uses := newValueUseCounter(maxVal, totalInsts)
 	for bi := range function.Blocks {
 		for _, inst := range function.Blocks[bi].Instructions {
 			for _, op := range inst.Operands {
 				if op.Kind == core.OperandValue && op.Value > 0 && op.Value <= maxVal {
-					uses[op.Value]++
+					uses.inc(op.Value)
 				}
 			}
 		}
@@ -259,7 +261,7 @@ func pruneDeadGuardInstructions(function *core.Function, guardIdx int, facts cor
 			drop = true
 		} else if len(inst.Results) == 1 && isPrunableGuardDef(inst.Kind) {
 			id := inst.Results[0].ID
-			if id == 0 || (id <= maxVal && uses[id] == 0) {
+			if id == 0 || (id <= maxVal && uses.get(id) == 0) {
 				drop = true
 			}
 		}
@@ -269,7 +271,7 @@ func pruneDeadGuardInstructions(function *core.Function, guardIdx int, facts cor
 		removed[j] = true
 		for _, op := range inst.Operands {
 			if op.Kind == core.OperandValue && op.Value > 0 && op.Value <= maxVal {
-				uses[op.Value]--
+				uses.dec(op.Value)
 			}
 		}
 	}

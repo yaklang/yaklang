@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/yaklang/yaklang/common/yak/reify/core"
@@ -35,7 +36,9 @@ func OpenStore(dir string) (*Store, error) {
 	if err != nil {
 		return nil, fmt.Errorf("reify project: resolve store directory: %w", err)
 	}
-	return &Store{dir: abs}, nil
+	store := &Store{dir: abs}
+	store.removeStaleTemps()
+	return store, nil
 }
 
 // DefaultStoreDir is $YAKIT_HOME/reify-projects, falling back to
@@ -163,8 +166,10 @@ func (s *Store) Import(ctx context.Context, binaryPath string, opts ...Option) (
 // stagingPath returns a unique sibling of the final database. The suffix is
 // never a valid project path, so a crash leaves no file that OpenID can pick
 // up as a usable project.
+var stagingSeq atomic.Uint64
+
 func stagingPath(dbPath string) string {
-	return fmt.Sprintf("%s.building.%d.%d", dbPath, os.Getpid(), time.Now().UnixNano())
+	return fmt.Sprintf("%s.building.%d.%d.%d", dbPath, os.Getpid(), time.Now().UnixNano(), stagingSeq.Add(1))
 }
 
 // publishStaging atomically publishes a complete database. Link fails when a
@@ -232,9 +237,9 @@ func (s *Store) removeStaleStaging(dbPath string) {
 			continue
 		}
 		removeDatabaseFiles(match)
-		_ = os.Remove(lockPath)
 		unlockFile(lock)
 		_ = lock.Close()
+		_ = os.Remove(lockPath)
 	}
 }
 
@@ -611,7 +616,10 @@ func clearDerived(ctx context.Context, db *sql.DB) error {
 		`DELETE FROM derived_views`,
 		`DELETE FROM lowir_artifacts`,
 		`DELETE FROM asm_artifacts`,
+		`DELETE FROM parse_claims`,
+		`DELETE FROM parse_jobs`,
 		`DELETE FROM payload_blobs`,
+		`DELETE FROM payload_chunks`,
 	}
 	for _, statement := range statements {
 		if _, err := tx.ExecContext(ctx, statement); err != nil {
@@ -694,7 +702,6 @@ type Project struct {
 	flights map[flightKey]*flight
 	closed  bool
 
-	artifactMu    sync.Mutex
 	artifactUse   sync.Mutex
 	artifact      *core.Artifact
 	artifactStamp sourceStamp
@@ -742,10 +749,10 @@ func (p *Project) Close() error {
 	p.closed = true
 	p.mu.Unlock()
 	var first error
-	p.artifactMu.Lock()
+	p.artifactUse.Lock()
 	artifact := p.artifact
 	p.artifact = nil
-	p.artifactMu.Unlock()
+	p.artifactUse.Unlock()
 	if artifact != nil {
 		if err := artifact.Close(); err != nil {
 			first = err
@@ -769,10 +776,36 @@ func (p *Project) Close() error {
 	return first
 }
 
+// acquireArtifact locks artifactUse, checks that the project is open and the
+// backing binary unchanged, and returns the cached artifact paired with a
+// release function that unlocks artifactUse.
+func (p *Project) acquireArtifact(ctx context.Context) (*core.Artifact, func(), error) {
+	p.artifactUse.Lock()
+	p.mu.Lock()
+	closed := p.closed
+	p.mu.Unlock()
+	if closed {
+		p.artifactUse.Unlock()
+		return nil, nil, errProjectClosed
+	}
+	artifact, err := p.sourceArtifactLocked(ctx)
+	if err != nil {
+		p.artifactUse.Unlock()
+		return nil, nil, err
+	}
+	return artifact, p.artifactUse.Unlock, nil
+}
+
 // sourceArtifact returns one immutable image for this project. The artifact is
 // reused across function parses; the stamp check rejects a replaced source
 // instead of silently decoding different bytes.
 func (p *Project) sourceArtifact(ctx context.Context) (*core.Artifact, error) {
+	p.artifactUse.Lock()
+	defer p.artifactUse.Unlock()
+	return p.sourceArtifactLocked(ctx)
+}
+
+func (p *Project) sourceArtifactLocked(ctx context.Context) (*core.Artifact, error) {
 	info, err := os.Stat(p.binary.SourcePath)
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -796,8 +829,6 @@ func (p *Project) sourceArtifact(ctx context.Context) (*core.Artifact, error) {
 			ErrSourceUnavailable, ErrInputChanged, p.binary.SourcePath)
 	}
 	stamp := sourceStamp{size: info.Size(), modTime: info.ModTime().UnixNano(), sample: sample}
-	p.artifactMu.Lock()
-	defer p.artifactMu.Unlock()
 	if p.artifact != nil && p.artifactStamp == stamp {
 		return p.artifact, nil
 	}
@@ -812,4 +843,23 @@ func (p *Project) sourceArtifact(ctx context.Context) (*core.Artifact, error) {
 	p.artifact = artifact
 	p.artifactStamp = stamp
 	return artifact, nil
+}
+
+type sqlExecer interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}
+
+func pruneOrphanPayloadBlobs(ctx context.Context, execer sqlExecer) error {
+	if _, err := execer.ExecContext(ctx, `DELETE FROM payload_blobs
+		WHERE sha256 NOT IN (SELECT text_sha256 FROM asm_artifacts WHERE text_sha256 != '')
+		  AND sha256 NOT IN (SELECT payload_sha256 FROM lowir_artifacts WHERE payload_sha256 != '')
+		  AND sha256 NOT IN (SELECT content_sha256 FROM derived_views WHERE content_sha256 != '')
+		  AND sha256 NOT IN (SELECT result_digest FROM parse_jobs WHERE result_digest != '')`); err != nil {
+		return fmt.Errorf("reify project: prune orphan payload blobs: %w", err)
+	}
+	if _, err := execer.ExecContext(ctx, `DELETE FROM payload_chunks
+		WHERE sha256 NOT IN (SELECT sha256 FROM payload_blobs)`); err != nil {
+		return fmt.Errorf("reify project: prune orphan payload chunks: %w", err)
+	}
+	return nil
 }

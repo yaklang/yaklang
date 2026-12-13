@@ -22,7 +22,7 @@ const (
 // extracted during streaming Pass 1 so Pass 2 and chunked CompileUnit Save can
 // run full inter-procedural passes without keeping every function's SSA body resident.
 type FunctionSummary struct {
-	Arity        uint8
+	Arity        uint16
 	Flags        uint8
 	StringParams uint16 // bit i set when formal param i has string/char* type
 }
@@ -107,7 +107,7 @@ func (s *ProgramSummary) CollectFunctions(functions []*ssa.Function) {
 		}
 		name := fn.GetName()
 		fs := FunctionSummary{
-			Arity: uint8(usedArity(fn)),
+			Arity: uint16(usedArity(fn)),
 			Flags: fsWeakReturn | fsAllInt,
 		}
 		var paramMask uint16
@@ -354,11 +354,8 @@ func (s *ProgramSummary) trimInternalCallsOn(functions []*ssa.Function) {
 		} else {
 			arity, ok = localArities[name]
 		}
-		if !ok {
+		if !ok || arity <= 0 {
 			return
-		}
-		if arity < 0 {
-			arity = 0
 		}
 		if len(call.Args) > arity {
 			call.Args = call.Args[:arity]

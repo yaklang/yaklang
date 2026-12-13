@@ -253,6 +253,39 @@ func ClassSpelling(scope string) string {
 // pointer observes the same class as a method this, and the mangled parameter
 // type is the evidence that names it. A reference parameter is not an object
 // pointer: the callee cannot rebind it to a subobject.
+// PointerParameters returns every class pointer parameter spelling in the first
+// maxArgs parameter positions of a mangled C++ name while demangling the symbol
+// at most once.
+func PointerParameters(name string, maxArgs int) []string {
+	if name == "" || maxArgs <= 0 || !cpp.Encoded(name) {
+		return nil
+	}
+	decoded := cpp.Demangle(name)
+	open := strings.Index(decoded, "(")
+	close := strings.LastIndex(decoded, ")")
+	if open < 0 || close <= open {
+		return nil
+	}
+	params := splitParameters(decoded[open+1 : close])
+	if len(params) > maxArgs {
+		params = params[:maxArgs]
+	}
+	var out []string
+	for _, raw := range params {
+		param := nameKey(raw)
+		if !strings.HasSuffix(param, "*") {
+			continue
+		}
+		param = strings.TrimSuffix(param, "*")
+		param = strings.TrimPrefix(param, "const")
+		if classSpelling(param) {
+			out = append(out, param)
+		}
+	}
+	return out
+}
+
+// PointerParameter reports the class pointer spelling of one argument parameter.
 func PointerParameter(name, paramName string) (string, bool) {
 	if name == "" || !strings.HasPrefix(paramName, "arg") || !cpp.Encoded(name) {
 		return "", false

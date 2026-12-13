@@ -114,7 +114,8 @@
       "  0x1600  v1:i64 = read_register %r5 [read_register]",
       "  0x1600  v2:i64 = read_register %r6 [read_register]",
       "  0x1600  v3:i64 = or v1, v2",
-      "  0x1600  write_register %r4, v3 [write_register]",
+      "  0x1600  v4:i64 = not v3",
+      "  0x1600  write_register %r4, v4 [write_register]",
       "  0x1604  trap @region-end [may_trap, unknown]"
     ]
   },
@@ -130,8 +131,9 @@
       "block b1 @ 0x1700",
       "  0x1700  v1:i64 = read_register %r5 [read_register]",
       "  0x1700  v2:i64 = read_register %r6 [read_register]",
-      "  0x1700  v3:i64 = intrinsic v1, v2",
-      "  0x1700  write_register %r4, v3 [write_register]",
+      "  0x1700  v3:i64 = not v2",
+      "  0x1700  v4:i64 = and v1, v3",
+      "  0x1700  write_register %r4, v4 [write_register]",
       "  0x1704  trap @region-end [may_trap, unknown]"
     ]
   },
@@ -147,8 +149,9 @@
       "block b1 @ 0x1800",
       "  0x1800  v1:i64 = read_register %r5 [read_register]",
       "  0x1800  v2:i64 = read_register %r6 [read_register]",
-      "  0x1800  v3:i64 = intrinsic v1, v2",
-      "  0x1800  write_register %r4, v3 [write_register]",
+      "  0x1800  v3:i64 = not v2",
+      "  0x1800  v4:i64 = or v1, v3",
+      "  0x1800  write_register %r4, v4 [write_register]",
       "  0x1804  trap @region-end [may_trap, unknown]"
     ]
   },
@@ -239,7 +242,8 @@
       "  0x1d00  v3:i64 = constant 0x1",
       "  0x1d00  v4:i64 = add v2, v3",
       "  0x1d00  v5:i8 = load v4 [read_memory]",
-      "  0x1d00  write_register %r4, v5 [write_register]",
+      "  0x1d00  v6:i64 = zext v5",
+      "  0x1d00  write_register %r4, v6 [write_register]",
       "  0x1d04  trap @region-end [may_trap, unknown]"
     ]
   },
@@ -306,7 +310,7 @@
       "block b1 @ 0x2100",
       "  0x2100  v1:i64 = read_register %r5 [read_register]",
       "  0x2100  v2:i64 = read_register %r6 [read_register]",
-      "  0x2100  v3:i64 = slt v1, v2",
+      "  0x2100  v3:i64 = ult v1, v2",
       "  0x2100  write_register %r4, v3 [write_register]",
       "  0x2104  trap @region-end [may_trap, unknown]"
     ]
@@ -417,7 +421,10 @@
       "block b1 @ 0x2800",
       "  0x2800  v1:i64 = read_register %r5 [read_register]",
       "  0x2800  v2:ptr64 = copy v1",
-      "  0x2800  jump v2 [unknown]"
+      "  0x2800  call v2 [call, may_trap, unknown]",
+      "  0x2800  v3:i64 = constant 0x2804",
+      "  0x2800  write_register %r1, v3 [write_register]",
+      "  0x2804  trap @region-end [may_trap, unknown]"
     ]
   },
   {

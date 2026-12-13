@@ -86,11 +86,10 @@ func (l *lifter) lift(ins instruction) {
 		return
 	}
 	if ins.lse {
-		// The result register receives the previous memory value, and the
-		// source register is folded into memory. Both are visible, the atomic
-		// ordering is not modeled, so the operation stays an intrinsic.
-		l.emit(core.OpIntrinsic, []core.Operand{symbolOperand(lseSymbol(ins.text))}, nil, nil,
-			core.EffectReadMemory|core.EffectWriteMemory|core.EffectAtomic|core.EffectUnknown, ins.address)
+		// Model LSE atomics as an atomic intrinsic that reads the memory base
+		// and operand register and writes the previous value to the destination
+		// register so downstream dataflow keeps the result live.
+		l.liftLSE(ins)
 		return
 	}
 	if l.hasVectorOperand(ins) && l.liftNEON(ins) {
@@ -109,15 +108,13 @@ func (l *lifter) lift(ins instruction) {
 	case arm64asm.SUB, arm64asm.SUBS, arm64asm.SBC, arm64asm.SBCS:
 		l.binary(ins, core.OpSub, "sub")
 	case arm64asm.AND, arm64asm.ANDS, arm64asm.BIC, arm64asm.BICS:
-		kind := core.OpAnd
-		if ins.inst.Op == arm64asm.BIC || ins.inst.Op == arm64asm.BICS {
-			kind = core.OpAnd
-		}
-		l.binary(ins, kind, "and")
-	case arm64asm.ORR, arm64asm.ORN:
+		l.binary(ins, core.OpAnd, "and")
+	case arm64asm.ORR:
 		if l.orrMove(ins) {
 			return
 		}
+		l.binary(ins, core.OpOr, "orr")
+	case arm64asm.ORN:
 		l.binary(ins, core.OpOr, "orr")
 	case arm64asm.EOR, arm64asm.EON:
 		l.binary(ins, core.OpXor, "eor")
@@ -279,8 +276,8 @@ func (l *lifter) rawOperand(ins instruction, index int, arg arm64asm.Arg) (core.
 	if value, ok := immediateValue(arg); ok {
 		return l.value(l.constant(ins.address, value, 64)), true
 	}
-	if base, displacement, _, ok := memoryAddress(arg); ok {
-		return l.value(l.addressFromBase(ins, base, displacement)), true
+	if ptr := l.memoryOperand(ins, arg); ptr != 0 {
+		return l.value(ptr), true
 	}
 	if offset, ok := pcRelative(arg); ok {
 		return l.value(l.pointerConstant(ins.address, ins.address+uint64(offset))), true
@@ -442,14 +439,42 @@ func (l *lifter) extendValue(ins instruction, value core.ValueID, kind extension
 		}
 		return value, true
 	case extZero8, extZero16, extZero32:
-		extended := l.operation(ins, core.OpZeroExtend, []core.Operand{l.value(value)}, bits, core.EffectNone)
+		srcBits := uint16(8)
+		switch kind {
+		case extZero16:
+			srcBits = 16
+		case extZero32:
+			srcBits = 32
+		}
+		narrowed := value
+		if curBits := l.values[value].Bits; curBits == 0 || curBits > srcBits {
+			narrowed = l.operation(ins, core.OpTruncate, []core.Operand{l.value(value)}, srcBits, core.EffectNone)
+		}
+		extended := narrowed
+		if bits > srcBits {
+			extended = l.operation(ins, core.OpZeroExtend, []core.Operand{l.value(narrowed)}, bits, core.EffectNone)
+		}
 		if shift != 0 {
 			count := l.constant(ins.address, uint64(shift), bits)
 			extended = l.operation(ins, core.OpShl, []core.Operand{l.value(extended), l.value(count)}, bits, core.EffectNone)
 		}
 		return extended, true
 	case extSign8, extSign16, extSign32:
-		extended := l.operation(ins, core.OpSignExtend, []core.Operand{l.value(value)}, bits, core.EffectNone)
+		srcBits := uint16(8)
+		switch kind {
+		case extSign16:
+			srcBits = 16
+		case extSign32:
+			srcBits = 32
+		}
+		narrowed := value
+		if curBits := l.values[value].Bits; curBits == 0 || curBits > srcBits {
+			narrowed = l.operation(ins, core.OpTruncate, []core.Operand{l.value(value)}, srcBits, core.EffectNone)
+		}
+		extended := narrowed
+		if bits > srcBits {
+			extended = l.operation(ins, core.OpSignExtend, []core.Operand{l.value(narrowed)}, bits, core.EffectNone)
+		}
 		if shift != 0 {
 			count := l.constant(ins.address, uint64(shift), bits)
 			extended = l.operation(ins, core.OpShl, []core.Operand{l.value(extended), l.value(count)}, bits, core.EffectNone)

@@ -32,7 +32,8 @@ func (s *Store) OpenTemp(ctx context.Context, binaryPath string, opts ...Option)
 	if err := os.MkdirAll(tmpDir, 0o700); err != nil {
 		return nil, fmt.Errorf("reify project: create temp directory: %w", err)
 	}
-	name := fmt.Sprintf("%d-%d-%s.sqlite", os.Getpid(), time.Now().UnixNano(), digest[:16])
+	s.removeStaleTemps()
+	name := fmt.Sprintf("%d-%d-%d-%s.sqlite", os.Getpid(), time.Now().UnixNano(), stagingSeq.Add(1), digest[:16])
 	dbPath := filepath.Join(tmpDir, name)
 	lockPath := dbPath + ".lock"
 	lock, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
@@ -100,4 +101,30 @@ func (p *Project) CloseAndRemove() error {
 		_ = os.Remove(p.tempDir) // only succeeds when no other temp project is live
 	}
 	return first
+}
+
+// removeStaleTemps sweeps abandoned disposable project databases left under
+// <store>/tmp after an unclean exit. Live temporary projects hold an OS file
+// lock on <dbPath>.lock and are skipped.
+func (s *Store) removeStaleTemps() {
+	tmpDir := filepath.Join(s.dir, "tmp")
+	matches, err := filepath.Glob(filepath.Join(tmpDir, "*.sqlite"))
+	if err != nil {
+		return
+	}
+	for _, match := range matches {
+		lockPath := match + ".lock"
+		lock, err := os.OpenFile(lockPath, os.O_CREATE|os.O_RDWR, 0o600)
+		if err != nil {
+			continue
+		}
+		if err := lockFile(lock); err != nil {
+			_ = lock.Close()
+			continue
+		}
+		removeDatabaseFiles(match)
+		unlockFile(lock)
+		_ = lock.Close()
+		_ = os.Remove(lockPath)
+	}
 }

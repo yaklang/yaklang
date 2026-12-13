@@ -30,65 +30,96 @@ func SplitSelect(function *core.Function) {
 		return
 	}
 	blocks := make([]core.Block, 0, len(function.Blocks)+8)
+	tailMap := make(map[core.BlockID]core.BlockID)
 	for _, block := range function.Blocks {
-		cur := block
-		for {
-			head, arms, ok := splitOneSelect(cur, next)
-			if !ok {
-				blocks = append(blocks, cur)
-				break
+		insts := block.Instructions
+		curID := block.ID
+		curAddr := block.Address
+		start := 0
+		var pendingPhi *core.Instruction
+		split := false
+		for i := 0; i < len(insts); i++ {
+			inst := insts[i]
+			if inst.Kind != core.OpSelect || len(inst.Operands) < 3 || len(inst.Results) != 1 {
+				continue
 			}
+			split = true
+			condition, whenTrue, whenFalse := inst.Operands[0], inst.Operands[1], inst.Operands[2]
+			trueID, falseID, joinID := next+1, next+2, next+3
 			next += 3
-			blocks = append(blocks, head, arms[0], arms[1])
-			cur = arms[2]
+
+			headLen := (i - start) + 1
+			if pendingPhi != nil {
+				headLen++
+			}
+			headInsts := make([]core.Instruction, 0, headLen)
+			if pendingPhi != nil {
+				headInsts = append(headInsts, *pendingPhi)
+				pendingPhi = nil
+			}
+			headInsts = append(headInsts, insts[start:i]...)
+			headInsts = append(headInsts, core.Instruction{
+				Kind:     core.OpBranch,
+				Operands: []core.Operand{condition},
+				Targets:  []core.BlockID{trueID, falseID},
+				Address:  inst.Address,
+			})
+			blocks = append(blocks,
+				core.Block{ID: curID, Address: curAddr, Instructions: headInsts},
+				core.Block{ID: trueID, Address: inst.Address, Instructions: []core.Instruction{{
+					Kind:    core.OpJump,
+					Targets: []core.BlockID{joinID},
+					Address: inst.Address,
+				}}},
+				core.Block{ID: falseID, Address: inst.Address, Instructions: []core.Instruction{{
+					Kind:    core.OpJump,
+					Targets: []core.BlockID{joinID},
+					Address: inst.Address,
+				}}},
+			)
+			phi := core.Instruction{
+				Kind:     core.OpPhi,
+				Operands: []core.Operand{whenTrue, whenFalse},
+				Results:  inst.Results,
+				Address:  inst.Address,
+			}
+			pendingPhi = &phi
+			curID = joinID
+			curAddr = inst.Address
+			start = i + 1
+		}
+		if !split {
+			blocks = append(blocks, block)
+			continue
+		}
+		tailLen := len(insts) - start
+		if pendingPhi != nil {
+			tailLen++
+		}
+		tailInsts := make([]core.Instruction, 0, tailLen)
+		if pendingPhi != nil {
+			tailInsts = append(tailInsts, *pendingPhi)
+		}
+		tailInsts = append(tailInsts, insts[start:]...)
+		blocks = append(blocks, core.Block{ID: curID, Address: curAddr, Instructions: tailInsts})
+		if curID != block.ID {
+			tailMap[block.ID] = curID
+		}
+	}
+	if len(tailMap) > 0 {
+		for bi := range blocks {
+			for ii := range blocks[bi].Instructions {
+				inst := &blocks[bi].Instructions[ii]
+				if inst.Kind != core.OpPhi {
+					continue
+				}
+				for ti, predID := range inst.Targets {
+					if mapped, ok := tailMap[predID]; ok {
+						inst.Targets[ti] = mapped
+					}
+				}
+			}
 		}
 	}
 	function.Blocks = blocks
-}
-
-// splitOneSelect splits one select out of a block. The block keeps its identity so
-// incoming edges still enter the condition, and the instructions after the select
-// continue in the merge block.
-func splitOneSelect(block core.Block, lastID core.BlockID) (core.Block, []core.Block, bool) {
-	index := -1
-	for at, instruction := range block.Instructions {
-		if instruction.Kind == core.OpSelect {
-			index = at
-			break
-		}
-	}
-	if index < 0 {
-		return block, nil, false
-	}
-	selected := block.Instructions[index]
-	if len(selected.Operands) < 3 || len(selected.Results) != 1 {
-		return block, nil, false
-	}
-	condition, whenTrue, whenFalse := selected.Operands[0], selected.Operands[1], selected.Operands[2]
-	trueID, falseID, joinID := lastID+1, lastID+2, lastID+3
-
-	head := core.Block{ID: block.ID, Address: block.Address}
-	head.Instructions = append(head.Instructions, block.Instructions[:index]...)
-	head.Instructions = append(head.Instructions, core.Instruction{
-		Kind:     core.OpBranch,
-		Operands: []core.Operand{condition},
-		Targets:  []core.BlockID{trueID, falseID},
-		Address:  selected.Address,
-	})
-	arm := func(id core.BlockID) core.Block {
-		return core.Block{ID: id, Address: selected.Address, Instructions: []core.Instruction{{
-			Kind:    core.OpJump,
-			Targets: []core.BlockID{joinID},
-			Address: selected.Address,
-		}}}
-	}
-	join := core.Block{ID: joinID, Address: selected.Address}
-	join.Instructions = append(join.Instructions, core.Instruction{
-		Kind:     core.OpPhi,
-		Operands: []core.Operand{whenTrue, whenFalse},
-		Results:  selected.Results,
-		Address:  selected.Address,
-	})
-	join.Instructions = append(join.Instructions, block.Instructions[index+1:]...)
-	return head, []core.Block{arm(trueID), arm(falseID), join}, true
 }

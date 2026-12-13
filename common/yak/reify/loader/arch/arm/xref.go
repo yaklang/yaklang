@@ -315,8 +315,9 @@ func scanThumbXrefs(ctx context.Context, data []byte, request core.XrefRequest) 
 		movw[14] = movwEntry{}
 	}
 
+	steps := 0
 	for offset := 0; offset+2 <= len(data); {
-		if offset&0xffff == 0 {
+		if steps&0x3fff == 0 {
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
@@ -324,6 +325,7 @@ func scanThumbXrefs(ctx context.Context, data []byte, request core.XrefRequest) 
 				request.Progress(uint64(offset), uint64(len(data)))
 			}
 		}
+		steps++
 		pc := request.Address + uint64(offset)
 		hw1 := binary.LittleEndian.Uint16(data[offset : offset+2])
 

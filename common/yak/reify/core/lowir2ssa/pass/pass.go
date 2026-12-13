@@ -79,6 +79,9 @@ func Apply(function *core.Function, facts core.ArchFacts, names ...string) error
 
 // ApplyContext stops the pipeline at a pass boundary on cancellation.
 func ApplyContext(ctx context.Context, function *core.Function, facts core.ArchFacts, names ...string) error {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	for _, name := range names {
 		if err := ctx.Err(); err != nil {
 			return err

@@ -126,6 +126,9 @@ func Discover(artifact *core.Artifact, options ...Option) ([]core.FunctionBounda
 // DiscoverContext resolves function boundaries and stops promptly when ctx is
 // canceled.
 func DiscoverContext(ctx context.Context, artifact *core.Artifact, options ...Option) ([]core.FunctionBoundary, core.BoundaryStats, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if artifact == nil {
 		return nil, core.BoundaryStats{}, fmt.Errorf("asm2lowir: nil artifact")
 	}
@@ -139,6 +142,9 @@ func DiscoverContext(ctx context.Context, artifact *core.Artifact, options ...Op
 // Parse decodes machine code into LowIR. Core only defines data; the parser
 // call, boundary discovery and symbol naming live here.
 func Parse(ctx context.Context, artifact *core.Artifact, options ...Option) (*Result, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if artifact == nil {
 		return nil, fmt.Errorf("asm2lowir: nil artifact")
 	}
@@ -176,6 +182,9 @@ func Parse(ctx context.Context, artifact *core.Artifact, options ...Option) (*Re
 // ParseBatch decodes boundaries[start:end] into LowIR while using the full
 // boundaries slice to compute function end ranges cleanly.
 func ParseBatch(ctx context.Context, artifact *core.Artifact, boundaries []core.FunctionBoundary, start, end int, nextID core.FunctionID, options ...Option) (*Result, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if artifact == nil {
 		return nil, fmt.Errorf("asm2lowir: nil artifact")
 	}
@@ -219,6 +228,9 @@ func parseRange(ctx context.Context, artifact *core.Artifact, config Config, bou
 	result.IR = &core.LowIR{Target: artifact.Target}
 	var assembly strings.Builder
 	for index := start; index < end; index++ {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		boundary := boundaries[index]
 		if err := ctx.Err(); err != nil {
 			return nil, err
@@ -424,11 +436,12 @@ func regionRelocations(artifact *core.Artifact, region core.Region) []core.Reloc
 		return nil
 	}
 	end := region.Address + region.Size
-	var result []core.Relocation
-	for _, relocation := range artifact.Image.Relocations {
-		if relocation.Address < region.Address || relocation.Address >= end {
-			continue
-		}
+	inRange := artifact.Image.RelocationsInRange(region.Address, end)
+	if len(inRange) == 0 {
+		return nil
+	}
+	result := make([]core.Relocation, 0, len(inRange))
+	for _, relocation := range inRange {
 		if relocation.Value == 0 {
 			// An undefined symbol has no address yet; the call keeps its name.
 			continue
@@ -758,6 +771,9 @@ func parseFunctionSafely(ctx context.Context, parser core.Parser, request core.P
 }
 
 func discoverWithParser(artifact *core.Artifact, hints core.BoundaryHints) ([]core.FunctionBoundary, core.BoundaryStats, error) {
+	if hints.ByteOrder == "" && artifact != nil {
+		hints.ByteOrder = artifact.Target.ByteOrder
+	}
 	discoverer, ok := artifact.Parser.(core.BoundaryDiscoverer)
 	if !ok {
 		boundaries := symbolBoundaries(artifact)
@@ -1232,6 +1248,9 @@ func fillFunctionNames(ir *core.LowIR) {
 // Disassemble renders machine code as text. It uses the same boundary selection
 // as Parse and calls the parser's optional Disassembler per function.
 func Disassemble(ctx context.Context, artifact *core.Artifact, options ...Option) (*core.Disassembly, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if artifact == nil {
 		return nil, fmt.Errorf("asm2lowir: nil artifact")
 	}
@@ -1276,6 +1295,9 @@ func Disassemble(ctx context.Context, artifact *core.Artifact, options ...Option
 
 // DisassembleBatch renders machine code for boundaries[start:end].
 func DisassembleBatch(ctx context.Context, artifact *core.Artifact, boundaries []core.FunctionBoundary, start, end int, options ...Option) (*core.Disassembly, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if artifact == nil {
 		return nil, fmt.Errorf("asm2lowir: nil artifact")
 	}
@@ -1313,6 +1335,9 @@ func disassembleRange(ctx context.Context, artifact *core.Artifact, disassembler
 	diagnostics := make([]core.Diagnostic, 0)
 	incomplete := make([]core.IncompleteFunction, 0)
 	for index := start; index < end; index++ {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 		boundary := boundaries[index]
 		if boundary.Extended {
 			diagnostics = append(diagnostics, boundaryExtensionDiagnostic(boundary))

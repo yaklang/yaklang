@@ -30,6 +30,27 @@ func (Loader) Match(prefix []byte) bool {
 	return core.CheckFormat(prefix) == core.FormatMZ && !peSignature(prefix)
 }
 
+// MatchReader accepts an MZ executable whose e_lfanew does not point at an
+// actual "PE\x00\x00" header, complementing pe.Loader.MatchReader cleanly for
+// both large-stub PEs (e_lfanew >= 0x1000) and plain DOS executables.
+func (Loader) MatchReader(r *core.ByteReader, prefix []byte) bool {
+	if core.CheckFormat(prefix) != core.FormatMZ {
+		return false
+	}
+	if len(prefix) < 0x40 || r == nil {
+		return true
+	}
+	offset := uint64(binary.LittleEndian.Uint32(prefix[0x3c:]))
+	if offset < 0x40 || offset+4 > uint64(r.Size()) {
+		return true
+	}
+	var sig [4]byte
+	if n, err := r.ReadAt(sig[:], int64(offset)); n < 4 || (err != nil && n < 4) {
+		return true
+	}
+	return !(sig[0] == 'P' && sig[1] == 'E' && sig[2] == 0 && sig[3] == 0)
+}
+
 // peSignature reports whether the DOS stub points at a PE signature.
 func peSignature(prefix []byte) bool {
 	if len(prefix) < 0x40 {

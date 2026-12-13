@@ -219,17 +219,19 @@ func (c *converter) emitVecIntrinsic(name string, instruction core.Instruction) 
 		if addr == nil || val == nil {
 			return false
 		}
-		// Invalidate cached scalar memory slots so subsequent scalar loads from
-		// overlapping stack/buffer bytes read freshly written vector memory.
-		for k := range c.memoryValid {
-			delete(c.memoryValid, k)
+		// Invalidate cached scalar memory slots (marking memoryValid[k] = false
+		// rather than deleting) so memoryInvalidatedAt(k) stays true and blocks
+		// stale store-log folding across 128-bit vector overwrites.
+		c.invalidatePartition(memorySlotOther)
+		c.invalidatePartition(memorySlotConstant)
+		c.invalidatePartition(memorySlotFrame)
+		for k, v := range c.memoryValid {
+			if v {
+				c.memoryValid[k] = false
+			}
 		}
-		for k := range c.memoryCurrent {
-			delete(c.memoryCurrent, k)
-		}
-		for k := range c.memorySlotVal {
-			delete(c.memorySlotVal, k)
-		}
+		clear(c.memoryCurrent)
+		clear(c.memorySlotVal)
 		if c.classifyMemorySlot(c.addressMemoryKey(instruction.Operands[1]), instruction.Operands[1]) != memorySlotFrame {
 			c.recordVectorChunks(addr, 16, true)
 		}

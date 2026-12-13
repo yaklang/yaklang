@@ -1,6 +1,7 @@
 package s390x
 
 import (
+	"encoding/binary"
 	"sort"
 
 	"golang.org/x/arch/s390x/s390xasm"
@@ -149,7 +150,7 @@ func (s *boundaryScanner) addSymbols() {
 }
 
 func (s *boundaryScanner) addEHFrame() {
-	for _, entry := range ehframe.Entries(s.hints.EHFrame, s.hints.EHFrameAddr) {
+	for _, entry := range ehframe.EntriesWithOrder(s.hints.EHFrame, s.hints.EHFrameAddr, binary.BigEndian, 8) {
 		s.add(entry.Location, entry.Range, "", core.BoundaryEHFrame, priorityEHFrame)
 	}
 }
@@ -304,7 +305,13 @@ func (s *boundaryScanner) walkFunction(start, limit uint64) (uint64, []uint64) {
 			if target, ok := branchTarget(inst, address, size); ok && target >= start && target < limit {
 				work = append(work, target)
 			}
-			work = append(work, end)
+			if maskOf(instruction{inst: inst}) != 15 {
+				work = append(work, end)
+			}
+		case name == "bcr":
+			if maskOf(instruction{inst: inst}) != 15 {
+				work = append(work, end)
+			}
 		case isTerminator(name):
 			// No successors inside this function.
 		default:

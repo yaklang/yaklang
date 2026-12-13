@@ -120,8 +120,11 @@ func (r *Result) Close() error {
 	if r == nil {
 		return nil
 	}
-	if r.Program != nil && r.Program.Cache != nil && !r.Program.Cache.IsClosed() {
-		r.Program.Cache.CloseWithoutSave()
+	if r.Program != nil {
+		if r.Program.Cache != nil && !r.Program.Cache.IsClosed() {
+			r.Program.Cache.CloseWithoutSave()
+		}
+		_ = r.Program.Close()
 	}
 	if r.Artifact == nil {
 		return nil
@@ -632,8 +635,11 @@ func Lift(ctx context.Context, path string, options ...Option) (*Result, error) 
 	// staging program would be recreated after its cleanup.
 	program := converted.Program
 	defer func() {
-		if !ok && program != nil && program.Cache != nil && !program.Cache.IsClosed() {
-			program.Cache.CloseWithoutSave()
+		if !ok && program != nil {
+			if program.Cache != nil && !program.Cache.IsClosed() {
+				program.Cache.CloseWithoutSave()
+			}
+			_ = program.Close()
 		}
 	}()
 	result.Diagnostics = append(result.Diagnostics, converted.Diagnostics...)
@@ -793,6 +799,9 @@ func functionExtentAt(artifact *core.Artifact, address uint64) (uint64, bool) {
 	}
 	if best > 0 {
 		return best, true
+	}
+	if artifact.Hints == nil {
+		return 0, false
 	}
 	starts := artifact.Hints.FunctionStarts
 	next := uint64(0)

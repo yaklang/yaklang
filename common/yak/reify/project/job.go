@@ -332,7 +332,7 @@ func (p *Project) runJob(ctx context.Context, jobID string) error {
 	}()
 
 	outcome, runErr := p.executeJob(jobCtx, handle, func(phase string, done, total int64, message string) {
-		p.updateJobProgress(jobID, phase, done, total, message)
+		p.updateJobProgress(jobCtx, jobID, phase, done, total, message)
 	})
 	// The job context may already be canceled at the deadline; the terminal
 	// state must still be recorded, so do not reuse that context.
@@ -427,15 +427,21 @@ func (p *Project) executeJob(ctx context.Context, handle *JobHandle, progress fu
 	return outcome, nil
 }
 
-func (p *Project) updateJobProgress(jobID, phase string, done, total int64, message string) {
+func (p *Project) updateJobProgress(ctx context.Context, jobID, phase string, done, total int64, message string) {
+	if p.write == nil || ctx.Err() != nil {
+		return
+	}
+	p.writeMu.Lock()
+	defer p.writeMu.Unlock()
 	indeterminate := total == 0
-	_, err := p.write.Exec(`UPDATE parse_jobs SET phase = ?, progress_done = ?, progress_total = ?,
+	now := nowMillis()
+	_, err := p.write.ExecContext(ctx, `UPDATE parse_jobs SET phase = ?, progress_done = ?, progress_total = ?,
 		indeterminate = ?, message = ?, heartbeat_at = ? WHERE job_id = ?`,
-		phase, done, total, indeterminate, message, nowMillis(), jobID)
+		phase, done, total, indeterminate, message, now, jobID)
 	if err != nil {
 		return
 	}
-	_, _ = p.write.Exec(`UPDATE parse_claims SET lease_expires_at = ? WHERE job_id = ?`, nowMillis()+30_000, jobID)
+	_, _ = p.write.ExecContext(ctx, `UPDATE parse_claims SET lease_expires_at = ? WHERE job_id = ?`, now+30_000, jobID)
 }
 
 func (p *Project) finishJob(ctx context.Context, jobID string, outcome jobOutcome) error {
@@ -612,13 +618,12 @@ func (p *Project) analyzeFunction(ctx context.Context, fn *Function, layer Layer
 		Layer:        layer,
 	}
 	if layer != LayerSource {
-		artifact, err := p.sourceArtifact(ctx)
+		artifact, release, err := p.acquireArtifact(ctx)
 		if err != nil {
 			return err
 		}
+		defer release()
 		request.Artifact = artifact
-		p.artifactUse.Lock()
-		defer p.artifactUse.Unlock()
 	}
 	result, err := p.options.analyzer.Analyze(ctx, request)
 	if err != nil {

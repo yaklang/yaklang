@@ -466,29 +466,100 @@ func (s *canaryState) checkTargets(branch core.Instruction) (core.BlockID, []int
 	if firstBlock < 0 || secondBlock < 0 {
 		return 0, nil, false
 	}
-	firstFail := s.isFailureBlock(firstBlock)
-	secondFail := s.isFailureBlock(secondBlock)
+	firstScore, firstDrop := s.classifyFailureBlock(firstBlock)
+	secondScore, secondDrop := s.classifyFailureBlock(secondBlock)
 	switch {
-	case firstFail && !secondFail:
-		return second, []int{firstBlock}, true
-	case secondFail && !firstFail:
-		return first, []int{secondBlock}, true
+	case firstScore > secondScore && firstScore > 0:
+		return second, firstDrop, true
+	case secondScore > firstScore && secondScore > 0:
+		return first, secondDrop, true
 	default:
 		return 0, nil, false
 	}
 }
 
-func (s *canaryState) isFailureBlock(blockIndex int) bool {
-	block := &s.function.Blocks[blockIndex]
-	for _, instruction := range block.Instructions {
-		// The failure handler does not return. The linear decoder may keep
-		// decoding the next function into the same block, so the block does not
-		// need a terminator after the call.
-		if instruction.Kind == core.OpCall || instruction.Kind == core.OpTrap {
-			return true
+func isCanaryFailureSymbol(name string) bool {
+	norm := strings.ToLower(strings.TrimSpace(name))
+	norm = strings.TrimSuffix(norm, "@plt")
+	norm = strings.TrimPrefix(norm, "__imp_")
+	norm = strings.TrimPrefix(norm, "_imp__")
+	for strings.HasPrefix(norm, "_") {
+		trimmed := strings.TrimPrefix(norm, "_")
+		if trimmed == norm {
+			break
 		}
+		norm = trimmed
 	}
-	return false
+	switch norm {
+	case "stack_chk_fail", "stack_chk_fail_local", "security_check_cookie",
+		"report_gsfailure", "chk_fail", "fortify_fail", "stack_chk_guard_fail":
+		return true
+	}
+	return strings.Contains(norm, "stack_chk_fail") || strings.Contains(norm, "security_check_cookie")
+}
+
+// classifyFailureBlock returns a match score (2 = explicit stack-protector call
+// or trap, 1 = unnamed/indirect noreturn call without OpReturn, 0 = not a canary
+// failure block) and the block indices to remove. Follows up to 2 unconditional
+// jump trampolines so a failure branch behind a jump pad is still recognized
+// while a normal cleanup tail (e.g. calling free() then returning) is never
+// mistaken for the failure block.
+func (s *canaryState) classifyFailureBlock(blockIndex int) (int, []int) {
+	visited := make(map[int]bool, 4)
+	var chain []int
+	cur := blockIndex
+	for hop := 0; hop < 3 && cur >= 0 && !visited[cur]; hop++ {
+		visited[cur] = true
+		chain = append(chain, cur)
+		block := &s.function.Blocks[cur]
+		hasReturn := false
+		hasNamedNonCanaryCall := false
+		hasUnnamedCall := false
+		hasTrap := false
+		hasCanaryCall := false
+		for _, instruction := range block.Instructions {
+			switch instruction.Kind {
+			case core.OpReturn:
+				hasReturn = true
+			case core.OpTrap:
+				hasTrap = true
+			case core.OpCall:
+				if len(instruction.Operands) > 0 && instruction.Operands[0].Kind == core.OperandSymbol && instruction.Operands[0].Name != "" {
+					if isCanaryFailureSymbol(instruction.Operands[0].Name) {
+						hasCanaryCall = true
+					} else {
+						hasNamedNonCanaryCall = true
+					}
+				} else {
+					hasUnnamedCall = true
+				}
+			}
+		}
+		if hasCanaryCall || hasTrap {
+			return 3, chain
+		}
+		if hasNamedNonCanaryCall {
+			return 0, nil
+		}
+		if hasUnnamedCall {
+			if !hasReturn {
+				return 2, chain
+			}
+			return 1, chain
+		}
+		if hasReturn {
+			return 0, nil
+		}
+		if len(block.Instructions) > 0 {
+			last := block.Instructions[len(block.Instructions)-1]
+			if last.Kind == core.OpJump && len(last.Targets) == 1 {
+				cur = s.blockIndex(last.Targets[0])
+				continue
+			}
+		}
+		break
+	}
+	return 0, nil
 }
 
 func (s *canaryState) blockIndex(id core.BlockID) int {
@@ -576,7 +647,7 @@ func (s *canaryState) deadCodeElimination() {
 	if totalInsts == 0 {
 		return
 	}
-	uses := make([]int32, int(maxVal)+1)
+	uses := newValueUseCounter(maxVal, totalInsts)
 	deadBuf := make([]bool, totalInsts)
 	dead := make([][]bool, len(s.function.Blocks))
 	off := 0
@@ -586,7 +657,7 @@ func (s *canaryState) deadCodeElimination() {
 		for _, inst := range block.Instructions {
 			for _, op := range inst.Operands {
 				if op.Kind == core.OperandValue && op.Value > 0 && op.Value <= maxVal {
-					uses[op.Value]++
+					uses.inc(op.Value)
 				}
 			}
 		}
@@ -606,7 +677,7 @@ func (s *canaryState) deadCodeElimination() {
 				}
 				used := false
 				for _, res := range inst.Results {
-					if res.ID > 0 && res.ID <= maxVal && uses[res.ID] > 0 {
+					if res.ID > 0 && res.ID <= maxVal && uses.get(res.ID) > 0 {
 						used = true
 						break
 					}
@@ -619,7 +690,7 @@ func (s *canaryState) deadCodeElimination() {
 				anyRemoved = true
 				for _, op := range inst.Operands {
 					if op.Kind == core.OperandValue && op.Value > 0 && op.Value <= maxVal {
-						uses[op.Value]--
+						uses.dec(op.Value)
 					}
 				}
 			}
@@ -670,6 +741,9 @@ func (s *canaryState) removeUnreachable() {
 	}
 	referenced := make(map[core.BlockID]bool)
 	for blockIndex := range s.function.Blocks {
+		if blockIndex != 0 && s.fail[blockIndex] {
+			continue
+		}
 		for _, instruction := range s.function.Blocks[blockIndex].Instructions {
 			for _, target := range instruction.Targets {
 				referenced[target] = true

@@ -43,7 +43,7 @@ var memberLoaders []core.Loader
 func SetMemberLoaders(loaders []core.Loader) { memberLoaders = loaders }
 
 func (Loader) Check(reader *core.ByteReader) (*core.CheckResult, error) {
-	members, err := Members(reader)
+	members, err := memberHeaders(reader)
 	if err != nil {
 		return nil, err
 	}
@@ -59,7 +59,14 @@ func (Loader) Check(reader *core.ByteReader) (*core.CheckResult, error) {
 		Sections:   len(members),
 	}
 	for _, member := range members {
-		loaded, err := LoaderFor(memberLoaders, context.Background(), member)
+		if member.Size == 0 {
+			continue
+		}
+		memberReader, err := reader.Slice(member.Offset, member.Size)
+		if err != nil {
+			continue
+		}
+		loaded, err := loaderForReader(memberLoaders, context.Background(), member.Name, memberReader)
 		if err != nil {
 			continue
 		}
@@ -72,18 +79,19 @@ func (Loader) Check(reader *core.ByteReader) (*core.CheckResult, error) {
 	return nil, fmt.Errorf("ar: no member uses a supported object format")
 }
 
-// Member is one archive entry. Data is the member payload; Name is the resolved
-// member name.
+// Member is one archive entry. Data is the member payload when materialized by
+// Members; Name is the resolved member name.
 type Member struct {
 	Name   string
 	Offset uint64
+	Size   uint64
 	Data   []byte
 }
 
-// Members reads the member table of one archive. The symbol table and the long
-// name table are metadata, not members: the first is skipped and the second is
-// used to resolve names that do not fit the fifteen-byte header field.
-func Members(reader *core.ByteReader) ([]Member, error) {
+// memberHeaders scans the archive directory without loading member payloads
+// into heap memory. Only the 60-byte headers, optional BSD long-name prefix,
+// and GNU "//" long-name table are read.
+func memberHeaders(reader *core.ByteReader) ([]Member, error) {
 	if reader == nil {
 		return nil, fmt.Errorf("ar: nil reader")
 	}
@@ -112,46 +120,72 @@ func Members(reader *core.ByteReader) ([]Member, error) {
 			return nil, fmt.Errorf("ar: bad member size %q at 0x%x", sizeField, offset)
 		}
 		dataOffset := offset + memberHeaderSize
-		if dataOffset+size > total {
+		if dataOffset > total {
+			break
+		}
+		if size > total-dataOffset {
 			size = total - dataOffset
 		}
-		data, err := reader.Bytes(dataOffset, size)
-		if err != nil && len(data) < int(size) {
-			return nil, fmt.Errorf("ar: truncated member at 0x%x", offset)
+		nextOffset := dataOffset + size + size%2
+		if nextOffset <= offset {
+			break
 		}
 		// BSD ar stores a long member name in the first bytes of the member data
-		// as #1/<length>. The object starts after the name, so both the payload
-		// and its file offset move forward by that length.
+		// as #1/<length>. Read only those name bytes, never the member payload.
 		if length, ok := bsdNameLength(rawName); ok {
-			if length > uint64(len(data)) {
+			if length > size {
 				return nil, fmt.Errorf("ar: member name at 0x%x is longer than the member", offset)
 			}
-			name := strings.TrimRight(string(data[:length]), "\x00")
-			data = data[length:]
-			dataOffset += length
-			if strings.HasPrefix(name, "__.SYMDEF") {
-				// The BSD symbol index and string table carry no code.
-				offset = offset + memberHeaderSize + size + size%2
-				continue
+			nameBytes, err := reader.Bytes(dataOffset, length)
+			if err != nil && uint64(len(nameBytes)) < length {
+				return nil, fmt.Errorf("ar: truncated member name at 0x%x", offset)
 			}
-			result = append(result, Member{Name: name, Offset: dataOffset, Data: data})
-			offset = offset + memberHeaderSize + size + size%2
+			name := strings.TrimRight(string(nameBytes), "\x00")
+			payloadOffset := dataOffset + length
+			payloadSize := size - length
+			if !strings.HasPrefix(name, "__.SYMDEF") {
+				result = append(result, Member{Name: name, Offset: payloadOffset, Size: payloadSize})
+			}
+			offset = nextOffset
 			continue
 		}
 		name, isLongNames := resolveName(rawName, longNames)
 		switch {
 		case isLongNames:
-			// The long-name table itself: keep the bytes for later members.
+			if size > 16<<20 {
+				return nil, fmt.Errorf("ar: long-name table too large (%d bytes)", size)
+			}
+			data, err := reader.Bytes(dataOffset, size)
+			if err != nil && uint64(len(data)) < size {
+				return nil, fmt.Errorf("ar: truncated long-name table at 0x%x", offset)
+			}
 			longNames = data
 		case name == "/" || name == "/SYM64/":
 			// The symbol index carries no code.
 		default:
-			result = append(result, Member{Name: name, Offset: dataOffset, Data: data})
+			result = append(result, Member{Name: name, Offset: dataOffset, Size: size})
 		}
-		// Members are aligned to an even offset.
-		offset = dataOffset + size + size%2
+		offset = nextOffset
 	}
 	return result, nil
+}
+
+// Members reads the member table of one archive and materializes each member's
+// payload bytes. Internal loaders use memberHeaders + reader.Slice to avoid
+// loading large archives into memory.
+func Members(reader *core.ByteReader) ([]Member, error) {
+	headers, err := memberHeaders(reader)
+	if err != nil {
+		return nil, err
+	}
+	for i := range headers {
+		data, err := reader.Bytes(headers[i].Offset, headers[i].Size)
+		if err != nil && uint64(len(data)) < headers[i].Size {
+			return nil, fmt.Errorf("ar: truncated member %q", headers[i].Name)
+		}
+		headers[i].Data = data
+	}
+	return headers, nil
 }
 
 // bsdNameLength reads a BSD extended member name. The header field holds
@@ -201,7 +235,7 @@ func resolveName(raw string, longNames []byte) (string, bool) {
 // member reported is shifted by that base. File offsets stay absolute, because
 // the artifact reader is the archive file itself.
 func LoadWith(ctx context.Context, reader *core.ByteReader, loaders []core.Loader) (*core.Artifact, error) {
-	members, err := Members(reader)
+	members, err := memberHeaders(reader)
 	if err != nil {
 		return nil, err
 	}
@@ -217,7 +251,19 @@ func LoadWith(ctx context.Context, reader *core.ByteReader, loaders []core.Loade
 	const memberStride = 0x100000
 	loadedMembers := 0
 	for _, member := range members {
-		loaded, err := LoaderFor(loaders, ctx, member)
+		if ctx != nil {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+		}
+		if member.Size == 0 {
+			continue
+		}
+		memberReader, err := reader.Slice(member.Offset, member.Size)
+		if err != nil {
+			continue
+		}
+		loaded, err := loaderForReader(loaders, ctx, member.Name, memberReader)
 		if err != nil || loaded.Image == nil {
 			// A member that no loader matches is data, not a failure.
 			continue
@@ -292,11 +338,22 @@ func LoaderFor(loaders []core.Loader, ctx context.Context, member Member) (*core
 	if err != nil {
 		return nil, err
 	}
+	return loaderForReader(loaders, ctx, member.Name, reader)
+}
+
+func loaderForReader(loaders []core.Loader, ctx context.Context, memberName string, reader *core.ByteReader) (*core.Artifact, error) {
+	if reader == nil || reader.Size() == 0 {
+		return nil, fmt.Errorf("ar: empty member %q", memberName)
+	}
+	probeSize := uint64(core.ProbeSize)
+	if uint64(reader.Size()) < probeSize {
+		probeSize = uint64(reader.Size())
+	}
+	prefix, _ := reader.Bytes(0, probeSize)
 	for _, loader := range loaders {
 		if loader.Kind() == core.FormatArchive {
 			continue
 		}
-		prefix, _ := reader.Bytes(0, core.ProbeSize)
 		if !loader.Match(prefix) {
 			continue
 		}
@@ -309,7 +366,7 @@ func LoaderFor(loaders []core.Loader, ctx context.Context, member Member) (*core
 		}
 		return loaded, nil
 	}
-	return nil, fmt.Errorf("ar: no loader matches member %q", member.Name)
+	return nil, fmt.Errorf("ar: no loader matches member %q", memberName)
 }
 
 // bytesReaderAt adapts a byte slice to io.ReaderAt.

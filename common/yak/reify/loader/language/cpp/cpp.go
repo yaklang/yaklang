@@ -16,10 +16,15 @@ import (
 	"github.com/yaklang/yaklang/common/yak/reify/loader/language/cpp/internal/demangle"
 )
 
+const maxDemangleInputLen = 32768
+
 // Demangle decodes an Itanium C++ name. A name that is not an encoding comes
 // back unchanged, so a caller can compare the result without a second check.
 // Rust v0 names are returned unchanged; loader/language/rust decodes them.
 func Demangle(name string) string {
+	if len(name) > maxDemangleInputLen {
+		return name
+	}
 	if strings.HasPrefix(name, "_R") || strings.HasPrefix(name, "__R") {
 		// Rust v0 names are decoded by loader/language/rust. This package
 		// cannot call it: the Rust language layer depends on core/symbol,

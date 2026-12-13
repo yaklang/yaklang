@@ -32,6 +32,58 @@ func duplicateReturnBlocks(function *core.Function) {
 			}
 		}
 	}
+	maxValID := core.ValueID(0)
+	for _, block := range function.Blocks {
+		for _, inst := range block.Instructions {
+			for _, res := range inst.Results {
+				if res.ID > maxValID {
+					maxValID = res.ID
+				}
+			}
+			for _, op := range inst.Operands {
+				if op.Kind == core.OperandValue && op.Value > maxValID {
+					maxValID = op.Value
+				}
+			}
+		}
+	}
+	cloneEpilogue := func(template []core.Instruction) []core.Instruction {
+		remap := make(map[core.ValueID]core.ValueID, len(template))
+		out := make([]core.Instruction, len(template))
+		for i, inst := range template {
+			cp := inst
+			if len(inst.Operands) > 0 {
+				cp.Operands = make([]core.Operand, len(inst.Operands))
+				for j, op := range inst.Operands {
+					if op.Kind == core.OperandValue {
+						if newID, ok := remap[op.Value]; ok {
+							op.Value = newID
+						}
+					}
+					if len(op.Literal) > 0 {
+						op.Literal = append([]byte(nil), op.Literal...)
+					}
+					cp.Operands[j] = op
+				}
+			}
+			if len(inst.Results) > 0 {
+				cp.Results = make([]core.Value, len(inst.Results))
+				for j, res := range inst.Results {
+					if res.ID > 0 {
+						maxValID++
+						remap[res.ID] = maxValID
+						res.ID = maxValID
+					}
+					cp.Results[j] = res
+				}
+			}
+			if len(inst.Targets) > 0 {
+				cp.Targets = append([]core.BlockID(nil), inst.Targets...)
+			}
+			out[i] = cp
+		}
+		return out
+	}
 	removed := make([]bool, len(function.Blocks))
 	anyRemoved := false
 	for returnIndex := range function.Blocks {
@@ -53,7 +105,7 @@ func duplicateReturnBlocks(function *core.Function) {
 			if len(instructions) == 0 {
 				continue
 			}
-			predecessor.Instructions = append(instructions[:len(instructions)-1], epilogue...)
+			predecessor.Instructions = append(instructions[:len(instructions)-1], cloneEpilogue(epilogue)...)
 		}
 		if otherPreds[block.ID] == 0 {
 			removed[returnIndex] = true

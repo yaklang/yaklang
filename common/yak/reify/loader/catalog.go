@@ -304,9 +304,18 @@ func (c *Catalog) detectByMagic(reader *core.ByteReader) (core.Loader, error) {
 	if err != nil {
 		return nil, err
 	}
+	type readerMatcher interface {
+		MatchReader(*core.ByteReader, []byte) bool
+	}
 	var matches []core.Loader
 	for _, loader := range c.loaders {
-		if loader.Match(prefix) {
+		matched := false
+		if rm, ok := loader.(readerMatcher); ok {
+			matched = rm.MatchReader(reader, prefix)
+		} else {
+			matched = loader.Match(prefix)
+		}
+		if matched {
 			matches = append(matches, loader)
 		}
 	}

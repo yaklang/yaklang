@@ -2,11 +2,36 @@
 
 package project
 
-import "os"
+import (
+	"fmt"
+	"os"
 
-// Windows has no flock. M1 keeps the temp database single-process; M2 adds a
-// LockFileEx implementation. The lock file still exists so cleanup logic can
-// find orphaned temp projects.
-func lockFile(file *os.File) error { return nil }
+	"golang.org/x/sys/windows"
+)
 
-func unlockFile(file *os.File) {}
+func lockFile(file *os.File) error {
+	if file == nil {
+		return fmt.Errorf("reify project: lock file is nil")
+	}
+	var ol windows.Overlapped
+	err := windows.LockFileEx(
+		windows.Handle(file.Fd()),
+		windows.LOCKFILE_EXCLUSIVE_LOCK|windows.LOCKFILE_FAIL_IMMEDIATELY,
+		0,
+		1,
+		0,
+		&ol,
+	)
+	if err != nil {
+		return fmt.Errorf("reify project: lock temp database: %w", err)
+	}
+	return nil
+}
+
+func unlockFile(file *os.File) {
+	if file == nil {
+		return
+	}
+	var ol windows.Overlapped
+	_ = windows.UnlockFileEx(windows.Handle(file.Fd()), 0, 1, 0, &ol)
+}

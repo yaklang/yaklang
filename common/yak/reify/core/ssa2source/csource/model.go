@@ -493,23 +493,33 @@ func (m *Model) recoveredFieldType(field structrecover.Field, byObject map[int64
 	}
 }
 
+const maxDWARFTypeDepth = 128
+
 type dwarfLoader struct {
-	data     *dwarf.Data
-	model    *Model
-	p        *platform
-	types    map[dwarf.Offset]*CType
-	building map[dwarf.Offset]bool
-	nextAnon int
+	data       *dwarf.Data
+	model      *Model
+	p          *platform
+	types      map[dwarf.Offset]*CType
+	byType     map[dwarf.Type]*CType
+	inProgress map[dwarf.Type]*CType
+	anonNames  map[*dwarf.StructType]string
+	structOrig map[string]*dwarf.StructType
+	building   map[dwarf.Offset]bool
+	nextAnon   int
 }
 
 func (m *Model) loadDWARF(artifact *core.Artifact, p *platform) error {
 	data := artifact.DWARF
 	loader := &dwarfLoader{
-		data:     data,
-		model:    m,
-		p:        p,
-		types:    make(map[dwarf.Offset]*CType),
-		building: make(map[dwarf.Offset]bool),
+		data:       data,
+		model:      m,
+		p:          p,
+		types:      make(map[dwarf.Offset]*CType),
+		byType:     make(map[dwarf.Type]*CType),
+		inProgress: make(map[dwarf.Type]*CType),
+		anonNames:  make(map[*dwarf.StructType]string),
+		structOrig: make(map[string]*dwarf.StructType),
+		building:   make(map[dwarf.Offset]bool),
 	}
 	reader := data.Reader()
 	for {
@@ -817,24 +827,63 @@ func (l *dwarfLoader) anonymousName(offset dwarf.Offset) string {
 }
 
 func (l *dwarfLoader) convert(raw dwarf.Type, offset dwarf.Offset) *CType {
+	return l.convertDepth(raw, offset, 0)
+}
+
+func (l *dwarfLoader) convertDepth(raw dwarf.Type, offset dwarf.Offset, depth int) *CType {
+	if raw == nil {
+		return &CType{Kind: TypeVoid}
+	}
+	if depth > maxDWARFTypeDepth {
+		size := int64(raw.Size())
+		if size <= 0 {
+			return &CType{Kind: TypeVoid}
+		}
+		return &CType{Kind: TypeUInt, Bits: size * 8, Size: size}
+	}
+	if cached, ok := l.byType[raw]; ok {
+		return cached
+	}
+	if stub, ok := l.inProgress[raw]; ok {
+		return stub
+	}
 	switch value := raw.(type) {
 	case *dwarf.TypedefType:
-		return l.convert(value.Type, 0)
+		placeholder := &CType{Kind: TypeVoid}
+		l.inProgress[raw] = placeholder
+		res := l.convertDepth(value.Type, 0, depth+1)
+		delete(l.inProgress, raw)
+		l.byType[raw] = res
+		return res
 	case *dwarf.QualType:
-		return l.convert(value.Type, 0)
+		placeholder := &CType{Kind: TypeVoid}
+		l.inProgress[raw] = placeholder
+		res := l.convertDepth(value.Type, 0, depth+1)
+		delete(l.inProgress, raw)
+		l.byType[raw] = res
+		return res
 	case *dwarf.PtrType:
-		return &CType{Kind: TypePointer, Elem: l.convert(value.Type, 0), Size: int64(value.Size())}
+		ptr := &CType{Kind: TypePointer, Size: int64(value.Size())}
+		l.inProgress[raw] = ptr
+		ptr.Elem = l.convertDepth(value.Type, 0, depth+1)
+		delete(l.inProgress, raw)
+		l.byType[raw] = ptr
+		return ptr
 	case *dwarf.ArrayType:
-		elem := l.convert(value.Type, 0)
 		count := value.Count
 		if count < 0 {
 			// A flexible array member reports -1. C accepts an incomplete
 			// array only as [], which the declaration emits for a zero count.
 			count = 0
 		}
-		return &CType{Kind: TypeArray, Elem: elem, Len: count, Size: int64(value.Size())}
+		arr := &CType{Kind: TypeArray, Len: count, Size: int64(value.Size())}
+		l.inProgress[raw] = arr
+		arr.Elem = l.convertDepth(value.Type, 0, depth+1)
+		delete(l.inProgress, raw)
+		l.byType[raw] = arr
+		return arr
 	case *dwarf.StructType:
-		return l.structType(value, offset)
+		return l.structTypeDepth(value, offset, depth)
 	case *dwarf.IntType:
 		return signedType(int64(value.Size()))
 	case *dwarf.UintType:
@@ -858,9 +907,6 @@ func (l *dwarfLoader) convert(raw dwarf.Type, offset dwarf.Offset) *CType {
 	case *dwarf.AddrType:
 		return &CType{Kind: TypeUInt, Bits: int64(l.p.pointerSize * 8), Size: l.p.pointerSize}
 	default:
-		if raw == nil {
-			return &CType{Kind: TypeVoid}
-		}
 		size := int64(raw.Size())
 		if size <= 0 {
 			return &CType{Kind: TypeUInt, Bits: 64, Size: 8}
@@ -896,20 +942,58 @@ func unsignedType(size int64) *CType {
 }
 
 func (l *dwarfLoader) structType(value *dwarf.StructType, offset dwarf.Offset) *CType {
+	return l.structTypeDepth(value, offset, 0)
+}
+
+func (l *dwarfLoader) structTypeDepth(value *dwarf.StructType, offset dwarf.Offset, depth int) *CType {
+	if cached, ok := l.byType[value]; ok {
+		return cached
+	}
+	if stub, ok := l.inProgress[value]; ok {
+		return stub
+	}
 	name := sanitize(value.StructName)
 	if name == "" {
-		l.nextAnon++
-		name = fmt.Sprintf("anonymous_%d", l.nextAnon)
+		if existing, ok := l.anonNames[value]; ok {
+			name = existing
+		} else {
+			l.nextAnon++
+			name = fmt.Sprintf("anonymous_%d", l.nextAnon)
+			l.anonNames[value] = name
+		}
 	}
 	if def, ok := l.model.Structs[name]; ok {
-		return &CType{Kind: TypeStruct, Name: def.Name, Size: def.Size, Union: def.Union}
+		orig := l.structOrig[name]
+		// Reuse an existing struct definition when it represents the same type
+		// or an identical layout (e.g. forward declaration / identical header
+		// across CUs). Disambiguate when two CUs define different layouts under
+		// the same struct tag name.
+		if orig == nil || orig == value || (def.Size == int64(value.Size()) && len(def.Fields) == len(value.Field)) || len(value.Field) == 0 {
+			res := &CType{Kind: TypeStruct, Name: def.Name, Size: def.Size, Union: def.Union}
+			l.byType[value] = res
+			return res
+		}
+		base := name
+		for suffix := 2; ; suffix++ {
+			candidate := fmt.Sprintf("%s_%d", base, suffix)
+			if _, exists := l.model.Structs[candidate]; !exists {
+				name = candidate
+				break
+			}
+		}
 	}
 	def := &StructDef{Name: name, Size: int64(value.Size()), Union: value.Kind == "union", Offset: uint64(offset)}
+	res := &CType{Kind: TypeStruct, Name: def.Name, Size: def.Size, Union: def.Union}
 	l.model.Structs[name] = def
-	l.building[offset] = true
+	l.structOrig[name] = value
+	l.inProgress[value] = res
+	l.byType[value] = res
+	if offset != 0 {
+		l.building[offset] = true
+	}
 	used := make(map[string]bool, len(value.Field))
 	for _, field := range value.Field {
-		fieldType := l.convert(field.Type, 0)
+		fieldType := l.convertDepth(field.Type, 0, depth+1)
 		fieldName := sanitize(field.Name)
 		// Go blank fields share the name "_", which C rejects. Give every
 		// member a unique name in the same vocabulary as recovered layouts.
@@ -922,7 +1006,7 @@ func (l *dwarfLoader) structType(value *dwarf.StructType, offset dwarf.Offset) *
 		}
 		used[fieldName] = true
 		size := fieldType.Size
-		if size <= 0 {
+		if size <= 0 && field.Type != nil {
 			size = int64(field.Type.Size())
 		}
 		def.Fields = append(def.Fields, Field{
@@ -932,9 +1016,12 @@ func (l *dwarfLoader) structType(value *dwarf.StructType, offset dwarf.Offset) *
 			Type:   fieldType,
 		})
 	}
-	delete(l.building, offset)
+	if offset != 0 {
+		delete(l.building, offset)
+	}
+	delete(l.inProgress, value)
 	sort.SliceStable(def.Fields, func(i, j int) bool { return def.Fields[i].Offset < def.Fields[j].Offset })
-	return &CType{Kind: TypeStruct, Name: def.Name, Size: def.Size, Union: def.Union}
+	return res
 }
 
 var cReserved = map[string]bool{

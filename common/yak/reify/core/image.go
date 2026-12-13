@@ -107,6 +107,7 @@ type Image struct {
 	sortedAddrs    []uint64
 	relocOnce      sync.Once
 	relocByAddr    map[uint64]int32
+	relocSorted    []int32
 }
 
 // SetSymbols replaces the symbol table during artifact construction. Call it
@@ -263,24 +264,54 @@ func (i *Image) SectionAt(address uint64) (*Section, bool) {
 	return zeroFill, zeroFill != nil
 }
 
+func (i *Image) ensureRelocIndex() {
+	i.relocOnce.Do(func() {
+		i.relocByAddr = make(map[uint64]int32, len(i.Relocations))
+		i.relocSorted = make([]int32, len(i.Relocations))
+		for idx, relocation := range i.Relocations {
+			if _, exists := i.relocByAddr[relocation.Address]; !exists {
+				i.relocByAddr[relocation.Address] = int32(idx)
+			}
+			i.relocSorted[idx] = int32(idx)
+		}
+		sort.SliceStable(i.relocSorted, func(a, b int) bool {
+			return i.Relocations[i.relocSorted[a]].Address < i.Relocations[i.relocSorted[b]].Address
+		})
+	})
+}
+
 // RelocationAt returns the relocation that writes this address.
 func (i *Image) RelocationAt(address uint64) (Relocation, bool) {
 	if i == nil || len(i.Relocations) == 0 {
 		return Relocation{}, false
 	}
-	i.relocOnce.Do(func() {
-		i.relocByAddr = make(map[uint64]int32, len(i.Relocations))
-		for idx, relocation := range i.Relocations {
-			if _, exists := i.relocByAddr[relocation.Address]; !exists {
-				i.relocByAddr[relocation.Address] = int32(idx)
-			}
-		}
-	})
+	i.ensureRelocIndex()
 	idx, ok := i.relocByAddr[address]
 	if !ok {
 		return Relocation{}, false
 	}
 	return i.Relocations[idx], true
+}
+
+// RelocationsInRange returns every relocation with start <= Address < end
+// using O(log R + k) binary search on the lazily sorted relocation index.
+func (i *Image) RelocationsInRange(start, end uint64) []Relocation {
+	if i == nil || len(i.Relocations) == 0 || end <= start {
+		return nil
+	}
+	i.ensureRelocIndex()
+	pos := sort.Search(len(i.relocSorted), func(k int) bool {
+		return i.Relocations[i.relocSorted[k]].Address >= start
+	})
+	var result []Relocation
+	for k := pos; k < len(i.relocSorted); k++ {
+		rel := i.Relocations[i.relocSorted[k]]
+		if rel.Address >= end {
+			break
+		}
+		result = append(result, rel)
+	}
+	return result
 }
 
 // InferredSymbolSize returns the byte range a symbol covers when its format

@@ -50,7 +50,7 @@ func isStore(name string) bool {
 // register, and brasl is the form the compilers emit.
 func isCall(name string) bool {
 	switch name {
-	case "brasl", "bras", "basr", "balr", "bassm", "bsa", "bas", "bal", "bcr":
+	case "brasl", "bras", "basr", "balr", "bassm", "bsa", "bas", "bal":
 		return true
 	}
 	return false

@@ -35,7 +35,7 @@ func disassemble(ctx context.Context, profile Profile, request core.ParseRequest
 	// Assembly and LowIR are two views of the same decode-and-lift pipeline.
 	// Report lift diagnostics in both modes so a region cannot look clean only
 	// because the caller asked for text.
-	_ = liftFunctions(profile, request.Target, functions, blockIDs, jumpTables, diagnostics)
+	_ = liftFunctions(profile, request.Target, functions, blockIDs, jumpTables, request.Relocations, diagnostics)
 	text := renderAssembly(profile, decoded, request.Syntax)
 	return &core.Disassembly{
 		Text:         text,

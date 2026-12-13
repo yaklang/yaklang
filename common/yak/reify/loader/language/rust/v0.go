@@ -13,15 +13,19 @@ import (
 // function name.
 const (
 	maxOutputSize  = 1 << 16
-	maxSteps       = 1 << 20
+	maxAllocBytes  = 1 << 20
+	maxSteps       = 16384
+	maxDepth       = 128
 	maxBackrefs    = 64
 	maxIdentLength = 1 << 12
 )
 
 type state struct {
-	steps     int
-	depth     int
-	lifetimes int
+	steps      int
+	depth      int
+	backrefs   int
+	allocBytes int
+	lifetimes  int
 }
 
 type parser struct {
@@ -35,6 +39,9 @@ type parser struct {
 func demangleV0(name string) (string, error) {
 	if !strings.HasPrefix(name, "_R") {
 		return "", fmt.Errorf("not a v0 symbol")
+	}
+	if len(name) > maxOutputSize {
+		return "", fmt.Errorf("v0 symbol too long")
 	}
 	body := name[2:]
 	// A toolchain may append .llvm.<hash>; it is not part of the name.
@@ -73,9 +80,11 @@ func (p *parser) symbolName() (string, error) {
 }
 
 func (p *parser) path(needsSeparator bool) (string, error) {
-	if err := p.step(); err != nil {
+	leave, err := p.enter()
+	if err != nil {
 		return "", err
 	}
+	defer leave()
 	if p.pos >= p.end {
 		return "", p.errorf("expected path")
 	}
@@ -94,13 +103,13 @@ func (p *parser) path(needsSeparator bool) (string, error) {
 			return "", err
 		}
 		if c == 'M' {
-			return "<" + inner + ">", nil
+			return p.limitOut("<" + inner + ">")
 		}
 		trait, err := p.path(false)
 		if err != nil {
 			return "", err
 		}
-		return "<" + inner + " as " + trait + ">", nil
+		return p.limitOut("<" + inner + " as " + trait + ">")
 	case 'Y':
 		p.pos++
 		inner, err := p.typ()
@@ -111,7 +120,7 @@ func (p *parser) path(needsSeparator bool) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		return "<" + inner + " as " + trait + ">", nil
+		return p.limitOut("<" + inner + " as " + trait + ">")
 	case 'N':
 		p.pos++
 		if p.pos >= p.end || !isNamespace(p.src[p.pos]) {
@@ -146,7 +155,7 @@ func (p *parser) path(needsSeparator bool) (string, error) {
 			// prints nothing for it, not a trailing separator.
 			return parent, nil
 		}
-		return parent + "::" + name, nil
+		return p.limitOut(parent + "::" + name)
 	case 'I':
 		p.pos++
 		base, err := p.path(needsSeparator)
@@ -163,7 +172,7 @@ func (p *parser) path(needsSeparator bool) (string, error) {
 		if err := p.expect('E'); err != nil {
 			return "", err
 		}
-		return base + "<" + args + ">", nil
+		return p.limitOut(base + "<" + args + ">")
 	case 'B':
 		return backref(p, func(sub *parser) (string, error) { return sub.path(needsSeparator) })
 	default:
@@ -242,9 +251,11 @@ func (p *parser) undisambiguated() (string, bool, error) {
 }
 
 func (p *parser) typ() (string, error) {
-	if err := p.step(); err != nil {
+	leave, err := p.enter()
+	if err != nil {
 		return "", err
 	}
+	defer leave()
 	if p.pos >= p.end {
 		return "", p.errorf("expected type")
 	}
@@ -262,13 +273,13 @@ func (p *parser) typ() (string, error) {
 			return "", err
 		}
 		if c == 'S' {
-			return "[" + element + "]", nil
+			return p.limitOut("[" + element + "]")
 		}
 		length, err := p.constValue()
 		if err != nil {
 			return "", err
 		}
-		return "[" + element + "; " + length + "]", nil
+		return p.limitOut("[" + element + "; " + length + "]")
 	case 'T':
 		p.pos++
 		var elements []string
@@ -283,9 +294,9 @@ func (p *parser) typ() (string, error) {
 			return "", err
 		}
 		if len(elements) == 1 {
-			return "(" + elements[0] + ",)", nil
+			return p.limitOut("(" + elements[0] + ",)")
 		}
-		return "(" + strings.Join(elements, ", ") + ")", nil
+		return p.joinLimited("(", elements, ", ", ")")
 	case 'R', 'Q':
 		p.pos++
 		out := "&"
@@ -301,7 +312,7 @@ func (p *parser) typ() (string, error) {
 		if err != nil {
 			return "", err
 		}
-		return out + inner, nil
+		return p.limitOut(out + inner)
 	case 'P', 'O':
 		p.pos++
 		prefix := "*const "
@@ -312,7 +323,7 @@ func (p *parser) typ() (string, error) {
 		if err != nil {
 			return "", err
 		}
-		return prefix + inner, nil
+		return p.limitOut(prefix + inner)
 	case 'F':
 		p.pos++
 		saved := p.st.lifetimes
@@ -370,14 +381,19 @@ var basicTypes = map[byte]string{
 
 func (p *parser) genericArgs() (string, error) {
 	var args []string
+	total := 0
 	for p.pos < p.end && p.src[p.pos] != 'E' {
 		arg, err := p.genericArg()
 		if err != nil {
 			return "", err
 		}
+		total += len(arg) + 2
+		if total > maxOutputSize {
+			return "", p.errorf("output too large")
+		}
 		args = append(args, arg)
 	}
-	return strings.Join(args, ", "), nil
+	return p.joinLimited("", args, ", ", "")
 }
 
 func (p *parser) genericArg() (string, error) {
@@ -611,6 +627,11 @@ type traitResult struct {
 }
 
 func (p *parser) constValue() (string, error) {
+	leave, err := p.enter()
+	if err != nil {
+		return "", err
+	}
+	defer leave()
 	if p.pos >= p.end {
 		return "", p.errorf("expected constant")
 	}
@@ -653,12 +674,12 @@ func (p *parser) constValue() (string, error) {
 			return "", err
 		}
 		if tag == 'A' {
-			return "[" + strings.Join(items, ", ") + "]", nil
+			return p.joinLimited("[", items, ", ", "]")
 		}
 		if len(items) == 1 {
-			return "(" + items[0] + ",)", nil
+			return p.limitOut("(" + items[0] + ",)")
 		}
-		return "(" + strings.Join(items, ", ") + ")", nil
+		return p.joinLimited("(", items, ", ", ")")
 	case 'V':
 		p.pos++
 		path, err := p.path(true)
@@ -921,13 +942,68 @@ func backref[T any](p *parser, parse func(*parser) (T, error)) (T, error) {
 	if index >= uint64(backoff) {
 		return zero, p.errorf("invalid backref %d", index)
 	}
-	if p.st.depth >= maxBackrefs {
+	if p.st.backrefs >= maxBackrefs {
 		return zero, p.errorf("backref nesting too deep")
 	}
-	p.st.depth++
-	defer func() { p.st.depth-- }()
+	leave, err := p.enter()
+	if err != nil {
+		return zero, err
+	}
+	defer leave()
+	p.st.backrefs++
+	defer func() { p.st.backrefs-- }()
 	sub := &parser{src: p.src, pos: int(index), end: backoff, st: p.st}
 	return parse(sub)
+}
+
+func (p *parser) enter() (func(), error) {
+	if err := p.step(); err != nil {
+		return nil, err
+	}
+	if p.st.depth >= maxDepth {
+		return nil, p.errorf("symbol nesting too deep")
+	}
+	p.st.depth++
+	return func() { p.st.depth-- }, nil
+}
+
+func (p *parser) limitOut(s string) (string, error) {
+	if len(s) > maxOutputSize {
+		return "", p.errorf("output too large")
+	}
+	p.st.allocBytes += len(s)
+	if p.st.allocBytes > maxAllocBytes {
+		return "", p.errorf("output budget exceeded")
+	}
+	return s, nil
+}
+
+func (p *parser) joinLimited(prefix string, parts []string, sep, suffix string) (string, error) {
+	total := len(prefix) + len(suffix)
+	for i, part := range parts {
+		if i > 0 {
+			total += len(sep)
+		}
+		total += len(part)
+		if total > maxOutputSize {
+			return "", p.errorf("output too large")
+		}
+	}
+	p.st.allocBytes += total
+	if p.st.allocBytes > maxAllocBytes {
+		return "", p.errorf("output budget exceeded")
+	}
+	var b strings.Builder
+	b.Grow(total)
+	b.WriteString(prefix)
+	for i, part := range parts {
+		if i > 0 {
+			b.WriteString(sep)
+		}
+		b.WriteString(part)
+	}
+	b.WriteString(suffix)
+	return b.String(), nil
 }
 
 func (p *parser) step() error {

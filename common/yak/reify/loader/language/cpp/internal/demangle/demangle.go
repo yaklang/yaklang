@@ -197,8 +197,18 @@ func globalCDtorName(name string, options ...Option) (AST, error) {
 	}
 }
 
+const (
+	maxDemangleInputLen = 32768
+	maxDemangleDepth    = 128
+	maxDemangleSteps    = 16384
+	maxSimplifySteps    = 16384
+)
+
 // The doDemangle function is the entry point into the demangler proper.
 func doDemangle(name string, options ...Option) (ret AST, err error) {
+	if len(name) > maxDemangleInputLen {
+		return nil, fmt.Errorf("mangled name exceeds maximum length %d", maxDemangleInputLen)
+	}
 	// When the demangling routines encounter an error, they panic
 	// with a value of type demangleErr.
 	defer func() {
@@ -234,7 +244,8 @@ func doDemangle(name string, options ...Option) (ret AST, err error) {
 		}
 	}
 
-	st := &state{str: name, verbose: verbose}
+	steps := 0
+	st := &state{str: name, verbose: verbose, steps: &steps}
 	a := st.encoding(params, notForLocalName)
 
 	// Accept a clone suffix.
@@ -270,6 +281,23 @@ type state struct {
 	typeTemplateParamCount     int
 	nonTypeTemplateParamCount  int
 	templateTemplateParamCount int
+
+	depth int
+	steps *int
+}
+
+func (st *state) enter() func() {
+	if st.steps != nil {
+		*st.steps++
+		if *st.steps > maxDemangleSteps {
+			st.fail("demangle complexity limit exceeded")
+		}
+	}
+	if st.depth >= maxDemangleDepth {
+		st.fail("demangle nesting depth limit exceeded")
+	}
+	st.depth++
+	return func() { st.depth-- }
 }
 
 // copy returns a copy of the current state.
@@ -349,6 +377,7 @@ const (
 //	             <(data) name>
 //	             <special-name>
 func (st *state) encoding(params bool, local forLocalNameType) AST {
+	defer st.enter()()
 	if len(st.str) < 1 {
 		st.fail("expected encoding")
 	}
@@ -549,6 +578,7 @@ func (st *state) taggedName(a AST) AST {
 // Besides the name, this returns whether it saw the code indicating
 // a C++23 explicit object parameter.
 func (st *state) name() (AST, bool) {
+	defer st.enter()()
 	if len(st.str) < 1 {
 		st.fail("expected name")
 	}
@@ -635,6 +665,7 @@ func (st *state) name() (AST, bool) {
 // Besides the name, this returns whether it saw the code indicating
 // a C++23 explicit object parameter.
 func (st *state) nestedName() (AST, bool) {
+	defer st.enter()()
 	st.checkChar('N')
 
 	var q AST
@@ -1499,6 +1530,7 @@ var builtinTypes = map[byte]string{
 //	<builtin-type> ::= various one letter codes
 //	               ::= u <source-name>
 func (st *state) demangleType(isCast bool) AST {
+	defer st.enter()()
 	if len(st.str) == 0 {
 		st.fail("expected type")
 	}
@@ -2048,6 +2080,7 @@ func (st *state) functionType() AST {
 //
 //	<bare-function-type> ::= [J]<type>+
 func (st *state) bareFunctionType(hasReturnType, explicitObjectParameter bool) AST {
+	defer st.enter()()
 	if len(st.str) > 0 && st.str[0] == 'J' {
 		hasReturnType = true
 		st.advance(1)
@@ -2295,6 +2328,7 @@ func (st *state) clearTemplateArgs(args []AST) {
 //
 //	<template-args> ::= I <template-arg>+ E
 func (st *state) templateArgs() []AST {
+	defer st.enter()()
 	if len(st.str) == 0 || (st.str[0] != 'I' && st.str[0] != 'J') {
 		panic("internal error")
 	}
@@ -2460,6 +2494,7 @@ func (st *state) exprList(stop byte) AST {
 //	                    ::= dx <index expression> <braced-expression>
 //	                    ::= dX <range begin expression> <range end expression> <braced-expression>
 func (st *state) expression() AST {
+	defer st.enter()()
 	if len(st.str) == 0 {
 		st.fail("expected expression")
 	}
@@ -3504,23 +3539,45 @@ func isLower(c byte) bool {
 // simplify replaces template parameters with their expansions, and
 // merges qualifiers.
 func simplify(a AST) AST {
+	budget := maxSimplifySteps
+	return simplifyBounded(a, &budget, 0)
+}
+
+func simplifyBounded(a AST, budget *int, depth int) AST {
+	if a == nil {
+		return nil
+	}
+	if depth > maxDemangleDepth {
+		panic(demangleErr{err: "simplify depth limit exceeded"})
+	}
 	seen := make(map[AST]bool)
 	skip := func(a AST) bool {
+		*budget--
+		if *budget <= 0 {
+			panic(demangleErr{err: "simplify complexity limit exceeded"})
+		}
 		if seen[a] {
 			return true
 		}
 		seen[a] = true
 		return false
 	}
-	if r := a.Copy(simplifyOne, skip); r != nil {
+	fn := func(sub AST) AST {
+		return simplifyOneBounded(sub, budget, depth+1)
+	}
+	if r := a.Copy(fn, skip); r != nil {
 		return r
 	}
 	return a
 }
 
-// simplifyOne simplifies a single AST.  It returns nil if there is
-// nothing to do.
-func simplifyOne(a AST) AST {
+// simplifyOneBounded simplifies a single AST under a shared step budget.
+// It returns nil if there is nothing to do.
+func simplifyOneBounded(a AST, budget *int, depth int) AST {
+	*budget--
+	if *budget <= 0 {
+		panic(demangleErr{err: "simplify complexity limit exceeded"})
+	}
 	switch a := a.(type) {
 	case *TemplateParam:
 		if a.Template != nil && a.Index < len(a.Template.Args) {
@@ -3592,6 +3649,10 @@ func simplifyOne(a AST) AST {
 
 				seen := make(map[AST]bool)
 				skip := func(sub AST) bool {
+					*budget--
+					if *budget <= 0 {
+						panic(demangleErr{err: "simplify complexity limit exceeded"})
+					}
 					// Don't traverse into another
 					// pack expansion.
 					if _, ok := sub.(*PackExpansion); ok {
@@ -3608,7 +3669,7 @@ func simplifyOne(a AST) AST {
 				if b == nil {
 					b = a.Base
 				}
-				exprs[i] = simplify(b)
+				exprs[i] = simplifyBounded(b, budget, depth+1)
 			}
 			return &ExprList{Exprs: exprs}
 		}

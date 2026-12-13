@@ -193,12 +193,20 @@ func inspectMachO(reader *core.ByteReader) (*core.Image, core.Target, *core.Boun
 				continue
 			}
 			kind := sym.SymbolObject
+			addr := item.Value
 			if section.FileSize > 0 && section.Flags&(machoAttrPureInstructions|machoAttrSomeInstructions) != 0 {
 				kind = sym.SymbolFunction
+				// Mach-O marks 32-bit ARM Thumb functions via N_ARM_THUMB_DEF (0x0008)
+				// in n_desc rather than setting bit 0 of n_value. Set bit 0 so ARM
+				// boundary discovery recognizes Thumb mode uniformly with ELF.
+				const machoNArmThumbDef = 0x0008
+				if target.Architecture == core.ArchARM && item.Desc&machoNArmThumbDef != 0 {
+					addr |= 1
+				}
 			}
 			image.Symbols = append(image.Symbols, sym.Symbol{
 				Name:    name,
-				Address: item.Value,
+				Address: addr,
 				Kind:    kind,
 			})
 		}

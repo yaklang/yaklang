@@ -16,6 +16,7 @@ import (
 // The field offsets below cover the layout every Go release since 1.18 uses for
 // the fields this file reads. Validation checks every table pointer against the
 // function table header, so a false candidate is rejected rather than trusted.
+// 64-bit runtime.moduledata field offsets (kept for tests and 64-bit defaults).
 const (
 	moduleDataHeaderOffset    = 0
 	moduleDataFuncNameOffset  = 8
@@ -31,6 +32,47 @@ const (
 	moduleDataETextOffset     = 184
 	moduleDataMinimumSize     = moduleDataETextOffset + 8
 )
+
+// moduleDataWordLayout returns byte offsets for runtime.moduledata fields
+// parameterized by pointer width (4 bytes on 32-bit targets, 8 bytes on 64-bit).
+type moduleDataLayout struct {
+	ptrSize   int
+	header    int
+	funcName  int
+	cuTab     int
+	fileTab   int
+	pcTab     int
+	pclnTable int
+	fTab      int
+	fTabLen   int
+	minPC     int
+	maxPC     int
+	text      int
+	etext     int
+	minSize   int
+}
+
+func layoutForPtrSize(ptrSize int) moduleDataLayout {
+	if ptrSize != 4 {
+		ptrSize = 8
+	}
+	return moduleDataLayout{
+		ptrSize:   ptrSize,
+		header:    0 * ptrSize,
+		funcName:  1 * ptrSize,
+		cuTab:     4 * ptrSize,
+		fileTab:   7 * ptrSize,
+		pcTab:     10 * ptrSize,
+		pclnTable: 13 * ptrSize,
+		fTab:      16 * ptrSize,
+		fTabLen:   17 * ptrSize,
+		minPC:     20 * ptrSize,
+		maxPC:     21 * ptrSize,
+		text:      22 * ptrSize,
+		etext:     23 * ptrSize,
+		minSize:   24 * ptrSize,
+	}
+}
 
 // moduleData is the part of runtime.moduledata this layer needs. Types and
 // itabs live after fields whose position changed between releases, so they are
@@ -84,9 +126,14 @@ func recoverModuleData(a *core.Artifact, tables pclnTables, order binary.ByteOrd
 	if !tables.valid() {
 		return moduleData{}, false
 	}
+	ptrSize := 8
+	if a != nil && a.Target.Bits == 32 {
+		ptrSize = 4
+	}
+	layout := layoutForPtrSize(ptrSize)
 	if entry, ok := a.Image.SymbolByName("runtime.firstmoduledata"); ok && entry.Address != 0 {
-		if data, err := readImageRange(a, entry.Address, moduleDataMinimumSize); err == nil {
-			if found, ok := parseModuleData(data, tables, order, entry.Address, "symbol runtime.firstmoduledata"); ok {
+		if data, err := readImageRange(a, entry.Address, uint64(layout.minSize)); err == nil {
+			if found, ok := parseModuleData(data, tables, order, layout, entry.Address, "symbol runtime.firstmoduledata"); ok {
 				return found, true
 			}
 		}
@@ -95,21 +142,21 @@ func recoverModuleData(a *core.Artifact, tables pclnTables, order binary.ByteOrd
 	// then scan the remaining data sections, because an older linker or another
 	// format may put the structure in .noptrdata or .data.rel.ro.
 	for _, section := range a.Image.Sections {
-		if section.Name != ".go.module" || section.FileSize < moduleDataMinimumSize {
+		if section.Name != ".go.module" || section.FileSize < uint64(layout.minSize) {
 			continue
 		}
-		if found, ok := scanModuleDataSection(a, section, tables, order); ok {
+		if found, ok := scanModuleDataSection(a, section, tables, order, layout); ok {
 			return found, true
 		}
 	}
 	for _, section := range a.Image.Sections {
-		if section.Name == ".go.module" || section.FileSize < moduleDataMinimumSize || section.FileSize > moduleDataLimit(section, a.Format) {
+		if section.Name == ".go.module" || section.FileSize < uint64(layout.minSize) || section.FileSize > moduleDataLimit(section, a.Format) {
 			continue
 		}
 		if !moduleDataSourceSection(section) {
 			continue
 		}
-		if found, ok := scanModuleDataSection(a, section, tables, order); ok {
+		if found, ok := scanModuleDataSection(a, section, tables, order, layout); ok {
 			return found, true
 		}
 	}
@@ -144,22 +191,21 @@ func moduleDataSourceSection(section core.Section) bool {
 	return false
 }
 
-func scanModuleDataSection(a *core.Artifact, section core.Section, tables pclnTables, order binary.ByteOrder) (moduleData, bool) {
+func scanModuleDataSection(a *core.Artifact, section core.Section, tables pclnTables, order binary.ByteOrder, layout moduleDataLayout) (moduleData, bool) {
 	const scanChunkSize = 4 << 20
 	chunkSize := uint64(scanChunkSize)
 	if section.FileSize < chunkSize {
 		chunkSize = section.FileSize
 	}
-	if chunkSize < moduleDataMinimumSize {
+	if chunkSize < uint64(layout.minSize) {
 		return moduleData{}, false
 	}
 	buf := make([]byte, int(chunkSize))
-	// moduleDataMinimumSize is 192 (multiple of 8), so keeping stride divisible by 8
-	// ensures every 8-byte aligned candidate across chunk boundaries stays aligned.
-	overlap := uint64(moduleDataMinimumSize - 8)
+	overlap := uint64(layout.minSize - layout.ptrSize)
+	alignMask := uint64(layout.ptrSize - 1)
 	for pos := uint64(0); pos < section.FileSize; {
 		avail := section.FileSize - pos
-		if avail < moduleDataMinimumSize {
+		if avail < uint64(layout.minSize) {
 			break
 		}
 		readLen := avail
@@ -167,16 +213,22 @@ func scanModuleDataSection(a *core.Artifact, section core.Section, tables pclnTa
 			readLen = chunkSize
 		}
 		n, err := a.Reader.ReadAt(buf[:int(readLen)], int64(section.FileOffset+pos))
-		if n < moduleDataMinimumSize || (err != nil && n == 0) {
+		if n < layout.minSize || (err != nil && n == 0) {
 			break
 		}
 		data := buf[:n]
-		for offset := 0; offset+moduleDataMinimumSize <= len(data); offset += 8 {
+		for offset := 0; offset+layout.minSize <= len(data); offset += layout.ptrSize {
 			address := section.VirtualAddress + pos + uint64(offset)
-			if order.Uint64(data[offset:]) != tables.headerAddr {
+			var first uint64
+			if layout.ptrSize == 4 {
+				first = uint64(order.Uint32(data[offset:]))
+			} else {
+				first = order.Uint64(data[offset:])
+			}
+			if first != tables.headerAddr {
 				continue
 			}
-			if found, ok := parseModuleData(data[offset:], tables, order, address, "scan "+section.Name); ok {
+			if found, ok := parseModuleData(data[offset:], tables, order, layout, address, "scan "+section.Name); ok {
 				return found, true
 			}
 		}
@@ -184,9 +236,9 @@ func scanModuleDataSection(a *core.Artifact, section core.Section, tables pclnTa
 			break
 		}
 		advance := uint64(n) - overlap
-		advance &^= 7
+		advance &^= alignMask
 		if advance == 0 {
-			advance = 8
+			advance = uint64(layout.ptrSize)
 		}
 		pos += advance
 	}
@@ -196,31 +248,36 @@ func scanModuleDataSection(a *core.Artifact, section core.Section, tables pclnTa
 // parseModuleData validates one candidate structure. Every table pointer and
 // the function count must match the header, which is what separates module data
 // from a word that happens to equal the header address.
-func parseModuleData(data []byte, tables pclnTables, order binary.ByteOrder, address uint64, source string) (moduleData, bool) {
-	if len(data) < moduleDataMinimumSize {
+func parseModuleData(data []byte, tables pclnTables, order binary.ByteOrder, layout moduleDataLayout, address uint64, source string) (moduleData, bool) {
+	if len(data) < layout.minSize {
 		return moduleData{}, false
 	}
-	word := func(offset int) uint64 { return order.Uint64(data[offset:]) }
-	if word(moduleDataHeaderOffset) != tables.headerAddr {
+	word := func(offset int) uint64 {
+		if layout.ptrSize == 4 {
+			return uint64(order.Uint32(data[offset:]))
+		}
+		return order.Uint64(data[offset:])
+	}
+	if word(layout.header) != tables.headerAddr {
 		return moduleData{}, false
 	}
-	if word(moduleDataFuncNameOffset) != tables.headerAddr+tables.funcNames ||
-		word(moduleDataCUTabOffset) != tables.headerAddr+tables.cuTab ||
-		word(moduleDataFileTabOffset) != tables.headerAddr+tables.fileTab ||
-		word(moduleDataPCTabOffset) != tables.headerAddr+tables.pcTab ||
-		word(moduleDataPCLNTableOffset) != tables.headerAddr+tables.pclnTable {
+	if word(layout.funcName) != tables.headerAddr+tables.funcNames ||
+		word(layout.cuTab) != tables.headerAddr+tables.cuTab ||
+		word(layout.fileTab) != tables.headerAddr+tables.fileTab ||
+		word(layout.pcTab) != tables.headerAddr+tables.pcTab ||
+		word(layout.pclnTable) != tables.headerAddr+tables.pclnTable {
 		return moduleData{}, false
 	}
-	if word(moduleDataFTabOffset) != tables.headerAddr+tables.pclnTable {
+	if word(layout.fTab) != tables.headerAddr+tables.pclnTable {
 		return moduleData{}, false
 	}
-	if word(moduleDataFTabLenOffset) != tables.funcCount+1 {
+	if word(layout.fTabLen) != tables.funcCount+1 {
 		return moduleData{}, false
 	}
-	text := word(moduleDataTextOffset)
-	etext := word(moduleDataETextOffset)
-	minPC := word(moduleDataMinPCOffset)
-	maxPC := word(moduleDataMaxPCOffset)
+	text := word(layout.text)
+	etext := word(layout.etext)
+	minPC := word(layout.minPC)
+	maxPC := word(layout.maxPC)
 	// Both ranges are half-open. The last Go function can end at etext.
 	if text == 0 || minPC < text || maxPC <= minPC || maxPC > etext {
 		return moduleData{}, false

@@ -72,6 +72,22 @@ func (l *lifter) arithmetic(ins instruction) (core.ValueID, bool) {
 		// as a bitwise OR makes every later address look like a value it is not.
 		return l.moveRegister(ins, arguments[0], arguments[1])
 	}
+	if name == "neg" {
+		if len(arguments) < 2 {
+			return 0, false
+		}
+		destination, ok := l.destinationName(arguments[0])
+		if !ok {
+			return 0, false
+		}
+		src, ok := l.readOperand(ins, arguments[1])
+		if !ok {
+			return 0, false
+		}
+		result := l.operation(ins, core.OpNeg, []core.Operand{l.value(src)}, bits, core.EffectNone)
+		l.writeRegister(ins.address, destination, bits, result)
+		return result, true
+	}
 	kind, ok := binaryOpcode(name)
 	if !ok {
 		return 0, false
@@ -83,9 +99,16 @@ func (l *lifter) arithmetic(ins instruction) (core.ValueID, bool) {
 	if !ok {
 		return 0, false
 	}
-	left, ok := l.readOperand(ins, arguments[1])
-	if !ok {
-		return 0, false
+	var left core.ValueID
+	if (name == "addi" || name == "addis") && isR0Arg(arguments[1]) {
+		// PowerPC addi/addis with RA=r0 uses literal 0 instead of register r0
+		// (this is the encoding of li / lis).
+		left = l.constant(ins.address, 0, bits)
+	} else {
+		left, ok = l.readOperand(ins, arguments[1])
+		if !ok {
+			return 0, false
+		}
 	}
 	var right core.ValueID
 	if len(arguments) >= 3 {
@@ -98,12 +121,31 @@ func (l *lifter) arithmetic(ins instruction) (core.ValueID, bool) {
 			// andis, oris and xoris all shift their immediate left by sixteen.
 			right = l.operation(ins, core.OpShl, []core.Operand{l.value(right), l.value(l.constant(ins.address, 16, bits))}, bits, core.EffectNone)
 		}
+	} else if name == "subfze" || name == "subfme" {
+		right = l.constant(ins.address, 0, bits)
 	} else {
 		right = left
 	}
+	switch name {
+	case "subf", "subfc", "subfe", "subfic", "subfme", "subfze":
+		// PowerPC subf* computes RB - RA (or SI - RA), not RA - RB.
+		left, right = right, left
+	case "andc", "orc":
+		// andc = RA & ~RB, orc = RA | ~RB.
+		right = l.operation(ins, core.OpNot, []core.Operand{l.value(right)}, bits, core.EffectNone)
+	}
 	result := l.operation(ins, kind, []core.Operand{l.value(left), l.value(right)}, bits, core.EffectNone)
+	if name == "nor" || name == "eqv" {
+		// nor = ~(RA | RB), eqv = ~(RA ^ RB).
+		result = l.operation(ins, core.OpNot, []core.Operand{l.value(result)}, bits, core.EffectNone)
+	}
 	l.writeRegister(ins.address, destination, bits, result)
 	return result, true
+}
+
+func isR0Arg(arg ppc64asm.Arg) bool {
+	reg, ok := arg.(ppc64asm.Reg)
+	return ok && reg == ppc64asm.R0
 }
 
 // shiftedImmediate reports whether one mnemonic shifts its immediate left by
@@ -208,14 +250,18 @@ func binaryOpcode(name string) (core.Opcode, bool) {
 		return core.OpOr, true
 	case "xor", "xori", "xoris", "eqv":
 		return core.OpXor, true
-	case "slw", "sld", "sraw", "srawi", "srad", "sradi", "sla", "slwi", "sldi", "srwi", "srdi":
+	case "slw", "sld", "sla", "slwi", "sldi":
 		return core.OpShl, true
-	case "srw", "srd":
+	case "sraw", "srawi", "srad", "sradi":
+		return core.OpAShr, true
+	case "srw", "srd", "srwi", "srdi":
 		return core.OpLShr, true
 	case "mulld", "mullw", "mulli", "mulhd", "mulhdu", "mulhw", "mulhwu":
 		return core.OpMul, true
-	case "divd", "divw", "divdu", "divwu":
+	case "divd", "divw":
 		return core.OpSDiv, true
+	case "divdu", "divwu":
+		return core.OpUDiv, true
 	case "fadd", "fadds", "fsub", "fsubs", "fmul", "fmuls", "fdiv", "fdivs":
 		return core.OpIntrinsic, true
 	}
@@ -325,8 +371,98 @@ func pointerOperand(value uint64, bits uint16) core.Operand {
 	}
 }
 
+// returnInstruction lifts blr and bclr. Unconditional blr/bclr 20 emits
+// OpReturn; conditional bclr (e.g. beqlr, bnelr) emits a conditional branch
+// to a synthetic return block so the fallthrough path stays intact.
+func (l *lifter) returnInstruction(ins instruction, name string) {
+	if name == "blr" || name == "blrl" || unconditionalBranch(ins, name) {
+		l.emit(core.OpReturn, nil, nil, nil, core.EffectMayTrap|core.EffectUnknown, ins.address)
+		return
+	}
+	symbol := "ppc.branch." + name
+	if cc, ok := branchConditionCode(ins); ok {
+		symbol = core.ConditionIntrinsicPrefix + cc
+	}
+	condition := l.newValue(core.TypeInteger, 1)
+	var flags core.ValueID
+	if l.hasFlagsValue {
+		flags = l.flagsValue
+	} else {
+		flags = l.readRegister(ins.address, "cr0", 32)
+	}
+	l.emit(core.OpIntrinsic, []core.Operand{
+		symbolOperand(symbol),
+		l.value(flags),
+	}, []core.Value{condition}, nil, core.EffectReadRegister|core.EffectUnknown, ins.address)
+	l.nextBlockID++
+	retBlockID := l.nextBlockID
+	l.extraBlocks = append(l.extraBlocks, core.Block{
+		ID:      retBlockID,
+		Address: ins.address,
+		Instructions: []core.Instruction{{
+			Kind:    core.OpReturn,
+			Effects: core.EffectMayTrap | core.EffectUnknown,
+			Address: ins.address,
+			Size:    uint32(ins.size),
+		}},
+	})
+	targets := []core.BlockID{retBlockID}
+	next := ins.address + uint64(ins.size)
+	if block, ok := l.blockIDs[next]; ok {
+		targets = append(targets, block)
+	}
+	l.emit(core.OpBranch, []core.Operand{l.value(condition.ID)}, nil, targets, core.EffectNone, ins.address)
+}
+
+// memoryAddress computes the effective address for D-form (<rt>, <disp>, <ra>)
+// and X-form indexed (<rt>, <ra>, <rb>) loads and stores, honoring RA=r0 as
+// literal 0 on non-update forms.
+func (l *lifter) memoryAddress(ins instruction, arguments []ppc64asm.Arg) (pointer core.ValueID, base string, ok bool) {
+	if len(arguments) < 2 {
+		return 0, "", false
+	}
+	update := hasUpdate(ins.inst.Op)
+	if disp, isImm := signedImmediate(arguments[1]); isImm {
+		if len(arguments) < 3 {
+			return 0, "", false
+		}
+		base, ok = l.destinationName(arguments[2])
+		if !ok {
+			return 0, "", false
+		}
+		if base == "r0" && !update {
+			return l.pointerConstant(ins.address, uint64(disp)), base, true
+		}
+		return l.addressFromBase(ins, base, disp), base, true
+	}
+	base, ok = l.destinationName(arguments[1])
+	if !ok {
+		return 0, "", false
+	}
+	// X-form indexed: <rt>, <ra>, <rb> -> EA = (ra==r0 ? 0 : ra) + rb.
+	if len(arguments) >= 3 {
+		if indexReg, idxOK := l.destinationName(arguments[2]); idxOK {
+			idxVal := l.readRegister(ins.address, indexReg, l.profile.Bits)
+			if base == "r0" && !update {
+				return l.pointerFrom(ins.address, idxVal), base, true
+			}
+			basePtr := l.pointerFrom(ins.address, l.readRegister(ins.address, base, l.profile.Bits))
+			return l.addAddress(ins, basePtr, idxVal), base, true
+		}
+	}
+	if base == "r0" && !update {
+		return l.pointerConstant(ins.address, 0), base, true
+	}
+	return l.addressFromBase(ins, base, 0), base, true
+}
+
+func isSignExtendingLoad(op ppc64asm.Op) bool {
+	name := opName(op)
+	return strings.HasPrefix(name, "lha") || strings.HasPrefix(name, "lwa")
+}
+
 // load lifts the integer and floating-point loads. The operand order is
-// <rt>, <displacement>, <ra>.
+// <rt>, <displacement>, <ra> (D-form) or <rt>, <ra>, <rb> (X-form indexed).
 func (l *lifter) load(ins instruction) {
 	arguments := args(ins)
 	if len(arguments) < 2 {
@@ -338,23 +474,11 @@ func (l *lifter) load(ins instruction) {
 		l.unsupported(ins)
 		return
 	}
-	displacement := int64(0)
-	baseIndex := 1
-	if value, ok := signedImmediate(arguments[1]); ok {
-		displacement = value
-		baseIndex = 2
-	}
-	if len(arguments) <= baseIndex {
-		l.unsupported(ins)
-		return
-	}
-	baseArg := arguments[baseIndex]
-	base, ok := l.destinationName(baseArg)
+	pointer, base, ok := l.memoryAddress(ins, arguments)
 	if !ok {
 		l.unsupported(ins)
 		return
 	}
-	pointer := l.addressFromBase(ins, base, displacement)
 	width := accessWidth(ins.inst.Op, l.profile)
 	if hasUpdate(ins.inst.Op) {
 		l.writeRegister(ins.address, base, l.profile.Bits, pointer)
@@ -370,7 +494,11 @@ func (l *lifter) load(ins instruction) {
 	}
 	value := l.loadValue(ins.address, pointer, width)
 	if width < l.profile.Bits {
-		value = l.operation(ins, core.OpZeroExtend, []core.Operand{l.value(value)}, l.profile.Bits, core.EffectNone)
+		ext := core.OpZeroExtend
+		if isSignExtendingLoad(ins.inst.Op) {
+			ext = core.OpSignExtend
+		}
+		value = l.operation(ins, ext, []core.Operand{l.value(value)}, l.profile.Bits, core.EffectNone)
 	}
 	l.writeRegister(ins.address, destination, l.profile.Bits, value)
 }
@@ -387,22 +515,11 @@ func (l *lifter) store(ins instruction) {
 		l.unsupported(ins)
 		return
 	}
-	displacement := int64(0)
-	baseIndex := 1
-	if value, ok := signedImmediate(arguments[1]); ok {
-		displacement = value
-		baseIndex = 2
-	}
-	if len(arguments) <= baseIndex {
-		l.unsupported(ins)
-		return
-	}
-	base, ok := l.destinationName(arguments[baseIndex])
+	pointer, base, ok := l.memoryAddress(ins, arguments)
 	if !ok {
 		l.unsupported(ins)
 		return
 	}
-	pointer := l.addressFromBase(ins, base, displacement)
 	if hasUpdate(ins.inst.Op) {
 		// A store-update form writes the computed address back into the base
 		// register. Without the write-back the frame cannot be seen at all,
@@ -427,16 +544,14 @@ func (l *lifter) store(ins instruction) {
 func accessWidth(op ppc64asm.Op, profile Profile) uint16 {
 	name := opName(op)
 	switch {
-	case len(name) >= 3 && name[:3] == "lbz", len(name) >= 3 && name[:3] == "stb":
+	case strings.HasPrefix(name, "lb"), strings.HasPrefix(name, "stb"):
 		return 8
-	case len(name) >= 3 && name[:3] == "lhz", len(name) >= 3 && name[:3] == "sth":
+	case strings.HasPrefix(name, "lh"), strings.HasPrefix(name, "sth"):
 		return 16
-	case len(name) >= 3 && name[:3] == "lwz", len(name) >= 3 && name[:3] == "stw":
+	case strings.HasPrefix(name, "lw"), strings.HasPrefix(name, "stw"):
 		return 32
-	case len(name) >= 2 && name[:2] == "lw", len(name) >= 2 && name[:2] == "st":
-		if len(name) > 2 && name[2] == 'd' {
-			return 64
-		}
+	case strings.HasPrefix(name, "ld"), strings.HasPrefix(name, "std"):
+		return 64
 	}
 	return profile.Bits
 }

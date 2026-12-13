@@ -94,6 +94,9 @@ func ResolveEntry(ctx context.Context, path string) (*EntryChain, error) {
 
 // ResolveEntryInArtifact is ResolveEntry on an already-open image.
 func ResolveEntryInArtifact(ctx context.Context, artifact *core.Artifact) (*EntryChain, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if artifact == nil || artifact.Image == nil {
 		return nil, fmt.Errorf("entry: nil artifact")
 	}
@@ -131,7 +134,9 @@ func ResolveEntryInArtifact(ctx context.Context, artifact *core.Artifact) (*Entr
 		return chain, nil
 	}
 	walker := &entryWalker{artifact: artifact, boundaries: boundaries, chain: chain}
-	walker.walk(ctx, index)
+	if err := walker.walk(ctx, index); err != nil {
+		return nil, err
+	}
 	walker.finish()
 	return chain, nil
 }
@@ -161,35 +166,41 @@ type entryWalker struct {
 	ambiguous int
 }
 
-func (w *entryWalker) walk(ctx context.Context, index int) {
+func (w *entryWalker) walk(ctx context.Context, index int) error {
 	visited := make(map[int]bool)
 	current := index
 	var stub *EntryStub
 	for hop := 0; ; hop++ {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		if current < 0 || current >= len(w.boundaries) {
 			w.stop("entry-transfer-unresolved", "the transfer target is outside the recovered functions")
-			return
+			return nil
 		}
 		if visited[current] {
 			w.stop("entry-stub-loop", fmt.Sprintf("the entry chain loops back to 0x%x", w.boundaries[current].Address))
-			return
+			return nil
 		}
 		visited[current] = true
 		boundary := w.boundaries[current]
 		parsed, err := asm2lowir.ParseBatch(ctx, w.artifact, w.boundaries, current, current+1, core.FunctionID(hop+1))
 		if err != nil {
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
 			w.stop("entry-parse-error", fmt.Sprintf("function at 0x%x could not be decoded: %v", boundary.Address, err))
-			return
+			return nil
 		}
 		if parsed == nil || parsed.IR == nil || len(parsed.IR.Functions) == 0 {
 			w.stop("entry-parse-empty", fmt.Sprintf("function at 0x%x returned no LowIR", boundary.Address))
-			return
+			return nil
 		}
 		w.learnRegister(parsed.IR)
 		transfer, ok := w.scanBody(parsed.IR, current)
 		if !ok {
 			w.stop("entry-no-transfer", fmt.Sprintf("function at 0x%x has no call or tail jump", boundary.Address))
-			return
+			return nil
 		}
 		if stub != nil {
 			// The parsed body belongs to the stub appended on the previous hop.
@@ -198,16 +209,16 @@ func (w *entryWalker) walk(ctx context.Context, index int) {
 		if isStartMain(transfer.name) {
 			w.chain.StartMainCall = &transfer.EntryTransfer
 			w.appendEvidence(fmt.Sprintf("%s forwards to %s at 0x%x", entryFunctionLabel(w.chain.Entry, boundary), transfer.name, transfer.Address))
-			return
+			return nil
 		}
 		if len(w.chain.Stubs) >= EntryStubMaxHops {
 			w.stop("entry-stub-hop-limit", fmt.Sprintf("stub hop limit reached at 0x%x after %d hops", boundary.Address, EntryStubMaxHops))
-			return
+			return nil
 		}
 		next := w.boundaryFor(transfer.target)
 		if next < 0 {
 			w.stop("entry-transfer-unresolved", fmt.Sprintf("the transfer at 0x%x targets 0x%x, which is not executable code", transfer.Address, transfer.target))
-			return
+			return nil
 		}
 		nextBoundary := w.boundaries[next]
 		w.chain.Stubs = append(w.chain.Stubs, EntryStub{

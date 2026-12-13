@@ -34,8 +34,10 @@ type structurer struct {
 	visitMarks  map[int64]uint32
 	visitGen    uint32
 	// printedMergePhi marks a phi already written by the arm that supplies it.
-	printedMergePhi map[int64]bool
-	text            *strings.Builder
+	printedMergePhi    map[int64]bool
+	printedMergePred   map[[2]int64]bool
+	irreducibleTargets map[int64]bool
+	text               *strings.Builder
 }
 
 func newStructurer(function *ssa.Function) *structurer {
@@ -44,19 +46,21 @@ func newStructurer(function *ssa.Function) *structurer {
 
 func newStructurerWithCtx(function *ssa.Function, rc *renderCtx) *structurer {
 	s := &structurer{
-		function:        function,
-		rc:              rc,
-		blocks:          make(map[int64]*ssa.BasicBlock, len(function.Blocks)),
-		order:           make([]int64, 0, len(function.Blocks)),
-		succs:           make(map[int64][]int64, len(function.Blocks)),
-		preds:           make(map[int64][]int64, len(function.Blocks)),
-		ipdom:           make(map[int64]int64, len(function.Blocks)),
-		loops:           make(map[int64]*loopInfo),
-		loopHeaders:     make(map[int64]bool),
-		printedMergePhi: make(map[int64]bool),
-		emitted:         make(map[int64]bool, len(function.Blocks)),
-		rendered:        make(map[int64]int, len(function.Blocks)),
-		visitMarks:      make(map[int64]uint32, len(function.Blocks)),
+		function:           function,
+		rc:                 rc,
+		blocks:             make(map[int64]*ssa.BasicBlock, len(function.Blocks)),
+		order:              make([]int64, 0, len(function.Blocks)),
+		succs:              make(map[int64][]int64, len(function.Blocks)),
+		preds:              make(map[int64][]int64, len(function.Blocks)),
+		ipdom:              make(map[int64]int64, len(function.Blocks)),
+		loops:              make(map[int64]*loopInfo),
+		loopHeaders:        make(map[int64]bool),
+		printedMergePhi:    make(map[int64]bool),
+		printedMergePred:   make(map[[2]int64]bool),
+		irreducibleTargets: make(map[int64]bool),
+		emitted:            make(map[int64]bool, len(function.Blocks)),
+		rendered:           make(map[int64]int, len(function.Blocks)),
+		visitMarks:         make(map[int64]uint32, len(function.Blocks)),
 	}
 	for _, id := range function.Blocks {
 		block, ok := function.GetBasicBlockByID(id)
@@ -337,6 +341,11 @@ func (s *structurer) findLoops() {
 			s.collectLoopBody(loop, tail)
 		}
 	}
+	// Detect irreducible loops (strongly connected components whose cycle
+	// targets do not dominate their back-edge sources). Without explicit labels
+	// and gotos, emitRegionInternal would silently stop at s.emitted[id] and
+	// turn an irreducible loop into straight-line code.
+	s.findIrreducibleTargets()
 	if len(s.loops) == 0 {
 		return
 	}
@@ -387,49 +396,175 @@ func (s *structurer) render(text *strings.Builder) {
 	s.emitRegion(s.order[0], "    ", map[int64]bool{})
 }
 
+func (s *structurer) findIrreducibleTargets() {
+	n := len(s.order)
+	if n == 0 {
+		return
+	}
+	// Iterative Tarjan SCC to find all non-trivial cycles in O(V+E).
+	indexOf := make(map[int64]int, n)
+	lowlink := make(map[int64]int, n)
+	onStack := make(map[int64]bool, n)
+	sccID := make(map[int64]int, n)
+	sccSize := make(map[int]int)
+	var tarjanStack []int64
+	nextIdx := 1
+	nextSCC := 1
+	type frame struct {
+		node    int64
+		succIdx int
+	}
+	for _, start := range s.order {
+		if indexOf[start] != 0 {
+			continue
+		}
+		callStack := []frame{{node: start, succIdx: 0}}
+		indexOf[start] = nextIdx
+		lowlink[start] = nextIdx
+		nextIdx++
+		tarjanStack = append(tarjanStack, start)
+		onStack[start] = true
+		for len(callStack) > 0 {
+			top := &callStack[len(callStack)-1]
+			u := top.node
+			succs := s.succs[u]
+			if top.succIdx < len(succs) {
+				v := succs[top.succIdx]
+				top.succIdx++
+				if _, ok := s.blocks[v]; !ok {
+					continue
+				}
+				if indexOf[v] == 0 {
+					indexOf[v] = nextIdx
+					lowlink[v] = nextIdx
+					nextIdx++
+					tarjanStack = append(tarjanStack, v)
+					onStack[v] = true
+					callStack = append(callStack, frame{node: v, succIdx: 0})
+				} else if onStack[v] {
+					if indexOf[v] < lowlink[u] {
+						lowlink[u] = indexOf[v]
+					}
+				}
+				continue
+			}
+			callStack = callStack[:len(callStack)-1]
+			if len(callStack) > 0 {
+				parent := callStack[len(callStack)-1].node
+				if lowlink[u] < lowlink[parent] {
+					lowlink[parent] = lowlink[u]
+				}
+			}
+			if lowlink[u] == indexOf[u] {
+				cid := nextSCC
+				nextSCC++
+				for {
+					w := tarjanStack[len(tarjanStack)-1]
+					tarjanStack = tarjanStack[:len(tarjanStack)-1]
+					onStack[w] = false
+					sccID[w] = cid
+					sccSize[cid]++
+					if w == u {
+						break
+					}
+				}
+			}
+		}
+	}
+	// Any edge u -> v inside a multi-node SCC where v is not a natural loop
+	// header dominating u (and not already covered by a natural loop containing
+	// both u and v with v as header) is an irreducible cycle edge.
+	for _, u := range s.order {
+		cid := sccID[u]
+		if sccSize[cid] <= 1 {
+			continue
+		}
+		for _, v := range s.succs[u] {
+			if sccID[v] != cid || s.dominates(v, u) {
+				continue
+			}
+			if s.loops[v] != nil {
+				continue
+			}
+			// Check whether this edge is purely inside a single natural loop
+			// whose header already owns the cycle.
+			covered := false
+			for _, loop := range s.loops {
+				if loop.body[u] && loop.body[v] {
+					covered = true
+					break
+				}
+			}
+			if !covered {
+				s.irreducibleTargets[v] = true
+			}
+		}
+	}
+}
+
 func (s *structurer) emitRegion(id int64, indent string, stop map[int64]bool) {
 	s.emitRegionInternal(id, indent, stop, false)
 }
 
 func (s *structurer) emitRegionInternal(id int64, indent string, stop map[int64]bool, force bool) {
-	if id == 0 || stop[id] {
-		return
-	}
-	if s.emitted[id] && (!force || s.rendered[id] >= 2) {
-		return
-	}
-	block := s.blocks[id]
-	if block == nil {
-		return
-	}
-	if loop := s.loops[id]; loop != nil {
-		if !s.emitted[id] {
-			s.emitLoop(loop, indent, stop)
-		}
-		return
-	}
-	s.emitted[id] = true
-	s.rendered[id]++
-	if ifInstruction := blockIf(block); ifInstruction != nil {
-		s.renderBlockInstructions(block, indent, ifInstruction.Cond)
-		s.emitIf(block, ifInstruction, indent, stop)
-		return
-	}
-	s.renderBlockInstructions(block, indent, 0)
-	if jump := blockJump(block); jump != nil {
-		if jump.To == s.loopExit {
-			fmt.Fprintf(s.text, "%sbreak;\n", indent)
+	for id != 0 && !stop[id] {
+		if s.emitted[id] && (!force || s.rendered[id] >= 2) {
+			if s.irreducibleTargets[id] {
+				fmt.Fprintf(s.text, "%sgoto L_b%d;\n", indent, id)
+			}
 			return
 		}
-		s.emitRegion(jump.To, indent, stop)
-		return
-	}
-	for _, succ := range s.succs[id] {
-		if succ == s.loopExit {
-			fmt.Fprintf(s.text, "%sbreak;\n", indent)
+		block := s.blocks[id]
+		if block == nil {
 			return
 		}
-		s.emitRegion(succ, indent, stop)
+		if loop := s.loops[id]; loop != nil {
+			if !s.emitted[id] {
+				s.emitLoop(loop, indent, stop)
+			}
+			return
+		}
+		if s.irreducibleTargets[id] && !s.emitted[id] {
+			fmt.Fprintf(s.text, "L_b%d:\n", id)
+		}
+		s.emitted[id] = true
+		s.rendered[id]++
+		force = false
+		if ifInstruction := blockIf(block); ifInstruction != nil {
+			s.renderBlockInstructions(block, indent, ifInstruction.Cond)
+			s.emitIf(block, ifInstruction, indent, stop)
+			return
+		}
+		s.renderBlockInstructions(block, indent, 0)
+		if jump := blockJump(block); jump != nil {
+			if jump.To == s.loopExit {
+				fmt.Fprintf(s.text, "%sbreak;\n", indent)
+				return
+			}
+			if stop[jump.To] && s.loops[jump.To] == nil {
+				if targetBlock := s.blocks[jump.To]; targetBlock != nil && len(targetBlock.Phis) > 0 {
+					s.printMergeEdges(targetBlock, id, indent)
+				}
+				return
+			}
+			id = jump.To
+			continue
+		}
+		if len(s.succs[id]) > 0 {
+			succ := s.succs[id][0]
+			if succ == s.loopExit {
+				fmt.Fprintf(s.text, "%sbreak;\n", indent)
+				return
+			}
+			if stop[succ] && s.loops[succ] == nil {
+				if targetBlock := s.blocks[succ]; targetBlock != nil && len(targetBlock.Phis) > 0 {
+					s.printMergeEdges(targetBlock, id, indent)
+				}
+				return
+			}
+			id = succ
+			continue
+		}
 		return
 	}
 }
@@ -480,10 +615,7 @@ func (s *structurer) emitIf(block *ssa.BasicBlock, instruction *ssa.If, indent s
 			s.emitGuardedEarlyExit(negCondition, indent, instruction.False, instruction.True, stop)
 			return
 		}
-		s.emitBalancedBranches(condition, negCondition, indent,
-			func(buf *strings.Builder) { s.captureBranch(buf, instruction.True, indent+"  ", stop) },
-			func(buf *strings.Builder) { s.captureBranch(buf, instruction.False, indent+"  ", stop) },
-		)
+		s.emitIfChain(block, instruction, indent, stop, 0)
 		return
 	}
 	branchStop := copyStop(stop)
@@ -535,12 +667,116 @@ func (s *structurer) emitIf(block *ssa.BasicBlock, instruction *ssa.If, indent s
 			s.emitRegion(join, indent, stop)
 			return
 		}
-		s.emitBalancedBranches(condition, negCondition, indent,
-			func(buf *strings.Builder) { s.captureBranch(buf, instruction.True, indent+"  ", branchStop) },
-			func(buf *strings.Builder) { s.captureBranch(buf, instruction.False, indent+"  ", branchStop) },
-		)
+		s.emitIfChain(block, instruction, indent, branchStop, join)
 	}
 	s.emitRegion(join, indent, stop)
+}
+
+// emitIfChain emits `if (...) { ... } else if (...) { ... } else { ... }`
+// iteratively at a flat indent so deep sparse-switch chains run in O(D) time
+// and O(1) recursion depth without O(D^3) post-hoc string dedenting.
+func (s *structurer) emitIfChain(firstBlock *ssa.BasicBlock, firstIf *ssa.If, indent string, branchStop map[int64]bool, outerJoin int64) {
+	type chainArm struct {
+		cond     string
+		negCond  string
+		thenBody string
+	}
+	var arms []chainArm
+	curIf := firstIf
+	var finalElseID int64
+	for {
+		cond := s.condExpr(curIf, curIf.Cond)
+		negCond := s.negCond(curIf, curIf.Cond)
+		var thenBuf strings.Builder
+		s.captureBranch(&thenBuf, curIf.True, indent+"  ", branchStop)
+		arms = append(arms, chainArm{cond: cond, negCond: negCond, thenBody: thenBuf.String()})
+
+		nextID := curIf.False
+		if nextID == 0 || branchStop[nextID] || s.emitted[nextID] || s.loops[nextID] != nil {
+			finalElseID = nextID
+			break
+		}
+		nextBlock := s.blocks[nextID]
+		nextIf := blockIf(nextBlock)
+		if nextIf == nil || nextIf.True == nextID || nextIf.False == nextID {
+			finalElseID = nextID
+			break
+		}
+		// Only flatten into `} else if (...) {` when the next block renders no
+		// statements before its condition AND either shares the same outer join
+		// or has no inner join inside branchStop.
+		var prefixBuf strings.Builder
+		saved := s.text
+		s.text = &prefixBuf
+		s.renderBlockInstructions(nextBlock, indent+"  ", nextIf.Cond)
+		s.text = saved
+		if prefixBuf.Len() > 0 {
+			finalElseID = nextID
+			break
+		}
+		nextJoin := s.ipdom[nextID]
+		if nextJoin != 0 && nextJoin != nextID && nextJoin != outerJoin && !branchStop[nextJoin] && !s.emitted[nextJoin] &&
+			s.reachesJoin(nextIf.True, nextJoin, branchStop) && s.reachesJoin(nextIf.False, nextJoin, branchStop) {
+			finalElseID = nextID
+			break
+		}
+		s.emitted[nextID] = true
+		s.rendered[nextID]++
+		curIf = nextIf
+	}
+
+	var elseBuf strings.Builder
+	if finalElseID != 0 {
+		s.captureBranch(&elseBuf, finalElseID, indent+"  ", branchStop)
+	}
+
+	// Single-if fast path preserves exact emitBalancedBranches formatting.
+	if len(arms) == 1 {
+		thenEmpty := len(arms[0].thenBody) == 0
+		elseEmpty := elseBuf.Len() == 0
+		switch {
+		case thenEmpty && elseEmpty:
+			return
+		case thenEmpty:
+			fmt.Fprintf(s.text, "%sif (%s) {\n", indent, arms[0].negCond)
+			s.text.WriteString(elseBuf.String())
+			fmt.Fprintf(s.text, "%s}\n", indent)
+		case elseEmpty:
+			fmt.Fprintf(s.text, "%sif (%s) {\n", indent, arms[0].cond)
+			s.text.WriteString(arms[0].thenBody)
+			fmt.Fprintf(s.text, "%s}\n", indent)
+		default:
+			if elseBuf.Len() <= 4096 {
+				if dedented, ok := dedentSingleIfBlock(elseBuf.String(), indent); ok {
+					fmt.Fprintf(s.text, "%sif (%s) {\n", indent, arms[0].cond)
+					s.text.WriteString(arms[0].thenBody)
+					fmt.Fprintf(s.text, "%s} else %s", indent, dedented)
+					return
+				}
+			}
+			fmt.Fprintf(s.text, "%sif (%s) {\n", indent, arms[0].cond)
+			s.text.WriteString(arms[0].thenBody)
+			fmt.Fprintf(s.text, "%s} else {\n", indent)
+			s.text.WriteString(elseBuf.String())
+			fmt.Fprintf(s.text, "%s}\n", indent)
+		}
+		return
+	}
+
+	// Multi-arm chain: emit flat `if ... } else if ... } else { ... }`.
+	for i, arm := range arms {
+		if i == 0 {
+			fmt.Fprintf(s.text, "%sif (%s) {\n", indent, arm.cond)
+		} else {
+			fmt.Fprintf(s.text, "%s} else if (%s) {\n", indent, arm.cond)
+		}
+		s.text.WriteString(arm.thenBody)
+	}
+	if elseBuf.Len() > 0 {
+		fmt.Fprintf(s.text, "%s} else {\n", indent)
+		s.text.WriteString(elseBuf.String())
+	}
+	fmt.Fprintf(s.text, "%s}\n", indent)
 }
 
 func (s *structurer) captureBranch(buf *strings.Builder, id int64, indent string, stop map[int64]bool) {
@@ -591,11 +827,13 @@ func (s *structurer) emitBalancedBranches(condition, negCondition, indent string
 		s.text.WriteString(thenBuf.String())
 		fmt.Fprintf(s.text, "%s}\n", indent)
 	default:
-		if dedented, ok := dedentSingleIfBlock(elseBuf.String(), indent); ok {
-			fmt.Fprintf(s.text, "%sif (%s) {\n", indent, condition)
-			s.text.WriteString(thenBuf.String())
-			fmt.Fprintf(s.text, "%s} else %s", indent, dedented)
-			return
+		if elseBuf.Len() <= 4096 {
+			if dedented, ok := dedentSingleIfBlock(elseBuf.String(), indent); ok {
+				fmt.Fprintf(s.text, "%sif (%s) {\n", indent, condition)
+				s.text.WriteString(thenBuf.String())
+				fmt.Fprintf(s.text, "%s} else %s", indent, dedented)
+				return
+			}
 		}
 		fmt.Fprintf(s.text, "%sif (%s) {\n", indent, condition)
 		s.text.WriteString(thenBuf.String())
@@ -859,6 +1097,42 @@ func (s *structurer) emitLoop(loop *loopInfo, indent string, stop map[int64]bool
 	}
 }
 
+type phiAssign struct {
+	lhs string
+	rhs string
+}
+
+// emitParallelPhiAssigns lowers a parallel set of phi assignments into C-like
+// statements. When no later assignment reads an earlier assignment's target,
+// assignments print directly; when a swap or write-after-read cycle exists
+// (e.g. `v1 = v2; v2 = v1;`), temporaries preserve parallel Phi semantics.
+func (s *structurer) emitParallelPhiAssigns(assigns []phiAssign, indent string) {
+	if len(assigns) == 0 {
+		return
+	}
+	hasConflict := false
+	written := make(map[string]bool, len(assigns))
+	for _, a := range assigns {
+		if written[a.rhs] {
+			hasConflict = true
+			break
+		}
+		written[a.lhs] = true
+	}
+	if !hasConflict {
+		for _, a := range assigns {
+			fmt.Fprintf(s.text, "%s%s = %s;\n", indent, a.lhs, a.rhs)
+		}
+		return
+	}
+	for i, a := range assigns {
+		fmt.Fprintf(s.text, "%s_phi_tmp_%d = %s;\n", indent, i, a.rhs)
+	}
+	for i, a := range assigns {
+		fmt.Fprintf(s.text, "%s%s = _phi_tmp_%d;\n", indent, a.lhs, i)
+	}
+}
+
 func (s *structurer) emitLoopPhis(loop *loopInfo, header *ssa.BasicBlock, indent string, backEdge bool) {
 	phis := make([]*ssa.Phi, 0, len(header.Phis))
 	for _, phiID := range header.Phis {
@@ -876,6 +1150,17 @@ func (s *structurer) emitLoopPhis(loop *loopInfo, header *ssa.BasicBlock, indent
 	sort.SliceStable(phis, func(i, j int) bool {
 		return len(phis[i].GetValues()) > len(phis[j].GetValues())
 	})
+	// Identify entry vs back-edge predecessor indices when Preds align with phi edges.
+	entryIdx := -1
+	backIdx := -1
+	for idx, pred := range header.Preds {
+		if loop.body[pred] {
+			backIdx = idx
+		} else if entryIdx < 0 {
+			entryIdx = idx
+		}
+	}
+	var assigns []phiAssign
 	for _, phi := range phis {
 		values := phi.GetValues()
 		if len(values) == 0 {
@@ -890,20 +1175,31 @@ func (s *structurer) emitLoopPhis(loop *loopInfo, header *ssa.BasicBlock, indent
 					name = s.valName(values[0])
 				}
 				if lhs != name {
-					fmt.Fprintf(s.text, "%s%s = %s;\n", indent, lhs, name)
+					assigns = append(assigns, phiAssign{lhs: lhs, rhs: name})
 				}
 			}
 			continue
 		}
-		value := values[0]
-		if backEdge {
-			value = values[len(values)-1]
+		var value ssa.Value
+		if len(values) == len(header.Preds) {
+			if backEdge && backIdx >= 0 && backIdx < len(values) {
+				value = values[backIdx]
+			} else if !backEdge && entryIdx >= 0 && entryIdx < len(values) {
+				value = values[entryIdx]
+			}
+		}
+		if value == nil {
+			value = values[0]
+			if backEdge {
+				value = values[len(values)-1]
+			}
 		}
 		rhs := s.valName(value)
 		if lhs != rhs {
-			fmt.Fprintf(s.text, "%s%s = %s;\n", indent, lhs, rhs)
+			assigns = append(assigns, phiAssign{lhs: lhs, rhs: rhs})
 		}
 	}
+	s.emitParallelPhiAssigns(assigns, indent)
 }
 
 func isZeroFoldedValue(v ssa.Value) bool {
@@ -1093,6 +1389,13 @@ func (s *structurer) emitMergeArms(join, thenBlock, elseBlock int64, condition, 
 }
 
 func (s *structurer) printMergeEdges(joinBlock *ssa.BasicBlock, pred int64, indent string) {
+	if joinBlock == nil {
+		return
+	}
+	key := [2]int64{joinBlock.GetId(), pred}
+	if s.printedMergePred[key] {
+		return
+	}
 	index := -1
 	for at, candidate := range joinBlock.Preds {
 		if candidate == pred {
@@ -1103,6 +1406,8 @@ func (s *structurer) printMergeEdges(joinBlock *ssa.BasicBlock, pred int64, inde
 	if index < 0 {
 		return
 	}
+	s.printedMergePred[key] = true
+	var assigns []phiAssign
 	for _, phiID := range joinBlock.Phis {
 		instruction, ok := s.function.GetInstructionById(phiID)
 		if !ok || instruction == nil {
@@ -1119,10 +1424,11 @@ func (s *structurer) printMergeEdges(joinBlock *ssa.BasicBlock, pred int64, inde
 		lhs := assignName(phi)
 		rhs := s.valName(value)
 		if lhs != rhs {
-			fmt.Fprintf(s.text, "%s%s = %s;\n", indent, lhs, rhs)
+			assigns = append(assigns, phiAssign{lhs: lhs, rhs: rhs})
 		}
 		s.printedMergePhi[phi.GetId()] = true
 	}
+	s.emitParallelPhiAssigns(assigns, indent)
 }
 
 // emitMergeTernary prints a diamond that selects one value as a conditional

@@ -172,6 +172,9 @@ func (l *lifter) arithmetic(ins instruction) (core.ValueID, bool) {
 		right = left
 	}
 	result := l.operation(ins, kind, []core.Operand{l.value(left), l.value(right)}, bits, core.EffectNone)
+	if ins.op == "nor" {
+		result = l.operation(ins, core.OpNot, []core.Operand{l.value(result)}, bits, core.EffectNone)
+	}
 	l.writeRegister(ins.address, destination, bits, result)
 	return result, true
 }
@@ -184,9 +187,9 @@ func binaryOpcode(name string) (core.Opcode, bool) {
 		return core.OpSub, true
 	case "and", "andi":
 		return core.OpAnd, true
-	case "or", "ori":
+	case "or", "ori", "nor":
 		return core.OpOr, true
-	case "xor", "xori", "nor":
+	case "xor", "xori":
 		return core.OpXor, true
 	case "sll", "sllv", "dsll", "dsllv", "dsll32":
 		return core.OpShl, true
@@ -194,12 +197,16 @@ func binaryOpcode(name string) (core.Opcode, bool) {
 		return core.OpLShr, true
 	case "sra", "srav", "dsra", "dsrav", "dsra32":
 		return core.OpAShr, true
-	case "slt", "slti", "sltu", "sltiu":
+	case "slt", "slti":
 		return core.OpSLess, true
+	case "sltu", "sltiu":
+		return core.OpULess, true
 	case "mult", "multu", "mul", "madd", "maddu", "msub", "msubu", "dmult", "dmultu":
 		return core.OpMul, true
-	case "div", "divu", "ddiv", "ddivu":
+	case "div", "ddiv":
 		return core.OpSDiv, true
+	case "divu", "ddivu":
+		return core.OpUDiv, true
 	}
 	return "", false
 }
@@ -294,16 +301,18 @@ func isFloatOpcode(name string) bool {
 	return false
 }
 
-// call lifts JAL and JALR. The return address goes to the link register.
+// call lifts JAL and JALR. The return address (PC + 8, after the delay slot)
+// goes to the link register.
 func (l *lifter) call(ins instruction) {
 	name := ins.op
+	retAddr := ins.address + uint64(ins.size) + delaySlotSize(ins.op)
 	// BAL is the always-taken form of BGEZAL: it carries an immediate target and
 	// writes the link register, so it is a call and not an indirect one.
 	if name == "jal" || name == "bal" {
 		target, _ := branchTarget(ins)
 		l.emit(core.OpCall, []core.Operand{pointerOperand(target, l.profile.Bits)}, nil, nil,
 			core.EffectCall|core.EffectMayTrap|core.EffectUnknown, ins.address)
-		l.writeRegister(ins.address, "ra", l.profile.Bits, l.constant(ins.address, ins.address+uint64(ins.size), l.profile.Bits))
+		l.writeRegister(ins.address, "ra", l.profile.Bits, l.constant(ins.address, retAddr, l.profile.Bits))
 		return
 	}
 	// JALR <rd>, <rs>: the target is the register value.
@@ -316,7 +325,7 @@ func (l *lifter) call(ins instruction) {
 	pointer := l.pointerFrom(ins.address, l.readRegister(ins.address, registerName(target), l.profile.Bits))
 	l.emit(core.OpCall, []core.Operand{l.value(pointer)}, nil, nil,
 		core.EffectCall|core.EffectMayTrap|core.EffectUnknown, ins.address)
-	l.writeRegister(ins.address, destination, l.profile.Bits, l.constant(ins.address, ins.address+uint64(ins.size), l.profile.Bits))
+	l.writeRegister(ins.address, destination, l.profile.Bits, l.constant(ins.address, retAddr, l.profile.Bits))
 }
 
 // jump lifts J and JR.
@@ -343,13 +352,26 @@ func (l *lifter) jump(ins instruction) {
 	l.emit(core.OpJump, []core.Operand{pointerOperand(target, l.profile.Bits)}, nil, nil, core.EffectUnknown, ins.address)
 }
 
-// branch lifts the conditional branches. MIPS keeps the target as the last
-// operand.
-func (l *lifter) branch(ins instruction) {
+type branchKind uint8
+
+const (
+	branchConditional branchKind = iota
+	branchAlwaysJump
+	branchNeverTake
+)
+
+type preparedBranch struct {
+	kind      branchKind
+	condition core.ValueID
+	target    uint64
+}
+
+// prepareBranch reads branch operands and computes the condition BEFORE any
+// delay slot runs so delay-slot register updates cannot corrupt the predicate.
+func (l *lifter) prepareBranch(ins instruction) (preparedBranch, bool) {
 	target, ok := branchTarget(ins)
 	if !ok {
-		l.unsupported(ins)
-		return
+		return preparedBranch{}, false
 	}
 	// The COP1 branches test a floating-point condition and take only the
 	// target; the condition flag itself lives in the FP control register.
@@ -357,12 +379,10 @@ func (l *lifter) branch(ins instruction) {
 		condition := l.operation(ins, core.OpIntrinsic, []core.Operand{
 			symbolOperand("mips." + ins.op + ".condition"),
 		}, 1, core.EffectReadRegister|core.EffectUnknown)
-		l.emitBranch(ins, condition, target)
-		return
+		return preparedBranch{kind: branchConditional, condition: condition, target: target}, true
 	}
 	if len(ins.operands) < 2 {
-		l.unsupported(ins)
-		return
+		return preparedBranch{}, false
 	}
 	bits := l.profile.Bits
 	name := ins.op
@@ -370,12 +390,10 @@ func (l *lifter) branch(ins instruction) {
 	// branch, and bne $x, $x never branches. Treating either as a real comparison
 	// produces an always-true or always-false If, not a conditional branch.
 	if (name == "beq" || name == "beql") && sameRegister(ins.operands[0], ins.operands[1]) {
-		l.emitBranchlessJump(ins, target)
-		return
+		return preparedBranch{kind: branchAlwaysJump, target: target}, true
 	}
 	if (name == "bne" || name == "bnel") && sameRegister(ins.operands[0], ins.operands[1]) {
-		l.emitFallthroughOnly(ins)
-		return
+		return preparedBranch{kind: branchNeverTake, target: target}, true
 	}
 	left := l.readRegister(ins.address, registerName(ins.operands[0].register), bits)
 	var right core.ValueID
@@ -384,48 +402,61 @@ func (l *lifter) branch(ins instruction) {
 	} else {
 		right = l.constant(ins.address, 0, bits)
 	}
+	lhs, rhs := left, right
 	kind := core.OpEqual
+	negated := false
 	switch name {
 	case "beq", "beql":
 		kind = core.OpEqual
 	case "bne", "bnel":
 		kind = core.OpEqual
-	case "blez", "blezl":
-		kind = core.OpSLess
-	case "bgtz", "bgtzl":
-		kind = core.OpSLess
+		negated = true
 	case "bltz", "bltzl", "bltzal", "bltzall":
+		// left < 0
 		kind = core.OpSLess
 	case "bgez", "bgezl", "bgezal", "bgezall":
+		// left >= 0  <=>  !(left < 0)
 		kind = core.OpSLess
+		negated = true
+	case "bgtz", "bgtzl":
+		// left > 0  <=>  0 < left
+		kind = core.OpSLess
+		lhs, rhs = right, left
+	case "blez", "blezl":
+		// left <= 0  <=>  !(0 < left)
+		kind = core.OpSLess
+		lhs, rhs = right, left
+		negated = true
 	default:
 		kind = core.OpEqual
 	}
-	lhs, rhs := left, right
-	if kind == core.OpEqual {
-		if name == "bne" || name == "bnel" {
-			condition := l.operation(ins, core.OpEqual, []core.Operand{l.value(lhs), l.value(rhs)}, 1, core.EffectNone)
-			condition = l.operation(ins, core.OpNot, []core.Operand{l.value(condition)}, 1, core.EffectNone)
-			l.emitBranch(ins, condition, target)
-			return
-		}
-		condition := l.operation(ins, core.OpEqual, []core.Operand{l.value(lhs), l.value(rhs)}, 1, core.EffectNone)
-		l.emitBranch(ins, condition, target)
-		return
-	}
-	// The less-than forms compare against zero with the register on the
-	// correct side.
-	switch name {
-	case "bgtz", "bgtzl":
-		lhs, rhs = rhs, lhs
-	case "bgez", "bgezl", "bgezal", "bgezall":
-		lhs, rhs = rhs, lhs
-	}
 	condition := l.operation(ins, kind, []core.Operand{l.value(lhs), l.value(rhs)}, 1, core.EffectNone)
-	if name == "bgez" || name == "bgezl" || name == "bgezal" || name == "bgezall" {
+	if negated {
 		condition = l.operation(ins, core.OpNot, []core.Operand{l.value(condition)}, 1, core.EffectNone)
 	}
-	l.emitBranch(ins, condition, target)
+	return preparedBranch{kind: branchConditional, condition: condition, target: target}, true
+}
+
+func (l *lifter) emitPreparedBranch(ins instruction, p preparedBranch) {
+	switch p.kind {
+	case branchAlwaysJump:
+		l.emitBranchlessJump(ins, p.target)
+	case branchNeverTake:
+		l.emitFallthroughOnly(ins)
+	default:
+		l.emitBranch(ins, p.condition, p.target)
+	}
+}
+
+// branch lifts the conditional branches. MIPS keeps the target as the last
+// operand.
+func (l *lifter) branch(ins instruction) {
+	prepared, ok := l.prepareBranch(ins)
+	if !ok {
+		l.unsupported(ins)
+		return
+	}
+	l.emitPreparedBranch(ins, prepared)
 }
 
 // emitBranchlessJump writes a branch whose condition is always true as a plain

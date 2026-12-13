@@ -16,58 +16,75 @@ type cie struct {
 	hasEncoding bool
 }
 
-// Entries returns every FDE range in data. base is the image address of
-// data[0] and resolves text-relative encodings.
+// Entries returns every FDE range in data using little-endian 64-bit defaults.
+// base is the image address of data[0] and resolves text-relative encodings.
 func Entries(data []byte, base uint64) []Entry {
+	return EntriesWithOrder(data, base, binary.LittleEndian, 8)
+}
+
+// EntriesWithOrder returns every FDE range in data using the target's byte
+// order and pointer size (4 or 8 bytes for DW_EH_PE_absptr).
+func EntriesWithOrder(data []byte, base uint64, order binary.ByteOrder, ptrSize int) []Entry {
 	if len(data) == 0 {
 		return nil
 	}
+	if order == nil {
+		order = binary.LittleEndian
+	}
+	if ptrSize != 4 && ptrSize != 8 {
+		ptrSize = 8
+	}
+	dataLen := uint64(len(data))
 	result := make([]Entry, 0, 64)
-	cies := make(map[int]cie)
-	for offset := 0; offset+4 <= len(data); {
-		length := int(binary.LittleEndian.Uint32(data[offset:]))
+	cies := make(map[uint64]cie)
+	for offset := uint64(0); offset+4 <= dataLen; {
+		length := uint64(order.Uint32(data[offset:]))
 		entryStart := offset
-		header := 4
+		header := uint64(4)
 		if length == 0 {
 			break
 		}
 		if length == 0xffffffff {
-			if offset+12 > len(data) {
+			if offset+12 > dataLen {
 				break
 			}
-			length = int(binary.LittleEndian.Uint64(data[offset+4:]))
+			length = order.Uint64(data[offset+4:])
 			header = 12
 		}
-		if length < 4 || offset+header+length > len(data) {
+		if length < 4 || length > dataLen-offset-header {
 			break
 		}
 		idOffset := offset + header
-		id := binary.LittleEndian.Uint32(data[idOffset:])
+		id := uint64(order.Uint32(data[idOffset:]))
 		entryEnd := idOffset + length
 		if id == 0 {
-			if parsed, ok := parseCIE(data, idOffset); ok {
+			if parsed, ok := parseCIE(data, int(idOffset), order, ptrSize); ok {
 				cies[entryStart] = parsed
 			}
 			offset = entryEnd
 			continue
 		}
 		// In .eh_frame the CIE pointer is relative to its own field.
-		pointer, ok := cies[idOffset-int(id)]
-		if !ok {
-			pointer, ok = cies[entryStart-int(id)]
+		var pointer cie
+		var ok bool
+		if id <= idOffset {
+			pointer, ok = cies[idOffset-id]
+		}
+		if !ok && id <= entryStart {
+			pointer, ok = cies[entryStart-id]
 		}
 		if !ok || !pointer.hasEncoding {
 			offset = entryEnd
 			continue
 		}
-		pos := idOffset + 4
-		location, next, ok := readEncoded(data, pos, pointer.encoding, base+uint64(pos), base)
+		pos := int(idOffset) + 4
+		location, next, ok := readEncoded(data, pos, pointer.encoding, base+uint64(pos), base, order, ptrSize)
 		if !ok {
 			offset = entryEnd
 			continue
 		}
 		pos = next
-		size, _, ok := readEncoded(data, pos, pointer.encoding&0x0f, 0, base)
+		size, _, ok := readEncoded(data, pos, pointer.encoding&0x0f, 0, base, order, ptrSize)
 		if ok && size != 0 && location != 0 {
 			result = append(result, Entry{Location: location, Range: size})
 		}
@@ -76,7 +93,7 @@ func Entries(data []byte, base uint64) []Entry {
 	return result
 }
 
-func parseCIE(data []byte, idOffset int) (cie, bool) {
+func parseCIE(data []byte, idOffset int, order binary.ByteOrder, ptrSize int) (cie, bool) {
 	pos := idOffset + 4
 	if pos >= len(data) {
 		return cie{}, false
@@ -117,7 +134,7 @@ func parseCIE(data []byte, idOffset int) (cie, bool) {
 		return entry, true
 	}
 	length, next, ok := readULEB(data, pos)
-	if !ok || next+int(length) > len(data) {
+	if !ok || length > uint64(len(data)-next) {
 		return cie{}, false
 	}
 	pos = next
@@ -137,7 +154,7 @@ func parseCIE(data []byte, idOffset int) (cie, bool) {
 			}
 			encoding := data[pos]
 			pos++
-			if _, next, ok := readEncoded(data, pos, encoding, 0, 0); ok && next <= end {
+			if _, next, ok := readEncoded(data, pos, encoding, 0, 0, order, ptrSize); ok && next <= end {
 				pos = next
 			} else {
 				return cie{}, false
@@ -153,14 +170,28 @@ func parseCIE(data []byte, idOffset int) (cie, bool) {
 	return entry, true
 }
 
-func readEncoded(data []byte, pos int, encoding byte, fieldAddress, base uint64) (uint64, int, bool) {
+func readEncoded(data []byte, pos int, encoding byte, fieldAddress, base uint64, order binary.ByteOrder, ptrSize int) (uint64, int, bool) {
 	var value uint64
 	switch encoding & 0x0f {
-	case 0x00, 0x04, 0x0c: // absptr, udata8, sdata8
+	case 0x00: // absptr
+		if ptrSize == 4 {
+			if pos+4 > len(data) {
+				return 0, pos, false
+			}
+			value = uint64(order.Uint32(data[pos:]))
+			pos += 4
+		} else {
+			if pos+8 > len(data) {
+				return 0, pos, false
+			}
+			value = order.Uint64(data[pos:])
+			pos += 8
+		}
+	case 0x04, 0x0c: // udata8, sdata8
 		if pos+8 > len(data) {
 			return 0, pos, false
 		}
-		value = binary.LittleEndian.Uint64(data[pos:])
+		value = order.Uint64(data[pos:])
 		pos += 8
 	case 0x01: // uleb128
 		raw, next, ok := readULEB(data, pos)
@@ -172,13 +203,13 @@ func readEncoded(data []byte, pos int, encoding byte, fieldAddress, base uint64)
 		if pos+2 > len(data) {
 			return 0, pos, false
 		}
-		value = uint64(binary.LittleEndian.Uint16(data[pos:]))
+		value = uint64(order.Uint16(data[pos:]))
 		pos += 2
 	case 0x03:
 		if pos+4 > len(data) {
 			return 0, pos, false
 		}
-		value = uint64(binary.LittleEndian.Uint32(data[pos:]))
+		value = uint64(order.Uint32(data[pos:]))
 		pos += 4
 	case 0x09: // sleb128
 		raw, next, ok := readSLEB(data, pos)
@@ -190,13 +221,13 @@ func readEncoded(data []byte, pos int, encoding byte, fieldAddress, base uint64)
 		if pos+2 > len(data) {
 			return 0, pos, false
 		}
-		value = uint64(int64(int16(binary.LittleEndian.Uint16(data[pos:]))))
+		value = uint64(int64(int16(order.Uint16(data[pos:]))))
 		pos += 2
 	case 0x0b:
 		if pos+4 > len(data) {
 			return 0, pos, false
 		}
-		value = uint64(int64(int32(binary.LittleEndian.Uint32(data[pos:]))))
+		value = uint64(int64(int32(order.Uint32(data[pos:]))))
 		pos += 4
 	case 0x0f:
 		return 0, pos, true

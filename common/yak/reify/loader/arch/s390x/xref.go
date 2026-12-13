@@ -58,8 +58,9 @@ func (Parser) ScanXrefs(ctx context.Context, request core.XrefRequest) ([]core.X
 		})
 	}
 
+	steps := 0
 	for offset := 0; offset+2 <= len(data); {
-		if offset&0xffff == 0 {
+		if steps&0x3fff == 0 {
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
@@ -67,6 +68,7 @@ func (Parser) ScanXrefs(ctx context.Context, request core.XrefRequest) ([]core.X
 				request.Progress(uint64(offset), uint64(len(data)))
 			}
 		}
+		steps++
 		pc := request.Address + uint64(offset)
 		b0 := data[offset]
 		size := s390xInstLength(b0)
