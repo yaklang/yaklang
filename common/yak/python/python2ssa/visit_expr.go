@@ -1094,6 +1094,9 @@ func (b *singleFileBuilder) VisitArguments(raw *pythonparser.ArgumentsContext, o
 	if blueprint, ok := ssa.ToBluePrintType(classValue.GetType()); ok && classValue == blueprint.Container() {
 		b.ensureBlueprintConstructorSlot(blueprint)
 		instance := b.EmitMakeWithoutType(nil, nil)
+		if instance == nil {
+			return nil
+		}
 		instance.SetType(blueprint)
 		ctor := blueprint.GetMagicMethod(ssa.Constructor, b.FunctionBuilder)
 		if ctor != nil {
@@ -1115,6 +1118,9 @@ func (b *singleFileBuilder) VisitArguments(raw *pythonparser.ArgumentsContext, o
 	b.bindIOBuffer(obj, actual, call)
 	result := b.ensureDynamicValueType(b.EmitCall(call))
 	b.applyIOBufferEffects(obj, actual, call)
+	if result == nil {
+		return nil
+	}
 	if !isReadOnlyExtern(obj) {
 		for _, arg := range args {
 			// A local Python helper may mutate a list through a parameter method.

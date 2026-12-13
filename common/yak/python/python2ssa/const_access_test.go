@@ -8,6 +8,17 @@ import (
 	"github.com/yaklang/yaklang/common/yak/ssa"
 )
 
+func TestDynamicTypeHelpersHandleMissingEmissions(t *testing.T) {
+	b := &singleFileBuilder{}
+	var call *ssa.Call
+	var instance *ssa.Make
+	require.True(t, b.ensureDynamicValueType(call) == nil)
+	require.True(t, b.ensureDynamicObjectType(instance) == nil)
+	value := ssa.NewConst("text")
+	require.Same(t, value, b.ensureDynamicValueType(value))
+	require.Same(t, value, b.ensureDynamicObjectType(value))
+}
+
 func TestStaticConstHelpersHandleLargeUnsigned(t *testing.T) {
 	maxU64 := ssa.NewConst(uint64(math.MaxUint64))
 
