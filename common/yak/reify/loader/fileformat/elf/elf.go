@@ -1425,6 +1425,10 @@ func relrRelocations(ctx context.Context, file *elf.File) []core.Relocation {
 		backed = append(backed, s)
 	}
 	var lastSec *elf.Section
+	const relrCacheSize = 64 << 10
+	var cacheSec *elf.Section
+	var cacheStart int64
+	var cacheData []byte
 	readSlot := func(address uint64) uint64 {
 		var target *elf.Section
 		if lastSec != nil && address >= lastSec.Addr && address-lastSec.Addr+entrySize <= lastSec.FileSize {
@@ -1441,16 +1445,31 @@ func relrRelocations(ctx context.Context, file *elf.File) []core.Relocation {
 		if target == nil {
 			return 0
 		}
-		var slot [8]byte
 		off := int64(address - target.Addr)
-		n, readErr := target.ReadAt(slot[:entrySize], off)
-		if readErr != nil && uint64(n) < entrySize {
+		if cacheSec != target || off < cacheStart || off+int64(entrySize) > cacheStart+int64(len(cacheData)) {
+			start := off &^ int64(relrCacheSize-1)
+			size := int64(target.FileSize) - start
+			if size > relrCacheSize {
+				size = relrCacheSize
+			}
+			if size <= 0 {
+				return 0
+			}
+			buf := make([]byte, size)
+			n, readErr := target.ReadAt(buf, start)
+			if readErr != nil && n < int(entrySize) {
+				return 0
+			}
+			cacheSec, cacheStart, cacheData = target, start, buf[:n]
+		}
+		pos := off - cacheStart
+		if pos < 0 || pos+int64(entrySize) > int64(len(cacheData)) {
 			return 0
 		}
 		if entrySize == 4 {
-			return uint64(file.ByteOrder.Uint32(slot[:4]))
+			return uint64(file.ByteOrder.Uint32(cacheData[pos : pos+4]))
 		}
-		return file.ByteOrder.Uint64(slot[:8])
+		return file.ByteOrder.Uint64(cacheData[pos : pos+8])
 	}
 	var result []core.Relocation
 	relType := elfRelocationTypeName(file.Machine, 8)
