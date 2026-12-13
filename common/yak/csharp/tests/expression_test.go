@@ -12,6 +12,17 @@ import (
 )
 
 func TestCSharp_Expression_Arithmetic(t *testing.T) {
+	t.Run("logical and signed shifts", func(t *testing.T) {
+		CheckCSharpPrintlnValue(`
+int v = foo();
+println(v >> 2);
+println(v >>> 2);
+v >>>= 1;
+println(v);
+println(8 >>> 1);
+println(-1 >>> 1);
+`, []string{"shr(Undefined-foo(), 2)", "ushr(Undefined-foo(), 2)", "ushr(Undefined-foo(), 1)", "4", "ushr(-1, 1)"}, t)
+	})
 	t.Run("const fold", func(t *testing.T) {
 		CheckCSharpPrintlnValue(`
 int a = 1 + 2 * 3;

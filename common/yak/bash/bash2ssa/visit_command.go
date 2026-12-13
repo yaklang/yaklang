@@ -106,7 +106,13 @@ func (ab *astBuilder) buildCallExpr(cmd *syntax.CallExpr, redirs []*syntax.Redir
 		// the vector to the call so the callee and top-def analysis see the
 		// same value; omitted positions expand to the empty string.
 		call.IsEllipsis = spread
-		call.Binding[ssa.VariadicArgsBinding] = ab.packFields(fields, spread).GetId()
+		packed := ab.packFields(fields, spread)
+		if args, known := ab.argvFrames[packed.GetId()]; known {
+			for _, field := range ab.shiftReads[fn] {
+				field.bind(packed, args)
+			}
+		}
+		call.Binding[ssa.VariadicArgsBinding] = packed.GetId()
 		call.Binding[ssa.VariadicDefaultBinding] = ab.EmitConstInst("").GetId()
 	}
 	for fd, id := range ab.redirects {

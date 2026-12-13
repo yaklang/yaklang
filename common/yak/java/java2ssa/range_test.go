@@ -64,3 +64,15 @@ func TestLazyFrontendForksDoNotShareMutableState(t *testing.T) {
 	require.Equal(t, "java", original.allImportPkgSlice[0][0])
 	require.Equal(t, "package", original.selfPkgPath[0])
 }
+
+func TestFrontendLeadingSignaturePreservesColumns(t *testing.T) {
+	const code = "\uFEFFclass Demo { String marker = \"\uFEFF\"; }"
+	tree, err := Frontend(code)
+	require.NoError(t, err)
+	require.Equal(t, 1, tree.GetStart().GetStart())
+	require.Equal(t, 1, tree.GetStart().GetColumn())
+	require.Contains(t, tree.GetText(), "\"\uFEFF\"")
+
+	_, err = Frontend("\uFEFFclass Broken { int n = ; }")
+	require.Error(t, err)
+}

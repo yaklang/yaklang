@@ -37,10 +37,11 @@ type astBuilder struct {
 
 	// callees is keyed by builder because a function body gets its own
 	// FunctionBuilder; values must be emitted in the function that uses them.
-	callees  map[*ssa.FunctionBuilder]map[string]ssa.Value
-	funcs    map[string]*ssa.Function
-	declared map[*syntax.FuncDecl]*ssa.Function
-	forward  map[string]*ssa.Function
+	callees    map[*ssa.FunctionBuilder]map[string]ssa.Value
+	funcs      map[string]*ssa.Function
+	declared   map[*syntax.FuncDecl]*ssa.Function
+	forward    map[string]*ssa.Function
+	dynamicOps map[*syntax.BinaryArithm]string
 
 	redirects                     map[string]int64
 	pendingStdin                  ssa.Value
@@ -51,6 +52,7 @@ type astBuilder struct {
 	inFunction                    bool
 	// argvFrames contains the known fields of immutable positional vectors.
 	argvFrames map[int64][]ssa.Value
+	shiftReads map[*ssa.Function][]shiftedField
 	assoc      map[string]bool
 	sourcing   map[string]bool
 	stdoutSlot string
@@ -64,10 +66,13 @@ type astBuilder struct {
 
 func newASTBuilder(b *ssa.FunctionBuilder) *astBuilder {
 	return &astBuilder{
-		FunctionBuilder: b,
-		callees:         make(map[*ssa.FunctionBuilder]map[string]ssa.Value),
-		funcs:           make(map[string]*ssa.Function),
-		argvFrames:      make(map[int64][]ssa.Value), assoc: make(map[string]bool), sourcing: make(map[string]bool),
+		FunctionBuilder:  b,
+		callees:          make(map[*ssa.FunctionBuilder]map[string]ssa.Value),
+		funcs:            make(map[string]*ssa.Function),
+		argvFrames:       make(map[int64][]ssa.Value),
+		shiftReads:       make(map[*ssa.Function][]shiftedField),
+		assoc:            make(map[string]bool),
+		sourcing:         make(map[string]bool),
 		loopUnrollBudget: 64,
 	}
 }

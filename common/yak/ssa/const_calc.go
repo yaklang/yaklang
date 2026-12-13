@@ -19,6 +19,7 @@ const (
 	OpXor      = `xor`
 	OpShl      = `shl`
 	OpShr      = `shr`
+	OpUShr     = `ushr`
 	OpAdd      = `add`
 	OpSub      = `sub`
 	OpMod      = `mod`
@@ -378,6 +379,12 @@ func CalcConstBinary(x, y *ConstInst, op BinaryOpcode) *ConstInst {
 	case OpPow:
 		if leftInt && rightInt {
 			return NewConst(math.Pow(float64(left), float64(right)))
+		}
+	case OpUShr:
+		// A logical shift of a negative operand depends on the source
+		// integer width. Keep that operation in SSA when width is unknown.
+		if n, ok := x.Uint64(); ok && rightInt && right >= 0 && right < 32 {
+			return NewConst(n >> right)
 		}
 	case OpShr:
 		if folded := foldUnsigned(x, y, op); folded != nil {

@@ -62,7 +62,7 @@ func TestAdaptivePrediction(t *testing.T) {
 }
 
 func TestPredictionRuleEntry(t *testing.T) {
-	for _, source := range []string{"unsigned long", "const char"} {
+	for _, source := range []string{"unsigned long", "const char", "static _Alignas(16) double", "double _Complex", "_Complex long double"} {
 		antlrdifftest.Check(t, source, true, NewCLexer, NewCParser, (*CParser).DeclarationSpecifier)
 	}
 }

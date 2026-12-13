@@ -79,6 +79,18 @@ func (b *singleFileBuilder) visitInfixExpr(raw scalaparser.IInfixExprContext) ss
 	if infix.Id() != nil {
 		op = infix.Id().GetText()
 	}
+	switch op {
+	case "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=":
+		if len(infix.AllInfixExpr()) == 2 {
+			if base, key := b.indexedTarget(infix.InfixExpr(0)); base != nil && key != nil {
+				current := b.indexed.Read(b.FunctionBuilder, base, key)
+				right := b.visitInfixExpr(infix.InfixExpr(1))
+				result := b.EmitBinOp(scalaBinaryOpcode(strings.TrimSuffix(op, "=")), current, right)
+				b.indexed.Write(b.FunctionBuilder, base, key, result)
+				return result
+			}
+		}
+	}
 	if len(infix.AllInfixExpr()) > 1 && (op == "&&" || op == "||") {
 		left := infix.InfixExpr(0)
 		right := infix.InfixExpr(1)
@@ -126,17 +138,21 @@ func (b *singleFileBuilder) visitSimpleExpr(raw scalaparser.ISimpleExprContext) 
 	if !ok || simple == nil || simple.SimpleExprPrimary() == nil {
 		return b.EmitConstInstNil()
 	}
-	value := b.visitSimpleExprPrimary(simple.SimpleExprPrimary())
-	for i := 0; i < len(simple.AllSimpleExprSuffix()); i++ {
-		suffix, ok := simple.SimpleExprSuffix(i).(*scalaparser.SimpleExprSuffixContext)
+	return b.visitSimpleExprParts(simple.SimpleExprPrimary(), simple.AllSimpleExprSuffix())
+}
+
+func (b *singleFileBuilder) visitSimpleExprParts(primary scalaparser.ISimpleExprPrimaryContext, suffixes []scalaparser.ISimpleExprSuffixContext) ssa.Value {
+	value := b.visitSimpleExprPrimary(primary)
+	for i := 0; i < len(suffixes); i++ {
+		suffix, ok := suffixes[i].(*scalaparser.SimpleExprSuffixContext)
 		if !ok || suffix == nil {
 			continue
 		}
 		switch {
 		case suffix.DOT() != nil && suffix.Id() != nil:
 			name := suffix.Id().GetText()
-			if name == "asInstanceOf" && i+1 < len(simple.AllSimpleExprSuffix()) {
-				if next, ok := simple.SimpleExprSuffix(i + 1).(*scalaparser.SimpleExprSuffixContext); ok && next != nil && next.TypeArgs() != nil {
+			if name == "asInstanceOf" && i+1 < len(suffixes) {
+				if next, ok := suffixes[i+1].(*scalaparser.SimpleExprSuffixContext); ok && next != nil && next.TypeArgs() != nil {
 					typeName := next.TypeArgs().GetText()
 					// TODO(ssa-scala): asInstanceOf has no runtime check; user-defined/generic types collapse to any.
 					value = b.EmitTypeCast(value, scalaTypeFromText(typeName))
@@ -158,10 +174,34 @@ func (b *singleFileBuilder) visitSimpleExpr(raw scalaparser.ISimpleExprContext) 
 			// type arguments only affect asInstanceOf, handled above
 		case suffix.ArgumentExprs() != nil:
 			args := b.visitArgumentExprs(suffix.ArgumentExprs())
-			value = b.EmitCall(b.NewCall(value, args))
+			if len(args) == 1 && b.indexed.Contains(value) {
+				value = b.indexed.Read(b.FunctionBuilder, value, args[0])
+			} else {
+				value = b.applyCall(value, args)
+			}
 		}
 	}
 	return value
+}
+
+// An application v(i) is a read for an indexed collection and a call for
+// a function. Track the factory result itself so aliases keep that distinction.
+func (b *singleFileBuilder) applyCall(callee ssa.Value, args []ssa.Value) ssa.Value {
+	call := b.EmitCall(b.NewCall(callee, args))
+	if call == nil {
+		return nil
+	}
+	if element := b.indexed.Accessor(b.FunctionBuilder, callee, args, "apply", "update"); element != nil {
+		return element
+	}
+	if callee == nil || callee.GetOpcode() != ssa.SSAOpcodeUndefined || callee.IsMember() {
+		return call
+	}
+	switch callee.GetName() {
+	case "Array", "List", "Vector", "Seq", "IndexedSeq":
+		b.indexed.Bind(b.FunctionBuilder, call, args, true)
+	}
+	return call
 }
 
 func (b *singleFileBuilder) visitSimpleExprPrimary(raw scalaparser.ISimpleExprPrimaryContext) ssa.Value {

@@ -83,17 +83,25 @@ func (*SSABuilder) ParseAST(src string, _ *ssa.AntlrCache) (ssa.FrontAST, error)
 	parser := syntax.NewParser(syntax.Variant(syntax.LangBash))
 	file, err := parser.Parse(strings.NewReader(src), "")
 	if err != nil {
+		if dynamic := parseDynamicArithmetic(src, err); dynamic != nil {
+			return dynamic, nil
+		}
 		return nil, utils.Wrap(err, "bash parse failed")
 	}
 	return file, nil
 }
 
 func (*SSABuilder) BuildFromAST(raw ssa.FrontAST, builder *ssa.FunctionBuilder) error {
-	file, ok := raw.(*syntax.File)
-	if !ok {
+	ab := newASTBuilder(builder)
+	switch file := raw.(type) {
+	case *syntax.File:
+		ab.buildFile(file)
+	case *dynamicArithmeticFile:
+		ab.dynamicOps = file.operators
+		ab.buildFile(file.File)
+	default:
 		return utils.Errorf("invalid bash AST type: %T", raw)
 	}
-	newASTBuilder(builder).buildFile(file)
 	return nil
 }
 

@@ -78,3 +78,8 @@ println hi | { x=pipe; }
 println "$x"
 `, `"hi"`, `"before"`)
 }
+
+func TestBashDynamicArithmeticOperands(t *testing.T) {
+	checkBashPrintlnContain(t, `op=+
+println "$((11 $op 23))"`, "@bash.arith.dynamic", "11", `"+"`, "23")
+}

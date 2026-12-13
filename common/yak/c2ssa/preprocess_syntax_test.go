@@ -1,6 +1,7 @@
 package c2ssa
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -45,4 +46,40 @@ func TestPreprocessCSourceDefineOrder(t *testing.T) {
 	require.NoError(t, err)
 	require.Contains(t, out, "enum {ZERO, ONE, TWO};")
 	require.Contains(t, out, "int n = 0;")
+}
+
+func TestAlignmentAndStorageSpecifiers(t *testing.T) {
+	for _, src := range []string{
+		`void f(void) { static alignas(16) double x[3], y[2]; }`,
+		`void f(void) { static _Alignas(double) int x; }`,
+		`void f(void) { _Alignas(16) static const int x = 0; }`,
+		`int alignas = 0; int alignof = 1;`,
+		`struct Block { _Alignas(8) const int word; };`,
+		`_Alignas(8) _Alignas(16) int array[3];`,
+		`static int _Alignas(8) data;`,
+		`static alignas(16) int n; const char *word = "alignas";`,
+	} {
+		ast, err := Frontend(src, nil)
+		require.NoError(t, err, src)
+		require.NotNil(t, ast)
+		require.Equal(t, strings.ReplaceAll(src, " ", "")+"<EOF>", strings.ReplaceAll(ast.GetText(), " ", ""))
+	}
+	for _, malformed := range []string{
+		`static alignas(16) double x = ;`, `int * _Alignas(16) p;`,
+	} {
+		_, err := Frontend(malformed, nil)
+		require.Error(t, err, malformed)
+	}
+}
+
+func TestComplexDeclarationSpecifiers(t *testing.T) {
+	for _, src := range []string{
+		`void transform(double complex *out) { float complex temp[4]; }`,
+		`_Complex double reduce(long double _Complex v) { return v; }`,
+		`double complex = 3; int id(void) { return complex; }`,
+	} {
+		ast, err := Frontend(src, nil)
+		require.NoError(t, err, src)
+		require.Equal(t, strings.ReplaceAll(src, " ", "")+"<EOF>", strings.ReplaceAll(ast.GetText(), " ", ""))
+	}
 }

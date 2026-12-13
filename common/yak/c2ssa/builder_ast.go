@@ -1091,9 +1091,9 @@ func (b *astbuilder) buildDeclarationSpecifier(ast *cparser.DeclarationSpecifier
 
 	// log.Infof("exp = %s\n", ast.GetText())
 
-	// 澶勭悊 alignmentSpecifier (浼樺厛绾ф渶楂橈紝濡傛灉瀛樺湪鍒欑洿鎺ヨ繑鍥?
-	if a := ast.AlignmentSpecifier(); a != nil {
-		return b.buildAlignmentSpecifier(a.(*cparser.AlignmentSpecifierContext))
+	// _Alignas(type) controls alignment, not the declared object's type.
+	for _, alignment := range ast.AllAlignmentSpecifier() {
+		b.buildAlignmentSpecifier(alignment.(*cparser.AlignmentSpecifierContext))
 	}
 
 	// 澶勭悊 storageClassSpecifier (瀛樺偍绫昏鏄庣锛屽 static, extern 绛?
@@ -1213,6 +1213,10 @@ func (b *astbuilder) buildTypeSpecifier(ast *cparser.TypeSpecifierContext) ssa.T
 	recoverRange := b.SetRange(&ast.BaseParserRuleContext)
 	defer recoverRange()
 
+	if ast.Complex() != nil {
+		// SSA represents both real and complex floating-point types as float.
+		return ssa.CreateFloatType()
+	}
 	if a := ast.AtomicTypeSpecifier(); a != nil {
 
 	} else if s := ast.StructOrUnionSpecifier(); s != nil {
@@ -1435,11 +1439,16 @@ func (b *astbuilder) buildSpecifierQualifierList(ast *cparser.SpecifierQualifier
 	if t := ast.TypeSpecifier(); t != nil {
 		ssatype = b.buildTypeSpecifier(t.(*cparser.TypeSpecifierContext))
 	} else if t := ast.TypeQualifier(); t != nil {
-		ssatype = b.buildTypeQualifier(t.(*cparser.TypeQualifierContext))
+		b.buildTypeQualifier(t.(*cparser.TypeQualifierContext))
+	} else if a := ast.AlignmentSpecifier(); a != nil {
+		b.buildAlignmentSpecifier(a.(*cparser.AlignmentSpecifierContext))
 	}
 
 	if s := ast.SpecifierQualifierList(); s != nil {
-		b.buildSpecifierQualifierList(s.(*cparser.SpecifierQualifierListContext))
+		inner := b.buildSpecifierQualifierList(s.(*cparser.SpecifierQualifierListContext))
+		if ssatype == nil {
+			ssatype = inner
+		}
 	}
 	return ssatype
 }

@@ -714,11 +714,16 @@ func (p *CSharpParserBase) IsReferenceTypeName() bool {
 	if sym == nil {
 		return true
 	}
-	if sym.Kind == CSharpSymbolKindTypeParameter {
-		return false
-	}
-	if sym.Kind == CSharpSymbolKindType && (sym.TypeKind == CSharpTypeKindStruct || sym.TypeKind == CSharpTypeKindEnum) {
-		return false
+	if sym.Kind == CSharpSymbolKindTypeParameter ||
+		(sym.Kind == CSharpSymbolKindType && (sym.TypeKind == CSharpTypeKindStruct || sym.TypeKind == CSharpTypeKindEnum)) {
+		// Array types are reference types even for a type parameter or value
+		// type element. Let array_type check the rank and nullable annotations.
+		stream := p.GetTokenStream()
+		i := 2
+		if stream.LA(i) == CSharpLexerTK_QMARK {
+			i++
+		}
+		return stream.LA(i) == CSharpLexerTK_LBRACK
 	}
 	return true
 }

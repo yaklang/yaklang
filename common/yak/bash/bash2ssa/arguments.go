@@ -93,6 +93,9 @@ func (ab *astBuilder) positional(name string) ssa.Value {
 			}
 			return fields[n-1]
 		}
+		if shifted := ab.shiftedPositional(vec, n-1); shifted != nil {
+			return shifted
+		}
 		key = ab.EmitConstInst(int64(n - 1))
 	} else {
 		key = ab.EmitConstInst(name)

@@ -88,4 +88,5 @@ type singleFileBuilder struct {
 	*ssa.FunctionBuilder
 	imports     []string
 	classFields map[string]ssa.Value
+	indexed     ssa.IndexedCollections
 }

@@ -301,6 +301,22 @@ func (y *singleFileBuilder) registerJavaConstructorOverload(
 	y.constructorOverloads[class] = append(y.constructorOverloads[class], candidate)
 }
 
+// A method reference does not carry the call arguments needed for overload
+// selection. Resolve only an unambiguous static declaration.
+func (y *singleFileBuilder) staticMethodReference(owner, name string) *ssa.Function {
+	class := y.GetBluePrint(owner)
+	if class == nil {
+		return nil
+	}
+	y.mu.RLock()
+	defer y.mu.RUnlock()
+	candidates := y.methodOverloads[class][name]
+	if len(candidates) == 1 && candidates[0].static {
+		return candidates[0].function
+	}
+	return nil
+}
+
 func (y *singleFileBuilder) resolveJavaMethodOverload(class *ssa.Blueprint, methodName string, args []ssa.Value, staticOnly ...bool) *ssa.Function {
 	if y == nil || class == nil || methodName == "" {
 		return nil

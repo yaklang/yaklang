@@ -159,6 +159,9 @@ func compoundAssignOpcode(oc *csharpparser.Assignment_operatorContext) ssa.Binar
 	case oc.TK_LT_LT_EQ() != nil:
 		return ssa.OpShl
 	case oc.Right_shift_assignment() != nil:
+		if len(oc.Right_shift_assignment().AllTK_GT()) == 2 {
+			return ssa.OpUShr
+		}
 		return ssa.OpShr
 	}
 	return ssa.OpAdd
@@ -635,8 +638,11 @@ func (b *singleFileBuilder) VisitShift(raw csharpparser.IShift_expressionContext
 	}
 	if i.Shift_expression() != nil {
 		var op ssa.BinaryOpcode = ssa.OpShl
-		if i.Right_shift() != nil {
+		if shift := i.Right_shift(); shift != nil {
 			op = ssa.OpShr
+			if len(shift.AllTK_GT()) == 3 {
+				op = ssa.OpUShr
+			}
 		}
 		return b.binOp(op, b.VisitShift(i.Shift_expression()), b.VisitAdditive(i.Additive_expression()))
 	}

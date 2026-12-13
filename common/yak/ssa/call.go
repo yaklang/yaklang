@@ -38,7 +38,7 @@ const VariadicDefaultBinding = "@variadic.default"
 // non-final formal index never reaches the packed vector.
 func (c *Call) PackedVariadic(formalIndex int) (Value, bool) {
 	id := c.Binding[VariadicArgsBinding]
-	if id == 0 {
+	if id == 0 || formalIndex < 0 {
 		return nil, false
 	}
 	method, ok := c.GetValueById(c.Method)
@@ -46,10 +46,16 @@ func (c *Call) PackedVariadic(formalIndex int) (Value, bool) {
 		return nil, false
 	}
 	typ, ok := ToFunctionType(method.GetType())
-	if !ok || !typ.IsVariadic || formalIndex != len(typ.Parameter)-1 {
-		return nil, false
+	if ok && typ.IsVariadic && formalIndex == len(typ.Parameter)-1 {
+		return c.GetValueById(id)
 	}
-	return c.GetValueById(id)
+	// A forward declaration can still have a provisional type after reload.
+	// The function's persisted parameter list and ellipsis flag describe
+	// its finished body independently of that type.
+	if fn, ok := ToFunction(method); ok && fn.hasEllipsis && formalIndex == len(fn.Params)-1 {
+		return c.GetValueById(id)
+	}
+	return nil, false
 }
 
 func NewCall(target Value, args Values, binding map[string]Value, block *BasicBlock) *Call {
