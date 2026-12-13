@@ -830,6 +830,8 @@ func streamSSAOrSource(ctx context.Context, w io.Writer, emitHeader func() error
 			var conv *lowir2ssa.Result
 			if prefetched != nil {
 				select {
+				case <-batchCtx.Done():
+					return nil, batchCtx.Err()
 				case <-prefetchReady[b]:
 				case <-prefetchDone:
 					return nil, prefetchErr
