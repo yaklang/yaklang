@@ -12,8 +12,16 @@ func listLengthName(v ssa.Value) string {
 	return "$python.list.len." + strconv.FormatInt(v.GetId(), 10)
 }
 
-func (b *singleFileBuilder) pythonList(items []ssa.Value) ssa.Value {
+// A star target receives a fresh, mutable list even when the input was
+// a tuple or string. Track its length without fixing an element type.
+func (b *singleFileBuilder) starredList(items []ssa.Value) ssa.Value {
 	list := b.buildSliceValueFromValues(items)
+	b.AssignVariable(b.CreateVariableForce(listLengthName(list)), b.EmitConstInst(int64(len(items))))
+	return list
+}
+
+func (b *singleFileBuilder) pythonList(items []ssa.Value) ssa.Value {
+	list := b.starredList(items)
 	if len(items) > 0 {
 		numeric := true
 		for _, v := range items {
@@ -26,7 +34,6 @@ func (b *singleFileBuilder) pythonList(items []ssa.Value) ssa.Value {
 			list.SetType(ssa.NewSliceType(ssa.CreateNumberType()))
 		}
 	}
-	b.AssignVariable(b.CreateLocalVariable(listLengthName(list)), b.EmitConstInst(int64(len(items))))
 	return list
 }
 
@@ -163,7 +170,9 @@ func (b *singleFileBuilder) builtinListMutation(obj ssa.Value, method string, ca
 					next := b.ReadMemberCallValue(obj, b.EmitConstInst(i+1))
 					b.AssignVariable(b.CreateMemberCallVariable(obj, b.EmitConstInst(i)), next)
 				}
-				b.AssignVariable(b.CreateMemberCallVariable(obj, b.EmitConstInst(n-1)), b.EmitUndefined("deleted list item"))
+				deleted := b.EmitUndefined("deleted list item")
+				deleted.Kind = ssa.UndefinedDeletedMember
+				b.AssignVariable(b.CreateMemberCallVariable(obj, b.EmitConstInst(n-1)), deleted)
 				b.AssignVariable(b.CreateVariable(name), b.EmitConstInst(n-1))
 				return ret
 			}
@@ -367,6 +376,44 @@ func (b *singleFileBuilder) builtinMethod(obj ssa.Value, method string, call *py
 	return nil, false
 }
 
+// Resolve only literal container lookups such as "{0[name]}" and
+// "{items[1][key]}". A custom __getitem__, a dynamic mapping or an
+// unsupported format expression must retain the original call.
+func (b *singleFileBuilder) formatSubscripts(value ssa.Value, suffix string) ssa.Value {
+	for depth := 0; suffix != ""; depth++ {
+		if depth >= 16 || !strings.HasPrefix(suffix, "[") {
+			return nil
+		}
+		part, rest, ok := strings.Cut(suffix[1:], "]")
+		if !ok || part == "" || strings.ContainsAny(part, "{}") {
+			return nil
+		}
+		suffix = rest
+		if _, ok := ssa.ToMake(value); !ok || value.GetType() == nil {
+			return nil
+		}
+		switch value.GetType().GetTypeKind() {
+		case ssa.SliceTypeKind, ssa.TupleTypeKind, ssa.MapTypeKind:
+		default:
+			return nil
+		}
+		var key ssa.Value
+		if idx, err := strconv.ParseUint(part, 10, 63); err == nil {
+			key = b.EmitConstInst(int64(idx))
+		} else {
+			key = b.EmitConstInst(part)
+		}
+		if _, ok := ssa.GetLatestMemberByKey(value, key); !ok {
+			return nil
+		}
+		value = b.ReadMemberCallValue(value, key)
+		if value == nil {
+			return nil
+		}
+	}
+	return value
+}
+
 // Lower plain replacement fields independently so unused arguments have no
 // data edge to the result. Complex format specifications retain the call.
 func (b *singleFileBuilder) simpleFormat(format string, raw pythonparser.IArglistContext, args []ssa.Value) ssa.Value {
@@ -409,6 +456,10 @@ func (b *singleFileBuilder) simpleFormat(format string, raw pythonparser.IArglis
 			return nil
 		}
 		field := format[1:end]
+		var suffix string
+		if bracket := strings.IndexByte(field, '['); bracket >= 0 {
+			field, suffix = field[:bracket], field[bracket:]
+		}
 		v := named[field]
 		index, err := strconv.Atoi(field)
 		if field == "" {
@@ -421,6 +472,12 @@ func (b *singleFileBuilder) simpleFormat(format string, raw pythonparser.IArglis
 		}
 		if v == nil {
 			return nil
+		}
+		if suffix != "" {
+			v = b.formatSubscripts(v, suffix)
+			if v == nil {
+				return nil
+			}
 		}
 		parts = append(parts, b.formatField(v, "", nil))
 		format = format[end+1:]

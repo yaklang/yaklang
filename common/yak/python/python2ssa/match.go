@@ -218,7 +218,7 @@ func (b *singleFileBuilder) matchSequence(subject ssa.Value, items []matchItem) 
 			}
 			suffix := len(items) - i - 1
 			if known {
-				result.capture(target, b.buildSliceValueFromValues(values[i:len(values)-suffix]))
+				result.capture(target, b.starredList(values[i:len(values)-suffix]))
 			} else {
 				var end ssa.Value
 				if suffix != 0 {
@@ -270,8 +270,15 @@ func (b *singleFileBuilder) matchMapping(subject ssa.Value, mapping pythonparser
 		return result
 	}
 	tests := mapping.AllTest()
-	if len(tests)%2 != 0 || len(mapping.AllPOWER()) != 0 || len(tests) != 2*len(mapping.AllCOLON()) {
+	if len(tests)%2 != 0 || len(mapping.AllPOWER()) > 1 || len(tests) != 2*len(mapping.AllCOLON()) {
 		return b.unknownMatch()
+	}
+	// A **rest target is a new mapping containing only the unconsumed
+	// entries. Avoid enumerating the source unless we need such a copy or
+	// must distinguish a missing key from an unknown one.
+	var used map[string]bool
+	if len(mapping.AllPOWER()) == 1 {
+		used = make(map[string]bool)
 	}
 	for i := 0; i < len(tests); i += 2 {
 		keyExpr, ok := tests[i].(*pythonparser.TestContext)
@@ -282,25 +289,52 @@ func (b *singleFileBuilder) matchMapping(subject ssa.Value, mapping pythonparser
 		if key == nil {
 			return b.unknownMatch()
 		}
+		if used != nil {
+			used[ssa.GetKeyString(key)] = true
+		}
+		var value ssa.Value
 		if known {
 			if _, found := ssa.GetLatestMemberByKey(subject, key); !found {
-				// Dynamic keys prevent proving that an entry is missing.
-				if _, ok := ssa.ReachingConstant(key); !ok {
-					return b.unknownMatch()
-				}
+				var possible []ssa.Value
+				_, keyKnown := ssa.ReachingConstant(key)
 				for _, pair := range ssa.GetLastWinsMemberPairs(subject) {
-					if _, ok := ssa.ReachingConstant(pair.Key); !ok {
-						return b.unknownMatch()
+					if _, ok := ssa.ReachingConstant(pair.Key); !ok || !keyKnown {
+						possible = append(possible, pair.Member)
 					}
 				}
-				return b.matchBool(false)
+				if len(possible) == 0 {
+					return b.matchBool(false)
+				}
+				result = b.matchAnd(result, b.unknownMatch())
+				value = b.EmitCall(b.NewCall(b.newDynamicPlaceholder("mapping.get"), possible))
 			}
 		}
-		value := b.ReadMemberCallValue(subject, key)
+		if value == nil {
+			value = b.ReadMemberCallValue(subject, key)
+		}
 		result = b.matchAnd(result, b.matchPattern(value, testExpr(tests[i+1])))
 		if v, ok := ssa.ConstantBoolean(result.condition); ok && !v {
 			return result
 		}
+	}
+	if used != nil {
+		expr := mapping.Expr(0)
+		if expr == nil || expr.Atom() == nil || expr.Atom().Name() == nil {
+			return b.unknownMatch()
+		}
+		rest := subject
+		if known {
+			rest = b.EmitMakeBuildWithType(subject.GetType(), nil, nil)
+			pairs := ssa.GetLastWinsMemberPairs(subject)
+			for i := len(pairs) - 1; i >= 0; i-- {
+				pair := pairs[i]
+				if !used[ssa.GetKeyString(pair.Key)] {
+					v := b.ReadMemberCallValue(subject, pair.Key)
+					b.AssignVariable(b.CreateMemberCallVariable(rest, pair.Key), v)
+				}
+			}
+		}
+		result.capture(expr.Atom().Name().GetText(), rest)
 	}
 	return result
 }

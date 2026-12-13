@@ -1263,6 +1263,8 @@ const (
 	UndefinedValueReturn
 	// UndefinedGlobalObject identifies the storage of a file-scope declaration.
 	UndefinedGlobalObject
+	// UndefinedDeletedMember marks a removed collection entry, distinct from an unresolved read.
+	UndefinedDeletedMember
 )
 
 type Undefined struct {

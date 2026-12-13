@@ -1010,9 +1010,14 @@ func (b *singleFileBuilder) VisitArguments(raw *pythonparser.ArgumentsContext, o
 		if text, ok := constStringValue(args[0]); ok {
 			return b.EmitConstInst(int64(utf8.RuneCountInString(text)))
 		}
-		if _, ok := ssa.ToMake(args[0]); ok {
+		if seq, ok := ssa.ToMake(args[0]); ok {
 			if size := b.PeekValueInThisFunction(listLengthName(args[0])); size != nil {
 				return size
+			}
+			if typ := seq.GetType(); typ != nil && typ.GetTypeKind() == ssa.SliceTypeKind && seq.Len > 0 {
+				if size, ok := seq.GetValueById(seq.Len); ok {
+					return size
+				}
 			}
 		}
 	}

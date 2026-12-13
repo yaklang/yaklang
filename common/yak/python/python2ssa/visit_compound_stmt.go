@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	pythonparser "github.com/yaklang/yaklang/common/yak/python/parser"
 	"github.com/yaklang/yaklang/common/yak/ssa"
@@ -267,6 +268,28 @@ func (b *singleFileBuilder) assignLoopTargets(targets []loopAssignTarget, itemVa
 		return
 	}
 
+	b.unpackTargets(targets, itemValue)
+}
+
+func (b *singleFileBuilder) unpackValues(value ssa.Value) ([]ssa.Value, bool) {
+	if text, ok := constStringValue(value); ok {
+		n := utf8.RuneCountInString(text)
+		if n > 256 {
+			return nil, false
+		}
+		items := make([]ssa.Value, 0, n)
+		for _, r := range text {
+			items = append(items, b.EmitConstInst(string(r)))
+		}
+		return items, true
+	}
+	return b.extractStaticSequenceValues(value)
+}
+
+func (b *singleFileBuilder) unpackTargets(targets []loopAssignTarget, itemValue ssa.Value) {
+	if len(targets) == 0 || itemValue == nil {
+		return
+	}
 	starIndex := -1
 	for index, target := range targets {
 		if target.starred {
@@ -275,7 +298,7 @@ func (b *singleFileBuilder) assignLoopTargets(targets []loopAssignTarget, itemVa
 		}
 	}
 
-	if staticValues, ok := b.extractStaticSequenceValues(itemValue); ok {
+	if staticValues, ok := b.unpackValues(itemValue); ok {
 		if starIndex < 0 {
 			for index, target := range targets {
 				if index < len(staticValues) {
@@ -306,7 +329,7 @@ func (b *singleFileBuilder) assignLoopTargets(targets []loopAssignTarget, itemVa
 		if restEnd < restStart {
 			restEnd = restStart
 		}
-		b.assignToTarget(targets[starIndex].assignTarget, b.buildSliceValueFromValues(staticValues[restStart:restEnd]))
+		b.assignToTarget(targets[starIndex].assignTarget, b.starredList(staticValues[restStart:restEnd]))
 
 		for offset := 0; offset < suffix; offset++ {
 			target := targets[starIndex+1+offset]
@@ -340,21 +363,23 @@ func (b *singleFileBuilder) assignLoopTargets(targets []loopAssignTarget, itemVa
 		b.assignToTarget(target.assignTarget, value)
 	}
 
-	if starIndex == len(targets)-1 {
-		var restValue ssa.Value = b.EmitMakeSlice(itemValue, b.EmitConstInst(int64(starIndex)), nil, nil)
-		if restValue == nil {
-			restValue = b.unboundLocal(targets[starIndex].String())
-		}
-		b.assignToTarget(targets[starIndex].assignTarget, restValue)
-		return
+	// For a dynamic sequence, suffix offsets are relative to the end.
+	// Keep them symbolic until the callee or object shape is known.
+	var end ssa.Value
+	if suffix := len(targets) - 1 - starIndex; suffix > 0 {
+		end = b.EmitConstInst(int64(-suffix))
 	}
-
-	// Generic iterator fallback cannot yet recover exact suffix positions from an
-	// unknown iterable item shape. Keep compilation moving while leaving a clear
-	// TODO for richer symbolic destructuring.
-	b.assignToTarget(targets[starIndex].assignTarget, itemValue)
-	for index := starIndex + 1; index < len(targets); index++ {
-		b.assignToTarget(targets[index].assignTarget, b.unboundLocal(targets[index].String()))
+	rest := itemValue
+	if slice := b.EmitMakeSlice(itemValue, b.EmitConstInst(int64(starIndex)), end, nil); slice != nil {
+		rest = slice
+	}
+	b.assignToTarget(targets[starIndex].assignTarget, rest)
+	for i := starIndex + 1; i < len(targets); i++ {
+		value := b.ReadMemberCallValue(itemValue, b.EmitConstInst(int64(i-len(targets))))
+		if value == nil {
+			value = b.unboundLocal(targets[i].String())
+		}
+		b.assignToTarget(targets[i].assignTarget, value)
 	}
 }
 
