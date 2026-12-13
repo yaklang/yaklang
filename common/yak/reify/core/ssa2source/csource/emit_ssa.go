@@ -2705,7 +2705,11 @@ func (e *ssaEmitter) analyzeRaw(value ssa.Value, depth int) addressInfo {
 			}
 		case ssa.OpShl, ssa.OpMul:
 			if index, stride, ok := e.indexInfo(value); ok {
-				return addressInfo{index: index, stride: stride, raw: e.valueName(value.GetId())}
+				// Leave raw empty: value is already the scaled index term
+				// (index * stride), not an independent base pointer. Setting
+				// raw here caused lvalue() to fall back to base=raw and emit
+				// (raw + (index * stride)), doubling the scaled index.
+				return addressInfo{index: index, stride: stride}
 			}
 		}
 		return e.withRecoveredType(addressInfo{raw: e.valueName(value.GetId())}, value.GetId())
@@ -2982,6 +2986,23 @@ func (e *ssaEmitter) lvalue(info addressInfo, fallback *CType) string {
 		base = info.raw
 	}
 	if base == "" {
+		if info.index != "" {
+			scaled := e.indexText(info.index)
+			if info.stride > 1 {
+				scaled = fmt.Sprintf("((%s) * %d)", e.indexText(info.index), info.stride)
+				e.noteLine(fmt.Sprintf("stride 0x%x", info.stride))
+			}
+			var address string
+			if info.disp > 0 && e.data != nil {
+				if blob, offset, ok := e.data.ensure(uint64(info.disp)); ok {
+					address = fmt.Sprintf("(%s + (%s))", e.data.pointerExpr(blob, offset), scaled)
+				}
+			}
+			if address == "" {
+				address = offsetExpression(scaled, info.disp)
+			}
+			return fmt.Sprintf("(*(%s *)(uintptr_t)%s)", CTypeName(fallback), address)
+		}
 		return fmt.Sprintf("(*(%s *)(uintptr_t)0)", CTypeName(fallback))
 	}
 	if info.index != "" {
