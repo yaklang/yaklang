@@ -215,7 +215,7 @@ func nativeCallCFGCondition(v sfvm.Values, frame *sfvm.SFFrame, params *sfvm.Nat
 		return false, nil, utils.Wrap(err, "cfgCondition")
 	}
 	return mapCfgCtxValues(pipe, "cfgCondition: no condition info", false, func(prog *Program, _ sfvm.ValueOperator, ctx *CfgCtxValue, out *[]sfvm.ValueOperator) {
-		summary, err := getBlockConditionSummaryByCfgCtx(prog, ctx)
+		summary, err := getBlockConditionSummaryByCfgCtxChecked(prog, ctx, frameCfgGuardLimits(frame).bailFunc())
 		if err != nil || summary == nil {
 			return
 		}
@@ -229,7 +229,7 @@ func nativeCallCFGConditionValues(v sfvm.Values, frame *sfvm.SFFrame, params *sf
 		return false, nil, utils.Wrap(err, "cfgConditionValues")
 	}
 	return mapCfgCtxValues(pipe, "cfgConditionValues: no condition values", false, func(prog *Program, _ sfvm.ValueOperator, ctx *CfgCtxValue, out *[]sfvm.ValueOperator) {
-		summary, err := getBlockConditionSummaryByCfgCtx(prog, ctx)
+		summary, err := getBlockConditionSummaryByCfgCtxChecked(prog, ctx, frameCfgGuardLimits(frame).bailFunc())
 		if err != nil || summary == nil {
 			return
 		}
@@ -399,11 +399,17 @@ func mapCfgCtxAgainstTarget(v sfvm.Values, frame *sfvm.SFFrame, params *sfvm.Nat
 }
 
 func nativeCallCFGDominates(v sfvm.Values, frame *sfvm.SFFrame, params *sfvm.NativeCallActualParams) (bool, sfvm.Values, error) {
-	return mapCfgCtxAgainstTarget(v, frame, params, "cfgDominates", dominates)
+	check := frameCfgGuardLimits(frame).bailFunc()
+	return mapCfgCtxAgainstTarget(v, frame, params, "cfgDominates", func(prog *Program, recv, targ *CfgCtxValue) bool {
+		return dominatesWithCheck(prog, recv, targ, check)
+	})
 }
 
 func nativeCallCFGPostDominates(v sfvm.Values, frame *sfvm.SFFrame, params *sfvm.NativeCallActualParams) (bool, sfvm.Values, error) {
-	return mapCfgCtxAgainstTarget(v, frame, params, "cfgPostDominates", postDominates)
+	check := frameCfgGuardLimits(frame).bailFunc()
+	return mapCfgCtxAgainstTarget(v, frame, params, "cfgPostDominates", func(prog *Program, recv, targ *CfgCtxValue) bool {
+		return postDominatesWithCheck(prog, recv, targ, check)
+	})
 }
 
 func parseBoolParam(params *sfvm.NativeCallActualParams, key string, defaultValue bool) bool {
@@ -507,17 +513,124 @@ func ifRejoinsWithoutElsePayload(fn *ssa.Function, tBranch, fBranch int64) bool 
 	return false
 }
 
+// cfgGuardBlockIndex precomputes, for one function, which blocks can reach the
+// sink and the exit block. computeCfgGuardsPredicates used to run a full BFS
+// for every candidate block, and again for both branch targets and the exit
+// side: O(B^2 * (B+E)) on a large function. All of those queries are the same
+// intra-procedural reachability relation, so one reverse traversal per target
+// answers every lookup in O(1).
+type cfgGuardBlockIndex struct {
+	sinkReach map[int64]struct{}
+	exitReach map[int64]struct{}
+}
+
+func buildCfgGuardBlockIndex(fn *ssa.Function, sinkBlockID int64, limits *cfgGuardLimits) *cfgGuardBlockIndex {
+	idx := &cfgGuardBlockIndex{}
+	if fn == nil {
+		return idx
+	}
+	// Collect the same-function CFG once. Blocks referenced only through Succs
+	// are loaded too, so the closure matches what a forward BFS from any listed
+	// block could traverse.
+	rev := make(map[int64][]int64, len(fn.Blocks))
+	seen := make(map[int64]struct{}, len(fn.Blocks))
+	queue := append([]int64(nil), fn.Blocks...)
+	for qi := 0; qi < len(queue); qi++ {
+		if limits != nil && qi%256 == 0 && limits.bail() {
+			return idx
+		}
+		bid := queue[qi]
+		if bid <= 0 {
+			continue
+		}
+		if _, ok := seen[bid]; ok {
+			continue
+		}
+		seen[bid] = struct{}{}
+		b, ok := fn.GetBasicBlockByID(bid)
+		if !ok || b == nil {
+			continue
+		}
+		for _, succ := range b.Succs {
+			if succ <= 0 {
+				continue
+			}
+			rev[succ] = append(rev[succ], bid)
+			if _, ok := seen[succ]; !ok {
+				queue = append(queue, succ)
+			}
+		}
+	}
+	idx.sinkReach = reverseReachableBlocks(rev, sinkBlockID)
+	if fn.ExitBlock > 0 {
+		idx.exitReach = reverseReachableBlocks(rev, fn.ExitBlock)
+	}
+	return idx
+}
+
+// reverseReachableBlocks returns the set of blocks that can reach start by
+// following CFG successors. A block reaches itself, matching the old BFS
+// target check which returned true before loading the block.
+func reverseReachableBlocks(rev map[int64][]int64, start int64) map[int64]struct{} {
+	reached := make(map[int64]struct{})
+	if start <= 0 {
+		return reached
+	}
+	reached[start] = struct{}{}
+	queue := []int64{start}
+	for qi := 0; qi < len(queue); qi++ {
+		for _, pred := range rev[queue[qi]] {
+			if _, ok := reached[pred]; ok {
+				continue
+			}
+			reached[pred] = struct{}{}
+			queue = append(queue, pred)
+		}
+	}
+	return reached
+}
+
+func (i *cfgGuardBlockIndex) reachesSink(blockID int64) bool {
+	if i == nil || blockID <= 0 {
+		return false
+	}
+	_, ok := i.sinkReach[blockID]
+	return ok
+}
+
+func (i *cfgGuardBlockIndex) reachesExit(blockID int64) bool {
+	if i == nil || blockID <= 0 {
+		return false
+	}
+	_, ok := i.exitReach[blockID]
+	return ok
+}
+
 // computeCfgGuardsPredicates is the shared scan behind cfgGuards / reachabilityGuard conditional
 // condition values: every if-header on some path to sink where exactly one side reaches the sink.
-func computeCfgGuardsPredicates(prog *Program, fn *ssa.Function, sinkCtx *CfgCtxValue) []*GuardPredicateValue {
+func computeCfgGuardsPredicates(prog *Program, fn *ssa.Function, sinkCtx *CfgCtxValue, limits *cfgGuardLimits) []*GuardPredicateValue {
 	if prog == nil || fn == nil || sinkCtx == nil || sinkCtx.IsEmpty() {
+		return nil
+	}
+	if limits != nil && limits.bail() {
 		return nil
 	}
 	// The reachability checks below follow all edges and need neither
 	// dominators nor post-dominators. Let queries that use them build the cache.
-	loopExits, loopLatches := cfgGuardsLoopBreakContinueTargets(fn)
+	loopExits, loopLatches := cfgGuardsLoopBreakContinueTargetsCached(prog, fn, limits)
+	// One reverse pass replaces the per-block BFS. Reachability is intra
+	// procedural, so the same index answers the guard block, both branch
+	// targets and the exit side.
+	index := buildCfgGuardBlockIndex(fn, sinkCtx.BlockID, limits)
+	if limits != nil && limits.bail() {
+		return nil
+	}
 	guards := make([]*GuardPredicateValue, 0, 8)
-	for _, bid := range fn.Blocks {
+	exitID := fn.ExitBlock
+	for i, bid := range fn.Blocks {
+		if limits != nil && i%64 == 0 && limits.bail() {
+			return guards
+		}
 		b, _ := fn.GetBasicBlockByID(bid)
 		if b == nil || len(b.Insts) == 0 {
 			continue
@@ -551,23 +664,12 @@ func computeCfgGuardsPredicates(prog *Program, fn *ssa.Function, sinkCtx *CfgCtx
 			continue
 		}
 
-		branchCtx := &CfgCtxValue{prog: prog, FuncID: sinkCtx.FuncID, BlockID: b.GetId(), InstID: instID}
-		if !reachable(prog, branchCtx, sinkCtx) {
+		if !index.reachesSink(b.GetId()) {
 			continue
 		}
 
-		exitID := fn.ExitBlock
-		var exitCtx *CfgCtxValue
-		if exitID > 0 {
-			exitCtx = &CfgCtxValue{prog: prog, FuncID: sinkCtx.FuncID, BlockID: exitID}
-		}
-
-		tCtx := &CfgCtxValue{prog: prog, FuncID: sinkCtx.FuncID, BlockID: tBranch}
-		fCtx := &CfgCtxValue{prog: prog, FuncID: sinkCtx.FuncID, BlockID: fBranch}
-		targetCtx := &CfgCtxValue{prog: prog, FuncID: sinkCtx.FuncID, BlockID: sinkCtx.BlockID}
-
-		tReach := reachable(prog, tCtx, targetCtx)
-		fReach := reachable(prog, fCtx, targetCtx)
+		tReach := index.reachesSink(tBranch)
+		fReach := index.reachesSink(fBranch)
 		if !tReach && !fReach {
 			continue
 		}
@@ -575,9 +677,9 @@ func computeCfgGuardsPredicates(prog *Program, fn *ssa.Function, sinkCtx *CfgCtx
 		// tExit/fExit：含「沿该分支能到达函数出口」，供 switch 区分 return/continue/break 等（for 内 if 等）
 		tExit := isExitLikeBlock(fn, tBranch)
 		fExit := isExitLikeBlock(fn, fBranch)
-		if exitCtx != nil {
-			tExit = tExit || tBranch == exitID || reachable(prog, tCtx, exitCtx)
-			fExit = fExit || fBranch == exitID || reachable(prog, fCtx, exitCtx)
+		if exitID > 0 {
+			tExit = tExit || tBranch == exitID || index.reachesExit(tBranch)
+			fExit = fExit || fBranch == exitID || index.reachesExit(fBranch)
 		}
 		if tReach && fReach && !tExit && !fExit {
 			continue
@@ -586,11 +688,11 @@ func computeCfgGuardsPredicates(prog *Program, fn *ssa.Function, sinkCtx *CfgCtx
 		gb := b.GetId()
 		switch {
 		case !tReach && fReach:
-			guards = append(guards, newGuardPredicate(prog, sinkCtx, gb, instID, condValueID, false, cfgGuardsAbortBranchKindFromRegion(fn, tBranch, loopExits, loopLatches)))
+			guards = append(guards, newGuardPredicate(prog, sinkCtx, gb, instID, condValueID, false, cfgGuardsAbortBranchKindFromRegion(fn, tBranch, loopExits, loopLatches, limits)))
 		case tExit && fReach && tReach:
 			guards = append(guards, newGuardPredicate(prog, sinkCtx, gb, instID, condValueID, false, cfgGuardsAbortBranchKind(fn, tBranch, loopExits, loopLatches)))
 		case tReach && !fReach:
-			guards = append(guards, newGuardPredicate(prog, sinkCtx, gb, instID, condValueID, true, cfgGuardsAbortBranchKindFromRegion(fn, fBranch, loopExits, loopLatches)))
+			guards = append(guards, newGuardPredicate(prog, sinkCtx, gb, instID, condValueID, true, cfgGuardsAbortBranchKindFromRegion(fn, fBranch, loopExits, loopLatches, limits)))
 		case fExit && tReach:
 			guards = append(guards, newGuardPredicate(prog, sinkCtx, gb, instID, condValueID, true, cfgGuardsAbortBranchKind(fn, fBranch, loopExits, loopLatches)))
 		}
@@ -654,7 +756,7 @@ func nativeCallCFGGuards(v sfvm.Values, frame *sfvm.SFFrame, params *sfvm.Native
 			return
 		}
 
-		guards := computeCfgGuardsPredicates(prog, fn, ctx)
+		guards := computeCfgGuardsPredicates(prog, fn, ctx, frameCfgGuardLimits(frame))
 		if len(guards) == 0 && ctx.FuncID > 0 && ctx.BlockID > 0 && !haveOpcodeFilter {
 			guards = append(guards, newGuardPredicate(prog, ctx, ctx.BlockID, 0, 0, false, GuardKindNone))
 		}
@@ -1292,7 +1394,7 @@ func nativeCallReachabilityGuard(v sfvm.Values, frame *sfvm.SFFrame, params *sfv
 		}
 	}
 
-	mustExec := postDominates(prog, enterCtx, toCtx)
+	mustExec := postDominatesWithCheck(prog, enterCtx, toCtx, frameCfgGuardLimits(frame).bailFunc())
 	if mustExec && toCtx.BlockID > 0 {
 		// postDom 在死块/不可达边上可能过强：若存在不经过 target 所在块即可到出口的路径，则不应视为 mustExecute。
 		if reachableFuncExitAvoidingBlock(prog, toCtx.FuncID, enterCtx.BlockID, toCtx.BlockID) {
@@ -1305,7 +1407,7 @@ func nativeCallReachabilityGuard(v sfvm.Values, frame *sfvm.SFFrame, params *sfv
 
 	var conds []*Value
 	if fnAtTarget != nil {
-		guards := computeCfgGuardsPredicates(prog, fnAtTarget, toCtx)
+		guards := computeCfgGuardsPredicates(prog, fnAtTarget, toCtx, frameCfgGuardLimits(frame))
 		seenCond := make(map[int64]struct{}, len(guards))
 		for _, g := range guards {
 			if g == nil || g.CondValueID <= 0 {
@@ -1329,7 +1431,7 @@ func nativeCallReachabilityGuard(v sfvm.Values, frame *sfvm.SFFrame, params *sfv
 		}
 	}
 	if len(conds) == 0 {
-		summary, err2 := getBlockConditionSummaryByCfgCtx(prog, toCtx)
+		summary, err2 := getBlockConditionSummaryByCfgCtxChecked(prog, toCtx, frameCfgGuardLimits(frame).bailFunc())
 		if err2 == nil && summary != nil {
 			conds = appendCondsFromCondValueIDs(prog, summary.CondValueID, conds)
 		}
