@@ -490,10 +490,11 @@ classify_file() {
       ;;
     common/yso|common/yso/*|\
     common/yserx|common/yserx/*|\
+    common/gadget|common/gadget/*|\
     common/openapi|common/openapi/*|\
     common/xhtml|common/xhtml/*)
       mark_units core coreplugin
-      add_reason "runtime plugin libraries (yso/yserx/openapi/xhtml used by coreplugin)"
+      add_reason "runtime plugin libraries (yso/yserx/gadget/openapi/xhtml used by coreplugin)"
       return 0
       ;;
 
@@ -604,6 +605,7 @@ classify_file() {
     common/utils/hostsparser|common/utils/hostsparser/*|\
     common/utils/arptable|common/utils/arptable/*|\
     common/utils/htmlquery|common/utils/htmlquery/*|\
+    common/utils/jq|common/utils/jq/*|\
     common/utils/jsonquery|common/utils/jsonquery/*|\
     common/utils/jsonstream|common/utils/jsonstream/*|\
     common/utils/mailutil|common/utils/mailutil/*|\
