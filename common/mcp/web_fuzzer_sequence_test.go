@@ -1,0 +1,91 @@
+package mcp
+
+import (
+	"testing"
+
+	"github.com/stretchr/testify/require"
+	"github.com/yaklang/yaklang/common/yakgrpc/yakit"
+)
+
+func TestWebFuzzerSequenceMetadata(t *testing.T) {
+	srv, ctx := newWebFuzzerToolTestServer(t)
+	db := srv.getProjectDatabase()
+	const tabs = `[{"id":"g-group","groupId":"0","verbose":"Review"},{"id":"a","groupId":"g-group"},{"id":"h-group","groupId":"0","verbose":"Other"},{"id":"b","groupId":"h-group"}]`
+	require.NoError(t, yakit.SaveWebFuzzerLiveCache(db, tabs))
+	const draft = `[{"groupId":"g-group","extra":7,"cacheData":[{"id":"first","pageId":"a","name":"Original","opaque":{"x":1}},{"id":"again","pageId":"a","name":"Second","other":true}]},{"groupId":"h-group","cacheData":[{"id":"first","pageId":"b","name":"Other"}]}]`
+	snapshot := func() yakit.WebFuzzerSnapshot {
+		t.Helper()
+		current, err := yakit.ReadWebFuzzerSnapshot(db, true)
+		require.NoError(t, err)
+		return current
+	}
+	read := func(name string, args map[string]any) map[string]any {
+		t.Helper()
+		return invokeWebFuzzerTool(t, ctx, srv, name, args)
+	}
+	group := map[string]any{"groupId": "g-group"}
+	const list = "list_web_fuzzer_sequences"
+	const get = "get_web_fuzzer_sequence"
+	const rename = "rename_web_fuzzer_sequence_step"
+	const clear = "clear_web_fuzzer_sequence"
+	require.Empty(t, read(list, nil)["items"])
+	require.Equal(t, []any{}, read(get, group)["steps"])
+	rev, err := yakit.SaveWebFuzzerSequence(ctx, db, nil, draft, 0)
+	require.NoError(t, err)
+	before := snapshot()
+	page := read(list, map[string]any{"offset": 1, "limit": 1})
+	require.EqualValues(t, 2, page["total"])
+	require.Equal(t, rev, page["workspaceRevision"])
+	require.Equal(t, []any{map[string]any{"groupId": "h-group", "groupName": "Other", "stepCount": float64(1)}}, page["items"])
+	details := read(get, map[string]any{"groupId": "g-group", "offset": 1, "limit": 1})
+	require.EqualValues(t, 2, details["stepCount"])
+	require.Equal(t, []any{map[string]any{"tabId": "a", "stepId": "again", "name": "Second"}}, details["steps"])
+	for _, tc := range []struct {
+		name string
+		args map[string]any
+	}{
+		{list, map[string]any{"limit": 0}},
+		{get, map[string]any{"groupId": "a"}},
+		{get, map[string]any{"groupId": "missing-group"}},
+		{get, map[string]any{"groupId": "g-group", "offset": -1}},
+		{rename, map[string]any{"groupId": "g-group", "stepId": "missing", "name": "New"}},
+		{rename, map[string]any{"groupId": "g-group", "stepId": "first", "name": "   "}},
+		{rename, map[string]any{"groupId": "g-group", "stepId": "first", "name": "1234567890123456789😀"}},
+		{rename, map[string]any{"groupId": "g-group", "stepId": "first", "name": "New", "unexpected": true}},
+		{clear, group},
+		{clear, map[string]any{"groupId": "g-group", "confirm": false}},
+	} {
+		_, err := InvokeBuiltinTool(ctx, srv, tc.name, tc.args)
+		require.Error(t, err, "%s %v", tc.name, tc.args)
+	}
+	require.Equal(t, before, snapshot())
+	result := read(rename, map[string]any{"groupId": "g-group", "stepId": "again", "name": "复核", "expectedRevision": rev})
+	require.Equal(t, true, result["persisted"])
+	require.Equal(t, "not_attached", result["uiSync"])
+	after := snapshot()
+	require.Equal(t, before.Cache, after.Cache)
+	require.NotEqual(t, rev, after.Revision)
+	require.Equal(t, after.Revision, result["workspaceRevision"])
+	require.JSONEq(t, `[{"groupId":"g-group","extra":7,"cacheData":[{"id":"first","pageId":"a","name":"Original","opaque":{"x":1}},{"id":"again","pageId":"a","name":"复核","other":true}]},{"groupId":"h-group","cacheData":[{"id":"first","pageId":"b","name":"Other"}]}]`, after.Sequence)
+	stale, err := InvokeBuiltinTool(ctx, srv, clear, map[string]any{"groupId": "g-group", "confirm": true, "expectedRevision": rev})
+	require.NoError(t, err)
+	require.True(t, stale.IsError)
+	require.Equal(t, "WORKSPACE_CHANGED", decodeWebFuzzerToolResult(t, stale)["code"])
+	require.Equal(t, after, snapshot())
+	read(clear, map[string]any{"groupId": "g-group", "confirm": true, "expectedRevision": after.Revision})
+	require.Equal(t, []any{}, read(get, group)["steps"])
+	require.EqualValues(t, 1, read(list, nil)["total"])
+	require.Equal(t, before.Cache, snapshot().Cache)
+	require.JSONEq(t, `[{"groupId":"h-group","cacheData":[{"id":"first","pageId":"b","name":"Other"}]}]`, snapshot().Sequence)
+}
+
+func TestWebFuzzerSequenceAmbiguousIDs(t *testing.T) {
+	for _, raw := range []string{"broken", "null", `[{}]`, `[{"groupId":"g","cacheData":null}]`, `[{"groupId":"g","cacheData":[]},{"groupId":"g","cacheData":[]}]`} {
+		_, err := savedSequences(raw)
+		require.Error(t, err)
+	}
+	seqs, err := savedSequences(`[{"groupId":"g","cacheData":[{"id":"a","name":"First"},{"id":"a","name":"Second"}]}]`)
+	require.NoError(t, err)
+	require.ErrorContains(t, seqs[0].rename("a", "New"), "ambiguous")
+	require.Equal(t, "First", sequenceString(seqs[0].steps[0], "name"))
+}
