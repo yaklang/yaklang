@@ -1496,18 +1496,22 @@ func (e *ssaEmitter) emitCppRuntimeShims() {
 		return
 	}
 	type cppShimSpec struct {
-		name string
-		kind string
+		name  string
+		kind  string
+		guard string
 	}
 	specs := []cppShimSpec{
-		{"_Znwm", "alloc"}, {"_Znwj", "alloc"}, {"_Znam", "alloc"}, {"_Znaj", "alloc"},
-		{"_ZdlPv", "free"}, {"_ZdlPvm", "free"}, {"_ZdlPvj", "free"},
-		{"_ZdaPv", "free"}, {"_ZdaPvm", "free"}, {"_ZdaPvj", "free"},
-		{"__cxa_pure_virtual", "abort"},
-		{"__gmon_start__", "noop"}, {"__cxa_finalize", "noop"}, {"__cxa_atexit", "noop"},
-		{"_ITM_registerTMCloneTable", "noop"}, {"_ITM_deregisterTMCloneTable", "noop"}, {"__libc_start_main", "noop"},
-		{"ppc_bcctrl", "noop"}, {"ppc_link_register", "noop"}, {"ppc_bctr", "noop"},
-		{"ppc_bcctr", "noop"}, {"ppc_bclrl", "noop"},
+		{"_Znwm", "alloc", ""}, {"_Znwj", "alloc", ""}, {"_Znam", "alloc", ""}, {"_Znaj", "alloc", ""},
+		{"_ZdlPv", "free", ""}, {"_ZdlPvm", "free", ""}, {"_ZdlPvj", "free", ""},
+		{"_ZdaPv", "free", ""}, {"_ZdaPvm", "free", ""}, {"_ZdaPvj", "free", ""},
+		{"__cxa_pure_virtual", "abort", ""},
+		{"__gmon_start__", "noop", ""},
+		{"__cxa_finalize", "noop", "#ifdef _WIN32"},
+		{"__cxa_atexit", "noop", "#ifdef _WIN32"},
+		{"_ITM_registerTMCloneTable", "noop", ""}, {"_ITM_deregisterTMCloneTable", "noop", ""},
+		{"__libc_start_main", "noop", "#ifndef __linux__"},
+		{"ppc_bcctrl", "noop", ""}, {"ppc_link_register", "noop", ""}, {"ppc_bctr", "noop", ""},
+		{"ppc_bcctr", "noop", ""}, {"ppc_bclrl", "noop", ""},
 	}
 	for _, spec := range specs {
 		if !e.declaredExterns[spec.name] {
@@ -1536,7 +1540,13 @@ func (e *ssaEmitter) emitCppRuntimeShims() {
 				params = "void"
 			}
 		}
-		e.out.WriteString("#ifndef _WIN32\n__attribute__((weak))\n#endif\n")
+		if spec.guard != "" {
+			e.out.WriteString(spec.guard)
+			e.out.WriteByte('\n')
+		}
+		if spec.guard != "#ifdef _WIN32" {
+			e.out.WriteString("#ifndef _WIN32\n__attribute__((weak))\n#endif\n")
+		}
 		fmt.Fprintf(&e.out, "%s %s(%s) {\n", ret, spec.name, params)
 		switch spec.kind {
 		case "alloc":
@@ -1559,6 +1569,9 @@ func (e *ssaEmitter) emitCppRuntimeShims() {
 			}
 		}
 		e.out.WriteString("}\n")
+		if spec.guard != "" {
+			e.out.WriteString("#endif\n")
+		}
 	}
 }
 
@@ -4364,6 +4377,12 @@ func (e *ssaEmitter) effect(effect *ssamachine.Effect) {
 		if targetType != nil {
 			targetSize = targetType.SizeBytes()
 		}
+		localLimit := targetSize
+		if info.local != nil {
+			if rem := localRemainingBytes(info); rem > 0 {
+				localLimit = rem
+			}
+		}
 		if e.maybeUnalignedAccess(info, wantBytes) {
 			if rawAddr, ok := e.rawAddressExpr(info); ok {
 				loadTyp := typ
@@ -4399,7 +4418,11 @@ func (e *ssaEmitter) effect(effect *ssamachine.Effect) {
 			if loadTyp != nil && loadTyp.SizeBytes() > 0 && (copyBytes <= 0 || loadTyp.SizeBytes() < copyBytes) {
 				copyBytes = loadTyp.SizeBytes()
 			}
-			if targetSize > 0 && (info.local != nil || (targetType != nil && (targetType.Kind == TypeStruct || targetType.Kind == TypeArray))) && copyBytes > targetSize {
+			if info.local != nil {
+				if localLimit > 0 && copyBytes > localLimit {
+					copyBytes = localLimit
+				}
+			} else if targetSize > 0 && targetType != nil && (targetType.Kind == TypeStruct || targetType.Kind == TypeArray) && copyBytes > targetSize {
 				copyBytes = targetSize
 			}
 			if copyBytes <= 0 {
@@ -4423,6 +4446,12 @@ func (e *ssaEmitter) effect(effect *ssamachine.Effect) {
 	targetSize := int64(0)
 	if targetType != nil {
 		targetSize = targetType.SizeBytes()
+	}
+	localLimit := targetSize
+	if info.local != nil {
+		if rem := localRemainingBytes(info); rem > 0 {
+			localLimit = rem
+		}
 	}
 	if !aggregate && typ != nil && typ.Kind == TypeFloat && targetType != nil && targetType.Kind != TypeFloat {
 		// Store IEEE-754 float bytes into a non-float recovered field/slot
@@ -4451,8 +4480,8 @@ func (e *ssaEmitter) effect(effect *ssamachine.Effect) {
 		if width <= 0 {
 			width = 8
 		}
-		if info.local != nil && targetSize > 0 && width > int(targetSize) {
-			width = int(targetSize)
+		if info.local != nil && localLimit > 0 && width > int(localLimit) {
+			width = int(localLimit)
 		}
 		srcTyp := e.valueType(effect.Value.GetId())
 		if srcTyp == nil || (srcTyp.Kind != TypeVec128 && srcTyp.Kind != TypeStruct) {
@@ -4492,6 +4521,34 @@ func (e *ssaEmitter) effect(effect *ssamachine.Effect) {
 		targetType = typ
 	}
 	fmt.Fprintf(&e.out, "    %s = (%s)(%s);\n", target, CTypeName(targetType), value)
+}
+
+func localRemainingBytes(info addressInfo) int64 {
+	if info.local == nil || info.local.Local == nil {
+		return 0
+	}
+	rel := info.disp - info.local.Offset
+	if rel < 0 {
+		return 0
+	}
+	if info.index != "" {
+		typ := info.local.Local.Type
+		if typ != nil && typ.Kind == TypeArray && typ.Elem != nil {
+			elemSize := typ.Elem.SizeBytes()
+			if elemSize > 0 && rel < elemSize {
+				return elemSize - rel
+			}
+		}
+		return 0
+	}
+	size := info.local.Local.Size
+	if size <= 0 && info.local.Local.Type != nil {
+		size = info.local.Local.Type.SizeBytes()
+	}
+	if size <= 0 || rel >= size {
+		return 0
+	}
+	return size - rel
 }
 
 func (e *ssaEmitter) maybeUnalignedAccess(info addressInfo, width int64) bool {
