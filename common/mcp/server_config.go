@@ -14,7 +14,26 @@ import (
 	"github.com/yaklang/yaklang/common/yak/static_analyzer"
 )
 
+// ServerMode describes the UI contract of one MCP server, independently of its transport.
+type ServerMode string
+
+const (
+	ModeHeadless    ServerMode = "headless"
+	ModeInteractive ServerMode = "interactive"
+)
+
+func WithMode(mode ServerMode) McpServerOption {
+	return func(cfg *MCPServerConfig) error {
+		if mode != ModeHeadless && mode != ModeInteractive {
+			return utils.Errorf("invalid MCP mode %q, expected headless or interactive", mode)
+		}
+		cfg.mode = mode
+		return nil
+	}
+}
+
 type MCPServerConfig struct {
+	mode             ServerMode
 	toolSets         map[string]*ToolSet
 	enableTools      map[string]*ToolWithHandler
 	disableTools     map[string]*ToolWithHandler
@@ -37,6 +56,7 @@ type MCPServerConfig struct {
 
 func NewMCPServerConfig() *MCPServerConfig {
 	return &MCPServerConfig{
+		mode:             ModeHeadless,
 		toolSets:         maps.Clone(globalToolSets),
 		enableTools:      make(map[string]*ToolWithHandler),
 		disableTools:     make(map[string]*ToolWithHandler),
@@ -81,7 +101,8 @@ func (cfg *MCPServerConfig) ApplyConfig(s *MCPServer) {
 	}
 
 	for _, tool := range tools {
-		s.server.AddTool(tool.tool, tool.handler(s))
+		bound := tool.forServer(s)
+		s.server.AddTool(bound.tool, bound.handler(s))
 	}
 
 	resources := cfg.enableResources

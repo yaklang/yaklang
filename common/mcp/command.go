@@ -140,7 +140,10 @@ var MCPCommand = &cli.Command{
 			return item, item != ""
 		})
 
-		opts := make([]McpServerOption, 0, len(toolSets)+len(disableToolSets)+len(resourceSets)+len(disableResourceSets)+1)
+		opts := []McpServerOption{
+			WithMode(ModeHeadless),
+			WithDatabaseProvider(consts.GetGormProfileDatabase, consts.GetGormProjectDatabase),
+		}
 		legacyOpts, legacyErr := legacyMCPToolSetOptions(toolSets, disableToolSets, enableAllToolSets)
 		if legacyErr != nil {
 			return legacyErr
