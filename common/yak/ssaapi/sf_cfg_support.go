@@ -1,11 +1,66 @@
 package ssaapi
 
 import (
+	"context"
 	"strings"
+	"sync"
 
+	"github.com/yaklang/yaklang/common/syntaxflow/sfvm"
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/yak/ssa"
 )
+
+// cfgGuardLimits lets one CFG guard scan honor the rule deadline and the
+// per-rule work budget. Before this, guard analysis ran to completion
+// regardless of either: one large function could outlive the rule timeout and
+// exhaust the process memory before the scan could react.
+type cfgGuardLimits struct {
+	ctx    context.Context
+	budget *sfvm.RuleWorkBudget
+}
+
+func newCfgGuardLimits(ctx context.Context, budget *sfvm.RuleWorkBudget) *cfgGuardLimits {
+	if ctx == nil && budget == nil {
+		return nil
+	}
+	return &cfgGuardLimits{ctx: ctx, budget: budget}
+}
+
+func frameCfgGuardLimits(frame *sfvm.SFFrame) *cfgGuardLimits {
+	if frame == nil {
+		return nil
+	}
+	return newCfgGuardLimits(frame.GetContext(), frame.GetConfig().GetWorkBudget())
+}
+
+// bail reports whether the caller must stop scanning. When the budget is
+// exceeded RuleWorkBudget cancels the rule context itself, so returning a
+// partial guard list is enough: the VM's next budget check bails the rule.
+func (l *cfgGuardLimits) bail() bool {
+	if l == nil {
+		return false
+	}
+	if l.ctx != nil {
+		select {
+		case <-l.ctx.Done():
+			return true
+		default:
+		}
+	}
+	if l.budget != nil && l.budget.EnterWork() {
+		return true
+	}
+	return false
+}
+
+// bailFunc returns a nil-safe callback for helpers that cannot depend on
+// cfgGuardLimits directly.
+func (l *cfgGuardLimits) bailFunc() func() bool {
+	if l == nil {
+		return nil
+	}
+	return l.bail
+}
 
 func getFunctionByID(p *Program, funcID int64) (*ssa.Function, error) {
 	if p == nil || p.Program == nil || funcID <= 0 {
@@ -97,12 +152,24 @@ func cfgGuardsLoopLatchFromLoop(fn *ssa.Function, l *ssa.Loop) int64 {
 
 // cfgGuardsLoopBreakContinueTargets collects Loop.Exit (break) and latch (continue) block ids.
 func cfgGuardsLoopBreakContinueTargets(fn *ssa.Function) (loopExits, loopLatches map[int64]struct{}) {
+	loopExits, loopLatches, _ = cfgGuardsLoopBreakContinueTargetsChecked(fn, nil)
+	return loopExits, loopLatches
+}
+
+// cfgGuardsLoopBreakContinueTargetsChecked is the scan behind
+// cfgGuardsLoopBreakContinueTargets. The boolean is false when limits stopped
+// the scan before every block was inspected, so a cached caller must not
+// publish the partial result.
+func cfgGuardsLoopBreakContinueTargetsChecked(fn *ssa.Function, limits *cfgGuardLimits) (loopExits, loopLatches map[int64]struct{}, complete bool) {
 	loopExits = make(map[int64]struct{})
 	loopLatches = make(map[int64]struct{})
 	if fn == nil {
-		return loopExits, loopLatches
+		return loopExits, loopLatches, true
 	}
-	for _, bid := range fn.Blocks {
+	for i, bid := range fn.Blocks {
+		if limits != nil && i%64 == 0 && limits.bail() {
+			return loopExits, loopLatches, false
+		}
 		b, ok := fn.GetBasicBlockByID(bid)
 		if !ok || b == nil {
 			continue
@@ -136,23 +203,72 @@ func cfgGuardsLoopBreakContinueTargets(fn *ssa.Function) (loopExits, loopLatches
 			}
 		}
 	}
-	return loopExits, loopLatches
+	return loopExits, loopLatches, true
+}
+
+// cfgLoopTargetsCacheKey is the per-function cache identity of the loop
+// break/continue classification. The CFG (including Loop instructions) is
+// immutable after compilation, so every rule and worker may share one result.
+type cfgLoopTargetsCacheKey struct{ funcID int64 }
+
+type cfgLoopTargets struct {
+	mu          sync.Mutex
+	ready       bool
+	loopExits   map[int64]struct{}
+	loopLatches map[int64]struct{}
+}
+
+// cfgGuardsLoopBreakContinueTargetsCached memoizes the classification on the
+// owning SSA program. The scan walks every instruction of the function, and
+// cfgGuards ran it again for every guarded value; on a large function that
+// repeated IR materialization was a significant part of the per-include cost.
+func cfgGuardsLoopBreakContinueTargetsCached(p *Program, fn *ssa.Function, limits *cfgGuardLimits) (loopExits, loopLatches map[int64]struct{}) {
+	if fn == nil {
+		return map[int64]struct{}{}, map[int64]struct{}{}
+	}
+	if p == nil || p.Program == nil {
+		loopExits, loopLatches, _ = cfgGuardsLoopBreakContinueTargetsChecked(fn, limits)
+		return loopExits, loopLatches
+	}
+	actual, _ := p.Program.AnalysisCache.LoadOrStore(cfgLoopTargetsCacheKey{funcID: fn.GetId()}, &cfgLoopTargets{})
+	targets, ok := actual.(*cfgLoopTargets)
+	if !ok || targets == nil {
+		loopExits, loopLatches, _ = cfgGuardsLoopBreakContinueTargetsChecked(fn, limits)
+		return loopExits, loopLatches
+	}
+	targets.mu.Lock()
+	defer targets.mu.Unlock()
+	if targets.ready {
+		return targets.loopExits, targets.loopLatches
+	}
+	exits, latches, complete := cfgGuardsLoopBreakContinueTargetsChecked(fn, limits)
+	if !complete {
+		// A cancelled or over-budget scan must not poison the shared cache for
+		// the next rule, which may run with a fresh deadline.
+		return exits, latches
+	}
+	targets.loopExits, targets.loopLatches, targets.ready = exits, latches, true
+	return exits, latches
 }
 
 // cfgGuardsAbortBranchKindFromRegion classifies abort on a branch that may span several basic blocks
 // (e.g. call + return). It BFS-follows same-function successors from branchEntry.
 // Priority: Panic → earlyPanic; Return → earlyReturn; break/continue targets → earlyBreak / earlyContinue;
 // if nothing explicit is found, falls back to earlyReturn (branch still does not reach sink).
-func cfgGuardsAbortBranchKindFromRegion(fn *ssa.Function, branchEntry int64, loopExits, loopLatches map[int64]struct{}) string {
+func cfgGuardsAbortBranchKindFromRegion(fn *ssa.Function, branchEntry int64, loopExits, loopLatches map[int64]struct{}, limits *cfgGuardLimits) string {
 	if fn == nil || branchEntry <= 0 {
 		return GuardKindEarlyReturn
 	}
 	seen := make(map[int64]struct{})
 	q := []int64{branchEntry}
 	panicK, retK, breakK, contK := false, false, false, false
-	for len(q) > 0 {
-		bid := q[0]
-		q = q[1:]
+	for qi := 0; qi < len(q); qi++ {
+		// The branch region is normally a short exit path, but a malformed or
+		// very large region must still honor the rule deadline/work budget.
+		if limits != nil && qi%64 == 0 && limits.bail() {
+			break
+		}
+		bid := q[qi]
 		if _, ok := seen[bid]; ok {
 			continue
 		}

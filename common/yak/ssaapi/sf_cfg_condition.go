@@ -73,10 +73,14 @@ func blockConditionSummaryFromTerminator(pb *ssa.BasicBlock) (ssa.BlockCondition
 }
 
 func enrichBlockConditionSummaryViaIDom(prog *Program, fn *ssa.Function, anchorBlockID int64, direct ssa.BlockConditionSummary) ssa.BlockConditionSummary {
+	return enrichBlockConditionSummaryViaIDomChecked(prog, fn, anchorBlockID, direct, nil)
+}
+
+func enrichBlockConditionSummaryViaIDomChecked(prog *Program, fn *ssa.Function, anchorBlockID int64, direct ssa.BlockConditionSummary, check func() bool) ssa.BlockConditionSummary {
 	if len(direct.CondValueID) > 0 {
 		return direct
 	}
-	cache := getOrBuildDomCache(prog, fn.GetId())
+	cache := getOrBuildDomCacheWithCheck(prog, fn.GetId(), check)
 	if cache == nil || cache.idom == nil {
 		return direct
 	}
@@ -180,6 +184,10 @@ func enrichBlockConditionSummaryViaPredBFS(fn *ssa.Function, anchorBlockID int64
 }
 
 func getBlockConditionSummaryByCfgCtx(prog *Program, ctx *CfgCtxValue) (*ssa.BlockConditionSummary, error) {
+	return getBlockConditionSummaryByCfgCtxChecked(prog, ctx, nil)
+}
+
+func getBlockConditionSummaryByCfgCtxChecked(prog *Program, ctx *CfgCtxValue, check func() bool) (*ssa.BlockConditionSummary, error) {
 	if prog == nil || ctx == nil || ctx.IsEmpty() {
 		return nil, utils.Error("invalid cfg ctx")
 	}
@@ -198,7 +206,7 @@ func getBlockConditionSummaryByCfgCtx(prog *Program, ctx *CfgCtxValue) (*ssa.Blo
 	if s.BlockID <= 0 {
 		s.BlockID = ctx.BlockID
 	}
-	s = enrichBlockConditionSummaryViaIDom(prog, fn, ctx.BlockID, s)
+	s = enrichBlockConditionSummaryViaIDomChecked(prog, fn, ctx.BlockID, s, check)
 	if len(s.CondValueID) == 0 {
 		s = enrichBlockConditionSummaryViaPredBFS(fn, ctx.BlockID, s)
 	}
