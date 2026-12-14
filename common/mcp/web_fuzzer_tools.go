@@ -120,6 +120,19 @@ func webFuzzerTools(mode ServerMode) ToolSetOption {
 			mcp.WithStringArray("tabIds", mcp.Description(webFuzzerMemberIDs), mcp.Required(), webFuzzerNonEmptyArray))
 		mutate("delete_web_fuzzer_group", "Delete a group. Explicitly choose tabDisposition: ungroup keeps members at the root; close also closes them and deletes their saved configurations. Execution history is retained.", handleDeleteWebFuzzerGroup,
 			mcp.WithString("groupId", mcp.Description(webFuzzerGroupID), mcp.Required()), mcp.WithString("tabDisposition", mcp.Description("Required with no default: ungroup deletes only the container and keeps members at the root; close deletes both the container and member configurations. Both retain execution history."), mcp.Required(), mcp.Enum("ungroup", "close")), webFuzzerFocusOption(mode, false))
+		pageOptions := []mcp.ToolOption{
+			mcp.WithNumber("offset", mcp.Description("Number of saved items to skip. Defaults to zero."), mcp.Min(0)),
+			mcp.WithNumber("limit", mcp.Description("Page size from 1 to 500. Defaults to 50."), mcp.Min(1), mcp.Max(500)),
+		}
+		group := mcp.WithString("groupId", mcp.Description(webFuzzerGroupID), mcp.Required())
+		add("list_web_fuzzer_sequences", "List saved, nonempty Sequences in open groups. Returns items with groupId, groupName and stepCount, total and workspaceRevision. An empty view is not a saved Sequence.", handleReadWebFuzzerSequences(false), pageOptions...)
+		add("get_web_fuzzer_sequence", "Read one group's saved Sequence in display order. Returns stepCount, steps (stepId, name, tabId) and workspaceRevision. A tab can appear more than once. An existing group with no saved steps returns an empty list.", handleReadWebFuzzerSequences(true), append(pageOptions, group)...)
+		mutate("rename_web_fuzzer_sequence_step", "Rename one saved step's display label. The tab, step order and settings stay unchanged.", handleRenameWebFuzzerSequenceStep, group,
+			mcp.WithString("stepId", mcp.Description("Exact stepId from get_web_fuzzer_sequence. Each occurrence has its own ID."), mcp.Required()),
+			mcp.WithString("name", mcp.Description("Nonempty single-line display label, up to 20 UTF-16 code units."), mcp.MaxLength(20), mcp.Required()))
+		mutate("clear_web_fuzzer_sequence", "Remove all saved Sequence steps from one group. This discards step labels and settings. The group, tabs and history remain.", handleClearWebFuzzerSequence, group,
+			mcp.WithBool("confirm", mcp.Description("Must be true to confirm removal of every saved step in this group."), mcp.Required()))
+
 		execute := handleWebFuzzerEditorRequired
 		if mode == ModeInteractive {
 			execute = handleExecuteWebFuzzerTab

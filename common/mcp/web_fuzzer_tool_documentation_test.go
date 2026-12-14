@@ -13,6 +13,7 @@ import (
 	"github.com/yaklang/yaklang/common/mcp/mcp-go/mcp"
 	mcpserver "github.com/yaklang/yaklang/common/mcp/mcp-go/server"
 	"github.com/yaklang/yaklang/common/schema"
+	"github.com/yaklang/yaklang/common/yakgrpc/yakit"
 )
 
 // Inspect the actual tools/list response: external clients never see Go comments
@@ -42,6 +43,7 @@ func checkWebFuzzerWireMode(t *testing.T, mode ServerMode) {
 	for _, term := range []string{"Web Fuzzer (" + string(mode) + ")", "Standalone HTTP", "http_fuzzer", "Saved workspace", "get_web_fuzzer_workspace", "execute_web_fuzzer_tab", "query_web_fuzzer_execution_result", "taskId", "without bodies"} {
 		require.Contains(t, guide, term)
 	}
+	require.Contains(t, guide, "stepId")
 	if mode == ModeInteractive {
 		require.Contains(t, guide, "WORKSPACE_CHANGED")
 		require.NotContains(t, guide, "unavailable")
@@ -130,6 +132,10 @@ func TestWebFuzzerInstructionsRespectEnabledTools(t *testing.T) {
 	}
 	require.Empty(t, guide(WithEnableToolSet("codec")))
 	require.Empty(t, guide(WithEnableDefaultToolSets(), WithDisableToolSet("http_fuzzer")))
+	metadata := guide(WithEnableTool("get_web_fuzzer_sequence"))
+	require.Contains(t, metadata, "stepId")
+	require.NotContains(t, metadata, "http_fuzzer")
+	require.NotContains(t, metadata, "execute_web_fuzzer_tab")
 	standalone := guide(WithEnableTool("http_fuzzer"))
 	require.Contains(t, standalone, "Standalone HTTP")
 	require.NotContains(t, standalone, "Saved workspace")
@@ -187,6 +193,10 @@ func TestWebFuzzerDocumentationExamplesRun(t *testing.T) {
 				})
 				var args map[string]any
 				require.NoError(t, json.Unmarshal([]byte(example.Arguments), &args))
+				if strings.Contains(name, "_sequence") {
+					_, err := yakit.SaveWebFuzzerSequence(ctx, srv.getProjectDatabase(), nil, `[{"groupId":"login-group","cacheData":[{"id":"step-1","pageId":"tab-login","name":"Draft"}]}]`, 0)
+					require.NoError(t, err)
+				}
 				if name == "query_web_fuzzer_execution_result" {
 					db := srv.getProjectDatabase()
 					require.NotNil(t, db)

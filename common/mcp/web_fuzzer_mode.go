@@ -16,7 +16,8 @@ func webFuzzerInstructions(mode ServerMode, active map[string]bool) string {
 	var workspace []string
 	for name := range active {
 		switch name {
-		case "http_fuzzer", "execute_web_fuzzer_tab", "query_web_fuzzer_execution_result":
+		case "http_fuzzer", "execute_web_fuzzer_tab", "query_web_fuzzer_execution_result",
+			"list_web_fuzzer_sequences", "get_web_fuzzer_sequence", "rename_web_fuzzer_sequence_step", "clear_web_fuzzer_sequence":
 			continue
 		}
 		text := "Tab and group changes save drafts without sending HTTP requests. Group order is independent of Sequence steps."
@@ -30,6 +31,9 @@ func webFuzzerInstructions(mode ServerMode, active map[string]bool) string {
 		}
 		workspace = append(workspace, text)
 		break
+	}
+	if active["list_web_fuzzer_sequences"] || active["get_web_fuzzer_sequence"] || active["rename_web_fuzzer_sequence_step"] || active["clear_web_fuzzer_sequence"] {
+		workspace = append(workspace, "Each group can have one saved Sequence. A stepId identifies one occurrence of a tab. Sequence metadata changes never send requests or change group membership.")
 	}
 	if active["execute_web_fuzzer_tab"] {
 		if mode == ModeInteractive {
