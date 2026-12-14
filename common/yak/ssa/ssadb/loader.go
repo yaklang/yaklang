@@ -305,9 +305,22 @@ func SearchVariable(db *gorm.DB, ctx context.Context, progName string, cache *Na
 
 // SearchVariableWithExcludeFiles searches variables, supports excluding specified files
 func SearchVariableWithExcludeFiles(db *gorm.DB, ctx context.Context, progName string, cache *NameCache, compareMode CompareMode, matchMod MatchMode, value string, excludeFiles []string) <-chan *IrCode {
+	return SearchVariableWithExcludeFilesFilter(db, ctx, progName, cache, compareMode, matchMod, value, excludeFiles, nil)
+}
+
+// AcceptInstructionID decides whether one matched instruction id may be loaded.
+// Returning false stops the search: the remaining ids are not queried and the
+// caller receives the ids accepted so far. Program-wide name searches use it to
+// charge their results to the rule work budget, so a broad regexp on a large
+// project cannot enumerate hundreds of thousands of rows without bound.
+type AcceptInstructionID func(id int64) bool
+
+// SearchVariableWithExcludeFilesFilter is SearchVariableWithExcludeFiles with a
+// per-id admission callback.
+func SearchVariableWithExcludeFilesFilter(db *gorm.DB, ctx context.Context, progName string, cache *NameCache, compareMode CompareMode, matchMod MatchMode, value string, excludeFiles []string, accept AcceptInstructionID) <-chan *IrCode {
 	var result <-chan *IrCode
 	_ = diagnostics.TrackLow("ssadb.SearchVariableWithExcludeFiles", func() error {
-		result = searchVariableWithFileFilter(db, ctx, progName, cache, compareMode, matchMod, value, excludeFiles, nil)
+		result = searchVariableWithFileFilter(db, ctx, progName, cache, compareMode, matchMod, value, excludeFiles, nil, accept)
 		return nil
 	})
 	return result
@@ -315,15 +328,21 @@ func SearchVariableWithExcludeFiles(db *gorm.DB, ctx context.Context, progName s
 
 // SearchVariableWithIncludeFiles searches variables, keeping only results from includeFiles.
 func SearchVariableWithIncludeFiles(db *gorm.DB, ctx context.Context, progName string, cache *NameCache, compareMode CompareMode, matchMod MatchMode, value string, includeFiles []string) <-chan *IrCode {
+	return SearchVariableWithIncludeFilesFilter(db, ctx, progName, cache, compareMode, matchMod, value, includeFiles, nil)
+}
+
+// SearchVariableWithIncludeFilesFilter is SearchVariableWithIncludeFiles with a
+// per-id admission callback.
+func SearchVariableWithIncludeFilesFilter(db *gorm.DB, ctx context.Context, progName string, cache *NameCache, compareMode CompareMode, matchMod MatchMode, value string, includeFiles []string, accept AcceptInstructionID) <-chan *IrCode {
 	var result <-chan *IrCode
 	_ = diagnostics.TrackLow("ssadb.SearchVariableWithIncludeFiles", func() error {
-		result = searchVariableWithFileFilter(db, ctx, progName, cache, compareMode, matchMod, value, nil, includeFiles)
+		result = searchVariableWithFileFilter(db, ctx, progName, cache, compareMode, matchMod, value, nil, includeFiles, accept)
 		return nil
 	})
 	return result
 }
 
-func searchVariableWithFileFilter(db *gorm.DB, ctx context.Context, progName string, cache *NameCache, compareMode CompareMode, matchMod MatchMode, value string, excludeFiles, includeFiles []string) <-chan *IrCode {
+func searchVariableWithFileFilter(db *gorm.DB, ctx context.Context, progName string, cache *NameCache, compareMode CompareMode, matchMod MatchMode, value string, excludeFiles, includeFiles []string, accept AcceptInstructionID) <-chan *IrCode {
 	if compareMode == GlobCompare {
 		value = glob.Glob2Regex(value)
 		compareMode = RegexpCompare
@@ -350,6 +369,9 @@ func searchVariableWithFileFilter(db *gorm.DB, ctx context.Context, progName str
 			reportQueryError(ctx, err)
 			return emptyIrCodeChan()
 		}
+		if accept != nil {
+			ids, _ = acceptInstructionIDs(ids, accept)
+		}
 		return filterLoaded(yieldIrCodesFromDB(programIRDBContext(ctx, db, progName).New(), ctx, progName, ids))
 	}
 
@@ -357,7 +379,7 @@ func searchVariableWithFileFilter(db *gorm.DB, ctx context.Context, progName str
 	if len(names) == 0 {
 		return emptyIrCodeChan()
 	}
-	ids, err := lookupSymbolIDs(ctx, db, progName, matchMod, names)
+	ids, err := lookupSymbolIDsFiltered(ctx, db, progName, matchMod, names, accept, nil)
 	if err != nil {
 		reportQueryError(ctx, err)
 		log.Errorf("failed to get matched ids: %v", err)
@@ -376,9 +398,30 @@ func symbolFields(mod MatchMode) []string {
 	return []string{"variable_id", "class_id", "field_id"}
 }
 
+// acceptInstructionIDs keeps the ids admitted by accept and reports whether the
+// whole list was admitted.
+func acceptInstructionIDs(ids []int64, accept AcceptInstructionID) ([]int64, bool) {
+	out := ids[:0]
+	for _, id := range ids {
+		if !accept(id) {
+			return out, false
+		}
+		out = append(out, id)
+	}
+	return out, true
+}
+
 // Keep caller-supplied filters and transaction ownership. For scopes with
 // ordering, pagination or grouping, apply them once to the complete match.
 func lookupSymbolIDs(ctx context.Context, db *gorm.DB, program string, mod MatchMode, names []int64) ([]int64, error) {
+	return lookupSymbolIDsFiltered(ctx, db, program, mod, names, nil, nil)
+}
+
+// lookupSymbolIDsFiltered is lookupSymbolIDs with per-id admission. A rejected
+// id stops the chunked IN-list scan immediately, so a search that already
+// exhausted its budget does not keep issuing SQL queries for the remaining
+// names. complete is set to false when admission stopped the scan.
+func lookupSymbolIDsFiltered(ctx context.Context, db *gorm.DB, program string, mod MatchMode, names []int64, accept AcceptInstructionID, complete *bool) ([]int64, error) {
 	fields := symbolFields(mod)
 	base := db.Model(&IrIndex{}).Where(TableIrIndices+".program_name = ?", program)
 	if base.Error != nil {
@@ -396,7 +439,15 @@ func lookupSymbolIDs(ctx context.Context, db *gorm.DB, program string, mod Match
 				predicates = append(predicates, field+" IN (?)")
 				args = append(args, names)
 			}
-			return readInstructionIDsOn(ctx, base.Where(strings.Join(predicates, " OR "), args...), programIRDBContext(ctx, db, program), "DISTINCT "+TableIrIndices+".value_id")
+			ids, err := readInstructionIDsOn(ctx, base.Where(strings.Join(predicates, " OR "), args...), programIRDBContext(ctx, db, program), "DISTINCT "+TableIrIndices+".value_id")
+			if err != nil || accept == nil {
+				return ids, err
+			}
+			ids, ok := acceptInstructionIDs(ids, accept)
+			if complete != nil {
+				*complete = ok
+			}
+			return ids, nil
 		}
 	}
 	// Each UNION arm binds its own list. Keep individual IN lists below
@@ -414,9 +465,21 @@ func lookupSymbolIDs(ctx context.Context, db *gorm.DB, program string, mod Match
 		if err != nil {
 			return nil, err
 		}
-		result = append(result, ids...)
+		if accept != nil {
+			var ok bool
+			ids, ok = acceptInstructionIDs(ids, accept)
+			result = append(result, ids...)
+			if !ok {
+				if complete != nil {
+					*complete = false
+				}
+				break
+			}
+		} else {
+			result = append(result, ids...)
+		}
 	}
-	if len(names) > chunkSize {
+	if len(names) > chunkSize || accept != nil {
 		slices.Sort(result)
 		result = slices.Compact(result)
 	}

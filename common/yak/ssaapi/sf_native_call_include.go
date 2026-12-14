@@ -48,12 +48,31 @@ func ValidSyntaxFlowRule(s *schema.SyntaxFlowRule) error {
 	return nil
 }
 
-func GetSFIncludeCache() *utils.Cache[Values] {
+func GetSFIncludeCache() *utils.CacheExWithKey[string, Values] {
 	return includeCache
 }
 
+const (
+	// includeCacheTTL is how long a completed include stays reusable. Includes
+	// run inside a scan rule, so the useful lifetime is a few rules, not hours.
+	includeCacheTTL = 10 * time.Minute
+	// includeCacheCapacity bounds retained include results. The cache used to be
+	// TTL-only, so every distinct (program, rule, input) pair kept its result for
+	// ten minutes. A guarded-value library is included once per call site with
+	// that call's actual parameters as input, so on a large project the entry
+	// count grows with the number of call sites, and each entry retains its whole
+	// sub-result graph. That was one of the dominant retained allocators when a
+	// scan ran near its memory limit; evicting the oldest entry only costs a
+	// recompute.
+	includeCacheCapacity = 128
+	// includeCacheValueLimit skips caching a single oversized result. A result
+	// this large is both expensive to retain and unlikely to be requested again
+	// with the exact same input hash; recomputing it is the cheaper trade.
+	includeCacheValueLimit = 4096
+)
+
 // Limit retention of completed includes, which can retain the owning program.
-var includeCache = utils.NewTTLCache[Values](10 * time.Minute)
+var includeCache = utils.NewCacheExWithTTLAndCapacity[string, Values](includeCacheTTL, includeCacheCapacity)
 var includeProgramGenerations = utils.NewCacheExWithKey[*Program, string](
 	utils.WithCacheCapacity(256), utils.WithCacheTTL(10*time.Minute),
 )
@@ -336,7 +355,7 @@ func (c *includeCall) run(ctx context.Context, scope includeFlightScope, key inc
 		c.retry = true
 	}
 	stack, _ := ctx.Value(includeStackKey{}).(*includeStack)
-	if c.err == nil && (stack == nil || !stack.skipCache.Load()) {
+	if c.err == nil && (stack == nil || !stack.skipCache.Load()) && len(c.values) <= includeCacheValueLimit {
 		includeCache.Set(key.cacheKey, c.values)
 	}
 }

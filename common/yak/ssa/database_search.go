@@ -23,9 +23,24 @@ func MatchInstructionByOpcodesWithFileFilter(
 	includeFiles, excludeFiles []string,
 	opcodes ...Opcode,
 ) []Instruction {
+	return MatchInstructionByOpcodesWithFileFilterAccept(ctx, prog, includeFiles, excludeFiles, nil, opcodes...)
+}
+
+// MatchInstructionByOpcodesWithFileFilterAccept is
+// MatchInstructionByOpcodesWithFileFilter with a per-instruction admission
+// callback. It lets a program-wide opcode fanout (`*?{opcode: const}` etc.)
+// charge the rule work budget before materializing each value; a rejected
+// instruction stops the walk and the admitted prefix is returned.
+func MatchInstructionByOpcodesWithFileFilterAccept(
+	ctx context.Context,
+	prog *Program,
+	includeFiles, excludeFiles []string,
+	accept func(int64) bool,
+	opcodes ...Opcode,
+) []Instruction {
 	var insts []Instruction
 	_ = diagnostics.TrackLow("ssa.MatchInstructionByOpcodes", func() error {
-		insts = matchInstructionByOpcodes(ctx, prog, includeFiles, excludeFiles, opcodes...)
+		insts = matchInstructionByOpcodes(ctx, prog, includeFiles, excludeFiles, accept, opcodes...)
 		// SQL already dropped rows whose ir_sources hash the filter rejects, but
 		// a row without a source hash (or without an ir_sources row) has no file
 		// path in the database. Those are kept by the SQL pass and resolved
@@ -79,8 +94,14 @@ func InstructionFilePath(inst Instruction) string {
 	return getInstructionFilePath(inst)
 }
 
-func matchInstructionByOpcodes(ctx context.Context, prog *Program, includeFiles, excludeFiles []string, opcodes ...Opcode) []Instruction {
+func matchInstructionByOpcodes(ctx context.Context, prog *Program, includeFiles, excludeFiles []string, accept func(int64) bool, opcodes ...Opcode) []Instruction {
 	var insts []Instruction
+	allow := func(inst Instruction) bool {
+		if inst == nil {
+			return false
+		}
+		return accept == nil || accept(inst.GetId())
+	}
 	switch prog.DatabaseKind {
 	case ProgramCacheMemory:
 		store := prog.Cache.instructions
@@ -92,7 +113,14 @@ func matchInstructionByOpcodes(ctx context.Context, prog *Program, includeFiles,
 		}
 		for i, op := range opcodes {
 			if !slices.Contains(opcodes[:i], op) {
-				insts = append(insts, store.opcodeIndex[op]...)
+				for _, inst := range store.opcodeIndex[op] {
+					if !allow(inst) {
+						// Budget admission stopped the walk; keep what was admitted
+						// and let the caller's ctx-bail path finish the rule.
+						return filterInstructionsByFiles(prog, insts, includeFiles, excludeFiles)
+					}
+					insts = append(insts, inst)
+				}
 			}
 		}
 		// Resident instructions carry their editor, so the filter runs in
@@ -113,6 +141,9 @@ func matchInstructionByOpcodes(ctx context.Context, prog *Program, includeFiles,
 			if err != nil {
 				log.Errorf("NewLazyInstructionFromIrCode failed: %v", err)
 				continue
+			}
+			if !allow(inst) {
+				break
 			}
 			insts = append(insts, inst)
 		}
@@ -191,7 +222,22 @@ func MatchInstructionsByVariableWithExcludeFiles(
 	name string,
 	excludeFiles []string,
 ) (res []Instruction) {
-	return matchInstructionsByVariableWithFileFilter(ctx, prog, compareMode, matchMode, name, excludeFiles, nil)
+	return matchInstructionsByVariableWithFileFilter(ctx, prog, compareMode, matchMode, name, excludeFiles, nil, nil)
+}
+
+// MatchInstructionsByVariableWithExcludeFilesFilter is
+// MatchInstructionsByVariableWithExcludeFiles with a per-id admission callback.
+// A rejected id stops the scan; res holds the ids accepted before that.
+func MatchInstructionsByVariableWithExcludeFilesFilter(
+	ctx context.Context,
+	prog *Program,
+	compareMode ssadb.CompareMode,
+	matchMode ssadb.MatchMode,
+	name string,
+	excludeFiles []string,
+	accept func(int64) bool,
+) (res []Instruction) {
+	return matchInstructionsByVariableWithFileFilter(ctx, prog, compareMode, matchMode, name, excludeFiles, nil, accept)
 }
 
 // MatchInstructionsByVariableWithIncludeFiles 搜索变量，仅保留 includeFiles 中的结果
@@ -203,7 +249,21 @@ func MatchInstructionsByVariableWithIncludeFiles(
 	name string,
 	includeFiles []string,
 ) (res []Instruction) {
-	return matchInstructionsByVariableWithFileFilter(ctx, prog, compareMode, matchMode, name, nil, includeFiles)
+	return matchInstructionsByVariableWithFileFilter(ctx, prog, compareMode, matchMode, name, nil, includeFiles, nil)
+}
+
+// MatchInstructionsByVariableWithIncludeFilesFilter is
+// MatchInstructionsByVariableWithIncludeFiles with a per-id admission callback.
+func MatchInstructionsByVariableWithIncludeFilesFilter(
+	ctx context.Context,
+	prog *Program,
+	compareMode ssadb.CompareMode,
+	matchMode ssadb.MatchMode,
+	name string,
+	includeFiles []string,
+	accept func(int64) bool,
+) (res []Instruction) {
+	return matchInstructionsByVariableWithFileFilter(ctx, prog, compareMode, matchMode, name, nil, includeFiles, accept)
 }
 
 func matchInstructionsByVariableWithFileFilter(
@@ -214,15 +274,23 @@ func matchInstructionsByVariableWithFileFilter(
 	name string,
 	excludeFiles []string,
 	includeFiles []string,
+	accept func(int64) bool,
 ) (res []Instruction) {
 	var ret []Instruction
 	tmp := make(map[int64]struct{})
 	addRes := func(insts ...Instruction) {
 		for _, inst := range insts {
-			if _, ok := tmp[inst.GetId()]; !ok {
-				ret = append(ret, inst)
-				tmp[inst.GetId()] = struct{}{}
+			if inst == nil {
+				continue
 			}
+			if _, ok := tmp[inst.GetId()]; ok {
+				continue
+			}
+			if accept != nil && !accept(inst.GetId()) {
+				return
+			}
+			ret = append(ret, inst)
+			tmp[inst.GetId()] = struct{}{}
 		}
 	}
 
@@ -270,9 +338,9 @@ func matchInstructionsByVariableWithFileFilter(
 		ctx = ssadb.WithDeferredSearchOffsets(ctx)
 		var ch <-chan *ssadb.IrCode
 		if len(includeFiles) > 0 {
-			ch = ssadb.SearchVariableWithIncludeFiles(prog.Cache.db.New(), ctx, prog.Name, prog.NameCache, compareMode, matchMode, name, includeFiles)
+			ch = ssadb.SearchVariableWithIncludeFilesFilter(prog.Cache.db.New(), ctx, prog.Name, prog.NameCache, compareMode, matchMode, name, includeFiles, accept)
 		} else {
-			ch = ssadb.SearchVariableWithExcludeFiles(prog.Cache.db.New(), ctx, prog.Name, prog.NameCache, compareMode, matchMode, name, excludeFiles)
+			ch = ssadb.SearchVariableWithExcludeFilesFilter(prog.Cache.db.New(), ctx, prog.Name, prog.NameCache, compareMode, matchMode, name, excludeFiles, accept)
 		}
 		for ir := range ch {
 			var inst Instruction
