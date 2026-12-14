@@ -341,14 +341,10 @@ func TestSecvecAllowlist(t *testing.T) {
 	require.Error(t, AddAllowlist("", ""))
 }
 
-func TestSecvecAutoTagSwitch(t *testing.T) {
-	require.NoError(t, EnableAutoTag(secvecOptWithMode("fast"), secvecOptWithMinTier("T3_High")))
-	t.Cleanup(DisableAutoTag)
-	require.True(t, AutoTagEnabled())
-
-	DisableAutoTag()
-	require.False(t, AutoTagEnabled())
-
-	err := EnableAutoTag(secvecOptWithMode("nope"))
-	require.Error(t, err)
+func TestSecvecAutoTagNotExported(t *testing.T) {
+	// Global auto-tag control is owned by gRPC GlobalNetworkConfig now; the Yak
+	// standard library must not re-expose a parallel switch.
+	for _, name := range []string{"EnableAutoTag", "DisableAutoTag", "AutoTagEnabled"} {
+		require.NotContains(t, SecvecExports, name)
+	}
 }
