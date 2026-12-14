@@ -15,6 +15,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/require"
 )
 
 func TestMUSTPASS_MCPCommandStdioKeepsStdoutJSONRPCOnly(t *testing.T) {
@@ -31,12 +33,112 @@ func TestMUSTPASS_MCPCommandStdioKeepsStdoutJSONRPCOnly(t *testing.T) {
 	} {
 		t.Run(entry.name, func(t *testing.T) {
 			binary := buildMCPStdioExecutable(t, entry.target)
+			t.Run("headless-workspace", func(t *testing.T) { testMCPStdioWorkspace(t, binary, entry.args) })
 			t.Run("tool-output", func(t *testing.T) { testMCPStdioToolOutput(t, binary, entry.args) })
 			t.Run("large-request-ids", func(t *testing.T) { testMCPStdioLargeRequestIDs(t, binary, entry.args) })
 			t.Run("worker-killed", func(t *testing.T) { testMCPStdioWorkerKilled(t, binary, entry.args, false) })
 			t.Run("worker-killed-blocked-stderr", func(t *testing.T) { testMCPStdioWorkerKilled(t, binary, entry.args, true) })
 		})
 	}
+}
+
+// Start with the default catalog, then reopen the same isolated project with
+// only the workspace tool set. Drafts use a reserved domain and are never sent.
+func testMCPStdioWorkspace(t *testing.T, binary string, entryArgs []string) {
+	home := filepath.Join(t.TempDir(), "home")
+	type step struct{ tool, args string }
+	run := func(flags []string, steps ...step) map[string]map[string]any {
+		t.Helper()
+		ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+		defer cancel()
+		args := append(append([]string(nil), entryArgs...), flags...)
+		cmd := exec.CommandContext(ctx, binary, args...)
+		cmd.Env = appendWithoutEnvKeys(os.Environ(), "YAKIT_HOME", "YAK_MCP_STDIO", "YAK_MCP_WORKER", "YAK_MCP_WORKER_ADDRESS", "YAK_MCP_WORKER_TOKEN", "YAK_DEFAULT_PROJECT_DATABASE_NAME", "YAK_DEFAULT_PROFILE_DATABASE_NAME", "SSA_DATABASE_RAW")
+		cmd.Env = append(cmd.Env, "YAKIT_HOME="+home)
+		requests := []string{
+			`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"workspace","version":"1"}}}`,
+			`{"jsonrpc":"2.0","method":"notifications/initialized"}`,
+			`{"jsonrpc":"2.0","id":2,"method":"tools/list"}`,
+		}
+		for i, call := range steps {
+			requests = append(requests, fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"tools/call","params":{"name":%q,"arguments":%s}}`, i+3, call.tool, call.args))
+		}
+		cmd.Stdin = strings.NewReader(strings.Join(requests, "\n") + "\n")
+		output, err := cmd.Output()
+		require.NoError(t, err)
+		type reply struct {
+			ID     int
+			Error  *struct{ Message string }
+			Result struct {
+				Tools   []struct{ Name, Description string }
+				IsError bool
+				Content []struct{ Text string }
+			}
+		}
+		replies := make(map[int]reply)
+		for _, line := range bytes.Split(bytes.TrimSpace(output), []byte("\n")) {
+			var r reply
+			require.NoError(t, json.Unmarshal(line, &r))
+			replies[r.ID] = r
+		}
+		descriptions := make(map[string]string)
+		for _, tool := range replies[2].Result.Tools {
+			descriptions[tool.Name] = tool.Description
+		}
+		for _, name := range ToolNamesInSet("http_fuzzer") {
+			require.Contains(t, descriptions[name], "Headless mode.", "missing or incorrect CLI tool %s", name)
+		}
+		results := make(map[string]map[string]any)
+		for i, call := range steps {
+			r := replies[i+3]
+			if call.tool == "query_web_fuzzer_execution_result" {
+				// A fresh project has no tasks. A failed DB binding gives a different error.
+				require.NotNil(t, r.Error)
+				require.Contains(t, r.Error.Message, "task 42 was not found")
+				continue
+			}
+			require.Nil(t, r.Error, call.tool)
+			require.False(t, r.Result.IsError, call.tool)
+			require.NotEmpty(t, r.Result.Content, call.tool)
+			var data map[string]any
+			require.NoError(t, json.Unmarshal([]byte(r.Result.Content[0].Text), &data))
+			require.NotEmpty(t, data["workspaceRevision"], call.tool)
+			if _, write := data["persisted"]; write {
+				require.Equal(t, true, data["persisted"], call.tool)
+				require.Equal(t, "not_attached", data["uiSync"], call.tool)
+			}
+			results[call.tool] = data
+		}
+		return results
+	}
+
+	created := run(nil,
+		step{"create_web_fuzzer_tabs", `{"tabs":[{"tabId":"draft-a","request":"GET / HTTP/1.1\r\nHost: example.invalid\r\n\r\n","isHttps":false},{"tabId":"draft-b","request":"GET / HTTP/1.1\r\nHost: example.invalid\r\n\r\n","isHttps":false}]}`},
+		step{"update_web_fuzzer_tab", `{"tabId":"draft-a","tabName":"Saved draft"}`},
+		step{"create_web_fuzzer_group", `{"groupId":"draft-group","groupName":"Drafts","tabIds":["draft-a"]}`},
+		step{"move_web_fuzzer_tabs", `{"tabIds":["draft-b"],"targetGroupId":"draft-group"}`},
+		step{"update_web_fuzzer_group", `{"groupId":"draft-group","groupName":"Review"}`},
+		step{"set_web_fuzzer_group_tabs", `{"groupId":"draft-group","tabIds":["draft-b","draft-a"]}`},
+	)
+	require.Equal(t, true, created["set_web_fuzzer_group_tabs"]["persisted"])
+
+	reopened := run([]string{"--transport", "stdio", "--tool", "http_fuzzer"},
+		step{"get_web_fuzzer_tab", `{"tabId":"draft-a"}`},
+		step{"get_web_fuzzer_group", `{"groupId":"draft-group"}`},
+		step{"list_web_fuzzer_tabs", `{"scope":"group","groupId":"draft-group"}`},
+		step{"list_web_fuzzer_groups", `{}`},
+		step{"query_web_fuzzer_execution_result", `{"taskId":42}`},
+		step{"delete_web_fuzzer_group", `{"groupId":"draft-group","tabDisposition":"ungroup"}`},
+		step{"close_web_fuzzer_tabs", `{"tabIds":["draft-a","draft-b"]}`},
+		step{"get_web_fuzzer_workspace", `{}`},
+	)
+	require.Equal(t, "Saved draft", reopened["get_web_fuzzer_tab"]["node"].(map[string]any)["name"])
+	require.Equal(t, "Review", reopened["get_web_fuzzer_group"]["node"].(map[string]any)["name"])
+	require.EqualValues(t, 1, reopened["list_web_fuzzer_groups"]["total"])
+	tabs := reopened["list_web_fuzzer_tabs"]["items"].([]any)
+	require.Len(t, tabs, 2)
+	require.Equal(t, "draft-b", tabs[0].(map[string]any)["tabId"])
+	require.Equal(t, []any{}, reopened["get_web_fuzzer_workspace"]["nodes"])
 }
 
 func testMCPStdioLargeRequestIDs(t *testing.T, binary string, entryArgs []string) {
