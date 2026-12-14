@@ -107,21 +107,22 @@ var irLongTextTables = []string{
 	TableAuditEdges,
 }
 
-// boundedMySQLTextTypes are MySQL's text types smaller than LONGTEXT: TEXT is
-// 65,535 bytes, and tinytext/mediumtext are bounded as well.
-var boundedMySQLTextTypes = []string{"text", "tinytext", "mediumtext"}
+// boundedTextTypes are the text types smaller than LONGTEXT: TEXT is 65,535
+// bytes, and tinytext/mediumtext are bounded as well.
+var boundedTextTypes = []string{"text", "tinytext", "mediumtext"}
 
-// mysqlBoundedTextColumns returns the (table, column) pairs in tables whose
-// type is one of MySQL's bounded text types. One catalog read covers every
+// boundedTextColumns returns the (table, column) pairs in tables whose type is
+// one of boundedTextTypes. The catalog query is MySQL's: it is the only
+// supported dialect whose TEXT types carry a byte cap. One read covers every
 // table, so an upgraded store pays a single query instead of one per column.
-func mysqlBoundedTextColumns(db *gorm.DB, tables []string) ([][2]string, error) {
+func boundedTextColumns(db *gorm.DB, tables []string) ([][2]string, error) {
 	tablePlaceholders := strings.TrimSuffix(strings.Repeat("?, ", len(tables)), ", ")
-	typePlaceholders := strings.TrimSuffix(strings.Repeat("?, ", len(boundedMySQLTextTypes)), ", ")
-	args := make([]any, 0, len(tables)+len(boundedMySQLTextTypes))
+	typePlaceholders := strings.TrimSuffix(strings.Repeat("?, ", len(boundedTextTypes)), ", ")
+	args := make([]any, 0, len(tables)+len(boundedTextTypes))
 	for _, table := range tables {
 		args = append(args, table)
 	}
-	for _, dataType := range boundedMySQLTextTypes {
+	for _, dataType := range boundedTextTypes {
 		args = append(args, dataType)
 	}
 	rows, err := nativeQueryContextDB(db, nil,
@@ -155,7 +156,7 @@ func ensureMySQLLongTextColumns(db *gorm.DB) error {
 	if dialectOf(db) != sqlDialectMySQL {
 		return nil
 	}
-	columns, err := mysqlBoundedTextColumns(db, irLongTextTables)
+	columns, err := boundedTextColumns(db, irLongTextTables)
 	if err != nil {
 		return err
 	}

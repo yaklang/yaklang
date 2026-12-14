@@ -185,7 +185,7 @@ func runSSAConformance(t *testing.T, db *gorm.DB, backend string) {
 		// grows with the program (serialized relations, extra_file, source
 		// copies) are not a fixed set. Assert none survive rather than
 		// checking a hand-maintained subset.
-		remaining, err := mysqlBoundedTextColumns(db, irLongTextTables)
+		remaining, err := boundedTextColumns(db, irLongTextTables)
 		require.NoError(t, err)
 		require.Empty(t, remaining, "%s: bounded TEXT columns must be widened to LONGTEXT: %v", backend, remaining)
 	}
