@@ -10,9 +10,9 @@ import (
 )
 
 const (
-	maxJumpTableBound  = 512
-	maxJumpTableScan   = 256
-	maxJumpTableWindow = 16
+	maxJumpTableBound  = 65536
+	maxJumpTableScan   = 65536
+	maxJumpTableWindow = 32
 )
 
 // resolvedJumpTable describes an indirect switch jump whose target table was
@@ -118,7 +118,7 @@ func matchDirectMemJumpTable(decoded []instruction, jmpIdx int, captureAddr uint
 }
 
 func matchPICJumpTable(decoded []instruction, jmpIdx int, jmpCanon string, profile Profile, readMem func(uint64, int) ([]byte, bool), isCodeTarget func(uint64) bool) (resolvedJumpTable, bool) {
-	if profile.Mode != 64 {
+	if profile.Mode != 64 && profile.Mode != 32 {
 		return resolvedJumpTable{}, false
 	}
 	// Step 1: find `add dst, src` writing jmpCanon.
@@ -152,11 +152,12 @@ func matchPICJumpTable(decoded []instruction, jmpIdx int, jmpCanon string, profi
 		return resolvedJumpTable{}, false
 	}
 
-	// Step 2: find `movsxd`/`mov` loading 32-bit offset `[base + idx*4]` into regA or regB.
+	// Step 2: find `movsxd`/`mov` loading 32-bit offset `[base + idx*4 (+ disp)]` into regA or regB.
 	loadIdx := -1
 	var baseCanon string
 	var indexReg x86asm.Reg
 	var loadScale int
+	var loadDisp int64
 	limit = addIdx - 8
 	if limit < 0 {
 		limit = 0
@@ -168,7 +169,7 @@ func matchPICJumpTable(decoded []instruction, jmpIdx int, jmpCanon string, profi
 			if len(a) == 2 {
 				dst, okD := a[0].(x86asm.Reg)
 				mem, okM := a[1].(x86asm.Mem)
-				if okD && okM && mem.Base != 0 && mem.Index != 0 && mem.Scale == 4 && mem.Disp == 0 {
+				if okD && okM && mem.Base != 0 && mem.Index != 0 && mem.Scale == 4 {
 					dstC := canonicalX86Reg(dst)
 					baseC := canonicalX86Reg(mem.Base)
 					if (dstC == regA && baseC == regB) || (dstC == regB && baseC == regA) {
@@ -176,6 +177,7 @@ func matchPICJumpTable(decoded []instruction, jmpIdx int, jmpCanon string, profi
 						baseCanon = baseC
 						indexReg = mem.Index
 						loadScale = int(mem.Scale)
+						loadDisp = mem.Disp
 						break
 					}
 				}
@@ -189,16 +191,16 @@ func matchPICJumpTable(decoded []instruction, jmpIdx int, jmpCanon string, profi
 		return resolvedJumpTable{}, false
 	}
 
-	// Step 3: find `lea base, [rip + disp]` (or absolute `[disp]`). Compilers
-	// frequently hoist `lea` before the VM/interpreter loop header (and across
-	// unconditional `jmp` entries into the loop), so scan up to 128 instructions
-	// backwards and stop only if `baseCanon` is clobbered.
+	// Step 3: find `lea base, [rip + disp]`, absolute `lea`/`mov`, or 32-bit PIC
+	// `call +5; pop base; add base, imm`. Compilers frequently hoist the base load
+	// before a loop header, so scan up to 128 instructions backwards.
 	leaIdx := -1
-	var tableAddr uint64
+	var relBase uint64
 	limit = loadIdx - 128
 	if limit < 0 {
 		limit = 0
 	}
+	var addDelta int64
 	for i := loadIdx - 1; i >= limit; i-- {
 		ins := decoded[i]
 		if ins.inst.Op == x86asm.LEA {
@@ -209,14 +211,40 @@ func matchPICJumpTable(decoded []instruction, jmpIdx int, jmpCanon string, profi
 				if okD && okM && canonicalX86Reg(dst) == baseCanon {
 					if mem.Base == x86asm.RIP && mem.Index == 0 {
 						nextPC := ins.address + uint64(ins.size)
-						tableAddr = uint64(int64(nextPC) + mem.Disp)
+						relBase = uint64(int64(nextPC) + mem.Disp + addDelta)
 						leaIdx = i
 						break
 					}
 					if mem.Base == 0 && mem.Index == 0 && mem.Disp > 0 {
-						tableAddr = uint64(mem.Disp)
+						relBase = uint64(mem.Disp + addDelta)
 						leaIdx = i
 						break
+					}
+				}
+			}
+		}
+		if profile.Mode == 32 && ins.inst.Op == x86asm.ADD {
+			a := args(ins)
+			if len(a) == 2 {
+				if dst, okD := a[0].(x86asm.Reg); okD && canonicalX86Reg(dst) == baseCanon {
+					if imm, okI := a[1].(x86asm.Imm); okI {
+						addDelta += int64(imm)
+						continue
+					}
+				}
+			}
+		}
+		if profile.Mode == 32 && ins.inst.Op == x86asm.POP {
+			a := args(ins)
+			if len(a) == 1 {
+				if dst, okD := a[0].(x86asm.Reg); okD && canonicalX86Reg(dst) == baseCanon && i > 0 {
+					prev := decoded[i-1]
+					if prev.inst.Op == x86asm.CALL {
+						if tgt, ok := directTarget(prev); ok && tgt == ins.address {
+							relBase = uint64(int64(ins.address) + addDelta)
+							leaIdx = i
+							break
+						}
 					}
 				}
 			}
@@ -225,12 +253,13 @@ func matchPICJumpTable(decoded []instruction, jmpIdx int, jmpCanon string, profi
 			break
 		}
 	}
-	if leaIdx < 0 || tableAddr == 0 {
+	if leaIdx < 0 || relBase == 0 {
 		return resolvedJumpTable{}, false
 	}
+	tableAddr := uint64(int64(relBase) + loadDisp)
 
 	bound, defTarget := findSwitchBound(decoded, loadIdx, isCodeTarget)
-	targets := readRelative32Targets(tableAddr, bound, readMem, isCodeTarget)
+	targets := readRelative32TargetsWithBase(tableAddr, relBase, bound, readMem, isCodeTarget)
 	if len(targets) < 2 {
 		return resolvedJumpTable{}, false
 	}
@@ -334,8 +363,8 @@ func findSwitchBound(decoded []instruction, fromIdx int, isCodeTarget func(uint6
 	for i := fromIdx - 1; i >= limit; i-- {
 		ins := decoded[i]
 		op := ins.inst.Op
-		isAbove := op == x86asm.JA
-		isAboveEq := op == x86asm.JAE
+		isAbove := op == x86asm.JA || op == x86asm.JG || op == x86asm.JBE
+		isAboveEq := op == x86asm.JAE || op == x86asm.JGE || op == x86asm.JB
 		if !isAbove && !isAboveEq {
 			continue
 		}
@@ -343,8 +372,9 @@ func findSwitchBound(decoded []instruction, fromIdx int, isCodeTarget func(uint6
 		if !ok || !isCodeTarget(defTarget) {
 			defTarget = 0
 		}
-		// Check the preceding 1..3 instructions for `cmp _, imm` or `sub _, imm`.
-		for k := i - 1; k >= 0 && k >= i-3; k-- {
+		// Check the preceding 1..4 instructions for `cmp _, imm`/`sub _, imm`
+		// or `mov reg, imm; cmp _, reg`.
+		for k := i - 1; k >= 0 && k >= i-4; k-- {
 			prev := decoded[k]
 			if prev.inst.Op != x86asm.CMP && prev.inst.Op != x86asm.SUB {
 				continue
@@ -353,11 +383,30 @@ func findSwitchBound(decoded []instruction, fromIdx int, isCodeTarget func(uint6
 			if len(a) != 2 {
 				continue
 			}
-			imm, ok := a[1].(x86asm.Imm)
-			if !ok || imm < 1 || imm >= maxJumpTableBound {
+			var immVal int64
+			var haveImm bool
+			if imm, ok := a[1].(x86asm.Imm); ok {
+				immVal, haveImm = int64(imm), true
+			} else if reg, ok := a[1].(x86asm.Reg); ok {
+				canon := canonicalX86Reg(reg)
+				for m := k - 1; m >= 0 && m >= k-6; m-- {
+					if decoded[m].inst.Op == x86asm.MOV {
+						ma := args(decoded[m])
+						if len(ma) == 2 {
+							if md, okD := ma[0].(x86asm.Reg); okD && canonicalX86Reg(md) == canon {
+								if mi, okI := ma[1].(x86asm.Imm); okI {
+									immVal, haveImm = int64(mi), true
+								}
+								break
+							}
+						}
+					}
+				}
+			}
+			if !haveImm || immVal < 1 || immVal >= maxJumpTableBound {
 				continue
 			}
-			count := int(imm)
+			count := int(immVal)
 			if isAbove {
 				count++
 			}
@@ -370,6 +419,10 @@ func findSwitchBound(decoded []instruction, fromIdx int, isCodeTarget func(uint6
 }
 
 func readRelative32Targets(tableAddr uint64, bound int, readMem func(uint64, int) ([]byte, bool), isCodeTarget func(uint64) bool) []uint64 {
+	return readRelative32TargetsWithBase(tableAddr, tableAddr, bound, readMem, isCodeTarget)
+}
+
+func readRelative32TargetsWithBase(tableAddr, relBase uint64, bound int, readMem func(uint64, int) ([]byte, bool), isCodeTarget func(uint64) bool) []uint64 {
 	limit := bound
 	if limit <= 0 || limit > maxJumpTableBound {
 		limit = maxJumpTableScan
@@ -384,7 +437,7 @@ func readRelative32Targets(tableAddr uint64, bound int, readMem func(uint64, int
 				break
 			}
 			rel := int32(binary.LittleEndian.Uint32(entry))
-			target := uint64(int64(tableAddr) + int64(rel))
+			target := uint64(int64(relBase) + int64(rel))
 			if !isCodeTarget(target) {
 				break
 			}
@@ -398,7 +451,7 @@ func readRelative32Targets(tableAddr uint64, bound int, readMem func(uint64, int
 	targets := make([]uint64, 0, limit)
 	for idx := 0; idx < limit; idx++ {
 		rel := int32(binary.LittleEndian.Uint32(raw[idx*4 : idx*4+4]))
-		target := uint64(int64(tableAddr) + int64(rel))
+		target := uint64(int64(relBase) + int64(rel))
 		if !isCodeTarget(target) {
 			if bound > 0 {
 				return nil
@@ -549,6 +602,71 @@ func (l *lifter) emitJumpTableDispatch(ins instruction, jt resolvedJumpTable) bo
 		}
 		keyBits = bits
 		keyVal = l.readRegister(ins.address, name, bits)
+	}
+
+	// For large switch tables (>32 arms, e.g. 1000-state flattened dispatchers),
+	// emit a balanced binary search tree (depth O(log N)) instead of a linear chain
+	// of N blocks so LowIR->SSA, csource structuring, and clang compilation stay fast.
+	if len(arms) > 32 {
+		type treeNode struct {
+			blockIdx int // -1 means current main block
+			lo, hi   int
+		}
+		queue := []treeNode{{blockIdx: -1, lo: 0, hi: len(arms)}}
+		savedMain := false
+		for len(queue) > 0 {
+			node := queue[0]
+			queue = queue[1:]
+			sub := arms[node.lo:node.hi]
+			var insts []core.Instruction
+			if node.blockIdx == -1 {
+				insts = l.instructions
+			} else {
+				insts = make([]core.Instruction, 0, 4)
+			}
+			l.instructions = insts
+			if len(sub) == 1 {
+				caseConst := l.constant(ins.address, sub[0].index, keyBits)
+				condVal := l.operation(ins, core.OpEqual, []core.Operand{
+					l.value(keyVal),
+					l.value(caseConst),
+				}, 1, core.EffectNone)
+				l.emit(core.OpBranch, []core.Operand{l.value(condVal)}, nil, []core.BlockID{sub[0].target, fallback}, core.EffectNone, ins.address)
+			} else {
+				mid := len(sub) / 2
+				pivotConst := l.constant(ins.address, sub[mid].index, keyBits)
+				condVal := l.operation(ins, core.OpULess, []core.Operand{
+					l.value(keyVal),
+					l.value(pivotConst),
+				}, 1, core.EffectNone)
+				leftID := l.nextBlockID
+				l.nextBlockID++
+				leftIdx := len(l.extraBlocks)
+				l.extraBlocks = append(l.extraBlocks, core.Block{ID: leftID, Address: ins.address})
+
+				rightID := l.nextBlockID
+				l.nextBlockID++
+				rightIdx := len(l.extraBlocks)
+				l.extraBlocks = append(l.extraBlocks, core.Block{ID: rightID, Address: ins.address})
+
+				l.emit(core.OpBranch, []core.Operand{l.value(condVal)}, nil, []core.BlockID{leftID, rightID}, core.EffectNone, ins.address)
+				queue = append(queue,
+					treeNode{blockIdx: leftIdx, lo: node.lo, hi: node.lo + mid},
+					treeNode{blockIdx: rightIdx, lo: node.lo + mid, hi: node.hi},
+				)
+			}
+			if node.blockIdx == -1 {
+				l.pendingMain = l.instructions
+				savedMain = true
+			} else {
+				l.extraBlocks[node.blockIdx].Instructions = l.instructions
+			}
+		}
+		if savedMain {
+			l.instructions = l.pendingMain
+			l.pendingMain = nil
+		}
+		return true
 	}
 
 	// Emit arm[0] in the current block; emit arm[1..] and the fallback in extra

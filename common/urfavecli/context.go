@@ -36,36 +36,51 @@ func NewContext(app *App, set *flag.FlagSet, parentCtx *Context) *Context {
 
 // NumFlags returns the number of flags set
 func (c *Context) NumFlags() int {
+	if c == nil || c.flagSet == nil {
+		return 0
+	}
 	return c.flagSet.NFlag()
 }
 
 // Set sets a context flag to a value.
 func (c *Context) Set(name, value string) error {
+	if c == nil || c.flagSet == nil {
+		return errors.New("flagset not initialized")
+	}
 	c.setFlags = nil
 	return c.flagSet.Set(name, value)
 }
 
 // GlobalSet sets a context flag to a value on the global flagset
 func (c *Context) GlobalSet(name, value string) error {
-	globalContext(c).setFlags = nil
-	return globalContext(c).flagSet.Set(name, value)
+	gc := globalContext(c)
+	if gc == nil || gc.flagSet == nil {
+		return errors.New("global flagset not initialized")
+	}
+	gc.setFlags = nil
+	return gc.flagSet.Set(name, value)
 }
 
 // IsSet determines if the flag was actually set
 func (c *Context) IsSet(name string) bool {
+	if c == nil {
+		return false
+	}
 	if c.setFlags == nil {
 		c.setFlags = make(map[string]bool)
 
-		c.flagSet.Visit(func(f *flag.Flag) {
-			c.setFlags[f.Name] = true
-		})
+		if c.flagSet != nil {
+			c.flagSet.Visit(func(f *flag.Flag) {
+				c.setFlags[f.Name] = true
+			})
 
-		c.flagSet.VisitAll(func(f *flag.Flag) {
-			if _, ok := c.setFlags[f.Name]; ok {
-				return
-			}
-			c.setFlags[f.Name] = false
-		})
+			c.flagSet.VisitAll(func(f *flag.Flag) {
+				if _, ok := c.setFlags[f.Name]; ok {
+					return
+				}
+				c.setFlags[f.Name] = false
+			})
+		}
 
 		// XXX hack to support IsSet for flags with EnvVar
 		//
@@ -176,7 +191,18 @@ func (c *Context) Parent() *Context {
 
 // value returns the value of the flag coressponding to `name`
 func (c *Context) value(name string) interface{} {
-	return c.flagSet.Lookup(name).Value.(flag.Getter).Get()
+	if c == nil || c.flagSet == nil {
+		return nil
+	}
+	f := c.flagSet.Lookup(name)
+	if f == nil {
+		return nil
+	}
+	getter, ok := f.Value.(flag.Getter)
+	if !ok {
+		return nil
+	}
+	return getter.Get()
 }
 
 // Args contains apps console arguments
@@ -184,6 +210,9 @@ type Args []string
 
 // Args returns the command line arguments associated with the context.
 func (c *Context) Args() Args {
+	if c == nil || c.flagSet == nil {
+		return nil
+	}
 	args := Args(c.flagSet.Args())
 	return args
 }
@@ -243,10 +272,16 @@ func globalContext(ctx *Context) *Context {
 }
 
 func lookupGlobalFlagSet(name string, ctx *Context) *flag.FlagSet {
+	if ctx == nil {
+		return nil
+	}
 	if ctx.parentContext != nil {
 		ctx = ctx.parentContext
 	}
 	for ; ctx != nil; ctx = ctx.parentContext {
+		if ctx.flagSet == nil {
+			continue
+		}
 		if f := ctx.flagSet.Lookup(name); f != nil {
 			return ctx.flagSet
 		}

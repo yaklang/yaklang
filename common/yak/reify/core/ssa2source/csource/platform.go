@@ -265,7 +265,13 @@ func (p *platform) registerText(canonical string) string {
 
 // pointerType is the address type of the target.
 func (p *platform) pointerType() *CType {
-	return &CType{Kind: TypePointer, Elem: &CType{Kind: TypeVoid}, Size: p.pointerSize}
+	if p.pointerSize == 4 {
+		return cTypeVoidPtr4
+	}
+	if p.pointerSize == 8 {
+		return cTypeVoidPtr8
+	}
+	return &CType{Kind: TypePointer, Elem: cTypeVoid, Size: p.pointerSize}
 }
 
 // x86RegisterParts maps an x86 register name, including a partial view, to its

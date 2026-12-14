@@ -34,7 +34,9 @@ func annotateSymbols(a *core.Artifact, ir *core.LowIR) {
 			block := &function.Blocks[blockIndex]
 			for instructionIndex := range block.Instructions {
 				instruction := &block.Instructions[instructionIndex]
-				if instruction.Kind != core.OpCall || len(instruction.Operands) == 0 {
+				isCall := instruction.Kind == core.OpCall
+				isExternalTailJump := instruction.Kind == core.OpJump && len(instruction.Targets) == 0
+				if (!isCall && !isExternalTailJump) || len(instruction.Operands) == 0 {
 					continue
 				}
 				if hasRelocs {
@@ -49,7 +51,11 @@ func annotateSymbols(a *core.Artifact, ir *core.LowIR) {
 				callee := instruction.Operands[0]
 				switch callee.Kind {
 				case core.OperandConstant:
-					if name := functionSymbol(a, literalValue(callee.Literal)); name != "" {
+					targetAddr := literalValue(callee.Literal)
+					if isExternalTailJump && function.Size > 0 && targetAddr >= function.Address && targetAddr < function.Address+function.Size {
+						continue
+					}
+					if name := functionSymbol(a, targetAddr); name != "" {
 						instruction.Operands[0] = core.Operand{Kind: core.OperandSymbol, Name: name}
 					}
 				case core.OperandValue:

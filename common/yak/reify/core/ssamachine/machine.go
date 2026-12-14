@@ -117,75 +117,117 @@ func AnalyzeFrame(function core.Function, facts core.ArchFacts, pointerSize int6
 	}
 	offsets := make(map[core.ValueID]int64)
 	sp := int64(0)
-	for _, instruction := range function.Blocks[0].Instructions {
-		switch instruction.Kind {
-		case core.OpCall, core.OpBranch, core.OpJump, core.OpReturn, core.OpTrap:
-			goto done
-		case core.OpReadRegister:
-			if len(instruction.Operands) == 0 || !sameRegister(instruction.Operands[0].Name, facts.Frame.StackPointer, facts) {
-				continue
-			}
-			for _, result := range instruction.Results {
-				offsets[result.ID] = sp
-			}
-		case core.OpCopy:
-			if len(instruction.Operands) == 0 {
-				continue
-			}
-			if offset, ok := offsets[instruction.Operands[0].Value]; ok {
+	minSP := int64(0)
+	blockIndex := make(map[core.BlockID]int, len(function.Blocks))
+	for i := range function.Blocks {
+		blockIndex[function.Blocks[i].ID] = i
+	}
+	visitedBlocks := make(map[core.BlockID]bool, 4)
+	curIdx := 0
+	for curIdx >= 0 && curIdx < len(function.Blocks) && len(visitedBlocks) < 4 {
+		blk := function.Blocks[curIdx]
+		if visitedBlocks[blk.ID] {
+			break
+		}
+		visitedBlocks[blk.ID] = true
+		nextIdx := -1
+		for _, instruction := range blk.Instructions {
+			switch instruction.Kind {
+			case core.OpCall:
+				// Continue past stack probe calls (___chkstk_ms / __chkstk / _chkstk)
+				// so the subsequent stack-pointer decrement is accounted for.
+				isProbe := false
+				if len(instruction.Operands) > 0 {
+					cname := strings.ToLower(instruction.Operands[0].Name)
+					if strings.Contains(cname, "chkstk") || strings.Contains(cname, "probestack") {
+						isProbe = true
+					}
+				}
+				if !isProbe {
+					goto done
+				}
+			case core.OpBranch, core.OpReturn, core.OpTrap:
+				goto done
+			case core.OpJump:
+				if len(instruction.Targets) == 1 {
+					if idx, ok := blockIndex[instruction.Targets[0]]; ok {
+						nextIdx = idx
+					}
+				}
+				break
+			case core.OpReadRegister:
+				if len(instruction.Operands) == 0 || !sameRegister(instruction.Operands[0].Name, facts.Frame.StackPointer, facts) {
+					continue
+				}
 				for _, result := range instruction.Results {
-					offsets[result.ID] = offset
+					offsets[result.ID] = sp
+				}
+			case core.OpCopy:
+				if len(instruction.Operands) == 0 {
+					continue
+				}
+				if offset, ok := offsets[instruction.Operands[0].Value]; ok {
+					for _, result := range instruction.Results {
+						offsets[result.ID] = offset
+					}
+				}
+			case core.OpAdd, core.OpSub:
+				if len(instruction.Operands) < 2 || len(instruction.Results) == 0 {
+					continue
+				}
+				offset, ok := offsets[instruction.Operands[0].Value]
+				if !ok {
+					continue
+				}
+				constant, ok := constantOf(defs, instruction.Operands[1].Value)
+				if !ok {
+					continue
+				}
+				value := signedConstant(constant, int(instruction.Results[0].Type.Bits))
+				if instruction.Kind == core.OpSub {
+					offset -= value
+				} else {
+					offset += value
+				}
+				offsets[instruction.Results[0].ID] = offset
+			case core.OpOr, core.OpAnd, core.OpXor:
+				// A move is an or, and or xor with zero on some targets.
+				if len(instruction.Operands) < 2 || len(instruction.Results) == 0 {
+					continue
+				}
+				offset, ok := offsets[instruction.Operands[0].Value]
+				if !ok {
+					continue
+				}
+				if constant, ok := constantOf(defs, instruction.Operands[1].Value); ok && constant == 0 {
+					offsets[instruction.Results[0].ID] = offset
+				}
+			case core.OpWriteRegister:
+				if len(instruction.Operands) < 2 {
+					continue
+				}
+				offset, ok := offsets[instruction.Operands[1].Value]
+				if !ok {
+					continue
+				}
+				switch {
+				case sameRegister(instruction.Operands[0].Name, facts.Frame.StackPointer, facts):
+					sp = offset
+					if sp < minSP {
+						minSP = sp
+					}
+				case sameRegister(instruction.Operands[0].Name, facts.Frame.FramePointer, facts):
+					frame.FP = offset
+					frame.FPSet = true
 				}
 			}
-		case core.OpAdd, core.OpSub:
-			if len(instruction.Operands) < 2 || len(instruction.Results) == 0 {
-				continue
-			}
-			offset, ok := offsets[instruction.Operands[0].Value]
-			if !ok {
-				continue
-			}
-			constant, ok := constantOf(defs, instruction.Operands[1].Value)
-			if !ok {
-				continue
-			}
-			value := signedConstant(constant, int(instruction.Results[0].Type.Bits))
-			if instruction.Kind == core.OpSub {
-				offset -= value
-			} else {
-				offset += value
-			}
-			offsets[instruction.Results[0].ID] = offset
-		case core.OpOr, core.OpAnd, core.OpXor:
-			// A move is an or, and or xor with zero on some targets.
-			if len(instruction.Operands) < 2 || len(instruction.Results) == 0 {
-				continue
-			}
-			offset, ok := offsets[instruction.Operands[0].Value]
-			if !ok {
-				continue
-			}
-			if constant, ok := constantOf(defs, instruction.Operands[1].Value); ok && constant == 0 {
-				offsets[instruction.Results[0].ID] = offset
-			}
-		case core.OpWriteRegister:
-			if len(instruction.Operands) < 2 {
-				continue
-			}
-			offset, ok := offsets[instruction.Operands[1].Value]
-			if !ok {
-				continue
-			}
-			switch {
-			case sameRegister(instruction.Operands[0].Name, facts.Frame.StackPointer, facts):
-				sp = offset
-			case sameRegister(instruction.Operands[0].Name, facts.Frame.FramePointer, facts):
-				frame.FP = offset
-				frame.FPSet = true
-			}
 		}
+		curIdx = nextIdx
 	}
 done:
+	if minSP < sp {
+		sp = minSP
+	}
 	frame.SP = sp
 	if frame.FPSet {
 		frame.CFA = returnAddress - frame.FP

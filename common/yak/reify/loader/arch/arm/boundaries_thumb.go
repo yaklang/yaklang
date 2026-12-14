@@ -77,40 +77,62 @@ func (s *boundaryScanner) markThumbFromSymbols() {
 // target is a function, and the walk stops when the fall-through reaches
 // another function.
 func (s *boundaryScanner) walkThumbCalls() {
-	for pass := 0; pass < 8; pass++ {
-		addresses := make([]uint64, 0, len(s.entries))
-		for address := range s.entries {
-			addresses = append(addresses, address)
+	queue := make([]uint64, 0, len(s.entries))
+	for address, entry := range s.entries {
+		if entry != nil && entry.Mode == "thumb" {
+			queue = append(queue, address)
 		}
-		sort.Slice(addresses, func(i, j int) bool { return addresses[i] < addresses[j] })
-		added := false
-		for _, address := range addresses {
-			entry, ok := s.entries[address]
-			if !ok || entry.Mode != "thumb" {
+	}
+	sort.Slice(queue, func(i, j int) bool { return queue[i] < queue[j] })
+	processed := make(map[uint64]bool, len(queue))
+	for head := 0; head < len(queue); head++ {
+		if head&63 == 0 && s.hints.Context != nil && s.hints.Context.Err() != nil {
+			return
+		}
+		address := queue[head]
+		if processed[address] {
+			continue
+		}
+		processed[address] = true
+		entry, ok := s.entries[address]
+		if !ok || entry.Mode != "thumb" {
+			continue
+		}
+		limit := s.nextBoundary(address)
+		if entry.Size > 0 {
+			if end := address + entry.Size; end < limit {
+				limit = end
+			}
+		}
+		end, calls := s.walkThumbFunction(address, limit)
+		if end > address && (entry.Size == 0 || end-address > entry.Size) {
+			entry.Size = end - address
+			s.dirtySized = append(s.dirtySized, address)
+		}
+		for _, call := range calls {
+			target := call.address
+			if _, exists := s.entries[target]; exists || s.insideExisting(target) {
 				continue
 			}
-			limit := s.nextBoundary(address)
-			if entry.Size > 0 {
-				if end := address + entry.Size; end < limit {
-					limit = end
-				}
+			if s.addWithMode(target, 0, "", core.BoundaryCall, priorityCall, call.mode) && call.mode == "thumb" && !processed[target] {
+				queue = append(queue, target)
 			}
-			if s.walkThumbFunction(address, limit) {
-				added = true
-			}
-		}
-		if !added {
-			return
 		}
 	}
 }
 
-// walkThumbFunction walks one Thumb function and records its direct call
-// targets. It reports whether it discovered a new function.
-func (s *boundaryScanner) walkThumbFunction(start, limit uint64) bool {
+type thumbCallTarget struct {
+	address uint64
+	mode    string
+}
+
+// walkThumbFunction walks one Thumb function and returns its reached extent
+// and direct call targets.
+func (s *boundaryScanner) walkThumbFunction(start, limit uint64) (uint64, []thumbCallTarget) {
 	work := []uint64{start}
 	visited := make(map[uint64]bool)
-	discovered := false
+	var calls []thumbCallTarget
+	maxEnd := start
 	for len(work) > 0 {
 		address := work[len(work)-1]
 		work = work[:len(work)-1]
@@ -126,17 +148,24 @@ func (s *boundaryScanner) walkThumbFunction(start, limit uint64) bool {
 		if end > limit {
 			continue
 		}
+		if end > maxEnd {
+			maxEnd = end
+		}
 		base := baseOp(inst.Op)
 		if base == armasm.BL || base == armasm.BLX {
 			if target, ok := thumbStaticTarget(inst, address, size); ok {
-				if _, exists := s.entries[target]; !exists && !s.insideExisting(target) {
-					// A call target follows the encoding of the range it sits
-					// in, which is not always Thumb: a Thumb function calls the
-					// ARM PLT through the same instruction.
-					if s.addWithMode(target, 0, "", core.BoundaryCall, priorityCall, s.modeFor(target)) {
-						discovered = true
+				mode := s.modeFor(target)
+				if base == armasm.BLX {
+					// Thumb BLX <label> aligns (PC+4) down to a 4-byte boundary
+					// and switches execution to ARM mode.
+					if offset, hasOff := thumbPCRelOffset(inst); hasOff {
+						target = ((address + 4) &^ 3) + uint64(offset)
+					} else {
+						target &^= 3
 					}
+					mode = "arm"
 				}
+				calls = append(calls, thumbCallTarget{address: target, mode: mode})
 			}
 			work = append(work, end)
 			continue
@@ -147,15 +176,50 @@ func (s *boundaryScanner) walkThumbFunction(start, limit uint64) bool {
 					work = append(work, target)
 				}
 			}
+			// Conditional Thumb branches (B.EQ, B.NE, ...) fall through when not taken.
+			if cond := condition(inst.Op); cond != "al" && cond != "nv" {
+				work = append(work, end)
+			}
 			continue
 		}
-		if base == armasm.BX {
+		if base == armasm.POP {
+			isRet := false
+			if len(inst.Args) > 0 {
+				if list, ok := inst.Args[0].(armasm.RegList); ok && list&(1<<15) != 0 {
+					cond := condition(inst.Op)
+					isRet = cond == "al" || cond == "nv"
+				}
+			}
+			if !isRet {
+				work = append(work, end)
+			}
 			continue
 		}
-		// A conditional branch keeps both successors.
+		if base == armasm.BX || base == armasm.BKPT {
+			if cond := condition(inst.Op); cond != "al" && cond != "nv" {
+				work = append(work, end)
+			}
+			continue
+		}
+		// Conditional branches such as CBZ/CBNZ and all normal instructions fall through.
+		if target, ok := thumbStaticTarget(inst, address, size); ok && target >= start && target < limit {
+			work = append(work, target)
+		}
 		work = append(work, end)
 	}
-	return discovered
+	return maxEnd, calls
+}
+
+func thumbPCRelOffset(inst armasm.Inst) (int64, bool) {
+	for _, arg := range inst.Args {
+		if arg == nil {
+			break
+		}
+		if offset, ok := pcRelative(arg); ok {
+			return offset, true
+		}
+	}
+	return 0, false
 }
 
 // thumbStaticTarget returns the branch target of a Thumb instruction. A Thumb

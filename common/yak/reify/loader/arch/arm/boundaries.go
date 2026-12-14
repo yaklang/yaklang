@@ -102,7 +102,14 @@ func (Parser) DiscoverBoundaries(reader *core.ByteReader, hints core.BoundaryHin
 		}
 	}
 	scanner.finishRanges()
+	beforeScan := len(scanner.entries)
 	scanner.addTailScan()
+	if !hints.Budgeted && len(scanner.entries) > beforeScan {
+		if err := scanner.walkDirectCalls(); err != nil {
+			return core.BoundaryResult{}, err
+		}
+		scanner.walkThumbCalls()
+	}
 	scanner.finishRanges()
 
 	functions := make([]core.FunctionBoundary, 0, len(scanner.entries))
@@ -204,13 +211,21 @@ func (s *boundaryScanner) addEHFrame() {
 
 func (s *boundaryScanner) addFunctionStarts() {
 	for _, address := range s.hints.FunctionStarts {
-		s.add(address, 0, "", core.BoundaryFunctionStart, priorityFunctionStart)
+		mode := s.modeFor(address &^ 1)
+		if address%2 == 1 {
+			mode = "thumb"
+		}
+		s.addWithMode(address, 0, "", core.BoundaryFunctionStart, priorityFunctionStart, mode)
 	}
 }
 
 func (s *boundaryScanner) addInitArrays() {
 	for _, address := range s.hints.InitTargets {
-		s.add(address, 0, "", core.BoundaryInitArray, priorityInitArray)
+		mode := s.modeFor(address &^ 1)
+		if address%2 == 1 {
+			mode = "thumb"
+		}
+		s.addWithMode(address, 0, "", core.BoundaryInitArray, priorityInitArray, mode)
 	}
 }
 
@@ -307,6 +322,11 @@ func (s *boundaryScanner) walkDirectCalls() error {
 			}
 		}
 		for _, target := range calls {
+			mode := "arm"
+			if target%2 == 1 {
+				mode = "thumb"
+				target &^= 1
+			}
 			if _, exists := s.entries[target]; exists || processed[target] {
 				continue
 			}
@@ -317,7 +337,7 @@ func (s *boundaryScanner) walkDirectCalls() error {
 				// the stub.
 				continue
 			}
-			if s.add(target, 0, "", core.BoundaryCall, priorityCall) {
+			if s.addWithMode(target, 0, "", core.BoundaryCall, priorityCall, mode) && mode == "arm" {
 				queue = append(queue, target)
 			}
 		}
@@ -403,6 +423,13 @@ func (s *boundaryScanner) walkFunction(start, limit uint64) (uint64, []uint64) {
 				calls = append(calls, target)
 			}
 			work = append(work, end)
+		case armasm.BLX:
+			// Immediate ARM BLX always switches to Thumb mode; tag bit 0 so
+			// walkDirectCalls records Thumb mode on the target boundary.
+			if target, ok := staticTarget(inst, address); ok {
+				calls = append(calls, target|1)
+			}
+			work = append(work, end)
 		case armasm.B:
 			if target, ok := staticTarget(inst, address); ok && target >= start && target < limit {
 				work = append(work, target)
@@ -484,25 +511,31 @@ func (s *boundaryScanner) addTailScan() {
 	for _, region := range s.hints.ExecSections {
 		start := region.Address
 		end := region.Address + region.Size
+		cursor := start
 		for _, function := range covered {
 			if function.Address < start || function.Address >= end {
 				continue
+			}
+			if function.Address > cursor {
+				s.scanGap(cursor, function.Address)
 			}
 			funcEnd := function.Address + function.Size
 			if funcEnd > end {
 				funcEnd = end
 			}
-			if funcEnd > start {
-				start = funcEnd
+			if funcEnd > cursor {
+				cursor = funcEnd
 			}
 		}
-		s.scanGap(start, end)
+		if cursor < end {
+			s.scanGap(cursor, end)
+		}
 	}
 }
 
 // scanGap recovers a function start that neither a symbol nor the call graph
 // reached. The scan is conservative: a candidate must follow padding or an
-// unconditional branch, because anything else is mid-function.
+// unconditional branch/return, because anything else is mid-function.
 func (s *boundaryScanner) scanGap(start, end uint64) {
 	// A Thumb image is mostly Thumb but carries ARM PLT stubs, so the scan step
 	// follows the region, not the image default.
@@ -511,14 +544,20 @@ func (s *boundaryScanner) scanGap(start, end uint64) {
 		step = 2
 	}
 	padding := true
-	for address := start; address+8 <= end; {
+	steps := 0
+	for address := start; address+step <= end; {
+		steps++
+		if steps&255 == 0 && s.hints.Context != nil && s.hints.Context.Err() != nil {
+			return
+		}
 		inst, size, ok := s.decodeAny(address)
 		if !ok {
 			padding = true
 			address += step
 			continue
 		}
-		if baseOp(inst.Op) == armasm.NOP {
+		base := baseOp(inst.Op)
+		if base == armasm.NOP {
 			address += uint64(size)
 			continue
 		}
@@ -528,18 +567,64 @@ func (s *boundaryScanner) scanGap(start, end uint64) {
 			address += uint64(size)
 			continue
 		}
-		padding = baseOp(inst.Op) == armasm.B || baseOp(inst.Op) == armasm.BX
+		padding = isARMUnconditionalTerminator(inst)
 		address += uint64(size)
 	}
 }
 
-// plausibleFunctionStart accepts the prologue forms gcc and clang emit: a
-// stack pointer adjustment, a push, a frame move or a literal-pool load.
-func plausibleFunctionStart(inst armasm.Inst) bool {
-	switch baseOp(inst.Op) {
-	case armasm.PUSH, armasm.SUB, armasm.MOV, armasm.LDR, armasm.B:
-		return true
-	default:
+func isARMUnconditionalTerminator(inst armasm.Inst) bool {
+	cond := condition(inst.Op)
+	if cond != "al" && cond != "nv" {
 		return false
 	}
+	switch baseOp(inst.Op) {
+	case armasm.B, armasm.BX, armasm.BKPT:
+		return true
+	case armasm.POP:
+		if len(inst.Args) > 0 {
+			if list, ok := inst.Args[0].(armasm.RegList); ok && list&(1<<15) != 0 {
+				return true
+			}
+		}
+	case armasm.LDM:
+		// LDMIA sp!, {..., pc}
+		if len(inst.Args) >= 2 {
+			if list, ok := inst.Args[1].(armasm.RegList); ok && list&(1<<15) != 0 {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// plausibleFunctionStart matches genuine ARM/Thumb prologues:
+// PUSH {..., lr} / PUSH {callee-saves}, STMDB sp!, {..., lr}, or SUB sp, sp, #imm.
+func plausibleFunctionStart(inst armasm.Inst) bool {
+	cond := condition(inst.Op)
+	if cond != "al" && cond != "nv" {
+		return false
+	}
+	switch baseOp(inst.Op) {
+	case armasm.PUSH:
+		return true
+	case armasm.STMDB:
+		// push.w / stmdb sp!, {..., lr}
+		if len(inst.Args) >= 2 {
+			if reg, ok := inst.Args[0].(armasm.Reg); ok && reg == armasm.SP {
+				return true
+			}
+			if regX, ok := inst.Args[0].(armasm.RegX); ok && regX.Reg == armasm.SP {
+				return true
+			}
+		}
+	case armasm.SUB:
+		if len(inst.Args) >= 2 {
+			r0, ok0 := inst.Args[0].(armasm.Reg)
+			r1, ok1 := inst.Args[1].(armasm.Reg)
+			if ok0 && ok1 && r0 == armasm.SP && r1 == armasm.SP {
+				return true
+			}
+		}
+	}
+	return false
 }

@@ -77,7 +77,13 @@ func discoverBoundaries(reader *core.ByteReader, hints core.BoundaryHints, image
 		}
 	}
 	scanner.finishRanges()
+	beforeScan := len(scanner.entries)
 	scanner.addTailScan()
+	if !hints.Budgeted && len(scanner.entries) > beforeScan {
+		if err := scanner.walkDirectCalls(); err != nil {
+			return core.BoundaryResult{}, err
+		}
+	}
 	scanner.finishRanges()
 
 	functions := make([]core.FunctionBoundary, 0, len(scanner.entries))
@@ -169,7 +175,7 @@ func (s *boundaryScanner) addInitArrays() {
 
 func (s *boundaryScanner) addPLT() {
 	for _, entry := range s.hints.PLTTargets {
-		s.add(entry.Address, 8, entry.Name, core.BoundaryPLT, priorityPLT)
+		s.add(entry.Address, 32, entry.Name, core.BoundaryPLT, priorityPLT)
 	}
 }
 
@@ -353,28 +359,39 @@ func (s *boundaryScanner) addTailScan() {
 	for _, region := range s.hints.ExecSections {
 		start := region.Address
 		end := region.Address + region.Size
+		cursor := start
 		for _, function := range covered {
 			if function.Address < start || function.Address >= end {
 				continue
+			}
+			if function.Address > cursor {
+				s.scanGap(cursor, function.Address)
 			}
 			funcEnd := function.Address + function.Size
 			if funcEnd > end {
 				funcEnd = end
 			}
-			if funcEnd > start {
-				start = funcEnd
+			if funcEnd > cursor {
+				cursor = funcEnd
 			}
 		}
-		s.scanGap(start, end)
+		if cursor < end {
+			s.scanGap(cursor, end)
+		}
 	}
 }
 
 // scanGap recovers a function start that no symbol reached. A candidate must
-// follow padding or an unconditional branch, because s390x instructions are
-// variable length and a blind scan otherwise lands mid-instruction.
+// follow padding or an unconditional branch/return, because s390x instructions
+// are variable length and a blind scan otherwise lands mid-instruction.
 func (s *boundaryScanner) scanGap(start, end uint64) {
 	padding := true
-	for address := start; address+6 <= end; {
+	steps := 0
+	for address := start; address+2 <= end; {
+		steps++
+		if steps&255 == 0 && s.hints.Context != nil && s.hints.Context.Err() != nil {
+			return
+		}
 		inst, size, ok := s.decode(address)
 		if !ok {
 			padding = true
@@ -382,7 +399,11 @@ func (s *boundaryScanner) scanGap(start, end uint64) {
 			continue
 		}
 		name := nameOf(inst.Op)
-		if isTerminator(name) {
+		if name == "nop" || name == "nopr" || (name == "bcr" && maskOf(instruction{inst: inst}) == 0) || (name == "bc" && maskOf(instruction{inst: inst}) == 0) {
+			address += uint64(size)
+			continue
+		}
+		if isUnconditionalTerminator(inst) {
 			padding = true
 			address += uint64(size)
 			continue
@@ -398,12 +419,12 @@ func (s *boundaryScanner) scanGap(start, end uint64) {
 	}
 }
 
-// plausibleFunctionStart accepts the prologue forms the compilers emit: a stack
-// allocation, a frame store, an address load or a literal load.
+// plausibleFunctionStart accepts standard s390x function prologues:
+// callee-save multi-store (stmg), stack-frame store (stg), stack allocation
+// (aghi/lay), or PC-relative literal pool setup (larl) after padding/return.
 func plausibleFunctionStart(name string) bool {
 	switch name {
-	case "stmg", "stg", "agr", "lgr", "larl", "lay", "ahi", "aghi", "lghi",
-		"brasl", "basr", "tmll", "clgfi":
+	case "stmg", "stg", "aghi", "lay", "larl":
 		return true
 	}
 	return false

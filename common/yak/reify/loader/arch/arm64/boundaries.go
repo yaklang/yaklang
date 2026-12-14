@@ -85,7 +85,13 @@ func (Parser) DiscoverBoundaries(reader *core.ByteReader, hints core.BoundaryHin
 			return core.BoundaryResult{}, err
 		}
 	}
+	beforeScan := len(scanner.entries)
 	scanner.addTailScan()
+	if !hints.Budgeted && len(scanner.entries) > beforeScan {
+		if err := scanner.walkDirectCalls(); err != nil {
+			return core.BoundaryResult{}, err
+		}
+	}
 	scanner.finishRanges()
 
 	functions := make([]core.FunctionBoundary, 0, len(scanner.entries))
@@ -385,49 +391,146 @@ func (s *boundaryScanner) addTailScan() {
 	for _, region := range s.hints.ExecSections {
 		start := region.Address
 		end := region.Address + region.Size
+		cursor := start
 		for _, function := range covered {
 			if function.Address < start || function.Address >= end {
 				continue
+			}
+			if function.Address > cursor {
+				s.scanGap(cursor, function.Address)
 			}
 			funcEnd := function.Address + function.Size
 			if funcEnd > end {
 				funcEnd = end
 			}
-			if funcEnd > start {
-				start = funcEnd
+			if funcEnd > cursor {
+				cursor = funcEnd
 			}
 		}
-		s.scanGap(start, end)
+		if cursor < end {
+			s.scanGap(cursor, end)
+		}
 	}
+}
+
+func (s *boundaryScanner) rawWord(address uint64) (uint32, bool) {
+	region := s.regionFor(address)
+	if region == nil {
+		return 0, false
+	}
+	data := s.regionData(region)
+	offset := address - region.Address
+	if offset+4 > uint64(len(data)) {
+		return 0, false
+	}
+	return binary.LittleEndian.Uint32(data[offset:]), true
+}
+
+func isARM64PrologueHint(raw uint32) bool {
+	// PACIASP (0xd503233f), PACIBSP (0xd503237f), BTI c/j/jc (0xd503245f/9f/df).
+	return raw == 0xd503233f || raw == 0xd503237f || (raw&0xffffff3f) == 0xd503241f
 }
 
 func (s *boundaryScanner) scanGap(start, end uint64) {
+	afterBoundary := true
+	steps := 0
 	for address := start; address+4 <= end; {
+		steps++
+		if steps&255 == 0 && s.hints.Context != nil && s.hints.Context.Err() != nil {
+			return
+		}
+		raw, hasRaw := s.rawWord(address)
+		if hasRaw && isARM64PrologueHint(raw) {
+			if afterBoundary {
+				s.add(address, 0, "", core.BoundaryScan, priorityScan)
+				afterBoundary = false
+			}
+			address += 4
+			continue
+		}
 		inst, ok := s.decode(address)
 		if !ok {
+			afterBoundary = true
 			address += 4
 			continue
 		}
-		if inst.Op == arm64asm.NOP || inst.Op == arm64asm.BRK || inst.Op == arm64asm.HLT {
+		if inst.Op == arm64asm.NOP {
 			address += 4
 			continue
 		}
-		if !plausibleFunctionStart(inst) {
+		if inst.Op == arm64asm.BRK || inst.Op == arm64asm.HLT {
+			afterBoundary = true
 			address += 4
 			continue
 		}
-		s.add(address, 0, "", core.BoundaryScan, priorityScan)
-		address += 16
+		if afterBoundary && isARM64Prologue(inst) {
+			s.add(address, 0, "", core.BoundaryScan, priorityScan)
+			afterBoundary = false
+			address += 4
+			continue
+		}
+		afterBoundary = isARM64BoundaryTerminator(inst)
+		address += 4
 	}
 }
 
-// plausibleFunctionStart accepts the prologue forms clang and gcc emit:
-// a stack allocation, a frame record store, or a direct branch to a helper.
-func plausibleFunctionStart(inst arm64asm.Inst) bool {
+func isARM64BoundaryTerminator(inst arm64asm.Inst) bool {
 	switch inst.Op {
-	case arm64asm.STP, arm64asm.SUB, arm64asm.ADD, arm64asm.MOV, arm64asm.ADRP, arm64asm.B:
+	case arm64asm.RET, arm64asm.BR, arm64asm.BRK, arm64asm.HLT:
 		return true
-	default:
+	case arm64asm.B:
+		// Unconditional B only (conditional B.cond carries Cond in Args[0]).
+		if len(inst.Args) > 0 {
+			if _, isCond := inst.Args[0].(arm64asm.Cond); isCond {
+				return false
+			}
+		}
+		return true
+	}
+	return false
+}
+
+// isARM64Prologue recognizes stack-frame prologues emitted by Clang/GCC/Go:
+// STP ... [sp, #-N]!, SUB sp, sp, #imm, or STR x30, [sp, #-N]!.
+func isARM64Prologue(inst arm64asm.Inst) bool {
+	isSPArg := func(arg arm64asm.Arg) bool {
+		switch r := arg.(type) {
+		case arm64asm.RegSP:
+			name, _, ok := registerSPName(r)
+			return ok && name == "sp"
+		case arm64asm.Reg:
+			return r == arm64asm.SP
+		}
 		return false
 	}
+	switch inst.Op {
+	case arm64asm.STP:
+		for _, arg := range inst.Args {
+			if arg == nil {
+				break
+			}
+			if mem, ok := arg.(arm64asm.MemImmediate); ok && mem.Mode == arm64asm.AddrPreIndex {
+				if baseName, _, ok := registerSPName(mem.Base); ok && baseName == "sp" {
+					if disp, ok := memImmediateDisplacement(mem); ok && disp < 0 {
+						return true
+					}
+				}
+			}
+		}
+	case arm64asm.SUB:
+		if len(inst.Args) >= 2 && isSPArg(inst.Args[0]) && isSPArg(inst.Args[1]) {
+			return true
+		}
+	case arm64asm.STR:
+		if len(inst.Args) >= 2 {
+			if r0, ok := inst.Args[0].(arm64asm.Reg); ok && r0 == arm64asm.X30 {
+				if mem, ok := inst.Args[1].(arm64asm.MemImmediate); ok && mem.Mode == arm64asm.AddrPreIndex {
+					if baseName, _, ok := registerSPName(mem.Base); ok && baseName == "sp" {
+						return true
+					}
+				}
+			}
+		}
+	}
+	return false
 }

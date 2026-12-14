@@ -895,6 +895,9 @@ func parseELFHints(file *elf.File, image *core.Image, bases map[elf.SectionIndex
 			hints.EHFrameAddr = section.Addr
 		}
 	}
+	if file.Machine == elf.EM_ARM {
+		parseARMExidx(file, bases, hints)
+	}
 
 	relocTargets := elfRelocationTargets(file)
 	wordSize := uint64(8)
@@ -1179,4 +1182,50 @@ func elfRelocationTypeName(machine elf.Machine, value uint32) string {
 		}
 	}
 	return fmt.Sprintf("R_%d", value)
+}
+
+// parseARMExidx extracts function entry addresses from the ARM EABI exception
+// index table (.ARM.exidx, SHT_ARM_EXIDX = 0x70000001). Each 8-byte entry
+// begins with a signed 31-bit PC-relative offset (prel31) pointing directly to
+// a function start, allowing stripped ARM32/Thumb-2 binaries without .eh_frame
+// to recover exact function boundaries.
+func parseARMExidx(file *elf.File, bases map[elf.SectionIndex]uint64, hints *core.BoundaryHints) {
+	const shtARMExidx = elf.SectionType(0x70000001)
+	if file == nil || hints == nil || len(hints.ExecSections) == 0 {
+		return
+	}
+	inExec := func(addr uint64) bool {
+		for _, region := range hints.ExecSections {
+			if addr >= region.Address && addr-region.Address < region.Size {
+				return true
+			}
+		}
+		return false
+	}
+	for index, section := range file.Sections {
+		if section.Type != shtARMExidx && section.Name != ".ARM.exidx" {
+			continue
+		}
+		if section.FileSize < 8 {
+			continue
+		}
+		data, err := section.Data()
+		if err != nil || len(data) < 8 {
+			continue
+		}
+		secAddr := section.Addr
+		if base, ok := bases[elf.SectionIndex(index)]; ok && secAddr == 0 {
+			secAddr = base
+		}
+		for off := uint64(0); off+8 <= uint64(len(data)); off += 8 {
+			raw := file.ByteOrder.Uint32(data[off : off+4])
+			// Sign-extend 31-bit prel31 offset relative to the address of the word itself.
+			rel := int32(raw<<1) >> 1
+			entryAddr := secAddr + off
+			target := uint64(int64(entryAddr) + int64(rel))
+			if target != 0 && inExec(target&^1) {
+				hints.FunctionStarts = append(hints.FunctionStarts, target)
+			}
+		}
+	}
 }

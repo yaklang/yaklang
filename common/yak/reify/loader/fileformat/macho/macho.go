@@ -115,10 +115,14 @@ func inspectMachO(reader *core.ByteReader) (*core.Image, core.Target, *core.Boun
 	hints := &core.BoundaryHints{}
 	textAddress, textOffset := uint64(0), uint64(0)
 	var entry *uint64
+	// Pass 1: locate __TEXT first so LC_MAIN and LC_FUNCTION_STARTS work
+	// regardless of load-command order.
 	for _, load := range file.Loads {
 		if segment, ok := load.(*macho.Segment); ok && segment.Name == machoSegmentText {
 			textAddress, textOffset = segment.Addr, segment.Offset
 		}
+	}
+	for _, load := range file.Loads {
 		raw := load.Raw()
 		if len(raw) < 8 {
 			continue
@@ -164,6 +168,12 @@ func inspectMachO(reader *core.ByteReader) (*core.Image, core.Target, *core.Boun
 		})
 		if fileSize == 0 {
 			continue
+		}
+		if section.Seg == machoSegmentText && section.Name == "__eh_frame" && len(hints.EHFrame) == 0 {
+			if data, err := reader.Bytes(sliceOffset+uint64(section.Offset), fileSize); err == nil {
+				hints.EHFrame = data
+				hints.EHFrameAddr = section.Addr
+			}
 		}
 		if section.Flags&(machoAttrPureInstructions|machoAttrSomeInstructions) != 0 {
 			hints.ExecSections = append(hints.ExecSections, core.Region{

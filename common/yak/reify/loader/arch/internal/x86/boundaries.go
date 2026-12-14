@@ -476,10 +476,10 @@ func (s *boundaryScanner) walkFunction(region *core.Region, start, limit uint64)
 				continue
 			}
 			continue
-		case x86asm.RET, x86asm.UD2, x86asm.HLT:
+		case x86asm.RET, x86asm.LRET, x86asm.IRET, x86asm.UD2, x86asm.HLT:
 			continue
 		case x86asm.INT:
-			if imm, ok := inst.Args[0].(x86asm.Imm); ok && imm == 3 {
+			if imm, ok := inst.Args[0].(x86asm.Imm); ok && (imm == 3 || (s.profile.Mode == 16 && imm == 0x20)) {
 				continue
 			}
 		default:
@@ -667,7 +667,7 @@ func (s *boundaryScanner) scanGap(region *core.Region, start, end uint64) error 
 			address++
 			continue
 		}
-		if address%16 != 0 {
+		if s.profile.Mode != 16 && address%16 != 0 {
 			address++
 			continue
 		}
@@ -702,6 +702,13 @@ func (s *boundaryScanner) prologueLen(region *core.Region, address uint64) int {
 		}
 		return 0
 	}
+	if s.profile.Mode == 16 {
+		// Standard 16-bit DOS/real-mode frame prologue: push bp; mov bp, sp.
+		if len(data) >= 3 && data[0] == 0x55 && ((data[1] == 0x89 && data[2] == 0xe5) || (data[1] == 0x8b && data[2] == 0xec)) {
+			return 3
+		}
+		return 0
+	}
 	if s.profile.Mode == 32 {
 		// MSVC 32-bit hotpatch prologue: mov edi, edi; push ebp; mov ebp, esp.
 		if len(data) >= 5 && data[0] == 0x8b && data[1] == 0xff && data[2] == 0x55 &&
@@ -713,6 +720,25 @@ func (s *boundaryScanner) prologueLen(region *core.Region, address uint64) int {
 		}
 		// Standard 32-bit frame prologue: push ebp; mov ebp, esp.
 		if len(data) >= 3 && data[0] == 0x55 && ((data[1] == 0x8b && data[2] == 0xec) || (data[1] == 0x89 && data[2] == 0xe5)) {
+			return 3
+		}
+		// Frameless 32-bit -O2/-fomit-frame-pointer prologues (MinGW/Clang/GCC):
+		//   push ebx/ebp/esi/edi followed by another callee-save push or `sub esp, imm`.
+		if len(data) >= 4 && (data[0] == 0x53 || data[0] == 0x55 || data[0] == 0x56 || data[0] == 0x57) {
+			if (data[1] == 0x83 || data[1] == 0x81) && data[2] == 0xec {
+				return 3
+			}
+			if (data[1] == 0x53 || data[1] == 0x55 || data[1] == 0x56 || data[1] == 0x57) && data[1] != data[0] {
+				if (data[2] == 0x83 || data[2] == 0x81) && data[3] == 0xec {
+					return 4
+				}
+				if data[2] == 0x53 || data[2] == 0x55 || data[2] == 0x56 || data[2] == 0x57 {
+					return 3
+				}
+			}
+		}
+		// Direct `sub esp, imm8/imm32` frameless prologue at an aligned/padded boundary.
+		if len(data) >= 3 && data[0] == 0x83 && data[1] == 0xec && data[2] > 0 && data[2] <= 0x7c && data[2]%4 == 0 {
 			return 3
 		}
 		// MSVC 32-bit SEH prologue: push imm8; push imm32; call __SEH_prolog4.

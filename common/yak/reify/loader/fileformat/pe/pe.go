@@ -164,17 +164,21 @@ func inspectPE(reader *core.ByteReader, options core.LoadOptions) (*core.Image, 
 		if memorySize < uint64(section.Size) {
 			memorySize = uint64(section.Size)
 		}
+		fileSize := uint64(section.Size)
+		if section.Offset == 0 || section.Characteristics&0x00000080 != 0 {
+			fileSize = 0
+		}
 		image.Sections = append(image.Sections, core.Section{
 			Name:           section.Name,
 			FileOffset:     uint64(section.Offset),
-			FileSize:       uint64(section.Size),
+			FileSize:       fileSize,
 			VirtualAddress: address,
 			MemorySize:     memorySize,
 			Flags:          uint64(section.Characteristics),
 			Writable:       section.Characteristics&pe.IMAGE_SCN_MEM_WRITE != 0,
 			Alloc:          section.VirtualAddress != 0,
 		})
-		if section.Size == 0 {
+		if fileSize == 0 {
 			continue
 		}
 		if section.Characteristics&peSectionCode != 0 || section.Characteristics&peSectionExecute != 0 {
@@ -209,6 +213,7 @@ func inspectPE(reader *core.ByteReader, options core.LoadOptions) (*core.Image, 
 	}
 	hints.FunctionStarts = uniqueAddresses(hints.FunctionStarts)
 	parsePEImports(reader, file, image, directories, target.Bits == 64)
+	parsePEIATThunks(reader, &target, image, hints)
 	deriveIAT(image, directories, target.Bits == 64)
 	parsePELoadConfig(reader, file, image, directories, target.Bits == 64)
 	if !options.SkipRelocations {
@@ -764,6 +769,105 @@ func parsePEImports(reader *core.ByteReader, file *pe.File, image *core.Image, d
 	}
 	if total > 0 && iatMin != 0 && iatMax > iatMin {
 		image.IAT = &core.IATInfo{Address: image.Base + uint64(iatMin), Size: uint64(iatMax - iatMin), Source: "import_descriptor"}
+	}
+}
+
+// parsePEIATThunks scans executable sections for 6-byte `jmp [iat_slot]`
+// (FF 25 <disp32>) import jump thunks whose target matches a known IAT slot,
+// recording each thunk as a PLT entry and replacing any synthetic sub_0x...
+// symbol at that address with the imported function name.
+func parsePEIATThunks(reader *core.ByteReader, target *core.Target, image *core.Image, hints *core.BoundaryHints) {
+	if reader == nil || image == nil || hints == nil || len(image.IATSlots) == 0 {
+		return
+	}
+	if target.Architecture != core.ArchAMD64 && target.Architecture != core.Arch386 {
+		return
+	}
+	is64 := target.Architecture == core.ArchAMD64
+	const maxThunkScanBytes = 32 << 20
+	symByAddr := make(map[uint64]int, len(image.Symbols))
+	for i, s := range image.Symbols {
+		if s.Address != 0 {
+			symByAddr[s.Address] = i
+		}
+	}
+	seenPLT := make(map[uint64]bool, len(hints.PLTTargets))
+	for _, p := range hints.PLTTargets {
+		seenPLT[p.Address] = true
+	}
+	const chunkSize = 64 << 10
+	buf := make([]byte, chunkSize+6)
+	var totalScanned uint64
+	for _, sec := range hints.ExecSections {
+		if sec.Size < 6 || totalScanned >= maxThunkScanBytes {
+			continue
+		}
+		limit := sec.Size
+		if totalScanned+limit > maxThunkScanBytes {
+			limit = maxThunkScanBytes - totalScanned
+		}
+		totalScanned += limit
+		for off := uint64(0); off+6 <= limit; {
+			readLen := limit - off
+			if readLen > chunkSize+6 {
+				readLen = chunkSize + 6
+			}
+			n, err := reader.ReadAt(buf[:readLen], int64(sec.Offset+off))
+			if n < 6 {
+				break
+			}
+			data := buf[:n]
+			scanEnd := n - 6
+			if off+uint64(n) < limit {
+				scanEnd = chunkSize - 1
+				if scanEnd > n-6 {
+					scanEnd = n - 6
+				}
+			}
+			for i := 0; i <= scanEnd; i++ {
+				if data[i] != 0xff || data[i+1] != 0x25 {
+					continue
+				}
+				va := sec.Address + off + uint64(i)
+				disp := binary.LittleEndian.Uint32(data[i+2 : i+6])
+				var slot uint64
+				if is64 {
+					slot = uint64(int64(va+6) + int64(int32(disp)))
+				} else {
+					slot = uint64(disp)
+				}
+				name, ok := image.IATSlots[slot]
+				if !ok || name == "" {
+					continue
+				}
+				if !seenPLT[va] {
+					seenPLT[va] = true
+					hints.PLTTargets = append(hints.PLTTargets, core.PLTEntry{Address: va, Name: name})
+				}
+				if idx, exists := symByAddr[va]; exists {
+					cur := &image.Symbols[idx]
+					if cur.Name == "" || strings.HasPrefix(cur.Name, "sub_0x") {
+						cur.Name = name
+						cur.Imported = true
+						cur.Kind = sym.SymbolFunction
+					}
+				} else {
+					symByAddr[va] = len(image.Symbols)
+					image.Symbols = append(image.Symbols, sym.Symbol{
+						Name:     name,
+						Address:  va,
+						Size:     6,
+						Kind:     sym.SymbolFunction,
+						Imported: true,
+					})
+				}
+				i += 5
+			}
+			if err != nil || off+uint64(n) >= limit {
+				break
+			}
+			off += chunkSize
+		}
 	}
 }
 

@@ -109,6 +109,14 @@ func parseCIE(data []byte, idOffset int, order binary.ByteOrder, ptrSize int) (c
 	}
 	augmentation := string(data[pos:augEnd])
 	pos = augEnd + 1
+	if version >= 4 {
+		// DWARF v4+ CIEs carry address_size (1B) and segment_selector_size (1B)
+		// before code_alignment_factor.
+		if pos+2 > len(data) {
+			return cie{}, false
+		}
+		pos += 2
+	}
 	if _, next, ok := readULEB(data, pos); ok {
 		pos = next
 	} else {
@@ -129,7 +137,9 @@ func parseCIE(data []byte, idOffset int, order binary.ByteOrder, ptrSize int) (c
 	} else {
 		return cie{}, false
 	}
-	entry := cie{}
+	// Per LSB/DWARF .eh_frame, omitting 'R' from the CIE augmentation means
+	// FDE initial_location uses DW_EH_PE_absptr (0x00) in target byte order.
+	entry := cie{encoding: 0x00, hasEncoding: true}
 	if len(augmentation) == 0 || augmentation[0] != 'z' {
 		return entry, true
 	}
