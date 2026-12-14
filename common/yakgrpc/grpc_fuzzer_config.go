@@ -14,6 +14,12 @@ func (s *Server) SaveFuzzerConfig(ctx context.Context, req *ypb.SaveFuzzerConfig
 	if req.Data == nil {
 		return nil, utils.Error("empty params")
 	}
+	db := s.GetProjectDatabase()
+	release, err := yakit.BeginWebFuzzerManualSave(db)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
 	var errs error
 	msg := &ypb.DbOperateMessage{
 		TableName:    "WebFuzzerConfig",
@@ -26,7 +32,7 @@ func (s *Server) SaveFuzzerConfig(ctx context.Context, req *ypb.SaveFuzzerConfig
 			Type:   v.Type,
 			Config: v.Config,
 		}
-		count, err := yakit.CreateOrUpdateWebFuzzerConfig(s.GetProjectDatabase(), item)
+		count, err := yakit.CreateOrUpdateWebFuzzerConfig(db, item)
 		msg.EffectRows += count
 		errs = utils.JoinErrors(errs, err)
 	}
@@ -50,7 +56,13 @@ func (s *Server) QueryFuzzerConfig(ctx context.Context, params *ypb.QueryFuzzerC
 }
 
 func (s *Server) DeleteFuzzerConfig(ctx context.Context, req *ypb.DeleteFuzzerConfigRequest) (*ypb.DbOperateMessage, error) {
-	count, err := yakit.DeleteWebFuzzerConfig(s.GetProjectDatabase(), req.GetPageId(), req.GetDeleteAll())
+	db := s.GetProjectDatabase()
+	release, err := yakit.BeginWebFuzzerManualSave(db)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+	count, err := yakit.DeleteWebFuzzerConfig(db, req.GetPageId(), req.GetDeleteAll())
 	if err != nil {
 		return nil, err
 	}

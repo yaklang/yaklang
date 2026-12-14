@@ -254,6 +254,10 @@ func (s *Server) DuplexConnection(stream ypb.Yak_DuplexConnectionServer) error {
 
 	yakit.YakitDuplexConnectionServer.Server(stream.Context(), stream, func(_ context.Context, req *ypb.DuplexConnectionRequest) error {
 		switch req.GetMessageType() {
+		case yakit.WorkspaceSubscribe:
+			yakit.SetServerPushSubscription(id, yakit.WorkspaceEvent, true)
+		case yakit.WorkspaceAck:
+			return yakit.AcknowledgeWorkspace(id, req.GetData())
 		case yakit.ScreenshotSubscribe:
 			yakit.SetServerPushSubscription(id, yakit.ScreenshotRequest, true)
 		case yakit.ScreenshotResponse:
