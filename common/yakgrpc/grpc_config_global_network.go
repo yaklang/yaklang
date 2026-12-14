@@ -83,6 +83,15 @@ func (s *Server) GetGlobalNetworkConfig(ctx context.Context, req *ypb.GetGlobalN
 }
 
 func (s *Server) SetGlobalNetworkConfig(ctx context.Context, req *ypb.GlobalNetworkConfig) (*ypb.Empty, error) {
+	if req == nil {
+		req = &ypb.GlobalNetworkConfig{}
+	}
+	secvecCfg, err := yakit.NormalizeSecvecAutoTagProtoConfig(req.GetSecvecAutoTagConfig())
+	if err != nil {
+		return nil, err
+	}
+	req.SecvecAutoTagConfig = secvecCfg
+
 	defaultBytes, err := json.Marshal(req)
 	if err != nil {
 		return nil, err

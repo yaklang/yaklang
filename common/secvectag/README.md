@@ -119,14 +119,35 @@ if err := tagger.AddVerifiedAllowlist("", []byte("select%20*%20from%20orders%20w
 
 ## 6. 接入 `yaklang` 流量保存链路（`common/yakgrpc/yakit`）
 
-默认**关闭**，可一键开启：
+默认**关闭**，通过 gRPC 全局配置 `GlobalNetworkConfig.SecvecAutoTagConfig` 统一开启、配置与持久化（复用
+`GetGlobalNetworkConfig` / `SetGlobalNetworkConfig` / `ResetGlobalNetworkConfig`）：
+
+```go
+config, _ := client.GetGlobalNetworkConfig(ctx, &ypb.GetGlobalNetworkConfigRequest{})
+config.SecvecAutoTagConfig = &ypb.SecvecAutoTagConfig{
+    Enabled:          true,       // 默认 false
+    Mode:             "fast",     // fast / balanced / full，默认 balanced
+    MinAttackTier:    "T3_High",  // 默认 T2_Review
+    IncludeColorTags: true,       // T4_Critical 追加 YAKIT_COLOR_RED，默认 false
+}
+_, err := client.SetGlobalNetworkConfig(ctx, config)
+
+// 关闭自动打标并恢复默认值
+_, err = client.ResetGlobalNetworkConfig(ctx, &ypb.ResetGlobalNetworkConfigRequest{})
+```
+
+`SetGlobalNetworkConfig` 会先校验 `Mode` / `MinAttackTier`，非法值直接返回错误，不修改持久化配置与运行态。
+仅上述四个字段可通过 gRPC 配置；`EnableLongDocScan`、`EnableRespLongDocScan`、`EnableEdgeGuard`、`IncludeRoleTags`、
+`MaxReqBytes` / `MaxRespBytes`、`SkipStaticAssets` 始终取 `secvectag.DefaultConfig()` 的内部默认值。
+
+进程内 Go 调用与兼容环境变量（显式 gRPC 配置优先）：
 
 ```bash
 YAK_SECVEC_HTTPFLOW_AUTOTAG=1 yak grpc
 ```
 
 ```go
-// 或代码显式开启（会立即构建 tagger，避免首个流量触发模型加载）
+// 代码显式开启（会立即构建 tagger，避免首个流量触发模型加载）
 if err := yakit.EnableHTTPFlowSecvecAutoTag(); err != nil { ... }
 yakit.DisableHTTPFlowSecvecAutoTag()
 
@@ -228,14 +249,15 @@ tags, _ = secvec.TagHTTP(rawReq, rawResp, secvec.mode("balanced"), secvec.minTie
 res, err = secvec.ApplyToHTTPFlow(flow, secvec.includeColorTags(false))
 // 只读分析用 secvec.TagHTTPFlow(flow)，它不会修改 flow
 
-// 6) 聚类 / 白名单 / 全局自动打标开关
+// 6) 聚类 / 白名单
 clusters, _ = secvec.ClusterPayloads(payloads, secvec.similarityThreshold(0.8))
 secvec.AddAllowlist("", "select%20*%20from%20orders%20where%20status%3D1")
 secvec.ClearAllowlist()
-secvec.EnableAutoTag(secvec.mode("fast"), secvec.minTier("T3_High"))
-println(secvec.AutoTagEnabled())
-secvec.DisableAutoTag()
 ```
+
+> 全局自动打标**不再通过 Yak 标准库暴露**。请使用 gRPC `GlobalNetworkConfig.SecvecAutoTagConfig`
+> （`GetGlobalNetworkConfig` / `SetGlobalNetworkConfig` / `ResetGlobalNetworkConfig`）开启、配置与持久化；
+> `secvec.ApplyToHTTPFlow` / `secvec.TagHTTPFlow` 等单流显式打标不受全局开关影响。
 
 | 导出函数 | 说明 |
 | --- | --- |
@@ -250,7 +272,6 @@ secvec.DisableAutoTag()
 | `ApplyToHTTPFlow(flow, opts...)` | 分析并 `flow.AddTag(...)` 写回 |
 | `ClusterPayloads(payloads, opts...)` | 批量载荷无监督聚类打标 |
 | `AddAllowlist(label, payload)` / `ClearAllowlist()` | 默认 Tagger 白名单热更新 |
-| `EnableAutoTag(opts...)` / `DisableAutoTag()` / `AutoTagEnabled()` | `yakit` 全局自动打标开关 |
 | 选项 | `mode` `minTier` `includeRoleTags` `includeColorTags` `enableLongDoc` `enableRespLongDoc` `enableEdgeGuard` `clientIP` `latencyMs` `profile` `topN` `similarityThreshold` |
 
 ---

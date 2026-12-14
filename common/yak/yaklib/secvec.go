@@ -6,11 +6,9 @@ import (
 	"sync"
 
 	"github.com/yaklang/secvec"
-	"github.com/yaklang/yaklang/common/log"
 	"github.com/yaklang/yaklang/common/schema"
 	"github.com/yaklang/yaklang/common/secvectag"
 	"github.com/yaklang/yaklang/common/utils"
-	"github.com/yaklang/yaklang/common/yakgrpc/yakit"
 )
 
 // 本文件把 github.com/yaklang/secvec 的载荷 / 文档 / HTTP 流量分析能力暴露为 Yak 脚本标准库 `secvec.*`。
@@ -902,58 +900,6 @@ func ClearAllowlist() error {
 	return tagger.ClearVerifiedAllowlist()
 }
 
-// EnableAutoTag 打开 yakit 全局自动打标开关：此后写入数据库的 HTTPFlow 都会自动附加
-// `secvec:` 标签；可配合 secvec.mode/minTier 等选项定制
-// 在 yak 中通过 secvec.EnableAutoTag 调用
-// 参数:
-//   - opts: 可选项，见 secvec.TagHTTP（mode/minTier/includeRoleTags/includeColorTags/...）
-//
-// 返回值:
-//   - 错误信息，成功时为 nil
-//
-// Example:
-// ```
-// err = secvec.EnableAutoTag(secvec.mode("fast"), secvec.minTier("T3_High"))
-// assert err == nil, "enable auto tag should succeed"
-// println(secvec.AutoTagEnabled())
-// ```
-func EnableAutoTag(opts ...secvecYakOpt) error {
-	o, err := newSecvecYakOptions(opts)
-	if err != nil {
-		return err
-	}
-	if err := yakit.EnableHTTPFlowSecvecAutoTagWithConfig(o.cfg); err != nil {
-		return err
-	}
-	log.Infof("secvec: yakit global auto tag enabled (mode=%s min_tier=%s)", o.cfg.Mode, o.cfg.MinAttackTier)
-	return nil
-}
-
-// DisableAutoTag 关闭 yakit 全局自动打标开关，已写入的标签不会被移除
-// 在 yak 中通过 secvec.DisableAutoTag 调用
-//
-// Example:
-// ```
-// secvec.DisableAutoTag()
-// assert !secvec.AutoTagEnabled(), "auto tag should be disabled"
-// ```
-func DisableAutoTag() {
-	yakit.DisableHTTPFlowSecvecAutoTag()
-}
-
-// AutoTagEnabled 报告 yakit 全局自动打标开关当前是否开启
-// 在 yak 中通过 secvec.AutoTagEnabled 调用
-// 返回值:
-//   - 是否已开启自动打标
-//
-// Example:
-// ```
-// println(secvec.AutoTagEnabled())
-// ```
-func AutoTagEnabled() bool {
-	return yakit.HTTPFlowSecvecAutoTagEnabled()
-}
-
 var SecvecExports = map[string]interface{}{
 	// 载荷 / 文档分析
 	"AnalyzePayload":     AnalyzePayload,
@@ -969,13 +915,10 @@ var SecvecExports = map[string]interface{}{
 	"TagHTTPFlow":     TagHTTPFlow,
 	"ApplyToHTTPFlow": ApplyToHTTPFlow,
 
-	// 聚类 / 白名单 / 全局自动打标
+	// 聚类 / 白名单
 	"ClusterPayloads": ClusterPayloads,
 	"AddAllowlist":    AddAllowlist,
 	"ClearAllowlist":  ClearAllowlist,
-	"EnableAutoTag":   EnableAutoTag,
-	"DisableAutoTag":  DisableAutoTag,
-	"AutoTagEnabled":  AutoTagEnabled,
 
 	// 选项构造器
 	"mode":                secvecOptWithMode,
