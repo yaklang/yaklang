@@ -33,6 +33,10 @@ func webFuzzerNewTabOptions() []mcp.ToolOption {
 	}
 }
 
+func init() {
+	AddGlobalToolSet(webFuzzerToolSetName, WithModeTools(httpFuzzerTool), WithModeTools(webFuzzerTools))
+}
+
 func webFuzzerTools(mode ServerMode) ToolSetOption {
 	return func(set *ToolSet) {
 		register := func(name, description string, handler ToolHandlerWrapperFunc, write bool, options ...mcp.ToolOption) {

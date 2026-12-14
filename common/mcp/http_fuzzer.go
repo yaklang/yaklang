@@ -14,10 +14,6 @@ import (
 	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
 )
 
-func init() {
-	AddGlobalToolSet("http_fuzzer", WithModeTools(httpFuzzerTool), WithModeTools(webFuzzerTools))
-}
-
 func httpFuzzerTool(mode ServerMode) ToolSetOption {
 	return WithTool(mcp.NewTool("http_fuzzer",
 		mcp.WithDescription(webFuzzerDescription(mode, "http_fuzzer", "Send HTTP requests directly from the backend, with optional fuzztag expansion. This immediately sends network traffic and leaves workspace tabs unchanged. Returns one JSON text entry per response with host, request, response, durationMs and firstByteDurationMs. Individual entries can fail even when the tool call succeeds.", false)),

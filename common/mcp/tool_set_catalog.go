@@ -23,6 +23,17 @@ type MCPToolSetCatalogEntry struct {
 	Runtime bool
 }
 
+const webFuzzerToolSetName = "web_fuzzer"
+
+// Older CLI and Yakit profiles used the standalone tool name for the entire
+// set. Resolve that spelling only for set selectors, never for tool calls.
+func canonicalToolSetName(name string) string {
+	if name == "http_fuzzer" {
+		return webFuzzerToolSetName
+	}
+	return name
+}
+
 // mcpToolSetCatalog is the authoritative inventory and default-startup classification.
 // Order mirrors legacy registration order in MCPCommandUsage.
 var mcpToolSetCatalog = []MCPToolSetCatalogEntry{
@@ -33,7 +44,7 @@ var mcpToolSetCatalog = []MCPToolSetCatalogEntry{
 	{Name: "port_scan", Tier: ToolSetTierDefault, Summary: "Port scan and port-result management (can be slow; still high-frequency)"},
 	{Name: "reverse_shell", Tier: ToolSetTierDefault, Summary: "Generate reverse-shell commands; pairs with reverse_platform"},
 	{Name: "reverse_platform", Tier: ToolSetTierDefault, Summary: "Global reverse, DNSLog, random port, bridge log — core OOB workflow"},
-	{Name: "http_fuzzer", Tier: ToolSetTierDefault, Summary: "Web fuzzer requests and fuzzer tab creation"},
+	{Name: webFuzzerToolSetName, Tier: ToolSetTierDefault, Summary: "http_fuzzer returns individual HTTP responses without changing tabs. Web Fuzzer workspace tools manage saved tabs and groups, run a single tab in Yakit and read task summaries."},
 	{Name: "risk", Tier: ToolSetTierDefault, Summary: "Vulnerability/risk records from scans, MITM, plugins, and OOB"},
 	{Name: "yso", Tier: ToolSetTierDefault, Summary: "Java deserialization (YSO) gadget/class payload generation"},
 	{Name: "syntaxflow", Tier: ToolSetTierDefault, Summary: "SyntaxFlow rule management and code-audit scans"},
@@ -76,6 +87,7 @@ func MCPToolSetCatalog() []MCPToolSetCatalogEntry {
 
 // MCPToolSetTierOf returns the catalog tier for a tool set, or false if unknown.
 func MCPToolSetTierOf(name string) (MCPToolSetTier, bool) {
+	name = canonicalToolSetName(name)
 	for _, entry := range mcpToolSetCatalog {
 		if entry.Name == name {
 			return entry.Tier, true
@@ -137,7 +149,7 @@ var DefaultMCPResourceSets = []string{
 
 // ToolNamesInSet returns sorted tool names registered under a tool set.
 func ToolNamesInSet(setName string) []string {
-	set, ok := globalToolSets[setName]
+	set, ok := globalToolSets[canonicalToolSetName(setName)]
 	if !ok {
 		return nil
 	}

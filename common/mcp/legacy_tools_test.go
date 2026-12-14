@@ -298,7 +298,7 @@ func legacyGeneratedYSOBytesArgs(t *testing.T, srv *mcp.MCPServer) map[string]an
 // expectedLegacyToolSetOrder mirrors MCPCommandUsage tool set registration order.
 var expectedLegacyToolSetOrder = []string{
 	"codec", "cve", "httpflow", "hybrid_scan", "payload", "port_scan",
-	"yak_document", "yak_script", "reverse_shell", "reverse_platform", "http_fuzzer", "brute",
+	"yak_document", "yak_script", "reverse_shell", "reverse_platform", "web_fuzzer", "brute",
 	"subdomain", "crawler", "dynamic", "ssa", "syntaxflow", "risk", "yso", "mitm",
 	"fingerprint", "project_database", "global_hotpatch", "system_proxy", "screenshot",
 }
@@ -342,7 +342,7 @@ func registerAllLegacyToolSetCases() {
 			cases = legacyReverseShellToolCases()
 		case "reverse_platform":
 			cases = legacyReversePlatformToolCases()
-		case "http_fuzzer":
+		case "web_fuzzer":
 			cases = legacyHTTPFuzzerToolCases()
 		case "brute":
 			cases = legacyBruteToolCases()
@@ -1228,7 +1228,7 @@ func legacyReversePlatformToolCases() map[string][]legacyToolCase {
 	}
 }
 
-// --- ToolSet: http_fuzzer ---
+// --- ToolSet: web_fuzzer ---
 
 func legacyHTTPFuzzerToolCases() map[string][]legacyToolCase {
 	return map[string][]legacyToolCase{
@@ -2124,7 +2124,7 @@ func TestLegacyToolSet_ReversePlatform(t *testing.T) {
 }
 
 func TestLegacyToolSet_HttpFuzzer(t *testing.T) {
-	runLegacyToolSetIntegration(t, "http_fuzzer")
+	runLegacyToolSetIntegration(t, "web_fuzzer")
 }
 
 func TestLegacyToolSet_Brute(t *testing.T) {

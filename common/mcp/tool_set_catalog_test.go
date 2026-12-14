@@ -55,7 +55,46 @@ func TestDefaultMCPToolSets_Classification(t *testing.T) {
 func TestDefaultMCPToolCount_IsReasonable(t *testing.T) {
 	count := DefaultMCPToolCount()
 	require.GreaterOrEqual(t, count, 40, "default should cover core workflows")
-	require.LessOrEqual(t, count, 55, "default should stay lean vs full %d tools", len(globalTools))
+	// The original budget of 55 included 9 HTTP Fuzzer tools. The workspace
+	// split those into 16 tools. Keep the budget for unrelated sets unchanged.
+	const otherToolsBudget = 55 - 9
+	webFuzzerTools := ToolNamesInSet("web_fuzzer")
+	require.Len(t, webFuzzerTools, 16)
+	require.LessOrEqual(t, count-len(webFuzzerTools), otherToolsBudget)
+}
+
+func TestWebFuzzerToolSetSelectors(t *testing.T) {
+	const current, legacy = "web_fuzzer", "http_fuzzer"
+	require.Contains(t, DefaultMCPToolSets, current)
+	require.NotContains(t, AllMCPToolSetNames(), legacy)
+	require.True(t, IsDefaultMCPToolSet(legacy))
+	names := ToolNamesInSet(current)
+	require.Equal(t, names, ToolNamesInSet(legacy))
+	require.Contains(t, names, "http_fuzzer")
+	require.NotContains(t, names, "web_fuzzer")
+	for _, name := range names {
+		owner, ok := BuiltinToolSetOf(name)
+		require.True(t, ok)
+		require.Equal(t, current, owner)
+	}
+	for _, selector := range []string{current, legacy} {
+		srv, err := NewMCPServer(WithEnableToolSet(selector))
+		require.NoError(t, err)
+		enabled := listToolNamesFromMCPServer(t, srv)
+		require.Len(t, enabled, len(names))
+		for _, name := range names {
+			require.Contains(t, enabled, name)
+		}
+		srv, err = NewMCPServer(WithEnableDefaultToolSets(), WithDisableToolSet(selector))
+		require.NoError(t, err)
+		filtered := listToolNamesFromMCPServer(t, srv)
+		for _, name := range names {
+			require.NotContains(t, filtered, name)
+		}
+	}
+	srv, err := NewMCPServer(WithEnableTool("http_fuzzer"))
+	require.NoError(t, err)
+	require.Equal(t, map[string]struct{}{"http_fuzzer": {}}, listToolNamesFromMCPServer(t, srv))
 }
 
 func TestBuiltinToolSetOf_DefaultTier(t *testing.T) {

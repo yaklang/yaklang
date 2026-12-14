@@ -40,7 +40,7 @@ func newWebFuzzerToolTestServer(t *testing.T, options ...McpServerOption) (*MCPS
 // A tool's instructions must never send the model to a retired entry point.
 func TestWebFuzzerToolReferencesResolve(t *testing.T) {
 	references := regexp.MustCompile(`\b[a-z]+_web_fuzzer_[a-z_]+\b`)
-	for name, tool := range globalToolSets["http_fuzzer"].Tools {
+	for name, tool := range globalToolSets[webFuzzerToolSetName].Tools {
 		raw, err := json.Marshal(tool.tool)
 		require.NoError(t, err)
 		for _, reference := range references.FindAllString(string(raw), -1) {
