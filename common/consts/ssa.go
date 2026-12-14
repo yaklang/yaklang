@@ -81,23 +81,53 @@ func GetSSADatabaseInfoFromEnv() string {
 	return raw
 }
 
-func GetSSADataBaseInfo() (string, string) {
-	// Only SQLite uses a filesystem path. DSNs (MySQL/Postgres/...) must not be joined with base dir.
-	if SSA_PROJECT_DB_DIALECT == SQLiteExtend || SSA_PROJECT_DB_DIALECT == SQLite {
-		// A file: URI is not a path. Joining it would turn the scheme into a
-		// directory name and drop the query, so the driver would open the file
-		// read-write even though the URI says mode=ro.
-		if !isSQLiteFileURI(SSA_PROJECT_DB_RAW) && !filepath.IsAbs(SSA_PROJECT_DB_RAW) {
-			SSA_PROJECT_DB_RAW = filepath.Join(GetDefaultYakitBaseDir(), SSA_PROJECT_DB_RAW)
-		}
+// ssaDatabasePathPolicy decides what string the driver receives for
+// SSA_PROJECT_DB_RAW. SQLite opens a file, so a relative path has to be
+// resolved against the Yakit base dir; every other dialect receives a
+// connection string, which must reach the driver verbatim.
+type ssaDatabasePathPolicy interface {
+	ResolvePath(baseDir, raw string) string
+}
+
+// sqlitePathPolicy resolves the only dialect whose DSN is a filesystem path.
+type sqlitePathPolicy struct{}
+
+func (sqlitePathPolicy) ResolvePath(baseDir, raw string) string {
+	// A file: URI is not a path. Joining it would turn the scheme into a
+	// directory name and drop the query, so the driver would open the file
+	// read-write even though the URI says mode=ro.
+	if isFileURI(raw) || filepath.IsAbs(raw) {
+		return raw
 	}
+	return filepath.Join(baseDir, raw)
+}
+
+// dsnPathPolicy leaves connection strings untouched.
+type dsnPathPolicy struct{}
+
+func (dsnPathPolicy) ResolvePath(_, raw string) string { return raw }
+
+// ssaDatabasePathPolicyFor is the single place that maps a dialect name to its
+// path semantics.
+func ssaDatabasePathPolicyFor(dialect string) ssaDatabasePathPolicy {
+	switch dialect {
+	case SQLiteExtend, SQLite:
+		return sqlitePathPolicy{}
+	default:
+		return dsnPathPolicy{}
+	}
+}
+
+func GetSSADataBaseInfo() (string, string) {
+	SSA_PROJECT_DB_RAW = ssaDatabasePathPolicyFor(SSA_PROJECT_DB_DIALECT).
+		ResolvePath(GetDefaultYakitBaseDir(), SSA_PROJECT_DB_RAW)
 	return SSA_PROJECT_DB_DIALECT, SSA_PROJECT_DB_RAW
 }
 
-// isSQLiteFileURI reports whether raw is a SQLite URI (file:...). The prefix
-// has to reach the driver: SQLite parses parameters such as mode=ro itself,
-// while the driver strips everything after '?' from a plain path.
-func isSQLiteFileURI(raw string) bool {
+// isFileURI reports whether raw is a file: URI. The prefix has to reach the
+// driver: SQLite parses parameters such as mode=ro itself, while the driver
+// strips everything after '?' from a plain path.
+func isFileURI(raw string) bool {
 	const prefix = "file:"
 	return len(raw) >= len(prefix) && strings.EqualFold(raw[:len(prefix)], prefix)
 }
@@ -115,7 +145,7 @@ func parseDatabaseURL(raw string) (string, string, error) {
 	// because the driver matches "file:" case-sensitively). SQLite understands
 	// the query itself: rewriting file:///tmp/ssa.db?mode=ro as a path would
 	// make the driver drop the query and open the database read-write.
-	if isSQLiteFileURI(raw) {
+	if isFileURI(raw) {
 		return SQLiteExtend, "file:" + raw[len("file:"):], nil
 	}
 
