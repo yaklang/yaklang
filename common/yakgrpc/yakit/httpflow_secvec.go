@@ -1,21 +1,28 @@
 package yakit
 
 import (
+	"fmt"
 	"os"
 	"strings"
 	"sync"
 	"sync/atomic"
 
 	"github.com/yaklang/gorm"
+	"github.com/yaklang/secvec"
 	"github.com/yaklang/yaklang/common/log"
 	"github.com/yaklang/yaklang/common/schema"
 	"github.com/yaklang/yaklang/common/secvectag"
+	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
 )
 
-// SecvecAutoTagEnvName is the single environment switch that turns automatic
-// secvec tagging of persisted HTTP flows on for a whole process:
+// SecvecAutoTagEnvName is the process-level compatibility switch that turns
+// automatic secvec tagging of persisted HTTP flows on for a whole process:
 //
 //	YAK_SECVEC_HTTPFLOW_AUTOTAG=1 yak grpc
+//
+// The primary control is gRPC GlobalNetworkConfig.SecvecAutoTagConfig, which is
+// persisted and applied through ConfigureNetWork. This env switch remains for
+// deployments that only set environment variables.
 //
 // It is intentionally opt-in: tagging appends "secvec:" tags to
 // schema.HTTPFlow.Tags *before* the row is inserted, which means the stored
@@ -58,6 +65,93 @@ func initSecvecAutoTagFromEnv() {
 			log.Errorf("secvec auto tag: enable from %s failed: %v", SecvecAutoTagEnvName, err)
 		}
 	})
+}
+
+// DefaultSecvecAutoTagProtoConfig returns the gRPC representation of
+// secvectag.DefaultConfig() for the fields exposed by GlobalNetworkConfig.
+// Non-exposed tuning knobs (long-document scan, edge guard, caps, ...) always
+// come from secvectag.DefaultConfig() when the tagger is built.
+func DefaultSecvecAutoTagProtoConfig() *ypb.SecvecAutoTagConfig {
+	return &ypb.SecvecAutoTagConfig{
+		Enabled:          false,
+		Mode:             secvectag.ModeBalanced.String(),
+		MinAttackTier:    secvec.TierReview,
+		IncludeColorTags: false,
+	}
+}
+
+// NormalizeSecvecAutoTagProtoConfig validates a gRPC auto-tag config and
+// returns a normalized copy. A nil config maps to the disabled defaults, so
+// older persisted configs keep the feature off after an upgrade.
+func NormalizeSecvecAutoTagProtoConfig(cfg *ypb.SecvecAutoTagConfig) (*ypb.SecvecAutoTagConfig, error) {
+	if cfg == nil {
+		return DefaultSecvecAutoTagProtoConfig(), nil
+	}
+
+	mode := strings.ToLower(strings.TrimSpace(cfg.GetMode()))
+	if mode == "" {
+		mode = secvectag.ModeBalanced.String()
+	}
+	switch mode {
+	case secvectag.ModeFast.String(), secvectag.ModeBalanced.String(), secvectag.ModeFull.String():
+	default:
+		return nil, fmt.Errorf("secvec auto tag: invalid mode %q (want fast|balanced|full)", cfg.GetMode())
+	}
+
+	minTier := strings.TrimSpace(cfg.GetMinAttackTier())
+	if minTier == "" {
+		minTier = secvec.TierReview
+	}
+	switch minTier {
+	case secvec.TierBenign, secvec.TierLowNoise, secvec.TierReview, secvec.TierHigh, secvec.TierCritical:
+	default:
+		return nil, fmt.Errorf("secvec auto tag: invalid min attack tier %q (want T0_Benign|T1_LowNoise|T2_Review|T3_High|T4_Critical)", cfg.GetMinAttackTier())
+	}
+
+	return &ypb.SecvecAutoTagConfig{
+		Enabled:          cfg.GetEnabled(),
+		Mode:             mode,
+		MinAttackTier:    minTier,
+		IncludeColorTags: cfg.GetIncludeColorTags(),
+	}, nil
+}
+
+// ApplySecvecAutoTagProtoConfig validates cfg and applies it to the process-wide
+// auto-tag runtime. Invalid input leaves the current runtime untouched.
+func ApplySecvecAutoTagProtoConfig(cfg *ypb.SecvecAutoTagConfig) error {
+	norm, err := NormalizeSecvecAutoTagProtoConfig(cfg)
+	if err != nil {
+		return err
+	}
+	if !norm.GetEnabled() {
+		DisableHTTPFlowSecvecAutoTag()
+		return nil
+	}
+
+	targetCfg := secvectag.DefaultConfig()
+	targetCfg.Mode = secvecTagModeFromString(norm.GetMode())
+	targetCfg.MinAttackTier = norm.GetMinAttackTier()
+	targetCfg.IncludeColorTags = norm.GetIncludeColorTags()
+
+	if HTTPFlowSecvecAutoTagEnabled() {
+		if tagger, ok := CurrentSecvecTagger(); ok && tagger != nil && tagger.Config() == targetCfg {
+			return nil
+		}
+	}
+	return EnableHTTPFlowSecvecAutoTagWithConfig(targetCfg)
+}
+
+// secvecTagModeFromString maps a normalized mode string to a secvectag.TagMode.
+// Callers must normalize/validate the string first.
+func secvecTagModeFromString(mode string) secvectag.TagMode {
+	switch strings.ToLower(strings.TrimSpace(mode)) {
+	case secvectag.ModeFast.String():
+		return secvectag.ModeFast
+	case secvectag.ModeFull.String():
+		return secvectag.ModeFull
+	default:
+		return secvectag.ModeBalanced
+	}
 }
 
 // EnableHTTPFlowSecvecAutoTag turns on automatic secvec tagging of every

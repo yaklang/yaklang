@@ -9,9 +9,11 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"github.com/yaklang/gorm"
+	"github.com/yaklang/secvec"
 	"github.com/yaklang/yaklang/common/consts"
 	"github.com/yaklang/yaklang/common/schema"
 	"github.com/yaklang/yaklang/common/secvectag"
+	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
 )
 
 // newSecvecTestDB opens an isolated sqlite project DB for the auto-tag tests.
@@ -298,4 +300,130 @@ func TestHTTPFlowSecvecAutoTag_EnvSwitch(t *testing.T) {
 	// Disabling explicitly must win over a still-set env variable.
 	DisableHTTPFlowSecvecAutoTag()
 	require.False(t, HTTPFlowSecvecAutoTagEnabled())
+}
+
+func TestNormalizeSecvecAutoTagProtoConfig(t *testing.T) {
+	def, err := NormalizeSecvecAutoTagProtoConfig(nil)
+	require.NoError(t, err)
+	require.Equal(t, DefaultSecvecAutoTagProtoConfig(), def)
+	require.False(t, def.GetEnabled())
+	require.Equal(t, "balanced", def.GetMode())
+	require.Equal(t, secvec.TierReview, def.GetMinAttackTier())
+	require.False(t, def.GetIncludeColorTags())
+
+	cfg := &ypb.SecvecAutoTagConfig{
+		Enabled:          true,
+		Mode:             "  FAST ",
+		MinAttackTier:    " T3_High ",
+		IncludeColorTags: true,
+	}
+	norm, err := NormalizeSecvecAutoTagProtoConfig(cfg)
+	require.NoError(t, err)
+	require.Equal(t, &ypb.SecvecAutoTagConfig{
+		Enabled:          true,
+		Mode:             "fast",
+		MinAttackTier:    secvec.TierHigh,
+		IncludeColorTags: true,
+	}, norm)
+	// Normalization must not mutate the caller's proto.
+	require.Equal(t, "  FAST ", cfg.GetMode())
+	require.Equal(t, " T3_High ", cfg.GetMinAttackTier())
+
+	empty, err := NormalizeSecvecAutoTagProtoConfig(&ypb.SecvecAutoTagConfig{Enabled: true})
+	require.NoError(t, err)
+	require.Equal(t, &ypb.SecvecAutoTagConfig{
+		Enabled:       true,
+		Mode:          "balanced",
+		MinAttackTier: secvec.TierReview,
+	}, empty)
+
+	for _, mode := range []string{"nope", "BALANCED2", "fastest"} {
+		_, err := NormalizeSecvecAutoTagProtoConfig(&ypb.SecvecAutoTagConfig{Mode: mode})
+		require.ErrorContains(t, err, "invalid mode")
+	}
+	for _, tier := range []string{"T5_Critical", "critical", "T3"} {
+		_, err := NormalizeSecvecAutoTagProtoConfig(&ypb.SecvecAutoTagConfig{MinAttackTier: tier})
+		require.ErrorContains(t, err, "invalid min attack tier")
+	}
+}
+
+func TestApplySecvecAutoTagProtoConfig(t *testing.T) {
+	DisableHTTPFlowSecvecAutoTag()
+	t.Cleanup(DisableHTTPFlowSecvecAutoTag)
+
+	require.NoError(t, ApplySecvecAutoTagProtoConfig(nil))
+	require.False(t, HTTPFlowSecvecAutoTagEnabled())
+
+	require.NoError(t, ApplySecvecAutoTagProtoConfig(&ypb.SecvecAutoTagConfig{
+		Enabled:          true,
+		Mode:             " Fast ",
+		MinAttackTier:    " T3_High ",
+		IncludeColorTags: true,
+	}))
+	require.True(t, HTTPFlowSecvecAutoTagEnabled())
+	tagger, ok := CurrentSecvecTagger()
+	require.True(t, ok)
+	require.NotNil(t, tagger)
+	require.Equal(t, secvectag.ModeFast, tagger.Config().Mode)
+	require.Equal(t, secvec.TierHigh, tagger.Config().MinAttackTier)
+	require.True(t, tagger.Config().IncludeColorTags)
+	// Non-exposed knobs keep secvectag.DefaultConfig() defaults.
+	require.True(t, tagger.Config().EnableLongDocScan)
+	require.False(t, tagger.Config().EnableRespLongDocScan)
+	require.False(t, tagger.Config().EnableEdgeGuard)
+	require.False(t, tagger.Config().IncludeRoleTags)
+	require.Equal(t, secvectag.DefaultConfig().MaxReqBytes, tagger.Config().MaxReqBytes)
+	require.Equal(t, secvectag.DefaultConfig().MaxRespBytes, tagger.Config().MaxRespBytes)
+	require.True(t, tagger.Config().SkipStaticAssets)
+
+	// Re-applying the same normalized config must reuse the existing tagger.
+	require.NoError(t, ApplySecvecAutoTagProtoConfig(&ypb.SecvecAutoTagConfig{
+		Enabled:          true,
+		Mode:             "fast",
+		MinAttackTier:    secvec.TierHigh,
+		IncludeColorTags: true,
+	}))
+	sameTagger, ok := CurrentSecvecTagger()
+	require.True(t, ok)
+	require.Same(t, tagger, sameTagger)
+
+	// A real config change must rebuild the tagger.
+	require.NoError(t, ApplySecvecAutoTagProtoConfig(&ypb.SecvecAutoTagConfig{
+		Enabled:       true,
+		Mode:          "balanced",
+		MinAttackTier: secvec.TierCritical,
+	}))
+	changedTagger, ok := CurrentSecvecTagger()
+	require.True(t, ok)
+	require.NotSame(t, tagger, changedTagger)
+	require.Equal(t, secvectag.ModeBalanced, changedTagger.Config().Mode)
+	require.Equal(t, secvec.TierCritical, changedTagger.Config().MinAttackTier)
+	require.False(t, changedTagger.Config().IncludeColorTags)
+
+	// Invalid input must fail without touching the current runtime.
+	require.ErrorContains(t, ApplySecvecAutoTagProtoConfig(&ypb.SecvecAutoTagConfig{
+		Enabled: true,
+		Mode:    "nope",
+	}), "invalid mode")
+	afterInvalidMode, ok := CurrentSecvecTagger()
+	require.True(t, ok)
+	require.Same(t, changedTagger, afterInvalidMode)
+	require.True(t, HTTPFlowSecvecAutoTagEnabled())
+
+	require.ErrorContains(t, ApplySecvecAutoTagProtoConfig(&ypb.SecvecAutoTagConfig{
+		Enabled:       true,
+		MinAttackTier: "T5_Critical",
+	}), "invalid min attack tier")
+	afterInvalidTier, ok := CurrentSecvecTagger()
+	require.True(t, ok)
+	require.Same(t, changedTagger, afterInvalidTier)
+
+	// Disabling stops the persistence hook.
+	require.NoError(t, ApplySecvecAutoTagProtoConfig(&ypb.SecvecAutoTagConfig{Enabled: false}))
+	require.False(t, HTTPFlowSecvecAutoTagEnabled())
+
+	db := newSecvecTestDB(t)
+	flow := secvecSQLiFlow()
+	require.NoError(t, InsertHTTPFlow(db, flow))
+	assertNoSecvecTags(t, flow)
 }
