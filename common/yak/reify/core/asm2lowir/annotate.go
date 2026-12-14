@@ -39,7 +39,7 @@ func annotateSymbols(a *core.Artifact, ir *core.LowIR) {
 				if (!isCall && !isExternalTailJump) || len(instruction.Operands) == 0 {
 					continue
 				}
-				if hasRelocs {
+				if isCall && hasRelocs {
 					if name := relocationCallName(a, instruction.Address); name != "" {
 						instruction.Operands[0] = core.Operand{Kind: core.OperandSymbol, Name: name}
 						continue
@@ -59,6 +59,9 @@ func annotateSymbols(a *core.Artifact, ir *core.LowIR) {
 						instruction.Operands[0] = core.Operand{Kind: core.OperandSymbol, Name: name}
 					}
 				case core.OperandValue:
+					if !isCall {
+						continue
+					}
 					if !defsLoaded {
 						definitions = populateValueDefinitions(definitions, function)
 						defsLoaded = true
