@@ -26,6 +26,7 @@ func TestCreateWebFuzzerTabToolRegistered(t *testing.T) {
 		"create_web_fuzzer_tabs", "create_web_fuzzer_group", "update_web_fuzzer_tab", "update_web_fuzzer_group",
 		"move_web_fuzzer_tabs", "set_web_fuzzer_group_tabs", "close_web_fuzzer_tabs", "delete_web_fuzzer_group",
 		"get_web_fuzzer_tab", "get_web_fuzzer_group", "list_web_fuzzer_tabs", "list_web_fuzzer_groups", "get_web_fuzzer_workspace",
+		"list_web_fuzzer_sequences", "get_web_fuzzer_sequence", "rename_web_fuzzer_sequence_step", "clear_web_fuzzer_sequence",
 		"execute_web_fuzzer_tab", "query_web_fuzzer_execution_result",
 	} {
 		if _, exists := set.Tools[name]; !exists {
@@ -36,7 +37,7 @@ func TestCreateWebFuzzerTabToolRegistered(t *testing.T) {
 		require.NotContains(t, set.Tools, retired)
 		require.Nil(t, GetBuiltinToolByName(retired))
 	}
-	require.Len(t, set.Tools, 16)
+	require.Len(t, set.Tools, 20)
 
 	if _, exists := set.Tools["http_fuzzer"]; !exists {
 		t.Fatalf("tool not registered: http_fuzzer")

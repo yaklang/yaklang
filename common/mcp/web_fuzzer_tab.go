@@ -710,8 +710,12 @@ func deleteWebFuzzerGroup(
 }
 
 func loadWebFuzzerState(ctx context.Context, s *MCPServer) (*webFuzzerState, error) {
+	return loadWebFuzzerSnapshot(ctx, s, false)
+}
+
+func loadWebFuzzerSnapshot(ctx context.Context, s *MCPServer, includeSequence bool) (*webFuzzerState, error) {
 	var configs []*ypb.FuzzerConfig
-	snapshot, write, err := workspaceSnapshot(ctx, s)
+	snapshot, write, err := workspaceSnapshot(ctx, s, includeSequence)
 	if err != nil {
 		return nil, err
 	}

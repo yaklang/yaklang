@@ -56,10 +56,10 @@ func TestDefaultMCPToolCount_IsReasonable(t *testing.T) {
 	count := DefaultMCPToolCount()
 	require.GreaterOrEqual(t, count, 40, "default should cover core workflows")
 	// The original budget of 55 included 9 HTTP Fuzzer tools. The workspace
-	// split those into 16 tools. Keep the budget for unrelated sets unchanged.
+	// now includes Sequence metadata tools. Keep the budget for unrelated sets unchanged.
 	const otherToolsBudget = 55 - 9
 	webFuzzerTools := ToolNamesInSet("web_fuzzer")
-	require.Len(t, webFuzzerTools, 16)
+	require.Len(t, webFuzzerTools, 20)
 	require.LessOrEqual(t, count-len(webFuzzerTools), otherToolsBudget)
 }
 

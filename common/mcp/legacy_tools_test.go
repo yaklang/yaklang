@@ -1256,6 +1256,10 @@ func legacyHTTPFuzzerToolCases() map[string][]legacyToolCase {
 		"get_web_fuzzer_group":              {{name: "reject_missing_group_id", args: map[string]any{}, wantErr: true, errContains: []string{"groupId"}}},
 		"list_web_fuzzer_tabs":              {{name: "reject_invalid_scope", args: map[string]any{"scope": "invalid"}, wantErr: true, errContains: []string{"scope"}}},
 		"list_web_fuzzer_groups":            {{name: "reject_invalid_limit", args: map[string]any{"limit": -1}, wantErr: true, errContains: []string{"limit"}}},
+		"list_web_fuzzer_sequences":         {{name: "reject_negative_offset", args: map[string]any{"offset": -1}, wantErr: true, errContains: []string{"offset"}}},
+		"get_web_fuzzer_sequence":           {{name: "reject_missing_group", args: map[string]any{}, wantErr: true, errContains: []string{"groupId"}}},
+		"rename_web_fuzzer_sequence_step":   {{name: "reject_missing_group", args: map[string]any{}, wantErr: true, errContains: []string{"groupId"}}},
+		"clear_web_fuzzer_sequence":         {{name: "reject_unconfirmed_clear", args: map[string]any{}, wantErr: true, errContains: []string{"confirm"}}},
 		"get_web_fuzzer_workspace":          {{name: "reject_nested_depth", args: map[string]any{"depth": 3}, wantErr: true, errContains: []string{"depth"}}},
 	}
 }

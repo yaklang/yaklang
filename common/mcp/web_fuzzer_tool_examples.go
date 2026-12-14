@@ -27,6 +27,18 @@ var webFuzzerToolExamples = map[string][]webFuzzerToolExample{
 	"list_web_fuzzer_groups": {
 		{"Find groups while inspecting global color usage", `{"nameContains":"Login","limit":50}`},
 	},
+	"list_web_fuzzer_sequences": {
+		{"List saved Sequences", `{"limit":20}`},
+	},
+	"get_web_fuzzer_sequence": {
+		{"Read step labels", `{"groupId":"login-group"}`},
+	},
+	"rename_web_fuzzer_sequence_step": {
+		{"Rename a saved step", `{"groupId":"login-group","stepId":"step-1","name":"Review"}`},
+	},
+	"clear_web_fuzzer_sequence": {
+		{"Clear saved steps and retain the tabs", `{"groupId":"login-group","confirm":true}`},
+	},
 	"get_web_fuzzer_workspace": {
 		{"Inspect the tree including group members", `{"depth":2}`},
 	},

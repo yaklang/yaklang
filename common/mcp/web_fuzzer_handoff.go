@@ -105,7 +105,7 @@ func (op *workspaceWrite) checkProject(s *MCPServer) error {
 }
 
 // Reads and writes share this snapshot, taken after Ready flushed the editor.
-func workspaceSnapshot(ctx context.Context, s *MCPServer) (yakit.WebFuzzerSnapshot, *workspaceWrite, error) {
+func workspaceSnapshot(ctx context.Context, s *MCPServer, includeSequence bool) (yakit.WebFuzzerSnapshot, *workspaceWrite, error) {
 	op, _ := ctx.Value(workspaceWriteKey{}).(*workspaceWrite)
 	db := s.getProjectDatabase()
 	if op != nil {
@@ -114,7 +114,7 @@ func workspaceSnapshot(ctx context.Context, s *MCPServer) (yakit.WebFuzzerSnapsh
 		}
 		db = op.db
 	}
-	snapshot, err := yakit.ReadWebFuzzerSnapshot(db, false)
+	snapshot, err := yakit.ReadWebFuzzerSnapshot(db, includeSequence)
 	if err != nil {
 		return snapshot, nil, err
 	}
