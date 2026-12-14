@@ -69,11 +69,15 @@ var webFuzzerToolExamples = map[string][]webFuzzerToolExample{
 	},
 }
 
-func webFuzzerExampleDescription(name string) string {
+func webFuzzerExampleDescription(name string, includeRevision bool) string {
 	var description strings.Builder
-	description.WriteString("\nExamples below are JSON arguments. Replace sample existing IDs/taskId with values returned by queries or creation/execution; example.test is a placeholder target.\n")
+	description.WriteString("\nExamples use placeholder IDs and values.\n")
 	for _, example := range webFuzzerToolExamples[name] {
-		description.WriteString(example.Purpose + ":\n" + example.Arguments + "\n")
+		args := example.Arguments
+		if includeRevision {
+			args = `{"expectedRevision":"<workspaceRevision>",` + strings.TrimPrefix(args, "{")
+		}
+		description.WriteString(example.Purpose + "\n" + args + "\n")
 	}
 	return description.String()
 }

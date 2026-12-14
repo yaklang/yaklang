@@ -16,7 +16,13 @@ import (
 // Inspect the actual tools/list response: external clients never see Go comments
 // or the separate UI i18n descriptions. Examples must pass the advertised schema.
 func TestWebFuzzerDocumentationOnMCPWire(t *testing.T) {
-	srv, err := NewMCPServer(WithEnableAllToolSets())
+	for _, mode := range []ServerMode{ModeHeadless, ModeInteractive} {
+		t.Run(string(mode), func(t *testing.T) { checkWebFuzzerWireMode(t, mode) })
+	}
+}
+
+func checkWebFuzzerWireMode(t *testing.T, mode ServerMode) {
+	srv, err := NewMCPServer(WithEnableAllToolSets(), WithMode(mode))
 	require.NoError(t, err)
 	testServer := mcpserver.NewTestServer(srv.server)
 	defer testServer.Close()
@@ -48,12 +54,31 @@ func TestWebFuzzerDocumentationOnMCPWire(t *testing.T) {
 	for _, tool := range response.Result.Tools {
 		examples, relevant := webFuzzerToolExamples[tool.Name]
 		if !relevant {
+			require.NotContains(t, tool.Description, "Interactive mode. ")
+			require.NotContains(t, tool.Description, "Headless mode. ")
 			continue
 		}
 		seen[tool.Name] = true
 		t.Run(tool.Name, func(t *testing.T) {
 			require.NotEmpty(t, examples)
 			checkWebFuzzerParameterDocs(t, tool.Name, tool.InputSchema)
+			require.True(t, strings.HasPrefix(tool.Description, map[ServerMode]string{ModeInteractive: "Interactive mode.", ModeHeadless: "Headless mode."}[mode]))
+			properties := tool.InputSchema["properties"].(map[string]any)
+			_, write := properties["expectedRevision"]
+			if mode == ModeHeadless && tool.Name == "execute_web_fuzzer_tab" {
+				require.Contains(t, tool.Description, "Unavailable")
+				require.NotContains(t, tool.Description, "Examples")
+				return
+			}
+			if write {
+				if mode == ModeInteractive {
+					require.Contains(t, tool.InputSchema["required"], "expectedRevision")
+					require.Contains(t, tool.Description, "changedBy=user")
+				} else {
+					require.NotContains(t, tool.InputSchema["required"], "expectedRevision")
+					require.Contains(t, tool.Description, "not_attached")
+				}
+			}
 			compiler := jsonschema.NewCompiler()
 			require.NoError(t, compiler.AddResource("tool.json", tool.InputSchema))
 			compiled, err := compiler.Compile("tool.json")
@@ -61,8 +86,13 @@ func TestWebFuzzerDocumentationOnMCPWire(t *testing.T) {
 			for _, example := range examples {
 				var args map[string]any
 				require.NoError(t, json.Unmarshal([]byte(example.Arguments), &args), example.Purpose)
+				published := example.Arguments
+				if mode == ModeInteractive && write {
+					published = strings.Replace(published, "{", `{"expectedRevision":"<workspaceRevision>",`, 1)
+					args["expectedRevision"] = "<workspaceRevision>"
+				}
 				require.NoError(t, compiled.Validate(args), example.Purpose)
-				require.Contains(t, tool.Description, example.Arguments, "example must reach the external client")
+				require.Contains(t, tool.Description, published, "example must reach the external client")
 			}
 		})
 	}
@@ -124,7 +154,7 @@ func TestWebFuzzerDocumentationExamplesRun(t *testing.T) {
 				if name == "create_web_fuzzer_tabs" || name == "create_web_fuzzer_group" {
 					require.NotEmpty(t, result["tabIds"])
 					require.Equal(t, true, result["persisted"])
-					require.Equal(t, "pending", result["uiSync"])
+					require.Equal(t, "not_attached", result["uiSync"])
 				} else if name == "get_web_fuzzer_tab" || name == "get_web_fuzzer_group" {
 					require.NotEmpty(t, result["node"])
 				} else if name == "list_web_fuzzer_tabs" || name == "list_web_fuzzer_groups" {

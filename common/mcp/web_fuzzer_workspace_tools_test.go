@@ -6,6 +6,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/stretchr/testify/require"
+	"github.com/yaklang/yaklang/common/consts"
 	"github.com/yaklang/yaklang/common/yakgrpc/yakit"
 	"github.com/yaklang/yaklang/common/yakgrpc/ypb"
 )
@@ -20,7 +21,7 @@ func TestWebFuzzerTabRejectsReservedIDs(t *testing.T) {
 func TestWebFuzzerWorkspaceToolsLifecycle(t *testing.T) {
 	yakit.GuardConfigurationForTest(t)
 	yakit.CallPostInitDatabase()
-	srv, err := NewMCPServer(WithEnableAllToolSets())
+	srv, err := NewMCPServer(WithEnableAllToolSets(), WithDatabaseProvider(nil, consts.GetGormProjectDatabase))
 	require.NoError(t, err)
 	require.NoError(t, srv.BindLocalGRPCClient())
 	ctx := context.Background()
@@ -91,7 +92,7 @@ func TestWebFuzzerWorkspaceToolsLifecycle(t *testing.T) {
 }
 
 func TestWebFuzzerWorkspaceToolsRejectAmbiguousAndEmptyGroups(t *testing.T) {
-	srv, err := NewMCPServer(WithEnableAllToolSets())
+	srv, err := NewMCPServer(WithEnableAllToolSets(), WithDatabaseProvider(nil, consts.GetGormProjectDatabase))
 	require.NoError(t, err)
 	for _, args := range []map[string]any{
 		{"groupName": "empty"},
@@ -105,10 +106,28 @@ func TestWebFuzzerWorkspaceToolsRejectAmbiguousAndEmptyGroups(t *testing.T) {
 	require.ErrorContains(t, err, "tabDisposition")
 }
 
+func TestWebFuzzerListTabsWithInvalidParent(t *testing.T) {
+	srv, ctx := newWebFuzzerToolTestServer(t)
+	const cache = `[
+		{"id":"bad-parent-group","sortFieId":"bad"},
+		{"id":"valid-child","groupId":"bad-parent-group","sortFieId":2},
+		{"id":"valid-root","sortFieId":1}
+	]`
+	_, err := srv.grpcClient.SetProjectKey(ctx, &ypb.SetKeyRequest{Key: yakit.WebFuzzerCacheProjectKey, Value: cache})
+	require.NoError(t, err)
+	page := invokeWebFuzzerTool(t, ctx, srv, "list_web_fuzzer_tabs", nil)
+	require.Len(t, page["invalidItems"], 1)
+	items := page["items"].([]any)
+	require.Len(t, items, 2)
+	require.Equal(t, "valid-root", items[0].(map[string]any)["tabId"])
+	require.Equal(t, "valid-child", items[1].(map[string]any)["tabId"])
+	require.Equal(t, "bad-parent-group", items[1].(map[string]any)["groupId"])
+}
+
 func TestCreateWebFuzzerTabRejectsSavedOnlyID(t *testing.T) {
 	yakit.GuardConfigurationForTest(t)
 	yakit.CallPostInitDatabase()
-	srv, err := NewMCPServer(WithEnableAllToolSets())
+	srv, err := NewMCPServer(WithEnableAllToolSets(), WithDatabaseProvider(nil, consts.GetGormProjectDatabase))
 	require.NoError(t, err)
 	require.NoError(t, srv.BindLocalGRPCClient())
 	ctx := context.Background()
