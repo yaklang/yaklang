@@ -151,8 +151,10 @@ func (cfg *MCPServerConfig) ApplyConfig(s *MCPServer) {
 
 			tool := yakcliconvert.ConvertCliParameterToTool(toolName, prog)
 			s.server.AddTool(tool, s.execYakScriptWrapper(toolName, content))
+			delete(tools, toolName) // This name now belongs to a script.
 		}
 	}
+	s.server.SetInstructions(cfg.toolSetInstructions(tools))
 }
 
 type McpServerOption func(*MCPServerConfig) error

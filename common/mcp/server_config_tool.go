@@ -3,6 +3,8 @@ package mcp
 import (
 	"context"
 	"maps"
+	"sort"
+	"strings"
 
 	"github.com/samber/lo"
 	"github.com/yaklang/yaklang/common/mcp/mcp-go/mcp"
@@ -52,7 +54,30 @@ var (
 )
 
 type ToolSet struct {
-	Tools map[string]*ToolWithHandler
+	Tools        map[string]*ToolWithHandler
+	instructions func(ServerMode, map[string]bool) string
+}
+
+// Only describe tools still owned by the set after filtering and overrides.
+// A server can expose a subset or just a single tool from a set.
+func (cfg *MCPServerConfig) toolSetInstructions(tools map[string]*ToolWithHandler) string {
+	var sections []string
+	for _, set := range cfg.toolSets {
+		if set.instructions == nil {
+			continue
+		}
+		active := make(map[string]bool)
+		for name, member := range set.Tools {
+			if tools[name] == member {
+				active[name] = true
+			}
+		}
+		if len(active) > 0 {
+			sections = append(sections, set.instructions(cfg.mode, active))
+		}
+	}
+	sort.Strings(sections)
+	return strings.Join(sections, "\n\n")
 }
 
 type ToolSetOption func(*ToolSet)
