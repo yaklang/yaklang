@@ -99,7 +99,7 @@ func checkWebFuzzerWireMode(t *testing.T, mode ServerMode) {
 	for name := range webFuzzerToolExamples {
 		require.True(t, seen[name], "documented tool missing from tools/list: %s", name)
 	}
-	for name := range globalToolSets["http_fuzzer"].Tools {
+	for name := range globalToolSets[webFuzzerToolSetName].Tools {
 		require.NotEmpty(t, webFuzzerToolExamples[name], "tool has no public example: %s", name)
 	}
 }

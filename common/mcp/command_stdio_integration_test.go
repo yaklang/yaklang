@@ -85,7 +85,7 @@ func testMCPStdioWorkspace(t *testing.T, binary string, entryArgs []string) {
 		for _, tool := range replies[2].Result.Tools {
 			descriptions[tool.Name] = tool.Description
 		}
-		for _, name := range ToolNamesInSet("http_fuzzer") {
+		for _, name := range ToolNamesInSet(webFuzzerToolSetName) {
 			require.Contains(t, descriptions[name], "Headless mode.", "missing or incorrect CLI tool %s", name)
 		}
 		results := make(map[string]map[string]any)

@@ -127,7 +127,7 @@ func withAITools(setName string, tools ...*aitool.Tool) McpServerOption {
 		target := cfg.extraAITools
 		if setName != "" {
 			set := &ToolSet{Tools: make(map[string]*ToolWithHandler)}
-			cfg.toolSets[setName] = set
+			cfg.toolSets[canonicalToolSetName(setName)] = set
 			target = set.Tools
 		}
 		for _, t := range tools {

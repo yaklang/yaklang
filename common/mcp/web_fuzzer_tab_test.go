@@ -18,9 +18,9 @@ import (
 )
 
 func TestCreateWebFuzzerTabToolRegistered(t *testing.T) {
-	set, ok := globalToolSets["http_fuzzer"]
+	set, ok := globalToolSets[webFuzzerToolSetName]
 	if !ok {
-		t.Fatalf("http_fuzzer tool set not registered")
+		t.Fatalf("web_fuzzer tool set not registered")
 	}
 	for _, name := range []string{
 		"create_web_fuzzer_tabs", "create_web_fuzzer_group", "update_web_fuzzer_tab", "update_web_fuzzer_group",
@@ -172,7 +172,7 @@ func TestQueryWebFuzzerExecutionResultReturnsResponseMetadataWithoutBody(t *test
 }
 
 func TestWebFuzzerGroupToolSchemaEncouragesConciseColoredGroups(t *testing.T) {
-	set := globalToolSets["http_fuzzer"]
+	set := globalToolSets[webFuzzerToolSetName]
 	require.NotNil(t, set)
 	for _, testCase := range []struct {
 		toolName, colorField string
