@@ -30,6 +30,13 @@ type boundary struct {
 	priority boundaryPriority
 }
 
+type scannerChunk struct {
+	region uint64
+	start  uint64
+	size   uint64
+	buf    []byte
+}
+
 type boundaryScanner struct {
 	ctx         context.Context
 	profile     Profile
@@ -39,10 +46,8 @@ type boundaryScanner struct {
 	entries     map[uint64]*boundary
 	sortedAddrs []uint64
 	pending     []uint64
-	chunkRegion uint64
-	chunkStart  uint64
-	chunkLen    uint64
-	chunkBuf    []byte
+	chunks      [16]scannerChunk
+	chunkNext   int
 	visitedBits []uint64
 	work        []uint64
 	calls       []uint64
@@ -51,7 +56,7 @@ type boundaryScanner struct {
 }
 
 const (
-	scannerChunkSize     = 1 << 20
+	scannerChunkSize     = 1 << 18
 	maxVisitedBitsetSpan = 65536
 )
 
@@ -90,24 +95,31 @@ func discoverBoundaries(profile Profile, reader *core.ByteReader, hints core.Bou
 	if entry := image.Entry; entry != nil {
 		scanner.add(*entry, 0, "", core.BoundaryEntry, priorityEntry)
 	}
-	if !hints.Budgeted {
+	var execBytes uint64
+	for _, region := range hints.ExecSections {
+		execBytes += region.Size
+	}
+	largeWellIndexed := execBytes > 16<<20 && scanner.stats.EHFrame+scanner.stats.Symbol+scanner.stats.FunctionStart >= 4096
+	if !hints.Budgeted && !largeWellIndexed {
 		if err := scanner.walkDirectCalls(); err != nil {
 			return core.BoundaryResult{}, err
 		}
 	}
 	scanner.finishRanges()
-	beforeScan := len(scanner.entries)
-	if err := scanner.addTailScan(); err != nil {
-		return core.BoundaryResult{}, err
-	}
-	if !hints.Budgeted && len(scanner.entries) > beforeScan {
-		if err := scanner.walkDirectCalls(); err != nil {
+	if !largeWellIndexed {
+		beforeScan := len(scanner.entries)
+		if err := scanner.addTailScan(); err != nil {
 			return core.BoundaryResult{}, err
 		}
+		if !hints.Budgeted && len(scanner.entries) > beforeScan {
+			if err := scanner.walkDirectCalls(); err != nil {
+				return core.BoundaryResult{}, err
+			}
+		}
+		scanner.finishRanges()
 	}
-	scanner.finishRanges()
 	// Release temporary scan buffers before returning.
-	scanner.chunkBuf = nil
+	scanner.chunks = [16]scannerChunk{}
 	scanner.sortedAddrs = nil
 	scanner.pending = nil
 	scanner.visitedBits = nil
@@ -244,16 +256,19 @@ func (s *boundaryScanner) readBytesAt(region *core.Region, address uint64, need 
 	if need == 0 {
 		return nil
 	}
-	if s.chunkRegion == region.Address && s.chunkLen > 0 &&
-		address >= s.chunkStart && address-s.chunkStart+need <= s.chunkLen {
-		start := int(address - s.chunkStart)
-		end := start + int(avail)
-		if end > int(s.chunkLen) {
-			end = int(s.chunkLen)
+	for i := range s.chunks {
+		c := &s.chunks[i]
+		if c.region == region.Address && c.size > 0 &&
+			address >= c.start && address-c.start+need <= c.size {
+			start := int(address - c.start)
+			end := start + int(avail)
+			if end > int(c.size) {
+				end = int(c.size)
+			}
+			return c.buf[start:end]
 		}
-		return s.chunkBuf[start:end]
 	}
-	readOffset := offset &^ 0xffff
+	readOffset := offset &^ 0x3ffff
 	regionAvail := region.Size - readOffset
 	chunkSize := uint64(scannerChunkSize)
 	if neededSpan := (offset - readOffset) + need; chunkSize < neededSpan {
@@ -262,19 +277,21 @@ func (s *boundaryScanner) readBytesAt(region *core.Region, address uint64, need 
 	if regionAvail < chunkSize {
 		chunkSize = regionAvail
 	}
-	if uint64(cap(s.chunkBuf)) < chunkSize {
-		s.chunkBuf = make([]byte, int(chunkSize))
+	slot := &s.chunks[s.chunkNext]
+	s.chunkNext = (s.chunkNext + 1) & (len(s.chunks) - 1)
+	if uint64(cap(slot.buf)) < chunkSize {
+		slot.buf = make([]byte, int(chunkSize))
 	}
-	n, err := s.reader.ReadAt(s.chunkBuf[:int(chunkSize)], int64(region.Offset+readOffset))
+	n, err := s.reader.ReadAt(slot.buf[:int(chunkSize)], int64(region.Offset+readOffset))
 	if n == 0 || (err != nil && uint64(n) < (offset-readOffset)+need) {
-		s.chunkLen = 0
+		slot.size = 0
 		return nil
 	}
-	s.chunkRegion = region.Address
-	s.chunkStart = region.Address + readOffset
-	s.chunkLen = uint64(n)
-	start := int(address - s.chunkStart)
-	return s.chunkBuf[start:n]
+	slot.region = region.Address
+	slot.start = region.Address + readOffset
+	slot.size = uint64(n)
+	start := int(address - slot.start)
+	return slot.buf[start:n]
 }
 
 func (s *boundaryScanner) decode(address uint64) (x86asm.Inst, bool) {

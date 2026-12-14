@@ -68,7 +68,7 @@ func isIndirectBranch(name string) bool {
 func isCall(op ppc64asm.Op) bool {
 	name := normalize(opName(op))
 	switch name {
-	case "bl", "bla", "bcl", "bcla", "bctrl", "blrl", "bcctrl":
+	case "bl", "bla", "bcl", "bcla", "bctrl", "blrl", "bcctrl", "bclrl":
 		return true
 	}
 	return false

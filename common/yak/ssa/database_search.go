@@ -88,6 +88,7 @@ func matchInstructionByOpcodes(ctx context.Context, prog *Program, includeFiles,
 		defer store.opcodeMu.Unlock()
 		if store.opcodeIndex == nil {
 			store.opcodeIndex = IndexResidentInstructionsByOpcode(prog, nil)
+			store.hasOpcodeIndex.Store(true)
 		}
 		for i, op := range opcodes {
 			if !slices.Contains(opcodes[:i], op) {

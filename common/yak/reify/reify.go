@@ -78,11 +78,12 @@ type Result struct {
 	Assembly     string
 	Instructions int
 	// Lines maps each assembly text line to the machine instruction it renders.
-	Lines       []core.DisassemblyLine
-	IR          *core.LowIR
-	SSAIR       string
-	Source      string
-	Diagnostics []core.Diagnostic
+	Lines           []core.DisassemblyLine
+	IR              *core.LowIR
+	FunctionHeaders []core.Function
+	SSAIR           string
+	Source          string
+	Diagnostics     []core.Diagnostic
 	// Partial reports that the render resolved a value approximately, such as a
 	// member chain that closes into a cycle. The result is still usable.
 	Partial       bool
@@ -592,6 +593,19 @@ func Lift(ctx context.Context, path string, options ...Option) (*Result, error) 
 		}
 	}
 	result.IR = parsed.IR
+	if parsed.IR != nil && len(parsed.IR.Functions) > 0 {
+		headers := make([]core.Function, len(parsed.IR.Functions))
+		for i := range parsed.IR.Functions {
+			fn := &parsed.IR.Functions[i]
+			headers[i] = core.Function{
+				Name:     fn.Name,
+				Address:  fn.Address,
+				Size:     fn.Size,
+				Boundary: fn.Boundary,
+			}
+		}
+		result.FunctionHeaders = headers
+	}
 	result.Assembly = parsed.Assembly
 	result.Incomplete = parsed.Incomplete
 	result.BoundaryStats = &parsed.BoundaryStats
@@ -626,6 +640,9 @@ func Lift(ctx context.Context, path string, options ...Option) (*Result, error) 
 		// conversion folds away, so the conversion records them beside the
 		// program instead of the renderer reading the LowIR again.
 		convertOptions = append(convertOptions, lowir2ssa.WithMachineModel())
+		if settings.Mode == ModeSource && settings.SkipSourceMap && !settings.LineAddresses {
+			convertOptions = append(convertOptions, lowir2ssa.WithSkipInstructionSource())
+		}
 	}
 	// A load from a table of addresses names the object it points at, so the
 	// converter reads the table through the artifact.
@@ -697,6 +714,9 @@ func Lift(ctx context.Context, path string, options ...Option) (*Result, error) 
 
 func buildASMOptions(artifact *core.Artifact, settings Config) ([]asm2lowir.Option, error) {
 	asmOptions := []asm2lowir.Option{asm2lowir.WithAsmSyntax(settings.AsmSyntax)}
+	if settings.Mode == ModeSource && settings.SkipSourceMap && !settings.LineAddresses {
+		asmOptions = append(asmOptions, asm2lowir.WithSkipInstructionBytes())
+	}
 	switch {
 	case settings.Function != "":
 		asmOptions = append(asmOptions, asm2lowir.WithFunction(settings.Function))

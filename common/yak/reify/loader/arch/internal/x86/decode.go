@@ -46,9 +46,16 @@ func parse(ctx context.Context, profile Profile, request core.ParseRequest) (*co
 	if !request.RawIndirectJumps {
 		jumpTables = resolveJumpTables(decoded, profile, request.ReadMemory)
 	}
-	functions, blockIDs := buildFunctions(decoded, diagnostics, jumpTables)
+	functions, blockIDs, err := buildFunctions(ctx, decoded, diagnostics, jumpTables)
+	if err != nil {
+		return nil, err
+	}
+	ir, err := liftFunctions(ctx, profile, request.Target, functions, blockIDs, jumpTables, request.Relocations, diagnostics)
+	if err != nil {
+		return nil, err
+	}
 	result := &core.ParseResult{
-		IR:          liftFunctions(profile, request.Target, functions, blockIDs, jumpTables, request.Relocations, diagnostics),
+		IR:          ir,
 		Diagnostics: diagnostics.finish(),
 	}
 	if request.WithAssembly {
@@ -155,9 +162,9 @@ func hasDecodedAddress(decoded []instruction, target uint64) bool {
 	return idx < len(decoded) && decoded[idx].address == target
 }
 
-func buildFunctions(decoded []instruction, diagnostics *diagnostics, jumpTables map[uint64]resolvedJumpTable) ([]function, map[uint64]core.BlockID) {
+func buildFunctions(ctx context.Context, decoded []instruction, diagnostics *diagnostics, jumpTables map[uint64]resolvedJumpTable) ([]function, map[uint64]core.BlockID, error) {
 	if len(decoded) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	start := decoded[0].address
 	end := decoded[len(decoded)-1].address + uint64(decoded[len(decoded)-1].size)
@@ -176,6 +183,11 @@ func buildFunctions(decoded []instruction, diagnostics *diagnostics, jumpTables 
 		diagnostics.add("branch-target-misaligned", fmt.Sprintf("control transfer at 0x%x targets 0x%x inside an instruction", source, target))
 	}
 	for index, instruction := range decoded {
+		if index&1023 == 0 && ctx != nil {
+			if err := ctx.Err(); err != nil {
+				return nil, nil, err
+			}
+		}
 		next := instruction.address + uint64(instruction.size)
 		hasNext := index+1 < len(decoded) && decoded[index+1].address == next
 		if instruction.endbr != "" {
@@ -237,5 +249,5 @@ func buildFunctions(decoded []instruction, diagnostics *diagnostics, jumpTables 
 	for index := range blocks {
 		blockIDs[blocks[index].start] = core.BlockID(index + 1)
 	}
-	return []function{{start: blocks[0].start, blocks: blocks}}, blockIDs
+	return []function{{start: blocks[0].start, blocks: blocks}}, blockIDs, nil
 }

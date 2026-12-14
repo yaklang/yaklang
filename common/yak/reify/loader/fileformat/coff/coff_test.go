@@ -245,3 +245,75 @@ func TestLoadRejectsMalformedSymbolTableHeaders(t *testing.T) {
 		}
 	})
 }
+
+// TestLoadDataBeforeTextKeepsTextAtZero ensures relocatable COFF objects where
+// .data precedes .text in the section table still assign .text to VirtualAddress
+// 0x0 and resolve SymbolAt(0) to the function in .text.
+func TestLoadDataBeforeTextKeepsTextAtZero(t *testing.T) {
+	const headerSize = 20
+	const sectionSize = 40
+	const symbolSize = 18
+	const dataOffset = headerSize + 2*sectionSize
+	const textOffset = dataOffset + 4
+	const symbolOffset = textOffset + 4
+
+	fileHeader := make([]byte, headerSize)
+	binary.LittleEndian.PutUint16(fileHeader[0:], machineAMD64)
+	binary.LittleEndian.PutUint16(fileHeader[2:], 2)
+	binary.LittleEndian.PutUint32(fileHeader[8:], symbolOffset)
+	binary.LittleEndian.PutUint32(fileHeader[12:], 1)
+
+	secData := make([]byte, sectionSize)
+	copy(secData, ".data\x00\x00\x00")
+	binary.LittleEndian.PutUint32(secData[8:], 4)
+	binary.LittleEndian.PutUint32(secData[12:], 0)
+	binary.LittleEndian.PutUint32(secData[16:], 4)
+	binary.LittleEndian.PutUint32(secData[20:], dataOffset)
+	binary.LittleEndian.PutUint32(secData[36:], 0x40000040|sectionWrite)
+
+	secText := make([]byte, sectionSize)
+	copy(secText, ".text\x00\x00\x00")
+	binary.LittleEndian.PutUint32(secText[8:], 4)
+	binary.LittleEndian.PutUint32(secText[12:], 0)
+	binary.LittleEndian.PutUint32(secText[16:], 4)
+	binary.LittleEndian.PutUint32(secText[20:], textOffset)
+	binary.LittleEndian.PutUint32(secText[36:], sectionCode|sectionExecute)
+
+	symbol := make([]byte, symbolSize)
+	copy(symbol, "entry_fn")
+	binary.LittleEndian.PutUint32(symbol[8:], 0)  // offset 0 within section 2 (.text)
+	binary.LittleEndian.PutUint16(symbol[12:], 2) // 1-based section #2 (.text)
+	binary.LittleEndian.PutUint16(symbol[14:], symbolTypeFunction)
+	symbol[16] = 2
+
+	buf := make([]byte, 0, symbolOffset+symbolSize)
+	buf = append(buf, fileHeader...)
+	buf = append(buf, secData...)
+	buf = append(buf, secText...)
+	buf = append(buf, 1, 2, 3, 4)             // .data payload
+	buf = append(buf, 0x90, 0x90, 0xc3, 0x00) // .text payload
+	buf = append(buf, symbol...)
+
+	artifact, err := Loader{}.Load(context.Background(), readerFor(t, buf))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var textVA, dataVA uint64
+	for _, sec := range artifact.Image.Sections {
+		if sec.Name == ".text" {
+			textVA = sec.VirtualAddress
+		}
+		if sec.Name == ".data" {
+			dataVA = sec.VirtualAddress
+		}
+	}
+	if textVA != 0 {
+		t.Fatalf(".text VirtualAddress = %#x, want 0x0 (dataVA=%#x)", textVA, dataVA)
+	}
+	if dataVA == 0 {
+		t.Fatalf(".data VirtualAddress = 0x0, want non-zero after .text")
+	}
+	if got, ok := artifact.Image.SymbolAt(0); !ok || got.Name != "entry_fn" {
+		t.Fatalf("SymbolAt(0) = (%+v, %v), want entry_fn", got, ok)
+	}
+}

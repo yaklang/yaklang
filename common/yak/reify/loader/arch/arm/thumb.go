@@ -203,6 +203,15 @@ func decodeThumbRegion(ctx context.Context, request core.ParseRequest, diagnosti
 	result := make([]instruction, 0, total/2)
 	var undecodable diag.Undecodable
 	defer undecodable.Flush(diagnostics.add)
+	var rawBuf []byte
+	if total > 0 && total <= 64<<20 {
+		buf := make([]byte, int(total))
+		bn, berr := request.Reader.ReadAt(buf, 0)
+		if berr != nil && !errors.Is(berr, io.EOF) {
+			return nil, berr
+		}
+		rawBuf = buf[:bn]
+	}
 	var code [4]byte
 	address := request.Address
 	var state thumbState
@@ -219,17 +228,31 @@ func decodeThumbRegion(ctx context.Context, request core.ParseRequest, diagnosti
 		if offset+4 > total {
 			want = 2
 		}
-		n, err := request.Reader.ReadAt(code[:want], offset)
-		if err != nil && !errors.Is(err, io.EOF) {
-			return nil, err
+		var window []byte
+		if rawBuf != nil {
+			if int(offset) >= len(rawBuf) {
+				diagnostics.add("decode-error", fmt.Sprintf("short instruction at 0x%x", address))
+				break
+			}
+			end := int(offset) + want
+			if end > len(rawBuf) {
+				end = len(rawBuf)
+			}
+			window = rawBuf[int(offset):end]
+		} else {
+			n, err := request.Reader.ReadAt(code[:want], offset)
+			if err != nil && !errors.Is(err, io.EOF) {
+				return nil, err
+			}
+			window = code[:n]
 		}
-		if n < 2 {
+		if len(window) < 2 {
 			diagnostics.add("decode-error", fmt.Sprintf("short instruction at 0x%x", address))
 			break
 		}
-		decoded, size := decodeThumb(code[:n], &state)
+		decoded, size := decodeThumb(window, &state)
 		if decoded.undefined {
-			raw := uint32(binary.LittleEndian.Uint16(code[:2]))
+			raw := uint32(binary.LittleEndian.Uint16(window[:2]))
 			result = append(result, instruction{address: address, raw: raw, size: size, undefined: true})
 			if !dataRegion {
 				undecodable.Add(address, size)
@@ -238,9 +261,9 @@ func decodeThumbRegion(ctx context.Context, request core.ParseRequest, diagnosti
 			address += uint64(size)
 			continue
 		}
-		raw := uint32(binary.LittleEndian.Uint16(code[:2]))
+		raw := uint32(binary.LittleEndian.Uint16(window[:2]))
 		if size == 4 {
-			raw = uint32(binary.LittleEndian.Uint16(code[2:]))<<16 | raw
+			raw = uint32(binary.LittleEndian.Uint16(window[2:]))<<16 | raw
 		}
 		decoded.inst.Enc = raw
 		decoded.inst.Len = size

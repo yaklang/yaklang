@@ -214,9 +214,12 @@ func readJumpEntries(artifact *core.Artifact, table JumpTable, limit int) ([]uin
 	}
 	var relocByAddr map[uint64]uint64
 	if artifact.Image != nil && len(artifact.Image.Relocations) > 0 {
-		relocByAddr = make(map[uint64]uint64, len(artifact.Image.Relocations))
-		for _, r := range artifact.Image.Relocations {
-			if r.Address >= table.Base && r.Address < table.Base+uint64(limit*table.EntrySize) && r.Value != 0 {
+		tableEnd := table.Base + uint64(limit*table.EntrySize)
+		for _, r := range artifact.Image.RelocationsInRange(table.Base, tableEnd) {
+			if r.Value != 0 {
+				if relocByAddr == nil {
+					relocByAddr = make(map[uint64]uint64, 16)
+				}
 				relocByAddr[r.Address] = r.Value
 			}
 		}

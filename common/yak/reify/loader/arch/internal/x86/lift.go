@@ -1,6 +1,7 @@
 package x86
 
 import (
+	"context"
 	"fmt"
 	"sort"
 	"strings"
@@ -47,15 +48,24 @@ type place struct {
 	address core.ValueID
 }
 
-func liftFunctions(profile Profile, target core.Target, functions []function, blockIDs map[uint64]core.BlockID, jumpTables map[uint64]resolvedJumpTable, relocations []core.Relocation, diagnostics *diagnostics) *core.LowIR {
+func liftFunctions(ctx context.Context, profile Profile, target core.Target, functions []function, blockIDs map[uint64]core.BlockID, jumpTables map[uint64]resolvedJumpTable, relocations []core.Relocation, diagnostics *diagnostics) (*core.LowIR, error) {
 	ir := &core.LowIR{Target: target, Frame: profile.FrameFor(target), Registers: profile.RegistersFor(target), Canary: profile.Canary}
 	for index, functionBody := range functions {
-		ir.Functions = append(ir.Functions, liftFunction(profile, target, functionBody, core.FunctionID(index+1), blockIDs, jumpTables, relocations, diagnostics))
+		if ctx != nil {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+		}
+		fn, err := liftFunction(ctx, profile, target, functionBody, core.FunctionID(index+1), blockIDs, jumpTables, relocations, diagnostics)
+		if err != nil {
+			return nil, err
+		}
+		ir.Functions = append(ir.Functions, fn)
 	}
-	return ir
+	return ir, nil
 }
 
-func liftFunction(profile Profile, target core.Target, functionBody function, id core.FunctionID, blockIDs map[uint64]core.BlockID, jumpTables map[uint64]resolvedJumpTable, relocations []core.Relocation, diagnostics *diagnostics) core.Function {
+func liftFunction(ctx context.Context, profile Profile, target core.Target, functionBody function, id core.FunctionID, blockIDs map[uint64]core.BlockID, jumpTables map[uint64]resolvedJumpTable, relocations []core.Relocation, diagnostics *diagnostics) (core.Function, error) {
 	blocks := functionBody.blocks
 	function := core.Function{
 		ID:      id,
@@ -92,6 +102,11 @@ func liftFunction(profile Profile, target core.Target, functionBody function, id
 	}
 	lifter.pcThunks = findPCThunks(blocks, relocations)
 	for index, block := range blocks {
+		if index&255 == 0 && ctx != nil {
+			if err := ctx.Err(); err != nil {
+				return core.Function{}, err
+			}
+		}
 		lifter.instructions = make([]core.Instruction, 0, len(block.instructions)*2)
 		lifter.extraBlocks = nil
 		lifter.pendingMain = nil
@@ -119,7 +134,7 @@ func liftFunction(profile Profile, target core.Target, functionBody function, id
 			function.Blocks = append(function.Blocks, lifter.extraBlocks...)
 		}
 	}
-	return function
+	return function, nil
 }
 
 func variadicSetup(ins instruction) bool {
@@ -374,7 +389,25 @@ func (l *lifter) lift(ins instruction) {
 		l.call(ins)
 	case x86asm.RET:
 		l.emit(core.OpReturn, nil, nil, nil, core.EffectMayTrap|core.EffectUnknown, ins.address)
-	case x86asm.SYSCALL, x86asm.SYSENTER:
+	case x86asm.SYSCALL:
+		if l.profile.Bits == 64 {
+			nr := l.readRegister(ins.address, "rax", 64)
+			a0 := l.readRegister(ins.address, "rdi", 64)
+			a1 := l.readRegister(ins.address, "rsi", 64)
+			a2 := l.readRegister(ins.address, "rdx", 64)
+			a3 := l.readRegister(ins.address, "r10", 64)
+			a4 := l.readRegister(ins.address, "r8", 64)
+			a5 := l.readRegister(ins.address, "r9", 64)
+			ret := l.operation(ins, core.OpIntrinsic, []core.Operand{
+				symbolOperand("x86.syscall"),
+				l.value(nr), l.value(a0), l.value(a1), l.value(a2),
+				l.value(a3), l.value(a4), l.value(a5),
+			}, 64, core.EffectCall|core.EffectReadMemory|core.EffectWriteMemory|core.EffectMayTrap|core.EffectUnknown)
+			l.writeRegister(ins.address, "rax", 64, ret)
+			return
+		}
+		l.emit(core.OpIntrinsic, []core.Operand{symbolOperand("x86.syscall")}, nil, nil, core.EffectCall|core.EffectMayTrap|core.EffectUnknown, ins.address)
+	case x86asm.SYSENTER:
 		l.emit(core.OpIntrinsic, []core.Operand{symbolOperand("x86." + strings.ToLower(ins.inst.Op.String()))}, nil, nil, core.EffectCall|core.EffectMayTrap|core.EffectUnknown, ins.address)
 	case x86asm.INT:
 		// Every INT is a trap; vector 3 is the breakpoint, others are system

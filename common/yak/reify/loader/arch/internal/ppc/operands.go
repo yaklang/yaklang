@@ -275,9 +275,13 @@ func (l *lifter) call(ins instruction) {
 		l.emit(core.OpCall, []core.Operand{pointerOperand(target, l.profile.Bits)}, nil, nil,
 			core.EffectCall|core.EffectMayTrap|core.EffectUnknown, ins.address)
 	} else {
-		// bctrl and blrl call through a register; the target is the current
-		// link-register value at run time, which is not modeled.
-		l.emit(core.OpCall, []core.Operand{symbolOperand("ppc.link-register")}, nil, nil,
+		// bctrl/bcctrl dispatch through CTR; blrl/bclrl dispatch through LR.
+		regName := "ctr"
+		if name := normalize(opName(ins.inst.Op)); name == "blrl" || name == "bclrl" {
+			regName = "lr"
+		}
+		value := l.pointerFrom(ins.address, l.readRegister(ins.address, regName, l.profile.Bits))
+		l.emit(core.OpCall, []core.Operand{l.value(value)}, nil, nil,
 			core.EffectCall|core.EffectMayTrap|core.EffectUnknown, ins.address)
 	}
 	l.writeRegister(ins.address, "lr", l.profile.Bits, l.constant(ins.address, ins.address+uint64(ins.size), l.profile.Bits))
@@ -559,9 +563,28 @@ func accessWidth(op ppc64asm.Op, profile Profile) uint16 {
 // system lifts synchronization, trap and cache-control instructions.
 func (l *lifter) system(ins instruction) {
 	name := opName(ins.inst.Op)
+	if name == "sc" {
+		bits := l.profile.Bits
+		nr := l.readRegister(ins.address, "r0", bits)
+		a0 := l.readRegister(ins.address, "r3", bits)
+		a1 := l.readRegister(ins.address, "r4", bits)
+		a2 := l.readRegister(ins.address, "r5", bits)
+		a3 := l.readRegister(ins.address, "r6", bits)
+		a4 := l.readRegister(ins.address, "r7", bits)
+		a5 := l.readRegister(ins.address, "r8", bits)
+		ret := l.operation(ins, core.OpIntrinsic, []core.Operand{
+			symbolOperand("ppc.sc"),
+			l.value(nr), l.value(a0), l.value(a1), l.value(a2),
+			l.value(a3), l.value(a4), l.value(a5),
+		}, bits, core.EffectCall|core.EffectReadMemory|core.EffectWriteMemory|core.EffectMayTrap|core.EffectUnknown)
+		l.writeRegister(ins.address, "r3", bits, ret)
+		crZero := l.constant(ins.address, 0, 32)
+		l.writeRegister(ins.address, "cr0", 32, crZero)
+		return
+	}
 	effects := core.EffectUnknown
 	switch name {
-	case "sc", "trap", "tw", "td", "twi", "tdi":
+	case "trap", "tw", "td", "twi", "tdi":
 		effects |= core.EffectMayTrap | core.EffectCall
 	case "sync", "lwsync", "isync", "eieio":
 		effects |= core.EffectReadMemory | core.EffectWriteMemory

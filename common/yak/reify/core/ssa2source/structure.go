@@ -16,23 +16,27 @@ type loopInfo struct {
 }
 
 type structurer struct {
-	function    *ssa.Function
-	rc          *renderCtx
-	blocks      map[int64]*ssa.BasicBlock
-	order       []int64
-	succs       map[int64][]int64
-	preds       map[int64][]int64
-	domIndex    map[int64]int
-	domEntry    []int
-	domExit     []int
-	ipdom       map[int64]int64
-	loops       map[int64]*loopInfo
-	loopHeaders map[int64]bool
-	loopExit    int64
-	emitted     map[int64]bool
-	rendered    map[int64]int
-	visitMarks  map[int64]uint32
-	visitGen    uint32
+	function          *ssa.Function
+	rc                *renderCtx
+	blocks            map[int64]*ssa.BasicBlock
+	order             []int64
+	succs             map[int64][]int64
+	preds             map[int64][]int64
+	domIndex          map[int64]int
+	domEntry          []int
+	domExit           []int
+	ipdom             map[int64]int64
+	loops             map[int64]*loopInfo
+	loopHeaders       map[int64]bool
+	loopExit          int64
+	activeLoop        *loopInfo
+	loopBodyIndent    string
+	needContinueLabel bool
+	emittedLatch      map[int64]bool
+	emitted           map[int64]bool
+	rendered          map[int64]int
+	visitMarks        map[int64]uint32
+	visitGen          uint32
 	// printedMergePhi marks a phi already written by the arm that supplies it.
 	printedMergePhi    map[int64]bool
 	printedMergePred   map[[2]int64]bool
@@ -541,6 +545,10 @@ func (s *structurer) emitRegionInternal(id int64, indent string, stop map[int64]
 				fmt.Fprintf(s.text, "%sbreak;\n", indent)
 				return
 			}
+			if s.activeLoop != nil && jump.To == s.activeLoop.header {
+				s.emitLoopBackEdge(id, indent, indent != s.loopBodyIndent)
+				return
+			}
 			if stop[jump.To] && s.loops[jump.To] == nil {
 				if targetBlock := s.blocks[jump.To]; targetBlock != nil && len(targetBlock.Phis) > 0 {
 					s.printMergeEdges(targetBlock, id, indent)
@@ -554,6 +562,10 @@ func (s *structurer) emitRegionInternal(id int64, indent string, stop map[int64]
 			succ := s.succs[id][0]
 			if succ == s.loopExit {
 				fmt.Fprintf(s.text, "%sbreak;\n", indent)
+				return
+			}
+			if s.activeLoop != nil && succ == s.activeLoop.header {
+				s.emitLoopBackEdge(id, indent, indent != s.loopBodyIndent)
 				return
 			}
 			if stop[succ] && s.loops[succ] == nil {
@@ -608,11 +620,11 @@ func (s *structurer) emitIf(block *ssa.BasicBlock, instruction *ssa.If, indent s
 		thenGuard := s.isGuardExitArm(instruction.True, stop)
 		elseGuard := s.isGuardExitArm(instruction.False, stop)
 		if thenGuard && !elseGuard {
-			s.emitGuardedEarlyExit(condition, indent, instruction.True, instruction.False, stop)
+			s.emitGuardedEarlyExit(condition, indent, block.GetId(), instruction.True, instruction.False, stop)
 			return
 		}
 		if elseGuard && !thenGuard {
-			s.emitGuardedEarlyExit(negCondition, indent, instruction.False, instruction.True, stop)
+			s.emitGuardedEarlyExit(negCondition, indent, block.GetId(), instruction.False, instruction.True, stop)
 			return
 		}
 		s.emitIfChain(block, instruction, indent, stop, 0)
@@ -623,7 +635,7 @@ func (s *structurer) emitIf(block *ssa.BasicBlock, instruction *ssa.If, indent s
 	switch {
 	case instruction.True == join:
 		var arm strings.Builder
-		s.captureBranch(&arm, instruction.False, indent+"  ", branchStop)
+		s.captureBranchFrom(&arm, block.GetId(), instruction.False, indent+"  ", branchStop)
 		if arm.Len() > 0 {
 			fmt.Fprintf(s.text, "%sif (%s) {\n", indent, negCondition)
 			s.text.WriteString(arm.String())
@@ -631,7 +643,7 @@ func (s *structurer) emitIf(block *ssa.BasicBlock, instruction *ssa.If, indent s
 		}
 	case instruction.False == join:
 		var arm strings.Builder
-		s.captureBranch(&arm, instruction.True, indent+"  ", branchStop)
+		s.captureBranchFrom(&arm, block.GetId(), instruction.True, indent+"  ", branchStop)
 		if arm.Len() > 0 {
 			fmt.Fprintf(s.text, "%sif (%s) {\n", indent, condition)
 			s.text.WriteString(arm.String())
@@ -650,14 +662,14 @@ func (s *structurer) emitIf(block *ssa.BasicBlock, instruction *ssa.If, indent s
 			// print them at the end of each arm and let the merge continue.
 			s.emitBalancedBranches(condition, negCondition, indent,
 				func(buf *strings.Builder) {
-					s.captureBranch(buf, instruction.True, indent+"  ", branchStop)
+					s.captureBranchFrom(buf, block.GetId(), instruction.True, indent+"  ", branchStop)
 					saved := s.text
 					s.text = buf
 					s.printMergeEdges(s.blocks[join], instruction.True, indent+"  ")
 					s.text = saved
 				},
 				func(buf *strings.Builder) {
-					s.captureBranch(buf, instruction.False, indent+"  ", branchStop)
+					s.captureBranchFrom(buf, block.GetId(), instruction.False, indent+"  ", branchStop)
 					saved := s.text
 					s.text = buf
 					s.printMergeEdges(s.blocks[join], instruction.False, indent+"  ")
@@ -682,24 +694,28 @@ func (s *structurer) emitIfChain(firstBlock *ssa.BasicBlock, firstIf *ssa.If, in
 		thenBody string
 	}
 	var arms []chainArm
+	curBlockID := firstBlock.GetId()
 	curIf := firstIf
 	var finalElseID int64
+	finalElsePredID := curBlockID
 	for {
 		cond := s.condExpr(curIf, curIf.Cond)
 		negCond := s.negCond(curIf, curIf.Cond)
 		var thenBuf strings.Builder
-		s.captureBranch(&thenBuf, curIf.True, indent+"  ", branchStop)
+		s.captureBranchFrom(&thenBuf, curBlockID, curIf.True, indent+"  ", branchStop)
 		arms = append(arms, chainArm{cond: cond, negCond: negCond, thenBody: thenBuf.String()})
 
 		nextID := curIf.False
 		if nextID == 0 || branchStop[nextID] || s.emitted[nextID] || s.loops[nextID] != nil {
 			finalElseID = nextID
+			finalElsePredID = curBlockID
 			break
 		}
 		nextBlock := s.blocks[nextID]
 		nextIf := blockIf(nextBlock)
 		if nextIf == nil || nextIf.True == nextID || nextIf.False == nextID {
 			finalElseID = nextID
+			finalElsePredID = curBlockID
 			break
 		}
 		// Only flatten into `} else if (...) {` when the next block renders no
@@ -712,22 +728,25 @@ func (s *structurer) emitIfChain(firstBlock *ssa.BasicBlock, firstIf *ssa.If, in
 		s.text = saved
 		if prefixBuf.Len() > 0 {
 			finalElseID = nextID
+			finalElsePredID = curBlockID
 			break
 		}
 		nextJoin := s.ipdom[nextID]
 		if nextJoin != 0 && nextJoin != nextID && nextJoin != outerJoin && !branchStop[nextJoin] && !s.emitted[nextJoin] &&
 			s.reachesJoin(nextIf.True, nextJoin, branchStop) && s.reachesJoin(nextIf.False, nextJoin, branchStop) {
 			finalElseID = nextID
+			finalElsePredID = curBlockID
 			break
 		}
 		s.emitted[nextID] = true
 		s.rendered[nextID]++
+		curBlockID = nextID
 		curIf = nextIf
 	}
 
 	var elseBuf strings.Builder
 	if finalElseID != 0 {
-		s.captureBranch(&elseBuf, finalElseID, indent+"  ", branchStop)
+		s.captureBranchFrom(&elseBuf, finalElsePredID, finalElseID, indent+"  ", branchStop)
 	}
 
 	// Single-if fast path preserves exact emitBalancedBranches formatting.
@@ -779,10 +798,10 @@ func (s *structurer) emitIfChain(firstBlock *ssa.BasicBlock, firstIf *ssa.If, in
 	fmt.Fprintf(s.text, "%s}\n", indent)
 }
 
-func (s *structurer) captureBranch(buf *strings.Builder, id int64, indent string, stop map[int64]bool) {
+func (s *structurer) captureBranchFrom(buf *strings.Builder, predID, id int64, indent string, stop map[int64]bool) {
 	saved := s.text
 	s.text = buf
-	s.emitBranch(id, indent, stop)
+	s.emitBranchFrom(predID, id, indent, stop)
 	s.text = saved
 }
 
@@ -797,15 +816,15 @@ func (s *structurer) isGuardExitArm(id int64, stop map[int64]bool) bool {
 	return blockReturn(block) || blockPanic(block)
 }
 
-func (s *structurer) emitGuardedEarlyExit(condition, indent string, guardID, contID int64, stop map[int64]bool) {
+func (s *structurer) emitGuardedEarlyExit(condition, indent string, predID, guardID, contID int64, stop map[int64]bool) {
 	var guardBuf strings.Builder
-	s.captureBranch(&guardBuf, guardID, indent+"  ", stop)
+	s.captureBranchFrom(&guardBuf, predID, guardID, indent+"  ", stop)
 	if guardBuf.Len() > 0 {
 		fmt.Fprintf(s.text, "%sif (%s) {\n", indent, condition)
 		s.text.WriteString(guardBuf.String())
 		fmt.Fprintf(s.text, "%s}\n", indent)
 	}
-	s.emitBranch(contID, indent, stop)
+	s.emitBranchFrom(predID, contID, indent, stop)
 }
 
 func (s *structurer) emitBalancedBranches(condition, negCondition, indent string, buildThen, buildElse func(*strings.Builder)) {
@@ -933,7 +952,7 @@ func braceDeltaOutsideQuotes(line string) int {
 	return delta
 }
 
-func (s *structurer) emitBranch(id int64, indent string, stop map[int64]bool) {
+func (s *structurer) emitBranchFrom(predID, id int64, indent string, stop map[int64]bool) {
 	if id == 0 {
 		return
 	}
@@ -941,6 +960,10 @@ func (s *structurer) emitBranch(id int64, indent string, stop map[int64]bool) {
 	// emitted once after the loop, so the arm stays a single statement.
 	if id == s.loopExit {
 		fmt.Fprintf(s.text, "%sbreak;\n", indent)
+		return
+	}
+	if s.activeLoop != nil && id == s.activeLoop.header && predID != 0 {
+		s.emitLoopBackEdge(predID, indent, true)
 		return
 	}
 	if stop[id] {
@@ -1075,6 +1098,14 @@ func (s *structurer) emitLoop(loop *loopInfo, indent string, stop map[int64]bool
 	} else {
 		fmt.Fprintf(s.text, "%swhile (%s) {\n", indent, condition)
 	}
+	prevLoop := s.activeLoop
+	prevBodyIndent := s.loopBodyIndent
+	prevNeedLabel := s.needContinueLabel
+	prevEmittedLatch := s.emittedLatch
+	s.activeLoop = loop
+	s.loopBodyIndent = indent + "  "
+	s.needContinueLabel = false
+	s.emittedLatch = make(map[int64]bool)
 	if bodyStart != 0 {
 		bodyStop := copyStop(stop)
 		bodyStop[loop.header] = true
@@ -1085,7 +1116,16 @@ func (s *structurer) emitLoop(loop *loopInfo, indent string, stop map[int64]bool
 		s.emitRegion(bodyStart, indent+"  ", bodyStop)
 		s.loopExit = previousExit
 	}
-	s.emitLoopPhis(loop, header, indent+"  ", true)
+	if s.needContinueLabel {
+		fmt.Fprintf(s.text, "%s  __reify_continue_b%d: ;\n", indent, loop.header)
+	}
+	if len(s.emittedLatch) == 0 {
+		s.emitLoopPhis(loop, header, indent+"  ", true)
+	}
+	s.activeLoop = prevLoop
+	s.loopBodyIndent = prevBodyIndent
+	s.needContinueLabel = prevNeedLabel
+	s.emittedLatch = prevEmittedLatch
 	// The header's own instructions compute the next iteration's condition from the
 	// values the back edge just wrote. They ran once before the loop; repeating
 	// them here is what makes the while condition depend on the current index
@@ -1131,6 +1171,71 @@ func (s *structurer) emitParallelPhiAssigns(assigns []phiAssign, indent string) 
 	for i, a := range assigns {
 		fmt.Fprintf(s.text, "%s%s = _phi_tmp_%d;\n", indent, a.lhs, i)
 	}
+}
+
+func (s *structurer) emitLoopBackEdge(predID int64, indent string, needJump bool) {
+	if s.activeLoop == nil {
+		return
+	}
+	header := s.blocks[s.activeLoop.header]
+	if header != nil {
+		s.emitLoopLatchPhis(s.activeLoop, header, predID, indent)
+	}
+	if s.emittedLatch == nil {
+		s.emittedLatch = make(map[int64]bool)
+	}
+	s.emittedLatch[predID] = true
+	if needJump {
+		fmt.Fprintf(s.text, "%sgoto __reify_continue_b%d;\n", indent, s.activeLoop.header)
+		s.needContinueLabel = true
+	}
+}
+
+func (s *structurer) emitLoopLatchPhis(loop *loopInfo, header *ssa.BasicBlock, predID int64, indent string) {
+	phis := make([]*ssa.Phi, 0, len(header.Phis))
+	for _, phiID := range header.Phis {
+		instruction, ok := s.function.GetInstructionById(phiID)
+		if !ok || instruction == nil {
+			continue
+		}
+		phi, ok := ssa.ToPhi(instruction)
+		if !ok || phi == nil || !s.valUsed(phi) {
+			continue
+		}
+		phis = append(phis, phi)
+	}
+	sort.SliceStable(phis, func(i, j int) bool {
+		return len(phis[i].GetValues()) > len(phis[j].GetValues())
+	})
+	predIdx := -1
+	for idx, pred := range header.Preds {
+		if pred == predID {
+			predIdx = idx
+			break
+		}
+	}
+	var assigns []phiAssign
+	for _, phi := range phis {
+		values := phi.GetValues()
+		if len(values) <= 1 {
+			continue
+		}
+		lhs := assignName(phi)
+		var value ssa.Value
+		if len(values) == len(header.Preds) && predIdx >= 0 && predIdx < len(values) {
+			value = values[predIdx]
+		} else {
+			value = values[len(values)-1]
+		}
+		if value == nil {
+			continue
+		}
+		rhs := s.valName(value)
+		if lhs != rhs {
+			assigns = append(assigns, phiAssign{lhs: lhs, rhs: rhs})
+		}
+	}
+	s.emitParallelPhiAssigns(assigns, indent)
 }
 
 func (s *structurer) emitLoopPhis(loop *loopInfo, header *ssa.BasicBlock, indent string, backEdge bool) {

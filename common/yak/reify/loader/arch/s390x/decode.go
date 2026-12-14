@@ -69,6 +69,15 @@ func decodeInstructions(ctx context.Context, request core.ParseRequest, diagnost
 	result := make([]instruction, 0, total/4)
 	var undecodable diag.Undecodable
 	defer undecodable.Flush(diagnostics.add)
+	var rawBuf []byte
+	if total > 0 && total <= 64<<20 {
+		buf := make([]byte, int(total))
+		bn, berr := request.Reader.ReadAt(buf, 0)
+		if berr != nil && !errors.Is(berr, io.EOF) {
+			return nil, berr
+		}
+		rawBuf = buf[:bn]
+	}
 	var code [6]byte
 	address := request.Address
 	// The linker places literal pools and jump tables after an unconditional
@@ -80,18 +89,33 @@ func decodeInstructions(ctx context.Context, request core.ParseRequest, diagnost
 				return nil, err
 			}
 		}
-		n, err := request.Reader.ReadAt(code[:], offset)
-		if err != nil && !errors.Is(err, io.EOF) {
-			return nil, err
+		var window []byte
+		if rawBuf != nil {
+			if int(offset) >= len(rawBuf) {
+				diagnostics.add("decode-error", fmt.Sprintf("short instruction at 0x%x", address))
+				break
+			}
+			end := int(offset) + len(code)
+			if end > len(rawBuf) {
+				end = len(rawBuf)
+			}
+			window = rawBuf[int(offset):end]
+		} else {
+			n, err := request.Reader.ReadAt(code[:], offset)
+			if err != nil && !errors.Is(err, io.EOF) {
+				return nil, err
+			}
+			window = code[:n]
 		}
+		n := len(window)
 		if n < 2 {
 			diagnostics.add("decode-error", fmt.Sprintf("short instruction at 0x%x", address))
 			break
 		}
-		inst, decodeErr := s390xasm.Decode(code[:n])
+		inst, decodeErr := s390xasm.Decode(window)
 		if decodeErr != nil || inst.Len <= 0 || inst.Len > n {
 			var encoded [6]byte
-			copy(encoded[:], code[:2])
+			copy(encoded[:], window[:2])
 			result = append(result, instruction{address: address, encoded: encoded, size: 2, undefined: true})
 			if !dataRegion {
 				undecodable.Add(address, 2)
@@ -101,7 +125,7 @@ func decodeInstructions(ctx context.Context, request core.ParseRequest, diagnost
 			continue
 		}
 		var encoded [6]byte
-		copy(encoded[:], code[:n])
+		copy(encoded[:], window)
 		decoded := instruction{address: address, encoded: encoded, size: inst.Len, inst: inst}
 		dataRegion = isTerminator(nameOf(inst.Op))
 		result = append(result, decoded)

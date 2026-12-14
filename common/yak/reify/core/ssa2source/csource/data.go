@@ -97,7 +97,7 @@ func (e *emitter) ensureData(address uint64) (*dataBlob, uint64, bool) {
 		return nil, 0, false
 	}
 	section, ok := e.artifact.Image.SectionAt(address)
-	if !ok || section.VirtualAddress == 0 {
+	if !ok || section.VirtualAddress == 0 || isNonUserDataSection(section.Name) {
 		return nil, 0, false
 	}
 	base := section.VirtualAddress
@@ -227,4 +227,39 @@ func (e *emitter) dataDefinition(blob *dataBlob) string {
 // identifier that no declaration can satisfy.
 func isMappingSymbol(name string) bool {
 	return strings.HasPrefix(name, "$") || strings.HasPrefix(name, ".L")
+}
+
+// isNonUserDataSection reports ELF/COFF/Mach-O metadata, relocation, unwind,
+// or debug sections that must never be promoted into program data blobs or C
+// string literals when rendering numeric constants.
+func isNonUserDataSection(name string) bool {
+	lower := strings.ToLower(strings.TrimSpace(name))
+	switch {
+	case lower == ".interp",
+		lower == ".hash",
+		lower == ".dynsym",
+		lower == ".dynstr",
+		lower == ".dynamic",
+		lower == ".comment",
+		lower == ".shstrtab",
+		lower == ".strtab",
+		lower == ".symtab",
+		lower == ".gcc_except_table",
+		lower == ".riscv.attributes",
+		lower == ".sframe",
+		lower == "__linkedit":
+		return true
+	case strings.HasPrefix(lower, ".note"),
+		strings.HasPrefix(lower, ".gnu."),
+		strings.HasPrefix(lower, ".rela"),
+		strings.HasPrefix(lower, ".rel."),
+		strings.HasPrefix(lower, ".plt"),
+		strings.HasPrefix(lower, ".eh_frame"),
+		strings.HasPrefix(lower, ".gcc_except_table."),
+		strings.HasPrefix(lower, ".arm.exidx"),
+		strings.HasPrefix(lower, ".arm.extab"),
+		strings.HasPrefix(lower, ".debug"):
+		return true
+	}
+	return false
 }
