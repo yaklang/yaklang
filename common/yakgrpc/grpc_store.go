@@ -2,6 +2,7 @@ package yakgrpc
 
 import (
 	"context"
+	"encoding/json"
 	"strconv"
 	"sync"
 
@@ -135,6 +136,20 @@ func (s *Server) DelKey(ctx context.Context, req *ypb.GetKeyRequest) (*ypb.Empty
 }
 
 func (s *Server) GetProjectKey(ctx context.Context, req *ypb.GetKeyRequest) (*ypb.GetKeyResult, error) {
+	if req.GetKey() == yakit.WebFuzzerIdentityKey {
+		return &ypb.GetKeyResult{Value: yakit.WebFuzzerProjectID(s.GetProjectDatabase())}, nil
+	}
+	if req.GetKey() == yakit.WebFuzzerSnapshotKey {
+		state, err := yakit.ReadWebFuzzerSnapshot(s.GetProjectDatabase(), true)
+		if err != nil {
+			return nil, err
+		}
+		data, err := json.Marshal(state)
+		if err != nil {
+			return nil, err
+		}
+		return &ypb.GetKeyResult{Value: string(data)}, nil
+	}
 	result := yakit.GetProjectKey(s.GetProjectDatabase(), req.GetKey())
 	if req.GetKey() == yakit.WebFuzzerCacheProjectKey {
 		normalized, _, normalizeErr := yakit.NormalizeWebFuzzerLiveCache(result)
@@ -156,13 +171,21 @@ func (s *Server) SetProjectKey(ctx context.Context, req *ypb.SetKeyRequest) (*yp
 		return &ypb.Empty{}, nil
 	}
 
+	db := s.GetProjectDatabase()
+	if req.GetKey() == yakit.WebFuzzerSequenceKey {
+		release, err := yakit.BeginWebFuzzerManualSave(db)
+		if err != nil {
+			return nil, err
+		}
+		defer release()
+	}
 	if req.GetTTL() > 0 {
-		err := yakit.SetProjectKeyWithTTL(s.GetProjectDatabase(), req.GetKey(), value, int(req.GetTTL()))
+		err := yakit.SetProjectKeyWithTTL(db, req.GetKey(), value, int(req.GetTTL()))
 		if err != nil {
 			return nil, err
 		}
 	} else {
-		err := yakit.SetProjectKey(s.GetProjectDatabase(), req.GetKey(), value)
+		err := yakit.SetProjectKey(db, req.GetKey(), value)
 		if err != nil {
 			return nil, err
 		}
