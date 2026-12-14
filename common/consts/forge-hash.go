@@ -5,4 +5,4 @@ package consts
 // ExistedBuildInForgeEmbedFSHash contains the SHA256 hash of the embedded build-in forge filesystem.
 // This hash is used to verify the integrity of the built-in forge templates and resources.
 // The forge system provides templates for code generation and vulnerability testing scenarios.
-const ExistedBuildInForgeEmbedFSHash string = "064bf94fc3876a2c5c92c65350cdbc97dc15666a35ee92649247e6a4ae4a14ea"
+const ExistedBuildInForgeEmbedFSHash string = "a364edf772d260950603cf50144ad6a360bf113943cb838cdb387665c8abd2e5"

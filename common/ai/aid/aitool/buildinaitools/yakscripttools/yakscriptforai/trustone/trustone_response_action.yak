@@ -1,12 +1,13 @@
 __DESC__ = "调用 TrustOne/LinkOne 响应处置接口，经用户确认后提交进程、文件、IP、域名或终端隔离动作，并查询任务执行结果。"
 __VERBOSE_NAME__ = "TrustOne 应急响应处置"
 __VERBOSE_NAME_ZH__ = "TrustOne 应急响应处置"
-__KEYWORDS__ = "TrustOne,TO,API Key,进程终止,进程阻断,文件隔离,IP封堵,域名封堵,应急响应"
+__KEYWORDS__ = "TrustOne,TO,API Key,终端列表,device_id,进程终止,进程阻断,文件隔离,IP封堵,域名封堵,应急响应"
 __USAGE__ = <<<USAGE_BLOCK
 本脚本根据 EDR 开放接口实现响应处置。处置任务会返回 task_id，脚本随后轮询任务详情并返回执行状态；超过等待时间仍在执行时，会返回 task_id 供后续查询。
 
 ## 支持操作
-- `check_connection`：GET `/hostInfo`
+- `check_connection`：`standalone` 独立版调用 GET `/open_api/client/v2/client_list?page=1&page_size=1`，`linkone` 集成版调用 GET `/hostInfo`
+- `list_clients`：只读查询终端列表 GET `/open_api/client/v2/client_list?page=...&page_size=...`，返回精简的 `device_id`、主机名、IP、系统、在线状态与隔离状态，支持 `filter-ip` / `filter-hostname` / `online-only` 过滤（用于在只有 IP/主机名时反查 `device-id`）
 - `terminate_process`：POST `/edr/api/response/v1/kill-process`
 - `block_process`：POST `/edr/api/response/v1/block-process`
 - `unblock_process`：POST `/edr/api/response/v1/unblock-process`
@@ -45,6 +46,7 @@ action = cli.String(
     cli.setDefault("check_connection"),
     cli.setMultipleSelect(false),
     cli.setSelectOption("检查连接", "check_connection"),
+    cli.setSelectOption("查询终端列表", "list_clients"),
     cli.setSelectOption("进程终止", "terminate_process"),
     cli.setSelectOption("进程阻断", "block_process"),
     cli.setSelectOption("解除进程阻断", "unblock_process"),
@@ -65,7 +67,7 @@ action = cli.String(
 deploymentMode = cli.String(
     "deployment-mode",
     cli.setVerboseName("部署形态"),
-    cli.setDefault(""),
+    cli.setDefault("standalone"),
     cli.setMultipleSelect(false),
     cli.setSelectOption("LinkOne 集成版", "linkone"),
     cli.setSelectOption("TrustOne 独立版", "standalone"),
@@ -82,6 +84,11 @@ handleUUID = cli.String("handle-uuid", cli.setVerboseName("隔离文件 UUID"), 
 handleIP = cli.String("handle-ip", cli.setVerboseName("IP 地址"), cli.setDefault(""), cli.setHelp("IP 封堵或解封时填写"))
 handleDomain = cli.String("handle-domain", cli.setVerboseName("域名"), cli.setDefault(""), cli.setHelp("域名封堵或解封时填写"))
 taskID = cli.String("task-id", cli.setVerboseName("处置任务 ID"), cli.setDefault(""), cli.setHelp("query_task 时必填；新任务会自动轮询此接口"))
+filterIP = cli.String("filter-ip", cli.setVerboseName("筛选终端 IP"), cli.setDefault(""), cli.setHelp("list_clients 可选：按终端 IP 或 NAT IP 过滤"))
+filterHostname = cli.String("filter-hostname", cli.setVerboseName("筛选主机名"), cli.setDefault(""), cli.setHelp("list_clients 可选：按主机名（忽略大小写）过滤"))
+onlineOnly = cli.Bool("online-only", cli.setVerboseName("仅在线终端"), cli.setDefault(false), cli.setHelp("list_clients 可选：仅返回当前在线（status=1）的终端"))
+page = cli.Int("page", cli.setVerboseName("页码"), cli.setDefault(1), cli.setHelp("list_clients 分页页码，默认 1"))
+pageSize = cli.Int("page-size", cli.setVerboseName("每页数量"), cli.setDefault(50), cli.setHelp("list_clients 每页数量，范围 1–200，默认 50"))
 confirmed = cli.Bool("confirmed", cli.setVerboseName("用户已确认"), cli.setDefault(false), cli.setHelp("所有写操作必须先取得用户明确确认并设置为 true"))
 pollInterval = cli.Int("poll-interval", cli.setVerboseName("结果轮询间隔秒"), cli.setDefault(2), cli.setHelp("提交任务后的轮询间隔，范围 1–10 秒"))
 pollTimeout = cli.Int("poll-timeout", cli.setVerboseName("结果等待上限秒"), cli.setDefault(30), cli.setHelp("提交任务后最多等待 1–300 秒，超时返回 task_id 供查询"))
@@ -96,6 +103,7 @@ emitError = func(message) {
 
 action = str.TrimSpace(sprint(action))
 deploymentMode = str.TrimSpace(sprint(deploymentMode))
+apiKey = str.TrimSpace(sprint(apiKey))
 
 buildPath = func(path) {
     if deploymentMode == "linkone" {
@@ -133,14 +141,15 @@ requestTrustOne = func(method, path, requestBody) {
     }
     status = poc.GetStatusCodeFromResponse(responseIns.RawPacket)
     responseBody = poc.GetHTTPPacketBody(responseIns.RawPacket)
+    rawBodyText = str.TrimSpace(string(responseBody))
+    if status < 200 || status >= 300 {
+        return nil, error(sprintf("TrustOne HTTP 状态异常：%v，路径：%v，响应：%v", status, buildPath(path), rawBodyText))
+    }
     parsed = {}
     try {
-        parsed = json.loads(string(responseBody))
+        parsed = json.loads(rawBodyText)
     } catch parseResponseErr {
         return nil, error(sprintf("TrustOne 返回非 JSON（HTTP %v）：%v", status, parseResponseErr))
-    }
-    if status < 200 || status >= 300 {
-        return nil, error(sprintf("TrustOne HTTP 状态异常：%v，响应：%v", status, parsed))
     }
     return parsed, nil
 }
@@ -273,6 +282,7 @@ if pollTimeout < pollInterval {
 // Map membership avoids nil loop values observed when iterating a dynamic string slice.
 validActions = {
     "check_connection": true,
+    "list_clients": true,
     "terminate_process": true,
     "block_process": true,
     "unblock_process": true,
@@ -293,7 +303,7 @@ if validActions[action] != true {
     emitError(sprintf("不支持的 action：%v", action))
     return
 }
-if action != "check_connection" && action != "query_task" && deviceID == "" {
+if action != "check_connection" && action != "list_clients" && action != "query_task" && deviceID == "" {
     emitError("此操作必须填写 device-id")
     return
 }
@@ -319,7 +329,11 @@ if isWriteAction && !confirmed {
 }
 
 if action == "check_connection" {
-    response, requestErr = requestTrustOne("GET", "/hostInfo", {})
+    checkPath = "/open_api/client/v2/client_list?page=1&page_size=1"
+    if deploymentMode == "linkone" {
+        checkPath = "/hostInfo"
+    }
+    response, requestErr = requestTrustOne("GET", checkPath, {})
     if requestErr != nil {
         emitError(sprint(requestErr))
         return
@@ -329,7 +343,107 @@ if action == "check_connection" {
         emitError(sprint(responseErr))
         return
     }
-    emitResult({"ok": true, "action": action, "message": "TrustOne API Key 和接口连通性检查成功", "data": response})
+    emitResult({"ok": true, "action": action, "check_path": buildPath(checkPath), "message": "TrustOne API Key 和接口连通性检查成功", "data": response})
+    return
+}
+
+if action == "list_clients" {
+    if page < 1 {
+        emitError("page 必须 >= 1")
+        return
+    }
+    if pageSize < 1 || pageSize > 200 {
+        emitError("page-size 范围需为 1–200")
+        return
+    }
+    listPath = sprintf("/open_api/client/v2/client_list?page=%v&page_size=%v", page, pageSize)
+    response, requestErr = requestTrustOne("GET", listPath, {})
+    if requestErr != nil {
+        emitError(sprint(requestErr))
+        return
+    }
+    responseErr = checkStandardError(response)
+    if responseErr != nil {
+        emitError(sprint(responseErr))
+        return
+    }
+    dataObj = response["data"]
+    totalClient = 0
+    groups = []
+    if dataObj != nil {
+        if dataObj["total_client"] != nil {
+            totalClient = dataObj["total_client"]
+        }
+        if dataObj["client_info"] != nil {
+            groups = dataObj["client_info"]
+        }
+    }
+    wantIP = str.ToLower(str.TrimSpace(sprint(filterIP)))
+    wantHost = str.ToLower(str.TrimSpace(sprint(filterHostname)))
+    clients = []
+    onlineCount = 0
+    for gi = 0; gi < len(groups); gi++ {
+        grp = groups[gi]
+        if grp == nil {
+            continue
+        }
+        groupName = ""
+        if grp["group_name"] != nil {
+            groupName = sprint(grp["group_name"])
+        }
+        grpClients = grp["clients"]
+        if grpClients == nil {
+            continue
+        }
+        for ci = 0; ci < len(grpClients); ci++ {
+            c = grpClients[ci]
+            if c == nil {
+                continue
+            }
+            isOnline = sprint(c["status"]) == "1"
+            if isOnline {
+                onlineCount++
+            }
+            if onlineOnly && !isOnline {
+                continue
+            }
+            cIP = sprint(c["ip"])
+            cNatIP = sprint(c["nat_ip"])
+            cHost = sprint(c["computer_name"])
+            if wantIP != "" && !str.Contains(str.ToLower(cIP), wantIP) && !str.Contains(str.ToLower(cNatIP), wantIP) {
+                continue
+            }
+            if wantHost != "" && !str.Contains(str.ToLower(cHost), wantHost) {
+                continue
+            }
+            clients = append(clients, {
+                "device_id":        c["device_id"],
+                "computer_name":    c["computer_name"],
+                "ip":               c["ip"],
+                "nat_ip":           c["nat_ip"],
+                "mac":              c["mac"],
+                "os":               c["os"],
+                "architecture":     c["architecture"],
+                "login_user":       c["login_user"],
+                "online":           isOnline,
+                "status":           c["status"],
+                "isolation_status": c["isolation_status"],
+                "group_name":       groupName,
+            })
+        }
+    }
+    emitResult({
+        "ok":             true,
+        "action":         action,
+        "query_path":     buildPath(listPath),
+        "page":           page,
+        "page_size":      pageSize,
+        "total_client":   totalClient,
+        "online_count":   onlineCount,
+        "returned_count": len(clients),
+        "clients":        clients,
+        "message":        sprintf("查询成功，共 %v 台已注册终端，本页匹配 %v 台（其中在线 %v 台）", totalClient, len(clients), onlineCount),
+    })
     return
 }
 
@@ -374,7 +488,11 @@ if action == "query_isolation" {
         emitResult({"ok": true, "action": action, "device_id": deviceID, "found": false, "message": "响应中没有 cmd_result 状态列表"})
         return
     }
-    for _, row in commandResults {
+    for idx = 0; idx < len(commandResults); idx++ {
+        row = commandResults[idx]
+        if row == nil {
+            continue
+        }
         if sprint(row["deviceid"]) == deviceID {
             matches = append(matches, row)
         }
