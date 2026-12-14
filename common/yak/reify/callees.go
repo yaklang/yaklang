@@ -761,12 +761,67 @@ func inExecRegions(addr uint64, regions []core.Region) bool {
 	return false
 }
 
-func directCallAndTailTargets(ir *core.LowIR, fnStarts map[uint64]bool, execRegions []core.Region) []bundleCallTarget {
+func directCallAndTailTargets(ir *core.LowIR, artifact *core.Artifact, fnStarts map[uint64]bool, execRegions []core.Region) []bundleCallTarget {
 	if ir == nil {
 		return nil
 	}
+	ptrBits := uint16(64)
+	if ir.Target.Bits > 0 {
+		ptrBits = uint16(ir.Target.Bits)
+	}
+	isAMD64PIE := artifact != nil && artifact.Format == core.FormatELF &&
+		ir.Target.Architecture == core.ArchAMD64 && ptrBits == 64 &&
+		artifact.Image != nil && strings.EqualFold(artifact.Image.ObjectType, "ET_DYN")
+
 	var out []bundleCallTarget
 	for _, fn := range ir.Functions {
+		constIDs := make(map[core.ValueID]bool)
+		for _, blk := range fn.Blocks {
+			for _, inst := range blk.Instructions {
+				if inst.Kind == core.OpConstant && len(inst.Results) > 0 {
+					constIDs[inst.Results[0].ID] = true
+				}
+			}
+		}
+		hasStandaloneUse := make(map[core.ValueID]bool, len(constIDs))
+		for _, blk := range fn.Blocks {
+			for _, u := range blk.Instructions {
+				switch u.Kind {
+				case core.OpAdd, core.OpSub, core.OpMul, core.OpUDiv, core.OpSDiv,
+					core.OpAnd, core.OpOr, core.OpXor,
+					core.OpShl, core.OpLShr, core.OpAShr:
+					// Only treat arithmetic operands as standalone constants for 2-instruction
+					// RISC constant materialization (both operands defined by OpConstant).
+					if (u.Kind == core.OpAdd || u.Kind == core.OpOr) && len(u.Operands) == 2 &&
+						u.Operands[0].Kind == core.OperandValue && u.Operands[1].Kind == core.OperandValue &&
+						constIDs[u.Operands[0].Value] && constIDs[u.Operands[1].Value] {
+						hasStandaloneUse[u.Operands[0].Value] = true
+						hasStandaloneUse[u.Operands[1].Value] = true
+					}
+				case core.OpIntrinsic:
+					if len(u.Operands) > 0 && u.Operands[0].Kind == core.OperandSymbol &&
+						(strings.HasPrefix(u.Operands[0].Name, "flags.") || strings.HasPrefix(u.Operands[0].Name, "cond.")) {
+						continue
+					}
+					for _, uop := range u.Operands {
+						if uop.Kind == core.OperandValue {
+							hasStandaloneUse[uop.Value] = true
+						}
+					}
+				case core.OpStore:
+					if len(u.Operands) >= 2 && u.Operands[1].Kind == core.OperandValue {
+						hasStandaloneUse[u.Operands[1].Value] = true
+					}
+				default:
+					for _, uop := range u.Operands {
+						if uop.Kind == core.OperandValue {
+							hasStandaloneUse[uop.Value] = true
+						}
+					}
+				}
+			}
+		}
+
 		for _, blk := range fn.Blocks {
 			for _, inst := range blk.Instructions {
 				if len(inst.Operands) == 0 {
@@ -802,9 +857,16 @@ func directCallAndTailTargets(ir *core.LowIR, fnStarts map[uint64]bool, execRegi
 				case core.OpConstant, core.OpStore, core.OpWriteRegister:
 					// Also bundle constant function-pointer arguments (e.g. bsearch/qsort
 					// comparators or callbacks) whose address matches a known function start
-					// or a pointer-sized code address outside the current function (Windows
-					// x64 leaf comparators omit .pdata entries and lift LEA as TypeInteger).
-					isPtrSized := len(inst.Results) > 0 && (inst.Results[0].Type.Kind == core.TypePointer || inst.Results[0].Type.Bits >= 32)
+					// or a pointer-sized code address outside the current function.
+					if inst.Kind == core.OpConstant && len(inst.Results) > 0 && !hasStandaloneUse[inst.Results[0].ID] {
+						continue
+					}
+					isPtrType := len(inst.Results) > 0 && inst.Results[0].Type.Kind == core.TypePointer
+					resBits := uint16(0)
+					if len(inst.Results) > 0 {
+						resBits = inst.Results[0].Type.Bits
+					}
+					isPtrSized := isPtrType || resBits >= ptrBits
 					for _, op := range inst.Operands {
 						if op.Kind != core.OperandConstant || len(op.Literal) == 0 {
 							continue
@@ -816,7 +878,24 @@ func directCallAndTailTargets(ir *core.LowIR, fnStarts map[uint64]bool, execRegi
 						if fn.Size > 0 && addr >= fn.Address && addr < fn.Address+fn.Size {
 							continue
 						}
-						if fnStarts[addr] || (isPtrSized && inExecRegions(addr, execRegions)) {
+						if !isPtrType && op.Type.Kind != core.TypePointer {
+							if ptrBits == 64 && resBits > 0 && resBits < 64 && isAMD64PIE && addr < 0x100000 {
+								continue
+							}
+							if isAMD64PIE && addr < 0x100000 {
+								continue
+							}
+						}
+						if fnStarts[addr] {
+							out = append(out, bundleCallTarget{addr: addr})
+							continue
+						}
+						if isPtrSized && inExecRegions(addr, execRegions) {
+							if artifact != nil && artifact.Image != nil {
+								if sec, ok := artifact.Image.SectionAt(addr); ok && isNonUserBundleSection(sec.Name) {
+									continue
+								}
+							}
 							out = append(out, bundleCallTarget{addr: addr})
 						}
 					}
@@ -831,6 +910,23 @@ func bundleLiteralUint64(literal []byte) uint64 {
 	var buf [8]byte
 	copy(buf[:], literal)
 	return binary.LittleEndian.Uint64(buf[:])
+}
+
+func isNonUserBundleSection(name string) bool {
+	switch name {
+	case ".eh_frame", ".eh_frame_hdr", ".gcc_except_table",
+		".dynsym", ".dynstr", ".symtab", ".strtab", ".shstrtab",
+		".gnu.hash", ".hash", ".gnu.version", ".gnu.version_r", ".gnu.version_d",
+		".note.gnu.build-id", ".note.gnu.property", ".note.ABI-tag",
+		".interp", ".dynamic", ".comment", ".pdata", ".xdata",
+		".init_array", ".fini_array", ".preinit_array", ".ctors", ".dtors",
+		".got", ".got.plt", ".plt", ".plt.got", ".plt.sec", ".init", ".fini":
+		return true
+	}
+	return strings.HasPrefix(name, ".rela.") ||
+		strings.HasPrefix(name, ".rel.") ||
+		strings.HasPrefix(name, ".gnu.") ||
+		strings.HasPrefix(name, ".debug_")
 }
 
 // dataTableCodeTargets scans read-only/data tables referenced by constant
@@ -866,6 +962,8 @@ func dataTableCodeTargets(ir *core.LowIR, artifact *core.Artifact, fnStarts map[
 	}
 	var dataRefs []uint64
 	seenRef := make(map[uint64]bool)
+	ptrBits := uint16(artifact.Target.Bits)
+	isExec := strings.EqualFold(artifact.Image.ObjectType, "ET_EXEC")
 	for _, fn := range ir.Functions {
 		for _, blk := range fn.Blocks {
 			for _, inst := range blk.Instructions {
@@ -875,6 +973,18 @@ func dataTableCodeTargets(ir *core.LowIR, artifact *core.Artifact, fnStarts map[
 					}
 					addr := bundleLiteralUint64(op.Literal)
 					if addr == 0 || seenRef[addr] || inExecRegions(addr, execRegions) {
+						continue
+					}
+					if op.Type.Kind == core.TypeInteger {
+						if op.Type.Bits > 0 && op.Type.Bits < 32 {
+							continue
+						}
+						if ptrBits == 64 && !isExec && (op.Type.Bits < 64 || addr < 0x100000) {
+							continue
+						}
+					}
+					sec, secOK := artifact.Image.SectionAt(addr)
+					if !secOK || sec.VirtualAddress == 0 || isNonUserBundleSection(sec.Name) {
 						continue
 					}
 					if _, err := artifact.RegionAt(addr, ptrSize); err != nil {
@@ -889,14 +999,52 @@ func dataTableCodeTargets(ir *core.LowIR, artifact *core.Artifact, fnStarts map[
 	if len(dataRefs) == 0 {
 		return nil
 	}
+	discoveredFnStarts := artifact.Hints != nil && len(artifact.Hints.FunctionStarts) > 0
+	ensureFnStarts := func() {
+		if discoveredFnStarts {
+			return
+		}
+		discoveredFnStarts = true
+		if discoverer, ok := artifact.Parser.(core.BoundaryDiscoverer); ok && artifact.Reader != nil {
+			var bHints core.BoundaryHints
+			if artifact.Hints != nil {
+				bHints = *artifact.Hints
+			}
+			if len(bHints.ExecSections) == 0 {
+				bHints.ExecSections = execRegions
+			}
+			if bHints.ByteOrder == "" {
+				bHints.ByteOrder = artifact.Target.ByteOrder
+			}
+			if bRes, err := discoverer.DiscoverBoundaries(artifact.Reader, bHints, artifact.Image); err == nil {
+				for _, b := range bRes.Functions {
+					if b.Address != 0 {
+						fnStarts[b.Address] = true
+					}
+				}
+			}
+		}
+	}
 	var out []bundleCallTarget
 	seenTarget := make(map[uint64]bool)
 	const maxTableBytes = uint64(256)
-	for _, base := range dataRefs {
+	for idx := 0; idx < len(dataRefs); idx++ {
+		base := dataRefs[idx]
+		sec, secOK := artifact.Image.SectionAt(base)
+		if !secOK || sec.VirtualAddress == 0 || isNonUserBundleSection(sec.Name) {
+			continue
+		}
+		limit := maxTableBytes
+		if secEnd := sec.VirtualAddress + sec.MemorySize; secEnd > base && secEnd-base < limit {
+			limit = secEnd - base
+		}
+		if limit < ptrSize {
+			continue
+		}
 		// First check explicit loader relocations (PE .reloc, ELF .rela.*).
 		foundReloc := false
-		for _, r := range artifact.Image.Relocations {
-			if r.Address < base || r.Address >= base+maxTableBytes || (r.Address-base)%ptrSize != 0 {
+		for _, r := range artifact.Image.RelocationsInRange(base, base+limit) {
+			if (r.Address-base)%ptrSize != 0 {
 				continue
 			}
 			target := r.Value
@@ -905,10 +1053,19 @@ func dataTableCodeTargets(ir *core.LowIR, artifact *core.Artifact, fnStarts map[
 					target = v
 				}
 			}
-			if target == 0 || !inExecRegions(target, execRegions) {
+			if target == 0 {
 				continue
 			}
 			foundReloc = true
+			if !inExecRegions(target, execRegions) {
+				if !seenRef[target] && len(dataRefs) < 64 {
+					if sec2, ok2 := artifact.Image.SectionAt(target); ok2 && sec2.VirtualAddress != 0 && !isNonUserBundleSection(sec2.Name) {
+						seenRef[target] = true
+						dataRefs = append(dataRefs, target)
+					}
+				}
+				continue
+			}
 			if !seenTarget[target] {
 				seenTarget[target] = true
 				out = append(out, bundleCallTarget{addr: target})
@@ -918,12 +1075,29 @@ func dataTableCodeTargets(ir *core.LowIR, artifact *core.Artifact, fnStarts map[
 			continue
 		}
 		// Fallback for non-PIE/static binaries without data relocations: scan
-		// contiguous pointer slots starting at base whose targets are known
-		// function starts in executable sections.
-		for off := uint64(0); off < maxTableBytes; off += ptrSize {
+		// pointer-aligned slots within base..base+limit whose targets are known
+		// function starts in executable sections (do not break on non-pointer fields
+		// such as musl FILE flags at offset 0).
+		ensureFnStarts()
+		for off := uint64(0); off+ptrSize <= limit; off += ptrSize {
 			v, ok := readPtr(base + off)
-			if !ok || !inExecRegions(v, execRegions) || !fnStarts[v] {
+			if !ok {
 				break
+			}
+			if v == 0 {
+				continue
+			}
+			if !inExecRegions(v, execRegions) {
+				if !seenRef[v] && len(dataRefs) < 64 {
+					if sec2, ok2 := artifact.Image.SectionAt(v); ok2 && sec2.VirtualAddress != 0 && !isNonUserBundleSection(sec2.Name) {
+						seenRef[v] = true
+						dataRefs = append(dataRefs, v)
+					}
+				}
+				continue
+			}
+			if !fnStarts[v] {
+				continue
 			}
 			if !seenTarget[v] {
 				seenTarget[v] = true
@@ -1003,6 +1177,11 @@ func expandBundleCallees(ctx context.Context, artifact *core.Artifact, parsed *a
 		}
 	}
 	fnStarts := make(map[uint64]bool)
+	for _, b := range parsed.Boundaries {
+		if b.Address != 0 {
+			fnStarts[b.Address] = true
+		}
+	}
 	var execRegions []core.Region
 	if artifact.Hints != nil {
 		execRegions = append(execRegions, artifact.Hints.ExecSections...)
@@ -1036,11 +1215,38 @@ func expandBundleCallees(ctx context.Context, artifact *core.Artifact, parsed *a
 		depth  int
 	}
 	var queue []queueItem
-	for _, t := range directCallAndTailTargets(parsed.IR, fnStarts, execRegions) {
+	for _, t := range directCallAndTailTargets(parsed.IR, artifact, fnStarts, execRegions) {
 		queue = append(queue, queueItem{target: t, depth: 1})
 	}
 	for _, t := range dataTableCodeTargets(parsed.IR, artifact, fnStarts, execRegions) {
 		queue = append(queue, queueItem{target: t, depth: 1})
+	}
+	var (
+		allBoundaries   []core.FunctionBoundary
+		byBoundaryAddr  map[uint64]int
+		byBoundaryName  map[string]int
+		boundariesReady bool
+	)
+	if len(queue) > 0 {
+		if bounds, _, discErr := asm2lowir.DiscoverContext(ctx, artifact, asm2lowir.WithAll()); discErr == nil && len(bounds) > 0 {
+			allBoundaries = bounds
+			byBoundaryAddr = make(map[uint64]int, len(bounds))
+			byBoundaryName = make(map[string]int, len(bounds))
+			for i, b := range bounds {
+				if b.Address != 0 {
+					if _, exists := byBoundaryAddr[b.Address]; !exists {
+						byBoundaryAddr[b.Address] = i
+					}
+					fnStarts[b.Address] = true
+				}
+				if b.Name != "" {
+					if _, exists := byBoundaryName[b.Name]; !exists {
+						byBoundaryName[b.Name] = i
+					}
+				}
+			}
+			boundariesReady = true
+		}
 	}
 	included := 0
 	for len(queue) > 0 && included < maxBundleCalleeFunctions {
@@ -1091,7 +1297,29 @@ func expandBundleCallees(ctx context.Context, artifact *core.Artifact, parsed *a
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		callee, err := asm2lowir.Parse(ctx, artifact, asm2lowir.WithFunction(name))
+		var (
+			callee *asm2lowir.Result
+			err    error
+		)
+		if boundariesReady {
+			bIdx := -1
+			if addr != 0 {
+				if idx, ok := byBoundaryAddr[addr]; ok {
+					bIdx = idx
+				}
+			}
+			if bIdx < 0 && name != "" {
+				if idx, ok := byBoundaryName[name]; ok {
+					bIdx = idx
+				}
+			}
+			if bIdx >= 0 {
+				callee, err = asm2lowir.ParseBatch(ctx, artifact, allBoundaries, bIdx, bIdx+1, 1, asm2lowir.WithSkipInstructionBytes())
+			}
+		}
+		if callee == nil && err == nil {
+			callee, err = asm2lowir.Parse(ctx, artifact, asm2lowir.WithFunction(name), asm2lowir.WithSkipInstructionBytes())
+		}
 		if err != nil {
 			if ctx.Err() != nil {
 				return ctx.Err()
@@ -1115,7 +1343,7 @@ func expandBundleCallees(ctx context.Context, artifact *core.Artifact, parsed *a
 		mergeLowIR(parsed.IR, callee.IR)
 		included++
 		if item.depth < maxBundleCalleeDepth {
-			for _, nested := range directCallAndTailTargets(callee.IR, fnStarts, execRegions) {
+			for _, nested := range directCallAndTailTargets(callee.IR, artifact, fnStarts, execRegions) {
 				queue = append(queue, queueItem{target: nested, depth: item.depth + 1})
 			}
 			for _, nested := range dataTableCodeTargets(callee.IR, artifact, fnStarts, execRegions) {

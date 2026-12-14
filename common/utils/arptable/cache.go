@@ -37,3 +37,15 @@ func (c *cache) Search(ip string) string {
 
 	return mac
 }
+
+func (c *cache) LastUpdate() time.Time {
+	c.RLock()
+	defer c.RUnlock()
+	return c.Updated
+}
+
+func (c *cache) UpdateCount() int {
+	c.RLock()
+	defer c.RUnlock()
+	return c.UpdatedCount
+}

@@ -5,6 +5,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/yaklang/yaklang/common/yak/reify/core"
 )
@@ -36,6 +37,9 @@ type platform struct {
 	// widths records the widest view of each field, so a partial write on one
 	// architecture does not narrow the variable on another.
 	widths map[string]int
+
+	fallbackOnce  sync.Once
+	fallbackCache map[string][]*Local
 }
 
 // normalizeABILabel keeps only a calling-convention name. Target.ABI also

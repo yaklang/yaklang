@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	syncAtomic "sync/atomic"
 	"time"
 
 	"github.com/yaklang/gorm"
@@ -54,19 +55,27 @@ func releaseIrCode(ic *ssadb.IrCode) {
 // mode-specific operations without simplifying the control flow.
 type instructionStore struct {
 	// Built on the first opcode query. Memory-mode writes invalidate the snapshot.
-	opcodeMu    sync.Mutex
-	opcodeIndex map[Opcode][]Instruction
-	readRowsMu  sync.Mutex
-	mode        ProgramCacheKind
+	opcodeMu       sync.Mutex
+	opcodeIndex    map[Opcode][]Instruction
+	hasOpcodeIndex atomic.Bool
+	readRowsMu     sync.Mutex
+	mode           ProgramCacheKind
 
 	program *Program
 	db      *gorm.DB
 
 	nextID *atomic.Int64
 
-	// resident is used by pure-memory mode and the DB-write fast path that keeps
-	// everything resident until Close flushes the final snapshot.
+	// resident is used by the DB-write adaptive fast path that keeps items
+	// resident until Close flushes the final snapshot.
 	resident *utils.SafeMapWithKey[int64, Instruction]
+	// memPages is used by pure-memory mode (ProgramCacheMemory) for lock-free
+	// O(1) dense instruction lookups without SwissTable/RWMutex contention.
+	memMu        sync.RWMutex
+	memPages     *[memInstMaxPages]syncAtomic.Pointer[memInstPage]
+	memSparse    map[int64]Instruction
+	memHasSparse atomic.Bool
+	memCount     int
 	// reader is used by DB-read mode with lazy reload and bounded residency.
 	reader *dbcache.ResidencyCacheWithKey[int64, Instruction]
 	// writer is used by DB-write mode with async marshal + save.
@@ -149,6 +158,20 @@ type instructionStore struct {
 	holdUnitSideEffects atomic.Bool
 }
 
+const (
+	memInstPageShift = 12 // 4096 slots per page
+	memInstPageSize  = 1 << memInstPageShift
+	memInstPageMask  = memInstPageSize - 1
+	memInstMaxPages  = 4096 // dense IDs 1 .. 16,777,215
+	memInstMaxDense  = int64(memInstMaxPages * memInstPageSize)
+)
+
+type memInstPage struct {
+	slots   [memInstPageSize]syncAtomic.Pointer[Instruction]
+	initial [memInstPageSize]Instruction
+	used    [memInstPageSize / 64]uint64
+}
+
 // instructionPersistRecord is the persisted form of a single instruction save
 // request, including the editor/source linkage needed by IrCode rows.
 type instructionPersistRecord struct {
@@ -185,7 +208,7 @@ func newInstructionStore(
 
 	switch mode {
 	case ProgramCacheMemory:
-		store.resident = utils.NewSafeMapWithKey[int64, Instruction]()
+		store.memPages = new([memInstMaxPages]syncAtomic.Pointer[memInstPage])
 	case ProgramCacheDBRead:
 		cacheTTL, cacheMax := resolveInstructionCacheSettings(cfg)
 		if db != nil && db.Dialect().GetName() == "sqlite3" && cacheTTL == time.Second && cacheMax == 5000 {
@@ -285,9 +308,14 @@ func (s *instructionStore) Set(inst Instruction) {
 		setAtomicMaxIfGreater(s.nextID, id)
 	}
 	if s.mode == ProgramCacheMemory {
+		if s.memPages != nil {
+			s.memSet(id, inst)
+			return
+		}
 		s.opcodeMu.Lock()
 		s.resident.Set(id, inst)
 		s.opcodeIndex = nil
+		s.hasOpcodeIndex.Store(false)
 		s.opcodeMu.Unlock()
 		return
 	}
@@ -335,6 +363,8 @@ func (s *instructionStore) residentInstruction(id int64) (Instruction, bool) {
 		return nil, false
 	}
 	switch {
+	case s.memPages != nil:
+		return s.memGet(id)
 	case s.writer != nil:
 		inst, ok := s.writer.GetResident(id)
 		return inst, ok && !utils.IsNil(inst)
@@ -354,6 +384,10 @@ func (s *instructionStore) Get(id int64) Instruction {
 		return nil
 	}
 	switch {
+	case s.memPages != nil:
+		if inst, ok := s.memGet(id); ok {
+			return inst
+		}
 	case s.writer != nil:
 		if inst, ok := s.writer.Get(id); ok {
 			return inst
@@ -404,9 +438,14 @@ func (s *instructionStore) Delete(id int64) {
 		return
 	}
 	if s.mode == ProgramCacheMemory {
+		if s.memPages != nil {
+			s.memDelete(id)
+			return
+		}
 		s.opcodeMu.Lock()
 		defer s.opcodeMu.Unlock()
 		s.opcodeIndex = nil
+		s.hasOpcodeIndex.Store(false)
 	}
 	switch {
 	case s.writer != nil:
@@ -426,6 +465,8 @@ func (s *instructionStore) Count() int {
 		return 0
 	}
 	switch {
+	case s.memPages != nil:
+		return s.memCountVal()
 	case s.writer != nil:
 		return s.writer.Count()
 	case s.reader != nil:
@@ -750,6 +791,13 @@ func (s *instructionStore) GetAllResident() map[int64]Instruction {
 		return nil
 	}
 	switch {
+	case s.memPages != nil:
+		out := make(map[int64]Instruction, s.memCountVal())
+		s.memForEach(func(id int64, inst Instruction) bool {
+			out[id] = inst
+			return true
+		})
+		return out
 	case s.writer != nil:
 		return s.writer.GetAll()
 	case s.reader != nil:
@@ -774,6 +822,12 @@ func (s *instructionStore) snapshotResident() []Instruction {
 		return true
 	}
 	switch {
+	case s.memPages != nil:
+		out = make([]Instruction, 0, s.memCountVal())
+		s.memForEach(func(_ int64, inst Instruction) bool {
+			out = append(out, inst)
+			return true
+		})
 	case s.writer != nil:
 		s.writer.ForEach(appendInst)
 	case s.reader != nil:
@@ -851,6 +905,8 @@ func (s *instructionStore) Stats() dbcache.CacheStats {
 		return dbcache.CacheStats{}
 	}
 	switch {
+	case s.memPages != nil:
+		return dbcache.CacheStats{ResidentCount: s.memCountVal()}
 	case s.writer != nil:
 		return s.writer.Stats()
 	case s.reader != nil:
@@ -867,6 +923,8 @@ func (s *instructionStore) ModeName() string {
 		return "none"
 	}
 	switch {
+	case s.memPages != nil:
+		return "resident"
 	case s.writer != nil:
 		return "writer"
 	case s.reader != nil:
@@ -1747,6 +1805,9 @@ func (s *instructionStore) PersistenceStats() InstructionPersistStats {
 		stats.RemainingDirty = int64(s.residentCache.DirtyCount())
 	case s.reader != nil:
 		stats.Resident = int64(s.reader.Count())
+	case s.memPages != nil:
+		stats.Resident = int64(s.memCountVal())
+		stats.RemainingDirty = stats.Resident
 	case s.resident != nil:
 		stats.Resident = int64(s.resident.Count())
 		stats.RemainingDirty = stats.Resident
@@ -1765,6 +1826,138 @@ func (c *ProgramCache) InstructionPersistedCount() int {
 		return int(c.cleanedPersistedCount)
 	}
 	return int(c.instructions.PersistedCount())
+}
+
+func (s *instructionStore) memSet(id int64, inst Instruction) {
+	if s.hasOpcodeIndex.Load() {
+		s.opcodeMu.Lock()
+		s.opcodeIndex = nil
+		s.hasOpcodeIndex.Store(false)
+		s.opcodeMu.Unlock()
+	}
+	s.memMu.Lock()
+	defer s.memMu.Unlock()
+	if id > 0 && id < memInstMaxDense {
+		pIdx := id >> memInstPageShift
+		off := id & memInstPageMask
+		page := s.memPages[pIdx].Load()
+		if page == nil {
+			page = new(memInstPage)
+			s.memPages[pIdx].Store(page)
+		}
+		if page.slots[off].Load() == nil {
+			s.memCount++
+		}
+		bit := uint64(1) << uint(off&63)
+		if page.used[off>>6]&bit == 0 {
+			page.used[off>>6] |= bit
+			page.initial[off] = inst
+			page.slots[off].Store(&page.initial[off])
+		} else {
+			box := new(Instruction)
+			*box = inst
+			page.slots[off].Store(box)
+		}
+		return
+	}
+	if s.memSparse == nil {
+		s.memSparse = make(map[int64]Instruction)
+	}
+	if _, exists := s.memSparse[id]; !exists {
+		s.memCount++
+	}
+	s.memSparse[id] = inst
+	s.memHasSparse.Store(true)
+}
+
+func (s *instructionStore) memGet(id int64) (Instruction, bool) {
+	if id > 0 && id < memInstMaxDense {
+		if page := s.memPages[id>>memInstPageShift].Load(); page != nil {
+			if box := page.slots[id&memInstPageMask].Load(); box != nil {
+				inst := *box
+				return inst, !utils.IsNil(inst)
+			}
+		}
+		return nil, false
+	}
+	if s.memHasSparse.Load() {
+		s.memMu.RLock()
+		inst, ok := s.memSparse[id]
+		s.memMu.RUnlock()
+		return inst, ok && !utils.IsNil(inst)
+	}
+	return nil, false
+}
+
+func (s *instructionStore) memDelete(id int64) {
+	if s.hasOpcodeIndex.Load() {
+		s.opcodeMu.Lock()
+		s.opcodeIndex = nil
+		s.hasOpcodeIndex.Store(false)
+		s.opcodeMu.Unlock()
+	}
+	s.memMu.Lock()
+	defer s.memMu.Unlock()
+	if id > 0 && id < memInstMaxDense {
+		if page := s.memPages[id>>memInstPageShift].Load(); page != nil {
+			if page.slots[id&memInstPageMask].Swap(nil) != nil {
+				s.memCount--
+			}
+		}
+		return
+	}
+	if s.memSparse != nil {
+		if _, ok := s.memSparse[id]; ok {
+			delete(s.memSparse, id)
+			s.memCount--
+		}
+	}
+}
+
+func (s *instructionStore) memCountVal() int {
+	s.memMu.RLock()
+	n := s.memCount
+	s.memMu.RUnlock()
+	return n
+}
+
+func (s *instructionStore) memForEach(fn func(int64, Instruction) bool) {
+	for pIdx := 0; pIdx < memInstMaxPages; pIdx++ {
+		page := s.memPages[pIdx].Load()
+		if page == nil {
+			continue
+		}
+		base := int64(pIdx) << memInstPageShift
+		for off := 0; off < memInstPageSize; off++ {
+			if box := page.slots[off].Load(); box != nil {
+				inst := *box
+				if !utils.IsNil(inst) {
+					if !fn(base|int64(off), inst) {
+						return
+					}
+				}
+			}
+		}
+	}
+	if s.memHasSparse.Load() {
+		type sparseEntry struct {
+			id   int64
+			inst Instruction
+		}
+		s.memMu.RLock()
+		entries := make([]sparseEntry, 0, len(s.memSparse))
+		for id, inst := range s.memSparse {
+			if !utils.IsNil(inst) {
+				entries = append(entries, sparseEntry{id: id, inst: inst})
+			}
+		}
+		s.memMu.RUnlock()
+		for _, e := range entries {
+			if !fn(e.id, e.inst) {
+				return
+			}
+		}
+	}
 }
 
 func (c *ProgramCache) InstructionCacheMode() string {

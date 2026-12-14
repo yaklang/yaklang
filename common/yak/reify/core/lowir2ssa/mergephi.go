@@ -33,7 +33,10 @@ func (c *converter) planMergePhis(function core.Function) {
 	succs := make(map[core.BlockID][]core.BlockID, len(function.Blocks))
 	type edgePair struct{ from, to core.BlockID }
 	seenEdges := make(map[edgePair]struct{}, len(function.Blocks)*2)
-	for _, block := range function.Blocks {
+	for idx, block := range function.Blocks {
+		if idx&255 == 0 && c.ctx != nil && c.ctx.Err() != nil {
+			return
+		}
 		for _, target := range blockSuccessors(block) {
 			if !known[target] {
 				continue
@@ -90,7 +93,10 @@ func (c *converter) planMergePhis(function core.Function) {
 			flagDefs = append(flagDefs, blockID)
 		}
 	}
-	for _, block := range function.Blocks {
+	for idx, block := range function.Blocks {
+		if idx&255 == 0 && c.ctx != nil && c.ctx.Err() != nil {
+			return
+		}
 		for _, instruction := range block.Instructions {
 			if instruction.Kind == core.OpCall {
 				if retCanonical != "" {
@@ -140,6 +146,9 @@ func (c *converter) planMergePhis(function core.Function) {
 	// phi identifiers and the printed text follow that order, so nothing here
 	// depends on map iteration.
 	for _, key := range order {
+		if c.ctx != nil && c.ctx.Err() != nil {
+			return
+		}
 		c.insertMergePhi(key, defs[key], frontier)
 	}
 }
@@ -237,7 +246,10 @@ func (c *converter) fillMergePhis() {
 	// can create a value for a predecessor that leaves nothing behind, and the
 	// order those values are created in decides their identifiers and the printed
 	// text, so neither walk may depend on map iteration.
-	for _, blockID := range c.blockOrder {
+	for idx, blockID := range c.blockOrder {
+		if idx&255 == 0 && c.ctx != nil && c.ctx.Err() != nil {
+			return
+		}
 		if len(c.mergePhiOrder[blockID]) == 0 {
 			continue
 		}

@@ -1,6 +1,7 @@
 package csource
 
 import (
+	"bytes"
 	"context"
 	"debug/dwarf"
 	"strings"
@@ -153,5 +154,86 @@ func TestAuditNonEntryGuardedStoreNotHoisted(t *testing.T) {
 	}
 	if storeIdx < ifIdx {
 		t.Fatalf("guarded store was hoisted BEFORE the null check!\n%s", code)
+	}
+}
+
+// TestAuditAMD64ETDYNPureArithConstAndNoopShim guards two v0.3.0 C-emitter fixes:
+//  1. Pure-arithmetic i64 constants (< 0x100000) in AMD64 ET_DYN images that
+//     happen to fall inside .text or .rodata must render as hex literals (never
+//     as decoded machine-code C strings or __reify_data_N addresses), while direct
+//     Call argument constants still resolve to string/rodata symbols.
+//  2. Unprototyped noop runtime shims (such as __cxa_finalize) must emit empty `()`
+//     declarators rather than `(void)` so gnu11 call sites with args compile cleanly.
+func TestAuditAMD64ETDYNPureArithConstAndNoopShim(t *testing.T) {
+	// Construct a backing byte image where:
+	//   - .text   @ 0x1000..0x1100 holds printable ASCII "H5(2\x00" at 0x1050 (mimicking xor rax, imm32 machine bytes)
+	//   - .rodata @ 0x2000..0x2100 holds "arith_hit\x00" at 0x2010 and "call_msg\x00" at 0x2040
+	img := make([]byte, 0x2100)
+	copy(img[0x1050:], "H5(2\x00")
+	copy(img[0x2010:], "arith_hit\x00")
+	copy(img[0x2040:], "call_msg\x00")
+	reader, err := core.NewByteReader("etdyn-test", bytes.NewReader(img), int64(len(img)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	artifact := &core.Artifact{
+		Format: core.FormatELF,
+		Target: core.Target{OS: core.OSLinux, Architecture: core.ArchAMD64, Bits: 64, ByteOrder: core.LittleEndian},
+		Reader: reader,
+		Image: &core.Image{
+			ObjectType: "ET_DYN",
+			Sections: []core.Section{
+				{Name: ".text", VirtualAddress: 0x1000, FileOffset: 0x1000, FileSize: 0x100, MemorySize: 0x100, Flags: 0x6, Alloc: true},
+				{Name: ".rodata", VirtualAddress: 0x2000, FileOffset: 0x2000, FileSize: 0x100, MemorySize: 0x100, Flags: 0x2, Alloc: true},
+			},
+		},
+		Hints: &core.BoundaryHints{
+			ExecSections: []core.Region{{Address: 0x1000, Offset: 0x1000, Size: 0x100}},
+		},
+	}
+
+	text := strings.Join([]string{
+		"target: linux/amd64 (64-bit, little-endian)",
+		"frame: sp=rsp fp=rbp",
+		"registers: args=rdi return=rax",
+		"function etdyn_arith @ 0x1000",
+		"block b1 @ 0x1000",
+		"  0x1000  v1:i64 = read_register %rdi [read_register]",
+		"  0x1004  v2:i64 = constant 0x1050",
+		"  0x1008  v3:i64 = xor v1, v2",
+		"  0x100c  v4:i64 = constant 0x2010",
+		"  0x1010  v5:i64 = add v3, v4",
+		"  0x1014  v6:i64 = constant 0x2040",
+		"  0x1018  v7:i64 = call @puts, v6 [call]",
+		"  0x101c  v8:i64 = call @__cxa_finalize [call]",
+		"  0x1020  write_register %rax, v5 [write_register]",
+		"  0x1024  return",
+	}, "\n")
+	ir, err := lowirtext.Parse(text)
+	if err != nil {
+		t.Fatalf("parse lowir: %v", err)
+	}
+	res, err := lowir2ssa.Convert(context.Background(), ir, lowir2ssa.WithMachineModel())
+	if err != nil {
+		t.Fatalf("Convert: %v", err)
+	}
+	code, err := RenderSSA(context.Background(), res.Program, artifact, res.Machine)
+	if err != nil {
+		t.Fatalf("RenderSSA: %v", err)
+	}
+	if strings.Contains(code, `"H5(2"`) {
+		t.Fatalf("executable .text bytes were rendered as C string literal:\n%s", code)
+	}
+	if strings.Contains(code, `"arith_hit"`) || !strings.Contains(code, "0x2010ULL") {
+		t.Fatalf("pure-arithmetic .rodata constant 0x2010 was mis-symbolized:\n%s", code)
+	}
+	if !strings.Contains(code, "0x1050ULL") {
+		t.Fatalf("expected 0x1050ULL hex literal for xor operand:\n%s", code)
+	}
+	if !strings.Contains(code, `"call_msg"`) {
+		t.Fatalf("expected direct Call argument 0x2040 to preserve string literal \"call_msg\":\n%s", code)
+	}
+	if !strings.Contains(code, "uint64_t __cxa_finalize() {") {
+		t.Fatalf("expected unprototyped noop shim for __cxa_finalize:\n%s", code)
 	}
 }

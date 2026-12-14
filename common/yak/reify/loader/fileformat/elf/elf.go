@@ -149,20 +149,26 @@ func inspectELFContext(ctx context.Context, reader *core.ByteReader, options cor
 	}
 	// A relocatable symbol value is relative to its section, so the loader adds
 	// the section base that the layout above assigned.
+	var dynRelocs []elfRelocation
+	var pltRelocs []elfRelocation
+	if !options.SkipRelocations || !options.SkipSymbols || !options.SkipHints {
+		dynRelocs = elfRelocations(file, ".rela.dyn", ".rel.dyn")
+		pltRelocs = elfRelocations(file, ".rela.plt", ".rel.plt")
+	}
 	var relocations []core.Relocation
 	var descriptors map[uint64]uint64
 	if !options.SkipRelocations {
-		relocations = relativeRelocations(ctx, file)
+		relocations = relativeRelocationsWith(ctx, file, dynRelocs, pltRelocs)
 	}
 	if !options.SkipSymbols {
 		if !options.SkipRelocations {
 			descriptors = ppc64Descriptors(file, relocations, sectionBases)
 		}
-		parseELFSymbols(file, image, sectionBases, file.Type == elf.ET_REL, descriptors)
+		parseELFSymbolsWith(file, image, sectionBases, file.Type == elf.ET_REL, descriptors, dynRelocs, pltRelocs)
 	}
 	var hints *core.BoundaryHints
 	if !options.SkipHints {
-		hints = parseELFHints(file, image, sectionBases)
+		hints = parseELFHintsWith(file, image, sectionBases, dynRelocs, pltRelocs)
 		// A PowerPC ELFv1 call reaches the function descriptor; the symbol lookup needs
 		// the code address it holds.
 		hints.OpdDescriptors = descriptors
@@ -364,6 +370,12 @@ func parseRelocationSection(file *elf.File, section *elf.Section) []elfRelocatio
 }
 
 func parseELFSymbols(file *elf.File, image *core.Image, bases map[elf.SectionIndex]uint64, relocatable bool, descriptors map[uint64]uint64) {
+	parseELFSymbolsWith(file, image, bases, relocatable, descriptors,
+		elfRelocations(file, ".rela.dyn", ".rel.dyn"),
+		elfRelocations(file, ".rela.plt", ".rel.plt"))
+}
+
+func parseELFSymbolsWith(file *elf.File, image *core.Image, bases map[elf.SectionIndex]uint64, relocatable bool, descriptors map[uint64]uint64, dynRelocs, pltRelocs []elfRelocation) {
 	seen := make(map[string]bool)
 	add := func(symbol sym.Symbol) {
 		if symbol.Name == "" {
@@ -449,8 +461,8 @@ func parseELFSymbols(file *elf.File, image *core.Image, bases map[elf.SectionInd
 		relocations []elfRelocation
 		plt         bool
 	}{
-		{elfRelocations(file, ".rela.plt", ".rel.plt"), true},
-		{elfRelocations(file, ".rela.dyn", ".rel.dyn"), false},
+		{pltRelocs, true},
+		{dynRelocs, false},
 	} {
 		for index, relocation := range set.relocations {
 			if relocation.symIndex == 0 || int(relocation.symIndex) > len(dynamicSymbols) {
@@ -525,7 +537,7 @@ func elfRelocations(file *elf.File, relaName, relName string) []elfRelocation {
 	default:
 		return nil
 	}
-	var result []elfRelocation
+	result := make([]elfRelocation, 0, uint64(len(data))/entrySize)
 	for offset := uint64(0); offset+entrySize <= uint64(len(data)); offset += entrySize {
 		switch file.Class {
 		case elf.ELFCLASS64:
@@ -849,6 +861,12 @@ func LoaderArchitecture(machine elf.Machine, bits int) core.Architecture {
 // needs: executable ranges, .eh_frame, init/fini targets, PLT stubs and GOT
 // resolutions. It never decodes instructions.
 func parseELFHints(file *elf.File, image *core.Image, bases map[elf.SectionIndex]uint64) *core.BoundaryHints {
+	return parseELFHintsWith(file, image, bases,
+		elfRelocations(file, ".rela.dyn", ".rel.dyn"),
+		elfRelocations(file, ".rela.plt", ".rel.plt"))
+}
+
+func parseELFHintsWith(file *elf.File, image *core.Image, bases map[elf.SectionIndex]uint64, dynRelocs, pltRelocs []elfRelocation) *core.BoundaryHints {
 	byteOrder := core.LittleEndian
 	if file.ByteOrder == binary.BigEndian {
 		byteOrder = core.BigEndian
@@ -899,11 +917,15 @@ func parseELFHints(file *elf.File, image *core.Image, bases map[elf.SectionIndex
 		parseARMExidx(file, bases, hints)
 	}
 
-	relocTargets := elfRelocationTargets(file)
 	wordSize := uint64(8)
 	if file.Class == elf.ELFCLASS32 {
 		wordSize = 4
 	}
+	type initArraySection struct {
+		sec  *elf.Section
+		data []byte
+	}
+	var initArrays []initArraySection
 	for _, name := range []string{".init_array", ".fini_array"} {
 		section := file.Section(name)
 		if section == nil || section.FileSize < wordSize {
@@ -913,6 +935,35 @@ func parseELFHints(file *elf.File, image *core.Image, bases map[elf.SectionIndex
 		if err != nil {
 			continue
 		}
+		initArrays = append(initArrays, initArraySection{sec: section, data: data})
+	}
+
+	dynamicSymbols, _ := file.DynamicSymbols()
+	var initRelocTargets map[uint64]uint64
+	if len(initArrays) > 0 {
+		initRelocTargets = make(map[uint64]uint64, 8)
+		inInitArray := func(addr uint64) bool {
+			for _, item := range initArrays {
+				if addr >= item.sec.Addr && addr < item.sec.Addr+item.sec.FileSize {
+					return true
+				}
+			}
+			return false
+		}
+		for _, list := range [][]elfRelocation{dynRelocs, pltRelocs} {
+			for _, relocation := range list {
+				if !inInitArray(relocation.offset) {
+					continue
+				}
+				if target, ok := elfSingleRelocationTarget(file, relocation, dynamicSymbols); ok {
+					initRelocTargets[relocation.offset] = target
+				}
+			}
+		}
+	}
+	for _, item := range initArrays {
+		section := item.sec
+		data := item.data
 		for offset := uint64(0); offset+wordSize <= uint64(len(data)); offset += wordSize {
 			var address uint64
 			if wordSize == 4 {
@@ -920,7 +971,7 @@ func parseELFHints(file *elf.File, image *core.Image, bases map[elf.SectionIndex
 			} else {
 				address = file.ByteOrder.Uint64(data[offset:])
 			}
-			if target, ok := relocTargets[section.Addr+offset]; ok {
+			if target, ok := initRelocTargets[section.Addr+offset]; ok {
 				address = target
 			}
 			if address != 0 {
@@ -933,13 +984,12 @@ func parseELFHints(file *elf.File, image *core.Image, bases map[elf.SectionIndex
 	if file.Machine == elf.EM_ARM {
 		cachedARMPLT = armPLTEntries(file)
 	}
-	dynamicSymbols, _ := file.DynamicSymbols()
 	for _, set := range []struct {
 		relocations []elfRelocation
 		plt         bool
 	}{
-		{elfRelocations(file, ".rela.plt", ".rel.plt"), true},
-		{elfRelocations(file, ".rela.dyn", ".rel.dyn"), false},
+		{pltRelocs, true},
+		{dynRelocs, false},
 	} {
 		for index, relocation := range set.relocations {
 			if relocation.symIndex == 0 || int(relocation.symIndex) > len(dynamicSymbols) {
@@ -956,7 +1006,7 @@ func parseELFHints(file *elf.File, image *core.Image, bases map[elf.SectionIndex
 				}
 				continue
 			}
-			if target, ok := relocTargets[relocation.offset]; ok {
+			if target, ok := elfSingleRelocationTarget(file, relocation, dynamicSymbols); ok {
 				hints.GOTRelocs[relocation.offset] = target
 			}
 		}
@@ -964,12 +1014,37 @@ func parseELFHints(file *elf.File, image *core.Image, bases map[elf.SectionIndex
 	return hints
 }
 
+func elfSingleRelocationTarget(file *elf.File, relocation elfRelocation, dynamicSymbols []elf.Symbol) (uint64, bool) {
+	var target int64
+	if file.Class == elf.ELFCLASS32 {
+		target = int64(int32(relocation.addend))
+	} else {
+		target = int64(relocation.addend)
+	}
+	if relocation.symIndex > 0 && int(relocation.symIndex) <= len(dynamicSymbols) {
+		symbol := dynamicSymbols[relocation.symIndex-1]
+		if symbol.Section != elf.SHN_UNDEF {
+			target += int64(symbol.Value)
+		}
+	}
+	if target > 0 {
+		return uint64(target), true
+	}
+	return 0, false
+}
+
 // elfRelocationTargets maps a relocated slot to its resolved image address.
 func elfRelocationTargets(file *elf.File) map[uint64]uint64 {
+	return elfRelocationTargetsWith(file,
+		elfRelocations(file, ".rela.dyn", ".rel.dyn"),
+		elfRelocations(file, ".rela.plt", ".rel.plt"))
+}
+
+func elfRelocationTargetsWith(file *elf.File, dynRelocs, pltRelocs []elfRelocation) map[uint64]uint64 {
 	result := make(map[uint64]uint64)
 	dynamicSymbols, _ := file.DynamicSymbols()
-	for _, pair := range [][2]string{{".rela.dyn", ".rel.dyn"}, {".rela.plt", ".rel.plt"}} {
-		for _, relocation := range elfRelocations(file, pair[0], pair[1]) {
+	for _, list := range [][]elfRelocation{dynRelocs, pltRelocs} {
+		for _, relocation := range list {
 			var target int64
 			if file.Class == elf.ELFCLASS32 {
 				target = int64(int32(relocation.addend))
@@ -998,10 +1073,16 @@ func elfRelocationTargets(file *elf.File) map[uint64]uint64 {
 // position-independent image leaves zero in the file, so a reader that ignores
 // these entries sees an empty slot where a pointer is.
 func relativeRelocations(ctx context.Context, file *elf.File) []core.Relocation {
-	var result []core.Relocation
+	return relativeRelocationsWith(ctx, file,
+		elfRelocations(file, ".rela.dyn", ".rel.dyn"),
+		elfRelocations(file, ".rela.plt", ".rel.plt"))
+}
+
+func relativeRelocationsWith(ctx context.Context, file *elf.File, dynRelocs, pltRelocs []elfRelocation) []core.Relocation {
+	result := make([]core.Relocation, 0, len(dynRelocs)+len(pltRelocs))
 	dynamicSymbols, _ := file.DynamicSymbols()
-	for _, pair := range [][2]string{{".rela.dyn", ".rel.dyn"}, {".rela.plt", ".rel.plt"}} {
-		for _, relocation := range elfRelocations(file, pair[0], pair[1]) {
+	for _, list := range [][]elfRelocation{dynRelocs, pltRelocs} {
+		for _, relocation := range list {
 			entry := core.Relocation{Address: relocation.offset, Value: relocation.addend, Type: elfRelocationTypeName(file.Machine, relocation.typeValue)}
 			if relocation.symIndex != 0 && int(relocation.symIndex) <= len(dynamicSymbols) {
 				symbol := dynamicSymbols[relocation.symIndex-1]

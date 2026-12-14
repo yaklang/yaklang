@@ -195,4 +195,25 @@ func TestAuditISAMatrixRegressions(t *testing.T) {
 			t.Fatalf("s390x out-of-region jg did not emit OpJump:\n%s", ir)
 		}
 	})
+
+	t.Run("ppc64_bctrl_blrl_indirect_calls", func(t *testing.T) {
+		// bctrl = 0x4e800421
+		// blrl  = 0x4e800021
+		// blr   = 0x4e800020
+		ir := parseArchCode(t,
+			core.Target{OS: "linux", Architecture: core.ArchPPC64, Bits: 64, ByteOrder: core.BigEndian},
+			0x1000, u32BE(0x4e800421, 0x4e800021, 0x4e800020))
+		if strings.Contains(ir, "ppc.link-register") || strings.Contains(ir, "ppc.bcctrl") || strings.Contains(ir, "ppc.bclrl") {
+			t.Fatalf("PPC64 bctrl/blrl leaked fallback intrinsics:\n%s", ir)
+		}
+		if !strings.Contains(ir, "read_register %ctr") {
+			t.Fatalf("PPC64 bctrl missing read_register %%ctr:\n%s", ir)
+		}
+		if !strings.Contains(ir, "read_register %lr") {
+			t.Fatalf("PPC64 blrl missing read_register %%lr:\n%s", ir)
+		}
+		if strings.Count(ir, "call ") < 2 {
+			t.Fatalf("PPC64 bctrl/blrl expected at least 2 OpCall instructions:\n%s", ir)
+		}
+	})
 }

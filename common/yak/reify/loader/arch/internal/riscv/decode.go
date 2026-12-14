@@ -73,6 +73,15 @@ func decodeInstructions(ctx context.Context, profile Profile, request core.Parse
 	result := make([]instruction, 0, total/2)
 	var undecodable diag.Undecodable
 	defer undecodable.Flush(diagnostics.add)
+	var rawBuf []byte
+	if total > 0 && total <= 64<<20 {
+		buf := make([]byte, int(total))
+		bn, berr := request.Reader.ReadAt(buf, 0)
+		if berr != nil && !errors.Is(berr, io.EOF) {
+			return nil, berr
+		}
+		rawBuf = buf[:bn]
+	}
 	var code [4]byte
 	address := request.Address
 	for offset := int64(0); offset < total; {
@@ -81,10 +90,25 @@ func decodeInstructions(ctx context.Context, profile Profile, request core.Parse
 				return nil, err
 			}
 		}
-		n, err := request.Reader.ReadAt(code[:], offset)
-		if err != nil && !errors.Is(err, io.EOF) {
-			return nil, err
+		var window []byte
+		if rawBuf != nil {
+			if int(offset) >= len(rawBuf) {
+				diagnostics.add("decode-error", fmt.Sprintf("short instruction at 0x%x", address))
+				break
+			}
+			end := int(offset) + len(code)
+			if end > len(rawBuf) {
+				end = len(rawBuf)
+			}
+			window = rawBuf[int(offset):end]
+		} else {
+			n, err := request.Reader.ReadAt(code[:], offset)
+			if err != nil && !errors.Is(err, io.EOF) {
+				return nil, err
+			}
+			window = code[:n]
 		}
+		n := len(window)
 		if n < 2 {
 			diagnostics.add("decode-error", fmt.Sprintf("short instruction at 0x%x", address))
 			break
@@ -94,28 +118,39 @@ func decodeInstructions(ctx context.Context, profile Profile, request core.Parse
 		if profile.Bits == 32 {
 			// C.JAL exists on RV32 only; the RV64 decoder reads the same halfword
 			// as an add-immediate-word, or rejects it outright.
-			if jal, ok := compressedJAL(code[:2]); ok {
+			if jal, ok := compressedJAL(window[:2]); ok {
 				inst, decodeErr = jal, nil
 			}
 		}
 		if decodeErr == nil && inst.Len <= 0 {
-			inst, decodeErr = riscv64asm.Decode(code[:n])
+			inst, decodeErr = riscv64asm.Decode(window)
 		}
 		if decodeErr != nil || inst.Len <= 0 {
 			// A rejected word is data inside the code region: padding, a literal
 			// pool or an unsupported extension. Its length still follows the
 			// encoding: the low two bits are 11 only for a four-byte instruction.
 			size := 4
-			if code[0]&0x3 != 0x3 {
+			if window[0]&0x3 != 0x3 {
 				size = 2
 			}
-			result = append(result, instruction{address: address, raw: binary.LittleEndian.Uint32(code[:]), size: size, undefined: true})
+			var raw uint32
+			if len(window) >= 4 {
+				raw = binary.LittleEndian.Uint32(window)
+			} else if len(window) >= 2 {
+				raw = uint32(binary.LittleEndian.Uint16(window))
+			}
+			result = append(result, instruction{address: address, raw: raw, size: size, undefined: true})
 			undecodable.Add(address, size)
 			offset += int64(size)
 			address += uint64(size)
 			continue
 		}
-		raw := binary.LittleEndian.Uint32(code[:])
+		var raw uint32
+		if len(window) >= 4 {
+			raw = binary.LittleEndian.Uint32(window)
+		} else if len(window) >= 2 {
+			raw = uint32(binary.LittleEndian.Uint16(window))
+		}
 		decoded := instruction{address: address, raw: raw, inst: inst, size: inst.Len}
 		if target, ok := relocationTarget(request.Relocations, address); ok {
 			decoded.target = target

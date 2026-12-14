@@ -177,9 +177,53 @@ func (m *Model) loadRecovered(artifact *core.Artifact, ir *core.LowIR, program *
 			}
 			return entry.Address, entry.Size, true
 		}))
-		hints := make([]structrecover.RelocationHint, 0, len(image.Relocations))
-		for _, relocation := range image.Relocations {
-			hints = append(hints, structrecover.RelocationHint{Address: relocation.Address, Value: relocation.Value})
+		var hints []structrecover.RelocationHint
+		if len(image.Relocations) > 2048 && ir != nil && len(ir.Functions) > 0 && len(ir.Functions) <= 64 {
+			type relSpan struct{ lo, hi uint64 }
+			var spans []relSpan
+			for _, fn := range ir.Functions {
+				if fn.Address != 0 && fn.Size > 0 {
+					spans = append(spans, relSpan{lo: fn.Address, hi: fn.Address + fn.Size})
+				}
+				for _, blk := range fn.Blocks {
+					for _, inst := range blk.Instructions {
+						for _, op := range inst.Operands {
+							if op.Kind == core.OperandConstant && len(op.Literal) > 0 {
+								if addr := literalUint64(op.Literal); addr >= 0x1000 {
+									base := addr &^ 0xfff
+									spans = append(spans, relSpan{lo: base, hi: base + 0x2000})
+								}
+							}
+						}
+					}
+				}
+			}
+			if len(spans) > 0 {
+				sort.Slice(spans, func(i, j int) bool {
+					if spans[i].lo != spans[j].lo {
+						return spans[i].lo < spans[j].lo
+					}
+					return spans[i].hi < spans[j].hi
+				})
+				merged := spans[:0]
+				for _, sp := range spans {
+					if len(merged) == 0 || sp.lo > merged[len(merged)-1].hi {
+						merged = append(merged, sp)
+					} else if sp.hi > merged[len(merged)-1].hi {
+						merged[len(merged)-1].hi = sp.hi
+					}
+				}
+				for _, sp := range merged {
+					for _, relocation := range image.RelocationsInRange(sp.lo, sp.hi) {
+						hints = append(hints, structrecover.RelocationHint{Address: relocation.Address, Value: relocation.Value})
+					}
+				}
+			}
+		} else {
+			hints = make([]structrecover.RelocationHint, 0, len(image.Relocations))
+			for _, relocation := range image.Relocations {
+				hints = append(hints, structrecover.RelocationHint{Address: relocation.Address, Value: relocation.Value})
+			}
 		}
 		if artifact.Hints != nil {
 			for slot, target := range artifact.Hints.GOTRelocs {
@@ -261,14 +305,18 @@ func (m *Model) loadRecovered(artifact *core.Artifact, ir *core.LowIR, program *
 	if len(result.Stack) > 0 {
 		m.loadRecoveredStack(result.Stack, byObject, p)
 	}
+	roStringIDs := collectROStringConstantIDs(artifact, program)
 	pointerOf := func(typ *CType) *CType {
 		return &CType{Kind: TypePointer, Elem: typ, Size: p.pointerSize}
 	}
 	for object, typ := range byObject {
+		if roStringIDs[object] {
+			continue
+		}
 		m.Recovered[object] = pointerOf(typ)
 	}
 	for id, object := range result.BaseOf {
-		if result.LoadResults[id] {
+		if result.LoadResults[id] || roStringIDs[id] || roStringIDs[object] {
 			continue
 		}
 		if typ := byObject[object]; typ != nil {
@@ -358,6 +406,45 @@ func recoveredFieldName(field structrecover.Field, typ *CType) string {
 		return name
 	}
 	return fmt.Sprintf("field_0x%x_%s", field.Offset, fieldTypeSuffix(typ))
+}
+
+func collectROStringConstantIDs(artifact *core.Artifact, program *ssa.Program) map[int64]bool {
+	if artifact == nil || artifact.Image == nil || program == nil {
+		return nil
+	}
+	roIDs := make(map[int64]bool)
+	program.Funcs.ForEach(func(_ string, fn *ssa.Function) bool {
+		if fn == nil || fn.IsExtern() {
+			return true
+		}
+		for _, blockID := range fn.Blocks {
+			block, ok := fn.GetBasicBlockByID(blockID)
+			if !ok || block == nil {
+				continue
+			}
+			for _, id := range block.Insts {
+				val, ok := fn.GetValueById(id)
+				if !ok || val == nil {
+					continue
+				}
+				if constant, ok := ssa.ToConstInst(val); ok && constant != nil {
+					if addr, ok := constAddress(constant); ok && addr != 0 {
+						if sec, ok := artifact.Image.SectionAt(addr); ok && !sec.Writable && sec.VirtualAddress != 0 && !isExecutableArtifactAddress(artifact, addr) && !isNonUserDataSection(sec.Name) {
+							if _, ok := artifact.StringAt(addr, 256); ok {
+								roIDs[val.GetId()] = true
+							}
+						}
+					}
+					continue
+				}
+				if cast, ok := ssa.ToTypeCast(val); ok && cast != nil && roIDs[cast.Value] {
+					roIDs[val.GetId()] = true
+				}
+			}
+		}
+		return true
+	})
+	return roIDs
 }
 
 // fieldTypeSuffix is the short storage-class tag in a generated field name.
@@ -1124,6 +1211,13 @@ func (m *Model) loadFallback(ir *core.LowIR, p *platform) {
 // carries no declaration. The pointer width comes from the target, because a
 // 32-bit ABI passes every argument in four bytes.
 func (p *platform) fallbackExterns() map[string][]*Local {
+	p.fallbackOnce.Do(func() {
+		p.fallbackCache = p.buildFallbackExterns()
+	})
+	return p.fallbackCache
+}
+
+func (p *platform) buildFallbackExterns() map[string][]*Local {
 	charPointer := func() *CType { return &CType{Kind: TypePointer, Elem: &CType{Kind: TypeChar}, Size: p.pointerSize} }
 	voidPointer := func() *CType { return p.pointerType() }
 	size := func() *CType { return unsignedType(p.pointerSize) }

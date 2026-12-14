@@ -274,12 +274,17 @@ func (c *converter) slotIntervalOf(kind memorySlotKind, operand core.Operand, wi
 // memState snapshots the per-block memory forwarding table at the end of a
 // converted basic block so sibling branches never leak stores into each other
 // and join blocks invalidate slots modified on competing paths.
+type memSnapEntry struct {
+	key      string
+	valid    bool
+	kind     memorySlotKind
+	val      ssa.Value
+	width    int64
+	interval slotInterval
+}
+
 type memState struct {
-	valid    map[string]bool
-	kind     map[string]memorySlotKind
-	val      map[string]ssa.Value
-	width    map[string]int64
-	interval map[string]slotInterval
+	entries []memSnapEntry
 }
 
 // detectFrameAddressEscape reports whether function passes any stack/frame
@@ -473,9 +478,40 @@ func (c *converter) planMemoryJoins(function core.Function) {
 	callBlockSet := make(map[core.BlockID]bool)
 	var vecStoreBlocks []core.BlockID
 	vecStoreSet := make(map[core.BlockID]bool)
+	regWriteBlocks := make(map[string][]core.BlockID)
+	regWriteSeen := make(map[string]map[core.BlockID]bool)
+	allOtherKeys := make(map[string]struct{})
 	for pos, block := range function.Blocks {
+		if pos&255 == 0 && c.ctx != nil && c.ctx.Err() != nil {
+			return
+		}
 		blockPos[block.ID] = pos
 		for _, inst := range block.Instructions {
+			if inst.Kind == core.OpWriteRegister && len(inst.Operands) >= 1 {
+				rawName := inst.Operands[0].Name
+				view := c.registerView(rawName, inst.Operands[0].Type.Bits)
+				for _, rname := range []string{view.canonical, rawName} {
+					if rname == "" {
+						continue
+					}
+					rk := "reg:" + rname
+					if regWriteSeen[rk] == nil {
+						regWriteSeen[rk] = make(map[core.BlockID]bool)
+					}
+					if !regWriteSeen[rk][block.ID] {
+						regWriteSeen[rk][block.ID] = true
+						regWriteBlocks[rk] = append(regWriteBlocks[rk], block.ID)
+					}
+				}
+				continue
+			}
+			if inst.Kind == core.OpLoad && len(inst.Operands) > 0 {
+				key := c.addressMemoryKey(inst.Operands[0])
+				if c.classifyMemorySlot(key, inst.Operands[0]) == memorySlotOther {
+					allOtherKeys[key] = struct{}{}
+				}
+				continue
+			}
 			if inst.Kind == core.OpCall {
 				if !callBlockSet[block.ID] {
 					callBlockSet[block.ID] = true
@@ -505,6 +541,9 @@ func (c *converter) planMemoryJoins(function core.Function) {
 			c.memWritten[key] = true
 			kind := c.classifyMemorySlot(key, inst.Operands[0])
 			keyKind[key] = kind
+			if kind == memorySlotOther {
+				allOtherKeys[key] = struct{}{}
+			}
 			if defSet[key] == nil {
 				defSet[key] = make(map[core.BlockID]bool)
 			}
@@ -527,7 +566,12 @@ func (c *converter) planMemoryJoins(function core.Function) {
 		}
 		idf := make(map[core.BlockID]bool)
 		work := append([]core.BlockID(nil), seed...)
+		steps := 0
 		for len(work) > 0 {
+			if steps&255 == 0 && c.ctx != nil && c.ctx.Err() != nil {
+				return idf
+			}
+			steps++
 			b := work[0]
 			work = work[1:]
 			for _, join := range c.frontier[b] {
@@ -543,6 +587,9 @@ func (c *converter) planMemoryJoins(function core.Function) {
 		return idf
 	}
 	for key, defBlocks := range defs {
+		if c.ctx != nil && c.ctx.Err() != nil {
+			return
+		}
 		for join := range computeIDF(defBlocks) {
 			if c.memJoinInvalid[join] == nil {
 				c.memJoinInvalid[join] = make(map[string]bool)
@@ -569,6 +616,9 @@ func (c *converter) planMemoryJoins(function core.Function) {
 	// the loop header is unconditionally dominated inside the loop by a store
 	// to that key (with no competing conditional store reaching the back edge).
 	for header, keys := range c.loopCarried {
+		if c.ctx != nil && c.ctx.Err() != nil {
+			return
+		}
 		headerPos, ok := blockPos[header]
 		if !ok {
 			continue
@@ -638,6 +688,57 @@ func (c *converter) planMemoryJoins(function core.Function) {
 			c.loopCarried[header] = kept
 		}
 	}
+	if len(regWriteBlocks) > 0 && len(allOtherKeys) > 0 {
+		for regKey, rBlocks := range regWriteBlocks {
+			var matching []string
+			for key := range allOtherKeys {
+				if key == regKey || strings.Contains(key, regKey) {
+					matching = append(matching, key)
+				}
+			}
+			if len(matching) == 0 {
+				continue
+			}
+			invalidJoins := computeIDF(rBlocks)
+			for _, rb := range rBlocks {
+				if rbPos, ok := blockPos[rb]; ok {
+					for _, pred := range c.predsOf[rb] {
+						if pPos, ok := blockPos[pred]; ok && pPos >= rbPos {
+							invalidJoins[rb] = true
+						}
+					}
+				}
+			}
+			for join := range invalidJoins {
+				if c.memJoinInvalid[join] == nil {
+					c.memJoinInvalid[join] = make(map[string]bool)
+				}
+				for _, key := range matching {
+					c.memJoinInvalid[join][key] = true
+				}
+				if lc := c.loopCarried[join]; len(lc) > 0 {
+					kept := lc[:0]
+					for _, key := range lc {
+						drop := false
+						for _, mk := range matching {
+							if key == mk {
+								drop = true
+								break
+							}
+						}
+						if !drop {
+							kept = append(kept, key)
+						}
+					}
+					if len(kept) == 0 {
+						delete(c.loopCarried, join)
+					} else {
+						c.loopCarried[join] = kept
+					}
+				}
+			}
+		}
+	}
 }
 
 // enterBlockMemory initializes the converter's memory forwarding state for
@@ -653,27 +754,29 @@ func (c *converter) enterBlockMemory(blockID core.BlockID) {
 	c.validOther = resetMap(c.validOther)
 	c.validConst = resetMap(c.validConst)
 	c.validFrame = resetMap(c.validFrame)
+	c.memBaseSnap = nil
 
+	var baseSnap *memState
 	if dom, ok := c.idom[blockID]; ok && dom != blockID && c.convertedBlocks[dom] {
 		if snap, ok := c.memBlockOut[dom]; ok {
-			for k, v := range snap.valid {
-				c.memoryValid[k] = v
-			}
-			for k, v := range snap.kind {
-				c.memoryKind[k] = v
-				if c.memoryValid[k] {
-					c.trackValidSlot(k, v)
+			for _, e := range snap.entries {
+				c.memoryValid[e.key] = e.valid
+				c.memoryKind[e.key] = e.kind
+				if e.valid {
+					c.trackValidSlot(e.key, e.kind)
+				}
+				if e.val != nil {
+					c.memorySlotVal[e.key] = e.val
+				}
+				if e.width != 0 {
+					c.memorySlotWidth[e.key] = e.width
+				}
+				if e.interval != (slotInterval{}) {
+					c.memorySlotInterval[e.key] = e.interval
 				}
 			}
-			for k, v := range snap.val {
-				c.memorySlotVal[k] = v
-			}
-			for k, v := range snap.width {
-				c.memorySlotWidth[k] = v
-			}
-			for k, v := range snap.interval {
-				c.memorySlotInterval[k] = v
-			}
+			s := snap
+			baseSnap = &s
 			if rem := c.domChildRem[dom]; rem > 0 {
 				if rem == 1 {
 					delete(c.memBlockOut, dom)
@@ -684,17 +787,30 @@ func (c *converter) enterBlockMemory(blockID core.BlockID) {
 			}
 		}
 	}
+	joinMutated := false
 	if inv := c.memJoinInvalid[blockID]; len(inv) > 0 {
 		for key := range inv {
+			if c.memoryValid[key] || c.memorySlotVal[key] != nil {
+				joinMutated = true
+			}
 			c.invalidateMemorySlot(key)
 		}
 	}
 	if c.memJoinOther[blockID] {
+		if len(c.validOther) > 0 || len(c.validConst) > 0 {
+			joinMutated = true
+		}
 		c.invalidatePartition(memorySlotOther)
 		c.invalidatePartition(memorySlotConstant)
 	}
 	if c.memJoinFrame[blockID] {
+		if len(c.validFrame) > 0 {
+			joinMutated = true
+		}
 		c.invalidatePartition(memorySlotFrame)
+	}
+	if baseSnap != nil && !joinMutated {
+		c.memBaseSnap = baseSnap
 	}
 }
 
@@ -719,6 +835,7 @@ func (c *converter) trackValidSlot(key string, kind memorySlotKind) {
 }
 
 func (c *converter) invalidateMemorySlot(key string) {
+	c.memBaseSnap = nil
 	c.memoryValid[key] = false
 	delete(c.memorySlotVal, key)
 	delete(c.validFrame, key)
@@ -735,6 +852,9 @@ func (c *converter) invalidatePartition(kind memorySlotKind) {
 		set = c.validConst
 	default:
 		set = c.validOther
+	}
+	if len(set) > 0 {
+		c.memBaseSnap = nil
 	}
 	for key := range set {
 		c.memoryValid[key] = false
@@ -770,35 +890,48 @@ func (c *converter) leaveBlockMemory(blockID core.BlockID) {
 	if c.domChildRem[blockID] <= 0 {
 		return
 	}
-	snap := memState{
-		valid:    make(map[string]bool, len(c.memoryValid)),
-		kind:     make(map[string]memorySlotKind, len(c.memoryKind)),
-		val:      make(map[string]ssa.Value, len(c.memorySlotVal)),
-		width:    make(map[string]int64, len(c.memorySlotWidth)),
-		interval: make(map[string]slotInterval, len(c.memorySlotInterval)),
+	if c.memBaseSnap != nil {
+		c.memBlockOut[blockID] = *c.memBaseSnap
+		return
 	}
-	for k, v := range c.memoryValid {
-		snap.valid[k] = v
+	if len(c.memoryValid) == 0 && len(c.memoryKind) == 0 && len(c.memorySlotVal) == 0 {
+		c.memBlockOut[blockID] = memState{}
+		return
 	}
-	for k, v := range c.memoryKind {
-		snap.kind[k] = v
+	entries := make([]memSnapEntry, 0, len(c.memoryValid))
+	seen := make(map[string]struct{}, len(c.memoryValid))
+	for k, valid := range c.memoryValid {
+		seen[k] = struct{}{}
+		entries = append(entries, memSnapEntry{
+			key:      k,
+			valid:    valid,
+			kind:     c.memoryKind[k],
+			val:      c.memorySlotVal[k],
+			width:    c.memorySlotWidth[k],
+			interval: c.memorySlotInterval[k],
+		})
 	}
-	for k, v := range c.memorySlotVal {
-		snap.val[k] = v
+	for k, kind := range c.memoryKind {
+		if _, ok := seen[k]; ok {
+			continue
+		}
+		seen[k] = struct{}{}
+		entries = append(entries, memSnapEntry{
+			key:      k,
+			kind:     kind,
+			val:      c.memorySlotVal[k],
+			width:    c.memorySlotWidth[k],
+			interval: c.memorySlotInterval[k],
+		})
 	}
-	for k, v := range c.memorySlotWidth {
-		snap.width[k] = v
-	}
-	for k, v := range c.memorySlotInterval {
-		snap.interval[k] = v
-	}
-	c.memBlockOut[blockID] = snap
+	c.memBlockOut[blockID] = memState{entries: entries}
 }
 
 // recordMemoryStore marks the written slot as current and invalidates every slot
 // a later read can no longer trust, including partially overlapping byte ranges
 // within the same stack frame or constant address region.
 func (c *converter) recordMemoryStore(key string, operand core.Operand, storeWidth int64) {
+	c.memBaseSnap = nil
 	kind := c.classifyMemorySlot(key, operand)
 	iv := c.slotIntervalOf(kind, operand, storeWidth)
 	switch kind {

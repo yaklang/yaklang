@@ -97,17 +97,17 @@ type Image struct {
 
 	// Compact lazy indexes storing int32 indices into Symbols/Relocations so the
 	// index never duplicates full symbol.Symbol or Relocation values in memory.
-	once           sync.Once
-	byAddressFirst map[uint64]int32
-	byAddressExtra map[uint64][]int32
-	byName         map[string]int32
-	byMangled      map[string]int32
-	sizedSymbols   []int32
-	sizedMaxEnd    []uint64
-	sortedAddrs    []uint64
-	relocOnce      sync.Once
-	relocByAddr    map[uint64]int32
-	relocSorted    []int32
+	once              sync.Once
+	byAddressFirst    map[uint64]int32
+	byAddressExtra    map[uint64][]int32
+	byName            map[string]int32
+	byMangled         map[string]int32
+	sizedSymbols      []int32
+	sizedMaxEnd       []uint64
+	sortedAddrs       []uint64
+	relocOnce         sync.Once
+	relocDirectSorted bool
+	relocSorted       []int32
 }
 
 // SetSymbols replaces the symbol table during artifact construction. Call it
@@ -267,12 +267,20 @@ func (i *Image) SectionAt(address uint64) (*Section, bool) {
 
 func (i *Image) ensureRelocIndex() {
 	i.relocOnce.Do(func() {
-		i.relocByAddr = make(map[uint64]int32, len(i.Relocations))
-		i.relocSorted = make([]int32, len(i.Relocations))
-		for idx, relocation := range i.Relocations {
-			if _, exists := i.relocByAddr[relocation.Address]; !exists {
-				i.relocByAddr[relocation.Address] = int32(idx)
+		n := len(i.Relocations)
+		sorted := true
+		for idx := 1; idx < n; idx++ {
+			if i.Relocations[idx].Address < i.Relocations[idx-1].Address {
+				sorted = false
+				break
 			}
+		}
+		if sorted {
+			i.relocDirectSorted = true
+			return
+		}
+		i.relocSorted = make([]int32, n)
+		for idx := 0; idx < n; idx++ {
 			i.relocSorted[idx] = int32(idx)
 		}
 		sort.SliceStable(i.relocSorted, func(a, b int) bool {
@@ -287,11 +295,25 @@ func (i *Image) RelocationAt(address uint64) (Relocation, bool) {
 		return Relocation{}, false
 	}
 	i.ensureRelocIndex()
-	idx, ok := i.relocByAddr[address]
-	if !ok {
+	if i.relocDirectSorted {
+		pos := sort.Search(len(i.Relocations), func(k int) bool {
+			return i.Relocations[k].Address >= address
+		})
+		if pos < len(i.Relocations) && i.Relocations[pos].Address == address {
+			return i.Relocations[pos], true
+		}
 		return Relocation{}, false
 	}
-	return i.Relocations[idx], true
+	pos := sort.Search(len(i.relocSorted), func(k int) bool {
+		return i.Relocations[i.relocSorted[k]].Address >= address
+	})
+	if pos < len(i.relocSorted) {
+		rel := i.Relocations[i.relocSorted[pos]]
+		if rel.Address == address {
+			return rel, true
+		}
+	}
+	return Relocation{}, false
 }
 
 // RelocationsInRange returns every relocation with start <= Address < end
@@ -301,6 +323,20 @@ func (i *Image) RelocationsInRange(start, end uint64) []Relocation {
 		return nil
 	}
 	i.ensureRelocIndex()
+	if i.relocDirectSorted {
+		pos := sort.Search(len(i.Relocations), func(k int) bool {
+			return i.Relocations[k].Address >= start
+		})
+		var result []Relocation
+		for k := pos; k < len(i.Relocations); k++ {
+			rel := i.Relocations[k]
+			if rel.Address >= end {
+				break
+			}
+			result = append(result, rel)
+		}
+		return result
+	}
 	pos := sort.Search(len(i.relocSorted), func(k int) bool {
 		return i.Relocations[i.relocSorted[k]].Address >= start
 	})

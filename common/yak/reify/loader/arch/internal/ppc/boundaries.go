@@ -38,6 +38,9 @@ type boundaryScanner struct {
 	entries map[uint64]*ppcBoundary
 	index   boundindex.Index
 	data    map[uint64][]byte
+	visited map[uint64]bool
+	work    []uint64
+	calls   []uint64
 	stats   core.BoundaryStats
 }
 
@@ -241,6 +244,34 @@ func (s *boundaryScanner) regionData(region *core.Region) []byte {
 	return data
 }
 
+func (s *boundaryScanner) wordAt(address uint64) (uint32, bool) {
+	region := s.regionFor(address)
+	if region == nil {
+		return 0, false
+	}
+	data := s.regionData(region)
+	offset := address - region.Address
+	if offset+4 > uint64(len(data)) {
+		return 0, false
+	}
+	return s.byteOrder().Uint32(data[offset : offset+4]), true
+}
+
+// normalizeELFv2Entry maps a PowerPC64 ELFv2 local entry point (NEP = GEP + 8)
+// back to the global entry point when the preceding two words are addis r2,r12
+// followed by addi r2,r2.
+func (s *boundaryScanner) normalizeELFv2Entry(target uint64) uint64 {
+	if s.profile.Bits != 64 || target < 8 {
+		return target
+	}
+	w0, ok0 := s.wordAt(target - 8)
+	w1, ok1 := s.wordAt(target - 4)
+	if ok0 && ok1 && (w0&0xffff0000) == 0x3c4c0000 && (w1&0xffff0000) == 0x38420000 {
+		return target - 8
+	}
+	return target
+}
+
 func (s *boundaryScanner) decode(address uint64) (ppc64asm.Inst, int, bool) {
 	region := s.regionFor(address)
 	if region == nil {
@@ -305,6 +336,7 @@ func (s *boundaryScanner) walkDirectCalls() error {
 			}
 		}
 		for _, target := range calls {
+			target = s.normalizeELFv2Entry(target)
 			if _, exists := s.entries[target]; exists || processed[target] {
 				continue
 			}
@@ -317,9 +349,14 @@ func (s *boundaryScanner) walkDirectCalls() error {
 }
 
 func (s *boundaryScanner) walkFunction(start, limit uint64) (uint64, []uint64) {
-	work := []uint64{start}
-	visited := make(map[uint64]bool)
-	calls := make([]uint64, 0)
+	work := append(s.work[:0], start)
+	if s.visited == nil {
+		s.visited = make(map[uint64]bool)
+	} else {
+		clear(s.visited)
+	}
+	visited := s.visited
+	calls := s.calls[:0]
 	maxEnd := start
 	for len(work) > 0 {
 		address := work[len(work)-1]
@@ -363,6 +400,8 @@ func (s *boundaryScanner) walkFunction(start, limit uint64) (uint64, []uint64) {
 			work = append(work, end)
 		}
 	}
+	s.work = work[:0]
+	s.calls = calls
 	return maxEnd, calls
 }
 
@@ -436,74 +475,62 @@ func (s *boundaryScanner) addTailScan() {
 func (s *boundaryScanner) scanGap(start, end uint64) {
 	afterBoundary := true
 	steps := 0
-	for address := start; address+4 <= end; {
+	for address := start; address+4 <= end; address += 4 {
 		steps++
 		if steps&255 == 0 && s.hints.Context != nil && s.hints.Context.Err() != nil {
 			return
 		}
-		inst, size, ok := s.decode(address)
+		w, ok := s.wordAt(address)
 		if !ok {
 			afterBoundary = true
-			address += 4
 			continue
 		}
-		name := opName(inst.Op)
-		if name == "nop" || name == "ori" && isPPCNop(inst) {
-			address += uint64(size)
+		if w == 0x60000000 || w == 0 {
 			continue
 		}
-		if afterBoundary && isPPCPrologue(inst, name) {
+		if afterBoundary && isPPCPrologueWord(w) {
 			s.add(address, 0, "", core.BoundaryScan, priorityScan)
 			afterBoundary = false
-			address += uint64(size)
 			continue
 		}
-		afterBoundary = isPPCBoundaryTerminator(inst, name)
-		address += uint64(size)
+		afterBoundary = isPPCBoundaryTerminatorWord(w)
 	}
 }
 
-func isPPCNop(inst ppc64asm.Inst) bool {
-	return inst.Enc == 0x60000000 || inst.Enc == 0
-}
-
-func isPPCBoundaryTerminator(inst ppc64asm.Inst, name string) bool {
-	switch name {
-	case "blr", "bctr", "b", "trap", "tw", "td", "twi", "tdi":
+func isPPCBoundaryTerminatorWord(w uint32) bool {
+	if w == 0x4e800020 || w == 0x4e800420 {
 		return true
 	}
-	if isReturn(name) && unconditionalBranch(instruction{inst: inst}, name) {
+	if (w & 0xfc000001) == 0x48000000 {
 		return true
 	}
-	if isJump(name) {
+	switch w >> 26 {
+	case 2, 3:
 		return true
+	case 31:
+		xo := (w >> 1) & 0x3ff
+		if xo == 4 || xo == 68 {
+			return true
+		}
 	}
 	return false
 }
 
-// isPPCPrologue matches genuine PowerPC function entry sequences (stack frame
-// allocation stdu/stwu r1, -N(r1), link register capture mflr r0, or ELFv2
-// TOC setup addis r2, r12, ...).
-func isPPCPrologue(inst ppc64asm.Inst, name string) bool {
-	switch name {
-	case "stdu", "stwu":
-		if reg, ok := inst.Args[0].(ppc64asm.Reg); ok {
-			if rname, _, ok := registerName(reg); ok && rname == "r1" {
-				return true
-			}
-		}
-	case "mflr":
+// isPPCPrologueWord matches genuine PowerPC function entry sequences (stack
+// frame allocation stdu/stwu r1, -N(r1), link register capture mflr r0, or
+// ELFv2 TOC setup addis r2, r12, ...).
+func isPPCPrologueWord(w uint32) bool {
+	if w == 0x7c0802a6 {
 		return true
-	case "addis":
-		if dst, ok := inst.Args[0].(ppc64asm.Reg); ok {
-			if dname, _, ok := registerName(dst); ok && dname == "r2" {
-				if src, ok := inst.Args[1].(ppc64asm.Reg); ok {
-					if sname, _, ok := registerName(src); ok && sname == "r12" {
-						return true
-					}
-				}
-			}
-		}
+	}
+	if (w & 0xffff0000) == 0x3c4c0000 {
+		return true
+	}
+	if (w&0xffff0003) == 0xf8210001 && int16(w&0xfffc) < 0 {
+		return true
+	}
+	if (w&0xffff0000) == 0x94210000 && int16(w&0xffff) < 0 {
+		return true
 	}
 	return false
 }

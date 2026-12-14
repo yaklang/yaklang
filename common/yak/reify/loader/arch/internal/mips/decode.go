@@ -89,6 +89,15 @@ func decodeInstructions(ctx context.Context, profile Profile, request core.Parse
 	result := make([]instruction, 0, total/4)
 	var undecodable diag.Undecodable
 	defer undecodable.Flush(diagnostics.add)
+	var rawBuf []byte
+	if total > 0 && total <= 64<<20 {
+		buf := make([]byte, int(total))
+		bn, berr := request.Reader.ReadAt(buf, 0)
+		if berr != nil && !errors.Is(berr, io.EOF) {
+			return nil, berr
+		}
+		rawBuf = buf[:bn]
+	}
 	var code [4]byte
 	// The linker places a jump table right after an unconditional jump.
 	dataRegion := false
@@ -99,15 +108,25 @@ func decodeInstructions(ctx context.Context, profile Profile, request core.Parse
 				return nil, err
 			}
 		}
-		n, err := request.Reader.ReadAt(code[:], offset)
-		if err != nil && !errors.Is(err, io.EOF) {
-			return nil, err
+		var window []byte
+		if rawBuf != nil {
+			if int(offset)+4 > len(rawBuf) {
+				diagnostics.add("decode-error", fmt.Sprintf("short instruction at 0x%x", address))
+				break
+			}
+			window = rawBuf[int(offset) : int(offset)+4]
+		} else {
+			n, err := request.Reader.ReadAt(code[:], offset)
+			if err != nil && !errors.Is(err, io.EOF) {
+				return nil, err
+			}
+			if n < 4 {
+				diagnostics.add("decode-error", fmt.Sprintf("short instruction at 0x%x", address))
+				break
+			}
+			window = code[:]
 		}
-		if n < 4 {
-			diagnostics.add("decode-error", fmt.Sprintf("short instruction at 0x%x", address))
-			break
-		}
-		raw := order.Uint32(code[:])
+		raw := order.Uint32(window)
 		decoded, ok := decodeWord(raw, profile)
 		if !ok {
 			// Jump tables and literal pools live inside .text. A word that fails

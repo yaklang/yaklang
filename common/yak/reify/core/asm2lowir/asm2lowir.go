@@ -48,6 +48,9 @@ type Config struct {
 	// RawIndirectJumps preserves indirect jumps in LowIR without rewriting
 	// resolved jump tables into branch chains.
 	RawIndirectJumps bool
+	// SkipInstructionBytes omits attaching raw instruction bytes when source
+	// mapping is disabled.
+	SkipInstructionBytes bool
 	// Context optionally cancels boundary discovery inside Discover/Parse.
 	Context context.Context
 }
@@ -99,6 +102,12 @@ func WithAsmSyntax(syntax core.AsmSyntax) Option {
 // instructions so jump-table recovery passes can inspect them directly.
 func WithRawIndirectJumps() Option {
 	return func(config *Config) { config.RawIndirectJumps = true }
+}
+
+// WithSkipInstructionBytes skips reading raw machine bytes for each
+// instruction when source mapping is not requested.
+func WithSkipInstructionBytes() Option {
+	return func(config *Config) { config.SkipInstructionBytes = true }
 }
 
 // WithContext supplies a cancellation context for Discover and Parse.
@@ -349,7 +358,7 @@ func parseRange(ctx context.Context, artifact *core.Artifact, config Config, bou
 			}
 		}
 		for functionIndex := range parsed.IR.Functions {
-			annotateInstructionSource(&parsed.IR.Functions[functionIndex], reader, region)
+			annotateInstructionSource(&parsed.IR.Functions[functionIndex], reader, region, config.SkipInstructionBytes)
 		}
 		if result.IR.Frame.StackPointer == "" {
 			// Without the facts a pass cannot name the stack and frame registers,
@@ -487,24 +496,21 @@ func languageFacts(artifact *core.Artifact, boundary core.FunctionBoundary, ir *
 // so a function with thousands of instructions allocates once, not once per
 // instruction. A parser that does not report a size leaves the instruction
 // without bytes instead of guessing a width.
-func annotateInstructionSource(function *core.Function, reader *core.ByteReader, region core.Region) {
+func annotateInstructionSource(function *core.Function, reader *core.ByteReader, region core.Region, skipBytes bool) {
 	if function == nil {
 		return
 	}
 	next := core.InstructionID(0)
-	var data []byte
-	var flat []byte
-	failed := false
+	hasSpan := false
+	minDelta := uint64(0)
+	maxEnd := uint64(0)
 	for blockIndex := range function.Blocks {
 		instructions := function.Blocks[blockIndex].Instructions
 		for instructionIndex := range instructions {
 			instruction := &instructions[instructionIndex]
 			next++
 			instruction.ID = next
-			if instruction.Size == 0 || reader == nil || failed || region.Size == 0 {
-				continue
-			}
-			if instruction.Address < region.Address {
+			if instruction.Size == 0 || region.Size == 0 || instruction.Address < region.Address {
 				continue
 			}
 			delta := instruction.Address - region.Address
@@ -512,17 +518,51 @@ func annotateInstructionSource(function *core.Function, reader *core.ByteReader,
 			if delta+width > region.Size {
 				continue
 			}
-			if data == nil {
-				buffer := make([]byte, region.Size)
-				if _, err := reader.ReadAt(buffer, 0); err != nil {
-					failed = true
-					continue
-				}
-				data = buffer
-			}
 			instruction.FileOffset = region.Offset + delta
+			if !skipBytes && reader != nil {
+				if !hasSpan {
+					minDelta = delta
+					maxEnd = delta + width
+					hasSpan = true
+				} else {
+					if delta < minDelta {
+						minDelta = delta
+					}
+					if delta+width > maxEnd {
+						maxEnd = delta + width
+					}
+				}
+			}
+		}
+	}
+	if skipBytes || reader == nil || !hasSpan || maxEnd <= minDelta {
+		return
+	}
+	buf := make([]byte, maxEnd-minDelta)
+	n, err := reader.ReadAt(buf, int64(minDelta))
+	if err != nil && n == 0 {
+		return
+	}
+	buf = buf[:n]
+	var flat []byte
+	for blockIndex := range function.Blocks {
+		instructions := function.Blocks[blockIndex].Instructions
+		for instructionIndex := range instructions {
+			instruction := &instructions[instructionIndex]
+			if instruction.Size == 0 || instruction.Address < region.Address {
+				continue
+			}
+			delta := instruction.Address - region.Address
+			width := uint64(instruction.Size)
+			if delta < minDelta || delta+width > region.Size {
+				continue
+			}
+			off := delta - minDelta
+			if off+width > uint64(len(buf)) {
+				continue
+			}
 			start := len(flat)
-			flat = append(flat, data[delta:delta+width]...)
+			flat = append(flat, buf[off:off+width]...)
 			instruction.Bytes = flat[start:len(flat):len(flat)]
 		}
 	}

@@ -68,6 +68,15 @@ func decodeInstructions(ctx context.Context, request core.ParseRequest, diagnost
 	result := make([]instruction, 0, total/4)
 	var undecodable diag.Undecodable
 	defer undecodable.Flush(diagnostics.add)
+	var rawBuf []byte
+	if total > 0 && total <= 64<<20 {
+		buf := make([]byte, int(total))
+		bn, berr := request.Reader.ReadAt(buf, 0)
+		if berr != nil && !errors.Is(berr, io.EOF) {
+			return nil, berr
+		}
+		rawBuf = buf[:bn]
+	}
 	var code [4]byte
 	address := request.Address
 	// The linker places literal pools and jump tables after an unconditional
@@ -79,16 +88,26 @@ func decodeInstructions(ctx context.Context, request core.ParseRequest, diagnost
 				return nil, err
 			}
 		}
-		n, err := request.Reader.ReadAt(code[:], offset)
-		if err != nil && !errors.Is(err, io.EOF) {
-			return nil, err
+		var window []byte
+		if rawBuf != nil {
+			if int(offset)+4 > len(rawBuf) {
+				diagnostics.add("decode-error", fmt.Sprintf("short instruction at 0x%x", address))
+				break
+			}
+			window = rawBuf[int(offset) : int(offset)+4]
+		} else {
+			n, err := request.Reader.ReadAt(code[:], offset)
+			if err != nil && !errors.Is(err, io.EOF) {
+				return nil, err
+			}
+			if n < 4 {
+				diagnostics.add("decode-error", fmt.Sprintf("short instruction at 0x%x", address))
+				break
+			}
+			window = code[:]
 		}
-		if n < 4 {
-			diagnostics.add("decode-error", fmt.Sprintf("short instruction at 0x%x", address))
-			break
-		}
-		raw := binary.LittleEndian.Uint32(code[:])
-		inst, decodeErr := loong64asm.Decode(code[:])
+		raw := binary.LittleEndian.Uint32(window)
+		inst, decodeErr := loong64asm.Decode(window)
 		if decodeErr != nil {
 			result = append(result, instruction{address: address, raw: raw, size: 4, undefined: true})
 			if !dataRegion {

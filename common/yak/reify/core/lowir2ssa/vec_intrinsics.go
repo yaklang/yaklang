@@ -225,6 +225,7 @@ func (c *converter) emitVecIntrinsic(name string, instruction core.Instruction) 
 		c.invalidatePartition(memorySlotOther)
 		c.invalidatePartition(memorySlotConstant)
 		c.invalidatePartition(memorySlotFrame)
+		c.memBaseSnap = nil
 		for k, v := range c.memoryValid {
 			if v {
 				c.memoryValid[k] = false

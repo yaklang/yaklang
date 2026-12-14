@@ -538,6 +538,9 @@ func applyFunctionDefineOn(functions []*ssa.Function) {
 			if !ok || value == nil {
 				continue
 			}
+			if _, isConst := ssa.ToConstInst(value); isConst {
+				continue
+			}
 			value.SetType(ssaType(param.Type))
 			if parameter, ok := ssa.ToParameter(value); ok && parameter != nil && param.Type.IsString() && param.Name != "" {
 				parameter.SetName(param.Name)

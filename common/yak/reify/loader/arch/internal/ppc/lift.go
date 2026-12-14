@@ -124,15 +124,15 @@ func (l *lifter) lift(ins instruction) {
 		return
 	}
 	switch {
+	case isCall(ins.inst.Op):
+		l.call(ins)
+		return
 	case isReturn(name):
 		l.returnInstruction(ins, name)
 		return
 	case isIndirectBranch(name):
 		// The target comes from a register; keep it as an indirect transfer.
 		l.emit(core.OpJump, []core.Operand{symbolOperand("ppc." + name)}, nil, nil, core.EffectUnknown, ins.address)
-		return
-	case isCall(ins.inst.Op):
-		l.call(ins)
 		return
 	case isBranch(name):
 		l.branch(ins)

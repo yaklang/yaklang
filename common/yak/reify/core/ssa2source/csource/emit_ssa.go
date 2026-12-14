@@ -9,9 +9,12 @@ import (
 	"math/big"
 	"math/bits"
 	"regexp"
+	"runtime"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
+	"sync/atomic"
 
 	"github.com/yaklang/yaklang/common/yak/reify/core"
 	"github.com/yaklang/yaklang/common/yak/reify/core/ssamachine"
@@ -119,24 +122,44 @@ func RenderSSAWithOptions(ctx context.Context, program *ssa.Program, artifact *c
 	e.assignCNames()
 	e.collectCallSignatures()
 	e.collectData()
+	e.initImportNames()
+	// Pre-populate function signatures sequentially before parallel rendering so
+	// signature lookups across workers never contend on e.sigCache.
+	for _, function := range e.functions {
+		_, _, _ = e.signature(function)
+	}
 	// Render all function bodies and the wrapper into a temporary buffer before
 	// emitting the header so any late data blobs added via e.data.ensure() during
 	// function rendering are guaranteed to be declared in the header.
 	var bodyBuf strings.Builder
 	savedOut := e.out
 	e.out = bodyBuf
-	for _, function := range e.functions {
-		if err := ctx.Err(); err != nil {
+	if e.skipSourceMap && len(e.functions) >= 32 {
+		if err := e.renderFunctionsParallel(ctx); err != nil {
 			return nil, err
 		}
-		e.function(function)
-		if err := ctx.Err(); err != nil {
-			return nil, err
+	} else {
+		totalBlocks := 0
+		for _, fn := range e.functions {
+			totalBlocks += len(fn.Blocks)
+		}
+		if totalBlocks > 0 {
+			e.out.Grow(totalBlocks * 640)
+		}
+		for _, function := range e.functions {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+			e.function(function)
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
 		}
 	}
 	e.wrapper()
 	bodyText := e.out.String()
 	e.out = savedOut
+	e.out.Grow(len(bodyText) + 16<<10)
 	// Decide after all data blobs (including late ensures) are known, before
 	// emitting any initializer text. A BSS declaration has no byte rows and does
 	// not consume the inline budget.
@@ -160,7 +183,10 @@ func RenderSSAWithOptions(ctx context.Context, program *ssa.Program, artifact *c
 	text := e.out.String()
 	var sourceMap []core.SourceMapLine
 	if e.skipSourceMap {
-		text = annotateIntegerSemanticsText(text, e.data.blobs, e.artifact)
+		text = annotateIntegerSemanticsText(ctx, text, e.data.blobs, e.artifact)
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
 	} else {
 		sourceMap = buildSourceMap(text, e.sourceRanges)
 		text, sourceMap = annotateIntegerSemantics(text, sourceMap, e.data.blobs, e.artifact)
@@ -207,20 +233,22 @@ type ssaEmitter struct {
 	importNames     map[uint64]string
 	importKinds     map[string]string
 	declaredExterns map[string]bool
+	externDecls     map[string]string
 
-	functions         []*ssa.Function
-	selected          map[string]bool
-	functionByName    map[string]*ssa.Function
-	cNames            map[string]string
-	funcByAddr        map[uint64]string
-	recoveredCache    map[recoveredLookup]int64
-	recoveredByID     map[int64]int64
-	analyzeCache      map[int64]cachedAnalyze
-	analyzeDepthCache map[recoveredLookup]addressInfo
-	sigCache          map[int64]cachedSignature
-	activePhi         map[int64]int
-	phiStack          []phiAnalyzeFrame
-	callParams        map[string][]*Local
+	functions          []*ssa.Function
+	selected           map[string]bool
+	functionByName     map[string]*ssa.Function
+	cNames             map[string]string
+	funcByAddr         map[uint64]string
+	recoveredCache     map[recoveredLookup]int64
+	recoveredByID      map[int64]int64
+	analyzeCache       map[int64]cachedAnalyze
+	analyzeDepthCache  map[recoveredLookup]addressInfo
+	sigCache           map[int64]cachedSignature
+	activePhi          map[int64]int
+	phiStack           []phiAnalyzeFrame
+	callParams         map[string][]*Local
+	usedSyscallHelpers map[string]bool
 
 	partial        bool
 	noExterns      bool
@@ -230,35 +258,37 @@ type ssaEmitter struct {
 	hasVec128      bool
 	usedVecHelpers map[string]bool
 
-	fn                *ssa.Function
-	dfn               *Function
-	savedFrameSlot    bool
-	frame             ssamachine.Frame
-	frameSize         int64
-	frameAbove        int64
-	frameID           int
-	params            []*Local
-	paramNames        map[int64]string
-	locals            []*ssaLocal
-	valueNames        map[int64]string
-	nameToID          map[string]int64
-	valCache          map[int64]ssa.Value
-	instCache         map[int64]ssa.Instruction
-	valueTypes        map[int64]*CType
-	declared          map[int64]bool
-	stmtValues        map[int64]bool
-	phiValues         map[int64]bool
-	loadResults       map[int64]*ssamachine.Effect
-	loadResultIDs     map[int64]bool
-	effectUsedIDs     map[int64]bool
-	pointerAlias      map[int64]*ssaLocal
-	effects           map[int64][]*ssamachine.Effect
-	blockStartEffects map[int64][]*ssamachine.Effect
-	startEffect       []*ssamachine.Effect
-	startEmitted      bool
-	blocks            map[int64]*ssa.BasicBlock
-	predIndex         map[int64]map[int64]int
-	names             map[string]int
+	fn                   *ssa.Function
+	dfn                  *Function
+	savedFrameSlot       bool
+	frame                ssamachine.Frame
+	frameSize            int64
+	frameAbove           int64
+	frameID              int
+	params               []*Local
+	paramNames           map[int64]string
+	locals               []*ssaLocal
+	valueNames           map[int64]string
+	nameToID             map[string]int64
+	valCache             map[int64]ssa.Value
+	instCache            map[int64]ssa.Instruction
+	valueTypes           map[int64]*CType
+	declared             map[int64]bool
+	stmtValues           map[int64]bool
+	phiValues            map[int64]bool
+	loadResults          map[int64]*ssamachine.Effect
+	loadResultIDs        map[int64]bool
+	effectUsedIDs        map[int64]bool
+	effectsCollected     bool
+	programEffectUsedIDs map[int64]bool
+	pointerAlias         map[int64]*ssaLocal
+	effects              map[int64][]*ssamachine.Effect
+	blockStartEffects    map[int64][]*ssamachine.Effect
+	startEffect          []*ssamachine.Effect
+	startEmitted         bool
+	blocks               map[int64]*ssa.BasicBlock
+	predIndex            map[int64]map[int64]int
+	names                map[string]int
 
 	sourceRanges []sourceRange
 }
@@ -358,6 +388,10 @@ func (e *ssaEmitter) selectFunctions() []*ssa.Function {
 			return
 		}
 		seenDataAddr[base] = true
+		sec, secOK := e.artifact.Image.SectionAt(base)
+		if !secOK || sec.VirtualAddress == 0 || isNonUserDataSection(sec.Name) {
+			return
+		}
 		if _, err := e.artifact.RegionAt(base, ptrSize); err != nil {
 			return
 		}
@@ -376,9 +410,16 @@ func (e *ssaEmitter) selectFunctions() []*ssa.Function {
 			return uint64(order.Uint32(raw)), true
 		}
 		const maxTableBytes = uint64(256)
+		limit := maxTableBytes
+		if secEnd := sec.VirtualAddress + sec.MemorySize; secEnd > base && secEnd-base < limit {
+			limit = secEnd - base
+		}
+		if sym, ok := e.artifact.Image.SymbolAt(base); ok && sym.Address == base && sym.Size > 0 && sym.Size < limit {
+			limit = sym.Size
+		}
 		foundReloc := false
-		for _, r := range e.artifact.Image.Relocations {
-			if r.Address < base || r.Address >= base+maxTableBytes || (r.Address-base)%ptrSize != 0 {
+		for _, r := range e.artifact.Image.RelocationsInRange(base, base+limit) {
+			if (r.Address-base)%ptrSize != 0 {
 				continue
 			}
 			t := r.Value
@@ -393,16 +434,12 @@ func (e *ssaEmitter) selectFunctions() []*ssa.Function {
 			}
 		}
 		if !foundReloc {
-			for off := uint64(0); off < maxTableBytes; off += ptrSize {
+			for off := uint64(0); off+ptrSize <= limit; off += ptrSize {
 				v, ok := readPtr(base + off)
 				if !ok {
 					break
 				}
-				target := byAddr[v]
-				if target == nil {
-					break
-				}
-				if !seen[target] {
+				if target := byAddr[v]; target != nil && !seen[target] {
 					queue = append(queue, target)
 				}
 			}
@@ -471,7 +508,31 @@ func (e *ssaEmitter) selectFunctions() []*ssa.Function {
 	return result
 }
 
+func (e *ssaEmitter) activeEffectUsedIDs() map[int64]bool {
+	if e.effectsCollected {
+		return e.effectUsedIDs
+	}
+	return e.programEffectUsedIDs
+}
+
 func (e *ssaEmitter) collectData() {
+	if e.machine != nil {
+		e.programEffectUsedIDs = make(map[int64]bool)
+		for _, function := range e.functions {
+			if function == nil {
+				continue
+			}
+			for i := range e.machine.Effects[function] {
+				effect := &e.machine.Effects[function][i]
+				if effect.Address != nil {
+					e.programEffectUsedIDs[effect.Address.GetId()] = true
+				}
+				if effect.Value != nil {
+					e.programEffectUsedIDs[effect.Value.GetId()] = true
+				}
+			}
+		}
+	}
 	seen := make(map[int64]bool)
 	collect := func(value ssa.Value) {
 		if value == nil || seen[value.GetId()] {
@@ -479,14 +540,14 @@ func (e *ssaEmitter) collectData() {
 		}
 		seen[value.GetId()] = true
 		if constant, ok := ssa.ToConstInst(value); ok {
-			if address, ok := constAddress(constant); ok {
+			if address, ok := constAddress(constant); ok && e.canConstantBeAddress(address, constant) {
 				e.data.ensure(address)
 			}
 		}
 	}
-	e.program.Funcs.ForEach(func(_ string, function *ssa.Function) bool {
+	for _, function := range e.functions {
 		if function == nil {
-			return true
+			continue
 		}
 		for _, blockID := range function.Blocks {
 			block, ok := function.GetBasicBlockByID(blockID)
@@ -495,10 +556,9 @@ func (e *ssaEmitter) collectData() {
 			}
 			for _, id := range block.Insts {
 				value, ok := function.GetValueById(id)
-				if !ok || value == nil {
-					continue
+				if ok && value != nil {
+					collect(value)
 				}
-				collect(value)
 			}
 			for _, id := range block.Phis {
 				value, ok := function.GetValueById(id)
@@ -507,15 +567,96 @@ func (e *ssaEmitter) collectData() {
 				}
 			}
 		}
-		return true
-	})
-	for _, effects := range e.machine.Effects {
-		for _, effect := range effects {
-			collect(effect.Address)
-			collect(effect.Value)
+		if e.machine != nil {
+			for _, effect := range e.machine.Effects[function] {
+				collect(effect.Address)
+				collect(effect.Value)
+			}
 		}
 	}
+	e.discoverTransitiveDataBlobs()
 	e.data.coalesce()
+}
+
+func (e *ssaEmitter) discoverTransitiveDataBlobs() {
+	if e.noExterns || e.data == nil || e.data.external || e.data.codeOnly || len(e.data.blobs) == 0 {
+		return
+	}
+	if e.artifact == nil || e.artifact.Image == nil {
+		return
+	}
+	ptrSize := uint64(e.p.pointerSize)
+	if ptrSize != 4 && ptrSize != 8 {
+		return
+	}
+	var order binary.ByteOrder = binary.LittleEndian
+	if e.artifact.Target.ByteOrder == core.BigEndian {
+		order = binary.BigEndian
+	}
+	scanRawSlots := len(e.artifact.Image.Relocations) == 0 || strings.EqualFold(e.artifact.Image.ObjectType, "ET_EXEC")
+	scanned := make(map[*dataBlob]bool, len(e.data.blobs))
+	tryEnsure := func(addr uint64) {
+		if addr == 0 || e.funcByAddr[addr] != "" || e.data.inExecutable(addr) {
+			return
+		}
+		sec, ok := e.artifact.Image.SectionAt(addr)
+		if !ok || sec.VirtualAddress == 0 || isNonUserDataSection(sec.Name) {
+			return
+		}
+		e.data.ensure(addr)
+	}
+	for round := 0; round < 4; round++ {
+		before := len(e.data.blobs)
+		snapshot := make([]*dataBlob, 0, len(e.data.blobs))
+		for _, b := range e.data.blobs {
+			if !scanned[b] {
+				scanned[b] = true
+				snapshot = append(snapshot, b)
+			}
+		}
+		if len(snapshot) == 0 {
+			break
+		}
+		for _, blob := range snapshot {
+			if len(blob.bytes) == 0 {
+				continue
+			}
+			for _, rel := range e.artifact.Image.RelocationsInRange(blob.base, blob.base+uint64(len(blob.bytes))) {
+				if rel.Type != "" &&
+					rel.Type != "IMAGE_REL_BASED_DIR64" &&
+					rel.Type != "IMAGE_REL_BASED_HIGHLOW" &&
+					!strings.HasSuffix(rel.Type, "_RELATIVE") {
+					continue
+				}
+				targetVA := rel.Value
+				if targetVA == 0 && rel.Address >= blob.base {
+					off := rel.Address - blob.base
+					if off+ptrSize <= uint64(len(blob.bytes)) {
+						if ptrSize == 8 {
+							targetVA = order.Uint64(blob.bytes[off : off+8])
+						} else {
+							targetVA = uint64(order.Uint32(blob.bytes[off : off+4]))
+						}
+					}
+				}
+				tryEnsure(targetVA)
+			}
+			if scanRawSlots {
+				for off := uint64(0); off+ptrSize <= uint64(len(blob.bytes)); off += ptrSize {
+					var candVA uint64
+					if ptrSize == 8 {
+						candVA = order.Uint64(blob.bytes[off : off+8])
+					} else {
+						candVA = uint64(order.Uint32(blob.bytes[off : off+4]))
+					}
+					tryEnsure(candVA)
+				}
+			}
+		}
+		if len(e.data.blobs) == before {
+			break
+		}
+	}
 }
 
 func (e *ssaEmitter) header() {
@@ -564,8 +705,19 @@ func (e *ssaEmitter) header() {
 	// translation unit does not own. The arrays keep the displacement
 	// visible as an offset from a named base instead of an absolute address.
 	e.out.WriteString("static uint8_t __reify_tls[65536] __attribute__((unused));\n")
-	e.out.WriteString("static uint8_t __reify_gs[65536] __attribute__((unused));\n\n")
+	e.out.WriteString("static uint8_t __reify_gs[65536] __attribute__((unused));\n")
+	e.out.WriteString("static __attribute__((constructor)) void __reify_init_tls(void) {\n")
+	e.out.WriteString("    uintptr_t self = (uintptr_t)(__reify_tls + 4096);\n")
+	e.out.WriteString("    uintptr_t loc = (uintptr_t)(__reify_tls + 8192);\n")
+	e.out.WriteString("    uint32_t tid = 1;\n")
+	e.out.WriteString("    memcpy(__reify_tls, &self, sizeof(self));\n")
+	e.out.WriteString("    memcpy((void *)(self + 0x30), &tid, sizeof(tid));\n")
+	e.out.WriteString("    memcpy((void *)(self + 0xa8), &loc, sizeof(loc));\n")
+	e.out.WriteString("    uintptr_t gself = (uintptr_t)(__reify_gs + 4096);\n")
+	e.out.WriteString("    memcpy(__reify_gs, &gself, sizeof(gself));\n")
+	e.out.WriteString("}\n\n")
 	e.emitVecHeader()
+	e.emitSyscallHeader()
 	e.emitDataDeclarations()
 }
 
@@ -584,6 +736,7 @@ func (e *ssaEmitter) emitDataDeclarations() {
 		fmt.Fprintf(&e.out, "static %s %s(%s);\n", CTypeName(ret), name, e.paramDecls(params))
 	}
 	e.externPrototypes()
+	e.emitCppRuntimeShims()
 	e.emitDataRelocations()
 	e.out.WriteString("\n")
 }
@@ -596,7 +749,7 @@ func (e *ssaEmitter) emitDataRelocations() {
 	if e.noExterns || e.data == nil || e.data.external || e.data.codeOnly || len(e.data.blobs) == 0 {
 		return
 	}
-	if e.artifact == nil || e.artifact.Image == nil || len(e.artifact.Image.Relocations) == 0 {
+	if e.artifact == nil || e.artifact.Image == nil {
 		return
 	}
 	ptrSize := uint64(e.p.pointerSize)
@@ -607,17 +760,9 @@ func (e *ssaEmitter) emitDataRelocations() {
 	if e.artifact.Target.ByteOrder == core.BigEndian {
 		order = binary.BigEndian
 	}
-	blobIdxByName := make(map[string]int, len(e.data.blobs))
-	minBlobAddr := ^uint64(0)
-	maxBlobAddr := uint64(0)
-	for i, blob := range e.data.blobs {
-		blobIdxByName[blob.name] = i
-		if blob.base < minBlobAddr {
-			minBlobAddr = blob.base
-		}
-		if end := blob.base + uint64(len(blob.bytes)); end > maxBlobAddr {
-			maxBlobAddr = end
-		}
+	scanRawSlots := len(e.artifact.Image.Relocations) == 0 || strings.EqualFold(e.artifact.Image.ObjectType, "ET_EXEC")
+	if len(e.artifact.Image.Relocations) == 0 && !scanRawSlots {
+		return
 	}
 	type blobPair struct{ src, dst int }
 	type offPair struct{ srcOff, dstOff uint32 }
@@ -626,47 +771,84 @@ func (e *ssaEmitter) emitDataRelocations() {
 		srcOff uint32
 		cName  string
 	}
+	blobIdxByName := make(map[string]int, len(e.data.blobs))
+	for i, blob := range e.data.blobs {
+		blobIdxByName[blob.name] = i
+	}
 	dataRelocs := make(map[blobPair][]offPair)
 	var fnRelocs []fnReloc
 	seenAddr := make(map[uint64]bool)
-	for idx, rel := range e.artifact.Image.Relocations {
-		if idx&4095 == 0 && e.ctx != nil && e.ctx.Err() != nil {
+	recordSlot := func(srcIdx int, srcOff uint64, targetVA uint64) {
+		if targetVA == 0 {
 			return
-		}
-		if rel.Address < minBlobAddr || rel.Address >= maxBlobAddr || seenAddr[rel.Address] {
-			continue
-		}
-		if rel.Type != "" &&
-			rel.Type != "IMAGE_REL_BASED_DIR64" &&
-			rel.Type != "IMAGE_REL_BASED_HIGHLOW" &&
-			!strings.HasSuffix(rel.Type, "_RELATIVE") {
-			continue
-		}
-		srcBlob, srcOff, ok := e.data.containing(rel.Address)
-		if !ok || srcOff+ptrSize > uint64(len(srcBlob.bytes)) {
-			continue
-		}
-		seenAddr[rel.Address] = true
-		srcIdx := blobIdxByName[srcBlob.name]
-		targetVA := rel.Value
-		if targetVA == 0 {
-			if ptrSize == 8 {
-				targetVA = order.Uint64(srcBlob.bytes[srcOff : srcOff+8])
-			} else {
-				targetVA = uint64(order.Uint32(srcBlob.bytes[srcOff : srcOff+4]))
-			}
-		}
-		if targetVA == 0 {
-			continue
 		}
 		if cName, ok := e.funcByAddr[targetVA]; ok {
 			fnRelocs = append(fnRelocs, fnReloc{srcIdx: srcIdx, srcOff: uint32(srcOff), cName: cName})
-			continue
+			return
 		}
 		if dstBlob, dstOff, ok := e.data.containing(targetVA); ok {
 			dstIdx := blobIdxByName[dstBlob.name]
 			pair := blobPair{src: srcIdx, dst: dstIdx}
 			dataRelocs[pair] = append(dataRelocs[pair], offPair{srcOff: uint32(srcOff), dstOff: uint32(dstOff)})
+		}
+	}
+	for srcIdx, srcBlob := range e.data.blobs {
+		if uint64(len(srcBlob.bytes)) < ptrSize {
+			continue
+		}
+		if e.ctx != nil && e.ctx.Err() != nil {
+			return
+		}
+		for _, rel := range e.artifact.Image.RelocationsInRange(srcBlob.base, srcBlob.base+uint64(len(srcBlob.bytes))) {
+			if seenAddr[rel.Address] {
+				continue
+			}
+			if rel.Type != "" &&
+				rel.Type != "IMAGE_REL_BASED_DIR64" &&
+				rel.Type != "IMAGE_REL_BASED_HIGHLOW" &&
+				!strings.HasSuffix(rel.Type, "_RELATIVE") {
+				continue
+			}
+			srcOff := rel.Address - srcBlob.base
+			if srcOff+ptrSize > uint64(len(srcBlob.bytes)) {
+				continue
+			}
+			seenAddr[rel.Address] = true
+			targetVA := rel.Value
+			if targetVA == 0 {
+				if ptrSize == 8 {
+					targetVA = order.Uint64(srcBlob.bytes[srcOff : srcOff+8])
+				} else {
+					targetVA = uint64(order.Uint32(srcBlob.bytes[srcOff : srcOff+4]))
+				}
+			}
+			recordSlot(srcIdx, srcOff, targetVA)
+		}
+		if scanRawSlots {
+			for srcOff := uint64(0); srcOff+ptrSize <= uint64(len(srcBlob.bytes)); srcOff += ptrSize {
+				slotVA := srcBlob.base + srcOff
+				if seenAddr[slotVA] {
+					continue
+				}
+				var candVA uint64
+				if ptrSize == 8 {
+					candVA = order.Uint64(srcBlob.bytes[srcOff : srcOff+8])
+				} else {
+					candVA = uint64(order.Uint32(srcBlob.bytes[srcOff : srcOff+4]))
+				}
+				if candVA == 0 {
+					continue
+				}
+				if _, ok := e.funcByAddr[candVA]; ok {
+					seenAddr[slotVA] = true
+					recordSlot(srcIdx, srcOff, candVA)
+					continue
+				}
+				if _, _, ok := e.data.containing(candVA); ok {
+					seenAddr[slotVA] = true
+					recordSlot(srcIdx, srcOff, candVA)
+				}
+			}
 		}
 	}
 	if len(dataRelocs) == 0 && len(fnRelocs) == 0 {
@@ -744,6 +926,10 @@ func (e *ssaEmitter) structDef(def *StructDef) {
 	}
 	if def.Size > cursor {
 		fmt.Fprintf(&e.out, "    uint8_t __tail[%d];\n", def.Size-cursor)
+	}
+	if !def.Union && strings.HasPrefix(def.Name, "recovered_") {
+		e.out.WriteString("} __attribute__((packed));\n\n")
+		return
 	}
 	fmt.Fprintf(&e.out, "};\n\n")
 }
@@ -880,7 +1066,17 @@ func (e *ssaEmitter) ssaParams(function *ssa.Function) []*Local {
 				used[index] = 1
 			}
 		}
-		kept = kept[:trimTrailingUnusedParams(used)]
+		trimLen := trimTrailingUnusedParams(used)
+		if e.isEntryMainFunction(function) {
+			minEntryParams := 2
+			if len(kept) < minEntryParams {
+				minEntryParams = len(kept)
+			}
+			if trimLen < minEntryParams {
+				trimLen = minEntryParams
+			}
+		}
+		kept = kept[:trimLen]
 	}
 	params := make([]*Local, 0, len(kept))
 	for _, param := range kept {
@@ -925,8 +1121,8 @@ func parameterIsUnused(value ssa.Value, effectUsed map[int64]bool) bool {
 // outside a dead phi chain reads value. visited stops a phi cycle from being
 // followed forever; a cycle alone is not a use.
 func valueHasLiveUse(value ssa.Value, effectUsed map[int64]bool, visited map[int64]bool, depth int) bool {
-	if value == nil || depth > 12 {
-		return depth > 12
+	if value == nil || depth > 64 {
+		return depth > 64
 	}
 	id := value.GetId()
 	if visited[id] {
@@ -1150,7 +1346,7 @@ func (e *ssaEmitter) collectCallSignatures() {
 					continue
 				}
 				name := callee.GetName()
-				if name == "" || strings.HasPrefix(name, "__reify_fp_") || strings.HasPrefix(name, "__reify_v128_") || e.selected[name] || e.knownExtern(name) {
+				if name == "" || strings.HasPrefix(name, "__reify_fp_") || strings.HasPrefix(name, "__reify_v128_") || strings.HasPrefix(name, "__reify_syscall_") || e.selected[name] || e.knownExtern(name) {
 					continue
 				}
 				params := make([]*Local, 0, len(call.Args))
@@ -1205,7 +1401,11 @@ func mergeCallParams(left, right []*Local) []*Local {
 
 func (e *ssaEmitter) externPrototypes() {
 	seen := make(map[string]bool)
-	defer func() { e.declaredExterns = seen }()
+	decls := make(map[string]string)
+	defer func() {
+		e.declaredExterns = seen
+		e.externDecls = decls
+	}()
 	for _, name := range e.importedSlotNames() {
 		if name == "" || seen[name] || headerExterns[name] {
 			continue
@@ -1213,9 +1413,11 @@ func (e *ssaEmitter) externPrototypes() {
 		seen[name] = true
 		if isVoidExtern(debugName(name)) {
 			fmt.Fprintf(&e.out, "void %s();\n", name)
+			decls[name] = "void|"
 			continue
 		}
 		fmt.Fprintf(&e.out, "uint64_t %s();\n", name)
+		decls[name] = "uint64_t|"
 	}
 	e.program.Funcs.ForEach(func(_ string, function *ssa.Function) bool {
 		if function == nil {
@@ -1242,7 +1444,7 @@ func (e *ssaEmitter) externPrototypes() {
 				if _, isFn := callee.(*ssa.Function); !isFn {
 					continue
 				}
-				if strings.HasPrefix(callee.GetName(), "__reify_fp_") || strings.HasPrefix(callee.GetName(), "__reify_v128_") {
+				if strings.HasPrefix(callee.GetName(), "__reify_fp_") || strings.HasPrefix(callee.GetName(), "__reify_v128_") || strings.HasPrefix(callee.GetName(), "__reify_syscall_") {
 					continue
 				}
 				if e.selected[callee.GetName()] && !e.knownExtern(callee.GetName()) {
@@ -1257,18 +1459,207 @@ func (e *ssaEmitter) externPrototypes() {
 				}
 				seen[name] = true
 				if params, ok := e.callParams[callee.GetName()]; ok {
-					decls := e.paramDecls(params)
-					if decls == "" {
-						decls = "void"
+					paramDecl := e.paramDecls(params)
+					if paramDecl == "" {
+						paramDecl = "void"
 					}
-					fmt.Fprintf(&e.out, "uint64_t %s(%s);\n", name, decls)
+					fmt.Fprintf(&e.out, "uint64_t %s(%s);\n", name, paramDecl)
+					decls[name] = "uint64_t|" + paramDecl
 					continue
 				}
 				fmt.Fprintf(&e.out, "uint64_t %s();\n", name)
+				decls[name] = "uint64_t|"
 			}
 		}
 		return true
 	})
+}
+
+func (e *ssaEmitter) isEntryMainFunction(function *ssa.Function) bool {
+	if function == nil || e.entryMain == "" {
+		return false
+	}
+	fnName := function.GetName()
+	if fnName == "main" {
+		return false
+	}
+	wantPrefixed := e.entryMain
+	if !strings.HasPrefix(wantPrefixed, "reify_") {
+		wantPrefixed = "reify_" + wantPrefixed
+	}
+	emitted := e.emittedName(fnName)
+	return fnName == e.entryMain || emitted == e.entryMain || emitted == wantPrefixed
+}
+
+func (e *ssaEmitter) emitCppRuntimeShims() {
+	if e.noExterns || len(e.declaredExterns) == 0 {
+		return
+	}
+	type cppShimSpec struct {
+		name string
+		kind string
+	}
+	specs := []cppShimSpec{
+		{"_Znwm", "alloc"}, {"_Znwj", "alloc"}, {"_Znam", "alloc"}, {"_Znaj", "alloc"},
+		{"_ZdlPv", "free"}, {"_ZdlPvm", "free"}, {"_ZdlPvj", "free"},
+		{"_ZdaPv", "free"}, {"_ZdaPvm", "free"}, {"_ZdaPvj", "free"},
+		{"__cxa_pure_virtual", "abort"},
+		{"__gmon_start__", "noop"}, {"__cxa_finalize", "noop"}, {"__cxa_atexit", "noop"},
+		{"_ITM_registerTMCloneTable", "noop"}, {"_ITM_deregisterTMCloneTable", "noop"}, {"__libc_start_main", "noop"},
+		{"ppc_bcctrl", "noop"}, {"ppc_link_register", "noop"}, {"ppc_bctr", "noop"},
+		{"ppc_bcctr", "noop"}, {"ppc_bclrl", "noop"},
+	}
+	for _, spec := range specs {
+		if !e.declaredExterns[spec.name] {
+			continue
+		}
+		decl := e.externDecls[spec.name]
+		parts := strings.SplitN(decl, "|", 2)
+		ret := "uint64_t"
+		params := ""
+		if len(parts) == 2 {
+			if parts[0] != "" {
+				ret = parts[0]
+			}
+			params = parts[1]
+		}
+		if params == "" || params == "void" {
+			switch spec.kind {
+			case "alloc", "free":
+				params = "uint64_t p0"
+			case "noop":
+				// Leave C declarator parameter list empty so unprototyped
+				// weak no-op shims (e.g. __cxa_finalize) accept any call-site
+				// argument count under gnu11.
+				params = ""
+			default:
+				params = "void"
+			}
+		}
+		e.out.WriteString("#ifndef _WIN32\n__attribute__((weak))\n#endif\n")
+		fmt.Fprintf(&e.out, "%s %s(%s) {\n", ret, spec.name, params)
+		switch spec.kind {
+		case "alloc":
+			fmt.Fprintf(&e.out, "    return (uint64_t)(uintptr_t)malloc((size_t)(p0));\n")
+		case "free":
+			if params != "void" {
+				e.out.WriteString("    free((void *)(uintptr_t)(p0));\n")
+			}
+			if ret != "void" {
+				e.out.WriteString("    return 0;\n")
+			}
+		case "abort":
+			e.out.WriteString("    abort();\n")
+			if ret != "void" {
+				e.out.WriteString("    return 0;\n")
+			}
+		case "noop":
+			if ret != "void" {
+				e.out.WriteString("    return 0;\n")
+			}
+		}
+		e.out.WriteString("}\n")
+	}
+}
+
+func (e *ssaEmitter) emitSyscallHeader() {
+	if e.noExterns || len(e.usedSyscallHelpers) == 0 {
+		return
+	}
+	if e.usedSyscallHelpers["__reify_syscall_x86_64"] {
+		e.out.WriteString(`static inline uint64_t __reify_syscall_x86_64(uint64_t nr, uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4, uint64_t a5) {
+    (void)a3; (void)a4; (void)a5;
+    switch (nr) {
+    case 1:
+        if ((a0 == 1 || a0 == 2) && a1 != 0 && a2 > 0) {
+            size_t n = fwrite((const void *)(uintptr_t)a1, 1, (size_t)a2, a0 == 2 ? stderr : stdout);
+            fflush(a0 == 2 ? stderr : stdout);
+            return (uint64_t)n;
+        }
+        return a2;
+    case 20:
+        if ((a0 == 1 || a0 == 2) && a1 != 0 && a2 > 0 && a2 <= 1024) {
+            FILE *out = (a0 == 2) ? stderr : stdout;
+            uint64_t total = 0;
+            for (uint64_t i = 0; i < a2; i++) {
+                uint64_t base_v = 0, len_v = 0;
+                memcpy(&base_v, (const uint8_t *)(uintptr_t)a1 + (size_t)i * 16u, 8);
+                memcpy(&len_v, (const uint8_t *)(uintptr_t)a1 + (size_t)i * 16u + 8, 8);
+                if (base_v != 0 && len_v > 0 && len_v <= (64ULL << 20)) {
+                    size_t w = fwrite((const void *)(uintptr_t)base_v, 1, (size_t)len_v, out);
+                    total += (uint64_t)w;
+                }
+            }
+            fflush(out);
+            return total;
+        }
+        return 0;
+    case 16:
+        return (uint64_t)(int64_t)-25;
+    case 9:
+        if (a1 > 0 && a1 <= (64ULL << 20)) {
+            void *m = calloc(1, (size_t)a1);
+            return m ? (uint64_t)(uintptr_t)m : (uint64_t)(int64_t)-12;
+        }
+        return (uint64_t)(int64_t)-12;
+    case 60:
+    case 231:
+        fflush(NULL);
+        exit((int)a0);
+        return 0;
+    default:
+        return 0;
+    }
+}
+`)
+	}
+	if e.usedSyscallHelpers["__reify_syscall_ppc"] {
+		e.out.WriteString(`static inline uint64_t __reify_syscall_ppc(uint64_t nr, uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4, uint64_t a5) {
+    (void)a3; (void)a4; (void)a5;
+    switch (nr) {
+    case 4:
+        if ((a0 == 1 || a0 == 2) && a1 != 0 && a2 > 0) {
+            size_t n = fwrite((const void *)(uintptr_t)a1, 1, (size_t)a2, a0 == 2 ? stderr : stdout);
+            fflush(a0 == 2 ? stderr : stdout);
+            return (uint64_t)n;
+        }
+        return a2;
+    case 146:
+        if ((a0 == 1 || a0 == 2) && a1 != 0 && a2 > 0 && a2 <= 1024) {
+            FILE *out = (a0 == 2) ? stderr : stdout;
+            uint64_t total = 0;
+            for (uint64_t i = 0; i < a2; i++) {
+                uint64_t base_v = 0, len_v = 0;
+                memcpy(&base_v, (const uint8_t *)(uintptr_t)a1 + (size_t)i * 16u, 8);
+                memcpy(&len_v, (const uint8_t *)(uintptr_t)a1 + (size_t)i * 16u + 8, 8);
+                if (base_v != 0 && len_v > 0 && len_v <= (64ULL << 20)) {
+                    size_t w = fwrite((const void *)(uintptr_t)base_v, 1, (size_t)len_v, out);
+                    total += (uint64_t)w;
+                }
+            }
+            fflush(out);
+            return total;
+        }
+        return 0;
+    case 54:
+        return 0;
+    case 90:
+        if (a1 > 0 && a1 <= (64ULL << 20)) {
+            void *m = calloc(1, (size_t)a1);
+            return m ? (uint64_t)(uintptr_t)m : (uint64_t)(int64_t)-12;
+        }
+        return (uint64_t)(int64_t)-12;
+    case 1:
+    case 234:
+        fflush(NULL);
+        exit((int)a0);
+        return 0;
+    default:
+        return 0;
+    }
+}
+`)
+	}
 }
 
 func (e *ssaEmitter) wrapper() {
@@ -1413,6 +1804,17 @@ func (e *ssaEmitter) setValueName(id int64, name string) {
 	}
 }
 
+func reuseMap[K comparable, V any](m map[K]V, hint int) map[K]V {
+	if m != nil && len(m) <= 4096 {
+		clear(m)
+		return m
+	}
+	if hint > 0 {
+		return make(map[K]V, hint)
+	}
+	return make(map[K]V)
+}
+
 func (e *ssaEmitter) function(function *ssa.Function) {
 	e.fn = function
 	e.savedFrameSlot = false
@@ -1424,26 +1826,27 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 	e.dfn = e.modelFunction(function.GetName())
 	e.frame = e.machine.Frames[function]
 	e.frameID++
-	e.paramNames = make(map[int64]string)
-	e.valueNames = make(map[int64]string, len(function.Blocks)*4)
-	e.nameToID = make(map[string]int64, len(function.Blocks)*4)
-	e.valCache = make(map[int64]ssa.Value, len(function.Blocks)*4)
-	e.instCache = make(map[int64]ssa.Instruction, len(function.Blocks)*4)
-	e.valueTypes = make(map[int64]*CType, len(function.Blocks)*4)
-	e.declared = make(map[int64]bool)
-	e.stmtValues = make(map[int64]bool)
-	e.phiValues = make(map[int64]bool)
-	e.loadResults = make(map[int64]*ssamachine.Effect)
-	e.loadResultIDs = make(map[int64]bool)
-	e.effectUsedIDs = make(map[int64]bool)
-	e.pointerAlias = make(map[int64]*ssaLocal)
-	e.names = make(map[string]int)
-	e.effects = make(map[int64][]*ssamachine.Effect)
-	e.blockStartEffects = make(map[int64][]*ssamachine.Effect)
+	e.paramNames = reuseMap(e.paramNames, 0)
+	e.valueNames = reuseMap(e.valueNames, len(function.Blocks)*4)
+	e.nameToID = reuseMap(e.nameToID, len(function.Blocks)*4)
+	e.valCache = reuseMap(e.valCache, len(function.Blocks)*4)
+	e.instCache = reuseMap(e.instCache, len(function.Blocks)*4)
+	e.valueTypes = reuseMap(e.valueTypes, len(function.Blocks)*4)
+	e.declared = reuseMap(e.declared, 0)
+	e.stmtValues = reuseMap(e.stmtValues, 0)
+	e.phiValues = reuseMap(e.phiValues, 0)
+	e.loadResults = reuseMap(e.loadResults, 0)
+	e.loadResultIDs = reuseMap(e.loadResultIDs, 0)
+	e.effectUsedIDs = reuseMap(e.effectUsedIDs, 0)
+	e.effectsCollected = false
+	e.pointerAlias = reuseMap(e.pointerAlias, 0)
+	e.names = reuseMap(e.names, 0)
+	e.effects = reuseMap(e.effects, 0)
+	e.blockStartEffects = reuseMap(e.blockStartEffects, 0)
 	e.startEffect = nil
 	e.startEmitted = false
-	e.blocks = make(map[int64]*ssa.BasicBlock, len(function.Blocks))
-	e.predIndex = make(map[int64]map[int64]int, len(function.Blocks))
+	e.blocks = reuseMap(e.blocks, len(function.Blocks))
+	e.predIndex = reuseMap(e.predIndex, len(function.Blocks))
 	e.locals = nil
 
 	ret, params, name := e.signature(function)
@@ -1454,8 +1857,14 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 	e.collectEffects()
 	e.savedFrameSlot = e.detectSavedFramePointerSlot()
 	e.collectValues()
+	if e.ctx != nil && e.ctx.Err() != nil {
+		return
+	}
 	e.clearAnalyzeCache()
 	e.frameSize, e.frameAbove = e.frameExtents()
+	if e.ctx != nil && e.ctx.Err() != nil {
+		return
+	}
 	// frameExtents populates analyzeCache before emitValue may inline single-use
 	// TypeCasts into e.valueNames; clear it so block emission never reads stale names.
 	e.clearAnalyzeCache()
@@ -1476,8 +1885,9 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 		decl     string
 		initZero bool
 	}
-	declarations := make([]tempDecl, 0, len(e.valueOrder()))
-	for _, id := range e.valueOrder() {
+	valOrder := e.valueOrder()
+	declarations := make([]tempDecl, 0, len(valOrder))
+	for _, id := range valOrder {
 		if e.declared[id] {
 			continue
 		}
@@ -1485,19 +1895,20 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 			e.declared[id] = true
 			continue
 		}
-		if e.valueName(id) == "frame" || e.isParamName(e.valueName(id)) {
+		vname := e.valueName(id)
+		if vname == "frame" || e.isParamName(vname) {
 			e.declared[id] = true
 			continue
 		}
 		initZero := false
-		if value, ok := e.fn.GetValueById(id); ok && value != nil {
+		if value, ok := e.getValue(id); ok && value != nil {
 			switch value.(type) {
 			case *ssa.Function, *ssa.ExternLib:
 				e.declared[id] = true
 				continue
 			case *ssa.Call:
 				if call, ok := value.(*ssa.Call); ok {
-					if callee, ok := call.GetValueById(call.Method); ok && callee != nil && callee.GetName() == "__reify_v128_store" {
+					if callee, ok := e.getValue(call.Method); ok && callee != nil && callee.GetName() == "__reify_v128_store" {
 						e.declared[id] = true
 						continue
 					}
@@ -1514,19 +1925,32 @@ func (e *ssaEmitter) function(function *ssa.Function) {
 		if typ != nil && typ.Kind == TypeVec128 {
 			e.hasVec128 = true
 		}
-		declarations = append(declarations, tempDecl{decl: Declare(typ, e.valueName(id)), initZero: initZero})
+		declarations = append(declarations, tempDecl{decl: Declare(typ, vname), initZero: initZero})
 		e.declared[id] = true
 	}
-	rawDecls := make([]string, len(declarations))
-	for i, d := range declarations {
-		rawDecls[i] = d.decl
+	declOrder := make([]string, 0, len(declarations))
+	declGroups := make(map[string][]tempDecl, len(declarations))
+	for _, d := range declarations {
+		prefix := declarationTypePrefix(d.decl)
+		d.decl = strings.TrimPrefix(d.decl, prefix)
+		if _, ok := declGroups[prefix]; !ok {
+			declOrder = append(declOrder, prefix)
+		}
+		declGroups[prefix] = append(declGroups[prefix], d)
 	}
-	initFlags := make([]bool, len(declarations))
-	for i, d := range declarations {
-		initFlags[i] = d.initZero
-	}
-	for _, declaration := range declarationLinesWithInit(rawDecls, initFlags) {
-		fmt.Fprintf(&e.out, "    %s\n", declaration)
+	for _, prefix := range declOrder {
+		e.out.WriteString("    ")
+		e.out.WriteString(prefix)
+		for i, d := range declGroups[prefix] {
+			if i > 0 {
+				e.out.WriteString(", ")
+			}
+			e.out.WriteString(d.decl)
+			if d.initZero {
+				e.out.WriteString(" = {0}")
+			}
+		}
+		e.out.WriteString(";\n")
 	}
 	e.out.WriteString("\n")
 	for _, blockID := range function.Blocks {
@@ -1582,7 +2006,7 @@ func declarationTypePrefix(declaration string) string {
 func (e *ssaEmitter) bindParams(params []*Local) {
 	var values []ssa.Value
 	for _, id := range e.fn.Params {
-		value, ok := e.fn.GetValueById(id)
+		value, ok := e.getValue(id)
 		if ok && value != nil {
 			values = append(values, value)
 		}
@@ -1713,7 +2137,7 @@ func (e *ssaEmitter) hasAliasedFrameAccess(includeEscapes bool) bool {
 				continue
 			}
 			for _, id := range block.Insts {
-				val, ok := e.fn.GetValueById(id)
+				val, ok := e.getValue(id)
 				if !ok {
 					continue
 				}
@@ -1726,18 +2150,18 @@ func (e *ssaEmitter) hasAliasedFrameAccess(includeEscapes bool) bool {
 					// callee lets it traverse adjacent stack slots, so keep the
 					// frame contiguous.
 					for _, argID := range call.Args {
-						if argVal, ok := call.GetValueById(argID); ok && argVal != nil && e.valueDependsOnFrameMemo(argVal, 0, nil, noFrame) {
+						if argVal, ok := e.getValue(argID); ok && argVal != nil && e.valueDependsOnFrameMemo(argVal, 0, nil, noFrame) {
 							return true
 						}
 					}
 					continue
 				}
-				callee, ok := call.GetValueById(call.Method)
+				callee, ok := e.getValue(call.Method)
 				if !ok || callee == nil {
 					continue
 				}
 				if cname := callee.GetName(); cname == "__reify_v128_load" || cname == "__reify_v128_store" {
-					if addrVal, ok := call.GetValueById(call.Args[0]); ok && e.valueDependsOnFrameMemo(addrVal, 0, nil, noFrame) {
+					if addrVal, ok := e.getValue(call.Args[0]); ok && e.valueDependsOnFrameMemo(addrVal, 0, nil, noFrame) {
 						return true
 					}
 				}
@@ -1832,23 +2256,23 @@ func (e *ssaEmitter) valueDependsOnFrameMemo(value ssa.Value, depth int, seen ma
 	}
 	seen[id] = true
 	if cast, ok := ssa.ToTypeCast(value); ok {
-		if inner, ok := e.fn.GetValueById(cast.Value); ok {
+		if inner, ok := e.getValue(cast.Value); ok {
 			if e.valueDependsOnFrameMemo(inner, depth+1, seen, noFrame) {
 				return true
 			}
 		}
 	}
 	if binop, ok := ssa.ToBinOp(value); ok {
-		if left, ok := e.fn.GetValueById(binop.X); ok && e.valueDependsOnFrameMemo(left, depth+1, seen, noFrame) {
+		if left, ok := e.getValue(binop.X); ok && e.valueDependsOnFrameMemo(left, depth+1, seen, noFrame) {
 			return true
 		}
-		if right, ok := e.fn.GetValueById(binop.Y); ok && e.valueDependsOnFrameMemo(right, depth+1, seen, noFrame) {
+		if right, ok := e.getValue(binop.Y); ok && e.valueDependsOnFrameMemo(right, depth+1, seen, noFrame) {
 			return true
 		}
 	}
 	if phi, ok := ssa.ToPhi(value); ok {
 		for _, edgeID := range phi.Edge {
-			if edge, ok := e.fn.GetValueById(edgeID); ok && e.valueDependsOnFrameMemo(edge, depth+1, seen, noFrame) {
+			if edge, ok := e.getValue(edgeID); ok && e.valueDependsOnFrameMemo(edge, depth+1, seen, noFrame) {
 				return true
 			}
 		}
@@ -2001,7 +2425,7 @@ func (e *ssaEmitter) collectPointerAliases() {
 			continue
 		}
 		for _, phiID := range block.Phis {
-			phi, ok := e.fn.GetValueById(phiID)
+			phi, ok := e.getValue(phiID)
 			if !ok || phi == nil {
 				continue
 			}
@@ -2010,7 +2434,7 @@ func (e *ssaEmitter) collectPointerAliases() {
 				continue
 			}
 			for _, edgeID := range phiValue.Edge {
-				edge, ok := e.fn.GetValueById(edgeID)
+				edge, ok := e.getValue(edgeID)
 				if !ok || edge == nil {
 					continue
 				}
@@ -2159,6 +2583,7 @@ func (e *ssaEmitter) collectEffects() {
 			e.effects[anchor] = append(e.effects[anchor], effect)
 		}
 	}
+	e.effectsCollected = true
 }
 
 // detectSavedFramePointerSlot reports whether [frame - pointerSize] holds a
@@ -2185,7 +2610,7 @@ func (e *ssaEmitter) detectSavedFramePointerSlot() bool {
 			if !ok {
 				break
 			}
-			inner, ok := e.fn.GetValueById(cast.Value)
+			inner, ok := e.getValue(cast.Value)
 			if !ok || inner == nil {
 				break
 			}
@@ -2204,7 +2629,10 @@ func (e *ssaEmitter) collectValues() {
 	for _, id := range e.fn.Params {
 		e.ensureValueName(id)
 	}
-	for _, blockID := range e.fn.Blocks {
+	for blockIdx, blockID := range e.fn.Blocks {
+		if blockIdx&255 == 0 && e.ctx != nil && e.ctx.Err() != nil {
+			return
+		}
 		block, ok := e.fn.GetBasicBlockByID(blockID)
 		if !ok || block == nil {
 			continue
@@ -2221,8 +2649,9 @@ func (e *ssaEmitter) collectValues() {
 			e.ensureValueName(id)
 		}
 		for _, id := range block.Insts {
-			if instruction, ok := e.fn.GetInstructionById(id); ok {
+			if instruction, ok := e.getInst(id); ok {
 				if val, ok := instruction.(ssa.Value); ok {
+					e.valCache[id] = val
 					e.ensureValueName(id)
 					switch val.(type) {
 					case *ssa.BinOp, *ssa.UnOp, *ssa.TypeCast, *ssa.Call:
@@ -2258,14 +2687,16 @@ func (e *ssaEmitter) collectValues() {
 		}
 	}
 	seen := make(map[int64]bool, len(queue))
-	for len(queue) > 0 {
-		id := queue[0]
-		queue = queue[1:]
+	for head := 0; head < len(queue); head++ {
+		if head&1023 == 0 && e.ctx != nil && e.ctx.Err() != nil {
+			return
+		}
+		id := queue[head]
 		if seen[id] {
 			continue
 		}
 		seen[id] = true
-		value, ok := e.fn.GetValueById(id)
+		value, ok := e.getValue(id)
 		if !ok || value == nil {
 			e.ensureValueName(id)
 			continue
@@ -2412,13 +2843,22 @@ func (e *ssaEmitter) frameExtents() (below, above int64) {
 		}
 		updateDisp(info.disp, pad)
 	}
+	count := 0
 	for _, effects := range e.effects {
 		for _, effect := range effects {
+			if count&255 == 0 && e.ctx != nil && e.ctx.Err() != nil {
+				return 0, 0
+			}
+			count++
 			update(effect)
 		}
 	}
 	for _, effects := range e.blockStartEffects {
 		for _, effect := range effects {
+			if count&255 == 0 && e.ctx != nil && e.ctx.Err() != nil {
+				return 0, 0
+			}
+			count++
 			update(effect)
 		}
 	}
@@ -2426,8 +2866,12 @@ func (e *ssaEmitter) frameExtents() (below, above int64) {
 		update(effect)
 	}
 	if e.machine != nil && e.fn != nil {
-		for i := range e.machine.Effects[e.fn] {
-			update(&e.machine.Effects[e.fn][i])
+		effs := e.machine.Effects[e.fn]
+		for i := range effs {
+			if i&255 == 0 && e.ctx != nil && e.ctx.Err() != nil {
+				return 0, 0
+			}
+			update(&effs[i])
 		}
 	}
 	for _, local := range e.locals {
@@ -2512,7 +2956,9 @@ func (e *ssaEmitter) uniqueLocal(name string) string {
 }
 
 func (e *ssaEmitter) block(block *ssa.BasicBlock) {
-	fmt.Fprintf(&e.out, "L_%s: ;\n", sanitize(block.GetName()))
+	e.out.WriteString("L_")
+	e.out.WriteString(sanitize(block.GetName()))
+	e.out.WriteString(": ;\n")
 	// Emit block-less entry effects once at function entry, and emit each
 	// block's own unanchored effects strictly at the head of that block so a
 	// conditional store (`if (p) *p = v;`) is never hoisted past its guard.
@@ -2529,36 +2975,28 @@ func (e *ssaEmitter) block(block *ssa.BasicBlock) {
 		if e.ctx.Err() != nil {
 			return
 		}
-		instruction, ok := e.fn.GetInstructionById(id)
+		instruction, ok := e.getInst(id)
 		if !ok || instruction == nil {
 			continue
 		}
 		e.lineNotes = e.lineNotes[:0]
 		start := e.out.Len()
-		func() {
-			if ifInstruction, ok := instruction.(*ssa.If); ok {
-				e.emitEffects(id)
-				e.branch(block, ifInstruction)
-				return
-			}
-			if jump, ok := instruction.(*ssa.Jump); ok {
-				e.emitEffects(id)
-				e.jump(block, jump)
-				return
-			}
-			if ret, ok := instruction.(*ssa.Return); ok {
-				e.emitEffects(id)
-				e.returnValue(ret)
-				return
-			}
-			value, ok := instruction.(ssa.Value)
-			if !ok {
-				e.emitEffects(id)
-				return
-			}
-			e.emitValue(value)
+		switch inst := instruction.(type) {
+		case *ssa.If:
 			e.emitEffects(id)
-		}()
+			e.branch(block, inst)
+		case *ssa.Jump:
+			e.emitEffects(id)
+			e.jump(block, inst)
+		case *ssa.Return:
+			e.emitEffects(id)
+			e.returnValue(inst)
+		case ssa.Value:
+			e.emitValue(inst)
+			e.emitEffects(id)
+		default:
+			e.emitEffects(id)
+		}
 		e.flushLineNotes()
 		e.markSource(start, e.out.Len(), id)
 	}
@@ -2608,14 +3046,12 @@ func (e *ssaEmitter) emitValue(value ssa.Value) bool {
 		user := value.GetUsers()[0]
 		if sameBlockAfterDefinition(cast.GetBlock(), id, user.GetId()) {
 			e.setValueName(id, expression)
-			if e.isAnalyzeCached(id) {
-				e.clearAnalyzeCache()
-			}
+			e.invalidateAnalyzeIDs(id, user.GetId())
 			return false
 		}
 	}
 	if call, ok := value.(*ssa.Call); ok {
-		if callee, ok := call.GetValueById(call.Method); ok && callee != nil && callee.GetName() == "__reify_v128_store" {
+		if callee, ok := e.getValue(call.Method); ok && callee != nil && callee.GetName() == "__reify_v128_store" {
 			fmt.Fprintf(&e.out, "    %s;\n", expression)
 			return true
 		}
@@ -2626,10 +3062,20 @@ func (e *ssaEmitter) emitValue(value ssa.Value) bool {
 		if _, isCall := value.(*ssa.Call); !isCall && !e.isVec128Value(value) {
 			expression = e.coerceExprToVec128(value, expression)
 		}
-		fmt.Fprintf(&e.out, "    %s = %s;\n", e.valueName(id), expression)
+		e.out.WriteString("    ")
+		e.out.WriteString(e.valueName(id))
+		e.out.WriteString(" = ")
+		e.out.WriteString(expression)
+		e.out.WriteString(";\n")
 		return true
 	}
-	fmt.Fprintf(&e.out, "    %s = (%s)(%s);\n", e.valueName(id), CTypeName(dstType), expression)
+	e.out.WriteString("    ")
+	e.out.WriteString(e.valueName(id))
+	e.out.WriteString(" = (")
+	e.out.WriteString(CTypeName(dstType))
+	e.out.WriteString(")(")
+	e.out.WriteString(expression)
+	e.out.WriteString(");\n")
 	return true
 }
 
@@ -2906,7 +3352,7 @@ func (e *ssaEmitter) valueExpression(value ssa.Value, depth int) string {
 		return e.constantExpression(constant)
 	}
 	if cast, ok := ssa.ToTypeCast(value); ok {
-		inner, ok := e.fn.GetValueById(cast.Value)
+		inner, ok := e.getValue(cast.Value)
 		if !ok || inner == nil {
 			return "0"
 		}
@@ -2940,8 +3386,8 @@ func (e *ssaEmitter) valueExpression(value ssa.Value, depth int) string {
 		return fmt.Sprintf("(%s)(%s)", CTypeName(dstCType), text)
 	}
 	if binop, ok := ssa.ToBinOp(value); ok {
-		left, _ := e.fn.GetValueById(binop.X)
-		right, _ := e.fn.GetValueById(binop.Y)
+		left, _ := e.getValue(binop.X)
+		right, _ := e.getValue(binop.Y)
 		if binop.X == binop.Y {
 			switch binop.Op {
 			case ssa.OpAnd, ssa.OpOr:
@@ -3126,7 +3572,7 @@ func (e *ssaEmitter) valueExpression(value ssa.Value, depth int) string {
 		return expr
 	}
 	if unop, ok := ssa.ToUnOp(value); ok {
-		inner, _ := e.fn.GetValueById(unop.X)
+		inner, _ := e.getValue(unop.X)
 		switch unop.Op {
 		case ssa.OpNeg:
 			innerText := e.operandExpression(inner, depth+1)
@@ -3179,7 +3625,7 @@ func fitArguments(args []string, params []*Local, variadic bool) []string {
 }
 
 func (e *ssaEmitter) call(call *ssa.Call) string {
-	callee, ok := call.GetValueById(call.Method)
+	callee, ok := e.getValue(call.Method)
 	if !ok || callee == nil {
 		return "0"
 	}
@@ -3188,7 +3634,7 @@ func (e *ssaEmitter) call(call *ssa.Call) string {
 	args := make([]string, 0, len(call.Args))
 	argVals := make([]ssa.Value, 0, len(call.Args))
 	for _, id := range call.Args {
-		value, ok := call.GetValueById(id)
+		value, ok := e.getValue(id)
 		if !ok || value == nil {
 			continue
 		}
@@ -3207,6 +3653,15 @@ func (e *ssaEmitter) call(call *ssa.Call) string {
 		return vecExpr
 	}
 	switch rawName {
+	case "__reify_syscall_x86_64", "__reify_syscall_ppc":
+		if len(args) >= 7 {
+			if e.usedSyscallHelpers == nil {
+				e.usedSyscallHelpers = make(map[string]bool)
+			}
+			e.usedSyscallHelpers[rawName] = true
+			return fmt.Sprintf("%s((uint64_t)(uintptr_t)(%s), (uint64_t)(uintptr_t)(%s), (uint64_t)(uintptr_t)(%s), (uint64_t)(uintptr_t)(%s), (uint64_t)(uintptr_t)(%s), (uint64_t)(uintptr_t)(%s), (uint64_t)(uintptr_t)(%s))",
+				rawName, args[0], args[1], args[2], args[3], args[4], args[5], args[6])
+		}
 	case "__reify_fp_min":
 		if len(args) >= 2 {
 			return fmt.Sprintf("((%s) < (%s) ? (%s) : (%s))", args[0], args[1], args[0], args[1])
@@ -3416,7 +3871,7 @@ func (e *ssaEmitter) unwrapCasts(value ssa.Value) ssa.Value {
 		if !ok {
 			return value
 		}
-		inner, ok := e.fn.GetValueById(cast.Value)
+		inner, ok := e.getValue(cast.Value)
 		if !ok || inner == nil {
 			return value
 		}
@@ -3453,7 +3908,7 @@ func (e *ssaEmitter) loadTarget(value ssa.Value) ssa.Value {
 		if op == nil || op.OpKind != int64(ssadb.MemOpLoad) || op.TargetID == 0 {
 			continue
 		}
-		if target, ok := e.fn.GetValueById(op.TargetID); ok {
+		if target, ok := e.getValue(op.TargetID); ok {
 			return target
 		}
 	}
@@ -3469,7 +3924,7 @@ func (e *ssaEmitter) calleeAddress(callee ssa.Value) (uint64, bool) {
 			return constAddress(constant)
 		}
 		if cast, ok := ssa.ToTypeCast(callee); ok {
-			inner, ok := e.fn.GetValueById(cast.Value)
+			inner, ok := e.getValue(cast.Value)
 			if !ok || inner == nil {
 				break
 			}
@@ -3482,7 +3937,7 @@ func (e *ssaEmitter) calleeAddress(callee ssa.Value) (uint64, bool) {
 					if op == nil || op.OpKind != int64(ssadb.MemOpLoad) || op.TargetID == 0 {
 						continue
 					}
-					target, ok := e.fn.GetValueById(op.TargetID)
+					target, ok := e.getValue(op.TargetID)
 					if ok && target != nil {
 						if address, ok := e.calleeAddress(target); ok {
 							return address, true
@@ -3509,6 +3964,188 @@ func (e *ssaEmitter) calleeAddress(callee ssa.Value) (uint64, bool) {
 	return 0, false
 }
 
+func (e *ssaEmitter) initImportNames() {
+	if e.importNames != nil {
+		return
+	}
+	e.importNames = make(map[uint64]string)
+	e.importKinds = make(map[string]string)
+	if e.artifact == nil || e.artifact.Image == nil {
+		return
+	}
+	for slot, name := range e.artifact.Image.IATSlots {
+		if slot != 0 && name != "" {
+			e.importNames[slot] = name
+		}
+	}
+	for _, symbol := range e.artifact.Image.Symbols {
+		if symbol.Imported && symbol.Name != "" {
+			e.importKinds[symbol.Name] = string(symbol.Kind)
+		}
+		if symbol.Imported && symbol.Address != 0 && symbol.Name != "" {
+			e.importNames[symbol.Address] = symbol.Name
+		}
+	}
+}
+
+func (e *ssaEmitter) renderFunctionsParallel(ctx context.Context) error {
+	n := len(e.functions)
+	workers := runtime.GOMAXPROCS(0)
+	if workers > 8 {
+		workers = 8
+	}
+	if workers < 2 {
+		workers = 2
+	}
+	if workers > n {
+		workers = n
+	}
+
+	chunks := make([]string, n)
+	needsFallback := make([]bool, n)
+	hasVec128s := make([]bool, n)
+	partials := make([]bool, n)
+	diagLists := make([][]core.Diagnostic, n)
+	vecHelpers := make([]map[string]bool, n)
+	syscallHelpers := make([]map[string]bool, n)
+
+	var nextIdx atomic.Int64
+	var wg sync.WaitGroup
+	wg.Add(workers)
+	for w := 0; w < workers; w++ {
+		go func() {
+			defer wg.Done()
+			var dataView ssaData
+			if e.data != nil {
+				dataView = *e.data
+				dataView.readOnly = true
+			}
+			sigClone := make(map[int64]cachedSignature, len(e.sigCache))
+			for k, v := range e.sigCache {
+				sigClone[k] = v
+			}
+			impClone := make(map[uint64]string, len(e.importNames))
+			for k, v := range e.importNames {
+				impClone[k] = v
+			}
+			worker := &ssaEmitter{
+				ctx:                  ctx,
+				program:              e.program,
+				artifact:             e.artifact,
+				machine:              e.machine,
+				p:                    e.p,
+				model:                e.model,
+				data:                 &dataView,
+				inlineDataLimit:      e.inlineDataLimit,
+				importNames:          impClone,
+				importKinds:          e.importKinds,
+				declaredExterns:      e.declaredExterns,
+				externDecls:          e.externDecls,
+				functions:            e.functions,
+				selected:             e.selected,
+				functionByName:       e.functionByName,
+				cNames:               e.cNames,
+				funcByAddr:           e.funcByAddr,
+				sigCache:             sigClone,
+				callParams:           e.callParams,
+				programEffectUsedIDs: e.programEffectUsedIDs,
+				noExterns:            e.noExterns,
+				entryMain:            e.entryMain,
+				skipSourceMap:        e.skipSourceMap,
+			}
+			for {
+				if err := ctx.Err(); err != nil {
+					return
+				}
+				idx := int(nextIdx.Add(1) - 1)
+				if idx >= n {
+					return
+				}
+				dataView.missed = false
+				worker.out.Reset()
+				worker.frameID = idx
+				worker.diags = nil
+				worker.memberDiags = nil
+				worker.usedVecHelpers = nil
+				worker.usedSyscallHelpers = nil
+				worker.hasVec128 = false
+				worker.partial = false
+				worker.function(e.functions[idx])
+				if dataView.missed {
+					needsFallback[idx] = true
+					continue
+				}
+				chunks[idx] = worker.out.String()
+				hasVec128s[idx] = worker.hasVec128
+				partials[idx] = worker.partial
+				diagLists[idx] = worker.diags
+				vecHelpers[idx] = worker.usedVecHelpers
+				syscallHelpers[idx] = worker.usedSyscallHelpers
+			}
+		}()
+	}
+	wg.Wait()
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+
+	totalGrow := 0
+	for idx := 0; idx < n; idx++ {
+		totalGrow += len(chunks[idx])
+	}
+	if totalGrow > 0 {
+		e.out.Grow(totalGrow + 4096)
+	}
+	for idx := 0; idx < n; idx++ {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if needsFallback[idx] {
+			e.frameID = idx
+			e.function(e.functions[idx])
+			continue
+		}
+		e.out.WriteString(chunks[idx])
+		if hasVec128s[idx] {
+			e.hasVec128 = true
+		}
+		if partials[idx] {
+			e.partial = true
+		}
+		if len(vecHelpers[idx]) > 0 {
+			if e.usedVecHelpers == nil {
+				e.usedVecHelpers = make(map[string]bool)
+			}
+			for k := range vecHelpers[idx] {
+				e.usedVecHelpers[k] = true
+			}
+		}
+		if len(syscallHelpers[idx]) > 0 {
+			if e.usedSyscallHelpers == nil {
+				e.usedSyscallHelpers = make(map[string]bool)
+			}
+			for k := range syscallHelpers[idx] {
+				e.usedSyscallHelpers[k] = true
+			}
+		}
+		for _, diag := range diagLists[idx] {
+			if diag.Code == "member_cycle" || diag.Code == "member_depth" {
+				if e.memberDiags == nil {
+					e.memberDiags = make(map[string]bool)
+				}
+				dedupKey := diag.Code + "\x00" + diag.Message
+				if e.memberDiags[dedupKey] {
+					continue
+				}
+				e.memberDiags[dedupKey] = true
+			}
+			e.diags = append(e.diags, diag)
+		}
+	}
+	e.frameID = n
+	return nil
+}
+
 // importNameAt maps a GOT/IAT slot to its imported symbol. Relocations are
 // authoritative; a loader that also records the slot on the symbol covers PE.
 func (e *ssaEmitter) importNameAt(address uint64) string {
@@ -3516,28 +4153,17 @@ func (e *ssaEmitter) importNameAt(address uint64) string {
 		return ""
 	}
 	if e.importNames == nil {
-		e.importNames = make(map[uint64]string)
-		e.importKinds = make(map[string]string)
-		for slot, name := range e.artifact.Image.IATSlots {
-			if slot != 0 && name != "" {
-				e.importNames[slot] = name
-			}
-		}
-		for _, symbol := range e.artifact.Image.Symbols {
-			if symbol.Imported && symbol.Name != "" {
-				e.importKinds[symbol.Name] = string(symbol.Kind)
-			}
-			if symbol.Imported && symbol.Address != 0 && symbol.Name != "" {
-				e.importNames[symbol.Address] = symbol.Name
-			}
-		}
-		for _, relocation := range e.artifact.Image.Relocations {
-			if relocation.Address != 0 && relocation.Symbol != "" {
-				e.importNames[relocation.Address] = relocation.Symbol
-			}
-		}
+		e.initImportNames()
 	}
-	return e.importNames[address]
+	if name, cached := e.importNames[address]; cached {
+		return name
+	}
+	name := ""
+	if relocation, ok := e.artifact.Image.RelocationAt(address); ok && relocation.Address == address {
+		name = relocation.Symbol
+	}
+	e.importNames[address] = name
+	return name
 }
 
 // importedSlotNames lists imported functions the program loads as data: a
@@ -3738,7 +4364,7 @@ func (e *ssaEmitter) effect(effect *ssamachine.Effect) {
 		if targetType != nil {
 			targetSize = targetType.SizeBytes()
 		}
-		if unalignedRawAccess(info, wantBytes) {
+		if e.maybeUnalignedAccess(info, wantBytes) {
 			if rawAddr, ok := e.rawAddressExpr(info); ok {
 				loadTyp := typ
 				if resType != nil && resType.Kind == TypeFloat {
@@ -3751,9 +4377,11 @@ func (e *ssaEmitter) effect(effect *ssamachine.Effect) {
 				if loadTyp != nil && loadTyp.SizeBytes() > 0 && loadTyp.SizeBytes() < copyBytes {
 					copyBytes = loadTyp.SizeBytes()
 				}
-				fmt.Fprintf(&e.out, "    { %s __reify_lv = {0}; memcpy((void *)&__reify_lv, (const void *)(uintptr_t)(%s), %d); %s = (%s)(__reify_lv); }\n",
-					CTypeName(loadTyp), rawAddr, copyBytes, e.valueName(effect.Result.GetId()), CTypeName(resType))
-				return
+				if loadTyp != nil && loadTyp.Kind != TypeVoid && copyBytes > 0 {
+					fmt.Fprintf(&e.out, "    { %s __reify_lv = {0}; memcpy((void *)&__reify_lv, (const void *)(uintptr_t)(%s), %d); %s = (%s)(__reify_lv); }\n",
+						CTypeName(loadTyp), rawAddr, copyBytes, e.valueName(effect.Result.GetId()), CTypeName(resType))
+					return
+				}
 			}
 		}
 		needSafeMemcpy := (targetType != nil && (targetType.Kind == TypeStruct || targetType.Kind == TypeArray)) ||
@@ -3803,7 +4431,7 @@ func (e *ssaEmitter) effect(effect *ssamachine.Effect) {
 			CTypeName(typ), CTypeName(typ), value, target, typ.SizeBytes())
 		return
 	}
-	if !aggregate && unalignedRawAccess(info, int64(width)) {
+	if !aggregate && e.maybeUnalignedAccess(info, int64(width)) {
 		if rawAddr, ok := e.rawAddressExpr(info); ok {
 			storeTyp := typ
 			if storeTyp == nil || storeTyp.Kind == TypeVoid {
@@ -3864,6 +4492,24 @@ func (e *ssaEmitter) effect(effect *ssamachine.Effect) {
 		targetType = typ
 	}
 	fmt.Fprintf(&e.out, "    %s = (%s)(%s);\n", target, CTypeName(targetType), value)
+}
+
+func (e *ssaEmitter) maybeUnalignedAccess(info addressInfo, width int64) bool {
+	if unalignedRawAccess(info, width) {
+		return true
+	}
+	if width < 2 || info.local != nil || info.failed || e == nil || e.noExterns || e.artifact == nil || e.artifact.Image == nil {
+		return false
+	}
+	if info.isAbsolute || info.base == "frame" || (info.base == "" && info.raw == "") {
+		return false
+	}
+	if info.baseType != nil && (info.baseType.Kind == TypePointer || info.baseType.Kind == TypeArray) {
+		if suffix, _, ok := e.resolveMember(elemType(info.baseType), info.disp); ok && suffix != "" {
+			return false
+		}
+	}
+	return true
 }
 
 func unalignedRawAccess(info addressInfo, width int64) bool {
@@ -4248,37 +4894,160 @@ func (e *ssaEmitter) integerExpression(value uint64, constant *ssa.ConstInst) st
 	// A constant that points at a printable, NUL-terminated string is a string
 	// reference in the source, not an opaque data offset. Render the literal so
 	// a reader does not have to resolve __reify_data_N + offset by hand.
-	if e.artifact != nil {
-		if text, ok := e.artifact.StringAt(value, 256); ok && len(text) >= 2 {
-			// In explicit inline-data mode, a packed NUL-separated multi-string
-			// table (e.g. PCRE2's "no error\0no match\0...") must keep its
-			// contiguous __reify_data_N address so loops walking past the first
-			// NUL terminator read subsequent entries instead of past a C literal.
-			packedTable := false
-			if !e.data.external && !e.data.codeOnly && e.inlineDataLimit == 0 {
-				next1 := value + uint64(len(text)) + 1
-				if t2, ok2 := e.artifact.StringAt(next1, 128); ok2 && len(t2) >= 2 {
-					next2 := next1 + uint64(len(t2)) + 1
-					if t3, ok3 := e.artifact.StringAt(next2, 128); ok3 && len(t3) >= 2 {
-						packedTable = true
+	if e.artifact != nil && e.canConstantBeAddress(value, constant) {
+		if sec, ok := e.artifact.Image.SectionAt(value); ok && !e.data.inExecutable(value) && !isNonUserDataSection(sec.Name) {
+			if text, ok := e.artifact.StringAt(value, 256); ok && len(text) >= 2 {
+				// In explicit inline-data mode, a packed NUL-separated multi-string
+				// table (e.g. PCRE2's "no error\0no match\0...") must keep its
+				// contiguous __reify_data_N address so loops walking past the first
+				// NUL terminator read subsequent entries instead of past a C literal.
+				packedTable := false
+				if !e.data.external && !e.data.codeOnly && e.inlineDataLimit == 0 {
+					next1 := value + uint64(len(text)) + 1
+					if t2, ok2 := e.artifact.StringAt(next1, 128); ok2 && len(t2) >= 2 {
+						next2 := next1 + uint64(len(t2)) + 1
+						if t3, ok3 := e.artifact.StringAt(next2, 128); ok3 && len(t3) >= 2 {
+							packedTable = true
+						}
 					}
 				}
-			}
-			if !packedTable {
-				return strconv.Quote(text)
+				if !packedTable {
+					return strconv.Quote(text)
+				}
 			}
 		}
 	}
-	if cname, ok := e.funcByAddr[value]; ok {
-		return fmt.Sprintf("(uint64_t)(uintptr_t)(&%s)", cname)
-	}
-	if blob, offset, ok := e.data.ensure(value); ok {
-		return e.data.text(blob, offset)
+	if e.canConstantBeAddress(value, constant) {
+		if cname, ok := e.funcByAddr[value]; ok && !isPureArithmeticConst(constant, e.activeEffectUsedIDs()) {
+			return fmt.Sprintf("(uint64_t)(uintptr_t)(&%s)", cname)
+		}
+		if blob, offset, ok := e.data.ensure(value); ok {
+			return e.data.text(blob, offset)
+		}
 	}
 	if value == 0 {
 		return "0"
 	}
 	return fmt.Sprintf("0x%xULL", value)
+}
+
+func (e *ssaEmitter) canConstantBeAddress(value uint64, constant *ssa.ConstInst) bool {
+	if value == 0 {
+		return false
+	}
+	if constant != nil && constant.GetType() != nil {
+		typ := constant.GetType()
+		if typ.GetTypeKind() == ssa.BooleanTypeKind {
+			return false
+		}
+		name := typ.String()
+		if strings.HasPrefix(name, "f") || name == "v128" {
+			return false
+		}
+		switch name {
+		case "i1", "u1", "i8", "u8", "int8", "uint8", "byte",
+			"i16", "u16", "int16", "uint16":
+			return false
+		case "i32", "u32", "int32", "uint32":
+			if e.p.pointerSize == 8 {
+				isExec := e.artifact != nil && e.artifact.Image != nil &&
+					strings.EqualFold(e.artifact.Image.ObjectType, "ET_EXEC")
+				if !isExec && value < 0x100000 {
+					return false
+				}
+				if value < 0x10000 {
+					return false
+				}
+			}
+		case "i64", "u64", "int64", "uint64":
+			if e.p.pointerSize == 8 && e.artifact != nil && e.artifact.Format == core.FormatELF &&
+				e.artifact.Target.Architecture == core.ArchAMD64 && e.artifact.Image != nil &&
+				strings.EqualFold(e.artifact.Image.ObjectType, "ET_DYN") && value < 0x100000 &&
+				isPureArithmeticConst(constant, e.activeEffectUsedIDs()) {
+				return false
+			}
+		}
+	}
+	if value < 0x400 {
+		relocatable := e.artifact != nil && e.artifact.Image != nil &&
+			(e.artifact.Format == core.FormatCOFF || strings.EqualFold(e.artifact.Image.ObjectType, "ET_REL") || strings.Contains(strings.ToLower(e.artifact.Image.ObjectType), "object"))
+		isPtr := constant != nil && constant.GetType() != nil && (strings.Contains(constant.GetType().String(), "ptr") || strings.Contains(constant.GetType().String(), "*"))
+		if !relocatable && !isPtr {
+			return false
+		}
+	}
+	return true
+}
+
+func isPureArithmeticConst(c *ssa.ConstInst, effectUsed map[int64]bool) bool {
+	if c == nil || (effectUsed != nil && effectUsed[c.GetId()]) {
+		return false
+	}
+	users := c.GetUsers()
+	if len(users) == 0 {
+		return false
+	}
+	var allUsersBinOp func(list ssa.Users, depth int) bool
+	allUsersBinOp = func(list ssa.Users, depth int) bool {
+		for _, u := range list {
+			if u == nil {
+				return false
+			}
+			switch tu := u.(type) {
+			case *ssa.BinOp:
+				if tu.Op == ssa.OpEq || tu.Op == ssa.OpNotEq {
+					return false
+				}
+				if effectUsed != nil && effectUsed[tu.GetId()] {
+					return false
+				}
+				if tu.Op == ssa.OpAdd || tu.Op == ssa.OpSub {
+					for _, bu := range tu.GetUsers() {
+						if bu == nil {
+							continue
+						}
+						if effectUsed != nil && effectUsed[bu.GetId()] {
+							return false
+						}
+						switch tbu := bu.(type) {
+						case *ssa.Call:
+							return false
+						case *ssa.TypeCast:
+							castTyp := tbu.GetType()
+							if isPointerSSA(castTyp) || (castTyp != nil && typeBits(castTyp.String(), 0) == 64) {
+								if effectUsed != nil && effectUsed[tbu.GetId()] {
+									return false
+								}
+								for _, cu := range tbu.GetUsers() {
+									if cu == nil {
+										continue
+									}
+									if effectUsed != nil && effectUsed[cu.GetId()] {
+										return false
+									}
+									if _, isCall := cu.(*ssa.Call); isCall {
+										return false
+									}
+								}
+							}
+						}
+					}
+				}
+			case *ssa.TypeCast:
+				if depth >= 3 || (effectUsed != nil && effectUsed[tu.GetId()]) {
+					return false
+				}
+				cu := tu.GetUsers()
+				if len(cu) == 0 || !allUsersBinOp(cu, depth+1) {
+					return false
+				}
+			default:
+				return false
+			}
+		}
+		return true
+	}
+	return allUsersBinOp(users, 0)
 }
 
 func (e *ssaEmitter) loadResultByMarker(id int64) *ssamachine.Effect {
@@ -4390,10 +5159,11 @@ type cachedAnalyze struct {
 }
 
 type phiAnalyzeMemo struct {
-	info      addressInfo
-	cycleMask uint32
-	height    int
-	depthHit  bool
+	info         addressInfo
+	cycleMask    uint64
+	maskOverflow bool
+	height       int
+	depthHit     bool
 }
 
 type phiAnalyzeFrame struct {
@@ -4402,20 +5172,35 @@ type phiAnalyzeFrame struct {
 }
 
 func (e *ssaEmitter) clearAnalyzeCache() {
-	e.analyzeCache = nil
-	e.analyzeDepthCache = nil
-}
-
-func (e *ssaEmitter) isAnalyzeCached(id int64) bool {
-	if _, ok := e.analyzeCache[id]; ok {
-		return true
-	}
-	for k := range e.analyzeDepthCache {
-		if k.id == id {
-			return true
+	if e.analyzeCache != nil {
+		if len(e.analyzeCache) <= 4096 {
+			clear(e.analyzeCache)
+		} else {
+			e.analyzeCache = nil
 		}
 	}
-	return false
+	if e.analyzeDepthCache != nil {
+		if len(e.analyzeDepthCache) <= 4096 {
+			clear(e.analyzeDepthCache)
+		} else {
+			e.analyzeDepthCache = nil
+		}
+	}
+}
+
+func (e *ssaEmitter) invalidateAnalyzeIDs(ids ...int64) {
+	if len(e.analyzeCache) > 0 {
+		for _, id := range ids {
+			delete(e.analyzeCache, id)
+		}
+	}
+	if len(e.analyzeDepthCache) > 0 {
+		for _, id := range ids {
+			for depth := 0; depth <= 17; depth++ {
+				delete(e.analyzeDepthCache, recoveredLookup{id: id, depth: depth})
+			}
+		}
+	}
 }
 
 // recoveredID finds the value behind a cast or constant offset whose recovered
@@ -4530,7 +5315,7 @@ func (e *ssaEmitter) analyzeRaw(value ssa.Value, depth int) addressInfo {
 	return info
 }
 
-func (e *ssaEmitter) analyzeRawTracked(value ssa.Value, depth int) (result addressInfo, cycleMask uint32, anyCycle bool, height int, depthHit bool) {
+func (e *ssaEmitter) analyzeRawTracked(value ssa.Value, depth int) (result addressInfo, cycleMask uint64, maskOverflow bool, height int, depthHit bool) {
 	if value == nil || (e.ctx != nil && e.ctx.Err() != nil) {
 		return addressInfo{failed: true}, 0, false, 0, false
 	}
@@ -4539,76 +5324,79 @@ func (e *ssaEmitter) analyzeRawTracked(value ssa.Value, depth int) (result addre
 	}
 	id := value.GetId()
 	if idx, active := e.activePhi[id]; active {
-		return addressInfo{failed: true}, uint32(1) << idx, true, 0, false
+		if idx < 64 {
+			return addressInfo{failed: true}, uint64(1) << idx, false, 0, false
+		}
+		return addressInfo{failed: true}, 0, true, 0, false
 	}
+	cacheKey := recoveredLookup{id, depth}
 	if e.fn != nil {
 		if entry, ok := e.analyzeCache[id]; ok && depth+entry.height <= 16 {
 			return entry.info, 0, false, entry.height, false
 		}
-		cacheKey := recoveredLookup{id, depth}
 		if hit, ok := e.analyzeDepthCache[cacheKey]; ok {
 			return hit, 0, false, 0, true
 		}
 		for i := len(e.phiStack) - 1; i >= 0; i-- {
 			if m, ok := e.phiStack[i].memo[cacheKey]; ok {
-				return m.info, m.cycleMask, true, m.height, m.depthHit
+				return m.info, m.cycleMask, m.maskOverflow, m.height, m.depthHit
 			}
 		}
-		defer func() {
-			if e.ctx != nil && e.ctx.Err() != nil {
-				return
-			}
-			if cycleMask == 0 && !anyCycle {
-				if !depthHit {
-					if e.analyzeCache == nil {
-						e.analyzeCache = make(map[int64]cachedAnalyze)
-					}
-					e.analyzeCache[id] = cachedAnalyze{info: result, height: height}
-				} else {
-					if e.analyzeDepthCache == nil {
-						e.analyzeDepthCache = make(map[recoveredLookup]addressInfo)
-					}
-					e.analyzeDepthCache[cacheKey] = result
+	}
+	result, cycleMask, maskOverflow, height, depthHit = e.analyzeRawCompute(value, id, depth)
+	if e.fn != nil && (e.ctx == nil || e.ctx.Err() == nil) {
+		if cycleMask == 0 && !maskOverflow {
+			if !depthHit {
+				if e.analyzeCache == nil {
+					e.analyzeCache = make(map[int64]cachedAnalyze)
 				}
-				return
+				e.analyzeCache[id] = cachedAnalyze{info: result, height: height}
+			} else {
+				if e.analyzeDepthCache == nil {
+					e.analyzeDepthCache = make(map[recoveredLookup]addressInfo)
+				}
+				e.analyzeDepthCache[cacheKey] = result
 			}
+		} else {
 			var targetIdx int
 			if cycleMask != 0 {
-				targetIdx = bits.Len32(cycleMask) - 1
+				targetIdx = bits.Len64(cycleMask) - 1
 			} else if len(e.phiStack) > 0 {
 				targetIdx = len(e.phiStack) - 1
 			} else {
-				return
+				targetIdx = -1
 			}
 			if targetIdx >= 0 && targetIdx < len(e.phiStack) {
 				if e.phiStack[targetIdx].memo == nil {
 					e.phiStack[targetIdx].memo = make(map[recoveredLookup]phiAnalyzeMemo)
 				}
 				e.phiStack[targetIdx].memo[cacheKey] = phiAnalyzeMemo{
-					info:      result,
-					cycleMask: cycleMask,
-					height:    height,
-					depthHit:  depthHit,
+					info:         result,
+					cycleMask:    cycleMask,
+					maskOverflow: maskOverflow,
+					height:       height,
+					depthHit:     depthHit,
 				}
 			}
-		}()
-	}
-	mergeChild := func(cm uint32, ac bool, ch int, dh bool) {
-		cycleMask |= cm
-		if ac {
-			anyCycle = true
-		}
-		if ch+1 > height {
-			height = ch + 1
-		}
-		if dh {
-			depthHit = true
 		}
 	}
+	return result, cycleMask, maskOverflow, height, depthHit
+}
+
+func (e *ssaEmitter) popPhiFrame(id int64, myIdx int, cycleMask uint64) uint64 {
+	if myIdx < 64 {
+		cycleMask &^= uint64(1) << myIdx
+	}
+	delete(e.activePhi, id)
+	e.phiStack = e.phiStack[:myIdx]
+	return cycleMask
+}
+
+func (e *ssaEmitter) analyzeRawCompute(value ssa.Value, id int64, depth int) (result addressInfo, cycleMask uint64, maskOverflow bool, height int, depthHit bool) {
 	if cast, ok := ssa.ToTypeCast(value); ok {
-		inner, ok := cast.GetValueById(cast.Value)
+		inner, ok := e.getValue(cast.Value)
 		if !ok || inner == nil {
-			return addressInfo{failed: true}, cycleMask, anyCycle, height, depthHit
+			return addressInfo{failed: true}, 0, false, 0, false
 		}
 		ptrBits := int64(e.p.bits)
 		if ptrBits == 0 {
@@ -4618,14 +5406,13 @@ func (e *ssaEmitter) analyzeRawTracked(value ssa.Value, depth int) (result addre
 		innerType := e.cType(inner.GetType())
 		if (dstType != nil && dstType.Kind != TypePointer && dstType.Bits > 0 && dstType.Bits < ptrBits) ||
 			(innerType != nil && innerType.Kind != TypePointer && innerType.Bits > 0 && innerType.Bits < ptrBits) {
-			return addressInfo{failed: true}, cycleMask, anyCycle, height, depthHit
+			return addressInfo{failed: true}, 0, false, 0, false
 		}
-		info, cm, ac, ch, dh := e.analyzeRawTracked(inner, depth+1)
-		mergeChild(cm, ac, ch, dh)
+		info, cm, ov, ch, dh := e.analyzeRawTracked(inner, depth+1)
 		if info.baseType == nil {
 			info.baseType = dstType
 		}
-		return info, cycleMask, anyCycle, height, depthHit
+		return info, cm, ov, ch + 1, dh
 	}
 	if constant, ok := ssa.ToConstInst(value); ok {
 		if address, ok := constAddress(constant); ok {
@@ -4643,18 +5430,11 @@ func (e *ssaEmitter) analyzeRawTracked(value ssa.Value, depth int) (result addre
 		}
 		e.activePhi[id] = myIdx
 		e.phiStack = append(e.phiStack, phiAnalyzeFrame{id: id})
-		defer func() {
-			myBit := uint32(1) << myIdx
-			if cycleMask&myBit != 0 {
-				anyCycle = true
-				cycleMask &^= myBit
-			}
-			delete(e.activePhi, id)
-			e.phiStack = e.phiStack[:myIdx]
-		}()
 		var first addressInfo
+		var seenSmall [4]int64
+		seenSmallN := 0
 		var seenEdges map[int64]struct{}
-		if len(phi.Edge) > 4 {
+		if len(phi.Edge) > len(seenSmall) {
 			seenEdges = make(map[int64]struct{}, len(phi.Edge))
 		}
 		var prevEdgeID int64
@@ -4669,15 +5449,39 @@ func (e *ssaEmitter) analyzeRawTracked(value ssa.Value, depth int) (result addre
 					continue
 				}
 				seenEdges[edgeID] = struct{}{}
+			} else {
+				dup := false
+				for si := 0; si < seenSmallN; si++ {
+					if seenSmall[si] == edgeID {
+						dup = true
+						break
+					}
+				}
+				if dup {
+					continue
+				}
+				seenSmall[seenSmallN] = edgeID
+				seenSmallN++
 			}
-			edge, ok := phi.GetValueById(edgeID)
+			edge, ok := e.getValue(edgeID)
 			if !ok || edge == nil {
-				return e.withRecoveredType(addressInfo{raw: e.valueName(value.GetId()), baseType: e.valueTypes[value.GetId()]}, value.GetId()), cycleMask, anyCycle, height, depthHit
+				cycleMask = e.popPhiFrame(id, myIdx, cycleMask)
+				return e.withRecoveredType(addressInfo{raw: e.valueName(value.GetId()), baseType: e.valueTypes[value.GetId()]}, value.GetId()), cycleMask, maskOverflow, height, depthHit
 			}
-			info, cm, ac, ch, dh := e.analyzeRawTracked(edge, depth+1)
-			mergeChild(cm, ac, ch, dh)
+			info, cm, ov, ch, dh := e.analyzeRawTracked(edge, depth+1)
+			cycleMask |= cm
+			if ov {
+				maskOverflow = true
+			}
+			if ch+1 > height {
+				height = ch + 1
+			}
+			if dh {
+				depthHit = true
+			}
 			if info.failed {
-				return e.withRecoveredType(addressInfo{raw: e.valueName(value.GetId()), baseType: e.valueTypes[value.GetId()]}, value.GetId()), cycleMask, anyCycle, height, depthHit
+				cycleMask = e.popPhiFrame(id, myIdx, cycleMask)
+				return e.withRecoveredType(addressInfo{raw: e.valueName(value.GetId()), baseType: e.valueTypes[value.GetId()]}, value.GetId()), cycleMask, maskOverflow, height, depthHit
 			}
 			if !hasFirst {
 				first = info
@@ -4685,19 +5489,20 @@ func (e *ssaEmitter) analyzeRawTracked(value ssa.Value, depth int) (result addre
 				continue
 			}
 			if info.base != first.base || info.raw != first.raw || info.disp != first.disp || info.index != first.index || info.isAbsolute != first.isAbsolute || info.absolute != first.absolute {
-				return e.withRecoveredType(addressInfo{raw: e.valueName(value.GetId()), baseType: e.valueTypes[value.GetId()]}, value.GetId()), cycleMask, anyCycle, height, depthHit
+				cycleMask = e.popPhiFrame(id, myIdx, cycleMask)
+				return e.withRecoveredType(addressInfo{raw: e.valueName(value.GetId()), baseType: e.valueTypes[value.GetId()]}, value.GetId()), cycleMask, maskOverflow, height, depthHit
 			}
 		}
-		return e.withRecoveredType(first, value.GetId()), cycleMask, anyCycle, height, depthHit
+		cycleMask = e.popPhiFrame(id, myIdx, cycleMask)
+		return e.withRecoveredType(first, value.GetId()), cycleMask, maskOverflow, height, depthHit
 	}
 	if binop, ok := ssa.ToBinOp(value); ok {
-		left, _ := e.fn.GetValueById(binop.X)
-		right, _ := e.fn.GetValueById(binop.Y)
+		left, _ := e.getValue(binop.X)
+		right, _ := e.getValue(binop.Y)
 		switch binop.Op {
 		case ssa.OpAdd, ssa.OpSub:
 			if constant, ok := constInt(right); ok {
-				info, cm, ac, ch, dh := e.analyzeRawTracked(left, depth+1)
-				mergeChild(cm, ac, ch, dh)
+				info, cm, ov, ch, dh := e.analyzeRawTracked(left, depth+1)
 				if !info.failed {
 					if e.p.bits == 32 && info.base != "" {
 						constant = int64(int32(uint32(constant)))
@@ -4710,13 +5515,13 @@ func (e *ssaEmitter) analyzeRawTracked(value ssa.Value, depth int) (result addre
 					if e.p.bits == 32 && info.base != "" && !info.isAbsolute {
 						info.disp = int64(int32(info.disp))
 					}
-					return info, cycleMask, anyCycle, height, depthHit
+					return info, cm, ov, ch + 1, dh
 				}
+				return e.withRecoveredType(addressInfo{raw: e.valueName(value.GetId())}, value.GetId()), cm, ov, ch + 1, dh
 			}
 			if binop.Op == ssa.OpAdd {
 				if constant, ok := constInt(left); ok {
-					info, cm, ac, ch, dh := e.analyzeRawTracked(right, depth+1)
-					mergeChild(cm, ac, ch, dh)
+					info, cm, ov, ch, dh := e.analyzeRawTracked(right, depth+1)
 					if !info.failed {
 						if e.p.bits == 32 && info.base != "" {
 							constant = int64(int32(uint32(constant)))
@@ -4725,24 +5530,25 @@ func (e *ssaEmitter) analyzeRawTracked(value ssa.Value, depth int) (result addre
 						if e.p.bits == 32 && info.base != "" && !info.isAbsolute {
 							info.disp = int64(int32(info.disp))
 						}
-						return info, cycleMask, anyCycle, height, depthHit
+						return info, cm, ov, ch + 1, dh
 					}
+					return e.withRecoveredType(addressInfo{raw: e.valueName(value.GetId())}, value.GetId()), cm, ov, ch + 1, dh
 				}
 				if index, stride, ok := e.indexInfo(right); ok {
-					info, cm, ac, ch, dh := e.analyzeRawTracked(left, depth+1)
-					mergeChild(cm, ac, ch, dh)
+					info, cm, ov, ch, dh := e.analyzeRawTracked(left, depth+1)
 					if !info.failed && !info.isAbsolute && info.index == "" {
 						info.index, info.stride = index, stride
-						return info, cycleMask, anyCycle, height, depthHit
+						return info, cm, ov, ch + 1, dh
 					}
+					return e.withRecoveredType(addressInfo{raw: e.valueName(value.GetId())}, value.GetId()), cm, ov, ch + 1, dh
 				}
 				if index, stride, ok := e.indexInfo(left); ok {
-					info, cm, ac, ch, dh := e.analyzeRawTracked(right, depth+1)
-					mergeChild(cm, ac, ch, dh)
+					info, cm, ov, ch, dh := e.analyzeRawTracked(right, depth+1)
 					if !info.failed && !info.isAbsolute && info.index == "" {
 						info.index, info.stride = index, stride
-						return info, cycleMask, anyCycle, height, depthHit
+						return info, cm, ov, ch + 1, dh
 					}
+					return e.withRecoveredType(addressInfo{raw: e.valueName(value.GetId())}, value.GetId()), cm, ov, ch + 1, dh
 				}
 			}
 		case ssa.OpOr, ssa.OpXor:
@@ -4750,19 +5556,16 @@ func (e *ssaEmitter) analyzeRawTracked(value ssa.Value, depth int) (result addre
 			// `or dst, src, src` (PPC `mr`), or `xor dst, src, 0`. Unwrap identity
 			// moves so frame-pointer aliases (`move $fp, $sp`) resolve to `frame`.
 			if binop.Op == ssa.OpOr && binop.X == binop.Y {
-				info, cm, ac, ch, dh := e.analyzeRawTracked(left, depth+1)
-				mergeChild(cm, ac, ch, dh)
-				return info, cycleMask, anyCycle, height, depthHit
+				info, cm, ov, ch, dh := e.analyzeRawTracked(left, depth+1)
+				return info, cm, ov, ch + 1, dh
 			}
 			if constant, ok := constInt(right); ok && constant == 0 {
-				info, cm, ac, ch, dh := e.analyzeRawTracked(left, depth+1)
-				mergeChild(cm, ac, ch, dh)
-				return info, cycleMask, anyCycle, height, depthHit
+				info, cm, ov, ch, dh := e.analyzeRawTracked(left, depth+1)
+				return info, cm, ov, ch + 1, dh
 			}
 			if constant, ok := constInt(left); ok && constant == 0 {
-				info, cm, ac, ch, dh := e.analyzeRawTracked(right, depth+1)
-				mergeChild(cm, ac, ch, dh)
-				return info, cycleMask, anyCycle, height, depthHit
+				info, cm, ov, ch, dh := e.analyzeRawTracked(right, depth+1)
+				return info, cm, ov, ch + 1, dh
 			}
 		case ssa.OpShl, ssa.OpMul:
 			if index, stride, ok := e.indexInfo(value); ok {
@@ -4770,10 +5573,10 @@ func (e *ssaEmitter) analyzeRawTracked(value ssa.Value, depth int) (result addre
 				// (index * stride), not an independent base pointer. Setting
 				// raw here caused lvalue() to fall back to base=raw and emit
 				// (raw + (index * stride)), doubling the scaled index.
-				return addressInfo{index: index, stride: stride}, cycleMask, anyCycle, height, depthHit
+				return addressInfo{index: index, stride: stride}, 0, false, 0, false
 			}
 		}
-		return e.withRecoveredType(addressInfo{raw: e.valueName(value.GetId())}, value.GetId()), cycleMask, anyCycle, height, depthHit
+		return e.withRecoveredType(addressInfo{raw: e.valueName(value.GetId())}, value.GetId()), 0, false, 0, false
 	}
 	if parameter, ok := ssa.ToParameter(value); ok {
 		if name, ok := e.paramNames[parameter.GetId()]; ok {
@@ -4806,8 +5609,11 @@ func (e *ssaEmitter) analyzeRawTracked(value ssa.Value, depth int) (result addre
 			// A load from a structure member takes the member type, so that a
 			// char** field stays char** instead of becoming the owning object.
 			if effect := e.loadResults[value.GetId()]; effect != nil && effect.Address != nil {
-				rawSlot, cm, ac, ch, dh := e.analyzeRawTracked(effect.Address, depth+1)
-				mergeChild(cm, ac, ch, dh)
+				rawSlot, cm, ov, ch, dh := e.analyzeRawTracked(effect.Address, depth+1)
+				cycleMask = cm
+				maskOverflow = ov
+				height = ch + 1
+				depthHit = dh
 				slot := e.finishAnalyze(effect.Address, rawSlot)
 				if e.savedFrameSlot && slot.local == nil && slot.base == "frame" && slot.disp == -e.p.pointerSize {
 					// The saved frame pointer at the top slot is the frame
@@ -4824,7 +5630,7 @@ func (e *ssaEmitter) analyzeRawTracked(value ssa.Value, depth int) (result addre
 					}
 				}
 			}
-			return info, cycleMask, anyCycle, height, depthHit
+			return info, cycleMask, maskOverflow, height, depthHit
 		}
 		return addressInfo{raw: "0"}, 0, false, 0, false
 	}
@@ -4866,7 +5672,7 @@ func (e *ssaEmitter) indexInfo(value ssa.Value) (string, int64, bool) {
 		return "", 0, false
 	}
 	if cast, ok := ssa.ToTypeCast(value); ok {
-		inner, ok := cast.GetValueById(cast.Value)
+		inner, ok := e.getValue(cast.Value)
 		if !ok || inner == nil {
 			return "", 0, false
 		}
@@ -4876,8 +5682,8 @@ func (e *ssaEmitter) indexInfo(value ssa.Value) (string, int64, bool) {
 	if !ok {
 		return "", 0, false
 	}
-	left, _ := value.GetValueById(binop.X)
-	right, _ := value.GetValueById(binop.Y)
+	left, _ := e.getValue(binop.X)
+	right, _ := e.getValue(binop.Y)
 	switch binop.Op {
 	case ssa.OpShl:
 		shift, ok := constInt(right)
@@ -5475,6 +6281,8 @@ type ssaData struct {
 	// codeOnly keeps the symbol names but omits the initializer bytes. The
 	// rendered unit documents the addresses without carrying the data.
 	codeOnly bool
+	readOnly bool
+	missed   bool
 	blobs    []*dataBlob
 	index    map[uint64]int
 	sorted   bool
@@ -5495,7 +6303,7 @@ func (d *ssaData) ensure(address uint64) (*dataBlob, uint64, bool) {
 		return nil, 0, false
 	}
 	section, ok := d.artifact.Image.SectionAt(address)
-	if !ok || section.VirtualAddress == 0 {
+	if !ok || section.VirtualAddress == 0 || isNonUserDataSection(section.Name) {
 		return nil, 0, false
 	}
 	base := section.VirtualAddress
@@ -5535,6 +6343,10 @@ func (d *ssaData) ensure(address uint64) (*dataBlob, uint64, bool) {
 	}
 	if existing, ok := d.index[base]; ok {
 		return d.blobs[existing], address - base, true
+	}
+	if d.readOnly {
+		d.missed = true
+		return nil, 0, false
 	}
 	blob := &dataBlob{name: fmt.Sprintf("__reify_data_%d", len(d.blobs)), base: base, size: size, section: section.Name}
 	if !d.codeOnly {
@@ -5666,16 +6478,23 @@ func (d *ssaData) read(base, size uint64) []byte {
 	return data
 }
 
-func (d *ssaData) inExecutable(address uint64) bool {
-	if d.artifact == nil || d.artifact.Hints == nil {
+func isExecutableArtifactAddress(artifact *core.Artifact, address uint64) bool {
+	if artifact == nil || artifact.Hints == nil {
 		return false
 	}
-	for _, region := range d.artifact.Hints.ExecSections {
+	for _, region := range artifact.Hints.ExecSections {
 		if address >= region.Address && address-region.Address < region.Size {
 			return true
 		}
 	}
 	return false
+}
+
+func (d *ssaData) inExecutable(address uint64) bool {
+	if d == nil {
+		return false
+	}
+	return isExecutableArtifactAddress(d.artifact, address)
 }
 
 func (d *ssaData) text(blob *dataBlob, offset uint64) string {
@@ -6020,7 +6839,7 @@ func annotateIntegerSemantics(text string, sourceMap []core.SourceMapLine, blobs
 
 // annotateIntegerSemanticsText performs the same 4CC and data-table comment
 // annotation directly on rendered text without allocating a SourceMap.
-func annotateIntegerSemanticsText(text string, blobs []*dataBlob, artifact *core.Artifact) string {
+func annotateIntegerSemanticsText(ctx context.Context, text string, blobs []*dataBlob, artifact *core.Artifact) string {
 	if text == "" || (!strings.Contains(text, "0x") && !strings.Contains(text, "__reify_data_")) {
 		return text
 	}
@@ -6040,7 +6859,12 @@ func annotateIntegerSemanticsText(text string, blobs []*dataBlob, artifact *core
 	var out strings.Builder
 	anyChanged := false
 	pos := 0
+	lineCount := 0
 	for pos < len(text) {
+		if lineCount&1023 == 0 && ctx != nil && ctx.Err() != nil {
+			return text
+		}
+		lineCount++
 		nl := strings.IndexByte(text[pos:], '\n')
 		var lineEnd, nextPos int
 		if nl < 0 {

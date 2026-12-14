@@ -147,13 +147,19 @@ func (Loader) Load(ctx context.Context, reader *core.ByteReader) (*core.Artifact
 	bases := make([]uint64, sections)
 	namesOf := make([]string, sections)
 	sectionFlags := make([]uint32, sections)
-	type coffRelocSection struct {
-		base       uint64
-		relocOff   uint64
-		relocCount uint64
+	type parsedSection struct {
+		index           int
+		name            string
+		virtualSize     uint64
+		address         uint64
+		rawSize         uint64
+		fileOffset      uint64
+		relocOff        uint64
+		relocCount      uint64
+		characteristics uint32
+		size            uint64
 	}
-	var relocSections []coffRelocSection
-	base := uint64(0)
+	parsedSections := make([]parsedSection, sections)
 	for index := 0; index < sections; index++ {
 		entry, err := reader.Bytes(tableOffset+uint64(index)*sectionHeaderSize, sectionHeaderSize)
 		if err != nil || len(entry) < sectionHeaderSize {
@@ -173,47 +179,86 @@ func (Loader) Load(ctx context.Context, reader *core.ByteReader) (*core.Artifact
 		}
 		namesOf[index] = name
 		sectionFlags[index] = characteristics
-		if size == 0 {
+		parsedSections[index] = parsedSection{
+			index:           index,
+			name:            name,
+			virtualSize:     virtualSize,
+			address:         address,
+			rawSize:         rawSize,
+			fileOffset:      fileOffset,
+			relocOff:        relocOff,
+			relocCount:      relocCount,
+			characteristics: characteristics,
+			size:            size,
+		}
+	}
+	// Lay out executable sections first starting at 0x0 so code symbols begin
+	// at 0 even when data/directive sections appear earlier in the table.
+	base := uint64(0)
+	for pass := 0; pass < 2; pass++ {
+		wantExec := pass == 0
+		for i := range parsedSections {
+			sec := &parsedSections[i]
+			if sec.size == 0 {
+				continue
+			}
+			isExec := sec.characteristics&(sectionCode|sectionExecute) != 0
+			if isExec != wantExec {
+				continue
+			}
+			if sec.address == 0 {
+				sec.address = base
+			}
+			if end := sec.address + ((sec.size + 0xf) &^ 0xf); end > base {
+				base = end
+			}
+			bases[sec.index] = sec.address
+		}
+	}
+	type coffRelocSection struct {
+		base       uint64
+		relocOff   uint64
+		relocCount uint64
+	}
+	var relocSections []coffRelocSection
+	for i := range parsedSections {
+		sec := parsedSections[i]
+		if sec.size == 0 {
 			// The section is an empty marker with no payload.
 			continue
 		}
-		if address == 0 {
-			address = base
-		}
-		base = address + ((size + 0xf) &^ 0xf)
-		bases[index] = address
-		fileSize := rawSize
+		fileSize := sec.rawSize
 		// Uninitialized (.bss) sections carry PointerToRawData == 0 with a
 		// non-zero SizeOfRawData; they have no file-backed bytes.
-		if fileOffset == 0 || characteristics&0x00000080 != 0 {
+		if sec.fileOffset == 0 || sec.characteristics&0x00000080 != 0 {
 			fileSize = 0
 		}
 		image.Sections = append(image.Sections, core.Section{
-			Name:           name,
-			FileOffset:     fileOffset,
+			Name:           sec.name,
+			FileOffset:     sec.fileOffset,
 			FileSize:       fileSize,
-			VirtualAddress: address,
-			MemorySize:     size,
-			Flags:          uint64(characteristics),
-			Writable:       characteristics&sectionWrite != 0,
-			Alloc:          address != 0,
+			VirtualAddress: sec.address,
+			MemorySize:     sec.size,
+			Flags:          uint64(sec.characteristics),
+			Writable:       sec.characteristics&sectionWrite != 0,
+			Alloc:          sec.size > 0,
 		})
-		if key, ok := debugSectionKey(name); ok && fileSize > 0 {
-			if raw, err := reader.Bytes(fileOffset, fileSize); err == nil && len(raw) > 0 {
+		if key, ok := debugSectionKey(sec.name); ok && fileSize > 0 {
+			if raw, err := reader.Bytes(sec.fileOffset, fileSize); err == nil && len(raw) > 0 {
 				debugSections[key] = raw
 			}
 		}
-		if relocOff != 0 && relocCount > 0 {
+		if sec.relocOff != 0 && sec.relocCount > 0 {
 			relocSections = append(relocSections, coffRelocSection{
-				base:       address,
-				relocOff:   relocOff,
-				relocCount: relocCount,
+				base:       sec.address,
+				relocOff:   sec.relocOff,
+				relocCount: sec.relocCount,
 			})
 		}
-		if characteristics&(sectionCode|sectionExecute) != 0 && fileSize > 0 {
+		if sec.characteristics&(sectionCode|sectionExecute) != 0 && fileSize > 0 {
 			region := core.Region{
-				Address: address,
-				Offset:  fileOffset,
+				Address: sec.address,
+				Offset:  sec.fileOffset,
 				Size:    fileSize,
 			}
 			hints.ExecSections = append(hints.ExecSections, region)

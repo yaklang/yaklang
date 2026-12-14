@@ -69,6 +69,15 @@ func decodeInstructions(ctx context.Context, profile Profile, request core.Parse
 	result := make([]instruction, 0, total/4)
 	var undecodable diag.Undecodable
 	defer undecodable.Flush(diagnostics.add)
+	var rawBuf []byte
+	if total > 0 && total <= 64<<20 {
+		buf := make([]byte, int(total))
+		bn, berr := request.Reader.ReadAt(buf, 0)
+		if berr != nil && !errors.Is(berr, io.EOF) {
+			return nil, berr
+		}
+		rawBuf = buf[:bn]
+	}
 	var code [8]byte
 	address := request.Address
 	for offset := int64(0); offset+4 <= total; {
@@ -77,26 +86,43 @@ func decodeInstructions(ctx context.Context, profile Profile, request core.Parse
 				return nil, err
 			}
 		}
-		n, err := request.Reader.ReadAt(code[:], offset)
-		if err != nil && !errors.Is(err, io.EOF) {
-			return nil, err
+		var window []byte
+		if rawBuf != nil {
+			if int(offset)+4 > len(rawBuf) {
+				diagnostics.add("decode-error", fmt.Sprintf("short instruction at 0x%x", address))
+				break
+			}
+			end := int(offset) + len(code)
+			if end > len(rawBuf) {
+				end = len(rawBuf)
+			}
+			window = rawBuf[int(offset):end]
+		} else {
+			n, err := request.Reader.ReadAt(code[:], offset)
+			if err != nil && !errors.Is(err, io.EOF) {
+				return nil, err
+			}
+			window = code[:]
+			if n < len(window) {
+				window = code[:n]
+			}
 		}
-		if n < 4 {
+		if len(window) < 4 {
 			diagnostics.add("decode-error", fmt.Sprintf("short instruction at 0x%x", address))
 			break
 		}
-		inst, decodeErr := ppc64asm.Decode(code[:n], order)
+		inst, decodeErr := ppc64asm.Decode(window, order)
 		if decodeErr != nil || inst.Len <= 0 {
 			// A rejected word is data inside the code region: padding, a
 			// literal pool or a jump table.
-			raw := order.Uint32(code[:4])
+			raw := order.Uint32(window[:4])
 			result = append(result, instruction{address: address, raw: raw, size: 4, undefined: true})
 			undecodable.Add(address, 4)
 			offset += 4
 			address += 4
 			continue
 		}
-		raw := order.Uint32(code[:4])
+		raw := order.Uint32(window[:4])
 		result = append(result, instruction{address: address, raw: raw, size: inst.Len, inst: inst})
 		offset += int64(inst.Len)
 		address += uint64(inst.Len)
