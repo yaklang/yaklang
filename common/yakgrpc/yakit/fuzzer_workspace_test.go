@@ -103,3 +103,34 @@ func TestWebFuzzerSequenceMembership(t *testing.T) {
 		]}]`)
 	commit(`[{"id":"b","groupId":"0"},{"id":"a","groupId":"0"}]`, "[]")
 }
+
+func TestWebFuzzerSequenceRevision(t *testing.T) {
+	db := fuzzerCacheTestDB(t)
+	ctx := context.Background()
+	snapshot := func() WebFuzzerSnapshot {
+		s, err := ReadWebFuzzerSnapshot(db, true)
+		require.NoError(t, err)
+		return s
+	}
+	initial := snapshot()
+	revision, err := SaveWebFuzzerSequence(ctx, db, nil, "[]", 0)
+	require.NoError(t, err)
+	require.Equal(t, initial.Revision, revision)
+	const draft = `[{"groupId":"g-group","cacheData":[{"id":"s","name":"Draft"}]}]`
+	revision, err = SaveWebFuzzerSequence(ctx, db, nil, draft, 0)
+	require.NoError(t, err)
+	saved := snapshot()
+	require.Equal(t, revision, saved.Revision)
+	require.NotEqual(t, initial.Revision, revision)
+	require.Equal(t, "user", saved.ChangedBy)
+	_, err = SaveWebFuzzerSequence(ctx, db, &initial, "[]", 0)
+	require.ErrorAs(t, err, new(*WebFuzzerConflict))
+	require.Equal(t, saved, snapshot())
+	revision, err = SaveWebFuzzerSequence(ctx, db, &saved, "[]", 0)
+	require.NoError(t, err)
+	require.NotEqual(t, saved.Revision, revision)
+	require.Equal(t, "mcp", snapshot().ChangedBy)
+	require.Equal(t, initial.Cache, snapshot().Cache)
+	_, err = CommitWebFuzzerWorkspace(ctx, db, WebFuzzerChange{Base: &saved, Cache: "[]"})
+	require.ErrorAs(t, err, new(*WebFuzzerConflict))
+}

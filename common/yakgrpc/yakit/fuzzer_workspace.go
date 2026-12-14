@@ -212,13 +212,91 @@ func SaveWebFuzzerLiveCache(db *gorm.DB, raw string) error {
 // Commit the saved configs, live cache, sequence pruning and version in one transaction.
 // A non-nil Base denotes an MCP mutation built from a previously read snapshot.
 func CommitWebFuzzerWorkspace(ctx context.Context, db *gorm.DB, edit WebFuzzerChange) (string, error) {
+	return commitWorkspaceEdit(ctx, db, edit.Base, edit.applyTabs)
+}
+
+func (edit WebFuzzerChange) applyTabs(tx *gorm.DB, current WebFuzzerSnapshot) (bool, error) {
+	var err error
+	if len(edit.NewIDs) > 0 {
+		var existing schema.WebFuzzerConfig
+		err = tx.Where("page_id IN (?)", edit.NewIDs).First(&existing).Error
+		if err == nil {
+			return false, fmt.Errorf("web fuzzer id %q already exists in saved configurations; create with a new ID", existing.PageId)
+		}
+		if !gorm.IsRecordNotFoundError(err) {
+			return false, err
+		}
+	}
+	for _, cfg := range edit.Changed {
+		_, err = CreateOrUpdateWebFuzzerConfig(tx, &schema.WebFuzzerConfig{PageId: cfg.PageId, Type: cfg.Type, Config: cfg.Config})
+		if err != nil {
+			return false, err
+		}
+	}
+	if len(edit.Deleted) > 0 {
+		if _, err = DeleteWebFuzzerConfig(tx, edit.Deleted, false); err != nil {
+			return false, err
+		}
+	}
+	if err = saveWebFuzzerLiveCache(tx, edit.Cache, current.Cache); err != nil {
+		return false, fmt.Errorf("failed to save web fuzzer cache: %w", err)
+	}
+	saved, err := workspaceValue(tx, WebFuzzerCacheProjectKey)
+	if err != nil {
+		return false, err
+	}
+	return !sameWorkspaceContent(saved, current.Cache), nil
+}
+
+// Sequence-only edits participate in the workspace revision and handoff without
+// rewriting tab configurations. A nil base denotes an editor save.
+func SaveWebFuzzerSequence(ctx context.Context, db *gorm.DB, base *WebFuzzerSnapshot, value string, ttl int) (string, error) {
+	return commitWorkspaceEdit(ctx, db, base, func(tx *gorm.DB, current WebFuzzerSnapshot) (bool, error) {
+		old, err := workspaceValue(tx, WebFuzzerSequenceKey)
+		if err != nil {
+			return false, err
+		}
+		if base != nil && old != base.Sequence {
+			return false, &WebFuzzerConflict{Current: current}
+		}
+		if ttl > 0 {
+			err = SetProjectKeyWithTTL(tx, WebFuzzerSequenceKey, value, ttl)
+		} else {
+			err = SetProjectKey(tx, WebFuzzerSequenceKey, value)
+		}
+		return !sameSequenceContent(old, value), err
+	})
+}
+
+// An editor can resave an empty list or change JSON field order on reload.
+func sameSequenceContent(a, b string) bool {
+	if a == b {
+		return true
+	}
+	decode := func(raw string) ([]any, error) {
+		items := []any{}
+		if raw == "" {
+			return items, nil
+		}
+		err := json.Unmarshal([]byte(raw), &items)
+		return items, err
+	}
+	left, err := decode(a)
+	if err != nil {
+		return false
+	}
+	right, err := decode(b)
+	return err == nil && reflect.DeepEqual(left, right)
+}
+
+func commitWorkspaceEdit(ctx context.Context, db *gorm.DB, base *WebFuzzerSnapshot, apply func(*gorm.DB, WebFuzzerSnapshot) (bool, error)) (string, error) {
 	if db == nil {
 		return "", fmt.Errorf("project database unavailable")
 	}
 	if err := ctx.Err(); err != nil {
 		return "", err
 	}
-	if edit.Base == nil {
+	if base == nil {
 		release, err := BeginWebFuzzerManualSave(db)
 		if err != nil {
 			return "", err
@@ -248,41 +326,17 @@ func CommitWebFuzzerWorkspace(ctx context.Context, db *gorm.DB, edit WebFuzzerCh
 	if err != nil {
 		return "", err
 	}
-	if base := edit.Base; base != nil && (base.Revision != current.Revision || base.Cache != current.Cache) {
+	if base != nil && (base.Revision != current.Revision || base.Cache != current.Cache) {
 		return "", &WebFuzzerConflict{Current: current}
 	}
-	if len(edit.NewIDs) > 0 {
-		var existing schema.WebFuzzerConfig
-		err = tx.Where("page_id IN (?)", edit.NewIDs).First(&existing).Error
-		if err == nil {
-			return "", fmt.Errorf("web fuzzer id %q already exists in saved configurations; create with a new ID", existing.PageId)
-		}
-		if !gorm.IsRecordNotFoundError(err) {
-			return "", err
-		}
-	}
-	for _, cfg := range edit.Changed {
-		_, err = CreateOrUpdateWebFuzzerConfig(tx, &schema.WebFuzzerConfig{PageId: cfg.PageId, Type: cfg.Type, Config: cfg.Config})
-		if err != nil {
-			return "", err
-		}
-	}
-	if len(edit.Deleted) > 0 {
-		if _, err = DeleteWebFuzzerConfig(tx, edit.Deleted, false); err != nil {
-			return "", err
-		}
-	}
-	if err = saveWebFuzzerLiveCache(tx, edit.Cache, current.Cache); err != nil {
-		return "", fmt.Errorf("failed to save web fuzzer cache: %w", err)
-	}
-	saved, err := workspaceValue(tx, WebFuzzerCacheProjectKey)
+	changed, err := apply(tx, current)
 	if err != nil {
 		return "", err
 	}
-	if !sameWorkspaceContent(saved, current.Cache) {
+	if changed {
 		version.Number++
 		version.Source = "user"
-		if edit.Base != nil {
+		if base != nil {
 			version.Source = "mcp"
 		}
 		encoded, err := json.Marshal(version)

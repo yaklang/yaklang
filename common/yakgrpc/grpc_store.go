@@ -173,11 +173,10 @@ func (s *Server) SetProjectKey(ctx context.Context, req *ypb.SetKeyRequest) (*yp
 
 	db := s.GetProjectDatabase()
 	if req.GetKey() == yakit.WebFuzzerSequenceKey {
-		release, err := yakit.BeginWebFuzzerManualSave(db)
-		if err != nil {
+		if _, err := yakit.SaveWebFuzzerSequence(ctx, db, nil, value, int(req.GetTTL())); err != nil {
 			return nil, err
 		}
-		defer release()
+		return &ypb.Empty{}, nil
 	}
 	if req.GetTTL() > 0 {
 		err := yakit.SetProjectKeyWithTTL(db, req.GetKey(), value, int(req.GetTTL()))
