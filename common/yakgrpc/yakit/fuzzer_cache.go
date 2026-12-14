@@ -10,10 +10,8 @@ import (
 	"github.com/yaklang/gorm"
 )
 
-// SaveWebFuzzerLiveCache saves one snapshot and removes obsolete sequence
-// references. Manual editing and MCP automation are separate workflows; this
-// function does not detect or merge concurrent edits.
-func SaveWebFuzzerLiveCache(db *gorm.DB, raw string) error {
+// The caller owns the transaction and has read oldValue in that transaction.
+func saveWebFuzzerLiveCache(tx *gorm.DB, raw, oldValue string) error {
 	value, repaired, err := NormalizeWebFuzzerLiveCache(raw)
 	if err != nil {
 		return err
@@ -22,12 +20,6 @@ func SaveWebFuzzerLiveCache(db *gorm.DB, raw string) error {
 	if err != nil {
 		return err
 	}
-	tx := db.Begin()
-	if tx.Error != nil {
-		return tx.Error
-	}
-	defer tx.Rollback()
-	oldValue := GetProjectKey(tx, WebFuzzerCacheProjectKey)
 	backups := []string{}
 	if repaired {
 		backups = append(backups, raw)
@@ -44,10 +36,7 @@ func SaveWebFuzzerLiveCache(db *gorm.DB, raw string) error {
 	if err := SetProjectKey(tx, WebFuzzerCacheProjectKey, value); err != nil {
 		return err
 	}
-	if err := pruneWebFuzzerSequence(tx, members); err != nil {
-		return err
-	}
-	return tx.Commit().Error
+	return pruneWebFuzzerSequence(tx, members)
 }
 
 // The legacy wire format has no discriminator. Keep this inference at the
@@ -96,13 +85,16 @@ func removeEmptyWebFuzzerGroups(raw string) (string, map[string]string, error) {
 }
 
 func pruneWebFuzzerSequence(db *gorm.DB, members map[string]string) error {
-	const key = "fuzzer_sequence_cache"
+	const key = WebFuzzerSequenceKey
 	row, err := GetProjectKeyModel(db, key)
 	if gorm.IsRecordNotFoundError(err) {
 		return nil
 	}
 	if err != nil {
 		return err
+	}
+	if row.Value == "" {
+		return nil
 	}
 	raw, err := strconv.Unquote(row.Value)
 	if err != nil || strings.TrimSpace(raw) == "" {
