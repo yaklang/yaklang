@@ -13,6 +13,37 @@ import (
 type ToolWithHandler struct {
 	tool    *mcp.Tool
 	handler ToolHandlerWrapperFunc
+	byMode  map[ServerMode]*ToolWithHandler
+}
+
+// Select the definition and handler as one unit for both MCP and in-process calls.
+func (t *ToolWithHandler) forServer(srv *MCPServer) *ToolWithHandler {
+	if srv != nil {
+		if variant := t.byMode[srv.mode]; variant != nil {
+			return variant
+		}
+	}
+	return t
+}
+
+// WithModeTools registers a neutral catalog and a separate binding for each mode.
+// The catalog and bindings are immutable once registration finishes.
+func WithModeTools(build func(ServerMode) ToolSetOption) ToolSetOption {
+	return func(set *ToolSet) {
+		catalog := &ToolSet{Tools: make(map[string]*ToolWithHandler)}
+		build("")(catalog)
+		for _, mode := range []ServerMode{ModeHeadless, ModeInteractive} {
+			variant := &ToolSet{Tools: make(map[string]*ToolWithHandler)}
+			build(mode)(variant)
+			for name, base := range catalog.Tools {
+				if base.byMode == nil {
+					base.byMode = make(map[ServerMode]*ToolWithHandler)
+				}
+				base.byMode[mode] = variant.Tools[name]
+			}
+		}
+		maps.Copy(set.Tools, catalog.Tools)
+	}
 }
 
 var (
@@ -75,12 +106,13 @@ func (t *ToolWithHandler) Tool() *mcp.Tool {
 
 // Invoke runs the tool handler with the given arguments. It is intended for tests.
 func (t *ToolWithHandler) Invoke(ctx context.Context, srv *MCPServer, arguments map[string]any) (*mcp.CallToolResult, error) {
+	bound := t.forServer(srv)
 	req := mcp.CallToolRequest{}
-	if t.tool != nil {
-		req.Params.Name = t.tool.Name
+	if bound.tool != nil {
+		req.Params.Name = bound.tool.Name
 	}
 	req.Params.Arguments = arguments
-	return t.handler(srv)(ctx, req)
+	return bound.handler(srv)(ctx, req)
 }
 
 // InvokeBuiltinTool runs a registered legacy builtin tool by name.

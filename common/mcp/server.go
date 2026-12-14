@@ -23,6 +23,7 @@ type MCPServer struct {
 	streamableHTTPServer *server.StreamableHTTPServer
 	httpServer           *http.Server
 	grpcClient           YakClientInterface
+	mode                 ServerMode
 	profileDB            *gorm.DB
 	projectDB            *gorm.DB
 	profileDBProvider    func() *gorm.DB
@@ -57,6 +58,7 @@ func NewMCPServer(opts ...McpServerOption) (*MCPServer, error) {
 			return nil, err
 		}
 	}
+	s.mode = cfg.mode
 	s.bridgeClientClosers = cfg.bridgeClientClosers
 	s.profileDB = cfg.profileDB
 	s.projectDB = cfg.projectDB
