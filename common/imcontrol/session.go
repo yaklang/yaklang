@@ -322,6 +322,30 @@ func (s *imSession) clearPendingInteraction() {
 	s.pendingInteractiveAt = time.Time{}
 }
 
+// expirePendingInteractionIfStale 清理超过会话空闲时长的过期挂起交互，
+// 避免很久以前未回答的追问一直劫持后续新的普通对话。
+func (s *imSession) expirePendingInteractionIfStale(ttl time.Duration) bool {
+	if s == nil || ttl <= 0 {
+		return false
+	}
+	s.pendingMu.Lock()
+	defer s.pendingMu.Unlock()
+	if strings.TrimSpace(s.pendingInteractiveID) == "" || s.pendingInteractiveAt.IsZero() {
+		return false
+	}
+	if now().Sub(s.pendingInteractiveAt) <= ttl {
+		return false
+	}
+	s.pendingInteractiveID = ""
+	s.pendingInteractiveType = ""
+	s.pendingInteractiveTitle = ""
+	s.pendingInteractiveContent = ""
+	s.pendingInteractiveOptions = nil
+	s.pendingInteractiveReplyTo = ""
+	s.pendingInteractiveAt = time.Time{}
+	return true
+}
+
 // clearPendingInteractionIf prevents a fast next interaction from being
 // removed by the response handler for the interaction that just completed.
 func (s *imSession) clearPendingInteractionIf(interactiveID string) {

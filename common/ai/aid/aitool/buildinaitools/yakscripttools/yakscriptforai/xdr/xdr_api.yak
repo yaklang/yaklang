@@ -34,6 +34,7 @@ XDR 开放接口查询工具。告警查询会在本次脚本执行中完成分�
 - `risk_counts` 是已拉取数据的风险等级统计。
 - `returned_rows` 是当前块实际返回数；`has_more_cached` 表示缓存里是否还有后续块。
 - `query_complete=false` 时不能把已拉取的数据描述为全量结果。
+- 告警明细除基础字段外，非空时还会透传终端/进程/文件处置字段（如 `AFFECTED_DEVICE_ID`、`VICTIM_DEVICE_ID`、`MAIN_PROCESS_PATH`、`MAIN_PROCESS_ID`、`TARGET_PROCESS_PATH`、`TARGET_PROCESS_CMD`、`FILE_PATH`、`FILE_SHA1`、`FILE_MD5`、`IOC_DOMAIN`）。
 USAGE_BLOCK
 
 yakit.AutoInitYakit()
@@ -174,9 +175,30 @@ normalizeAlert = func(row) {
         "DETECTION_ENGINE": get("DETECTION_ENGINE"),
         "IOC_RESOURCE": get("IOC_RESOURCE"),
         "IOC_RISK_LEVEL": get("IOC_RISK_LEVEL"),
+        "IOC_DOMAIN": get("IOC_DOMAIN"),
         "COUNT": get("COUNT"),
         "MERGE_NUM": get("MERGE_NUM"),
         "VICTIM_ASSET_NAME": get("VICTIM_ASSET_NAME"),
+        "AFFECTED_IP": get("AFFECTED_IP"),
+        "AFFECTED_ASSET_NAME": get("AFFECTED_ASSET_NAME"),
+        "AFFECTED_DEVICE_ID": get("AFFECTED_DEVICE_ID"),
+        "VICTIM_DEVICE_ID": get("VICTIM_DEVICE_ID"),
+        "ATTACKER_DEVICE_ID": get("ATTACKER_DEVICE_ID"),
+        "DEVICE_ID": get("DEVICE_ID"),
+        "DEVICE_TYPE": get("DEVICE_TYPE"),
+        "MAIN_PROCESS_ID": get("MAIN_PROCESS_ID"),
+        "MAIN_PROCESS_NAME": get("MAIN_PROCESS_NAME"),
+        "MAIN_PROCESS_PATH": get("MAIN_PROCESS_PATH"),
+        "MAIN_PROCESS_USER": get("MAIN_PROCESS_USER"),
+        "TARGET_PROCESS_PATH": get("TARGET_PROCESS_PATH"),
+        "TARGET_PROCESS_CMD": get("TARGET_PROCESS_CMD"),
+        "FILE_PATH": get("FILE_PATH"),
+        "FILE_NAME": get("FILE_NAME"),
+        "FILE_SHA1": get("FILE_SHA1"),
+        "FILE_MD5": get("FILE_MD5"),
+        "FILE_SHA256": get("FILE_SHA256"),
+        "VIRUS_NAME": get("VIRUS_NAME"),
+        "VIRUS_TYPE": get("VIRUS_TYPE"),
         "ATTACKER_INFO": get("ATTACKER_INFO"),
         "VICTIM_INFO": get("VICTIM_INFO"),
         "START_TIME": fmtMs(row["START_TIME"]),
@@ -184,9 +206,21 @@ normalizeAlert = func(row) {
     }
 }
 
+putIfNonEmpty = func(dst, alert, key, limit) {
+    v = alert[key]
+    if v == nil {
+        return
+    }
+    s = str.TrimSpace(sprint(v))
+    if s == "" || s == "[]" || s == "{}" {
+        return
+    }
+    dst[key] = clipText(s, limit)
+}
+
 alertForOutput = func(alert, minimal) {
     if minimal {
-        return {
+        out = {
             "SNOW_ID": clipText(alert["SNOW_ID"], 80),
             "ALERT_NAME": clipText(alert["ALERT_NAME"], 160),
             "RISK_LEVEL": clipText(alert["RISK_LEVEL"], 40),
@@ -197,8 +231,17 @@ alertForOutput = func(alert, minimal) {
             "START_TIME": clipText(alert["START_TIME"], 40),
             "END_TIME": clipText(alert["END_TIME"], 40),
         }
+        putIfNonEmpty(out, alert, "AFFECTED_DEVICE_ID", 80)
+        putIfNonEmpty(out, alert, "VICTIM_DEVICE_ID", 80)
+        putIfNonEmpty(out, alert, "MAIN_PROCESS_ID", 40)
+        putIfNonEmpty(out, alert, "MAIN_PROCESS_PATH", 260)
+        putIfNonEmpty(out, alert, "TARGET_PROCESS_PATH", 260)
+        putIfNonEmpty(out, alert, "FILE_PATH", 260)
+        putIfNonEmpty(out, alert, "FILE_SHA1", 80)
+        putIfNonEmpty(out, alert, "IOC_DOMAIN", 200)
+        return out
     }
-    return {
+    out = {
         "SNOW_ID": clipText(alert["SNOW_ID"], 80),
         "ALERT_NAME": clipText(alert["ALERT_NAME"], 160),
         "RISK_LEVEL": clipText(alert["RISK_LEVEL"], 40),
@@ -227,6 +270,28 @@ alertForOutput = func(alert, minimal) {
         "START_TIME": clipText(alert["START_TIME"], 40),
         "END_TIME": clipText(alert["END_TIME"], 40),
     }
+    putIfNonEmpty(out, alert, "AFFECTED_IP", 80)
+    putIfNonEmpty(out, alert, "AFFECTED_ASSET_NAME", 120)
+    putIfNonEmpty(out, alert, "AFFECTED_DEVICE_ID", 80)
+    putIfNonEmpty(out, alert, "VICTIM_DEVICE_ID", 80)
+    putIfNonEmpty(out, alert, "ATTACKER_DEVICE_ID", 80)
+    putIfNonEmpty(out, alert, "DEVICE_ID", 80)
+    putIfNonEmpty(out, alert, "DEVICE_TYPE", 80)
+    putIfNonEmpty(out, alert, "MAIN_PROCESS_ID", 40)
+    putIfNonEmpty(out, alert, "MAIN_PROCESS_NAME", 120)
+    putIfNonEmpty(out, alert, "MAIN_PROCESS_PATH", 260)
+    putIfNonEmpty(out, alert, "MAIN_PROCESS_USER", 100)
+    putIfNonEmpty(out, alert, "TARGET_PROCESS_PATH", 260)
+    putIfNonEmpty(out, alert, "TARGET_PROCESS_CMD", 400)
+    putIfNonEmpty(out, alert, "FILE_PATH", 260)
+    putIfNonEmpty(out, alert, "FILE_NAME", 160)
+    putIfNonEmpty(out, alert, "FILE_SHA1", 80)
+    putIfNonEmpty(out, alert, "FILE_MD5", 80)
+    putIfNonEmpty(out, alert, "FILE_SHA256", 100)
+    putIfNonEmpty(out, alert, "VIRUS_NAME", 120)
+    putIfNonEmpty(out, alert, "VIRUS_TYPE", 80)
+    putIfNonEmpty(out, alert, "IOC_DOMAIN", 200)
+    return out
 }
 
 postJson = func(fullUrl, bodyMap) {

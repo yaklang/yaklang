@@ -389,6 +389,11 @@ func (e *Engine) handleMessage(msg *notify.InboundMessage) {
 		return
 	}
 
+	// 清理超过会话空闲时长的过期挂起交互，避免很久以前未回答的追问劫持后续新消息。
+	if sess.expirePendingInteractionIfStale(e.sessionIdleTimeout) {
+		log.Infof("im engine: expired stale pending interaction session=%s ttl=%s", sessionKey, e.sessionIdleTimeout)
+	}
+
 	// 等待澄清时，允许回复问题卡片的群聊消息作为答案；否则仍遵守群聊触发策略。
 	pendingID, pendingReplyTo, _, clarificationPending := sess.pendingClarification()
 	clarificationReply := clarificationPending && isClarificationReply(msg, pendingReplyTo)
@@ -461,7 +466,21 @@ func (e *Engine) answerClarification(msg *notify.InboundMessage, sess *imSession
 		return
 	}
 	sess.clearPendingInteractionIf(interactiveID)
-	if !e.patchReviewDecisionCard(msg, "✅ 已收到补充信息，正在继续处理。") {
+	patchedOld := e.patchReviewDecisionCard(msg, "✅ 已收到补充信息，正在下方继续处理。")
+	// 飞书卡片场景下为用户新发的补充消息开启一张新卡片，
+	// 避免后续输出或安全处置审批卡片原地覆写聊天记录上方很久以前的旧卡片。
+	sess.presenterMu.RLock()
+	presenter := sess.presenter
+	sess.presenterMu.RUnlock()
+	if feishuPresenter, ok := presenter.(*feishuRunPresenter); ok {
+		runCtx := &RunContext{Session: sess, RunID: newRunID()}
+		feishuPresenter.OnRunStart(runCtx)
+		sess.presenterMu.Lock()
+		sess.curRunCtx = runCtx
+		sess.presenterMu.Unlock()
+		return
+	}
+	if !patchedOld {
 		e.reply(msg, "✅ 已收到补充信息，正在继续处理。")
 	}
 }
