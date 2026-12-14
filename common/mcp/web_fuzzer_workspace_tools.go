@@ -34,7 +34,7 @@ func handleReadWebFuzzerWorkspace(name string) ToolHandlerWrapperFunc {
 			if err != nil {
 				return nil, err
 			}
-			result := map[string]any{"source": "live-cache", "invalidItems": state.Errors}
+			result := map[string]any{"source": "live-cache", "invalidItems": state.Errors, "workspaceRevision": state.snapshot.Revision, "changedBy": state.snapshot.ChangedBy}
 			if name == "list_web_fuzzer_groups" || name == "get_web_fuzzer_workspace" {
 				result["colorOverview"] = state.groupColorOverview()
 			}
@@ -165,7 +165,7 @@ func handleReadWebFuzzerWorkspace(name string) ToolHandlerWrapperFunc {
 			}
 			parent := func(node map[string]any) *webFuzzerStoredItem {
 				tab := state.ByID[node["tabId"].(string)]
-				if group := state.ByID[tab.Item.GroupID]; group != nil && group.IsGroup {
+				if group := state.ByID[tab.Item.GroupID]; group != nil && group.IsGroup && group.ParseErr == nil {
 					return group
 				}
 				return tab
@@ -389,9 +389,8 @@ func handleMoveWebFuzzerTabs(s *MCPServer) server.ToolHandlerFunc {
 		if err := saveWebFuzzerState(ctx, s, state, changed, deleted); err != nil {
 			return nil, err
 		}
-		broadcastWebFuzzerGroupMutation(boolArgumentDefault(args.OpenFlag, false), changed, deleted)
 		result := webFuzzerMutationResult("tabs-moved", boolArgumentDefault(args.OpenFlag, false), changed, deleted)
 		result["targetGroupId"], result["deletedGroupIds"] = args.TargetGroupID, deleted
-		return NewCommonCallToolResult(result)
+		return state.mutationResult(result)
 	}
 }

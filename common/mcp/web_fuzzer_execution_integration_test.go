@@ -50,11 +50,27 @@ func TestExecuteWebFuzzerTabWaitsForThePushedExecution(t *testing.T) {
 				_, _ = mcp.InvokeBuiltinTool(context.Background(), srv, "close_web_fuzzer_tabs", map[string]any{"tabIds": []string{pageID}})
 			})
 
-			ctx, cancel := context.WithCancel(context.Background())
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 			t.Cleanup(cancel)
 			client, err := yakgrpc.NewLocalClient(true)
 			require.NoError(t, err)
 			stream, err := client.DuplexConnection(ctx)
+			require.NoError(t, err)
+			// Opening a gRPC stream returns before the server registers its push callback.
+			for {
+				frame, recvErr := stream.Recv()
+				require.NoError(t, recvErr)
+				if frame.GetMessageType() == yakit.ServerPushType_Global {
+					break
+				}
+			}
+			require.NoError(t, stream.Send(&ypb.DuplexConnectionRequest{MessageType: yakit.WorkspaceSubscribe}))
+			require.Eventually(t, yakit.WebFuzzerEditorConnected, time.Second, time.Millisecond)
+			t.Cleanup(func() {
+				cancel()
+				require.Eventually(t, func() bool { return !yakit.WebFuzzerEditorConnected() }, 2*time.Second, time.Millisecond)
+			})
+			interactive, err := mcp.NewMCPServer(mcp.WithMode(mcp.ModeInteractive), mcp.WithDatabaseProvider(nil, consts.GetGormProjectDatabase))
 			require.NoError(t, err)
 			pushes := make(chan *ypb.DuplexConnectionResponse, 1)
 			go func() {
@@ -81,7 +97,7 @@ func TestExecuteWebFuzzerTabWaitsForThePushedExecution(t *testing.T) {
 				args["maxDelaySeconds"] = *tc.max
 			}
 			go func() {
-				result, callErr := mcp.InvokeBuiltinTool(context.Background(), srv, "execute_web_fuzzer_tab", args)
+				result, callErr := mcp.InvokeBuiltinTool(context.Background(), interactive, "execute_web_fuzzer_tab", args)
 				completed <- executionResult{result: result, err: callErr}
 			}()
 

@@ -89,7 +89,7 @@ func TestWebFuzzerTabDelayValidation(t *testing.T) {
 }
 
 func TestExecuteWebFuzzerTabRejectsInvalidDelay(t *testing.T) {
-	srv, err := NewMCPServer(WithEnableAllToolSets())
+	srv, err := NewMCPServer(WithMode(ModeInteractive), WithEnableAllToolSets(), WithDatabaseProvider(nil, consts.GetGormProjectDatabase))
 	require.NoError(t, err)
 	for _, tc := range []struct {
 		name    string
@@ -203,7 +203,7 @@ func TestWebFuzzerGroupToolSchemaEncouragesConciseColoredGroups(t *testing.T) {
 func TestWebFuzzerTabManagementLifecycle(t *testing.T) {
 	yakit.GuardConfigurationForTest(t)
 	yakit.CallPostInitDatabase()
-	srv, err := NewMCPServer(WithEnableAllToolSets())
+	srv, err := NewMCPServer(WithEnableAllToolSets(), WithDatabaseProvider(nil, consts.GetGormProjectDatabase))
 	require.NoError(t, err)
 	require.NoError(t, srv.BindLocalGRPCClient())
 
@@ -349,7 +349,7 @@ func TestWebFuzzerTabManagementLifecycle(t *testing.T) {
 func TestWebFuzzerTabGroupMembershipModesAndCascadeDelete(t *testing.T) {
 	yakit.GuardConfigurationForTest(t)
 	yakit.CallPostInitDatabase()
-	srv, err := NewMCPServer(WithEnableAllToolSets())
+	srv, err := NewMCPServer(WithEnableAllToolSets(), WithDatabaseProvider(nil, consts.GetGormProjectDatabase))
 	require.NoError(t, err)
 	require.NoError(t, srv.BindLocalGRPCClient())
 
@@ -424,7 +424,7 @@ func TestWebFuzzerTabGroupMembershipModesAndCascadeDelete(t *testing.T) {
 func TestWebFuzzerTabInvalidMutationsAreAtomic(t *testing.T) {
 	yakit.GuardConfigurationForTest(t)
 	yakit.CallPostInitDatabase()
-	srv, err := NewMCPServer(WithEnableAllToolSets())
+	srv, err := NewMCPServer(WithEnableAllToolSets(), WithDatabaseProvider(nil, consts.GetGormProjectDatabase))
 	require.NoError(t, err)
 	require.NoError(t, srv.BindLocalGRPCClient())
 
@@ -549,7 +549,7 @@ func TestWebFuzzerGroupColorOverviewUsesUnusedThenLeastUsedColor(t *testing.T) {
 func TestCreateWebFuzzerTabsReusesExistingGroup(t *testing.T) {
 	yakit.GuardConfigurationForTest(t)
 	yakit.CallPostInitDatabase()
-	srv, err := NewMCPServer(WithEnableAllToolSets())
+	srv, err := NewMCPServer(WithEnableAllToolSets(), WithDatabaseProvider(nil, consts.GetGormProjectDatabase))
 	require.NoError(t, err)
 	require.NoError(t, srv.BindLocalGRPCClient())
 
@@ -645,7 +645,7 @@ func TestCreateWebFuzzerTabsReusesExistingGroup(t *testing.T) {
 func TestCreateWebFuzzerTabsRejectsSavedOnlyGroup(t *testing.T) {
 	yakit.GuardConfigurationForTest(t)
 	yakit.CallPostInitDatabase()
-	srv, err := NewMCPServer(WithEnableAllToolSets())
+	srv, err := NewMCPServer(WithEnableAllToolSets(), WithDatabaseProvider(nil, consts.GetGormProjectDatabase))
 	require.NoError(t, err)
 	require.NoError(t, srv.BindLocalGRPCClient())
 
@@ -712,7 +712,7 @@ func TestCreateWebFuzzerTabsRejectsSavedOnlyGroup(t *testing.T) {
 func TestManageWebFuzzerGroupRejectsDatabaseGroupWhenCacheIsStale(t *testing.T) {
 	yakit.GuardConfigurationForTest(t)
 	yakit.CallPostInitDatabase()
-	srv, err := NewMCPServer(WithEnableAllToolSets())
+	srv, err := NewMCPServer(WithEnableAllToolSets(), WithDatabaseProvider(nil, consts.GetGormProjectDatabase))
 	require.NoError(t, err)
 	require.NoError(t, srv.BindLocalGRPCClient())
 
@@ -770,7 +770,7 @@ func TestManageWebFuzzerGroupRejectsDatabaseGroupWhenCacheIsStale(t *testing.T) 
 func TestQueryWebFuzzerTabsDedupesLegacyCache(t *testing.T) {
 	yakit.GuardConfigurationForTest(t)
 	yakit.CallPostInitDatabase()
-	srv, err := NewMCPServer(WithEnableAllToolSets())
+	srv, err := NewMCPServer(WithEnableAllToolSets(), WithDatabaseProvider(nil, consts.GetGormProjectDatabase))
 	require.NoError(t, err)
 	require.NoError(t, srv.BindLocalGRPCClient())
 
