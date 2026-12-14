@@ -130,6 +130,7 @@ type NotificationHandlerFunc func(ctx context.Context, notification mcp.JSONRPCN
 type MCPServer struct {
 	name                 string
 	version              string
+	instructions         string
 	resources            map[string]resourceEntry
 	resourceTemplates    map[string]resourceTemplateEntry
 	prompts              map[string]mcp.Prompt
@@ -283,6 +284,12 @@ func WithToolCallObserver(observer ToolCallObserver) ServerOption {
 	return func(s *MCPServer) {
 		s.toolCallObserver = observer
 	}
+}
+
+// SetInstructions sets the guidance returned by initialize. Configure it
+// before serving requests or creating client scopes.
+func (s *MCPServer) SetInstructions(instructions string) {
+	s.instructions = instructions
 }
 
 // SetToolCallObserver replaces the observer after server construction.
@@ -631,6 +638,7 @@ func (s *MCPServer) handleInitialize(
 	}
 
 	result := mcp.InitializeResult{
+		Instructions:    s.instructions,
 		ProtocolVersion: protocolVersion,
 		ServerInfo: mcp.Implementation{
 			Name:    s.name,
