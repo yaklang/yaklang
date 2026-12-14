@@ -70,9 +70,10 @@ func testMCPStdioWorkspace(t *testing.T, binary string, entryArgs []string) {
 			ID     int
 			Error  *struct{ Message string }
 			Result struct {
-				Tools   []struct{ Name, Description string }
-				IsError bool
-				Content []struct{ Text string }
+				Instructions string
+				Tools        []struct{ Name, Description string }
+				IsError      bool
+				Content      []struct{ Text string }
 			}
 		}
 		replies := make(map[int]reply)
@@ -81,6 +82,8 @@ func testMCPStdioWorkspace(t *testing.T, binary string, entryArgs []string) {
 			require.NoError(t, json.Unmarshal(line, &r))
 			replies[r.ID] = r
 		}
+		require.Contains(t, replies[1].Result.Instructions, "Web Fuzzer (headless)")
+		require.Contains(t, replies[1].Result.Instructions, "unavailable in headless mode")
 		descriptions := make(map[string]string)
 		for _, tool := range replies[2].Result.Tools {
 			descriptions[tool.Name] = tool.Description

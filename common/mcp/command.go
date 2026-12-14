@@ -51,6 +51,9 @@ Optional ToolSets (enable with -t): ` + strings.Join(OptionalMCPToolSets, ", ") 
 
 All ToolSets: ` + strings.Join(AllMCPToolSetNames(), ", ") + `
 
+web_fuzzer (legacy set name http_fuzzer) includes standalone http_fuzzer and saved tab/group tools.
+CLI mode supports workspace edits and task summaries. Tab execution requires interactive Yakit.
+
 Available ResourceSets: codec`
 
 var MCPCommand = &cli.Command{

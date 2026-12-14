@@ -1,37 +1,84 @@
 package mcp
 
-import "github.com/yaklang/yaklang/common/mcp/mcp-go/mcp"
+import (
+	"strings"
 
-// Mode describes what the client can see. An interactive server can temporarily
-// lose its editor, without changing its tools/list contract.
+	"github.com/yaklang/yaklang/common/mcp/mcp-go/mcp"
+)
+
+// Clients receive this once at initialization. Keep per-tool descriptions
+// self-contained as some clients only display tools/list.
+func webFuzzerInstructions(mode ServerMode, active map[string]bool) string {
+	lines := []string{"Web Fuzzer (" + string(mode) + ")"}
+	if active["http_fuzzer"] {
+		lines = append(lines, "Standalone HTTP — http_fuzzer sends the supplied request immediately and returns individual responses. It leaves workspace tabs unchanged.")
+	}
+	var workspace []string
+	for name := range active {
+		switch name {
+		case "http_fuzzer", "execute_web_fuzzer_tab", "query_web_fuzzer_execution_result":
+			continue
+		}
+		text := "Tab and group changes save drafts without sending HTTP requests. Group order is independent of Sequence steps."
+		if active["get_web_fuzzer_workspace"] {
+			text = "get_web_fuzzer_workspace shows the saved tree. " + text
+		}
+		if mode == ModeInteractive {
+			text += " The user shares this workspace in Yakit. On WORKSPACE_CHANGED, read the latest state and review the user's changes before editing again."
+		} else {
+			text += " Changes persist in the project without opening a window."
+		}
+		workspace = append(workspace, text)
+		break
+	}
+	if active["execute_web_fuzzer_tab"] {
+		if mode == ModeInteractive {
+			workspace = append(workspace, "execute_web_fuzzer_tab visibly activates and sends one existing tab in Yakit and returns a taskId and counts. It does not run a group or Sequence.")
+		} else {
+			workspace = append(workspace, "execute_web_fuzzer_tab is unavailable in headless mode. There is no automatic fallback.")
+		}
+	}
+	if active["query_web_fuzzer_execution_result"] {
+		workspace = append(workspace, "query_web_fuzzer_execution_result reads a completed task by taskId and returns response metadata without bodies. It sends no requests.")
+	}
+	if len(workspace) > 0 {
+		lines = append(lines, "Saved workspace", "- "+strings.Join(workspace, "\n- "))
+	}
+	return strings.Join(lines, "\n")
+}
+
 func webFuzzerDescription(mode ServerMode, name, description string, write bool) string {
 	prefix := ""
 	switch mode {
 	case ModeInteractive:
 		prefix = "Interactive mode. "
-		switch {
-		case name == "http_fuzzer":
-			prefix += "This backend operation is independent of the shared Yakit editor. "
-		case name == "execute_web_fuzzer_tab":
-			prefix += "This action is visible to the user and requires a connected Yakit editor. "
-		case name == "query_web_fuzzer_execution_result":
-			prefix += "This reads saved task history without changing the user's active tab. "
-		case write:
-			prefix += "You and the user share the same Yakit workspace. Yakit saves pending edits before the change and reloads afterward. expectedRevision is required. A user edit can cause WORKSPACE_CHANGED with changedBy=user. If the editor is unavailable the edit is rejected. uiSync reports synced, timeout or failed. A refresh failure does not undo a committed edit. "
-		default:
-			prefix += "You and the user share the same Yakit workspace. The user can edit tabs between calls. This snapshot may exclude unsaved drafts. Its workspaceRevision is required for edits. "
-		}
 	case ModeHeadless:
 		prefix = "Headless mode. "
-		switch {
-		case name == "execute_web_fuzzer_tab":
-			return prefix + "Unavailable in this mode. This action requires an interactive Yakit editor."
-		case name == "http_fuzzer", name == "query_web_fuzzer_execution_result":
-			prefix += "This operation runs without a Yakit window. "
-		case write:
-			prefix += "Changes are saved in the project database. Without an editor, uiSync is not_attached. expectedRevision is optional for standalone edits and protects against stale writes. A shared editor requires a revision and synchronizes without a focus request. "
-		default:
-			prefix += "This reads the project database without opening a Yakit window. The returned workspaceRevision can protect a later edit against concurrent changes. "
+	}
+	switch name {
+	case "http_fuzzer":
+		prefix += "Standalone HTTP. No tab or editor is needed. "
+	case "execute_web_fuzzer_tab":
+		if mode == ModeHeadless {
+			return prefix + "Tab execution. Unavailable in this mode (INTERACTIVE_MODE_REQUIRED). A connected Yakit editor is required."
+		}
+		prefix += "Tab execution. "
+	case "query_web_fuzzer_execution_result":
+		prefix += "Task history. Reading a task leaves the active tab unchanged. "
+	default:
+		if write {
+			prefix += "Workspace edit. "
+			switch mode {
+			case ModeInteractive:
+				prefix += "Yakit saves pending user edits before the change and reloads afterward. A connected editor and expectedRevision are required. On WORKSPACE_CHANGED, re-read the workspace and review any user edits (changedBy=user). A uiSync timeout or failure does not undo a persisted edit. "
+			case ModeHeadless:
+				prefix += "Without an editor, expectedRevision is optional and uiSync is not_attached. A shared editor requires a revision and synchronizes without taking focus. "
+			}
+		} else {
+			prefix += "Workspace read. "
+			if mode == ModeInteractive {
+				prefix += "The user may have unsaved changes in Yakit. Edits require the latest workspaceRevision as expectedRevision. "
+			}
 		}
 	}
 	return prefix + description + webFuzzerExampleDescription(name, write && mode == ModeInteractive)
