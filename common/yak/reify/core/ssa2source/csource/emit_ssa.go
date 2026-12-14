@@ -1619,7 +1619,7 @@ func (e *ssaEmitter) collectLocals() {
 	// mutated via raw frame offsets and passed by address to callees), keep
 	// all locals inside the contiguous __reify_frame buffer so reads, writes,
 	// and address-taken arguments alias the same backing storage.
-	if e.hasAliasedFrameAccess() {
+	if e.hasAliasedFrameAccess(false) {
 		return
 	}
 	seen := make(map[int64]bool)
@@ -1628,13 +1628,6 @@ func (e *ssaEmitter) collectLocals() {
 			return
 		}
 		if seen[offset] {
-			return
-		}
-		slotSize := local.Size
-		if slotSize <= 0 && local.Type != nil {
-			slotSize = local.Type.SizeBytes()
-		}
-		if e.frameSlotUnsafeToPromote(offset, slotSize) {
 			return
 		}
 		seen[offset] = true
@@ -1681,7 +1674,7 @@ func (e *ssaEmitter) localOffset(base string, offset int64) (int64, bool) {
 	return delta + offset, true
 }
 
-func (e *ssaEmitter) hasAliasedFrameAccess() bool {
+func (e *ssaEmitter) hasAliasedFrameAccess(includeEscapes bool) bool {
 	noFrame := make(map[int64]int)
 	if e.machine != nil {
 		for _, eff := range e.machine.Effects[e.fn] {
@@ -1702,10 +1695,11 @@ func (e *ssaEmitter) hasAliasedFrameAccess() bool {
 				e.clearAnalyzeCache()
 				return true
 			}
-			// Storing a frame-derived pointer into memory (e.g. linked-list node
-			// pointers `nodes[i].next = &nodes[i+1]` or `va_list = &home_space`)
-			// escapes the stack buffer into memory and requires contiguous storage.
-			if eff.Kind == ssamachine.Store && eff.Value != nil && e.valueDependsOnFrameMemo(eff.Value, 0, nil, noFrame) {
+			// In stripped binaries without DWARF type/size ground truth, storing
+			// a frame-derived pointer into memory (e.g. linked-list node pointers
+			// `nodes[i].next = &nodes[i+1]` or `va_list = &home_space`) escapes
+			// the stack buffer and requires contiguous storage.
+			if includeEscapes && eff.Kind == ssamachine.Store && eff.Value != nil && e.valueDependsOnFrameMemo(eff.Value, 0, nil, noFrame) {
 				e.clearAnalyzeCache()
 				return true
 			}
@@ -1727,11 +1721,23 @@ func (e *ssaEmitter) hasAliasedFrameAccess() bool {
 				if !ok || len(call.Args) == 0 {
 					continue
 				}
-				// Passing any frame-derived pointer to a callee (e.g. `reverse_list(&nodes[0])`,
-				// `parse(&ctx)`, `__stdio_common_vfprintf(..., va_list)`) lets the callee
-				// traverse adjacent stack slots, so keep the frame contiguous.
-				for _, argID := range call.Args {
-					if argVal, ok := call.GetValueById(argID); ok && argVal != nil && e.valueDependsOnFrameMemo(argVal, 0, nil, noFrame) {
+				if includeEscapes {
+					// In stripped binaries, passing a frame-derived pointer to any
+					// callee lets it traverse adjacent stack slots, so keep the
+					// frame contiguous.
+					for _, argID := range call.Args {
+						if argVal, ok := call.GetValueById(argID); ok && argVal != nil && e.valueDependsOnFrameMemo(argVal, 0, nil, noFrame) {
+							return true
+						}
+					}
+					continue
+				}
+				callee, ok := call.GetValueById(call.Method)
+				if !ok || callee == nil {
+					continue
+				}
+				if cname := callee.GetName(); cname == "__reify_v128_load" || cname == "__reify_v128_store" {
+					if addrVal, ok := call.GetValueById(call.Args[0]); ok && e.valueDependsOnFrameMemo(addrVal, 0, nil, noFrame) {
 						return true
 					}
 				}
@@ -1778,7 +1784,7 @@ func (e *ssaEmitter) frameSlotUnsafeToPromote(offset, size int64) bool {
 
 // localAt then routes every access in the slot through the variable name.
 func (e *ssaEmitter) collectRecoveredLocals() {
-	if e.hasAliasedFrameAccess() {
+	if e.hasAliasedFrameAccess(true) {
 		return
 	}
 	for _, stack := range e.model.RecoveredStack[e.fn.GetId()] {
