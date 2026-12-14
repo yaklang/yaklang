@@ -802,9 +802,9 @@ func directCallAndTailTargets(ir *core.LowIR, fnStarts map[uint64]bool, execRegi
 				case core.OpConstant, core.OpStore, core.OpWriteRegister:
 					// Also bundle constant function-pointer arguments (e.g. bsearch/qsort
 					// comparators or callbacks) whose address matches a known function start
-					// or a pointer-typed code address outside the current function (Windows
-					// x64 leaf comparators omit .pdata entries).
-					isPtrRes := len(inst.Results) > 0 && inst.Results[0].Type.Kind == core.TypePointer
+					// or a pointer-sized code address outside the current function (Windows
+					// x64 leaf comparators omit .pdata entries and lift LEA as TypeInteger).
+					isPtrSized := len(inst.Results) > 0 && (inst.Results[0].Type.Kind == core.TypePointer || inst.Results[0].Type.Bits >= 32)
 					for _, op := range inst.Operands {
 						if op.Kind != core.OperandConstant || len(op.Literal) == 0 {
 							continue
@@ -816,7 +816,7 @@ func directCallAndTailTargets(ir *core.LowIR, fnStarts map[uint64]bool, execRegi
 						if fn.Size > 0 && addr >= fn.Address && addr < fn.Address+fn.Size {
 							continue
 						}
-						if fnStarts[addr] || (isPtrRes && inExecRegions(addr, execRegions)) {
+						if fnStarts[addr] || (isPtrSized && inExecRegions(addr, execRegions)) {
 							out = append(out, bundleCallTarget{addr: addr})
 						}
 					}
@@ -831,6 +831,107 @@ func bundleLiteralUint64(literal []byte) uint64 {
 	var buf [8]byte
 	copy(buf[:], literal)
 	return binary.LittleEndian.Uint64(buf[:])
+}
+
+// dataTableCodeTargets scans read-only/data tables referenced by constant
+// addresses in ir for pointer-aligned function pointers pointing into
+// execRegions (e.g. callback dispatch tables in .rdata/.data). Including these
+// functions in the bundle lets __reify_relocate_data rewrite the table entries
+// to valid C function pointers.
+func dataTableCodeTargets(ir *core.LowIR, artifact *core.Artifact, fnStarts map[uint64]bool, execRegions []core.Region) []bundleCallTarget {
+	if ir == nil || artifact == nil || artifact.Image == nil || len(execRegions) == 0 {
+		return nil
+	}
+	ptrSize := uint64(artifact.Target.Bits / 8)
+	if ptrSize != 4 && ptrSize != 8 {
+		ptrSize = 8
+	}
+	var order binary.ByteOrder = binary.LittleEndian
+	if artifact.Target.ByteOrder == core.BigEndian {
+		order = binary.BigEndian
+	}
+	readPtr := func(addr uint64) (uint64, bool) {
+		region, err := artifact.RegionAt(addr, ptrSize)
+		if err != nil {
+			return 0, false
+		}
+		raw, err := artifact.Reader.Bytes(region.Offset, ptrSize)
+		if err != nil || uint64(len(raw)) < ptrSize {
+			return 0, false
+		}
+		if ptrSize == 8 {
+			return order.Uint64(raw), true
+		}
+		return uint64(order.Uint32(raw)), true
+	}
+	var dataRefs []uint64
+	seenRef := make(map[uint64]bool)
+	for _, fn := range ir.Functions {
+		for _, blk := range fn.Blocks {
+			for _, inst := range blk.Instructions {
+				for _, op := range inst.Operands {
+					if op.Kind != core.OperandConstant || len(op.Literal) == 0 {
+						continue
+					}
+					addr := bundleLiteralUint64(op.Literal)
+					if addr == 0 || seenRef[addr] || inExecRegions(addr, execRegions) {
+						continue
+					}
+					if _, err := artifact.RegionAt(addr, ptrSize); err != nil {
+						continue
+					}
+					seenRef[addr] = true
+					dataRefs = append(dataRefs, addr)
+				}
+			}
+		}
+	}
+	if len(dataRefs) == 0 {
+		return nil
+	}
+	var out []bundleCallTarget
+	seenTarget := make(map[uint64]bool)
+	const maxTableBytes = uint64(256)
+	for _, base := range dataRefs {
+		// First check explicit loader relocations (PE .reloc, ELF .rela.*).
+		foundReloc := false
+		for _, r := range artifact.Image.Relocations {
+			if r.Address < base || r.Address >= base+maxTableBytes || (r.Address-base)%ptrSize != 0 {
+				continue
+			}
+			target := r.Value
+			if target == 0 {
+				if v, ok := readPtr(r.Address); ok {
+					target = v
+				}
+			}
+			if target == 0 || !inExecRegions(target, execRegions) {
+				continue
+			}
+			foundReloc = true
+			if !seenTarget[target] {
+				seenTarget[target] = true
+				out = append(out, bundleCallTarget{addr: target})
+			}
+		}
+		if foundReloc {
+			continue
+		}
+		// Fallback for non-PIE/static binaries without data relocations: scan
+		// contiguous pointer slots starting at base whose targets are known
+		// function starts in executable sections.
+		for off := uint64(0); off < maxTableBytes; off += ptrSize {
+			v, ok := readPtr(base + off)
+			if !ok || !inExecRegions(v, execRegions) || !fnStarts[v] {
+				break
+			}
+			if !seenTarget[v] {
+				seenTarget[v] = true
+				out = append(out, bundleCallTarget{addr: v})
+			}
+		}
+	}
+	return out
 }
 
 func isImportJumpThunk(fn core.Function) bool {
@@ -852,6 +953,40 @@ func isImportJumpThunk(fn core.Function) bool {
 // expandBundleCallees transitively appends all direct internal callees and
 // tail-call targets to parsed.IR so single-function pseudo-C output is
 // self-contained and linkable without external stubs for internal helpers.
+func isStaticCRTRuntimeName(name string) bool {
+	if name == "" {
+		return false
+	}
+	base := strings.TrimPrefix(name, "_")
+	switch name {
+	case "_start", "_start_c", "__start", "start",
+		"__libc_start_main", "__libc_start_init", "__init_libc",
+		"__libc_csu_init", "__libc_csu_fini",
+		"__do_global_dtors_aux", "__do_global_ctors_aux", "frame_dummy",
+		"register_tm_clones", "deregister_tm_clones",
+		"_init", "_fini", "__cxa_atexit", "__cxa_finalize", "atexit",
+		"__stack_chk_fail", "__stack_chk_fail_local",
+		"___chkstk_ms", "__chkstk_ms", "__chkstk", "_chkstk",
+		"__main", "__tmainCRTStartup", "mainCRTStartup", "WinMainCRTStartup",
+		"__gcc_register_frame", "__gcc_deregister_frame",
+		"_pei386_runtime_relocator", "__do_pseudo_reloc",
+		"_gnu_exception_handler", "_matherr", "pre_c_init", "pre_cpp_init",
+		"__report_gsfailure", "__security_init_cookie", "__security_check_cookie",
+		"__mingw_CRTStartup", "__mingw_invalidParameterHandler",
+		"__dyn_tls_init", "__dyn_tls_init_callback", "__tlregdtor":
+		return true
+	}
+	if strings.HasPrefix(name, "_dl_") ||
+		strings.HasPrefix(name, "__dls") ||
+		strings.HasPrefix(name, "__mingw_") ||
+		strings.HasPrefix(name, "__crt_") ||
+		strings.HasPrefix(name, "__scrt_") ||
+		strings.HasPrefix(base, "mingw_") {
+		return true
+	}
+	return false
+}
+
 func expandBundleCallees(ctx context.Context, artifact *core.Artifact, parsed *asm2lowir.Result) error {
 	if parsed == nil || parsed.IR == nil || artifact == nil || artifact.Image == nil {
 		return nil
@@ -870,10 +1005,24 @@ func expandBundleCallees(ctx context.Context, artifact *core.Artifact, parsed *a
 	fnStarts := make(map[uint64]bool)
 	var execRegions []core.Region
 	if artifact.Hints != nil {
-		execRegions = artifact.Hints.ExecSections
+		execRegions = append(execRegions, artifact.Hints.ExecSections...)
 		for _, addr := range artifact.Hints.FunctionStarts {
 			if addr != 0 {
 				fnStarts[addr] = true
+			}
+		}
+	}
+	if len(execRegions) == 0 && artifact.Image != nil {
+		for _, sec := range artifact.Image.Sections {
+			if sec.FileSize == 0 || sec.VirtualAddress == 0 {
+				continue
+			}
+			if _, err := artifact.ExecutableRegionAt(sec.VirtualAddress, 1); err == nil {
+				execRegions = append(execRegions, core.Region{
+					Address: sec.VirtualAddress,
+					Offset:  sec.FileOffset,
+					Size:    sec.FileSize,
+				})
 			}
 		}
 	}
@@ -888,6 +1037,9 @@ func expandBundleCallees(ctx context.Context, artifact *core.Artifact, parsed *a
 	}
 	var queue []queueItem
 	for _, t := range directCallAndTailTargets(parsed.IR, fnStarts, execRegions) {
+		queue = append(queue, queueItem{target: t, depth: 1})
+	}
+	for _, t := range dataTableCodeTargets(parsed.IR, artifact, fnStarts, execRegions) {
 		queue = append(queue, queueItem{target: t, depth: 1})
 	}
 	included := 0
@@ -916,7 +1068,7 @@ func expandBundleCallees(ctx context.Context, artifact *core.Artifact, parsed *a
 				name = fmt.Sprintf("sub_0x%x", addr)
 			}
 		}
-		if name == "" || seenName[name] {
+		if name == "" || seenName[name] || isStaticCRTRuntimeName(name) {
 			continue
 		}
 		if sym, ok := artifact.Image.SymbolByName(name); ok {
@@ -950,7 +1102,7 @@ func expandBundleCallees(ctx context.Context, artifact *core.Artifact, parsed *a
 			continue
 		}
 		fn := callee.IR.Functions[0]
-		if isImportJumpThunk(fn) {
+		if isImportJumpThunk(fn) || isStaticCRTRuntimeName(fn.Name) {
 			continue
 		}
 		if fn.Address != 0 {
@@ -964,6 +1116,9 @@ func expandBundleCallees(ctx context.Context, artifact *core.Artifact, parsed *a
 		included++
 		if item.depth < maxBundleCalleeDepth {
 			for _, nested := range directCallAndTailTargets(callee.IR, fnStarts, execRegions) {
+				queue = append(queue, queueItem{target: nested, depth: item.depth + 1})
+			}
+			for _, nested := range dataTableCodeTargets(callee.IR, artifact, fnStarts, execRegions) {
 				queue = append(queue, queueItem{target: nested, depth: item.depth + 1})
 			}
 		}

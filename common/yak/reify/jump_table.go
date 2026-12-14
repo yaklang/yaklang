@@ -17,13 +17,20 @@ import (
 type JumpTable struct {
 	Site         uint64   `json:"site"`
 	Base         uint64   `json:"base"`
+	RelBase      uint64   `json:"rel_base,omitempty"`
 	EntrySize    int      `json:"entry_size"`
+	EntryShift   uint     `json:"entry_shift,omitempty"`
 	Relative     bool     `json:"relative,omitempty"`
 	Function     uint64   `json:"function"`
 	FunctionName string   `json:"function_name,omitempty"`
 	Entries      []uint64 `json:"entries"`
 	Truncated    bool     `json:"truncated,omitempty"`
 	Note         string   `json:"note,omitempty"`
+	// Internal fields populated during LowIR recovery for CFG materialization.
+	indexValue core.ValueID
+	indexBits  uint16
+	blockID    core.BlockID
+	instPos    int
 }
 
 // JumpTables recovers the switch dispatch tables of the named functions, or of
@@ -151,10 +158,19 @@ func functionJumpTables(artifact *core.Artifact, registers core.RegisterModel, f
 			table := JumpTable{
 				Site:         instruction.Address,
 				Base:         probe.base,
+				RelBase:      probe.relBase,
 				EntrySize:    int(probe.entryBits) / 8,
+				EntryShift:   probe.entryShift,
 				Relative:     probe.relative,
 				Function:     function.Address,
 				FunctionName: function.Name,
+				indexValue:   probe.indexValue,
+				indexBits:    probe.indexBits,
+				blockID:      block.ID,
+				instPos:      position,
+			}
+			if table.Base == 0 && table.RelBase != 0 {
+				table.Base = table.RelBase
 			}
 			if table.EntrySize <= 0 {
 				continue
@@ -183,15 +199,37 @@ func functionJumpTables(artifact *core.Artifact, registers core.RegisterModel, f
 // followed by unrelated data, and a stray value must not become a target.
 func readJumpEntries(artifact *core.Artifact, table JumpTable, limit int) ([]uint64, bool) {
 	if limit < 2 {
-		limit = 4096
+		limit = 65536
+	}
+	if limit > 65536 {
+		limit = 65536
 	}
 	var order binary.ByteOrder = binary.LittleEndian
 	if artifact.Target.ByteOrder == core.BigEndian {
 		order = binary.BigEndian
 	}
-	entries := make([]uint64, 0, limit)
+	relBase := table.RelBase
+	if relBase == 0 {
+		relBase = table.Base
+	}
+	var relocByAddr map[uint64]uint64
+	if artifact.Image != nil && len(artifact.Image.Relocations) > 0 {
+		relocByAddr = make(map[uint64]uint64, len(artifact.Image.Relocations))
+		for _, r := range artifact.Image.Relocations {
+			if r.Address >= table.Base && r.Address < table.Base+uint64(limit*table.EntrySize) && r.Value != 0 {
+				relocByAddr[r.Address] = r.Value
+			}
+		}
+	}
+	entries := make([]uint64, 0, min(limit, 1024))
 	for position := 0; position < limit; position++ {
 		address := table.Base + uint64(position*table.EntrySize)
+		if relTarget, ok := relocByAddr[address]; ok {
+			if _, err := artifact.ExecutableRegionAt(relTarget, 1); err == nil {
+				entries = append(entries, relTarget)
+				continue
+			}
+		}
 		region, err := artifact.RegionAt(address, uint64(table.EntrySize))
 		if err != nil {
 			return entries, position < limit-1
@@ -204,28 +242,28 @@ func readJumpEntries(artifact *core.Artifact, table JumpTable, limit int) ([]uin
 		switch table.EntrySize {
 		case 1:
 			if table.Relative {
-				target = uint64(int64(int8(raw[0])) + int64(table.Base))
+				target = uint64((int64(int8(raw[0])) << table.EntryShift) + int64(relBase))
 			} else {
 				target = uint64(raw[0])
 			}
 		case 2:
 			v := order.Uint16(raw)
 			if table.Relative {
-				target = uint64(int64(int16(v)) + int64(table.Base))
+				target = uint64((int64(int16(v)) << table.EntryShift) + int64(relBase))
 			} else {
 				target = uint64(v)
 			}
 		case 4:
 			v := order.Uint32(raw)
 			if table.Relative {
-				target = uint64(int64(int32(v)) + int64(table.Base))
+				target = uint64((int64(int32(v)) << table.EntryShift) + int64(relBase))
 			} else {
 				target = uint64(v)
 			}
 		case 8:
 			v := order.Uint64(raw)
 			if table.Relative {
-				target = uint64(int64(v) + int64(table.Base))
+				target = uint64((int64(v) << table.EntryShift) + int64(relBase))
 			} else {
 				target = v
 			}
@@ -604,15 +642,46 @@ func (i *lowIRIndex) numeric(operand core.Operand) (uint64, bool) {
 
 // jumpTableProbe accumulates the facts one trace discovers.
 type jumpTableProbe struct {
-	base      uint64
-	stride    uint64
-	entryBits uint16
-	relative  bool
-	seenLoad  bool
+	base       uint64
+	relBase    uint64
+	stride     uint64
+	entryBits  uint16
+	entryShift uint
+	relative   bool
+	seenLoad   bool
+	indexValue core.ValueID
+	indexBits  uint16
 	// baseRegister records the base when its value is a register that the
 	// trace cannot fold. The caller then tries every constant write to it and
 	// keeps the one that forms a valid dispatch table.
 	baseRegister string
+}
+
+func (i *lowIRIndex) valueBits(id core.ValueID) uint16 {
+	if def, ok := i.defs[id]; ok {
+		if inst, ok := i.instruction(def.block, def.position); ok {
+			for _, res := range inst.Results {
+				if res.ID == id && res.Type.Bits > 0 {
+					return res.Type.Bits
+				}
+			}
+		}
+	}
+	return 64
+}
+
+func (i *lowIRIndex) recordIndex(probe *jumpTableProbe, id core.ValueID) {
+	if probe.indexValue == 0 && id != 0 {
+		probe.indexValue = id
+		probe.indexBits = i.valueBits(id)
+	}
+}
+
+func (i *lowIRIndex) setIndex(probe *jumpTableProbe, id core.ValueID) {
+	if id != 0 {
+		probe.indexValue = id
+		probe.indexBits = i.valueBits(id)
+	}
 }
 
 // trace walks from a jump operand to the table base. The path is short: a copy
@@ -622,10 +691,8 @@ func (i *lowIRIndex) trace(value core.ValueID, position int, probe *jumpTablePro
 	if depth > 48 {
 		return false
 	}
-	// The base and the entry width are the only facts a table needs. Stop as
-	// soon as both are known so the index computation of the load address is
-	// not mistaken for a second, smaller base.
-	if probe.base != 0 && probe.entryBits != 0 {
+	// Stop early only once base, entryBits, stride, AND unscaled indexValue are known.
+	if probe.base != 0 && probe.entryBits != 0 && probe.seenLoad && probe.stride != 0 && probe.indexValue != 0 {
 		return true
 	}
 	def, ok := i.defs[value]
@@ -673,11 +740,30 @@ func (i *lowIRIndex) trace(value core.ValueID, position int, probe *jumpTablePro
 		if leftOK && rightOK {
 			if constant, ok := i.operandConstant(instruction, 1); ok {
 				probe.stride = constant
+				if probe.seenLoad {
+					i.setIndex(probe, left)
+				}
 				return i.trace(left, position, probe, depth+1)
 			}
 			if constant, ok := i.operandConstant(instruction, 0); ok {
 				probe.stride = constant
+				if probe.seenLoad {
+					i.setIndex(probe, right)
+				}
 				return i.trace(right, position, probe, depth+1)
+			}
+		}
+	case core.OpShl:
+		left, leftOK := valueOperand(instruction, 0)
+		if leftOK {
+			if shift, ok := i.operandConstant(instruction, 1); ok && shift <= 8 {
+				if !probe.seenLoad {
+					probe.entryShift = uint(shift)
+				} else {
+					probe.stride = 1 << shift
+					i.setIndex(probe, left)
+				}
+				return i.trace(left, position, probe, depth+1)
 			}
 		}
 	case core.OpAdd:
@@ -685,15 +771,16 @@ func (i *lowIRIndex) trace(value core.ValueID, position int, probe *jumpTablePro
 		leftValue, leftOK := left.Value, left.Kind == core.OperandValue
 		rightValue, rightOK := right.Value, right.Kind == core.OperandValue
 		if !probe.seenLoad {
-			// Above the load this add either combines a loaded entry with the
-			// table base (relative table) or is already the address sum.
+			// Above the load this add combines a loaded entry (possibly shifted)
+			// with the relative base (which may differ from the table address,
+			// e.g. ARM64 adr xB + ldrsw [xT, xI, lsl #2]).
 			if leftOK && rightOK {
 				if value, ok := i.numeric(right); ok && i.reachesLoad(leftValue, 0) {
-					probe.base, probe.relative = value, true
+					probe.relBase, probe.relative = value, true
 					return i.trace(leftValue, position, probe, depth+1)
 				}
 				if value, ok := i.numeric(left); ok && i.reachesLoad(rightValue, 0) {
-					probe.base, probe.relative = value, true
+					probe.relBase, probe.relative = value, true
 					return i.trace(rightValue, position, probe, depth+1)
 				}
 				// The base is a register whose value is not a constant here.
@@ -713,7 +800,11 @@ func (i *lowIRIndex) trace(value core.ValueID, position int, probe *jumpTablePro
 				probe.base = value
 			}
 			if rightOK {
-				return i.trace(rightValue, position, probe, depth+1)
+				res := i.trace(rightValue, position, probe, depth+1)
+				if probe.seenLoad && probe.indexValue == 0 {
+					i.recordIndex(probe, rightValue)
+				}
+				return res
 			}
 			return true
 		}
@@ -722,11 +813,23 @@ func (i *lowIRIndex) trace(value core.ValueID, position int, probe *jumpTablePro
 				probe.base = value
 			}
 			if leftOK {
-				return i.trace(leftValue, position, probe, depth+1)
+				res := i.trace(leftValue, position, probe, depth+1)
+				if probe.seenLoad && probe.indexValue == 0 {
+					i.recordIndex(probe, leftValue)
+				}
+				return res
 			}
 			return true
 		}
 		if leftOK {
+			if probe.seenLoad && rightOK {
+				// One side may be a shifted/scaled index and the other the base.
+				if ok := i.trace(leftValue, position, probe, depth+1); ok {
+					_ = i.trace(rightValue, position, probe, depth+1)
+					return true
+				}
+				return i.trace(rightValue, position, probe, depth+1)
+			}
 			return i.trace(leftValue, position, probe, depth+1)
 		}
 	}
@@ -833,7 +936,7 @@ func (i *lowIRIndex) reachesLoad(value core.ValueID, depth int) bool {
 	switch instruction.Kind {
 	case core.OpLoad:
 		return true
-	case core.OpCopy, core.OpSignExtend, core.OpZeroExtend, core.OpTruncate:
+	case core.OpCopy, core.OpSignExtend, core.OpZeroExtend, core.OpTruncate, core.OpShl:
 		if operand, ok := valueOperand(instruction, 0); ok {
 			return i.reachesLoad(operand, depth+1)
 		}
@@ -914,6 +1017,16 @@ func (i *lowIRIndex) blockBound(block core.BlockID, position int) (int, bool) {
 	}
 	for index := position - 1; index >= 0; index-- {
 		instruction := instructions[index]
+		if instruction.Kind == core.OpULess || instruction.Kind == core.OpSLess {
+			for operand := 0; operand < len(instruction.Operands); operand++ {
+				value, ok := i.operandConstant(instruction, operand)
+				if !ok || value < 2 || value > 65536 {
+					continue
+				}
+				return int(value), true
+			}
+			continue
+		}
 		if instruction.Kind != core.OpIntrinsic || len(instruction.Operands) < 2 {
 			continue
 		}
@@ -1020,4 +1133,311 @@ func (i *lowIRIndex) registerAt(block core.BlockID, position int, register strin
 		return 0, false
 	}
 	return i.registerAt(previous, len(i.function.Blocks[blockPosition].Instructions), register, depth+1)
+}
+
+// materializeLowIRJumpTables resolves remaining indirect switch jumps across
+// all architectures (ARM64, ARM/Thumb-2, RISC-V, MIPS, PPC, Loong64, s390x,
+// and any x86 forms not handled at decode time) and rewrites each indirect
+// OpJump into explicit LowIR CFG branches so lowir2ssa and csource recover
+// every switch case arm instead of truncating at EmitReturn(nil).
+func materializeLowIRJumpTables(artifact *core.Artifact, ir *core.LowIR) {
+	if artifact == nil || ir == nil {
+		return
+	}
+	for fi := range ir.Functions {
+		fn := &ir.Functions[fi]
+		if !hasUnresolvedIndirectJump(*fn) {
+			continue
+		}
+		tables := functionJumpTables(artifact, ir.Registers, *fn)
+		if len(tables) == 0 {
+			continue
+		}
+		var maxBlockID core.BlockID
+		var maxValueID core.ValueID
+		for _, blk := range fn.Blocks {
+			if blk.ID > maxBlockID {
+				maxBlockID = blk.ID
+			}
+			for _, inst := range blk.Instructions {
+				for _, res := range inst.Results {
+					if res.ID > maxValueID {
+						maxValueID = res.ID
+					}
+				}
+			}
+		}
+		fnStart := fn.Address
+		fnEnd := fn.Address + fn.Size
+		for _, tbl := range tables {
+			if tbl.indexValue == 0 || len(tbl.Entries) < 2 {
+				continue
+			}
+			// Require every target to stay inside this function's decoded body.
+			allInside := true
+			for _, addr := range tbl.Entries {
+				if fnEnd > fnStart && (addr < fnStart || addr >= fnEnd) {
+					allInside = false
+					break
+				}
+			}
+			if !allInside {
+				continue
+			}
+			targetBlocks := make([]core.BlockID, len(tbl.Entries))
+			freq := make(map[core.BlockID]int, len(tbl.Entries))
+			okAll := true
+			for i, addr := range tbl.Entries {
+				bid, ok := ensureLowIRBlockAt(fn, addr, &maxBlockID)
+				if !ok {
+					okAll = false
+					break
+				}
+				targetBlocks[i] = bid
+				freq[bid]++
+			}
+			if !okAll {
+				continue
+			}
+			// Locate the indirect jump instruction (block index may shift after splits).
+			jmpBlkIdx, jmpInstIdx := -1, -1
+			for bi := range fn.Blocks {
+				blk := &fn.Blocks[bi]
+				if len(blk.Instructions) == 0 {
+					continue
+				}
+				last := blk.Instructions[len(blk.Instructions)-1]
+				if last.Kind == core.OpJump && len(last.Targets) == 0 && last.Address == tbl.Site {
+					jmpBlkIdx = bi
+					jmpInstIdx = len(blk.Instructions) - 1
+					break
+				}
+			}
+			if jmpBlkIdx < 0 {
+				continue
+			}
+			// Choose most frequent target as fallback arm.
+			var fallback core.BlockID
+			bestCount := -1
+			for i, bid := range targetBlocks {
+				if freq[bid] > bestCount || (freq[bid] == bestCount && i == len(targetBlocks)-1) {
+					bestCount = freq[bid]
+					fallback = bid
+				}
+			}
+			type caseArm struct {
+				index  uint64
+				target core.BlockID
+			}
+			arms := make([]caseArm, 0, len(targetBlocks))
+			for i, bid := range targetBlocks {
+				if bid != fallback {
+					arms = append(arms, caseArm{index: uint64(i), target: bid})
+				}
+			}
+			siteAddr := tbl.Site
+			if len(arms) == 0 {
+				fn.Blocks[jmpBlkIdx].Instructions[jmpInstIdx] = core.Instruction{
+					Kind:    core.OpJump,
+					Targets: []core.BlockID{fallback},
+					Address: siteAddr,
+				}
+				continue
+			}
+			keyBits := tbl.indexBits
+			if keyBits == 0 {
+				keyBits = 64
+			}
+			keyType := core.ValueType{Kind: core.TypeInteger, Bits: keyBits}
+			boolType := core.ValueType{Kind: core.TypeInteger, Bits: 1}
+			litBytes := func(v uint64) []byte {
+				n := int((keyBits + 7) / 8)
+				if n < 1 {
+					n = 8
+				}
+				var buf [8]byte
+				binary.LittleEndian.PutUint64(buf[:], v)
+				out := make([]byte, n)
+				copy(out, buf[:n])
+				return out
+			}
+			nextVal := func() core.ValueID {
+				maxValueID++
+				return maxValueID
+			}
+			nextBlk := func() core.BlockID {
+				maxBlockID++
+				return maxBlockID
+			}
+			// Strip the old indirect OpJump from the dispatch block.
+			fn.Blocks[jmpBlkIdx].Instructions = fn.Blocks[jmpBlkIdx].Instructions[:jmpInstIdx]
+			if len(arms) > 16 {
+				type treeNode struct {
+					blkIdx int
+					lo, hi int
+				}
+				q := []treeNode{{blkIdx: jmpBlkIdx, lo: 0, hi: len(arms)}}
+				for len(q) > 0 {
+					nd := q[0]
+					q = q[1:]
+					sub := arms[nd.lo:nd.hi]
+					if len(sub) == 1 {
+						cID := nextVal()
+						condID := nextVal()
+						fn.Blocks[nd.blkIdx].Instructions = append(fn.Blocks[nd.blkIdx].Instructions,
+							core.Instruction{
+								Kind:     core.OpConstant,
+								Operands: []core.Operand{{Kind: core.OperandConstant, Type: keyType, Literal: litBytes(sub[0].index)}},
+								Results:  []core.Value{{ID: cID, Type: keyType}},
+								Address:  siteAddr,
+							},
+							core.Instruction{
+								Kind: core.OpEqual,
+								Operands: []core.Operand{
+									{Kind: core.OperandValue, Type: keyType, Value: tbl.indexValue},
+									{Kind: core.OperandValue, Type: keyType, Value: cID},
+								},
+								Results: []core.Value{{ID: condID, Type: boolType}},
+								Address: siteAddr,
+							},
+							core.Instruction{
+								Kind:     core.OpBranch,
+								Operands: []core.Operand{{Kind: core.OperandValue, Type: boolType, Value: condID}},
+								Targets:  []core.BlockID{sub[0].target, fallback},
+								Address:  siteAddr,
+							},
+						)
+					} else {
+						mid := len(sub) / 2
+						cID := nextVal()
+						condID := nextVal()
+						leftID := nextBlk()
+						rightID := nextBlk()
+						fn.Blocks = append(fn.Blocks,
+							core.Block{ID: leftID, Address: siteAddr},
+							core.Block{ID: rightID, Address: siteAddr},
+						)
+						leftIdx := len(fn.Blocks) - 2
+						rightIdx := len(fn.Blocks) - 1
+						fn.Blocks[nd.blkIdx].Instructions = append(fn.Blocks[nd.blkIdx].Instructions,
+							core.Instruction{
+								Kind:     core.OpConstant,
+								Operands: []core.Operand{{Kind: core.OperandConstant, Type: keyType, Literal: litBytes(sub[mid].index)}},
+								Results:  []core.Value{{ID: cID, Type: keyType}},
+								Address:  siteAddr,
+							},
+							core.Instruction{
+								Kind: core.OpULess,
+								Operands: []core.Operand{
+									{Kind: core.OperandValue, Type: keyType, Value: tbl.indexValue},
+									{Kind: core.OperandValue, Type: keyType, Value: cID},
+								},
+								Results: []core.Value{{ID: condID, Type: boolType}},
+								Address: siteAddr,
+							},
+							core.Instruction{
+								Kind:     core.OpBranch,
+								Operands: []core.Operand{{Kind: core.OperandValue, Type: boolType, Value: condID}},
+								Targets:  []core.BlockID{leftID, rightID},
+								Address:  siteAddr,
+							},
+						)
+						q = append(q,
+							treeNode{blkIdx: leftIdx, lo: nd.lo, hi: nd.lo + mid},
+							treeNode{blkIdx: rightIdx, lo: nd.lo + mid, hi: nd.hi},
+						)
+					}
+				}
+			} else {
+				curIdx := jmpBlkIdx
+				for i, arm := range arms {
+					cID := nextVal()
+					condID := nextVal()
+					falseTarget := fallback
+					var nextIdx int
+					if i < len(arms)-1 {
+						nextID := nextBlk()
+						fn.Blocks = append(fn.Blocks, core.Block{ID: nextID, Address: siteAddr})
+						nextIdx = len(fn.Blocks) - 1
+						falseTarget = nextID
+					}
+					fn.Blocks[curIdx].Instructions = append(fn.Blocks[curIdx].Instructions,
+						core.Instruction{
+							Kind:     core.OpConstant,
+							Operands: []core.Operand{{Kind: core.OperandConstant, Type: keyType, Literal: litBytes(arm.index)}},
+							Results:  []core.Value{{ID: cID, Type: keyType}},
+							Address:  siteAddr,
+						},
+						core.Instruction{
+							Kind: core.OpEqual,
+							Operands: []core.Operand{
+								{Kind: core.OperandValue, Type: keyType, Value: tbl.indexValue},
+								{Kind: core.OperandValue, Type: keyType, Value: cID},
+							},
+							Results: []core.Value{{ID: condID, Type: boolType}},
+							Address: siteAddr,
+						},
+						core.Instruction{
+							Kind:     core.OpBranch,
+							Operands: []core.Operand{{Kind: core.OperandValue, Type: boolType, Value: condID}},
+							Targets:  []core.BlockID{arm.target, falseTarget},
+							Address:  siteAddr,
+						},
+					)
+					curIdx = nextIdx
+				}
+			}
+		}
+		if maxBlockID > ir.MaxBlockID {
+			ir.MaxBlockID = maxBlockID
+		}
+		if maxValueID > ir.MaxValueID {
+			ir.MaxValueID = maxValueID
+		}
+	}
+}
+
+func hasUnresolvedIndirectJump(fn core.Function) bool {
+	for _, blk := range fn.Blocks {
+		if len(blk.Instructions) == 0 {
+			continue
+		}
+		last := blk.Instructions[len(blk.Instructions)-1]
+		if last.Kind == core.OpJump && len(last.Targets) == 0 && len(last.Operands) > 0 && last.Operands[0].Kind == core.OperandValue {
+			return true
+		}
+	}
+	return false
+}
+
+func ensureLowIRBlockAt(fn *core.Function, addr uint64, maxBlockID *core.BlockID) (core.BlockID, bool) {
+	for _, blk := range fn.Blocks {
+		if blk.Address == addr {
+			return blk.ID, true
+		}
+	}
+	for bi := range fn.Blocks {
+		blk := &fn.Blocks[bi]
+		for ii := 1; ii < len(blk.Instructions); ii++ {
+			if blk.Instructions[ii].Address == addr {
+				*maxBlockID++
+				newID := *maxBlockID
+				tail := append([]core.Instruction(nil), blk.Instructions[ii:]...)
+				head := append([]core.Instruction(nil), blk.Instructions[:ii]...)
+				head = append(head, core.Instruction{
+					Kind:    core.OpJump,
+					Targets: []core.BlockID{newID},
+					Address: blk.Instructions[ii-1].Address,
+				})
+				blk.Instructions = head
+				fn.Blocks = append(fn.Blocks, core.Block{
+					ID:           newID,
+					Address:      addr,
+					Instructions: tail,
+				})
+				return newID, true
+			}
+		}
+	}
+	return 0, false
 }

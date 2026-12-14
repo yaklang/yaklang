@@ -8,14 +8,21 @@ import (
 )
 
 type inferFuncCache struct {
-	name   string
-	vals   []ssa.Value
-	rets   []*ssa.Return
-	active bool
+	name    string
+	vals    []ssa.Value
+	valByID map[int64]ssa.Value
+	rets    []*ssa.Return
+	active  bool
 }
 
 func collectInferFunc(function *ssa.Function) inferFuncCache {
-	cf := inferFuncCache{name: function.GetName(), active: true}
+	valByID := make(map[int64]ssa.Value, len(function.Blocks)*4+len(function.Params))
+	cf := inferFuncCache{name: function.GetName(), valByID: valByID, active: true}
+	for _, id := range function.Params {
+		if v, ok := function.GetValueById(id); ok && v != nil {
+			valByID[id] = v
+		}
+	}
 	for _, blockID := range function.Blocks {
 		block, ok := function.GetBasicBlockByID(blockID)
 		if !ok || block == nil {
@@ -25,6 +32,7 @@ func collectInferFunc(function *ssa.Function) inferFuncCache {
 			if instruction, ok := function.GetInstructionById(id); ok && instruction != nil {
 				if value, ok := ssa.ToValue(instruction); ok && value != nil {
 					cf.vals = append(cf.vals, value)
+					valByID[id] = value
 				}
 			}
 		}
@@ -35,6 +43,7 @@ func collectInferFunc(function *ssa.Function) inferFuncCache {
 				}
 				if value, ok := ssa.ToValue(instruction); ok && value != nil {
 					cf.vals = append(cf.vals, value)
+					valByID[id] = value
 				}
 			}
 		}
@@ -42,10 +51,28 @@ func collectInferFunc(function *ssa.Function) inferFuncCache {
 	return cf
 }
 
-func cachedReturnsPointer(rets []*ssa.Return) bool {
+func lookupInferValue(valByID map[int64]ssa.Value, inst ssa.Instruction, id int64) ssa.Value {
+	if id <= 0 {
+		return nil
+	}
+	if valByID != nil {
+		if v, ok := valByID[id]; ok {
+			return v
+		}
+	}
+	if v, ok := inst.GetValueById(id); ok && v != nil {
+		if valByID != nil {
+			valByID[id] = v
+		}
+		return v
+	}
+	return nil
+}
+
+func cachedReturnsPointer(rets []*ssa.Return, valByID map[int64]ssa.Value) bool {
 	for _, ret := range rets {
-		for _, item := range ret.GetValues() {
-			if isPointerType(item.GetType()) {
+		for _, id := range ret.Results {
+			if item := lookupInferValue(valByID, ret, id); item != nil && isPointerType(item.GetType()) {
 				return true
 			}
 		}
@@ -53,11 +80,11 @@ func cachedReturnsPointer(rets []*ssa.Return) bool {
 	return false
 }
 
-func markCachedReturnNulls(rets []*ssa.Return) bool {
+func markCachedReturnNulls(rets []*ssa.Return, valByID map[int64]ssa.Value) bool {
 	changed := false
 	for _, ret := range rets {
-		for _, item := range ret.GetValues() {
-			if setPointer(item) {
+		for _, id := range ret.Results {
+			if item := lookupInferValue(valByID, ret, id); item != nil && setPointer(item) {
 				changed = true
 			}
 		}
@@ -80,17 +107,17 @@ func runInferRounds(funcs []inferFuncCache, localPtrs map[string]bool, sharedRet
 			}
 			fnChanged := false
 			isPtr := localPtrs[cf.name] || (sharedReturnsPtr != nil && sharedReturnsPtr(cf.name))
-			if !isPtr && cachedReturnsPointer(cf.rets) {
+			if !isPtr && cachedReturnsPointer(cf.rets, cf.valByID) {
 				localPtrs[cf.name] = true
 				isPtr = true
 				ptrSetGrew = true
 				fnChanged = true
 			}
-			if isPtr && markCachedReturnNulls(cf.rets) {
+			if isPtr && markCachedReturnNulls(cf.rets, cf.valByID) {
 				fnChanged = true
 			}
 			for _, value := range cf.vals {
-				if inferValueWith(value, localPtrs, sharedReturnsPtr) {
+				if inferValueCached(value, cf.valByID, localPtrs, sharedReturnsPtr) {
 					fnChanged = true
 					changed++
 				}
@@ -131,28 +158,38 @@ func InferTypes(program *ssa.Program) int {
 }
 
 func inferValueWith(value ssa.Value, localPtrs map[string]bool, sharedReturnsPtr func(string) bool) bool {
+	return inferValueCached(value, nil, localPtrs, sharedReturnsPtr)
+}
+
+func inferValueCached(value ssa.Value, valByID map[int64]ssa.Value, localPtrs map[string]bool, sharedReturnsPtr func(string) bool) bool {
 	changed := false
 	switch typed := value.(type) {
 	case *ssa.Call:
 		if typed == nil {
 			return false
 		}
-		name := callName(typed)
+		name := ""
+		if callee := lookupInferValue(valByID, typed, typed.Method); callee != nil {
+			name = callee.GetName()
+		}
 		definition, known := symbol.Lookup(name)
 		if known {
 			if definition.Return.IsPointer() && setPointer(typed) {
 				changed = true
 			}
-			args := typed.GetValuesByIDs(typed.Args)
-			for index, arg := range args {
-				if index >= len(definition.Params) {
-					break
+			limit := len(typed.Args)
+			if len(definition.Params) < limit {
+				limit = len(definition.Params)
+			}
+			for index := 0; index < limit; index++ {
+				if !definition.Params[index].Type.IsPointer() {
+					continue
 				}
-				if definition.Params[index].Type.IsPointer() && setPointer(arg) {
+				if arg := lookupInferValue(valByID, typed, typed.Args[index]); arg != nil && setPointer(arg) {
 					changed = true
 				}
 			}
-		} else if (localPtrs[name] || (sharedReturnsPtr != nil && sharedReturnsPtr(name))) && setPointer(typed) {
+		} else if name != "" && (localPtrs[name] || (sharedReturnsPtr != nil && sharedReturnsPtr(name))) && setPointer(typed) {
 			changed = true
 		}
 	case *ssa.BinOp:
@@ -160,18 +197,29 @@ func inferValueWith(value ssa.Value, localPtrs map[string]bool, sharedReturnsPtr
 			return false
 		}
 		if typed.Op == ssa.OpAdd || typed.Op == ssa.OpSub {
-			if isPointerValueByID(typed, typed.X) || isPointerValueByID(typed, typed.Y) {
-				if setPointer(typed) {
+			if !isPointerType(typed.GetType()) {
+				vx := lookupInferValue(valByID, typed, typed.X)
+				if (vx != nil && isPointerType(vx.GetType())) || func() bool {
+					vy := lookupInferValue(valByID, typed, typed.Y)
+					return vy != nil && isPointerType(vy.GetType())
+				}() {
+					if setPointer(typed) {
+						changed = true
+					}
+				}
+			}
+		} else if typed.Op == ssa.OpEq || typed.Op == ssa.OpNotEq {
+			vx := lookupInferValue(valByID, typed, typed.X)
+			vy := lookupInferValue(valByID, typed, typed.Y)
+			if vx != nil && isPointerType(vx.GetType()) && vy != nil {
+				if c, ok := ssa.ToConstInst(vy); ok && c != nil && isZeroConstant(c) && setPointer(c) {
 					changed = true
 				}
 			}
-		}
-		if typed.Op == ssa.OpEq || typed.Op == ssa.OpNotEq {
-			if isPointerValueByID(typed, typed.X) && setZeroPointerByID(typed, typed.Y) {
-				changed = true
-			}
-			if isPointerValueByID(typed, typed.Y) && setZeroPointerByID(typed, typed.X) {
-				changed = true
+			if vy != nil && isPointerType(vy.GetType()) && vx != nil {
+				if c, ok := ssa.ToConstInst(vx); ok && c != nil && isZeroConstant(c) && setPointer(c) {
+					changed = true
+				}
 			}
 		}
 	case *ssa.UnOp:
@@ -182,19 +230,21 @@ func inferValueWith(value ssa.Value, localPtrs map[string]bool, sharedReturnsPtr
 		if typed == nil {
 			return false
 		}
-		values := typed.GetValues()
 		pointer := isPointerType(typed.GetType())
-		for _, item := range values {
-			if isPointerType(item.GetType()) {
-				pointer = true
+		if !pointer {
+			for _, edgeID := range typed.Edge {
+				if item := lookupInferValue(valByID, typed, edgeID); item != nil && isPointerType(item.GetType()) {
+					pointer = true
+					break
+				}
 			}
 		}
 		if pointer {
 			if setPointer(typed) {
 				changed = true
 			}
-			for _, item := range values {
-				if setPointer(item) {
+			for _, edgeID := range typed.Edge {
+				if item := lookupInferValue(valByID, typed, edgeID); item != nil && setPointer(item) {
 					changed = true
 				}
 			}
@@ -207,7 +257,7 @@ func inferValueWith(value ssa.Value, localPtrs map[string]bool, sharedReturnsPtr
 			if setPointer(typed) {
 				changed = true
 			}
-			if inner, ok := typed.GetValueById(typed.Value); ok && inner != nil && setPointer(inner) {
+			if inner := lookupInferValue(valByID, typed, typed.Value); inner != nil && setPointer(inner) {
 				changed = true
 			}
 		}

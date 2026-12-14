@@ -12,6 +12,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/yaklang/yaklang/common/yak/reify/core"
@@ -417,16 +418,30 @@ func sanitizeCIdentifier(name string) string {
 	return result
 }
 
+var (
+	cTypeVoid     = &CType{Kind: TypeVoid}
+	cTypeVoidPtr4 = &CType{Kind: TypePointer, Elem: cTypeVoid, Size: 4}
+	cTypeVoidPtr8 = &CType{Kind: TypePointer, Elem: cTypeVoid, Size: 8}
+	cTypeI8       = &CType{Kind: TypeInt, Bits: 8, Size: 1, Signed: true}
+	cTypeI16      = &CType{Kind: TypeInt, Bits: 16, Size: 2, Signed: true}
+	cTypeI32      = &CType{Kind: TypeInt, Bits: 32, Size: 4, Signed: true}
+	cTypeI64      = &CType{Kind: TypeInt, Bits: 64, Size: 8, Signed: true}
+	cTypeU8       = &CType{Kind: TypeUInt, Bits: 8, Size: 1}
+	cTypeU16      = &CType{Kind: TypeUInt, Bits: 16, Size: 2}
+	cTypeU32      = &CType{Kind: TypeUInt, Bits: 32, Size: 4}
+	cTypeU64      = &CType{Kind: TypeUInt, Bits: 64, Size: 8}
+)
+
 func scalarType(size int64) *CType {
 	switch size {
 	case 1:
-		return &CType{Kind: TypeInt, Bits: 8, Size: 1, Signed: true}
+		return cTypeI8
 	case 2:
-		return &CType{Kind: TypeInt, Bits: 16, Size: 2, Signed: true}
+		return cTypeI16
 	case 4:
-		return &CType{Kind: TypeInt, Bits: 32, Size: 4, Signed: true}
+		return cTypeI32
 	default:
-		return &CType{Kind: TypeInt, Bits: 64, Size: 8, Signed: true}
+		return cTypeI64
 	}
 }
 
@@ -918,26 +933,26 @@ func (l *dwarfLoader) convertDepth(raw dwarf.Type, offset dwarf.Offset, depth in
 func signedType(size int64) *CType {
 	switch size {
 	case 1:
-		return &CType{Kind: TypeInt, Bits: 8, Size: 1, Signed: true}
+		return cTypeI8
 	case 2:
-		return &CType{Kind: TypeInt, Bits: 16, Size: 2, Signed: true}
+		return cTypeI16
 	case 4:
-		return &CType{Kind: TypeInt, Bits: 32, Size: 4, Signed: true}
+		return cTypeI32
 	default:
-		return &CType{Kind: TypeInt, Bits: 64, Size: 8, Signed: true}
+		return cTypeI64
 	}
 }
 
 func unsignedType(size int64) *CType {
 	switch size {
 	case 1:
-		return &CType{Kind: TypeUInt, Bits: 8, Size: 1}
+		return cTypeU8
 	case 2:
-		return &CType{Kind: TypeUInt, Bits: 16, Size: 2}
+		return cTypeU16
 	case 4:
-		return &CType{Kind: TypeUInt, Bits: 32, Size: 4}
+		return cTypeU32
 	default:
-		return &CType{Kind: TypeUInt, Bits: 64, Size: 8}
+		return cTypeU64
 	}
 }
 
@@ -1275,6 +1290,56 @@ func (p *platform) fallbackExterns() map[string][]*Local {
 		"__iob_func":                  {},
 		"__stdio_common_vfwprintf":    {{Name: "options", Type: size()}, {Name: "stream", Type: voidPointer()}, {Name: "format", Type: voidPointer()}, {Name: "locale", Type: voidPointer()}, {Name: "ap", Type: voidPointer()}},
 		"__stdio_common_vsnwprintf_s": {{Name: "options", Type: size()}, {Name: "buf", Type: voidPointer()}, {Name: "bufcnt", Type: size()}, {Name: "maxcnt", Type: size()}, {Name: "format", Type: voidPointer()}, {Name: "locale", Type: voidPointer()}, {Name: "ap", Type: voidPointer()}},
+		"__stdio_common_vfprintf":     {{Name: "options", Type: size()}, {Name: "stream", Type: voidPointer()}, {Name: "format", Type: charPointer()}, {Name: "locale", Type: voidPointer()}, {Name: "ap", Type: voidPointer()}},
+		"__stdio_common_vfprintf_s":   {{Name: "options", Type: size()}, {Name: "stream", Type: voidPointer()}, {Name: "format", Type: charPointer()}, {Name: "locale", Type: voidPointer()}, {Name: "ap", Type: voidPointer()}},
+		"__stdio_common_vfprintf_p":   {{Name: "options", Type: size()}, {Name: "stream", Type: voidPointer()}, {Name: "format", Type: charPointer()}, {Name: "locale", Type: voidPointer()}, {Name: "ap", Type: voidPointer()}},
+		"__stdio_common_vsprintf":     {{Name: "options", Type: size()}, {Name: "buf", Type: charPointer()}, {Name: "bufcnt", Type: size()}, {Name: "format", Type: charPointer()}, {Name: "locale", Type: voidPointer()}, {Name: "ap", Type: voidPointer()}},
+		"__stdio_common_vsprintf_s":   {{Name: "options", Type: size()}, {Name: "buf", Type: charPointer()}, {Name: "bufcnt", Type: size()}, {Name: "format", Type: charPointer()}, {Name: "locale", Type: voidPointer()}, {Name: "ap", Type: voidPointer()}},
+		"__stdio_common_vsnprintf_s":  {{Name: "options", Type: size()}, {Name: "buf", Type: charPointer()}, {Name: "bufcnt", Type: size()}, {Name: "maxcnt", Type: size()}, {Name: "format", Type: charPointer()}, {Name: "locale", Type: voidPointer()}, {Name: "ap", Type: voidPointer()}},
+		"__stdio_common_vfscanf":      {{Name: "options", Type: size()}, {Name: "stream", Type: voidPointer()}, {Name: "format", Type: charPointer()}, {Name: "locale", Type: voidPointer()}, {Name: "ap", Type: voidPointer()}},
+		"__stdio_common_vsscanf":      {{Name: "options", Type: size()}, {Name: "buf", Type: charPointer()}, {Name: "bufcnt", Type: size()}, {Name: "format", Type: charPointer()}, {Name: "locale", Type: voidPointer()}, {Name: "ap", Type: voidPointer()}},
+		"__stdio_common_vswprintf":    {{Name: "options", Type: size()}, {Name: "buf", Type: voidPointer()}, {Name: "bufcnt", Type: size()}, {Name: "format", Type: voidPointer()}, {Name: "locale", Type: voidPointer()}, {Name: "ap", Type: voidPointer()}},
+		"__stdio_common_vswprintf_s":  {{Name: "options", Type: size()}, {Name: "buf", Type: voidPointer()}, {Name: "bufcnt", Type: size()}, {Name: "format", Type: voidPointer()}, {Name: "locale", Type: voidPointer()}, {Name: "ap", Type: voidPointer()}},
+		"__stdio_common_vfwscanf":     {{Name: "options", Type: size()}, {Name: "stream", Type: voidPointer()}, {Name: "format", Type: voidPointer()}, {Name: "locale", Type: voidPointer()}, {Name: "ap", Type: voidPointer()}},
+		"__stdio_common_vswscanf":     {{Name: "options", Type: size()}, {Name: "buf", Type: voidPointer()}, {Name: "bufcnt", Type: size()}, {Name: "format", Type: voidPointer()}, {Name: "locale", Type: voidPointer()}, {Name: "ap", Type: voidPointer()}},
+		"__printf_chk":                {{Name: "flag", Type: i32()}, {Name: "format", Type: charPointer()}},
+		"__fprintf_chk":               {{Name: "stream", Type: voidPointer()}, {Name: "flag", Type: i32()}, {Name: "format", Type: charPointer()}},
+		"__sprintf_chk":               {{Name: "dst", Type: charPointer()}, {Name: "flag", Type: i32()}, {Name: "dstlen", Type: size()}, {Name: "format", Type: charPointer()}},
+		"__snprintf_chk":              {{Name: "dst", Type: charPointer()}, {Name: "maxlen", Type: size()}, {Name: "flag", Type: i32()}, {Name: "dstlen", Type: size()}, {Name: "format", Type: charPointer()}},
+		"__vprintf_chk":               {{Name: "flag", Type: i32()}, {Name: "format", Type: charPointer()}, {Name: "ap", Type: voidPointer()}},
+		"__vfprintf_chk":              {{Name: "stream", Type: voidPointer()}, {Name: "flag", Type: i32()}, {Name: "format", Type: charPointer()}, {Name: "ap", Type: voidPointer()}},
+		"__vsprintf_chk":              {{Name: "dst", Type: charPointer()}, {Name: "flag", Type: i32()}, {Name: "dstlen", Type: size()}, {Name: "format", Type: charPointer()}, {Name: "ap", Type: voidPointer()}},
+		"__vsnprintf_chk":             {{Name: "dst", Type: charPointer()}, {Name: "maxlen", Type: size()}, {Name: "flag", Type: i32()}, {Name: "dstlen", Type: size()}, {Name: "format", Type: charPointer()}, {Name: "ap", Type: voidPointer()}},
+		"__isoc99_scanf":              {{Name: "format", Type: charPointer()}},
+		"__isoc99_fscanf":             {{Name: "stream", Type: voidPointer()}, {Name: "format", Type: charPointer()}},
+		"__isoc99_sscanf":             {{Name: "src", Type: charPointer()}, {Name: "format", Type: charPointer()}},
+		"__isoc23_scanf":              {{Name: "format", Type: charPointer()}},
+		"__isoc23_fscanf":             {{Name: "stream", Type: voidPointer()}, {Name: "format", Type: charPointer()}},
+		"__isoc23_sscanf":             {{Name: "src", Type: charPointer()}, {Name: "format", Type: charPointer()}},
+		"__isoc23_strtol":             {{Name: "s", Type: charPointer()}, {Name: "end", Type: voidPointer()}, {Name: "base", Type: i32()}},
+		"__isoc23_strtoul":            {{Name: "s", Type: charPointer()}, {Name: "end", Type: voidPointer()}, {Name: "base", Type: i32()}},
+		"__isoc23_strtoll":            {{Name: "s", Type: charPointer()}, {Name: "end", Type: voidPointer()}, {Name: "base", Type: i32()}},
+		"__isoc23_strtoull":           {{Name: "s", Type: charPointer()}, {Name: "end", Type: voidPointer()}, {Name: "base", Type: i32()}},
+		"bcmp":                        {{Name: "left", Type: voidPointer()}, {Name: "right", Type: voidPointer()}, {Name: "count", Type: size()}},
+		"bcopy":                       {{Name: "src", Type: voidPointer()}, {Name: "dst", Type: voidPointer()}, {Name: "count", Type: size()}},
+		"bzero":                       {{Name: "dst", Type: voidPointer()}, {Name: "count", Type: size()}},
+		"explicit_bzero":              {{Name: "dst", Type: voidPointer()}, {Name: "count", Type: size()}},
+		"ffs":                         {{Name: "i", Type: i32()}},
+		"index":                       {{Name: "s", Type: charPointer()}, {Name: "ch", Type: i32()}},
+		"rindex":                      {{Name: "s", Type: charPointer()}, {Name: "ch", Type: i32()}},
+		"stpcpy":                      {{Name: "dst", Type: charPointer()}, {Name: "src", Type: charPointer()}},
+		"stpncpy":                     {{Name: "dst", Type: charPointer()}, {Name: "src", Type: charPointer()}, {Name: "count", Type: size()}},
+		"strndup":                     {{Name: "s", Type: charPointer()}, {Name: "count", Type: size()}},
+		"strlcpy":                     {{Name: "dst", Type: charPointer()}, {Name: "src", Type: charPointer()}, {Name: "count", Type: size()}},
+		"strlcat":                     {{Name: "dst", Type: charPointer()}, {Name: "src", Type: charPointer()}, {Name: "count", Type: size()}},
+		"mempcpy":                     {{Name: "dst", Type: voidPointer()}, {Name: "src", Type: voidPointer()}, {Name: "count", Type: size()}},
+		"__memcpy_chk":                {{Name: "dst", Type: voidPointer()}, {Name: "src", Type: voidPointer()}, {Name: "count", Type: size()}, {Name: "dstlen", Type: size()}},
+		"__memmove_chk":               {{Name: "dst", Type: voidPointer()}, {Name: "src", Type: voidPointer()}, {Name: "count", Type: size()}, {Name: "dstlen", Type: size()}},
+		"__memset_chk":                {{Name: "dst", Type: voidPointer()}, {Name: "value", Type: i32()}, {Name: "count", Type: size()}, {Name: "dstlen", Type: size()}},
+		"__strcpy_chk":                {{Name: "dst", Type: charPointer()}, {Name: "src", Type: charPointer()}, {Name: "dstlen", Type: size()}},
+		"__strncpy_chk":               {{Name: "dst", Type: charPointer()}, {Name: "src", Type: charPointer()}, {Name: "count", Type: size()}, {Name: "dstlen", Type: size()}},
+		"__strcat_chk":                {{Name: "dst", Type: charPointer()}, {Name: "src", Type: charPointer()}, {Name: "dstlen", Type: size()}},
+		"__strncat_chk":               {{Name: "dst", Type: charPointer()}, {Name: "src", Type: charPointer()}, {Name: "count", Type: size()}, {Name: "dstlen", Type: size()}},
 		"unlink":                      {{Name: "path", Type: charPointer()}},
 		"_unlink":                     {{Name: "path", Type: charPointer()}},
 		"memccpy":                     {{Name: "dst", Type: voidPointer()}, {Name: "src", Type: voidPointer()}, {Name: "ch", Type: i32()}, {Name: "count", Type: size()}},
@@ -1411,7 +1476,7 @@ func Declare(t *CType, name string) string {
 	}
 	switch t.Kind {
 	case TypeArray:
-		return Declare(t.Elem, fmt.Sprintf("%s[%d]", name, t.Len))
+		return Declare(t.Elem, name+"["+strconv.FormatInt(t.Len, 10)+"]")
 	case TypePointer:
 		if t.Elem != nil && t.Elem.Kind == TypeFunc {
 			return "void *" + name

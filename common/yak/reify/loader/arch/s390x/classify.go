@@ -87,6 +87,20 @@ func isTerminator(name string) bool {
 	return false
 }
 
+// isUnconditionalTerminator reports whether inst unconditionally transfers
+// control without falling through (requiring condition mask 15 on masked
+// branches such as brc/brcl/bcr/bc/j/jg).
+func isUnconditionalTerminator(inst s390xasm.Inst) bool {
+	name := nameOf(inst.Op)
+	switch name {
+	case "br", "svc", "trap2", "trap4", "lpsw", "lpswe":
+		return true
+	case "brc", "brcl", "bcr", "bc", "j", "jg":
+		return maskOf(instruction{inst: inst}) == 15
+	}
+	return false
+}
+
 // isSystemLike reports whether the mnemonic is a system or serialization
 // operation that has no data-flow model.
 func isSystemLike(name string) bool {

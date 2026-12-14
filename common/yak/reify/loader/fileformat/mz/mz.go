@@ -168,6 +168,7 @@ func loadMZ(reader *core.ByteReader, target core.Target) (*core.Artifact, error)
 	initialSS := uint64(order.Uint16(header[14:]))
 	initialSP := order.Uint16(header[16:])
 	initialIP := uint64(order.Uint16(header[20:]))
+	initialCS := int16(order.Uint16(header[22:]))
 	relocationOffset := uint64(order.Uint16(header[24:]))
 
 	if pages == 0 || headerSize == 0 {
@@ -179,7 +180,13 @@ func loadMZ(reader *core.ByteReader, target core.Target) (*core.Artifact, error)
 	if lastPage == 0 {
 		fileSize = uint64(pages) * 512
 	}
-	if limit := uint64(reader.Size()); fileSize > limit {
+	limit := uint64(reader.Size())
+	if fileSize > limit {
+		fileSize = limit
+	} else if pages == 1 && lastPage > 0 && fileSize < limit && limit <= 64<<10 {
+		// Handcrafted single-page DOS MZ images occasionally under-report e_cblp
+		// relative to their assembled payload; map the full file so trailing
+		// helper routines stay reachable.
 		fileSize = limit
 	}
 	if headerSize >= fileSize {
@@ -199,9 +206,14 @@ func loadMZ(reader *core.ByteReader, target core.Target) (*core.Artifact, error)
 			Flags:          0x5,
 		}},
 	}
-	// The entry point is CS:IP. The segment registers are relocated at load
-	// time, so only the offset is a stable image address.
+	// The entry point is CS:IP relative to the load module base.
 	entry := initialIP
+	if initialCS != 0 {
+		linear := int64(initialCS)*16 + int64(initialIP)
+		if linear >= 0 && uint64(linear) < imageSize {
+			entry = uint64(linear)
+		}
+	}
 	image.Entry = &entry
 	if relocations > 0 && relocationOffset > 0 && relocationOffset < fileSize {
 		image.Symbols = append(image.Symbols, relocationSymbols(reader, relocationOffset, relocations)...)

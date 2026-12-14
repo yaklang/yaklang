@@ -31,14 +31,87 @@ func (Rust) Detect(a *core.Artifact) *core.LanguageReport {
 			break
 		}
 	}
+	// Stripped Rust binaries remove .symtab, leaving either dynamic Rust runtime
+	// imports or Rust stdlib/panic markers in read-only data. Skip this fallback
+	// if an embedded JS runtime section is present so Bun/Deno/Node SEA remain C.
+	if len(report.Evidence) == 0 && !hasEmbeddedRuntimeSection(a) {
+		for _, s := range a.Image.Symbols {
+			switch s.Name {
+			case "rust_begin_unwind", "rust_eh_personality", "__rust_alloc", "__rust_dealloc", "rust_panic":
+				report.Confidence = core.ConfidenceLikely
+				report.Evidence = append(report.Evidence, core.LanguageEvidence{Source: "runtime-symbol", Detail: s.Name})
+			}
+			if len(report.Evidence) > 0 {
+				break
+			}
+		}
+	}
+	if len(report.Evidence) == 0 && !hasEmbeddedRuntimeSection(a) {
+		if detail, ok := rustRodataEvidence(a); ok {
+			report.Confidence = core.ConfidenceLikely
+			report.Evidence = append(report.Evidence, core.LanguageEvidence{Source: "rodata", Detail: detail})
+		}
+	}
 	// A .comment line proves that a Rust object was linked, not that the host
-	// image is Rust: git and Bun both record rustc for one dependency. Only a
-	// decoded Rust symbol selects this layer.
+	// image is Rust: git and Bun both record rustc for one dependency.
 	if len(report.Evidence) == 0 {
 		return nil
 	}
 	report.Runtime, _ = CompilerVersion(a)
 	return report
+}
+
+func hasEmbeddedRuntimeSection(a *core.Artifact) bool {
+	if a == nil || a.Image == nil {
+		return false
+	}
+	for _, sec := range a.Image.Sections {
+		switch sec.Name {
+		case ".bun", ".bun_builtins", ".sea", ".node_sea", ".nodejs", ".deno":
+			return true
+		}
+	}
+	return false
+}
+
+func rustRodataEvidence(a *core.Artifact) (string, bool) {
+	if a == nil || a.Image == nil || a.Reader == nil {
+		return "", false
+	}
+	// Strong markers emitted by rustc / libstd / libcore in stripped binaries.
+	markers := [][]byte{
+		[]byte("library/std/src/"),
+		[]byte("library/core/src/"),
+		[]byte("rust_begin_unwind"),
+		[]byte("RUST_BACKTRACE"),
+		[]byte("called `Option::unwrap()` on a `None` value"),
+		[]byte("called `Result::unwrap()` on an `Err` value"),
+	}
+	const maxScanPerSection = 4 << 20
+	for _, section := range a.Image.Sections {
+		if section.FileSize == 0 {
+			continue
+		}
+		switch section.Name {
+		case ".rodata", ".rdata", "__TEXT,__cstring", "__TEXT,__const":
+		default:
+			continue
+		}
+		size := section.FileSize
+		if size > maxScanPerSection {
+			size = maxScanPerSection
+		}
+		data, err := a.Reader.Bytes(section.FileOffset, size)
+		if err != nil {
+			continue
+		}
+		for _, m := range markers {
+			if bytes.Contains(data, m) {
+				return string(m), true
+			}
+		}
+	}
+	return "", false
 }
 
 // CompilerVersion reads the rustc version from .comment. It is available even

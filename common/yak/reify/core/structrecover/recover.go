@@ -271,15 +271,24 @@ func newUnionFind() *unionFind {
 
 func (u *unionFind) find(id int64) int64 {
 	parent, ok := u.parent[id]
-	if !ok {
-		u.parent[id] = id
+	if !ok || parent == id {
 		return id
 	}
-	if parent == id {
-		return id
+	root := parent
+	for {
+		next, exists := u.parent[root]
+		if !exists || next == root {
+			break
+		}
+		root = next
 	}
-	root := u.find(parent)
-	u.parent[id] = root
+	// Iterative path compression: point every visited node directly at root.
+	cur := id
+	for cur != root {
+		next := u.parent[cur]
+		u.parent[cur] = root
+		cur = next
+	}
 	return root
 }
 
@@ -291,6 +300,9 @@ func (u *unionFind) union(left, right int64) {
 	// Keep the smaller id as the root so the result is deterministic.
 	if left > right {
 		left, right = right, left
+	}
+	if _, ok := u.parent[left]; !ok {
+		u.parent[left] = left
 	}
 	u.parent[right] = left
 	u.version++
@@ -2309,10 +2321,8 @@ func (r *recovery) resolveIDUncached(id int64, depth int) (address, bool) {
 		return address{base: id, offset: 0, ok: true}, true
 	}
 	if binop, ok := ssa.ToBinOp(value); ok {
-		_, left := r.valueOf(binop.X)
-		_, right := r.valueOf(binop.Y)
-		switch binop.Op {
-		case ssa.OpAdd, ssa.OpSub:
+		if binop.Op == ssa.OpAdd || binop.Op == ssa.OpSub {
+			_, right := r.valueOf(binop.Y)
 			if literal, ok := constOf(right); ok {
 				if inner, ok := r.resolveID(binop.X, depth+1); ok {
 					if binop.Op == ssa.OpSub {
@@ -2325,6 +2335,7 @@ func (r *recovery) resolveIDUncached(id int64, depth int) (address, bool) {
 				}
 			}
 			if binop.Op == ssa.OpAdd {
+				_, left := r.valueOf(binop.X)
 				if literal, ok := constOf(left); ok {
 					if inner, ok := r.resolveID(binop.Y, depth+1); ok {
 						inner.offset += literal

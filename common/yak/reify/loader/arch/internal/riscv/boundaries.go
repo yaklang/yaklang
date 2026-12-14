@@ -79,7 +79,13 @@ func discoverBoundaries(profile Profile, reader *core.ByteReader, hints core.Bou
 		}
 	}
 	scanner.finishRanges()
+	beforeScan := len(scanner.entries)
 	scanner.addTailScan()
+	if !hints.Budgeted && len(scanner.entries) > beforeScan {
+		if err := scanner.walkDirectCalls(); err != nil {
+			return core.BoundaryResult{}, err
+		}
+	}
 	scanner.finishRanges()
 
 	functions := make([]core.FunctionBoundary, 0, len(scanner.entries))
@@ -371,45 +377,113 @@ func (s *boundaryScanner) addTailScan() {
 	for _, region := range s.hints.ExecSections {
 		start := region.Address
 		end := region.Address + region.Size
+		cursor := start
 		for _, function := range covered {
 			if function.Address < start || function.Address >= end {
 				continue
+			}
+			if function.Address > cursor {
+				s.scanGap(cursor, function.Address)
 			}
 			funcEnd := function.Address + function.Size
 			if funcEnd > end {
 				funcEnd = end
 			}
-			if funcEnd > start {
-				start = funcEnd
+			if funcEnd > cursor {
+				cursor = funcEnd
 			}
 		}
-		s.scanGap(start, end)
+		if cursor < end {
+			s.scanGap(cursor, end)
+		}
 	}
 }
 
 func (s *boundaryScanner) scanGap(start, end uint64) {
-	for address := start; address+4 <= end; {
+	afterBoundary := true
+	steps := 0
+	for address := start; address+2 <= end; {
+		steps++
+		if steps&255 == 0 && s.hints.Context != nil && s.hints.Context.Err() != nil {
+			return
+		}
 		inst, size, ok := s.decode(address)
 		if !ok {
+			afterBoundary = true
 			address += 2
 			continue
 		}
-		if !plausibleFunctionStart(inst.Op) {
+		name := opName(inst.Op)
+		if name == "nop" || name == "c.nop" {
 			address += uint64(size)
 			continue
 		}
-		s.add(address, 0, "", core.BoundaryScan, priorityScan)
-		address += 8
+		if afterBoundary && isRISCVPrologue(inst, name) {
+			s.add(address, 0, "", core.BoundaryScan, priorityScan)
+			afterBoundary = false
+			address += uint64(size)
+			continue
+		}
+		afterBoundary = isRISCVUnconditionalTerminator(inst, name)
+		address += uint64(size)
 	}
 }
 
-// plausibleFunctionStart accepts the prologue forms the Go and GCC linkers emit:
-// a stack adjustment, a saved-frame store or a direct jump to a helper.
-func plausibleFunctionStart(op riscv64asm.Op) bool {
-	name := opName(op)
+func isRISCVUnconditionalTerminator(inst riscv64asm.Inst, name string) bool {
 	switch name {
-	case "addi", "add", "sd", "sw", "lui", "auipc", "j", "jal":
+	case "j", "jr", "c.j", "c.jr", "ret", "tail", "ebreak", "c.ebreak", "mret", "sret", "uret":
 		return true
+	case "jal", "jalr":
+		return !isCallInst(inst)
+	}
+	return false
+}
+
+// isRISCVPrologue matches standard and RVC compressed RISC-V prologues:
+// `addi sp, sp, -N`, `c.addi16sp sp, -N`, `c.addi sp, -N`, or `-msave-restore`
+// millicode `jal t0, __riscv_save_*`.
+func isRISCVPrologue(inst riscv64asm.Inst, name string) bool {
+	switch name {
+	case "addi":
+		if inst.Args[0] != nil && inst.Args[1] != nil && inst.Args[2] != nil {
+			rd, _, ok0 := registerName(argRegister(inst.Args[0]))
+			rs1, _, ok1 := registerName(argRegister(inst.Args[1]))
+			imm, ok2 := signedImmediate(inst.Args[2])
+			if ok0 && ok1 && ok2 && rd == "x2" && rs1 == "x2" && imm < 0 {
+				return true
+			}
+		}
+	case "c.addi16sp":
+		for _, arg := range inst.Args {
+			if arg == nil {
+				break
+			}
+			if imm, ok := signedImmediate(arg); ok && imm < 0 {
+				return true
+			}
+		}
+	case "c.addi":
+		if inst.Args[0] != nil {
+			rd, _, ok0 := registerName(argRegister(inst.Args[0]))
+			if ok0 && rd == "x2" {
+				for _, arg := range inst.Args[1:] {
+					if arg == nil {
+						break
+					}
+					if imm, ok := signedImmediate(arg); ok && imm < 0 {
+						return true
+					}
+				}
+			}
+		}
+	case "jal":
+		// GCC/Clang -msave-restore millicode prologue: `jal t0, __riscv_save_N`.
+		if inst.Args[0] != nil {
+			rd, _, ok0 := registerName(argRegister(inst.Args[0]))
+			if ok0 && rd == "x5" {
+				return true
+			}
+		}
 	}
 	return false
 }

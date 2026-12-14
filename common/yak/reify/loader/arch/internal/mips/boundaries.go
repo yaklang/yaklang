@@ -77,7 +77,13 @@ func discoverBoundaries(profile Profile, reader *core.ByteReader, hints core.Bou
 		}
 	}
 	scanner.finishRanges()
+	beforeScan := len(scanner.entries)
 	scanner.addTailScan()
+	if !hints.Budgeted && len(scanner.entries) > beforeScan {
+		if err := scanner.walkDirectCalls(); err != nil {
+			return core.BoundaryResult{}, err
+		}
+	}
 	scanner.finishRanges()
 
 	functions := make([]core.FunctionBoundary, 0, len(scanner.entries))
@@ -341,7 +347,8 @@ func staticTarget(inst instruction) (uint64, bool) {
 		return 0, false
 	}
 	if inst.op == "j" || inst.op == "jal" {
-		return uint64(last.immediat), true
+		target := ((inst.address + 4) &^ 0x0fffffff) | (uint64(last.immediat) & 0x0fffffff)
+		return target, true
 	}
 	return inst.address + 4 + uint64(last.immediat), true
 }
@@ -378,44 +385,81 @@ func (s *boundaryScanner) addTailScan() {
 	for _, region := range s.hints.ExecSections {
 		start := region.Address
 		end := region.Address + region.Size
+		cursor := start
 		for _, function := range covered {
 			if function.Address < start || function.Address >= end {
 				continue
+			}
+			if function.Address > cursor {
+				s.scanGap(cursor, function.Address)
 			}
 			funcEnd := function.Address + function.Size
 			if funcEnd > end {
 				funcEnd = end
 			}
-			if funcEnd > start {
-				start = funcEnd
+			if funcEnd > cursor {
+				cursor = funcEnd
 			}
 		}
-		s.scanGap(start, end)
+		if cursor < end {
+			s.scanGap(cursor, end)
+		}
 	}
 }
 
 func (s *boundaryScanner) scanGap(start, end uint64) {
-	for address := start; address+8 <= end; {
+	afterBoundary := true
+	steps := 0
+	for address := start; address+4 <= end; {
+		steps++
+		if steps&255 == 0 && s.hints.Context != nil && s.hints.Context.Err() != nil {
+			return
+		}
 		inst, ok := s.decode(address)
 		if !ok {
+			afterBoundary = true
 			address += 4
 			continue
 		}
-		if !plausibleFunctionStart(inst.op) {
+		if inst.raw == 0 || inst.op == "nop" {
 			address += 4
 			continue
 		}
-		s.add(address, 0, "", core.BoundaryScan, priorityScan)
-		address += 8
+		if afterBoundary && isMIPSPrologue(inst) {
+			s.add(address, 0, "", core.BoundaryScan, priorityScan)
+			afterBoundary = false
+			address += 4
+			continue
+		}
+		if isJump(inst.op) || isTerminator(inst.op) {
+			afterBoundary = true
+			// Step past branch delay slot so the delay-slot instruction is not
+			// misidentified as a new function start.
+			address += 4 + delaySlotSize(inst.op)
+			continue
+		}
+		afterBoundary = false
+		address += 4
 	}
 }
 
-// plausibleFunctionStart accepts the prologue forms the Go and GCC linkers
-// emit: a stack adjustment, a saved-register store or a LUI+ADDIU pair.
-func plausibleFunctionStart(name string) bool {
-	switch name {
-	case "addiu", "daddiu", "sw", "sd", "lui", "j", "jal", "move":
-		return true
+// isMIPSPrologue matches genuine MIPS function entry sequences:
+// stack allocation `addiu/daddiu $sp, $sp, -N`, or PIC $gp setup `lui $gp, ...`.
+func isMIPSPrologue(inst instruction) bool {
+	switch inst.op {
+	case "addiu", "daddiu":
+		// $sp is register 29.
+		if len(inst.operands) >= 3 &&
+			inst.operands[0].kind == operandRegister && inst.operands[0].register == 29 &&
+			inst.operands[1].kind == operandRegister && inst.operands[1].register == 29 &&
+			inst.operands[2].kind == operandImmediate && inst.operands[2].immediat < 0 {
+			return true
+		}
+	case "lui":
+		// PIC $gp setup: lui $gp (r28), imm.
+		if len(inst.operands) >= 2 && inst.operands[0].kind == operandRegister && inst.operands[0].register == 28 {
+			return true
+		}
 	}
 	return false
 }

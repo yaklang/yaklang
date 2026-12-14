@@ -91,6 +91,9 @@ func (l *lifter) liftXMMRegMove(ins instruction) bool {
 		return true
 	}
 	if mem, okM := a[1].(x86asm.Mem); okM && mem.Base == x86asm.RIP && mem.Index == 0 {
+		if !l.xmmUsedAsScalarFP(dstName) {
+			return false
+		}
 		bits := uint16(32)
 		if ins.inst.Op == x86asm.MOVAPD || ins.inst.Op == x86asm.MOVUPD {
 			bits = 64
@@ -101,6 +104,66 @@ func (l *lifter) liftXMMRegMove(ins instruction) bool {
 		}
 		l.writeFloatRegister(ins.address, dstName, bits, val)
 		return true
+	}
+	return false
+}
+
+// xmmUsedAsScalarFP reports whether a RIP-relative MOVAPS/MOVAPD/MOVUPS/MOVUPD
+// destination register is consumed by a scalar floating-point instruction
+// (such as xorpd/andpd sign-bit masking or addsd/mulsd) rather than being
+// stored or consumed as a 128-bit vector payload (such as 16-byte struct/key
+// copies or SSE2 integer SIMD).
+func (l *lifter) xmmUsedAsScalarFP(regName string) bool {
+	if len(l.blockInsts) == 0 || l.blockPos+1 >= len(l.blockInsts) {
+		return false
+	}
+	for i := l.blockPos + 1; i < len(l.blockInsts); i++ {
+		next := l.blockInsts[i]
+		na := args(next)
+		if len(na) == 0 {
+			continue
+		}
+		// Check if any source operand (index >= 1, or index 0 for RMW/compare) reads regName.
+		readsReg := false
+		for idx, op := range na {
+			if name, _, ok := l.vectorRegisterOperand(op); ok && name == regName {
+				if idx > 0 || next.inst.Op == x86asm.UCOMISS || next.inst.Op == x86asm.UCOMISD ||
+					next.inst.Op == x86asm.COMISS || next.inst.Op == x86asm.COMISD ||
+					next.inst.Op == x86asm.XORPD || next.inst.Op == x86asm.XORPS ||
+					next.inst.Op == x86asm.ANDPD || next.inst.Op == x86asm.ANDPS ||
+					next.inst.Op == x86asm.ORPD || next.inst.Op == x86asm.ORPS ||
+					next.inst.Op == x86asm.ADDSS || next.inst.Op == x86asm.ADDSD ||
+					next.inst.Op == x86asm.SUBSS || next.inst.Op == x86asm.SUBSD ||
+					next.inst.Op == x86asm.MULSS || next.inst.Op == x86asm.MULSD ||
+					next.inst.Op == x86asm.DIVSS || next.inst.Op == x86asm.DIVSD ||
+					next.inst.Op == x86asm.MINSS || next.inst.Op == x86asm.MINSD ||
+					next.inst.Op == x86asm.MAXSS || next.inst.Op == x86asm.MAXSD ||
+					next.inst.Op == x86asm.CMPSS || next.inst.Op == x86asm.CMPSD {
+					readsReg = true
+				}
+			}
+		}
+		if readsReg {
+			switch next.inst.Op {
+			case x86asm.XORPD, x86asm.XORPS, x86asm.ANDPD, x86asm.ANDPS, x86asm.ORPD, x86asm.ORPS,
+				x86asm.ADDSS, x86asm.ADDSD, x86asm.SUBSS, x86asm.SUBSD,
+				x86asm.MULSS, x86asm.MULSD, x86asm.DIVSS, x86asm.DIVSD,
+				x86asm.SQRTSS, x86asm.SQRTSD, x86asm.MINSS, x86asm.MINSD, x86asm.MAXSS, x86asm.MAXSD,
+				x86asm.UCOMISS, x86asm.UCOMISD, x86asm.COMISS, x86asm.COMISD,
+				x86asm.CMPSS, x86asm.CMPSD,
+				x86asm.CVTSS2SD, x86asm.CVTSD2SS, x86asm.CVTTSS2SI, x86asm.CVTTSD2SI,
+				x86asm.CVTSS2SI, x86asm.CVTSD2SI, x86asm.MOVSS, x86asm.MOVSD:
+				return true
+			default:
+				// Consumed by a 128-bit store (MOVAPS/MOVUPS/MOVDQA/MOVDQU [mem], xmm)
+				// or integer/vector SIMD op — must keep full 128-bit load.
+				return false
+			}
+		}
+		// If regName is overwritten without reading it, stop scanning.
+		if dst, _, ok := l.vectorRegisterOperand(na[0]); ok && dst == regName {
+			return false
+		}
 	}
 	return false
 }

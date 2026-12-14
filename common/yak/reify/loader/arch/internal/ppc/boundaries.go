@@ -61,12 +61,13 @@ func discoverBoundaries(profile Profile, reader *core.ByteReader, hints core.Bou
 		data:    make(map[uint64][]byte),
 	}
 	scanner.addSymbols()
+	scanner.addOPDDescriptors()
 	scanner.addEHFrame()
 	scanner.addFunctionStarts()
 	scanner.addInitArrays()
 	scanner.addPLT()
 	if entry := image.Entry; entry != nil {
-		scanner.add(*entry, 0, "", core.BoundaryEntry, priorityEntry)
+		scanner.add(scanner.resolveOPD(*entry), 0, "", core.BoundaryEntry, priorityEntry)
 	}
 	if !hints.Budgeted {
 		if err := scanner.walkDirectCalls(); err != nil {
@@ -79,7 +80,13 @@ func discoverBoundaries(profile Profile, reader *core.ByteReader, hints core.Bou
 		}
 	}
 	scanner.finishRanges()
+	beforeScan := len(scanner.entries)
 	scanner.addTailScan()
+	if !hints.Budgeted && len(scanner.entries) > beforeScan {
+		if err := scanner.walkDirectCalls(); err != nil {
+			return core.BoundaryResult{}, err
+		}
+	}
 	scanner.finishRanges()
 
 	functions := make([]core.FunctionBoundary, 0, len(scanner.entries))
@@ -140,14 +147,42 @@ func (s *boundaryScanner) add(address, size uint64, name string, source core.Bou
 	return true
 }
 
+func (s *boundaryScanner) resolveOPD(address uint64) uint64 {
+	if len(s.hints.OpdDescriptors) == 0 {
+		return address
+	}
+	if code, ok := s.hints.OpdDescriptors[address]; ok && s.regionFor(code) != nil {
+		return code
+	}
+	return address
+}
+
+func (s *boundaryScanner) addOPDDescriptors() {
+	if len(s.hints.OpdDescriptors) == 0 {
+		return
+	}
+	// Sort descriptor addresses so function insertion order is deterministic.
+	keys := make([]uint64, 0, len(s.hints.OpdDescriptors))
+	for descAddr := range s.hints.OpdDescriptors {
+		keys = append(keys, descAddr)
+	}
+	sort.Slice(keys, func(i, j int) bool { return keys[i] < keys[j] })
+	for _, descAddr := range keys {
+		code := s.hints.OpdDescriptors[descAddr]
+		if s.regionFor(code) != nil {
+			s.add(code, 0, "", core.BoundaryFunctionStart, priorityFunctionStart)
+		}
+	}
+}
+
 func (s *boundaryScanner) addSymbols() {
 	for _, symbol := range s.image.Symbols {
 		if symbol.Name == "" || symbol.Kind != sym.SymbolFunction || symbol.Imported {
 			continue
 		}
 		// PowerPC ELF marks code symbols with the low bit for the local entry
-		// point; the address itself is aligned.
-		address := symbol.Address &^ 3
+		// point; ELFv1 symbols point into .opd function descriptors.
+		address := s.resolveOPD(symbol.Address) &^ 3
 		s.add(address, symbol.Size, symbol.Name, core.BoundarySymbol, prioritySymbol)
 	}
 }
@@ -177,7 +212,7 @@ func (s *boundaryScanner) addFunctionStarts() {
 
 func (s *boundaryScanner) addInitArrays() {
 	for _, address := range s.hints.InitTargets {
-		s.add(address, 0, "", core.BoundaryInitArray, priorityInitArray)
+		s.add(s.resolveOPD(address), 0, "", core.BoundaryInitArray, priorityInitArray)
 	}
 }
 
@@ -376,45 +411,99 @@ func (s *boundaryScanner) addTailScan() {
 	for _, region := range s.hints.ExecSections {
 		start := region.Address
 		end := region.Address + region.Size
+		cursor := start
 		for _, function := range covered {
 			if function.Address < start || function.Address >= end {
 				continue
+			}
+			if function.Address > cursor {
+				s.scanGap(cursor, function.Address)
 			}
 			funcEnd := function.Address + function.Size
 			if funcEnd > end {
 				funcEnd = end
 			}
-			if funcEnd > start {
-				start = funcEnd
+			if funcEnd > cursor {
+				cursor = funcEnd
 			}
 		}
-		s.scanGap(start, end)
+		if cursor < end {
+			s.scanGap(cursor, end)
+		}
 	}
 }
 
 func (s *boundaryScanner) scanGap(start, end uint64) {
-	for address := start; address+8 <= end; {
+	afterBoundary := true
+	steps := 0
+	for address := start; address+4 <= end; {
+		steps++
+		if steps&255 == 0 && s.hints.Context != nil && s.hints.Context.Err() != nil {
+			return
+		}
 		inst, size, ok := s.decode(address)
 		if !ok {
+			afterBoundary = true
 			address += 4
 			continue
 		}
-		if !plausibleFunctionStart(inst.Op) {
+		name := opName(inst.Op)
+		if name == "nop" || name == "ori" && isPPCNop(inst) {
 			address += uint64(size)
 			continue
 		}
-		s.add(address, 0, "", core.BoundaryScan, priorityScan)
-		address += 8
+		if afterBoundary && isPPCPrologue(inst, name) {
+			s.add(address, 0, "", core.BoundaryScan, priorityScan)
+			afterBoundary = false
+			address += uint64(size)
+			continue
+		}
+		afterBoundary = isPPCBoundaryTerminator(inst, name)
+		address += uint64(size)
 	}
 }
 
-// plausibleFunctionStart accepts the prologue forms the Go and GCC linkers emit:
-// a stack adjustment, a saved-link store or a direct jump to a helper.
-func plausibleFunctionStart(op ppc64asm.Op) bool {
-	name := opName(op)
+func isPPCNop(inst ppc64asm.Inst) bool {
+	return inst.Enc == 0x60000000 || inst.Enc == 0
+}
+
+func isPPCBoundaryTerminator(inst ppc64asm.Inst, name string) bool {
 	switch name {
-	case "stdu", "stw", "std", "addi", "lis", "mflr", "b", "bl":
+	case "blr", "bctr", "b", "trap", "tw", "td", "twi", "tdi":
 		return true
+	}
+	if isReturn(name) && unconditionalBranch(instruction{inst: inst}, name) {
+		return true
+	}
+	if isJump(name) {
+		return true
+	}
+	return false
+}
+
+// isPPCPrologue matches genuine PowerPC function entry sequences (stack frame
+// allocation stdu/stwu r1, -N(r1), link register capture mflr r0, or ELFv2
+// TOC setup addis r2, r12, ...).
+func isPPCPrologue(inst ppc64asm.Inst, name string) bool {
+	switch name {
+	case "stdu", "stwu":
+		if reg, ok := inst.Args[0].(ppc64asm.Reg); ok {
+			if rname, _, ok := registerName(reg); ok && rname == "r1" {
+				return true
+			}
+		}
+	case "mflr":
+		return true
+	case "addis":
+		if dst, ok := inst.Args[0].(ppc64asm.Reg); ok {
+			if dname, _, ok := registerName(dst); ok && dname == "r2" {
+				if src, ok := inst.Args[1].(ppc64asm.Reg); ok {
+					if sname, _, ok := registerName(src); ok && sname == "r12" {
+						return true
+					}
+				}
+			}
+		}
 	}
 	return false
 }

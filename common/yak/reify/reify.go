@@ -207,6 +207,13 @@ type Config struct {
 	LineAddresses bool
 	// NoExterns omits the fixed include/extern prelude from a source render.
 	NoExterns bool
+	// EntryMain optionally identifies the lifted function name that should be
+	// wrapped in a non-static `int main(int argc, char **argv)` entry point when
+	// the binary is stripped and has no symbol literally named "main".
+	EntryMain string
+	// SkipSourceMap omits building Result.SourceMap when neither SourceMap nor
+	// LineAddresses is needed.
+	SkipSourceMap bool
 	// Workers bounds parallel batch workers in LiftStream/Save (<=0 picks default).
 	Workers int
 	// BatchSize bounds functions decoded per streaming/save batch (<=0 picks default).
@@ -261,6 +268,10 @@ func WithAddress(address, size string) Option {
 
 // WithFunction limits decoding to one recovered function.
 func WithFunction(name string) Option { return func(config *Config) { config.Function = name } }
+
+// WithEntryMain specifies the lifted function name (e.g. "sub_0x1400014d0") to
+// expose via a standard `int main(int argc, char **argv)` wrapper in source mode.
+func WithEntryMain(name string) Option { return func(config *Config) { config.EntryMain = name } }
 
 // WithStrictBoundary disables extension of a heuristic function boundary.
 func WithStrictBoundary() Option { return func(config *Config) { config.StrictBoundary = true } }
@@ -365,6 +376,11 @@ func WithExternalData() Option {
 // WithNoExterns omits the fixed include/extern prelude of a source render.
 func WithNoExterns() Option {
 	return func(config *Config) { config.NoExterns = true }
+}
+
+// WithSkipSourceMap skips constructing Result.SourceMap when not needed.
+func WithSkipSourceMap() Option {
+	return func(config *Config) { config.SkipSourceMap = true }
 }
 
 // WithWorkers sets the worker concurrency for LiftStream and Save.
@@ -562,6 +578,9 @@ func Lift(ctx context.Context, path string, options ...Option) (*Result, error) 
 			return nil, err
 		}
 	}
+	if parsed != nil && parsed.IR != nil {
+		materializeLowIRJumpTables(artifact, parsed.IR)
+	}
 	if settings.Mode == ModeSource || settings.Mode == ModeAll || settings.Mode == ModeSSAIR {
 		summarized, err := sourceBudget(ctx, result, parsed, settings)
 		if err != nil {
@@ -649,6 +668,7 @@ func Lift(ctx context.Context, path string, options ...Option) (*Result, error) 
 		renderOptions := ssa2source.RenderOptions{
 			ExternalData: settings.ExternalData, CodeOnly: settings.CodeOnly,
 			LineAddresses: settings.LineAddresses, NoExterns: settings.NoExterns,
+			EntryMain: settings.EntryMain, SkipSourceMap: settings.SkipSourceMap,
 		}
 		if settings.Mode == ModeSource {
 			renderOptions.InlineDataLimit = settings.InlineDataLimit

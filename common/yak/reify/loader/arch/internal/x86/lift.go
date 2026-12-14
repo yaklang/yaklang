@@ -36,6 +36,8 @@ type lifter struct {
 	nextBlockID  core.BlockID
 	extraBlocks  []core.Block
 	pendingMain  []core.Instruction
+	blockInsts   []instruction
+	blockPos     int
 }
 
 type place struct {
@@ -93,7 +95,9 @@ func liftFunction(profile Profile, target core.Target, functionBody function, id
 		lifter.instructions = make([]core.Instruction, 0, len(block.instructions)*2)
 		lifter.extraBlocks = nil
 		lifter.pendingMain = nil
-		for _, instruction := range block.instructions {
+		lifter.blockInsts = block.instructions
+		for pos, instruction := range block.instructions {
+			lifter.blockPos = pos
 			lifter.lift(instruction)
 		}
 		if len(lifter.instructions) == 0 || !controlTransfer(lifter.instructions[len(lifter.instructions)-1].Kind) {
