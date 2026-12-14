@@ -363,7 +363,10 @@ func WithFailFast(b ...bool) Option {
 func WithContext(ctx context.Context) Option {
 	return func(config *Config) {
 		if ctx != nil {
-			config.ctx = ctx
+			// Keep the budget published on the context in sync: nested queries
+			// replace the context (and then restore it) while sharing the same
+			// budget, and searches read the budget from there.
+			config.ctx = WithWorkBudgetContext(ctx, config.workBudget)
 		}
 	}
 }
@@ -374,10 +377,42 @@ func WithContext(ctx context.Context) Option {
 // runner alongside the rule ctx; cancel should be the rule ctx's CancelFunc so
 // overflow cancels the rule and the existing ctx-bail path surfaces partial
 // results.
+//
+// The budget is also published on the config context (see
+// WorkBudgetFromContext) because program-wide value searches only receive the
+// frame context, not the config. Without that, a single `./name-regex/` search
+// could enumerate hundreds of thousands of IR rows without ever charging the
+// budget.
 func WithWorkBudget(b *RuleWorkBudget) Option {
 	return func(config *Config) {
 		config.workBudget = b
+		if config.ctx != nil {
+			config.ctx = WithWorkBudgetContext(config.ctx, b)
+		}
 	}
+}
+
+// workBudgetContextKey is the context key of the per-rule work budget.
+type workBudgetContextKey struct{}
+
+// WithWorkBudgetContext publishes b on ctx. It lets value searches that only
+// have a context (Program.ExactMatch/RegexpMatch and the IR name lookup they
+// drive) charge the rule's budget and honor its cancellation.
+func WithWorkBudgetContext(ctx context.Context, b *RuleWorkBudget) context.Context {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, workBudgetContextKey{}, b)
+}
+
+// WorkBudgetFromContext returns the budget published by WithWorkBudgetContext,
+// or nil when this context carries none.
+func WorkBudgetFromContext(ctx context.Context) *RuleWorkBudget {
+	if ctx == nil {
+		return nil
+	}
+	b, _ := ctx.Value(workBudgetContextKey{}).(*RuleWorkBudget)
+	return b
 }
 
 func WithEnableDebug(b ...bool) Option {
