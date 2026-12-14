@@ -70,3 +70,36 @@ func TestWebFuzzerAtomicWorkspaceCommit(t *testing.T) {
 	require.Equal(t, version, after.Revision)
 	require.JSONEq(t, edit.Cache, after.Cache)
 }
+
+func TestWebFuzzerSequenceMembership(t *testing.T) {
+	db := fuzzerCacheTestDB(t)
+	const initial = `[{"id":"g-group","groupId":"0"},{"id":"a","groupId":"g-group"},{"id":"b","groupId":"g-group"}]`
+	const steps = `[{"groupId":"g-group","cacheData":[
+		{"id":"a1","pageId":"a","inheritVariables":true},
+		{"id":"b","pageId":"b"},
+		{"id":"a2","pageId":"a","inheritVariables":false}
+	]}]`
+	require.NoError(t, SaveWebFuzzerLiveCache(db, initial))
+	require.NoError(t, SetProjectKey(db, WebFuzzerSequenceKey, steps))
+	commit := func(cache, wantSequence string) {
+		t.Helper()
+		base, err := ReadWebFuzzerSnapshot(db, false)
+		require.NoError(t, err)
+		revision, err := CommitWebFuzzerWorkspace(context.Background(), db, WebFuzzerChange{Base: &base, Cache: cache})
+		require.NoError(t, err)
+		after, err := ReadWebFuzzerSnapshot(db, true)
+		require.NoError(t, err)
+		require.Equal(t, revision, after.Revision)
+		require.JSONEq(t, wantSequence, after.Sequence)
+	}
+
+	// Tab order and step order are independent. A repeated tab can have
+	// different settings at each step.
+	commit(`[{"id":"g-group","groupId":"0"},{"id":"b","groupId":"g-group"},{"id":"a","groupId":"g-group"}]`, steps)
+	commit(`[{"id":"g-group","groupId":"0"},{"id":"b","groupId":"0"},{"id":"a","groupId":"g-group"}]`,
+		`[{"groupId":"g-group","cacheData":[
+			{"id":"a1","pageId":"a","inheritVariables":true},
+			{"id":"a2","pageId":"a","inheritVariables":false}
+		]}]`)
+	commit(`[{"id":"b","groupId":"0"},{"id":"a","groupId":"0"}]`, "[]")
+}
