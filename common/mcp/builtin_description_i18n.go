@@ -30,10 +30,10 @@ var builtinToolDescriptionI18n = map[string]*schema.I18n{
 	"web_crawler":          schema.NewI18n("网站爬虫，用于爬取站点页面", "Crawl websites"),
 
 	// http / fuzzer
-	"http_fuzzer":                       schema.NewI18n("按参数发送 HTTP 数据包，可直接使用 fuzztag", "Send HTTP packets; fuzztag supported"),
-	"execute_web_fuzzer_tab":            schema.NewI18n("执行指定的 Web Fuzzer 标签页请求并等待完成", "Execute one existing Web Fuzzer tab request and wait for completion"),
+	"http_fuzzer":                       schema.NewI18n("独立发送 HTTP 请求并返回逐条响应，不改变工作区标签页", "Send a standalone HTTP request and return individual responses without changing tabs"),
+	"execute_web_fuzzer_tab":            schema.NewI18n("在已连接的 Yakit 中执行一个已有标签页，返回任务 ID 和统计", "Run one existing tab in a connected Yakit editor and return a task ID and counts"),
 	"query_web_fuzzer_execution_result": schema.NewI18n("查询 Web Fuzzer 已完成任务的响应摘要", "Query response summaries for a completed Web Fuzzer task"),
-	"create_web_fuzzer_tabs":            schema.NewI18n("批量创建多个 Web Fuzzer 标签页并一次推送到 Yakit，适合漏洞复现多步骤展示", "Create multiple Web Fuzzer tabs in one push for multi-step repro"),
+	"create_web_fuzzer_tabs":            schema.NewI18n("批量保存 Web Fuzzer 标签页，不发送请求", "Save Web Fuzzer tabs without sending requests"),
 	"update_web_fuzzer_tab":             schema.NewI18n("部分更新已有 Web Fuzzer 标签页的请求与执行设置", "Partially update Web Fuzzer request and execution settings"),
 
 	"get_web_fuzzer_workspace":  schema.NewI18n("查询 Web Fuzzer 工作区结构，支持一层或两层展开", "Read the current workspace at depth 1 or 2"),

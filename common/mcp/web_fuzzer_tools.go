@@ -34,7 +34,8 @@ func webFuzzerNewTabOptions() []mcp.ToolOption {
 }
 
 func init() {
-	AddGlobalToolSet(webFuzzerToolSetName, WithModeTools(httpFuzzerTool), WithModeTools(webFuzzerTools))
+	AddGlobalToolSet(webFuzzerToolSetName, WithModeTools(httpFuzzerTool), WithModeTools(webFuzzerTools),
+		func(set *ToolSet) { set.instructions = webFuzzerInstructions })
 }
 
 func webFuzzerTools(mode ServerMode) ToolSetOption {
@@ -123,7 +124,7 @@ func webFuzzerTools(mode ServerMode) ToolSetOption {
 		if mode == ModeInteractive {
 			execute = handleExecuteWebFuzzerTab
 		}
-		add("execute_web_fuzzer_tab", "Send the request of one EXISTING tab through a connected, compatible Yakit UI, activate that tab for visual review/screenshots, and wait for that exact task. Returns JSON in content[0].text with taskId, tabId, executionId, elapsedMs, ok, reason and response counts; completion alone does not mean every response succeeded. Use query_web_fuzzer_execution_result for summaries and the visible UI/screenshot for bodies. Each call starts a new execution; it does not send a second backend-side request. A timeout stops waiting but does not cancel the UI task; inspect Yakit before retrying to avoid duplicate requests.", execute,
+		add("execute_web_fuzzer_tab", "Activates one existing tab in a connected Yakit editor, sends its request and waits for the task. Groups and Sequences are outside the scope of this tool. Returns JSON in content[0].text with taskId, tabId, executionId, elapsedMs, ok, reason and response counts. Completion alone does not mean every response succeeded. Each call starts a new execution. A timeout only stops waiting. Check the task in Yakit before retrying to avoid duplicates.", execute,
 			mcp.WithString("tabId", mcp.Description(webFuzzerTabID), mcp.Required()),
 			mcp.WithNumber("minDelaySeconds", mcp.Description("Override delay for this execution only; supply both bounds with 0 <= min <= max. Omit both to use saved settings. Requires frontend delay override support."), mcp.Min(0)),
 			mcp.WithNumber("maxDelaySeconds", mcp.Description("Maximum random delay for this execution only; must be supplied together with minDelaySeconds. Both must be finite and 0 <= min <= max. Set both to 0 to disable delay without changing saved settings."), mcp.Min(0)),

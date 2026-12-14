@@ -1,6 +1,7 @@
 package mcp
 
 import (
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -9,6 +10,7 @@ import (
 
 	"github.com/santhosh-tekuri/jsonschema/v6"
 	"github.com/stretchr/testify/require"
+	"github.com/yaklang/yaklang/common/mcp/mcp-go/mcp"
 	mcpserver "github.com/yaklang/yaklang/common/mcp/mcp-go/server"
 	"github.com/yaklang/yaklang/common/schema"
 )
@@ -33,7 +35,20 @@ func checkWebFuzzerWireMode(t *testing.T, mode ServerMode) {
 		"params": map[string]any{"protocolVersion": "2024-11-05", "clientInfo": map[string]any{"name": "web-fuzzer-docs", "version": "1"}},
 	})
 	require.Equal(t, http.StatusAccepted, initialized.StatusCode)
+	var initReply struct{ Result mcp.InitializeResult }
+	require.NoError(t, json.NewDecoder(initialized.Body).Decode(&initReply))
 	initialized.Body.Close()
+	guide := initReply.Result.Instructions
+	for _, term := range []string{"Web Fuzzer (" + string(mode) + ")", "Standalone HTTP", "http_fuzzer", "Saved workspace", "get_web_fuzzer_workspace", "execute_web_fuzzer_tab", "query_web_fuzzer_execution_result", "taskId", "without bodies"} {
+		require.Contains(t, guide, term)
+	}
+	if mode == ModeInteractive {
+		require.Contains(t, guide, "WORKSPACE_CHANGED")
+		require.NotContains(t, guide, "unavailable")
+	} else {
+		require.Contains(t, guide, "unavailable in headless mode")
+		require.NotContains(t, guide, "visibly activates")
+	}
 	listed := postMcpJSONRequest(t, endpoint, map[string]any{"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": map[string]any{}})
 	defer listed.Body.Close()
 	require.Equal(t, http.StatusAccepted, listed.StatusCode)
@@ -102,6 +117,36 @@ func checkWebFuzzerWireMode(t *testing.T, mode ServerMode) {
 	for name := range globalToolSets[webFuzzerToolSetName].Tools {
 		require.NotEmpty(t, webFuzzerToolExamples[name], "tool has no public example: %s", name)
 	}
+}
+
+func TestWebFuzzerInstructionsRespectEnabledTools(t *testing.T) {
+	guide := func(opts ...McpServerOption) string {
+		t.Helper()
+		srv, err := NewMCPServer(opts...)
+		require.NoError(t, err)
+		msg := []byte(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2024-11-05","clientInfo":{"name":"test","version":"1"}}}`)
+		reply := srv.server.HandleMessage(context.Background(), msg).(mcp.JSONRPCResponse)
+		return reply.Result.(mcp.InitializeResult).Instructions
+	}
+	require.Empty(t, guide(WithEnableToolSet("codec")))
+	require.Empty(t, guide(WithEnableDefaultToolSets(), WithDisableToolSet("http_fuzzer")))
+	standalone := guide(WithEnableTool("http_fuzzer"))
+	require.Contains(t, standalone, "Standalone HTTP")
+	require.NotContains(t, standalone, "Saved workspace")
+	history := guide(WithEnableTool("query_web_fuzzer_execution_result"))
+	require.Contains(t, history, "query_web_fuzzer_execution_result")
+	require.NotContains(t, history, "http_fuzzer")
+	require.NotContains(t, history, "execute_web_fuzzer_tab")
+	require.NotContains(t, history, "get_web_fuzzer_workspace")
+	filtered := guide(WithEnableToolSet("http_fuzzer"), WithDisableTool("http_fuzzer"), WithDisableTool("execute_web_fuzzer_tab"))
+	require.NotContains(t, filtered, "http_fuzzer")
+	require.NotContains(t, filtered, "execute_web_fuzzer_tab")
+	require.Contains(t, filtered, "get_web_fuzzer_workspace")
+	// A different implementation under the same name must not inherit this guide.
+	require.Empty(t, guide(WithEnableTool("http_fuzzer"), func(cfg *MCPServerConfig) error {
+		cfg.extraAITools["http_fuzzer"] = &ToolWithHandler{tool: mcp.NewTool("http_fuzzer"), handler: handleWebFuzzerEditorRequired}
+		return nil
+	}))
 }
 
 func checkWebFuzzerParameterDocs(t *testing.T, path string, definition map[string]any) {
