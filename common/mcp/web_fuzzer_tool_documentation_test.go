@@ -84,7 +84,7 @@ func checkWebFuzzerWireMode(t *testing.T, mode ServerMode) {
 			require.True(t, strings.HasPrefix(tool.Description, map[ServerMode]string{ModeInteractive: "Interactive mode.", ModeHeadless: "Headless mode."}[mode]))
 			properties := tool.InputSchema["properties"].(map[string]any)
 			_, write := properties["expectedRevision"]
-			if mode == ModeHeadless && tool.Name == "execute_web_fuzzer_tab" {
+			if mode == ModeHeadless && (tool.Name == "execute_web_fuzzer_tab" || tool.Name == "focus_web_fuzzer_sequence") {
 				require.Contains(t, tool.Description, "Unavailable")
 				require.NotContains(t, tool.Description, "Examples")
 				return
@@ -92,7 +92,9 @@ func checkWebFuzzerWireMode(t *testing.T, mode ServerMode) {
 			if write {
 				if mode == ModeInteractive {
 					require.Contains(t, tool.InputSchema["required"], "expectedRevision")
-					require.Contains(t, tool.Description, "changedBy=user")
+					if tool.Name != "focus_web_fuzzer_sequence" {
+						require.Contains(t, tool.Description, "changedBy=user")
+					}
 				} else {
 					require.NotContains(t, tool.InputSchema["required"], "expectedRevision")
 					require.Contains(t, tool.Description, "not_attached")
@@ -137,7 +139,7 @@ func checkWebFuzzerModeContract(t *testing.T, mode ServerMode, name, description
 	case "query_web_fuzzer_execution_result":
 		require.Contains(t, description, "No editor")
 		require.Contains(t, description, "active tab unchanged")
-	case "execute_web_fuzzer_tab":
+	case "execute_web_fuzzer_tab", "focus_web_fuzzer_sequence":
 		if mode == ModeHeadless {
 			require.Contains(t, description, "INTERACTIVE_MODE_REQUIRED")
 			require.Contains(t, description, "No request is sent")
@@ -154,13 +156,14 @@ func checkWebFuzzerModeContract(t *testing.T, mode ServerMode, name, description
 	case "update_web_fuzzer_tab", "update_web_fuzzer_group", "set_web_fuzzer_group_tabs",
 		"move_web_fuzzer_tabs", "delete_web_fuzzer_group":
 		wantWrite, wantFocus = true, true
-	case "close_web_fuzzer_tabs", "rename_web_fuzzer_sequence_step", "clear_web_fuzzer_sequence":
+	case "close_web_fuzzer_tabs", "rename_web_fuzzer_sequence_step", "clear_web_fuzzer_sequence",
+		"create_web_fuzzer_sequence_draft", "add_web_fuzzer_sequence_draft_step", "move_web_fuzzer_sequence_draft_step", "remove_web_fuzzer_sequence_step":
 		wantWrite = true
 		require.Contains(t, description, "No focus request")
 	default:
 		t.Fatalf("missing mode contract for %s", name)
 	}
-	require.Equal(t, wantWrite, revision)
+	require.Equal(t, wantWrite || (mode == ModeInteractive && name == "focus_web_fuzzer_sequence"), revision)
 	require.Equal(t, wantFocus, focus)
 	if wantWrite {
 		for _, term := range []string{"persisted", "uiSync", "WORKSPACE_CHANGED", "WORKSPACE_EDITOR_UNAVAILABLE", "No HTTP request"} {
@@ -246,7 +249,7 @@ func checkWebFuzzerParameterDocs(t *testing.T, path string, definition map[strin
 // and management never send HTTP. Execution is covered by the duplex task test.
 func TestWebFuzzerDocumentationExamplesRun(t *testing.T) {
 	for name, examples := range webFuzzerToolExamples {
-		if name == "execute_web_fuzzer_tab" || name == "http_fuzzer" {
+		if name == "execute_web_fuzzer_tab" || name == "http_fuzzer" || name == "focus_web_fuzzer_sequence" {
 			continue
 		}
 		for _, example := range examples {
@@ -265,8 +268,8 @@ func TestWebFuzzerDocumentationExamplesRun(t *testing.T) {
 				})
 				var args map[string]any
 				require.NoError(t, json.Unmarshal([]byte(example.Arguments), &args))
-				if strings.Contains(name, "_sequence") {
-					_, err := yakit.SaveWebFuzzerSequence(ctx, srv.getProjectDatabase(), nil, `[{"groupId":"login-group","cacheData":[{"id":"step-1","pageId":"tab-login","name":"Draft"}]}]`, 0)
+				if strings.Contains(name, "_sequence") && name != "create_web_fuzzer_sequence_draft" {
+					_, err := yakit.SaveWebFuzzerSequence(ctx, srv.getProjectDatabase(), nil, `[{"groupId":"login-group","cacheData":[{"id":"step-1","pageId":"tab-login","name":"Draft"},{"id":"draft-2","pageId":"","name":"Notes","draft":true}]}]`, 0)
 					require.NoError(t, err)
 				}
 				if name == "query_web_fuzzer_execution_result" {

@@ -127,12 +127,26 @@ func webFuzzerTools(mode ServerMode) ToolSetOption {
 		}
 		group := mcp.WithString("groupId", mcp.Description(webFuzzerGroupID), mcp.Required())
 		add("list_web_fuzzer_sequences", "List saved, nonempty Sequences in open groups. Returns items with groupId, groupName and stepCount, total and workspaceRevision. An empty view is not a saved Sequence.", handleReadWebFuzzerSequences(false), pageOptions...)
-		add("get_web_fuzzer_sequence", "Read one group's saved Sequence in display order. Returns stepCount, steps (stepId, name, tabId) and workspaceRevision. A tab can appear more than once. An existing group with no saved steps returns an empty list.", handleReadWebFuzzerSequences(true), append(pageOptions, group)...)
-		mutate("rename_web_fuzzer_sequence_step", "Rename one saved step's display label. The tab, step order and settings stay unchanged. Returns groupId.", handleRenameWebFuzzerSequenceStep, group,
-			mcp.WithString("stepId", mcp.Description("Exact stepId from get_web_fuzzer_sequence. Each occurrence has its own ID."), mcp.Required()),
-			mcp.WithString("name", mcp.Description("Nonempty single-line display label, up to 20 UTF-16 code units."), mcp.MaxLength(20), mcp.Required()))
+		add("get_web_fuzzer_sequence", "Read one group's saved Sequence in display order. Returns stepCount, steps (stepId, name, tabId) and workspaceRevision. Unbound drafts have draft=true and an empty tabId. A tab can appear more than once. An existing group with no saved steps returns an empty list.", handleReadWebFuzzerSequences(true), append(pageOptions, group)...)
+		stepID := mcp.WithString("stepId", mcp.Description("Exact stepId from get_web_fuzzer_sequence. Each occurrence has its own ID."), mcp.Required())
+		label := mcp.WithString("name", mcp.Description("Single-line display name, 1 to 20 UTF-16 code units."), mcp.MaxLength(20), mcp.Required())
+		mutate("create_web_fuzzer_sequence_draft", "Create the first named, unbound draft in an existing group. Rejects an existing Sequence. Returns groupId, stepId and stepCount.", handleNewSequenceDraft(true), group, label)
+		mutate("add_web_fuzzer_sequence_draft_step", "Append a named, unbound row to a saved Sequence. Returns groupId, stepId and stepCount.", handleNewSequenceDraft(false), group, label)
+		mutate("move_web_fuzzer_sequence_draft_step", "Move one unbound draft within the group. Bound steps keep their relative order. Returns groupId, stepId and stepCount.", handleMoveSequenceDraft, group, stepID,
+			mcp.WithString("beforeStepId", mcp.Description("Existing step in this group to place the draft before. Omit to move it to the end.")))
+		mutate("remove_web_fuzzer_sequence_step", "Remove one occurrence by stepId. Removing the last step clears the Sequence. Tabs, group and history remain. Returns groupId, stepId and stepCount.", handleRemoveSequenceStep, group, stepID,
+			mcp.WithBool("confirm", mcp.Description("Must be true to remove this step."), mcp.Required()))
+		mutate("rename_web_fuzzer_sequence_step", "Rename one saved step. Its tab, order and settings stay unchanged. Returns groupId, stepId and stepCount.", handleRenameWebFuzzerSequenceStep, group, stepID, label)
 		mutate("clear_web_fuzzer_sequence", "Remove all saved Sequence steps from one group. This discards step labels and settings. The group, tabs and history remain. Returns groupId.", handleClearWebFuzzerSequence, group,
 			mcp.WithBool("confirm", mcp.Description("Must be true to confirm removal of every saved step in this group."), mcp.Required()))
+
+		focus := handleWebFuzzerEditorRequired
+		focusOptions := []mcp.ToolOption{group, mcp.WithString("stepId", mcp.Description("Saved step to select. Omit for the first step."))}
+		if mode == ModeInteractive {
+			focus = withWebFuzzerWrite(mode, handleFocusWebFuzzerSequence)
+			focusOptions = append(focusOptions, webFuzzerRevisionOption(mode))
+		}
+		add("focus_web_fuzzer_sequence", "Show a saved Sequence and select one step in Yakit. Returns groupId, stepId, workspaceRevision and uiSync after the editor confirms selection. No HTTP request is sent.", focus, focusOptions...)
 
 		execute := handleWebFuzzerEditorRequired
 		if mode == ModeInteractive {
