@@ -8,8 +8,8 @@ import (
 
 	"github.com/yaklang/yaklang/common/consts"
 
-	"github.com/yaklang/gorm"
 	"github.com/samber/lo"
+	"github.com/yaklang/gorm"
 	"github.com/yaklang/yaklang/common/go-funk"
 	"github.com/yaklang/yaklang/common/log"
 	"github.com/yaklang/yaklang/common/schema"
@@ -283,10 +283,15 @@ func SaveWebFuzzerResponse(db *gorm.DB, taskId int, hiddenIndex string, rsp *ypb
 }
 
 func SaveWebFuzzerResponseEx(taskId int, hiddenIndex string, rsp *ypb.FuzzerResponse) {
+	SaveWebFuzzerResponseTo(consts.GetGormProjectDatabase(), taskId, hiddenIndex, rsp)
+}
+
+// Bind the write to the task's original project, including when it is queued.
+func SaveWebFuzzerResponseTo(db *gorm.DB, taskId int, hiddenIndex string, rsp *ypb.FuzzerResponse) {
 	if consts.GLOBAL_DB_SAVE_SYNC.IsSet() {
-		SaveWebFuzzerResponse(consts.GetGormProjectDatabase(), taskId, hiddenIndex, rsp)
+		SaveWebFuzzerResponse(db, taskId, hiddenIndex, rsp)
 	} else {
-		if err := EnqueueDBSave(func(db *gorm.DB) error {
+		if err := enqueueDBSaveTo(db, func(db *gorm.DB) error {
 			SaveWebFuzzerResponse(db, taskId, hiddenIndex, rsp)
 			return nil
 		}); err != nil {

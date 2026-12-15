@@ -54,6 +54,10 @@ func lowHTTPFlowSourceType(source string) string {
 }
 
 func SaveLowHTTPFlow(r *lowhttp.LowhttpResponse, forceSaveFlowSync bool) {
+	SaveLowHTTPFlowTo(consts.CaptureProjectDatabaseBinding(), r, forceSaveFlowSync)
+}
+
+func SaveLowHTTPFlowTo(binding consts.ProjectDatabaseBinding, r *lowhttp.LowhttpResponse, forceSaveFlowSync bool) {
 	var (
 		https       = r.Https
 		req         = r.RawRequest
@@ -130,7 +134,7 @@ func SaveLowHTTPFlow(r *lowhttp.LowhttpResponse, forceSaveFlowSync bool) {
 	if len(tags) > 0 {
 		flow.AddTag(tags...)
 	}
-	err = InsertHTTPFlowEx(flow, forceSaveFlowSync)
+	err = insertHTTPFlowTo(binding, flow, forceSaveFlowSync, nil)
 	if err != nil {
 		log.Errorf("insert httpflow failed: %s", err)
 	}
@@ -1099,7 +1103,10 @@ func InsertHTTPFlowEx(i *schema.HTTPFlow, forceSync bool, finishHandler ...func(
 }
 
 func InsertHTTPFlowExObserved(i *schema.HTTPFlow, forceSync bool, observe HTTPFlowWriteObserver, finishHandler ...func()) error {
-	binding := consts.CaptureProjectDatabaseBinding()
+	return insertHTTPFlowTo(consts.CaptureProjectDatabaseBinding(), i, forceSync, observe, finishHandler...)
+}
+
+func insertHTTPFlowTo(binding consts.ProjectDatabaseBinding, i *schema.HTTPFlow, forceSync bool, observe HTTPFlowWriteObserver, finishHandler ...func()) error {
 	if i != nil && i.RuntimeTiming != nil {
 		i.RuntimeTiming.PersistEnqueuedAtUnixMs = time.Now().UnixMilli()
 		i.RuntimeTiming.DatabaseIdentity = HTTPFlowDatabaseIdentity(binding.Path)
