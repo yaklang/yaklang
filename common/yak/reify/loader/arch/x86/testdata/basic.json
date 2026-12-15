@@ -397,7 +397,16 @@
       "target: linux/386 (32-bit, little-endian)",
       "function sub_0x2200 @ 0x2200",
       "block b1 @ 0x2200",
-      "  0x2200  trap @x86.int 0x80 [may_trap, unknown]"
+      "  0x2200  v1:i32 = read_register %eax [read_register]",
+      "  0x2200  v2:i32 = read_register %ebx [read_register]",
+      "  0x2200  v3:i32 = read_register %ecx [read_register]",
+      "  0x2200  v4:i32 = read_register %edx [read_register]",
+      "  0x2200  v5:i32 = read_register %esi [read_register]",
+      "  0x2200  v6:i32 = read_register %edi [read_register]",
+      "  0x2200  v7:i32 = read_register %ebp [read_register]",
+      "  0x2200  v8:i32 = intrinsic @x86.int80, v1, v2, v3, v4, v5, v6, v7 [read_memory, write_memory, call, may_trap, unknown]",
+      "  0x2200  write_register %eax, v8 [write_register]",
+      "  0x2202  trap @region-end [may_trap, unknown]"
     ]
   },
   {

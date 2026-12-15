@@ -567,7 +567,7 @@ func blockSuccessors(block core.Block) []core.BlockID {
 		return nil
 	}
 	last := block.Instructions[len(block.Instructions)-1]
-	if last.Kind != core.OpJump && last.Kind != core.OpBranch {
+	if last.Kind != core.OpJump && last.Kind != core.OpBranch && last.Kind != core.OpSwitch {
 		return nil
 	}
 	return last.Targets

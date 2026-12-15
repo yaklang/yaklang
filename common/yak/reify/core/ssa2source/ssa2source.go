@@ -1366,7 +1366,7 @@ func renderInstructionAt(text *strings.Builder, instruction ssa.Instruction, ind
 		} else {
 			text.WriteString(indent + "return;\n")
 		}
-	case *ssa.Phi, *ssa.Jump, *ssa.If:
+	case *ssa.Phi, *ssa.Jump, *ssa.If, *ssa.Switch:
 		// Structured rendering handles phis and terminators.
 	default:
 		fmt.Fprintf(text, "%s%s = %s;\n", indent, assignNameIfValue(instruction), instruction.String())

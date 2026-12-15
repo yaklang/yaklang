@@ -78,13 +78,21 @@ func inspectELFContext(ctx context.Context, reader *core.ByteReader, options cor
 		// OS in a GNU note or in the program interpreter instead.
 		os = inferELFOS(file)
 	}
+	arch := elfArchitectureForFile(file, bits)
+	abi := file.OSABI.String()
+	machineName := elfMachineName(file.Machine)
+	if arch == core.ArchBPF {
+		abi = "ebpf"
+	} else if arch == core.ArchSBPF {
+		abi = "sbpf"
+	}
 	target := core.Target{
 		OS:           os,
-		Architecture: elfArchitecture(file.Machine, bits),
+		Architecture: arch,
 		Bits:         bits,
 		ByteOrder:    core.ByteOrderOf(file.ByteOrder),
-		ABI:          file.OSABI.String(),
-		Machine:      file.Machine.String(),
+		ABI:          abi,
+		Machine:      machineName,
 	}
 	if file.Machine == elf.EM_ARM {
 		// ARM images carry both encodings. The entry point and the Thumb
@@ -263,10 +271,11 @@ func ppc64Descriptors(file *elf.File, relocations []core.Relocation, bases map[e
 	return descriptors
 }
 
-// relocatableCodeRelocations records every relocation that rewrites an
-// executable section of a relocatable object. The value the linker writes is
-// not known yet, so the entry carries the symbol name instead; a consumer that
-// decodes a call can then name the callee.
+// relocatableCodeRelocations records every relocation targeting an allocated
+// or executable section of a relocatable object (including .text, .rodata,
+// .data.rel.ro, .data, and .eh_frame). Both named symbols and unnamed
+// STT_SECTION section symbols are resolved against their assigned section
+// bases, and 32-bit SHT_REL entries read their implicit in-place addends.
 func relocatableCodeRelocations(file *elf.File, bases map[elf.SectionIndex]uint64) []core.Relocation {
 	symbols, err := file.Symbols()
 	if err != nil || len(symbols) == 0 {
@@ -282,7 +291,7 @@ func relocatableCodeRelocations(file *elf.File, bases map[elf.SectionIndex]uint6
 			continue
 		}
 		target := file.Sections[targetIndex]
-		if target.Flags&elf.SHF_EXECINSTR == 0 {
+		if target.Flags&(elf.SHF_EXECINSTR|elf.SHF_ALLOC) == 0 {
 			continue
 		}
 		entries := parseRelocationSection(file, section)
@@ -290,29 +299,46 @@ func relocatableCodeRelocations(file *elf.File, bases map[elf.SectionIndex]uint6
 		if !ok {
 			continue
 		}
+		var targetBytes []byte
+		if section.Type == elf.SHT_REL && target.Type != elf.SHT_NOBITS {
+			targetBytes, _ = target.Data()
+		}
 		for _, entry := range entries {
 			if entry.symIndex == 0 || int(entry.symIndex) > len(symbols) {
 				continue
 			}
 			symbol := symbols[entry.symIndex-1]
-			if symbol.Name == "" {
-				continue
+			symName := symbol.Name
+			if symName == "" {
+				if elf.ST_TYPE(symbol.Info) == elf.STT_SECTION && int(symbol.Section) < len(file.Sections) {
+					symName = file.Sections[symbol.Section].Name
+				}
+				if symName == "" {
+					continue
+				}
 			}
-			// A defined symbol names an address in this object; the value the
-			// linker writes is its section base plus the symbol offset and the
-			// relocation addend. This is what a PC-relative branch or jump needs
-			// when its displacement is still zero before linking.
+			addend := int64(entry.addend)
+			if section.Type == elf.SHT_REL && len(targetBytes) > 0 {
+				if file.Class == elf.ELFCLASS64 && entry.offset+8 <= uint64(len(targetBytes)) {
+					addend = int64(file.ByteOrder.Uint64(targetBytes[entry.offset:]))
+				} else if entry.offset+4 <= uint64(len(targetBytes)) {
+					addend = int64(int32(file.ByteOrder.Uint32(targetBytes[entry.offset:])))
+				}
+			}
+			// A defined symbol (or STT_SECTION symbol) names an address in this
+			// object; the value is its section base plus the symbol offset and
+			// the relocation addend.
 			value := uint64(0)
 			if symbol.Section != elf.SHN_UNDEF {
 				if symbolBase, ok := bases[symbol.Section]; ok {
-					value = symbolBase + symbol.Value + entry.addend
+					value = uint64(int64(symbolBase) + int64(symbol.Value) + addend)
 				}
 			}
 			result = append(result, core.Relocation{
 				Address: base + entry.offset,
 				Value:   value,
 				Type:    elfRelocationTypeName(file.Machine, entry.typeValue),
-				Symbol:  symbol.Name,
+				Symbol:  symName,
 			})
 		}
 	}
@@ -361,7 +387,7 @@ func parseRelocationSection(file *elf.File, section *elf.Section) []elfRelocatio
 			entry.symIndex = elf.R_SYM32(info)
 			entry.typeValue = elf.R_TYPE32(info)
 			if hasAddend {
-				entry.addend = uint64(file.ByteOrder.Uint32(data[offset+8:]))
+				entry.addend = uint64(int64(int32(file.ByteOrder.Uint32(data[offset+8:]))))
 			}
 		}
 		result = append(result, entry)
@@ -559,7 +585,7 @@ func elfRelocations(file *elf.File, relaName, relName string) []elfRelocation {
 				typeValue: elf.R_TYPE32(info),
 			}
 			if hasAddend {
-				entry.addend = uint64(file.ByteOrder.Uint32(data[offset+8:]))
+				entry.addend = uint64(int64(int32(file.ByteOrder.Uint32(data[offset+8:]))))
 			}
 			result = append(result, entry)
 		}
@@ -708,6 +734,96 @@ func armMode(file *elf.File) string {
 	return "arm"
 }
 
+const (
+	emBPF        = elf.Machine(247)
+	emSBPF       = elf.Machine(263)
+	emXtensa     = elf.Machine(94)
+	emTriCore    = elf.Machine(44)
+	emSW64       = elf.Machine(0x9916)
+	emCSKY       = elf.Machine(252)
+	emV850       = elf.Machine(87)
+	emRH850      = elf.Machine(219)
+	emARCCompact = elf.Machine(93)
+	emARCv2      = elf.Machine(195)
+	emHexagon    = elf.Machine(164)
+	emTIC6000    = elf.Machine(140)
+)
+
+func elfMachineName(machine elf.Machine) string {
+	switch machine {
+	case emSBPF:
+		return "EM_SBPF"
+	case emSW64:
+		return "EM_SW_64"
+	case emCSKY:
+		return "EM_CSKY"
+	case emRH850:
+		return "EM_RH850"
+	case emARCv2:
+		return "EM_ARC_COMPACT2"
+	case emHexagon:
+		return "EM_HEXAGON"
+	case emTIC6000:
+		return "EM_TI_C6000"
+	default:
+		return machine.String()
+	}
+}
+
+func elfArchitectureForFile(file *elf.File, bits int) core.Architecture {
+	if file == nil {
+		return core.ArchUnknown
+	}
+	if file.Machine == emSBPF {
+		return core.ArchSBPF
+	}
+	if file.Machine == emBPF {
+		if isSolanaSBPF(file) {
+			return core.ArchSBPF
+		}
+		return core.ArchBPF
+	}
+	return elfArchitecture(file.Machine, bits)
+}
+
+// isSolanaSBPF distinguishes legacy Solana BPF (sBPF v0/v1, which reuses
+// EM_BPF=247) from standard Linux/RFC 9669 eBPF objects so the two dialects
+// and calling conventions are never conflated.
+func isSolanaSBPF(file *elf.File) bool {
+	if file == nil {
+		return false
+	}
+	if file.Machine == emSBPF {
+		return true
+	}
+	if file.Machine != emBPF {
+		return false
+	}
+	// Solana sBPF programs are linked as ET_DYN shared objects with a dynamic
+	// table or SBPF version flags, whereas standard eBPF objects are ET_REL.
+	if file.Type == elf.ET_DYN {
+		return true
+	}
+	if file.Section(".dynamic") != nil {
+		return true
+	}
+	if syms, err := file.Symbols(); err == nil {
+		for _, s := range syms {
+			if strings.HasPrefix(s.Name, "sol_") || s.Name == "entrypoint" {
+				return true
+			}
+		}
+	}
+	if dynSyms, err := file.DynamicSymbols(); err == nil {
+		for _, s := range dynSyms {
+			if strings.HasPrefix(s.Name, "sol_") || s.Name == "entrypoint" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func elfArchitecture(machine elf.Machine, bits int) core.Architecture {
 	switch machine {
 	case elf.EM_X86_64:
@@ -736,6 +852,26 @@ func elfArchitecture(machine elf.Machine, bits int) core.Architecture {
 		return core.ArchS390X
 	case elf.EM_LOONGARCH:
 		return core.ArchLOONG64
+	case emBPF:
+		return core.ArchBPF
+	case emSBPF:
+		return core.ArchSBPF
+	case emXtensa:
+		return core.ArchXtensa
+	case emTriCore:
+		return core.ArchTriCore
+	case emSW64:
+		return core.ArchSW64
+	case emCSKY:
+		return core.ArchCSKY
+	case emV850, emRH850:
+		return core.ArchV850
+	case emARCCompact, emARCv2:
+		return core.ArchARC
+	case emHexagon:
+		return core.ArchHexagon
+	case emTIC6000:
+		return core.ArchTMS320C6x
 	default:
 		return core.ArchUnknown
 	}
@@ -1260,6 +1396,23 @@ func elfRelocationTypeName(machine elf.Machine, value uint32) string {
 			return "R_AARCH64_RELATIVE"
 		case 1032:
 			return "R_AARCH64_IRELATIVE"
+		}
+	case emBPF, emSBPF:
+		switch value {
+		case 0:
+			return "R_BPF_NONE"
+		case 1:
+			return "R_BPF_64_64"
+		case 2:
+			return "R_BPF_64_ABS64"
+		case 3:
+			return "R_BPF_64_ABS32"
+		case 4:
+			return "R_BPF_64_NODYLD32"
+		case 8:
+			return "R_BPF_64_RELATIVE"
+		case 10:
+			return "R_BPF_64_32"
 		}
 	}
 	return fmt.Sprintf("R_%d", value)

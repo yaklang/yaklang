@@ -143,6 +143,10 @@ func (b *FunctionBuilder) readValueEx(
 	tryExtern bool,
 ) Value {
 	scope := b.CurrentBlock.ScopeTable
+	if utils.IsNil(scope) {
+		b.CurrentBlock.restoreScopeIfMissing()
+		scope = b.CurrentBlock.ScopeTable
+	}
 	program := b.GetProgram()
 	local := GetFristLocalVariableFromScopeAndParent(scope, name)
 
@@ -790,6 +794,9 @@ func (b *FunctionBuilder) getParentFunctionVariable(name string) (Value, bool) {
 
 func (b *FunctionBuilder) getCurrentScopeVariable(name string) (*Variable, bool) {
 	scope := b.CurrentBlock.ScopeTable
+	if utils.IsNil(scope) {
+		return nil, false
+	}
 	if variable := ReadVariableFromScope(scope, name); variable != nil {
 		return variable, true
 	}
@@ -798,6 +805,9 @@ func (b *FunctionBuilder) getCurrentScopeVariable(name string) (*Variable, bool)
 
 func (b *FunctionBuilder) getCrossScopeVariable(name string) (*Variable, bool) {
 	scope := b.CurrentBlock.ScopeTable
+	if utils.IsNil(scope) {
+		return nil, false
+	}
 	if variable := ReadVariableFromScopeAndParent(scope, name); variable != nil {
 		return variable, true
 	}

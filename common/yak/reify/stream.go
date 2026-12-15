@@ -175,7 +175,7 @@ func LiftStream(ctx context.Context, path string, w io.Writer, options ...Option
 	if err != nil {
 		return nil, err
 	}
-	artifact, err := loader.Default.OpenFileAs(ctx, path, format)
+	artifact, err := loader.Default.OpenFileAs(ctx, path, format, buildLoadOptions(settings))
 	if err != nil {
 		return nil, err
 	}
@@ -284,7 +284,7 @@ func Save(ctx context.Context, path, stagedName string, options ...Option) (*Sav
 	if err != nil {
 		return nil, err
 	}
-	artifact, err := loader.Default.OpenFileAs(ctx, path, format)
+	artifact, err := loader.Default.OpenFileAs(ctx, path, format, buildLoadOptions(settings))
 	if err != nil {
 		return nil, err
 	}

@@ -48,6 +48,29 @@ func DropUnreachable(function *core.Function) {
 		if len(last.Targets) == 0 {
 			continue
 		}
+		if last.Kind == core.OpSwitch {
+			if len(last.Targets) > 0 {
+				newTargets := make([]core.BlockID, 0, len(last.Targets))
+				newOps := make([]core.Operand, 0, len(last.Operands))
+				if len(last.Operands) > 0 {
+					newOps = append(newOps, last.Operands[0])
+				}
+				defaultTarget := last.Targets[0]
+				if !reachable[defaultTarget] {
+					defaultTarget = 0
+				}
+				newTargets = append(newTargets, defaultTarget)
+				for i := 1; i < len(last.Targets) && i < len(last.Operands); i++ {
+					if reachable[last.Targets[i]] {
+						newTargets = append(newTargets, last.Targets[i])
+						newOps = append(newOps, last.Operands[i])
+					}
+				}
+				last.Targets = newTargets
+				last.Operands = newOps
+			}
+			continue
+		}
 		targets := last.Targets[:0]
 		for _, target := range last.Targets {
 			if reachable[target] {

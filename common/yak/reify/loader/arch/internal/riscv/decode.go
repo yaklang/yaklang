@@ -123,7 +123,7 @@ func decodeInstructions(ctx context.Context, profile Profile, request core.Parse
 			}
 		}
 		if decodeErr == nil && inst.Len <= 0 {
-			inst, decodeErr = riscv64asm.Decode(window)
+			inst, decodeErr = decodeRISCVInst(window)
 		}
 		if decodeErr != nil || inst.Len <= 0 {
 			// A rejected word is data inside the code region: padding, a literal
@@ -217,6 +217,46 @@ func buildFunctions(profile Profile, decoded []instruction, start, end uint64, d
 	return []function{{start: blocks[0].start, blocks: blocks}}, blockIDs
 }
 
+// compressedJumpOffset decodes the 12-bit signed immediate shared by C.J and
+// RV32 C.JAL: bits [11|4|9:8|10|6|7|3:1|5] packed into half[12:2].
+func compressedJumpOffset(half uint16) int32 {
+	offset := int32(0)
+	offset |= int32((half>>12)&1) << 11
+	offset |= int32((half>>11)&1) << 4
+	offset |= int32((half>>9)&0x3) << 8
+	offset |= int32((half>>8)&1) << 10
+	offset |= int32((half>>7)&1) << 6
+	offset |= int32((half>>6)&1) << 7
+	offset |= int32((half>>3)&0x7) << 1
+	offset |= int32((half>>2)&1) << 5
+	// Sign-extend from bit eleven.
+	return (offset << 20) >> 20
+}
+
+// decodeRISCVInst wraps riscv64asm.Decode and repairs the C.J (0xa001) offset
+// corrupted by golang.org/x/arch@v0.28.0's arg_c_imm12 bit shift typo
+// (`(x<<26)>>28<<1` instead of `(x<<26)>>29<<1`).
+func decodeRISCVInst(raw []byte) (riscv64asm.Inst, error) {
+	inst, err := riscv64asm.Decode(raw)
+	if err != nil {
+		return inst, err
+	}
+	if inst.Len == 2 && len(raw) >= 2 {
+		half := binary.LittleEndian.Uint16(raw[:2])
+		if half&0xe003 == 0xa001 {
+			offset := compressedJumpOffset(half)
+			for i, arg := range inst.Args {
+				if simm, ok := arg.(riscv64asm.Simm); ok {
+					simm.Imm = offset
+					inst.Args[i] = simm
+					break
+				}
+			}
+		}
+	}
+	return inst, nil
+}
+
 // compressedJAL decodes the RV32 C.JAL form, which the RV64 decoder maps to a
 // different instruction. The immediate uses the C.J layout, and the form always
 // links through x1.
@@ -228,22 +268,9 @@ func compressedJAL(code []byte) (riscv64asm.Inst, bool) {
 	if half&0xe003 != 0x2001 {
 		return riscv64asm.Inst{}, false
 	}
-	// The immediate is reordered across the halfword; reassemble it in the order
-	// the JAL argument expects.
-	offset := int32(0)
-	offset |= int32((half>>12)&1) << 11
-	offset |= int32((half>>11)&1) << 4
-	offset |= int32((half>>9)&0x3) << 8
-	offset |= int32((half>>8)&1) << 10
-	offset |= int32((half>>7)&1) << 6
-	offset |= int32((half>>6)&1) << 7
-	offset |= int32((half>>3)&0x7) << 1
-	offset |= int32((half>>2)&1) << 5
-	// Sign-extend from bit eleven.
-	offset = (offset << 20) >> 20
 	return riscv64asm.Inst{
 		Op:   riscv64asm.JAL,
-		Args: riscv64asm.Args{riscv64asm.Reg(1), riscv64asm.Simm{Imm: offset, Width: 12}},
+		Args: riscv64asm.Args{riscv64asm.Reg(1), riscv64asm.Simm{Imm: compressedJumpOffset(half), Width: 12}},
 		Len:  2,
 	}, true
 }

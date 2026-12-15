@@ -473,7 +473,16 @@
       "target: linux/arm (32-bit, little-endian)",
       "function sub_0x2600 @ 0x2600",
       "block b1 @ 0x2600",
-      "  0x2600  trap @arm.svc [call, may_trap, unknown]"
+      "  0x2600  v1:i32 = read_register %r7 [read_register]",
+      "  0x2600  v2:i32 = read_register %r0 [read_register]",
+      "  0x2600  v3:i32 = read_register %r1 [read_register]",
+      "  0x2600  v4:i32 = read_register %r2 [read_register]",
+      "  0x2600  v5:i32 = read_register %r3 [read_register]",
+      "  0x2600  v6:i32 = read_register %r4 [read_register]",
+      "  0x2600  v7:i32 = read_register %r5 [read_register]",
+      "  0x2600  v8:i32 = intrinsic @arm.svc, v1, v2, v3, v4, v5, v6, v7 [read_memory, write_memory, call, may_trap, unknown]",
+      "  0x2600  write_register %r0, v8 [write_register]",
+      "  0x2604  trap @region-end [may_trap, unknown]"
     ]
   }
 ]

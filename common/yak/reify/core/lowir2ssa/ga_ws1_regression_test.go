@@ -48,7 +48,7 @@ func TestEstimateFunctionAritySingleBlockWin64StackArgs(t *testing.T) {
 		Frame:     core.FrameModel{StackPointer: "rsp", FramePointer: "rbp", StackGrowth: -1},
 		Registers: core.RegisterModel{Naming: core.RegisterNamingX86, Width: 64, Arguments: []string{"rcx", "rdx", "r8", "r9"}, Return: "rax"},
 	}
-	_, totalArity, vararg := estimateFunctionArity(fn, facts, 8)
+	_, totalArity, vararg, _, _ := estimateFunctionArity(fn, facts, 8)
 	if totalArity != 5 || vararg {
 		t.Fatalf("estimateFunctionArity = (total=%d, vararg=%v), want (5, false)", totalArity, vararg)
 	}

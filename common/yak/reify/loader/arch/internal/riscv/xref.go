@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"strings"
 
-	"golang.org/x/arch/riscv64/riscv64asm"
-
 	"github.com/yaklang/yaklang/common/yak/reify/core"
 )
 
@@ -58,7 +56,7 @@ func ScanXrefs(ctx context.Context, profile Profile, request core.XrefRequest) (
 				return strings.TrimSpace(jal.String())
 			}
 		}
-		inst, decodeErr := riscv64asm.Decode(rawBytes)
+		inst, decodeErr := decodeRISCVInst(rawBytes)
 		if decodeErr != nil {
 			if len(rawBytes) == 2 {
 				return fmt.Sprintf(".half 0x%04x", binary.LittleEndian.Uint16(rawBytes))

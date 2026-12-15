@@ -53,11 +53,30 @@ type Function struct {
 	MachineInstructions int `json:"machine_instructions,omitempty"`
 	// Facts overrides the architecture defaults for this function only. A
 	// compiler ABI must not change the conventions of foreign functions.
-	Facts        *ArchFacts `json:"facts,omitempty"`
-	FrameRemoved bool       `json:"frame_removed,omitempty"`
-	FrameCleanup bool       `json:"frame_cleanup,omitempty"`
-	FrameKept    bool       `json:"frame_kept,omitempty"`
-	Blocks       []Block    `json:"blocks"`
+	Facts        *ArchFacts        `json:"facts,omitempty"`
+	FrameRemoved bool              `json:"frame_removed,omitempty"`
+	FrameCleanup bool              `json:"frame_cleanup,omitempty"`
+	FrameKept    bool              `json:"frame_kept,omitempty"`
+	Exceptions   []ExceptionRegion `json:"exceptions,omitempty"`
+	Blocks       []Block           `json:"blocks"`
+}
+
+// ExceptionAction describes one C++ Itanium ABI action record (catch type or cleanup).
+type ExceptionAction struct {
+	TypeFilter  int64  `json:"type_filter"`
+	TypeAddress uint64 `json:"type_address,omitempty"`
+	TypeName    string `json:"type_name,omitempty"`
+	IsCleanup   bool   `json:"is_cleanup,omitempty"`
+	IsCatchAll  bool   `json:"is_catch_all,omitempty"`
+}
+
+// ExceptionRegion maps a protected call-site address range [Start, End) to its
+// landing pad address and ordered catch/cleanup actions from .gcc_except_table.
+type ExceptionRegion struct {
+	Start      uint64            `json:"start"`
+	End        uint64            `json:"end"`
+	LandingPad uint64            `json:"landing_pad"`
+	Actions    []ExceptionAction `json:"actions,omitempty"`
 }
 
 // Block contains ordered operations and ends in a control-transfer operation.
@@ -138,6 +157,7 @@ const (
 	OpIntrinsic     Opcode = "intrinsic"
 	OpJump          Opcode = "jump"
 	OpBranch        Opcode = "branch"
+	OpSwitch        Opcode = "switch"
 	OpReturn        Opcode = "return"
 	OpTrap          Opcode = "trap"
 )

@@ -19,6 +19,7 @@ type lifter struct {
 	values         map[core.ValueID]core.ValueType
 	currentAddress uint64
 	currentSize    uint32
+	auipc          map[string]uint64
 
 	instructions []core.Instruction
 }
@@ -42,8 +43,10 @@ func liftFunction(profile Profile, body function, id core.FunctionID, blockIDs m
 		blockIDs:    blockIDs,
 		diagnostics: diagnostics,
 		values:      make(map[core.ValueID]core.ValueType),
+		auipc:       make(map[string]uint64),
 	}
 	for index, current := range body.blocks {
+		clear(lifter.auipc)
 		result.MachineInstructions += len(current.instructions)
 		lifter.instructions = make([]core.Instruction, 0, len(current.instructions)*2)
 		for _, ins := range current.instructions {
@@ -171,6 +174,12 @@ func (l *lifter) readRegister(address uint64, name string, bits uint16) core.Val
 	if isZeroRegister(name) {
 		return l.constant(address, 0, bits)
 	}
+	if name == "x4" {
+		// RISC-V x4 (tp) holds the thread-local storage base pointer.
+		result := l.newValue(core.TypeInteger, bits)
+		l.emit(core.OpIntrinsic, []core.Operand{symbolOperand(core.TLSBaseIntrinsic)}, []core.Value{result}, nil, core.EffectNone, address)
+		return result.ID
+	}
 	result := l.newValue(core.TypeInteger, bits)
 	l.emit(core.OpReadRegister, []core.Operand{registerOperand(name, bits)}, []core.Value{result}, nil, core.EffectReadRegister, address)
 	return result.ID
@@ -180,6 +189,7 @@ func (l *lifter) writeRegister(address uint64, name string, bits uint16, value c
 	if isZeroRegister(name) {
 		return
 	}
+	delete(l.auipc, name)
 	l.emit(core.OpWriteRegister, []core.Operand{registerOperand(name, bits), l.value(value)}, nil, nil, core.EffectWriteRegister, address)
 }
 

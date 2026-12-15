@@ -29,7 +29,15 @@ type lifter struct {
 	// pcThunks marks the addresses of the call/pop idiom that reads the program
 	// counter. A call to the next instruction alone is not enough: the following
 	// instruction has to be the pop that consumes it.
-	pcThunks map[uint64]bool
+	pcThunks         map[uint64]bool
+	jumpOverThunks   map[uint64]pcThunkInfo
+	pushedPCByTarget map[uint64]uint64
+	skipStackPopAt   map[uint64]bool
+	forcedJumps      map[uint64]uint64
+	noReturnTargets  map[uint64]bool
+	readMem          func(uint64, int) ([]byte, bool)
+	regionBytes      []byte
+	regionStart      uint64
 	// jumpTables holds resolved indirect switch jumps for this function.
 	jumpTables   map[uint64]resolvedJumpTable
 	captureIndex map[uint64]uint64
@@ -39,6 +47,7 @@ type lifter struct {
 	pendingMain  []core.Instruction
 	blockInsts   []instruction
 	blockPos     int
+	relocations  []core.Relocation
 }
 
 type place struct {
@@ -48,7 +57,7 @@ type place struct {
 	address core.ValueID
 }
 
-func liftFunctions(ctx context.Context, profile Profile, target core.Target, functions []function, blockIDs map[uint64]core.BlockID, jumpTables map[uint64]resolvedJumpTable, relocations []core.Relocation, diagnostics *diagnostics) (*core.LowIR, error) {
+func liftFunctions(ctx context.Context, profile Profile, target core.Target, functions []function, blockIDs map[uint64]core.BlockID, prog *decodedProgram, request core.ParseRequest, diagnostics *diagnostics) (*core.LowIR, error) {
 	ir := &core.LowIR{Target: target, Frame: profile.FrameFor(target), Registers: profile.RegistersFor(target), Canary: profile.Canary}
 	for index, functionBody := range functions {
 		if ctx != nil {
@@ -56,7 +65,7 @@ func liftFunctions(ctx context.Context, profile Profile, target core.Target, fun
 				return nil, err
 			}
 		}
-		fn, err := liftFunction(ctx, profile, target, functionBody, core.FunctionID(index+1), blockIDs, jumpTables, relocations, diagnostics)
+		fn, err := liftFunction(ctx, profile, target, functionBody, core.FunctionID(index+1), blockIDs, prog, request, diagnostics)
 		if err != nil {
 			return nil, err
 		}
@@ -65,7 +74,7 @@ func liftFunctions(ctx context.Context, profile Profile, target core.Target, fun
 	return ir, nil
 }
 
-func liftFunction(ctx context.Context, profile Profile, target core.Target, functionBody function, id core.FunctionID, blockIDs map[uint64]core.BlockID, jumpTables map[uint64]resolvedJumpTable, relocations []core.Relocation, diagnostics *diagnostics) (core.Function, error) {
+func liftFunction(ctx context.Context, profile Profile, target core.Target, functionBody function, id core.FunctionID, blockIDs map[uint64]core.BlockID, prog *decodedProgram, request core.ParseRequest, diagnostics *diagnostics) (core.Function, error) {
 	blocks := functionBody.blocks
 	function := core.Function{
 		ID:      id,
@@ -81,6 +90,10 @@ func liftFunction(ctx context.Context, profile Profile, target core.Target, func
 	if valCap < 16 {
 		valCap = 16
 	}
+	var jumpTables map[uint64]resolvedJumpTable
+	if prog != nil {
+		jumpTables = prog.jumpTables
+	}
 	var captureIndex map[uint64]uint64
 	var capturedKeys map[uint64]core.ValueID
 	if len(jumpTables) > 0 {
@@ -90,17 +103,42 @@ func liftFunction(ctx context.Context, profile Profile, target core.Target, func
 			captureIndex[jt.captureAddr] = jmpAddr
 		}
 	}
-	lifter := &lifter{
-		profile:      profile,
-		blockIDs:     blockIDs,
-		diagnostics:  diagnostics,
-		values:       make([]core.ValueType, 1, valCap),
-		jumpTables:   jumpTables,
-		captureIndex: captureIndex,
-		capturedKeys: capturedKeys,
-		nextBlockID:  core.BlockID(len(blocks) + 1),
+	var forcedJumps map[uint64]uint64
+	var jumpOverThunks map[uint64]pcThunkInfo
+	var pushedPCByTarget map[uint64]uint64
+	var regionBytes []byte
+	var regionStart uint64
+	if prog != nil {
+		forcedJumps = prog.forcedJumps
+		jumpOverThunks = prog.jumpOverThunks
+		regionBytes = prog.regionBytes
+		regionStart = prog.regionStart
+		if len(jumpOverThunks) > 0 {
+			pushedPCByTarget = make(map[uint64]uint64, len(jumpOverThunks))
+			for _, info := range jumpOverThunks {
+				pushedPCByTarget[info.target] = info.returnAddr
+			}
+		}
 	}
-	lifter.pcThunks = findPCThunks(blocks, relocations)
+	lifter := &lifter{
+		profile:          profile,
+		blockIDs:         blockIDs,
+		diagnostics:      diagnostics,
+		values:           make([]core.ValueType, 1, valCap),
+		jumpTables:       jumpTables,
+		captureIndex:     captureIndex,
+		capturedKeys:     capturedKeys,
+		nextBlockID:      core.BlockID(len(blocks) + 1),
+		relocations:      request.Relocations,
+		forcedJumps:      forcedJumps,
+		jumpOverThunks:   jumpOverThunks,
+		pushedPCByTarget: pushedPCByTarget,
+		noReturnTargets:  request.NoReturnTargets,
+		readMem:          request.ReadMemory,
+		regionBytes:      regionBytes,
+		regionStart:      regionStart,
+	}
+	lifter.pcThunks = findPCThunks(blocks, request.Relocations)
 	for index, block := range blocks {
 		if index&255 == 0 && ctx != nil {
 			if err := ctx.Err(); err != nil {
@@ -117,12 +155,19 @@ func liftFunction(ctx context.Context, profile Profile, target core.Target, func
 		}
 		if len(lifter.instructions) == 0 || !controlTransfer(lifter.instructions[len(lifter.instructions)-1].Kind) {
 			end := block.start
+			endsWithNoReturn := false
 			if len(block.instructions) > 0 {
 				last := block.instructions[len(block.instructions)-1]
 				end = last.address + uint64(last.size)
+				if last.inst.Op == x86asm.CALL {
+					if t, okT := directTarget(last); okT && lifter.noReturnTargets[t] {
+						endsWithNoReturn = true
+					}
+				}
 			}
-			if index+1 < len(blocks) {
-				next := blockIDs[blocks[index+1].start]
+			if endsWithNoReturn {
+				lifter.emit(core.OpTrap, []core.Operand{symbolOperand("noreturn")}, nil, nil, core.EffectMayTrap|core.EffectUnknown, end)
+			} else if next, ok := blockIDs[end]; ok {
 				lifter.emit(core.OpJump, nil, nil, []core.BlockID{next}, core.EffectNone, end)
 			} else {
 				lifter.emit(core.OpTrap, []core.Operand{symbolOperand("region-end")}, nil, nil, core.EffectMayTrap|core.EffectUnknown, end)
@@ -177,6 +222,29 @@ func (l *lifter) lift(ins instruction) {
 	}
 	if hasPrefix(ins, x86asm.PrefixLOCK) {
 		l.diagnostics.add("atomic-prefix-unmodeled", fmt.Sprintf("LOCK prefix at 0x%x is not modeled as an atomic effect", ins.address))
+	}
+	if ins.inst.Op == x86asm.MOV && len(l.pushedPCByTarget) > 0 {
+		if pc, ok := l.pushedPCByTarget[ins.address]; ok && isStackTopMem(l.profile, ins.inst.Args[1]) {
+			if dst, okReg := ins.inst.Args[0].(x86asm.Reg); okReg {
+				if name, bits, okName := l.profile.register(dst); okName {
+					nextAddr := ins.address + uint64(ins.size)
+					if l.blockPos+1 < len(l.blockInsts) && l.blockInsts[l.blockPos+1].address == nextAddr && isStackPopAdjust(l.profile, l.blockInsts[l.blockPos+1]) {
+						val := l.pointerConstant(ins.address, pc)
+						l.writeRegister(ins.address, name, bits, val)
+						if l.skipStackPopAt == nil {
+							l.skipStackPopAt = make(map[uint64]bool)
+						}
+						l.skipStackPopAt[nextAddr] = true
+						return
+					}
+				}
+			}
+		}
+	}
+	if len(l.skipStackPopAt) > 0 && l.skipStackPopAt[ins.address] {
+		delete(l.skipStackPopAt, ins.address)
+		l.emit(core.OpNop, nil, nil, nil, core.EffectNone, ins.address)
+		return
 	}
 	switch ins.inst.Op {
 	case x86asm.NOP:
@@ -410,8 +478,25 @@ func (l *lifter) lift(ins instruction) {
 	case x86asm.SYSENTER:
 		l.emit(core.OpIntrinsic, []core.Operand{symbolOperand("x86." + strings.ToLower(ins.inst.Op.String()))}, nil, nil, core.EffectCall|core.EffectMayTrap|core.EffectUnknown, ins.address)
 	case x86asm.INT:
-		// Every INT is a trap; vector 3 is the breakpoint, others are system
-		// calls or BIOS entries and carry the vector in the symbol.
+		if immediate, ok := ins.inst.Args[0].(x86asm.Imm); ok && immediate == 0x80 && l.profile.Bits == 32 {
+			// Linux i386 int 0x80 syscall ABI: eax = nr, ebx/ecx/edx/esi/edi/ebp = args, eax = return.
+			nr := l.readRegister(ins.address, "eax", 32)
+			a0 := l.readRegister(ins.address, "ebx", 32)
+			a1 := l.readRegister(ins.address, "ecx", 32)
+			a2 := l.readRegister(ins.address, "edx", 32)
+			a3 := l.readRegister(ins.address, "esi", 32)
+			a4 := l.readRegister(ins.address, "edi", 32)
+			a5 := l.readRegister(ins.address, "ebp", 32)
+			ret := l.operation(ins, core.OpIntrinsic, []core.Operand{
+				symbolOperand("x86.int80"),
+				l.value(nr), l.value(a0), l.value(a1), l.value(a2),
+				l.value(a3), l.value(a4), l.value(a5),
+			}, 32, core.EffectCall|core.EffectReadMemory|core.EffectWriteMemory|core.EffectMayTrap|core.EffectUnknown)
+			l.writeRegister(ins.address, "eax", 32, ret)
+			return
+		}
+		// Every other INT is a trap; vector 3 is the breakpoint, others are
+		// firmware/BIOS entries and carry the vector in the symbol.
 		trap := "int3"
 		if immediate, ok := ins.inst.Args[0].(x86asm.Imm); ok && immediate != 3 {
 			trap = fmt.Sprintf("int %#x", uint64(immediate))
@@ -571,6 +656,29 @@ func (l *lifter) vectorBinary(ins instruction) {
 		return
 	}
 	kind := core.OpXor
+	if ins.inst.Op == x86asm.MOV && len(l.pushedPCByTarget) > 0 {
+		if pc, ok := l.pushedPCByTarget[ins.address]; ok && isStackTopMem(l.profile, ins.inst.Args[1]) {
+			if dst, okReg := ins.inst.Args[0].(x86asm.Reg); okReg {
+				if name, bits, okName := l.profile.register(dst); okName {
+					nextAddr := ins.address + uint64(ins.size)
+					if l.blockPos+1 < len(l.blockInsts) && l.blockInsts[l.blockPos+1].address == nextAddr && isStackPopAdjust(l.profile, l.blockInsts[l.blockPos+1]) {
+						val := l.pointerConstant(ins.address, pc)
+						l.writeRegister(ins.address, name, bits, val)
+						if l.skipStackPopAt == nil {
+							l.skipStackPopAt = make(map[uint64]bool)
+						}
+						l.skipStackPopAt[nextAddr] = true
+						return
+					}
+				}
+			}
+		}
+	}
+	if len(l.skipStackPopAt) > 0 && l.skipStackPopAt[ins.address] {
+		delete(l.skipStackPopAt, ins.address)
+		l.emit(core.OpNop, nil, nil, nil, core.EffectNone, ins.address)
+		return
+	}
 	switch ins.inst.Op {
 	case x86asm.ANDPS, x86asm.ANDPD:
 		kind = core.OpAnd
@@ -936,6 +1044,15 @@ func (l *lifter) pushValue(ins instruction, value core.ValueID) {
 // independent 32-bit program obtains its own address that way: the call pushes the
 // address of the following instruction, and the pop reads it back.
 func (l *lifter) takePushedPC(ins instruction, destination place) bool {
+	if pc, ok := l.pushedPCByTarget[ins.address]; ok {
+		if destination.memory {
+			return false
+		}
+		l.hasPushedPC = false
+		value := l.pointerConstant(ins.address, pc)
+		l.writePlace(ins, destination, value)
+		return true
+	}
 	if !l.hasPushedPC {
 		return false
 	}
@@ -1065,6 +1182,14 @@ func (l *lifter) jump(ins instruction) {
 }
 
 func (l *lifter) branch(ins instruction) {
+	if forcedTarget, ok := l.forcedJumps[ins.address]; ok {
+		if bid, okBlock := l.blockIDs[forcedTarget]; okBlock {
+			l.emit(core.OpJump, nil, nil, []core.BlockID{bid}, core.EffectNone, ins.address)
+			return
+		}
+		l.emit(core.OpJump, []core.Operand{l.pointerOperand(forcedTarget)}, nil, nil, core.EffectUnknown, ins.address)
+		return
+	}
 	condition := l.condition(ins)
 	if condition == 0 {
 		return
@@ -1092,13 +1217,31 @@ func (l *lifter) branch(ins instruction) {
 func (l *lifter) call(ins instruction) {
 	var operand core.Operand
 	if target, ok := directTarget(ins); ok {
-		if target == ins.address+uint64(ins.size) && l.pcThunks[ins.address] {
+		next := ins.address + uint64(ins.size)
+		if info, isJumpOver := l.jumpOverThunks[ins.address]; isJumpOver {
+			// Intra-function call/pop (either `call $+5; pop reg` or `call over_data; <data>; over_data: pop reg`).
+			// Jump directly to target where pop/mov consumes the pushed return address.
+			l.pushedPC = info.returnAddr
+			l.hasPushedPC = true
+			if bid, okBlock := l.blockIDs[info.target]; okBlock {
+				l.emit(core.OpJump, nil, nil, []core.BlockID{bid}, core.EffectNone, ins.address)
+				return
+			}
+		}
+		if target == next && l.pcThunks[ins.address] {
 			// A call to the next instruction is how position-independent code
 			// reads its own address: the pushed return address is the value the
 			// following pop wants. Record it and emit no call.
 			l.pushedPC = target
 			l.hasPushedPC = true
 			return
+		}
+		if len(l.relocations) == 0 || !hasRelocInRange(l.relocations, ins.address, next) {
+			if regName, bits, isThunk := detectGetPCThunk(l.profile, target, l.readMem, l.regionBytes, l.regionStart); isThunk {
+				val := l.pointerConstant(ins.address, next)
+				l.writeRegister(ins.address, regName, bits, val)
+				return
+			}
 		}
 		operand = l.pointerOperand(target)
 	} else {
@@ -1293,6 +1436,21 @@ func (l *lifter) readSource(ins instruction, arg x86asm.Arg, bits uint16) (core.
 	}
 }
 
+func (l *lifter) resolveRIPReloc(ins instruction) (uint64, bool) {
+	start := ins.address
+	end := ins.address + uint64(ins.size)
+	for _, rel := range l.relocations {
+		if rel.Address < start || rel.Address >= end || rel.Value == 0 {
+			continue
+		}
+		switch rel.Type {
+		case "R_X86_64_PC32", "R_X86_64_PLT32", "R_X86_64_GOTPCREL", "R_X86_64_GOTPCRELX", "R_X86_64_REX_GOTPCRELX":
+			return uint64(int64(rel.Value) + int64(end-rel.Address)), true
+		}
+	}
+	return 0, false
+}
+
 // signedDisp sign-extends one displacement according to address mode width.
 // In 16-bit real mode a negative displacement such as [bp-4] arrives as 0xfffc
 // and must sign-extend from 16 bits rather than 32 bits.
@@ -1307,7 +1465,13 @@ func (l *lifter) signedDisp(disp int64) int64 {
 func (l *lifter) address(ins instruction, memory x86asm.Mem) core.ValueID {
 	var result core.ValueID
 	if memory.Base == x86asm.RIP {
-		result = l.pointerConstant(ins.address, ins.address+uint64(ins.size)+uint64(l.signedDisp(memory.Disp)))
+		target := ins.address + uint64(ins.size) + uint64(l.signedDisp(memory.Disp))
+		if memory.Disp == 0 && len(l.relocations) > 0 {
+			if resolved, ok := l.resolveRIPReloc(ins); ok {
+				target = resolved
+			}
+		}
+		result = l.pointerConstant(ins.address, target)
 	} else if memory.Base != 0 {
 		base, ok := l.readAddressRegister(ins, memory.Base)
 		if ok {

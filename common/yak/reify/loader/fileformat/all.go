@@ -4,10 +4,14 @@ import (
 	"github.com/yaklang/yaklang/common/yak/reify/core"
 	"github.com/yaklang/yaklang/common/yak/reify/loader/fileformat/coff"
 	"github.com/yaklang/yaklang/common/yak/reify/loader/fileformat/elf"
+	"github.com/yaklang/yaklang/common/yak/reify/loader/fileformat/ihex"
 	"github.com/yaklang/yaklang/common/yak/reify/loader/fileformat/macho"
 	"github.com/yaklang/yaklang/common/yak/reify/loader/fileformat/mz"
 	"github.com/yaklang/yaklang/common/yak/reify/loader/fileformat/pe"
+	"github.com/yaklang/yaklang/common/yak/reify/loader/fileformat/raw"
+	"github.com/yaklang/yaklang/common/yak/reify/loader/fileformat/srec"
 	"github.com/yaklang/yaklang/common/yak/reify/loader/fileformat/unixar"
+	"github.com/yaklang/yaklang/common/yak/reify/loader/fileformat/wasm"
 )
 
 // All returns one loader per supported native file format. The order is
@@ -18,6 +22,7 @@ func All() []core.Loader {
 	return []core.Loader{
 		elf.Loader{}, pe.Loader{}, macho.Loader{}, coff.Loader{},
 		unixar.Loader{}, mz.Loader{},
+		wasm.Loader{}, ihex.Loader{}, srec.Loader{}, raw.Loader{},
 	}
 }
 

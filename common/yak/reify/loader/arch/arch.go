@@ -10,6 +10,7 @@ import (
 	"github.com/yaklang/yaklang/common/yak/reify/loader/arch/amd64"
 	"github.com/yaklang/yaklang/common/yak/reify/loader/arch/arm"
 	arm64impl "github.com/yaklang/yaklang/common/yak/reify/loader/arch/arm64"
+	bpfimpl "github.com/yaklang/yaklang/common/yak/reify/loader/arch/bpf"
 	loong64impl "github.com/yaklang/yaklang/common/yak/reify/loader/arch/loong64"
 	mipsimpl "github.com/yaklang/yaklang/common/yak/reify/loader/arch/mips"
 	mips64impl "github.com/yaklang/yaklang/common/yak/reify/loader/arch/mips64"
@@ -18,6 +19,8 @@ import (
 	riscv32impl "github.com/yaklang/yaklang/common/yak/reify/loader/arch/riscv32"
 	riscv64impl "github.com/yaklang/yaklang/common/yak/reify/loader/arch/riscv64"
 	s390ximpl "github.com/yaklang/yaklang/common/yak/reify/loader/arch/s390x"
+	sbpfimpl "github.com/yaklang/yaklang/common/yak/reify/loader/arch/sbpf"
+	wasmimpl "github.com/yaklang/yaklang/common/yak/reify/loader/arch/wasm"
 	x86impl "github.com/yaklang/yaklang/common/yak/reify/loader/arch/x86"
 	x8616impl "github.com/yaklang/yaklang/common/yak/reify/loader/arch/x86_16"
 )
@@ -32,6 +35,7 @@ func All() []core.Parser {
 		ppc64impl.Parser{}, ppcimpl.Parser{},
 		mips64impl.Parser{}, mipsimpl.Parser{},
 		s390ximpl.Parser{}, loong64impl.Parser{}, x8616impl.Parser{},
+		bpfimpl.Parser{}, sbpfimpl.Parser{}, wasmimpl.Parser{},
 	}
 }
 

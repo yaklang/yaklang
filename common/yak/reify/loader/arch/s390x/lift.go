@@ -558,7 +558,33 @@ func (l *lifter) conditionMask(ins instruction) string {
 func (l *lifter) system(ins instruction) {
 	name := nameOf(ins.inst.Op)
 	switch name {
-	case "svc", "trap2", "trap4":
+	case "svc":
+		// Linux s390x syscall ABI: svc 0 uses r1 as nr, svc N (N!=0) uses N; r2..r7 = args; r2 = return.
+		var nr core.ValueID
+		useImm := false
+		for _, arg := range args(ins.inst) {
+			if imm, ok := arg.(s390xasm.Imm); ok && imm != 0 {
+				nr = l.constant(ins.address, uint64(imm), 64)
+				useImm = true
+				break
+			}
+		}
+		if !useImm {
+			nr = l.readRegister(ins.address, "r1", 64)
+		}
+		a0 := l.readRegister(ins.address, "r2", 64)
+		a1 := l.readRegister(ins.address, "r3", 64)
+		a2 := l.readRegister(ins.address, "r4", 64)
+		a3 := l.readRegister(ins.address, "r5", 64)
+		a4 := l.readRegister(ins.address, "r6", 64)
+		a5 := l.readRegister(ins.address, "r7", 64)
+		ret := l.operation(ins, core.OpIntrinsic, []core.Operand{
+			symbolOperand("s390x.svc"),
+			l.value(nr), l.value(a0), l.value(a1), l.value(a2),
+			l.value(a3), l.value(a4), l.value(a5),
+		}, 64, core.EffectCall|core.EffectReadMemory|core.EffectWriteMemory|core.EffectMayTrap|core.EffectUnknown)
+		l.writeRegister(ins.address, "r2", 64, ret)
+	case "trap2", "trap4":
 		l.emit(core.OpTrap, []core.Operand{symbolOperand("s390x." + name)}, nil, nil,
 			core.EffectMayTrap|core.EffectUnknown|core.EffectCall, ins.address)
 	case "nop", "nopr":

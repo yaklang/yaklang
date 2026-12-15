@@ -235,6 +235,8 @@ func parseRange(ctx context.Context, artifact *core.Artifact, config Config, bou
 		}
 	}
 	result.IR = &core.LowIR{Target: artifact.Target}
+	noReturnTargets := artifactNoReturnTargets(artifact)
+	ehIdx := buildArtifactEHIndex(artifact)
 	var assembly strings.Builder
 	for index := start; index < end; index++ {
 		if err := ctx.Err(); err != nil {
@@ -272,6 +274,22 @@ func parseRange(ctx context.Context, artifact *core.Artifact, config Config, bou
 		}
 		var reader *core.ByteReader
 		var parsed *core.ParseResult
+		ehRegions, ehDiag := resolveFunctionExceptions(artifact, ehIdx, boundary.Address)
+		if ehDiag != nil {
+			result.Diagnostics = append(result.Diagnostics, *ehDiag)
+		}
+		var extraHotEntries []uint64
+		var extraColdTargets []uint64
+		for _, er := range ehRegions {
+			if er.LandingPad == 0 {
+				continue
+			}
+			if er.LandingPad >= region.Address && er.LandingPad < region.Address+region.Size {
+				extraHotEntries = append(extraHotEntries, er.LandingPad)
+			} else {
+				extraColdTargets = append(extraColdTargets, er.LandingPad)
+			}
+		}
 		for attempt := 0; ; attempt++ {
 			reader, err = artifact.RegionReader(region)
 			if err != nil {
@@ -286,11 +304,25 @@ func parseRange(ctx context.Context, artifact *core.Artifact, config Config, bou
 				Relocations:      regionRelocations(artifact, region),
 				ReadMemory:       artifactMemoryReader(artifact),
 				RawIndirectJumps: config.RawIndirectJumps,
+				ExtraEntries:     extraHotEntries,
+				NoReturnTargets:  noReturnTargets,
 			})
 			if err := ctx.Err(); err != nil {
 				return nil, err
 			}
-			if err != nil || parsed == nil || config.Function == "" || config.StrictBoundary || attempt >= 2 {
+			if err != nil || parsed == nil {
+				break
+			}
+			// Merge cross-section cold branches (e.g. .text.unlikely / fn.cold)
+			// and off-region LSDA landing pads into the function CFG.
+			var needsReparse bool
+			parsed, extraHotEntries, needsReparse = mergeColdFragments(
+				ctx, artifact, config, boundaries, boundary, region, parsed, noReturnTargets, extraHotEntries, extraColdTargets,
+			)
+			if needsReparse && attempt < 2 {
+				continue
+			}
+			if config.Function == "" || config.StrictBoundary || attempt >= 2 {
 				break
 			}
 			// A decoded body can end at a branch whose target sits past the
@@ -355,6 +387,12 @@ func parseRange(ctx context.Context, artifact *core.Artifact, config Config, bou
 			function.Boundary = boundary.Source
 			if boundary.Name != "" {
 				function.Name = boundary.Name
+			}
+			if functionIndex == 0 && len(ehRegions) > 0 {
+				function.Exceptions = ehRegions
+			}
+			if missDiag := diagnoseMissingExceptionTable(artifact, function); missDiag != nil {
+				result.Diagnostics = append(result.Diagnostics, *missDiag)
 			}
 		}
 		for functionIndex := range parsed.IR.Functions {
@@ -813,6 +851,9 @@ func parseFunctionSafely(ctx context.Context, parser core.Parser, request core.P
 func discoverWithParser(artifact *core.Artifact, hints core.BoundaryHints) ([]core.FunctionBoundary, core.BoundaryStats, error) {
 	if hints.ByteOrder == "" && artifact != nil {
 		hints.ByteOrder = artifact.Target.ByteOrder
+	}
+	if hints.DefaultMode == "" && artifact != nil {
+		hints.DefaultMode = artifact.Target.Mode
 	}
 	discoverer, ok := artifact.Parser.(core.BoundaryDiscoverer)
 	if !ok {

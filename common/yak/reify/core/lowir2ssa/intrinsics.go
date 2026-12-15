@@ -1,6 +1,7 @@
 package lowir2ssa
 
 import (
+	"fmt"
 	"math/bits"
 	"strings"
 
@@ -153,12 +154,14 @@ func (c *converter) lowerIntrinsic(name string, instruction core.Instruction) (s
 		return c.lowerX86Div(instruction, true, true)
 	case "x86.mul.lo":
 		return c.lowerWideMul(instruction, false, false)
-	case "x86.mul.hi", "arm64.umulh", "riscv.mulhu":
+	case "x86.mul.hi", "arm64.umulh", "riscv.mulhu", "loong64.mulh.du", "loong64.mulh.wu", "ppc.mulhdu", "ppc.mulhwu":
 		return c.lowerWideMul(instruction, false, true)
 	case "x86.imul.lo":
 		return c.lowerWideMul(instruction, true, false)
-	case "x86.imul.hi", "arm64.smulh", "riscv.mulh":
+	case "x86.imul.hi", "arm64.smulh", "riscv.mulh", "loong64.mulh.d", "loong64.mulh.w", "ppc.mulhd", "ppc.mulhw":
 		return c.lowerWideMul(instruction, true, true)
+	case "riscv.mulhsu":
+		return c.lowerWideMulSignedUnsigned(instruction)
 	case "arm64.ubfx", "arm64.ubfiz", "arm64.sbfx", "arm64.sbfiz":
 		return c.lowerARM64Bitfield(name, instruction)
 	case "ppc.rldic", "ppc.rldicr", "ppc.rldicl":
@@ -395,13 +398,34 @@ func (c *converter) lowerX86Div(instruction core.Instruction, signed, remainder 
 	if c.isUnresolvedValue(high) || c.isUnresolvedValue(low) || c.isUnresolvedValue(divisor) {
 		return nil, false
 	}
+	emitWideDivCall := func() (ssa.Value, bool) {
+		divOp := "div"
+		var resultType ssa.Type
+		if signed {
+			divOp = "idiv"
+			resultType = c.signedTypeFor(bits)
+		} else {
+			resultType = c.typeFor(integerType(bits))
+		}
+		kind := "quot"
+		if remainder {
+			kind = "rem"
+		}
+		calleeName := fmt.Sprintf("x86.%s.%s.%d", divOp, kind, bits)
+		call := c.builder.EmitCall(c.builder.NewCall(c.externFunction(calleeName), []ssa.Value{high, low, divisor}))
+		if call == nil {
+			return nil, false
+		}
+		call.SetType(resultType)
+		return call, true
+	}
 	if signed {
 		if !c.isSignExtensionOf(high, low, bits) {
-			return nil, false
+			return emitWideDivCall()
 		}
 	} else {
 		if !c.isZeroConstantValue(high, bits) {
-			return nil, false
+			return emitWideDivCall()
 		}
 	}
 	var op ssa.BinaryOpcode = ssa.OpDiv
@@ -599,6 +623,50 @@ func (c *converter) lowerWideMul(instruction core.Instruction, signed, high bool
 	adjA := c.typedBinOp(ssa.OpAnd, c.castType(aSign, ssaU64Type), b, u64Type)
 	adjB := c.typedBinOp(ssa.OpAnd, c.castType(bSign, ssaU64Type), a, u64Type)
 	shi := c.typedBinOp(ssa.OpSub, c.typedBinOp(ssa.OpSub, hi, adjA, u64Type), adjB, u64Type)
+	if shi == nil {
+		return nil, false
+	}
+	shi.SetType(s64Type)
+	return shi, true
+}
+
+func (c *converter) lowerWideMulSignedUnsigned(instruction core.Instruction) (ssa.Value, bool) {
+	if len(instruction.Operands) < 3 {
+		return nil, false
+	}
+	width := c.intrinsicBits(instruction)
+	left := c.operandValue(instruction.Operands[1])
+	right := c.operandValue(instruction.Operands[2])
+	if left == nil || right == nil {
+		return nil, false
+	}
+	hi, ok := c.lowerWideMul(instruction, false, true)
+	if !ok || hi == nil {
+		return nil, false
+	}
+	if width != 64 {
+		// For 32-bit: ((int64)(int32)left * (int64)(uint32)right) >> 32
+		s64Type := c.signedTypeFor(64)
+		a := c.castType(c.normalizeSigned(left, width), s64Type)
+		b := c.castType(c.normalizeUnsigned(right, width), s64Type)
+		prod := c.typedBinOp(ssa.OpMul, a, b, core.ValueType{Kind: core.TypeInteger, Bits: 64})
+		shifted := c.typedBinOp(ssa.OpShr, prod, c.emitConstTyped(uint64(width), s64Type), core.ValueType{Kind: core.TypeInteger, Bits: 64})
+		res := c.castType(shifted, c.signedTypeFor(width))
+		return res, res != nil
+	}
+	// 64-bit mulhsu(a, b) = umulhi(a, b) - (((int64)a >> 63) & b).
+	u64Type := core.ValueType{Kind: core.TypeInteger, Bits: 64}
+	ssaU64Type := c.typeFor(u64Type)
+	s64Type := c.signedTypeFor(64)
+	sh63 := c.emitConstTyped(63, s64Type)
+	aSign := c.builder.EmitBinOp(ssa.OpShr, c.normalizeSigned(left, 64), sh63)
+	if aSign == nil {
+		return nil, false
+	}
+	aSign.SetType(s64Type)
+	b := c.normalizeUnsigned(right, 64)
+	adjA := c.typedBinOp(ssa.OpAnd, c.castType(aSign, ssaU64Type), b, u64Type)
+	shi := c.typedBinOp(ssa.OpSub, hi, adjA, u64Type)
 	if shi == nil {
 		return nil, false
 	}

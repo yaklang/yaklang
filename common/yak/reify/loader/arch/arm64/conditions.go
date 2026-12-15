@@ -114,13 +114,13 @@ func (l *lifter) conditionalCompare(ins instruction) {
 		return
 	}
 	bits := uint16(64)
+	if _, width, ok := argRegister(args[0]); ok {
+		bits = width
+	}
 	left, ok := l.readArg(ins, args[0], bits)
 	if !ok {
 		l.unsupported(ins)
 		return
-	}
-	if _, width, ok := argRegister(args[0]); ok {
-		bits = width
 	}
 	right, ok := l.readArg(ins, args[1], bits)
 	if !ok {
@@ -219,7 +219,19 @@ func (l *lifter) longMultiply(ins instruction) {
 		l.unsupported(ins)
 		return
 	}
-	result := l.operation(ins, core.OpMul, []core.Operand{l.value(left), l.value(right)}, bits, core.EffectNone)
+	var result core.ValueID
+	switch ins.inst.Op {
+	case arm64asm.UMULH:
+		result = l.operation(ins, core.OpIntrinsic, []core.Operand{
+			symbolOperand("arm64.umulh"), l.value(left), l.value(right),
+		}, bits, core.EffectNone)
+	case arm64asm.SMULH:
+		result = l.operation(ins, core.OpIntrinsic, []core.Operand{
+			symbolOperand("arm64.smulh"), l.value(left), l.value(right),
+		}, bits, core.EffectNone)
+	default:
+		result = l.operation(ins, core.OpMul, []core.Operand{l.value(left), l.value(right)}, bits, core.EffectNone)
+	}
 	if len(args) == 4 {
 		addend, ok := l.readArg(ins, args[3], bits)
 		if !ok {

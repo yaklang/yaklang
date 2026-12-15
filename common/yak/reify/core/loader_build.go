@@ -57,6 +57,14 @@ func FormatDescription(format Format) string {
 		return "PE images; the target OS comes from the PE subsystem"
 	case FormatMachO:
 		return "Mach-O images; universal slices are selected by architecture"
+	case FormatRaw:
+		return "Raw flat binary firmware images; requires explicit target architecture"
+	case FormatIntelHEX:
+		return "Intel HEX firmware records with sparse segments and entry point"
+	case FormatSREC:
+		return "Motorola S-Record firmware records with sparse segments and entry point"
+	case FormatWASM:
+		return "WebAssembly binary modules (.wasm)"
 	default:
 		return fmt.Sprintf("%s images", format)
 	}

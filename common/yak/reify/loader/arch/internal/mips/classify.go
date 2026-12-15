@@ -52,7 +52,7 @@ func isReturn(name string) bool {
 
 func isTerminator(name string) bool {
 	switch name {
-	case "j", "jr", "eret", "syscall", "break", "sdbbp":
+	case "j", "jr", "eret", "break", "sdbbp":
 		return true
 	}
 	return isBranch(name)

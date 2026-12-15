@@ -53,7 +53,7 @@ func (c *converter) isConstantCoreValue(id core.ValueID, depth int, visiting map
 			return true
 		}
 	}
-	def, ok := c.defs[id]
+	def, ok := c.defOf(id)
 	if !ok {
 		return false
 	}
@@ -86,7 +86,7 @@ func (c *converter) isFixedFrameAddress(id core.ValueID, depth int, visiting map
 	if depth > 16 || visiting[id] {
 		return false
 	}
-	def, ok := c.defs[id]
+	def, ok := c.defOf(id)
 	if !ok {
 		return false
 	}
@@ -191,7 +191,7 @@ func (c *converter) resolveStaticFrameOffset(id core.ValueID, depth int, visitin
 	if depth > 16 || visiting[id] {
 		return "", 0, false
 	}
-	def, ok := c.defs[id]
+	def, ok := c.defOf(id)
 	if !ok {
 		return "", 0, false
 	}

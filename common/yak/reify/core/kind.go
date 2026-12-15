@@ -24,13 +24,17 @@ const (
 type Format string
 
 const (
-	FormatUnknown Format = "unknown"
-	FormatELF     Format = "elf"
-	FormatPE      Format = "pe"
-	FormatMachO   Format = "macho"
-	FormatCOFF    Format = "coff"
-	FormatArchive Format = "archive"
-	FormatMZ      Format = "mz"
+	FormatUnknown  Format = "unknown"
+	FormatELF      Format = "elf"
+	FormatPE       Format = "pe"
+	FormatMachO    Format = "macho"
+	FormatCOFF     Format = "coff"
+	FormatArchive  Format = "archive"
+	FormatMZ       Format = "mz"
+	FormatRaw      Format = "raw"
+	FormatIntelHEX Format = "ihex"
+	FormatSREC     Format = "srec"
+	FormatWASM     Format = "wasm"
 )
 
 // CheckFormat returns the Format identified by a file prefix. It checks magic
@@ -39,6 +43,8 @@ func CheckFormat(prefix []byte) Format {
 	switch {
 	case bytes.HasPrefix(prefix, []byte{0x7f, 'E', 'L', 'F'}):
 		return FormatELF
+	case bytes.HasPrefix(prefix, []byte{0x00, 'a', 's', 'm'}):
+		return FormatWASM
 	case bytes.HasPrefix(prefix, []byte{'M', 'Z'}):
 		// An MZ header either extends into a PE image or is a plain MS-DOS
 		// executable. The probe reports the container and the loaders decide:
@@ -65,15 +71,16 @@ func CheckFormat(prefix []byte) Format {
 type OperatingSystem string
 
 const (
-	OSUnknown OperatingSystem = "unknown"
-	OSLinux   OperatingSystem = "linux"
-	OSWindows OperatingSystem = "windows"
-	OSDarwin  OperatingSystem = "darwin"
-	OSFreeBSD OperatingSystem = "freebsd"
-	OSNetBSD  OperatingSystem = "netbsd"
-	OSOpenBSD OperatingSystem = "openbsd"
-	OSSolaris OperatingSystem = "solaris"
-	OSDOS     OperatingSystem = "dos"
+	OSUnknown   OperatingSystem = "unknown"
+	OSLinux     OperatingSystem = "linux"
+	OSWindows   OperatingSystem = "windows"
+	OSDarwin    OperatingSystem = "darwin"
+	OSFreeBSD   OperatingSystem = "freebsd"
+	OSNetBSD    OperatingSystem = "netbsd"
+	OSOpenBSD   OperatingSystem = "openbsd"
+	OSSolaris   OperatingSystem = "solaris"
+	OSDOS       OperatingSystem = "dos"
+	OSBareMetal OperatingSystem = "bare-metal"
 )
 
 // Architecture names an instruction set. Mode carries execution-mode details
@@ -81,20 +88,31 @@ const (
 type Architecture string
 
 const (
-	ArchUnknown Architecture = "unknown"
-	Arch386     Architecture = "386"
-	Arch8086    Architecture = "8086"
-	ArchAMD64   Architecture = "amd64"
-	ArchARM     Architecture = "arm"
-	ArchARM64   Architecture = "arm64"
-	ArchRISCV32 Architecture = "riscv32"
-	ArchRISCV64 Architecture = "riscv64"
-	ArchMIPS    Architecture = "mips"
-	ArchMIPS64  Architecture = "mips64"
-	ArchPPC     Architecture = "ppc"
-	ArchPPC64   Architecture = "ppc64"
-	ArchS390X   Architecture = "s390x"
-	ArchLOONG64 Architecture = "loong64"
+	ArchUnknown   Architecture = "unknown"
+	Arch386       Architecture = "386"
+	Arch8086      Architecture = "8086"
+	ArchAMD64     Architecture = "amd64"
+	ArchARM       Architecture = "arm"
+	ArchARM64     Architecture = "arm64"
+	ArchRISCV32   Architecture = "riscv32"
+	ArchRISCV64   Architecture = "riscv64"
+	ArchMIPS      Architecture = "mips"
+	ArchMIPS64    Architecture = "mips64"
+	ArchPPC       Architecture = "ppc"
+	ArchPPC64     Architecture = "ppc64"
+	ArchS390X     Architecture = "s390x"
+	ArchLOONG64   Architecture = "loong64"
+	ArchBPF       Architecture = "bpf"
+	ArchSBPF      Architecture = "sbpf"
+	ArchWASM      Architecture = "wasm"
+	ArchXtensa    Architecture = "xtensa"
+	ArchTriCore   Architecture = "tricore"
+	ArchSW64      Architecture = "sw_64"
+	ArchCSKY      Architecture = "csky"
+	ArchV850      Architecture = "v850"
+	ArchARC       Architecture = "arc"
+	ArchHexagon   Architecture = "hexagon"
+	ArchTMS320C6x Architecture = "tms320c6x"
 )
 
 type ByteOrder string

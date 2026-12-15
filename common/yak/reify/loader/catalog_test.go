@@ -79,17 +79,18 @@ func openFixture(t *testing.T, catalog *Catalog, name string, raw []byte) (*core
 func TestDefaultCatalog(t *testing.T) {
 	catalog := Default
 	loaders := catalog.Loaders()
-	if len(loaders) != 6 {
+	if len(loaders) != 10 {
 		t.Fatalf("unexpected loaders: %+v", loaders)
 	}
 	for _, kind := range []core.Format{core.FormatArchive, core.FormatCOFF, core.FormatELF,
-		core.FormatMachO, core.FormatMZ, core.FormatPE} {
+		core.FormatIntelHEX, core.FormatMachO, core.FormatMZ, core.FormatPE,
+		core.FormatRaw, core.FormatSREC, core.FormatWASM} {
 		if _, ok := catalog.Loader(kind); !ok {
 			t.Fatalf("loader %s not registered", kind)
 		}
 	}
 	parsers := catalog.Parsers()
-	if len(parsers) != 13 || parsers[0].Kind != core.Arch386 {
+	if len(parsers) != 16 || parsers[0].Kind != core.Arch386 {
 		t.Fatalf("unexpected parsers: %+v", parsers)
 	}
 	for _, parser := range parsers {

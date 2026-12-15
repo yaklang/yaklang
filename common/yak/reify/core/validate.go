@@ -62,7 +62,11 @@ func ValidateArtifact(a *Artifact) error {
 	if err := ValidateTarget(a.Target); err != nil {
 		return fmt.Errorf("artifact target: %w", err)
 	}
-	if err := ValidateImage(a.Image, a.Origin.Size); err != nil {
+	backingSize := a.Origin.Size
+	if a.Reader != nil && a.Reader.Size() > backingSize {
+		backingSize = a.Reader.Size()
+	}
+	if err := ValidateImage(a.Image, backingSize); err != nil {
 		return fmt.Errorf("artifact image: %w", err)
 	}
 	return nil

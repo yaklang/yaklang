@@ -107,6 +107,21 @@ func blockSuccessors(block *ssa.BasicBlock) []int64 {
 		return []int64{value.True, value.False}
 	case *ssa.Jump:
 		return []int64{value.To}
+	case *ssa.Switch:
+		out := make([]int64, 0, len(value.Label)+1)
+		seen := make(map[int64]bool, len(value.Label)+1)
+		if value.DefaultBlock != nil {
+			id := value.DefaultBlock.GetId()
+			seen[id] = true
+			out = append(out, id)
+		}
+		for _, lbl := range value.Label {
+			if !seen[lbl.Dest] {
+				seen[lbl.Dest] = true
+				out = append(out, lbl.Dest)
+			}
+		}
+		return out
 	default:
 		return nil
 	}

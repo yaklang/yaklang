@@ -13,16 +13,31 @@ const maxValueKeyLen = 256
 // use it to share one variable when they address the same constant, register or
 // address expression.
 func valueKey(defs map[core.ValueID]core.Instruction, id core.ValueID) string {
-	return newValueKeyer(defs).key(id)
+	ptrDefs := make(map[core.ValueID]*core.Instruction, len(defs))
+	for k, v := range defs {
+		inst := v
+		ptrDefs[k] = &inst
+	}
+	return newValueKeyerPtr(ptrDefs, nil).key(id)
 }
 
 type valueKeyer struct {
-	defs map[core.ValueID]core.Instruction
-	memo map[core.ValueID]string
+	defs     map[core.ValueID]*core.Instruction
+	defSlots []*core.Instruction
+	memo     map[core.ValueID]string
 }
 
-func newValueKeyer(defs map[core.ValueID]core.Instruction) *valueKeyer {
-	return &valueKeyer{defs: defs, memo: make(map[core.ValueID]string, len(defs))}
+func newValueKeyerPtr(defs map[core.ValueID]*core.Instruction, defSlots []*core.Instruction) *valueKeyer {
+	return &valueKeyer{defs: defs, defSlots: defSlots, memo: make(map[core.ValueID]string)}
+}
+
+func (k *valueKeyer) defOf(id core.ValueID) (*core.Instruction, bool) {
+	if int(id) >= 0 && int(id) < len(k.defSlots) {
+		inst := k.defSlots[id]
+		return inst, inst != nil
+	}
+	inst, ok := k.defs[id]
+	return inst, ok && inst != nil
 }
 
 func (k *valueKeyer) key(id core.ValueID) string {
@@ -63,7 +78,7 @@ func (k *valueKeyer) keyDepth(id core.ValueID, depth int, visiting map[core.Valu
 	if depth > 16 || visiting[id] {
 		return fmt.Sprintf("v%d", id)
 	}
-	instruction, ok := k.defs[id]
+	instruction, ok := k.defOf(id)
 	if !ok {
 		return fmt.Sprintf("v%d", id)
 	}

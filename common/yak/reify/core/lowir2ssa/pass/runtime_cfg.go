@@ -178,7 +178,7 @@ func isMorestackTailBlock(block core.Block, entryID, altEntryID core.BlockID) bo
 				return false
 			}
 			seenMorestack = true
-		case core.OpBranch, core.OpReturn, core.OpTrap, core.OpJump:
+		case core.OpBranch, core.OpSwitch, core.OpReturn, core.OpTrap, core.OpJump:
 			return false
 		}
 	}

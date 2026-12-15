@@ -216,7 +216,7 @@ func (s *boundaryScanner) decode(address uint64) (riscv64asm.Inst, int, bool) {
 	if offset+2 > uint64(len(data)) {
 		return riscv64asm.Inst{}, 0, false
 	}
-	inst, err := riscv64asm.Decode(data[offset:])
+	inst, err := decodeRISCVInst(data[offset:])
 	if err != nil || inst.Len <= 0 {
 		return riscv64asm.Inst{}, 0, false
 	}
@@ -309,6 +309,8 @@ func (s *boundaryScanner) walkFunction(start, limit uint64) (uint64, []uint64) {
 		case isCallInst(inst):
 			if target, ok := jumpTarget(inst, address, size); ok {
 				calls = append(calls, target)
+			} else if target, ok := s.auipcJalrTarget(inst, address, start); ok {
+				calls = append(calls, target)
 			}
 			work = append(work, end)
 		case name == "jal" || name == "j" || name == "c.j":
@@ -324,12 +326,48 @@ func (s *boundaryScanner) walkFunction(start, limit uint64) (uint64, []uint64) {
 			}
 			work = append(work, end)
 		case isTerminatorInst(inst):
-			// No successors inside this function (includes ret / jalr x0, 0(x1) / c.jr).
+			// No successors inside this function (includes ret / jalr x0, 0(x1) / c.jr),
+			// except AUIPC+JALR PC-relative tail calls or intra-function jumps.
+			if name == "jalr" {
+				if target, ok := s.auipcJalrTarget(inst, address, start); ok {
+					if target >= start && target < limit {
+						work = append(work, target)
+					} else if s.regionFor(target) != nil {
+						calls = append(calls, target)
+					}
+				}
+			}
 		default:
 			work = append(work, end)
 		}
 	}
 	return maxEnd, calls
+}
+
+// auipcJalrTarget resolves a RISC-V PC-relative AUIPC + JALR call/tail-call pair
+// (the standard expansion of the pseudo-instructions `call sym` and `tail sym`).
+func (s *boundaryScanner) auipcJalrTarget(inst riscv64asm.Inst, address, start uint64) (uint64, bool) {
+	if opName(inst.Op) != "jalr" || address < start+4 || inst.Args[1] == nil {
+		return 0, false
+	}
+	base, disp, ok := memoryOperand(inst.Args[1])
+	if !ok || base == "" {
+		return 0, false
+	}
+	prev, prevSize, ok := s.decode(address - 4)
+	if !ok || prevSize != 4 || opName(prev.Op) != "auipc" || prev.Args[0] == nil || prev.Args[1] == nil {
+		return 0, false
+	}
+	rd, _, ok := registerName(argRegister(prev.Args[0]))
+	if !ok || rd != base {
+		return 0, false
+	}
+	hi, ok := upperImmediate(prev.Args[1])
+	if !ok {
+		return 0, false
+	}
+	target := uint64(int64((address-4)+uint64(hi)<<12)+disp) &^ 1
+	return target, true
 }
 
 // jumpTarget returns the immediate target of one branch or jump.

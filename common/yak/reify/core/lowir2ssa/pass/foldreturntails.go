@@ -38,7 +38,7 @@ func foldReturnTails(function *core.Function, facts core.ArchFacts) {
 		}
 		last := b.Instructions[len(b.Instructions)-1]
 		switch last.Kind {
-		case core.OpReturn, core.OpJump, core.OpBranch:
+		case core.OpReturn, core.OpJump, core.OpBranch, core.OpSwitch:
 			if !blockWritesReturnRegister(b, facts, returnView) && !blockHasObservableSideEffect(b) {
 				blockEligible[b.ID] = true
 			}
