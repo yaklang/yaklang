@@ -192,13 +192,14 @@ func (y *singleFileBuilder) VisitInterfaceBody(c *javaparser.InterfaceBodyContex
 			thisPara.SetType(this)
 			y.VisitFormalParameters(member.FormalParameters())
 			y.VisitMethodBody(member.MethodBody())
-			if len(fakeFunc.Return) <= 0 {
+			// A default method can terminate by throwing. Only synthesize a
+			// result for an open block. EmitReturn registers the return ID.
+			if len(fakeFunc.Return) == 0 && !y.IsBlockFinish() {
 				retVal := y.EmitUndefined("")
 				if t := y.VisitTypeTypeOrVoid(member.TypeTypeOrVoid()); t != nil {
 					retVal.SetType(t)
 				}
-				fakeRet := y.EmitReturn([]ssa.Value{retVal})
-				fakeFunc.Return = append(fakeFunc.Return, fakeRet.GetId())
+				y.EmitReturn([]ssa.Value{retVal})
 			}
 			y.Finish()
 			y.FunctionBuilder = y.PopFunction()
