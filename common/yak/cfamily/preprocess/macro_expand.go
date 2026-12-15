@@ -198,7 +198,9 @@ func (e *macroEnv) expandSourceWithState(src string, st *macroScanState) string 
 		return src
 	}
 	tokens := tokenizeMacroSourceWithState(src, st)
-	expanded := e.expandInto(nil, tokens, 0)
+	// The replacement stream is usually close to the input size, so reserve it
+	// once instead of growing the destination slice repeatedly.
+	expanded := e.expandInto(make([]macroToken, 0, len(tokens)), tokens, 0)
 	if e.err != nil {
 		return src
 	}

@@ -101,6 +101,12 @@ func directiveLogicalLines(src string) []string {
 // joinLogicalLines merges physical lines connected by trailing backslash continuations.
 func joinLogicalLines(src string) []string {
 	src = normalizeLineEndings(src)
+	// Without a continuation every physical line is already a logical line, so
+	// splitting without copying per line is both correct and allocation-free
+	// beyond the slice of headers.
+	if !hasBackslashContinuation(src) {
+		return strings.Split(src, "\n")
+	}
 	var lines []string
 	var b strings.Builder
 	physical := strings.Split(src, "\n")
@@ -124,6 +130,25 @@ func joinLogicalLines(src string) []string {
 	return lines
 }
 
+// hasBackslashContinuation reports whether splice removal can change anything:
+// a backslash followed by optional spaces or tabs and a newline, or a dangling
+// backslash at end of input (which the joiner drops).
+func hasBackslashContinuation(src string) bool {
+	for i := 0; i < len(src); i++ {
+		if src[i] != '\\' {
+			continue
+		}
+		j := i + 1
+		for j < len(src) && (src[j] == ' ' || src[j] == '\t') {
+			j++
+		}
+		if j == len(src) || src[j] == '\n' {
+			return true
+		}
+	}
+	return false
+}
+
 // advanceMacroScanState consumes one source line for its scan state only.
 //
 // The incremental preprocessor tokenizes a line only when it may contain a
@@ -142,6 +167,9 @@ func tokenizeMacroSource(src string) []macroToken {
 }
 
 func tokenizeMacroSourceWithState(src string, st *macroScanState) []macroToken {
+	// Do not preallocate from len(src): token density varies by two orders of
+	// magnitude (a long comment is one token), and an optimistic capacity hint
+	// was measured to raise alloc_space by ~29% on a large C corpus.
 	var out []macroToken
 	i := 0
 	for i < len(src) {
@@ -304,7 +332,12 @@ func tokenizeMacroSourceWithState(src string, st *macroScanState) []macroToken {
 }
 
 func tokensToString(tokens []macroToken) string {
+	size := 0
+	for _, t := range tokens {
+		size += len(t.text)
+	}
 	var b strings.Builder
+	b.Grow(size)
 	for _, t := range tokens {
 		b.WriteString(t.text)
 	}
