@@ -2,6 +2,7 @@ package ssadb
 
 import (
 	"context"
+	"runtime/debug"
 	"strings"
 	"testing"
 
@@ -61,6 +62,11 @@ func TestSuspendSecondaryIndexesRestoresDefinitions(t *testing.T) {
 }
 
 func TestMemoryHeadroomForIndexSortReadsHost(t *testing.T) {
+	previous := debug.SetMemoryLimit(indexSortMemoryFloorBytes - 1)
+	defer debug.SetMemoryLimit(previous)
+	require.False(t, memoryHeadroomForIndexSort(), "a constrained process must use the file sorter even on a large host")
+
+	debug.SetMemoryLimit(indexSortMemoryFloorBytes)
 	available, ok := ssautil.AvailableMemoryBytes()
 	if !ok {
 		require.False(t, memoryHeadroomForIndexSort(), "an unknown host must fall back to the file sorter")
