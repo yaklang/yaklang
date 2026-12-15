@@ -134,8 +134,8 @@ func TestWebFuzzerSequenceDrafts(t *testing.T) {
 	moved := call(move, map[string]any{"stepId": b, "beforeStepId": a})
 	require.EqualValues(t, 2, moved["stepCount"])
 	require.Equal(t, []any{
-		map[string]any{"stepId": b, "name": "Second", "draft": true, "tabId": ""},
-		map[string]any{"stepId": a, "name": "First", "draft": true, "tabId": ""},
+		map[string]any{"stepId": b, "name": "Second", "draft": true, "tabId": "", "inheritCookies": false, "inheritVariables": false},
+		map[string]any{"stepId": a, "name": "First", "draft": true, "tabId": "", "inheritCookies": false, "inheritVariables": false},
 	}, call(get, map[string]any{})["steps"])
 	require.Equal(t, moved["workspaceRevision"], call(move, map[string]any{"stepId": b, "beforeStepId": a})["workspaceRevision"])
 	require.EqualValues(t, 1, call(remove, map[string]any{"stepId": a, "confirm": true})["stepCount"])

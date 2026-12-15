@@ -212,7 +212,8 @@ func TestWebFuzzerServerModes(t *testing.T) {
 	}
 	rejected(interactive, "update_web_fuzzer_tab", "WORKSPACE_EDITOR_UNAVAILABLE")
 	rejected(interactive, "execute_web_fuzzer_tab", "WORKSPACE_EDITOR_UNAVAILABLE")
-	rejected(headless, "execute_web_fuzzer_tab", "INTERACTIVE_MODE_REQUIRED")
+	_, execErr := InvokeBuiltinTool(ctx, headless, "execute_web_fuzzer_tab", map[string]any{"tabId": "missing"})
+	require.ErrorContains(t, execErr, "does not exist")
 	rejected(headless, "focus_web_fuzzer_sequence", "INTERACTIVE_MODE_REQUIRED")
 	rejected(interactive, "focus_web_fuzzer_sequence", "WORKSPACE_EDITOR_UNAVAILABLE")
 	input := map[string]any{"tabs": []any{map[string]any{

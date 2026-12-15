@@ -127,7 +127,7 @@ func webFuzzerTools(mode ServerMode) ToolSetOption {
 		}
 		group := mcp.WithString("groupId", mcp.Description(webFuzzerGroupID), mcp.Required())
 		add("list_web_fuzzer_sequences", "List saved, nonempty Sequences in open groups. Returns items with groupId, groupName and stepCount, total and workspaceRevision. An empty view is not a saved Sequence.", handleReadWebFuzzerSequences(false), pageOptions...)
-		add("get_web_fuzzer_sequence", "Read one group's saved Sequence in display order. Returns stepCount, steps (stepId, name, tabId) and workspaceRevision. Unbound drafts have draft=true and an empty tabId. A tab can appear more than once. An existing group with no saved steps returns an empty list.", handleReadWebFuzzerSequences(true), append(pageOptions, group)...)
+		add("get_web_fuzzer_sequence", "Read one group's saved Sequence in display order. Returns stepCount, steps (stepId, name, tabId, saved inheritCookies/inheritVariables) and workspaceRevision. Unbound drafts have draft=true and an empty tabId. A tab can appear more than once. An existing group with no saved steps returns an empty list.", handleReadWebFuzzerSequences(true), append(pageOptions, group)...)
 		stepID := mcp.WithString("stepId", mcp.Description("Exact stepId from get_web_fuzzer_sequence. Each occurrence has its own ID."), mcp.Required())
 		label := mcp.WithString("name", mcp.Description("Single-line display name, 1 to 20 UTF-16 code units."), mcp.MaxLength(20), mcp.Required())
 		mutate("create_web_fuzzer_sequence_draft", "Create the first named, unbound draft in an existing group. Rejects an existing Sequence. Returns groupId, stepId and stepCount.", handleNewSequenceDraft(true), group, label)
@@ -148,15 +148,32 @@ func webFuzzerTools(mode ServerMode) ToolSetOption {
 		}
 		add("focus_web_fuzzer_sequence", "Show a saved Sequence and select one step in Yakit. Returns groupId, stepId, workspaceRevision and uiSync after the editor confirms selection. No HTTP request is sent.", focus, focusOptions...)
 
-		execute := handleWebFuzzerEditorRequired
+		execute := handleEngineWebFuzzerExecution(mode, false)
 		if mode == ModeInteractive {
 			execute = handleExecuteWebFuzzerTab
 		}
-		add("execute_web_fuzzer_tab", "Activates one existing tab in a connected Yakit editor, sends its request and waits for the task. Groups and Sequences are outside the scope of this tool. Returns JSON in content[0].text with taskId, tabId, executionId, elapsedMs, ok, reason and response counts. Completion alone does not mean every response succeeded. Each call starts a new execution. A timeout only stops waiting. Check the task in Yakit before retrying to avoid duplicates.", execute,
+		add("execute_web_fuzzer_tab", "Runs one saved tab. Interactive activates and executes it in Yakit. Headless captures saved settings and executes directly in the engine. Groups and Sequences are outside the scope of this tool. Returns JSON in content[0].text with taskId, tabId, executionId, elapsedMs, ok, reason and response counts. Completion alone does not mean every response succeeded. Each call starts a new execution. Headless timeout or client cancellation cancels the engine stream and returns available task IDs with an error. Already sent requests may have taken effect. Interactive timeout stops waiting and the UI task may continue.", execute,
 			mcp.WithString("tabId", mcp.Description(webFuzzerTabID), mcp.Required()),
-			mcp.WithNumber("minDelaySeconds", mcp.Description("Override delay for this execution only; supply both bounds with 0 <= min <= max. Omit both to use saved settings. Requires frontend delay override support."), mcp.Min(0)),
+			mcp.WithString("expectedRevision", mcp.Description("Headless execution snapshot revision. Optional without an editor, required when sharing an editor. Interactive tab execution uses its live editor and does not accept this argument.")),
+			mcp.WithNumber("minDelaySeconds", mcp.Description("Override delay for this execution only; supply both bounds with 0 <= min <= max. Omit both to use saved settings. Supported in both modes."), mcp.Min(0)),
 			mcp.WithNumber("maxDelaySeconds", mcp.Description("Maximum random delay for this execution only; must be supplied together with minDelaySeconds. Both must be finite and 0 <= min <= max. Set both to 0 to disable delay without changing saved settings."), mcp.Min(0)),
-			mcp.WithNumber("timeoutSeconds", mcp.Description("How long to wait for UI task completion, in seconds: 1-300, default 60. This is not the per-request HTTP timeout and does not cancel execution when reached."), mcp.Default(60), mcp.Min(1), mcp.Max(300)))
+			mcp.WithNumber("timeoutSeconds", mcp.Description("Execution timeout in seconds, 1-300, default 60. Headless cancels its engine stream at the deadline. Interactive stops waiting for the UI task, which may continue."), mcp.Default(60), mcp.Min(1), mcp.Max(300)),
+			func(tool *mcp.Tool) {
+				if mode == ModeInteractive {
+					tool.InputSchema.Properties.Delete("expectedRevision")
+				}
+			})
+		add("execute_web_fuzzer_sequence", "Execute a saved Sequence directly in the engine in step order, in either mode. Captures all settings after the editor handoff, then releases the editing lock before sending requests. Preserves cookie and variable inheritance. Every upstream response can produce a downstream execution. Returns executionId, workspaceRevision, counts, up to 10 response summaries and steps with stepId, tabId and taskIds. Use query_web_fuzzer_execution_result for each task. Unbound or invalid steps reject the entire call before sending. Timeout and client cancellation cancel the stream. Sent requests may already have taken effect.", handleEngineWebFuzzerExecution(mode, true),
+			group, webFuzzerRevisionOption(mode),
+			mcp.WithNumber("timeoutSeconds", mcp.Description("Whole execution deadline in seconds, 1-300, default 60. Cancels engine execution when reached."), mcp.Min(1), mcp.Max(300), mcp.Default(60)))
+		mutate("set_web_fuzzer_sequence", "Create or replace the complete ordered Sequence in an existing group. Repeated tab IDs are allowed. Copy an existing stepId to retain its identity and settings, or omit it to create a new occurrence. Omitted old steps are removed. Tabs must belong to the group. Returns groupId and stepCount. Read get_web_fuzzer_sequence after saving to obtain generated IDs.", handleSetWebFuzzerSequence,
+			group,
+			mcp.WithStructArray("steps", []mcp.PropertyOption{mcp.Description("Nonempty ordered list of step occurrences."), mcp.Required(), webFuzzerNonEmptyArray},
+				mcp.WithString("stepId", mcp.Description("Optional existing stepId from this group's saved Sequence.")),
+				mcp.WithString("tabId", mcp.Description(webFuzzerTabID), mcp.Required()),
+				mcp.WithString("name", mcp.Description("Optional display name, 1-20 UTF-16 code units. Preserves an existing label or defaults to Step N."), mcp.MaxLength(20)),
+				mcp.WithBool("inheritCookies", mcp.Description("Inherit the previous response's cookies. Defaults to true for new steps.")),
+				mcp.WithBool("inheritVariables", mcp.Description("Inherit variables extracted by the previous step. Defaults to true for new steps."))))
 		add("query_web_fuzzer_execution_result", "Read persisted response metadata for a completed task without rerunning requests. Returns JSON in content[0].text with taskId, ok, reason, totalResponses/successResponses/failedResponses, returnedResponses and responses (responseId, ok, statusCode, durationMs, url, storedBytes). This is a limited prefix of responses, not a paginated full-body API. A missing task ID is an error.", handleQueryWebFuzzerExecutionResult,
 			mcp.WithNumber("taskId", mcp.Description("Positive numeric ID of a completed task in this project."), mcp.Required(), mcp.Min(1)), mcp.WithNumber("limit", mcp.Description("Maximum response summaries to return in stored response ID order, 1-100; default 10. returnedResponses may be less than totalResponses. There is no cursor."), mcp.Default(10), mcp.Min(1), mcp.Max(100)))
 	}

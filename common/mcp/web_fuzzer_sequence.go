@@ -226,6 +226,15 @@ func handleReadWebFuzzerSequences(single bool) ToolHandlerWrapperFunc {
 			items := make([]map[string]any, 0, end-start)
 			for _, step := range steps[start:end] {
 				item := map[string]any{"stepId": sequenceString(step, "id"), "name": sequenceString(step, "name"), "tabId": sequenceString(step, "pageId")}
+				for _, key := range []string{"inheritCookies", "inheritVariables"} {
+					if raw, exists := step[key]; exists {
+						var enabled bool
+						if err := json.Unmarshal(raw, &enabled); err != nil {
+							return nil, fmt.Errorf("invalid %s for step %q", key, sequenceString(step, "id"))
+						}
+						item[key] = enabled
+					}
+				}
 				if isSequenceDraft(step) {
 					item["draft"] = true
 				}

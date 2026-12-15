@@ -10,6 +10,8 @@ type webFuzzerToolExample struct {
 // These examples are part of tools/list, not merely source-code documentation.
 // Tests validate them against the wire schema and replay non-executing examples.
 var webFuzzerToolExamples = map[string][]webFuzzerToolExample{
+	"execute_web_fuzzer_sequence": {{"Execute the saved ordered steps", `{"groupId":"login-group","timeoutSeconds":60}`}},
+	"set_web_fuzzer_sequence":     {{"Replace the sequence with two occurrences of a tab", `{"groupId":"login-group","steps":[{"tabId":"tab-login","name":"First"},{"tabId":"tab-login","name":"Again","inheritCookies":true}]}`}},
 	"http_fuzzer": {
 		{"Send directly without creating a UI tab", `{"request":"GET /status HTTP/1.1\r\nHost: example.test\r\n\r\n","isHttps":false,"fuzzTagMode":"close","concurrent":1}`},
 	},

@@ -31,7 +31,9 @@ var builtinToolDescriptionI18n = map[string]*schema.I18n{
 
 	// http / fuzzer
 	"http_fuzzer":                       schema.NewI18n("独立发送 HTTP 请求并返回逐条响应，不改变工作区标签页", "Send a standalone HTTP request and return individual responses without changing tabs"),
-	"execute_web_fuzzer_tab":            schema.NewI18n("在已连接的 Yakit 中执行一个已有标签页，返回任务 ID 和统计", "Run one existing tab in a connected Yakit editor and return a task ID and counts"),
+	"execute_web_fuzzer_sequence":       schema.NewI18n("通过引擎执行保存的序列，返回每个步骤的任务 ID", "Execute a saved Sequence in the engine and return task IDs per step"),
+	"set_web_fuzzer_sequence":           schema.NewI18n("设置分组内完整的序列步骤、顺序和继承配置", "Set a group's ordered Sequence and inheritance settings"),
+	"execute_web_fuzzer_tab":            schema.NewI18n("执行已有标签页，Headless 直接调用引擎，返回任务 ID 和统计", "Execute a tab through Yakit or directly in the headless engine and return a task ID and counts"),
 	"query_web_fuzzer_execution_result": schema.NewI18n("查询 Web Fuzzer 已完成任务的响应摘要", "Query response summaries for a completed Web Fuzzer task"),
 	"create_web_fuzzer_tabs":            schema.NewI18n("批量保存 Web Fuzzer 标签页，不发送请求", "Save Web Fuzzer tabs without sending requests"),
 	"update_web_fuzzer_tab":             schema.NewI18n("部分更新已有 Web Fuzzer 标签页的请求与执行设置", "Partially update Web Fuzzer request and execution settings"),

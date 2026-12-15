@@ -37,7 +37,7 @@ func webFuzzerInstructions(mode ServerMode, active map[string]bool) string {
 		"create_web_fuzzer_tabs", "create_web_fuzzer_group", "update_web_fuzzer_tab", "update_web_fuzzer_group",
 		"set_web_fuzzer_group_tabs", "move_web_fuzzer_tabs", "close_web_fuzzer_tabs", "delete_web_fuzzer_group",
 		"create_web_fuzzer_sequence_draft", "add_web_fuzzer_sequence_draft_step", "move_web_fuzzer_sequence_draft_step", "remove_web_fuzzer_sequence_step",
-		"rename_web_fuzzer_sequence_step", "clear_web_fuzzer_sequence") {
+		"rename_web_fuzzer_sequence_step", "clear_web_fuzzer_sequence", "set_web_fuzzer_sequence") {
 		workspace = append(workspace, webFuzzerWriteContract(mode))
 	}
 	for name, enabled := range active {
@@ -58,8 +58,11 @@ func webFuzzerInstructions(mode ServerMode, active map[string]bool) string {
 		if mode == ModeInteractive {
 			workspace = append(workspace, "execute_web_fuzzer_tab visibly activates one existing tab in a connected Yakit editor and returns a taskId and counts. It cannot run a group or Sequence.")
 		} else {
-			workspace = append(workspace, "execute_web_fuzzer_tab is unavailable in headless mode (INTERACTIVE_MODE_REQUIRED), even with a shared editor. There is no automatic fallback.")
+			workspace = append(workspace, "execute_web_fuzzer_tab executes saved settings directly in the engine without an editor and returns taskId and counts. A connected editor participates in snapshot handoff. Timeout cancels the stream.")
 		}
+	}
+	if active["execute_web_fuzzer_sequence"] {
+		workspace = append(workspace, "execute_web_fuzzer_sequence captures the saved ordered steps and executes HTTPFuzzerSequence in the engine. Returns a separate taskIds list for each stepId, preserving repeated tabs and inherited cookies/variables.")
 	}
 	if len(workspace) > 0 {
 		lines = append(lines, "Saved workspace", "- "+strings.Join(workspace, "\n- "))
@@ -106,9 +109,12 @@ func webFuzzerDescription(mode ServerMode, name, description string, write bool)
 		prefix += "Sequence focus. Requires a connected editor and expectedRevision. A missing editor returns WORKSPACE_EDITOR_UNAVAILABLE. "
 	case "execute_web_fuzzer_tab":
 		if mode == ModeHeadless {
-			return prefix + "Tab execution. Unavailable in this mode (INTERACTIVE_MODE_REQUIRED), even with a shared editor. No request is sent."
+			return prefix + "Tab execution. Runs in the engine without an editor. " + description + " " + webFuzzerExecutionContract(mode) + webFuzzerExampleDescription(name, false)
 		}
 		prefix += "Tab execution. Without a connected editor, the server returns WORKSPACE_EDITOR_UNAVAILABLE. "
+	case "execute_web_fuzzer_sequence":
+		prefix += "Sequence execution. Runs in the engine. "
+		description += " " + webFuzzerExecutionContract(mode)
 	case "query_web_fuzzer_execution_result":
 		prefix += "Task history. No editor is needed. Reading a task leaves the active tab unchanged. "
 	default:
@@ -122,7 +128,15 @@ func webFuzzerDescription(mode ServerMode, name, description string, write bool)
 			prefix += "Workspace read. No editor is needed. Reads use the saved project snapshot without flushing pending edits or changing focus. "
 		}
 	}
-	return prefix + description + webFuzzerExampleDescription(name, (write || name == "focus_web_fuzzer_sequence") && mode == ModeInteractive)
+	return prefix + description + webFuzzerExampleDescription(name, (write || name == "focus_web_fuzzer_sequence" || name == "execute_web_fuzzer_sequence") && mode == ModeInteractive)
+}
+
+func webFuzzerExecutionContract(mode ServerMode) string {
+	requirement := "expectedRevision is optional without an editor and required when an editor is attached. "
+	if mode == ModeInteractive {
+		requirement = "A connected editor and expectedRevision are required. "
+	}
+	return requirement + "Capture follows the workspace editor handoff. WORKSPACE_CHANGED rejects stale state before sending. Re-read workspaceRevision and review changedBy=user or mcp. WORKSPACE_EDITOR_UNAVAILABLE means the required editor is missing. The editing lock is released before execution. Engine execution uses the captured configuration and does not request focus. Results are available through the returned task IDs."
 }
 
 func webFuzzerRevisionOption(mode ServerMode) mcp.ToolOption {

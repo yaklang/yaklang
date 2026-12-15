@@ -1246,10 +1246,9 @@ func legacyHTTPFuzzerToolCases() map[string][]legacyToolCase {
 				},
 			},
 		},
-		"execute_web_fuzzer_tab": {{name: "headless_rejection", args: map[string]any{}, validate: func(t *testing.T, text string, result *rawmcp.CallToolResult) {
-			require.True(t, result.IsError)
-			require.Contains(t, text, "INTERACTIVE_MODE_REQUIRED")
-		}}},
+		"execute_web_fuzzer_tab":              {{name: "reject_missing_tab", args: map[string]any{}, wantErr: true}},
+		"execute_web_fuzzer_sequence":         {{name: "reject_missing_group", args: map[string]any{}, wantErr: true}},
+		"set_web_fuzzer_sequence":             {{name: "reject_empty_steps", args: map[string]any{}, wantErr: true, errContains: []string{"steps"}}},
 		"query_web_fuzzer_execution_result":   {{name: "reject_missing_task_id", args: map[string]any{}, wantErr: true, errContains: []string{"taskId"}}},
 		"create_web_fuzzer_tabs":              {{name: "reject_empty_tabs", args: map[string]any{"tabs": []any{}}, wantErr: true, errContains: []string{"tabs"}}},
 		"update_web_fuzzer_tab":               {{name: "reject_missing_tab_id", args: map[string]any{}, wantErr: true, errContains: []string{"tabId"}}},
