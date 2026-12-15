@@ -132,10 +132,10 @@ func joinLogicalLines(src string) []string {
 // would be tokenized as comment text, silently disabling expansion for the
 // rest of the translation unit.
 func advanceMacroScanState(src string, st *macroScanState) {
-	_ = tokenizeMacroSourceWithState(src, st)
+	scanMacroSource(src, st, nil)
 }
 
-// tokenizeMacroSource lexes src into preprocessor tokens, skipping comments.
+// tokenizeMacroSource lexes src into preprocessor tokens, retaining comments.
 func tokenizeMacroSource(src string) []macroToken {
 	var st macroScanState
 	return tokenizeMacroSourceWithState(src, &st)
@@ -143,6 +143,32 @@ func tokenizeMacroSource(src string) []macroToken {
 
 func tokenizeMacroSourceWithState(src string, st *macroScanState) []macroToken {
 	var out []macroToken
+	scanMacroSource(src, st, &out)
+	return out
+}
+
+// Keep only lexical state when the caller does not need the tokens. Raw
+// delimiters still depend on the immediately preceding token in this mode.
+func scanMacroSource(src string, st *macroScanState, dst *[]macroToken) {
+	// Grow small lines normally. For dense units, keep completed chunks and
+	// flatten once instead of repeatedly reallocating the entire prefix.
+	const minChunk, maxChunk = 256, 8192
+	var completed int
+	var chunks [][]macroToken
+	var out []macroToken
+	var previous string
+	emit := func(tok macroToken) {
+		previous = tok.text
+		if dst == nil {
+			return
+		}
+		if len(out) == cap(out) && len(out) >= minChunk {
+			completed += len(out)
+			chunks = append(chunks, out)
+			out = make([]macroToken, 0, min(2*len(out), maxChunk))
+		}
+		out = append(out, tok)
+	}
 	i := 0
 	for i < len(src) {
 		// In a C++ raw string even quotes, comment delimiters and lines
@@ -150,21 +176,21 @@ func tokenizeMacroSourceWithState(src string, st *macroScanState) []macroToken {
 		if st.rawEnd != "" {
 			j := strings.Index(src[i:], st.rawEnd)
 			if j < 0 {
-				out = append(out, macroToken{macroTokString, src[i:]})
-				return out
+				emit(macroToken{macroTokString, src[i:]})
+				break
 			}
 			end := i + j + len(st.rawEnd)
-			out = append(out, macroToken{macroTokString, src[i:end]})
+			emit(macroToken{macroTokString, src[i:end]})
 			i, st.rawEnd = end, ""
 			continue
 		}
 		if st.inBlockComment {
 			j := strings.Index(src[i:], "*/")
 			if j < 0 {
-				out = append(out, macroToken{macroTokComment, src[i:]})
-				return out
+				emit(macroToken{macroTokComment, src[i:]})
+				break
 			}
-			out = append(out, macroToken{macroTokComment, src[i : i+j+2]})
+			emit(macroToken{macroTokComment, src[i : i+j+2]})
 			i += j + 2
 			st.inBlockComment = false
 			continue
@@ -174,10 +200,10 @@ func tokenizeMacroSourceWithState(src string, st *macroScanState) []macroToken {
 			j := strings.Index(src[i+2:], "*/")
 			if j < 0 {
 				st.inBlockComment = true
-				out = append(out, macroToken{macroTokComment, src[start:]})
-				return out
+				emit(macroToken{macroTokComment, src[start:]})
+				break
 			}
-			out = append(out, macroToken{macroTokComment, src[start : i+2+j+2]})
+			emit(macroToken{macroTokComment, src[start : i+2+j+2]})
 			i = start + 2 + j + 2
 			continue
 		}
@@ -185,10 +211,10 @@ func tokenizeMacroSourceWithState(src string, st *macroScanState) []macroToken {
 			start := i
 			j := strings.IndexByte(src[i:], '\n')
 			if j < 0 {
-				out = append(out, macroToken{macroTokComment, src[start:]})
-				return out
+				emit(macroToken{macroTokComment, src[start:]})
+				break
 			}
-			out = append(out, macroToken{macroTokComment, src[start : i+j]})
+			emit(macroToken{macroTokComment, src[start : i+j]})
 			i += j
 			continue
 		}
@@ -201,7 +227,7 @@ func tokenizeMacroSourceWithState(src string, st *macroScanState) []macroToken {
 		c := src[i]
 		switch c {
 		case '"':
-			if len(out) > 0 && isRawStringPrefix(out[len(out)-1].text) {
+			if isRawStringPrefix(previous) {
 				// A raw delimiter contains at most sixteen d-chars.
 				if n := strings.IndexByte(src[i+1:], '('); n >= 0 && n <= 16 {
 					delim := src[i+1 : i+1+n]
@@ -224,7 +250,7 @@ func tokenizeMacroSourceWithState(src string, st *macroScanState) []macroToken {
 				}
 				i++
 			}
-			out = append(out, macroToken{macroTokString, src[start:i]})
+			emit(macroToken{macroTokString, src[start:i]})
 			continue
 		case '\'':
 			start := i
@@ -240,25 +266,25 @@ func tokenizeMacroSourceWithState(src string, st *macroScanState) []macroToken {
 				}
 				i++
 			}
-			out = append(out, macroToken{macroTokChar, src[start:i]})
+			emit(macroToken{macroTokChar, src[start:i]})
 			continue
 		case '\r':
 			i++
 			if i < len(src) && src[i] == '\n' {
 				i++
 			}
-			out = append(out, macroToken{macroTokNewline, "\n"})
+			emit(macroToken{macroTokNewline, "\n"})
 			continue
 		case '\n':
 			i++
-			out = append(out, macroToken{macroTokNewline, "\n"})
+			emit(macroToken{macroTokNewline, "\n"})
 			continue
 		case ' ', '\t', '\f', '\v':
 			start := i
 			for i < len(src) && (src[i] == ' ' || src[i] == '\t' || src[i] == '\f' || src[i] == '\v') {
 				i++
 			}
-			out = append(out, macroToken{macroTokWhitespace, src[start:i]})
+			emit(macroToken{macroTokWhitespace, src[start:i]})
 			continue
 		}
 
@@ -273,7 +299,7 @@ func tokenizeMacroSourceWithState(src string, st *macroScanState) []macroToken {
 				}
 				i += sz
 			}
-			out = append(out, macroToken{macroTokIdent, src[start:i]})
+			emit(macroToken{macroTokIdent, src[start:i]})
 			continue
 		}
 		if c >= '0' && c <= '9' {
@@ -289,18 +315,29 @@ func tokenizeMacroSourceWithState(src string, st *macroScanState) []macroToken {
 				}
 				break
 			}
-			out = append(out, macroToken{macroTokNumber, src[start:i]})
+			emit(macroToken{macroTokNumber, src[start:i]})
 			continue
 		}
 		if p, n := matchMultiCharPunct(src, i); n > 0 {
-			out = append(out, macroToken{macroTokPunct, p})
+			emit(macroToken{macroTokPunct, p})
 			i += n
 			continue
 		}
-		out = append(out, macroToken{macroTokPunct, src[i : i+1]})
+		emit(macroToken{macroTokPunct, src[i : i+1]})
 		i++
 	}
-	return out
+	if dst == nil {
+		return
+	}
+	if len(chunks) == 0 {
+		*dst = out
+		return
+	}
+	tokens := make([]macroToken, 0, completed+len(out))
+	for _, chunk := range chunks {
+		tokens = append(tokens, chunk...)
+	}
+	*dst = append(tokens, out...)
 }
 
 func tokensToString(tokens []macroToken) string {
