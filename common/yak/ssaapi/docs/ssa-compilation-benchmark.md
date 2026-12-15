@@ -126,7 +126,8 @@ finishes fast. PASS.
   54 partial bails). This is the first javacms run that COMPLETED instead of
   OOM-killing — see the memory-optimization section below.
 - grav / moodle end-to-end with the work budget: **pending** — re-run on the
-  solidified DBs with the new default `--rule-work-limit 200000`.
+  solidified DBs. The default is now `--rule-work-limit 0` (complete scan); the
+  200000 value above is an explicit cap and its 54 bails are partial results.
 
 ## Memory-optimization layer (Fix 1–8)
 
