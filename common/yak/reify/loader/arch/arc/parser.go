@@ -1,0 +1,665 @@
+// Package arc parses Synopsys ARCv2 (ARCompact EM/HS) 32-bit variable-length
+// (16/32-bit + optional 32-bit LIMM) machine code into LowIR.
+package arc
+
+import (
+	"context"
+	"encoding/binary"
+	"fmt"
+
+	"github.com/yaklang/yaklang/common/yak/reify/core"
+	"github.com/yaklang/yaklang/common/yak/reify/loader/arch/internal/irbuild"
+)
+
+// Parser implements core.Parser, core.Disassembler, and core.BoundaryDiscoverer
+// for 32-bit Synopsys ARCv2 little-endian binaries and firmware.
+type Parser struct{}
+
+var (
+	_ core.Parser                    = Parser{}
+	_ core.Disassembler              = Parser{}
+	_ core.BoundaryDiscoverer        = Parser{}
+	_ core.ContextBoundaryDiscoverer = Parser{}
+)
+
+func (Parser) Kind() core.Architecture { return core.ArchARC }
+func (Parser) Name() string            { return "arc" }
+func (Parser) Available() bool         { return true }
+
+// Facts describes the ARCv2 ABI: r0..r7 arguments, r0 return value,
+// r28 stack pointer (sp), r31 return address (blink), r13..r25 callee-saved.
+func (Parser) Facts() core.ArchFacts {
+	return core.ArchFacts{
+		Frame: core.FrameModel{
+			StackPointer:  "r28",
+			FramePointer:  "r27",
+			ReturnAddress: "r31",
+			CalleeSaved:   []string{"r13", "r14", "r15", "r16", "r17", "r18", "r19", "r20", "r21", "r22", "r23", "r24", "r25"},
+			StackGrowth:   -1,
+		},
+		Registers: core.RegisterModel{
+			Naming:    core.RegisterNamingPlain,
+			Width:     32,
+			Arguments: []string{"r0", "r1", "r2", "r3", "r4", "r5", "r6", "r7"},
+			Return:    "r0",
+		},
+	}
+}
+
+func (Parser) Check(target core.Target) error {
+	if target.Architecture != core.ArchARC {
+		return fmt.Errorf("wanted architecture %s, got %s", core.ArchARC, target.Architecture)
+	}
+	if target.Bits != 0 && target.Bits != 32 {
+		return fmt.Errorf("arc requires 32-bit addresses, got %d", target.Bits)
+	}
+	return nil
+}
+
+type insnKind int
+
+const (
+	kindInvalid insnKind = iota
+	kindNop
+	kindMov
+	kindMovI
+	kindALU
+	kindALUI
+	kindCmp
+	kindCmpI
+	kindLoad
+	kindStore
+	kindB
+	kindBL
+	kindBcond
+	kindJ
+	kindJL
+)
+
+type decodedInsn struct {
+	addr     uint64
+	size     int
+	raw      []byte
+	kind     insnKind
+	mnemonic string
+	text     string
+	rd, rs   int
+	rt       int
+	imm      int64
+	target   uint64
+	opcode   core.Opcode
+	cond     irbuild.CompareKind
+	width    uint16
+}
+
+func rName(r int) string { return fmt.Sprintf("r%d", r&31) }
+
+func compactReg(r3 int) int {
+	if r3 < 4 {
+		return r3
+	}
+	return 8 + r3
+}
+
+func arcCond(q uint32) (string, irbuild.CompareKind) {
+	switch q & 0x1f {
+	case 0x01:
+		return "eq", irbuild.CmpEQ
+	case 0x02:
+		return "ne", irbuild.CmpNE
+	case 0x09:
+		return "gt", irbuild.CmpSGT
+	case 0x0a:
+		return "ge", irbuild.CmpSGE
+	case 0x0b:
+		return "lt", irbuild.CmpSLT
+	case 0x0c:
+		return "le", irbuild.CmpSLE
+	case 0x05:
+		return "lo", irbuild.CmpULT
+	case 0x06:
+		return "hs", irbuild.CmpUGE
+	}
+	return "ne", irbuild.CmpNE
+}
+
+func decodeOne(buf []byte, addr uint64) (decodedInsn, error) {
+	if len(buf) < 2 {
+		return decodedInsn{}, fmt.Errorf("truncated arc instruction at 0x%x", addr)
+	}
+	h0 := binary.LittleEndian.Uint16(buf[:2])
+	major := (h0 >> 11) & 0x1f
+
+	// ARCv2 rule: major opcodes 0x0c..0x1f are 16-bit compact instructions;
+	// major opcodes 0x00..0x0b are 32-bit instructions (middle-endian halfwords).
+	if major >= 0x0c {
+		raw := append([]byte(nil), buf[:2]...)
+		d := decodedInsn{addr: addr, size: 2, raw: raw}
+		switch major {
+		case 0x0f:
+			sub := h0 & 0x1f
+			b := compactReg(int((h0 >> 8) & 7))
+			c := compactReg(int((h0 >> 5) & 7))
+			switch {
+			case h0 == 0x78e0:
+				d.kind, d.mnemonic, d.text = kindNop, "nop_s", "nop_s"
+				return d, nil
+			case h0 == 0x7ee0: // j_s [blink]
+				d.kind, d.mnemonic, d.rs = kindJ, "j_s", 31
+				d.text = "j_s [blink]"
+				return d, nil
+			case sub == 0x00:
+				if c == 0 {
+					d.kind, d.mnemonic, d.rs = kindJ, "j_s", b
+					d.text = fmt.Sprintf("j_s [%s]", rName(b))
+					return d, nil
+				}
+				if c == 2 {
+					d.kind, d.mnemonic, d.rs = kindJL, "jl_s", b
+					d.text = fmt.Sprintf("jl_s [%s]", rName(b))
+					return d, nil
+				}
+			case sub == 0x02:
+				d.kind, d.mnemonic, d.opcode, d.rd, d.rs, d.rt = kindALU, "sub_s", core.OpSub, b, b, c
+				d.text = fmt.Sprintf("sub_s %s, %s, %s", rName(b), rName(b), rName(c))
+				return d, nil
+			case sub == 0x04:
+				d.kind, d.mnemonic, d.opcode, d.rd, d.rs, d.rt = kindALU, "and_s", core.OpAnd, b, b, c
+				d.text = fmt.Sprintf("and_s %s, %s, %s", rName(b), rName(b), rName(c))
+				return d, nil
+			case sub == 0x05:
+				d.kind, d.mnemonic, d.opcode, d.rd, d.rs, d.rt = kindALU, "or_s", core.OpOr, b, b, c
+				d.text = fmt.Sprintf("or_s %s, %s, %s", rName(b), rName(b), rName(c))
+				return d, nil
+			case sub == 0x07:
+				d.kind, d.mnemonic, d.opcode, d.rd, d.rs, d.rt = kindALU, "xor_s", core.OpXor, b, b, c
+				d.text = fmt.Sprintf("xor_s %s, %s, %s", rName(b), rName(b), rName(c))
+				return d, nil
+			case sub == 0x0c:
+				d.kind, d.mnemonic, d.opcode, d.rd, d.rs, d.rt = kindALU, "mpy_s", core.OpMul, b, b, c
+				d.text = fmt.Sprintf("mpy_s %s, %s, %s", rName(b), rName(b), rName(c))
+				return d, nil
+			case sub == 0x18:
+				d.kind, d.mnemonic, d.rs, d.rt = kindCmp, "cmp_s", b, c
+				d.text = fmt.Sprintf("cmp_s %s, %s", rName(b), rName(c))
+				return d, nil
+			}
+		case 0x0c:
+			b := compactReg(int((h0 >> 8) & 7))
+			c := compactReg(int((h0 >> 5) & 7))
+			a := compactReg(int(h0 & 7))
+			sub := (h0 >> 3) & 3
+			switch sub {
+			case 0:
+				d.kind, d.mnemonic, d.opcode, d.rd, d.rs, d.rt = kindALU, "add_s", core.OpAdd, a, b, c
+				d.text = fmt.Sprintf("add_s %s, %s, %s", rName(a), rName(b), rName(c))
+				return d, nil
+			case 1:
+				d.kind, d.mnemonic, d.opcode, d.rd, d.rs, d.rt = kindALU, "sub_s", core.OpSub, a, b, c
+				d.text = fmt.Sprintf("sub_s %s, %s, %s", rName(a), rName(b), rName(c))
+				return d, nil
+			}
+		case 0x0e:
+			b := compactReg(int((h0 >> 8) & 7))
+			h := int(((h0 & 7) << 3) | ((h0 >> 5) & 7))
+			sub := (h0 >> 3) & 3
+			if sub == 1 {
+				d.kind, d.mnemonic, d.rd, d.rs = kindMov, "mov_s", b, h&31
+				d.text = fmt.Sprintf("mov_s %s, %s", rName(b), rName(h&31))
+				return d, nil
+			}
+			if sub == 0 {
+				d.kind, d.mnemonic, d.opcode, d.rd, d.rs, d.rt = kindALU, "add_s", core.OpAdd, b, b, h&31
+				d.text = fmt.Sprintf("add_s %s, %s, %s", rName(b), rName(b), rName(h&31))
+				return d, nil
+			}
+		case 0x1b:
+			b := compactReg(int((h0 >> 8) & 7))
+			u8 := int64(h0 & 0xff)
+			d.kind, d.mnemonic, d.rd, d.imm = kindMovI, "mov_s", b, u8
+			d.text = fmt.Sprintf("mov_s %s, %d", rName(b), u8)
+			return d, nil
+		case 0x1c:
+			b := compactReg(int((h0 >> 8) & 7))
+			u7 := int64(h0 & 0x7f)
+			if (h0 & 0x80) == 0 {
+				d.kind, d.mnemonic, d.opcode, d.rd, d.rs, d.imm = kindALUI, "add_s", core.OpAdd, b, b, u7
+				d.text = fmt.Sprintf("add_s %s, %s, %d", rName(b), rName(b), u7)
+			} else {
+				d.kind, d.mnemonic, d.rs, d.imm = kindCmpI, "cmp_s", b, u7
+				d.text = fmt.Sprintf("cmp_s %s, %d", rName(b), u7)
+			}
+			return d, nil
+		case 0x18:
+			u7 := int64((h0 & 0x1f) * 4)
+			sub := (h0 >> 5) & 7
+			b := compactReg(int((h0 >> 8) & 7))
+			switch sub {
+			case 0:
+				d.kind, d.mnemonic, d.rd, d.rs, d.imm, d.width = kindLoad, "ld_s", b, 28, u7, 32
+				d.text = fmt.Sprintf("ld_s %s, [r28, %d]", rName(b), u7)
+				return d, nil
+			case 4:
+				d.kind, d.mnemonic, d.rt, d.rs, d.imm, d.width = kindStore, "st_s", b, 28, u7, 32
+				d.text = fmt.Sprintf("st_s %s, [r28, %d]", rName(b), u7)
+				return d, nil
+			case 5:
+				if b == 0 {
+					d.kind, d.mnemonic, d.opcode, d.rd, d.rs, d.imm = kindALUI, "add_s", core.OpAdd, 28, 28, u7
+					d.text = fmt.Sprintf("add_s r28, r28, %d", u7)
+				} else {
+					d.kind, d.mnemonic, d.opcode, d.rd, d.rs, d.imm = kindALUI, "sub_s", core.OpSub, 28, 28, u7
+					d.text = fmt.Sprintf("sub_s r28, r28, %d", u7)
+				}
+				return d, nil
+			}
+		case 0x10:
+			b := compactReg(int((h0 >> 8) & 7))
+			c := compactReg(int((h0 >> 5) & 7))
+			u7 := int64((h0 & 0x1f) * 4)
+			d.kind, d.mnemonic, d.rd, d.rs, d.imm, d.width = kindLoad, "ld_s", c, b, u7, 32
+			d.text = fmt.Sprintf("ld_s %s, [%s, %d]", rName(c), rName(b), u7)
+			return d, nil
+		case 0x14:
+			b := compactReg(int((h0 >> 8) & 7))
+			c := compactReg(int((h0 >> 5) & 7))
+			u7 := int64((h0 & 0x1f) * 4)
+			d.kind, d.mnemonic, d.rt, d.rs, d.imm, d.width = kindStore, "st_s", c, b, u7, 32
+			d.text = fmt.Sprintf("st_s %s, [%s, %d]", rName(c), rName(b), u7)
+			return d, nil
+		case 0x1e:
+			sub := (h0 >> 9) & 3
+			off := irbuild.SignExtend(uint64(h0&0x1ff), 9) * 2
+			d.target = uint64(int64(addr&^uint64(3)) + off)
+			switch sub {
+			case 0:
+				d.kind, d.mnemonic = kindB, "b_s"
+				d.text = fmt.Sprintf("b_s 0x%x", d.target)
+				return d, nil
+			case 1:
+				d.kind, d.mnemonic, d.cond = kindBcond, "beq_s", irbuild.CmpEQ
+				d.text = fmt.Sprintf("beq_s 0x%x", d.target)
+				return d, nil
+			case 2:
+				d.kind, d.mnemonic, d.cond = kindBcond, "bne_s", irbuild.CmpNE
+				d.text = fmt.Sprintf("bne_s 0x%x", d.target)
+				return d, nil
+			}
+		case 0x1f:
+			off := irbuild.SignExtend(uint64(h0&0x7ff), 11) * 4
+			d.target = uint64(int64(addr&^uint64(3)) + off)
+			d.kind, d.mnemonic = kindBL, "bl_s"
+			d.text = fmt.Sprintf("bl_s 0x%x", d.target)
+			return d, nil
+		}
+		return decodedInsn{addr: addr, size: 2, raw: raw, kind: kindInvalid, mnemonic: "unknown_s", text: fmt.Sprintf(".short 0x%04x", h0)}, nil
+	}
+
+	// 32-bit ARCv2 instruction: middle-endian (high16 first, then low16).
+	if len(buf) < 4 {
+		return decodedInsn{}, fmt.Errorf("truncated 32-bit arc instruction at 0x%x", addr)
+	}
+	h1 := binary.LittleEndian.Uint16(buf[2:4])
+	w := (uint32(h0) << 16) | uint32(h1)
+	raw := append([]byte(nil), buf[:4]...)
+	d := decodedInsn{addr: addr, size: 4, raw: raw}
+
+	switch major {
+	case 0x00:
+		s10 := (w >> 6) & 0x3ff
+		s10hi := (w >> 17) & 0x3ff
+		q := w & 0x1f
+		off := irbuild.SignExtend(uint64((s10hi<<10)|s10), 20) * 2
+		d.target = uint64(int64(addr&^uint64(3)) + off)
+		if (w&(1<<16)) != 0 || q == 0 {
+			d.kind, d.mnemonic = kindB, "b"
+			d.text = fmt.Sprintf("b 0x%x", d.target)
+		} else {
+			cn, cc := arcCond(q)
+			d.kind, d.mnemonic, d.cond = kindBcond, "b"+cn, cc
+			d.text = fmt.Sprintf("b%s 0x%x", cn, d.target)
+		}
+		return d, nil
+	case 0x01:
+		s10 := (w >> 6) & 0x3ff
+		s10hi := (w >> 17) & 0x3ff
+		off := irbuild.SignExtend(uint64((s10hi<<10)|s10), 20) * 4
+		d.target = uint64(int64(addr&^uint64(3)) + off)
+		d.kind, d.mnemonic = kindBL, "bl"
+		d.text = fmt.Sprintf("bl 0x%x", d.target)
+		return d, nil
+	case 0x02:
+		b := int(((w >> 24) & 7) | (((w >> 12) & 7) << 3))
+		a := int(w & 0x3f)
+		s9 := irbuild.SignExtend(uint64(((w>>16)&0xff)|(((w>>15)&1)<<8)), 9)
+		d.kind, d.mnemonic, d.rd, d.rs, d.imm, d.width = kindLoad, "ld", a&31, b&31, s9, 32
+		d.text = fmt.Sprintf("ld %s, [%s, %d]", rName(d.rd), rName(d.rs), s9)
+		return d, nil
+	case 0x03:
+		b := int(((w >> 24) & 7) | (((w >> 12) & 7) << 3))
+		c := int((w >> 6) & 0x3f)
+		s9 := irbuild.SignExtend(uint64(((w>>16)&0xff)|(((w>>15)&1)<<8)), 9)
+		d.kind, d.mnemonic, d.rt, d.rs, d.imm, d.width = kindStore, "st", c&31, b&31, s9, 32
+		d.text = fmt.Sprintf("st %s, [%s, %d]", rName(d.rt), rName(d.rs), s9)
+		return d, nil
+	case 0x04:
+		p := (w >> 22) & 3
+		sub := (w >> 16) & 0x3f
+		b := int(((w >> 24) & 7) | (((w >> 12) & 7) << 3))
+		c := int((w >> 6) & 0x3f)
+		a := int(w & 0x3f)
+		hasLimm := p == 0 && c == 62
+		var limmVal int64
+		if hasLimm {
+			if len(buf) < 8 {
+				return decodedInsn{}, fmt.Errorf("truncated arc LIMM instruction at 0x%x", addr)
+			}
+			lh0 := binary.LittleEndian.Uint16(buf[4:6])
+			lh1 := binary.LittleEndian.Uint16(buf[6:8])
+			limmVal = int64(int32((uint32(lh0) << 16) | uint32(lh1)))
+			d.size = 8
+			d.raw = append([]byte(nil), buf[:8]...)
+		}
+		if sub == 0x20 {
+			d.kind, d.mnemonic, d.rs = kindJ, "j", c&31
+			d.text = fmt.Sprintf("j [%s]", rName(d.rs))
+			return d, nil
+		}
+		if sub == 0x22 {
+			d.kind, d.mnemonic, d.rs = kindJL, "jl", c&31
+			d.text = fmt.Sprintf("jl [%s]", rName(d.rs))
+			return d, nil
+		}
+		if sub == 0x0a {
+			d.rd = b & 31
+			if p == 1 {
+				d.kind, d.mnemonic, d.imm = kindMovI, "mov", int64(c)
+				d.text = fmt.Sprintf("mov %s, %d", rName(d.rd), d.imm)
+				return d, nil
+			}
+			if p == 2 {
+				d.kind, d.mnemonic, d.imm = kindMovI, "mov", irbuild.SignExtend(uint64((uint32(a&0x3f)<<6)|uint32(c)), 12)
+				d.text = fmt.Sprintf("mov %s, %d", rName(d.rd), d.imm)
+				return d, nil
+			}
+			if hasLimm {
+				d.kind, d.mnemonic, d.imm = kindMovI, "mov", limmVal
+				d.text = fmt.Sprintf("mov %s, 0x%x", rName(d.rd), uint32(limmVal))
+				return d, nil
+			}
+			d.kind, d.mnemonic, d.rs = kindMov, "mov", c&31
+			d.text = fmt.Sprintf("mov %s, %s", rName(d.rd), rName(d.rs))
+			return d, nil
+		}
+		if sub == 0x0c {
+			d.rs = b & 31
+			if p == 1 {
+				d.kind, d.mnemonic, d.imm = kindCmpI, "cmp", int64(c)
+				d.text = fmt.Sprintf("cmp %s, %d", rName(d.rs), d.imm)
+				return d, nil
+			}
+			if hasLimm {
+				d.kind, d.mnemonic, d.imm = kindCmpI, "cmp", limmVal
+				d.text = fmt.Sprintf("cmp %s, 0x%x", rName(d.rs), uint32(limmVal))
+				return d, nil
+			}
+			d.kind, d.mnemonic, d.rt = kindCmp, "cmp", c&31
+			d.text = fmt.Sprintf("cmp %s, %s", rName(d.rs), rName(d.rt))
+			return d, nil
+		}
+		var op core.Opcode
+		var mn string
+		switch sub {
+		case 0x00:
+			op, mn = core.OpAdd, "add"
+		case 0x02:
+			op, mn = core.OpSub, "sub"
+		case 0x04:
+			op, mn = core.OpAnd, "and"
+		case 0x05:
+			op, mn = core.OpOr, "or"
+		case 0x07:
+			op, mn = core.OpXor, "xor"
+		case 0x1a:
+			op, mn = core.OpMul, "mpy"
+		}
+		if mn != "" {
+			d.rs = b & 31
+			d.rd = a & 31
+			d.opcode, d.mnemonic = op, mn
+			if p == 1 {
+				d.kind, d.imm = kindALUI, int64(c)
+				d.text = fmt.Sprintf("%s %s, %s, %d", mn, rName(d.rd), rName(d.rs), d.imm)
+				return d, nil
+			}
+			if p == 2 {
+				d.rd = b & 31
+				d.kind, d.imm = kindALUI, irbuild.SignExtend(uint64((uint32(a&0x3f)<<6)|uint32(c)), 12)
+				d.text = fmt.Sprintf("%s %s, %s, %d", mn, rName(d.rd), rName(d.rs), d.imm)
+				return d, nil
+			}
+			if hasLimm {
+				d.kind, d.imm = kindALUI, limmVal
+				d.text = fmt.Sprintf("%s %s, %s, 0x%x", mn, rName(d.rd), rName(d.rs), uint32(limmVal))
+				return d, nil
+			}
+			d.kind, d.rt = kindALU, c&31
+			d.text = fmt.Sprintf("%s %s, %s, %s", mn, rName(d.rd), rName(d.rs), rName(d.rt))
+			return d, nil
+		}
+	}
+	return decodedInsn{addr: addr, size: 4, raw: raw, kind: kindInvalid, mnemonic: "unknown32", text: fmt.Sprintf(".word 0x%08x", w)}, nil
+}
+
+func decodeRegion(ctx context.Context, request core.ParseRequest, b *irbuild.Builder) ([]decodedInsn, error) {
+	buf, err := irbuild.ReadAll(request.Reader)
+	if err != nil {
+		return nil, fmt.Errorf("arc: %w", err)
+	}
+	if len(buf) == 0 {
+		return nil, nil
+	}
+	var insns []decodedInsn
+	for off := 0; off < len(buf); {
+		if ctx != nil && (len(insns)&255) == 0 {
+			if err := ctx.Err(); err != nil {
+				return nil, err
+			}
+		}
+		addr := request.Address + uint64(off)
+		ins, derr := decodeOne(buf[off:], addr)
+		if derr != nil {
+			b.Diag("arc-decode-error", derr.Error())
+			break
+		}
+		if ins.kind == kindInvalid {
+			b.Diag("arc-unsupported-opcode", fmt.Sprintf("unsupported arc opcode at 0x%x: %s", addr, ins.text))
+		}
+		insns = append(insns, ins)
+		off += ins.size
+	}
+	return insns, nil
+}
+
+func (Parser) Disassemble(ctx context.Context, request core.ParseRequest) (*core.Disassembly, error) {
+	if err := (Parser{}).Check(request.Target); err != nil {
+		return nil, err
+	}
+	b := irbuild.New("arc", 32)
+	insns, err := decodeRegion(ctx, request, b)
+	if err != nil {
+		return nil, err
+	}
+	lines := make([]core.DisassemblyLine, 0, len(insns))
+	for _, ins := range insns {
+		lines = append(lines, core.DisassemblyLine{
+			Address: ins.addr,
+			Size:    uint32(ins.size),
+			Bytes:   ins.raw,
+			Text:    ins.text,
+		})
+	}
+	return irbuild.FormatDisassembly(lines, b.FinishDiags()), nil
+}
+
+func (Parser) Parse(ctx context.Context, request core.ParseRequest) (*core.ParseResult, error) {
+	if err := (Parser{}).Check(request.Target); err != nil {
+		return nil, err
+	}
+	b := irbuild.New("arc", 32)
+	insns, err := decodeRegion(ctx, request, b)
+	if err != nil {
+		return nil, err
+	}
+	if len(insns) == 0 {
+		return nil, fmt.Errorf("arc: no instructions decoded at 0x%x", request.Address)
+	}
+
+	addrs := make([]uint64, len(insns))
+	targets := make([][]uint64, len(insns))
+	terms := make([]bool, len(insns))
+	for i, ins := range insns {
+		addrs[i] = ins.addr
+		switch ins.kind {
+		case kindB, kindBcond:
+			targets[i] = []uint64{ins.target}
+			terms[i] = true
+		case kindJ:
+			terms[i] = true
+		}
+	}
+	spans, blockIDs := irbuild.PartitionBlocks(addrs, targets, terms)
+
+	facts := (Parser{}).Facts()
+	fn := core.Function{
+		ID:                  1,
+		Address:             insns[0].addr,
+		Size:                uint64(request.Reader.Size()),
+		MachineInstructions: len(insns),
+		Blocks:              make([]core.Block, 0, len(spans)),
+	}
+
+	for bi, sp := range spans {
+		for idx := sp.First; idx < sp.Last; idx++ {
+			ins := insns[idx]
+			nextAddr := ins.addr + uint64(ins.size)
+			b.SetLoc(ins.addr, uint32(ins.size), ins.raw)
+
+			switch ins.kind {
+			case kindNop:
+				b.Nop()
+			case kindMov:
+				b.WriteReg(rName(ins.rd), b.ReadReg(rName(ins.rs), 32))
+			case kindMovI:
+				b.WriteReg(rName(ins.rd), b.ConstInt(ins.imm))
+			case kindALU:
+				b.WriteReg(rName(ins.rd), b.Bin(ins.opcode, b.ReadReg(rName(ins.rs), 32), b.ReadReg(rName(ins.rt), 32)))
+			case kindALUI:
+				b.WriteReg(rName(ins.rd), b.Bin(ins.opcode, b.ReadReg(rName(ins.rs), 32), b.ConstInt(ins.imm)))
+			case kindCmp:
+				b.WriteReg("status_lhs", b.ReadReg(rName(ins.rs), 32))
+				b.WriteReg("status_rhs", b.ReadReg(rName(ins.rt), 32))
+			case kindCmpI:
+				b.WriteReg("status_lhs", b.ReadReg(rName(ins.rs), 32))
+				b.WriteReg("status_rhs", b.ConstInt(ins.imm))
+			case kindLoad:
+				ea := b.Bin(core.OpAdd, b.ReadReg(rName(ins.rs), 32), b.ConstInt(ins.imm))
+				b.WriteReg(rName(ins.rd), b.Load(ea, ins.width))
+			case kindStore:
+				ea := b.Bin(core.OpAdd, b.ReadReg(rName(ins.rs), 32), b.ConstInt(ins.imm))
+				b.Store(ea, b.ReadReg(rName(ins.rt), 32), ins.width)
+			case kindBL:
+				if rel, ok := irbuild.RelocAt(request.Relocations, ins.addr, uint32(ins.size)); ok && rel.Symbol != "" {
+					b.CallSym(rel.Symbol)
+				} else {
+					b.CallAddr(ins.target)
+				}
+			case kindJL:
+				b.CallVal(b.ReadReg(rName(ins.rs), 32))
+			case kindJ:
+				if ins.rs == 31 {
+					b.Return("r0")
+				} else {
+					b.Trap("arc.indirect-jump")
+				}
+			case kindB:
+				if dstBID, ok := blockIDs[ins.target]; ok {
+					b.Jump(dstBID)
+				} else {
+					b.Diag("branch-target-outside-region", fmt.Sprintf("branch target 0x%x outside region", ins.target))
+					b.Trap("arc.bad-jump")
+				}
+			case kindBcond:
+				c := b.Compare(ins.cond, b.ReadReg("status_lhs", 32), b.ReadReg("status_rhs", 32))
+				trueID, hasTrue := blockIDs[ins.target]
+				falseID, hasFalse := blockIDs[nextAddr]
+				if hasTrue && hasFalse {
+					b.Branch(c, trueID, falseID)
+				} else if hasFalse {
+					b.Diag("branch-target-outside-region", fmt.Sprintf("branch target 0x%x outside region", ins.target))
+					b.Jump(falseID)
+				} else {
+					b.Trap("arc.bad-branch")
+				}
+			default:
+				b.Trap("arc.unsupported")
+			}
+			if b.EndedWithControl() {
+				break
+			}
+		}
+		lastIns := insns[sp.Last-1]
+		endAddr := lastIns.addr + uint64(lastIns.size)
+		var nextID core.BlockID
+		hasNext := bi+1 < len(spans)
+		if hasNext {
+			nextID = spans[bi+1].ID
+		}
+		fn.Blocks = append(fn.Blocks, b.FlushBlock(sp.ID, sp.Start, nextID, hasNext, endAddr))
+	}
+
+	res := &core.ParseResult{
+		IR: &core.LowIR{
+			Target:    request.Target,
+			Frame:     facts.Frame,
+			Registers: facts.Registers,
+			Functions: []core.Function{fn},
+		},
+		Diagnostics: b.FinishDiags(),
+	}
+	if request.WithAssembly {
+		if dis, derr := (Parser{}).Disassemble(ctx, request); derr == nil && dis != nil {
+			res.Assembly = dis.Text
+		}
+	}
+	return res, nil
+}
+
+func (Parser) DiscoverBoundaries(reader *core.ByteReader, hints core.BoundaryHints, image *core.Image) (core.BoundaryResult, error) {
+	return irbuild.DiscoverBoundaries(reader, hints, image, func(ctx context.Context, reg core.Region, data []byte) ([]uint64, []uint64) {
+		var calls, prologues []uint64
+		for off := 0; off < len(data); {
+			if ctx != nil && (off&4095) == 0 && ctx.Err() != nil {
+				return calls, prologues
+			}
+			addr := reg.Address + uint64(off)
+			ins, err := decodeOne(data[off:], addr)
+			if err != nil {
+				off += 2
+				continue
+			}
+			if ins.kind == kindALUI && ins.opcode == core.OpSub && ins.rd == 28 && ins.rs == 28 && ins.imm > 0 {
+				prologues = append(prologues, addr)
+			} else if ins.kind == kindBL {
+				calls = append(calls, ins.target)
+			}
+			off += ins.size
+		}
+		return calls, prologues
+	})
+}
+
+func (p Parser) DiscoverBoundariesWithContext(ctx context.Context, reader *core.ByteReader, hints core.BoundaryHints, image *core.Image) (core.BoundaryResult, error) {
+	hints.Context = ctx
+	return p.DiscoverBoundaries(reader, hints, image)
+}

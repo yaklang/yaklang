@@ -568,6 +568,46 @@ func fallbackFacts(arch core.Architecture, bits int) core.ArchFacts {
 		facts.Registers.Flags = "flags"
 		facts.Registers.StackArguments = true
 		return facts
+	case core.ArchXtensa:
+		return core.ArchFacts{
+			Frame:     frame("a1", "", "a0", []string{"a12", "a13", "a14", "a15"}),
+			Registers: registers(core.RegisterNamingPlain, []string{"a2", "a3", "a4", "a5", "a6", "a7"}, "a2"),
+		}
+	case core.ArchTriCore:
+		return core.ArchFacts{
+			Frame:     frame("a10", "", "a11", []string{"d8", "d9", "d10", "d11", "d12", "d13", "d14", "d15", "a12", "a13", "a14", "a15"}),
+			Registers: registers(core.RegisterNamingPlain, []string{"d4", "d5", "d6", "d7", "a4", "a5", "a6", "a7"}, "d2"),
+		}
+	case core.ArchSW64:
+		return core.ArchFacts{
+			Frame:     frame("r30", "r15", "r26", []string{"r9", "r10", "r11", "r12", "r13", "r14", "r15"}),
+			Registers: registers(core.RegisterNamingPlain, []string{"r16", "r17", "r18", "r19", "r20", "r21"}, "r0"),
+		}
+	case core.ArchCSKY:
+		return core.ArchFacts{
+			Frame:     frame("r14", "", "r15", []string{"r4", "r5", "r6", "r7", "r8", "r9", "r10", "r11"}),
+			Registers: registers(core.RegisterNamingPlain, []string{"r0", "r1", "r2", "r3"}, "r0"),
+		}
+	case core.ArchV850:
+		return core.ArchFacts{
+			Frame:     frame("r3", "r29", "r31", []string{"r20", "r21", "r22", "r23", "r24", "r25", "r26", "r27", "r28", "r29"}),
+			Registers: registers(core.RegisterNamingPlain, []string{"r6", "r7", "r8", "r9"}, "r10"),
+		}
+	case core.ArchARC:
+		return core.ArchFacts{
+			Frame:     frame("r28", "r27", "r31", []string{"r13", "r14", "r15", "r16", "r17", "r18", "r19", "r20", "r21", "r22", "r23", "r24", "r25"}),
+			Registers: registers(core.RegisterNamingPlain, []string{"r0", "r1", "r2", "r3", "r4", "r5", "r6", "r7"}, "r0"),
+		}
+	case core.ArchHexagon:
+		return core.ArchFacts{
+			Frame:     frame("r29", "r30", "r31", []string{"r16", "r17", "r18", "r19", "r20", "r21", "r22", "r23", "r24", "r25", "r26", "r27"}),
+			Registers: registers(core.RegisterNamingPlain, []string{"r0", "r1", "r2", "r3", "r4", "r5"}, "r0"),
+		}
+	case core.ArchTMS320C6x:
+		return core.ArchFacts{
+			Frame:     frame("B15", "A15", "B3", []string{"A10", "A11", "A12", "A13", "A14", "A15", "B10", "B11", "B12", "B13", "B14"}),
+			Registers: registers(core.RegisterNamingPlain, []string{"A4", "B4", "A6", "B6", "A8", "B8"}, "A4"),
+		}
 	default:
 		return core.ArchFacts{
 			Frame:     frame("rsp", "rbp", "", []string{"rbp", "rbx", "r12", "r13", "r14", "r15"}),

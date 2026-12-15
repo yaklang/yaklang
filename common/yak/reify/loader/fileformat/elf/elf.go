@@ -99,6 +99,8 @@ func inspectELFContext(ctx context.Context, reader *core.ByteReader, options cor
 		// function symbols set the low bit of the address, which is the only
 		// per-address record of the mode.
 		target.Mode = armMode(file)
+	} else if file.Machine == elf.EM_PPC && hasPPCVLESection(file) {
+		target.Mode = "vle"
 	}
 	image := &core.Image{ObjectType: file.Type.String(), Sections: make([]core.Section, 0, len(file.Sections))}
 	if libraries, err := file.ImportedLibraries(); err == nil {
@@ -734,6 +736,20 @@ func armMode(file *elf.File) string {
 	return "arm"
 }
 
+const shfPPCVLE = elf.SectionFlag(0x10000000)
+
+func hasPPCVLESection(file *elf.File) bool {
+	if file == nil {
+		return false
+	}
+	for _, sec := range file.Sections {
+		if sec.Flags&elf.SHF_EXECINSTR != 0 && sec.Flags&shfPPCVLE != 0 {
+			return true
+		}
+	}
+	return false
+}
+
 const (
 	emBPF        = elf.Machine(247)
 	emSBPF       = elf.Machine(263)
@@ -1040,6 +1056,13 @@ func parseELFHintsWith(file *elf.File, image *core.Image, bases map[elf.SectionI
 			hints.ModeRegions = append(hints.ModeRegions, core.ModeRegion{
 				Region: core.Region{Address: address, Offset: section.Offset, Size: section.FileSize},
 				Mode:   "arm",
+			})
+		}
+		if file.Machine == elf.EM_PPC && section.Flags&shfPPCVLE != 0 {
+			hints.DefaultMode = "vle"
+			hints.ModeRegions = append(hints.ModeRegions, core.ModeRegion{
+				Region: core.Region{Address: address, Offset: section.Offset, Size: section.FileSize},
+				Mode:   "vle",
 			})
 		}
 	}
@@ -1413,6 +1436,64 @@ func elfRelocationTypeName(machine elf.Machine, value uint32) string {
 			return "R_BPF_64_RELATIVE"
 		case 10:
 			return "R_BPF_64_32"
+		}
+	case emSW64:
+		switch value {
+		case 0:
+			return "R_SW_64_NONE"
+		case 1:
+			return "R_SW_64_REFLONG"
+		case 2:
+			return "R_SW_64_REFQUAD"
+		case 3:
+			return "R_SW_64_GPREL32"
+		case 4:
+			return "R_SW_64_LITERAL"
+		case 5:
+			return "R_SW_64_LITUSE"
+		case 6:
+			return "R_SW_64_GPDISP"
+		case 7:
+			return "R_SW_64_BRADDR"
+		case 8:
+			return "R_SW_64_HINT"
+		case 25:
+			return "R_SW_64_GLOB_DAT"
+		case 26:
+			return "R_SW_64_JMP_SLOT"
+		case 27:
+			return "R_SW_64_RELATIVE"
+		}
+	case emCSKY:
+		switch value {
+		case 0:
+			return "R_CKCORE_NONE"
+		case 1:
+			return "R_CKCORE_ADDR32"
+		case 2:
+			return "R_CKCORE_PCRELIMM8BY4"
+		case 3:
+			return "R_CKCORE_PCRELIMM11BY2"
+		case 6:
+			return "R_CKCORE_PCRELJSR_IMM11BY2"
+		case 9:
+			return "R_CKCORE_RELATIVE"
+		case 10:
+			return "R_CKCORE_COPY"
+		case 11:
+			return "R_CKCORE_GLOB_DAT"
+		case 12:
+			return "R_CKCORE_JUMP_SLOT"
+		case 13:
+			return "R_CKCORE_GOTOFF"
+		case 14:
+			return "R_CKCORE_GOTPC"
+		case 15:
+			return "R_CKCORE_GOT32"
+		case 16:
+			return "R_CKCORE_PLT32"
+		case 26:
+			return "R_CKCORE_PCREL_JSR_IMM26BY2"
 		}
 	}
 	return fmt.Sprintf("R_%d", value)

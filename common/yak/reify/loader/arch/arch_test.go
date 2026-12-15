@@ -14,8 +14,8 @@ func target(arch core.Architecture, bits int, order core.ByteOrder, mode string)
 
 func TestAllArchitectures(t *testing.T) {
 	parsers := All()
-	if len(parsers) != 16 {
-		t.Fatalf("wanted 16 parsers, got %d", len(parsers))
+	if len(parsers) != 24 {
+		t.Fatalf("wanted 24 parsers, got %d", len(parsers))
 	}
 	seen := map[core.Architecture]bool{}
 	for _, parser := range parsers {
@@ -34,6 +34,8 @@ func TestAllArchitectures(t *testing.T) {
 		core.Arch386, core.ArchAMD64, core.ArchARM, core.ArchARM64, core.ArchRISCV32,
 		core.ArchRISCV64, core.ArchMIPS, core.ArchMIPS64, core.ArchPPC, core.ArchPPC64,
 		core.ArchBPF, core.ArchSBPF, core.ArchWASM,
+		core.ArchXtensa, core.ArchTriCore, core.ArchSW64, core.ArchCSKY,
+		core.ArchV850, core.ArchARC, core.ArchHexagon, core.ArchTMS320C6x,
 	} {
 		if !seen[kind] {
 			t.Fatalf("%s has no parser", kind)
@@ -71,7 +73,16 @@ func TestCheckTargetMatrix(t *testing.T) {
 		{"mips", target(core.ArchMIPS, 32, core.BigEndian, ""), true},
 		{"mips64", target(core.ArchMIPS64, 64, core.BigEndian, ""), true},
 		{"ppc", target(core.ArchPPC, 32, core.BigEndian, ""), true},
+		{"ppc vle", target(core.ArchPPC, 32, core.BigEndian, "vle"), true},
 		{"ppc64", target(core.ArchPPC64, 64, core.LittleEndian, ""), true},
+		{"xtensa", target(core.ArchXtensa, 32, core.LittleEndian, ""), true},
+		{"tricore", target(core.ArchTriCore, 32, core.LittleEndian, ""), true},
+		{"sw_64", target(core.ArchSW64, 64, core.LittleEndian, ""), true},
+		{"csky", target(core.ArchCSKY, 32, core.LittleEndian, ""), true},
+		{"v850", target(core.ArchV850, 32, core.LittleEndian, ""), true},
+		{"arc", target(core.ArchARC, 32, core.LittleEndian, ""), true},
+		{"hexagon", target(core.ArchHexagon, 32, core.LittleEndian, ""), true},
+		{"tms320c6x", target(core.ArchTMS320C6x, 32, core.LittleEndian, ""), true},
 		{"mips 64-bit", target(core.ArchMIPS, 64, core.BigEndian, ""), false},
 		{"ppc64 mode", target(core.ArchPPC64, 64, core.LittleEndian, "le"), false},
 		{"wrong architecture", target(core.ArchMIPS, 64, core.BigEndian, ""), false},
