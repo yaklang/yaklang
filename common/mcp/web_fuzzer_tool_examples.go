@@ -80,7 +80,7 @@ var webFuzzerToolExamples = map[string][]webFuzzerToolExample{
 		{"Remove the container and close its tabs", `{"groupId":"login-group","tabDisposition":"close"}`},
 	},
 	"execute_web_fuzzer_tab": {
-		{"Execute using saved tab settings", `{"tabId":"tab-login","timeoutSeconds":60}`},
+		{"Execute one existing tab", `{"tabId":"tab-login","timeoutSeconds":60}`},
 		{"Execute once with delay disabled; saved settings are unchanged", `{"tabId":"tab-login","minDelaySeconds":0,"maxDelaySeconds":0,"timeoutSeconds":60}`},
 	},
 	"query_web_fuzzer_execution_result": {

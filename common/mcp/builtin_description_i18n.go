@@ -31,9 +31,9 @@ var builtinToolDescriptionI18n = map[string]*schema.I18n{
 
 	// http / fuzzer
 	"http_fuzzer":                       schema.NewI18n("独立发送 HTTP 请求并返回逐条响应，不改变工作区标签页", "Send a standalone HTTP request and return individual responses without changing tabs"),
-	"execute_web_fuzzer_sequence":       schema.NewI18n("通过引擎执行保存的序列，返回每个步骤的任务 ID", "Execute a saved Sequence in the engine and return task IDs per step"),
+	"execute_web_fuzzer_sequence":       schema.NewI18n("两种模式均由引擎执行已保存的序列，按步骤返回任务 ID 列表", "Run a saved Sequence in the engine in either mode and return task IDs by step"),
 	"set_web_fuzzer_sequence":           schema.NewI18n("设置分组内完整的序列步骤、顺序和继承配置", "Set a group's ordered Sequence and inheritance settings"),
-	"execute_web_fuzzer_tab":            schema.NewI18n("执行已有标签页，Headless 直接调用引擎，返回任务 ID 和统计", "Execute a tab through Yakit or directly in the headless engine and return a task ID and counts"),
+	"execute_web_fuzzer_tab":            schema.NewI18n("Interactive 在 Yakit 中激活并执行标签，Headless 由引擎执行保存的配置", "Interactive activates and runs the tab in Yakit. Headless runs saved settings in the engine"),
 	"query_web_fuzzer_execution_result": schema.NewI18n("查询 Web Fuzzer 已完成任务的响应摘要", "Query response summaries for a completed Web Fuzzer task"),
 	"create_web_fuzzer_tabs":            schema.NewI18n("批量保存 Web Fuzzer 标签页，不发送请求", "Save Web Fuzzer tabs without sending requests"),
 	"update_web_fuzzer_tab":             schema.NewI18n("部分更新已有 Web Fuzzer 标签页的请求与执行设置", "Partially update Web Fuzzer request and execution settings"),
@@ -42,7 +42,7 @@ var builtinToolDescriptionI18n = map[string]*schema.I18n{
 	"add_web_fuzzer_sequence_draft_step":  schema.NewI18n("追加未绑定标签的序列草稿步骤", "Append a blank Sequence draft step"),
 	"move_web_fuzzer_sequence_draft_step": schema.NewI18n("移动序列中的空白草稿", "Move an unbound Sequence draft"),
 	"remove_web_fuzzer_sequence_step":     schema.NewI18n("删除序列中的单个步骤并保留标签", "Remove one Sequence step and keep its tab"),
-	"focus_web_fuzzer_sequence":           schema.NewI18n("在界面中定位序列步骤，不发送请求", "Show a Sequence step in the editor without sending requests"),
+	"focus_web_fuzzer_sequence":           schema.NewI18n("仅 Interactive 支持在已连接的编辑器中定位序列步骤，不发送请求", "Interactive only. Select a Sequence step in the connected editor without sending requests"),
 	"list_web_fuzzer_sequences":           schema.NewI18n("列出已有序列的分组和步骤数", "List saved Web Fuzzer Sequences and step counts"),
 	"get_web_fuzzer_sequence":             schema.NewI18n("查看分组内保存的序列步骤和名称", "Read the saved step labels in one group"),
 	"rename_web_fuzzer_sequence_step":     schema.NewI18n("重命名序列步骤，保留标签和设置", "Rename a saved Sequence step without changing its tab or settings"),

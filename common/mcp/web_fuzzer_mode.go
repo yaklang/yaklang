@@ -49,20 +49,23 @@ func webFuzzerInstructions(mode ServerMode, active map[string]bool) string {
 	}
 	if active["focus_web_fuzzer_sequence"] {
 		if mode == ModeInteractive {
-			workspace = append(workspace, "focus_web_fuzzer_sequence requests editor selection only and requires expectedRevision.")
+			workspace = append(workspace, "focus_web_fuzzer_sequence requires an online editor and expectedRevision. It waits for the selected step to be confirmed without executing it.")
 		} else {
 			workspace = append(workspace, "focus_web_fuzzer_sequence is unavailable in headless mode (INTERACTIVE_MODE_REQUIRED).")
 		}
 	}
 	if active["execute_web_fuzzer_tab"] {
 		if mode == ModeInteractive {
-			workspace = append(workspace, "execute_web_fuzzer_tab visibly activates one existing tab in a connected Yakit editor and returns a taskId and counts. It cannot run a group or Sequence.")
+			workspace = append(workspace, "execute_web_fuzzer_tab visibly activates one existing tab in Yakit and uses its live editor settings. It returns taskId and counts and accepts no expectedRevision. Timeout stops waiting and the UI task may continue.")
 		} else {
-			workspace = append(workspace, "execute_web_fuzzer_tab executes saved settings directly in the engine without an editor and returns taskId and counts. A connected editor participates in snapshot handoff. Timeout cancels the stream.")
+			workspace = append(workspace, "execute_web_fuzzer_tab executes saved settings directly in the engine and returns taskId and counts.")
 		}
 	}
 	if active["execute_web_fuzzer_sequence"] {
-		workspace = append(workspace, "execute_web_fuzzer_sequence captures the saved ordered steps and executes HTTPFuzzerSequence in the engine. Returns a separate taskIds list for each stepId, preserving repeated tabs and inherited cookies/variables.")
+		workspace = append(workspace, "execute_web_fuzzer_sequence runs saved steps in the engine. Each stepId has its own taskIds list. An empty list does not confirm execution.")
+	}
+	if active["execute_web_fuzzer_sequence"] || (mode == ModeHeadless && active["execute_web_fuzzer_tab"]) {
+		workspace = append(workspace, "Engine execution — "+webFuzzerExecutionContract(mode))
 	}
 	if len(workspace) > 0 {
 		lines = append(lines, "Saved workspace", "- "+strings.Join(workspace, "\n- "))
@@ -81,7 +84,7 @@ func webFuzzerWriteContract(mode ServerMode) string {
 	case ModeInteractive:
 		editor = "A connected Yakit editor and expectedRevision are required. Yakit locks editing, saves pending changes and reloads after commit. "
 	case ModeHeadless:
-		editor = "With no editor, expectedRevision is optional and uiSync is not_attached. A shared editor requires expectedRevision and participates in locking, saving and reloading. Headless edits never request focus. "
+		editor = "Standalone edits allow omitting expectedRevision and return uiSync=not_attached. A shared editor requires expectedRevision and participates in locking, saving and reloading. Headless edits never request focus. Writes are blocked while an Interactive server requires a disconnected editor. "
 	default:
 		return ""
 	}
@@ -106,12 +109,16 @@ func webFuzzerDescription(mode ServerMode, name, description string, write bool)
 		if mode == ModeHeadless {
 			return prefix + "Sequence focus. Unavailable in this mode (INTERACTIVE_MODE_REQUIRED). No request is sent."
 		}
-		prefix += "Sequence focus. Requires a connected editor and expectedRevision. A missing editor returns WORKSPACE_EDITOR_UNAVAILABLE. "
+		prefix += "Sequence focus. Requires a connected editor and expectedRevision. A missing editor returns WORKSPACE_EDITOR_UNAVAILABLE. Unconfirmed selection returns SEQUENCE_FOCUS_FAILED. "
 	case "execute_web_fuzzer_tab":
-		if mode == ModeHeadless {
-			return prefix + "Tab execution. Runs in the engine without an editor. " + description + " " + webFuzzerExecutionContract(mode) + webFuzzerExampleDescription(name, false)
+		prefix += "Tab execution. "
+		switch mode {
+		case ModeHeadless:
+			prefix += "Runs in the engine using saved tab settings. "
+			description += " " + webFuzzerExecutionContract(mode)
+		case ModeInteractive:
+			prefix += "Activates the tab in Yakit and uses live editor settings without a revision check. No expectedRevision argument. Without a connected editor, the server returns WORKSPACE_EDITOR_UNAVAILABLE. Timeout stops waiting and the UI task may continue. "
 		}
-		prefix += "Tab execution. Without a connected editor, the server returns WORKSPACE_EDITOR_UNAVAILABLE. "
 	case "execute_web_fuzzer_sequence":
 		prefix += "Sequence execution. Runs in the engine. "
 		description += " " + webFuzzerExecutionContract(mode)
@@ -132,15 +139,20 @@ func webFuzzerDescription(mode ServerMode, name, description string, write bool)
 }
 
 func webFuzzerExecutionContract(mode ServerMode) string {
-	requirement := "expectedRevision is optional without an editor and required when an editor is attached. "
-	if mode == ModeInteractive {
-		requirement = "A connected editor and expectedRevision are required. "
+	var requirement string
+	switch mode {
+	case ModeHeadless:
+		requirement = "expectedRevision is optional without an editor and required with a shared editor. "
+	case ModeInteractive:
+		requirement = "A connected editor and expectedRevision are required. A missing editor returns WORKSPACE_EDITOR_UNAVAILABLE. "
 	}
-	return requirement + "Capture follows the workspace editor handoff. WORKSPACE_CHANGED rejects stale state before sending. Re-read workspaceRevision and review changedBy=user or mcp. WORKSPACE_EDITOR_UNAVAILABLE means the required editor is missing. The editing lock is released before execution. Engine execution uses the captured configuration and does not request focus. Results are available through the returned task IDs."
+	return requirement + "A connected editor flushes pending changes and releases the edit lock before execution. Only saved settings are captured. " +
+		"WORKSPACE_CHANGED rejects stale state before sending. Re-read workspaceRevision and check changedBy=user or mcp. WORKSPACE_SYNC_FAILED means execution did not start. " +
+		"Execution does not request focus or stream results into Yakit. Timeout cancels the engine stream. A client cancellation notification alone does not stop it."
 }
 
 func webFuzzerRevisionOption(mode ServerMode) mcp.ToolOption {
-	const token = "Opaque workspaceRevision from the latest workspace read or successful edit. A stale value rejects the edit."
+	const token = "Opaque workspaceRevision from the latest workspace read or successful edit. A stale value rejects the operation."
 	if mode == ModeInteractive {
 		return mcp.WithString("expectedRevision", mcp.Description(token), mcp.Required())
 	}
