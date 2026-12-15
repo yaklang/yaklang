@@ -36,11 +36,23 @@ func webFuzzerInstructions(mode ServerMode, active map[string]bool) string {
 	if addGroup("Edit saved data without sending HTTP requests",
 		"create_web_fuzzer_tabs", "create_web_fuzzer_group", "update_web_fuzzer_tab", "update_web_fuzzer_group",
 		"set_web_fuzzer_group_tabs", "move_web_fuzzer_tabs", "close_web_fuzzer_tabs", "delete_web_fuzzer_group",
+		"create_web_fuzzer_sequence_draft", "add_web_fuzzer_sequence_draft_step", "move_web_fuzzer_sequence_draft_step", "remove_web_fuzzer_sequence_step",
 		"rename_web_fuzzer_sequence_step", "clear_web_fuzzer_sequence") {
 		workspace = append(workspace, webFuzzerWriteContract(mode))
 	}
-	if active["list_web_fuzzer_sequences"] || active["get_web_fuzzer_sequence"] || active["rename_web_fuzzer_sequence_step"] || active["clear_web_fuzzer_sequence"] {
-		workspace = append(workspace, "A group can have one saved Sequence. Each stepId identifies one occurrence of a tab. Tab order and Sequence order are independent. Sequence tools never execute steps or request focus.")
+	for name, enabled := range active {
+		if !enabled || !strings.Contains(name, "_web_fuzzer_sequence") {
+			continue
+		}
+		workspace = append(workspace, "A group can have one saved Sequence. Each stepId identifies one occurrence of a tab. Tab order and Sequence order are independent. Draft steps are unbound. Sequence edits never execute steps or request focus.")
+		break
+	}
+	if active["focus_web_fuzzer_sequence"] {
+		if mode == ModeInteractive {
+			workspace = append(workspace, "focus_web_fuzzer_sequence requests editor selection only and requires expectedRevision.")
+		} else {
+			workspace = append(workspace, "focus_web_fuzzer_sequence is unavailable in headless mode (INTERACTIVE_MODE_REQUIRED).")
+		}
 	}
 	if active["execute_web_fuzzer_tab"] {
 		if mode == ModeInteractive {
@@ -87,6 +99,11 @@ func webFuzzerDescription(mode ServerMode, name, description string, write bool)
 	switch name {
 	case "http_fuzzer":
 		prefix += "Standalone HTTP. No tab or editor is needed. "
+	case "focus_web_fuzzer_sequence":
+		if mode == ModeHeadless {
+			return prefix + "Sequence focus. Unavailable in this mode (INTERACTIVE_MODE_REQUIRED). No request is sent."
+		}
+		prefix += "Sequence focus. Requires a connected editor and expectedRevision. A missing editor returns WORKSPACE_EDITOR_UNAVAILABLE. "
 	case "execute_web_fuzzer_tab":
 		if mode == ModeHeadless {
 			return prefix + "Tab execution. Unavailable in this mode (INTERACTIVE_MODE_REQUIRED), even with a shared editor. No request is sent."
@@ -105,7 +122,7 @@ func webFuzzerDescription(mode ServerMode, name, description string, write bool)
 			prefix += "Workspace read. No editor is needed. Reads use the saved project snapshot without flushing pending edits or changing focus. "
 		}
 	}
-	return prefix + description + webFuzzerExampleDescription(name, write && mode == ModeInteractive)
+	return prefix + description + webFuzzerExampleDescription(name, (write || name == "focus_web_fuzzer_sequence") && mode == ModeInteractive)
 }
 
 func webFuzzerRevisionOption(mode ServerMode) mcp.ToolOption {

@@ -18,13 +18,19 @@ const (
 	handoffWait        = 8 * time.Second
 )
 
+type sequenceFocus struct {
+	GroupID string `json:"groupId"`
+	StepID  string `json:"stepId"`
+}
+
 type workspaceFrame struct {
-	OperationID string `json:"operationId"`
-	ProjectID   string `json:"projectId"`
-	Phase       string `json:"phase"`
-	Revision    string `json:"workspaceRevision,omitempty"`
-	FocusPageID string `json:"focusPageId,omitempty"`
-	Error       string `json:"error,omitempty"`
+	OperationID   string         `json:"operationId"`
+	ProjectID     string         `json:"projectId"`
+	Phase         string         `json:"phase"`
+	Revision      string         `json:"workspaceRevision,omitempty"`
+	FocusPageID   string         `json:"focusPageId,omitempty"`
+	FocusSequence *sequenceFocus `json:"focusSequence,omitempty"`
+	Error         string         `json:"error,omitempty"`
 }
 
 type WorkspaceHandoff struct {
@@ -86,6 +92,10 @@ func (op *WorkspaceHandoff) exchange(ctx context.Context, frame workspaceFrame, 
 			if expected == "synced" && ack.Revision != frame.Revision {
 				continue
 			}
+			// Older editors can acknowledge a snapshot without selecting a Sequence.
+			if frame.FocusSequence != nil && (ack.FocusSequence == nil || *ack.FocusSequence != *frame.FocusSequence) {
+				return fmt.Errorf("editor did not acknowledge sequence focus")
+			}
 			return nil
 		}
 	}
@@ -128,10 +138,18 @@ func (op *WorkspaceHandoff) releaseWriter() {
 
 // Finish is sent only after commit. An acknowledgement timeout cannot undo a commit.
 func (op *WorkspaceHandoff) Finish(revision, focus string) string {
+	return op.finish(revision, focus, nil)
+}
+
+func (op *WorkspaceHandoff) FocusSequence(revision, groupID, stepID string) string {
+	return op.finish(revision, "", &sequenceFocus{GroupID: groupID, StepID: stepID})
+}
+
+func (op *WorkspaceHandoff) finish(revision, focus string, sequence *sequenceFocus) string {
 	op.finished = true
 	op.releaseWriter()
 	frame := op.frame
-	frame.Phase, frame.Revision, frame.FocusPageID = "finish", revision, focus
+	frame.Phase, frame.Revision, frame.FocusPageID, frame.FocusSequence = "finish", revision, focus, sequence
 	if err := op.exchange(context.Background(), frame, "synced"); err != nil {
 		if err == context.DeadlineExceeded {
 			return "timeout"

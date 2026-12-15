@@ -67,9 +67,13 @@ func (c legacyToolCase) resolvedTimeout() time.Duration {
 	return 10 * time.Second
 }
 
-func newLegacyMCPServer(t *testing.T) *mcp.MCPServer {
+func newLegacyMCPServer(t *testing.T, toolSet string) *mcp.MCPServer {
 	t.Helper()
-	srv, err := mcp.NewMCPServer(mcp.WithEnableAllToolSets())
+	options := []mcp.McpServerOption{mcp.WithEnableAllToolSets()}
+	if toolSet == "web_fuzzer" {
+		options = append(options, mcp.WithDatabaseProvider(nil, consts.GetGormProjectDatabase))
+	}
+	srv, err := mcp.NewMCPServer(options...)
 	require.NoError(t, err)
 	require.NoError(t, srv.BindLocalGRPCClient())
 	return srv
@@ -142,11 +146,11 @@ func assertToolError(t *testing.T, err error, wantErr bool, errContains []string
 	require.NoError(t, err)
 }
 
-func runLegacyToolCases(t *testing.T, toolName string, cases []legacyToolCase) {
+func runLegacyToolCases(t *testing.T, toolSet, toolName string, cases []legacyToolCase) {
 	t.Helper()
 	require.NotEmptyf(t, cases, "tool %q must define integration cases", toolName)
 
-	srv := newLegacyMCPServer(t)
+	srv := newLegacyMCPServer(t, toolSet)
 	for _, tc := range cases {
 		tc := tc
 		t.Run(tc.name, func(t *testing.T) {
@@ -444,7 +448,7 @@ func runLegacyToolSetIntegration(t *testing.T, toolSet string) {
 	for _, toolName := range legacyToolNamesInSet(toolSet) {
 		toolName := toolName
 		t.Run(toolName, func(t *testing.T) {
-			runLegacyToolCases(t, toolName, legacyToolIntegrationCases[toolName])
+			runLegacyToolCases(t, toolSet, toolName, legacyToolIntegrationCases[toolName])
 		})
 	}
 }
@@ -1242,25 +1246,36 @@ func legacyHTTPFuzzerToolCases() map[string][]legacyToolCase {
 				},
 			},
 		},
-		"execute_web_fuzzer_tab":            {{name: "reject_missing_tab_id", args: map[string]any{}, wantErr: true, errContains: []string{"tabId"}}},
-		"query_web_fuzzer_execution_result": {{name: "reject_missing_task_id", args: map[string]any{}, wantErr: true, errContains: []string{"taskId"}}},
-		"create_web_fuzzer_tabs":            {{name: "reject_empty_tabs", args: map[string]any{"tabs": []any{}}, wantErr: true, errContains: []string{"tabs"}}},
-		"update_web_fuzzer_tab":             {{name: "reject_missing_tab_id", args: map[string]any{}, wantErr: true, errContains: []string{"tabId"}}},
-		"close_web_fuzzer_tabs":             {{name: "reject_empty_tab_ids", args: map[string]any{"tabIds": []string{}}, wantErr: true, errContains: []string{"tabIds"}}},
-		"create_web_fuzzer_group":           {{name: "reject_empty_group", args: map[string]any{"groupName": "empty"}, wantErr: true, errContains: []string{"tabIds"}}},
-		"update_web_fuzzer_group":           {{name: "reject_missing_group_id", args: map[string]any{}, wantErr: true, errContains: []string{"groupId"}}},
-		"delete_web_fuzzer_group":           {{name: "require_member_disposition", args: map[string]any{}, wantErr: true, errContains: []string{"tabDisposition"}}},
-		"move_web_fuzzer_tabs":              {{name: "reject_empty_tab_ids", args: map[string]any{}, wantErr: true, errContains: []string{"tabIds"}}},
-		"set_web_fuzzer_group_tabs":         {{name: "reject_empty_membership", args: map[string]any{}, wantErr: true, errContains: []string{"tabIds"}}},
-		"get_web_fuzzer_tab":                {{name: "reject_missing_tab_id", args: map[string]any{}, wantErr: true, errContains: []string{"tabId"}}},
-		"get_web_fuzzer_group":              {{name: "reject_missing_group_id", args: map[string]any{}, wantErr: true, errContains: []string{"groupId"}}},
-		"list_web_fuzzer_tabs":              {{name: "reject_invalid_scope", args: map[string]any{"scope": "invalid"}, wantErr: true, errContains: []string{"scope"}}},
-		"list_web_fuzzer_groups":            {{name: "reject_invalid_limit", args: map[string]any{"limit": -1}, wantErr: true, errContains: []string{"limit"}}},
-		"list_web_fuzzer_sequences":         {{name: "reject_negative_offset", args: map[string]any{"offset": -1}, wantErr: true, errContains: []string{"offset"}}},
-		"get_web_fuzzer_sequence":           {{name: "reject_missing_group", args: map[string]any{}, wantErr: true, errContains: []string{"groupId"}}},
-		"rename_web_fuzzer_sequence_step":   {{name: "reject_missing_group", args: map[string]any{}, wantErr: true, errContains: []string{"groupId"}}},
-		"clear_web_fuzzer_sequence":         {{name: "reject_unconfirmed_clear", args: map[string]any{}, wantErr: true, errContains: []string{"confirm"}}},
-		"get_web_fuzzer_workspace":          {{name: "reject_nested_depth", args: map[string]any{"depth": 3}, wantErr: true, errContains: []string{"depth"}}},
+		"execute_web_fuzzer_tab": {{name: "headless_rejection", args: map[string]any{}, validate: func(t *testing.T, text string, result *rawmcp.CallToolResult) {
+			require.True(t, result.IsError)
+			require.Contains(t, text, "INTERACTIVE_MODE_REQUIRED")
+		}}},
+		"query_web_fuzzer_execution_result":   {{name: "reject_missing_task_id", args: map[string]any{}, wantErr: true, errContains: []string{"taskId"}}},
+		"create_web_fuzzer_tabs":              {{name: "reject_empty_tabs", args: map[string]any{"tabs": []any{}}, wantErr: true, errContains: []string{"tabs"}}},
+		"update_web_fuzzer_tab":               {{name: "reject_missing_tab_id", args: map[string]any{}, wantErr: true, errContains: []string{"tabId"}}},
+		"close_web_fuzzer_tabs":               {{name: "reject_empty_tab_ids", args: map[string]any{"tabIds": []string{}}, wantErr: true, errContains: []string{"tabIds"}}},
+		"create_web_fuzzer_group":             {{name: "reject_empty_group", args: map[string]any{"groupName": "empty"}, wantErr: true, errContains: []string{"tabIds"}}},
+		"update_web_fuzzer_group":             {{name: "reject_missing_group_id", args: map[string]any{}, wantErr: true, errContains: []string{"groupId"}}},
+		"delete_web_fuzzer_group":             {{name: "require_member_disposition", args: map[string]any{}, wantErr: true, errContains: []string{"tabDisposition"}}},
+		"move_web_fuzzer_tabs":                {{name: "reject_empty_tab_ids", args: map[string]any{}, wantErr: true, errContains: []string{"tabIds"}}},
+		"set_web_fuzzer_group_tabs":           {{name: "reject_empty_membership", args: map[string]any{}, wantErr: true, errContains: []string{"tabIds"}}},
+		"get_web_fuzzer_tab":                  {{name: "reject_missing_tab_id", args: map[string]any{}, wantErr: true, errContains: []string{"tabId"}}},
+		"get_web_fuzzer_group":                {{name: "reject_missing_group_id", args: map[string]any{}, wantErr: true, errContains: []string{"groupId"}}},
+		"list_web_fuzzer_tabs":                {{name: "reject_invalid_scope", args: map[string]any{"scope": "invalid"}, wantErr: true, errContains: []string{"scope"}}},
+		"list_web_fuzzer_groups":              {{name: "reject_invalid_limit", args: map[string]any{"limit": -1}, wantErr: true, errContains: []string{"limit"}}},
+		"create_web_fuzzer_sequence_draft":    {{name: "reject_missing_fields", args: map[string]any{}, wantErr: true, errContains: []string{"groupId"}}},
+		"add_web_fuzzer_sequence_draft_step":  {{name: "reject_missing_fields", args: map[string]any{}, wantErr: true, errContains: []string{"groupId"}}},
+		"move_web_fuzzer_sequence_draft_step": {{name: "reject_missing_fields", args: map[string]any{}, wantErr: true, errContains: []string{"groupId"}}},
+		"remove_web_fuzzer_sequence_step":     {{name: "reject_missing_fields", args: map[string]any{}, wantErr: true, errContains: []string{"confirm"}}},
+		"focus_web_fuzzer_sequence": {{name: "headless_rejection", args: map[string]any{}, validate: func(t *testing.T, text string, result *rawmcp.CallToolResult) {
+			require.True(t, result.IsError)
+			require.Contains(t, text, "INTERACTIVE_MODE_REQUIRED")
+		}}},
+		"list_web_fuzzer_sequences":       {{name: "reject_negative_offset", args: map[string]any{"offset": -1}, wantErr: true, errContains: []string{"offset"}}},
+		"get_web_fuzzer_sequence":         {{name: "reject_missing_group", args: map[string]any{}, wantErr: true, errContains: []string{"groupId"}}},
+		"rename_web_fuzzer_sequence_step": {{name: "reject_missing_group", args: map[string]any{}, wantErr: true, errContains: []string{"groupId"}}},
+		"clear_web_fuzzer_sequence":       {{name: "reject_unconfirmed_clear", args: map[string]any{}, wantErr: true, errContains: []string{"confirm"}}},
+		"get_web_fuzzer_workspace":        {{name: "reject_nested_depth", args: map[string]any{"depth": 3}, wantErr: true, errContains: []string{"depth"}}},
 	}
 }
 
