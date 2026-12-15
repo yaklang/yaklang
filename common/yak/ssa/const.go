@@ -104,6 +104,30 @@ func NewConst(i any, isPlaceHolder ...bool) *ConstInst {
 // program through the instruction itself.
 const maxInternedConstStringLen = 256
 
+type (
+	float64ConstKey uint64
+	float32ConstKey uint32
+)
+
+// constMapKey returns the interning key for i, or ok=false when i should not
+// be interned. Floating-point values are keyed by IEEE-754 raw bit pattern so
+// +0.0, -0.0, and distinct NaN payloads never collide in ConstMap.
+func constMapKey(i any) (any, bool) {
+	switch v := i.(type) {
+	case string:
+		if len(v) > maxInternedConstStringLen {
+			return nil, false
+		}
+		return v, true
+	case float64:
+		return float64ConstKey(math.Float64bits(v)), true
+	case float32:
+		return float32ConstKey(math.Float32bits(v)), true
+	default:
+		return i, true
+	}
+}
+
 func newConstCreate(i any) *Const {
 	// The formatted text is computed by String when something reads it.
 	// Keeping it here retained a copy of every distinct literal for the
@@ -111,7 +135,8 @@ func newConstCreate(i any) *Const {
 	c := &Const{
 		value: i,
 	}
-	if s, ok := i.(string); ok && len(s) > maxInternedConstStringLen {
+	key, intern := constMapKey(i)
+	if !intern {
 		return c
 	}
 	ConstMapMutex.Lock()
@@ -119,19 +144,20 @@ func newConstCreate(i any) *Const {
 		ConstMap = make(map[any]*Const, constMapLimit/8)
 		ConstMap[nil] = nilConst
 	}
-	ConstMap[i] = c
+	ConstMap[key] = c
 	ConstMapMutex.Unlock()
 	return c
 }
 
 func newConstByMap(i any) *Const {
-	if s, ok := i.(string); ok && len(s) > maxInternedConstStringLen {
+	key, intern := constMapKey(i)
+	if !intern {
 		return nil
 	}
 	// after update i
 	ConstMapMutex.RLock()
 	defer ConstMapMutex.RUnlock()
-	c, ok := ConstMap[i]
+	c, ok := ConstMap[key]
 	if ok {
 		return c
 	} else {

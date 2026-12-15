@@ -2,6 +2,7 @@ package yak2ssa
 
 import (
 	"path/filepath"
+	"strconv"
 
 	fi "github.com/yaklang/yaklang/common/utils/filesys/filesys_interface"
 	"github.com/yaklang/yaklang/common/yak/antlr4util"
@@ -100,6 +101,12 @@ func (*SSABuilder) GetRuleLanguages() []ssaconfig.Language {
 
 type astbuilder struct {
 	*ssa.FunctionBuilder
+	jumpTempSeq int
+}
+
+func (b *astbuilder) nextJumpTempName(base string) string {
+	b.jumpTempSeq++
+	return base + "#" + strconv.Itoa(b.jumpTempSeq)
 }
 
 func FrontEnd(src string, cache *ssa.AntlrCache) (yak.IProgramContext, error) {

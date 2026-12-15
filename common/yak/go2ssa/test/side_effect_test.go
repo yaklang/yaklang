@@ -685,7 +685,7 @@ func Test_SideEffect_MutiReturn(t *testing.T) {
 			println(a) // side-effect(phi(a)[2,3], a)
 			println(b) // side-effect(4, b)
 		}
-			`, []string{"3", "side-effect(phi(a)[2,3], a)", "side-effect(4, b)"}, t)
+			`, []string{"3", "side-effect(phi(a)[2,3], a)", "phi(b)[1,side-effect(4, b)]"}, t)
 	})
 
 	t.Run("different variable(same name)", func(t *testing.T) {
@@ -739,7 +739,7 @@ func Test_SideEffect_MutiReturn(t *testing.T) {
 			}
 			println(a) // side-effect(2, a)
 		}
-		`, []string{"FreeValue-a", "4", "side-effect(4, a)", "side-effect(2, a)"}, t)
+		`, []string{"FreeValue-a", "4", "phi(a)[3,side-effect(4, a)]", "phi(a)[1,side-effect(2, a)]"}, t)
 	})
 
 	t.Run("last return", func(t *testing.T) {

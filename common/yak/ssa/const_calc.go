@@ -57,13 +57,45 @@ const (
 	OpBitwiseNot = `bitwise-not`
 )
 
-func HandlerBinOp(b *BinOp) (ret Value) {
-	defer func() {
-		if c, ok := ToConstInst(ret); ok {
-			c.Origin = b.GetId()
+// foldableConstOperand guards constant arithmetic/comparison folding so
+// placeholder, extern, closure-captured, or mutated/stale member constants
+// are never folded, while still permitting ordinary local struct/field literals
+// whose owning object has benign read/by-value users.
+func foldableConstOperand(v Value) (*ConstInst, bool) {
+	c, ok := ToConstInst(v)
+	if !ok || c == nil || c.ConstType != ConstTypeNormal || c.IsExtern() || valueCapturedByClosure(v) {
+		return nil, false
+	}
+	var child Value = c
+	for depth := 0; child.IsMember(); depth++ {
+		if depth >= 16 {
+			return nil, false
 		}
-	}()
+		owners := child.GetObjectKeyPairs()
+		if len(owners) == 0 {
+			break
+		}
+		if len(owners) > 1 {
+			for _, pair := range owners {
+				if pair.Object != nil && (pair.Object.IsExtern() || pair.Object.Masked() || valueCapturedByClosure(pair.Object)) {
+					return nil, false
+				}
+			}
+			break
+		}
+		object, key := owners[0].Object, owners[0].Key
+		if object.IsExtern() || object.Masked() || valueCapturedByClosure(object) {
+			return nil, false
+		}
+		if current, ok := GetLatestMemberByKey(object, key); ok && current != child && (child.GetId() <= 0 || current.GetId() != child.GetId()) {
+			return nil, false
+		}
+		child = object
+	}
+	return c, true
+}
 
+func HandlerBinOp(b *BinOp) (ret Value) {
 	x, ok := b.GetValueById(b.X)
 	if !ok || x == nil {
 		return CalcBinary(b)
@@ -72,8 +104,17 @@ func HandlerBinOp(b *BinOp) (ret Value) {
 	if !ok || y == nil {
 		return CalcBinary(b)
 	}
-	if cX, ok := ToConstInst(x); ok {
-		if cY, ok := ToConstInst(y); ok {
+	defer func() {
+		if ret == nil || ret == x || ret == y {
+			return
+		}
+		if c, ok := ToConstInst(ret); ok {
+			c.Origin = b.GetId()
+		}
+	}()
+
+	if cX, ok := foldableConstOperand(x); ok {
+		if cY, ok := foldableConstOperand(y); ok {
 			// both const
 			if v := CalcConstBinary(cX, cY, b.Op); v != nil {
 				return v
@@ -86,7 +127,7 @@ func HandlerBinOp(b *BinOp) (ret Value) {
 			}
 		}
 	}
-	if c, ok := ToConstInst(y); ok {
+	if c, ok := foldableConstOperand(y); ok {
 		// y const
 		if v := CalcConstBinarySide(c, x, b.Op); v != nil {
 			return v
@@ -99,17 +140,20 @@ func HandlerBinOp(b *BinOp) (ret Value) {
 }
 
 func HandlerUnOp(u *UnOp) (ret Value) {
+	x, ok := u.GetValueById(u.X)
+	if !ok || x == nil {
+		return u
+	}
 	defer func() {
+		if ret == nil || ret == x {
+			return
+		}
 		if c, ok := ToConstInst(ret); ok {
 			c.Origin = u.GetId()
 		}
 	}()
 
-	x, ok := u.GetValueById(u.X)
-	if !ok || x == nil {
-		return u
-	}
-	if c, ok := ToConstInst(x); ok {
+	if c, ok := foldableConstOperand(x); ok {
 		if v := CalcConstUnary(c, u.Op); v != nil {
 			return v
 		}
@@ -156,6 +200,9 @@ func CalcBinary(b *BinOp) Value {
 const maxFoldedConstStringLen = 8192
 
 func CalcConstBinarySide(c *ConstInst, v Value, op BinaryOpcode) Value {
+	if c == nil || c.ConstType != ConstTypeNormal {
+		return nil
+	}
 	switch op {
 	case OpLogicAnd:
 		if c.IsBoolean() {
@@ -163,15 +210,15 @@ func CalcConstBinarySide(c *ConstInst, v Value, op BinaryOpcode) Value {
 				// true & A => A
 				return v
 			} else {
-				// false & A => false
-				return c
+				// false & A => false (fresh ConstInst so input Origin is untouched)
+				return NewConst(false)
 			}
 		}
 	case OpLogicOr:
 		if c.IsBoolean() {
 			if c.Boolean() {
-				// true || A => true
-				return c
+				// true || A => true (fresh ConstInst so input Origin is untouched)
+				return NewConst(true)
 			} else {
 				// false || A => A
 				return v
@@ -335,12 +382,12 @@ func foldUnsigned(x, y *ConstInst, op BinaryOpcode) *ConstInst {
 	switch op {
 	case OpDiv:
 		if right == 0 {
-			return NewConst(0)
+			return nil
 		}
 		folded = NewConst(mask(left / right))
 	case OpMod:
 		if right == 0 {
-			return NewConst(0)
+			return nil
 		}
 		folded = NewConst(mask(left % right))
 	case OpShr:
@@ -480,7 +527,7 @@ func CalcConstBinary(x, y *ConstInst, op BinaryOpcode) *ConstInst {
 			return folded
 		}
 		if leftInt && rightInt {
-			if right == 0 {
+			if right == 0 || (left == math.MinInt64 && right == -1) {
 				return nil
 			}
 			return NewConst(left / right)
@@ -490,7 +537,7 @@ func CalcConstBinary(x, y *ConstInst, op BinaryOpcode) *ConstInst {
 			return folded
 		}
 		if leftInt && rightInt {
-			if right == 0 {
+			if right == 0 || (left == math.MinInt64 && right == -1) {
 				return nil
 			}
 			return NewConst(left % right)

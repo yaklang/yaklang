@@ -637,6 +637,7 @@ func (b *astbuilder) buildVarSpec(varSpec *gol.VarSpecContext, isglobal bool) {
 			checkCannotAssign(id)
 
 			leftv := b.CreateLocalVariable(id)
+			b.markDeclared(id)
 			b.AssignVariable(leftv, b.GetDefaultValue(ssaTyp))
 			leftvl = append(leftvl, leftv)
 			recoverRange()
@@ -645,13 +646,19 @@ func (b *astbuilder) buildVarSpec(varSpec *gol.VarSpecContext, isglobal bool) {
 	}
 
 	rightList := varSpec.ExpressionList().(*gol.ExpressionListContext).AllExpression()
-	for _, ident := range leftList {
-		id := gol.IdentifierName(ident)
-		checkCannotAssign(id)
+	leftNames := make([]string, len(leftList))
+	for i, ident := range leftList {
+		leftNames[i] = gol.IdentifierName(ident)
+		checkCannotAssign(leftNames[i])
+	}
+	rightvl := b.assignmentValuesForCount(len(leftNames), func(i int) bool {
+		return i < len(leftNames) && leftNames[i] == "_"
+	}, rightList, false)
+	for _, id := range leftNames {
 		leftv := b.CreateLocalVariable(id)
+		b.markDeclared(id)
 		leftvl = append(leftvl, leftv)
 	}
-	rightvl := b.assignmentValues(leftvl, rightList, false)
 	b.AssignList(leftvl, rightvl)
 }
 
@@ -679,6 +686,11 @@ func (b *astbuilder) assignGoValues(count int, values []ssa.Value, store func(in
 	}
 	value := values[0]
 	if r, ok := ssa.ToUnOp(value); ok && r.Op == ssa.OpChan && count == 2 {
+		if elemTyp, closed := b.closedReceives[r.GetId()]; closed {
+			store(0, b.GetDefaultValue(elemTyp))
+			store(1, b.EmitConstInst(false))
+			return
+		}
 		store(0, value)
 		if r.Message > 0 {
 			store(1, b.EmitConstInst(true))
@@ -708,8 +720,13 @@ func (b *astbuilder) assignGoValues(count int, values []ssa.Value, store func(in
 		}
 		return
 	}
-	for i := 0; i < count; i++ {
-		store(i, value)
+	// Do NOT silently broadcast a single non-tuple value to multiple LHS slots.
+	b.NewError(ssa.Error, TAG, MultipleAssignFailed(count, 1))
+	if count > 0 {
+		store(0, value)
+		for i := 1; i < count; i++ {
+			store(i, b.EmitUndefined(b.nextGoStableName("arity_mismatch")))
+		}
 	}
 }
 
@@ -1504,6 +1521,22 @@ func (b *astbuilder) buildBlock(block *gol.BlockContext, buildGlobal bool, synta
 
 	b.InCmapLevel()
 	defer b.OutCmapLevel()
+	b.pushDeclScope()
+	defer b.popDeclScope()
+	// At the top-level block of a function body, parameters and named results
+	// share the function body's lexical block for `:=` redeclaration checks.
+	if !syntaxBlock && b.Function != nil && b.CurrentBlock != nil && b.CurrentBlock.GetId() == b.Function.EnterBlock {
+		for _, pid := range b.Function.Params {
+			if pv, ok := b.Function.GetValueById(pid); ok && pv != nil {
+				b.markDeclared(pv.GetName())
+			}
+		}
+		for _, rv := range b.result[b.Function] {
+			if rv != nil {
+				b.markDeclared(rv.GetName())
+			}
+		}
+	}
 
 	s, ok := block.StatementList().(*gol.StatementListContext)
 
@@ -1862,6 +1895,8 @@ func (b *astbuilder) buildRecvStmt(stmt *gol.RecvStmtContext) []ssa.Value {
 func (b *astbuilder) buildSwitchStmt(stmt *gol.SwitchStmtContext) {
 	recoverRange := b.SetRange(&stmt.BaseParserRuleContext)
 	defer recoverRange()
+	b.pushDeclScope()
+	defer b.popDeclScope()
 
 	if s, ok := stmt.ExprSwitchStmt().(*gol.ExprSwitchStmtContext); ok {
 		b.buildExprSwitchStmt(s)
@@ -2010,6 +2045,7 @@ func (b *astbuilder) buildForStmt(stmt *gol.ForStmtContext) {
 	defer recoverRange()
 	loop := b.CreateLoopBuilder()
 
+	var rangeBodyPrefix func()
 	if e, ok := stmt.Expression().(*gol.ExpressionContext); ok {
 		cond := e
 		loop.SetCondition(func() ssa.Value {
@@ -2025,6 +2061,8 @@ func (b *astbuilder) buildForStmt(stmt *gol.ForStmtContext) {
 			return condition
 		})
 	} else if condition, ok := stmt.ForClause().(*gol.ForClauseContext); ok {
+		b.pushDeclScope()
+		defer b.popDeclScope()
 		if first, ok := condition.GetInitStmt().(*gol.SimpleStmtContext); ok {
 			loop.SetFirst(func() []ssa.Value {
 				recoverRange := b.SetRange(&first.BaseParserRuleContext)
@@ -2061,13 +2099,18 @@ func (b *astbuilder) buildForStmt(stmt *gol.ForStmtContext) {
 		}
 
 	} else if rangec, ok := stmt.RangeClause().(*gol.RangeClauseContext); ok {
-		b.buildForRangeStmt(rangec, loop)
+		b.pushDeclScope()
+		defer b.popDeclScope()
+		rangeBodyPrefix = b.buildForRangeStmt(rangec, loop)
 	} else {
 		loop.SetCondition(func() ssa.Value {
 			return b.EmitConstInst(true)
 		})
 	}
 	loop.SetBody(func() {
+		if rangeBodyPrefix != nil {
+			rangeBodyPrefix()
+		}
 		if block, ok := stmt.Block().(*gol.BlockContext); ok {
 			b.buildBlock(block, false)
 		}
@@ -2076,29 +2119,48 @@ func (b *astbuilder) buildForStmt(stmt *gol.ForStmtContext) {
 	loop.Finish()
 }
 
-func (b *astbuilder) buildForRangeStmt(stmt *gol.RangeClauseContext, loop *ssa.LoopBuilder) {
+func (b *astbuilder) buildForRangeStmt(stmt *gol.RangeClauseContext, loop *ssa.LoopBuilder) func() {
 	var value ssa.Value
+	var nextKey, nextField ssa.Value
+	var sharedNames []string
+
+	idList, hasIDs := stmt.IdentifierList().(*gol.IdentifierListContext)
+	exprList, hasExprs := stmt.ExpressionList().(*gol.ExpressionListContext)
+	isDecl := stmt.DECLARE_ASSIGN() != nil
+	lhsCount := 0
+	if hasIDs && idList != nil {
+		lhsCount = len(idList.AllIdentifier())
+	} else if hasExprs && exprList != nil {
+		lhsCount = len(exprList.AllExpression())
+	}
+
 	loop.SetFirst(func() []ssa.Value {
 		value, _ = b.buildExpression(stmt.Expression().(*gol.ExpressionContext), false)
+		// Go <= 1.21 shares a single loop-scoped variable across iterations for `:=`.
+		if isDecl && b.loopVarMode == goLoopVarShared && hasIDs && idList != nil {
+			for _, id := range idList.AllIdentifier() {
+				name := gol.IdentifierName(id)
+				sharedNames = append(sharedNames, name)
+				if name != "_" {
+					v := b.CreateLocalVariable(name)
+					b.markDeclared(name)
+					b.AssignVariable(v, b.EmitValueOnlyDeclare(name))
+				}
+			}
+		}
 		return []ssa.Value{value}
 	})
 
 	loop.SetCondition(func() ssa.Value {
-		var lefts []*ssa.Variable
-
-		if leftList, ok := stmt.IdentifierList().(*gol.IdentifierListContext); ok {
-			lefts = b.buildIdentifierList(leftList, true)
-		}
-
 		var ok ssa.Value
 		isIn := stmt.ASSIGN() != nil
-		if len(lefts) == 1 || (len(lefts) >= 2 && value.GetType().GetTypeKind() == ssa.ChanTypeKind) {
-			if len(lefts) > 1 {
+		if lhsCount == 1 || (lhsCount >= 2 && value != nil && value.GetType() != nil && value.GetType().GetTypeKind() == ssa.ChanTypeKind) {
+			if lhsCount > 1 {
 				b.NewError(ssa.Error, TAG, InvalidChanType(value.GetType().String()))
 			}
 			var key ssa.Value
 			key, ok = b.EmitNextKey(value, isIn)
-			if value.GetType() != nil && value.GetType().GetTypeKind() == ssa.ChanTypeKind {
+			if value != nil && value.GetType() != nil && value.GetType().GetTypeKind() == ssa.ChanTypeKind {
 				if q := b.channels[value.GetId()]; q != nil && len(q.pending) == 1 && ssa.UserCount(value) == q.users+1 {
 					if sender, found := value.GetValueById(q.pending[0]); found {
 						key = b.EmitReceive(value, sender)
@@ -2106,26 +2168,74 @@ func (b *astbuilder) buildForRangeStmt(stmt *gol.RangeClauseContext, loop *ssa.L
 				}
 				delete(b.channels, value.GetId())
 			}
-			b.AssignVariable(lefts[0], key)
+			nextKey = key
+			nextField = nil
 		} else {
-			var key, field ssa.Value
-			key, field, ok = b.EmitNext(value, isIn)
-			if len(lefts) >= 2 {
-				b.AssignVariable(lefts[0], key)
-				b.AssignVariable(lefts[1], field)
-			}
+			nextKey, nextField, ok = b.EmitNext(value, isIn)
 		}
 		if utils.IsNil(ok) {
 			ok = b.EmitConstInst(true)
-			// b.NewError(ssa.Warn, TAG, "loop condition expression is nil, default is true")
 		}
 		return ok
 	})
+
+	// Return body prefix executed ONLY on the successful iteration edge (when ok is true).
+	return func() {
+		if lhsCount == 0 {
+			return
+		}
+		assignPair := func(lefts []*ssa.Variable) {
+			if len(lefts) >= 1 && lefts[0] != nil && lefts[0].GetName() != "_" && !utils.IsNil(nextKey) {
+				b.AssignVariable(lefts[0], nextKey)
+			}
+			if len(lefts) >= 2 && lefts[1] != nil && lefts[1].GetName() != "_" && !utils.IsNil(nextField) {
+				b.AssignVariable(lefts[1], nextField)
+			}
+		}
+		if isDecl && hasIDs && idList != nil {
+			var lefts []*ssa.Variable
+			if b.loopVarMode == goLoopVarShared && len(sharedNames) > 0 {
+				// Update the outer shared loop-scoped variables.
+				for _, name := range sharedNames {
+					if name == "_" {
+						lefts = append(lefts, nil)
+					} else {
+						lefts = append(lefts, b.CreateVariable(name))
+					}
+				}
+			} else {
+				// Go >= 1.22 (or unknown default): fresh per-iteration binding in loop body scope.
+				for _, id := range idList.AllIdentifier() {
+					name := gol.IdentifierName(id)
+					if name == "_" {
+						lefts = append(lefts, nil)
+					} else {
+						lefts = append(lefts, b.CreateLocalVariable(name))
+					}
+				}
+			}
+			assignPair(lefts)
+			return
+		}
+		// `for lhs = range expr` uses ExpressionList (or IdentifierList fallback).
+		var lefts []*ssa.Variable
+		if hasExprs && exprList != nil {
+			for _, e := range exprList.AllExpression() {
+				_, lv := b.buildExpression(e.(*gol.ExpressionContext), true)
+				lefts = append(lefts, lv)
+			}
+		} else if hasIDs && idList != nil {
+			lefts = b.buildIdentifierList(idList, false)
+		}
+		assignPair(lefts)
+	}
 }
 
 func (b *astbuilder) buildIfStmt(stmt *gol.IfStmtContext) {
 	recoverRange := b.SetRange(&stmt.BaseParserRuleContext)
 	defer recoverRange()
+	b.pushDeclScope()
+	defer b.popDeclScope()
 
 	builder := b.CreateIfBuilder()
 	builder.PruneConstantBranches = true
@@ -2254,14 +2364,23 @@ func (b *astbuilder) buildIncDecStmt(stmt *gol.ExprSimpleStmtContext) []ssa.Valu
 		return values
 	}
 	exp := leftList[0].(*gol.ExpressionContext)
-	rightv, _ := b.buildExpression(exp, false)
-	_, leftv := b.buildExpression(exp, true)
-	// TODO(go2ssa): recover a precise writable lvalue for cases like `(*p)++`
-	// and update the pointed storage instead of silently computing a value-only fallback.
-	baseValue := rightv
+	// Resolve the target lvalue ONCE so subscripts/receivers like a[idx()]++
+	// are not evaluated twice.
+	rightv, leftv := b.buildExpression(exp, true)
+	var baseValue ssa.Value
 	if leftv != nil {
-		if current := b.ReadValueByVariable(leftv); current != nil {
-			baseValue = current
+		if leftv.IsMemberCall() && !leftv.IsPointer() && leftv.GetValue() == nil {
+			if obj, key := leftv.GetMemberCall(); !utils.IsNil(obj) && !utils.IsNil(key) {
+				baseValue = b.ReadMemberCallValue(obj, key)
+			}
+		}
+		if baseValue == nil {
+			baseValue = b.ReadValueByVariable(leftv)
+		}
+	} else {
+		baseValue = rightv
+		if baseValue == nil {
+			baseValue, _ = b.buildExpression(exp, false)
 		}
 	}
 	if baseValue == nil {
@@ -2289,17 +2408,52 @@ func (b *astbuilder) buildShortVarDecl(stmt *gol.ShortVarDeclContext) []ssa.Valu
 	leftList := stmt.IdentifierList().(*gol.IdentifierListContext).AllIdentifier()
 	rightList := stmt.ExpressionList().(*gol.ExpressionListContext).AllExpression()
 
-	var leftvl []*ssa.Variable
-
-	for _, value := range leftList {
+	leftNames := make([]string, len(leftList))
+	seen := make(map[string]struct{}, len(leftList))
+	newCount := 0
+	for i, value := range leftList {
 		name := gol.IdentifierName(value)
+		leftNames[i] = name
+		if name == "_" {
+			continue
+		}
 		if b.GetFromCmap(name) {
 			b.NewError(ssa.Error, TAG, CannotAssign())
 		}
+		if _, dup := seen[name]; dup {
+			b.NewError(ssa.Error, TAG, CannotAssign())
+		}
+		seen[name] = struct{}{}
+		if !b.isDeclaredInCurrentBlock(name) {
+			newCount++
+		}
+	}
+	if newCount == 0 && len(leftNames) > 0 {
+		b.NewError(ssa.Error, TAG, "no new variables on left side of :=")
+	}
+
+	// Evaluate ALL RHS expressions in the enclosing environment BEFORE creating
+	// or shadowing any LHS variables.
+	rightvl := b.assignmentValuesForCount(len(leftNames), func(i int) bool {
+		return i < len(leftNames) && leftNames[i] == "_"
+	}, rightList, true)
+
+	leftvl := make([]*ssa.Variable, 0, len(leftNames))
+	for _, name := range leftNames {
+		if name == "_" {
+			leftvl = append(leftvl, b.CreateVariable("_"))
+			continue
+		}
+		if b.isDeclaredInCurrentBlock(name) {
+			// Same-block redeclaration reassigns the existing binding,
+			// preserving pointer (&x) and closure-capture identity.
+			leftvl = append(leftvl, b.CreateVariable(name))
+			continue
+		}
 		leftv := b.CreateLocalVariable(name)
+		b.markDeclared(name)
 		leftvl = append(leftvl, leftv)
 	}
-	rightvl := b.assignmentValues(leftvl, rightList, true)
 
 	b.AssignList(leftvl, rightvl)
 

@@ -164,7 +164,7 @@ while true; do
 done
 println "$X"
 `,
-			want: `^phi\(X\)\["1",phi\(X\)\[Undefined-X,"1"\]\]$`,
+			want: `^phi\(X\)\["1",Undefined-X\]$`,
 		},
 		{
 			name: "nested loop in if",
@@ -227,7 +227,7 @@ for i in a; do
   done
 done
 println "$X"
-`, `^phi\(X\)\[add\(.*\),phi\(X\)\[Undefined-X,add\(.*\)\]\]$`)
+`, `^phi\(X\)\[add\(.*\),Undefined-X\]$`)
 }
 
 func TestBashContinueSkipsRestOfBody(t *testing.T) {

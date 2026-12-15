@@ -769,7 +769,7 @@ func TestBasic_CFG_Goto(t *testing.T) {
 			println(a) // phi(a)[phi(a)[1,2],2]
 		}
 		`, []string{
-			"phi(a)[1,2]", "phi(a)[phi(a)[1,2],2]",
+			"1", "phi(a)[1,2]",
 		}, t)
 	})
 
@@ -786,7 +786,7 @@ func TestBasic_CFG_Goto(t *testing.T) {
 			println(a) // phi(a)[phi(a)[1,2],2]
 		}
 		`, []string{
-			"phi(a)[phi(a)[1,2],2]",
+			"phi(a)[1,2]",
 		}, t)
 	})
 
@@ -805,7 +805,7 @@ func TestBasic_CFG_Goto(t *testing.T) {
 			println(a) // phi(a)[phi(a)[1,2],2]
 		}
 		`, []string{
-			"phi(a)[phi(a)[1,2],2]",
+			"phi(a)[1,2]",
 		}, t)
 	})
 }

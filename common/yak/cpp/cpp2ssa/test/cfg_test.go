@@ -478,8 +478,11 @@ int sumOdd(int limit) {
 	fn := funcBySymbol(t, progs[0], "sumOdd")
 	phi := findPhi(t, fn, "total")
 	require.GreaterOrEqual(t, len(phi.Edge), 2)
-	condition := phi.GetBlock()
-	require.True(t, strings.HasPrefix(condition.GetName(), "loop.condition"))
+	block := phi.GetBlock()
+	require.True(t,
+		strings.HasPrefix(block.GetName(), "loop.condition") || strings.HasPrefix(block.GetName(), "loop.latch"),
+		"expected loop phi in loop.condition or loop.latch, got %s", block.GetName(),
+	)
 }
 
 // TestCppRangeForAccumulator asserts a range-for keeps a loop-carried

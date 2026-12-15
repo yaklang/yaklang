@@ -102,16 +102,18 @@ func ReplaceValue(v Value, to Value, skip func(Instruction) bool) {
 		if obj, ok := user.(Value); ok {
 			keyUse = obj.getAnValue().rebindKey(v.GetId(), to.GetId())
 		}
-		// 对于实现了 HasValues() 的指令，先检查它是否真的使用 v
-		// 如果 v 不在 GetValues() 中，说明这个指令已经不再使用 v（可能因为之前的优化）
-		// 这种情况下应该跳过，并从 user 列表中移除
+		// Check whether user still references v. Prefer inspecting raw ID slots
+		// directly to avoid GetExs instruction resolution / lazy-load overhead
+		// on known instruction types, falling back to GetValues() otherwise.
 		if user.HasValues() {
-			values := user.GetValues()
-			found := false
-			for _, val := range values {
-				if val.GetId() == v.GetId() {
-					found = true
-					break
+			found, checked := userHasRawOperandID(user, v.GetId())
+			if !checked {
+				values := user.GetValues()
+				for _, val := range values {
+					if val.GetId() == v.GetId() {
+						found = true
+						break
+					}
 				}
 			}
 			if !found {
@@ -129,16 +131,105 @@ func ReplaceValue(v Value, to Value, skip func(Instruction) bool) {
 		to.AddUser(user)
 		deleteInst = append(deleteInst, user)
 	}
-	// 移除不再使用 v 的无效 users
-	for _, invalidUser := range invalidUsers {
-		log.Debugf("removing invalid user: value %s (id=%d) is no longer used by user %s (id=%d)", v.GetVerboseName(), v.GetId(), invalidUser.GetVerboseName(), invalidUser.GetId())
-		v.RemoveUser(invalidUser)
-	}
-	for _, user := range deleteInst {
-		v.RemoveUser(user)
+	// 移除不再使用 v 的无效 users 与已替换的 users
+	totalRemove := len(invalidUsers) + len(deleteInst)
+	if BatchRemoveUsersEnabled && totalRemove > 1 {
+		removeIDs := make([]int64, 0, totalRemove)
+		for _, invalidUser := range invalidUsers {
+			log.Debugf("removing invalid user: value %s (id=%d) is no longer used by user %s (id=%d)", v.GetVerboseName(), v.GetId(), invalidUser.GetVerboseName(), invalidUser.GetId())
+			removeIDs = append(removeIDs, invalidUser.GetId())
+		}
+		for _, user := range deleteInst {
+			removeIDs = append(removeIDs, user.GetId())
+		}
+		source.RemoveUsersByID(removeIDs)
+	} else {
+		for _, invalidUser := range invalidUsers {
+			log.Debugf("removing invalid user: value %s (id=%d) is no longer used by user %s (id=%d)", v.GetVerboseName(), v.GetId(), invalidUser.GetVerboseName(), invalidUser.GetId())
+			v.RemoveUser(invalidUser)
+		}
+		for _, user := range deleteInst {
+			v.RemoveUser(user)
+		}
 	}
 	v.RefreshString()
 	to.RefreshString()
+}
+
+// userHasRawOperandID checks known instruction operand ID slots without
+// materializing Value objects through GetExs.
+func userHasRawOperandID(u User, targetID int64) (found bool, checked bool) {
+	switch ins := u.(type) {
+	case *Phi:
+		for _, id := range ins.Edge {
+			if id == targetID {
+				return true, true
+			}
+		}
+		return false, true
+	case *BinOp:
+		return ins.X == targetID || ins.Y == targetID, true
+	case *UnOp:
+		return ins.X == targetID || ins.Message == targetID, true
+	case *Return:
+		for _, id := range ins.Results {
+			if id == targetID {
+				return true, true
+			}
+		}
+		return false, true
+	case *If:
+		return ins.Cond == targetID, true
+	case *Switch:
+		if ins.Cond == targetID {
+			return true, true
+		}
+		for _, lbl := range ins.Label {
+			if lbl.Value == targetID {
+				return true, true
+			}
+		}
+		return false, true
+	case *TypeCast:
+		return ins.Value == targetID, true
+	case *SideEffect:
+		return ins.Value == targetID || ins.CallSite == targetID, true
+	case *Assert:
+		return ins.Cond == targetID || ins.MsgValue == targetID, true
+	case *Panic:
+		return ins.Info == targetID, true
+	case *Next:
+		return ins.Iter == targetID, true
+	case *Make:
+		return ins.Len == targetID || ins.Cap == targetID ||
+			ins.low == targetID || ins.high == targetID ||
+			ins.step == targetID || ins.parentI == targetID, true
+	case *Loop:
+		return ins.Init == targetID || ins.Cond == targetID ||
+			ins.Step == targetID || ins.Key == targetID, true
+	case *Call:
+		if ins.Method == targetID {
+			return true, true
+		}
+		for _, id := range ins.Args {
+			if id == targetID {
+				return true, true
+			}
+		}
+		for _, id := range ins.Binding {
+			if id == targetID {
+				return true, true
+			}
+		}
+		for _, id := range ins.ArgMember {
+			if id == targetID {
+				return true, true
+			}
+		}
+		return false, true
+	default:
+		return false, false
+	}
 }
 
 // ----------- Function

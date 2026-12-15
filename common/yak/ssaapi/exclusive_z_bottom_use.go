@@ -1446,6 +1446,17 @@ func (v *Value) returnedPointee(a *AnalyzeContext) (*Value, *Value) {
 			continue
 		}
 		value := input.getValue()
+		for i := 0; i < 8; i++ {
+			tc, ok := ssa.ToTypeCast(value)
+			if !ok || tc == nil || tc.Value <= 0 {
+				break
+			}
+			inner, ok := a.getResolvedValue(tc, tc.Value)
+			if !ok || utils.IsNil(inner) || inner.GetId() == value.GetId() {
+				break
+			}
+			value = inner
+		}
 		for ; depth >= 0; depth -= 2 {
 			call, ok := ssa.ToCall(a.nodeStack.PeekN(depth).getValue())
 			if !ok || value == nil || value.GetFunc() == nil || value.GetFunc().GetId() != call.Method {

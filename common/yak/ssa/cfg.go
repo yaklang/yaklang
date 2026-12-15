@@ -120,6 +120,29 @@ func singleInputMerge(create ssautil.MergeHandle[Value]) ssautil.MergeHandle[Val
 	}
 }
 
+// uniformInputMerge collapses a merge whose incoming paths all carry the exact
+// same SSA definition (for example, a loop counter incremented before an
+// internal continue branch). Distinct inputs still build a Phi.
+func uniformInputMerge(create ssautil.MergeHandle[Value]) ssautil.MergeHandle[Value] {
+	return func(name string, values []Value) Value {
+		if len(values) == 0 {
+			return nil
+		}
+		first := values[0]
+		allSame := true
+		for i := 1; i < len(values); i++ {
+			if !SameValue(first, values[i]) {
+				allSame = false
+				break
+			}
+		}
+		if allSame {
+			return first
+		}
+		return create(name, values)
+	}
+}
+
 // enter:
 //
 //	       ...
@@ -279,6 +302,7 @@ func (lb *LoopBuilder) Finish() {
 		SSABuild.EmitLoop(body, exit, conditionValue)
 	})
 
+	fellThrough := false
 	LoopBuilder.SetBody(func(svt ssautil.ScopedVersionedTableIF[Value]) ssautil.ScopedVersionedTableIF[Value] {
 		SSABuild.CurrentBlock = body
 		SSABuild.CurrentBlock.SetScope(svt)
@@ -290,10 +314,15 @@ func (lb *LoopBuilder) Finish() {
 			lb.body()
 			SSABuild.PopTarget()
 		}
-		SSABuild.EmitJump(latch)
+		if !SSABuild.IsBlockFinish() {
+			fellThrough = true
+			SSABuild.EmitJump(latch)
+		}
 		return SSABuild.CurrentBlock.ScopeTable
 	})
+	latchBuilt := false
 	LoopBuilder.SetThird(func(svt ssautil.ScopedVersionedTableIF[Value]) {
+		latchBuilt = true
 		SSABuild.CurrentBlock = latch
 		SSABuild.CurrentBlock.SetScope(svt)
 		if lb.thirdExpr != nil {
@@ -309,12 +338,14 @@ func (lb *LoopBuilder) Finish() {
 			exit.finish = true
 		}
 	}
-	endScope := LoopBuilder.Build(SpinHandle, generatePhi(SSABuild, latch, lb.enter), exitMerge)
+	endScope := LoopBuilder.BuildWithFallthrough(fellThrough, SpinHandle, uniformInputMerge(generatePhi(SSABuild, latch, lb.enter)), exitMerge)
 
 	exit.SetScope(endScope)
 	SSABuild.CurrentBlock = exit
 
-	addToBlocks(latch)
+	if latchBuilt {
+		addToBlocks(latch)
+	}
 	addToBlocks(exit)
 }
 
@@ -550,6 +581,7 @@ func (i *IfBuilder) Build() *IfBuilder {
 				SSABuilder.CurrentBlock.SetScope(conditionScope)
 				condition = item.Condition()
 				IfStatementBlock = SSABuilder.CurrentBlock
+				ScopeBuilder.SetConditionEndScope(IfStatementBlock.ScopeTable)
 				if i.SelectConstantInput != nil && len(i.items) == 1 && !i.PruneConstantBranches {
 					if truth, ok := i.SelectConstantInput(condition); ok {
 						// An omitted else is an identity edge. Materialize it
@@ -564,7 +596,6 @@ func (i *IfBuilder) Build() *IfBuilder {
 					}
 				}
 				if i.PruneConstantBranches {
-					ScopeBuilder.SetConditionEndScope(IfStatementBlock.ScopeTable)
 					check := i.ConstantCondition
 					if check == nil {
 						check = ConstantBoolean
@@ -580,14 +611,7 @@ func (i *IfBuilder) Build() *IfBuilder {
 				SSABuilder.CurrentBlock = trueBlock
 				SSABuilder.CurrentBlock.SetScope(bodyScope)
 				item.Body()
-				if (i.PruneConstantBranches || i.ExcludeTerminatedBranches) && SSABuilder.CurrentBlock.finish {
-					return nil
-				}
-				if SSABuilder.IsReturn {
-					// SSABuilder.IsReturn = false
-					// return SSABuilder.HandlerReturnPhi(bodyScope)
-					// return bodyScope
-				} else if SSABuilder.CurrentBlock.finish && !SSABuilder.IsReturn {
+				if SSABuilder.CurrentBlock.finish {
 					return nil
 				}
 				SSABuilder.EmitJump(DoneBlock)
@@ -648,7 +672,7 @@ func (i *IfBuilder) Build() *IfBuilder {
 		// With one reachable predecessor there is no second value to
 		// merge. A label inside an arm may already have joined several
 		// predecessors, even through an intermediate block scope.
-		if len(DoneBlock.Preds) == 1 && (i.ExcludeTerminatedBranches || i.PruneConstantBranches) {
+		if len(DoneBlock.Preds) == 1 {
 			merge = singleInputMerge(merge)
 		}
 		if selected >= 0 && len(DoneBlock.Preds) == 2 && len(ScopeBuilder.BodyScopes) == 2 {
@@ -693,6 +717,15 @@ type TryBuilder struct {
 	buildTry       func()
 	buildCatchItem []tryCatchItem
 	buildFinally   func()
+
+	// Optional hooks for frontends (such as Java) that snapshot mid-try throw
+	// sites and route abrupt exits (return/throw/break/continue) through a
+	// single shared finally block without cloning.
+	strictTryExits  bool
+	throwScopes     []ssautil.ScopedVersionedTableIF[Value]
+	finallyEntry    *BasicBlock
+	finallyScopes   []ssautil.ScopedVersionedTableIF[Value]
+	finallyDoneHook func(finalTail *BasicBlock)
 }
 
 func (b *FunctionBuilder) BuildTry() *TryBuilder {
@@ -701,6 +734,90 @@ func (b *FunctionBuilder) BuildTry() *TryBuilder {
 	return &TryBuilder{
 		enter: enter,
 		b:     b,
+	}
+}
+
+func (t *TryBuilder) SetStrictTryExits(strict bool) {
+	t.strictTryExits = strict
+}
+
+func (t *TryBuilder) SetFinallyDoneHook(hook func(finalTail *BasicBlock)) {
+	t.finallyDoneHook = hook
+}
+
+// RecordThrowSite snapshots the current lexical variable versions visible from
+// the current block up to the try entry scope before an operation that may
+// throw inside this try block, and advances the block onto a child shadow scope
+// so later assignments cannot mutate any captured snapshot in place.
+func (t *TryBuilder) RecordThrowSite() {
+	if t == nil || t.b == nil || t.b.CurrentBlock == nil || t.b.CurrentBlock.finish {
+		return
+	}
+	cur := t.b.CurrentBlock.ScopeTable
+	if utils.IsNil(cur) || t.enter == nil || utils.IsNil(t.enter.ScopeTable) {
+		return
+	}
+	enterScope := ssautil.ScopedVersionedTableIF[Value](t.enter.ScopeTable)
+	snap := enterScope.CreateSubScope()
+	seen := make(map[string]struct{})
+	for s := ssautil.ScopedVersionedTableIF[Value](cur); !utils.IsNil(s); s = s.GetParent() {
+		if s.Compare(enterScope) {
+			break
+		}
+		s.ForEachCapturedVariable(func(name string, ver ssautil.VersionedIF[Value]) {
+			if _, ok := seen[name]; ok {
+				return
+			}
+			if ver.CanCaptureInScope(enterScope) {
+				seen[name] = struct{}{}
+				snap.SetCapturedVariable(name, ver)
+			}
+		})
+	}
+	t.throwScopes = append(t.throwScopes, snap)
+	t.b.CurrentBlock.advanceScope(cur.CreateShadowScope())
+}
+
+// RouteToFinally jumps from the current block into the shared finally entry
+// block while recording the edge's scope in exact predecessor order.
+func (t *TryBuilder) RouteToFinally() bool {
+	if t == nil || t.b == nil || t.b.CurrentBlock == nil || t.b.CurrentBlock.finish || t.finallyEntry == nil {
+		return false
+	}
+	t.b.CurrentBlock.restoreScopeIfMissing()
+	t.finallyScopes = append(t.finallyScopes, ssautil.ScopedVersionedTableIF[Value](t.b.CurrentBlock.ScopeTable))
+	t.b.EmitJump(t.finallyEntry)
+	return true
+}
+
+// dedupInputMerge removes duplicate SSA values in catch-entry exception merges
+// where multiple mid-try throw sites observe the same definition, while
+// keeping every distinct reaching definition in stable order.
+func dedupInputMerge(create ssautil.MergeHandle[Value]) ssautil.MergeHandle[Value] {
+	return func(name string, values []Value) Value {
+		if len(values) <= 1 {
+			if len(values) == 1 {
+				return values[0]
+			}
+			return nil
+		}
+		unique := make([]Value, 0, len(values))
+		for _, v := range values {
+			dup := false
+			for _, u := range unique {
+				if SameValue(u, v) {
+					dup = true
+					break
+				}
+			}
+			if !dup {
+				unique = append(unique, v)
+			}
+		}
+		if len(unique) == 1 {
+			return unique[0]
+		}
+		return create(name, unique)
 	}
 }
 
@@ -738,7 +855,15 @@ func (t *TryBuilder) Finish() {
 	enter.restoreScopeIfMissing()
 	scope := enter.ScopeTable
 
-	tryBuilder := ssautil.NewTryStmt(ssautil.ScopedVersionedTableIF[Value](scope), generatePhi(builder, nil, t.enter))
+	mergeFn := generatePhi(builder, nil, t.enter)
+	if t.strictTryExits {
+		mergeFn = singleInputMerge(mergeFn)
+	}
+	tryBuilder := ssautil.NewTryStmt(ssautil.ScopedVersionedTableIF[Value](scope), mergeFn)
+	if t.strictTryExits {
+		tryBuilder.SetStrictExits(true)
+		tryBuilder.SetCatchMerge(dedupInputMerge(generatePhi(builder, nil, t.enter)))
+	}
 
 	// An earlier return/raise may already terminate the source block. The
 	// try body and its catches still need SSA for analysis, but cannot attach
@@ -754,16 +879,33 @@ func (t *TryBuilder) Finish() {
 	enterTryBlock := tryBlock
 	errorHandler := builder.EmitErrorHandler(tryBlock)
 
+	var finalEntry *BasicBlock
+	if t.buildFinally != nil && t.strictTryExits {
+		finalEntry = builder.NewBasicBlockNotAddBlocks(TryFinally)
+		t.finallyEntry = finalEntry
+	}
+
 	// build try
 	tryBuilder.SetTryBody(func(svt ssautil.ScopedVersionedTableIF[Value]) ssautil.ScopedVersionedTableIF[Value] {
 		tryBlock.SetScope(svt)
 		builder.CurrentBlock = tryBlock
 		t.buildTry()
 		tryBlock = builder.CurrentBlock
+		tryBlock.restoreScopeIfMissing()
 		return tryBlock.ScopeTable
 	})
+	for _, ts := range t.throwScopes {
+		tryBuilder.AddThrowScope(ts)
+	}
+	tryBuilder.SetTryReachable(!tryBlock.finish)
+	if t.strictTryExits && finalEntry != nil && !tryBlock.finish {
+		t.finallyScopes = append(t.finallyScopes, ssautil.ScopedVersionedTableIF[Value](tryBlock.ScopeTable))
+		builder.CurrentBlock = tryBlock
+		builder.EmitJump(finalEntry)
+	}
 
 	// build catch
+	catchTails := make([]*BasicBlock, 0, len(t.buildCatchItem))
 	for _, item := range t.buildCatchItem {
 		// catch block
 		catchBody := builder.NewBasicBlock(TryCatch)
@@ -779,36 +921,55 @@ func (t *TryBuilder) Finish() {
 		// add instruction
 		builder.EmitErrorCatch(errorHandler, catchBody, exception)
 
-		// switch to catch bo dy
+		// switch to catch body
 		builder.CurrentBlock = catchBody
+		var catchTail *BasicBlock
 		// add scope and callback
-		tryBuilder.AddCache(func(svti ssautil.ScopedVersionedTableIF[Value]) ssautil.ScopedVersionedTableIF[Value] {
+		tryBuilder.AddCacheEx(func(svti ssautil.ScopedVersionedTableIF[Value]) ssautil.ScopedVersionedTableIF[Value] {
 			builder.CurrentBlock.SetScope(svti)
 			variable := builder.CreateLocalVariable(id)
 			builder.AssignVariable(variable, exception)
-			// error variable
 			// catch body
 			if item.catchBody != nil {
 				item.catchBody()
 			}
-			catch := builder.CurrentBlock
-			return catch.ScopeTable
+			catchTail = builder.CurrentBlock
+			catchTail.restoreScopeIfMissing()
+			return catchTail.ScopeTable
+		}, func() bool {
+			return catchTail != nil && !catchTail.finish
 		})
+		if t.strictTryExits && finalEntry != nil && catchTail != nil && !catchTail.finish {
+			t.finallyScopes = append(t.finallyScopes, ssautil.ScopedVersionedTableIF[Value](catchTail.ScopeTable))
+			builder.CurrentBlock = catchTail
+			builder.EmitJump(finalEntry)
+		}
+		catchTails = append(catchTails, catchTail)
 	}
 
-	// // build finally
+	// build finally
 	var target *BasicBlock
+	var finalTail *BasicBlock
 	if t.buildFinally != nil {
-		final := builder.NewBasicBlock(TryFinally)
-		errorHandler.AddFinal(final)
-		target = final
+		if finalEntry == nil {
+			finalEntry = builder.NewBasicBlock(TryFinally)
+		} else {
+			addToBlocks(finalEntry)
+			tryBuilder.SetFinallyScopes(t.finallyScopes)
+		}
+		errorHandler.AddFinal(finalEntry)
+		target = finalEntry
 
-		final.SetScope(tryBuilder.CreateFinally())
-		builder.CurrentBlock = final
+		finalEntry.SetScope(tryBuilder.CreateFinally())
+		builder.CurrentBlock = finalEntry
 		tryBuilder.SetFinal(func() ssautil.ScopedVersionedTableIF[Value] {
 			t.buildFinally()
-			final = builder.CurrentBlock
-			return final.ScopeTable
+			if t.finallyDoneHook != nil {
+				t.finallyDoneHook(builder.CurrentBlock)
+			}
+			finalTail = builder.CurrentBlock
+			finalTail.restoreScopeIfMissing()
+			return finalTail.ScopeTable
 		})
 	}
 
@@ -819,20 +980,25 @@ func (t *TryBuilder) Finish() {
 	errorHandler.AddDone(done)
 	if target == nil {
 		target = done
-	} else {
-		builder.CurrentBlock = target
+	} else if finalTail != nil && !finalTail.finish {
+		builder.CurrentBlock = finalTail
 		builder.EmitJump(done)
 	}
 
-	builder.CurrentBlock = tryBlock
-	builder.EmitJump(target)
-	for _, catchId := range errorHandler.Catch {
-		catch, ok := errorHandler.GetValueById(catchId)
-		if !ok || catch == nil {
-			continue
+	if !t.strictTryExits || finalEntry == nil {
+		if tryBlock != nil && !tryBlock.finish {
+			builder.CurrentBlock = tryBlock
+			builder.EmitJump(target)
 		}
-		builder.CurrentBlock = catch.GetBlock()
-		builder.EmitJump(target)
+		for _, catchTail := range catchTails {
+			if catchTail != nil && !catchTail.finish {
+				builder.CurrentBlock = catchTail
+				builder.EmitJump(target)
+			}
+		}
+	}
+	if t.strictTryExits && len(done.Preds) == 0 {
+		done.finish = true
 	}
 
 	builder.CurrentBlock = done
