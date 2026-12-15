@@ -586,28 +586,33 @@ func (ve *MemEditor) GetPositionByLine(line, column int) *Position {
 }
 
 func (ve *MemEditor) GetPositionByOffsetWithError(offset int) (*Position, error) {
+	pos, err := ve.positionByOffset(offset)
+	return &pos, err
+}
+
+func (ve *MemEditor) positionByOffset(offset int) (Position, error) {
 	lm := ve.getLineMappings()
 	if lm == nil || len(lm.startOffsets) == 0 || len(lm.lens) == 0 {
-		return NewPosition(1, 1), errors.New("empty source editor")
+		return Position{1, 1}, errors.New("empty source editor")
 	}
 	if offset < 0 {
 		// 偏移量为负，返回最初位置
-		return NewPosition(1, 1), errors.New("offset is negative")
+		return Position{1, 1}, errors.New("offset is negative")
 	}
 	if offset >= ve.safeSourceCode.Len() {
 		// 偏移量超出最大范围，返回最后位置
 		lastLine := len(lm.startOffsets) - 1 // 最后一行的索引（从0开始）
 		if lastLine < 0 || lastLine >= len(lm.lens) {
-			return NewPosition(1, 1), utils.Errorf("offset %d is out of range", offset)
+			return Position{1, 1}, utils.Errorf("offset %d is out of range", offset)
 		}
 		lastLineStart := lm.startOffsets[lastLine]
 		lastLineLen := lm.lens[lastLine]
 		outOfRange := utils.Errorf("offset %d is out of range", offset)
 		if offset == ve.safeSourceCode.Len() && lastLineLen == 0 {
 			// 特殊情况，最后一行无内容
-			return NewPosition(lastLine+1, 1), outOfRange
+			return Position{lastLine + 1, 1}, outOfRange
 		}
-		return NewPosition(lastLine+1, utils.Min(offset-lastLineStart, lastLineLen)+1), outOfRange
+		return Position{lastLine + 1, utils.Min(offset-lastLineStart, lastLineLen) + 1}, outOfRange
 	}
 
 	// 使用二分查找定位行
@@ -617,11 +622,11 @@ func (ve *MemEditor) GetPositionByOffsetWithError(offset int) (*Position, error)
 		startOffset := lm.startOffsets[mid]
 
 		if startOffset == offset {
-			return NewPosition(mid+1, 1), nil
+			return Position{mid + 1, 1}, nil
 		} else if startOffset < offset {
 			if mid == high || mid+1 >= len(lm.startOffsets) || lm.startOffsets[mid+1] > offset {
 				column := offset - startOffset
-				return NewPosition(mid+1, column+1), nil
+				return Position{mid + 1, column + 1}, nil
 			}
 			low = mid + 1
 		} else {
@@ -630,7 +635,7 @@ func (ve *MemEditor) GetPositionByOffsetWithError(offset int) (*Position, error)
 	}
 
 	// 理论上不应该执行到这里
-	return NewPosition(1, 1), errors.New("position not found")
+	return Position{1, 1}, errors.New("position not found")
 }
 
 func (ve *MemEditor) GetRangeOffset(start, end int) *Range {
