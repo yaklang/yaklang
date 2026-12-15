@@ -13,7 +13,7 @@ import (
 func SaveConfig(c *Config, prog *Program) {
 	if c.databaseKind == ssa.ProgramCacheMemory || c.EnableCache {
 		if c.GetProgramName() != "" {
-			log.Errorf("Compile program cache to memory: %s", c.GetProgramName())
+			log.Debugf("Caching compiled program in memory: %s", c.GetProgramName())
 			SetProgramCache(prog)
 		}
 		return
@@ -24,7 +24,7 @@ func SaveConfig(c *Config, prog *Program) {
 		return
 	}
 	irProg.Description = c.GetProjectDescription()
-	irProg.Language = c.GetLanguage()
+	irProg.Language = ssaconfig.CanonicalLanguage(c.GetLanguage())
 	irProg.EngineVersion = consts.GetYakVersion()
 	irProg.ConfigInput = c.JSON()
 	irProg.PeepholeSize = c.GetCompilePeepholeSize()

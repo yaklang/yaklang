@@ -68,3 +68,22 @@ func TestCollectPointerTargetsDedupesRepeatedOrigin(t *testing.T) {
 	require.Equal(t, []pointerTarget{{name: "cursor", globalID: 7}}, targets,
 		"both edges point at the same variable")
 }
+
+func TestSplitPointerName(t *testing.T) {
+	for _, tc := range []struct {
+		raw, name string
+		index     int
+	}{
+		{"v#42", "v", 42},
+		{"#23.a#1", "#23.a", 1},
+		{"#23.a", "#23.a", 0},
+		{"field#tag#9", "field#tag", 9},
+		{"field#tag", "field#tag", 0},
+		{"#12", "#12", 0},
+		{"", "", 0},
+	} {
+		name, index := SplitName(tc.raw)
+		require.Equal(t, tc.name, name, tc.raw)
+		require.Equal(t, tc.index, index, tc.raw)
+	}
+}

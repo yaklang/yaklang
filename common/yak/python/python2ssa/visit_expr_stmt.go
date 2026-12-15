@@ -210,14 +210,19 @@ func assignmentChildren(list pythonparser.ITestlist_star_exprContext) []antlr.Tr
 // tuple even for a single item. Intermediate targets in a chained assignment
 // are stores and must not be evaluated as extra source expressions.
 func (b *singleFileBuilder) assignmentValue(list pythonparser.ITestlist_star_exprContext) ssa.Value {
-	nodes := assignmentChildren(list)
+	return b.sequenceDisplay(assignmentChildren(list), false)
+}
+
+// Evaluate each child in source order, including repeated unpackings. Once
+// a spread has unknown length we cannot assign fixed slots to later items.
+func (b *singleFileBuilder) sequenceDisplay(nodes []antlr.Tree, asList bool) ssa.Value {
 	var values []ssa.Value
 	dynamic := false
 	for _, node := range nodes {
 		switch item := node.(type) {
 		case *pythonparser.TestContext:
 			v, _ := b.VisitTest(item).(ssa.Value)
-			if len(nodes) == 1 {
+			if !asList && len(nodes) == 1 {
 				return v
 			}
 			if v == nil {
@@ -239,7 +244,14 @@ func (b *singleFileBuilder) assignmentValue(list pythonparser.ITestlist_star_exp
 		}
 	}
 	if dynamic {
-		return b.EmitCall(b.NewCall(b.newDynamicPlaceholder("tuple"), values))
+		kind := "tuple"
+		if asList {
+			kind = "list"
+		}
+		return b.EmitCall(b.NewCall(b.newDynamicPlaceholder(kind), values))
+	}
+	if asList {
+		return b.pythonList(values)
 	}
 	if len(nodes) == 0 {
 		return nil
@@ -273,6 +285,14 @@ func (b *singleFileBuilder) VisitSimpleAssignment(left *pythonparser.Testlist_st
 	}
 	defer b.SetRange(assignPart)()
 	lists := assignPart.AllTestlist_star_expr()
+	if expr := assignPart.Yield_expr(); expr != nil {
+		value := b.resumeYield(expr)
+		b.assignExpressionList(assignmentChildren(left), value, false)
+		for _, target := range lists {
+			b.assignExpressionList(assignmentChildren(target), value, false)
+		}
+		return nil
+	}
 	if len(lists) == 0 {
 		return nil
 	}
@@ -374,7 +394,9 @@ func (b *singleFileBuilder) VisitAnnassign(left *pythonparser.Testlist_star_expr
 	}
 
 	var assignedValue ssa.Value
-	if len(rightValues) > 0 {
+	if expr := assignPart.Yield_expr(); expr != nil {
+		assignedValue = b.resumeYield(expr)
+	} else if len(rightValues) > 0 {
 		assignedValue = rightValues[0]
 	} else {
 		assignedValue = b.EmitUndefined(targets[0].String())
@@ -716,10 +738,16 @@ func isPythonImportPlaceholderValue(v ssa.Value) bool {
 		return false
 	}
 	u, ok := ssa.ToUndefined(v)
-	return ok && u != nil && u.Kind == ssa.UndefinedValueValid
+	if !ok || u == nil || u.Kind != ssa.UndefinedValueValid {
+		return false
+	}
+	if bp, ok := ssa.ToBluePrintType(v.GetType()); ok && bp.Container() != nil && bp.Container().GetId() == v.GetId() {
+		return false
+	}
+	return true
 }
 
-func (b *singleFileBuilder) bindImportedName(bindingName, sourceName, packagePath string) ssa.Value {
+func (b *singleFileBuilder) bindImportedName(bindingName, exportName, sourceName, packagePath string) ssa.Value {
 	if bindingName == "" {
 		return nil
 	}
@@ -745,16 +773,16 @@ func (b *singleFileBuilder) bindImportedName(bindingName, sourceName, packagePat
 		app = prog
 	}
 
-	value := lib.GetExportValue(bindingName)
+	value := lib.GetExportValue(exportName)
 	if isPythonImportPlaceholderValue(value) {
 		value = nil
 	}
 	if value == nil {
-		if t, ok := lib.GetExportType(bindingName); ok {
+		if t, ok := lib.GetExportType(exportName); ok {
 			if bp, ok := ssa.ToBluePrintType(t); ok && bp != nil {
 				if c := bp.Container(); c != nil {
 					value = c
-					lib.SetExportValue(bindingName, value)
+					lib.SetExportValue(exportName, value)
 				}
 			}
 		}
@@ -763,9 +791,9 @@ func (b *singleFileBuilder) bindImportedName(bindingName, sourceName, packagePat
 	// and back-fill the virtual module lib so `from db_manager import DBManager` gets the class container,
 	// not `Undefined-db_manager.DBManager` (module+name concatenated as a single placeholder string).
 	if value == nil || isPythonImportPlaceholderValue(value) {
-		if v := app.GetExportValue(bindingName); v != nil && !isPythonImportPlaceholderValue(v) {
+		if v := app.GetExportValue(exportName); v != nil && !isPythonImportPlaceholderValue(v) {
 			value = v
-		} else if t, ok := app.GetExportType(bindingName); ok {
+		} else if t, ok := app.GetExportType(exportName); ok {
 			if bp, ok := ssa.ToBluePrintType(t); ok && bp != nil {
 				if c := bp.Container(); c != nil {
 					value = c
@@ -774,10 +802,10 @@ func (b *singleFileBuilder) bindImportedName(bindingName, sourceName, packagePat
 		}
 	}
 	if value != nil {
-		if cur := lib.GetExportValue(bindingName); cur == nil || isPythonImportPlaceholderValue(cur) {
-			lib.SetExportValue(bindingName, value)
-			if t, ok := app.GetExportType(bindingName); ok {
-				lib.SetExportType(bindingName, t)
+		if cur := lib.GetExportValue(exportName); cur == nil || isPythonImportPlaceholderValue(cur) {
+			lib.SetExportValue(exportName, value)
+			if t, ok := app.GetExportType(exportName); ok {
+				lib.SetExportType(exportName, t)
 			}
 		}
 	}
@@ -788,16 +816,16 @@ func (b *singleFileBuilder) bindImportedName(bindingName, sourceName, packagePat
 		if strings.HasPrefix(packagePath, ".") {
 			b.ensurePythonModuleBuilt(sourceName)
 		}
-		value = lib.GetExportValue(bindingName)
+		value = lib.GetExportValue(exportName)
 		if isPythonImportPlaceholderValue(value) {
 			value = nil
 		}
 	}
 	if value == nil {
-		if sub := b.resolvePythonSubmoduleImport(bindingName, sourceName, packagePath); sub != nil {
+		if sub := b.resolvePythonSubmoduleImport(exportName, sourceName, packagePath); sub != nil {
 			value = sub
-			if cur := lib.GetExportValue(bindingName); cur == nil || isPythonImportPlaceholderValue(cur) {
-				lib.SetExportValue(bindingName, value)
+			if cur := lib.GetExportValue(exportName); cur == nil || isPythonImportPlaceholderValue(cur) {
+				lib.SetExportValue(exportName, value)
 			}
 		}
 	}
@@ -808,16 +836,26 @@ func (b *singleFileBuilder) bindImportedName(bindingName, sourceName, packagePat
 		return b.bindImportedPlaceholder(bindingName, sourceName)
 	}
 
-	if err := prog.ImportValueFromLib(lib, bindingName); err != nil {
+	// An import alias is local to the importing scope. Never
+	// publish it under that name in the defining module or enter
+	// the original name in the application-wide import table.
+	if bindingName != exportName {
+		b.AssignVariable(b.createVar(bindingName), value)
+		if b.Function != nil && b.Function.IsMain() {
+			b.syncPythonVirtualModuleExport(bindingName, value.GetType(), value)
+		}
+		return value
+	}
+	if err := prog.ImportValueFromLib(lib, exportName); err != nil {
 		return b.bindImportedPlaceholder(bindingName, sourceName)
 	}
 	// Register blueprint (and other exported types) on the import-declare typ map so
 	// VisitName ReadImportType → ToClassBluePrintType works; values alone only filled pkg.val.
-	if _, ok := lib.GetExportType(bindingName); ok {
-		_ = prog.ImportTypeFromLib(lib, bindingName, nil)
-	} else if t, ok := app.GetExportType(bindingName); ok {
-		lib.SetExportType(bindingName, t)
-		_ = prog.ImportTypeFromLib(lib, bindingName, nil)
+	if _, ok := lib.GetExportType(exportName); ok {
+		_ = prog.ImportTypeFromLib(lib, exportName, nil)
+	} else if t, ok := app.GetExportType(exportName); ok {
+		lib.SetExportType(exportName, t)
+		_ = prog.ImportTypeFromLib(lib, exportName, nil)
 	}
 	b.AssignVariable(b.createVar(bindingName), value)
 	return value
@@ -853,7 +891,7 @@ func (b *singleFileBuilder) VisitImportStmt(raw *pythonparser.Import_stmtContext
 			sourceName = bindingName
 		}
 
-		b.bindImportedName(bindingName, sourceName, entry.Dotted_name().GetText())
+		b.bindImportedName(bindingName, bindingName, sourceName, entry.Dotted_name().GetText())
 	}
 	return nil
 }
@@ -904,7 +942,7 @@ func (b *singleFileBuilder) VisitFromStmt(raw *pythonparser.From_stmtContext) in
 			bindingName = names[1].GetText()
 		}
 
-		b.bindImportedName(bindingName, joinImportPath(modulePath, importedName), modulePath)
+		b.bindImportedName(bindingName, importedName, joinImportPath(modulePath, importedName), modulePath)
 	}
 	return nil
 }
@@ -1112,8 +1150,19 @@ func (b *singleFileBuilder) VisitYieldStmt(raw *pythonparser.Yield_stmtContext) 
 	recoverRange := b.SetRange(raw)
 	defer recoverRange()
 
+	return b.emitYield(raw.Yield_expr())
+}
+
+// An ordinary yield receives a value when the generator resumes. Retain
+// the outbound argument effects and keep the incoming value independent.
+func (b *singleFileBuilder) resumeYield(expr pythonparser.IYield_exprContext) ssa.Value {
+	b.emitYield(expr)
+	return b.EmitUndefined("yield.result")
+}
+
+func (b *singleFileBuilder) emitYield(expr pythonparser.IYield_exprContext) ssa.Value {
 	args := make([]ssa.Value, 0, 2)
-	if yieldExpr, ok := raw.Yield_expr().(*pythonparser.Yield_exprContext); ok && yieldExpr != nil {
+	if yieldExpr, ok := expr.(*pythonparser.Yield_exprContext); ok && yieldExpr != nil {
 		if yieldArg, ok := yieldExpr.Yield_arg().(*pythonparser.Yield_argContext); ok && yieldArg != nil {
 			if test := yieldArg.Test(); test != nil {
 				if testCtx, ok := test.(*pythonparser.TestContext); ok {

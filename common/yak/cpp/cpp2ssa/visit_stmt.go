@@ -1,17 +1,22 @@
 package cpp2ssa
 
 import (
+	"github.com/yaklang/antlr/v4"
 	"github.com/yaklang/yaklang/common/utils"
 	cppparser "github.com/yaklang/yaklang/common/yak/cpp/parser"
 	"github.com/yaklang/yaklang/common/yak/ssa"
 )
 
 func (b *singleFileBuilder) visitCompoundStatement(raw cppparser.ICompoundStatementContext) {
+	defer b.TrackLabelBody(raw)()
 	block, ok := raw.(*cppparser.CompoundStatementContext)
 	if !ok || block == nil {
 		return
 	}
 	for _, statement := range statementListOf(block) {
+		if b.IsBlockFinish() && statement.LabeledStatement() == nil {
+			continue
+		}
 		b.visitStatement(statement)
 		if b.IsStop() {
 			return
@@ -35,7 +40,11 @@ func (b *singleFileBuilder) visitStatement(raw cppparser.IStatementContext) {
 			b.visitBlockDeclaration(declaration.BlockDeclaration())
 		}
 	case statement.CompoundStatement() != nil:
-		b.visitCompoundStatement(statement.CompoundStatement())
+		if _, standalone := statement.GetParent().(*cppparser.StatementSeqContext); standalone {
+			b.BuildSyntaxBlock(func() { b.visitCompoundStatement(statement.CompoundStatement()) })
+		} else {
+			b.visitCompoundStatement(statement.CompoundStatement())
+		}
 	case statement.ExpressionStatement() != nil:
 		if expression, ok := statement.ExpressionStatement().(*cppparser.ExpressionStatementContext); ok && expression != nil && expression.Expression() != nil {
 			b.evalNode(expression.Expression())
@@ -51,12 +60,18 @@ func (b *singleFileBuilder) visitStatement(raw cppparser.IStatementContext) {
 	}
 }
 
-// visitLabeledStatement keeps case/default labels for the switch builder; other
-// labels are only names, so the labelled statement is visited in place.
+// Case and default labels belong to the switch builder.
 func (b *singleFileBuilder) visitLabeledStatement(raw cppparser.ILabeledStatementContext) {
 	labeled, ok := raw.(*cppparser.LabeledStatementContext)
 	if !ok || labeled == nil {
 		return
+	}
+	if id := labeled.Identifier(); id != nil {
+		label := b.EnterLabel(id.GetText(), labeled, inspectJump)
+		if label == nil {
+			return
+		}
+		label.Finish()
 	}
 	if statement := labeled.Statement(); statement != nil {
 		b.visitStatement(statement)
@@ -68,6 +83,22 @@ func (b *singleFileBuilder) visitSelectionStatement(raw cppparser.ISelectionStat
 	if !ok || selection == nil {
 		return
 	}
+	// An init-statement runs once before testing the condition. Its
+	// declarations and a condition's declaration share the scope of both
+	// arms, but neither can shadow an outer name after the selection.
+	init := selection.ForInitStatement()
+	cond, _ := selection.Condition().(*cppparser.ConditionContext)
+	if init != nil || (cond != nil && cond.Declarator() != nil) {
+		b.BuildSyntaxBlock(func() {
+			b.visitForInitStatement(init)
+			b.buildSelection(selection)
+		})
+		return
+	}
+	b.buildSelection(selection)
+}
+
+func (b *singleFileBuilder) buildSelection(selection *cppparser.SelectionStatementContext) {
 	switch {
 	case selection.If() != nil:
 		statements := selection.AllStatement()
@@ -76,6 +107,7 @@ func (b *singleFileBuilder) visitSelectionStatement(raw cppparser.ISelectionStat
 		}
 		condition := selection.Condition()
 		builder := b.CreateIfBuilder()
+		builder.ExcludeTerminatedBranches = true
 		builder.SetCondition(func() ssa.Value {
 			return b.visitCondition(condition)
 		}, func() {
@@ -335,8 +367,8 @@ func (b *singleFileBuilder) visitForStatement(iteration *cppparser.IterationStat
 	loop.Finish()
 }
 
-// visitForInitStatement lowers the for-init clause in the enclosing block, so
-// the declared variables exist before the loop scope is snapshotted.
+// visitForInitStatement lowers a loop or selection initializer in the enclosing block, so
+// the declared variables exist before the condition is evaluated.
 func (b *singleFileBuilder) visitForInitStatement(raw cppparser.IForInitStatementContext) {
 	if raw == nil {
 		return
@@ -360,7 +392,10 @@ func (b *singleFileBuilder) visitJumpStatement(raw cppparser.IJumpStatementConte
 		return
 	}
 	switch {
-	case jump.Return() != nil:
+	case jump.Return() != nil || jump.CoReturn() != nil:
+		if jump.CoReturn() != nil {
+			b.unsupportedOperation("co_return depends on the coroutine promise")
+		}
 		var values []ssa.Value
 		if expression := jump.Expression(); expression != nil {
 			if value := b.evalNode(expression); value != nil {
@@ -377,14 +412,9 @@ func (b *singleFileBuilder) visitJumpStatement(raw cppparser.IJumpStatementConte
 	case jump.Continue() != nil:
 		b.Continue()
 	case jump.Goto() != nil:
-		// Goto targets are not turned into CFG edges yet; record the call so the
-		// statement is not silently dropped.
-		// TODO(ssa-cpp): create CFG edges for goto/label instead of a placeholder call.
-		target := ""
 		if identifier := jump.Identifier(); identifier != nil {
-			target = identifier.GetText()
+			b.EmitGoto(identifier.GetText(), jump)
 		}
-		b.EmitCall(b.NewCall(b.EmitUndefined("goto"), []ssa.Value{b.EmitConstInst(target)}))
 	}
 }
 
@@ -460,7 +490,7 @@ func (b *singleFileBuilder) visitCondition(raw cppparser.IConditionContext) ssa.
 			value = assigned
 		}
 	}
-	b.AssignVariable(b.CreateVariable(resolved.name), value)
+	b.AssignVariable(b.CreateLocalVariable(resolved.name), value)
 	return value
 }
 
@@ -486,4 +516,16 @@ func statementListOf(block *cppparser.CompoundStatementContext) []cppparser.ISta
 		return nil
 	}
 	return seq.AllStatement()
+}
+
+func inspectJump(tree antlr.Tree) (string, bool) {
+	switch n := tree.(type) {
+	case *cppparser.FunctionDefinitionContext, *cppparser.LambdaExpressionContext:
+		return "", true
+	case *cppparser.JumpStatementContext:
+		if id := n.Identifier(); id != nil && n.Goto() != nil {
+			return id.GetText(), false
+		}
+	}
+	return "", false
 }

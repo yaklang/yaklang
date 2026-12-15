@@ -113,7 +113,11 @@ func (b *singleFileBuilder) VisitLambdaExpression(raw csharpparser.ILambda_expre
 	}
 	newFunc, restore := b.newClosureFunction("")
 	{
-		b.visitAnonymousFunctionSignature(i.Anonymous_function_signature())
+		if typed := i.Explicit_anonymous_function_signature(); typed != nil {
+			b.visitExplicitAnonymousSignature(typed)
+		} else {
+			b.visitAnonymousFunctionSignature(i.Anonymous_function_signature())
+		}
 		b.visitAnonymousFunctionBody(i.Anonymous_function_body())
 		b.Finish()
 	}
@@ -428,8 +432,8 @@ func (b *singleFileBuilder) visitLocalFunctionParameterList(raw csharpparser.IPa
 	if params, _ := i.Parameter_array().(*csharpparser.Parameter_arrayContext); params != nil {
 		param := b.newClosureParam(identText(params.Identifier()), params.Identifier())
 		if param != nil {
-			if params.Array_type() != nil {
-				b.rememberDeclaredParameterType(param, b.visitArrayType(params.Array_type()))
+			if params.Type_() != nil {
+				b.rememberDeclaredParameterType(param, b.VisitType(params.Type_()))
 			}
 			b.HandlerEllipsis()
 		}

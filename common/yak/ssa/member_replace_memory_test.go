@@ -54,3 +54,35 @@ func TestPhiEdgeDedupeIdentityMatchesFormattedKey(t *testing.T) {
 	require.NotEqual(t, phiEdgeDedupeIdentity(sameConst), phiEdgeDedupeIdentity(otherConst))
 	require.NotEqual(t, phiEdgeDedupeIdentity(left), phiEdgeDedupeIdentity(sameConst))
 }
+
+func TestSpilledPhiEdgeIdentity(t *testing.T) {
+	p := newSplitWriteProgram(t)
+	b := p.NewFunction("choose").GetOrCreateBuilder()
+	var inputs Values
+	for _, name := range []string{"alpha", "beta", "alpha"} {
+		u := b.EmitUndefined(name)
+		u.Kind = UndefinedMemberValid
+		u.SetVerboseName("record." + name)
+		u.SetType(CreateNumberType())
+		inputs = append(inputs, u)
+	}
+	inputs = append(inputs, b.EmitConstInst("alpha"), b.EmitConstInst("beta"), b.EmitConstInst("alpha"))
+	before := make([]phiEdgeIdentity, len(inputs))
+	for i, v := range inputs {
+		before[i] = phiEdgeDedupeIdentity(v)
+	}
+	require.Equal(t, before[0], before[2])
+	require.Equal(t, before[3], before[5])
+	require.NotEqual(t, before[0], before[1])
+	require.NotEqual(t, before[3], before[4])
+	require.NotEqual(t, before[0], before[3])
+	b.Finish()
+	p.Cache.FlushCompileUnit("choose")
+	p.Cache.FlushInstructionSaver()
+	p.ReleasePersistedOrdinaryValues()
+	for i, original := range inputs {
+		row := p.Cache.GetInstruction(original.GetId())
+		require.IsType(t, (*LazyInstruction)(nil), row)
+		require.Equal(t, before[i], phiEdgeDedupeIdentity(row.(Value)))
+	}
+}

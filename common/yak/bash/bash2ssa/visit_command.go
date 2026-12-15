@@ -50,8 +50,23 @@ func (ab *astBuilder) buildCallExpr(cmd *syntax.CallExpr, redirs []*syntax.Redir
 			fn = ab.forward[name]
 		}
 	}
+	// A single resolved word can select an existing shell function. Do
+	// not treat other dynamic command names as builtins or external tools.
+	if !isStatic {
+		if c, ok := ssa.ReachingConstant(word); ok && c.IsString() && syntax.ValidName(c.String()) {
+			fn = ab.funcs[c.String()]
+		}
+	}
 	// Expansion precedes temporary command-environment assignments.
 	for _, a := range cmd.Assigns {
+		if a.Index != nil {
+			// Bash rejects the environment name before expanding the
+			// index or RHS, but still runs the command and other bindings.
+			restore := ab.setRange(a)
+			ab.NewError(ssa.Warn, "bash", "an indexed assignment is not a valid command environment name")
+			restore()
+			continue
+		}
 		if a.Name != nil {
 			n := a.Name.Value
 			prior := ab.readOrCreate(n)
@@ -92,6 +107,7 @@ func (ab *astBuilder) buildCallExpr(cmd *syntax.CallExpr, redirs []*syntax.Redir
 			callee = ab.calleeValue(dynamicCommandName)
 		}
 	}
+	aliases := ab.bindArithmetic(fn, fields, spread)
 	call := ab.NewCall(callee, args)
 	if fn != nil && fn.Type != nil {
 		for _, fv := range fn.Type.FreeValue {
@@ -128,13 +144,23 @@ func (ab *astBuilder) buildCallExpr(cmd *syntax.CallExpr, redirs []*syntax.Redir
 		return nil
 	}
 
+	for _, alias := range aliases {
+		if value := ab.PeekValue(alias.slot); value != nil && value.GetId() != alias.before {
+			ab.put(alias.target, value)
+		}
+	}
 	var output ssa.Value = ret
 	var status ssa.Value
 	if fn != nil {
 		output = ab.ReadMemberCallValue(ret, ab.EmitConstInst(0))
 		status = ab.ReadMemberCallValue(ret, ab.EmitConstInst(1))
-		if v := ab.knownReturn(fn, 0); v != nil {
-			output = v
+		if v := ab.knownReturn(fn, 0); v != nil && !utils.IsNil(output) {
+			// The constant belongs to the callee. Give each substitution
+			// its own fold of the stdout projection so it retains this call
+			// as its producer, separately from the exit status.
+			if text := ab.EmitTypeCast(output, ssa.CreateStringType()); text != nil {
+				output = ab.EmitFoldedConst(v.GetRawValue(), text)
+			}
 		}
 		if v := ab.knownReturn(fn, 1); v != nil {
 			status = v
@@ -181,6 +207,15 @@ func (ab *astBuilder) buildCallExpr(cmd *syntax.CallExpr, redirs []*syntax.Redir
 			output = nil
 		case "[", "test":
 			output = nil
+			if !spread {
+				if pass, known := literalTest(name, fields); known {
+					exitCode := 1
+					if pass {
+						exitCode = 0
+					}
+					status = ab.EmitConstInst(exitCode)
+				}
+			}
 		case "read":
 			ab.applyRead(cmd.Args, ret)
 			output = nil
@@ -382,10 +417,12 @@ func (ab *astBuilder) buildNestedCall(words []*syntax.Word, outer *ssa.Call, std
 	// pipeline such as `curl ... | sudo bash` must keep the stdin edge.
 	for _, key := range []string{"stdin", "stdout", "stderr"} {
 		if id, ok := outer.Binding[key]; ok {
-			inner.Binding[key] = id
+			if stream, ok := outer.GetValueById(id); ok {
+				inner.BindInput(key, stream)
+			}
 		}
 	}
-	inner.Binding["wrapped_by"] = outer.GetId()
+	inner.BindInput("wrapped_by", outer)
 }
 
 func (ab *astBuilder) buildInlineScript(src string, outer *ssa.Call) {

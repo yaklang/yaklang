@@ -92,7 +92,7 @@ func newProgram(
 		compileConfig:           cfg,
 	}
 
-	prog.GlobalVariablesBlueprint = NewBlueprint("__GlobalVariables__")
+	prog.GlobalVariablesBlueprint = newProgramBlueprint(prog, "__GlobalVariables__")
 	prog.GlobalVariablesBlueprint.SetKind(BlueprintClass)
 	prog.Blueprint.Set("__GlobalVariables__", prog.GlobalVariablesBlueprint)
 
@@ -165,6 +165,7 @@ func NewTmpProgram(ProgramName string) *Program {
 	prog.DatabaseKind = ProgramCacheMemory
 	return prog
 }
+
 func (prog *Program) createSubProgram(name string, kind ssadb.ProgramKind, path ...string) *Program {
 	fs := prog.Loader.GetFilesysFileSystem()
 	currentEditor := prog.GetCurrentEditor()
@@ -263,6 +264,7 @@ func cloneProgramConfig(base *ssaconfig.Config, programName string) *ssaconfig.C
 	}
 	return ret
 }
+
 func (prog *Program) IsVirtualImport() bool {
 	return prog.config.VirtualImport
 }
@@ -296,6 +298,7 @@ func (prog *Program) GetOrCreateLibrary(name string) (*Program, error) {
 	}
 	return lib, nil
 }
+
 func (prog *Program) GetLibrary(name string) (*Program, bool) {
 	if prog == nil || utils.IsNil(prog) || prog.Application == nil || utils.IsNil(prog.Application) {
 		return nil, false
@@ -404,6 +407,7 @@ func (prog *Program) getAndCreateFunctionBuilder(pkgName string, funcName string
 	}
 	return builder
 }
+
 func (prog *Program) SetPackageName(name string) {
 	if prog == nil || prog.PkgName == name {
 		return
@@ -416,7 +420,9 @@ func (prog *Program) EachFunction(handler func(*Function)) {
 		// Funcs is a build-time index. Persisted function rows already
 		// include nested functions, so do not visit ChildFuncs a second time.
 		for _, inst := range MatchInstructionByOpcodes(prog.ctx, prog, SSAOpcodeFunction) {
-			if fn, ok := ToFunction(inst); ok {
+			// Extern signatures are registered as instructions for call
+			// resolution. They have no entry in the source function index.
+			if fn, ok := ToFunction(inst); ok && !fn.IsExtern() {
 				handler(fn)
 			}
 		}
@@ -547,7 +553,10 @@ func (prog *Program) SearchIndexAndOffsetByOffset(searchOffset int) (index int, 
 
 func (prog *Program) GetFrontValueByOffset(searchOffset int) (offset int, value Value) {
 	prog.OffsetRLock()
-	defer prog.OffsetRUnlock()
+	if len(prog.OffsetSortedSlice) == 0 {
+		prog.OffsetRUnlock()
+		return 0, nil
+	}
 	index, offset := prog.SearchIndexAndOffsetByOffset(searchOffset)
 	// 如果二分查找的结果是大于目标值的，那么就需要回退一个
 	if offset > searchOffset {
@@ -556,10 +565,13 @@ func (prog *Program) GetFrontValueByOffset(searchOffset int) (offset int, value 
 		}
 		offset = prog.OffsetSortedSlice[index]
 	}
-	if item, ok := prog.OffsetMap[offset]; ok {
-		value = item.GetValue()
+	var item OffsetItem
+	if stored := prog.OffsetMap[offset]; stored != nil {
+		item = *stored
 	}
-	return offset, value
+	prog.OffsetRUnlock()
+	// GetValue can load a spilled row, which can update the offset table.
+	return offset, item.GetValue()
 }
 
 func (p *Program) ShouldVisit(path string) bool {
@@ -630,6 +642,7 @@ func (p *Program) GetIncludeFiles() []string {
 	}
 	return nil
 }
+
 func (p *Program) GetIncludeFileNum() int {
 	if p != nil && p.Cache != nil && p.Cache.sources != nil {
 		return len(p.Cache.sources.EditorURLs())
@@ -648,6 +661,7 @@ func (p *Program) PushEditor(e *memedit.MemEditor) {
 		p.SetEditor(e.GetUrl(), e)
 	}
 }
+
 func (p *Program) GetCurrentEditor() *memedit.MemEditor {
 	p.editorStackMu.RLock()
 	defer p.editorStackMu.RUnlock()

@@ -85,6 +85,9 @@ func (c *Blueprint) RegisterStaticMember(name string, val Value, store ...bool) 
 		return
 	}
 	if len(store) == 0 || store[0] {
+		if object, ok := val.(*Make); ok && object != nil {
+			object.declarationContainer.Store(true)
+		}
 		c.storeField(name, val, BluePrintStaticMember)
 	}
 }

@@ -518,6 +518,10 @@ Volatile__
     ;
 
 // --- Identifiers ---
+BitInt
+    : '_BitInt'
+    ;
+
 Identifier
     : IdentifierNondigit (IdentifierNondigit | Digit)*
     ;
@@ -655,7 +659,8 @@ fragment HexadecimalDigitSequence
     ;
 
 fragment FloatingSuffix
-    : [flFL]
+    : [flFL] [iIjJ]?
+    | [iIjJ] [flFL]?
     ;
 
 fragment CharacterConstant

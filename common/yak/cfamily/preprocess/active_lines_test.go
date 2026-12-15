@@ -69,3 +69,75 @@ func TestVisitActiveLinesBranchHistory(t *testing.T) {
 		require.Equal(t, []string{tc.want}, got)
 	}
 }
+
+func TestMaskInactiveLines(t *testing.T) {
+	for _, src := range []string{
+		"#ifdef __cplusplus\nbad\n#else\nlive\n#endif",
+		"#ifndef __cplusplus\nlive\n#else\nbad\n#endif",
+		"#define SELECT 2\n#if SELECT < 2\nbad\n#elif defined(SELECT) && SELECT == 2\nlive\n#else\nbad\n#endif",
+		"#define FLAG\n#undef FLAG\n#ifdef FLAG\nbad\n#else\nlive\n#endif",
+		"#if 1\n#ifndef OTHER\nlive\n#endif\n#else\nbad\n#endif",
+		"#if 1 \\\n&& 0\nbad\n#else\nlive\n#endif",
+		"#if 0\n#define FLAG 1\nbad\n#endif\n#ifndef FLAG\nlive\n#endif",
+		"/*\n#if 0\n*/\nconst char *s=\"#if 0\";\n#if 0\nbad\n#endif\nlive",
+	} {
+		got := MaskInactiveLines(src, nil)
+		require.Contains(t, got, "live", src)
+		require.NotContains(t, got, "bad", src)
+	}
+	defs := map[string]string{"FLAG": "1"}
+	got := MaskInactiveLines("#ifdef FLAG\nlive\n#endif\n#undef FLAG\n#if FLAG\nbad\n#endif", defs)
+	require.Contains(t, got, "live")
+	require.NotContains(t, got, "bad")
+	require.Equal(t, "1", defs["FLAG"])
+}
+
+func TestMaskInactiveCoordinates(t *testing.T) {
+	src := "#if 0\r\n中文☂\t\\\r\nXX\r\n#endif\r\nint live;"
+	got := MaskInactiveLines(src, nil)
+	require.Equal(t, "#if 0\r\n     \r\n  \r\n#endif\r\nint live;", got)
+	require.Len(t, []rune(got), len([]rune(src)))
+}
+
+func TestMaskInactiveUncertain(t *testing.T) {
+	for _, expr := range []string{"", "defined()", "defined(MISSING", "2/0", "VERSION(1)", "'A'", "@1", "(0", strings.Repeat("!", maxConditionTokens+1) + "0"} {
+		src := "#if " + expr + "\nfirst\n#else\nsecond\n#endif"
+		require.Equal(t, src, MaskInactiveLines(src, nil))
+	}
+	for _, src := range []string{
+		"#if 0\nunclosed",
+		"#if 0\nx\n#else\ny\n#else\nz\n#endif",
+		"#if 0\nx\n#else\ny\n#elif 1\nz\n#endif",
+		"#if 0\nx\n#endif\n#endif",
+		"#if 0\nx\n#endif extra",
+		"#ifdef FOO BAD\nx\n#endif",
+		"#if 0\nx\n#elifdef VERSION\ny\n#endif",
+	} {
+		require.Equal(t, src, MaskInactiveLines(src, nil))
+	}
+}
+
+func TestMaskInactiveAfterInclude(t *testing.T) {
+	src := "#include \"config.h\"\n#ifdef FROM_HEADER\nfirst\n#else\nsecond\n#endif"
+	require.Equal(t, src, MaskInactiveLines(src, nil))
+	require.NotContains(t, MaskInactiveLines(src, map[string]string{"FROM_HEADER": "1"}), "second")
+	lang := strings.Replace(src, "FROM_HEADER", "__cplusplus", 1)
+	require.NotContains(t, MaskInactiveLines(lang, nil), "first")
+}
+
+func TestStandaloneLineSplices(t *testing.T) {
+	for _, test := range []struct{ name, src, want string }{
+		{"plain", "int re\\\nsult=1;", "int result=1;"},
+		{"crlf", "int a=1+\\\r\n2;", "int a=1+2;"},
+		{"literal", "\"a\\\nb\"", "\"ab\""},
+		{"escaped", "\"a\\\\n\"", "\"a\\\\n\""},
+		{"raw and ordinary", "R\"tag(a\\\nb)tag\"; int va\\\nl;", "R\"tag(a\\\nb)tag\"; int val;"},
+		{"joined comment", "/\\\n/ ignored\\\n still ignored\nint ok;", "// ignored still ignored\nint ok;"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			got, _, err := ExpandStandalone(test.src, nil)
+			require.NoError(t, err)
+			require.Equal(t, test.want, got)
+		})
+	}
+}

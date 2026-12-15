@@ -48,7 +48,7 @@ func buildCompileUnitPlanEdges(builder ssa.Builder, language ssaconfig.Language,
 	if dependencies {
 		edges = builder.CompileUnitDependencies(fs, unitSlice)
 	}
-	return topoCompileUnits(units, edges)
+	return topoCompileUnits(units, edges, predeclaresSplitCycles(builder))
 }
 
 // planCompileUnits builds the unit graph and guarantees at least one unit, so
@@ -63,8 +63,16 @@ func (c *Config) planCompileUnits(fs filesys_interface.FileSystem, files []strin
 	return plan
 }
 
-func topoCompileUnits(units map[string]*CompileUnit, edges []UnitRef) *UnitPlan {
-	sccs := stronglyConnectedUnits(units, edges)
+// PredeclareSplitCycles opts a declaration-only frontend into looking
+// ahead at later batches. Its PreHandlerProject must be idempotent and
+// must not retain the AST. Other frontends keep their usual SCC order.
+func predeclaresSplitCycles(builder ssa.Builder) bool {
+	pre, ok := builder.(interface{ PredeclareSplitCycles() bool })
+	return ok && pre.PredeclareSplitCycles()
+}
+
+func topoCompileUnits(units map[string]*CompileUnit, edges []UnitRef, predeclare bool) *UnitPlan {
+	sccs := stronglyConnectedUnits(units, edges, predeclare)
 	sccIndex := make(map[string]int)
 	for idx, scc := range sccs {
 		for _, unit := range scc {
@@ -118,7 +126,7 @@ func topoCompileUnits(units map[string]*CompileUnit, edges []UnitRef) *UnitPlan 
 	return &UnitPlan{Units: units, Edges: edges, Order: order}
 }
 
-func stronglyConnectedUnits(units map[string]*CompileUnit, edges []UnitRef) [][]*CompileUnit {
+func stronglyConnectedUnits(units map[string]*CompileUnit, edges []UnitRef, predeclare bool) [][]*CompileUnit {
 	keys := make([]string, 0, len(units))
 	for key := range units {
 		keys = append(keys, key)
@@ -170,7 +178,12 @@ func stronglyConnectedUnits(units map[string]*CompileUnit, edges []UnitRef) [][]
 				break
 			}
 		}
-		sort.Slice(scc, func(i, j int) bool { return scc[i].Key < scc[j].Key })
+		// Tarjan pops descendants before their callers. Keep that
+		// deterministic order when a split cycle may require a second
+		// parse of providers that come after a caller.
+		if !predeclare {
+			sort.Slice(scc, func(i, j int) bool { return scc[i].Key < scc[j].Key })
+		}
 		sccs = append(sccs, scc)
 	}
 	for _, key := range keys {

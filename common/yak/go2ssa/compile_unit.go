@@ -1,24 +1,17 @@
 package go2ssa
 
 import (
-	"regexp"
+	"go/parser"
+	"go/token"
+	"path"
 	"sort"
+	"strconv"
 	"strings"
 
 	"github.com/yaklang/yaklang/common/utils/filesys/filesys_interface"
 	"github.com/yaklang/yaklang/common/yak/ssa"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
-)
-
-var (
-	// goImportRe matches a quoted import path per line. The optional prefix
-	// accepts `import "p"`, `import a "p"`, and the dot import `import . "p"`,
-	// plus the bare `"p"` lines inside a multi-line `import ( ... )` block (the
-	// `import` keyword only appears on the block opener, so each member line has
-	// none). `(?m)` makes `^` match each line, so multi-line import blocks work.
-	goImportRe  = regexp.MustCompile(`(?m)^\s*(?:import\s+)?(?:(?:[A-Za-z_][A-Za-z0-9_]*|\.)\s+)?\"([^\"]+)\"`)
-	goModuleRe  = regexp.MustCompile(`(?m)^\s*module\s+(\S+)`)
-	goPackageRe = regexp.MustCompile(`(?m)^\s*package\s+([A-Za-z_][A-Za-z0-9_]*)\b`)
+	"golang.org/x/mod/modfile"
 )
 
 func (*SSABuilder) SupportsConcurrentUnitBuild() bool { return true }
@@ -28,11 +21,6 @@ func (*SSABuilder) DeferMethodBuildOnLookup() bool { return true }
 // Go's package declaration touches shared application globals during the
 // pre-handler. Only the subsequent package-library body build is parallel.
 func (*SSABuilder) SupportsConcurrentUnitPreHandler() bool { return false }
-
-type goModuleRoot struct {
-	dir    string
-	module string
-}
 
 // PartitionCompileUnits groups Go files by directory, assigning go.mod files to
 // a shared "resource:go.mod" unit so they are excluded from the import-path index.
@@ -122,11 +110,11 @@ func goUnitPackageNames(fs filesys_interface.FileSystem, files []string) []strin
 }
 
 func scanGoPackageName(src string) string {
-	match := goPackageRe.FindStringSubmatch(src)
-	if len(match) < 2 {
+	file, _ := parser.ParseFile(token.NewFileSet(), "", src, parser.PackageClauseOnly|parser.SkipObjectResolution)
+	if file == nil || file.Name == nil || file.Name.Name == "_" {
 		return ""
 	}
-	return match[1]
+	return file.Name.Name
 }
 
 // CompileUnitDependencyGraphComplete reports a complete static graph: directory
@@ -135,18 +123,56 @@ func (*SSABuilder) CompileUnitDependencyGraphComplete() bool { return true }
 
 // CompileUnitDependencies extracts Go import edges by resolving each import path
 // against a module-rooted path index built from go.mod files.
-func (*SSABuilder) CompileUnitDependencies(fs filesys_interface.FileSystem, units []*ssa.CompileUnit) []ssa.UnitRef {
-	pathToKey := goImportPathIndex(fs, units)
+func (s *SSABuilder) CompileUnitDependencies(fs filesys_interface.FileSystem, units []*ssa.CompileUnit) []ssa.UnitRef {
+	lookup, exact := goImportPathIndex(fs, units)
+	s.indexPackages(units)
+	// A module's last path component (e.g. v2) need not be its package
+	// name. Import aliases affect spelling at the use site, never ownership.
+	names := make(map[string]string, len(units))
+	for _, u := range units {
+		if u == nil {
+			continue
+		}
+		if u.LibraryName != "" {
+			names[u.Key] = u.LibraryName
+		} else if len(u.LibraryNames) > 0 {
+			names[u.Key] = u.LibraryNames[0]
+		}
+	}
+	s.importedNames = make(map[string]string, len(exact))
+	for path, key := range exact {
+		if name := names[key]; name != "" {
+			s.importedNames[path] = sourcePackageName(name)
+		}
+	}
 	var edges []ssa.UnitRef
 	for _, unit := range units {
+		if unit == nil {
+			continue
+		}
 		for _, file := range unit.Files {
 			if !strings.EqualFold(fs.Ext(file), ".go") {
 				continue
 			}
 			src := ssa.ReadUnitSource(fs, file)
-			for _, match := range goImportRe.FindAllStringSubmatch(src, -1) {
-				raw := match[1]
-				if to := ssa.ResolvePathImport(pathToKey, raw); to != "" && to != unit.Key {
+			// Read only the import section. Quoted strings in function bodies,
+			// comments and composite literals are not dependencies.
+			header, _ := parser.ParseFile(token.NewFileSet(), file, src, parser.ImportsOnly|parser.SkipObjectResolution)
+			if header == nil {
+				continue
+			}
+			for _, imp := range header.Imports {
+				if imp.Path == nil {
+					continue
+				}
+				raw, err := strconv.Unquote(imp.Path.Value)
+				if err != nil || raw == "" {
+					continue
+				}
+				if to := lookup(unit.Path, raw); to != "" && to != unit.Key {
+					if name := names[to]; sourcePackageName(name) != name {
+						s.unitPackages[unit.Key].addImport(raw, name)
+					}
 					edges = append(edges, ssa.UnitRef{From: unit.Key, To: to, Kind: "import", Raw: raw})
 				}
 			}
@@ -155,73 +181,195 @@ func (*SSABuilder) CompileUnitDependencies(fs filesys_interface.FileSystem, unit
 	return ssa.DedupeUnitRefs(edges)
 }
 
-func goImportPathIndex(fs filesys_interface.FileSystem, units []*ssa.CompileUnit) map[string]string {
-	roots := goModuleRoots(fs, units)
-	index := ssa.NewUniqueStringIndex()
-	for _, unit := range units {
-		if unit == nil {
+func goImportPathIndex(fs filesys_interface.FileSystem, units []*ssa.CompileUnit) (func(string, string) string, map[string]string) {
+	roots := make(map[string]string)
+	names := make(map[string]bool)
+	for _, u := range units {
+		if u == nil {
 			continue
 		}
-		unitPath := ssa.CleanUnitPath(fs, unit.Path)
-		if unitPath == "." || strings.HasPrefix(unit.Key, "resource:") {
-			continue
-		}
-		index.Add(unitPath, unit.Key)
-		index.Add(ssa.UnitBase(fs, unitPath), unit.Key)
-		for _, root := range roots {
-			rel, ok := ssa.RelativeUnitPath(root.dir, unitPath)
-			if !ok {
-				continue
-			}
-			if rel != "." {
-				index.Add(rel, unit.Key)
-			}
-			if root.module != "" {
-				if rel == "." {
-					index.Add(root.module, unit.Key)
-				} else {
-					index.Add(root.module+"/"+rel, unit.Key)
-				}
-			}
-		}
-	}
-	return index.Values()
-}
-
-func goModuleRoots(fs filesys_interface.FileSystem, units []*ssa.CompileUnit) []goModuleRoot {
-	seen := make(map[string]struct{})
-	var roots []goModuleRoot
-	for _, unit := range units {
-		if unit == nil {
-			continue
-		}
-		for _, file := range unit.Files {
-			if !strings.EqualFold(ssa.UnitBase(fs, file), "go.mod") {
+		for _, file := range u.Files {
+			if ssa.UnitBase(fs, file) != "go.mod" {
 				continue
 			}
 			dir := ssa.CleanUnitPath(fs, ssa.UnitDir(fs, file))
-			module := scanGoModulePath(ssa.ReadUnitSource(fs, file))
-			key := dir + "\x00" + module
-			if _, ok := seen[key]; ok {
-				continue
+			name := modfile.ModulePath([]byte(ssa.ReadUnitSource(fs, file)))
+			roots[dir] = name
+			if name != "" {
+				names[name] = true
 			}
-			seen[key] = struct{}{}
-			roots = append(roots, goModuleRoot{dir: dir, module: module})
 		}
 	}
-	sort.Slice(roots, func(i, j int) bool {
-		if roots[i].dir != roots[j].dir {
-			return roots[i].dir < roots[j].dir
+	byModule, loose := ssa.NewUniqueStringIndex(), ssa.NewUniqueStringIndex()
+	vendored := make(map[string]map[string]string)
+	var rootName, rootKey string
+	packages := ssa.NewUniqueStringIndex()
+	for _, u := range units {
+		if u == nil || strings.HasPrefix(u.Key, "resource:") {
+			continue
 		}
-		return roots[i].module < roots[j].module
-	})
-	return roots
+		dir := ssa.CleanUnitPath(fs, u.Path)
+		// A vendored import omits the path through "vendor". Keep this
+		// mapping local to its parent. It cannot participate in the global
+		// suffix index, even when it is the only package with this name.
+		full := "/" + dir
+		if i := strings.LastIndex(full, "/vendor/"); i >= 0 {
+			scope := strings.TrimPrefix(full[:i], "/")
+			if scope == "" {
+				scope = "."
+			}
+			name := full[i+len("/vendor/"):]
+			if vendored[name] == nil {
+				vendored[name] = make(map[string]string)
+			}
+			vendored[name][scope] = u.Key
+			continue
+		}
+		// A checkout can start at a package directory without a module file.
+		// The root then has no path suffix. Match its unique package clause as
+		// a last resort for scheduling only, just as an unresolved selector
+		// can bind the local library by its declared name.
+		name := u.LibraryName
+		if name == "" && len(u.LibraryNames) > 0 {
+			name = u.LibraryNames[0]
+		}
+		if name != "" {
+			name = sourcePackageName(name)
+			packages.Add(name, u.Key)
+			if _, declared := roots[dir]; dir == "." && !declared && name != "main" {
+				rootName, rootKey = name, u.Key
+			}
+		}
+		loose.Add(dir, u.Key)
+		loose.Add(ssa.UnitBase(fs, dir), u.Key)
+		// Only the closest go.mod owns this directory, even at the root.
+		for parent := dir; ; parent = path.Dir(parent) {
+			if name, found := roots[parent]; found {
+				if name != "" {
+					rel, _ := ssa.RelativeUnitPath(parent, dir)
+					byModule.Add(path.Join(name, rel), u.Key)
+					loose.Add(rel, u.Key)
+				}
+				break
+			}
+			if parent == "." || parent == "/" || parent == "" {
+				break
+			}
+		}
+	}
+	if rootName != "" && packages.Values()[rootName] == rootKey {
+		loose.Add(rootName, rootKey)
+	}
+	modules, aliases := byModule.Values(), loose.Values()
+	return func(from, raw string) string {
+		if key := modules[raw]; key != "" {
+			return key
+		}
+		// Inside a declared module a missing path must not fall through to
+		// a nested module or another package with the same last component.
+		for prefix := raw; prefix != ""; {
+			if names[prefix] {
+				return ""
+			}
+			i := strings.LastIndexByte(prefix, '/')
+			if i < 0 {
+				break
+			}
+			prefix = prefix[:i]
+		}
+		// In a source tree without module metadata, search the importer's
+		// ancestors first. A basename can be shared by unrelated packages.
+		if candidates := vendored[raw]; len(candidates) > 0 {
+			for dir := ssa.CleanUnitPath(fs, from); ; dir = path.Dir(dir) {
+				if key := candidates[dir]; key != "" {
+					return key
+				}
+				if dir == "." || dir == "/" {
+					break
+				}
+			}
+		}
+		// Source roots without matching module metadata may use aliases.
+		for raw != "" {
+			if key := aliases[raw]; key != "" {
+				return key
+			}
+			_, raw, _ = strings.Cut(raw, "/")
+		}
+		return ""
+	}, modules
 }
 
-func scanGoModulePath(src string) string {
-	match := goModuleRe.FindStringSubmatch(src)
-	if len(match) < 2 {
-		return ""
+// Package clauses name identifiers in source. Two directories can declare
+// the same identifier. A project library also needs its directory identity
+// for import binding, lazy body ownership and package storage.
+type unitPackages struct {
+	declared map[string]string
+	imports  map[string]string
+}
+
+func sourcePackageName(name string) string {
+	id, _, _ := strings.Cut(name, "@")
+	return id
+}
+
+// Preserve the public name when it already identifies one library.
+// The separator cannot occur in a Go identifier. Strip it first so that
+// planning a second time on the same unit objects is idempotent.
+func (s *SSABuilder) indexPackages(units []*ssa.CompileUnit) {
+	counts := make(map[string]int)
+	for _, u := range units {
+		if u == nil {
+			continue
+		}
+		if u.LibraryName != "" {
+			counts[sourcePackageName(u.LibraryName)]++
+		}
+		for _, n := range u.LibraryNames {
+			counts[sourcePackageName(n)]++
+		}
 	}
-	return strings.Trim(strings.TrimSpace(match[1]), `"'`)
+	s.unitPackages = make(map[string]*unitPackages)
+	for _, u := range units {
+		if u == nil {
+			continue
+		}
+		naming := &unitPackages{}
+		qualify := func(original string) string {
+			name := sourcePackageName(original)
+			if name == "" || counts[name] <= 1 {
+				return name
+			}
+			if naming.declared == nil {
+				naming.declared = make(map[string]string)
+			}
+			id := name + "@" + u.Key
+			naming.declared[name] = id
+			return id
+		}
+		u.LibraryName = qualify(u.LibraryName)
+		for i, name := range u.LibraryNames {
+			u.LibraryNames[i] = qualify(name)
+		}
+		s.unitPackages[u.Key] = naming
+	}
+}
+
+func (n *unitPackages) addImport(path, name string) {
+	if n == nil || name == "" {
+		return
+	}
+	if n.imports == nil {
+		n.imports = make(map[string]string)
+	}
+	n.imports[path] = name
+}
+
+func (b *astbuilder) importLibrary(path string) string {
+	if b.packages != nil {
+		if id := b.packages.imports[path]; id != "" {
+			return id
+		}
+	}
+	return b.importedNames[path]
 }

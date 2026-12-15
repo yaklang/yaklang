@@ -64,7 +64,7 @@ type Range struct {
 func (r *Range) Clone() *Range {
 	clone := r.CloneOffsets()
 	if clone != nil && clone.text == "" && clone.editor != nil {
-		clone.text = clone.editor.GetTextFromRange(clone)
+		clone.text = clone.editor.rangeText(clone)
 	}
 	return clone
 }
@@ -219,7 +219,7 @@ func (p *Range) GetText() string {
 		log.Warn("range.editor is nil")
 		return ""
 	}
-	text := p.editor.GetTextFromRange(p)
+	text := p.editor.rangeText(p)
 	if text != "" {
 		p.text = text
 	}

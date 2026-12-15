@@ -19,7 +19,7 @@ func init() {
 	bind(PHPParserRULE_namespaceDeclaration, antlr.ATNStateStarLoopEntry, 2, 2)
 	bind(PHPParserRULE_namespaceStatement, antlr.ATNStateBlockStart, 6, 1)
 	bind(PHPParserRULE_innerStatementList, antlr.ATNStateStarLoopEntry, 2, 1)
-	bind(PHPParserRULE_innerStatement, antlr.ATNStateBlockStart, 3, 1)
+	bind(PHPParserRULE_innerStatement, antlr.ATNStateBlockStart, 4, 1)
 	bind(PHPParserRULE_statement, antlr.ATNStateBlockStart, 23, 1)
 	bind(PHPParserRULE_ifStatement, antlr.ATNStateStarLoopEntry, 2, 2)
 	bind(PHPParserRULE_ifStatement, antlr.ATNStateBlockStart, 2, 3)
@@ -83,7 +83,10 @@ func (p *PHPParser) SetFastPrediction(enabled bool) {
 // Decisions are identified by their rule and topology, not generated indices.
 func (p *PHPParser) AdaptivePredict(base *antlr.BaseParser, input antlr.TokenStream, decision int, ctx antlr.ParserRuleContext) int {
 	interpreter := p.GetInterpreter()
-	if !p.disableFastPrediction && interpreter.GetPredictionMode() != antlr.PredictionModeLLExactAmbigDetection && predictionDispatch[decision] != 0 && !reservesSuffix(ctx) {
+	// Prefix shortcuts assume well-formed input. On the recovery path let
+	// the full ATN pick the diagnostic location and resynchronization point.
+	strategy, ok := p.GetErrorHandler().(interface{ BailsOnSyntaxError() bool })
+	if !p.disableFastPrediction && ok && strategy.BailsOnSyntaxError() && interpreter.GetPredictionMode() != antlr.PredictionModeLLExactAmbigDetection && predictionDispatch[decision] != 0 && !reservesSuffix(ctx) {
 		state := p.GetATN().DecisionToState[decision]
 		if alt := p.predictPrefix(input, state, ctx); alt != 0 {
 			return alt
@@ -160,7 +163,7 @@ func (p *PHPParser) predictPrefix(input antlr.TokenStream, state antlr.DecisionS
 			}
 		}
 	case PHPParserRULE_innerStatement:
-		if alternatives == 3 {
+		if alternatives == 4 {
 			if isPHPStatementStart(token) {
 				return 1
 			}
@@ -169,6 +172,8 @@ func (p *PHPParser) predictPrefix(input antlr.TokenStream, state antlr.DecisionS
 				return 2
 			case 4:
 				return 3
+			case 6:
+				return 4
 			case 7:
 				return 1
 			}
@@ -1151,4 +1156,30 @@ func anonymousClassPrefixComplete(input antlr.TokenStream) bool {
 	}
 	end, ok := skipBalancedPrefix(input, offset)
 	return ok && isPrimaryBoundary(input.LA(end))
+}
+
+// CanSpecifyImportKind allows per-entry function/const imports only when
+// the enclosing grouped import has no kind of its own.
+func (p *PHPParser) CanSpecifyImportKind() bool {
+	for node := p.GetParserRuleContext().GetParent(); node != nil; node = node.GetParent() {
+		if decl, ok := node.(*UseDeclarationContext); ok {
+			return decl.GetOpmode() == nil
+		}
+	}
+	return true
+}
+
+// IsMemberInitializer keeps class and enum constants separate from global
+// constant declarations, whose names have stricter keyword restrictions.
+func (p *PHPParser) IsMemberInitializer() bool {
+	for node := p.GetParserRuleContext(); node != nil; {
+		switch node.(type) {
+		case *ConstContext, *EnumItemContext:
+			return true
+		case *GlobalConstantDeclarationContext:
+			return false
+		}
+		node, _ = node.GetParent().(antlr.ParserRuleContext)
+	}
+	return false
 }

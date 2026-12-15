@@ -21,6 +21,7 @@ func CreateBuilder() ssa.Builder {
 	builder := &SSABuilder{PreHandlerBase: ssa.NewPreHandlerBase()}
 	builder.WithLanguageConfigOpts(
 		ssa.WithLanguageConfigBind(true),
+		ssa.WithLanguageConfigSupportClass(true),
 		ssa.WithLanguageConfigVirtualImport(true),
 		ssa.WithLanguageBuilder(builder),
 	)
@@ -43,13 +44,8 @@ func (s *SSABuilder) GetLanguage() ssaconfig.Language {
 	return ssaconfig.SCALA
 }
 
-// CompileUnitDependencyGraphComplete reports false: scala2ssa has no
-// package/import graph, and a JVM classpath is resolved outside the scanned
-// tree, so reachability cannot be computed without guessing.
-//
-// TODO(entry-reachability): derive package units and import edges the way
-// java2ssa does, then return true. Until then the engine compiles every Scala
-// unit even when entry files are set.
+// The source dependencies are scheduling hints. Imports can also depend
+// on external classpaths, so reachability pruning remains disabled.
 func (*SSABuilder) CompileUnitDependencyGraphComplete() bool { return false }
 
 func (*SSABuilder) GetRuleLanguages() []ssaconfig.Language {
@@ -83,11 +79,20 @@ func (s *SSABuilder) BuildFromAST(raw ssa.FrontAST, builder *ssa.FunctionBuilder
 }
 
 type singleFileBuilder struct {
+	interpolation interpolationState
+	inFunction    bool
+	blockDepth    int
 	*ssa.FunctionBuilder
-	imports            []string
+	pkg                string
+	owner              string
+	definitions        map[int]*ssa.Function
+	symbols            *objectIndex
+	selectors          *importScope
 	classFields        map[string]ssa.Value
 	suppressValueBlock bool
 	indexed            ssa.IndexedCollections
+	shapes             map[int64]valueShape
+	yields             map[int64]yieldValue
 	extensions         *extensionScope
 	parameterTypes     map[int64]string
 }

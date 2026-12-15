@@ -9,19 +9,27 @@ import (
 
 // A comprehension has its own iteration variables. Evaluate each iterable
 // before binding its target, and evaluate the projection after all guards.
-func (b *singleFileBuilder) comprehension(loop pythonparser.IComp_forContext, key, element pythonparser.ITestContext) ssa.Value {
+func (b *singleFileBuilder) comprehension(loop pythonparser.IComp_forContext, key, element pythonparser.ITestContext, star pythonparser.IStar_exprContext) ssa.Value {
+	projection, _ := element.(*pythonparser.TestContext)
+	var spread *pythonparser.ExprContext
+	if star != nil {
+		spread, _ = star.Expr().(*pythonparser.ExprContext)
+	}
+	if projection == nil && spread == nil {
+		path := ""
+		if editor := b.GetEditor(); editor != nil {
+			path = editor.GetUrl()
+		}
+		b.GetProgram().RecordCompileDiagnostic("ast", path, "missing comprehension projection")
+		return b.EmitUndefined("comprehension")
+	}
 	var result ssa.Value
 	if key == nil {
 		result = b.pythonList(nil)
 	} else {
 		result = b.EmitMakeBuildWithType(ssa.NewMapType(ssa.CreateAnyType(), ssa.CreateAnyType()), nil, nil)
 	}
-	project := func() {
-		var k ssa.Value
-		if key != nil {
-			k, _ = b.VisitTest(key.(*pythonparser.TestContext)).(ssa.Value)
-		}
-		value, _ := b.VisitTest(element.(*pythonparser.TestContext)).(ssa.Value)
+	put := func(k, value ssa.Value) {
 		if value == nil {
 			return
 		}
@@ -33,6 +41,40 @@ func (b *singleFileBuilder) comprehension(loop pythonparser.IComp_forContext, ke
 		if k != nil {
 			b.AssignVariable(b.CreateMemberCallVariable(result, k), value)
 		}
+	}
+	// A starred projection (PEP 798) extends the result with the individual
+	// elements, preserving the order of each iterable and the outer guards.
+	remaining := 256
+	project := func() {
+		if spread != nil {
+			iterable, _ := b.VisitExpr(spread).(ssa.Value)
+			if iterable == nil {
+				return
+			}
+			if values, ok := b.extractStaticIterableItems(iterable); ok && len(values) <= remaining {
+				remaining -= len(values)
+				for _, value := range values {
+					put(nil, value)
+				}
+				return
+			}
+			loop := b.CreateLoopBuilder()
+			var value ssa.Value
+			loop.SetCondition(func() ssa.Value {
+				item, _, more := b.EmitNext(iterable, true)
+				value = item
+				return more
+			})
+			loop.SetBody(func() { put(nil, value) })
+			loop.Finish()
+			return
+		}
+		var k ssa.Value
+		if expr, ok := key.(*pythonparser.TestContext); ok {
+			k, _ = b.VisitTest(expr).(ssa.Value)
+		}
+		value, _ := b.VisitTest(projection).(ssa.Value)
+		put(k, value)
 	}
 	b.BuildSyntaxBlock(func() { b.comprehensionFor(loop, project, 256) })
 	return result
@@ -63,27 +105,9 @@ func (b *singleFileBuilder) comprehensionFor(loop pythonparser.IComp_forContext,
 	}
 	b.comprehensionNames = names
 	defer func() { b.comprehensionNames = outer }()
-	items, static := b.extractStaticIterableItems(iterable)
-	if call, ok := ssa.ToCall(iterable); ok {
-		method, _ := call.GetValueById(call.Method)
-		if method != nil && method.GetOpcode() == ssa.SSAOpcodeUndefined && method.GetName() == "range" {
-			start, end, step, ok := parseRangeArgs(ctx.GetText())
-			if ok {
-				static = true
-				for i := start; step > 0 && i < end || step < 0 && i > end; i += step {
-					if len(items) >= budget {
-						static = false
-						break
-					}
-					items = append(items, b.EmitConstInst(i))
-					if step > 0 && i+step < i || step < 0 && i+step > i {
-						break
-					}
-				}
-			}
-		}
-	}
-	if static && len(items) <= budget {
+	items, static := b.staticForItems(iterable, ctx.GetText(), budget)
+	if static {
+
 		for _, item := range items {
 			b.assignLoopTargets(targets, item)
 			b.comprehensionNext(loop.Comp_iter(), project, budget/len(items))

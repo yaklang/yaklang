@@ -1,6 +1,8 @@
 package ssaapi
 
 import (
+	"runtime/debug"
+
 	"errors"
 	"fmt"
 	"sync"
@@ -27,6 +29,7 @@ type prehandleBatchEnv struct {
 	preHandlerFileSet     map[string]struct{}
 	handlerFileSet        map[string]struct{}
 	preHandlerBuildsFiles bool
+	declarationsOnly      bool
 	preHandlerProcess     func()
 	concurrency           int
 	astErrMu              sync.Mutex
@@ -39,6 +42,11 @@ type prehandleBatchEnv struct {
 	// bucket. Worker 0 stays reserved for units that share the application.
 	unitAssign map[string]int
 	workerLoad []int
+
+	// An opt-in serial frontend can use its already parsed file bodies
+	// to order declarations inside a unit. No AST survives the batch.
+	orderer fileBuildOrderer
+	pending []pendingFileBuild
 }
 
 // unitWorkerCounts is the only serial-versus-parallel decision for one batch.
@@ -82,11 +90,18 @@ func (env *prehandleBatchEnv) consume(prefetchedFiles <-chan *ssareducer.FileCon
 	if workers < 1 {
 		workers = 1
 	}
+	if orderer, ok := env.c.LanguageBuilder.(fileBuildOrderer); ok && workers == 1 && len(env.handlerFileSet) > 1 && !env.declarationsOnly && !env.c.hasYakEntryFiles() {
+		env.orderer = orderer
+	}
+	size := 8
+	if debug.SetMemoryLimit(-1) <= 4<<30 && env.c.GetCompileProjectBytes() > 8<<20 {
+		size = 0
+	}
 	queues := make([]chan *ssareducer.FileContent, workers)
 	var wg sync.WaitGroup
 	var canceled atomic.Bool
 	for i := 0; i < workers; i++ {
-		queues[i] = make(chan *ssareducer.FileContent, 8)
+		queues[i] = make(chan *ssareducer.FileContent, size)
 		wg.Add(1)
 		go func(ch <-chan *ssareducer.FileContent) {
 			defer wg.Done()
@@ -120,6 +135,13 @@ func (env *prehandleBatchEnv) consume(prefetchedFiles <-chan *ssareducer.FileCon
 		close(ch)
 	}
 	wg.Wait()
+	if len(env.pending) > 0 {
+		if !canceled.Load() {
+			env.registerOrderedFiles()
+		}
+		clear(env.pending)
+		env.pending = nil
+	}
 	return canceled.Load()
 }
 
@@ -226,7 +248,7 @@ func (env *prehandleBatchEnv) prehandleFile(fileContent *ssareducer.FileContent)
 		ssa.ReleaseASTRoot(fileContent.AST)
 		return
 	}
-	editor := env.prog.CreateEditor(fileContent.Content, fileContent.Path)
+	editor := env.prog.CreateEditor(fileContent.Content, fileContent.Path, !env.declarationsOnly)
 	fileContent.Editor = editor
 	fileContent.Content = nil
 	if fileContent.Err != nil && !unsupportedSyntax {
@@ -263,8 +285,11 @@ func (env *prehandleBatchEnv) prehandleFile(fileContent *ssareducer.FileContent)
 			}
 		}()
 	}
-	if env.preHandlerBuildsFiles {
+	if env.declarationsOnly || env.preHandlerBuildsFiles {
 		ssa.ReleaseASTRoot(fileContent.AST)
+		if env.declarationsOnly {
+			return
+		}
 	}
 	if _, needBuild := env.preHandlerFileSet[fileContent.Path]; needBuild {
 		_, needsCompile := env.handlerFileSet[fileContent.Path]
@@ -272,7 +297,7 @@ func (env *prehandleBatchEnv) prehandleFile(fileContent *ssareducer.FileContent)
 		case needsCompile && fileContent.AST != nil && !env.preHandlerBuildsFiles:
 			ast := fileContent.AST
 			path := fileContent.Path
-			env.prog.RegisterFileBuild(path, editor, unitBuilder, func(fileBuilder *ssa.FunctionBuilder) {
+			build := func(fileBuilder *ssa.FunctionBuilder) {
 				fileBuildStart := time.Now()
 				defer func() {
 					if d := time.Since(fileBuildStart); d > 100*time.Millisecond {
@@ -282,7 +307,14 @@ func (env *prehandleBatchEnv) prehandleFile(fileContent *ssareducer.FileContent)
 				if err := env.c.LanguageBuilder.BuildFromAST(ast, fileBuilder); err != nil {
 					log.Errorf("file build [%s] failed: %v", path, err)
 				}
-			})
+			}
+			if env.orderer == nil {
+				env.prog.RegisterFileBuild(path, editor, unitBuilder, build)
+			} else {
+				env.pending = append(env.pending, pendingFileBuild{unitKey, ast, func() {
+					env.prog.RegisterFileBuild(path, editor, unitBuilder, build)
+				}})
+			}
 		case !needsCompile && fileContent.Editor != nil:
 			if env.c.hasYakEntryFiles() {
 				// CreateEditor already retained this source. An unexecuted
@@ -297,4 +329,136 @@ func (env *prehandleBatchEnv) prehandleFile(fileContent *ssareducer.FileContent)
 		}
 	}
 	fileContent.AST = nil
+}
+
+// Only the provider of a forward edge across a batch boundary needs
+// a declaration pass. A cycle of n units often has just one such edge.
+// Schedule each provider before its first caller, once per project.
+func splitCycleDeclarations(builder ssa.Builder, plan *UnitPlan, batches []compileUnitExecutionBatch) map[int][]*CompileUnit {
+	if len(batches) < 2 || !predeclaresSplitCycles(builder) {
+		return nil
+	}
+	var location map[string]int
+	for i, batch := range batches {
+		if i > 0 && batches[i-1].endSCC == batch.startSCC {
+			location = make(map[string]int, len(plan.Units))
+			break
+		}
+	}
+	if location == nil {
+		return nil
+	}
+	for i, batch := range batches {
+		for _, key := range batch.unitKeys {
+			location[key] = i
+		}
+	}
+	first := make(map[string]int)
+	for _, e := range plan.Edges {
+		caller, ok := location[e.From]
+		if !ok || location[e.To] <= caller {
+			continue
+		}
+		if old, ok := first[e.To]; !ok || old > caller {
+			first[e.To] = caller
+		}
+	}
+	out := make(map[int][]*CompileUnit)
+	for _, batch := range batches {
+		for _, u := range batch.units {
+			if i, ok := first[u.Key]; ok {
+				out[i] = append(out[i], u)
+			}
+		}
+	}
+	return out
+}
+
+// An opted-in frontend has an idempotent, declaration-only pre-handler.
+// The normal pass still owns diagnostics, file registration and builds.
+// Drop each lookahead AST immediately to preserve the build window.
+func (env *prehandleBatchEnv) predeclareSplitCycle(units []*CompileUnit) bool {
+	if len(units) == 0 || env.preHandlerBuildsFiles || env.c.GetCompileAstOnly() {
+		return false
+	}
+	var paths []string
+	lookup := &prehandleBatchEnv{
+		c:                env.c,
+		prog:             env.prog,
+		builder:          env.builder,
+		filesystem:       env.filesystem,
+		fileUnits:        make(map[string]string),
+		declarationsOnly: true,
+	}
+	for _, u := range units {
+		for _, path := range u.Files {
+			if _, ok := env.preHandlerFileSet[path]; !ok {
+				continue
+			}
+			lookup.fileUnits[path] = u.Key
+			paths = append(paths, path)
+		}
+	}
+	if len(paths) == 0 {
+		return false
+	}
+	for file := range env.c.GetFileHandler(env.filesystem, paths, env.preHandlerFileSet) {
+		if file == nil {
+			continue
+		}
+		if env.c.isStop() || file.Err != nil || file.AST == nil {
+			ssa.ReleaseASTRoot(file.AST)
+			file.Release()
+			continue
+		}
+		lookup.prehandleFile(file)
+	}
+	return env.c.isStop()
+}
+
+type fileBuildOrderer interface {
+	// FileBuildOrder returns the input indices in build order.
+	// A nil result preserves the normal file order.
+	FileBuildOrder([]ssa.FrontAST) []int
+}
+
+type pendingFileBuild struct {
+	unitKey  string
+	ast      ssa.FrontAST
+	register func()
+}
+
+// Parsing delivers each unit contiguously, in dependency order. Reorder
+// only file bodies within one unit, never includes, entries or other units.
+func (env *prehandleBatchEnv) registerOrderedFiles() {
+	for pending := env.pending; len(pending) > 0; {
+		unit := pending[0].unitKey
+		n := 1
+		for n < len(pending) && pending[n].unitKey == unit {
+			n++
+		}
+		files := pending[:n]
+		pending = pending[n:]
+		var order []int
+		if n > 1 {
+			trees := make([]ssa.FrontAST, n)
+			for i, f := range files {
+				trees[i] = f.ast
+			}
+			order = env.orderer.FileBuildOrder(trees)
+		}
+		env.prog.BeginCompileUnit(unit)
+		for _, i := range order {
+			if i >= 0 && i < n && files[i].register != nil {
+				files[i].register()
+				files[i].register = nil
+			}
+		}
+		for _, file := range files {
+			if file.register != nil {
+				file.register()
+			}
+		}
+		env.prog.EndCompileUnit()
+	}
 }

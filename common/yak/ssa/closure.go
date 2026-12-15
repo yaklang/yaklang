@@ -1,6 +1,7 @@
 package ssa
 
 import (
+	"sort"
 	"strings"
 
 	"github.com/samber/lo"
@@ -25,7 +26,10 @@ func SwitchSideEffectKind(kind string) SideEffectKind {
 }
 
 func (s *FunctionType) SetFreeValue(fv map[*Variable]*Parameter) {
-	s.FreeValue = lo.MapToSlice(fv, func(name *Variable, para *Parameter) *Parameter { return para })
+	s.FreeValue = lo.Values(fv)
+	// The caller may materialize another capture when it binds a parameter.
+	// Process them in declaration order, including same-name versions.
+	sort.Slice(s.FreeValue, func(i, j int) bool { return s.FreeValue[i].GetId() < s.FreeValue[j].GetId() })
 }
 
 // FunctionSideEffect is a side-effect in a closure
@@ -37,8 +41,11 @@ type FunctionSideEffect struct {
 	// Scope *Scope
 	Variable *Variable
 
-	forceCreate bool
-	Kind        SideEffectKind
+	// Block scopes may be released or rebuilt before the caller is built.
+	lexicalScopes []string
+	forceCreate   bool
+	storeOrder    int
+	Kind          SideEffectKind
 
 	*parameterMemberInner
 }
@@ -58,25 +65,26 @@ type FunctionSideEffectSite struct {
 func (f *Function) AddForceSideEffect(variable *Variable, value Value, index int, kind SideEffectKind) {
 	defer f.markPersistenceDirty()
 	if variable.IsMemberCall() {
-		if para, ok := ToParameter(variable.object); ok {
+		obj, memberKey := variable.memberOperands()
+		if para, ok := ToParameter(obj); ok {
 			f.SideEffects = append(f.SideEffects, &FunctionSideEffect{
 				Name:                 variable.GetName(),
-				VerboseName:          getMemberVerboseName(variable.object, variable.key),
+				VerboseName:          getMemberVerboseName(obj, memberKey),
 				Modify:               value.GetId(),
 				Variable:             variable,
 				forceCreate:          false,
 				Kind:                 kind,
-				parameterMemberInner: newParameterMember(para, variable.key),
+				parameterMemberInner: newParameterMember(para, memberKey),
 			})
-		} else if param, ok := ToParameterMember(variable.object); ok {
+		} else if param, ok := ToParameterMember(obj); ok {
 			f.SideEffects = append(f.SideEffects, &FunctionSideEffect{
 				Name:                 variable.GetName(),
-				VerboseName:          getMemberVerboseName(variable.object, variable.key),
+				VerboseName:          getMemberVerboseName(obj, memberKey),
 				Modify:               value.GetId(),
 				Variable:             variable,
 				forceCreate:          false,
 				Kind:                 kind,
-				parameterMemberInner: newMoreParameterMember(param, variable.key),
+				parameterMemberInner: newMoreParameterMember(param, memberKey),
 			})
 		}
 	} else {
@@ -131,6 +139,7 @@ func (f *Function) AddSideEffect(variable *Variable, v Value) {
 
 func (f *FunctionBuilder) CheckMemberSideEffect(variable *Variable, v Value) {
 	defer f.Function.markPersistenceDirty()
+	obj, memberKey := variable.memberOperands()
 	var bind *Variable = variable
 
 	if f.builder == nil {
@@ -143,7 +152,7 @@ func (f *FunctionBuilder) CheckMemberSideEffect(variable *Variable, v Value) {
 		if find := ReadVariableFromScopeAndParent(parentScope, variable.GetName()); find != nil {
 			bind = find
 			break
-		} else if obj := variable.object; obj != nil {
+		} else if obj != nil {
 			if find := ReadVariableFromScopeAndParent(parentScope, obj.GetName()); find != nil {
 				bind = find
 				break
@@ -153,15 +162,25 @@ func (f *FunctionBuilder) CheckMemberSideEffect(variable *Variable, v Value) {
 
 	if variable.IsMemberCall() {
 		// if name is member call, it's modify parameter field
-		if para, ok := ToParameter(variable.object); ok {
+		if para, ok := ToParameter(obj); ok {
 			sideEffect := &FunctionSideEffect{
 				Name:                 variable.GetName(),
-				VerboseName:          getMemberVerboseName(variable.object, variable.key),
+				VerboseName:          getMemberVerboseName(obj, memberKey),
 				Modify:               v.GetId(),
 				Variable:             bind,
 				forceCreate:          false,
 				Kind:                 NormalSideEffect,
-				parameterMemberInner: newParameterMember(para, variable.key),
+				parameterMemberInner: newParameterMember(para, memberKey),
+			}
+			// A store through a reference updates the caller's pointee.
+			// Keep the reference itself usable by later reads and forwards.
+			if key, ok := ToConstInst(memberKey); ok && key.ConstType == ConstTypePlaceholder && key.GetRawValue() == "@value" &&
+				!para.IsFreeValue && para.GetType() != nil && para.GetType().GetTypeKind() == PointerKind {
+				modified, _ := normalizeReturnedMemberEffect(v)
+				sideEffect.Modify = modified.GetId()
+				sideEffect.Kind = PointerSideEffect
+				sideEffect.forceCreate = true
+				sideEffect.parameterMemberInner = &parameterMemberInner{MemberCallKind: ParameterCall, MemberCallObjectIndex: para.FormalParameterIndex}
 			}
 			f.SideEffects = append(f.SideEffects, sideEffect)
 
@@ -173,15 +192,15 @@ func (f *FunctionBuilder) CheckMemberSideEffect(variable *Variable, v Value) {
 			return
 		}
 
-		if paramMember, ok := ToParameterMember(variable.object); ok {
+		if paramMember, ok := ToParameterMember(obj); ok {
 			f.SideEffects = append(f.SideEffects, &FunctionSideEffect{
 				Name:                 variable.GetName(),
-				VerboseName:          getMemberVerboseName(variable.object, variable.key),
+				VerboseName:          getMemberVerboseName(obj, memberKey),
 				Modify:               v.GetId(),
 				Variable:             bind,
 				forceCreate:          false,
 				Kind:                 NormalSideEffect,
-				parameterMemberInner: newMoreParameterMember(paramMember, variable.key),
+				parameterMemberInner: newMoreParameterMember(paramMember, memberKey),
 			})
 		}
 	}
@@ -197,7 +216,7 @@ func (s *FunctionType) SetSideEffect(se []*FunctionSideEffect) {
 func getActualKeyFromCall(c *Call, key Value) Value {
 	if param, ok := ToParameter(key); ok && !param.IsFreeValue {
 		// 从 c.Args 中获取实际的参数值
-		if param.FormalParameterIndex < len(c.Args) {
+		if param.FormalParameterIndex >= 0 && param.FormalParameterIndex < len(c.Args) {
 			if argVal, ok := c.GetValueById(c.Args[param.FormalParameterIndex]); ok && argVal != nil {
 				return argVal
 			}
@@ -244,7 +263,7 @@ func computeActualVerboseName(c *Call, se *FunctionSideEffect) string {
 
 func isCallerVisibleMemberSideEffectKind(kind ParameterMemberCallKind) bool {
 	switch kind {
-	case ParameterMemberCall, CallMemberCall:
+	case ParameterMemberCall, MoreParameterMember, CallMemberCall:
 		return true
 	default:
 		return false
@@ -261,6 +280,26 @@ func shouldBindSideEffectInCurrentScope(se *FunctionSideEffect, lexicalVar, bind
 	return lexicalVar.GetCaptured() == bindVariable.GetCaptured()
 }
 
+// Only lexical writes need to check shadowing. Argument and result
+// fields are resolved at the call site.
+func (se *FunctionSideEffect) canApplyLexicalEffect(current ScopeIF, modify Value) bool {
+	local := GetFristLocalVariableFromScopeAndParent(current, se.Name)
+	if se.Modify == modify.GetId() && len(se.lexicalScopes) != 0 {
+		if local == nil || local.GetScope() == nil {
+			return true
+		}
+		name := local.GetScope().GetScopeName()
+		for _, scope := range se.lexicalScopes {
+			if scope == name {
+				return false
+			}
+		}
+		return true
+	}
+	block := modify.GetBlock()
+	return block != nil && block.ScopeTable != nil && (local == nil || !block.ScopeTable.IsSameOrSubScope(local.GetScope()))
+}
+
 func handleSideEffect(c *Call, funcTyp *FunctionType, buildPointer bool) {
 	defer c.markPersistenceDirty()
 	currentScope := c.GetBlock().ScopeTable
@@ -273,7 +312,15 @@ func handleSideEffect(c *Call, funcTyp *FunctionType, buildPointer bool) {
 		return
 	}
 
-	for _, se := range funcTyp.SideEffects {
+	for _, template := range funcTyp.SideEffects {
+		if template == nil {
+			continue
+		}
+		// Applying an effect binds its name and variable to this call.
+		// Never overwrite the shared function signature.
+		local := *template
+		se := &local
+
 		if se.Kind == NormalSideEffect && buildPointer {
 			continue
 		}
@@ -285,49 +332,49 @@ func handleSideEffect(c *Call, funcTyp *FunctionType, buildPointer bool) {
 		if !ok || utils.IsNil(modify) {
 			continue
 		}
-		if modify.GetBlock() == nil || modify.GetBlock().ScopeTable == nil {
-			log.Warnf("[ssa.handleSideEffect] skip side effect %s: modify value missing block scope", se.Name)
-			continue
-		}
-		if p, ok := ToParameter(modify); ok && !p.IsFreeValue {
-			if p.FormalParameterIndex < len(c.Args) {
+		// Resolve one formal in this activation. Its actual may itself
+		// be a caller parameter or a member of a caller parameter.
+		pointee := se.isPointee()
+		if capture, ok := ToFreeValue(modify); ok && pointee {
+			if id := c.Binding[capture.GetName()]; id > 0 {
+				if actual, found := c.GetValueById(id); found && !utils.IsNil(actual) {
+					modify = actual
+				}
+			}
+		} else if p, ok := ToParameter(modify); ok && !p.IsFreeValue {
+			if p.FormalParameterIndex >= 0 && p.FormalParameterIndex < len(c.Args) {
 				id := c.Args[p.FormalParameterIndex]
 				if id > 0 && se.Kind == PointerSideEffect {
 					if v, ok := c.GetValueById(id); ok && !utils.IsNil(v) {
 						modify = v
-						if modify.GetBlock() == nil || modify.GetBlock().ScopeTable == nil {
-							log.Warnf("[ssa.handleSideEffect] skip pointer side effect %s: resolved modify value missing block", se.Name)
-							continue
-						}
 					} else {
 						log.Warnf("[ssa.handleSideEffect] skip pointer side effect %s: actual argument missing", se.Name)
 						continue
 					}
 				}
 			}
-		}
-		if pm, ok := ToParameterMember(modify); ok && se.Kind == PointerSideEffect {
+		} else if pm, ok := ToParameterMember(modify); ok && se.Kind == PointerSideEffect {
 			if v, ok := pm.GetActualCallParam(c); ok && !utils.IsNil(v) {
 				modify = v
-				if modify.GetBlock() == nil || modify.GetBlock().ScopeTable == nil {
-					log.Warnf("[ssa.handleSideEffect] skip pointer member side effect %s: resolved modify value missing block", se.Name)
-					continue
-				}
 			}
 		}
 
 		var variable *Variable
+		var targetID int
 		if _, ok := ToFunction(modify); ok {
 			continue
 		}
-		modifyScope := modify.GetBlock().ScopeTable
 
-		switch se.MemberCallKind {
+		access := se.MemberCallKind
+		if pointee {
+			// Both captured and explicit pointer arguments designate a storage
+			// location. The binding is resolved for this invocation.
+			access = ParameterCall
+		}
+		switch access {
 		case NoMemberCall:
-			if ret := GetFristLocalVariableFromScopeAndParent(currentScope, se.Name); ret != nil {
-				if modifyScope.IsSameOrSubScope(ret.GetScope()) {
-					continue
-				}
+			if !se.canApplyLexicalEffect(currentScope, modify) {
+				continue
 			}
 			variable = builder.CreateVariableForce(se.Name)
 		case ParameterCall:
@@ -339,16 +386,27 @@ func handleSideEffect(c *Call, funcTyp *FunctionType, buildPointer bool) {
 			if utils.IsNil(modify) {
 				modify = v
 			}
-			if modify.GetBlock() == nil || modify.GetBlock().ScopeTable == nil {
-				log.Warnf("[ssa.handleSideEffect] skip parameter side effect %s: modify value missing block scope", se.Name)
-				continue
+			if pointee {
+				v = builder.pointerStorage(v)
+				if variable = builder.CreateParameterPointee(v); variable != nil {
+					se.Name = variable.GetName()
+					break
+				}
 			}
 			if v.GetType() != nil && v.GetType().GetTypeKind() == PointerKind {
-				se.Name = builder.GetOriginPointerName(v)
-				if se.Kind == PointerSideEffect &&
+				if p, ok := ToParameter(v); ok && !p.IsFreeValue && se.Kind == PointerSideEffect {
+					variable = builder.CreateMemberCallVariable(p, builder.EmitConstInstPlaceholder("@value"))
+					if variable == nil {
+						continue
+					}
+					se.Name = variable.GetName()
+					break
+				}
+				se.Name, targetID = builder.originPointerTarget(v)
+				if !pointee && se.Kind == PointerSideEffect &&
 					!utils.IsNil(modify) && modify.GetType() != nil && modify.GetType().GetTypeKind() != PointerKind {
 					if deref := builder.GetOriginValue(v); !utils.IsNil(deref) && deref.GetType() != nil && deref.GetType().GetTypeKind() == PointerKind {
-						se.Name = builder.GetOriginPointerName(deref)
+						se.Name, targetID = builder.originPointerTarget(deref)
 					}
 				}
 			} else {
@@ -363,8 +421,12 @@ func handleSideEffect(c *Call, funcTyp *FunctionType, buildPointer bool) {
 			if v := currentScope.ReadVariable(se.Name); v != nil {
 				se.Variable = v.(*Variable)
 			}
-			variable = builder.CreateVariableForce(se.Name)
-		case ParameterMemberCall:
+			if targetID > 0 && se.Kind == PointerSideEffect {
+				variable = builder.CreateVariableGlobalIndex(se.Name, targetID)
+			} else {
+				variable = builder.CreateVariableForce(se.Name)
+			}
+		case ParameterMemberCall, MoreParameterMember:
 			obj, ok := se.GetActualParam(c)
 			if !ok {
 				log.Warnf("[ssa.handleSideEffect] skip parameter member %s: object missing", se.Name)
@@ -372,10 +434,6 @@ func handleSideEffect(c *Call, funcTyp *FunctionType, buildPointer bool) {
 			}
 			if utils.IsNil(modify) {
 				modify = obj
-			}
-			if modify.GetBlock() == nil || modify.GetBlock().ScopeTable == nil {
-				log.Warnf("[ssa.handleSideEffect] skip parameter member %s: modify value missing block scope", se.Name)
-				continue
 			}
 			if obj.GetType() != nil && obj.GetType().GetTypeKind() == PointerKind {
 				obj = builder.GetOriginValue(obj)
@@ -397,10 +455,6 @@ func handleSideEffect(c *Call, funcTyp *FunctionType, buildPointer bool) {
 			if utils.IsNil(modify) {
 				modify = obj
 			}
-			if modify.GetBlock() == nil || modify.GetBlock().ScopeTable == nil {
-				log.Warnf("[ssa.handleSideEffect] skip call member %s: modify value missing block scope", se.Name)
-				continue
-			}
 			if obj.GetType() != nil && obj.GetType().GetTypeKind() == PointerKind {
 				obj = builder.GetOriginValue(obj)
 			}
@@ -421,10 +475,6 @@ func handleSideEffect(c *Call, funcTyp *FunctionType, buildPointer bool) {
 			if utils.IsNil(modify) {
 				modify = obj
 			}
-			if modify.GetBlock() == nil || modify.GetBlock().ScopeTable == nil {
-				log.Warnf("[ssa.handleSideEffect] skip default member %s: modify value missing block scope", se.Name)
-				continue
-			}
 			if obj.GetType() != nil && obj.GetType().GetTypeKind() == PointerKind {
 				obj = builder.GetOriginValue(obj)
 			}
@@ -442,10 +492,7 @@ func handleSideEffect(c *Call, funcTyp *FunctionType, buildPointer bool) {
 			log.Warnf("[ssa.handleSideEffect] skip side effect %s: variable creation failed", se.Name)
 			continue
 		}
-		if variable == nil {
-			log.Debugf("[ssa.handleSideEffectBind] skip side effect %s: variable creation failed", se.Name)
-			continue
-		}
+
 		if se.Kind == PointerSideEffect && se.MemberCallKind == CallMemberCall {
 			// 直接把实参绑定到成员变量上可以获得确定值（$this->a++ => 2）。
 			// 但若该实参已经属于另一个对象（例如 $_GET[1] 是 $_GET 的成员），
@@ -472,12 +519,15 @@ func handleSideEffect(c *Call, funcTyp *FunctionType, buildPointer bool) {
 			// TODO: handle side effect in loop scope,
 			// will replace value in scope and create new phi
 			sideEffect = builder.SwitchFreevalueInSideEffect(se.Name, sideEffect)
-			if v := ReadVariableFromScopeAndParent(currentScope, se.Name); v != nil {
+			indirect := targetID > 0 && se.Kind == PointerSideEffect && variable.GetCaptured() != nil && variable.GetCaptured().GetGlobalIndex() == targetID
+			if v := ReadVariableFromScopeAndParent(currentScope, se.Name); v != nil && !indirect {
 				variable.SetCaptured(v)
 			}
 
 			builder.AssignVariable(variable, sideEffect)
-
+			if indirect {
+				variable.SetCross(true)
+			}
 			// 计算实际的 VerboseName（使用调用时的实际参数值）
 			actualVerboseName := computeActualVerboseName(c, se)
 			if strings.Contains(actualVerboseName, "this") {
@@ -504,38 +554,35 @@ func handleSideEffectBind(c *Call, funcTyp *FunctionType) {
 		return
 	}
 
-	for _, se := range funcTyp.SideEffects {
-		if se.Kind == PointerSideEffect {
+	for _, template := range funcTyp.SideEffects {
+		if template == nil || template.Kind == PointerSideEffect {
 			continue
 		}
+		local := *template
+		se := &local
 
 		modify, ok := c.GetValueById(se.Modify)
 		if !ok || utils.IsNil(modify) {
 			continue
 		}
-		if modify.GetBlock() == nil || modify.GetBlock().ScopeTable == nil {
-			log.Debugf("[ssa.handleSideEffectBind] skip side effect %s: modify value missing block scope", se.Name)
-			continue
+		if strings.HasPrefix(se.Name, packagePrefix) {
+			modify = c.packageStoreValue(modify)
+			if p, ok := ToParameter(modify); ok && p.IsPackageInput() && p.GetName() == se.Name {
+				continue
+			}
 		}
-		var variable, bindVariable *Variable
-		var bindScope, modifyScope ScopeIF
-		if se.Variable != nil {
-			bindScope = se.Variable.GetScope()
-			bindVariable = se.Variable
-		} else {
-			bindScope = currentScope
-		}
-		modifyScope = modify.GetBlock().ScopeTable
-		_ = modifyScope
-		_ = bindScope
+		var variable *Variable
+		bindVariable := se.Variable
 
 		// is object
 		switch se.MemberCallKind {
 		case NoMemberCall:
-			if ret := GetFristLocalVariableFromScopeAndParent(currentScope, se.Name); ret != nil {
-				if modifyScope.IsSameOrSubScope(ret.GetScope()) {
-					continue
-				}
+			// A package slot is qualified by its declaring program and cannot
+			// be shadowed by lexical variables in the caller. Resolving a constant
+			// condition can select a definition in a completed unit whose scope
+			// has already been released.
+			if !strings.HasPrefix(se.Name, packagePrefix) && !se.canApplyLexicalEffect(currentScope, modify) {
+				continue
 			}
 			variable = builder.CreateVariableForce(se.Name)
 		case ParameterCall:
@@ -546,10 +593,6 @@ func handleSideEffectBind(c *Call, funcTyp *FunctionType) {
 			}
 			if utils.IsNil(modify) {
 				modify = v
-			}
-			if modify.GetBlock() == nil || modify.GetBlock().ScopeTable == nil {
-				log.Debugf("[ssa.handleSideEffectBind] skip parameter side effect %s: modify value missing block", se.Name)
-				continue
 			}
 			if v.GetType() != nil && v.GetType().GetTypeKind() == PointerKind {
 				se.Name = builder.GetOriginPointerName(v)
@@ -566,7 +609,7 @@ func handleSideEffectBind(c *Call, funcTyp *FunctionType) {
 				se.Variable = v.(*Variable)
 			}
 			variable = builder.CreateVariableForce(se.Name)
-		case ParameterMemberCall:
+		case ParameterMemberCall, MoreParameterMember:
 			obj, ok := se.GetActualParam(c)
 			if !ok {
 				log.Debugf("[ssa.handleSideEffectBind] skip parameter member %s: object missing", se.Name)
@@ -574,10 +617,6 @@ func handleSideEffectBind(c *Call, funcTyp *FunctionType) {
 			}
 			if utils.IsNil(modify) {
 				modify = obj
-			}
-			if modify.GetBlock() == nil || modify.GetBlock().ScopeTable == nil {
-				log.Debugf("[ssa.handleSideEffectBind] skip parameter member %s: modify value missing block", se.Name)
-				continue
 			}
 			if obj.GetType() != nil && obj.GetType().GetTypeKind() == PointerKind {
 				obj = builder.GetOriginValue(obj)
@@ -599,10 +638,6 @@ func handleSideEffectBind(c *Call, funcTyp *FunctionType) {
 			if utils.IsNil(modify) {
 				modify = obj
 			}
-			if modify.GetBlock() == nil || modify.GetBlock().ScopeTable == nil {
-				log.Debugf("[ssa.handleSideEffectBind] skip call member %s: modify value missing block", se.Name)
-				continue
-			}
 			if obj.GetType() != nil && obj.GetType().GetTypeKind() == PointerKind {
 				obj = builder.GetOriginValue(obj)
 			}
@@ -615,7 +650,7 @@ func handleSideEffectBind(c *Call, funcTyp *FunctionType) {
 				continue
 			}
 			if p, ok := ToParameter(modify); ok {
-				if len(c.Args) > p.FormalParameterIndex {
+				if p.FormalParameterIndex >= 0 && len(c.Args) > p.FormalParameterIndex {
 					if arg, ok := c.GetValueById(c.Args[p.FormalParameterIndex]); ok && arg != nil {
 						Point(modify, arg)
 					}
@@ -629,10 +664,6 @@ func handleSideEffectBind(c *Call, funcTyp *FunctionType) {
 			}
 			if utils.IsNil(modify) {
 				modify = obj
-			}
-			if modify.GetBlock() == nil || modify.GetBlock().ScopeTable == nil {
-				log.Debugf("[ssa.handleSideEffectBind] skip default member %s: modify value missing block", se.Name)
-				continue
 			}
 			if obj.GetType() != nil && obj.GetType().GetTypeKind() == PointerKind {
 				obj = builder.GetOriginValue(obj)
@@ -667,10 +698,18 @@ func handleSideEffectBind(c *Call, funcTyp *FunctionType) {
 				// TODO: handle side effect in loop scope,
 				// will replace value in scope and create new phi
 				sideEffect = builder.SwitchFreevalueInSideEffect(se.Name, sideEffect)
-				if se.Variable != nil {
+				// A parameter member writes the caller's slot. Capturing the
+				// callee's variable here loses that assignment at the next join.
+				if se.Variable != nil && !strings.HasPrefix(se.Name, packagePrefix) && !isCallerVisibleMemberSideEffectKind(se.MemberCallKind) {
 					variable.SetCaptured(se.Variable)
 				}
-				builder.AssignVariable(variable, sideEffect)
+				var assigned Value = sideEffect
+				if sideEffect.IsPackageWrite() {
+					if record := c.publishedRecord(builder, modify); !utils.IsNil(record) {
+						assigned = record
+					}
+				}
+				builder.AssignVariable(variable, assigned)
 				sideEffect.SetVerboseName(actualVerboseName)
 				if c.SideEffectValue == nil {
 					c.SideEffectValue = make(map[string]int64)
@@ -723,7 +762,8 @@ func handleSideEffectBind(c *Call, funcTyp *FunctionType) {
 				return ret
 			}
 
-			if _, ok := modify.(*Parameter); ok {
+			// A parameter may already be a lazy row after a unit spill.
+			if modify.IsParameter() || strings.HasPrefix(se.Name, packagePrefix) {
 				assignSideEffectInCurrentScope()
 				continue
 			}
@@ -1039,6 +1079,9 @@ func handleArgumentFunctionSideEffect(c *Call, calleeFuncTyp *FunctionType) {
 				}
 			}
 
+			if strings.HasPrefix(se.Name, packagePrefix) {
+				modify = c.callbackStore(calleeFunc, argFunc, i, modify)
+			}
 			// The write targets a member of a captured free variable
 			// (`params.file_count` inside a callback that the holder received). The
 			// caller reads the member cell `#<objectID>.<field>`, so resolve the

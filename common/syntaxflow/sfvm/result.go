@@ -66,17 +66,35 @@ func (s *SFFrameResult) SymbolInstructionKeys(name string) map[InstructionKey]st
 	defer s.symbolIDMu.Unlock()
 	return s.symbolKeyCache.getOrBuild(name, func() map[InstructionKey]struct{} {
 		values, _ := s.SymbolTable.Get(name)
-		if len(values) == 0 {
-			return nil
-		}
-		keys := make(map[InstructionKey]struct{}, len(values))
-		for _, value := range values {
-			if key, ok := InstructionKeyOf(value); ok {
-				keys[key] = struct{}{}
-			}
-		}
-		return keys
+		return instructionKeySet(values)
 	})
+}
+
+// VisibleSymbolInstructionKeys keeps the recursive filter's short path
+// consistent with frame lookup. Only local bindings can be cached by
+// the result, since two independent calls can supply different inputs.
+func (s *SFFrameResult) VisibleSymbolInstructionKeys(name string, c *Config) map[InstructionKey]struct{} {
+	if ids := s.SymbolInstructionKeys(name); len(ids) > 0 || c == nil || s == nil || c.initialContextVars == nil {
+		return ids
+	}
+	if _, ok := s.SymbolTable.Get(name); ok {
+		return nil
+	}
+	values, _ := c.lookupSymbol(name)
+	return instructionKeySet(values)
+}
+
+func instructionKeySet(values Values) map[InstructionKey]struct{} {
+	if len(values) == 0 {
+		return nil
+	}
+	keys := make(map[InstructionKey]struct{}, len(values))
+	for _, value := range values {
+		if key, ok := InstructionKeyOf(value); ok {
+			keys[key] = struct{}{}
+		}
+	}
+	return keys
 }
 
 type symbolSets[K comparable] map[string]map[K]struct{}
@@ -145,7 +163,7 @@ func (s *SFFrameResult) DetachedCopy() *SFFrameResult {
 			return true
 		})
 	}
-	return &SFFrameResult{SymbolTable: symbols, AlertSymbolTable: alerts}
+	return &SFFrameResult{SymbolTable: symbols, AlertSymbolTable: alerts, Errors: append([]string(nil), s.Errors...)}
 }
 
 // NewSFFrameResultAccumulator creates an independent merge target from seed.

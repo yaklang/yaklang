@@ -67,11 +67,13 @@ func emitCompileScale(processCallback func(float64, string, ...any), process flo
 		files = scanResult.PreHandlerTotal
 	}
 	payload := fmt.Sprintf(
-		`ssa-compile-scale:{"total_files":%d,"handler_files":%d,"prehandler_files":%d,"total_bytes":%d}`,
+		`ssa-compile-scale:{"total_files":%d,"handler_files":%d,"prehandler_files":%d,"total_bytes":%d,"excluded_dirs":%d,"excluded_files":%d,"empty_files":%d,"source_files":%d,"planned_files":%d}`,
 		files,
 		scanResult.HandlerTotal,
 		scanResult.PreHandlerTotal,
 		scanResult.HandlerBytes,
+		scanResult.Inputs.ExcludedDirs, scanResult.Inputs.ExcludedFiles, scanResult.Inputs.EmptyFiles,
+		scanResult.Inputs.SourceFiles, scanResult.Inputs.PlannedFiles,
 	)
 	processCallback(process, payload)
 }
@@ -358,6 +360,7 @@ func (c *Config) parseProjectWithFSUnits(
 			defer restoreGC()
 		}
 	}
+	scanResult.Inputs.PlannedFiles = handlerTotal
 	emitCompileScale(processCallback, loadProcess(), scanResult)
 
 	batchMinFiles, batchMinBytes := compileUnitBatchThresholds()
@@ -408,6 +411,7 @@ func (c *Config) parseProjectWithFSUnits(
 	if err != nil {
 		return nil, err
 	}
+	prog.SetCompileInputs(scanResult.Inputs)
 	if language, ok := c.LanguageBuilder.(ssa.ConcurrentUnitBuilder); ok {
 		prog.SetConcurrentUnitBuild(language.SupportsConcurrentUnitBuild())
 	}
@@ -492,6 +496,7 @@ func (c *Config) parseProjectWithFSUnits(
 	prog.SetPreHandler(true)
 	prog.ProcessInfof("unit compile start scc=%d batches=%d", len(plan.Order), len(batches))
 	var structProgAPI *Program
+	declarations := splitCycleDeclarations(c.LanguageBuilder, plan, batches)
 	for batchIndex, batch := range batches {
 		if c.isStop() {
 			return nil, ErrContextCancel
@@ -552,7 +557,7 @@ func (c *Config) parseProjectWithFSUnits(
 			astParseErrSuppressed: astParseErrSuppressed,
 			maxAstParseErrLogs:    maxAstParseErrLogs,
 		}
-		unitCanceled := prehandle.consume(prefetchedFiles)
+		unitCanceled := prehandle.consume(prefetchedFiles) || prehandle.predeclareSplitCycle(declarations[batchIndex])
 		astErr = prehandle.astErr
 		astParseErrLogged = prehandle.astParseErrLogged
 		astParseErrSuppressed = prehandle.astParseErrSuppressed
@@ -874,6 +879,7 @@ func (c *Config) parseProjectWithFSLegacy(
 	// Feed the total compile-input bytes into the adaptive IR cache policy.
 	// This is runtime tuning input, not persistent project metadata.
 	c.Config.SetCompileProjectBytes(scanResult.HandlerBytes)
+	scanResult.Inputs.PlannedFiles = handlerTotal
 	emitCompileScale(processCallback, 0, scanResult)
 	if restoreGC := c.applyCompileProjectGCPercent(); restoreGC != nil {
 		defer restoreGC()
@@ -884,6 +890,7 @@ func (c *Config) parseProjectWithFSLegacy(
 	if err != nil {
 		return nil, err
 	}
+	prog.SetCompileInputs(scanResult.Inputs)
 
 	wg.Add(1)
 	go func() {

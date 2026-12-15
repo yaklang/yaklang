@@ -13,11 +13,28 @@ import (
 	"golang.org/x/exp/slices"
 )
 
+// CallableArgumentBinding preserves a statically resolved callback
+// alongside the original argument, which may also be used as data.
+func CallableArgumentBinding(index int) string { return "@ssa.callable." + strconv.Itoa(index) }
+
+// ChannelReceiveBinding maps the sole receive of a channel formal to
+// the message consumed by that invocation. Index is zero based.
+func ChannelReceiveBinding(index int) string { return "@ssa.receive." + strconv.Itoa(index) }
+
 // ModeledResultBinding carries the complete value dependency of a modeled
 // external call. Preserve the source callee and arguments for matching, but
 // do not treat every receiver input as part of the return value. It must be
 // omitted when the frontend only knows a partial dependency.
 const ModeledResultBinding = "@ssa.result"
+
+// WriteOnlyReceiverBinding identifies a concrete receiver whose fields
+// are overwritten at the call site without reading any of their old values.
+// The callee must not consume the receiver or produce a return value.
+const WriteOnlyReceiverBinding = "@ssa.receiver.writeonly"
+
+// ProjectedReceiverBinding identifies an instance whose live fields have
+// already been projected onto the call result by the frontend.
+const ProjectedReceiverBinding = "@ssa.receiver"
 
 // VariadicArgsBinding names the call binding that carries the complete
 // positional vector for the final variadic formal parameter.
@@ -37,6 +54,15 @@ const VariadicArgsBinding = "@variadic.args"
 // has no member for a requested key. Shells expand an omitted position to the
 // empty string; without this binding the member would stay undefined.
 const VariadicDefaultBinding = "@variadic.default"
+
+// VariadicParameterIndex uses the signature recorded on the function.
+// A reloaded FunctionType may have a display string but no parameter types.
+func (f *Function) VariadicParameterIndex() int {
+	if f == nil || !f.hasEllipsis {
+		return -1
+	}
+	return len(f.Params) - 1
+}
 
 // PackedVariadic returns the explicit positional vector attached to the call.
 // It only applies to the final formal parameter of a variadic function. Calls
@@ -58,10 +84,43 @@ func (c *Call) PackedVariadic(formalIndex int) (Value, bool) {
 	// A forward declaration can still have a provisional type after reload.
 	// The function's persisted parameter list and ellipsis flag describe
 	// its finished body independently of that type.
-	if fn, ok := ToFunction(method); ok && fn.hasEllipsis && formalIndex == len(fn.Params)-1 {
+	if fn, ok := ToFunction(method); ok && formalIndex == fn.VariadicParameterIndex() {
 		return c.GetValueById(id)
 	}
 	return nil, false
+}
+
+// BindInput keeps late-bound inputs reciprocal with the call's use list.
+// Before emission the normal instruction fixup will register all operands.
+func (c *Call) BindInput(name string, value Value) {
+	value = liveOperand(value)
+	if c == nil || utils.IsNil(value) || value.GetId() <= 0 {
+		return
+	}
+	if c.Binding == nil {
+		c.Binding = make(map[string]int64)
+	}
+	old, id := c.Binding[name], value.GetId()
+	c.Binding[name] = id
+	if c.GetId() <= 0 {
+		return
+	}
+	value.AddUser(c)
+	if old == id {
+		return
+	}
+	c.markPersistenceDirty()
+	if old <= 0 || c.Method == old || slices.Contains(c.Args, old) || slices.Contains(c.ArgMember, old) {
+		return
+	}
+	for _, other := range c.Binding {
+		if other == old {
+			return
+		}
+	}
+	if prev, ok := c.GetValueById(old); ok {
+		prev.RemoveUser(c)
+	}
 }
 
 func NewCall(target Value, args Values, binding map[string]Value, block *BasicBlock) *Call {
@@ -94,14 +153,46 @@ func (f *FunctionBuilder) NewCall(target Value, args []Value) *Call {
 }
 
 func (f *FunctionBuilder) EmitCall(c *Call) *Call {
+	return f.EmitCallWithReceiver(c, nil)
+}
+
+// EmitCallWithReceiver supplies the instance for this call only. A resolved
+// method can be shared by many instances; its owning blueprint is not the
+// receiver of every invocation.
+func (f *FunctionBuilder) EmitCallWithReceiver(c *Call, receiver Value) *Call {
+	return f.emitBoundCall(c, receiver, nil, receiver == nil)
+}
+
+// EmitCallWithProjection lets a frontend project a complete value-type
+// transfer after receiver binding. On success the caller owns all member
+// reads and writes. Leave other calls on the usual argument binding path.
+func (f *FunctionBuilder) EmitCallWithProjection(c *Call, apply func(*Call) bool) *Call {
+	return f.emitBoundCall(c, nil, apply, true)
+}
+
+// EmitCallWithExplicitArguments invokes a captured function value whose
+// complete argument vector is already available at the call site.
+func (f *FunctionBuilder) EmitCallWithExplicitArguments(c *Call) *Call {
+	return f.emitBoundCall(c, nil, nil, false)
+}
+
+func (f *FunctionBuilder) emitBoundCall(c *Call, receiver Value, apply func(*Call) bool, inferReceiver bool) *Call {
+
 	if f.CurrentBlock.finish {
 		return nil
 	}
 	f.emit(c)
 	c.handlerGeneric()
-	c.handlerObjectMethod()
+	if inferReceiver {
+		c.handlerObjectMethod()
+	} else if receiver != nil {
+		c.Args = append([]int64{receiver.GetId()}, c.Args...)
+		receiver.AddUser(c)
+	}
 	c.handlerReturnType()
-	c.handleCalleeFunction()
+	if apply == nil || !apply(c) {
+		c.handleCalleeFunction()
+	}
 	c.handleMethod()
 	fixupUseChain(c)
 	return c
@@ -315,7 +406,7 @@ func (c *Call) handlerObjectMethod() {
 	}
 	switch t := target.GetType().(type) {
 	case *FunctionType:
-		if t.IsMethod {
+		if t.HasReceiver() {
 			if obj := GetLatestObject(target); obj != nil {
 				AddThis(obj)
 			} else {
@@ -367,6 +458,7 @@ func (c *Call) handlerReturnType() {
 	// Finish publishes ReturnType under typeMu. Copy it out under the same
 	// lock; the pointer above can be observed while that field is written.
 	returnType := funcTyp.ReturnType
+	c.bindPackageInputs(method)
 	freeValue := funcTyp.FreeValue
 	if fun, isFunc := ToFunction(method); isFunc {
 		fun.typeMu.RLock()
@@ -419,7 +511,31 @@ func (c *Call) handlerReturnType() {
 	c.HandleFreeValue(freeValue)
 }
 
-// handler if method, set object for first argument
+func (fn *Function) boundProjection(object, key Value) *ParameterMember {
+	member, ok := GetLatestMemberByKey(object, key)
+	if !ok {
+		return nil
+	}
+	pm, ok := ToParameterMember(member)
+	if !ok || pm.GetFunc() != fn {
+		return nil
+	}
+	for _, pair := range GetObjectKeyPairs(pm) {
+		if utils.IsNil(pair.Object) || utils.IsNil(pair.Key) {
+			continue
+		}
+		if pair.Object.GetId() == object.GetId() && (pair.Key.GetId() == key.GetId() || IsConstInst(key) && IsConstInst(pair.Key) && GetKeyString(key) == GetKeyString(pair.Key)) {
+			return pm
+		}
+	}
+	return nil
+}
+func (b *FunctionBuilder) reportMemberLimit(message string) {
+	if b != nil && b.Function != nil && b.GetProgram() != nil {
+		b.GetProgram().RecordCompileDiagnostic("member_limit", "", message+" in "+b.Function.GetName())
+	}
+}
+
 // parameterMemberBudgetExhausted reports whether synthesizing one more member
 // hop would exceed the depth or per-function quota.
 func parameterMemberBudgetExhausted(object Value, function *Function) bool {
@@ -430,6 +546,97 @@ func parameterMemberBudgetExhausted(object Value, function *Function) bool {
 		return true
 	}
 	return false
+}
+
+// HasDeferredMembers distinguishes a self-call with symbolic inputs from a
+// call whose arguments have all been materialized.
+func (c *Call) HasDeferredMembers() bool { return c != nil && len(c.deferredMembers) > 0 }
+
+// IsDeferredMember reports whether a formal position needs its
+// receiver resolved at the concrete invocation.
+func (c *Call) IsDeferredMember(index int) bool {
+	return c != nil && index >= 0 && slices.Contains(c.deferredMembers, int64(index))
+}
+
+func (c *Call) deferMember(p *ParameterMember) bool {
+	fn := c.GetFunc()
+	i := p.FormalParameterIndex
+	if fn == nil || !SameValue(p.GetFunc(), fn) || i < 0 || i >= len(fn.ParameterMembers) || fn.ParameterMembers[i] != p.GetId() || i >= maxFunctionParameterMembers {
+		return false
+	}
+	if i < len(c.ArgMember) && c.ArgMember[i] > 0 {
+		return true
+	}
+	if !c.IsDeferredMember(i) {
+		c.deferredMembers = append(c.deferredMembers, int64(i))
+	}
+	return true
+}
+
+// DeferredMemberRead returns the actual receiver and the field reads (leaf
+// first) for a symbolic input. The call and the declaration already own
+// every operand. A position is not an instruction ID. In particular the
+// operand of walk(p.child) for p.x is p.child followed by x, even when
+// p.child.x is not a formal of walk. A nested read can extend a deferred
+// parent but must always move toward an earlier input.
+func (c *Call) DeferredMemberRead(index int) (Value, []Value, bool) {
+	if !c.HasDeferredMembers() {
+		return nil, nil, false
+	}
+	fn := c.GetFunc()
+	if fn == nil {
+		return nil, nil, false
+	}
+	var keys []Value
+	for index >= 0 && index < len(fn.ParameterMembers) && c.IsDeferredMember(index) {
+		raw, ok := fn.GetValueById(fn.ParameterMembers[index])
+		if !ok {
+			break
+		}
+		m, ok := ToParameterMember(raw)
+		if !ok || m.FormalParameterIndex != index {
+			break
+		}
+		k, ok := m.GetValueById(m.MemberCallKey)
+		if !ok || utils.IsNil(k) {
+			break
+		}
+		keys = append(keys, c.actualFieldKey(k))
+		if actual, ok := m.GetActualParam(c); ok {
+			return actual, keys, true
+		}
+		if m.MemberCallKind != MoreParameterMember || m.MemberCallObjectIndex >= index {
+			break
+		}
+		index = m.MemberCallObjectIndex
+	}
+	return nil, nil, false
+}
+
+func (c *Call) actualFieldKey(key Value) Value {
+	if p, ok := ToParameter(key); ok && !p.IsFreeValue && p.FormalParameterIndex >= 0 && p.FormalParameterIndex < len(c.Args) {
+		if val, ok := c.GetValueById(c.Args[p.FormalParameterIndex]); ok && !utils.IsNil(val) {
+			return val
+		}
+	}
+	return key
+}
+
+// Parameter members are positional. A missing member must not shift all
+// subsequent reads to the left (e.g. an unresolved method before a field).
+func (c *Call) bindArgumentMember(param *ParameterMember, value Value) {
+	index := param.FormalParameterIndex
+	if index < 0 {
+		return
+	}
+	for len(c.ArgMember) <= index {
+		c.ArgMember = append(c.ArgMember, 0)
+	}
+	if c.HasDeferredMembers() {
+		c.deferredMembers = slices.DeleteFunc(c.deferredMembers, func(i int64) bool { return i == int64(index) })
+	}
+	value.AddUser(c)
+	c.ArgMember[index] = value.GetId()
 }
 
 func (c *Call) handleCalleeFunction() {
@@ -494,6 +701,9 @@ func (c *Call) handleCalleeFunction() {
 	// 8.2M rows from that one 400-byte function. Stop synthesizing hops for a
 	// self-recursive callee and for chains past the depth/quota caps.
 	selfRecursive := funcTyp.This != nil && funcTyp.This == function
+	if selfRecursive {
+		function.recursiveCall = true
+	}
 
 	members := funcTyp.LiveParameterMembers()
 	for true {
@@ -517,18 +727,7 @@ func (c *Call) handleCalleeFunction() {
 				continue
 			}
 
-			// 如果 key 是一个 Parameter，尝试从调用参数中获取实际值
-			// 这处理了 handlers[event] 这样的场景，其中 event 是函数参数
-			actualKey := key
-			if param, ok := ToParameter(key); ok && !param.IsFreeValue {
-				// 从 c.Args 中获取实际的参数值
-				if param.FormalParameterIndex < len(c.Args) {
-					if argVal, ok := c.GetValueById(c.Args[param.FormalParameterIndex]); ok && argVal != nil {
-						actualKey = argVal
-					}
-				}
-			}
-
+			actualKey := c.actualFieldKey(key)
 			if p.MemberCallKind == ParameterMemberCall {
 				if vec, ok := c.PackedVariadic(p.MemberCallObjectIndex); ok {
 					var member Value
@@ -542,34 +741,77 @@ func (c *Call) handleCalleeFunction() {
 						member = builder.ReadMemberCallValue(vec, actualKey)
 					}
 					if !utils.IsNil(member) {
-						member.AddUser(c)
-						c.ArgMember = append(c.ArgMember, member.GetId())
+						c.bindArgumentMember(p, member)
 						continue
 					}
 				}
 			}
 			object, ok := p.GetActualParam(c)
 			if !ok {
+				if selfRecursive && p.MemberCallKind == MoreParameterMember && c.IsDeferredMember(p.MemberCallObjectIndex) && !c.deferMember(p) {
+					builder.reportMemberLimit("nested recursive member exceeds projection budget")
+				}
 				continue
 			}
 			if utils.IsNil(object) {
 				continue
 			}
 
+			// A direct address of a fresh aggregate may be the pointee itself.
+			// A forwarding pointer parameter can also carry its synthetic payload
+			// without a pre-existing local field of that name.
+			payload := false
+			if k, ok := ToConstInst(actualKey); ok && k.ConstType == ConstTypePlaceholder && k.GetRawValue() == derefKey {
+				if p.isPointeeLanguage() {
+					if current := builder.parameterInput(object); !utils.IsNil(current) {
+						c.bindArgumentMember(p, current)
+						continue
+					}
+				}
+				if IsPointerLike(object.GetProgram(), object.GetId()) {
+					c.bindArgumentMember(p, object)
+					continue
+				}
+				payload = object.GetType() != nil && object.GetType().GetTypeKind() == PointerKind && (object.IsParameter() || object.GetOpcode() == SSAOpcodeParameterMember)
+			}
 			// Variadic parameter member access:
 			// for `fn(a, ...vals)` and `vals[0]`, map directly to the first variadic
 			// call argument when key is a constant index.
-			if funcTyp.IsVariadic && p.MemberCallKind == ParameterMemberCall {
+			if funcTyp.IsVariadic && !c.IsEllipsis && p.MemberCallKind == ParameterMemberCall && p.MemberCallObjectIndex == len(funcTyp.Parameter)-1 {
 				if argIndex, ok := variadicArgumentIndex(actualKey, p.MemberCallObjectIndex, len(c.Args)); ok {
 					if variadicArg, ok := c.GetValueById(c.Args[argIndex]); ok && !utils.IsNil(variadicArg) {
-						variadicArg.AddUser(c)
-						c.ArgMember = append(c.ArgMember, variadicArg.GetId())
+						c.bindArgumentMember(p, variadicArg)
 						continue
+					}
+				} else if fallback := c.Binding[VariadicDefaultBinding]; fallback > 0 {
+					// Reading a missing numbered argument must not turn into
+					// a member read on the first actual in the tail.
+					if key, ok := ToConstInst(actualKey); ok && key.IsNumber() {
+						if value, ok := c.GetValueById(fallback); ok {
+							c.bindArgumentMember(p, value)
+							continue
+						}
 					}
 				}
 			}
 
-			if res := checkCanMemberCallExist(object, actualKey); !res.exist {
+			// Some frontends project fields directly on the record formal
+			// while the actual address has a separate payload. Resolve the storage
+			// at the invocation so later writes cannot change the saved argument.
+			if typ := object.GetType(); typ != nil && typ.GetTypeKind() == PointerKind && p.MemberCallKind == ParameterMemberCall {
+				if _, addr := ToMake(object); addr && funcTyp.This != nil {
+					if formal, ok := p.GetFormalParam(funcTyp.This); ok && formal != nil && formal.GetType() != nil && formal.GetType().GetTypeKind() == StructTypeKind {
+						if _, found := GetLatestMemberByKeyString(object, "@pointer"); found {
+							if value := builder.GetOriginValue(object); !utils.IsNil(value) {
+								object = value
+							}
+						}
+					}
+				}
+			}
+			// Synthetic map slots belong to instances, not the declared class.
+			// Forward their snapshot even when the caller is itself a parameter.
+			if res := checkCanMemberCallExist(object, actualKey); !res.exist && !payload && !IsMapEntryKey(actualKey) {
 				builder.NewErrorWithPos(Error, SSATAG,
 					p.GetRange(),
 					ValueNotMember(
@@ -609,11 +851,25 @@ func (c *Call) handleCalleeFunction() {
 			}
 
 			if utils.IsNil(val) {
-				if selfRecursive || parameterMemberBudgetExhausted(object, function) {
-					// Stop here: ArgMember[0..k-1] stays aligned with the callee's
-					// existing ParameterMembers[0..k-1], and the deeper hops only
-					// exist because the callee keeps appending to its own list.
-					break
+				// Growing a formal projection while binding a recursive call would
+				// feed it back into the very signature being traversed. Concrete
+				// objects are safe. A missing slot must not suppress later arguments.
+				if (selfRecursive || parameterMemberBudgetExhausted(object, function)) && (object.IsParameter() || object.GetOpcode() == SSAOpcodeParameterMember) {
+					// The formal's declaration may be in a different lexical block.
+					// Reuse only a projection of this actual object, not a concrete
+					// assignment (which may be local to another arm).
+					if projected := function.boundProjection(object, actualKey); projected != nil {
+						c.bindArgumentMember(p, projected)
+						continue
+					}
+					if selfRecursive {
+						if !c.deferMember(p) {
+							builder.reportMemberLimit("recursive member exceeds projection budget")
+						}
+					} else {
+						builder.reportMemberLimit("parameter projection quota exhausted during call binding")
+					}
+					continue
 				}
 				if wantFunction {
 					val = builder.ReadMemberCallMethod(object, actualKey)
@@ -628,8 +884,7 @@ func (c *Call) handleCalleeFunction() {
 			if utils.IsNil(val) {
 				continue
 			}
-			val.AddUser(c)
-			c.ArgMember = append(c.ArgMember, val.GetId())
+			c.bindArgumentMember(p, val)
 		}
 		break
 	}
@@ -647,7 +902,7 @@ func (c *Call) handleCalleeFunction() {
 	handleArgumentFunctionSideEffect(c, funcTyp)
 
 	// only handler in method call
-	if !funcTyp.IsMethod {
+	if !funcTyp.HasReceiver() {
 		return
 	}
 
@@ -656,6 +911,37 @@ func (c *Call) handleCalleeFunction() {
 		// error
 		return
 	}
+}
+
+// FlatVariadicMember resolves a read of a variadic slot even when
+// the callee was reached via a closure or was not built at the call
+// site. A known but absent index has no argument (-1, true).
+func (c *Call) FlatVariadicMember(pm *ParameterMember) (int, bool) {
+	if c == nil || c.IsEllipsis || c.Binding[VariadicArgsBinding] != 0 || pm == nil || pm.MemberCallKind != ParameterMemberCall {
+		return -1, false
+	}
+	start := pm.MemberCallObjectIndex
+	if start < 0 || pm.GetFunc().VariadicParameterIndex() != start {
+		return -1, false
+	}
+	key, ok := pm.GetValueById(pm.MemberCallKey)
+	if !ok {
+		return -1, false
+	}
+	if p, ok := ToParameter(key); ok && !p.IsFreeValue && p.FormalParameterIndex >= 0 && p.FormalParameterIndex < start && p.FormalParameterIndex < len(c.Args) {
+		key, _ = c.GetValueById(c.Args[p.FormalParameterIndex])
+	}
+	k, ok := ToConstInst(key)
+	if !ok {
+		return -1, false
+	}
+	if idx, ok := variadicArgumentIndex(k, start, len(c.Args)); ok {
+		return idx, true
+	}
+	if k.IsNumber() {
+		return -1, true
+	}
+	return -1, false
 }
 
 func variadicArgumentIndex(key Value, start, count int) (int, bool) {
@@ -690,20 +976,27 @@ func (c *Call) HandleFreeValue(fvs []*Parameter) {
 	recoverBuilder := builder.SetCurrent(c)
 	defer recoverBuilder()
 
-	bindAndHandler := func(name string, val Value) {
-		val.AddUser(c)
-		if c.Binding == nil {
-			c.Binding = make(map[string]int64)
-		}
-		c.Binding[name] = val.GetId()
-	}
-
 	for _, fv := range fvs {
 		// The frontend may already have resolved a dynamically scoped input
 		// at the call site. Do not replace an explicit binding with the
 		// lexical declaration's default.
 		if c.Binding[fv.GetName()] != 0 {
 			continue
+		}
+		if fv.capture != captureLexical {
+			value := fv.GetDefault()
+			// Only the defining activation can update a reference directly.
+			// Function.GetFunc returns itself. Its embedded value records
+			// the enclosing function even for explicit-capture languages.
+			if fv.capture == captureReference && fv.GetFunc() != nil && fv.GetFunc().anValue.GetFunc() == c.GetFunc() {
+				if current := builder.PeekValue(fv.GetName()); current != nil {
+					value = current
+				}
+			}
+			if value != nil {
+				c.BindInput(fv.GetName(), value)
+				continue
+			}
 		}
 		handleError := func() {
 			// mark error in freeValue.Variable
@@ -729,31 +1022,55 @@ func (c *Call) HandleFreeValue(fvs []*Parameter) {
 		/*
 			在call的时候，从call scope中读取freeValue，然后绑定ud关系
 		*/
+		// Looking up a callee's captured function with PeekValue would
+		// manufacture an unused free parameter in every forwarding caller.
+		// Bind the original definition directly only when lookup reaches
+		// precisely that definition. Local rebindings still use normal
+		// capture resolution.
+		if fn, ok := ToFunction(fv.GetDefault()); ok && builder.SupportClosure && builder.parentScope != nil && !fv.IsMember() {
+			if _, local := builder.getCrossScopeVariable(fv.GetName()); !local {
+				if parent, found := builder.getParentFunctionVariable(fv.GetName()); found && parent.GetId() == fn.GetId() && parent.GetProgram() == fn.GetProgram() {
+					c.BindInput(fv.GetName(), parent)
+					continue
+				}
+			}
+		}
 		value := builder.PeekValue(fv.GetName())
 		if fv.GetDefault() == nil && value != nil {
-			bindAndHandler(fv.GetName(), value)
+			c.BindInput(fv.GetName(), value)
 			continue
 		} else if fv.GetDefault() == nil && value == nil {
 			handleError()
 			continue
 		}
 
+		// A nested closure can forward another closure's captured
+		// parameter. Use the immediate caller's formal in that case, so
+		// member reads are registered and projected at each enclosing call.
+		if proxy, ok := ToFreeValue(value); ok && proxy.GetFunc() == c.GetFunc() && proxy.GetName() == fv.GetName() {
+			// A concrete pointer can also be captured across multiple
+			// functions. Resolve its current payload in the defining activation,
+			// which owns the pointee's successive SSA versions.
+			if outer := fv.GetDefault(); !utils.IsNil(outer) && SameValue(proxy.GetDefault(), outer) &&
+				(outer.IsParameter() || outer.GetOpcode() == SSAOpcodeFreeValue || outer.GetType() != nil && outer.GetType().GetTypeKind() == PointerKind) {
+				c.BindInput(fv.GetName(), proxy)
+				continue
+			}
+		}
+		// A captured record can also be the payload of a pointer or a field.
+		// Identify the lexical declaration by its own name, not by the order
+		// those aliases were attached to the value.
 		var findVariableCaptured, bindVariableCaptured ssautil.VersionedIF[Value]
-		if value != nil {
-			if findVariable := value.GetLastVariable(); findVariable != nil {
-				findVariableCaptured = findVariable.GetCaptured()
-			}
+		if current := captureVariable(value, fv.GetName()); current != nil {
+			findVariableCaptured = current.GetCaptured()
 		}
-		if fv.GetDefault() != nil {
-			if bindVariable := fv.GetDefault().GetLastVariable(); bindVariable != nil {
-				bindVariableCaptured = bindVariable.GetCaptured()
-			}
+		if declared := captureVariable(fv.GetDefault(), fv.GetName()); declared != nil {
+			bindVariableCaptured = declared.GetCaptured()
 		}
-
 		if value != nil && findVariableCaptured == bindVariableCaptured {
-			bindAndHandler(fv.GetName(), value)
+			c.BindInput(fv.GetName(), value)
 		} else {
-			bindAndHandler(fv.GetName(), fv.GetDefault())
+			c.BindInput(fv.GetName(), fv.GetDefault())
 		}
 
 		if _, ok := c.Binding[fv.GetName()]; !ok {
@@ -888,4 +1205,14 @@ func (c *Call) extractFunctionTypeFromReturnedArgument(fn *Function, call *Call)
 		}
 	}
 	return nil
+}
+
+func captureVariable(v Value, name string) *Variable {
+	if utils.IsNil(v) {
+		return nil
+	}
+	if variable := v.GetVariable(name); variable != nil {
+		return variable
+	}
+	return v.GetLastVariable()
 }

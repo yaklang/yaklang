@@ -192,7 +192,7 @@ func (b *FunctionBuilder) TryBuildExternLibValue(extern *ExternLib, key Value) V
 	name := getExternLibMemberCall(extern, key)
 	// read from scope, if assign to this library-value, return this value
 	if ret := ReadVariableFromScopeAndParent(b.CurrentBlock.ScopeTable, name); !utils.IsNil(ret) {
-		return ret.Value
+		return ret.GetValue()
 	}
 	// try build field (including lazy bind when imported lib compiled after this file)
 	if ret := b.externLibFieldWithLazyExports(extern, key.String()); ret != nil {

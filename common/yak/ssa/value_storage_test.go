@@ -112,3 +112,73 @@ func TestFullTypeNamesEmptyStoreAndRewrite(t *testing.T) {
 	require.Empty(t, n.list())
 	require.EqualValues(t, 2, n.generation())
 }
+
+func TestLazyInstructionSharedRelations(t *testing.T) {
+	_, b := newTestBuilder(t)
+	value := b.EmitUndefined("row")
+	row := &LazyInstruction{id: value.GetId(), Instruction: value, ir: &ssadb.IrCode{}}
+	require.False(t, row.ShouldSave())
+	require.False(t, row.HasUsers())
+	require.False(t, row.IsMember())
+	require.False(t, row.IsObject())
+	require.False(t, row.materialized.Load())
+
+	member := b.EmitUndefined("column")
+	owner := b.EmitUndefined("owner")
+	key := b.EmitConstInstPlaceholder("key")
+	var wg sync.WaitGroup
+	const workers = 12
+	for i := 0; i < workers; i++ {
+		user := &Call{}
+		user.initValue()
+		user.SetId(int64(1000 + i))
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for j := 0; j < 32; j++ {
+				row.AddUser(user)
+				_ = row.ShouldSave()
+				_ = row.HasUsers()
+			}
+		}()
+	}
+	wg.Wait()
+	require.True(t, row.ShouldSave())
+	require.True(t, row.HasUsers())
+	require.Len(t, value.getAnValue().snapshotUserIDs(), workers)
+	require.False(t, row.IsMember())
+	row.AddObjectKeyPair(owner, key)
+	require.True(t, row.IsMember())
+	require.False(t, row.IsObject())
+	row.AddMember(key, member)
+	require.True(t, row.IsObject())
+	require.Empty(t, row.ir.Users)
+	require.False(t, row.ir.IsObjectMember)
+	require.False(t, row.ir.IsObject)
+}
+
+func TestLazyInstructionLoadsBeforeRelationUpdates(t *testing.T) {
+	_, b := newTestBuilder(t)
+	v := b.EmitUndefined("source")
+	peer := b.EmitUndefined("peer")
+	user := b.EmitBinOp(OpAdd, v, peer)
+	lazy := func() *LazyInstruction {
+		return &LazyInstruction{id: v.GetId(), Instruction: v, ir: &ssadb.IrCode{}}
+	}
+	removed := lazy()
+	removed.RemoveUser(user.(User))
+	require.False(t, removed.HasUsers())
+	require.True(t, removed.ShouldSave())
+	read := lazy()
+	require.Empty(t, read.GetOccultation())
+	require.False(t, read.ShouldSave())
+	written := lazy()
+	written.AddOccultation(peer)
+	require.True(t, written.ShouldSave())
+	links := written.GetOccultation()
+	require.Len(t, links, 1)
+	require.Equal(t, peer.GetId(), links[0].GetId())
+	require.Len(t, written.FlatOccultation(), 1)
+	require.Same(t, v.getAnInstruction(), lazy().getAnInstruction())
+	require.NotPanics(t, func() { lazy().LazySaveType() })
+}

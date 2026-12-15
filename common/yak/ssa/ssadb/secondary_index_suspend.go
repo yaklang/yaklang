@@ -147,7 +147,7 @@ func RestoreSecondaryIndexes(db *gorm.DB, ddls []string) error {
 	// for its first sorter. Return them to the OS at this phase boundary.
 	samples := []metrics.Sample{{Name: "/memory/classes/heap/free:bytes"}}
 	metrics.Read(samples)
-	if samples[0].Value.Uint64() >= 128<<20 {
+	if samples[0].Value.Uint64() >= 128<<20 || constrainedWriter() {
 		debug.FreeOSMemory()
 	}
 	// Sorting an index build is small next to the database it indexes: the

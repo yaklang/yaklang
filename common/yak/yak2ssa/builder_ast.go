@@ -548,17 +548,19 @@ func (b *astbuilder) buildForRangeStmt(stmt *yak.ForRangeStmtContext) {
 			lefts = b.buildLeftExpressionList(true, leftList)
 			// } else {
 		}
-		key, field, ok := b.EmitNext(value, stmt.In() != nil)
-		if len(lefts) == 1 {
-			b.AssignVariable(lefts[0], key)
-			ssa.DeleteInst(field)
-		} else if len(lefts) >= 2 {
-			if value.GetType().GetTypeKind() == ssa.ChanTypeKind {
+		var ok ssa.Value
+		isIn := stmt.In() != nil
+		if len(lefts) == 1 || (len(lefts) >= 2 && value.GetType().GetTypeKind() == ssa.ChanTypeKind) {
+			if len(lefts) > 1 {
 				b.NewError(ssa.Error, TAG, InvalidChanType(value.GetType().String()))
-
-				b.AssignVariable(lefts[0], key)
-				ssa.DeleteInst(field)
-			} else {
+			}
+			var key ssa.Value
+			key, ok = b.EmitNextKey(value, isIn)
+			b.AssignVariable(lefts[0], key)
+		} else {
+			var key, field ssa.Value
+			key, field, ok = b.EmitNext(value, isIn)
+			if len(lefts) >= 2 {
 				b.AssignVariable(lefts[0], key)
 				b.AssignVariable(lefts[1], field)
 			}
@@ -583,6 +585,7 @@ func (b *astbuilder) buildSwitchStmt(stmt *yak.SwitchStmtContext) {
 
 	SwitchBuilder := b.BuildSwitch()
 	SwitchBuilder.AutoBreak = true
+	SwitchBuilder.MatchLabels = true
 
 	//  parse expression
 	var cond ssa.Value
@@ -1440,7 +1443,7 @@ func (b *astbuilder) buildExpression(stmt *yak.ExpressionContext) ssa.Value {
 	handlerJumpExpression := func(cond func(string) ssa.Value, trueExpr, falseExpr func() ssa.Value, valueName string) ssa.Value {
 		// 为了聚合产生Phi指令
 		id := valueName
-		variable := b.CreateVariable(id)
+		variable := b.CreateLocalVariable(id)
 		b.AssignVariable(variable, b.EmitValueOnlyDeclare(id))
 		// 只需要使用b.WriteValue设置value到此ID，并最后调用b.ReadValue可聚合产生Phi指令，完成语句预期行为
 		ifb := b.CreateIfBuilder()
@@ -1466,58 +1469,24 @@ func (b *astbuilder) buildExpression(stmt *yak.ExpressionContext) ssa.Value {
 		return v
 	}
 
-	// | expression '&&' ws* expression
-	/*
-		target = a && b
-
-		if a {
-			target = b
-		}else {
-			target = a
+	// Yak's conditional jumps retain the left operand on the short
+	// arm and evaluate the right operand only on the other arm.
+	if stmt.LogicAnd() != nil || stmt.LogicOr() != nil {
+		left := getValue(0)
+		and := stmt.LogicAnd() != nil
+		if truth, known := ssa.ConstantBoolean(left); known {
+			if truth == and {
+				return getValue(1)
+			}
+			return left
 		}
-	*/
-	if s := stmt.LogicAnd(); s != nil {
-		value1 := getValue(0)
-		value2 := getValue(1)
-		return handlerJumpExpression(
-			func(id string) ssa.Value {
-				return value1
-			},
-			func() ssa.Value {
-				return value2
-			},
-			func() ssa.Value {
-				return value1
-			},
-			ssa.AndExpressionVariable,
-		)
-	}
-
-	// | expression '||' ws* expression
-	/*
-		target = a || b
-
-		if a {
-			target = a
-		}else {
-			target = b
+		useLeft := func() ssa.Value { return left }
+		useRight := func() ssa.Value { return getValue(1) }
+		guard := func(string) ssa.Value { return left }
+		if and {
+			return handlerJumpExpression(guard, useRight, useLeft, ssa.AndExpressionVariable)
 		}
-	*/
-	if s := stmt.LogicOr(); s != nil {
-		value1 := getValue(0)
-		value2 := getValue(1)
-		return handlerJumpExpression(
-			func(id string) ssa.Value {
-				return value1
-			},
-			func() ssa.Value {
-				return value1
-			},
-			func() ssa.Value {
-				return value2
-			},
-			ssa.OrExpressionVariable,
-		)
+		return handlerJumpExpression(guard, useLeft, useRight, ssa.OrExpressionVariable)
 	}
 
 	// | expression '?' ws* expression ws* ':' ws* expression

@@ -342,3 +342,93 @@ func TestReleasedBindingFollowsLateReplacement(t *testing.T) {
 		})
 	}
 }
+
+func TestPendingClosureKeepsEnclosingScopes(t *testing.T) {
+	for _, nested := range []bool{false, true} {
+		prog := newSplitWriteProgram(t)
+		parent := prog.NewFunction("host")
+		outer := parent.GetOrCreateBuilder()
+		outer.SupportClosure = true
+		outer.AssignVariable(outer.CreateVariable("late"), outer.EmitConstInst(41))
+		// A capture already known about must not justify pruning "late".
+		known := outer.EmitConstInst(5)
+		outer.AssignVariable(outer.CreateVariable("early"), known)
+		noteCapturedByClosure(known, "early")
+		outer.capturedNames.Set("early", struct{}{})
+		b := outer
+		if nested {
+			b = outer.PushFunction(outer.NewFunc("middle"))
+		}
+		child := b.NewFunc("inner")
+		var actual Value
+		child.AddLazyBuilder(func() {
+			c := b.PushFunction(child)
+			actual, _ = c.getParentFunctionVariable("late")
+			c.Finish()
+		})
+		if nested {
+			b.Finish()
+		}
+		sibling := prog.NewFunction("unused")
+		sibling.GetOrCreateBuilder().EmitConstInst(7)
+		sibling.Finish()
+		parent.Finish()
+		prog.DetachFinishedFunctionBodyScopes()
+		require.True(t, sibling.bodyScopesDetached)
+		require.False(t, parent.bodyScopesDetached)
+		prog.Cache.FlushCompileUnit("test")
+		prog.Cache.FlushInstructionSaver()
+		prog.ReleasePersistedOrdinaryValues()
+		child.Build()
+		require.NotNil(t, actual)
+		require.Equal(t, "41", actual.String())
+		// Once the body ran it made no capture edge for late. The next
+		// barrier may prune it again; the early binding must still exist.
+		prog.DetachFinishedFunctionBodyScopes()
+		require.Nil(t, ReadVariableFromScope(outer.CurrentBlock.ScopeTable, "late"))
+		require.NotNil(t, ReadVariableFromScope(outer.CurrentBlock.ScopeTable, "early"))
+	}
+}
+
+func TestCallFieldAfterScopeRelease(t *testing.T) {
+	for _, site := range []ParameterMemberCallKind{ParameterMemberCall, CallMemberCall} {
+		for _, bind := range []bool{false, true} {
+			prog := newSplitWriteProgram(t)
+			fn := prog.NewFunction("produce")
+			b := fn.GetOrCreateBuilder()
+			b.NewParam("record")
+			key := b.EmitConstInst("item")
+			value := b.EmitConstInst(42)
+			b.Finish()
+			prog.DetachFinishedFunctionBodyScopes()
+			require.Nil(t, value.GetBlock().ScopeTable)
+			f := prog.NewFunction("consume").GetOrCreateBuilder()
+			record := f.EmitEmptyContainer()
+			other := f.EmitEmptyContainer()
+			call := f.EmitCall(f.NewCall(fn, []Value{record}))
+			require.NotNil(t, call)
+			effect := &FunctionSideEffect{
+				Name: "field", VerboseName: "record.item", Modify: value.GetId(), Kind: NormalSideEffect,
+				parameterMemberInner: &parameterMemberInner{MemberCallKind: site, MemberCallObjectIndex: 0, MemberCallKey: key.GetId(), ObjectName: "record"},
+			}
+			typ := &FunctionType{SideEffects: []*FunctionSideEffect{effect}}
+			if bind {
+				handleSideEffectBind(call, typ)
+			} else {
+				handleSideEffect(call, typ, false)
+			}
+			var target Value = record
+			if site == CallMemberCall {
+				target = call
+			}
+			slot, ok := GetLatestMemberByKeyString(target, "item")
+			require.True(t, ok)
+			se, ok := ToSideEffect(slot)
+			require.True(t, ok)
+			require.Equal(t, value.GetId(), se.Value)
+			require.Equal(t, "field", effect.Name)
+			require.Empty(t, other.GetMembersByKeyString("item"))
+			require.Empty(t, target.GetMembersByKeyString("sibling"))
+		}
+	}
+}

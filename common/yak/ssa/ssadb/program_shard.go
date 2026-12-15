@@ -40,6 +40,7 @@ var buildingPrograms sync.Map
 func (s *ProgramShard) Context(ctx context.Context) context.Context {
 	return context.WithValue(ctx, shardBuildContext{}, s)
 }
+
 func ProgramShardFromContext(ctx context.Context, name string) *ProgramShard {
 	if ctx == nil {
 		return nil
@@ -50,6 +51,7 @@ func ProgramShardFromContext(ctx context.Context, name string) *ProgramShard {
 	}
 	return nil
 }
+
 func (s *ProgramShard) Writer() *gorm.DB { return s.writer }
 
 func catalogDirectory(db *gorm.DB) (string, error) {
@@ -175,7 +177,19 @@ func BeginProgramShard(db *gorm.DB, name string) (*ProgramShard, error) {
 	if err = file.Close(); err != nil {
 		return nil, err
 	}
-	db, err = consts.OpenSSAProgramShard(path+".building", true)
+	var settings []string
+	// The private writer performs random writes. Pages mapped by SQLite
+	// bypass the Go heap budget and duplicate the file cache. Sealing
+	// replaces the private writer settings with read-only connections.
+	if constrainedWriter() {
+		settings = []string{
+			"PRAGMA mmap_size=0;",
+			"PRAGMA cache_size=-8192;",
+			"PRAGMA temp_store=FILE;",
+			"PRAGMA journal_mode=TRUNCATE;",
+		}
+	}
+	db, err = consts.OpenSSAProgramShard(path+".building", true, settings...)
 	if err != nil {
 		return nil, err
 	}
@@ -440,6 +454,7 @@ func evictShardReaderLocked(path string) {
 		entry.Value.(shardPoolEntry).db.DB().SetMaxIdleConns(0)
 	}
 }
+
 func openShardReader(path, name string) (*gorm.DB, error) {
 	shardReaders.Lock()
 	defer shardReaders.Unlock()
@@ -618,6 +633,7 @@ func openProgramShardWithLease(catalog *gorm.DB, name, ref string) (*gorm.DB, fu
 func programIRDB(db *gorm.DB, name string) *gorm.DB {
 	return programIRDBContext(context.Background(), db, name)
 }
+
 func programIRDBContext(ctx context.Context, db *gorm.DB, name string) *gorm.DB {
 	if db == nil || name == "" || !isSQLiteDB(db) {
 		return db
@@ -653,6 +669,7 @@ func activeProgramShardReference(ctx context.Context, db *gorm.DB, name string) 
 	}
 	return ref.String, err
 }
+
 func shardForRow(db *gorm.DB, rel, name string) *gorm.DB {
 	path, err := managedShardPath(db, rel)
 	if err == nil {
@@ -666,6 +683,7 @@ func shardForRow(db *gorm.DB, rel, name string) *gorm.DB {
 	failed.AddError(err)
 	return failed
 }
+
 func shardCacheKey(db *gorm.DB, name string) string {
 	if db != nil {
 		if generation, ok := db.Get(shardGenerationKey); ok {

@@ -38,7 +38,7 @@ func TestFakeImportTypeConcurrentVirtualBuilder(t *testing.T) {
 			}()
 			<-start
 			for n := 0; n < each; n++ {
-				typ := fakeImportType(lib, fmt.Sprintf("T%d_%d", g, n), nil)
+				typ := fakeImportType(lib, fmt.Sprintf("T%d_%d", g, n), nil, nil)
 				if typ == nil {
 					errCh <- fmt.Errorf("goroutine %d iteration %d returned nil type", g, n)
 					return
@@ -90,7 +90,7 @@ func TestFakeImportSameTypeDoesNotDeadlock(t *testing.T) {
 				}
 			}()
 			<-start
-			typ := fakeImportType(lib, "Foo", nil)
+			typ := fakeImportType(lib, "Foo", nil, nil)
 			if typ == nil {
 				errCh <- fmt.Errorf("nil type")
 				return

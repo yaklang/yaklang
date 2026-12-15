@@ -144,21 +144,23 @@ func emitPhiBinaryTree(builder *FunctionBuilder, depth int, a, b Value) Value {
 // instead of expanding the full tree. php-src Zend hit this shape and one member
 // read never finished.
 func TestReadPhiMemberTreeStopsAtNodeBudget(t *testing.T) {
-	const depth = 12 // 8192 leaves, 2x that in phis without the budget
+	for _, depth := range []int{1, 10, 11, 12} {
 
-	_, builder := newTestBuilder(t)
-	key := builder.EmitConstInst("field")
-	a := emitObject(builder, "a")
-	b := emitObject(builder, "b")
-	setMemberCallRelationship(a, key, builder.EmitConstInst("from-a"))
-	setMemberCallRelationship(b, key, builder.EmitConstInst("from-b"))
+		_, builder := newTestBuilder(t)
+		key := builder.EmitConstInst("field")
+		a := emitObject(builder, "a")
+		b := emitObject(builder, "b")
+		setMemberCallRelationship(a, key, builder.EmitConstInst("from-a"))
+		setMemberCallRelationship(b, key, builder.EmitConstInst("from-b"))
 
-	top := emitPhiBinaryTree(builder, depth, a, b)
-	before := countBlockPhis(builder)
-	require.NotNil(t, builder.ReadMemberCallValue(top, key))
-	emitted := countBlockPhis(builder) - before
-	require.LessOrEqual(t, emitted, memberCallReadMaxNodes+32,
-		"member read must stop at the node budget, emitted %d phis", emitted)
+		top := emitPhiBinaryTree(builder, depth, a, b)
+		before := countBlockPhis(builder)
+		require.NotNil(t, builder.ReadMemberCallValue(top, key))
+		emitted := countBlockPhis(builder) - before
+		require.LessOrEqual(t, emitted, memberCallReadMaxNodes+32,
+			"member read must stop at the node budget, emitted %d phis", emitted)
+		require.Equal(t, 1<<(depth+1)-1 > memberCallReadMaxNodes, builder.GetProgram().HasMemberLimits(), "depth %d", depth)
+	}
 }
 
 func TestMemberCallReadVisitSetNodeBudget(t *testing.T) {
@@ -173,4 +175,99 @@ func TestMemberCallReadVisitSetNodeBudget(t *testing.T) {
 	v.remember(key, nil)
 	_, ok := v.lookup(key)
 	require.False(t, ok, "a truncated read must not cache its result")
+}
+
+func TestCyclicMemberDiamond(t *testing.T) {
+	for _, depth := range []int{1, 4, 12, 20} {
+		for _, nested := range []bool{false, true} {
+			t.Run(fmt.Sprintf("depth_%d_nested_%v", depth, nested), func(t *testing.T) {
+				_, b := newTestBuilder(t)
+				left, right, exit := emitObject(b, "left"), emitObject(b, "right"), emitObject(b, "exit")
+				field, other := b.EmitConstInst("field"), b.EmitConstInst("other")
+				a, c, d := b.EmitConstInst("entry"), b.EmitConstInst("update"), b.EmitConstInst("unrelated")
+				setMemberCallRelationship(left, field, a)
+				setMemberCallRelationship(right, field, c)
+				setMemberCallRelationship(left, other, d)
+				setMemberCallRelationship(right, other, d)
+				loop := b.EmitPhi("loop", Values{left, exit})
+				join := emitPhiDiamond(b, depth, loop, right)
+				loop.ReplaceValue(exit, join)
+				var root Value = loop
+				if nested {
+					root = b.EmitPhi("root", Values{right, loop})
+				}
+				read := func(key Value) map[int64]bool {
+					var trace memberCallReadVisitSet
+					value := b.readMemberCallValueExWithVisited(root, key, false, &trace)
+					require.NotNil(t, value)
+					require.False(t, trace.exhausted)
+					require.LessOrEqual(t, trace.nodes, 3*depth+3)
+					require.Nil(t, trace.cycle)
+					seen := map[int64]bool{}
+					var walk func(Value)
+					walk = func(v Value) {
+						if v == nil || seen[v.GetId()] {
+							return
+						}
+						seen[v.GetId()] = true
+						if phi, ok := ToPhi(v); ok {
+							for _, edge := range phi.GetValues() {
+								walk(edge)
+							}
+						}
+					}
+					walk(value)
+					return seen
+				}
+				reached := read(field)
+				require.True(t, reached[a.GetId()])
+				require.True(t, reached[c.GetId()])
+				require.False(t, reached[d.GetId()])
+				sibling := read(other)
+				require.False(t, sibling[a.GetId()] || sibling[c.GetId()])
+				require.True(t, sibling[d.GetId()])
+			})
+		}
+	}
+}
+
+func TestMemberReadCycleScope(t *testing.T) {
+	_, b := newTestBuilder(t)
+	value := b.EmitConstInst(42)
+	for _, extra := range []int{0, memberCallReadVisitStackDepth + 1} {
+		var trace memberCallReadVisitSet
+		for j := 0; j < extra; j++ {
+			trace.push(memberCallReadVisitKey{objectID: int64(100 + j)})
+		}
+		outer, inner := memberCallReadVisitKey{objectID: 1}, memberCallReadVisitKey{objectID: 2}
+		shared, parent := memberCallReadVisitKey{objectID: 3}, memberCallReadVisitKey{objectID: 4}
+		off := trace.push(outer)
+		trace.backEdge(outer)
+		trace.complete(shared, value, 0)
+		start := trace.fallbacks
+		v, ok := trace.lookup(shared)
+		require.True(t, ok)
+		require.Equal(t, value, v)
+		trace.complete(parent, value, start)
+		// A second active cycle invalidates the first even if the first
+		// ancestor is still on the stack. A parent that observed both
+		// cycles cannot be retained under either one.
+		off2 := trace.push(inner)
+		trace.backEdge(inner)
+		trace.complete(parent, value, start)
+		_, ok = trace.lookup(shared)
+		require.False(t, ok)
+		_, ok = trace.lookup(parent)
+		require.False(t, ok)
+		trace.backEdge(outer)
+		_, ok = trace.lookup(shared)
+		require.False(t, ok)
+		trace.complete(shared, value, trace.fallbacks-1)
+		trace.pop(inner, off2)
+		_, ok = trace.lookup(shared)
+		require.True(t, ok)
+		trace.pop(outer, off)
+		_, ok = trace.lookup(shared)
+		require.False(t, ok)
+	}
 }

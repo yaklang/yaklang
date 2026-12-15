@@ -10,8 +10,9 @@ func (b *singleFileBuilder) VisitCompilationUnit(raw scalaparser.ICompilationUni
 	if !ok || unit == nil {
 		return
 	}
-	if ids := unit.AllQualId(); len(ids) > 0 && ids[0] != nil {
-		b.GetProgram().SetPackageName(ids[0].GetText())
+	b.indexUnit(unit)
+	if b.pkg != "" {
+		b.GetProgram().SetPackageName(b.pkg)
 	}
 	if stats := unit.TopStats(); stats != nil {
 		b.visitTopStats(stats)
@@ -24,6 +25,7 @@ func (b *singleFileBuilder) visitTopStats(raw scalaparser.ITopStatsContext) {
 		return
 	}
 	list := stats.AllTopStat()
+	defer b.enterImports()()
 	defer declareExtensions(b, list)()
 	for _, rawStat := range list {
 		stat, ok := rawStat.(*scalaparser.TopStatContext)
@@ -41,7 +43,16 @@ func (b *singleFileBuilder) visitTopStat(stat *scalaparser.TopStatContext) {
 	if stat == nil {
 		return
 	}
-	if stat.Def_() != nil {
+	if child := stat.Packaging(); child != nil && child.QualId() != nil && child.TopStats() != nil {
+		prev := b.pkg
+		b.pkg = qualify(prev, child.QualId().GetText())
+		b.visitTopStats(child.TopStats())
+		b.pkg = prev
+		return
+	}
+	if stat.ImportDecl() != nil {
+		b.selectors.declare(stat.ImportDecl())
+	} else if stat.Def_() != nil {
 		b.visitDef(stat.Def_())
 	} else if ext := stat.Extension_(); ext != nil {
 		b.visitExtension(ext)
@@ -85,13 +96,15 @@ func (b *singleFileBuilder) visitPatDef(raw scalaparser.IPatDefContext) {
 		return
 	}
 	if pattern := pat.Pattern2(); pattern != nil {
-		if name := scalaPattern2Name(pattern); name != "" && name != "_" {
-			b.assignPatDefName(name, value)
-		}
+		b.bindPattern(pattern, value)
 	}
 }
 
 func (b *singleFileBuilder) assignPatDefName(name string, value ssa.Value) {
+	if b.inFunction {
+		b.AssignVariable(b.CreateLocalVariable(name), value)
+		return
+	}
 	b.AssignVariable(b.CreateVariable(name), value)
 	b.GetProgram().SetExportValue(name, value)
 	if b.classFields == nil {
@@ -103,50 +116,20 @@ func (b *singleFileBuilder) assignPatDefName(name string, value ssa.Value) {
 	}
 }
 
-func scalaPattern2Name(raw scalaparser.IPattern2Context) string {
-	pattern, ok := raw.(*scalaparser.Pattern2Context)
-	if !ok || pattern == nil {
-		return ""
-	}
-	if pattern.Id() != nil {
-		return pattern.Id().GetText()
-	}
-	if pattern.InfixPattern() != nil {
-		return scalaInfixPatternName(pattern.InfixPattern())
-	}
-	return ""
-}
-
-func scalaInfixPatternName(raw scalaparser.IInfixPatternContext) string {
-	infix, ok := raw.(*scalaparser.InfixPatternContext)
-	if !ok || infix == nil || len(infix.AllSimplePattern()) == 0 {
-		return ""
-	}
-	simple, ok := infix.SimplePattern(0).(*scalaparser.SimplePatternContext)
-	if !ok || simple == nil || simple.PatVar() == nil {
-		return ""
-	}
-	variable, ok := simple.PatVar().(*scalaparser.PatVarContext)
-	if !ok || variable == nil {
-		return ""
-	}
-	if variable.USCORE() != nil {
-		return "_"
-	}
-	if variable.Varid() != nil {
-		return variable.Varid().GetText()
-	}
-	return ""
-}
-
 func (b *singleFileBuilder) visitDefDef(raw scalaparser.IDefDefContext) {
 	name, fn := b.buildDefDef(raw, nil)
 	if fn == nil {
 		return
 	}
+	if b.inFunction {
+		b.AssignVariable(b.CreateLocalVariable(name), fn)
+		return
+	}
 	b.AssignVariable(b.CreateVariable(name), fn)
 	b.GetProgram().SetExportValue(name, fn)
-	b.AddGlobalVariable(name, func() ssa.Value { return fn })
+	if b.definition(raw) == nil {
+		b.AddGlobalVariable(name, func() ssa.Value { return fn })
+	}
 }
 
 func (b *singleFileBuilder) buildDefDef(raw scalaparser.IDefDefContext, extension *extensionMethod) (string, *ssa.Function) {
@@ -164,14 +147,34 @@ func (b *singleFileBuilder) buildDefDef(raw scalaparser.IDefDefContext, extensio
 	var fn *ssa.Function
 	if extension != nil {
 		fn = extension.fn
+	} else if declared := b.definition(raw); declared != nil {
+		fn = declared
 	} else {
 		fn = b.NewFunc(name)
 	}
 	previous := b.FunctionBuilder
+	defer b.enterFunction()()
 	b.FunctionBuilder = b.PushFunction(fn)
 	b.LoadGlobalVariable()
 	for fieldName, fieldValue := range b.classFields {
 		b.AssignVariable(b.CreateVariable(fieldName), fieldValue)
+	}
+	if b.symbols != nil && extension == nil {
+		b.symbols.RLock()
+		layout := b.symbols.receivers[fn]
+		b.symbols.RUnlock()
+		if layout != nil {
+			self := b.NewParam("this")
+			self.SetType(layout.typ)
+			for _, group := range layout.clauses {
+				for _, name := range group {
+					if layout.visible[name] {
+						v := b.ReadMemberCallValue(self, b.EmitConstInst(name))
+						b.AssignVariable(b.CreateLocalVariable(name), v)
+					}
+				}
+			}
+		}
 	}
 	if extension != nil {
 		b.addParameter(extension.receiver)
@@ -179,7 +182,9 @@ func (b *singleFileBuilder) buildDefDef(raw scalaparser.IDefDefContext, extensio
 	if clauses := sig.DefParamClauses(); clauses != nil {
 		b.addDefParamClauses(clauses)
 	}
-	if def.Expr() != nil {
+	if def.MacroImpl() != nil {
+		b.unsupported("Scala 2 macro expansion")
+	} else if def.Expr() != nil {
 		if value := b.visitExprValue(def.Expr()); value != nil {
 			b.EmitReturn([]ssa.Value{value})
 		}
@@ -231,13 +236,24 @@ func (b *singleFileBuilder) visitTmplDef(raw scalaparser.ITmplDefContext) {
 	if !ok || tmpl == nil {
 		return
 	}
+	previous := b.owner
+	defer func() { b.owner = previous }()
 	switch {
 	case tmpl.ClassDef() != nil:
+		b.buildDefaults(tmpl.ClassDef())
+		b.owner = ""
 		if class, ok := tmpl.ClassDef().(*scalaparser.ClassDefContext); ok && class != nil && class.Template() != nil {
 			b.visitTemplate(class.Template())
 		}
 	case tmpl.ObjectDef() != nil:
 		if object, ok := tmpl.ObjectDef().(*scalaparser.ObjectDefContext); ok && object != nil && object.Template() != nil {
+			if object.Id() != nil {
+				prefix := b.owner
+				if prefix == "" {
+					prefix = b.pkg
+				}
+				b.owner = qualify(prefix, object.Id().GetText())
+			}
 			b.visitTemplate(object.Template())
 		}
 	case tmpl.EnumDef() != nil:
@@ -254,10 +270,14 @@ func (b *singleFileBuilder) visitTemplate(raw scalaparser.ITemplateContext) {
 	if !ok || body == nil {
 		return
 	}
+	old := b.inFunction
+	b.inFunction = false
+	defer func() { b.inFunction = old }()
 	previousFields := b.classFields
 	b.classFields = make(map[string]ssa.Value)
 	defer func() { b.classFields = previousFields }()
 	stats := body.AllTemplateStat()
+	defer b.enterImports()()
 	defer declareExtensions(b, stats)()
 	for _, rawStat := range stats {
 		b.visitTemplateStat(rawStat)
@@ -268,7 +288,9 @@ func (b *singleFileBuilder) visitTemplateStat(stat scalaparser.ITemplateStatCont
 	if stat == nil {
 		return
 	}
-	if stat.Def_() != nil {
+	if stat.ImportDecl() != nil {
+		b.selectors.declare(stat.ImportDecl())
+	} else if stat.Def_() != nil {
 		b.visitDef(stat.Def_())
 	} else if ext := stat.Extension_(); ext != nil {
 		b.visitExtension(ext)
@@ -359,20 +381,32 @@ func (b *singleFileBuilder) visitBlockResult(raw scalaparser.IBlockContext) ssa.
 	if !ok || block == nil {
 		return nil
 	}
-	if blockResult := block.BlockResult(); blockResult != nil {
-		if result, ok := blockResult.(*scalaparser.BlockResultContext); ok && result != nil && result.FunParams() != nil && result.Block() != nil {
-			return b.visitLambdaBlockResult(result)
+	if result := block.BlockResult(); result != nil && result.Block() != nil {
+		body := func() ssa.Value { return b.visitBlockResult(result.Block()) }
+		if params := result.FunParams(); params != nil {
+			return b.lambda(params, body)
+		}
+		if id := result.Id(); id != nil {
+			return b.lambdaWithNames([]string{id.GetText()}, body)
 		}
 	}
+	return b.blockStatements(block.AllBlockStat())
+}
+
+func (b *singleFileBuilder) blockStatements(stats []scalaparser.IBlockStatContext) ssa.Value {
+	b.blockDepth++
+	defer func() { b.blockDepth-- }()
 	var result ssa.Value
-	stats := block.AllBlockStat()
+	defer b.enterImports()()
 	defer declareExtensions(b, stats)()
 	for index, rawStat := range stats {
 		stat, ok := rawStat.(*scalaparser.BlockStatContext)
 		if !ok || stat == nil {
 			continue
 		}
-		if stat.Def_() != nil {
+		if stat.ImportDecl() != nil {
+			b.selectors.declare(stat.ImportDecl())
+		} else if stat.Def_() != nil {
 			b.visitDef(stat.Def_())
 			result = nil
 		} else if ext := stat.Extension_(); ext != nil {
@@ -388,4 +422,18 @@ func (b *singleFileBuilder) visitBlockResult(raw scalaparser.IBlockContext) ssa.
 		}
 	}
 	return result
+}
+
+func (b *singleFileBuilder) enterFunction() func() {
+	prev, depth := b.inFunction, b.blockDepth
+	b.inFunction, b.blockDepth = true, 0
+	return func() { b.inFunction, b.blockDepth = prev, depth }
+}
+
+func (b *singleFileBuilder) unsupported(message string) {
+	file := ""
+	if ed := b.GetEditor(); ed != nil {
+		file = ed.GetUrl()
+	}
+	b.GetProgram().RecordCompileDiagnostic("unsupported", file, message)
 }

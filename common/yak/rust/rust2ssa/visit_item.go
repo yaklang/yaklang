@@ -14,21 +14,30 @@ func (b *singleFileBuilder) VisitCrate(raw rustparser.ICrateContext) {
 		return
 	}
 	items := crate.AllItem()
-	b.module = b.declareModule(nil, items)
+	if b.module == nil {
+		b.module = b.declareModule(nil, items)
+	}
 	b.visitModuleItems(items)
 }
 
 type moduleScope struct {
-	parent     *moduleScope
-	children   map[string]*moduleScope
-	functions  map[string]moduleFunction
-	associated map[associatedOwner]*associatedScope
-	traits     map[string][]string
+	parent *moduleScope
+	shared bool
+	moduleImports
+	childAccess  map[string]access
+	children     map[string]*moduleScope
+	functions    map[string]moduleFunction
+	associated   map[associatedOwner]*associatedScope
+	traits       map[string][]string
+	unitStructs  map[string]access
+	tupleStructs map[string]bool
 }
 
 type moduleFunction struct {
-	decl rustparser.IFunction_Context
-	fn   *ssa.Function
+	offset     int
+	hasSelf    bool
+	visibility access
+	fn         *ssa.Function
 }
 
 // Rust allows forward references and recursion within a module. Declare the
@@ -44,11 +53,32 @@ func (b *singleFileBuilder) declareModule(parent *moduleScope, items []rustparse
 		if vis == nil {
 			continue
 		}
+		if use := vis.UseDeclaration(); use != nil {
+			scope.declareUse(use.UseTree(), nil, visibility(vis.Visibility()))
+			continue
+		}
 		if sub := vis.Module(); sub != nil && sub.Identifier() != nil {
 			if scope.children == nil {
 				scope.children = make(map[string]*moduleScope)
+				scope.childAccess = make(map[string]access)
 			}
-			scope.children[sub.Identifier().GetText()] = b.declareModule(scope, sub.AllItem())
+			scope.childAccess[sub.Identifier().GetText()] = visibility(vis.Visibility())
+			b.registerModule(item, sub, scope)
+			continue
+		}
+		if decl := vis.Struct_(); decl != nil {
+			if u := decl.StructStruct(); u != nil && u.Identifier() != nil && u.SEMI() != nil {
+				if scope.unitStructs == nil {
+					scope.unitStructs = make(map[string]access)
+				}
+				scope.unitStructs[u.Identifier().GetText()] = visibility(vis.Visibility())
+			}
+			if t := decl.TupleStruct(); t != nil && t.Identifier() != nil {
+				if scope.tupleStructs == nil {
+					scope.tupleStructs = make(map[string]bool)
+				}
+				scope.tupleStructs[t.Identifier().GetText()] = true
+			}
 			continue
 		}
 		if vis.Implementation() != nil || vis.Trait_() != nil {
@@ -56,12 +86,12 @@ func (b *singleFileBuilder) declareModule(parent *moduleScope, items []rustparse
 			continue
 		}
 		decl := vis.Function_()
-		if decl == nil || decl.Identifier() == nil || decl.BlockExpression() == nil {
+		if decl == nil || decl.GetStart() == nil || decl.Identifier() == nil || decl.BlockExpression() == nil {
 			continue
 		}
 		name := decl.Identifier().GetText()
 		restore := b.SetRange(decl)
-		scope.functions[name] = moduleFunction{decl, b.NewFunc(name)}
+		scope.functions[name] = moduleFunction{offset: decl.GetStart().GetStart(), fn: b.NewFunc(name), visibility: visibility(vis.Visibility())}
 		restore()
 	}
 	return scope
@@ -133,10 +163,10 @@ func (b *singleFileBuilder) visitFunction(raw rustparser.IFunction_Context) {
 	var fn *ssa.Function
 	binding := name
 	if b.module != nil {
-		if group := b.module.associated[b.owner]; group != nil && group.methods[name].decl == raw {
+		if group := b.module.associated[b.owner]; group != nil && group.methods[name].matches(raw) {
 			fn = group.methods[name].fn
 			binding = b.owner.qualify(name)
-		} else if entry := b.module.functions[name]; entry.decl == raw {
+		} else if entry := b.module.functions[name]; entry.matches(raw) {
 			fn = entry.fn
 		}
 	}
@@ -191,10 +221,19 @@ func (b *singleFileBuilder) addFunctionParams(raw rustparser.IFunctionParameters
 			v := b.NewParam(name, p)
 			if typ := p.Type_(); typ != nil {
 				b.rememberParameter(v, typ)
+				if t := typ.TypeNoBounds(); t != nil && t.ReferenceType() != nil {
+					ptr := ssa.NewPointerType()
+					ptr.FieldType = ssa.CreateAnyType()
+					if inner := t.ReferenceType().TypeNoBounds(); inner != nil {
+						ptr.FieldType = rustTypeFromText(inner.GetText())
+					}
+					v.SetType(ptr)
+				}
 			}
 		} else {
 			// Wildcards and destructuring patterns still consume one argument.
-			b.NewParam("_")
+			v := b.NewParam("_")
+			b.bindPattern(onlyPattern(p.Pattern()), v)
 		}
 	}
 }
@@ -279,23 +318,14 @@ func (b *singleFileBuilder) visitStatic(raw rustparser.IStaticItemContext) {
 }
 
 func rustPatternName(raw rustparser.IPatternContext) string {
-	ctx, ok := raw.(*rustparser.PatternContext)
-	if !ok || ctx == nil || len(ctx.AllPatternNoTopAlt()) == 0 {
-		return ""
+	return rustPatternNoTopAltName(onlyPattern(raw))
+}
+
+func onlyPattern(raw rustparser.IPatternContext) rustparser.IPatternNoTopAltContext {
+	if raw == nil || len(raw.AllPatternNoTopAlt()) != 1 {
+		return nil
 	}
-	pattern, ok := ctx.PatternNoTopAlt(0).(*rustparser.PatternNoTopAltContext)
-	if !ok || pattern == nil || pattern.PatternWithoutRange() == nil {
-		return ""
-	}
-	withoutRange, ok := pattern.PatternWithoutRange().(*rustparser.PatternWithoutRangeContext)
-	if !ok || withoutRange == nil || withoutRange.IdentifierPattern() == nil {
-		return ""
-	}
-	identifier, ok := withoutRange.IdentifierPattern().(*rustparser.IdentifierPatternContext)
-	if !ok || identifier == nil || identifier.Identifier() == nil {
-		return ""
-	}
-	return identifier.Identifier().GetText()
+	return raw.PatternNoTopAlt(0)
 }
 
 func rustPatternNoTopAltName(raw rustparser.IPatternNoTopAltContext) string {
@@ -312,4 +342,10 @@ func rustPatternNoTopAltName(raw rustparser.IPatternNoTopAltContext) string {
 		return ""
 	}
 	return identifier.Identifier().GetText()
+}
+
+// A source offset distinguishes inner functions from the enclosing module
+// declarations without retaining every function parse tree in the project.
+func (entry moduleFunction) matches(raw rustparser.IFunction_Context) bool {
+	return entry.fn != nil && raw.GetStart() != nil && entry.offset == raw.GetStart().GetStart()
 }

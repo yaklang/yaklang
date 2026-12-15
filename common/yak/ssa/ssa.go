@@ -457,8 +457,16 @@ type Function struct {
 	anValue
 	*LazyBuilder
 
-	isMethod   bool
-	methodName string
+	// ExplicitReceiver tells a frontend to supply the receiver in the
+	// first argument of a lazy function, even when it is imported before
+	// the body runs. This is a declaration hint only. The emitted receiver
+	// and parameter already survive persistence as ordinary operands.
+	ExplicitReceiver bool
+	// Constructible distinguishes ordinary functions usable with new
+	// from arrows, generators and async functions during lowering.
+	Constructible bool
+	isMethod      bool
+	methodName    string
 
 	// Type
 	typeMu sync.RWMutex
@@ -475,6 +483,9 @@ type Function struct {
 	// just function parameter
 	Params      []int64 // parameter
 	ParamLength int
+	// PackageInputs holds implicit, named inputs for mutable package
+	// storage. They do not change the declared arity or closure captures.
+	PackageInputs map[string]int64
 	// for closure function
 	FreeValues map[*Variable]int64 // parameter-freevalue  // store the captured variable form parent-function, just contain name, and type is Parameter
 	// parameter member call
@@ -532,13 +543,18 @@ type Function struct {
 	//if blueprint method,we need record.
 	currentBlueprint *Blueprint
 
-	finished           bool
+	// Published before finished. A nested body can be complete before the
+	// parent finishes folding the loop values it captured.
+	captureOwner       *Function
+	finished           atomic.Bool
 	bodyScopesDetached bool
 
 	// compileUnitKey is the compile unit that created this function. It is
 	// recorded at creation time so a completed unit can release this function's
 	// body without guessing the unit from a language-specific function name.
 	compileUnitKey string
+	recursiveCall  bool
+	Initializer    bool // compile-time priority for package initialization
 }
 
 func (f *Function) SetCurrentReturnType(t Type) {
@@ -549,7 +565,7 @@ func (f *Function) IsFinished() bool {
 	if utils.IsNil(f) {
 		return false
 	}
-	return f.finished
+	return f.finished.Load()
 }
 func (f *Function) GetCurrentReturnType() Type {
 	return f.currentReturnType
@@ -772,9 +788,14 @@ var (
 type Phi struct {
 	anValue
 
+	// Only unsealed loop phis have pending lexical versions. Protected
+	// by relationsMu and detached as soon as the loop inputs are known.
+	pending *loopPhiBindings
+
 	CFGEntryBasicBlock int64
-	// SelectBranch is the If instruction for a two-way join. Edge[0] is
-	// the true input and Edge[1] is the false input when this is set.
+	// SelectBranch identifies an ordered join. For If, true precedes
+	// false. For a non-fallthrough Switch, cases are in source order,
+	// with one edge per arm (including grouped labels), then default.
 	SelectBranch int64
 
 	Edge []int64 // value  // edge[i] from phi.Block.Preds[i]
@@ -926,12 +947,11 @@ type parameterMemberInner struct {
 	MemberCallKey int64
 }
 
-// A member chain deeper than this carries no dataflow a rule can use: real
-// cross-procedural taint is one to three hops (`req.URL.Query`, `this.dao.query`).
-// Beyond the cap the build paths stop synthesizing, which breaks the
-// self-recursion feedback loop that turned Walk's own members into new ones.
+// An explicit chain consumes one slot per field. Its length is also
+// bounded by the on-IR depth representation. Recursive propagation is
+// checked separately, before a call can grow its own signature.
 const (
-	maxParameterMemberDepth     = 4
+	maxParameterMemberDepth     = ^uint8(0)
 	maxFunctionParameterMembers = 512
 )
 
@@ -942,7 +962,7 @@ func newParameterMember(obj *Parameter, key Value) *parameterMemberInner {
 		depth:         1,
 	}
 
-	if obj.IsFreeValue {
+	if obj.IsFreeValue || obj.IsPackageInput() {
 		new.MemberCallKind = FreeValueMemberCall
 		new.MemberCallObjectName = obj.GetName()
 	} else {
@@ -992,7 +1012,7 @@ func (p *parameterMemberInner) getParameterWithVisited(fun *Function, visited ma
 	switch p.MemberCallKind {
 	case ParameterMemberCall:
 		// 从函数参数列表中获取对应索引的参数
-		if p.MemberCallObjectIndex >= len(fun.Params) {
+		if p.MemberCallObjectIndex < 0 || p.MemberCallObjectIndex >= len(fun.Params) {
 			return nil, false
 		}
 		para, ok = fun.GetValueById(fun.Params[p.MemberCallObjectIndex])
@@ -1000,7 +1020,7 @@ func (p *parameterMemberInner) getParameterWithVisited(fun *Function, visited ma
 
 	case MoreParameterMember:
 		// MoreParameterMember 需要递归找到最顶级的 ParameterMember
-		if p.MemberCallObjectIndex >= len(fun.ParameterMembers) {
+		if p.MemberCallObjectIndex < 0 || p.MemberCallObjectIndex >= len(fun.ParameterMembers) {
 			return nil, false
 		}
 
@@ -1026,14 +1046,24 @@ func (p *parameterMemberInner) getParameterWithVisited(fun *Function, visited ma
 		// 递归调用，找到最顶级的形参
 		return paramMember.getParameterWithVisited(fun, visited)
 	case FreeValueMemberCall:
-		// 从自由变量映射中根据名称获取自由变量
+		if id := fun.PackageInputs[p.MemberCallObjectName]; id > 0 {
+			return fun.GetValueById(id)
+		}
+		// Same-name captures may refer to distinct bindings. Keep the name-only
+		// fallback deterministic for old rows without owner edges.
+		var first int64
 		for variable, id := range fun.FreeValues {
-			if variable.GetName() == p.MemberCallObjectName {
-				para, ok = fun.GetValueById(id)
-				return para, ok
+			if variable == nil || variable.GetName() != p.MemberCallObjectName || id <= 0 {
+				continue
+			}
+			if first == 0 || id < first {
+				first = id
 			}
 		}
-		return nil, false
+		if first == 0 {
+			return nil, false
+		}
+		return fun.GetValueById(first)
 
 	default:
 		// 其他类型不支持获取形参
@@ -1058,50 +1088,39 @@ func (p *parameterMemberInner) getParameterWithVisited(fun *Function, visited ma
 // 返回值:
 //   - obj: 获取到的 Value 对象
 //   - ok: 是否成功获取到对象
-func (p *parameterMemberInner) GetActualParam(c *Call) (obj Value, ok bool) {
-	if utils.IsNil(c) {
+func (p *parameterMemberInner) GetActualParam(c *Call) (Value, bool) {
+	if p == nil || c == nil {
 		return nil, false
 	}
-
 	var id int64
 	switch p.MemberCallKind {
-	case NoMemberCall:
-		return
-	case ParameterMemberCall:
-		if p.MemberCallObjectIndex >= len(c.Args) {
-			return
-		}
-		ok = true
-		id = c.Args[p.MemberCallObjectIndex]
-		// return c.Args[p.MemberCallObjectIndex], true
-	case MoreParameterMember:
-		/*todo:
-		enable closure and readValue have error.
-		beacuse create parameter in head scope.the seem error.
-		need more test to case
-		*/
-		if p.MemberCallObjectIndex >= len(c.ArgMember) {
+	case ParameterCall, ParameterMemberCall:
+		if p.MemberCallObjectIndex < 0 || p.MemberCallObjectIndex >= len(c.Args) {
 			return nil, false
 		}
-		// Changed: Fetch Value using GetValueById
-		obj, ok := c.GetValueById(c.ArgMember[p.MemberCallObjectIndex])
-		return obj, ok
+		id = c.Args[p.MemberCallObjectIndex]
+	case MoreParameterMember:
+		if p.MemberCallObjectIndex < 0 || p.MemberCallObjectIndex >= len(c.ArgMember) {
+			return nil, false
+		}
+		id = c.ArgMember[p.MemberCallObjectIndex]
 	case FreeValueMemberCall:
-		id, ok = c.Binding[p.MemberCallObjectName]
+		id = c.Binding[p.MemberCallObjectName]
 	case CallMemberCall:
 		return c, true
 	case SideEffectMemberCall:
-		id, ok = c.SideEffectValue[p.MemberCallObjectName]
-	case ParameterCall:
-		if p.MemberCallObjectIndex >= len(c.Args) {
-			return
-		}
-		id, ok = c.Args[p.MemberCallObjectIndex], true
+		id = c.SideEffectValue[p.MemberCallObjectName]
 	}
-	if id > 0 {
-		obj, ok = c.GetValueById(id)
+	// An omitted or unresolved argument can occupy a slot with no SSA value.
+	// It cannot receive a member write even though the slot itself exists.
+	if id <= 0 {
+		return nil, false
 	}
-	return
+	value, ok := c.GetValueById(id)
+	if !ok || utils.IsNil(value) {
+		return nil, false
+	}
+	return value, true
 }
 
 type ParameterMember struct {
@@ -1131,7 +1150,7 @@ type ParameterMember struct {
 //   - obj: 获取到的实际传入的 Value 对象
 //   - ok: 是否成功获取到对象
 func (pm *ParameterMember) GetActualCallParam(c *Call) (obj Value, ok bool) {
-	if utils.IsNil(c) || pm == nil {
+	if utils.IsNil(c) || pm == nil || pm.FormalParameterIndex < 0 {
 		return nil, false
 	}
 
@@ -1163,11 +1182,22 @@ var (
 )
 
 // ----------- Parameter
+// A frontend can distinguish an explicit snapshot or reference from
+// the language's usual lexical free-value lookup.
+type captureBinding uint8
+
+const (
+	captureLexical captureBinding = iota
+	captureSnapshot
+	captureReference
+)
+
 type Parameter struct {
 	anValue
 
 	// for FreeValue
 	IsFreeValue  bool
+	capture      captureBinding
 	defaultValue int64 // value
 
 	// Parameter Index
@@ -1180,6 +1210,13 @@ func (p *Parameter) ReplaceValue(v Value, to Value) {
 		p.defaultValue = to.GetId()
 	}
 }
+
+// IsReferenceCapture reports whether the supplied value is resolved at
+// invocation, with the declaration value as a fallback.
+func (p *Parameter) IsReferenceCapture() bool {
+	return p.IsFreeValue && p.capture == captureReference
+}
+
 func (p *Parameter) GetDefault() Value {
 	val, _ := p.GetValueById(p.defaultValue)
 	return val
@@ -1264,6 +1301,8 @@ const (
 	UndefinedGlobalObject
 	// UndefinedDeletedMember marks a removed collection entry, distinct from an unresolved read.
 	UndefinedDeletedMember
+	// UndefinedAggregateCopy owns a snapshot, not a projection onto its source.
+	UndefinedAggregateCopy
 )
 
 type Undefined struct {
@@ -1310,6 +1349,9 @@ type UnOp struct {
 
 	Op UnaryOpcode
 	X  int64
+	// Message is the matching send for a resolved channel receive.
+	// X always names the original channel, including for unpaired reads.
+	Message int64
 }
 
 var (
@@ -1332,6 +1374,10 @@ type Call struct {
 	Args      []int64
 	Binding   map[string]int64
 	ArgMember []int64
+	// Positions in the enclosing function's signature. The recursive
+	// invocation retains these reads symbolically, rather than extending
+	// the signature for each possible recursion depth.
+	deferredMembers []int64
 
 	// go function
 	Async  bool
@@ -1340,6 +1386,9 @@ type Call struct {
 	// explicitly by the frontend (for example C# `base.M()`). Data-flow analysis
 	// must not expand override pointers from that selected function.
 	IsNonVirtual bool
+	// IsSequenceFactory distinguishes positional arguments installed as
+	// members by IndexedCollections.Bind from writes to an opaque call.
+	IsSequenceFactory bool
 
 	// caller
 	// caller Value

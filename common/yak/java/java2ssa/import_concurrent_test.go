@@ -95,3 +95,35 @@ func TestConcurrentJavaSkeletonDefersDirectoryImports(t *testing.T) {
 		})
 	}
 }
+
+func TestJavaImportKeepsProviderEditor(t *testing.T) {
+	cfg, err := ssaconfig.New(ssaconfig.ModeSSACompile)
+	require.NoError(t, err)
+	app := ssa.NewProgram(cfg, ssa.ProgramCacheMemory, ssa.Application, filesys.NewVirtualFs(), ".", 2)
+	app.ProcessInfof = func(string, ...any) {}
+	app.SetPreHandler(true)
+	fb := app.GetAndCreateFunctionBuilder("", string(ssa.MainFunctionName))
+	frontend := CreateBuilder()
+	frontend.InitHandler(fb)
+	lib, err := app.GenerateVirtualLib("b")
+	require.NoError(t, err)
+	provider := app.CreateEditor([]byte("package b; class B {}"), "b/B.java")
+	lib.PushEditor(provider)
+
+	const source = "package a;\nimport b.External;\nclass A {}"
+	importer := app.CreateEditor([]byte(source), "a/A.java")
+	ast, err := Frontend(source, frontend.GetAntlrCache())
+	require.NoError(t, err)
+	defer ssa.ReleaseASTRoot(ast)
+	decl, ok := newJavaImportDecl(ast.AllImportDeclaration()[0])
+	require.True(t, ok)
+	require.NoError(t, app.ImportTypeFromLibWithEditor(lib, "External", decl.token, importer))
+	bp := lib.GetBluePrint("External")
+	require.NotNil(t, bp)
+	require.NotNil(t, bp.Range)
+	require.Same(t, importer, bp.Range.GetEditor())
+	require.Equal(t, "import b.External;", bp.Range.GetText())
+	require.Same(t, provider, lib.GetCurrentEditor())
+	lib.PopEditor(true)
+	require.Equal(t, map[string]string{provider.GetUrl(): provider.GetIrSourceHash()}, app.FileList)
+}

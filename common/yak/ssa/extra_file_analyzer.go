@@ -37,6 +37,18 @@ type PreHandlerAnalyzer interface {
 	Clearup()
 }
 
+// ParseSourceFile supplies the path to languages that use different
+// grammars for scripts and compilation units. Builders remain stateless
+// across concurrent parses. An anonymous buffer uses the default grammar.
+func ParseSourceFile(lang PreHandlerAnalyzer, path, src string, cache *AntlrCache) (FrontAST, error) {
+	if parser, ok := lang.(interface {
+		ParseFileAST(string, string, *AntlrCache) (FrontAST, error)
+	}); ok && path != "" {
+		return parser.ParseFileAST(path, src, cache)
+	}
+	return lang.ParseAST(src, cache)
+}
+
 type FrontAST interface {
 }
 

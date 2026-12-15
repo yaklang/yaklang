@@ -1,7 +1,9 @@
 package phpparser
 
 import (
+	"math"
 	"reflect"
+	"strconv"
 	"strings"
 	"unicode/utf8"
 	"unsafe"
@@ -22,18 +24,15 @@ type PHPLexerBase struct {
 	_scriptTag     bool
 	_styleTag      bool
 	_phpScript     bool
-	_insideString  int
+	interpolation  []int
 	_htmlNameText  string
 	_prevTokenType int
 
-	_startIdentifier   int
-	_endIdentifier     int
-	_heredocIdentifier string
-	_astTags           bool
-	_isVariable        bool
-	_pendingToken      antlr.Token
-	_lastTokenType     int
-	_lastTokenText     string
+	documents      []docLabel
+	_astTags       bool
+	_isVariable    bool
+	_lastTokenType int
+	_lastTokenText string
 }
 
 func reflectGetInt(i any, field string) (finalRet int) {
@@ -77,17 +76,25 @@ func reflectSetInt(i any, field string, target int) {
 }
 
 func (p *PHPLexerBase) NextToken() antlr.Token {
-	if p._pendingToken != nil {
-		token := p._pendingToken
-		p._pendingToken = nil
-		p._lastTokenType = token.GetTokenType()
-		p._lastTokenText = token.GetText()
-		return token
-	}
 	if p.BaseLexer.Interpreter == nil {
 		p.BaseLexer.Interpreter = p.Interpreter
 	}
 	token := p.BaseLexer.NextToken()
+	if n := len(p.documents); n > 0 {
+		switch token.GetTokenType() {
+		case PHPLexerHereDocText, PHPLexerHereDocVariable, PHPLexerCurlyOpen:
+			text := token.GetText()
+			if p._lastTokenType == PHPLexerHereDocIdentifierBreak ||
+				p._lastTokenType == PHPLexerHereDocText && (p._lastTokenText == "\n" || p._lastTokenText == "\r" || p._lastTokenText == "\r\n") {
+				p.documents[n-1].observeLine(text, p.GetInputStream().LA(1))
+			}
+			if p.DocInterpolates() && strings.HasPrefix(text, `\u{`) {
+				if _, ok := DocumentCodepoint(text); !ok {
+					p.GetErrorListenerDispatch().SyntaxError(p, token, token.GetLine(), token.GetColumn(), "invalid codepoint in document string", nil)
+				}
+			}
+		}
+	}
 
 	switch token.GetTokenType() {
 	case PHPLexerPHPEnd, PHPLexerPHPEndSingleLineComment:
@@ -117,11 +124,29 @@ func (p *PHPLexerBase) NextToken() antlr.Token {
 		if token.GetText() == "php" && p._htmlNameText == "language" {
 			p._phpScript = true
 		}
+	case PHPLexerHereDocIdentiferName:
+		// A document expression can itself contain another document, even
+		// with an identical label. Pop the matching label at its own end.
+		name := token.GetText()
+		p.documents = append(p.documents, docLabel{spaces: math.MaxInt, tabs: math.MaxInt, name: strings.Trim(name, "'\""), literal: strings.HasPrefix(name, "'")})
 	case PHPLexerEndDoc:
-		if strings.HasSuffix(strings.TrimSpace(token.GetText()), ";") {
-			semi := antlr.NewCommonToken(&antlr.TokenSourceCharStreamPair{}, PHPLexerSemiColon, antlr.TokenDefaultChannel, -1, -1)
-			semi.SetText(";")
-			p._pendingToken = semi
+		if n := len(p.documents); n > 0 {
+			doc := p.documents[n-1]
+			indent := strings.TrimSuffix(token.GetText(), doc.name)
+			if indent != "" {
+				width := doc.spaces
+				if indent[0] == '\t' {
+					width = doc.tabs
+				}
+				if len(indent) > width || strings.Trim(indent, indent[:1]) != "" {
+					p.GetErrorListenerDispatch().SyntaxError(p, token, token.GetLine(), token.GetColumn(), "invalid indentation in document string", nil)
+				}
+			}
+			p.documents = p.documents[:n-1]
+		}
+	case PHPLexerOpenCurlyBracket:
+		if n := len(p.interpolation); n > 0 {
+			p.interpolation[n-1]++
 		}
 	default:
 		mode := reflectGetInt(p.BaseLexer, "mode")
@@ -130,69 +155,48 @@ func (p *PHPLexerBase) NextToken() antlr.Token {
 				p._prevTokenType = token.GetTokenType()
 			}
 		}
-		//if mode == PHPLexerHereDoc {
-		//	if token.GetTokenType() == PHPLexerStartNowDoc {
-		//		p._heredocIdentifier = strings.ReplaceAll(strings.TrimSpace(token.GetText()[3:]), "'", "")
-		//	} else if token.GetTokenType() == PHPLexerHereDocText {
-		//		var heredocIdentifier = p.GetHeredocEnd(token.GetText())
-		//		if strings.HasSuffix(strings.TrimSpace(token.GetText()), ";") {
-		//			var text = heredocIdentifier + ";\n"
-		//			reflectSetInt(token, "tokenType", PHPLexerSemiColon)
-		//			token.SetText(text)
-		//		} else {
-		//			token = p.BaseLexer.NextToken()
-		//			token.SetText(heredocIdentifier + ";\n")
-		//		}
-		//	}
-		//} else{}
-
 	}
 	p._lastTokenType = token.GetTokenType()
 	p._lastTokenText = token.GetText()
 	return token
 }
 
-func (p *PHPLexerBase) startRecordHereDocLabel() {
-	stream := p.GetInputStream()
-	p._startIdentifier = stream.Index()
+type docLabel struct {
+	name         string
+	literal      bool
+	spaces, tabs int
 }
 
-func (p *PHPLexerBase) endRecordHereDocLabel() {
-	stream := p.GetInputStream()
-	// 4.13.2 lexer action timing: endRecordHereDocLabel may fire before NameString
-	// is fully consumed (stream.Index() sits in the middle of the label), so we
-	// cannot rely on the current stream index. Scan forward from _startIdentifier
-	// until a non-NameString rune to capture the full heredoc label.
-	// Baseline 4.11.1 behavior: startRecordHereDocLabel fires after <<< and
-	// optional quote are consumed, so _startIdentifier points at the first
-	// label rune. 4.13.2 fires it earlier, so _startIdentifier points at or
-	// before <<<. We scan forward from _startIdentifier to find the first
-	// NameString rune (skipping <, ', ") then capture until the next
-	// non-NameString rune.
-	size := stream.Size()
-	pos := p._startIdentifier
-	for pos < size {
-		txt := stream.GetText(pos, pos)
-		if len(txt) > 0 && isNameStringRune(rune(txt[0])) {
-			break
-		}
-		pos++
+// The closing label determines the required indentation. Track the longest
+// possible prefix for each kind of indentation without retaining each line.
+// Blank lines may be shorter but must still use the same whitespace.
+func (d *docLabel) observeLine(text string, next int) {
+	if text == "" || text[0] == '\r' || text[0] == '\n' {
+		return
 	}
-	labelStart := pos
-	for pos < size {
-		txt := stream.GetText(pos, pos)
-		if len(txt) == 0 || !isNameStringRune(rune(txt[0])) {
-			break
-		}
-		pos++
+	spaces := len(text) - len(strings.TrimLeft(text, " "))
+	tabs := len(text) - len(strings.TrimLeft(text, "\t"))
+	blank := next == '\r' || next == '\n'
+	if !blank || spaces < len(text) {
+		d.spaces = min(d.spaces, spaces)
 	}
-	if pos > labelStart {
-		p._heredocIdentifier = stream.GetText(labelStart, pos-1)
-	} else {
-		p._heredocIdentifier = ""
+	if !blank || tabs < len(text) {
+		d.tabs = min(d.tabs, tabs)
 	}
-	p._startIdentifier = 0
-	p._endIdentifier = 0
+}
+
+// DocumentCodepoint validates one PHP Unicode escape before lowering.
+func DocumentCodepoint(raw string) (rune, bool) {
+	if len(raw) < 5 || !strings.HasPrefix(raw, `\u{`) || raw[len(raw)-1] != '}' {
+		return 0, false
+	}
+	n, err := strconv.ParseUint(raw[3:len(raw)-1], 16, 32)
+	return rune(n), err == nil && n <= utf8.MaxRune
+}
+
+func (p *PHPLexerBase) DocInterpolates() bool {
+	n := len(p.documents)
+	return n > 0 && !p.documents[n-1].literal
 }
 
 // isNameStringRune reports whether r is a valid rune inside a PHP NameString
@@ -209,63 +213,29 @@ func isNameStringRune(r rune) bool {
 	return false
 }
 
+// DocIsEnd is evaluated before consuming a text token. Only the
+// beginning of a line can introduce a (possibly indented) closing label.
 func (p *PHPLexerBase) DocIsEnd() bool {
-	if p._heredocIdentifier == "" {
+	n := len(p.documents)
+	if n == 0 || !p.IsNewLineOrStart(0) {
 		return false
 	}
-	stream := p.GetInputStream()
-	end := stream.Index() - 1
-	if end < 0 {
-		return false
+	input := p.GetInputStream()
+	pos := 1
+	for input.LA(pos) == ' ' || input.LA(pos) == '\t' {
+		pos++
 	}
-
-	start := end
-	for start >= 0 {
-		text := stream.GetText(start, start)
-		if text == "\n" || text == "\r" {
-			start++
-			break
+	for _, r := range p.documents[n-1].name {
+		if input.LA(pos) != int(r) {
+			return false
 		}
-		start--
+		pos++
 	}
-	if start < 0 {
-		start = 0
-	}
-
-	text := stream.GetText(start, end)
-	return p.isHeredocEndLine(text)
+	return !isNameStringRune(rune(input.LA(pos)))
 }
+
 func (p *PHPLexerBase) GetHeredocEnd(i string) string {
 	return strings.TrimRight(strings.TrimSpace(i), ";,)]}")
-}
-
-func (p *PHPLexerBase) isHeredocEndLine(i string) bool {
-	if p._heredocIdentifier == "" {
-		return false
-	}
-
-	trimmed := strings.TrimLeft(i, " \t")
-	if !strings.HasPrefix(trimmed, p._heredocIdentifier) {
-		return false
-	}
-
-	rest := trimmed[len(p._heredocIdentifier):]
-	if rest == "" {
-		return true
-	}
-
-	rest = strings.TrimLeft(rest, " \t")
-	if rest == "" {
-		return true
-	}
-
-	r, _ := utf8.DecodeRuneInString(rest)
-	switch r {
-	case ';', ',', ')', ']', '}', '\r', '\n':
-		return true
-	}
-
-	return false
 }
 
 func (p *PHPLexerBase) PushModeOnHtmlClose() {
@@ -284,14 +254,19 @@ func (p *PHPLexerBase) PushModeOnHtmlClose() {
 }
 
 func (p *PHPLexerBase) PopModeOnCurlyBracketClose() {
-	if p._insideString > 0 {
-		p._insideString--
-		p.PopMode()
+	n := len(p.interpolation)
+	if n == 0 {
+		return
 	}
+	if p.interpolation[n-1] > 0 {
+		p.interpolation[n-1]--
+		return
+	}
+	p.interpolation = p.interpolation[:n-1]
+	p.PopMode()
 }
-
 func (p *PHPLexerBase) SetInsideString() {
-	p._insideString++
+	p.interpolation = append(p.interpolation, 0)
 }
 
 func (p *PHPLexerBase) IsNewLineOrStart(i int) bool {

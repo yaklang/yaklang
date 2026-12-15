@@ -8,11 +8,14 @@ import (
 	"github.com/yaklang/yaklang/common/utils/filesys/filesys_interface"
 	"github.com/yaklang/yaklang/common/utils/memedit"
 	"github.com/yaklang/yaklang/common/yak/ssa"
+	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
 )
 
 func (c *Config) init(filesystem filesys_interface.FileSystem, fileSize int) (*ssa.Program, *ssa.FunctionBuilder, error) {
 	application := ssa.NewProgram(c.Config, c.databaseKind, ssa.Application, filesystem, c.programPath, fileSize)
-	application.Language = c.GetLanguage()
+	// Keep caller spelling in the input configuration. The IR and the
+	// frontend dispatch must agree on language identity.
+	application.Language = ssaconfig.CanonicalLanguage(c.GetLanguage())
 	if application.Language == "" && c.LanguageBuilder != nil {
 		// Set once, before prehandler workers start. Build used to write this
 		// string while other workers read it in libraryNameForCompileUnit.

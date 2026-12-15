@@ -31,8 +31,18 @@ func (y *builder) VisitTypeHint(raw phpparser.ITypeHintContext) ssa.Type {
 		}
 	}
 	if union := i.TypeHintUnion(); union != nil {
-		if ctx, ok := union.(*phpparser.TypeHintUnionContext); ok {
-			return y.VisitTypeHintAtom(ctx.TypeHintAtom(0))
+		var alternatives []ssa.Type
+		for _, child := range union.GetChildren() {
+			switch term := child.(type) {
+			case phpparser.ITypeHintAtomContext:
+				alternatives = append(alternatives, y.VisitTypeHintAtom(term))
+			case phpparser.ITypeHintIntersectionContext:
+				// Keep the same representative as a standalone intersection.
+				alternatives = append(alternatives, y.VisitTypeHintAtom(term.TypeHintAtom(0)))
+			}
+		}
+		if len(alternatives) > 0 {
+			return ssa.NewOrType(alternatives...)
 		}
 	}
 	return ssa.CreateAnyType()

@@ -10,13 +10,22 @@ const (
 	scalaRegionTopLevel scalaRegion = iota
 	scalaRegionIndented
 	scalaRegionInBraces
+	scalaRegionForBraces
 	scalaRegionInParens
 )
+
+func (r scalaRegion) braced() bool {
+	return r == scalaRegionInBraces || r == scalaRegionForBraces
+}
 
 type ScalaLexerBase struct {
 	*antlr.BaseLexer
 
 	regionStack              []scalaRegion
+	closedFor                bool
+	interpolation            bool
+	braces                   int
+	blankLine                bool
 	indentLengthStack        []int
 	pendingTokens            []antlr.Token
 	previousPendingTokenType int
@@ -27,6 +36,10 @@ type ScalaLexerBase struct {
 
 func (l *ScalaLexerBase) initScalaState() {
 	l.regionStack = nil
+	l.closedFor = false
+	l.interpolation = false
+	l.braces = 0
+	l.blankLine = false
 	l.indentLengthStack = nil
 	l.pendingTokens = nil
 	l.previousPendingTokenType = 0
@@ -79,10 +92,17 @@ func (l *ScalaLexerBase) checkNextToken() {
 		}
 		l.addPendingToken(l.curToken)
 	case ScalaLexerLBRACE:
-		l.regionStack = append(l.regionStack, scalaRegionInBraces)
+		region := scalaRegionInBraces
+		// The close of a for-enumerator group can introduce an indented body.
+		if l.lastNonHiddenType == ScalaLexerFOR {
+			region = scalaRegionForBraces
+		}
+		l.regionStack = append(l.regionStack, region)
 		l.addPendingToken(l.curToken)
 	case ScalaLexerRBRACE:
-		if len(l.regionStack) > 0 && l.peekRegion() == scalaRegionInBraces {
+		l.insertDedentTokens(0, l.curToken)
+		l.closedFor = l.peekRegion() == scalaRegionForBraces
+		if l.peekRegion().braced() {
 			l.regionStack = l.regionStack[:len(l.regionStack)-1]
 		}
 		l.addPendingToken(l.curToken)
@@ -93,11 +113,29 @@ func (l *ScalaLexerBase) checkNextToken() {
 	}
 }
 
+// StopAfterBlock makes the matching brace the last token of a string
+// interpolation. The normal lexer handles comments, nested blocks and
+// quotes. Its one-token lookahead must not tokenize the literal suffix.
+func (l *ScalaLexerBase) StopAfterBlock() { l.interpolation = true }
+
 func (l *ScalaLexerBase) setCurrentAndFollowingTokens() {
 	if l.ffgToken != nil {
 		l.curToken = l.ffgToken
 	} else {
 		l.curToken = l.BaseLexer.NextToken()
+	}
+	if l.interpolation {
+		switch l.curToken.GetTokenType() {
+		case ScalaLexerLBRACE:
+			l.braces++
+		case ScalaLexerRBRACE:
+			l.braces--
+			if l.braces == 0 {
+				end := l.curToken.GetStop()
+				l.ffgToken = antlr.NewCommonToken(l.curToken.GetSource(), antlr.TokenEOF, antlr.TokenDefaultChannel, end+1, end)
+				return
+			}
+		}
 	}
 	if l.curToken.GetTokenType() == antlr.TokenEOF {
 		l.ffgToken = l.curToken
@@ -156,13 +194,29 @@ func (l *ScalaLexerBase) handleStartOfInput() {
 	}
 }
 
+func (l *ScalaLexerBase) leadingInfix() bool {
+	if l.ffgToken.GetTokenType() != ScalaLexerOp {
+		return false
+	}
+	i := l.ffgToken.GetStop() + 1
+	stream := l.GetInputStream()
+	if i >= stream.Size() {
+		return false
+	}
+	c := stream.GetText(i, i)
+	return c == " " || c == "\t"
+}
+
 func (l *ScalaLexerBase) handleNewlineToken() {
 	nlToken := cloneScalaToken(l.curToken)
+	blankLine := l.blankLine
+	l.blankLine = false
 	hasLeadingWS := l.ffgToken.GetTokenType() == ScalaLexerWS
 	if hasLeadingWS {
 		l.setCurrentAndFollowingTokens()
 	}
 	if l.ffgToken.GetTokenType() == ScalaLexerNEWLINE {
+		l.blankLine = true
 		l.hideAndAddPendingToken(nlToken)
 		if hasLeadingWS {
 			l.hideAndAddPendingToken(l.curToken)
@@ -177,37 +231,43 @@ func (l *ScalaLexerBase) handleNewlineToken() {
 	} else if hasLeadingWS {
 		newIndent = scalaIndentLength(l.curToken.GetText())
 	}
-	isDot := l.ffgToken.GetTokenType() == ScalaLexerDOT
+	next := l.ffgToken.GetTokenType()
+	// A leading infix operator continues the previous expression even
+	// in braces, where a newline usually separates statements.
+	infix := !blankLine && scalaCanEndStat(l.lastNonHiddenType) && l.leadingInfix()
+	continued := next == ScalaLexerDOT || infix
 	curIndent := 0
-	if len(l.indentLengthStack) > 0 {
-		curIndent = l.indentLengthStack[len(l.indentLengthStack)-1]
+	depth := len(l.indentLengthStack)
+	if depth > 0 {
+		curIndent = l.indentLengthStack[depth-1]
 	}
-	rparenOpensIndent := l.lastNonHiddenType == ScalaLexerRPAREN &&
-		top != scalaRegionInParens && top != scalaRegionInBraces &&
-		l.ffgToken.GetTokenType() != ScalaLexerEXTENDS &&
-		l.ffgToken.GetTokenType() != ScalaLexerWITH
-	willIndent := newIndent > curIndent && !isDot &&
-		(scalaCanStartIndent(l.lastNonHiddenType) || rparenOpensIndent)
 
+	// A leading operator may outdent inside an expression, but not past
+	// the enclosing region. It needs whitespace before its operand.
+	if top == scalaRegionIndented && newIndent < curIndent && depth >= 2 &&
+		newIndent > l.indentLengthStack[depth-2] && infix {
+		newIndent = curIndent
+		continued = true
+	}
+	afterParams := l.lastNonHiddenType == ScalaLexerRPAREN && top != scalaRegionInParens &&
+		!top.braced() && next != ScalaLexerEXTENDS && next != ScalaLexerWITH
+	afterFor := l.lastNonHiddenType == ScalaLexerRBRACE && l.closedFor
+	closing := next == ScalaLexerRBRACE || next == ScalaLexerRPAREN || next == ScalaLexerRBRACKET
+	willIndent := newIndent > curIndent && !continued && !closing &&
+		(scalaCanStartIndent(l.lastNonHiddenType) || afterParams || afterFor)
+
+	// Indentation between statements in braces is insignificant.
+	boundary := !continued && scalaCanStartStat(next) && !scalaIsStatContinuation(next)
 	surfaceNewline := false
-	if newIndent < curIndent || willIndent {
-		surfaceNewline = false
-	} else if top == scalaRegionInParens {
-		surfaceNewline = false
-	} else if top == scalaRegionInBraces {
-		surfaceNewline = !isDot &&
-			scalaCanEndStat(l.lastNonHiddenType) &&
-			scalaCanStartStat(l.ffgToken.GetTokenType()) &&
-			!scalaIsStatContinuation(l.ffgToken.GetTokenType())
-	} else if newIndent > curIndent {
-		surfaceNewline = false
-	} else {
-		surfaceNewline = !isDot &&
-			l.ffgToken.GetTokenType() != antlr.TokenEOF &&
-			l.ffgToken.GetTokenType() != ScalaLexerRBRACE &&
-			scalaCanEndStat(l.lastNonHiddenType) &&
-			scalaCanStartStat(l.ffgToken.GetTokenType()) &&
-			!scalaIsStatContinuation(l.ffgToken.GetTokenType())
+	if newIndent >= curIndent && !willIndent && top != scalaRegionInParens && boundary {
+		switch {
+		case top.braced():
+			surfaceNewline = scalaCanEndStat(l.lastNonHiddenType)
+		case newIndent > curIndent:
+			surfaceNewline = top == scalaRegionTopLevel && l.lastNonHiddenType == ScalaLexerRBRACE
+		default:
+			surfaceNewline = next != antlr.TokenEOF && next != ScalaLexerRBRACE && scalaCanEndStat(l.lastNonHiddenType)
+		}
 	}
 
 	if surfaceNewline {
@@ -222,12 +282,8 @@ func (l *ScalaLexerBase) handleNewlineToken() {
 	if newIndent < curIndent {
 		l.insertDedentTokens(newIndent, l.ffgToken)
 		newTop := l.peekRegion()
-		if newTop != scalaRegionInParens && !isDot &&
-			l.ffgToken.GetTokenType() != antlr.TokenEOF &&
-			l.ffgToken.GetTokenType() != ScalaLexerRBRACE &&
-			scalaCanEndStat(l.lastNonHiddenType) &&
-			scalaCanStartStat(l.ffgToken.GetTokenType()) &&
-			!scalaIsStatContinuation(l.ffgToken.GetTokenType()) {
+		if newTop != scalaRegionInParens && boundary && next != antlr.TokenEOF &&
+			next != ScalaLexerRBRACE && scalaCanEndStat(l.lastNonHiddenType) {
 			l.addPendingToken(cloneScalaToken(nlToken))
 		}
 	} else if willIndent {
@@ -323,7 +379,7 @@ func scalaCanEndStat(tokenType int) bool {
 		ScalaLexerTHIS, ScalaLexerSUPER, ScalaLexerRETURN, ScalaLexerTYPE, ScalaLexerGIVEN,
 		ScalaLexerRPAREN, ScalaLexerRBRACE, ScalaLexerRBRACKET, ScalaLexerDEDENT,
 		ScalaLexerNEWLINE, ScalaLexerIF, ScalaLexerWHILE, ScalaLexerFOR, ScalaLexerMATCH,
-		ScalaLexerTRY, ScalaLexerVAL, ScalaLexerNEW, ScalaLexerEXTENSION:
+		ScalaLexerTRY, ScalaLexerVAL, ScalaLexerNEW, ScalaLexerEXTENSION, ScalaLexerEND:
 		return true
 	default:
 		return false

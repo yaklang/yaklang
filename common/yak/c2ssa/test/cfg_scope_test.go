@@ -203,8 +203,8 @@ int main() {
 func TestBasic_CFG_Goto(t *testing.T) {
 	t.Run("goto down in if", func(t *testing.T) {
 		test.CheckPrintlnValue(`
-#include <stdio.h>
-int main() {
+void println(int);
+int main(void) {
     int a = 1;
     if (a > 1) {
         a = 5;
@@ -222,8 +222,8 @@ end:
 
 	t.Run("goto down in if ex", func(t *testing.T) {
 		test.CheckPrintlnValue(`
-#include <stdio.h>
-int main() {
+void println(int);
+int main(void) {
     int a = 1;
     if (a > 1) {
         a = 5;
@@ -236,20 +236,21 @@ end:
     return 0;
 }
 		`, []string{
-			"1", "phi(a)[phi(a)[5,1],5]",
+			// The right arm falls through. The other arm jumps here once.
+			"1", "phi(a)[1,5]",
 		}, t)
 	})
 
 	t.Run("goto down in if and else", func(t *testing.T) {
 		test.CheckPrintlnValue(`
-#include <stdio.h>
-int main() {
+void println(int);
+int main(void) {
     int a = 1;
     if (a > 1) {
         a = 5;
         goto end;
     } else {
-		println(a); 
+		println(a);
 end:
         println(a);
     }
@@ -257,7 +258,8 @@ end:
     return 0;
 }
 		`, []string{
-			"1", "phi(a)[1,5]", "phi(a)[5,phi(a)[1,5]]",
+			// Both calls after the join see the same two incoming values.
+			"1", "phi(a)[1,5]", "phi(a)[1,5]",
 		}, t)
 	})
 }

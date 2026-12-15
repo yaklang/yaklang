@@ -257,21 +257,21 @@ func (y *singleFileBuilder) visitCapturedImportDeclarations(decls []javaImportDe
 			}
 			continue
 		}
-		prog.PushEditor(y.GetEditor())
-		// get class
+		// Never borrow the provider's editor stack. Its file registration
+		// must pop the same editor the compile worker pushed.
+		editor := y.GetEditor()
 		if all {
 			_ = y.GetProgram().ImportAll(prog)
 			// Project declarations use ExportType; ImportAll also supports the
 			// legacy external-type map, which does not contain these skeletons.
 			if prog.ExportType != nil {
 				for name := range prog.ExportType.GetAll() {
-					_ = y.GetProgram().ImportTypeFromLib(prog, name, pkgImport.token)
+					_ = y.GetProgram().ImportTypeFromLibWithEditor(prog, name, pkgImport.token, editor)
 				}
 			}
 		} else {
-			_ = y.GetProgram().ImportTypeFromLib(prog, className, pkgImport.token)
+			_ = y.GetProgram().ImportTypeFromLibWithEditor(prog, className, pkgImport.token, editor)
 		}
-		prog.PopEditor(false)
 	}
 }
 

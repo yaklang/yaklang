@@ -2,9 +2,8 @@ package go2ssa
 
 import (
 	"path/filepath"
-	"regexp"
-	"strings"
 
+	"github.com/yaklang/antlr/v4"
 	"github.com/yaklang/yaklang/common/log"
 	"github.com/yaklang/yaklang/common/utils"
 	fi "github.com/yaklang/yaklang/common/utils/filesys/filesys_interface"
@@ -19,6 +18,9 @@ import (
 
 type SSABuilder struct {
 	*ssa.PreHandlerBase
+	// Populated once by the project planner, then shared read-only by file builders.
+	unitPackages  map[string]*unitPackages
+	importedNames map[string]string
 }
 
 const goInitFunctionName = "init"
@@ -36,6 +38,7 @@ func CreateBuilder() ssa.Builder {
 		ssa.WithLanguageConfigBind(true),
 		ssa.WithLanguageConfigVirtualImport(true),
 		ssa.WithLanguageConfigResolveGlobalOnDemand(true),
+		ssa.WithLanguageConfigLexicalLocals(true),
 		ssa.WithLanguageBuilder(builder),
 	)
 	return builder
@@ -63,7 +66,7 @@ func (s *SSABuilder) AfterPreHandlerProject(builder *ssa.FunctionBuilder) {
 
 func (*SSABuilder) FilterPreHandlerFile(path string) bool {
 	extension := filepath.Ext(path)
-	return extension == ".go" || extension == ".mod"
+	return extension == ".go" || filepath.Base(path) == "go.mod"
 }
 
 func (s *SSABuilder) PreHandlerFile(ast ssa.FrontAST, editor *memedit.MemEditor, builder *ssa.FunctionBuilder) {
@@ -76,26 +79,11 @@ func (s *SSABuilder) PreHandlerProject(fileSystem fi.FileSystem, ast ssa.FrontAS
 		log.Errorf("program is nil")
 		return nil
 	}
-	if prog.ExtraFile == nil {
-		prog.ExtraFile = make(map[string]string)
-	}
 
-	filename := editor.GetFilename()
-	// go.mod
-	if strings.TrimLeft(filename, string(fileSystem.GetSeparators())) == "go.mod" {
-		text := editor.GetSourceCode()
-		pattern := `module(.*?)\n`
-		re, err := regexp.Compile(pattern)
-		if err != nil {
-			log.Warnf("compile regexp error: %v", err)
-			return nil
-		}
-		matches := re.FindAllString(text, -1)
-		matche := strings.Split(matches[0], " ")
-		if len(matches) > 0 {
-			path := matche[1]
-			prog.ExtraFile["go.mod"] = path[:len(path)-1]
-		}
+	// Module paths belong to the directory-specific import index, not a
+	// single mutable prefix shared by all files in a multi-module project.
+	if fileSystem.Base(editor.GetFilename()) == "go.mod" {
+		return nil
 	}
 	prog.Build(ast, editor, functionBuilder)
 	prog.GetIncludeFiles()
@@ -117,8 +105,21 @@ func (s *SSABuilder) GetAntlrCacheForProject(sourceBytes int64) *ssa.AntlrCache 
 
 func (s *SSABuilder) ParseAST(src string, cache *ssa.AntlrCache) (ssa.FrontAST, error) {
 	tree, err := Frontend(src, cache)
+	if err != nil && tree != nil {
+		// Keep the original diagnostics for strict callers. For clients
+		// that use partial ASTs, preserve statements after a missing ';'
+		// only if a single retry with separators parses the entire file.
+		if retry := gol.RecoverStatementSeparators(tree); retry != nil {
+			repaired, retryErr := parseGo(src, cache, retry)
+			if retryErr == nil && repaired != nil {
+				tree = repaired
+			}
+		}
+	}
 	if tree != nil {
-		tree.GetParser().(*gol.GoParser).ReleaseParseState()
+		p := tree.GetParser().(*gol.GoParser)
+		p.Replayable = err == nil
+		p.ReleaseParseState()
 	}
 	return tree, err
 }
@@ -143,18 +144,35 @@ func (s *SSABuilder) BuildFromAST(raw ssa.FrontAST, builder *ssa.FunctionBuilder
 	if builder.SupportClosure {
 		builder.SupportClosure = false
 	}
+	var packages *unitPackages
+	if len(s.unitPackages) > 0 && builder.GetProgram() != nil {
+		packages = s.unitPackages[builder.GetProgram().CurrentCompileUnit()]
+	}
 	astBuilder := &astbuilder{
+		packages: packages,
+
+		importedNames:   s.importedNames,
 		FunctionBuilder: builder,
 		cmap:            []map[string]struct{}{},
 		importMap:       map[string]*PackageInfo{},
-		result:          map[string][]string{},
+		result:          make(map[*ssa.Function][]*ssa.Variable),
+		deferred:        make(map[*ssa.Function][]deferredCall),
 		tpHandler:       map[string]func(){},
-		labels:          map[string]*ssa.LabelBuilder{},
 		specialValues:   SpecialValue,
 		specialTypes:    SpecialTypes,
 		pkgNameCurrent:  "",
 	}
 	// log.Infof("ast: %s", ast.ToStringTree(ast.GetParser().GetRuleNames(), ast.GetParser()))
+	if p, ok := ast.GetParser().(*gol.GoParser); ok && p != nil && p.Replayable {
+		astBuilder.largeSource = deferLargeBodies(builder)
+	}
+	if f := astBuilder.largeSource; f != nil {
+		if header := f.outline(ast); header != nil {
+			ast = header
+		} else {
+			astBuilder.largeSource = nil
+		}
+	}
 	astBuilder.build(ast)
 	log.Debugf("Program: %v done\n", astBuilder.pkgNameCurrent)
 	return nil
@@ -169,12 +187,17 @@ func (*SSABuilder) FilterFile(path string) bool {
 }
 
 type astbuilder struct {
+	channels      map[int64]*localChannel
+	inSelect      bool
+	largeSource   *goSourceBodies
+	packages      *unitPackages
+	importedNames map[string]string
 	*ssa.FunctionBuilder
 	cmap           []map[string]struct{}
 	importMap      map[string]*PackageInfo
-	result         map[string][]string
+	result         map[*ssa.Function][]*ssa.Variable
+	deferred       map[*ssa.Function][]deferredCall
 	tpHandler      map[string]func()
-	labels         map[string]*ssa.LabelBuilder
 	specialValues  map[string]interface{}
 	specialTypes   map[string]ssa.Type
 	pkgNameCurrent string
@@ -187,11 +210,15 @@ func (b *astbuilder) nextGoStableName(prefix string) string {
 }
 
 func Frontend(src string, cache *ssa.AntlrCache) (*gol.SourceFileContext, error) {
+	return parseGo(src, cache, nil)
+}
+
+func parseGo(src string, cache *ssa.AntlrCache, decorate func(antlr.TokenSource) antlr.TokenSource) (*gol.SourceFileContext, error) {
 	return antlr4util.ParseASTWithSLLFirstAndLexerSetup(
 		src,
 		gol.NewGoLexer,
 		gol.NewGoParser,
-		nil,
+		decorate,
 		func(lexer *gol.GoLexer) { ssa.LexerSetAntlrCache(lexer, cache) },
 		func(parser *gol.GoParser) { cache.BindParser(parser) },
 		func(parser *gol.GoParser) *gol.SourceFileContext {
@@ -233,20 +260,6 @@ func (*SSABuilder) GetRuleLanguages() []ssaconfig.Language {
 
 func (*SSABuilder) UsesDeferredFileBuild() bool {
 	return true
-}
-
-func (b *astbuilder) AddResultDefault(name string) {
-	result := b.result[b.Function.GetName()]
-	if result == nil {
-		result = []string{name}
-	} else {
-		result = append(result, name)
-	}
-	b.result[b.Function.GetName()] = result
-}
-
-func (b *astbuilder) GetResultDefault() []string {
-	return b.result[b.Function.GetName()]
 }
 
 func (b *astbuilder) SetImportPackage(useName, trueName string, path string, pos ssa.CanStartStopToken) {
@@ -291,14 +304,6 @@ func (b *astbuilder) GetImportPackageUser(n string) (*ssa.Program, string) {
 
 	lib, _ := prog.GetLibrary(name)
 	return lib, path
-}
-
-func (b *astbuilder) GetLabelByName(name string) *ssa.LabelBuilder {
-	if b.labels[name] == nil {
-		b.labels[name] = b.BuildLabel(name)
-	}
-
-	return b.labels[name]
 }
 
 // ====================== Object type

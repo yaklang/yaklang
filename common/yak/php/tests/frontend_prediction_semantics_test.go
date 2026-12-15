@@ -68,14 +68,22 @@ println($b); println($a += ($b *= 2)); println($a); println($b); println("tail")
 		{
 			"short circuit conjunction retains branch side effects",
 			`<?php $b = ($a = 1) && ($a = 0); println($b); println($a); println("tail");`,
-			[]string{"phi($b)[eq(0, true),false]", "phi($a)[0,1]", `"tail"`},
+			[]string{"false", "0", `"tail"`},
 		},
 		{
 			"short circuit disjunction retains branch side effects",
 			`<?php $b = ($a = 0) || ($a = 1); println($b); println($a); println("tail");`,
-			[]string{"phi($b)[true,eq(1, true)]", "phi($a)[0,1]", `"tail"`},
+			[]string{"true", "1", `"tail"`},
 		},
 		{
+			"false lhs skips conjunction assignment",
+			`<?php $a=7; $b = false && ($a=8); println($b);println($a);println("tail");`,
+			[]string{"false", "7", `"tail"`},
+		}, {
+			"truthy lhs skips disjunction assignment",
+			`<?php $a=7; $b = (2 or ($a=8)); println($b);println($a);println("tail");`,
+			[]string{"true", "7", `"tail"`},
+		}, {
 			"named and variable callbacks retain callee and arguments",
 			`<?php function named($x) { return $x + 1; } $f = fn($x) => $x * 2;
 println(named(1 + 2 * 3)); println($f(1 + 2 * 3));

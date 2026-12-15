@@ -138,6 +138,15 @@ func (*SSABuilder) UsesDeferredFileBuild() bool {
 
 // ========================================== Build Front End ==========================================
 
+// Immutable bindings allow lazy method bodies to see the declaring scope,
+// even after the enclosing method has left that block.
+type javaLocalType struct {
+	name      string
+	class     *ssa.Blueprint
+	parent    *javaLocalType
+	enclosing *ssa.Blueprint
+}
+
 type singleFileBuilder struct {
 	*ssa.FunctionBuilder
 	constMap map[string]ssa.Value
@@ -163,6 +172,7 @@ type singleFileBuilder struct {
 	nonNullResults      map[int64]struct{}
 	collectionBlock     *ssa.BasicBlock
 	localCollections    map[int64]*javaLocalCollection
+	localTypes          *javaLocalType
 }
 
 // forkForLazyBuild gives a deferred task its own mutable frontend state. A

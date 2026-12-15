@@ -868,3 +868,27 @@ func TestIfLoopScope_Continue(t *testing.T) {
 	test.Equal(ConditionVariable, TrueVariable)
 	test.Equal(ConditionVariable, endVariable)
 }
+
+func TestSequentialBranchAssignments(t *testing.T) {
+	type scope = ScopedVersionedTableIF[value]
+	root := NewRootVersionedTable[value]("", NewVersioned[value])
+	writeLocalVariable(root, "x", zero)
+	branch := func(parent scope, left, right value) scope {
+		build := NewIfStmt[value](parent)
+		arm := func(v value) func(scope) scope {
+			return func(s scope) scope {
+				return BuildSyntaxBlock(s, func(inner scope) scope {
+					writeVariable(inner, "x", v)
+					return inner
+				})
+			}
+		}
+		build.BuildItem(func(scope) {}, arm(left))
+		build.BuildElse(arm(right))
+		return build.BuildFinish(GeneratePhi)
+	}
+	first := branch(root, one, two)
+	second := branch(first, NewConsts("3"), NewConsts("4"))
+	assert.Equal(t, "phi[const(1) const(2)]", first.ReadValue("x").String())
+	assert.Equal(t, "phi[const(3) const(4)]", second.ReadValue("x").String())
+}

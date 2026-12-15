@@ -1,6 +1,7 @@
 package cpp2ssa
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -223,4 +224,25 @@ func TestRestrictQualifiedParameters(t *testing.T) {
 	}
 	_, err = Frontend("int broken(int *__restrict__ p, ) { return 0; }")
 	require.Error(t, err)
+}
+
+func TestCppGNU(t *testing.T) {
+	for _, src := range []string{
+		"typedef __typeof(sizeof(int)) Size;",
+		"__typeof__(int) value;",
+		"__typeof__(const short*) ptr;",
+		"int __attribute((noinline)) read(int x){return x;}",
+		"int __typeof_value=0; const char *s=\"__typeof__(int)\";",
+	} {
+		root, err := Frontend(src)
+		require.NoError(t, err, src)
+		require.NotNil(t, root)
+		if strings.Contains(src, "__typeof") {
+			require.Contains(t, root.GetText(), "__typeof")
+		}
+	}
+	for _, src := range []string{"decltype(int) x;", "__typeof__() x;", "int __attribute((,)) foo() {return ;"} {
+		_, err := Frontend(src)
+		require.Error(t, err, src)
+	}
 }

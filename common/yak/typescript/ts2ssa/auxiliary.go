@@ -102,24 +102,24 @@ func (b *builder) IsObjectLike(val ssa.Value) bool {
 }
 
 func (b *builder) SwitchFunctionBuilder(s *ssa.StoredFunctionBuilder) func() {
-	t := b.StoreFunctionBuilder()
-	b.LoadBuilder(s)
-	// store.Current 是活指针，其 CurrentBlock 可能被外层函数的 lazy build 流程改写（例如
-	// BuildSyntaxBlock 结束后切换到 EndBlock）。store.CurrentBlock() 是注册时的值快照，
-	// 始终保存着正确的 Block（包含内层 closure 需要继承的 local 变量 ScopeTable）。
-	// 在切入新 builder 时用快照覆盖活指针上已失效的 CurrentBlock，确保后续 PushFunction
-	// 构造的 parentScope 能正确包含父函数体内定义的 const/let 变量。
-	if currentBlock := s.CurrentBlock(); currentBlock != nil {
-		b.FunctionBuilder.CurrentBlock = currentBlock
+	// A nested lazy build may be triggered by a read in a different
+	// lexical block of the same function. Enter the declaration scope
+	// without rewinding the live caller to an already finished block.
+	caller, imports := b.FunctionBuilder, b.importTbl
+	b.FunctionBuilder = s.NewExecutionBuilder()
+	if lexical := s.CurrentBlock(); lexical != nil {
+		b.FunctionBuilder.CurrentBlock = lexical
 	}
-	return func() {
-		b.LoadBuilder(t)
-	}
+	return func() { b.FunctionBuilder, b.importTbl = caller, imports }
 }
 
-func (b *builder) LoadBuilder(s *ssa.StoredFunctionBuilder) {
-	b.FunctionBuilder = s.Current
-	b.LoadFunctionBuilder(s)
+// Unlike a nested function, a field or static initializer is evaluated
+// as part of the enclosing program and can advance its current block.
+func (b *builder) enterInitializer(s *ssa.StoredFunctionBuilder) func() {
+	caller, imports := b.FunctionBuilder, b.importTbl
+	active, leave := s.EnterExecutionBuilder()
+	b.FunctionBuilder = active
+	return func() { leave(); b.FunctionBuilder, b.importTbl = caller, imports }
 }
 
 func (b *builder) CreateJSVariable(identifierName string) *ssa.Variable {

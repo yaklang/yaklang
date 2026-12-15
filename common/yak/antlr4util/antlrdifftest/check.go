@@ -26,6 +26,7 @@ type snapshot struct {
 // malformed input it also compares the bail and recovery behavior.
 func Check[L antlr.Lexer, P parser, T antlr.ParserRuleContext](t *testing.T, source string, valid bool, newLexer func(antlr.CharStream) L, newParser func(antlr.TokenStream) P, entry func(P) T) {
 	t.Helper()
+	var fastLL bool
 	parse := func(fast bool, mode int, bail bool) (result snapshot) {
 		listener := antlr4util.NewErrorListener()
 		lex := newLexer(antlr.NewZeroCopyInputStream(source))
@@ -35,6 +36,9 @@ func Check[L antlr.Lexer, P parser, T antlr.ParserRuleContext](t *testing.T, sou
 		p := newParser(tokens)
 		freshPredictionCache(p)
 		p.SetFastPrediction(fast)
+		if f, ok := any(p).(interface{ SupportsFastLL() bool }); ok && f.SupportsFastLL() {
+			fastLL = true
+		}
 		p.GetInterpreter().SetPredictionMode(mode)
 		p.RemoveErrorListeners()
 		p.AddErrorListener(listener)
@@ -66,6 +70,14 @@ func Check[L antlr.Lexer, P parser, T antlr.ParserRuleContext](t *testing.T, sou
 		t.Fatalf("SLL bail mismatch for %q\noriginal %+v\nfast %+v", source, original, fast)
 	}
 	ll := parse(false, antlr.PredictionModeLL, false)
+	if fastLL {
+		// The optional full-context retry must either cancel or produce
+		// exactly the same tree as the reference LL parser.
+		got := parse(true, antlr.PredictionModeLL, true)
+		if !got.cancelled && got.diagnostics == "" && got != ll {
+			t.Fatalf("fast LL mismatch for %q", source)
+		}
+	}
 	if got := parse(true, antlr.PredictionModeLL, false); got != ll {
 		t.Fatalf("LL recovery mismatch for %q", source)
 	}

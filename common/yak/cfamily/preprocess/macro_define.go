@@ -15,6 +15,7 @@ type functionMacro struct {
 }
 
 type collectResult struct {
+	err    error
 	tables macroTables
 	output string
 }
@@ -80,6 +81,9 @@ func collectFunctionMacros(src string, base macroTables) collectResult {
 			continue
 		}
 		flush(i)
+		if env.err != nil {
+			return collectResult{tables: env.tables, output: src, err: env.err}
+		}
 		if !applyDirectiveToTables(line, env.tables, true) {
 			outLines = append(outLines, line)
 		}
@@ -87,6 +91,9 @@ func collectFunctionMacros(src string, base macroTables) collectResult {
 		start = i + 1
 	}
 	flush(len(logical))
+	if env.err != nil {
+		return collectResult{tables: env.tables, output: src, err: env.err}
+	}
 	return collectResult{tables: env.tables, output: strings.Join(outLines, "\n")}
 }
 

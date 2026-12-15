@@ -137,3 +137,65 @@ public interface IMembers
     static int operator +(IMembers a, int b) { return b; }
     class Nested { }
 }
+
+namespace FeatureSamples
+{
+    public record Pair(int Left, int Right);
+
+    public static class PairMembers
+    {
+        extension(Pair pair)
+        {
+            public int First => pair.Left;
+
+            public Pair Replace(int n) => pair with { Left = n };
+
+            public static Pair operator +(Pair x, Pair y) =>
+                new Pair(x.Left + y.Left, x.Right + y.Right);
+        }
+
+        public static void Increment(ref this int value) => value++;
+
+        public static int Read(scoped ref int value) => value;
+
+        public static int Sum()
+        {
+            int result = 0;
+            foreach ((int first, (int second, int third)) in new[] { (1, (2, 3)) })
+                result += first + second + third;
+            foreach ((int first, var (second, third)) in new[] { (4, (5, 6)) })
+                result += first + second + third;
+            return result;
+        }
+    }
+
+    public interface IArithmetic<T> where T : IArithmetic<T>
+    {
+        static abstract T operator +(T x, T y);
+        static virtual T operator -(T x, T y) => x;
+        static sealed T operator *(IArithmetic<T> x, T y) => y;
+    }
+
+    public abstract class Base
+    {
+        public abstract T Echo<T>(T value);
+    }
+
+    public class Derived : Base
+    {
+        public override T Echo<T>(T value) where T : default => value;
+    }
+
+    public static class Classification
+    {
+        public static int Read(object value)
+        {
+            if (value is not Pair pair) return 0;
+            return pair.Left;
+        }
+
+        public const string Message = """
+            Load the "first" pair.
+            """;
+    }
+}

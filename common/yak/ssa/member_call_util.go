@@ -10,6 +10,7 @@ import (
 
 // value
 func setMemberCallRelationship(obj, key, member Value) {
+	obj, key, member = liveOperand(obj), liveOperand(key), liveOperand(member)
 	if utils.IsNil(obj) || utils.IsNil(key) || utils.IsNil(member) {
 		log.Debugf("BUG: setMemberCallRelationship called with nil value: %v, %v, %v", obj, key, member)
 		return

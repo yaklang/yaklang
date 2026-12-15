@@ -326,32 +326,46 @@ const irSaveHeartbeatInterval = 5 * time.Second
 
 // irSaveProgressCallback returns a progress callback for IR persistence that
 // maps the running saved-instruction count onto a [processMin, processMax]
-// range), and emits a heartbeat every irSaveHeartbeatInterval while work advances.
+// range, and emits a heartbeat every irSaveHeartbeatInterval while work advances.
 func irSaveProgressCallback(prog *ssa.Program, total int, baseSaved int, processMin, processMax float64, setProcess func(float64)) func(int) {
+	var persisted func() int
+	if prog.DatabaseKind == ssa.ProgramCacheDBWrite && prog.Cache != nil {
+		persisted = prog.Cache.InstructionPersistedCount
+	}
+	return irSaveProgress(prog, total, baseSaved, processMin, processMax, setProcess, persisted)
+}
+
+// Rewriting a previously checkpointed instruction is work, but it
+// does not add a new persisted ID. Use the cheap atomic counter here.
+// A full flush accounting snapshot would walk the cache for each batch.
+func irSaveProgress(prog *ssa.Program, total, baseSaved int, processMin, processMax float64, setProcess func(float64), persisted func() int) func(int) {
 	var mu sync.Mutex
 	var index int
-	prevP := processMin
-	if total > 0 && baseSaved > 0 {
-		prevP = processMin + (float64(baseSaved)/float64(total))*(processMax-processMin)
+	count := min(max(baseSaved, 0), max(total, 0))
+	fraction := func(n int) float64 {
+		if total <= 0 || n >= total {
+			return processMax
+		}
+		return processMin + (float64(n)/float64(total))*(processMax-processMin)
 	}
+	prevP := fraction(count)
 	lastHB := time.Now()
 	lastIdxAtHB := 0
 	return func(size int) {
 		mu.Lock()
 		defer mu.Unlock()
-		index += size
+		index += max(0, size)
 		effective := baseSaved + index
-		var p float64
-		if total > 0 {
-			p = processMin + (float64(effective)/float64(total))*(processMax-processMin)
-		} else {
-			p = processMax
+		if persisted != nil {
+			effective = persisted()
 		}
+		count = max(count, min(total, effective))
+		p := fraction(count)
 		if setProcess != nil {
 			setProcess(p)
 		}
 		if total > 0 && (p-prevP) > 0.0001 {
-			prog.ProcessInfof("[SSA/persist] Saving instructions: %d / %d", effective, total)
+			prog.ProcessInfof("[SSA/persist] Saving instructions: %d / %d (processed=%d)", count, total, index)
 			prevP = p
 		}
 		now := time.Now()
@@ -361,7 +375,7 @@ func irSaveProgressCallback(prog *ssa.Program, total int, baseSaved int, process
 				elapsed = 1e-9
 			}
 			rate := float64(index-lastIdxAtHB) / elapsed
-			prog.ProcessInfof("[SSA/persist] IR save heartbeat: %d / %d (~%.0f inst/s over %.0fs)", effective, total, rate, elapsed)
+			prog.ProcessInfof("[SSA/persist] IR save heartbeat: %d / %d (processed=%d, ~%.0f rows/s over %.0fs)", count, total, index, rate, elapsed)
 			lastHB = now
 			lastIdxAtHB = index
 		}

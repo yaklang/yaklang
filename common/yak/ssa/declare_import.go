@@ -5,6 +5,7 @@ import (
 	"sync"
 
 	"github.com/yaklang/yaklang/common/utils"
+	"github.com/yaklang/yaklang/common/utils/memedit"
 	"github.com/yaklang/yaklang/common/utils/omap"
 	"golang.org/x/exp/maps"
 )
@@ -243,11 +244,18 @@ func (p *Program) checkImportRelationship(lib *Program) (*importDeclareItem, err
 }
 
 func (p *Program) ImportTypeFromLib(lib *Program, name string, token CanStartStopToken) error {
+	return p.ImportTypeFromLibWithEditor(lib, name, token, nil)
+}
+
+// ImportTypeFromLibWithEditor resolves an import token against its own source.
+// A provider may be compiling another file concurrently. Only that worker
+// may push or pop its editor stack.
+func (p *Program) ImportTypeFromLibWithEditor(lib *Program, name string, token CanStartStopToken, editor *memedit.MemEditor) error {
 	pkg, err := p.checkImportRelationship(lib)
 	if err != nil {
 		return err
 	}
-	importType := fakeImportType(lib, name, token)
+	importType := fakeImportType(lib, name, token, editor)
 	pkg.setType(name, importType)
 	if idx := strings.LastIndex(name, "."); idx >= 0 && idx+1 < len(name) {
 		pkg.setType(name[idx+1:], importType)
@@ -293,7 +301,7 @@ func getBlueprintForImportType(lib *Program, className string) (*Blueprint, erro
 	if lib == nil {
 		return nil, utils.Errorf("library is nil")
 	}
-	t := fakeImportType(lib, className, nil)
+	t := fakeImportType(lib, className, nil, nil)
 	if t == nil {
 		return nil, utils.Errorf("library %s not contain type: %s", lib.Name, className)
 	}

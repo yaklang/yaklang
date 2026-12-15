@@ -1,9 +1,14 @@
 package ssa
 
 import (
-	"github.com/yaklang/gorm"
+	"encoding/base64"
+	"maps"
 	"reflect"
+	"slices"
+	"strconv"
+	"unicode/utf8"
 
+	"github.com/yaklang/gorm"
 	"github.com/yaklang/yaklang/common/go-funk"
 	"github.com/yaklang/yaklang/common/utils"
 
@@ -80,11 +85,34 @@ func marshalExtraInformation(raw Instruction) map[string]any {
 	case *Function:
 		params["params"] = fetchIds(ret.Params)
 		params["param_length"] = ret.ParamLength
-		freeValues := make(map[string]int64)
-		for k, v := range ret.FreeValues {
-			freeValues[k.GetName()] = v
+		if len(ret.PackageInputs) != 0 {
+			params["package_inputs"] = maps.Clone(ret.PackageInputs)
+		}
+		// Multiple variable versions may have the same spelling. Keep
+		// one ID in the legacy name map, using the lowest ID for stable
+		// output, and preserve any remaining bindings separately.
+		freeValues := make(map[string]int64, len(ret.FreeValues))
+		var extras map[string][]int64
+		for variable, id := range ret.FreeValues {
+			name := variable.GetName()
+			if first, ok := freeValues[name]; ok {
+				if extras == nil {
+					extras = make(map[string][]int64)
+				}
+				if first < id {
+					first, id = id, first
+				}
+				extras[name] = append(extras[name], first)
+			}
+			freeValues[name] = id
 		}
 		params["free_values"] = freeValues
+		if len(extras) > 0 {
+			for _, ids := range extras {
+				slices.Sort(ids)
+			}
+			params["free_value_versions"] = extras
+		}
 		params["current_blueprint"] = -1
 		if ret.currentBlueprint != nil {
 			typID := saveType(ret.currentBlueprint)
@@ -104,6 +132,9 @@ func marshalExtraInformation(raw Instruction) map[string]any {
 			}
 			if se.parameterMemberInner != nil {
 				element["object_name"] = se.ObjectName
+				if se.depth != 0 {
+					element["member_depth"] = se.depth
+				}
 				element["member_call_kind"] = se.MemberCallKind
 				element["member_call_object_index"] = se.MemberCallObjectIndex
 				element["member_call_name"] = se.MemberCallObjectName
@@ -194,9 +225,15 @@ func marshalExtraInformation(raw Instruction) map[string]any {
 		params["call_args"] = ret.Args
 		params["call_binding"] = ret.Binding
 		params["call_arg_member"] = ret.ArgMember
+		if len(ret.deferredMembers) != 0 {
+			params["call_deferred_members"] = ret.deferredMembers
+		}
 		params["call_async"] = ret.Async
 		params["call_unpack"] = ret.Unpack
 		params["call_non_virtual"] = ret.IsNonVirtual
+		if ret.IsSequenceFactory {
+			params["call_sequence_factory"] = true
+		}
 		params["call_drop_error"] = ret.IsDropError
 		params["call_ellipsis"] = ret.IsEllipsis
 		//params["mark_parameter_member"] = fetchIds(ret.MarkParameterMember)
@@ -243,6 +280,9 @@ func marshalExtraInformation(raw Instruction) map[string]any {
 			params["loop_key"] = ret.Key
 		}
 	case *Make:
+		if ret.parentI > 0 {
+			params["make_parent"] = ret.parentI
+		}
 		if ret.low > 0 {
 			params["make_low"] = ret.low
 		}
@@ -267,12 +307,23 @@ func marshalExtraInformation(raw Instruction) map[string]any {
 		params["panic_value"] = ret.Info
 	case *Parameter:
 		params["formalParam_is_freevalue"] = ret.IsFreeValue
+		if ret.capture != captureLexical {
+			params["formalParam_capture"] = int(ret.capture)
+		}
 		if ret.defaultValue > 0 {
 			params["formalParam_default"] = ret.defaultValue
 		}
 		params["formalParam_index"] = ret.FormalParameterIndex
 	case *ParameterMember:
 		params["formalParamMember_index"] = ret.FormalParameterIndex
+		// Reusing a projection requires both its root object and its depth.
+		// Restore the same chain after eviction as while building in memory.
+		if ret.ObjectName != "" {
+			params["object_name"] = ret.ObjectName
+		}
+		if ret.depth != 0 {
+			params["member_depth"] = ret.depth
+		}
 		params["member_call_kind"] = ret.MemberCallKind
 		params["member_call_index"] = ret.MemberCallObjectIndex
 		params["member_call_name"] = ret.MemberCallObjectName
@@ -309,6 +360,9 @@ func marshalExtraInformation(raw Instruction) map[string]any {
 		// nothing to do
 	case *UnOp:
 		params["unop_op"] = ret.Op
+		if ret.Message > 0 {
+			params["unop_message"] = ret.Message
+		}
 		if ret.X > 0 {
 			params["unop_x"] = ret.X
 		}
@@ -318,8 +372,30 @@ func marshalExtraInformation(raw Instruction) map[string]any {
 		// A normal const's text lives once, in ir_const_pool_v1, and the IR row
 		// references it by const_id. Placeholder consts are member-call keys,
 		// are never searched, and stay inline.
+		// The pool identity is shared across integer widths. Keep the
+		// original scalar type on the instruction, including member keys,
+		// without duplicating the literal or changing existing pool IDs.
+		switch raw := ret.GetRawValue().(type) {
+		case int, int8, int16, int32, uint, uint8, uint16, uint32, uint64, float32:
+			params["const_number_type"] = reflect.TypeOf(raw).Name()
+		}
 		if ret.ConstType != ConstTypeNormal {
-			params["const_value"] = ret.Const.GetRawValue()
+			raw := ret.Const.GetRawValue()
+			params["const_value"] = raw
+			// JSON preserves escaped NULs but substitutes invalid UTF-8.
+			if text, ok := raw.(string); ok && !utf8.ValidString(text) {
+				params["const_bytes"] = base64.StdEncoding.EncodeToString([]byte(text))
+			}
+			// Extra info is JSON. An untyped number is decoded as float64,
+			// losing its integer kind and possibly its low bits. Keep the
+			// old field for older readers and tag only exact integer keys.
+			if bits, negative, ok := ret.Const.decodeInt(); ok {
+				if negative {
+					params["const_integer"] = strconv.FormatInt(int64(bits), 10)
+				} else {
+					params["const_integer"] = strconv.FormatUint(bits, 10)
+				}
+			}
 		}
 		if ret.Unary != 0 {
 			params["const_unary"] = ret.Unary
@@ -386,6 +462,11 @@ func parseSwitchLabelsFromExtra(labels any) []SwitchLabel {
 
 func unmarshalExtraInformation(cache *ProgramCache, inst Instruction, ir *ssadb.IrCode) {
 	params := ir.GetExtraInfo()
+	if len(ir.Variable) > 0 || params["variable_names"] != nil {
+		if value, ok := ToValue(inst); ok {
+			restoreStoredVariables(cache, value, ir, params)
+		}
+	}
 	switch ret := inst.(type) {
 	case *Assert:
 		ret.Cond = utils.MapGetInt64(params, "assert_condition_id")
@@ -424,10 +505,12 @@ func unmarshalExtraInformation(cache *ProgramCache, inst Instruction, ir *ssadb.
 		ret.Method = utils.MapGetInt64(params, "call_method")
 		ret.Args = utils.MapGetInt64Slice(params, "call_args")
 		ret.ArgMember = utils.MapGetInt64Slice(params, "call_arg_member")
+		ret.deferredMembers = utils.MapGetInt64Slice(params, "call_deferred_members")
 		ret.Binding = utils.MapGetMapStringInt64(params, "call_binding")
 		ret.Async = utils.MapGetBool(params, "call_async")
 		ret.Unpack = utils.MapGetBool(params, "call_unpack")
 		ret.IsNonVirtual = utils.MapGetBool(params, "call_non_virtual")
+		ret.IsSequenceFactory = utils.MapGetBool(params, "call_sequence_factory")
 		ret.IsDropError = utils.MapGetBool(params, "call_drop_error")
 		ret.IsEllipsis = utils.MapGetBool(params, "call_ellipsis")
 	case *Next:
@@ -437,10 +520,13 @@ func unmarshalExtraInformation(cache *ProgramCache, inst Instruction, ir *ssadb.
 		ret.Info = utils.MapGetInt64(params, "panic_value")
 	case *Parameter:
 		ret.IsFreeValue = utils.MapGetBool(params, "formalParam_is_freevalue")
+		ret.capture = captureBinding(utils.MapGetInt(params, "formalParam_capture"))
 		ret.defaultValue = utils.MapGetInt64(params, "formalParam_default")
 		ret.FormalParameterIndex = utils.MapGetInt(params, "formalParam_index")
 	case *ParameterMember:
 		ret.FormalParameterIndex = utils.MapGetInt(params, "formalParamMember_index")
+		ret.ObjectName = utils.MapGetString(params, "object_name")
+		ret.depth = uint8(utils.MapGetInt(params, "member_depth"))
 		ret.MemberCallKind = ParameterMemberCallKind(utils.MapGetInt(params, "member_call_kind"))
 		ret.MemberCallObjectIndex = utils.MapGetInt(params, "member_call_index")
 		ret.MemberCallObjectName = utils.MapGetString(params, "member_call_name")
@@ -457,6 +543,7 @@ func unmarshalExtraInformation(cache *ProgramCache, inst Instruction, ir *ssadb.
 		ret.Value = utils.MapGetInt64(params, "sideEffect_value")
 	case *UnOp:
 		ret.Op = UnaryOpcode(utils.MapGetString(params, "unop_op"))
+		ret.Message = utils.MapGetInt64(params, "unop_message")
 		ret.X = utils.MapGetInt64(params, "unop_x")
 	case *Undefined:
 		ret.Kind = UndefinedKind(utils.MapGetInt(params, "undefined_kind"))
@@ -474,34 +561,35 @@ func unmarshalExtraInformation(cache *ProgramCache, inst Instruction, ir *ssadb.
 		// A normal const's text lives once in the pool; the row carries only
 		// const_id. GetIrConstValue answers from the program's short-const
 		// cache, so this is a map lookup unless the value is long.
+		raw := params["const_value"]
+		if encoded, ok := params["const_bytes"].(string); ok && ir.ConstID == 0 {
+			if decoded, err := base64.StdEncoding.DecodeString(encoded); err == nil {
+				raw = string(decoded)
+			}
+		}
 		if ir.ConstID != 0 {
 			var db *gorm.DB
 			if cache != nil {
 				db = cache.db
 			}
 			if value := ssadb.GetIrConstValue(db, ir.ProgramName, ir.ConstID); value != nil {
-				raw := value.Raw()
-				c := newConstByMap(raw)
-				if c == nil {
-					c = newConstCreate(raw)
-				}
-				ret.Const = c
-			} else {
-				i := params["const_value"]
-				c := newConstByMap(i)
-				if c == nil {
-					c = newConstCreate(i)
-				}
-				ret.Const = c
+				raw = value.Raw()
 			}
-		} else {
-			i := params["const_value"]
-			c := newConstByMap(i)
-			if c == nil {
-				c = newConstCreate(i)
+		} else if text, ok := params["const_integer"].(string); ok && ir.ConstType == string(ConstTypePlaceholder) {
+			if n, err := strconv.ParseInt(text, 10, 64); err == nil {
+				raw = n
+			} else if n, err := strconv.ParseUint(text, 10, 64); err == nil {
+				raw = n
 			}
-			ret.Const = c
 		}
+		if kind, ok := params["const_number_type"].(string); ok {
+			raw = restoreNumberType(raw, kind)
+		}
+		c := newConstByMap(raw)
+		if c == nil {
+			c = newConstCreate(raw)
+		}
+		ret.Const = c
 		ret.ConstType = ConstType(ir.ConstType)
 		if ret.ConstType == "" {
 			ret.ConstType = ConstTypeNormal
@@ -530,6 +618,7 @@ func unmarshalExtraInformation(cache *ProgramCache, inst Instruction, ir *ssadb.
 			ret.Label = parsed
 		}
 	case *Make:
+		ret.parentI = utils.MapGetInt64(params, "make_parent")
 		ret.low = utils.MapGetInt64(params, "make_low")
 		ret.high = utils.MapGetInt64(params, "make_high")
 		ret.step = utils.MapGetInt64(params, "make_step")
@@ -538,6 +627,9 @@ func unmarshalExtraInformation(cache *ProgramCache, inst Instruction, ir *ssadb.
 	case *Function:
 		ret.Params = utils.MapGetInt64Slice(params, "params")
 		ret.ParamLength = utils.MapGetInt(params, "param_length")
+		if _, ok := params["package_inputs"]; ok {
+			ret.PackageInputs = utils.MapGetMapStringInt64(params, "package_inputs")
+		}
 		ret.isMethod = utils.MapGetBool(params, "is_method")
 		ret.methodName = utils.MapGetString(params, "method_name")
 		free_values := utils.MapGetMapStringInt64(params, "free_values")
@@ -548,10 +640,20 @@ func unmarshalExtraInformation(cache *ProgramCache, inst Instruction, ir *ssadb.
 		if cache != nil && cache.program != nil {
 			progName = cache.program.GetProgramName()
 		}
-		for k, v := range free_values {
-			variable := newDatabaseVariable(cache, v, k, progName)
+		restoreCapture := func(name string, id int64) {
+			variable := newDatabaseVariable(cache, id, name, progName)
 			RestoreVariableFinish(variable)
-			ret.FreeValues[variable] = v
+			ret.FreeValues[variable] = id
+		}
+		for k, v := range free_values {
+			restoreCapture(k, v)
+		}
+		if versions, ok := params["free_value_versions"].(map[string]any); ok {
+			for name := range versions {
+				for _, id := range utils.MapGetInt64Slice(versions, name) {
+					restoreCapture(name, id)
+				}
+			}
 		}
 		ret.ParameterMembers = utils.MapGetInt64Slice(params, "parameter_members")
 
@@ -575,6 +677,7 @@ func unmarshalExtraInformation(cache *ProgramCache, inst Instruction, ir *ssadb.
 				ins.forceCreate = utils.MapGetBool(extra, "forceCreate")
 				ins.Kind = SwitchSideEffectKind(utils.MapGetString(extra, "kind"))
 				ins.ObjectName = utils.MapGetString(extra, "object_name")
+				ins.depth = uint8(utils.MapGetInt(extra, "member_depth"))
 				ins.MemberCallKind = ParameterMemberCallKind(utils.MapGetInt(extra, "member_call_kind"))
 				ins.MemberCallObjectIndex = utils.MapGetInt(extra, "member_call_object_index")
 				ins.MemberCallObjectName = utils.MapGetString(extra, "member_call_name")
@@ -585,9 +688,8 @@ func unmarshalExtraInformation(cache *ProgramCache, inst Instruction, ir *ssadb.
 			})
 			ret.SideEffects = se
 		}
-		if parent, ok := params["parent"].(int64); ok {
-			ret.parent = parent
-		}
+		// ExtraInformation goes through JSON, so numbers need not be int64.
+		ret.parent = utils.MapGetInt64(params, "parent")
 		ret.Throws = utils.MapGetInt64Slice(params, "throws")
 		ret.ChildFuncs = utils.MapGetInt64Slice(params, "child_funcs")
 		ret.Return = utils.MapGetInt64Slice(params, "return")
@@ -607,4 +709,48 @@ func unmarshalExtraInformation(cache *ProgramCache, inst Instruction, ir *ssadb.
 	default:
 		// log.Warnf("unmarshalExtraInformation: unknown type: %v", reflect.TypeOf(inst).String())
 	}
+}
+
+// Old rows carry no width. Ignore an unknown or inconsistent tag rather
+// than narrowing an out-of-range value, including on 32-bit hosts.
+func restoreNumberType(raw any, kind string) any {
+	switch kind {
+	case "int":
+		return exactInteger[int](raw)
+	case "int8":
+		return exactInteger[int8](raw)
+	case "int16":
+		return exactInteger[int16](raw)
+	case "int32":
+		return exactInteger[int32](raw)
+	case "uint":
+		return exactInteger[uint](raw)
+	case "uint8":
+		return exactInteger[uint8](raw)
+	case "uint16":
+		return exactInteger[uint16](raw)
+	case "uint32":
+		return exactInteger[uint32](raw)
+	case "uint64":
+		return exactInteger[uint64](raw)
+	case "float32":
+		if f, ok := raw.(float64); ok {
+			return float32(f)
+		}
+	}
+	return raw
+}
+
+func exactInteger[T int | int8 | int16 | int32 | uint | uint8 | uint16 | uint32 | uint64](raw any) any {
+	switch v := raw.(type) {
+	case int64:
+		if n := T(v); (n < 0) == (v < 0) && int64(n) == v {
+			return n
+		}
+	case uint64:
+		if n := T(v); n >= 0 && uint64(n) == v {
+			return n
+		}
+	}
+	return raw
 }

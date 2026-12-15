@@ -160,7 +160,7 @@ func resolveForwardTypes(lib *ssa.Program) {
 		if emb.parent == nil {
 			continue
 		}
-		if obj := goSelectorObjectType(repl[emb.inner]); obj != nil {
+		if obj := ssa.UnderlyingObjectType(repl[emb.inner]); obj != nil {
 			if emb.parent.AnonymousField == nil {
 				emb.parent.AnonymousField = map[string]*ssa.ObjectType{}
 			}

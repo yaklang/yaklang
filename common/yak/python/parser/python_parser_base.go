@@ -55,3 +55,30 @@ func (p *PythonParserBase) IsSoftKeyword(keyword string) bool {
 	}
 	return token.GetText() == keyword
 }
+
+// Only the variadic positional parameter can have an unpacked annotation.
+func (p *PythonParserBase) InVarArgs() bool {
+	param, ok := p.GetParserRuleContext().(*Named_parameterContext)
+	if !ok {
+		return false
+	}
+	_, ok = param.GetParent().(*ArgsContext)
+	return ok
+}
+
+// A try statement cannot mix ordinary handlers with exception-group handlers.
+// Check the first directly enclosing handler, not a nested try statement.
+func (p *PythonParserBase) CheckExceptGroup() {
+	handler, ok := p.GetParserRuleContext().(*Except_clauseContext)
+	if !ok {
+		return
+	}
+	stmt, ok := handler.GetParent().(*Try_stmtContext)
+	if !ok {
+		return
+	}
+	first := stmt.Except_clause(0)
+	if first != nil && (first.STAR() != nil) != (handler.STAR() != nil) {
+		p.NotifyErrorListeners("cannot mix except and except* handlers", handler.GetStart(), nil)
+	}
+}

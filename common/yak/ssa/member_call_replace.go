@@ -11,7 +11,11 @@ func ReplaceMemberCall(old, replacement Value) map[string]Value {
 		return ret
 	}
 
-	builder := old.GetFunc().builder
+	owner := old.GetFunc()
+	if owner == nil {
+		return ret
+	}
+	builder := owner.builder
 	if utils.IsNil(builder) {
 		return ret
 	}
@@ -21,6 +25,15 @@ func ReplaceMemberCall(old, replacement Value) map[string]Value {
 
 	createPhi := generatePhi(builder, nil, nil)
 	target := old
+	rootReplacement := replacement
+
+	// Rebinding a projection may change the name and inferred type of
+	// a local slot. A value imported from another function or shared
+	// package initializer keeps its own identity on every access path.
+	ownsSlot := func(value Value) bool {
+		fn := value.GetFunc()
+		return fn == nil || fn.GetId() == owner.GetId()
+	}
 	visited := make(map[int64]struct{})
 	// Reading a member of a loop phi can add a member to one of its source
 	// edges. Those read-generated members are results of this replacement,
@@ -80,6 +93,9 @@ func ReplaceMemberCall(old, replacement Value) map[string]Value {
 				return
 			}
 
+			if member.GetId() == target.GetId() {
+				member = rootReplacement
+			}
 			trueKey := pickMemberKey(member, key)
 			if member.GetOpcode() == SSAOpcodeUndefined {
 				if sourceKey, ok := sourceKeyOverrides[member.GetId()]; ok {
@@ -102,7 +118,20 @@ func ReplaceMemberCall(old, replacement Value) map[string]Value {
 				}
 			}
 			movingMember := member
-			if member.GetOpcode() == SSAOpcodeUndefined {
+			foreign := !ownsSlot(member)
+			// An import can be predeclared by a module and read first by a
+			// different function. Its pending member load belongs to that reader,
+			// but only the placeholder owns the slot. Resolve it when this exact
+			// key has become available. Shared aliases remain foreign.
+			if foreign && holder.IsUndefined() && member.IsUndefined() {
+				pairs := GetObjectKeyPairs(member)
+				if len(pairs) == 1 && SameValue(pairs[0].Object, holder) && SameValue(pairs[0].Key, key) {
+					if _, ok := GetLatestMemberByKey(replacement, key); ok {
+						foreign = false
+					}
+				}
+			}
+			if member.GetOpcode() == SSAOpcodeUndefined && !foreign {
 				if existing, ok := GetLatestMemberByKey(replacement, trueKey); ok {
 					movingMember = existing
 				} else if existing := builder.PeekValue(trueRes.name); !utils.IsNil(existing) {
@@ -112,15 +141,17 @@ func ReplaceMemberCall(old, replacement Value) map[string]Value {
 			toMember := targetMember
 			var mergedMember Value
 
-			if movingMember.GetOpcode() != SSAOpcodeUndefined {
-				movingMember.SetName(name)
-				movingMember.SetType(typ)
+			if movingMember.GetOpcode() != SSAOpcodeUndefined || foreign {
+				if !foreign && ownsSlot(movingMember) {
+					movingMember.SetName(name)
+					movingMember.SetType(typ)
+				}
 				setMemberCallRelationship(replacement, key, movingMember)
 				if utils.IsNil(targetMember) || targetMember.GetId() == movingMember.GetId() {
 					toMember = movingMember
 					holderRet[name] = movingMember
 				} else {
-					if res.typ != nil {
+					if res.typ != nil && ownsSlot(targetMember) {
 						targetMember.SetType(res.typ)
 					}
 					mergedMember = createPhi(name, []Value{movingMember, targetMember})
@@ -149,6 +180,13 @@ func ReplaceMemberCall(old, replacement Value) map[string]Value {
 
 			if toMemberObj := GetLatestObject(toMember); utils.IsNil(toMemberObj) || toMemberObj.GetId() == target.GetId() || toMemberObj.GetId() == holder.GetId() {
 				fixBranch(toMember, replacement, key)
+			}
+
+			// A foreign value may itself be an unresolved projection on a
+			// shared object. Only rebind this use, never replace its other
+			// aliases, walk its children as local slots, or delete its definition.
+			if foreign {
+				return
 			}
 
 			// Check if we need to recursively process nested members BEFORE modifying member
@@ -231,7 +269,7 @@ func ReplaceMemberCall(old, replacement Value) map[string]Value {
 			default:
 				if !utils.IsNil(toMember) && member.GetId() != toMember.GetId() {
 					ReplaceAllValue(member, toMember)
-					DeleteInst(member)
+					retireFoldedValue(member, toMember)
 					memberT = toMember
 				}
 			}

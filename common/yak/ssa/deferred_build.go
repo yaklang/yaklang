@@ -23,18 +23,20 @@ const (
 )
 
 type deferredBuildTask struct {
+	module  bool
+	imports []string
 	id      string
 	kind    DeferredBuildKind
 	unitKey string
 	*LazyBuilder
 }
 
-func newDeferredBuildTask(kind DeferredBuildKind, name string, unitKey string, work func()) *deferredBuildTask {
+func newDeferredBuildTask(prog *Program, kind DeferredBuildKind, name string, unitKey string, work func()) *deferredBuildTask {
 	task := &deferredBuildTask{
 		id:          string(kind) + ":" + name,
 		kind:        kind,
 		unitKey:     unitKey,
-		LazyBuilder: NewLazyBuilder("deferred:" + string(kind) + ":" + name),
+		LazyBuilder: newProgramLazyBuilder(prog, "deferred:"+string(kind)+":"+name),
 	}
 	if work != nil {
 		task.AddLazyBuilder(work)
@@ -108,7 +110,7 @@ func (prog *Program) registerDeferredBuildTask(task *deferredBuildTask) *deferre
 }
 
 func (prog *Program) RegisterDeferredBuild(kind DeferredBuildKind, name string, work func()) {
-	prog.registerDeferredBuildTask(newDeferredBuildTask(kind, name, prog.CurrentCompileUnit(), work))
+	prog.registerDeferredBuildTask(newDeferredBuildTask(prog, kind, name, prog.CurrentCompileUnit(), work))
 }
 
 func (prog *Program) RegisterDeferredFunction(name string, fun *Function) {
@@ -130,12 +132,25 @@ func (prog *Program) RegisterDeferredBlueprint(name string, blueprint *Blueprint
 }
 
 func (prog *Program) RegisterFileBuild(name string, editor *memedit.MemEditor, builder *FunctionBuilder, work func(*FunctionBuilder)) {
-	if builder == nil {
+	if prog == nil || builder == nil {
 		return
 	}
 	prog.RegisterDeferredBuild(DeferredBuildKindFile, name, func() {
 		buildWithEditor(prog, editor, builder, work)
 	})
+}
+
+// RegisterModuleBuild orders module initialization by the scheduler's
+// dependency order. Optional static imports order files inside a unit.
+// Ordinary deferred tasks retain their registration order.
+func (prog *Program) RegisterModuleBuild(name string, editor *memedit.MemEditor, builder *FunctionBuilder, imports []string, work func(*FunctionBuilder)) {
+	if prog == nil || builder == nil {
+		return
+	}
+	task := newDeferredBuildTask(prog, DeferredBuildKindFile, name, prog.CurrentCompileUnit(), func() { buildWithEditor(prog, editor, builder, work) })
+	task.module = true
+	task.imports = slices.Clone(imports)
+	prog.registerDeferredBuildTask(task)
 }
 
 func (prog *Program) RunDeferredBuilds() {
@@ -207,10 +222,10 @@ func (prog *Program) runDeferredBuildsForUnits(
 	if prog == nil || len(unitKeys) == 0 {
 		return true
 	}
-	units := make(map[string]struct{}, len(unitKeys))
-	for _, unitKey := range unitKeys {
+	units := make(map[string]int, len(unitKeys))
+	for rank, unitKey := range unitKeys {
 		if unitKey != "" {
-			units[unitKey] = struct{}{}
+			units[unitKey] = rank
 		}
 	}
 	if len(units) == 0 {
@@ -223,7 +238,7 @@ func (prog *Program) runDeferredBuildsForUnits(
 // A nil unit set drains the whole program, including tasks registered
 // outside any compile unit. A filtered drain restores each task's unit.
 func (prog *Program) drainDeferredBuilds(
-	units map[string]struct{},
+	units map[string]int,
 	afterEach func(index int, total int) bool,
 	afterUnit func(unitKey string) bool,
 	match func(*deferredBuildTask) bool,
@@ -276,6 +291,8 @@ func (prog *Program) drainDeferredBuilds(
 	}
 	scan()
 	app.deferredBuildsMu.Unlock()
+	orderUnitFiles(ready, units)
+	orderModuleTasks(ready)
 
 	// This drain and all its callbacks run synchronously on one goroutine.
 	// Read its ID once, rather than walking its stack three times per task.

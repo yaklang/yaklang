@@ -1,6 +1,9 @@
 package ssautil
 
 import (
+	"cmp"
+	"slices"
+
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/utils/omap"
 )
@@ -13,6 +16,18 @@ func ForEachCapturedVariable[T versionedValue](
 	scope.ForEachCapturedVariable(func(name string, ver VersionedIF[T]) {
 		if ver.CanCaptureInScope(base) || scope.GetForceCapture() {
 			handler(name, ver)
+			return
+		}
+		// An intervening lexical block may have reassigned a shadow after
+		// an indirect store. Preserve the last store to the declaration that
+		// survives this join, not the last use of the spelling.
+		if outer := base.ReadVariable(name); outer != nil && outer.GetCaptured() != nil {
+			target := outer.GetCaptured().GetGlobalIndex()
+			if store := FindVariableByName(scope, name, true, func(x VersionedIF[T]) bool {
+				return x.GetCross() && x.GetCaptured() != nil && x.GetCaptured().GetGlobalIndex() == target
+			}); store != nil {
+				handler(name, store)
+			}
 		}
 	})
 }
@@ -72,22 +87,51 @@ func (base *ScopedVersionedTable[T]) Merge(
 			parentScope = forceScope[0]
 		}
 
-		var Check func(scope ScopedVersionedTableIF[T])
-		Check = func(scope ScopedVersionedTableIF[T]) {
-			if utils.IsNil(scope) {
-				return
-			}
-			if find := scope.ReadVariable(name); !utils.IsNil(find) {
-				if sub.IsSameOrSubScope(find.GetScope()) {
+		// Traverse this parent chain once. ReadVariable normally searches
+		// all ancestors, and testing sub.IsSameOrSubScope at every level
+		// would walk the same prefix a second time for every loop header.
+		findOrigin := func() {
+			walk := scopeWalk[T]{start: parentScope}
+			minLevel := sub.GetScopeLevel()
+			for scope := walk.start; !utils.IsNil(scope); scope = walk.parent(scope) {
+				minLevel = min(minLevel, scope.GetScopeLevel())
+				var find VersionedIF[T]
+				if local, ok := scope.(lexicalScope[T]); ok && !local.lexicalTable().spin {
+					find = local.lexicalTable().getLatestVersionInCurrentLexicalScope(name)
+					if utils.IsNil(find) {
+						continue
+					}
+				} else {
+					// Loop headers must still materialize their incoming phis.
+					// Foreign scopes own their lookup semantics.
+					find = scope.ReadVariable(name)
+					if utils.IsNil(find) {
+						break
+					}
+				}
+				origin := find.GetScope()
+				// A forced scope can be on an unrelated chain (side effects).
+				onPath := len(forceScope) == 0 && origin != nil && origin.GetScopeLevel() <= minLevel && scope.Compare(origin)
+				if onPath || sub.IsSameOrSubScope(origin) {
 					variable = find
 				}
-				if !find.GetLocal() {
-					Check(scope.GetParent())
+				if find.GetLocal() {
+					break
 				}
 			}
 		}
-		Check(parentScope)
-
+		// Two arms can pass through different shadow scopes after a
+		// preceding join. Writes to the same captured local must share
+		// one phi. Otherwise each arm invents an unchanged predecessor.
+		if captured := ver.GetCaptured(); len(forceScope) == 0 && !utils.IsNil(captured) && captured.GetLocal() {
+			if before := base.ReadVariable(name); !utils.IsNil(before) && before.GetCaptured() == captured {
+				variable = before
+			} else {
+				findOrigin()
+			}
+		} else {
+			findOrigin()
+		}
 		m, ok := tmpVariable.Get(variable)
 		if !ok {
 			m = make([]T, length)
@@ -177,6 +221,40 @@ func (base *ScopedVersionedTable[T]) Merge(
 	})
 }
 
+// A nested loop may rebind the owner and several of its members at once.
+// The assignment order becomes the incoming phi order of the outer loop.
+// Visit newer definitions first so a freshly derived member can be resolved
+// before rebinding its original owner. Aliases use the same stable tie break.
+func visitSpinBindings[T versionedValue](bindings map[string]T, visit func(string, T)) {
+	if len(bindings) < 2 {
+		for name, v := range bindings {
+			visit(name, v)
+		}
+		return
+	}
+	type binding struct {
+		name string
+		id   int64
+	}
+	keys := make([]binding, 0, len(bindings))
+	for name, v := range bindings {
+		var id int64
+		if !utils.IsNil(v) {
+			id = v.GetId()
+		}
+		keys = append(keys, binding{name, id})
+	}
+	slices.SortFunc(keys, func(a, b binding) int {
+		if d := cmp.Compare(b.id, a.id); d != 0 {
+			return d
+		}
+		return cmp.Compare(a.name, b.name)
+	})
+	for _, k := range keys {
+		visit(k.name, bindings[k.name])
+	}
+}
+
 func (condition *ScopedVersionedTable[T]) Spin(
 	header, latch ScopedVersionedTableIF[T],
 	handler SpinHandle[T],
@@ -190,13 +268,13 @@ func (condition *ScopedVersionedTable[T]) Spin(
 			return true
 		}
 		res := handler(name, ver.GetValue(), origin, last)
-		for name, value := range res {
+		visitSpinBindings(res, func(name string, value T) {
 			if !utils.IsNil(condition.spinReplaceFilter) && condition.spinReplaceFilter(value) {
-				continue
+				return
 			}
 			v := condition.CreateVariable(name, ver.GetLocal())
 			condition.AssignVariable(v, value)
-		}
+		})
 		return true
 	})
 }

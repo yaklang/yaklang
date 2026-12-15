@@ -1,8 +1,7 @@
 package php2ssa
 
 import (
-	"strings"
-
+	"github.com/yaklang/antlr/v4"
 	"github.com/yaklang/yaklang/common/utils"
 	phpparser "github.com/yaklang/yaklang/common/yak/php/parser"
 	"github.com/yaklang/yaklang/common/yak/ssa"
@@ -46,18 +45,9 @@ func (y *builder) VisitDoWhileStatement(raw phpparser.IDoWhileStatementContext) 
 		return nil
 	}
 	loopBuilder := y.CreateLoopBuilder()
-	_ = loopBuilder
-	loopBuilder.SetCondition(func() ssa.Value {
-		return y.EmitConstInst(true)
-	})
-	loopBuilder.SetBody(func() {
-		y.VisitStatement(i.Statement())
-		y.CreateIfBuilder().SetCondition(func() ssa.Value {
-			return y.VisitParentheses(i.Parentheses())
-		}, func() {}).SetElse(func() {
-			y.Break()
-		}).Build()
-	})
+	loopBuilder.SetPostTest(true)
+	loopBuilder.SetCondition(func() ssa.Value { return y.VisitParentheses(i.Parentheses()) })
+	loopBuilder.SetBody(func() { y.VisitStatement(i.Statement()) })
 	loopBuilder.Finish()
 	return nil
 }
@@ -79,8 +69,14 @@ func (y *builder) VisitForStatement(raw phpparser.IForStatementContext) interfac
 			return y.VisitForInit(i.ForInit())
 		})
 	}
-	//先设置为true，在if-body前面做匹配
+	// Evaluate the entire condition list for its effects. Only the last
+	// expression controls entry, and an omitted condition is true.
 	loopBuilder.SetCondition(func() ssa.Value {
+		if exprs := i.ExpressionList(); exprs != nil {
+			if values := y.VisitExpressionList(exprs); len(values) != 0 {
+				return values[len(values)-1]
+			}
+		}
 		return y.EmitConstInst(true)
 	})
 	if i.ForUpdate() != nil {
@@ -89,18 +85,6 @@ func (y *builder) VisitForStatement(raw phpparser.IForStatementContext) interfac
 		})
 	}
 	loopBuilder.SetBody(func() {
-		if i.ExpressionList() != nil {
-			list := y.VisitExpressionList(i.ExpressionList())
-			for _, value := range list {
-				value1 := value
-				y.CreateIfBuilder().SetCondition(func() ssa.Value {
-					return value1
-				}, func() {
-				}).SetElse(func() {
-					y.Break()
-				})
-			}
-		}
 		if i.Statement() != nil {
 			y.VisitStatement(i.Statement())
 		} else {
@@ -150,9 +134,9 @@ func (y *builder) VisitContinueStatement(raw phpparser.IContinueStatementContext
 	if i == nil {
 		return nil
 	}
-	//if t := y.GetContinue(); t != nil {
-	//	return y.EmitJump(t)
-	//}
+	if !y.ContinueLevel(y.branchLevel(i.Expression())) {
+		y.NewError(ssa.Error, "continue", "no matching target for %s", i.GetText())
+	}
 	return nil
 }
 
@@ -175,54 +159,65 @@ func (y *builder) VisitForeachStatement(raw phpparser.IForeachStatementContext) 
 		value = y.VisitChain(i.Chain())
 	}
 	staticKey, staticField := y.foreachSingleStaticPair(value)
+	var unpack antlr.Tree
+	switch {
+	case i.ArrayDestructuring() != nil:
+		unpack = i.ArrayDestructuring()
+	case i.AssignmentList() != nil:
+		unpack = i.AssignmentList()
+	case i.ForeachValue() != nil:
+		unpack = i.ForeachValue().ArrayDestructuring()
+	case i.Assignable() != nil && i.Assignable().ArrayCreation() != nil:
+		unpack = i.Assignable().ArrayCreation().ArrayItemList()
+	}
+	var selected []destructuredItem
+	single := unpack != nil && y.isArray(value) && y.isArray(staticField) && !value.Masked() && !staticField.Masked()
 	loop.SetFirst(func() []ssa.Value {
+		// A single literal element is a snapshot. Reading its fields in
+		// the unsealed loop condition would introduce temporary phi nodes,
+		// obscuring the array shape of a nested slot during lowering.
+		if single {
+			selected = y.selectArrayItems(staticField, unpack.GetChildren())
+		}
 		return []ssa.Value{value}
 	})
 	loop.SetCondition(func() ssa.Value {
-		var lefts []*ssa.Variable
-		var valueLeft *ssa.Variable
-		var valueDestructuring []*ssa.Variable
 		// A nil iterable (e.g. an expression that failed to compile or an
 		// undefined variable) must terminate the loop instead of panicking in
 		// NewNext. See ssa.NewNext nil guard.
 		if utils.IsNil(value) {
 			return y.EmitConstInst(false)
 		}
-		if i.ArrayDestructuring() != nil {
-			lefts = y.VisitArrayDestructuring(i.ArrayDestructuring())
-		} else if i.Assignable() != nil {
-			lefts = y.VisitASsignVariable(i.Assignable())
-		} else if i.AssignmentList() != nil {
-			//todo:
+		// The first target is the key only when a keyed value follows it.
+		// Both list(...) and [...] bind the individual fields of an element.
+		var target, element *ssa.Variable
+		if a := i.Assignable(); a != nil && a.Chain() != nil {
+			target = y.VisitChainLeft(a.Chain())
 		}
-		// keyed foreach tail: "as $k => $v" or "as $k => [$a, $b]"
-		if fv := i.ForeachValue(); fv != nil {
-			if fv.ArrayDestructuring() != nil {
-				valueDestructuring = y.VisitArrayDestructuring(fv.ArrayDestructuring())
-			} else if fv.Chain() != nil {
-				valueLeft = y.VisitChainLeft(fv.Chain())
-			}
+		if fv := i.ForeachValue(); fv != nil && fv.Chain() != nil {
+			element = y.VisitChainLeft(fv.Chain())
 		}
-		//todo: more variable
-		key, field, ok := y.EmitNext(value, false)
+		keyed := target != nil && (element != nil || unpack != nil)
+		var key, field, ok ssa.Value
+		if keyed {
+			key, field, ok = y.EmitNext(value, false)
+		} else {
+			field, ok = y.EmitNextField(value, false)
+		}
 		if !utils.IsNil(staticKey) && !utils.IsNil(staticField) {
-			key = staticKey
-			field = staticField
+			key, field = staticKey, staticField
 		}
-		if len(lefts) > 0 {
-			if valueLeft == nil && len(valueDestructuring) == 0 {
-				y.AssignVariable(lefts[0], field)
-				ssa.DeleteInst(key)
-			} else {
-				y.AssignVariable(lefts[0], key)
-				if valueLeft != nil {
-					y.AssignVariable(valueLeft, field)
-				} else if len(valueDestructuring) > 0 {
-					// approximate "=> [$a, $b]" like the unkeyed destructuring
-					// form: the current element lands in the first variable.
-					y.AssignVariable(valueDestructuring[0], field)
-				}
-			}
+		if keyed {
+			y.AssignVariable(target, key)
+		} else {
+			element = target
+		}
+		if single {
+			y.assignArrayItems(selected)
+		} else if unpack != nil {
+			y.unpackArray(field, unpack.GetChildren())
+		} else if element != nil {
+			y.AssignVariable(element, field)
 		}
 		if utils.IsNil(ok) {
 			ok = y.EmitConstInst(true)
@@ -245,97 +240,15 @@ func (y *builder) foreachSingleStaticPair(value ssa.Value) (ssa.Value, ssa.Value
 	if utils.IsNil(value) {
 		return nil, nil
 	}
-	pairs := ssa.GetMemberPairs(value)
-	if len(pairs) != 1 {
-		if call, ok := ssa.ToCall(value); ok && len(call.Args) == 1 {
-			callee, ok := call.GetValueById(call.Method)
-			if !ok || utils.IsNil(callee) {
-				return nil, nil
-			}
-			if !strings.EqualFold(callee.GetName(), "array") && !strings.EqualFold(callee.String(), "array") && !strings.EqualFold(callee.String(), "Function-array") {
-				return nil, nil
-			}
-			arg, ok := call.GetValueById(call.Args[0])
-			if !ok || utils.IsNil(arg) {
-				return nil, nil
-			}
-			arg.AddMask(value)
-			return y.EmitConstInstPlaceholder(0), arg
-		}
+	pairs := ssa.GetLastWinsMemberPairs(value)
+	if len(pairs) != 1 || utils.IsNil(pairs[0].Member) {
 		return nil, nil
 	}
+	// A constructor can have indexed members as well as the original
+	// argument list. Retain its provenance only for the original element;
+	// an overwrite or unset severs that relationship.
+	if call, ok := ssa.ToCall(value); ok && len(call.Args) == 1 && call.Args[0] == pairs[0].Member.GetId() && y.isArray(call) {
+		pairs[0].Member.AddMask(value)
+	}
 	return pairs[0].Key, pairs[0].Member
-}
-
-func (y *builder) VisitASsignVariable(raw phpparser.IAssignableContext) []*ssa.Variable {
-	if y == nil || raw == nil || y.IsStop() {
-		return nil
-	}
-	recoverRange := y.SetRange(raw)
-	defer recoverRange()
-
-	i, _ := raw.(*phpparser.AssignableContext)
-	if i == nil {
-		return nil
-	}
-	var arrays []*ssa.Variable
-	if i.Chain() != nil {
-		arrays = append(arrays, y.VisitChainLeft(i.Chain()))
-	} else {
-		arrays = append(arrays, y.VisitArrayCreationLeft(i.ArrayCreation())...)
-	}
-	return arrays
-}
-
-func (y *builder) VisitArrayCreationLeft(raw phpparser.IArrayCreationContext) []*ssa.Variable {
-	if y == nil || raw == nil || y.IsStop() {
-		return nil
-	}
-	recoverRange := y.SetRange(raw)
-	defer recoverRange()
-
-	i, _ := raw.(*phpparser.ArrayCreationContext)
-	if i == nil {
-		return nil
-	}
-	var arrays []*ssa.Variable
-	arrays = append(arrays, y.VisitArrayItemListLeft(i.ArrayItemList())...)
-	return arrays
-}
-func (y *builder) VisitArrayItemListLeft(raw phpparser.IArrayItemListContext) []*ssa.Variable {
-	if y == nil || raw == nil || y.IsStop() {
-		return nil
-	}
-	recoverRange := y.SetRange(raw)
-	defer recoverRange()
-
-	i, _ := raw.(*phpparser.ArrayItemListContext)
-	if i == nil {
-		return nil
-	}
-	var arrays []*ssa.Variable
-	for _, item := range i.AllArrayItem() {
-		arrays = append(arrays, y.VisitArrayItemLeft(item))
-	}
-	return arrays
-}
-
-func (y *builder) VisitArrayItemLeft(raw phpparser.IArrayItemContext) *ssa.Variable {
-	if y == nil || raw == nil || y.IsStop() {
-		return nil
-	}
-	recoverRange := y.SetRange(raw)
-	defer recoverRange()
-
-	i, _ := raw.(*phpparser.ArrayItemContext)
-	if i == nil {
-		return nil
-	}
-
-	//todo: 没有翻译 =>
-	switch ret := i.Expression(0).(type) {
-	case *phpparser.VariableExpressionContext:
-		return y.VisitLeftVariable(ret.FlexiVariable())
-	}
-	return y.VisitChainLeft(i.Chain())
 }

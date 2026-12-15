@@ -122,10 +122,45 @@ func (b *singleFileBuilder) extensionCall(member ssa.Value, args []ssa.Value, pa
 
 func (b *singleFileBuilder) addParameter(param scalaparser.IParamContext) {
 	value := b.NewParam(param.Id().GetText(), param)
-	if b.extensions != nil && param.ParamType() != nil {
+	if param.ParamType() == nil {
+		return
+	}
+	text := param.ParamType().GetText()
+	if b.extensions != nil || sequenceType(text) || b.lookupClass(text, true) != nil {
 		if b.parameterTypes == nil {
 			b.parameterTypes = make(map[int64]string)
 		}
-		b.parameterTypes[value.GetId()] = param.ParamType().GetText()
+		b.parameterTypes[value.GetId()] = text
 	}
+}
+
+func sequenceType(text string) bool {
+	name, args, ok := strings.Cut(text, "[")
+	if !ok || !strings.HasSuffix(args, "]") {
+		return false
+	}
+	// Do not treat a function from a sequence as a sequence.
+	depth := 1
+	for i, r := range args {
+		switch r {
+		case '[':
+			depth++
+		case ']':
+			depth--
+			if depth == 0 && i+1 != len(args) {
+				return false
+			}
+		}
+	}
+	if depth != 0 {
+		return false
+	}
+	name = strings.TrimPrefix(name, "scala.")
+	name = strings.TrimPrefix(name, "collection.")
+	name = strings.TrimPrefix(name, "immutable.")
+	switch name {
+	case "Seq", "IndexedSeq", "List", "Vector", "Array":
+		return true
+	}
+	return false
 }

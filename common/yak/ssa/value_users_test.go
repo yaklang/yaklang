@@ -35,3 +35,21 @@ func TestValueConcurrentUsersAndStableSnapshot(t *testing.T) {
 	value.AddUser(users[0])
 	require.Len(t, value.snapshotUserIDs(), len(users))
 }
+
+func TestHasUserIDBeforeAndAfterIndexing(t *testing.T) {
+	value := &Call{}
+	value.initValue()
+	for i := 1; i <= relationIndexBuildThreshold+2; i++ {
+		user := &Call{}
+		user.initValue()
+		id := int64(i)
+		user.SetId(id)
+		require.False(t, HasUserID(value, id))
+		value.AddUser(user)
+		require.True(t, HasUserID(value, id))
+		value.RemoveUser(user)
+		require.False(t, HasUserID(value, id))
+		value.AddUser(user)
+		require.True(t, HasUserID(value, 1))
+	}
+}

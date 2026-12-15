@@ -24,7 +24,7 @@ const (
 	predictModifiersLoop
 )
 
-var predictionDispatch [515]uint8
+var predictionDispatch [609]uint8
 var identifierStarts, accessorStarts, statementStarts, modifierStarts *antlr.IntervalSet
 
 const contextPrediction = -1

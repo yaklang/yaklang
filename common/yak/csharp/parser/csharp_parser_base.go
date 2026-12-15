@@ -482,6 +482,10 @@ func (st *CSharpSymbolTable) PreScan(tokens antlr.TokenStream) {
 			}
 		case "delegate":
 			j := st.nextDefault(tokens, i+1, n)
+			// delegate* declares a signature, not a named delegate type.
+			if j < n && tokens.Get(j).GetText() == "*" {
+				continue
+			}
 			for j < n && (tokens.Get(j).GetText() == "ref" || tokens.Get(j).GetText() == "readonly") {
 				j = st.nextDefault(tokens, j+1, n)
 			}
@@ -659,14 +663,28 @@ func (p *CSharpParserBase) OnVariableDeclarator() {
 	p.GetSymTable().DeclareVariable(id, p.pendingVarType)
 }
 
-// IsCastExpressionAhead returns true if LT(2) is not a known variable.
+// IsCastExpressionAhead distinguishes (value) + x from a cast. A
+// variable can share its name with a type. An array rank ([], [,], ...)
+// cannot be an index expression and unambiguously selects the type.
 func (p *CSharpParserBase) IsCastExpressionAhead() bool {
-	tok := p.GetTokenStream().LT(2)
+	stream := p.GetTokenStream()
+	tok := stream.LT(2)
 	if tok == nil {
 		return true
 	}
 	sym := p.GetSymTable().CurrentScope().LookupChain(tok.GetText())
-	return sym == nil || sym.Kind != CSharpSymbolKindVariable
+	if sym == nil || sym.Kind != CSharpSymbolKindVariable {
+		return true
+	}
+	i := 3
+	if stream.LA(i) == CSharpLexerTK_QMARK {
+		i++
+	}
+	if stream.LA(i) != CSharpLexerTK_LBRACK {
+		return false
+	}
+	next := stream.LA(i + 1)
+	return next == CSharpLexerTK_RBRACK || next == CSharpLexerTK_COMMA
 }
 
 // IsTypeParameterName returns true if LT(1) is a known type parameter.
@@ -721,6 +739,9 @@ func (p *CSharpParserBase) IsReferenceTypeName() bool {
 		stream := p.GetTokenStream()
 		i := 2
 		if stream.LA(i) == CSharpLexerTK_QMARK {
+			i++
+		}
+		for stream.LA(i) == CSharpLexerASTERISK {
 			i++
 		}
 		return stream.LA(i) == CSharpLexerTK_LBRACK
@@ -950,4 +971,25 @@ func (p *CSharpParserBase) IsLocalVariableDeclaration() bool {
 		return true
 	}
 	return local_variable_type.GetText() != "var"
+}
+
+// "managed" remains an identifier outside this contextual keyword position.
+func (p *CSharpParserBase) IsManagedCallingConvention() bool {
+	token := p.GetTokenStream().LT(1)
+	return token != nil && token.GetText() == "managed"
+}
+
+func (p *CSharpParserBase) IsScopedModifier() bool {
+	token := p.GetTokenStream().LT(1)
+	return token != nil && token.GetText() == "scoped"
+}
+
+func (p *CSharpParserBase) IsWithKeyword() bool {
+	token := p.GetTokenStream().LT(1)
+	return token != nil && token.GetText() == "with"
+}
+
+func (p *CSharpParserBase) IsExtensionKeyword() bool {
+	token := p.GetTokenStream().LT(1)
+	return token != nil && token.GetText() == "extension"
 }

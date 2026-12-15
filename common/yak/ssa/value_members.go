@@ -16,6 +16,15 @@ type memberRelations struct {
 	resolved *resolvedMemberPairs
 }
 
+// Mutations can make consecutive writes identical. Match the insertion
+// and reload semantics without dropping a write that follows another
+// value, or mutating any previously published snapshot. The caller holds
+// relationsMu and owns the replacement slice.
+func (m *memberRelations) replacePairs(next []memberPairRecord) {
+	m.pairs = slices.Compact(next)
+	m.resolved = nil
+}
+
 type ownerRelations struct {
 	pairs []ownerPairRecord
 	first [1]ownerPairRecord
@@ -30,6 +39,7 @@ type resolvedMemberPairs struct {
 // Published relation prefixes are immutable. Readers resolve IDs after releasing
 // the value lock; replacing or removing relations must allocate a new slice.
 func (n *anValue) snapshotMemberPairs() []memberPairRecord {
+	n = n.relationOwner(false)
 	if n == nil {
 		return nil
 	}
@@ -42,6 +52,7 @@ func (n *anValue) snapshotMemberPairs() []memberPairRecord {
 }
 
 func (n *anValue) snapshotOwnerPairs() []ownerPairRecord {
+	n = n.relationOwner(false)
 	n.relationsMu.Lock()
 	defer n.relationsMu.Unlock()
 	if n.owners == nil {
@@ -51,6 +62,7 @@ func (n *anValue) snapshotOwnerPairs() []ownerPairRecord {
 }
 
 func (n *anValue) appendMemberPairIDs(keyID, memberID int64) {
+	n = n.relationOwner(true)
 	if keyID <= 0 || memberID <= 0 {
 		return
 	}
@@ -71,6 +83,7 @@ func (n *anValue) appendMemberPairIDs(keyID, memberID int64) {
 }
 
 func (n *anValue) appendOwnerPairIDs(objectID, keyID int64) {
+	n = n.relationOwner(true)
 	if objectID <= 0 || keyID <= 0 {
 		return
 	}
@@ -136,7 +149,133 @@ func (n *anValue) AddMember(k, v Value) {
 	n.appendMemberPairIDs(k.GetId(), v.GetId())
 }
 
+// A key's use by an object is separate from the object's ordinary IR
+// operands. A replacement must update both directions of that relation.
+func (n *anValue) rebindKey(from, to int64) bool {
+	n = n.relationOwner(true)
+	if n == nil {
+		return false
+	}
+	n.relationsMu.Lock()
+	if n.members == nil {
+		n.relationsMu.Unlock()
+		return false
+	}
+	var next []memberPairRecord
+	for i, pair := range n.members.pairs {
+		if pair.key != from {
+			continue
+		}
+		if next == nil {
+			next = slices.Clone(n.members.pairs)
+		}
+		next[i].key = to
+	}
+	if next != nil {
+		n.members.replacePairs(next)
+		next = n.members.pairs
+		n.markPersistenceDirty()
+	}
+	n.relationsMu.Unlock()
+	if next == nil {
+		return false
+	}
+	for _, pair := range next {
+		if pair.key != to {
+			continue
+		}
+		if member, ok := n.GetValueById(pair.member); ok {
+			member.getAnValue().rewriteOwner(n.GetId(), from, to)
+		}
+	}
+	return true
+}
+
+// Removing a folded object must also unlink its reverse references, even
+// for older writes hidden by a later write to the same property.
+func (n *anValue) rewriteOwner(object, oldKey, newKey int64) {
+	n = n.relationOwner(true)
+	if n == nil {
+		return
+	}
+	n.relationsMu.Lock()
+	defer n.relationsMu.Unlock()
+	if n.owners == nil {
+		return
+	}
+	match := func(p ownerPairRecord) bool { return p.object == object && (oldKey == 0 || p.key == oldKey) }
+	if !slices.ContainsFunc(n.owners.pairs, match) {
+		return
+	}
+	var next anValue
+	for _, pair := range n.owners.pairs {
+		if match(pair) {
+			if newKey == 0 {
+				continue
+			}
+			pair.key = newKey
+		}
+		next.appendOwnerPairIDs(pair.object, pair.key)
+	}
+	n.owners = next.owners
+	n.markPersistenceDirty()
+}
+
+func (n *anValue) rewriteMember(id, replacement int64) {
+	n = n.relationOwner(true)
+	if n == nil {
+		return
+	}
+	n.relationsMu.Lock()
+	var removed map[int64]bool
+	defer func() { n.relationsMu.Unlock(); n.detachUnusedKeys(removed) }()
+	if n.members == nil {
+		return
+	}
+	matches := func(p memberPairRecord) bool { return p.member == id }
+	if !slices.ContainsFunc(n.members.pairs, matches) {
+		return
+	}
+	next := slices.Clone(n.members.pairs)
+	if replacement == 0 {
+		removed = make(map[int64]bool)
+		for _, p := range next {
+			if matches(p) {
+				removed[p.key] = true
+			}
+		}
+		next = slices.DeleteFunc(next, matches)
+		for _, p := range next {
+			delete(removed, p.key)
+		}
+	} else {
+		for i, pair := range next {
+			if matches(pair) {
+				next[i].member = replacement
+			}
+		}
+	}
+	n.members.replacePairs(next)
+	n.markPersistenceDirty()
+}
+
+func unlinkMemberUses(v Value, pairs []memberPairRecord) {
+	id := v.GetId()
+	user, _ := v.(User)
+	for _, pair := range pairs {
+		if user != nil {
+			if key, ok := v.GetValueById(pair.key); ok {
+				key.RemoveUser(user)
+			}
+		}
+		if m, ok := v.GetValueById(pair.member); ok {
+			m.getAnValue().rewriteOwner(id, 0, 0)
+		}
+	}
+}
+
 func (n *anValue) DeleteMember(k Value) {
+	n = n.relationOwner(true)
 	if k == nil {
 		return
 	}
@@ -152,15 +291,40 @@ func (n *anValue) DeleteMember(k Value) {
 		return
 	}
 	n.relationsMu.Lock()
-	defer n.relationsMu.Unlock()
+
 	if n.members == nil {
+		n.relationsMu.Unlock()
 		return
 	}
-	n.members.resolved = nil
-	n.members.pairs = slices.DeleteFunc(slices.Clone(n.members.pairs), func(pair memberPairRecord) bool {
+	next := slices.DeleteFunc(slices.Clone(n.members.pairs), func(pair memberPairRecord) bool {
 		return remove[pair.key]
 	})
+	n.members.replacePairs(next)
 	n.markPersistenceDirty()
+	n.relationsMu.Unlock()
+
+	n.detachUnusedKeys(remove)
+}
+
+func (n *anValue) detachUnusedKeys(remove map[int64]bool) {
+	if len(remove) == 0 {
+		return
+	}
+	// A removed key can also be used as an ordinary operand by the same
+	// instruction. Keep the use in that case until the operand goes away.
+	if user, ok := n.GetUsersByID(n.GetId()); ok {
+		if user.HasValues() {
+			for _, operand := range user.GetValues() {
+				delete(remove, operand.GetId())
+			}
+		}
+		for id := range remove {
+			if key, ok := n.GetValueById(id); ok {
+				key.RemoveUser(user)
+			}
+		}
+	}
+
 }
 
 func sameConstKeyValue(lhs, rhs Value) bool {
@@ -180,7 +344,10 @@ func (n *anValue) AddObjectKeyPair(obj, key Value) {
 	if obj == nil || key == nil {
 		return
 	}
+	obj, key = liveOperand(obj), liveOperand(key)
 	n.appendOwnerPairIDs(obj.GetId(), key.GetId())
+	rememberFoldMetadata(key, n.GetId())
+	rememberFoldMetadata(obj, n.GetId())
 }
 
 func (n *anValue) resolveLinkedValue(id int64) (Value, bool) {

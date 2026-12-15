@@ -44,24 +44,41 @@ func (b *astbuilder) buildExpression(exp *gol.ExpressionContext, islValue bool) 
 		}
 		return false
 	}
-	getVariable := func(single getSingleExpr, i int) *ssa.Variable {
-		if s := single.Expression(i); s != nil {
-			_, leftv := b.buildExpression(s.(*gol.ExpressionContext), true)
-			return leftv
-		} else {
-			b.NewError(ssa.Error, TAG, "can't get expression")
-			return b.CreateVariable("")
-		}
-	}
-
-	// fmt.Printf("exp = %v\n", exp.GetText())
-
 	if ret := exp.PrimaryExpr(); ret != nil {
 		return b.buildPrimaryExpression(ret.(*gol.PrimaryExprContext), islValue)
 	}
 
 	if !islValue { // right
+		if exp.LOGICAL_AND() != nil || exp.LOGICAL_OR() != nil {
+			// Both operators are separate tokens in the grammar, not rel_op.
+			// Keep the right operand inside the branch that evaluates it.
+			return b.BuildShortCircuit(func() ssa.Value { return getValue(exp, 0) }, func() ssa.Value { return getValue(exp, 1) }, exp.LOGICAL_AND() != nil), nil
+		}
 		if op := exp.GetUnary_op(); op != nil {
+			if op.GetText() == "&" {
+				// The left-value builder returns either a location or the fresh
+				// value of a composite literal. A preceding right-value visit would
+				// evaluate every initializer, selector receiver and subscript twice.
+				arg, ok := exp.Expression(0).(*gol.ExpressionContext)
+				if !ok || arg == nil {
+					return b.EmitUndefined(exp.GetText()), nil
+				}
+				val, location := b.buildExpression(arg, true)
+				if location != nil {
+					if location.IsMemberCall() && location.GetValue() == nil {
+						obj, key := location.GetMemberCall()
+						if !utils.IsNil(obj) && !utils.IsNil(key) {
+							b.ReadMemberCallValue(obj, key)
+						}
+					}
+					return b.EmitConstPointer(location), nil
+				}
+				if utils.IsNil(val) {
+					return b.EmitUndefined(exp.GetText()), nil
+				}
+				ssa.MarkPointerLike(val)
+				return val, nil
+			}
 			var ssaop ssa.UnaryOpcode
 			op1 := getValue(exp, 0)
 			if op1 == nil {
@@ -79,17 +96,19 @@ func (b *astbuilder) buildExpression(exp *gol.ExpressionContext, islValue bool) 
 			case "^":
 				ssaop = ssa.OpBitwiseNot
 			case "<-":
-				ssaop = ssa.OpChan
+				return b.receiveChannel(op1), nil
 			case "*":
+				// In a captured (*T).M method expression the star belongs to
+				// the receiver type. Reading through T would invent a memory load.
+				if op1.GetOpcode() == ssa.SSAOpcodeFreeValue && b.capturedType(op1) != nil {
+					return op1, nil
+				}
+				switch op1.GetOpcode() {
+				case ssa.SSAOpcodeParameter, ssa.SSAOpcodeFreeValue, ssa.SSAOpcodeParameterMember:
+					return b.ReadParameterPointee(op1), nil
+				}
 				if isPointerLike(op1) {
 					return b.GetOriginValue(op1), nil
-				}
-			case "&":
-				if op1Var := getVariable(exp, 0); op1Var != nil {
-					return b.EmitConstPointer(op1Var), nil
-				}
-				if op1 != nil {
-					ssa.MarkPointerLike(op1)
 				}
 			default:
 				b.NewError(ssa.Error, TAG, UnaryOperatorNotSupport(op.GetText()))
@@ -207,15 +226,13 @@ func (b *astbuilder) buildExpression(exp *gol.ExpressionContext, islValue bool) 
 			}
 			switch op.GetText() {
 			case "*":
+				if target := b.CreateParameterPointee(op1); target != nil {
+					return nil, target
+				}
 				if isPointerLike(op1) {
 					return nil, b.GetAndCreateOriginPointer(op1)
-				} else if p, ok := ssa.ToParameter(op1); ok && !p.IsFreeValue {
-					if op1Var := getVariable(exp, 0); op1Var != nil {
-						b.ReferenceParameter(op1Var.GetName(), p.FormalParameterIndex, ssa.PointerSideEffect)
-						// b.AssignVariable(op1Var, op1)
-						return nil, op1Var
-					}
 				}
+
 			}
 		}
 	}
@@ -263,8 +280,14 @@ func (b *astbuilder) buildPrimaryExpression(exp *gol.PrimaryExprContext, IslValu
 			if !handled {
 				key = b.EmitConstInstPlaceholder(text)
 			}
+			if exp.TypeArgs() != nil {
+				base := b.ReadMemberCallValue(owner, key)
+				if index := b.indexKey(base, exp.TypeArgs()); !utils.IsNil(index) {
+					return nil, b.CreateMemberCallVariable(base, index)
+				}
+			}
 			leftv = b.CreateMemberCallVariable(owner, key)
-			if p, ok := ssa.ToParameter(owner); ok && !p.IsFreeValue {
+			if p, ok := ssa.ToParameter(owner); ok && p.FormalParameterIndex >= 0 && !p.IsFreeValue {
 				b.ReferenceParameter(leftv.GetName(), p.FormalParameterIndex, ssa.PointerSideEffect)
 			}
 		}
@@ -295,13 +318,28 @@ func (b *astbuilder) buildPrimaryExpression(exp *gol.PrimaryExprContext, IslValu
 						}
 					}
 					ssa.MarkAggregateCapacity(rightv, count, sizeExpr)
+					b.trackChannel(rightv, count)
 				}
 				return rightv, nil
 			}
-			call := b.EmitCall(b.NewCall(rv, args))
+			if len(args) == 1 && goBuiltin(rv, "close") {
+				b.closeChannel(args[0])
+			}
+			call := b.emitGoCall(rv, args)
 			if call == nil {
 				// The call may be in a block that has already terminated.
 				return b.EmitUndefined(exp.GetText()), leftv
+			}
+			if len(args) == 2 && goBuiltin(rv, "copy") {
+				if n, ok := b.copySliceElements(args[0], args[1]); ok {
+					return b.EmitConstInst(n), leftv
+				}
+			}
+			// A direct call of the predeclared panic cannot fall through.
+			// Keep its call site visible, including the argument dependency.
+			// A shadowing declaration or member with that name is a normal call.
+			if len(args) == 1 && rv.IsUndefined() && !rv.IsMember() && rv.GetName() == "panic" && !utils.IsNil(args[0]) {
+				b.panicExit(args[0])
 			}
 			rightv = call
 			if selector, ok := exp.PrimaryExpr().(*gol.PrimaryExprContext); ok && selector.DOT() != nil && selector.IDENTIFIER() != nil {
@@ -329,10 +367,6 @@ func (b *astbuilder) buildPrimaryExpression(exp *gol.PrimaryExprContext, IslValu
 			id := exp.IDENTIFIER()
 			text := id.GetText()
 
-			if a := exp.TypeArgs(); a != nil {
-				_ = a
-			}
-
 			readMemberCall := func(rv, key ssa.Value) (ssa.Value, bool) {
 				if len(isFunction) > 0 && isFunction[0] {
 					return b.ReadMemberCallMethod(rv, key), false
@@ -340,6 +374,9 @@ func (b *astbuilder) buildPrimaryExpression(exp *gol.PrimaryExprContext, IslValu
 				return b.ReadMemberCallValue(rv, key), true
 			}
 
+			if method := b.methodExpression(rv, text); method != nil {
+				return method, nil
+			}
 			wantMethod := len(isFunction) > 0 && isFunction[0]
 			owner, key, handled, valid := b.resolveGoSelector(rv, text, wantMethod)
 			if handled {
@@ -367,6 +404,12 @@ func (b *astbuilder) buildPrimaryExpression(exp *gol.PrimaryExprContext, IslValu
 				} else if typ := rightv.GetType(); typ != nil {
 					rightv.SetType(HandleFullTypeNames(typ, names))
 				}
+			}
+			if !wantMethod {
+				rightv = b.boundGoMethod(rightv, rv, text)
+			}
+			if index := b.indexKey(rightv, exp.TypeArgs()); !utils.IsNil(index) {
+				rightv = b.ReadMemberCallValue(rightv, index)
 			}
 			// log.Infof("rightv = %v", rightv)
 			// log.Infof("rightv type = %v", rightv.GetType())
@@ -530,20 +573,32 @@ func (b *astbuilder) buildOperandExpression(exp *gol.OperandContext, IslValue bo
 	var rightv ssa.Value
 	var leftv *ssa.Variable
 
+	if id := exp.OperandName(); id != nil && exp.TypeArgs() != nil {
+		base := b.buildOperandNameR(id.(*gol.OperandNameContext))
+		if key := b.indexKey(base, exp.TypeArgs()); !utils.IsNil(key) {
+			if IslValue {
+				return nil, b.CreateMemberCallVariable(base, key)
+			}
+			return b.ReadMemberCallValue(base, key), nil
+		}
+		if !IslValue {
+			return base, nil
+		}
+	}
 	if !IslValue { // right
 		if literal := exp.Literal(); literal != nil {
 			rightv = b.buildLiteral(literal.(*gol.LiteralContext))
 		}
 		if id := exp.OperandName(); id != nil {
-			if a := exp.TypeArgs(); a != nil {
-				_ = a
-			}
 			rightv = b.buildOperandNameR(id.(*gol.OperandNameContext))
 		}
 		if e := exp.Expression(); e != nil {
 			return b.buildExpression(e.(*gol.ExpressionContext), false)
 		}
 	} else { // left
+		if nested := exp.Expression(); nested != nil {
+			return b.buildExpression(nested.(*gol.ExpressionContext), true)
+		}
 		if id := exp.OperandName(); id != nil {
 			leftv = b.buildOperandNameL(id.(*gol.OperandNameContext), false)
 		}
@@ -560,9 +615,6 @@ func (b *astbuilder) buildOperandNameL(name *gol.OperandNameContext, isLocal boo
 
 	if id := name.IDENTIFIER(); id != nil {
 		text := id.GetText()
-		if text == "_" {
-			b.NewError(ssa.Warn, TAG, "cannot use _ as value")
-		}
 		if b.GetFromCmap(text) {
 			b.NewError(ssa.Warn, TAG, "cannot assign to const value")
 		}
@@ -600,6 +652,9 @@ func (b *astbuilder) buildOperandNameR(name *gol.OperandNameContext) ssa.Value {
 			if shadow := ssa.ReadVariableFromScopeAndParent(b.CurrentBlock.ScopeTable, text); shadow != nil && !utils.IsNil(shadow.GetValue()) {
 				return shadow.GetValue()
 			}
+			if text == goIotaName {
+				return b.EmitConstInst(c)
+			}
 			if _, boolean := c.(bool); boolean {
 				if global := b.GetGlobalVariableR(text); !utils.IsNil(global) {
 					return global
@@ -618,8 +673,8 @@ func (b *astbuilder) buildOperandNameR(name *gol.OperandNameContext) ssa.Value {
 			return v
 		}
 
-		if g := b.GetGlobalVariableR(text); !utils.IsNil(g) {
-			return g
+		if g := b.goPackageValue(text); !utils.IsNil(g) {
+			return b.packageConstantUse(text, g)
 		}
 
 		if f, ok := b.GetFunc(text, ""); ok {
@@ -630,10 +685,114 @@ func (b *astbuilder) buildOperandNameR(name *gol.OperandNameContext) ssa.Value {
 			return ex
 		}
 
+		if b.Function != nil && b.Function.GetName() == string(ssa.MainFunctionName) && b.PreHandler() {
+			raw := b.ReadValue(text)
+			if raw != nil && raw.IsUndefined() && !raw.IsMember() {
+				lib := b.GetProgram()
+				lib.RegisterDeferredBuild(ssa.DeferredBuildKindBinding, fmt.Sprintf("go-initializer:%s:%d", lib.Name, raw.GetId()), func() {
+					if fn, exists := lib.Funcs.Get(text); exists && fn != nil && !fn.IsMethod() {
+						ssa.ReplaceAllValue(raw, fn)
+						return
+					}
+					raw.NewError(ssa.Warn, TAG, fmt.Sprintf("not find variable %s in current scope", text))
+				})
+			} else if raw == nil || raw.IsUndefined() {
+				b.NewError(ssa.Warn, TAG, fmt.Sprintf("not find variable %s in current scope", text))
+			}
+			return raw
+		}
 		b.NewError(ssa.Warn, TAG, fmt.Sprintf("not find variable %s in current scope", text))
 		return b.ReadValue(text)
 	}
 
 	b.NewError(ssa.Error, TAG, Unreachable())
 	return b.EmitConstInst(0)
+}
+
+// After lexical lookup, package constants are visible in every file of
+// their declaring package. Only exported names enter import namespaces.
+func (b *astbuilder) goPackageValue(name string) ssa.Value {
+	if scope := b.GetProgram().GlobalVariablesBlueprint; scope != nil {
+		if value := scope.GetConstMember(name); !utils.IsNil(value) {
+			return value
+		}
+	}
+	return b.GetGlobalVariableR(name)
+}
+
+// In the Go grammar xs[i] may parse as a single type argument. Resolve
+// this ambiguity only on indexable values and a bound name. In particular
+// F[T], F[T,] and package.F[A, B] must remain generic instantiations.
+func (b *astbuilder) indexKey(base ssa.Value, args gol.ITypeArgsContext) ssa.Value {
+	if args == nil || args.COMMA() != nil || args.TypeList() == nil || utils.IsNil(base) || utils.IsNil(base.GetType()) {
+		return nil
+	}
+	types := args.TypeList().AllType_()
+	if len(types) != 1 || len(args.TypeList().AllCOMMA()) != 0 {
+		return nil
+	}
+	arg := types[0]
+	for arg.Type_() != nil {
+		arg = arg.Type_()
+	}
+	if arg.TypeArgs() != nil || arg.TypeName() == nil {
+		return nil
+	}
+	typ := base.GetType()
+	if obj := ssa.UnderlyingObjectType(typ); obj != nil {
+		typ = obj
+	}
+	switch typ.GetTypeKind() {
+	case ssa.MapTypeKind, ssa.SliceTypeKind, ssa.BytesTypeKind, ssa.StringTypeKind:
+	default:
+		return nil
+	}
+	if id := arg.TypeName().IDENTIFIER(); id != nil {
+		return b.boundIndexName(id.GetText())
+	}
+	q := arg.TypeName().QualifiedIdent()
+	if q == nil {
+		return nil
+	}
+	names := q.AllIDENTIFIER()
+	if len(names) != 2 {
+		return nil
+	}
+	defer b.SetRange(q)()
+	qualifier, field := names[0].GetText(), names[1].GetText()
+	// A lexical declaration takes precedence over an import with the same
+	// name. GetImportPackageUser only looks up an existing library.
+	if b.CheckImportPackage(qualifier) {
+		binding := ssa.ReadVariableFromScopeAndParent(b.CurrentBlock.ScopeTable, qualifier)
+		if binding == nil || isGoNamespace(binding.GetValue()) {
+			lib, _ := b.GetImportPackageUser(qualifier)
+			if value := lib.GetExportValue(field); !utils.IsNil(value) {
+				return value
+			}
+		}
+	}
+	receiver := b.boundIndexName(qualifier)
+	if utils.IsNil(receiver) {
+		return nil
+	}
+	object, key, handled, valid := b.resolveGoSelector(receiver, field, false)
+	if !handled {
+		return b.ReadMemberCallValue(receiver, b.EmitConstInstPlaceholder(field))
+	}
+	if !valid {
+		return nil
+	}
+	return b.ReadMemberCallValue(object, key)
+}
+
+func (b *astbuilder) boundIndexName(name string) ssa.Value {
+	if v := b.PeekValue(name); !utils.IsNil(v) {
+		return v
+	}
+	return b.goPackageValue(name)
+}
+
+func isGoNamespace(value ssa.Value) bool {
+	_, ok := ssa.ToExternLib(value)
+	return ok
 }

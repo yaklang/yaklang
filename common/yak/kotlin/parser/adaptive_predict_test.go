@@ -8,6 +8,17 @@ import (
 
 func TestAdaptivePrediction(t *testing.T) {
 	for _, source := range []string{
+		"fun f(item:Pair<Int,Int>){val [first,_]=item; (val out=second)=item}",
+		"fun f(p:Point){ [val k, var v] = p }",
+		"fun run(items:List<Pair<Int,Int>>){for([_,v] in items) consume(v)}",
+		"fun f()=context(C(1)){run { [a,b], c -> a+c }}",
+		"context(a: A, b: B) fun use(x:Int)=a.value + x",
+		"context(@First a:A) companion fun String.read()=a.value",
+		"interface Writer{fun emit(r:Request)}",
+		"class Local{companion { fun f()=1 }}",
+		"fun g()=(context(c:Container) fun(n:Int)=c.x+n)(2)",
+		"class Context{fun context(context:Int)=context}",
+
 		"class A {\nfun f() = 3\n}\n",
 		"object A {\n val x = object { val y = 1 }\n}\n",
 		"package p\nclass A { private val x = 1\n fun f() = x\n}\n",
@@ -38,6 +49,11 @@ func TestAdaptivePrediction(t *testing.T) {
 	}
 	for _, source := range []string{
 		"class A { private val x = }\n",
+		"fun f(){val [x,y)=a}",
+		"fun f(){(val x=)=a}",
+		"context(x:) fun f(){}",
+		"context(,) fun g(){}",
+
 		"object S { fun f( }\n",
 	} {
 		antlrdifftest.Check(t, source, false, NewKotlinLexer, NewKotlinParser, (*KotlinParser).KotlinFile)
@@ -47,21 +63,21 @@ func TestAdaptivePrediction(t *testing.T) {
 func TestPredictionDispatch(t *testing.T) {
 	want := [len(predictionDispatch)]uint8{
 		32:  predictClassBody,
-		106: predictFunctionBody,
-		131: predictObjectBody,
-		146: predictPropertyReceiver,
-		157: predictPropertyAccessorNL,
-		166: predictPropertyAccessors,
-		196: predictSetter,
-		271: predictStatement,
-		307: predictPostfixLoop,
-		308: predictPostfix,
-		323: predictCallSuffix,
-		352: predictPrimary,
-		411: predictControlBody,
-		493: predictModifiersLoop,
-		498: predictAnnotationNL,
-		507: predictUnescapedAnnotation,
+		119: predictFunctionBody,
+		144: predictObjectBody,
+		160: predictPropertyReceiver,
+		171: predictPropertyAccessorNL,
+		180: predictPropertyAccessors,
+		253: predictSetter,
+		347: predictStatement,
+		383: predictPostfixLoop,
+		384: predictPostfix,
+		401: predictCallSuffix,
+		430: predictPrimary,
+		502: predictControlBody,
+		587: predictModifiersLoop,
+		592: predictAnnotationNL,
+		601: predictUnescapedAnnotation,
 	}
 	for decision, code := range predictionDispatch {
 		if code != want[decision] {
@@ -93,4 +109,57 @@ func BenchmarkPredictionCorpus(b *testing.B) {
 
 func TestFastPredictionBinding(t *testing.T) {
 	antlrdifftest.CheckFastPrediction(t, "class A {\nfun f() = 3\n}\n", predictionDispatch[:], predictFunctionBody, NewKotlinLexer, NewKotlinParser, (*KotlinParser).KotlinFile)
+}
+
+func TestKotlinFunctionTypesAndGuards(t *testing.T) {
+	for _, source := range []string{
+		"class Foo private constructor()",
+		"fun f(x:Int)=x as Any as Int",
+		"fun f(x:Int)=x as? Any as? Int",
+		"fun f(x: context(Unit) (Int) -> Int) = Unit",
+		"class A : suspend () -> Unit {override suspend fun invoke() {}}",
+		"fun interface C<T>: suspend (T) -> Unit",
+		"fun foo(x: Any) = when(x) {is String if x.isNotEmpty() -> x; else -> \"\"}",
+		"fun foo(x:Int) = when(val value = x) { 1 if true -> value; else -> 0 }",
+		"fun foo(x:Int) = when(val value = x) { 1 if false -> value; else -> 0 }",
+		"class C; companion fun C.value() = 1",
+		"class C; companion val C.value: Int get() = 1",
+		"val field: Int = 1\nval copy: Number\n    field = field",
+		"fun f(): (Int)->Int = fun(n) = n+1",
+		"fun f(): (Int, Int)->Int = fun(a: Int, b,) = b",
+		"typealias Pick = (first: Int, second: Int,) -> Int",
+		"fun f(xs:IntArray):Int=xs[0,]",
+		"fun f() {try {throw Exception()} catch(ex:Exception,) {}}",
+		"var p:Int=2\nset(value:Int,){field=value}",
+		"fun f(x:Int):Int {val i: Int\n i=x\n return i}",
+		"fun f(x:Int):Int {val field: Int\n field=x\n return field}",
+		"fun f(x:Int):Int {val t:Int=x\n return when(val t=2){else->t}}",
+		"fun f(x:Int):Int {val t:Int=x\n when(val t=2){else->t}\n return t}",
+		"fun f(enabled:Boolean) = when(1) { 1 if enabled -> 4; else -> 2 }",
+		"fun f(x:Int)=when(val value=x){else->value}",
+		"fun f(x:Int)=when(1){1,2,->x;else->2}",
+		"fun f(g: context(Unit, Int) String.(Int)->String) = Unit",
+		"fun f(x:String)=x.length",
+		"class C { companion object { fun f() = 1 } }",
+		"typealias Id = (Int,) -> Int",
+		"typealias F = (Int,)\n ->\n Int",
+		"fun foo(x:Int) = when(x){ 1, -> 2; else -> 0 }",
+		"fun foo() = fun(x: Int, y: Int) = x",
+	} {
+		antlrdifftest.Check(t, source, true, NewKotlinLexer, NewKotlinParser, (*KotlinParser).KotlinFile)
+	}
+	for _, source := range []string{
+		"fun f(x:Int) = when(x) { 2 if -> 1; else -> 0 }",
+		"fun f(x:Int) = when(x) { else if -> 1 }",
+		"fun f(x:Int) = x as Any as",
+		"fun f(xs:IntArray)=xs[,]",
+		"typealias Pick = (Int,, Int) -> Int",
+		"fun f()=fun(item:) = item",
+		"fun f(item)=item",
+		"fun f(g: context() ()->Unit)=Unit",
+		"val x: Int\n  foo = 3",
+		"val a: Number\nfield = ",
+	} {
+		antlrdifftest.Check(t, source, false, NewKotlinLexer, NewKotlinParser, (*KotlinParser).KotlinFile)
+	}
 }

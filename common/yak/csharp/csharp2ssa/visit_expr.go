@@ -87,6 +87,19 @@ func (b *singleFileBuilder) visitAssignment(left antlr.ParserRuleContext, op csh
 		return right
 	}
 
+	// "= ref" changes the place denoted by a local. Ordinary assignment
+	// writes through the current binding.
+	if oc != nil && oc.KW_REF() != nil && primary != nil {
+		if sn := primary.Simple_name(); sn != nil {
+			name := identText(sn.Identifier())
+			if ref := b.PeekValue(name); !utils.IsNil(ref) && b.localReferences[ref.GetId()] != nil {
+				if next := b.referenceAddress(rightExpr); !utils.IsNil(next) {
+					b.AssignVariable(b.CreateVariable(name), next)
+					return b.ReadIdentifierValue(name, sn)
+				}
+			}
+		}
+	}
 	variable := b.leftValueVariable(left, primary)
 	visitRight := func() ssa.Value {
 		right := b.VisitExpression(rightExpr)
@@ -103,7 +116,7 @@ func (b *singleFileBuilder) visitAssignment(left antlr.ParserRuleContext, op csh
 		return visitRight()
 	}
 	if oc == nil || oc.TK_EQ() != nil {
-		right := b.applyVariableDeclaredType(variable, visitRight())
+		right := b.applyVariableDeclaredType(variable, b.copyStruct(visitRight()))
 		b.AssignVariable(variable, right)
 		b.emitAssignmentSetter(primary, variable, right)
 		return right
@@ -374,8 +387,9 @@ func (b *singleFileBuilder) emitTernary(cond ssa.Value, thenF, elseF func() ssa.
 	id := ssa.TernaryExpressionVariable
 	b.AssignVariable(b.CreateVariable(id), b.EmitValueOnlyDeclare(id))
 	ifb := b.CreateIfBuilder()
-	ifb.PruneConstantBranches = true
+	ifb.SelectConstantInput = ssa.ConstantBoolean
 	ifb.AppendItem(func() ssa.Value { return cond }, func() {
+		b.bindPatternBindings(b.patternBindingsFor(cond, true))
 		v := thenF()
 		if utils.IsNil(v) {
 			v = b.EmitUndefined(id)
@@ -383,6 +397,7 @@ func (b *singleFileBuilder) emitTernary(cond ssa.Value, thenF, elseF func() ssa.
 		b.AssignVariable(b.CreateVariable(id), v)
 	})
 	ifb.SetElse(func() {
+		b.bindPatternBindings(b.patternBindingsFor(cond, false))
 		v := elseF()
 		if utils.IsNil(v) {
 			v = b.EmitUndefined(id)
@@ -397,6 +412,10 @@ func (b *singleFileBuilder) emitTernary(cond ssa.Value, thenF, elseF func() ssa.
 func (b *singleFileBuilder) emitNullCoalesce(left ssa.Value, rightF func() ssa.Value) ssa.Value {
 	if utils.IsNil(left) {
 		return rightF()
+	}
+	if c, known := ssa.ReachingConstant(left); known {
+		cond := b.EmitFoldedConst(c.GetRawValue() != nil, left)
+		return b.emitTernary(cond, func() ssa.Value { return left }, rightF)
 	}
 	cond := b.EmitBinOp(ssa.OpNotEq, left, b.EmitConstInstNil())
 	return b.emitTernary(cond, func() ssa.Value { return left }, rightF)
@@ -468,9 +487,7 @@ func (b *singleFileBuilder) binJump(leftF, rightF func() ssa.Value, id string, a
 		if known != and {
 			return left
 		}
-		if and {
-			b.bindPatternBindings(b.patternBindingsFor(left))
-		}
+		b.bindPatternBindings(b.patternBindingsFor(left, and))
 		return rightF()
 	}
 	b.AssignVariable(b.CreateVariable(id), b.EmitValueOnlyDeclare(id))
@@ -481,38 +498,37 @@ func (b *singleFileBuilder) binJump(leftF, rightF func() ssa.Value, id string, a
 		}
 		b.AssignVariable(b.CreateVariable(id), v)
 	}
-	assign := func(f func() ssa.Value) func() {
-		return func() { assignValue(f()) }
-	}
-	var leftBindings, rightBindings []patternBinding
+	leftBindings := b.patternBindingsFor(left, and)
+	var rightBindings []patternBinding
 	cond := func() ssa.Value {
-		v := left
-		if and {
-			leftBindings = b.patternBindingsFor(v)
+		if utils.IsNil(left) {
+			return b.EmitConstInst(true)
 		}
-		if utils.IsNil(v) {
-			v = b.EmitConstInst(true)
-		}
-		return v
+		return left
 	}
+	// && evaluates its RHS only after a true test, || only after a false
+	// test. Only the edge proving both operands has both sets of bindings.
+	rhs := func() {
+		b.bindPatternBindings(leftBindings)
+		right := rightF()
+		rightBindings = b.patternBindingsFor(right, and)
+		assignValue(right)
+	}
+	short := func() { assignValue(b.EmitConstInst(!and)) }
 	if and {
-		ifb.AppendItem(cond, func() {
-			// A designation introduced by the left pattern is in scope for the
-			// right operand of &&, but only on this successful edge.
-			b.bindPatternBindings(leftBindings)
-			right := rightF()
-			rightBindings = b.patternBindingsFor(right)
-			assignValue(right)
-		})
-		ifb.SetElse(assign(func() ssa.Value { return b.EmitConstInst(false) }))
+		ifb.AppendItem(cond, rhs)
+		ifb.SetElse(short)
 	} else {
-		ifb.AppendItem(cond, assign(func() ssa.Value { return b.EmitConstInst(true) }))
-		ifb.SetElse(assign(rightF))
+		ifb.AppendItem(cond, short)
+		ifb.SetElse(rhs)
 	}
 	ifb.Build()
 	result := b.ReadValue(id)
+	bindings := mergePatternBindings(leftBindings, rightBindings)
 	if and {
-		b.rememberPatternBindings(result, mergePatternBindings(leftBindings, rightBindings))
+		b.rememberPatternBindings(patternMatchResult{condition: result, bindings: bindings})
+	} else {
+		b.rememberPatternBindings(patternMatchResult{condition: result, onFalse: bindings})
 	}
 	return result
 }
@@ -753,7 +769,9 @@ func (b *singleFileBuilder) VisitUnaryExpression(raw csharpparser.IUnary_express
 		case i.TK_MINUS() != nil:
 			return b.EmitUnOp(ssa.OpNeg, inner)
 		case i.Logical_negation_operator() != nil:
-			return b.EmitUnOp(ssa.OpNot, inner)
+			result := b.EmitUnOp(ssa.OpNot, inner)
+			b.rememberPatternBindings(patternMatchResult{condition: result, bindings: b.patternBindingsFor(inner, false), onFalse: b.patternBindingsFor(inner, true)})
+			return result
 		case i.TK_INV() != nil:
 			return b.EmitUnOp(ssa.OpBitwiseNot, inner)
 		case i.TK_XOR() != nil:
@@ -982,16 +1000,52 @@ func (b *singleFileBuilder) emitDetailedBareCall(callee ssa.Value, class *ssa.Bl
 	return result
 }
 
+// C# call binding materializes params arguments as a single array.
+// Keep that convention on the call so rest-index projections address
+// the array, including index zero, rather than the flat Args vector.
+func (b *singleFileBuilder) newCSharpCall(callee ssa.Value, args []ssa.Value) *ssa.Call {
+	call := b.NewCall(callee, args)
+	if len(args) > 0 {
+		last := args[len(args)-1]
+		if !utils.IsNil(last) && last.GetType() != nil && last.GetType().GetTypeKind() == ssa.SliceTypeKind {
+			if fn, ok := ssa.ToFunctionType(callee.GetType()); ok && fn.IsVariadic {
+				call.IsEllipsis = true
+			}
+		}
+	}
+	return call
+}
+
 // emitCall is the single choke point for all call emission.
 func (b *singleFileBuilder) emitCall(callee ssa.Value, args []ssa.Value, outs []outArgument, fallbackName string) ssa.Value {
 	if utils.IsNil(callee) {
 		callee = b.EmitUndefined(fallbackName)
 	}
-	call := b.EmitCall(b.NewCall(callee, args))
+	draft := b.newCSharpCall(callee, args)
+	call := b.EmitCallWithProjection(draft, b.projectStructCall)
 	if utils.IsNil(call) {
 		return b.EmitUndefined(fallbackName)
 	}
 	b.projectReturnedConstructorState(call, callee)
 	b.bindOutArguments(call, outs)
 	return call
+}
+
+// A parenthesized pair of identifiers separated by one star can be
+// parsed as a pointer declaration. An expression in parentheses is
+// not a declaration position. Tuple targets and out arguments keep
+// their usual declaration semantics.
+func parenthesizedProduct(i *csharpparser.Declaration_expressionContext) (string, string) {
+	if i == nil || i.Identifier() == nil || i.Local_variable_type() == nil {
+		return "", ""
+	}
+	typ := i.Local_variable_type().Type_()
+	if typ == nil {
+		return "", ""
+	}
+	ptr := typ.Pointer_type()
+	if ptr == nil || len(ptr.AllASTERISK()) != 1 || ptr.Value_type() == nil {
+		return "", ""
+	}
+	return bareField(ptr.Value_type()), identText(i.Identifier())
 }

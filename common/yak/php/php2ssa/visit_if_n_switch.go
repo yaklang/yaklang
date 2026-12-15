@@ -22,6 +22,28 @@ func containsPHPLabel(tree antlr.Tree) bool {
 	return false
 }
 
+// Expressions in an ordinary block can be lowered on both sides of a
+// known branch. Declarations, labels and non-local jumps still require
+// the control-flow builder's early pruning rules.
+func expressionOnlyArm(stmt phpparser.IStatementContext) bool {
+	if stmt == nil {
+		return false
+	}
+	if stmt.ExpressionStatement() != nil {
+		return true
+	}
+	block := stmt.BlockStatement()
+	if block == nil || block.InnerStatementList() == nil {
+		return false
+	}
+	for _, inner := range block.InnerStatementList().AllInnerStatement() {
+		if inner.Statement() == nil || inner.Statement().ExpressionStatement() == nil {
+			return false
+		}
+	}
+	return true
+}
+
 func (y *builder) VisitIfStatement(raw phpparser.IIfStatementContext) interface{} {
 	if y == nil || raw == nil || y.IsStop() {
 		return nil
@@ -40,6 +62,10 @@ func (y *builder) VisitIfStatement(raw phpparser.IIfStatementContext) interface{
 		ifBuilder.ConstantCondition = func(value ssa.Value) (bool, bool) {
 			truth, known := ssa.ConstantBoolean(value)
 			return truth, known && value.GetFunc() == y.Function && !containsPHPLabel(i)
+		}
+		if len(items) == 1 && i.Colon() == nil && expressionOnlyArm(i.Statement()) && (i.ElseStatement() == nil || expressionOnlyArm(i.ElseStatement().Statement())) {
+			ifBuilder.SelectConstantInput = ifBuilder.ConstantCondition
+			ifBuilder.PruneConstantBranches = false
 		}
 		for _, item := range items {
 			ifBuilder.AppendItem(item.Condition, item.Body)

@@ -196,7 +196,7 @@ interface_type
     ;
 
 array_type
-    : non_array_type nullable_type_annotation? rank_specifier+
+    : non_array_type nullable_type_annotation? rank_specifier (nullable_type_annotation? rank_specifier)*
     ;
 
 non_array_type
@@ -329,7 +329,7 @@ pattern
     ;
 
 negated_pattern
-    : 'not' ('(' pattern ')' | type_ | property_pattern | positional_pattern | relational_pattern | unary_expression)
+    : 'not' ('(' pattern ')' | declaration_pattern | type_ | property_pattern | positional_pattern | relational_pattern | unary_expression)
     ;
 
 relational_pattern
@@ -580,6 +580,16 @@ tuple_expression
 
 tuple_element
     : (identifier ':')? expression
+    ;
+
+typed_deconstruction_tuple
+    : '(' typed_deconstruction_element (',' typed_deconstruction_element)+ ')'
+    ;
+
+typed_deconstruction_element
+    : typed_deconstruction_tuple
+    | deconstruction_expression
+    | local_variable_type identifier
     ;
 
 deconstruction_expression
@@ -917,6 +927,11 @@ range_expression
 switch_expression
     : range_expression
     | switch_expression 'switch' '{' switch_expression_arms? '}'
+    | switch_expression with_initializer
+    ;
+
+with_initializer
+    : {p.IsWithKeyword()}? Simple_Identifier object_initializer
     ;
 
 switch_expression_arms
@@ -1045,11 +1060,13 @@ conditional_expression
 
 // Source: §12.21.1 General
 lambda_expression
-    : ('static' 'async'? | 'async' 'static'?)? anonymous_function_signature '=>' anonymous_function_body
+    : attributes? ('static' 'async'? | 'async' 'static'?)?
+      ((ref_kind? type_ | 'void') explicit_anonymous_function_signature | anonymous_function_signature)
+      '=>' anonymous_function_body
     ;
 
 anonymous_method_expression
-    : 'async'? 'delegate' explicit_anonymous_function_signature? block
+    : ('static' 'async'? | 'async' 'static'?)? 'delegate' explicit_anonymous_function_signature? block
     ;
 
 anonymous_function_signature
@@ -1067,7 +1084,7 @@ explicit_anonymous_function_parameter_list
     ;
 
 explicit_anonymous_function_parameter
-    : anonymous_function_parameter_modifier? type_ identifier
+    : attributes? (scoped_modifier? anonymous_function_parameter_modifier | scoped_modifier | 'params')? type_ identifier default_argument?
     ;
 
 anonymous_function_parameter_modifier
@@ -1276,7 +1293,7 @@ declaration_statement
 //       | {p.IsExplicitlyTypedRefLocalVariable()}? explicitly_typed_ref_local_variable_declaration
 //       ;
 local_variable_declaration
-    : ref_kind? local_variable_type { p.BeginVariableDeclaration(); }
+    : scoped_modifier? ref_kind? local_variable_type { p.BeginVariableDeclaration(); }
       local_variable_declarator
       (',' local_variable_declarator {p.IsLocalVariableDeclaration()}?)*
     ;
@@ -1389,9 +1406,9 @@ constant_declarator
 
 // Source: §13.6.4 Local function declarations
 local_function_declaration
-    : local_function_modifier* return_type local_function_header
+    : attributes? local_function_modifier* return_type local_function_header
       local_function_body
-    | ref_local_function_modifier* ref_kind ref_return_type
+    | attributes? ref_local_function_modifier* ref_kind ref_return_type
       local_function_header ref_local_function_body
     ;
 
@@ -1524,7 +1541,9 @@ foreach_statement
     : 'await'? 'foreach' '(' ref_kind? local_variable_type identifier
       'in' expression ')' embedded_statement
     | 'await'? 'foreach' '(' deconstruction_expression
-      'in' expression ')' embedded_statement           // Missing from spec.
+      'in' expression ')' embedded_statement
+    | 'await'? 'foreach' '(' typed_deconstruction_tuple
+      'in' expression ')' embedded_statement
     ;
 
 // Source: §13.10.1 General
@@ -1789,6 +1808,7 @@ primary_constraint
     | 'struct'
     | 'notnull'
     | 'unmanaged'
+    | 'default'
     ;
 
 secondary_constraint
@@ -1813,7 +1833,8 @@ class_body
 
 // Source: §15.3.1 General
 class_member_declaration
-    : constant_declaration
+    : extension_declaration
+    | constant_declaration
     | field_declaration
     | method_declaration
     | property_declaration
@@ -1824,6 +1845,24 @@ class_member_declaration
     | finalizer_declaration
     | static_constructor_declaration
     | type_declaration
+    ;
+
+// C# 14. The contextual keyword remains an identifier outside
+// a declaration, including methods whose name is extension.
+extension_declaration
+    : {p.IsExtensionKeyword()}? Simple_Identifier type_parameter_list?
+      '(' extension_receiver_parameter ')' type_parameter_constraints_clause*
+      '{' extension_member_declaration* '}' ';'?
+    ;
+
+extension_receiver_parameter
+    : attributes? parameter_modifier? type_ identifier?
+    ;
+
+extension_member_declaration
+    : method_declaration
+    | property_declaration
+    | operator_declaration
     ;
 
 // Source: §15.4 Constants
@@ -1841,7 +1880,7 @@ constant_modifier
 
 // Source: §15.5.1 General
 field_declaration
-    : attributes? field_modifier* type_ { p.BeginVariableDeclaration(); }
+    : attributes? field_modifier* ref_kind? type_ { p.BeginVariableDeclaration(); }
       variable_declarators ';'
     ;
 
@@ -1864,7 +1903,7 @@ variable_declarators
 
 variable_declarator
     : identifier { p.OnVariableDeclarator(); }
-      ('=' variable_initializer)?
+      ('=' 'ref'? variable_initializer)?
     ;
 
 // Source: §15.6.1 General
@@ -1963,18 +2002,25 @@ default_argument
 
 parameter_modifier
     : parameter_mode_modifier
-    | 'this' parameter_mode_modifier?
-    | parameter_mode_modifier? 'this'
+    | scoped_modifier parameter_mode_modifier?
+    | 'this' scoped_modifier? parameter_mode_modifier?
+    | parameter_mode_modifier 'this'
+    ;
+
+// Contextual in parameter declarations. A type or variable named scoped
+// remains a normal identifier in other contexts.
+scoped_modifier
+    : {p.IsScopedModifier()}? Simple_Identifier
     ;
 
 parameter_mode_modifier
-    : 'ref'
+    : ref_kind
     | 'out'
     | 'in'
     ;
 
 parameter_array
-    : attributes? 'params' array_type identifier
+    : attributes? 'params' type_ identifier
     ;
 
 // Source: §15.7.1 General
@@ -2134,6 +2180,9 @@ operator_declaration
 
 operator_modifier
     : 'public'
+    | 'abstract'
+    | 'virtual'
+    | 'sealed'
     | 'static'
     | 'extern'
     | unsafe_modifier   // unsafe code support
@@ -2146,7 +2195,7 @@ operator_declarator
     ;
 
 unary_operator_declarator
-    : type_ 'operator' overloadable_unary_operator '(' fixed_parameter ')'
+    : type_ (interface_type '.')? 'operator' 'checked'? overloadable_unary_operator '(' fixed_parameter ')'
     ;
 
 logical_negation_operator
@@ -2158,7 +2207,7 @@ overloadable_unary_operator
     ;
 
 binary_operator_declarator
-    : type_ 'operator' overloadable_binary_operator
+    : type_ (interface_type '.')? 'operator' 'checked'? overloadable_binary_operator
         '(' fixed_parameter ',' fixed_parameter ')'
     ;
 
@@ -2168,8 +2217,8 @@ overloadable_binary_operator
     ;
 
 conversion_operator_declarator
-    : 'implicit' 'operator' type_ '(' fixed_parameter ')'
-    | 'explicit' 'operator' type_ '(' fixed_parameter ')'
+    : 'implicit' (interface_type '.')? 'operator' type_ '(' fixed_parameter ')'
+    | 'explicit' (interface_type '.')? 'operator' 'checked'? type_ '(' fixed_parameter ')'
     ;
 
 operator_body
@@ -2308,7 +2357,7 @@ variable_initializer
 interface_declaration
     : attributes? interface_modifier* 'partial'? 'interface'
       identifier variant_type_parameter_list? interface_base?
-      type_parameter_constraints_clause* interface_body ';'?
+      type_parameter_constraints_clause* (interface_body ';'? | ';')
     ;
 
 // Source: §19.2.2 Interface modifiers
@@ -2504,6 +2553,7 @@ unsafe_statement
 pointer_type
     : value_type ('*')+
     | 'void' ('*')+
+    | function_pointer_type '*'*
     ;
 
 // Source: §24.6.2 Pointer indirection
@@ -2568,4 +2618,25 @@ fixed_size_buffer_declarators
 
 fixed_size_buffer_declarator
     : identifier '[' constant_expression ']'
+    ;
+
+// Function pointer signatures end with the return type. A bare void is
+// only valid in that position, while void* is also a parameter type.
+function_pointer_type
+    : 'delegate' '*' function_pointer_calling_convention? '<'
+      (function_pointer_parameter ',')* function_pointer_return '>'
+    ;
+
+function_pointer_calling_convention
+    : {p.IsManagedCallingConvention()}? identifier
+    | 'unmanaged' ('[' identifier (',' identifier)* ']')?
+    ;
+
+function_pointer_parameter
+    : ('ref' 'readonly'? | 'out' | 'in')? type_
+    ;
+
+function_pointer_return
+    : 'void'
+    | ('ref' 'readonly'?)? type_
     ;

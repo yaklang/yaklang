@@ -6,10 +6,16 @@ import (
 
 // get field value
 func (b *FunctionBuilder) getFieldValue(object, key Value, wantFunction bool) Value {
+	if b.structCopies != nil && !wantFunction {
+		b.snapshotField(object, key)
+	}
 	res := checkCanMemberCallExist(object, key, wantFunction)
 	// normal member
 	// use name  peek value
 	if ret := b.PeekValueInThisFunction(res.name); ret != nil {
+		if !wantFunction && staleElementRead(object, key, ret) {
+			return b.createDefaultMember(res, object, key, false)
+		}
 		recordMemberRead(object, key, ret)
 		return ret
 	}
@@ -21,10 +27,18 @@ func (b *FunctionBuilder) getFieldValue(object, key Value, wantFunction bool) Va
 						continue
 					}
 					if typ := member.GetType(); typ != nil && typ.GetTypeKind() == FunctionTypeKind {
+						// The first reader of an unresolved imported method allocates
+						// a placeholder in its own compile unit. Reusing that placeholder
+						// from a sibling would make both calls depend on scheduling.
+						if member.GetOpcode() == SSAOpcodeUndefined && b.GetProgram().ConcurrentUnitBuildEnabled() {
+							if def, consumer := object.GetFunc(), member.GetFunc(); def != nil && consumer != nil && def.GetProgram() != consumer.GetProgram() && consumer.GetProgram() != b.GetProgram() {
+								continue
+							}
+						}
 						return member
 					}
 				}
-			} else if !utils.IsNil(members[0]) {
+			} else if !utils.IsNil(members[0]) && !staleElementRead(object, key, members[0]) {
 				recordMemberRead(object, key, members[0])
 				return members[0]
 			}
@@ -105,7 +119,7 @@ func (b *FunctionBuilder) InterfaceAddFieldBuild(
 			b.MarkedThisObject = nil
 		}()
 	}
-	ityp := NewObjectType()
+	ityp := newObjectType(size)
 	itf.SetType(ityp)
 	for i := 0; i < size; i++ {
 		key := keys(i)
@@ -134,6 +148,15 @@ func (b *FunctionBuilder) getDefaultMemberOrMethodByClass(object, key Value, met
 	if method {
 		if normalMethod := bluePrint.GetNormalMethod(keyName); !utils.IsNil(normalMethod) {
 			return normalMethod
+		}
+	}
+	if effect, ok := ToSideEffect(object); ok && effect.CallSite > 0 && effect.Value > 0 {
+		if raw, ok := effect.GetValueById(effect.Value); ok {
+			if nested, ok := ToMake(raw); ok {
+				if _, known := GetLatestMemberByKey(nested, key); known {
+					return nil
+				}
+			}
 		}
 	}
 	if member := bluePrint.GetNormalMember(keyName); !utils.IsNil(member) {
@@ -171,6 +194,11 @@ func (b *FunctionBuilder) createDefaultMember(res checkMemberResult, object, key
 			objType := object.GetType()
 			if objType != nil {
 				if fts := objType.GetFullTypeNames(); len(fts) != 0 {
+					// A default or interned primitive may belong to other variables
+					// and programs. Qualify only the new member.
+					if typ.GetTypeKind() == AnyTypeKind {
+						typ = CreateAnyType()
+					}
 					typ.SetFullTypeNames(fts)
 				}
 			}
@@ -206,24 +234,14 @@ func (b *FunctionBuilder) createDefaultMember(res checkMemberResult, object, key
 		return un
 	}
 	if para, ok := ToParameter(object); ok {
-		// if member, ok2 := para.GetStringMember(key.String()); ok2 {
-		// 	return member
-		// }
-		member := b.NewParameterMember(name, para, key)
-
-		memberHandler(member)
-		return member
+		pm := b.NewParameterMember(name, para, key)
+		memberHandler(pm)
+		return pm
 	}
-	config := b.prog.config
-	if member, ok := ToParameterMember(object); ok {
-		// Stop at the depth/quota cap instead of feeding the self-recursion loop
-		// that created millions of members in one Walk function.
-		if (!wantFunction || config.isSupportConstMethod) &&
-			member.depth < maxParameterMemberDepth &&
-			(b.Function == nil || len(b.Function.ParameterMembers) < maxFunctionParameterMembers) {
-			parameterMember := b.NewMoreParameterMember(name, member, key)
-			memberHandler(parameterMember)
-			return parameterMember
+	if member, ok := ToParameterMember(object); ok && (!wantFunction || b.prog.config.isSupportConstMethod) {
+		if pm := b.NewMoreParameterMember(name, member, key); pm != nil {
+			memberHandler(pm)
+			return pm
 		}
 	}
 	if ret := b.getStaticFieldValue(object, key, wantFunction); ret != nil {
@@ -250,10 +268,24 @@ func (b *FunctionBuilder) checkAndCreateDefaultMember(res checkMemberResult, obj
 	}
 
 	currentScope := b.CurrentBlock.ScopeTable
-	if utils.IsNil(object.GetBlock()) {
+	defBlock := object.GetBlock()
+	if defBlock == nil {
 		return
 	}
-	objectScope := object.GetBlock().ScopeTable
+	// Some frontends open a lexical body block immediately after entry.
+	// A first store there is unconditional. An uninitialized field needs
+	// no incoming value in its history. Preserve the receiver projection
+	// for real initializers so later writes mask that value at call sites.
+	if object.GetOpcode() == SSAOpcodeParameter && defBlock.GetId() == b.EnterBlock &&
+		len(defBlock.Insts) != 0 && len(b.CurrentBlock.Preds) == 1 && b.CurrentBlock.Preds[0] == b.EnterBlock {
+		if jump, ok := ToJump(defBlock.LastInst()); ok && jump.To == b.CurrentBlock.GetId() {
+			initial := b.getDefaultMemberOrMethodByClass(object, key, false)
+			if utils.IsNil(initial) || initial.GetOpcode() == SSAOpcodeUndefined {
+				return
+			}
+		}
+	}
+	objectScope := defBlock.ScopeTable
 	if utils.IsNil(currentScope) || utils.IsNil(objectScope) {
 		return
 	}
@@ -261,4 +293,34 @@ func (b *FunctionBuilder) checkAndCreateDefaultMember(res checkMemberResult, obj
 	if currentScope.IsSameOrSubScope(objectScope) && !currentScope.Compare(objectScope) {
 		b.createDefaultMember(res, object, key, false)
 	}
+}
+
+// A cached symbolic read remains valid until a concrete element is
+// overwritten. Keep the earlier load for its original users and give
+// subsequent observations their own position in member history.
+func staleElementRead(object, key, result Value) bool {
+	if object.GetOpcode() != SSAOpcodeMake || key.GetOpcode() == SSAOpcodeConstInst || result.GetOpcode() != SSAOpcodeUndefined {
+		return false
+	}
+	previous, ok := ToUndefined(result)
+	if !ok || (previous.Kind != UndefinedMemberValid && previous.Kind != UndefinedMemberInValid) {
+		return false
+	}
+	pairs := object.getAnValue().snapshotMemberPairs()
+	overwritten := false
+	for i := len(pairs) - 1; i >= 0; i-- {
+		p := pairs[i]
+		k, ok := object.GetValueById(p.key)
+		if !ok || utils.IsNil(k) {
+			continue
+		}
+		if x, ok := ToConstInst(k); ok {
+			if x.IsInteger() {
+				overwritten = true
+			}
+		} else if p.member == result.GetId() {
+			return overwritten
+		}
+	}
+	return false
 }

@@ -1,8 +1,6 @@
 package go2ssa
 
 import (
-	"fmt"
-	"math"
 	"strconv"
 	"strings"
 
@@ -148,7 +146,9 @@ func (b *astbuilder) buildCompositeLit(exp *gol.CompositeLitContext) ssa.Value {
 
 	var kvs []keyValue
 
-	typ := b.buildLiteralType(exp.LiteralType().(*gol.LiteralTypeContext))
+	var declaredLength int
+	typ := b.buildLiteralType(exp.LiteralType().(*gol.LiteralTypeContext), &declaredLength)
+	declared := typ
 	if value := exp.LiteralValue(); value != nil {
 		if s, ok := value.(*gol.LiteralValueContext); ok {
 			switch t := typ.(type) {
@@ -160,10 +160,14 @@ func (b *astbuilder) buildCompositeLit(exp *gol.CompositeLitContext) ssa.Value {
 				} else {
 					kvs = b.buildLiteralValue(s, false)
 				}
-			case *ssa.AliasType: // 已弃用
+			case *ssa.BasicType:
+				// []byte uses a BasicType but its keyed literal still has
+				// integer offsets, just like []T.
+				kvs = b.buildLiteralValue(s, t.GetTypeKind() != ssa.BytesTypeKind)
+			case *ssa.AliasType:
 				if a, ok := ssa.ToAliasType(t); ok {
 					typ = a.GetType()
-					kvs = b.buildLiteralValue(s, true)
+					kvs = b.buildLiteralValue(s, !ssa.IsGoSliceType(typ))
 				}
 			case *ssa.Blueprint: // 处理golang库
 				if bp, ok := ssa.ToBluePrintType(t); ok {
@@ -191,6 +195,19 @@ func (b *astbuilder) buildCompositeLit(exp *gol.CompositeLitContext) ssa.Value {
 		return obj
 	}
 
+	// A composite literal can parse successfully with a scalar type.
+	// Report the type error without turning an element into the whole
+	// expression or aborting construction of the remaining declarations.
+	invalid := func() ssa.Value {
+		b.NewError(ssa.Error, TAG, "invalid composite literal type")
+		return b.EmitUndefined(b.nextGoStableName("invalid_literal"))
+	}
+	if typ != nil {
+		switch typ.GetTypeKind() {
+		case ssa.NumberTypeKind, ssa.StringTypeKind, ssa.BooleanTypeKind, ssa.ByteTypeKind:
+			return invalid()
+		}
+	}
 	var typeHandler func(ssa.Type, []keyValue) ssa.Value
 	typeHandler = func(typ ssa.Type, kvs []keyValue) ssa.Value {
 		var obj ssa.Value
@@ -216,6 +233,9 @@ func (b *astbuilder) buildCompositeLit(exp *gol.CompositeLitContext) ssa.Value {
 				return kvs[0].value
 			}
 			objt, ok := ssa.ToObjectType(typ)
+			if typ.GetTypeKind() == ssa.BytesTypeKind {
+				objt, ok = ssa.NewSliceType(ssa.CreateByteType()), true
+			}
 			if !ok || objt == nil {
 				return getUndefinedObj()
 			}
@@ -244,7 +264,11 @@ func (b *astbuilder) buildCompositeLit(exp *gol.CompositeLitContext) ssa.Value {
 				if elemWidth <= 0 {
 					elemWidth = 8
 				}
-				ssa.MarkObjectFact(obj, 5 /* MemObjectAggregate */, int64(len(kvs))*elemWidth, elemWidth, 1 /* MemObjFlagZeroInit */)
+				size := objt.Len
+				if typ == declared && declaredLength > 0 {
+					size = declaredLength
+				}
+				ssa.MarkObjectFact(obj, 5 /* MemObjectAggregate */, literalStorageSize(kvs, size, elemWidth), elemWidth, 1 /* MemObjFlagZeroInit */)
 			}
 		case ssa.MapTypeKind:
 			if len(kvs) == 0 {
@@ -325,7 +349,7 @@ func (b *astbuilder) buildCompositeLit(exp *gol.CompositeLitContext) ssa.Value {
 				if kvs[0].value.GetType().GetTypeKind() == ssa.PointerKind {
 					return kvs[0].value
 				}
-				if m, ok := kvs[0].value.(*ssa.Make); ok {
+				if m, ok := ssa.ToMake(kvs[0].value); ok {
 					var mkeys, mmembers []ssa.Value
 					for _, pair := range ssa.GetLastWinsMemberPairs(m) {
 						mkeys = append(mkeys, pair.Key)
@@ -372,7 +396,10 @@ func (b *astbuilder) buildCompositeLit(exp *gol.CompositeLitContext) ssa.Value {
 			return typeHandler(inferUnknownCompositeLiteralType(kvs), kvs)
 		case ssa.UndefinedTypeKind:
 			obj = getUndefinedObj()
-		case ssa.NumberTypeKind, ssa.StringTypeKind, ssa.BooleanTypeKind:
+		case ssa.NumberTypeKind, ssa.StringTypeKind, ssa.BooleanTypeKind, ssa.ByteTypeKind:
+			if utils.IsNil(kvs[0].value) {
+				return invalid()
+			}
 			return kvs[0].value
 		case ssa.ClassBluePrintTypeKind:
 			obj = getUndefinedObj()
@@ -388,22 +415,24 @@ func (b *astbuilder) buildCompositeLit(exp *gol.CompositeLitContext) ssa.Value {
 			b.NewError(ssa.Error, TAG, "unhandled type")
 			return b.EmitConstInst(0)
 		}
+		if utils.IsNil(obj) {
+			return invalid()
+		}
 		coverType(obj.GetType(), typ)
 		return obj
 	}
 
 	rvalue := typeHandler(typ, kvs)
-	if o, ok := ssa.ToObjectType(typ); ok {
-		bp := b.CreateBlueprint(o.VerboseName)
-		// b.AssignVariable(b.CreateVariable(o.VerboseName), rvalue)
-		for n, f := range typ.GetMethod() {
-			bp.AddMethod(n, f)
-		}
-		rvalue.SetType(typ)
-	} else {
-		rvalue.SetType(typ)
+	if utils.IsNil(rvalue) {
+		return invalid()
 	}
-
+	// Named types and methods are registered in their declaring package.
+	// Re-registering them at each literal writes to a shared method set,
+	// and can shadow an unrelated local type with the same short name.
+	if ssa.IsGoSliceType(declared) {
+		typ = declared
+	}
+	rvalue.SetType(typ)
 	return rvalue
 }
 
@@ -482,6 +511,13 @@ func (b *astbuilder) buildElement(exp *gol.ElementContext, iscreate bool) (ret [
 
 	if e := exp.Expression(); e != nil {
 		right, _ := b.buildExpression(e.(*gol.ExpressionContext), false)
+		if right != nil && right.GetOpcode() == ssa.SSAOpcodeUndefined {
+			if pair, ok := ssa.GetLatestObjectKeyPair(right); ok && b.IsPackageRecord(pair.Object) && ssa.UnderlyingObjectType(right.GetType()) == nil {
+				if load := b.EmitTypeCast(right, right.GetType()); load != nil {
+					right = load
+				}
+			}
+		}
 		kv := keyValue{
 			key:   nil,
 			value: right,
@@ -499,7 +535,7 @@ func (b *astbuilder) buildElement(exp *gol.ElementContext, iscreate bool) (ret [
 	return ret
 }
 
-func (b *astbuilder) buildLiteralType(stmt *gol.LiteralTypeContext) ssa.Type {
+func (b *astbuilder) buildLiteralType(stmt *gol.LiteralTypeContext, declaredLength *int) ssa.Type {
 	recoverRange := b.SetRange(&stmt.BaseParserRuleContext)
 	defer recoverRange()
 
@@ -518,7 +554,7 @@ func (b *astbuilder) buildLiteralType(stmt *gol.LiteralTypeContext) ssa.Type {
 
 	// array type literal
 	if s, ok := stmt.ArrayType().(*gol.ArrayTypeContext); ok {
-		return b.buildArrayTypeLiteral(s)
+		return b.buildArrayTypeLiteral(s, declaredLength)
 	}
 
 	// map type literal
@@ -547,7 +583,7 @@ func (b *astbuilder) buildTypeLit(stmt *gol.TypeLitContext) ssa.Type {
 
 	// array type literal
 	if s := stmt.ArrayType(); s != nil {
-		return b.buildArrayTypeLiteral(s.(*gol.ArrayTypeContext))
+		return b.buildArrayTypeLiteral(s.(*gol.ArrayTypeContext), nil)
 	}
 
 	// map type literal
@@ -719,7 +755,7 @@ func (b *astbuilder) buildSliceTypeELiteral(stmt *gol.LiteralTypeContext) ssa.Ty
 	return ssatyp
 }
 
-func (b *astbuilder) buildArrayTypeLiteral(stmt *gol.ArrayTypeContext) ssa.Type {
+func (b *astbuilder) buildArrayTypeLiteral(stmt *gol.ArrayTypeContext, declaredLength *int) ssa.Type {
 	recoverRange := b.SetRange(&stmt.BaseParserRuleContext)
 	defer recoverRange()
 
@@ -740,7 +776,11 @@ func (b *astbuilder) buildArrayTypeLiteral(stmt *gol.ArrayTypeContext) ssa.Type 
 			ssatyp = ssa.NewSliceType(eleTyp)
 		}
 	}
-	_ = value
+	if declaredLength != nil {
+		if n, ok := ssa.ToConstInst(value); ok {
+			*declaredLength, _ = n.Int()
+		}
+	}
 	return ssatyp
 }
 
@@ -803,7 +843,7 @@ func (b *astbuilder) buildFieldDecl(stmt *gol.FieldDeclContext, structTyp *ssa.O
 				b.tpHandler[b.Function.GetName()] = b.buildTypeArgs(a.(*gol.TypeArgsContext))
 			}
 
-			if fromUser := goSelectorObjectType(parent); fromUser != nil {
+			if fromUser := ssa.UnderlyingObjectType(parent); fromUser != nil {
 				structTyp.AnonymousField[name] = fromUser
 				fieldType := parent
 				if strings.HasPrefix(typ.GetText(), "*") {
@@ -870,12 +910,10 @@ func (b *astbuilder) buildBasicLit(exp *gol.BasicLitContext) ssa.Value {
 	}
 
 	if lit := exp.FLOAT_LIT(); lit != nil {
-		t := lit.GetText()
-		if strings.HasPrefix(t, ".") {
-			t = "0" + t
+		if value, err := strconv.ParseFloat(lit.GetText(), 64); err == nil {
+			return b.EmitConstInst(value)
 		}
-		f, _ := strconv.ParseFloat(t, 64)
-		return b.EmitConstInst(f)
+		return b.unknownNumber(lit.GetText())
 	}
 
 	if lit := exp.String_(); lit != nil {
@@ -912,19 +950,17 @@ func (b *astbuilder) buildCharLiteral(stmt *gol.Char_Context) ssa.Value {
 	defer recoverRange()
 
 	lit := stmt.GetText()
-	var s string
-	var err error
-	if lit == "'\\''" {
-		s = "'"
-	} else {
-		lit = strings.ReplaceAll(lit, `"`, `\"`)
-		s, err = strconv.Unquote(fmt.Sprintf("\"%s\"", lit[1:len(lit)-1]))
-		if err != nil {
-			b.NewError(ssa.Error, TAG, fmt.Sprintf("unquote error %s", err))
-			return b.EmitConstInst(0)
-		}
+	// Decode a single Go rune, including escaped quotes and byte
+	// escapes. A recovered token need not contain a character.
+	if len(lit) < 3 || lit[0] != '\'' || lit[len(lit)-1] != '\'' {
+		b.NewError(ssa.Error, TAG, "invalid rune literal")
+		return b.EmitUndefined(lit)
 	}
-	runeChar := []rune(s)[0]
+	runeChar, _, rest, err := strconv.UnquoteChar(lit[1:len(lit)-1], '\'')
+	if err != nil || rest != "" {
+		b.NewError(ssa.Error, TAG, "invalid rune literal")
+		return b.EmitUndefined(lit)
+	}
 	if runeChar < 256 {
 		return b.EmitConstInst(byte(runeChar))
 	} else {
@@ -937,50 +973,22 @@ func (b *astbuilder) buildIntegerLiteral(stmt *gol.IntegerContext) ssa.Value {
 	defer recoverRange()
 
 	lit := stmt.GetText()
-
-	if find := strings.Contains(lit, "."); find {
-		f, _ := strconv.ParseFloat(lit, 64)
-		return b.EmitConstInst(f)
-	} else {
-		var err error
-		originStr := stmt.GetText()
-		intStr := strings.ToLower(originStr)
-		var resultInt64 int64
-
-		if num := stmt.DECIMAL_LIT(); num != nil { // 十进制
-			if strings.Contains(stmt.GetText(), "e") {
-				f, _ := strconv.ParseFloat(intStr, 64)
-				return b.EmitConstInst(f)
-			}
-			resultInt64, err = strconv.ParseInt(intStr, 10, 64)
-		} else if num := stmt.HEX_LIT(); num != nil { // 十六进制
-			resultInt64, err = strconv.ParseInt(intStr[2:], 16, 64)
-		} else if num := stmt.BINARY_LIT(); num != nil { // 二进制
-			resultInt64, err = strconv.ParseInt(intStr[2:], 2, 64)
-		} else if num := stmt.OCTAL_LIT(); num != nil { // 八进制：0o777 或 Go 传统写法 0777（不能统一 intStr[2:]，否则 0777 会变成 "77"）
-			s := strings.ReplaceAll(intStr, "_", "")
-			if strings.HasPrefix(s, "0o") {
-				s = s[2:]
-			} else {
-				s = s[1:]
-			}
-			resultInt64, err = strconv.ParseInt(s, 8, 64)
-		} else {
-			b.NewError(ssa.Error, TAG, fmt.Sprintf("cannot parse num for literal: %s", stmt.GetText()))
-			return b.EmitConstInst(0)
-		}
-
-		if err != nil {
-			b.NewError(ssa.Error, TAG, fmt.Sprintf("const parse %s as integer literal... is to large for int64: %v", originStr, err))
-			return b.EmitConstInst(0)
-		}
-
-		if resultInt64 > math.MaxInt {
-			return b.EmitConstInst(int64(resultInt64))
-		} else {
-			return b.EmitConstInst(int64(resultInt64))
+	// Base zero follows Go's prefixes, legacy octal and separator rules.
+	// Parsing a prefix-stripped number with an explicit base rejects '_'.
+	if stmt.IMAGINARY_LIT() == nil {
+		if n, err := strconv.ParseInt(lit, 0, 64); err == nil {
+			return b.EmitConstInst(n)
 		}
 	}
+	return b.unknownNumber(lit)
+}
+
+// A legal Go constant can be complex or exceed the numeric range supported
+// by the IR. Preserve its spelling and type without folding it to zero.
+func (b *astbuilder) unknownNumber(text string) ssa.Value {
+	value := b.EmitUndefined(text)
+	value.SetType(ssa.CreateNumberType())
+	return value
 }
 
 func coverType(ityp, iwantTyp ssa.Type) {
@@ -1058,7 +1066,7 @@ func (b *astbuilder) getDefaultValue(ityp ssa.Type, depth int, nodes *int, path 
 		path[ityp] = struct{}{}
 		defer delete(path, ityp)
 		*nodes++
-		typ := goSelectorObjectType(ityp)
+		typ := ssa.UnderlyingObjectType(ityp)
 		obj := b.InterfaceAddFieldBuild(len(typ.Keys), func(i int) ssa.Value {
 			return typ.Keys[i]
 		}, func(i int) ssa.Value {

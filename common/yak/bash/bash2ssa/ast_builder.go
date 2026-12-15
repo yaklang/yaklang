@@ -37,11 +37,16 @@ type astBuilder struct {
 
 	// callees is keyed by builder because a function body gets its own
 	// FunctionBuilder; values must be emitted in the function that uses them.
-	callees    map[*ssa.FunctionBuilder]map[string]ssa.Value
-	funcs      map[string]*ssa.Function
-	declared   map[*syntax.FuncDecl]*ssa.Function
-	forward    map[string]*ssa.Function
-	dynamicOps map[*syntax.BinaryArithm]string
+	callees          map[*ssa.FunctionBuilder]map[string]ssa.Value
+	funcs            map[string]*ssa.Function
+	declared         map[*syntax.FuncDecl]*ssa.Function
+	forward          map[string]*ssa.Function
+	dynamicOps       map[*syntax.BinaryArithm]string
+	dynamicOperands  map[*syntax.Word]string
+	arrayAppends     map[*syntax.ArrayElem]bool
+	arithmeticLocals map[string]bool
+	arithmeticParent *astBuilder
+	arithmeticNames  map[*ssa.Function][]*arithmeticBinding
 
 	redirects                     map[string]int64
 	pendingStdin                  ssa.Value
@@ -54,6 +59,7 @@ type astBuilder struct {
 	argvFrames map[int64][]ssa.Value
 	shiftReads map[*ssa.Function][]shiftedField
 	assoc      map[string]bool
+	nameRefs   map[int64]string
 	sourcing   map[string]bool
 	stdoutSlot string
 	lastSubst  ssa.Value
@@ -69,6 +75,7 @@ func newASTBuilder(b *ssa.FunctionBuilder) *astBuilder {
 		FunctionBuilder:  b,
 		callees:          make(map[*ssa.FunctionBuilder]map[string]ssa.Value),
 		funcs:            make(map[string]*ssa.Function),
+		arithmeticNames:  make(map[*ssa.Function][]*arithmeticBinding),
 		argvFrames:       make(map[int64][]ssa.Value),
 		shiftReads:       make(map[*ssa.Function][]shiftedField),
 		assoc:            make(map[string]bool),
@@ -89,6 +96,14 @@ func (ab *astBuilder) buildFile(file *syntax.File) {
 	ab.declared = make(map[*syntax.FuncDecl]*ssa.Function)
 	ab.indexFunctions(file)
 	ab.buildStmts(file.Stmts)
+	for _, bindings := range ab.arithmeticNames {
+		for _, b := range bindings {
+			if !b.bound {
+				ab.unresolvedArithmetic()
+				return
+			}
+		}
+	}
 }
 
 // Bodies may call a function declared later in the file. A direct command at
@@ -197,7 +212,29 @@ func (ab *astBuilder) calleeValue(name string) ssa.Value {
 	return v
 }
 
+// Key a nameref by its declaration value. A shadowing local or a phi
+// without a unique target must not inherit the earlier alias.
+func (ab *astBuilder) referenceTarget(name string) string {
+	original := name
+	for steps := 0; steps < len(ab.nameRefs); steps++ {
+		marker := ab.PeekValueInThisFunction(name)
+		if utils.IsNil(marker) {
+			return name
+		}
+		target, ok := ab.nameRefs[marker.GetId()]
+		if !ok {
+			return name
+		}
+		if target == original {
+			return original
+		}
+		name = target
+	}
+	return name
+}
+
 func (ab *astBuilder) readOrCreate(name string) ssa.Value {
+	name = ab.referenceTarget(name)
 	if v := ab.PeekValue(name); !utils.IsNil(v) && !v.IsExtern() {
 		if _, hostLib := ssa.ToExternLib(v); !hostLib {
 			return v
@@ -225,12 +262,15 @@ func (ab *astBuilder) assign(a *syntax.Assign, local bool) ssa.Value {
 	}
 
 	name := a.Name.Value
+	if !local {
+		name = ab.referenceTarget(name)
+	}
 	var value ssa.Value
 	switch {
 	case a.Value != nil:
 		value = ab.buildWord(a.Value)
 	case a.Array != nil:
-		value = ab.arrayLiteral(name, a.Array)
+		value = ab.arrayLiteral(name, a.Array, a.Append)
 	default:
 		value = ab.EmitConstInst("")
 	}
@@ -240,7 +280,7 @@ func (ab *astBuilder) assign(a *syntax.Assign, local bool) ssa.Value {
 	if utils.IsNil(value) {
 		value = ab.EmitUndefined(name)
 	}
-	if a.Append {
+	if a.Append && a.Array == nil {
 		if old := ab.ReadValue(name); !utils.IsNil(old) {
 			if merged := ab.EmitBinOp(ssa.OpAdd, old, value); !utils.IsNil(merged) {
 				value = merged

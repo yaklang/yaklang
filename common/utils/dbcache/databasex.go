@@ -51,7 +51,21 @@ func (c *Cache[T, D]) SetSettlementCallback(cb SettlementCallback) {
 		return
 	}
 	c.settlementMu.Lock()
-	c.settlementCallback = cb
+	if cb == nil {
+		c.settlementCallback = nil
+	} else {
+		// A failing observer must not strand the rest of the batch. Surface
+		// the first panic even if every write itself succeeded.
+		c.settlementCallback = func(key int64, generation uint64, outcome PersistOutcome) {
+			defer func() {
+				if r := recover(); r != nil {
+					err := fmt.Errorf("dbcache settlement panic: %v", r)
+					c.settlementErr.CompareAndSwap(nil, &err)
+				}
+			}()
+			cb(key, generation, outcome)
+		}
+	}
 	c.settlementMu.Unlock()
 }
 
@@ -86,6 +100,7 @@ func (s CacheStats) String() string {
 // database-backed modes.
 type Cache[T MemoryItem, D any] struct {
 	resident     *ResidencyCacheWithKey[int64, T]
+	marshalErr   atomic.Pointer[error]
 	marshalPipe  *pipeline.Pipe[evictionRequest, *saveTask[D]]
 	saver        *Save[*saveTask[D]]
 	marshal      MarshalFunc[T, D]
@@ -124,6 +139,7 @@ type Cache[T MemoryItem, D any] struct {
 	// settlementCallback is called whenever an item leaves the persist
 	// pipeline (FinishPersist or RejectPersist).
 	settlementMu       sync.RWMutex
+	settlementErr      atomic.Pointer[error]
 	settlementCallback SettlementCallback
 	closeOnce          sync.Once
 	closeErr           error
@@ -223,6 +239,13 @@ func NewCache[T MemoryItem, D any](
 		if cfg.marshalLimit > 0 && marshal != nil {
 			marshalSlots = make(chan struct{}, cfg.marshalLimit)
 		}
+		// A malformed snapshot must not spin in a TTL eviction loop. It stays
+		// resident and can still be explicitly flushed or replaced.
+		settleUnwritten := func(request evictionRequest, outcome PersistOutcome) {
+			resident.residencyCacheCore.finishPersist(request.key, request.generation, false, outcome != PersistMarshalFailed, func() {
+				cache.settle(request.key, request.generation, outcome)
+			})
+		}
 		settleDroppedTask := func(task *saveTask[D]) {
 			if task == nil {
 				return
@@ -230,21 +253,18 @@ func NewCache[T MemoryItem, D any](
 			if marshalSlots != nil {
 				<-marshalSlots
 			}
-			resident.FinishPersist(task.request.key, task.request.generation, false)
-			cache.settle(task.request.key, task.request.generation, PersistFailed)
+			settleUnwritten(task.request, PersistFailed)
 		}
 		cache.marshalPipe = pipeline.NewPipeWithOutputDropHandler(transportCtx, cfg.saveSize, func(request evictionRequest) (*saveTask[D], error) {
 			if ctx.Err() != nil {
-				resident.FinishPersist(request.key, request.generation, false)
-				cache.settle(request.key, request.generation, PersistFailed)
+				settleUnwritten(request, PersistFailed)
 				return nil, nil
 			}
 			if marshalSlots != nil {
 				select {
 				case marshalSlots <- struct{}{}:
 				case <-ctx.Done():
-					resident.FinishPersist(request.key, request.generation, false)
-					cache.settle(request.key, request.generation, PersistFailed)
+					settleUnwritten(request, PersistFailed)
 					return nil, nil
 				}
 			}
@@ -252,8 +272,7 @@ func NewCache[T MemoryItem, D any](
 				if marshalSlots != nil {
 					<-marshalSlots
 				}
-				resident.FinishPersist(request.key, request.generation, false)
-				cache.settle(request.key, request.generation, PersistFailed)
+				settleUnwritten(request, PersistFailed)
 				return nil, nil
 			}
 
@@ -262,8 +281,7 @@ func NewCache[T MemoryItem, D any](
 				if marshalSlots != nil {
 					<-marshalSlots
 				}
-				resident.FinishPersist(request.key, request.generation, false)
-				cache.settle(request.key, request.generation, PersistStale)
+				settleUnwritten(request, PersistStale)
 				return nil, nil
 			}
 
@@ -275,13 +293,15 @@ func NewCache[T MemoryItem, D any](
 				}, nil
 			}
 
-			data, err := marshal(value, request.reason)
+			data, err := invokeMarshal(marshal, value, request.reason)
 			if err != nil {
 				if marshalSlots != nil {
 					<-marshalSlots
 				}
-				resident.FinishPersist(request.key, request.generation, false)
-				cache.settle(request.key, request.generation, PersistMarshalFailed)
+				// The pipeline records the error only after this handler returns.
+				// Publish it before Barrier can observe the last settlement.
+				cache.marshalErr.CompareAndSwap(nil, &err)
+				settleUnwritten(request, PersistMarshalFailed)
 				return nil, err
 			}
 
@@ -581,6 +601,9 @@ func (c *Cache[T, D]) Close() error {
 	}
 	c.closeOnce.Do(func() {
 		c.closeErr = c.closeInternal()
+		if err := c.settlementErr.Load(); err != nil {
+			c.closeErr = utils.JoinErrors(c.closeErr, *err)
+		}
 	})
 	return c.closeErr
 }
@@ -839,7 +862,13 @@ func (c *Cache[T, D]) EnableSave() {
 	if c == nil || c.resident == nil {
 		return
 	}
+	if c.saver.Failed() {
+		return
+	}
 	c.resident.EnableSave()
+	if c.saver.Failed() {
+		c.resident.DisableSave()
+	}
 }
 
 func (c *Cache[T, D]) DisableSave() {
@@ -854,6 +883,26 @@ func (c *Cache[T, D]) IsSaveDisabled() bool {
 		return false
 	}
 	return c.resident.IsSaveDisabled()
+}
+
+// Catch callback panics inside the settlement boundary. Recovering only
+// in the outer worker would strand its current requests and marshal slots.
+func invokeMarshal[T MemoryItem, D any](marshal MarshalFunc[T, D], value T, reason utils.EvictionReason) (data D, err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("dbcache marshal panic: %v", r)
+		}
+	}()
+	return marshal(value, reason)
+}
+
+func invokeSave[D any](save SaveFunc[D], items []D) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("dbcache batch save panic: %v", r)
+		}
+	}()
+	return save(items)
 }
 
 func (c *Cache[T, D]) handleSaveBatch(tasks []*saveTask[D], save SaveFunc[D]) error {
@@ -903,7 +952,13 @@ func (c *Cache[T, D]) handleSaveBatch(tasks []*saveTask[D], save SaveFunc[D]) er
 		return nil
 	}
 
-	if err := save(saveData); err != nil {
+	if err := invokeSave(save, saveData); err != nil {
+		// This saver never retries a failed write. Stop automatic eviction before
+		// returning failed entries to residency or a short TTL can requeue them
+		// forever. Already accepted requests must still settle exactly once.
+		c.saver.recordErr(err)
+		c.saver.failed.Store(true)
+		c.resident.DisableSave()
 		log.Errorf("dbcache save failed: %v", err)
 		cb := c.getSettlementCallback()
 		for _, task := range saveTasks {
@@ -1218,16 +1273,6 @@ func (c *Cache[T, D]) Barrier() error {
 				}
 				return err
 			}
-			// A failed saver settles every later request without running the
-			// callback. Pending items that failed are re-tracked for eviction,
-			// so waiting for PendingCount to reach zero spins forever. Report
-			// the write failure instead of hanging the compile.
-			if c.saver.Failed() {
-				if firstErr != nil {
-					return firstErr
-				}
-				return c.saver.Err()
-			}
 			if err := c.saver.FlushWithDone(c.ctxDone()); err != nil && firstErr == nil {
 				firstErr = err
 			}
@@ -1281,6 +1326,12 @@ func (c *Cache[T, D]) Barrier() error {
 	}
 	c.waitAsyncDrains()
 
+	// FinishPersist releases pendingCount before the saver callback returns.
+	// Join the last callback even if an earlier flush already reported failure.
+	var saveErr error
+	if c.saver != nil {
+		saveErr = c.saver.FlushWithDone(c.ctxDone())
+	}
 	if firstErr != nil {
 		return firstErr
 	}
@@ -1288,14 +1339,16 @@ func (c *Cache[T, D]) Barrier() error {
 		if err := c.marshalPipe.Error(); err != nil {
 			return err
 		}
+		if err := c.marshalErr.Load(); err != nil {
+			return *err
+		}
 	}
-	if c.saver != nil {
-		// FinishPersist releases pendingCount before the saver callback returns.
-		// Join that final callback too, so its error and pending accounting are
-		// settled even when pendingCount reached zero before this Barrier began.
-		return c.saver.FlushWithDone(c.ctxDone())
+	if saveErr == nil {
+		if err := c.settlementErr.Load(); err != nil {
+			return *err
+		}
 	}
-	return nil
+	return saveErr
 }
 
 // BeginFinalDrain transitions the cache into final-draining mode.

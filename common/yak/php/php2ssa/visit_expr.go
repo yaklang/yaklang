@@ -77,14 +77,7 @@ func (y *builder) VisitExpression(raw phpparser.IExpressionContext) (v ssa.Value
 
 	switch ret := raw.(type) {
 	case *phpparser.CloneExpressionContext:
-		// 浅拷贝，一个对象
-		// 如果类定义了 __clone，就执行 __clone
-		target := y.VisitExpression(ret.Expression())
-		val, ok := ssa.GetLatestMemberByKeyString(target, "__clone")
-		if !ok {
-			return target
-		}
-		return y.EmitCall(y.NewCall(val, []ssa.Value{}))
+		return y.cloneObject(y.VisitExpression(ret.Expression()))
 	case *phpparser.VariableExpressionContext:
 		return y.VisitRightValue(ret.FlexiVariable())
 	case *phpparser.ParentExpressionContext:
@@ -148,13 +141,17 @@ func (y *builder) VisitExpression(raw phpparser.IExpressionContext) (v ssa.Value
 		}()
 		target := y.VisitExpression(ret.Expression())
 		args, ellipsis := y.VisitArguments(ret.Arguments())
-		callInst := y.NewCall(target, args)
-		if ellipsis {
-			callInst.IsEllipsis = true
-		}
-		return y.EmitCall(callInst)
+		return y.emitInvocation(target, args, ellipsis, ret.Arguments())
 	case *phpparser.CastExpressionContext:
 		target := y.VisitExpression(ret.Expression())
+		// A freshly constructed literal already has a distinct field map.
+		// An object cast exposes these entries as properties; wrapping the
+		// allocation in a scalar cast loses all of its key projections.
+		if _, literal := ret.Expression().(*phpparser.ArrayCreationExpressionContext); literal && ret.CastOperation().ObjectType() != nil && !utils.IsNil(target) {
+			// Object assignments retain identity. The original literal was an array.
+			y.GetProgram().AnalysisCache.Delete(phpArrayKey(target.GetId()))
+			return target
+		}
 		return y.EmitTypeCast(target, y.VisitCastOperation(ret.CastOperation()))
 	case *phpparser.UnaryOperatorExpressionContext:
 		/*
@@ -182,45 +179,18 @@ func (y *builder) VisitExpression(raw phpparser.IExpressionContext) (v ssa.Value
 			return val
 		}
 	case *phpparser.PrefixIncDecExpressionContext:
-		// variable := y.variable
-		// val := y.VisitExpression(ret.Expression())
-		variable := y.VisitAssignableChainLeft(ret.AssignableChain())
-		val := y.ReadValueByVariable(variable)
-		if ret.Inc() != nil {
-			after := y.EmitBinOp(ssa.OpAdd, val, y.EmitConstInst(1))
-			y.AssignVariable(variable, after)
-			// y.EmitUpdate(val, after)
-			return after
-		} else if ret.Dec() != nil {
-			after := y.EmitBinOp(ssa.OpSub, val, y.EmitConstInst(1))
-			y.AssignVariable(variable, after)
-			return after
-		}
-		return y.EmitConstInstNil()
+		return y.incrementTarget(ret.AssignableChain(), ret.FunctionCallAssignable(), ret.Inc() != nil, true)
 	case *phpparser.PostfixIncDecExpressionContext:
-		variable := y.VisitAssignableChainLeft(ret.AssignableChain())
-		val := y.ReadValueByVariable(variable)
-		if ret.Inc() != nil {
-			after := y.EmitBinOp(ssa.OpAdd, val, y.EmitConstInst(1))
-			y.AssignVariable(variable, after)
-			return val
-		} else if ret.Dec() != nil {
-			after := y.EmitBinOp(ssa.OpSub, val, y.EmitConstInst(1))
-			y.AssignVariable(variable, after)
-			return val
-		}
-		return y.EmitConstInstNil()
+		return y.incrementTarget(ret.AssignableChain(), ret.FunctionCallAssignable(), ret.Inc() != nil, false)
 	case *phpparser.PrintExpressionContext:
 		caller := y.ReadValue("print")
 		args := y.VisitExpression(ret.Expression())
 		callInst := y.NewCall(caller, []ssa.Value{args})
 		return y.EmitCall(callInst)
 	case *phpparser.ArrayCreationExpressionContext:
-		creation, _ := y.VisitArrayCreation(ret.ArrayCreation())
-		container := y.EmitEmptyContainer()
-		for _, values := range creation {
-			key, value := values[0], values[1]
-			y.AssignVariable(y.CreateMemberCallVariable(container, key), value)
+		container := y.freshArray()
+		if expr := ret.ArrayCreation(); expr != nil && container != nil {
+			y.visitArrayItems(expr.ArrayItemList(), container)
 		}
 		return container
 	case *phpparser.ScalarExpressionContext: // constant / string / label / php literal
@@ -242,9 +212,16 @@ func (y *builder) VisitExpression(raw phpparser.IExpressionContext) (v ssa.Value
 	case *phpparser.ParenthesisExpressionContext:
 		return y.VisitExpression(ret.Expression())
 	case *phpparser.SpecialWordExpressionContext:
-		if i := ret.Yield(); i != nil {
-			return y.EmitConstInstNil()
-		} else if i := ret.List(); i != nil {
+		if items := ret.AssignmentList(); items != nil {
+			source := y.VisitExpression(ret.Expression())
+			y.unpackArray(source, items.GetChildren())
+			return source
+		}
+		if expr := ret.YieldExpression(); expr != nil {
+			return y.VisitYieldExpression(expr)
+		}
+		if ret.Throw() != nil {
+			y.VisitExpression(ret.Expression())
 		}
 		return y.EmitConstInstNil()
 	case *phpparser.IncludeExpressionContext:
@@ -257,6 +234,7 @@ func (y *builder) VisitExpression(raw phpparser.IExpressionContext) (v ssa.Value
 	case *phpparser.LambdaFunctionExpressionContext:
 		return y.VisitLambdaFunctionExpr(ret.LambdaFunctionExpr())
 	case *phpparser.MatchExpressionContext:
+		return y.visitMatch(ret.MatchExpr())
 	case *phpparser.ArithmeticExpressionContext:
 		exprs := ret.AllExpression()
 		if len(exprs) == 0 {
@@ -321,32 +299,8 @@ func (y *builder) VisitExpression(raw phpparser.IExpressionContext) (v ssa.Value
 		return y.EmitConstInstNil()
 	case *phpparser.BitwiseExpressionContext:
 		switch ret.GetOp().GetText() {
-		case "&&":
-			id := ssa.AndExpressionVariable
-			v1 := y.VisitExpression(ret.Expression(0))
-			y.AssignVariable(y.CreateVariable(id), y.EmitValueOnlyDeclare(id))
-			y.CreateIfBuilder().SetCondition(func() ssa.Value {
-				return y.EmitBinOp(ssa.OpEq, v1, y.EmitConstInst(true))
-			}, func() {
-				v2 := y.VisitExpression(ret.Expression(1))
-				y.AssignVariable(y.CreateVariable(id), y.EmitBinOp(ssa.OpEq, v2, y.EmitConstInst(true)))
-			}).SetElse(func() {
-				y.AssignVariable(y.CreateVariable(id), y.EmitConstInst(false))
-			}).Build()
-			return y.ReadValue(id)
-		case "||":
-			id := ssa.OrExpressionVariable
-			v1 := y.VisitExpression(ret.Expression(0))
-			y.AssignVariable(y.CreateVariable(id), y.EmitValueOnlyDeclare(id))
-			y.CreateIfBuilder().SetCondition(func() ssa.Value {
-				return y.EmitBinOp(ssa.OpEq, v1, y.EmitConstInst(true))
-			}, func() {
-				y.AssignVariable(y.CreateVariable(id), y.EmitConstInst(true))
-			}).SetElse(func() {
-				v2 := y.VisitExpression(ret.Expression(1))
-				y.AssignVariable(y.CreateVariable(id), y.EmitBinOp(ssa.OpEq, v2, y.EmitConstInst(true)))
-			}).Build()
-			return y.ReadValue(id)
+		case "&&", "||":
+			return y.logicalExpression(ret.Expression(0), ret.Expression(1), ret.GetOp().GetText() == "&&")
 		case "|":
 			return y.EmitBinOp(ssa.OpOr, y.VisitExpression(ret.Expression(0)), y.VisitExpression(ret.Expression(1)))
 		case "^":
@@ -363,24 +317,36 @@ func (y *builder) VisitExpression(raw phpparser.IExpressionContext) (v ssa.Value
 			$a=$_GET[1] ?:"aa";
 			$a = $_GET[1]? "1": "2";
 		*/
+		var guard, thenValue, elseValue ssa.Value
 		variableName := ssa.TernaryExpressionVariable
 		variable := y.CreateVariable(variableName)
 		y.AssignVariable(variable, y.EmitUndefined(variableName))
 		y.CreateIfBuilder().SetCondition(func() ssa.Value {
-			return y.VisitExpression(ret.Expression(0))
+			guard = y.VisitExpression(ret.Expression(0))
+			return guard
 		}, func() {
 			if len(ret.AllExpression()) == 2 {
-				y.AssignVariable(y.CreateVariable(variableName), y.VisitExpression(ret.Expression(0)))
+				thenValue = guard
+				y.AssignVariable(y.CreateVariable(variableName), guard)
 			} else {
-				y.AssignVariable(y.CreateVariable(variableName), y.VisitExpression(ret.Expression(1)))
+				thenValue = y.VisitExpression(ret.Expression(1))
+				y.AssignVariable(y.CreateVariable(variableName), thenValue)
 			}
 		}).SetElse(func() {
 			if len(ret.AllExpression()) == 2 {
-				y.AssignVariable(y.CreateVariable(variableName), y.VisitExpression(ret.Expression(1)))
+				elseValue = y.VisitExpression(ret.Expression(1))
+				y.AssignVariable(y.CreateVariable(variableName), elseValue)
 			} else {
-				y.AssignVariable(y.CreateVariable(variableName), y.VisitExpression(ret.Expression(2)))
+				elseValue = y.VisitExpression(ret.Expression(2))
+				y.AssignVariable(y.CreateVariable(variableName), elseValue)
 			}
 		}).Build()
+		if truth, ok := ssa.ConstantBoolean(guard); ok {
+			if truth {
+				return thenValue
+			}
+			return elseValue
+		}
 		return y.ReadValue(variableName)
 	case *phpparser.NullCoalescingExpressionContext:
 		name := y.nextPHPStableName("null_coalescing")
@@ -414,95 +380,58 @@ func (y *builder) VisitExpression(raw phpparser.IExpressionContext) (v ssa.Value
 		}).Build()
 		return y.ReadValue(variableName)
 	case *phpparser.ArrayCreationUnpackExpressionContext:
-		// [$1, $2, $3] = $arr;
-		// unpacking
-		creation := y.VisitLeftArrayCreation(ret.LeftArrayCreation())
-		expression := y.VisitExpression(ret.Expression())
-		for _, variable := range creation {
-			y.AssignVariable(variable, expression) //连接上数据流
+		source := y.VisitExpression(ret.Expression())
+		if left := ret.LeftArrayCreation(); left != nil {
+			if items := left.ArrayDestructuring(); items != nil {
+				y.unpackArray(source, items.GetChildren())
+			} else if items := left.ArrayItemList(); items != nil {
+				y.unpackArray(source, items.GetChildren())
+			}
 		}
-		return y.EmitConstInstNil()
+		return source
 	case *phpparser.FunctionCallAssignableReferenceAssignmentExpressionContext:
 		variable := y.VisitFunctionCallAssignableLeft(ret.FunctionCallAssignable())
-		rightValue := y.VisitExpression(ret.Expression())
-		y.AssignVariable(variable, rightValue)
+		rightValue, cell := y.referenceExpression(ret.Expression())
+		y.assignReference(variable, rightValue, cell)
 		return rightValue
 	case *phpparser.FunctionCallAssignableAssignmentExpressionContext:
 		variable := y.VisitFunctionCallAssignableLeft(ret.FunctionCallAssignable())
 		rightValue := y.VisitExpression(ret.Expression())
 		rightValue = y.reduceAssignCalcExpression(ret.AssignmentOperator().GetText(), variable, rightValue)
-		y.AssignVariable(variable, rightValue)
+		rightValue = y.assignExpression(variable, ret.Expression(), ret.AssignmentOperator().GetText(), rightValue)
 		return rightValue
 	case *phpparser.ReferenceAssignmentExpressionContext:
-		rightValue := y.VisitExpression(ret.Expression())
-		// Try to extract simple variable name from AssignableChain for reference-alias tracking
-		if chain, ok := ret.AssignableChain().(*phpparser.AssignableChainContext); ok && chain.FlexiVariable() != nil {
-			if leftName, hasLeft := y.getSimpleFlexiVariableRawName(chain.FlexiVariable()); hasLeft {
-				if rhsExpr, ok := ret.Expression().(*phpparser.VariableExpressionContext); ok {
-					if rightName, hasRight := y.getSimpleFlexiVariableRawName(rhsExpr.FlexiVariable()); hasRight {
-						y.bindReferenceAlias(leftName, rightName)
-					}
-				} else {
-					y.clearReferenceAlias(leftName)
-				}
-				target := y.resolveReferenceAlias(leftName)
-				variable := y.CreateVariable(target)
-				if rhsCurrent := y.ReadValue(target); !utils.IsNil(rhsCurrent) {
-					rightValue = rhsCurrent
-				}
-				y.AssignVariable(variable, rightValue)
+		rightValue, cell := y.referenceExpression(ret.Expression())
+		if chain := ret.AssignableChain(); chain != nil {
+			if name, ok := y.getSimpleFlexiVariableRawName(chain.FlexiVariable()); ok {
+				y.bindName(name, cell)
+				y.assignReference(y.CreateVariable(y.resolveReferenceAlias(name)), rightValue, cell)
 				return rightValue
 			}
 		}
 		variable := y.VisitAssignableChainLeft(ret.AssignableChain())
-		y.AssignVariable(variable, rightValue)
+		y.assignReference(variable, rightValue, cell)
 		y.syncStaticClassMemberAssignment(ret.AssignableChain(), rightValue)
 		return rightValue
 	case *phpparser.OrdinaryAssignmentExpressionContext:
 		variable := y.VisitAssignableChainLeft(ret.AssignableChain())
 		rightValue := y.VisitExpression(ret.Expression())
 		rightValue = y.reduceAssignCalcExpression(ret.AssignmentOperator().GetText(), variable, rightValue)
-		y.AssignVariable(variable, rightValue)
+		rightValue = y.assignExpression(variable, ret.Expression(), ret.AssignmentOperator().GetText(), rightValue)
 		y.syncStaticClassMemberAssignment(ret.AssignableChain(), rightValue)
 		return rightValue
 
 	case *phpparser.LogicalExpressionContext:
-		id := y.nextPHPStableName("logical")
-		y.AssignVariable(y.CreateVariable(id), y.EmitValueOnlyDeclare(id))
 		if ret.LogicalXor() != nil {
-			v1 := y.VisitExpression(ret.Expression(0))
-			v2 := y.VisitExpression(ret.Expression(1))
-			y.CreateIfBuilder().SetCondition(func() ssa.Value {
-				return y.EmitBinOp(ssa.OpEq, v1, v2)
-			}, func() {
-				y.AssignVariable(y.CreateVariable(id), y.EmitConstInst(true))
-			}).SetElse(func() {
-				y.AssignVariable(y.CreateVariable(id), y.EmitConstInst(false))
-			}).Build()
+			left := y.logicalOperand(ret.Expression(0))
+			right := y.logicalOperand(ret.Expression(1))
+			return y.EmitBinOp(ssa.OpNotEq, left, right)
 		}
-		if ret.LogicalOr() != nil {
-			value := y.VisitExpression(ret.Expression(0))
-			y.CreateIfBuilder().SetCondition(func() ssa.Value {
-				return y.EmitBinOp(ssa.OpEq, value, y.EmitConstInst(true))
-			}, func() {
-				y.AssignVariable(y.CreateVariable(id), y.EmitConstInst(true))
-			}).SetElse(func() {
-				y.AssignVariable(y.CreateVariable(id), y.EmitBinOp(ssa.OpEq, y.VisitExpression(ret.Expression(1)), y.EmitConstInst(true)))
-			}).Build()
-		}
-		if ret.LogicalAnd() != nil {
-			value := y.VisitExpression(ret.Expression(0))
-			y.CreateIfBuilder().SetCondition(func() ssa.Value {
-				return y.EmitBinOp(ssa.OpEq, value, y.EmitConstInst(true))
-			}, func() {
-				y.AssignVariable(y.CreateVariable(id), y.EmitBinOp(ssa.OpEq, y.VisitExpression(ret.Expression(1)), y.EmitConstInst(true)))
-			}).SetElse(func() {
-				y.AssignVariable(y.CreateVariable(id), y.EmitConstInst(false))
-			}).Build()
-		}
-		return y.ReadValue(id)
-
+		return y.logicalExpression(ret.Expression(0), ret.Expression(1), ret.LogicalAnd() != nil)
 	case *phpparser.ShortQualifiedNameExpressionContext:
+		if v := y.magicPath(ret.Identifier().GetText()); v != nil {
+			return v
+		}
 		// 因为涉及到函数，先peek如果没有读取到说明是一个常量 （define定义的常量会出现问题）
 		var unquote string
 		_unquote, err := yakunquote.Unquote(ret.Identifier().GetText())
@@ -756,10 +685,7 @@ func (y *builder) VisitStaticMethodCall(raw phpparser.IStaticMethodCallContext) 
 	}
 
 	target := y.VisitClassConstant(i.ClassConstant())
-	args, ellipsis := y.VisitActualArguments(i.ActualArguments())
-	call := y.NewCall(target, args)
-	call.IsEllipsis = ellipsis
-	return y.EmitCall(call)
+	return y.visitCallChain(target, i.ActualArguments(), "")
 }
 
 func (y *builder) VisitFunctionCallAssignableLeft(raw phpparser.IFunctionCallAssignableContext) *ssa.Variable {
@@ -922,7 +848,9 @@ func (y *builder) visitDynamicStaticReceiverAccessValue(origin ssa.Value, raw ph
 	args, ellipsis := y.VisitArguments(i.Arguments())
 	call := y.NewCall(method, args)
 	call.IsEllipsis = ellipsis
-	return y.EmitCall(call)
+	result := y.EmitCall(call)
+	y.materializeReturnClone(result)
+	return result
 }
 
 func (y *builder) visitFunctionCallAssignableAccessValue(origin ssa.Value, raw phpparser.IFunctionCallAssignableAccessContext) ssa.Value {
@@ -1064,10 +992,7 @@ func (y *builder) VisitMemberAccess(origin ssa.Value, raw phpparser.IMemberAcces
 	fieldName := y.VisitKeyedFieldName(i.KeyedFieldName())
 	origin = y.ReadOrCreateMemberCallVariable(origin, fieldName)
 	if i.ActualArguments() != nil {
-		args, ellipsis := y.VisitActualArguments(i.ActualArguments())
-		call := y.NewCall(origin, args)
-		call.IsEllipsis = ellipsis
-		return y.EmitCall(call)
+		return y.visitCallChain(origin, i.ActualArguments(), "")
 	}
 
 	return origin
@@ -1155,6 +1080,8 @@ func (y *builder) VisitKeyedSimpleFieldName(raw phpparser.IKeyedSimpleFieldNameC
 	var val ssa.Value
 	if i.Identifier() != nil {
 		val = y.EmitConstInstPlaceholder(y.VisitIdentifier(i.Identifier()))
+	} else if kw := i.MemberKeyword(); kw != nil {
+		val = y.EmitConstInstPlaceholder(kw.GetText())
 	} else if i.Expression() != nil {
 		val = y.VisitExpression(i.Expression())
 	} else {
@@ -1218,26 +1145,29 @@ func (y *builder) VisitFunctionCall(raw phpparser.IFunctionCallContext) ssa.Valu
 		return nil
 	}
 
-	if nameCtx := i.FunctionCallName(); nameCtx != nil {
-		switch strings.ToLower(strings.TrimSpace(nameCtx.GetText())) {
-		case "define":
-			args, _ := y.VisitActualArguments(i.ActualArguments())
-			if len(args) >= 2 && !utils.IsNil(args[0]) {
-				return y.EmitConstInstPlaceholder(y.AssignConst(args[0].String(), args[1]))
-			}
-		}
+	var name string
+	if ctx := i.FunctionCallName(); ctx != nil {
+		name = strings.ToLower(strings.TrimSpace(ctx.GetText()))
 	}
-
 	v := y.VisitFunctionCallName(i.FunctionCallName())
-	var c *ssa.Call
-	args, ellipsis := y.VisitActualArguments(i.ActualArguments())
-	unresolvedCall := false
 	if utils.IsNil(v) {
 		v = y.EmitUndefined(i.GetText())
-		unresolvedCall = true
-	} else if v.GetOpcode() == ssa.SSAOpcodeUndefined {
-		unresolvedCall = true
 	}
+	return y.visitCallChain(v, i.ActualArguments(), name)
+}
+func (y *builder) emitInvocation(v ssa.Value, args []ssa.Value, ellipsis bool, raw phpparser.IArgumentsContext) ssa.Value {
+	var c *ssa.Call
+	if utils.IsNil(v) {
+		return nil
+	}
+	if fn := y.stringCallable(v); fn != nil {
+		v = fn
+	}
+	if fn, ok := ssa.ToFunction(v); ok && !ellipsis {
+		args = y.orderNamedArguments(fn, 0, raw, args)
+		y.copyArrayArguments(fn, args)
+	}
+	unresolvedCall := v.GetOpcode() == ssa.SSAOpcodeUndefined
 	if _, exit := y.GetProgram().ExternInstance[strings.ToLower(v.String())]; exit {
 		unresolvedCall = false
 		c = y.NewCall(y.EmitConstInstPlaceholder(strings.ToLower(v.String())), args)
@@ -1245,6 +1175,7 @@ func (y *builder) VisitFunctionCall(raw phpparser.IFunctionCallContext) ssa.Valu
 		c = y.NewCall(v, args)
 	}
 	c.IsEllipsis = ellipsis
+
 	if unresolvedCall {
 		seen := make(map[int64]struct{})
 		var addMaskSource func(ssa.Value, int)
@@ -1271,7 +1202,13 @@ func (y *builder) VisitFunctionCall(raw phpparser.IFunctionCallContext) ssa.Valu
 			addMaskSource(arg, 2)
 		}
 	}
-	return y.EmitCall(c)
+	result := y.EmitCall(c)
+	if fn, ok := ssa.ToFunction(v); ok && !ellipsis && result != nil {
+		y.bindStringCallbacks(result, fn, args)
+		y.applyArrayCall(result, fn, args)
+	}
+	y.materializeReturnClone(result)
+	return result
 }
 
 func (y *builder) VisitFunctionCallName(raw phpparser.IFunctionCallNameContext) ssa.Value {
@@ -1288,6 +1225,9 @@ func (y *builder) VisitFunctionCallName(raw phpparser.IFunctionCallNameContext) 
 
 	if ret := i.QualifiedNamespaceName(); ret != nil {
 		rawName := strings.TrimSpace(ret.GetText())
+		if funcx := y.lookupNamedFunction(rawName, false); funcx != nil {
+			return funcx
+		}
 		if funcx, ok := y.GetFunc(rawName, ""); ok {
 			return funcx
 		}
@@ -1415,6 +1355,10 @@ func (y *builder) VisitArrayCreation(raw phpparser.IArrayCreationContext) ([][2]
 }
 
 func (y *builder) VisitArrayItemList(raw phpparser.IArrayItemListContext) ([][2]ssa.Value, int) {
+	return y.visitArrayItems(raw, nil)
+}
+
+func (y *builder) visitArrayItems(raw phpparser.IArrayItemListContext, dst *ssa.Make) ([][2]ssa.Value, int) {
 	if y == nil || raw == nil || y.IsStop() {
 		return [][2]ssa.Value{}, 0
 	}
@@ -1432,7 +1376,23 @@ func (y *builder) VisitArrayItemList(raw phpparser.IArrayItemListContext) ([][2]
 	known := true
 	var results [][2]ssa.Value
 	for _, a := range i.AllArrayItem() {
-		k, v := y.VisitArrayItem(a)
+		var k, v ssa.Value
+		var cell *referenceCell
+		var expr phpparser.IExpressionContext
+		if expressions := a.AllExpression(); len(expressions) > 0 {
+			expr = expressions[len(expressions)-1]
+		}
+		if ref := referenceVariable(expr, a.Chain()); dst != nil && ref != nil {
+			if a.Chain() != nil && a.Expression(0) != nil || len(a.AllExpression()) == 2 {
+				k = y.VisitExpression(a.Expression(0))
+			}
+			v, cell = y.referenceSource(ref)
+		} else {
+			k, v = y.VisitArrayItem(a)
+			if _, ok := expr.(*phpparser.VariableExpressionContext); dst != nil && ok {
+				v = y.copyArray(v)
+			}
+		}
 		if utils.IsNil(k) {
 			if known {
 				k = y.EmitConstInstPlaceholder(next)
@@ -1460,7 +1420,11 @@ func (y *builder) VisitArrayItemList(raw phpparser.IArrayItemListContext) ([][2]
 		} else {
 			known = false
 		}
-		results = append(results, [2]ssa.Value{k, v})
+		if dst != nil {
+			y.assignReference(y.CreateMemberCallVariable(dst, k), v, cell)
+		} else {
+			results = append(results, [2]ssa.Value{k, v})
+		}
 	}
 	return results, len(results)
 }
@@ -1551,46 +1515,6 @@ func (y *builder) VisitAttribute(raw phpparser.IAttributeContext) interface{} {
 	}
 
 	return nil
-}
-
-func (y *builder) VisitLeftArrayCreation(raw phpparser.ILeftArrayCreationContext) []*ssa.Variable {
-	if y == nil || raw == nil || y.IsStop() {
-		return []*ssa.Variable{}
-	}
-	recoverRange := y.SetRange(raw)
-	defer recoverRange()
-	arraycreation := raw.(*phpparser.LeftArrayCreationContext)
-	return y.VisitArrayDestructuring(arraycreation.ArrayDestructuring())
-}
-func (y *builder) VisitArrayDestructuring(raw phpparser.IArrayDestructuringContext) []*ssa.Variable {
-	if y == nil || raw == nil || y.IsStop() {
-		return []*ssa.Variable{}
-	}
-	recoverRange := y.SetRange(raw)
-	defer recoverRange()
-	arrayDest, ok := raw.(*phpparser.ArrayDestructuringContext)
-	if !ok {
-		return []*ssa.Variable{}
-	}
-	var result = make([]*ssa.Variable, 0)
-	for _, itemContext := range arrayDest.AllIndexedDestructItem() {
-		item := y.VisitIndexDestructItem(itemContext)
-		result = append(result, item)
-	}
-	return result
-}
-
-func (y *builder) VisitIndexDestructItem(raw phpparser.IIndexedDestructItemContext) *ssa.Variable {
-	if y == nil || raw == nil || y.IsStop() {
-		return nil
-	}
-	recoverRange := y.SetRange(raw)
-	defer recoverRange()
-	arrayDest, ok := raw.(*phpparser.IndexedDestructItemContext)
-	if !ok {
-		return nil
-	}
-	return y.VisitChainLeft(arrayDest.Chain())
 }
 
 type arrayKeyValuePair struct {
@@ -1899,7 +1823,9 @@ func (y *builder) VisitRightValue(raw phpparser.IFlexiVariableContext) ssa.Value
 		method := y.ReadMemberCallMethod(obj, key)
 		arguments, _ := y.VisitArguments(i.Arguments())
 		call := y.NewCall(method, arguments)
-		return y.EmitCall(call)
+		result := y.EmitCall(call)
+		y.materializeReturnClone(result)
+		return result
 	default:
 		return y.EmitUndefined(raw.GetText())
 	}
@@ -1913,7 +1839,11 @@ func (y *builder) getSimpleFlexiVariableRawName(raw phpparser.IFlexiVariableCont
 	if !ok || custom.Variable() == nil {
 		return "", false
 	}
-	name := y.VisitVariableRaw(custom.Variable())
+	v, ok := custom.Variable().(*phpparser.NormalVariableContext)
+	if !ok || v.VarName() == nil || len(v.AllSquareCurlyExpression()) > 0 {
+		return "", false
+	}
+	name := v.VarName().GetText()
 	if name == "" {
 		return "", false
 	}
@@ -2026,8 +1956,10 @@ func (y *builder) VisitIncludeExpression(raw phpparser.IIncludeContext) ssa.Valu
 	if value.IsUndefined() {
 		log.Warnf("include statement expression is undefined")
 	} else {
-		//todo： __dir__ 等魔术方法的转换
 		file := value.String()
+		if resolved, ok := y.constantIncludePath(value); ok {
+			file = resolved
+		}
 
 		currentFile := y.GetEditor().GetFilename()
 		log.Debugf("[PHP-INCLUDE] 在文件 %s 中遇到 %s(\"%s\")", currentFile, includeType, file)
@@ -2039,7 +1971,12 @@ func (y *builder) VisitIncludeExpression(raw phpparser.IIncludeContext) ssa.Valu
 
 		log.Debugf("[PHP-INCLUDE] 当前include栈深度: %d", includeStack.Len())
 
-		if err := y.BuildFilePackage(file, once); err != nil {
+		included, err := y.BuildIncludedProgram(file, once)
+
+		if included != nil && err == nil {
+			y.noteInclude(included)
+		}
+		if err != nil {
 			log.Debugf("[PHP-INCLUDE] 处理 %s 失败: %v", file, err)
 			//todo: 目前拿不到include的返回值
 			//flag = ssa.NewConst(false)
@@ -2081,4 +2018,71 @@ func (y *builder) VisitDefineExpr(raw phpparser.IDefineExprContext) ssa.Value {
 		}
 	}
 	return y.EmitConstInstPlaceholder(flag)
+}
+
+// PHP logical operators produce booleans. Each operand runs once, in
+// the branch that needs it. Nested expressions must not share a temp.
+func (y *builder) logicalOperand(e phpparser.IExpressionContext) ssa.Value {
+	v := y.VisitExpression(e)
+	if utils.IsNil(v) {
+		return y.EmitUndefined("logical operand")
+	}
+	if c, ok := ssa.ReachingConstant(v); ok {
+		switch value := c.GetRawValue().(type) {
+		case bool:
+			return v
+		case nil:
+			return y.EmitConstInst(false)
+		case string:
+			return y.EmitConstInst(value != "" && value != "0")
+		case float64:
+			return y.EmitConstInst(value != 0)
+		case float32:
+			return y.EmitConstInst(value != 0)
+		}
+		if n, known := ssa.EvalConstIntValue(c); known {
+			return y.EmitConstInst(n != 0)
+		}
+	}
+	if typ := v.GetType(); typ != nil && typ.GetTypeKind() == ssa.BooleanTypeKind {
+		return v
+	}
+	return y.EmitTypeCast(v, ssa.CreateBooleanType())
+}
+
+func (y *builder) logicalExpression(left, right phpparser.IExpressionContext, and bool) ssa.Value {
+	return y.BuildShortCircuit(func() ssa.Value { return y.logicalOperand(left) }, func() ssa.Value { return y.logicalOperand(right) }, and)
+}
+
+// Resolve the lvalue once. Evaluating the receiver twice would duplicate
+// calls and could update a different element than the one we just read.
+func (y *builder) incrementTarget(chain phpparser.IAssignableChainContext, target phpparser.IFunctionCallAssignableContext, increment, prefix bool) ssa.Value {
+	var v *ssa.Variable
+	if target != nil {
+		v = y.VisitFunctionCallAssignableLeft(target)
+	} else {
+		v = y.VisitAssignableChainLeft(chain)
+	}
+	if v == nil {
+		return nil
+	}
+	var before ssa.Value
+	if obj, key := v.GetMemberCall(); target != nil && !utils.IsNil(obj) && !utils.IsNil(key) {
+		before = y.ReadMemberCallValue(obj, key)
+	} else {
+		before = y.ReadValueByVariable(v)
+	}
+	if utils.IsNil(before) {
+		return nil
+	}
+	var op ssa.BinaryOpcode = ssa.OpAdd
+	if !increment {
+		op = ssa.OpSub
+	}
+	after := y.EmitBinOp(op, before, y.EmitConstInst(1))
+	y.AssignVariable(v, after)
+	if prefix {
+		return after
+	}
+	return before
 }

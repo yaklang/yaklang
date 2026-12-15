@@ -96,3 +96,18 @@ func TestParseString(t *testing.T) {
 		t.Fatal("identifier must not parse as a string literal")
 	}
 }
+
+func TestParseNarrowString(t *testing.T) {
+	for raw, want := range map[string]string{
+		`""`: "", `"a\0b"`: "a\x00b", `"a\012z"`: "a\nz", `"\1012"`: "A2", `"\x41\0"`: "A\x00",
+		`u8"\u2603"`: "☃", `"\?\'"`: "?'", `R"txt(\n)txt"`: `\n`,
+	} {
+		got, ok := ParseNarrowString(raw)
+		require.True(t, ok, raw)
+		require.Equal(t, want, got, raw)
+	}
+	for _, raw := range []string{`R"a(foo)b"`, `R" (x) "`, `R"missing"`, `L"a"`, `u"x"`, `"\x"`, `"\xabc"`, `"\400"`, `"\8"`, `"abc`} {
+		_, ok := ParseNarrowString(raw)
+		require.False(t, ok, raw)
+	}
+}

@@ -269,6 +269,7 @@ Whitespace
       | '\u0009'  // horizontal tab
       | '\u000B'  // vertical tab
       | '\u000C'  // form feed
+      | '\uFEFF'  // byte order mark at a token boundary
       ) -> skip
     ;
 
@@ -455,7 +456,8 @@ fragment Hexadecimal_Escape_Sequence
 
 // Source: §6.4.5.6 String literals
 String_Literal
-    : (Regular_String_Literal | Verbatim_String_Literal) ([uU] '8')?
+    : '"""' {l.ConsumeRawString()}
+    | (Regular_String_Literal | Verbatim_String_Literal) ([uU] '8')?
     ;
 
 fragment Regular_String_Literal

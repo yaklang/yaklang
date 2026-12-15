@@ -33,6 +33,7 @@ func TestSerializedATNInitializationIsConcurrentSafe(t *testing.T) {
 func TestStatementPredictionDecisionRules(t *testing.T) {
 	require.Contains(t, predictionDispatch, predictBlock)
 	require.Contains(t, predictionDispatch, predictStatementList)
+	require.Contains(t, predictionDispatch, predictFileMembers)
 }
 
 type statementPredictionErrors struct {
@@ -63,6 +64,7 @@ func parseStatementPredictionFixture(t *testing.T, src string, hook *statementPr
 	parser.RemoveErrorListeners()
 	parser.AddErrorListener(listener)
 	parser.GetSymTable().PreScan(tokens)
+	parser.SetFastPrediction(false)
 	parser.GetInterpreter().SetPredictionMode(antlr.PredictionModeLL)
 	tree := parser.Prog()
 	require.Empty(t, listener.messages)
@@ -79,6 +81,18 @@ func TestStatementPredictionAgreesWithATN(t *testing.T) {
 		require.Equal(t, want, got)
 		return fast
 	}
+
+	t.Run("groups and tuple separators", func(t *testing.T) {
+		compare(t, `class Group {
+			int Read(int x, int y) {
+				var a = (F(x, y) + (x * (y + 1)));
+				var b = (left: a, right: (x, y));
+				var c = (Pick<int, int>(a, x));
+				var d = (/* , ) */ (a + y));
+				return ((d + b.left) * (c + x));
+			}
+		}`)
+	})
 
 	t.Run("modern method bodies", func(t *testing.T) {
 		fast := compare(t, `class Example(int initial) {
@@ -152,4 +166,46 @@ func TestPredictionCorpus(t *testing.T) {
 
 func TestFastPredictionBinding(t *testing.T) {
 	antlrdifftest.CheckFastPrediction(t, "class A { void F() {} }", predictionDispatch, predictBlock, predictionLexer, predictionParser, (*CSharpParser).Prog)
+}
+
+// Compare LL directly. A file which parses on the first SLL pass would
+// otherwise never exercise this ambiguity in full-context prediction.
+func TestFileNamespacePrediction(t *testing.T) {
+	for _, src := range []string{
+		"namespace N; class C {} struct S {}",
+		"namespace Lib.Tools; using System; [Serializable] public class A {} internal interface I {}",
+		"namespace N; public enum Color{ Red, Green } public delegate void D(int n);",
+		"namespace N; using System;",
+		"namespace N { class Inside {} } class Outside {}",
+		"namespace A { namespace B { class Nested {} } } namespace C { struct Point {} }",
+		"namespace N; public class Broken { int x = ; } class B {}",
+	} {
+		t.Run(src, func(t *testing.T) {
+			parse := func(fast bool) (string, []string) {
+				e := &statementPredictionErrors{}
+				lexer := predictionLexer(antlr.NewInputStream(src))
+				lexer.RemoveErrorListeners()
+				lexer.AddErrorListener(e)
+				p := predictionParser(antlr.NewCommonTokenStream(lexer, antlr.TokenDefaultChannel))
+				p.RemoveErrorListeners()
+				p.AddErrorListener(e)
+				p.SetFastPrediction(fast)
+				p.GetInterpreter().SetPredictionMode(antlr.PredictionModeLL)
+				tree := p.Prog()
+				return tree.ToStringTree(p.GetRuleNames(), p), e.messages
+			}
+			want, issues := parse(false)
+			got, gotIssues := parse(true)
+			require.Equal(t, issues, gotIssues)
+			if len(issues) == 0 {
+				require.Equal(t, want, got)
+			} else {
+				// On malformed input LL can escape to the compilation unit
+				// before recovering. Keep the trailing declaration in the
+				// file-scoped namespace and retain the same diagnostic.
+				require.Contains(t, got, "(identifier Broken)")
+				require.Contains(t, got, "(identifier B)")
+			}
+		})
+	}
 }

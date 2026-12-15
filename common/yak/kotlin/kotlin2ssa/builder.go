@@ -22,6 +22,9 @@ func CreateBuilder() ssa.Builder {
 	builder := &SSABuilder{PreHandlerBase: ssa.NewPreHandlerBase()}
 	builder.WithLanguageConfigOpts(
 		ssa.WithLanguageConfigBind(true),
+		ssa.WithLanguageConfigLexicalLocals(true),
+		ssa.WithLanguageConfigResolveGlobalOnDemand(true),
+		ssa.WithLanguageConfigSupportClass(true),
 		ssa.WithLanguageConfigVirtualImport(true),
 		ssa.WithLanguageBuilder(builder),
 	)
@@ -78,19 +81,54 @@ func (s *SSABuilder) ParseAST(src string, cache *ssa.AntlrCache) (ssa.FrontAST, 
 	return tree, err
 }
 
+func (s *SSABuilder) ParseFileAST(path, src string, cache *ssa.AntlrCache) (ssa.FrontAST, error) {
+	if !strings.EqualFold(filepath.Ext(path), ".kts") {
+		return s.ParseAST(src, cache)
+	}
+	script, err := ScriptFrontend(src, cache)
+	if script != nil {
+		script.GetParser().(*kotlinparser.KotlinParser).ReleaseParseState()
+	}
+	return script, err
+}
+
 func (s *SSABuilder) BuildFromAST(raw ssa.FrontAST, builder *ssa.FunctionBuilder) error {
-	ast, ok := raw.(kotlinparser.IKotlinFileContext)
-	if !ok || ast == nil {
+	b := &singleFileBuilder{FunctionBuilder: builder, root: builder}
+	switch ast := raw.(type) {
+	case kotlinparser.IKotlinFileContext:
+		b.VisitKotlinFile(ast)
+	case *kotlinparser.ScriptContext:
+		b.visitHeader(ast.PackageHeader(), ast.ImportList())
+		for _, stmt := range ast.AllStatement() {
+			if b.IsStop() {
+				break
+			}
+			b.visitStatement(stmt)
+		}
+	default:
 		return utils.Errorf("invalid Kotlin AST type: %T", raw)
 	}
-	b := &singleFileBuilder{FunctionBuilder: builder}
-	b.VisitKotlinFile(ast)
 	return nil
 }
 
 type singleFileBuilder struct {
 	*ssa.FunctionBuilder
-	imports     []string
-	classFields map[string]ssa.Value
-	indexed     ssa.IndexedCollections
+	root            *ssa.FunctionBuilder
+	indexing        *sourceFile
+	active          *activeFile
+	depth           int
+	locals          *localClass
+	privateDefs     bool
+	pkg             string
+	symbols         *projectSymbols
+	defs            map[int]*declaration
+	aliases         map[string]string
+	stars           []string
+	classFields     map[string]ssa.Value
+	self            ssa.Value
+	indexed         ssa.IndexedCollections
+	contexts        [][]contextValue
+	parameterTypes  map[int64]string
+	tuplePairs      map[int64][2]ssa.Value
+	contextLiterals map[int64]*declaration
 }

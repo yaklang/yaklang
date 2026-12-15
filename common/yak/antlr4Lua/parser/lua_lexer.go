@@ -517,7 +517,7 @@ func (p *LuaLexer) LINE_COMMENT_Sempred(localctx antlr.RuleContext, predIndex in
 
 	switch predIndex {
 	case 1:
-		return p.GetInputStream().LA(1) != '['
+		return p.startsLineComment()
 
 	default:
 		panic("No predicate with index: " + fmt.Sprint(predIndex))

@@ -44,3 +44,15 @@ func (p *LuaParser) ReleaseParseState() {
 	}
 	p.Interpreter = nil
 }
+
+func (l *LuaLexer) startsLineComment() bool {
+	input := l.GetInputStream()
+	if input.LA(1) != '[' {
+		return true
+	}
+	i := 2
+	for input.LA(i) == '=' {
+		i++
+	}
+	return input.LA(i) != '['
+}

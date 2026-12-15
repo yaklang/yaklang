@@ -593,3 +593,29 @@ func ppMustRead(fs *filesys.VirtualFS, path string) string {
 	}
 	return string(data)
 }
+
+func TestInlineProjectHeaderFunctions(t *testing.T) {
+	root := filesys.NewVirtualFs()
+	root.AddFile("inc/pair.h", `
+#define CHOOSE(x, y) x
+static inline int pick(int a,int b){return CHOOSE(a,b);}
+`)
+	root.AddFile("unused.h", "#define UNRELATED 1\nint ignored(void){return 99;}\n")
+	lib := filesys.NewVirtualFs()
+	lib.AddFile("library.h", "#define SCALE 2\ntypedef int item;\nint internal(void){return 11;}\n")
+	cfg := DefaultConfig()
+	cfg.InlineProjectHeaders = true
+	cfg.ExternalIncludeDirs = []string{}
+	cfg.ExternalIncludeFS = []fi.FileSystem{lib}
+	project := BuildProject(root, cfg)
+	out, err := project.PreprocessTU("unit.c", `#include "inc/pair.h"
+#include <library.h>
+int run(void){return pick(SCALE,0);}
+`)
+	require.NoError(t, err)
+	require.Contains(t, out, "int pick(int a,int b){return a;}")
+	require.Contains(t, out, "typedef int item;")
+	require.Contains(t, out, "pick(2,0)")
+	require.NotContains(t, out, "internal(")
+	require.NotContains(t, out, "ignored(")
+}

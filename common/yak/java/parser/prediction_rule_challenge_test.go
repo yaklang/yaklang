@@ -155,6 +155,7 @@ var predictionRuleFixtures = []predictionRuleFixture{
 	{"typeArguments", "<@A ? extends T<X>[],U>", func(p *JavaParser) antlr.Tree { return p.TypeArguments() }},
 	{"superSuffix", ".<X>f(x)", func(p *JavaParser) antlr.Tree { return p.SuperSuffix() }},
 	{"arguments", "(x,f(y->y),)", func(p *JavaParser) antlr.Tree { return p.Arguments() }},
+	{"typeUseAnnotation", "@pkg.T(value=1)", func(p *JavaParser) antlr.Tree { return p.TypeUseAnnotation() }},
 }
 
 type rulePredictionResult struct {

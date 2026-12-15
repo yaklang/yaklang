@@ -5,11 +5,10 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	"github.com/yaklang/yaklang/common/utils"
 )
 
 func TestResidentIndexConcurrentAppendPreservesEveryID(t *testing.T) {
-	index := utils.NewSafeMapWithKey[string, []int64]()
+	index := newResidentIndex()
 	var wg sync.WaitGroup
 	for worker := 0; worker < 16; worker++ {
 		wg.Add(1)
@@ -32,7 +31,7 @@ func TestResidentIndexConcurrentAppendPreservesEveryID(t *testing.T) {
 }
 
 func TestResidentIndexRemovePreservesReaderSnapshot(t *testing.T) {
-	index := utils.NewSafeMapWithKey[string, []int64]()
+	index := newResidentIndex()
 	for id := int64(1); id <= 4; id++ {
 		appendResidentIndex(index, "x", id)
 	}
@@ -45,7 +44,7 @@ func TestResidentIndexRemovePreservesReaderSnapshot(t *testing.T) {
 }
 
 func TestResidentIndexRemoveMissKeepsPublishedSlice(t *testing.T) {
-	index := utils.NewSafeMapWithKey[string, []int64]()
+	index := newResidentIndex()
 	appendResidentIndex(index, "x", 1)
 	appendResidentIndex(index, "x", 1)
 	appendResidentIndex(index, "x", 2)
@@ -68,7 +67,7 @@ func TestResidentIndexRemoveMissKeepsPublishedSlice(t *testing.T) {
 }
 
 func BenchmarkResidentIndexRemoveHit(b *testing.B) {
-	index := utils.NewSafeMapWithKey[string, []int64]()
+	index := newResidentIndex()
 	const size = 256
 	for id := int64(1); id <= size; id++ {
 		appendResidentIndex(index, "x", id)
@@ -83,7 +82,7 @@ func BenchmarkResidentIndexRemoveHit(b *testing.B) {
 }
 
 func BenchmarkResidentIndexRemoveMiss(b *testing.B) {
-	index := utils.NewSafeMapWithKey[string, []int64]()
+	index := newResidentIndex()
 	for id := int64(1); id <= 256; id++ {
 		appendResidentIndex(index, "x", id)
 	}

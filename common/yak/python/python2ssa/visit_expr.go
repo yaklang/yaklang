@@ -1,7 +1,6 @@
 package python2ssa
 
 import (
-	"fmt"
 	"sort"
 	"strconv"
 	"strings"
@@ -80,6 +79,10 @@ func (b *singleFileBuilder) extractStaticIterableItems(value ssa.Value) ([]ssa.V
 // VisitTest visits a test node.
 // This handles expressions.
 func (b *singleFileBuilder) VisitTest(raw *pythonparser.TestContext) interface{} {
+	return b.visitTest(raw, false)
+}
+
+func (b *singleFileBuilder) visitTest(raw *pythonparser.TestContext, inCondition bool) interface{} {
 	if b == nil || raw == nil || b.IsStop() {
 		return nil
 	}
@@ -116,7 +119,7 @@ func (b *singleFileBuilder) VisitTest(raw *pythonparser.TestContext) interface{}
 		condition, condOK := logicalTests[1].(*pythonparser.Logical_testContext)
 		whenFalse, falseOK := raw.Test(0).(*pythonparser.TestContext)
 		if trueOK && condOK && falseOK {
-			value, _ := b.VisitLogicalTest(condition).(ssa.Value)
+			value, _ := b.logicalTest(condition, true).(ssa.Value)
 			return b.conditionalValue(value, func() ssa.Value {
 				ret, _ := b.VisitLogicalTest(whenTrue).(ssa.Value)
 				return ret
@@ -128,7 +131,7 @@ func (b *singleFileBuilder) VisitTest(raw *pythonparser.TestContext) interface{}
 	}
 	if len(logicalTests) > 0 {
 		if lt, ok := logicalTests[0].(*pythonparser.Logical_testContext); ok {
-			return b.VisitLogicalTest(lt)
+			return b.logicalTest(lt, inCondition)
 		}
 	}
 
@@ -139,6 +142,13 @@ func (b *singleFileBuilder) VisitTest(raw *pythonparser.TestContext) interface{}
 // This handles logical expressions (and/or).
 // logical_test: comparison | NOT logical_test | logical_test AND logical_test | logical_test OR logical_test
 func (b *singleFileBuilder) VisitLogicalTest(raw *pythonparser.Logical_testContext) interface{} {
+	return b.logicalTest(raw, false)
+}
+
+// In a condition, jumping on a short-circuited operand tests its truth
+// exactly once. Materializing that operand and testing it again could
+// invoke __bool__ twice. A value expression must still return the operand.
+func (b *singleFileBuilder) logicalTest(raw *pythonparser.Logical_testContext, condition bool) interface{} {
 	if b == nil || raw == nil || b.IsStop() {
 		return nil
 	}
@@ -152,11 +162,17 @@ func (b *singleFileBuilder) VisitLogicalTest(raw *pythonparser.Logical_testConte
 		leftLt, lok := logicalTests[0].(*pythonparser.Logical_testContext)
 		rightLt, rok := logicalTests[1].(*pythonparser.Logical_testContext)
 		if lok && rok {
-			left, _ := b.VisitLogicalTest(leftLt).(ssa.Value)
+			left, _ := b.logicalTest(leftLt, condition).(ssa.Value)
 			useLeft := func() ssa.Value { return left }
 			useRight := func() ssa.Value {
-				right, _ := b.VisitLogicalTest(rightLt).(ssa.Value)
+				right, _ := b.logicalTest(rightLt, condition).(ssa.Value)
+				if condition {
+					return b.pythonCondition(right)
+				}
 				return right
+			}
+			if condition {
+				useLeft = func() ssa.Value { return b.EmitConstInst(raw.OR() != nil) }
 			}
 			if raw.AND() != nil {
 				return b.conditionalValue(left, useRight, useLeft)
@@ -172,7 +188,7 @@ func (b *singleFileBuilder) VisitLogicalTest(raw *pythonparser.Logical_testConte
 	if len(logicalTests) == 1 && raw.NOT() != nil {
 		ltCtx, ok := logicalTests[0].(*pythonparser.Logical_testContext)
 		if ok {
-			val := b.VisitLogicalTest(ltCtx)
+			val := b.logicalTest(ltCtx, true)
 			if v, ok := val.(ssa.Value); ok {
 				return b.EmitUnOp(ssa.OpNot, b.pythonCondition(v))
 			}
@@ -477,6 +493,8 @@ func (b *singleFileBuilder) VisitAtom(raw *pythonparser.AtomContext) interface{}
 		}
 	} else if len(raw.AllSTRING()) > 0 {
 		return b.VisitString(raw)
+	} else if expr := raw.Yield_expr(); expr != nil {
+		return b.resumeYield(expr)
 	} else if raw.NONE() != nil {
 		return b.EmitConstInst(nil)
 	} else if raw.OPEN_BRACKET() != nil && raw.CLOSE_BRACKET() != nil {
@@ -485,7 +503,10 @@ func (b *singleFileBuilder) VisitAtom(raw *pythonparser.AtomContext) interface{}
 		if testlist := raw.Testlist_comp(); testlist != nil {
 			if tlc, ok := testlist.(*pythonparser.Testlist_compContext); ok {
 				if tlc.Comp_for() != nil {
-					return b.comprehension(tlc.Comp_for(), nil, tlc.Test(0))
+					return b.comprehension(tlc.Comp_for(), nil, tlc.Test(0), tlc.Star_expr(0))
+				}
+				if tlc.Star_expr(0) != nil {
+					return b.sequenceDisplay(tlc.GetChildren(), true)
 				}
 				elemValues := make([]ssa.Value, 0)
 				for _, t := range tlc.AllTest() {
@@ -530,7 +551,7 @@ func (b *singleFileBuilder) VisitAtom(raw *pythonparser.AtomContext) interface{}
 							return b.buildSliceValueFromValues(elemValues)
 						}
 						if tlc, ok := testlist.(*pythonparser.Testlist_compContext); ok && tlc != nil && tlc.Comp_for() != nil {
-							items := b.comprehension(tlc.Comp_for(), nil, tlc.Test(0))
+							items := b.comprehension(tlc.Comp_for(), nil, tlc.Test(0), tlc.Star_expr(0))
 							if values, ok := b.extractStaticSequenceValues(items); ok {
 								seen := make(map[string]struct{})
 								filtered := make([]ssa.Value, 0, len(values))
@@ -552,7 +573,7 @@ func (b *singleFileBuilder) VisitAtom(raw *pythonparser.AtomContext) interface{}
 					}
 				}
 				if dsCtx.Comp_for() != nil && len(dsCtx.AllCOLON()) > 0 {
-					return b.comprehension(dsCtx.Comp_for(), dsCtx.Test(0), dsCtx.Test(1))
+					return b.comprehension(dsCtx.Comp_for(), dsCtx.Test(0), dsCtx.Test(1), nil)
 				}
 				tests := dsCtx.AllTest()
 				if len(tests) >= 2 && len(dsCtx.AllCOLON()) > 0 {
@@ -596,6 +617,9 @@ func (b *singleFileBuilder) VisitAtom(raw *pythonparser.AtomContext) interface{}
 		values := make([]ssa.Value, 0)
 		if testlist := raw.Testlist_comp(); testlist != nil {
 			if tlc, ok := testlist.(*pythonparser.Testlist_compContext); ok {
+				if tlc.Star_expr(0) != nil {
+					return b.sequenceDisplay(tlc.GetChildren(), false)
+				}
 				tests := tlc.AllTest()
 				if len(tests) == 1 && len(tlc.AllCOMMA()) == 0 && tlc.Comp_for() == nil {
 					if group, ok := tests[0].(*pythonparser.TestContext); ok {
@@ -682,6 +706,9 @@ func (b *singleFileBuilder) VisitName(raw *pythonparser.NameContext) interface{}
 	if varVal := b.PeekValueInThisFunction(name); varVal != nil {
 		return resolvePythonCapturedImport(varVal)
 	}
+	if modExport := b.readVirtualModuleExport(name); modExport != nil {
+		return modExport
+	}
 	if importValue, ok := b.GetProgram().ReadImportValue(name); ok {
 		return importValue
 	}
@@ -692,9 +719,6 @@ func (b *singleFileBuilder) VisitName(raw *pythonparser.NameContext) interface{}
 	}
 	if wildcardValue := b.resolveWildcardImportName(name); wildcardValue != nil {
 		return wildcardValue
-	}
-	if modExport := b.readVirtualModuleExport(name); modExport != nil {
-		return modExport
 	}
 	switch name {
 	case "getattr", "setattr", "len", "isinstance", "issubclass", "bool", "bytes", "dict", "float", "int", "list", "object", "set", "str", "tuple", "type":
@@ -753,8 +777,7 @@ func (b *singleFileBuilder) VisitNumber(raw *pythonparser.NumberContext) interfa
 	// downstream arithmetic and type checks still see a valid number.
 	if imagToken := raw.IMAG_NUMBER(); imagToken != nil {
 		text := strings.TrimRight(strings.TrimSpace(imagToken.GetText()), "jJ")
-		var magnitude float64
-		if _, err := fmt.Sscanf(text, "%f", &magnitude); err == nil {
+		if magnitude, err := strconv.ParseFloat(strings.ReplaceAll(text, "_", ""), 64); err == nil {
 			return b.EmitConstInstPlaceholder(magnitude)
 		}
 	}
@@ -1074,7 +1097,12 @@ func (b *singleFileBuilder) VisitArguments(raw *pythonparser.ArgumentsContext, o
 		instance.SetType(blueprint)
 		ctor := blueprint.GetMagicMethod(ssa.Constructor, b.FunctionBuilder)
 		if ctor != nil {
-			b.EmitCall(b.boundCall(ctor, actual, instance))
+			init := b.boundCall(ctor, actual, instance)
+			if call, ok := ssa.ToCall(b.EmitCall(init)); ok {
+				// The instance escapes through the value returned below. Its
+				// field writes already have individual data edges.
+				call.BindInput(ssa.ProjectedReceiverBinding, instance)
+			}
 		}
 		return instance
 	}

@@ -175,3 +175,28 @@ func TestTypePersistenceUpdatesLateParentID(t *testing.T) {
 	require.Contains(t, row.ExtraInformation, `"parentBlueprints":[2]`,
 		"a parent's late id must be persisted without changing any other field")
 }
+
+func TestPersistedChannelAndAliasShapes(t *testing.T) {
+	db, store := newTypeSnapshotStore(t, "handles")
+	row := NewAliasType("Row", "example", NewSliceType(CreateNumberType()))
+	row.SetFullTypeNames([]string{"example.Row"})
+	types := []Type{row, NewChanType(CreateNumberType()), NewAliasType("Key", "sample", CreateStringType())}
+	for i, typ := range types {
+		typ.SetId(int64(i + 1))
+		store.remember(typ)
+	}
+	require.NoError(t, store.flush())
+	fresh := &typeStore{mode: ProgramCacheDBRead, resident: utils.NewSafeMapWithKey[int64, Type]()}
+	for i, live := range types {
+		record := ssadb.GetIrTypeItemById(db, "handles", int64(i+1))
+		require.NotNil(t, record)
+		loaded := typeFromIrType(fresh, record)
+		require.Equal(t, live.GetTypeKind(), loaded.GetTypeKind())
+		require.Equal(t, live.String(), loaded.String())
+		require.Equal(t, live.GetFullTypeNames(), loaded.GetFullTypeNames())
+		if alias, ok := ToAliasType(loaded); ok {
+			require.Equal(t, live.PkgPathString(), alias.PkgPathString())
+			require.Equal(t, live.(*AliasType).GetType().GetTypeKind(), alias.GetType().GetTypeKind())
+		}
+	}
+}

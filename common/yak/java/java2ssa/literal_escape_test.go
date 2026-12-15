@@ -22,3 +22,21 @@ func TestJavaLiteralEscapes(t *testing.T) {
 	_, err := unquoteJavaLiteral(`'\8'`)
 	require.Error(t, err)
 }
+
+func TestJavaTextBlock(t *testing.T) {
+	for _, tc := range []struct{ input, want string }{
+		{"\n  abc\n    def\n  ", "abc\n  def\n"},
+		{"\r\n  abc  \r\n    def\r\n  ", "abc\n  def\n"},
+		{"\n  abc  \n \n  def\n", "  abc\n\n  def\n"},
+		{"\n    bad\\\n    ge\\s  \n    ", "badge \n"},
+		{"\n    abc\\\\\n    def", "abc\\\ndef"},
+		{"\n\t\"name\": \\\"\"\"\\101\\\"\"\"  ", "\"name\": \"\"\"A\"\"\""},
+		{"\n   ", ""},
+	} {
+		got, err := unquoteJavaTextBlock("\"\"\"" + tc.input + "\"\"\"")
+		require.NoError(t, err)
+		require.Equal(t, tc.want, got, "%q", tc.input)
+	}
+	_, err := unquoteJavaTextBlock("\"\"\"no line break\"\"\"")
+	require.Error(t, err)
+}

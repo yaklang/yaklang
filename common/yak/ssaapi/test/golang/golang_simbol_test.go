@@ -34,7 +34,7 @@ func Test_Stmt(t *testing.T) {
 
 		for true {
 			f = func() int {
-		    	return 2
+				return 2
 			}
 			b := f()
 		}
@@ -80,7 +80,8 @@ func Test_Statement(t *testing.T) {
 		ssatest.CheckSyntaxFlow(t, code, `
 		println(* #-> as $target)
 		`, map[string][]string{
-			"target": {"make(any)", "make(any)"},
+			// Both independent allocations retain the element type of chan int.
+			"target": {"make(chan number)", "make(chan number)"},
 		}, ssaapi.WithLanguage(ssaconfig.GO))
 	})
 }

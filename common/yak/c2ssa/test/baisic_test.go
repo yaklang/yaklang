@@ -276,6 +276,16 @@ int main() {
     println(c);
     return 0;
 }
+`, []string{"2"}, t)
+	})
+	t.Run("conditional expr with unknown condition", func(t *testing.T) {
+		test.CheckPrintlnValue(`
+int select_value(int flag) {
+    int a=1,b=2;
+    int c=flag?a:b;
+    println(c);
+    return c;
+}
 `, []string{"phi(c)[1,2]"}, t)
 	})
 

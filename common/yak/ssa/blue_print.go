@@ -115,7 +115,8 @@ func (b *Blueprint) SetId(id int64) {
 	b.id = id
 }
 
-func NewBlueprint(name string) *Blueprint {
+func NewBlueprint(name string) *Blueprint { return newProgramBlueprint(nil, name) }
+func newProgramBlueprint(prog *Program, name string) *Blueprint {
 	class := &Blueprint{
 		id:           -1,
 		Name:         name,
@@ -128,7 +129,7 @@ func NewBlueprint(name string) *Blueprint {
 		StaticMethod: make(map[string]*Function),
 		MagicMethod:  utils.NewSafeMapWithKey[BlueprintMagicMethodKind, Value](),
 
-		LazyBuilder: NewLazyBuilder("Blueprint:" + name),
+		LazyBuilder: newProgramLazyBuilder(prog, "Blueprint:"+name),
 	}
 	return class
 }
@@ -478,7 +479,18 @@ func (c *Blueprint) storeField(name string, val Value, _type BlueprintFieldKind)
 	if builder == nil || builder.CurrentBlock == nil {
 		return
 	}
-	createVariable(builder, builder.CreateMemberCallVariable(c._container, builder.EmitConstInstPlaceholder(name)))
+	// A lazy field can be declared after its container's builder was
+	// released. Anchor the key to that declaration, independent of the
+	// previous cursor or a reconstructed builder's empty source range.
+	if fn.IsFinished() {
+		prior := builder.CurrentRange
+		defer func() { builder.CurrentRange = prior }()
+		builder.CurrentRange = container.GetRange()
+		if !utils.IsNil(val) && val.GetRange() != nil {
+			builder.CurrentRange = val.GetRange()
+		}
+	}
+	createVariable(builder, builder.CreateMemberCallVariable(container, builder.EmitConstInstPlaceholder(name)))
 }
 
 // lockEmit serializes emits on this function's builder. The goroutine that

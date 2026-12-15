@@ -11,7 +11,8 @@ import (
 
 func TestCSourceRanges(t *testing.T) {
 	src := "/*中文*/ goto\r\n ok;\r\n#define STOP goto end\r\n  STOP;\r\n"
-	view, lines := activeSource(src, nil)
+	view, lines, err := activeSource(src, nil)
+	require.NoError(t, err)
 	for _, tc := range []struct{ match, original string }{
 		{"goto\n ok;", "goto\r\n ok;"},
 		{"goto end;", "  STOP;"},

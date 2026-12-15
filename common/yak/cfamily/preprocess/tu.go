@@ -128,7 +128,15 @@ func handleCondDirective(cond *ConditionalStack, line string) bool {
 }
 
 func (p *CPreprocessProject) PreprocessTU(entryPath, src string) (string, error) {
-	baseTables := p.buildMacroTables(entryPath, src)
+	// Inlining follows each reachable header in source order. Preloading
+	// the final macro state here would make unrelated headers visible and
+	// force us to undo definitions potentially owned by an earlier include.
+	var baseTables MacroTables
+	if p.config.InlineProjectHeaders {
+		baseTables = NewMacroTables()
+	} else {
+		baseTables = p.buildMacroTables(entryPath, src)
+	}
 
 	tu := &tuProcessor{
 		project:   p,
@@ -136,12 +144,32 @@ func (p *CPreprocessProject) PreprocessTU(entryPath, src string) (string, error)
 		base:      baseTables,
 		defs:      p.config.Defines,
 	}
-	return tu.run(src), nil
+	return tu.run(src)
+}
+
+// PreprocessHeaderUnit starts with the command-line defines only. The
+// normal project-wide macro table can already contain the header's own
+// include guard, which would otherwise erase its entire body. Follow
+// its imports for macros, leaving their definitions in their own files.
+func (p *CPreprocessProject) PreprocessHeaderUnit(path, src string) string {
+	out, err := p.PreprocessHeaderUnitChecked(path, src)
+	if err != nil {
+		return src
+	}
+	return out
+}
+
+// PreprocessHeaderUnitChecked reports limits reached in the header or any
+// of its imports. Compiler entry points should use this variant.
+func (p *CPreprocessProject) PreprocessHeaderUnitChecked(path, src string) (string, error) {
+	tu := tuProcessor{project: p, entryPath: normalizeSlash(path), base: NewMacroTables(), defs: p.config.Defines, headerUnit: true}
+	return tu.run(src)
 }
 
 type tuProcessor struct {
-	project   *CPreprocessProject
-	entryPath string
-	base      MacroTables
-	defs      map[string]string
+	headerUnit bool
+	project    *CPreprocessProject
+	entryPath  string
+	base       MacroTables
+	defs       map[string]string
 }

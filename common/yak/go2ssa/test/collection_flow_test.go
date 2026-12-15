@@ -89,3 +89,46 @@ func main() {
 	}
 	require.ElementsMatch(t, []string{"2", "3", "4"}, values)
 }
+
+func TestUnknownCallThroughRecordPointer(t *testing.T) {
+	for _, tc := range []struct {
+		name, stmt string
+		reachable  bool
+	}{
+		{"external", "api.Fill(&x)", true},
+		{"alias", "p := &x; api.Fill(p)", true},
+		{"method", "api.New().Fill(&x)", true},
+		{"local write", "fill(&x)", true},
+		{"local read", "read(&x)", false},
+		{"by value", "api.Fill(x)", false},
+		{"other object", "var y Record; api.Fill(&y)", false},
+		{"overwritten", `api.Fill(&x); x.Name = ""`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			prog, err := ssaapi.Parse(`package p
+import "example/api"
+type Record struct { Name string }
+func read(r *Record) {}
+func fill(r *Record) { r.Name = "filled" }
+func f() {
+	var x Record
+	before := x.Name
+	`+tc.stmt+`
+	if before != "" { println(1) }
+	if x.Name == "" { return }
+	println(2)
+}`, ssaapi.WithLanguage(ssaconfig.GO))
+			require.NoError(t, err)
+			defer prog.Close()
+			result, err := prog.SyntaxFlowWithError(`println(* as $observed)`)
+			require.NoError(t, err)
+			require.False(t, result.IsIncomplete())
+			if tc.reachable {
+				require.Len(t, result.GetValues("observed"), 1)
+				require.Equal(t, "2", result.GetValues("observed")[0].String())
+			} else {
+				require.Empty(t, result.GetValues("observed"))
+			}
+		})
+	}
+}

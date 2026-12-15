@@ -7,6 +7,12 @@ import (
 )
 
 func (y *singleFileBuilder) VisitInterfaceDeclaration(raw javaparser.IInterfaceDeclarationContext) ssa.Value {
+	return y.visitInterfaceDeclaration(raw, nil)
+}
+func (y *singleFileBuilder) visitInterfaceDeclaration(raw javaparser.IInterfaceDeclarationContext, owner *ssa.Blueprint) ssa.Value {
+	return y.visitInterfaceType(raw, owner, nil)
+}
+func (y *singleFileBuilder) visitInterfaceType(raw javaparser.IInterfaceDeclarationContext, owner, local *ssa.Blueprint) ssa.Value {
 	if y == nil || raw == nil || y.IsStop() {
 		return y.EmitEmptyContainer()
 	}
@@ -18,9 +24,19 @@ func (y *singleFileBuilder) VisitInterfaceDeclaration(raw javaparser.IInterfaceD
 	}
 
 	name := i.Identifier().GetText()
-	blueprint := y.CreateBlueprint(name, i.Identifier())
+	if owner != nil {
+		name = owner.Name + INNER_CLASS_SPLIT + name
+	}
+	blueprint := local
+	if blueprint == nil {
+		blueprint = y.CreateBlueprint(name, i.Identifier())
+		if owner == nil {
+			y.GetProgram().SetExportType(name, blueprint)
+		} else {
+			owner.RegisterStaticMember(i.Identifier().GetText(), blueprint.Container(), false)
+		}
+	}
 	blueprint.SetKind(ssa.BlueprintInterface)
-	y.GetProgram().SetExportType(name, blueprint)
 	var extendNames []string
 	tokenMap := make(map[string]ssa.CanStartStopToken)
 	if i.EXTENDS() != nil {
@@ -54,9 +70,10 @@ func (y *singleFileBuilder) VisitInterfaceDeclaration(raw javaparser.IInterfaceD
 	// builds method bodies. See registerJavaHierarchyTask.
 	y.registerJavaHierarchyTask(blueprint, func() { linkHierarchy(false) })
 	blueprint.AddLazyBuilder(func() { linkHierarchy(true) })
+	previous := y.MarkedThisClassBlueprint
 	y.MarkedThisClassBlueprint = blueprint
 	defer func() {
-		y.MarkedThisClassBlueprint = nil
+		y.MarkedThisClassBlueprint = previous
 	}()
 	y.VisitInterfaceBody(i.InterfaceBody().(*javaparser.InterfaceBodyContext), blueprint)
 	container := blueprint.Container()
@@ -136,10 +153,14 @@ func (y *singleFileBuilder) VisitInterfaceBody(c *javaparser.InterfaceBodyContex
 				continue
 			}
 			var insCallbacks, defCallbacks []func(ssa.Value)
+			isStatic := false
 			for _, modRaw := range raw.AllInterfaceMethodModifier() {
 				ins, ok := modRaw.(*javaparser.InterfaceMethodModifierContext)
 				if !ok {
 					continue
+				}
+				if ins.STATIC() != nil {
+					isStatic = true
 				}
 				if ins.Annotation() != nil {
 					insCallback, defCallback := y.VisitAnnotation(ins.Annotation())
@@ -161,7 +182,9 @@ func (y *singleFileBuilder) VisitInterfaceBody(c *javaparser.InterfaceBodyContex
 				defer recoverRange()
 			}
 
+			params, variadic := y.collectJavaFormalParameterSignatures(member.FormalParameters())
 			fakeFunc := y.NewFunc(member.Identifier().GetText())
+			y.registerJavaMethodOverload(this, member.Identifier().GetText(), fakeFunc, params, variadic, isStatic)
 			fakeFunc.SetMethodName(member.Identifier().GetText())
 			fakeFunc.AddThrow(y.VisitThrowsClause(member)...)
 			y.FunctionBuilder = y.PushFunction(fakeFunc)

@@ -214,7 +214,7 @@ attributes
     ;
 
 attributeGroup
-    : AttributeStart (identifier ':')? attribute (',' attribute)* ']'
+    : AttributeStart (identifier ':')? attribute (',' attribute)* ','? ']'
     ;
 
 attribute
@@ -232,6 +232,7 @@ innerStatement
     : statement
     | functionDeclaration
     | classDeclaration
+    | enumDeclaration
     ;
 
 // Statements
@@ -436,7 +437,7 @@ typeHintIntersection
     ;
 
 typeHintUnion
-    : typeHintAtom ('|' typeHintAtom)+
+    : (typeHintAtom | '(' typeHintIntersection ')') ('|' (typeHintAtom | '(' typeHintIntersection ')'))+
     ;
 
 globalStatement
@@ -459,7 +460,7 @@ classStatement
     | attributes? memberModifiers? Const typeHint? identifierInitializer (
         ',' identifierInitializer
     )* SemiColon # Const
-    | attributes? memberModifiers? Function_ '&'? callableIdentifier /*typeParameterListInBrackets?*/ '(' formalParameterList ')' (
+    | attributes? memberModifiers? Function_ '&'? (callableIdentifier | methodKeyword) /*typeParameterListInBrackets?*/ '(' formalParameterList ')' (
         baseCtorCall
         | returnTypeDecl
     )? methodBody # Function
@@ -514,7 +515,7 @@ variableInitializer
     ;
 
 identifierInitializer
-    : (identifier | Function_) Eq constantInitializer
+    : (identifier | {p.IsMemberInitializer()}? memberKeyword) Eq constantInitializer
     ;
 
 globalConstantDeclaration
@@ -522,11 +523,11 @@ globalConstantDeclaration
     ;
 
 enumDeclaration
-    : Enum_ identifier (Colon (IntType | StringType))? (Implements interfaceList)? OpenCurlyBracket enumItem* CloseCurlyBracket
+    : attributes? Enum_ identifier (Colon (IntType | StringType))? (Implements interfaceList)? OpenCurlyBracket enumItem* CloseCurlyBracket
     ;
 
 enumItem
-    : Case identifier (Eq expression)? SemiColon
+    : attributes? Case identifier (Eq expression)? SemiColon
     | attributes? memberModifiers? Const typeHint? identifierInitializer (
         ',' identifierInitializer
     )* SemiColon
@@ -568,8 +569,7 @@ staticClass
 
 memberCallKey
     : identifier
-    | Require
-    | RequireOnce
+    | memberKeyword
     | string
     | variable
     | OpenCurlyBracket expression CloseCurlyBracket
@@ -644,15 +644,15 @@ expression
     | '(' expression ')'                                                                # ParenthesisExpression
     | include                                                                           # IncludeExpression
     | Set_Include_Path expression                                                       # IncludeExpression
-    | Yield                                                                             # SpecialWordExpression
+    | yieldExpression                                                                   # SpecialWordExpression
     | List '(' assignmentList ')' Eq expression                                         # SpecialWordExpression
     | Throw expression                                                                  # SpecialWordExpression
     | '(' castOperation ')' expression                                                  # CastExpression
     | expression arguments                                                              # FunctionCallExpression
     | ('~' | '@') expression                                                            # UnaryOperatorExpression
     | ('!' | '+' | '-') expression                                                      # UnaryOperatorExpression
-    | ('++' | '--') assignableChain                                                     # PrefixIncDecExpression
-    | assignableChain ('++' | '--')                                                     # PostfixIncDecExpression
+    | ('++' | '--') ({p.CanUpdateChain()}? assignableChain | functionCallAssignable)                                                     # PrefixIncDecExpression
+    | (assignableChain | functionCallAssignable) ('++' | '--')                                                     # PostfixIncDecExpression
     | <assoc = right> expression op = '**' expression                                   # ArithmeticExpression
     | expression InstanceOf expression                                                  # InstanceOfExpression
     | expression op = ('*' | Divide | '%') expression                                   # ArithmeticExpression
@@ -725,19 +725,20 @@ arrayDestructuring
 
 indexedDestructItem
     : '&'? chain
+    | arrayDestructuring
     ;
 
 keyedDestructItem
-    : (expression '=>')? '&'? chain
+    : (expression '=>')? ('&'? chain | arrayDestructuring)
     ;
 
 lambdaFunctionExpr
-    : Static? Function_ '&'? '(' formalParameterList ')' lambdaFunctionUseVars? (':' QuestionMark? typeHint)? blockStatement
-    | Static? LambdaFn '(' formalParameterList ')' (':' QuestionMark? typeHint)? '=>' expression
+    : attributes? Static? Function_ '&'? '(' formalParameterList ')' lambdaFunctionUseVars? (':' QuestionMark? typeHint)? blockStatement
+    | attributes? Static? LambdaFn '&'? '(' formalParameterList ')' (':' QuestionMark? typeHint)? '=>' expression
     ;
 
 matchExpr
-    : Match_ '(' expression ')' OpenCurlyBracket matchItem (',' matchItem)* ','? CloseCurlyBracket
+    : Match_ '(' expression ')' OpenCurlyBracket (matchItem (',' matchItem)* ','?)? CloseCurlyBracket
     ;
 
 matchItem
@@ -767,7 +768,7 @@ assignmentOperator
     ;
 
 yieldExpression
-    : Yield (expression ('=>' expression)? | From expression)
+    : Yield (From expression | expression ('=>' expression)?)?
     ;
 
 arrayItemList
@@ -836,7 +837,7 @@ namespaceUseTail
     ;
 
 namespaceUseClause
-    : namespacePath (As identifier)?
+    : ({p.CanSpecifyImportKind()}? (Function_ | Const))? namespacePath (As identifier)?
     | namespacePath '\\' namespaceUseTail
     ;
 
@@ -893,9 +894,10 @@ numericConstant
     ;
 
 classConstant
-    : (Class | Parent_) '::' (identifier | Constructor | Get | Set)
+    : (Class | Parent_) '::' (identifier | memberKeyword | Constructor | Get | Set)
     | (qualifiedStaticTypeRef | keyedVariable | string) '::' (
         identifier
+        | memberKeyword
         | keyedVariable
     ) // 'foo'::$bar works in php7
     ;
@@ -911,7 +913,7 @@ string
     ;
 
 hereDocContent
-    : HereDocText+
+    : (HereDocText | HereDocVariable | CurlyOpen expression CloseCurlyBracket)+
     ;
 
 interpolatedStringPart
@@ -999,7 +1001,7 @@ keyedFieldName
     ;
 
 keyedSimpleFieldName
-    : (identifier | OpenCurlyBracket expression CloseCurlyBracket) squareCurlyExpression*
+    : (identifier | memberKeyword | OpenCurlyBracket expression CloseCurlyBracket) squareCurlyExpression*
     ;
 
 keyedVariable
@@ -1113,14 +1115,14 @@ key
     | Static
     | StringType
     | Switch
-    //    | Throw
+    | Throw
     | Trait
     | Try
     | Typeof
     | UintCast
     | UnicodeCast
     | Unset
-    //    | Use
+    | Use
     | Var
     | While
     | Yield
@@ -1225,4 +1227,19 @@ castOperation
     | ObjectType
     | Resource
     | Unset
+    ;
+
+// The member namespace admits reserved words without opening up
+// unqualified function declarations or names in ordinary expressions.
+methodKeyword
+    : Function_
+    | Include
+    | IncludeOnce
+    ;
+
+memberKeyword
+    : methodKeyword
+    | Require
+    | RequireOnce
+    | Set_Include_Path
     ;

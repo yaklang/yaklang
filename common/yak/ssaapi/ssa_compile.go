@@ -1,6 +1,7 @@
 package ssaapi
 
 import (
+	"context"
 	"time"
 
 	"github.com/yaklang/yaklang/common/utils"
@@ -156,12 +157,17 @@ func (c *Config) parseSimple(r *memedit.MemEditor) (ret *ssa.Program, err error)
 
 	// AST 解析阶段
 	astStart := time.Now()
-	ast, err := c.LanguageBuilder.ParseAST(r.GetSourceCode(), nil)
+	ast, err := ssa.ParseSourceFile(c.LanguageBuilder, r.GetUrl(), r.GetSourceCode(), nil)
 	astDuration := time.Since(astStart)
 	log.Debugf("[ssa] AST parse cost: %v", astDuration)
 	defer c.LanguageBuilder.Clearup()
-	if !c.ignoreSyntaxErr && err != nil {
-		return nil, utils.Errorf("parse file error: %v", err)
+	if err != nil {
+		if !c.ignoreSyntaxErr {
+			return nil, utils.Errorf("parse file error: %w", err)
+		}
+		// A partial tree is useful to clients that opted in to recovery,
+		// but it should not look like a clean compile.
+		prog.RecordCompileDiagnostic("ast", r.GetUrl(), err.Error())
 	}
 	preHandlerBuildsFiles := c.LanguageBuilder != nil && c.LanguageBuilder.UsesDeferredFileBuild()
 	c.LanguageBuilder.PreHandlerFile(ast, r, builder)
@@ -235,6 +241,13 @@ func (c *Config) checkLanguageEx(path string, handler func(ssa.Builder) bool) er
 	return nil
 }
 
+// A project may have source files which cannot be identified from
+// their suffix alone. Give only the selected frontend the source tree
+// and the same directory/file exclusions used by the compile scan.
+type projectFileClassifier interface {
+	ConfigureProjectFiles(context.Context, fi.FileSystem, string, func(string) bool)
+}
+
 // swapLanguageFs gives the frontend the filesystem it will read.
 //
 // Expansion of archives belongs to the frontend; the incremental sequence
@@ -245,6 +258,9 @@ func (c *Config) checkLanguageEx(path string, handler func(ssa.Builder) bool) er
 func (c *Config) swapLanguageFs(fs fi.FileSystem) fi.FileSystem {
 	if c == nil || c.LanguageBuilder == nil {
 		return fs
+	}
+	if filter, ok := c.LanguageBuilder.(projectFileClassifier); ok {
+		filter.ConfigureProjectFiles(c.GetContext(), fs, c.programPath, c.excludeMatcher)
 	}
 	expandArchive := !c.disableArchiveExpansion && c.GetCodeSourceJarRecursiveParse()
 	fs = c.LanguageBuilder.WrapWithPreprocessedFS(fs, expandArchive)

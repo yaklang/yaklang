@@ -1,6 +1,7 @@
 package ssa
 
 import (
+	"encoding/json"
 	"fmt"
 	"sync"
 
@@ -42,10 +43,18 @@ func NewProgramFromDB(p *ssadb.IrProgram) *Program {
 	cfg, _ := ssaconfig.New(ssaconfig.ModeSSACompile, ssaconfig.WithSetProgramName(p.ProgramName))
 	prog := newProgram(cfg, ProgramCacheDBRead, p.ProgramKind, nil, "", 0, p)
 	prog.irProgram = p
-	prog.Language = ssaconfig.Language(p.Language)
+	prog.Language = ssaconfig.CanonicalLanguage(ssaconfig.Language(p.Language))
 	prog.FileList = p.FileList
 	prog.LineCount = p.LineCount
 	prog.ExtraFile = p.ExtraFile
+	if p.CompileDiagnostics != "" {
+		var d CompileDiagnostics
+		if err := json.Unmarshal([]byte(p.CompileDiagnostics), &d); err != nil {
+			prog.RecordCompileDiagnostic("internal", "", "cannot decode saved compile diagnostics")
+		} else {
+			prog.compileDiagnostics = d
+		}
+	}
 	// 恢复增量编译信息（如果存在）
 	if p.BaseProgramName != "" {
 		prog.BaseProgramName = p.BaseProgramName
@@ -109,6 +118,11 @@ func (prog *Program) UpdateToDatabaseWithWG(wg *sync.WaitGroup) {
 	ir.FileList = prog.FileList
 	ir.LineCount = prog.LineCount
 	ir.ExtraFile = prog.ExtraFile
+	// Always write a non-empty snapshot, including on a successful rebuild.
+	// Zero-valued columns are skipped by GORM struct updates.
+	if data, err := json.Marshal(prog.CompileDiagnostics()); err == nil {
+		ir.CompileDiagnostics = string(data)
+	}
 	// 同步增量编译信息（如果存在）
 	if prog.BaseProgramName != "" {
 		ir.BaseProgramName = prog.BaseProgramName

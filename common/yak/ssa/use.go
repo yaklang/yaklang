@@ -1,9 +1,10 @@
 package ssa
 
 import (
+	"fmt"
+
 	"github.com/samber/lo"
 	"github.com/yaklang/yaklang/common/utils"
-	"golang.org/x/exp/slices"
 )
 
 // Helper functions
@@ -50,28 +51,45 @@ func replaceStoredMemberReference(variable *Variable, from Value, to Value) {
 		return
 	}
 
-	obj.AddMember(key, to)
+	// Retarget only writes which actually stored this value. The lexical
+	// variable can outlive its original key, and a subsequent assignment to
+	// the same slot must stay last.
+	obj.getAnValue().rewriteMember(from.GetId(), to.GetId())
 }
 
 func ReplaceValue(v Value, to Value, skip func(Instruction) bool) {
+	if utils.IsNil(v) || utils.IsNil(to) {
+		return
+	}
+	var owner *Program
 	defer func() {
 		if r := recover(); r != nil {
+			owner.RecordCompileDiagnostic("internal", "", fmt.Sprintf("replace value: %v", r))
 			log.Errorf("=============================\n"+"replace value panic: %v", r)
 		}
 	}()
-	if v.getAnValue() == to.getAnValue() {
+	owner = v.GetProgram()
+	source := v.getAnValue()
+	if source == nil || source == to.getAnValue() {
 		return
 	}
 
-	for _, variable := range v.GetAllVariables() {
+	if v.GetOpcode() == SSAOpcodePhi {
+		if phi, ok := ToPhi(v); ok {
+			phi.replaceLoopBindings(to)
+		}
+	}
+	// Replay the immutable snapshot in binding order. A map iteration can
+	// change the last alias on the replacement and the owner of later reads.
+	for _, variable := range source.getVariablesMap().Values() {
 		// TODO: handler variable replace value
 		variable.Replace(v, to)
 		replaceStoredMemberReference(variable, v, to)
 		// variable = to
 		to.AddVariable(variable)
-		v.GetProgram().SetInstructionWithName(variable.GetName(), to)
+		owner.SetInstructionWithName(variable.GetName(), to)
 	}
-	replaceProgramBlueprintReference(v.GetProgram(), v, to)
+	replaceProgramBlueprintReference(owner, v, to)
 
 	deleteInst := make([]User, 0)
 	invalidUsers := make([]User, 0) // 记录不再使用 v 的 users（如 Phi 节点）
@@ -80,6 +98,10 @@ func ReplaceValue(v Value, to Value, skip func(Instruction) bool) {
 			continue
 		}
 
+		keyUse := false
+		if obj, ok := user.(Value); ok {
+			keyUse = obj.getAnValue().rebindKey(v.GetId(), to.GetId())
+		}
 		// 对于实现了 HasValues() 的指令，先检查它是否真的使用 v
 		// 如果 v 不在 GetValues() 中，说明这个指令已经不再使用 v（可能因为之前的优化）
 		// 这种情况下应该跳过，并从 user 列表中移除
@@ -94,6 +116,9 @@ func ReplaceValue(v Value, to Value, skip func(Instruction) bool) {
 			}
 			if !found {
 				// 指令不再使用 v，记录为无效 user
+				if keyUse {
+					to.AddUser(user)
+				}
 				invalidUsers = append(invalidUsers, user)
 				continue
 			}
@@ -124,18 +149,41 @@ func (f *Function) GetValues() Values { return nil }
 func (b *BasicBlock) HasValues() bool   { return false }
 func (b *BasicBlock) GetValues() Values { return nil }
 
+// A use list contains a user only once, even when several operands or
+// incoming control-flow edges refer to the same value. Preserve the slots
+// and their order when folding the old definition away.
+func replaceOperandIDs(ids []int64, from, to int64) bool {
+	found := false
+	for i, id := range ids {
+		if id == from {
+			ids[i] = to
+			found = true
+		}
+	}
+	return found
+}
+
+func replaceOperandFields(from, to int64, fields ...*int64) bool {
+	found := false
+	for _, field := range fields {
+		if *field == from {
+			*field = to
+			found = true
+		}
+	}
+	return found
+}
+
 // ----------- Phi
 func (p *Phi) HasValues() bool   { return true }
 func (p *Phi) GetValues() Values { return p.GetValuesByIDs(p.Edge) }
 
 func (p *Phi) ReplaceValue(v Value, to Value) {
-	defer p.markPersistenceDirty()
-	// p.Edge = slices.Replace(p.Edge, 0, len(p.Edge), v, to)
-	if index := slices.Index(p.Edge, v.GetId()); index != -1 {
-		p.Edge[index] = to.GetId()
-	} else {
+	if !replaceOperandIDs(p.Edge, v.GetId(), to.GetId()) {
 		log.Warnf("phi not use this value")
+		return
 	}
+	p.markPersistenceDirty()
 }
 
 func (p *Phi) GetControlFlowConditions() []Value {
@@ -193,21 +241,7 @@ func (e *ExternLib) GetValues() Values {
 	return ret
 }
 func (e *ExternLib) ReplaceValue(v Value, to Value) {
-	defer e.markPersistenceDirty()
-	fromID, toID := v.GetId(), to.GetId()
-	e.relationsMu.Lock()
-	defer e.relationsMu.Unlock()
-	if e.members == nil {
-		return
-	}
-	pairs := append([]memberPairRecord(nil), e.members.pairs...)
-	for index, pair := range pairs {
-		if pair.member == fromID {
-			pairs[index].member = toID
-		}
-	}
-	e.members.pairs = pairs
-	e.members.resolved = nil
+	e.rewriteMember(v.GetId(), to.GetId())
 }
 
 // // ----------- param
@@ -251,29 +285,26 @@ func (b *BinOp) HasValues() bool   { return true }
 func (b *BinOp) GetValues() Values { return b.GetValuesByIDs([]int64{b.X, b.Y}) }
 
 func (b *BinOp) ReplaceValue(v Value, to Value) {
-	defer b.markPersistenceDirty()
-	if b.X == v.GetId() {
-		b.X = to.GetId()
-	} else if b.Y == v.GetId() {
-		b.Y = to.GetId()
-	} else {
+	if !replaceOperandFields(v.GetId(), to.GetId(), &b.X, &b.Y) {
 		panic("BinOp not use this value")
 	}
+	b.markPersistenceDirty()
 }
 
 // ----------- UnOp
 func (n *UnOp) HasValues() bool { return true }
 func (n *UnOp) GetValues() Values {
+	if n.Message > 0 {
+		return n.GetValuesByIDs([]int64{n.X, n.Message})
+	}
 	return n.GetValuesByIDs([]int64{n.X})
 }
 
 func (u *UnOp) ReplaceValue(v Value, to Value) {
 	defer u.markPersistenceDirty()
-	id := v.GetId()
-	if u.X != id {
+	if !replaceOperandFields(v.GetId(), to.GetId(), &u.X, &u.Message) {
 		panic("UnOp not use this value")
 	}
-	u.X = to.GetId()
 }
 
 // ----------- Call
@@ -324,26 +355,20 @@ func (c *Call) ReplaceValue(v Value, to Value) {
 func (s *SideEffect) HasValues() bool   { return true }
 func (s *SideEffect) GetValues() Values { return s.GetValuesByIDs([]int64{s.CallSite, s.Value}) }
 func (s *SideEffect) ReplaceValue(v Value, to Value) {
-	defer s.markPersistenceDirty()
-	if s.CallSite == v.GetId() {
-		s.CallSite = to.GetId()
-	} else if s.Value == v.GetId() {
-		s.Value = to.GetId()
-	} else {
+	if !replaceOperandFields(v.GetId(), to.GetId(), &s.CallSite, &s.Value) {
 		panic("SideEffect not use this value")
 	}
+	s.markPersistenceDirty()
 }
 
 // ----------- Return
 func (r *Return) HasValues() bool   { return true }
 func (r *Return) GetValues() Values { return r.GetValuesByIDs(r.Results) }
 func (r *Return) ReplaceValue(v Value, to Value) {
-	defer r.markPersistenceDirty()
-	if index := slices.Index(r.Results, v.GetId()); index > -1 {
-		r.Results[index] = to.GetId()
-	} else {
+	if !replaceOperandIDs(r.Results, v.GetId(), to.GetId()) {
 		panic("return not use this value")
 	}
+	r.markPersistenceDirty()
 }
 func (r *Return) HasUsers() bool  { return false }
 func (r *Return) GetUsers() Users { return nil }
@@ -355,24 +380,11 @@ func (i *Make) GetValues() Values {
 	return i.GetValuesByIDs(ids)
 }
 func (i *Make) ReplaceValue(v, to Value) {
-	defer i.markPersistenceDirty()
-	if i.Cap == v.GetId() {
-		i.Cap = to.GetId()
-	} else if i.Len == v.GetId() {
-		i.Len = to.GetId()
-	} else if i.high == v.GetId() {
-		i.high = to.GetId()
-	} else if i.low == v.GetId() {
-		i.low = to.GetId()
-	} else if i.step == v.GetId() {
-		i.step = to.GetId()
-	} else if i.parentI == v.GetId() {
-		i.parentI = to.GetId()
-	} else {
-		log.Errorf("======================\n"+
-			"BUG or make not use this value: object not use this value: %v"+
-			"=========================", v)
+	if !replaceOperandFields(v.GetId(), to.GetId(), &i.Cap, &i.Len, &i.high, &i.low, &i.step, &i.parentI) {
+		log.Errorf("make does not use value %v", v)
+		return
 	}
+	i.markPersistenceDirty()
 }
 
 // // ----------- Next
@@ -395,14 +407,10 @@ func (a *Assert) GetValues() Values {
 }
 
 func (a *Assert) ReplaceValue(v, to Value) {
-	defer a.markPersistenceDirty()
-	if a.Cond == v.GetId() {
-		a.Cond = to.GetId()
-	} else if a.MsgValue == v.GetId() {
-		a.MsgValue = to.GetId()
-	} else {
+	if !replaceOperandFields(v.GetId(), to.GetId(), &a.Cond, &a.MsgValue) {
 		panic("assert not use this value")
 	}
+	a.markPersistenceDirty()
 }
 func (r *Assert) HasUsers() bool  { return false }
 func (r *Assert) GetUsers() Users { return nil }
@@ -449,12 +457,13 @@ func (i *If) GetValues() Values {
 	return i.GetValuesByIDs([]int64{i.Cond})
 }
 func (i *If) ReplaceValue(v Value, to Value) {
-	defer i.markPersistenceDirty()
-	if i.Cond == v.GetId() {
-		i.Cond = to.GetId()
-	} else {
+	from, dest := v.GetId(), to.GetId()
+	if i.Cond != from {
 		panic("if not use this value")
 	}
+	i.Cond = dest
+	i.GetBlock().replaceConditionOperand(i.GetId(), from, dest)
+	i.markPersistenceDirty()
 }
 func (r *If) HasUsers() bool  { return false }
 func (r *If) GetUsers() Users { return nil }
@@ -465,18 +474,15 @@ func (l *Loop) GetValues() Values {
 	return l.GetValuesByIDs([]int64{l.Cond, l.Init, l.Step, l.Key})
 }
 func (l *Loop) ReplaceValue(v Value, to Value) {
-	defer l.markPersistenceDirty()
-	if l.Cond == v.GetId() {
-		l.Cond = to.GetId()
-	} else if l.Init == v.GetId() {
-		l.Init = to.GetId()
-	} else if l.Step == v.GetId() {
-		l.Step = to.GetId()
-	} else if l.Key == v.GetId() {
-		l.Key = to.GetId()
-	} else {
+	from, dest := v.GetId(), to.GetId()
+	cond := l.Cond == from
+	if !replaceOperandFields(from, dest, &l.Cond, &l.Init, &l.Step, &l.Key) {
 		panic("loop not use this value")
 	}
+	if cond {
+		l.GetBlock().replaceConditionOperand(l.GetId(), from, dest)
+	}
+	l.markPersistenceDirty()
 }
 func (r *Loop) HasUsers() bool  { return false }
 func (r *Loop) GetUsers() Users { return nil }
@@ -524,15 +530,17 @@ func (sw *Switch) GetValues() Values {
 	return ret
 }
 func (sw *Switch) ReplaceValue(v Value, to Value) {
-	defer sw.markPersistenceDirty()
-	if sw.Cond == v.GetId() {
-		sw.Cond = to.GetId()
+	from, dest := v.GetId(), to.GetId()
+	if sw.Cond == from {
+		sw.Cond = dest
+		sw.GetBlock().replaceConditionOperand(sw.GetId(), from, dest)
 	}
-	for _, c := range sw.Label {
-		if c.Value == v.GetId() {
-			c.Value = to.GetId()
+	for i := range sw.Label {
+		if sw.Label[i].Value == from {
+			sw.Label[i].Value = dest
 		}
 	}
+	sw.markPersistenceDirty()
 }
 
 func (r *Switch) HasUsers() bool  { return false }
@@ -567,24 +575,11 @@ func (e *ErrorHandler) GetValues() Values {
 	return vs
 }
 func (e *ErrorHandler) ReplaceValue(v Value, to Value) {
-	defer e.markPersistenceDirty()
-	// Check in catches
-	for i, c := range e.Catch {
-		if c == v.GetId() {
-			e.Catch[i] = to.GetId()
-			return
-		}
-	}
-	// Check other fields
-	if e.Final == v.GetId() {
-		e.Final = to.GetId()
-	} else if e.Done == v.GetId() {
-		e.Done = to.GetId()
-	} else if e.Try == v.GetId() {
-		e.Try = to.GetId()
-	} else {
+	found := replaceOperandIDs(e.Catch, v.GetId(), to.GetId())
+	if !replaceOperandFields(v.GetId(), to.GetId(), &e.Try, &e.Final, &e.Done) && !found {
 		panic("error handler not use this value")
 	}
+	e.markPersistenceDirty()
 }
 func (e *ErrorHandler) HasUsers() bool  { return false }
 func (e *ErrorHandler) GetUsers() Users { return nil }
@@ -605,14 +600,10 @@ func (e *ErrorCatch) GetValues() Values {
 	return vs
 }
 func (e *ErrorCatch) ReplaceValue(v Value, to Value) {
-	defer e.markPersistenceDirty()
-	if e.CatchBody == v.GetId() {
-		e.CatchBody = to.GetId()
-	} else if e.Exception == v.GetId() {
-		e.Exception = to.GetId()
-	} else {
+	if !replaceOperandFields(v.GetId(), to.GetId(), &e.CatchBody, &e.Exception) {
 		panic("error catch not use this value")
 	}
+	e.markPersistenceDirty()
 }
 func (e *ErrorCatch) HasUsers() bool  { return false }
 func (e *ErrorCatch) GetUsers() Users { return nil }

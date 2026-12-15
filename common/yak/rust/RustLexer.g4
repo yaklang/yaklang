@@ -111,7 +111,8 @@ fragment UNICODE_OIDC: '\u00b7' | '\u0387' | '\u1369' ..'\u1371' | '\u19da';
 
 RAW_IDENTIFIER: 'r#' NON_KEYWORD_IDENTIFIER;
 // comments https://doc.rust-lang.org/reference/comments.html
-LINE_COMMENT: ('//' (~[/!\r\n] | '//') ~[\r\n]* | '//') -> channel (HIDDEN);
+// Only LF ends a non-doc line comment. An isolated CR is ordinary text.
+LINE_COMMENT: ('//' (~[/!\n] | '//') ~[\n]* | '//') -> channel (HIDDEN);
 
 BLOCK_COMMENT: '/*' (BLOCK_COMMENT | .)*? '*/' -> channel (HIDDEN);
 
@@ -130,15 +131,19 @@ BLOCK_COMMENT_OR_DOC: ( BLOCK_COMMENT | INNER_BLOCK_DOC | OUTER_BLOCK_DOC) -> ch
 SHEBANG: '\ufeff'? '#!' {p.ShebangAtStart()}? ('/' | ' ' | '\t') ~[\r\n]* -> channel(HIDDEN);
 
 // whitespace https://doc.rust-lang.org/reference/whitespace.html
-WHITESPACE : [\t\p{Zs}]        -> channel(HIDDEN);
+// Pattern_White_Space excludes most Unicode space separators.
+WHITESPACE : [ \t\u000B\u000C\u0085\u200E\u200F\u2028\u2029]+ -> channel(HIDDEN);
 NEWLINE    : ('\r\n' | [\r\n]) -> channel(HIDDEN);
 
 // tokens char and string
 CHAR_LITERAL: '\'' ( ~['\\\n\r\t] | QUOTE_ESCAPE | ASCII_ESCAPE | UNICODE_ESCAPE) '\'';
 
-STRING_LITERAL: '"' ( ~["\\] | QUOTE_ESCAPE | ASCII_ESCAPE | UNICODE_ESCAPE | ESC_NEWLINE)* '"';
+STRING_LITERAL
+    : '"' ( ~["\\] | QUOTE_ESCAPE | ASCII_ESCAPE | UNICODE_ESCAPE | ESC_NEWLINE)* '"'
+    | 'c"' ( ~["\\] | QUOTE_ESCAPE | BYTE_ESCAPE | UNICODE_ESCAPE | ESC_NEWLINE)* '"'
+    ;
 
-RAW_STRING_LITERAL: 'r' RAW_STRING_CONTENT;
+RAW_STRING_LITERAL: ('r' | 'cr') RAW_STRING_CONTENT;
 
 fragment RAW_STRING_CONTENT: '#' RAW_STRING_CONTENT '#' | '"' .*? '"';
 
@@ -197,7 +202,7 @@ fragment INTEGER_SUFFIX:
     | 'isize'
 ;
 
-fragment FLOAT_SUFFIX: 'f32' | 'f64';
+fragment FLOAT_SUFFIX: 'f16' | 'f32' | 'f64' | 'f128';
 
 fragment FLOAT_EXPONENT: [eE] [+-]? '_'* DEC_LITERAL;
 
@@ -209,7 +214,7 @@ fragment HEX_DIGIT: [0-9a-fA-F];
 
 // LIFETIME_TOKEN: '\'' IDENTIFIER_OR_KEYWORD | '\'_';
 
-LIFETIME_OR_LABEL: '\'' NON_KEYWORD_IDENTIFIER;
+LIFETIME_OR_LABEL: '\'' (NON_KEYWORD_IDENTIFIER | RAW_IDENTIFIER);
 
 PLUS    : '+';
 MINUS   : '-';

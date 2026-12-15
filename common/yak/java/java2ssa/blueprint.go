@@ -50,12 +50,26 @@ func (y *singleFileBuilder) GetBluePrint(name string) *ssa.Blueprint {
 	if y == nil {
 		return nil
 	}
+	for binding := y.localTypes; binding != nil; binding = binding.parent {
+		if name == binding.name {
+			return binding.class
+		}
+	}
 	// try to get inner class firstly
 	if y.MarkedThisClassBlueprint != nil {
 		n := y.MarkedThisClassBlueprint.Name + INNER_CLASS_SPLIT + name
 		bp := y.FunctionBuilder.GetBluePrint(n)
 		if bp != nil {
 			return bp
+		}
+	}
+	// An anonymous or local method has a new "this", but can still
+	// refer to types declared by an enclosing lexical class.
+	for scope := y.localTypes; scope != nil; scope = scope.parent {
+		if outer := scope.enclosing; outer != nil && outer != y.MarkedThisClassBlueprint {
+			if bp := y.FunctionBuilder.GetBluePrint(outer.Name + INNER_CLASS_SPLIT + name); bp != nil {
+				return bp
+			}
 		}
 	}
 	// Imports live in a Java compilation unit. The library-level import table

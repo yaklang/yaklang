@@ -1,6 +1,7 @@
 package ssa
 
 import (
+	"fmt"
 	"sort"
 	"sync"
 
@@ -14,15 +15,22 @@ type lazyTask func()
 // LazyBuilder 是一个并发安全、内存安全的延迟执行器
 type LazyBuilder struct {
 	_lazybuild_name string
-	tasks           []lazyTask
-	mu              sync.RWMutex
-	build           atomic.Bool
+	// Bound before publication. A method can also be built directly from
+	// a call site, outside the program's final lazy drain.
+	owner *Program
+	tasks []lazyTask
+	mu    sync.RWMutex
+	build atomic.Bool
 }
 
 // NewLazyBuilder 创建一个新的 LazyBuilder 实例
 func NewLazyBuilder(name string) *LazyBuilder {
 	// The name is diagnostic only. Deferred work is keyed by its task ID.
-	return &LazyBuilder{_lazybuild_name: name}
+	return newProgramLazyBuilder(nil, name)
+}
+
+func newProgramLazyBuilder(p *Program, name string) *LazyBuilder {
+	return &LazyBuilder{_lazybuild_name: name, owner: p}
 }
 
 // Add 添加一个延迟执行的任务。
@@ -67,6 +75,7 @@ func (l *LazyBuilder) Build() {
 
 	defer func() {
 		if r := recover(); r != nil {
+			l.owner.RecordCompileDiagnostic("internal", "", fmt.Sprintf("lazy builder %s: %v", l._lazybuild_name, r))
 			log.Errorf("lazy builder panic: name=%s panic=%v", l._lazybuild_name, r)
 			utils.PrintCurrentGoroutineRuntimeStack()
 		}
@@ -88,10 +97,11 @@ func (l *LazyBuilder) hasPending() bool {
 	return len(l.tasks) > 0
 }
 
-func (p *Program) drainLazyBuilders() {
+func (p *Program) drainLazyBuilders(checkpoint func()) {
 	if p == nil {
 		return
 	}
+	ownedOnly := p.deferMethodBuildOnLookup()
 	for {
 		progressed := false
 		if p.Blueprint != nil {
@@ -99,23 +109,32 @@ func (p *Program) drainLazyBuilders() {
 			sort.Strings(keys)
 			for _, key := range keys {
 				bp, ok := p.Blueprint.Get(key)
-				if !ok || bp == nil || !bp.hasPending() {
+				if !ok || bp == nil || (ownedOnly && !bp.LazyBuilder.ownedBy(p)) || !bp.hasPending() {
 					continue
 				}
 				p.runLazyBuilder(bp.LazyBuilder, bp.Range)
 				progressed = true
 			}
 		}
-		p.forEachFunction(func(fun *Function) {
+		p.walkFunctions(ownedOnly, func(fun *Function) {
 			if fun == nil || !fun.hasPending() {
 				return
 			}
 			p.runLazyBuilder(fun.LazyBuilder, fun.GetRange())
+			if checkpoint != nil {
+				checkpoint()
+			}
 			progressed = true
 		})
 		if !progressed {
 			break
 		}
+	}
+	// The fixed-point walk above includes every magic, static and
+	// instance method. Replaying methods on imported blueprints here
+	// would execute foreign bodies outside their owning worker.
+	if ownedOnly {
+		return
 	}
 	if p.Blueprint != nil {
 		keys := p.Blueprint.Keys()
@@ -243,7 +262,10 @@ func (p *Program) LazyBuildCurrentProgram() {
 	drainProgramLazy(p)
 }
 
-func drainProgramLazy(p *Program) {
+func drainProgramLazy(p *Program) { p.LazyBuildWithCheckpoint(nil) }
+
+// LazyBuildWithCheckpoint invokes checkpoint between completed top-level builds.
+func (p *Program) LazyBuildWithCheckpoint(checkpoint func()) {
 	if p == nil {
 		return
 	}
@@ -254,7 +276,7 @@ func drainProgramLazy(p *Program) {
 	// this Program; they only read imported values and replace instructions.
 	p.lazyDrainMu.Lock()
 	defer p.lazyDrainMu.Unlock()
-	p.drainLazyBuilders()
+	p.drainLazyBuilders(checkpoint)
 	p.drainImportRepairs()
 }
 
@@ -317,14 +339,26 @@ func (p *Program) finalizeImportRepairs() {
 }
 
 func (p *Program) forEachFunction(fn func(*Function)) {
+	p.walkFunctions(false, fn)
+}
+
+// Unbound builders (e.g. synthetic instructions) belong to the local walk.
+func (l *LazyBuilder) ownedBy(p *Program) bool { return l == nil || l.owner == nil || l.owner == p }
+
+func (p *Program) walkFunctions(ownedOnly bool, fn func(*Function)) {
 	if p == nil || fn == nil || p.Funcs == nil {
 		return
 	}
 	visited := make(map[*Function]struct{})
 	var stack []*Function
+	// Imported blueprints refer to live functions in another library.
+	// Never inspect their children or execute their builders on this worker.
+	owned := func(f *Function) bool {
+		return f != nil && (!ownedOnly || f.LazyBuilder.ownedBy(p))
+	}
 	for _, key := range p.Funcs.Keys() {
 		fun, ok := p.Funcs.Get(key)
-		if !ok || fun == nil {
+		if !ok || !owned(fun) {
 			continue
 		}
 		stack = append(stack, fun)
@@ -332,24 +366,24 @@ func (p *Program) forEachFunction(fn func(*Function)) {
 	if p.Blueprint != nil {
 		for _, key := range p.Blueprint.Keys() {
 			bp, ok := p.Blueprint.Get(key)
-			if !ok || bp == nil {
+			if !ok || bp == nil || (ownedOnly && !bp.LazyBuilder.ownedBy(p)) {
 				continue
 			}
 			if bp.MagicMethod != nil {
 				bp.MagicMethod.ForEach(func(_ BlueprintMagicMethodKind, value Value) bool {
-					if fun, ok := ToFunction(value); ok && fun != nil {
+					if fun, ok := ToFunction(value); ok && owned(fun) {
 						stack = append(stack, fun)
 					}
 					return true
 				})
 			}
 			for _, fun := range bp.NormalMethod {
-				if fun != nil {
+				if owned(fun) {
 					stack = append(stack, fun)
 				}
 			}
 			for _, fun := range bp.StaticMethod {
-				if fun != nil {
+				if owned(fun) {
 					stack = append(stack, fun)
 				}
 			}
@@ -375,7 +409,7 @@ func (p *Program) forEachFunction(fn func(*Function)) {
 			if !ok || childValue == nil {
 				continue
 			}
-			if childFunc, ok := ToFunction(childValue); ok && childFunc != nil {
+			if childFunc, ok := ToFunction(childValue); ok && owned(childFunc) {
 				children = append(children, childFunc)
 			}
 		}
@@ -388,6 +422,7 @@ func (p *Program) forEachFunction(fn func(*Function)) {
 // counters. Names order synthetic/range-less declarations; IDs are never keys.
 // Keys are computed once: the comparison used to reload every function range.
 type lazyFunctionOrderKey struct {
+	initialize bool
 	path       string
 	start, end int
 	name       string
@@ -397,7 +432,7 @@ func lazyFunctionOrderKeyOf(f *Function) lazyFunctionOrderKey {
 	if f == nil {
 		return lazyFunctionOrderKey{}
 	}
-	key := lazyFunctionOrderKey{name: f.GetName()}
+	key := lazyFunctionOrderKey{name: f.GetName(), initialize: f.Initializer}
 	if r := f.GetRange(); r != nil {
 		key.start, key.end = r.GetStartOffset(), r.GetEndOffset()
 		if editor := r.GetEditor(); editor != nil {
@@ -418,6 +453,11 @@ func sortLazyFunctionStack(functions []*Function) {
 	}
 	sort.SliceStable(ordered, func(i, j int) bool {
 		a, b := ordered[i].key, ordered[j].key
+		// This is a stack. Publish package initialization in source order
+		// before ordinary bodies take their entry snapshots.
+		if a.initialize != b.initialize {
+			return !a.initialize
+		}
 		if a.path != b.path {
 			return a.path > b.path
 		}

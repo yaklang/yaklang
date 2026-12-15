@@ -32,6 +32,11 @@ func (p *Program) SetExportValue(name string, v Value) {
 		return
 	}
 	p.initConcurrentMaps()
+	// The import registry exports a live value to later compilation units.
+	// Keep that same object in the cache when its members can still change.
+	if object, ok := v.(*Make); ok && object != nil {
+		object.declarationContainer.Store(true)
+	}
 	p.ExportValue.Set(name, v)
 }
 

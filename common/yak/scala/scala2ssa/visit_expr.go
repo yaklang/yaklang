@@ -3,6 +3,8 @@ package scala2ssa
 import (
 	"strconv"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	scalaparser "github.com/yaklang/yaklang/common/yak/scala/parser"
 	"github.com/yaklang/yaklang/common/yak/ssa"
@@ -75,40 +77,118 @@ func (b *singleFileBuilder) visitInfixExpr(raw scalaparser.IInfixExprContext) ss
 	if len(infix.AllInfixExpr()) == 0 {
 		return b.visitPrefixExpr(infix.PrefixExpr())
 	}
-	op := "+"
-	if infix.Id() != nil {
-		op = infix.Id().GetText()
+	// The grammar puts every infix identifier at the same precedence.
+	// Reassociate its left spine, keeping parentheses, match, and colon
+	// arguments intact. Delay evaluation so && and || still short-circuit.
+	if infix.InfixExpr(1) == nil || infix.Id() == nil {
+		return b.visitInfixExpr(infix.InfixExpr(0))
 	}
-	switch op {
-	case "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=":
-		if len(infix.AllInfixExpr()) == 2 {
-			if base, key := b.indexedTarget(infix.InfixExpr(0)); base != nil && key != nil {
-				current := b.indexed.Read(b.FunctionBuilder, base, key)
-				right := b.visitInfixExpr(infix.InfixExpr(1))
-				result := b.EmitBinOp(scalaBinaryOpcode(strings.TrimSuffix(op, "=")), current, right)
-				b.indexed.Write(b.FunctionBuilder, base, key, result)
-				return result
+	var chain []scalaparser.IInfixExprContext
+	for raw != nil && raw.Id() != nil && raw.InfixExpr(1) != nil {
+		chain = append(chain, raw)
+		raw = raw.InfixExpr(0)
+	}
+	type term struct {
+		node scalaparser.IInfixExprContext
+		eval func() ssa.Value
+	}
+	operand := func(expr scalaparser.IInfixExprContext) term {
+		return term{node: expr, eval: func() ssa.Value { return b.visitInfixExpr(expr) }}
+	}
+	operands := []term{operand(raw)}
+	var operators []string
+	reduce := func() {
+		n := len(operators) - 1
+		if operators[n] == "::" {
+			for n > 0 && operators[n-1] == "::" {
+				n--
 			}
+			terms := append([]term(nil), operands[n:]...)
+			operators = operators[:n]
+			operands = operands[:n+1]
+			operands[n] = term{eval: func() ssa.Value {
+				// Operands are evaluated left to right before invoking methods
+				// on their right-hand receivers.
+				heads := make(ssa.Values, len(terms)-1)
+				for i := range heads {
+					heads[i] = terms[i].eval()
+				}
+				return b.prependList(heads, terms[len(heads)].eval())
+			}}
+			return
 		}
+		op, l, r := operators[n], operands[n], operands[n+1]
+		operators = operators[:n]
+		operands = operands[:n+1]
+		operands[n] = term{eval: func() ssa.Value {
+			if op == "&&" || op == "||" {
+				return b.BuildShortCircuit(l.eval, r.eval, op == "&&")
+			}
+			if l.node != nil && scalaPrecedence(op) == 0 {
+				if base, key := b.indexedTarget(l.node); base != nil && key != nil {
+					current := b.indexed.ReadSlice(b.FunctionBuilder, base, key)
+					result := b.EmitBinOp(scalaBinaryOpcode(strings.TrimSuffix(op, "=")), current, r.eval())
+					b.indexed.Write(b.FunctionBuilder, base, key, result)
+					return result
+				}
+			}
+			left, right := l.eval(), r.eval()
+			if op == "->" {
+				return b.tupleValues(ssa.Values{left, right})
+			}
+			return b.EmitBinOp(scalaBinaryOpcode(op), left, right)
+		}}
 	}
-	if len(infix.AllInfixExpr()) > 1 && (op == "&&" || op == "||") {
-		left := infix.InfixExpr(0)
-		right := infix.InfixExpr(1)
-		return b.BuildShortCircuit(
-			func() ssa.Value { return b.visitInfixExpr(left) },
-			func() ssa.Value { return b.visitInfixExpr(right) },
-			op == "&&",
-		)
+	for i := len(chain) - 1; i >= 0; i-- {
+		op := chain[i].Id().GetText()
+		for len(operators) > 0 {
+			prev := operators[len(operators)-1]
+			prior, next := scalaPrecedence(prev), scalaPrecedence(op)
+			if prior < next || prior == next && strings.HasSuffix(op, ":") {
+				break
+			}
+			reduce()
+		}
+		operators = append(operators, op)
+		operands = append(operands, operand(chain[i].InfixExpr(1)))
 	}
-	left := b.visitInfixExpr(infix.InfixExpr(0))
-	if len(infix.AllInfixExpr()) == 1 {
-		return left
+	for len(operators) > 0 {
+		reduce()
 	}
-	right := b.visitInfixExpr(infix.InfixExpr(1))
-	if op == "::" || op == ":::" || op == "++" || op == "+:" || op == ":+" {
-		op = "+"
+	return operands[0].eval()
+}
+
+// Scala assigns precedence by the leading character except for assignments.
+func scalaPrecedence(op string) int {
+	switch op {
+	case "+=", "-=", "*=", "/=", "%=", "&=", "|=", "^=", "<<=", ">>=", ">>>=":
+		return 0
+	case "":
+		return 1
 	}
-	return b.EmitBinOp(scalaBinaryOpcode(op), left, right)
+	switch op[0] {
+	case '|':
+		return 2
+	case '^':
+		return 3
+	case '&':
+		return 4
+	case '=', '!':
+		return 5
+	case '<', '>':
+		return 6
+	case ':':
+		return 7
+	case '+', '-':
+		return 8
+	case '*', '/', '%':
+		return 9
+	}
+	r, _ := utf8.DecodeRuneInString(op)
+	if unicode.IsLetter(r) || r == '_' || r == '$' || r == '`' {
+		return 1
+	}
+	return 10
 }
 
 func (b *singleFileBuilder) visitPrefixExpr(raw scalaparser.IPrefixExprContext) ssa.Value {
@@ -142,7 +222,16 @@ func (b *singleFileBuilder) visitSimpleExpr(raw scalaparser.ISimpleExprContext) 
 }
 
 func (b *singleFileBuilder) visitSimpleExprParts(primary scalaparser.ISimpleExprPrimaryContext, suffixes []scalaparser.ISimpleExprSuffixContext) ssa.Value {
-	value := b.visitSimpleExprPrimary(primary)
+	var value ssa.Value
+	name, n := b.templatePath(primary, suffixes)
+	rest := suffixes[n:]
+	if v, k := b.caseClassApplication(name, rest); v != nil {
+		value, suffixes = v, rest[k:]
+	} else if m := b.methodTarget(name, rest); m.fn != nil {
+		value, suffixes = b.lowerMethodCall(m, nil, rest)
+	} else {
+		value = b.visitSimpleExprPrimary(primary)
+	}
 	for i := 0; i < len(suffixes); i++ {
 		suffix, ok := suffixes[i].(*scalaparser.SimpleExprSuffixContext)
 		if !ok || suffix == nil {
@@ -160,22 +249,27 @@ func (b *singleFileBuilder) visitSimpleExprParts(primary scalaparser.ISimpleExpr
 					continue
 				}
 			}
+			if m, ok := b.instanceMethod(value, name, suffixes[i+1:]); ok {
+				var tail []scalaparser.ISimpleExprSuffixContext
+				value, tail = b.lowerMethodCall(m, value, suffixes[i+1:])
+				i = len(suffixes) - len(tail) - 1
+				continue
+			}
 			if value != nil && value.GetName() == "this" {
 				if field := b.ReadValue(name); field != nil {
 					value = field
 					continue
 				}
 			}
-			key := b.EmitConstInst(name)
-			value = b.ReadMemberCallValue(value, key)
+			value = b.selectMember(value, name)
 		case suffix.MatchClause() != nil:
 			value = b.visitMatchClause(value, suffix.MatchClause())
-		case suffix.TypeArgs() != nil:
+		case suffix.TypeArgs() != nil || suffix.NamedTypeArgs() != nil:
 			// type arguments only affect asInstanceOf, handled above
 		case suffix.ArgumentExprs() != nil:
 			args := b.visitArgumentExprs(suffix.ArgumentExprs())
-			if len(args) == 1 && b.indexed.Contains(value) {
-				value = b.indexed.Read(b.FunctionBuilder, value, args[0])
+			if len(args) == 1 && b.indexedValue(value) {
+				value = b.indexed.ReadSlice(b.FunctionBuilder, value, args[0])
 			} else {
 				value = b.applyCall(value, args)
 			}
@@ -197,15 +291,33 @@ func (b *singleFileBuilder) applyCall(callee ssa.Value, args []ssa.Value) ssa.Va
 	if call == nil {
 		return nil
 	}
+	if result := b.yieldDefault(callee, args); result != nil {
+		return result
+	}
+	if m, name, mutable := b.indexed.MapMethod(callee); m != nil {
+		if value := b.mapCall(call, m, name, mutable, args); value != nil {
+			return value
+		}
+		return call
+	}
 	if element := b.indexed.Accessor(b.FunctionBuilder, callee, args, "apply", "update"); element != nil {
 		return element
 	}
-	if callee == nil || callee.GetOpcode() != ssa.SSAOpcodeUndefined || callee.IsMember() {
+	if callee == nil || callee.GetOpcode() != ssa.SSAOpcodeUndefined {
 		return call
 	}
-	switch callee.GetName() {
-	case "Array", "List", "Vector", "Seq", "IndexedSeq":
-		b.indexed.Bind(b.FunctionBuilder, call, args, true)
+	companion := callee
+	if callee.IsMember() {
+		if pair, ok := ssa.GetLatestObjectKeyPair(callee); ok && ssa.GetKeyString(pair.Key) == "apply" {
+			companion = pair.Object
+		}
+	}
+	if name := sequenceCompanion(companion); name != "" {
+		b.bindSequence(call, name, args)
+		return call
+	}
+	if callee.IsMember() || callee.GetName() == "Map" || b.selectors != nil {
+		b.bindMap(call, callee, args)
 	}
 	return call
 }
@@ -216,17 +328,22 @@ func (b *singleFileBuilder) visitSimpleExprPrimary(raw scalaparser.ISimpleExprPr
 		return b.EmitConstInstNil()
 	}
 	switch {
+	case simple.NEW() != nil && len(simple.AllConstrApp()) > 0:
+		return b.newInstance(simple.ConstrApp(0))
 	case simple.SimpleRef() != nil:
 		return b.visitSimpleRef(simple.SimpleRef())
 	case simple.Literal() != nil:
 		return b.visitLiteral(simple.Literal())
 	case simple.ExprsInParens() != nil:
 		if values, ok := simple.ExprsInParens().(*scalaparser.ExprsInParensContext); ok && values != nil && len(values.AllExprInParens()) > 0 {
+			if items := values.AllExprInParens(); len(items) > 1 {
+				return b.tuple(items)
+			}
 			return b.visitExprInParens(values.ExprInParens(0))
 		}
 	case simple.BlockExpr() != nil:
 		if block, ok := simple.BlockExpr().(*scalaparser.BlockExprContext); ok && block != nil && block.Block() != nil {
-			return b.visitBlockResult(block.Block())
+			return b.blockValue(block.Block())
 		}
 	}
 	return b.EmitConstInstNil()
@@ -249,8 +366,7 @@ func (b *singleFileBuilder) visitSimpleRef(raw scalaparser.ISimpleRefContext) ss
 	}
 	value := b.ReadValue(ids[0].GetText())
 	for i := 1; i < len(ids); i++ {
-		key := b.EmitConstInst(ids[i].GetText())
-		value = b.ReadMemberCallValue(value, key)
+		value = b.selectMember(value, ids[i].GetText())
 	}
 	return value
 }
@@ -310,46 +426,27 @@ func (b *singleFileBuilder) visitLiteral(raw scalaparser.ILiteralContext) ssa.Va
 	if literal.NullLiteral() != nil {
 		return b.EmitConstInstNil()
 	}
-	if literal.InterpolatedStringLiteral() != nil {
-		text := strings.Trim(literal.InterpolatedStringLiteral().GetText(), "\"")
-		return b.EmitConstInst(text)
+	if node := literal.InterpolatedStringLiteral(); node != nil {
+		defer b.SetRange(literal)()
+		return b.interpolate(node.GetSymbol())
 	}
-	if literal.SimpleLiteral() == nil {
-		return b.EmitConstInstNil()
-	}
-	simple, ok := literal.SimpleLiteral().(*scalaparser.SimpleLiteralContext)
-	if !ok || simple == nil {
-		return b.EmitConstInstNil()
-	}
-	negative := simple.Negation() != nil
-	switch {
-	case simple.IntegerLiteral() != nil:
-		text := strings.ReplaceAll(simple.IntegerLiteral().GetText(), "_", "")
-		if strings.HasSuffix(text, "L") || strings.HasSuffix(text, "l") {
-			text = text[:len(text)-1]
-		}
-		if value, err := strconv.ParseInt(text, 0, 64); err == nil {
-			if negative {
-				value = -value
-			}
-			return b.EmitConstInst(value)
-		}
-	case simple.FloatingPointLiteral() != nil:
-		text := strings.ReplaceAll(simple.FloatingPointLiteral().GetText(), "_", "")
-		if value, err := strconv.ParseFloat(text, 64); err == nil {
-			if negative {
-				value = -value
-			}
-			return b.EmitConstInst(value)
-		}
-	case simple.BooleanLiteral() != nil:
-		return b.EmitConstInst(simple.BooleanLiteral().GetText() == "true")
-	case simple.CharacterLiteral() != nil:
-		return b.EmitConstInst(strings.Trim(simple.CharacterLiteral().GetText(), "'"))
-	case simple.StringLiteral() != nil:
-		return b.EmitConstInst(strings.Trim(simple.StringLiteral().GetText(), "\""))
+	if value := b.scalaSimpleLiteralValue(literal.SimpleLiteral()); value != nil {
+		return value
 	}
 	return b.EmitConstInstNil()
+}
+
+// Remove the delimiters exactly once. Scala permits extra quotes before
+// the final triple delimiter, and these quotes are part of the value.
+func scalaStringBody(text string) string {
+	width := 1
+	if strings.HasPrefix(text, "\"\"\"") {
+		width = 3
+	}
+	if len(text) < 2*width {
+		return text
+	}
+	return text[width : len(text)-width]
 }
 
 func scalaTypeFromText(text string) ssa.Type {
@@ -383,15 +480,46 @@ func (b *singleFileBuilder) visitBlockExprValue(raw scalaparser.IBlockExprContex
 		return nil
 	}
 	if expr.Block() != nil {
-		return b.visitBlockResult(expr.Block())
+		return b.blockValue(expr.Block())
 	}
 	return b.EmitConstInstNil()
 }
 
-func (b *singleFileBuilder) visitLambdaBlockResult(result *scalaparser.BlockResultContext) ssa.Value {
-	if result == nil || result.Block() == nil {
-		return nil
+// A nested lexical block introduces bindings but still yields the value
+// of its last expression. A function body already has its own SSA scope.
+func (b *singleFileBuilder) blockValue(block scalaparser.IBlockContext) ssa.Value {
+	if b.blockDepth == 0 {
+		return b.visitBlockResult(block)
 	}
+	for _, stmt := range block.AllBlockStat() {
+		if stmt.Def_() != nil {
+			var result ssa.Value
+			b.BuildSyntaxBlock(func() { result = b.visitBlockResult(block) })
+			return result
+		}
+	}
+	return b.visitBlockResult(block)
+}
+
+func (b *singleFileBuilder) lambda(params scalaparser.IFunParamsContext, body func() ssa.Value) ssa.Value {
+	var names []string
+	if bindings := params.Bindings(); bindings != nil {
+		for _, binding := range bindings.AllBinding() {
+			if binding.Id() != nil {
+				names = append(names, binding.Id().GetText())
+			} else {
+				names = append(names, "_")
+			}
+		}
+	} else if params.Id() != nil {
+		names = append(names, params.Id().GetText())
+	} else if params.USCORE() != nil {
+		names = append(names, "_")
+	}
+	return b.lambdaWithNames(names, body)
+}
+func (b *singleFileBuilder) lambdaWithNames(names []string, body func() ssa.Value) ssa.Value {
+	defer b.enterFunction()()
 	previousSuppress := b.suppressValueBlock
 	b.suppressValueBlock = false
 	defer func() { b.suppressValueBlock = previousSuppress }()
@@ -402,30 +530,10 @@ func (b *singleFileBuilder) visitLambdaBlockResult(result *scalaparser.BlockResu
 	b.FunctionBuilder = previous.PushFunction(fn)
 	b.SupportClosure = true
 	b.SetForceCapture(true)
-	if params := result.FunParams(); params != nil {
-		if p, ok := params.(*scalaparser.FunParamsContext); ok && p != nil {
-			if p.Bindings() != nil {
-				if bindings, ok := p.Bindings().(*scalaparser.BindingsContext); ok && bindings != nil {
-					for _, rawBinding := range bindings.AllBinding() {
-						binding, ok := rawBinding.(*scalaparser.BindingContext)
-						if !ok || binding == nil {
-							continue
-						}
-						if binding.USCORE() != nil {
-							b.NewParam("_")
-						} else if binding.Id() != nil {
-							b.NewParam(binding.Id().GetText())
-						}
-					}
-				}
-			} else if p.USCORE() != nil {
-				b.NewParam("_")
-			} else if p.Id() != nil {
-				b.NewParam(p.Id().GetText())
-			}
-		}
+	for _, name := range names {
+		b.NewParam(name)
 	}
-	if value := b.visitBlockResult(result.Block()); value != nil {
+	if value := body(); value != nil {
 		b.EmitReturn([]ssa.Value{value})
 	}
 	b.Finish()
@@ -437,7 +545,7 @@ func (b *singleFileBuilder) visitLambdaBlockResult(result *scalaparser.BlockResu
 }
 
 func (b *singleFileBuilder) visitMatchClause(subject ssa.Value, raw scalaparser.IMatchClauseContext) ssa.Value {
-	// TODO(ssa-scala): extractor/case-class/tuple patterns and match exhaustiveness are not modeled.
+	// TODO(ssa-scala): user-defined extractors and match exhaustiveness are not modeled.
 	clause, ok := raw.(*scalaparser.MatchClauseContext)
 	if !ok || clause == nil || clause.CaseClauses() == nil {
 		return b.EmitConstInstNil()
@@ -455,162 +563,30 @@ func (b *singleFileBuilder) visitMatchClause(subject ssa.Value, raw scalaparser.
 		if !ok || caseClause == nil {
 			continue
 		}
-		condition, bindings := b.scalaPatternCondition(subject, caseClause.Pattern())
-		guard := caseClause.Guard_()
-		body := caseClause.Block()
-		cases = append(cases, ssa.MatchCase{
-			Condition: func() ssa.Value {
-				for _, name := range bindings {
-					b.AssignVariable(b.CreateVariable(name), subject)
-				}
-				result := condition
-				if result == nil {
-					result = b.EmitConstInst(true)
-				}
-				if guard != nil {
-					if guardCtx, ok := guard.(*scalaparser.Guard_Context); ok && guardCtx.PostfixExpr() != nil {
-						if value := b.visitPostfixExpr(guardCtx.PostfixExpr()); value != nil {
-							result = b.EmitBinOp(ssa.OpAnd, result, value)
-						}
-					}
-				}
-				return result
-			},
-			Body: func() ssa.Value {
-				if body == nil {
-					return b.EmitConstInstNil()
-				}
-				return b.visitBlockResult(body)
-			},
-		})
+		var guard func() ssa.Value
+		if g, ok := caseClause.Guard_().(*scalaparser.Guard_Context); ok && g != nil && g.PostfixExpr() != nil {
+			guard = func() ssa.Value { return b.visitPostfixExpr(g.PostfixExpr()) }
+		}
+		cases = append(cases, b.NewBindingCase(func() (ssa.Value, []ssa.PatternBinding) {
+			return b.scalaPatternCondition(subject, caseClause.Pattern())
+		}, guard, func() ssa.Value {
+			body := caseClause.Block()
+			if body == nil {
+				return b.EmitConstInstNil()
+			}
+			return b.visitBlockResult(body)
+		}))
 	}
 	return b.BuildMatchValue(cases, nil)
 }
 
-func (b *singleFileBuilder) scalaPatternCondition(subject ssa.Value, raw scalaparser.IPatternContext) (ssa.Value, []string) {
-	pattern, ok := raw.(*scalaparser.PatternContext)
-	if !ok || pattern == nil || len(pattern.AllPattern1()) == 0 {
-		return b.EmitConstInst(true), nil
-	}
-	var result ssa.Value
-	var bindings []string
-	for _, rawPart := range pattern.AllPattern1() {
-		part, ok := rawPart.(*scalaparser.Pattern1Context)
-		if !ok || part == nil {
-			continue
-		}
-		condition, names := b.scalaPattern1Condition(subject, part)
-		bindings = append(bindings, names...)
-		if result == nil {
-			result = condition
-		} else {
-			result = b.EmitBinOp(ssa.OpOr, result, condition)
-		}
-	}
-	if result == nil {
-		result = b.EmitConstInst(true)
-	}
-	return result, bindings
-}
-
-func (b *singleFileBuilder) scalaPattern1Condition(subject ssa.Value, part *scalaparser.Pattern1Context) (ssa.Value, []string) {
-	if part.SimpleLiteral() != nil {
-		if value := b.scalaSimpleLiteralValue(part.SimpleLiteral()); value != nil {
-			return b.EmitBinOp(ssa.OpEq, subject, value), nil
-		}
-		return b.EmitConstInst(true), nil
-	}
-	if part.PatVar() != nil {
-		variable, ok := part.PatVar().(*scalaparser.PatVarContext)
-		if !ok || variable == nil {
-			return b.EmitConstInst(true), nil
-		}
-		name := "_"
-		if variable.Varid() != nil {
-			name = variable.Varid().GetText()
-		}
-		if name == "_" {
-			return b.EmitConstInst(true), nil
-		}
-		if part.COLON() != nil && part.RefinedType() != nil {
-			condition := b.emitScalaIsType(subject, part.RefinedType().GetText())
-			return condition, []string{name}
-		}
-		return b.EmitConstInst(true), []string{name}
-	}
-	if part.Pattern2() != nil {
-		return b.scalaPattern2Condition(subject, part.Pattern2())
-	}
-	return b.EmitConstInst(true), nil
-}
-
-func (b *singleFileBuilder) scalaPattern2Condition(subject ssa.Value, raw scalaparser.IPattern2Context) (ssa.Value, []string) {
-	pattern, ok := raw.(*scalaparser.Pattern2Context)
-	if !ok || pattern == nil {
-		return b.EmitConstInst(true), nil
-	}
-	if pattern.AT() != nil && pattern.Id() != nil {
-		return b.EmitConstInst(true), []string{pattern.Id().GetText()}
-	}
-	if pattern.InfixPattern() != nil {
-		return b.scalaSimplePatternCondition(subject, pattern.InfixPattern())
-	}
-	// TODO(ssa-scala): unsupported pattern forms (extractor/tuple/typed) become a catch-all arm.
-	return b.EmitConstInst(true), nil
-}
-
-func (b *singleFileBuilder) scalaSimplePatternCondition(subject ssa.Value, raw scalaparser.IInfixPatternContext) (ssa.Value, []string) {
-	infix, ok := raw.(*scalaparser.InfixPatternContext)
-	if !ok || infix == nil || len(infix.AllSimplePattern()) == 0 {
-		return b.EmitConstInst(true), nil
-	}
-	var result ssa.Value
-	var bindings []string
-	for _, rawSimple := range infix.AllSimplePattern() {
-		part, ok := rawSimple.(*scalaparser.SimplePatternContext)
-		if !ok || part == nil {
-			continue
-		}
-		condition, names := b.scalaSimplePatternOneCondition(subject, part)
-		bindings = append(bindings, names...)
-		if result == nil {
-			result = condition
-		} else {
-			result = b.EmitBinOp(ssa.OpOr, result, condition)
-		}
-	}
-	if result == nil {
-		result = b.EmitConstInst(true)
-	}
-	return result, bindings
-}
-
-func (b *singleFileBuilder) scalaSimplePatternOneCondition(subject ssa.Value, simple *scalaparser.SimplePatternContext) (ssa.Value, []string) {
-	if simple.Literal() != nil {
-		if value := b.visitLiteral(simple.Literal()); value != nil {
-			return b.EmitBinOp(ssa.OpEq, subject, value), nil
-		}
-		return b.EmitConstInst(true), nil
-	}
-	if simple.PatVar() != nil {
-		variable, ok := simple.PatVar().(*scalaparser.PatVarContext)
-		if !ok || variable == nil {
-			return b.EmitConstInst(true), nil
-		}
-		name := "_"
-		if variable.Varid() != nil {
-			name = variable.Varid().GetText()
-		}
-		if name == "_" {
-			return b.EmitConstInst(true), nil
-		}
-		return b.EmitConstInst(true), []string{name}
-	}
-	return b.EmitConstInst(true), nil
-}
-
 func (b *singleFileBuilder) emitScalaIsType(value ssa.Value, typeName string) ssa.Value {
-	// TODO(ssa-scala): type tests use a synthetic `is` call; no smart cast or erased-type check.
+	if want := primitiveName(typeName); want != "" {
+		if actual := primitiveName(b.shape(value).name); actual != "" {
+			return b.EmitConstInst(actual == want)
+		}
+	}
+	// Retain a dynamic test when erasure or the incoming value is unknown.
 	if value == nil {
 		value = b.EmitUndefined("value")
 	}
@@ -634,14 +610,18 @@ func (b *singleFileBuilder) scalaSimpleLiteralValue(raw scalaparser.ISimpleLiter
 	switch {
 	case simple.IntegerLiteral() != nil:
 		text := strings.ReplaceAll(simple.IntegerLiteral().GetText(), "_", "")
+		kind := "Int"
 		if strings.HasSuffix(text, "L") || strings.HasSuffix(text, "l") {
+			kind = "Long"
 			text = text[:len(text)-1]
 		}
 		if value, err := strconv.ParseInt(text, 0, 64); err == nil {
 			if negative {
 				value = -value
 			}
-			return b.EmitConstInst(value)
+			v := b.EmitConstInst(value)
+			b.recordShape(v, kind, false)
+			return v
 		}
 	case simple.FloatingPointLiteral() != nil:
 		text := strings.ReplaceAll(simple.FloatingPointLiteral().GetText(), "_", "")
@@ -656,7 +636,121 @@ func (b *singleFileBuilder) scalaSimpleLiteralValue(raw scalaparser.ISimpleLiter
 	case simple.CharacterLiteral() != nil:
 		return b.EmitConstInst(strings.Trim(simple.CharacterLiteral().GetText(), "'"))
 	case simple.StringLiteral() != nil:
-		return b.EmitConstInst(strings.Trim(simple.StringLiteral().GetText(), "\""))
+		return b.EmitConstInst(scalaStringBody(simple.StringLiteral().GetText()))
 	}
 	return nil
+}
+
+func (b *singleFileBuilder) bindMap(result, callee ssa.Value, args []ssa.Value) {
+	mutable := false
+	if callee.IsMember() {
+		pair, ok := ssa.GetLatestObjectKeyPair(callee)
+		if !ok {
+			return
+		}
+		key, ok := ssa.ToConstInst(pair.Key)
+		if !ok || !key.IsString() {
+			return
+		}
+		switch key.VarString() {
+		case "HashMap", "LinkedHashMap", "Map":
+		default:
+			return
+		}
+		mutable = ssa.UnresolvedPath(pair.Object, "scala", "collection", "mutable")
+		if !mutable && !ssa.UnresolvedPath(pair.Object, "scala", "collection", "immutable") {
+			return
+		}
+	} else {
+		path := b.lookupName(callee.GetName(), func(s string) bool { _, ok := scalaMapKind(s); return ok })
+		var ok bool
+		mutable, ok = scalaMapKind(path)
+		if !ok || !ssa.UnresolvedPath(callee, callee.GetName()) {
+			return
+		}
+	}
+	pairs := make([][2]ssa.Value, len(args))
+	for i, arg := range args {
+		if arg == nil || arg.GetType() == nil || arg.GetType().GetTypeKind() != ssa.TupleTypeKind {
+			return
+		}
+		key, ok := ssa.GetLatestMemberByKeyString(arg, "_1")
+		if !ok {
+			return
+		}
+		value, ok := ssa.GetLatestMemberByKeyString(arg, "_2")
+		if !ok {
+			return
+		}
+		if _, extra := ssa.GetLatestMemberByKeyString(arg, "_3"); extra {
+			return
+		}
+		// A Scala pair is immutable. After the factory call the tuple
+		// already has a user, so general member folding no longer applies.
+		if k, ok := ssa.ToConstInst(key); ok && k.ConstType == ssa.ConstTypeNormal && !k.IsExtern() {
+			key = b.EmitConstInst(k.GetRawValue())
+		}
+		pairs[i] = [2]ssa.Value{key, value}
+	}
+	b.indexed.BindMap(b.FunctionBuilder, result, pairs, mutable)
+}
+
+func scalaMapKind(s string) (mutable, known bool) {
+	switch s {
+	case "scala.collection.mutable.Map", "scala.collection.mutable.HashMap", "scala.collection.mutable.LinkedHashMap":
+		return true, true
+	case "Map", "scala.collection.immutable.Map", "scala.collection.immutable.HashMap":
+		return false, true
+	}
+	return false, false
+}
+
+func (b *singleFileBuilder) mapCall(call ssa.Value, m *ssa.KnownMap, name string, mutable bool, args []ssa.Value) ssa.Value {
+	switch {
+	case name == "apply" && len(args) == 1:
+		v, _ := m.Read(b.FunctionBuilder, args[0], nil)
+		return v
+	case name == "getOrElse" && len(args) == 2:
+		v, _ := m.Read(b.FunctionBuilder, args[0], args[1])
+		return v
+	case name == "clear" && mutable && len(args) == 0:
+		m.Clear(b.FunctionBuilder)
+	case name == "update" && mutable && len(args) == 2:
+		if _, ok := m.Put(b.FunctionBuilder, args[0], args[1]); !ok {
+			m.Invalidate()
+		}
+	case name == "get" && len(args) == 1, mutable && name == "put" && len(args) == 2, mutable && name == "remove" && len(args) == 1:
+		// These methods return an Option. put/remove return the old entry.
+		v, known := m.Lookup(b.FunctionBuilder, args[0])
+		if name == "put" {
+			if _, ok := m.Put(b.FunctionBuilder, args[0], args[1]); !ok {
+				m.Invalidate()
+			}
+		} else if name == "remove" {
+			if _, ok := m.Remove(b.FunctionBuilder, args[0]); !ok {
+				m.Invalidate()
+			}
+		}
+		if known || v != nil {
+			y := yieldValue{element: v, count: uncertain}
+			if known {
+				y.count = countOf(v != nil)
+			}
+			if b.yields == nil {
+				b.yields = make(map[int64]yieldValue)
+			}
+			b.yields[call.GetId()] = y
+		}
+	}
+	return nil
+}
+
+// A sequence returned by another function has an indexable type,
+// even if this expression was not its original factory invocation.
+func (b *singleFileBuilder) indexedValue(v ssa.Value) bool {
+	return b.indexed.Contains(v) || b.sequenceValue(v)
+}
+
+func (b *singleFileBuilder) sequenceValue(v ssa.Value) bool {
+	return v != nil && (v.GetType() != nil && v.GetType().GetTypeKind() == ssa.SliceTypeKind || sequenceType(b.parameterTypes[v.GetId()]))
 }

@@ -66,28 +66,31 @@ func (b *FunctionBuilder) BuildLuaLogical(left Value, right func() Value, isAnd 
 	if b == nil || b.CurrentBlock == nil {
 		return nil
 	}
-	name := fmt.Sprintf("__lua_logical_%d", shortCircuitSeq.Add(1))
 	if left == nil {
 		left = b.EmitConstInstNil()
 	}
+	// Keep the literal independent of the lowering temporary. Assigning
+	// it to the temporary gives it an apparent mutable binding even when
+	// no join is needed.
+	if c, ok := ReachingConstant(left); ok {
+		truth := c.GetRawValue() != nil
+		if v, ok := c.GetRawValue().(bool); ok {
+			truth = v
+		}
+		// Only nil and false are false in Lua, including when the other
+		// operand is numeric zero or the empty string.
+		if truth == isAnd {
+			return right()
+		}
+		return left
+	}
+	name := fmt.Sprintf("__lua_logical_%d", shortCircuitSeq.Add(1))
 	b.AssignVariable(b.CreateLocalVariable(name), left)
 	assign := func(value Value) {
 		if value == nil {
 			value = b.EmitConstInstNil()
 		}
 		b.AssignVariable(b.CreateVariable(name), value)
-	}
-	if constant, ok := ToConstInst(left); ok && constant.IsBoolean() {
-		if isAnd {
-			if !constant.Boolean() {
-				return constant
-			}
-			return right()
-		}
-		if constant.Boolean() {
-			return constant
-		}
-		return right()
 	}
 	ifBuilder := b.CreateIfBuilder()
 	ifBuilder.SetCondition(func() Value { return b.ReadValue(name) }, func() {

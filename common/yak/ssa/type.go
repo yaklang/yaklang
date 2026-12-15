@@ -1,6 +1,7 @@
 package ssa
 
 import (
+	"crypto/sha256"
 	"fmt"
 	"reflect"
 	"strings"
@@ -15,6 +16,10 @@ import (
 const MAXTypeCompareDepth = 10
 
 func typeEqualEx(t1, t2 Type, depth int) bool {
+	// An incomplete aggregate may not have inferred an element type yet.
+	if utils.IsNil(t1) || utils.IsNil(t2) {
+		return false
+	}
 	t1kind := t1.GetTypeKind()
 	t2kind := t2.GetTypeKind()
 	if depth == MAXTYPELEVEL {
@@ -915,6 +920,28 @@ func (a *AliasType) GetTypeKind() TypeKind {
 	return AliasTypeKind
 }
 
+// UnderlyingObjectType peels aliases without following object members.
+// A named recursive pointer or an unresolved alias cycle has no reachable
+// object along that chain. Do not mistake it for an embedded struct.
+func UnderlyingObjectType(typ Type) *ObjectType {
+	seen := make(map[*AliasType]struct{})
+	for {
+		a, ok := typ.(*AliasType)
+		if !ok {
+			obj, _ := ToObjectType(typ)
+			return obj
+		}
+		if a == nil {
+			return nil
+		}
+		if _, cycle := seen[a]; cycle {
+			return nil
+		}
+		seen[a] = struct{}{}
+		typ = a.GetType()
+	}
+}
+
 func (a *AliasType) GetType() Type {
 	return a.elem
 }
@@ -1155,13 +1182,20 @@ func (i *ObjectType) GetKeybyName(key string) Value {
 }
 
 func NewObjectType() *ObjectType {
+	return newObjectType(0)
+}
+
+func newObjectType(fields int) *ObjectType {
+	// A literal gives an upper bound on distinct keys. Limit the initial
+	// reservation for duplicate keys and untrusted size hints.
+	fields = min(max(fields, 0), 4096)
 	return &ObjectType{
 		baseType:   NewBaseType(),
 		Kind:       ObjectTypeKind,
-		Keys:       make([]Value, 0),
-		keymap:     make(map[string]int),
-		keyTypes:   make([]Type, 0),
-		FieldTypes: make([]Type, 0),
+		Keys:       make([]Value, 0, fields),
+		keymap:     make(map[string]int, fields),
+		keyTypes:   make([]Type, 0, fields),
+		FieldTypes: make([]Type, 0, fields),
 
 		AnonymousField: map[string]*ObjectType{},
 	}
@@ -1525,15 +1559,22 @@ func (f *FunctionType) LiveParameterMembers() []*ParameterMember {
 	if f == nil {
 		return nil
 	}
-	if f.ParameterMember != nil {
+	owner := f.This
+	if owner == nil {
 		return f.ParameterMember
 	}
-	if f.This == nil || len(f.This.ParameterMembers) == 0 {
+	owner.typeMu.RLock()
+	cached, ids := f.ParameterMember, owner.ParameterMembers
+	owner.typeMu.RUnlock()
+	if cached != nil {
+		return cached
+	}
+	if len(ids) == 0 {
 		return nil
 	}
-	out := make([]*ParameterMember, 0, len(f.This.ParameterMembers))
-	for _, id := range f.This.ParameterMembers {
-		inst, ok := f.This.GetValueById(id)
+	out := make([]*ParameterMember, 0, len(ids))
+	for _, id := range ids {
+		inst, ok := owner.GetValueById(id)
 		if !ok || utils.IsNil(inst) {
 			continue
 		}
@@ -1555,10 +1596,23 @@ func (f *FunctionType) setMethodBinding(isMethod bool, obj Type) {
 	}
 	f.receiverMu.Lock()
 	defer f.receiverMu.Unlock()
-	f.IsMethod = isMethod
+	if f.IsMethod != isMethod {
+		f.IsMethod = isMethod
+	}
 	if f.ObjectType == nil {
 		f.ObjectType = obj
 	}
+}
+
+// HasReceiver reads the method flag under the same lock as binding.
+// A lookup can publish a receiver concurrently through an imported type.
+func (f *FunctionType) HasReceiver() bool {
+	if f == nil {
+		return false
+	}
+	f.receiverMu.RLock()
+	defer f.receiverMu.RUnlock()
+	return f.IsMethod
 }
 
 func (f *FunctionType) boundReceiver() Type {
@@ -1977,59 +2031,74 @@ func (c *OrType) AddFullTypeName(name string) {
 	c.fullTypeName.add(name)
 }
 
-func (c *OrType) GetTypeKind() TypeKind {
-	// var typ Type
+func (c *OrType) GetTypeKind() TypeKind { return OrTypeKind }
 
-	// var checkAllTypes func(*OrType) bool
-	// checkAllTypes = func(or *OrType) bool {
-	// 	for _, t := range or.types {
-	// 		switch t := t.(type) {
-	// 		case *OrType:
-	// 			checkAllTypes(t)
-	// 		default:
-	// 			if typ == nil {
-	// 				typ = t
-	// 				continue
-	// 			}
-	// 			if typ.GetTypeKind() != t.GetTypeKind() {
-	// 				return false
-	// 			}
-	// 		}
-	// 	}
-	// 	return true
-	// }
-	// if checkAllTypes(c) {
-	// 	return typ.GetTypeKind()
-	// } else {
-	return OrTypeKind
-	// }
+// Primitive alternatives have value semantics even if independent
+// builders allocate separate types. Keep the first occurrence. A
+// declaration or a distinct numeric cast still denotes a separate type.
+// Classes and aggregates can gain fields later and use identity instead.
+type primitiveAlternatives struct {
+	plain     map[primitiveAlternative]struct{}
+	qualified map[[sha256.Size]byte]struct{}
+}
+type primitiveAlternative struct {
+	kind      TypeKind
+	name      string
+	floatCast bool
 }
 
-func (c *OrType) GetTypes() Types {
-	var rets Types
-	types := make(map[Type]bool)
+func (set *primitiveAlternatives) seen(typ Type) bool {
+	p, ok := typ.(*BasicType)
+	if !ok || p == nil || p.description == nil {
+		return false
+	}
+	if p.fullTypeName.generation() == 0 {
+		if set.plain == nil {
+			set.plain = make(map[primitiveAlternative]struct{})
+		}
+		k := primitiveAlternative{p.Kind, p.GetName(), p.floatCast}
+		_, seen := set.plain[k]
+		set.plain[k] = struct{}{}
+		return seen
+	}
+	if set.qualified == nil {
+		set.qualified = make(map[[sha256.Size]byte]struct{})
+	}
+	k := snapshotTypePersistence(p).fingerprint()
+	_, seen := set.qualified[k]
+	set.qualified[k] = struct{}{}
+	return seen
+}
 
-	var checkAllTypes func(*OrType)
-	checkAllTypes = func(or *OrType) {
-		for _, t := range or.types {
-			switch t := t.(type) {
-			case *OrType:
-				checkAllTypes(t)
-			default:
-				if _, ok := types[t]; ok {
-					return
-				}
-				types[t] = true
+// GetTypes walks alternatives in predecessor order. A join may share
+// entire branches with another join. Expand each node only once, skipping
+// repeated edges without skipping the rest of their siblings. Distinct
+// objects with identical display names can have different members.
+func (c *OrType) GetTypes() Types {
+	if c == nil {
+		return nil
+	}
+	out := make(Types, 0, len(c.types))
+	var primitives primitiveAlternatives
+	seen := make(map[Type]struct{})
+	var visit func(*OrType)
+	visit = func(node *OrType) {
+		for _, alt := range node.types {
+			if _, ok := seen[alt]; ok {
+				continue
+			}
+			seen[alt] = struct{}{}
+			if nested, ok := alt.(*OrType); ok {
+				visit(nested)
+				continue
+			}
+			if !primitives.seen(alt) {
+				out = append(out, alt)
 			}
 		}
 	}
-	checkAllTypes(c)
-	for t, _ := range types {
-		rets = append(rets, t)
-	}
-
-	return rets
-	// return c.types
+	visit(c)
+	return out
 }
 
 func NewOrType(types ...Type) Type {
@@ -2042,14 +2111,14 @@ func NewOrType(types ...Type) Type {
 	}
 }
 
-func (c OrType) String() string {
-	return strings.Join(lo.Map(c.types, func(t Type, _ int) string { return t.String() }), "|")
+func (c *OrType) String() string {
+	return (&typeStringer{}).format(c)
 }
 
-func (c OrType) PkgPathString() string {
-	return strings.Join(lo.Map(c.types, func(t Type, _ int) string { return t.PkgPathString() }), "|")
+func (c *OrType) PkgPathString() string {
+	return strings.Join(lo.Map(c.GetTypes(), func(t Type, _ int) string { return t.PkgPathString() }), "|")
 }
 
-func (c OrType) RawString() string {
-	return strings.Join(lo.Map(c.types, func(t Type, _ int) string { return t.RawString() }), "|")
+func (c *OrType) RawString() string {
+	return strings.Join(lo.Map(c.GetTypes(), func(t Type, _ int) string { return t.RawString() }), "|")
 }

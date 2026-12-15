@@ -2,6 +2,8 @@ package ssa
 
 import (
 	"errors"
+	"slices"
+	"strings"
 
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/utils/memedit"
@@ -37,6 +39,9 @@ func marshalInstruction(inst Instruction, irCode *ssadb.IrCode, reason utils.Evi
 		}
 	}
 
+	if a := inst.getAnInstruction(); a != nil {
+		a.observed.Store(true)
+	}
 	err := Instruction2IrCode(inst, irCode)
 	if err != nil {
 		log.Errorf("FitIRCode error: %s", err)
@@ -59,11 +64,20 @@ func Instruction2IrCode(inst Instruction, ir *ssadb.IrCode) error {
 	}
 
 	instruction2IrCode(inst, ir)
-	value2IrCode(inst, ir)
+	bindings, keepNames := value2IrCode(inst, ir)
 
 	function2IrCode(inst, ir)
 	basicBlock2IrCode(inst, ir)
-	ir.SetExtraInfo(marshalExtraInformation(inst))
+	extra := marshalExtraInformation(inst)
+	if len(bindings) > 0 {
+		extra["member_bindings"] = bindings
+	}
+	// The legacy variable column is comma-separated. Preserve exact keys
+	// when that encoding cannot keep their positions intact.
+	if keepNames {
+		extra["variable_names"] = []string(ir.Variable)
+	}
+	ir.SetExtraInfo(extra)
 	return nil
 }
 
@@ -225,7 +239,7 @@ func getIRCodeRange(prog *Program, ir *ssadb.IrCode) (*memedit.MemEditor, *memed
 	return editor, memedit.NewRangeFromOffsets(editor, startOff, endOff), nil
 }
 
-func value2IrCode(inst Instruction, ir *ssadb.IrCode) {
+func value2IrCode(inst Instruction, ir *ssadb.IrCode) (bindings []int64, keepNames bool) {
 	defer func() {
 		if msg := recover(); msg != nil {
 			log.Errorf("value2IrCode panic: %s", msg)
@@ -306,15 +320,36 @@ func value2IrCode(inst Instruction, ir *ssadb.IrCode) {
 			}
 		}
 	}
-	// variable
-
 	variable := anValue.getVariablesMap()
+	// Store positions into the ordered owner list, never extra graph IDs.
+	// Removed or replaced relations must not be resurrected on reload.
+	var byOwner map[ownerPairRecord]int
+	if len(ownerPairs) >= relationIndexBuildThreshold && variable.Len() > 1 {
+		byOwner = make(map[ownerPairRecord]int, len(ownerPairs))
+		for index, pair := range ownerPairs {
+			byOwner[pair] = index
+		}
+	}
 	ir.Variable = make(ssadb.StringSlice, 0, variable.Len())
 	variable.ForEach(func(i string, v *Variable) bool {
 		if v == nil || utils.IsNil(v.GetValue()) {
 			log.Debugf("skip variable %s with nil value when saving instruction id: %d", i, inst.GetId())
 			return true
 		}
+		if len(ownerPairs) > 0 {
+			pair := v.assignmentPair()
+			if pair.object > 0 && pair.key > 0 {
+				slot, ok := byOwner[pair]
+				if byOwner == nil {
+					slot = slices.Index(ownerPairs, pair)
+					ok = slot >= 0
+				}
+				if ok {
+					bindings = append(bindings, int64(len(ir.Variable)), int64(slot))
+				}
+			}
+		}
+		keepNames = keepNames || strings.Contains(i, ",") || i == ""
 		ir.Variable = append(ir.Variable, i)
 		return true
 	})
@@ -344,6 +379,7 @@ func value2IrCode(inst Instruction, ir *ssadb.IrCode) {
 			}
 		}
 	}
+	return bindings, keepNames
 }
 
 // irCodeConstText returns the rendered text and type tag a normal const has to
@@ -457,25 +493,9 @@ func (c *ProgramCache) valueFromIrCode(cache *ProgramCache, inst Instruction, ir
 	} else if ir.ObjectParent > 0 && ir.ObjectKey > 0 {
 		anValue.appendOwnerPairIDs(ir.ObjectParent, ir.ObjectKey)
 	}
-	// variable
-	progName := ""
-	if cache != nil && cache.program != nil {
-		progName = applicationProgramName(cache.program)
-	}
-	for _, name := range ir.Variable {
-		variable := newDatabaseVariable(cache, ir.CodeID, name, progName)
-		// skipPersistOffsets is true during Assign (suppresses persistAllOffsets
-		// re-persistence). RestoreVariableFinish clears it AFTER Assign so
-		// subsequent AddRange/Assign calls persist offsets normally.
-		if err := variable.Assign(value); err != nil {
-			log.Debugf("restore variable %s for instruction %d failed: %v", name, ir.GetIdInt64(), err)
-		}
-		RestoreVariableFinish(variable)
-	}
-
 	// mask
 	for _, m := range ir.MaskedCodes {
-		anValue.getMaskMap(true).Set(m, m)
+		anValue.attachMask(m)
 	}
 
 	// type
@@ -570,4 +590,38 @@ func basicBlockFromIrCode(inst Instruction, ir *ssadb.IrCode) {
 		return
 	}
 	block.restoreScopeIfMissing()
+}
+
+func restoreStoredVariables(cache *ProgramCache, value Value, ir *ssadb.IrCode, extra map[string]any) {
+	progName := ""
+	if cache != nil && cache.program != nil {
+		progName = applicationProgramName(cache.program)
+	}
+	names := []string(ir.Variable)
+	if _, ok := extra["variable_names"]; ok {
+		names = utils.MapGetStringSlice(extra, "variable_names")
+	}
+	var owners []ownerPairRecord
+	var bindings []int64
+	if _, ok := extra["member_bindings"]; ok {
+		bindings = utils.MapGetInt64Slice(extra, "member_bindings")
+		owners = value.getAnValue().snapshotOwnerPairs()
+	}
+	for index, name := range names {
+		variable := newDatabaseVariable(cache, ir.CodeID, name, progName)
+		// skipPersistOffsets is true during Assign (suppresses persistAllOffsets
+		// re-persistence). RestoreVariableFinish clears it AFTER Assign so
+		// subsequent AddRange/Assign calls persist offsets normally.
+		if err := variable.Assign(value); err != nil {
+			log.Debugf("restore variable %s for instruction %d failed: %v", name, ir.GetIdInt64(), err)
+		}
+		RestoreVariableFinish(variable)
+		for len(bindings) >= 2 && bindings[0] <= int64(index) {
+			slot := bindings[1]
+			if bindings[0] == int64(index) && slot >= 0 && slot < int64(len(owners)) {
+				variable.dbOffsets.assignment = &owners[slot]
+			}
+			bindings = bindings[2:]
+		}
+	}
 }

@@ -125,6 +125,34 @@ func (*IrMemObject) TableName() string {
 	return TableIrMemObjects
 }
 
+// MergeFacts combines facts recorded for the same canonical object. The
+// destination owns the identity and layout. A folded placeholder can carry
+// additional flags, a size operand or layout information the survivor lacks.
+func (existing *IrMemObject) MergeFacts(row IrMemObject) {
+	if existing.FuncID <= 0 && row.FuncID > 0 {
+		existing.FuncID = row.FuncID
+	}
+	if existing.Kind == int64(MemObjectUnknown) && row.Kind != 0 {
+		existing.Kind = row.Kind
+	}
+	if MemObjectKind(row.Kind) == MemObjectHeap {
+		existing.Kind = row.Kind
+	}
+	if existing.ConstSize <= 0 && row.ConstSize > 0 {
+		existing.ConstSize = row.ConstSize
+	}
+	if existing.ElemSize <= 0 && row.ElemSize > 0 {
+		existing.ElemSize = row.ElemSize
+	}
+	if existing.SizeValueID <= 0 && row.SizeValueID > 0 {
+		existing.SizeValueID = row.SizeValueID
+	}
+	if existing.TypeID <= 0 && row.TypeID > 0 {
+		existing.TypeID = row.TypeID
+	}
+	existing.Flags |= row.Flags
+}
+
 // IrMemOp stores one explicit memory lifecycle or indexed/offset access event per row.
 type IrMemOp struct {
 	ID          int64  `gorm:"primary_key" json:"id"`
@@ -163,6 +191,21 @@ type IrAliasEdge struct {
 
 func (*IrAliasEdge) TableName() string {
 	return TableIrAliasEdges
+}
+
+// MergeFacts preserves annotations when both endpoints canonicalize to an
+// existing alias key. The edge identity and any known location stay intact.
+func (existing *IrAliasEdge) MergeFacts(row IrAliasEdge) {
+	if existing.FuncID <= 0 {
+		existing.FuncID = row.FuncID
+	}
+	if existing.FieldKey == "" {
+		existing.FieldKey = row.FieldKey
+	}
+	if existing.ByteWidth <= 0 {
+		existing.ByteWidth = row.ByteWidth
+	}
+	existing.Flags |= row.Flags
 }
 
 // ensureIrMemIndexes installs the unique and lookup indexes for the relational

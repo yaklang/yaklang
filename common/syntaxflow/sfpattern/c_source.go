@@ -49,7 +49,10 @@ func matchCSource(root *sfvm.PatternRoot, path, profile string, patterns []strin
 			if err != nil {
 				return nil, err
 			}
-			view, lines := activeSource(src, defines)
+			view, lines, err := activeSource(src, defines)
+			if err != nil {
+				return nil, err
+			}
 			var negatives []byteIndex
 			if exclude != nil {
 				negatives = exclude(view)
@@ -85,17 +88,20 @@ type sourceLine struct {
 	expanded           bool
 }
 
-func activeSource(src string, defines map[string]string) (string, sourceLineMap) {
+func activeSource(src string, defines map[string]string) (string, sourceLineMap, error) {
 	var view strings.Builder
 	var lines sourceLineMap
-	preprocess.VisitActiveLines(src, defines, func(start, end int, text string, expanded bool) {
+	err := preprocess.VisitActiveLinesChecked(src, defines, func(start, end int, text string, expanded bool) {
 		if len(lines) != 0 {
 			view.WriteByte('\n')
 		}
 		lines = append(lines, sourceLine{view.Len(), start, end, expanded})
 		view.WriteString(text)
 	})
-	return view.String(), lines
+	if err != nil {
+		return "", nil, err
+	}
+	return view.String(), lines, nil
 }
 
 func (lines sourceLineMap) sourceOffset(pos int, end bool) int {

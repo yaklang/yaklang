@@ -317,13 +317,51 @@ func (y *singleFileBuilder) staticMethodReference(owner, name string) *ssa.Funct
 	return nil
 }
 
-func (y *singleFileBuilder) resolveJavaMethodOverload(class *ssa.Blueprint, methodName string, args []ssa.Value, staticOnly ...bool) *ssa.Function {
-	if y == nil || class == nil || methodName == "" {
+// Select the overload on the declared type, then look up that
+// signature starting at the allocation class (JLS 15.12). A subclass
+// can introduce overloads that are not visible through the declared type.
+func (y *singleFileBuilder) allocatedMethod(object, allocation ssa.Value, name string, args []ssa.Value) *ssa.Function {
+	ctor, ok := ssa.ToCall(allocation)
+	if !ok || len(ctor.Args) == 0 {
 		return nil
 	}
+	ref := ctor.GetReference()
+	if ref == nil || ref.GetId() != ctor.Args[0] {
+		return nil
+	}
+	concrete, ok := ssa.ToClassBluePrintType(ref.GetType())
+	if !ok {
+		return nil
+	}
+	declared, ok := ssa.ToBluePrintType(object.GetType())
+	if !ok {
+		return nil
+	}
+	seen := y.javaCandidates(declared, name)
+	selected, ambiguous := y.selectBestJavaCallable(seen, args)
+	// The type model can miss assignment conversions (e.g. a
+	// string literal to an external reference type). A single declared
+	// arity match still determines the signature of a valid call.
+	if selected == nil && len(seen) == 1 && !seen[0].variadic && len(seen[0].paramType) == len(args) {
+		selected = seen[0]
+	}
+	if selected == nil || selected.static || ambiguous {
+		return nil
+	}
+	for _, method := range y.javaCandidates(concrete, name) {
+		if method.static || !slices.Equal(selected.paramTypeKey, method.paramTypeKey) {
+			continue
+		}
+		method.function.Build()
+		return method.function
+	}
+	return nil
+}
 
+func (y *singleFileBuilder) javaCandidates(class *ssa.Blueprint, methodName string, staticOnly ...bool) []*javaCallableCandidate {
 	candidates := make([]*javaCallableCandidate, 0)
 	visited := make(map[*ssa.Blueprint]struct{})
+	var own []*javaCallableCandidate
 	queue := []*ssa.Blueprint{class}
 	for len(queue) > 0 {
 		current := queue[0]
@@ -337,14 +375,34 @@ func (y *singleFileBuilder) resolveJavaMethodOverload(class *ssa.Blueprint, meth
 		visited[current] = struct{}{}
 		y.mu.RLock()
 		for _, candidate := range y.methodOverloads[current][methodName] {
-			if len(staticOnly) == 0 || !staticOnly[0] || candidate.static {
-				candidates = append(candidates, candidate)
+			if len(staticOnly) > 0 && staticOnly[0] && !candidate.static {
+				continue
 			}
+			// A subclass override and its inherited declaration are one
+			// signature. Keep unrelated overloads in the candidate set.
+			if slices.ContainsFunc(own, func(m *javaCallableCandidate) bool {
+				return m.static == candidate.static && slices.Equal(m.paramTypeKey, candidate.paramTypeKey)
+			}) {
+				continue
+			}
+			candidates = append(candidates, candidate)
 		}
 		y.mu.RUnlock()
+		if current == class {
+			own = candidates
+		}
 		queue = append(queue, current.GetParentBlueprint()...)
 	}
 
+	return candidates
+}
+
+func (y *singleFileBuilder) resolveJavaMethodOverload(class *ssa.Blueprint, methodName string, args []ssa.Value, staticOnly ...bool) *ssa.Function {
+	if y == nil || class == nil || methodName == "" {
+		return nil
+	}
+
+	candidates := y.javaCandidates(class, methodName, staticOnly...)
 	best, ambiguous := y.selectBestJavaCallable(candidates, args)
 	if ambiguous {
 		log.Warnf("java overload ambiguous: %s.%s with %d args", class.Name, methodName, len(args))
@@ -499,6 +557,26 @@ func (y *singleFileBuilder) matchJavaTypeForOverload(argType ssa.Type, paramType
 			return 2, true
 		}
 	}
+	// Java class arguments use nominal assignment conversion. Structural
+	// equality would tie unrelated marker classes, and a symmetric type
+	// comparison would allow narrowing to a subclass without a cast.
+	if from, ok := ssa.ToBluePrintType(argType); ok && from != nil {
+		if to, ok := ssa.ToBluePrintType(paramType); ok && to != nil {
+			if from == to {
+				return 8, true
+			}
+			if slices.Contains(from.GetAllParentsBlueprint(), to) || slices.Contains(from.GetAllInterfaceBlueprints(), to) {
+				return 6, true
+			}
+			if argKey := y.buildJavaTypeSignatureKey("", argType, nil); argKey == paramKey && strings.Contains(argKey, ".") {
+				return 5, true
+			}
+			if paramKey == "java.lang.Object" {
+				return 2, true
+			}
+			return 0, false
+		}
+	}
 	if ssa.TypeEqual(argType, paramType) {
 		return 8, true
 	}
@@ -546,12 +624,12 @@ func (y *singleFileBuilder) javaPrimitiveParserType(object ssa.Value, method str
 		return nil
 	}
 	qualified := "java.lang." + owner
-	if !qualifiedJavaSymbol(object, "java", "lang", owner) {
-		if class, ok := ssa.ToBluePrintType(object.GetType()); ok && class.Container() == object {
+	if !ssa.UnresolvedPath(object, "java", "lang", owner) {
+		if class, ok := ssa.ToBluePrintType(object.GetType()); ok && ssa.SameValue(class.Container(), object) {
 			if !slices.Contains(class.GetFullTypeNames(), qualified) {
 				return nil
 			}
-		} else if !qualifiedJavaSymbol(object, owner) ||
+		} else if !ssa.UnresolvedPath(object, owner) ||
 			(len(y.fullTypeNameMap[owner]) != 0 && strings.Join(y.fullTypeNameMap[owner], ".") != qualified) {
 			return nil
 		}
@@ -623,8 +701,8 @@ func (y *singleFileBuilder) readJavaMethod(object, key ssa.Value, resolved *ssa.
 		return resolved
 	}
 	bound := y.ReadMemberCallMethod(object, key)
-	if !utils.IsNil(bound) && ssa.GetLatestObject(bound) == object {
-		if ref := bound.GetReference(); ref != nil && ref.GetId() == resolved.GetId() {
+	if !utils.IsNil(bound) && ssa.SameValue(ssa.GetLatestObject(bound), object) {
+		if ref := bound.GetReference(); ssa.SameValue(ref, resolved) {
 			return bound
 		}
 	}

@@ -43,10 +43,20 @@ func (y *builder) VisitNewExpr(raw phpparser.INewExprContext) ssa.Value {
 	if i.Arguments() != nil {
 		tmp, hasEllipsis := y.VisitArguments(i.Arguments())
 		ellipsis = hasEllipsis
+		if !hasEllipsis {
+			tmp = y.orderConstructorArgs(class, i.Arguments(), tmp)
+			if class != nil {
+				fn, _ := ssa.ToFunction(class.GetMagicMethod(ssa.Constructor, y.FunctionBuilder))
+				y.copyArrayArguments(fn, tmp)
+			}
+		}
 		args = append(args, tmp...)
 	}
-	_ = ellipsis
-	return y.ClassConstructor(class, args)
+	result := y.ClassConstructor(class, args)
+	if !ellipsis && i.Arguments() != nil {
+		y.applyConstructorRefs(result, i.Arguments())
+	}
+	return result
 }
 
 func (y *builder) VisitAnonymousClass(raw phpparser.IAnonymousClassContext) ssa.Value {
@@ -323,10 +333,16 @@ func (y *builder) VisitClassStatement(raw phpparser.IClassStatementContext, clas
 		isRef := ret.Ampersand()
 		_ = isRef
 
-		methodName := ret.CallableIdentifier().GetText()
+		var methodName string
+		if name := ret.CallableIdentifier(); name != nil {
+			methodName = name.GetText()
+		} else if kw := ret.MethodKeyword(); kw != nil {
+			methodName = kw.GetText()
+		}
 		funcName := fmt.Sprintf("%s_%s", class.Name, methodName)
 		newFunction := y.NewFunc(funcName)
 		newFunction.SetMethodName(methodName)
+		y.recordRefParams(newFunction, ret.FormalParameterList())
 		store := y.StoreFunctionBuilder()
 		formalParameterList := ssa.DetachAST(ret.FormalParameterList())
 		methodBody := ssa.DetachAST(ret.MethodBody())
@@ -346,8 +362,12 @@ func (y *builder) VisitClassStatement(raw phpparser.IClassStatementContext, clas
 					param.SetType(class)
 				}
 				y.VisitFormalParameterList(formalParameterList)
+				if methodName == "__construct" {
+					y.promoteParameters(param, formalParameterList)
+				}
 				y.VisitMethodBody(methodBody)
 				if methodName == "__construct" {
+					y.recordConstructorRefs(newFunction, param)
 					y.EmitReturn([]ssa.Value{param})
 				}
 			}
@@ -390,96 +410,11 @@ func (y *builder) VisitClassStatement(raw phpparser.IClassStatementContext, clas
 		}
 
 	case *phpparser.TraitUseContext:
+		y.composeTraits(class, ret)
 	default:
 
 	}
 	return
-}
-
-func (y *builder) VisitTraitAdaptations(raw phpparser.ITraitAdaptationsContext) interface{} {
-	if y == nil || raw == nil || y.IsStop() {
-		return nil
-	}
-	recoverRange := y.SetRange(raw)
-	defer recoverRange()
-
-	i, _ := raw.(*phpparser.TraitAdaptationsContext)
-	if i == nil {
-		return nil
-	}
-
-	for _, t := range i.AllTraitAdaptationStatement() {
-		y.VisitTraitAdaptationStatement(t)
-	}
-
-	return nil
-}
-
-func (y *builder) VisitTraitAdaptationStatement(raw phpparser.ITraitAdaptationStatementContext) interface{} {
-	if y == nil || raw == nil || y.IsStop() {
-		return nil
-	}
-	recoverRange := y.SetRange(raw)
-	defer recoverRange()
-
-	i, _ := raw.(*phpparser.TraitAdaptationStatementContext)
-	if i == nil {
-		return nil
-	}
-
-	if i.TraitPrecedence() != nil {
-		y.VisitTraitPrecedence(i.TraitPrecedence())
-	} else if i.TraitAlias() != nil {
-		// trait alias
-		y.VisitTraitAlias(i.TraitAlias())
-	} else {
-		y.NewError(ssa.Warn, "trait.adaptation", "unknown trait adaptation statement")
-	}
-
-	return nil
-}
-
-func (y *builder) VisitTraitAlias(raw phpparser.ITraitAliasContext) interface{} {
-	if y == nil || raw == nil || y.IsStop() {
-		return nil
-	}
-	recoverRange := y.SetRange(raw)
-	defer recoverRange()
-
-	i, _ := raw.(*phpparser.TraitAliasContext)
-	if i == nil {
-		return nil
-	}
-
-	i.TraitMethodReference()
-	if i.Identifier() != nil {
-		// memberModifier
-		y.VisitIdentifier(i.Identifier())
-	} else {
-		idStr := i.MemberModifier().GetText()
-		_ = idStr
-	}
-
-	return nil
-}
-
-func (y *builder) VisitTraitPrecedence(raw phpparser.ITraitPrecedenceContext) interface{} {
-	if y == nil || raw == nil || y.IsStop() {
-		return nil
-	}
-	recoverRange := y.SetRange(raw)
-	defer recoverRange()
-
-	i, _ := raw.(*phpparser.TraitPrecedenceContext)
-	if i == nil {
-		return nil
-	}
-
-	y.VisitQualifiedNamespaceName(i.QualifiedNamespaceName())
-	y.VisitIdentifier(i.Identifier())
-	y.VisitQualifiedNamespaceNameList(i.QualifiedNamespaceNameList())
-
-	return nil
 }
 
 func (y *builder) VisitMethodBody(raw phpparser.IMethodBodyContext) interface{} {
@@ -512,7 +447,7 @@ func (y *builder) VisitIdentifierInitializer(raw phpparser.IIdentifierInitialize
 	var rawName string
 	if id := i.Identifier(); id != nil {
 		rawName = y.VisitIdentifier(id)
-	} else if fn := i.Function_(); fn != nil {
+	} else if fn := i.MemberKeyword(); fn != nil {
 		// keyword const name, e.g. "const int FUNCTION = 3;"
 		rawName = fn.GetText()
 	}
@@ -599,6 +534,8 @@ func (y *builder) VisitClassConstant(raw phpparser.IClassConstantContext) ssa.Va
 	switch {
 	case i.Identifier() != nil:
 		key = i.Identifier().GetText()
+	case i.MemberKeyword() != nil:
+		key = i.MemberKeyword().GetText()
 	case i.Constructor() != nil:
 		key = i.Constructor().GetText()
 	case i.Get() != nil:
@@ -966,7 +903,9 @@ func (y *builder) VisitMemberCallKey(raw phpparser.IMemberCallKeyContext) ssa.Va
 		return nil
 	}
 
-	_ = i
+	if kw := i.MemberKeyword(); kw != nil {
+		return y.EmitConstInstPlaceholder(kw.GetText())
+	}
 	if i.Identifier() != nil {
 		return y.EmitConstInstPlaceholder(y.VisitIdentifier(i.Identifier()))
 	}

@@ -1,11 +1,14 @@
 package bash2ssa
 
 import (
+	"regexp"
+	"strconv"
+	"strings"
+
 	"github.com/yaklang/yaklang/common/yak/ssa"
 	"mvdan.cc/sh/v3/expand"
 	"mvdan.cc/sh/v3/pattern"
 	"mvdan.cc/sh/v3/syntax"
-	"regexp"
 )
 
 // choose evaluates each alternative in its own block. Only live predecessors
@@ -41,6 +44,17 @@ func (ab *astBuilder) parameterOperator(name string, v ssa.Value, e *syntax.Expa
 		return ab.buildWord(e.Word)
 	}
 	switch e.Op {
+	case syntax.RemSmallPrefix, syntax.RemLargePrefix:
+		if e.Word == nil {
+			return v
+		}
+		op := ab.intrinsic("expand."+e.Op.String(), v, word())
+		if c, ok := ssa.ReachingConstant(v); ok {
+			if prefix := e.Word.Lit(); prefix != "" && !pattern.HasMeta(prefix, 0) && !strings.Contains(prefix, "\\") {
+				return ab.EmitFoldedConst(strings.TrimPrefix(c.String(), prefix), op)
+			}
+		}
+		return op
 	case syntax.AlternateUnset, syntax.AlternateUnsetOrNull, syntax.DefaultUnset, syntax.DefaultUnsetOrNull, syntax.AssignUnset, syntax.AssignUnsetOrNull:
 		var set ssa.Value = ab.EmitConstInst(true)
 		if _, ok := ssa.ToConstInst(v); !ok {
@@ -215,4 +229,68 @@ func (ab *astBuilder) buildCaseClause(c *syntax.CaseClause) ssa.Value {
 		ab.foldTrivialPhis()
 	}
 	return ab.ReadValue(out)
+}
+
+// literalTest handles the fixed-arity string and decimal integer forms of
+// the test and [ builtins. Keep the external status for filesystem tests,
+// ambiguous expressions, invalid arguments and runtime expansions.
+func literalTest(name string, fields []ssa.Value) (bool, bool) {
+	var args [4]string
+	if len(fields) > len(args) {
+		return false, false
+	}
+	for i, v := range fields {
+		c, ok := ssa.ReachingConstant(v)
+		if !ok || !c.IsString() {
+			return false, false
+		}
+		args[i] = c.String()
+	}
+	n := len(fields)
+	if name == "[" {
+		if n == 0 || args[n-1] != "]" {
+			return false, false
+		}
+		n--
+	}
+	switch n {
+	case 0:
+		return false, true
+	case 1:
+		return args[0] != "", true
+	case 2:
+		switch args[0] {
+		case "-z", "!":
+			return args[1] == "", true
+		case "-n":
+			return args[1] != "", true
+		}
+	case 3:
+		switch args[1] {
+		case "=", "==":
+			return args[0] == args[2], true
+		case "!=":
+			return args[0] != args[2], true
+		}
+		a, e1 := strconv.ParseInt(args[0], 10, 64)
+		b, e2 := strconv.ParseInt(args[2], 10, 64)
+		if e1 != nil || e2 != nil {
+			return false, false
+		}
+		switch args[1] {
+		case "-eq":
+			return a == b, true
+		case "-ne":
+			return a != b, true
+		case "-lt":
+			return a < b, true
+		case "-le":
+			return a <= b, true
+		case "-gt":
+			return a > b, true
+		case "-ge":
+			return a >= b, true
+		}
+	}
+	return false, false
 }

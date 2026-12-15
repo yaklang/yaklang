@@ -7,6 +7,7 @@ import (
 
 	"github.com/yaklang/yaklang/common/utils"
 	cparser "github.com/yaklang/yaklang/common/yak/antlr4c/parser"
+	"github.com/yaklang/yaklang/common/yak/cfamily"
 	"github.com/yaklang/yaklang/common/yak/cfamily/cliteral"
 	"github.com/yaklang/yaklang/common/yak/ssa"
 )
@@ -16,19 +17,6 @@ func (b *astbuilder) ensureValue(v ssa.Value) ssa.Value {
 		return b.EmitConstInst(0)
 	}
 	return v
-}
-
-// cStructObjectType unwraps alias chains and returns the underlying
-// ObjectType, so struct-kind lookups survive typedef layers.
-func cStructObjectType(typ ssa.Type) *ssa.ObjectType {
-	for {
-		alias, ok := typ.(*ssa.AliasType)
-		if !ok {
-			object, _ := ssa.ToObjectType(typ)
-			return object
-		}
-		typ = alias.GetType()
-	}
 }
 
 // dereferenceMember loads the live origin for a pointer-typed member base,
@@ -220,6 +208,10 @@ func (b *astbuilder) assignToVar(left *ssa.Variable, address, right ssa.Value) {
 	b.AssignVariable(left, right)
 	if _, key := left.GetMemberCall(); key != nil {
 		ssa.RecordMemoryWrite(right, address, right, right.GetType(), b.EmitConstInst(int64(0)))
+		if pointer := b.arrayStores[left]; pointer != nil {
+			ssa.MarkDerefWrite(right, pointer, right)
+			delete(b.arrayStores, left)
+		}
 	} else if left.IsPointer() && !utils.IsNil(address) {
 		ssa.MarkDerefWrite(right, address, right)
 	}
@@ -308,6 +300,20 @@ func starLoadPreferStored(origin ssa.Value) bool {
 // (left -> @pointer) in the builder's starAssignExtra map; the unified
 // assignToVar channel picks it up and writes both with the same rhs.
 func (b *astbuilder) starPtrAccess(ptr ssa.Value, ptrVar *ssa.Variable, isLeft bool) (ssa.Value, *ssa.Variable) {
+	if obj, key := b.ArrayElement(ptr, nil, b.arrayAddresses); obj != nil {
+		value, place := b.memberAccess(obj, key, false, isLeft)
+		// The store needs both a field address for SSA projection and
+		// the original pointer for dereference and alias facts.
+		if isLeft && place != nil {
+			if b.arrayStores == nil {
+				b.arrayStores = make(map[*ssa.Variable]ssa.Value)
+			}
+			b.arrayStores[place] = ptr
+		} else if !isLeft && !utils.IsNil(value) {
+			ssa.MarkDeref(value, ptr)
+		}
+		return value, place
+	}
 	if utils.IsNil(ptr) || ptr.GetType() == nil || ptr.GetType().GetTypeKind() != ssa.PointerKind {
 		return ptr, ptrVar
 	}
@@ -373,15 +379,19 @@ func (b *astbuilder) buildExpression(ast *cparser.ExpressionContext, isLeft bool
 	recoverRange := b.SetRange(&ast.BaseParserRuleContext)
 	defer recoverRange()
 
-	handlerJumpExpression := func(cond func(string) ssa.Value, trueExpr, falseExpr func() ssa.Value, name string) ssa.Value {
-		id := name
-		variable := b.CreateVariable(id)
+	handlerJumpExpression := func(condition ssa.Value, trueExpr, falseExpr func() ssa.Value, name string) ssa.Value {
+		condition = b.ensureValue(condition)
+		id := "@" + name + "_" + strconv.FormatInt(b.CurrentBlock.GetId(), 10)
+		// Each expression has a fresh result, not an assignment to the
+		// preceding expression's captured result.
+		variable := b.CreateLocalVariable(id)
 		b.AssignVariable(variable, b.EmitValueOnlyDeclare(id))
 
 		ifb := b.CreateIfBuilder()
+		ifb.SelectConstantInput = cfamily.ScalarCondition
 		ifb.AppendItem(
 			func() ssa.Value {
-				return b.ensureValue(cond(id))
+				return condition
 			},
 			func() {
 				v := trueExpr()
@@ -396,6 +406,15 @@ func (b *astbuilder) buildExpression(ast *cparser.ExpressionContext, isLeft bool
 		})
 		ifb.Build()
 		v := b.ReadValue(id)
+		if name != ssa.TernaryExpressionVariable {
+			// The value of a C logical expression is an int in {0,1}.
+			if yes, ok := cfamily.ScalarCondition(v); ok {
+				if yes {
+					return b.EmitConstInst(1)
+				}
+				return b.EmitConstInst(0)
+			}
+		}
 		return v
 	}
 
@@ -411,18 +430,14 @@ func (b *astbuilder) buildExpression(ast *cparser.ExpressionContext, isLeft bool
 			case "-":
 				return b.EmitUnOp(ssa.OpNeg, right), nil
 			case "!":
-				return b.EmitUnOp(ssa.OpNot, right), nil
+				return cfamily.LogicalNot(b.FunctionBuilder, right), nil
 			case "~":
 				return b.EmitUnOp(ssa.OpBitwiseNot, right), nil
 			case "*":
-				if right.GetType().GetTypeKind() == ssa.PointerKind {
-					return b.materializeStarLoad(right), left
-				} else {
-					return right, left
-				}
+				return b.starPtrAccess(right, left, isLeft)
 			case "&":
 				if left != nil {
-					return b.EmitConstPointer(left), nil
+					return b.addressOf(left), nil
 				}
 			}
 		}
@@ -481,23 +496,23 @@ func (b *astbuilder) buildExpression(ast *cparser.ExpressionContext, isLeft bool
 		if op1 != nil && op2 != nil {
 			switch op {
 			case "==":
-				return b.EmitBinOp(ssa.OpEq, op1, op2), nil
+				return cfamily.Comparison(b.FunctionBuilder, ssa.OpEq, op1, op2), nil
 			case "!=":
-				return b.EmitBinOp(ssa.OpNotEq, op1, op2), nil
+				return cfamily.Comparison(b.FunctionBuilder, ssa.OpNotEq, op1, op2), nil
 			case "<":
-				return b.EmitBinOp(ssa.OpLt, op1, op2), nil
+				return cfamily.Comparison(b.FunctionBuilder, ssa.OpLt, op1, op2), nil
 			case "<=":
-				return b.EmitBinOp(ssa.OpLtEq, op1, op2), nil
+				return cfamily.Comparison(b.FunctionBuilder, ssa.OpLtEq, op1, op2), nil
 			case ">":
-				return b.EmitBinOp(ssa.OpGt, op1, op2), nil
+				return cfamily.Comparison(b.FunctionBuilder, ssa.OpGt, op1, op2), nil
 			case ">=":
-				return b.EmitBinOp(ssa.OpGtEq, op1, op2), nil
+				return cfamily.Comparison(b.FunctionBuilder, ssa.OpGtEq, op1, op2), nil
 			}
 		}
 		return op1, nil
 	}
 
-	// 5. 逻辑与: a && b  →  if a { result = b } else { result = a }  (short-circuit)
+	// 5. 逻辑与 (short-circuit)
 	if ast.AndAnd() != nil && hasBinaryExpr(ast) {
 		leftExpr := ast.Expression(0).(*cparser.ExpressionContext)
 		rightExpr := ast.Expression(1).(*cparser.ExpressionContext)
@@ -506,7 +521,7 @@ func (b *astbuilder) buildExpression(ast *cparser.ExpressionContext, isLeft bool
 			return nil, nil
 		}
 		return handlerJumpExpression(
-			func(id string) ssa.Value { return left },
+			left,
 			func() ssa.Value {
 				right, _ := b.buildExpression(rightExpr, false)
 				return b.ensureValue(right)
@@ -516,7 +531,7 @@ func (b *astbuilder) buildExpression(ast *cparser.ExpressionContext, isLeft bool
 		), nil
 	}
 
-	// 6. 逻辑或: a || b  →  if a { result = a } else { result = b }  (short-circuit)
+	// 6. 逻辑或 (short-circuit)
 	if ast.OrOr() != nil && hasBinaryExpr(ast) {
 		leftExpr := ast.Expression(0).(*cparser.ExpressionContext)
 		rightExpr := ast.Expression(1).(*cparser.ExpressionContext)
@@ -525,7 +540,7 @@ func (b *astbuilder) buildExpression(ast *cparser.ExpressionContext, isLeft bool
 			return nil, nil
 		}
 		return handlerJumpExpression(
-			func(id string) ssa.Value { return left },
+			left,
 			func() ssa.Value { return left },
 			func() ssa.Value {
 				right, _ := b.buildExpression(rightExpr, false)
@@ -560,9 +575,7 @@ func (b *astbuilder) buildExpression(ast *cparser.ExpressionContext, isLeft bool
 		falseAst := ast.Expression(2).(*cparser.ExpressionContext)
 		condition, _ := b.buildExpression(condExpr, false)
 		return handlerJumpExpression(
-			func(id string) ssa.Value {
-				return condition
-			},
+			condition,
 			func() ssa.Value {
 				value1, _ := b.buildExpression(trueAst, false)
 				return b.ensureValue(value1)
@@ -797,7 +810,7 @@ func (b *astbuilder) buildUnaryExpression(ast *cparser.UnaryExpressionContext, i
 		if leftExpr := ast.LeftExpression(); leftExpr != nil {
 			_, left = b.buildLeftExpression(leftExpr.(*cparser.LeftExpressionContext), true)
 			if left != nil {
-				return b.EmitConstPointer(left), nil
+				return b.addressOf(left), nil
 			}
 		}
 	}
@@ -885,7 +898,12 @@ func (b *astbuilder) buildPostfixSuffix(ast *cparser.PostfixSuffixContext, right
 	if ast.LeftBracket() != nil && ast.RightBracket() != nil {
 		if e := ast.Expression(); e != nil {
 			index, _ := b.buildExpression(e.(*cparser.ExpressionContext), false)
-			return b.memberAccess(right, index, false, isLeft)
+			if !isLeft {
+				if value, ok := b.literals.Element(right, index); ok {
+					return b.EmitConstInst(value), nil
+				}
+			}
+			return b.indexAccess(right, index, isLeft)
 		}
 	}
 
@@ -896,28 +914,36 @@ func (b *astbuilder) buildPostfixSuffix(ast *cparser.PostfixSuffixContext, right
 			args = b.buildArgumentExpressionList(a.(*cparser.ArgumentExpressionListContext))
 		}
 
-		if right != nil {
-			switch right.GetName() {
-			case "malloc", "calloc", "valloc", "memalign":
-				right = b.emitHeapAllocFromArgs(right.GetName(), args)
-				return right, left
-			case "realloc":
-				// realloc moves/frees the old pointer; emit a kill call then a fresh alloc.
-				if len(args) > 0 {
-					killCall := b.EmitCall(b.NewCall(right, args))
-					if killCall != nil {
-						ssa.MarkRealloc(killCall, args[0])
-					}
-				}
-				right = b.emitHeapAllocFromArgs("realloc", args)
-				return right, left
-			case "free":
-				call := b.EmitCall(b.NewCall(right, args))
-				if call != nil && len(args) > 0 {
-					ssa.MarkFree(call, args[0])
-				}
-				return call, left
+		if utils.IsNil(right) {
+			// Preserve evaluated arguments and subsequent statements if an
+			// unsupported callee expression failed to produce an SSA value.
+			var file string
+			if e := b.GetProgram().GetCurrentEditor(); e != nil {
+				file = e.GetFilename()
 			}
+			b.GetProgram().RecordCompileDiagnostic("file", file, "C call without a lowered callee")
+			right = b.EmitUndefined("")
+		}
+		switch right.GetName() {
+		case "malloc", "calloc", "valloc", "memalign":
+			right = b.emitHeapAllocFromArgs(right.GetName(), args)
+			return right, left
+		case "realloc":
+			// realloc moves/frees the old pointer; emit a kill call then a fresh alloc.
+			if len(args) > 0 {
+				killCall := b.EmitCall(b.NewCall(right, args))
+				if killCall != nil {
+					ssa.MarkRealloc(killCall, args[0])
+				}
+			}
+			right = b.emitHeapAllocFromArgs("realloc", args)
+			return right, left
+		case "free":
+			call := b.EmitCall(b.NewCall(right, args))
+			if call != nil && len(args) > 0 {
+				ssa.MarkFree(call, args[0])
+			}
+			return call, left
 		}
 		right = b.EmitCall(b.NewCall(right, args))
 		return right, left
@@ -955,7 +981,7 @@ func (b *astbuilder) buildInitializerList(ast *cparser.InitializerListContext, s
 
 	var shape *ssa.ObjectType
 	if len(ssatype) > 0 {
-		shape = cStructObjectType(ssatype[0])
+		shape = ssa.UnderlyingObjectType(ssatype[0])
 		if shape == nil && len(ast.AllInitializer()) == 1 && ssatype[0] != nil && ssatype[0].GetTypeKind() != ssa.AnyTypeKind {
 			return b.buildInitializer(ast.Initializer(0).(*cparser.InitializerContext), ssatype...)
 		}
@@ -1028,7 +1054,7 @@ func (b *astbuilder) buildInitializer(ast *cparser.InitializerContext, ssatype .
 	if a := ast.Expression(); a != nil {
 		value, _ = b.buildExpression(a.(*cparser.ExpressionContext), false)
 		if len(ssatype) > 0 {
-			shape := cStructObjectType(ssatype[0])
+			shape := ssa.UnderlyingObjectType(ssatype[0])
 			lit, ok := ssa.ToConstInst(value)
 			if ok && lit.IsString() && shape != nil && shape.Kind == ssa.SliceTypeKind && shape.FieldType != nil && shape.FieldType.GetTypeKind() == ssa.ByteTypeKind {
 				text := strings.ReplaceAll(lit.VarString(), "%%", "%")
@@ -1036,9 +1062,13 @@ func (b *astbuilder) buildInitializer(ast *cparser.InitializerContext, ssatype .
 					shape.Len = len(text) + 1
 				}
 				obj := b.GetDefaultValue(shape)
-				for i := 0; i < len(text) && i < shape.Len; i++ {
+				for i, n := 0, cfamily.ArrayBytes(text, shape.Len); i < n; i++ {
+					ch := 0
+					if i < len(text) {
+						ch = int(text[i])
+					}
 					addr, left := b.memberAccess(obj, b.EmitConstInst(i), false, true)
-					b.assignToVar(left, addr, b.EmitConstInst(int(text[i])))
+					b.assignToVar(left, addr, b.EmitConstInst(ch))
 				}
 				return obj
 			}
@@ -1223,7 +1253,12 @@ func (b *astbuilder) buildPostfixSuffixLvalue(ast *cparser.PostfixSuffixLvalueCo
 	}
 	if e := ast.Expression(); e != nil {
 		index, _ := b.buildExpression(e.(*cparser.ExpressionContext), false)
-		return b.memberAccess(right, index, false, isLeft)
+		if !isLeft {
+			if value, ok := b.literals.Element(right, index); ok {
+				return b.EmitConstInst(value), nil
+			}
+		}
+		return b.indexAccess(right, index, isLeft)
 	}
 	if id := ast.Identifier(); id != nil {
 		return b.memberAccess(right, b.emitMemberKey(id.GetText()), ast.Arrow() != nil, isLeft)
@@ -1248,6 +1283,13 @@ func (b *astbuilder) buildPrimaryExpression(ast *cparser.PrimaryExpressionContex
 			return b.readLvalue(object.address, left), left
 		}
 		right := b.PeekValue(text)
+		// A declaration in the current translation unit takes precedence
+		// over another unit's function. Respect local variable shadows.
+		if local := b.fileFunctions[text]; local != nil {
+			if fn, ok := ssa.ToFunction(right); right == nil || ok && fn.GetName() == text {
+				return local, left
+			}
+		}
 		if right != nil {
 			return right, left
 		}
@@ -1276,6 +1318,12 @@ func (b *astbuilder) buildPrimaryExpression(ast *cparser.PrimaryExpressionContex
 				val, _ := parseCInt(text)
 				return b.EmitConstInst(val), nil
 			}
+			if isCFloatLiteral(text) && strings.ContainsAny(text, "iIjJ") {
+				// The scalar numeric IR does not represent an imaginary component.
+				// Retain the literal rather than folding a failed float parse to zero.
+				b.GetProgram().RecordCompileDiagnostic("unsupported", b.GetEditor().GetUrl(), "imaginary floating-point constant")
+				return b.EmitUndefined(text), nil
+			}
 			if isCFloatLiteral(text) {
 				val, _ := parseCFloat(text)
 				return b.EmitConstInst(val), nil
@@ -1286,22 +1334,25 @@ func (b *astbuilder) buildPrimaryExpression(ast *cparser.PrimaryExpressionContex
 	if sle := ast.StringLiteralExpression(); sle != nil {
 		stringLitExpr := sle.(*cparser.StringLiteralExpressionContext)
 		var sb strings.Builder
+		narrow := true
 		for _, litNode := range stringLitExpr.AllStringLiteral() {
 			lit := litNode.GetText()
-			if len(lit) >= 2 && lit[0] == '"' && lit[len(lit)-1] == '"' {
-				unquoted, err := strconv.Unquote(lit)
-				if err == nil {
-					sb.WriteString(unquoted)
-				} else {
-					sb.WriteString(lit[1 : len(lit)-1])
-				}
+			if value, ok := cliteral.ParseNarrowString(lit); ok {
+				sb.WriteString(value)
 			} else {
+				narrow = false
+				if len(lit) >= 2 && lit[0] == '"' && lit[len(lit)-1] == '"' {
+					lit = lit[1 : len(lit)-1]
+				}
 				sb.WriteString(lit)
 			}
 		}
-		str := sb.String()
-		str = strings.ReplaceAll(str, "%", "%%")
-		return b.EmitConstInst(str), nil
+		text := sb.String()
+		value := b.EmitConstInst(strings.ReplaceAll(text, "%", "%%"))
+		if narrow {
+			b.literals.Record(value, text)
+		}
+		return value, nil
 	}
 	// 4. '(' expression ')'
 	if ast.LeftParen() != nil && ast.Expression() != nil && ast.RightParen() != nil {
@@ -1323,6 +1374,20 @@ func (b *astbuilder) buildPrimaryExpression(ast *cparser.PrimaryExpressionContex
 	// 8. __builtin_offsetof '(' typeName ',' unaryExpression ')'
 	if ast.BuiltinOffsetof() != nil {
 
+	}
+	// Runtime platform availability is unknown during static analysis.
+	// Preserve a call and its version requirements on both CFG edges.
+	if availability := ast.AvailabilityExpression(); availability != nil {
+		var args ssa.Values
+		for _, version := range availability.AllPlatformVersion() {
+			args = append(args, b.EmitConstInst(version.GetText()))
+		}
+		callee := b.ReadValue(availability.Identifier().GetText())
+		call := b.EmitCall(b.NewCall(callee, args))
+		if call != nil {
+			call.SetType(ssa.CreateBooleanType())
+		}
+		return call, nil
 	}
 	// 9. macroCallExpression
 	if mce := ast.MacroCallExpression(); mce != nil {

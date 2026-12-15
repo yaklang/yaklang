@@ -57,29 +57,21 @@ func (n *LinkNode[T]) All() []VersionedIF[T] {
 		return nil
 	}
 
-	length := 0
-	if n.last != nil && n.last.ID >= 0 {
-		length = int(n.last.ID + 1)
+	// Settlement can remove arbitrary versions without renumbering the
+	// survivors. Size the detached snapshot by its live nodes. Singletons
+	// are the common case after trimming.
+	if n.header == n.last {
+		return []VersionedIF[T]{n.last.value}
 	}
-	if length <= 0 {
-		for current := n.last; current != nil; current = current.previous {
-			length++
-		}
+	count := 0
+	for cur := n.last; cur != nil; cur = cur.previous {
+		count++
 	}
-
-	ret := make([]VersionedIF[T], length)
-	i := 0
-	for current := n.last; current != nil; current = current.previous {
-		if i < len(ret) {
-			ret[i] = current.value
-		} else {
-			ret = append(ret, current.value)
-		}
-		i++
+	result := make([]VersionedIF[T], 0, count)
+	for cur := n.last; cur != nil; cur = cur.previous {
+		result = append(result, cur.value)
 	}
-	// Removals leave last.ID above the live node count. Drop that tail
-	// instead of reporting nil holes as versions.
-	return ret[:i]
+	return result
 }
 
 func (n *LinkNode[T]) Remove(target VersionedIF[T]) bool {
@@ -171,6 +163,20 @@ func (m linkNodeMap[T]) Delete(key string) {
 	if m.locals != nil {
 		delete(m.locals, key)
 	}
+}
+
+func (m *linkNodeMap[T]) dropNames(names map[string]struct{}) {
+	kept := omap.NewEmptyOrderedMap[string, *LinkNode[T]]()
+	for _, key := range m.val.Keys() {
+		if _, drop := names[key]; drop && key != "" {
+			delete(m.locals, key)
+			continue
+		}
+		if chain, ok := m.val.Get(key); ok {
+			kept.Set(key, chain)
+		}
+	}
+	m.val = kept
 }
 
 func (m linkNodeMap[T]) ForEach(handler VariableHandler[T]) {

@@ -200,7 +200,9 @@ func (b *singleFileBuilder) registerCapturedBuild(visit func(build *singleFileBu
 		path = editor.GetUrl()
 	}
 	capturedBuilder := b.FunctionBuilder
-	prog.RegisterFileBuild(path, editor, capturedBuilder, func(fileFb *ssa.FunctionBuilder) {
+	// Importing code can construct a class immediately. Bind the provider's
+	// globals before an eager constructor captures its module imports.
+	prog.RegisterModuleBuild(path, editor, capturedBuilder, nil, func(fileFb *ssa.FunctionBuilder) {
 		build := &singleFileBuilder{
 			FunctionBuilder: fileFb,
 			signatures:      b.signatures,

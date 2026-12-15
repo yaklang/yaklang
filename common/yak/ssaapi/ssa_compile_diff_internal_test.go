@@ -3,6 +3,7 @@ package ssaapi
 import (
 	"archive/zip"
 	"bytes"
+	"context"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -227,4 +228,49 @@ func TestSwapLanguageFs_DisableArchiveExpansion(t *testing.T) {
 	walked = assertWalkPaths(t, raw)
 	require.Contains(t, walked, "lib.jar")
 	require.NotContains(t, walked, "lib.jar/com/example/Inside.java", "incremental compile must keep archives un-expanded, walked %v", walked)
+}
+
+func TestProjectSourceClassifiers(t *testing.T) {
+	ctx := context.Background()
+	t.Run("explicit language only", func(t *testing.T) {
+		require.False(t, resolveDiffSourceFilter(ssaconfig.CPP, "")("types.h"))
+		require.False(t, resolveDiffSourceFilter(ssaconfig.BASH, "")("cmd"))
+	})
+	t.Run("header only", func(t *testing.T) {
+		tree := filesys.NewVirtualFs()
+		tree.AddFile("include/demo.hpp", "int i;")
+		tree.AddFile("include/types.h", "int j;")
+		tree.AddFile("empty.cc", "")
+		tree.AddFile("example.cpp", "int main(){}")
+		ignored := func(path string) bool { return filepath.Base(path) == "example.cpp" }
+		selectFile := projectDiffSourceFilter(ctx, ssaconfig.CPP, "", tree, ignored)
+		require.True(t, selectFile("include/demo.hpp"))
+		require.True(t, selectFile("include/types.h"))
+		require.False(t, selectFile("notes.txt"))
+		normal := projectDiffSourceFilter(ctx, ssaconfig.CPP, "", tree, nil)
+		require.False(t, normal("include/demo.hpp"))
+		require.False(t, normal("include/types.h"))
+		require.True(t, normal("example.cpp"))
+	})
+	t.Run("interpreter changed", func(t *testing.T) {
+		old, next := filesys.NewVirtualFs(), filesys.NewVirtualFs()
+		old.AddFile("b", "#!/bin/bash\necho x")
+		old.AddFile("c", "#!/bin/bash\necho z")
+		next.AddFile("a", "#!/usr/bin/env -S bash -e\necho y")
+		next.AddFile("c", "#!/usr/bin/env -S bash -e\necho y")
+		old.AddFile("a", "#!/usr/bin/env python\nprint(1)")
+		next.AddFile("b", "plain text")
+		old.AddFile("LICENSE", "text")
+		next.AddFile("README", "#!/usr/bin/env bashful\n")
+		base := projectDiffSourceFilter(ctx, "", ssaconfig.BASH, old, nil)
+		current := projectDiffSourceFilter(ctx, ssaconfig.BASH, "", next, nil)
+		fs, changes, err := calculateProjectDiff(old, next, nil, nil, base, current)
+		require.NoError(t, err)
+		clean := map[string]int{}
+		for k, v := range changes {
+			clean[filepath.Base(k)] = v
+		}
+		require.Equal(t, map[string]int{"a": 1, "b": -1, "c": 0}, clean)
+		require.Len(t, diffWalkPaths(t, fs), 2)
+	})
 }

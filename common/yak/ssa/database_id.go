@@ -5,8 +5,21 @@ import (
 )
 
 func (p *Program) DeleteInstruction(inst Instruction) {
-	if p == nil {
+	if p == nil || p.Cache == nil || inst == nil {
 		return
+	}
+	// An index, source range or memory fact can reach storage even if the
+	// placeholder itself never does. Remember IDs, not instruction handles.
+	if store := p.Cache.instructions; store != nil && inst.GetId() > 0 && store.mode != ProgramCacheDBRead {
+		var target int64
+		if v, ok := inst.(Value); ok {
+			if a := v.getAnValue(); a != nil && a.removed.Load() {
+				if dest := a.snapshotLinks().folded; dest != nil {
+					target = dest.GetId()
+				}
+			}
+		}
+		store.removedIDs.remember(inst.GetId(), target)
 	}
 	p.Cache.DeleteInstruction(inst)
 

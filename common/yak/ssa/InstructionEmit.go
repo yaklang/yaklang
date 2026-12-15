@@ -56,6 +56,22 @@ func DeleteInst(i Instruction) {
 			}
 		}
 	}
+	if v, ok := i.(Value); ok {
+		av := v.getAnValue()
+		if av != nil {
+			if ref := av.snapshotLinks().reference; ref > 0 {
+				if target, ok := v.GetValueById(ref); ok {
+					target.getAnValue().removePointer(v.GetId())
+				}
+			}
+			unlinkMemberUses(v, av.snapshotMemberPairs())
+			for _, p := range av.snapshotOwnerPairs() {
+				if obj, ok := v.GetValueById(p.object); ok {
+					obj.getAnValue().rewriteMember(v.GetId(), 0)
+				}
+			}
+		}
+	}
 	i.GetProgram().DeleteInstruction(i)
 }
 
@@ -228,7 +244,20 @@ func (f *FunctionBuilder) SetInstructionPosition(i Instruction) {
 
 func (f *FunctionBuilder) EmitOnly(i Instruction) {
 	defer f.CurrentBlock.markPersistenceDirty()
-	f.CurrentBlock.Insts = append(f.CurrentBlock.Insts, i.GetId())
+	block := f.CurrentBlock
+	// A deferred member replacement can materialize constants and nested
+	// copies after the block has closed. Keep their emission order and
+	// leave the terminator in the final position for CFG and return readers.
+	if block.finish && len(block.Insts) > 0 {
+		if last := block.LastInst(); last != nil {
+			switch last.GetOpcode() {
+			case SSAOpcodeReturn, SSAOpcodeJump, SSAOpcodeLoop, SSAOpcodeIf, SSAOpcodeSwitch, SSAOpcodePanic:
+				block.Insts = slices.Insert(block.Insts, len(block.Insts)-1, i.GetId())
+				return
+			}
+		}
+	}
+	block.Insts = append(block.Insts, i.GetId())
 }
 
 func (f *FunctionBuilder) emitEx(i Instruction, insert func(Instruction)) {
@@ -283,6 +312,23 @@ func (f *FunctionBuilder) maybeFlushEmitted() {
 func (f *FunctionBuilder) EmitUndefined(name string) *Undefined {
 	u := NewUndefined(name)
 	f.EmitFirst(u)
+	return u
+}
+
+// EmitReceive preserves the channel operand and, if known, the sending
+// instruction. The send is a separate dependency, not a replacement channel.
+func (f *FunctionBuilder) EmitReceive(channel, message Value) Value {
+	if f.CurrentBlock.finish || utils.IsNil(channel) {
+		return nil
+	}
+	u := NewUnOp(OpChan, channel)
+	if !utils.IsNil(message) {
+		u.Message = message.GetId()
+	}
+	if typ, ok := channel.GetType().(*ChanType); ok && typ.Elem != nil {
+		u.SetType(typ.Elem)
+	}
+	f.emit(u)
 	return u
 }
 
@@ -371,7 +417,12 @@ func markCapturedByClosure(v Value) {
 	if av == nil {
 		return
 	}
-	av.capturedByClosure = true
+	if av.capturedByClosure.Swap(true) {
+		return
+	}
+	if store := av.captureStore(); store != nil {
+		store.capturedIDs.Store(av.id, struct{}{})
+	}
 }
 
 // noteCapturedByClosure marks v and remembers name on the function that owns
@@ -393,7 +444,29 @@ func valueCapturedByClosure(v Value) bool {
 		return false
 	}
 	av := v.getAnValue()
-	return av != nil && av.capturedByClosure
+	if av == nil {
+		return false
+	}
+	if av.capturedByClosure.Load() {
+		return true
+	}
+	if av.observed.Load() {
+		if store := av.captureStore(); store != nil {
+			_, found := store.capturedIDs.Load(av.id)
+			return found
+		}
+	}
+	return false
+}
+
+func (av *anValue) captureStore() *instructionStore {
+	if av.id <= 0 || av.prog == nil || av.prog.Cache == nil {
+		return nil
+	}
+	if store := av.prog.Cache.instructions; store != nil && store.mode == ProgramCacheDBWrite {
+		return store
+	}
+	return nil
 }
 
 func (f *FunctionBuilder) EmitIf() *If {
@@ -421,6 +494,7 @@ func (f *FunctionBuilder) EmitLoop(body, exit *BasicBlock, cond Value) *Loop {
 	if f.CurrentBlock.finish {
 		return nil
 	}
+	cond = liveOperand(cond)
 	l := NewLoop(cond)
 	f.emit(l)
 	f.CurrentBlock.SetConditionInstID(l.GetId())
@@ -437,6 +511,7 @@ func (f *FunctionBuilder) EmitSwitch(cond Value, defaultb *BasicBlock, label []S
 	if f.CurrentBlock.finish {
 		return nil
 	}
+	cond = liveOperand(cond)
 	sw := NewSwitch(cond, defaultb, label)
 	f.emit(sw)
 	f.CurrentBlock.SetConditionInstID(sw.GetId())
@@ -456,11 +531,45 @@ func (f *FunctionBuilder) EmitSideEffect(name string, call *Call, value Value) *
 	return s
 }
 
+// The lexical join is more recent than either branch assignment. Publish
+// it on a fresh class instance before deriving the caller-visible effects.
+func (f *FunctionBuilder) joinReturnedFields(obj Value) {
+	if obj == nil || obj.GetOpcode() != SSAOpcodeMake || obj.GetFunc() != f.Function || obj.GetType() == nil || obj.GetType().GetTypeKind() != ClassBluePrintTypeKind {
+		return
+	}
+	for _, pair := range GetLastWinsMemberPairs(obj) {
+		if !IsConstInst(pair.Key) {
+			continue
+		}
+		name, _ := CombineMemberCallVariableName(obj, pair.Key)
+		if name == "" {
+			continue
+		}
+		active := f.PeekValueInThisFunction(name)
+		if phi, ok := ToPhi(active); ok && phi.GetFunc() == f.Function && phi.GetId() != pair.Member.GetId() {
+			BindMemberRelation(obj, phi, pair.Key)
+		}
+	}
+}
+
 func (f *FunctionBuilder) EmitReturn(vs []Value) *Return {
 	if f.CurrentBlock.finish {
 		return nil
 	}
-	for _, value := range vs {
+	// The caller may still use the original list, including named results.
+	copied := false
+	for i, value := range vs {
+		if f.structCopies != nil {
+			if result := f.snapshotResult(value); result != value {
+				if !copied {
+					vs = append([]Value(nil), vs...)
+					copied = true
+				}
+				vs[i], value = result, result
+			}
+			f.finishStructSnapshot(value)
+		}
+		f.joinReturnedFields(value)
 		markValueEscape(f.GetProgram(), value, ssadb.MemObjFlagEscapedArg)
 	}
 	r := NewReturn(vs)
@@ -484,10 +593,6 @@ func (f *FunctionBuilder) EmitAssert(cond, msgValue Value, msg string) *Assert {
 }
 
 func (f *FunctionBuilder) emitMake(parentI Value, typ Type, low, high, max, Len, Cap Value) *Make {
-	if f.CurrentBlock.finish {
-		log.Errorf("BUG: current block is finish, can't emit make: function=%s range=%v", f.GetName(), f.CurrentRange)
-		// return nil
-	}
 	i := NewMake(parentI, typ, low, high, max, Len, Cap)
 	f.emit(i)
 	saveTypeWithValue(i, typ)
@@ -532,7 +637,18 @@ func (f *FunctionBuilder) EmitConstPointer(o *Variable) Value {
 	defer value.SetVerboseName(verboseName)
 
 	keys := []Value{f.EmitConstInstPlaceholder("@pointer"), f.EmitConstInstPlaceholder("@value")}
-	values := []Value{f.EmitConstInstPlaceholder(fmt.Sprintf("%s#%d", o.GetName(), o.GetGlobalIndex())), value}
+	// An address stays tied to a declaration across SSA versions. Some
+	// frontends supply a fresh lvalue without an assigned value.
+	target := o
+	if !o.IsMemberCall() && !o.GetLocal() {
+		scope := f.CurrentBlock.ScopeTable
+		if local := GetFristLocalVariableFromScopeAndParent(scope, o.GetName()); local != nil {
+			target = local
+		} else if current := GetFristVariableFromScopeAndParent(scope, o.GetName()); current != nil {
+			target = current
+		}
+	}
+	values := []Value{f.EmitConstInstPlaceholder(fmt.Sprintf("%s#%d", o.GetName(), target.GetGlobalIndex())), value}
 
 	obj := f.InterfaceAddFieldBuild(2, func(i int) Value {
 		return keys[i]
@@ -554,6 +670,7 @@ func (f *FunctionBuilder) EmitConstPointer(o *Variable) Value {
 }
 
 func (f *FunctionBuilder) GetAndCreateOriginPointer(obj Value) *Variable {
+	obj = f.pointerStorage(obj)
 	o := f.CreateMemberCallVariable(obj, f.EmitConstInstPlaceholder("@pointer"))
 	if o.GetValue() == nil {
 		p := f.ReadMemberCallValue(obj, f.EmitConstInstPlaceholder("@pointer"))
@@ -566,38 +683,60 @@ func (f *FunctionBuilder) GetAndCreateOriginPointer(obj Value) *Variable {
 }
 
 func (f *FunctionBuilder) GetOriginPointerName(obj Value) string {
-	p := f.ReadMemberCallValue(obj, f.EmitConstInstPlaceholder("@pointer"))
+	name, _ := f.originPointerTarget(f.pointerStorage(obj))
+	return name
+}
 
-	n := strings.TrimPrefix(p.String(), "&")
-	originName, _ := SplitName(n)
-	return originName
+func (f *FunctionBuilder) originPointerTarget(obj Value) (string, int) {
+	p := f.ReadMemberCallValue(obj, f.EmitConstInstPlaceholder("@pointer"))
+	if utils.IsNil(p) {
+		return "", 0
+	}
+	return SplitName(strings.TrimPrefix(p.String(), "&"))
 }
 
 func (f *FunctionBuilder) GetOriginValue(obj Value) Value {
-	p := f.ReadMemberCallValue(obj, f.EmitConstInstPlaceholder("@pointer"))
-
-	n := strings.TrimPrefix(p.String(), "&")
-	originName, originGlobalId := SplitName(n)
-
-	scope := f.CurrentBlock.ScopeTable
-	if variable := GetFristLocalVariableFromScope(scope, originName); variable != nil {
-		if variable.GetGlobalIndex() != originGlobalId {
-			objectValue := f.ReadMemberCallValue(obj, f.EmitConstInstPlaceholder("@value"))
-			return objectValue
+	obj = f.pointerStorage(obj)
+	originName, originGlobalId := f.originPointerTarget(obj)
+	if v := pointerTargetVersion(f.CurrentBlock.ScopeTable, originName, originGlobalId); v != nil {
+		if value := v.GetValue(); value != nil {
+			return value
 		}
 	}
-
-	if variable := GetFristVariableFromScopeAndParent(scope, originName); variable != nil {
-		if variable.GetCaptured().GetGlobalIndex() != originGlobalId {
-			objectValue := f.ReadMemberCallValue(obj, f.EmitConstInstPlaceholder("@value"))
-			return objectValue
-		}
-		if originValue := variable.GetValue(); originValue != nil {
-			return originValue
-		}
-	}
-
 	return f.ReadMemberCallValue(obj, f.EmitConstInstPlaceholder("@value"))
+}
+
+// pointerTargetVersion follows stores back to the addressed declaration.
+// Within a block, an ordinary reassignment can create a version with no
+// capture edge. Remember the latest such store until we reach its declaration.
+// Crossing a shadowing declaration discards that candidate. Explicit indirect
+// writes already identify the target and may cross a shadowing declaration.
+func pointerTargetVersion(scope ScopeIF, name string, id int) ssautil.VersionedIF[Value] {
+	var latest, indirect ssautil.VersionedIF[Value]
+	found := ssautil.FindVariableByName[Value](scope, name, false, func(v ssautil.VersionedIF[Value]) bool {
+		if v.GetCross() {
+			if indirect == nil && v.GetCaptured() != nil && v.GetCaptured().GetGlobalIndex() == id {
+				indirect = v
+				if latest == nil {
+					latest = v
+				}
+			}
+			return false
+		}
+		if v.GetGlobalIndex() == id {
+			return true
+		}
+		if v.GetLocal() {
+			latest = indirect
+		} else if latest == nil {
+			latest = v
+		}
+		return false
+	})
+	if found != nil && latest != nil {
+		return latest
+	}
+	return found
 }
 
 func (f *FunctionBuilder) EmitConstInstWithUnary(i any, un int) *ConstInst {
@@ -611,6 +750,18 @@ func (f *FunctionBuilder) EmitConstInstPlaceholder(i any) *ConstInst {
 	ret := f.emitConstInst(i, true)
 	// ret.SetType(CreateStringType())
 	return ret
+}
+
+// EmitFoldedConst retains the operands of an already emitted operation.
+// Install Origin before emit so the use list and the persisted definition
+// describe the same expression, as for folded binary operators.
+func (f *FunctionBuilder) EmitFoldedConst(value any, operation Value) *ConstInst {
+	c := NewConst(value)
+	if !utils.IsNil(operation) {
+		c.Origin = operation.GetId()
+	}
+	f.emit(c)
+	return c
 }
 
 func (f *FunctionBuilder) EmitConstInst(i any) *ConstInst {
@@ -668,6 +819,22 @@ func (f *FunctionBuilder) EmitNextOnly(iter Value, isIn bool) *Next {
 }
 
 func (f *FunctionBuilder) EmitNext(iter Value, isIn bool) (key, field, ok Value) {
+	return f.emitNext(iter, isIn, true, true)
+}
+
+// Avoid binding unused projections. A generated but deleted field can still
+// escape through the lexical scope of a nested loop or closure.
+func (f *FunctionBuilder) EmitNextKey(iter Value, isIn bool) (key, ok Value) {
+	key, _, ok = f.emitNext(iter, isIn, true, false)
+	return
+}
+
+func (f *FunctionBuilder) EmitNextField(iter Value, isIn bool) (field, ok Value) {
+	_, field, ok = f.emitNext(iter, isIn, false, true)
+	return
+}
+
+func (f *FunctionBuilder) emitNext(iter Value, isIn, wantKey, wantField bool) (key, field, ok Value) {
 	if f.CurrentBlock.finish {
 		return nil, nil, nil
 	}
@@ -676,8 +843,12 @@ func (f *FunctionBuilder) EmitNext(iter Value, isIn bool) (key, field, ok Value)
 		return nil, nil, nil
 	}
 	// n iter-type: map[T]U   n-type {key: T, field: U, ok: bool}
-	key = f.ReadMemberCallValue(n, f.EmitConstInstPlaceholder(NextKey.String()))
-	field = f.ReadMemberCallValue(n, f.EmitConstInstPlaceholder(NextField.String()))
+	if wantKey {
+		key = f.ReadMemberCallValue(n, f.EmitConstInstPlaceholder(NextKey.String()))
+	}
+	if wantField {
+		field = f.ReadMemberCallValue(n, f.EmitConstInstPlaceholder(NextField.String()))
+	}
 	ok = f.ReadMemberCallValue(n, f.EmitConstInstPlaceholder(NextOk.String()))
 	return
 }
@@ -737,6 +908,7 @@ func (f *FunctionBuilder) EmitRecover() *Recover {
 }
 
 func (f *FunctionBuilder) EmitPhi(name string, vs Values) *Phi {
+	vs = livePhiInputs(vs)
 	p := &Phi{
 		Edge: vs.GetIds(),
 	}
@@ -758,19 +930,16 @@ func (f *FunctionBuilder) EmitPhi(name string, vs Values) *Phi {
 func (f *FunctionBuilder) SetReturnSideEffects() {
 	defer f.Function.markPersistenceDirty()
 	SideEffectsReturn := make(map[*Variable]*FunctionSideEffect)
-	var value Value
 	scope := f.CurrentBlock.ScopeTable
 
 	for _, se := range f.SideEffects {
-		ser := &FunctionSideEffect{
-			Name:                 se.Name,
-			VerboseName:          se.VerboseName,
-			Modify:               se.Modify,
-			forceCreate:          se.forceCreate,
-			Variable:             se.Variable,
-			Kind:                 se.Kind,
-			parameterMemberInner: se.parameterMemberInner,
+		if se == nil {
+			continue
 		}
+		var value Value
+		// A forwarded effect retains its original lexical write path.
+		copied := *se
+		ser := &copied
 
 		if variable := scope.ReadVariable(se.Name); variable != nil {
 			if find, bind := scope.ReadVariableFromLinkSideEffect(se.Name); find != nil && bind == se.Variable {
@@ -778,14 +947,38 @@ func (f *FunctionBuilder) SetReturnSideEffects() {
 			} else {
 				value = variable.GetValue()
 			}
-			if _, ok := value.(*SideEffect); ok {
-			} else if p, ok := value.(*Parameter); ok && p.IsFreeValue {
-			} else {
+			// Classify the instruction itself even if the scope reloaded its ID.
+			if !utils.IsNil(value) && value.GetOpcode() != SSAOpcodeSideEffect && value.GetOpcode() != SSAOpcodeFreeValue {
+				if ser.Modify != value.GetId() {
+					ser.lexicalScopes = nil
+				}
 				ser.Modify = value.GetId()
 			}
 		}
 		variable := se.Variable
-		if variable == nil {
+		if ser.isPointee() {
+			// A later store replaces an earlier one to the same formal.
+			// Different formals can alias at a call site, so retain source
+			// order even if the assigned values were defined in reverse.
+			ser.storeOrder = len(f.SideEffectReturnSites) + 1
+			if target := GetFristLocalVariableFromScopeAndParent(scope, se.Name); target != nil {
+				variable = target
+				if member, ok := ToParameterMember(target.GetValue()); ok {
+					ser.parameterMemberInner = &parameterMemberInner{MemberCallKind: MoreParameterMember, MemberCallObjectIndex: member.FormalParameterIndex}
+				} else if p, ok := ToFreeValue(target.GetValue()); ok {
+					ser.parameterMemberInner = &parameterMemberInner{MemberCallKind: FreeValueMemberCall, MemberCallObjectName: p.GetName()}
+				}
+			}
+			if seValue, ok := ToSideEffect(value); ok && seValue.Value > 0 {
+				ser.Modify = seValue.Value
+			}
+			if phi, ok := ToPhi(value); ok && variable != nil && phi.GetName() == se.Name {
+				if p, ok := ToParameter(variable.GetValue()); ok {
+					phi.SetVerboseName(p.GetName())
+				}
+			}
+		}
+		if variable == nil && !utils.IsNil(value) {
 			variable = value.GetLastVariable()
 		}
 
@@ -864,19 +1057,28 @@ func (f *FunctionBuilder) SwitchFreevalueInSideEffect(name string, se *SideEffec
 					}
 				}
 				edge = append(edge, phi.GetValues()...)
-				phit := f.EmitPhi(name, edge)
-
-				for i, e := range phit.GetValues() {
-					if p, ok := ToParameter(e); ok && p.IsFreeValue {
-						newParam := NewParam(name, true, f)
-						if bindVariableId == findVariableId {
-							value := variable.GetValue()
-							newParam.defaultValue = value.GetId()
-							phit.Edge[i] = newParam.GetId()
+				// Resolve captures before emitting the phi. emitEx builds reverse
+				// uses and occultations from the complete set of operands.
+				if bindVariableId == findVariableId {
+					for i, e := range edge {
+						p, ok := ToParameter(e)
+						if !ok || !p.IsFreeValue {
+							continue
 						}
+						bound := NewParam(name, true, f)
+						bound.SetDefault(variable.GetValue())
+						edge[i] = bound
 					}
 				}
+				phit := f.EmitPhi(name, edge)
 				se.Value = phit.GetId()
+				if se.CallSite != seValue.GetId() {
+					seValue.RemoveUser(se)
+				}
+				seValue.getAnValue().removeOccultation(se.GetId())
+				phit.AddUser(se)
+				phit.AddOccultation(se)
+				se.markPersistenceDirty()
 			}
 		}
 
@@ -887,7 +1089,16 @@ func (f *FunctionBuilder) SwitchFreevalueInSideEffect(name string, se *SideEffec
 
 func (f *FunctionBuilder) CopyValue(v Value) Value {
 	ret := v
-	switch v := v.(type) {
+	// A unit boundary may replace the original value with a lazy row.
+	// Classify its payload while keeping the original handle for aliases.
+	var payload Instruction = v
+	if row, ok := ToLazyInstruction(v); ok {
+		switch row.GetOpcode() {
+		case SSAOpcodeConstInst, SSAOpcodeMake, SSAOpcodePhi:
+			payload = row.Self()
+		}
+	}
+	switch v := payload.(type) {
 	case *ConstInst:
 		ret = f.EmitConstInst(v.value)
 	case *Make:
@@ -895,12 +1106,21 @@ func (f *FunctionBuilder) CopyValue(v Value) Value {
 		// Struct values keep an independent object so a later field write on
 		// the copy does not mutate the source.
 		if prog := f.GetProgram(); prog != nil && IsPointerLike(prog, v.GetId()) {
-			return v
+			return ret
 		}
 		if typ := v.GetType(); typ != nil {
 			switch typ.GetTypeKind() {
-			case PointerKind, SliceTypeKind, MapTypeKind:
-				return v
+			case PointerKind, SliceTypeKind, MapTypeKind, ChanTypeKind:
+				return ret
+			case BytesTypeKind, AliasTypeKind:
+				if f.GetLanguage() == ssaconfig.GO {
+					if IsGoSliceType(typ) {
+						return ret
+					}
+					if base := UnderlyingObjectType(typ); base != nil && base.GetTypeKind() == MapTypeKind {
+						return ret
+					}
+				}
 			}
 		}
 		var keys []Value
@@ -916,6 +1136,12 @@ func (f *FunctionBuilder) CopyValue(v Value) Value {
 			func(i int) Value {
 				return members[i]
 			})
+		// Copying a struct preserves its declared method set. Rebuilding an
+		// anonymous object from observed fields alone depends on which methods
+		// a prior compilation unit happened to resolve before a spill.
+		if typ := v.GetType(); typ != nil && typ.GetTypeKind() == StructTypeKind && !utils.IsNil(ret) {
+			ret.getAnValue().SetTypeExact(typ)
+		}
 	case *Phi:
 		edgeValues := make(Values, 0, len(v.Edge))
 		for _, id := range v.Edge {
@@ -923,7 +1149,7 @@ func (f *FunctionBuilder) CopyValue(v Value) Value {
 				edgeValues = append(edgeValues, value)
 			}
 		}
-		phi := f.EmitPhi(v.name, edgeValues)
+		phi := f.EmitPhi(v.GetName(), edgeValues)
 		phi.CFGEntryBasicBlock = v.CFGEntryBasicBlock
 		ret = phi
 	}
@@ -933,9 +1159,12 @@ func (f *FunctionBuilder) CopyValue(v Value) Value {
 
 func SplitName(originName string) (string, int) {
 	originGlobalId := 0
-	if i := strings.Index(originName, "#"); i > 0 {
-		originGlobalId, _ = strconv.Atoi(originName[i+1:])
-		originName = originName[:i]
+	// A member's own name can contain hashes (#object.field#version).
+	if i := strings.LastIndexByte(originName, '#'); i > 0 {
+		if id, err := strconv.Atoi(originName[i+1:]); err == nil {
+			originGlobalId = id
+			originName = originName[:i]
+		}
 	}
 	return originName, originGlobalId
 }

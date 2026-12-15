@@ -36,30 +36,6 @@ func (y *singleFileBuilder) knownNonNullResult(v ssa.Value) bool {
 	return ok
 }
 
-// Match the unresolved package-qualified JDK symbol. An instance variable,
-// parameter, field or source-defined class can have the same spelling.
-func qualifiedJavaSymbol(v ssa.Value, parts ...string) bool {
-	for i := len(parts) - 1; i >= 0; i-- {
-		u, ok := ssa.ToUndefined(v)
-		if !ok {
-			return false
-		}
-		if i == 0 {
-			return !u.IsMember() && u.Kind == ssa.UndefinedValueInValid && u.GetName() == parts[0]
-		}
-		pairs := u.GetObjectKeyPairs()
-		if len(pairs) != 1 {
-			return false
-		}
-		key, ok := ssa.ToConstInst(pairs[0].Key)
-		if !ok || key.GetRawValue() != parts[i] {
-			return false
-		}
-		v = pairs[0].Object
-	}
-	return false
-}
-
 func isJavaNull(v ssa.Value) bool {
 	c, ok := ssa.ReachingConstant(v)
 	return ok && c.GetRawValue() == nil

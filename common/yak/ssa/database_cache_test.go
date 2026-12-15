@@ -1639,3 +1639,47 @@ func TestWriteModeVariableRangesUseResidentEditor(t *testing.T) {
 	require.NotContains(t, string(raw), "ir_sources",
 		"a resident editor must answer source lookups without an ir_sources query")
 }
+
+func TestFlushUnitKeepsPendingBodiesAndSharedImports(t *testing.T) {
+	for _, key := range []string{"name", "field", "count"} {
+		t.Run(key, func(t *testing.T) {
+			name := uuid.NewString()
+			t.Cleanup(func() { ssadb.DeleteProgram(ssadb.GetDB(), name) })
+			cfg, err := ssaconfig.New(ssaconfig.ModeSSACompile, ssaconfig.WithSetProgramName(name))
+			require.NoError(t, err)
+			cfg.SetCompileUnitSplit(true)
+			cfg.SetCompileProjectBytes(fastPathProjectByteThreshold / 2)
+			p := NewProgram(cfg, ProgramCacheDBWrite, Application, filesys.NewVirtualFs(), "", 1)
+			p.Cache.HoldCompileUnitSideEffects(true)
+			ready := p.GetAndCreateFunctionBuilder("", "ready")
+			foreign := ready.EmitUndefined("foreign")
+			foreign.SetExtern(true)
+			temporary := ready.EmitUndefined("temporary")
+			ready.Finish()
+			pending := p.GetAndCreateFunctionBuilder("", "later")
+			input := pending.EmitUndefined("input")
+			result := pending.EmitBinOp(OpAdd, input, pending.EmitConstInst(1))
+			p.Cache.FlushCompileUnit("first")
+			p.Cache.FlushInstructionSaver()
+			require.False(t, p.Cache.hasResidentInstruction(temporary.GetId()))
+			require.True(t, p.Cache.hasResidentInstruction(foreign.GetId()))
+			require.True(t, p.Cache.hasResidentInstruction(input.GetId()))
+			require.True(t, p.Cache.hasResidentInstruction(result.GetId()))
+			first := pending.ReadMemberCallValue(foreign, pending.EmitConstInstPlaceholder(key))
+			pending.Finish()
+			p.Cache.FlushCompileUnit("second")
+			p.Cache.FlushInstructionSaver()
+			require.False(t, p.Cache.hasResidentInstruction(result.GetId()))
+			last := p.GetAndCreateFunctionBuilder("", "last")
+			repeated := last.ReadMemberCallValue(foreign, last.EmitConstInstPlaceholder(key))
+			require.Equal(t, first.GetId(), repeated.GetId())
+			last.Finish()
+			p.Cache.HoldCompileUnitSideEffects(false)
+			require.NoError(t, p.Cache.SaveToDatabase())
+			row := ssadb.GetIrCodeItemById(ssadb.GetDB(), name, foreign.GetId())
+			require.NotNil(t, row)
+			require.True(t, row.IsObject)
+			require.NotNil(t, ssadb.GetIrCodeItemById(ssadb.GetDB(), name, result.GetId()))
+		})
+	}
+}

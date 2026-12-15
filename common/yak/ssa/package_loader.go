@@ -53,6 +53,13 @@ func (b *FunctionBuilder) AddIncludePath(path string) {
 }
 
 func (b *FunctionBuilder) BuildFilePackage(filename string, once bool) error {
+	_, err := b.BuildIncludedProgram(filename, once)
+	return err
+}
+
+// BuildIncludedProgram returns the program selected by the include loader.
+// Skipped or failed loads never publish a new dependency.
+func (b *FunctionBuilder) BuildIncludedProgram(filename string, once bool) (*Program, error) {
 	p := b.GetProgram()
 	includePaths := p.GetIncludeFiles()
 	dir := b.GetEditor().GetFolderPath()
@@ -68,7 +75,7 @@ func (b *FunctionBuilder) BuildFilePackage(filename string, once bool) error {
 	_, editor, err := p.Loader.LoadFilePackage(filename, once)
 	if err != nil {
 		log.Debugf("[INCLUDE] 加载文件失败: %s, error: %v", filename, err)
-		return err
+		return nil, err
 	}
 	mainProgram := b.GetProgram().GetApplication()
 	editor = mainProgram.CreateEditor([]byte(editor.GetSourceCode()), filename)
@@ -81,11 +88,11 @@ func (b *FunctionBuilder) BuildFilePackage(filename string, once bool) error {
 		log.Debugf("[INCLUDE] ✓ 缓存命中! 文件: %s (hash: %s) 从缓存读取，跳过编译", filename, fileHash)
 		if b.includeProgramInStack(subProg) {
 			log.Debugf("[INCLUDE] cycle detected for %s (hash: %s), skip LazyBuild", filename, fileHash)
-			return nil
+			return nil, nil
 		}
 		subProg.LazyBuild()
 		b.includeStack.Push(subProg)
-		return nil
+		return subProg, nil
 	}
 
 	log.Debugf("[INCLUDE] ✗ 缓存未命中! 文件: %s (hash: %s) 需要重新编译", filename, fileHash)
@@ -93,7 +100,7 @@ func (b *FunctionBuilder) BuildFilePackage(filename string, once bool) error {
 	languageConfig := mainProgram.config
 	if !languageConfig.ShouldBuild(filename) {
 		log.Debugf("[INCLUDE] 跳过构建: %s (不符合构建条件)", filename)
-		return nil
+		return nil, nil
 	}
 
 	log.Debugf("[INCLUDE] >>> 开始编译: %s <<<", filename)
@@ -105,7 +112,7 @@ func (b *FunctionBuilder) BuildFilePackage(filename string, once bool) error {
 	languageBuilder := languageConfig.LanguageBuilder
 	if languageBuilder == nil {
 		log.Errorf("language builder is nil")
-		return nil
+		return nil, nil
 	}
 
 	// 解析AST
@@ -114,18 +121,18 @@ func (b *FunctionBuilder) BuildFilePackage(filename string, once bool) error {
 	// of deserializing ATNs on every included file.
 	src := editor.GetSourceCode()
 	includeCache, releaseIncludeCache := mainProgram.BorrowIncludeAntlrCacheForSource(languageBuilder, len(src))
-	ast, err := languageBuilder.ParseAST(src, includeCache)
+	ast, err := ParseSourceFile(languageBuilder, editor.GetUrl(), src, includeCache)
 	releaseIncludeCache()
 	if err != nil {
 		log.Debugf("[INCLUDE] 解析AST失败: %s, error: %v", filename, err)
-		return utils.Errorf("parse file %s error: %v", filename, err)
+		return nil, utils.Errorf("parse file %s error: %v", filename, err)
 	}
 
 	// 直接使用mainProgram.Build编译，它会自动处理PreHandler和正式Build
 	err = mainProgram.Build(ast, editor, builder)
 	if err != nil {
 		log.Debugf("[INCLUDE] 构建失败: %s, error: %v", filename, err)
-		return err
+		return nil, err
 	}
 
 	program.LazyBuild()
@@ -139,7 +146,7 @@ func (b *FunctionBuilder) BuildFilePackage(filename string, once bool) error {
 	mainProgram.UpStream.Set(fileHash, program) // program是子程序，不是mainProgram
 	log.Debugf("[INCLUDE] ✓ 缓存已更新! 下次include %s 将直接使用缓存", filename)
 
-	return nil
+	return program, nil
 }
 
 func (app *Program) dirPkgOwnerDepth(gid uint64) int {
@@ -299,7 +306,7 @@ func (b *FunctionBuilder) compileDirectoryPackage(name []string, once bool) erro
 		}
 		src := string(raw)
 		pkgCache, releasePkgCache := app.BorrowIncludeAntlrCacheForSource(languageBuilder, len(src))
-		ast, err := languageBuilder.ParseAST(src, pkgCache)
+		ast, err := ParseSourceFile(languageBuilder, v.FileName, src, pkgCache)
 		releasePkgCache()
 		if err != nil {
 			log.Errorf("Parse file %s error: %v", v.FileName, err)

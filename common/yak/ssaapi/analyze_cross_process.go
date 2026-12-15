@@ -18,8 +18,14 @@ type objectVisit struct {
 }
 
 type intraProcess struct {
+	// Scalar actuals already searched through their formal in this invocation.
+	tracedFormals map[int64]bool
+	tracedResult  bool
 	valueVisited  map[int64]struct{}
 	objectVisited map[objectVisit]struct{}
+	// Symbolic fields already resolved in this invocation, independent
+	// of which projections are still on the active traversal stack.
+	resolvedReads map[resolvedInstKey]struct{}
 }
 
 type processAnalysisManager struct {
@@ -87,13 +93,22 @@ func (c *processAnalysisManager) rollbackCrossProcess() func() {
 	if c.crossProcessStack.Len() == 1 && c.crossProcessStack.Peek() == (crossProcessEdge{}) {
 		return func() {}
 	}
-	cause := c.popCause()
 	node := c.popNode()
+	restore := c.suspendCallFrame()
+	return func() {
+		c.pushNode(node)
+		restore()
+	}
+}
+
+// suspendCallFrame restores the caller's visited set and cause without
+// changing the node path. A return still needs its input for projections.
+func (c *processAnalysisManager) suspendCallFrame() func() {
+	cause := c.popCause()
 	if c.crossProcessStack.Len() == 0 {
 		// TODO(scan-log): cross-process stack underflow before rollback; dataflow may abort early.
 		log.Warnf("cross-process rollback skipped: stack already empty")
 		return func() {
-			c.pushNode(node)
 			c.pushCause(cause)
 		}
 	}
@@ -101,7 +116,6 @@ func (c *processAnalysisManager) rollbackCrossProcess() func() {
 	intra := c.crossProcessMap[edge]
 	delete(c.crossProcessMap, edge)
 	return func() {
-		c.pushNode(node)
 		c.pushCause(cause)
 		c.crossProcessStack.Push(edge)
 		if intra != nil {

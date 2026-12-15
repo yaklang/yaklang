@@ -53,14 +53,39 @@ primaryExpression
     | LeftParen expression RightParen
     | idExpression
     | lambdaExpression
+    | requiresExpression
+    ;
+
+// Requirements are unevaluated operands. Keep their syntax separate from
+// executable compound statements and braced initializers.
+requiresExpression
+    : Requires (LeftParen parameterDeclarationClause? RightParen)? LeftBrace requirement+ RightBrace
+    ;
+
+requirement
+    : expression Semi
+    | Typename_ nestedNameSpecifier? (Identifier | Template? simpleTemplateId) Semi
+    | LeftBrace expression RightBrace Noexcept? (Arrow typeConstraint)? Semi
+    | requiresClause Semi
+    ;
+
+requiresClause
+    : Requires constraintConjunction (OrOr constraintConjunction)*
+    ;
+
+constraintConjunction
+    : primaryExpression (AndAnd primaryExpression)*
+    ;
+
+typeConstraint
+    : nestedNameSpecifier? Identifier (Less templateArgumentList? Greater)?
     ;
 
 // Local patch (C++17): fold expressions.
 foldExpression
-    : LeftParen castExpression (
-        foldOperator Ellipsis
-        | Ellipsis foldOperator castExpression
-        | foldOperator Ellipsis foldOperator castExpression
+    : LeftParen (
+        Ellipsis foldOperator castExpression
+        | castExpression foldOperator Ellipsis (foldOperator castExpression)?
     ) RightParen
     ;
 
@@ -90,6 +115,7 @@ foldOperator
     | GreaterEqual
     | Equal
     | NotEqual
+    | ThreeWay
     | AndAnd
     | OrOr
     | Comma
@@ -102,6 +128,12 @@ idExpression
 
 unqualifiedId
     : Identifier
+    // Contextual keywords outside a virt-specifier sequence.
+    | Override
+    | Final
+    // Identifiers in translation units written before C++20.
+    | Concept
+    | Requires
     | operatorFunctionId
     | conversionFunctionId
     | literalOperatorId
@@ -192,7 +224,9 @@ pseudoDestructorName
 
 unaryExpression
     : postfixExpression
-    | (PlusPlus | MinusMinus | unaryOperator | Sizeof) unaryExpression
+    | (PlusPlus | MinusMinus | Sizeof) unaryExpression
+    | unaryOperator castExpression
+    | CoAwait castExpression
     | Sizeof (LeftParen theTypeId RightParen | Ellipsis LeftParen Identifier RightParen)
     | Alignof LeftParen theTypeId RightParen
     | noExceptExpression
@@ -271,8 +305,12 @@ shiftOperator
     | Less Less
     ;
 
+compareExpression
+    : shiftExpression (ThreeWay shiftExpression)*
+    ;
+
 relationalExpression
-    : shiftExpression ((Less | Greater | LessEqual | GreaterEqual) shiftExpression)*
+    : compareExpression ((Less | Greater | LessEqual | GreaterEqual) compareExpression)*
     ;
 
 equalityExpression
@@ -307,6 +345,7 @@ assignmentExpression
     : conditionalExpression
     | logicalOrExpression assignmentOperator initializerClause
     | throwExpression
+    | CoYield initializerClause
     ;
 
 assignmentOperator
@@ -363,9 +402,9 @@ statementSeq
     ;
 
 selectionStatement
-    // Local patch (C++17): if constexpr and else if constexpr.
-    : If Constexpr? LeftParen condition RightParen statement (Else statement)?
-    | Switch LeftParen condition RightParen statement
+    // Local patch (C++17): if constexpr and init-statements in if and switch.
+    : If Constexpr? LeftParen forInitStatement? condition RightParen statement (Else statement)?
+    | Switch LeftParen forInitStatement? condition RightParen statement
     ;
 
 condition
@@ -402,7 +441,7 @@ forRangeInitializer
     ;
 
 jumpStatement
-    : (Break | Continue | Return (expression | bracedInitList)? | Goto Identifier) Semi
+    : (Break | Continue | (Return | CoReturn) (expression | bracedInitList)? | Goto Identifier) Semi
     ;
 
 declarationStatement
@@ -416,7 +455,9 @@ declarationSeq
     ;
 
 declaration
-    : blockDeclaration
+    : moduleDeclaration
+    | exportDeclaration
+    | blockDeclaration
     | functionDefinition
     | templateDeclaration
     | explicitInstantiation
@@ -427,9 +468,24 @@ declaration
     | attributeDeclaration
     ;
 
+// module and import are contextual. They remain identifiers in expressions.
+moduleDeclaration
+    : {p.IsContextual("module")}? Identifier (moduleName? (Colon (moduleName | Private))?) attributeSpecifierSeq? Semi
+    | {p.IsContextual("import")}? Identifier (moduleName | Colon moduleName | StringLiteral) attributeSpecifierSeq? Semi
+    ;
+
+moduleName
+    : Identifier (Dot Identifier)*
+    ;
+
+exportDeclaration
+    : Export (declaration | LeftBrace declarationSeq? RightBrace)
+    ;
+
 blockDeclaration
     : simpleDeclaration
     | asmDefinition
+    | Pragma LeftParen balancedTokenSeq RightParen
     | namespaceAliasDefinition
     | usingDeclaration
     | usingDirective
@@ -455,7 +511,8 @@ identifierList
     ;
 
 staticAssertDeclaration
-    : Static_assert LeftParen constantExpression Comma StringLiteral RightParen Semi
+    // C++17 also allows a single argument. Adjacent string literals form one message.
+    : Static_assert LeftParen constantExpression (Comma StringLiteral+)? RightParen Semi
     ;
 
 emptyDeclaration_
@@ -473,10 +530,14 @@ declSpecifier
     | Friend
     | Typedef
     | Constexpr
+    | Consteval
+    | Constinit
     ;
 
 declSpecifierSeq
-    : declSpecifier+? attributeSpecifierSeq?
+    // GNU attributes may follow any declaration specifier, including
+    // inside sequences such as inline __attribute__((hot)) int.
+    : (declSpecifier (AttributeGnu LeftParen LeftParen balancedTokenSeq? RightParen RightParen)*)+? attributeSpecifierSeq?
     // Local patch: GNU macros expand to `[[gnu::always_inline]] inline
     // __attribute__((flatten)) static`, so an attribute may lead the sequence
     // and appear between declaration specifiers. Kept as a separate alternative
@@ -552,6 +613,7 @@ simpleTypeSpecifier
     | Void
     | Auto
     | decltypeSpecifier
+    | UnaryTypeTrait LeftParen theTypeId RightParen
     ;
 
 theTypeName
@@ -562,12 +624,12 @@ theTypeName
     ;
 
 decltypeSpecifier
-    : Decltype LeftParen (expression | Auto) RightParen
+    : Decltype LeftParen (expression | Auto | {p.IsGNUTypeof()}? theTypeId) RightParen
     ;
 
 elaboratedTypeSpecifier
     : classKey (
-        attributeSpecifierSeq? nestedNameSpecifier? Identifier
+        attributeSpecifierSeq? nestedNameSpecifier? (Identifier | Override | Final)
         | simpleTemplateId
         | nestedNameSpecifier Template? simpleTemplateId
     )
@@ -637,7 +699,8 @@ qualifiedNamespaceSpecifier
     ;
 
 usingDeclaration
-    : Using (Typename_? nestedNameSpecifier | Doublecolon) unqualifiedId Semi
+    // C++17 permits a list of declarators, including pack expansions.
+    : Using usingDeclarator (Comma usingDeclarator)* Semi
     ;
 
 usingDirective
@@ -645,7 +708,33 @@ usingDirective
     ;
 
 asmDefinition
-    : Asm LeftParen StringLiteral RightParen Semi
+    : Asm (Volatile | Inline | Goto)* LeftParen StringLiteral+ asmArguments? RightParen Semi
+    ;
+
+// The lexer emits a single Doublecolon for adjacent empty sections.
+asmArguments
+    : Colon outputs=asmOperandList? (
+          Colon inputs=asmOperandList? asmTail?
+        | Doublecolon asmClobbers? (Colon identifierList)?
+      )?
+    | Doublecolon inputs=asmOperandList? asmTail?
+    ;
+
+asmTail
+    : Colon asmClobbers? (Colon identifierList)?
+    | Doublecolon identifierList
+    ;
+
+asmClobbers
+    : StringLiteral (Comma StringLiteral)*
+    ;
+
+asmOperandList
+    : asmOperand (Comma asmOperand)*
+    ;
+
+asmOperand
+    : (LeftBracket Identifier RightBracket)? StringLiteral+ LeftParen expression RightParen
     ;
 
 linkageSpecification
@@ -701,7 +790,7 @@ initDeclaratorList
     ;
 
 initDeclarator
-    : declarator initializer?
+    : declarator (requiresClause | initializer)?
     ;
 
 declarator
@@ -790,6 +879,7 @@ noPointerAbstractPackDeclarator
 
 parameterDeclarationClause
     : parameterDeclarationList (Comma? Ellipsis)?
+    | Ellipsis
     ;
 
 parameterDeclarationList
@@ -803,7 +893,7 @@ parameterDeclaration
     ;
 
 functionDefinition
-    : attributeSpecifierSeq? declSpecifierSeq? declarator virtualSpecifierSeq? functionBody
+    : attributeSpecifierSeq? declSpecifierSeq? declarator virtualSpecifierSeq? requiresClause? functionBody
     ;
 
 functionBody
@@ -839,6 +929,8 @@ bracedInitList
 
 className
     : Identifier
+    | Override
+    | Final
     | simpleTemplateId
     ;
 
@@ -874,6 +966,7 @@ memberDeclaration
     | usingDeclaration
     | staticAssertDeclaration
     | templateDeclaration
+    | explicitSpecialization
     | aliasDeclaration
     | emptyDeclaration_
     ;
@@ -889,7 +982,7 @@ memberDeclarator
         | { p.IsPureSpecifierAllowed() }? virtualSpecifierSeq pureSpecifier
         | braceOrEqualInitializer
     )
-    | declarator
+    | declarator requiresClause?
     | Identifier? attributeSpecifierSeq? Colon constantExpression
     ;
 
@@ -989,7 +1082,15 @@ literalOperatorId
 /*Templates*/
 
 templateDeclaration
-    : Template Less templateParameterList Greater declaration
+    : Template Less templateParameterList Greater requiresClause? (declaration | conceptDefinition)
+    ;
+
+conceptDefinition
+    : Concept Identifier Assign constraintExpression Semi
+    ;
+
+constraintExpression
+    : logicalOrExpression
     ;
 
 templateParameterList
@@ -1106,6 +1207,8 @@ theOperator
     | Tilde
     | Not
     | Assign
+    | ThreeWay
+    | CoAwait
     | Greater
     | Less
     | GreaterEqual
@@ -1145,3 +1248,6 @@ literal
     | UserDefinedLiteral
     ;
 
+usingDeclarator
+    : (Typename_? nestedNameSpecifier | Doublecolon) unqualifiedId Ellipsis?
+    ;

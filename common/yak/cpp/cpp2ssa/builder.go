@@ -1,10 +1,13 @@
 package cpp2ssa
 
 import (
+	"context"
+	"github.com/yaklang/yaklang/common/yak/cfamily"
+	"io/fs"
 	"path/filepath"
 	"strings"
+	"sync"
 
-	"github.com/yaklang/yaklang/common/log"
 	"github.com/yaklang/yaklang/common/utils"
 	"github.com/yaklang/yaklang/common/utils/filesys"
 	fi "github.com/yaklang/yaklang/common/utils/filesys/filesys_interface"
@@ -20,6 +23,17 @@ import (
 // keeps its own grammar and visitor.
 type SSABuilder struct {
 	*ssa.PreHandlerBase
+	headerUnits bool
+	mu          sync.Mutex
+	functions   map[functionKey]*ssa.Function
+}
+
+func (s *SSABuilder) Clearup() {
+	s.mu.Lock()
+	s.functions = nil
+	s.headerUnits = false
+	s.mu.Unlock()
+	s.PreHandlerBase.Clearup()
 }
 
 var _ ssa.Builder = (*SSABuilder)(nil)
@@ -27,15 +41,15 @@ var _ ssa.Builder = (*SSABuilder)(nil)
 // compiledExtensions are the file kinds compiled as translation units. Headers
 // are not translation units: their declarations enter the SSA through the
 // #include inlining done by the preprocessor, which avoids emitting every
-// header twice.
+// header twice. In a header-only project each header is a source unit.
 var compiledExtensions = map[string]bool{
 	".cpp": true,
 	".cc":  true,
 	".cxx": true,
 }
 
-// headerExtensions belong to C++ for detection and rule scoping. They are
-// readable through #include but are not compiled on their own.
+// These suffixes also identify C++ for language detection and rule scoping.
+// A .h is eligible as a standalone file only in C++ header-only projects.
 var headerExtensions = map[string]bool{
 	".hpp": true,
 	".hxx": true,
@@ -76,8 +90,37 @@ func (s *SSABuilder) GetRuleLanguages() []ssaconfig.Language {
 	return []ssaconfig.Language{ssaconfig.C}
 }
 
+// Only an explicitly selected C++ project can claim .h as a standalone
+// source, and only when no translation unit survives the compile filters.
+func (s *SSABuilder) ConfigureProjectFiles(ctx context.Context, tree fi.FileSystem, root string, exclude func(string) bool) {
+	unit, header := false, false
+	err := filesys.Recursive(root, filesys.WithContext(ctx), filesys.WithFileSystem(tree),
+		filesys.WithDirStat(func(path string, _ fs.FileInfo) error {
+			if exclude != nil && exclude(path) {
+				return filesys.SkipDir
+			}
+			return nil
+		}),
+		filesys.WithFileStat(func(path string, info fs.FileInfo) error {
+			if info.Size() == 0 || exclude != nil && exclude(path) {
+				return nil
+			}
+			if compiledExtensions[strings.ToLower(filepath.Ext(path))] {
+				unit = true
+				return filesys.SkipAll
+			}
+			header = header || isHeaderUnit(path)
+			return nil
+		}))
+	s.headerUnits = err == nil && header && !unit
+}
+
+func isHeaderUnit(path string) bool {
+	return IsCppHeaderExtension(path) || strings.EqualFold(filepath.Ext(path), ".h")
+}
+
 func (s *SSABuilder) FilterFile(path string) bool {
-	return compiledExtensions[strings.ToLower(filepath.Ext(path))]
+	return compiledExtensions[strings.ToLower(filepath.Ext(path))] || s.headerUnits && isHeaderUnit(path)
 }
 
 func (s *SSABuilder) FilterParseAST(path string) bool {
@@ -113,16 +156,19 @@ func DefaultPreprocessConfig() preprocess.PreprocessConfig {
 	return config
 }
 
-func newCppPreprocessFS(underlying fi.FileSystem) fi.FileSystem {
+func (s *SSABuilder) newCppPreprocessFS(underlying fi.FileSystem) fi.FileSystem {
 	project := preprocess.BuildProject(underlying, DefaultPreprocessConfig())
 	hookFS := filesys.NewHookFS(underlying)
 	hookFS.AddReadHook(&filesys.ReadHook{
-		Matcher: filesys.SuffixMatcher(".cpp", ".cc", ".cxx"),
+		Matcher: filesys.HookMatcherFunc(s.FilterFile),
 		AfterRead: func(ctx *filesys.ReadHookContext, data []byte) ([]byte, error) {
+			if s.headerUnits && isHeaderUnit(ctx.Name) {
+				out, err := project.PreprocessHeaderUnitChecked(ctx.Name, string(data))
+				return []byte(out), err
+			}
 			out, err := project.PreprocessTU(ctx.Name, string(data))
 			if err != nil {
-				log.Warnf("C++ preprocess failed for %s: %v, using original source", ctx.Name, err)
-				return data, nil
+				return nil, err
 			}
 			return []byte(out), nil
 		},
@@ -131,7 +177,7 @@ func newCppPreprocessFS(underlying fi.FileSystem) fi.FileSystem {
 }
 
 func (s *SSABuilder) WrapWithPreprocessedFS(fs fi.FileSystem, _ bool) fi.FileSystem {
-	return newCppPreprocessFS(fs)
+	return s.newCppPreprocessFS(fs)
 }
 
 func (s *SSABuilder) GetAntlrCache() *ssa.AntlrCache {
@@ -157,6 +203,7 @@ func (s *SSABuilder) BuildFromAST(raw ssa.FrontAST, builder *ssa.FunctionBuilder
 	}
 	b := &singleFileBuilder{
 		FunctionBuilder: builder,
+		project:         s,
 		typeAliases:     make(map[string]string),
 		templateTypes:   make(map[string]ssa.Type),
 		usingNamespaces: make([]string, 0),
@@ -180,9 +227,25 @@ var cppBuildIn = map[string]any{
 
 // singleFileBuilder carries the C++-only scopes: namespace path, the class body
 // being visited, template parameters, using-declarations and typedef names.
+type aggregateField struct {
+	name      string
+	typ       ssa.Type
+	reference bool
+}
+
 type singleFileBuilder struct {
+	literals cfamily.StringLiterals
 	*ssa.FunctionBuilder
 
+	project           *SSABuilder
+	visible           map[string][]overload
+	pointerMembers    map[ssa.Value]*ssa.Variable
+	references        map[*ssa.Variable]ssa.Value
+	aggregateFields   map[*ssa.Blueprint][]aggregateField
+	recordReferences  map[*ssa.Function]bool
+	virtualMethods    map[*ssa.Function]bool
+	internal          map[functionKey]*ssa.Function
+	unnamed           int
 	namespace         []string
 	class             *ssa.Blueprint
 	typeAliases       map[string]string

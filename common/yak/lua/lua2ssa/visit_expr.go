@@ -17,6 +17,12 @@ type luaAccess struct {
 }
 
 func (b *singleFileBuilder) VisitExp(raw luaparser.IExpContext) ssa.Value {
+	return b.visitAdjustedExp(raw, false)
+}
+
+// A call yields a single value in scalar positions. Only the final
+// unparenthesized call in an expression list can expand all results.
+func (b *singleFileBuilder) visitAdjustedExp(raw luaparser.IExpContext, expand bool) ssa.Value {
 	if b == nil || raw == nil || b.IsStop() {
 		return nil
 	}
@@ -40,6 +46,9 @@ func (b *singleFileBuilder) VisitExp(raw luaparser.IExpContext) ssa.Value {
 		return b.EmitConstInst(luaStringValue(exp.String_().GetText()))
 	case exp.Ellipsis() != nil:
 		if value := b.ReadValue("..."); value != nil {
+			if !expand {
+				return b.ReadMemberCallValue(value, b.EmitConstInstPlaceholder(0))
+			}
 			return value
 		}
 		return b.EmitUndefined("...")
@@ -48,9 +57,22 @@ func (b *singleFileBuilder) VisitExp(raw luaparser.IExpContext) ssa.Value {
 		if !ok || def == nil {
 			return b.EmitUndefined(exp.GetText())
 		}
-		return b.buildFunction("anonymous", def.Funcbody(), false)
+		return b.buildFunction("anonymous", def.Funcbody(), false, false)
 	case exp.Prefixexp() != nil:
-		return b.evalPrefixexp(exp.Prefixexp())
+		value := b.evalPrefixexp(exp.Prefixexp())
+		if !expand && exp.Prefixexp().NameAndArgs(0) != nil {
+			if expanded, ok := b.forwardedResults(value, 1); ok {
+				if len(expanded) == 0 {
+					return b.EmitConstInstNil()
+				}
+				return expanded[0]
+			}
+			if call, n := luaTuple(value); n > 0 {
+				call.Unpack = true
+				return b.ReadMemberCallValue(call, b.EmitConstInstPlaceholder(0))
+			}
+		}
+		return value
 	case exp.Tableconstructor() != nil:
 		return b.evalTable(exp.Tableconstructor())
 	case exp.OperatorUnary() != nil:
@@ -215,7 +237,7 @@ func (b *singleFileBuilder) evalVarOrExp(raw luaparser.IVarOrExpContext) ssa.Val
 		return nil
 	}
 	if ctx.Var_() != nil {
-		return b.evalVar(ctx.Var_()).value
+		return b.evalVar(ctx.Var_(), false).value
 	}
 	if ctx.Exp() != nil {
 		return b.VisitExp(ctx.Exp())
@@ -265,16 +287,32 @@ func (b *singleFileBuilder) applyNameAndArgs(base ssa.Value, raw luaparser.IName
 		return base
 	}
 	target := base
+	var receiver ssa.Value
 	if ctx.Colon() != nil && ctx.NAME() != nil {
 		if target == nil {
 			target = b.EmitUndefined("self")
 		}
+		receiver = target
 		target = b.ReadMemberCallMethod(target, b.EmitConstInst(ctx.NAME().GetText()))
 	}
 	if target == nil {
 		target = b.EmitUndefined("call")
 	}
-	args := b.visitArgs(ctx.Args())
+	width := -1
+	fn, _ := ssa.ToFunction(target)
+	if param, ok := ssa.ToParameter(target); ok && param.IsFreeValue {
+		fn, _ = ssa.ToFunction(param.GetDefault())
+	}
+	if fn != nil && !fn.IsExtern() && fn != b.Function {
+		width = argumentWidth(fn)
+		if p, ok := ssa.ToParameter(target); ok && p.IsFreeValue && width >= 0 {
+			width = max(width, b.assignedArity[p.GetName()])
+		}
+		if receiver != nil && width > 0 {
+			width--
+		}
+	}
+	args := b.visitArgs(ctx.Args(), width)
 	if ctx.Colon() == nil && len(args) > 0 && base != nil {
 		// Lua has no cast syntax; the standard conversions are the only
 		// explicit type changes, so keep them as a dedicated TypeCast
@@ -288,16 +326,39 @@ func (b *singleFileBuilder) applyNameAndArgs(base ssa.Value, raw luaparser.IName
 		}
 	}
 	call := b.NewCall(target, args)
-	return b.EmitCall(call)
+	if fn != nil && len(args) > 0 && fn.VariadicParameterIndex() >= 0 {
+		i := fn.VariadicParameterIndex()
+		if receiver != nil {
+			i--
+		}
+		if i >= 0 && i == len(args)-1 && isVararg(args[i]) {
+			call.IsEllipsis = true
+			call.Binding[ssa.VariadicArgsBinding] = args[i].GetId()
+		} else if width > len(args) {
+			call.Binding[ssa.VariadicDefaultBinding] = b.EmitConstInstNil().GetId()
+		}
+	}
+	result := b.EmitCallWithReceiver(call, receiver)
+	if len(args) == 1 && ctx.Colon() == nil && target.IsUndefined() && !target.IsMember() && target.GetName() == "require" {
+		if export := b.requiredModule(ctx.Args()); export != nil {
+			return export
+		}
+	}
+	if len(args) == 2 && ctx.Colon() == nil && target.IsUndefined() && !target.IsMember() && target.GetName() == "setmetatable" {
+		if table := b.setMetatable(args[0], args[1]); table != nil {
+			return table
+		}
+	}
+	return result
 }
 
-func (b *singleFileBuilder) visitArgs(raw luaparser.IArgsContext) []ssa.Value {
+func (b *singleFileBuilder) visitArgs(raw luaparser.IArgsContext, width int) []ssa.Value {
 	ctx, ok := raw.(*luaparser.ArgsContext)
 	if !ok || ctx == nil {
 		return nil
 	}
 	if ctx.Explist() != nil {
-		return b.visitExpList(ctx.Explist())
+		return b.adjustedExpList(ctx.Explist(), width)
 	}
 	if ctx.Tableconstructor() != nil {
 		return []ssa.Value{b.evalTable(ctx.Tableconstructor())}
@@ -309,18 +370,57 @@ func (b *singleFileBuilder) visitArgs(raw luaparser.IArgsContext) []ssa.Value {
 }
 
 func (b *singleFileBuilder) visitExpList(raw luaparser.IExplistContext) []ssa.Value {
+	return b.adjustedExpList(raw, -1)
+}
+func (b *singleFileBuilder) adjustedExpList(raw luaparser.IExplistContext, width int) []ssa.Value {
 	ctx, ok := raw.(*luaparser.ExplistContext)
 	if !ok || ctx == nil {
 		return nil
 	}
-	values := make([]ssa.Value, 0, len(ctx.AllExp()))
-	for _, exp := range ctx.AllExp() {
-		values = append(values, b.VisitExp(exp))
+	expressions := ctx.AllExp()
+	values := make([]ssa.Value, 0, len(expressions))
+	for i, exp := range expressions {
+		last := i == len(expressions)-1
+		expand := last && (exp.Ellipsis() != nil || exp.Prefixexp() != nil && exp.Prefixexp().NameAndArgs(0) != nil)
+		value := b.visitAdjustedExp(exp, expand)
+		if expand {
+			if exp.Ellipsis() != nil && width >= 0 && value != nil {
+				for j := 0; j < width-i; j++ {
+					values = append(values, b.ReadMemberCallValue(value, b.EmitConstInstPlaceholder(j)))
+				}
+				continue
+			}
+			n := -1
+			if width >= 0 {
+				n = max(0, width-i)
+			}
+			if expanded, ok := b.forwardedResults(value, n); ok {
+				values = append(values, expanded...)
+				continue
+			}
+			if call, n := luaTuple(value); n > 0 {
+				call.Unpack = true
+				for j := 0; j < n; j++ {
+					values = append(values, b.ReadMemberCallValue(call, b.EmitConstInstPlaceholder(j)))
+				}
+				continue
+			}
+		}
+		values = append(values, value)
 	}
 	return values
 }
 
-func (b *singleFileBuilder) evalVar(raw luaparser.IVarContext) luaAccess {
+func luaTuple(v ssa.Value) (*ssa.Call, int) {
+	if call, ok := ssa.ToCall(v); ok && call != nil {
+		if typ, ok := ssa.ToObjectType(call.GetType()); ok && typ != nil && typ.GetTypeKind() == ssa.TupleTypeKind {
+			return call, typ.Len
+		}
+	}
+	return nil, 0
+}
+
+func (b *singleFileBuilder) evalVar(raw luaparser.IVarContext, writing bool) luaAccess {
 	ctx, ok := raw.(*luaparser.VarContext)
 	if !ok || ctx == nil {
 		return luaAccess{}
@@ -335,24 +435,26 @@ func (b *singleFileBuilder) evalVar(raw luaparser.IVarContext) luaAccess {
 	} else if ctx.Exp() != nil {
 		access.value = b.VisitExp(ctx.Exp())
 	}
-	for _, suffix := range ctx.AllVarSuffix() {
-		access = b.applyVarSuffix(access, suffix)
+	suffixes := ctx.AllVarSuffix()
+	for i, suffix := range suffixes {
+		access = b.applyVarSuffix(access, suffix, writing && i == len(suffixes)-1)
 	}
 	return access
 }
 
 func (b *singleFileBuilder) readName(name string) ssa.Value {
-	// Chunk functions are upvalues, not immutable callees. Keep a default
-	// for isolated analysis and let the call site bind a reassigned function.
+	// Chunk locals, including scalar results, are upvalues. Keep a default
+	// for isolated analysis and bind later assignments at the call site.
 	if b.functionDepth == 1 {
 		if local := b.PeekValueInThisFunction(name); local != nil {
 			return local
 		}
-		if fn, ok := ssa.ToFunction(b.PeekExternInRoot(name)); ok {
+		external := b.PeekExternInRoot(name)
+		if external != nil && !external.IsUndefined() {
 			captured := b.BuildFreeValue(name)
-			captured.SetDefault(fn)
-			captured.SetType(fn.GetType())
-			fn.AddOccultation(captured)
+			captured.SetDefault(external)
+			captured.SetType(external.GetType())
+			external.AddOccultation(captured)
 			return captured
 		}
 		if _, global := b.chunkFunctions[name]; global {
@@ -362,7 +464,7 @@ func (b *singleFileBuilder) readName(name string) ssa.Value {
 	return b.ReadValue(name)
 }
 
-func (b *singleFileBuilder) applyVarSuffix(access luaAccess, raw luaparser.IVarSuffixContext) luaAccess {
+func (b *singleFileBuilder) applyVarSuffix(access luaAccess, raw luaparser.IVarSuffixContext, writing bool) luaAccess {
 	ctx, ok := raw.(*luaparser.VarSuffixContext)
 	if !ok || ctx == nil {
 		return access
@@ -382,7 +484,7 @@ func (b *singleFileBuilder) applyVarSuffix(access luaAccess, raw luaparser.IVarS
 			object = b.EmitUndefined("table")
 		}
 		return luaAccess{
-			value:  b.ReadMemberCallValue(object, key),
+			value:  b.readIndex(object, key, writing),
 			object: object,
 			key:    key,
 			member: true,
@@ -395,7 +497,7 @@ func (b *singleFileBuilder) applyVarSuffix(access luaAccess, raw luaparser.IVarS
 			object = b.EmitUndefined("table")
 		}
 		return luaAccess{
-			value:  b.ReadMemberCallValue(object, key),
+			value:  b.readIndex(object, key, writing),
 			object: object,
 			key:    key,
 			member: true,
@@ -434,6 +536,7 @@ func (b *singleFileBuilder) evalTable(raw luaparser.ITableconstructorContext) ss
 		return b.EmitUndefined("table")
 	}
 	container := b.EmitEmptyContainer()
+	container.SetType(ssa.NewMapType(ssa.CreateAnyType(), ssa.CreateAnyType()))
 	fieldlist := ctx.Fieldlist()
 	if fieldlist == nil {
 		return container
@@ -473,7 +576,7 @@ func (b *singleFileBuilder) evalTable(raw luaparser.ITableconstructorContext) ss
 	return container
 }
 
-func (b *singleFileBuilder) buildFunction(name string, raw luaparser.IFuncbodyContext, method bool) *ssa.Function {
+func (b *singleFileBuilder) buildFunction(name string, raw luaparser.IFuncbodyContext, method, local bool) *ssa.Function {
 	body, ok := raw.(*luaparser.FuncbodyContext)
 	if !ok || body == nil {
 		return nil
@@ -489,6 +592,9 @@ func (b *singleFileBuilder) buildFunction(name string, raw luaparser.IFuncbodyCo
 		previous.SupportClosure = nested
 	}
 	fn := b.NewFunc(name)
+	if local {
+		b.AssignVariable(b.CreateLocalVariable(name), fn)
+	}
 	b.FunctionBuilder = b.PushFunction(fn)
 	b.SupportClosure = nested
 	b.SetForceCapture(nested)
@@ -509,6 +615,7 @@ func (b *singleFileBuilder) buildFunction(name string, raw luaparser.IFuncbodyCo
 			}
 			if params.Ellipsis() != nil {
 				b.NewParam("...")
+				b.HandlerEllipsis()
 			}
 		}
 	}

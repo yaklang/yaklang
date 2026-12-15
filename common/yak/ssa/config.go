@@ -144,6 +144,7 @@ type LanguageConfig struct {
 	// resolveGlobalOnDemand is a frontend capability bit. See
 	// WithLanguageConfigResolveGlobalOnDemand.
 	resolveGlobalOnDemand bool
+	lexicalLocals         bool
 }
 
 func NewLanguageConfig() *LanguageConfig {
@@ -158,4 +159,15 @@ func NewLanguageConfig() *LanguageConfig {
 			return false
 		},
 	}
+}
+
+// WithLanguageConfigLexicalLocals makes formal parameters local and keeps
+// writes to shadowing locals out of the program's package bindings.
+func WithLanguageConfigLexicalLocals(enable bool) LanguageConfigOpt {
+	return func(config *LanguageConfig) { config.lexicalLocals = enable }
+}
+
+func (b *FunctionBuilder) lexicalLocals() bool {
+	p := b.GetProgram()
+	return p != nil && p.Application != nil && p.Application.config != nil && p.Application.config.lexicalLocals
 }

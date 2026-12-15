@@ -433,6 +433,11 @@ func DataFlowWithSFConfig(
 		)
 	}
 
+	// A symbol intersection is a pure membership test. Path filters, hooks
+	// and user-supplied predicates can observe the order of a descent.
+	if len(untilCheck.untilItem) == 1 && untilCheck.untilItem[0].fastKind == fastPathInclude && hookRunner.Empty() && len(filterCondition) == 0 && len(topDefReachParsed) == 0 {
+		options = append(options, func(c *OperationConfig) { c.symbolTargets = untilCheck.untilItem[0].fastIDs })
+	}
 	options = append(options, WithExclusiveContext(config.GetContext()))
 	// Propagate the per-rule total-work budget into the recursive descent so
 	// AnalyzeContext.check() increments it per node across all sources (the
@@ -449,7 +454,12 @@ func DataFlowWithSFConfig(
 	}
 
 	// dataflow analysis
+	var interrupted DataflowInterruption
+	options = append(options, WithDataflowInterruption(func(reason DataflowInterruption) { interrupted = reason }))
 	ret := dataflowRecursiveFunc(options...)
+	if interrupted != "" {
+		recordDataflowInterruption(sfResult, config, analysisType, interrupted)
+	}
 
 	reachOpt := reachableOptions{icfg: false, maxDepth: 0, maxNodes: 0, skipLoopBackedge: true}
 	var resolvedReach []resolvedTopDefReach

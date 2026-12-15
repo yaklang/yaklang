@@ -320,3 +320,40 @@ func TestPredictionGrammarRuleCoverage(t *testing.T) {
 func TestFastPredictionBinding(t *testing.T) {
 	antlrdifftest.CheckFastPrediction(t, "x = f(2)\n", predictionDispatch, predictTrailer, NewPythonLexer, NewPythonParser, (*PythonParser).Root)
 }
+
+func TestModernPythonSyntax(t *testing.T) {
+	for _, tc := range []struct {
+		source string
+		valid  bool
+	}{
+		{"match x:\n    case 1 | 2 as n: use(n)\n", true},
+		{"match x:\n    case _ as _: pass\n", false},
+		{"match x:\n    case _ as: pass\n", false},
+		{"d = 0x_FF_FF + 0B11_01 + 0o_2_2\n", true},
+		{"x = 1_234.5_6e+1_0 + 0.0_1j + 1_000j\n", true},
+		{"n = 0x_F_\n", false},
+		{"n = 0b1__0\n", false},
+		{"n = 3.0e_1\n", false},
+		{"try:\n    run()\nexcept* A as err:\n    handle(err)\nexcept* B:\n    pass\n", true},
+		{"try: f()\nexcept* TypeError: pass\nfinally: done()\n", true},
+		{"try: f()\nexcept*: pass\n", false},
+		{"try: f()\nexcept* A: pass\nexcept B: pass\n", false},
+		{"try: f()\nexcept A: pass\nexcept* B: pass\n", false},
+		{"type Pair[T: int, *Ts, **P] = tuple[T, *Ts]\n", true},
+		{"class C[T: int = int, *Ts = *tuple[str], **P = [int]]:\n    pass\n", true},
+		{"class C[*Ts: int]: pass\n", false},
+		{"def unpack[*Ts](*args: *Ts) -> tuple[*Ts]: return args\n", true},
+		{"def unpack(x: *Ts): pass\n", false},
+		{"async def f(xs): return [y async for x in xs for y in x]\n", true},
+		{"async def f(xs): return {v:k async for k,v in xs}\n", true},
+		{"async def f(xs): return [y async in xs]\n", false},
+		{"def f():\n    x: int = yield 2\n", true},
+	} {
+		for _, fast := range []bool{true, false} {
+			result := parsePrediction(tc.source, fast, nil)
+			if (result.err == nil) != tc.valid {
+				t.Errorf("fast=%v source=%q err=%v", fast, tc.source, result.err)
+			}
+		}
+	}
+}

@@ -102,7 +102,7 @@ type ResidencyCacheWithKey[K comparable, T any] struct {
 }
 
 type residencyCacheCore[K comparable, T any] struct {
-	mu sync.RWMutex
+	mu              sync.RWMutex
 	evictionCache   *utils.CacheExWithKey[K, struct{}]
 	passiveTracking bool
 	ttl             time.Duration
@@ -121,7 +121,6 @@ type residencyCacheCore[K comparable, T any] struct {
 	pendingCount atomic.Int64
 	closed       atomic.Bool
 	saveDisabled atomic.Bool
-
 }
 
 func NewResidencyCacheWithKey[K comparable, T any](
@@ -929,6 +928,12 @@ func (c *residencyCacheCore[K, T]) SnapshotForPersist(key K, generation uint64) 
 }
 
 func (c *residencyCacheCore[K, T]) FinishPersist(key K, generation uint64, success bool) {
+	c.finishPersist(key, generation, success, true, nil)
+}
+
+// On paths that bypass the saver, notify after releasing the entry lock but
+// before dropping the pending count. No saver flush can join these callbacks.
+func (c *residencyCacheCore[K, T]) finishPersist(key K, generation uint64, success, retrack bool, notify func()) {
 	if c == nil {
 		return
 	}
@@ -966,7 +971,7 @@ func (c *residencyCacheCore[K, T]) FinishPersist(key K, generation uint64, succe
 	}
 	c.mu.Unlock()
 
-	if shouldTouch {
+	if shouldTouch && retrack {
 		if c.hasEvictionTracking() && !c.IsSaveDisabled() {
 			var value T
 			exists := false
@@ -983,6 +988,9 @@ func (c *residencyCacheCore[K, T]) FinishPersist(key K, generation uint64, succe
 				c.trackKey(key, 0)
 			}
 		}
+	}
+	if notify != nil {
+		notify()
 	}
 	c.pendingCount.Add(-1)
 	c.persistWG.Done()

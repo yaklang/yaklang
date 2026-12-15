@@ -9,8 +9,11 @@ import (
 type OperationConfig struct {
 	// 限制递归深度，每一次递归核心函数，计数器都会加一
 	// 上下文计数器受到这个限制
-	MaxDepth int
-	MinDepth int
+	MaxDepth      int
+	explicitDepth bool
+	symbolTargets map[sf.InstructionKey]struct{}
+	onIncomplete  []func(DataflowInterruption)
+	MinDepth      int
 
 	// Hook
 	HookEveryNode        []func(*Value) error
@@ -51,6 +54,7 @@ func WithMemoryAlias() OperationOption {
 
 func WithMaxDepth(maxDepth int) OperationOption {
 	return func(operationConfig *OperationConfig) {
+		operationConfig.explicitDepth = true
 		operationConfig.MaxDepth = maxDepth
 	}
 }
@@ -69,6 +73,7 @@ func WithLastValue(value *Value) OperationOption {
 
 func WithMinDepth(minDepth int) OperationOption {
 	return func(operationConfig *OperationConfig) {
+		operationConfig.explicitDepth = true
 		operationConfig.MinDepth = minDepth
 	}
 }
@@ -81,6 +86,7 @@ func WithAllowCallStack(allowCallStack bool) OperationOption {
 
 func WithDepthLimit(depth int) OperationOption {
 	return func(operationConfig *OperationConfig) {
+		operationConfig.explicitDepth = true
 		if depth > 0 {
 			operationConfig.MaxDepth = depth
 			operationConfig.MinDepth = -depth

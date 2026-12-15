@@ -2,6 +2,9 @@ package go2ssa
 
 import (
 	"fmt"
+	"github.com/yaklang/antlr/v4"
+	"slices"
+	"strconv"
 	"strings"
 	"unicode"
 
@@ -55,18 +58,12 @@ func (b *astbuilder) build(ast *gol.SourceFileContext) {
 	_ = exportHandler
 
 	if b.PreHandler() {
-		// Stage 1 capture: package library key + import use-names as plain strings,
+		// Stage 1 capture: package library key + imported package names as plain strings,
 		// so the deferred cross-file linking task below holds no AST.
-		var pkgLibName string
-		var importUseNames []string
+		var importLibraries []string
 		if packag, ok := ast.PackageClause().(*gol.PackageClauseContext); ok {
 			pkgPath := b.buildPackage(packag)
-			pkgLibName = pkgPath[0]
-			if b.GetProgram().ExtraFile["go.mod"] != "" {
-				pkgNameCurrent = b.GetProgram().ExtraFile["go.mod"] + "/" + pkgPath[0]
-			} else {
-				pkgNameCurrent = pkgPath[0]
-			}
+			pkgNameCurrent = pkgPath[0]
 			prog := b.GetProgram()
 			application := prog.Application
 
@@ -87,7 +84,7 @@ func (b *astbuilder) build(ast *gol.SourceFileContext) {
 			}
 			initHandler(pkgNameCurrent)
 
-			b.pkgNameCurrent = pkgNameCurrent
+			b.pkgNameCurrent = sourcePackageName(pkgNameCurrent)
 
 			lib, skip := prog.GetLibrary(pkgPath[0])
 			if skip {
@@ -126,7 +123,6 @@ func (b *astbuilder) build(ast *gol.SourceFileContext) {
 				defer func() {
 					switchHandler()
 				}()
-				// b.handleImportPackage()
 				return b.EmitConstInst(0)
 			})
 		}
@@ -135,9 +131,15 @@ func (b *astbuilder) build(ast *gol.SourceFileContext) {
 			names, paths := b.buildImportDecl(impo.(*gol.ImportDeclContext))
 
 			for i, name := range names {
-				pathl := strings.Split(paths[i], "/")
-				b.SetImportPackage(name, pathl[len(pathl)-1], paths[i], ssa.DetachAST(impo.(*gol.ImportDeclContext).ImportSpec(i)))
-				importUseNames = append(importUseNames, name)
+				pkg := b.importLibrary(paths[i])
+				if pkg == "" {
+					pkg = paths[i][strings.LastIndexByte(paths[i], '/')+1:]
+				}
+				if pkg == "" {
+					continue
+				}
+				b.SetImportPackage(name, pkg, paths[i], ssa.DetachAST(impo.(*gol.ImportDeclContext).ImportSpec(i)))
+				importLibraries = append(importLibraries, pkg)
 			}
 		}
 
@@ -149,14 +151,14 @@ func (b *astbuilder) build(ast *gol.SourceFileContext) {
 		// the pass2 BuildFromAST(whole-ast) top-level closure for Go. In legacy
 		// mode the closure still runs and links imports in the else-branch below,
 		// so skip this task to avoid a redundant (idempotent) ImportAll.
-		if prog := b.GetProgram(); prog != nil && pkgLibName != "" && len(importUseNames) > 0 {
+		if prog := b.GetProgram(); prog != nil && pkgNameCurrent != "" && len(importLibraries) > 0 {
 			app := prog.GetApplication()
 			if app == nil {
 				app = prog
 			}
 			fileEditor := app.GetCurrentEditor()
-			capturedPkg := pkgLibName
-			capturedImports := importUseNames
+			capturedPkg := pkgNameCurrent
+			capturedImports := importLibraries
 			taskKey := capturedPkg
 			if fileEditor != nil {
 				taskKey = fileEditor.GetUrl()
@@ -182,6 +184,9 @@ func (b *astbuilder) build(ast *gol.SourceFileContext) {
 		// Previously this ran via a lazy global-variable builder, which could lead to
 		// non-deterministic Undefined vs ExternLib resolution depending on execution order.
 		b.handleImportPackage()
+		if ed := b.GetEditor(); ed != nil {
+			b.collectWrites(b.GetProgram(), ed.GetSourceCode())
+		}
 
 		for _, decl := range ast.AllDeclaration() {
 			if decl, ok := decl.(*gol.DeclarationContext); ok {
@@ -298,6 +303,11 @@ func (b *astbuilder) buildPackage(p *gol.PackageClauseContext) []string {
 
 	if n := p.PackageName(); n != nil {
 		re := b.buildPackageName(n.(*gol.PackageNameContext))
+		if b.packages != nil {
+			if id := b.packages.declared[re]; id != "" {
+				re = id
+			}
+		}
 		return []string{re}
 	}
 	return []string{""}
@@ -340,7 +350,9 @@ func (b *astbuilder) buildImportSpec(importSpec *gol.ImportSpecContext) ([]strin
 		name = []string{namel[len(namel)-1]}
 		// Go import path 最后段可能包含 '-'，而代码里通常使用包名（如 jwt-go -> jwt）。
 		// 对未显式别名的导入，优先使用 '-' 前第一段作为默认引用名。
-		if strings.Contains(name[0], "-") {
+		if declared := sourcePackageName(b.importLibrary(path)); declared != "" {
+			name[0] = declared
+		} else if strings.Contains(name[0], "-") {
 			parts := strings.Split(name[0], "-")
 			if len(parts) > 0 && parts[0] != "" {
 				name = append(name, parts[0])
@@ -362,9 +374,10 @@ func (b *astbuilder) buildImportPath(importPath *gol.ImportPathContext) string {
 	defer recoverRange()
 
 	if s := importPath.String_(); s != nil {
-		name := s.GetText()
-		name = name[1 : len(name)-1]
-		return name
+		name, err := strconv.Unquote(s.GetText())
+		if err == nil {
+			return name
+		}
 	}
 
 	return ""
@@ -381,7 +394,15 @@ func goExportedName(name string) bool {
 }
 
 func (b *astbuilder) handleImportPackage() {
-	for id, info := range b.importMap {
+	// Import materialization creates instructions and registers deferred
+	// bindings. Keep that order independent of Go map iteration.
+	aliases := make([]string, 0, len(b.importMap))
+	for id := range b.importMap {
+		aliases = append(aliases, id)
+	}
+	slices.Sort(aliases)
+	for _, id := range aliases {
+		info := b.importMap[id]
 		ex := ssa.NewExternLib(id, b.FunctionBuilder, nil)
 		ex.LibraryName = info.Name
 		ex.SetExtern(true)
@@ -430,16 +451,7 @@ func (b *astbuilder) registerGoImportBinding(alias, libName string) {
 		if current, ok := importer.ReadImportValue(capturedAlias); ok && !utils.IsNil(current) {
 			namespace = current
 		}
-		lib.ExportValue.ForEach(func(name string, value ssa.Value) bool {
-			if !goExportedName(name) {
-				return true
-			}
-			if _, bound := ssa.GetLatestMemberByKeyString(namespace, name); bound {
-				return true
-			}
-			ssa.BindMemberRelation(namespace, value, b.EmitConstInstPlaceholder(name))
-			return true
-		})
+		b.BindImportMembers(namespace, lib, goExportedName)
 	})
 }
 
@@ -448,7 +460,7 @@ func (b *astbuilder) buildDeclaration(decl *gol.DeclarationContext, isglobal boo
 	defer recoverRange()
 
 	if constDecl := decl.ConstDecl(); constDecl != nil {
-		b.buildConstDecl(constDecl.(*gol.ConstDeclContext))
+		b.buildConstDecl(constDecl.(*gol.ConstDeclContext), isglobal)
 	}
 	if varDecl := decl.VarDecl(); varDecl != nil {
 		b.buildVarDecl(varDecl.(*gol.VarDeclContext), isglobal)
@@ -458,70 +470,61 @@ func (b *astbuilder) buildDeclaration(decl *gol.DeclarationContext, isglobal boo
 	}
 }
 
-func (b *astbuilder) buildConstDecl(constDecl *gol.ConstDeclContext) {
+func (b *astbuilder) buildConstDecl(constDecl *gol.ConstDeclContext, global bool) {
 	recoverRange := b.SetRange(&constDecl.BaseParserRuleContext)
 	defer recoverRange()
-	var defaul ssa.Value = nil
-	var index int
-	var isiota bool = false
-
-	for _, v := range constDecl.AllConstSpec() {
-		rightv, isiotat := b.buildConstSpec(v.(*gol.ConstSpecContext), defaul)
-		if isiotat { // 每个 const 块中的 iota 是独立的
-			isiota = true
-			index = 1
+	// The ordinal counts every ConstSpec, including blank identifiers and
+	// specs that do not refer to iota. An omitted expression list repeats
+	// the syntax of the previous list with the new ordinal.
+	previous := b.specialValues[goIotaName]
+	defer func() { b.specialValues[goIotaName] = previous }()
+	var expressions gol.IExpressionListContext
+	for ordinal, item := range constDecl.AllConstSpec() {
+		if list := item.ExpressionList(); list != nil {
+			expressions = list
 		}
-
-		if isiota {
-			rightv = b.EmitConstInst(index)
-			index++
-		}
-		defaul = rightv
+		b.specialValues[goIotaName] = ordinal
+		b.buildConstSpec(item.(*gol.ConstSpecContext), expressions, global)
 	}
 }
 
-func (b *astbuilder) buildConstSpec(constSpec *gol.ConstSpecContext, defaul ssa.Value) (ssa.Value, bool) {
-	recoverRange := b.SetRange(&constSpec.BaseParserRuleContext)
-	defer recoverRange()
-
-	var leftvl []*ssa.Variable
-	var rightvl []ssa.Value
-	var isiota bool = false
-
-	leftList := constSpec.IdentifierList().(*gol.IdentifierListContext).AllIdentifier()
-	for _, value := range leftList {
-		name := gol.IdentifierName(value)
-		leftv := b.CreateLocalVariable(name)
-		leftvl = append(leftvl, leftv)
+func (b *astbuilder) buildConstSpec(spec *gol.ConstSpecContext, expressions gol.IExpressionListContext, global bool) {
+	defer b.SetRange(spec)()
+	names := spec.IdentifierList().AllIdentifier()
+	if expressions == nil {
+		if len(names) != 0 {
+			b.NewError(ssa.Error, TAG, MissInitExpr(gol.IdentifierName(names[0])))
+		}
+		return
+	}
+	// A local constant's scope begins at the end of its specification.
+	var values []ssa.Value
+	for _, expr := range expressions.AllExpression() {
+		value, _ := b.buildExpression(expr.(*gol.ExpressionContext), false)
+		values = append(values, value)
+	}
+	if len(names) != len(values) {
+		b.NewError(ssa.Error, TAG, MultipleAssignFailed(len(names), len(values)))
+		return
+	}
+	for i, id := range names {
+		name := gol.IdentifierName(id)
+		if name == "_" || utils.IsNil(values[i]) {
+			continue
+		}
+		variable := b.CreateLocalVariable(name)
 		b.AddToCmap(name)
-	}
-
-	expList := constSpec.ExpressionList()
-	if expList != nil {
-		rightList := expList.(*gol.ExpressionListContext).AllExpression()
-		for _, value := range rightList {
-			rightv, _ := b.buildExpression(value.(*gol.ExpressionContext), false)
-			rightvl = append(rightvl, rightv)
-		}
-	} else {
-		if defaul != nil {
-			for range leftList {
-				rightvl = append(rightvl, defaul)
+		b.AssignVariable(variable, values[i])
+		if global {
+			prog := b.GetProgram()
+			if scope := prog.GlobalVariablesBlueprint; scope != nil {
+				scope.RegisterConstMember(name, values[i], false)
 			}
-		} else if len(leftList) > 0 {
-			b.NewError(ssa.Error, TAG, MissInitExpr(gol.IdentifierName(leftList[0])))
+			if goExportedName(name) {
+				prog.SetExportValue(name, values[i])
+			}
 		}
 	}
-	if len(rightvl) == 0 {
-		return nil, false
-	}
-	if rightvl[0].String() == goIotaName {
-		rightvl[0] = b.EmitConstInst(0)
-		isiota = true
-	}
-
-	b.AssignList(leftvl, rightvl)
-	return rightvl[0], isiota
 }
 
 func (b *astbuilder) buildVarDecl(varDecl *gol.VarDeclContext, isglobal bool) {
@@ -565,17 +568,27 @@ func (b *astbuilder) buildVarSpec(varSpec *gol.VarSpecContext, isglobal bool) {
 				return b.GetDefaultValue(ssaTyp)
 			})
 		}
-		registerExpr := func(id string, expr *gol.ExpressionContext) {
-			checkCannotAssign(id)
+		// A package initializer runs once, even if some or all of its
+		// results are discarded. Publish each non-blank slot only after
+		// evaluating the entire right-hand expression.
+		registerExpr := func(names []string, expr *gol.ExpressionContext) {
+			for _, name := range names {
+				if name != "_" {
+					checkCannotAssign(name)
+				}
+			}
 			capturedExpr := ssa.DetachAST(expr)
-			b.AddGlobalVariable(id, func() ssa.Value {
-				switchHandler := b.SwitchFunctionBuilder(store)
-				defer switchHandler()
-				rightv, _ := b.buildExpression(capturedExpr, false)
-				return rightv
+			scope := b.GetProgram().GlobalVariablesBlueprint
+			scope.AddLazyBuilder(func() {
+				defer b.SwitchFunctionBuilder(store)()
+				rhs, _ := b.buildExpression(capturedExpr, false)
+				b.assignGoValues(len(names), []ssa.Value{rhs}, func(i int, v ssa.Value) {
+					if names[i] != "_" && !utils.IsNil(v) {
+						scope.RegisterStaticMember(names[i], v, false)
+					}
+				})
 			})
 		}
-
 		if !hasAssign {
 			for _, ident := range leftList {
 				recoverRange := b.SetRange(&ident.(*gol.IdentifierContext).BaseParserRuleContext)
@@ -586,11 +599,19 @@ func (b *astbuilder) buildVarSpec(varSpec *gol.VarSpecContext, isglobal bool) {
 		}
 
 		rightList := varSpec.ExpressionList().(*gol.ExpressionListContext).AllExpression()
+		if len(rightList) == 1 && len(leftList) > 1 {
+			names := make([]string, len(leftList))
+			for i, id := range leftList {
+				names[i] = gol.IdentifierName(id)
+			}
+			registerExpr(names, rightList[0].(*gol.ExpressionContext))
+			return
+		}
 		for i, r := range rightList {
 			if i >= len(leftList) {
 				break
 			}
-			registerExpr(gol.IdentifierName(leftList[i]), r.(*gol.ExpressionContext))
+			registerExpr([]string{gol.IdentifierName(leftList[i])}, r.(*gol.ExpressionContext))
 		}
 		if len(leftList) > len(rightList) {
 			for i := len(rightList); i < len(leftList); i++ {
@@ -609,6 +630,10 @@ func (b *astbuilder) buildVarSpec(varSpec *gol.VarSpecContext, isglobal bool) {
 		for _, ident := range leftList {
 			recoverRange := b.SetRange(&ident.(*gol.IdentifierContext).BaseParserRuleContext)
 			id := gol.IdentifierName(ident)
+			if id == "_" {
+				recoverRange()
+				continue
+			}
 			checkCannotAssign(id)
 
 			leftv := b.CreateLocalVariable(id)
@@ -620,90 +645,71 @@ func (b *astbuilder) buildVarSpec(varSpec *gol.VarSpecContext, isglobal bool) {
 	}
 
 	rightList := varSpec.ExpressionList().(*gol.ExpressionListContext).AllExpression()
-	var rightvl []ssa.Value
 	for _, ident := range leftList {
 		id := gol.IdentifierName(ident)
 		checkCannotAssign(id)
 		leftv := b.CreateLocalVariable(id)
 		leftvl = append(leftvl, leftv)
 	}
-	for _, r := range rightList {
-		rightv, _ := b.buildExpression(r.(*gol.ExpressionContext), false)
-		rightvl = append(rightvl, rightv)
-	}
+	rightvl := b.assignmentValues(leftvl, rightList, false)
 	b.AssignList(leftvl, rightvl)
 }
 
 func (b *astbuilder) AssignList(leftVariables []*ssa.Variable, rightVariables []ssa.Value) {
-	leftlen := len(leftVariables)
-	rightlen := len(rightVariables)
+	b.assignGoValues(len(leftVariables), rightVariables, func(i int, v ssa.Value) {
+		// The blank identifier consumes its position but has no storage.
+		slot := leftVariables[i]
+		if slot != nil && slot.GetName() != "_" {
+			b.AssignVariable(slot, v)
+		}
+	})
+}
 
-	GetCallField := func(c *ssa.Call, lvs []*ssa.Variable) {
-		length := 1
+// Package initializers and local declarations use the same tuple order.
+func (b *astbuilder) assignGoValues(count int, values []ssa.Value, store func(int, ssa.Value)) {
+	if count == len(values) {
+		for i, v := range values {
+			store(i, v)
+		}
+		return
+	}
+	if len(values) != 1 {
+		b.NewError(ssa.Error, TAG, MultipleAssignFailed(count, len(values)))
+		return
+	}
+	value := values[0]
+	if r, ok := ssa.ToUnOp(value); ok && r.Op == ssa.OpChan && count == 2 {
+		store(0, value)
+		if r.Message > 0 {
+			store(1, b.EmitConstInst(true))
+		} else {
+			status := b.EmitUndefined(b.nextGoStableName("receive_ok"))
+			status.SetType(ssa.CreateBooleanType())
+			store(1, status)
+		}
+		return
+	}
+	if c, ok := ssa.ToCall(value); ok {
 		c.SetName(b.nextGoStableName("call_unpack"))
 		c.Unpack = true
-		if it, ok := ssa.ToObjectType(c.GetType()); c.GetType().GetTypeKind() == ssa.TupleTypeKind && ok {
-			length = it.Len
-			if len(leftVariables) == length {
-				for i := range leftVariables {
-					value := b.ReadMemberCallValue(c, b.EmitConstInstPlaceholder(i))
-					b.AssignVariable(leftVariables[i], value)
-				}
-				return
+		length := 1
+		if typ, ok := ssa.ToObjectType(c.GetType()); ok && typ.GetTypeKind() == ssa.TupleTypeKind {
+			length = typ.Len
+		}
+		if length != count && c.GetType().GetTypeKind() != ssa.AnyTypeKind {
+			if c.IsDropError {
+				c.NewError(ssa.Error, TAG, ssa.CallAssignmentMismatchDropError(count, c.GetType().String()))
+			} else {
+				b.NewError(ssa.Error, TAG, ssa.CallAssignmentMismatch(count, c.GetType().String()))
 			}
 		}
-		if c.GetType().GetTypeKind() == ssa.AnyTypeKind {
-			for i := range leftVariables {
-				b.AssignVariable(
-					leftVariables[i],
-					b.ReadMemberCallValue(c, b.EmitConstInstPlaceholder(i)),
-				)
-			}
-			return
+		for i := 0; i < count; i++ {
+			store(i, b.ReadMemberCallValue(c, b.EmitConstInstPlaceholder(i)))
 		}
-
-		if c.IsDropError {
-			c.NewError(ssa.Error, TAG,
-				ssa.CallAssignmentMismatchDropError(len(leftVariables), c.GetType().String()),
-			)
-		} else {
-			b.NewError(ssa.Error, TAG,
-				ssa.CallAssignmentMismatch(len(leftVariables), c.GetType().String()),
-			)
-		}
-
-		for i := range leftVariables {
-			// if i >= length {
-			// 	value := b.ReadValue(leftVariables[i].GetName())
-			// 	b.AssignVariable(leftVariables[i], value)
-			// 	continue
-			// }
-
-			// if length == 1 {
-			// 	b.AssignVariable(leftVariables[i], c)
-			// 	continue
-			// }
-			value := b.ReadMemberCallValue(c, b.EmitConstInstPlaceholder(i))
-			b.AssignVariable(leftVariables[i], value)
-		}
-	}
-
-	if leftlen == rightlen {
-		for i, _ := range leftVariables {
-			b.AssignVariable(leftVariables[i], rightVariables[i])
-		}
-	} else if rightlen == 1 { /* 大概率是函数调用 */
-		inter := rightVariables[0]
-		if c, ok := inter.(*ssa.Call); ok {
-			GetCallField(c, leftVariables)
-		} else {
-			for i, _ := range leftVariables {
-				b.AssignVariable(leftVariables[i], inter)
-			}
-		}
-	} else {
-		b.NewError(ssa.Error, TAG, MultipleAssignFailed(leftlen, rightlen))
 		return
+	}
+	for i := 0; i < count; i++ {
+		store(i, value)
 	}
 }
 
@@ -744,6 +750,9 @@ func (b *astbuilder) buildAliasDecl(alias *gol.AliasDeclContext) {
 		return
 	}
 	ssatyp := b.buildType(alias.Type_().(*gol.Type_Context))
+	if ssatyp != nil && goPointerSyntax(alias.Type_()) {
+		ssatyp = goPointerType(ssatyp)
+	}
 
 	aliast := ssa.NewAliasType(name, ssatyp.PkgPathString(), ssatyp)
 	b.AddAlias(name, aliast)
@@ -763,6 +772,9 @@ func (b *astbuilder) buildTypeDef(typedef *gol.TypeDefContext) {
 		return
 	}
 	ssatyp := b.buildType(typedef.Type_().(*gol.Type_Context))
+	if ssatyp != nil && goPointerSyntax(typedef.Type_()) {
+		ssatyp = goPointerType(ssatyp)
+	}
 
 	var handleType func(ssa.Type)
 	handleType = func(ssatyp ssa.Type) {
@@ -851,13 +863,14 @@ func (b *astbuilder) buildFunctionDeclFront(fun *gol.FunctionDeclContext) {
 	}
 
 	newFunc := b.NewFunc(funcName)
+	newFunc.Initializer = funcName == goInitFunctionName
 
 	hitDefinedFunction := false
 	MarkedFunctionType := b.GetMarkedFunction()
 	handleFunctionType := func(fun *ssa.Function) {
 		fun.ParamLength = len(fun.Params)
 		fun.SetType(ssa.NewFunctionType("", params, result, false))
-		fun.Type.IsMethod = false
+		fun.Type.SetIsMethod(false, nil)
 		if MarkedFunctionType == nil {
 			return
 		}
@@ -881,20 +894,24 @@ func (b *astbuilder) buildFunctionDeclFront(fun *gol.FunctionDeclContext) {
 	}
 
 	store := b.StoreFunctionBuilder()
-	capturedFun := ssa.DetachAST(fun)
+	ssa.DetachAST(fun)
+	sig := fun.Signature()
+	body := b.captureBody(fun.Block())
+	typeParams := fun.TypeParameters()
 	prepareSignature := b.registerGoDeclarationSignature(newFunc, func() {
 		restore := b.SwitchFunctionBuilder(store)
 		defer restore()
 		b.FunctionBuilder = b.PushFunction(newFunc)
 		b.SupportClosure = false
 		defer func() { b.FunctionBuilder = b.PopFunction() }()
-		if para, ok := capturedFun.Signature().(*gol.SignatureContext); ok {
+		if para, ok := sig.(*gol.SignatureContext); ok {
 			params, result = b.buildSignature(para)
 		}
 		handleFunctionType(newFunc)
 		newFunc.Type.This = newFunc
 	})
 	log.Debugf("add function funcName = %s", funcName)
+	entryPackage := b.pkgNameCurrent == "main"
 	newFunc.AddLazyBuilder(func() {
 		prepareSignature()
 		log.Debugf("build function funcName = %s", funcName)
@@ -908,8 +925,11 @@ func (b *astbuilder) buildFunctionDeclFront(fun *gol.FunctionDeclContext) {
 		}()
 		b.FunctionBuilder = b.PushFunction(newFunc)
 		b.SupportClosure = false
+		if newFunc.Initializer || entryPackage && funcName == "main" {
+			b.SetPackageEntry()
+		}
 
-		if typeps := capturedFun.TypeParameters(); typeps != nil {
+		if typeps := typeParams; typeps != nil {
 			b.tpHandler[funcName] = b.buildTypeParameters(typeps.(*gol.TypeParametersContext))
 		}
 
@@ -918,7 +938,7 @@ func (b *astbuilder) buildFunctionDeclFront(fun *gol.FunctionDeclContext) {
 		}
 
 		b.SetGlobal = false
-		if block, ok := capturedFun.Block().(*gol.BlockContext); ok {
+		if block := body.load(); block != nil {
 			b.buildBlock(block, true)
 		}
 		if funcName == goInitFunctionName {
@@ -928,7 +948,7 @@ func (b *astbuilder) buildFunctionDeclFront(fun *gol.FunctionDeclContext) {
 			// synchronous init build in the pre-handler.
 			if prog := b.GetProgram(); prog != nil && prog.GlobalVariablesBlueprint != nil {
 				for _, name := range prog.GlobalVariablesBlueprint.StaticMember.Keys() {
-					if name == "" {
+					if name == "" || ssa.GetFristLocalVariableFromScopeAndParent(b.CurrentBlock.ScopeTable, name) != nil {
 						continue
 					}
 					if v := b.PeekValue(name); v != nil {
@@ -1082,7 +1102,7 @@ func (b *astbuilder) buildMethodDeclFront(fun *gol.MethodDeclContext) {
 	handleFunctionType := func(fun *ssa.Function) {
 		fun.ParamLength = len(fun.Params)
 		fun.SetType(ssa.NewFunctionType("", params, result, false))
-		fun.Type.IsMethod = true
+		fun.Type.SetIsMethod(true, nil)
 		if MarkedFunctionType == nil {
 			return
 		}
@@ -1100,13 +1120,17 @@ func (b *astbuilder) buildMethodDeclFront(fun *gol.MethodDeclContext) {
 		hitDefinedFunction = true
 	}
 
-	if funcName != "" {
-		variable := b.CreateLocalVariable(methodName)
-		b.AssignVariable(variable, newFunc)
+	// A receiver method is indexed for queries, but does not declare
+	// an unqualified variable in the package block.
+	if methodName != "" {
+		b.GetProgram().SetInstructionWithName(methodName, newFunc)
 	}
 
 	store := b.StoreFunctionBuilder()
-	capturedFun := ssa.DetachAST(fun)
+	ssa.DetachAST(fun)
+	sig := fun.Signature()
+	body := b.captureBody(fun.Block())
+	recv, ptr := fun.Receiver(), receiverIsPointer(fun)
 	prepareSignature := b.registerGoDeclarationSignature(newFunc, func() {
 		restore := b.SwitchFunctionBuilder(store)
 		defer restore()
@@ -1114,7 +1138,7 @@ func (b *astbuilder) buildMethodDeclFront(fun *gol.MethodDeclContext) {
 		b.SupportClosure = false
 		defer func() { b.FunctionBuilder = b.PopFunction() }()
 		var receiverType ssa.Type
-		if receiver := capturedFun.Receiver(); receiver != nil {
+		if receiver := recv; receiver != nil {
 			for _, typ := range b.buildReceiver(receiver.(*gol.ReceiverContext)) {
 				receiverType = typ
 				if object, ok := ssa.ToObjectType(typ); ok {
@@ -1122,12 +1146,17 @@ func (b *astbuilder) buildMethodDeclFront(fun *gol.MethodDeclContext) {
 				}
 			}
 		}
-		if para, ok := capturedFun.Signature().(*gol.SignatureContext); ok {
+		if para, ok := sig.(*gol.SignatureContext); ok {
 			params, result = b.buildSignature(para)
 		}
 		handleFunctionType(newFunc)
 		newFunc.Type.This = newFunc
 		newFunc.SetMethod(true, receiverType)
+		if ptr && len(newFunc.Params) > 0 {
+			if arg, ok := newFunc.GetValueById(newFunc.Params[0]); ok {
+				ssa.MarkPointerLike(arg)
+			}
+		}
 	})
 	log.Debugf("add method funcName = %s", funcName)
 	newFunc.AddLazyBuilder(func() {
@@ -1149,7 +1178,7 @@ func (b *astbuilder) buildMethodDeclFront(fun *gol.MethodDeclContext) {
 		}
 
 		b.SetGlobal = false
-		if block, ok := capturedFun.Block().(*gol.BlockContext); ok {
+		if block := body.load(); block != nil {
 			b.buildBlock(block, true)
 		}
 		b.Finish()
@@ -1199,6 +1228,10 @@ func (b *astbuilder) buildReceiverDecl(para *gol.ParameterDeclContext) ssa.Type 
 				p.SetType(typeType)
 			}
 		}
+	} else if typeType != nil {
+		// An omitted receiver name still consumes the first argument slot.
+		b.NewParam("_").SetType(typeType)
+
 	}
 
 	return typeType
@@ -1262,6 +1295,9 @@ func (b *astbuilder) buildSignature(stmt *gol.SignatureContext) ([]ssa.Type, ssa
 
 	if rety := stmt.Result(); rety != nil {
 		rett = b.buildResult(rety.(*gol.ResultContext))
+		if shape := goSingleStructResult(rety, rett); shape != nil {
+			b.Function.SetCurrentReturnType(shape)
+		}
 	}
 
 	return paramt, rett
@@ -1304,8 +1340,20 @@ func (b *astbuilder) buildParameterDecl(para *gol.ParameterDeclContext) []ssa.Ty
 		}
 		for _, p := range pList {
 			typeTypes = append(typeTypes, typeType)
-			p.SetType(typeType)
-
+			parameterType := typeType
+			if obj := ssa.UnderlyingObjectType(typeType); obj != nil {
+				// Named pointers have exactly the same input representation as *T.
+				if obj.Kind == ssa.PointerKind && obj.FieldType != nil {
+					parameterType = obj.FieldType
+					ssa.MarkPointerLike(p)
+				} else if obj.Kind == ssa.StructTypeKind {
+					parameterType = obj
+				}
+			}
+			if goPointerSyntax(para.Type_()) {
+				ssa.MarkPointerLike(p)
+			}
+			p.SetType(parameterType)
 			if bp, ok := ssa.ToBluePrintType(typeType); ok {
 				if len(bp.ParentBlueprints) == 0 {
 					continue
@@ -1435,7 +1483,7 @@ func (b *astbuilder) buildResultParameterDecl(para *gol.ParameterDeclContext) ([
 				b.AssignVariable(i, zero)
 				key = append(key, zero)
 				field = append(field, ssatyp)
-				b.AddResultDefault(i.GetName())
+				b.result[b.Function] = append(b.result[b.Function], i)
 			}
 		}
 		return key, field
@@ -1445,6 +1493,7 @@ func (b *astbuilder) buildResultParameterDecl(para *gol.ParameterDeclContext) ([
 }
 
 func (b *astbuilder) buildBlock(block *gol.BlockContext, buildGlobal bool, syntaxBlocks ...bool) {
+	defer b.TrackLabelBody(block)()
 	syntaxBlock := false
 	if len(syntaxBlocks) > 0 {
 		syntaxBlock = syntaxBlocks[0]
@@ -1494,7 +1543,7 @@ func (b *astbuilder) buildStatementList(stmt *gol.StatementListContext) {
 }
 
 func (b *astbuilder) buildStatement(stmt *gol.StatementContext) {
-	if b.IsBlockFinish() {
+	if b.IsBlockFinish() && stmt.LabeledStmt() == nil {
 		return
 	}
 	recoverRange := b.SetRange(&stmt.BaseParserRuleContext)
@@ -1571,7 +1620,7 @@ func (b *astbuilder) buildGoStmt(stmt *gol.GoStmtContext) {
 		switch t := rightv.(type) {
 		case *ssa.Call:
 			t.Async = true
-			b.EmitCall(t)
+			b.projectChannelCall(b.EmitCall(t))
 		default:
 			b.NewError(ssa.Error, TAG, "go statement error")
 		}
@@ -1597,6 +1646,7 @@ func (b *astbuilder) buildDeferStmt(stmt *gol.DeferStmtContext) {
 		case *ssa.Call:
 			b.SetInstructionPosition(t)
 			b.EmitDefer(t)
+			b.recordResultWrites(t)
 		default:
 			b.NewError(ssa.Error, TAG, "defer statement error")
 		}
@@ -1607,17 +1657,22 @@ func (b *astbuilder) buildDeferGoExpression(stmt *gol.ExpressionContext) ssa.Val
 	recoverRange := b.SetRange(&stmt.BaseParserRuleContext)
 	defer recoverRange()
 
-	var rv ssa.Value
-	var args []ssa.Value
-	if p := stmt.PrimaryExpr(); p != nil {
-		if p := p.(*gol.PrimaryExprContext).PrimaryExpr(); p != nil {
-			rv, _ = b.buildPrimaryExpression(p.(*gol.PrimaryExprContext), false)
-		}
-		if a := p.(*gol.PrimaryExprContext).Arguments(); a != nil {
-			args = b.buildArgumentsExpression(a.(*gol.ArgumentsContext))
-		}
+	// The grammar also admits non-call expressions during recovery.
+	// The caller diagnoses an invalid go/defer operand.
+	expr, _ := stmt.PrimaryExpr().(*gol.PrimaryExprContext)
+	if expr == nil {
+		return nil
 	}
-	return b.NewCall(rv, args)
+	target, _ := expr.PrimaryExpr().(*gol.PrimaryExprContext)
+	args, _ := expr.Arguments().(*gol.ArgumentsContext)
+	if target == nil || args == nil {
+		return nil
+	}
+	rv, _ := b.buildPrimaryExpression(target, false)
+	if utils.IsNil(rv) {
+		return nil
+	}
+	return b.NewCall(rv, b.buildArgumentsExpression(args))
 }
 
 func (b *astbuilder) handlerGoto(labelName string, isBreak ...bool) {
@@ -1633,14 +1688,13 @@ func (b *astbuilder) handlerGoto(labelName string, isBreak ...bool) {
 		LabelBuilder.SetGotoFinish(f)
 	} else {
 		// target label not exist, create it
-		LabelBuilder := b.BuildLabel(labelName)
+		LabelBuilder := b.GetLabelByName(labelName)
 		// use handler function
 		LabelBuilder.SetGotoHandler(func(_goto *ssa.BasicBlock) {
 			gotoBuilder.SetLabel(_goto)
 			f := gotoBuilder.Finish()
 			LabelBuilder.SetGotoFinish(f)
 		})
-		b.labels[labelName] = LabelBuilder
 	}
 }
 
@@ -1648,7 +1702,7 @@ func (b *astbuilder) buildGotoStmt(stmt *gol.GotoStmtContext) {
 	recoverRange := b.SetRange(&stmt.BaseParserRuleContext)
 	defer recoverRange()
 	if id := stmt.IDENTIFIER(); id != nil {
-		b.handlerGoto(id.GetText())
+		b.EmitGoto(id.GetText(), stmt)
 	}
 }
 
@@ -1691,24 +1745,20 @@ func (b *astbuilder) buildLabeledStmt(stmt *gol.LabeledStmtContext) {
 		text = id.GetText()
 	}
 
-	LabelBuilder := b.GetLabelByName(text)
-	block := LabelBuilder.GetBlock()
-	LabelBuilder.Build()
-	b.AddLabel(text, block)
-	for _, f := range LabelBuilder.GetGotoHandlers() {
-		f(block)
+	LabelBuilder := b.EnterLabel(text, stmt, inspectJump)
+	if LabelBuilder == nil {
+		return
 	}
-
-	b.EmitJump(block)
-	b.CurrentBlock = block
-	if s, ok := stmt.ForStmt().(*gol.ForStmtContext); ok {
-		b.buildForStmt(s)
+	if s, ok := stmt.Statement().(*gol.StatementContext); ok {
+		b.buildStatement(s)
 	}
 
 	LabelBuilder.Finish()
 }
 
 func (b *astbuilder) buildSelectStmt(stmt *gol.SelectStmtContext) {
+	prev := b.inSelect
+	defer func() { b.inSelect = prev }()
 	recoverRange := b.SetRange(&stmt.BaseParserRuleContext)
 	defer recoverRange()
 
@@ -1730,6 +1780,7 @@ func (b *astbuilder) buildSelectStmt(stmt *gol.SelectStmtContext) {
 		}
 	}
 
+	b.inSelect = prev || len(casepList) > 1
 	SwitchBuilder.BuildCaseSize(len(casepList))
 	SwitchBuilder.SetCase(func(i int) []ssa.Value {
 		if commcList := casepList[i].CommCase(); commcList != nil {
@@ -1775,12 +1826,10 @@ func (b *astbuilder) buildSendStmt(stmt *gol.SendStmtContext) []ssa.Value {
 		datav, _ = b.buildExpression(data.(*gol.ExpressionContext), false)
 	}
 
-	// TODO(go2ssa): lower select send cases and channel send semantics instead of
-	// stopping at a placeholder error.
-	_ = channv
-	_ = datav
-	b.NewError(ssa.Error, TAG, ToDo())
-	return []ssa.Value{b.EmitConstInst(0)}
+	if channv == nil || datav == nil {
+		return nil
+	}
+	return []ssa.Value{b.sendChannel(channv, datav)}
 }
 
 func (b *astbuilder) buildRecvStmt(stmt *gol.RecvStmtContext) []ssa.Value {
@@ -2041,17 +2090,27 @@ func (b *astbuilder) buildForRangeStmt(stmt *gol.RangeClauseContext, loop *ssa.L
 			lefts = b.buildIdentifierList(leftList, true)
 		}
 
-		key, field, ok := b.EmitNext(value, stmt.ASSIGN() != nil)
-		if len(lefts) == 1 {
-			b.AssignVariable(lefts[0], key)
-			ssa.DeleteInst(field)
-		} else if len(lefts) >= 2 {
-			if value.GetType().GetTypeKind() == ssa.ChanTypeKind {
+		var ok ssa.Value
+		isIn := stmt.ASSIGN() != nil
+		if len(lefts) == 1 || (len(lefts) >= 2 && value.GetType().GetTypeKind() == ssa.ChanTypeKind) {
+			if len(lefts) > 1 {
 				b.NewError(ssa.Error, TAG, InvalidChanType(value.GetType().String()))
-
-				b.AssignVariable(lefts[0], key)
-				ssa.DeleteInst(field)
-			} else {
+			}
+			var key ssa.Value
+			key, ok = b.EmitNextKey(value, isIn)
+			if value.GetType() != nil && value.GetType().GetTypeKind() == ssa.ChanTypeKind {
+				if q := b.channels[value.GetId()]; q != nil && len(q.pending) == 1 && ssa.UserCount(value) == q.users+1 {
+					if sender, found := value.GetValueById(q.pending[0]); found {
+						key = b.EmitReceive(value, sender)
+					}
+				}
+				delete(b.channels, value.GetId())
+			}
+			b.AssignVariable(lefts[0], key)
+		} else {
+			var key, field ssa.Value
+			key, field, ok = b.EmitNext(value, isIn)
+			if len(lefts) >= 2 {
 				b.AssignVariable(lefts[0], key)
 				b.AssignVariable(lefts[1], field)
 			}
@@ -2133,15 +2192,15 @@ func (b *astbuilder) buildReturnStmt(stmt *gol.ReturnStmtContext) {
 			b.NewError(ssa.Warn, TAG, "cannot return nil")
 			b.EmitReturn([]ssa.Value{b.EmitConstInstNil()})
 		} else {
-			b.EmitReturn(values)
+			b.EmitReturn(b.applyResultWrites(values, nil))
 		}
 	} else { /* 如果return没有设置expr则查找是否有默认返回值 */
-		results := b.GetResultDefault()
+		results := b.result[b.Function]
 		if results != nil {
 			for _, result := range results {
-				values = append(values, b.PeekValue(result))
+				values = append(values, b.PeekValue(result.GetName()))
 			}
-			b.EmitReturn(values)
+			b.EmitReturn(b.applyResultWrites(values, nil))
 		} else {
 			b.NewError(ssa.Warn, TAG, "cannot return nil")
 			b.EmitReturn([]ssa.Value{b.EmitConstInstNil()})
@@ -2231,7 +2290,6 @@ func (b *astbuilder) buildShortVarDecl(stmt *gol.ShortVarDeclContext) []ssa.Valu
 	rightList := stmt.ExpressionList().(*gol.ExpressionListContext).AllExpression()
 
 	var leftvl []*ssa.Variable
-	var rightvl []ssa.Value
 
 	for _, value := range leftList {
 		name := gol.IdentifierName(value)
@@ -2241,13 +2299,7 @@ func (b *astbuilder) buildShortVarDecl(stmt *gol.ShortVarDeclContext) []ssa.Valu
 		leftv := b.CreateLocalVariable(name)
 		leftvl = append(leftvl, leftv)
 	}
-	for _, value := range rightList {
-		rightv, _ := b.buildExpression(value.(*gol.ExpressionContext), false)
-		if rightv.GetLastVariable() != nil {
-			rightv = b.CopyValue(rightv)
-		}
-		rightvl = append(rightvl, rightv)
-	}
+	rightvl := b.assignmentValues(leftvl, rightList, true)
 
 	b.AssignList(leftvl, rightvl)
 
@@ -2256,7 +2308,6 @@ func (b *astbuilder) buildShortVarDecl(stmt *gol.ShortVarDeclContext) []ssa.Valu
 
 func (b *astbuilder) buildAssignment(stmt *gol.ExprSimpleStmtContext) []ssa.Value {
 	var leftvl []*ssa.Variable
-	var rightvl []ssa.Value
 	var ssaop ssa.BinaryOpcode
 
 	leftList := stmt.ExpressionList(0).(*gol.ExpressionListContext).AllExpression()
@@ -2266,10 +2317,7 @@ func (b *astbuilder) buildAssignment(stmt *gol.ExprSimpleStmtContext) []ssa.Valu
 		_, leftv := b.buildExpression(value.(*gol.ExpressionContext), true)
 		leftvl = append(leftvl, leftv)
 	}
-	for _, value := range rightList {
-		rightv, _ := b.buildExpression(value.(*gol.ExpressionContext), false)
-		rightvl = append(rightvl, rightv)
-	}
+	rightvl := b.assignmentValues(leftvl, rightList, false)
 
 	if stmt.Assign_op().GetText() == "=" {
 		b.AssignList(leftvl, rightvl)
@@ -2451,7 +2499,10 @@ func (b *astbuilder) buildMethodSpec(stmt *gol.MethodSpecContext, interfacetyp *
 	if Name := stmt.IDENTIFIER(); Name != nil {
 		funcName = Name.GetText()
 	}
-	newFunc := b.NewFunc(funcName)
+	// A method spec declares a member of the interface, even when the
+	// package also declares a function of the same name.
+	newFunc := b.NewFunc("$interface$" + funcName)
+	newFunc.SetName(funcName)
 	newFunc.SetMethodName(funcName)
 
 	hitDefinedFunction := false
@@ -2459,7 +2510,7 @@ func (b *astbuilder) buildMethodSpec(stmt *gol.MethodSpecContext, interfacetyp *
 	handleFunctionType := func(fun *ssa.Function) {
 		fun.ParamLength = len(fun.Params)
 		fun.SetType(ssa.NewFunctionType("", params, result, false))
-		fun.Type.IsMethod = true
+		fun.Type.SetIsMethod(true, nil)
 		if MarkedFunctionType == nil {
 			return
 		}
@@ -2517,4 +2568,16 @@ func HandleFullTypeNames(t ssa.Type, path []string) ssa.Type {
 	}
 	t.SetFullTypeNames(path)
 	return t
+}
+
+func inspectJump(tree antlr.Tree) (string, bool) {
+	switch n := tree.(type) {
+	case *gol.FunctionDeclContext, *gol.MethodDeclContext, *gol.FunctionLitContext:
+		return "", true
+	case *gol.GotoStmtContext:
+		if id := n.IDENTIFIER(); id != nil {
+			return id.GetText(), false
+		}
+	}
+	return "", false
 }

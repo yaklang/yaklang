@@ -76,6 +76,7 @@ primaryExpression
     | '__extension__'? '(' eos* compoundStatement eos* ')'
     | '__builtin_va_arg' '(' eos* unaryExpression eos* ',' eos* typeName eos* ')'
     | '__builtin_offsetof' '(' eos* typeName eos* ',' eos* unaryExpression eos* ')'
+    | availabilityExpression
     | macroCallExpression  // Support macro calls in expressions (e.g., INTERLEAVE_OUTPUT(16))
     ;
 
@@ -104,7 +105,7 @@ postfixExpression 消歧 (SLL):
 后缀 ++/-- 并入 postfixSuffix，与 primary+postfixSuffix* 走同一条 ATN 路径。
 */
 postfixExpression
-    : (primaryExpression | '__extension__'? '(' typeName ')' '{' initializerList ','? '}') postfixSuffix*
+    : ('__extension__'? primaryExpression | '__extension__'? '(' typeName ')' '{' initializerList ','? '}') postfixSuffix*
     ;
 
 // Postfix suffix operations: supports chained operations like func()[0].field
@@ -191,6 +192,7 @@ builtinScalarType
     | 'long double'
     | '_Bool'
     | '_Complex'
+    | bitIntSpecifier
     | 'signed'
     | 'unsigned'
     | '__m128'
@@ -277,7 +279,7 @@ expression
 
 // --- Declarations ---
 declaration
-    : declarationSpecifier eos* initDeclaratorList? eos* Semi
+    : declarationSpecifier eos* initDeclaratorList? gccAttributeSpecifier* eos* Semi
     // Macro-as-declaration only when there is an initializer (e.g. DECLARE_ALIGNED(...)[8] = {...}).
     // Without requiring '=', call-like forms such as free(p); would be misparsed as declarations
     // if blockItem preferred declaration over statement.
@@ -348,6 +350,7 @@ typeSpecifier
     | ('float' | 'double' | 'long double') '_Complex'?
     | '_Bool'
     | '_Complex' ('float' | 'double' | 'long double')?
+    | bitIntSpecifier
     | '__m128'
     | '__m128d'
     | '__m128i'
@@ -381,7 +384,7 @@ structOrUnion
     ;
 
 structDeclarationList
-    : (structDeclaration ws*)+
+    : (structDeclaration ws*)*
     ;
 
 structDeclaration
@@ -399,7 +402,7 @@ structDeclaration
     ;
 
 specifierQualifierList
-    : (typeSpecifier | typeQualifier | alignmentSpecifier) specifierQualifierList?
+    : (typeSpecifier | typeQualifier | alignmentSpecifier | gccAttributeSpecifier) specifierQualifierList?
     ;
 
 structDeclaratorList
@@ -412,8 +415,8 @@ structDeclarator
     ;
 
 enumSpecifier
-    : 'enum' eos* Identifier ( '{' eos* enumeratorList eos* ','? eos* '}' )?
-    | 'enum' eos* '{' eos* enumeratorList eos* ','? eos* '}'
+    : 'enum' eos* gccAttributeSpecifier* eos* Identifier ( '{' eos* enumeratorList eos* ','? eos* '}' )?
+    | 'enum' eos* gccAttributeSpecifier* eos* '{' eos* enumeratorList eos* ','? eos* '}'
     ;
 
 enumeratorList
@@ -455,7 +458,7 @@ alignmentSpecifier
     ;
 
 declarator
-    : pointer? directDeclarator gccDeclaratorExtension*
+    : gccAttributeSpecifier* pointer? directDeclarator gccDeclaratorExtension*
     ;
 
 // Optimized: Use arraySuffix and functionSuffix to reduce recursion depth
@@ -468,7 +471,7 @@ directDeclarator
     // and fails on '*'.
     | '(' eos* vcSpecificModifer eos* declarator eos* ')' declaratorSuffix*
     // Unexpanded WINAPI/NTAPI/CALLBACK: require '*' so `(foo)` stays a grouped name.
-    | '(' eos* Identifier eos* pointer directDeclarator eos* ')' declaratorSuffix*
+    | '(' eos* Identifier eos* (Identifier eos*)? pointer directDeclarator eos* ')' declaratorSuffix*
     | '(' eos* declarator eos* ')' declaratorSuffix*
     | Identifier ':' eos* DigitSequence
     | vcSpecificModifer eos* Identifier declaratorSuffix*
@@ -497,12 +500,14 @@ functionSuffix
     ;
 
 vcSpecificModifer
-    : Cdecl
-    | '__clrcall'
-    | '__stdcall'
-    | '__fastcall'
-    | '__thiscall'
-    | '__vectorcall'
+    // Legacy headers may apply the same convention through two aliases.
+    // Do not accept a mixture of incompatible conventions.
+    : Cdecl+
+    | '__clrcall'+
+    | '__stdcall'+
+    | '__fastcall'+
+    | '__thiscall'+
+    | '__vectorcall'+
     ;
 
 gccDeclaratorExtension
@@ -774,6 +779,7 @@ externalDeclaration
     | declarationSpecifier
     // Headers and dual-language sources may wrap C declarations in a linkage block.
     | 'extern' StringLiteral '{' ws* translationUnit? '}'
+    | staticAssertDeclaration
     ;
 
 // Split AFTER the declarator so `{` vs `;` is an LA(1) decision.
@@ -781,7 +787,7 @@ externalDeclaration
 // SLL/LL would skip function bodies or demand `{` on prototypes.
 functionOrDeclaration
     : declarationSpecifier? declarator functionOrDeclarationRest
-    | declarationSpecifier eos* Semi
+    | declarationSpecifier gccAttributeSpecifier* eos* Semi
     ;
 
 functionOrDeclarationRest
@@ -818,4 +824,19 @@ ws
 eos
     : Semi
     | EOS
+    ;
+
+// Clang's availability test has a list of platform/version pairs and
+// a mandatory wildcard. Keep the special syntax out of ordinary calls.
+availabilityExpression
+    : Identifier {p.GetTokenStream().LT(-1).GetText() == "__builtin_available"}?
+      '(' eos* (platformVersion eos* ',' eos*)+ '*' eos* ')'
+    ;
+
+platformVersion
+    : Identifier Constant Constant?
+    ;
+
+bitIntSpecifier
+    : BitInt '(' eos* expression eos* ')'
     ;

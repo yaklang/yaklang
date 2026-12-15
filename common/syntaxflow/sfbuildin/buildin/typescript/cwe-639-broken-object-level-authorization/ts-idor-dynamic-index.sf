@@ -22,10 +22,9 @@ SOLUTION
 	alert_min: 1
 )
 
-// A dynamic index (orders[orderID]) is a ParameterMember whose key is an
-// expression, rendered as "<any>". The phi filter drops merged values such as
-// the reassigned redirect target; this rule only looks at direct index reads.
-*.*?{have: /<any>/}?{have: /^ParameterMember/} as $member
+// Inspect the actual subscript. Static properties and constant indices
+// stay distinct from dynamic reads regardless of their printed SSA names.
+*.*?{opcode: param_member}?{<getMemberKey>?{!opcode: const}} as $member
 
 // Without an ownership check the indexed record is returned as-is. The check
 // itself is a comparison against a member named owner (found.owner !==

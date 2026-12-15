@@ -1,31 +1,40 @@
 package cppparser
 
-import (
-	"github.com/yaklang/antlr/v4"
-	"reflect"
-)
+import "github.com/yaklang/antlr/v4"
 
-// ParserBase implementation.
-type CPPParserBase struct {
-	*antlr.BaseParser
+type CPPParserBase struct{ *antlr.BaseParser }
+
+// IsPureSpecifierAllowed distinguishes a pure virtual function's "= 0"
+// from a data member initializer. During adaptive prediction some of the
+// declarator may not be available yet (for example, on a bit-field).
+func (p *CPPParserBase) IsPureSpecifierAllowed() bool {
+	member, ok := p.GetParserRuleContext().(IMemberDeclaratorContext)
+	if !ok {
+		return false
+	}
+	decl := member.Declarator()
+	if decl == nil {
+		return false
+	}
+	if decl.ParametersAndQualifiers() != nil {
+		return true
+	} // trailing return type
+	ptr := decl.PointerDeclarator()
+	if ptr == nil {
+		return false
+	}
+	direct := ptr.NoPointerDeclarator()
+	return direct != nil && direct.ParametersAndQualifiers() != nil
 }
 
+// IsGNUTypeof is checked after the opening parenthesis. Unlike decltype,
+// the GNU spellings of typeof also accept a type-id.
+func (p *CPPParserBase) IsGNUTypeof() bool {
+	t := p.GetTokenStream().LT(-2)
+	return t != nil && (t.GetText() == "__typeof" || t.GetText() == "__typeof__")
+}
 
-// Returns true if the current Token is a closing bracket (")" or "}")
-func (p *CPPParserBase) IsPureSpecifierAllowed() bool {
-    x := p.GetParserRuleContext();
-    y := x.GetChild(0)
-    c := y.GetChild(0)
-    c2 := c.GetChild(0)
-    if c2.GetChildCount() <= 1 {
-	return false
-    }
-    c3 := c2.GetChild(1)
-    if c3 == nil {
-        return false
-    }
-    ce1 := reflect.TypeOf(c3).Elem()
-    ce2 := reflect.TypeOf(ParametersAndQualifiersContext{})
-    ce := ce1 == ce2
-    return ce
+func (p *CPPParserBase) IsContextual(name string) bool {
+	token := p.GetTokenStream().LT(1)
+	return token != nil && token.GetText() == name
 }

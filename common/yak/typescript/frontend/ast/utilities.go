@@ -283,8 +283,10 @@ func IsPropertyName(node *Node) bool {
 }
 
 // Return true if the given identifier is classified as an IdentifierName by inspecting the parent of the node
-func IsIdentifierName(node *Node) bool {
-	parent := node.Parent
+func IsIdentifierName(node *Node) bool { return IsIdentifierNameOf(node, node.Parent) }
+
+// IsIdentifierNameOf also works before the binder installs parent links.
+func IsIdentifierNameOf(node, parent *Node) bool {
 	switch parent.Kind {
 	case KindPropertyDeclaration, KindPropertySignature, KindMethodDeclaration, KindMethodSignature, KindGetAccessor,
 		KindSetAccessor, KindEnumMember, KindPropertyAssignment, KindPropertyAccessExpression:

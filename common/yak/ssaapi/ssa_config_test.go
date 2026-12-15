@@ -753,3 +753,36 @@ func TestIrSaveProgressCallback_totalZeroNoPanic(t *testing.T) {
 	})
 	cb(1)
 }
+
+func TestIrSaveProgressCallbackCheckpointRewrites(t *testing.T) {
+	for _, tc := range []struct {
+		name        string
+		base, total int
+		ids, rows   []int
+		want        []float64
+	}{
+		{"all updates", 5, 10, []int{5, 5}, []int{11, 9}, []float64{.5, .5}},
+		{"new and repeated", 5, 10, []int{6, 6, 9, 10}, []int{3, 12, 5, 4}, []float64{.6, .6, .9, 1}},
+		{"late writes", 6, 10, []int{7, 6, 11}, []int{2, 1, 10}, []float64{.7, .7, 1}},
+		{"already complete", 10, 10, []int{10, 10}, []int{3, 5}, []float64{1, 1}},
+		{"oversized snapshot", 12, 10, []int{12}, []int{3}, []float64{1}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			prog := ssa.NewTmpProgram("checkpoint")
+			prog.ProcessInfof = func(s string, args ...any) {
+				require.LessOrEqual(t, args[0].(int), tc.total)
+			}
+			var unique int
+			var got []float64
+			notify := irSaveProgress(prog, tc.total, tc.base, .25, .75, func(p float64) { got = append(got, p) }, func() int { return unique })
+			for i, v := range tc.ids {
+				unique = v
+				notify(tc.rows[i])
+			}
+			require.Len(t, got, len(tc.want))
+			for i, want := range tc.want {
+				require.InDelta(t, .25+.5*want, got[i], 1e-12)
+			}
+		})
+	}
+}

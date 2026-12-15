@@ -6,7 +6,7 @@ package ssa
 // materialized separate undefined method values in their own scopes.
 func inheritPhiMemberReceiver(phi *Phi, incoming Values) {
 	method, ok := phi.GetType().(*FunctionType)
-	if !ok || !method.IsMethod {
+	if !ok || !method.HasReceiver() {
 		return
 	}
 	var common ObjectKeyPair

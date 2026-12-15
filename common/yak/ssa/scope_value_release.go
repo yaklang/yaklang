@@ -4,6 +4,7 @@ import (
 	"sync/atomic"
 
 	"github.com/yaklang/yaklang/common/utils"
+	"github.com/yaklang/yaklang/common/yak/ssa/ssautil"
 )
 
 // batchReleaseDisabledForTest is set only from tests that compare persisted
@@ -32,33 +33,12 @@ func (prog *Program) ReleasePersistedOrdinaryValues() int {
 	if prog.Cache.instructions.mode != ProgramCacheDBWrite {
 		return 0
 	}
-	app := prog.GetApplication()
-	if app == nil {
-		app = prog
-	}
 	released := 0
 	bodyBlocks := map[*instructionStore][]int64{}
-	seen := map[*Program]struct{}{}
-	var visit func(*Program)
-	visit = func(p *Program) {
-		if p == nil {
-			return
-		}
-		if _, ok := seen[p]; ok {
-			return
-		}
-		seen[p] = struct{}{}
+	prog.visitCompilationGraph(func(p *Program) {
 		released += releaseProgramOrdinaryValues(p, bodyBlocks)
 		released += releasePersistedOffsetValues(p)
-		if p.UpStream == nil {
-			return
-		}
-		p.UpStream.ForEach(func(_ string, child *Program) bool {
-			visit(child)
-			return true
-		})
-	}
-	visit(app)
+	})
 	for store, ids := range bodyBlocks {
 		dropFinishedBodyBlocks(store, ids)
 	}
@@ -159,7 +139,40 @@ func (prog *Program) DetachFinishedFunctionBodyScopes() {
 	prog.detachFinishedBodyScopes()
 }
 
-func (prog *Program) detachFinishedBodyScopes() {
+// A queued closure has not discovered its free variables yet. Its enclosing
+// scopes may already be finished, but neither a lack of capture edges nor a
+// partial list from its siblings proves that a binding is dead. Keep just the
+// ancestors of pending closures until the next barrier after they have run.
+func (p *Program) forEachReleasableFunction(release func(*Function)) {
+	var keep map[int64]bool
+	var functions []*Function
+	// The existing walk visits parents first. Collect candidates before
+	// releasing any parent; do not walk or sort the functions twice.
+	p.forEachFunction(func(fn *Function) {
+		if fn == nil || fn.IsExtern() {
+			return
+		}
+		functions = append(functions, fn)
+		if fn.parent <= 0 || !fn.hasPending() {
+			return
+		}
+		if keep == nil {
+			keep = make(map[int64]bool)
+		}
+		for current := fn; current != nil && current.parent > 0 && !keep[current.parent]; current = current.GetParent() {
+			keep[current.parent] = true
+		}
+	})
+	for _, fn := range functions {
+		if !keep[fn.GetId()] {
+			release(fn)
+		}
+	}
+}
+
+// The application and each imported library own their own scopes and
+// offset table. Visit shared dependencies once at a settled batch barrier.
+func (prog *Program) visitCompilationGraph(action func(*Program)) {
 	if prog == nil {
 		return
 	}
@@ -177,8 +190,22 @@ func (prog *Program) detachFinishedBodyScopes() {
 			return
 		}
 		seen[p] = struct{}{}
-		p.forEachFunction(func(fn *Function) {
-			if fn == nil || !fn.finished || fn.IsExtern() || fn.bodyScopesDetached {
+		action(p)
+		if p.UpStream == nil {
+			return
+		}
+		p.UpStream.ForEach(func(_ string, child *Program) bool {
+			visit(child)
+			return true
+		})
+	}
+	visit(app)
+}
+
+func (prog *Program) detachFinishedBodyScopes() {
+	prog.visitCompilationGraph(func(p *Program) {
+		p.forEachReleasableFunction(func(fn *Function) {
+			if !fn.IsFinished() || fn.bodyScopesDetached {
 				return
 			}
 			if functionScopeRetainsCapture(p, fn) {
@@ -201,15 +228,7 @@ func (prog *Program) detachFinishedBodyScopes() {
 			fn.bodyScopesDetached = true
 			fn.builder = nil
 		})
-		if p.UpStream == nil {
-			return
-		}
-		p.UpStream.ForEach(func(_ string, child *Program) bool {
-			visit(child)
-			return true
-		})
-	}
-	visit(app)
+	})
 }
 
 func releaseProgramOrdinaryValues(prog *Program, bodyBlocks map[*instructionStore][]int64) int {
@@ -228,8 +247,11 @@ func releaseProgramOrdinaryValues(prog *Program, bodyBlocks map[*instructionStor
 	}
 	released := 0
 	visitedScopes := map[*ScopeInstance]struct{}{}
-	prog.forEachFunction(func(fn *Function) {
-		if fn == nil || fn.IsExtern() {
+	prog.forEachReleasableFunction(func(fn *Function) {
+		// A later flush can make a previously retained block eligible for
+		// eviction. Its compile-time scopes have already gone away.
+		if fn.bodyScopesDetached && fn.builder == nil && fn.IsFinished() {
+			collectFinishedBodyBlocks(bodyBlocks, prog, fn)
 			return
 		}
 		if fn.GetName() == string(VirtualFunctionName) {
@@ -242,12 +264,11 @@ func releaseProgramOrdinaryValues(prog *Program, bodyBlocks map[*instructionStor
 		// A Go package function stays unfinished until the program closes, because
 		// a later batch may still emit into the same library. Its saved consts and
 		// makes do not. Drop those values only; the builder and scope stay.
-		if !fn.finished {
+		if !fn.IsFinished() {
 			if isLongLivedPackageFunction(fn) || isLiveContainerFunction(fn) {
 				released += releaseFunctionScopeOrdinaryValues(prog, fn, visitedScopes, reload)
-				if fn.builder != nil {
-					fn.builder.placeholderConstants.Store(nil)
-				}
+				// The same package builder may emit the same imported keys in
+				// another unit. Finish owns the pool until the last such use.
 			}
 			return
 		}
@@ -283,7 +304,7 @@ func releaseProgramOrdinaryValues(prog *Program, bodyBlocks map[*instructionStor
 }
 
 func functionScopeRetainsCapture(prog *Program, fn *Function) bool {
-	if fn == nil {
+	if fn == nil || fn.builder == nil || fn.builder.capturedNames == nil || fn.builder.capturedNames.Count() == 0 {
 		return false
 	}
 	found := false
@@ -402,6 +423,7 @@ func releaseUncapturedScopeValues(prog *Program, fn *Function, scope *ScopeInsta
 		return true
 	})
 	released := 0
+	var drop map[string]struct{}
 	for _, latest := range scope.GetAllVariables() {
 		if utils.IsNil(latest) {
 			continue
@@ -439,6 +461,7 @@ func releaseUncapturedScopeValues(prog *Program, fn *Function, scope *ScopeInsta
 			}
 			scope.UnlinkValue(value)
 			variable.DetachRetained(id, reload)
+			variable.detachMemberOperands(prog.Cache.instructions)
 			switch {
 			case prog.Cache.instructions.writer != nil:
 				prog.Cache.instructions.writer.DeleteIfSettled(id)
@@ -453,9 +476,13 @@ func releaseUncapturedScopeValues(prog *Program, fn *Function, scope *ScopeInsta
 		// Every version was detached, so the lexical name is pure weight. A name
 		// that still holds a kept value stays readable.
 		if dropped {
-			scope.DropName(name)
+			if drop == nil {
+				drop = make(map[string]struct{})
+			}
+			drop[name] = struct{}{}
 		}
 	}
+	scope.DropNames(drop)
 	return released
 }
 
@@ -514,6 +541,19 @@ func collectFinishedBodyBlocks(dst map[*instructionStore][]int64, prog *Program,
 	store := prog.Cache.instructions
 	add := func(id int64) {
 		if id <= 0 {
+			return
+		}
+		// Avoid collecting and deduplicating all previously released
+		// block IDs at each checkpoint. Peeking must not cancel a save.
+		if store.writer != nil {
+			if _, ok := store.writer.PeekResident(id); !ok {
+				return
+			}
+		} else if store.residentCache != nil {
+			if _, ok := store.resident.Get(id); !ok {
+				return
+			}
+		} else {
 			return
 		}
 		dst[store] = append(dst[store], id)
@@ -631,6 +671,7 @@ func detachScope(scope ScopeIF) {
 		}
 	}
 	current.SetParent(nil)
+	current.ReleaseDetachedBindings()
 }
 
 func functionCapturesVariable(fn *Function, name string, value Value) bool {
@@ -644,6 +685,11 @@ func functionCapturesVariable(fn *Function, name string, value Value) bool {
 }
 
 func releaseScopeOrdinaryValues(prog *Program, fn *Function, scope ScopeIF, visited map[*ScopeInstance]struct{}, reload func(int64) (Value, bool)) int {
+	type candidate struct {
+		variable *Variable
+		latest   bool
+	}
+	var pending []candidate
 	released := 0
 	for scope != nil {
 		current, ok := scope.(*ScopeInstance)
@@ -654,41 +700,44 @@ func releaseScopeOrdinaryValues(prog *Program, fn *Function, scope ScopeIF, visi
 			return released
 		}
 		visited[current] = struct{}{}
-		for _, latest := range current.GetAllVariables() {
-			// GetAllVariables returns one head per name. The version chain also
-			// owns earlier variables, so detaching just the head leaves all of
-			// their ordinary values reachable through linkValues.
-			for _, versioned := range current.GetAllVariablesByName(latest.GetName(), true) {
-				variable, ok := versioned.(*Variable)
-				if !ok || variable == nil || variable.Versioned == nil {
-					continue
-				}
-				value := variable.Value
-				if utils.IsNil(value) || functionCapturesVariable(fn, variable.GetName(), value) {
-					continue
-				}
-				if shouldKeepCompileUnitBoundaryResident(value) && !canSpillFinishedFunctionMember(value) && !canSpillFinishedPrivateBlock(value) {
-					continue
-				}
-				id := value.GetId()
-				if id <= 0 || !prog.Cache.instructions.isPersisted(id) {
-					continue
-				}
-				current.UnlinkValue(value)
-				variable.DetachRetained(id, reload)
-				switch {
-				case prog.Cache.instructions.writer != nil:
-					prog.Cache.instructions.writer.DeleteIfSettled(id)
-				case prog.Cache.instructions.residentCache != nil:
-					prog.Cache.instructions.residentCache.DeleteClean(id)
-				}
-				// The head stays in linkValues. Older ordinary versions are not a
-				// lexical lookup key once their saved id is on the variable itself.
-				if versioned != latest {
-					current.TrimSettledVersion(versioned)
-				}
-				released++
+		// Most package variables have already been persisted. Inspect a
+		// version chain once, without allocating a slice for every name. Do
+		// not touch the instruction store or unlink values under linkMu.
+		pending = pending[:0]
+		current.VisitLocalVersions(func(v ssautil.VersionedIF[Value], latest bool) {
+			variable, ok := v.(*Variable)
+			if ok && variable != nil && variable.Versioned != nil && variable.Value != nil {
+				pending = append(pending, candidate{variable, latest})
 			}
+		})
+		for _, item := range pending {
+			variable := item.variable
+			value := variable.Value
+			if utils.IsNil(value) || functionCapturesVariable(fn, variable.GetName(), value) {
+				continue
+			}
+			if shouldKeepCompileUnitBoundaryResident(value) && !canSpillFinishedFunctionMember(value) && !canSpillFinishedPrivateBlock(value) {
+				continue
+			}
+			id := value.GetId()
+			if id <= 0 || !prog.Cache.instructions.isPersisted(id) {
+				continue
+			}
+			current.UnlinkValue(value)
+			variable.DetachRetained(id, reload)
+			variable.detachMemberOperands(prog.Cache.instructions)
+			switch {
+			case prog.Cache.instructions.writer != nil:
+				prog.Cache.instructions.writer.DeleteIfSettled(id)
+			case prog.Cache.instructions.residentCache != nil:
+				prog.Cache.instructions.residentCache.DeleteClean(id)
+			}
+			// The head stays in linkValues. Older ordinary versions are not a
+			// lexical lookup key once their saved id is on the variable itself.
+			if !item.latest {
+				current.TrimSettledVersion(variable)
+			}
+			released++
 		}
 		scope = current.GetParent()
 	}

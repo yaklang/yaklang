@@ -200,7 +200,27 @@ func Test_Pointer_normal(t *testing.T) {
 			println(c)
 		}
 			
-		`, []string{"1", "2", "Function-add(make(Pointer),make(Pointer))"}, t)
+		`, []string{"1", "2", "Function-add(make(Pointer),make(Pointer)) member[1,2]"}, t)
+	})
+	t.Run("pointer inputs are snapshots at each call", func(t *testing.T) {
+		test.CheckPrintlnValue(`package main
+func add(a,b *int)int{return *a + *b}
+func main(){
+ a,b:=1,2
+ p,q:=&a,&b
+ a=7;b=4
+ println(add(p,q))
+ println(add(q,p))
+ println(add(q,q))
+ *p=12;*q=11
+ println(add(q,p))
+}
+`, []string{
+			"Function-add(make(Pointer),make(Pointer)) member[7,4]",
+			"Function-add(make(Pointer),make(Pointer)) member[4,7]",
+			"Function-add(make(Pointer),make(Pointer)) member[4,4]",
+			"Function-add(make(Pointer),make(Pointer)) member[11,12]",
+		}, t)
 	})
 }
 

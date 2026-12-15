@@ -16,6 +16,7 @@ type patternBinding struct {
 type patternMatchResult struct {
 	condition ssa.Value
 	bindings  []patternBinding
+	onFalse   []patternBinding
 }
 
 // emitPatternMatch returns the condition for `value matches pattern`. Member
@@ -35,7 +36,7 @@ func (b *singleFileBuilder) emitPatternMatch(value ssa.Value, raw csharpparser.I
 		value = b.EmitUndefined("subject")
 	}
 	result := b.emitPatternMatchRaw(value, i)
-	b.rememberPatternBindings(result.condition, result.bindings)
+	b.rememberPatternBindings(result)
 	return result.condition
 }
 
@@ -58,21 +59,35 @@ func mergePatternBindings(groups ...[]patternBinding) []patternBinding {
 	return merged
 }
 
-func (b *singleFileBuilder) rememberPatternBindings(condition ssa.Value, bindings []patternBinding) {
-	if b == nil || utils.IsNil(condition) || len(bindings) == 0 {
+func (b *singleFileBuilder) rememberPatternBindings(result patternMatchResult) {
+	if b == nil || utils.IsNil(result.condition) || (len(result.bindings) == 0 && len(result.onFalse) == 0) {
 		return
 	}
 	if b.patternConditionBindings == nil {
-		b.patternConditionBindings = make(map[int64][]patternBinding)
+		b.patternConditionBindings = make(map[int64]patternMatchResult)
 	}
-	b.patternConditionBindings[condition.GetId()] = mergePatternBindings(bindings)
+	b.patternConditionBindings[result.condition.GetId()] = result
 }
 
-func (b *singleFileBuilder) patternBindingsFor(condition ssa.Value) []patternBinding {
+func (b *singleFileBuilder) patternBindingsFor(condition ssa.Value, positive bool) []patternBinding {
 	if b == nil || utils.IsNil(condition) {
 		return nil
 	}
-	return append([]patternBinding(nil), b.patternConditionBindings[condition.GetId()]...)
+	result := b.patternConditionBindings[condition.GetId()]
+	if positive {
+		return result.bindings
+	}
+	return result.onFalse
+}
+
+func (b *singleFileBuilder) matchDeclaration(value ssa.Value, raw csharpparser.IDeclaration_patternContext) patternMatchResult {
+	dp, _ := raw.(*csharpparser.Declaration_patternContext)
+	if dp == nil {
+		return patternMatchResult{condition: b.EmitConstInst(true)}
+	}
+	typ := b.VisitType(dp.Type_())
+	return patternMatchResult{condition: b.emitIsType(value, typ),
+		bindings: b.simpleDesignationBindings(dp.Simple_designation(), b.castForPattern(value, typ))}
 }
 
 // emitPatternMatchRaw builds a pattern condition and records its prospective
@@ -108,23 +123,25 @@ func (b *singleFileBuilder) emitPatternMatchRaw(value ssa.Value, raw csharpparse
 		return patternMatchResult{condition: b.emitIsType(value, b.VisitType(i.Type_()))}
 	}
 	if negated, ok := i.Negated_pattern().(*csharpparser.Negated_patternContext); ok {
-		var condition ssa.Value
+		var inner patternMatchResult
 		switch {
+		case negated.Declaration_pattern() != nil:
+			inner = b.matchDeclaration(value, negated.Declaration_pattern())
 		case negated.Pattern() != nil:
-			condition = b.emitPatternMatchRaw(value, negated.Pattern()).condition
+			inner = b.emitPatternMatchRaw(value, negated.Pattern())
 		case negated.Relational_pattern() != nil:
 			rel := negated.Relational_pattern()
-			condition = b.relationalComparison(rel, value, b.VisitShift(rel.Shift_expression()))
+			inner.condition = b.relationalComparison(rel, value, b.VisitShift(rel.Shift_expression()))
 		case negated.Type_() != nil:
-			condition = b.emitIsType(value, b.VisitType(negated.Type_()))
+			inner.condition = b.emitIsType(value, b.VisitType(negated.Type_()))
 		case negated.Property_pattern() != nil:
-			condition = b.emitPropertyPatternRaw(value, negated.Property_pattern()).condition
+			inner = b.emitPropertyPatternRaw(value, negated.Property_pattern())
 		case negated.Positional_pattern() != nil:
-			condition = b.emitPositionalPatternRaw(value, negated.Positional_pattern()).condition
+			inner = b.emitPositionalPatternRaw(value, negated.Positional_pattern())
 		default:
-			condition = b.binOp(ssa.OpEq, value, b.VisitUnaryExpression(negated.Unary_expression()))
+			inner.condition = b.binOp(ssa.OpEq, value, b.VisitUnaryExpression(negated.Unary_expression()))
 		}
-		return patternMatchResult{condition: b.EmitUnOp(ssa.OpNot, condition)}
+		return patternMatchResult{condition: b.EmitUnOp(ssa.OpNot, inner.condition), bindings: inner.onFalse, onFalse: inner.bindings}
 	}
 	// The grammar's constant-pattern predicate also accepts declaration
 	// expressions, so both `is T x` and `case var x` can arrive wrapped in a
@@ -150,15 +167,7 @@ func (b *singleFileBuilder) emitPatternMatchRaw(value ssa.Value, raw csharpparse
 		}
 		return patternMatchResult{condition: b.EmitBinOp(ssa.OpEq, value, c)}
 	case i.Declaration_pattern() != nil:
-		dp, _ := i.Declaration_pattern().(*csharpparser.Declaration_patternContext)
-		if dp == nil {
-			return patternMatchResult{condition: b.EmitConstInst(true)}
-		}
-		typ := b.VisitType(dp.Type_())
-		return patternMatchResult{
-			condition: b.emitIsType(value, typ),
-			bindings:  b.simpleDesignationBindings(dp.Simple_designation(), b.castForPattern(value, typ)),
-		}
+		return b.matchDeclaration(value, i.Declaration_pattern())
 	case i.Var_pattern() != nil:
 		vp, _ := i.Var_pattern().(*csharpparser.Var_patternContext)
 		if vp == nil {
@@ -177,6 +186,11 @@ func (b *singleFileBuilder) emitPatternMatchRaw(value ssa.Value, raw csharpparse
 
 func (b *singleFileBuilder) castForPattern(value ssa.Value, typ ssa.Type) ssa.Value {
 	if typ == nil || typ.GetTypeKind() == ssa.AnyTypeKind {
+		return value
+	}
+	// The designation aliases the original receiver. A cast to the
+	// same class would hide field writes on that instance.
+	if bp, ok := ssa.ToBluePrintType(typ); ok && !utils.IsNil(value) && value.GetType() == bp {
 		return value
 	}
 	return b.EmitTypeCast(value, typ)
@@ -558,6 +572,18 @@ func (b *singleFileBuilder) VisitSwitchExpression(raw csharpparser.ISwitch_expre
 	if !ok || i == nil {
 		return nil
 	}
+	if update := i.With_initializer(); update != nil {
+		defer b.SetRange(raw)()
+		original := b.VisitSwitchExpression(i.Switch_expression())
+		if utils.IsNil(original) {
+			original = b.EmitUndefined("with")
+		}
+		clone := b.copyWithReceiver(original)
+		if initializer, ok := update.Object_initializer().(*csharpparser.Object_initializerContext); ok && initializer != nil && !utils.IsNil(clone) {
+			b.applyObjectInitializer(clone, initializer)
+		}
+		return clone
+	}
 	if i.KW_SWITCH() == nil {
 		if i.Range_expression() != nil {
 			return b.VisitRangeExpression(i.Range_expression())
@@ -629,7 +655,12 @@ func (b *singleFileBuilder) VisitSwitchExpression(raw csharpparser.ISwitch_expre
 	// skips later guards and a false one never evaluates its result.
 	if ssa.IsConstInst(subject) && len(caseArms) != 0 {
 		cond := b.CreateIfBuilder()
-		cond.PruneConstantBranches = true
+		if allConst && len(caseArms) == 1 {
+			// A binary switch with no guards has the same merge as ?:
+			cond.SelectConstantInput = ssa.ConstantBoolean
+		} else {
+			cond.PruneConstantBranches = true
+		}
 		for _, arm := range caseArms {
 			cond.AppendItem(func() ssa.Value {
 				value, bindings := b.emitArmCondition(subject, arm.Pattern(), arm.Case_guard())

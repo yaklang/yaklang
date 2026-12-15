@@ -98,8 +98,8 @@ func computeTypeByteWidthDepth(typ Type, depth int) int64 {
 			return 8
 		}
 	case StructTypeKind, ObjectTypeKind, TupleTypeKind, InterfaceTypeKind, ClassBluePrintTypeKind:
-		if layout := computeTypeByteLayoutDepth(typ, depth+1); layout != nil && layout.ByteSize > 0 {
-			return layout.ByteSize
+		if width, _ := computeTypeByteLayoutDepth(typ, depth+1, false); width > 0 {
+			return width
 		}
 		return 8
 	default:
@@ -109,15 +109,19 @@ func computeTypeByteWidthDepth(typ Type, depth int) int64 {
 
 // ComputeTypeByteLayout computes (or returns the restored DB layout of) typ.
 func ComputeTypeByteLayout(typ Type) *TypeByteLayout {
-	return computeTypeByteLayoutDepth(typ, 0)
+	_, layout := computeTypeByteLayoutDepth(typ, 0, true)
+	return layout
 }
 
-func computeTypeByteLayoutDepth(typ Type, depth int) *TypeByteLayout {
+// A nested field contributes its width only. Rebuilding the names and
+// offsets of every descendant for each enclosing type allocates entire
+// intermediate layouts that the caller immediately discards.
+func computeTypeByteLayoutDepth(typ Type, depth int, fields bool) (int64, *TypeByteLayout) {
 	if typ == nil || depth > 8 {
-		return nil
+		return 0, nil
 	}
 	if blueprint, ok := ToBluePrintType(typ); ok && blueprint != nil {
-		layout := &TypeByteLayout{}
+		var members []FieldByteLayout
 		var offset int64
 		blueprint.NormalMember.ForEach(func(name string, values []Value) bool {
 			if name == "" || len(values) == 0 {
@@ -130,28 +134,29 @@ func computeTypeByteLayoutDepth(typ Type, depth int) *TypeByteLayout {
 					size = w
 				}
 			}
-			layout.Fields = append(layout.Fields, FieldByteLayout{
-				Name:   name,
-				Offset: offset,
-				Size:   size,
-			})
+			if fields {
+				members = append(members, FieldByteLayout{
+					Name:   name,
+					Offset: offset,
+					Size:   size,
+				})
+			}
 			offset += size
 			return true
 		})
-		layout.ByteSize = offset
-		if len(layout.Fields) == 0 {
-			return nil
+		if offset == 0 || !fields {
+			return offset, nil
 		}
-		return layout
+		return offset, &TypeByteLayout{ByteSize: offset, Fields: members}
 	}
 
 	obj, ok := ToObjectType(typ)
 	if !ok || obj == nil {
-		return nil
+		return 0, nil
 	}
 	if obj.byteLayout != nil && (len(obj.Keys) == 0 && obj.FieldType == nil) {
 		// Restored from IrType in database-read mode.
-		return obj.byteLayout
+		return obj.byteLayout.ByteSize, obj.byteLayout
 	}
 	if obj.Kind == SliceTypeKind {
 		elemSize := computeTypeByteWidthDepth(obj.FieldType, depth+1)
@@ -163,28 +168,27 @@ func computeTypeByteLayoutDepth(typ Type, depth int) *TypeByteLayout {
 			byteSize = elemSize * int64(obj.Len)
 		}
 		if obj.Len <= 0 && obj.FieldType == nil {
-			return nil
+			return 0, nil
 		}
-		return &TypeByteLayout{
+		return byteSize, &TypeByteLayout{
 			ByteSize:  byteSize,
 			ElemSize:  elemSize,
 			ElemCount: int64(obj.Len),
 		}
 	}
 	if len(obj.Keys) == 0 {
-		return obj.byteLayout
+		if obj.byteLayout == nil {
+			return 0, nil
+		}
+		return obj.byteLayout.ByteSize, obj.byteLayout
 	}
 
-	layout := &TypeByteLayout{IsUnion: obj.IsUnion}
+	var members []FieldByteLayout
 	var offset int64
 	var maxSize int64
 	for idx, key := range obj.Keys {
 		if key == nil {
 			continue
-		}
-		name := key.String()
-		if name == "" {
-			name = key.GetVerboseName()
 		}
 		var fieldType Type
 		if idx < len(obj.FieldTypes) {
@@ -203,16 +207,26 @@ func computeTypeByteLayoutDepth(typ Type, depth int) *TypeByteLayout {
 		} else {
 			offset += size
 		}
-		layout.Fields = append(layout.Fields, FieldByteLayout{
-			Name:   name,
-			Offset: fieldOffset,
-			Size:   size,
-		})
+		if fields {
+			name := key.String()
+			if name == "" {
+				name = key.GetVerboseName()
+			}
+			if members == nil {
+				members = make([]FieldByteLayout, 0, len(obj.Keys))
+			}
+			members = append(members, FieldByteLayout{
+				Name:   name,
+				Offset: fieldOffset,
+				Size:   size,
+			})
+		}
 	}
 	if obj.IsUnion {
-		layout.ByteSize = maxSize
-	} else {
-		layout.ByteSize = offset
+		offset = maxSize
 	}
-	return layout
+	if !fields {
+		return offset, nil
+	}
+	return offset, &TypeByteLayout{IsUnion: obj.IsUnion, ByteSize: offset, Fields: members}
 }

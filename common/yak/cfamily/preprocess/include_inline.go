@@ -1,6 +1,12 @@
 package preprocess
 
-import "strings"
+import (
+	"errors"
+	"strings"
+)
+
+// ErrIncludeDepth means a reachable, previously unseen header was skipped.
+var ErrIncludeDepth = errors.New("preprocessor include depth exceeded")
 
 type tuExpandCtx struct {
 	tu           *tuProcessor
@@ -19,7 +25,7 @@ type tuExpandCtx struct {
 	pendingScan   macroParenScan
 }
 
-func (tu *tuProcessor) run(src string) string {
+func (tu *tuProcessor) run(src string) (string, error) {
 	// tu.base is built per translation unit by PreprocessTU and nothing else
 	// holds it, so the TU can mutate it directly. Cloning it here copied the
 	// whole macro table (three map passes) only to be mutated immediately.
@@ -39,14 +45,17 @@ func (tu *tuProcessor) run(src string) string {
 		included:     map[string]bool{tu.entryPath: true},
 	}
 	outLines := ctx.expandSource(src, tu.entryPath)
+	if ctx.expandEnv.err != nil {
+		return "", ctx.expandEnv.err
+	}
 	out := strings.Join(outLines, "\n")
 	// Single collapse at end (logical lines already joined; macro bodies may reintroduce \\n).
 	out = CollapsePreprocessorContinuations(out)
 	// Translation phase 6: join string literals that macro expansion placed side by side.
 	if strings.HasSuffix(tu.entryPath, ".c") {
-		return PrepareCParserSource(out)
+		return PrepareCParserSource(out), nil
 	}
-	return ConcatAdjacentStringLiterals(out)
+	return ConcatAdjacentStringLiterals(out), nil
 }
 
 func (ctx *tuExpandCtx) expandSource(src, filePath string) []string {
@@ -56,6 +65,9 @@ func (ctx *tuExpandCtx) expandSource(src, filePath string) []string {
 
 	var outLines []string
 	for _, line := range directiveLogicalLines(src) {
+		if ctx.expandEnv.err != nil {
+			return nil
+		}
 		// A line inside a block comment is comment text, not a directive, and
 		// nothing in it can expand. Consume it for the scan state so the
 		// closing */ is seen, then keep it verbatim.
@@ -167,7 +179,7 @@ func (ctx *tuExpandCtx) expandHeaderTypeLines(lines []string) []string {
 	return out
 }
 
-// ingestInclude follows #include for macros and types only; library functions are not imported.
+// ingestInclude imports project code when requested. External libraries contribute only macros and types.
 func (ctx *tuExpandCtx) ingestInclude(incPath string, system bool) []string {
 	if ctx.tu == nil || ctx.tu.project == nil || ctx.tu.project.resolver == nil {
 		return nil
@@ -175,9 +187,6 @@ func (ctx *tuExpandCtx) ingestInclude(incPath string, system bool) []string {
 	max := ctx.tu.project.config.MaxIncludeDepth
 	if max <= 0 {
 		max = 64
-	}
-	if ctx.includeDepth >= max {
-		return nil
 	}
 	h, ok := ctx.tu.project.resolver.ResolveHeader(incPath, system, ctx.fromPath)
 	if !ok {
@@ -187,6 +196,10 @@ func (ctx *tuExpandCtx) ingestInclude(incPath string, system bool) []string {
 	if ctx.included[key] {
 		return nil
 	}
+	if ctx.includeDepth >= max {
+		ctx.expandEnv.err = ErrIncludeDepth
+		return nil
+	}
 	ctx.included[key] = true
 
 	savedCond := ctx.cond
@@ -194,26 +207,31 @@ func (ctx *tuExpandCtx) ingestInclude(incPath string, system bool) []string {
 	ctx.cond = NewConditionalStack(ctx.env, ctx.tu.defs)
 	ctx.typeAcc = headerStmtAcc{}
 	ctx.includeDepth++
-	if ctx.tu.project.config.InlineProjectHeaders {
-		// C++ headers define classes and member functions; keep the header body
+	if ctx.tu.headerUnit {
+		ctx.collectOnly++
+		ctx.expandSource(string(h.Content), h.Path)
+		ctx.collectOnly--
+		ctx.includeDepth--
+		ctx.cond = savedCond
+		ctx.typeAcc = savedAcc
+		return nil
+	}
+	if ctx.tu.project.config.InlineProjectHeaders && !h.External {
+		// Project headers may define functions and classes. Keep the header body
 		// instead of extracting type declarations only.
-		//
-		// Project header macros are pre-collected without following includes, so
-		// an include guard (SHAPE_HPP) is already defined when the header body is
-		// expanded. Undefine the macros this header owns first; its own #define
-		// directives then run in include order and the guard behaves normally.
-		tables := ctx.tu.project.collectMacrosFromSource(h.Path, string(h.Content))
-		for name := range tables.Object {
-			undefineMacroIncremental(name, &ctx.localTables, ctx.expandEnv)
-		}
-		for name := range tables.Function {
-			undefineMacroIncremental(name, &ctx.localTables, ctx.expandEnv)
-		}
 		lines := ctx.expandSource(string(h.Content), h.Path)
 		ctx.includeDepth--
 		ctx.cond = savedCond
 		ctx.typeAcc = savedAcc
-		return lines
+		// Macro-only headers often leave blank lines after preprocessing.
+		// They contribute no tokens. Preserve the caller's include line in
+		// that case, and keep the entire expansion when there is any code.
+		for _, line := range lines {
+			if strings.TrimSpace(line) != "" {
+				return lines
+			}
+		}
+		return nil
 	}
 	ctx.collectOnly++
 	lines := ctx.expandSource(string(h.Content), h.Path)

@@ -14,6 +14,9 @@ import (
 
 func newCPreprocessFS(underlying fi.FileSystem) fi.FileSystem {
 	config := preprocess.DefaultConfig()
+	// In C a project header can define static and inline functions.
+	// Follow actual includes in source order so their bodies are visible.
+	config.InlineProjectHeaders = true
 	for _, path := range config.ExternalIncludeDirs {
 		root, err := preprocess.OpenExternalRoot(path)
 		if err != nil {
@@ -34,8 +37,7 @@ func newCPreprocessFS(underlying fi.FileSystem) fi.FileSystem {
 			src := string(data)
 			out, err := project.PreprocessTU(ctx.Name, src)
 			if err != nil {
-				log.Warnf("C preprocess failed for %s: %v, using original source", ctx.Name, err)
-				return data, nil
+				return nil, err
 			}
 			return []byte(out), nil
 		},

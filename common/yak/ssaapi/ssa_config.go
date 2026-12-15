@@ -101,7 +101,10 @@ func (c *Config) CalcHash() string {
 	if c.Config != nil && c.Config.SSACompile != nil {
 		stopOnCliCheck = c.Config.SSACompile.StopOnCliCheck
 	}
-	return utils.CalcSha1(c.originEditor.GetSourceCode(), c.GetLanguage(), c.ignoreSyntaxErr, c.externInfo, stopOnCliCheck)
+	// The same bytes can select different grammars (JS/TS, KT/KTS).
+	// Concurrent parses must not share a result across source paths.
+	url := c.originEditor.GetUrl()
+	return utils.CalcSha1(len(url), url, c.originEditor.GetSourceCode(), c.GetLanguage(), c.ignoreSyntaxErr, c.externInfo, stopOnCliCheck)
 }
 
 var WithConfigInfo = ssaconfig.WithCodeSourceMap
@@ -411,7 +414,7 @@ func DefaultConfig(opts ...ssaconfig.Option) (*Config, error) {
 	if sc.SSACompile != nil {
 		userExclude = sc.SSACompile.ExcludeFiles
 	}
-	c.excludeMatcher = ssaconfig.BuildCompileExcludeFunc(userExclude, sc.GetCodeSourceLocalFile(), !sc.GetCompileDisableDefaultExcludes())
+	c.excludeMatcher = ssaconfig.BuildLanguageCompileExcludeFunc(sc.GetLanguage(), userExclude, sc.GetCodeSourceLocalFile(), !sc.GetCompileDisableDefaultExcludes())
 	ssaconfig.ApplyExtraOptions(c, c.Config)
 
 	// 只有当 c.fs 为 nil 时，才从配置中解析文件系统

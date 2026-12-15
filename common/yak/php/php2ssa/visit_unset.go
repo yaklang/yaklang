@@ -14,5 +14,30 @@ func (y *builder) VisitUnsetStatement(raw phpparser.IUnsetStatementContext) inte
 		return nil
 	}
 
+	if list := i.ChainList(); list != nil {
+		for _, chain := range list.AllChain() {
+			y.unsetVariable(chain.FlexiVariable())
+		}
+	}
 	return nil
+}
+
+func (y *builder) unsetVariable(raw phpparser.IFlexiVariableContext) {
+	if raw == nil {
+		return
+	}
+	if name, ok := y.getSimpleFlexiVariableRawName(raw); ok {
+		y.detachName(name)
+	}
+	if left := y.VisitLeftVariable(raw); left != nil {
+		if left.IsMemberCall() {
+			if r := y.refs(false); r != nil {
+				obj, key := left.GetMemberCall()
+				if k, ok := phpSlotKey(obj, key); ok {
+					r.detachSlot(k)
+				}
+			}
+		}
+		y.AssignVariable(left, y.EmitConstInstNil())
+	}
 }

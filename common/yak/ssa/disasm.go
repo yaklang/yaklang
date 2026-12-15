@@ -390,6 +390,17 @@ func (p *Phi) String() string {
 }
 
 // ----------- Parameter
+// A computed key can refer to this member through a loop-carried
+// value, even after simplification. Use the same register references as
+// the other disassembly operands, without recursively formatting the IR.
+func memberKeyText(key Value) string {
+	switch key.GetOpcode() {
+	case SSAOpcodeConstInst, SSAOpcodeParameter, SSAOpcodeFreeValue, SSAOpcodeUndefined:
+		return key.String()
+	}
+	return getStrFlag(key, false)
+}
+
 func (p *ParameterMember) String() string {
 	if utils.IsNil(p) {
 		return ""
@@ -402,19 +413,19 @@ func (p *ParameterMember) String() string {
 		if !ok || utils.IsNil(key) {
 			return fmt.Sprintf("parameter[%d].<nil key:%d>", p.MemberCallObjectIndex, p.MemberCallKey)
 		}
-		return fmt.Sprintf("parameter[%d].%s", p.MemberCallObjectIndex, key)
+		return fmt.Sprintf("parameter[%d].%s", p.MemberCallObjectIndex, memberKeyText(key))
 	case FreeValueMemberCall:
 		key, ok := p.GetValueById(p.MemberCallKey)
 		if !ok || utils.IsNil(key) {
 			return fmt.Sprintf("freeValue-%s.<nil key:%d>", p.MemberCallObjectName, p.MemberCallKey)
 		}
-		return fmt.Sprintf("freeValue-%s.%s", p.MemberCallObjectName, key)
+		return fmt.Sprintf("freeValue-%s.%s", p.MemberCallObjectName, memberKeyText(key))
 	case MoreParameterMember:
 		key, ok := p.GetValueById(p.MemberCallKey)
 		if !ok || utils.IsNil(key) {
 			return fmt.Sprintf("parameterMember[%d].<nil key:%d>", p.MemberCallObjectIndex, p.MemberCallKey)
 		}
-		return fmt.Sprintf("parameterMember[%d].%s", p.MemberCallObjectIndex, key)
+		return fmt.Sprintf("parameterMember[%d].%s", p.MemberCallObjectIndex, memberKeyText(key))
 	}
 	return ""
 }

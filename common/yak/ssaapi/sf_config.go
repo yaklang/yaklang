@@ -138,7 +138,7 @@ func (item *checkItem) resolveFastPath(r *sfCheck) {
 			if len(m) != 2 {
 				continue
 			}
-			if ids := r.contextResult.SymbolInstructionKeys(m[1]); len(ids) > 0 {
+			if ids := r.contextResult.VisibleSymbolInstructionKeys(m[1], r.config); len(ids) > 0 {
 				item.fastKind, item.fastIDs = shape.kind, ids
 			}
 			return
@@ -403,7 +403,7 @@ func (r *sfCheck) check(
 ) {
 	opt := []QueryOption{
 		QueryWithVM(r.vm),
-		QueryWithInitVar(r.contextResult.SymbolTable),
+		func(c *queryConfig) { c.opts = append(c.opts, sf.WithParentSymbols(r.contextResult.SymbolTable)) },
 		QueryWithValues(path),
 	}
 	// Propagate the per-rule total-work budget into the sub-query so dataflow
@@ -630,7 +630,7 @@ func (r *sfCheck) clearup(sfres *sf.SFFrameResult) {
 	r.runBeforeMergeHook(sfres)
 	// CheckMatch/CheckUntil only consume isMatch(res) (a bool); the merge into
 	// the shared contextResult is a side effect. Child queries inherit the parent
-	// SymbolTable (QueryWithInitVar), so the child result re-contains every
+	// SymbolTable (WithParentSymbols), so the child result re-contains every
 	// parent var; merging re-runs MergeValues on those inherited keys once per
 	// path × per source — the #1 alloc driver on large projects (MergeValues
 	// ~463GB / 27% of alloc_space).

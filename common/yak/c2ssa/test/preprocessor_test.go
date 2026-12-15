@@ -79,7 +79,7 @@ int main() {
 		ssatest.CheckSyntaxFlowWithFS(t, vf, `
 		println(* as $target)
 			`, map[string][]string{
-			"target": {"phi(min)[10,20]"},
+			"target": {"10"},
 		}, true, ssaapi.WithLanguage(ssaconfig.C),
 		)
 	})
@@ -103,11 +103,25 @@ int main() {
 		ssatest.CheckSyntaxFlowWithFS(t, vf, `
 		println(* as $target)
 			`, map[string][]string{
-			"target": {"phi(max)[10,20]"},
+			"target": {"20"},
 		}, true, ssaapi.WithLanguage(ssaconfig.C),
 		)
 	})
 
+	t.Run("unknown macro condition", func(t *testing.T) {
+		vf := filesys.NewVirtualFs()
+		vf.AddFile("src/main.c", `
+#define PICK(flag,a,b) ((flag)?(a):(b))
+int choose(int flag) {
+    int selected = PICK(flag,10,20);
+    println(selected);
+    return selected;
+}
+`)
+		ssatest.CheckSyntaxFlowWithFS(t, vf, `println(* as $target)`, map[string][]string{
+			"target": {"phi(selected)[10,20]"},
+		}, true, ssaapi.WithLanguage(ssaconfig.C))
+	})
 	t.Run("SQUARE macro", func(t *testing.T) {
 		code := `
 #define SQUARE(x) ((x) * (x))

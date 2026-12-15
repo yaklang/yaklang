@@ -225,7 +225,23 @@ func (p *Parser) initializeState(fileName string, path tspath.Path, sourceText s
 	p.scanner.SetJSDocParsingMode(jsdocParsingMode)
 }
 
+func (p *Parser) isJavaScript() bool {
+	return p.scriptKind == core.ScriptKindJS || p.scriptKind == core.ScriptKindJSX
+}
+
+func (p *Parser) escapedJsKeyword() bool {
+	return p.isJavaScript() && (p.scanner.HasUnicodeEscape() || p.scanner.HasExtendedUnicodeEscape())
+}
+
 func (p *Parser) scanError(message *diagnostics.Message, pos int, length int, args ...any) {
+	// The same scanner serves JS and TS. Only legacy escapes in
+	// ordinary JS strings may be legal. The directive prologue and
+	// surrounding class/function scope determine strictness later.
+	if p.isJavaScript() && (message == diagnostics.Octal_escape_sequences_are_not_allowed_Use_the_syntax_0 || message == diagnostics.Escape_sequence_0_is_not_allowed) {
+		if i := p.scanner.TokenStart(); i >= 0 && i < len(p.sourceText) && (p.sourceText[i] == '\'' || p.sourceText[i] == '"') {
+			return
+		}
+	}
 	p.parseErrorAtRange(core.NewTextRange(pos, pos+length), message, args...)
 }
 
@@ -337,12 +353,21 @@ func (p *Parser) parseSourceFileWorker() *ast.SourceFile {
 	p.finishNode(node, pos)
 	result := node.AsSourceFile()
 	result.Flags |= p.sourceFlags // used to detect import.meta
-	if !isDeclarationFile && len(p.possibleAwaitSpans) > 0 && isFileProbablyExternalModule(result) != nil {
+	// If script parsing already failed, a .js file without imports may
+	// still be an ES module containing top-level await. Preserve a
+	// successful script interpretation and explicit CommonJS files.
+	retryModule := p.isJavaScript() && len(p.diagnostics) > 0 && len(p.possibleAwaitSpans) > 0 && !tspath.FileExtensionIs(p.fileName, tspath.ExtensionCjs)
+	if !isDeclarationFile && len(p.possibleAwaitSpans) > 0 && (retryModule || isFileProbablyExternalModule(result) != nil) {
 		node = p.reparseTopLevelAwait(result)
 		p.finishNode(node, pos)
 		result = node.AsSourceFile()
 	}
 	p.finishSourceFile(result, isDeclarationFile)
+	if p.isJavaScript() && len(result.Diagnostics()) == 0 {
+		if diag := checkJavaScriptSyntax(result, retryModule); diag != nil {
+			result.SetDiagnostics([]*ast.Diagnostic{diag})
+		}
+	}
 	p.jsdocCache = nil
 	p.possibleAwaitSpans = []int{}
 	collectExternalModuleReferences(result)
@@ -1084,6 +1109,16 @@ func (p *Parser) parseEmptyStatement() *ast.Node {
 	return result
 }
 
+// Lexical declarations require a StatementList. In a single-statement
+// body, a non-strict "let" can instead be an identifier followed by an
+// automatically inserted semicolon, e.g. before a block on a new line.
+func (p *Parser) parseEmbeddedStatement() *ast.Statement {
+	if p.token == ast.KindLetKeyword && p.isJavaScript() && !p.lookAhead(func(p *Parser) bool { return p.nextToken() == ast.KindOpenBracketToken }) {
+		return p.parseExpressionOrLabeledStatement()
+	}
+	return p.parseStatement()
+}
+
 func (p *Parser) parseIfStatement() *ast.Node {
 	pos := p.nodePos()
 	hasJSDoc := p.hasPrecedingJSDocComment()
@@ -1092,10 +1127,10 @@ func (p *Parser) parseIfStatement() *ast.Node {
 	openParenParsed := p.parseExpected(ast.KindOpenParenToken)
 	expression := p.parseExpressionAllowIn()
 	p.parseExpectedMatchingBrackets(ast.KindOpenParenToken, ast.KindCloseParenToken, openParenParsed, openParenPosition)
-	thenStatement := p.parseStatement()
+	thenStatement := p.parseEmbeddedStatement()
 	var elseStatement *ast.Statement
 	if p.parseOptional(ast.KindElseKeyword) {
-		elseStatement = p.parseStatement()
+		elseStatement = p.parseEmbeddedStatement()
 	}
 	result := p.factory.NewIfStatement(expression, thenStatement, elseStatement)
 	p.finishNode(result, pos)
@@ -1107,7 +1142,7 @@ func (p *Parser) parseDoStatement() *ast.Node {
 	pos := p.nodePos()
 	hasJSDoc := p.hasPrecedingJSDocComment()
 	p.parseExpected(ast.KindDoKeyword)
-	statement := p.parseStatement()
+	statement := p.parseEmbeddedStatement()
 	p.parseExpected(ast.KindWhileKeyword)
 	openParenPosition := p.scanner.TokenStart()
 	openParenParsed := p.parseExpected(ast.KindOpenParenToken)
@@ -1132,7 +1167,7 @@ func (p *Parser) parseWhileStatement() *ast.Node {
 	openParenParsed := p.parseExpected(ast.KindOpenParenToken)
 	expression := p.parseExpressionAllowIn()
 	p.parseExpectedMatchingBrackets(ast.KindOpenParenToken, ast.KindCloseParenToken, openParenParsed, openParenPosition)
-	statement := p.parseStatement()
+	statement := p.parseEmbeddedStatement()
 	result := p.factory.NewWhileStatement(expression, statement)
 	p.finishNode(result, pos)
 	p.withJSDoc(result, hasJSDoc)
@@ -1161,11 +1196,11 @@ func (p *Parser) parseForOrForInOrForOfStatement() *ast.Node {
 	case awaitToken != nil && p.parseExpected(ast.KindOfKeyword) || awaitToken == nil && p.parseOptional(ast.KindOfKeyword):
 		expression := doInContext(p, ast.NodeFlagsDisallowInContext, false, (*Parser).parseAssignmentExpressionOrHigher)
 		p.parseExpected(ast.KindCloseParenToken)
-		result = p.factory.NewForInOrOfStatement(ast.KindForOfStatement, awaitToken, initializer, expression, p.parseStatement())
+		result = p.factory.NewForInOrOfStatement(ast.KindForOfStatement, awaitToken, initializer, expression, p.parseEmbeddedStatement())
 	case p.parseOptional(ast.KindInKeyword):
 		expression := p.parseExpressionAllowIn()
 		p.parseExpected(ast.KindCloseParenToken)
-		result = p.factory.NewForInOrOfStatement(ast.KindForInStatement, nil /*awaitToken*/, initializer, expression, p.parseStatement())
+		result = p.factory.NewForInOrOfStatement(ast.KindForInStatement, nil /*awaitToken*/, initializer, expression, p.parseEmbeddedStatement())
 	default:
 		p.parseExpected(ast.KindSemicolonToken)
 		var condition *ast.Expression
@@ -1178,7 +1213,7 @@ func (p *Parser) parseForOrForInOrForOfStatement() *ast.Node {
 			incrementor = p.parseExpressionAllowIn()
 		}
 		p.parseExpected(ast.KindCloseParenToken)
-		result = p.factory.NewForStatement(initializer, condition, incrementor, p.parseStatement())
+		result = p.factory.NewForStatement(initializer, condition, incrementor, p.parseEmbeddedStatement())
 	}
 	p.finishNode(result, pos)
 	p.withJSDoc(result, hasJSDoc)
@@ -1239,7 +1274,7 @@ func (p *Parser) parseWithStatement() *ast.Node {
 	openParenParsed := p.parseExpected(ast.KindOpenParenToken)
 	expression := p.parseExpressionAllowIn()
 	p.parseExpectedMatchingBrackets(ast.KindOpenParenToken, ast.KindCloseParenToken, openParenParsed, openParenPosition)
-	statement := doInContext(p, ast.NodeFlagsInWithStatement, true, (*Parser).parseStatement)
+	statement := doInContext(p, ast.NodeFlagsInWithStatement, true, (*Parser).parseEmbeddedStatement)
 	result := p.factory.NewWithStatement(expression, statement)
 	p.finishNode(result, pos)
 	p.withJSDoc(result, hasJSDoc)
@@ -1388,7 +1423,7 @@ func (p *Parser) parseExpressionOrLabeledStatement() *ast.Statement {
 	expression := p.parseExpression()
 
 	if expression.Kind == ast.KindIdentifier && p.parseOptional(ast.KindColonToken) {
-		result := p.factory.NewLabeledStatement(expression, p.parseStatement())
+		result := p.factory.NewLabeledStatement(expression, p.parseEmbeddedStatement())
 		p.finishNode(result, pos)
 		p.withJSDoc(result, hasJSDoc)
 		return result
@@ -1716,7 +1751,7 @@ func (p *Parser) parseClassElement() *ast.Node {
 		return result
 	}
 	modifiers := p.parseModifiersEx(true /*allowDecorators*/, true /*permitConstAsModifier*/, true /*stopOnStartOfClassStaticBlock*/)
-	if p.token == ast.KindStaticKeyword && p.lookAhead((*Parser).nextTokenIsOpenBrace) {
+	if p.token == ast.KindStaticKeyword && !p.escapedJsKeyword() && p.lookAhead((*Parser).nextTokenIsOpenBrace) {
 		return p.parseClassStaticBlockDeclaration(pos, hasJSDoc, modifiers)
 	}
 	if p.parseContextualModifier(ast.KindGetKeyword) {
@@ -3898,7 +3933,16 @@ func (p *Parser) nextTokenCanFollowModifier() bool {
 	case ast.KindDefaultKeyword:
 		return p.nextTokenCanFollowDefaultKeyword()
 	case ast.KindStaticKeyword, ast.KindGetKeyword, ast.KindSetKeyword:
+		if p.escapedJsKeyword() {
+			return false
+		}
+		accessor := p.token != ast.KindStaticKeyword
 		p.nextToken()
+		// A getter/setter cannot be a generator. A line break can
+		// terminate a field named get or set before a generator method.
+		if p.isJavaScript() && accessor && p.token == ast.KindAsteriskToken {
+			return false
+		}
 		return p.canFollowModifier()
 	default:
 		return p.nextTokenIsOnSameLineAndCanFollowModifier()
@@ -4315,6 +4359,9 @@ func (p *Parser) parseParenthesizedArrowFunctionExpression(allowAmbiguity bool, 
 	// If we have an arrow, then try to parse the body. Even if not, try to parse if we
 	// have an opening brace, just in case we're in an error state.
 	lastToken := p.token
+	if p.token == ast.KindEqualsGreaterThanToken && p.isJavaScript() && p.hasPrecedingLineBreak() {
+		p.parseErrorAtCurrentToken(diagnostics.Line_terminator_not_permitted_before_arrow)
+	}
 	equalsGreaterThanToken := p.parseExpectedToken(ast.KindEqualsGreaterThanToken)
 	var body *ast.Node
 	if lastToken == ast.KindEqualsGreaterThanToken || lastToken == ast.KindOpenBraceToken {
@@ -4461,6 +4508,9 @@ func (p *Parser) parseSimpleArrowFunctionExpression(pos int, identifier *ast.Nod
 	parameter := p.factory.NewParameterDeclaration(nil /*modifiers*/, nil /*dotDotDotToken*/, identifier, nil /*questionToken*/, nil /*typeNode*/, nil /*initializer*/)
 	p.finishNode(parameter, identifier.Pos())
 	parameters := p.newNodeList(parameter.Loc, []*ast.Node{parameter})
+	if p.token == ast.KindEqualsGreaterThanToken && p.isJavaScript() && p.hasPrecedingLineBreak() {
+		p.parseErrorAtCurrentToken(diagnostics.Line_terminator_not_permitted_before_arrow)
+	}
 	equalsGreaterThanToken := p.parseExpectedToken(ast.KindEqualsGreaterThanToken)
 	body := p.parseArrowFunctionExpressionBody(asyncModifier != nil /*isAsync*/, allowReturnTypeInArrowFunction)
 	result := p.factory.NewArrowFunction(asyncModifier, nil /*typeParameters*/, parameters, nil /*returnType*/, equalsGreaterThanToken, body)

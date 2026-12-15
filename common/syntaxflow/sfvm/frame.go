@@ -295,7 +295,7 @@ func (s *SFFrame) GetSymbol(sfi *SFI) (Values, bool) {
 	}
 	if s.config != nil {
 		if initVars := s.config.initialContextVars; initVars != nil {
-			return initVars.Get(sfi.UnaryStr)
+			return s.config.lookupSymbol(sfi.UnaryStr)
 		}
 	}
 	if s.initialContextVars != nil {

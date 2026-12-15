@@ -86,7 +86,8 @@ func TestSSAAutoDetective(t *testing.T) {
 		config, err := check(t, zipPath)
 		require.NoError(t, err)
 		log.Infof("config (zip with .js): %v", config)
-		require.Equal(t, string(config.GetLanguage()), "js", "zip containing only main.js should auto-detect as JavaScript")
+		// JavaScript aliases normalize to TS when the config is decoded.
+		require.Equal(t, ssaconfig.TS, config.GetLanguage(), "main.js must select the JavaScript/TypeScript frontend")
 		require.NotNil(t, config.CodeSource)
 		require.Equal(t, string(config.GetCodeSourceKind()), "compression")
 		require.Equal(t, config.GetCodeSourceLocalFile(), zipPath)
@@ -98,7 +99,7 @@ func TestSSAAutoDetective(t *testing.T) {
 		config, err := check(t, zipPath)
 		require.NoError(t, err)
 		log.Infof("config (zip with package.json+.js): %v", config)
-		require.Equal(t, string(config.GetLanguage()), "js", "zip with package.json and main.js should auto-detect as JavaScript")
+		require.Equal(t, ssaconfig.TS, config.GetLanguage(), "package.json must not override the main.js frontend")
 		require.NotNil(t, config.CodeSource)
 		require.Equal(t, string(config.GetCodeSourceKind()), "compression")
 	})
@@ -688,6 +689,7 @@ func TestSSAAutoDetectiveLetsBundledJSOutvoteAnArchive(t *testing.T) {
 	})
 	require.NoError(t, err)
 	require.NotNil(t, res.Info)
-	require.Equal(t, "js", string(res.Info.Config.GetLanguage()),
+	// The detector's JSON config normalizes JavaScript to the shared frontend.
+	require.Equal(t, ssaconfig.TS, res.Info.Config.GetLanguage(),
 		"an archive must not override a JavaScript source majority")
 }

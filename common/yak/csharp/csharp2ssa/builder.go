@@ -197,15 +197,14 @@ type singleFileBuilder struct {
 	// is later populated exactly once at the declaration (or after an abrupt
 	// statement made that declaration unreachable).
 	localFunctionShells map[*csharpparser.Local_function_declarationContext]*ssa.Function
-	// patternConditionBindings carries prospective designation values alongside
-	// a pattern boolean. Logical-and and enclosing statement builders bind them
-	// only in their success scopes, so `is T x && use(x)` neither loses x nor
-	// exposes it on the failure edge.
-	patternConditionBindings map[int64][]patternBinding
+	// A designation is assigned on one edge of the pattern test. Negation
+	// exchanges the two edges, including in short-circuit expressions.
+	patternConditionBindings map[int64]patternMatchResult
 	// declaredVariableTypes records the compile-time type on the lexical slot,
 	// rather than only on its current SSA value. Every later assignment can then
 	// retain `Base x` even when the new runtime value was constructed as Derived.
 	declaredVariableTypes map[ssa.ScopeIF]map[string]ssa.Type
+	localReferences       map[int64]*ssa.Variable
 	// controlTargets mirrors the SSA loop/switch target stack while retaining
 	// the lexical finally depth at which each target was entered.  A break or
 	// continue only runs finally clauses that it actually exits (for example,
@@ -275,7 +274,7 @@ func newSingleFileBuilder(
 		returnSerial:             make(map[*ssa.Function]uint64),
 		anonymousSerial:          make(map[*ssa.Function]uint64),
 		localFunctionShells:      make(map[*csharpparser.Local_function_declarationContext]*ssa.Function),
-		patternConditionBindings: make(map[int64][]patternBinding),
+		patternConditionBindings: make(map[int64]patternMatchResult),
 		declaredVariableTypes:    make(map[ssa.ScopeIF]map[string]ssa.Type),
 	}
 }

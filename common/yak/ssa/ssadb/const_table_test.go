@@ -1,8 +1,10 @@
 package ssadb
 
 import (
+	"encoding/base64"
 	"fmt"
 	"path/filepath"
+	"strings"
 	"sync"
 	"testing"
 
@@ -189,4 +191,46 @@ func TestIrConstPoolFailedFlushRetryKeepsOneRow(t *testing.T) {
 		Where("program_name = ? AND const_id = ?", prog, id).
 		Count(&count).Error)
 	require.Equal(t, int64(1), count)
+}
+
+func TestIrConstPoolBinaryStrings(t *testing.T) {
+	db := setupA3ConstDB(t)
+	const prog = "binary-strings"
+	t.Cleanup(func() { DropIrConstPool(prog) })
+	text := "abc\x00def"
+	long := strings.Repeat("雪", IrCodeInlineConstStringLimit) + "\x00!"
+	encoded := base64.StdEncoding.EncodeToString([]byte(text))
+	literals := []string{"", text, "abcdef", encoded, "\x00", "\xff\xfe", long, "a\x00b\x00c", text}
+	var rows []*IrCode
+	for i, raw := range literals {
+		id := InternIrConst(prog, IrConstKindString, raw)
+		require.Equal(t, IrConstPoolID(IrConstKindString, raw), id)
+		rows = append(rows, &IrCode{CodeID: int64(i + 1), ProgramName: prog, Opcode: irCodeConstOpcode, ConstType: irCodeConstTypeNormal, ConstID: id})
+	}
+	require.NoError(t, SaveIrCodeBatch(db, rows))
+	DropIrConstPool(prog)
+	for i, raw := range literals {
+		got := GetIrConstValue(db, prog, rows[i].ConstID)
+		require.NotNil(t, got)
+		require.Equal(t, IrConstKindString, got.Kind)
+		require.Equal(t, raw, got.Text)
+		require.Equal(t, raw, got.Raw())
+	}
+	for _, tc := range []struct {
+		mode  CompareMode
+		value string
+		ids   []int64
+	}{
+		{ExactCompare, text, []int64{2, 9}},
+		{ExactCompare, encoded, []int64{4}},
+		{RegexpCompare, "^abcdef$", []int64{3}},
+		{RegexpCompare, "^" + encoded + "$", []int64{4}},
+		{RegexpCompare, "^abc.def$", []int64{2, 9}},
+		{RegexpCompare, "^$", []int64{1}},
+		{RegexpCompare, "雪.!$", []int64{7}},
+	} {
+		ids, err := nativeGetIrCodeIDsByConstType(db, prog, tc.mode, tc.value)
+		require.NoError(t, err)
+		require.ElementsMatch(t, tc.ids, ids, tc.value)
+	}
 }

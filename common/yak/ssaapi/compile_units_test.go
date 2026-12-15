@@ -536,3 +536,59 @@ func TestCompileUnitPlanCIncludes(t *testing.T) {
 	require.Contains(t, plan.Edges, UnitRef{From: "dir:.", To: "dir:b", Kind: "include", Raw: "b/b.h"})
 	require.Contains(t, plan.Edges, UnitRef{From: "dir:.", To: "dir:c", Kind: "include", Raw: "c/c.h"})
 }
+
+func TestCompileUnitSplitCycleDeclarations(t *testing.T) {
+	t.Setenv(compileUnitBatchMaxFilesEnv, "1")
+	vf := filesys.NewVirtualFs()
+	files := []string{"a/A.scala", "b/B.scala", "c/C.scala", "d/D.scala"}
+	vf.AddFile(files[1], "object B {def f():Int=C.f()+A.g()}")
+	vf.AddFile(files[2], "object C {def f():Int=D.f()}")
+	vf.AddFile(files[3], "object D {def f():Int=A.g()}")
+	vf.AddFile(files[0], "object A {def f():Int=B.f();def g():Int=1}")
+	plan := buildPlanForLanguage(t, ssaconfig.SCALA, vf, files)
+	require.Len(t, plan.Order, 1)
+	batches := buildCompileUnitExecutionBatches(plan.Order, 1, 1)
+	require.Len(t, batches, 4)
+	builder := LanguageBuilderCreater[ssaconfig.SCALA]()
+	deps := splitCycleDeclarations(builder, plan, batches)
+	require.Len(t, deps, 1)
+	require.Len(t, deps[0], 1)
+	require.Equal(t, []string{files[0]}, deps[0][0].Files)
+	require.Empty(t, splitCycleDeclarations(builder, plan, []compileUnitExecutionBatch{buildSingleBatch(plan.Order)}))
+	require.Empty(t, splitCycleDeclarations(LanguageBuilderCreater[ssaconfig.JAVA](), plan, batches))
+}
+
+func TestCompileUnitGoRootAndNestedModules(t *testing.T) {
+	for _, imports := range []string{
+		"import alias \"site.local/lib/v2\"\nimport _ \"example.org/leaf\"\n",
+		"import (alias `site.local/lib/v2`; _ \"example.org/leaf\")\n",
+		"import (\n. \"site.local/lib/v2\"\n_ \"example.org/leaf\"\n)\n",
+	} {
+		vf := filesys.NewVirtualFs()
+		files := map[string]string{
+			"go.mod":        "module site.local/lib/v2\n",
+			"root.go":       "package library\n",
+			"x/go.mod":      "module \"example.org/leaf\" // independent\n",
+			"x/lib.go":      "package leaf\n",
+			"x/sub/part.go": "package part\n",
+			"y/go.mod":      "// no module clause\n",
+			"y/tmp.go":      "package tmp\n",
+			"cmd/main.go":   "package main\n" + imports + "import _ \"site.local/lib/v2/x/sub\"\nvar names=[]string{\n\"example.org/leaf/sub\",\n}\n",
+		}
+		var paths []string
+		for name, src := range files {
+			vf.AddFile(name, src)
+			paths = append(paths, name)
+		}
+		plan := buildPlanForLanguage(t, ssaconfig.GO, vf, paths)
+		require.ElementsMatch(t, []UnitRef{
+			{From: "dir:cmd", To: "dir:.", Kind: "import", Raw: "site.local/lib/v2"},
+			{From: "dir:cmd", To: "dir:x", Kind: "import", Raw: "example.org/leaf"},
+		}, plan.Edges)
+	}
+	exclude := ssaconfig.BuildCompileExcludeFunc(nil, "", true)
+	require.False(t, exclude("go.mod"))
+	require.False(t, exclude("nested/go.mod"))
+	require.True(t, exclude("nested/go.sum"))
+	require.True(t, ssaconfig.BuildCompileExcludeFunc([]string{"**/go.mod"}, "", true)("nested/go.mod"))
+}

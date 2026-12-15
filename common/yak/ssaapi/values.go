@@ -922,7 +922,7 @@ func (v *Value) IsMethod() bool {
 	if !ok {
 		return false
 	}
-	return f.IsMethod
+	return f.HasReceiver()
 }
 
 func (v *Value) GetFunctionObjectType() ssa.Type {
@@ -1102,26 +1102,33 @@ func (v *Value) getCallByEx(tmp map[int64]struct{}) Values {
 		}
 		return nil, false
 	}
-	addCall := func(node ssa.Value) {
+	addCall := func(node ssa.Value, inherited bool) {
 		nodeId := node.GetId()
 		for _, user := range node.GetUsers() {
 			value, ok := checkUser(user)
 			if !ok {
 				continue
 			}
+			// A fixed dispatch through a parent method is not a call
+			// of the override. Direct calls to the override remain valid.
+			if inherited {
+				if call, ok := ssa.ToCall(value); ok && call.IsNonVirtual {
+					continue
+				}
+			}
 			check(value, nodeId)
 		}
 	}
-	handler := func(node ssa.Value) {
+	handler := func(node ssa.Value, inherited bool) {
 		if node == nil {
 			return
 		}
-		addCall(node)
+		addCall(node, inherited)
 		for _, pointer := range node.GetPointer() {
-			addCall(pointer)
+			addCall(pointer, inherited)
 		}
 	}
-	handler(v.getValue())
+	handler(v.getValue(), false)
 	if v.IsFunction() {
 		/*
 			function's reference, like parent-class same name function
@@ -1129,7 +1136,7 @@ func (v *Value) getCallByEx(tmp map[int64]struct{}) Values {
 
 			weakLanguagePoint use this eg: $a()
 		*/
-		handler(v.getValue().GetReference())
+		handler(v.getValue().GetReference(), true)
 	}
 	return vs
 }
