@@ -142,6 +142,33 @@ func TestWebFuzzerWorkspaceHandoff(t *testing.T) {
 	require.Equal(t, "synced", saved["uiSync"])
 	require.Equal(t, false, saved["openFlag"])
 
+	// Confirm an actual step selection, not merely delivery of the snapshot.
+	require.NoError(t, yakit.SaveWebFuzzerLiveCache(s.getProjectDatabase(), `[{"id":"g-group","groupId":"0"},{"id":"a","groupId":"g-group"}]`))
+	rev, err := yakit.SaveWebFuzzerSequence(ctx, s.getProjectDatabase(), nil, `[{"groupId":"g-group","cacheData":[{"id":"one","pageId":"a"},{"id":"two","pageId":"a"}]}]`, 0)
+	require.NoError(t, err)
+	for _, legacy := range []bool{true, false} {
+		go func() {
+			res, err := InvokeBuiltinTool(ctx, s, "focus_web_fuzzer_sequence", map[string]any{"expectedRevision": rev, "groupId": "g-group", "stepId": "two"})
+			done <- outcome{res, err}
+		}()
+		ack(peer, receive("prepare"), "ready")
+		frame := receive("finish")
+		require.Empty(t, frame["focusPageId"])
+		require.Equal(t, map[string]any{"groupId": "g-group", "stepId": "two"}, frame["focusSequence"])
+		if legacy {
+			delete(frame, "focusSequence")
+		}
+		ack(peer, frame, "synced")
+		response := readResult(legacy)
+		if legacy {
+			require.Equal(t, "SEQUENCE_FOCUS_FAILED", response["code"])
+		} else {
+			require.Equal(t, "synced", response["uiSync"])
+			require.Equal(t, "two", response["stepId"])
+		}
+		require.Equal(t, rev, revision())
+	}
+
 	// A disconnect before Ready cannot silently downgrade this server to headless.
 	beforeDisconnect := revision()
 	edit(s, beforeDisconnect)
@@ -186,6 +213,8 @@ func TestWebFuzzerServerModes(t *testing.T) {
 	rejected(interactive, "update_web_fuzzer_tab", "WORKSPACE_EDITOR_UNAVAILABLE")
 	rejected(interactive, "execute_web_fuzzer_tab", "WORKSPACE_EDITOR_UNAVAILABLE")
 	rejected(headless, "execute_web_fuzzer_tab", "INTERACTIVE_MODE_REQUIRED")
+	rejected(headless, "focus_web_fuzzer_sequence", "INTERACTIVE_MODE_REQUIRED")
+	rejected(interactive, "focus_web_fuzzer_sequence", "WORKSPACE_EDITOR_UNAVAILABLE")
 	input := map[string]any{"tabs": []any{map[string]any{
 		"tabId": "offline", "request": "GET / HTTP/1.1\\r\\nHost: example.test\\r\\n\\r\\n", "isHttps": false,
 	}}}
