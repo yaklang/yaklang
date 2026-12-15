@@ -511,7 +511,6 @@ func (r *ReActLoop) getRenderValues() (string, map[string]any, error) {
 	if r.actions != nil {
 		_, hasLoadCap := r.actions.Get(schema.AI_REACT_LOOP_ACTION_LOAD_CAPABILITY)
 		info["HasLoadCapability"] = hasLoadCap
-		info["HasManageWorkspace"] = r.actions.Have("manage_workspace") && r.actionAllowed("manage_workspace")
 	}
 
 	return temp, info, nil

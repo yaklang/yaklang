@@ -87,7 +87,7 @@ func TestWorkspaceStateInMainPrompt(t *testing.T) {
 				}
 
 				before := render()
-				require.Contains(t, before.wire, "Timeline 没有有效工作区快照时，会话未绑定")
+				require.Contains(t, before.wire, "未绑定 Workspace 或工作区目录为空时")
 				require.NotContains(t, before.wire, "workspace: Workspace")
 				require.NotContains(t, before.wire, "/workspace-")
 				_, err := cfg.ManageAIWorkSpace("join", "WorkspaceA", nil)
@@ -139,25 +139,30 @@ func TestWorkspaceStateInMainPrompt(t *testing.T) {
 	}
 }
 
-func TestWorkspacePromptFollowsClarificationPolicy(t *testing.T) {
-	r := newWorkspacePromptReAct(t, aicommon.WithAllowRequireForUserInteract(true),
-		aicommon.WithClientUI(`{"protocol":"memfit.ui/1","questions":true}`))
+func TestWorkspaceGuidanceInSystemSkill(t *testing.T) {
+	r := newWorkspacePromptReAct(t, aicommon.WithSkillsFS(GetBuiltinSkillsFS()))
 	loop, err := reactloops.CreateLoopByName("default", r)
 	require.NoError(t, err)
 	defer loop.Release()
-	require.Contains(t, loop.GetPersistentInstruction(), "在当前任务内等待用户选择")
-
-	r.config.SetClarificationPolicy(func() (bool, bool, int64) { return true, false, 1 })
-	async := loop.GetPersistentInstruction()
-	require.Contains(t, async, "用 `ask_for_clarification_async` 提供选项")
-	require.NotContains(t, async, "在当前任务内等待用户选择")
-
-	require.NoError(t, aicommon.WithAllowRequireForUserInteract(false)(r.config))
-	disabled := loop.GetPersistentInstruction()
-	require.Contains(t, disabled, "等用户下一轮明确指定")
-	require.NotContains(t, disabled, "ask_for_clarification")
-	loop.Set(reactloops.SubAgentDepthLoopVar, 1)
 	require.NotContains(t, loop.GetPersistentInstruction(), "manage_workspace")
+	mgr := loop.GetSkillsContextManager()
+	require.NotNil(t, mgr)
+	require.True(t, mgr.IsSkillLoaded("yaklang-system"))
+	r.config.Timeline.FreezeAll()
+	guide := mgr.RenderStable()
+	require.Contains(t, guide, "manage_workspace")
+	require.Contains(t, guide, "先省略目标获取候选")
+	require.NotContains(t, guide, "ask_for_clarification")
+	require.NotContains(t, guide, `"operation":"join"`)
+
+	resource, err := mgr.LoadSkillResource("yaklang-system", "reference.md")
+	require.NoError(t, err)
+	require.False(t, resource.IsTruncated)
+	r.config.Timeline.FreezeAll()
+	details := mgr.RenderStable()
+	for _, op := range []string{"get", "list", "join", "move", "create", "update"} {
+		require.Contains(t, details, `"operation":"`+op+`"`)
+	}
 }
 
 // Use deterministic model replies, but exercise the default loop, its actual
@@ -173,6 +178,7 @@ func TestWorkspaceSelectionPromptAndContinuation(t *testing.T) {
 				var independentDone atomic.Bool
 				var summaries atomic.Int32
 				r := newWorkspacePromptReAct(t,
+					aicommon.WithSkillsFS(GetBuiltinSkillsFS()),
 					aicommon.WithEnableFunctionCallMode(native),
 					aicommon.WithAllowRequireForUserInteract(allow),
 					aicommon.WithClientUI(`{"protocol":"memfit.ui/1","questions":true}`),
@@ -208,11 +214,10 @@ func TestWorkspaceSelectionPromptAndContinuation(t *testing.T) {
 							require.Contains(t, names, "manage_workspace")
 							require.Contains(t, prompt, "workspace: WorkspaceA (id: 1)")
 							require.NotContains(t, prompt, "WorkspaceB")
-							if allow {
-								require.Contains(t, prompt, "在当前任务内等待用户选择")
-								require.NotContains(t, prompt, "等用户下一轮明确指定")
-							} else {
-								require.Contains(t, prompt, "先完成不依赖目标工作区的任务")
+							require.Contains(t, prompt, "先省略目标获取候选")
+							require.NotContains(t, prompt, "在当前任务内等待用户选择")
+							require.NotContains(t, prompt, "等用户下一轮明确指定")
+							if !allow {
 								require.NotContains(t, prompt, "ask_for_clarification")
 							}
 							return compressionActionResponse(t, cfg, req, "manage_workspace", map[string]any{"operation": "move"}), nil
@@ -220,11 +225,16 @@ func TestWorkspaceSelectionPromptAndContinuation(t *testing.T) {
 							require.Contains(t, prompt, "WorkspaceB")
 							require.NotContains(t, prompt, "/workspace-b/main")
 							if !allow {
+								require.Contains(t, prompt, "先完成不依赖目标工作区的任务")
+								require.Contains(t, prompt, "等用户下一轮明确指定")
+								require.NotContains(t, prompt, "在当前任务内等待用户选择")
 								require.NotContains(t, names, "ask_for_clarification")
 								require.NotContains(t, names, "ask_for_clarification_async")
 								require.Contains(t, names, "independent_work")
 								return compressionActionResponse(t, cfg, req, "independent_work", map[string]any{}), nil
 							}
+							require.Contains(t, prompt, "在当前任务内等待用户选择")
+							require.NotContains(t, prompt, "等用户下一轮明确指定")
 							require.Contains(t, names, "ask_for_clarification")
 							require.NotContains(t, names, "finish")
 							require.NotContains(t, names, "ask_for_clarification_async")
@@ -241,7 +251,7 @@ func TestWorkspaceSelectionPromptAndContinuation(t *testing.T) {
 							}
 							require.Contains(t, prompt, "对追问的回答")
 							require.Contains(t, prompt, "WorkspaceB")
-							require.Contains(t, prompt, "按用户的明确答复继续执行")
+							require.Contains(t, prompt, "收到明确选择后继续执行")
 							require.NotContains(t, prompt, "等用户下一轮明确指定")
 							require.Contains(t, names, "manage_workspace")
 							return compressionActionResponse(t, cfg, req, "manage_workspace", map[string]any{"operation": "move", "name": "WorkspaceB"}), nil
@@ -249,6 +259,8 @@ func TestWorkspaceSelectionPromptAndContinuation(t *testing.T) {
 							if !allow {
 								require.Contains(t, prompt, "移到 WorkspaceB")
 								require.Contains(t, prompt, "workspace: WorkspaceA (id: 1)")
+								require.Contains(t, names, "manage_workspace")
+								require.NotContains(t, prompt, "先省略目标获取候选")
 								require.NotContains(t, names, "ask_for_clarification")
 								return compressionActionResponse(t, cfg, req, "manage_workspace", map[string]any{"operation": "move", "name": "WorkspaceB"}), nil
 							}
@@ -303,6 +315,10 @@ func TestWorkspaceSelectionPromptAndContinuation(t *testing.T) {
 					require.Empty(t, questions)
 					require.EqualValues(t, 3, decisions.Load())
 					require.EqualValues(t, 1, r.config.GetAIWorkSpaceID())
+					// An explicit follow-up must also work if the Skill was retired
+					// from the Timeline between turns.
+					require.True(t, loop.GetSkillsContextManager().UnloadSkill("yaklang-system"))
+					r.config.Timeline.FreezeAll()
 					next, err := reactloops.CreateLoopByName("default", r, reactloops.WithFunctionCallMode(native),
 						reactloops.WithDisablePeriodicVerification(true), reactloops.WithDisableLoopPerception(true), reactloops.WithMaxIterations(3))
 					require.NoError(t, err)

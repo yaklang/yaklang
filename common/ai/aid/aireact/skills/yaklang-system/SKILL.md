@@ -1,6 +1,6 @@
 ---
 name: yaklang-system
-description: Yaklang/Yakit/Memfit 专用系统能力：回顾会话历史、管理工作空间记忆、查询项目与 HTTP 历史、管理和查询知识库，以及管理 MCP 服务器并调用远端工具。依赖引擎上下文与数据库。
+description: Yaklang/Yakit/Memfit 专用系统能力：管理会话工作区、回顾会话历史、管理工作空间记忆、查询项目与 HTTP 历史、管理和查询知识库，以及管理 MCP 服务器并调用远端工具。依赖引擎上下文与数据库。
 metadata:
   display_name_zh-CN: Yaklang 系统能力
   auto_load: "true"
@@ -27,6 +27,7 @@ metadata:
 
 ## 使用顺序与边界
 
+- 用户要求管理会话工作区时，若 `manage_workspace` 动作可用就直接调用，无需 `require_tool`。未绑定用 `join`，切换用 `move`。目标明确时传名称或 ID，否则先省略目标获取候选，按反馈提问或收尾。收到明确选择后继续执行，取消或跳过则保持原归属。
 - 接续旧任务：先 `read_memory` 回顾稳定偏好，再 `grep_timeline_history` 找原始证据。当前用户指令优先于旧记忆；历史搜索覆盖已归档的压缩前 item，无法恢复未归档的旧原文。
 - 管理记忆：delete/change 使用精确 memory_id；add/change 提供 content。修改后回读确认，只保存明确且可复用的事实与偏好。
 - 查询流量：省略 database_id 读取当前数据库。跨项目先列项目，选择 available=true 且 supports_http=true 的 database_id，查询和取包使用同一 database_id；操作只读，不切换当前项目。
@@ -38,6 +39,6 @@ metadata:
 
 ## 详细参考与扩展位置
 
-需要完整参数、分页语义或 `aihistory.Query`、`aimemory.Search`、`db.ListYakProjects`、`db.QueryHTTPFlows` 等 Yak 库示例时，通过 `load_skill_resources` 读取 `@yaklang-system/reference.md`（[详细参考](reference.md)）。
+需要工作区操作示例、完整参数、分页语义或 `aihistory.Query`、`aimemory.Search`、`db.ListYakProjects`、`db.QueryHTTPFlows` 等 Yak 库示例时，通过 `load_skill_resources` 读取 `@yaklang-system/reference.md`（[详细参考](reference.md)）。
 
 后续新增依赖 Yaklang/Yakit/Memfit 运行时或本地库的系统能力时，在这里补充工具入口，将完整参数和案例放到参考资源。可跨系统复用的领域方法和 FuzzTag 用法保持各自的 Skill。
