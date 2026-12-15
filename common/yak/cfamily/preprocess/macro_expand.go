@@ -198,9 +198,15 @@ func (e *macroEnv) expandSourceWithState(src string, st *macroScanState) string 
 		return src
 	}
 	tokens := tokenizeMacroSourceWithState(src, st)
-	// The replacement stream is usually close to the input size, so reserve it
-	// once instead of growing the destination slice repeatedly.
-	expanded := e.expandInto(make([]macroToken, 0, len(tokens)), tokens, 0)
+	// A long argument list can collapse into one token. Reserve only for
+	// ordinary lines or when the input is unlikely to change size. This
+	// heuristic affects capacity only. Every token still passes expandInto.
+	const smallLine = 64
+	var dst []macroToken
+	if len(tokens) <= smallLine || !e.lineMayNeedExpand(src) {
+		dst = make([]macroToken, 0, len(tokens))
+	}
+	expanded := e.expandInto(dst, tokens, 0)
 	if e.err != nil {
 		return src
 	}

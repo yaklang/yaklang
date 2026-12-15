@@ -361,11 +361,21 @@ func scanMacroSource(src string, st *macroScanState, dst *[]macroToken) {
 		*dst = out
 		return
 	}
-	tokens := make([]macroToken, 0, completed+len(out))
-	for _, chunk := range chunks {
-		tokens = append(tokens, chunk...)
+	// A short final chunk may have room for the whole stream. Move its
+	// suffix first because the source and destination can overlap.
+	total := completed + len(out)
+	var tokens []macroToken
+	if total <= cap(out) {
+		tokens = out[:total:total]
+	} else {
+		tokens = make([]macroToken, total)
 	}
-	*dst = append(tokens, out...)
+	copy(tokens[completed:], out)
+	pos := 0
+	for _, chunk := range chunks {
+		pos += copy(tokens[pos:], chunk)
+	}
+	*dst = tokens
 }
 
 func tokensToString(tokens []macroToken) string {
