@@ -293,9 +293,7 @@ public class ZipFileExample {
         try (ZipFile zipFile = new ZipFile(zipFilePath)) {
             java.util.Enumeration<? extends ZipEntry> entries = zipFile.entries();
             ZipEntry entry = entries.nextElement();
-            try (InputStream entryInputStream = zipFile.getInputStream(entry)) {
-                // ...
-            }
+            zipFile.getInputStream(entry);
         } catch (IOException e) {
             e.printStackTrace();
         }
@@ -402,9 +400,7 @@ public class ApacheCommonsZipFileExample {
     public static void main(String[] args) {
         String zipFilePath = "example.zip";
         try (ZipFile zipFile = new ZipFile(zipFilePath)) {
-            try (InputStream entryInputStream = zipFile.getInputStream(entry)) {
-                // ...
-            }
+            zipFile.getInputStream(entry);
         } catch (IOException e) {
             e.printStackTrace();
         }

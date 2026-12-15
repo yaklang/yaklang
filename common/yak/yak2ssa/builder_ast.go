@@ -774,6 +774,24 @@ type assignlist interface {
 	LeftExpressionList() yak.ILeftExpressionListContext
 }
 
+// staticBareLeftIdent extracts a bare identifier name from a LeftExpressionContext
+// without evaluating any subexpressions or mutating the current scope.
+func staticBareLeftIdent(stmt *yak.LeftExpressionContext) (string, bool) {
+	if stmt == nil {
+		return "", false
+	}
+	if id := stmt.Identifier(); id != nil {
+		return id.GetText(), true
+	}
+	if expr, ok := stmt.Expression().(*yak.ExpressionContext); ok && expr != nil {
+		if id := expr.Identifier(); id != nil && len(expr.AllExpression()) == 0 &&
+			expr.MemberCall() == nil && expr.SliceCall() == nil && expr.FunctionCall() == nil {
+			return id.GetText(), true
+		}
+	}
+	return "", false
+}
+
 func (b *astbuilder) AssignList(forceAssign bool, stmt assignlist) []ssa.Value {
 	// Colon Assign Means: ... create symbol to recv value force
 	if op, op2 := stmt.AssignEq(), stmt.ColonAssignEq(); op != nil || op2 != nil {
@@ -785,38 +803,49 @@ func (b *astbuilder) AssignList(forceAssign bool, stmt assignlist) []ssa.Value {
 		savedMarkedFuncName := b.MarkedFuncName
 		b.MarkedFuncName = ""
 
+		li, _ := stmt.LeftExpressionList().(*yak.LeftExpressionListContext)
+		ri, _ := stmt.ExpressionList().(*yak.ExpressionListContext)
+
+		// Inspect LHS syntax statically so RHS can be lowered BEFORE LHS
+		// (matching Yak VM evaluation order) while still preserving function
+		// and container names for anonymous functions and map/slice literals.
 		markInformation := func() func() {
-			if len(leftVariables) != 1 {
+			if li == nil || ri == nil {
 				return func() {}
 			}
-			left := leftVariables[0]
-			ri := stmt.ExpressionList().(*yak.ExpressionListContext)
-			if ri != nil && len(ri.AllExpression()) != 1 {
+			leftExprs := li.AllLeftExpression()
+			rightExprs := ri.AllExpression()
+			if len(leftExprs) != 1 || len(rightExprs) != 1 {
 				return func() {}
 			}
-			right := ri.Expression(0).(*yak.ExpressionContext)
+			leftCtx, _ := leftExprs[0].(*yak.LeftExpressionContext)
+			name, isBare := staticBareLeftIdent(leftCtx)
+			if !isBare || name == "" {
+				return func() {}
+			}
+			right, ok := rightExprs[0].(*yak.ExpressionContext)
+			if !ok || right == nil {
+				return func() {}
+			}
 
 			// is function define
 			if _, ok := right.AnonymousFunctionDecl().(*yak.AnonymousFunctionDeclContext); ok {
-				recoverFunc := b.SetMarkedFunction(leftVariables[0].GetName())
-				return recoverFunc
+				return b.SetMarkedFunction(name)
 			}
 
-			{ // is object define
-
-				literal, ok := right.Literal().(*yak.LiteralContext)
-				if !ok {
-					return func() {}
-				}
-				_, isMapLiteral := literal.MapLiteral().(*yak.MapLiteralContext)
-				_, isSliceLiteral := literal.SliceLiteral().(*yak.SliceLiteralContext)
-				_, isSliceTypeLiteral := literal.SliceTypedLiteral().(*yak.SliceTypedLiteralContext)
-				if isMapLiteral || isSliceLiteral || isSliceTypeLiteral {
-					origin := b.MarkedVariable
-					b.MarkedVariable = left
-					return func() {
-						b.MarkedVariable = origin
-					}
+			// is object define
+			literal, ok := right.Literal().(*yak.LiteralContext)
+			if !ok || literal == nil {
+				return func() {}
+			}
+			_, isMapLiteral := literal.MapLiteral().(*yak.MapLiteralContext)
+			_, isSliceLiteral := literal.SliceLiteral().(*yak.SliceLiteralContext)
+			_, isSliceTypeLiteral := literal.SliceTypedLiteral().(*yak.SliceTypedLiteralContext)
+			if isMapLiteral || isSliceLiteral || isSliceTypeLiteral {
+				origin := b.MarkedVariable
+				b.MarkedVariable = ssa.NewVariable(0, name, false, nil).(*ssa.Variable)
+				return func() {
+					b.MarkedVariable = origin
 				}
 			}
 			return func() {}
@@ -831,6 +860,9 @@ func (b *astbuilder) AssignList(forceAssign bool, stmt assignlist) []ssa.Value {
 				length = it.Len
 				if len(leftVariables) == length {
 					for i := range leftVariables {
+						if leftVariables[i] == nil {
+							continue
+						}
 						value := b.ReadMemberCallValue(c, b.EmitConstInstPlaceholder(i))
 						b.AssignVariable(leftVariables[i], value)
 					}
@@ -839,6 +871,9 @@ func (b *astbuilder) AssignList(forceAssign bool, stmt assignlist) []ssa.Value {
 			}
 			if c.GetType().GetTypeKind() == ssa.AnyTypeKind {
 				for i := range leftVariables {
+					if leftVariables[i] == nil {
+						continue
+					}
 					b.AssignVariable(
 						leftVariables[i],
 						b.ReadMemberCallValue(c, b.EmitConstInstPlaceholder(i)),
@@ -858,6 +893,9 @@ func (b *astbuilder) AssignList(forceAssign bool, stmt assignlist) []ssa.Value {
 			}
 
 			for i := range leftVariables {
+				if leftVariables[i] == nil {
+					continue
+				}
 				if i >= length {
 					value := b.EmitUndefined(leftVariables[i].GetName())
 					b.AssignVariable(leftVariables[i], value)
@@ -877,12 +915,7 @@ func (b *astbuilder) AssignList(forceAssign bool, stmt assignlist) []ssa.Value {
 			return
 		}
 
-		// left
-		if li, ok := stmt.LeftExpressionList().(*yak.LeftExpressionListContext); ok {
-			leftVariables = b.buildLeftExpressionList(forceAssign || op2 != nil, li)
-		}
-
-		// check if defined-function
+		// Mark static LHS metadata before evaluating RHS, and always restore.
 		recoverMark := markInformation()
 		defer func() {
 			recoverMark()
@@ -890,9 +923,15 @@ func (b *astbuilder) AssignList(forceAssign bool, stmt assignlist) []ssa.Value {
 			b.MarkedFuncName = savedMarkedFuncName
 		}()
 
-		// right value
-		if ri, ok := stmt.ExpressionList().(*yak.ExpressionListContext); ok {
+		// Evaluate RHS expressions left-to-right BEFORE resolving LHS targets
+		// (matching YakCompiler / yakvm evaluation order).
+		if ri != nil {
 			rightValue = b.buildExpressionList(ri)
+		}
+
+		// Evaluate LHS targets left-to-right after RHS completes.
+		if li != nil {
+			leftVariables = b.buildLeftExpressionList(forceAssign || op2 != nil, li)
 		}
 
 		leftLen := len(leftVariables)
@@ -901,9 +940,9 @@ func (b *astbuilder) AssignList(forceAssign bool, stmt assignlist) []ssa.Value {
 		case leftLen == rightLen:
 			// (n) = (n) just assign
 			for i := range rightValue {
-				// if inst, ok := rvalues[i].(ssa.va); ok {
-				// 	inst.SetLeftPosition(lvalues[i].GetPosition())
-				// }
+				if leftVariables[i] == nil {
+					continue
+				}
 				b.AssignVariable(leftVariables[i], rightValue[i])
 			}
 		case leftLen == 1 && rightLen == 0:
@@ -928,7 +967,21 @@ func (b *astbuilder) AssignList(forceAssign bool, stmt assignlist) []ssa.Value {
 				break
 			}
 
+			if inter != nil && inter.GetType() != nil {
+				switch inter.GetType().GetTypeKind() {
+				case ssa.NumberTypeKind, ssa.BooleanTypeKind, ssa.NullTypeKind:
+					b.NewError(ssa.Error, TAG, MultipleAssignFailed(len(leftVariables), 1))
+				case ssa.TupleTypeKind:
+					if ot, ok := ssa.ToObjectType(inter.GetType()); ok && ot.Len > 0 && ot.Len != len(leftVariables) {
+						b.NewError(ssa.Error, TAG, MultipleAssignFailed(len(leftVariables), ot.Len))
+					}
+				}
+			}
+
 			for i, variable := range leftVariables {
+				if variable == nil {
+					continue
+				}
 				idxVar := b.ReadMemberCallValue(inter, b.EmitConstInstPlaceholder(i))
 				b.AssignVariable(variable, idxVar)
 			}
@@ -936,14 +989,20 @@ func (b *astbuilder) AssignList(forceAssign bool, stmt assignlist) []ssa.Value {
 			// (1) = (n)
 			// (1) = interface(n)
 			_interface := b.CreateObjectWithSlice(rightValue)
-			// lvalues[0].Assign(_interface)
-			b.AssignVariable(leftVariables[0], _interface)
+			if leftVariables[0] != nil {
+				b.AssignVariable(leftVariables[0], _interface)
+			}
 		default:
 			// (n) = (m) && n!=m
 			b.NewError(ssa.Error, TAG, MultipleAssignFailed(len(leftVariables), len(rightValue)))
 			return nil
 		}
-		return lo.Map(leftVariables, func(lv *ssa.Variable, _ int) ssa.Value { return b.PeekValueByVariable(lv) })
+		return lo.Map(leftVariables, func(lv *ssa.Variable, _ int) ssa.Value {
+			if lv == nil {
+				return b.EmitUndefined("")
+			}
+			return b.PeekValueByVariable(lv)
+		})
 	}
 	return nil
 }
@@ -978,12 +1037,13 @@ func (b *astbuilder) buildAssignExpression(stmt *yak.AssignExpressionContext) []
 	}
 
 	if op, ok := stmt.InplaceAssignOperator().(*yak.InplaceAssignOperatorContext); ok {
+		// Match Yak VM order: evaluate RHS before evaluating LHS target place once.
+		rightValue := b.buildExpression(stmt.Expression().(*yak.ExpressionContext))
 		variable := b.buildLeftExpression(false, stmt.LeftExpression().(*yak.LeftExpressionContext))
 		if variable == nil {
 			b.NewError(ssa.Error, TAG, AssignLeftSideEmpty())
 			return nil
 		}
-		rightValue := b.buildExpression(stmt.Expression().(*yak.ExpressionContext))
 		var opcode ssa.BinaryOpcode
 		switch op.GetText() {
 		case "+=":
@@ -1064,9 +1124,12 @@ func (b *astbuilder) buildLeftExpressionList(forceAssign bool, stmt *yak.LeftExp
 	values := make([]*ssa.Variable, 0, valueLen)
 	for _, e := range exprs {
 		if e, ok := e.(*yak.LeftExpressionContext); ok {
-			if v := b.buildLeftExpression(forceAssign, e); !utils.IsNil(v) {
-				values = append(values, v)
+			v := b.buildLeftExpression(forceAssign, e)
+			if utils.IsNil(v) {
+				values = append(values, nil)
+				continue
 			}
+			values = append(values, v)
 		}
 	}
 	return values
@@ -1441,8 +1504,9 @@ func (b *astbuilder) buildExpression(stmt *yak.ExpressionContext) ssa.Value {
 
 	*/
 	handlerJumpExpression := func(cond func(string) ssa.Value, trueExpr, falseExpr func() ssa.Value, valueName string) ssa.Value {
-		// 为了聚合产生Phi指令
-		id := valueName
+		// Allocate a per-expression internal binding so nested same-kind
+		// short-circuit/ternary expressions and user variables cannot collide.
+		id := b.nextJumpTempName(valueName)
 		variable := b.CreateLocalVariable(id)
 		b.AssignVariable(variable, b.EmitValueOnlyDeclare(id))
 		// 只需要使用b.WriteValue设置value到此ID，并最后调用b.ReadValue可聚合产生Phi指令，完成语句预期行为
@@ -1465,7 +1529,9 @@ func (b *astbuilder) buildExpression(stmt *yak.ExpressionContext) ssa.Value {
 		ifb.Build()
 		// generator phi instruction
 		v := b.ReadValue(id)
-		v.SetName(stmt.GetText())
+		if _, isPhi := ssa.ToPhi(v); isPhi {
+			v.SetName(stmt.GetText())
+		}
 		return v
 	}
 
@@ -1890,8 +1956,11 @@ func (b *astbuilder) buildExpressionList(stmt *yak.ExpressionListContext) []ssa.
 	values := make([]ssa.Value, 0, valueLen)
 	for _, e := range exprs {
 		if e, ok := e.(*yak.ExpressionContext); ok {
-			if v := b.buildExpression(e); !utils.IsNil(v) {
+			v := b.buildExpression(e)
+			if !utils.IsNil(v) {
 				values = append(values, v)
+			} else if valueLen > 1 {
+				values = append(values, b.EmitUndefined(e.GetText()))
 			}
 		}
 	}

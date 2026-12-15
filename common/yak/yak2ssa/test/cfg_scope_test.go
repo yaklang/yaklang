@@ -344,12 +344,12 @@ func TestYaklangBasic_Variable_InIf(t *testing.T) {
 			}
 			println(a) // unreachable // phi[2, 3]
 		}
-		println(a) // phi(a)[3,1]
+		println(a) // 1 (both inner branches return, so only c==false reaches here)
 		`, []string{
 			"1",
 			"2",
 			"3",
-			"phi(a)[3,1]",
+			"1",
 		}, t)
 	})
 

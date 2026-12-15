@@ -15,10 +15,12 @@ func TestJavaOctalCharacterValues(t *testing.T) {
 
 func TestJava_Simple_Expression(t *testing.T) {
 	t.Run("test PostfixExpression", func(t *testing.T) {
+		// JLS §15.14.2 / §15.14.3: postfix ++/-- yields the pre-update value.
 		CheckJavaPrintlnValue(`
-		a=1;
+		int a = 1;
 		println(a++);
-		println(a--);`, []string{"2", "1"}, t)
+		println(a--);
+		println(a);`, []string{"1", "2", "1"}, t)
 	})
 	t.Run("test PrefixUnaryExpression", func(t *testing.T) {
 		CheckJavaPrintlnValue(`

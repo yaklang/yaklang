@@ -1,5 +1,11 @@
 package ssautil
 
+import (
+	"slices"
+
+	"github.com/yaklang/yaklang/common/utils"
+)
+
 type LabelTarget[T versionedValue] interface {
 	Break(from ScopedVersionedTableIF[T])
 	Continue(from ScopedVersionedTableIF[T])
@@ -37,6 +43,7 @@ func BuildSyntaxBlock[T versionedValue](
 type IfStmt[T versionedValue] struct {
 	global             ScopedVersionedTableIF[T]
 	lastConditionScope ScopedVersionedTableIF[T]
+	conditionScopes    []ScopedVersionedTableIF[T]
 	BodyScopes         []ScopedVersionedTableIF[T]
 	hasElse            bool
 }
@@ -71,8 +78,9 @@ func (i *IfStmt[T]) BuildItem(Condition func(ScopedVersionedTableIF[T]), Body fu
 	}
 
 	// create new condition and body scope
-	i.lastConditionScope = i.lastConditionScope.CreateShadowScope()
+	i.lastConditionScope = i.lastConditionScope.CreateSubScope()
 	Condition(i.lastConditionScope)
+	i.conditionScopes = append(i.conditionScopes, i.lastConditionScope)
 
 	bodyScope := i.lastConditionScope.CreateSubScope()
 	end := Body(bodyScope)
@@ -119,15 +127,20 @@ func (i *IfStmt[T]) BuildFinish(
 		// [phi] from all body and else
 	*/
 
-	endScopec := i.lastConditionScope.CreateShadowScope()
-	endScopec.Merge(
-		!i.hasElse, true, // has base
-		mergeHandler,
-		i.BodyScopes...,
-	)
+	exits := make([]ScopedVersionedTableIF[T], 0, len(i.BodyScopes)+1)
+	exits = append(exits, i.BodyScopes...)
+	if !i.hasElse {
+		exits = append(exits, i.lastConditionScope)
+	}
 
 	endScope := i.global.CreateShadowScope()
-	endScope.CoverBy(endScopec)
+	if len(exits) > 0 {
+		if ls, ok := endScope.(lexicalScope[T]); ok {
+			ls.lexicalTable().mergeWithExtraDiscovery(false, true, mergeHandler, i.conditionScopes, exits...)
+		} else {
+			endScope.Merge(false, true, mergeHandler, exits...)
+		}
+	}
 
 	return endScope
 }
@@ -195,8 +208,25 @@ func (l *LoopStmt[T]) FallThough(from ScopedVersionedTableIF[T]) {
 	// do nothing
 }
 
-// Build builds the LoopStmt using the provided NewPhi and SpinHandler functions.
+// Build builds the LoopStmt using the provided SpinHandler and merge handlers.
+// When the body scope itself was recorded as an explicit break or continue exit,
+// it does not fall through to the latch.
 func (l *LoopStmt[T]) Build(
+	SpinHandler SpinHandle[T],
+	mergeLatch MergeHandle[T],
+	mergeEnd MergeHandle[T],
+) ScopedVersionedTableIF[T] {
+	fellThrough := l.body != nil &&
+		!slices.Contains(l.MergeToEnd, l.body) &&
+		!slices.Contains(l.MergeToLatch, l.body)
+	return l.BuildWithFallthrough(fellThrough, SpinHandler, mergeLatch, mergeEnd)
+}
+
+// BuildWithFallthrough builds a pre-tested LoopStmt using an explicit
+// fellThrough indicator so terminated bodies (break/return) never pollute the
+// latch or trigger ThirdBuilder when no continue reaches the latch.
+func (l *LoopStmt[T]) BuildWithFallthrough(
+	fellThrough bool,
 	SpinHandler SpinHandle[T],
 	mergeLatch MergeHandle[T],
 	mergeEnd MergeHandle[T],
@@ -207,29 +237,36 @@ func (l *LoopStmt[T]) Build(
 			header [i] // first
 				condition // condition [phi] from header and latch
 					body [i] // body
-						latch    // third [phi] from all continue and body
-			exit // exit loop [phi]  from all break and global
+						latch    // third [phi] from reachable continues and optional body fallthrough
+			exit // exit loop [phi] from all breaks and condition false exit
 
 		// in body
-		* break to global scope
+		* break to exit scope
 		* continue to latch scope
 	*/
 
-	// latch
-	latch := l.body.CreateSubScope()
-	latch.Merge(
-		true, true,
-		mergeLatch,
-		l.MergeToLatch...,
-	)
-	// this `l.ThirdBuilder` only set in `l.SetThird`
-	if l.ThirdBuilder != nil {
-		// if not nil, mean, this `SetThird` is called before `SetBody`
-		// call it
-		l.ThirdBuilder(latch)
+	latchReachable := fellThrough || len(l.MergeToLatch) > 0
+	if latchReachable {
+		latch := l.condition.CreateShadowScope()
+		switch {
+		case fellThrough && len(l.MergeToLatch) == 0:
+			latch.CoverBy(l.body)
+		case fellThrough:
+			sources := make([]ScopedVersionedTableIF[T], 0, len(l.MergeToLatch)+1)
+			sources = append(sources, l.MergeToLatch...)
+			sources = append(sources, l.body)
+			latch.Merge(false, true, mergeLatch, sources...)
+		default:
+			latch.Merge(false, true, mergeLatch, l.MergeToLatch...)
+		}
+		// this `l.ThirdBuilder` only set in `l.SetThird`
+		if l.ThirdBuilder != nil {
+			l.ThirdBuilder(latch)
+		}
+		l.condition.Spin(l.header, latch, SpinHandler)
+	} else {
+		l.condition.Spin(l.header, l.header, SpinHandler)
 	}
-
-	l.condition.Spin(l.header, latch, SpinHandler)
 
 	// end
 	end := l.global.CreateShadowScope()
@@ -302,12 +339,18 @@ func (l *LoopStmt[T]) BuildPostTest(
 }
 
 type TryStmt[T versionedValue] struct {
-	global       ScopedVersionedTableIF[T]
-	tryBody      ScopedVersionedTableIF[T]
-	mergeBody    []ScopedVersionedTableIF[T]
-	finalBody    ScopedVersionedTableIF[T]
-	ErrorName    string
-	mergeHandler MergeHandle[T]
+	global        ScopedVersionedTableIF[T]
+	tryBody       ScopedVersionedTableIF[T]
+	throwScopes   []ScopedVersionedTableIF[T]
+	tryReachable  bool
+	strictExits   bool
+	mergeBody     []ScopedVersionedTableIF[T]
+	finallyScopes []ScopedVersionedTableIF[T]
+	hasCustomFin  bool
+	finalBody     ScopedVersionedTableIF[T]
+	ErrorName     string
+	mergeHandler  MergeHandle[T]
+	catchMerge    MergeHandle[T]
 }
 
 func NewTryStmt[T versionedValue](
@@ -316,15 +359,45 @@ func NewTryStmt[T versionedValue](
 ) *TryStmt[T] {
 	return &TryStmt[T]{
 		global:       global,
+		tryReachable: true,
 		mergeHandler: mergeHandler,
 	}
+}
+
+func (t *TryStmt[T]) SetStrictExits(strict bool) {
+	t.strictExits = strict
+}
+
+func (t *TryStmt[T]) SetCatchMerge(merge MergeHandle[T]) {
+	t.catchMerge = merge
+}
+
+func (t *TryStmt[T]) AddThrowScope(scope ScopedVersionedTableIF[T]) {
+	if utils.IsNil(scope) {
+		return
+	}
+	t.throwScopes = append(t.throwScopes, scope)
+}
+
+func (t *TryStmt[T]) SetTryReachable(reachable bool) {
+	t.tryReachable = reachable
+	if t.strictExits && !reachable && len(t.mergeBody) == 1 && t.mergeBody[0] == t.tryBody {
+		t.mergeBody = nil
+	}
+}
+
+func (t *TryStmt[T]) SetFinallyScopes(scopes []ScopedVersionedTableIF[T]) {
+	t.finallyScopes = append([]ScopedVersionedTableIF[T](nil), scopes...)
+	t.hasCustomFin = true
 }
 
 func (t *TryStmt[T]) SetTryBody(body func(ScopedVersionedTableIF[T]) ScopedVersionedTableIF[T]) {
 	tryBody := t.global.CreateSubScope()
 	ret := body(tryBody)
 	t.tryBody = ret
-	t.mergeBody = append(t.mergeBody, ret)
+	if !t.strictExits || t.tryReachable {
+		t.mergeBody = append(t.mergeBody, ret)
+	}
 }
 
 func (t *TryStmt[T]) SetError(name string) {
@@ -332,17 +405,36 @@ func (t *TryStmt[T]) SetError(name string) {
 }
 
 func (t *TryStmt[T]) AddCache(build func(ScopedVersionedTableIF[T]) ScopedVersionedTableIF[T]) {
+	t.AddCacheEx(build, nil)
+}
+
+func (t *TryStmt[T]) AddCacheEx(build func(ScopedVersionedTableIF[T]) ScopedVersionedTableIF[T], isReachable func() bool) {
 	catchBody := t.global.CreateSubScope()
-	catchBody.Merge(
-		true, true,
-		t.mergeHandler,
-		t.tryBody,
-	)
+	catchHandler := t.mergeHandler
+	if t.catchMerge != nil {
+		catchHandler = t.catchMerge
+	}
+	var catchSources []ScopedVersionedTableIF[T]
+	if len(t.throwScopes) > 0 {
+		catchSources = append(catchSources, t.throwScopes...)
+		if !t.strictExits && !utils.IsNil(t.tryBody) {
+			catchSources = append(catchSources, t.tryBody)
+		}
+	} else if !utils.IsNil(t.tryBody) {
+		catchSources = append(catchSources, t.tryBody)
+	}
+	if len(catchSources) > 0 {
+		catchBody.Merge(
+			true, true,
+			catchHandler,
+			catchSources...,
+		)
+	}
 	catchBody.CreateVariable(t.ErrorName, true)
 	catchEndBody := build(catchBody)
-	_ = catchEndBody
-	// cacheBody = cacheEndBody
-	t.mergeBody = append(t.mergeBody, catchEndBody)
+	if !t.strictExits || isReachable == nil || isReachable() {
+		t.mergeBody = append(t.mergeBody, catchEndBody)
+	}
 }
 
 func (t *TryStmt[T]) CreateFinally() ScopedVersionedTableIF[T] {
@@ -351,10 +443,16 @@ func (t *TryStmt[T]) CreateFinally() ScopedVersionedTableIF[T] {
 }
 
 func (t *TryStmt[T]) SetFinal(build func() ScopedVersionedTableIF[T]) {
-	t.finalBody.Merge(
-		false, true, t.mergeHandler,
-		t.mergeBody...,
-	)
+	sources := t.mergeBody
+	if t.hasCustomFin {
+		sources = t.finallyScopes
+	}
+	if len(sources) > 0 {
+		t.finalBody.Merge(
+			false, true, t.mergeHandler,
+			sources...,
+		)
+	}
 	ret := build()
 	t.finalBody = ret
 }
@@ -373,7 +471,7 @@ func (t *TryStmt[T]) Build() ScopedVersionedTableIF[T] {
 	end := t.global.CreateSubScope()
 	if t.finalBody != nil {
 		end.CoverBy(t.finalBody)
-	} else {
+	} else if len(t.mergeBody) > 0 {
 		end.Merge(
 			false, true, t.mergeHandler,
 			t.mergeBody...,

@@ -119,7 +119,14 @@ func foldJavaShift(left, right *ssa.ConstInst, op ssa.BinaryOpcode, unsigned boo
 	if !leftOK || !rightOK {
 		return nil
 	}
-	if x, long := left.GetRawValue().(int64); long {
+	isLong := false
+	if _, long := left.GetRawValue().(int64); long {
+		isLong = true
+	} else if javaPrimitiveKind(left.GetType()) == "long" {
+		isLong = true
+	}
+	if isLong {
+		x := leftVal
 		count := rightVal & 63
 		if op == ssa.OpShl {
 			return ssa.NewConst(x << count)
@@ -138,6 +145,119 @@ func foldJavaShift(left, right *ssa.ConstInst, op ssa.BinaryOpcode, unsigned boo
 		return ssa.NewConst(int(int32(uint32(x) >> count)))
 	}
 	return ssa.NewConst(int(x >> count))
+}
+
+func javaPrimitiveKind(typ ssa.Type) string {
+	if typ == nil {
+		return ""
+	}
+	if typ.GetTypeKind() == ssa.ByteTypeKind {
+		return "byte"
+	}
+	for _, name := range typ.GetFullTypeNames() {
+		switch name {
+		case "byte", "short", "char", "int", "long":
+			return name
+		}
+	}
+	return ""
+}
+
+func narrowJavaInt64(n int64, kind string) (any, bool) {
+	switch kind {
+	case "byte":
+		return int(int8(n)), true
+	case "short":
+		return int(int16(n)), true
+	case "char":
+		return int(uint16(n)), true
+	case "int":
+		return int(int32(n)), true
+	case "long":
+		return int64(n), true
+	default:
+		return nil, false
+	}
+}
+
+// narrowJavaValue applies Java primitive narrowing conversion (JLS §5.1.3) for
+// implicit assignments such as byte/short/char ++, --, and compound assignment.
+func (y *singleFileBuilder) narrowJavaValue(val ssa.Value, targetType ssa.Type) ssa.Value {
+	if val == nil || targetType == nil {
+		return val
+	}
+	kind := javaPrimitiveKind(targetType)
+	if kind == "" {
+		return val
+	}
+	c, ok := ssa.ToConstInst(val)
+	if !ok || c == nil || c.ConstType != ssa.ConstTypeNormal {
+		return val
+	}
+	n, ok := c.Int64()
+	if !ok {
+		return val
+	}
+	narrowed, ok := narrowJavaInt64(n, kind)
+	if !ok {
+		return val
+	}
+	var origin ssa.Value
+	if c.Origin > 0 {
+		origin, _ = y.GetValueById(c.Origin)
+	}
+	res := y.EmitFoldedConst(narrowed, origin)
+	res.SetType(targetType)
+	return res
+}
+
+// detachPrimitiveConst snapshots a constant value read from an array/field
+// before that slot is mutated, so later writes to the container do not make
+// the previously captured primitive value appear stale to constant folding.
+func (y *singleFileBuilder) detachPrimitiveConst(v ssa.Value) ssa.Value {
+	if v == nil || !v.IsMember() {
+		return v
+	}
+	c, ok := ssa.ToConstInst(v)
+	if !ok || c == nil || c.ConstType != ssa.ConstTypeNormal || c.IsExtern() {
+		return v
+	}
+	if !c.IsInteger() && !c.IsFloat() && !c.IsBoolean() {
+		return v
+	}
+	// Only snapshot if the member is currently valid (not already stale).
+	owners := c.GetObjectKeyPairs()
+	if len(owners) == 1 {
+		if latest, ok := ssa.GetLatestMemberByKey(owners[0].Object, owners[0].Key); ok && latest != c && (c.GetId() <= 0 || latest.GetId() != c.GetId()) {
+			return v
+		}
+	}
+	res := y.EmitFoldedConst(c.GetRawValue(), c)
+	if typ := v.GetType(); typ != nil {
+		res.SetType(typ)
+	}
+	return res
+}
+
+// javaConstantBool proves a boolean condition is locally constant inside the
+// current method without assuming mutable class/instance fields keep their
+// static initializer value across callers.
+func (y *singleFileBuilder) javaConstantBool(value ssa.Value) (bool, bool) {
+	if value == nil {
+		return false, false
+	}
+	constant, known := ssa.ConstantBoolean(value)
+	if !known || value.GetFunc() != y.Function || value.IsMember() {
+		return false, false
+	}
+	return constant, true
+}
+
+func (y *singleFileBuilder) emitJavaShift(op ssa.BinaryOpcode, left, right ssa.Value) ssa.Value {
+	unsigned := op == ssa.OpUShr
+	return y.EmitBinOpWithConstantFold(op, left, right, func(l, r *ssa.ConstInst, binOp ssa.BinaryOpcode) *ssa.ConstInst {
+		return foldJavaShift(l, r, binOp, unsigned)
+	})
 }
 
 func (y *singleFileBuilder) EmitUnOp(op ssa.UnaryOpcode, value ssa.Value) ssa.Value {

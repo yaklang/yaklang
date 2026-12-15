@@ -9,11 +9,23 @@ import (
 // A fresh value already owns its fields. Only copying existing storage
 // needs another object. Evaluate all right operands before any assignment.
 func (b *astbuilder) assignmentValues(left []*ssa.Variable, right []gol.IExpressionContext, short bool) []ssa.Value {
+	return b.assignmentValuesForCount(len(left), func(i int) bool {
+		return i < len(left) && left[i] != nil && left[i].GetName() == "_"
+	}, right, short)
+}
+
+func (b *astbuilder) assignmentValuesForCount(leftCount int, isBlank func(int) bool, right []gol.IExpressionContext, short bool) []ssa.Value {
+	if leftCount == 2 && len(right) == 1 {
+		if pair, ok := b.evalCommaOkExpression(right[0].(*gol.ExpressionContext)); ok {
+			return pair
+		}
+	}
 	out := make([]ssa.Value, 0, len(right))
 	for i, expr := range right {
 		r := expr.(*gol.ExpressionContext)
 		value, _ := b.buildExpression(r, false)
-		if !utils.IsNil(value) && (i >= len(left) || left[i] == nil || left[i].GetName() != "_") &&
+		blank := isBlank != nil && isBlank(i)
+		if !utils.IsNil(value) && !blank &&
 			(value.GetLastVariable() != nil || (value.GetOpcode() == ssa.SSAOpcodeCall || b.IsPackageRecord(value)) && goStorageReference(r)) {
 			value = b.copyAssignedValue(value, short)
 		}

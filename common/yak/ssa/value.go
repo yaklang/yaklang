@@ -45,6 +45,12 @@ func (b *FunctionBuilder) ReadValueByVariable(v *Variable) Value {
 	if v == nil {
 		return nil
 	}
+	if v.IsPointer() {
+		obj, _ := v.memberOperands()
+		if !utils.IsNil(obj) {
+			return b.GetOriginValue(obj)
+		}
+	}
 	if ret := v.GetValue(); ret != nil {
 		return ret
 	}

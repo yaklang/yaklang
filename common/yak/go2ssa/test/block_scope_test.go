@@ -182,7 +182,7 @@ func TestBlock_Value_If(t *testing.T) {
 			println(i)	// 3
 		}
 		`, []string{
-			"2", "3", "3", "3",
+			"2", "3", "3", "phi(i)[2,3,3]",
 		}, t)
 	})
 

@@ -156,6 +156,17 @@ func (b *BasicBlock) SetScope(s ScopeIF) {
 	}
 }
 
+// advanceScope moves the block onto a child shadow scope (used when freezing a
+// mid-block snapshot at a throw site) without modifying parent-block topology.
+func (b *BasicBlock) advanceScope(s ScopeIF) {
+	if b == nil || utils.IsNil(s) {
+		return
+	}
+	b.scopeRestored = false
+	b.ScopeTable = s
+	s.SetExternInfo("block", b)
+}
+
 // restoreScopeIfMissing reconstructs a function-level placeholder scope when a
 // BasicBlock has none (e.g. reloaded from DB, or a CFG path reached the block
 // before SetScope). The placeholder is marked scopeRestored so SetScope can

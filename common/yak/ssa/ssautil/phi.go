@@ -65,9 +65,59 @@ func (base *ScopedVersionedTable[T]) CoverBy(scope ScopedVersionedTableIF[T]) {
 	})
 }
 
+// readOuterBindingInScope resolves the latest value along scope's lexical chain
+// (stopping before or at base / baseVar's declaring scope) that writes to the
+// same outer variable binding as baseVar. Local shadows declared inside scope
+// are skipped so they never leak into an outer join.
+func readOuterBindingInScope[T versionedValue](
+	scope ScopedVersionedTableIF[T],
+	base ScopedVersionedTableIF[T],
+	baseVar VersionedIF[T],
+) T {
+	name := baseVar.GetName()
+	var targetIdx int
+	if capVar := baseVar.GetCaptured(); !utils.IsNil(capVar) {
+		targetIdx = capVar.GetGlobalIndex()
+	} else {
+		targetIdx = baseVar.GetGlobalIndex()
+	}
+	baseOrigin := baseVar.GetScope()
+
+	walk := scopeWalk[T]{start: scope}
+	for cur := walk.start; !utils.IsNil(cur); cur = walk.parent(cur) {
+		if cur.Compare(base) || (!utils.IsNil(baseOrigin) && cur.Compare(baseOrigin)) {
+			break
+		}
+		var found VersionedIF[T]
+		if local, ok := cur.(lexicalScope[T]); ok && !local.lexicalTable().spin {
+			found = local.lexicalTable().getLatestVersionInCurrentLexicalScope(name)
+		} else {
+			found = cur.ReadVariable(name, true)
+		}
+		if !utils.IsNil(found) {
+			if found.CanCaptureInScope(base) {
+				return found.GetValue()
+			}
+			if capVar := found.GetCaptured(); !utils.IsNil(capVar) && capVar.GetGlobalIndex() == targetIdx {
+				return found.GetValue()
+			}
+		}
+	}
+	return baseVar.GetValue()
+}
+
 func (base *ScopedVersionedTable[T]) Merge(
 	hasSelf, setLocal bool,
 	merge MergeHandle[T],
+	subScopes ...ScopedVersionedTableIF[T],
+) {
+	base.mergeWithExtraDiscovery(hasSelf, setLocal, merge, nil, subScopes...)
+}
+
+func (base *ScopedVersionedTable[T]) mergeWithExtraDiscovery(
+	hasSelf, setLocal bool,
+	merge MergeHandle[T],
+	extraDiscovery []ScopedVersionedTableIF[T],
 	subScopes ...ScopedVersionedTableIF[T],
 ) {
 	var zero T
@@ -79,6 +129,7 @@ func (base *ScopedVersionedTable[T]) Merge(
 	tmpPhiScope := omap.NewEmptyOrderedMap[VersionedIF[T], T]()
 	tmpPhiCapture := omap.NewEmptyOrderedMap[VersionedIF[T], T]()
 	tmpIsCapture := omap.NewEmptyOrderedMap[VersionedIF[T], bool]()
+	seenVarNames := make(map[string]struct{})
 
 	addPhiContent := func(index int, name string, ver VersionedIF[T], sub ScopedVersionedTableIF[T], forceScope ...ScopedVersionedTableIF[T]) VersionedIF[T] {
 		variable := ver
@@ -139,13 +190,28 @@ func (base *ScopedVersionedTable[T]) Merge(
 		}
 		m[index] = ver.GetValue()
 		tmpVariable.Set(variable, m)
+		seenVarNames[name] = struct{}{}
 		return variable
+	}
+
+	baseScope := ScopedVersionedTableIF[T](base)
+	// Memoize base.ReadVariable lookups for the duration of this merge (base is
+	// not mutated until the deferred commit below) to avoid repeated deep
+	// parent-chain walks across many arms/bindings.
+	baseReadMemo := make(map[string]VersionedIF[T])
+	readBaseVar := func(name string) VersionedIF[T] {
+		if cached, ok := baseReadMemo[name]; ok {
+			return cached
+		}
+		v := base.ReadVariable(name)
+		baseReadMemo[name] = v
+		return v
 	}
 
 	generatePhi := func(ver VersionedIF[T], m []T, canCapture bool) {
 		var v VersionedIF[T]
 		name := ver.GetName()
-		variable := base.ReadVariable(name)
+		variable := readBaseVar(name)
 		if utils.IsNil(variable) {
 			return
 		}
@@ -162,7 +228,21 @@ func (base *ScopedVersionedTable[T]) Merge(
 		for index := range subScopes {
 			v := m[index]
 			if v == zero {
-				m[index] = origin
+				if canCapture {
+					m[index] = origin
+				} else {
+					sub := subScopes[index]
+					// Fast path: when sub is a direct non-spin child of base
+					// with no local binding for name, the outer binding value
+					// is guaranteed to be origin without walking parent chains.
+					if local, ok := sub.(lexicalScope[T]); ok && !local.lexicalTable().spin {
+						if parent := sub.GetParent(); !utils.IsNil(parent) && parent.Compare(baseScope) && utils.IsNil(local.lexicalTable().getLatestVersionInCurrentLexicalScope(name)) {
+							m[index] = origin
+							continue
+						}
+					}
+					m[index] = readOuterBindingInScope(sub, baseScope, variable)
+				}
 			}
 		}
 
@@ -203,7 +283,6 @@ func (base *ScopedVersionedTable[T]) Merge(
 		})
 	}()
 
-	baseScope := ScopedVersionedTableIF[T](base)
 	for index, sub := range subScopes {
 		ForEachCapturedVariable(sub, baseScope, func(name string, ver VersionedIF[T]) {
 			tmpIsCapture.Set(addPhiContent(index, name, ver, sub), false)
@@ -219,6 +298,61 @@ func (base *ScopedVersionedTable[T]) Merge(
 		generatePhi(ver, m, canCapture)
 		return true
 	})
+
+	// Discover outer bindings written only inside condition scopes (e.g.
+	// else-if conditions) whose bodies did not directly reassign them.
+	if len(extraDiscovery) > 0 && length > 0 {
+		extraNames := omap.NewEmptyOrderedMap[string, VersionedIF[T]]()
+		for _, condScope := range extraDiscovery {
+			if utils.IsNil(condScope) {
+				continue
+			}
+			ForEachCapturedVariable(condScope, baseScope, func(name string, ver VersionedIF[T]) {
+				if _, already := seenVarNames[name]; already {
+					return
+				}
+				if _, exists := extraNames.Get(name); !exists {
+					extraNames.Set(name, ver)
+				}
+			})
+		}
+		extraNames.ForEach(func(name string, ver VersionedIF[T]) bool {
+			variable := base.ReadVariable(name)
+			if utils.IsNil(variable) {
+				return true
+			}
+			m := make([]T, length)
+			if hasSelf {
+				m[length-1] = variable.GetValue()
+			}
+			for index, sub := range subScopes {
+				m[index] = readOuterBindingInScope(sub, baseScope, variable)
+			}
+			allSame := true
+			first := m[0]
+			for i := 1; i < len(m); i++ {
+				if m[i] != first {
+					allSame = false
+					break
+				}
+			}
+			var ret T
+			if allSame {
+				ret = first
+			} else {
+				ret = merge(name, m)
+			}
+			var v VersionedIF[T]
+			if base.GetParent().GetParent() == variable.GetScope() && setLocal {
+				v = base.CreateVariable(name, variable.GetLocal())
+			} else {
+				v = base.CreateVariable(name, false)
+			}
+			v.SetKind(variable.GetKind())
+			tmpPhiScope.Set(v, ret)
+			return true
+		})
+	}
 }
 
 // A nested loop may rebind the owner and several of its members at once.

@@ -124,6 +124,20 @@ func (*SSABuilder) CompileUnitDependencyGraphComplete() bool { return true }
 // CompileUnitDependencies extracts Go import edges by resolving each import path
 // against a module-rooted path index built from go.mod files.
 func (s *SSABuilder) CompileUnitDependencies(fs filesys_interface.FileSystem, units []*ssa.CompileUnit) []ssa.UnitRef {
+	for _, u := range units {
+		if u == nil {
+			continue
+		}
+		for _, file := range u.Files {
+			if ssa.UnitBase(fs, file) != "go.mod" {
+				continue
+			}
+			dir := ssa.CleanUnitPath(fs, ssa.UnitDir(fs, file))
+			if ver := parseGoModVersion(ssa.ReadUnitSource(fs, file)); ver != "" {
+				s.recordGoModVersion(dir, ver)
+			}
+		}
+	}
 	lookup, exact := goImportPathIndex(fs, units)
 	s.indexPackages(units)
 	// A module's last path component (e.g. v2) need not be its package

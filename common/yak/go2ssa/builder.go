@@ -1,7 +1,11 @@
 package go2ssa
 
 import (
+	"path"
 	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
 
 	"github.com/yaklang/antlr/v4"
 	"github.com/yaklang/yaklang/common/log"
@@ -12,8 +16,17 @@ import (
 	"github.com/yaklang/yaklang/common/yak/antlr4util/seeddfa"
 	"github.com/yaklang/yaklang/common/yak/ssa"
 	"github.com/yaklang/yaklang/common/yak/ssaapi/ssaconfig"
+	"golang.org/x/mod/modfile"
 
 	gol "github.com/yaklang/yaklang/common/yak/antlr4go/parser"
+)
+
+type goLoopVarMode uint8
+
+const (
+	goLoopVarUnknown goLoopVarMode = iota
+	goLoopVarShared                // Go <= 1.21: loop var shared across iterations
+	goLoopVarPerIter               // Go >= 1.22: loop var fresh per iteration
 )
 
 type SSABuilder struct {
@@ -21,6 +34,8 @@ type SSABuilder struct {
 	// Populated once by the project planner, then shared read-only by file builders.
 	unitPackages  map[string]*unitPackages
 	importedNames map[string]string
+	goModMu       sync.RWMutex
+	goModVersions map[string]string
 }
 
 const goInitFunctionName = "init"
@@ -83,6 +98,10 @@ func (s *SSABuilder) PreHandlerProject(fileSystem fi.FileSystem, ast ssa.FrontAS
 	// Module paths belong to the directory-specific import index, not a
 	// single mutable prefix shared by all files in a multi-module project.
 	if fileSystem.Base(editor.GetFilename()) == "go.mod" {
+		dir := ssa.CleanUnitPath(fileSystem, ssa.UnitDir(fileSystem, editor.GetFilename()))
+		if ver := parseGoModVersion(editor.GetSourceCode()); ver != "" {
+			s.recordGoModVersion(dir, ver)
+		}
 		return nil
 	}
 	prog.Build(ast, editor, functionBuilder)
@@ -154,6 +173,9 @@ func (s *SSABuilder) BuildFromAST(raw ssa.FrontAST, builder *ssa.FunctionBuilder
 		importedNames:   s.importedNames,
 		FunctionBuilder: builder,
 		cmap:            []map[string]struct{}{},
+		declaredVars:    []map[string]struct{}{},
+		closedReceives:  map[int64]ssa.Type{},
+		loopVarMode:     s.resolveLoopVarMode(builder),
 		importMap:       map[string]*PackageInfo{},
 		result:          make(map[*ssa.Function][]*ssa.Variable),
 		deferred:        make(map[*ssa.Function][]deferredCall),
@@ -187,13 +209,16 @@ func (*SSABuilder) FilterFile(path string) bool {
 }
 
 type astbuilder struct {
-	channels      map[int64]*localChannel
-	inSelect      bool
-	largeSource   *goSourceBodies
-	packages      *unitPackages
-	importedNames map[string]string
+	channels       map[int64]*localChannel
+	closedReceives map[int64]ssa.Type
+	inSelect       bool
+	largeSource    *goSourceBodies
+	packages       *unitPackages
+	importedNames  map[string]string
 	*ssa.FunctionBuilder
 	cmap           []map[string]struct{}
+	declaredVars   []map[string]struct{}
+	loopVarMode    goLoopVarMode
 	importMap      map[string]*PackageInfo
 	result         map[*ssa.Function][]*ssa.Variable
 	deferred       map[*ssa.Function][]deferredCall
@@ -203,6 +228,111 @@ type astbuilder struct {
 	pkgNameCurrent string
 	SetGlobal      bool
 	stableNameSeq  int
+}
+
+func parseGoModVersion(src string) string {
+	f, err := modfile.ParseLax("go.mod", []byte(src), nil)
+	if err != nil || f == nil || f.Go == nil {
+		return ""
+	}
+	return strings.TrimSpace(f.Go.Version)
+}
+
+func goVersionUsesPerIterLoopVar(ver string) goLoopVarMode {
+	if ver == "" {
+		return goLoopVarUnknown
+	}
+	ver = strings.TrimPrefix(strings.TrimSpace(ver), "go")
+	parts := strings.Split(ver, ".")
+	if len(parts) < 2 {
+		return goLoopVarUnknown
+	}
+	major, err1 := strconv.Atoi(parts[0])
+	minorStr := parts[1]
+	if idx := strings.IndexAny(minorStr, "rcbetaalpha-+"); idx >= 0 {
+		minorStr = minorStr[:idx]
+	}
+	minor, err2 := strconv.Atoi(minorStr)
+	if err1 != nil || err2 != nil {
+		return goLoopVarUnknown
+	}
+	if major > 1 || (major == 1 && minor >= 22) {
+		return goLoopVarPerIter
+	}
+	return goLoopVarShared
+}
+
+func (s *SSABuilder) recordGoModVersion(dir, ver string) {
+	if ver == "" {
+		return
+	}
+	if dir == "" {
+		dir = "."
+	}
+	s.goModMu.Lock()
+	if s.goModVersions == nil {
+		s.goModVersions = make(map[string]string)
+	}
+	s.goModVersions[dir] = ver
+	s.goModMu.Unlock()
+}
+
+func (s *SSABuilder) resolveLoopVarMode(builder *ssa.FunctionBuilder) goLoopVarMode {
+	s.goModMu.RLock()
+	defer s.goModMu.RUnlock()
+	if len(s.goModVersions) == 0 {
+		return goLoopVarUnknown
+	}
+	var dir string
+	if ed := builder.GetEditor(); ed != nil && ed.GetFilename() != "" {
+		clean := path.Clean(strings.ReplaceAll(ed.GetFilename(), "\\", "/"))
+		dir = path.Dir(clean)
+	} else if prog := builder.GetProgram(); prog != nil {
+		unit := prog.CurrentCompileUnit()
+		if strings.HasPrefix(unit, "dir:") {
+			dir = strings.TrimPrefix(unit, "dir:")
+		}
+	}
+	if dir == "" {
+		dir = "."
+	}
+	for parent := dir; ; parent = path.Dir(parent) {
+		if ver, ok := s.goModVersions[parent]; ok {
+			return goVersionUsesPerIterLoopVar(ver)
+		}
+		if parent == "." || parent == "/" || parent == "" {
+			break
+		}
+	}
+	if ver, ok := s.goModVersions["."]; ok {
+		return goVersionUsesPerIterLoopVar(ver)
+	}
+	return goLoopVarUnknown
+}
+
+func (b *astbuilder) pushDeclScope() {
+	b.declaredVars = append(b.declaredVars, make(map[string]struct{}))
+}
+
+func (b *astbuilder) popDeclScope() {
+	if len(b.declaredVars) > 0 {
+		b.declaredVars = b.declaredVars[:len(b.declaredVars)-1]
+	}
+}
+
+func (b *astbuilder) markDeclared(name string) {
+	if name == "" || name == "_" || len(b.declaredVars) == 0 {
+		return
+	}
+	b.declaredVars[len(b.declaredVars)-1][name] = struct{}{}
+}
+
+func (b *astbuilder) isDeclaredInCurrentBlock(name string) bool {
+	if name == "" || name == "_" || len(b.declaredVars) == 0 {
+		return false
+	}
+	_, ok := b.declaredVars[len(b.declaredVars)-1][name]
+	return ok
 }
 
 func (b *astbuilder) nextGoStableName(prefix string) string {

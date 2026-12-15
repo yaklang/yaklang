@@ -100,6 +100,11 @@ func (n *anValue) rebuildUserSetLocked() {
 	}
 }
 
+// BatchRemoveUsersEnabled toggles PERF-06 single-pass batch user removal in
+// ReplaceValue. Keep exposed so benchmarks and rollback checks can compare
+// batch removal against the historical per-user loop.
+var BatchRemoveUsersEnabled = true
+
 //go:noinline
 func (n *anValue) RemoveUser(u User) {
 	n = n.relationOwner(true)
@@ -116,6 +121,63 @@ func (n *anValue) RemoveUser(u User) {
 		return
 	}
 	n.userList = utils.RemoveSliceItem(append([]int64(nil), n.userList...), id)
+	n.markPersistenceDirty()
+	n.relationsMu.Unlock()
+}
+
+// RemoveUsersByID removes a batch of user IDs in a single copy, preserving the
+// immutability of any previously published snapshotUserIDs() slice.
+func (n *anValue) RemoveUsersByID(ids []int64) {
+	if n == nil || len(ids) == 0 {
+		return
+	}
+	// Prepare the removal set outside relationsMu so lock hold time stays minimal.
+	removeSet := make(map[int64]struct{}, len(ids))
+	for _, id := range ids {
+		if id > 0 {
+			removeSet[id] = struct{}{}
+		}
+	}
+	if len(removeSet) == 0 {
+		return
+	}
+
+	n = n.relationOwner(true)
+	n.relationsMu.Lock()
+	if len(n.userList) == 0 {
+		n.relationsMu.Unlock()
+		return
+	}
+	removed := 0
+	for _, existing := range n.userList {
+		if _, drop := removeSet[existing]; drop {
+			removed++
+		}
+	}
+	if removed == 0 {
+		n.relationsMu.Unlock()
+		return
+	}
+	remaining := len(n.userList) - removed
+	var next []int64
+	if remaining > 0 {
+		next = make([]int64, 0, remaining)
+		for _, existing := range n.userList {
+			if _, drop := removeSet[existing]; !drop {
+				next = append(next, existing)
+			}
+		}
+	}
+	n.userList = next
+	if len(next) < relationIndexBuildThreshold {
+		n.userSet = nil
+	} else if n.userSet != nil {
+		for id := range removeSet {
+			delete(n.userSet, id)
+		}
+	} else {
+		n.rebuildUserSetLocked()
+	}
 	n.markPersistenceDirty()
 	n.relationsMu.Unlock()
 }

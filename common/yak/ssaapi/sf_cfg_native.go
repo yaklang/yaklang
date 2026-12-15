@@ -934,10 +934,10 @@ func logicalYakOrAndPhiName(prog *Program, valueID int64, ins ssa.Instruction) s
 	if prog != nil && valueID > 0 {
 		if v, err := prog.GetValueById(valueID); err == nil && v != nil {
 			s := v.String()
-			if strings.Contains(s, "phi("+ssa.OrExpressionVariable+")") {
+			if strings.Contains(s, "phi("+ssa.OrExpressionVariable+")") || strings.Contains(s, "phi("+ssa.OrExpressionVariable+"#") {
 				return ssa.OrExpressionVariable
 			}
-			if strings.Contains(s, "phi("+ssa.AndExpressionVariable+")") {
+			if strings.Contains(s, "phi("+ssa.AndExpressionVariable+")") || strings.Contains(s, "phi("+ssa.AndExpressionVariable+"#") {
 				return ssa.AndExpressionVariable
 			}
 		}
@@ -954,16 +954,19 @@ func logicalAndOrPhiVariableNameFromIns(ins ssa.Instruction) string {
 	// Disasm 在 phi 上最准；须先于 GetVerboseName：Yak 或式 phi 的 VerboseName 在部分情况下可能与 and_expression 混用，若先信 VerboseName 会误走 && 折叠。
 	if p, ok := ssa.ToPhi(ins); ok && p != nil {
 		line := ssa.LineDisASM(p)
-		if strings.Contains(line, "phi("+ssa.OrExpressionVariable+")") {
+		if strings.Contains(line, "phi("+ssa.OrExpressionVariable+")") || strings.Contains(line, "phi("+ssa.OrExpressionVariable+"#") {
 			return ssa.OrExpressionVariable
 		}
-		if strings.Contains(line, "phi("+ssa.AndExpressionVariable+")") {
+		if strings.Contains(line, "phi("+ssa.AndExpressionVariable+")") || strings.Contains(line, "phi("+ssa.AndExpressionVariable+"#") {
 			return ssa.AndExpressionVariable
 		}
 	}
 	vn := ins.GetVerboseName()
-	if vn == ssa.OrExpressionVariable || vn == ssa.AndExpressionVariable {
-		return vn
+	if vn == ssa.OrExpressionVariable || strings.HasPrefix(vn, ssa.OrExpressionVariable+"#") {
+		return ssa.OrExpressionVariable
+	}
+	if vn == ssa.AndExpressionVariable || strings.HasPrefix(vn, ssa.AndExpressionVariable+"#") {
+		return ssa.AndExpressionVariable
 	}
 	if val, ok := ins.(ssa.Value); ok && val != nil {
 		if val.GetVariable(ssa.OrExpressionVariable) != nil {

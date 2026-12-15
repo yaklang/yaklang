@@ -145,7 +145,7 @@ func checkCanMemberCallExistEx(value, key Value, objTyp Type, wantFunction bool,
 			ret.exist = true
 			ret.ObjType = objTyp
 			ret.typ = defaultAnyType
-			if constInst, ok := ToConstInst(key); ok {
+			if constInst, ok := unwrapConstKey(key); ok {
 				ret.name = formatConstMemberName(value.GetId(), constInst)
 			} else {
 				ret.name = fmt.Sprintf("#%d.#%d", value.GetId(), key.GetId())
@@ -162,7 +162,7 @@ func checkCanMemberCallExistEx(value, key Value, objTyp Type, wantFunction bool,
 	if keyText == "" {
 		keyText = key.String()
 	}
-	if constInst, ok := ToConstInst(key); ok {
+	if constInst, ok := unwrapConstKey(key); ok {
 		ret.name = formatConstMemberName(value.GetId(), constInst)
 	} else {
 		// key is not const value
@@ -463,7 +463,7 @@ func GetKeyString(key Value) string {
 		return ""
 	}
 	text := ""
-	if ci, ok := ToConstInst(key); ok {
+	if ci, ok := unwrapConstKey(key); ok {
 		text = ci.String()
 	}
 	if text == "" {
@@ -517,4 +517,25 @@ func formatConstMemberName(objectID int64, constInst *ConstInst) string {
 		return fmt.Sprintf("#%d[%s]", objectID, text)
 	}
 	return fmt.Sprintf("#%d.%s", objectID, constInst.VarString())
+}
+
+// unwrapConstKey resolves a constant member key directly or through an
+// unconditional SideEffect wrapper carrying a constant value.
+func unwrapConstKey(key Value) (*ConstInst, bool) {
+	current := key
+	for depth := 0; depth < 8 && !utils.IsNil(current); depth++ {
+		if ci, ok := ToConstInst(current); ok {
+			return ci, true
+		}
+		se, ok := ToSideEffect(current)
+		if !ok || se.Value <= 0 {
+			break
+		}
+		next, ok := se.GetValueById(se.Value)
+		if !ok || utils.IsNil(next) || next.GetId() == current.GetId() {
+			break
+		}
+		current = next
+	}
+	return nil, false
 }

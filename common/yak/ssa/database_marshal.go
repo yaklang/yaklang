@@ -130,6 +130,9 @@ func marshalExtraInformation(raw Instruction) map[string]any {
 				"forceCreate":  se.forceCreate,
 				"kind":         se.Kind,
 			}
+			if se.MayWrite {
+				element["may_write"] = true
+			}
 			if se.parameterMemberInner != nil {
 				element["object_name"] = se.ObjectName
 				if se.depth != 0 {
@@ -675,6 +678,7 @@ func unmarshalExtraInformation(cache *ProgramCache, inst Instruction, ir *ssadb.
 				ins.VerboseName = utils.MapGetString(extra, "verbose_name")
 				ins.Modify = utils.MapGetInt64(extra, "modify")
 				ins.forceCreate = utils.MapGetBool(extra, "forceCreate")
+				ins.MayWrite = utils.MapGetBool(extra, "may_write")
 				ins.Kind = SwitchSideEffectKind(utils.MapGetString(extra, "kind"))
 				ins.ObjectName = utils.MapGetString(extra, "object_name")
 				ins.depth = uint8(utils.MapGetInt(extra, "member_depth"))
