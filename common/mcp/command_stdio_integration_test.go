@@ -34,6 +34,7 @@ func TestMUSTPASS_MCPCommandStdioKeepsStdoutJSONRPCOnly(t *testing.T) {
 		t.Run(entry.name, func(t *testing.T) {
 			binary := buildMCPStdioExecutable(t, entry.target)
 			t.Run("headless-workspace", func(t *testing.T) { testMCPStdioWorkspace(t, binary, entry.args) })
+			t.Run("headless-execution", func(t *testing.T) { testMCPStdioExecution(t, binary, entry.args) })
 			t.Run("tool-output", func(t *testing.T) { testMCPStdioToolOutput(t, binary, entry.args) })
 			t.Run("large-request-ids", func(t *testing.T) { testMCPStdioLargeRequestIDs(t, binary, entry.args) })
 			t.Run("worker-killed", func(t *testing.T) { testMCPStdioWorkerKilled(t, binary, entry.args, false) })
