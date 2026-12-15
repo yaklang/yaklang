@@ -290,3 +290,25 @@ func TestLazyReceiverKeepsOverloadBinding(t *testing.T) {
 		})
 	}
 }
+
+func TestFreshCallResultBindsResolvedJavaMethodOnce(t *testing.T) {
+	y := newJavaBuilderForUnitTest()
+	y.FunctionBuilder = newJavaFunctionBuilderForUnitTest(t)
+	p := y.GetProgram()
+	receiver := y.EmitCall(y.NewCall(p.NewFunction("factory"), nil))
+	key := y.EmitConstInst("process")
+	first := p.NewFunction("processA")
+	first.SetMethod(true, receiver.GetType())
+	second := p.NewFunction("processB")
+	second.SetMethod(true, receiver.GetType())
+
+	bound := y.readJavaMethod(receiver, key, first)
+	stored, ok := ssa.GetLatestMemberByKey(receiver, key)
+	require.True(t, ok)
+	require.Equal(t, bound.GetId(), stored.GetId(), "the first call should not leave an unused placeholder")
+	require.Equal(t, first.GetId(), bound.GetReference().GetId())
+	rival := y.readJavaMethod(receiver, key, second)
+	require.NotEqual(t, bound.GetId(), rival.GetId())
+	require.Equal(t, second.GetId(), rival.GetReference().GetId())
+	require.Equal(t, first.GetId(), bound.GetReference().GetId())
+}

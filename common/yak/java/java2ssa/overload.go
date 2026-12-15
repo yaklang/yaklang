@@ -691,10 +691,26 @@ func (y *singleFileBuilder) readJavaMethod(object, key ssa.Value, resolved *ssa.
 	if !ok || !typ.IsMethod {
 		return resolved
 	}
+	// A call result can have an exact overload even before the generic
+	// member lookup knows its target. Only bind a fresh, local placeholder.
+	fresh := !utils.IsNil(object) && object.GetOpcode() == ssa.SSAOpcodeCall && object.GetFunc() == y.Function
+	if fresh {
+		_, exists := ssa.GetLatestMemberByKey(object, key)
+		fresh = !exists
+	}
 	bound := y.ReadMemberCallMethod(object, key)
 	if !utils.IsNil(bound) && ssa.SameValue(ssa.GetLatestObject(bound), object) {
-		if ref := bound.GetReference(); ssa.SameValue(ref, resolved) {
+		ref := bound.GetReference()
+		if ssa.SameValue(ref, resolved) {
 			return bound
+		}
+		if fresh && utils.IsNil(ref) && bound.GetFunc() == y.Function && len(bound.GetUsers()) == 0 {
+			if member, ok := ssa.ToUndefined(bound); ok {
+				member.Kind = ssa.UndefinedMemberValid
+				member.SetTypeExact(typ)
+				ssa.Point(member, resolved)
+				return member
+			}
 		}
 	}
 	// One receiver can invoke multiple overloads. Each invocation must keep
