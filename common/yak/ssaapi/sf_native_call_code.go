@@ -92,6 +92,31 @@ func nativeCallOpCodes(v sfvm.Values, frame *sfvm.SFFrame, params *sfvm.NativeCa
 	return true, sfvm.NewValues(vals), nil
 }
 
+// sourceWindowKey identifies one source-text window in one editor. Every value
+// whose range maps to the same window produces byte-identical text, so
+// sourceCode() can compute it once and share the immutable string.
+type sourceWindowKey struct {
+	editor    *memedit.MemEditor
+	startLine int
+	endLine   int
+}
+
+// sourceWindowCache memoizes the text of source windows within one
+// sourceCode() call.
+type sourceWindowCache map[sourceWindowKey]string
+
+// getOrCompute returns the cached text for key, or computes and stores it.
+// The second result reports whether this call did the computation (tests use
+// it to prove the window is only materialized once).
+func (c sourceWindowCache) getOrCompute(key sourceWindowKey, compute func() string) (string, bool) {
+	if text, ok := c[key]; ok {
+		return text, false
+	}
+	text := compute()
+	c[key] = text
+	return text, true
+}
+
 func nativeCallSourceCode(v sfvm.Values, frame *sfvm.SFFrame, params *sfvm.NativeCallActualParams) (bool, sfvm.Values, error) {
 	// Independent windows let a rule anchor a check at the instruction's
 	// last line without also matching an unrelated call below it. Each
@@ -109,6 +134,15 @@ func nativeCallSourceCode(v sfvm.Values, frame *sfvm.SFFrame, params *sfvm.Nativ
 	if err != nil {
 		return false, nil, err
 	}
+	// sourceCode() is routinely applied to a program-wide value set, e.g.
+	// `*?{opcode:const}<sourceCode><regexp(...)>` in php-injection-input.
+	// Every value on the same source line then materializes the same text:
+	// on moodle, 1.38M consts produce 25.9 GB of line text, but only 514k
+	// distinct (editor, line window) texts totalling 63 MB. A single 179 KB
+	// generated line (tcpdf font data) is copied once per literal on it, which
+	// is what pushed a complete scan past 24 GiB. Interning by window keeps the
+	// text identical (Go strings are immutable) while sharing the copy.
+	sourceWindows := make(sourceWindowCache)
 
 	v.Recursive(func(operator sfvm.ValueOperator) error {
 		val, ok := operator.(*Value)
@@ -120,15 +154,22 @@ func nativeCallSourceCode(v sfvm.Values, frame *sfvm.SFFrame, params *sfvm.Nativ
 		if r == nil || r.GetEditor() == nil {
 			return nil
 		}
-		if before == after {
-			text = r.GetTextContext(before)
-		} else {
+		key := sourceWindowKey{
+			editor:    r.GetEditor(),
+			startLine: r.GetStart().GetLine(),
+			endLine:   r.GetEnd().GetLine(),
+		}
+		text, _ = sourceWindows.getOrCompute(key, func() string {
+			if before == after {
+				return r.GetTextContext(before)
+			}
 			editor := r.GetEditor()
 			lines := editor.GetLineCount()
 			first := max(1, r.GetStart().GetLine()-min(before, lines))
 			last := min(lines, r.GetEnd().GetLine()+min(after, lines))
-			text, _ = editor.GetContextAroundRange(memedit.NewPosition(first, 1), memedit.NewPosition(last, 1), 0)
-		}
+			window, _ := editor.GetContextAroundRange(memedit.NewPosition(first, 1), memedit.NewPosition(last, 1), 0)
+			return window
+		})
 		if text == "" {
 			return nil
 		}
