@@ -294,6 +294,7 @@ func (lb *LoopBuilder) Finish() {
 		var conditionValue Value
 		if lb.condition != nil {
 			conditionValue = lb.condition()
+			LoopBuilder.SetConditionEndScope(SSABuild.CurrentBlock.ScopeTable)
 		}
 		if utils.IsNil(conditionValue) {
 			conditionValue = SSABuild.EmitConstInst(true)

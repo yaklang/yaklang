@@ -103,7 +103,13 @@ func (y *singleFileBuilder) isMethodLocalShadowingField(name string) bool {
 	if y == nil || y.CurrentBlock == nil {
 		return false
 	}
-	v := y.PeekValueInThisFunction(name)
+	// Resolving a write target must not record a read or create a loop
+	// phi for the previous value (e.g. while ((n = read()) > 0)).
+	binding := ssa.GetFristVariableFromScopeAndParent(y.CurrentBlock.ScopeTable, name)
+	if binding == nil {
+		return false
+	}
+	v := binding.GetValue()
 	if utils.IsNil(v) || v.IsMember() || v.GetFunc() != y.Function {
 		return false
 	}
@@ -123,7 +129,11 @@ func (lv javaLValue) write(y *singleFileBuilder, val ssa.Value) {
 	case javaLValueIdent:
 		var variable *ssa.Variable
 		if y.isMethodLocalShadowingField(lv.name) {
+			// Bind the definition to the identifier, just as VisitIdentifier
+			// does for fields, without including the RHS in its source span.
+			restore := y.SetRange(lv.ident)
 			variable = y.CreateVariable(lv.name)
+			restore()
 		} else {
 			variable, _ = y.VisitIdentifier(lv.ident, true)
 		}

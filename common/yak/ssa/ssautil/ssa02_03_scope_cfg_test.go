@@ -122,6 +122,30 @@ func TestSSA02ConditionNestedCFGEndScope(t *testing.T) {
 	}
 }
 
+func TestLoopConditionContinuation(t *testing.T) {
+	loop := NewLoopStmt(testScopeStart(0), NewPhiValue)
+	loop.SetCondition(func(entry ScopedVersionedTableIF[value]) {
+		// A potentially throwing call advances the scope before assigning
+		// its result. The condition's incoming phi still belongs to entry.
+		entry.ReadValue("x")
+		next := entry.CreateShadowScope()
+		testScopeWrite(next, "x", 7, false)
+		loop.SetConditionEndScope(next)
+	})
+	check := func(where string, s ScopedVersionedTableIF[value]) {
+		t.Helper()
+		if got := collectConstInts(s.ReadValue("x")); !slices.Equal(got, []int{7}) {
+			t.Fatalf("%s lost assignment made by condition: %v", where, got)
+		}
+	}
+	loop.SetBody(func(s ScopedVersionedTableIF[value]) ScopedVersionedTableIF[value] {
+		check("body", s)
+		return s
+	})
+	loop.SetThird(func(s ScopedVersionedTableIF[value]) { check("latch", s) })
+	check("exit", loop.Build(SpinHandler, GeneratePhi, GeneratePhi))
+}
+
 func TestSSA03BreakOnly(t *testing.T) {
 	for _, post := range []bool{false, true} {
 		t.Run(fmt.Sprintf("post=%t", post), func(t *testing.T) {
