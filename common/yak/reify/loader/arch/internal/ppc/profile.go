@@ -41,6 +41,9 @@ func (p Profile) Check(target core.Target) error {
 		return fmt.Errorf("%s requires %d-bit addresses, got %d", p.Name, p.Bits, target.Bits)
 	}
 	if target.Mode != "" {
+		if p.Bits == 32 && target.Mode == "vle" {
+			return nil
+		}
 		return fmt.Errorf("%s does not support execution mode %q", p.Name, target.Mode)
 	}
 	return nil
