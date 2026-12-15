@@ -18,11 +18,14 @@ const (
 
 // DefaultScanRuleWorkLimit is the default for both the CLI and the Yak script
 // per-rule structural work budget. Keep the default in one place so API
-// documentation and callers do not drift apart. 50k was validated on
-// dotCMS/core (188 SSA rules): it finishes in ~2m at default concurrency with
-// ~4GB peak RSS, while the legacy 200k default still reached the node's 24GiB
-// guard on that project.
-const DefaultScanRuleWorkLimit int64 = 50_000
+// documentation and callers do not drift apart.
+//
+// The default is 0 (no work cap): a scan must produce complete results unless
+// the caller explicitly opts into a budget. A finite cap cancels the rule and
+// returns partial results, which the scan counts and reports as incomplete.
+// Callers that need a hard upper bound on pathological rules pass
+// --rule-work-limit explicitly (or --rule-timeout for a wall-clock bound).
+const DefaultScanRuleWorkLimit int64 = 0
 
 type SyntaxFlowConfig struct {
 	Memory         bool             `json:"memory"`
@@ -56,16 +59,16 @@ type SyntaxFlowScanConfig struct {
 	// 0 means no per-rule budget (legacy behavior). See nativeCallDataFlow and
 	// the scan runner Query in syntaxflow_scan/runtime.go.
 	RuleTimeout time.Duration `json:"rule_timeout"`
-	// RuleWorkLimit is the per-rule total-work budget: the max number of fanout
-	// elements (per <typeName>/<getReturns>/<getCallee>/.../dataflow source
-	// iterations) one rule execution may process across all its opcodes. When > 0,
-	// the scan runner attaches a sfvm.RuleWorkBudget to the rule; once exceeded the
-	// rule ctx is cancelled and the rule bails with partial results (same partial
-	// path as RuleTimeout) instead of doing tens of millions of per-element
-	// MergeAnchor(Clone)+AppendPredecessor ops that hang for hours. This bounds
-	// the within-opcode fanout that RuleTimeout (a wall-clock backstop) only
-	// catches after the fact. 0 means no work budget (legacy: only RuleTimeout).
-	// Default in `yak code-scan` is 50k; tune via --rule-work-limit.
+	// RuleWorkLimit is the per-rule total-work budget: the max number of
+	// distinct SSA instructions one rule execution may process across all its
+	// opcodes. When > 0, the scan runner attaches a sfvm.RuleWorkBudget to the
+	// rule; once exceeded the rule ctx is cancelled and the rule bails with
+	// partial results (same partial path as RuleTimeout) instead of doing tens
+	// of millions of per-element MergeAnchor(Clone)+AppendPredecessor ops that
+	// hang for hours. This bounds the within-opcode fanout that RuleTimeout (a
+	// wall-clock backstop) only catches after the fact. 0 means no work budget
+	// (complete scan) and is the default; a positive value is an explicit
+	// trade-off whose partial results the scan counts as PartialQuery.
 	RuleWorkLimit int64 `json:"rule_work_limit"`
 	// IncludeWorkLimit optionally bounds each cold, program-wide cacheable
 	// library separately. Zero shares the calling rule's remaining budget.
@@ -186,8 +189,8 @@ func (c *Config) GetScanRuleTimeout() time.Duration {
 
 // GetScanRuleWorkLimit returns the per-rule total-work budget (max fanout
 // elements per rule). A scan config that never configured a budget gets
-// DefaultScanRuleWorkLimit. An explicitly configured 0 still means no work
-// budget (only RuleTimeout applies).
+// DefaultScanRuleWorkLimit (0 = complete scan). An explicit positive value caps
+// the rule and marks its results partial; include truncation is also partial.
 func (c *Config) GetScanRuleWorkLimit() int64 {
 	if c == nil {
 		return 0
@@ -341,15 +344,19 @@ func WithScanRuleTimeout(timeout time.Duration) Option {
 }
 
 // WithScanRuleWorkLimit sets the per-rule total-work budget: the max number of
-// fanout elements one rule execution may process across all its opcodes
-// (导出名为 syntaxflow.withScanRuleWorkLimit). When > 0, the scan runner
+// distinct SSA instructions one rule execution may process across all its
+// opcodes (导出名为 syntaxflow.withScanRuleWorkLimit). When > 0, the scan runner
 // attaches a sfvm.RuleWorkBudget to the rule; exceeding it cancels the rule ctx
 // and the rule bails with partial results (same path as WithScanRuleTimeout)
 // instead of hanging for hours on huge value-set fanout. 0 disables (only the
 // wall-clock RuleTimeout applies).
 //
+// A partial rule still reports the findings it produced, but its result set is
+// incomplete; the scan counts such rules (PartialQuery) and surfaces them. A
+// finite budget is therefore an explicit trade-off, not a memory fix.
+//
 // 参数:
-//   - limit: 单规则单程序执行的最大 fanout 元素数；<=0 表示不限制
+//   - limit: 单规则单程序执行最多处理的 SSA instruction 数；<=0 表示不限制（完整扫描）
 //
 // Example:
 // ```

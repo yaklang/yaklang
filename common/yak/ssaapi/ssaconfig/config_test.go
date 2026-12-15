@@ -360,7 +360,7 @@ func TestDefaultFactoryFunctions(t *testing.T) {
 		require.Zero(t, config.Concurrency,
 			"unset stays 0 so the scan can size its pool from memory; GetScanConcurrency still returns DefaultCPUConcurrency")
 		require.Zero(t, config.RuleTimeout,
-			"no wall-clock default; --rule-work-limit is the default guard")
+			"no wall-clock default; a rule runs to completion unless a budget is set")
 		require.Equal(t, DefaultScanRuleWorkLimit, config.RuleWorkLimit)
 	})
 

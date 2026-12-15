@@ -1545,12 +1545,12 @@ Exports structured report (sarif/irify).`,
 
 		cli.DurationFlag{
 			Name:  "rule-timeout",
-			Usage: "per-rule wall-clock budget (e.g. 5m, 4h); a pathological rule is bailed at the budget instead of hanging the scan. default 0 (disabled; --rule-work-limit is the default guard); set a value to also cap wall-clock time",
+			Usage: "per-rule wall-clock budget (e.g. 5m, 4h); a pathological rule is bailed at the budget instead of hanging the scan. default 0 (disabled); a bailed rule still yields its findings, but its results are reported as partial/incomplete",
 		},
 
 		cli.Int64Flag{
 			Name:  "rule-work-limit",
-			Usage: "per-rule total-work budget: max fanout elements (per <typeName>/<getReturns>/.../dataflow source/descent node) one rule may process across all opcodes; a heavy rule is bailed at the budget (partial results) instead of accumulating an unbounded edge graph that OOMs on large projects. default 50000 (validated on dotCMS/core: default-concurrency scan finishes in ~2m with ~4GB peak RSS); 0 disables the rule work cap",
+			Usage: "per-rule total-work budget: max distinct SSA instructions one rule may process across all opcodes; exceeding it cancels the rule, keeps the findings produced so far and reports the rule as partial/incomplete (see Partial= in the summary). default 0 = no cap, i.e. complete results; set a positive value only when you accept partial results as an explicit trade-off",
 			Value: ssaconfig.DefaultScanRuleWorkLimit,
 		},
 		cli.Int64Flag{
@@ -1680,6 +1680,9 @@ Exports structured report (sarif/irify).`,
 		reportInstance.SetWriter(config.OutputWriter)
 
 		scanOpt := make([]ssaconfig.Option, 0)
+		// Emit the incomplete-scan warning once per invocation, at the final
+		// snapshot, instead of on every progress tick.
+		var partialWarnOnce sync.Once
 		if config != nil && config.Config != nil {
 			if raw, jsonErr := config.Config.ToJSONRaw(); jsonErr == nil && len(raw) > 0 {
 				scanOpt = append(scanOpt, ssaconfig.WithJsonRawConfig(raw))
@@ -1826,10 +1829,21 @@ Exports structured report (sarif/irify).`,
 				if info == nil {
 					return
 				}
-				log.Infof("\tFailed=%d Skipped=%d Success=%d Finished=%d Total=%d Risk=%d",
-					info.FailedQuery, info.SkippedQuery, info.SuccessQuery,
+				log.Infof("\tFailed=%d Skipped=%d Success=%d Partial=%d Finished=%d Total=%d Risk=%d",
+					info.FailedQuery, info.SkippedQuery, info.SuccessQuery, info.PartialQuery,
 					info.FinishedQuery, info.TotalQuery, info.RiskCount,
 				)
+
+				// Partial results are a success for the rule but an incomplete
+				// result set for the scan. Say it loudly and once per task, at the
+				// final snapshot, so no caller mistakes "all rules finished" for a
+				// complete scan.
+				if info.PartialQuery > 0 && info.FinishedQuery >= info.TotalQuery {
+					partialWarnOnce.Do(func() {
+						log.Errorf("INCOMPLETE SCAN: %d of %d rule run(s) returned PARTIAL results (truncated by --rule-work-limit/--include-work-limit/--rule-timeout); findings for those rules are incomplete. Re-run with --rule-work-limit 0 (default, no cap) to get complete results.",
+							info.PartialQuery, info.TotalQuery)
+					})
+				}
 
 				if len(info.Rules) == 0 {
 					return

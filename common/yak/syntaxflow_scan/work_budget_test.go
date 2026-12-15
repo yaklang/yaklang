@@ -125,18 +125,24 @@ func TestStartScan_WorkBudget_BailIsPartialNotFatal(t *testing.T) {
 		"work-budget bail should finish fast, took %s", elapsed)
 }
 
-func TestEffectiveRuleWorkLimitAutoScale(t *testing.T) {
-	defaultLimit := ssaconfig.DefaultScanRuleWorkLimit
-	require.Equal(t, defaultLimit, effectiveRuleWorkLimit(defaultLimit, 100_000),
-		"small projects keep the CLI default")
-	require.Equal(t, defaultLimit*3, effectiveRuleWorkLimit(defaultLimit, 1_000_000),
-		"large projects scale by source lines")
-	require.Equal(t, int64(1_000_000), effectiveRuleWorkLimit(defaultLimit, 20_000_000),
-		"auto-scale is capped")
-	require.Equal(t, int64(5_000), effectiveRuleWorkLimit(5_000, 5_000_000),
-		"non-default explicit limits are never auto-scaled")
-	require.Equal(t, int64(0), effectiveRuleWorkLimit(0, 5_000_000),
-		"disabled work limit stays disabled")
+// TestScanRuleWorkLimitDefaultMeansCompleteScan pins the semantics the scan
+// depends on: the default is 0 (no cap, complete results) and only an explicit
+// positive value caps a rule. There is deliberately no line-count auto-scaling:
+// a budget that silently turns into a different number cannot be reasoned about
+// by callers, and a silent cap produces partial results on exactly the large
+// projects where completeness matters most.
+func TestScanRuleWorkLimitDefaultMeansCompleteScan(t *testing.T) {
+	require.Zero(t, ssaconfig.DefaultScanRuleWorkLimit,
+		"the default must not cap a rule: the scan is complete unless the caller opts in")
+
+	defaults, err := ssaconfig.New(ssaconfig.ModeAll)
+	require.NoError(t, err)
+	require.Zero(t, defaults.GetScanRuleWorkLimit())
+
+	explicit, err := ssaconfig.New(ssaconfig.ModeAll, ssaconfig.WithScanRuleWorkLimit(1234))
+	require.NoError(t, err)
+	require.Equal(t, int64(1234), explicit.GetScanRuleWorkLimit(),
+		"an explicit positive budget must be used verbatim")
 }
 
 func TestProjectIncludeWorkLimit(t *testing.T) {
