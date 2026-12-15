@@ -196,6 +196,14 @@ func (y *singleFileBuilder) visitCapturedImportDeclarations(decls []javaImportDe
 						prog = lib
 					} else {
 						ownerBusy = true
+						// A parameter can refer to this type before the owning unit
+						// publishes it. Keep its identity for overload collection.
+						if !all && idx == len(pkgNames)-1 {
+							if y.deferredTypeImports == nil {
+								y.deferredTypeImports = make(map[string]string)
+							}
+							y.deferredTypeImports[className] = strings.Join(pkgNames, ".")
+						}
 					}
 					break
 				}

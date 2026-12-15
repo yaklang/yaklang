@@ -127,3 +127,43 @@ func TestJavaImportKeepsProviderEditor(t *testing.T) {
 	lib.PopEditor(true)
 	require.Equal(t, map[string]string{provider.GetUrl(): provider.GetIrSourceHash()}, app.FileList)
 }
+
+func TestJavaLateParameterImportUsesProvider(t *testing.T) {
+	app := newJavaUnitTestProgram(t, t.Name())
+	app.ProcessInfof = func(string, ...any) {}
+	app.SetConcurrentUnitBuild(true)
+	app.CompileUnits = []*ssa.CompileUnit{{Key: "java:b", LibraryName: "b"}}
+	app.SetPreHandler(true)
+	fb := app.GetAndCreateFunctionBuilder("", string(ssa.MainFunctionName))
+	frontend := CreateBuilder().(*SSABuilder)
+	frontend.InitHandler(fb)
+	const source = "package a; import b.B; class A { A(B b) {} void take(B b) {} void many(B... bs) {} }"
+	fb.SetEditor(app.CreateEditor([]byte(source), "a/A.java"))
+	ast, err := frontend.ParseAST(source, frontend.GetAntlrCache())
+	require.NoError(t, err)
+	defer ssa.ReleaseASTRoot(ast)
+	require.NoError(t, frontend.BuildFromAST(ast, fb))
+
+	importer, _ := app.GetLibrary("a")
+	require.NotNil(t, importer)
+	_, local := importer.Blueprint.Get("B")
+	require.False(t, local, "recording an overload must not declare an imported type in a")
+	owner, ok := importer.Blueprint.Get("A")
+	require.True(t, ok)
+	provider := app.NewLibrary("b", []string{"b"})
+	b := provider.GetAndCreateFunctionBuilder("b", string(ssa.MainFunctionName)).CreateBlueprint("B")
+	provider.SetExportType("B", b)
+	app.SetPreHandler(false)
+	app.RunDeferredBuilds()
+
+	decls := frontend.callables
+	for _, candidates := range [][]*javaCallableCandidate{
+		decls.constructorOverloads[owner],
+		decls.methodOverloads[owner]["take"],
+		decls.methodOverloads[owner]["many"],
+	} {
+		require.Len(t, candidates, 1)
+		require.Equal(t, []string{"b.B"}, candidates[0].paramTypeKey)
+		require.Same(t, b, candidates[0].parameterType(0))
+	}
+}
